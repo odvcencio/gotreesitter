@@ -79,7 +79,7 @@ when `build` does not bind a job's result.
 | `freshness` | light | PR, push, manual run, nightly | yes |  |
 | `apidiff` | light | PR, push, manual run, nightly | yes |  |
 | `pr_commit_buildability` | light | PR | yes |  |
-| `parity-cgo` | light | PR, push, manual run, nightly | yes |  |
+| `parity-cgo` | light | PR, push, manual run, nightly | yes | a matrix of four shards (`smoke`, `witnesses`, `misc`, `pinned`); each step names its shard in `if: matrix.shard`, so every step runs in exactly one shard, and `build` reads the combined result |
 | `packages_no_race` | light only | PR, push, light manual run | yes | a heavy run skips it: race jobs cover the same tests |
 | `ccore-equality-cgo` | heavy; light when scoped | every event | yes | light tier: the change touches the certified core |
 | `parity-cgo-exhaustive` | both (scoped) | PR, manual run, nightly | yes | the scope sets `run_exhaustive`: always on nightly and manual runs, path-scoped on a PR, never on a push |
