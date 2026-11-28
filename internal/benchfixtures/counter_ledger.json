@@ -1065,7 +1065,7 @@
       "fixture_sha256": "ccdf9a3671f4f291c653fce2ee409557cadddc893494c112ce49a1cf9c139917",
       "session_sha256": "b9cefc3950abd10a96cc068ecfc6f42c591268d5c67371c8bc6b1e2258f3eb73",
       "route": "candidate",
-      "decline_reason": "compact route error: parser-core phase zero: shared (450,365) live-link cap exceeded: 9 \u003e 8"
+      "decline_reason": "compact route error: parser-core phase zero: shared (450,365) live-link cap exceeded: 9 > 8"
     },
     {
       "language": "c",
@@ -5656,7 +5656,7 @@
       "fixture_sha256": "5d5a796cc5a47dfebc3b14cd6149686fb36b9799ee1a9e28262e8187c366dc3e",
       "session_sha256": "25feb4740c9b66b0f9dbdcf8f06e957b72eb3ba5b38efa103d84cf55deb3e5b1",
       "route": "candidate",
-      "decline_reason": "compact route error: parser-core phase zero: shared (10115,577) live-link cap exceeded: 9 \u003e 8"
+      "decline_reason": "compact route error: parser-core phase zero: shared (10115,577) live-link cap exceeded: 9 > 8"
     },
     {
       "language": "haskell",
@@ -12439,12 +12439,12 @@
           "route": "legacy_fallback",
           "decline_reason": "candidate_incremental_not_routed",
           "counters": {
-            "tokens": 148,
-            "new_nodes": 224,
-            "max_live_versions": 0,
+            "tokens": 25,
+            "new_nodes": 101,
+            "max_live_versions": 1,
             "multi_version_token_share_ppm": 0,
-            "reused_bytes": 0,
-            "block_splices": 0,
+            "reused_bytes": 352,
+            "block_splices": 123,
             "stop_reason": "accepted",
             "root_end": 2041,
             "input_bytes": 2041,
@@ -12461,7 +12461,7 @@
       "route": "default",
       "full": {
         "tokens": 148,
-        "new_nodes": 224,
+        "new_nodes": 1,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -12477,11 +12477,11 @@
           "kind": "insert",
           "route": "default",
           "counters": {
-            "tokens": 148,
-            "new_nodes": 224,
+            "tokens": 2,
+            "new_nodes": 1,
             "max_live_versions": 1,
             "multi_version_token_share_ppm": 0,
-            "reused_bytes": 0,
+            "reused_bytes": 746,
             "block_splices": 0,
             "stop_reason": "accepted",
             "root_end": 2041,
