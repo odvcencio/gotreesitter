@@ -101,7 +101,7 @@ var capabilities = [...]Capability{
 	{IncludedRanges, "included_ranges", false, "E-D2",
 		"Included ranges. Compact lexes the whole source and does not apply ranges."},
 	{Observer, "observer", false, "E-D3",
-		"A logger, a GLR trace, an ambiguity profile, or GOT_PARSE_PROGRESS events. Compact emits none of these events."},
+		"A logger, a GLR trace, an ambiguity profile, or GOT_PARSE_PROGRESS events. Compact emits none of these events. The C-faithful core serves a parser whose only observer is the logger (C ts_parser_set_logger), fed with the core's copy of C's log lines; the trace, the profile and the progress events describe the present engine's own loop and stay on it."},
 	{WorkLimits, "work_limits", false, "E-D4",
 		"Explicit ParseWorkLimits. Compact keeps separate work counters and must not spend work before a legacy limit trips."},
 	{ForestRoute, "forest_route", false, "E-D6",

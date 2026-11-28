@@ -13,7 +13,7 @@
 # parser_parse_cancellation_flag_set	72	0	0	0	0
 # parser_parse_memory_budget_set	72	0	0	0	0
 # parser_parse_work_limits_set	0	0	72	0	0
-# parser_parse_logger_set	0	0	72	0	0
+# parser_parse_logger_set	72	0	0	0	0
 # parser_parse_glr_trace_set	0	0	72	0	0
 # parser_parse_ambiguity_profile_set	0	0	72	0	0
 # parser_parse_cancelled_before_start	0	0	72	0	0
@@ -38,7 +38,7 @@ ada	parser_parse_timeout_set	core:fresh
 ada	parser_parse_cancellation_flag_set	core:fresh
 ada	parser_parse_memory_budget_set	core:fresh
 ada	parser_parse_work_limits_set	legacy:-
-ada	parser_parse_logger_set	legacy:-
+ada	parser_parse_logger_set	core:fresh
 ada	parser_parse_glr_trace_set	legacy:-
 ada	parser_parse_ambiguity_profile_set	legacy:-
 ada	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -63,7 +63,7 @@ bash	parser_parse_timeout_set	core:fresh
 bash	parser_parse_cancellation_flag_set	core:fresh
 bash	parser_parse_memory_budget_set	core:fresh
 bash	parser_parse_work_limits_set	legacy:-
-bash	parser_parse_logger_set	legacy:-
+bash	parser_parse_logger_set	core:fresh
 bash	parser_parse_glr_trace_set	legacy:-
 bash	parser_parse_ambiguity_profile_set	legacy:-
 bash	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -88,7 +88,7 @@ bass	parser_parse_timeout_set	core:fresh
 bass	parser_parse_cancellation_flag_set	core:fresh
 bass	parser_parse_memory_budget_set	core:fresh
 bass	parser_parse_work_limits_set	legacy:-
-bass	parser_parse_logger_set	legacy:-
+bass	parser_parse_logger_set	core:fresh
 bass	parser_parse_glr_trace_set	legacy:-
 bass	parser_parse_ambiguity_profile_set	legacy:-
 bass	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -113,7 +113,7 @@ bibtex	parser_parse_timeout_set	core:fresh
 bibtex	parser_parse_cancellation_flag_set	core:fresh
 bibtex	parser_parse_memory_budget_set	core:fresh
 bibtex	parser_parse_work_limits_set	legacy:-
-bibtex	parser_parse_logger_set	legacy:-
+bibtex	parser_parse_logger_set	core:fresh
 bibtex	parser_parse_glr_trace_set	legacy:-
 bibtex	parser_parse_ambiguity_profile_set	legacy:-
 bibtex	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -138,7 +138,7 @@ c	parser_parse_timeout_set	core:fresh
 c	parser_parse_cancellation_flag_set	core:fresh
 c	parser_parse_memory_budget_set	core:fresh
 c	parser_parse_work_limits_set	legacy:-
-c	parser_parse_logger_set	legacy:-
+c	parser_parse_logger_set	core:fresh
 c	parser_parse_glr_trace_set	legacy:-
 c	parser_parse_ambiguity_profile_set	legacy:-
 c	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -163,7 +163,7 @@ c_sharp	parser_parse_timeout_set	core:fresh
 c_sharp	parser_parse_cancellation_flag_set	core:fresh
 c_sharp	parser_parse_memory_budget_set	core:fresh
 c_sharp	parser_parse_work_limits_set	legacy:-
-c_sharp	parser_parse_logger_set	legacy:-
+c_sharp	parser_parse_logger_set	core:fresh
 c_sharp	parser_parse_glr_trace_set	legacy:-
 c_sharp	parser_parse_ambiguity_profile_set	legacy:-
 c_sharp	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -188,7 +188,7 @@ capnp	parser_parse_timeout_set	core:fresh
 capnp	parser_parse_cancellation_flag_set	core:fresh
 capnp	parser_parse_memory_budget_set	core:fresh
 capnp	parser_parse_work_limits_set	legacy:-
-capnp	parser_parse_logger_set	legacy:-
+capnp	parser_parse_logger_set	core:fresh
 capnp	parser_parse_glr_trace_set	legacy:-
 capnp	parser_parse_ambiguity_profile_set	legacy:-
 capnp	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -213,7 +213,7 @@ chatito	parser_parse_timeout_set	core:fresh
 chatito	parser_parse_cancellation_flag_set	core:fresh
 chatito	parser_parse_memory_budget_set	core:fresh
 chatito	parser_parse_work_limits_set	legacy:-
-chatito	parser_parse_logger_set	legacy:-
+chatito	parser_parse_logger_set	core:fresh
 chatito	parser_parse_glr_trace_set	legacy:-
 chatito	parser_parse_ambiguity_profile_set	legacy:-
 chatito	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -238,7 +238,7 @@ clojure	parser_parse_timeout_set	core:fresh
 clojure	parser_parse_cancellation_flag_set	core:fresh
 clojure	parser_parse_memory_budget_set	core:fresh
 clojure	parser_parse_work_limits_set	legacy:-
-clojure	parser_parse_logger_set	legacy:-
+clojure	parser_parse_logger_set	core:fresh
 clojure	parser_parse_glr_trace_set	legacy:-
 clojure	parser_parse_ambiguity_profile_set	legacy:-
 clojure	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -263,7 +263,7 @@ commonlisp	parser_parse_timeout_set	core:fresh
 commonlisp	parser_parse_cancellation_flag_set	core:fresh
 commonlisp	parser_parse_memory_budget_set	core:fresh
 commonlisp	parser_parse_work_limits_set	legacy:-
-commonlisp	parser_parse_logger_set	legacy:-
+commonlisp	parser_parse_logger_set	core:fresh
 commonlisp	parser_parse_glr_trace_set	legacy:-
 commonlisp	parser_parse_ambiguity_profile_set	legacy:-
 commonlisp	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -288,7 +288,7 @@ cpp	parser_parse_timeout_set	core:fresh
 cpp	parser_parse_cancellation_flag_set	core:fresh
 cpp	parser_parse_memory_budget_set	core:fresh
 cpp	parser_parse_work_limits_set	legacy:-
-cpp	parser_parse_logger_set	legacy:-
+cpp	parser_parse_logger_set	core:fresh
 cpp	parser_parse_glr_trace_set	legacy:-
 cpp	parser_parse_ambiguity_profile_set	legacy:-
 cpp	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -313,7 +313,7 @@ css	parser_parse_timeout_set	core:fresh
 css	parser_parse_cancellation_flag_set	core:fresh
 css	parser_parse_memory_budget_set	core:fresh
 css	parser_parse_work_limits_set	legacy:-
-css	parser_parse_logger_set	legacy:-
+css	parser_parse_logger_set	core:fresh
 css	parser_parse_glr_trace_set	legacy:-
 css	parser_parse_ambiguity_profile_set	legacy:-
 css	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -338,7 +338,7 @@ cue	parser_parse_timeout_set	core:fresh
 cue	parser_parse_cancellation_flag_set	core:fresh
 cue	parser_parse_memory_budget_set	core:fresh
 cue	parser_parse_work_limits_set	legacy:-
-cue	parser_parse_logger_set	legacy:-
+cue	parser_parse_logger_set	core:fresh
 cue	parser_parse_glr_trace_set	legacy:-
 cue	parser_parse_ambiguity_profile_set	legacy:-
 cue	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -363,7 +363,7 @@ cylc	parser_parse_timeout_set	core:fresh
 cylc	parser_parse_cancellation_flag_set	core:fresh
 cylc	parser_parse_memory_budget_set	core:fresh
 cylc	parser_parse_work_limits_set	legacy:-
-cylc	parser_parse_logger_set	legacy:-
+cylc	parser_parse_logger_set	core:fresh
 cylc	parser_parse_glr_trace_set	legacy:-
 cylc	parser_parse_ambiguity_profile_set	legacy:-
 cylc	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -388,7 +388,7 @@ dart	parser_parse_timeout_set	core:fresh
 dart	parser_parse_cancellation_flag_set	core:fresh
 dart	parser_parse_memory_budget_set	core:fresh
 dart	parser_parse_work_limits_set	legacy:-
-dart	parser_parse_logger_set	legacy:-
+dart	parser_parse_logger_set	core:fresh
 dart	parser_parse_glr_trace_set	legacy:-
 dart	parser_parse_ambiguity_profile_set	legacy:-
 dart	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -413,7 +413,7 @@ desktop	parser_parse_timeout_set	core:fresh
 desktop	parser_parse_cancellation_flag_set	core:fresh
 desktop	parser_parse_memory_budget_set	core:fresh
 desktop	parser_parse_work_limits_set	legacy:-
-desktop	parser_parse_logger_set	legacy:-
+desktop	parser_parse_logger_set	core:fresh
 desktop	parser_parse_glr_trace_set	legacy:-
 desktop	parser_parse_ambiguity_profile_set	legacy:-
 desktop	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -438,7 +438,7 @@ devicetree	parser_parse_timeout_set	core:fresh
 devicetree	parser_parse_cancellation_flag_set	core:fresh
 devicetree	parser_parse_memory_budget_set	core:fresh
 devicetree	parser_parse_work_limits_set	legacy:-
-devicetree	parser_parse_logger_set	legacy:-
+devicetree	parser_parse_logger_set	core:fresh
 devicetree	parser_parse_glr_trace_set	legacy:-
 devicetree	parser_parse_ambiguity_profile_set	legacy:-
 devicetree	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -463,7 +463,7 @@ diff	parser_parse_timeout_set	core:fresh
 diff	parser_parse_cancellation_flag_set	core:fresh
 diff	parser_parse_memory_budget_set	core:fresh
 diff	parser_parse_work_limits_set	legacy:-
-diff	parser_parse_logger_set	legacy:-
+diff	parser_parse_logger_set	core:fresh
 diff	parser_parse_glr_trace_set	legacy:-
 diff	parser_parse_ambiguity_profile_set	legacy:-
 diff	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -488,7 +488,7 @@ dockerfile	parser_parse_timeout_set	core:fresh
 dockerfile	parser_parse_cancellation_flag_set	core:fresh
 dockerfile	parser_parse_memory_budget_set	core:fresh
 dockerfile	parser_parse_work_limits_set	legacy:-
-dockerfile	parser_parse_logger_set	legacy:-
+dockerfile	parser_parse_logger_set	core:fresh
 dockerfile	parser_parse_glr_trace_set	legacy:-
 dockerfile	parser_parse_ambiguity_profile_set	legacy:-
 dockerfile	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -513,7 +513,7 @@ dtd	parser_parse_timeout_set	core:fresh
 dtd	parser_parse_cancellation_flag_set	core:fresh
 dtd	parser_parse_memory_budget_set	core:fresh
 dtd	parser_parse_work_limits_set	legacy:-
-dtd	parser_parse_logger_set	legacy:-
+dtd	parser_parse_logger_set	core:fresh
 dtd	parser_parse_glr_trace_set	legacy:-
 dtd	parser_parse_ambiguity_profile_set	legacy:-
 dtd	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -538,7 +538,7 @@ ebnf	parser_parse_timeout_set	core:fresh
 ebnf	parser_parse_cancellation_flag_set	core:fresh
 ebnf	parser_parse_memory_budget_set	core:fresh
 ebnf	parser_parse_work_limits_set	legacy:-
-ebnf	parser_parse_logger_set	legacy:-
+ebnf	parser_parse_logger_set	core:fresh
 ebnf	parser_parse_glr_trace_set	legacy:-
 ebnf	parser_parse_ambiguity_profile_set	legacy:-
 ebnf	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -563,7 +563,7 @@ editorconfig	parser_parse_timeout_set	core:fresh
 editorconfig	parser_parse_cancellation_flag_set	core:fresh
 editorconfig	parser_parse_memory_budget_set	core:fresh
 editorconfig	parser_parse_work_limits_set	legacy:-
-editorconfig	parser_parse_logger_set	legacy:-
+editorconfig	parser_parse_logger_set	core:fresh
 editorconfig	parser_parse_glr_trace_set	legacy:-
 editorconfig	parser_parse_ambiguity_profile_set	legacy:-
 editorconfig	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -588,7 +588,7 @@ elisp	parser_parse_timeout_set	core:fresh
 elisp	parser_parse_cancellation_flag_set	core:fresh
 elisp	parser_parse_memory_budget_set	core:fresh
 elisp	parser_parse_work_limits_set	legacy:-
-elisp	parser_parse_logger_set	legacy:-
+elisp	parser_parse_logger_set	core:fresh
 elisp	parser_parse_glr_trace_set	legacy:-
 elisp	parser_parse_ambiguity_profile_set	legacy:-
 elisp	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -613,7 +613,7 @@ elixir	parser_parse_timeout_set	core:fresh
 elixir	parser_parse_cancellation_flag_set	core:fresh
 elixir	parser_parse_memory_budget_set	core:fresh
 elixir	parser_parse_work_limits_set	legacy:-
-elixir	parser_parse_logger_set	legacy:-
+elixir	parser_parse_logger_set	core:fresh
 elixir	parser_parse_glr_trace_set	legacy:-
 elixir	parser_parse_ambiguity_profile_set	legacy:-
 elixir	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -638,7 +638,7 @@ embedded_template	parser_parse_timeout_set	core:fresh
 embedded_template	parser_parse_cancellation_flag_set	core:fresh
 embedded_template	parser_parse_memory_budget_set	core:fresh
 embedded_template	parser_parse_work_limits_set	legacy:-
-embedded_template	parser_parse_logger_set	legacy:-
+embedded_template	parser_parse_logger_set	core:fresh
 embedded_template	parser_parse_glr_trace_set	legacy:-
 embedded_template	parser_parse_ambiguity_profile_set	legacy:-
 embedded_template	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -663,7 +663,7 @@ erlang	parser_parse_timeout_set	core:fresh
 erlang	parser_parse_cancellation_flag_set	core:fresh
 erlang	parser_parse_memory_budget_set	core:fresh
 erlang	parser_parse_work_limits_set	legacy:-
-erlang	parser_parse_logger_set	legacy:-
+erlang	parser_parse_logger_set	core:fresh
 erlang	parser_parse_glr_trace_set	legacy:-
 erlang	parser_parse_ambiguity_profile_set	legacy:-
 erlang	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -688,7 +688,7 @@ faust	parser_parse_timeout_set	core:fresh
 faust	parser_parse_cancellation_flag_set	core:fresh
 faust	parser_parse_memory_budget_set	core:fresh
 faust	parser_parse_work_limits_set	legacy:-
-faust	parser_parse_logger_set	legacy:-
+faust	parser_parse_logger_set	core:fresh
 faust	parser_parse_glr_trace_set	legacy:-
 faust	parser_parse_ambiguity_profile_set	legacy:-
 faust	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -713,7 +713,7 @@ fortran	parser_parse_timeout_set	core:fresh
 fortran	parser_parse_cancellation_flag_set	core:fresh
 fortran	parser_parse_memory_budget_set	core:fresh
 fortran	parser_parse_work_limits_set	legacy:-
-fortran	parser_parse_logger_set	legacy:-
+fortran	parser_parse_logger_set	core:fresh
 fortran	parser_parse_glr_trace_set	legacy:-
 fortran	parser_parse_ambiguity_profile_set	legacy:-
 fortran	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -738,7 +738,7 @@ git_config	parser_parse_timeout_set	core:fresh
 git_config	parser_parse_cancellation_flag_set	core:fresh
 git_config	parser_parse_memory_budget_set	core:fresh
 git_config	parser_parse_work_limits_set	legacy:-
-git_config	parser_parse_logger_set	legacy:-
+git_config	parser_parse_logger_set	core:fresh
 git_config	parser_parse_glr_trace_set	legacy:-
 git_config	parser_parse_ambiguity_profile_set	legacy:-
 git_config	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -763,7 +763,7 @@ gitcommit	parser_parse_timeout_set	core:fresh
 gitcommit	parser_parse_cancellation_flag_set	core:fresh
 gitcommit	parser_parse_memory_budget_set	core:fresh
 gitcommit	parser_parse_work_limits_set	legacy:-
-gitcommit	parser_parse_logger_set	legacy:-
+gitcommit	parser_parse_logger_set	core:fresh
 gitcommit	parser_parse_glr_trace_set	legacy:-
 gitcommit	parser_parse_ambiguity_profile_set	legacy:-
 gitcommit	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -788,7 +788,7 @@ go	parser_parse_timeout_set	core:fresh
 go	parser_parse_cancellation_flag_set	core:fresh
 go	parser_parse_memory_budget_set	core:fresh
 go	parser_parse_work_limits_set	legacy:-
-go	parser_parse_logger_set	legacy:-
+go	parser_parse_logger_set	core:fresh
 go	parser_parse_glr_trace_set	legacy:-
 go	parser_parse_ambiguity_profile_set	legacy:-
 go	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -813,7 +813,7 @@ gomod	parser_parse_timeout_set	core:fresh
 gomod	parser_parse_cancellation_flag_set	core:fresh
 gomod	parser_parse_memory_budget_set	core:fresh
 gomod	parser_parse_work_limits_set	legacy:-
-gomod	parser_parse_logger_set	legacy:-
+gomod	parser_parse_logger_set	core:fresh
 gomod	parser_parse_glr_trace_set	legacy:-
 gomod	parser_parse_ambiguity_profile_set	legacy:-
 gomod	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -838,7 +838,7 @@ graphql	parser_parse_timeout_set	core:fresh
 graphql	parser_parse_cancellation_flag_set	core:fresh
 graphql	parser_parse_memory_budget_set	core:fresh
 graphql	parser_parse_work_limits_set	legacy:-
-graphql	parser_parse_logger_set	legacy:-
+graphql	parser_parse_logger_set	core:fresh
 graphql	parser_parse_glr_trace_set	legacy:-
 graphql	parser_parse_ambiguity_profile_set	legacy:-
 graphql	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -863,7 +863,7 @@ groovy	parser_parse_timeout_set	core:fresh
 groovy	parser_parse_cancellation_flag_set	core:fresh
 groovy	parser_parse_memory_budget_set	core:fresh
 groovy	parser_parse_work_limits_set	legacy:-
-groovy	parser_parse_logger_set	legacy:-
+groovy	parser_parse_logger_set	core:fresh
 groovy	parser_parse_glr_trace_set	legacy:-
 groovy	parser_parse_ambiguity_profile_set	legacy:-
 groovy	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -888,7 +888,7 @@ haxe	parser_parse_timeout_set	core:fresh
 haxe	parser_parse_cancellation_flag_set	core:fresh
 haxe	parser_parse_memory_budget_set	core:fresh
 haxe	parser_parse_work_limits_set	legacy:-
-haxe	parser_parse_logger_set	legacy:-
+haxe	parser_parse_logger_set	core:fresh
 haxe	parser_parse_glr_trace_set	legacy:-
 haxe	parser_parse_ambiguity_profile_set	legacy:-
 haxe	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -913,7 +913,7 @@ hcl	parser_parse_timeout_set	core:fresh
 hcl	parser_parse_cancellation_flag_set	core:fresh
 hcl	parser_parse_memory_budget_set	core:fresh
 hcl	parser_parse_work_limits_set	legacy:-
-hcl	parser_parse_logger_set	legacy:-
+hcl	parser_parse_logger_set	core:fresh
 hcl	parser_parse_glr_trace_set	legacy:-
 hcl	parser_parse_ambiguity_profile_set	legacy:-
 hcl	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -938,7 +938,7 @@ html	parser_parse_timeout_set	core:fresh
 html	parser_parse_cancellation_flag_set	core:fresh
 html	parser_parse_memory_budget_set	core:fresh
 html	parser_parse_work_limits_set	legacy:-
-html	parser_parse_logger_set	legacy:-
+html	parser_parse_logger_set	core:fresh
 html	parser_parse_glr_trace_set	legacy:-
 html	parser_parse_ambiguity_profile_set	legacy:-
 html	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -963,7 +963,7 @@ ini	parser_parse_timeout_set	core:fresh
 ini	parser_parse_cancellation_flag_set	core:fresh
 ini	parser_parse_memory_budget_set	core:fresh
 ini	parser_parse_work_limits_set	legacy:-
-ini	parser_parse_logger_set	legacy:-
+ini	parser_parse_logger_set	core:fresh
 ini	parser_parse_glr_trace_set	legacy:-
 ini	parser_parse_ambiguity_profile_set	legacy:-
 ini	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -988,7 +988,7 @@ janet	parser_parse_timeout_set	core:fresh
 janet	parser_parse_cancellation_flag_set	core:fresh
 janet	parser_parse_memory_budget_set	core:fresh
 janet	parser_parse_work_limits_set	legacy:-
-janet	parser_parse_logger_set	legacy:-
+janet	parser_parse_logger_set	core:fresh
 janet	parser_parse_glr_trace_set	legacy:-
 janet	parser_parse_ambiguity_profile_set	legacy:-
 janet	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -1013,7 +1013,7 @@ java	parser_parse_timeout_set	core:fresh
 java	parser_parse_cancellation_flag_set	core:fresh
 java	parser_parse_memory_budget_set	core:fresh
 java	parser_parse_work_limits_set	legacy:-
-java	parser_parse_logger_set	legacy:-
+java	parser_parse_logger_set	core:fresh
 java	parser_parse_glr_trace_set	legacy:-
 java	parser_parse_ambiguity_profile_set	legacy:-
 java	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -1038,7 +1038,7 @@ javascript	parser_parse_timeout_set	core:fresh
 javascript	parser_parse_cancellation_flag_set	core:fresh
 javascript	parser_parse_memory_budget_set	core:fresh
 javascript	parser_parse_work_limits_set	legacy:-
-javascript	parser_parse_logger_set	legacy:-
+javascript	parser_parse_logger_set	core:fresh
 javascript	parser_parse_glr_trace_set	legacy:-
 javascript	parser_parse_ambiguity_profile_set	legacy:-
 javascript	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -1063,7 +1063,7 @@ json	parser_parse_timeout_set	core:fresh
 json	parser_parse_cancellation_flag_set	core:fresh
 json	parser_parse_memory_budget_set	core:fresh
 json	parser_parse_work_limits_set	legacy:-
-json	parser_parse_logger_set	legacy:-
+json	parser_parse_logger_set	core:fresh
 json	parser_parse_glr_trace_set	legacy:-
 json	parser_parse_ambiguity_profile_set	legacy:-
 json	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -1088,7 +1088,7 @@ kconfig	parser_parse_timeout_set	core:fresh
 kconfig	parser_parse_cancellation_flag_set	core:fresh
 kconfig	parser_parse_memory_budget_set	core:fresh
 kconfig	parser_parse_work_limits_set	legacy:-
-kconfig	parser_parse_logger_set	legacy:-
+kconfig	parser_parse_logger_set	core:fresh
 kconfig	parser_parse_glr_trace_set	legacy:-
 kconfig	parser_parse_ambiguity_profile_set	legacy:-
 kconfig	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -1113,7 +1113,7 @@ kotlin	parser_parse_timeout_set	core:fresh
 kotlin	parser_parse_cancellation_flag_set	core:fresh
 kotlin	parser_parse_memory_budget_set	core:fresh
 kotlin	parser_parse_work_limits_set	legacy:-
-kotlin	parser_parse_logger_set	legacy:-
+kotlin	parser_parse_logger_set	core:fresh
 kotlin	parser_parse_glr_trace_set	legacy:-
 kotlin	parser_parse_ambiguity_profile_set	legacy:-
 kotlin	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -1138,7 +1138,7 @@ less	parser_parse_timeout_set	core:fresh
 less	parser_parse_cancellation_flag_set	core:fresh
 less	parser_parse_memory_budget_set	core:fresh
 less	parser_parse_work_limits_set	legacy:-
-less	parser_parse_logger_set	legacy:-
+less	parser_parse_logger_set	core:fresh
 less	parser_parse_glr_trace_set	legacy:-
 less	parser_parse_ambiguity_profile_set	legacy:-
 less	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -1163,7 +1163,7 @@ lua	parser_parse_timeout_set	core:fresh
 lua	parser_parse_cancellation_flag_set	core:fresh
 lua	parser_parse_memory_budget_set	core:fresh
 lua	parser_parse_work_limits_set	legacy:-
-lua	parser_parse_logger_set	legacy:-
+lua	parser_parse_logger_set	core:fresh
 lua	parser_parse_glr_trace_set	legacy:-
 lua	parser_parse_ambiguity_profile_set	legacy:-
 lua	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -1188,7 +1188,7 @@ make	parser_parse_timeout_set	core:fresh
 make	parser_parse_cancellation_flag_set	core:fresh
 make	parser_parse_memory_budget_set	core:fresh
 make	parser_parse_work_limits_set	legacy:-
-make	parser_parse_logger_set	legacy:-
+make	parser_parse_logger_set	core:fresh
 make	parser_parse_glr_trace_set	legacy:-
 make	parser_parse_ambiguity_profile_set	legacy:-
 make	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -1213,7 +1213,7 @@ markdown	parser_parse_timeout_set	core:fresh
 markdown	parser_parse_cancellation_flag_set	core:fresh
 markdown	parser_parse_memory_budget_set	core:fresh
 markdown	parser_parse_work_limits_set	legacy:-
-markdown	parser_parse_logger_set	legacy:-
+markdown	parser_parse_logger_set	core:fresh
 markdown	parser_parse_glr_trace_set	legacy:-
 markdown	parser_parse_ambiguity_profile_set	legacy:-
 markdown	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -1238,7 +1238,7 @@ meson	parser_parse_timeout_set	core:fresh
 meson	parser_parse_cancellation_flag_set	core:fresh
 meson	parser_parse_memory_budget_set	core:fresh
 meson	parser_parse_work_limits_set	legacy:-
-meson	parser_parse_logger_set	legacy:-
+meson	parser_parse_logger_set	core:fresh
 meson	parser_parse_glr_trace_set	legacy:-
 meson	parser_parse_ambiguity_profile_set	legacy:-
 meson	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -1263,7 +1263,7 @@ objc	parser_parse_timeout_set	core:fresh
 objc	parser_parse_cancellation_flag_set	core:fresh
 objc	parser_parse_memory_budget_set	core:fresh
 objc	parser_parse_work_limits_set	legacy:-
-objc	parser_parse_logger_set	legacy:-
+objc	parser_parse_logger_set	core:fresh
 objc	parser_parse_glr_trace_set	legacy:-
 objc	parser_parse_ambiguity_profile_set	legacy:-
 objc	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -1288,7 +1288,7 @@ ocaml	parser_parse_timeout_set	core:fresh
 ocaml	parser_parse_cancellation_flag_set	core:fresh
 ocaml	parser_parse_memory_budget_set	core:fresh
 ocaml	parser_parse_work_limits_set	legacy:-
-ocaml	parser_parse_logger_set	legacy:-
+ocaml	parser_parse_logger_set	core:fresh
 ocaml	parser_parse_glr_trace_set	legacy:-
 ocaml	parser_parse_ambiguity_profile_set	legacy:-
 ocaml	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -1313,7 +1313,7 @@ odin	parser_parse_timeout_set	core:fresh
 odin	parser_parse_cancellation_flag_set	core:fresh
 odin	parser_parse_memory_budget_set	core:fresh
 odin	parser_parse_work_limits_set	legacy:-
-odin	parser_parse_logger_set	legacy:-
+odin	parser_parse_logger_set	core:fresh
 odin	parser_parse_glr_trace_set	legacy:-
 odin	parser_parse_ambiguity_profile_set	legacy:-
 odin	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -1338,7 +1338,7 @@ org	parser_parse_timeout_set	core:fresh
 org	parser_parse_cancellation_flag_set	core:fresh
 org	parser_parse_memory_budget_set	core:fresh
 org	parser_parse_work_limits_set	legacy:-
-org	parser_parse_logger_set	legacy:-
+org	parser_parse_logger_set	core:fresh
 org	parser_parse_glr_trace_set	legacy:-
 org	parser_parse_ambiguity_profile_set	legacy:-
 org	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -1363,7 +1363,7 @@ php	parser_parse_timeout_set	core:fresh
 php	parser_parse_cancellation_flag_set	core:fresh
 php	parser_parse_memory_budget_set	core:fresh
 php	parser_parse_work_limits_set	legacy:-
-php	parser_parse_logger_set	legacy:-
+php	parser_parse_logger_set	core:fresh
 php	parser_parse_glr_trace_set	legacy:-
 php	parser_parse_ambiguity_profile_set	legacy:-
 php	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -1388,7 +1388,7 @@ pkl	parser_parse_timeout_set	core:fresh
 pkl	parser_parse_cancellation_flag_set	core:fresh
 pkl	parser_parse_memory_budget_set	core:fresh
 pkl	parser_parse_work_limits_set	legacy:-
-pkl	parser_parse_logger_set	legacy:-
+pkl	parser_parse_logger_set	core:fresh
 pkl	parser_parse_glr_trace_set	legacy:-
 pkl	parser_parse_ambiguity_profile_set	legacy:-
 pkl	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -1413,7 +1413,7 @@ proto	parser_parse_timeout_set	core:fresh
 proto	parser_parse_cancellation_flag_set	core:fresh
 proto	parser_parse_memory_budget_set	core:fresh
 proto	parser_parse_work_limits_set	legacy:-
-proto	parser_parse_logger_set	legacy:-
+proto	parser_parse_logger_set	core:fresh
 proto	parser_parse_glr_trace_set	legacy:-
 proto	parser_parse_ambiguity_profile_set	legacy:-
 proto	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -1438,7 +1438,7 @@ puppet	parser_parse_timeout_set	core:fresh
 puppet	parser_parse_cancellation_flag_set	core:fresh
 puppet	parser_parse_memory_budget_set	core:fresh
 puppet	parser_parse_work_limits_set	legacy:-
-puppet	parser_parse_logger_set	legacy:-
+puppet	parser_parse_logger_set	core:fresh
 puppet	parser_parse_glr_trace_set	legacy:-
 puppet	parser_parse_ambiguity_profile_set	legacy:-
 puppet	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -1463,7 +1463,7 @@ python	parser_parse_timeout_set	core:fresh
 python	parser_parse_cancellation_flag_set	core:fresh
 python	parser_parse_memory_budget_set	core:fresh
 python	parser_parse_work_limits_set	legacy:-
-python	parser_parse_logger_set	legacy:-
+python	parser_parse_logger_set	core:fresh
 python	parser_parse_glr_trace_set	legacy:-
 python	parser_parse_ambiguity_profile_set	legacy:-
 python	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -1488,7 +1488,7 @@ ql	parser_parse_timeout_set	core:fresh
 ql	parser_parse_cancellation_flag_set	core:fresh
 ql	parser_parse_memory_budget_set	core:fresh
 ql	parser_parse_work_limits_set	legacy:-
-ql	parser_parse_logger_set	legacy:-
+ql	parser_parse_logger_set	core:fresh
 ql	parser_parse_glr_trace_set	legacy:-
 ql	parser_parse_ambiguity_profile_set	legacy:-
 ql	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -1513,7 +1513,7 @@ r	parser_parse_timeout_set	core:fresh
 r	parser_parse_cancellation_flag_set	core:fresh
 r	parser_parse_memory_budget_set	core:fresh
 r	parser_parse_work_limits_set	legacy:-
-r	parser_parse_logger_set	legacy:-
+r	parser_parse_logger_set	core:fresh
 r	parser_parse_glr_trace_set	legacy:-
 r	parser_parse_ambiguity_profile_set	legacy:-
 r	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -1538,7 +1538,7 @@ ruby	parser_parse_timeout_set	core:fresh
 ruby	parser_parse_cancellation_flag_set	core:fresh
 ruby	parser_parse_memory_budget_set	core:fresh
 ruby	parser_parse_work_limits_set	legacy:-
-ruby	parser_parse_logger_set	legacy:-
+ruby	parser_parse_logger_set	core:fresh
 ruby	parser_parse_glr_trace_set	legacy:-
 ruby	parser_parse_ambiguity_profile_set	legacy:-
 ruby	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -1563,7 +1563,7 @@ rust	parser_parse_timeout_set	core:fresh
 rust	parser_parse_cancellation_flag_set	core:fresh
 rust	parser_parse_memory_budget_set	core:fresh
 rust	parser_parse_work_limits_set	legacy:-
-rust	parser_parse_logger_set	legacy:-
+rust	parser_parse_logger_set	core:fresh
 rust	parser_parse_glr_trace_set	legacy:-
 rust	parser_parse_ambiguity_profile_set	legacy:-
 rust	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -1588,7 +1588,7 @@ solidity	parser_parse_timeout_set	core:fresh
 solidity	parser_parse_cancellation_flag_set	core:fresh
 solidity	parser_parse_memory_budget_set	core:fresh
 solidity	parser_parse_work_limits_set	legacy:-
-solidity	parser_parse_logger_set	legacy:-
+solidity	parser_parse_logger_set	core:fresh
 solidity	parser_parse_glr_trace_set	legacy:-
 solidity	parser_parse_ambiguity_profile_set	legacy:-
 solidity	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -1613,7 +1613,7 @@ ssh_config	parser_parse_timeout_set	core:fresh
 ssh_config	parser_parse_cancellation_flag_set	core:fresh
 ssh_config	parser_parse_memory_budget_set	core:fresh
 ssh_config	parser_parse_work_limits_set	legacy:-
-ssh_config	parser_parse_logger_set	legacy:-
+ssh_config	parser_parse_logger_set	core:fresh
 ssh_config	parser_parse_glr_trace_set	legacy:-
 ssh_config	parser_parse_ambiguity_profile_set	legacy:-
 ssh_config	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -1638,7 +1638,7 @@ tablegen	parser_parse_timeout_set	core:fresh
 tablegen	parser_parse_cancellation_flag_set	core:fresh
 tablegen	parser_parse_memory_budget_set	core:fresh
 tablegen	parser_parse_work_limits_set	legacy:-
-tablegen	parser_parse_logger_set	legacy:-
+tablegen	parser_parse_logger_set	core:fresh
 tablegen	parser_parse_glr_trace_set	legacy:-
 tablegen	parser_parse_ambiguity_profile_set	legacy:-
 tablegen	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -1663,7 +1663,7 @@ textproto	parser_parse_timeout_set	core:fresh
 textproto	parser_parse_cancellation_flag_set	core:fresh
 textproto	parser_parse_memory_budget_set	core:fresh
 textproto	parser_parse_work_limits_set	legacy:-
-textproto	parser_parse_logger_set	legacy:-
+textproto	parser_parse_logger_set	core:fresh
 textproto	parser_parse_glr_trace_set	legacy:-
 textproto	parser_parse_ambiguity_profile_set	legacy:-
 textproto	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -1688,7 +1688,7 @@ todotxt	parser_parse_timeout_set	core:fresh
 todotxt	parser_parse_cancellation_flag_set	core:fresh
 todotxt	parser_parse_memory_budget_set	core:fresh
 todotxt	parser_parse_work_limits_set	legacy:-
-todotxt	parser_parse_logger_set	legacy:-
+todotxt	parser_parse_logger_set	core:fresh
 todotxt	parser_parse_glr_trace_set	legacy:-
 todotxt	parser_parse_ambiguity_profile_set	legacy:-
 todotxt	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -1713,7 +1713,7 @@ toml	parser_parse_timeout_set	core:fresh
 toml	parser_parse_cancellation_flag_set	core:fresh
 toml	parser_parse_memory_budget_set	core:fresh
 toml	parser_parse_work_limits_set	legacy:-
-toml	parser_parse_logger_set	legacy:-
+toml	parser_parse_logger_set	core:fresh
 toml	parser_parse_glr_trace_set	legacy:-
 toml	parser_parse_ambiguity_profile_set	legacy:-
 toml	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -1738,7 +1738,7 @@ tsx	parser_parse_timeout_set	core:fresh
 tsx	parser_parse_cancellation_flag_set	core:fresh
 tsx	parser_parse_memory_budget_set	core:fresh
 tsx	parser_parse_work_limits_set	legacy:-
-tsx	parser_parse_logger_set	legacy:-
+tsx	parser_parse_logger_set	core:fresh
 tsx	parser_parse_glr_trace_set	legacy:-
 tsx	parser_parse_ambiguity_profile_set	legacy:-
 tsx	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -1763,7 +1763,7 @@ typescript	parser_parse_timeout_set	core:fresh
 typescript	parser_parse_cancellation_flag_set	core:fresh
 typescript	parser_parse_memory_budget_set	core:fresh
 typescript	parser_parse_work_limits_set	legacy:-
-typescript	parser_parse_logger_set	legacy:-
+typescript	parser_parse_logger_set	core:fresh
 typescript	parser_parse_glr_trace_set	legacy:-
 typescript	parser_parse_ambiguity_profile_set	legacy:-
 typescript	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -1788,7 +1788,7 @@ yaml	parser_parse_timeout_set	core:fresh
 yaml	parser_parse_cancellation_flag_set	core:fresh
 yaml	parser_parse_memory_budget_set	core:fresh
 yaml	parser_parse_work_limits_set	legacy:-
-yaml	parser_parse_logger_set	legacy:-
+yaml	parser_parse_logger_set	core:fresh
 yaml	parser_parse_glr_trace_set	legacy:-
 yaml	parser_parse_ambiguity_profile_set	legacy:-
 yaml	parser_parse_cancelled_before_start	legacy:stop_cancelled
@@ -1813,7 +1813,7 @@ zig	parser_parse_timeout_set	core:fresh
 zig	parser_parse_cancellation_flag_set	core:fresh
 zig	parser_parse_memory_budget_set	core:fresh
 zig	parser_parse_work_limits_set	legacy:-
-zig	parser_parse_logger_set	legacy:-
+zig	parser_parse_logger_set	core:fresh
 zig	parser_parse_glr_trace_set	legacy:-
 zig	parser_parse_ambiguity_profile_set	legacy:-
 zig	parser_parse_cancelled_before_start	legacy:stop_cancelled
