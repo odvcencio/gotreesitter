@@ -3,23 +3,23 @@
 # legacy:<decline reasons>, '-' when no decline counter moved (the core was not asked).
 # Grammars without a registered token source use an end-of-input stub: the route is chosen before a token is read.
 # entry_point	core	compact	legacy	skip	error
-# parser_parse	71	0	0	0	0
-# parser_parse_strict	71	0	0	0	0
-# parser_parse_utf16	71	0	0	0	0
-# parser_parse_token_source	3	0	68	0	0
-# parser_parse_token_source_factory	3	0	68	0	0
-# parser_parse_forest_experimental	1	0	70	0	0
-# parser_incremental_clean_edit	60	0	0	11	0
-# parser_incremental_with_old_tree_option	60	0	0	11	0
-# parser_incremental_token_source	2	0	58	11	0
-# parser_incremental_edit_to_error	56	0	0	15	0
-# parser_incremental_edit_from_error	56	0	0	15	0
-# parser_included_ranges_parse	0	0	71	0	0
-# parser_included_ranges_incremental	0	0	71	0	0
-# lang_entry_parse	71	0	0	0	0
-# lang_entry_parse_context	71	0	0	0	0
-# highlighter_highlight	71	0	0	0	0
-# highlighter_incremental	60	0	0	11	0
+# parser_parse	72	0	0	0	0
+# parser_parse_strict	72	0	0	0	0
+# parser_parse_utf16	72	0	0	0	0
+# parser_parse_token_source	3	0	69	0	0
+# parser_parse_token_source_factory	3	0	69	0	0
+# parser_parse_forest_experimental	1	0	71	0	0
+# parser_incremental_clean_edit	60	0	0	12	0
+# parser_incremental_with_old_tree_option	60	0	0	12	0
+# parser_incremental_token_source	2	0	58	12	0
+# parser_incremental_edit_to_error	56	0	0	16	0
+# parser_incremental_edit_from_error	56	0	0	16	0
+# parser_included_ranges_parse	0	0	72	0	0
+# parser_included_ranges_incremental	0	0	72	0	0
+# lang_entry_parse	72	0	0	0	0
+# lang_entry_parse_context	72	0	0	0	0
+# highlighter_highlight	72	0	0	0	0
+# highlighter_incremental	60	0	0	12	0
 ada	parser_parse	core:fresh
 ada	parser_parse_strict	core:fresh
 ada	parser_parse_utf16	core:fresh
@@ -1057,6 +1057,23 @@ rust	lang_entry_parse	core:fresh
 rust	lang_entry_parse_context	core:fresh
 rust	highlighter_highlight	core:fresh
 rust	highlighter_incremental	core:incr
+scss	parser_parse	core:fresh
+scss	parser_parse_strict	core:fresh
+scss	parser_parse_utf16	core:fresh
+scss	parser_parse_token_source	legacy:-
+scss	parser_parse_token_source_factory	legacy:-
+scss	parser_parse_forest_experimental	legacy:-
+scss	parser_incremental_clean_edit	skip:base_has_error
+scss	parser_incremental_with_old_tree_option	skip:base_has_error
+scss	parser_incremental_token_source	skip:base_has_error
+scss	parser_incremental_edit_to_error	skip:base_has_error
+scss	parser_incremental_edit_from_error	skip:base_has_error
+scss	parser_included_ranges_parse	legacy:included_ranges
+scss	parser_included_ranges_incremental	legacy:included_ranges
+scss	lang_entry_parse	core:fresh
+scss	lang_entry_parse_context	core:fresh
+scss	highlighter_highlight	core:fresh
+scss	highlighter_incremental	skip:base_has_error
 solidity	parser_parse	core:fresh
 solidity	parser_parse_strict	core:fresh
 solidity	parser_parse_utf16	core:fresh
