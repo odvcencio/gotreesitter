@@ -2,6 +2,7 @@ package parse_test
 
 import (
 	"bytes"
+	"github.com/odvcencio/gotreesitter/internal/frozengo"
 	"os"
 	"testing"
 
@@ -223,7 +224,9 @@ func TestIncludedRangesGoIncrementalKeepsSelectedStart(t *testing.T) {
 // recovery, the member starts rewriting the tree again and the assertion
 // below catches it.
 func TestIncludedRangesGoArmMemberNowInert(t *testing.T) {
-	lang := grammars.GoLanguage()
+	// The test watches the older engine's census receipts, so it runs on the
+	// frozen artifact; the shipped Go tables serve ranges on the core.
+	lang := frozengo.Language()
 	if lang == nil {
 		t.Skip("go grammar unavailable")
 	}
