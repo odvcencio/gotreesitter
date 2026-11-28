@@ -29,9 +29,10 @@ func TestParitySwiftHiddenFieldProjectionDeepDigest(t *testing.T) {
 			source: "protocol P {\n  associatedtype Stride: SignedNumeric\n}\n",
 		},
 		{
-			name:      "issue-577-lifetime-attribute",
-			source:    "struct S {\n  @lifetime(copy value)\n  public init(_ value: Int) {}\n}\n",
-			wantError: true,
+			// tree-sitter-swift 0.7.4 added the `copy` argument of the
+			// lifetime attribute (#577): C parses it without an error.
+			name:   "issue-577-lifetime-attribute",
+			source: "struct S {\n  @lifetime(copy value)\n  public init(_ value: Int) {}\n}\n",
 		},
 	}
 
