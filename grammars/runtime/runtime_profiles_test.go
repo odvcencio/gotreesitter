@@ -21,7 +21,6 @@ func TestBuiltinExternalScannerRetryProfilesAttach(t *testing.T) {
 		{name: "kotlin", load: KotlinLanguage},
 		{name: "matlab", load: MatlabLanguage},
 		{name: "python", load: PythonLanguage},
-		{name: "swift", load: SwiftLanguage},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -240,9 +239,11 @@ func TestBuiltinRuntimeProfilesStayNarrow(t *testing.T) {
 	// The locked fresh set improves from 3/4 to 4/4 without counter changes.
 	// 60 adds TSX's exact-blob conflict-action priority grant (#1443),
 	// without enabling its broader packed-reduction transaction ordering.
+	// 58 removes the Swift entry: it was bound to the earlier Swift tables, and
+	// the table-built blob does not match it (its ERROR row is already complete).
 	// 59 removes the YAML recover_eof entry: it was bound to the earlier YAML
 	// tables, and the shipped yaml-core blob never matched it.
-	if got, want := len(builtinLanguageRuntimeProfiles), 59; got != want {
+	if got, want := len(builtinLanguageRuntimeProfiles), 58; got != want {
 		t.Fatalf("builtinLanguageRuntimeProfiles has %d entries, want %d", got, want)
 	}
 	lang := &gotreesitter.Language{ExternalScanner: KotlinExternalScanner{}}
@@ -1126,7 +1127,6 @@ func TestBuiltinCompleteAcceptedErrorRetryProfilesAttach(t *testing.T) {
 		{name: "odin", load: OdinLanguage},
 		{name: "rego", load: RegoLanguage},
 		{name: "scss", load: ScssLanguage},
-		{name: "swift", load: SwiftLanguage},
 		{name: "tcl", load: TclLanguage},
 		{name: "v", load: VLanguage},
 	}
@@ -1140,9 +1140,6 @@ func TestBuiltinCompleteAcceptedErrorRetryProfilesAttach(t *testing.T) {
 				}
 			} else if !profile.SkipCompleteAcceptedErrorRetry {
 				t.Fatalf("FullParseAcceptedErrorRetryProfile = %+v, want skip-complete certification", profile)
-			}
-			if tt.name == "swift" && profile.SkipCompleteMaxEntryScratchPeak != 3*64*1024 {
-				t.Fatalf("FullParseAcceptedErrorRetryProfile = %+v, want first-growth entry-scratch ceiling", profile)
 			}
 			if tt.name == "meson" && profile.SkipCompleteMinSourceBytes != 2*1024 {
 				t.Fatalf("FullParseAcceptedErrorRetryProfile = %+v, want %d-byte skip minimum", profile, 2*1024)
@@ -1229,7 +1226,6 @@ func TestBuiltinExternalScannerRetryProfilesRequireCertifiedBlob(t *testing.T) {
 		{name: "crystal", scanner: CrystalExternalScanner{}},
 		{name: "kotlin", scanner: KotlinExternalScanner{}},
 		{name: "matlab", scanner: MatlabExternalScanner{}},
-		{name: "swift", scanner: SwiftExternalScanner{}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1540,7 +1536,7 @@ func TestCollapsedChildNativeCapabilityRequiresExactBlobIdentity(t *testing.T) {
 }
 
 func TestBuiltinCompleteAcceptedErrorRetryProfileRequiresCertifiedBlob(t *testing.T) {
-	for _, name := range []string{"c", "caddy", "c_sharp", "haxe", "kdl", "odin", "rego", "scss", "swift", "tcl", "v"} {
+	for _, name := range []string{"c", "caddy", "c_sharp", "haxe", "kdl", "odin", "rego", "scss", "tcl", "v"} {
 		t.Run(name, func(t *testing.T) {
 			lang := &gotreesitter.Language{Name: name}
 			if attachBuiltinLanguageRuntimeProfile(name, sha256.Sum256([]byte("uncertified")), lang) {
@@ -1640,13 +1636,15 @@ func TestNativeUnaryWrapperFlatteningProfileCensus(t *testing.T) {
 	}
 }
 
-func TestSwiftErrorModeExternalSymbolsRequireExactBlob(t *testing.T) {
+// The ERROR lex row of Swift's blob comes from the generator's tables and
+// enables all 34 external symbols, so Swift needs no runtime profile to add it.
+func TestSwiftErrorModeRowComesFromTheBlob(t *testing.T) {
 	PurgeEmbeddedLanguageCache()
 	t.Cleanup(func() { PurgeEmbeddedLanguageCache() })
 	lang := SwiftLanguage()
 	row := lang.ExternalLexStates[lang.LexModes[0].ExternalLexState]
 	if len(row) != 34 {
-		t.Fatalf("Swift ERROR row has %d symbols, want the locked C's 34", len(row))
+		t.Fatalf("Swift ERROR row has %d symbols, want the pinned C's 34", len(row))
 	}
 	for i, valid := range row {
 		if !valid {
@@ -1656,29 +1654,7 @@ func TestSwiftErrorModeExternalSymbolsRequireExactBlob(t *testing.T) {
 	rows := len(lang.ExternalLexStates)
 	attachBuiltinLanguageRuntimeProfile("swift", sha256.Sum256(BlobByName("swift")), lang)
 	if len(lang.ExternalLexStates) != rows {
-		t.Fatal("reattaching the profile grew the scanner table")
-	}
-
-	for _, exact := range []bool{false, true} {
-		modes := []gotreesitter.LexMode{{ExternalLexState: 1}, {ExternalLexState: 1}}
-		states := [][]bool{{false, false}, {true, false}}
-		custom := &gotreesitter.Language{Name: "swift", LexModes: modes, ExternalLexStates: states, ExternalSymbols: []gotreesitter.Symbol{1, 2}}
-		sum := sha256.Sum256([]byte("stale"))
-		if exact {
-			sum = sha256.Sum256(BlobByName("swift"))
-		}
-		attachBuiltinLanguageRuntimeProfile("swift", sum, custom)
-		if modes[0].ExternalLexState != 1 || states[1][1] || custom.LexModes[1].ExternalLexState != 1 {
-			t.Fatal("ERROR row changed an ordinary scanner row or shared table")
-		}
-		if got := len(custom.ExternalLexStates); got != map[bool]int{false: 2, true: 3}[exact] {
-			t.Fatalf("exact=%v scanner rows=%d", exact, got)
-		}
-	}
-	adapted := &gotreesitter.Language{Name: "swift", LexModes: []gotreesitter.LexMode{{}}, ExternalSymbols: []gotreesitter.Symbol{1}}
-	AttachLanguageSupport("swift", adapted)
-	if len(adapted.ExternalLexStates) != 0 {
-		t.Fatal("same-name adapted grammar acquired the certified ERROR row")
+		t.Fatal("attaching the profile changed the scanner table")
 	}
 }
 
