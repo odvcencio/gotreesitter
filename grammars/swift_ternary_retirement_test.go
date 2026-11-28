@@ -62,13 +62,11 @@ func TestSwiftTernaryRetirementRoutes(t *testing.T) {
 			}
 			wantDigest := requireSwiftTernaryRetirementTree(t, "production", production, language, source)
 			requireSwiftTernaryRetiredCensus(t, "production", production, true)
+			// The tables equal the pinned C tables, so the condition-recovery
+			// control (compat-as-if-condition) parses like every other case:
+			// the raw tree needs no compatibility rewrite.
 			if rawInspection.SHA256 != wantDigest {
-				if test.Name != "compat-as-if-condition" {
-					t.Fatalf("raw digest = %s, want production %s", rawInspection.SHA256, wantDigest)
-				}
-				requireSwiftTernaryConditionsRewrite(t, production)
-			} else if test.Name == "compat-as-if-condition" {
-				t.Fatal("condition-recovery control no longer differs before compatibility")
+				t.Fatalf("raw digest = %s, want production %s", rawInspection.SHA256, wantDigest)
 			}
 
 			routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
