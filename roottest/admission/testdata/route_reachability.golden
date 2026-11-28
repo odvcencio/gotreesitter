@@ -3,23 +3,23 @@
 # legacy:<decline reasons>, '-' when no decline counter moved (the core was not asked).
 # Grammars without a registered token source use an end-of-input stub: the route is chosen before a token is read.
 # entry_point	core	compact	legacy	skip	error
-# parser_parse	71	0	0	0	0
-# parser_parse_strict	71	0	0	0	0
-# parser_parse_utf16	71	0	0	0	0
-# parser_parse_token_source	3	0	68	0	0
-# parser_parse_token_source_factory	3	0	68	0	0
-# parser_parse_forest_experimental	1	0	70	0	0
-# parser_incremental_clean_edit	60	0	0	11	0
-# parser_incremental_with_old_tree_option	60	0	0	11	0
-# parser_incremental_token_source	2	0	58	11	0
-# parser_incremental_edit_to_error	56	0	0	15	0
-# parser_incremental_edit_from_error	56	0	0	15	0
-# parser_included_ranges_parse	0	0	71	0	0
-# parser_included_ranges_incremental	0	0	71	0	0
-# lang_entry_parse	71	0	0	0	0
-# lang_entry_parse_context	71	0	0	0	0
-# highlighter_highlight	71	0	0	0	0
-# highlighter_incremental	60	0	0	11	0
+# parser_parse	72	0	0	0	0
+# parser_parse_strict	72	0	0	0	0
+# parser_parse_utf16	72	0	0	0	0
+# parser_parse_token_source	3	0	69	0	0
+# parser_parse_token_source_factory	3	0	69	0	0
+# parser_parse_forest_experimental	1	0	71	0	0
+# parser_incremental_clean_edit	61	0	0	11	0
+# parser_incremental_with_old_tree_option	61	0	0	11	0
+# parser_incremental_token_source	2	0	59	11	0
+# parser_incremental_edit_to_error	57	0	0	15	0
+# parser_incremental_edit_from_error	57	0	0	15	0
+# parser_included_ranges_parse	0	0	72	0	0
+# parser_included_ranges_incremental	0	0	72	0	0
+# lang_entry_parse	72	0	0	0	0
+# lang_entry_parse_context	72	0	0	0	0
+# highlighter_highlight	72	0	0	0	0
+# highlighter_incremental	61	0	0	11	0
 ada	parser_parse	core:fresh
 ada	parser_parse_strict	core:fresh
 ada	parser_parse_utf16	core:fresh
@@ -938,6 +938,23 @@ pkl	lang_entry_parse	core:fresh
 pkl	lang_entry_parse_context	core:fresh
 pkl	highlighter_highlight	core:fresh
 pkl	highlighter_incremental	core:incr
+powershell	parser_parse	core:fresh
+powershell	parser_parse_strict	core:fresh
+powershell	parser_parse_utf16	core:fresh
+powershell	parser_parse_token_source	legacy:-
+powershell	parser_parse_token_source_factory	legacy:-
+powershell	parser_parse_forest_experimental	legacy:-
+powershell	parser_incremental_clean_edit	core:incr
+powershell	parser_incremental_with_old_tree_option	core:incr
+powershell	parser_incremental_token_source	legacy:-
+powershell	parser_incremental_edit_to_error	core:incr
+powershell	parser_incremental_edit_from_error	core:incr
+powershell	parser_included_ranges_parse	legacy:included_ranges
+powershell	parser_included_ranges_incremental	legacy:included_ranges
+powershell	lang_entry_parse	core:fresh
+powershell	lang_entry_parse_context	core:fresh
+powershell	highlighter_highlight	core:fresh
+powershell	highlighter_incremental	core:incr
 proto	parser_parse	core:fresh
 proto	parser_parse_strict	core:fresh
 proto	parser_parse_utf16	core:fresh
