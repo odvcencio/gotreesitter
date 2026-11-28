@@ -314,13 +314,13 @@ numbering, use the public remapper:
   zero means "checkpoint absent" and reuse fails closed at that boundary. The
   empty payload itself must have a non-empty encoding so it is distinguishable
   from absence. Reuse compares the live start state and restores the recorded
-  end state. SQL, CMake, HTML, Vue, and Python use this route; Mojo and
+  end state. SQL, CMake, HTML, Vue, Svelte, and Python use this route; Mojo and
   Starlark record checkpoints but still opt out of reuse. The shared HTML-family
   tag encoding is exact and fails closed when depth, custom-name length, or
-  buffer capacity cannot represent the complete state; Svelte still opts out
-  pending certification of its additional raw-text and expression-block
-  behavior. Vue was compared with its pinned C scanner call by call
-  (`cmd/scannercert`, the scandiff harness) before it opted in.
+  buffer capacity cannot represent the complete state. Vue and Svelte were
+  compared with their pinned C scanners call by call (`cmd/scannercert`, the
+  scandiff harness) before they opted in, including Svelte's raw-text and
+  expression-block scans.
   Python counts indentation with the `uint16` counter used by the locked
   `tree-sitter-python` commit `26855eabccb19c6abf499fbc5b8dc7cc9ab8bc64`.
   Its checkpoint bytes are ephemeral snapshots; compact materialization copies
@@ -582,7 +582,7 @@ silently widening HTML admission.
 | `sql` | certified reuse |
 | `squirrel` | certified reuse |
 | `starlark` | fallback (explicit opt-out) |
-| `svelte` | fallback (explicit opt-out) |
+| `svelte` | certified reuse |
 | `swift` | fallback (uncertified) |
 | `tablegen` | certified reuse |
 | `tcl` | certified reuse |
