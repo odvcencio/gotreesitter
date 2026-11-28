@@ -3,6 +3,7 @@
 package cgoharness
 
 import (
+	"github.com/odvcencio/gotreesitter/internal/frozengo"
 	"testing"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
@@ -70,6 +71,11 @@ func TestNightlyFuzzRouteWitnessesLockedC(t *testing.T) {
 				t.Fatalf("%s is not registered", tc.language)
 			}
 			lang := entry.Language()
+			if tc.name == "go_unterminated_string" {
+				// The older engine's pin: it runs on the frozen blob that the pin was
+				// taken on. The shipped Go tables are served by the core.
+				lang = frozengo.Language()
+			}
 			oracle, err := COracleLanguage(tc.language)
 			if err != nil {
 				t.Fatal(err)
