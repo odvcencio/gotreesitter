@@ -93,6 +93,10 @@ func EmitGrammarGo(g *Grammar, pkgName, funcName string) ([]byte, error) {
 		fmt.Fprintf(&buf, ")\n\n")
 	}
 
+	if g.EmptyReserved && len(g.ReservedWordSets) == 0 {
+		fmt.Fprintf(&buf, "\tg.EmptyReserved = true\n\n")
+	}
+
 	// Emit reserved word sets.
 	if len(g.ReservedWordSets) > 0 {
 		fmt.Fprintf(&buf, "\tg.ReservedWordSets = []ReservedWordSet{\n")
