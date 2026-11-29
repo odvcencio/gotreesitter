@@ -436,7 +436,7 @@ type sdRunner struct {
 	n                                          int // call number
 	compared, skipped                          int
 	cCrash                                     int
-	cDeserAbort                                int // of cCrash: aborts in C's deserialize on a truncated real state (SCANDIFF_HOSTILE=trunc)
+	cDeserAbort                                int // of cCrash: crashes inside C's deserialize on a damaged state (any signal)
 	callsCat                                   [nCats]int
 	diffCalls                                  [nCats]int
 	diff                                       [nCats][nKinds]int
@@ -723,16 +723,20 @@ func (r *sdRunner) chain(s *sdSource, off int, st []byte, maxSteps int, snaps *[
 	}
 }
 
-// truncDeserializeAbort reports whether a C crash is an abort (SIGABRT) inside the C scanner's deserialize on
-// a truncated real saved state in a SCANDIFF_HOSTILE=trunc run: how the deserialize length assertion of a pinned
-// C scanner (for example C#'s assert(size == length)) stops C. Such a crash is counted, recorded as a
-// reproducer, and does not fail the run.
-func (r *sdRunner) truncDeserializeAbort(c *sdCase, cr scandiff.Record) bool {
-	return r.hostileMode == "trunc" && c.damaged && cr.Crash == sdSIGABRT && scandiff.CrashPhaseName(cr.CrashPhase) == "deserialize"
+// forgedDeserializeCrash reports whether a C crash is excused: it happened inside the C scanner's deserialize
+// (the driver sets that phase when it enters deserialize), on a damaged state, which is a state that C's own
+// serialize could not have produced (a truncated copy of a real state or a forged one). The signal does not
+// matter: C scanners differ in how they fail on such a state (an assert in C#, a read past the buffer in
+// Scala and Perl). A crash in any other phase, or on a state that C itself produced, is not excused and
+// fails a gate run. Owner's decision, 28 Nov 2026 (it replaces the earlier rule that excused only SIGABRT
+// in a SCANDIFF_HOSTILE=trunc run).
+func forgedDeserializeCrash(damaged bool, signal, phase int) bool {
+	return damaged && signal != 0 && scandiff.CrashPhaseName(phase) == "deserialize"
 }
 
-// sdSIGABRT is the signal number of abort on the Linux hosts the harness runs on.
-const sdSIGABRT = 6
+func (r *sdRunner) truncDeserializeAbort(c *sdCase, cr scandiff.Record) bool {
+	return forgedDeserializeCrash(c.damaged, cr.Crash, cr.CrashPhase)
+}
 
 func (r *sdRunner) damagedState(base []byte) []byte {
 	if r.hostileMode == "trunc" { // only shorter copies of a real state: no garbage that a scanner turns into a huge allocation

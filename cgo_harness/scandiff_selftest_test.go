@@ -812,3 +812,33 @@ func TestScandiffSelfZeroBranches(t *testing.T) {
 		t.Fatalf("branch text: %q %q", sdBranchText(0, 0), sdBranchText(3, 10))
 	}
 }
+
+// TestScandiffSelfForgedDeserializeCrash: a gate run excuses a C crash only when it happens inside C's
+// deserialize on a damaged state, whatever the signal. A crash in another phase, a crash on a state that C
+// produced, and a record without a crash are not excused.
+func TestScandiffSelfForgedDeserializeCrash(t *testing.T) {
+	const sigAbrt, sigSegv, sigBus = 6, 11, 7
+	deser := 2 // scandiff.CrashPhaseName(2) == "deserialize"
+	for _, tc := range []struct {
+		name    string
+		damaged bool
+		signal  int
+		phase   int
+		want    bool
+	}{
+		{"abort in deserialize on a damaged state", true, sigAbrt, deser, true},
+		{"segfault in deserialize on a damaged state", true, sigSegv, deser, true},
+		{"bus error in deserialize on a damaged state", true, sigBus, deser, true},
+		{"crash in scan on a damaged state", true, sigSegv, 3, false},
+		{"crash in create on a damaged state", true, sigSegv, 1, false},
+		{"crash in serialize on a damaged state", true, sigSegv, 4, false},
+		{"unknown phase", true, sigSegv, 0, false},
+		{"crash in deserialize on a state C produced", false, sigSegv, deser, false},
+		{"crash in scan on input C produced", false, sigAbrt, 3, false},
+		{"no crash", true, 0, deser, false},
+	} {
+		if got := forgedDeserializeCrash(tc.damaged, tc.signal, tc.phase); got != tc.want {
+			t.Errorf("%s: excused=%v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
