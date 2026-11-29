@@ -22,7 +22,7 @@ gotreesitter is a tree-sitter runtime in pure Go, with no CGo. It loads the same
 - For parser performance changes, pass focused correctness and pinned-C parity checks before collecting performance evidence, both before and after the change.
 - Add no language-name comparisons in engine files (D6). `go run ./cmd/v1guard` checks this.
 - Start new engine code in `internal/` (D9). New root Go files must be named in `adapterFiles` in `cmd/v1layout/main.go`. Run `go run ./cmd/v1layout -base <base>` with the PR base to check additions against that base; an intentional move or adapter addition must also update the snapshots and the budget.
-- Require incremental parsing to equal fresh Go parsing (D8). Use a fresh parse wherever this invariant remains unproven.
+- Follow [D8](docs/v1-design.md#rules) for incremental and fresh comparisons. Use a fresh parse wherever the applicable incremental invariant remains unproven.
 - Check deterministic counters before randomized timing (D10). Work counters must not rise; reuse counters must not fall.
 - Put before-and-after counters in every engine PR body. Apply the design's 2% ledger threshold.
 - Do not suppress a failing gate, a required check, or a required signature to make a PR pass. Follow only the exception processes that the governing policy allows, and record their approval and scope.
@@ -30,7 +30,7 @@ gotreesitter is a tree-sitter runtime in pure Go, with no CGo. It loads the same
 
 Run the invariant gate for every language that an engine PR can affect:
 
-- Incremental parsing equals fresh parsing at every edit-session step.
+- Each edit-session step meets the applicable D8 comparison for clean or error trees.
 - An `ERROR` root implies `HasError()`.
 - The root covers the input, or the stop reason explains the gap.
 - A reparse without edits allocates nothing.
