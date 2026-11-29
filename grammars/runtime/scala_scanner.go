@@ -12,7 +12,7 @@ import (
 
 // scalaExternalScannerLocalPortSHA256 identifies the marked scanner port.
 // A focused test requires an identity update when the implementation changes.
-const scalaExternalScannerLocalPortSHA256 = "8854e537c17163d9de1743e3277f7fb14ff88b2b13e4bb62a2b1f2bdddf474d8"
+const scalaExternalScannerLocalPortSHA256 = "c012027bb5f43abea4d05c80192535951bbf441bcf9eb4361ad1d8edc4168b05"
 
 // SCALA_EXTERNAL_SCANNER_LOCAL_PORT_BEGIN
 
@@ -710,7 +710,9 @@ func scaSkipBlanksAndBlockComments(lexer *gotreesitter.ExternalLexer) {
 // which is what makes an `end` tag a marker and an `open` a modifier.
 func scaNameFollowsWord(lexer *gotreesitter.ExternalLexer) bool {
 	scaSkipBlanksAndBlockComments(lexer)
-	la := lexer.Lookahead()
+	// C/src/scanner.c:516-520 compares decoded lookahead to 127. Its lexer
+	// reports a decoding error as -1 and a valid U+FFFD as its code point.
+	la := scanmode.CLookahead(lexer)
 	return scaIsAlpha(la) || la == '_' || la == '$' || la == '`' || la > 127
 }
 

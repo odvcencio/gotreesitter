@@ -30,6 +30,27 @@ func TestScalaScannerNulByteIsNotTheEndOfInput(t *testing.T) {
 	}
 }
 
+func TestScalaScannerModifierNeedsDecodedLookahead(t *testing.T) {
+	for _, tc := range []struct {
+		source string
+		token  int
+		found  bool
+	}{
+		{"", scaTokErasedModifier, false},
+		{"erased\xff", scaTokErasedModifier, false},
+		{"inline\xc3", scaTokInlineModifier, false},
+		{"tracked\xef\xbf\xbd", scaTokTrackedModifier, true},
+	} {
+		valid := make([]bool, scaTokenCount)
+		valid[tc.token] = true
+		scanner := ScalaExternalScanner{}
+		lexer := newScalaExternalLexer([]byte(tc.source), 0, 0, 0)
+		if found := scanner.Scan(scanner.Create(), lexer, valid); found != tc.found {
+			t.Errorf("scan %q: found=%v, want %v", tc.source, found, tc.found)
+		}
+	}
+}
+
 // The saved state has the C layout (scanner.c:163-188): five little-endian int16
 // fields, then the indents, with no frame and no count.
 func TestScalaScannerSerializeMatchesCLayout(t *testing.T) {
