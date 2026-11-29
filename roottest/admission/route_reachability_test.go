@@ -71,6 +71,7 @@ var routeEntryPoints = []string{
 	"parser_parse_logger_set",
 	"parser_parse_glr_trace_set",
 	"parser_parse_ambiguity_profile_set",
+	"parser_parse_progress_callback_set",
 	"parser_parse_cancelled_before_start",
 	"parser_incremental_clean_edit",
 	"parser_incremental_with_old_tree_option",
@@ -135,6 +136,7 @@ var routeMeasured = map[string]string{
 	"Parser.SetLogger":                       "parser_parse_logger_set",
 	"Parser.SetGLRTrace":                     "parser_parse_glr_trace_set",
 	"Parser.SetAmbiguityProfile":             "parser_parse_ambiguity_profile_set",
+	"Parser.SetProgressCallback":             "parser_parse_progress_callback_set",
 	"Parser.ParseIncremental":                "parser_incremental_clean_edit",
 	"Parser.ParseWith":                       "parser_incremental_with_old_tree_option",
 	"Parser.ParseIncrementalWithTokenSource": "parser_incremental_token_source",
@@ -658,6 +660,7 @@ func routeCells(t *testing.T, g routeGrammar, s routeSession) map[string]string 
 	configured("parser_parse_logger_set", func(p *gts.Parser) { p.SetLogger(func(gts.ParserLogType, string) {}) })
 	configured("parser_parse_glr_trace_set", func(p *gts.Parser) { p.SetGLRTrace(true) })
 	configured("parser_parse_ambiguity_profile_set", func(p *gts.Parser) { p.SetAmbiguityProfile(&gts.AmbiguityProfile{}) })
+	configured("parser_parse_progress_callback_set", func(p *gts.Parser) { p.SetProgressCallback(func(gts.ParseState) bool { return false }) })
 	configured("parser_parse_cancelled_before_start", func(p *gts.Parser) { flag := uint32(1); p.SetCancellationFlag(&flag) })
 
 	// Edit sessions.
@@ -968,7 +971,7 @@ func TestRouteEntryPointCoverage(t *testing.T) {
 			}
 		}
 	}
-	check("Parser", reflect.TypeOf(&gts.Parser{}), "Parse", "SetIncludedRanges", "SetTimeoutMicros", "SetCancellationFlag", "SetMemoryBudgetBytes", "SetParseWorkLimits", "SetLogger", "SetGLRTrace", "SetAmbiguityProfile")
+	check("Parser", reflect.TypeOf(&gts.Parser{}), "Parse", "SetIncludedRanges", "SetTimeoutMicros", "SetCancellationFlag", "SetMemoryBudgetBytes", "SetParseWorkLimits", "SetLogger", "SetGLRTrace", "SetAmbiguityProfile", "SetProgressCallback")
 	check("LangEntry", reflect.TypeOf(&grammars.LangEntry{}), "Parse")
 	check("Highlighter", reflect.TypeOf(&gts.Highlighter{}), "Highlight")
 	for key := range routeMeasured {
