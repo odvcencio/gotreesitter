@@ -3414,6 +3414,17 @@ func (v *ccoreViews) cursorFieldAt(n *Node, i int) FieldID {
 	return FieldID(k.CField)
 }
 
+// cursorLaterAt is can_have_later_siblings_with_this_field of the i-th visible child
+// (C/tree_cursor.c:506, :617). The answer is true when the child cannot be found.
+func (v *ccoreViews) cursorLaterAt(n *Node, i int) bool {
+	c, ok := v.value(n)
+	if !ok || i < 0 {
+		return true
+	}
+	later, ok := v.rd.CanHaveLaterSiblingsWithThisField(c, uint32(i))
+	return later || !ok
+}
+
 // cursorChildByField walks the visible children once, using cursor field semantics.
 func (v *ccoreViews) cursorChildByField(n *Node, fid FieldID) (*Node, int) {
 	c, ok := v.value(n)
@@ -4108,6 +4119,7 @@ func (v *ccoreViews) valueLocked(n *Node) (ccore.Node, bool) {
 type nodeFieldBacking interface {
 	fieldIDAt(*Node, int) FieldID
 	cursorFieldAt(*Node, int) FieldID
+	cursorLaterAt(*Node, int) bool
 	cursorChildByField(*Node, FieldID) (*Node, int)
 	childByField(*Node, FieldID) *Node
 }

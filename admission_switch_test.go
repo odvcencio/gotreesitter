@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -6251,5 +6252,55 @@ func TestCcoreCppConstevalKeepsLaterDefinitions(t *testing.T) {
 				t.Fatalf("tree\n got %s\nwant %s", got, c.want)
 			}
 		})
+	}
+}
+
+// A step with a field waits for a later sibling only if C's cursor says one can fill the
+// same field (can_have_later_siblings_with_this_field, C/tree_cursor.c:506-621, used at
+// C/query.c:4296-4300). In Scala's `import a.b.c` the path identifiers sit in hidden
+// wrapper nodes that each name the field once, so pinned C matches the first identifier of
+// an import and no other. The route matched every identifier.
+func TestCcoreQueryFieldStepWaitsOnlyWhereCursorAllows(t *testing.T) {
+	defer gts.CcoreTestCertify(ccoreModesIncr, "ImmediateTokens", "ZeroWidthTokens", "LayoutFallbackLexState", "AfterWhitespaceLexState")()
+	lang := ccoreRouteLang(t, "scala")
+	src := []byte("package p\n\nimport scala.annotation.nowarn\nimport scala.collection.convert.JavaConverters\n")
+	gts.CcoreTestReset()
+	tree, err := ccoreRouteParser(lang).Parse(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tree.Release()
+	if decl, fresh := gts.CcoreTestCounters(); fresh != 1 || len(decl) != 0 {
+		t.Fatalf("the core did not serve the parse: served %d, declines %v", fresh, decl)
+	}
+	q, err := gts.NewQuery("(import_declaration path: (identifier) @namespace)", lang)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	cursor := q.Exec(tree.RootNode(), lang, src)
+	for {
+		m, ok := cursor.NextMatch()
+		if !ok {
+			break
+		}
+		for _, c := range m.Captures {
+			got = append(got, fmt.Sprintf("%s:%d-%d", c.Node.Text(src), c.Node.StartByte(), c.Node.EndByte()))
+		}
+	}
+	// Pinned C 0.27.1 gives the first identifier of each import, nothing else.
+	want := []string{"scala:18-23", "scala:49-54"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("streaming cursor: captures %v, want %v", got, want)
+	}
+	// The non-streaming matcher (the one the highlighter runs) follows the same rule.
+	var all []string
+	for _, m := range q.Execute(tree) {
+		for _, c := range m.Captures {
+			all = append(all, fmt.Sprintf("%s:%d-%d", c.Node.Text(src), c.Node.StartByte(), c.Node.EndByte()))
+		}
+	}
+	if !slices.Equal(all, want) {
+		t.Fatalf("Execute: captures %v, want %v", all, want)
 	}
 }

@@ -25,6 +25,9 @@ type queryNodeReader[N comparable, C any] interface {
 	ChildNamed(N, int) (bool, bool)
 	ChildCanMatch(*Query, *QueryStep, N, int, *Language) bool
 	ChildHasField(N, int, FieldID, *Language) bool
+	// ChildCanHaveLaterSiblingsWithThisField is can_have_later_siblings_with_this_field of
+	// C's tree cursor for the child (C/tree_cursor.c:506-621); true when the reader cannot tell.
+	ChildCanHaveLaterSiblingsWithThisField(N, int) bool
 	HasChildWithField(N, FieldID, *Language) bool
 
 	NewCapture(string, N) C
@@ -198,6 +201,25 @@ func (publicQueryReader) ChildHasField(parent *Node, index int, field FieldID, l
 		}
 	}
 	return name != "" && parent.FieldNameForChild(index, lang) == name
+}
+
+// queryChildCanHaveLaterSiblingsWithField is the can_have_later_siblings_with_this_field
+// answer of C's tree cursor for the i-th child (C/tree_cursor.c:506-621). It is true for a
+// tree the core did not build: only the core knows the hidden levels the answer reads.
+func queryChildCanHaveLaterSiblingsWithField(parent *Node, index int) bool {
+	if parent == nil {
+		return true
+	}
+	if a := parent.ownerArena; a != nil && a.ccore != nil {
+		if v, ok := nodeViews(parent).(nodeFieldBacking); ok {
+			return v.cursorLaterAt(parent, index)
+		}
+	}
+	return true
+}
+
+func (publicQueryReader) ChildCanHaveLaterSiblingsWithThisField(parent *Node, index int) bool {
+	return queryChildCanHaveLaterSiblingsWithField(parent, index)
 }
 func (r publicQueryReader) HasChildWithField(parent *Node, field FieldID, lang *Language) bool {
 	if parent == nil {

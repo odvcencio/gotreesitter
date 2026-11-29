@@ -959,12 +959,25 @@ func collectChildCandidateIndicesWithReader[N comparable, C any, R queryNodeRead
 		return dst, false
 	}
 	contiguous, started := stepUsesContiguousRun(step), false
+	// C's rule for a step with a field (C/query.c:4296-4300): after a child that fills the
+	// field, the state waits for a later sibling only if the cursor says one can fill the
+	// same field. A step that repeats walks its own states and is left as it was.
+	fieldEnds := field != 0 && step.quantifier == queryQuantifierOne
 	for i := nextChildIdx; i < reader.ChildCount(parent); i++ {
-		matched := reader.ChildCanMatch(q, step, parent, i, lang) && reader.ChildHasField(parent, i, field, lang)
+		var hasField, matched bool
+		if fieldEnds {
+			hasField = reader.ChildHasField(parent, i, field, lang)
+			matched = hasField && reader.ChildCanMatch(q, step, parent, i, lang)
+		} else {
+			matched = reader.ChildCanMatch(q, step, parent, i, lang) && reader.ChildHasField(parent, i, field, lang)
+		}
 		if matched {
 			dst = append(dst, i)
 			started = true
 		} else if contiguous && started {
+			break
+		}
+		if fieldEnds && hasField && !reader.ChildCanHaveLaterSiblingsWithThisField(parent, i) {
 			break
 		}
 	}
