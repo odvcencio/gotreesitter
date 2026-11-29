@@ -17,5 +17,5 @@ import (
 var gitRebaseLexExact []byte
 
 func init() {
-	lexexact.Register(lexexact.MustHash("2035c9d0444b230cb6c5848f5a18de855feac7394302a7f1d94681ed468d2acb"), gitRebaseLexExact)
+	lexexact.Register(lexexact.MustHash("34be1a9ab936bf87d07ec16b5609897671d0f71cb42aa82f3f370b919963c84e"), gitRebaseLexExact)
 }
