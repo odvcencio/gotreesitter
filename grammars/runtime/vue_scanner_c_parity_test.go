@@ -109,11 +109,22 @@ func TestVueSerializeLimitIs1024LikeC(t *testing.T) {
 	if n != 775 || buf[0] != 3 || buf[2] != 5 {
 		t.Errorf("state length %d written %d held %d, want 775, 3, 5", n, buf[0], buf[2])
 	}
+	if !st.CheckpointIncomplete() {
+		t.Fatal("a checkpoint that omitted two tags was reported as complete")
+	}
 	back := sc.Create().(*vueState)
 	back.SetCFaithful(true)
 	sc.Deserialize(back, buf[:n])
 	if len(back.ctags) != 5 || back.ctags[3].typ != htmlCEnd {
 		t.Errorf("deserialized %d tags, want 5 with END_ padding", len(back.ctags))
+	}
+	st.ctags = []htmlCTag{{typ: htmlCCustom, name: make([]byte, 256)}}
+	if n := sc.Serialize(st, buf); n != 261 || !st.CheckpointIncomplete() {
+		t.Fatalf("oversized custom name: length=%d incomplete=%v, want 261 and true", n, st.CheckpointIncomplete())
+	}
+	st.ctags[0].name = st.ctags[0].name[:255]
+	if n := sc.Serialize(st, buf); n != 261 || st.CheckpointIncomplete() {
+		t.Fatalf("representable custom name: length=%d incomplete=%v, want 261 and false", n, st.CheckpointIncomplete())
 	}
 }
 

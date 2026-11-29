@@ -115,10 +115,13 @@ func init() {
 }
 
 type svelteState struct {
-	scanmode.Flag // the C-faithful mode, set by the core adapter
-	tags          []htmlTag
-	ctags         []htmlCTag // the tag stack of the C-faithful mode (svelte_scanner_c.go)
+	scanmode.Flag      // the C-faithful mode, set by the core adapter
+	tags               []htmlTag
+	ctags              []htmlCTag // the tag stack of the C-faithful mode (svelte_scanner_c.go)
+	checkpointComplete bool
 }
+
+func (s *svelteState) CheckpointIncomplete() bool { return !s.checkpointComplete }
 
 // SvelteExternalScanner handles HTML tag tracking plus Svelte-specific
 // raw text scanning (for expression blocks like {#each}, {@html}, etc.)
@@ -161,7 +164,9 @@ func (SvelteExternalScanner) Destroy(any) {}
 func (SvelteExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*svelteState)
 	if s.On() {
-		return htmlSerializeC(s.ctags, buf)
+		n, complete := htmlSerializeC(s.ctags, buf)
+		s.checkpointComplete = complete
+		return n
 	}
 	return htmlSerializeTags(s.tags, buf)
 }

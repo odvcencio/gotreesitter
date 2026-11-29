@@ -137,15 +137,14 @@ func htmlCCanContain(self *htmlCTag, other *htmlCTag) bool {
 
 // htmlSerializeC is serialize (scanner.c:28-60). The first two bytes hold the number of
 // tags written, the next two the number held; a tag that does not fit ends the list.
-func htmlSerializeC(tags []htmlCTag, buf []byte) int {
+// It also reports when the wire format can restore the entire stack.
+func htmlSerializeC(tags []htmlCTag, buf []byte) (int, bool) {
 	const limit = 1024 // TREE_SITTER_SERIALIZATION_BUFFER_SIZE
 	if len(buf) < 4 {
-		return 0
+		return 0, false
 	}
-	tagCount := len(tags)
-	if tagCount > 0xFFFF {
-		tagCount = 0xFFFF
-	}
+	tagCount := min(len(tags), 0xFFFF)
+	complete := tagCount == len(tags)
 	serialized := 0
 	size := 4
 	for ; serialized < tagCount; serialized++ {
@@ -154,6 +153,7 @@ func htmlSerializeC(tags []htmlCTag, buf []byte) int {
 			n := len(tag.name)
 			if n > 255 {
 				n = 255
+				complete = false
 			}
 			if size+2+n >= limit || size+2+n > len(buf) {
 				break
@@ -174,7 +174,7 @@ func htmlSerializeC(tags []htmlCTag, buf []byte) int {
 	}
 	binary.LittleEndian.PutUint16(buf[0:], uint16(serialized))
 	binary.LittleEndian.PutUint16(buf[2:], uint16(tagCount))
-	return size
+	return size, complete && serialized == tagCount
 }
 
 // htmlDeserializeC is deserialize (scanner.c:62-101). Tags that the buffer had no room for come

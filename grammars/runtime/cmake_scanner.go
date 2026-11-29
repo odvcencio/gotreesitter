@@ -129,11 +129,7 @@ func (s CmakeExternalScanner) symbolTable() *[cmakeTokenCount]gotreesitter.Symbo
 }
 
 // Create ports tree_sitter_cmake_external_scanner_create (C/src/scanner.c:108-110).
-// C allocates the payload with ts_malloc and never initializes it, so its first
-// token is whatever the heap held. A payload that no scan has touched is zero in
-// the pinned C scanner's fresh-heap runs, which is also BRACKET_ARGUMENT_OPEN;
-// the port starts from zero as well. A recycled heap chunk gives C a different,
-// unpredictable token that a port cannot copy.
+// The pinned scanner zeroes both fields. The zero token is BRACKET_ARGUMENT_OPEN.
 func (CmakeExternalScanner) Create() any                    { return &cmakeState{} }
 func (CmakeExternalScanner) Destroy(payload any)            {}
 func (CmakeExternalScanner) SupportsIncrementalReuse() bool { return true }
