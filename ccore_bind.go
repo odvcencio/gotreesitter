@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -734,6 +735,10 @@ func (p *Parser) ccoreEligibleWithGrant(kind ccoreSource, granted sched.Mode) bo
 		// Both the built-in DFA and the qualified table provider can read
 		// selected ranges. Admission checks the blob's range grant.
 		modes &^= sched.IncludedRanges
+		// The core serves a parser whose only observer is the logger.
+		if !p.hasUnservedObservability() {
+			modes &^= sched.Observer
+		}
 		if len(p.included) != 0 {
 			// Automatic forest dispatch declines selected ranges. The ordinary
 			// core path still checks the matching range certificate.
@@ -910,6 +915,37 @@ func ccoreFieldsChecked(set []string, checked func(string) bool) bool {
 	return true
 }
 
+// hasUnservedObservability reports whether the parser carries an observer that the
+// core does not serve: the GLR trace, the ambiguity profile and the progress
+// telemetry describe the present engine's own parse loop, which the core does not
+// run. The logger is served: it is C's ts_parser_set_logger (C/parser.c:2069
+// ts_parser_set_logger, C/parser.c:2065 ts_parser_logger), fed with the core's
+// copy of C's log lines.
+func (p *Parser) hasUnservedObservability() bool {
+	if p == nil {
+		return false
+	}
+	return p.glrTrace || p.ambiguityProfile != nil || envKnobs().parseProgress
+}
+
+// ccoreLogSink returns the core's log receiver for the parser's logger, or nil
+// when the parser has none. C types its log lines: those the lexer writes
+// (TSLogTypeLex, C/lexer.c:10-24 and :372) are lex lines, every other line a
+// parse line (TSLogTypeParse, C/parser.c:22).
+func (p *Parser) ccoreLogSink() func(string) {
+	logger := p.logger
+	if logger == nil {
+		return nil
+	}
+	return func(msg string) {
+		kind := ParserLogParse
+		if strings.HasPrefix(msg, "lex_") || strings.HasPrefix(msg, "skip") || strings.HasPrefix(msg, "consume") {
+			kind = ParserLogLex
+		}
+		logger(kind, msg)
+	}
+}
+
 func (p *Parser) ccoreSuppressed() bool {
 	return p.forestDeclineMemo != nil && p.forestDeclineMemo.ccoreRouteSuppressed > 0
 }
@@ -933,7 +969,7 @@ func (p *Parser) ccoreAdmitQuiet() (ccoreAdmission, int, bool) {
 	switch {
 	case len(p.included) > 0 && len(p.ccoreIncludedRanges()) != len(p.included):
 		return a, ccoreDeclIncludedRanges, false
-	case p.hasActiveParseObservability() || p.compactCertificationTelemetry:
+	case p.hasUnservedObservability() || p.compactCertificationTelemetry:
 		return a, ccoreDeclObserver, false
 	case p.parseWorkLimits.configured():
 		return a, ccoreDeclWorkLimits, false
@@ -2401,6 +2437,10 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 			st.pool.Put(cp)
 		}
 	}()
+	if sink := p.ccoreLogSink(); sink != nil {
+		cp.SetLogger(sink)
+		defer cp.SetLogger(nil) // a pooled parser keeps no consumer's logger
+	}
 	cp.SetReduceCheck(ccoreTestReduceCheck.Load())
 	// An explicit certificate can cover shortcut reuse independently of
 	// the fresh forest route. Historical certificates retain their route.
