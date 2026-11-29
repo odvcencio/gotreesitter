@@ -148,6 +148,9 @@ func TestRobotSchemeSkippedErrorRoutesStayExactOrFailClosed(t *testing.T) {
 			routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
 			compactParser := gotreesitter.NewParser(language)
 			compactParser.SetAdmissionCandidateRoute(true)
+			// Exercise the compact scheduler even for certified grammars. The
+			// graduation fixtures compare the certified route with pinned C.
+			compactParser.SetCompactCertificationTelemetry(true)
 			compact, err := compactParser.Parse(source)
 			if err != nil {
 				t.Fatal(err)
