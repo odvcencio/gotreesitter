@@ -1,26 +1,24 @@
 # Roadmap
 
-gotreesitter v1 is one engine, the certified core in `internal/ccore`, serving all 206 grammars with trees that equal pinned C (tree-sitter 0.27.1).
-The work has three stages: certify grammars one at a time, delete the two older engines, then release v1.
+The next minor release follows core certification of the top 100 grammars. v1 finishes certification across the 206 supported grammars, retires the two older engines, and completes the generated root facade. The certified core in `internal/ccore` matches pinned C (tree-sitter 0.27.1).
 
 The [v1 design](v1-design.md) defines the rules and gates.
 This page says where the work stands, what is left, and how progress is measured.
-Counts below were taken on `main` at commit `bfb2983e2`; each row names the file to recount from.
+The counts are from [main at `a48d568b3`](https://github.com/odvcencio/gotreesitter/commit/a48d568b3f893d9c982eb7f47d27efa4ac9c67c7). Each row names the files to recount from.
 
 ## Where we are
 
-| Measure | Now | Target at v1 | Source |
+| Measure | Now | Target | Source |
 | --- | --- | --- | --- |
-| Certified grammars | 71 of 206 | 206, less any owner-approved known differences | [`testdata/ccore_certificates.json`](../testdata/ccore_certificates.json); [`internal/ccore/certified/gen.go`](../internal/ccore/certified/gen.go) |
-| Certified top-50 grammars | 35 of 50 | 50 | the same files, and the [top-50 membership](v1-design.md#top-50-membership) |
+| Certified grammars | 78 of 206 | 206, less any owner-approved known differences | [Certificates by blob hash](../testdata/ccore_certificates.json) and the [route reachability table](../roottest/admission/testdata/route_reachability.golden) |
+| Certified top-50 grammars | 42 of 50 | 50 | the same files and the [top-50 membership](v1-design.md#top-50-membership) |
+| Certified top-100 grammars | 54 of 100 | 100 for the next minor release | the same files and the [minor-release cohort](#the-top-100-for-the-next-minor-release) |
 | Root Go files | 621 | 120, then 25 | [`cmd/v1layout/root_files.txt`](../cmd/v1layout/root_files.txt); `rootBudget` in [`cmd/v1layout/main.go`](../cmd/v1layout/main.go) |
 | Stale grammar blobs | 192 | 0 | [`cmd/ts2go/testdata/blob_freshness_allowlist.txt`](../cmd/ts2go/testdata/blob_freshness_allowlist.txt) |
 | Known differences from the C oracle | 20 | 0, or owner-approved | [`cgo_harness/c_oracle_known_differences_test.go`](../cgo_harness/c_oracle_known_differences_test.go) |
 | Language-name comparisons in engine files (D6) | 285 rows | 0 | [`cmd/v1guard/language_allowlist.txt`](../cmd/v1guard/language_allowlist.txt) |
 
-A certificate says that the core serves a grammar's blob by default, in the listed modes (fresh, recovery, scanner, incremental, ranges), because the grammar passed the [graduation gate](v1-design.md#graduation-gate-one-language) against pinned C.
-A grammar without a certificate runs on the older engines.
-Today every certificate lists the fresh, recovery and incremental modes. None lists included ranges, so an included-range parse still runs on the legacy engine for all 71 grammars.
+A certificate lets the core serve a grammar's exact blob in the modes it passed at the [graduation gate](v1-design.md#graduation-gate-one-language). At this snapshot, Go and JSON carry `Ranges` for included-range parsing. PowerShell and SCSS carry `ErrReuse` for incremental parsing through syntax errors. C, C++, and Java have certificates for the registered `table-v1` scan provider. The core also serves all 78 when the logger is the only observer. [Route reachability table](../roottest/admission/testdata/route_reachability.golden)
 
 Two older engines remain:
 
@@ -29,56 +27,73 @@ Two older engines remain:
 
 ## Stage 1: certify grammars
 
-Each grammar passes the graduation gate on its own, and its certificate lands in its own PR.
-Certificate-only grammars and scanner ports can proceed beside the table work.
+Each grammar passes the graduation gate on its own. A pull request may include several certificates with the gate results for each grammar. Certificate-only changes and scanner ports can proceed beside table work.
 
-### The remaining 15 of the top 50
+### The top 100 for the next minor release
 
-| Grammar | What blocks it |
-| --- | --- |
-| SQL, Julia, Nix, SCSS, XML | Gate rerun on current `main`, then a certificate. Nix is a forest-route grammar and needs the Forest bit. Julia has a query-capture gap. XML and SCSS have stale blobs. |
-| Go | Table equality with upstream's grammar, then a blob swap that touches the shipped Go grammar. The blob swap is approved; the release follows Go's certificate. |
-| Swift | Table equality with an oracle built from the newest generator and the upstream grammar, a scanner port, and an end-of-input gap. |
-| Haskell, Perl, Scala, Svelte, Vue, CMake, MATLAB | Scanner port. None of these scanners is registered with the core's scanner layer yet. Scala and Vue also have query differences. |
-| PowerShell | Policy, not code. It waits until the core reuses after an error edit as pinned incremental C does. |
+Start with the [v1 top 50](v1-design.md#top-50-membership) and add `json5`, `gomod`, `ini`, `d`, `awk`, and `elm` for positions 51 through 56. The working list for positions 57 through 100 is:
 
-### The other 120 grammars
+```text
+markdown_inline jsdoc regex comment fsharp cuda glsl hlsl wgsl
+verilog vhdl fortran ada cobol commonlisp scheme racket elisp nim
+crystal gleam purescript luau gdscript astro angular twig jinja2 heex
+embedded_template prisma nginx fish gitignore git_rebase gitcommit
+git_config diff meson starlark bicep csv llvm less
+```
 
-Each is either certified or recorded as a known difference.
-A known difference needs a minimal witness, the blocking mechanism traced to a table or grammar property, the reason no generic mechanism serves it, and the repository owner's approval ([D7 and the known-difference rule](v1-design.md#rules)).
+At this snapshot, eight of the top 50 still need certificates: CMake, Haskell, MATLAB, Perl, Scala, Svelte, Swift, and Vue. The next batch covers CMake, Haskell, Svelte, Swift, and Vue. [Certification batch](https://github.com/odvcencio/gotreesitter/pull/1836)
+
+Once all 100 have certificates, follow the [release process](releasing.md) for the minor release.
+
+### The remaining v1 grammar work
+
+Certify each remaining grammar or document an approved known difference.
+A known difference needs proof that the grammar cannot graduate, a minimal witness, the blocking mechanism traced to a table or grammar property, the reason no generic mechanism serves it, and the repository owner's approval. [Known-difference rule](v1-design.md#rules)
 The blocker class of each grammar comes from its gate run. The usual classes are a scanner port, table equality with the upstream grammar, a stale blob, and a query difference.
-The 192 stale blobs are the largest single queue; a certificate for a grammar on that list comes with its regenerated blob.
+The [blob freshness allowlist](../cmd/ts2go/testdata/blob_freshness_allowlist.txt) tracks which pinned grammars still need regenerated blobs.
 
 Lean 4 is opt-in and needs an admission census run before it joins the count.
 
 ## Stage 2: delete the older engines
 
-Deleting an engine is an owner decision. The order is below; each step ends when the listed check passes.
+Engine removal requires the owner's approval.
 
-1. **Record which engine serves each case.** Add a test that lists, for each certified blob, entry point and option, whether the core or the legacy engine served it. Ratchet it so the legacy cases only shrink.
-2. **Make the core total for a certified blob.** Today an included-range parse, a parse with an observer or work limits, and a stop (deadline, cancel, memory, depth) fall back to legacy. One PR per reason turns each fallback into a core result. Order: a ranges item in the gate and the Ranges bit, core stop results and work limits, observers, then reuse after an error edit.
+1. **Track which engine serves each case.** The [route reachability test](../roottest/admission/route_reachability_test.go) records the engine that serves each measured entry point and option for each certified grammar. Use its table to track shrinking legacy coverage.
+2. **Close the remaining public route gaps.** Expand included ranges grammar by grammar through the graduation gate. Land compatible additions as they are ready, announce removals in the minor release, and make the breaking changes in v1. [Core route tracker](https://github.com/odvcencio/gotreesitter/issues/1822)
 3. **Delete the compact scheduler.** It is off by default with an empty allowlist. The `gts_no_parsercorephase0` build already compiles it out; `cmd/v1layout/api/gts_no_parsercorephase0.txt` lists the API lines that go with it.
 4. **Delete the legacy arms of certified grammars.** Possible once step 2 makes them unreachable and the gate's baseline no longer depends on the legacy engine's default route.
 5. **Delete the legacy engine.** The design allows this only after every grammar it supports has graduated ([v1 design](v1-design.md#rules)).
 6. **Build the root facade.** Generated defined types and forwarding methods (D9) replace the root engine files; the public `Node` must stop being the legacy node first.
 
-Root file targets, which `cmd/v1layout` enforces as ceilings that only fall (see the [repository map](repository-map.md#root-file-limits)):
+### Public API changes for v1
+
+| Public path | v1 outcome |
+| --- | --- |
+| A parse stop fires | Return an empty stopped tree with its stop reason. |
+| `SetParseWorkLimits` | Serve iteration and node limits on the core. Remove the stack-depth limit. |
+| `SetGLRTrace` | Remove the public method. |
+| `SetAmbiguityProfile` | Move ambiguity profiling to `internal/diag`. |
+| `GOT_PARSE_PROGRESS` | Replace it with `SetProgressCallback`, following C's progress callback. |
+| Ordinary caller `TokenSource` | Serve it on the core and add a graduation check for the token stream. |
+| `ParseForestExperimental` | Remove the public method and keep forest parsing inside the core. |
+
+### Root file targets
+
+`cmd/v1layout` enforces a ceiling that falls with each move. [Repository map](repository-map.md#root-file-limits)
 
 | Root `.go` files at most | After |
 | --- | --- |
 | 621 | now (`rootBudget`) |
-| 550 | `tests/regress/` and a corpus store exist; generated grammar shims are merged |
-| 500 | an existing engine subsystem moves into `internal/` |
-| 120 | the legacy engine files and their tests are deleted |
-| 25 | only the generated facade, examples and a contract test remain |
-
-Two choices stay with the owner because they decide how much of the legacy lexer survives: whether v1 keeps ordinary `TokenSource` parses and `ParseForestExperimental`, and what the "global default flip" of D7 means once certificates route grammars one at a time.
+| 550 | A regression-test folder and a corpus store exist, and the generated grammar shims are merged. |
+| 500 | An existing engine subsystem moves into `internal/`. |
+| 120 | The legacy engine files and their tests are deleted. |
+| 25 | Only the generated facade, examples, and a contract test remain. |
 
 ## Stage 3: v1
 
 The [v1.0 release gate](v1-design.md#v10-release-gate) is the list. In short:
 
-- Every top-50 grammar certified, and the legacy engine deleted.
+- Every top-50 grammar certified, the older engines retired, and the generated root facade complete.
 - Every other grammar certified, or recorded as an owner-approved known difference.
 - The D13 speed targets met: engine floor for all 206, tuned for the top 50.
 - Subtree reuse for every top-50 grammar, and 99th-percentile edit latency at most 20 ms at 137 KiB.
@@ -87,15 +102,14 @@ The [v1.0 release gate](v1-design.md#v10-release-gate) is the list. In short:
 - The dashboard for all 206 grammars published.
 - Tests passing on the six platform targets.
 
-Three of these items have no recurring measurement yet: the recovery board, the dashboard, and the D13 speed targets for the core.
-Some wording in the design predates certificates: the baseline for gate items 6 and 7 is defined by a release tag that does not exist, and a sentence says no public API reaches the core. Changing gate wording needs the owner, so this page does not change it.
+Recurring measurement is still needed for the recovery board, the dashboard, and the D13 speed targets for the core.
 
 ## How progress is measured
 
 Progress is the count of certified grammars, the shrinking of the lists above, and the nightly runs.
 Recount each number from its source file rather than from this page.
 
-- **Certified grammars and certified top-50 grammars**: the certificate file, which rises as each certificate lands.
+- **Certified grammars and release cohorts**. Match certificate hashes to the shipped blobs, or read the grammar names from the `parser_parse` rows in the route reachability table. Use the top-50 and minor-release lists above for the cohort counts.
 - **Root Go files**: `go run ./cmd/v1layout`; `rootBudget` falls with each move.
 - **Stale blobs and known differences**: their allowlists may only shrink.
 - **D6 language-name rows and environment rows**: `go run ./cmd/v1guard` against its baselines.
