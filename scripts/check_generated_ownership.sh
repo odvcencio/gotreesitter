@@ -33,6 +33,9 @@ expected_owner() {
     grammars/runtime/*_lex_exact_gen.go)
       printf '%s\n' 'cmd/ts2go -lexexact-only'
       ;;
+    grammars/runtime/haskell_unicode_tables.go)
+      printf '%s\n' 'scripts/gen_haskell_unicode_tables.sh'
+      ;;
     internal/ccore/certified/gen.go)
       printf '%s\n' 'cmd/ccorecert from testdata/ccore_certificates.json'
       ;;
@@ -61,6 +64,9 @@ owner_exists() {
       ;;
     cmd/tsquery)
       [[ -d cmd/tsquery ]]
+      ;;
+    scripts/gen_haskell_unicode_tables.sh)
+      [[ -f "$1" ]]
       ;;
     *)
       return 1

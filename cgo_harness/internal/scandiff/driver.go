@@ -156,32 +156,6 @@ static void sd_drop_payload(sd_driver *d) {
   d->payload_made = 0;
 }
 
-static void *sd_create_payload(void *(*create)(void), uint32_t zero_bytes) {
-  void *payload = create();
-  if (payload && zero_bytes) memset(payload, 0, zero_bytes);
-  return payload;
-}
-
-// The initialization self-test starts with a fully initialized buffer.
-// The last byte checks that clearing stops at the configured boundary.
-static void *sd_create_probe_payload(void) {
-  void *payload = malloc(9);
-  if (payload) memset(payload, 0x5A, 9);
-  return payload;
-}
-
-static int sd_probe_payload_initialization(const sd_driver *d, uint32_t want) {
-  if (want > 8 || d->zero_payload > 8) return 0;
-  uint8_t *payload = sd_create_payload(sd_create_probe_payload, d->zero_payload);
-  if (!payload) return 0;
-  int matches = 1;
-  for (uint32_t i = 0; i < 9; i++) {
-    if (payload[i] != (i < want ? 0 : 0x5A)) matches = 0;
-  }
-  free(payload);
-  return matches;
-}
-
 static void sd_set_zero_payload(sd_driver *d, uint32_t n) { d->zero_payload = n; }
 
 static void sd_set_range(sd_driver *d, uint32_t sb, uint32_t sr, uint32_t sc, uint32_t eb, uint32_t er, uint32_t ec) {
@@ -251,7 +225,8 @@ static void sd_call(sd_driver *d, uint32_t off, uint32_t row, uint32_t col,
   }
   sd_phase = 1;
   if (!d->payload_made) {
-    d->payload = sd_create_payload(d->create, d->zero_payload);
+    d->payload = d->create();
+    if (d->payload && d->zero_payload) memset(d->payload, 0, d->zero_payload);
     d->payload_made = 1;
   }
   ts_lexer_start(&d->lexer);
@@ -392,10 +367,7 @@ func New(lang unsafe.Pointer, coverSO, coverName string) (*Driver, error) {
 var UninitializedCreate = map[string]struct {
 	Bytes int
 	Cite  string
-}{
-	// struct TreeSitterCMakeState is {unsigned level; enum TokenType token}; STATE_SIZE is 8 (scanner.c:16-21).
-	"cmake": {Bytes: 8, Cite: "tree-sitter-cmake src/scanner.c:108-110"},
-}
+}{}
 
 // ZeroPayloadAfterCreate clears the payload right after create() when the grammar name is in
 // UninitializedCreate. It reports the bytes cleared and the citation; ok is false for any other grammar.
@@ -406,11 +378,6 @@ func (x *Driver) ZeroPayloadAfterCreate(name string) (bytes int, cite string, ok
 	}
 	C.sd_set_zero_payload(x.d, C.uint32_t(e.Bytes))
 	return e.Bytes, e.Cite, true
-}
-
-// ProbePayloadInitialization checks the clearing rule using an initialized test buffer.
-func (x *Driver) ProbePayloadInitialization(want int) bool {
-	return C.sd_probe_payload_initialization(x.d, C.uint32_t(want)) != 0
 }
 
 // LangName is the name the grammar reports (ABI 15), used for the exported symbols.

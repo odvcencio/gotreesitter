@@ -817,35 +817,25 @@ func TestScandiffSelfZeroBranches(t *testing.T) {
 
 // ---- the C payload of a scanner whose create() leaves it uninitialized -------------------------------
 
-// TestScandiffSelfUninitializedCreate verifies the clearing rule directly and
-// checks that the initialized CMake scanner behaves consistently after reset.
-func TestScandiffSelfUninitializedCreate(t *testing.T) {
+// The pinned CMake scanner initializes both state fields in create
+// (c42f2fe0 src/scanner.c:108-110), so the driver needs no reset override.
+func TestScandiffSelfPinnedCmakeInitializesPayload(t *testing.T) {
 	_, cl := ccoreLanguagesWithFixture(t, "cmake", nil)
 	d, err := scandiff.New(unsafe.Pointer(cl.Inner), "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	if _, _, ok := d.ZeroPayloadAfterCreate("json"); ok {
-		t.Fatal("json has no payload initialization rule")
-	}
-	if !d.ProbePayloadInitialization(0) {
-		t.Fatal("the default rule changed the initialized probe buffer")
-	}
-	const stateBytes = 8
-	if n, _, ok := d.ZeroPayloadAfterCreate("cmake"); !ok || n != stateBytes {
-		t.Fatalf("cmake initialization size = %d, listed = %t, want %d", n, ok, stateBytes)
-	}
-	if !d.ProbePayloadInitialization(stateBytes) {
-		t.Fatal("cmake initialization failed to clear exactly the configured bytes")
+	if _, _, ok := d.ZeroPayloadAfterCreate("cmake"); ok {
+		t.Fatal("the pinned CMake scanner should use its own initialization")
 	}
 	mask := make([]bool, 7)
 	mask[1] = true // bracket_argument_content
-	for i := 0; i < 50; i++ {
+	for i := range 50 {
 		d.Reset()
 		d.SetSource([]byte("n"))
 		if !d.Call(1, 0, 1, mask, nil).Found {
-			t.Fatalf("reset %d: the initialized CMake scanner missed bracket argument content", i)
+			t.Fatalf("reset %d: the C scanner did not return bracket argument content", i+1)
 		}
 	}
 }
