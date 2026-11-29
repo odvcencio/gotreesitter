@@ -64,6 +64,14 @@ var routeEntryPoints = []string{
 	"parser_parse_token_source",
 	"parser_parse_token_source_factory",
 	"parser_parse_forest_experimental",
+	"parser_parse_timeout_set",
+	"parser_parse_cancellation_flag_set",
+	"parser_parse_memory_budget_set",
+	"parser_parse_work_limits_set",
+	"parser_parse_logger_set",
+	"parser_parse_glr_trace_set",
+	"parser_parse_ambiguity_profile_set",
+	"parser_parse_cancelled_before_start",
 	"parser_incremental_clean_edit",
 	"parser_incremental_with_old_tree_option",
 	"parser_incremental_token_source",
@@ -120,6 +128,13 @@ var routeMeasured = map[string]string{
 	"Parser.ParseWithTokenSource":            "parser_parse_token_source",
 	"Parser.ParseWithTokenSourceFactory":     "parser_parse_token_source_factory",
 	"Parser.ParseForestExperimental":         "parser_parse_forest_experimental",
+	"Parser.SetTimeoutMicros":                "parser_parse_timeout_set",
+	"Parser.SetCancellationFlag":             "parser_parse_cancellation_flag_set",
+	"Parser.SetMemoryBudgetBytes":            "parser_parse_memory_budget_set",
+	"Parser.SetParseWorkLimits":              "parser_parse_work_limits_set",
+	"Parser.SetLogger":                       "parser_parse_logger_set",
+	"Parser.SetGLRTrace":                     "parser_parse_glr_trace_set",
+	"Parser.SetAmbiguityProfile":             "parser_parse_ambiguity_profile_set",
 	"Parser.ParseIncremental":                "parser_incremental_clean_edit",
 	"Parser.ParseWith":                       "parser_incremental_with_old_tree_option",
 	"Parser.ParseIncrementalWithTokenSource": "parser_incremental_token_source",
@@ -624,6 +639,27 @@ func routeCells(t *testing.T, g routeGrammar, s routeSession) map[string]string 
 		return tree, true
 	})
 
+	// Parser configuration. The limits are set far above what the sample needs, so
+	// they measure which engine a configured parser reaches, not a stop.
+	configured := func(name string, configure func(p *gts.Parser)) {
+		set(name, func() (*gts.Tree, bool) {
+			p := gts.NewParser(g.lang)
+			configure(p)
+			tree, _ := p.Parse(base)
+			return tree, true
+		})
+	}
+	configured("parser_parse_timeout_set", func(p *gts.Parser) { p.SetTimeoutMicros(600_000_000) })
+	configured("parser_parse_cancellation_flag_set", func(p *gts.Parser) { var flag uint32; p.SetCancellationFlag(&flag) })
+	configured("parser_parse_memory_budget_set", func(p *gts.Parser) { p.SetMemoryBudgetBytes(1 << 30) })
+	configured("parser_parse_work_limits_set", func(p *gts.Parser) {
+		p.SetParseWorkLimits(gts.ParseWorkLimits{IterationLimit: 1 << 30, StackDepthLimit: 1 << 30, NodeLimit: 1 << 30})
+	})
+	configured("parser_parse_logger_set", func(p *gts.Parser) { p.SetLogger(func(gts.ParserLogType, string) {}) })
+	configured("parser_parse_glr_trace_set", func(p *gts.Parser) { p.SetGLRTrace(true) })
+	configured("parser_parse_ambiguity_profile_set", func(p *gts.Parser) { p.SetAmbiguityProfile(&gts.AmbiguityProfile{}) })
+	configured("parser_parse_cancelled_before_start", func(p *gts.Parser) { flag := uint32(1); p.SetCancellationFlag(&flag) })
+
 	// Edit sessions.
 	if s.cleanSkip != "" {
 		for _, name := range []string{"parser_incremental_clean_edit", "parser_incremental_with_old_tree_option", "parser_incremental_token_source", "highlighter_incremental"} {
@@ -932,7 +968,7 @@ func TestRouteEntryPointCoverage(t *testing.T) {
 			}
 		}
 	}
-	check("Parser", reflect.TypeOf(&gts.Parser{}), "Parse", "SetIncludedRanges")
+	check("Parser", reflect.TypeOf(&gts.Parser{}), "Parse", "SetIncludedRanges", "SetTimeoutMicros", "SetCancellationFlag", "SetMemoryBudgetBytes", "SetParseWorkLimits", "SetLogger", "SetGLRTrace", "SetAmbiguityProfile")
 	check("LangEntry", reflect.TypeOf(&grammars.LangEntry{}), "Parse")
 	check("Highlighter", reflect.TypeOf(&gts.Highlighter{}), "Highlight")
 	for key := range routeMeasured {
