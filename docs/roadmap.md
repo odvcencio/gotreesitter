@@ -43,7 +43,7 @@ git_config diff meson starlark bicep csv llvm less
 
 At this snapshot, eight of the top 50 still need certificates: CMake, Haskell, MATLAB, Perl, Scala, Svelte, Swift, and Vue. The next batch covers CMake, Haskell, Svelte, Swift, and Vue. [Certification batch](https://github.com/odvcencio/gotreesitter/pull/1836)
 
-Once all 100 have certificates, follow the [release process](releasing.md) for the minor release.
+Once all 100 have certificates on the candidate, follow the [top-100 release and documentation checklist](releasing.md#the-top-100-minor-release) to ship the cohort in one minor release.
 
 ### The remaining v1 grammar work
 
