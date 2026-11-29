@@ -70,8 +70,7 @@ var cmakeExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(cmakeExternalScannerSpec)
-	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls); no mode.
-	scanmode.RegisterScanner(CmakeExternalScanner{}, (*cmakeState)(nil), false, func(v any) (any, []byte, bool) {
+	scanmode.RegisterScanner(CmakeExternalScanner{}, (*cmakeState)(nil), true, func(v any) (any, []byte, bool) {
 		s := v.(CmakeExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
@@ -85,6 +84,7 @@ func init() {
 // unsigned bracket level and the enum TokenType of the last bracket token.
 // C stores the enum as a 4-byte int, so the saved state is 8 bytes.
 type cmakeState struct {
+	scanmode.Flag
 	level uint32
 	token uint32
 }
@@ -171,7 +171,8 @@ func (CmakeExternalScanner) Serialize(payload any, buf []byte) int {
 
 // Deserialize ports tree_sitter_cmake_external_scanner_deserialize
 // (C/src/scanner.c:122-131): a buffer of exactly STATE_SIZE bytes is copied
-// whole; any other length resets only the level and leaves the token as it was.
+// whole. With any other length, C clears the level and keeps the token.
+// The public scanner clears both fields to restore its initial state.
 func (CmakeExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*cmakeState)
 	if len(buf) == cmakeStateSize {
@@ -180,6 +181,9 @@ func (CmakeExternalScanner) Deserialize(payload any, buf []byte) {
 		return
 	}
 	s.level = 0
+	if !s.On() {
+		s.token = 0
+	}
 }
 
 func (s CmakeExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {

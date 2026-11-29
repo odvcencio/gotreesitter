@@ -15,6 +15,16 @@ func cmakeMask(idx ...int) []bool {
 	return v
 }
 
+func TestCmakeScannerEmptyCheckpointResetsPayload(t *testing.T) {
+	sc := CmakeExternalScanner{}
+	p := sc.Create()
+	r := portScan(sc, p, "#[=[", cmakeMask(cmakeTokBracketComOpen))
+	portWantScan(t, "before reset", r, true, cmakeDefaultSymTable[cmakeTokBracketComOpen], 4)
+	sc.Deserialize(p, nil)
+	r = portScan(sc, p, "abc]]", cmakeMask(cmakeTokBracketArgContent))
+	portWantScan(t, "after reset", r, true, cmakeDefaultSymTable[cmakeTokBracketArgContent], 3)
+}
+
 // Reproducers from the pinned C scanner (uyha/tree-sitter-cmake 58993af7,
 // src/scanner.c). The expected results follow the C code.
 func TestCmakeScannerCParityReproducers(t *testing.T) {
@@ -42,6 +52,7 @@ func TestCmakeScannerCParityReproducers(t *testing.T) {
 	t.Run("deserialize-other-length-keeps-token", func(t *testing.T) {
 		// scanner.c:125-130: a length other than STATE_SIZE resets only the level.
 		p := &cmakeState{level: 3, token: cmakeTokBracketArgContent}
+		p.SetCFaithful(true)
 		sc.Deserialize(p, []byte{1, 2, 3, 4, 5})
 		if p.level != 0 || p.token != cmakeTokBracketArgContent {
 			t.Fatalf("state = %+v, want level 0 and token kept", *p)

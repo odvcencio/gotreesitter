@@ -25,6 +25,8 @@ func TestTop20FreshSwiftNavigation(t *testing.T) {
 	for _, source := range []string{
 		"func g(h:S)throws->[U]{r.r((t))}",
 		"{{{e=\"\\(s.d(\"\"))\"}}}",
+		"let value = Foo/* comment */.bar",
+		"let value = Foo<Int>.bar",
 	} {
 		src := []byte(source)
 		cTree := cParser.Parse(src, nil)
@@ -32,11 +34,7 @@ func TestTop20FreshSwiftNavigation(t *testing.T) {
 			t.Fatal("locked C parser returned no tree")
 		}
 		t.Cleanup(cTree.Close)
-		// Only the certified core is held to C here. The existing engine, which
-		// a parser keeps with SetAdmissionCandidateRoute(false), reads the
-		// identifier before '.' as a user_type in these two inputs; the core,
-		// which Swift uses by default, gives C's simple_identifier.
-		for _, candidate := range []bool{true} {
+		for _, candidate := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/compact=%t", source, candidate), func(t *testing.T) {
 				goTree, lang, err := parseWithGo(parityCase{
 					name: "swift", source: source, candidateRoute: &candidate,

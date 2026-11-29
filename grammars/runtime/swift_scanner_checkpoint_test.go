@@ -1,6 +1,7 @@
 package grammarruntime
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -13,8 +14,7 @@ func TestSwiftExternalScannerCheckpointRoundTrip(t *testing.T) {
 		t.Fatal("Swift scanner does not advertise complete checkpoints")
 	}
 
-	// Counts whose four bytes are all under 0x80 come back unchanged.
-	for _, count := range []uint32{0, 1, 17, 127, 0x7f7f7f7f} {
+	for _, count := range []uint32{0, 1, 17, 127, 200, 0x00808080, 0xffffffff} {
 		original := &swtScannerState{ongoingRawStrHashCount: count}
 		buf := make([]byte, 1024)
 		if got := scanner.Serialize(original, buf); got != 4 {
@@ -30,6 +30,29 @@ func TestSwiftExternalScannerCheckpointRoundTrip(t *testing.T) {
 			t.Fatalf("count %d: restored scanner state = %+v, want %+v", count, *restored, *original)
 		}
 	}
+}
+
+func TestSwiftExternalScannerRestoreRawStringContinuation(t *testing.T) {
+	scanner := SwiftExternalScanner{}
+	hashes := strings.Repeat("#", 200)
+	var valid [swtTokenCount]bool
+	valid[swtTokRawStrPart], valid[swtTokRawStrEndPart] = true, true
+	original := scanner.Create()
+	open := hashes + `"before\` + hashes + "(name)"
+	portWantScan(t, "raw string starts interpolation", portScan(scanner, original, open, valid[:]),
+		true, swtDefaultSymTable[swtTokRawStrPart], uint32(len(hashes)+len(`"before`)))
+
+	var checkpoint [4]byte
+	n := scanner.Serialize(original, checkpoint[:])
+	if n != len(checkpoint) {
+		t.Fatalf("checkpoint length = %d, want %d", n, len(checkpoint))
+	}
+	restored := scanner.Create()
+	scanner.Deserialize(restored, checkpoint[:n])
+	close := `after"` + hashes
+	valid[swtTokRawStrContinuingIndicator] = true
+	portWantScan(t, "restored raw string closes", portScan(scanner, restored, close, valid[:]),
+		true, swtDefaultSymTable[swtTokRawStrEndPart], uint32(len(close)))
 }
 
 // C reads the bytes of a saved state as signed `char` (C/scanner.c:316-321 on
@@ -48,6 +71,7 @@ func TestSwiftExternalScannerDeserializeSignedBytes(t *testing.T) {
 		{[]byte{0x80, 0, 0, 0}, 0x80000000},
 	} {
 		state := &swtScannerState{}
+		state.SetCFaithful(true)
 		scanner.Deserialize(state, tc.payload)
 		if state.ongoingRawStrHashCount != tc.want {
 			t.Fatalf("payload %x gave %#x, want %#x", tc.payload, state.ongoingRawStrHashCount, tc.want)
@@ -60,6 +84,7 @@ func TestSwiftExternalScannerDeserializeSignedBytes(t *testing.T) {
 func TestSwiftExternalScannerDeserializeShortPayload(t *testing.T) {
 	scanner := SwiftExternalScanner{}
 	state := &swtScannerState{ongoingRawStrHashCount: 7}
+	state.SetCFaithful(true)
 	for _, short := range [][]byte{nil, {}, {1}, {0, 0, 9}} {
 		scanner.Deserialize(state, short)
 		if state.ongoingRawStrHashCount != 7 {
@@ -72,5 +97,10 @@ func TestSwiftExternalScannerDeserializeShortPayload(t *testing.T) {
 	}
 	if got := scanner.Serialize(state, make([]byte, 3)); got != 0 {
 		t.Fatalf("a buffer of three bytes took %d bytes", got)
+	}
+	state.SetCFaithful(false)
+	scanner.Deserialize(state, nil)
+	if state.ongoingRawStrHashCount != 0 {
+		t.Fatalf("empty public snapshot gave count %d, want 0", state.ongoingRawStrHashCount)
 	}
 }

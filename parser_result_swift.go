@@ -5,12 +5,9 @@ import (
 	"os"
 )
 
-// normalizeSwiftCompatibilityWithCensus recovers the leading control-keyword
-// token that grammargen's reduce path drops from `control_transfer_statement`
-// nodes for the `return <expr>` case: existing children are present but the
-// keyword leaf is missing as the first child and the span starts at the
-// result expression (`return 42`). The bare-keyword case (`return` with no
-// result expression) no longer needs a post-hoc patch here:
+// normalizeSwiftCompatibilityWithCensus repairs the legacy result of a bare
+// navigation receiver and recovers the leading control keyword dropped from
+// `return <expr>` by grammargen's reduce path. A bare `return` needs no patch:
 // shouldKeepVisibleAnonymousTokenChild keeps different-named
 // single-token-wrapper anonymous children unconditionally, so the reduce
 // engine now preserves that keyword child natively (see
@@ -28,7 +25,7 @@ func normalizeSwiftCompatibilityWithCensus(root *Node, source []byte, p *Parser,
 	// `return <expr>` case: existing children present but the keyword leaf is
 	// missing as the first child and the span starts at the result expression.
 	census.run("dispatch.swift.control", func() {
-		prependSwiftControlTransferKeyword(root, source, lang)
+		normalizeSwiftControlAndNavigation(root, source, lang)
 	})
 }
 
@@ -247,7 +244,7 @@ func swiftAnyChildHasError(root *Node) bool {
 	return false
 }
 
-func prependSwiftControlTransferKeyword(root *Node, source []byte, lang *Language) {
+func normalizeSwiftControlAndNavigation(root *Node, source []byte, lang *Language) {
 	if root == nil || lang == nil || len(source) == 0 {
 		return
 	}
@@ -272,6 +269,8 @@ func prependSwiftControlTransferKeyword(root *Node, source []byte, lang *Languag
 	if len(keywordSyms) == 0 {
 		return
 	}
+	navigationSym, _ := lang.symbolByNameAndNamed("navigation_expression", true)
+	identifierSym, _ := lang.symbolByNameAndNamed("simple_identifier", true)
 	// Walk top-down with an explicit ancestor stack so we can extend ancestor
 	// spans (parent links aren't wired yet at this point in result building).
 	var path []*Node
@@ -282,6 +281,9 @@ func prependSwiftControlTransferKeyword(root *Node, source []byte, lang *Languag
 		}
 		path = append(path, n)
 		defer func() { path = path[:len(path)-1] }()
+		if navigationSym != 0 && identifierSym != 0 && n.symbol == navigationSym {
+			normalizeSwiftNavigationReceiver(n, identifierSym, lang)
+		}
 		if n.symbol == ctsSym && len(n.children) > 0 {
 			first := n.children[0]
 			isKeywordChild := false
@@ -329,6 +331,28 @@ func prependSwiftControlTransferKeyword(root *Node, source []byte, lang *Languag
 		}
 	}
 	walk(root)
+}
+
+// Pinned Swift 0.7.4 C chooses the expression-identifier branch for a bare
+// navigation target. The legacy engine can pick user_type(type_identifier)
+// for the same span. Generic types keep their type arguments and node kind.
+func normalizeSwiftNavigationReceiver(n *Node, identifierSym Symbol, lang *Language) {
+	if len(n.children) == 0 || n.HasError() || n.FieldNameForChild(0, lang) != "target" {
+		return
+	}
+	receiver := n.children[0]
+	if receiver == nil || receiver.Type(lang) != "user_type" || len(receiver.children) != 1 {
+		return
+	}
+	name := receiver.children[0]
+	if name == nil || name.Type(lang) != "type_identifier" || len(name.children) != 0 ||
+		name.startByte != receiver.startByte || name.endByte != receiver.endByte {
+		return
+	}
+	id := newLeafNodeInArena(n.ownerArena, identifierSym, true, name.startByte, name.endByte, name.startPoint, name.endPoint)
+	id.parent = n
+	id.childIndex = 0
+	n.children[0] = id
 }
 
 // findSwiftLeadingControlKeyword scans source backwards from rhsStart, skipping

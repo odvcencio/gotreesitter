@@ -123,8 +123,7 @@ var swiftExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(swiftExternalScannerSpec)
-	// Checked against the pinned C scanner (cgo_harness scandiff); no mode.
-	scanmode.RegisterScanner(SwiftExternalScanner{}, (*swtScannerState)(nil), false, func(v any) (any, []byte, bool) {
+	scanmode.RegisterScanner(SwiftExternalScanner{}, (*swtScannerState)(nil), true, func(v any) (any, []byte, bool) {
 		s := v.(SwiftExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
@@ -251,6 +250,7 @@ const (
 
 // swtScannerState is struct ScannerState.
 type swtScannerState struct {
+	scanmode.Flag
 	ongoingRawStrHashCount uint32
 }
 
@@ -289,21 +289,28 @@ func (SwiftExternalScanner) Serialize(payload any, buf []byte) int {
 }
 
 // Deserialize is tree_sitter_swift_external_scanner_deserialize,
-// C/scanner.c:309-327. A buffer under four bytes leaves the state as it is, as
-// in C; the C function reads only the first four bytes of a longer one.
+// C/scanner.c:309-327. A buffer under four bytes leaves C state as it is.
+// The public scanner resets on an empty snapshot and restores all count bits.
 //
 // C casts each byte of a `const char *` to uint32_t before it shifts, so a byte
 // of 0x80 or more sets every bit above its own position when `char` is signed
 // (Linux on x86-64, the platform of the pinned oracle; Linux on arm64 has an
 // unsigned `char` and reads the bytes as they are). A hash count of 128 or more
-// therefore comes back changed from its own serialized form. The port
-// reproduces the signed read, and so keeps the state that C holds.
+// therefore comes back changed from its serialized form in C-faithful mode.
 func (SwiftExternalScanner) Deserialize(payload any, buf []byte) {
+	state := payload.(*swtScannerState)
 	if len(buf) < 4 {
+		if !state.On() {
+			state.ongoingRawStrHashCount = 0
+		}
+		return
+	}
+	if !state.On() {
+		state.ongoingRawStrHashCount = uint32(buf[0])<<24 | uint32(buf[1])<<16 | uint32(buf[2])<<8 | uint32(buf[3])
 		return
 	}
 	signed := func(b byte) uint32 { return uint32(int32(int8(b))) }
-	payload.(*swtScannerState).ongoingRawStrHashCount = signed(buf[0])<<24 | signed(buf[1])<<16 | signed(buf[2])<<8 | signed(buf[3])
+	state.ongoingRawStrHashCount = signed(buf[0])<<24 | signed(buf[1])<<16 | signed(buf[2])<<8 | signed(buf[3])
 }
 
 // UsesExternalScannerCheckpoints holds: the serialized state is the one value
