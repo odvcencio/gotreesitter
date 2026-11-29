@@ -6253,3 +6253,74 @@ func TestCcoreCppConstevalKeepsLaterDefinitions(t *testing.T) {
 		})
 	}
 }
+
+// A parser whose only observer is the logger is served by the core, which feeds the
+// logger with its copy of C's log lines (C ts_parser_set_logger). The tree equals
+// the tree of a parser without a logger, and a later request of the same pooled
+// core parser sends nothing to the old logger.
+func TestCcoreServesLoggerObserver(t *testing.T) {
+	defer gts.CcoreTestCertify(ccoreModesIncr, "ImmediateTokens", "ZeroWidthTokens", "LayoutFallbackLexState", "AfterWhitespaceLexState")()
+	lang := ccoreRouteLang(t, "json")
+	src := ccoreJSONSource(20)
+	plain, err := ccoreRouteParser(lang).Parse(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer plain.Release()
+
+	var lines []string
+	var lexLines int
+	p := ccoreRouteParser(lang)
+	p.SetLogger(func(kind gts.ParserLogType, msg string) {
+		lines = append(lines, msg)
+		if kind == gts.ParserLogLex {
+			lexLines++
+		}
+	})
+	gts.CcoreTestReset()
+	tree, err := p.Parse(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tree.Release()
+	decl, fresh := gts.CcoreTestCounters()
+	if fresh != 1 || len(decl) != 0 {
+		t.Fatalf("core served %d fresh parses, declines %v; want one served and no decline", fresh, decl)
+	}
+	if len(lines) == 0 || lexLines == 0 || lexLines == len(lines) {
+		t.Fatalf("logger got %d lines, %d of them lex lines; want both kinds", len(lines), lexLines)
+	}
+	if ccoreWalkDigest(tree, lang) != ccoreWalkDigest(plain, lang) {
+		t.Fatal("the logged parse differs from the parse without a logger")
+	}
+
+	// The logger is removed from the pooled core parser when the request ends.
+	n := len(lines)
+	p.SetLogger(nil)
+	other, err := p.Parse(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other.Release()
+	if len(lines) != n {
+		t.Fatalf("a later parse without a logger sent %d more lines", len(lines)-n)
+	}
+
+	// The observers that describe the present engine's loop stay on it.
+	for name, set := range map[string]func(*gts.Parser){
+		"glr trace":         func(p *gts.Parser) { p.SetGLRTrace(true) },
+		"ambiguity profile": func(p *gts.Parser) { p.SetAmbiguityProfile(&gts.AmbiguityProfile{}) },
+	} {
+		q := ccoreRouteParser(lang)
+		set(q)
+		gts.CcoreTestReset()
+		t2, err := q.Parse(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t2.Release()
+		if _, fresh := gts.CcoreTestCounters(); fresh != 0 {
+			t.Fatalf("%s: the core served the request", name)
+		}
+	}
+}
