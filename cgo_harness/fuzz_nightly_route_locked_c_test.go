@@ -3,11 +3,12 @@
 package cgoharness
 
 import (
-	"github.com/odvcencio/gotreesitter/internal/frozengo"
 	"testing"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
+	"github.com/odvcencio/gotreesitter/internal/frozengo"
 	sitter "github.com/tree-sitter/go-tree-sitter"
 )
 
@@ -53,6 +54,29 @@ const (
 // compact route's HasError result. This test logs the production difference.
 // When production reports the error, require its HasError result here.
 func TestNightlyFuzzRouteWitnessesLockedC(t *testing.T) {
+	t.Run("go_core_unterminated_string", func(t *testing.T) {
+		// Admission fuzz seed ce0f7691d9e13eec (issue #1801).
+		source := []byte("package main\n\nfunc main() {\"00000000000\n} ")
+		lang := grammars.GoLanguage()
+		oracle, err := COracleLanguage("go")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cTree := compactT3ParseC(t, oracle, source)
+		defer cTree.Close()
+
+		_, before, _ := bind.RouteCounters()
+		tree, err := gotreesitter.NewParser(lang).Parse(source)
+		if err != nil || tree == nil {
+			t.Fatalf("parse Go witness: tree=%v err=%v", tree != nil, err)
+		}
+		defer tree.Release()
+		if declines, after, _ := bind.RouteCounters(); after != before+1 {
+			t.Fatalf("Go witness did not use the certified core: fresh before=%d after=%d declines=%v", before, after, declines)
+		}
+		assertLockedCTreeExactWithErrors(t, "Go core nightly witness", tree, lang, cTree)
+	})
+
 	for _, tc := range []struct {
 		name, language, source string
 		compact, production    nightlyRouteMatch
