@@ -18,7 +18,7 @@ import (
 // registeredScanners are the languages whose external scanner is registered with
 // scanmode.RegisterScanner. The core serves them; every other language that has
 // an external scanner is refused with the named reason.
-var registeredScanners = map[string]bool{"python": true, "javascript": true, "typescript": true, "tsx": true, "css": true, "scss": true, "less": true, "racket": true, "mojo": true, "starlark": true, "teal": true, "templ": true, "hcl": true, "bash": true, "html": true, "rust": true, "toml": true, "move": true, "yuck": true, "beancount": true, "kdl": true, "haxe": true, "dhall": true, "cooklang": true, "gn": true, "elixir": true, "jsdoc": true, "nix": true, "tablegen": true, "nushell": true, "godot_resource": true, "julia": true, "ron": true, "lua": true, "fennel": true, "dart": true, "dockerfile": true, "erlang": true, "kotlin": true, "r": true, "ruby": true, "markdown_inline": true, "gitcommit": true, "powershell": true, "luau": true, "odin": true, "fish": true, "tcl": true, "liquid": true, "janet": true, "pkl": true, "editorconfig": true, "dtd": true, "org": true, "ocaml": true, "comment": true, "cue": true, "kconfig": true, "xml": true, "fortran": true, "markdown": true, "cpp": true, "sql": true, "c_sharp": true, "php": true, "d": true, "yaml": true, "matlab": true}
+var registeredScanners = map[string]bool{"python": true, "javascript": true, "typescript": true, "tsx": true, "css": true, "scss": true, "less": true, "racket": true, "mojo": true, "starlark": true, "teal": true, "templ": true, "hcl": true, "bash": true, "html": true, "rust": true, "toml": true, "move": true, "yuck": true, "beancount": true, "kdl": true, "haxe": true, "dhall": true, "cooklang": true, "gn": true, "elixir": true, "jsdoc": true, "nix": true, "tablegen": true, "nushell": true, "godot_resource": true, "julia": true, "ron": true, "lua": true, "fennel": true, "dart": true, "dockerfile": true, "erlang": true, "kotlin": true, "r": true, "ruby": true, "markdown_inline": true, "gitcommit": true, "powershell": true, "luau": true, "odin": true, "fish": true, "tcl": true, "liquid": true, "janet": true, "pkl": true, "editorconfig": true, "dtd": true, "org": true, "ocaml": true, "comment": true, "cue": true, "kconfig": true, "xml": true, "fortran": true, "markdown": true, "cpp": true, "sql": true, "c_sharp": true, "php": true, "d": true, "yaml": true, "vue": true, "svelte": true, "cmake": true, "haskell": true, "matlab": true}
 
 // TestEveryRegisteredLanguageBinds builds a parser with bind.New for every
 // registered language and checks the exact outcome for each: a language without an
@@ -75,8 +75,8 @@ func TestEveryRegisteredLanguageBinds(t *testing.T) {
 	if step == 1 && registeredTypes != len(registeredScanners) {
 		t.Fatalf("%d languages have a registered scanner in a normal build, want exactly the %d checked ones", registeredTypes, len(registeredScanners))
 	}
-	if step == 1 && !refusedNames["haskell"] {
-		t.Fatal("the haskell scanner is not registered in a normal build and must be refused; it was not")
+	if step == 1 && refusedNames["haskell"] {
+		t.Fatal("the haskell scanner is registered in a normal build and must be served; it was refused")
 	}
 	if step == 1 && refused == 0 {
 		t.Fatal("no language was refused: the policy is not applied")

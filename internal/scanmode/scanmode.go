@@ -39,6 +39,10 @@ import (
 // saved state.
 type CFaithful interface{ SetCFaithful(on bool) }
 
+// CheckpointStatus lets a scanner payload report when its last serialization
+// omitted data. A comparison with C can still inspect the exact wire bytes.
+type CheckpointStatus interface{ CheckpointIncomplete() bool }
+
 // Registered describes a scanner type that has been checked against its C scanner.
 type Registered struct {
 	// Payload is the concrete type of the payload the scanner's Create returns
