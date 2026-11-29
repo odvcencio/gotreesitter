@@ -2288,12 +2288,22 @@ const hsSerializeContextSize = 4 + 4            // 8 bytes: sizeof(Context)
 
 // hsSerializationBufferSize is TREE_SITTER_SERIALIZATION_BUFFER_SIZE in the C runtime.
 const hsSerializationBufferSize = 1024
+const hsMaxCContexts = (hsSerializationBufferSize - hsSerializeHeaderSize) / hsSerializeContextSize
+
+// CheckpointIncomplete reports the C wire format's overflow while leaving its
+// byte-for-byte result available to scanner parity checks (C scanner.c:3417-3432).
+func (s *hsState) CheckpointIncomplete() bool {
+	return s.On() && len(s.contexts) > hsMaxCContexts
+}
 
 // hsSerialize ports C scanner.c:3417-3432. Like C it writes nothing and returns 0
 // when the image does not fit the 1,024-byte runtime buffer.
 func hsSerialize(state *hsState, buf []byte) int {
+	if len(state.contexts) > hsMaxCContexts {
+		return 0
+	}
 	needed := hsSerializeHeaderSize + len(state.contexts)*hsSerializeContextSize
-	if needed > hsSerializationBufferSize || needed > len(buf) {
+	if needed > len(buf) {
 		return 0
 	}
 	b := func(v bool) byte {
@@ -2336,7 +2346,7 @@ func hsDeserialize(state *hsState, buf []byte) {
 	var padded [hsSerializationBufferSize]byte
 	copy(padded[:], buf)
 	n := binary.LittleEndian.Uint32(padded[0:])
-	if uint64(n)*hsSerializeContextSize+hsSerializeHeaderSize > hsSerializationBufferSize {
+	if n > hsMaxCContexts {
 		state.contexts = state.contexts[:0]
 		state.newline = hsNewline{state: hsNResume}
 		return
