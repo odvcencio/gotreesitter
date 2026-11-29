@@ -4324,7 +4324,7 @@
     },
     {
       "grammar": "glsl",
-      "blob_sha256": "6a1e246dec6015d4b5775e9fb4889b526e403088f59eb03d13a9597e78cc40a7",
+      "blob_sha256": "b07bca99d5184ccada01bf5f82f5f8261d1b3c9cc0db395447d0296f6bf1553b",
       "states": 2418,
       "token_count": 203,
       "symbol_count": 407,
@@ -5512,7 +5512,7 @@
     },
     {
       "grammar": "jinja2",
-      "blob_sha256": "d5861c5c92faebb418a5b56dc0220ae13bcf998bd11515f0e4feaf28a2123ffb",
+      "blob_sha256": "2c0957369dc1f027606bfa43e453d9fe0040a53595b2efcf976bc6790dfaf840",
       "states": 104,
       "token_count": 26,
       "symbol_count": 44,
@@ -6322,7 +6322,7 @@
     },
     {
       "grammar": "llvm",
-      "blob_sha256": "42d95440628b949ebd66093092c3b35da34654a83c33b100fb059f379ba64f82",
+      "blob_sha256": "d26eebe0d1ea7e57cc36f3a49ab8b1c80f0784b16255284f7d51b6e85a6a6208",
       "states": 2016,
       "token_count": 361,
       "symbol_count": 524,
@@ -10534,7 +10534,7 @@
     },
     {
       "grammar": "verilog",
-      "blob_sha256": "a5471f53d6ca265fbbaac657cbe4f7763e2ff5667786ed8d26355f1ea9b99a35",
+      "blob_sha256": "7922ae72cf986543dd5d782d6971652cc3821804d899f699e9a9fbd71a271fb9",
       "states": 20534,
       "token_count": 436,
       "symbol_count": 1202,

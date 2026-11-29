@@ -4,7 +4,6 @@ package admission_test
 
 import (
 	"fmt"
-	"github.com/odvcencio/gotreesitter/internal/frozengo"
 	"sort"
 	"testing"
 
@@ -76,8 +75,8 @@ const routeEqualityFuzzMaxInputBytes = 4096
 // v1 invariants are the oracle: no panic, the root covers the input or the
 // stop reason explains the gap, an ERROR root has HasError, and an
 // incremental reparse after one deterministic edit equals a fresh parse. The
-// compact-versus-legacy comparison below remains for the languages the core
-// does not serve (go, swift, haskell).
+// compact-versus-legacy comparison below covers parses the core does not
+// serve.
 // An accepted compact tree must equal production unless a byte-exact witness
 // carries a pinned C deep digest. Certified recovery has a separate C gate.
 // The shared locked-C manifest supplies every byte-exact exception and its
@@ -138,12 +137,6 @@ func FuzzAdmissionRouteEquality(f *testing.F) {
 			f.Fatalf("curated route-equality language %q is not registered", name)
 		}
 		lang := entry.Language()
-		if name == "go" {
-			// The shipped go blob is served by the certified core. This fuzzer
-			// compares the compact route with the older engine, so it uses the
-			// frozen artifact that the compact scheduler was certified against.
-			lang = frozengo.Language()
-		}
 		if lang == nil {
 			f.Fatalf("curated route-equality language %q resolved a nil Language", name)
 		}
