@@ -53,7 +53,7 @@ func TestCmakeScannerWhitespaceBeforeLineCommentByMode(t *testing.T) {
 	}
 }
 
-// Reproducers from the pinned C scanner (uyha/tree-sitter-cmake 58993af7,
+// Reproducers from the pinned C scanner (uyha/tree-sitter-cmake c42f2fe0,
 // src/scanner.c). The expected results follow the C code.
 func TestCmakeScannerCParityReproducers(t *testing.T) {
 	sc := CmakeExternalScanner{}

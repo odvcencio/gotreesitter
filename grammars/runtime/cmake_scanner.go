@@ -54,7 +54,7 @@ var cmakeDefaultSymTable = [cmakeTokenCount]gotreesitter.Symbol{
 var cmakeExternalScannerSpec = ExternalScannerSpec{
 	Language:       "cmake",
 	UpstreamRepo:   "https://github.com/uyha/tree-sitter-cmake",
-	UpstreamCommit: "58993af75218bc99a1f5a04c832a5937e7c422cb",
+	UpstreamCommit: "c42f2fe007533b9ee9cee6d841527854cfabb96a",
 	SourceFiles: []ExternalScannerSourceFile{
 		{Path: "src/grammar.json", SHA256: "c449fc074b4bbc42dd681edf83259974acbf4b4e74461e69d2f8149a36eff723"},
 		{Path: "src/scanner.c", SHA256: "10e6fb30e7df09585f115ba385951e22b8179bc7f830478f57d42d82c7c79ce3"},
