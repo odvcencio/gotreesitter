@@ -89,6 +89,15 @@ func sdGeneratedYAML(t *testing.T, lang string) *g.Language {
 	return gl
 }
 
+// sdZeroListed clears the C payload after create() for the scanners named in scandiff.UninitializedCreate,
+// and says so in the output.
+func sdZeroListed(t *testing.T, lang string, d *scandiff.Driver) {
+	t.Helper()
+	if n, cite, ok := d.ZeroPayloadAfterCreate(lang); ok {
+		fmt.Printf("SCANDIFF_C_PAYLOAD_ZEROED lang=%s bytes=%d cite=%q\n", lang, n, cite)
+	}
+}
+
 var sdKinds = []string{"found", "symbol", "start", "end", "point", "lookahead", "column", "state", "gopanic", "overflow"}
 
 const (
@@ -1624,26 +1633,31 @@ func TestScannerDiff(t *testing.T) {
 		t.Fatalf("%s: %v", lang, err)
 	}
 	defer cMain.Close()
+	sdZeroListed(t, lang, cMain)
 	cHost, err := scandiff.New(unsafe.Pointer(cl.Inner), soPath, soName)
 	if err != nil {
 		t.Fatalf("%s: %v", lang, err)
 	}
 	defer cHost.Close()
+	sdZeroListed(t, lang, cHost)
 	cMin, err := scandiff.New(unsafe.Pointer(cl.Inner), "", "") // reproducers use the pinned object, so they add nothing to coverage
 	if err != nil {
 		t.Fatalf("%s: %v", lang, err)
 	}
 	defer cMin.Close()
+	sdZeroListed(t, lang, cMin)
 	cVer, err := scandiff.New(unsafe.Pointer(cl.Inner), "", "")
 	if err != nil {
 		t.Fatalf("%s: %v", lang, err)
 	}
 	defer cVer.Close()
+	sdZeroListed(t, lang, cVer)
 	cRng, err := scandiff.New(unsafe.Pointer(cl.Inner), "", "")
 	if err != nil {
 		t.Fatalf("%s: %v", lang, err)
 	}
 	defer cRng.Close()
+	sdZeroListed(t, lang, cRng)
 	r.main, r.hp, r.mp, r.vp, r.rp = newSide(cMain, mkGo()), newSide(cHost, mkGo()), newSide(cMin, mkGo()), newSide(cVer, mkGo()), newSide(cRng, mkGo())
 	r.nExt = cMain.ExternalCount()
 	if r.nExt != len(gl.ExternalSymbols) {
