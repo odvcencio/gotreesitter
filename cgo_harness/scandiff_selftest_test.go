@@ -816,45 +816,25 @@ func TestScandiffSelfZeroBranches(t *testing.T) {
 
 // ---- the C payload of a scanner whose create() leaves it uninitialized -------------------------------
 
-// TestScandiffSelfUninitializedCreate: the pinned CMake scanner allocates its payload with ts_malloc and
-// never initializes it (scanner.c:108-110). A fresh payload has token 0, which is BRACKET_ARGUMENT_OPEN,
-// only when the heap chunk happens to be zero. Call one: input "n", the content token valid. With token 0
-// C returns the content token. After the heap held other data, a payload that is not cleared reads a
-// leftover and C declines. So the same call gives different results without the clearing (the run-to-run
-// differences of the plain CMake runs), and the same result with it.
-func TestScandiffSelfUninitializedCreate(t *testing.T) {
+// The pinned CMake scanner initializes both state fields in create
+// (c42f2fe0 src/scanner.c:108-110), so the driver needs no reset override.
+func TestScandiffSelfPinnedCmakeInitializesPayload(t *testing.T) {
 	_, cl := ccoreLanguagesWithFixture(t, "cmake", nil)
+	d, err := scandiff.New(unsafe.Pointer(cl.Inner), "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if _, _, ok := d.ZeroPayloadAfterCreate("cmake"); ok {
+		t.Fatal("the pinned CMake scanner should use its own initialization")
+	}
 	mask := make([]bool, 7)
 	mask[1] = true // bracket_argument_content
-	found := func(zero bool) int {
-		d, err := scandiff.New(unsafe.Pointer(cl.Inner), "", "")
-		if err != nil {
-			t.Fatal(err)
+	for i := range 50 {
+		d.Reset()
+		d.SetSource([]byte("n"))
+		if !d.Call(1, 0, 1, mask, nil).Found {
+			t.Fatalf("reset %d: the C scanner did not return bracket argument content", i+1)
 		}
-		defer d.Close()
-		if zero {
-			if _, _, ok := d.ZeroPayloadAfterCreate("cmake"); !ok {
-				t.Fatal("cmake is not in scandiff.UninitializedCreate")
-			}
-		}
-		n := 0
-		for i := 0; i < 50; i++ {
-			scandiff.PoisonHeap(64)
-			d.Reset()
-			d.SetSource([]byte("n"))
-			if d.Call(1, 0, 1, mask, nil).Found {
-				n++
-			}
-		}
-		return n
-	}
-	if got := found(true); got != 50 {
-		t.Fatalf("with the payload cleared C found the token %d of 50 times, want 50", got)
-	}
-	if got := found(false); got == 50 {
-		t.Fatalf("without clearing, C found the token in all 50 poisoned runs: the case no longer shows the uninitialized read")
-	}
-	if _, _, ok := (&scandiff.Driver{}).ZeroPayloadAfterCreate("json"); ok {
-		t.Fatal("json is zeroed but is not in the list")
 	}
 }
