@@ -8,11 +8,15 @@ import (
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
 )
 
 // Appending a command can invalidate every compact reuse candidate. The
 // old EOF boundary must be reparsed instead of falling back to a
-// different engine that treats the command as an error.
+// different engine that treats the command as an error. This test pins the
+// older engine: the certification telemetry switch keeps the core out, because
+// PowerShell is certified and the core serves the same edit on its own terms
+// (TestPowerShellIncrementalEOFCommandOnCore).
 func TestPowerShellIncrementalEOFCommand(t *testing.T) {
 	lang := grammars.PowershellLanguage()
 	for _, text := range []string{"a\n", "Describe \"event\" { It \"works\" { Remove-Event -SourceIdentifier Timer } }\n"} {
@@ -21,6 +25,7 @@ func TestPowerShellIncrementalEOFCommand(t *testing.T) {
 				t.Run(fmt.Sprintf("%s/compactOld=%t/profiled=%t", text, compactOld, profiled), func(t *testing.T) {
 					before, after := []byte(text), []byte(text+"x")
 					parser := gotreesitter.NewParser(lang)
+					parser.SetCompactCertificationTelemetry(true) // keeps the certified core out of this older-engine check
 					parser.SetAdmissionCandidateRoute(compactOld)
 					old, err := parser.Parse(before)
 					if err != nil {
@@ -94,5 +99,54 @@ func TestPowerShellIncrementalEOFCommand(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// On the default route the certified core serves an appended command incrementally
+// and its tree equals a fresh parse of the same bytes.
+func TestPowerShellIncrementalEOFCommandOnCore(t *testing.T) {
+	lang := grammars.PowershellLanguage()
+	for _, text := range []string{"a\n", "Describe \"event\" { It \"works\" { Remove-Event -SourceIdentifier Timer } }\n"} {
+		t.Run(text, func(t *testing.T) {
+			before, after := []byte(text), []byte(text+"x")
+			parser := gotreesitter.NewParser(lang)
+			old, err := parser.Parse(before)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer old.Release()
+			old.Edit(spliceTestEdit(before, after))
+			_, fresh0, incr0 := bind.RouteCounters()
+			inc, err := parser.ParseIncremental(after, old)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if inc != old {
+				defer inc.Release()
+			}
+			_, fresh1, incr1 := bind.RouteCounters()
+			if fresh1-fresh0+incr1-incr0 != 1 {
+				t.Fatalf("core served fresh=%d incremental=%d, want one parse", fresh1-fresh0, incr1-incr0)
+			}
+			fresh, err := gotreesitter.NewParser(lang).Parse(after)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer fresh.Release()
+			if fresh.RootNode().HasError() != inc.RootNode().HasError() {
+				t.Fatalf("HasError: incremental %t, fresh %t", inc.RootNode().HasError(), fresh.RootNode().HasError())
+			}
+			if diff := spliceTreeDiff(inc.RootNode(), fresh.RootNode(), lang, ""); diff != "" {
+				t.Fatalf("%s\ninc: %s\nfresh: %s", diff, inc.RootNode().SExpr(lang), fresh.RootNode().SExpr(lang))
+			}
+			if allocs := testing.AllocsPerRun(5, func() {
+				next, e := parser.ParseIncremental(after, inc)
+				if e == nil && next != inc {
+					next.Release()
+				}
+			}); allocs != 0 {
+				t.Fatalf("no-edit reparse allocates %g, want 0", allocs)
+			}
+		})
 	}
 }
