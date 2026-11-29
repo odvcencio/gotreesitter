@@ -2,7 +2,10 @@
 
 package grammarruntime
 
-import gotreesitter "github.com/odvcencio/gotreesitter"
+import (
+	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
+)
 
 // External token indexes for the nginx grammar. This is the external index
 // (the position of the token in the grammar's `externals: [...]` list),
@@ -56,6 +59,15 @@ var nginxExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(nginxExternalScannerSpec)
+	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls); no mode.
+	scanmode.RegisterScanner(NginxExternalScanner{}, (*nginxScannerState)(nil), false, func(v any) (any, []byte, bool) {
+		s := v.(NginxExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(NginxExternalScanner), right.(NginxExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
 // nginxScannerState holds the indent stack for the nginx external scanner.
@@ -108,33 +120,27 @@ func (NginxExternalScanner) Create() any {
 
 func (NginxExternalScanner) Destroy(payload any) {}
 
+// Serialize ports tree_sitter_nginx_external_scanner_serialize
+// (C/src/scanner.c:62-73): one byte per indent after the sentinel, each
+// truncated to a char, stopping at the buffer size.
 func (NginxExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*nginxScannerState)
-	// Skip the initial 0 sentinel; serialize from index 1 onward.
 	size := 0
-	for i := 1; i < len(s.indents) && size+1 < len(buf); i++ {
-		v := s.indents[i]
-		buf[size] = byte(v)
-		buf[size+1] = byte(v >> 8)
-		size += 2
+	for i := 1; i < len(s.indents) && size < len(buf); i++ {
+		buf[size] = byte(s.indents[i])
+		size++
 	}
 	return size
 }
 
+// Deserialize ports tree_sitter_nginx_external_scanner_deserialize
+// (C/src/scanner.c:75-87): the stack is the sentinel 0 followed by one
+// unsigned byte per saved byte.
 func (NginxExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*nginxScannerState)
-	s.indents = s.indents[:0]
-	s.indents = append(s.indents, 0) // sentinel
-	// Backward compatibility: older scanner states serialized one byte per indent.
-	if len(buf)%2 != 0 {
-		for _, b := range buf {
-			s.indents = append(s.indents, uint16(b))
-		}
-		return
-	}
-	for i := 0; i+1 < len(buf); i += 2 {
-		v := uint16(buf[i]) | uint16(buf[i+1])<<8
-		s.indents = append(s.indents, v)
+	s.indents = append(s.indents[:0], 0)
+	for _, b := range buf {
+		s.indents = append(s.indents, uint16(b))
 	}
 }
 
@@ -155,7 +161,7 @@ func (sc NginxExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 
 	// At column 0, measure indentation and emit INDENT/DEDENT.
 	if lexer.Lookahead() != 0 && lexer.Column() == 0 {
-		var indentLen uint16
+		var indentLen uint32
 
 		// Indent tokens are zero width.
 		lexer.MarkEnd()
@@ -173,9 +179,9 @@ func (sc NginxExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 			}
 		}
 
-		top := s.indents[len(s.indents)-1]
+		top := uint32(s.indents[len(s.indents)-1])
 		if indentLen > top && nginxValid(validSymbols, nginxTokIndent) {
-			s.indents = append(s.indents, indentLen)
+			s.indents = append(s.indents, uint16(indentLen)) // C/src/scanner.c:129, push into a uint16 vector
 			lexer.SetResultSymbol(syms[nginxTokIndent])
 			return true
 		}

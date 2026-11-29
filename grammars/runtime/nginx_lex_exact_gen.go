@@ -17,5 +17,5 @@ import (
 var nginxLexExact []byte
 
 func init() {
-	lexexact.Register(lexexact.MustHash("bf0ef6a27b4d4397a0f0ba5498042b611f97b62c636bf2afe1bbb7fd6489702c"), nginxLexExact)
+	lexexact.Register(lexexact.MustHash("ed234c215302379675a35b892ff72257dba1f1a502ec626a0387d9d1cc75b6d6"), nginxLexExact)
 }

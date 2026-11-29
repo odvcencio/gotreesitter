@@ -152,6 +152,7 @@ From `external_lexer.go`, with C equivalents:
 | Go | C | Semantics |
 |---|---|---|
 | `Lookahead() rune` | `lexer->lookahead` | Current rune; `0` at EOF. |
+| `EOF() bool` | `lexer->eof(lexer)` | True at the end of the input. `Lookahead() == 0` is also true for a NUL byte inside the input; use `EOF` where the C scanner calls `eof`. |
 | `Advance(skip bool)` | `lexer->advance(lexer, skip)` | Consume one rune. `skip=true` moves the token *start* forward (whitespace exclusion) and — exactly like C — does **not** move the token end; `MarkEnd` is the only way to set the end. |
 | `MarkEnd()` | `lexer->mark_end(lexer)` | Set token end = current position. |
 | `SetResultSymbol(sym Symbol)` | `lexer->result_symbol = ...` | See numbering contract above. |

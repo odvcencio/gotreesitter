@@ -4270,7 +4270,7 @@
     },
     {
       "grammar": "gleam",
-      "blob_sha256": "752de405186bb191f9c2508da6208d7e60ae6a42068ab528ec1627fe81c1adf8",
+      "blob_sha256": "6b3a364617076d3e47efb46d13f937d30b5395303795b79c146e7aa7f369526d",
       "states": 2193,
       "token_count": 99,
       "symbol_count": 285,
@@ -6916,7 +6916,7 @@
     },
     {
       "grammar": "nginx",
-      "blob_sha256": "bf0ef6a27b4d4397a0f0ba5498042b611f97b62c636bf2afe1bbb7fd6489702c",
+      "blob_sha256": "ed234c215302379675a35b892ff72257dba1f1a502ec626a0387d9d1cc75b6d6",
       "states": 180,
       "token_count": 88,
       "symbol_count": 135,
@@ -7024,7 +7024,7 @@
     },
     {
       "grammar": "nim",
-      "blob_sha256": "ab35a5bf26bf423e17c8743fd6b68cfe7b899dda4a0f99c522208a85d7bd081f",
+      "blob_sha256": "c063cf1c26e49c2dfc8f655f4bc8a07e2874b64656463dad2f1d97047ba1ab77",
       "states": 20305,
       "token_count": 141,
       "symbol_count": 371,
@@ -8428,7 +8428,7 @@
     },
     {
       "grammar": "racket",
-      "blob_sha256": "eda46ace213c5e9f6bf3fd1606efb5c490f380ad7c14fc323e289ab3d001a1e0",
+      "blob_sha256": "cfabc837ec12b01dcb4c0208e0051ee36207f90a65188cfbb4927a9a60545974",
       "states": 257,
       "token_count": 48,
       "symbol_count": 80,
