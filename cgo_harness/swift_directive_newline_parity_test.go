@@ -42,6 +42,7 @@ func TestSwiftDirectiveNewlinesMatchLockedC(t *testing.T) {
 		{"consecutive-directives", "#warning(\"a\")\n#warning(\"b\")\n"},
 		{"raw-string", "let x = #\"#if FOO\"#\n#warning(\"w\")\n"},
 		{"member-receivers", "let x = Foo.bar\nlet y = Foo<Int>.bar\n#warning(\"w\")\n"},
+		{"member-receivers-at-eof", "let x = Foo.bar\n#warning(\"w\")\nlet y = Foo<Int>.bar\n"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

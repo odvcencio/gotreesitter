@@ -239,11 +239,9 @@ func TestBuiltinRuntimeProfilesStayNarrow(t *testing.T) {
 	// The locked fresh set improves from 3/4 to 4/4 without counter changes.
 	// 60 adds TSX's exact-blob conflict-action priority grant (#1443),
 	// without enabling its broader packed-reduction transaction ordering.
-	// 58 removes the Swift entry: it was bound to the earlier Swift tables, and
-	// the table-built blob does not match it (its ERROR row is already complete).
 	// 59 removes the YAML recover_eof entry: it was bound to the earlier YAML
 	// tables, and the shipped yaml-core blob never matched it.
-	if got, want := len(builtinLanguageRuntimeProfiles), 58; got != want {
+	if got, want := len(builtinLanguageRuntimeProfiles), 59; got != want {
 		t.Fatalf("builtinLanguageRuntimeProfiles has %d entries, want %d", got, want)
 	}
 	lang := &gotreesitter.Language{ExternalScanner: KotlinExternalScanner{}}
@@ -1637,11 +1635,18 @@ func TestNativeUnaryWrapperFlatteningProfileCensus(t *testing.T) {
 }
 
 // The ERROR lex row of Swift's blob comes from the generator's tables and
-// enables all 34 external symbols, so Swift needs no runtime profile to add it.
+// enables all 34 external symbols. The runtime profile only governs branch order.
 func TestSwiftErrorModeRowComesFromTheBlob(t *testing.T) {
 	PurgeEmbeddedLanguageCache()
 	t.Cleanup(func() { PurgeEmbeddedLanguageCache() })
 	lang := SwiftLanguage()
+	if !lang.CompactPackedGSSVersionOrderCertified {
+		t.Fatal("pinned Swift blob did not acquire the navigation version order")
+	}
+	stale := &gotreesitter.Language{Name: "swift"}
+	if attachBuiltinLanguageRuntimeProfile("swift", [32]byte{}, stale) || stale.CompactPackedGSSVersionOrderCertified {
+		t.Fatal("Swift version order attached for a different blob")
+	}
 	row := lang.ExternalLexStates[lang.LexModes[0].ExternalLexState]
 	if len(row) != 34 {
 		t.Fatalf("Swift ERROR row has %d symbols, want the pinned C's 34", len(row))

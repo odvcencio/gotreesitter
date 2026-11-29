@@ -557,6 +557,12 @@ var builtinLanguageRuntimeProfiles = map[string]builtinLanguageRuntimeProfile{
 			},
 		},
 	},
+	// Preserve pinned C's navigation receiver and generic-member choices when
+	// Swift falls back to the legacy engine. The blob supplies its own ERROR row.
+	"swift": {
+		blobSHA256:                   mustRuntimeProfileSHA256("6e87f5f5f3b9e2a7f552f275cbefa7368892124ca0e72eee0b26e638362c6fa0"),
+		compactPackedGSSVersionOrder: true,
+	},
 	// Large ASM accepted-error parses improve during the same-stack merge
 	// retry, but later widened-stack passes do not advance the selected tree.
 	// Keep that first retry while avoiding the redundant wider passes.
