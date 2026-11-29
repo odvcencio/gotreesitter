@@ -5665,16 +5665,16 @@
       "session_sha256": "25feb4740c9b66b0f9dbdcf8f06e957b72eb3ba5b38efa103d84cf55deb3e5b1",
       "route": "default",
       "full": {
-        "tokens": 476,
-        "new_nodes": 1282,
-        "max_live_versions": 4,
-        "multi_version_token_share_ppm": 84033,
+        "tokens": 530,
+        "new_nodes": 1,
+        "max_live_versions": 3,
+        "multi_version_token_share_ppm": 166037,
         "reused_bytes": 0,
         "block_splices": 0,
         "stop_reason": "accepted",
         "root_end": 2045,
         "input_bytes": 2045,
-        "has_error": true
+        "has_error": false
       },
       "edits": [
         {
@@ -5682,16 +5682,16 @@
           "kind": "insert",
           "route": "default",
           "counters": {
-            "tokens": 476,
-            "new_nodes": 1342,
-            "max_live_versions": 4,
-            "multi_version_token_share_ppm": 84033,
-            "reused_bytes": 0,
+            "tokens": 119,
+            "new_nodes": 1,
+            "max_live_versions": 3,
+            "multi_version_token_share_ppm": 781512,
+            "reused_bytes": 1799,
             "block_splices": 0,
             "stop_reason": "accepted",
             "root_end": 2046,
             "input_bytes": 2046,
-            "has_error": true
+            "has_error": false
           }
         }
       ]

@@ -38,6 +38,11 @@ func TestHaskellUnterminatedStringUsesInternalGapFallback(t *testing.T) {
 	beforeRouted, beforeFallback := gotreesitter.AdmissionCandidateCounters()
 	candidate := gotreesitter.NewParser(lang)
 	candidate.SetAdmissionCandidateRoute(true)
+	// The certified core serves Haskell by default, and its tree for this input
+	// equals the production tree checked above. This test is about the compact
+	// candidate's internal-gap fallback, so certification telemetry keeps the
+	// request off the core while the compact candidate stays eligible.
+	candidate.SetCompactCertificationTelemetry(true)
 	candidateTree, err := candidate.Parse(source)
 	if err != nil {
 		t.Fatalf("candidate parse: %v", err)
