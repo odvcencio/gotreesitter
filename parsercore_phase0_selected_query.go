@@ -130,9 +130,9 @@ func (r selectedStoreQueryReader) ChildCanMatch(q *Query, step *QueryStep, paren
 	return ok && nodeCanMatchStepShallowWithReader(q, step, child, lang, r)
 }
 
-// ChildCanHaveLaterSiblingsWithThisField is always true: the selected store has no
+// childCanHaveLaterSiblingsWithField is always true: the selected store has no
 // hidden levels to read, so it keeps the matcher's earlier behaviour.
-func (r selectedStoreQueryReader) ChildCanHaveLaterSiblingsWithThisField(core.SelectedNodeID, int) bool {
+func (r selectedStoreQueryReader) childCanHaveLaterSiblingsWithField(core.SelectedNodeID, int) bool {
 	return true
 }
 

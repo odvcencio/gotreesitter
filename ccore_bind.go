@@ -1257,6 +1257,7 @@ type ccoreConv struct {
 	arenaCharged int64         // bytes reserved for the public arena (cold reservation rebased, then each node)
 	s            *ccore.Store
 	fs           ccoreFieldView // the same store, as the field searches see it (a test supplies a hand-made one)
+	queryReader  ccore.NodeReader
 	lang         *Language
 	conv         *ccoreConvTables // the private snapshot taken at the bind
 	arena        *nodeArena
@@ -1593,7 +1594,7 @@ type ccoreConvEnd struct {
 // check (with a real heap sample) runs before the tree is published.
 func ccoreConvertTree(ct *ccore.Tree, src []byte, lang *Language, blob [32]byte, st *ccoreLanguageTables, led *ccore.Ledger, end *ccoreConvEnd) (tree *Tree, tooDeep bool) {
 	rd := ct.Reader()
-	c := &ccoreConv{s: rd, fs: rd, lang: lang, conv: st.conv, led: led}
+	c := &ccoreConv{s: rd, fs: rd, queryReader: ccore.NewNodeReader(rd, ccoreNodeTablesFor(lang)), lang: lang, conv: st.conv, led: led}
 	if led.Active() && !led.Reserve(ccoreColdArenaBytes()) { // the most a cold arena can make, before it is acquired
 		return nil, false
 	}
@@ -1693,8 +1694,9 @@ type ccoreArenaState struct {
 
 // ccoreNodeExtra is the field answers of one parent that differ from its stored ids.
 type ccoreNodeExtra struct {
-	cursor []FieldID       // ts_tree_cursor_current_field_id of each child; nil when it equals the stored ids
-	lookup []ccoreFieldHit // ts_node_child_by_field_id for each field of the production; nil when it equals the stored ids
+	cursor     []FieldID       // ts_tree_cursor_current_field_id of each child; nil when it equals the stored ids
+	lookup     []ccoreFieldHit // ts_node_child_by_field_id for each field of the production; nil when it equals the stored ids
+	queryStops []uint32        // child indexes where a field step stops despite another visible child with that field
 }
 
 // ccoreFieldHit is the result of ts_node_child_by_field_id for one field: the
@@ -2064,6 +2066,7 @@ func (c *ccoreConv) recordFieldAnswers(n *Node, h ccore.Handle, base, cnt int) {
 			e.lookup = hits
 		}
 	}
+	e = c.recordQueryFieldStops(h, cur, e)
 	if e != nil {
 		if !c.reserve(ccoreMapEntryBytes) { // the map entry (an estimate for a Go map)
 			return
@@ -2074,6 +2077,44 @@ func (c *ccoreConv) recordFieldAnswers(n *Node, h ccore.Handle, base, cnt int) {
 		}
 		st.extras[n] = e
 	}
+}
+
+// recordQueryFieldStops keeps the cursor's field limits when hidden wrappers
+// are flattened. With no later visible occurrence the answer cannot affect a
+// match, so the arena stores only stops that can change the query result.
+func (c *ccoreConv) recordQueryFieldStops(h ccore.Handle, fields []FieldID, e *ccoreNodeExtra) *ccoreNodeExtra {
+	if c.queryReader.S == nil {
+		return e
+	}
+	for i, field := range fields {
+		if field == 0 || !slices.Contains(fields[i+1:], field) {
+			continue
+		}
+		var stops []uint32
+		if !c.queryReader.VisitFieldStops(ccore.Node{H: h}, c.l(), func(index uint32) bool {
+			f := fields[index]
+			if f == 0 || !slices.Contains(fields[index+1:], f) {
+				return true
+			}
+			var ok bool
+			stops, ok = ccore.Push(c.l(), stops, index)
+			return ok
+		}) {
+			c.stop = true
+			return e
+		}
+		if len(stops) != 0 {
+			if e == nil {
+				if !c.reserve(int64(ccoreExtraBytes)) {
+					return nil
+				}
+				e = &ccoreNodeExtra{}
+			}
+			e.queryStops = stops
+		}
+		break
+	}
+	return e
 }
 
 // publicPath is the path of public child indexes from the public node of h to the
@@ -3952,7 +3993,7 @@ func (v *ccoreViews) materializeFor(reason int) {
 	ccoreTablesMu.Lock()
 	st := ccoreLanguageTablesForLocked(v.lang)
 	ccoreTablesMu.Unlock()
-	conv := &ccoreConv{s: s, fs: s, lang: v.lang, conv: st.conv, arena: arena}
+	conv := &ccoreConv{s: s, fs: s, queryReader: rd, lang: v.lang, conv: st.conv, arena: arena}
 	type item struct {
 		n *Node
 		c ccore.Node
@@ -4121,6 +4162,7 @@ func (v *ccoreViews) recordFieldAnswers(c *ccoreConv, n *Node, h ccore.Handle, b
 			e.lookup = hits
 		}
 	}
+	e = c.recordQueryFieldStops(h, cur, e)
 	if e != nil {
 		if !c.reserve(ccoreMapEntryBytes) { // the map entry (an estimate for a Go map)
 			return
@@ -4159,7 +4201,6 @@ func (v *ccoreViews) valueLocked(n *Node) (ccore.Node, bool) {
 type nodeFieldBacking interface {
 	fieldIDAt(*Node, int) FieldID
 	cursorFieldAt(*Node, int) FieldID
-	cursorLaterAt(*Node, int) bool
 	cursorChildByField(*Node, FieldID) (*Node, int)
 	childByField(*Node, FieldID) *Node
 }

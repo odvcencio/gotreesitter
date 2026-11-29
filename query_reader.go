@@ -1,5 +1,7 @@
 package gotreesitter
 
+import "slices"
+
 // queryNodeReader is the compile-time-specialized syntax-tree seam used by
 // the non-streaming matcher. N and C are value types selected by the caller;
 // concrete readers must not manufacture public *Node proxies for other tree
@@ -25,9 +27,9 @@ type queryNodeReader[N comparable, C any] interface {
 	ChildNamed(N, int) (bool, bool)
 	ChildCanMatch(*Query, *QueryStep, N, int, *Language) bool
 	ChildHasField(N, int, FieldID, *Language) bool
-	// ChildCanHaveLaterSiblingsWithThisField is can_have_later_siblings_with_this_field of
+	// childCanHaveLaterSiblingsWithField is can_have_later_siblings_with_this_field of
 	// C's tree cursor for the child (C/tree_cursor.c:506-621); true when the reader cannot tell.
-	ChildCanHaveLaterSiblingsWithThisField(N, int) bool
+	childCanHaveLaterSiblingsWithField(N, int) bool
 	HasChildWithField(N, FieldID, *Language) bool
 
 	NewCapture(string, N) C
@@ -207,20 +209,25 @@ func (publicQueryReader) ChildHasField(parent *Node, index int, field FieldID, l
 // answer of C's tree cursor for the i-th child (C/tree_cursor.c:506-621). It is true for a
 // tree the core did not build: only the core knows the hidden levels the answer reads.
 func queryChildCanHaveLaterSiblingsWithField(parent *Node, index int) bool {
-	if parent == nil {
+	if parent == nil || index < 0 {
 		return true
 	}
 	if a := parent.ownerArena; a != nil && a.ccore != nil {
-		if v, ok := nodeViews(parent).(nodeFieldBacking); ok {
+		if v := ccoreViewsOf(parent); v != nil {
 			return v.cursorLaterAt(parent, index)
+		}
+		if e := a.ccore.extras[parent]; e != nil {
+			_, stopped := slices.BinarySearch(e.queryStops, uint32(index))
+			return !stopped
 		}
 	}
 	return true
 }
 
-func (publicQueryReader) ChildCanHaveLaterSiblingsWithThisField(parent *Node, index int) bool {
+func (publicQueryReader) childCanHaveLaterSiblingsWithField(parent *Node, index int) bool {
 	return queryChildCanHaveLaterSiblingsWithField(parent, index)
 }
+
 func (r publicQueryReader) HasChildWithField(parent *Node, field FieldID, lang *Language) bool {
 	if parent == nil {
 		return false

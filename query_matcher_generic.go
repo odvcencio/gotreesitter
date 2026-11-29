@@ -977,7 +977,7 @@ func collectChildCandidateIndicesWithReader[N comparable, C any, R queryNodeRead
 		} else if contiguous && started {
 			break
 		}
-		if fieldEnds && hasField && !reader.ChildCanHaveLaterSiblingsWithThisField(parent, i) {
+		if fieldEnds && hasField && !reader.childCanHaveLaterSiblingsWithField(parent, i) {
 			break
 		}
 	}

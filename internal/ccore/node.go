@@ -424,7 +424,8 @@ type fieldLevel struct {
 // waiting for a later sibling that fills the same field (C/query.c:4298). ok is false when
 // the child does not exist.
 func (r NodeReader) CanHaveLaterSiblingsWithThisField(self Node, target uint32) (later, ok bool) {
-	var levels []fieldLevel
+	var inline [16]fieldLevel
+	levels := inline[:0]
 	cur := self
 	for {
 		it := r.iterate(cur)
@@ -456,32 +457,77 @@ func (r NodeReader) CanHaveLaterSiblingsWithThisField(self Node, target uint32) 
 
 // laterFromLevels runs C/tree_cursor.c:506-621 over the levels, child first.
 func (r NodeReader) laterFromLevels(levels []fieldLevel) bool {
-	t := r.T
 	var field uint16
-	later := false
 	for i := len(levels) - 1; i >= 0; i-- {
-		lv := levels[i]
-		if lv.extra {
+		if r.laterAtLevel(levels[i], &field) {
+			return true
+		}
+	}
+	return false
+}
+
+func (r NodeReader) laterAtLevel(lv fieldLevel, field *uint16) bool {
+	if lv.extra {
+		return false
+	}
+	if *field == 0 {
+		*field = r.ownField(lv.prod, lv.idx)
+	}
+	t := r.T
+	if *field == 0 || int(lv.prod) >= len(t.FieldSlices) {
+		return false
+	}
+	sl := t.FieldSlices[lv.prod]
+	end := int(sl[0]) + int(sl[1])
+	if end > len(t.FieldEntries) {
+		return false
+	}
+	for _, e := range t.FieldEntries[sl[0]:end] {
+		if e.FieldID == *field && int(e.ChildIndex) > lv.idx {
+			return true
+		}
+	}
+	return false
+}
+
+// VisitFieldStops visits visible children for which C/tree_cursor.c:506-621
+// gives a field and no later sibling with that field. It walks the raw child
+// lists once so materialization can preserve the answer after flattening.
+func (r NodeReader) VisitFieldStops(self Node, ledger *Ledger, visit func(uint32) bool) bool {
+	type frame struct {
+		it    childIter
+		level fieldLevel // this hidden node's entry in its parent's child list
+	}
+	var inline [16]frame
+	frames := append(inline[:0], frame{it: r.iterate(self)})
+	var i uint32
+	for len(frames) > 0 {
+		top := &frames[len(frames)-1]
+		var child Node
+		if !top.it.next(&child) {
+			frames = frames[:len(frames)-1]
 			continue
 		}
-		if field == 0 {
-			field = r.ownField(lv.prod, lv.idx)
-		}
-		if field == 0 || int(lv.prod) >= len(t.FieldSlices) {
-			continue
-		}
-		sl := t.FieldSlices[lv.prod]
-		end := int(sl[0]) + int(sl[1])
-		if end > len(t.FieldEntries) {
-			continue
-		}
-		for _, e := range t.FieldEntries[sl[0]:end] {
-			if e.FieldID == field && int(e.ChildIndex) > lv.idx {
-				later = true
+		level := fieldLevel{top.it.prod, int(top.it.structural) - 1, r.S.extra(child.H)}
+		if r.relevant(&child, true) {
+			var field uint16
+			later := r.laterAtLevel(level, &field)
+			for j := len(frames) - 1; j > 0 && !later; j-- {
+				later = r.laterAtLevel(frames[j].level, &field)
+			}
+			if field != 0 && !later && !visit(i) {
+				return false
+			}
+			i++
+		} else if r.relevantCount(&child, true) > 0 {
+			var ok bool
+			frames, ok = Push(ledger, frames, frame{it: r.iterate(child), level: level})
+			if !ok {
+				return false
 			}
 		}
 	}
-	return later
+	return true
 }
 
 // Child is C ts_node_child (C/node.c:593): the child at index i among the visible children.
