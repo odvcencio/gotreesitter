@@ -1,0 +1,6 @@
+module m;
+@@repeat
+  wire a;
+  assign a = 1'b0;
+@@end
+endmodule
