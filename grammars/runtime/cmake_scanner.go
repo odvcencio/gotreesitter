@@ -3,6 +3,8 @@
 package grammarruntime
 
 import (
+	"unicode"
+
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
@@ -205,7 +207,11 @@ func (s CmakeExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexe
 	syms := s.symbolTable()
 
 	// skip_wspace (C/src/scanner.c:28-32)
-	for cmakeIsSpace(lexer.Lookahead()) {
+	isSpace := unicode.IsSpace
+	if state.On() {
+		isSpace = cmakeIsSpace
+	}
+	for isSpace(lexer.Lookahead()) {
 		lexer.Advance(true)
 	}
 

@@ -4,6 +4,7 @@ package grammarruntime
 
 import (
 	"encoding/hex"
+	"slices"
 	"testing"
 	"time"
 
@@ -64,8 +65,9 @@ func TestHaskellScannerCParityReproducers(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			src := hsDecodeHex(t, tc.srcHex)
-			payload := sc.Create()
+			payload := sc.Create().(*hsState)
 			defer sc.Destroy(payload)
+			payload.SetCFaithful(true)
 			sc.Deserialize(payload, hsDecodeHex(t, tc.stateHex))
 			valid := make([]bool, len(tc.mask))
 			for i := range valid {
@@ -134,6 +136,34 @@ func TestHaskellScannerStateLayoutMatchesC(t *testing.T) {
 	hsDeserialize(&back, hsDecodeHex(t, "ffffffff0000000000000000000000000000000000"))
 	if back.newline.state != hsNResume || len(back.contexts) != 0 {
 		t.Fatalf("forged count = %+v", back)
+	}
+}
+
+func TestHaskellScannerLegacyRollbackPreservesDeepLayout(t *testing.T) {
+	sc := HaskellExternalScanner{}
+	state := sc.Create().(*hsState)
+	defer sc.Destroy(state)
+	want := make([]hsContext, 126)
+	for i := range want {
+		want[i] = hsContext{sort: hsLetLayout, indent: uint32(i + 1)}
+	}
+	newline := hsNewline{state: hsNInactive, indent: 126, noSemi: true}
+	state.contexts = slices.Clone(want)
+	state.newline = newline
+
+	var saved [4096]byte
+	n := sc.Serialize(state, saved[:])
+	for _, src := range []string{"", "name"} {
+		if r := portScan(sc, state, src, make([]bool, hsTokenCount)); r.ok {
+			t.Fatalf("scan of %q accepted with no valid tokens", src)
+		}
+		if src == "" && len(state.contexts) != 0 {
+			t.Fatal("the failed EOF scan did not unwind the layout stack")
+		}
+		sc.Deserialize(state, saved[:n])
+		if state.newline != newline || !slices.Equal(state.contexts, want) {
+			t.Fatalf("rollback after %q restored %d contexts and newline %+v, want %d and %+v", src, len(state.contexts), state.newline, len(want), newline)
+		}
 	}
 }
 
