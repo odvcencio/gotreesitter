@@ -62,6 +62,9 @@ type Parser struct {
 	cacheAt           uint32
 	accepts           int
 	logf              func(string)
+	progress          func(offset uint32, hasError bool) bool // C parse_options.progress_callback, see SetProgress
+	curByte           uint32                                  // C parse_state.current_byte_offset: the position of the version being advanced
+	hasError          bool                                    // C self->has_error (C/parser.c:1481)
 	stop              string
 	ext               scannerState // external scanner side (scanner.go)
 	forceRows         bool
@@ -466,7 +469,10 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 	// run; here it is the first statement. The stop decisions are the same:
 	// operation_count rises by one per advance and by nothing in between, the
 	// hook receives only byte counts, and a stopped parse returns no tree.
-	if p.led.Active() && !p.checkProgress(1) {
+	if p.progress != nil {
+		p.curByte = p.nodes[p.heads[version].node].position.bytes // C/parser.c:1585-1589 reads the position the call passes
+	}
+	if (p.led.Active() || p.progress != nil) && !p.checkProgress(1) {
 		return false
 	}
 	state := p.nodes[p.heads[version].node].state
@@ -866,9 +872,10 @@ func (p *Parser) parseWith(src []byte, old Handle) (stop string) {
 			return p.stop
 		}
 	}
-	if p.led.Active() {
+	if p.led.Active() || p.progress != nil {
 		p.opCount = 0
 	}
+	p.hasError, p.curByte = false, 0 // C/parser.c:1999 ts_parser_reset
 	p.reusedNodes, p.reusedBytes, p.largestReuse = 0, 0, 0
 	p.nodes = p.nodes[:0]
 	p.free = p.free[:0]
@@ -988,6 +995,11 @@ func (p *Parser) checkProgress(operations int) bool {
 // checkProgressNow asks the hook at once, whatever the operation count.
 func (p *Parser) checkProgressNow() bool {
 	p.opCount = 0
+	// C/parser.c:1590-1597: the callback gets the byte offset and the error flag; true stops the parse.
+	if p.progress != nil && p.progress(p.curByte, p.hasError) {
+		p.stop = stopProgress
+		return false
+	}
 	if p.led.Check(false) {
 		return true
 	}

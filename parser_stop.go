@@ -46,9 +46,34 @@ func (p *Parser) parseStopReasonNow() ParseStopReason {
 	if p == nil || (p.parseBudgetDepth == 0 && p.cancellationFlag == nil) {
 		return ParseStopNone
 	}
+	if r := p.pollProgressCallback(); r != ParseStopNone {
+		return r
+	}
 	return p.activeParseStopReason()
 }
 
 func parseStopReasonIsTerminal(reason ParseStopReason) bool {
 	return parseStopReasonIsActive(reason) || reason == ParseStopInvariantViolation
+}
+
+// progressOpsPerCall is the cadence of the progress callback on the present engine:
+// one call per this many stop checks, as C calls it once per 100 operations
+// (C/parser.c:81, :1581).
+const progressOpsPerCall = 100
+
+// pollProgressCallback calls the progress callback on the present engine's cadence.
+// The core has its own cadence and position and calls the callback itself.
+func (p *Parser) pollProgressCallback() ParseStopReason {
+	if p.progressCallback == nil {
+		return ParseStopNone
+	}
+	p.progressOps++
+	if p.progressOps < progressOpsPerCall {
+		return ParseStopNone
+	}
+	p.progressOps = 0
+	if p.progressCallback(ParseState{CurrentByteOffset: p.progressOffset}) {
+		return p.markActiveParseStopped(ParseStopCancelled)
+	}
+	return ParseStopNone
 }

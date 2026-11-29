@@ -381,7 +381,7 @@ func (p *Parser) schedImpliedModes(entry sched.Mode, oldTree *Tree) sched.Mode {
 // the table.
 func (p *Parser) schedParserModes() sched.Mode {
 	var modes sched.Mode
-	if p.timeoutMicros != 0 || p.cancellationFlag != nil {
+	if p.timeoutMicros != 0 || p.cancellationFlag != nil || p.progressCallback != nil {
 		modes |= sched.Deadline
 	}
 	if len(p.included) > 0 {

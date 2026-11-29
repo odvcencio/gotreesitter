@@ -1307,6 +1307,32 @@ func (p *Parser) Logger() ParserLogger {
 	return p.logger
 }
 
+// ParseState is what the progress callback receives, as C's TSParseState
+// (C/api.h:96-100).
+type ParseState struct {
+	// CurrentByteOffset is the byte offset the parse has reached. On a grammar served
+	// by the C-faithful core it is the position of the stack version being advanced,
+	// as in C. On the present engine it is the start of the lookahead at the last check.
+	CurrentByteOffset uint32
+	// HasError reports that every stack version is in error (C parse_state.has_error,
+	// C/parser.c:1481). The present engine always reports false.
+	HasError bool
+}
+
+// SetProgressCallback sets C's progress callback (TSParseOptions.progress_callback,
+// C/api.h:104). The parser calls it about once per 100 parse operations (C/parser.c:81)
+// with the state of the parse. If it returns true the parse stops with
+// ParseStopCancelled, as when the cancellation flag is raised; the returned tree is
+// the partial tree of a cancelled parse, and a stop that fires keeps that meaning
+// until v1 changes it for all stops. Pass nil to remove the callback. The callback runs on the
+// parsing goroutine and must not call the parser.
+func (p *Parser) SetProgressCallback(cb func(ParseState) bool) {
+	if p == nil {
+		return
+	}
+	p.progressCallback = cb
+}
+
 // SetTimeoutMicros configures a per-parse timeout in microseconds. A value of 0
 // disables timeout checks. Parse methods preserve tree-sitter's partial-tree
 // behavior on timeout: they return a tree and nil error, with

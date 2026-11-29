@@ -362,6 +362,9 @@ type Parser struct {
 	maxConflictWidth                   int // widest N-way conflict in the parse table
 	timeoutMicros                      uint64
 	cancellationFlag                   *uint32
+	progressCallback                   func(ParseState) bool
+	progressOps                        int    // present engine: stop checks since the last callback
+	progressOffset                     uint32 // present engine: byte offset of the lookahead at the last check
 	parseWorkLimits                    ParseWorkLimits
 	parseBudgetDepth                   int
 	parseDeadline                      time.Time
@@ -5948,6 +5951,7 @@ func (p *Parser) parseInternal(source []byte, ts TokenSource, reuse *reuseCursor
 		}
 		reusedLookaheadThisPass := !needToken
 		passStartTokensConsumed := perfTokensConsumed
+		p.progressOffset = tok.StartByte
 		if reason := p.parseStopReasonNow(); parseStopReasonIsTerminal(reason) {
 			// Timeout/cancellation are checked inside the parse loop so
 			// long-running parses can terminate predictably under
@@ -10226,7 +10230,7 @@ func (p *Parser) defaultReuseProducerSchedule(ts TokenSource, source []byte, sta
 	facts.SourceIdentity = len(d.lexer.source) == len(source) && (len(source) == 0 || &d.lexer.source[0] == &source[0])
 	facts.SameLanguage = p.language != nil && d.language == p.language
 	facts.NoRanges = len(p.included) == 0 && len(d.lexer.includedRanges) == 0
-	facts.DefaultControls = p.MemoryBudgetBytes() == 0 && p.timeoutMicros == 0 && p.cancellationFlag == nil &&
+	facts.DefaultControls = p.MemoryBudgetBytes() == 0 && p.timeoutMicros == 0 && p.cancellationFlag == nil && p.progressCallback == nil &&
 		!p.parseWorkLimits.configured() && !p.hasActiveParseObservability() && !p.noTreeBenchmarkOnly && !p.noTreeCheckpointBenchmarkOnly &&
 		!p.noResultCompatibilityBenchmarkOnly && !p.recoveryInitialOnly && !p.skipRecoveryReparse
 	initial := fullParseInitialMaxStacks(p.language, p.maxConflictWidth, source)

@@ -13,13 +13,13 @@ import "sync/atomic"
 
 // The mode bits of a certificate; internal/ccore/certgen uses the same numbers.
 const (
-	Fresh   uint8 = 1 << iota // a parse without an old tree
-	Recover                   // error recovery
-	Scan                      // an external scanner
-	Incr                      // a parse with an old tree
-	Ranges                    // included ranges
-	Forest                    // fresh native forest epochs
-	ErrReuse                  // reuse of an old tree that has an error, and an incremental result that has one
+	Fresh    uint8 = 1 << iota // a parse without an old tree
+	Recover                    // error recovery
+	Scan                       // an external scanner
+	Incr                       // a parse with an old tree
+	Ranges                     // included ranges
+	Forest                     // fresh native forest epochs
+	ErrReuse                   // reuse of an old tree that has an error, and an incremental result that has one
 )
 
 // ShortcutPolicy controls the token-stable incremental shortcut.
