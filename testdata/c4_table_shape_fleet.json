@@ -4270,7 +4270,7 @@
     },
     {
       "grammar": "gleam",
-      "blob_sha256": "752de405186bb191f9c2508da6208d7e60ae6a42068ab528ec1627fe81c1adf8",
+      "blob_sha256": "6b3a364617076d3e47efb46d13f937d30b5395303795b79c146e7aa7f369526d",
       "states": 2193,
       "token_count": 99,
       "symbol_count": 285,
@@ -8428,7 +8428,7 @@
     },
     {
       "grammar": "racket",
-      "blob_sha256": "eda46ace213c5e9f6bf3fd1606efb5c490f380ad7c14fc323e289ab3d001a1e0",
+      "blob_sha256": "cfabc837ec12b01dcb4c0208e0051ee36207f90a65188cfbb4927a9a60545974",
       "states": 257,
       "token_count": 48,
       "symbol_count": 80,
