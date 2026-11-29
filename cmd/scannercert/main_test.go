@@ -104,8 +104,8 @@ func TestRunPrintsASingleReportToStandardOutput(t *testing.T) {
 // The command fails any report whose parse the recorder changed, so these
 // grammars must come out transparent. Each has a different mix of the optional
 // scanner interfaces the recorder forwards: css (it took the place of go, which
-// has no external scanner now), checkpoints that preserve failures (html,
-// swift), checkpoint identity (scala), an error-mode retry opinion
+// has no external scanner now), failure-retaining with checkpoints (swift), checkpoints that preserve
+// failures (html), checkpoint identity (scala), an error-mode retry opinion
 // (matlab), a packed-GSS opinion (dart), and none (bash, lua).
 func TestRecordingLeavesTheParseUnchanged(t *testing.T) {
 	for _, name := range []string{"css", "swift", "html", "scala", "matlab", "dart", "bash", "lua"} {

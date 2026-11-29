@@ -8,7 +8,6 @@ import (
 
 	gts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
-	"github.com/odvcencio/gotreesitter/internal/frozenswift"
 )
 
 // phase0PerVersionLexerSwiftWidthSource is the smallest checked-in Swift lexer
@@ -42,8 +41,11 @@ const phase0PerVersionLexerSwiftOracleSource = "a<(A<#/x/#)"
 // this stage-1 lexer-ownership falsifier.
 func TestPhase0PerVersionLexerVersionsOwnWidths(t *testing.T) {
 	t.Cleanup(func() { grammars.PurgeEmbeddedLanguageCache() })
-	// The compact scheduler is tested on the frozen artifact: the shipped blob is served by the certified core.
-	lang := frozenswift.Language()
+	entry := grammars.DetectLanguageByName("swift")
+	if entry == nil {
+		t.Fatal("swift is absent from the language registry")
+	}
+	lang := entry.Language()
 	// Resolve by name, not by number: a grammar bump renumbers concrete
 	// symbol IDs whenever it adds internal grammar symbols ahead of these in
 	// the table, even for tokens this test does not otherwise touch.

@@ -78,7 +78,7 @@ func ExportGrammarJSON(g *Grammar) ([]byte, error) {
 	}
 
 	// Reserved word sets, in order: the first is the global set.
-	if len(g.ReservedWordSets) > 0 || g.EmptyReserved {
+	if len(g.ReservedWordSets) > 0 {
 		out.Reserved = &orderedReserved{sets: g.ReservedWordSets}
 	}
 

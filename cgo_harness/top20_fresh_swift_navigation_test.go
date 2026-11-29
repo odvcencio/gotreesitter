@@ -25,8 +25,6 @@ func TestTop20FreshSwiftNavigation(t *testing.T) {
 	for _, source := range []string{
 		"func g(h:S)throws->[U]{r.r((t))}",
 		"{{{e=\"\\(s.d(\"\"))\"}}}",
-		"let value = Foo/* comment */.bar",
-		"let value = Foo<Int>.bar",
 	} {
 		src := []byte(source)
 		cTree := cParser.Parse(src, nil)

@@ -557,11 +557,36 @@ var builtinLanguageRuntimeProfiles = map[string]builtinLanguageRuntimeProfile{
 			},
 		},
 	},
-	// Preserve pinned C's navigation receiver and generic-member choices when
-	// Swift falls back to the legacy engine. The blob supplies its own ERROR row.
+	// Swift's external-scanner full-parse retry does not need to repeat: a
+	// width disagreement the first pass already resolved does not change on
+	// a second pass. Repeating that ladder for the external scanner does not
+	// help.
+	//
+	// The accepted-error skip now applies only to sources of 64 KiB and
+	// more. On blob 33fd9742, three small corpus files (swift-algorithms_
+	// Chunked.swift 27,814 bytes, FlattenCollection.swift 9,196, and
+	// Stride.swift 7,887) parse clean only through the complete retry
+	// ladder, so skipping that ladder for them regresses clean to error.
+	// The 104,681-byte issue-586 witness (stdlib_FloatingPointToString.swift)
+	// needs the opposite: without the skip it stays unbounded under the race
+	// detector (825s, over the CI shard timeout, versus 273s with the skip).
+	// The size gate keeps both: small sources always take the full ladder,
+	// and only large sources skip it. Recertified on blob 33fd9742
+	// (tree-sitter-swift 00bbb0a2, 2026-09-20) with the B16 telemetry
+	// receipt, 25/25 real-corpus parity, and the race-timed witness (see the
+	// commit that added this comment).
 	"swift": {
-		blobSHA256:                   mustRuntimeProfileSHA256("6e87f5f5f3b9e2a7f552f275cbefa7368892124ca0e72eee0b26e638362c6fa0"),
+		blobSHA256: mustRuntimeProfileSHA256("33fd9742ec9024832c89e8d4539f633036cfe28286a07a9fbff6f947b9de6b18"),
+		// Preserve navigation expressions with C's physical version order.
 		compactPackedGSSVersionOrder: true,
+		// The locked C ERROR lex row enables all 34 external symbols.
+		errorModeAllExternalSymbols:   true,
+		externalScannerFullParseRetry: gotreesitter.ExternalScannerFullParseRetrySkipRepeat,
+		fullParseAcceptedErrorRetryProfile: gotreesitter.FullParseAcceptedErrorRetryProfile{
+			SkipCompleteAcceptedErrorRetry:  true,
+			SkipCompleteMaxEntryScratchPeak: 3 * 64 * 1024,
+			SkipCompleteMinSourceBytes:      64 * 1024,
+		},
 	},
 	// Large ASM accepted-error parses improve during the same-stack merge
 	// retry, but later widened-stack passes do not advance the selected tree.

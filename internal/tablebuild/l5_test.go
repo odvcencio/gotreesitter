@@ -55,7 +55,7 @@ const l5OutEnv = "TABLEBUILD_L5_OUT"
 var l5Grammars = []struct {
 	name string
 	abi  int
-}{{"json", 14}, {"go", 15}, {"markdown", 15}, {"markdown_inline", 15}, {"swift", 15}}
+}{{"json", 14}, {"go", 15}, {"markdown", 15}, {"markdown_inline", 15}}
 
 // l5Build is the whole table build of one grammar.
 type l5Build struct {
