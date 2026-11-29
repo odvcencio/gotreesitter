@@ -1,0 +1,1498 @@
+# Layer L1 digests: record key, tab, first 8 bytes of SHA-256 of the record line (key, tab, value).
+# Written by TestL1 with -l1.update from the pinned parser.c and node-types.json.
+# LANGUAGE_VERSION 15
+alias alias_sym__expression	5aa222cb22f46dcf
+alias alias_sym_fully_open_range	63d0bb7b6bfaa92b
+alias alias_sym_interpolated_expression	dab0fa858ef9fab0
+alias alias_sym_protocol_function_declaration	ec597524a28f74b6
+alias alias_sym_type_identifier	80fc70e5f1a8ff78
+alias_map sym__binding_kind_and_pattern	52f9de0d6bdb82c6
+alias_map sym__binding_pattern_no_expr	b64f4377302f3c06
+alias_map sym__bodyless_function_declaration	e63dacff115fc69d
+alias_map sym__no_expr_pattern_already_bound	9a7073b044f5ca3f
+alias_map sym__parenthesized_type	945709c8d1a585c3
+alias_map sym__three_dot_operator	d74324973add6d83
+alias_map sym_function_body	412972364529e111
+alias_map sym_simple_identifier	8ac10eca10383aec
+alias_map sym_value_argument	20d4d4adbeddb6e9
+field_names	570f6af1da2cb686
+node "!"/anon	bd9aad3f9177298a
+node "!="/anon	cf198a8036fb18f7
+node "!=="/anon	0fa2097d3ce92557
+node "#"/anon	1b7307d28ed05d68
+node "#else"/anon	daadd846f9e76b75
+node "#elseif"/anon	5188653e70a45bfa
+node "#endif"/anon	7e21a5b75327b8ee
+node "#if"/anon	46868add040f9bf8
+node "%"/anon	81266cd0e791ce73
+node "%="/anon	ef9da664f25c09a7
+node "&"/anon	67c7667597e67169
+node "&&"/anon	be4c0aef5d251b18
+node "("/anon	fa4e0c504e37358a
+node ")"/anon	0c7b35a39895cc3b
+node "*"/anon	ab28fdf913fabbe8
+node "*="/anon	081179777f4b9eb1
+node "+"/anon	e477c42b925f8cb3
+node "++"/anon	159d70ddd307d925
+node "+="/anon	906507cf9fef71c9
+node ","/anon	60cb867deb5b14bd
+node "-"/anon	921e9c0ae6678f82
+node "--"/anon	5bd2fa58c2af62ed
+node "-="/anon	77a057b0c2a2fb6a
+node "->"/anon	2223f12c489c1753
+node "."/anon	3eb0efb8f38b2b46
+node "..."/anon	11f30ea55470bf66
+node "..<"/anon	4e0f4a64a6750e62
+node "/"/anon	f0c786e769094f75
+node "/="/anon	92e8740a0bc74459
+node ":"/anon	ea21f2397fc8f8d6
+node ";"/anon	053d4533d88e3860
+node "<"/anon	5d8e2b508e1043a1
+node "<<"/anon	e909f56407e35b90
+node "<="/anon	349408e644c64341
+node "="/anon	9726d66bb87f3622
+node "=="/anon	9b5b46fbf5c56858
+node "==="/anon	9b0bfd28791b0295
+node ">"/anon	1923a45c2af64fd7
+node ">="/anon	f838d974b88f52bd
+node ">>"/anon	6d9733086ec5fe8c
+node "?"/anon	548c6438ea46259d
+node "??"/anon	1fae24c3ba810b48
+node "@"/anon	c29b24618608ec32
+node "@autoclosure"/anon	d587a9395272a6c3
+node "@escaping"/anon	f581f9b9b0301d23
+node "Protocol"/anon	f9898e104e614b9b
+node "Type"/anon	99972bc80c11f7a3
+node "["/anon	904b87a7bc764181
+node "\""/anon	45d11b808d66bb24
+node "\"\"\""/anon	6ba394d07aea24d8
+node "\\"/anon	8ac9c95a8b4e24c0
+node "\\("/anon	c2ca0a6df1f36c8d
+node "]"/anon	daf2870e83219fdb
+node "^"/anon	d1a49606f9f207a3
+node "^{"/anon	111fee9e1b8de60b
+node "_expression"/named	c8eecca475199143
+node "_modify"/anon	8cd66c41ca97f66b
+node "actor"/anon	f82766bc09c526d7
+node "additive_expression"/named	ec5b2ba8c3f14439
+node "additive_expression"/named field lhs	7281fda595fc1085
+node "additive_expression"/named field op	a79d55c369e23197
+node "additive_expression"/named field rhs	9251d7a489f5f62a
+node "any"/anon	8026d554ce33f4e0
+node "arch"/anon	08bd60c3f58780f2
+node "array_literal"/named	bb12617253d0b840
+node "array_literal"/named field element	7f5a62b1885558ee
+node "array_type"/named	f8c4df4a6c5ba5f0
+node "array_type"/named field count	b6cbaece918be798
+node "array_type"/named field element	2a9de221d11b2258
+node "array_type"/named field name	3cab4042e555c128
+node "as!"/anon	674cf5c4c49dcff5
+node "as"/anon	9bbefc184444cb2c
+node "as?"/anon	4e98ce5d314e7528
+node "as_expression"/named	cc1008e7fe0c921f
+node "as_expression"/named children	e857d9215b438d76
+node "as_expression"/named field expr	cbe6d01294a64647
+node "as_expression"/named field name	e438497bcd012bf1
+node "as_expression"/named field type	668e9d9643fcb580
+node "as_operator"/named	58ed1f567b8af39d
+node "assignment"/named	4c076d11b444def6
+node "assignment"/named field operator	754fc72d3b0469eb
+node "assignment"/named field result	bbe5928dd868ae90
+node "assignment"/named field target	f00b23e12656b998
+node "associatedtype"/anon	031af1917be02b7a
+node "associatedtype_declaration"/named	76314ca5d310f88e
+node "associatedtype_declaration"/named children	cdd976670f55ca29
+node "associatedtype_declaration"/named field default_value	edee1a676370aed6
+node "associatedtype_declaration"/named field must_inherit	54eda5d595959171
+node "associatedtype_declaration"/named field name	0afb2c9c38459d1b
+node "async"/anon	aaf4a62e62c56b91
+node "attribute"/named	dcf0adf64b7dd8e3
+node "attribute"/named children	cffb30e0afe0a6e5
+node "availability_condition"/named	ed21f169c9c0a181
+node "availability_condition"/named children	0c20c51b590b5086
+node "available"/anon	447839a8d398181d
+node "await"/anon	99118394c5185f7b
+node "await_expression"/named	93702a1ffdc0dc1b
+node "await_expression"/named children	0ec7c2f5d1d3c369
+node "await_expression"/named field expr	324bc0c7cbde2477
+node "bang"/named	95ebc2ceaf746509
+node "bin_literal"/named	f7e7d3af2d318fb7
+node "bitwise_operation"/named	c26fa483d7f8621e
+node "bitwise_operation"/named field lhs	da3219243ba3ab33
+node "bitwise_operation"/named field op	e86e032019a0d773
+node "bitwise_operation"/named field rhs	066d08b29e003028
+node "boolean_literal"/named	479088f148e382e2
+node "borrowing"/anon	b78af7f7ba2ab61d
+node "bracket_qualified_type"/named	f69a2df4d296cdc7
+node "bracket_qualified_type"/named children	bf1eba7ef18a37f5
+node "break"/anon	9ad1e3f2ac0b82c7
+node "call_expression"/named	ada9e9c7400f67ca
+node "call_expression"/named children	dcd5581c248a2977
+node "call_suffix"/named	ca122167ea277046
+node "call_suffix"/named children	dabf604480fcd57e
+node "call_suffix"/named field name	77a866be60714af8
+node "canImport"/anon	f18b402abe6bbd48
+node "capture_list"/named	36954c5285a0898e
+node "capture_list"/named children	5522e8625cdb8daa
+node "capture_list_item"/named	220276d35ad0029a
+node "capture_list_item"/named children	1250f439e1d6c969
+node "capture_list_item"/named field name	62ddf374f7bafbd1
+node "capture_list_item"/named field value	ac94bf88d49348de
+node "case"/anon	33a75849992a379a
+node "catch_block"/named	9ad43ca33016eef0
+node "catch_block"/named children	f34635cb3d046d38
+node "catch_block"/named field error	4be8668732de91df
+node "catch_keyword"/named	7ccd4e27809da957
+node "check_expression"/named	61df9883445e630e
+node "check_expression"/named field name	d7659a9d2d9e6fbe
+node "check_expression"/named field op	c9a5d39fab71e09e
+node "check_expression"/named field target	a8787dfbac7fcae2
+node "check_expression"/named field type	120f5d6c912b7c46
+node "class"/anon	da75b12eda342857
+node "class_body"/named	0f93e396cc1e39a3
+node "class_body"/named children	3b066a3f118b2b31
+node "class_declaration"/named	76d47ccac4926203
+node "class_declaration"/named children	bf20541e6ff83c36
+node "class_declaration"/named field body	dfc4f3bb8057ba00
+node "class_declaration"/named field declaration_kind	7cd185694c436d62
+node "class_declaration"/named field name	0e0018a7140e0077
+node "colorLiteral"/anon	5671226873da37e2
+node "column"/anon	de3a9fd7f6b4b800
+node "comment"/named	ca057a3d6a51b62e
+node "comparison_expression"/named	ef1cae321ecf366b
+node "comparison_expression"/named field lhs	e5cf294ea5dddce4
+node "comparison_expression"/named field op	9a52ab659cb212ae
+node "comparison_expression"/named field rhs	9f1ddd920970391a
+node "compiler"/anon	f021a8888aa57a78
+node "computed_getter"/named	7a9c846e84b23d05
+node "computed_getter"/named children	50e9ba2134216a81
+node "computed_modify"/named	789f520c160e116a
+node "computed_modify"/named children	bda3eebf1e0ffe52
+node "computed_property"/named	6f3ed9720251466a
+node "computed_property"/named children	7315bc1cffe86b24
+node "computed_setter"/named	2e58dc060e657abf
+node "computed_setter"/named children	c4311aee4b8e895e
+node "conjunction_expression"/named	3e68df9da0b9f903
+node "conjunction_expression"/named field lhs	3a6e0bd32e3fd02b
+node "conjunction_expression"/named field op	fa48ecaf8db54610
+node "conjunction_expression"/named field rhs	a9c13279b296129d
+node "constructor_expression"/named	35d3dac8fcd9b7d6
+node "constructor_expression"/named children	7c02c4780de0b03a
+node "constructor_expression"/named field constructed_type	47570d3fd5c0310a
+node "constructor_suffix"/named	2baad69a111665d6
+node "constructor_suffix"/named children	3aa2ebc35370e5c5
+node "constructor_suffix"/named field name	c5d71ec8e4fcb11c
+node "consume"/anon	32302d55642c2bc6
+node "consume_expression"/named	1c59bea637bbd0de
+node "consume_expression"/named field expr	4c860803c482453b
+node "consuming"/anon	e25fd4ff688a93f2
+node "continue"/anon	37f3e0db4ee30b0c
+node "control_transfer_statement"/named	df4b19abaeb9b844
+node "control_transfer_statement"/named children	a8e30b3cdb7354af
+node "control_transfer_statement"/named field result	ecaad327e59bad60
+node "convenience"/anon	8d748f8ddcc15d3b
+node "copy"/anon	5295f0d9d12a4e16
+node "custom_operator"/named	d4b2b71f7f3a0da1
+node "default_keyword"/named	8619845ab1790d63
+node "deinit"/anon	fa4e3d876d715986
+node "deinit_declaration"/named	b0a33a80a1e1f211
+node "deinit_declaration"/named children	5cad8e62b9cd645c
+node "deinit_declaration"/named field body	4a419e4145e2fe4a
+node "deprecated_operator_declaration_body"/named	29c86a4d72adc3b0
+node "deprecated_operator_declaration_body"/named children	32eea2f4539b503e
+node "diagnostic"/named	0a197eab211d19bd
+node "dictionary_literal"/named	e40280c6f89f452e
+node "dictionary_literal"/named field key	f01eed5a0793dc03
+node "dictionary_literal"/named field value	a7f7065b01eed0c4
+node "dictionary_type"/named	90854b45db71a8cd
+node "dictionary_type"/named field key	e7db412aaa3e9dec
+node "dictionary_type"/named field name	7d83dd01a9670c41
+node "dictionary_type"/named field value	6ef799885404eb28
+node "didSet"/anon	2bd868b1ffa90705
+node "didset_clause"/named	dca0fbd31d431735
+node "didset_clause"/named children	227d8fc86853fb86
+node "directive"/named	d183225d2c16eb77
+node "directive"/named children	21ed2a085ab3d115
+node "directly_assignable_expression"/named	8e85aae066db6b93
+node "directly_assignable_expression"/named children	5df6bbbf5f8c4644
+node "discard"/anon	2934a3554cea2bee
+node "discard_statement"/named	fdaa56eb362b8cac
+node "discard_statement"/named children	e218fa7bfe555ace
+node "disjunction_expression"/named	cc739cff3380da5e
+node "disjunction_expression"/named field lhs	9c84ad961f56bede
+node "disjunction_expression"/named field op	7ec90060f0e01b13
+node "disjunction_expression"/named field rhs	ce27bdd406135fcc
+node "distributed"/anon	072b6e7862760cda
+node "do"/anon	3f12b107ab525e18
+node "do_statement"/named	975f2bf98ed5e6ff
+node "do_statement"/named children	6134be9ae456f430
+node "dsohandle"/anon	c12f205badfaad1a
+node "dynamic"/anon	daaf8d4b197cbdb1
+node "each"/anon	cd86bdd187ebacdb
+node "else"/named	a048f1f8a491b308
+node "enum"/anon	515dcd4a1f197a08
+node "enum_class_body"/named	24cc14dcb6285686
+node "enum_class_body"/named children	486f3d3fa57fd7ae
+node "enum_entry"/named	514da07ecf0d19e3
+node "enum_entry"/named children	2c6655d9bb0eb3df
+node "enum_entry"/named field data_contents	c92d4d6a74a4bdf2
+node "enum_entry"/named field name	68e60ade464e82f5
+node "enum_entry"/named field raw_value	ce6b5508956d2e33
+node "enum_type_parameters"/named	514753979ed51716
+node "enum_type_parameters"/named children	edb3a51787d03c32
+node "enum_type_parameters"/named field name	f3623d499818e811
+node "equality_constraint"/named	3d2366ee5040272d
+node "equality_constraint"/named children	e9792cb317ec94a1
+node "equality_constraint"/named field constrained_type	1f2d30bf27e271e3
+node "equality_constraint"/named field must_equal	8a392a189600229a
+node "equality_constraint"/named field name	8275c3d395943acb
+node "equality_expression"/named	6283d38b5ae7d3b5
+node "equality_expression"/named field lhs	aa85b26cd006b736
+node "equality_expression"/named field op	d1fc764e6e53159f
+node "equality_expression"/named field rhs	a19f346ef144da17
+node "existential_type"/named	947df4462cb39a45
+node "existential_type"/named children	56dba6245b583951
+node "extension"/anon	948eb68635c8498e
+node "externalMacro"/anon	60e05daa0925cd24
+node "external_macro_definition"/named	ad4828b293125267
+node "external_macro_definition"/named children	c704d88300198303
+node "fallthrough"/anon	24491c71cc3aa57f
+node "false"/anon	368bd1d4f0fdf3fb
+node "file"/anon	6c231986f83cac63
+node "fileID"/anon	e94e9ae2f89b055b
+node "fileLiteral"/anon	2bbb83825cd0447d
+node "filePath"/anon	945bdbf17430bd5e
+node "fileprivate"/anon	53665fcefd3e20fb
+node "final"/anon	6022d4991b9ceb87
+node "for"/anon	93490a60bb4be737
+node "for_statement"/named	45f37ea47013219c
+node "for_statement"/named children	f67fc6daf5410c4b
+node "for_statement"/named field collection	3f4eb7612ee1e399
+node "for_statement"/named field item	70b4c16090f0b429
+node "fully_open_range"/named	50171502761816b1
+node "func"/anon	77585fdd73849735
+node "function"/anon	8848b48239821b79
+node "function_body"/named	210cfd4b2d1b1ef7
+node "function_body"/named children	26968e71211ce3fd
+node "function_declaration"/named	7f021dbebb71ce7e
+node "function_declaration"/named children	40f8ea0fbb89d994
+node "function_declaration"/named field body	55a9bc84f4dfec0a
+node "function_declaration"/named field default_value	4e639c3e27f26703
+node "function_declaration"/named field name	a9ea56ebccd90d4c
+node "function_declaration"/named field return_type	b80591a581edccc2
+node "function_modifier"/named	e20d8bf2e43a89cd
+node "function_type"/named	382164a8f0e1b59c
+node "function_type"/named children	0db66890a8dad2c9
+node "function_type"/named field name	8d116c7587a951c8
+node "function_type"/named field params	6a4473a6cea2fa89
+node "function_type"/named field return_type	2e98c86a98ef8329
+node "get"/anon	ff8fd9df76dc78cf
+node "getter:"/anon	dfbfd2f0e8a17491
+node "getter_specifier"/named	62c81118b88b7cf4
+node "getter_specifier"/named children	ad8ee725b62f2aa8
+node "guard"/anon	689c6c781917e4a1
+node "guard_statement"/named	965cd74f4eb7034d
+node "guard_statement"/named children	aac5e2bd8a1980d1
+node "guard_statement"/named field bound_identifier	f6717bbf9c8249f5
+node "guard_statement"/named field condition	8aa95f483c504b88
+node "guard_statement"/named field name	7623d026a15c3411
+node "hex_literal"/named	fabfc30f06c3f802
+node "identifier"/named	7dada070fcc17e5a
+node "identifier"/named children	4dc4b51aa3d36bbe
+node "if"/anon	c1545a03321f7cb0
+node "if_statement"/named	82b6a8dbb0a35ece
+node "if_statement"/named children	6f5cc3f4a67a27a6
+node "if_statement"/named field bound_identifier	442acef22213a0e2
+node "if_statement"/named field condition	c39f5e4d46a7ebcb
+node "if_statement"/named field name	a5d36607ea9f2958
+node "imageLiteral"/anon	e3e96eba3675a136
+node "import"/anon	8617c200b45a623d
+node "import_declaration"/named	5fbcc0cf8ef6d2d7
+node "import_declaration"/named children	926d8c8f38bae9d2
+node "in"/anon	bfd3d4549fc588be
+node "indirect"/anon	a4299e267cee26d0
+node "infix"/anon	c953cb2039d9b07b
+node "infix_expression"/named	7f1eb8d85ca1254a
+node "infix_expression"/named field lhs	7b0bfe5a8e723b82
+node "infix_expression"/named field op	b9d7e5b2b5a21aac
+node "infix_expression"/named field rhs	52186732fe2acb95
+node "inheritance_constraint"/named	0fb8d8e34bbd0de9
+node "inheritance_constraint"/named children	d8a4f1a357cd161a
+node "inheritance_constraint"/named field constrained_type	665e0d3644fd6856
+node "inheritance_constraint"/named field inherits_from	7361cb9316fd5947
+node "inheritance_constraint"/named field name	f2f05b0cdc8bdedb
+node "inheritance_modifier"/named	d4e23fa7d9f61668
+node "inheritance_specifier"/named	f24ac75685ccb902
+node "inheritance_specifier"/named field inherits_from	7cf1dcaccc278354
+node "init"/anon	8f6ca9f95121712d
+node "init_declaration"/named	252dca8ecc1f4ff3
+node "init_declaration"/named children	d7b77c332619f9ac
+node "init_declaration"/named field body	1ba68878162b19de
+node "init_declaration"/named field default_value	29a6d29d992360bc
+node "init_declaration"/named field name	cec3d88f7c775071
+node "inout"/anon	b3fb1167a5235db6
+node "integer_literal"/named	f59be9e7244834e7
+node "internal"/anon	db0ce21dc113c3c8
+node "interpolated_expression"/named	3f45c245b7b9bb46
+node "interpolated_expression"/named children	b74a0d547c1e2f46
+node "interpolated_expression"/named field name	666702e1fadb1737
+node "interpolated_expression"/named field reference_specifier	ab3342693be2509e
+node "interpolated_expression"/named field value	48d5482af87bfe67
+node "is"/anon	d2879104e92c6fa5
+node "isolated"/anon	5f72a6f17994843b
+node "keyPath"/anon	7df10e2ae9edfe78
+node "key_path_expression"/named	0c89ee150954c118
+node "key_path_expression"/named children	7bd7695ded7e0999
+node "key_path_string_expression"/named	313a2c1c54525d0c
+node "key_path_string_expression"/named children	049cf70859cda6ee
+node "lambda_function_type"/named	6a35d646441362fe
+node "lambda_function_type"/named children	ad426c0ac5205898
+node "lambda_function_type"/named field name	e1216dee45194e35
+node "lambda_function_type"/named field return_type	79de08808c4c5419
+node "lambda_function_type_parameters"/named	77556a5a6ce27a34
+node "lambda_function_type_parameters"/named children	bef81529f5ed708c
+node "lambda_literal"/named	dfa57b1dea770544
+node "lambda_literal"/named children	cc9a8e698c71c86d
+node "lambda_literal"/named field captures	60a0fa5f2063a2a4
+node "lambda_literal"/named field type	4e9a4123d50cec43
+node "lambda_parameter"/named	d3aa0455d8bf53df
+node "lambda_parameter"/named children	4d7e9fa2868f85b4
+node "lambda_parameter"/named field external_name	43d91549ba1fa611
+node "lambda_parameter"/named field name	24916c51c303adae
+node "lambda_parameter"/named field type	948acf91364a8a19
+node "lazy"/anon	5d683a1e60ab8314
+node "let"/anon	ae977839027c3332
+node "line"/anon	1a5fb13ddbb06cf3
+node "line_str_text"/named	cbd05d74f2b9c5dd
+node "line_string_literal"/named	b9b3b67db51d170c
+node "line_string_literal"/named field interpolation	4ef06e80e72a16fb
+node "line_string_literal"/named field text	74d243c0a8b2c40a
+node "macro"/anon	bd107be2a4eedd11
+node "macro_declaration"/named	07324f40d4a06fd8
+node "macro_declaration"/named children	478fd7936d7400b7
+node "macro_declaration"/named field default_value	8ca6a873d28634e2
+node "macro_declaration"/named field definition	7b483a28d6f2f134
+node "macro_definition"/named	4b0d07b97a654627
+node "macro_definition"/named field body	8805346770be82cd
+node "macro_invocation"/named	55aace582cbf5401
+node "macro_invocation"/named children	e61650713bac7367
+node "member_modifier"/named	b3144467fb66b671
+node "metatype"/named	2336a6fbf4fdf583
+node "metatype"/named children	e1da98e7f13e3b6a
+node "modifiers"/named	495a1ca59d7b79df
+node "modifiers"/named children	0fb8942841e212f3
+node "modify_specifier"/named	64970b0c1926197c
+node "modify_specifier"/named children	ffab04b54ad91ba4
+node "multi_line_str_text"/named	82fffebe76a0b61a
+node "multi_line_string_literal"/named	db01536a3b5aad5e
+node "multi_line_string_literal"/named field interpolation	aedff04e133cd4b8
+node "multi_line_string_literal"/named field text	7f73cd795938ec87
+node "multiline_comment"/named	ee76a05e7f928f08
+node "multiplicative_expression"/named	5f938cda54ba6f92
+node "multiplicative_expression"/named field lhs	ff8bbbd65ba91ad9
+node "multiplicative_expression"/named field op	4d6ebd467f48c35b
+node "multiplicative_expression"/named field rhs	a1f3f3e6b4f9d08d
+node "mutating"/anon	bb747203afd07006
+node "mutation_modifier"/named	9e3ec37debda43f8
+node "navigation_expression"/named	4e02f07d203ff05f
+node "navigation_expression"/named field element	b88884544915e3fa
+node "navigation_expression"/named field suffix	595153ddfe67c59d
+node "navigation_expression"/named field target	02bcf00b169c2d03
+node "navigation_suffix"/named	efc946d29b8495e5
+node "navigation_suffix"/named field suffix	6c27bde145912dcf
+node "nil_coalescing_expression"/named	2e9802312df75a6e
+node "nil_coalescing_expression"/named field if_nil	efa393631748706e
+node "nil_coalescing_expression"/named field value	6d650aad8f020231
+node "nil_literal"/named	efa702a1184afaad
+node "nonisolated"/anon	9f282110b32334db
+node "nonmutating"/anon	9a09f8d13057a8f0
+node "nonsending"/anon	8bc2d95db97b281b
+node "oct_literal"/named	bb8545f0e315de62
+node "of"/anon	c64bd422e675f4dc
+node "opaque_type"/named	114d2a69d93bcb4d
+node "opaque_type"/named children	d6da5310722d1acd
+node "open"/anon	01b3a73dea6a5916
+node "open_end_range_expression"/named	e227ab3e37e90314
+node "open_end_range_expression"/named field start	ec26a1259f081d98
+node "open_start_range_expression"/named	ecc483dc07176e8f
+node "open_start_range_expression"/named field end	4c762f84e8ef854b
+node "operator"/anon	1667030d726df2a4
+node "operator_declaration"/named	03e27ce5ca050d5b
+node "operator_declaration"/named children	342d51ff7e5ee3d0
+node "optional"/anon	17591a367af94e3e
+node "optional_type"/named	e64c1eec35dda94b
+node "optional_type"/named field wrapped	5518668996883556
+node "os"/anon	67aae0b7182d60fb
+node "override"/anon	bd06e923b2a7ad68
+node "ownership_modifier"/named	bfc6b52b28a77b3b
+node "package"/anon	4002c563670df115
+node "parameter"/named	ad7185ca4ac41363
+node "parameter"/named children	1e3c33d0c4b268f8
+node "parameter"/named field external_name	ba167cdfa3141021
+node "parameter"/named field name	355c7ec7eea2de7d
+node "parameter"/named field type	911a23e42df2fbc5
+node "parameter_modifier"/named	54592cf07b943123
+node "parameter_modifiers"/named	0a25a0121ec418ba
+node "parameter_modifiers"/named children	21afdda137f60c8a
+node "pattern"/named	72cfb6f588010e15
+node "pattern"/named children	db548ba7e34f07f9
+node "pattern"/named field bound_identifier	6ce26e105c9ffc31
+node "pattern"/named field name	147b990e6e0eee44
+node "playground_literal"/named	6d97c79d123701ad
+node "playground_literal"/named children	6a25b42c43677ac3
+node "postfix"/anon	43bc36e40c27b7dc
+node "postfix_expression"/named	73cfc6106595b544
+node "postfix_expression"/named field operation	4e5a62fe06fa7003
+node "postfix_expression"/named field target	59fee99ebfb441a6
+node "precedence_group_attribute"/named	1865387a0f41f864
+node "precedence_group_attribute"/named children	c877a0869e5c2273
+node "precedence_group_attributes"/named	dc03e13869a777b9
+node "precedence_group_attributes"/named children	0cbfa6699a6317de
+node "precedence_group_declaration"/named	1d50045ac5f34153
+node "precedence_group_declaration"/named children	ef621c6d69294b2c
+node "precedencegroup"/anon	c06e5251ec0720f4
+node "prefix"/anon	6db519b55acffd98
+node "prefix_expression"/named	8f7ca408f5531f02
+node "prefix_expression"/named field operation	64ebf24198ab9553
+node "prefix_expression"/named field target	f8a0894e974b3959
+node "private"/anon	433d04ed2e994650
+node "property_behavior_modifier"/named	dbe70a716b0b602c
+node "property_declaration"/named	a21575e8f66c476c
+node "property_declaration"/named children	105f254e3c573bbb
+node "property_declaration"/named field computed_value	65a1f4c38928357a
+node "property_declaration"/named field name	5fa7d2c1b6217d21
+node "property_declaration"/named field value	66088eb11776261d
+node "property_modifier"/named	d1d4739dd38503cb
+node "protocol"/anon	aa76b2f820d238e8
+node "protocol_body"/named	50b000f7562cd8b9
+node "protocol_body"/named children	3433bb6bbceb7bf8
+node "protocol_body"/named field body	b4e44ce6c1cf8feb
+node "protocol_composition_type"/named	2dd64bf109230313
+node "protocol_composition_type"/named children	38f55976b960916c
+node "protocol_declaration"/named	e7359e48c854793e
+node "protocol_declaration"/named children	a5402f26d0857fa5
+node "protocol_declaration"/named field body	f18a3f79c8834875
+node "protocol_declaration"/named field declaration_kind	541bd9967e721599
+node "protocol_declaration"/named field name	2a7d9feb948eec6d
+node "protocol_function_declaration"/named	def48acd8bee686b
+node "protocol_function_declaration"/named children	1bc1ea1be65d290f
+node "protocol_function_declaration"/named field default_value	1282031f33493d2b
+node "protocol_function_declaration"/named field name	30fbf3b09b74bd41
+node "protocol_function_declaration"/named field return_type	2f5262031a8c31d5
+node "protocol_property_declaration"/named	7aee6a9d214267c3
+node "protocol_property_declaration"/named children	80b816e21759c647
+node "protocol_property_declaration"/named field name	28ef6c687655ed67
+node "protocol_property_requirements"/named	b73e3ab01a549fa2
+node "protocol_property_requirements"/named children	e9bdea49d01f7bb6
+node "public"/anon	330d742aef7b646a
+node "range_expression"/named	5828f35fced8a099
+node "range_expression"/named field end	c66ac935979f06ce
+node "range_expression"/named field op	6190861c2e31b461
+node "range_expression"/named field start	b696671aada7d816
+node "raw_str_continuing_indicator"/named	a226e69720adabc5
+node "raw_str_end_part"/named	a77b7e53c5fce8b0
+node "raw_str_interpolation"/named	bc0e0de7b0f7ff2e
+node "raw_str_interpolation"/named children	eb19b57cb9e780c3
+node "raw_str_interpolation"/named field interpolation	8f146f275b906d4b
+node "raw_str_interpolation_start"/named	5b321a63929924df
+node "raw_str_part"/named	dabedea8760a79af
+node "raw_string_literal"/named	4a98dad4b2b1cb59
+node "raw_string_literal"/named children	f681a1ee275704c8
+node "raw_string_literal"/named field interpolation	abd98c10af49e4d9
+node "raw_string_literal"/named field text	e5dcd49969f25d42
+node "real_literal"/named	5b5833e627c1e0b1
+node "regex_literal"/named	555a6288b933e581
+node "repeat"/anon	4acef30945f5d803
+node "repeat_while_statement"/named	3f71291b0621176c
+node "repeat_while_statement"/named children	8a9439805a7d01ac
+node "repeat_while_statement"/named field bound_identifier	64acdae307e29058
+node "repeat_while_statement"/named field condition	622a0a9595ddd728
+node "repeat_while_statement"/named field name	2ac7efa54d7f4dc1
+node "required"/anon	41a09ebbde62fc6d
+node "return"/anon	5883d17a65c6ad91
+node "selector"/anon	841f4cec992a2a24
+node "selector_expression"/named	822f70607463eca4
+node "selector_expression"/named children	80e64a09585ac12c
+node "self"/anon	ee52ca4318b30a47
+node "self_expression"/named	337424ee62b13ce9
+node "sending"/anon	d1b20b6f677da442
+node "set"/anon	758c4719b9b0e1de
+node "setter:"/anon	6880353b82b77605
+node "setter_specifier"/named	fc710bbecd1d7312
+node "setter_specifier"/named children	2c3d3b0bf068cabe
+node "shebang_line"/named	7cab13dcdeff394b
+node "simple_identifier"/named	4bc9642a4eb1e9a2
+node "some"/anon	d645b33b14fe5cc7
+node "source_file"/named	5d8708ebd5bbbfcc
+node "source_file"/named children	c187895aeb7b0c53
+node "special_literal"/named	b607fdf8837707c3
+node "statement_label"/named	c1f2f7ca79fe1bb8
+node "statements"/named	9c1d61509f39978f
+node "statements"/named children	23fc5c3f1929739e
+node "static"/anon	021ea651239db128
+node "str_escaped_char"/named	f7c26dabc166f3a6
+node "struct"/anon	05bf71d40cee6896
+node "subscript"/anon	ab1278035e8a8e61
+node "subscript_declaration"/named	8ffc3ed1cec79ad9
+node "subscript_declaration"/named children	26144f84157e7de2
+node "subscript_declaration"/named field default_value	9aafb42f5bf00bc0
+node "subscript_declaration"/named field name	cf5e9e103ee62abd
+node "subscript_declaration"/named field return_type	9598b4d0d536a136
+node "super"/anon	428d54d981d9a039
+node "super_expression"/named	1d4f30357f22cc36
+node "suppressed_constraint"/named	3e82ef4131086543
+node "suppressed_constraint"/named field suppressed	03b0aa036a3eaa3c
+node "swift"/anon	4292fc94222fcd85
+node "switch"/anon	b0582cbc7e40696a
+node "switch_entry"/named	90fb68e723a27dcc
+node "switch_entry"/named children	d8b81444f5a0797a
+node "switch_pattern"/named	aba40d8c71751c35
+node "switch_pattern"/named children	dbef2388a5396397
+node "switch_statement"/named	5a713e5d4a84d96a
+node "switch_statement"/named children	0bf17dbd741f0e85
+node "switch_statement"/named field expr	d04fa15b7e029d0d
+node "targetEnvironment"/anon	c8ceee64a8356499
+node "ternary_expression"/named	e9a5593ec2d9c248
+node "ternary_expression"/named field condition	f7da8e3472a1447d
+node "ternary_expression"/named field if_false	707aedd5c8a79ceb
+node "ternary_expression"/named field if_true	f1f00a1380fe87aa
+node "throw_keyword"/named	54236c0fb9528817
+node "throws"/named	5af1750435b0672d
+node "throws_clause"/named	700f614614c018ec
+node "throws_clause"/named field type	b7786458f05b9ff3
+node "true"/anon	23f5517b758d1a1b
+node "try"/anon	29fc031008995f69
+node "try_expression"/named	72dbecf62355956d
+node "try_expression"/named children	c288f43f56482cd6
+node "try_expression"/named field expr	a2a3f50fc74f3f7f
+node "try_operator"/named	89a34ac19a9cf613
+node "tuple_expression"/named	67e9a1a799350b33
+node "tuple_expression"/named field name	f6149387b87f26f9
+node "tuple_expression"/named field value	65ef08ae6f105942
+node "tuple_type"/named	a1ac3037acc7a241
+node "tuple_type"/named children	4a8c52e0593cbcfb
+node "tuple_type"/named field element	a57117f83eb2ca21
+node "tuple_type_item"/named	64f4793b058f327c
+node "tuple_type_item"/named children	7c8ecfbe8038556a
+node "tuple_type_item"/named field element	fe6121c129f93f5a
+node "tuple_type_item"/named field name	b67e681292144f21
+node "tuple_type_item"/named field type	a7e883e9ca6a15eb
+node "type_annotation"/named	dee09db3cbd06ed6
+node "type_annotation"/named field name	319b3fe45e11ace0
+node "type_annotation"/named field type	bc06aa4d73705b03
+node "type_arguments"/named	9d93dc758e43a336
+node "type_arguments"/named children	dfc50da83ba754b8
+node "type_arguments"/named field name	dc35f37a834df168
+node "type_constraint"/named	9d78baab3774bad4
+node "type_constraint"/named children	a1c7a66178349752
+node "type_constraints"/named	3ee0a75224329664
+node "type_constraints"/named children	618dfb143252a6f9
+node "type_identifier"/named	cb0da5209ae6acd4
+node "type_modifiers"/named	44302f9131c2970d
+node "type_modifiers"/named children	e6f526f55792e9a9
+node "type_pack_expansion"/named	d180615ff403120e
+node "type_pack_expansion"/named children	9108d5b3a1b4152e
+node "type_parameter"/named	1a7a113e642866ae
+node "type_parameter"/named children	fb4b0ee245f23246
+node "type_parameter"/named field name	b74c7bf8ef50528b
+node "type_parameter_modifiers"/named	0e6d2193d8868e7c
+node "type_parameter_modifiers"/named children	a6075764705bf607
+node "type_parameter_pack"/named	ce04c8a35e3da0bc
+node "type_parameter_pack"/named children	fc41ffa230f55255
+node "type_parameters"/named	33bb7d333dc290f4
+node "type_parameters"/named children	ea8e63acf9c3f352
+node "typealias"/anon	2d43e7989dbb7f92
+node "typealias_declaration"/named	4daf91072fb16439
+node "typealias_declaration"/named children	2b1f7337aae98fd6
+node "typealias_declaration"/named field name	1b272338f137cf8a
+node "typealias_declaration"/named field value	fa856e9fbc0a3023
+node "u"/anon	85043f253441e3b9
+node "unavailable"/anon	7c2db26fc58d4bfa
+node "unowned"/anon	ba847fb1a9fcdd93
+node "unowned(safe)"/anon	e1d57d6fb8f2e6de
+node "unowned(unsafe)"/anon	501291e0074cbb04
+node "unsafe"/anon	19e626ae93196d23
+node "unsafe_expression"/named	e8338016147d453f
+node "unsafe_expression"/named children	053337206a334e30
+node "unsafe_expression"/named field expr	31b56505b8b41165
+node "user_type"/named	6de14f309b127ef9
+node "user_type"/named children	e2c75f520a5e8d41
+node "value_argument"/named	a234a3da99b84176
+node "value_argument"/named children	41bc60ec1b21b58f
+node "value_argument"/named field name	30ea08c162ad12ba
+node "value_argument"/named field reference_specifier	7292f3368c751aac
+node "value_argument"/named field value	e9116b0479a2b6be
+node "value_argument_label"/named	c59defbe34c8d100
+node "value_argument_label"/named children	24e72b7b34184f45
+node "value_arguments"/named	2098249ffb5be880
+node "value_arguments"/named children	1f189649c133d11e
+node "value_binding_pattern"/named	14f376034a53451c
+node "value_binding_pattern"/named field mutability	c0eac80771efeed7
+node "value_pack_expansion"/named	ef154fe0ddb3e128
+node "value_pack_expansion"/named children	792332c7efd62832
+node "value_parameter_pack"/named	b0916a533fb2aa7f
+node "value_parameter_pack"/named children	af24fa8de26d29cd
+node "var"/anon	44287c6b60bede14
+node "visibility_modifier"/named	719ff7c956b46884
+node "weak"/anon	b878029e71feba79
+node "where_clause"/named	a35b64c21c77983d
+node "where_clause"/named children	4292d44f4061dde6
+node "where_keyword"/named	dd42eb4a5ad12733
+node "while"/anon	5d45dce7a1f536d8
+node "while_statement"/named	50b2460e28c98a3c
+node "while_statement"/named children	67e74ac775b7e449
+node "while_statement"/named field bound_identifier	a7e4045b75468b89
+node "while_statement"/named field condition	1ec8759f853d49c0
+node "while_statement"/named field name	ab5ca42a88b7f374
+node "wildcard_pattern"/named	23fd2ef49cf67e32
+node "willSet"/anon	f082a22ae20acb94
+node "willset_clause"/named	159702ed6ae4b492
+node "willset_clause"/named children	c3bc41f5f924f0c6
+node "willset_didset_block"/named	13e12e4f0ee9c01e
+node "willset_didset_block"/named children	02c869018d5e1cd1
+node "yield"/anon	2b81b1af4149201f
+node "{"/anon	5d155769e131f9a7
+node "|"/anon	bf93de1b50b6423e
+node "||"/anon	28ca32de5ec5a0d0
+node "}"/anon	462118a67e927f15
+node "~"/anon	d3a1c6ac0ca78148
+production_info	01dff4a8a5c849f4
+production_info	02ae58a144098361
+production_info	03b8e0842fbdcec6
+production_info	03f1a2eb98526df6
+production_info	0423ce16679bce41
+production_info	04562ddf50cba209
+production_info	04add5220e89450f
+production_info	0570a95ffca80c07
+production_info	057bd857cdf657fa
+production_info	05d0f01c99acc142
+production_info	063b55211e9bc766
+production_info	07e5eb82344175aa
+production_info	084fc3395b440ab0
+production_info	090766388d92a358
+production_info	09a9bb139c84765e
+production_info	0b29d8bfcd781ea2
+production_info	0bc18516e6c79fb8
+production_info	0bef5b4f86ffd663
+production_info	0c6237b4e2e6f699
+production_info	0c7e082391f08a57
+production_info	0faa23f9c9352107
+production_info	0ffc33134d80f1b4
+production_info	1280de5c5795f801
+production_info	13c266c047860147
+production_info	158af5fe9bc2d735
+production_info	1727f15e51f6a512
+production_info	1838557366a51559
+production_info	190763d1b9657e47
+production_info	19638b99122c90cc
+production_info	199effc501c01613
+production_info	1a4b4c193e699a94
+production_info	1a8b0436faa19ac2
+production_info	1cf60e8c338022ee
+production_info	1d16a1e3c27f8205
+production_info	1ddca691ea72adbe
+production_info	1e94020b3502d6bb
+production_info	1f5dca9a1fb2f85f
+production_info	1ff6e07101b15779
+production_info	215b2bc503c27403
+production_info	224d9b11016d907e
+production_info	22a0610aea701dad
+production_info	22ef3cd8f40b4212
+production_info	233d0b73a1e9536a
+production_info	299efa59c877f2e1
+production_info	2a62f58d653e9aea
+production_info	2a9cdb638fbb039e
+production_info	2c6c2fff08f59adf
+production_info	2e5c1ff5213c0b0f
+production_info	2f8b35586e031f7e
+production_info	322b3e272e08ba53
+production_info	33162b66284f7593
+production_info	33cfc6b8836b1744
+production_info	34bdbf8467e603be
+production_info	34e9a151d10bcf1d
+production_info	34f44c5de25ac54a
+production_info	3638b2247a90a737
+production_info	366f3847c0d01488
+production_info	37275186fb99e7c1
+production_info	374f023177c8f777
+production_info	378339b0ff98c85e
+production_info	37937e406c5e5af0
+production_info	37a1f1eb3864399d
+production_info	37e6fe70139c718c
+production_info	3946c7068db925e0
+production_info	3953d2e07ac1ed4f
+production_info	39569dcf619bccc1
+production_info	3c82f0b7d2786a84
+production_info	3cb7cbcbc4facd7e
+production_info	3cf823177fb768b0
+production_info	3edac09680cfe615
+production_info	3f08a8a46f0ec96f
+production_info	4171edee438b4f91
+production_info	41f8fb8160700a91
+production_info	4218035741e5dace
+production_info	4292e8045d6b8da1
+production_info	4357534153a5cbb5
+production_info	437653d01532cdc5
+production_info	440db2e2b8b0db0d
+production_info	44115393299d1e94
+production_info	4876bf2594ee56c1
+production_info	49929b407e3e913d
+production_info	4a69f8cd6fbad3b5
+production_info	4ccba5e419113f9f
+production_info	4cdbe126127d0b98
+production_info	4d1d53084be66e0c
+production_info	4e119d007da26e90
+production_info	4e2ed6f14540770f
+production_info	4e4c0c00118ba9bb
+production_info	4e660bc3875c7a73
+production_info	4ed973c14a5ee14c
+production_info	4ff706b18ec4a1bf
+production_info	55584082fc24752f
+production_info	5586aea780e82d7e
+production_info	55f0f10c81da2b03
+production_info	5776c48598d06991
+production_info	57845b5f71076c1c
+production_info	58b7311ec2b52363
+production_info	591c083e84345830
+production_info	5ce59ad93b277882
+production_info	5d639b0e785eed64
+production_info	5f06e35a62b7585f
+production_info	5f377b2f29b1f21d
+production_info	6222cb4e838dd7f2
+production_info	624ac69b041773be
+production_info	634b93fa714f38de
+production_info	65884cf50256f766
+production_info	66600b3e1073e630
+production_info	686ee395bbaf828b
+production_info	68c20d747fd62f97
+production_info	6950c9e95855ac6c
+production_info	6b04b141e046a324
+production_info	6b1e75c192859589
+production_info	6c159cf8b16f00db
+production_info	6e2514d5b8cbe438
+production_info	6f32d580171959c6
+production_info	6f967ea33a439969
+production_info	7009cdbcc7dbd1ab
+production_info	70234508bec72dfb
+production_info	7178c3a3bff67a48
+production_info	7337338cfd9d358c
+production_info	769a02827b2ba285
+production_info	76d76e1c384786ab
+production_info	785476c236810e1e
+production_info	79d4c4eceda248d9
+production_info	7b954cd258f9f689
+production_info	7c1e56e45aee7fac
+production_info	7e3fb5271c378788
+production_info	8072032ac5918e09
+production_info	80ff2c56c289414e
+production_info	814ee653a3726571
+production_info	819bf5a574453442
+production_info	8239b83e4e487e0a
+production_info	8404da10a9cb39aa
+production_info	855f5bb9c3ce1100
+production_info	856d49e718a6ef17
+production_info	868794191423583e
+production_info	86aab0c46c7bdb9a
+production_info	86b1d6c3c720ed06
+production_info	872a454d5531e0cf
+production_info	875f9f39845f26d0
+production_info	87a1c00d0cfab09c
+production_info	87f1401fd456bf64
+production_info	884ca57e52a148fc
+production_info	885971bfff8a3e83
+production_info	8b4486dc0c0f0d1a
+production_info	8b5f510fc8d03b08
+production_info	8bdac24df7314089
+production_info	8d80aea9d69be54f
+production_info	8d8822c26f02f5a8
+production_info	8db17f138bf84e44
+production_info	8dfd3cdc65a30d5d
+production_info	8e1d6d0543580be5
+production_info	92b0425f7f7008c6
+production_info	934634238a3442ea
+production_info	939a6edcb992ec8f
+production_info	9404bc04d0b8af52
+production_info	95b3182dcea479e9
+production_info	979faf0a2cfe9035
+production_info	97ac79386894d0a3
+production_info	97f98d10d6faad43
+production_info	98f980cfc868d39b
+production_info	993b45c401aa033d
+production_info	9a31a677405db3fe
+production_info	9a94699295f20f5d
+production_info	9ade828db01faa30
+production_info	9cbd98839a67d7f9
+production_info	9e501defee424a34
+production_info	9eec44742c54c8bd
+production_info	9fd52f2629088b41
+production_info	a1a3d3aa89d26960
+production_info	a34c4372f20627ee
+production_info	a3a82a75adcf6edd
+production_info	a421605be9ea2352
+production_info	a508e41a3b534365
+production_info	a54466316d574447
+production_info	a5b9450249a91cfc
+production_info	a66369ec575ce8f5
+production_info	a6fd82f2291cc440
+production_info	a997e1abbcca479c
+production_info	a9a295c3dcbb80d5
+production_info	aa2a01f35c5cfe5a
+production_info	aa75339b88a03415
+production_info	ac61aadb7e6f2bf4
+production_info	adfcafcbbab66ca1
+production_info	afa56b3b2c347c1c
+production_info	b06d928010113ead
+production_info	b440b33cbbb047b2
+production_info	b493b1548b524a06
+production_info	b594e7bab6d096cb
+production_info	b620ef68d301e73e
+production_info	b8f73447bdd3a512
+production_info	b91d9647f38d6717
+production_info	b96df60b1a9b3d32
+production_info	ba672fe2bc92ad1c
+production_info	baea8eeceb7c1044
+production_info	bb4104320e8e1dc3
+production_info	bbf6ba491b5a37ed
+production_info	bc3c4b1fe89b2c50
+production_info	bd01d7e619556c48
+production_info	bd29cb24c71c37fc
+production_info	bd91ae11cfacf721
+production_info	be8ea86eabb12cbc
+production_info	bf050b6e175c1d83
+production_info	bf54a9776ead548a
+production_info	bf9170064f4b285a
+production_info	bfed78ba2ccab898
+production_info	c0eae67b632e6cb5
+production_info	c213d94dd507a659
+production_info	c27bf93c4f0a6807
+production_info	c349d123b50228e6
+production_info	c3d8f836192c0a9d
+production_info	c4f2c8c2289ccfab
+production_info	c78b6cb720d12266
+production_info	c8b5ff16e5af3a5e
+production_info	ca159de5e24255b2
+production_info	cb7b3dd302fb00be
+production_info	cc1b23655d01730b
+production_info	cc2e2458ac5ecb04
+production_info	cc6b9617c9d83dd9
+production_info	cdc5db67e2ced956
+production_info	ce15ecda9a3e0838
+production_info	ceca400265f7be14
+production_info	cf17498fd4f12dc8
+production_info	cf217ff51311ecc5
+production_info	cf6a265164d6564c
+production_info	cf804bc72f2a7710
+production_info	d0bcfef90a0fcda7
+production_info	d0ddff10f8cd3888
+production_info	d6c0808fc3db3e6e
+production_info	d6df5970eab33bf7
+production_info	d6f247bc67a82753
+production_info	d79e1a98c6d8ffdc
+production_info	da26e2f07a298820
+production_info	da4e29de19fbdd44
+production_info	daaa4b66ad2e9774
+production_info	db90731a39a5866b
+production_info	dbb3999803cc8a9f
+production_info	dc81f19d48f77a49
+production_info	dcad036aee41ff99
+production_info	dced9a1b394d3d8b
+production_info	df4c49e2211603e2
+production_info	e1818895943a2f4f
+production_info	e26a434aa6399e14
+production_info	e2fe90ae2ef8925c
+production_info	e4029fed824a5b87
+production_info	e50bf6e390161e48
+production_info	e512973914b277f3
+production_info	e611becf8edadeb9
+production_info	e7811518c6cb867d
+production_info	e90d35ed966c4073
+production_info	eba58c2e52aa229b
+production_info	ecb718682af2d819
+production_info	ed19ec94405d9d5c
+production_info	ede4cee8485cb456
+production_info	f118d0fedbc03800
+production_info	f14559e8d1dd3d19
+production_info	f180184b084c26fd
+production_info	f30a021590430333
+production_info	f342c235bd15045d
+production_info	f3900190e66f1ccd
+production_info	f4953aa7c3c0a9c2
+production_info	f538a6b2ca1c9fea
+production_info	f5f02930994a7021
+production_info	f6d099707e10bf8c
+production_info	f7acf0f945c0950e
+production_info	f7d8b1fa4a3eeae0
+production_info	f98a6c52ed98802b
+production_info	fbb0bc5b2e14be91
+production_info	fc317b3c0fb75a5d
+production_info	fca080ccf46a6625
+production_info	fd63aa89adc1b35e
+production_info	fdc674bb26a97f28
+production_info	fea20fc7e0a2f276
+production_info	ff77764a391b4ad5
+symbol anon_sym_AMP	9717652cf8d10767
+symbol anon_sym_AT	7e018d722df4c619
+symbol anon_sym_ATautoclosure	09891f4ef8be165c
+symbol anon_sym_ATescaping	d048c965f17ef29f
+symbol anon_sym_BANG	802f92b1c79e46b4
+symbol anon_sym_BANG2	eda66e6907c6603c
+symbol anon_sym_BANG_EQ	77dc21a8f9677767
+symbol anon_sym_BANG_EQ_EQ	a3e46826d58b05f3
+symbol anon_sym_BSLASH	66eaf56bd98d9371
+symbol anon_sym_BSLASH_LPAREN	1b336bde44b00cb1
+symbol anon_sym_CARET	0a01d1355300a440
+symbol anon_sym_CARET_LBRACE	64170c746ca2c337
+symbol anon_sym_COLON	f2ed3603c0ec5b87
+symbol anon_sym_COMMA	d9fb60e94777f047
+symbol anon_sym_DASH	564e284edfacd632
+symbol anon_sym_DASH_DASH	cec6cf2c5ca1f454
+symbol anon_sym_DASH_EQ	8550466b74b7b521
+symbol anon_sym_DOT	70fde07db7b11312
+symbol anon_sym_DOT_DOT_DOT	72a708595659d334
+symbol anon_sym_DOT_DOT_LT	7331e2fad9867cdd
+symbol anon_sym_DQUOTE	5269e2bf919ce4fe
+symbol anon_sym_DQUOTE_DQUOTE_DQUOTE	dbfbb655cd82e4fb
+symbol anon_sym_EQ_EQ_EQ	3feb300e0169f672
+symbol anon_sym_GT	f5350a0fedf26f8c
+symbol anon_sym_GT_EQ	0482154883f7fcf2
+symbol anon_sym_GT_GT	ad8aa2065de50fb1
+symbol anon_sym_LBRACE	51eb1a592746e9cc
+symbol anon_sym_LBRACK	464c4abebc649ebd
+symbol anon_sym_LPAREN	29e359af8aa21de7
+symbol anon_sym_LT	abf49026d0749990
+symbol anon_sym_LT_EQ	ff65754c69a33f22
+symbol anon_sym_LT_LT	8d115b53856eabde
+symbol anon_sym_PERCENT	7c1e95b7d834f487
+symbol anon_sym_PERCENT_EQ	b40dd90c3f74cab9
+symbol anon_sym_PIPE	bc61f309fcc516dd
+symbol anon_sym_PLUS	986e2a1a83e1090d
+symbol anon_sym_PLUS_EQ	a6f54596a42f729d
+symbol anon_sym_PLUS_PLUS	1d78fb5dd431bc13
+symbol anon_sym_Protocol	e969cb32374fed89
+symbol anon_sym_QMARK	158538f4dee20864
+symbol anon_sym_QMARK2	9d0b9f6819b94d6e
+symbol anon_sym_RBRACE	d4bcce57062f5865
+symbol anon_sym_RBRACK	8a318e407ed25110
+symbol anon_sym_RPAREN	18d466c2d2a4bb9a
+symbol anon_sym_SEMI	cb408b4261ae5302
+symbol anon_sym_SLASH	0592af652c9aff65
+symbol anon_sym_SLASH_EQ	e293caf7c89e6a39
+symbol anon_sym_STAR	ccb60b71ffbdcabe
+symbol anon_sym_STAR_EQ	4d3277fb98f95c91
+symbol anon_sym_TILDE	477e314e310a7f46
+symbol anon_sym_Type	514bd2f49b4926a1
+symbol anon_sym__modify	14a17c7db68b6338
+symbol anon_sym_actor	029ce9a399d7ce3d
+symbol anon_sym_any	c135c949d422fb0d
+symbol anon_sym_arch	1dc2ac1941834d9b
+symbol anon_sym_associatedtype	bc345b256a401179
+symbol anon_sym_async	806ced3709d423e3
+symbol anon_sym_available	9cfa28d3b9aae338
+symbol anon_sym_await	e9b24866a6318829
+symbol anon_sym_borrowing	639337bc80465e2e
+symbol anon_sym_break	61a93130e3b66a51
+symbol anon_sym_canImport	726e837727c45cec
+symbol anon_sym_case	9d64e4995948106e
+symbol anon_sym_class	8913670cd477851f
+symbol anon_sym_colorLiteral	f3eb22cdd3ff1110
+symbol anon_sym_column	01b93873c1acc4dc
+symbol anon_sym_compiler	7d41bd1623fdb2b6
+symbol anon_sym_consume	fa70227fc3e1503e
+symbol anon_sym_consuming	bca20d78d07a3dc2
+symbol anon_sym_continue	d7bca81ffb82a575
+symbol anon_sym_convenience	4df978f1418e0652
+symbol anon_sym_copy	8378a64f157e23cc
+symbol anon_sym_deinit	2ca15a8e17c0068e
+symbol anon_sym_didSet	9fa02981af5f9ad1
+symbol anon_sym_discard	8a123858329f9fe2
+symbol anon_sym_distributed	16c2b593ac4383fc
+symbol anon_sym_do	ddeab68f52ad2e08
+symbol anon_sym_dsohandle	007246d6d1b46ac1
+symbol anon_sym_dynamic	c644e679575c8211
+symbol anon_sym_each	1b9a3c75439cb1dd
+symbol anon_sym_enum	29dd7938115e1055
+symbol anon_sym_extension	e7029fc95f92a2a7
+symbol anon_sym_externalMacro	26c345357e1fb152
+symbol anon_sym_fallthrough	c13cc7888fbfe606
+symbol anon_sym_false	cd2b89966ddd4d3f
+symbol anon_sym_file	fd71979cdba2029e
+symbol anon_sym_fileID	fd89b4a2bddbaa34
+symbol anon_sym_fileLiteral	5f8920c42527b247
+symbol anon_sym_filePath	1f3fe909f30c317b
+symbol anon_sym_fileprivate	aaeba41f180a7f59
+symbol anon_sym_final	82492977539f046f
+symbol anon_sym_for	a45973381cee17d0
+symbol anon_sym_func	8cab60177c826b0b
+symbol anon_sym_function	cd9e308dd585ea4a
+symbol anon_sym_get	463e3910e578e7a6
+symbol anon_sym_getter_COLON	39635d3561739043
+symbol anon_sym_guard	90f224185387da1d
+symbol anon_sym_if	57c4e5b506ea67b6
+symbol anon_sym_imageLiteral	ac3ddfae178bfb17
+symbol anon_sym_import	40a9ba3c205c25b5
+symbol anon_sym_in	4c56b1fb82673d45
+symbol anon_sym_indirect	2bd224845b121843
+symbol anon_sym_infix	ffcf7552f6f83bbf
+symbol anon_sym_init	c694af1c0df99bef
+symbol anon_sym_inout	f599bd33808c25a6
+symbol anon_sym_internal	d803c7a63cbdb1a1
+symbol anon_sym_is	d063bd36c4b39732
+symbol anon_sym_isolated	19afe9c891da2bfc
+symbol anon_sym_keyPath	7e6675a7998a503d
+symbol anon_sym_lazy	546c9db11135085c
+symbol anon_sym_let	ba18cc59e3013dcb
+symbol anon_sym_line	7a07d06e75953d29
+symbol anon_sym_macro	0228eaf7ac273c44
+symbol anon_sym_mutating	fa510a386d4e88ba
+symbol anon_sym_nonisolated	2b9500dcb104268f
+symbol anon_sym_nonmutating	b2d4ca8cd7bd3e05
+symbol anon_sym_nonsending	b504245df1cb4c14
+symbol anon_sym_of	4cd86658e22968ba
+symbol anon_sym_open	e21466ff680d4a3e
+symbol anon_sym_operator	f4ea0bd6a4cf9378
+symbol anon_sym_optional	0bfc7af556789be9
+symbol anon_sym_os	66f3954586ca0ea5
+symbol anon_sym_override	93154184903f126e
+symbol anon_sym_package	43c315c86a753191
+symbol anon_sym_postfix	1f43e7bde188a63f
+symbol anon_sym_precedencegroup	190fc21c2f52f129
+symbol anon_sym_prefix	558a76b69ed96ae3
+symbol anon_sym_private	7c734a6c4357b6c2
+symbol anon_sym_protocol	134559a00a0fd237
+symbol anon_sym_public	49a54f14d353f407
+symbol anon_sym_repeat	5a1d16bb3cdd1e31
+symbol anon_sym_required	dd824bd768e06082
+symbol anon_sym_return	4a40121934efc82c
+symbol anon_sym_selector	ff0465b5285df8fd
+symbol anon_sym_self	4d714ced6aa63490
+symbol anon_sym_sending	3806fea55f0295fb
+symbol anon_sym_set	4d47d3262584daaa
+symbol anon_sym_setter_COLON	880696420efff442
+symbol anon_sym_some	68c7a5bcb09e481c
+symbol anon_sym_static	04e93853cdbf530f
+symbol anon_sym_struct	cb11561a04e9c6b8
+symbol anon_sym_subscript	e3d09efe45126094
+symbol anon_sym_super	3c69755a1a271a98
+symbol anon_sym_swift	d54803566dda3bb3
+symbol anon_sym_switch	7272b4960ebeb322
+symbol anon_sym_targetEnvironment	921b885e85f0d324
+symbol anon_sym_true	2428ec9c604c39e8
+symbol anon_sym_try	641e18dfcaa5521d
+symbol anon_sym_typealias	925a37cf83cb8af4
+symbol anon_sym_u	22a9e70a5e923240
+symbol anon_sym_unavailable	dd29717e99473e6d
+symbol anon_sym_unowned	c101e7248458295b
+symbol anon_sym_unowned_LPARENsafe_RPAREN	b811046c6ddf4582
+symbol anon_sym_unowned_LPARENunsafe_RPAREN	65232143e89d4a37
+symbol anon_sym_unsafe	81412d6a2b4a617c
+symbol anon_sym_var	b80dbef4df8c265a
+symbol anon_sym_weak	5cd8a2e5ee4cf623
+symbol anon_sym_while	f69053239043f657
+symbol anon_sym_willSet	7331a3a869fa89ea
+symbol anon_sym_yield	c09082c68a61e5bc
+symbol aux_sym__attribute_argument_repeat1	5410db8e0992db3a
+symbol aux_sym__attribute_argument_repeat2	080dca965c31df30
+symbol aux_sym__availability_argument_repeat1	d1f3a846a3651e25
+symbol aux_sym__class_member_declarations_repeat1	0fca221a923b07a3
+symbol aux_sym__constrained_type_repeat1	8302d60a6e54ec25
+symbol aux_sym__constructor_value_arguments_repeat1	445df6e7aa073b1d
+symbol aux_sym__extended_regex_literal_token1	09e9116153384db0
+symbol aux_sym__fn_call_lambda_arguments_repeat1	c6f4ef180f33dbef
+symbol aux_sym__function_value_parameters	c5fb6b1eeccffdee
+symbol aux_sym__function_value_parameters_repeat1	1ad9548607c6601c
+symbol aux_sym__getter_effects	34cc91cfec6157b0
+symbol aux_sym__inheritance_specifiers_repeat1	270be3eb3fd98904
+symbol aux_sym__interpolation_contents_repeat1	7e51b27ce82572bd
+symbol aux_sym__key_path_component_repeat1	497bf5cc9aa60750
+symbol aux_sym__lambda_type_declaration_repeat1	104a47dc0110a905
+symbol aux_sym__locally_permitted_modifiers	e8650f9fd48238fa
+symbol aux_sym__modifierless_property_declaration_repeat1	c42dc04fc3d8791e
+symbol aux_sym__multiline_regex_literal_token1	dc95af88282a0f3e
+symbol aux_sym__multiline_regex_literal_token2	909c0eaf1645d0d2
+symbol aux_sym__protocol_member_declarations_repeat1	823649f06c4b0f39
+symbol aux_sym__tuple_pattern_repeat1	d5331bce0a9d6a37
+symbol aux_sym__uni_character_literal_token1	45cf02683abe525c
+symbol aux_sym_array_literal_repeat1	61090f472d6f4079
+symbol aux_sym_attribute_repeat1	2f84ecdd9a84c138
+symbol aux_sym_availability_condition_repeat1	65a4819ba6afd670
+symbol aux_sym_bracket_qualified_type_repeat1	8691233a38b06c6f
+symbol aux_sym_capture_list_repeat1	7d743636aa6fa0ef
+symbol aux_sym_computed_property_repeat1	3feb1c9eb18e78c3
+symbol aux_sym_custom_operator_token1	471c9e29a32f87a8
+symbol aux_sym_deprecated_operator_declaration_body_repeat1	73eacd620b768a7b
+symbol aux_sym_diagnostic_token1	8a077055405b7ddd
+symbol aux_sym_diagnostic_token2	60f0b082ab0f9712
+symbol aux_sym_diagnostic_token3	f19bbfcb5f87c316
+symbol aux_sym_dictionary_literal_repeat1	588ce620d66973cc
+symbol aux_sym_do_statement_repeat1	9a6438f9e13bd9a2
+symbol aux_sym_enum_class_body_repeat1	c4a79e514d3b995f
+symbol aux_sym_enum_entry_repeat1	f5ac0004f3ebc1a7
+symbol aux_sym_enum_type_parameters_repeat1	a44c7b222088eb60
+symbol aux_sym_identifier_repeat1	075daefb729482b1
+symbol aux_sym_if_statement_repeat1	d6468120377dabf7
+symbol aux_sym_key_path_expression_repeat1	19345c398b970f75
+symbol aux_sym_lambda_function_type_parameters_repeat1	ba2312b112d96163
+symbol aux_sym_line_str_text_token1	36c3273cf7c8ffa1
+symbol aux_sym_line_string_literal_repeat1	d7ee21e1e94186ea
+symbol aux_sym_modifiers_repeat1	5e96c18f62fe0fbf
+symbol aux_sym_multi_line_string_literal_repeat1	b73484739298b8de
+symbol aux_sym_optional_type_repeat1	557ed04b21b9ed60
+symbol aux_sym_parameter_modifiers_repeat1	440a76fc9131a159
+symbol aux_sym_playground_literal_repeat1	1e83a42a3824d007
+symbol aux_sym_precedence_group_attributes_repeat1	d1b331812e28bf81
+symbol aux_sym_protocol_composition_type_repeat1	f8f24d8d334c6a7d
+symbol aux_sym_protocol_property_requirements_repeat1	a2bdba2c81eea1bb
+symbol aux_sym_raw_string_literal_repeat1	c294323b5722f876
+symbol aux_sym_repeat_while_statement_repeat1	32ab4f999a45c94d
+symbol aux_sym_shebang_line_token1	a021e724a16eb054
+symbol aux_sym_simple_identifier_token1	f504c5987b181e34
+symbol aux_sym_simple_identifier_token2	6ce302738a66429d
+symbol aux_sym_simple_identifier_token3	aaea5d3dd9fdaaf6
+symbol aux_sym_simple_identifier_token4	ca0a969a4e05682b
+symbol aux_sym_source_file_repeat1	b9f23bc21f18efb3
+symbol aux_sym_statements_repeat1	25d35cf96ec032c9
+symbol aux_sym_switch_entry_repeat1	812b529276677d3f
+symbol aux_sym_switch_statement_repeat1	31cb59d49cdebaec
+symbol aux_sym_tuple_expression_repeat1	1daf80c4503a209f
+symbol aux_sym_tuple_type_repeat1	360490cdf8e3defc
+symbol aux_sym_type_arguments_repeat1	31e2f38d16703e3d
+symbol aux_sym_type_constraints_repeat1	991e9b8787776907
+symbol aux_sym_type_parameters_repeat1	4b78f89d6505314b
+symbol aux_sym_user_type_repeat1	e2b1a80c58cf458a
+symbol aux_sym_value_argument_repeat1	5647be3be314c379
+symbol sym__additive_operator	14ec5146ee684457
+symbol sym__annotated_inheritance_specifier	5ac2f0722692d8e6
+symbol sym__arrow_operator	0c972a8641e1f27e
+symbol sym__arrow_operator_custom	3dc382c4b592bbc8
+symbol sym__as	fbe67147dbb5cc42
+symbol sym__as_bang	f4d1f4a2904400a1
+symbol sym__as_bang_custom	f72bfa904fa497cb
+symbol sym__as_custom	97a14d4c87b1299f
+symbol sym__as_quest	6de6a88b130bf42e
+symbol sym__as_quest_custom	6050e5c11c552b35
+symbol sym__assignment_and_operator	efe4467e5ed3068d
+symbol sym__async_keyword	90b30ec55eed51ed
+symbol sym__async_keyword_custom	cb4567b709a119bf
+symbol sym__async_modifier	4789f24519dd195b
+symbol sym__attribute_argument	20596509c4ed03f0
+symbol sym__availability_argument	88a531d57d8e3ce7
+symbol sym__await_operator	bbb37ade3e79fc5f
+symbol sym__bang_custom	9189408345fd8e99
+symbol sym__basic_literal	cbbd4d38ff178926
+symbol sym__binary_expression	ea4a47d052a15853
+symbol sym__binding_kind_and_pattern	f3bf2e353438d031
+symbol sym__binding_pattern	0e4525a9dc7e8915
+symbol sym__binding_pattern_no_expr	671e2dff0f49ddb1
+symbol sym__binding_pattern_with_expr	42c018d494421f58
+symbol sym__bitwise_binary_operator	32fd9756418b04e5
+symbol sym__block	985cc9eed90f1588
+symbol sym__bodyless_function_declaration	29d933ad4fe285f0
+symbol sym__bound_identifier	cf5f97223ce6f9fa
+symbol sym__case_pattern	6a9115d2c9599e3b
+symbol sym__class_member_declarations	950541e5daa0c9ea
+symbol sym__class_member_separator	2a27e7908de50593
+symbol sym__comparison_operator	7e870ea9f91c38eb
+symbol sym__compilation_condition	594deb0c6a78a71c
+symbol sym__conjunction_operator	045c2da2b1ac23e5
+symbol sym__conjunction_operator_custom	c06321e3467916a8
+symbol sym__constrained_type	9a66a9416d449cc4
+symbol sym__constructor_value_arguments	93301c64b17c2923
+symbol sym__consume_operator	958569ef9b7151b0
+symbol sym__contextual_simple_identifier	3c01afc37199b23e
+symbol sym__custom_operator	234d8d8eb857e5bb
+symbol sym__dictionary_literal_item	61919756b31118a5
+symbol sym__direct_or_indirect_binding	06dec2fcbc729785
+symbol sym__directive_else	60287320a0b74f7d
+symbol sym__directive_elseif	e048ef4dd3901b52
+symbol sym__directive_endif	631591d464fe69c4
+symbol sym__directive_if	d9424f57f2132fa2
+symbol sym__discard_operator	da6f61b3134e2d73
+symbol sym__disjunction_operator	c5042e2de4be18fb
+symbol sym__disjunction_operator_custom	d8fabc50281e80a1
+symbol sym__dot	8d6e00622e9658e3
+symbol sym__dot_custom	175d9255648717f2
+symbol sym__double_optional	2e82d0f39b4b6269
+symbol sym__double_optional_custom	5327f594e8e634d7
+symbol sym__else_options	91faf2fdde0757d9
+symbol sym__enum_entry_suffix	f729ee72384086d7
+symbol sym__eq_custom	14f474b48c671a54
+symbol sym__eq_eq	211c0af2bca643b6
+symbol sym__eq_eq_custom	3856321b3286dff3
+symbol sym__equal_sign	ae6b81bc9051031e
+symbol sym__equality_operator	05cb7269c5f1d4a4
+symbol sym__escaped_identifier	55e7110502fe211e
+symbol sym__explicit_semi	427f77542e08d6f9
+symbol sym__expr_hack_at_ternary_binary_suffix	c9cd7ac625667c4b
+symbol sym__expression	ae366fe92b27ebbe
+symbol sym__expression_with_willset_didset	29ee905417ce58ab
+symbol sym__expression_without_willset_didset	d53fb45e8423b400
+symbol sym__extended_regex_literal	9ace2244435e9929
+symbol sym__fake_try_bang	08fc3ac6032d1b1b
+symbol sym__fn_call_lambda_arguments	a1049477627df8e0
+symbol sym__for_statement_collection	f9c2f08daf1c5d17
+symbol sym__function_value_parameter	57ce5b7fd4c7a820
+symbol sym__global_declaration	15cf11b8433150bd
+symbol sym__hash_symbol	e5222b4b3b2014dc
+symbol sym__hash_symbol_custom	907dd2dbae02edfd
+symbol sym__if_condition_sequence_item	80ccd959a80fc488
+symbol sym__if_let_binding	dbd66dab08a12eed
+symbol sym__immediate_quest	09816c8eaa1998ea
+symbol sym__implicit_semi	47ce0a9e429ed1e2
+symbol sym__import_kind	a8a589c53e2bc0d9
+symbol sym__inheritance_specifiers	a31561758a1b841f
+symbol sym__interpolation	3041e439525b1390
+symbol sym__interpolation_contents	15c9d401fb53d7b5
+symbol sym__is_operator	521b057606cc285a
+symbol sym__key_path_component	622c525dcd2fb823
+symbol sym__key_path_postfixes	fd3f5616e94026ae
+symbol sym__labeled_statement	abb0b048c9412188
+symbol sym__lambda_type_declaration	312873ae5e9bf3d9
+symbol sym__line_string_content	3eca9ef5715bbdc5
+symbol sym__local_class_declaration	68504b7d94393e8d
+symbol sym__local_declaration	c5ed81169a0220b6
+symbol sym__local_function_declaration	397b6ac276821b32
+symbol sym__local_property_declaration	291b31a2e7fc85c6
+symbol sym__local_statement	7a9be0f519d2d7c3
+symbol sym__local_typealias_declaration	fcce3c9baee4ec5d
+symbol sym__locally_permitted_modifier	6a1791bffe3463b6
+symbol sym__macro_head	0aec0542c3dd67a4
+symbol sym__macro_signature	13e8afc667b13afc
+symbol sym__minus_then_ws	a3060ba780e4e6b1
+symbol sym__modifierless_class_declaration	a4f08aeddc03daf8
+symbol sym__modifierless_function_declaration	6c8d423d8b7bcbb9
+symbol sym__modifierless_function_declaration_no_body	75a1f3397375d250
+symbol sym__modifierless_property_declaration	2dfd293b18b6a44b
+symbol sym__modifierless_typealias_declaration	d0549ba8408d0621
+symbol sym__multi_line_string_content	66128b3da23a0e41
+symbol sym__multiline_regex_literal	c446624d8677bbe5
+symbol sym__multiplicative_operator	cf347d1ddf6e7e33
+symbol sym__navigable_type_expression	277c40d9b08ee1b6
+symbol sym__nil_coalescing_operator	6069cef388506c68
+symbol sym__nil_coalescing_operator_custom	fc594d010572b416
+symbol sym__no_expr_pattern_already_bound	eb6a4a5e6b67f1ed
+symbol sym__non_constructor_function_decl	0dfed8bc6282cf61
+symbol sym__non_local_scope_modifier	9ab64a06d26a093f
+symbol sym__oneline_regex_literal	13e9545f6e2c628b
+symbol sym__open_ended_range_operator	7c4c69ba7d3e9c39
+symbol sym__optionally_valueful_control_keyword	89e748de5e78c7c1
+symbol sym__parameter_ownership_modifier	197ec68e4d767a38
+symbol sym__parenthesized_type	ab770299f5a92dd2
+symbol sym__plus_then_ws	93ccea2ffe701e4b
+symbol sym__possibly_async_binding_pattern_kind	11d1a47ec7601946
+symbol sym__possibly_implicitly_unwrapped_type	299f3e79fbbfd296
+symbol sym__postfix_unary_operator	60007e40b27cc00b
+symbol sym__prefix_unary_operator	394bac32b16d8893
+symbol sym__primary_expression	06e04ebecb4c3d8c
+symbol sym__protocol_member_declaration	66923e1cd1ab41c5
+symbol sym__protocol_member_declarations	1452b8f85b787d47
+symbol sym__quest	d7ac3e5d58e82244
+symbol sym__range_operator	193a37f413cdc9fe
+symbol sym__referenceable_operator	c51e3a2b3413cc12
+symbol sym__rethrows_keyword	70627f67f87e23f4
+symbol sym__semi	704f67e7a38ab865
+symbol sym__simple_user_type	b8ae43ee405b2b1d
+symbol sym__single_modifierless_property_declaration	c28d45f9a42af272
+symbol sym__string_literal	b47ed5c911fbbcf0
+symbol sym__three_dot_operator	4b10ca496a4279e8
+symbol sym__throw_statement	2aa4e3b5748e1b02
+symbol sym__throws_keyword	8bfaf1a572a3cb3d
+symbol sym__top_level_statement	b1c58057fee79be0
+symbol sym__try_operator_type	674a38667e1bbf91
+symbol sym__tuple_pattern	a9e3c3fac53b0981
+symbol sym__tuple_pattern_item	2e27e0df653d7f88
+symbol sym__tuple_type_item_identifier	b683a2e8fcfde972
+symbol sym__type	d10a4475591fc22e
+symbol sym__type_casting_pattern	ddbe5a5e48b44327
+symbol sym__type_level_declaration	98f0e9e9bbd602ec
+symbol sym__type_parameter_possibly_packed	79e9fa348dc09dea
+symbol sym__unannotated_type	33a5dfba3f540e37
+symbol sym__unary_expression	a1e4452eb5a2aa93
+symbol sym__uni_character_literal	1b8b0b2686d477ff
+symbol sym__universally_allowed_pattern	8479d01a2c2e2ee4
+symbol sym__unsafe_operator	e73633b8fb84ff0e
+symbol sym_additive_expression	0617b382f2be1f57
+symbol sym_array_literal	80a680bf39e1291d
+symbol sym_array_type	7ac6936a01486ec4
+symbol sym_as_expression	359d805a1b25e372
+symbol sym_as_operator	5bd8686c599820da
+symbol sym_assignment	40db6f665094ac22
+symbol sym_associatedtype_declaration	8dbb3a77d457a25a
+symbol sym_attribute	547e52bc1204a051
+symbol sym_availability_condition	9a87c0275c9182de
+symbol sym_await_expression	c5c4844279ea9097
+symbol sym_bang	58c6bd67cb6d578d
+symbol sym_bin_literal	2fabb9c766da3fd3
+symbol sym_bitwise_operation	bbcad46570c76d9d
+symbol sym_boolean_literal	859c134ab93cf27a
+symbol sym_bracket_qualified_type	3cb1d57fb13636b9
+symbol sym_call_expression	b035cfbff55eabfa
+symbol sym_call_suffix	bab4a8fb9b9945a9
+symbol sym_capture_list	d420ef40d1a3933b
+symbol sym_capture_list_item	b52ebe668e442ec2
+symbol sym_catch_block	b800661b1f018398
+symbol sym_catch_keyword	4df1feaf6cde91be
+symbol sym_check_expression	8422160f28129838
+symbol sym_class_body	d7e7276d3605074e
+symbol sym_class_declaration	bf24fc486556104d
+symbol sym_comment	8a51ec3dd66ecb9d
+symbol sym_comparison_expression	2847b37fd3d418cc
+symbol sym_computed_getter	f23d15ae1b345a41
+symbol sym_computed_modify	0309f9a50b678471
+symbol sym_computed_property	9c3d8eec53aa9506
+symbol sym_computed_setter	bdcd44901c5d522c
+symbol sym_conjunction_expression	732eb6e239a40782
+symbol sym_constructor_expression	47793fb34d7dae29
+symbol sym_constructor_suffix	de626fbc4a6bd62a
+symbol sym_consume_expression	69e6db73abbbd1e0
+symbol sym_control_transfer_statement	0ac83ac58f6e996a
+symbol sym_custom_operator	1192bdd1fed7151c
+symbol sym_default_keyword	e3d957b12ae585db
+symbol sym_deinit_declaration	959c855b9039e28e
+symbol sym_deprecated_operator_declaration_body	c5c1cd72470ae567
+symbol sym_diagnostic	535e187b72eb34de
+symbol sym_dictionary_literal	187a55922fe0b6be
+symbol sym_dictionary_type	8854efeadea4abb6
+symbol sym_didset_clause	36168634f70eed60
+symbol sym_directive	772bd1efb25494de
+symbol sym_directly_assignable_expression	f00254c42954d125
+symbol sym_discard_statement	603072bd84554e09
+symbol sym_disjunction_expression	dae2d1f7550388eb
+symbol sym_do_statement	47d056e3e8efb24a
+symbol sym_else	933f3a6c26beb4c7
+symbol sym_enum_class_body	f3220f72be565c06
+symbol sym_enum_entry	d66c35eb52fffdb4
+symbol sym_enum_type_parameters	26f6a7df531bbfe3
+symbol sym_equality_constraint	383eefba893075be
+symbol sym_equality_expression	530dc104ea9cd0c5
+symbol sym_existential_type	f52f0a8fb39d74a3
+symbol sym_expr_hack_at_ternary_binary_call	545d678de9e5c753
+symbol sym_expr_hack_at_ternary_binary_call_suffix	48bbfd2cc8a16e6c
+symbol sym_external_macro_definition	d9d5e21f21ad44f0
+symbol sym_for_statement	1f441f908c5abed1
+symbol sym_for_statement_await	22b52a09ce5b4d90
+symbol sym_for_statement_unsafe	b3922adefb1a1d9e
+symbol sym_function_body	dc512587a92fe1f9
+symbol sym_function_declaration	0c6c8b134a27b928
+symbol sym_function_modifier	368d3a12c99a5d30
+symbol sym_function_type	b372b26e9e3905e6
+symbol sym_getter_specifier	e36d617fe573c98b
+symbol sym_guard_statement	f3d9a13c414c2b7c
+symbol sym_hex_literal	27911eba590e2151
+symbol sym_identifier	45ae6abcdf1aaa3e
+symbol sym_if_statement	d25369631f2c0f0a
+symbol sym_import_declaration	f2cd53cb4d39c212
+symbol sym_infix_expression	5e61117a380adf61
+symbol sym_inheritance_constraint	f6e232846c033cde
+symbol sym_inheritance_modifier	aa7a3d6f8df62215
+symbol sym_inheritance_specifier	7b6aeec99a10e3ae
+symbol sym_init_declaration	2c68f34e3595dae2
+symbol sym_integer_literal	2a6563fa53e53d87
+symbol sym_key_path_expression	9d5d1405d72d93ea
+symbol sym_key_path_string_expression	b92caffb1919efb9
+symbol sym_lambda_function_type	fbf9dc2702efbbd4
+symbol sym_lambda_function_type_parameters	1468ceb1b9ea8d7d
+symbol sym_lambda_literal	9637893cda2514f3
+symbol sym_lambda_parameter	11a7581ef9f27a57
+symbol sym_line_str_text	5b8db01a3f612100
+symbol sym_line_string_literal	9e2569a71ab43cc3
+symbol sym_macro_declaration	a1cafb2a50862c14
+symbol sym_macro_definition	4b7f1460cd5b1802
+symbol sym_macro_invocation	b176433c4ed988f0
+symbol sym_member_modifier	e141a231b2d4399a
+symbol sym_metatype	3b26e17330188811
+symbol sym_modifiers	f1b27d126481527d
+symbol sym_modify_specifier	52f2fccadfa41172
+symbol sym_multi_line_str_text	3c2b9d0a7b8e2a2f
+symbol sym_multi_line_string_literal	929dea2493069e2a
+symbol sym_multiline_comment	31a0e8a17037f1cb
+symbol sym_multiplicative_expression	5cb6f167ea944db7
+symbol sym_mutation_modifier	332e7e4c76dfdeeb
+symbol sym_navigation_expression	b1c49beb0ff601ea
+symbol sym_navigation_suffix	ef316e0159efea51
+symbol sym_nil_coalescing_expression	84868b74a2770b22
+symbol sym_nil_literal	565c46f6e5bf7d2e
+symbol sym_oct_literal	2b853e81ae4215eb
+symbol sym_opaque_type	98268e4b172ff4e3
+symbol sym_open_end_range_expression	50936b2570deb34a
+symbol sym_open_start_range_expression	d90ed041c23914a2
+symbol sym_operator_declaration	e4314efdda1eb12d
+symbol sym_optional_type	90fa9f5edcd6a68b
+symbol sym_ownership_modifier	1bd35aba569e344d
+symbol sym_parameter	614a19dba94e874d
+symbol sym_parameter_modifier	70f5fa95dd3eca60
+symbol sym_parameter_modifiers	6bbfa71abc5fbd03
+symbol sym_playground_literal	ab63e1d7b9d73feb
+symbol sym_postfix_expression	75a0e70599599595
+symbol sym_precedence_group_attribute	2f188807a0e4f8a7
+symbol sym_precedence_group_attributes	0e2169142528033b
+symbol sym_precedence_group_declaration	c8a3881486eb0ad9
+symbol sym_prefix_expression	0e160165bdde0064
+symbol sym_property_behavior_modifier	74fb6119c98bc530
+symbol sym_property_declaration	794a88412e099fbb
+symbol sym_property_modifier	3e8c4cf8061ce588
+symbol sym_protocol_body	cf1e078456a28ed1
+symbol sym_protocol_composition_type	e7bf679986411393
+symbol sym_protocol_declaration	c82007955d6c1a93
+symbol sym_protocol_property_declaration	d24fb08c15a56039
+symbol sym_protocol_property_requirements	b6b8f2914d1c853b
+symbol sym_range_expression	93f44cd1d2e7e317
+symbol sym_raw_str_continuing_indicator	a449cf22aa18cdcf
+symbol sym_raw_str_end_part	0de8f3e683fd6c91
+symbol sym_raw_str_interpolation	c866b22dc7c68cc7
+symbol sym_raw_str_interpolation_start	09c62bbcfcc7355e
+symbol sym_raw_str_part	0fda8cb6c31eff98
+symbol sym_raw_string_literal	ca1e1aeb936cc649
+symbol sym_real_literal	dd80105741ae4597
+symbol sym_regex_literal	cba99a9244009994
+symbol sym_repeat_while_statement	4d3aa4e3c1f01f47
+symbol sym_selector_expression	1e14af7b7479b58c
+symbol sym_self_expression	74cbe8934c15ebd0
+symbol sym_setter_specifier	d74373c72cfe9bea
+symbol sym_shebang_line	0af431e302cdc3e4
+symbol sym_simple_identifier	02b79854dd166e23
+symbol sym_source_file	c623c6a0c7479d75
+symbol sym_special_literal	adb4adf2e9847b7f
+symbol sym_statement_label	7b7f157dfbbad427
+symbol sym_statements	0c770afa318ed9d1
+symbol sym_str_escaped_char	be7a6dea31e71378
+symbol sym_subscript_declaration	ece56c51614334e4
+symbol sym_super_expression	cf2f7370d62678bf
+symbol sym_suppressed_constraint	e24ba20719b861ca
+symbol sym_switch_entry	ff206fe974cbdb5d
+symbol sym_switch_pattern	e68e55e08f4e182e
+symbol sym_switch_statement	9ca8ad11b817d6f2
+symbol sym_ternary_expression	01c3f7513504f76c
+symbol sym_throw_keyword	a220733dff6886dc
+symbol sym_throws	7dda32dacff3d1f5
+symbol sym_throws_clause	b2b3dcaf2c5e2969
+symbol sym_try_expression	2024ee5339e2bb2a
+symbol sym_try_operator	f6144bd5d90294c5
+symbol sym_tuple_expression	dcade688433fda26
+symbol sym_tuple_type	82cbf1ff495a25d5
+symbol sym_tuple_type_item	ab91c05753eb700c
+symbol sym_type_annotation	97b9bfe47323e966
+symbol sym_type_arguments	261dd20ecd5b11fa
+symbol sym_type_constraint	abb48b51433dcb08
+symbol sym_type_constraints	76e1251a789ec9ea
+symbol sym_type_modifiers	b5807898d99e02b5
+symbol sym_type_pack_expansion	ee0ed7fff975c305
+symbol sym_type_parameter	fdf6191c832927b5
+symbol sym_type_parameter_modifiers	3cbbb01dbcf410b1
+symbol sym_type_parameter_pack	c0c078651eefbd04
+symbol sym_type_parameters	0adbf53eda59e2de
+symbol sym_typealias_declaration	1d4b11c5adfae383
+symbol sym_unsafe_expression	4a17d7401203ba48
+symbol sym_user_type	9f7a5d58952e9d3f
+symbol sym_value_argument	a522715fa446f7f4
+symbol sym_value_argument_label	6fa6aec03be8a949
+symbol sym_value_arguments	1dbbe5ae46691c06
+symbol sym_value_binding_pattern	265b948db865ec2f
+symbol sym_value_pack_expansion	c445947b9b55f062
+symbol sym_value_parameter_pack	6603334a590c0b2b
+symbol sym_visibility_modifier	b165801d0bf4d587
+symbol sym_where_clause	e1127f07e20fceb6
+symbol sym_where_keyword	9e6e3c42fe10f701
+symbol sym_while_statement	535c265aafb52d8a
+symbol sym_wildcard_pattern	b13b6c99796667e9
+symbol sym_willset_clause	c5989641832879b8
+symbol sym_willset_didset_block	37fc6b67aa45b70b

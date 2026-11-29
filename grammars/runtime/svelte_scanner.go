@@ -6,6 +6,7 @@ import (
 	"unicode"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 // External token indexes for the Svelte grammar. This is the external
@@ -102,10 +103,21 @@ var svelteExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(svelteExternalScannerSpec)
+	// A port with a behavioural mode (internal/scanmode).
+	scanmode.RegisterScanner(SvelteExternalScanner{}, (*svelteState)(nil), true, func(v any) (any, []byte, bool) {
+		s := v.(SvelteExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(SvelteExternalScanner), right.(SvelteExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
 type svelteState struct {
-	tags []htmlTag
+	scanmode.Flag // the C-faithful mode, set by the core adapter
+	tags          []htmlTag
+	ctags         []htmlCTag // the tag stack of the C-faithful mode (svelte_scanner_c.go)
 }
 
 // SvelteExternalScanner handles HTML tag tracking plus Svelte-specific
@@ -148,22 +160,43 @@ func (SvelteExternalScanner) Destroy(any) {}
 
 func (SvelteExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*svelteState)
+	if s.On() {
+		return htmlSerializeC(s.ctags, buf)
+	}
 	return htmlSerializeTags(s.tags, buf)
 }
 
 func (SvelteExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*svelteState)
+	if s.On() {
+		s.ctags = htmlDeserializeC(buf)
+		return
+	}
 	s.tags = htmlDeserializeTagsInto(s.tags, buf)
 }
 
-// The shared tag encoding is exact and fail-closed, but Svelte's additional
-// raw-text and expression-block behavior has not completed the scanner-wide
-// checkpoint certification matrix. Changed edits remain conservative.
-func (SvelteExternalScanner) SupportsIncrementalReuse() bool { return false }
+// SupportsIncrementalReuse certifies the scanner's state for changed edits: the saved state is
+// the exact tag stack (scanner.c serialize), and a scan changes it only on success.
+func (SvelteExternalScanner) SupportsIncrementalReuse() bool { return true }
+
+// SupportsIncrementalReuseFromErrorTree remains closed until recovery ownership is certified
+// independently of the scanner's exact state proof.
+func (SvelteExternalScanner) SupportsIncrementalReuseFromErrorTree() bool { return false }
+
+// UsesExternalScannerCheckpoints selects exact tag-stack checkpoints.
+func (SvelteExternalScanner) UsesExternalScannerCheckpoints() bool { return true }
+
+// SupportsCheckpointedNonLeafReuse is false because implicit end-tag scanner transitions can be
+// hidden from the materialized tree, so parent checkpoints cannot prove the exact state at every
+// composite boundary.
+func (SvelteExternalScanner) SupportsCheckpointedNonLeafReuse() bool { return false }
+
+// PreservesStateOnScanFailure holds because the tag stack changes only on the successful
+// implicit-end, self-closing, start-tag and end-tag routes.
+func (SvelteExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
 func (s SvelteExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	state := payload.(*svelteState)
-	lx := &goLexerAdapter{lexer}
 
 	if len(s.externalToToken) > 0 {
 		var semanticValid [svelteTokenCount]bool
@@ -179,6 +212,10 @@ func (s SvelteExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 		validSymbols = semanticValid[:]
 	}
 	syms := s.symbolTable()
+	if state.On() {
+		return svelteScanC(&state.ctags, lexer, validSymbols, syms)
+	}
+	lx := &goLexerAdapter{lexer}
 
 	// Raw text in script/style bodies.
 	if svelteValid(validSymbols, svelteTokRawText) &&
