@@ -57,6 +57,7 @@ typedef struct {
   Lexer lexer;
   int lexer_live;
   int payload_made;
+  uint32_t zero_payload; // bytes to clear right after create() (0: leave the scanner's own create() result)
   int rg_set;
   TSRange rg;
   // The scanner gets copies of the mask and the saved state in zero-filled buffers, so a read past their end
@@ -155,6 +156,16 @@ static void sd_drop_payload(sd_driver *d) {
   d->payload_made = 0;
 }
 
+// sd_poison fills and frees small heap chunks so that the next small allocation reuses one of them.
+static void sd_poison(int n) {
+  void *p[256];
+  if (n > 256) n = 256;
+  for (int i = 0; i < n; i++) { p[i] = malloc(8); if (p[i]) memset(p[i], 0xAB, 8); }
+  for (int i = 0; i < n; i++) free(p[i]);
+}
+
+static void sd_set_zero_payload(sd_driver *d, uint32_t n) { d->zero_payload = n; }
+
 static void sd_set_range(sd_driver *d, uint32_t sb, uint32_t sr, uint32_t sc, uint32_t eb, uint32_t er, uint32_t ec) {
   d->rg_set = 1;
   d->rg.start_byte = sb; d->rg.start_point.row = sr; d->rg.start_point.column = sc;
@@ -221,7 +232,7 @@ static void sd_call(sd_driver *d, uint32_t off, uint32_t row, uint32_t col,
     return;
   }
   sd_phase = 1;
-  if (!d->payload_made) { d->payload = d->create(); d->payload_made = 1; }
+  if (!d->payload_made) { d->payload = d->create(); if (d->payload && d->zero_payload) memset(d->payload, 0, d->zero_payload); d->payload_made = 1; }
   ts_lexer_start(&d->lexer);
   sd_phase = 2;
   // C passes data=NULL, length=0 when there is no previous external token.
@@ -350,6 +361,35 @@ func New(lang unsafe.Pointer, coverSO, coverName string) (*Driver, error) {
 	}
 	return &Driver{d: d}, nil
 }
+
+// UninitializedCreate lists the pinned C scanners whose create() allocates the payload with ts_malloc and
+// leaves it uninitialized. The first bytes they read are then whatever the heap held, so the same call gives
+// different results from run to run and no port can match it. For a listed scanner the driver clears Bytes
+// bytes right after create(), the state a fresh zeroed allocation has. The list is explicit: a scanner is
+// never zeroed unless it is named here with the C line that shows the uninitialized allocation. A scanner
+// whose create() initializes its payload must not be listed.
+var UninitializedCreate = map[string]struct {
+	Bytes int
+	Cite  string
+}{
+	// struct TreeSitterCMakeState is {unsigned level; enum TokenType token}; STATE_SIZE is 8 (scanner.c:16-21).
+	"cmake": {Bytes: 8, Cite: "tree-sitter-cmake src/scanner.c:108-110"},
+}
+
+// ZeroPayloadAfterCreate clears the payload right after create() when the grammar name is in
+// UninitializedCreate. It reports the bytes cleared and the citation; ok is false for any other grammar.
+func (x *Driver) ZeroPayloadAfterCreate(name string) (bytes int, cite string, ok bool) {
+	e, listed := UninitializedCreate[name]
+	if !listed {
+		return 0, "", false
+	}
+	C.sd_set_zero_payload(x.d, C.uint32_t(e.Bytes))
+	return e.Bytes, e.Cite, true
+}
+
+// PoisonHeap fills and frees n small heap chunks (at most 256), so that the next small allocation reuses
+// one. A self-test uses it to show what an uninitialized create() reads.
+func PoisonHeap(n int) { C.sd_poison(C.int(n)) }
 
 // LangName is the name the grammar reports (ABI 15), used for the exported symbols.
 func (x *Driver) LangName() string {

@@ -31,6 +31,7 @@ package cgoharness
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
 	"math/rand"
 	"os"
@@ -38,6 +39,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unsafe"
 
 	"github.com/odvcencio/gotreesitter/cgo_harness/internal/scandiff"
 	"github.com/odvcencio/gotreesitter/internal/ccore"
@@ -813,12 +815,57 @@ func TestScandiffSelfZeroBranches(t *testing.T) {
 	}
 }
 
-// TestScandiffSelfForgedDeserializeCrash: a gate run excuses a C crash only when it happens inside C's
-// deserialize on a damaged state, whatever the signal. A crash in another phase, a crash on a state that C
-// produced, and a record without a crash are not excused.
+// ---- the C payload of a scanner whose create() leaves it uninitialized -------------------------------
+
+// TestScandiffSelfUninitializedCreate: the pinned CMake scanner allocates its payload with ts_malloc and
+// never initializes it (scanner.c:108-110). A fresh payload has token 0, which is BRACKET_ARGUMENT_OPEN,
+// only when the heap chunk happens to be zero. Call one: input "n", the content token valid. With token 0
+// C returns the content token. After the heap held other data, a payload that is not cleared reads a
+// leftover and C declines. So the same call gives different results without the clearing (the run-to-run
+// differences of the plain CMake runs), and the same result with it.
+func TestScandiffSelfUninitializedCreate(t *testing.T) {
+	_, cl := ccoreLanguagesWithFixture(t, "cmake", nil)
+	mask := make([]bool, 7)
+	mask[1] = true // bracket_argument_content
+	found := func(zero bool) int {
+		d, err := scandiff.New(unsafe.Pointer(cl.Inner), "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer d.Close()
+		if zero {
+			if _, _, ok := d.ZeroPayloadAfterCreate("cmake"); !ok {
+				t.Fatal("cmake is not in scandiff.UninitializedCreate")
+			}
+		}
+		n := 0
+		for i := 0; i < 50; i++ {
+			scandiff.PoisonHeap(64)
+			d.Reset()
+			d.SetSource([]byte("n"))
+			if d.Call(1, 0, 1, mask, nil).Found {
+				n++
+			}
+		}
+		return n
+	}
+	if got := found(true); got != 50 {
+		t.Fatalf("with the payload cleared C found the token %d of 50 times, want 50", got)
+	}
+	if got := found(false); got == 50 {
+		t.Fatalf("without clearing, C found the token in all 50 poisoned runs: the case no longer shows the uninitialized read")
+	}
+	if _, _, ok := (&scandiff.Driver{}).ZeroPayloadAfterCreate("json"); ok {
+		t.Fatal("json is zeroed but is not in the list")
+	}
+}
+
 func TestScandiffSelfForgedDeserializeCrash(t *testing.T) {
 	const sigAbrt, sigSegv, sigBus = 6, 11, 7
-	deser := 2 // scandiff.CrashPhaseName(2) == "deserialize"
+	const deserialize = 2
+	r := &sdRunner{oracle: COracleBuildIdentity{
+		Language: "scala", GrammarCommit: "db390f312a54b04b13790e1767bfac32665c17ac", GrammarPatchIdentity: "none",
+	}}
 	for _, tc := range []struct {
 		name    string
 		damaged bool
@@ -826,19 +873,76 @@ func TestScandiffSelfForgedDeserializeCrash(t *testing.T) {
 		phase   int
 		want    bool
 	}{
-		{"abort in deserialize on a damaged state", true, sigAbrt, deser, true},
-		{"segfault in deserialize on a damaged state", true, sigSegv, deser, true},
-		{"bus error in deserialize on a damaged state", true, sigBus, deser, true},
-		{"crash in scan on a damaged state", true, sigSegv, 3, false},
-		{"crash in create on a damaged state", true, sigSegv, 1, false},
-		{"crash in serialize on a damaged state", true, sigSegv, 4, false},
+		{"abort in deserialize", true, sigAbrt, deserialize, true},
+		{"segfault in deserialize", true, sigSegv, deserialize, true},
+		{"bus error in deserialize", true, sigBus, deserialize, true},
+		{"crash in scan", true, sigSegv, 3, false},
+		{"crash in create", true, sigSegv, 1, false},
+		{"crash in serialize", true, sigSegv, 4, false},
 		{"unknown phase", true, sigSegv, 0, false},
-		{"crash in deserialize on a state C produced", false, sigSegv, deser, false},
-		{"crash in scan on input C produced", false, sigAbrt, 3, false},
-		{"no crash", true, 0, deser, false},
+		{"ordinary call", false, sigSegv, deserialize, false},
+		{"no crash", true, 0, deserialize, false},
 	} {
-		if got := forgedDeserializeCrash(tc.damaged, tc.signal, tc.phase); got != tc.want {
+		c := &sdCase{damaged: tc.damaged, state: []byte{1}}
+		cr := scandiff.Record{Crash: tc.signal, CrashPhase: tc.phase}
+		if got := r.excusesDeserializeCrash(c, cr); got != tc.want {
 			t.Errorf("%s: excused=%v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestScandiffSelfReachableDeserializeCrash(t *testing.T) {
+	scala := COracleBuildIdentity{
+		Language: "scala", GrammarCommit: "db390f312a54b04b13790e1767bfac32665c17ac", GrammarPatchIdentity: "none",
+	}
+	csharp := COracleBuildIdentity{
+		Language: "c_sharp", GrammarCommit: "9150f7d56bb47f1a809fa23623f1ba1413e93fa9", GrammarPatchIdentity: "none",
+	}
+	yaml := COracleBuildIdentity{
+		Language: "yaml", GrammarCommit: "a1c4812a73ec5e089de8e441fdea3a921e8d5079",
+		GrammarPatchIdentity: "559fa554abed93bf03f05612cf3fd549da2c0d010c670bbc62cc0c87dbcf8fb5",
+	}
+	php := COracleBuildIdentity{
+		Language: "php", GrammarCommit: "3fda2fb9577166c6399834917f9844f30370beea", GrammarPatchIdentity: "none",
+	}
+	unknownPin, unknownPatch := scala, yaml
+	unknownPin.GrammarCommit = "unknown"
+	unknownPatch.GrammarPatchIdentity = "unknown"
+	phpHeredoc := []byte{1, 0, 0, 0, 0, 0, 'A', 0, 0, 0}
+	binary.NativeEndian.PutUint32(phpHeredoc[2:6], 1)
+	binary.NativeEndian.PutUint32(phpHeredoc[6:10], 'A')
+
+	cr := scandiff.Record{Crash: 11, CrashPhase: 2}
+	for _, tc := range []struct {
+		name   string
+		oracle COracleBuildIdentity
+		state  []byte
+		want   bool
+	}{
+		{"Scala header", scala, make([]byte, 10), false},
+		{"Scala empty reset", scala, nil, false},
+		{"Scala partial level", scala, make([]byte, 11), true},
+		{"Scala short header", scala, make([]byte, 9), true},
+		{"C# interpolation frame", csharp, []byte{0, 1, 0, 0, 0, 0}, false},
+		{"C# truncated interpolation frame", csharp, []byte{0, 1, 0, 0, 0}, true},
+		{"C# short header", csharp, []byte{0}, true},
+		{"YAML indentation frame", yaml, make([]byte, 14), false},
+		{"YAML truncated indentation frame", yaml, make([]byte, 13), true},
+		{"PHP empty heredoc stack", php, []byte{0}, false},
+		{"PHP heredoc", php, phpHeredoc, false},
+		{"PHP truncated heredoc header", php, phpHeredoc[:5], true},
+		{"PHP truncated heredoc word", php, phpHeredoc[:9], true},
+		{"PHP trailing byte", php, []byte{0, 1}, true},
+		{"unreviewed grammar", COracleBuildIdentity{Language: "perl"}, []byte{1}, false},
+		{"unreviewed grammar pin", unknownPin, []byte{1}, false},
+		{"unreviewed scanner patch", unknownPatch, []byte{1}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &sdRunner{oracle: tc.oracle}
+			c := &sdCase{damaged: true, state: tc.state}
+			if got := r.excusesDeserializeCrash(c, cr); got != tc.want {
+				t.Fatalf("state %x: excused=%v, want %v", tc.state, got, tc.want)
+			}
+		})
 	}
 }

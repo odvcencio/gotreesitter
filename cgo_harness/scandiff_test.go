@@ -34,6 +34,7 @@ package cgoharness
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -87,6 +88,15 @@ func sdGeneratedYAML(t *testing.T, lang string) *g.Language {
 	}
 	fmt.Printf("SCANDIFF_GENERATED_YAML sha256=%x states=%d external_rows=%d\n", sum, gl.StateCount, len(gl.ExternalLexStates))
 	return gl
+}
+
+// sdZeroListed clears the C payload after create() for the scanners named in scandiff.UninitializedCreate,
+// and says so in the output.
+func sdZeroListed(t *testing.T, lang string, d *scandiff.Driver) {
+	t.Helper()
+	if n, cite, ok := d.ZeroPayloadAfterCreate(lang); ok {
+		fmt.Printf("SCANDIFF_C_PAYLOAD_ZEROED lang=%s bytes=%d cite=%q\n", lang, n, cite)
+	}
 }
 
 var sdKinds = []string{"found", "symbol", "start", "end", "point", "lookahead", "column", "state", "gopanic", "overflow"}
@@ -414,6 +424,7 @@ type sdRunner struct {
 	t       *testing.T
 	lang    string
 	gl      *g.Language
+	oracle  COracleBuildIdentity
 	main    *side // ordinary run; reset at the start of every source
 	hp      *side // damaged-state calls; reset before every call
 	mp      *side // reproducers and minimizing; never touches the measured run
@@ -436,7 +447,7 @@ type sdRunner struct {
 	n                                          int // call number
 	compared, skipped                          int
 	cCrash                                     int
-	cDeserAbort                                int // of cCrash: crashes inside C's deserialize on a damaged state (any signal)
+	cDeserAbort                                int // of cCrash: deserialize crashes on states C could not serialize
 	callsCat                                   [nCats]int
 	diffCalls                                  [nCats]int
 	diff                                       [nCats][nKinds]int
@@ -596,7 +607,7 @@ func (r *sdRunner) doCall(c *sdCase) (cr scandiff.Record, ok bool) {
 	hb := pair.before() // the earlier calls of this pair's payload, since its last reset
 	if cr.Crash != 0 {
 		r.cCrash++
-		if r.truncDeserializeAbort(c, cr) {
+		if r.excusesDeserializeCrash(c, cr) {
 			r.cDeserAbort++
 		}
 		name := "ccrash"
@@ -723,19 +734,47 @@ func (r *sdRunner) chain(s *sdSource, off int, st []byte, maxSteps int, snaps *[
 	}
 }
 
-// forgedDeserializeCrash reports whether a C crash is excused: it happened inside the C scanner's deserialize
-// (the driver sets that phase when it enters deserialize), on a damaged state, which is a state that C's own
-// serialize could not have produced (a truncated copy of a real state or a forged one). The signal does not
-// matter: C scanners differ in how they fail on such a state (an assert in C#, a read past the buffer in
-// Scala and Perl). A crash in any other phase, or on a state that C itself produced, is not excused and
-// fails a gate run. Owner's decision, 28 Nov 2026 (it replaces the earlier rule that excused only SIGABRT
-// in a SCANDIFF_HOSTILE=trunc run).
-func forgedDeserializeCrash(damaged bool, signal, phase int) bool {
-	return damaged && signal != 0 && scandiff.CrashPhaseName(phase) == "deserialize"
-}
-
-func (r *sdRunner) truncDeserializeAbort(c *sdCase, cr scandiff.Record) bool {
-	return forgedDeserializeCrash(c.damaged, cr.Crash, cr.CrashPhase)
+// excusesDeserializeCrash applies the owner's 28 Nov 2026 decision. The driver's phase identifies
+// a crash inside deserialize. The pinned serializer's layout must rule out the supplied bytes,
+// since generation and truncation can also yield states that a serializer could produce.
+func (r *sdRunner) excusesDeserializeCrash(c *sdCase, cr scandiff.Record) bool {
+	if !c.damaged || cr.Crash == 0 || scandiff.CrashPhaseName(cr.CrashPhase) != "deserialize" || len(c.state) == 0 {
+		return false
+	}
+	state := c.state
+	n := len(state)
+	id := r.oracle
+	switch [3]string{id.Language, id.GrammarCommit, id.GrammarPatchIdentity} {
+	case [3]string{"scala", "db390f312a54b04b13790e1767bfac32665c17ac", "none"}:
+		// src/scanner.c:163-187 writes five int16 fields, then one int16 per indentation level.
+		return n < 10 || n%2 != 0
+	case [3]string{"c_sharp", "9150f7d56bb47f1a809fa23623f1ba1413e93fa9", "none"}:
+		// src/scanner.c:129-149 writes two bytes, then four bytes per interpolation frame.
+		return n < 2 || n != 2+4*int(state[1])
+	case [3]string{"yaml", "a1c4812a73ec5e089de8e441fdea3a921e8d5079", "559fa554abed93bf03f05612cf3fd549da2c0d010c670bbc62cc0c87dbcf8fb5"}:
+		// src/scanner.c:167-188 writes five int16 fields, then two int16s per indentation frame.
+		// The pinned multiline quoted scalars patch changes scan only.
+		return n < 10 || (n-10)%4 != 0
+	case [3]string{"php", "3fda2fb9577166c6399834917f9844f30370beea", "none"}:
+		// common/scanner.h:62-81 writes a count byte, then a flag, native uint32 count, and
+		// int32 runes for each heredoc. Even an empty heredoc takes five bytes.
+		count := int(state[0])
+		state = state[1:]
+		for i := 0; i < count; i++ {
+			if len(state) < 5 {
+				return true
+			}
+			wordBytes := 4 * binary.NativeEndian.Uint32(state[1:5])
+			state = state[5:]
+			if wordBytes > uint32(len(state)) {
+				return true
+			}
+			state = state[int(wordBytes):]
+		}
+		return len(state) != 0
+	default:
+		return false
+	}
 }
 
 func (r *sdRunner) damagedState(base []byte) []byte {
@@ -1436,11 +1475,8 @@ func sdGate(r *sdRunner, report bool) []string {
 		errs = append(errs, "reproducer not written: "+e)
 	}
 	if !report {
-		// A certificate run has no crash of the C scanner and no skipped call: a crash returns before the
-		// comparison, and a skipped call (after a hang) was never compared.
-		// A truncated-state run (SCANDIFF_HOSTILE=trunc) passes C's aborts in deserialize on a truncated real
-		// state: the pinned C scanner's deserialize length assertion stops C itself there (owner's decision,
-		// 21 Nov 2026). Every other crash fails the run.
+		// A crash returns before comparison. Only deserialize crashes on proven impossible states
+		// count toward the exception. A skipped call was never compared and fails the run.
 		if other := r.cCrash - r.cDeserAbort; other > 0 && !sdMut("crashgate") {
 			errs = append(errs, fmt.Sprintf("%d calls crashed the C scanner", other))
 		}
@@ -1544,6 +1580,10 @@ func TestScannerDiff(t *testing.T) {
 		t.Fatalf("SCANDIFF_CALLS (%d) and SCANDIFF_BATCH (%d) must be above 0", budget, batch)
 	}
 	gl, cl := ccoreLanguagesWithFixture(t, lang, sdGeneratedYAML(t, lang))
+	oracle, err := COracleIdentity(lang)
+	if err != nil {
+		t.Fatal(err)
+	}
 	scannerType := fmt.Sprintf("%T", gl.ExternalScanner)
 	goLang := gl
 	if n := sdEnvInt("SCANDIFF_ADAPT", 0); n > 0 {
@@ -1570,7 +1610,7 @@ func TestScannerDiff(t *testing.T) {
 		}
 		return gs
 	}
-	r := &sdRunner{t: t, lang: lang, gl: gl, seed: int64(sdEnvInt("SCANDIFF_SEED", 1)), budget: budget,
+	r := &sdRunner{t: t, lang: lang, gl: gl, oracle: oracle, seed: int64(sdEnvInt("SCANDIFF_SEED", 1)), budget: budget,
 		batch: batch, out: os.Getenv("SCANDIFF_OUT"), report: reportMode,
 		skip: map[int]bool{}, firstRepro: map[string]bool{}, rowKeys: map[string]bool{}, hostileMode: os.Getenv("SCANDIFF_HOSTILE")}
 	r.rng = rand.New(rand.NewSource(r.seed))
@@ -1628,26 +1668,31 @@ func TestScannerDiff(t *testing.T) {
 		t.Fatalf("%s: %v", lang, err)
 	}
 	defer cMain.Close()
+	sdZeroListed(t, lang, cMain)
 	cHost, err := scandiff.New(unsafe.Pointer(cl.Inner), soPath, soName)
 	if err != nil {
 		t.Fatalf("%s: %v", lang, err)
 	}
 	defer cHost.Close()
+	sdZeroListed(t, lang, cHost)
 	cMin, err := scandiff.New(unsafe.Pointer(cl.Inner), "", "") // reproducers use the pinned object, so they add nothing to coverage
 	if err != nil {
 		t.Fatalf("%s: %v", lang, err)
 	}
 	defer cMin.Close()
+	sdZeroListed(t, lang, cMin)
 	cVer, err := scandiff.New(unsafe.Pointer(cl.Inner), "", "")
 	if err != nil {
 		t.Fatalf("%s: %v", lang, err)
 	}
 	defer cVer.Close()
+	sdZeroListed(t, lang, cVer)
 	cRng, err := scandiff.New(unsafe.Pointer(cl.Inner), "", "")
 	if err != nil {
 		t.Fatalf("%s: %v", lang, err)
 	}
 	defer cRng.Close()
+	sdZeroListed(t, lang, cRng)
 	r.main, r.hp, r.mp, r.vp, r.rp = newSide(cMain, mkGo()), newSide(cHost, mkGo()), newSide(cMin, mkGo()), newSide(cVer, mkGo()), newSide(cRng, mkGo())
 	r.nExt = cMain.ExternalCount()
 	if r.nExt != len(gl.ExternalSymbols) {
