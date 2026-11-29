@@ -7,6 +7,14 @@
 # the tag suffix for human readability.
 FROM node:22-bookworm@sha256:dd5847a04b0deee391fa145f1f4c6d214196668b6bcc7988ebed67249f226844 AS node-runtime
 
+# The unmodified tree-sitter generator at v0.27.1 and v0.27.2, built from the
+# crates.io source of each release (--locked) against this image's glibc. The
+# npm builds of these versions need glibc 2.39 and do not start on bookworm.
+FROM rust:1-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94 AS tree-sitter-cli-build
+RUN for v in 0.27.1 0.27.2; do \
+      cargo install tree-sitter-cli --version "$v" --locked --root "/out/$v" || exit 1; \
+    done
+
 FROM golang:1.25-bookworm@sha256:3b4a11519ad929d1e1d261a12cff056f0c85b735253d7d861346b9c6f8b36437
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -46,14 +54,21 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 RUN npm --global --loglevel=warn install tree-sitter-cli@0.24.7
 
 # The table-build reference set (cgo_harness/docker/tablebuild_reference.sh)
-# needs the unmodified generator at two versions: v0.27.1, which
-# internal/lexbuild ports, and v0.25.8, which wrote the pinned Go parser.c.
+# needs the unmodified generator at three versions: v0.27.1, which
+# internal/lexbuild ports, v0.27.2, the newest release (it writes Swift's
+# parser.c, whose pinned commit holds none), and v0.25.8, which wrote the
+# pinned Go parser.c.
 # Each lives under its own prefix and is not on PATH, so every other harness
 # path keeps running the global 0.24.7 above.
-RUN for v in 0.27.1 0.25.8; do \
+RUN for v in 0.25.8; do \
       npm --global --prefix "/opt/tree-sitter-cli/$v" --loglevel=warn install "tree-sitter-cli@$v" \
       && "/opt/tree-sitter-cli/$v/bin/tree-sitter" --version | grep -F "tree-sitter $v" \
       || exit 1; \
+    done
+COPY --from=tree-sitter-cli-build /out/0.27.1/bin/tree-sitter /opt/tree-sitter-cli/0.27.1/bin/tree-sitter
+COPY --from=tree-sitter-cli-build /out/0.27.2/bin/tree-sitter /opt/tree-sitter-cli/0.27.2/bin/tree-sitter
+RUN for v in 0.27.1 0.27.2; do \
+      "/opt/tree-sitter-cli/$v/bin/tree-sitter" --version | grep -F "tree-sitter $v" || exit 1; \
     done
 
 WORKDIR /workspace

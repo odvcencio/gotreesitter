@@ -3,21 +3,28 @@
 package grammarruntime
 
 import (
-	"unicode"
-
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
-// External token indexes for the Swift grammar (order must match grammar.js externals).
+// This file ports tree-sitter-swift's external scanner, src/scanner.c at the
+// pinned commit of grammars/languages.lock (alex-pinkus/tree-sitter-swift
+// 0.7.4, 171fa3bc3432). Each function names its C function as "C/scanner.c:
+// line", and keeps the C control flow: the order of the checks, the swap-remove
+// that thins the candidate operators, the fall-through of the terminator
+// switch, and the state that the scanner keeps (the number of hashes of the
+// raw string it is in, and nothing else).
 //
-// alex-pinkus/tree-sitter-swift@00bbb0a2550f added one external,
-// _double_optional_custom, right after _nil_coalescing_operator_custom: the
-// scanner now tells "a??" (a double-optional type, no whitespace before the
-// "??") apart from "a ?? b" (nil-coalescing, whitespace before the "??") by
-// whether the "??" is immediate to the prior token. Every later index shifts
-// down by one.
+// Two places read the C library. iswspace and iswalnum are read in the C
+// locale, as the pinned oracle runs them (the harness never calls setlocale):
+// they accept ASCII only. DIRECTIVES[dir][str_idx] in C reads past the end of a
+// string literal when the input ends inside a directive name (C/scanner.c:
+// 841-865); the port treats every byte past the terminator as a mismatch.
+
+// External token indexes of the Swift grammar (C/scanner.c:9-44; the order of
+// the grammar's externals).
 const (
-	swtTokBlockComment              = iota // 0
+	swtTokBlockComment              = iota // 0 BLOCK_COMMENT
 	swtTokRawStrPart                       // 1
 	swtTokRawStrContinuingIndicator        // 2
 	swtTokRawStrEndPart                    // 3
@@ -51,92 +58,30 @@ const (
 	swtTokDirectiveElse                    // 31
 	swtTokDirectiveEndif                   // 32
 	swtTokFakeTryBang                      // 33
-	swtTokenCount                          // 34 — sentinel
+	swtTokenCount                          // 34 TOKEN_COUNT
 )
 
-// Concrete symbol IDs from the generated Swift grammar ExternalSymbols.
-const (
-	swtSymBlockComment              gotreesitter.Symbol = 194
-	swtSymRawStrPart                gotreesitter.Symbol = 195
-	swtSymRawStrContinuingIndicator gotreesitter.Symbol = 196
-	swtSymRawStrEndPart             gotreesitter.Symbol = 197
-	swtSymImplicitSemi              gotreesitter.Symbol = 198
-	swtSymExplicitSemi              gotreesitter.Symbol = 199
-	swtSymArrowOperator             gotreesitter.Symbol = 200
-	swtSymDotOperator               gotreesitter.Symbol = 201
-	swtSymConjunctionOperator       gotreesitter.Symbol = 202
-	swtSymDisjunctionOperator       gotreesitter.Symbol = 203
-	swtSymNilCoalescingOperator     gotreesitter.Symbol = 204
-	swtSymDoubleOptional            gotreesitter.Symbol = 205
-	swtSymEqualSign                 gotreesitter.Symbol = 206
-	swtSymEqEq                      gotreesitter.Symbol = 207
-	swtSymPlusThenWs                gotreesitter.Symbol = 208
-	swtSymMinusThenWs               gotreesitter.Symbol = 209
-	swtSymBang                      gotreesitter.Symbol = 210
-	swtSymThrowsKeyword             gotreesitter.Symbol = 211
-	swtSymRethrowsKeyword           gotreesitter.Symbol = 212
-	swtSymDefaultKeyword            gotreesitter.Symbol = 213
-	swtSymWhereKeyword              gotreesitter.Symbol = 214
-	swtSymElseKeyword               gotreesitter.Symbol = 215
-	swtSymCatchKeyword              gotreesitter.Symbol = 216
-	swtSymAsKeyword                 gotreesitter.Symbol = 217
-	swtSymAsQuest                   gotreesitter.Symbol = 218
-	swtSymAsBang                    gotreesitter.Symbol = 219
-	swtSymAsyncKeyword              gotreesitter.Symbol = 220
-	swtSymCustomOperator            gotreesitter.Symbol = 221
-	swtSymHashSymbol                gotreesitter.Symbol = 222
-	swtSymDirectiveIf               gotreesitter.Symbol = 223
-	swtSymDirectiveElseif           gotreesitter.Symbol = 224
-	swtSymDirectiveElse             gotreesitter.Symbol = 225
-	swtSymDirectiveEndif            gotreesitter.Symbol = 226
-	swtSymFakeTryBang               gotreesitter.Symbol = 227
-)
+// swtFirstExternalSymbol is the symbol id of the first external token in the
+// shipped blob (222 tokens, 34 of them external). It is the default for a
+// scanner that no Language bound; ExternalScannerForLanguage binds the real
+// ids through the external symbol list.
+const swtFirstExternalSymbol gotreesitter.Symbol = 188
 
-// swtDefaultSymTable maps token indexes to concrete ts2go symbol IDs.
-var swtDefaultSymTable = [swtTokenCount]gotreesitter.Symbol{
-	swtSymBlockComment,
-	swtSymRawStrPart,
-	swtSymRawStrContinuingIndicator,
-	swtSymRawStrEndPart,
-	swtSymImplicitSemi,
-	swtSymExplicitSemi,
-	swtSymArrowOperator,
-	swtSymDotOperator,
-	swtSymConjunctionOperator,
-	swtSymDisjunctionOperator,
-	swtSymNilCoalescingOperator,
-	swtSymDoubleOptional,
-	swtSymEqualSign,
-	swtSymEqEq,
-	swtSymPlusThenWs,
-	swtSymMinusThenWs,
-	swtSymBang,
-	swtSymThrowsKeyword,
-	swtSymRethrowsKeyword,
-	swtSymDefaultKeyword,
-	swtSymWhereKeyword,
-	swtSymElseKeyword,
-	swtSymCatchKeyword,
-	swtSymAsKeyword,
-	swtSymAsQuest,
-	swtSymAsBang,
-	swtSymAsyncKeyword,
-	swtSymCustomOperator,
-	swtSymHashSymbol,
-	swtSymDirectiveIf,
-	swtSymDirectiveElseif,
-	swtSymDirectiveElse,
-	swtSymDirectiveEndif,
-	swtSymFakeTryBang,
-}
+// swtDefaultSymTable maps token indexes to the symbol ids of the shipped blob.
+var swtDefaultSymTable = func() (t [swtTokenCount]gotreesitter.Symbol) {
+	for i := range t {
+		t[i] = swtFirstExternalSymbol + gotreesitter.Symbol(i)
+	}
+	return t
+}()
 
 var swiftExternalScannerSpec = ExternalScannerSpec{
 	Language:       "swift",
 	UpstreamRepo:   "https://github.com/alex-pinkus/tree-sitter-swift",
-	UpstreamCommit: "00bbb0a2550f8bc0023a2a4992922d51ae045626",
+	UpstreamCommit: "171fa3bc343233fe07f5e17205aaada33d778825",
 	SourceFiles: []ExternalScannerSourceFile{
-		{Path: "src/grammar.json", SHA256: "ccf0f59c513048361e0188b025ae7075f054b91b7b7f29f8d3b1169596163026"},
-		{Path: "src/scanner.c", SHA256: "916a19613b034bab0ab8ae6d8b1f83c78cfcabd09f84cd7bb35c9d7835e40cac"},
+		{Path: "src/grammar.json", SHA256: "d53a541b8aab32c84138a1be8360a9ad2f6e6a6823a79e69c7cc8b957ebbcdb1"},
+		{Path: "src/scanner.c", SHA256: "b0abca0bb8d9e34da210ef0fac14f67c4fb40cb2625c4e51bd42ea80ac59d1b1"},
 	},
 	Externals: []string{
 		"multiline_comment",
@@ -178,170 +123,121 @@ var swiftExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(swiftExternalScannerSpec)
+	// Checked against the pinned C scanner (cgo_harness scandiff); no mode.
+	scanmode.RegisterScanner(SwiftExternalScanner{}, (*swtScannerState)(nil), false, func(v any) (any, []byte, bool) {
+		s := v.(SwiftExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(SwiftExternalScanner), right.(SwiftExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
-// ---------- illegal terminator groups ----------
+// ---------- tables (C/scanner.c:46-229) ----------
 
+const swtOperatorCount = 20 // OPERATOR_COUNT, C/scanner.c:46
+
+// Operator indexes (C/scanner.c:49-90, enum OperatorIndex).
 const (
-	swtIllegalAlphanumeric = iota
-	swtIllegalOperatorSyms
-	swtIllegalOperatorOrDot
-	swtIllegalNonWhitespace
+	swtOpArrow = iota
+	swtOpDot
+	swtOpConjunction
+	swtOpDisjunction
+	swtOpNilCoalescing
+	swtOpEqualSign
+	swtOpEquality
+	swtOpPlusThenWhitespace
+	swtOpMinusThenWhitespace
+	swtOpBang
+	swtOpThrows
+	swtOpRethrows
+	swtOpDefault
+	swtOpWhere
+	swtOpElse
+	swtOpCatch
+	swtOpAs
+	swtOpAsQuestion
+	swtOpAsBang
+	swtOpAsync
 )
 
-// ---------- operators table ----------
-
-const swtOperatorCount = 20
-
-// swtOpIdxNilCoalescing is the index of "??" in the tables below. Both the
-// nil-coalescing operator and the double-optional token match this same
-// literal string; swtEatOperators disambiguates them after the match by
-// whether the "??" was immediate to the prior token (see swtScan).
-const swtOpIdxNilCoalescing = 4
-
+// swtOperators is OPERATORS, C/scanner.c:92-113.
 var swtOperators = [swtOperatorCount]string{
-	"->",
-	".",
-	"&&",
-	"||",
-	"??",
-	"=",
-	"==",
-	"+",
-	"-",
-	"!",
-	"throws",
-	"rethrows",
-	"default",
-	"where",
-	"else",
-	"catch",
-	"as",
-	"as?",
-	"as!",
-	"async",
+	"->", ".", "&&", "||", "??", "=", "==", "+", "-", "!",
+	"throws", "rethrows", "default", "where", "else", "catch", "as", "as?", "as!", "async",
 }
 
+// Illegal terminator groups (C/scanner.c:115-120, enum IllegalTerminatorGroup).
+const (
+	swtAlphanumeric = iota
+	swtOperatorSymbols
+	swtOperatorOrDot
+	swtNonWhitespace
+)
+
+// swtOpIllegalTerminators is OP_ILLEGAL_TERMINATORS, C/scanner.c:122-143.
 var swtOpIllegalTerminators = [swtOperatorCount]int{
-	swtIllegalOperatorSyms,  // ->
-	swtIllegalOperatorOrDot, // .
-	swtIllegalOperatorSyms,  // &&
-	swtIllegalOperatorSyms,  // ||
-	swtIllegalOperatorSyms,  // ??
-	swtIllegalOperatorSyms,  // =
-	swtIllegalOperatorSyms,  // ==
-	swtIllegalNonWhitespace, // +
-	swtIllegalNonWhitespace, // -
-	swtIllegalOperatorSyms,  // !
-	swtIllegalAlphanumeric,  // throws
-	swtIllegalAlphanumeric,  // rethrows
-	swtIllegalAlphanumeric,  // default
-	swtIllegalAlphanumeric,  // where
-	swtIllegalAlphanumeric,  // else
-	swtIllegalAlphanumeric,  // catch
-	swtIllegalAlphanumeric,  // as
-	swtIllegalOperatorSyms,  // as?
-	swtIllegalOperatorSyms,  // as!
-	swtIllegalAlphanumeric,  // async
+	swtOperatorSymbols, // ->
+	swtOperatorOrDot,   // .
+	swtOperatorSymbols, // &&
+	swtOperatorSymbols, // ||
+	swtOperatorSymbols, // ??
+	swtOperatorSymbols, // =
+	swtOperatorSymbols, // ==
+	swtNonWhitespace,   // +
+	swtNonWhitespace,   // -
+	swtOperatorSymbols, // !
+	swtAlphanumeric,    // throws
+	swtAlphanumeric,    // rethrows
+	swtAlphanumeric,    // default
+	swtAlphanumeric,    // where
+	swtAlphanumeric,    // else
+	swtAlphanumeric,    // catch
+	swtAlphanumeric,    // as
+	swtOperatorSymbols, // as?
+	swtOperatorSymbols, // as!
+	swtAlphanumeric,    // async
 }
 
+// swtOpSymbols is OP_SYMBOLS, C/scanner.c:145-166.
 var swtOpSymbols = [swtOperatorCount]int{
-	swtTokArrowOperator,
-	swtTokDotOperator,
-	swtTokConjunctionOperator,
-	swtTokDisjunctionOperator,
-	swtTokNilCoalescingOperator,
-	swtTokEqualSign,
-	swtTokEqEq,
-	swtTokPlusThenWs,
-	swtTokMinusThenWs,
-	swtTokBang,
-	swtTokThrowsKeyword,
-	swtTokRethrowsKeyword,
-	swtTokDefaultKeyword,
-	swtTokWhereKeyword,
-	swtTokElseKeyword,
-	swtTokCatchKeyword,
-	swtTokAsKeyword,
-	swtTokAsQuest,
-	swtTokAsBang,
-	swtTokAsyncKeyword,
+	swtTokArrowOperator, swtTokDotOperator, swtTokConjunctionOperator, swtTokDisjunctionOperator,
+	swtTokNilCoalescingOperator, swtTokEqualSign, swtTokEqEq, swtTokPlusThenWs, swtTokMinusThenWs, swtTokBang,
+	swtTokThrowsKeyword, swtTokRethrowsKeyword, swtTokDefaultKeyword, swtTokWhereKeyword, swtTokElseKeyword,
+	swtTokCatchKeyword, swtTokAsKeyword, swtTokAsQuest, swtTokAsBang, swtTokAsyncKeyword,
 }
 
-// swtOpSymbolSuppressor: bitmask of token indexes whose validity suppresses the operator match.
-// Only BANG (index 9) is suppressed by FAKE_TRY_BANG (index 32).
+// swtOpSymbolSuppressor is OP_SYMBOL_SUPPRESSOR, C/scanner.c:168-189: a bit
+// per token whose validity suppresses the operator. Only BANG has one.
 var swtOpSymbolSuppressor = [swtOperatorCount]uint64{
-	0,                      // ->
-	0,                      // .
-	0,                      // &&
-	0,                      // ||
-	0,                      // ??
-	0,                      // =
-	0,                      // ==
-	0,                      // +
-	0,                      // -
-	1 << swtTokFakeTryBang, // !
-	0,                      // throws
-	0,                      // rethrows
-	0,                      // default
-	0,                      // where
-	0,                      // else
-	0,                      // catch
-	0,                      // as
-	0,                      // as?
-	0,                      // as!
-	0,                      // async
+	swtOpBang: 1 << swtTokFakeTryBang,
 }
 
-// ---------- reserved operators ----------
+const swtReservedOpCount = 31 // RESERVED_OP_COUNT, C/scanner.c:191
 
-const swtReservedOpCount = 31
-
+// swtReservedOps is RESERVED_OPS, C/scanner.c:193-225.
 var swtReservedOps = [swtReservedOpCount]string{
-	"/",
-	"=",
-	"-",
-	"+",
-	"!",
-	"*",
-	"%",
-	"<",
-	">",
-	"&",
-	"|",
-	"^",
-	"?",
-	"~",
-	".",
-	"..",
-	"->",
-	"/*",
-	"*/",
-	"+=",
-	"-=",
-	"*=",
-	"/=",
-	"%=",
-	">>",
-	"<<",
-	"++",
-	"--",
-	"===",
-	"...",
-	"..<",
+	"/", "=", "-", "+", "!", "*", "%", "<", ">", "&", "|", "^", "?", "~", ".", "..", "->",
+	"/*", "*/", "+=", "-=", "*=", "/=", "%=", ">>", "<<", "++", "--", "===", "...", "..<",
 }
 
-// ---------- non-consuming cross-semi characters ----------
+// swtIsCrossSemiToken is is_cross_semi_token, C/scanner.c:227-250.
+func swtIsCrossSemiToken(op int) bool {
+	switch op {
+	case swtTokArrowOperator, swtTokDotOperator, swtTokEqualSign, swtTokEqEq, swtTokPlusThenWs, swtTokMinusThenWs,
+		swtTokThrowsKeyword, swtTokRethrowsKeyword, swtTokDefaultKeyword, swtTokWhereKeyword, swtTokElseKeyword,
+		swtTokCatchKeyword, swtTokAsKeyword, swtTokAsQuest, swtTokAsBang, swtTokAsyncKeyword, swtTokCustomOperator:
+		return true
+	}
+	return false
+}
 
-// swtNonConsumingCrossSemiChars lists the lookahead characters, checked
-// without consuming them, that suppress an automatic semicolon across a
-// newline. tree-sitter-swift 00bbb0a2550f added '&', '|', '^', '<', and '>'
-// to the original '?', ':', '{' set, so a line-continuing "&&", "||", "^",
-// "<", or ">" operator is not cut off by an inserted semicolon first.
+// swtNonConsumingCrossSemiChars is NON_CONSUMING_CROSS_SEMI_CHARS,
+// C/scanner.c:252-255.
 var swtNonConsumingCrossSemiChars = [8]rune{'?', ':', '{', '&', '|', '^', '<', '>'}
 
-// ---------- parse directive ----------
-
+// Parse directives (C/scanner.c:266-273, enum ParseDirective).
 const (
 	swtContinueParsingNothingFound = iota
 	swtContinueParsingTokenFound
@@ -351,48 +247,14 @@ const (
 	swtStopParsingEndOfFile
 )
 
-// ---------- compiler directives ----------
+// ---------- scanner state (C/scanner.c:275-322) ----------
 
-const swtDirectiveCount = 4
-
-var swtDirectives = [swtDirectiveCount]string{
-	"if",
-	"elseif",
-	"else",
-	"endif",
-}
-
-var swtDirectiveSymbols = [swtDirectiveCount]int{
-	swtTokDirectiveIf,
-	swtTokDirectiveElseif,
-	swtTokDirectiveElse,
-	swtTokDirectiveEndif,
-}
-
-// ---------- scanner state ----------
-
+// swtScannerState is struct ScannerState.
 type swtScannerState struct {
 	ongoingRawStrHashCount uint32
-
-	// carriedPreviousRune and carriedPreviousValid bridge swtEatWhitespace
-	// across scanner invocations that the core lexer splits with an extra
-	// (a comment) in between. lexer.Previous() reads a raw source byte: at a
-	// fresh invocation right after a real token, that byte is trustworthy,
-	// but once the core lexer has silently consumed a comment as an extra
-	// and re-invoked the scanner past it, the byte before the new position
-	// can be the tail of the comment's text instead of the token that really
-	// precedes this boundary. When swtEatWhitespace is about to hand an
-	// unrecognized comment start off to the core lexer, it carries its
-	// already-resolved previous rune forward here so the next invocation
-	// uses it instead of re-reading a byte that may sit inside that comment.
-	// It is cleared (by defaulting to false, then only reset to true in that
-	// one hand-off case) on every other return path, so a genuinely fresh
-	// token boundary is never shadowed by a stale carried value.
-	carriedPreviousRune  rune
-	carriedPreviousValid bool
 }
 
-// SwiftExternalScanner handles all external tokens for the Swift grammar.
+// SwiftExternalScanner is the Go port of tree-sitter-swift's external scanner.
 type SwiftExternalScanner struct {
 	symbols         [swtTokenCount]gotreesitter.Symbol
 	externalToToken []int
@@ -406,62 +268,63 @@ func (SwiftExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Langua
 	return s
 }
 
-func (SwiftExternalScanner) Create() any {
-	return &swtScannerState{}
-}
+// Create is tree_sitter_swift_external_scanner_create, C/scanner.c:282-289.
+func (SwiftExternalScanner) Create() any { return &swtScannerState{} }
 
 func (SwiftExternalScanner) Destroy(payload any) {}
 
+// Serialize is tree_sitter_swift_external_scanner_serialize,
+// C/scanner.c:299-307: the hash count, four bytes, most significant first. A
+// buffer under four bytes gets nothing (the runtime's buffer is far larger).
 func (SwiftExternalScanner) Serialize(payload any, buf []byte) int {
-	s := payload.(*swtScannerState)
-	hc := s.ongoingRawStrHashCount
-	if len(buf) < 9 {
+	if len(buf) < 4 {
 		return 0
 	}
-	buf[0] = byte(hc >> 24)
-	buf[1] = byte(hc >> 16)
-	buf[2] = byte(hc >> 8)
-	buf[3] = byte(hc)
-	if s.carriedPreviousValid {
-		buf[4] = 1
-	} else {
-		buf[4] = 0
-	}
-	previous := uint32(s.carriedPreviousRune)
-	buf[5] = byte(previous >> 24)
-	buf[6] = byte(previous >> 16)
-	buf[7] = byte(previous >> 8)
-	buf[8] = byte(previous)
-	return 9
+	hashCount := payload.(*swtScannerState).ongoingRawStrHashCount
+	buf[0] = byte(hashCount >> 24)
+	buf[1] = byte(hashCount >> 16)
+	buf[2] = byte(hashCount >> 8)
+	buf[3] = byte(hashCount)
+	return 4
 }
 
+// Deserialize is tree_sitter_swift_external_scanner_deserialize,
+// C/scanner.c:309-327. A buffer under four bytes leaves the state as it is, as
+// in C; the C function reads only the first four bytes of a longer one.
+//
+// C casts each byte of a `const char *` to uint32_t before it shifts, so a byte
+// of 0x80 or more sets every bit above its own position when `char` is signed
+// (Linux on x86-64, the platform of the pinned oracle; Linux on arm64 has an
+// unsigned `char` and reads the bytes as they are). A hash count of 128 or more
+// therefore comes back changed from its own serialized form. The port
+// reproduces the signed read, and so keeps the state that C holds.
 func (SwiftExternalScanner) Deserialize(payload any, buf []byte) {
-	s := payload.(*swtScannerState)
-	s.ongoingRawStrHashCount = 0
-	s.carriedPreviousRune = 0
-	s.carriedPreviousValid = false
-	if len(buf) < 9 {
+	if len(buf) < 4 {
 		return
 	}
-	s.ongoingRawStrHashCount = uint32(buf[0])<<24 |
-		uint32(buf[1])<<16 |
-		uint32(buf[2])<<8 |
-		uint32(buf[3])
-	s.carriedPreviousValid = buf[4] != 0
-	s.carriedPreviousRune = rune(uint32(buf[5])<<24 |
-		uint32(buf[6])<<16 |
-		uint32(buf[7])<<8 |
-		uint32(buf[8]))
+	signed := func(b byte) uint32 { return uint32(int32(int8(b))) }
+	payload.(*swtScannerState).ongoingRawStrHashCount = signed(buf[0])<<24 | signed(buf[1])<<16 | signed(buf[2])<<8 | signed(buf[3])
 }
 
+// UsesExternalScannerCheckpoints holds: the serialized state is the one value
+// that the scanner keeps (C/scanner.c:275-277), and a payload is always four
+// bytes, so the empty state is not an empty payload.
 func (SwiftExternalScanner) UsesExternalScannerCheckpoints() bool { return true }
 
-// RetainsStateOnScanFailure reports that a failed scan can carry one trivia
-// boundary rune into the next scan. The runtime must record that end state.
-func (SwiftExternalScanner) RetainsStateOnScanFailure() bool { return true }
+// SupportsIncrementalReuse certifies the scanner's state for changed edits:
+// the whole state is the hash count, and the checkpoint holds it.
+func (SwiftExternalScanner) SupportsIncrementalReuse() bool { return true }
+
+// SupportsIncrementalReuseFromErrorTree stays closed until Swift's recovery
+// ownership is certified independently of the scanner's exact state proof.
+func (SwiftExternalScanner) SupportsIncrementalReuseFromErrorTree() bool { return false }
+
+// PreservesStateOnScanFailure holds: the state changes only on the two
+// returns that report a raw string part (C/scanner.c:925, 932), never on a
+// failed scan.
+func (SwiftExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
 func (s SwiftExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	state := payload.(*swtScannerState)
 	if len(s.externalToToken) > 0 {
 		var semanticValid [swtTokenCount]bool
 		for externalIdx, valid := range validSymbols {
@@ -475,7 +338,12 @@ func (s SwiftExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexe
 		}
 		validSymbols = semanticValid[:]
 	}
-	return swtScan(state, lexer, validSymbols, s.symbolTable())
+	if len(validSymbols) < swtTokenCount {
+		var padded [swtTokenCount]bool
+		copy(padded[:], validSymbols)
+		validSymbols = padded[:]
+	}
+	return swtScan(payload.(*swtScannerState), lexer, validSymbols, s.symbolTable())
 }
 
 func (s SwiftExternalScanner) symbolTable() *[swtTokenCount]gotreesitter.Symbol {
@@ -485,93 +353,52 @@ func (s SwiftExternalScanner) symbolTable() *[swtTokenCount]gotreesitter.Symbol 
 	return &s.symbols
 }
 
-// ---------- helpers ----------
+// ---------- character classes ----------
 
-func swtAdvance(lexer *gotreesitter.ExternalLexer) {
-	lexer.Advance(false)
+// swtIsWSpace is iswspace in the C locale: ASCII white space.
+func swtIsWSpace(c rune) bool {
+	return c == ' ' || (c >= '\t' && c <= '\r')
 }
 
-func swtSetResult(lexer *gotreesitter.ExternalLexer, tok int, symbols *[swtTokenCount]gotreesitter.Symbol) {
-	lexer.SetResultSymbol(symbols[tok])
+// swtIsWAlnum is iswalnum in the C locale: ASCII letters and digits.
+func swtIsWAlnum(c rune) bool {
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
-func swtShouldTreatAsWspace(ch rune) bool {
-	return unicode.IsSpace(ch) || ch == ';'
+// swtShouldTreatAsWspace is should_treat_as_wspace, C/scanner.c:333-335.
+func swtShouldTreatAsWspace(c rune) bool {
+	return swtIsWSpace(c) || c == ';'
 }
 
-func swtIsOperatorSymbol(ch rune) bool {
-	switch ch {
-	case '/', '=', '-', '+', '!', '*', '%', '<', '>', '&', '|', '^', '?', '~':
-		return true
+// swtCharAt is s[i] of a C string: the byte at i, or 0 at the terminator.
+func swtCharAt(s string, i int) rune {
+	if i < len(s) {
+		return rune(s[i])
 	}
-	return false
+	return 0
 }
 
-func swtIsAlphanumeric(ch rune) bool {
-	return unicode.IsLetter(ch) || unicode.IsDigit(ch)
-}
-
-// swtIsCrossSemiToken reports whether op keeps a would-be automatic
-// semicolon suppressed once it has actually matched. tree-sitter-swift
-// 00bbb0a2550f dropped the conjunction, disjunction, and nil-coalescing
-// operators from this set (and does not add the new double-optional token to
-// it either): a bare "&&", "||", or "??" at the start of a line no longer
-// suppresses the semicolon by itself once matched. The equivalent
-// swtNonConsumingCrossSemiChars check below still suppresses the semicolon
-// before ever trying to match one of these, by first character, for "?",
-// "&", "|", and "^" (and now also "<" and ">").
-func swtIsCrossSemiToken(op int) bool {
-	switch op {
-	case swtTokArrowOperator,
-		swtTokDotOperator,
-		swtTokEqualSign,
-		swtTokEqEq,
-		swtTokPlusThenWs,
-		swtTokMinusThenWs,
-		swtTokThrowsKeyword,
-		swtTokRethrowsKeyword,
-		swtTokDefaultKeyword,
-		swtTokWhereKeyword,
-		swtTokElseKeyword,
-		swtTokCatchKeyword,
-		swtTokAsKeyword,
-		swtTokAsQuest,
-		swtTokAsBang,
-		swtTokAsyncKeyword,
-		swtTokCustomOperator:
-		return true
-	}
-	return false
-}
-
-func swtEncounteredOpCount(encountered *[swtOperatorCount]bool) int {
-	count := 0
-	for i := 0; i < swtOperatorCount; i++ {
-		if encountered[i] {
-			count++
-		}
-	}
-	return count
-}
-
+// swtAnyReservedOps is any_reserved_ops, C/scanner.c:337-345.
 func swtAnyReservedOps(encountered *[swtReservedOpCount]uint8) bool {
-	for i := 0; i < swtReservedOpCount; i++ {
-		if encountered[i] == 2 {
+	for _, e := range encountered {
+		if e == 2 {
 			return true
 		}
 	}
 	return false
 }
 
-func swtIsLegalCustomOperator(charIdx int, firstChar rune, curChar rune) bool {
-	isFirst := charIdx == 0
+// swtIsLegalCustomOperator is is_legal_custom_operator, C/scanner.c:347-423.
+func swtIsLegalCustomOperator(charIdx int, firstChar, curChar rune) bool {
+	isFirstChar := charIdx == 0
 	switch curChar {
 	case '=', '-', '+', '!', '%', '<', '>', '&', '|', '^', '?', '~':
 		return true
 	case '.':
-		return isFirst || firstChar == '.'
+		// Grammar allows `.` for any operator that starts with `.`
+		return isFirstChar || firstChar == '.'
 	case '*', '/':
-		// /* and // can't start an operator since they start comments
+		// `/*` and `//` can't be the start of an operator since they start comments
 		return charIdx != 1 || firstChar != '/'
 	default:
 		if (curChar >= 0x00A1 && curChar <= 0x00A7) ||
@@ -598,55 +425,129 @@ func swtIsLegalCustomOperator(charIdx int, firstChar rune, curChar rune) bool {
 			(curChar >= 0x3008 && curChar <= 0x3020) ||
 			curChar == 0x3030 {
 			return true
-		}
-		if (curChar >= 0x0300 && curChar <= 0x036F) ||
+		} else if (curChar >= 0x0300 && curChar <= 0x036F) ||
 			(curChar >= 0x1DC0 && curChar <= 0x1DFF) ||
 			(curChar >= 0x20D0 && curChar <= 0x20FF) ||
 			(curChar >= 0xFE00 && curChar <= 0xFE0F) ||
 			(curChar >= 0xFE20 && curChar <= 0xFE2F) ||
 			(curChar >= 0xE0100 && curChar <= 0xE01EF) {
-			return !isFirst
+			return !isFirstChar
 		}
 		return false
 	}
 }
 
-// ---------- eat_operators ----------
-
-func swtEatOperators(
-	lexer *gotreesitter.ExternalLexer,
-	validSymbols []bool,
-	markEnd bool,
-	tokenIsImmediate bool,
-	priorChar rune,
-) (found bool, symbolResult int) {
-	var possibleOps [swtOperatorCount]bool
-	var reservedOps [swtReservedOpCount]uint8
-
-	for i := 0; i < swtOperatorCount; i++ {
-		valid := validSymbols[swtOpSymbols[i]]
-		if i == swtOpIdxNilCoalescing {
-			// "??" matches this slot whenever either the nil-coalescing
-			// operator or the double-optional token is valid; the two are
-			// disambiguated below once the string is fully matched.
-			valid = valid || validSymbols[swtTokDoubleOptional]
-		}
-		possibleOps[i] = valid &&
-			(priorChar == 0 || rune(swtOperators[i][0]) == priorChar)
+// swtCollectFixedOperatorCandidates is collect_fixed_operator_candidates,
+// C/scanner.c:425-540. It returns the candidates in C's order.
+func swtCollectFixedOperatorCandidates(character rune, valid []bool, candidates *[4]uint8) uint32 {
+	var count uint32
+	add := func(op int) {
+		candidates[count] = uint8(op)
+		count++
 	}
-	for i := 0; i < swtReservedOpCount; i++ {
-		if priorChar == 0 || rune(swtReservedOps[i][0]) == priorChar {
-			reservedOps[i] = 1
+	switch character {
+	case '-':
+		if valid[swtTokArrowOperator] {
+			add(swtOpArrow)
+		}
+		if valid[swtTokMinusThenWs] {
+			add(swtOpMinusThenWhitespace)
+		}
+	case '.':
+		if valid[swtTokDotOperator] {
+			add(swtOpDot)
+		}
+	case '&':
+		if valid[swtTokConjunctionOperator] {
+			add(swtOpConjunction)
+		}
+	case '|':
+		if valid[swtTokDisjunctionOperator] {
+			add(swtOpDisjunction)
+		}
+	case '?':
+		if valid[swtTokNilCoalescingOperator] || valid[swtTokDoubleOptional] {
+			add(swtOpNilCoalescing)
+		}
+	case '=':
+		if valid[swtTokEqualSign] {
+			add(swtOpEqualSign)
+		}
+		if valid[swtTokEqEq] {
+			add(swtOpEquality)
+		}
+	case '+':
+		if valid[swtTokPlusThenWs] {
+			add(swtOpPlusThenWhitespace)
+		}
+	case '!':
+		if valid[swtTokBang] {
+			add(swtOpBang)
+		}
+	case 't':
+		if valid[swtTokThrowsKeyword] {
+			add(swtOpThrows)
+		}
+	case 'r':
+		if valid[swtTokRethrowsKeyword] {
+			add(swtOpRethrows)
+		}
+	case 'd':
+		if valid[swtTokDefaultKeyword] {
+			add(swtOpDefault)
+		}
+	case 'w':
+		if valid[swtTokWhereKeyword] {
+			add(swtOpWhere)
+		}
+	case 'e':
+		if valid[swtTokElseKeyword] {
+			add(swtOpElse)
+		}
+	case 'c':
+		if valid[swtTokCatchKeyword] {
+			add(swtOpCatch)
+		}
+	case 'a':
+		if valid[swtTokAsKeyword] {
+			add(swtOpAs)
+		}
+		if valid[swtTokAsQuest] {
+			add(swtOpAsQuestion)
+		}
+		if valid[swtTokAsBang] {
+			add(swtOpAsBang)
+		}
+		if valid[swtTokAsyncKeyword] {
+			add(swtOpAsync)
 		}
 	}
+	return count
+}
 
-	possibleCustomOp := validSymbols[swtTokCustomOperator]
-	var firstChar rune
-	if priorChar != 0 {
-		firstChar = priorChar
-	} else {
+// swtEatOperators is eat_operators, C/scanner.c:542-760. It returns whether it
+// found a token and which one.
+func swtEatOperators(lexer *gotreesitter.ExternalLexer, valid []bool, markEnd, tokenIsImmediate bool, priorChar rune) (bool, int) {
+	firstChar := priorChar
+	if priorChar == 0 {
 		firstChar = lexer.Lookahead()
 	}
+	possibleCustomOperator := valid[swtTokCustomOperator] && swtIsLegalCustomOperator(0, firstChar, firstChar)
+	var possibleOperators [4]uint8
+	possibleOperatorCount := swtCollectFixedOperatorCandidates(firstChar, valid, &possibleOperators)
+	if possibleOperatorCount == 0 && !possibleCustomOperator {
+		return false, 0
+	}
+
+	var reservedOperators [swtReservedOpCount]uint8
+	if possibleCustomOperator {
+		for opIdx := 0; opIdx < swtReservedOpCount; opIdx++ {
+			if swtCharAt(swtReservedOps[opIdx], 0) == firstChar {
+				reservedOperators[opIdx] = 1
+			}
+		}
+	}
+
 	lastExaminedChar := firstChar
 
 	strIdx := 0
@@ -654,121 +555,120 @@ func swtEatOperators(
 		strIdx = 1
 	}
 	fullMatch := -1
-
 	for {
-		la := lexer.Lookahead()
+		candidateIdx := uint32(0)
+		for candidateIdx < possibleOperatorCount {
+			opIdx := int(possibleOperators[candidateIdx])
 
-		for i := 0; i < swtOperatorCount; i++ {
-			if !possibleOps[i] {
-				continue
-			}
-
-			op := swtOperators[i]
-			if strIdx >= len(op) {
-				// Operator fully matched; check illegal terminator.
-				illegal := swtOpIllegalTerminators[i]
-				terminate := false
-
-				switch {
-				case swtIsOperatorSymbol(la):
-					if illegal == swtIllegalOperatorSyms {
-						terminate = true
-					} else if la == '.' && illegal == swtIllegalOperatorOrDot {
-						terminate = true
-					} else if !unicode.IsSpace(la) && illegal == swtIllegalNonWhitespace {
-						terminate = true
-					} else {
-						// Legal terminator — record match.
-						fullMatch = i
-						if markEnd {
-							lexer.MarkEnd()
-						}
+			if swtCharAt(swtOperators[opIdx], strIdx) == 0 {
+				// Make sure that the operator is allowed to have the next character as its lookahead.
+				illegalTerminators := swtOpIllegalTerminators[opIdx]
+				la := lexer.Lookahead()
+				// C/scanner.c:597-633: a switch whose cases fall through; a `break`
+				// leaves the switch with the operator rejected.
+				rejected := false
+				switch la {
+				case '/', '=', '-', '+', '!', '*', '%', '<', '>', '&', '|', '^', '?', '~':
+					if illegalTerminators == swtOperatorSymbols {
+						rejected = true
+						break
 					}
-				case la == '.':
-					if illegal == swtIllegalOperatorOrDot {
-						terminate = true
-					} else {
-						fullMatch = i
-						if markEnd {
-							lexer.MarkEnd()
-						}
+					fallthrough
+				case '.':
+					if !rejected && illegalTerminators == swtOperatorOrDot {
+						rejected = true
+						break
 					}
+					fallthrough
 				default:
-					if swtIsAlphanumeric(la) && illegal == swtIllegalAlphanumeric {
-						terminate = true
-					} else if !unicode.IsSpace(la) && la != 0 && illegal == swtIllegalNonWhitespace {
-						terminate = true
-					} else {
-						fullMatch = i
+					if !rejected {
+						if swtIsWAlnum(la) && illegalTerminators == swtAlphanumeric {
+							break
+						}
+						if !swtIsWSpace(la) && illegalTerminators == swtNonWhitespace {
+							break
+						}
+						fullMatch = opIdx
 						if markEnd {
 							lexer.MarkEnd()
 						}
 					}
 				}
 
-				_ = terminate
-				possibleOps[i] = false
+				possibleOperatorCount--
+				possibleOperators[candidateIdx] = possibleOperators[possibleOperatorCount]
 				continue
 			}
 
-			if rune(op[strIdx]) != la {
-				possibleOps[i] = false
+			if swtCharAt(swtOperators[opIdx], strIdx) != lexer.Lookahead() {
+				possibleOperatorCount--
+				possibleOperators[candidateIdx] = possibleOperators[possibleOperatorCount]
 				continue
+			}
+
+			candidateIdx++
+		}
+
+		if possibleCustomOperator {
+			la := lexer.Lookahead()
+			for opIdx := 0; opIdx < swtReservedOpCount; opIdx++ {
+				if reservedOperators[opIdx] == 0 {
+					continue
+				}
+				if swtCharAt(swtReservedOps[opIdx], strIdx) == 0 {
+					reservedOperators[opIdx] = 0
+					continue
+				}
+				if swtCharAt(swtReservedOps[opIdx], strIdx) != la {
+					reservedOperators[opIdx] = 0
+					continue
+				}
+				if swtCharAt(swtReservedOps[opIdx], strIdx+1) == 0 {
+					reservedOperators[opIdx] = 2
+					continue
+				}
 			}
 		}
 
-		for i := 0; i < swtReservedOpCount; i++ {
-			if reservedOps[i] == 0 {
-				continue
-			}
+		possibleCustomOperator = possibleCustomOperator && swtIsLegalCustomOperator(strIdx, firstChar, lexer.Lookahead())
 
-			rop := swtReservedOps[i]
-			if strIdx >= len(rop) {
-				reservedOps[i] = 0
-				continue
-			}
-
-			if rune(rop[strIdx]) != la {
-				reservedOps[i] = 0
-				continue
-			}
-
-			if strIdx+1 >= len(rop) {
-				reservedOps[i] = 2
-				continue
-			}
-		}
-
-		possibleCustomOp = possibleCustomOp && swtIsLegalCustomOperator(strIdx, firstChar, la)
-
-		encountered := swtEncounteredOpCount(&possibleOps)
-		if encountered == 0 {
-			if !possibleCustomOp {
+		encounteredOps := possibleOperatorCount
+		if encounteredOps == 0 {
+			if !possibleCustomOperator {
 				break
 			} else if markEnd && fullMatch == -1 {
 				lexer.MarkEnd()
 			}
 		}
 
-		lastExaminedChar = la
+		lastExaminedChar = lexer.Lookahead()
 		lexer.Advance(false)
 		strIdx++
 
-		if encountered == 0 && !swtIsLegalCustomOperator(strIdx, firstChar, lexer.Lookahead()) {
+		if encounteredOps == 0 && !swtIsLegalCustomOperator(strIdx, firstChar, lexer.Lookahead()) {
 			break
 		}
 	}
 
 	if fullMatch != -1 {
+		// We have a match -- first see if that match has a symbol that suppresses it. For example, in `try!`, we do not
+		// want to emit the `!` as a symbol in our scanner, because we want the parser to have the chance to parse it as
+		// an immediate token.
+		suppressingSymbols := swtOpSymbolSuppressor[fullMatch]
+		if suppressingSymbols != 0 {
+			for suppressor := uint64(0); suppressor < swtTokenCount; suppressor++ {
+				if suppressingSymbols&(1<<suppressor) == 0 {
+					continue
+				}
+				// The suppressing symbol is valid in this position, so skip it.
+				if valid[suppressor] {
+					return false, 0
+				}
+			}
+		}
 		matchedSymbol := swtOpSymbols[fullMatch]
-
-		// Disambiguate a matched "??" between nil-coalescing (whitespace
-		// before the token, e.g. "a ?? b") and double-optional (no
-		// whitespace, e.g. "Int??"). Decline the match entirely when the
-		// token is not immediate and nil-coalescing itself is not valid
-		// here: there is nothing left for this "??" to mean.
-		if matchedSymbol == swtTokNilCoalescingOperator && validSymbols[swtTokDoubleOptional] {
-			if !tokenIsImmediate && !validSymbols[swtTokNilCoalescingOperator] {
+		if matchedSymbol == swtTokNilCoalescingOperator && valid[swtTokDoubleOptional] {
+			if !tokenIsImmediate && !valid[swtTokNilCoalescingOperator] {
 				return false, 0
 			}
 			if tokenIsImmediate {
@@ -777,24 +677,11 @@ func swtEatOperators(
 				matchedSymbol = swtTokNilCoalescingOperator
 			}
 		}
-
-		// Check suppressor bitmask.
-		suppressing := swtOpSymbolSuppressor[fullMatch]
-		if suppressing != 0 {
-			for sup := 0; sup < swtTokenCount; sup++ {
-				if suppressing&(1<<uint(sup)) == 0 {
-					continue
-				}
-				if validSymbols[sup] {
-					return false, 0
-				}
-			}
-		}
 		return true, matchedSymbol
 	}
 
-	if possibleCustomOp && !swtAnyReservedOps(&reservedOps) {
-		if (lastExaminedChar != '<' || unicode.IsSpace(lexer.Lookahead())) && markEnd {
+	if possibleCustomOperator && !swtAnyReservedOps(&reservedOperators) {
+		if (lastExaminedChar != '<' || swtIsWSpace(lexer.Lookahead())) && markEnd {
 			lexer.MarkEnd()
 		}
 		return true, swtTokCustomOperator
@@ -803,40 +690,32 @@ func swtEatOperators(
 	return false, 0
 }
 
-// ---------- eat_comment ----------
-
-func swtEatComment(
-	lexer *gotreesitter.ExternalLexer,
-	markEnd bool,
-) (directive int, symbolResult int) {
+// swtEatComment is eat_comment, C/scanner.c:762-826.
+func swtEatComment(lexer *gotreesitter.ExternalLexer, markEnd bool) (directive int, symbol int) {
 	if lexer.Lookahead() != '/' {
 		return swtContinueParsingNothingFound, 0
 	}
 
-	swtAdvance(lexer)
+	lexer.Advance(false)
 
 	if lexer.Lookahead() != '*' {
 		return swtContinueParsingSlashConsumed, 0
 	}
 
-	swtAdvance(lexer)
+	lexer.Advance(false)
 
 	afterStar := false
 	nestingDepth := 1
-
 	for {
-		la := lexer.Lookahead()
-		switch {
-		case la == 0:
+		switch lexer.Lookahead() {
+		case 0:
 			return swtStopParsingEndOfFile, 0
-
-		case la == '*':
-			swtAdvance(lexer)
+		case '*':
+			lexer.Advance(false)
 			afterStar = true
-
-		case la == '/':
+		case '/':
 			if afterStar {
-				swtAdvance(lexer)
+				lexer.Advance(false)
 				afterStar = false
 				nestingDepth--
 				if nestingDepth == 0 {
@@ -846,60 +725,41 @@ func swtEatComment(
 					return swtStopParsingTokenFound, swtTokBlockComment
 				}
 			} else {
-				swtAdvance(lexer)
+				lexer.Advance(false)
 				afterStar = false
 				if lexer.Lookahead() == '*' {
 					nestingDepth++
-					swtAdvance(lexer)
+					lexer.Advance(false)
 				}
 			}
-
 		default:
-			swtAdvance(lexer)
+			lexer.Advance(false)
 			afterStar = false
 		}
 	}
 }
 
-// ---------- eat_whitespace ----------
-
-func swtEatWhitespace(
-	state *swtScannerState,
-	lexer *gotreesitter.ExternalLexer,
-	validSymbols []bool,
-) (directive int, symbolResult int) {
-	previous := lexer.Previous()
-	if state.carriedPreviousValid {
-		// A prior invocation for this same trivia run ended right before an
-		// unrecognized comment start and carried its resolved boundary rune
-		// forward (see below). Use it instead of the fresh read above, which
-		// would see a byte from inside the comment the core lexer has since
-		// consumed as an extra.
-		previous = state.carriedPreviousRune
-	}
-	// Default to "no carry" for this call; the one hand-off case below
-	// re-arms it. Every other return path leaves this cleared, so a fresh
-	// token boundary is never shadowed by a stale carried value.
-	state.carriedPreviousValid = false
+// swtEatWhitespace is eat_whitespace, C/scanner.c:828-987.
+func swtEatWhitespace(lexer *gotreesitter.ExternalLexer, valid []bool) (directive int, symbol int) {
 	wsDirective := swtContinueParsingNothingFound
-	semiIsValid := validSymbols[swtTokImplicitSemi] && validSymbols[swtTokExplicitSemi]
-
+	semiIsValid := valid[swtTokImplicitSemi] && valid[swtTokExplicitSemi]
 	var lookahead rune
 	for {
 		lookahead = lexer.Lookahead()
 		if !swtShouldTreatAsWspace(lookahead) {
 			break
 		}
-
 		if lookahead == ';' {
 			if semiIsValid {
 				wsDirective = swtStopParsingTokenFound
 				lexer.Advance(false)
 			}
+
 			break
 		}
 
 		lexer.Advance(true)
+
 		lexer.MarkEnd()
 
 		if wsDirective == swtContinueParsingNothingFound && (lookahead == '\n' || lookahead == '\r') {
@@ -907,124 +767,134 @@ func swtEatWhitespace(
 		}
 	}
 
-	if wsDirective == swtContinueParsingNothingFound && lookahead == '/' {
-		// No newline has been seen yet, so the branch below does not claim
-		// this comment; every check past this point requires wsDirective to
-		// be swtContinueParsingTokenFound, so this call is about to fall
-		// through to the final "nothing found" return and hand the comment
-		// off to the core lexer's own extras matching. Carry the
-		// already-resolved previous rune forward: the next scanner
-		// invocation will start right after the comment, where a fresh
-		// lexer.Previous() read would see the comment's last byte instead
-		// of the real token that precedes this whole trivia run.
-		state.carriedPreviousRune = previous
-		state.carriedPreviousValid = true
-	}
-
 	anyComment := swtContinueParsingNothingFound
 	if wsDirective == swtContinueParsingTokenFound && lookahead == '/' {
 		hasSeenSingleComment := false
 		for lexer.Lookahead() == '/' {
-			commentDirective, commentResult := swtEatComment(lexer, false)
-			anyComment = commentDirective
-
+			// It's possible that this is a comment - start an exploratory mission to find out, and if it is, look for what
+			// comes after it. We care about what comes after it for the purpose of suppressing the newline.
+			var multilineCommentResult int
+			anyComment, multilineCommentResult = swtEatComment(lexer, false)
 			if anyComment == swtStopParsingTokenFound {
+				// This is a multiline comment. This scanner should be parsing those, so we might want to bail out and
+				// emit it instead. However, we only want to do that if we haven't advanced through a _single_ line
+				// comment on the way - otherwise that will get lumped into this.
 				if !hasSeenSingleComment {
 					lexer.MarkEnd()
-					return swtStopParsingTokenFound, commentResult
+					return swtStopParsingTokenFound, multilineCommentResult
 				}
 			} else if anyComment == swtStopParsingEndOfFile {
 				return swtStopParsingEndOfFile, 0
 			} else if anyComment == swtContinueParsingSlashConsumed {
+				// We accidentally ate a slash -- we should actually bail out, say we saw nothing, and let the next pass
+				// take it from after the newline.
 				return swtContinueParsingSlashConsumed, 0
 			} else if lexer.Lookahead() == '/' {
+				// There wasn't a multiline comment, which we know means that the comment parser ate its `/` and then
+				// bailed out. If it had seen anything comment-like after that first `/` it would have continued going
+				// and eventually had a well-formed comment or an EOF. Thus, if we're currently looking at a `/`, it's
+				// the second one of those and it means we have a single-line comment.
 				hasSeenSingleComment = true
 				for lexer.Lookahead() != '\n' && lexer.Lookahead() != 0 {
 					lexer.Advance(true)
 				}
-			} else if unicode.IsSpace(lexer.Lookahead()) {
+			} else if swtIsWSpace(lexer.Lookahead()) {
+				// We didn't see any type of comment - in fact, we saw an operator that we don't normally treat as an
+				// operator. Still, this is a reason to stop parsing.
 				return swtStopParsingNothingFound, 0
 			}
 
-			// Skip whitespace after comment.
-			for unicode.IsSpace(lexer.Lookahead()) {
-				anyComment = swtContinueParsingNothingFound
+			// If we skipped through some comment, we're at whitespace now, so advance.
+			for swtIsWSpace(lexer.Lookahead()) {
+				anyComment = swtContinueParsingNothingFound // We're advancing, so clear out the comment
 				lexer.Advance(true)
 			}
 		}
 
-		// Never immediate: this call only runs after already crossing a
-		// newline, so whitespace always precedes it.
-		sawOp, _ := swtEatOperators(lexer, validSymbols, false, false, 0)
-		if sawOp {
+		sawOperator, _ := swtEatOperators(lexer, valid, false, false, 0)
+		if sawOperator {
+			// The operator we saw should suppress the newline, so bail out.
 			return swtStopParsingNothingFound, 0
 		}
-		// Promote to explicit result.
+		// Promote the implicit newline to an explicit one so we don't check for operators again.
+		symbol = swtTokImplicitSemi
 		wsDirective = swtStopParsingTokenFound
-		return wsDirective, swtTokImplicitSemi
 	}
 
-	// A comma continues a list across a newline. Do not synthesize a
-	// semicolon before the next constraint in a multiline where clause.
-	if wsDirective == swtContinueParsingTokenFound && previous == ',' {
-		return swtContinueParsingNothingFound, 0
-	}
-
-	// Check non-consuming cross-semi characters.
+	// Let's consume operators that can live after a "semicolon" style newline. Before we do that, though, we want to
+	// check for a set of characters that we do not consume, but that still suppress the semi.
 	if wsDirective == swtContinueParsingTokenFound {
-		for _, ch := range swtNonConsumingCrossSemiChars {
-			if ch == lookahead {
-				return swtContinueParsingNothingFound, 0
+		for _, c := range swtNonConsumingCrossSemiChars {
+			if c == lookahead {
+				return swtContinueParsingNothingFound, symbol
 			}
 		}
 	}
 
 	if semiIsValid && wsDirective != swtContinueParsingNothingFound {
-
-		result := swtTokImplicitSemi
-		if lookahead == ';' {
-			result = swtTokExplicitSemi
+		// If the upcoming token is a compiler directive that is valid in this parse state, prefer emitting the
+		// directive over an implicit semicolon (C/scanner.c:949-961).
+		directiveIsValid := valid[swtTokDirectiveIf] || valid[swtTokDirectiveElseif] ||
+			valid[swtTokDirectiveElse] || valid[swtTokDirectiveEndif]
+		if lookahead == '#' && directiveIsValid {
+			return swtContinueParsingNothingFound, symbol
 		}
-		return wsDirective, result
+
+		if lookahead == ';' {
+			symbol = swtTokExplicitSemi
+		} else {
+			symbol = swtTokImplicitSemi
+		}
+		return wsDirective, symbol
 	}
 
-	return swtContinueParsingNothingFound, 0
+	return swtContinueParsingNothingFound, symbol
 }
 
-// ---------- find_possible_compiler_directive ----------
+// swtDirectives is DIRECTIVES, C/scanner.c:991-996; swtDirectiveSymbols is
+// DIRECTIVE_SYMBOLS, C/scanner.c:998-1003.
+var swtDirectives = [4]string{"if", "elseif", "else", "endif"}
 
+var swtDirectiveSymbols = [4]int{swtTokDirectiveIf, swtTokDirectiveElseif, swtTokDirectiveElse, swtTokDirectiveEndif}
+
+// swtFindPossibleCompilerDirective is find_possible_compiler_directive,
+// C/scanner.c:1005-1052. C reads DIRECTIVES[dir][str_idx] past a string's
+// terminator when the input ends inside a name; the port reads -2 there, which
+// no lookahead equals, so the candidate drops at its first byte past the end.
 func swtFindPossibleCompilerDirective(lexer *gotreesitter.ExternalLexer) int {
-	var possibleDirs [swtDirectiveCount]bool
-	for i := 0; i < swtDirectiveCount; i++ {
-		possibleDirs[i] = true
+	var possibleDirectives [4]bool
+	for i := range possibleDirectives {
+		possibleDirectives[i] = true
 	}
 
 	strIdx := 0
 	fullMatch := -1
-
 	for {
-		la := lexer.Lookahead()
-
-		for i := 0; i < swtDirectiveCount; i++ {
-			if !possibleDirs[i] {
+		for dirIdx := 0; dirIdx < 4; dirIdx++ {
+			if !possibleDirectives[dirIdx] {
 				continue
 			}
 
-			dir := swtDirectives[i]
-			if strIdx >= len(dir) {
-				fullMatch = i
+			var expectedChar rune
+			if strIdx > len(swtDirectives[dirIdx]) {
+				expectedChar = -2
+			} else {
+				expectedChar = swtCharAt(swtDirectives[dirIdx], strIdx)
+			}
+			if expectedChar == 0 {
+				fullMatch = dirIdx
 				lexer.MarkEnd()
 			}
 
-			if strIdx >= len(dir) || rune(dir[strIdx]) != la {
-				possibleDirs[i] = false
+			if expectedChar != lexer.Lookahead() {
+				possibleDirectives[dirIdx] = false
 				continue
 			}
 		}
 
 		matchCount := 0
-		for i := 0; i < swtDirectiveCount; i++ {
-			if possibleDirs[i] {
+		for dirIdx := 0; dirIdx < 4; dirIdx++ {
+			if possibleDirectives[dirIdx] {
 				matchCount++
 			}
 		}
@@ -1038,36 +908,23 @@ func swtFindPossibleCompilerDirective(lexer *gotreesitter.ExternalLexer) int {
 	}
 
 	if fullMatch == -1 {
+		// No compiler directive found, so just match the starting symbol
 		return swtTokHashSymbol
 	}
 
 	return swtDirectiveSymbols[fullMatch]
 }
 
-// ---------- eat_raw_str_part ----------
-
-func swtEatRawStrPart(
-	state *swtScannerState,
-	lexer *gotreesitter.ExternalLexer,
-	validSymbols []bool,
-) (found bool, symbolResult int) {
+// swtEatRawStrPart is eat_raw_str_part, C/scanner.c:1054-1163.
+func swtEatRawStrPart(state *swtScannerState, lexer *gotreesitter.ExternalLexer, valid []bool) (bool, int) {
 	hashCount := state.ongoingRawStrHashCount
-	rawStringIsValid := validSymbols[swtTokRawStrPart]
-	directiveIsValid := validSymbols[swtTokHashSymbol] || validSymbols[swtTokDirectiveIf] ||
-		validSymbols[swtTokDirectiveElseif] || validSymbols[swtTokDirectiveElse] || validSymbols[swtTokDirectiveEndif]
-
-	// The generated Go tables can expose directive-only rows. Directives
-	// share this hash-prefix reader with raw strings, but do not require a
-	// raw-string action in the current parse state.
-	if !rawStringIsValid && !directiveIsValid {
+	if !valid[swtTokRawStrPart] {
 		return false, 0
-	}
-
-	if hashCount == 0 {
-		// First raw_str_part — look for hashes.
+	} else if hashCount == 0 {
+		// If this is a raw_str_part, it's the first one - look for hashes
 		for lexer.Lookahead() == '#' {
 			hashCount++
-			swtAdvance(lexer)
+			lexer.Advance(false)
 		}
 
 		if hashCount == 0 {
@@ -1075,79 +932,77 @@ func swtEatRawStrPart(
 		}
 
 		if lexer.Lookahead() == '"' {
-			if !rawStringIsValid {
-				return false, 0
-			}
-			swtAdvance(lexer)
+			lexer.Advance(false)
 		} else if hashCount == 1 {
 			lexer.MarkEnd()
-			result := swtFindPossibleCompilerDirective(lexer)
-			if !rawStringIsValid && !validSymbols[result] {
-				return false, 0
-			}
-			return true, result
+			return true, swtFindPossibleCompilerDirective(lexer)
 		} else {
 			return false, 0
 		}
-	} else if validSymbols[swtTokRawStrContinuingIndicator] {
-		// End of interpolation — continue raw string.
+	} else if valid[swtTokRawStrContinuingIndicator] {
+		// This is the end of an interpolation - now it's another raw_str_part. This is a synthetic marker to tell us
+		// that the grammar just consumed a `(` symbol to close a raw interpolation (since we don't want to fire on
+		// every `(` in existence). We don't have anything to do except continue.
 	} else {
 		return false, 0
 	}
 
-	// Consume characters until we find `hashCount` consecutive '#' symbols.
+	// We're in a state where anything other than `hash_count` hash symbols in a row should be eaten and is part of a
+	// string. The last character _before_ the hashes will tell us what happens next. We do not consume every character
+	// we visit: if we see a `\#(` with the appropriate number of hash symbols, we end _before_ that sequence.
 	for lexer.Lookahead() != 0 {
-		var lastChar rune
-		lexer.MarkEnd()
-
-		// Advance through non-hash characters.
+		lastChar := uint8(0) // uint8_t last_char: C keeps the low byte of the lookahead
+		lexer.MarkEnd()      // We always want to parse thru the start of the string so far
+		// Advance through anything that isn't a hash symbol, because we want to count those.
 		for lexer.Lookahead() != '#' && lexer.Lookahead() != 0 {
-			lastChar = lexer.Lookahead()
-			swtAdvance(lexer)
+			lastChar = uint8(lexer.Lookahead())
+			lexer.Advance(false)
 			if lastChar != '\\' || lexer.Lookahead() == '\\' {
+				// Mark a new end, but only if we didn't just advance past a `\` symbol, since we don't want to consume
+				// it. Exception: a `\` right after another `\` is consumed (a literal `\` followed by an escape).
 				lexer.MarkEnd()
 			}
 		}
 
-		// Count consecutive hashes.
-		var currentHashCount uint32
+		// We hit at least one hash - count them and see if they match.
+		currentHashCount := uint32(0)
 		for lexer.Lookahead() == '#' && currentHashCount < hashCount {
 			currentHashCount++
-			swtAdvance(lexer)
+			lexer.Advance(false)
 		}
 
+		// If we saw exactly the right number of hashes, one of three things is true: we are interpolating into this
+		// string, the string just ended, or these were just hash characters.
 		if currentHashCount == hashCount {
 			if lastChar == '\\' && lexer.Lookahead() == '(' {
-				// Interpolation.
+				// Interpolation case! Don't consume those chars; they get saved for grammar.js.
 				state.ongoingRawStrHashCount = hashCount
 				return true, swtTokRawStrPart
 			} else if lastChar == '"' {
-				// End of string.
+				// The string is finished! Mark the end here, on the very last hash symbol.
 				lexer.MarkEnd()
 				state.ongoingRawStrHashCount = 0
 				return true, swtTokRawStrEndPart
 			}
-			// Nothing special; continue.
+			// Nothing special happened - let the string continue.
 		}
 	}
 
 	return false, 0
 }
 
-// ---------- main scan ----------
-
-func swtScan(state *swtScannerState, lexer *gotreesitter.ExternalLexer, validSymbols []bool, symbols *[swtTokenCount]gotreesitter.Symbol) bool {
-	// Record whether this scan call starts right where the previous token
-	// ended (no whitespace before it) before consuming any whitespace. Only
-	// swtEatOperators' "??" double-optional-vs-nil-coalescing disambiguation
-	// reads this.
-	tokenIsImmediate := !swtShouldTreatAsWspace(lexer.Lookahead())
+// swtScan is tree_sitter_swift_external_scanner_scan, C/scanner.c:1165-1235.
+func swtScan(state *swtScannerState, lexer *gotreesitter.ExternalLexer, valid []bool, symbols *[swtTokenCount]gotreesitter.Symbol) bool {
+	result := func(tok int) bool {
+		lexer.SetResultSymbol(symbols[tok])
+		return true
+	}
 
 	// Consume any whitespace at the start.
-	wsDirective, wsResult := swtEatWhitespace(state, lexer, validSymbols)
+	tokenIsImmediate := !swtShouldTreatAsWspace(lexer.Lookahead())
+	wsDirective, wsResult := swtEatWhitespace(lexer, valid)
 	if wsDirective == swtStopParsingTokenFound {
-		swtSetResult(lexer, wsResult, symbols)
-		return true
+		return result(wsResult)
 	}
 
 	if wsDirective == swtStopParsingNothingFound || wsDirective == swtStopParsingEndOfFile {
@@ -1156,33 +1011,28 @@ func swtScan(state *swtScannerState, lexer *gotreesitter.ExternalLexer, validSym
 
 	hasWsResult := wsDirective == swtContinueParsingTokenFound
 
-	// Parse block comments (before custom operators so comments aren't treated as operators).
-	var commentDirective int
-	if wsDirective == swtContinueParsingSlashConsumed {
-		commentDirective = swtContinueParsingSlashConsumed
-	} else {
-		var commentResult int
-		commentDirective, commentResult = swtEatComment(lexer, true)
-		if commentDirective == swtStopParsingTokenFound {
-			lexer.MarkEnd()
-			swtSetResult(lexer, commentResult, symbols)
-			return true
-		}
+	// Now consume comments (before custom operators so that those aren't treated as comments)
+	comment, commentResult := wsDirective, 0
+	if wsDirective != swtContinueParsingSlashConsumed {
+		comment, commentResult = swtEatComment(lexer, true)
+	}
+	if comment == swtStopParsingTokenFound {
+		lexer.MarkEnd()
+		return result(commentResult)
 	}
 
-	if commentDirective == swtStopParsingEndOfFile {
+	if comment == swtStopParsingEndOfFile {
 		return false
 	}
-
-	// Parse operators that might suppress the whitespace result.
+	// Now consume any operators that might cause our whitespace to be suppressed.
 	var priorChar rune
-	if commentDirective == swtContinueParsingSlashConsumed {
+	if comment == swtContinueParsingSlashConsumed {
 		priorChar = '/'
 	}
+	sawOperator, operatorResult := swtEatOperators(lexer, valid, !hasWsResult, tokenIsImmediate, priorChar)
 
-	sawOp, opResult := swtEatOperators(lexer, validSymbols, !hasWsResult, tokenIsImmediate, priorChar)
-	if sawOp && (!hasWsResult || swtIsCrossSemiToken(opResult)) {
-		swtSetResult(lexer, opResult, symbols)
+	if sawOperator && (!hasWsResult || swtIsCrossSemiToken(operatorResult)) {
+		lexer.SetResultSymbol(symbols[operatorResult])
 		if hasWsResult {
 			lexer.MarkEnd()
 		}
@@ -1190,16 +1040,14 @@ func swtScan(state *swtScannerState, lexer *gotreesitter.ExternalLexer, validSym
 	}
 
 	if hasWsResult {
-		// Don't mark_end since we may have advanced through operators.
-		swtSetResult(lexer, wsResult, symbols)
-		return true
+		// Don't `mark_end`, since we may have advanced through some operators.
+		return result(wsResult)
 	}
 
-	// Raw string parts — consumes '#' characters, so keep at the end.
-	sawRaw, rawResult := swtEatRawStrPart(state, lexer, validSymbols)
-	if sawRaw {
-		swtSetResult(lexer, rawResult, symbols)
-		return true
+	// NOTE: this will consume any `#` characters it sees, even if it does not find a result. Keep it at the end so that
+	// it doesn't interfere with special literals or selectors!
+	if sawRawStrPart, rawStrResult := swtEatRawStrPart(state, lexer, valid); sawRawStrPart {
+		return result(rawStrResult)
 	}
 
 	return false
