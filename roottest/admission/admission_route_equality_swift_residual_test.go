@@ -24,24 +24,11 @@ import (
 // tripping that whole-process heap budget over an unrelated, pre-existing
 // retention characteristic.
 
-// TestCompactRouteSwiftShiftComparisonGapIsNotATilingDefect documented, before the Swift tables were rebuilt from the upstream grammar, the
-// manifest's 2 swift witnesses (swift_log_1, swift_log_2) as a deliberately
-// out-of-scope residual for B1. Both are adjudicated false-clean divergences
-// (c_has_error=production_has_error=true, compact_has_error=false), but
-// direct tree inspection shows the compact route's accepted derivation
-// fully tiles the source for both -- there is no byte range left uncovered,
-// so the B1 leaf-tiling invariant this tranche adds does not fire and must
-// not be forced to. The divergence is a shift/reduce conflict-resolution
-// difference: given the ambiguous trailing `>>` in `x >> y>>`, production
-// completes `x >> y` as a bitwise_operation and wraps the dangling `> >` in
-// an ERROR node, while compact's generic scheduler instead reduces `> >` as
-// two more comparison_expression operators onto the same left-hand side --
-// a different, but still fully gapless, derivation. This test pins today's
-// actual (still-open) behavior so a future fix to the scheduler's conflict
-// resolution is visible here (the test starts failing) rather than silently
-// drifting; it is not an endorsement of the outcome. See the campaign
-// finding filed alongside this tranche's spore.
+// These Swift witnesses used to produce clean compact trees for ambiguous
+// trailing shift operators. With the pinned tables the compact scheduler
+// declines, and the legacy fallback reports the syntax error.
 func TestCompactRouteSwiftShiftComparisonGapIsNotATilingDefect(t *testing.T) {
+	t.Cleanup(func() { grammars.PurgeEmbeddedLanguageCache() })
 	witnesses := loadRouteEqualityWitnesses(t)
 	for _, id := range []string{"swift_log_1", "swift_log_2"} {
 		id := id
@@ -60,6 +47,7 @@ func TestCompactRouteSwiftShiftComparisonGapIsNotATilingDefect(t *testing.T) {
 			gts.ResetAdmissionCandidateCounters()
 			parser := gts.NewParser(lang)
 			parser.SetAdmissionCandidateRoute(true)
+			parser.SetCompactCertificationTelemetry(true)
 			tree, err := parser.Parse(source)
 			if err != nil {
 				t.Fatalf("witness %q: parse: %v", id, err)
@@ -67,23 +55,14 @@ func TestCompactRouteSwiftShiftComparisonGapIsNotATilingDefect(t *testing.T) {
 			defer tree.Release()
 
 			routed, fallback := gts.AdmissionCandidateCounters()
-			if routed == 0 && fallback == 1 {
-				reason := gts.AdmissionCandidateLastFallbackReason()
-				if strings.Contains(reason, "accepted-leaf-tiling-gap") {
-					t.Fatalf("witness %q now declines at the tiling gate (reason=%q); this contradicts the documented "+
-						"gapless-derivation root cause -- re-verify the finding before removing this pin", id, reason)
-				}
-				t.Skipf("witness %q now declines (reason=%q); the shift/reduce residual appears fixed -- "+
-					"promote it into TestCompactRouteDeclinesAdjudicatedFalseCleanWitnesses and delete this pin", id, reason)
+			if routed != 0 || fallback != 1 {
+				t.Fatalf("witness %q: route counters routed=%d fallback=%d, want routed=0 fallback=1", id, routed, fallback)
 			}
-			if routed != 1 || fallback != 0 {
-				t.Fatalf("witness %q: route counters routed=%d fallback=%d, want the documented still-open routed=1 fallback=0", id, routed, fallback)
+			if reason := gts.AdmissionCandidateLastFallbackReason(); !strings.Contains(reason, "did not accept EOF") {
+				t.Fatalf("witness %q: fallback reason = %q, want compact EOF decline", id, reason)
 			}
-			// The residual is fixed: with the table-built blob (equal to the pinned C
-			// tables) the compact route reports the error that C reports
-			// (c_has_error=true in the manifest), where the earlier blob gave a clean tree.
 			if !tree.RootNode().HasError() {
-				t.Fatalf("witness %q: compact tree is clean; C reports an error for this witness (the earlier false-clean residual is back)", id)
+				t.Fatalf("witness %q: fallback tree is clean; pinned C reports an error", id)
 			}
 		})
 	}
