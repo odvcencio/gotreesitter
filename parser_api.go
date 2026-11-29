@@ -1330,7 +1330,13 @@ func (p *Parser) SetProgressCallback(cb func(ParseState) bool) {
 	if p == nil {
 		return
 	}
-	p.progressCallback = cb
+	if cb == nil {
+		if p.forestDeclineMemo != nil {
+			p.forestDeclineMemo.progress = nil
+		}
+		return
+	}
+	p.ensureParserColdState().progress = cb
 }
 
 // SetTimeoutMicros configures a per-parse timeout in microseconds. A value of 0

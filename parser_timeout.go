@@ -98,7 +98,9 @@ func (p *Parser) enterParseBudgetAt(start time.Time) func() {
 
 	if prevDepth == 0 {
 		p.parseStoppedReason = ParseStopNone
-		p.progressOps = 0
+		if cold := p.forestDeclineMemo; cold != nil {
+			cold.progressOps = 0
+		}
 		if p.timeoutMicros > 0 {
 			p.parseDeadline = start.Add(time.Duration(p.timeoutMicros) * time.Microsecond)
 		} else {
@@ -115,7 +117,7 @@ func (p *Parser) enterParseBudgetAt(start time.Time) func() {
 }
 
 func (p *Parser) needsParseBudget() bool {
-	return p != nil && (p.parseBudgetDepth > 0 || p.timeoutMicros > 0 || p.cancellationFlag != nil || p.progressCallback != nil)
+	return p != nil && (p.parseBudgetDepth > 0 || p.timeoutMicros > 0 || p.cancellationFlag != nil || p.progressCallback() != nil)
 }
 
 func (p *Parser) activeParseStopCheck() parseStopCheck {

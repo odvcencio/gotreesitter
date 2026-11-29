@@ -64,15 +64,17 @@ const progressOpsPerCall = 100
 // pollProgressCallback calls the progress callback on the present engine's cadence.
 // The core has its own cadence and position and calls the callback itself.
 func (p *Parser) pollProgressCallback() ParseStopReason {
-	if p.progressCallback == nil {
+	cb := p.progressCallback()
+	if cb == nil {
 		return ParseStopNone
 	}
-	p.progressOps++
-	if p.progressOps < progressOpsPerCall {
+	cold := p.forestDeclineMemo
+	cold.progressOps++
+	if cold.progressOps < progressOpsPerCall {
 		return ParseStopNone
 	}
-	p.progressOps = 0
-	if p.progressCallback(ParseState{CurrentByteOffset: p.progressOffset}) {
+	cold.progressOps = 0
+	if cb(ParseState{CurrentByteOffset: cold.progressOffset}) {
 		return p.markActiveParseStopped(ParseStopCancelled)
 	}
 	return ParseStopNone

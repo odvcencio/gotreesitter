@@ -2441,7 +2441,7 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 		cp.SetLogger(sink)
 		defer cp.SetLogger(nil) // a pooled parser keeps no consumer's logger
 	}
-	if cb := p.progressCallback; cb != nil {
+	if cb := p.progressCallback(); cb != nil {
 		// C's progress callback (C/parser.c:1590-1597). A true answer stops the parse
 		// as a raised cancellation flag does: the stop is marked on the parser, the
 		// core returns no tree, and the rerun on the present engine ends at once.
