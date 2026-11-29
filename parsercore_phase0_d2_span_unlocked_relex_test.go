@@ -10,6 +10,7 @@ import (
 
 	gts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/odvcencio/gotreesitter/internal/frozenswift"
 )
 
 // D2-1 slice: span-unlocked per-header relex. relexTokenForState used to
@@ -121,11 +122,8 @@ func TestD2SpanUnlockedRaggedRelexDeclineDetailCarriesWiderTokenSpan(t *testing.
 // Swift witness preempts the shared pass and publishes both lexer views.
 func TestD2SpanUnlockedSchedulerActivatesOwnedLexerRequests(t *testing.T) {
 	t.Cleanup(func() { grammars.PurgeEmbeddedLanguageCache() })
-	entry := grammars.DetectLanguageByName("swift")
-	if entry == nil {
-		t.Fatal("swift is absent from the language registry")
-	}
-	lang := entry.Language()
+	// The compact scheduler is tested on the frozen artifact: the shipped blob is served by the certified core.
+	lang := frozenswift.Language()
 
 	receipt, err := gts.RunStateDependentRelexSchedulerForTest(lang, swiftRaggedEndWitnessSource)
 	if err != nil {
@@ -301,11 +299,8 @@ func TestD2SpanUnlockedSameSpanRelexStillShiftsRealBashInstallWitness(t *testing
 // instead, and this test's disabled-detail assertion below fails.
 func TestD2SpanUnlockedDisableOptionMatchesLegacyBehavior(t *testing.T) {
 	t.Cleanup(func() { grammars.PurgeEmbeddedLanguageCache() })
-	entry := grammars.DetectLanguageByName("swift")
-	if entry == nil {
-		t.Fatal("swift is absent from the language registry")
-	}
-	lang := entry.Language()
+	// The compact scheduler is tested on the frozen artifact: the shipped blob is served by the certified core.
+	lang := frozenswift.Language()
 
 	enabled, err := gts.RunStateDependentRelexSchedulerForTest(lang, swiftRaggedEndWitnessSource)
 	if err != nil {

@@ -7,6 +7,7 @@ import (
 
 	gts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/odvcencio/gotreesitter/internal/frozenswift"
 )
 
 // This file is gts_parsercorephase0-tagged (positive opt-in), matching
@@ -31,11 +32,8 @@ import (
 // the public Parse API's route-equality assertion alone cannot observe.
 func TestCompactSchedulerDeclinesContextualCloseAngleDeferralWithDistinctDetail(t *testing.T) {
 	t.Cleanup(func() { grammars.PurgeEmbeddedLanguageCache() })
-	entry := grammars.DetectLanguageByName("swift")
-	if entry == nil {
-		t.Fatal("swift is absent from the language registry")
-	}
-	lang := entry.Language()
+	// The compact scheduler is tested on the frozen artifact: the shipped blob is served by the certified core.
+	lang := frozenswift.Language()
 
 	wantDetail := gts.DiagnosticParserCoreContextualCloseAngleDeferralDetailForTest()
 
@@ -70,11 +68,8 @@ func TestCompactSchedulerDeclinesContextualCloseAngleDeferralWithDistinctDetail(
 // witnesses, independent of the fuzz corpus staying intact.
 func TestAdmissionRouteEqualitySwiftCloseAngleDeferralWitnessesStillFallBack(t *testing.T) {
 	t.Cleanup(func() { grammars.PurgeEmbeddedLanguageCache() })
-	entry := grammars.DetectLanguageByName("swift")
-	if entry == nil {
-		t.Fatal("swift is absent from the language registry")
-	}
-	lang := entry.Language()
+	// The compact scheduler is tested on the frozen artifact: the shipped blob is served by the certified core.
+	lang := frozenswift.Language()
 
 	for _, src := range [][]byte{[]byte("0>>"), []byte(" 0%0>>")} {
 		src := src

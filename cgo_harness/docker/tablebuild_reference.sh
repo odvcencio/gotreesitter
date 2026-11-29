@@ -7,7 +7,8 @@ set -euo pipefail
 #
 #   <out>/<grammar>/src/grammar.json      pinned
 #   <out>/<grammar>/src/node-types.json   pinned
-#   <out>/<grammar>/parser-pinned.c       pinned src/parser.c
+#   <out>/<grammar>/parser-pinned.c       pinned src/parser.c, or the main CLI's
+#                                         parser.c when the commit has none
 #   <out>/<grammar>/parser.c              tree-sitter generate, CLI v0.27.1
 #   <out>/<grammar>/parser-noopt.c        the same with --disable-optimizations
 #   <out>/<grammar>/tree_sitter/parser.h  written by the same run
@@ -100,16 +101,30 @@ if [[ "$HEAD" != "$COMMIT" ]]; then
 fi
 
 SRC="$REPO/$SUBDIR"
-for f in grammar.json node-types.json parser.c; do
+# A grammar whose pinned commit commits no parser.c (the Swift grammar commits
+# grammar.json and node-types.json but no parser) has no pinned parser to
+# compare with. Its reference is the unmodified generator's own output
+# (PINNED_PARSER=generated): parser-pinned.c is a copy of the main CLI's parser.c,
+# at the default ABI (TABLEBUILD_ABI, default 15), and src/node-types.json is
+# the main CLI's output, not the committed file.
+PINNED_PARSER=committed
+for f in grammar.json node-types.json; do
   if [[ ! -f "$SRC/$f" ]]; then
     echo "$NAME@$COMMIT has no $SUBDIR/$f: no pinned reference" >&2
     exit 1
   fi
 done
+if [[ ! -f "$SRC/parser.c" ]]; then
+  PINNED_PARSER=generated
+fi
 # The generator reads tree-sitter.json (the grammar version that ABI 15 writes
 # into the language metadata) from the folder above src.
 GRAMMAR_ROOT="$(dirname "$SRC")"
-ABI="$(sed -n 's/^#define LANGUAGE_VERSION \([0-9][0-9]*\)$/\1/p' "$SRC/parser.c")"
+if [[ "$PINNED_PARSER" == committed ]]; then
+  ABI="$(sed -n 's/^#define LANGUAGE_VERSION \([0-9][0-9]*\)$/\1/p' "$SRC/parser.c")"
+else
+  ABI="${TABLEBUILD_ABI:-15}"
+fi
 if [[ -z "$ABI" ]]; then
   echo "pinned parser.c has no LANGUAGE_VERSION" >&2
   exit 1
@@ -119,7 +134,9 @@ DEST="$OUT_ROOT/$NAME"
 rm -rf "$DEST"
 mkdir -p "$DEST/src" "$DEST/tree_sitter"
 cp "$SRC/grammar.json" "$SRC/node-types.json" "$DEST/src/"
-cp "$SRC/parser.c" "$DEST/parser-pinned.c"
+if [[ "$PINNED_PARSER" == committed ]]; then
+  cp "$SRC/parser.c" "$DEST/parser-pinned.c"
+fi
 # The licence of the grammar, for a fixture that copies its grammar.json.
 for f in LICENSE LICENSE.md LICENSE.txt; do
   if [[ -f "$REPO/$f" ]]; then
@@ -146,6 +163,12 @@ generate() {
 }
 
 generate "$MAIN_CLI" parser.c
+if [[ "$PINNED_PARSER" == generated ]]; then
+  cp "$DEST/parser.c" "$DEST/parser-pinned.c"
+  # The node types file in the repository came from an older generator and
+  # lists tokens that the newest one leaves out; the oracle is the newest.
+  cp "$WORK/gen-$MAIN_CLI-parser/node-types.json" "$DEST/src/node-types.json"
+fi
 generate "$MAIN_CLI" parser-noopt.c --disable-optimizations || true
 for v in "${ALSO_CLI[@]}"; do
   generate "$v" "parser-$v.c" || true
@@ -156,6 +179,7 @@ done
   echo "repo $URL"
   echo "commit $COMMIT"
   echo "abi $ABI"
+  echo "pinned-parser $PINNED_PARSER"
   for v in "$MAIN_CLI" "${ALSO_CLI[@]}"; do
     echo "cli $v $("$(cli "$v")" --version)"
   done

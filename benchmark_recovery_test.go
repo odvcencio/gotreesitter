@@ -266,23 +266,27 @@ func TestSwiftRecoveryTelemetryWitnesses(t *testing.T) {
 	gotreesitter.SetAdmissionCandidateRouteDefault(false)
 	t.Cleanup(func() { gotreesitter.SetAdmissionCandidateRouteDefault(previousAdmissionRoute) })
 
-	const swiftGrammarLockCommit = "00bbb0a2550f8bc0023a2a4992922d51ae045626"
+	const swiftGrammarLockCommit = "171fa3bc343233fe07f5e17205aaada33d778825"
 	witnesses := []struct {
 		name         string
 		issue        string
 		path         string
 		wantHasError bool
 	}{
+		// tree-sitter-swift 0.7.4 parses the #576 `unsafe` witnesses
+		// (stdlib_FloatingPointToString.swift, stdlib_CollectionAlgorithms.swift),
+		// so the error witnesses are the corpus files that still carry a
+		// tracked error (#574, #575).
 		{
-			name:         "swift-586-floating-point",
-			issue:        "#586/#576",
-			path:         filepath.Join("grammars", "testdata", "swift_corpus", "stdlib_FloatingPointToString.swift"),
+			name:         "swift-574-ascii",
+			issue:        "#574",
+			path:         filepath.Join("grammars", "testdata", "swift_corpus", "stdlib_ASCII.swift"),
 			wantHasError: true,
 		},
 		{
-			name:         "swift-576-collection-algorithms",
-			issue:        "#576",
-			path:         filepath.Join("grammars", "testdata", "swift_corpus", "stdlib_CollectionAlgorithms.swift"),
+			name:         "swift-575-collection",
+			issue:        "#575",
+			path:         filepath.Join("grammars", "testdata", "swift_corpus", "stdlib_Collection.swift"),
 			wantHasError: true,
 		},
 		{
@@ -308,6 +312,8 @@ func TestSwiftRecoveryTelemetryWitnesses(t *testing.T) {
 
 			lang := grammars.SwiftLanguage()
 			parser := gotreesitter.NewParser(lang)
+			// The witnesses measure the existing engine; the certified core serves Swift by default.
+			parser.SetAdmissionCandidateRoute(false)
 			started := time.Now()
 			tree, parseErr := parser.Parse(source)
 			elapsed := time.Since(started)
@@ -337,7 +343,8 @@ func TestSwiftRecoveryTelemetryWitnesses(t *testing.T) {
 				tree.Release()
 				t.Fatalf("root span = %d..%d, want 0..%d", root.StartByte(), root.EndByte(), len(source))
 			}
-			if !stats.Enabled || !stats.Completed {
+			// A clean first pass does not start the recovery telemetry.
+			if witness.wantHasError && (!stats.Enabled || !stats.Completed) {
 				tree.Release()
 				t.Fatalf("telemetry status = enabled:%v completed:%v, want enabled and completed", stats.Enabled, stats.Completed)
 			}
@@ -349,7 +356,7 @@ func TestSwiftRecoveryTelemetryWitnesses(t *testing.T) {
 				tree.Release()
 				t.Fatalf("clean control recorded recovery facts: %+v", stats)
 			}
-			if witness.name == "swift-586-floating-point" {
+			if witness.name == "swift-574-ascii" {
 				// fix/gss-demotion-hysteresis bounds GSS demotion and
 				// gssNodeCanReach's reachability walk (glr.go, glr_gss.go,
 				// parser.go), which cuts this witness's recovery cost walks
