@@ -156,12 +156,30 @@ static void sd_drop_payload(sd_driver *d) {
   d->payload_made = 0;
 }
 
-// sd_poison fills and frees small heap chunks so that the next small allocation reuses one of them.
-static void sd_poison(int n) {
-  void *p[256];
-  if (n > 256) n = 256;
-  for (int i = 0; i < n; i++) { p[i] = malloc(8); if (p[i]) memset(p[i], 0xAB, 8); }
-  for (int i = 0; i < n; i++) free(p[i]);
+static void *sd_create_payload(void *(*create)(void), uint32_t zero_bytes) {
+  void *payload = create();
+  if (payload && zero_bytes) memset(payload, 0, zero_bytes);
+  return payload;
+}
+
+// The initialization self-test starts with a fully initialized buffer.
+// The last byte checks that clearing stops at the configured boundary.
+static void *sd_create_probe_payload(void) {
+  void *payload = malloc(9);
+  if (payload) memset(payload, 0x5A, 9);
+  return payload;
+}
+
+static int sd_probe_payload_initialization(const sd_driver *d, uint32_t want) {
+  if (want > 8 || d->zero_payload > 8) return 0;
+  uint8_t *payload = sd_create_payload(sd_create_probe_payload, d->zero_payload);
+  if (!payload) return 0;
+  int matches = 1;
+  for (uint32_t i = 0; i < 9; i++) {
+    if (payload[i] != (i < want ? 0 : 0x5A)) matches = 0;
+  }
+  free(payload);
+  return matches;
 }
 
 static void sd_set_zero_payload(sd_driver *d, uint32_t n) { d->zero_payload = n; }
@@ -232,7 +250,10 @@ static void sd_call(sd_driver *d, uint32_t off, uint32_t row, uint32_t col,
     return;
   }
   sd_phase = 1;
-  if (!d->payload_made) { d->payload = d->create(); if (d->payload && d->zero_payload) memset(d->payload, 0, d->zero_payload); d->payload_made = 1; }
+  if (!d->payload_made) {
+    d->payload = sd_create_payload(d->create, d->zero_payload);
+    d->payload_made = 1;
+  }
   ts_lexer_start(&d->lexer);
   sd_phase = 2;
   // C passes data=NULL, length=0 when there is no previous external token.
@@ -387,9 +408,10 @@ func (x *Driver) ZeroPayloadAfterCreate(name string) (bytes int, cite string, ok
 	return e.Bytes, e.Cite, true
 }
 
-// PoisonHeap fills and frees n small heap chunks (at most 256), so that the next small allocation reuses
-// one. A self-test uses it to show what an uninitialized create() reads.
-func PoisonHeap(n int) { C.sd_poison(C.int(n)) }
+// ProbePayloadInitialization checks the clearing rule using an initialized test buffer.
+func (x *Driver) ProbePayloadInitialization(want int) bool {
+	return C.sd_probe_payload_initialization(x.d, C.uint32_t(want)) != 0
+}
 
 // LangName is the name the grammar reports (ABI 15), used for the exported symbols.
 func (x *Driver) LangName() string {

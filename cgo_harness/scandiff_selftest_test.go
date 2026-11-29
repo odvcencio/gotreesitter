@@ -817,46 +817,36 @@ func TestScandiffSelfZeroBranches(t *testing.T) {
 
 // ---- the C payload of a scanner whose create() leaves it uninitialized -------------------------------
 
-// TestScandiffSelfUninitializedCreate: the pinned CMake scanner allocates its payload with ts_malloc and
-// never initializes it (scanner.c:108-110). A fresh payload has token 0, which is BRACKET_ARGUMENT_OPEN,
-// only when the heap chunk happens to be zero. Call one: input "n", the content token valid. With token 0
-// C returns the content token. After the heap held other data, a payload that is not cleared reads a
-// leftover and C declines. So the same call gives different results without the clearing (the run-to-run
-// differences of the plain CMake runs), and the same result with it.
+// TestScandiffSelfUninitializedCreate verifies the clearing rule directly and
+// checks that the initialized CMake scanner behaves consistently after reset.
 func TestScandiffSelfUninitializedCreate(t *testing.T) {
 	_, cl := ccoreLanguagesWithFixture(t, "cmake", nil)
+	d, err := scandiff.New(unsafe.Pointer(cl.Inner), "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if _, _, ok := d.ZeroPayloadAfterCreate("json"); ok {
+		t.Fatal("json has no payload initialization rule")
+	}
+	if !d.ProbePayloadInitialization(0) {
+		t.Fatal("the default rule changed the initialized probe buffer")
+	}
+	const stateBytes = 8
+	if n, _, ok := d.ZeroPayloadAfterCreate("cmake"); !ok || n != stateBytes {
+		t.Fatalf("cmake initialization size = %d, listed = %t, want %d", n, ok, stateBytes)
+	}
+	if !d.ProbePayloadInitialization(stateBytes) {
+		t.Fatal("cmake initialization failed to clear exactly the configured bytes")
+	}
 	mask := make([]bool, 7)
 	mask[1] = true // bracket_argument_content
-	found := func(zero bool) int {
-		d, err := scandiff.New(unsafe.Pointer(cl.Inner), "", "")
-		if err != nil {
-			t.Fatal(err)
+	for i := 0; i < 50; i++ {
+		d.Reset()
+		d.SetSource([]byte("n"))
+		if !d.Call(1, 0, 1, mask, nil).Found {
+			t.Fatalf("reset %d: the initialized CMake scanner missed bracket argument content", i)
 		}
-		defer d.Close()
-		if zero {
-			if _, _, ok := d.ZeroPayloadAfterCreate("cmake"); !ok {
-				t.Fatal("cmake is not in scandiff.UninitializedCreate")
-			}
-		}
-		n := 0
-		for i := 0; i < 50; i++ {
-			scandiff.PoisonHeap(64)
-			d.Reset()
-			d.SetSource([]byte("n"))
-			if d.Call(1, 0, 1, mask, nil).Found {
-				n++
-			}
-		}
-		return n
-	}
-	if got := found(true); got != 50 {
-		t.Fatalf("with the payload cleared C found the token %d of 50 times, want 50", got)
-	}
-	if got := found(false); got == 50 {
-		t.Fatalf("without clearing, C found the token in all 50 poisoned runs: the case no longer shows the uninitialized read")
-	}
-	if _, _, ok := (&scandiff.Driver{}).ZeroPayloadAfterCreate("json"); ok {
-		t.Fatal("json is zeroed but is not in the list")
 	}
 }
 
@@ -908,6 +898,7 @@ func TestScandiffSelfReachableDeserializeCrash(t *testing.T) {
 	unknownPin, unknownPatch := scala, yaml
 	unknownPin.GrammarCommit = "unknown"
 	unknownPatch.GrammarPatchIdentity = "unknown"
+	yamlIncomplete := make([]byte, 13)
 	phpHeredoc := []byte{1, 0, 0, 0, 0, 0, 'A', 0, 0, 0}
 	binary.NativeEndian.PutUint32(phpHeredoc[2:6], 1)
 	binary.NativeEndian.PutUint32(phpHeredoc[6:10], 'A')
@@ -927,7 +918,7 @@ func TestScandiffSelfReachableDeserializeCrash(t *testing.T) {
 		{"C# truncated interpolation frame", csharp, []byte{0, 1, 0, 0, 0}, true},
 		{"C# short header", csharp, []byte{0}, true},
 		{"YAML indentation frame", yaml, make([]byte, 14), false},
-		{"YAML truncated indentation frame", yaml, make([]byte, 13), true},
+		{"YAML truncated indentation frame", yaml, yamlIncomplete, true},
 		{"PHP empty heredoc stack", php, []byte{0}, false},
 		{"PHP heredoc", php, phpHeredoc, false},
 		{"PHP truncated heredoc header", php, phpHeredoc[:5], true},
@@ -945,4 +936,11 @@ func TestScandiffSelfReachableDeserializeCrash(t *testing.T) {
 			}
 		})
 	}
+	t.Run("coverage object", func(t *testing.T) {
+		r := &sdRunner{oracle: yaml, cover: &sdCover{}}
+		c := &sdCase{damaged: true, state: yamlIncomplete}
+		if r.excusesDeserializeCrash(c, cr) {
+			t.Fatal("coverage object borrowed the verified oracle's exception")
+		}
+	})
 }

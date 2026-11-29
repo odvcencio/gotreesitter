@@ -738,6 +738,11 @@ func (r *sdRunner) chain(s *sdSource, off int, st []byte, maxSteps int, snaps *[
 // a crash inside deserialize. The pinned serializer's layout must rule out the supplied bytes,
 // since generation and truncation can also yield states that a serializer could produce.
 func (r *sdRunner) excusesDeserializeCrash(c *sdCase, cr scandiff.Record) bool {
+	// The coverage build supplies a separate scanner object. The pinned
+	// oracle's identity does not establish which patches that object contains.
+	if r.cover != nil {
+		return false
+	}
 	if !c.damaged || cr.Crash == 0 || scandiff.CrashPhaseName(cr.CrashPhase) != "deserialize" || len(c.state) == 0 {
 		return false
 	}
