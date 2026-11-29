@@ -884,21 +884,22 @@ func matchChildStepsRecursiveAllWithReader[N comparable, C any, R queryNodeReade
 	}
 	// Reject a run before enumerating its capture combinations when a required
 	// following sibling cannot occur anywhere after it. This also covers an
-	// anchored successor; the precise adjacency check still runs below.
+	// anchored successor; the precise adjacency check still runs below. The
+	// successor starts after this step matches, so look ahead across field stops.
 	if childPos+1 < len(childSteps) {
 		following := childSteps[childPos+1]
 		followingStep := &steps[following.stepIdx]
 		followingMin, _, valid := quantifierBounds(followingStep.quantifier)
 		if valid && followingMin > 0 {
 			var followingInline [32]int
-			possible, ok := collectChildCandidateIndicesWithReader(q, parent, followingStep, following.field, nextChildIdx, lang, followingInline[:0], reader)
+			possible, ok := collectChildCandidateIndicesWithReader(q, parent, followingStep, following.field, false, nextChildIdx, lang, followingInline[:0], reader)
 			if !ok || len(possible) == 0 {
 				return
 			}
 		}
 	}
 	var inline [32]int
-	candidates, ok := collectChildCandidateIndicesWithReader(q, parent, step, cs.field, nextChildIdx, lang, inline[:0], reader)
+	candidates, ok := collectChildCandidateIndicesWithReader(q, parent, step, cs.field, true, nextChildIdx, lang, inline[:0], reader)
 	if !ok {
 		return
 	}
@@ -954,7 +955,7 @@ func matchChildStepsRecursiveAllWithReader[N comparable, C any, R queryNodeReade
 	}
 }
 
-func collectChildCandidateIndicesWithReader[N comparable, C any, R queryNodeReader[N, C]](q *Query, parent N, step *QueryStep, field FieldID, nextChildIdx int, lang *Language, dst []int, reader R) ([]int, bool) {
+func collectChildCandidateIndicesWithReader[N comparable, C any, R queryNodeReader[N, C]](q *Query, parent N, step *QueryStep, field FieldID, activeStep bool, nextChildIdx int, lang *Language, dst []int, reader R) ([]int, bool) {
 	if field != 0 && (lang == nil || int(field) <= 0 || int(field) >= len(lang.FieldNames) || lang.FieldNames[field] == "") {
 		return dst, false
 	}
@@ -962,7 +963,7 @@ func collectChildCandidateIndicesWithReader[N comparable, C any, R queryNodeRead
 	// C's rule for a step with a field (C/query.c:4296-4300): after a child that fills the
 	// field, the state waits for a later sibling only if the cursor says one can fill the
 	// same field. A step that repeats walks its own states and is left as it was.
-	fieldEnds := field != 0 && step.quantifier == queryQuantifierOne
+	fieldEnds := activeStep && field != 0 && step.quantifier == queryQuantifierOne
 	for i := nextChildIdx; i < reader.ChildCount(parent); i++ {
 		var hasField, matched bool
 		if fieldEnds {

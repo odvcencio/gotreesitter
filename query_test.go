@@ -105,6 +105,35 @@ func queryTestLanguageWithSupertypes() *Language {
 	return lang
 }
 
+func TestQueryBufferedSuccessorFieldAfterHiddenSibling(t *testing.T) {
+	lang := queryTestLanguage()
+	source := []byte("a 1")
+	identifier := leaf(1, true, 0, 1)
+	number := leaf(2, true, 2, 3)
+	root := parent(14, true, []*Node{identifier, number}, []FieldID{1, 1})
+	// The flattened children came from separate hidden wrappers. A field
+	// step active at child zero cannot carry its state across that boundary.
+	root.ownerArena = &nodeArena{ccore: &ccoreArenaState{extras: map[*Node]*ccoreNodeExtra{
+		root: {queryStops: []uint32{0}},
+	}}}
+	q, err := NewQuery(`(block (identifier) name: (number) @hit)`, lang)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cursor := q.Exec(root, lang, source)
+	match, ok := cursor.NextMatch()
+	if !ok || len(match.Captures) != 1 || match.Captures[0].Node != number {
+		t.Fatalf("cursor match = %+v, want @hit on the number", match)
+	}
+	var buffer queryExecBuffer
+	matches := q.executeNodeIntoBuffer(root, lang, source, &buffer)
+	if len(matches) != 1 || !slices.EqualFunc(matches[0].Captures, match.Captures, func(got, want QueryCapture) bool {
+		return got.Name == want.Name && got.Node == want.Node
+	}) {
+		t.Fatalf("buffered matches = %+v, want the same match as the cursor", matches)
+	}
+}
+
 // Helper to make leaf nodes quickly.
 func leaf(sym Symbol, named bool, start, end uint32) *Node {
 	return NewLeafNode(sym, named, start, end,
