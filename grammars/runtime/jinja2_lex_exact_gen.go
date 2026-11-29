@@ -17,5 +17,5 @@ import (
 var jinja2LexExact []byte
 
 func init() {
-	lexexact.Register(lexexact.MustHash("d5861c5c92faebb418a5b56dc0220ae13bcf998bd11515f0e4feaf28a2123ffb"), jinja2LexExact)
+	lexexact.Register(lexexact.MustHash("2c0957369dc1f027606bfa43e453d9fe0040a53595b2efcf976bc6790dfaf840"), jinja2LexExact)
 }
