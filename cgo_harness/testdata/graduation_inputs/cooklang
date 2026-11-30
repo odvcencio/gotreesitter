@@ -1,0 +1,5 @@
+>> source: test
+@@repeat
+Mix @flour{600%grams} and @salt{1%tablespoons} in a #mixing bowl{} for ~{5%minutes}.
+@@end
+Bake for ~{20%minutes}.
