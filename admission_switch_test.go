@@ -2301,21 +2301,28 @@ func ccoreIncrCount(t *testing.T) (map[string]int64, int64) {
 
 func TestCcoreIncrProfile(t *testing.T) {
 	defer ccoreCertifyIncr()()
-	lang := ccoreRouteLang(t, "json")
+	shippedLang := ccoreRouteLang(t, "json")
+	// Use a synthetic blob identity when testing the non-ErrReuse fresh
+	// fallback profile so the test stays independent of JSON's shipped ErrReuse
+	// certificate.
+	noErrReuseLang := ccoreCopyLanguage(shippedLang)
+	gts.CcoreTestSetBlob(noErrReuseLang, [32]byte{2})
 	cases := []struct {
 		name        string
+		lang        *gts.Language
 		oldHasError bool
 		recordEdit  bool
 		reason      string
 	}{
-		{name: "error=false", recordEdit: true},
-		{name: "error=true", oldHasError: true, recordEdit: true, reason: "ccore_fresh"},
-		{name: "missing_edit", reason: "missing_edit_for_length_change"},
+		{name: "error=false", lang: shippedLang, recordEdit: true},
+		{name: "error=true", lang: noErrReuseLang, oldHasError: true, recordEdit: true, reason: "ccore_fresh"},
+		{name: "error=true/err_reuse=true", lang: shippedLang, oldHasError: true, recordEdit: true},
+		{name: "missing_edit", lang: shippedLang, reason: "missing_edit_for_length_change"},
 	}
 	for _, useOptions := range []bool{false, true} {
 		for _, tc := range cases {
 			t.Run(fmt.Sprintf("options=%t/%s", useOptions, tc.name), func(t *testing.T) {
-				p := ccoreRouteParser(lang)
+				p := ccoreRouteParser(tc.lang)
 				src := ccoreJSONSource(300)
 				if tc.oldHasError {
 					src, _ = ccoreInsert(src, 20, '}')
