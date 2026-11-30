@@ -272,14 +272,6 @@
 1	parser_retry.go|switch|xml
 2	parser_reuse_budget.go|compare|dart
 1	parser_tables.go|compare|typescript
-6	parsercore_c4_analyzer.go|compare-dynamic|language.Name
-1	parsercore_c4_analyzer.go|map-index|language.Name
-6	parsercore_c4_program.go|compare-dynamic|language.Name
-1	parsercore_c4_program.go|map-index|language.Name
-1	parsercore_phase0_driver.go|compare|GoExternalScanner
-4	parsercore_phase0_driver.go|map-index|language.Name
-1	parsercore_phase0_driver.go|map|markdown_inline
-1	parsercore_phase0_selected_query.go|compare-dynamic|language.Name
 1	result_compat_elision.go|map-index|language.Name
 2	token_invariant_dependency.go|compare|go
 1	token_invariant_dependency.go|compare|julia
