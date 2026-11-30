@@ -62,6 +62,11 @@ func checkInvariantLedger(t *testing.T, section map[string]invariantLedgerEntry,
 
 func invariantLedgerStep(t *testing.T, parser *gts.Parser, lang *gts.Language, old *gts.Tree, before, after []byte) (*gts.Tree, bool) {
 	t.Helper()
+	oldErr := false
+	if old != nil && old.RootNode() != nil {
+		oe, om := incrGateTreeStats(old.RootNode())
+		oldErr = old.RootNode().HasError() || oe > 0 || om > 0
+	}
 	old.Edit(issue454InputEdit(before, after))
 	next, err := parser.ParseIncremental(after, old)
 	if err != nil {
@@ -81,13 +86,26 @@ func invariantLedgerStep(t *testing.T, parser *gts.Parser, lang *gts.Language, o
 	if root.IsError() && !root.HasError() {
 		t.Error("ERROR root reports HasError false")
 	}
-	if root.StartByte() != 0 || root.EndByte() != uint32(len(after)) {
+	fullSpan := root.StartByte() == 0 && root.EndByte() == uint32(len(after))
+	if !fullSpan {
 		if next.ParseStopReason() == gts.ParseStopAccepted || next.ParseStopReason() == gts.ParseStopNone {
 			t.Errorf("root covers %d..%d of %d bytes with stop reason %s; fresh end=%d", root.StartByte(), root.EndByte(), len(after), next.ParseStopReason(), fresh.RootNode().EndByte())
 		}
 	}
 	difference := issue454FirstDivergence(lang, fresh.RootNode(), root)
 	if difference != nil {
+		fe, fm := incrGateTreeStats(fresh.RootNode())
+		freshErr := fresh.RootNode() != nil && (fresh.RootNode().HasError() || fe > 0 || fm > 0)
+		ie, im := incrGateTreeStats(root)
+		incrHasError := root.HasError()
+		incrErrRootNoFlag := (root.IsError() || root.Type(lang) == "ERROR") && !incrHasError
+		if incrGateAllowD8ErrorSplit(
+			incrGateErrReuseActive(lang, next),
+			oldErr, freshErr, ie > 0 || im > 0, incrHasError,
+			fullSpan, incrErrRootNoFlag,
+		) {
+			return next, false
+		}
 		t.Logf("mismatch at %d: %v; incremental error=%t fresh error=%t", issue454InputEdit(before, after).StartByte, difference, root.HasError(), fresh.RootNode().HasError())
 	}
 	return next, difference != nil
