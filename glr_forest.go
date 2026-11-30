@@ -5066,6 +5066,14 @@ func (fr *forestReducer) visit(children []stackEntry, childScore int, popTo *gss
 		return
 	}
 	start := len(fr.emitChildren)
+	// Extra nodes can make each path much longer than the grammar's child
+	// count. Bound the copies for the whole reduction before growing the
+	// buffer. The step and visit limits bound the number of paths.
+	if len(children) > forestReducerMaxRetainedElements-start {
+		fr.capped = true
+		fr.capReason = "reduce-scratch-cap"
+		return
+	}
 	fr.emitChildren = append(fr.emitChildren, children...)
 	fr.emits = append(fr.emits, forestReduceEmit{
 		childStart: start,
