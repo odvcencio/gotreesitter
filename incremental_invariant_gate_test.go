@@ -60,6 +60,7 @@ import (
 	gts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 	"github.com/odvcencio/gotreesitter/internal/benchfixtures"
+	"github.com/odvcencio/gotreesitter/internal/ccore/certified"
 )
 
 // incrGateCorpusEntry describes one curated corpus file swept by the gate.
@@ -267,8 +268,8 @@ func testIncrementalInvariantGateLanguage(t *testing.T, language string) {
 			swept[entry.language] = true
 			sweptMu.Unlock()
 			stats := runIncrGateSweep(t, entry, index, matched, &matchedMu)
-			t.Logf("sites=%d fullSpan=%d freshClean=%d divergent(freshClean-scoped)=%d newUnlisted=%d",
-				stats.totalSites, stats.fullSpanSites, stats.cleanSites, stats.divergentSites, len(stats.unlisted))
+			t.Logf("sites=%d fullSpan=%d freshClean=%d d8ErrorSplits=%d divergent(freshClean-scoped)=%d newUnlisted=%d",
+				stats.totalSites, stats.fullSpanSites, stats.cleanSites, stats.d8ErrorSplits, stats.divergentSites, len(stats.unlisted))
 			for _, u := range stats.unlisted {
 				t.Errorf("%s", u)
 			}
@@ -310,8 +311,58 @@ func testIncrementalInvariantGateLanguage(t *testing.T, language string) {
 }
 
 type incrGateStats struct {
-	totalSites, fullSpanSites, cleanSites, divergentSites int
-	unlisted                                              []string
+	totalSites, fullSpanSites, cleanSites, d8ErrorSplits, divergentSites int
+	unlisted                                                             []string
+}
+
+// incrGateErrReuseActive reports whether incr was produced by internal/ccore
+// for a grammar whose certificate enables ErrReuse (D8 error-tree split).
+func incrGateErrReuseActive(lang *gts.Language, incr *gts.Tree) bool {
+	if lang == nil || incr == nil || !gts.CcoreTestFromCore(incr) {
+		return false
+	}
+	sha, ok := lang.GrammarBlobSHA256()
+	if !ok {
+		return false
+	}
+	cert, hasCert := certified.Blobs[sha]
+	return hasCert && cert.Modes&certified.ErrReuse != 0
+}
+
+// incrGateAllowD8ErrorSplit reports whether a structural difference between an
+// incremental parse and a fresh parse falls under D8's ErrReuse split rule
+// (docs/v1-design.md). Under D8, when a grammar is certified with ErrReuse and
+// either the old tree or the incremental/fresh result carries an error, pinned
+// C's incremental and fresh results can legitimately differ, and cgo_harness
+// verifies Go == pinned C for both.
+//
+// This helper fails closed on every non-D8 condition:
+//   - errReuse == false (non-ErrReuse grammar or legacy route): always false.
+//   - clean step (!oldErr && !freshErr && !incrErr): always false so silent
+//     corruption on clean trees still hard-fails.
+//   - silent error node in incremental result (incrHasErrorNode && !incrHasError):
+//     always false.
+//   - truncated incremental root (!incrFullSpan) or ERROR root without HasError():
+//     always false.
+func incrGateAllowD8ErrorSplit(
+	errReuse bool,
+	oldErr, freshErr, incrHasErrorNode, incrHasError bool,
+	incrFullSpan, incrErrorRootWithoutHasError bool,
+) bool {
+	if !errReuse {
+		return false
+	}
+	incrErr := incrHasErrorNode || incrHasError
+	if !oldErr && !freshErr && !incrErr {
+		return false
+	}
+	if incrHasErrorNode && !incrHasError {
+		return false
+	}
+	if !incrFullSpan || incrErrorRootWithoutHasError {
+		return false
+	}
+	return true
 }
 
 func runIncrGateSweep(
@@ -357,6 +408,8 @@ func runIncrGateSweep(
 	if baseline == nil || baseline.RootNode() == nil {
 		t.Fatalf("baseline fresh parse of %s failed", entry.path)
 	}
+	baseErr, baseMiss := incrGateTreeStats(baseline.RootNode())
+	oldErr := baseline.RootNode().HasError() || baseErr > 0 || baseMiss > 0
 
 	stride := entry.stride
 	if stride < 1 {
@@ -402,6 +455,20 @@ func runIncrGateSweep(
 			d := incrGateFirstDivergence(lang, fresh.RootNode(), incr.RootNode(), nil)
 			if d == nil {
 				continue // genuinely identical -- the invariant holds here
+			}
+			ie, im := incrGateTreeStats(incr.RootNode())
+			incrRoot := incr.RootNode()
+			incrHasError := incrRoot.HasError()
+			incrFullSpan := incrRoot.StartByte() == 0 && int(incrRoot.EndByte()) == len(edited)
+			incrErrRootNoFlag := (incrRoot.IsError() || incrRoot.Type(lang) == "ERROR") && !incrHasError
+			freshErr := fresh.RootNode().HasError()
+			if incrGateAllowD8ErrorSplit(
+				incrGateErrReuseActive(lang, incr),
+				oldErr, freshErr, ie > 0 || im > 0, incrHasError,
+				incrFullSpan, incrErrRootNoFlag,
+			) {
+				stats.d8ErrorSplits++
+				continue // D8 ErrReuse error-tree split; cgo_harness verifies Go == pinned C
 			}
 			stats.divergentSites++
 
@@ -734,6 +801,154 @@ func assertV1InvariantTree(t *testing.T, phase string, tree *gts.Tree, lang *gts
 		stop := tree.ParseRuntime().StopReason
 		if stop == "" || stop == gts.ParseStopAccepted {
 			t.Fatalf("%s root ends at %d of %d bytes without an explanatory stop reason (%q)", phase, root.EndByte(), len(source), stop)
+		}
+	}
+}
+
+func TestIncrGateAllowD8ErrorSplit(t *testing.T) {
+	cases := []struct {
+		name                         string
+		errReuse                     bool
+		oldErr                       bool
+		freshErr                     bool
+		incrHasErrorNode             bool
+		incrHasError                 bool
+		incrFullSpan                 bool
+		incrErrorRootWithoutHasError bool
+		want                         bool
+	}{
+		{
+			name:             "errreuse clean-to-error incremental split passes D8",
+			errReuse:         true,
+			incrHasErrorNode: true,
+			incrHasError:     true,
+			incrFullSpan:     true,
+			want:             true,
+		},
+		{
+			name:             "errreuse error-to-error incremental split passes D8",
+			errReuse:         true,
+			oldErr:           true,
+			freshErr:         true,
+			incrHasErrorNode: true,
+			incrHasError:     true,
+			incrFullSpan:     true,
+			want:             true,
+		},
+		{
+			name:         "errreuse error-to-clean repair split passes D8",
+			errReuse:     true,
+			oldErr:       true,
+			incrFullSpan: true,
+			want:         true,
+		},
+		{
+			name:             "non-errreuse clean-to-error divergence must fail",
+			errReuse:         false,
+			incrHasErrorNode: true,
+			incrHasError:     true,
+			incrFullSpan:     true,
+			want:             false,
+		},
+		{
+			name:             "non-errreuse error-to-error divergence must fail",
+			errReuse:         false,
+			oldErr:           true,
+			freshErr:         true,
+			incrHasErrorNode: true,
+			incrHasError:     true,
+			incrFullSpan:     true,
+			want:             false,
+		},
+		{
+			name:         "errreuse clean-to-clean silent corruption must fail",
+			errReuse:     true,
+			incrFullSpan: true,
+			want:         false,
+		},
+		{
+			name:             "errreuse silent error node without HasError must fail",
+			errReuse:         true,
+			incrHasErrorNode: true,
+			incrHasError:     false,
+			incrFullSpan:     true,
+			want:             false,
+		},
+		{
+			name:             "errreuse truncated incremental tree must fail",
+			errReuse:         true,
+			incrHasErrorNode: true,
+			incrHasError:     true,
+			incrFullSpan:     false,
+			want:             false,
+		},
+		{
+			name:                         "errreuse ERROR root without HasError must fail",
+			errReuse:                     true,
+			oldErr:                       true,
+			incrHasErrorNode:             false,
+			incrHasError:                 false,
+			incrFullSpan:                 true,
+			incrErrorRootWithoutHasError: true,
+			want:                         false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := incrGateAllowD8ErrorSplit(
+				tc.errReuse,
+				tc.oldErr, tc.freshErr, tc.incrHasErrorNode, tc.incrHasError,
+				tc.incrFullSpan, tc.incrErrorRootWithoutHasError,
+			)
+			if got != tc.want {
+				t.Fatalf("incrGateAllowD8ErrorSplit(%+v) = %t, want %t", tc, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestIncrGateErrReuseActive(t *testing.T) {
+	jsonLang := grammars.JsonLanguage()
+	src := []byte(`{"a": 1}`)
+
+	coreP := gts.NewParser(jsonLang)
+	coreTree, err := coreP.Parse(src)
+	if err != nil || coreTree == nil {
+		t.Fatalf("core json parse: %v", err)
+	}
+	defer coreTree.Release()
+	if !incrGateErrReuseActive(jsonLang, coreTree) {
+		t.Fatalf("expected ErrReuse active for ccore-served json tree")
+	}
+
+	legacyP := gts.NewParser(jsonLang)
+	legacyP.SetAdmissionCandidateRoute(false)
+	legacyTree, err := legacyP.Parse(src)
+	if err != nil || legacyTree == nil {
+		t.Fatalf("legacy json parse: %v", err)
+	}
+	defer legacyTree.Release()
+	if incrGateErrReuseActive(jsonLang, legacyTree) {
+		t.Fatalf("expected ErrReuse inactive for legacy-served json tree")
+	}
+
+	if incrGateErrReuseActive(nil, coreTree) || incrGateErrReuseActive(jsonLang, nil) {
+		t.Fatalf("expected ErrReuse inactive for nil inputs")
+	}
+
+	// Verify a certified grammar without ErrReuse returns false even when served by ccore.
+	makeLang := grammars.MakeLanguage()
+	if sha, ok := makeLang.GrammarBlobSHA256(); ok {
+		if cert, has := certified.Blobs[sha]; has && cert.Modes&certified.ErrReuse == 0 {
+			mp := gts.NewParser(makeLang)
+			mt, err := mp.Parse([]byte("all:\n\techo ok\n"))
+			if err != nil || mt == nil {
+				t.Fatalf("make parse: %v", err)
+			}
+			defer mt.Release()
+			if incrGateErrReuseActive(makeLang, mt) {
+				t.Fatalf("expected ErrReuse inactive for non-ErrReuse certified grammar make")
+			}
 		}
 	}
 }

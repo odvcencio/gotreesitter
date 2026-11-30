@@ -27,6 +27,7 @@ import (
 	g "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
 	"github.com/odvcencio/gotreesitter/internal/ccore/bind/bindtest"
+	"github.com/odvcencio/gotreesitter/internal/ccore/certified"
 	sitter "github.com/tree-sitter/go-tree-sitter"
 )
 
@@ -307,7 +308,7 @@ func b7CountCell(t *testing.T, lang, size, class string, gl *g.Language, cl *sit
 	_, _, views1 := bind.ViewCounters()
 	shortcutDelta := views1["shortcut_reparses"] - views0["shortcut_reparses"]
 	shortcut := shortcutDelta == 1
-	wantShortcut := ccoreViewsEnabled() && class == "same"
+	wantShortcut := b7WantShortcut(gl, ccoreViewsEnabled(), class)
 	if shortcutDelta < 0 || shortcutDelta > 1 || shortcut != wantShortcut {
 		t.Errorf("%s/%s/%s: shortcut reparses=%d, want %t", lang, size, class, shortcutDelta, wantShortcut)
 	}
@@ -846,5 +847,114 @@ func TestCcoreTSXOrdinaryEditPreservesParseState(t *testing.T) {
 	if want := opC.ParseState(); want == initialState || uint16(op.PreGotoState()) != want {
 		t.Fatalf("less-than pre-goto state %d, pinned incremental C %d, initial C %d",
 			op.PreGotoState(), want, initialState)
+	}
+}
+
+// b7WantShortcutForCert mirrors ccore_bind.go's shortcut qualification check so
+// TestCcoreB7Counters expects a shortcut reparse iff views are on, the edit is
+// same-length, and the grammar's certificate policy qualifies for shortcut reuse.
+func b7WantShortcutForCert(viewsOn bool, class string, cert certified.Cert, hasCert bool) bool {
+	if !viewsOn || class != "same" {
+		return false
+	}
+	if !hasCert {
+		return true
+	}
+	switch cert.Shortcut {
+	case certified.ShortcutOrdinary:
+		return false
+	case certified.ShortcutTokenStable:
+		return true
+	case certified.ShortcutDefault:
+		return cert.Modes&certified.Forest == 0
+	default:
+		return false
+	}
+}
+
+func b7WantShortcut(gl *g.Language, viewsOn bool, class string) bool {
+	if gl == nil {
+		return b7WantShortcutForCert(viewsOn, class, certified.Cert{}, false)
+	}
+	sha, ok := gl.GrammarBlobSHA256()
+	if !ok {
+		return b7WantShortcutForCert(viewsOn, class, certified.Cert{}, false)
+	}
+	cert, hasCert := certified.Blobs[sha]
+	return b7WantShortcutForCert(viewsOn, class, cert, hasCert)
+}
+
+func TestB7WantShortcutForCert(t *testing.T) {
+	cases := []struct {
+		name    string
+		viewsOn bool
+		class   string
+		cert    certified.Cert
+		hasCert bool
+		want    bool
+	}{
+		{
+			name:    "uncertified test cert same-length with views",
+			viewsOn: true,
+			class:   "same",
+			hasCert: false,
+			want:    true,
+		},
+		{
+			name:    "default policy without forest",
+			viewsOn: true,
+			class:   "same",
+			cert:    certified.Cert{Modes: certified.Fresh | certified.Recover | certified.Incr | certified.ErrReuse, Shortcut: certified.ShortcutDefault},
+			hasCert: true,
+			want:    true,
+		},
+		{
+			name:    "default policy with forest disables shortcut",
+			viewsOn: true,
+			class:   "same",
+			cert:    certified.Cert{Modes: certified.Fresh | certified.Recover | certified.Incr | certified.Forest, Shortcut: certified.ShortcutDefault},
+			hasCert: true,
+			want:    false,
+		},
+		{
+			name:    "ordinary policy disables shortcut",
+			viewsOn: true,
+			class:   "same",
+			cert:    certified.Cert{Modes: certified.Fresh | certified.Recover | certified.Scan | certified.Incr | certified.Ranges | certified.ErrReuse, Shortcut: certified.ShortcutOrdinary},
+			hasCert: true,
+			want:    false,
+		},
+		{
+			name:    "token-stable policy enables shortcut even with forest",
+			viewsOn: true,
+			class:   "same",
+			cert:    certified.Cert{Modes: certified.Fresh | certified.Recover | certified.Incr | certified.Forest, Shortcut: certified.ShortcutTokenStable},
+			hasCert: true,
+			want:    true,
+		},
+		{
+			name:    "views off disables shortcut",
+			viewsOn: false,
+			class:   "same",
+			cert:    certified.Cert{Modes: certified.Fresh | certified.Recover | certified.Incr, Shortcut: certified.ShortcutTokenStable},
+			hasCert: true,
+			want:    false,
+		},
+		{
+			name:    "non-same-length edit disables shortcut",
+			viewsOn: true,
+			class:   "insert",
+			cert:    certified.Cert{Modes: certified.Fresh | certified.Recover | certified.Incr, Shortcut: certified.ShortcutDefault},
+			hasCert: true,
+			want:    false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := b7WantShortcutForCert(tc.viewsOn, tc.class, tc.cert, tc.hasCert); got != tc.want {
+				t.Fatalf("b7WantShortcutForCert(%t, %q, %+v, %t) = %t, want %t",
+					tc.viewsOn, tc.class, tc.cert, tc.hasCert, got, tc.want)
+			}
+		})
 	}
 }
