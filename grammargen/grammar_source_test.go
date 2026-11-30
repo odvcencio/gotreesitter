@@ -250,9 +250,9 @@ func TestImportedKotlinSwiftGrammarConstructors(t *testing.T) {
 	if swift.Name != "swift" {
 		t.Fatalf("SwiftGrammar().Name = %q, want swift", swift.Name)
 	}
-	// Match the grammar locked at 171fa3bc343233fe07f5e17205aaada33d778825.
-	if len(swift.Rules) != 309 {
-		t.Fatalf("SwiftGrammar rule count = %d, want 309", len(swift.Rules))
+	// Match the grammar locked at 00bbb0a2550f8bc0023a2a4992922d51ae045626.
+	if len(swift.Rules) != 306 {
+		t.Fatalf("SwiftGrammar rule count = %d, want 306", len(swift.Rules))
 	}
 	if got, want := externalRuleNames(swift), []string{
 		"multiline_comment",

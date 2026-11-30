@@ -11,7 +11,7 @@ import (
 )
 
 // BlobSHA256 identifies the packaged grammar artifact.
-const BlobSHA256 = "a5471f53d6ca265fbbaac657cbe4f7763e2ff5667786ed8d26355f1ea9b99a35"
+const BlobSHA256 = "7922ae72cf986543dd5d782d6971652cc3821804d899f699e9a9fbd71a271fb9"
 
 func init() { ; grammarruntime.RegisterBlob("verilog", grammarblobs.Verilog) }
 

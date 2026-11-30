@@ -3,6 +3,8 @@
 package grammarruntime
 
 import (
+	"unicode"
+
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
@@ -52,7 +54,7 @@ var cmakeDefaultSymTable = [cmakeTokenCount]gotreesitter.Symbol{
 var cmakeExternalScannerSpec = ExternalScannerSpec{
 	Language:       "cmake",
 	UpstreamRepo:   "https://github.com/uyha/tree-sitter-cmake",
-	UpstreamCommit: "58993af75218bc99a1f5a04c832a5937e7c422cb",
+	UpstreamCommit: "c42f2fe007533b9ee9cee6d841527854cfabb96a",
 	SourceFiles: []ExternalScannerSourceFile{
 		{Path: "src/grammar.json", SHA256: "c449fc074b4bbc42dd681edf83259974acbf4b4e74461e69d2f8149a36eff723"},
 		{Path: "src/scanner.c", SHA256: "10e6fb30e7df09585f115ba385951e22b8179bc7f830478f57d42d82c7c79ce3"},
@@ -70,8 +72,7 @@ var cmakeExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(cmakeExternalScannerSpec)
-	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls); no mode.
-	scanmode.RegisterScanner(CmakeExternalScanner{}, (*cmakeState)(nil), false, func(v any) (any, []byte, bool) {
+	scanmode.RegisterScanner(CmakeExternalScanner{}, (*cmakeState)(nil), true, func(v any) (any, []byte, bool) {
 		s := v.(CmakeExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
@@ -85,6 +86,7 @@ func init() {
 // unsigned bracket level and the enum TokenType of the last bracket token.
 // C stores the enum as a 4-byte int, so the saved state is 8 bytes.
 type cmakeState struct {
+	scanmode.Flag
 	level uint32
 	token uint32
 }
@@ -127,11 +129,7 @@ func (s CmakeExternalScanner) symbolTable() *[cmakeTokenCount]gotreesitter.Symbo
 }
 
 // Create ports tree_sitter_cmake_external_scanner_create (C/src/scanner.c:108-110).
-// C allocates the payload with ts_malloc and never initializes it, so its first
-// token is whatever the heap held. A payload that no scan has touched is zero in
-// the pinned C scanner's fresh-heap runs, which is also BRACKET_ARGUMENT_OPEN;
-// the port starts from zero as well. A recycled heap chunk gives C a different,
-// unpredictable token that a port cannot copy.
+// The pinned scanner zeroes both fields. The zero token is BRACKET_ARGUMENT_OPEN.
 func (CmakeExternalScanner) Create() any                    { return &cmakeState{} }
 func (CmakeExternalScanner) Destroy(payload any)            {}
 func (CmakeExternalScanner) SupportsIncrementalReuse() bool { return true }
@@ -171,7 +169,8 @@ func (CmakeExternalScanner) Serialize(payload any, buf []byte) int {
 
 // Deserialize ports tree_sitter_cmake_external_scanner_deserialize
 // (C/src/scanner.c:122-131): a buffer of exactly STATE_SIZE bytes is copied
-// whole; any other length resets only the level and leaves the token as it was.
+// whole. With any other length, C clears the level and keeps the token.
+// The public scanner clears both fields to restore its initial state.
 func (CmakeExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*cmakeState)
 	if len(buf) == cmakeStateSize {
@@ -180,6 +179,9 @@ func (CmakeExternalScanner) Deserialize(payload any, buf []byte) {
 		return
 	}
 	s.level = 0
+	if !s.On() {
+		s.token = 0
+	}
 }
 
 func (s CmakeExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
@@ -201,7 +203,11 @@ func (s CmakeExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexe
 	syms := s.symbolTable()
 
 	// skip_wspace (C/src/scanner.c:28-32)
-	for cmakeIsSpace(lexer.Lookahead()) {
+	isSpace := unicode.IsSpace
+	if state.On() {
+		isSpace = cmakeIsSpace
+	}
+	for isSpace(lexer.Lookahead()) {
 		lexer.Advance(true)
 	}
 

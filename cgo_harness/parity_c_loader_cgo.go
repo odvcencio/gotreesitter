@@ -1295,15 +1295,7 @@ func resolveParserSourceWithCapture(entry parityLockEntry, repoDir string) (stri
 		// Some repos don't commit parser.c. Try regenerating first, then fall
 		// back to a repo-wide search.
 		regenerated = true
-		if version, ok := parityPinnedGenerators[entry.Name]; ok {
-			// No fallback to the generator on PATH: a parser.c from another
-			// version would be a different oracle.
-			if err := generateParserWithPinnedCLI(repoDir, srcDir, version); err != nil {
-				return "", "", regenerated, err
-			}
-		} else {
-			_ = regenerateParserSource(repoDir, srcDir)
-		}
+		_ = regenerateParserSource(repoDir, srcDir)
 		if _, err := os.Stat(parserPath); err != nil {
 			found, findErr := findParserC(repoDir)
 			if findErr != nil {
@@ -1341,37 +1333,6 @@ func resolveParserSourceWithCapture(entry parityLockEntry, repoDir string) (stri
 	}
 
 	return srcDir, parserPath, regenerated, nil
-}
-
-// parityPinnedGenerators names the grammars whose pinned commit holds no
-// parser.c and whose C oracle is written from the pinned src/grammar.json by
-// one release of the unmodified tree-sitter generator: the newest release when
-// the grammar was pinned. The release is built into the parity image under
-// /opt/tree-sitter-cli/<version> (cgo_harness/docker/Dockerfile).
-var parityPinnedGenerators = map[string]string{
-	"swift": "0.27.2",
-}
-
-// generateParserWithPinnedCLI writes parser.c and tree_sitter/parser.h into
-// srcDir from srcDir/grammar.json with the generator release `version`, at
-// the newest ABI the harness reads.
-func generateParserWithPinnedCLI(repoDir, srcDir, version string) error {
-	root := os.Getenv("PARITY_TREE_SITTER_ROOT")
-	if root == "" {
-		root = "/opt/tree-sitter-cli"
-	}
-	bin := filepath.Join(root, version, "bin", "tree-sitter")
-	if _, err := os.Stat(bin); err != nil {
-		return fmt.Errorf("tree-sitter %s is not installed at %s (rebuild the parity image): %w", version, bin, err)
-	}
-	grammarRoot, err := findGrammarRoot(repoDir, srcDir)
-	if err != nil {
-		grammarRoot = filepath.Dir(srcDir)
-	}
-	if out, err := exec.Command(bin, "--version").CombinedOutput(); err != nil || !strings.Contains(string(out), "tree-sitter "+version) {
-		return fmt.Errorf("%s --version = %q (%v), want tree-sitter %s", bin, strings.TrimSpace(string(out)), err, version)
-	}
-	return runCommand(grammarRoot, bin, "generate", "--abi", strconv.Itoa(parityGenerateABI), "-o", srcDir, filepath.Join(srcDir, "grammar.json"))
 }
 
 func regenerateParserSource(repoDir, hintDir string) error {

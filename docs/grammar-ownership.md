@@ -235,34 +235,15 @@ tree-sitter C parser for 25 regex-pattern samples.
 ## Swift ownership
 
 Swift is Tier 1 and Own. Its canonical grammar source is
-[swift_grammar.go](../grammargen/swift_grammar.go), the text of
-tree-sitter-swift's `grammar.json` (`swiftUpstreamGrammar()`, emitted with
-`cmd/grammargen`), with no change of its own. `SwiftGrammar()` in
-[swift_tablebuild.go](../grammargen/swift_tablebuild.go) adds only the table
-builder and the grammar version. Its canonical external scanner is
-[swift_scanner.go](../grammars/runtime/swift_scanner.go), a port of the
-pinned `src/scanner.c`.
+[swift_grammar.go](../grammargen/swift_grammar.go). Its canonical external
+scanner is [swift_scanner.go](../grammars/runtime/swift_scanner.go).
 
-The pinned upstream commit is `171fa3bc343233fe07f5e17205aaada33d778825`
-(release 0.7.4) of
+The pinned upstream commit is `00bbb0a2550f8bc0023a2a4992922d51ae045626` of
 [alex-pinkus/tree-sitter-swift](https://github.com/alex-pinkus/tree-sitter-swift),
 MIT license, matching `grammars/languages.lock`'s `swift` entry.
 `tree-sitter/tree-sitter-swift` is the abandoned upstream origin.
 `alex-pinkus/tree-sitter-swift` is the actively maintained fork gotreesitter
 follows. See `CHANGELOG.md` for the switch.
-
-That commit holds `src/grammar.json` and `src/node-types.json` but no
-`parser.c`. The C oracle is `src/parser.c` as the unmodified tree-sitter
-generator writes it from `src/grammar.json`, at ABI 15: release v0.27.2, the
-newest at the pin (v0.27.1 writes the same file; v0.27.2 differs from v0.27.1
-only in how it merges states of a grammar with reserved words, and Swift has
-none). The parity image builds both releases from their crates.io source under
-`/opt/tree-sitter-cli/<version>`, and `cgo_harness/parity_c_loader_cgo.go`
-(`parityPinnedGenerators`) selects v0.27.2 for Swift. The shipped blob is built
-by `internal/tablebuild` (the recipe field `Grammar.TableBuilder`), the port
-of the generator's table builder, and its tables equal that `parser.c`: 11,522
-states, 567 symbols, 222 tokens, 274 production ids, 47 fields, 34 external
-tokens.
 
 Regenerate the blob with:
 
@@ -270,31 +251,22 @@ Regenerate the blob with:
 go run ./cmd/grammargen -bin grammars/grammar_blobs/swift.bin swift
 ```
 
-The builder has no `-lr-split` option, and `cmd/grammargen` fails if you pass
-it for Swift.
-
-Regenerate the reference set that `internal/tablebuild/testdata/swift` was
-written from (inside the parity image):
-
-```sh
-bash cgo_harness/docker/tablebuild_reference.sh swift --also-cli 0.27.2
-```
+Do not pass `-lr-split` for Swift: it regresses the real-corpus board on the
+current grammar (see `grammargen/blob_reproducibility_test.go`, which pins
+`lrSplit: false` for swift). The shipped `swift.bin` comes from that plain recipe.
 
 Run the focused evidence with:
 
 ```sh
-go test ./grammargen -run '^(TestSwiftGrammarEqualsPinnedGrammarJSON|TestSwiftBlobEqualsPinnedTables)$' -count=1
 go test ./grammargen -run '^TestGrammargenOwnedBlobsAreReproducible$/^swift$' -count=1
 go test ./grammars -run '^TestGrammargenBlobProvenance$/^swift$' -count=1
-go test ./internal/tablebuild -run '^(TestL1|TestL2|TestL3|TestL4|TestL5)$' -count=1
 bash cgo_harness/docker/run_single_grammar_parity.sh swift
 ```
 
-`TestSwiftGrammarEqualsPinnedGrammarJSON` (layer L0) requires the exported
-grammar to equal the pinned `grammar.json`. `TestSwiftBlobEqualsPinnedTables`
-(layer L6) requires the blob to decode to a `Language` equal to the one that
-`cmd/ts2go` reads from the generator's `parser.c`. The Docker suite compares
-tree shape, spans, fields, and node names against the tree-sitter C parser.
+`TestGrammargenOwnedBlobsAreReproducible` requires the regenerated blob to
+decode to the same `*gotreesitter.Language` as the shipped blob. The Docker
+suite compares tree shape, spans, fields, and node names against the
+tree-sitter C parser.
 
 ## Change and release gate
 

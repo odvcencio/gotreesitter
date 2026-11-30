@@ -1,76 +1,69 @@
 package grammarruntime
 
 import (
+	"bytes"
 	"testing"
+
+	gotreesitter "github.com/odvcencio/gotreesitter"
 )
 
-// The scanner keeps one value, the hash count of the raw string it is in
-// (C/scanner.c:275-277), and its checkpoint is that value in four bytes,
-// most significant first (C/scanner.c:299-307).
 func TestSwiftExternalScannerCheckpointRoundTrip(t *testing.T) {
 	scanner := SwiftExternalScanner{}
-	if !scanner.UsesExternalScannerCheckpoints() {
+	checkpointed, ok := any(scanner).(interface {
+		UsesExternalScannerCheckpoints() bool
+	})
+	if !ok || !checkpointed.UsesExternalScannerCheckpoints() {
 		t.Fatal("Swift scanner does not advertise complete checkpoints")
 	}
 
-	// Counts whose four bytes are all under 0x80 come back unchanged.
-	for _, count := range []uint32{0, 1, 17, 127, 0x7f7f7f7f} {
-		original := &swtScannerState{ongoingRawStrHashCount: count}
-		buf := make([]byte, 1024)
-		if got := scanner.Serialize(original, buf); got != 4 {
-			t.Fatalf("count %d: serialized checkpoint bytes = %d, want 4 (also for count 0: a zero length means no checkpoint)", count, got)
-		}
-		want := []byte{byte(count >> 24), byte(count >> 16), byte(count >> 8), byte(count)}
-		if string(buf[:4]) != string(want) {
-			t.Fatalf("count %d: checkpoint = %v, want %v", count, buf[:4], want)
-		}
-		restored := &swtScannerState{ongoingRawStrHashCount: 99}
-		scanner.Deserialize(restored, buf[:4])
-		if *restored != *original {
-			t.Fatalf("count %d: restored scanner state = %+v, want %+v", count, *restored, *original)
-		}
+	original := &swtScannerState{
+		ongoingRawStrHashCount: 17,
+		carriedPreviousRune:    '\u03bb',
+		carriedPreviousValid:   true,
+	}
+	buf := make([]byte, 9)
+	if got := scanner.Serialize(original, buf); got != len(buf) {
+		t.Fatalf("serialized checkpoint bytes = %d, want %d", got, len(buf))
+	}
+
+	restored := &swtScannerState{
+		ongoingRawStrHashCount: 99,
+		carriedPreviousRune:    'x',
+		carriedPreviousValid:   true,
+	}
+	scanner.Deserialize(restored, buf)
+	if *restored != *original {
+		t.Fatalf("restored scanner state = %+v, want %+v", *restored, *original)
+	}
+
+	scanner.Deserialize(restored, nil)
+	if *restored != (swtScannerState{}) {
+		t.Fatalf("empty checkpoint did not clear scanner state: %+v", *restored)
 	}
 }
 
-// C reads the bytes of a saved state as signed `char` (C/scanner.c:316-321 on
-// x86-64): a byte of 0x80 or more sets every bit above its own position, so a
-// count of 200 comes back as 0xffffffc8. The port keeps that.
-func TestSwiftExternalScannerDeserializeSignedBytes(t *testing.T) {
+func TestSwiftExternalScannerFailedScanMutatesCarryCheckpoint(t *testing.T) {
 	scanner := SwiftExternalScanner{}
-	for _, tc := range []struct {
-		payload []byte
-		want    uint32
-	}{
-		{[]byte{0, 0, 0, 200}, 0xffffffc8},
-		{[]byte{0, 0, 0x80, 1}, 0xffff8001},
-		{[]byte{0, 0x80, 0, 1}, 0xff800001},
-		{[]byte{0xf9, 0x04, 0x6e, 0xfa}, 0xfffffffa},
-		{[]byte{0x80, 0, 0, 0}, 0x80000000},
-	} {
-		state := &swtScannerState{}
-		scanner.Deserialize(state, tc.payload)
-		if state.ongoingRawStrHashCount != tc.want {
-			t.Fatalf("payload %x gave %#x, want %#x", tc.payload, state.ongoingRawStrHashCount, tc.want)
-		}
+	state := &swtScannerState{
+		carriedPreviousRune:  'x',
+		carriedPreviousValid: true,
 	}
-}
+	start := make([]byte, 9)
+	if got := scanner.Serialize(state, start); got != len(start) {
+		t.Fatalf("start checkpoint bytes = %d, want %d", got, len(start))
+	}
 
-// A payload under four bytes leaves the state as it is (C/scanner.c:314-316),
-// and a longer one is read for its first four bytes.
-func TestSwiftExternalScannerDeserializeShortPayload(t *testing.T) {
-	scanner := SwiftExternalScanner{}
-	state := &swtScannerState{ongoingRawStrHashCount: 7}
-	for _, short := range [][]byte{nil, {}, {1}, {0, 0, 9}} {
-		scanner.Deserialize(state, short)
-		if state.ongoingRawStrHashCount != 7 {
-			t.Fatalf("payload %v changed the state to %d", short, state.ongoingRawStrHashCount)
-		}
+	if scanner.Scan(state, &gotreesitter.ExternalLexer{}, make([]bool, swtTokenCount)) {
+		t.Fatal("empty-source scanner produced a token")
 	}
-	scanner.Deserialize(state, []byte{0, 0, 0, 3, 0xff, 0xff})
-	if state.ongoingRawStrHashCount != 3 {
-		t.Fatalf("a payload of six bytes gave %d, want 3", state.ongoingRawStrHashCount)
+	end := make([]byte, 9)
+	if got := scanner.Serialize(state, end); got != len(end) {
+		t.Fatalf("end checkpoint bytes = %d, want %d", got, len(end))
 	}
-	if got := scanner.Serialize(state, make([]byte, 3)); got != 0 {
-		t.Fatalf("a buffer of three bytes took %d bytes", got)
+	if bytes.Equal(start, end) {
+		t.Fatalf("failed scan kept one checkpoint: start=%v end=%v", start, end)
+	}
+	if state.carriedPreviousValid {
+		t.Fatalf("failed scan kept stale carry state: %+v", state)
 	}
 }

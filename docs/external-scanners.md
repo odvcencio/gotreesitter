@@ -348,9 +348,8 @@ numbering, use the public remapper:
 - `FailureStateRetainingExternalScanner` (`RetainsStateOnScanFailure() bool`):
   declare true only when a failed scan changes serialized state that the next
   scan must read. The runtime records that actual end state at an internal
-  token boundary. No built-in scanner uses this route now (Swift's earlier port
-  did, for a carried trivia rune that the pinned C scanner does not have).
-  Retention takes precedence if a scanner reports both failure capabilities. Each
+  token boundary. Swift uses this route for its carried trivia rune. Retention
+  takes precedence if a scanner reports both failure capabilities. Each
   alternate retry starts from the original snapshot. If all retries fail, only
   the terminal failed attempt remains live.
 
@@ -584,7 +583,7 @@ silently widening HTML admission.
 | `squirrel` | certified reuse |
 | `starlark` | fallback (explicit opt-out) |
 | `svelte` | certified reuse |
-| `swift` | bounded reuse (clean old trees) |
+| `swift` | fallback (uncertified) |
 | `tablegen` | certified reuse |
 | `tcl` | certified reuse |
 | `teal` | fallback (uncertified) |

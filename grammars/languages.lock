@@ -16,7 +16,7 @@ python https://github.com/tree-sitter/tree-sitter-python 26855eabccb19c6abf499fb
 ruby https://github.com/tree-sitter/tree-sitter-ruby ad907a69da0c8a4f7a943a7fe012712208da6dee src .rb
 rust https://github.com/tree-sitter/tree-sitter-rust 77a3747266f4d621d0757825e6b11edcbf991ca5 src .rs
 sql https://github.com/m-novikov/tree-sitter-sql 587f30d184b058450be2a2330878210c5f33b3f9 src .sql
-swift https://github.com/alex-pinkus/tree-sitter-swift 171fa3bc343233fe07f5e17205aaada33d778825 src .swift
+swift https://github.com/alex-pinkus/tree-sitter-swift 00bbb0a2550f8bc0023a2a4992922d51ae045626 src .swift
 toml https://github.com/tree-sitter/tree-sitter-toml 342d9be207c2dba869b9967124c679b5e6fd0ebe src .toml
 tsx https://github.com/tree-sitter/tree-sitter-typescript 75b3874edb2dc714fb1fd77a32013d0f8699989f tsx/src .tsx
 typescript https://github.com/tree-sitter/tree-sitter-typescript 75b3874edb2dc714fb1fd77a32013d0f8699989f typescript/src .ts
@@ -30,7 +30,7 @@ nix https://github.com/nix-community/tree-sitter-nix 17f290c8b5104d9aba8a1ba7383
 
 # === top50 correctness lock expansion ===
 c_sharp https://github.com/tree-sitter/tree-sitter-c-sharp 9150f7d56bb47f1a809fa23623f1ba1413e93fa9 src .cs
-cmake https://github.com/uyha/tree-sitter-cmake 58993af75218bc99a1f5a04c832a5937e7c422cb src
+cmake https://github.com/uyha/tree-sitter-cmake c42f2fe007533b9ee9cee6d841527854cfabb96a src
 dart https://github.com/UserNobody14/tree-sitter-dart be07cf7118d3dba06236a3f19541685a68209934 src
 elm https://github.com/elm-tooling/tree-sitter-elm e1e8fea161a1e66f3997855d316be2a43e4e956f src
 erlang https://github.com/WhatsApp/tree-sitter-erlang 6ba4c762eb3065495e3db85697ffeecdf364ce35 src

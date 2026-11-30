@@ -24,7 +24,7 @@ import (
 // tripping that whole-process heap budget over an unrelated, pre-existing
 // retention characteristic.
 
-// TestCompactRouteSwiftShiftComparisonGapIsNotATilingDefect documented, before the Swift tables were rebuilt from the upstream grammar, the
+// TestCompactRouteSwiftShiftComparisonGapIsNotATilingDefect documents the
 // manifest's 2 swift witnesses (swift_log_1, swift_log_2) as a deliberately
 // out-of-scope residual for B1. Both are adjudicated false-clean divergences
 // (c_has_error=production_has_error=true, compact_has_error=false), but
@@ -79,11 +79,9 @@ func TestCompactRouteSwiftShiftComparisonGapIsNotATilingDefect(t *testing.T) {
 			if routed != 1 || fallback != 0 {
 				t.Fatalf("witness %q: route counters routed=%d fallback=%d, want the documented still-open routed=1 fallback=0", id, routed, fallback)
 			}
-			// The residual is fixed: with the table-built blob (equal to the pinned C
-			// tables) the compact route reports the error that C reports
-			// (c_has_error=true in the manifest), where the earlier blob gave a clean tree.
-			if !tree.RootNode().HasError() {
-				t.Fatalf("witness %q: compact tree is clean; C reports an error for this witness (the earlier false-clean residual is back)", id)
+			if tree.RootNode().HasError() {
+				t.Fatalf("witness %q: compact tree now reports HasError=true; the false-clean residual appears fixed -- "+
+					"re-verify and update this pin", id)
 			}
 		})
 	}

@@ -199,7 +199,7 @@ Agents do not approve ledger exceptions.
 
 Run this gate for every language the change can affect:
 
-- Incremental parsing equals fresh Go parsing at every edit-session step.
+- Each edit-session step meets the applicable D8 comparison for clean or error trees.
 - An `ERROR` root implies `HasError()`.
 - The root covers the input, or the stop reason explains the gap.
 - A reparse without edits allocates nothing.

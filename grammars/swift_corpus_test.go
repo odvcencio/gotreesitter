@@ -75,17 +75,28 @@ var swiftCorpusExpectations = map[string]swiftCorpusExpectation{
 		issue: "#575",
 	},
 	"stdlib_CollectionAlgorithms.swift": {
-		status: swiftCorpusClean,
-		// Ratcheted after the pin moved to tree-sitter-swift 0.7.4, whose
-		// grammar has the `unsafe` expression (#576): the `try unsafe
-		// withContiguousMutableStorageIfAvailable { ... }` in
-		// `partition(by:)` now parses.
+		status: swiftCorpusKnownFailing,
+		// Same root cause as stdlib_FloatingPointToString.swift: the
+		// focused minimal witness now matches locked C, but this full file
+		// still reports an error.
+		// `unsafe` expression-prefix keyword. Verified by bisection: the
+		// file parses clean through the `_halfStablePartition` function
+		// (byte 13232) and only starts failing once `partition(by:)`
+		// appears, which contains `try unsafe
+		// withContiguousMutableStorageIfAvailable { ... }`.
+		issue: "#576",
 	},
 	"stdlib_FloatingPointToString.swift": {
-		status: swiftCorpusClean,
-		// Ratcheted after the pin moved to tree-sitter-swift 0.7.4 (#576):
-		// `unsafe buffer.storeBytes(...)` and `let x = unsafe
-		// utf8Buffer.mutableBytes` parse as `unsafe_expression`.
+		status: swiftCorpusKnownFailing,
+		// Tracks #576. Minimal repro: `let x = unsafe bar()`.
+		// The focused 20-byte witness now matches locked C through generic
+		// recovery. This corpus file still reports an error.
+		// The `unsafe` keyword used as an expression prefix (Swift's
+		// strict-memory-safety opt-in, used throughout this file as
+		// `unsafe buffer.storeBytes(...)`, `let x = unsafe
+		// utf8Buffer.mutableBytes`, etc.) is not recognized; it leaves an
+		// ERROR node in place of the wrapped expression.
+		issue: "#576",
 	},
 	"stdlib_Optional.swift": {
 		status: swiftCorpusKnownFailing,

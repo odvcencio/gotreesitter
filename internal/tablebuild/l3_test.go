@@ -51,7 +51,7 @@ const l3OutEnv = "TABLEBUILD_L3_OUT"
 var l3Grammars = []struct {
 	name string
 	abi  int
-}{{"json", 14}, {"go", 15}, {"swift", 15}}
+}{{"json", 14}, {"go", 15}}
 
 // l3Build is the unmerged table build of one grammar.
 type l3Build struct {

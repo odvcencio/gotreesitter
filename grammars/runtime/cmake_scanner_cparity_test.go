@@ -15,7 +15,45 @@ func cmakeMask(idx ...int) []bool {
 	return v
 }
 
-// Reproducers from the pinned C scanner (uyha/tree-sitter-cmake 58993af7,
+func TestCmakeScannerEmptyCheckpointResetsPayload(t *testing.T) {
+	sc := CmakeExternalScanner{}
+	p := sc.Create()
+	r := portScan(sc, p, "#[=[", cmakeMask(cmakeTokBracketComOpen))
+	portWantScan(t, "before reset", r, true, cmakeDefaultSymTable[cmakeTokBracketComOpen], 4)
+	sc.Deserialize(p, nil)
+	r = portScan(sc, p, "abc]]", cmakeMask(cmakeTokBracketArgContent))
+	portWantScan(t, "after reset", r, true, cmakeDefaultSymTable[cmakeTokBracketArgContent], 3)
+}
+
+func TestCmakeScannerWhitespaceBeforeLineCommentByMode(t *testing.T) {
+	sc := CmakeExternalScanner{}
+	for _, tc := range []struct {
+		name  string
+		core  bool
+		src   string
+		found bool
+	}{
+		{name: "public Unicode whitespace", src: "\u00a0# hi", found: true},
+		{name: "core ASCII whitespace", core: true, src: "\t# hi", found: true},
+		{name: "core Unicode whitespace", core: true, src: "\u00a0# hi"},
+		{name: "public empty"},
+		{name: "core empty", core: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := sc.Create().(*cmakeState)
+			p.SetCFaithful(tc.core)
+			r := portScan(sc, p, tc.src, cmakeMask(cmakeTokLineComment))
+			if r.ok != tc.found {
+				t.Fatalf("found = %v, want %v", r.ok, tc.found)
+			}
+			if tc.found {
+				portWantScan(t, tc.name, r, true, cmakeDefaultSymTable[cmakeTokLineComment], uint32(len(tc.src)))
+			}
+		})
+	}
+}
+
+// Reproducers from the pinned C scanner (uyha/tree-sitter-cmake c42f2fe0,
 // src/scanner.c). The expected results follow the C code.
 func TestCmakeScannerCParityReproducers(t *testing.T) {
 	sc := CmakeExternalScanner{}
@@ -42,6 +80,7 @@ func TestCmakeScannerCParityReproducers(t *testing.T) {
 	t.Run("deserialize-other-length-keeps-token", func(t *testing.T) {
 		// scanner.c:125-130: a length other than STATE_SIZE resets only the level.
 		p := &cmakeState{level: 3, token: cmakeTokBracketArgContent}
+		p.SetCFaithful(true)
 		sc.Deserialize(p, []byte{1, 2, 3, 4, 5})
 		if p.level != 0 || p.token != cmakeTokBracketArgContent {
 			t.Fatalf("state = %+v, want level 0 and token kept", *p)

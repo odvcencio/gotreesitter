@@ -93,10 +93,13 @@ func init() {
 }
 
 type vueState struct {
-	scanmode.Flag // the C-faithful mode, set by the core adapter
-	tags          []htmlTag
-	ctags         []htmlCTag // the tag stack of the C-faithful mode (vue_scanner_c.go)
+	scanmode.Flag      // the C-faithful mode, set by the core adapter
+	tags               []htmlTag
+	ctags              []htmlCTag // the tag stack of the C-faithful mode (vue_scanner_c.go)
+	checkpointComplete bool
 }
+
+func (s *vueState) CheckpointIncomplete() bool { return !s.checkpointComplete }
 
 // VueExternalScanner handles HTML tag tracking plus Vue-specific text fragments and interpolation.
 //
@@ -137,7 +140,9 @@ func (VueExternalScanner) Destroy(payload any) {}
 func (VueExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*vueState)
 	if s.On() {
-		return htmlSerializeC(s.ctags, buf)
+		n, complete := htmlSerializeC(s.ctags, buf)
+		s.checkpointComplete = complete
+		return n
 	}
 	return htmlSerializeTags(s.tags, buf)
 }

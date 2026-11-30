@@ -1,36 +1,12 @@
-module GraduationInput where
+module GraduationFixture where
 
-import Data.Char (isSpace, toLower)
-import Data.List (find)
-
-data Field = Field { fieldName :: String, fieldValue :: String }
-  deriving (Eq, Show)
-
+values :: [Int]
+values =
+  let seed = 65536
+  in [ seed
 @@repeat
-normalize :: String -> String
-normalize = map toLower . dropWhile isSpace
-
-lookupField :: String -> [Field] -> Maybe String
-lookupField name fields =
-  case find ((== normalize name) . normalize . fieldName) fields of
-    Nothing -> Nothing
-    Just field -> Just (fieldValue field)
-
-renderField :: Field -> String
-renderField (Field name value)
-  | null value = name
-  | otherwise = name ++ separator ++ value
-  where
-    separator = ": "
-
-readFields :: [String] -> [Field]
-readFields rows =
-  [ Field name (dropWhile isSpace value)
-  | row <- rows
-  , let (name, rest) = break (== ':') row
-  , ':' : value <- [rest]
-  ]
-
+     , 1048576
+     , 131072
+     , 8192
 @@end
-fixtureEnd :: [Field]
-fixtureEnd = []
+     ]

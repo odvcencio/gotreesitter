@@ -4,6 +4,7 @@ package grammarruntime
 
 import (
 	"encoding/hex"
+	"slices"
 	"testing"
 	"time"
 
@@ -64,8 +65,9 @@ func TestHaskellScannerCParityReproducers(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			src := hsDecodeHex(t, tc.srcHex)
-			payload := sc.Create()
+			payload := sc.Create().(*hsState)
 			defer sc.Destroy(payload)
+			payload.SetCFaithful(true)
 			sc.Deserialize(payload, hsDecodeHex(t, tc.stateHex))
 			valid := make([]bool, len(tc.mask))
 			for i := range valid {
@@ -117,13 +119,16 @@ func TestHaskellScannerStateLayoutMatchesC(t *testing.T) {
 	if back.newline != st.newline || len(back.contexts) != 2 || back.contexts[0] != st.contexts[0] || back.contexts[1] != st.contexts[1] {
 		t.Fatalf("round trip = %+v", back)
 	}
+	sc := HaskellExternalScanner{}
 	big := &hsState{contexts: make([]hsContext, 126)} // 20 + 126*8 = 1028 > 1024
-	if n := hsSerialize(big, buf); n != 0 {
-		t.Fatalf("an oversized state serialized to %d bytes; want 0", n)
+	big.SetCFaithful(true)
+	if n := sc.Serialize(big, buf); n != 0 || !big.CheckpointIncomplete() {
+		t.Fatalf("oversized checkpoint: length=%d incomplete=%v, want 0 and true", n, big.CheckpointIncomplete())
 	}
 	ok := &hsState{contexts: make([]hsContext, 125)} // exactly 1,020 bytes
-	if n := hsSerialize(ok, buf); n != 1020 {
-		t.Fatalf("a 125-context state serialized to %d bytes; want 1020", n)
+	ok.SetCFaithful(true)
+	if n := sc.Serialize(ok, buf); n != 1020 || ok.CheckpointIncomplete() {
+		t.Fatalf("125-context checkpoint: length=%d incomplete=%v, want 1020 and false", n, ok.CheckpointIncomplete())
 	}
 	// An empty saved state is the start of a file (C :3437-3441).
 	hsDeserialize(&back, nil)
@@ -134,6 +139,34 @@ func TestHaskellScannerStateLayoutMatchesC(t *testing.T) {
 	hsDeserialize(&back, hsDecodeHex(t, "ffffffff0000000000000000000000000000000000"))
 	if back.newline.state != hsNResume || len(back.contexts) != 0 {
 		t.Fatalf("forged count = %+v", back)
+	}
+}
+
+func TestHaskellScannerLegacyRollbackPreservesDeepLayout(t *testing.T) {
+	sc := HaskellExternalScanner{}
+	state := sc.Create().(*hsState)
+	defer sc.Destroy(state)
+	want := make([]hsContext, 126)
+	for i := range want {
+		want[i] = hsContext{sort: hsLetLayout, indent: uint32(i + 1)}
+	}
+	newline := hsNewline{state: hsNInactive, indent: 126, noSemi: true}
+	state.contexts = slices.Clone(want)
+	state.newline = newline
+
+	var saved [4096]byte
+	n := sc.Serialize(state, saved[:])
+	for _, src := range []string{"", "name"} {
+		if r := portScan(sc, state, src, make([]bool, hsTokenCount)); r.ok {
+			t.Fatalf("scan of %q accepted with no valid tokens", src)
+		}
+		if src == "" && len(state.contexts) != 0 {
+			t.Fatal("the failed EOF scan did not unwind the layout stack")
+		}
+		sc.Deserialize(state, saved[:n])
+		if state.newline != newline || !slices.Equal(state.contexts, want) {
+			t.Fatalf("rollback after %q restored %d contexts and newline %+v, want %d and %+v", src, len(state.contexts), state.newline, len(want), newline)
+		}
 	}
 }
 

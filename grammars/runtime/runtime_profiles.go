@@ -463,7 +463,7 @@ var builtinLanguageRuntimeProfiles = map[string]builtinLanguageRuntimeProfile{
 	// accepted-error retry ladder. Keep the full ladder, but do not run it twice
 	// for this exact built-in grammar/scanner artifact.
 	"matlab": {
-		blobSHA256:                    mustRuntimeProfileSHA256("ff3220ac992d281de156b9bd90e0a04e7f8d7015feaf6c356fdb973f15bb434e"),
+		blobSHA256:                    mustRuntimeProfileSHA256("974b21783221605727dc974e5a0b3fff9ee475cee492c382e0066fbb1372b5c9"),
 		externalScannerFullParseRetry: gotreesitter.ExternalScannerFullParseRetrySkipRepeat,
 	},
 	// Odin's accepted-error retry ladder selects the same tree on every pass,
@@ -555,6 +555,37 @@ var builtinLanguageRuntimeProfiles = map[string]builtinLanguageRuntimeProfile{
 				Kind:          gotreesitter.ConflictPolicyDeclaredReduceReduceHighestSymbol,
 				ReduceSymbols: []gotreesitter.Symbol{196, 256},
 			},
+		},
+	},
+	// Swift's external-scanner full-parse retry does not need to repeat: a
+	// width disagreement the first pass already resolved does not change on
+	// a second pass. Repeating that ladder for the external scanner does not
+	// help.
+	//
+	// The accepted-error skip now applies only to sources of 64 KiB and
+	// more. On blob 33fd9742, three small corpus files (swift-algorithms_
+	// Chunked.swift 27,814 bytes, FlattenCollection.swift 9,196, and
+	// Stride.swift 7,887) parse clean only through the complete retry
+	// ladder, so skipping that ladder for them regresses clean to error.
+	// The 104,681-byte issue-586 witness (stdlib_FloatingPointToString.swift)
+	// needs the opposite: without the skip it stays unbounded under the race
+	// detector (825s, over the CI shard timeout, versus 273s with the skip).
+	// The size gate keeps both: small sources always take the full ladder,
+	// and only large sources skip it. Recertified on blob 33fd9742
+	// (tree-sitter-swift 00bbb0a2, 2026-09-20) with the B16 telemetry
+	// receipt, 25/25 real-corpus parity, and the race-timed witness (see the
+	// commit that added this comment).
+	"swift": {
+		blobSHA256: mustRuntimeProfileSHA256("33fd9742ec9024832c89e8d4539f633036cfe28286a07a9fbff6f947b9de6b18"),
+		// Preserve navigation expressions with C's physical version order.
+		compactPackedGSSVersionOrder: true,
+		// The locked C ERROR lex row enables all 34 external symbols.
+		errorModeAllExternalSymbols:   true,
+		externalScannerFullParseRetry: gotreesitter.ExternalScannerFullParseRetrySkipRepeat,
+		fullParseAcceptedErrorRetryProfile: gotreesitter.FullParseAcceptedErrorRetryProfile{
+			SkipCompleteAcceptedErrorRetry:  true,
+			SkipCompleteMaxEntryScratchPeak: 3 * 64 * 1024,
+			SkipCompleteMinSourceBytes:      64 * 1024,
 		},
 	},
 	// Large ASM accepted-error parses improve during the same-stack merge

@@ -1,0 +1,10 @@
+# Interactive rebase plan for a parser change.
+@@repeat
+pick 2d3f9aa Add the parser fixture
+reword fc0f2aa Clarify the regression test
+edit 71d9c2c Verify the lexer output
+squash db66d13 Combine the test updates
+fixup -C d5e8190 Correct the expected tree
+drop 8f08feb Remove the temporary trace
+break
+@@end
