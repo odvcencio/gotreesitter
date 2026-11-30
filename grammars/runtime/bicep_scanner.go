@@ -3,9 +3,8 @@
 package grammarruntime
 
 import (
-	"unicode"
-
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 // External token indexes for the bicep grammar. This is the external
@@ -57,6 +56,15 @@ var bicepExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(bicepExternalScannerSpec)
+	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls); no mode.
+	scanmode.RegisterScanner(BicepExternalScanner{}, (*bicepState)(nil), false, func(v any) (any, []byte, bool) {
+		s := v.(BicepExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(BicepExternalScanner), right.(BicepExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
 // bicepState stores the number of quotes to skip before the next content token.
@@ -106,7 +114,7 @@ func (BicepExternalScanner) Serialize(payload any, buf []byte) int {
 	return 1
 }
 func (BicepExternalScanner) Deserialize(payload any, buf []byte) {
-	if len(buf) >= 1 {
+	if len(buf) == 1 { // C/src/scanner.c:30, only a state of exactly one byte is restored
 		s := payload.(*bicepState)
 		s.quoteBeforeEndCount = buf[0]
 	}
@@ -131,7 +139,7 @@ func (sc BicepExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 	syms := sc.symbolTable()
 
 	if bicepValid(validSymbols, bicepTokExternalAsterisk) {
-		for unicode.IsSpace(lexer.Lookahead()) {
+		for cIsSpace(lexer.Lookahead()) { // C/src/scanner.c:44, iswspace in the C locale is ASCII only
 			lexer.Advance(true)
 		}
 		if lexer.Lookahead() == '*' {
@@ -146,7 +154,7 @@ func (sc BicepExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 
 	if bicepValid(validSymbols, bicepTokMultilineStringContent) {
 		advancedOnce := false
-		for lexer.Lookahead() != 0 {
+		for !lexer.EOF() { // C/src/scanner.c:57, lexer->eof: a NUL byte is content
 			if lexer.Lookahead() == '\'' {
 				if s.quoteBeforeEndCount > 0 {
 					for s.quoteBeforeEndCount > 0 {

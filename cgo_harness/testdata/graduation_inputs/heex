@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<section class="dashboard" data-theme="light">
+@@repeat
+  <article id="card-item" class="panel" phx-click="select_item">
+    <!-- HEEx component card -->
+    <header class="panel-header">
+      <h2><%= @title %></h2>
+      <span class="badge"><%= @count %></span>
+    </header>
+    <.link navigate={@path} class="action-link">Open item</.link>
+    <p class="summary">Status: <%= @status %></p>
+  </article>
+@@end
+</section>

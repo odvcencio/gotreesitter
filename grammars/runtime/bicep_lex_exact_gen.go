@@ -17,5 +17,5 @@ import (
 var bicepLexExact []byte
 
 func init() {
-	lexexact.Register(lexexact.MustHash("242d4d5acc1238f53aadeeefe9e4618f999be5196607744f257e5e189f96d728"), bicepLexExact)
+	lexexact.Register(lexexact.MustHash("63504c97719627c7b1c6e583582aca59b1aa6f2eb19a020d16c17c30b96eb9fa"), bicepLexExact)
 }

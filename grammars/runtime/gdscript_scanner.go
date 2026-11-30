@@ -4,6 +4,7 @@ package grammarruntime
 
 import (
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 // External token indexes for the GDScript grammar. This is the external
@@ -94,6 +95,15 @@ var gdsExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(gdsExternalScannerSpec)
+	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls); no mode.
+	scanmode.RegisterScanner(GdscriptExternalScanner{}, (*gdscriptState)(nil), false, func(v any) (any, []byte, bool) {
+		s := v.(GdscriptExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(GdscriptExternalScanner), right.(GdscriptExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
 type gdsDelimiter byte
@@ -355,12 +365,12 @@ func (sc GdscriptExternalScanner) Scan(payload any, lexer *gotreesitter.External
 			if lexer.Lookahead() == '\r' {
 				lexer.Advance(true)
 			}
-			if lexer.Lookahead() == '\n' || lexer.Lookahead() == 0 {
+			if lexer.Lookahead() == '\n' || lexer.EOF() { // C/src/scanner.c:405
 				lexer.Advance(true)
 			} else {
 				return false
 			}
-		case ch == 0: // EOF
+		case lexer.EOF(): // C/src/scanner.c:410, lexer->eof (a NUL byte inside the input is ordinary content)
 			if lastNonEmptyIndent > 0 {
 				indentLength = lastNonEmptyIndent
 			}

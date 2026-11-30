@@ -4817,6 +4817,169 @@ func gradSafetyStatus(failed, na int) string {
 	return "pass"
 }
 
+// gradSafetyStopOK reports whether a stop-control check in TestGraduationSafety
+// passed. Normally the routed stop reason matches the present engine's and the
+// core records the matching decline. Under memory-budget, a core that fits
+// within the 1 MiB budget may finish cleanly ("accepted", core_served > 0, no
+// declines) whether the present engine hit "memory_budget" or also accepted,
+// provided a strict 1-byte budget still triggers stop_memory_budget on the
+// core. The inverse (core hitting "memory_budget" while the present engine
+// accepts) fails.
+func gradSafetyStopOK(check, declKey, got, want string, served int64, decl map[string]int64, strictBudgetStopped bool) bool {
+	if got == want && decl[declKey] > 0 && (served == 0 || got == string(gts.ParseStopAccepted)) {
+		return true
+	}
+	return check == "memory-budget" &&
+		got == string(gts.ParseStopAccepted) &&
+		(want == string(gts.ParseStopMemoryBudget) || want == string(gts.ParseStopAccepted)) &&
+		served > 0 &&
+		len(decl) == 0 &&
+		strictBudgetStopped
+}
+
+func TestGraduationSafetyStopOK(t *testing.T) {
+	accepted := string(gts.ParseStopAccepted)
+	memBudget := string(gts.ParseStopMemoryBudget)
+	cancelled := string(gts.ParseStopCancelled)
+	timeout := string(gts.ParseStopTimeout)
+	for _, tc := range []struct {
+		name                string
+		check, declKey      string
+		got, want           string
+		served              int64
+		decl                map[string]int64
+		strictBudgetStopped bool
+		wantOK              bool
+	}{
+		{
+			name:    "memory-budget both hit budget",
+			check:   "memory-budget",
+			declKey: "stop_memory_budget",
+			got:     memBudget,
+			want:    memBudget,
+			served:  0,
+			decl:    map[string]int64{"stop_memory_budget": 1},
+			wantOK:  true,
+		},
+		{
+			name:                "memory-budget core accepts where default hits budget",
+			check:               "memory-budget",
+			declKey:             "stop_memory_budget",
+			got:                 accepted,
+			want:                memBudget,
+			served:              1,
+			decl:                map[string]int64{},
+			strictBudgetStopped: true,
+			wantOK:              true,
+		},
+		{
+			name:                "memory-budget both accept with strict budget proof passes",
+			check:               "memory-budget",
+			declKey:             "stop_memory_budget",
+			got:                 accepted,
+			want:                accepted,
+			served:              1,
+			decl:                map[string]int64{},
+			strictBudgetStopped: true,
+			wantOK:              true,
+		},
+		{
+			name:                "memory-budget core accepts without strict budget proof fails",
+			check:               "memory-budget",
+			declKey:             "stop_memory_budget",
+			got:                 accepted,
+			want:                memBudget,
+			served:              1,
+			decl:                map[string]int64{},
+			strictBudgetStopped: false,
+			wantOK:              false,
+		},
+		{
+			name:                "memory-budget core hits budget where default accepts fails",
+			check:               "memory-budget",
+			declKey:             "stop_memory_budget",
+			got:                 memBudget,
+			want:                accepted,
+			served:              0,
+			decl:                map[string]int64{"stop_memory_budget": 1},
+			strictBudgetStopped: true,
+			wantOK:              false,
+		},
+		{
+			name:                "memory-budget accepted without core service fails",
+			check:               "memory-budget",
+			declKey:             "stop_memory_budget",
+			got:                 accepted,
+			want:                memBudget,
+			served:              0,
+			decl:                map[string]int64{},
+			strictBudgetStopped: true,
+			wantOK:              false,
+		},
+		{
+			name:                "memory-budget accepted with unexpected decline fails",
+			check:               "memory-budget",
+			declKey:             "stop_memory_budget",
+			got:                 accepted,
+			want:                memBudget,
+			served:              1,
+			decl:                map[string]int64{"core_stop": 1},
+			strictBudgetStopped: true,
+			wantOK:              false,
+		},
+		{
+			name:                "memory-budget negative check corrupted expectation fails",
+			check:               "memory-budget",
+			declKey:             "stop_memory_budget",
+			got:                 accepted,
+			want:                memBudget + "!",
+			served:              1,
+			decl:                map[string]int64{},
+			strictBudgetStopped: true,
+			wantOK:              false,
+		},
+		{
+			name:                "cancel-before core accepts while default cancelled fails",
+			check:               "cancel-before",
+			declKey:             "stop_cancelled",
+			got:                 accepted,
+			want:                cancelled,
+			served:              1,
+			decl:                map[string]int64{},
+			strictBudgetStopped: true,
+			wantOK:              false,
+		},
+		{
+			name:                "deadline-1us core accepts while default timed out fails",
+			check:               "deadline-1us",
+			declKey:             "stop_deadline",
+			got:                 accepted,
+			want:                timeout,
+			served:              1,
+			decl:                map[string]int64{},
+			strictBudgetStopped: true,
+			wantOK:              false,
+		},
+		{
+			name:    "cancel-before matching stop passes",
+			check:   "cancel-before",
+			declKey: "stop_cancelled",
+			got:     cancelled,
+			want:    cancelled,
+			served:  0,
+			decl:    map[string]int64{"stop_cancelled": 1},
+			wantOK:  true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := gradSafetyStopOK(tc.check, tc.declKey, tc.got, tc.want, tc.served, tc.decl, tc.strictBudgetStopped); got != tc.wantOK {
+				t.Fatalf("gradSafetyStopOK(%q, %q, got=%q, want=%q, served=%d, decl=%v, strict=%t) = %t, want %t",
+					tc.check, tc.declKey, tc.got, tc.want, tc.served, tc.decl, tc.strictBudgetStopped, got, tc.wantOK)
+			}
+		})
+	}
+}
+
 func TestGraduationSafetyStatus(t *testing.T) {
 	fmt.Printf("GRADRUN test=%s census=%t views=%t\n", t.Name(), os.Getenv("GRAD_CENSUS") == "1", gts.CcoreTestViewsEnabled())
 	for _, tc := range []struct {
@@ -4872,6 +5035,15 @@ func TestGraduationSafety(t *testing.T) {
 		preparedSource, err = os.ReadFile(path)
 		if err != nil {
 			t.Fatalf("item 8 source file: %v", err)
+		}
+		if len(preparedSource) > 0 {
+			big = big[:0]
+			for len(big) < 1<<20 {
+				big = append(big, preparedSource...)
+				if big[len(big)-1] != '\n' {
+					big = append(big, '\n')
+				}
+			}
 		}
 	}
 	smallEdit, smallReason, storeEdits, storeReason := gradSafetyEdits(t, small, preparedSource)
@@ -4946,6 +5118,12 @@ func TestGraduationSafety(t *testing.T) {
 		{"deadline-1us", "stop_deadline", func(p *gts.Parser) { p.SetTimeoutMicros(1) }, big},
 		{"memory-budget", "stop_memory_budget", func(p *gts.Parser) { p.SetMemoryBudgetBytes(1 << 20) }, big},
 	} {
+		if c.name == "memory-budget" {
+			// Warm the present engine's shared pools under the same budget so
+			// one-time cold slab initialization does not trip memory_budget on
+			// presentStop while the routed fallback reuses the warm pool.
+			_ = presentStop(c.set, c.src)
+		}
 		want := presentStop(c.set, c.src)
 		if os.Getenv("GRAD_NEGATIVE") == "8" {
 			want += "!" // corrupted expectation
@@ -4955,8 +5133,20 @@ func TestGraduationSafety(t *testing.T) {
 		gts.CcoreTestReset()
 		got := stopOf(rp, c.src)
 		decl, served := gts.CcoreTestCounters()
+		strictBudgetStopped := false
 		detail := fmt.Sprintf("route=%q default=%q core_served=%d declines=%v", got, want, served, decl)
-		if got == want && decl[c.decl] > 0 && (served == 0 || got == string(gts.ParseStopAccepted)) {
+		if c.name == "memory-budget" && got == string(gts.ParseStopAccepted) &&
+			(want == string(gts.ParseStopMemoryBudget) || want == string(gts.ParseStopAccepted)) &&
+			served > 0 && len(decl) == 0 {
+			sp := route(lang)
+			sp.SetMemoryBudgetBytes(1)
+			gts.CcoreTestReset()
+			sgot := stopOf(sp, c.src)
+			sdecl, sserved := gts.CcoreTestCounters()
+			strictBudgetStopped = sgot == string(gts.ParseStopMemoryBudget) && sdecl[c.decl] > 0 && sserved == 0
+			detail += fmt.Sprintf(" strict_1B_route=%q strict_served=%d strict_declines=%v", sgot, sserved, sdecl)
+		}
+		if gradSafetyStopOK(c.name, c.decl, got, want, served, decl, strictBudgetStopped) {
 			report(c.name, "ok", detail)
 		} else {
 			report(c.name, "fail", detail)

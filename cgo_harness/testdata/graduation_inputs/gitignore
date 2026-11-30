@@ -1,0 +1,8 @@
+# Repository ignore rules
+@@repeat
+# Build outputs and temporary caches
+build/artifacts/*.o
+dist/packages/cache/
+!dist/packages/keep.txt
+tmp/session_logs/*.log
+@@end
