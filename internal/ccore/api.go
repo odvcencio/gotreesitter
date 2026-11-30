@@ -416,7 +416,10 @@ func (p *Parser) StoreInfo() string { return p.Store.Info() }
 // SetStopAfter makes the next parses stop after n steps of the parse loop (a
 // test hook for parses that end without a tree); n <= 0 turns it off. With
 // panicking set, the parse panics at that step instead of stopping.
-func (p *Parser) SetStopAfter(n int, panicking bool) { p.stopAt, p.stopPanics = n, panicking }
+func (p *Parser) SetStopAfter(n int, panicking bool) {
+	p.stopAt, p.stopPanics = n, panicking
+	p.stepSlow = p.stopAt > 0 || p.hasWorkLimits
+}
 
 // Edit mirrors InputEdit.
 type Edit struct {

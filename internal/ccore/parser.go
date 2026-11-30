@@ -60,15 +60,12 @@ type Parser struct {
 	ops               int // steps of the parse loop in this parse (stop hook)
 	stopAt            int
 	stopPanics        bool
-	iterLimit         int
-	nodeLimit         int
-	hasWorkLimits     bool
+	stepSlow          bool // stopAt > 0 || hasWorkLimits
 	cacheTok          Handle
 	cacheAt           uint32
 	accepts           int
 	logf              func(string)
 	progress          func(offset uint32, hasError bool) bool // C parse_options.progress_callback, see SetProgress
-	ambObs            *AmbiguityObserver                      // read-only ambiguity observer, see SetAmbiguityObserver
 	curByte           uint32                                  // C parse_state.current_byte_offset: the position of the version being advanced
 	hasError          bool                                    // C self->has_error (C/parser.c:1481)
 	stop              string
@@ -108,6 +105,13 @@ type Parser struct {
 	includedRanges          []Range // borrowed for one parse
 	includedDifferences     rangeArray
 	includedDifferenceIndex int
+
+	// Cold work-limit and observer fields kept at the end of Parser so hot
+	// parse-loop fields retain their cache-line alignment.
+	iterLimit     int
+	nodeLimit     int
+	hasWorkLimits bool
+	ambObs        *AmbiguityObserver // read-only ambiguity observer, see SetAmbiguityObserver
 }
 
 // NewParser returns a parser for the language described by c, or an error
@@ -464,14 +468,7 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 	if p.logf != nil {
 		p.log("process version:%d, version_count:%d, state:%d, row:%d, col:%d", version, len(p.heads), n.state, n.position.row, n.position.col)
 	}
-	if p.ops++; p.stopAt > 0 && p.ops >= p.stopAt {
-		if p.stopPanics {
-			panic("ccore: stop hook")
-		}
-		p.stop = "stopped by hook"
-		return false
-	}
-	if p.hasWorkLimits && !p.checkWorkLimits() {
+	if p.ops++; p.stepSlow && !p.checkStepSlow() {
 		return false
 	}
 	// C calls ts_parser__check_progress at C/parser.c:1650, inside
@@ -537,14 +534,10 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 			}
 		}
 		actions := entry.Actions
-		if p.ambObs != nil && p.ambObs.OnAction != nil && (len(actions) > 1 || len(p.heads) > 1) {
-			var la Symbol
-			if lookahead != 0 {
-				la = p.symbol(lookahead)
-			}
-			p.ambObs.OnAction(state, la, actions, len(p.heads))
-		}
 		tableAmbiguous := len(actions) > 1
+		if (tableAmbiguous || len(p.heads) > 1) && p.ambObs != nil {
+			p.observeAction(state, lookahead, actions)
+		}
 		selectedForestAction := false
 		if e := p.forestElection; e != nil && len(actions) > 1 {
 			index := e.Resolve(state, len(actions))
@@ -570,15 +563,9 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 		if p.forestElection != nil && !p.forestVisit(state, actions) {
 			return false
 		}
-		if !tableAmbiguous && len(actions) == 1 && actions[0].Type == ActionReduce && len(p.heads) == 1 && !p.reduceCheck && !p.noLinear {
+		if !tableAmbiguous && len(actions) == 1 && actions[0].Type == ActionReduce && len(p.heads) == 1 && !p.reduceCheck && !p.noLinear && !p.stepSlow {
 			action := actions[0]
 			if p.reduceLinearInPlace(action.Symbol, uint32(action.ChildCount), int32(action.DynamicPrecedence), action.ProductionID, lookahead == 0) {
-				if p.hasWorkLimits {
-					p.ops++
-					if !p.checkWorkLimits() {
-						return false
-					}
-				}
 				state = p.nodes[p.heads[0].node].state
 				if lookahead == 0 {
 					needsLex = true
@@ -783,7 +770,7 @@ func compareVersions(a, b errorStatus) int { // C/parser.c:246
 // cost of the live versions that are not in error.
 func (p *Parser) condense() uint32 {
 	ambActive := false
-	if p.ambObs != nil && p.ambObs.OnCondense != nil && len(p.heads) > 1 {
+	if len(p.heads) > 1 && p.ambObs != nil && p.ambObs.OnCondense != nil {
 		ambActive = true
 		p.reportCondense(true)
 	}
@@ -873,6 +860,17 @@ func (p *Parser) condense() uint32 {
 		p.reportCondense(false)
 	}
 	return minCost
+}
+
+func (p *Parser) observeAction(state uint16, lookahead Handle, actions []Action) {
+	if p.ambObs.OnAction == nil {
+		return
+	}
+	var la Symbol
+	if lookahead != 0 {
+		la = p.symbol(lookahead)
+	}
+	p.ambObs.OnAction(state, la, actions, len(p.heads))
 }
 
 func (p *Parser) reportCondense(before bool) {
@@ -1069,6 +1067,21 @@ func (p *Parser) SetWorkLimits(limits WorkLimits) {
 	p.iterLimit = limits.IterationLimit
 	p.nodeLimit = limits.NodeLimit
 	p.hasWorkLimits = p.iterLimit > 0 || p.nodeLimit > 0
+	p.stepSlow = p.stopAt > 0 || p.hasWorkLimits
+}
+
+func (p *Parser) checkStepSlow() bool {
+	if p.stopAt > 0 && p.ops >= p.stopAt {
+		if p.stopPanics {
+			panic("ccore: stop hook")
+		}
+		p.stop = "stopped by hook"
+		return false
+	}
+	if p.hasWorkLimits {
+		return p.checkWorkLimits()
+	}
+	return true
 }
 
 func (p *Parser) checkWorkLimits() bool {
@@ -1197,6 +1210,7 @@ func (p *Parser) Reset() {
 	p.src = nil
 	p.scanProv = nil
 	p.iterLimit, p.nodeLimit, p.hasWorkLimits = 0, 0, false
+	p.stepSlow = p.stopAt > 0
 	p.ambObs = nil
 	p.cacheTok, p.cacheAt = 0, 0
 }

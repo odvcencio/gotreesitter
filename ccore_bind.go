@@ -2512,7 +2512,6 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 	}
 	keep := true // the parser may go back to the pool
 	stopped := ParseStopNone
-	var stoppedFootprint uint64
 	converting := false
 	defer func() {
 		if r := recover(); r != nil {
@@ -2597,7 +2596,6 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 			}
 			if r := p.ccorePoll(lim, uint64(total), sample); r != ParseStopNone {
 				stopped = r
-				stoppedFootprint = uint64(total)
 				return false
 			}
 			return true
@@ -2635,17 +2633,17 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 	if stop != "" || ct == nil || ct.Root() == 0 {
 		if stopped != ParseStopNone {
 			if adm.forestElection == nil {
-				return p.ccoreStoppedTree(source, lang, st, stopped, lim, stoppedFootprint, p.included, cp), true, false
+				return p.ccoreStoppedTree(source, lang, st, stopped, lim, p.included, cp), true, false
 			}
 			ccoreStopDecline(stopped)
 		} else if stop == ccore.StopIterationLimit {
 			if adm.forestElection == nil {
-				return p.ccoreStoppedTree(source, lang, st, ParseStopIterationLimit, lim, 0, p.included, cp), true, false
+				return p.ccoreStoppedTree(source, lang, st, ParseStopIterationLimit, lim, p.included, cp), true, false
 			}
 			ccoreDecline(ccoreDeclWorkLimits)
 		} else if stop == ccore.StopNodeLimit {
 			if adm.forestElection == nil {
-				return p.ccoreStoppedTree(source, lang, st, ParseStopNodeLimit, lim, 0, p.included, cp), true, false
+				return p.ccoreStoppedTree(source, lang, st, ParseStopNodeLimit, lim, p.included, cp), true, false
 			}
 			ccoreDecline(ccoreDeclWorkLimits)
 		} else if stop == ccore.StopScannerCheckpoint {
@@ -2671,7 +2669,7 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 		included, ok = ccore.Make[Range](cp.Ledger(), len(p.included))
 		if !ok {
 			if adm.forestElection == nil && stopped != ParseStopNone {
-				return p.ccoreStoppedTree(source, lang, st, stopped, lim, stoppedFootprint, p.included, cp), true, false
+				return p.ccoreStoppedTree(source, lang, st, stopped, lim, p.included, cp), true, false
 			}
 			ccoreStopDecline(stopped)
 			return nil, false, false
@@ -2692,11 +2690,11 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 	if built == nil {
 		if tooDeep {
 			if adm.forestElection == nil {
-				return p.ccoreStoppedTree(source, lang, st, ParseStopStackDepthLimit, lim, 0, p.included, cp), true, false
+				return p.ccoreStoppedTree(source, lang, st, ParseStopStackDepthLimit, lim, p.included, cp), true, false
 			}
 			ccoreDecline(ccoreDeclDepthLimit)
 		} else if adm.forestElection == nil && stopped != ParseStopNone {
-			return p.ccoreStoppedTree(source, lang, st, stopped, lim, stoppedFootprint, p.included, cp), true, false
+			return p.ccoreStoppedTree(source, lang, st, stopped, lim, p.included, cp), true, false
 		} else {
 			ccoreStopDecline(stopped)
 		}
@@ -2748,7 +2746,7 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 // stop (C/parser.c:1581-1597); the public Go API returns a non-nil Tree whose
 // ParseStopReason and ParseStoppedEarly report the stop and whose ERROR root
 // covers zero bytes.
-func (p *Parser) ccoreStoppedTree(source []byte, lang *Language, st *ccoreLanguageTables, reason ParseStopReason, lim ccoreLimits, stoppedFootprint uint64, included []Range, cp *ccore.Parser) *Tree {
+func (p *Parser) ccoreStoppedTree(source []byte, lang *Language, st *ccoreLanguageTables, reason ParseStopReason, lim ccoreLimits, included []Range, cp *ccore.Parser) *Tree {
 	arena := &nodeArena{class: arenaClassIncremental, nodes: make([]Node, 1)}
 	arena.refs.Store(1)
 	root := &arena.nodes[0]
@@ -2802,10 +2800,14 @@ func (p *Parser) ccoreStoppedTree(source []byte, lang *Language, st *ccoreLangua
 			rt.MemoryBudgetStopSource = parseMemoryBudgetStopSourceArena
 		}
 		if rt.MemoryBudgetStopSource == parseMemoryBudgetStopSourceArena {
-			rt.ArenaBytesAllocated = int64(stoppedFootprint)
-			if lim.budget > 0 && rt.ArenaBytesAllocated < lim.budget {
-				rt.ArenaBytesAllocated = lim.budget
+			var footprint int64
+			if cp != nil {
+				footprint = cp.Ledger().Base + cp.Ledger().Alloc
 			}
+			if lim.budget > 0 && footprint < lim.budget {
+				footprint = lim.budget
+			}
+			rt.ArenaBytesAllocated = footprint
 		}
 	}
 	if p != nil && p.parseWorkLimits.configured() {
