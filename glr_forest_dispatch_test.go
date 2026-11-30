@@ -67,14 +67,30 @@ func TestCertifiedAutomaticForestRoutingRequiresExactArtifact(t *testing.T) {
 				t.Fatal("built-in artifact is missing its automatic forest profile")
 			}
 			parser := gts.NewParser(builtin)
+			_, freshBefore, _ := bind.RouteCounters()
 			tree, err := parser.Parse([]byte(tt.src))
+			_, freshAfter, _ := bind.RouteCounters()
 			if err != nil {
 				t.Fatalf("built-in parse: %v", err)
 			}
 			defer tree.Release()
 			_, _, decline, _ := parser.ForestDeclineInfo()
-			if !tree.ParseRuntime().ForestFastPath && decline == "" {
-				t.Fatal("built-in artifact did not attempt the automatic forest route")
+			if freshAfter == freshBefore {
+				if !tree.ParseRuntime().ForestFastPath && decline == "" {
+					t.Fatal("built-in artifact did not attempt the automatic forest route")
+				}
+			} else {
+				// A certificate with the Forest and Incr modes serves the default
+				// fresh parse on the ordinary core; explicit forest parsing still
+				// exercises the forest route.
+				forest, ok := gts.NewParser(builtin).ParseForestExperimental([]byte(tt.src))
+				if !ok || forest == nil {
+					t.Fatal("built-in artifact declined explicit forest parse")
+				}
+				defer forest.Release()
+				if !forest.ParseRuntime().ForestFastPath {
+					t.Fatalf("built-in artifact explicit forest parse did not use forest fast path: %s", forest.ParseRuntime().Summary())
+				}
 			}
 
 			custom, err := gts.LoadLanguage(grm.BlobByName(tt.name))
@@ -653,7 +669,10 @@ func TestForestTreeIncrementalEditAwkNumberFastRescue(t *testing.T) {
 	edited[offset] = '2'
 
 	lang := grm.AwkLanguage()
+	// Pin to the legacy forest route: this test asserts the legacy forest
+	// fast-path runtime and same-width rescue that the certified core replaces.
 	parser := gts.NewParser(lang)
+	parser.SetAdmissionCandidateRoute(false)
 	oldTree, err := parser.Parse(src)
 	if err != nil {
 		t.Fatalf("initial parse: %v", err)

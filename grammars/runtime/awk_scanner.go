@@ -2,7 +2,10 @@
 
 package grammarruntime
 
-import gotreesitter "github.com/odvcencio/gotreesitter"
+import (
+	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
+)
 
 // External token indexes for the awk grammar. This is the external index
 // (the position of the token in the grammar's `externals: [...]` list),
@@ -58,6 +61,15 @@ var awkExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(awkExternalScannerSpec)
+	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls); no mode.
+	scanmode.RegisterScanner(AwkExternalScanner{}, nil, false, func(v any) (any, []byte, bool) {
+		s := v.(AwkExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(AwkExternalScanner), right.(AwkExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
 // AwkExternalScanner handles spacing-sensitive tokens for AWK.
@@ -93,10 +105,17 @@ func (s AwkExternalScanner) symbolTable() *[awkTokenCount]gotreesitter.Symbol {
 	return &s.symbols
 }
 
-func (AwkExternalScanner) Create() any                           { return nil }
-func (AwkExternalScanner) Destroy(payload any)                   {}
+// Create mirrors C/src/scanner.c:180-183 (tree_sitter_awk_external_scanner_create).
+func (AwkExternalScanner) Create() any { return nil }
+
+// Destroy mirrors C/src/scanner.c:185-187 (tree_sitter_awk_external_scanner_destroy).
+func (AwkExternalScanner) Destroy(payload any) {}
+
+// Serialize mirrors C/src/scanner.c:189-192 (tree_sitter_awk_external_scanner_serialize).
 func (AwkExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (AwkExternalScanner) Deserialize(payload any, buf []byte)   {}
+
+// Deserialize mirrors C/src/scanner.c:194-196 (tree_sitter_awk_external_scanner_deserialize).
+func (AwkExternalScanner) Deserialize(payload any, buf []byte) {}
 
 // The scanner carries no payload and derives every result from local
 // lookahead plus validSymbols. Failed scans cannot mutate persistent state.
@@ -104,6 +123,7 @@ func (AwkExternalScanner) SupportsIncrementalReuse() bool    { return true }
 func (AwkExternalScanner) ExternalScannerIsStateless() bool  { return true }
 func (AwkExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
+// Scan mirrors C/src/scanner.c:198-248 (tree_sitter_awk_external_scanner_scan).
 func (s AwkExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	if len(s.externalToToken) > 0 {
 		var semanticValid [awkTokenCount]bool
@@ -163,14 +183,17 @@ func (s AwkExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer,
 	return false
 }
 
+// awkIsWhitespace mirrors C/src/scanner.c:55-58 (tsawk_is_whitespace).
 func awkIsWhitespace(ch rune) bool {
 	return ch == ' ' || ch == '\t'
 }
 
+// awkIsStatementTerminator mirrors C/src/scanner.c:76-79 (tsawk_is_statement_terminator).
 func awkIsStatementTerminator(ch rune) bool {
 	return ch == '\n' || ch == ';'
 }
 
+// awkIsLineContinuation mirrors C/src/scanner.c:60-74 (tsawk_is_line_continuation).
 func awkIsLineContinuation(lexer *gotreesitter.ExternalLexer) bool {
 	if lexer.Lookahead() == '\\' {
 		lexer.Advance(true)
@@ -184,17 +207,19 @@ func awkIsLineContinuation(lexer *gotreesitter.ExternalLexer) bool {
 	return false
 }
 
+// awkSkipWS mirrors C/src/scanner.c:81-92 (tsawk_skip_whitespace with capture=false).
 func awkSkipWS(lexer *gotreesitter.ExternalLexer, skipNewlines bool) {
 	for awkIsWhitespace(lexer.Lookahead()) || awkIsLineContinuation(lexer) || lexer.Lookahead() == '\r' || (skipNewlines && lexer.Lookahead() == '\n') {
 		lexer.Advance(true)
 	}
 }
 
+// awkSkipComment mirrors C/src/scanner.c:94-114 (tsawk_skip_comment).
 func awkSkipComment(lexer *gotreesitter.ExternalLexer) {
 	if lexer.Lookahead() != '#' {
 		return
 	}
-	for lexer.Lookahead() != '\n' && lexer.Lookahead() != 0 {
+	for lexer.Lookahead() != '\n' && !lexer.EOF() {
 		lexer.Advance(true)
 	}
 	lexer.Advance(false)
@@ -204,6 +229,7 @@ func awkSkipComment(lexer *gotreesitter.ExternalLexer) {
 	}
 }
 
+// awkNextCharsEq mirrors C/src/scanner.c:41-53 (tsawk_next_chars_eq).
 func awkNextCharsEq(lexer *gotreesitter.ExternalLexer, word string) bool {
 	for _, ch := range word {
 		if lexer.Lookahead() != ch {
@@ -214,6 +240,7 @@ func awkNextCharsEq(lexer *gotreesitter.ExternalLexer, word string) bool {
 	return true
 }
 
+// awkIsIfElseSep mirrors C/src/scanner.c:116-132 (tsawk_is_if_else_separator).
 func awkIsIfElseSep(lexer *gotreesitter.ExternalLexer) bool {
 	// Skip whitespace, newlines, semicolons
 	for awkIsWhitespace(lexer.Lookahead()) || awkIsStatementTerminator(lexer.Lookahead()) || lexer.Lookahead() == '\r' {
@@ -229,6 +256,7 @@ func awkIsIfElseSep(lexer *gotreesitter.ExternalLexer) bool {
 	return awkNextCharsEq(lexer, "else")
 }
 
+// awkIsConcatenatingSpace mirrors C/src/scanner.c:134-178 (tsawk_is_concatenating_space).
 func awkIsConcatenatingSpace(lexer *gotreesitter.ExternalLexer) bool {
 	hadWS := false
 	for awkIsWhitespace(lexer.Lookahead()) || awkIsLineContinuation(lexer) || lexer.Lookahead() == '\r' {
@@ -249,9 +277,9 @@ func awkIsConcatenatingSpace(lexer *gotreesitter.ExternalLexer) bool {
 			lexer.Advance(true)
 			return lexer.Lookahead() != ' '
 		}
-		return lexer.Lookahead() != 0
+		return !lexer.EOF()
 	default:
-		return lexer.Lookahead() != 0
+		return !lexer.EOF()
 	}
 }
 

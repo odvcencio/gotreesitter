@@ -637,7 +637,7 @@ var builtinLanguageRuntimeProfiles = map[string]builtinLanguageRuntimeProfile{
 	// routed/production divergence on any file, and an aggregate route wall-time
 	// win after conservative production fallbacks.
 	"awk": {
-		blobSHA256:             mustRuntimeProfileSHA256("925312ca0bc6e279602402c64700b8198c55ed949ac967ce92bae40f7f21cedf"),
+		blobSHA256:             mustRuntimeProfileSHA256("78abf1a53159c5de348f0c6c464b3cbfeabaa88b0e58448766ddb2234abafb01"),
 		automaticForestEnabled: true,
 	},
 	"uxntal": {
