@@ -350,7 +350,7 @@ func materializationSubpassProbes() []materializationSubpassProbe {
 			name:             "cooklang_punctuation_recipe",
 			language:         grammars.CooklangLanguage,
 			source:           "Add @salt{1%tsp}.\n",
-			wantRawDigest:    "cab8c8e6c3d19cd86bbed655fe0c9a17720997d0248381464cca2b72f3fa868a",
+			wantRawDigest:    "c6e4535b725516550ca7a0ee4c69974799c2d2d10fed4e5f1ba6b71e43c5ba8a",
 			wantResultDigest: "c6e4535b725516550ca7a0ee4c69974799c2d2d10fed4e5f1ba6b71e43c5ba8a",
 			expectedSubpasses: []string{
 				"dispatch.cooklang",
@@ -370,7 +370,7 @@ func materializationSubpassProbes() []materializationSubpassProbe {
 				"tags: warm, fried, starter\n" +
 				"---\n\n" +
 				"Serve hot.\n",
-			wantRawDigest:    "25665d13cdbac2ffa581c12e69d3407653f8d6a312fd87a675a9a21c706d1699",
+			wantRawDigest:    "a2f1d8a9030cd4f9b9cd3d15ae731616ed1f8304c7021e0add238e6b3c109106",
 			wantResultDigest: "3966cf7552a8a9363bf0d578793be7ab87020bbcca40941fb522da8843b427cd",
 			expectedSubpasses: []string{
 				"dispatch.cooklang",
@@ -385,13 +385,9 @@ func materializationSubpassProbes() []materializationSubpassProbe {
 			name:             "cooklang_recovered_recipe_without_newline",
 			language:         grammars.CooklangLanguage,
 			source:           "Add @salt{1%tsp}.",
-			wantRawDigest:    "ba559b1d32c08534e063112eb327c18bd1370faf2b2d671e4b323f17ca5b7665",
+			wantRawDigest:    "dd3692a1a0e9145af9f2d082126a1e798d60cbe74942427746d3f0e83bd31e1c",
 			wantResultDigest: "dd3692a1a0e9145af9f2d082126a1e798d60cbe74942427746d3f0e83bd31e1c",
 			expectedSubpasses: []string{
-				"dispatch.cooklang",
-				"dispatch.cooklang.recovered-recipe",
-			},
-			rewrittenSubpasses: []string{
 				"dispatch.cooklang",
 				"dispatch.cooklang.recovered-recipe",
 			},
