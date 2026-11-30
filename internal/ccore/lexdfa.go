@@ -272,15 +272,28 @@ func scanDFA(states []LexDFAState, ascii [][128]int32, src []byte, startState ui
 		}
 
 		// Staying in one state keeps acceptance, priority and token start, so a
-		// run of plain ASCII characters can be passed in one loop; the last
-		// acceptance is recorded at the top of the next iteration. Newline,
-		// non-ASCII, SKIP, default and changed-state transitions stay scalar.
-		if size > 0 && b < 128 && r != '\n' && nextState == curState && !skipTransition && ascii != nil && int(curState) < len(ascii) {
+		// run of ASCII self-transitions (including newlines and non-accepting
+		// SKIP runs) can be scanned in one loop; the last acceptance is recorded
+		// at the top of the next iteration. Non-ASCII, default, accepting SKIP,
+		// and changed-state transitions stay scalar.
+		if size > 0 && b < 128 && nextState == curState && ascii != nil && int(curState) < len(ascii) &&
+			(!skipTransition || (st.AcceptToken == 0 && !st.Skip && !st.AcceptEnd)) {
 			row := &ascii[curState]
+			want := curState
+			if skipTransition {
+				want |= LexAsciiSkipBit
+			}
 			end := scanPos
 			for end < len(src) {
 				c := src[end]
-				if c >= 128 || c == '\n' || row[c] != curState {
+				if c >= 128 || c == '\n' || row[c] != want {
+					if c == '\n' && row['\n'] == want {
+						scanRow++
+						scanCol = 0
+						end++
+						scanPos = end
+						continue
+					}
 					break
 				}
 				end++
@@ -496,13 +509,24 @@ func scanDFA16(states []lexState, trans []LexTrans, ascii [][128]int16, src []by
 			scanCol += uint32(size)
 		}
 
-		if size > 0 && b < 128 && r != '\n' && nextState == curState && !skipTransition {
+		if size > 0 && b < 128 && nextState == curState &&
+			(!skipTransition || (st.acceptToken == 0 && st.flags&(lexFlagSkip|lexFlagAcceptEnd) == 0)) {
 			row := &ascii[curState]
-			cur16 := int16(curState)
+			want := int16(curState)
+			if skipTransition {
+				want |= lexAscii16SkipBit
+			}
 			end := scanPos
 			for end < len(src) {
 				c := src[end]
-				if c >= 128 || c == '\n' || row[c] != cur16 {
+				if c >= 128 || c == '\n' || row[c] != want {
+					if c == '\n' && row['\n'] == want {
+						scanRow++
+						scanCol = 0
+						end++
+						scanPos = end
+						continue
+					}
 					break
 				}
 				end++
