@@ -6411,10 +6411,9 @@ func TestCcoreProgressCallback(t *testing.T) {
 	})
 
 	t.Run("HasError follows C", func(t *testing.T) {
-		bad := append([]byte(nil), src...)
-		for i := 0; i < 40; i++ {
-			bad[len(bad)/2+i*7] = '}' // stray closers in the middle
-		}
+		// A stray closer before the long array forces recovery early enough
+		// for later progress callbacks to report the error.
+		bad := append([]byte("}\n"), src...)
 		seen := false
 		p := ccoreRouteParser(lang)
 		p.SetProgressCallback(func(s gts.ParseState) bool { seen = seen || s.HasError; return false })
@@ -6423,8 +6422,11 @@ func TestCcoreProgressCallback(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer tree.Release()
+		if !gts.CcoreTestFromCore(tree) {
+			t.Fatal("the Go core did not serve the error-tree witness")
+		}
 		if !tree.RootNode().HasError() {
-			t.Skip("the damaged source parsed clean")
+			t.Fatal("the damaged source parsed clean")
 		}
 		if !seen {
 			t.Fatal("no callback reported HasError for a source with errors")

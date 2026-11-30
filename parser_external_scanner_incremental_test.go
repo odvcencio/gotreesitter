@@ -58,10 +58,10 @@ func TestExternalScannerIncrementalReusePolicy(t *testing.T) {
 			wantAuthenticatedReuse: true,
 		},
 		{
-			name:       "svelte",
-			lang:       grammars.SvelteLanguage,
-			source:     makeSvelteBenchmarkSource,
-			marker:     "let v0 = ",
+			name:       "astro",
+			lang:       grammars.AstroLanguage,
+			source:     makeAstroBenchmarkSource,
+			marker:     "const v0 = ",
 			wantReuse:  false,
 			wantReason: "external_scanner_unsupported",
 		},
@@ -178,8 +178,8 @@ func TestUncertifiedExternalScannerLengthChangingEditFallsBack(t *testing.T) {
 		replacement []byte
 	}{
 		{
-			name:        "svelte",
-			lang:        grammars.SvelteLanguage,
+			name:        "astro",
+			lang:        grammars.AstroLanguage,
 			source:      []byte("<main><p>hello</p></main>\n"),
 			oldText:     []byte("hello"),
 			replacement: []byte("hello world"),
@@ -601,25 +601,21 @@ func TestExternalScannerTokenInvariantLeafReuse(t *testing.T) {
 	}
 }
 
-func makeSvelteBenchmarkSource(funcCount int) []byte {
+func makeAstroBenchmarkSource(funcCount int) []byte {
 	var buf bytes.Buffer
-	buf.WriteString("<script>\n")
+	buf.WriteString("---\n")
 	for i := 0; i < funcCount; i++ {
-		buf.WriteString("  let v")
+		buf.WriteString("const v")
 		buf.WriteString(stringInt(i))
 		buf.WriteString(" = ")
 		buf.WriteString(stringInt(i))
 		buf.WriteString(";\n")
 	}
-	buf.WriteString("</script>\n\n")
+	buf.WriteString("---\n\n")
 	for i := 0; i < funcCount; i++ {
-		buf.WriteString("{#if v")
-		buf.WriteString(stringInt(i))
-		buf.WriteString(" > 0}\n")
-		buf.WriteString("  <section class=\"item\"><button>{v")
+		buf.WriteString("<section class=\"item\"><button>{v")
 		buf.WriteString(stringInt(i))
 		buf.WriteString("}</button></section>\n")
-		buf.WriteString("{/if}\n")
 	}
 	return buf.Bytes()
 }

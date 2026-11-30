@@ -790,13 +790,14 @@ const (
 	ccoreDeclConfigChanged
 	ccoreDeclScannerRefused
 	ccoreDeclProviderNotGranted
+	ccoreDeclScannerCheckpoint
 	ccoreDeclCount
 )
 
 var ccoreDeclineNames = [ccoreDeclCount]string{
 	"not_certified", "no_binding", "mode_missing", "root_only_field", "included_ranges", "observer",
 	"work_limits", "internal_parser", "stop_deadline", "stop_cancelled", "stop_memory_budget", "core_stop", "panic",
-	"scanner_changed", "depth_limit", "config_changed", "scanner_refused", "provider_not_granted",
+	"scanner_changed", "depth_limit", "config_changed", "scanner_refused", "provider_not_granted", "scanner_checkpoint_incomplete",
 }
 
 var (
@@ -2516,6 +2517,8 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 	if stop != "" || ct == nil || ct.Root() == 0 {
 		if stopped != ParseStopNone {
 			ccoreStopDecline(stopped)
+		} else if stop == ccore.StopScannerCheckpoint {
+			ccoreDecline(ccoreDeclScannerCheckpoint)
 		} else if !ccoreHandledForestDeadEnd(adm.forestElection) {
 			ccoreDecline(ccoreDeclCoreStop)
 		}

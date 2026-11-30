@@ -463,7 +463,7 @@ var builtinLanguageRuntimeProfiles = map[string]builtinLanguageRuntimeProfile{
 	// accepted-error retry ladder. Keep the full ladder, but do not run it twice
 	// for this exact built-in grammar/scanner artifact.
 	"matlab": {
-		blobSHA256:                    mustRuntimeProfileSHA256("ff3220ac992d281de156b9bd90e0a04e7f8d7015feaf6c356fdb973f15bb434e"),
+		blobSHA256:                    mustRuntimeProfileSHA256("974b21783221605727dc974e5a0b3fff9ee475cee492c382e0066fbb1372b5c9"),
 		externalScannerFullParseRetry: gotreesitter.ExternalScannerFullParseRetrySkipRepeat,
 	},
 	// Odin's accepted-error retry ladder selects the same tree on every pass,
