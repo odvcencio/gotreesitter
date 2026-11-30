@@ -3530,6 +3530,12 @@ func (p *Parser) parseForestWithMode(arena *nodeArena, source []byte, captureExt
 	// nil,false without a production retry. Only the normal Parse dispatch owns
 	// fallback semantics.
 	stopPoller := parseStopPoller{check: p.activeParseStopCheck()}
+	progressState := p.forestDeclineMemo
+	if progressState != nil && progressState.progress != nil {
+		stopPoller.check = p.parseStopReasonNow
+	} else {
+		progressState = nil
+	}
 
 	// Per-step scratch reused across every token (cleared, not reallocated): the
 	// allocation/GC of fresh maps+slices each step dominated the profile.
@@ -3567,6 +3573,9 @@ func (p *Parser) parseForestWithMode(arena *nodeArena, source []byte, captureExt
 					forestProgressExtra(frontier, work, nextFrontier, curIndex, nextIndex, processEpoch, recoverCount, reducer, nil, "decline_reason=budget"))
 			}
 			return nil, false
+		}
+		if progressState != nil {
+			progressState.progressOffset = frontier[len(frontier)-1].byteOffset
 		}
 		if reason := stopPoller.pollNow(); parseStopReasonIsTerminal(reason) {
 			// Timeout/cancellation: decline so the caller's already-established

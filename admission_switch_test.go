@@ -6456,3 +6456,40 @@ func TestProgressCallbackPresentEngine(t *testing.T) {
 		t.Fatalf("calls=%d stop=%q; want 2 calls and a cancelled parse", calls, tree.ParseStopReason())
 	}
 }
+
+func TestProgressCallbackLegacyForest(t *testing.T) {
+	lang := ccoreRouteLang(t, "go")
+	src := []byte("package p\n" + strings.Repeat("var x = 1\n", 550))
+	for _, tc := range []struct {
+		name string
+		stop bool
+	}{{name: "complete"}, {name: "cancel", stop: true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := gts.NewParser(lang)
+			p.SetAdmissionCandidateRoute(false)
+			var calls int
+			var maxOffset uint32
+			p.SetProgressCallback(func(state gts.ParseState) bool {
+				calls++
+				maxOffset = max(maxOffset, state.CurrentByteOffset)
+				return tc.stop
+			})
+			tree, ok := p.ParseForestExperimental(src)
+			if tree != nil {
+				defer tree.Release()
+			}
+			if tc.stop {
+				if calls != 1 || ok || tree != nil {
+					t.Fatalf("calls=%d accepted=%t tree=%t, want one call and a cancelled attempt", calls, ok, tree != nil)
+				}
+				return
+			}
+			if !ok || tree == nil || gts.CcoreTestFromCore(tree) {
+				t.Fatal("the legacy forest did not serve the witness")
+			}
+			if calls < 2 || maxOffset == 0 || maxOffset > uint32(len(src)) {
+				t.Fatalf("calls=%d max offset=%d of %d bytes", calls, maxOffset, len(src))
+			}
+		})
+	}
+}
