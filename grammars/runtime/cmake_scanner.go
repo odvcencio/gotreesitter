@@ -6,6 +6,7 @@ import (
 	"unicode"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 // External token indexes for the cmake grammar. This is the external index
@@ -53,7 +54,7 @@ var cmakeDefaultSymTable = [cmakeTokenCount]gotreesitter.Symbol{
 var cmakeExternalScannerSpec = ExternalScannerSpec{
 	Language:       "cmake",
 	UpstreamRepo:   "https://github.com/uyha/tree-sitter-cmake",
-	UpstreamCommit: "58993af75218bc99a1f5a04c832a5937e7c422cb",
+	UpstreamCommit: "c42f2fe007533b9ee9cee6d841527854cfabb96a",
 	SourceFiles: []ExternalScannerSourceFile{
 		{Path: "src/grammar.json", SHA256: "c449fc074b4bbc42dd681edf83259974acbf4b4e74461e69d2f8149a36eff723"},
 		{Path: "src/scanner.c", SHA256: "10e6fb30e7df09585f115ba385951e22b8179bc7f830478f57d42d82c7c79ce3"},
@@ -71,13 +72,27 @@ var cmakeExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(cmakeExternalScannerSpec)
+	scanmode.RegisterScanner(CmakeExternalScanner{}, (*cmakeState)(nil), true, func(v any) (any, []byte, bool) {
+		s := v.(CmakeExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(CmakeExternalScanner), right.(CmakeExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
-// cmakeState tracks the bracket level and last token type.
+// cmakeState is struct TreeSitterCMakeState (C/src/scanner.c:16-19): an
+// unsigned bracket level and the enum TokenType of the last bracket token.
+// C stores the enum as a 4-byte int, so the saved state is 8 bytes.
 type cmakeState struct {
+	scanmode.Flag
 	level uint32
-	token uint8
+	token uint32
 }
+
+// cmakeStateSize is STATE_SIZE (C/src/scanner.c:21).
+const cmakeStateSize = 8
 
 // CmakeExternalScanner handles CMake bracket arguments, bracket comments, and
 // line comments.
@@ -113,6 +128,8 @@ func (s CmakeExternalScanner) symbolTable() *[cmakeTokenCount]gotreesitter.Symbo
 	return &s.symbols
 }
 
+// Create ports tree_sitter_cmake_external_scanner_create (C/src/scanner.c:108-110).
+// The pinned scanner zeroes both fields. The zero token is BRACKET_ARGUMENT_OPEN.
 func (CmakeExternalScanner) Create() any                    { return &cmakeState{} }
 func (CmakeExternalScanner) Destroy(payload any)            {}
 func (CmakeExternalScanner) SupportsIncrementalReuse() bool { return true }
@@ -136,26 +153,34 @@ func (CmakeExternalScanner) PreservesStateOnScanFailure() bool {
 	return true
 }
 
+// Serialize ports tree_sitter_cmake_external_scanner_serialize
+// (C/src/scanner.c:116-120): memcpy of the whole state, little-endian.
 func (CmakeExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*cmakeState)
-	if len(buf) < 5 {
+	if len(buf) < cmakeStateSize {
 		return 0
 	}
-	buf[0] = byte(s.level)
-	buf[1] = byte(s.level >> 8)
-	buf[2] = byte(s.level >> 16)
-	buf[3] = byte(s.level >> 24)
-	buf[4] = s.token
-	return 5
+	for i := 0; i < 4; i++ {
+		buf[i] = byte(s.level >> (8 * i))
+		buf[4+i] = byte(s.token >> (8 * i))
+	}
+	return cmakeStateSize
 }
 
+// Deserialize ports tree_sitter_cmake_external_scanner_deserialize
+// (C/src/scanner.c:122-131): a buffer of exactly STATE_SIZE bytes is copied
+// whole. With any other length, C clears the level and keeps the token.
+// The public scanner clears both fields to restore its initial state.
 func (CmakeExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*cmakeState)
-	s.level = 0
-	s.token = 0
-	if len(buf) >= 5 {
+	if len(buf) == cmakeStateSize {
 		s.level = uint32(buf[0]) | uint32(buf[1])<<8 | uint32(buf[2])<<16 | uint32(buf[3])<<24
-		s.token = buf[4]
+		s.token = uint32(buf[4]) | uint32(buf[5])<<8 | uint32(buf[6])<<16 | uint32(buf[7])<<24
+		return
+	}
+	s.level = 0
+	if !s.On() {
+		s.token = 0
 	}
 }
 
@@ -177,8 +202,12 @@ func (s CmakeExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexe
 	}
 	syms := s.symbolTable()
 
-	// Skip whitespace
-	for unicode.IsSpace(lexer.Lookahead()) {
+	// skip_wspace (C/src/scanner.c:28-32)
+	isSpace := unicode.IsSpace
+	if state.On() {
+		isSpace = cmakeIsSpace
+	}
+	for isSpace(lexer.Lookahead()) {
 		lexer.Advance(true)
 	}
 
@@ -186,22 +215,22 @@ func (s CmakeExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexe
 	if cmakeValid(validSymbols, cmakeTokBracketArgOpen) {
 		if level, ok := cmakeTryOpenBracket(lexer); ok {
 			state.level = level
-			state.token = uint8(cmakeTokBracketArgOpen)
+			state.token = uint32(cmakeTokBracketArgOpen)
 			lexer.SetResultSymbol(syms[cmakeTokBracketArgOpen])
 			return true
 		}
 	}
 
 	// Bracket argument content
-	if cmakeValid(validSymbols, cmakeTokBracketArgContent) && state.token == uint8(cmakeTokBracketArgOpen) {
+	if cmakeValid(validSymbols, cmakeTokBracketArgContent) && state.token == uint32(cmakeTokBracketArgOpen) {
 		cmakeParseBracketedContent(lexer, state.level)
-		state.token = uint8(cmakeTokBracketArgContent)
+		state.token = uint32(cmakeTokBracketArgContent)
 		lexer.SetResultSymbol(syms[cmakeTokBracketArgContent])
 		return true
 	}
 
 	// Bracket argument close: ]=*]
-	if cmakeValid(validSymbols, cmakeTokBracketArgClose) && state.token == uint8(cmakeTokBracketArgContent) {
+	if cmakeValid(validSymbols, cmakeTokBracketArgClose) && state.token == uint32(cmakeTokBracketArgContent) {
 		if cmakeTryCloseBracket(lexer, state.level) {
 			state.level = 0
 			lexer.SetResultSymbol(syms[cmakeTokBracketArgClose])
@@ -220,7 +249,7 @@ func (s CmakeExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexe
 		// Try bracket comment open: #[=*[
 		if level, ok := cmakeTryOpenBracket(lexer); ok {
 			state.level = level
-			state.token = uint8(cmakeTokBracketComOpen)
+			state.token = uint32(cmakeTokBracketComOpen)
 			lexer.SetResultSymbol(syms[cmakeTokBracketComOpen])
 			return true
 		}
@@ -235,15 +264,15 @@ func (s CmakeExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexe
 	}
 
 	// Bracket comment content
-	if cmakeValid(validSymbols, cmakeTokBracketComContent) && state.token == uint8(cmakeTokBracketComOpen) {
+	if cmakeValid(validSymbols, cmakeTokBracketComContent) && state.token == uint32(cmakeTokBracketComOpen) {
 		cmakeParseBracketedContent(lexer, state.level)
-		state.token = uint8(cmakeTokBracketComContent)
+		state.token = uint32(cmakeTokBracketComContent)
 		lexer.SetResultSymbol(syms[cmakeTokBracketComContent])
 		return true
 	}
 
 	// Bracket comment close
-	if cmakeValid(validSymbols, cmakeTokBracketComClose) && state.token == uint8(cmakeTokBracketComContent) {
+	if cmakeValid(validSymbols, cmakeTokBracketComClose) && state.token == uint32(cmakeTokBracketComContent) {
 		if cmakeTryCloseBracket(lexer, state.level) {
 			state.level = 0
 			lexer.SetResultSymbol(syms[cmakeTokBracketComClose])
@@ -285,8 +314,11 @@ func cmakeTryOpenBracket(lexer *gotreesitter.ExternalLexer) (uint32, bool) {
 // would swallow that second "]" as ordinary content and never find the
 // close. See upstream tree-sitter-cmake commit 3725810 ("fix: handle
 // bracketed strings with `]` at the end of its content").
+//
+// Ports parse_bracketed_content (C/src/scanner.c:59-82). The loop ends at the
+// end of the input (C's eof(), line 61), not at a NUL byte inside it.
 func cmakeParseBracketedContent(lexer *gotreesitter.ExternalLexer, level uint32) {
-	for lexer.Lookahead() != 0 {
+	for !scanmode.AtEOF(lexer) {
 		if lexer.Lookahead() == ']' {
 			lexer.MarkEnd()
 
@@ -331,3 +363,11 @@ func cmakeTryCloseBracket(lexer *gotreesitter.ExternalLexer, level uint32) bool 
 }
 
 func cmakeValid(vs []bool, i int) bool { return i < len(vs) && vs[i] }
+
+// cmakeIsSpace is iswspace (C/src/scanner.c:29) as the pinned C scanner's
+// oracle (linux, glibc, the C locale: the scanner never calls setlocale) gives
+// it: true for the six ASCII white-space characters only. U+00A0 and the other
+// non-ASCII spaces are not skipped.
+func cmakeIsSpace(r rune) bool {
+	return r == ' ' || (r >= '\t' && r <= '\r')
+}

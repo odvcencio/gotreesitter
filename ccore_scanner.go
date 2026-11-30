@@ -26,6 +26,7 @@ import (
 type ccoreExtScanner struct {
 	sc          ExternalScanner
 	payload     any
+	checkpoint  scanmode.CheckpointStatus
 	live        bool
 	el          ExternalLexer
 	rangeCursor ccore.ScannerCursor
@@ -318,6 +319,11 @@ func (a *ccoreExtScanner) scanWithCursor(src []byte, pos int, row, col uint32, c
 		if err := ccoreEnter(a.payload, a.reg, a.layers); err != nil {
 			panic(err.Error())
 		}
+		inner := a.payload
+		for range a.layers {
+			inner = inner.(*externalScannerOrderAdapterPayload).inner
+		}
+		a.checkpoint, _ = inner.(scanmode.CheckpointStatus)
 	}
 	el := &a.el
 	el.reset(src, pos, row, col) // ts_lexer_start
@@ -342,6 +348,7 @@ func (a *ccoreExtScanner) scanWithCursor(src []byte, pos int, row, col uint32, c
 		return false
 	}
 	out.StateLen = a.sc.Serialize(a.payload, buf)
+	out.CheckpointIncomplete = a.checkpoint != nil && a.checkpoint.CheckpointIncomplete()
 	out.Token = ccore.Token{
 		Symbol:       ccore.Symbol(tok.Symbol),
 		StartByte:    tok.StartByte,
@@ -365,6 +372,7 @@ func (a *ccoreExtScanner) close() {
 	}
 	p := a.payload
 	a.payload, a.live = nil, false
+	a.checkpoint = nil
 	if err := ccoreRelease(a.sc, p, a.reg, a.layers); err != nil {
 		a.failed = err.Error()
 		panic(a.failed)
