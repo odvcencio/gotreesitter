@@ -183,7 +183,7 @@ func (p *Parser) ParseWithScan(src []byte, old *Tree, prov ScanProvider) (rt *Tr
 			oldIncluded = *ranges
 		}
 		if p.includedRanges == nil && old.c.shortcut != nil {
-			oldShortcutBytes = int64(len(old.c.shortcut.src)) + sizeOf[shortcutMemo]()
+			oldShortcutBytes = old.c.shortcut.retainedBytes()
 			if p.shortcutOn {
 				p.shortcutMemo = *old.c.shortcut
 			}
@@ -226,22 +226,10 @@ func (p *Parser) ParseWithScan(src []byte, old *Tree, prov ScanProvider) (rt *Tr
 		snapshot := rangeArray(ranges)
 		included = &snapshot
 	}
-	var nextMemo *shortcutMemo
-	if p.shortcutOn && p.includedRanges == nil {
-		if p.led.Active() && !p.led.Reserve(sizeOf[shortcutMemo]()) {
-			return nil, stopProgress
-		}
-		copied, ok := Make[byte](&p.led, len(src))
-		if !ok {
-			return nil, stopProgress
-		}
-		copy(copied, src)
-		nextMemo = &shortcutMemo{src: copied}
-	}
 	p.beginParse(old == nil)
 	p.ops = 0
 	p.zeroNodes, p.balanceChecks, p.balanceRefusals, p.multi = 0, 0, 0, nil
-	stop, done := p.parseAndPublish(src, oldRoot)
+	nextMemo, stop, done := p.parseAndPublish(src, oldRoot)
 	if !done {
 		return nil, stop
 	}
@@ -313,15 +301,15 @@ func (p *Parser) drainAtStart() (stop string) {
 // walk. It reports done = false with a stop text when the parse stopped or hit a
 // store limit (a limitError panic becomes the stop text; any other panic goes
 // on).
-func (p *Parser) parseAndPublish(src []byte, oldRoot Handle) (stop string, done bool) {
+func (p *Parser) parseAndPublish(src []byte, oldRoot Handle) (nextMemo *shortcutMemo, stop string, done bool) {
 	defer func() {
 		if r := recover(); r != nil {
 			if le, ok := r.(*limitError); ok {
-				stop, done = le.Error(), false
+				nextMemo, stop, done = nil, le.Error(), false
 				return
 			}
 			if _, ok := r.(ledgerStop); ok { // a reservation of the publication walk or of a page was refused
-				stop, done = stopProgress, false
+				nextMemo, stop, done = nil, stopProgress, false
 				return
 			}
 			panic(r)
@@ -332,20 +320,27 @@ func (p *Parser) parseAndPublish(src []byte, oldRoot Handle) (stop string, done 
 	}
 	stop = p.parseWith(src, oldRoot)
 	if stop != "" || p.finished == 0 {
-		return stop, false
+		return nil, stop, false
+	}
+	if p.shortcutOn && p.includedRanges == nil {
+		var ok bool
+		nextMemo, ok = p.buildNextShortcutMemo(src)
+		if !ok {
+			return nil, stopProgress, false
+		}
 	}
 	if p.fresh {
 		p.countFreshShared() // a fresh tree has no publication walk: it counts the owners that findMulti found
 	} else {
 		if p.led.Active() && !p.reserveWalk() {
-			return stopProgress, false
+			return nil, stopProgress, false
 		}
 		p.publish(p.finished) // a failure here poisons the store and is swallowed
 		if p.core.poisoned.Load() {
-			return p.core.failureText(), false
+			return nil, p.core.failureText(), false
 		}
 	}
-	return "", true
+	return nextMemo, "", true
 }
 
 // endParse is the exit of every parse, with a tree or without one. A parse
