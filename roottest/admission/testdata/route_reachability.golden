@@ -3,32 +3,32 @@
 # legacy:<decline reasons>, '-' when no decline counter moved (the core was not asked).
 # Grammars without a registered token source use an end-of-input stub: the route is chosen before a token is read.
 # entry_point	core	compact	legacy	skip	error
-# parser_parse	169	0	0	0	0
-# parser_parse_strict	169	0	0	0	0
-# parser_parse_utf16	169	0	0	0	0
-# parser_parse_token_source	4	0	165	0	0
-# parser_parse_token_source_factory	4	0	165	0	0
-# parser_parse_forest_experimental	6	0	163	0	0
-# parser_parse_timeout_set	169	0	0	0	0
-# parser_parse_cancellation_flag_set	169	0	0	0	0
-# parser_parse_memory_budget_set	169	0	0	0	0
-# parser_parse_work_limits_set	169	0	0	0	0
-# parser_parse_logger_set	169	0	0	0	0
-# parser_parse_glr_trace_set	169	0	0	0	0
-# parser_parse_ambiguity_profile_set	169	0	0	0	0
-# parser_parse_progress_callback_set	169	0	0	0	0
-# parser_parse_cancelled_before_start	169	0	0	0	0
-# parser_incremental_clean_edit	131	0	0	38	0
-# parser_incremental_with_old_tree_option	131	0	0	38	0
-# parser_incremental_token_source	3	0	128	38	0
-# parser_incremental_edit_to_error	122	0	0	47	0
-# parser_incremental_edit_from_error	122	0	0	47	0
-# parser_included_ranges_parse	118	0	48	3	0
-# parser_included_ranges_incremental	118	0	48	3	0
-# lang_entry_parse	169	0	0	0	0
-# lang_entry_parse_context	169	0	0	0	0
-# highlighter_highlight	169	0	0	0	0
-# highlighter_incremental	131	0	0	38	0
+# parser_parse	174	0	0	0	0
+# parser_parse_strict	174	0	0	0	0
+# parser_parse_utf16	174	0	0	0	0
+# parser_parse_token_source	4	0	170	0	0
+# parser_parse_token_source_factory	4	0	170	0	0
+# parser_parse_forest_experimental	6	0	168	0	0
+# parser_parse_timeout_set	174	0	0	0	0
+# parser_parse_cancellation_flag_set	174	0	0	0	0
+# parser_parse_memory_budget_set	174	0	0	0	0
+# parser_parse_work_limits_set	174	0	0	0	0
+# parser_parse_logger_set	174	0	0	0	0
+# parser_parse_glr_trace_set	174	0	0	0	0
+# parser_parse_ambiguity_profile_set	174	0	0	0	0
+# parser_parse_progress_callback_set	174	0	0	0	0
+# parser_parse_cancelled_before_start	174	0	0	0	0
+# parser_incremental_clean_edit	135	0	0	39	0
+# parser_incremental_with_old_tree_option	135	0	0	39	0
+# parser_incremental_token_source	3	0	132	39	0
+# parser_incremental_edit_to_error	126	0	0	48	0
+# parser_incremental_edit_from_error	126	0	0	48	0
+# parser_included_ranges_parse	118	0	53	3	0
+# parser_included_ranges_incremental	118	0	53	3	0
+# lang_entry_parse	174	0	0	0	0
+# lang_entry_parse_context	174	0	0	0	0
+# highlighter_highlight	174	0	0	0	0
+# highlighter_incremental	135	0	0	39	0
 ada	parser_parse	core:fresh
 ada	parser_parse_strict	core:fresh
 ada	parser_parse_utf16	core:fresh
@@ -1615,6 +1615,32 @@ faust	lang_entry_parse	core:fresh
 faust	lang_entry_parse_context	core:fresh
 faust	highlighter_highlight	core:fresh
 faust	highlighter_incremental	core:incr
+fennel	parser_parse	core:fresh
+fennel	parser_parse_strict	core:fresh
+fennel	parser_parse_utf16	core:fresh
+fennel	parser_parse_token_source	legacy:-
+fennel	parser_parse_token_source_factory	legacy:-
+fennel	parser_parse_forest_experimental	legacy:-
+fennel	parser_parse_timeout_set	core:fresh
+fennel	parser_parse_cancellation_flag_set	core:fresh
+fennel	parser_parse_memory_budget_set	core:fresh
+fennel	parser_parse_work_limits_set	core:fresh
+fennel	parser_parse_logger_set	core:fresh
+fennel	parser_parse_glr_trace_set	core:fresh
+fennel	parser_parse_ambiguity_profile_set	core:fresh
+fennel	parser_parse_progress_callback_set	core:fresh
+fennel	parser_parse_cancelled_before_start	core:fresh
+fennel	parser_incremental_clean_edit	core:incr
+fennel	parser_incremental_with_old_tree_option	core:incr
+fennel	parser_incremental_token_source	legacy:-
+fennel	parser_incremental_edit_to_error	core:fresh<result_has_error
+fennel	parser_incremental_edit_from_error	core:fresh<old_has_error
+fennel	parser_included_ranges_parse	legacy:included_ranges
+fennel	parser_included_ranges_incremental	legacy:included_ranges
+fennel	lang_entry_parse	core:fresh
+fennel	lang_entry_parse_context	core:fresh
+fennel	highlighter_highlight	core:fresh
+fennel	highlighter_incremental	core:incr
 fidl	parser_parse	core:fresh
 fidl	parser_parse_strict	core:fresh
 fidl	parser_parse_utf16	core:fresh
@@ -1641,6 +1667,58 @@ fidl	lang_entry_parse	core:fresh
 fidl	lang_entry_parse_context	core:fresh
 fidl	highlighter_highlight	core:fresh
 fidl	highlighter_incremental	core:incr
+firrtl	parser_parse	core:fresh
+firrtl	parser_parse_strict	core:fresh
+firrtl	parser_parse_utf16	core:fresh
+firrtl	parser_parse_token_source	legacy:-
+firrtl	parser_parse_token_source_factory	legacy:-
+firrtl	parser_parse_forest_experimental	legacy:-
+firrtl	parser_parse_timeout_set	core:fresh
+firrtl	parser_parse_cancellation_flag_set	core:fresh
+firrtl	parser_parse_memory_budget_set	core:fresh
+firrtl	parser_parse_work_limits_set	core:fresh
+firrtl	parser_parse_logger_set	core:fresh
+firrtl	parser_parse_glr_trace_set	core:fresh
+firrtl	parser_parse_ambiguity_profile_set	core:fresh
+firrtl	parser_parse_progress_callback_set	core:fresh
+firrtl	parser_parse_cancelled_before_start	core:fresh
+firrtl	parser_incremental_clean_edit	core:incr
+firrtl	parser_incremental_with_old_tree_option	core:incr
+firrtl	parser_incremental_token_source	legacy:-
+firrtl	parser_incremental_edit_to_error	core:incr
+firrtl	parser_incremental_edit_from_error	core:incr
+firrtl	parser_included_ranges_parse	legacy:included_ranges
+firrtl	parser_included_ranges_incremental	legacy:included_ranges
+firrtl	lang_entry_parse	core:fresh
+firrtl	lang_entry_parse_context	core:fresh
+firrtl	highlighter_highlight	core:fresh
+firrtl	highlighter_incremental	core:incr
+foam	parser_parse	core:fresh
+foam	parser_parse_strict	core:fresh
+foam	parser_parse_utf16	core:fresh
+foam	parser_parse_token_source	legacy:-
+foam	parser_parse_token_source_factory	legacy:-
+foam	parser_parse_forest_experimental	legacy:-
+foam	parser_parse_timeout_set	core:fresh
+foam	parser_parse_cancellation_flag_set	core:fresh
+foam	parser_parse_memory_budget_set	core:fresh
+foam	parser_parse_work_limits_set	core:fresh
+foam	parser_parse_logger_set	core:fresh
+foam	parser_parse_glr_trace_set	core:fresh
+foam	parser_parse_ambiguity_profile_set	core:fresh
+foam	parser_parse_progress_callback_set	core:fresh
+foam	parser_parse_cancelled_before_start	core:fresh
+foam	parser_incremental_clean_edit	core:incr
+foam	parser_incremental_with_old_tree_option	core:incr
+foam	parser_incremental_token_source	legacy:-
+foam	parser_incremental_edit_to_error	core:fresh<result_has_error
+foam	parser_incremental_edit_from_error	core:fresh<old_has_error
+foam	parser_included_ranges_parse	legacy:included_ranges
+foam	parser_included_ranges_incremental	legacy:included_ranges
+foam	lang_entry_parse	core:fresh
+foam	lang_entry_parse_context	core:fresh
+foam	highlighter_highlight	core:fresh
+foam	highlighter_incremental	core:incr
 forth	parser_parse	core:fresh
 forth	parser_parse_strict	core:fresh
 forth	parser_parse_utf16	core:fresh
@@ -1927,6 +2005,32 @@ go	lang_entry_parse	core:fresh
 go	lang_entry_parse_context	core:fresh
 go	highlighter_highlight	core:fresh
 go	highlighter_incremental	core:incr
+godot_resource	parser_parse	core:fresh
+godot_resource	parser_parse_strict	core:fresh
+godot_resource	parser_parse_utf16	core:fresh
+godot_resource	parser_parse_token_source	legacy:-
+godot_resource	parser_parse_token_source_factory	legacy:-
+godot_resource	parser_parse_forest_experimental	legacy:-
+godot_resource	parser_parse_timeout_set	core:fresh
+godot_resource	parser_parse_cancellation_flag_set	core:fresh
+godot_resource	parser_parse_memory_budget_set	core:fresh
+godot_resource	parser_parse_work_limits_set	core:fresh
+godot_resource	parser_parse_logger_set	core:fresh
+godot_resource	parser_parse_glr_trace_set	core:fresh
+godot_resource	parser_parse_ambiguity_profile_set	core:fresh
+godot_resource	parser_parse_progress_callback_set	core:fresh
+godot_resource	parser_parse_cancelled_before_start	core:fresh
+godot_resource	parser_incremental_clean_edit	core:incr
+godot_resource	parser_incremental_with_old_tree_option	core:incr
+godot_resource	parser_incremental_token_source	legacy:-
+godot_resource	parser_incremental_edit_to_error	core:incr
+godot_resource	parser_incremental_edit_from_error	core:incr
+godot_resource	parser_included_ranges_parse	legacy:included_ranges
+godot_resource	parser_included_ranges_incremental	legacy:included_ranges
+godot_resource	lang_entry_parse	core:fresh
+godot_resource	lang_entry_parse_context	core:fresh
+godot_resource	highlighter_highlight	core:fresh
+godot_resource	highlighter_incremental	core:incr
 gomod	parser_parse	core:fresh
 gomod	parser_parse_strict	core:fresh
 gomod	parser_parse_utf16	core:fresh
@@ -2005,6 +2109,32 @@ groovy	lang_entry_parse	core:fresh
 groovy	lang_entry_parse_context	core:fresh
 groovy	highlighter_highlight	core:fresh
 groovy	highlighter_incremental	skip:base_has_error
+hack	parser_parse	core:fresh
+hack	parser_parse_strict	core:fresh
+hack	parser_parse_utf16	core:fresh
+hack	parser_parse_token_source	legacy:-
+hack	parser_parse_token_source_factory	legacy:-
+hack	parser_parse_forest_experimental	legacy:-
+hack	parser_parse_timeout_set	core:fresh
+hack	parser_parse_cancellation_flag_set	core:fresh
+hack	parser_parse_memory_budget_set	core:fresh
+hack	parser_parse_work_limits_set	core:fresh
+hack	parser_parse_logger_set	core:fresh
+hack	parser_parse_glr_trace_set	core:fresh
+hack	parser_parse_ambiguity_profile_set	core:fresh
+hack	parser_parse_progress_callback_set	core:fresh
+hack	parser_parse_cancelled_before_start	core:fresh
+hack	parser_incremental_clean_edit	skip:base_has_error
+hack	parser_incremental_with_old_tree_option	skip:base_has_error
+hack	parser_incremental_token_source	skip:base_has_error
+hack	parser_incremental_edit_to_error	skip:base_has_error
+hack	parser_incremental_edit_from_error	skip:base_has_error
+hack	parser_included_ranges_parse	legacy:included_ranges
+hack	parser_included_ranges_incremental	legacy:included_ranges
+hack	lang_entry_parse	core:fresh
+hack	lang_entry_parse_context	core:fresh
+hack	highlighter_highlight	core:fresh
+hack	highlighter_incremental	skip:base_has_error
 hare	parser_parse	core:fresh
 hare	parser_parse_strict	core:fresh
 hare	parser_parse_utf16	core:fresh

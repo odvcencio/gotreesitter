@@ -442,7 +442,7 @@ var builtinLanguageRuntimeProfiles = map[string]builtinLanguageRuntimeProfile{
 		fullParseGSSConvergence: true,
 	},
 	"hack": {
-		blobSHA256:                mustRuntimeProfileSHA256("f7388868d68644eff2ef6aa3dee5d0da1bc4f926ef4a8b04f98274bd471df3e6"),
+		blobSHA256:                mustRuntimeProfileSHA256("fa341d487fa8bc1e175aee8abcb6f7c392833d01a0dd9e83474d58efa37bad56"),
 		nativeResultCompatibility: gotreesitter.ResultCompatibilityNativeCollapsedChildren,
 	},
 	// Q0 (#1311): one legacy version per merge key. Receipts: the pinned
