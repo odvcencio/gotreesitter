@@ -22,9 +22,9 @@ go get github.com/odvcencio/gotreesitter
 gotreesitter loads the same parse-table format that tree-sitter's C runtime uses. `ts2go` extracts grammar tables from upstream `parser.c` files, compresses them into binary blobs, and deserializes them on first use. 206 grammars ship in the registry.
 
 The current release is **v0.58.0**, in which 34 grammars parse by default
-through `ccore`, the C-faithful parser core. On `main`, 71 grammars do (one for
-each record in `testdata/ccore_certificates.json`), among them C, TypeScript,
-JSON, Python, Rust, Ruby, Kotlin, Elixir, Erlang, CSS, TOML and Objective-C.
+through `ccore`, the C-faithful parser core. On `main`, certified grammars
+include Go, C, TypeScript, JSON, Python, Rust, Ruby, Kotlin, Elixir, Erlang,
+CSS, TOML and Objective-C.
 Each passed a graduation gate: trees and subtree reuse equal pinned C, and time
 and memory at or below the existing engine. The other grammars keep the
 existing engine. No API call changes, but trees for these grammars now match C
@@ -56,7 +56,7 @@ their tree.
 See [CHANGELOG.md](CHANGELOG.md) for every certified grammar, upgrade notes and
 fixes, `testdata/ccore_certificates.json` for the exact grammar blobs, and
 [docs/v1-design.md](docs/v1-design.md) for engine requirements and validation
-gates.
+gates. The [roadmap](docs/roadmap.md) tracks certification and release progress.
 
 ## Quick start
 

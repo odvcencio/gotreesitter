@@ -133,7 +133,8 @@ func (HTMLExternalScanner) Destroy(payload any) {}
 func (HTMLExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*htmlScannerState)
 	if s.On() {
-		return htmlSerializeC(s.ctags, buf)
+		n, _ := htmlSerializeC(s.ctags, buf)
+		return n
 	}
 	return htmlSerializeTags(s.tags, buf)
 }

@@ -1,0 +1,12 @@
+module GraduationFixture where
+
+values :: [Int]
+values =
+  let seed = 65536
+  in [ seed
+@@repeat
+     , 1048576
+     , 131072
+     , 8192
+@@end
+     ]
