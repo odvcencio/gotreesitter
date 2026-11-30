@@ -1,6 +1,6 @@
 # Roadmap
 
-The next minor release follows core certification of the top 100 grammars. v1 finishes certification across the 206 supported grammars, retires the two older engines, and completes the generated root facade. The certified core in `internal/ccore` matches pinned C (tree-sitter 0.27.1).
+The next minor release follows core certification of the top 100 grammars. v1 finishes certification across the 206 supported grammars, retires the legacy engine (the compact scheduler is already removed), and completes the generated root facade. The certified core in `internal/ccore` matches pinned C (tree-sitter 0.27.1).
 
 The [v1 design](v1-design.md) defines the rules and gates.
 This page says where the work stands, what is left, and how progress is measured.
@@ -14,18 +14,17 @@ The counts below are from [main at `26ff8da39`](https://github.com/odvcencio/got
 | Certified grammars | 97 of 206 | 206, less any owner-approved known differences | [Grammar status dashboard](grammar-dashboard.md), [certificates by blob hash](../testdata/ccore_certificates.json), and the [route reachability table](../roottest/admission/testdata/route_reachability.golden) |
 | Certified top-50 grammars | 49 of 50 | 50 | the same files and the [top-50 membership](v1-design.md#top-50-membership) |
 | Certified top-100 grammars | 73 of 100 | 100 for the next minor release | the same files and the [minor-release cohort](#the-top-100-for-the-next-minor-release) |
-| Root Go files | 621 | 120, then 25 | [`cmd/v1layout/root_files.txt`](../cmd/v1layout/root_files.txt); `rootBudget` in [`cmd/v1layout/main.go`](../cmd/v1layout/main.go) |
+| Root Go files | 449 | 120, then 25 | [`cmd/v1layout/root_files.txt`](../cmd/v1layout/root_files.txt); `rootBudget` in [`cmd/v1layout/main.go`](../cmd/v1layout/main.go) |
 | Stale grammar blobs | 177 | 0 | [`cmd/ts2go/testdata/blob_freshness_allowlist.txt`](../cmd/ts2go/testdata/blob_freshness_allowlist.txt) |
 | Known differences from the C oracle | 20 | 0, or owner-approved | [`cgo_harness/c_oracle_known_differences_test.go`](../cgo_harness/c_oracle_known_differences_test.go) |
-| Language-name comparisons in engine files (D6) | 285 rows | 0 | [`cmd/v1guard/language_allowlist.txt`](../cmd/v1guard/language_allowlist.txt) |
+| Language-name comparisons in engine files (D6) | 277 rows | 0 | [`cmd/v1guard/language_allowlist.txt`](../cmd/v1guard/language_allowlist.txt) |
 | Recovery parity board | 79 of 79 (`HasError`: 79 of 79) | at least 60 of 79, 100% `HasError` | [C parity boards](c-parity-boards.md#recovery) (`TestParityRecoveryBoard`) |
 
 A certificate lets the core serve a grammar's exact blob in the modes it passed at the [graduation gate](v1-design.md#graduation-gate-one-language). At this snapshot, Go, Haskell, JSON, Svelte, and Vue carry `Ranges` for included-range parsing. JavaScript, Nix, and Prisma carry `Forest` for fresh native forest epochs. Git Rebase, Haskell, PowerShell, Prisma, SCSS, Svelte, Twig, and Vue carry `ErrReuse` for incremental parsing through syntax errors. C, C++, and Java have certificates for the registered `table-v1` scan provider. The core serves all 97 when a logger or progress callback is set. [Route reachability table](../roottest/admission/testdata/route_reachability.golden)
 
-Two older engines remain:
+One older engine remains:
 
-- The **compact scheduler** (`internal/parsercorephase0` and the root `parsercore_phase0*.go` files) is frozen and off by default.
-- The **legacy engine** is the root GLR parser. It still serves every uncertified grammar and every decline from the core.
+- The **legacy engine** is the root GLR parser. It still serves every uncertified grammar and every decline from the core. (The compact scheduler was retired and removed.)
 
 ## Stage 1: certify grammars
 
@@ -62,7 +61,7 @@ Engine removal requires the owner's approval.
 
 1. **Track which engine serves each case.** The [route reachability test](../roottest/admission/route_reachability_test.go) records the engine that serves each measured entry point and option for each certified grammar. Use its table to track shrinking legacy coverage.
 2. **Close the remaining public route gaps.** Expand included ranges grammar by grammar through the graduation gate. Land compatible additions as they are ready, announce removals in the minor release, and make the breaking changes in v1. [Core route tracker](https://github.com/odvcencio/gotreesitter/issues/1822)
-3. **Delete the compact scheduler.** It is off by default with an empty allowlist. The `gts_no_parsercorephase0` build already compiles it out; `cmd/v1layout/api/gts_no_parsercorephase0.txt` lists the API lines that go with it.
+3. **Delete the compact scheduler.** Done: `internal/parsercorephase0/` and its root/test/CI scaffolding have been removed, leaving only the fail-closed public switch stub until v1.0.
 4. **Delete the legacy arms of certified grammars.** Possible once step 2 makes them unreachable and the gate's baseline no longer depends on the legacy engine's default route.
 5. **Delete the legacy engine.** The design allows this only after every grammar it supports has graduated ([v1 design](v1-design.md#rules)).
 6. **Build the root facade.** Generated defined types and forwarding methods (D9) replace the root engine files; the public `Node` must stop being the legacy node first.

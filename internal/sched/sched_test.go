@@ -169,9 +169,8 @@ func capabilityFlagsDoc() string {
 	fmt.Fprintf(&b, "Capability flags open: %d.\n\n", OpenCount())
 	b.WriteString("Every public parse method builds one `internal/sched.Request` and calls `sched.Parse`.\n")
 	b.WriteString("The request names the modes that the call needs.\n")
-	b.WriteString("This table says whether the compact engine serves each mode.\n")
-	b.WriteString("A mode that compact does not serve is an open flag: only the legacy engine serves a request that needs it.\n")
-	b.WriteString("The table does not decide policy. The admission switch, the allowlist, per-parser overrides, sub-parser pins, and nested-parse suppression stay in the root package.\n\n")
+	b.WriteString("The compact scheduler (`internal/parsercorephase0`) has been retired; this capability table remains the request-mode seam consulted by the certified C-faithful core (`ccore_bind.go`) alongside its own scoped mode handlers.\n")
+	b.WriteString("The table does not decide policy. Certification, per-parser overrides, sub-parser pins, and nested-parse suppression stay in the root package.\n\n")
 	b.WriteString("| Flag | Compact serves it | Closes with | Detail |\n")
 	b.WriteString("| --- | --- | --- | --- |\n")
 	for _, row := range capabilities {

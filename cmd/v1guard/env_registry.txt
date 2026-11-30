@@ -1,10 +1,7 @@
 # R6 baseline. Counts may only shrink; remove a row when its last use leaves.
-1	admission_census.go|env|GTS_ADMISSION_CENSUS
-1	admission_census.go|env|GTS_ADMISSION_CENSUS_RECOVERY_SHAPE
 1	admission_switch.go|env|GTS_ADMISSION_CANDIDATE
 1	cmd/issue454bench/main.go|env|ISSUE454_CPUPROFILE
 2	cmd/issue454bench/main.go|env|ISSUE454_FULLPROFILE
-1	cmd/perfcounterledger/main.go|env|GTS_ADMISSION_CANDIDATE
 1	glr.go|env|GOT_DEBUG_MERGE_EQUIV
 1	glr.go|env|GOT_DISABLE_MERGE_EQUIV_MEMO
 1	glr.go|env|GOT_GLR_SHAPE_PREFIX_VERIFY
@@ -44,7 +41,6 @@
 1	grammars/runtime/language_compact.go|env|GOTREESITTER_GRAMMAR_TRANSITION_INTERN_LIMIT
 1	intern.go|env|GOT_PARSE_INTERN_LEAVES_OBSERVE
 1	intern.go|env|GOT_PARSE_INTERN_LEAVES_SUBSTITUTE
-1	internal/parsercorephase0/core.go|env|GTS_B4B_SHADOW_CENSUS
 1	parse_progress_telemetry.go|env|GOT_PARSE_PROGRESS
 1	parse_progress_telemetry.go|env|GOT_PARSE_PROGRESS_INTERVAL_MS
 3	parser_config.go|dynamic|name
@@ -81,12 +77,6 @@
 1	parser_result_dispatcher_transcript.go|env|GTS_DISPATCHER_TRANSCRIPT
 1	parser_result_dispatcher_transcript.go|env|GTS_DISPATCHER_TRANSCRIPT_OUT
 1	parser_result_swift.go|env|GOT_SWIFT_CLEAN_RECOVERY_PROBE_MODE
-1	parsercore_c4_program.go|env|GTS_C4_REDUCE_CHAIN
-1	parsercore_c4_program.go|env|GTS_C4_REDUCE_SHIFT
-1	parsercore_c4_vm.go|env|GTS_C4_CORRIDOR
-1	parsercore_phase0_alternative_set_census.go|env|GTS_B4B_SHADOW_CENSUS
-1	parsercore_phase0_materializer.go|env|GTS_COMPACT_EAGER
-1	parsestate_replay_compact.go|env|GTS_REPLAY_PARSESTATE
 1	raw_shape_diag.go|env|GOT_GLR_RAW_SHAPE_DIAG
 1	raw_shape_diag.go|env|GOT_GLR_RAW_SHAPE_DIAG_CHILD_LIMIT
 1	raw_shape_diag.go|env|GOT_GLR_RAW_SHAPE_DIAG_DEPTH

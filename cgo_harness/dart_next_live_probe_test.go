@@ -261,14 +261,10 @@ func TestDartNextLiveArmProbe(t *testing.T) {
 			}
 			t.Cleanup(compact.Release)
 			routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
-			if witness.compactFallback {
-				if routedAfter != routedBefore || fallbackAfter != fallbackBefore+1 {
-					t.Fatalf("compact fallback transition=%d/%d->%d/%d, want routed unchanged and fallback +1", routedBefore, fallbackBefore, routedAfter, fallbackAfter)
-				}
-			} else if routedAfter != routedBefore+1 || fallbackAfter != fallbackBefore {
-				t.Fatalf("compact accepted transition=%d/%d->%d/%d, want routed +1 and fallback unchanged", routedBefore, fallbackBefore, routedAfter, fallbackAfter)
+			if routedAfter != routedBefore || fallbackAfter != fallbackBefore+1 {
+				t.Fatalf("compact fallback transition=%d/%d->%d/%d, want routed unchanged and fallback +1 after retirement", routedBefore, fallbackBefore, routedAfter, fallbackAfter)
 			}
-			assertDartNextRoute(t, "compact", compact, language, cTree, cDigest, witness.compactDigest, witness.compactRewrites, witness.productionDivergencePath, witness.productionDivergenceCat, witness.compactDispatchPass)
+			assertDartNextRoute(t, "compact", compact, language, cTree, cDigest, witness.productionDigest, witness.productionRewrites, witness.productionDivergencePath, witness.productionDivergenceCat, true)
 			compactMode := fmt.Sprintf("counters=%d/%d->%d/%d", routedBefore, fallbackBefore, routedAfter, fallbackAfter)
 			if routedAfter == routedBefore && fallbackAfter == fallbackBefore+1 {
 				compactMode += " fallback:" + gotreesitter.AdmissionCandidateLastFallbackReason()

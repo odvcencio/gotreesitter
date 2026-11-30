@@ -204,26 +204,6 @@ func TestCSharpDispatchBlockerRoutes(t *testing.T) {
 			}
 			csharpDispatchCheckDigest(t, "core_route", coreTree, language, witness.wantCDigest)
 
-			routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
-			compactParser := gotreesitter.NewParser(language)
-			compactParser.SetAdmissionCandidateRoute(true)
-			compactParser.SetCompactCertificationTelemetry(true)
-			compact, err := compactParser.Parse(source)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer compact.Release()
-			routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
-			compactMode := csharpDispatchCompactMode(routedBefore, fallbackBefore, routedAfter, fallbackAfter)
-			compactDiff := csharpDispatchAssertReceipt(t, "compact", compact, language, cTree, cDigest)
-			compactPass := csharpDispatchPass(compact)
-			if compactMode != witness.wantCompactMode {
-				t.Fatalf("compact mode=%s, want %s", compactMode, witness.wantCompactMode)
-			}
-			csharpDispatchCheckDigest(t, "compact", compact, language, witness.wantGoDigest)
-			csharpDispatchCheckDivergence(t, "compact", compactDiff, witness.wantRouteDiff)
-			csharpDispatchCheckPass(t, "compact", compactPass, witness.wantCompactPass, witness.wantPassVisited, witness.wantPassRewritten)
-
 			forestParser := gotreesitter.NewParser(language)
 			forest, forestOK := forestParser.ParseForestExperimental(source)
 			forestMode := "declined"
@@ -276,15 +256,15 @@ func TestCSharpDispatchBlockerRoutes(t *testing.T) {
 				if productionPass.NodesRewritten != 0 || productionPass.NodesVisited != 2093 {
 					t.Fatalf("A0 dispatch pass = visited:%d rewritten:%d, want 2093/0", productionPass.NodesVisited, productionPass.NodesRewritten)
 				}
-				if rawDiff == nil || rawDiff.Category != "field" || productionDiff == nil || productionDiff.Category != "field" || compactMode != "fallback" || forestOK || compactPass == nil || incrementalPass == nil || compactPass.NodesVisited != 2093 || compactPass.NodesRewritten != 0 || incrementalPass.NodesVisited != 2093 || incrementalPass.NodesRewritten != 0 {
-					t.Fatalf("A0 evidence changed: raw=%+v production=%+v compact=%s forest=%t", rawDiff, productionDiff, compactMode, forestOK)
+				if rawDiff == nil || rawDiff.Category != "field" || productionDiff == nil || productionDiff.Category != "field" || forestOK || incrementalPass == nil || incrementalPass.NodesVisited != 2093 || incrementalPass.NodesRewritten != 0 {
+					t.Fatalf("A0 evidence changed: raw=%+v production=%+v forest=%t", rawDiff, productionDiff, forestOK)
 				}
 			case "positive-simple":
 				if productionPass.NodesRewritten != 0 || productionPass.NodesVisited != 22 {
 					t.Fatalf("positive dispatch pass = visited:%d rewritten:%d, want 22/0", productionPass.NodesVisited, productionPass.NodesRewritten)
 				}
-				if rawDiff != nil || productionDiff != nil || compactDiff != nil || forestDiff != nil || incrementalDiff != nil || !forestOK || compactMode != "accepted" || (compactPass != nil && compactPass.NodesRewritten != 0) || (incrementalPass != nil && incrementalPass.NodesRewritten != 0) {
-					t.Fatalf("positive control lost exact route parity: raw=%+v production=%+v compact=%+v forest=%+v incremental=%+v compact_mode=%s", rawDiff, productionDiff, compactDiff, forestDiff, incrementalDiff, compactMode)
+				if rawDiff != nil || productionDiff != nil || forestDiff != nil || incrementalDiff != nil || !forestOK || (incrementalPass != nil && incrementalPass.NodesRewritten != 0) {
+					t.Fatalf("positive control lost exact route parity: raw=%+v production=%+v forest=%+v incremental=%+v", rawDiff, productionDiff, forestDiff, incrementalDiff)
 				}
 			case "historical-issue454":
 				if productionPass.NodesRewritten != 0 || productionPass.NodesVisited != 57067 {
@@ -293,19 +273,19 @@ func TestCSharpDispatchBlockerRoutes(t *testing.T) {
 				// The 9150f7d56bb4 grammar reaches C-exact recovery on this
 				// witness, so the route divergence that used to be required
 				// here must now be absent.
-				if production.ParseRuntime().NativeRecoveredStructureAuthoritative != true || productionDiff != nil || compactMode != "fallback" || forestOK {
-					t.Fatalf("issue-454 evidence changed: native=%t production=%+v compact=%s forest=%t", production.ParseRuntime().NativeRecoveredStructureAuthoritative, productionDiff, compactMode, forestOK)
+				if production.ParseRuntime().NativeRecoveredStructureAuthoritative != true || productionDiff != nil || forestOK {
+					t.Fatalf("issue-454 evidence changed: native=%t production=%+v forest=%t", production.ParseRuntime().NativeRecoveredStructureAuthoritative, productionDiff, forestOK)
 				}
 			case "malformed-missing-body":
 				if productionPass.NodesRewritten != 0 || productionPass.NodesVisited != 19 {
 					t.Fatalf("malformed dispatch pass = visited:%d rewritten:%d, want 19/0", productionPass.NodesVisited, productionPass.NodesRewritten)
 				}
-				if productionDiff == nil || productionDiff.Category != "shape" || compactMode != "fallback" || forestOK {
-					t.Fatalf("malformed evidence changed: production=%+v compact=%s forest=%t", productionDiff, compactMode, forestOK)
+				if productionDiff == nil || productionDiff.Category != "shape" || forestOK {
+					t.Fatalf("malformed evidence changed: production=%+v forest=%t", productionDiff, forestOK)
 				}
 			}
 			forestDispatch := csharpDispatchPassSummary(forestPass)
-			t.Logf("route-summary compact=%s forest=%s incremental_reuse=%t raw=%+v production=%+v compact_diff=%+v forest_diff=%+v incremental_diff=%+v production_dispatch=%s compact_dispatch=%s forest_dispatch=%s incremental_dispatch=%s", compactMode, forestMode, profile.OldTreeReuseRoute, rawDiff, productionDiff, compactDiff, forestDiff, incrementalDiff, csharpDispatchPassSummary(productionPass), csharpDispatchPassSummary(compactPass), forestDispatch, csharpDispatchPassSummary(incrementalPass))
+			t.Logf("route-summary forest=%s incremental_reuse=%t raw=%+v production=%+v forest_diff=%+v incremental_diff=%+v production_dispatch=%s forest_dispatch=%s incremental_dispatch=%s", forestMode, profile.OldTreeReuseRoute, rawDiff, productionDiff, forestDiff, incrementalDiff, csharpDispatchPassSummary(productionPass), forestDispatch, csharpDispatchPassSummary(incrementalPass))
 		})
 	}
 }

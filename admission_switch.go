@@ -15,9 +15,8 @@ import (
 //   - the production route: the mature GLR engine that Parser.Parse has always
 //     used and that every reuse-consuming path (ParseIncremental and the
 //     token-invariant leaf fast path) uses unconditionally; and
-//   - the compact candidate route: the parsercorephase0 engine measured by
-//     BenchmarkParserCoreFreshFullCanonical, which streams a compact derivation
-//     into a materialized public tree.
+//   - the compact candidate route: retired; kept as a fail-closed stub until
+//     v1.0 so the public admission switch API and counters remain compatible.
 //
 // The switch only ever changes which engine serves a FRESH FULL parse. A
 // compact result may later feed incremental reuse only when materialization
@@ -32,15 +31,8 @@ import (
 //  3. the per-language allowlist, which widens only the implicit OFF default;
 //  4. OFF.
 //
-// The compact route is OFF by default: benchmark-host measurements (an
-// interleaved Go/C ratio harness) found the compact route 1.1x to 2.2x
-// SLOWER than production on Python, Rust, Markdown, Lua, CSS, Bash, and Go,
-// and TypeScript/YAML paid for both routes on every parse. Set
-// GTS_ADMISSION_CANDIDATE=1 (or true/on/yes) to opt back in -- the escape
-// hatch now runs in the opposite direction from Phase-3 admission's original
-// default. An emergency build (-tags gts_no_parsercorephase0) compiles the
-// compact engine out entirely and every eligible full parse then falls back to
-// production regardless of this switch.
+// The compact candidate route has been retired; every eligible full parse
+// fails closed and falls back to the production route regardless of this switch.
 
 // admissionRouteMode is the per-Parser override state. The zero value follows
 // the process-wide default.
@@ -291,7 +283,6 @@ func (p *Parser) pinToProductionRoute() {
 	}
 	p.admissionCandidateRoute = admissionRouteProductionForced
 	p.admissionRouteSuppressed = 0
-	p.admissionCandidateRunner = nil
 }
 
 // attemptAdmissionCandidateFullParse routes a fresh full parse through the

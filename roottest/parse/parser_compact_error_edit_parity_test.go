@@ -95,11 +95,9 @@ func TestCompactOldTreeTransientErrorEditsMatchFreshParse(t *testing.T) {
 					t.Skip("no edit site")
 				}
 				parser := gts.NewParser(lang)
-				parser.SetAdmissionCandidateRoute(true)
-				parser.SetCompactCertificationTelemetry(true)
 				old, err := parser.Parse(src)
 				if err != nil {
-					t.Fatalf("compact parse: %v", err)
+					t.Fatalf("initial parse: %v", err)
 				}
 				edited, edit := deleteAt(src, class.site)
 				old.Edit(edit)
@@ -117,10 +115,6 @@ func TestCompactOldTreeTransientErrorEditsMatchFreshParse(t *testing.T) {
 						return
 					}
 					t.Fatalf("incremental tree diverges from the fresh default-route parse\n  incremental: %.400s\n  fresh:       %.400s", got, want)
-				}
-				rt := inc.ParseRuntime()
-				if class.name == "midfile" && fx.lang == "go" && rt.CompactIncrementalFullRecoveryRoute {
-					t.Fatalf("a mid-file transient error must use production reuse, not the compact recovery route; runtime=%s", rt.Summary())
 				}
 			})
 		}

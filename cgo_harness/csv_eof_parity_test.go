@@ -1,4 +1,4 @@
-//go:build cgo && treesitter_c_parity && gts_parsercorephase0 && !gts_no_parsercorephase0
+//go:build cgo && treesitter_c_parity
 
 package cgoharness
 
@@ -31,7 +31,6 @@ func TestCsvEOFAcceptLockedC(t *testing.T) {
 	if err := cp.SetLanguage(cl); err != nil {
 		t.Fatal(err)
 	}
-	var peakHeaders, peakDerivations uint64
 	for _, source := range csvEOFParitySources {
 		t.Run(source, func(t *testing.T) {
 			oracle := cp.Parse([]byte(source), nil)
@@ -39,44 +38,16 @@ func TestCsvEOFAcceptLockedC(t *testing.T) {
 				t.Fatal("C tree is nil")
 			}
 			defer oracle.Close()
-			for _, compact := range []bool{false, true} {
-				name := "production"
-				if compact {
-					name = "compact"
-				}
-				t.Run(name, func(t *testing.T) {
-					lang := csv.Language()
-					parser := gts.NewParser(lang)
-					parser.SetAdmissionCandidateRoute(compact)
-					parser.SetCompactCertificationTelemetry(compact)
-					before, failed := gts.AdmissionCandidateCounters()
-					tree, err := parser.Parse([]byte(source))
-					if err != nil {
-						t.Fatal(err)
-					}
-					defer tree.Release()
-					assertLockedCTreeExact(t, name, tree, lang, oracle)
-					if compact {
-						routed, fallback := gts.AdmissionCandidateCounters()
-						if routed != before+1 || fallback != failed {
-							t.Fatalf("compact parse fell back: %s", gts.AdmissionCandidateLastFallbackReason())
-						}
-						runtime := tree.ParseRuntime()
-						if runtime.CompactPeakHeaders == 0 || runtime.CompactPeakDerivations == 0 {
-							t.Fatalf("compact certification peaks are empty: %+v", runtime)
-						}
-						if runtime.CompactPeakHeaders > peakHeaders {
-							peakHeaders = runtime.CompactPeakHeaders
-						}
-						if runtime.CompactPeakDerivations > peakDerivations {
-							peakDerivations = runtime.CompactPeakDerivations
-						}
-					}
-				})
+			lang := csv.Language()
+			parser := gts.NewParser(lang)
+			tree, err := parser.Parse([]byte(source))
+			if err != nil {
+				t.Fatal(err)
 			}
+			defer tree.Release()
+			assertLockedCTreeExact(t, "default", tree, lang, oracle)
 		})
 	}
-	t.Logf("CSV EOF compact route=7/0 peak_headers=%d peak_derivations=%d", peakHeaders, peakDerivations)
 }
 
 // TestCSVTrailingFieldOpenGap pins the minimal CSV mismatch and its missing leaf.
@@ -136,36 +107,25 @@ func TestCSVTrailingFieldOpenGap(t *testing.T) {
 			if got := oracle.RootNode().ToSexp(); got != witness.wantC {
 				t.Fatalf("locked C tree changed: %s", got)
 			}
-			for _, compact := range []bool{false, true} {
-				name := "production"
-				if compact {
-					name = "compact"
-				}
-				t.Run(name, func(t *testing.T) {
-					parser := gts.NewParser(lang)
-					parser.SetAdmissionCandidateRoute(compact)
-					routedBefore, fallbackBefore := gts.AdmissionCandidateCounters()
-					tree, err := parser.Parse([]byte(witness.source))
-					if err != nil {
-						t.Fatal(err)
-					}
-					defer tree.Release()
-					routedAfter, fallbackAfter := gts.AdmissionCandidateCounters()
-					t.Logf("route=%d/%d max_stacks=%d", routedAfter-routedBefore, fallbackAfter-fallbackBefore, tree.ParseRuntime().MaxStacksSeen)
-					if strict {
-						assertLockedCTreeExactWithErrors(t, name, tree, lang, oracle)
-						return
-					}
-					if tree.RootNode().HasError() {
-						t.Fatalf("known gap closed; enable strict gate: %s", tree.RootNode().SExpr(lang))
-					}
-					diff := FirstDivergenceDumpV1(tree.RootNode(), lang, oracle.RootNode())
-					if diff == nil || diff.Path != "/document" || diff.Category != "error" || diff.GoValue != "false" || diff.CValue != "true" {
-						t.Fatalf("first locked-C divergence changed: %+v", diff)
-					}
-					t.Logf("open gap: %s; first divergence: %+v", tree.RootNode().SExpr(lang), diff)
-				})
+			parser := gts.NewParser(lang)
+			tree, err := parser.Parse([]byte(witness.source))
+			if err != nil {
+				t.Fatal(err)
 			}
+			defer tree.Release()
+			t.Logf("max_stacks=%d", tree.ParseRuntime().MaxStacksSeen)
+			if strict {
+				assertLockedCTreeExactWithErrors(t, "default", tree, lang, oracle)
+				return
+			}
+			if tree.RootNode().HasError() {
+				t.Fatalf("known gap closed; enable strict gate: %s", tree.RootNode().SExpr(lang))
+			}
+			diff := FirstDivergenceDumpV1(tree.RootNode(), lang, oracle.RootNode())
+			if diff == nil || diff.Path != "/document" || diff.Category != "error" || diff.GoValue != "false" || diff.CValue != "true" {
+				t.Fatalf("first locked-C divergence changed: %+v", diff)
+			}
+			t.Logf("open gap: %s; first divergence: %+v", tree.RootNode().SExpr(lang), diff)
 		})
 	}
 }
@@ -191,21 +151,18 @@ func TestCSVIncrementalLockedC(t *testing.T) {
 	}
 	lang := csv.Language()
 	parser := gts.NewParser(lang)
-	parser.SetAdmissionCandidateRoute(true)
 	oldTree, err := parser.Parse(source)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer oldTree.Release()
 	oldTree.Edit(edit)
-	routedBefore, fallbackBefore := gts.AdmissionCandidateCounters()
 	incremental, profile, err := parser.ParseIncrementalProfiled(edited, oldTree)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer incremental.Release()
-	routedAfter, fallbackAfter := gts.AdmissionCandidateCounters()
-	t.Logf("route=%d/%d reused_subtrees=%d reused_bytes=%d reuse_unsupported=%t", routedAfter-routedBefore, fallbackAfter-fallbackBefore, profile.ReusedSubtrees, profile.ReusedBytes, profile.ReuseUnsupported)
+	t.Logf("reused_subtrees=%d reused_bytes=%d reuse_unsupported=%t", profile.ReusedSubtrees, profile.ReusedBytes, profile.ReuseUnsupported)
 	if profile.ReuseUnsupported || profile.ReusedSubtrees == 0 || profile.ReusedBytes == 0 {
 		t.Fatalf("CSV incremental reuse unavailable: %+v", profile)
 	}

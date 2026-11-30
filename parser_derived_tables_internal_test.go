@@ -1,5 +1,3 @@
-//go:build !gts_no_parsercorephase0
-
 package gotreesitter
 
 import (
@@ -18,28 +16,13 @@ import (
 // safe under concurrent first use, and that supported post-load changes do
 // not change the tables unexpectedly.
 
-// derivedTablesTestLanguage decodes a fresh Language from the certified Go
-// blob for each test. A fresh decode matters: the memo is per-Language, so
-// sharing one instance across tests would let an earlier test's build satisfy
-// a later test's first-use assertion.
-//
-// A decode failure is FATAL, never a skip. The blob is embedded at compile
-// time and its SHA is pinned, so failing to decode it is a defect in the blob
-// or the decoder, not an environment condition. Skipping would turn every test
-// in this file -- including the only race-lane coverage of the memo -- green
-// with zero assertions executed.
-//
-// It mirrors loadCertifiedGoLanguageForTest, which lives behind the positive
-// gts_parsercorephase0 tag and so is not visible here. Name is set for the
-// same reason that helper sets it: buildSmallTokenLookup branches on it.
+// derivedTablesTestLanguage decodes a fresh Go Language from the shipped blob
+// for each test. A fresh decode matters: the memo is per-Language, so sharing
+// one instance across tests would let an earlier test's build satisfy a later
+// test's first-use assertion.
 func derivedTablesTestLanguage(t *testing.T) *Language {
 	t.Helper()
-	lang, err := LoadLanguage(parserCoreCertifiedGoBlob)
-	if err != nil {
-		t.Fatalf("decode embedded Go blob: %v", err)
-	}
-	lang.Name = "go"
-	return lang
+	return derivedTablesTestLanguageFromBlob(t, "go.bin")
 }
 
 func derivedTablesTestLanguageFromBlob(t *testing.T, blobName string) *Language {

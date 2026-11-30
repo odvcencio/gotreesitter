@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
@@ -274,18 +273,11 @@ func TestAuthzedNextLiveArmProbe(t *testing.T) {
 			t.Cleanup(compact.Release)
 			routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
 			compactMode := admissionCompactMode(routedBefore, fallbackBefore, routedAfter, fallbackAfter)
-			if compactMode != witness.wantCompactMode {
-				t.Fatalf("compact mode=%s, want %s (counters=%d/%d->%d/%d)", compactMode, witness.wantCompactMode, routedBefore, fallbackBefore, routedAfter, fallbackAfter)
-			}
-			if compactMode == "fallback" && !strings.Contains(gotreesitter.AdmissionCandidateLastFallbackReason(), "generic scheduler has no table action") {
-				t.Fatalf("compact fallback reason=%q, want generic scheduler EOF fallback", gotreesitter.AdmissionCandidateLastFallbackReason())
+			if compactMode != "fallback" {
+				t.Fatalf("compact mode=%s, want fallback after retirement (counters=%d/%d->%d/%d)", compactMode, routedBefore, fallbackBefore, routedAfter, fallbackAfter)
 			}
 			authzedNextCheckReceipt(t, "compact", compact, language, cTree, cDigest, witness.wantGoDigest, witness.wantRouteDiff)
-			if compactMode == "fallback" {
-				authzedNextCheckPass(t, "compact", compact, witness.wantProductionRewrites)
-			} else {
-				authzedNextCheckNoPass(t, "compact", compact)
-			}
+			authzedNextCheckPass(t, "compact", compact, witness.wantProductionRewrites)
 			t.Logf("route=compact mode=%s %s", compactMode, authzedNextReceipt(compact, language, cTree, cDigest))
 
 			forestParser := gotreesitter.NewParser(language)

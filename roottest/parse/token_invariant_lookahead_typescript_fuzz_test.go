@@ -1,5 +1,3 @@
-//go:build gts_parsercorephase0 && !gts_no_parsercorephase0
-
 package parse_test
 
 import (
@@ -67,38 +65,34 @@ func FuzzTokenInvariantTypeScriptNumericFreshParity(f *testing.F) {
 			StartByte: uint32(position), OldEndByte: uint32(position + 1), NewEndByte: uint32(position + 1),
 			StartPoint: pointForOffset(source, position), OldEndPoint: pointForOffset(source, position+1), NewEndPoint: pointForOffset(edited, position+1),
 		}
-		for _, compact := range []bool{false, true} {
-			func() {
-				parser := gts.NewParser(language)
-				parser.SetAdmissionCandidateRoute(compact)
-				old, err := parser.Parse(source)
-				if err != nil || old == nil {
-					t.Fatalf("initial compact=%t: %v", compact, err)
-				}
-				defer old.Release()
-				if old.RootNode().HasError() {
-					t.Fatalf("compact=%t rejected clean initial source %q", compact, source)
-				}
-				root := old.RootNode()
-				old.Edit(edit)
-				next, profile, err := parser.ParseIncrementalProfiled(edited, old)
-				if err != nil || next == nil {
-					t.Fatalf("incremental compact=%t: %v", compact, err)
-				}
-				if next != old {
-					defer next.Release()
-				}
-				if source[position] != replacement && next.RootNode() == root && profile.ReparseNanos == 0 && profile.NewNodesAllocated == 0 && profile.TokenInvariantDependencyChecks == 0 {
-					t.Fatalf("whole-root shortcut omitted dependency proof: %+v", profile)
-				}
-				actual, err := benchfixtures.InspectGoTree(next.RootNode(), language)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if actual.SHA256 != want.SHA256 {
-					t.Fatalf("compact=%t source=%q edited=%q incremental=%s fresh=%s", compact, source, edited, next.RootNode().SExpr(language), fresh.RootNode().SExpr(language))
-				}
-			}()
+		parser := gts.NewParser(language)
+		parser.SetAdmissionCandidateRoute(false)
+		old, err := parser.Parse(source)
+		if err != nil || old == nil {
+			t.Fatalf("initial: %v", err)
+		}
+		defer old.Release()
+		if old.RootNode().HasError() {
+			t.Fatalf("rejected clean initial source %q", source)
+		}
+		root := old.RootNode()
+		old.Edit(edit)
+		next, profile, err := parser.ParseIncrementalProfiled(edited, old)
+		if err != nil || next == nil {
+			t.Fatalf("incremental: %v", err)
+		}
+		if next != old {
+			defer next.Release()
+		}
+		if source[position] != replacement && next.RootNode() == root && profile.ReparseNanos == 0 && profile.NewNodesAllocated == 0 && profile.TokenInvariantDependencyChecks == 0 {
+			t.Fatalf("whole-root shortcut omitted dependency proof: %+v", profile)
+		}
+		actual, err := benchfixtures.InspectGoTree(next.RootNode(), language)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if actual.SHA256 != want.SHA256 {
+			t.Fatalf("source=%q edited=%q incremental=%s fresh=%s", source, edited, next.RootNode().SExpr(language), fresh.RootNode().SExpr(language))
 		}
 	})
 }

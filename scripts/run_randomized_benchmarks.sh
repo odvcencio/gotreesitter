@@ -20,7 +20,7 @@ Options:
   --runs N            Number of seeds to run. Default: 20.
   --seed-start N      First shuffle seed. Default: 1.
   --benchtime D       Benchmark duration. Default: 750ms.
-  --tags TAGS         Go build tags. Default: gts_parsercorephase0.
+  --tags TAGS         Go build tags. Default: none.
   --bench-regex REGEX Benchmark selection regex. Default: combined set.
   --require-benchmarks CSV
                       Require each exact benchmark name once per process, with all three standard metrics.
@@ -40,7 +40,7 @@ lock_path="/tmp/gotreesitter-run-randomized-benchmarks.lock"
 runs=20
 seed_start=1
 benchtime=750ms
-build_tags=gts_parsercorephase0
+build_tags=""
 package_path=.
 primary_go_suite=0
 benchmark_regex_set=0
@@ -49,7 +49,7 @@ primary_suite_sha256=""
 primary_input_hashes=()
 primary_overlay_args=()
 required_benchmarks=""
-benchmark_re='^(BenchmarkGoParse(FullDFA|CoreDFA|IncrementalSingleByteEditDFA|IncrementalNoEditDFA|IncrementalRandomSingleByteEdit)|Benchmark(KDLRecoveryGarbageSuffix|RecoveryCorpusFile)|BenchmarkExpectedRootCanFrameLongRepeat|BenchmarkDiagnosticParserCore(CorridorSchedulerOnly|WarmSchedulerOnlyQueryCompile|WarmMaterializationOnlyQueryCompile)|BenchmarkParserCoreFreshFull(Canonical|SelectedStoreCanonical)|Benchmark(TaggerTag(Tree)?Go|ExtractCodeUnderstanding(Tree)?Go|ExtractAllFactsTreeGo|FactProgram(All)?(Tree)?Go))$'
+benchmark_re='^(BenchmarkGoParse(FullDFA|CoreDFA|IncrementalSingleByteEditDFA|IncrementalNoEditDFA|IncrementalRandomSingleByteEdit)|Benchmark(KDLRecoveryGarbageSuffix|RecoveryCorpusFile)|BenchmarkExpectedRootCanFrameLongRepeat|Benchmark(TaggerTag(Tree)?Go|ExtractCodeUnderstanding(Tree)?Go|ExtractAllFactsTreeGo|FactProgram(All)?(Tree)?Go))$'
 
 while (($# > 0)); do
 	case "$1" in

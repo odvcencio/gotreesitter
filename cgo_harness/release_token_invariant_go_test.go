@@ -1,10 +1,9 @@
-//go:build cgo && treesitter_c_parity && gts_parsercorephase0 && !gts_no_parsercorephase0
+//go:build cgo && treesitter_c_parity
 
 package cgoharness
 
 import (
 	"bytes"
-	"fmt"
 	"testing"
 
 	gts "github.com/odvcencio/gotreesitter"
@@ -39,10 +38,18 @@ func TestReleaseTokenInvariantGoNumericLookaheadLockedC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, compact := range []bool{false, true} {
-		t.Run(fmt.Sprintf("compact_%t", compact), func(t *testing.T) {
+	for _, route := range []struct {
+		name        string
+		forceLegacy bool
+	}{
+		{"default", false},
+		{"legacy", true},
+	} {
+		t.Run(route.name, func(t *testing.T) {
 			p := gts.NewParser(lang)
-			p.SetAdmissionCandidateRoute(compact)
+			if route.forceLegacy {
+				p.SetAdmissionCandidateRoute(false)
+			}
 			cp := sitter.NewParser()
 			defer cp.Close()
 			if err := cp.SetLanguage(cl); err != nil {

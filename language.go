@@ -14,7 +14,6 @@ import (
 
 	"github.com/odvcencio/gotreesitter/internal/incr"
 	"github.com/odvcencio/gotreesitter/internal/lexrun"
-	"github.com/odvcencio/gotreesitter/internal/sched"
 )
 
 // Symbol is a grammar symbol ID (terminal or nonterminal).
@@ -812,43 +811,10 @@ type Language struct {
 	// use of wrappers belonging to a different Language.
 	ccoreTables *ccoreLanguageTables
 
-	// compactTables memoizes the converted compact-parser (parsercorephase0)
-	// action and reduction tables for the Phase-3 admission candidate route. The
-	// conversion reads only immutable language data, so one build serves every
-	// Parser of this Language. compactTables is typed as any because the concrete
-	// type (*parserCoreLanguageTables) only exists under the default build; the
-	// emergency opt-out tag gts_no_parsercorephase0 never touches it.
-	//
-	// The cache lives on the Language rather than in a process-wide map, so it
-	// never outlives the Language it describes. A global identity-keyed map would
-	// pin every Language (and its multi-megabyte decoded grammar and lex tables)
-	// for the process lifetime, which leaks memory for callers that build many
-	// transient languages. See acquireParserCoreLanguageTables.
-	compactTablesOnce sync.Once
-	compactTables     any   // *parserCoreLanguageTables under the default build
-	compactTablesErr  error // the build error, memoized alongside compactTables
-
-	// compactTableIdentityOnce assigns one immutable identity to the parser
-	// table producer. Loaded blobs use their exact blob hash. In-memory
-	// generated languages use a process-local token until they are encoded.
-	compactTableIdentityOnce sync.Once
-	compactTableIdentity     [32]byte
-
-	// corridorProgram memoizes the compiled C4 bytecode corridor program for
-	// this Language (spec.c4-bytecode-isa.v1 section 3.6: the stream is
-	// memoized per *Language beside compactTables and dies with the Language).
-	// It is typed as any for the same reason compactTables is: the concrete
-	// type (*ParserCoreCorridorProgram) only exists under the default build.
-	// A grammar whose compile hits an unsupported construct simply keeps the
-	// generic lane, so a non-nil corridorProgramErr is never fatal.
-	corridorProgramOnce sync.Once
-	corridorProgram     any   // *ParserCoreCorridorProgram under the default build
-	corridorProgramErr  error // the compile error, memoized alongside corridorProgram
-
 	// parserDerivedOnce memoizes the per-language parser tables that NewParser
 	// previously rebuilt on every call. The tables come from decoded grammar
 	// tables and remain read-only after build. The cache lives on the Language
-	// for the same retention reason as compactTables above.
+	// rather than in a process-wide map so it never outlives the Language.
 	parserDerivedOnce sync.Once
 	parserDerived     *parserDerivedTables
 
@@ -1119,10 +1085,6 @@ type Language struct {
 	// grammars/runtime_profiles.go). Custom, adapted, and generated languages
 	// default to zero and are unaffected.
 	LineContinuationEscapeByte byte
-
-	// Keep runtime ownership in the cold tail so existing field offsets stay
-	// unchanged on both the compact and legacy routes.
-	compactRunnerPool sched.RuntimePool
 }
 
 type symbolNameNamedKey struct {
@@ -1397,25 +1359,6 @@ func compactRecoverEOFArtifactConfigured(l *Language) bool {
 	}
 	blob, ok := l.GrammarBlobSHA256()
 	return ok && blob == receipt.BlobSHA256
-}
-
-var nextCompactTableIdentity atomic.Uint64
-
-func (l *Language) parserCoreTableIdentity() ([32]byte, bool) {
-	if l == nil {
-		return [32]byte{}, false
-	}
-	l.compactTableIdentityOnce.Do(func() {
-		if blob, ok := l.GrammarBlobSHA256(); ok {
-			l.compactTableIdentity = blob
-			return
-		}
-		id := nextCompactTableIdentity.Add(1)
-		for i := 0; i < 8; i++ {
-			l.compactTableIdentity[i] = byte(id >> (8 * i))
-		}
-	})
-	return l.compactTableIdentity, true
 }
 
 // CompatibleWithRuntime reports whether this language can be parsed by the

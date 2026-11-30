@@ -6,9 +6,8 @@ Capability flags open: 8.
 
 Every public parse method builds one `internal/sched.Request` and calls `sched.Parse`.
 The request names the modes that the call needs.
-This table says whether the compact engine serves each mode.
-A mode that compact does not serve is an open flag: only the legacy engine serves a request that needs it.
-The table does not decide policy. The admission switch, the allowlist, per-parser overrides, sub-parser pins, and nested-parse suppression stay in the root package.
+The compact scheduler (`internal/parsercorephase0`) has been retired; this capability table remains the request-mode seam consulted by the certified C-faithful core (`ccore_bind.go`) alongside its own scoped mode handlers.
+The table does not decide policy. Certification, per-parser overrides, sub-parser pins, and nested-parse suppression stay in the root package.
 
 | Flag | Compact serves it | Closes with | Detail |
 | --- | --- | --- | --- |

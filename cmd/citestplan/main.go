@@ -187,9 +187,8 @@ func buildPlan(module string, packages []packageInfo, wf workflow) (map[string][
 	// These packages execute outside the non-root race matrix.
 	// Grammargen uses a dedicated stable race subset outside this matrix.
 	dedicated := map[string]struct{ job, command string }{
-		module:                                {"race_root_shards", "go test . -race"},
-		module + "/grammargen":                {"grammargen_stable", "go test ./grammargen -race"},
-		module + "/internal/parsercorephase0": {"selected_store_admission", "go test -race ./internal/parsercorephase0"},
+		module:                  {"race_root_shards", "go test . -race"},
+		module + "/grammargen":  {"grammargen_stable", "go test ./grammargen -race"},
 	}
 	var missing []string
 	for _, p := range packages {

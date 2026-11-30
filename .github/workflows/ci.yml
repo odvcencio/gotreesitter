@@ -163,13 +163,9 @@ jobs:
         if: matrix.part == 'build'
         run: go build ./...
 
-      - name: Build emergency parser
+      - name: Test retired compact route fallback
         if: matrix.part == 'build'
-        run: go build -tags gts_no_parsercorephase0 ./...
-
-      - name: Test emergency parser routing
-        if: matrix.part == 'build'
-        run: go test ./roottest/admission -tags gts_no_parsercorephase0 -run '^TestAdmissionSwitchDefaultBuildFallsBackLoudly$' -count=1
+        run: go test ./roottest/admission -run '^TestAdmissionSwitchDefaultBuildFallsBackLoudly$' -count=1
 
       - name: Build without copyleft-licensed grammars
         if: matrix.part == 'build'
@@ -201,9 +197,7 @@ jobs:
         # comparison after a truncating conversion), SA5011 (nil dereference
         # before a nil check), SA4006 (dead store), SA4009 (parameter
         # overwritten before use), and SA1019 (deprecated use). Test files
-        # are in scope: the SA4006 findings that once lived in
-        # internal/parsercorephase0 test fixtures are fixed, so the gate now
-        # covers both production and test code. ./grammars/, ./cmd/... and
+        # are in scope, so the gate covers both production and test code. ./grammars/, ./cmd/... and
         # the roottest packages that received root test files are clean
         # under the same checks and stay in the gate.
         run: staticcheck -checks 'SA4000,SA4003,SA5011,SA4006,SA4009,SA1019' . ./internal/... ./grammargen/ ./grammars/ ./cmd/... ./roottest/admission ./roottest/bench ./roottest/parse
@@ -238,491 +232,6 @@ jobs:
       - name: Test generated supertype aliases
         if: matrix.part == 'guards'
         run: GOMAXPROCS=1 go test ./grammargen -run '^TestSupertypeMap(UsesPublicAlias|DeduplicatesPublicAliases)$' -count=1 -timeout=2m
-
-  selected_store_admission:
-    needs: exhaustive_parity_scope
-    if: needs.exhaustive_parity_scope.outputs.run_code_ci == 'true'
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.GTS_ISOLATED_RUNNER_LABELS != '' && fromJSON(vars.GTS_ISOLATED_RUNNER_LABELS) || 'ubuntu-latest' }}
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Prepare job-owned Go cache and scratch
-        if: runner.environment == 'self-hosted'
-        run: bash .github/scripts/prepare_runner.sh
-
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        with:
-          cache: ${{ runner.environment != 'self-hosted' }}
-          go-version-file: go.mod
-
-      - name: Selected-store internal package (staged and one-pass)
-        run: |
-          set -euo pipefail
-          GOMAXPROCS=1 go test -race ./internal/parsercorephase0 -count=1
-          GOMAXPROCS=1 go test -race -tags gts_parsercorephase0_selectedstore_onepass ./internal/parsercorephase0 -count=1
-
-      - name: Selected-store exact admission (staged and one-pass)
-        run: |
-          set -euo pipefail
-          admission='^TestDiagnosticParserCoreSelectedStore(CanonicalAdmissions|CompletenessFailureReleasesBacking|GoHighlightParity|QueryDirectiveParity)$'
-          GOMAXPROCS=1 go test -tags gts_parsercorephase0 . -run "$admission" -count=1
-          GOMAXPROCS=1 go test -tags 'gts_parsercorephase0 gts_parsercorephase0_selectedstore_onepass' . -run "$admission" -count=1
-
-  compact_admission_ratchet:
-    needs: exhaustive_parity_scope
-    if: needs.exhaustive_parity_scope.outputs.run_code_ci == 'true'
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.GTS_ISOLATED_RUNNER_LABELS != '' && fromJSON(vars.GTS_ISOLATED_RUNNER_LABELS) || 'ubuntu-latest' }}
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Prepare job-owned Go cache and scratch
-        if: runner.environment == 'self-hosted'
-        run: bash .github/scripts/prepare_runner.sh
-
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        with:
-          cache: ${{ runner.environment != 'self-hosted' }}
-          go-version-file: go.mod
-
-      - name: Validate compact admission breadth, route precedence, depth, and incremental bridge
-        # GTS_COMPAT_TAIL_ELISION_EXHAUSTIVE=1 adds the full-registry (206
-        # language) compat-tail elision equivalence gate
-        # (TestCompatTailElisionEquivalenceSmokeExhaustive,
-        # admission_compat_tail_elision_test.go) to this lane. It shares this
-        # lane's own reason for gating a full-registry sweep behind an opt-in
-        # env var instead of running it unconditionally (loading every
-        # registered grammar in one process disturbs
-        # TestArenaGCRetentionAfterRelease elsewhere in this package's
-        # default suite); this lane's own `-run` selection already excludes
-        # that test, so the two do not interact here. Measured added cost is
-        # a few seconds.
-        run: |
-          set -euo pipefail
-          GTS_ADMISSION_SCORECARD=1 \
-          GTS_ADMISSION_SCORECARD_RATCHET=1 \
-          GTS_COMPAT_TAIL_ELISION_EXHAUSTIVE=1 \
-          GOMAXPROCS=1 \
-          go test -tags gts_parsercorephase0 . \
-            -run '^(TestAdmissionCandidateScorecard206|TestAdmissionSwitchRoutePrecedenceRatchet|TestAdmissionCompactTreeCarriesIncrementalReuseProof|TestDiagnosticParserCoreClassifiedBoundaryAndReductionPlanShape|TestDiagnosticParserCoreSummaryReceiptPreservesExactRewrite|TestCompatTailElisionEquivalenceSmokeExhaustive)$' \
-            -count=1 -timeout 10m
-          GTS_ADMISSION_SCORECARD=1 \
-          GTS_ADMISSION_SCORECARD_RATCHET=1 \
-          GTS_COMPAT_TAIL_ELISION_EXHAUSTIVE=1 \
-          GOMAXPROCS=1 \
-          go test -tags gts_parsercorephase0 ./roottest/admission \
-            -run '^(TestAdmissionCandidateYAMLZeroWidthDepth|TestAdmissionCandidateRepresentativeDepthRatchet|TestCompactJavaScriptRecoveryIncrementalReuse)$' \
-            -count=1 -timeout 10m
-
-  phase0_tagged_suite:
-    # gts_parsercorephase0-tagged root-package tests reachable by no other
-    # CI lane. docs/ci-gate-coverage.md (2026-08-02) found 277 tagged
-    # top-level functions with only about a dozen executed by the two narrow
-    # -run allow-lists above (selected_store_admission,
-    # compact_admission_ratchet) plus the compact-per-version-lexer-scala
-    # docker lane. This job runs most of the remainder (issue #1052).
-    needs: exhaustive_parity_scope
-    if: needs.exhaustive_parity_scope.outputs.run_code_ci == 'true'
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.GTS_ISOLATED_RUNNER_LABELS != '' && fromJSON(vars.GTS_ISOLATED_RUNNER_LABELS) || 'ubuntu-latest' }}
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Prepare job-owned Go cache and scratch
-        if: runner.environment == 'self-hosted'
-        run: bash .github/scripts/prepare_runner.sh
-
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        with:
-          cache: ${{ runner.environment != 'self-hosted' }}
-          go-version-file: go.mod
-
-      - name: Tagged root-package tests outside the narrow allow-lists
-        # The 333 names below (recounted 2026-09-18 after removing 3 stale
-        # references to a deleted test file and fixing 2 renamed references;
-        # see cmd/citestplan -stale-run-names) passed, or skipped on a
-        # missing fixture or env var, in a full-set local measurement (1
-        # process, 86.6s wall, 1.5 GiB max RSS). One name per line keeps the
-        # diff reviewable; the
-        # script below joins them into one anchored -run regex at run time,
-        # the same allow-list convention the two lanes above use. -timeout
-        # is set to roughly twice the measured wall time.
-        #
-        # Elm and external-payload contracts run in isolated grammar steps below.
-        # 10 tagged tests are excluded, not fixed here (out of scope for
-        # this maintenance lane; see docs/ci-gate-coverage.md Part 4):
-        #   TestDiagnosticParserCoreConflictAllUnchangedPauses: conflict creation sequence overflow
-        #   TestDiagnosticParserCoreConflictFiltersUnchangedArm: conflict creation sequence overflow
-        #   TestDiagnosticParserCoreGenericSchedulerCapsPublishNothing: no_action drop coverage mismatch (before-accept)
-        #   TestDiagnosticParserCoreGenericSchedulerClosesAtRequestedByte: scheduler work-counter mismatch
-        #   TestDiagnosticParserCoreGenericSchedulerContinuesToNextRequestedClosedByte: continuation-result mismatch
-        #   TestDiagnosticParserCoreGenericSchedulerCrossesMultiHeadExtraCohort: brace-baseline mismatch
-        #   TestDiagnosticParserCoreGenericSchedulerCrossesReductionFreshnessCycle: byte-closure mismatch
-        #   TestDiagnosticParserCoreStateDependentRelexKeepsExactSpanBranch: no_action drop coverage mismatch
-        #   TestG18DropPathRejectsForeignInlineRED: RED — foreign inline lineage certified a current-arena drop
-        #   TestG18D6aProducerTelemetry: order-dependent — fails only inside this full set (D3 pool baseline drift)
-        run: |
-          set -euo pipefail
-          tests='
-          TestAdmissionCandidateBoundedRecursiveInsertionCorpus
-          TestAdmissionCandidateCooklangSmokeRatchet
-          TestAdmissionCandidateDFASmokeMatchesPreferredTokenSource
-          TestAdmissionCandidateGraphQLRootFieldsDirect
-          TestAdmissionCandidateNoLookaheadSmokeRatchet
-          TestAdmissionCandidateRealCorpusMatrix
-          TestAdmissionCandidateScorecardExactDenominator
-          TestAdmissionCandidateSvelteButtonDirect
-          TestAdmissionCandidateTokenSourceEntriesExposeDFASmoke
-          TestAdmissionRouteEqualitySwiftCloseAngleDeferralWitnessesStillFallBack
-          TestAdmissionScorecardLabelsProductionErrorTree
-          TestAdmissionSwitchCandidateDigestMatchesProduction
-          TestAdmissionSwitchEligibilityFailsClosedForReuse
-          TestAdmissionSwitchGrammargenLRRoutesCompactByDefault
-          TestAdmissionSwitchParseIncrementalDoesNotCountFullRoute
-          TestCompactAcceptance.*
-          TestCompactIncrementalExecution.*
-          TestCompactBorrowed.*
-          TestCompactNestedReuse.*
-          TestCompactReuseDependency.*
-          TestAdmissionSwitchParseProductionWhenOff
-          TestAdmissionSwitchParseRoutesCandidateWhenOn
-          TestAdmissionSwitchRecoveryDoesNotLeakCompactTree
-          TestArenaBreakdownAccountsForNodeViewBytes
-          TestCompactCheckpointedScannerPrefixFrontierFallbackAvoidsCandidateWalk
-          TestCompactJavaScriptErrorModeKeywordCaptureRequiresArtifact
-          TestCompactJavaScriptErrorModeKeywordCaptureSelectsAbsorbLineage
-          TestCompactJavaScriptRetiresTrailingRecoveryLineage
-          TestCompactJavaScriptSelectedAbsorbAliasUsesProductionProof
-          TestCompactJavaScriptTrailingRecoveryRetirementRequiresArtifact
-          TestCompactMaterializedFragileBitReachesPublicNode
-          TestCompactMaterializedTreeBarsIncrementalReuse
-          TestCompactSchedulerDeclinesContextualCloseAngleDeferralWithDistinctDetail
-          TestD2SpanUnlockedDisableOptionMatchesLegacyBehavior
-          TestD2SpanUnlockedRaggedRelexDeclineDetailCarriesWiderTokenSpan
-          TestD2SpanUnlockedRelexTokenForStateFindsRaggedEndOnRealBashWitness
-          TestD2SpanUnlockedSameSpanRelexOnRealJavaScriptDivisionRegexWitness
-          TestD2SpanUnlockedSameSpanRelexStillShiftsRealBashInstallWitness
-          TestD2SpanUnlockedSchedulerActivatesOwnedLexerRequests
-          TestDiagnosticParserCoreBoundaryIndexCensus
-          TestDiagnosticParserCoreCanonicalAdmissions
-          TestDiagnosticParserCoreCanonicalClearsDiscardedVersionStateTail
-          TestDiagnosticParserCoreCanonicalGroupsReleaseSnapshotKeysOnNarrowPaths
-          TestDiagnosticParserCoreCanonicalKeyAndGroupSnapshotsAreAccounted
-          TestDiagnosticParserCoreCanonicalScratchCollapsesCanonicalHeads
-          TestDiagnosticParserCoreCanonicalScratchDoesNotAliasPublishedOutput
-          TestDiagnosticParserCoreCanonicalScratchFreshRunnableDominance
-          TestDiagnosticParserCoreCanonicalScratchMappedSpillPreservesSemantics
-          TestDiagnosticParserCoreCanonicalScratchPreservesLaterWinnerOrder
-          TestDiagnosticParserCoreCanonicalScratchSingleHeaderFailureDoesNotPublish
-          TestDiagnosticParserCoreCanonicalScratchSingleHeaderRemapsAndPublishesFresh
-          TestDiagnosticParserCoreCanonicalScratchSteadyStateDoesNotAllocate
-          TestDiagnosticParserCoreCanonicalScratchSteadyStateSingleHeaderDoesNotAllocate
-          TestDiagnosticParserCoreCanonicalVersionLexerSnapshotIdentity
-          TestDiagnosticParserCoreCanonicalizeRunnableDominatesPaused
-          TestDiagnosticParserCoreCheckpointCompactLayoutsAMD64
-          TestDiagnosticParserCoreConflictPostExecutionFailureRollsBack
-          TestDiagnosticParserCoreConflictScratchClearsDiscardedVersionStateTail
-          TestDiagnosticParserCoreConflictSecondaryUpdateAdoptsActiveSibling
-          TestDiagnosticParserCoreConflictUpdatedOutputPreservesSuffixIdentity
-          TestDiagnosticParserCoreConvergedCoverageDropsV1OverflowedDroppedFailsClosed
-          TestDiagnosticParserCoreConvergedCoverageDropsV1Proof
-          TestDiagnosticParserCoreConvergedCoverageDropsV1ProofAllocations
-          TestDiagnosticParserCoreConvergedCoverageDropsV2BlendedVetoFiredDetail
-          TestDiagnosticParserCoreConvergedCoverageDropsV2OverflowedDroppedFailsClosed
-          TestDiagnosticParserCoreConvergedCoverageDropsV2Proof
-          TestDiagnosticParserCoreConvergedCoverageDropsV2ProofAllocations
-          TestDiagnosticParserCoreDescriptorAdmitsZeroWidthOrdinaryShift
-          TestDiagnosticParserCoreDescriptorPreservesUnsupportedOrdinalOrdering
-          TestDiagnosticParserCoreDescriptorValidatesCompleteFrontierBeforeDispatch
-          TestDiagnosticParserCoreMaterialization.*
-          TestDiagnosticParserCoreDispatchScratchCleansAfterConflictRollback
-          TestDiagnosticParserCoreDispatchScratchCleansAfterPanicAndRetries
-          TestDiagnosticParserCoreDispatchScratchCleansNoActionReturn
-          TestDiagnosticParserCoreDispatchScratchDoesNotAliasFullReceipts
-          TestDiagnosticParserCoreDispatchScratchKeepsGroupElectionPauseAsNoAction
-          TestDiagnosticParserCoreDispatchScratchRejectsReentryBeforeCountersAndRetries
-          TestDiagnosticParserCoreDispatchScratchSteadyStateDoesNotAllocate
-          TestDiagnosticParserCoreElectionPreservesInvalidCheckpointDeclines
-          TestDiagnosticParserCoreElectionSummaryMatchesFullReceipt
-          TestDiagnosticParserCoreExternalShiftCarriesAlternativeSet
-          TestDiagnosticParserCoreExternalShiftInvalidatesLineage
-          TestDiagnosticParserCoreExternalVersionRelexDetectsStateOnlyDivergence
-          TestDiagnosticParserCoreExternalVersionRelexOwnsCheckpoint
-          TestDiagnosticParserCoreExternalVersionRelexRejectsIdentityDrift
-          TestDiagnosticParserCoreExternalVersionRelexRestoresAfterFailedScan
-          TestDiagnosticParserCoreGenericAcceptRequiresSoleFrontierBeforeMutation
-          TestDiagnosticParserCoreGenericConflictArbitraryNOrdering
-          TestDiagnosticParserCoreGenericConflictArenaCapsRollback
-          TestDiagnosticParserCoreGenericConflictIgnoresNoArmsWhenRepetitionDeclinesCell
-          TestDiagnosticParserCoreGenericConflictMultiOutputSequencing
-          TestDiagnosticParserCoreGenericConflictPolicyRequiresExactRow
-          TestDiagnosticParserCoreGenericConflictPolicySelectsRepetitionReduce
-          TestDiagnosticParserCoreGenericConflictPolicySelectsRepetitionShift
-          TestDiagnosticParserCoreGenericConflictRejectsUnsupportedArmBeforeMutation
-          TestDiagnosticParserCoreGenericExtraConflictFailsPreflight
-          TestDiagnosticParserCoreGenericExtraPostExecutionFailureRollsBack
-          TestDiagnosticParserCoreGenericExtraRejectsMixedFrontier
-          TestDiagnosticParserCoreGenericMultiHeadExtraSharesPayload
-          TestDiagnosticParserCoreGenericReductionPauseIsFinite
-          TestDiagnosticParserCoreGenericReductionSequenceOverflowRollsBack
-          TestDiagnosticParserCoreGenericReductionUnchangedDistinctLexerSnapshotFailsClosedBeforePhysicalMerge
-          TestDiagnosticParserCoreGenericReductionUnchangedEqualSnapshotDoesNotDuplicatePhysicalHead
-          TestDiagnosticParserCoreGenericRepetitionFoldMatchesProductionScope
-          TestDiagnosticParserCoreGenericRepetitionFoldReducesWithoutFork
-          TestDiagnosticParserCoreGenericRepetitionForkMatchesProductionOptOut
-          TestDiagnosticParserCoreGenericSchedulerAcceptsAndMaterializesExactRewrite
-          TestDiagnosticParserCoreGenericSchedulerCrossesFirstShallowLinkCap
-          TestDiagnosticParserCoreGenericSchedulerRejectsOvershotClosedByte
-          TestDiagnosticParserCoreGenericSeedConstructorFailsClosed
-          TestDiagnosticParserCoreGenericSingleExtraPreservesPayloadAndState
-          TestDiagnosticParserCoreGenericWorkSaturatesCausalCounters
-          TestDiagnosticParserCoreGenericZeroWidthExternalExtraAdvancesCheckpoint
-          TestDiagnosticParserCoreGenericZeroWidthExtraRequiresProgress
-          TestDiagnosticParserCoreHeaderPathsMarksBoundedObservation
-          TestDiagnosticParserCoreHeaderRollbackScratchRestoresAndReuses
-          TestDiagnosticParserCoreMappedCanonicalErrorReleasesVersionStateKeys
-          TestDiagnosticParserCoreMaterializationScratchPreservesCanonicalMetadataAndReuse
-          TestDiagnosticParserCoreMaterializationScratchPreservesUnaryCollapse
-          TestDiagnosticParserCoreMaterializationScratchRestoresParserAfterError
-          TestDiagnosticParserCoreMaterializationScratchReusesVaryingWidths
-          TestDiagnosticParserCoreNoActionClearsDiscardedVersionStateTail
-          TestDiagnosticParserCoreOwnedLexerActivationRollsBackAfterPanic
-          TestDiagnosticParserCoreOwnedLexerBindingRestoresAfterErrorAndPanic
-          TestDiagnosticParserCoreOwnedLexerDropsAuthenticatedPausedVersion
-          TestDiagnosticParserCoreOwnedLexerElectionEnforcesNoLookaheadCap
-          TestDiagnosticParserCoreOwnedLexerElectionEnforcesPostReductionEOF
-          TestDiagnosticParserCoreOwnedLexerNoLookaheadRequiresOneRunnableHead
-          TestDiagnosticParserCoreOwnedLexerRejoinRejectsMissingTokenSource
-          TestDiagnosticParserCoreOwnedLexerRejoinRestoresTokenSourceOnPhaseFailure
-          TestDiagnosticParserCoreOwnedLexerZeroWidthExtraRequiresProgress
-          TestDiagnosticParserCorePerVersionStateCloseDoesNotMutateSnapshot
-          TestDiagnosticParserCorePerVersionStateKeepsHeaderSize
-          TestDiagnosticParserCorePerVersionStatePublishesImmutableCopies
-          TestDiagnosticParserCorePerVersionStateRollbackRestoresCopy
-          TestDiagnosticParserCorePerVersionStateSetNilCloses
-          TestDiagnosticParserCorePointIndexCachesExactArbitraryOffsets
-          TestDiagnosticParserCorePointIndexPollsBeforeScanning
-          TestDiagnosticParserCorePointIndexRejectsCollidingOffset
-          TestDiagnosticParserCoreRecoverEOFAcceptHeaderTopologyRejectsUnsupportedProvenance
-          TestDiagnosticParserCoreRecoverEOFAcceptPayloadShapeAdmitsSingletonAndRejectsFragile
-          TestDiagnosticParserCoreRecoverEOFAcceptPriorityFreeProbesAreReadOnly
-          TestDiagnosticParserCoreRecoveryCollapseClearsDiscardedVersionStateTail
-          TestDiagnosticParserCoreRecoveryReductionForkPreservesMarkers
-          TestDiagnosticParserCoreReductionReplacementResetClearsStaleTail
-          TestDiagnosticParserCoreReductionSiblingAdoptionRequiresVersionLexerSnapshotIdentity
-          TestDiagnosticParserCoreReductionUnchangedDistinctLexerSnapshotIsRetained
-          TestDiagnosticParserCoreReplacementClearsDiscardedVersionStateTail
-          TestDiagnosticParserCoreRollbackClearsDiscardedVersionStateTail
-          TestCompactRelexRecordsGlobalReads
-          TestCompactNegativeMemoKeepsRecordedHistory
-          TestDiagnosticParserCoreSameSpanRelexReconstructsExactToken
-          TestDiagnosticParserCoreSameSpanRelexRejectsTokenFieldChanges
-          TestDiagnosticParserCoreSchedulerFootprintCountsWideSharedVersionStates
-          TestDiagnosticParserCoreSeedMatchesImmutableLegacyGolden
-          TestDiagnosticParserCoreSeedPublicationRejectsMaterializationTransactionally
-          TestDiagnosticParserCoreSelectedLineageDropProof
-          TestDiagnosticParserCoreSelectedLineageProofAllocations
-          TestDiagnosticParserCoreSelectedStoreQueryMissingDeclines
-          TestDiagnosticParserCoreSelectedStoreQueryTraversalAllocations
-          TestDiagnosticParserCoreSummaryConflictFailureRollsBack
-          TestDiagnosticParserCoreSummaryFailurePublishesNothing
-          TestDiagnosticParserCoreUpdatedReductionAdoptsActiveSibling
-          TestDiagnosticParserCoreVersionLexerCloneEqualityPreservesDistinctOwners
-          TestDiagnosticParserCoreVersionLexerElectionCaptureReusesScratch
-          TestDiagnosticParserCoreVersionLexerElectionReusesCheckpointSerialization
-          TestDiagnosticParserCoreVersionLexerElectionScratchFootprintAndReset
-          TestDiagnosticParserCoreVersionLexerElectionScratchPreservesZeroPayload
-          TestDiagnosticParserCoreVersionLexerProductionActivation
-          TestVersionLexerPairedValidationKeepsEverySecondSnapshotGuard
-          TestVersionLexerPairedValidationRechecksDestinationAtEveryCall
-          TestVersionLexerValidationRejectsBindingSwapDuringCapabilityCallback
-          TestVersionLexerStandaloneRejectsBindingSwapDuringCapabilityCallback
-          TestDiagnosticParserCoreVersionLexerRequestsOwnRaggedSpans
-          TestDiagnosticParserCoreVersionLexerSidecarFootprintAndReset
-          TestDiagnosticParserCoreVersionLexerSnapshotAcceptsEmptyCheckpointIDs
-          TestDiagnosticParserCoreVersionLexerSnapshotAcceptsSameContractIDZero
-          TestDiagnosticParserCoreVersionLexerSnapshotCloneDoesNotAlias
-          TestDiagnosticParserCoreVersionLexerSnapshotCopiesAllMutableState
-          TestDiagnosticParserCoreVersionLexerSnapshotFootprintDeduplicatesHeaderCopies
-          TestDiagnosticParserCoreVersionLexerSnapshotInterleavedErrorRunRestoration
-          TestDiagnosticParserCoreVersionLexerSnapshotPublicationCopiesPublishedState
-          TestDiagnosticParserCoreVersionLexerSnapshotPublicationPreservesRecoveryRegion
-          TestDiagnosticParserCoreVersionLexerSnapshotRejectsCrossCoreDestination
-          TestDiagnosticParserCoreVersionLexerSnapshotRejectsCrossLanguageDestination
-          TestDiagnosticParserCoreVersionLexerSnapshotRejectsScannerReplacement
-          TestDiagnosticParserCoreVersionLexerSnapshotRejectsUnrepresentableScannerState
-          TestDiagnosticParserCoreVersionLexerSnapshotRequiresOwnedCheckpointAccess
-          TestDiagnosticParserCoreVersionLexerSnapshotResetClearsRetainedHeaderBuffers
-          TestDiagnosticParserCoreVersionLexerSnapshotRestoreRestoresScannerAndGuards
-          TestDiagnosticParserCoreVersionLexerSnapshotRetirementClearsLoser
-          TestDiagnosticParserCoreVersionLexerSnapshotRollbackRestoresImmutablePointer
-          TestDiagnosticParserCoreVersionLexerSnapshotSurvivesPhaseChangesAndRejectsReset
-          TestDiagnosticParserCoreWarmBenchmarkPreflight
-          TestDispatchTokenClearsIsKeywordOnRelexedSymbolOverride
-          TestDispatchTokenPreservesIsKeywordWithoutRelexedSymbolOverride
-          TestG18AuthenticGenericReductionEstablishesProducerCohort
-          TestG18AuthenticProducerCanonicalizationCounters
-          TestG18CertificateActivationCachedParseBoundary
-          TestG18CertificateActivationDefaultOffAndNilSafe
-          TestG18CertificateActivationEligibilityIsolation
-          TestG18CertificateActivationIgnoresProductionRoute
-          TestG18CertificateActivationNestedOutOfOrderRestore
-          TestG18CertificateActivationRestoreIsolation
-          TestG18CertificateActivationRestoresCachedRunner
-          TestG18CertificateAdmissionOptionAdapterCompileContract
-          TestG18CurrentAdoptionAndConflictProducerPaths
-          TestG18CurrentCanonicalizerProducerPaths
-          TestG18D6aIncompletePublicationPreservesNaturalNoActionDecline
-          TestG18D6aKotlinControlsRemainNonCandidate
-          TestG18D6bDriverConsumesSyntheticValidFrontier
-          TestG18D6bDriverRejectsMutatedPublishedToken
-          TestG18D6bDriverRejectsQueryCompileIncompleteFrontier
-          TestG18D6bDriverRejectsZeroAndMixedSequences
-          TestG18D6bDriverVerificationIsDefaultOff
-          TestG18D6bGrammargenLRNoCommonDerivationFallsBack
-          TestG18D6cGrammargenLRFrontierDeclinesOnStateAndPublicProjectionMismatch
-          TestG18DropCohortFrontierDefaultOffHasNoAllocationOrStorage
-          TestG18DropPathRejectsBlendedSurvivor
-          TestG18DropPathRejectsForeignSpill
-          TestG18DropPathRejectsResetStaleSpill
-          TestG18DropPathRejectsUnprovedHistoricalImport
-          TestG18FrontierHeaderReplacementAndRollbackPropagation
-          TestG18FutureAdoptionCertificateTelemetryRED
-          TestG18FutureAtomicPreflightForEveryStoreRED
-          TestG18FutureCanonicalizerCertificateTelemetryRED
-          TestG18FutureConcurrentArenaOwnerAllocationRED
-          TestG18FutureDerivationFullRecordEqualityRED
-          TestG18FutureEveryActionIdentityFieldRED
-          TestG18FutureExactStorageAndFootprintRED
-          TestG18FutureInternalAPICompileContract
-          TestG18FutureRealAtomicEpochWrapRED
-          TestG18FutureRealAtomicOwnerWrapRED
-          TestG18FutureRealAtomicSequenceWrapRED
-          TestG18FutureRealCertificateLifecycleRED
-          TestG18FutureRealDefaultDropCohortMembersRED
-          TestG18FutureRealMaxDropCohortMembersCapOverflowRED
-          TestG18FutureRealMaxDropCohortsCapOverflowRED
-          TestG18FutureRealVerifierAllocationsRED
-          TestG18FutureRealVerifierArenaIdentityRED
-          TestG18FutureRealVerifierCertificateStateReasonsRED
-          TestG18FutureReductionEstablishmentTelemetryRED
-          TestG18FutureSequentialAndNestedCohortsRED
-          TestG18GenericReductionLeavesDropCohortsInertByDefault
-          TestG18RefSetCanonicalGroupsBucketGrowthBoundaries
-          TestG18RefSetCanonicalGroupsDuplicateHintRetention
-          TestG18RefSetHeaderAndCanonicalPropagation
-          TestG18RefSetHeaderPersistenceSiblingAdoptionAndConflictReconciliation
-          TestG18RefSetPoolClearing
-          TestG18RefSetSchedulerMemoryBudgetAccounting
-          TestG18RefSetSchedulerRecordSizeRatchets
-          TestG18ReferenceArenaLifecycleAndAccounting
-          TestG18ReferenceArenaOwnerIdentityInlineAndSpill
-          TestG18ReferenceCompatibleCohortMerge
-          TestG18ReferenceFinalizationAndTerminalStates
-          TestG18ReferencePreflightIsAtomicForEveryStore
-          TestG18ReferenceSequentialAndNestedCohorts
-          TestG18ReferenceVerifierAllocations
-          TestG18ReferenceVerifierIdentityAndImportRules
-          TestParseStateReplayCompactDifferential
-          TestParserCoreActionConversionIsExhaustiveAndLossless
-          TestParserCoreAttributionCapture
-          TestParserCoreCheckpointIDsOwnStatefulScannerScratch
-          TestParserCoreCheckpointPreservesExactEmptyAndNonEmptyIdentity
-          TestParserCoreCorridorCellExhaustiveness
-          TestParserCoreCorridorCompilerIsDeterministic
-          TestParserCoreCorridorDecodeBackPerState
-          TestParserCoreCorridorDefaultOn
-          TestParserCoreCorridorFleetTableShapeReceipt
-          TestParserCoreCorridorPassMixReceipt
-          TestParserCoreCorridorReduceChainIncrementalReceipt
-          TestParserCoreCorridorReduceShiftIncrementalReceipt
-          TestParserCoreCorridorReduceShiftLandingMismatchFallsBack
-          TestParserCoreCorridorReduceShiftPreservesDispatchPolls
-          TestParserCoreCorridorReduceShiftRejectsInvalidLanding
-          TestParserCoreCorridorReduceShiftRequiresUnaryProof
-          TestParserCoreCorridorRuntimeEquivalence
-          TestParserCoreCorridorStreamValidation
-          TestParserCoreCorridorTableShapeReceipt
-          TestParserCoreFreshFullAcceptedTailRequiresParserPadding
-          TestParserCoreFreshFullPublicRouteIsSelectedStoreFree
-          TestParserCoreFreshFullRunnerClearsRecoverEOFFinalizationBeforeOrdinaryAcceptance
-          TestParserCoreFreshFullRunnerFailsClosedAtConstruction
-          TestParserCoreFreshFullRunnerRepeatedCanonicalLifecycle
-          TestParserCoreFreshFullRunnerResetsAfterCap
-          TestParserCoreFreshFullRunnerReusesSchedulerStorage
-          TestParserCoreFreshFullRunnerScratchDoesNotAliasLiveTree
-          TestParserCoreFreshFullSelectedStorePollsCancellation
-          TestParserCoreLanguageTablesCacheSharesAcrossParsers
-          TestParserCoreLanguageTablesFootprint
-          TestParserCoreReplayRejectsLanguageTableSwap
-          TestParserCoreRootTablesCacheImmutableConvertedRows
-          TestParserCoreRootTablesIdentityUsesLanguageBlobHash
-          TestParserCoreRootTablesRejectInvalidActionWhileCaching
-          TestParserCoreRootlessTablesRemainUsableWithoutSelectedStorePolicy
-          TestParserCoreSameLookaheadGuardsDeclineBeforeMutation
-          TestPhase0PerVersionLexerScalaOracleWitnessNowClean
-          TestPhase0PerVersionLexerVersionsOwnWidths
-          TestResetDiagnosticParserCoreGenericSchedulerClearsRecoveryState
-          TestResetDiagnosticParserCoreGenericSchedulerRejectsActiveScratch
-          TestResetDiagnosticParserCoreRetainedSliceBoundsAndClears
-          TestStage2PhysicalHeadMergeCandidatesPreserveDistinctLexerVersionsForClassification
-          TestStage2PhysicalHeadMergeCanonicalizationUnionsLineage
-          TestStage2PhysicalHeadMergeFailsClosedAcrossDistinctLexerOwnership
-          TestStage2PhysicalHeadMergePreservesDistinctErrorRegions
-          TestStage2PhysicalHeadMergePreservesDistinctLexerSnapshots
-          TestStage2PhysicalHeadMergePreservesRecoveryLineage
-          TestStage2PhysicalHeadMergeRejectsClearedRecoveryCostedLineage
-          TestStage2PhysicalHeadMergeRunsThroughGenericReductionDispatch
-          TestStage3OpenRegionVisibleNodeCountRequiresOneAbsorbedChild
-          TestStage3RecoveryCondenseAppendsAcceptedVersionsAfterActivePool
-          TestStage3RecoveryCondenseClampsBaselineAfterGraphPop
-          TestStage3RecoveryCondenseDifferentScoresShareOneVersionKey
-          TestStage3RecoveryCondenseDropsOnlyExcessKeyAfterDuplicate
-          TestStage3RecoveryCondenseEquivalentKeyUsesMergedNodeCountAndPrecedence
-          TestStage3RecoveryCondenseErrorRollsBackConflictAndOwnership
-          TestStage3RecoveryCondenseKeepsSixDistinctVersions
-          TestStage3RecoveryCondenseKeyIgnoresDynamicPrecedence
-          TestStage3RecoveryCondenseOrdersBeforeSixVersionCap
-          TestStage3RecoveryCondensePairwiseDeletesClearlyWorseVersion
-          TestStage3RecoveryCondensePreservesAbsorbBeforeItsMissingSibling
-          TestStage3RecoveryCondenseRetainsDuplicateHistoryOfKeptKey
-          TestStage3RecoveryCondenseScratchIsCountedAndClearedOnReset
-          TestStage3RecoveryCondenseSkipsCostCompetitionWithinRecoveryGroup
-          TestStage3RecoveryCondenseUsesLiveNodeCountForTakeDecision
-          TestStage3RecoveryCondenseUsesScannerCheckpointInsteadOfSnapshotPointer
-          TestStage3RecoveryMetadataSurvivesLexerStateUpdates
-          TestStatefulScannerCompactLeafReauthentication
-          TestTokenInvariantPythonNumericControls
-          TestTokenInvariantPythonNumericControlsCore
-          TestTokenInvariantTypeScriptNumericControls
-          TestTokenInvariantTypeScriptNumericControlsCore
-          TestTokenInvariantLookaheadGoControl
-          TestTokenInvariantLookaheadGoFloatControl
-          TestTokenInvariantDependencyCaptureAndLifecycle
-          TestTokenInvariantDependencyCaptureDeclinesIncompleteHistory
-          TestTokenInvariantLeafEditRejectsCustomPriorLookahead
-          TestTokenInvariantExternalRollbackUTF8Continuation
-          TestTokenInvariantExternalRollbackRejectsChangedDependency
-          TestTokenInvariantExternalObserverPoolOwnership
-          TestTokenInvariantDeferredBudgetDoesNotPublishHistory
-          '
-          # These tests live in roottest/admission and roottest/parse.
-          moved_tests='
-          TestCompactNestedReuse.*
-          TestB4bV2OptInDeciderDifferentialCanonicalFixtures
-          TestB4bV2OptInDeciderDifferentialCertifiedLanguages
-          TestB4bV2OptInDeciderDifferentialErlangProbes
-          TestB4bV2OptInDeciderDifferentialKotlinWitnessNowClean
-          TestB4bV2OptInDeciderDifferentialSmokeCorpus
-          TestCompactRouteSwiftShiftComparisonGapIsNotATilingDefect
-          TestDiagnosticParserCoreSummaryAcceptsExactQueryCompile
-          TestTokenInvariantLookaheadLongestMatch
-          '
-          pattern="^($(printf '%s' "$tests" | tr -s '[:space:]' '\n' | sed '/^$/d' | paste -sd'|'))\$"
-          moved_pattern="^($(printf '%s' "$moved_tests" | tr -s '[:space:]' '\n' | sed '/^$/d' | paste -sd'|'))\$"
-          GOMAXPROCS=1 go test -tags gts_parsercorephase0 . -run "$pattern" -count=1 -timeout 3m
-          GOMAXPROCS=1 go test -tags gts_parsercorephase0 ./roottest/admission ./roottest/parse -run "$moved_pattern" -count=1 -timeout 3m
 
   admission_route_equality_fuzz:
     needs: exhaustive_parity_scope
@@ -1163,7 +672,7 @@ jobs:
             -budget perf_scan/perf_ratio_budgets.json
 
   # Check the certified default against forced legacy, including a deliberate
-  # refusal. Keep the compact route smoke test for the earlier engine.
+  # refusal, plus core route heap accounting without the race detector.
   # Heavy tier.
   admission_route_performance_sanity:
     needs: exhaustive_parity_scope
@@ -1182,8 +691,8 @@ jobs:
           cache: ${{ runner.environment != 'self-hosted' }}
           go-version-file: go.mod
 
-      - name: Certified default and compact route performance sanity
-        run: GOWORK=off go test . -run '^(TestAdmissionCcoreDefaultPerformanceSanity|TestAdmissionRoutePerformanceSanity)$' -count=1 -v
+      - name: Certified default route performance sanity
+        run: GOWORK=off go test . -run '^TestAdmissionCcoreDefaultPerformanceSanity$' -count=1 -v
 
       # These four tests compare the core route's memory accounting with what the
       # Go heap really allocates. The race detector changes allocation sizes, so
@@ -1677,10 +1186,7 @@ jobs:
   build:
     needs:
       - compile
-      - selected_store_admission
-      - compact_admission_ratchet
       - admission_route_equality_fuzz
-      - phase0_tagged_suite
       - race_root
       - race_packages
       - grammargen_stable
@@ -1697,7 +1203,6 @@ jobs:
       - v1_edit_sessions
       - editor_latency
       - exhaustive_parity_scope
-      - compact-t3-oracle-cgo
       - merge-event-census-cgo
       - grammar-lock-stamp-receipts-cgo
       - ccore-equality-cgo
@@ -1779,10 +1284,7 @@ jobs:
           TIER: ${{ needs.exhaustive_parity_scope.outputs.tier }}
           RUN_CCORE_EQUALITY: ${{ needs.exhaustive_parity_scope.outputs.run_ccore_equality }}
           COMPILE_RESULT: ${{ needs.compile.result }}
-          SELECTED_STORE_ADMISSION_RESULT: ${{ needs.selected_store_admission.result }}
-          COMPACT_ADMISSION_RATCHET_RESULT: ${{ needs.compact_admission_ratchet.result }}
           ADMISSION_ROUTE_EQUALITY_FUZZ_RESULT: ${{ needs.admission_route_equality_fuzz.result }}
-          PHASE0_TAGGED_SUITE_RESULT: ${{ needs.phase0_tagged_suite.result }}
           RACE_ROOT_RESULT: ${{ needs.race_root.result }}
           RACE_PACKAGES_RESULT: ${{ needs.race_packages.result }}
           GRAMMARGEN_STABLE_RESULT: ${{ needs.grammargen_stable.result }}
@@ -1802,7 +1304,6 @@ jobs:
           IS_MANUAL_RUN: ${{ github.event_name == 'workflow_dispatch' }}
           EXHAUSTIVE_PARITY_SCOPE_RESULT: ${{ needs.exhaustive_parity_scope.result }}
           EXHAUSTIVE_PARITY_SCOPE: ${{ needs.exhaustive_parity_scope.outputs.run_exhaustive }}
-          COMPACT_T3_ORACLE_CGO_RESULT: ${{ needs.compact-t3-oracle-cgo.result }}
           MERGE_EVENT_CENSUS_CGO_RESULT: ${{ needs.merge-event-census-cgo.result }}
           GRAMMAR_LOCK_STAMP_RECEIPTS_CGO_RESULT: ${{ needs.grammar-lock-stamp-receipts-cgo.result }}
           CCORE_EQUALITY_CGO_RESULT: ${{ needs.ccore-equality-cgo.result }}
@@ -1884,10 +1385,7 @@ jobs:
           # Light tier: every code run requires these.
           require_success "freshness" "$FRESHNESS_RESULT"
           require_success "compile" "$COMPILE_RESULT"
-          require_success "selected_store_admission" "$SELECTED_STORE_ADMISSION_RESULT"
-          require_success "compact_admission_ratchet" "$COMPACT_ADMISSION_RATCHET_RESULT"
           require_success "admission_route_equality_fuzz" "$ADMISSION_ROUTE_EQUALITY_FUZZ_RESULT"
-          require_success "phase0_tagged_suite" "$PHASE0_TAGGED_SUITE_RESULT"
           require_success "parity_report" "$PARITY_REPORT_RESULT"
           require_success "parity-cgo" "$PARITY_CGO_RESULT"
           require_success "perf_scan_budget" "$PERF_SCAN_BUDGET_RESULT"
@@ -1910,7 +1408,6 @@ jobs:
 
           # Heavy tier.
           require_heavy "admission_route_performance_sanity" "$ADMISSION_ROUTE_PERFORMANCE_SANITY_RESULT"
-          require_heavy "compact-t3-oracle-cgo" "$COMPACT_T3_ORACLE_CGO_RESULT"
           require_heavy "merge-event-census-cgo" "$MERGE_EVENT_CENSUS_CGO_RESULT"
           require_heavy "grammar-lock-stamp-receipts-cgo" "$GRAMMAR_LOCK_STAMP_RECEIPTS_CGO_RESULT"
           require_heavy "wasm_cross_build" "$WASM_CROSS_BUILD_RESULT"
@@ -2552,265 +2049,6 @@ jobs:
           fi
           echo "All ${count} commit(s) build cleanly."
 
-  compact-t3-oracle-cgo:
-    needs: exhaustive_parity_scope
-    if: needs.exhaustive_parity_scope.outputs.run_code_ci == 'true' && needs.exhaustive_parity_scope.outputs.tier == 'heavy'
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.GTS_ISOLATED_RUNNER_LABELS != '' && fromJSON(vars.GTS_ISOLATED_RUNNER_LABELS) || 'ubuntu-latest' }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Prepare job-owned Go cache and scratch
-        if: runner.environment == 'self-hosted'
-        run: bash .github/scripts/prepare_runner.sh
-
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        with:
-          cache: ${{ runner.environment != 'self-hosted' }}
-          go-version-file: go.mod
-
-      - name: Build cgo harness image
-        # This job calls run_parity_in_docker.sh many times below. Building
-        # once here and passing --no-build on every later call avoids
-        # rebuilding (and re-pulling base images) per step. See
-        # docs/ci-gate-coverage.md for the build-once policy and the
-        # in-script retry that absorbs transient registry failures.
-        run: |
-          bash cgo_harness/docker/run_parity_in_docker.sh --build-only
-
-      - name: End-token acceptance against locked CSV C
-        run: |
-          bash cgo_harness/seed_parity_repos.sh --dest "${RUNNER_TEMP}/csv-eof-parity" --langs csv
-          GOMAXPROCS=1 bash cgo_harness/docker/run_parity_in_docker.sh \
-            --no-build --label ci-csv-eof-accept \
-            --out-root "${RUNNER_TEMP}/csv-eof-harness" \
-            --mount "${RUNNER_TEMP}/csv-eof-parity:/tmp/grammar_parity:ro" \
-            --memory 4g --gomemlimit 3GiB --cpus 1 --wall-timeout 10m \
-            -- "cd /workspace && go test ./cmd/ts2go -run '^TestImportedEOFAcceptSurvivesBlob$' -count=1 -timeout=2m && go test ./grammargen -run '^(TestLexMinimizePreservesEOFAccept|TestCCodegenPreservesEOFAccept)$' -count=1 -timeout=2m && go test . -run '^(TestLexerAcceptEOFOnlyAtEnd|TestLexerEOFAcceptReplacesEqualWidthToken|TestKeywordEOFAcceptReplacesEqualWidthToken|TestLoadLanguageLegacyLexState)$' -count=1 -timeout=2m && cd /workspace/cgo_harness && GTS_PARITY_REPO_ROOT=/tmp/grammar_parity go test . -tags 'treesitter_c_parity gts_parsercorephase0' -run '^TestCsvEOFAcceptLockedC$' -count=1 -timeout=2m"
-
-      - name: Compact T3 C-oracle witness contract
-        # TestCompactPackedGSSVersionOrderIssue984MatchesC
-        # (cgo_harness/compact_packed_gss_version_order_test.go) replaced the
-        # retired byte-exact exception manifest for issue 984. It runs here.
-        run: |
-          GTS_PARITY_MODE=smoke \
-          GTS_PARITY_C_REF_BUILD_CACHE=0 \
-          bash cgo_harness/docker/run_parity_in_docker.sh \
-            --no-build \
-            --label ci-compact-t3-oracle \
-            --memory 8g \
-            --cpus 2 \
-            --pids 4096 \
-            --gomemlimit 6GiB \
-            --goflags -p=1 \
-            --test-parallel 1 \
-            --c-ref-build-jobs 1 \
-            --timeout 20m \
-            --run '^(TestCompactT3OracleAdjudication|TestCompactT3JavaScriptRecoveryProfileCharacterization|TestCompactT3JavaScriptRecoveryRouteSeedOracleParity|TestCompactT3JavaScriptRecoveryMutationDifferential|TestCompactJavaScriptS5RecoveryMutationDifferential|TestIssue1106BashEmptyAssignmentsCParity|TestCompactPackedGSSVersionOrderIssue984MatchesC|TestRootNodeWithOffsetPointsMatchC)$'
-
-      - name: YAML scanner cursor and document stream parity against locked C
-        run: |
-          bash cgo_harness/docker/run_parity_in_docker.sh \
-            --no-build \
-            --label ci-yaml-scanner-cursors \
-            --memory 6g \
-            --cpus 1 \
-            --pids 4096 \
-            --gomemlimit 5GiB \
-            --goflags -p=1 \
-            --test-parallel 1 \
-            --c-ref-build-jobs 1 \
-            --timeout 8m \
-            -- "cd /workspace/cgo_harness && go test . -tags gts_parsercorephase0,treesitter_c_parity -run '^TestCompactYAMLDocumentStreamLockedC$' -count=1 -parallel=1 -timeout=8m -v"
-
-      - name: Elm admission contract against locked C
-        run: |
-          bash cgo_harness/docker/run_parity_in_docker.sh \
-            --no-build \
-            --label ci-admission-elm-contract \
-            --memory 4g \
-            --cpus 2 \
-            --gomemlimit 3GiB \
-            --wall-timeout 5m \
-            -- "cd /workspace && go test . -tags gts_parsercorephase0 -run '^TestAdmissionCandidateElmHighlightDirect$' -count=1 -timeout 2m && cd /workspace/cgo_harness && go test . -tags 'treesitter_c_parity gts_parsercorephase0' -run '^TestAdmissionCandidateElmHighlightCOracle$' -count=1 -timeout 2m -v"
-
-      - name: External payload contracts by grammar
-        run: |
-          set -euo pipefail
-          for grammar in kotlin ocaml perl rust; do
-            bash cgo_harness/docker/run_parity_in_docker.sh \
-              --no-build \
-              --label "ci-admission-external-payload-${grammar}" \
-              --memory 4g \
-              --cpus 2 \
-              --gomemlimit 3GiB \
-              --wall-timeout 5m \
-              -- "cd /workspace && go test . -tags gts_parsercorephase0 -run '^TestAdmissionCandidateExactExternalPayloadCorpus$/${grammar}$' -count=1 -timeout 2m -v"
-          done
-
-      - name: Perl map-grep zero-width rescue gate witness
-        # TestAdmissionCandidatePerlMapGrepRoutesCompactByDefault
-        # (admission_external_payload_corpus_test.go) pins task #81's second
-        # witness: with the zero-width external relex seam left at its
-        # default-off state, this seeded file must keep routing on the
-        # compact route. Seeding here, rather than relying on a container
-        # that happens to carry /tmp/grammar_parity already, keeps this test
-        # from silently skipping and rotting.
-        run: |
-          bash cgo_harness/seed_parity_repos.sh --dest "${RUNNER_TEMP}/perl-mapgrep-reference" --langs perl
-          bash cgo_harness/docker/run_parity_in_docker.sh \
-            --no-build --label ci-perl-mapgrep-rescue-gate \
-            --mount "${RUNNER_TEMP}/perl-mapgrep-reference:/tmp/grammar_parity" \
-            --memory 4g --gomemlimit 3GiB --cpus 2 --wall-timeout 5m \
-            -- "cd /workspace && GOWORK=off go test . -tags gts_parsercorephase0 -run '^TestAdmissionCandidatePerlMapGrepRoutesCompactByDefault$' -count=1 -timeout 2m -v && cd /workspace/cgo_harness && GOWORK=off GTS_PARITY_REPO_ROOT=/tmp/grammar_parity go test . -tags 'treesitter_c_parity gts_parsercorephase0' -run '^TestPerlZeroWidthMarkersSelectLockedCBranches$' -count=1 -timeout 2m -v"
-
-      - name: PureScript layout transitions against locked C
-        run: |
-          bash cgo_harness/seed_parity_repos.sh --dest "${RUNNER_TEMP}/purescript-layout-reference" --langs purescript
-          bash cgo_harness/docker/run_parity_in_docker.sh \
-            --no-build --label ci-purescript-layout-transitions \
-            --mount "${RUNNER_TEMP}/purescript-layout-reference:/tmp/grammar_parity:ro" \
-            --memory 4g --gomemlimit 3GiB --cpus 2 --wall-timeout 5m \
-            -- "cd /workspace && GOWORK=off go test ./grammars -run '^TestPurescriptDeriveInstanceWhereLayout$' -count=1 -timeout 2m && cd /workspace/cgo_harness && GOWORK=off GTS_PARITY_REPO_ROOT=/tmp/grammar_parity go test . -tags 'treesitter_c_parity gts_parsercorephase0' -run '^TestPurescriptLayoutTransitionsLockedC$' -count=1 -timeout 2m -v"
-
-      - name: Compact incremental Go execution
-        run: |
-          bash cgo_harness/docker/run_parity_in_docker.sh \
-            --no-build \
-            --label ci-compact-incremental-go-execution \
-            --memory 4g \
-            --cpus 2 \
-            --gomemlimit 3GiB \
-            --wall-timeout 12m \
-            -- "cd /workspace/cgo_harness && go test . -tags 'treesitter_c_parity gts_parsercorephase0' -run '^(TestGoCompactIncrementalExecution.*Parity|TestGoCompactNestedReuse.*LockedC|TestGoCompactDeclineProfileReportsSelectedTreeReuse|TestStage6GoCompactCertification|TestGoTokenInvariantLookaheadNumeric(Repair|Reuse)LockedC|TestGoHiddenMissingSemicolonEditsMatchLockedC|TestGoMalformedDeclarationPrefixLockedC|TestGoAssignmentTargetEdits16SitesLockedC)$' -count=1 -parallel 1 -timeout 8m -v"
-
-      - name: C and EDS hidden missing parity
-        run: |
-          for grammar in C EDS; do
-            bash cgo_harness/docker/run_parity_in_docker.sh \
-              --no-build --label "ci-hidden-missing-${grammar,,}" \
-              --memory 4g --gomemlimit 3GiB --cpus 1 --wall-timeout 5m \
-              -- "cd /workspace/cgo_harness && go test . -tags treesitter_c_parity -run '^Test${grammar}HiddenMissingCorpus(Fresh|FirstEdit)LockedC$' -count=1 -parallel 1 -timeout 3m -v"
-          done
-
-      - name: Nightly fuzz route witnesses against locked C
-        run: |
-          bash cgo_harness/docker/run_parity_in_docker.sh \
-            --no-build \
-            --label ci-nightly-fuzz-route-witnesses \
-            --memory 4g \
-            --cpus 2 \
-            --gomemlimit 3GiB \
-            --wall-timeout 10m \
-            -- "cd /workspace/cgo_harness && go test . -tags 'treesitter_c_parity gts_parsercorephase0' -run '^TestNightlyFuzzRouteWitnessesLockedC$' -count=1 -parallel 1 -timeout 5m -v"
-
-      - name: Compact TypeScript adoption and incremental parity
-        run: |
-          bash cgo_harness/docker/run_parity_in_docker.sh \
-            --no-build \
-            --label ci-compact-typescript-adoption-incremental \
-            --memory 4g \
-            --cpus 2 \
-            --gomemlimit 3GiB \
-            --wall-timeout 10m \
-            -- "cd /workspace/cgo_harness && go test . -tags 'treesitter_c_parity gts_parsercorephase0' -run '^(TestTypeScriptCleanSiblingAdoptionLockedC|TestTypeScriptTokenInvariant(Numeric|Syntax)LockedC|TestStage6TypeScriptCompactCertification)$' -count=1 -parallel 1 -timeout 5m -v"
-
-      - name: Compact C++ malformed-class recovery parity
-        run: |
-          bash cgo_harness/docker/run_parity_in_docker.sh \
-            --no-build \
-            --label ci-compact-cpp-malformed-class-recovery \
-            --memory 4g \
-            --cpus 2 \
-            --gomemlimit 3GiB \
-            --wall-timeout 10m \
-            -- "cd /workspace/cgo_harness && go test . -tags 'treesitter_c_parity gts_parsercorephase0' -run '^TestCpp(MalformedClassFunctionDefinitionRecovery|TemplateTypeParameter|CollapsedKeywordCompatibility)Parity$' -count=1 -parallel 1 -timeout 5m -v"
-
-      - name: Compact recovery incremental JavaScript witnesses
-        run: |
-          GTS_PARITY_MODE=smoke \
-          GTS_PARITY_C_REF_BUILD_CACHE=0 \
-          bash cgo_harness/docker/run_parity_in_docker.sh \
-            --no-build \
-            --label ci-compact-recovery-incremental-javascript \
-            --memory 8g \
-            --cpus 2 \
-            --pids 4096 \
-            --gomemlimit 6GiB \
-            --goflags -p=1 \
-            --test-parallel 1 \
-            --c-ref-build-jobs 1 \
-            --timeout 20m \
-            -- "cd /workspace/cgo_harness && go test . -tags 'treesitter_c_parity gts_parsercorephase0' -run '^(TestCompactRecoveryJavaScriptIncrementalCOracle|TestCompactRecoveryJavaScriptInsertionRegression|TestJavaScriptCompactNestedReuseLookaheadLockedC|TestJavaScriptSharedRecoveryAliasWithoutArtifactGrantLockedC)$' -count=1 -parallel 1 -timeout 20m -v"
-
-      - name: Compact recovery incremental YAML witness
-        run: |
-          GTS_PARITY_MODE=smoke \
-          GTS_PARITY_C_REF_BUILD_CACHE=0 \
-          bash cgo_harness/docker/run_parity_in_docker.sh \
-            --no-build \
-            --label ci-compact-recovery-incremental-yaml \
-            --memory 8g \
-            --cpus 2 \
-            --pids 4096 \
-            --gomemlimit 6GiB \
-            --goflags -p=1 \
-            --test-parallel 1 \
-            --c-ref-build-jobs 1 \
-            --timeout 20m \
-            -- "cd /workspace/cgo_harness && go test . -tags 'treesitter_c_parity gts_parsercorephase0' -run '^TestCompactRecoveryYAMLRecoverEOFIncrementalCOracle$' -count=1 -parallel 1 -timeout 20m -v"
-
-      - name: Compact per-version lexer package-one witnesses
-        run: |
-          GTS_PARITY_MODE=smoke \
-          GTS_PARITY_C_REF_BUILD_CACHE=0 \
-          bash cgo_harness/docker/run_parity_in_docker.sh \
-            --no-build \
-            --label ci-compact-per-version-lexer-scala \
-            --memory 8g \
-            --cpus 2 \
-            --pids 4096 \
-            --gomemlimit 6GiB \
-            --goflags -p=1 \
-            --test-parallel 1 \
-            --c-ref-build-jobs 1 \
-            --timeout 20m \
-            -- "cd /workspace && go test . -tags gts_parsercorephase0 -run '^(TestDiagnosticParserCoreVersionLexerSnapshot(BindsCheckpointIdentity|RejectsIncompleteCheckpointIdentity)|TestDiagnosticParserCoreOwnedLexer(SeedingSkipsAcceptedHeader|ActivationRejectsOpenRecoveryRegion)|TestExternalScannerOrderAdapter(PreservesOptionalCapabilities|KeepsLegacyCheckpointIdentityOptional|RequiresTargetGrammarCheckpointIdentity|BindsAuthenticatedTargetAcrossNestedAdapters))$' -count=1 -parallel 1 -timeout 20m -v && cd /workspace/cgo_harness && go test . -tags 'treesitter_c_parity gts_parsercorephase0' -run '^TestCompactPerVersionLexerScalaCOracle$' -count=1 -parallel 1 -timeout 20m -v"
-
-      - name: Compact physical graph-head package-two witnesses
-        run: |
-          GTS_PARITY_MODE=smoke \
-          GTS_PARITY_C_REF_BUILD_CACHE=0 \
-          bash cgo_harness/docker/run_parity_in_docker.sh \
-            --no-build \
-            --label ci-compact-physical-head-scala \
-            --memory 8g \
-            --cpus 2 \
-            --pids 4096 \
-            --gomemlimit 6GiB \
-            --goflags -p=1 \
-            --test-parallel 1 \
-            --c-ref-build-jobs 1 \
-            --timeout 20m \
-            -- "cd /workspace && go test -tags gts_parsercorephase0 ./internal/parsercorephase0 -run '^(TestS5RecoveryDiscontinuityLinkValidation|TestS5DiscontinuityReaderSemantics|TestS5SixHeadPhysicalMergeRetainsPaths)$' -count=1 -parallel 1 -timeout 20m -v && go test . -tags gts_parsercorephase0 -run '^(TestPackage2ScalaStrictReceipt(Composition)?|TestStage6(S5PotentialReductionCollectorIgnoresAccept|ScalaEOFReduction(BeforeMissingInsertion|RequiresExactArtifactCapability)))$' -count=1 -parallel 1 -timeout 20m -v && cd /workspace/cgo_harness && go test . -tags 'treesitter_c_parity gts_parsercorephase0' -run '^TestPackage2Scala(Falsifier(PhysicalMergeMinimal|OwnedLexerComposition|NoSummaryEOF|TrueEOFComposition)|Incremental((EOFComposition)?CleanMissingTransitions|ScannerStateEdits))$' -count=1 -parallel 1 -timeout 20m -v"
-
-      - name: Recovered-root package-three PHP witness
-        run: |
-          GTS_PARITY_MODE=smoke \
-          GTS_PARITY_C_REF_BUILD_CACHE=0 \
-          bash cgo_harness/docker/run_parity_in_docker.sh \
-            --no-build \
-            --label ci-recovered-root-php \
-            --memory 8g \
-            --cpus 2 \
-            --pids 4096 \
-            --gomemlimit 6GiB \
-            --goflags -p=1 \
-            --test-parallel 1 \
-            --c-ref-build-jobs 1 \
-            --timeout 20m \
-            -- "cd /workspace && export GOWORK=off && go test ./internal/parsercorephase0 -run '^TestRecoveryErrorRegionCostRejectsArithmeticOverflow$' -count=1 -parallel 1 -timeout 20m && go test . -tags gts_parsercorephase0 -run '^(TestRecoveredRoot.*|TestCleanOrdinaryAmbiguityDoesNotUseRecoveryCost|TestStage3RecoveryMetadataSurvivesLexerStateUpdates|TestDiagnosticParserCoreRecovery(ReductionForkPreservesMarkers|ConflictPricesReductionBeforePublication))$' -count=1 -parallel 1 -timeout 20m && cd /workspace/cgo_harness && go test . -tags 'treesitter_c_parity gts_parsercorephase0' -run '^TestPackage3PHPRecoveredRootLockedC$' -count=1 -parallel 1 -timeout 20m -v"
-
   # merge-event-census-cgo runs stage M0 of spec.merge-time-election.v1: the
   # census that counts stack-merge events on both sides and breaks production's
   # refusals down by gate. Every cgo parity lane in this file runs a FIXED
@@ -3234,7 +2472,7 @@ jobs:
       - name: Seed pinned-digest parity corpora
         if: matrix.shard == 'pinned'
         run: |
-          bash cgo_harness/seed_parity_repos.sh --dest "${RUNNER_TEMP}/pinned-digest-reference" --langs angular,apex,authzed,awk,bash,bibtex,bitbake,c,c_sharp,chatito,cooklang,corn,crystal,css,dart,doxygen,eds,elixir,enforce,erlang,fidl,forth,go,haskell,hlsl,html,http,hurl,ini,javascript,jsdoc,julia,kotlin,ledger,luau,markdown_inline,meson,ninja,python,ql,robot,scheme,scss,sql,swift,typescript,typst,yaml
+          bash cgo_harness/seed_parity_repos.sh --dest "${RUNNER_TEMP}/pinned-digest-reference" --langs angular,apex,authzed,awk,bash,bibtex,bitbake,c,c_sharp,chatito,cooklang,corn,cpp,crystal,css,csv,dart,doxygen,eds,elixir,enforce,erlang,fidl,forth,go,haskell,hlsl,html,http,hurl,ini,javascript,jsdoc,julia,kotlin,ledger,luau,markdown_inline,meson,ninja,perl,purescript,python,ql,robot,scheme,scss,sql,swift,typescript,typst,yaml
 
       - name: Pinned-digest parity batch A (measured 2.4s test time, ~7s container wall time, task #94)
         if: matrix.shard == 'pinned'
@@ -3243,7 +2481,7 @@ jobs:
             --no-build --label ci-pinned-digest-parity-batch-a \
             --mount "${RUNNER_TEMP}/pinned-digest-reference:/tmp/grammar_parity" \
             --memory 4g --gomemlimit 3GiB --cpus 2 --wall-timeout 10m \
-            -- "cd /workspace/cgo_harness && GTS_PARITY_REPO_ROOT=/tmp/grammar_parity go test . -tags 'cgo gts_parsercorephase0 treesitter_c_parity' -run '^(TestAngularInertRecoveryMaterializationLockedCParity|TestApexDispatchBlockerLockedCRoutes|TestBibtexInertRecoveryMaterializationLockedCParity|TestCSharpVariableDeclarationsAdmissionLockedCParity|TestChatitoInertRecoveryMaterializationLockedCParity|TestCrystalBraceOpenerLockedCParity|TestDoxygenDispatchRetirementLockedCParity|TestEDSInertRecoveryMaterializationLockedCParity|TestEnforceConstParamRetirementLockedCParity|TestFIDLVersionedLayoutModifiersLockedCParity|TestForthRecoveryActionMaterializationLockedCParity|TestGoCompactNestedReuseBoundaryLockedC|TestGoCompactNestedReuseChangedLookaheadLockedC|TestGoCompactNestedReuseLockedC|TestGoMissingLeafDependencyLockedCOracle|TestGoTokenInvariantLookaheadNumericRepairLockedC|TestGoTokenInvariantLookaheadNumericReuseLockedC|TestHTTPSectionRetirementLockedCorpusCOracleParity|TestHurlExpectedRootFallbackLockedCParity|TestIniExpectedRootFallbackLockedCParity|TestJavaScriptClassBodyRecoverySelectionLockedC|TestJavaScriptDynamicImportRetirementLockedCRoutes|TestJavaScriptRecoverySiblingSelectionLockedC|TestJuliaTokenInvariantLineCommentsLockedC|TestLedgerDispatchRetirementLockedCParity|TestLuauRecoveryActionMaterializationLockedCParity|TestMarkdownInlineConflictPolicyCorpusLockedCParity|TestMarkdownInlineConflictPolicyLockedCParity|TestPythonDispatchBlockerReceiptRoutes|TestStandalonePythonPackageLockedCRoutes|TestTypeScriptMergeCapOneTypedArrowReceipt|TestTypstNestedListLockedCParity|TestYAMLOwnedGrammarLockedCParity)$' -count=1 -timeout=8m -v"
+            -- "cd /workspace/cgo_harness && GTS_PARITY_REPO_ROOT=/tmp/grammar_parity go test . -tags 'cgo treesitter_c_parity' -run '^(TestAngularInertRecoveryMaterializationLockedCParity|TestApexDispatchBlockerLockedCRoutes|TestBibtexInertRecoveryMaterializationLockedCParity|TestCSharpVariableDeclarationsAdmissionLockedCParity|TestChatitoInertRecoveryMaterializationLockedCParity|TestCrystalBraceOpenerLockedCParity|TestDoxygenDispatchRetirementLockedCParity|TestEDSInertRecoveryMaterializationLockedCParity|TestEnforceConstParamRetirementLockedCParity|TestFIDLVersionedLayoutModifiersLockedCParity|TestForthRecoveryActionMaterializationLockedCParity|TestGoMissingLeafDependencyLockedCOracle|TestGoTokenInvariantLookaheadNumericRepairLockedC|TestGoTokenInvariantLookaheadNumericReuseLockedC|TestHTTPSectionRetirementLockedCorpusCOracleParity|TestHurlExpectedRootFallbackLockedCParity|TestIniExpectedRootFallbackLockedCParity|TestJavaScriptDynamicImportRetirementLockedCRoutes|TestJuliaTokenInvariantLineCommentsLockedC|TestLedgerDispatchRetirementLockedCParity|TestLuauRecoveryActionMaterializationLockedCParity|TestMarkdownInlineConflictPolicyCorpusLockedCParity|TestMarkdownInlineConflictPolicyLockedCParity|TestPythonDispatchBlockerReceiptRoutes|TestStandalonePythonPackageLockedCRoutes|TestTypeScriptMergeCapOneTypedArrowReceipt|TestTypstNestedListLockedCParity|TestYAMLOwnedGrammarLockedCParity)$' -count=1 -timeout=8m -v"
 
       - name: Pinned-digest parity batch B (measured 15.6s test time, ~20s container wall time, task #94)
         if: matrix.shard == 'pinned'
@@ -3252,7 +2490,16 @@ jobs:
             --no-build --label ci-pinned-digest-parity-batch-b \
             --mount "${RUNNER_TEMP}/pinned-digest-reference:/tmp/grammar_parity" \
             --memory 4g --gomemlimit 3GiB --cpus 2 --wall-timeout 10m \
-            -- "cd /workspace/cgo_harness && GTS_PARITY_REPO_ROOT=/tmp/grammar_parity go test . -tags 'cgo gts_derivation_set_census gts_eof_history_census gts_eof_recovery_admission_contract gts_eof_recovery_shadow gts_merge_census gts_parsercorephase0 treesitter_c_parity' -run '^(TestAuthzedNextLiveArmProbe|TestBashSkippedEscapeLockedCParity|TestCSSForestScannerWidthLockedC|TestCSharpDispatchBlockerRoutes|TestCTopologyReceiptErlangIssue984|TestCTopologyReceiptErlangOneBytePhysicalMerge|TestDartInheritedFieldProjectionLockedCParity|TestEOFRecoveryAdmissionUsesLockedCEventsAndPublishedTree|TestElixirExtrasAndPairsRetirementLockedCParity|TestElixirInheritedFieldProjectionLockedCParity|TestErlangLeadingSkippedPrefixLockedCParity|TestForestExperimentalCleanControlLockedC|TestGoCompactRecoveryVersionTurnsLockedC|TestHLSLSubscriptAssignmentLockedCParity|TestHaskellSmallAdmissionLockedCParity|TestJavaScriptRetiredRecoveryAliasWithoutArtifactGrantLockedC|TestJsdocLexerSkipProvenanceLockedCParity|TestJsdocLexerSkippedPrefixMutationsLockedCParity|TestKotlinInterpolatedCallRetirementLockedCRoutes|TestLedgerForestExperimentalErrorRootFallbackLockedC|TestMesonAcceptanceElectionLockedCParity|TestNinjaDispatchRetirementLockedCParity|TestPythonRootHasErrorAgreementCReceipts|TestPythonRootHasErrorLockedCParityByteDrop|TestQLLoneIdentifierLockedCParity|TestReleaseTokenInvariantGoNumericLookaheadLockedC|TestRobotSkippedErrorLockedCParity|TestSCSSForestScannerWidthLockedC|TestSchemeQuoteFamilySkippedErrorLockedCParity|TestSwiftDirectiveNewlinesMatchLockedC|TestSwiftTernaryRetirementMatchesLockedC|TestSwiftUnsafeMinimalWitnessMatchesLockedC|TestSwiftUnsafeMinimalWitnessMatchesLockedCAfterPooledRecoveryControl|TestTypeScriptTokenInvariantNumericLockedC|TestTypeScriptTokenInvariantSyntaxLockedC|TestYAMLOneBytePrintableEOFAdmissionMatchesLockedC)$' -count=1 -timeout=8m -v"
+            -- "cd /workspace/cgo_harness && GTS_PARITY_REPO_ROOT=/tmp/grammar_parity go test . -tags 'cgo gts_merge_census treesitter_c_parity' -run '^(TestAuthzedNextLiveArmProbe|TestBashSkippedEscapeLockedCParity|TestCSSForestScannerWidthLockedC|TestCSharpDispatchBlockerRoutes|TestCTopologyReceiptErlangIssue984|TestCTopologyReceiptErlangOneBytePhysicalMerge|TestDartInheritedFieldProjectionLockedCParity|TestElixirExtrasAndPairsRetirementLockedCParity|TestElixirInheritedFieldProjectionLockedCParity|TestErlangLeadingSkippedPrefixLockedCParity|TestForestExperimentalCleanControlLockedC|TestHLSLSubscriptAssignmentLockedCParity|TestHaskellSmallAdmissionLockedCParity|TestJsdocLexerSkipProvenanceLockedCParity|TestJsdocLexerSkippedPrefixMutationsLockedCParity|TestKotlinInterpolatedCallRetirementLockedCRoutes|TestLedgerForestExperimentalErrorRootFallbackLockedC|TestMesonAcceptanceElectionLockedCParity|TestNinjaDispatchRetirementLockedCParity|TestPythonRootHasErrorAgreementCReceipts|TestPythonRootHasErrorLockedCParityByteDrop|TestQLLoneIdentifierLockedCParity|TestReleaseTokenInvariantGoNumericLookaheadLockedC|TestRobotSkippedErrorLockedCParity|TestSCSSForestScannerWidthLockedC|TestSchemeQuoteFamilySkippedErrorLockedCParity|TestSwiftDirectiveNewlinesMatchLockedC|TestSwiftTernaryRetirementMatchesLockedC|TestSwiftUnsafeMinimalWitnessMatchesLockedC|TestSwiftUnsafeMinimalWitnessMatchesLockedCAfterPooledRecoveryControl|TestTypeScriptTokenInvariantNumericLockedC|TestTypeScriptTokenInvariantSyntaxLockedC)$' -count=1 -timeout=8m -v"
+
+      - name: Pinned-digest parity batch C (non-compact locked-C witnesses)
+        if: matrix.shard == 'pinned'
+        run: |
+          GOMAXPROCS=1 bash cgo_harness/docker/run_parity_in_docker.sh \
+            --no-build --label ci-pinned-digest-parity-batch-c \
+            --mount "${RUNNER_TEMP}/pinned-digest-reference:/tmp/grammar_parity" \
+            --memory 4g --gomemlimit 3GiB --cpus 2 --wall-timeout 10m \
+            -- "cd /workspace/cgo_harness && GTS_PARITY_REPO_ROOT=/tmp/grammar_parity go test . -tags 'cgo treesitter_c_parity' -run '^(TestCsvEOFAcceptLockedC|TestIssue1106BashEmptyAssignmentsCParity|TestCompactPackedGSSVersionOrderIssue984MatchesC|TestRootNodeWithOffsetPointsMatchC|TestPerlZeroWidthMarkersSelectLockedCBranches|TestPurescriptLayoutTransitionsLockedC|TestGoHiddenMissingSemicolonEditsMatchLockedC|TestGoMalformedDeclarationPrefixLockedC|TestGoAssignmentTargetEdits16SitesLockedC|TestCHiddenMissingCorpus(Fresh|FirstEdit)LockedC|TestEDSHiddenMissingCorpus(Fresh|FirstEdit)LockedC|TestNightlyFuzzRouteWitnessesLockedC|TestCpp(MalformedClassFunctionDefinitionRecovery|TemplateTypeParameter|CollapsedKeywordCompatibility)Parity)$' -count=1 -parallel=1 -timeout=8m -v"
 
       - name: HLSL next-live-arm parity against locked C
         if: matrix.shard == 'pinned'

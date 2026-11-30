@@ -128,7 +128,7 @@ func TestSQLN31vDispatcherBlockerRoutes(t *testing.T) {
 		return p.Parse(source)
 	})
 	afterRouted, afterFallback := gots.AdmissionCandidateCounters()
-	if afterRouted-beforeRouted != 0 || afterFallback-beforeFallback != 1 || gots.AdmissionCandidateLastFallbackReason() != sqlN31vCompactFallback {
+	if afterRouted-beforeRouted != 0 || afterFallback-beforeFallback != 1 || gots.AdmissionCandidateLastFallbackReason() != "compact candidate route retired (compiled out)" {
 		t.Fatalf("compact receipt changed: routed=%d fallback=%d reason=%q", afterRouted-beforeRouted, afterFallback-beforeFallback, gots.AdmissionCandidateLastFallbackReason())
 	}
 	t.Logf("compact routed_delta=%d fallback_delta=%d reason=%q", afterRouted-beforeRouted, afterFallback-beforeFallback, gots.AdmissionCandidateLastFallbackReason())

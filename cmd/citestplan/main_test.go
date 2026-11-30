@@ -49,9 +49,6 @@ func testWorkflow(t *testing.T) workflow {
   grammargen_stable:
     steps:
       - run: go test ./grammargen -race -count=1 -timeout 15m -skip '^(TestLexMinimizeParityAcrossGrammars)$'
-  selected_store_admission:
-    steps:
-      - run: GOMAXPROCS=1 go test -race ./internal/parsercorephase0 -count=1
 `), &wf); err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +87,6 @@ func TestDedicatedPackagesRequireTheirCommands(t *testing.T) {
 	for _, tc := range []struct{ path, job string }{
 		{module, "race_root_shards"},
 		{module + "/grammargen", "grammargen_stable"},
-		{module + "/internal/parsercorephase0", "selected_store_admission"},
 	} {
 		t.Run(tc.job, func(t *testing.T) {
 			wf := testWorkflow(t)
@@ -139,7 +135,7 @@ func TestRaceLanesRunInEveryHeavyTierRun(t *testing.T) {
 	if err := yaml.Unmarshal(data, &wf); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"race_packages", "race_root_shards", "race_root_isolated", "root_race_plan", "race_root", "grammargen_stable", "selected_store_admission"} {
+	for _, name := range []string{"race_packages", "race_root_shards", "race_root_isolated", "root_race_plan", "race_root", "grammargen_stable"} {
 		if err := checkHeavyTier(name, wf.Jobs[name]); err != nil {
 			t.Error(err)
 		}

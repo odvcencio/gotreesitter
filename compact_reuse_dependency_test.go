@@ -1,5 +1,3 @@
-//go:build gts_parsercorephase0 && !gts_no_parsercorephase0
-
 package gotreesitter
 
 import (
@@ -464,19 +462,19 @@ func TestCompactReuseDependencyResetAndBudget(t *testing.T) {
 }
 
 func TestCompactReuseDependencyShortcutDoesNotReviveReceipt(t *testing.T) {
-	p := newAdmissionCandidateGoParser(t)
-	p.SetAdmissionCandidateRoute(true)
-	source := []byte("func a(){_=1}")
+	p := NewParser(derivedTablesTestLanguage(t))
+	p.SetAdmissionCandidateRoute(false)
+	source := []byte("package p\nfunc a(){_=1}")
 	old, err := p.Parse(source)
 	if err != nil {
 		t.Fatal(err)
 	}
-	parameters := compactExecutionNode(old.RootNode(), p.language, "parameter_list", 6)
+	parameters := compactExecutionNode(old.RootNode(), p.language, "parameter_list", 16)
 	if parameters == nil || !setCompactReuseDependency(parameters, 4) {
 		old.Release()
 		t.Fatal("parameter receipt setup failed")
 	}
-	edited, edit := compactExecutionEdit(source, 11, 12, "2")
+	edited, edit := compactExecutionEdit(source, 21, 22, "2")
 	old.Edit(edit)
 	if _, ok := compactReuseDependencyForNode(parameters); ok {
 		old.Release()
@@ -491,13 +489,42 @@ func TestCompactReuseDependencyShortcutDoesNotReviveReceipt(t *testing.T) {
 		old.Release()
 	}
 	defer next.Release()
-	got := compactExecutionNode(next.RootNode(), p.language, "parameter_list", 6)
+	got := compactExecutionNode(next.RootNode(), p.language, "parameter_list", 16)
 	if got == nil {
 		t.Fatal("shortcut lost the parameter list")
 	}
 	if _, ok := compactReuseDependencyForNode(got); ok {
 		t.Fatal("the token-invariant shortcut revived an invalid receipt")
 	}
+}
+
+func compactExecutionEdit(source []byte, start, end int, replacement string) ([]byte, InputEdit) {
+	edited := append([]byte(nil), source[:start]...)
+	edited = append(edited, replacement...)
+	edited = append(edited, source[end:]...)
+	return edited, InputEdit{
+		StartByte:   uint32(start),
+		OldEndByte:  uint32(end),
+		NewEndByte:  uint32(start + len(replacement)),
+		StartPoint:  pointForByte(source, uint32(start)),
+		OldEndPoint: pointForByte(source, uint32(end)),
+		NewEndPoint: pointForByte(edited, uint32(start+len(replacement))),
+	}
+}
+
+func compactExecutionNode(node *Node, language *Language, kind string, start uint32) *Node {
+	if node == nil {
+		return nil
+	}
+	if node.Type(language) == kind && node.StartByte() == start {
+		return node
+	}
+	for i := 0; i < node.ChildCount(); i++ {
+		if found := compactExecutionNode(node.Child(i), language, kind, start); found != nil {
+			return found
+		}
+	}
+	return nil
 }
 
 func BenchmarkCompactDependencyLifecycle(b *testing.B) {

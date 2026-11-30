@@ -184,14 +184,8 @@ func TestGoParseGiantTableLiteralStopsWithinMemoryBudget(t *testing.T) {
 // pin above deliberately removes (that test isolates production's own
 // contract; this one measures what a caller who never pins actually gets).
 //
-// The compact route attempts this witness first (tranche B9 removed the
-// former 64 KiB size floor that used to keep it production-only). Its own
-// scheduler stop-control poll compares a real, capacity-based retained-
-// footprint gauge (Core.FootprintBytes, internal/parsercorephase0) against
-// the configured budget and declines close to it (measured 103.6 MB
-// footprint against a 96 MB budget on this witness), releasing its retained
-// capacity immediately on decline. Production then serves the fallback
-// exactly as the pinned test above already proves.
+// Production serves this witness under the configured memory budget without
+// needing an explicit pin.
 //
 // The bound this asserts is measured, not the production-only 6x contract:
 // this GC-disabled methodology counts cumulative allocation, not retained

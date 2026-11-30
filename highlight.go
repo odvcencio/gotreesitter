@@ -659,10 +659,6 @@ func sortHighlightRanges(ranges []HighlightRange) {
 		}
 		// Spell captures do not color text. Give a real highlight the
 		// last position in an identical-span stack, across all patterns.
-		// NewHighlighter drops @spell before resolution, so only the
-		// selected-store path (highlightSelectedStore, build tag
-		// gts_parsercorephase0) still reaches this tie-break. Remove it when
-		// that path adopts the capture policy.
 		if a.Capture == "spell" && b.Capture != "spell" {
 			return -1
 		}

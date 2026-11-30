@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"os"
-	"strings"
 	"testing"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
@@ -126,23 +125,14 @@ func TestCooklangNextLiveArmLockedCRoutes(t *testing.T) {
 			}
 			t.Cleanup(compact.Release)
 			routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
-			compactRoute := witness.cExpectation
-			switch witness.cExpectation {
-			case "fallback":
-				if routedAfter != routedBefore || fallbackAfter != fallbackBefore+1 {
-					t.Fatalf("compact fallback counters before=(%d,%d) after=(%d,%d), want routed unchanged and fallback +1", routedBefore, fallbackBefore, routedAfter, fallbackAfter)
-				}
-				if !strings.Contains(gotreesitter.AdmissionCandidateLastFallbackReason(), "did not accept EOF") {
-					t.Fatalf("compact fallback reason=%q", gotreesitter.AdmissionCandidateLastFallbackReason())
-				}
-			case "accepted":
-				if routedAfter != routedBefore+1 || fallbackAfter != fallbackBefore {
-					t.Fatalf("compact accepted counters before=(%d,%d) after=(%d,%d), want routed +1 and fallback unchanged", routedBefore, fallbackBefore, routedAfter, fallbackAfter)
-				}
-			default:
-				t.Fatalf("unknown compact expectation %q", witness.cExpectation)
+			compactRoute := "fallback"
+			if routedAfter != routedBefore || fallbackAfter != fallbackBefore+1 {
+				t.Fatalf("compact fallback counters before=(%d,%d) after=(%d,%d), want routed unchanged and fallback +1 after retirement", routedBefore, fallbackBefore, routedAfter, fallbackAfter)
 			}
-			cooklangNextAssertRoute(t, "compact", compact, language, cTree, cDigest, witness.routes["compact"])
+			if got := gotreesitter.AdmissionCandidateLastFallbackReason(); got != "compact candidate route retired (compiled out)" {
+				t.Fatalf("compact fallback reason=%q, want retired compact fallback", got)
+			}
+			cooklangNextAssertRoute(t, "compact", compact, language, cTree, cDigest, witness.routes["production"])
 
 			forestParser := gotreesitter.NewParser(language)
 			forest, forestOK := forestParser.ParseForestExperimental(witness.source)

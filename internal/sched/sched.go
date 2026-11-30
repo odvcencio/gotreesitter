@@ -1,15 +1,14 @@
 // Package sched is the engine seam (design item E-A0).
 //
 // Every public parse method builds one Request and calls Parse. A Request
-// names the modes that the call needs. The capability table records whether
-// the compact engine serves each mode. A mode that compact does not serve is
-// an open flag: only the legacy engine serves a request that needs it.
+// names the modes that the call needs. The capability table records which
+// request modes are open (originally relative to the now-retired compact
+// scheduler, and now consulted by the certified C-faithful core route in
+// ccore_bind.go alongside its own scoped mode handlers).
 //
-// Capability and policy are separate. The capability table says whether the
-// compact engine can serve a request. Policy says whether the caller wants
-// compact at all: the admission switch, the per-language allowlist, the
-// per-parser override, the pins on internal sub-parsers, and the suppression
-// of nested legacy parses. Policy stays in the root package.
+// Capability and policy are separate. The capability table describes request
+// modes; policy (certification, per-parser overrides, sub-parser pins, and
+// nested-parse suppression) stays in the root package.
 //
 // This package does not import the root package, because the root package
 // imports it (design decision D9). The engines live in the root package, so

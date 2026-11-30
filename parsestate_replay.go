@@ -1,12 +1,9 @@
 package gotreesitter
 
-// ParseState-by-table-replay (Phase-3 Lane 2).
+// ParseState-by-table-replay.
 //
-// The compact parser core (internal/parsercorephase0) can build a tree at
-// 0.96-1.01x C work, but it drops the per-node parseState / preGotoState that
-// production consumers (incremental reuse, error recovery, queries, cursors)
-// require. Recording those two StateIDs per node during the compact parse
-// reintroduces the metadata cost the compact route exists to avoid.
+// Reconstructs per-node parseState / preGotoState by replaying LR table
+// transitions over a visible tree.
 //
 // The Phase-3 insight is that parseState is TABLE-DERIVABLE: for any node its
 // (preGotoState, parseState) pair can be reconstructed top-down by replaying

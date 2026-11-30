@@ -1,4 +1,4 @@
-//go:build cgo && treesitter_c_parity && (gts_derivation_set_census || gts_merge_census)
+//go:build cgo && treesitter_c_parity && gts_merge_census
 
 package cgoharness
 

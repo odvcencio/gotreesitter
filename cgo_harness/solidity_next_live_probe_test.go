@@ -257,22 +257,14 @@ func TestSolidityNextLiveArmLockedCRoutes(t *testing.T) {
 			routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
 			routedDelta := routedAfter - routedBefore
 			fallbackDelta := fallbackAfter - fallbackBefore
-			if (routedDelta != 1 || fallbackDelta != 0) && (routedDelta != 0 || fallbackDelta != 1) {
-				t.Fatalf("compact counters must record exactly one routed or fallback outcome, got routed_delta=%d fallback_delta=%d", routedDelta, fallbackDelta)
+			if routedDelta != 0 || fallbackDelta != 1 {
+				t.Fatalf("compact counters routed_delta=%d fallback_delta=%d, want 0/1 after retirement", routedDelta, fallbackDelta)
 			}
-			if routedDelta != witness.wantCompactRoutedDelta || fallbackDelta != witness.wantCompactFallbackDelta {
-				t.Fatalf("compact counters routed_delta=%d fallback_delta=%d, want routed_delta=%d fallback_delta=%d", routedDelta, fallbackDelta, witness.wantCompactRoutedDelta, witness.wantCompactFallbackDelta)
+			compactRoute := "fallback:" + gotreesitter.AdmissionCandidateLastFallbackReason()
+			if compactRoute != "fallback:compact candidate route retired (compiled out)" {
+				t.Fatalf("compact route = %q, want retired compact fallback", compactRoute)
 			}
-			compactRoute := "accepted"
-			if fallbackDelta == 1 {
-				compactRoute = "fallback:" + gotreesitter.AdmissionCandidateLastFallbackReason()
-			} else if fallbackDelta != 0 {
-				t.Fatalf("compact fallback delta=%d, want zero or one", fallbackDelta)
-			}
-			if compactRoute != witness.wantCompact {
-				t.Fatalf("compact route = %q, want %q", compactRoute, witness.wantCompact)
-			}
-			assertSolidityNextRoute(t, "compact", compact, goLanguage, cTree, cDigest, witness.wantError, witness.wantCompactDigest, witness.wantCompactDiff, witness.wantCompactDispatch)
+			assertSolidityNextRoute(t, "compact", compact, goLanguage, cTree, cDigest, witness.wantError, witness.wantProduction, witness.wantProductionDiff, witness.wantProductionDispatch)
 
 			forestParser := gotreesitter.NewParser(goLanguage)
 			forestParser.SetAdmissionCandidateRoute(false)

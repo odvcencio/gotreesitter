@@ -50,7 +50,6 @@ Provide the internal scanner-test helper for `go:linkname` before moving `Extern
 | Incremental parsing | `incremental*.go`, `parser_incremental_support.go`, `parser_relex*.go`, `w1*.go` tests | Edit application, reuse admission, splice/settle paths, and correctness gates |
 | Result compatibility | `parser_result*.go` | Oracle-gated language compatibility that remains after engine-level selection |
 | Queries and analysis | `query*.go`, `highlight*.go`, `tagger*.go`, `injection*.go`, `imports.go`, `understanding.go` | Query compilation/execution and higher-level syntax services |
-| Compact parser candidate | `internal/parsercorephase0/`, root `parsercore_phase0*.go` files | Compact scheduler, selected store, admission, replay, and parity ratchets. Frozen: do not extend |
 | C-faithful core | `internal/ccore/`, `internal/ccore/bind/`, root `ccore_bind.go` and `ccore_scanner.go`, `cgo_harness/ccore_*_test.go` | The C-faithful parser core, its adapters from a `*Language`, and its equality tests against pinned C 0.27.1. Certified grammars reach it through `Parser`; the list is `testdata/ccore_certificates.json`, generated into `internal/ccore/certified` by `cmd/ccorecert` |
 | Allocation and storage | `arena*.go`, `raw_shape*.go`, `no_tree_node.go`, `node_field_metadata.go` | Arena lifetime, compact/raw node storage, and memory accounting |
 
@@ -86,15 +85,10 @@ The root `gotreesitter` package holds the engine and the public API in one packa
 | `parser_incremental*`, `parser_reuse*` | Incremental-support glue used by `incremental*.go` |
 | `parser_scratch*`, `parser_memory*`, `parser_tables*` | Parser-lifetime scratch buffers, memory accounting, table caches |
 | `parser_<language>*` (`parser_go`, `parser_typescript`, `parser_csharp`, `parser_powershell`, `parser_scala`, `parser_sql`, `parser_objc`, `parser_markdown`, `parser_html`, `parser_cpp`) | Language-specific parser regression tests that are not part of the `parser_result_*` compat tier. Selected black-box files are in `roottest/parse`: the HTML, Markdown, PowerShell and Scala incremental certification tests, the PowerShell command-name and continuation tests, the Go scanner-quiescence test, the leaf-token regression, the JavaScript/TypeScript clean-memory test, the C# namespace-recovery test, the Go regression and new/make fix tests, the recovery memory-bound test and the TypeScript destructured-cap test. The other files of these groups stay here |
-| `parsercore_phase0*` | The compact scheduler (`internal/parsercorephase0`-backed), admission, replay, and parity ratchets. It is compiled by default (the `gts_no_parsercorephase0` tag removes it); routing to it is opt-in |
-| `parsercore_c4*` | The C4 stage-2 table-shape analyzer and program/VM |
 | `ccore_*` | Adapters from a `*Language` to `internal/ccore` (`ccore_bind.go`, `ccore_scanner.go`). They export nothing |
-| `parsestate_*` | Parse-state replay and compact-differential support |
+| `parsestate_*` | Parse-state replay and differential tests |
 | `work_*` | GLR/GSS work-count instrumentation, gated by `gts_workcount` |
-| `admission_switch*` | The compact-vs-production admission decision and candidate scoring. Most of the exported-API tests are in `roottest/admission` |
-| `admission_census*`, `admission_scorecard*` | Admission census counters (`admission_census.go`) and scorecard tests |
-| `admission_route*` | Route-equality regression coverage between engines. The tests are in `roottest/admission` |
-| other `admission_*` | Targeted admission regressions (corpus, recovery, zero-width, and so on) |
+| `admission_switch*` | Public admission-switch compatibility API (fail-closed stub for the retired compact route) and certified-core integration tests. Exported-API and route-reachability tests live in `roottest/admission` |
 
 ### GLR and forest
 
@@ -188,7 +182,6 @@ fresh-tree verification.
 | --- | --- |
 | `grammars/` | Embedded grammar registry, generated blobs, scanners, and runtime profiles |
 | `grammargen/` | Grammar import, table construction, minimization, and blob generation |
-| `internal/parsercorephase0/` | Internal compact-parser implementation (frozen) |
 | `internal/ccore/` | The C-faithful parser core, with `bind/` for the adapters from a `*Language` |
 | `cgo_harness/` | C oracle, parity, race, corpus, work-count, and certified timing harnesses |
 | `cmd/` | Maintainer and user CLIs such as `ts2go`, `tsquery`, `benchgate`, and `parity_report` |

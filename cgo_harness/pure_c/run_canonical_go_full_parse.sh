@@ -319,17 +319,21 @@ elif [[ "$GO_BACKEND" == "selected-store" ]]; then
 	GO_LIFECYCLE="parserCoreFreshFullRunner.parseSelectedStore+SelectedCursor traversal+SelectedStore.Release"
 	GO_FALLBACK="none_fail_closed"
 else
-  GO_BUILD_TAGS="gts_no_parsercorephase0"
+  GO_BUILD_TAGS=""
   GO_BENCHMARK="BenchmarkGoParseWarmRealDFA"
   GO_PREFLIGHT="TestGoFullParseBenchmarkFixturesParseClean"
   GO_LIFECYCLE="Parser.Parse+shallow_completeness+Tree.Release"
-  GO_FALLBACK="compact_route_compiled_out"
+  GO_FALLBACK="compact_route_retired"
 fi
 
 GO_BIN="$OUT_DIR/bin/gotreesitter.test"
 (
   cd "$REPO_ROOT"
-  env GOMAXPROCS=1 go test -tags "$GO_BUILD_TAGS" -c -o "$GO_BIN" .
+  if [[ -n "$GO_BUILD_TAGS" ]]; then
+    env GOMAXPROCS=1 go test -tags "$GO_BUILD_TAGS" -c -o "$GO_BIN" .
+  else
+    env GOMAXPROCS=1 go test -c -o "$GO_BIN" .
+  fi
 ) > "$OUT_DIR/preflight/go_build.txt" 2>&1
 "$GO_BIN" -test.list "^${GO_BENCHMARK}$" > "$OUT_DIR/preflight/go_benchmark_list.txt"
 grep -qx "$GO_BENCHMARK" "$OUT_DIR/preflight/go_benchmark_list.txt" || die "prebuilt Go test binary does not contain $GO_BENCHMARK"

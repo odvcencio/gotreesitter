@@ -127,10 +127,9 @@ type MergeEventCensusCounts struct {
 	// above.
 	LinkPayloadPending uint64
 
-	// CompactLinkUnionAttempts and the four outcome fields mirror the compact
-	// core's own always-on link-union counters (internal/parsercorephase0),
-	// snapshotted at a compact acceptance. They are recorded only when the
-	// compact route reaches an accept.
+	// CompactLinkUnionAttempts and the four outcome fields are retained in the
+	// census schema for historical compatibility after compact scheduler
+	// retirement; they remain zero on the production route.
 	CompactLinkUnionAttempts           uint64
 	CompactLinkUnionDuplicateNoop      uint64
 	CompactLinkUnionPrecedenceReplaced uint64

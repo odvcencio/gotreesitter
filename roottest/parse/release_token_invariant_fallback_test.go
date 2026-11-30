@@ -1,5 +1,3 @@
-//go:build gts_parsercorephase0 && !gts_no_parsercorephase0
-
 package parse_test
 
 import (
@@ -11,7 +9,6 @@ import (
 )
 
 func TestReleaseTokenInvariantFallbackLongestMatch(t *testing.T) {
-	gts.ResetAdmissionCandidateCounters()
 	for _, grouped := range []bool{true, false} {
 		name := "flat"
 		if grouped {
@@ -28,24 +25,21 @@ func TestReleaseTokenInvariantFallbackLongestMatch(t *testing.T) {
 			}
 			g.Define("word", grammargen.Pat("a|ab+c"))
 			g.Define("letter", grammargen.Pat("[bcd]"))
-			lang, err := grammargen.GenerateLanguage(g)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, route := range []string{"legacy", "compact", "forest"} {
+			for _, route := range []string{"legacy", "forest"} {
 				t.Run(route, func(t *testing.T) {
-					languageCopy := *lang
-					languageCopy.WantsForest = route == "forest"
-					p := gts.NewParser(&languageCopy)
-					p.SetAdmissionCandidateRoute(route == "compact")
-					routedBefore, _ := gts.AdmissionCandidateCounters()
+					routeLang, err := grammargen.GenerateLanguage(g)
+					if err != nil {
+						t.Fatal(err)
+					}
+					routeLang.WantsForest = route == "forest"
+					p := gts.NewParser(routeLang)
+					p.SetAdmissionCandidateRoute(false)
 					old, err := p.Parse([]byte("(abbbd;"))
 					if err != nil {
 						t.Fatal(err)
 					}
 					defer func() { old.Release() }()
-					routedAfter, _ := gts.AdmissionCandidateCounters()
-					if (routedAfter > routedBefore) != (route == "compact") || old.ParseRuntime().ForestFastPath != (route == "forest") {
+					if old.ParseRuntime().ForestFastPath != (route == "forest") {
 						t.Fatal("initial tree used the wrong engine")
 					}
 					if old.RootNode().HasError() {
@@ -65,7 +59,11 @@ func TestReleaseTokenInvariantFallbackLongestMatch(t *testing.T) {
 						}
 						old.Release()
 						old = next
-						freshParser := gts.NewParser(lang)
+						freshLang, err := grammargen.GenerateLanguage(g)
+						if err != nil {
+							t.Fatal(err)
+						}
+						freshParser := gts.NewParser(freshLang)
 						freshParser.SetAdmissionCandidateRoute(false)
 						fresh, err := freshParser.Parse([]byte(source))
 						if err != nil {
@@ -79,24 +77,24 @@ func TestReleaseTokenInvariantFallbackLongestMatch(t *testing.T) {
 						if grouped {
 							word = fresh.RootNode().Child(0).Child(0).Child(1)
 						}
-						if fresh.RootNode().HasError() || word.Type(lang) != "word" || word.Text([]byte(source)) != want {
+						if fresh.RootNode().HasError() || word.Type(freshLang) != "word" || word.Text([]byte(source)) != want {
 							fresh.Release()
 							t.Fatal("fresh fixture did not select the expected word")
 						}
-						a, err := benchfixtures.InspectGoTree(next.RootNode(), lang)
+						a, err := benchfixtures.InspectGoTree(next.RootNode(), routeLang)
 						if err != nil {
 							fresh.Release()
 							t.Fatal(err)
 						}
-						b, err := benchfixtures.InspectGoTree(fresh.RootNode(), lang)
+						b, err := benchfixtures.InspectGoTree(fresh.RootNode(), freshLang)
 						if err != nil {
 							fresh.Release()
 							t.Fatal(err)
 						}
 						if a.SHA256 != b.SHA256 {
-							t.Errorf("source=%q incremental=%s fresh=%s reparse_ns=%d new_nodes=%d", source, next.RootNode().SExpr(lang), fresh.RootNode().SExpr(lang), profile.ReparseNanos, profile.NewNodesAllocated)
+							t.Errorf("source=%q incremental=%s fresh=%s reparse_ns=%d new_nodes=%d", source, next.RootNode().SExpr(routeLang), fresh.RootNode().SExpr(freshLang), profile.ReparseNanos, profile.NewNodesAllocated)
 						}
-						requireForestFallbackNodeIdentity(t, "root", next.RootNode(), fresh.RootNode(), lang)
+						requireForestFallbackNodeIdentity(t, "root", next.RootNode(), fresh.RootNode(), routeLang)
 						fresh.Release()
 					}
 				})

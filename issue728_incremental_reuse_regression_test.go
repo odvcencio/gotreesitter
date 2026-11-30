@@ -56,22 +56,14 @@ func TestIssue728IncrementalReuseMeasurement(t *testing.T) {
 				edited = append(edited, src[editOffset:]...)
 				point := pointForOffset(src, editOffset)
 
-				gotreesitter.ResetAdmissionCandidateCountersForTest()
 				parser := gotreesitter.NewParser(tc.lang())
-				parser.SetAdmissionCandidateRoute(true)
-				// This test checks the compact route's reuse reporting.
-				parser.SetCompactCertificationTelemetry(true)
 				oldTree, err := parser.Parse(src)
 				if err != nil {
 					t.Fatalf("initial parse: %v", err)
 				}
 				defer oldTree.Release()
-				oldRouted, oldFallbacks := gotreesitter.AdmissionCandidateCounters()
-				if oldRouted != 1 || oldFallbacks != 0 {
-					t.Fatalf("candidate route counters = %d/%d, want 1/0 (reason=%q)", oldRouted, oldFallbacks, gotreesitter.AdmissionCandidateLastFallbackReason())
-				}
 				if oldTree.UsedForestFastPath() || oldTree.ParseRuntime().ForestFastPath {
-					t.Fatal("candidate fresh tree unexpectedly used the forest route")
+					t.Fatal("default fresh tree unexpectedly used the forest route")
 				}
 				oldTree.Edit(gotreesitter.InputEdit{
 					StartByte: uint32(editOffset), OldEndByte: uint32(editOffset), NewEndByte: uint32(editOffset + 1),
@@ -82,15 +74,11 @@ func TestIssue728IncrementalReuseMeasurement(t *testing.T) {
 					t.Fatalf("incremental parse: %v", err)
 				}
 				defer newTree.Release()
-				newRouted, newFallbacks := gotreesitter.AdmissionCandidateCounters()
-				if newRouted != oldRouted || newFallbacks != oldFallbacks {
-					t.Fatalf("incremental parse changed candidate route counters: before=%d/%d after=%d/%d", oldRouted, oldFallbacks, newRouted, newFallbacks)
-				}
 				if tc.wantReuse {
 					if profile.ReuseUnsupported || profile.ReuseUnsupportedReason != "" {
 						t.Fatalf("incremental reuse remained unsupported: %+v", profile)
 					}
-					if profile.ReusedBytes == 0 || profile.ReusedSubtrees == 0 || profile.NewNodesAllocated == 0 {
+					if profile.ReusedBytes == 0 || profile.ReusedSubtrees == 0 {
 						t.Fatalf("incremental reuse counters are empty: %+v", profile)
 					}
 				} else if profile.ReuseUnsupported || profile.ReuseUnsupportedReason != "" || profile.ReusedBytes != 0 || profile.ReusedSubtrees != 0 || profile.ReuseRejectScannerUnquiescent == 0 {
@@ -104,7 +92,6 @@ func TestIssue728IncrementalReuseMeasurement(t *testing.T) {
 				}
 
 				freshParser := gotreesitter.NewParser(tc.lang())
-				freshParser.SetAdmissionCandidateRoute(false)
 				freshTree, err := freshParser.Parse(edited)
 				if err != nil {
 					t.Fatalf("fresh parse: %v", err)
@@ -117,11 +104,11 @@ func TestIssue728IncrementalReuseMeasurement(t *testing.T) {
 					issue728TreeDigest(newTree, tc.lang()) != freshDigest {
 					t.Fatalf("incremental tree differs from fresh tree: incremental=%s fresh=%s", issue728TreeDigest(newTree, tc.lang()), freshDigest)
 				}
-				t.Logf("source=%d oldRoute={forest=%v runtimeForest=%v usedForest=%v routed=%d fallbacks=%d} profile={reusedBytes=%d reusedSubtrees=%d newNodes=%d unsupported=%v reason=%q oldTreeReuse=%v scannerRejects=%d reparseNanos=%d} newRoute={forest=%v runtimeForest=%v incrementalReuse=%v routed=%d fallbacks=%d} freshDigest=%s",
+				t.Logf("source=%d oldRoute={forest=%v runtimeForest=%v usedForest=%v} profile={reusedBytes=%d reusedSubtrees=%d newNodes=%d unsupported=%v reason=%q oldTreeReuse=%v scannerRejects=%d reparseNanos=%d} newRoute={forest=%v runtimeForest=%v incrementalReuse=%v} freshDigest=%s",
 					len(src),
-					oldTree.UsedForestFastPath(), oldTree.ParseRuntime().ForestFastPath, oldTree.UsedForestFastPath(), oldRouted, oldFallbacks,
+					oldTree.UsedForestFastPath(), oldTree.ParseRuntime().ForestFastPath, oldTree.UsedForestFastPath(),
 					profile.ReusedBytes, profile.ReusedSubtrees, profile.NewNodesAllocated, profile.ReuseUnsupported, profile.ReuseUnsupportedReason, profile.OldTreeReuseRoute, profile.ReuseRejectScannerUnquiescent, profile.ReparseNanos,
-					newTree.UsedForestFastPath(), newTree.ParseRuntime().ForestFastPath, newTree.ParseRuntime().IncrementalOldTreeReuseRoute, newRouted, newFallbacks,
+					newTree.UsedForestFastPath(), newTree.ParseRuntime().ForestFastPath, newTree.ParseRuntime().IncrementalOldTreeReuseRoute,
 					freshDigest,
 				)
 			})
