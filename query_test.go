@@ -2577,11 +2577,14 @@ func TestQueryChildRepetitionMatchesPostorder(t *testing.T) {
 			got[i] = append(got[i], capture.Node.Text(source))
 		}
 	}
-	if got[0][0] != "c" {
-		t.Fatalf("first match captures = %v, want nested [c] first", got)
+	// In C tree-sitter finish order (C/query.c:4323-4338, 4607-4629), entering
+	// the non-matching innerBlock ends the outer adjacent (identifier)+ run
+	// before descending into innerBlock, so [a b] finishes before [c].
+	if len(got[0]) != 2 || got[0][0] != "a" || got[0][1] != "b" {
+		t.Fatalf("first match captures = %v, want outer [a b] first", got)
 	}
-	if len(got[1]) != 2 || got[1][0] != "a" || got[1][1] != "b" {
-		t.Fatalf("second match captures = %v, want outer [a b] second", got)
+	if len(got[1]) != 1 || got[1][0] != "c" {
+		t.Fatalf("second match captures = %v, want nested [c] second", got)
 	}
 }
 

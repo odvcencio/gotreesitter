@@ -433,6 +433,24 @@ func *includedRangeTokenSource.SkipToByteWithPoint(offset uint32, pt Point) Toke
 func *includedRangeTokenSource.SupportsIncrementalReuse() bool
 func *nodeArena.Release()
 func *nodeArena.Retain()
+func *rootNodeTreeCursor.CurrentNode() *Node
+func *rootNodeTreeCursor.CurrentStatus() query.NodeStatus
+func *rootNodeTreeCursor.CurrentSubtreeIsRepetition() (uint16, bool)
+func *rootNodeTreeCursor.GotoFirstChildInternal() query.TreeStep
+func *rootNodeTreeCursor.GotoNextSiblingInternal() query.TreeStep
+func *rootNodeTreeCursor.GotoParent() bool
+func *rootNodeTreeCursor.HasChildWithField(n *Node, fieldID uint16) bool
+func *rootNodeTreeCursor.IsNull(n *Node) bool
+func *rootNodeTreeCursor.NodeEndByte(n *Node) uint32
+func *rootNodeTreeCursor.NodeEndPoint(n *Node) query.Point
+func *rootNodeTreeCursor.NodeIsMissing(n *Node) bool
+func *rootNodeTreeCursor.NodeIsNamed(n *Node) bool
+func *rootNodeTreeCursor.NodeStartByte(n *Node) uint32
+func *rootNodeTreeCursor.NodeStartPoint(n *Node) query.Point
+func *rootNodeTreeCursor.NodeSymbol(n *Node) uint16
+func *rootNodeTreeCursor.NodeType(n *Node) string
+func *rootNodeTreeCursor.ParentNode() *Node
+func *rootNodeTreeCursor.SameNode(a, b *Node) bool
 func AdaptExternalScannerByExternalOrder(sourceLang, targetLang *Language) (ExternalScanner, bool)
 func AdmissionCandidateCounters() (routed, fallbacks uint64)
 func AdmissionCandidateLastFallbackReason() string
@@ -692,9 +710,9 @@ type PerfCounters struct { MergeCalls uint64 MergeDeadPruned uint64 MergePerKeyO
 type Point struct { Row uint32 Column uint32 }
 type PointSkippableTokenSource interface { ByteSkippableTokenSource SkipToByteWithPoint(offset uint32, pt Point) Token }
 type ProductionSignature struct { LHS Symbol ProductionID uint16 RHS []Symbol }
-type Query struct { patterns []Pattern captures []string strings []string rootCandidatesBySymbol map[Symbol][]int rootCandidatesDense [][]int rootFallbackCandidates []int postCandidatesBySymbol map[Symbol][]int postCandidatesDense [][]int postFallbackCandidates []int rootZeroOrMorePatterns []int rootRepetitionPostPatterns []int canSkipExactRootLeaves bool disabledPatternIdx map[int]struct{} disabledCaptureName map[string]struct{} }
+type Query struct { patterns []Pattern captures []string strings []string rootCandidatesBySymbol map[Symbol][]int rootCandidatesDense [][]int rootFallbackCandidates []int postCandidatesBySymbol map[Symbol][]int postCandidatesDense [][]int postFallbackCandidates []int rootZeroOrMorePatterns []int rootRepetitionPostPatterns []int canSkipExactRootLeaves bool disabledPatternIdx map[int]struct{} disabledCaptureName map[string]struct{} source string lang *Language coreOnce sync.Once coreQuery *query.Query coreMeta []corePatternMeta coreOK bool }
 type QueryCapture struct { Name string Node *Node TextOverride string hasRangeOverride bool startByteOverride uint32 endByteOverride uint32 startPointOverride Point endPointOverride Point }
-type QueryCursor struct { query *Query lang *Language source []byte worklist []queryCursorWorkItem hasByteRange bool startByte uint32 endByte uint32 hasPointRange bool startPoint Point endPoint Point currentNode *Node currentParent *Node currentChildIdx int currentNodeDepth uint32 currentNodePost bool currentCandidates []int candidateIdx int pendingCaptures []QueryCapture pendingCaptureIdx int pendingMatches []QueryMatch pendingMatchIdx int matchLimit uint32 matchCount uint32 limitProbePending bool didExceedMatchLim bool workBudget int orderScratch *queryOrderScratch[*Node, QueryCapture] hasMaxStartDepth bool maxStartDepth uint32 done bool }
+type QueryCursor struct { query *Query lang *Language source []byte worklist []queryCursorWorkItem hasByteRange bool startByte uint32 endByte uint32 hasPointRange bool startPoint Point endPoint Point currentNode *Node currentParent *Node currentChildIdx int currentNodeDepth uint32 currentNodePost bool currentCandidates []int candidateIdx int pendingCaptures []QueryCapture pendingCaptureIdx int pendingMatches []QueryMatch pendingMatchIdx int matchLimit uint32 matchCount uint32 limitProbePending bool didExceedMatchLim bool workBudget int orderScratch *queryOrderScratch[*Node, QueryCapture] hasMaxStartDepth bool maxStartDepth uint32 coreViews *ccoreViews coreStartNode *Node coreStartVal ccore.Node coreQuery *query.Query coreCursor *query.Cursor coreNodeCursor *rootNodeQueryCursor coreCache ccoreNodeResolveCache coreCapSlab []QueryCapture coreInitDone bool coreActive bool coreWorkBudgetExplicit bool done bool }
 type QueryMatch struct { PatternIndex int Captures []QueryCapture }
 type QueryOption func(*queryCompileOptions)
 type QueryPredicate struct { kind queryPredicateType leftCapture string rightCapture string property string literal string values []string regex *regexp.Regexp offset [4]int countOp string countValue int allowMissing bool }

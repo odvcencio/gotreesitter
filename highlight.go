@@ -292,18 +292,28 @@ func highlightRangesToUTF16(tree *Tree, ranges []HighlightRange) []UTF16Highligh
 }
 
 func (h *Highlighter) highlightTree(tree *Tree, source []byte) []HighlightRange {
-	matches := h.query.executeNodeIntoBuffer(tree.RootNode(), tree.Language(), source, &h.execBuffer)
-	if len(matches) == 0 && h.injectionQuery == nil {
-		return nil
-	}
-
 	tiers := highlightTiers{base: h.rangeBuffer[:0]}
-	// Most highlight patterns have exactly one capture per match, so pre-sizing
-	// to len(matches) avoids early growth when reusing a smaller prior buffer.
-	if cap(tiers.base) < len(matches) {
-		tiers.base = make([]HighlightRange, 0, len(matches))
+	usedCore := false
+	if v := ccoreViewsOf(tree.RootNode()); v != nil {
+		if h.execBuffer.coreCursor, usedCore = v.highlightMatches(h.query, tree.RootNode(), tree.Language(), source, h.execBuffer.coreCursor, &tiers, 0); usedCore {
+			if tiers.empty() && h.injectionQuery == nil {
+				h.rangeBuffer = tiers.base[:0]
+				return nil
+			}
+		}
 	}
-	tiers.addMatches(h.query, matches, 0)
+	if !usedCore {
+		matches := h.query.executeNodeIntoBuffer(tree.RootNode(), tree.Language(), source, &h.execBuffer)
+		if len(matches) == 0 && h.injectionQuery == nil {
+			return nil
+		}
+		// Most highlight patterns have exactly one capture per match, so pre-sizing
+		// to len(matches) avoids early growth when reusing a smaller prior buffer.
+		if cap(tiers.base) < len(matches) {
+			tiers.base = make([]HighlightRange, 0, len(matches))
+		}
+		tiers.addMatches(h.query, matches, 0)
+	}
 	h.appendInjectedRanges(tree, source, &tiers)
 	h.rangeBuffer = tiers.base[:0]
 

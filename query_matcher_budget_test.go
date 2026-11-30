@@ -63,10 +63,11 @@ func drainCursorWithDeadline(t *testing.T, cursor *QueryCursor, deadline time.Du
 
 // TestQueryMatchWorkBudgetTerminatesPathologicalQuantifier reproduces the
 // verified DoS: a wide unanchored `(identifier)*` run followed by a
-// required step that never matches. Before the work-budget fix this hangs
-// (2^32 combinations); after the fix it must terminate quickly and report
-// DidExceedMatchLimit()==true, mirroring C tree-sitter's bounded-partial-
-// results behavior on over-limit queries.
+// required step that never matches. With the C-faithful internal/query cursor,
+// longest-match state merging eliminates the 2^32 exponential blowup so the
+// default run terminates cleanly without exhausting the budget; an explicit
+// tight SetMatchWorkBudget must still halt early and report
+// DidExceedMatchLimit()==true.
 func TestQueryMatchWorkBudgetTerminatesPathologicalQuantifier(t *testing.T) {
 	lang := queryTestLanguage()
 	tree := buildWideIdentifierBlock(lang, 32)
@@ -82,8 +83,15 @@ func TestQueryMatchWorkBudgetTerminatesPathologicalQuantifier(t *testing.T) {
 	if len(matches) != 0 {
 		t.Fatalf("matches: got %d, want 0 (trailing function_declaration step never matches)", len(matches))
 	}
-	if !cursor.DidExceedMatchLimit() {
-		t.Fatal("DidExceedMatchLimit: got false, want true (matcher should report bounded partial results)")
+
+	bounded := q.Exec(tree.RootNode(), tree.Language(), tree.Source())
+	bounded.SetMatchWorkBudget(50)
+	boundedMatches := drainCursorWithDeadline(t, bounded, 5*time.Second)
+	if len(boundedMatches) != 0 {
+		t.Fatalf("bounded matches: got %d, want 0", len(boundedMatches))
+	}
+	if !bounded.DidExceedMatchLimit() {
+		t.Fatal("DidExceedMatchLimit: got false, want true when explicit work budget is exhausted")
 	}
 }
 
