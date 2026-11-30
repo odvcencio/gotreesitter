@@ -159,6 +159,7 @@ func jsdocCompactRoute(t *testing.T, language *gotreesitter.Language, source []b
 	routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
 	parser := gotreesitter.NewParser(language)
 	parser.SetAdmissionCandidateRoute(true)
+	parser.SetCompactCertificationTelemetry(true)
 	tree, err := parser.Parse(source)
 	if err != nil {
 		t.Fatalf("compact parse: %v", err)
@@ -189,6 +190,7 @@ func jsdocCompactRoute(t *testing.T, language *gotreesitter.Language, source []b
 func jsdocForestRoute(t *testing.T, language *gotreesitter.Language, source []byte, wantDigest string) (string, string) {
 	t.Helper()
 	parser := gotreesitter.NewParser(language)
+	parser.SetAdmissionCandidateRoute(false)
 	tree, ok := parser.ParseForestExperimental(source)
 	if !ok || tree == nil {
 		offset, symbol, reason, _ := parser.ForestDeclineInfo()
