@@ -398,11 +398,11 @@ func TestFixedPagePanicBeforeCheckout(t *testing.T) {
 	}
 }
 func TestFixedPageChargeSize(t *testing.T) {
-	want := unsafe.Sizeof([recPageLen]rec{}) + unsafe.Sizeof([recPageLen]uint32{})
+	want := unsafe.Sizeof([recPageLen]rec{}) + unsafe.Sizeof(recSidePage{})
 	if uintptr(recPageBytes()) != want {
-		t.Fatalf("record/ref charge=%d arrays=%d", recPageBytes(), want)
+		t.Fatalf("record/side charge=%d arrays=%d", recPageBytes(), want)
 	}
-	t.Logf("record_ref=%d state=%d sidecar_struct=%d store=%d", want, stPageLen, unsafe.Sizeof(childPageAccount{}), unsafe.Sizeof(storeCore{}))
+	t.Logf("record_side=%d state=%d sidecar_struct=%d store=%d", want, stPageLen, unsafe.Sizeof(childPageAccount{}), unsafe.Sizeof(storeCore{}))
 }
 func TestFixedPageSidecarAllocation(t *testing.T) {
 	c := newStoreCore()

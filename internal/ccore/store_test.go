@@ -78,7 +78,7 @@ func TestReleaseWalkAndFreeOrder(t *testing.T) {
 	s.releaseWalk(root)
 	s.flushFree()
 	n, prev := 0, uint32(0)
-	for i := c.freeRec; i != 0; i = s.refs[i>>recShift][i&recMask] & countMask {
+	for i := c.freeRec; i != 0; i = s.refs[i>>recShift].refs[i&recMask] & countMask {
 		if i <= prev {
 			t.Fatalf("free list not ascending: %d after %d", i, prev)
 		}
@@ -111,7 +111,7 @@ func TestSharedInTreeCountsOwners(t *testing.T) {
 	root := s.add(rec{symbol: 4, childCount: 2, childrenStart: s.addKids([]Handle{leaf, leaf})})
 	before, beforeDouble := counters.shared.Load(), counters.double.Load()
 	s.publish(root)
-	if counters.shared.Load() != before+1 || *(&s.refs[leaf>>(recShift+1)][(leaf>>1)&recMask])&countMask != 1 {
+	if counters.shared.Load() != before+1 || *(&s.refs[leaf>>(recShift+1)].refs[(leaf>>1)&recMask])&countMask != 1 {
 		t.Fatal("a record in two slots must have one owner beyond the first")
 	}
 	s.releaseWalk(root)
@@ -133,13 +133,13 @@ func TestSweepFreesUnreachable(t *testing.T) {
 	root := s.add(rec{symbol: 6, childCount: 1, childrenStart: s.addKids([]Handle{keep})})
 	s.publish(root)
 	n := 0
-	for i := c.freeRec; i != 0; i = s.refs[i>>recShift][i&recMask] & countMask {
+	for i := c.freeRec; i != 0; i = s.refs[i>>recShift].refs[i&recMask] & countMask {
 		n++
 	}
 	if n != 2 { // drop and its second child
 		t.Fatalf("sweep freed %d records, want 2", n)
 	}
-	if s.rec(keep).flags&(heapNew|heapMark) != 0 || s.refs[keep>>(recShift+1)][(keep>>1)&recMask]&countMask != 0 {
+	if s.rec(keep).flags&(heapNew|heapMark) != 0 || s.refs[keep>>(recShift+1)].refs[(keep>>1)&recMask]&countMask != 0 {
 		t.Fatal("a kept record must have new and mark cleared and count 0")
 	}
 	c.lease.Unlock()
@@ -275,7 +275,7 @@ func reach(s *Store, root Handle) (n int, anyFree bool) {
 			continue
 		}
 		n++
-		if s.refs[h>>(recShift+1)][(h>>1)&recMask]&flagFree != 0 {
+		if s.refs[h>>(recShift+1)].refs[(h>>1)&recMask]&flagFree != 0 {
 			anyFree = true
 		}
 		if r := s.rec(h); r.childCount > 0 {
@@ -325,14 +325,14 @@ func TestPublishSkipsFreedRecord(t *testing.T) {
 	s.beginParse(true)
 	old := s.add(rec{symbol: 3, size: Length{bytes: 4}})
 	s.beginParse(false)
-	s.refs[old>>(recShift+1)][(old>>1)&recMask] = flagFree | 77 // as if released: free flag and a link
+	s.refs[old>>(recShift+1)].refs[(old>>1)&recMask] = flagFree | 77 // as if released: free flag and a link
 	root := s.add(rec{symbol: 4, childCount: 1, childrenStart: s.addKids([]Handle{old})})
 	before := counters.badRetain.Load()
 	s.publish(root)
 	if counters.badRetain.Load() != before+1 {
 		t.Fatal("a retain of a freed record was not counted")
 	}
-	if w := s.refs[old>>(recShift+1)][(old>>1)&recMask]; w != flagFree|77 {
+	if w := s.refs[old>>(recShift+1)].refs[(old>>1)&recMask]; w != flagFree|77 {
 		t.Fatalf("the free-list link changed: %#x", w)
 	}
 }

@@ -64,28 +64,27 @@ func (e *editor) copyKids(start, n uint32) uint32 {
 }
 
 // subtreeEdit is C/subtree.c ts_subtree_edit. It returns the new root and
-// the records it created. A location is the root or a slot of a copied
-// record's child list.
-func (s *Store) subtreeEdit(ed *editor, self Handle, input editRange) (Handle, []Handle) {
+// the records it created (appended to created, which the caller backs with a
+// stack buffer). A location is the root or a slot of a copied record's child
+// list.
+func (s *Store) subtreeEdit(ed *editor, self Handle, input editRange, created []Handle) (Handle, []Handle) {
 	type entry struct {
 		kids []Handle // nil: the root
 		i    int
 		edit editRange
 	}
-	var created []Handle
 	p := s
-	stack := []entry{{edit: input}}
-	get := func(en entry) Handle {
-		if en.kids == nil {
-			return self
-		}
-		return en.kids[en.i]
-	}
+	var stackBuf [64]entry
+	stackBuf[0] = entry{edit: input}
+	stack := stackBuf[:1]
 	for len(stack) > 0 {
 		en := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		edit := en.edit
-		tree := get(en)
+		tree := self
+		if en.kids != nil {
+			tree = en.kids[en.i]
+		}
 		isNoop := edit.oldEnd.bytes == edit.start.bytes && edit.newEnd.bytes == edit.start.bytes
 		isPureInsertion := edit.oldEnd.bytes == edit.start.bytes
 		parentDependsOnColumn := p.dependsOnColumn(tree)
@@ -147,6 +146,7 @@ func (s *Store) subtreeEdit(ed *editor, self Handle, input editRange) (Handle, [
 				p.cloneState(&r, ed.cur())
 			}
 			ed.fill(nh, r)
+			*p.recMeta(nh) = *p.recMeta(tree)
 			result = nh
 		}
 		if result&1 == 0 {

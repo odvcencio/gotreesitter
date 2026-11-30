@@ -187,6 +187,7 @@ func TestFreeListIndexIsCheckedAgainstTheLimit(t *testing.T) {
 		t.Fatal("nothing on the free list")
 	}
 	c.recLimit.Store(head - 1)
+	p.recLimit = head - 1
 	le := catchLimit(func() { p.add(rec{}) })
 	if le == nil || !strings.Contains(le.Error(), "record index limit") {
 		t.Fatalf("limit error %v: the index from the free list was not checked", le)
@@ -196,16 +197,17 @@ func TestFreeListIndexIsCheckedAgainstTheLimit(t *testing.T) {
 	}
 
 	// the edit allocator's free list
-	s := c.view()
 	c.recLimit.Store(defaultRecLimit)
+	s := c.view()
 	x, y := uint32(s.claimEdit()>>1), uint32(s.claimEdit()>>1)
 	c.freedEditRecs = append(c.freedEditRecs, x, y)
-	s.refs[x>>recShift][x&recMask], s.refs[y>>recShift][y&recMask] = flagEdit, flagEdit
+	s.refs[x>>recShift].refs[x&recMask], s.refs[y>>recShift].refs[y&recMask] = flagEdit, flagEdit
 	s.flushFreeEdit()
 	if c.editFreeRec != x {
 		t.Fatalf("edit free list head %d, want %d", c.editFreeRec, x)
 	}
 	c.recLimit.Store(x - 1)
+	s.recLimit = x - 1
 	le = catchLimit(func() { s.claimEdit() })
 	if le == nil || !strings.Contains(le.Error(), "record index limit") {
 		t.Fatalf("limit error %v: the edit free list index was not checked", le)
@@ -308,7 +310,7 @@ func TestFreshTreeCountsARecordItOwnsTwice(t *testing.T) {
 	p.finished = w
 	p.balance()
 	p.countFreshShared()
-	ref := func(h Handle) uint32 { return p.refs[h>>(recShift+1)][(h>>1)&recMask] }
+	ref := func(h Handle) uint32 { return p.refs[h>>(recShift+1)].refs[(h>>1)&recMask] }
 	if got := ref(x); got != 1 {
 		t.Fatalf("the reference word of X is %d, want 1 (one owner beyond the first)", got)
 	}

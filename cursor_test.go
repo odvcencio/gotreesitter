@@ -1073,10 +1073,15 @@ func (v *inheritedFieldTestBacking) childByField(_ *Node, f FieldID) *Node {
 
 // coreRecordField and coreChildSlot let a fixture arrange records after parsing.
 func coreRecordField(v *ccoreViews, h ccore.Handle, name string) reflect.Value {
-	pages := reflect.ValueOf(v.rd.S).Elem().FieldByName("recs")
+	store := reflect.ValueOf(v.rd.S).Elem()
+	pages := store.FieldByName("recs")
 	pageSize := pages.Type().Elem().Elem().Len()
 	i := int(h >> 1)
-	return pages.Index(i / pageSize).Elem().Index(i % pageSize).FieldByName(name)
+	page, off := i/pageSize, i%pageSize
+	if f := pages.Index(page).Elem().Index(off).FieldByName(name); f.IsValid() {
+		return f
+	}
+	return store.FieldByName("refs").Index(page).Elem().FieldByName("meta").Index(off).FieldByName(name)
 }
 
 func coreChildSlot(v *ccoreViews, slot uint32) *ccore.Handle {

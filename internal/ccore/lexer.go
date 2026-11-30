@@ -28,6 +28,9 @@ func (p *Parser) scan(lexState uint32, pos int, row, col uint32, out *Token) boo
 	if p.scanProv != nil {
 		return p.scanProv.Scan(lexState, pos, row, col, out, &p.fail)
 	}
+	if len(p.t.lexStates) != 0 && len(p.t.LexAscii16) == len(p.t.lexStates) {
+		return scanDFA16(p.t.lexStates, p.t.lexTrans, p.t.LexAscii16, p.src, lexState, pos, row, col, out, &p.fail)
+	}
 	return scanDFA(p.t.LexStates, p.t.LexAscii, p.src, lexState, pos, row, col, out, &p.fail)
 }
 
@@ -36,7 +39,7 @@ func (p *Parser) scanIncluded(lexState uint32, pos int, row, col uint32, out *To
 	if p.scanProv != nil {
 		return p.scanProv.(RangedScanProvider).ScanIncluded(lexState, ScannerCursor{cursor}, out, &p.fail)
 	}
-	return scanIncludedDFA(p.t.LexStates, p.t.LexAscii, cursor, lexState, out, &p.fail)
+	return scanIncludedDFA(p.t.LexStates, p.t.LexAscii, p.t.LexAscii16, cursor, lexState, out, &p.fail)
 }
 
 // C/parser.c:505 ts_parser__lex: external scan, internal scan, error-mode
@@ -174,10 +177,14 @@ retry:
 		*kt = Token{}
 		var keyword bool
 		if p.includedRanges == nil {
-			keyword = scanDFA(p.t.KeywordLexStates, p.t.KeywordLexAscii, p.src, 0, int(tok.StartByte), tok.StartRow, tok.StartCol, kt, &p.kwFail)
+			if len(p.t.kwLexStates) != 0 && len(p.t.KeywordLexAscii16) == len(p.t.kwLexStates) {
+				keyword = scanDFA16(p.t.kwLexStates, p.t.kwLexTrans, p.t.KeywordLexAscii16, p.src, 0, int(tok.StartByte), tok.StartRow, tok.StartCol, kt, &p.kwFail)
+			} else {
+				keyword = scanDFA(p.t.KeywordLexStates, p.t.KeywordLexAscii, p.src, 0, int(tok.StartByte), tok.StartRow, tok.StartCol, kt, &p.kwFail)
+			}
 		} else {
 			cursor := newIncludedCursor(p.src, p.includedRanges, tokStart)
-			keyword, _ = scanIncludedDFA(p.t.KeywordLexStates, p.t.KeywordLexAscii, cursor, 0, kt, &p.kwFail)
+			keyword, _ = scanIncludedDFA(p.t.KeywordLexStates, p.t.KeywordLexAscii, p.t.KeywordLexAscii16, cursor, 0, kt, &p.kwFail)
 		}
 		if keyword && kt.Symbol != 0 {
 			isKeyword = true
@@ -197,7 +204,7 @@ retry:
 }
 
 // C/parser.c:470 ts_parser__can_reuse_first_leaf.
-func (p *Parser) canReuseFirstLeaf(state uint16, tree Handle, entry actionEntry) bool {
+func (p *Parser) canReuseFirstLeaf(state uint16, tree Handle, entry *ActionEntry) bool {
 	leafSym := p.leafSymbol(tree)
 	leafState := p.leafParseState(tree)
 	cur := p.t.LexModes[state]
@@ -205,21 +212,22 @@ func (p *Parser) canReuseFirstLeaf(state uint16, tree Handle, entry actionEntry)
 	if cur.LexState == 0xFFFF {
 		return false
 	}
-	if len(entry.actions) > 0 && leaf == cur &&
+	if len(entry.Actions) > 0 && leaf == cur &&
 		(leafSym != p.t.KeywordCapture || (!p.isKeyword(tree) && p.parseState(tree) == state)) {
 		return true
 	}
 	if p.size(tree).bytes == 0 && leafSym != 0 {
 		return false
 	}
-	return cur.ExternalLexState == 0 && entry.reusable
+	return cur.ExternalLexState == 0 && entry.Reusable
 }
 
 // C/parser.c:703 ts_parser__get_cached_token.
-func (p *Parser) cachedToken(state uint16, position uint32, lastExternal Handle, entry *actionEntry) Handle {
+func (p *Parser) cachedToken(state uint16, position uint32, lastExternal Handle, entry **ActionEntry) Handle {
 	if p.cacheTok != 0 && p.cacheAt == position && p.extStateEq(p.ext.cacheLast, lastExternal) {
-		*entry = p.tableEntry(state, p.symbol(p.cacheTok))
-		if p.canReuseFirstLeaf(state, p.cacheTok, *entry) {
+		e := p.tableEntry(state, p.symbol(p.cacheTok))
+		*entry = e
+		if p.canReuseFirstLeaf(state, p.cacheTok, e) {
 			return p.cacheTok
 		}
 	}

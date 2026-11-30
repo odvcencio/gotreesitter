@@ -12,13 +12,15 @@ func TestFullLinkReduction(t *testing.T) {
 	children := []Handle{child}
 	p.nodes = []stackNode{
 		{state: 1},
-		{state: nextState, position: Length{bytes: 1, col: 1}, linkCount: maxLinkCount},
+		{state: nextState, position: Length{bytes: 1, col: 1}, linkCount: maxLinkCount, link0Node: 0, link0Sub: child, extraLinks: 1},
 	}
+	var ov linkOverflow
+	for i := range ov {
+		ov[i] = stackLink{node: 0, sub: child}
+	}
+	p.linkPool = []linkOverflow{ov}
 	p.heads = []stackHead{{node: 0}, {node: 1}, {node: 0}}
 	resident := &p.nodes[1]
-	for i := range resident.links {
-		resident.links[i] = stackLink{node: 0, sub: child}
-	}
 	check := func(label string, want bool) {
 		t.Helper()
 		if got := p.wouldRejectReduction(0, len(p.heads)-1, parent, nextState, children); got != want {
@@ -28,9 +30,9 @@ func TestFullLinkReduction(t *testing.T) {
 	check("all eight links have a different symbol", true)
 	// An equivalent payload can update precedence or merge predecessor links
 	// even when the destination is full.
-	resident.links[maxLinkCount-1].sub = p.newNode(parent, children, 0)
+	p.linkPool[0][maxLinkCount-2].sub = p.newNode(parent, children, 0)
 	check("possible equivalent payload in last slot", false)
-	resident.links[maxLinkCount-1].sub = child
+	p.linkPool[0][maxLinkCount-2].sub = child
 
 	// An earlier compatible head with space gets the link first.
 	earlier := *resident

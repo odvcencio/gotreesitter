@@ -33,8 +33,10 @@ func TestChangedRangesAliasDifference(t *testing.T) {
 	s := &p.Store
 	leaf := p.newLeaf(1, Length{}, Length{bytes: 1, col: 1}, 0, 0, false, false, false)
 	kids := s.addKids([]Handle{leaf})
-	parentA := s.add(rec{symbol: 5, productionID: 1, childrenStart: kids, childCount: 1, flags: heapVisible, size: Length{bytes: 1, col: 1}})
-	parentB := s.add(rec{symbol: 5, productionID: 2, childrenStart: kids, childCount: 1, flags: heapVisible, size: Length{bytes: 1, col: 1}})
+	parentA := s.add(rec{symbol: 5, childrenStart: kids, childCount: 1, flags: heapVisible, size: Length{bytes: 1, col: 1}})
+	s.recMeta(parentA).productionID = 1
+	parentB := s.add(rec{symbol: 5, childrenStart: kids, childCount: 1, flags: heapVisible, size: Length{bytes: 1, col: 1}})
+	s.recMeta(parentB).productionID = 2
 	tab := &Tables{Alias: [][]Symbol{nil, {7}, {8}}}
 	a := crIter{s: s, tab: tab, visibleDepth: 2, stack: []crEntry{{h: parentA}, {h: leaf}}}
 	b := crIter{s: s, tab: tab, visibleDepth: 2, stack: []crEntry{{h: parentB}, {h: leaf}}}

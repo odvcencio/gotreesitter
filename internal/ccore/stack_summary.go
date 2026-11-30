@@ -65,13 +65,14 @@ func (p *Parser) iterCB(version int, cb func(it *stackIter) (pop, stop bool), in
 				var next *stackIter
 				var link stackLink
 				if j == lc {
-					link = p.nodes[node].links[0]
+					nd := &p.nodes[node]
+					link = stackLink{sub: nd.link0Sub, node: nd.link0Node, pending: nd.link0Pend}
 					next = &p.iters[i]
 				} else {
 					if len(p.iters) >= maxIteratorCount {
 						continue
 					}
-					link = p.nodes[node].links[j]
+					link = p.linkPool[p.nodes[node].extraLinks-1][j-1]
 					cur := p.iters[i]
 					if includeSubtrees {
 						{
@@ -145,7 +146,7 @@ func (p *Parser) recordSummary(version int, maxDepth uint32) {
 func (p *Parser) popError(version int) []Handle {
 	node := p.heads[version].node
 	for i := 0; i < int(p.nodes[node].linkCount); i++ {
-		sub := p.nodes[node].links[i].sub
+		sub := p.nodeLink(node, i).sub
 		if sub != 0 && p.symbol(sub) == symError {
 			found := false
 			pop := p.iterCB(version, func(it *stackIter) (bool, bool) {

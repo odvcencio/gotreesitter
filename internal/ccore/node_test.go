@@ -20,8 +20,9 @@ func nodeLeaf(p *Parser, sym Symbol) Handle {
 // ts_subtree_production_id (C/subtree.h:343) is.
 func TestProductionIDOfAChildlessRecordIsZero(t *testing.T) {
 	p := nodeTestParser(t, make([]SymbolMeta, 16), nil)
-	h := p.add(rec{symbol: 5, productionID: 7}) // a reduction of no children
-	if got := p.rec(h).productionID; got != 7 {
+	h := p.add(rec{symbol: 5}) // a reduction of no children
+	p.recMeta(h).productionID = 7
+	if got := p.recMeta(h).productionID; got != 7 {
 		t.Fatalf("setup: the record keeps production %d, want 7", got)
 	}
 	if got := p.ProductionID(h); got != 0 {

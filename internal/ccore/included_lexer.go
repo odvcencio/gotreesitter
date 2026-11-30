@@ -132,7 +132,7 @@ func (c *ScannerCursor) Advance() (rune, uint32) {
 // scanIncludedDFA walks the same tables as scanDFA with the range cursor.
 // Dispatch stays outside scanDFA so ordinary scanning keeps its ASCII run
 // loop. The second result distinguishes the end token from a skipped run.
-func scanIncludedDFA(states []LexDFAState, ascii [][128]int32, c includedCursor, startState uint32, out *Token, fail *[2]Length) (bool, bool) {
+func scanIncludedDFA(states []LexDFAState, ascii [][128]int32, ascii16 [][128]int16, c includedCursor, startState uint32, out *Token, fail *[2]Length) (bool, bool) {
 	if c.pos.bytes == 0 {
 		if r, width := c.lookahead(); r == '\ufeff' {
 			c.advance(r, width)
@@ -180,7 +180,7 @@ func scanIncludedDFA(states []LexDFAState, ascii [][128]int32, c includedCursor,
 		}
 
 		r, width := c.lookahead()
-		next, skips := includedLexTransition(st, ascii, state, r)
+		next, skips := includedLexTransition(st, ascii, ascii16, state, r)
 		if next < 0 {
 			break
 		}
@@ -221,13 +221,22 @@ func scanIncludedDFA(states []LexDFAState, ascii [][128]int32, c includedCursor,
 	return true, symbol == 0 && !skip
 }
 
-func includedLexTransition(st *LexDFAState, ascii [][128]int32, state int32, ch rune) (int32, bool) {
-	if ch >= 0 && ch < 128 && int(state) < len(ascii) {
-		entry := ascii[state][ch]
-		if entry != LexAsciiNoMatch {
-			return entry &^ LexAsciiSkipBit, entry&LexAsciiSkipBit != 0
+func includedLexTransition(st *LexDFAState, ascii [][128]int32, ascii16 [][128]int16, state int32, ch rune) (int32, bool) {
+	if ch >= 0 && ch < 128 {
+		if int(state) < len(ascii16) {
+			entry := ascii16[state][ch]
+			if entry != lexAscii16NoMatch {
+				return int32(uint16(entry) & 0x7fff), entry < 0
+			}
+			return st.Default, false
 		}
-		return st.Default, false
+		if int(state) < len(ascii) {
+			entry := ascii[state][ch]
+			if entry != LexAsciiNoMatch {
+				return entry &^ LexAsciiSkipBit, entry&LexAsciiSkipBit != 0
+			}
+			return st.Default, false
+		}
 	}
 	for _, tr := range st.Trans {
 		if ch >= tr.Lo && ch <= tr.Hi {

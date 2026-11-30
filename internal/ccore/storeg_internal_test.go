@@ -41,7 +41,9 @@ func TestRefusedRecordStrandsNoChildList(t *testing.T) {
 	// Heap leaves (300 bytes does not fit an inline leaf), so that a record page exists.
 	a := p.newLeaf(1, Length{}, Length{bytes: 300}, 0, 0, false, false, false)
 	b := p.newLeaf(2, Length{}, Length{bytes: 300}, 0, 0, false, false, false)
-	c.recLimit.Store(uint32(c.pc.recPage)<<recShift | uint32(c.pc.recSlot) - 1) // the next record is over the limit
+	lim := uint32(c.pc.recPage)<<recShift | uint32(c.pc.recSlot) - 1
+	c.recLimit.Store(lim) // the next record is over the limit
+	p.recLimit = lim
 	page, off := c.pc.kidPage, c.pc.kidOff
 	for i := 0; i < 5; i++ {
 		le := catchLimit(func() { p.newNode(5, []Handle{a, b}, 0) })

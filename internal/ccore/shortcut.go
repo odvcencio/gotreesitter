@@ -163,6 +163,8 @@ func (p *Parser) tryShortcut(src []byte, old Handle) bool {
 					return p.shortcutDecline("leaf-state-or-error")
 				}
 				p.nodes = p.nodes[:0]
+				p.linkPool = p.linkPool[:0]
+				p.linkFree = p.linkFree[:0]
 				p.heads = p.heads[:0]
 				p.nodes = push(&p.led, p.nodes, stackNode{refCount: 1, state: state, position: start})
 				p.heads = push(&p.led, p.heads, stackHead{node: 0, lastExternal: lastExt, status: headActive})

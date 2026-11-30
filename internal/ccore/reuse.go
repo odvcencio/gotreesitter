@@ -120,7 +120,7 @@ func (p *Parser) rnReset(tree Handle) { // reusable_node_reset
 // C/parser.c:753 ts_parser__reuse_node. The record of the candidate is fetched
 // once per candidate; the answers are the accessors' (symbol, totalSize,
 // hasChanges, missing, isFragile).
-func (p *Parser) reuseNode(version int, state *uint16, position uint32, lastExternal Handle, entry *actionEntry) Handle {
+func (p *Parser) reuseNode(version int, state *uint16, position uint32, lastExternal Handle, entry **ActionEntry) Handle {
 	for {
 		result := p.rnTree()
 		if result == 0 {
@@ -211,8 +211,9 @@ func (p *Parser) reuseNode(version int, state *uint16, position uint32, lastExte
 			continue
 		}
 		leafSym := p.leafSymbol(result)
-		*entry = p.tableEntry(*state, leafSym)
-		if !p.canReuseFirstLeaf(*state, result, *entry) {
+		e := p.tableEntry(*state, leafSym)
+		*entry = e
+		if !p.canReuseFirstLeaf(*state, result, e) {
 			if p.logf != nil {
 				p.log("cant_reuse_node symbol:%s, first_leaf_symbol:%s", p.symName(sym), p.symName(leafSym))
 			}

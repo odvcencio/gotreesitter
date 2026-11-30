@@ -3,21 +3,59 @@ package ccore
 // The parse stack: a graph-structured stack in an index arena with a free list,
 // C's reference counts and caps (C/stack.c).
 
+import "unsafe"
+
 type stackLink struct { // C StackLink
-	node    int32
 	sub     Handle
+	node    int32
 	pending bool
 }
 
+// linkOverflow holds links[1..maxLinkCount-1] for stack nodes with more than
+// one link. Over 99% of stack nodes have linkCount <= 1 and keep their single
+// link inline in stackNode, shrinking stackNode from 224 bytes to 48 bytes.
+type linkOverflow [maxLinkCount - 1]stackLink
+
+const (
+	stackNodeBytes    = int(unsafe.Sizeof(stackNode{}))
+	linkOverflowBytes = int(unsafe.Sizeof(linkOverflow{}))
+)
+
 type stackNode struct { // C StackNode
-	links     [maxLinkCount]stackLink
-	position  Length
-	refCount  uint32
-	errorCost uint32
-	nodeCount uint32
-	dynPrec   int32
-	state     uint16
-	linkCount uint16
+	link0Sub   Handle // links[0].sub
+	position   Length
+	link0Node  int32 // links[0].node
+	refCount   uint32
+	errorCost  uint32
+	nodeCount  uint32
+	dynPrec    int32
+	extraLinks int32 // 0 = none; >0 = 1-based index into Parser.linkPool
+	state      uint16
+	linkCount  uint8
+	link0Pend  bool // links[0].pending
+}
+
+func (p *Parser) nodeLink(id int32, i int) stackLink {
+	n := &p.nodes[id]
+	if i == 0 {
+		return stackLink{sub: n.link0Sub, node: n.link0Node, pending: n.link0Pend}
+	}
+	return p.linkPool[n.extraLinks-1][i-1]
+}
+
+func (p *Parser) allocLinkOverflow() int32 {
+	var idx int32
+	if n := len(p.linkFree); n > 0 {
+		idx = p.linkFree[n-1]
+		p.linkFree = p.linkFree[:n-1]
+	} else {
+		if len(p.linkPool) == cap(p.linkPool) {
+			p.linkPool = grow(&p.led, p.linkPool, 1)
+		}
+		p.linkPool = append(p.linkPool, linkOverflow{})
+		idx = int32(len(p.linkPool) - 1)
+	}
+	return idx + 1
 }
 
 const (
@@ -63,20 +101,20 @@ func (p *Parser) nodeNew(prev int32, sub Handle, pending bool, state uint16) int
 		id = int32(len(p.nodes) - 1)
 	}
 	node := &p.nodes[id]
-	// Write the scalar fields and link 0 only. links[1:] keep the bytes of a
-	// freed node: every reader of links[i] for i >= 1 is bounded by linkCount
-	// (nodeRelease, addLink, merge, iter, iterCB, popError). The one reader of
-	// links[0] on a node that may have no link is errorCostOf (state 0 and
-	// links[0].sub == 0); link 0 is written in both branches below.
-	node.refCount, node.state = 1, state
+	// Write the scalar fields and link 0 only. extraLinks starts at 0 (no
+	// overflow block); every reader of links[i] for i >= 1 is bounded by
+	// linkCount. The one reader of link 0 on a node that may have no link is
+	// errorCostOf (state 0 and link0Sub == 0); link 0 is written in both
+	// branches below.
+	node.refCount, node.state, node.extraLinks = 1, state, 0
 	if prev < 0 {
 		node.linkCount = 0
-		node.links[0] = stackLink{}
+		node.link0Sub, node.link0Node, node.link0Pend = 0, 0, false
 		node.position, node.errorCost, node.dynPrec, node.nodeCount = Length{}, 0, 0, 0
 	} else {
 		pn := &p.nodes[prev]
 		node.linkCount = 1
-		node.links[0] = stackLink{node: prev, sub: sub, pending: pending}
+		node.link0Sub, node.link0Node, node.link0Pend = sub, prev, pending
 		node.position, node.errorCost, node.dynPrec, node.nodeCount = pn.position, pn.errorCost, pn.dynPrec, pn.nodeCount
 		if sub&1 == 0 && sub != 0 { // a heap record: one lookup serves the five accessors below
 			r := p.rec(sub)
@@ -133,11 +171,20 @@ func (p *Parser) nodeRelease(id int32) { // C/stack.c stack_node_release
 			return
 		}
 		first := int32(-1)
-		if node.linkCount > 0 {
-			for i := int(node.linkCount) - 1; i > 0; i-- {
-				p.nodeRelease(node.links[i].node)
+		if lc := int(node.linkCount); lc > 0 {
+			if lc > 1 {
+				ov := node.extraLinks - 1
+				for i := lc - 1; i > 0; i-- {
+					p.nodeRelease(p.linkPool[ov][i-1].node)
+				}
+				node = &p.nodes[id]
+				node.extraLinks = 0
+				if len(p.linkFree) == cap(p.linkFree) {
+					p.linkFree = grow(&p.led, p.linkFree, 1)
+				}
+				p.linkFree = append(p.linkFree, ov)
 			}
-			first = node.links[0].node
+			first = node.link0Node
 		}
 		if len(p.free) == cap(p.free) {
 			p.free = grow(&p.led, p.free, 1)
@@ -170,11 +217,15 @@ func (p *Parser) addLink(self int32, link stackLink) { // C/stack.c stack_node_a
 		return
 	}
 	for i := 0; i < int(p.nodes[self].linkCount); i++ {
-		existing := &p.nodes[self].links[i]
+		existing := p.nodeLink(self, i)
 		if p.subtreeEquivalent(existing.sub, link.sub) {
 			if existing.node == link.node {
 				if p.dynPrec(link.sub) > p.dynPrec(existing.sub) {
-					existing.sub = link.sub
+					if i == 0 {
+						p.nodes[self].link0Sub = link.sub
+					} else {
+						p.linkPool[p.nodes[self].extraLinks-1][i-1].sub = link.sub
+					}
 					p.nodes[self].dynPrec = p.nodes[link.node].dynPrec + p.dynPrec(link.sub)
 				}
 				return
@@ -183,7 +234,7 @@ func (p *Parser) addLink(self int32, link stackLink) { // C/stack.c stack_node_a
 			if en.state == ln.state && en.position.bytes == ln.position.bytes && en.errorCost == ln.errorCost {
 				target := existing.node
 				for j := 0; j < int(p.nodes[link.node].linkCount); j++ {
-					p.addLink(target, p.nodes[link.node].links[j])
+					p.addLink(target, p.nodeLink(link.node, j))
 				}
 				dp := p.nodes[link.node].dynPrec
 				if link.sub != 0 {
@@ -207,7 +258,16 @@ func (p *Parser) addLink(self int32, link stackLink) { // C/stack.c stack_node_a
 	nodeCount := p.nodes[link.node].nodeCount
 	dp := p.nodes[link.node].dynPrec
 	node = &p.nodes[self]
-	node.links[node.linkCount] = link
+	if node.linkCount == 0 {
+		node.link0Sub, node.link0Node, node.link0Pend = link.sub, link.node, link.pending
+	} else {
+		if node.extraLinks == 0 {
+			ov := p.allocLinkOverflow()
+			node = &p.nodes[self]
+			node.extraLinks = ov
+		}
+		p.linkPool[node.extraLinks-1][node.linkCount-1] = link
+	}
 	node.linkCount++
 	if link.sub != 0 {
 		nodeCount += p.subtreeNodeCount(link.sub)
@@ -337,7 +397,8 @@ func (p *Parser) iter(version int, mode int, goal uint32) []stackSlice {
 				var next *stackIter
 				var link stackLink
 				if j == lc {
-					link = p.nodes[node].links[0]
+					nd := &p.nodes[node]
+					link = stackLink{sub: nd.link0Sub, node: nd.link0Node, pending: nd.link0Pend}
 					next = &p.iters[i]
 				} else {
 					if len(p.iters) >= maxIteratorCount {
@@ -346,7 +407,7 @@ func (p *Parser) iter(version int, mode int, goal uint32) []stackSlice {
 						}
 						continue
 					}
-					link = p.nodes[node].links[j]
+					link = p.linkPool[p.nodes[node].extraLinks-1][j-1]
 					cur := p.iters[i]
 					{
 						nextBuf := p.getBuf()
@@ -431,7 +492,7 @@ func (p *Parser) merge(v1, v2 int) bool { // C/stack.c ts_stack_merge
 	}
 	n1, n2 := p.heads[v1].node, p.heads[v2].node
 	for i := 0; i < int(p.nodes[n2].linkCount); i++ {
-		p.addLink(n1, p.nodes[n2].links[i])
+		p.addLink(n1, p.nodeLink(n2, i))
 	}
 	if p.nodes[n1].state == 0 {
 		p.heads[v1].nodeCountAtLastError = p.nodes[n1].nodeCount
@@ -454,7 +515,7 @@ func (p *Parser) errorCostOf(v int) uint32 { // C/stack.c ts_stack_error_cost
 	h := &p.heads[v]
 	n := &p.nodes[h.node]
 	r := n.errorCost
-	if h.status == headPaused || (n.state == 0 && n.links[0].sub == 0) {
+	if h.status == headPaused || (n.state == 0 && n.link0Sub == 0) {
 		r += costPerRecovery
 	}
 	return r

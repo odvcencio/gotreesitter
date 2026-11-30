@@ -76,7 +76,7 @@ func Leaked(trees ...*Tree) int {
 		}
 		for i := 0; i < lim; i++ {
 			idx := uint32(pg)<<recShift | uint32(i)
-			if idx == 0 || v.refs[pg][i]&flagFree != 0 || reach[idx] {
+			if idx == 0 || v.refs[pg].refs[i]&flagFree != 0 || reach[idx] {
 				continue
 			}
 			n++
@@ -153,7 +153,7 @@ func TrimPool(now int64) { trimPool(now) }
 func RecordFree(t *Tree, h Handle) bool {
 	v := t.c.store.view() // takes the short mutex only: it can run while an Edit holds emu
 	idx := uint32(h >> 1)
-	return v.refs[idx>>recShift][idx&(recPageLen-1)]&flagFree != 0
+	return v.refs[idx>>recShift].refs[idx&(recPageLen-1)]&flagFree != 0
 }
 
 // DuplicateAChildBeforeBalance makes the parser, before the balance step of
@@ -192,7 +192,7 @@ func (p *Parser) DuplicateAChildBeforeBalance() *Handle {
 // RefCount is the number of owners beyond the first of the record h (a handle) in the store of t.
 func RefCount(t *Tree, h Handle) uint32 {
 	v := t.c.store.view()
-	return v.refs[h>>(recShift+1)][(h>>1)&(recPageLen-1)] & countMask
+	return v.refs[h>>(recShift+1)].refs[(h>>1)&(recPageLen-1)] & countMask
 }
 
 // Poisoned reports whether the store of t is poisoned.
@@ -280,7 +280,7 @@ func StoreRetained(t *Tree) (pending, spare, rel, walk, taken, freedRecs int) {
 // between parses: the view of its last store, its handle and node slices, and its scratch.
 func ParserRetained(p *Parser) (pages, handles int) {
 	pages = len(p.recs) + len(p.refs) + len(p.kids) + len(p.state) + len(p.large)
-	handles = len(p.nodes) + len(p.free) + len(p.heads) + len(p.scratch) + len(p.seen) + len(p.compressTmp)
+	handles = len(p.nodes) + len(p.free) + len(p.linkPool) + len(p.linkFree) + len(p.heads) + len(p.scratch) + len(p.seen) + len(p.compressTmp)
 	return
 }
 
