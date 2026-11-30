@@ -804,15 +804,13 @@ func TestSchedRequestModesMatchCompactStarts(t *testing.T) {
 		})
 		break
 	}
-	if entry := grammars.DetectLanguageByName("arduino"); entry != nil && gts.LanguageWantsForest(entry.Language()) {
-		forestLang := entry.Language()
-		forestSource := []byte(grammars.ParseSmokeSample("arduino"))
-		forestParse := func(p *gts.Parser) (*gts.Tree, error) { return p.Parse(forestSource) }
-		fresh("forest default", gts.NewParser(forestLang), 0, forestParse)
-		forced := gts.NewParser(forestLang)
-		forced.SetAdmissionCandidateRoute(true)
-		fresh("forest with forced candidate", forced, 0, forestParse)
-	}
+	forestLang := frozengo.Language()
+	forestLang.WantsForest = true
+	forestParse := func(p *gts.Parser) (*gts.Tree, error) { return p.Parse(source) }
+	fresh("forest default", gts.NewParser(forestLang), 0, forestParse)
+	forced := gts.NewParser(forestLang)
+	forced.SetAdmissionCandidateRoute(true)
+	fresh("forest with forced candidate", forced, 0, forestParse)
 
 	if !compactCompiledIn {
 		t.Log("compact engine compiled out; incremental checks skipped")

@@ -1,4 +1,4 @@
-//go:build !grammar_subset || grammar_subset_cpp
+//go:build !grammar_subset || grammar_subset_cpp || grammar_subset_arduino
 
 package grammarruntime
 
@@ -49,10 +49,12 @@ func cppIsSpaceC(c int32) bool {
 	return c == ' ' || (c >= '\t' && c <= '\r')
 }
 
-// cppScanC is tree_sitter_cpp_external_scanner_scan (scanner.c:101-120).
+// cppScanC is tree_sitter_cpp_external_scanner_scan (scanner.c:101-120),
+// also used by tree-sitter-arduino (src/scanner.c:103-123).
+// External token indices 0 and 1 are RAW_STRING_DELIMITER and RAW_STRING_CONTENT.
 func cppScanC(s *rawStringState, lexer *gotreesitter.ExternalLexer, valid []bool, symDelim, symContent gotreesitter.Symbol) bool {
-	delimValid := rawStringValid(valid, cppTokRawStringDelimiter)
-	contentValid := rawStringValid(valid, cppTokRawStringContent)
+	delimValid := rawStringValid(valid, 0)
+	contentValid := rawStringValid(valid, 1)
 	if delimValid && contentValid { // :104 error recovery
 		return false
 	}

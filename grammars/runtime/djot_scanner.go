@@ -4,6 +4,7 @@ package grammarruntime
 
 import (
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 // External token indexes for the Djot grammar. This is the external
@@ -299,6 +300,15 @@ var djotExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(djotExternalScannerSpec)
+	// C-faithful mode follows tree-sitter-djot 74fac1f5 src/scanner.c.
+	scanmode.RegisterScanner(DjotExternalScanner{}, (*djotScannerState)(nil), true, func(v any) (any, []byte, bool) {
+		s := v.(DjotExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(DjotExternalScanner), right.(DjotExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
 // Block types tracked for matching/closing.
@@ -385,6 +395,7 @@ type djotInline struct {
 }
 
 type djotScannerState struct {
+	scanmode.Flag
 	openBlocks      []djotBlock
 	openInline      []djotInline
 	blocksToClose   uint8
@@ -492,7 +503,7 @@ func (DjotExternalScanner) Deserialize(payload any, buf []byte) {
 	s.indent = 0
 	s.state = 0
 
-	if len(buf) == 0 {
+	if len(buf) < 5 {
 		return
 	}
 
@@ -778,7 +789,7 @@ func djotHandleBlocksToClose(s *djotScannerState, lexer *gotreesitter.ExternalLe
 	}
 
 	// If we reach eof with open blocks, we should close them all.
-	if lexer.Lookahead() == 0 || s.blocksToClose > 0 {
+	if scanmode.AtEOF(lexer) || s.blocksToClose > 0 {
 		djotSetResult(s, lexer, djotTokBlockClose)
 		djotRemoveBlock(s)
 		return true
@@ -792,7 +803,7 @@ func djotHandleBlocksToClose(s *djotScannerState, lexer *gotreesitter.ExternalLe
 
 func djotScanIdentifier(s *djotScannerState, lexer *gotreesitter.ExternalLexer) bool {
 	anyScanned := false
-	for lexer.Lookahead() != 0 {
+	for !scanmode.AtEOF(lexer) {
 		ch := lexer.Lookahead()
 		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' {
 			anyScanned = true
@@ -805,7 +816,7 @@ func djotScanIdentifier(s *djotScannerState, lexer *gotreesitter.ExternalLexer) 
 }
 
 func djotScanUntilUnescaped(s *djotScannerState, lexer *gotreesitter.ExternalLexer, c rune) bool {
-	for lexer.Lookahead() != 0 {
+	for !scanmode.AtEOF(lexer) {
 		if lexer.Lookahead() == c {
 			return true
 		} else if lexer.Lookahead() == '\\' {
@@ -951,11 +962,11 @@ func djotParseVerbatimContent(s *djotScannerState, lexer *gotreesitter.ExternalL
 		return false
 	}
 
-	for lexer.Lookahead() != 0 {
+	for !scanmode.AtEOF(lexer) {
 		if lexer.Lookahead() == '\n' {
 			djotAdvance(s, lexer)
 			djotConsumeWhitespace(s, lexer)
-			if lexer.Lookahead() == 0 || lexer.Lookahead() == '\n' {
+			if scanmode.AtEOF(lexer) || lexer.Lookahead() == '\n' {
 				break
 			}
 			lexer.MarkEnd()
@@ -1228,7 +1239,7 @@ func djotScanOrderedListType(s *djotScannerState, lexer *gotreesitter.ExternalLe
 	canBeUpperAlpha := true
 	var scannedUpperAlpha uint8
 
-	for lexer.Lookahead() != 0 {
+	for !scanmode.AtEOF(lexer) {
 		c := lexer.Lookahead()
 
 		if canBeDecimal {
@@ -1442,7 +1453,7 @@ func djotScanListMarker(s *djotScannerState, lexer *gotreesitter.ExternalLexer) 
 // ---------------------------------------------------------------------------
 
 func djotScanEOFOrBlankline(s *djotScannerState, lexer *gotreesitter.ExternalLexer) bool {
-	if lexer.Lookahead() == 0 {
+	if scanmode.AtEOF(lexer) {
 		return true
 	}
 	if lexer.Lookahead() == '\n' {
@@ -1492,7 +1503,7 @@ func djotHandleOrderedListMarker(s *djotScannerState, lexer *gotreesitter.Extern
 
 func djotConsumeLineWithCharOrWhitespace(s *djotScannerState, lexer *gotreesitter.ExternalLexer, c rune) uint8 {
 	var seen uint8
-	for lexer.Lookahead() != 0 {
+	for !scanmode.AtEOF(lexer) {
 		ch := lexer.Lookahead()
 		if ch == c {
 			seen++
@@ -1589,7 +1600,7 @@ func djotScanVerbatimToEndNoNewline(s *djotScannerState, lexer *gotreesitter.Ext
 	if tickCount == 0 {
 		return false
 	}
-	for lexer.Lookahead() != 0 {
+	for !scanmode.AtEOF(lexer) {
 		switch lexer.Lookahead() {
 		case '\\':
 			djotAdvance(s, lexer)
@@ -1612,7 +1623,7 @@ func djotScanVerbatimToEndNoNewline(s *djotScannerState, lexer *gotreesitter.Ext
 // ---------------------------------------------------------------------------
 
 func djotScanRefDef(s *djotScannerState, lexer *gotreesitter.ExternalLexer) bool {
-	for lexer.Lookahead() != 0 && lexer.Lookahead() != ']' {
+	for !scanmode.AtEOF(lexer) && lexer.Lookahead() != ']' {
 		switch lexer.Lookahead() {
 		case '\\':
 			djotAdvance(s, lexer)
@@ -1978,7 +1989,7 @@ func djotScanTableCell(s *djotScannerState, lexer *gotreesitter.ExternalLexer) (
 	separator = true
 	firstChar := true
 
-	for lexer.Lookahead() != 0 {
+	for !scanmode.AtEOF(lexer) {
 		switch lexer.Lookahead() {
 		case '\\':
 			separator = false
@@ -2178,7 +2189,7 @@ func djotScanComment(s *djotScannerState, lexer *gotreesitter.ExternalLexer, ind
 	}
 	djotAdvance(s, lexer)
 
-	for lexer.Lookahead() != 0 {
+	for !scanmode.AtEOF(lexer) {
 		switch lexer.Lookahead() {
 		case '%':
 			djotAdvance(s, lexer)
@@ -2231,7 +2242,7 @@ func djotParseOpenCurlyBracket(s *djotScannerState, lexer *gotreesitter.External
 	canBeInlineComment := lexer.Lookahead() == '%'
 	mustBeInlineComment := false
 
-	for lexer.Lookahead() != 0 {
+	for !scanmode.AtEOF(lexer) {
 		space := djotConsumeWhitespace(s, lexer)
 		if space > 0 {
 			canBeInlineComment = false
@@ -2386,7 +2397,7 @@ func djotParseCloseParagraph(s *djotScannerState, lexer *gotreesitter.ExternalLe
 // ---------------------------------------------------------------------------
 
 func djotEmitNewlineInline(s *djotScannerState, lexer *gotreesitter.ExternalLexer, newlineColumn uint32) bool {
-	if lexer.Lookahead() == 0 {
+	if scanmode.AtEOF(lexer) {
 		return false
 	}
 	if newlineColumn == 0 {
@@ -2650,7 +2661,7 @@ func djotScanSpanEndMarker(s *djotScannerState, lexer *gotreesitter.ExternalLexe
 
 // scan_until: scans until c, aborting if ending marker for top is found.
 func djotScanUntil(s *djotScannerState, lexer *gotreesitter.ExternalLexer, c rune, topType *djotInlineType) bool {
-	for lexer.Lookahead() != 0 {
+	for !scanmode.AtEOF(lexer) {
 		if topType != nil && djotScanSpanEndMarker(s, lexer, *topType) {
 			return false
 		}
@@ -2704,16 +2715,22 @@ func djotMarkSpanBegin(s *djotScannerState, lexer *gotreesitter.ExternalLexer, v
 
 	if djotValid(vs, djotTokInFallback) {
 		if inlineType == djotInlineSquareBracketSpan {
-			// The shared lookahead can serve both the fallback shift and the
-			// bracketed-text reduction. Resolve the delimiter before emitting
-			// its zero-width marker so the link branch receives an open span.
-			if !djotUpdateSquareBracketLookaheadStates(s, lexer, top) {
-				djotSetResult(s, lexer, djotTokInFallback)
+			if s.On() {
+				// C/src/scanner.c:2778-2829: update the bracket lookahead flags
+				// and fall through to the common fallback path emitting token.
+				djotUpdateSquareBracketLookaheadStates(s, lexer, top)
+			} else {
+				// The shared lookahead can serve both the fallback shift and the
+				// bracketed-text reduction. Resolve the delimiter before emitting
+				// its zero-width marker so the link branch receives an open span.
+				if !djotUpdateSquareBracketLookaheadStates(s, lexer, top) {
+					djotSetResult(s, lexer, djotTokInFallback)
+					return true
+				}
+				djotPushInline(s, inlineType, 0)
+				djotSetResult(s, lexer, token)
 				return true
 			}
-			djotPushInline(s, inlineType, 0)
-			djotSetResult(s, lexer, token)
-			return true
 		}
 		if inlineType == djotInlineParensSpan && (s.state&djotStateBracketStartsInlineLink != 0) {
 			return false
@@ -2818,6 +2835,12 @@ func djotScan(s *djotScannerState, lexer *gotreesitter.ExternalLexer, vs []bool)
 		return true
 	}
 	if s.blocksToClose > 0 {
+		if s.On() {
+			// C/src/scanner.c:2954-2956: `return ERROR;` returns nonzero (true)
+			// without changing result_symbol (which stays IGNORED=0).
+			djotSetResult(s, lexer, djotTokIgnored)
+			return true
+		}
 		return false
 	}
 
@@ -2985,7 +3008,7 @@ func djotScan(s *djotScannerState, lexer *gotreesitter.ExternalLexer, vs []bool)
 	}
 
 	// EOF.
-	if djotValid(vs, djotTokEOFOrNewline) && lexer.Lookahead() == 0 {
+	if djotValid(vs, djotTokEOFOrNewline) && scanmode.AtEOF(lexer) {
 		djotSetResult(s, lexer, djotTokEOFOrNewline)
 		return true
 	}

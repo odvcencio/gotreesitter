@@ -3,9 +3,8 @@
 package grammarruntime
 
 import (
-	"unicode"
-
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 // Norg external token types. These match the indices into the
@@ -419,6 +418,15 @@ var norgExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(norgExternalScannerSpec)
+	// C-faithful port of tree-sitter-norg d89d95af src/scanner.cc.
+	scanmode.RegisterScanner(NorgExternalScanner{}, (*norgState)(nil), true, func(v any) (any, []byte, bool) {
+		s := v.(NorgExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(NorgExternalScanner), right.(NorgExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
 // norgTagType tracks verbatim/ranged tag context.
@@ -434,6 +442,7 @@ const (
 
 // norgState is the persistent scanner state.
 type norgState struct {
+	scanmode.Flag
 	previous        rune
 	current         rune
 	tagContext      norgTagType
@@ -545,11 +554,20 @@ func (NorgExternalScanner) Deserialize(payload any, buf []byte) {
 		s.activeModifiers = 0
 		return
 	}
+	if len(buf) < 8 {
+		s.tagLevel = 0
+		s.tagContext = norgTagNone
+		s.inLinkLocation = false
+		s.lastToken = norgNONE
+		s.current = 0
+		s.activeModifiers = 0
+		return
+	}
 	s.lastToken = int(buf[0])
 	s.tagLevel = int(buf[1])
 	s.tagContext = norgTagType(buf[2])
 	s.inLinkLocation = buf[3] != 0
-	s.current = rune(buf[4]) | rune(buf[5])<<8 | rune(buf[6])<<16 | rune(buf[7])<<24
+	s.current = rune(int32(uint32(buf[4]) | uint32(buf[5])<<8 | uint32(buf[6])<<16 | uint32(buf[7])<<24))
 	s.activeModifiers = 0
 	for i := 0; i < 11 && 8+i < len(buf); i++ {
 		if buf[8+i] != 0 {
@@ -563,23 +581,41 @@ func (sc NorgExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexe
 	return norgScan(s, lexer, validSymbols, sc.symbolTable())
 }
 
+// C/src/scanner.cc:1308-1310: is_newline and is_blank (C-locale iswblank is space/tab).
 func norgIsNewline(ch rune) bool { return ch == 0 || ch == '\n' || ch == '\r' }
-func norgIsBlank(ch rune) bool   { return ch != 0 && (ch == ' ' || ch == '\t' || ch == '\v') }
+func norgIsBlank(ch rune) bool   { return ch == ' ' || ch == '\t' }
 
+// C-locale character predicates matching C/src/scanner.cc (iswspace, iswpunct, iswupper).
+func norgIsSpace(ch rune) bool {
+	return ch == ' ' || (ch >= '\t' && ch <= '\r')
+}
+
+func norgIsUpper(ch rune) bool {
+	return ch >= 'A' && ch <= 'Z'
+}
+
+func norgIsPunct(ch rune) bool {
+	return (ch >= '!' && ch <= '/') || (ch >= ':' && ch <= '@') || (ch >= '[' && ch <= '`') || (ch >= '{' && ch <= '~')
+}
+
+// C/src/scanner.cc:786-791: advance records the raw int32 lookahead (including -1 on invalid UTF-8).
 func norgAdvance(s *norgState, lexer *gotreesitter.ExternalLexer) {
 	s.previous = s.current
-	s.current = lexer.Lookahead()
+	s.current = rune(scanmode.CLookahead(lexer))
 	lexer.Advance(false)
 }
 
+// C/src/scanner.cc:777-782: skip records the raw int32 lookahead (including -1 on invalid UTF-8).
 func norgSkip(s *norgState, lexer *gotreesitter.ExternalLexer) {
 	s.previous = s.current
-	s.current = lexer.Lookahead()
+	s.current = rune(scanmode.CLookahead(lexer))
 	lexer.Advance(true)
 }
 
+// norgSetResult sets result_symbol and m_LastToken without moving the marked
+// end, matching C/src/scanner.cc (which only calls lexer->mark_end at lines
+// 324, 368, 400, 408, 416, 444, and 619).
 func norgSetResult(s *norgState, lexer *gotreesitter.ExternalLexer, tok int, syms *[norgTokenCount]gotreesitter.Symbol) {
-	lexer.MarkEnd()
 	norgSetResultAtMark(s, lexer, tok, syms)
 }
 
@@ -634,8 +670,11 @@ var norgAttachedModifiers = map[rune]int{
 }
 
 func norgScan(s *norgState, lexer *gotreesitter.ExternalLexer, valid []bool, syms *[norgTokenCount]gotreesitter.Symbol) bool {
+	// C/src/scanner.cc:267-274
+	lexer.SetResultSymbol(norgSym(norgNONE, syms))
+
 	// EOF check
-	if lexer.Lookahead() == 0 {
+	if scanmode.AtEOF(lexer) || lexer.Lookahead() == 0 {
 		s.resetMods()
 		return false
 	}
@@ -649,7 +688,7 @@ func norgScan(s *norgState, lexer *gotreesitter.ExternalLexer, valid []bool, sym
 		norgAdvance(s, lexer)
 		norgSetResult(s, lexer, norgLINE_BREAK, syms)
 
-		if lexer.Lookahead() == 0 {
+		if scanmode.AtEOF(lexer) || lexer.Lookahead() == 0 {
 			s.resetMods()
 			return true
 		}
@@ -681,11 +720,11 @@ func norgScan(s *norgState, lexer *gotreesitter.ExternalLexer, valid []bool, sym
 			// (src/scanner.cc:316-352: one mark_end at 324, no later mark).
 			lexer.MarkEnd()
 
-			if norgToken(s, lexer, "end") && (unicode.IsSpace(lexer.Lookahead()) || lexer.Lookahead() == 0) {
+			if norgToken(s, lexer, "end") && (norgIsSpace(lexer.Lookahead()) || lexer.Lookahead() == 0) {
 				for norgIsBlank(lexer.Lookahead()) {
 					norgAdvance(s, lexer)
 				}
-				if (unicode.IsSpace(lexer.Lookahead()) || lexer.Lookahead() == 0) &&
+				if (norgIsSpace(lexer.Lookahead()) || lexer.Lookahead() == 0) &&
 					s.tagContext == norgTagInVerbatimTag {
 					norgSetResultAtMark(s, lexer, norgRANGED_VERBATIM_TAG_END, syms)
 					s.tagContext = norgTagNone
@@ -714,11 +753,11 @@ func norgScan(s *norgState, lexer *gotreesitter.ExternalLexer, valid []bool, sym
 			norgAdvance(s, lexer)
 			lexer.MarkEnd()
 
-			if norgToken(s, lexer, "end") && (unicode.IsSpace(lexer.Lookahead()) || lexer.Lookahead() == 0) {
-				for lexer.Lookahead() != 0 && unicode.IsSpace(lexer.Lookahead()) && !norgIsNewline(lexer.Lookahead()) {
+			if norgToken(s, lexer, "end") && (norgIsSpace(lexer.Lookahead()) || lexer.Lookahead() == 0) {
+				for lexer.Lookahead() != 0 && norgIsSpace(lexer.Lookahead()) && !norgIsNewline(lexer.Lookahead()) {
 					norgAdvance(s, lexer)
 				}
-				if (unicode.IsSpace(lexer.Lookahead()) || lexer.Lookahead() == 0) && s.tagLevel > 0 {
+				if (norgIsSpace(lexer.Lookahead()) || lexer.Lookahead() == 0) && s.tagLevel > 0 {
 					norgSetResult(s, lexer, norgMACRO_TAG_END, syms)
 					s.tagLevel--
 					return true
@@ -765,11 +804,11 @@ func norgScan(s *norgState, lexer *gotreesitter.ExternalLexer, valid []bool, sym
 			norgAdvance(s, lexer)
 			lexer.MarkEnd()
 
-			if norgToken(s, lexer, "end") && (unicode.IsSpace(lexer.Lookahead()) || lexer.Lookahead() == 0) {
+			if norgToken(s, lexer, "end") && (norgIsSpace(lexer.Lookahead()) || lexer.Lookahead() == 0) {
 				for norgIsBlank(lexer.Lookahead()) {
 					norgAdvance(s, lexer)
 				}
-				if (unicode.IsSpace(lexer.Lookahead()) || lexer.Lookahead() == 0) && s.tagLevel > 0 {
+				if (norgIsSpace(lexer.Lookahead()) || lexer.Lookahead() == 0) && s.tagLevel > 0 {
 					norgSetResult(s, lexer, norgRANGED_TAG_END, syms)
 					s.tagLevel--
 					return true
@@ -792,7 +831,7 @@ func norgScan(s *norgState, lexer *gotreesitter.ExternalLexer, valid []bool, sym
 		// Strong carryover: #something
 		if lexer.Lookahead() == '#' && s.tagContext != norgTagInVerbatimTag {
 			norgAdvance(s, lexer)
-			if lexer.Lookahead() == 0 || unicode.IsSpace(lexer.Lookahead()) {
+			if lexer.Lookahead() == 0 || norgIsSpace(lexer.Lookahead()) {
 				if norgIsNewline(lexer.Lookahead()) {
 					norgSetResult(s, lexer, norgINDENT_SEGMENT, syms)
 				} else {
@@ -842,7 +881,8 @@ func norgScan(s *norgState, lexer *gotreesitter.ExternalLexer, valid []bool, sym
 		if norgCheckDetached(s, lexer, []int{norgORDERED_LIST1, norgORDERED_LIST2, norgORDERED_LIST3, norgORDERED_LIST4, norgORDERED_LIST5, norgORDERED_LIST6}, '~', syms) {
 			return true
 		} else if norgIsNewline(lexer.Lookahead()) && s.parsedChars == 1 {
-			if lexer.Lookahead() == 0 {
+			// C/src/scanner.cc:570-577
+			if scanmode.AtEOF(lexer) {
 				s.resetMods()
 				return false
 			}
@@ -853,30 +893,27 @@ func norgScan(s *norgState, lexer *gotreesitter.ExternalLexer, valid []bool, sym
 		if norgCheckDetached(s, lexer, []int{norgSINGLE_DEFINITION, norgMULTI_DEFINITION, norgNONE}, '$', syms) {
 			return true
 		} else if norgIsNewline(lexer.Lookahead()) && s.parsedChars == 2 {
+			// C/src/scanner.cc:582-587: does not update m_LastToken.
 			norgAdvance(s, lexer)
-			lexer.MarkEnd()
 			lexer.SetResultSymbol(norgSym(norgMULTI_DEFINITION_SUFFIX, syms))
-			s.lastToken = norgMULTI_DEFINITION_SUFFIX
 			return true
 		}
 
 		if norgCheckDetached(s, lexer, []int{norgSINGLE_FOOTNOTE, norgMULTI_FOOTNOTE, norgNONE}, '^', syms) {
 			return true
 		} else if norgIsNewline(lexer.Lookahead()) && s.parsedChars == 2 {
+			// C/src/scanner.cc:591-596: does not update m_LastToken.
 			norgAdvance(s, lexer)
-			lexer.MarkEnd()
 			lexer.SetResultSymbol(norgSym(norgMULTI_FOOTNOTE_SUFFIX, syms))
-			s.lastToken = norgMULTI_FOOTNOTE_SUFFIX
 			return true
 		}
 
 		if norgCheckDetached(s, lexer, []int{norgSINGLE_TABLE_CELL, norgMULTI_TABLE_CELL, norgNONE}, ':', syms) {
 			return true
 		} else if norgIsNewline(lexer.Lookahead()) && s.parsedChars == 2 {
+			// C/src/scanner.cc:600-605: does not update m_LastToken.
 			norgAdvance(s, lexer)
-			lexer.MarkEnd()
 			lexer.SetResultSymbol(norgSym(norgMULTI_TABLE_CELL_SUFFIX, syms))
-			s.lastToken = norgMULTI_TABLE_CELL_SUFFIX
 			return true
 		}
 
@@ -891,11 +928,12 @@ func norgScan(s *norgState, lexer *gotreesitter.ExternalLexer, valid []bool, sym
 	// Non-line-start handling
 	switch lexer.Lookahead() {
 	case '~':
+		// C/src/scanner.cc:617-633
 		norgAdvance(s, lexer)
 		lexer.MarkEnd()
 		if norgIsNewline(lexer.Lookahead()) {
 			norgAdvance(s, lexer)
-			if lexer.Lookahead() == 0 {
+			if scanmode.AtEOF(lexer) {
 				s.resetMods()
 				return false
 			}
@@ -939,14 +977,14 @@ func norgScan(s *norgState, lexer *gotreesitter.ExternalLexer, valid []bool, sym
 	switch lexer.Lookahead() {
 	case '<':
 		norgAdvance(s, lexer)
-		if !unicode.IsSpace(lexer.Lookahead()) {
+		if !norgIsSpace(lexer.Lookahead()) {
 			norgSetResult(s, lexer, norgINLINE_LINK_TARGET_OPEN, syms)
 			s.inLinkLocation = true
 			return true
 		}
 	case '>':
 		norgAdvance(s, lexer)
-		if !unicode.IsSpace(s.previous) && s.lastToken != norgLINK_LOCATION_BEGIN &&
+		if !norgIsSpace(s.previous) && s.lastToken != norgLINK_LOCATION_BEGIN &&
 			s.lastToken != norgLINK_FILE_END {
 			norgSetResult(s, lexer, norgINLINE_LINK_TARGET_CLOSE, syms)
 			s.inLinkLocation = false
@@ -954,7 +992,7 @@ func norgScan(s *norgState, lexer *gotreesitter.ExternalLexer, valid []bool, sym
 		}
 	case '(':
 		norgAdvance(s, lexer)
-		if !unicode.IsSpace(lexer.Lookahead()) && s.lastToken != norgNONE &&
+		if !norgIsSpace(lexer.Lookahead()) && s.lastToken != norgNONE &&
 			((s.lastToken >= norgBOLD_OPEN && s.lastToken <= norgINLINE_MACRO_CLOSE &&
 				(s.lastToken%2) == (norgBOLD_CLOSE%2)) ||
 				s.lastToken == norgLINK_DESCRIPTION_END ||
@@ -967,25 +1005,25 @@ func norgScan(s *norgState, lexer *gotreesitter.ExternalLexer, valid []bool, sym
 		return true
 	case ')':
 		norgAdvance(s, lexer)
-		if !unicode.IsSpace(s.previous) {
+		if !norgIsSpace(s.previous) {
 			norgSetResult(s, lexer, norgATTACHED_MODIFIER_END, syms)
 			return true
 		}
 	case '[':
 		norgAdvance(s, lexer)
-		if !unicode.IsSpace(lexer.Lookahead()) {
+		if !norgIsSpace(lexer.Lookahead()) {
 			norgSetResult(s, lexer, norgLINK_DESCRIPTION_BEGIN, syms)
 			return true
 		}
 	case ']':
 		norgAdvance(s, lexer)
-		if !unicode.IsSpace(s.previous) {
+		if !norgIsSpace(s.previous) {
 			norgSetResult(s, lexer, norgLINK_DESCRIPTION_END, syms)
 			return true
 		}
 	case '{':
 		norgAdvance(s, lexer)
-		if !unicode.IsSpace(lexer.Lookahead()) {
+		if !norgIsSpace(lexer.Lookahead()) {
 			norgSetResult(s, lexer, norgLINK_LOCATION_BEGIN, syms)
 			s.inLinkLocation = true
 			return true
@@ -993,12 +1031,10 @@ func norgScan(s *norgState, lexer *gotreesitter.ExternalLexer, valid []bool, sym
 	case '}':
 		norgAdvance(s, lexer)
 		if norgIsNewline(s.previous) {
-			lexer.MarkEnd()
-			lexer.SetResultSymbol(norgSym(norgNONE, syms))
-			s.lastToken = norgNONE
+			norgSetResult(s, lexer, norgNONE, syms)
 			return true
 		}
-		if !unicode.IsSpace(s.previous) {
+		if !norgIsSpace(s.previous) {
 			norgSetResult(s, lexer, norgLINK_LOCATION_END, syms)
 			s.inLinkLocation = false
 			return true
@@ -1072,9 +1108,9 @@ func norgCheckDetached(s *norgState, lexer *gotreesitter.ExternalLexer, results 
 
 func norgCheckAttached(s *norgState, lexer *gotreesitter.ExternalLexer, syms *[norgTokenCount]gotreesitter.Symbol) bool {
 	if lexer.Lookahead() == ':' {
-		isWS := s.current == 0 || unicode.IsSpace(s.current)
+		isWS := s.current == 0 || norgIsSpace(s.current)
 		norgAdvance(s, lexer)
-		if isWS || unicode.IsSpace(lexer.Lookahead()) {
+		if isWS || norgIsSpace(lexer.Lookahead()) {
 			return false
 		}
 		norgSetResult(s, lexer, norgLINK_MODIFIER, syms)
@@ -1122,7 +1158,7 @@ func norgCheckAttached(s *norgState, lexer *gotreesitter.ExternalLexer, syms *[n
 	}
 
 	// Check for opening modifier
-	if unicode.IsSpace(s.current) || (isPunct(s.current) && s.lastToken != norgFREE_FORM_MODIFIER_CLOSE) || s.current == 0 {
+	if norgIsSpace(s.current) || (norgIsPunct(s.current) && s.lastToken != norgFREE_FORM_MODIFIER_CLOSE) || s.current == 0 {
 		norgAdvance(s, lexer)
 
 		// Empty attached modifier
@@ -1133,7 +1169,7 @@ func norgCheckAttached(s *norgState, lexer *gotreesitter.ExternalLexer, syms *[n
 			return false
 		}
 
-		if !unicode.IsSpace(lexer.Lookahead()) && !s.isModActive(modTok) && canHaveMod() {
+		if !norgIsSpace(lexer.Lookahead()) && !s.isModActive(modTok) && canHaveMod() {
 			s.setMod(modTok)
 			norgSetResult(s, lexer, modTok, syms)
 			return true
@@ -1156,8 +1192,8 @@ func norgCheckAttached(s *norgState, lexer *gotreesitter.ExternalLexer, syms *[n
 		return true
 	}
 
-	if (!unicode.IsSpace(s.previous) || s.previous == 0) &&
-		(unicode.IsSpace(lexer.Lookahead()) || isPunct(lexer.Lookahead()) || lexer.Lookahead() == 0) {
+	if (!norgIsSpace(s.previous) || s.previous == 0) &&
+		(norgIsSpace(lexer.Lookahead()) || norgIsPunct(lexer.Lookahead()) || lexer.Lookahead() == 0) {
 		s.clearMod(modTok)
 		norgSetResult(s, lexer, modTok+1, syms)
 		return true
@@ -1167,14 +1203,13 @@ func norgCheckAttached(s *norgState, lexer *gotreesitter.ExternalLexer, syms *[n
 }
 
 func norgCheckLinkLocation(s *norgState, lexer *gotreesitter.ExternalLexer, syms *[norgTokenCount]gotreesitter.Symbol) bool {
+	// C/src/scanner.cc:989-1111
 	switch s.lastToken {
 	case norgLINK_LOCATION_BEGIN:
 		if lexer.Lookahead() == ':' {
-			lexer.MarkEnd()
-			lexer.SetResultSymbol(norgSym(norgLINK_FILE_BEGIN, syms))
-			s.lastToken = norgLINK_FILE_BEGIN
+			norgSetResult(s, lexer, norgLINK_FILE_BEGIN, syms)
 			norgAdvance(s, lexer)
-			return !unicode.IsSpace(lexer.Lookahead())
+			return !norgIsSpace(lexer.Lookahead())
 		}
 		fallthrough
 	case norgINTERSECTING_MODIFIER, norgLINK_FILE_END:
@@ -1210,10 +1245,10 @@ func norgCheckLinkLocation(s *norgState, lexer *gotreesitter.ExternalLexer, syms
 				headingTok = norgLINK_TARGET_HEADING6
 			}
 			norgSetResult(s, lexer, headingTok, syms)
-			if !unicode.IsSpace(lexer.Lookahead()) {
+			if !norgIsSpace(lexer.Lookahead()) {
 				return false
 			}
-			for unicode.IsSpace(lexer.Lookahead()) {
+			for norgIsSpace(lexer.Lookahead()) {
 				norgAdvance(s, lexer)
 			}
 			return true
@@ -1227,14 +1262,15 @@ func norgCheckLinkLocation(s *norgState, lexer *gotreesitter.ExternalLexer, syms
 			return true
 		}
 
+		// C/src/scanner.cc:1007-1061: assign result_symbol & m_LastToken before advancing.
+		norgSetResult(s, lexer, tok, syms)
 		norgAdvance(s, lexer)
-		if !unicode.IsSpace(lexer.Lookahead()) {
+		if !norgIsSpace(lexer.Lookahead()) {
 			return false
 		}
-		for unicode.IsSpace(lexer.Lookahead()) {
+		for norgIsSpace(lexer.Lookahead()) {
 			norgAdvance(s, lexer)
 		}
-		norgSetResult(s, lexer, tok, syms)
 		return true
 
 	case norgLINK_FILE_BEGIN:
@@ -1255,9 +1291,7 @@ func norgCheckLinkLocation(s *norgState, lexer *gotreesitter.ExternalLexer, syms
 
 	case norgLINK_FILE_TEXT:
 		if lexer.Lookahead() == ':' {
-			lexer.MarkEnd()
-			lexer.SetResultSymbol(norgSym(norgLINK_FILE_END, syms))
-			s.lastToken = norgLINK_FILE_END
+			norgSetResult(s, lexer, norgLINK_FILE_END, syms)
 			norgAdvance(s, lexer)
 			switch lexer.Lookahead() {
 			case '}', '#', '%', '$', '^', '*':
@@ -1303,7 +1337,7 @@ func norgCheckDetachedModExtension(s *norgState, lexer *gotreesitter.ExternalLex
 			return false
 		}
 		norgAdvance(s, lexer)
-		for unicode.IsSpace(lexer.Lookahead()) {
+		for norgIsSpace(lexer.Lookahead()) {
 			norgAdvance(s, lexer)
 		}
 		norgSetResult(s, lexer, tok, syms)
@@ -1403,8 +1437,9 @@ func norgParseText(s *norgState, lexer *gotreesitter.ExternalLexer, _ []bool, sy
 		return true
 	}
 
+	// C/src/scanner.cc:1285-1304: do-while loop.
 	result := norgWORD
-	if unicode.IsUpper(lexer.Lookahead()) {
+	if norgIsUpper(lexer.Lookahead()) {
 		result = norgCAPITALIZED_WORD
 	}
 
@@ -1413,24 +1448,22 @@ func norgParseText(s *norgState, lexer *gotreesitter.ExternalLexer, _ []bool, sy
 		switch lexer.Lookahead() {
 		case ':', '|', '~', '\\', '<', '>', '[', ']', '{', '}', '(', ')':
 			brk = true
-		default:
-			if _, ok := norgAttachedModifiers[lexer.Lookahead()]; ok {
-				brk = true
-			}
-			if int(s.tagContext)%2 == 0 && lexer.Lookahead() == '.' {
-				brk = true
-			}
 		}
-		if brk || lexer.Lookahead() == 0 || unicode.IsSpace(lexer.Lookahead()) || lexer.Lookahead() == '\\' {
+		if brk {
+			break
+		}
+		if _, ok := norgAttachedModifiers[lexer.Lookahead()]; ok {
+			break
+		}
+		if int(s.tagContext)%2 == 0 && lexer.Lookahead() == '.' {
 			break
 		}
 		norgAdvance(s, lexer)
+		if lexer.Lookahead() == 0 || norgIsSpace(lexer.Lookahead()) || lexer.Lookahead() == '\\' {
+			break
+		}
 	}
 
 	norgSetResult(s, lexer, result, syms)
 	return true
-}
-
-func isPunct(ch rune) bool {
-	return unicode.IsPunct(ch) || unicode.IsSymbol(ch)
 }

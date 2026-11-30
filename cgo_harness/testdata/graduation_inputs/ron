@@ -1,5 +1,5 @@
 (
 @@repeat
-    a: 1,
+    alpha: 123,
 @@end
 )

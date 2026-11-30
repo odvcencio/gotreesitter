@@ -112,7 +112,7 @@ var builtinLanguageRuntimeProfiles = map[string]builtinLanguageRuntimeProfile{
 	// C runtime stops on repetition shifts in conflicts, so this exact-blob
 	// exclusion restores that behavior without changing other Agda rows.
 	"agda": {
-		blobSHA256: mustRuntimeProfileSHA256("dfa9e4bbccc88516d47bde22fcf5cc2d8822d84b80d3d4cb0ea76079e1cc0377"),
+		blobSHA256: mustRuntimeProfileSHA256("16b6c6dca0b90b0cd408fe285c49c8dbd2c3f66a9ad940328216558a520ac1a5"),
 		conflictPolicyExclusions: []conflictPolicyExclusionProfile{{
 			state:         4039,
 			lookahead:     1,
@@ -626,7 +626,7 @@ var builtinLanguageRuntimeProfiles = map[string]builtinLanguageRuntimeProfile{
 		},
 	},
 	"kdl": {
-		blobSHA256:             mustRuntimeProfileSHA256("ef6d000123c053eddebd200a1cbd44d6df5dcab7c4b3d34ae18acdf2f14989f5"),
+		blobSHA256:             mustRuntimeProfileSHA256("234f22f42c7a81d0007d297ab2c4b675ce40de0bc11ff7ecadc0bf317309c8f0"),
 		automaticForestEnabled: true,
 		fullParseAcceptedErrorRetryProfile: gotreesitter.FullParseAcceptedErrorRetryProfile{
 			SkipCompleteAcceptedErrorRetry: true,

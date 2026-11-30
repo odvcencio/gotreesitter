@@ -2,7 +2,10 @@
 
 package grammarruntime
 
-import gotreesitter "github.com/odvcencio/gotreesitter"
+import (
+	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
+)
 
 // External token indexes for the arduino grammar. This is the external
 // index (the position of the token in the grammar's `externals: [...]`
@@ -53,6 +56,18 @@ var arduinoExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(arduinoExternalScannerSpec)
+	// Checked against the pinned C scanner (tree-sitter-arduino 11dd46c9, src/scanner.c,
+	// identical to tree-sitter-cpp src/scanner.c) with the C-faithful mode on, on
+	// safe-state runs: the pinned C scanner asserts length%4==0 and writes past its
+	// 16-wchar_t delimiter on forged states (scanner.c:135-143).
+	scanmode.RegisterScanner(ArduinoExternalScanner{}, (*arduinoState)(nil), true, func(v any) (any, []byte, bool) {
+		s := v.(ArduinoExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(ArduinoExternalScanner), right.(ArduinoExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
 // ArduinoExternalScanner handles C++ R"delim(...)delim" raw string literals
@@ -92,13 +107,29 @@ func (s ArduinoExternalScanner) symbolTable() *[arduinoTokenCount]gotreesitter.S
 	return &s.symbols
 }
 
-func (ArduinoExternalScanner) Create() any         { return rawStringCreate() }
+// arduinoState holds the raw-string delimiter and the C-faithful mode flag
+// (C/src/scanner.c:13-16).
+type arduinoState struct {
+	scanmode.Flag
+	rawStringState
+}
+
+func (ArduinoExternalScanner) Create() any         { return &arduinoState{} }
 func (ArduinoExternalScanner) Destroy(payload any) {}
 func (ArduinoExternalScanner) Serialize(payload any, buf []byte) int {
-	return rawStringSerialize(payload, buf)
+	st := payload.(*arduinoState)
+	if st.On() {
+		return cppSerializeC(&st.rawStringState, buf)
+	}
+	return rawStringSerialize(&st.rawStringState, buf)
 }
 func (ArduinoExternalScanner) Deserialize(payload any, buf []byte) {
-	rawStringDeserialize(payload, buf)
+	st := payload.(*arduinoState)
+	if st.On() {
+		cppDeserializeC(&st.rawStringState, buf)
+		return
+	}
+	rawStringDeserialize(&st.rawStringState, buf)
 }
 
 func (s ArduinoExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
@@ -116,7 +147,12 @@ func (s ArduinoExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLe
 		validSymbols = semanticValid[:]
 	}
 	syms := s.symbolTable()
-	return rawStringScan(payload, lexer, validSymbols,
+	st := payload.(*arduinoState)
+	if st.On() {
+		return cppScanC(&st.rawStringState, lexer, validSymbols,
+			syms[arduinoTokRawStringDelimiter], syms[arduinoTokRawStringContent])
+	}
+	return rawStringScan(&st.rawStringState, lexer, validSymbols,
 		arduinoTokRawStringDelimiter, arduinoTokRawStringContent,
 		syms[arduinoTokRawStringDelimiter], syms[arduinoTokRawStringContent])
 }
