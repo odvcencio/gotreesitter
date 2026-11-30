@@ -894,6 +894,12 @@ func TestScandiffSelfReachableDeserializeCrash(t *testing.T) {
 	cairo := COracleBuildIdentity{
 		Language: "cairo", GrammarCommit: "6238f609bea233040fe927858156dee5515a0745", GrammarPatchIdentity: "none",
 	}
+	tlaplus := COracleBuildIdentity{
+		Language: "tlaplus", GrammarCommit: "add40814fda369f6efd989977b2c498aaddde984", GrammarPatchIdentity: "none",
+	}
+	typst := COracleBuildIdentity{
+		Language: "typst", GrammarCommit: "46cf4ded12ee974a70bf8457263b67ad7ee0379d", GrammarPatchIdentity: "none",
+	}
 	unknownPin, unknownPatch := scala, yaml
 	unknownPin.GrammarCommit = "unknown"
 	unknownPatch.GrammarPatchIdentity = "unknown"
@@ -901,6 +907,16 @@ func TestScandiffSelfReachableDeserializeCrash(t *testing.T) {
 	phpHeredoc := []byte{1, 0, 0, 0, 0, 0, 'A', 0, 0, 0}
 	binary.NativeEndian.PutUint32(phpHeredoc[2:6], 1)
 	binary.NativeEndian.PutUint32(phpHeredoc[6:10], 'A')
+	tlaValid := make([]byte, 15)
+	binary.NativeEndian.PutUint16(tlaValid[0:2], 1)
+	binary.NativeEndian.PutUint32(tlaValid[2:6], 9)
+	szT := int(unsafe.Sizeof(uintptr(0)))
+	typstValid := make([]byte, 2*szT+8)
+	if szT == 8 {
+		binary.NativeEndian.PutUint64(typstValid[:8], 1)
+	} else {
+		binary.NativeEndian.PutUint32(typstValid[:4], 1)
+	}
 
 	cr := scandiff.Record{Crash: 11, CrashPhase: 2}
 	for _, tc := range []struct {
@@ -935,6 +951,14 @@ func TestScandiffSelfReachableDeserializeCrash(t *testing.T) {
 		{"Cairo full state", cairo, make([]byte, 8), false},
 		{"Cairo short state", cairo, make([]byte, 7), true},
 		{"Cairo overlong state", cairo, make([]byte, 9), true},
+		{"TLA+ valid single context", tlaplus, tlaValid, false},
+		{"TLA+ zero context depth", tlaplus, []byte{0, 0}, true},
+		{"TLA+ truncated context", tlaplus, tlaValid[:14], true},
+		{"TLA+ trailing byte", tlaplus, append(append([]byte(nil), tlaValid...), 0), true},
+		{"Typst valid state", typst, typstValid, false},
+		{"Typst short header", typst, typstValid[:szT], true},
+		{"Typst truncated scalars", typst, typstValid[:len(typstValid)-1], true},
+		{"Typst trailing byte", typst, append(append([]byte(nil), typstValid...), 0), true},
 		{"unreviewed grammar", COracleBuildIdentity{Language: "perl"}, []byte{1}, false},
 		{"unreviewed grammar pin", unknownPin, []byte{1}, false},
 		{"unreviewed scanner patch", unknownPatch, []byte{1}, false},

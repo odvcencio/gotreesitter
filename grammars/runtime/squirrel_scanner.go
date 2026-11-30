@@ -2,7 +2,10 @@
 
 package grammarruntime
 
-import gotreesitter "github.com/odvcencio/gotreesitter"
+import (
+	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
+)
 
 // External token indexes for the squirrel grammar.
 const (
@@ -43,6 +46,15 @@ var squirrelExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(squirrelExternalScannerSpec)
+	// Checked against the pinned C scanner (cgo_harness scandiff); stateless, no mode.
+	scanmode.RegisterScanner(SquirrelExternalScanner{}, nil, false, func(v any) (any, []byte, bool) {
+		s := v.(SquirrelExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(SquirrelExternalScanner), right.(SquirrelExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
 // SquirrelExternalScanner handles @"..." verbatim string literals for Squirrel.
@@ -90,6 +102,7 @@ func (SquirrelExternalScanner) SupportsIncrementalReuse() bool    { return true 
 func (SquirrelExternalScanner) ExternalScannerIsStateless() bool  { return true }
 func (SquirrelExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
+// Scan ports tree_sitter_squirrel_external_scanner_scan (C/src/scanner.c:19-53).
 func (sc SquirrelExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	if len(sc.externalToToken) > 0 {
 		var semanticValid [squirrelTokenCount]bool
@@ -106,11 +119,12 @@ func (sc SquirrelExternalScanner) Scan(payload any, lexer *gotreesitter.External
 	}
 	syms := sc.symbolTable()
 
-	if !squirrelValid(validSymbols, squirrelTokVerbatimString) {
-		return false
+	// C/src/scanner.c:20-22 skips C-locale iswspace before testing valid_symbols.
+	for squirrelIsSpace(lexer.Lookahead()) {
+		lexer.Advance(true)
 	}
-	// Expect @"
-	if lexer.Lookahead() != '@' {
+
+	if !squirrelValid(validSymbols, squirrelTokVerbatimString) || lexer.Lookahead() != '@' {
 		return false
 	}
 	lexer.Advance(false)
@@ -119,7 +133,7 @@ func (sc SquirrelExternalScanner) Scan(payload any, lexer *gotreesitter.External
 	}
 	lexer.Advance(false)
 
-	// Scan until unescaped closing "
+	// C/src/scanner.c:33-49 scans until an unescaped closing quote; "" is escaped.
 	for {
 		ch := lexer.Lookahead()
 		if ch == 0 {
@@ -127,18 +141,21 @@ func (sc SquirrelExternalScanner) Scan(payload any, lexer *gotreesitter.External
 		}
 		if ch == '"' {
 			lexer.Advance(false)
-			// "" is an escaped quote, continue scanning
 			if lexer.Lookahead() == '"' {
 				lexer.Advance(false)
 				continue
 			}
-			// Single " ends the string
 			lexer.MarkEnd()
 			lexer.SetResultSymbol(syms[squirrelTokVerbatimString])
 			return true
 		}
 		lexer.Advance(false)
 	}
+}
+
+// squirrelIsSpace mirrors C-locale iswspace (C/src/scanner.c:20).
+func squirrelIsSpace(ch rune) bool {
+	return ch == ' ' || (ch >= '\t' && ch <= '\r')
 }
 
 func squirrelValid(vs []bool, i int) bool { return i < len(vs) && vs[i] }

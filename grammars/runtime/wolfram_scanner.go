@@ -3,9 +3,8 @@
 package grammarruntime
 
 import (
-	"unicode"
-
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 // External token indexes for the wolfram grammar.
@@ -47,6 +46,15 @@ var wolframExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(wolframExternalScannerSpec)
+	// Checked against the pinned C++ scanner (cgo_harness scandiff); stateless, no mode.
+	scanmode.RegisterScanner(WolframExternalScanner{}, nil, false, func(v any) (any, []byte, bool) {
+		s := v.(WolframExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(WolframExternalScanner), right.(WolframExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
 // WolframExternalScanner handles nestable (* *) comments for Wolfram/Mathematica.
@@ -87,30 +95,14 @@ func (WolframExternalScanner) Destroy(payload any)                   {}
 func (WolframExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
 func (WolframExternalScanner) Deserialize(payload any, buf []byte)   {}
 
-func (sc WolframExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [wolframTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			tokenIdx := sc.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < wolframTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+// Scan ports Scanner::scan and Scanner::scan_comment (C/src/scanner.cc:21-98).
+func (sc WolframExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, _ []bool) bool {
 	syms := sc.symbolTable()
 
-	if !wolframValid(validSymbols, wolframTokComment) {
-		return false
-	}
-	// Skip whitespace (matches upstream)
-	for unicode.IsSpace(lexer.Lookahead()) {
+	// C/src/scanner.cc:77-79 skips C-locale iswspace and ignores valid_symbols.
+	for wolframIsSpace(lexer.Lookahead()) {
 		lexer.Advance(true)
 	}
-	// Expect opening (*
 	if lexer.Lookahead() != '(' {
 		return false
 	}
@@ -120,40 +112,36 @@ func (sc WolframExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalL
 	}
 	lexer.Advance(false)
 
+	// C/src/scanner.cc:21-73: scan nested (* ... *) until depth reaches 0.
+	// Note: case '(' increments depth when lookahead is '*' without advancing
+	// past '*', and case '*' only advances past ')' when depth reaches 0.
 	depth := 1
-	afterStar := false
-	for depth > 0 {
-		ch := lexer.Lookahead()
-		if ch == 0 {
-			break
-		}
-		if ch == '*' {
+	for !lexer.EOF() {
+		switch lexer.Lookahead() {
+		case '*':
 			lexer.Advance(false)
-			afterStar = true
-			continue
-		}
-		if ch == ')' && afterStar {
+			if lexer.Lookahead() == ')' {
+				depth--
+				if depth == 0 {
+					lexer.SetResultSymbol(syms[wolframTokComment])
+					lexer.Advance(false)
+					lexer.MarkEnd()
+					return true
+				}
+			}
+		case '(':
 			lexer.Advance(false)
-			afterStar = false
-			depth--
-			continue
-		}
-		if ch == '(' {
-			lexer.Advance(false)
-			afterStar = false
 			if lexer.Lookahead() == '*' {
-				lexer.Advance(false)
 				depth++
 			}
-			continue
+		default:
+			lexer.Advance(false)
 		}
-		lexer.Advance(false)
-		afterStar = false
 	}
-
-	lexer.MarkEnd()
-	lexer.SetResultSymbol(syms[wolframTokComment])
-	return true
+	return false
 }
 
-func wolframValid(vs []bool, i int) bool { return i < len(vs) && vs[i] }
+// wolframIsSpace mirrors C-locale iswspace (C/src/scanner.cc:77).
+func wolframIsSpace(ch rune) bool {
+	return ch == ' ' || (ch >= '\t' && ch <= '\r')
+}
