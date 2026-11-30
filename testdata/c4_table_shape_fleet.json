@@ -4054,7 +4054,7 @@
     },
     {
       "grammar": "git_rebase",
-      "blob_sha256": "2035c9d0444b230cb6c5848f5a18de855feac7394302a7f1d94681ed468d2acb",
+      "blob_sha256": "34be1a9ab936bf87d07ec16b5609897671d0f71cb42aa82f3f370b919963c84e",
       "states": 28,
       "token_count": 10,
       "symbol_count": 20,
@@ -6646,7 +6646,7 @@
     },
     {
       "grammar": "matlab",
-      "blob_sha256": "ff3220ac992d281de156b9bd90e0a04e7f8d7015feaf6c356fdb973f15bb434e",
+      "blob_sha256": "974b21783221605727dc974e5a0b3fff9ee475cee492c382e0066fbb1372b5c9",
       "states": 2644,
       "token_count": 96,
       "symbol_count": 227,
@@ -7834,7 +7834,7 @@
     },
     {
       "grammar": "prisma",
-      "blob_sha256": "b42dbaed4782ba5ea8f2fd7715062f89f33738faaafebb3cebf003a0f0396ad6",
+      "blob_sha256": "bb7b343b147928e1fbb39c7a4be64e5e7d6f471b07b2cf14dcdfb615dc666418",
       "states": 223,
       "token_count": 50,
       "symbol_count": 77,
@@ -9022,7 +9022,7 @@
     },
     {
       "grammar": "scheme",
-      "blob_sha256": "79802f112fbdd405a0237eb7e484a95ae4f8fd608b17859c968b2aba38db4b23",
+      "blob_sha256": "661155749b7b40dcdec8c52bacaf100f582fb7684a464723ab9225fcabf83a7d",
       "states": 143,
       "token_count": 33,
       "symbol_count": 56,
@@ -10264,7 +10264,7 @@
     },
     {
       "grammar": "twig",
-      "blob_sha256": "679be5b56b5ccd665e4233cfbf1256b56bc7b8984be1c40e13872c7dbd3d0a1a",
+      "blob_sha256": "e9f7821ba99cb57a1b3c1b3a79848143797fd6846c6009f3489c8a62a221f721",
       "states": 558,
       "token_count": 88,
       "symbol_count": 147,
