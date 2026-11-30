@@ -8,14 +8,23 @@ package cgoharness
 
 typedef struct TSLanguage TSLanguage;
 typedef uint16_t TSSymbol;
+typedef uint16_t TSStateId;
+typedef struct {
+  uint16_t lex_state;
+  uint16_t external_lex_state;
+  uint16_t reserved_word_set_id;
+} TSLexerMode;
 
 // The tree-sitter runtime is linked into the test binary by the Go binding;
-// these are its public language API entry points (tree_sitter/api.h).
+// these are its public language API entry points (tree_sitter/api.h) plus
+// ts_language_lex_mode_for_state from language.c.
 extern const TSSymbol *ts_language_supertypes(const TSLanguage *self, uint32_t *length);
 extern const TSSymbol *ts_language_subtypes(const TSLanguage *self, TSSymbol supertype, uint32_t *length);
 extern const char *ts_language_symbol_name(const TSLanguage *self, TSSymbol symbol);
 extern int ts_language_symbol_type(const TSLanguage *self, TSSymbol symbol);
 extern uint32_t ts_language_abi_version(const TSLanguage *self);
+extern uint32_t ts_language_state_count(const TSLanguage *self);
+extern TSLexerMode ts_language_lex_mode_for_state(const TSLanguage *self, TSStateId state);
 */
 import "C"
 
@@ -38,6 +47,18 @@ func cOracleSymbolLabel(lang unsafe.Pointer, symbol uint16) string {
 // cOracleABIVersion returns the ABI version the C grammar was generated at.
 func cOracleABIVersion(lang unsafe.Pointer) uint32 {
 	return uint32(C.ts_language_abi_version((*C.TSLanguage)(lang)))
+}
+
+// cOracleStateCount returns ts_language_state_count(lang).
+func cOracleStateCount(lang unsafe.Pointer) uint32 {
+	return uint32(C.ts_language_state_count((*C.TSLanguage)(lang)))
+}
+
+// cOracleLexModeForState returns (lex_state, external_lex_state) from pinned C's
+// ts_language_lex_mode_for_state(lang, state).
+func cOracleLexModeForState(lang unsafe.Pointer, state uint16) (lexState, externalLexState uint16) {
+	m := C.ts_language_lex_mode_for_state((*C.TSLanguage)(lang), C.TSStateId(state))
+	return uint16(m.lex_state), uint16(m.external_lex_state)
 }
 
 // cOracleSupertypeMap returns the C runtime's supertype map: each supertype
