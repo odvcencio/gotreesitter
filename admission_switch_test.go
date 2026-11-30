@@ -3870,6 +3870,176 @@ func TestCcoreViewsQueryOracle(t *testing.T) {
 	}
 }
 
+// TestCcoreMaterializedQueryRangeAndSubnodeParity verifies that materialized
+// ccore trees (CcoreTestEager) walk their linked core CST for QueryCursor so
+// ranged rootless patterns match lazy views and C (C/query.c:3985-3996),
+// preserve existing *Node pointer identity, handle non-root Exec, stay in sync
+// across Tree.Edit, and fall back cleanly after Node.Edit releases the core
+// tree.
+func TestCcoreMaterializedQueryRangeAndSubnodeParity(t *testing.T) {
+	defer ccoreCertifyAll()()
+	samples := ccoreOracleSamples(t)
+	entry := grammars.DetectLanguageByName("nushell")
+	src := samples["nushell"]
+	if entry == nil || len(src) == 0 || entry.Language() == nil {
+		t.Fatal("nushell sample or grammar unavailable")
+	}
+	lang := entry.Language()
+	q, err := gts.NewQuery(entry.HighlightQuery, lang)
+	if err != nil {
+		t.Fatalf("compile nushell highlights: %v", err)
+	}
+	collect := func(root *gts.Node, start, end uint32, useRange bool) ([]gts.QueryMatch, []ccoreQueryMatch) {
+		cur := q.Exec(root, lang, src)
+		if useRange {
+			cur.SetByteRange(start, end)
+		}
+		var matches []gts.QueryMatch
+		for {
+			m, ok := cur.NextMatch()
+			if !ok {
+				break
+			}
+			matches = append(matches, m)
+		}
+		recs, _ := ccoreQueryRecords(matches, lang)
+		return matches, recs
+	}
+	hasAncestor := func(n, anc *gts.Node) bool {
+		for cur := n; cur != nil; cur = cur.Parent() {
+			if cur == anc {
+				return true
+			}
+		}
+		return false
+	}
+
+	t.Run("range_and_pointer_identity", func(t *testing.T) {
+		view, eager := ccoreConsumerTree(t, lang, src)
+		if view == nil {
+			t.Fatal("nushell route declined")
+		}
+		defer view.Release()
+		defer eager.Release()
+
+		start, end := uint32(len(src)/3), uint32(2*len(src)/3)
+		_, vr := collect(view.RootNode(), start, end, true)
+		em, er := collect(eager.RootNode(), start, end, true)
+		if !reflect.DeepEqual(vr, er) {
+			t.Fatalf("ranged rootless query mismatch: view=%d matches eager=%d matches", len(vr), len(er))
+		}
+		if len(em) == 0 {
+			t.Fatal("expected non-empty ranged matches")
+		}
+		for _, m := range em {
+			for _, cap := range m.Captures {
+				if cap.Node == nil || !hasAncestor(cap.Node, eager.RootNode()) {
+					t.Fatalf("captured node %v does not belong to eager root", cap.Node)
+				}
+			}
+		}
+	})
+
+	t.Run("subnode_exec", func(t *testing.T) {
+		view, eager := ccoreConsumerTree(t, lang, src)
+		if view == nil {
+			t.Fatal("nushell route declined")
+		}
+		defer view.Release()
+		defer eager.Release()
+
+		var vSub, eSub *gts.Node
+		for i := 0; i < eager.RootNode().ChildCount(); i++ {
+			c := eager.RootNode().Child(i)
+			if c.ChildCount() > 0 && c.EndByte()-c.StartByte() > 100 {
+				vSub = view.RootNode().Child(i)
+				eSub = c
+				break
+			}
+		}
+		if vSub == nil || eSub == nil {
+			t.Fatal("no suitable subnode found")
+		}
+		mid := eSub.StartByte() + (eSub.EndByte()-eSub.StartByte())/2
+		_, vr := collect(vSub, eSub.StartByte(), mid, true)
+		em, er := collect(eSub, eSub.StartByte(), mid, true)
+		if !reflect.DeepEqual(vr, er) {
+			t.Fatalf("subnode ranged query mismatch: view=%d eager=%d", len(vr), len(er))
+		}
+		if len(em) == 0 {
+			t.Fatal("expected non-empty subnode matches")
+		}
+		for _, m := range em {
+			for _, cap := range m.Captures {
+				if cap.Node == nil || !hasAncestor(cap.Node, eSub) {
+					t.Fatalf("subnode captured node %v does not descend from %v", cap.Node, eSub)
+				}
+			}
+		}
+	})
+
+	t.Run("tree_edit_and_node_edit", func(t *testing.T) {
+		view, eager := ccoreConsumerTree(t, lang, src)
+		if view == nil {
+			t.Fatal("nushell route declined")
+		}
+		defer view.Release()
+		defer eager.Release()
+
+		edit := gts.InputEdit{
+			StartByte:   0,
+			OldEndByte:  0,
+			NewEndByte:  10,
+			StartPoint:  gts.Point{Row: 0, Column: 0},
+			OldEndPoint: gts.Point{Row: 0, Column: 0},
+			NewEndPoint: gts.Point{Row: 0, Column: 10},
+		}
+		view.Edit(edit)
+		eager.Edit(edit)
+		start, end := uint32(len(src)/3)+10, uint32(2*len(src)/3)+10
+		_, vr := collect(view.RootNode(), start, end, true)
+		_, er := collect(eager.RootNode(), start, end, true)
+		if !reflect.DeepEqual(vr, er) {
+			t.Fatalf("post-Tree.Edit ranged query mismatch: view=%d eager=%d", len(vr), len(er))
+		}
+
+		// Node.Edit mutates materialized nodes without editing the core tree, so
+		// it must drop the core link and fall back to the edited *Node spans.
+		view2, eager2 := ccoreConsumerTree(t, lang, src)
+		if view2 == nil {
+			t.Fatal("nushell route declined")
+		}
+		defer view2.Release()
+		defer eager2.Release()
+
+		first := eager2.RootNode().Child(0)
+		oldStart, oldEnd := first.StartByte(), first.EndByte()
+		shift := uint32(10000)
+		nodeEdit := gts.InputEdit{
+			StartByte:   0,
+			OldEndByte:  0,
+			NewEndByte:  shift,
+			StartPoint:  gts.Point{Row: 0, Column: 0},
+			OldEndPoint: gts.Point{Row: 0, Column: 0},
+			NewEndPoint: gts.Point{Row: 0, Column: shift},
+		}
+		eager2.RootNode().Edit(nodeEdit)
+		if gotStart := eager2.RootNode().Child(0).StartByte(); gotStart != oldStart+shift {
+			t.Fatalf("Node.Edit did not shift child start: got %d want %d", gotStart, oldStart+shift)
+		}
+		// Querying the pre-edit range [oldStart, oldEnd) must return 0 matches,
+		// while querying the shifted range must find the shifted child's captures.
+		_, preRecs := collect(eager2.RootNode(), oldStart, oldEnd, true)
+		if len(preRecs) != 0 {
+			t.Fatalf("post-Node.Edit query on pre-edit range [%d,%d) returned %d stale matches", oldStart, oldEnd, len(preRecs))
+		}
+		_, postRecs := collect(eager2.RootNode(), oldStart+shift, oldEnd+shift, true)
+		if len(postRecs) == 0 {
+			t.Fatalf("post-Node.Edit query on shifted range [%d,%d) returned 0 matches", oldStart+shift, oldEnd+shift)
+		}
+	})
+}
+
 // TestCcoreViewsEditSessions checks that Tree.Edit on a tree
 // with only the root view leaves a root equal to the eager conversion of the edited core
 // tree, converts nothing, and the reparse equals a fresh parse and passes the oracle.

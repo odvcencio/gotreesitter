@@ -5507,6 +5507,8 @@ func (n *Node) Edit(edit InputEdit) {
 		} else {
 			views.materialize()
 		}
+	} else if n.ownerArena != nil && n.ownerArena.ccore != nil {
+		n.ownerArena.ccore.releaseCore()
 	}
 	if root := nodeEditRoot(n); root != nil {
 		editNode(root, edit)

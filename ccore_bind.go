@@ -5007,13 +5007,24 @@ func ccoreQueryLanguageFor(lang *Language) (*query.Language, [32]uint16, bool) {
 			superEntries[i] = uint16(s)
 		}
 	}
+	symbolNames := lang.SymbolNames
+	for i, name := range lang.SymbolNames {
+		if strings.Contains(name, `\?`) {
+			symbolNames = make([]string, len(lang.SymbolNames))
+			copy(symbolNames, lang.SymbolNames[:i])
+			for j := i; j < len(lang.SymbolNames); j++ {
+				symbolNames[j] = unescapePunctuationSymbolName(lang.SymbolNames[j])
+			}
+			break
+		}
+	}
 	ql := &query.Language{
 		ABIVersion:          lang.LanguageVersion,
 		SymbolCount:         lang.SymbolCount,
 		TokenCount:          lang.TokenCount,
 		StateCount:          lang.StateCount,
 		FieldCount:          lang.FieldCount,
-		SymbolNames:         lang.SymbolNames,
+		SymbolNames:         symbolNames,
 		SymbolMetadata:      meta,
 		FieldNames:          lang.FieldNames,
 		NonTerminalAliasMap: ntAlias,
@@ -5354,6 +5365,7 @@ type ccoreNodeResolveCache struct {
 	parentNode *Node
 	parentVal  ccore.Node
 	parentEnd  uint32
+	rd         ccore.NodeReader
 }
 
 // queryStartNode rebuilds the exact ccore.Node identity (including List, Slot,
@@ -5397,15 +5409,22 @@ func (v *ccoreViews) queryStartNode(n *Node) (ccore.Node, bool) {
 // walking the raw ccore.Store subtree (which balances repeated siblings in
 // O(log N) depth) and populates exact Alias, Mask, and Ordinal on every node.
 func (v *ccoreViews) descendPath(cur ccore.Node, target ccore.Node, targetEnd uint32, mask uint32, visOrdinal uint32, out *[]ccore.Node) bool {
-	s := v.rd.S
+	return ccoreDescendPath(v.rd, cur, target, targetEnd, mask, visOrdinal, out)
+}
+
+// ccoreDescendPath finds the exact visible-node chain from cur down to target
+// over rd (C/tree_cursor.c visible-child order with exact Alias, Mask, and
+// Ordinal on every node).
+func ccoreDescendPath(rd ccore.NodeReader, cur ccore.Node, target ccore.Node, targetEnd uint32, mask uint32, visOrdinal uint32, out *[]ccore.Node) bool {
+	s := rd.S
 	list, count := s.ChildSlots(cur.H)
 	if count == 0 {
 		return false
 	}
 	prod := s.ProductionID(cur.H)
 	var aliasSeq []ccore.Symbol
-	if prod != 0 && int(prod) < len(v.rd.T.Base.Alias) {
-		aliasSeq = v.rd.T.Base.Alias[prod]
+	if prod != 0 && int(prod) < len(rd.T.Base.Alias) {
+		aliasSeq = rd.T.Base.Alias[prod]
 	}
 	targetStart := target.Start.Bytes()
 	pos := cur.Start
@@ -5445,16 +5464,16 @@ func (v *ccoreViews) descendPath(cur ccore.Node, target ccore.Node, targetEnd ui
 				if ccoreSameNode(chNode, target) {
 					return true
 				}
-				if s.VisibleChildCount(ch) > 0 && v.descendPath(chNode, target, targetEnd, 0, 0, out) {
+				if s.VisibleChildCount(ch) > 0 && ccoreDescendPath(rd, chNode, target, targetEnd, 0, 0, out) {
 					return true
 				}
 				*out = (*out)[:mark]
 			} else if s.VisibleChildCount(ch) > 0 {
 				nextMask := mask
-				if sym := s.Symbol(ch); int(sym) < len(v.rd.T.SuperBit) {
-					nextMask |= v.rd.T.SuperBit[sym]
+				if sym := s.Symbol(ch); int(sym) < len(rd.T.SuperBit) {
+					nextMask |= rd.T.SuperBit[sym]
 				}
-				if v.descendPath(chNode, target, targetEnd, nextMask, vis, out) {
+				if ccoreDescendPath(rd, chNode, target, targetEnd, nextMask, vis, out) {
 					return true
 				}
 			}
@@ -5474,6 +5493,152 @@ func (v *ccoreViews) descendPath(cur ccore.Node, target ccore.Node, targetEnd ui
 		}
 	}
 	return false
+}
+
+// ccoreStartNodeForMaterialized resolves a materialized *Node that still has
+// an unbroken linked *ccore.Tree into its exact ccore.Node so ranged queries
+// walk the raw CST (including hidden repetition subtrees, C/query.c:3985-3996)
+// instead of the flattened visible tree.
+func ccoreStartNodeForMaterialized(n *Node, lang *Language) (ccore.NodeReader, ccore.Node, bool) {
+	if n == nil || lang == nil || n.ownerArena == nil || n.ownerArena.finalChildRefs {
+		return ccore.NodeReader{}, ccore.Node{}, false
+	}
+	st := n.ownerArena.ccore
+	if st == nil || st.ct == nil || st.ct.Released() || st.broken {
+		return ccore.NodeReader{}, ccore.Node{}, false
+	}
+	ccoreTablesMu.Lock()
+	lt := ccoreLanguageTablesForLocked(lang)
+	var nt *ccore.NodeTables
+	if st.tables == lt.base {
+		nt = ccoreNodeTablesForLocked(lang, lt)
+	}
+	ccoreTablesMu.Unlock()
+	if nt == nil {
+		return ccore.NodeReader{}, ccore.Node{}, false
+	}
+	rd := ccore.NewNodeReader(st.ct.Reader(), nt)
+	var idxBuf [64]uint32
+	path := idxBuf[:0]
+	root := n
+	for root.parent != nil {
+		parent := root.parent
+		if parent.ownerArena != n.ownerArena {
+			return ccore.NodeReader{}, ccore.Node{}, false
+		}
+		idx := -1
+		if ci := int(root.childIndex); ci >= 0 && ci < len(parent.children) && parent.children[ci] == root {
+			idx = ci
+		} else {
+			for i, ch := range parent.children {
+				if ch == root {
+					idx = i
+					break
+				}
+			}
+		}
+		if idx < 0 {
+			return ccore.NodeReader{}, ccore.Node{}, false
+		}
+		path = append(path, uint32(idx))
+		root = parent
+	}
+	val := rd.RootNode(st.ct.Root())
+	if val.Null() || rd.StartByte(val) != root.startByte || rd.EndByte(val) != root.endByte || Symbol(rd.Symbol(val)) != root.symbol {
+		return ccore.NodeReader{}, ccore.Node{}, false
+	}
+	for i := len(path) - 1; i >= 0; i-- {
+		next, ok := rd.Child(val, path[i])
+		if !ok || next.Null() {
+			return ccore.NodeReader{}, ccore.Node{}, false
+		}
+		val = next
+	}
+	if rd.StartByte(val) != n.startByte || rd.EndByte(val) != n.endByte || Symbol(rd.Symbol(val)) != n.symbol {
+		return ccore.NodeReader{}, ccore.Node{}, false
+	}
+	return rd, val, true
+}
+
+// ccoreResolveMaterializedNode maps a captured ccore.Node back to its existing
+// materialized *Node under startNode using the visible-child ordinals from
+// ccoreDescendPath.
+func ccoreResolveMaterializedNode(rd ccore.NodeReader, startNode *Node, startVal ccore.Node, target ccore.Node, cache *ccoreNodeResolveCache) *Node {
+	if target.H == 0 {
+		return nil
+	}
+	if ccoreSameNode(target, startVal) {
+		return startNode
+	}
+	targetStart := target.Start.Bytes()
+	targetEnd := rd.EndByte(target)
+
+	var stackBuf [64]ccore.Node
+	path := stackBuf[:0]
+	var baseNode *Node
+	var baseVal ccore.Node
+
+	if cache != nil && cache.parentNode != nil {
+		if ccoreSameNode(target, cache.parentVal) {
+			return cache.parentNode
+		}
+		if targetStart >= cache.parentVal.Start.Bytes() && targetEnd <= cache.parentEnd {
+			if ccoreDescendPath(rd, cache.parentVal, target, targetEnd, 0, 0, &path) {
+				baseNode = cache.parentNode
+				baseVal = cache.parentVal
+			}
+		}
+	}
+	if baseNode == nil {
+		path = path[:0]
+		if !ccoreDescendPath(rd, startVal, target, targetEnd, 0, 0, &path) {
+			return nil
+		}
+		baseNode = startNode
+		baseVal = startVal
+	}
+
+	parent := baseNode
+	parentVal := baseVal
+	var res *Node
+	for i := range path {
+		step := path[i]
+		idx := int(step.Ordinal)
+		if parent == nil || idx < 0 || idx >= len(parent.children) {
+			return nil
+		}
+		next := parent.children[idx]
+		if i+1 == len(path) {
+			res = next
+		} else {
+			parent = next
+			parentVal = step
+		}
+	}
+	if cache != nil && parent != nil {
+		cache.parentNode = parent
+		cache.parentVal = parentVal
+		cache.parentEnd = rd.EndByte(parentVal)
+	}
+	return res
+}
+
+func ccoreMaterializeExistingCaptures(
+	rd ccore.NodeReader,
+	cq *query.Query,
+	startNode *Node,
+	startVal ccore.Node,
+	srcCaps []query.NodeCapture,
+	cache *ccoreNodeResolveCache,
+	dst []QueryCapture,
+) []QueryCapture {
+	for _, c := range srcCaps {
+		dst = append(dst, QueryCapture{
+			Name: cq.CaptureNameForID(uint32(c.Index)),
+			Node: ccoreResolveMaterializedNode(rd, startNode, startVal, c.Node, cache),
+		})
+	}
+	return dst
 }
 
 // resolveNode returns the canonical public *Node header for target under
@@ -6109,6 +6274,31 @@ func (c *QueryCursor) initCoreIfEligible() bool {
 	if c.coreStartNode.ownerArena != nil && c.coreStartNode.ownerArena.finalChildRefs {
 		return fallback()
 	}
+	if rd, startVal, ok := ccoreStartNodeForMaterialized(c.coreStartNode, c.lang); ok {
+		cur := query.NewCursor()
+		if c.hasByteRange {
+			cur.SetByteRangeExact(c.startByte, c.endByte)
+		}
+		if c.hasPointRange {
+			cur.SetPointRangeExact(
+				query.Point{Row: c.startPoint.Row, Column: c.startPoint.Column},
+				query.Point{Row: c.endPoint.Row, Column: c.endPoint.Column},
+			)
+		}
+		if c.hasMaxStartDepth {
+			cur.SetMaxStartDepth(c.maxStartDepth)
+		}
+		if c.coreWorkBudgetExplicit && c.workBudget > 0 {
+			cur.SetWorkBudget(uint64(c.workBudget))
+		}
+		cur.Exec(cq, rd, startVal)
+		c.coreStartVal = startVal
+		c.coreQuery = cq
+		c.coreCursor = cur
+		c.coreCache.rd = rd
+		c.coreActive = true
+		return true
+	}
 	qLang, superByBit, hasSupers := ccoreQueryLanguageFor(c.lang)
 	if qLang == nil {
 		return fallback()
@@ -6144,6 +6334,21 @@ func (c *QueryCursor) nextMatchCore() (QueryMatch, bool) {
 	v := c.coreViews
 	cq := c.coreQuery
 	cur := c.coreCursor
+	var rd ccore.NodeReader
+	if v != nil {
+		if v.released.Load() {
+			c.done = true
+			return QueryMatch{}, false
+		}
+		rd = v.rd
+	} else {
+		st := c.coreStartNode.ownerArena.ccore
+		if st == nil || st.ct == nil || st.ct.Released() || st.broken {
+			c.done = true
+			return QueryMatch{}, false
+		}
+		rd = c.coreCache.rd
+	}
 	hasDisabledCaps := len(q.disabledCaptureName) > 0
 
 	for {
@@ -6161,7 +6366,7 @@ func (c *QueryCursor) nextMatchCore() (QueryMatch, bool) {
 		}
 		meta := &q.coreMeta[pi]
 		if meta.hasPredicates {
-			if !q.coreMatchesNonNodePredicates(pi, nm.Captures, v.rd, c.source) {
+			if !q.coreMatchesNonNodePredicates(pi, nm.Captures, rd, c.source) {
 				continue
 			}
 		}
@@ -6173,7 +6378,11 @@ func (c *QueryCursor) nextMatchCore() (QueryMatch, bool) {
 				c.coreCapSlab = make([]QueryCapture, 0, max(need, 64))
 			}
 			start := len(c.coreCapSlab)
-			c.coreCapSlab = v.materializeCaptures(cq, c.coreStartNode, c.coreStartVal, nm.Captures, &c.coreCache, c.coreCapSlab)
+			if v != nil {
+				c.coreCapSlab = v.materializeCaptures(cq, c.coreStartNode, c.coreStartVal, nm.Captures, &c.coreCache, c.coreCapSlab)
+			} else {
+				c.coreCapSlab = ccoreMaterializeExistingCaptures(rd, cq, c.coreStartNode, c.coreStartVal, nm.Captures, &c.coreCache, c.coreCapSlab)
+			}
 			caps = c.coreCapSlab[start:len(c.coreCapSlab):len(c.coreCapSlab)]
 		}
 
