@@ -17,5 +17,5 @@ import (
 var twigLexExact []byte
 
 func init() {
-	lexexact.Register(lexexact.MustHash("679be5b56b5ccd665e4233cfbf1256b56bc7b8984be1c40e13872c7dbd3d0a1a"), twigLexExact)
+	lexexact.Register(lexexact.MustHash("e9f7821ba99cb57a1b3c1b3a79848143797fd6846c6009f3489c8a62a221f721"), twigLexExact)
 }

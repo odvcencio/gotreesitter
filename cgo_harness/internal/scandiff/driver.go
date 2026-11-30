@@ -156,14 +156,6 @@ static void sd_drop_payload(sd_driver *d) {
   d->payload_made = 0;
 }
 
-// sd_poison fills and frees small heap chunks so that the next small allocation reuses one of them.
-static void sd_poison(int n) {
-  void *p[256];
-  if (n > 256) n = 256;
-  for (int i = 0; i < n; i++) { p[i] = malloc(8); if (p[i]) memset(p[i], 0xAB, 8); }
-  for (int i = 0; i < n; i++) free(p[i]);
-}
-
 static void sd_set_zero_payload(sd_driver *d, uint32_t n) { d->zero_payload = n; }
 
 static void sd_set_range(sd_driver *d, uint32_t sb, uint32_t sr, uint32_t sc, uint32_t eb, uint32_t er, uint32_t ec) {
@@ -371,10 +363,7 @@ func New(lang unsafe.Pointer, coverSO, coverName string) (*Driver, error) {
 var UninitializedCreate = map[string]struct {
 	Bytes int
 	Cite  string
-}{
-	// struct TreeSitterCMakeState is {unsigned level; enum TokenType token}; STATE_SIZE is 8 (scanner.c:16-21).
-	"cmake": {Bytes: 8, Cite: "tree-sitter-cmake src/scanner.c:108-110"},
-}
+}{}
 
 // ZeroPayloadAfterCreate clears the payload right after create() when the grammar name is in
 // UninitializedCreate. It reports the bytes cleared and the citation; ok is false for any other grammar.
@@ -386,10 +375,6 @@ func (x *Driver) ZeroPayloadAfterCreate(name string) (bytes int, cite string, ok
 	C.sd_set_zero_payload(x.d, C.uint32_t(e.Bytes))
 	return e.Bytes, e.Cite, true
 }
-
-// PoisonHeap fills and frees n small heap chunks (at most 256), so that the next small allocation reuses
-// one. A self-test uses it to show what an uninitialized create() reads.
-func PoisonHeap(n int) { C.sd_poison(C.int(n)) }
 
 // LangName is the name the grammar reports (ABI 15), used for the exported symbols.
 func (x *Driver) LangName() string {

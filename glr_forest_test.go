@@ -220,6 +220,31 @@ func TestReduceOverForestForkedTopWithForkedPredecessorChildCount2(t *testing.T)
 	}
 }
 
+func TestForestReducerBoundsBufferedChildren(t *testing.T) {
+	var reducer forestReducer
+	children := make([]stackEntry, forestReducerMaxRetainedElements/2)
+	visits := 0
+	visit := func([]stackEntry, int, *gssForestNode, bool) { visits++ }
+
+	reducer.visit(children, 0, nil, false, "test", visit)
+	reducer.visit(children, 0, nil, false, "test", visit)
+	if reducer.capped || len(reducer.emitChildren) != forestReducerMaxRetainedElements {
+		t.Fatal("the reducer declined at the buffered-child limit")
+	}
+
+	reducer.visit(children[:1], 0, nil, false, "test", visit)
+	if !reducer.capped || reducer.capReason != "reduce-scratch-cap" {
+		t.Fatalf("buffered another child past the limit, decline reason %q", reducer.capReason)
+	}
+	if len(reducer.emitChildren) != forestReducerMaxRetainedElements {
+		t.Fatal("the over-budget child reached the buffer")
+	}
+	reducer.flushVisits(visit)
+	if visits != 0 {
+		t.Fatalf("flushed %d paths from an incomplete reduction", visits)
+	}
+}
+
 func TestReduceOverForestVisitorMutationDoesNotCorruptEnumeration(t *testing.T) {
 	n0 := &gssForestNode{state: 0}
 	n1 := &gssForestNode{state: 1, links: []gssLink{

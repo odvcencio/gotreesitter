@@ -17,5 +17,5 @@ import (
 var glslLexExact []byte
 
 func init() {
-	lexexact.Register(lexexact.MustHash("6a1e246dec6015d4b5775e9fb4889b526e403088f59eb03d13a9597e78cc40a7"), glslLexExact)
+	lexexact.Register(lexexact.MustHash("b07bca99d5184ccada01bf5f82f5f8261d1b3c9cc0db395447d0296f6bf1553b"), glslLexExact)
 }
