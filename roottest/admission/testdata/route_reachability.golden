@@ -177,10 +177,10 @@ c_sharp	parser_parse_cancelled_before_start	core:fresh
 c_sharp	parser_incremental_clean_edit	core:incr
 c_sharp	parser_incremental_with_old_tree_option	core:incr
 c_sharp	parser_incremental_token_source	legacy:-
-c_sharp	parser_incremental_edit_to_error	core:fresh<result_has_error
-c_sharp	parser_incremental_edit_from_error	core:fresh<old_has_error
+c_sharp	parser_incremental_edit_to_error	core:incr
+c_sharp	parser_incremental_edit_from_error	core:incr
 c_sharp	parser_included_ranges_parse	core:fresh
-c_sharp	parser_included_ranges_incremental	core:fresh<old_has_error
+c_sharp	parser_included_ranges_incremental	core:incr
 c_sharp	lang_entry_parse	core:fresh
 c_sharp	lang_entry_parse_context	core:fresh
 c_sharp	highlighter_highlight	core:fresh
