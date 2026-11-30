@@ -17,7 +17,7 @@ Verify freshness with `go run ./cmd/grammardashboard -check`, regenerate with
 | Certified long-tail (101–206) | 24 / 106 | 22.6% | `grammars/grammar_blobs/*.bin` |
 | Certified Tier 1 ownership set | 30 / 30 | 100.0% | [`grammars/grammar_ownership.go`](../grammars/grammar_ownership.go) |
 | Legacy-only grammars | 108 / 206 | 52.4% | uncertified blobs |
-| Blob freshness | 25 fresh ts2go, 4 own, 177 stale | 14.1% not stale | [`cmd/ts2go/testdata/blob_freshness_allowlist.txt`](../cmd/ts2go/testdata/blob_freshness_allowlist.txt) |
+| Blob freshness | 26 fresh ts2go, 4 own, 176 stale | 14.6% not stale | [`cmd/ts2go/testdata/blob_freshness_allowlist.txt`](../cmd/ts2go/testdata/blob_freshness_allowlist.txt) |
 | Ownership custody | 4 own, 0 lead, 202 mirror | 30 Tier 1 | [`grammars/grammar_ownership.go`](../grammars/grammar_ownership.go) |
 | Certified route reachability (26 entry points) | 1501 core, 941 legacy, 106 skip | 58.9% core | [`roottest/admission/testdata/route_reachability.golden`](../roottest/admission/testdata/route_reachability.golden) |
 
@@ -140,7 +140,7 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `haskell` | top-50 (#35) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 18/8/0 | stale: ABI,CPOL,CREC,ELS,EOFACC,NTAM,SYMNAME | `fcfc8794bca4` |
 | `haxe` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner | default | - | 11/9/6 | stale: ABI,CREC,ELS,EOFACC,NTAM | `eb39b273148a` |
 | `hcl` | top-50 (#31) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner | default | - | 16/10/0 | stale: ABI,CPOL,CREC,ELS,EOFACC | `ad180aa164b2` |
-| `heex` | top-100 (#85) | mirror | legacy | - | - | - | - | stale: ABI,CREC,EOFACC,NTAM | `2d47af7b1409` |
+| `heex` | top-100 (#85) | mirror | legacy | - | - | - | - | fresh | `b0538d309614` |
 | `hlsl` | top-100 (#64) | mirror | legacy | - | - | - | - | stale: ABI,CREC,ELS,EOFACC,NTAM | `28eaea578abb` |
 | `html` | top-50 (#11) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner | default | - | 16/10/0 | stale: ABI,CREC,ELS,EOFACC | `76d3d788ec44` |
 | `http` | tail | mirror | legacy | - | - | - | - | stale: ABI,CPOL,CREC,EOFACC,NTAM,STRUCT | `332d50a15b3f` |
