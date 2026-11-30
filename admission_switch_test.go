@@ -4828,6 +4828,37 @@ func gradSafetyStatus(failed, na int) string {
 	return "pass"
 }
 
+// gradSafetyNeedsScannerFallback reports whether scanner-panics should retry
+// with testdata/graduation_scanner_inputs/<language>. It triggers whenever the
+// present engine never reached the external scanner on the default sample
+// (whether the core also missed it, like Racket, or only the core reached it
+// during error recovery on a non-language sample, like Doxygen). If the
+// present engine reached the scanner and the core did not, fallback is not
+// used so a core bug that skips scanning still reports na.
+func gradSafetyNeedsScannerFallback(routeCalls, presentCalls int32) bool {
+	return presentCalls == 0
+}
+
+func TestGraduationSafetyNeedsScannerFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		routeCalls   int32
+		presentCalls int32
+		want         bool
+	}{
+		{"neither path reached scanner", 0, 0, true},
+		{"core reached scanner during recovery, present did not", 1, 0, true},
+		{"present reached scanner, core missed it", 0, 1, false},
+		{"both paths reached scanner", 1, 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := gradSafetyNeedsScannerFallback(tc.routeCalls, tc.presentCalls); got != tc.want {
+				t.Fatalf("gradSafetyNeedsScannerFallback(%d, %d) = %v, want %v", tc.routeCalls, tc.presentCalls, got, tc.want)
+			}
+		})
+	}
+}
+
 // gradSafetyStopOK reports whether a stop-control check in TestGraduationSafety
 // passed. The core serves stops directly (served > 0, no declines) with the
 // matching stop reason. Under memory-budget, a core that fits within the 1 MiB
@@ -5254,10 +5285,12 @@ func TestGraduationSafety(t *testing.T) {
 		inputName := name
 		routed, routeCalls, declines := outcome(true, small)
 		present, presentCalls, _ := outcome(false, small)
-		// Some samples never reach the scanner (Racket's has no here-string). An
-		// input under testdata/graduation_scanner_inputs then gives the check a
-		// text that does.
-		if routeCalls == 0 && presentCalls == 0 {
+		// Some samples never reach the scanner in the present engine (Racket's
+		// has no here-string; Doxygen's r4 fixture is a C++ header where only
+		// the core reaches the scanner during error recovery). An input under
+		// testdata/graduation_scanner_inputs then gives the check a text that
+		// exercises both paths.
+		if gradSafetyNeedsScannerFallback(routeCalls, presentCalls) {
 			scanPath := filepath.Join("testdata", "graduation_scanner_inputs", name)
 			if extra, err := os.ReadFile(scanPath); err == nil {
 				inputName = scanPath

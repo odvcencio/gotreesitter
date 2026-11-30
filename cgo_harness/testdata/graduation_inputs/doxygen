@@ -1,0 +1,17 @@
+/*! \brief Compute a bounded metric value for a service entry.
+ *
+@@repeat
+ * @param[in]  baseValue   The initial metric value before adjustment.
+ * @param[in]  extraOffset The additional offset applied to the metric.
+ * @param[out] dest        The output slot receiving the computed total.
+ * @see computeMetric(), formatEntry()
+ * @return The adjusted metric value or baseValue when non-positive.
+ ```cpp
+ int adjusted = baseValue + extraOffset;
+ return adjusted > 0 ? adjusted * 2 : baseValue;
+ ```
+ @code{.c}
+ int total = baseValue + extraOffset;
+ @endcode
+@@end
+ */
