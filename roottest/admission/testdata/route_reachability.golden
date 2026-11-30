@@ -2517,10 +2517,10 @@ tsx	parser_parse_cancelled_before_start	legacy:stop_cancelled
 tsx	parser_incremental_clean_edit	core:incr
 tsx	parser_incremental_with_old_tree_option	core:incr
 tsx	parser_incremental_token_source	legacy:-
-tsx	parser_incremental_edit_to_error	core:fresh<result_has_error
-tsx	parser_incremental_edit_from_error	core:fresh<old_has_error
+tsx	parser_incremental_edit_to_error	core:incr
+tsx	parser_incremental_edit_from_error	core:incr
 tsx	parser_included_ranges_parse	core:fresh
-tsx	parser_included_ranges_incremental	core:fresh<old_has_error
+tsx	parser_included_ranges_incremental	core:incr
 tsx	lang_entry_parse	core:fresh
 tsx	lang_entry_parse_context	core:fresh
 tsx	highlighter_highlight	core:fresh
