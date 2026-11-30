@@ -4,6 +4,10 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"sync"
+
+	"github.com/odvcencio/gotreesitter/internal/ccore"
+	"github.com/odvcencio/gotreesitter/internal/query"
 )
 
 // Query holds compiled patterns parsed from a tree-sitter .scm query file.
@@ -32,6 +36,13 @@ type Query struct {
 
 	disabledPatternIdx  map[int]struct{}
 	disabledCaptureName map[string]struct{}
+
+	source    string
+	lang      *Language
+	coreOnce  sync.Once
+	coreQuery *query.Query
+	coreMeta  []corePatternMeta
+	coreOK    bool
 }
 
 // Pattern is a single top-level S-expression pattern in a query.
@@ -348,6 +359,18 @@ type QueryCursor struct {
 	hasMaxStartDepth bool
 	maxStartDepth    uint32
 
+	coreViews              *ccoreViews
+	coreStartNode          *Node
+	coreStartVal           ccore.Node
+	coreQuery              *query.Query
+	coreCursor             *query.Cursor
+	coreNodeCursor         *rootNodeQueryCursor
+	coreCache              ccoreNodeResolveCache
+	coreCapSlab            []QueryCapture
+	coreInitDone           bool
+	coreActive             bool
+	coreWorkBudgetExplicit bool
+
 	done bool
 }
 
@@ -365,7 +388,9 @@ type queryExecBuffer struct {
 	readerWorklist []queryReaderWorkItem[*Node]
 	// order holds the buffers that reorder a pattern's matches; it is nil
 	// until a pattern's matches first need reordering.
-	order *queryOrderScratch[*Node, QueryCapture]
+	order          *queryOrderScratch[*Node, QueryCapture]
+	coreCursor     *query.Cursor
+	coreNodeCursor *rootNodeQueryCursor
 }
 
 // NewQuery compiles query source (tree-sitter .scm format) against a language.
@@ -396,6 +421,8 @@ func NewQueryWithOptions(source string, lang *Language, opts ...QueryOption) (*Q
 		lang:  lang,
 		q: &Query{
 			captures: []string{},
+			source:   source,
+			lang:     lang,
 		},
 	}
 	if err := p.parse(); err != nil {
@@ -448,15 +475,16 @@ func (q *Query) ExecuteNode(node *Node, lang *Language, source []byte) []QueryMa
 // Exec creates a streaming cursor over matches rooted at node.
 func (q *Query) Exec(node *Node, lang *Language, source []byte) *QueryCursor {
 	c := &QueryCursor{
-		query:      q,
-		lang:       lang,
-		source:     source,
-		workBudget: defaultQueryMatchWorkBudget,
+		query:         q,
+		lang:          lang,
+		source:        source,
+		workBudget:    defaultQueryMatchWorkBudget,
+		coreStartNode: node,
 	}
 	if node != nil {
-		// Pre-size the worklist for typical tree depth (avoids early growths).
-		c.worklist = make([]queryCursorWorkItem, 1, 32)
-		c.worklist[0] = queryCursorWorkItem{node: node, childIdx: -1, depth: 0}
+		if v := ccoreViewsOf(node); v != nil && !v.released.Load() && v.lang == lang {
+			c.coreViews = v
+		}
 	}
 	return c
 }
@@ -480,6 +508,12 @@ func (c *QueryCursor) setByteRangeExact(startByte, endByte uint32) bool {
 	c.hasByteRange = true
 	c.startByte = startByte
 	c.endByte = endByte
+	if c.coreCursor != nil {
+		c.coreCursor.SetByteRangeExact(startByte, endByte)
+	}
+	if c.coreNodeCursor != nil {
+		c.coreNodeCursor.SetByteRangeExact(startByte, endByte)
+	}
 	return true
 }
 
@@ -497,6 +531,18 @@ func (c *QueryCursor) setPointRangeExact(startPoint, endPoint Point) bool {
 	c.hasPointRange = true
 	c.startPoint = startPoint
 	c.endPoint = endPoint
+	if c.coreCursor != nil {
+		c.coreCursor.SetPointRangeExact(
+			query.Point{Row: startPoint.Row, Column: startPoint.Column},
+			query.Point{Row: endPoint.Row, Column: endPoint.Column},
+		)
+	}
+	if c.coreNodeCursor != nil {
+		c.coreNodeCursor.SetPointRangeExact(
+			query.Point{Row: startPoint.Row, Column: startPoint.Column},
+			query.Point{Row: endPoint.Row, Column: endPoint.Column},
+		)
+	}
 	return true
 }
 
@@ -553,6 +599,21 @@ func (c *QueryCursor) SetMatchWorkBudget(limit int) {
 		return
 	}
 	c.workBudget = limit
+	c.coreWorkBudgetExplicit = true
+	if c.coreCursor != nil {
+		if limit > 0 {
+			c.coreCursor.SetWorkBudget(uint64(limit))
+		} else {
+			c.coreCursor.SetWorkBudget(0)
+		}
+	}
+	if c.coreNodeCursor != nil {
+		if limit > 0 {
+			c.coreNodeCursor.SetWorkBudget(uint64(limit))
+		} else {
+			c.coreNodeCursor.SetWorkBudget(0)
+		}
+	}
 }
 
 // SetMaxStartDepth limits the depth at which new matches can begin.
@@ -563,6 +624,12 @@ func (c *QueryCursor) SetMaxStartDepth(depth uint32) {
 	}
 	c.hasMaxStartDepth = true
 	c.maxStartDepth = depth
+	if c.coreCursor != nil {
+		c.coreCursor.SetMaxStartDepth(depth)
+	}
+	if c.coreNodeCursor != nil {
+		c.coreNodeCursor.SetMaxStartDepth(depth)
+	}
 }
 
 func byteRangeIntersects(start, end, rangeStart, rangeEnd uint32) bool {
@@ -669,11 +736,22 @@ func (q *Query) executeNodeIntoBuffer(root *Node, lang *Language, source []byte,
 		return q.executeNode(root, lang, source)
 	}
 	buf.matches = buf.matches[:0]
+	if v := ccoreViewsOf(root); v != nil {
+		var ok bool
+		if buf.matches, buf.coreCursor, ok = v.executeQueryWithCursor(q, root, lang, source, buf.matches, buf.coreCursor); ok {
+			return buf.matches
+		}
+	}
 	if views, ok := nodeViews(root).(queryNodeViewBacking); ok {
 		if result, ok := views.executeQuery(q, root, lang, source, buf.matches); ok {
 			buf.matches = result
 			return result
 		}
+	}
+	if matches, nc, ok := q.executeNodesWithCursor(root, lang, source, buf.matches, buf.coreNodeCursor); ok {
+		buf.matches = matches
+		buf.coreNodeCursor = nc
+		return matches
 	}
 	buf.readerMatches, buf.readerWorklist, buf.order = executeQueryWithReader(
 		q, root, lang, source, publicQueryReader{}, buf.readerMatches, buf.readerWorklist, buf.order,
@@ -923,6 +1001,11 @@ func (c *QueryCursor) NextMatch() (QueryMatch, bool) {
 func (c *QueryCursor) nextMatchRaw() (QueryMatch, bool) {
 	if c == nil || c.done || c.query == nil || c.lang == nil {
 		return QueryMatch{}, false
+	}
+	if !c.coreInitDone || c.coreActive {
+		if c.initCoreIfEligible() {
+			return c.nextMatchCore()
+		}
 	}
 	if c.pendingMatchIdx < len(c.pendingMatches) {
 		m := c.pendingMatches[c.pendingMatchIdx]
@@ -1365,6 +1448,9 @@ func (q *Query) DisablePattern(patternIndex uint32) {
 		q.disabledPatternIdx = make(map[int]struct{})
 	}
 	q.disabledPatternIdx[idx] = struct{}{}
+	if q.coreQuery != nil {
+		q.coreQuery.DisablePattern(patternIndex)
+	}
 }
 
 func (q *Query) isCaptureDisabled(name string) bool {

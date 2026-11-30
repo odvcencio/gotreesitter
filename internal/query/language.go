@@ -216,6 +216,11 @@ func (l *Language) symbolMetadata(sym uint16) SymbolMetadata {
 	return SymbolMetadata{}
 }
 
+// PublicSymbol is C ts_language_public_symbol (C/language.c:228).
+func (l *Language) PublicSymbol(sym uint16) uint16 {
+	return l.publicSymbol(sym)
+}
+
 // publicSymbol is C ts_language_public_symbol (C/language.c:228).
 func (l *Language) publicSymbol(sym uint16) uint16 {
 	if sym == symError {

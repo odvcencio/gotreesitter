@@ -213,6 +213,16 @@ func TestCursorRangesAndLimitsValidation(t *testing.T) {
 	if !cur.SetByteRange(5, 0) || cur.includedRange.endByte != math.MaxUint32 {
 		t.Fatal("SetByteRange(5, 0) should set endByte=MaxUint32")
 	}
+	if !cur.SetByteRangeExact(0, 0) || cur.includedRange.startByte != 0 || cur.includedRange.endByte != 0 {
+		t.Fatal("SetByteRangeExact(0, 0) should preserve exact empty range [0,0)")
+	}
+	if cur.SetByteRangeExact(5, 4) {
+		t.Fatal("SetByteRangeExact(5, 4) should fail")
+	}
+	cur.SetWorkBudget(42)
+	if cur.workBudget != 42 {
+		t.Fatalf("workBudget = %d, want 42", cur.workBudget)
+	}
 	if cur.SetPointRange(Point{2, 0}, Point{1, 5}) {
 		t.Fatal("SetPointRange(2:0, 1:5) should fail")
 	}

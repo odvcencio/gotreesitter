@@ -203,6 +203,11 @@ func collectHighlightTiers(q *Query, tree *Tree) highlightTiers {
 	if q == nil || tree == nil {
 		return tiers
 	}
+	if v := ccoreViewsOf(tree.RootNode()); v != nil {
+		if _, ok := v.highlightMatches(q, tree.RootNode(), tree.Language(), tree.Source(), nil, &tiers, 0); ok {
+			return tiers
+		}
+	}
 	if matches := q.Execute(tree); len(matches) > 0 {
 		tiers.base = make([]HighlightRange, 0, len(matches)*2)
 		tiers.addMatches(q, matches, 0)

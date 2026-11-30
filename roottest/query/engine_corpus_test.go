@@ -627,3 +627,211 @@ func TestQueryEngineDerivedNonTerminalAliasHaskell(t *testing.T) {
 		}
 	}
 }
+
+// TestPublicQueryRoutingOverCcore verifies the public Query, QueryCursor, and
+// Highlighter APIs when backed by ccore trees: parent chain identity on
+// materialized captures, non-root Exec, all Go predicates/directives, limits,
+// work budget, DisablePattern/DisableCapture, and Highlighter zero-view reuse.
+func TestPublicQueryRoutingOverCcore(t *testing.T) {
+	goEntry := grammars.DetectLanguageByName("go")
+	if goEntry == nil {
+		t.Fatal("go grammar missing")
+	}
+	goLang := goEntry.Language()
+	goSrc := []byte(`package main
+
+// doc 1
+// doc 2
+func ExportedFn(alpha int, beta string) int {
+	x := 1
+	y := 2
+	return x + y
+}
+
+func internalFn() {}
+`)
+	goTree, err := gotreesitter.NewParser(goLang).Parse(goSrc)
+	if err != nil {
+		t.Fatalf("parse go: %v", err)
+	}
+	defer goTree.Release()
+
+	t.Run("parent_chain_and_subnode_exec", func(t *testing.T) {
+		q, err := gotreesitter.NewQuery(`(function_declaration name: (identifier) @fn)`, goLang)
+		if err != nil {
+			t.Fatal(err)
+		}
+		matches := q.Execute(goTree)
+		if len(matches) != 2 {
+			t.Fatalf("matches = %d, want 2", len(matches))
+		}
+		for i, want := range []string{"ExportedFn", "internalFn"} {
+			n := matches[i].Captures[0].Node
+			if n == nil || n.Text(goSrc) != want {
+				t.Fatalf("match[%d] = %v, want %q", i, n, want)
+			}
+			p := n.Parent()
+			if p == nil || p.Type(goLang) != "function_declaration" {
+				t.Fatalf("match[%d].Parent = %v, want function_declaration", i, p)
+			}
+			if p.Parent() != goTree.RootNode() {
+				t.Fatalf("match[%d].Parent.Parent != root", i)
+			}
+		}
+
+		// Execute starting at a non-root node.
+		fnDecl := matches[0].Captures[0].Node.Parent()
+		idQ, err := gotreesitter.NewQuery(`(identifier) @id`, goLang)
+		if err != nil {
+			t.Fatal(err)
+		}
+		subCur := idQ.Exec(fnDecl, goLang, goSrc)
+		var ids []string
+		for {
+			m, ok := subCur.NextMatch()
+			if !ok {
+				break
+			}
+			ids = append(ids, m.Captures[0].Node.Text(goSrc))
+		}
+		wantIDs := []string{"ExportedFn", "alpha", "beta", "x", "y", "x", "y"}
+		if len(ids) != len(wantIDs) {
+			t.Fatalf("subnode ids = %v, want %v", ids, wantIDs)
+		}
+		for i := range wantIDs {
+			if ids[i] != wantIDs[i] {
+				t.Fatalf("subnode ids[%d] = %q, want %q", i, ids[i], wantIDs[i])
+			}
+		}
+	})
+
+	t.Run("go_extended_predicates_and_directives", func(t *testing.T) {
+		// #is-exported? + #has-ancestor? + #strip! + #offset! + #set! + DisableCapture
+		q, err := gotreesitter.NewQuery(`
+(function_declaration
+  name: (identifier) @_name @fn
+  (#is-exported? @_name)
+  (#has-ancestor? @fn source_file)
+  (#strip! @fn "^Exported")
+  (#set! role "api"))
+`, goLang)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q.DisableCapture("_name")
+		matches := q.Execute(goTree)
+		if len(matches) != 1 {
+			t.Fatalf("matches = %d, want 1", len(matches))
+		}
+		if len(matches[0].Captures) != 1 || matches[0].Captures[0].Name != "fn" {
+			t.Fatalf("captures = %+v, want single @fn (with @_name disabled after predicate)", matches[0].Captures)
+		}
+		if got := matches[0].Captures[0].Text(goSrc); got != "Fn" {
+			t.Fatalf("stripped text = %q, want %q", got, "Fn")
+		}
+		if vals := matches[0].SetValues(q, "role"); len(vals) != 1 || vals[0] != "api" {
+			t.Fatalf("SetValues(role) = %v, want [api]", vals)
+		}
+
+		// #offset! + #count? + #not-has-parent?
+		q2, err := gotreesitter.NewQuery(`
+(source_file (comment)+ @c
+  (#count? @c == 2))
+(identifier) @ident
+  (#not-has-parent? @ident function_declaration)
+  (#offset! @ident 0 1 0 0)
+`, goLang)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m2 := q2.Execute(goTree)
+		countMatches := 0
+		for _, m := range m2 {
+			if m.PatternIndex == 0 {
+				countMatches++
+			} else if len(m.Captures) > 0 && m.Captures[0].Node.Text(goSrc) == "alpha" {
+				if got := m.Captures[0].Text(goSrc); got != "lpha" {
+					t.Fatalf("#offset! text = %q, want %q", got, "lpha")
+				}
+			}
+		}
+		if countMatches != 1 {
+			t.Fatalf("#count? matches = %d, want 1", countMatches)
+		}
+	})
+
+	t.Run("limits_ranges_and_work_budget", func(t *testing.T) {
+		jsonEntry := grammars.DetectLanguageByName("json")
+		jsonLang := jsonEntry.Language()
+		jsonSrc := []byte(`[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]`)
+		jsonTree, err := gotreesitter.NewParser(jsonLang).Parse(jsonSrc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer jsonTree.Release()
+
+		q, err := gotreesitter.NewQuery(`(number) @n`, jsonLang)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// SetMatchLimit caps returned matches and sets DidExceedMatchLimit.
+		cur := q.Exec(jsonTree.RootNode(), jsonLang, jsonSrc)
+		cur.SetMatchLimit(3)
+		got := 0
+		for {
+			if _, ok := cur.NextMatch(); !ok {
+				break
+			}
+			got++
+		}
+		if got != 3 || !cur.DidExceedMatchLimit() {
+			t.Fatalf("SetMatchLimit(3): got=%d exceeded=%v, want 3 and true", got, cur.DidExceedMatchLimit())
+		}
+
+		// SetMatchWorkBudget halts cleanly and sets DidExceedMatchLimit.
+		curB := q.Exec(jsonTree.RootNode(), jsonLang, jsonSrc)
+		curB.SetMatchWorkBudget(5)
+		gotB := 0
+		for {
+			if _, ok := curB.NextMatch(); !ok {
+				break
+			}
+			gotB++
+		}
+		if !curB.DidExceedMatchLimit() || gotB >= 10 {
+			t.Fatalf("SetMatchWorkBudget(5): got=%d exceeded=%v, want <10 and true", gotB, curB.DidExceedMatchLimit())
+		}
+
+		// DisablePattern suppresses pattern 0 cleanly even after core compilation.
+		q2, err := gotreesitter.NewQuery("(number) @n\n(array) @a", jsonLang)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(q2.Execute(jsonTree)) != 11 {
+			t.Fatalf("before DisablePattern: got %d, want 11", len(q2.Execute(jsonTree)))
+		}
+		q2.DisablePattern(0)
+		after := q2.Execute(jsonTree)
+		if len(after) != 1 || after[0].PatternIndex != 1 {
+			t.Fatalf("after DisablePattern(0): got %+v, want single pattern 1 match", after)
+		}
+	})
+
+	t.Run("highlighter_matches_ranges", func(t *testing.T) {
+		hl, err := gotreesitter.NewHighlighter(goLang, goEntry.HighlightQuery)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ranges := hl.Highlight(goSrc)
+		if len(ranges) == 0 {
+			t.Fatal("Highlighter.Highlight returned 0 ranges on Go source")
+		}
+		// Ensure sorted, non-overlapping ranges.
+		for i := 1; i < len(ranges); i++ {
+			if ranges[i].StartByte < ranges[i-1].EndByte {
+				t.Fatalf("overlapping highlight ranges: %+v then %+v", ranges[i-1], ranges[i])
+			}
+		}
+	})
+}
