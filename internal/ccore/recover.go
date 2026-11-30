@@ -169,8 +169,7 @@ func (p *Parser) handleError(version int, lookahead Handle) {
 	previousCount := len(p.heads)
 	p.doAllPotentialReductions(version, 0)
 	versionCount := len(p.heads)
-	// C reads the version's position for ts_lexer_reset; without included
-	// ranges the missing token's padding is zero.
+	position := p.nodes[p.heads[version].node].position
 	didInsertMissing := false
 	leafSym := p.leafSymbol(lookahead)
 	for v := version; v < versionCount; {
@@ -186,11 +185,17 @@ func (p *Parser) handleError(version int, lookahead Handle) {
 				if len(e.Actions) == 0 || e.Actions[0].Type != ActionReduce {
 					continue
 				}
-				// ts_lexer_reset + ts_lexer_mark_end at the version's position:
-				// without included ranges the padding is zero.
+				// C/parser.c:1524-1526: ts_lexer_reset + ts_lexer_mark_end snaps
+				// the missing token's padding into the next included range when
+				// position lies outside any included range.
+				var padding Length
+				if len(p.includedRanges) > 0 {
+					cursor := newIncludedCursor(p.src, p.includedRanges, position)
+					padding = lenSub(cursor.markEnd(), position)
+				}
 				lookaheadBytes := p.totalSize(lookahead).bytes + p.lookaheadBytes(lookahead)
 				withMissing := p.copyVersion(v)
-				missingTree := p.newMissingLeaf(missing, state, Length{}, lookaheadBytes)
+				missingTree := p.newMissingLeaf(missing, state, padding, lookaheadBytes)
 				p.push(withMissing, missingTree, false, after)
 				if p.doAllPotentialReductions(withMissing, leafSym) {
 					if p.logf != nil {
