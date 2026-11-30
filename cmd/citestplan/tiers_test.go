@@ -33,9 +33,6 @@ const exhaustiveJobIf = "needs.exhaustive_parity_scope.outputs.run_code_ci == 't
 //	control    the scope job, the build gate, and the nightly failure issue
 var ciJobTiers = map[string]string{
 	"compile":                       "light",
-	"selected_store_admission":      "light",
-	"compact_admission_ratchet":     "light",
-	"phase0_tagged_suite":           "light",
 	"admission_route_equality_fuzz": "light",
 	"draft_focused_tests":           "light",
 	"draft-correctness":             "light",
@@ -62,7 +59,6 @@ var ciJobTiers = map[string]string{
 	"v1_edit_sessions":                   "heavy",
 	"wasm_cross_build":                   "heavy",
 	"wasm_tinygo_build":                  "heavy",
-	"compact-t3-oracle-cgo":              "heavy",
 	"merge-event-census-cgo":             "heavy",
 	"grammar-lock-stamp-receipts-cgo":    "heavy",
 	"ts2go_blob_freshness":               "heavy",

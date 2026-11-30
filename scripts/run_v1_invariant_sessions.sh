@@ -31,8 +31,8 @@ import hashlib, json, os, sys
 files = {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(Path('.').rglob('*.go')) if p.is_file()}
 Path(sys.argv[1]).write_text(json.dumps({'source_sha': os.environ.get('GTS_V1_SOURCE_SHA'), 'go_files': files}, sort_keys=True) + '\n')
 PYCODE
-go test -c -tags gts_parsercorephase0 -o "$evidence/root.test" . > "$evidence/root-build.log" 2>&1
-go build -tags gts_parsercorephase0 -o "$evidence/ledger" ./cmd/perfcounterledger > "$evidence/ledger-build.log" 2>&1
+go test -c -o "$evidence/root.test" . > "$evidence/root-build.log" 2>&1
+go build -o "$evidence/ledger" ./cmd/perfcounterledger > "$evidence/ledger-build.log" 2>&1
 "$evidence/ledger" --write --output "$evidence/counters.json" > "$evidence/counter-build.log" 2>&1
 python3 - "$evidence" <<'PYCODE'
 from pathlib import Path
@@ -43,17 +43,17 @@ languages = sorted({row['language'] for row in rows})
 reference = json.loads(Path('internal/benchfixtures/counter_ledger.json').read_text())['rows']
 expected_languages = {row['language'] for row in reference}
 assert set(languages) == expected_languages, 'generated ledger must cover every reviewed language'
-assert languages and len(rows) == 2 * len(languages)
+assert languages and len(rows) == len(languages)
 for language in languages:
     assert re.fullmatch(r'[a-zA-Z0-9_-]+', language), language
-    assert sorted(row['route'] for row in rows if row['language'] == language) == ['candidate', 'default'], language
+    assert [row['route'] for row in rows if row['language'] == language] == ['default'], language
 (out / 'languages.txt').write_text('\n'.join(languages) + '\n')
 PYCODE
 failed=0
-for route in 0 1; do
+for route in 0; do
   while IFS= read -r language; do
     log="invariant-${route}-${language}.log"
-    if GTS_ADMISSION_CANDIDATE="$route" GOTREESITTER_V1_INVARIANT_LANGUAGE="$language" \
+    if GOTREESITTER_V1_INVARIANT_LANGUAGE="$language" \
       "$evidence/root.test" -test.run '^TestV1InvariantGateR4EditSession$' \
       -test.count=1 -test.v -test.timeout=5m > "$evidence/$log" 2>&1; then
       status=0
@@ -74,7 +74,7 @@ out = Path(sys.argv[1])
 before = json.loads((out / 'source-before.json').read_text())
 after = {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(Path('.').rglob('*.go')) if p.is_file()}
 languages = (out / 'languages.txt').read_text().splitlines()
-expected = {(str(route), language) for route in [0, 1] for language in languages}
+expected = {('0', language) for language in languages}
 seen, passed, rejected = set(), [], []
 for row in (out / 'status.tsv').read_text().splitlines():
     route, language, code = row.split('\t')

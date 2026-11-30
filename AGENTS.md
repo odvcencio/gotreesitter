@@ -12,7 +12,6 @@ Contributors use `rg` and direct source reads, sign their commits, and put their
 gotreesitter is a tree-sitter runtime in pure Go, with no CGo. It loads the same grammars as the C runtime and aims for the same trees.
 
 - Put new engine work in `internal/ccore`.
-- Do not extend the compact scheduler (`internal/parsercorephase0` and the root `parsercore_phase0*.go` files).
 - Change the legacy engine only to fix a defect.
 
 [docs/v1-design.md](docs/v1-design.md) holds the gates that engine work must pass. Put status in PRs, not in this file.

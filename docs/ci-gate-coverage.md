@@ -66,9 +66,6 @@ when `build` does not bind a job's result.
 | `exhaustive_parity_scope` | both | every run | yes |  |
 | `build` | both | every run | is the gate |  |
 | `compile` | light | PR, push, manual run, nightly | yes |  |
-| `selected_store_admission` | light | PR, push, manual run, nightly | yes |  |
-| `compact_admission_ratchet` | light | PR, push, manual run, nightly | yes |  |
-| `phase0_tagged_suite` | light | PR, push, manual run, nightly | yes |  |
 | `admission_route_equality_fuzz` | light | PR, push, manual run, nightly | yes |  |
 | `draft_focused_tests` | light | PR, push, manual run, nightly | yes |  |
 | `parity_report` | light | PR, push, manual run, nightly | yes |  |
@@ -95,7 +92,6 @@ when `build` does not bind a job's result.
 | `v1_edit_sessions` | heavy | manual run | yes |  |
 | `wasm_cross_build` | heavy | PR with `ci:full`, manual run, nightly | yes |  |
 | `wasm_tinygo_build` | heavy | PR with `ci:full`, manual run, nightly | yes |  |
-| `compact-t3-oracle-cgo` | heavy | PR with `ci:full`, manual run, nightly | yes |  |
 | `merge-event-census-cgo` | heavy | PR with `ci:full`, manual run, nightly | yes |  |
 | `grammar-lock-stamp-receipts-cgo` | heavy | PR with `ci:full`, manual run, nightly | yes |  |
 | `ts2go_blob_freshness` | heavy | PR with `ci:full`, manual run, nightly | yes | a source cache miss fetches about 200 pinned grammars |

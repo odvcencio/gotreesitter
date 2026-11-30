@@ -76,17 +76,12 @@ GOT_PARSE_NODE_LIMIT_SCALE=3
 `GOT_PARSE_NODE_LIMIT_SCALE` is needed only for comparisons against older
 truncation-prone benchmark baselines. Keep it unset on current branches.
 
-## Parser core build tags
+## Diagnostic build tags
 
-- `gts_no_parsercorephase0` builds the emergency legacy parser path and
-  drops the phase0 compact core. CI builds and tests this configuration
-  directly.
-- `gts_parsercorephase0` and `gts_parsercorephase0_selectedstore_onepass`
-  select additional phase0 selected-store and admission behavior; see
-  [docs/compact-parser-maintenance.md](compact-parser-maintenance.md).
-- `gts_workcount` enables the optional GLR/GSS work-count instrumentation
-  used for perf attribution (`cgo_harness/attribution`). It is not part of the
-  default or CI-gated build.
+- `gts_workcount` enables the optional GLR/GSS work-count instrumentation.
+  It is not part of the default build.
+- `gts_merge_census` enables the GLR stack-merge event census used by
+  `merge-event-census-cgo`.
 
 See [.github/workflows/ci.yml](../.github/workflows/ci.yml) for the exact
 tag combinations CI builds and tests on every PR.
