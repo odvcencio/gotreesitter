@@ -17,5 +17,5 @@ import (
 var racketLexExact []byte
 
 func init() {
-	lexexact.Register(lexexact.MustHash("eda46ace213c5e9f6bf3fd1606efb5c490f380ad7c14fc323e289ab3d001a1e0"), racketLexExact)
+	lexexact.Register(lexexact.MustHash("cfabc837ec12b01dcb4c0208e0051ee36207f90a65188cfbb4927a9a60545974"), racketLexExact)
 }

@@ -2,7 +2,10 @@
 
 package grammarruntime
 
-import gotreesitter "github.com/odvcencio/gotreesitter"
+import (
+	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
+)
 
 // External token indexes for the gleam grammar. This is the external
 // index (the position of the token in the grammar's `externals: [...]`
@@ -53,6 +56,15 @@ var gleamExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(gleamExternalScannerSpec)
+	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls); no mode.
+	scanmode.RegisterScanner(GleamExternalScanner{}, nil, false, func(v any) (any, []byte, bool) {
+		s := v.(GleamExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(GleamExternalScanner), right.(GleamExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
 // GleamExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-gleam.
@@ -155,23 +167,18 @@ func scanGleamQuotedContent(lexer *gotreesitter.ExternalLexer, syms *[gleamToken
 }
 
 // scanGleamDocCommentContent consumes a single doc comment line until
-// newline (inclusive) or EOF.
+// newline (inclusive) or EOF. It ports the second branch of
+// tree_sitter_gleam_external_scanner_scan (C/src/scanner.c:30-43). C tests
+// lexer->eof(lexer), not lookahead == 0, so a NUL byte inside the comment is
+// ordinary content; AdvanceUntilNewline stops only at '\n' or the end of input.
 func scanGleamDocCommentContent(lexer *gotreesitter.ExternalLexer, syms *[gleamTokenCount]gotreesitter.Symbol) bool {
-	for {
-		ch := lexer.Lookahead()
-		if ch == 0 { // EOF
-			lexer.MarkEnd()
-			lexer.SetResultSymbol(syms[gleamTokDocCommentContent])
-			return true
-		}
-		if ch == '\n' {
-			lexer.Advance(false)
-			lexer.MarkEnd()
-			lexer.SetResultSymbol(syms[gleamTokDocCommentContent])
-			return true
-		}
+	lexer.AdvanceUntilNewline(false)
+	if lexer.Lookahead() == '\n' {
 		lexer.Advance(false)
 	}
+	lexer.MarkEnd()
+	lexer.SetResultSymbol(syms[gleamTokDocCommentContent])
+	return true
 }
 
 func gleamValid(validSymbols []bool, idx int) bool {

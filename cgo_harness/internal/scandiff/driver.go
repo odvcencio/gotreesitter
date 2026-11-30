@@ -224,7 +224,11 @@ static void sd_call(sd_driver *d, uint32_t off, uint32_t row, uint32_t col,
     return;
   }
   sd_phase = 1;
-  if (!d->payload_made) { d->payload = d->create(); if (d->payload && d->zero_payload) memset(d->payload, 0, d->zero_payload); d->payload_made = 1; }
+  if (!d->payload_made) {
+    d->payload = d->create();
+    if (d->payload && d->zero_payload) memset(d->payload, 0, d->zero_payload);
+    d->payload_made = 1;
+  }
   ts_lexer_start(&d->lexer);
   sd_phase = 2;
   // C passes data=NULL, length=0 when there is no previous external token.
