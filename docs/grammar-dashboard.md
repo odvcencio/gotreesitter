@@ -11,36 +11,36 @@ Verify freshness with `go run ./cmd/grammardashboard -check`, regenerate with
 
 | Measure | Value | Share | Source |
 | --- | --- | --- | --- |
-| Certified grammars (`internal/ccore`) | 98 / 206 | 47.6% | [`testdata/ccore_certificates.json`](../testdata/ccore_certificates.json) |
+| Certified grammars (`internal/ccore`) | 99 / 206 | 48.1% | [`testdata/ccore_certificates.json`](../testdata/ccore_certificates.json) |
 | Certified v1 top-50 | 50 / 50 | 100.0% | [`grammars/update_tier1_top50.txt`](../grammars/update_tier1_top50.txt) + [v1-design.md](v1-design.md#top-50-membership) |
-| Certified top-100 (minor-release cohort) | 74 / 100 | 74.0% | [roadmap.md](roadmap.md#the-top-100-for-the-next-minor-release) |
+| Certified top-100 (minor-release cohort) | 75 / 100 | 75.0% | [roadmap.md](roadmap.md#the-top-100-for-the-next-minor-release) |
 | Certified long-tail (101–206) | 24 / 106 | 22.6% | `grammars/grammar_blobs/*.bin` |
 | Certified Tier 1 ownership set | 30 / 30 | 100.0% | [`grammars/grammar_ownership.go`](../grammars/grammar_ownership.go) |
-| Legacy-only grammars | 108 / 206 | 52.4% | uncertified blobs |
+| Legacy-only grammars | 107 / 206 | 51.9% | uncertified blobs |
 | Blob freshness | 26 fresh ts2go, 4 own, 176 stale | 14.6% not stale | [`cmd/ts2go/testdata/blob_freshness_allowlist.txt`](../cmd/ts2go/testdata/blob_freshness_allowlist.txt) |
 | Ownership custody | 4 own, 0 lead, 202 mirror | 30 Tier 1 | [`grammars/grammar_ownership.go`](../grammars/grammar_ownership.go) |
-| Certified route reachability (26 entry points) | 1501 core, 941 legacy, 106 skip | 58.9% core | [`roottest/admission/testdata/route_reachability.golden`](../roottest/admission/testdata/route_reachability.golden) |
+| Certified route reachability (26 entry points) | 1518 core, 948 legacy, 108 skip | 59.0% core | [`roottest/admission/testdata/route_reachability.golden`](../roottest/admission/testdata/route_reachability.golden) |
 
 ## Certified modes, shortcuts, and providers
 
 | Capability | Certified grammars | Share of certified |
 | --- | --- | --- |
-| Mode `Fresh` | 98 | 100.0% |
-| Mode `Recover` | 98 | 100.0% |
-| Mode `Incr` | 98 | 100.0% |
-| Mode `Scanner` | 55 | 56.1% |
+| Mode `Fresh` | 99 | 100.0% |
+| Mode `Recover` | 99 | 100.0% |
+| Mode `Incr` | 99 | 100.0% |
+| Mode `Scanner` | 55 | 55.6% |
 | Mode `Ranges` | 6 | 6.1% |
-| Mode `Forest` | 3 | 3.1% |
-| Mode `ErrReuse` | 8 | 8.2% |
-| Shortcut `default` | 64 | 65.3% |
-| Shortcut `ordinary` | 32 | 32.7% |
-| Shortcut `token-stable` | 2 | 2.0% |
-| Provider `table-v1` | 3 | 3.1% |
+| Mode `Forest` | 4 | 4.0% |
+| Mode `ErrReuse` | 8 | 8.1% |
+| Shortcut `default` | 64 | 64.6% |
+| Shortcut `ordinary` | 32 | 32.3% |
+| Shortcut `token-stable` | 3 | 3.0% |
+| Provider `table-v1` | 3 | 3.0% |
 
 ## Uncertified cohort backlog
 
 - **v1 top-50 remaining (0):** none
-- **Top-100 positions 51–100 remaining (26):** `json5`, `d`, `awk`, `elm`, `markdown_inline`, `jsdoc`, `regex`, `comment`, `fsharp`, `cuda`, `hlsl`, `wgsl`, `vhdl`, `cobol`, `crystal`, `purescript`, `luau`, `gdscript`, `astro`, `angular`, `heex`, `fish`, `gitignore`, `starlark`, `bicep`, `csv`
+- **Top-100 positions 51–100 remaining (25):** `json5`, `d`, `awk`, `elm`, `markdown_inline`, `jsdoc`, `regex`, `comment`, `fsharp`, `cuda`, `hlsl`, `wgsl`, `vhdl`, `cobol`, `crystal`, `purescript`, `luau`, `gdscript`, `astro`, `angular`, `heex`, `fish`, `starlark`, `bicep`, `csv`
 
 ## All 206 grammars
 
@@ -126,7 +126,7 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `git_rebase` | top-100 (#91) | mirror | ccore | Fresh, Recover, Incr, ErrReuse | default | - | 11/9/6 | fresh | `34be1a9ab936` |
 | `gitattributes` | tail | mirror | legacy | - | - | - | - | stale: ABI,CPOL,CREC,EOFACC,NTAM,STRUCT,SYMNAME | `2a8d50b459ba` |
 | `gitcommit` | top-100 (#92) | mirror | ccore | Fresh, Recover, Incr, Scanner | default | - | 14/10/2 | stale: ABI,EOFACC | `739548172c73` |
-| `gitignore` | top-100 (#90) | mirror | legacy | - | - | - | - | fresh | `12d3458aa3e6` |
+| `gitignore` | top-100 (#90) | mirror | ccore | Fresh, Recover, Incr, Forest | token-stable | - | 17/7/2 | fresh | `12d3458aa3e6` |
 | `gleam` | top-100 (#77) | mirror | ccore | Fresh, Recover, Incr, Scanner | ordinary | - | 16/10/0 | fresh | `6b3a36461707` |
 | `glsl` | top-100 (#63) | mirror | ccore | Fresh, Recover, Incr | ordinary | - | 16/10/0 | fresh | `b07bca99d518` |
 | `gn` | tail | mirror | legacy | - | - | - | - | stale: ABI,CREC,ELS,EOFACC | `5a28b1e7fb18` |
