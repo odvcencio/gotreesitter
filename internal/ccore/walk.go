@@ -76,7 +76,7 @@ func (p *Parser) visitChildren(h Handle, start Length, emit func(h Handle, start
 		return
 	}
 	r := *p.rec(h)
-	seq := p.aliasSeq(r.productionID)
+	seq := p.aliasSeq(p.recMeta(h).productionID)
 	structural := 0
 	pos := start
 	for i, child := range p.kidSpan(r.childrenStart, r.childCount) {

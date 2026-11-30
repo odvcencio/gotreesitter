@@ -146,6 +146,7 @@ func (s *Store) subtreeEdit(ed *editor, self Handle, input editRange, created []
 				p.cloneState(&r, ed.cur())
 			}
 			ed.fill(nh, r)
+			*p.recMeta(nh) = *p.recMeta(tree)
 			result = nh
 		}
 		if result&1 == 0 {

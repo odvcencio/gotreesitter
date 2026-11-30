@@ -14,6 +14,15 @@ func TestStackLayoutCompact(t *testing.T) {
 	if got := unsafe.Sizeof(stackNode{}); got != 48 {
 		t.Fatalf("unsafe.Sizeof(stackNode{}) = %d, want 48", got)
 	}
+	if got := unsafe.Sizeof(rec{}); got != 64 {
+		t.Fatalf("unsafe.Sizeof(rec{}) = %d, want 64", got)
+	}
+	if got := unsafe.Sizeof(recMeta{}); got != 6 {
+		t.Fatalf("unsafe.Sizeof(recMeta{}) = %d, want 6", got)
+	}
+	if got := unsafe.Sizeof(recSidePage{}); got != recPageLen*(4+6) {
+		t.Fatalf("unsafe.Sizeof(recSidePage{}) = %d, want %d", got, recPageLen*(4+6))
+	}
 }
 
 func TestStackOverflowPoolLifecycle(t *testing.T) {

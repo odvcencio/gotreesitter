@@ -145,6 +145,7 @@ func (p *Parser) shift(version int, state uint16, lookahead Handle, extra bool) 
 func (p *Parser) selectChildren(left Handle, children []Handle) bool {
 	sym := p.symbol(left)
 	var cand rec
+	var candMeta recMeta
 	vis, nam := p.meta(sym)
 	if vis {
 		cand.flags |= heapVisible
@@ -156,7 +157,7 @@ func (p *Parser) selectChildren(left Handle, children []Handle) bool {
 		cand.flags |= heapFragileLeft | heapFragileRight
 	}
 	cand.symbol, cand.childCount = sym, uint32(len(children))
-	p.summarizeKids(&cand, children)
+	p.summarizeKids(&cand, &candMeta, children)
 	p.selectCandidates++
 	return p.selectWith(left, 0, &cand, children)
 }
@@ -429,7 +430,7 @@ func (p *Parser) accept(version int, lookahead Handle) {
 					}
 					spliced = append(spliced, values...)
 				}
-				root = p.newNode(p.symbol(tree), spliced, p.rec(tree).productionID)
+				root = p.newNode(p.symbol(tree), spliced, p.recMeta(tree).productionID)
 				p.putBuf(spliced)
 				break
 			}

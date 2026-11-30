@@ -65,7 +65,19 @@ const (
 	countMask uint32 = flagEdit - 1
 )
 
-var recBytes = int(reflect.TypeOf(rec{}).Size())
+// recSidePage holds the parallel reference-count word and 6-byte cold metadata
+// for one record page. Keeping both in one page allocation avoids adding a
+// third page table to storeCore/Store or an extra presize allocation while
+// letting [recPageLen]rec remain an exact 64-byte-aligned 256 KiB array.
+type recSidePage struct {
+	refs [recPageLen]uint32
+	meta [recPageLen]recMeta
+}
+
+var (
+	recBytes     = int(reflect.TypeOf(rec{}).Size())
+	recMetaBytes = int(reflect.TypeOf(recMeta{}).Size())
+)
 
 // The bytes of a page, as the ledger charges them: a record page with its side
 // array of counts, a child page, a scanner-state page.
@@ -112,7 +124,7 @@ type storeCore struct {
 	emu          sync.Mutex // edit allocator: serializes Tree.Edit and guards ec
 	// page tables (guarded by mu for growth; views hold copies of the headers)
 	recs      []*[recPageLen]rec
-	refs      []*[recPageLen]uint32
+	refs      []*recSidePage
 	kids      []*[kidPageLen]Handle
 	large     []*largeList
 	state     [][]byte
@@ -155,7 +167,7 @@ type storeCore struct {
 	// The first page-table slots live in the store itself, so a small parse
 	// allocates no table; a larger one takes a table sized by presize.
 	recsIn [inlinePages]*[recPageLen]rec
-	refsIn [inlinePages]*[recPageLen]uint32
+	refsIn [inlinePages]*recSidePage
 	kidsIn [inlinePages]*[kidPageLen]Handle
 	// pages claimed so far (tables may hold more pages, taken from the pool)
 	nextRec, nextKid, nextState int
@@ -301,7 +313,7 @@ func (c *storeCore) presize(recPages, kidPages int) {
 	}
 	if recPages > inlinePages {
 		c.recs = make([]*[recPageLen]rec, 0, recPages)
-		c.refs = make([]*[recPageLen]uint32, 0, recPages)
+		c.refs = make([]*recSidePage, 0, recPages)
 	}
 	if kidPages > inlinePages {
 		c.kids = make([]*[kidPageLen]Handle, 0, kidPages)
@@ -316,7 +328,7 @@ type largeList struct{ h []Handle }
 
 type Store struct {
 	recs  []*[recPageLen]rec
-	refs  []*[recPageLen]uint32
+	refs  []*recSidePage
 	kids  []*[kidPageLen]Handle
 	large []*largeList // lists longer than a page; the pointer is stable, so freeing a list clears what every snapshot of the table sees
 	state [][]byte
@@ -353,13 +365,17 @@ func (s *Store) recAt(idx uint32) *rec { return &s.recs[idx>>recShift][idx&recMa
 
 func (s *Store) rec(h Handle) *rec { return &s.recs[h>>(recShift+1)][(h>>1)&recMask] }
 
-// growRec adds a record page and its refs page, and points cur at it. The
-// pages come from the pool one at a time, so a store holds exactly the pages
-// it has claimed.
+func (s *Store) recMetaAt(idx uint32) *recMeta { return &s.refs[idx>>recShift].meta[idx&recMask] }
+
+func (s *Store) recMeta(h Handle) *recMeta { return &s.refs[h>>(recShift+1)].meta[(h>>1)&recMask] }
+
+// growRec adds a record page and its side page (refs + cold metadata), and
+// points cur at it. The pages come from the pool one at a time, so a store
+// holds exactly the pages it has claimed.
 func (s *Store) growRec(cur *arenaCur) {
 	c := s.core
 	if s.led != nil {
-		s.chargePage(int64(recPageBytes()) + 2*ptrBytes + spanBytes) // the page, its counts page, two table entries, one span
+		s.chargePage(int64(recPageBytes()) + 2*ptrBytes + spanBytes) // the page, its side page, two table entries, one span
 	}
 	ticket := c.reserveFixedPage(fixedRecord)
 	if ticket.active {
@@ -368,9 +384,9 @@ func (s *Store) growRec(cur *arenaCur) {
 	}
 	pg, rf := takeRecPage()
 	if pg == nil {
-		pg, rf = new([recPageLen]rec), new([recPageLen]uint32)
+		pg, rf = new([recPageLen]rec), new(recSidePage)
 	} else {
-		clear(rf[:]) // a page of the pool: records are overwritten on use, flags must start at zero
+		*rf = recSidePage{} // a page of the pool: records are overwritten on use, flags and metadata must start at zero
 	}
 	if ticket.active {
 		c.fire("fixed-record-acquired")
@@ -399,6 +415,7 @@ func (s *Store) growRec(cur *arenaCur) {
 	c.nextRec = len(c.recs)
 	if first {
 		c.recs[0][0] = rec{} // index 0 is Handle 0, C's NULL_SUBTREE: an empty record
+		c.refs[0].meta[0] = recMeta{}
 		cur.recSlot = 1
 	}
 	s.syncLocked()
@@ -861,7 +878,7 @@ func (s *Store) stateBytes(off, n uint32) []byte {
 func (c *storeCore) pageBytes() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	n := len(c.recs)*recPageLen*(recBytes+4) + len(c.kids)*kidPageLen*8
+	n := len(c.recs)*recPageBytes() + len(c.kids)*kidPageLen*8
 	for _, pg := range c.state {
 		n += len(pg)
 	}
@@ -880,6 +897,7 @@ func (c *storeCore) pageBytes() int {
 func (s *Store) claimEdit() Handle {
 	idx := s.claimEditIdx()
 	*s.recAt(idx) = rec{}
+	*s.recMetaAt(idx) = recMeta{}
 	return Handle(idx) << 1
 }
 
@@ -897,7 +915,7 @@ func (s *Store) claimEditIdx() uint32 {
 		c.limitPanic("record index limit reached")
 	}
 	cur.recSlot++
-	s.refs[idx>>recShift][idx&recMask] = flagEdit
+	s.refs[idx>>recShift].refs[idx&recMask] = flagEdit
 	return idx
 }
 
@@ -914,7 +932,7 @@ func (s *Store) popEditFree() (uint32, bool) {
 	if idx > c.recLimit.Load() {
 		c.limitPanic("record index limit reached")
 	}
-	w := &s.refs[idx>>recShift][idx&recMask]
+	w := &s.refs[idx>>recShift].refs[idx&recMask]
 	c.editFreeRec = *w & countMask
 	*w = flagEdit
 	return idx, true
@@ -1010,7 +1028,7 @@ func (s *Store) publish(root Handle) {
 		r := s.rec(h)
 		switch {
 		case r.flags&heapNew == 0: // a record of an older tree: one more owner
-			w := &s.refs[h>>(recShift+1)][(h>>1)&recMask]
+			w := &s.refs[h>>(recShift+1)].refs[(h>>1)&recMask]
 			if *w&flagFree != 0 { // the old tree was released under the caller: count it and leave the free-list link alone
 				counters.badRetain.Add(1)
 				continue
@@ -1028,7 +1046,7 @@ func (s *Store) publish(root Handle) {
 				stack = append(stack, s.kidSpan(r.childrenStart, r.childCount)...)
 			}
 		default: // the same new record in two slots of the tree
-			w := &s.refs[h>>(recShift+1)][(h>>1)&recMask]
+			w := &s.refs[h>>(recShift+1)].refs[(h>>1)&recMask]
 			if *w&countMask >= c.countLimit.Load() {
 				c.limitPanic("reference count limit reached")
 			}
@@ -1083,7 +1101,7 @@ func (s *Store) sweepOne(idx uint32, all bool) {
 	freed := all || r.flags&heapMark == 0
 	r.flags &^= heapNew | heapMark // a freed or kept record carries neither bit; only here are they cleared
 	if freed {
-		s.freeRecord(idx, r, &s.refs[idx>>recShift][idx&recMask])
+		s.freeRecord(idx, r, &s.refs[idx>>recShift].refs[idx&recMask])
 	}
 }
 
@@ -1153,7 +1171,7 @@ func (s *Store) flushFree() {
 		sortU32(c.freedRecs, &c.sortTmp, s.led)
 		for i := n - 1; i >= 0; i-- {
 			idx := c.freedRecs[i]
-			s.refs[idx>>recShift][idx&recMask] = flagFree | c.freeRec
+			s.refs[idx>>recShift].refs[idx&recMask] = flagFree | c.freeRec
 			c.freeRec = idx
 			s.pushKidList(s.recAt(idx), &c.freeKid)
 		}
@@ -1181,7 +1199,7 @@ func (s *Store) flushFreeEdit() {
 	defer c.mu.Unlock()
 	for i := len(c.freedEditRecs) - 1; i >= 0; i-- {
 		idx := c.freedEditRecs[i]
-		s.refs[idx>>recShift][idx&recMask] = flagFree | flagEdit | c.editFreeRec
+		s.refs[idx>>recShift].refs[idx&recMask] = flagFree | flagEdit | c.editFreeRec
 		c.editFreeRec = idx
 		s.pushKidList(s.recAt(idx), &c.editFreeKid)
 	}
@@ -1290,7 +1308,7 @@ func (s *Store) Info() string {
 	}
 	c.mu.Unlock()
 	recs := 0
-	for i := c.freeRec; i != 0; i = v.refs[i>>recShift][i&recMask] & countMask {
+	for i := c.freeRec; i != 0; i = v.refs[i>>recShift].refs[i&recMask] & countMask {
 		recs++
 	}
 	var kids [numKidClasses]int
@@ -1319,7 +1337,7 @@ var poolMaxBytes = 128 << 20
 
 type recPagePair struct {
 	recs *[recPageLen]rec
-	refs *[recPageLen]uint32
+	refs *recSidePage
 	at   int64
 }
 
@@ -1333,7 +1351,7 @@ type statePageEnt struct {
 	at int64
 }
 
-func recPageBytes() int { return recPageLen * (recBytes + 4) }
+func recPageBytes() int { return int(unsafe.Sizeof([recPageLen]rec{}) + unsafe.Sizeof(recSidePage{})) }
 
 var pool struct {
 	mu    sync.Mutex
@@ -1344,7 +1362,7 @@ var pool struct {
 	timer *time.Timer
 }
 
-func takeRecPage() (*[recPageLen]rec, *[recPageLen]uint32) {
+func takeRecPage() (*[recPageLen]rec, *recSidePage) {
 	pool.mu.Lock()
 	defer pool.mu.Unlock()
 	n := len(pool.recs)
@@ -1387,7 +1405,7 @@ func takeStatePage() []byte {
 }
 
 // putPages gives the pages of an ended store to the pool, up to the byte bound.
-func putPages(recs []*[recPageLen]rec, refs []*[recPageLen]uint32, kids []*[kidPageLen]Handle, state [][]byte) {
+func putPages(recs []*[recPageLen]rec, refs []*recSidePage, kids []*[kidPageLen]Handle, state [][]byte) {
 	now := time.Now().UnixNano()
 	pool.mu.Lock()
 	defer pool.mu.Unlock()

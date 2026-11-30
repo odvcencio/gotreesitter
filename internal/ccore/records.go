@@ -42,9 +42,10 @@ func (p *Parser) recordLine(buf []byte, h Handle, d uint32) []byte {
 		p.lookaheadBytes(h), p.errorCost(h), n)
 	if n > 0 {
 		r := p.rec(h)
+		m := p.recMeta(h)
 		buf = fmt.Appendf(buf, " vc=%d nc=%d vd=%d dp=%d rd=%d prod=%d fls=%d flst=%d",
 			r.visibleChildCount, r.namedChildCount, p.visibleDescendants(h), p.dynPrec(h),
-			p.repeatDepth(h), r.productionID, r.firstLeafSymbol, r.firstLeafState)
+			p.repeatDepth(h), m.productionID, m.firstLeafSymbol, m.firstLeafState)
 	}
 	return append(buf, '\n')
 }

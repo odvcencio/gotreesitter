@@ -107,10 +107,10 @@ func linCompare(t *testing.T, name string, a, b *Parser, rvA, rvB int) {
 		t.Fatalf("%s: %d records against %d", name, wa, wb)
 	}
 	for i := 0; i < wa; i++ {
-		if !reflect.DeepEqual(*a.recAt(uint32(i)), *b.recAt(uint32(i))) {
+		if !reflect.DeepEqual(*a.recAt(uint32(i)), *b.recAt(uint32(i))) || *a.recMetaAt(uint32(i)) != *b.recMetaAt(uint32(i)) {
 			t.Fatalf("%s: subtree record %d differs: %+v against %+v", name, i, *a.recAt(uint32(i)), *b.recAt(uint32(i)))
 		}
-		if a.refs[i>>recShift][i&recMask] != b.refs[i>>recShift][i&recMask] {
+		if a.refs[i>>recShift].refs[i&recMask] != b.refs[i>>recShift].refs[i&recMask] {
 			t.Fatalf("%s: reference word of record %d differs", name, i)
 		}
 	}

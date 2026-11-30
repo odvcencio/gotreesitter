@@ -8,7 +8,13 @@ import (
 
 // Subtree records and the Store (C/subtree.c, C/subtree.h).
 
-type rec struct { // C SubtreeHeapData without ref_count
+// rec is the hot 64-byte portion of C SubtreeHeapData (without ref_count).
+// Keeping rec at exactly 64 bytes aligns every record to a single CPU cache
+// line (two records per 128-byte Apple Silicon line, zero straddling) and lets
+// page indexing compile to a single shift (idx<<6). The 6 cold metadata bytes
+// live in a parallel [recPageLen]recMeta page that balance and findMultiBits
+// never touch.
+type rec struct { // C SubtreeHeapData without ref_count (hot 64 bytes)
 	padding, size          Length
 	lookaheadBytes         uint32
 	errorCost              uint32
@@ -22,9 +28,13 @@ type rec struct { // C SubtreeHeapData without ref_count
 	parseState             uint16
 	flags                  uint16
 	repeatDepth            uint16
-	productionID           uint16
-	firstLeafSymbol        Symbol
-	firstLeafState         uint16
+}
+
+// recMeta holds the 6 cold metadata bytes of an internal subtree record.
+type recMeta struct {
+	productionID    uint16
+	firstLeafSymbol Symbol
+	firstLeafState  uint16
 }
 
 // claim takes a record slot for the running parse and returns its handle
@@ -65,7 +75,7 @@ func (s *Store) claim() Handle {
 			c.taken = grow(s.lg(), c.taken, 1)
 		}
 		c.taken = append(c.taken, idx)
-		w := &s.refs[idx>>recShift][idx&recMask]
+		w := &s.refs[idx>>recShift].refs[idx&recMask]
 		c.freeRec = *w & countMask
 		*w = 0 // a record taken from the free list has one owner
 	} else {
@@ -78,6 +88,7 @@ func (s *Store) claim() Handle {
 		idx = s.bumpRec(cur)
 	}
 	*s.recAt(idx) = rec{flags: heapNew}
+	*s.recMetaAt(idx) = recMeta{}
 	return Handle(idx) << 1
 }
 
@@ -223,10 +234,10 @@ func (c *storeCore) liveRecords() int {
 	if n > 0 {
 		n-- // index 0 is Handle 0, never handed out
 	}
-	for i := c.freeRec; i != 0; i = v.refs[i>>recShift][i&recMask] & countMask {
+	for i := c.freeRec; i != 0; i = v.refs[i>>recShift].refs[i&recMask] & countMask {
 		n--
 	}
-	for i := c.editFreeRec; i != 0; i = v.refs[i>>recShift][i&recMask] & countMask {
+	for i := c.editFreeRec; i != 0; i = v.refs[i>>recShift].refs[i&recMask] & countMask {
 		n--
 	}
 	return n
@@ -247,10 +258,10 @@ func (s *Store) hashArena(w io.Writer) {
 		}
 		for i := 0; i < n; i++ {
 			r := &s.recs[pg][i]
-			if s.refs[pg][i]&flagFree != 0 {
+			if s.refs[pg].refs[i]&flagFree != 0 {
 				continue // a free record: its contents are stale
 			}
-			fmt.Fprintf(w, "%v", *r)
+			fmt.Fprintf(w, "%v%v", *r, s.refs[pg].meta[i])
 			if r.childCount > 0 {
 				for _, k := range s.kidSpan(r.childrenStart, r.childCount) {
 					binary.LittleEndian.PutUint64(b[:], uint64(k))
@@ -326,7 +337,7 @@ func (p *Store) ProductionID(h Handle) uint16 {
 	if r.childCount == 0 {
 		return 0
 	}
-	return r.productionID
+	return p.recMeta(h).productionID
 }
 
 // DynamicPrecedence is the dynamic precedence of h (C: ts_subtree_dynamic_precedence).
@@ -507,7 +518,7 @@ func (p *Store) leafSymbol(h Handle) Symbol { // C ts_subtree_leaf_symbol
 	if r.childCount == 0 {
 		return r.symbol
 	}
-	return r.firstLeafSymbol
+	return p.recMeta(h).firstLeafSymbol
 }
 
 func (p *Store) leafParseState(h Handle) uint16 { // C ts_subtree_leaf_parse_state
@@ -518,7 +529,7 @@ func (p *Store) leafParseState(h Handle) uint16 { // C ts_subtree_leaf_parse_sta
 	if r.childCount == 0 {
 		return r.parseState
 	}
-	return r.firstLeafState
+	return p.recMeta(h).firstLeafState
 }
 
 func (p *Store) fragileLeft(h Handle) bool {
@@ -572,6 +583,7 @@ func (p *Store) setExtra(h Handle, extra bool) Handle {
 	}
 	p.nCopy++
 	p.fill(nh, r)
+	*p.recMeta(nh) = *p.recMeta(h)
 	return nh
 }
 
@@ -657,6 +669,7 @@ func (p *Parser) setSymbol(h Handle, sym Symbol) Handle {
 	}
 	p.nCopy++
 	p.fill(nh, r)
+	*p.recMeta(nh) = *p.recMeta(h)
 	return nh
 }
 
@@ -680,9 +693,12 @@ func (p *Parser) newNode(sym Symbol, children []Handle, productionID uint16) Han
 		p.core.fire("storage") // test hook: the child list exists; the record must already be ours
 	}
 	p.nNode++
-	p.fill(h, rec{symbol: sym, childCount: uint32(len(children)), childrenStart: start, flags: fl, productionID: productionID})
-	p.summarize(h)
-	if p.rec(h).size.bytes == 0 {
+	p.fill(h, rec{symbol: sym, childCount: uint32(len(children)), childrenStart: start, flags: fl})
+	m := p.recMeta(h)
+	*m = recMeta{productionID: productionID}
+	self := p.rec(h)
+	p.summarizeKids(self, m, p.kidSpan(start, uint32(len(children))))
+	if self.size.bytes == 0 {
 		p.zeroNodes++ // see findMulti
 	}
 	return h
@@ -691,18 +707,18 @@ func (p *Parser) newNode(sym Symbol, children []Handle, productionID uint16) Han
 // C/subtree.c:349 ts_subtree_summarize_children.
 func (p *Parser) summarize(h Handle) {
 	self := p.rec(h)
-	p.summarizeKids(self, p.kidSpan(self.childrenStart, self.childCount))
+	p.summarizeKids(self, p.recMeta(h), p.kidSpan(self.childrenStart, self.childCount))
 }
 
-// summarizeKids fills the summary fields of self from kids. It is the body of
-// summarize, split so that a candidate that owns no record (selectChildren)
-// summarizes through the same code as a node.
-func (p *Parser) summarizeKids(self *rec, kids []Handle) {
+// summarizeKids fills the summary fields of self and meta from kids. It is the
+// body of summarize, split so that a candidate that owns no record
+// (selectChildren) summarizes through the same code as a node.
+func (p *Parser) summarizeKids(self *rec, meta *recMeta, kids []Handle) {
 	self.namedChildCount, self.visibleChildCount, self.errorCost = 0, 0, 0
 	self.repeatDepth, self.visibleDescendantCount, self.dynamicPrecedence = 0, 0, 0
 	self.flags &^= heapHasExternalTokens | heapDependsOnColumn | heapExternalStateChange
 	structural := 0
-	alias := p.aliasSeq(self.productionID)
+	alias := p.aliasSeq(meta.productionID)
 	var lookaheadEnd uint32
 	for i, child := range kids {
 		if p.ext.active {
@@ -785,8 +801,17 @@ func (p *Parser) summarizeKids(self *rec, kids []Handle) {
 	}
 	if len(kids) > 0 {
 		first, last := kids[0], kids[len(kids)-1]
-		self.firstLeafSymbol = p.leafSymbol(first)
-		self.firstLeafState = p.leafParseState(first)
+		if first&1 != 0 {
+			meta.firstLeafSymbol = p.symbol(first)
+			meta.firstLeafState = p.parseState(first)
+		} else if fr := p.rec(first); fr.childCount == 0 {
+			meta.firstLeafSymbol = fr.symbol
+			meta.firstLeafState = fr.parseState
+		} else {
+			fm := p.recMeta(first)
+			meta.firstLeafSymbol = fm.firstLeafSymbol
+			meta.firstLeafState = fm.firstLeafState
+		}
 		if p.fragileLeft(first) {
 			self.flags |= heapFragileLeft
 		}
@@ -1135,7 +1160,7 @@ func (p *Parser) findMultiBits() bool {
 func (p *Parser) countFreshShared() {
 	c := p.core
 	for h, n := range p.multi {
-		w := &p.refs[h>>(recShift+1)][(h>>1)&recMask]
+		w := &p.refs[h>>(recShift+1)].refs[(h>>1)&recMask]
 		if uint64(*w&countMask)+uint64(n) > uint64(c.countLimit.Load()) {
 			c.limitPanic("reference count limit reached")
 		}
@@ -1291,5 +1316,6 @@ func (p *Store) copyHeapLeaf(h Handle) Handle {
 	p.cloneState(&r, &p.core.pc)
 	p.nCopy++
 	p.fill(nh, r)
+	*p.recMeta(nh) = *p.recMeta(h)
 	return nh
 }

@@ -204,7 +204,7 @@ func (s *Store) retain(h Handle) {
 	if h == 0 || h&1 != 0 {
 		return
 	}
-	w := &s.refs[h>>(recShift+1)][(h>>1)&recMask]
+	w := &s.refs[h>>(recShift+1)].refs[(h>>1)&recMask]
 	if *w&flagFree != 0 {
 		counters.badRetain.Add(1)
 		return
@@ -237,7 +237,7 @@ func (s *Store) releaseWalk(root Handle) {
 		if hk != nil {
 			(*hk)("release-record")
 		}
-		w := &s.refs[h>>(recShift+1)][(h>>1)&recMask]
+		w := &s.refs[h>>(recShift+1)].refs[(h>>1)&recMask]
 		if *w&flagFree != 0 {
 			counters.double.Add(1)
 			continue

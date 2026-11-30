@@ -19,7 +19,7 @@ func TestClaimRefusedKeepsTheFreeList(t *testing.T) {
 	if int(idx>>recShift) >= len(s.refs) {
 		t.Fatalf("no record page for slot %d", idx)
 	}
-	w := &s.refs[idx>>recShift][idx&recMask]
+	w := &s.refs[idx>>recShift].refs[idx&recMask]
 	*w = 0 // the link of the last free record: no next one
 	c.freeRec = idx
 	// A full log large enough that its growth is over the ledger's polling
