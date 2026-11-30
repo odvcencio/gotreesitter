@@ -4,12 +4,6 @@ These patches are narrow, pinned overlays applied by `cmd/ts2go` before it
 extracts a grammar table. They exist only when an upstream grammar has a
 confirmed correctness gap that must be shipped before its next release.
 
-`tree-sitter-go-final-declaration.patch` permits a final type, const, or var
-declaration without a trailing newline or semicolon. The pinned grammar
-already accepts package, import, function and method declarations there.
-GoCoreGrammar mirrors the overlay. Remove it when the pinned grammar accepts
-these final declarations and still rejects adjacent declarations without a separator.
-
 `tree-sitter-typescript-import-type.patch` closes confirmed gaps. It:
 
 - adds the `import_type` production, including qualified generic imports;

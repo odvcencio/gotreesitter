@@ -128,7 +128,7 @@ var builtinLanguageRuntimeProfiles = map[string]builtinLanguageRuntimeProfile{
 	// reuse at run time against the language instance.
 	"go": {
 		smallSourceReuseShadow: true,
-		blobSHA256:             mustRuntimeProfileSHA256("e514756982b1e5c41d2b30a0998b79f2d8038acdd861761ab2ad6d6e47a3954f"),
+		blobSHA256:             mustRuntimeProfileSHA256("4b9d107c2e4e3ddb34ec6b7dc0434efa04440904f5b5c652c2e8ab37d9fd7bb2"),
 	},
 	// Re-certified 2026-09-20 against grammars/grammar_blobs/erlang.bin
 	// SHA-256 aa63243bd946d324bfb335d84c162cbaf8cc9922feef71de17296a18186ecedf

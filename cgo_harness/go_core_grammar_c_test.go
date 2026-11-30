@@ -41,7 +41,6 @@ func TestGeneratedGoCoreSpansMatchPinnedC(t *testing.T) {
 	}{
 		{"switch with adjacent newlines", strings.Replace(newlines, "return 1\n\n", "return 1\n", 1), newlines},
 		{"switch with whitespace between newlines", newlines, strings.Replace(newlines, "return 1\n\n", "return 1\n \n", 1)},
-		{"remove final newline", "package p\ntype T struct { X int }\n", "package p\ntype T struct { X int }"},
 		{"six grouped fields", "package p\ntype T struct { a,b,c,d,e int }\n", "package p\ntype T struct { a,b,c,d,e,f int }\n"},
 	} {
 		t.Run(test.name, func(t *testing.T) {

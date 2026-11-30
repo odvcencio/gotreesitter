@@ -70,17 +70,8 @@
           "type": "CHOICE",
           "members": [
             {
-              "type": "CHOICE",
-              "members": [
-                {
-                  "type": "SYMBOL",
-                  "name": "_top_level_declaration"
-                },
-                {
-                  "type": "SYMBOL",
-                  "name": "_declaration"
-                }
-              ]
+              "type": "SYMBOL",
+              "name": "_top_level_declaration"
             },
             {
               "type": "BLANK"

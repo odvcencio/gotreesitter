@@ -20,11 +20,7 @@ func Regenerate(repoDir, subdir string, spec Spec) error {
 			return fmt.Errorf("npm ci: %v: %s", err, strings.TrimSpace(string(out)))
 		}
 	} else {
-		// The parity image keeps additional pinned CLIs under versioned prefixes.
 		generator = "tree-sitter"
-		if installed, err := exec.LookPath(filepath.Join("/opt/tree-sitter-cli", spec.GeneratorVersion, "bin", generator)); err == nil {
-			generator = installed
-		}
 		out, err := exec.Command(generator, "--version").CombinedOutput()
 		if err != nil {
 			return fmt.Errorf("tree-sitter %s required to regenerate patched grammar: %w: %s", spec.GeneratorVersion, err, strings.TrimSpace(string(out)))

@@ -131,16 +131,7 @@ tree-sitter-go's `grammar.json`, with no external token. The shipped blob is
 built from that text by `internal/tablebuild`, the port of the tree-sitter
 generator's table builder (release v0.27.1), through the recipe field
 `Grammar.TableBuilder`. The tables equal the generator's `parser.c` for the
-pinned grammar commit with [the final-declaration overlay](../grammars/patches/tree-sitter-go-final-declaration.patch).
-The overlay also admits a final type, var or const declaration at EOF. Regenerate
-the Go reference set with
-
-```sh
-bash cgo_harness/docker/tablebuild_reference.sh go --also-cli 0.25.8 \
-  --overlay grammars/patches/tree-sitter-go-final-declaration.patch 0.25.8
-```
-
-The scanner for the earlier recipe's
+pinned grammar commit. The scanner for the earlier recipe's
 `_automatic_semicolon` token, [go_scanner.go](../grammars/runtime/go_scanner.go),
 is no longer registered; it stays for the compact scheduler's frozen Go
 artifact (`internal/frozengo/go.bin`).

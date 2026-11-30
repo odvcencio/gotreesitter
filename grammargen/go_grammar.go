@@ -6,15 +6,10 @@ package grammargen
 func GoGrammar() *Grammar { return goGrammar(false) }
 
 // goGrammar builds the go grammar. With core false, statements end at the
-// external _automatic_semicolon token (the older recipe). With core true,
-// they use the upstream terminator and the final-declaration overlay.
+// external _automatic_semicolon token (the shipped recipe). With core true,
+// they end at the terminator of the upstream grammar text.
 func goGrammar(core bool) *Grammar {
 	g := NewGrammar("go")
-	last := Sym("_top_level_declaration")
-	if core {
-		// Go inserts a semicolon at EOF after the final declaration.
-		last = Choice(last, Sym("_declaration"))
-	}
 
 	g.Define("source_file",
 		Seq(
@@ -30,7 +25,10 @@ func goGrammar(core bool) *Grammar {
 					),
 				),
 			),
-			Optional(last),
+			Choice(
+				Sym("_top_level_declaration"),
+				Blank(),
+			),
 		))
 
 	g.Define("_top_level_declaration",
@@ -2703,7 +2701,7 @@ func goGrammar(core bool) *Grammar {
 }
 
 // goTerminator is the end of a statement or declaration. The upstream text
-// writes choice("\n", ";", "\0") at each use; the older recipe replaces the
+// writes choice("\n", ";", "\0") at each use; the shipped recipe replaces the
 // newline and NUL alternatives with the external _automatic_semicolon token.
 func goTerminator(core bool) *Rule {
 	if core {
@@ -2712,7 +2710,7 @@ func goTerminator(core bool) *Rule {
 	return Choice(Sym("_automatic_semicolon"), Str(";"))
 }
 
-// GoCoreGrammar builds the pinned Go grammar with the final-declaration overlay:
+// GoCoreGrammar builds Go's grammar as the upstream grammar text states it:
 // no external token, and the terminator choice("\n", ";", "\0") at each use.
 // internal/tablebuild builds its tables.
 func GoCoreGrammar() *Grammar {
