@@ -1,0 +1,18 @@
+module grad.fixture;
+
+@@repeat
+// Compute a bounded metric value for a service entry.
+struct EntryMetric {
+    int count;
+    long total;
+}
+
+int computeMetric(int baseValue, int extraOffset) {
+    int adjusted = baseValue + extraOffset;
+    if (adjusted > 0) {
+        return adjusted * 2;
+    }
+    return baseValue;
+}
+
+@@end
