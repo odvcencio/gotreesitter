@@ -121,7 +121,7 @@ func (p *Parser) doAllPotentialReductions(starting int, lookaheadSym Symbol) boo
 		set := p.reduceSet[:0]
 		if lookaheadSym != 0 {
 			e := p.tableEntry(state, lookaheadSym)
-			hasShift = p.candidateRecoveryActions(e.actions, &set)
+			hasShift = p.candidateRecoveryActions(e.Actions, &set)
 		} else {
 			p.forEachLookahead(state, func(sym Symbol, value uint16) {
 				if sym == 0 || uint32(sym) >= p.t.TokenCount || int(value) >= len(p.t.Actions) {
@@ -183,7 +183,7 @@ func (p *Parser) handleError(version int, lookahead Handle) {
 					continue
 				}
 				e := p.tableEntry(after, leafSym)
-				if len(e.actions) == 0 || e.actions[0].Type != ActionReduce {
+				if len(e.Actions) == 0 || e.Actions[0].Type != ActionReduce {
 					continue
 				}
 				// ts_lexer_reset + ts_lexer_mark_end at the version's position:
@@ -351,8 +351,8 @@ func (p *Parser) recover(version int, lookahead Handle, lastPosition uint32, reu
 		p.heads[version].status = headHalted
 		return
 	}
-	if e := p.tableEntry(1, p.symbol(lookahead)); len(e.actions) > 0 {
-		last := e.actions[len(e.actions)-1]
+	if e := p.tableEntry(1, p.symbol(lookahead)); len(e.Actions) > 0 {
+		last := e.Actions[len(e.Actions)-1]
 		if last.Type == ActionShift && last.Extra {
 			lookahead = p.setExtra(lookahead, true)
 		}
@@ -367,7 +367,7 @@ func (p *Parser) recover(version int, lookahead Handle, lastPosition uint32, reu
 		p.strictSkipCandidate(lookahead, lastPosition) {
 		other := &p.nodes[p.heads[1].node]
 		if lookahead == p.cacheTok {
-			var entry actionEntry
+			var entry *ActionEntry
 			if p.cachedToken(other.state, other.position.bytes, p.heads[1].lastExternal, &entry) == lookahead && ordinaryRecoveryShift(entry) {
 				p.heads[0].status = headDominated
 				return
@@ -449,11 +449,11 @@ func (p *Parser) strictSkipCandidate(token Handle, lastPosition uint32) bool {
 	return end > skip.position.bytes && end > lastPosition
 }
 
-func ordinaryRecoveryShift(entry actionEntry) bool {
-	if len(entry.actions) != 1 {
+func ordinaryRecoveryShift(entry *ActionEntry) bool {
+	if len(entry.Actions) != 1 {
 		return false
 	}
-	action := entry.actions[0]
+	action := entry.Actions[0]
 	return action.Type == ActionShift && uint16(action.State) != 0 && !action.Repetition && !action.Extra
 }
 
@@ -468,7 +468,7 @@ func (p *Parser) materializeDeferredSkip() {
 	p.pushSkippedToken(0, token, true)
 }
 
-func (p *Parser) resolveDeferredSkip(selected Handle, entry actionEntry) {
+func (p *Parser) resolveDeferredSkip(selected Handle, entry *ActionEntry) {
 	h := &p.heads[0]
 	// Match every inline field other than parse state: symbol, flags, padding
 	// and point extent, size, and the farthest lexer dependency. The normal

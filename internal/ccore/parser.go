@@ -479,11 +479,11 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 	}
 	state := p.nodes[p.heads[version].node].state
 	position := p.nodes[p.heads[version].node].position.bytes
-	var entry actionEntry
+	var entry *ActionEntry
 	lastExternal := p.heads[version].lastExternal
 	var lookahead Handle
 	if e := p.forestElection; e != nil && !e.diverged {
-		var cacheEntry actionEntry
+		var cacheEntry *ActionEntry
 		if p.cachedToken(state, position, lastExternal, &cacheEntry) != 0 {
 			e.diverged = true
 		}
@@ -528,10 +528,11 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 				p.resolveDeferredSkip(lookahead, entry)
 			}
 		}
-		tableAmbiguous := len(entry.actions) > 1
+		actions := entry.Actions
+		tableAmbiguous := len(actions) > 1
 		selectedForestAction := false
-		if e := p.forestElection; e != nil && len(entry.actions) > 1 {
-			index := e.Resolve(state, len(entry.actions))
+		if e := p.forestElection; e != nil && len(actions) > 1 {
+			index := e.Resolve(state, len(actions))
 			if index == -2 {
 				e.Stop = "forest_conflict_policy"
 				p.stop = e.Stop
@@ -539,7 +540,7 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 			}
 			if index >= 0 {
 				if !e.diverged {
-					for j, a := range entry.actions {
+					for j, a := range actions {
 						ignored := a.Type == ActionShift && a.Repetition
 						if (j == index) == ignored {
 							e.diverged = true
@@ -547,16 +548,16 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 						}
 					}
 				}
-				entry.actions = entry.actions[index : index+1]
+				actions = actions[index : index+1]
 				selectedForestAction = true
 			}
 		}
-		if p.forestElection != nil && !p.forestVisit(state, entry.actions) {
+		if p.forestElection != nil && !p.forestVisit(state, actions) {
 			return false
 		}
 		didReduce := false
 		lastReduction := -1
-		for _, action := range entry.actions {
+		for _, action := range actions {
 			switch action.Type {
 			case ActionShift:
 				if action.Repetition && !selectedForestAction {
@@ -651,7 +652,7 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 		}
 		if p.isKeyword(lookahead) && p.symbol(lookahead) != p.t.KeywordCapture && !p.isReserved(state, p.symbol(lookahead)) {
 			entry = p.tableEntry(state, p.t.KeywordCapture)
-			if len(entry.actions) > 0 {
+			if len(entry.Actions) > 0 {
 				if p.logf != nil {
 					p.log("switch from_keyword:%s, to_word_token:%s", p.symName(p.symbol(lookahead)), p.symName(p.t.KeywordCapture))
 				}

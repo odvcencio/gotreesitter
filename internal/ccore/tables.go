@@ -1,5 +1,7 @@
 package ccore
 
+import "unsafe"
+
 // Tables is the language data the core reads. The root adapter builds one per
 // language (ccore_bind.go); lookups are plain slice reads with no interface
 // and no error return. Slices of basic types are shared with the language;
@@ -85,76 +87,306 @@ type Tables struct {
 
 	// The lex automata (lexdfa.go). The ASCII tables are an optional speed-up
 	// derived from the transitions; the walk gives the same answer without them.
-	LexStates        []LexDFAState
-	LexAscii         [][128]int32 `json:"-"`
-	KeywordLexStates []LexDFAState
-	KeywordLexAscii  [][128]int32 `json:"-"`
+	LexStates         []LexDFAState
+	LexAscii          [][128]int32 `json:"-"`
+	LexAscii16        [][128]int16 `json:"-"`
+	KeywordLexStates  []LexDFAState
+	KeywordLexAscii   [][128]int32 `json:"-"`
+	KeywordLexAscii16 [][128]int16 `json:"-"`
 
 	ExternalSymbols   []Symbol // external token index -> symbol
 	ExternalLexStates [][]bool // valid-symbol rows; empty: derived from the action table
+
+	// Precomputed compact views built by Prepare/BuildAscii (json:"-").
+	rowTable      [][]uint16  `json:"-"` // unified dense/small-token rows by state (zero-copy)
+	smallPairFlat []SmallPair `json:"-"`
+	smallPairSpan [][2]uint32 `json:"-"`
+	lexStates     []lexState  `json:"-"`
+	lexTrans      []LexTrans  `json:"-"`
+	kwLexStates   []lexState  `json:"-"`
+	kwLexTrans    []LexTrans  `json:"-"`
 }
 
-// BuildAscii derives the ASCII fast-path tables from the lex states (a table
-// read from a file has none).
+// BuildAscii derives the compact ASCII fast-path tables and flattened lookup
+// views from the exported slices (a table read from a file has none).
 func (t *Tables) BuildAscii() {
-	t.LexAscii = BuildLexAscii(t.LexStates)
+	t.Prepare()
+}
+
+// Prepare builds the contiguous flat lookup views (Dense, SmallLookup,
+// LexStates/LexTrans) and 16-bit ASCII fast-path tables once per language
+// binding. Call before sharing *Tables across concurrent parsers.
+func (t *Tables) Prepare() {
+	t.flattenParseTables()
+	t.lexStates, t.lexTrans = flattenLexStates(t.LexStates)
+	t.LexAscii16 = BuildLexAscii16(t.LexStates)
+	if t.LexAscii16 != nil {
+		t.LexAscii = nil
+	} else if len(t.LexStates) != 0 {
+		t.LexAscii = BuildLexAscii(t.LexStates)
+	} else {
+		t.LexAscii = nil
+	}
+	t.kwLexStates, t.kwLexTrans = nil, nil
+	t.KeywordLexAscii16 = nil
 	t.KeywordLexAscii = nil
 	if len(t.KeywordLexStates) != 0 {
-		t.KeywordLexAscii = BuildLexAscii(t.KeywordLexStates)
+		t.kwLexStates, t.kwLexTrans = flattenLexStates(t.KeywordLexStates)
+		t.KeywordLexAscii16 = BuildLexAscii16(t.KeywordLexStates)
+		if t.KeywordLexAscii16 == nil {
+			t.KeywordLexAscii = BuildLexAscii(t.KeywordLexStates)
+		}
 	}
+}
+
+func (t *Tables) flattenParseTables() {
+	t.rowTable = nil
+	t.smallPairFlat, t.smallPairSpan = nil, nil
+
+	denseRows := len(t.Dense)
+	if t.DenseLimit >= 0 && t.DenseLimit < denseRows {
+		denseRows = t.DenseLimit
+	} else if t.DenseLimit < 0 {
+		denseRows = 0
+	}
+	smallRows := len(t.SmallTokenLookup)
+	if len(t.SmallMap) < smallRows {
+		smallRows = len(t.SmallMap)
+	}
+	rowCount := denseRows
+	if smallRows > 0 && t.SmallBase+smallRows > rowCount {
+		rowCount = t.SmallBase + smallRows
+	}
+	if rowCount > 0 {
+		rows := make([][]uint16, rowCount)
+		for s := 0; s < denseRows; s++ {
+			if row := t.Dense[s]; len(row) > 0 && len(row) <= int(symErrorRepeat) {
+				rows[s] = row
+			}
+		}
+		for smallIdx := 0; smallIdx < smallRows; smallIdx++ {
+			s := t.SmallBase + smallIdx
+			if s < 0 || s < t.DenseLimit || s >= rowCount {
+				continue
+			}
+			if row := t.SmallTokenLookup[smallIdx]; len(row) > 0 && len(row) <= int(symErrorRepeat) {
+				rows[s] = row
+			}
+		}
+		t.rowTable = rows
+	}
+
+	if len(t.SmallLookup) > 0 {
+		var basePtr *SmallPair
+		contiguous := true
+		totalPairs := 0
+		for _, pairs := range t.SmallLookup {
+			if len(pairs) == 0 {
+				continue
+			}
+			if basePtr == nil {
+				basePtr = unsafe.SliceData(pairs)
+			} else if unsafe.Pointer(unsafe.SliceData(pairs)) != unsafe.Add(unsafe.Pointer(basePtr), uintptr(totalPairs)*unsafe.Sizeof(SmallPair{})) {
+				contiguous = false
+			}
+			totalPairs += len(pairs)
+		}
+		if totalPairs > 0 {
+			var flat []SmallPair
+			if contiguous && basePtr != nil {
+				flat = unsafe.Slice(basePtr, totalPairs)
+			} else {
+				flat = make([]SmallPair, 0, totalPairs)
+			}
+			spans := make([][2]uint32, len(t.SmallLookup))
+			off := uint32(0)
+			for i, pairs := range t.SmallLookup {
+				n := uint32(len(pairs))
+				if n == 0 {
+					continue
+				}
+				if !contiguous {
+					flat = append(flat, pairs...)
+				}
+				spans[i] = [2]uint32{off, n}
+				off += n
+			}
+			t.smallPairFlat = flat
+			t.smallPairSpan = spans
+		}
+	}
+}
+
+// BuildLexAscii16 derives the compact 16-bit ASCII fast-path table when every
+// state index fits in 0..32766 (bit 15 holds SKIP; 0x7fff marks no match).
+// Returns nil when states is empty or any transition target exceeds 32766.
+func BuildLexAscii16(states []LexDFAState) [][128]int16 {
+	if len(states) == 0 || len(states) > lexAscii16MaxStates {
+		return nil
+	}
+	tbl := make([][128]int16, len(states))
+	for si := range states {
+		row := &tbl[si]
+		for c := range row {
+			row[c] = lexAscii16NoMatch
+		}
+		remaining := 128
+		for ti := range states[si].Trans {
+			if remaining == 0 {
+				break
+			}
+			tr := &states[si].Trans[ti]
+			if tr.Hi < 0 || tr.Lo >= 128 {
+				continue
+			}
+			if tr.Next < 0 || tr.Next >= lexAscii16MaxStates {
+				return nil
+			}
+			lo, hi := tr.Lo, tr.Hi
+			if lo < 0 {
+				lo = 0
+			}
+			if hi > 127 {
+				hi = 127
+			}
+			v := int16(tr.Next)
+			if tr.Skip {
+				v |= lexAscii16SkipBit
+			}
+			for c := int(lo); c <= int(hi); c++ {
+				if row[c] == lexAscii16NoMatch {
+					row[c] = v
+					remaining--
+				}
+			}
+		}
+	}
+	return tbl
+}
+
+func flattenLexStates(states []LexDFAState) ([]lexState, []LexTrans) {
+	if len(states) == 0 {
+		return nil, nil
+	}
+	var basePtr *LexTrans
+	contiguous := true
+	totalTrans := 0
+	for i := range states {
+		tr := states[i].Trans
+		if len(tr) == 0 {
+			continue
+		}
+		if basePtr == nil {
+			basePtr = unsafe.SliceData(tr)
+		} else if unsafe.Pointer(unsafe.SliceData(tr)) != unsafe.Add(unsafe.Pointer(basePtr), uintptr(totalTrans)*unsafe.Sizeof(LexTrans{})) {
+			contiguous = false
+		}
+		totalTrans += len(tr)
+	}
+	out := make([]lexState, len(states))
+	var pool []LexTrans
+	if totalTrans > 0 {
+		if contiguous && basePtr != nil {
+			pool = unsafe.Slice(basePtr, totalTrans)
+		} else {
+			pool = make([]LexTrans, 0, totalTrans)
+		}
+	}
+	off := uint32(0)
+	for i := range states {
+		st := &states[i]
+		var fl uint8
+		if st.Skip {
+			fl |= lexFlagSkip
+		}
+		if st.AcceptEOF {
+			fl |= lexFlagAcceptEOF
+		}
+		if st.AcceptEnd {
+			fl |= lexFlagAcceptEnd
+		}
+		n := uint32(len(st.Trans))
+		if !contiguous && n > 0 {
+			pool = append(pool, st.Trans...)
+		}
+		out[i] = lexState{
+			transStart:     off,
+			transLen:       n,
+			def:            st.Default,
+			eof:            st.EOF,
+			acceptToken:    st.AcceptToken,
+			acceptPriority: st.AcceptPriority,
+			flags:          fl,
+		}
+		off += n
+	}
+	return out, pool
+}
+
+func lookupSmallPairs(pairs []SmallPair, target uint16) uint16 {
+	if len(pairs) <= 8 {
+		for i := 0; i < len(pairs); i++ {
+			if pairs[i].Sym == target {
+				return pairs[i].Val
+			}
+			if pairs[i].Sym > target {
+				return 0
+			}
+		}
+		return 0
+	}
+	lo, hi := 0, len(pairs)
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		if pairs[mid].Sym < target {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	if lo < len(pairs) && pairs[lo].Sym == target {
+		return pairs[lo].Val
+	}
+	return 0
 }
 
 // ActionIndex is the root's lookupActionIndex: the action index for
 // (state, symbol), or 0.
 func (t *Tables) ActionIndex(state uint32, sym Symbol) uint16 {
-	if int(state) < t.DenseLimit {
-		if int(state) >= len(t.Dense) {
-			return 0
-		}
-		row := t.Dense[state]
-		if int(sym) >= len(row) {
-			return 0
-		}
-		return row[sym]
-	}
-	smallIdx := int(state) - t.SmallBase
-	if smallIdx < 0 || smallIdx >= len(t.SmallMap) {
-		return 0
-	}
-	if smallIdx < len(t.SmallTokenLookup) {
-		row := t.SmallTokenLookup[smallIdx]
-		if int(sym) < len(row) {
+	if int(state) < len(t.rowTable) {
+		if row := t.rowTable[state]; int(sym) < len(row) {
 			return row[sym]
 		}
 	}
-	if smallIdx < len(t.SmallLookup) {
+	return t.actionIndexSlow(state, sym)
+}
+
+func (t *Tables) actionIndexSlow(state uint32, sym Symbol) uint16 {
+	if int(state) < t.DenseLimit {
+		if int(state) < len(t.Dense) {
+			if row := t.Dense[state]; int(sym) < len(row) {
+				return row[sym]
+			}
+		}
+		return 0
+	}
+	smallIdx := int(state) - t.SmallBase
+	if uint(smallIdx) >= uint(len(t.SmallMap)) {
+		return 0
+	}
+	if smallIdx < len(t.SmallTokenLookup) {
+		if row := t.SmallTokenLookup[smallIdx]; int(sym) < len(row) {
+			return row[sym]
+		}
+	}
+	if smallIdx < len(t.smallPairSpan) {
+		if sp := t.smallPairSpan[smallIdx]; sp[1] > 0 {
+			return lookupSmallPairs(t.smallPairFlat[sp[0]:sp[0]+sp[1]], uint16(sym))
+		}
+	} else if smallIdx < len(t.SmallLookup) {
 		pairs := t.SmallLookup[smallIdx]
 		if len(pairs) > 0 {
-			target := uint16(sym)
-			if len(pairs) <= 8 {
-				for i := 0; i < len(pairs); i++ {
-					if pairs[i].Sym == target {
-						return pairs[i].Val
-					}
-					if pairs[i].Sym > target {
-						return 0
-					}
-				}
-				return 0
-			}
-			lo, hi := 0, len(pairs)
-			for lo < hi {
-				mid := int(uint(lo+hi) >> 1)
-				if pairs[mid].Sym < target {
-					lo = mid + 1
-				} else {
-					hi = mid
-				}
-			}
-			if lo < len(pairs) && pairs[lo].Sym == target {
-				return pairs[lo].Val
-			}
-			return 0
+			return lookupSmallPairs(pairs, uint16(sym))
 		}
 	}
 	offset := t.SmallMap[smallIdx]
@@ -209,21 +441,30 @@ func (t *Tables) Goto(state uint32, sym Symbol) uint32 {
 	return 0
 }
 
-type actionEntry struct { // C TableEntry
-	actions  []Action
-	reusable bool
+var emptyActionEntry ActionEntry
+
+func (p *Parser) tableEntry(state uint16, sym Symbol) *ActionEntry { // C/language.c ts_language_table_entry
+	t := p.t
+	if int(state) < len(t.rowTable) {
+		if row := t.rowTable[state]; int(sym) < len(row) {
+			if idx := row[sym]; int(idx) < len(t.Actions) {
+				return &t.Actions[idx]
+			}
+			return &emptyActionEntry
+		}
+	}
+	return p.tableEntrySlow(state, sym)
 }
 
-func (p *Parser) tableEntry(state uint16, sym Symbol) actionEntry { // C/language.c ts_language_table_entry
+func (p *Parser) tableEntrySlow(state uint16, sym Symbol) *ActionEntry {
 	if sym == symError || sym == symErrorRepeat {
-		return actionEntry{}
+		return &emptyActionEntry
 	}
-	idx := p.t.ActionIndex(uint32(state), sym)
+	idx := p.t.actionIndexSlow(uint32(state), sym)
 	if int(idx) >= len(p.t.Actions) {
-		return actionEntry{}
+		return &emptyActionEntry
 	}
-	e := &p.t.Actions[idx]
-	return actionEntry{actions: e.Actions, reusable: e.Reusable}
+	return &p.t.Actions[idx]
 }
 
 func (p *Parser) nextState(state uint16, sym Symbol) uint16 { // C/language.h ts_language_next_state
@@ -232,8 +473,8 @@ func (p *Parser) nextState(state uint16, sym Symbol) uint16 { // C/language.h ts
 	}
 	if uint32(sym) < p.t.TokenCount {
 		e := p.tableEntry(state, sym)
-		if n := len(e.actions); n > 0 {
-			a := e.actions[n-1]
+		if n := len(e.Actions); n > 0 {
+			a := e.Actions[n-1]
 			if a.Type == ActionShift {
 				if a.Extra {
 					return state

@@ -105,9 +105,18 @@ var (
 	_ [ccore.LexAsciiSkipBit - lexAsciiSkipBit]struct{}
 )
 
-// ccoreLexStates converts the root's lex states once per language.
+// ccoreLexStates converts the root's lex states once per language, packing
+// all transitions into one contiguous slab.
 func ccoreLexStates(in []LexState, endStates []bool) []ccore.LexDFAState {
 	out := make([]ccore.LexDFAState, len(in))
+	totalTrans := 0
+	for i := range in {
+		totalTrans += len(in[i].Transitions)
+	}
+	var pool []ccore.LexTrans
+	if totalTrans > 0 {
+		pool = make([]ccore.LexTrans, 0, totalTrans)
+	}
 	for i := range in {
 		st := &in[i]
 		o := ccore.LexDFAState{
@@ -116,10 +125,11 @@ func ccoreLexStates(in []LexState, endStates []bool) []ccore.LexDFAState {
 		}
 		o.AcceptEnd = i < len(endStates) && endStates[i]
 		if len(st.Transitions) != 0 {
-			o.Trans = make([]ccore.LexTrans, len(st.Transitions))
-			for j, tr := range st.Transitions {
-				o.Trans[j] = ccore.LexTrans{Lo: tr.Lo, Hi: tr.Hi, Next: int32(tr.NextState), Skip: tr.Skip}
+			start := len(pool)
+			for _, tr := range st.Transitions {
+				pool = append(pool, ccore.LexTrans{Lo: tr.Lo, Hi: tr.Hi, Next: int32(tr.NextState), Skip: tr.Skip})
 			}
+			o.Trans = pool[start:len(pool):len(pool)]
 		}
 		out[i] = o
 	}
@@ -144,22 +154,28 @@ func buildCcoreTables(lang *Language) *ccore.Tables {
 		ExternalLexStates:      lang.ExternalLexStates,
 	}
 	t.LexStates = ccoreLexStates(lang.LexStates, lang.lexerEndStates)
-	t.LexAscii = lang.LexAsciiTable()
 	if len(lang.KeywordLexStates) != 0 {
 		t.KeywordLexStates = ccoreLexStates(lang.KeywordLexStates, nil)
-		t.KeywordLexAscii = lang.KeywordLexAsciiTable()
 	}
 	if len(p.smallLookup) > 0 {
+		totalPairs := 0
+		for _, pairs := range p.smallLookup {
+			totalPairs += len(pairs)
+		}
+		var pairPool []ccore.SmallPair
+		if totalPairs > 0 {
+			pairPool = make([]ccore.SmallPair, 0, totalPairs)
+		}
 		t.SmallLookup = make([][]ccore.SmallPair, len(p.smallLookup))
 		for i, pairs := range p.smallLookup {
 			if len(pairs) == 0 {
 				continue
 			}
-			row := make([]ccore.SmallPair, len(pairs))
-			for j, pr := range pairs {
-				row[j] = ccore.SmallPair{Sym: pr.sym, Val: pr.val}
+			start := len(pairPool)
+			for _, pr := range pairs {
+				pairPool = append(pairPool, ccore.SmallPair{Sym: pr.sym, Val: pr.val})
 			}
-			t.SmallLookup[i] = row
+			t.SmallLookup[i] = pairPool[start:len(pairPool):len(pairPool)]
 		}
 	}
 	if len(lang.LargeStateGotos) > 0 {
@@ -223,6 +239,7 @@ func buildCcoreTables(lang *Language) *ccore.Tables {
 	for i, s := range lang.ExternalSymbols {
 		t.ExternalSymbols[i] = ccore.Symbol(s)
 	}
+	t.Prepare()
 	return t
 }
 

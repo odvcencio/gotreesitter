@@ -73,6 +73,7 @@ func TestAsciiTable(t *testing.T) {
 		plain := *g
 		tables := *g.Tables
 		tables.LexAscii, tables.KeywordLexAscii = nil, nil
+		tables.LexAscii16, tables.KeywordLexAscii16 = nil, nil
 		plain.Tables = &tables
 		without, digestWithout, _, pWithout, tWithout := ccoretest.Replay(&plain)
 		if digestWith != digestWithout || strings.Join(with, "\n") != strings.Join(without, "\n") {

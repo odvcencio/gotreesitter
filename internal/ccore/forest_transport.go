@@ -37,7 +37,7 @@ func (p *Parser) canDiscardNumericPause(version int, state uint16, lookahead Han
 	if version != 1 || len(p.heads) != 2 || p.heads[0].status != headForestShifted || state == 0 || lookahead == 0 || p.reuseActive {
 		return false
 	}
-	if p.isKeyword(lookahead) && p.symbol(lookahead) != p.t.KeywordCapture && !p.isReserved(state, p.symbol(lookahead)) && len(p.tableEntry(state, p.t.KeywordCapture).actions) != 0 {
+	if p.isKeyword(lookahead) && p.symbol(lookahead) != p.t.KeywordCapture && !p.isReserved(state, p.symbol(lookahead)) && len(p.tableEntry(state, p.t.KeywordCapture).Actions) != 0 {
 		return false
 	}
 	// Reconstruct the exact head state the native no-action case feeds condense.
@@ -90,7 +90,13 @@ func (p *Parser) forestLex(version int, state uint16) (Handle, bool) {
 	if !external && !keyword && t.Symbol != 0 && t.Symbol == p.t.KeywordCapture && len(p.t.KeywordLexStates) != 0 {
 		kt := &p.kwTok
 		*kt = Token{}
-		keyword = scanDFA(p.t.KeywordLexStates, p.t.KeywordLexAscii, p.src, 0, int(t.StartByte), t.StartRow, t.StartCol, kt, &p.kwFail) && kt.Symbol != 0
+		var matched bool
+		if len(p.t.kwLexStates) != 0 && len(p.t.KeywordLexAscii16) == len(p.t.kwLexStates) {
+			matched = scanDFA16(p.t.kwLexStates, p.t.kwLexTrans, p.t.KeywordLexAscii16, p.src, 0, int(t.StartByte), t.StartRow, t.StartCol, kt, &p.kwFail)
+		} else {
+			matched = scanDFA(p.t.KeywordLexStates, p.t.KeywordLexAscii, p.src, 0, int(t.StartByte), t.StartRow, t.StartCol, kt, &p.kwFail)
+		}
+		keyword = matched && kt.Symbol != 0
 	}
 	pad, size := lenSub(first, start), lenSub(end, first)
 	if !e.diverged {

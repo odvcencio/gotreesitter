@@ -24,12 +24,35 @@ package ccore
 
 import "unicode/utf8"
 
-// Values of the ASCII fast-path table: the next state in bits 0-30, the SKIP
-// flag in bit 31, and LexAsciiNoMatch when there is no transition.
+// Values of the ASCII fast-path tables: for int32, next state in bits 0-30,
+// SKIP in bit 31, and LexAsciiNoMatch when there is no transition; for the
+// compact int16 table, next state in bits 0-14, SKIP in bit 15, and
+// lexAscii16NoMatch (0x7fff) when there is no transition.
 const (
-	LexAsciiNoMatch = int32(0x7fff_ffff)
-	LexAsciiSkipBit = int32(-1 << 31)
+	LexAsciiNoMatch     = int32(0x7fff_ffff)
+	LexAsciiSkipBit     = int32(-1 << 31)
+	lexAscii16NoMatch   = int16(0x7fff)
+	lexAscii16SkipBit   = int16(-1 << 15)
+	lexAscii16MaxStates = 0x7fff
 )
+
+const (
+	lexFlagSkip uint8 = 1 << iota
+	lexFlagAcceptEOF
+	lexFlagAcceptEnd
+)
+
+// lexState is the compact, pointer-free representation of LexDFAState (24 bytes
+// vs 40 bytes) whose transitions live contiguously in Tables.lexTrans.
+type lexState struct {
+	transStart     uint32
+	transLen       uint32
+	def            int32
+	eof            int32
+	acceptToken    Symbol
+	acceptPriority int16
+	flags          uint8
+}
 
 // BuildLexAscii derives the ASCII fast-path table of states: for each state
 // and each character below 128, the first matching transition (with the SKIP
@@ -340,6 +363,219 @@ func scanDFA(states []LexDFAState, ascii [][128]int32, src []byte, startState ui
 	return true
 }
 
+// scanDFA16 is scanDFA over the flattened, pointer-free lexState/LexTrans pool
+// and the compact 16-bit ASCII fast-path table (256 bytes/state instead of 512).
+// Precondition: len(ascii) == len(states) and len(states) <= lexAscii16MaxStates.
+func scanDFA16(states []lexState, trans []LexTrans, ascii [][128]int16, src []byte, startState uint32, startPos int, startRow, startCol uint32, out *Token, fail *[2]Length) bool {
+	curState := int32(startState)
+	if len(states) == 0 || len(ascii) < len(states) || uint(curState) >= uint(len(states)) {
+		*out = Token{}
+		start := NewLength(uint32(startPos), startRow, startCol)
+		fail[0], fail[1] = start, start
+		return false
+	}
+	_ = ascii[len(states)-1]
+
+	scanPos, scanRow, scanCol := startPos, startRow, startCol
+	if startPos == 0 && len(src) >= 3 && src[0] == 0xEF && src[1] == 0xBB && src[2] == 0xBF {
+		scanPos, scanCol = 3, startCol+3
+	}
+	tokenStartPos, tokenStartRow, tokenStartCol := scanPos, scanRow, scanCol
+
+	acceptPos := -1
+	var acceptRow, acceptCol uint32
+	var acceptStartPos int
+	var acceptStartRow, acceptStartCol uint32
+	var acceptSymbol Symbol
+	var acceptSkip, acceptEnd bool
+	acceptPriorityBest := int16(32767)
+
+	eofHops := 0
+	for uint(curState) < uint(len(states)) {
+		st := &states[curState]
+
+		if st.acceptToken > 0 || st.flags != 0 {
+			if st.acceptToken > 0 || st.flags&(lexFlagSkip|lexFlagAcceptEnd) != 0 || (st.flags&lexFlagAcceptEOF != 0 && scanPos >= len(src)) {
+				newPrio := st.acceptPriority
+				if acceptPos < 0 || newPrio < acceptPriorityBest || (newPrio == acceptPriorityBest && scanPos >= acceptPos) {
+					acceptPos = scanPos
+					acceptRow = scanRow
+					acceptCol = scanCol
+					acceptStartPos = tokenStartPos
+					acceptStartRow = tokenStartRow
+					acceptStartCol = tokenStartCol
+					acceptSymbol = st.acceptToken
+					acceptSkip = st.flags&lexFlagSkip != 0
+					acceptEnd = st.flags&lexFlagAcceptEnd != 0
+					acceptPriorityBest = newPrio
+				}
+			}
+		}
+
+		var b byte
+		var r rune
+		var size int
+		nextState := int32(-1)
+		skipTransition := false
+		if scanPos >= len(src) {
+			if eofHops > len(states) {
+				break
+			}
+			if st.eof >= 0 {
+				curState = st.eof
+				eofHops++
+				if int(curState) < len(states) && curState >= 0 {
+					if tg := &states[curState]; tg.acceptToken == 0 && tg.flags&lexFlagSkip == 0 {
+						acceptPos = scanPos
+						acceptRow = scanRow
+						acceptCol = scanCol
+						acceptStartPos = tokenStartPos
+						acceptStartRow = tokenStartRow
+						acceptStartCol = tokenStartCol
+						acceptSymbol = 0
+						acceptSkip = false
+						acceptEnd = tg.flags&lexFlagAcceptEnd != 0
+						acceptPriorityBest = tg.acceptPriority
+					}
+				}
+				continue
+			}
+			next := ccNulNextTrans(trans[st.transStart : st.transStart+st.transLen])
+			if next < 0 {
+				next = st.def
+			}
+			if next < 0 {
+				break
+			}
+			eofHops++
+			curState = next
+			continue
+		}
+		eofHops = 0
+		b = src[scanPos]
+		if b < 0x80 {
+			r = rune(b)
+			size = 1
+			v := ascii[curState][b]
+			if v != lexAscii16NoMatch {
+				nextState = int32(uint16(v) & 0x7fff)
+				skipTransition = v < 0
+			}
+		} else {
+			r, size = utf8.DecodeRune(src[scanPos:])
+			if r == utf8.RuneError && size == 1 {
+				r = -1
+			}
+			stTrans := trans[st.transStart : st.transStart+st.transLen]
+			for i := range stTrans {
+				tr := &stTrans[i]
+				if r >= tr.Lo && r <= tr.Hi {
+					nextState = tr.Next
+					skipTransition = tr.Skip
+					break
+				}
+			}
+		}
+		if nextState < 0 && r < 0 {
+			nextState, skipTransition = ccInvalidNextTrans(trans[st.transStart : st.transStart+st.transLen])
+		}
+		skipTransition = skipTransition && nextState >= 0
+		if nextState < 0 && st.def >= 0 {
+			nextState = st.def
+			skipTransition = false
+		}
+		if nextState < 0 {
+			break
+		}
+
+		scanPos += size
+		if r == '\n' {
+			scanRow++
+			scanCol = 0
+		} else {
+			scanCol += uint32(size)
+		}
+
+		if size > 0 && b < 128 && r != '\n' && nextState == curState && !skipTransition {
+			row := &ascii[curState]
+			cur16 := int16(curState)
+			end := scanPos
+			for end < len(src) {
+				c := src[end]
+				if c >= 128 || c == '\n' || row[c] != cur16 {
+					break
+				}
+				end++
+			}
+			scanCol += uint32(end - scanPos)
+			scanPos = end
+		}
+
+		if skipTransition {
+			tokenStartPos = scanPos
+			tokenStartRow = scanRow
+			tokenStartCol = scanCol
+			if acceptSkip {
+				acceptPos = -1
+				acceptSymbol = 0
+				acceptSkip, acceptEnd = false, false
+			} else if acceptPos >= 0 {
+				acceptStartPos, acceptStartRow, acceptStartCol = acceptPos, acceptRow, acceptCol
+			}
+		}
+
+		curState = nextState
+	}
+
+	if acceptPos < 0 && eofHops > 0 {
+		acceptPos = scanPos
+		acceptRow = scanRow
+		acceptCol = scanCol
+		acceptStartPos = tokenStartPos
+		acceptStartRow = tokenStartRow
+		acceptStartCol = tokenStartCol
+		acceptSymbol = 0
+		acceptSkip = true
+	}
+
+	frontier := uint64(scanPos) + 1
+	if scanPos < len(src) && src[scanPos] >= utf8.RuneSelf {
+		if r, size := utf8.DecodeRune(src[scanPos:]); r == utf8.RuneError && size == 1 {
+			frontier += 4
+		}
+	}
+	lookaheadEnd := uint32(^uint32(0))
+	if frontier <= uint64(^uint32(0)) {
+		lookaheadEnd = uint32(frontier)
+	}
+	if acceptPos > 0 && lookaheadEnd < uint32(acceptPos) {
+		lookaheadEnd = uint32(acceptPos)
+	}
+
+	if acceptPos < 0 {
+		fail[0] = NewLength(uint32(tokenStartPos), tokenStartRow, tokenStartCol)
+		fail[1] = NewLength(uint32(scanPos), scanRow, scanCol)
+		*out = Token{LookaheadEnd: lookaheadEnd}
+		return false
+	}
+
+	*out = Token{
+		Symbol:       acceptSymbol,
+		BuiltinEnd:   acceptEnd,
+		StartByte:    uint32(acceptStartPos),
+		EndByte:      uint32(acceptPos),
+		StartRow:     acceptStartRow,
+		StartCol:     acceptStartCol,
+		EndRow:       acceptRow,
+		EndCol:       acceptCol,
+		LookaheadEnd: lookaheadEnd,
+	}
+	if acceptSkip {
+		out.Symbol = 0
+	}
+	return true
+}
+
 // ccInvalidNext is the transition that C takes on lookahead -1 (an
 // ill-formed UTF-8 sequence). HEURISTIC. Over the 118,580 lex states of the
 // 241 pinned parser.c files it differs from C in 21 states on the range lists
@@ -374,11 +610,15 @@ func scanDFA(states []LexDFAState, ascii [][128]int32, src []byte, startState ui
 // ccInvalidNextAll, which computes the same rule with one pass per target. In
 // the pinned states no state has more than one such target, so none takes it.
 func ccInvalidNext(st *LexDFAState) (int32, bool) {
+	return ccInvalidNextTrans(st.Trans)
+}
+
+func ccInvalidNextTrans(trans []LexTrans) (int32, bool) {
 	var cand [ccInvalidSlots]int32
 	var skip [ccInvalidSlots]bool
 	n := 0
-	for i := range st.Trans {
-		t := &st.Trans[i]
+	for i := range trans {
+		t := &trans[i]
 		if t.Lo != 1 {
 			continue
 		}
@@ -393,7 +633,7 @@ func ccInvalidNext(st *LexDFAState) (int32, bool) {
 			continue
 		}
 		if n == ccInvalidSlots {
-			return ccInvalidNextAll(st)
+			return ccInvalidNextAllTrans(trans)
 		}
 		cand[n], skip[n] = t.Next, t.Skip
 		n++
@@ -403,8 +643,8 @@ func ccInvalidNext(st *LexDFAState) (int32, bool) {
 	}
 	var covered [ccInvalidSlots]int64
 	var fromZero [ccInvalidSlots]bool
-	for i := range st.Trans {
-		t := &st.Trans[i]
+	for i := range trans {
+		t := &trans[i]
 		if t.Lo == 0 && t.Hi == 0 {
 			continue
 		}
@@ -436,14 +676,18 @@ func ccInvalidNext(st *LexDFAState) (int32, bool) {
 // code point 1 a scan of the earlier transitions to see whether its target was
 // already summed.
 func ccInvalidNextAll(st *LexDFAState) (int32, bool) {
-	for i := range st.Trans {
-		t := &st.Trans[i]
+	return ccInvalidNextAllTrans(st.Trans)
+}
+
+func ccInvalidNextAllTrans(trans []LexTrans) (int32, bool) {
+	for i := range trans {
+		t := &trans[i]
 		if t.Lo != 1 {
 			continue
 		}
 		again := false
 		for j := 0; j < i; j++ {
-			if st.Trans[j].Lo == 1 && st.Trans[j].Next == t.Next {
+			if trans[j].Lo == 1 && trans[j].Next == t.Next {
 				again = true
 				break
 			}
@@ -453,8 +697,8 @@ func ccInvalidNextAll(st *LexDFAState) (int32, bool) {
 		}
 		var covered int64
 		fromZero := false
-		for k := range st.Trans {
-			u := &st.Trans[k]
+		for k := range trans {
+			u := &trans[k]
 			if u.Next != t.Next || u.Lo == 0 && u.Hi == 0 {
 				continue
 			}
@@ -529,18 +773,22 @@ const (
 // C's step in every state.
 // Exact repair: keep C's end-of-input step at import.
 func ccNulNext(st *LexDFAState) int32 {
+	return ccNulNextTrans(st.Trans)
+}
+
+func ccNulNextTrans(trans []LexTrans) int32 {
 	run := 0
-	for run < len(st.Trans) {
-		t := &st.Trans[run]
+	for run < len(trans) {
+		t := &trans[run]
 		if t.Skip || t.Hi-t.Lo > 1 || t.Hi > 0xFFFF {
 			break
 		}
 		run++
 	}
-	if run < len(st.Trans) && !st.Trans[run].Skip {
-		next, lo := st.Trans[run].Next, st.Trans[run].Lo
+	if run < len(trans) && !trans[run].Skip {
+		next, lo := trans[run].Next, trans[run].Lo
 		for run > 0 {
-			prev := &st.Trans[run-1]
+			prev := &trans[run-1]
 			if prev.Next != next || prev.Hi+1 >= lo {
 				break
 			}
@@ -552,7 +800,7 @@ func ccNulNext(st *LexDFAState) int32 {
 		return -1
 	}
 	for i := 0; i < run; i++ {
-		if t := &st.Trans[i]; t.Lo == 0 {
+		if t := &trans[i]; t.Lo == 0 {
 			return t.Next
 		}
 	}
