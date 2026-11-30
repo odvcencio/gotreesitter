@@ -17,5 +17,5 @@ import (
 var tealLexExact []byte
 
 func init() {
-	lexexact.Register(lexexact.MustHash("b65de455d8a177042af1ad47c2fbfcb8b85e8027ff4b62c8d2397d6c0c5052bb"), tealLexExact)
+	lexexact.Register(lexexact.MustHash("ef13a4f1d69b58459cf4e9992dc507835004c192ad156eacfcebc00cf7561132"), tealLexExact)
 }

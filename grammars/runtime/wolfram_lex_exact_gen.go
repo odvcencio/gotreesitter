@@ -17,5 +17,5 @@ import (
 var wolframLexExact []byte
 
 func init() {
-	lexexact.Register(lexexact.MustHash("049223fe9382f88405b2758c21811af85cb0a7d771de71970817198ff703c169"), wolframLexExact)
+	lexexact.Register(lexexact.MustHash("eee8477edd7851ddb6e0deaf21372a030623feb720238f73b73870d3174bf671"), wolframLexExact)
 }

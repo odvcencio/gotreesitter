@@ -17,5 +17,5 @@ import (
 var typstLexExact []byte
 
 func init() {
-	lexexact.Register(lexexact.MustHash("e2c5095533a9f313ffd98fdd381c95176617a5be89337d7d18ffc9a8b61ead5f"), typstLexExact)
+	lexexact.Register(lexexact.MustHash("33cbc3f6d312f5edbfdebcbba24c99108fb9f0dd37ab910a827dbd75021f396d"), typstLexExact)
 }

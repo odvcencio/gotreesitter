@@ -641,7 +641,7 @@ var builtinLanguageRuntimeProfiles = map[string]builtinLanguageRuntimeProfile{
 		automaticForestEnabled: true,
 	},
 	"uxntal": {
-		blobSHA256:             mustRuntimeProfileSHA256("cca71a0e6385fd9b2791eb6fefc1fe493f93eb2bf58e903f8989096884c31fe4"),
+		blobSHA256:             mustRuntimeProfileSHA256("feb6a2152251cf19e58509f11ed3756ea48adcd4d40a17046c9719d572b7e36d"),
 		automaticForestEnabled: true,
 	},
 	// Meson's tied smoke election compares variableunit with var_unit. The
@@ -672,7 +672,7 @@ var builtinLanguageRuntimeProfiles = map[string]builtinLanguageRuntimeProfile{
 	// retry are authoritative for the certified corpus. Later widened passes
 	// repeat the same failure without advancing the selected tree.
 	"tcl": {
-		blobSHA256: mustRuntimeProfileSHA256("4c331e38860001c18b737f6be508f4b09f230c4b9ff95f4b4d12bdb00c176ad7"),
+		blobSHA256: mustRuntimeProfileSHA256("069f3a69ab7be6e205fddb949e8cfd17eb6a2d776d29121dd73b8869067fad4e"),
 		fullParseAcceptedErrorRetryProfile: gotreesitter.FullParseAcceptedErrorRetryProfile{
 			SkipCompleteAcceptedErrorRetry: true,
 			FreshErrorNoStacksMaxPasses:    1,
