@@ -17,5 +17,5 @@ import (
 var cponLexExact []byte
 
 func init() {
-	lexexact.Register(lexexact.MustHash("b7ab1b403a1b0773ad73d760db54c3691e83cd1b507588642a272f0d3005c5cd"), cponLexExact)
+	lexexact.Register(lexexact.MustHash("cbbc488c4d34eba0b795bd8a7733d8f81936dee2c8ffc22f6b1f9d092094eeba"), cponLexExact)
 }

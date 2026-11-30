@@ -400,7 +400,7 @@ var builtinLanguageRuntimeProfiles = map[string]builtinLanguageRuntimeProfile{
 	// widens line_comment; the class-literal election shape does not change.
 	// The A3 full-corpus sweep on the new blob reports 0 divergences.
 	"apex": {
-		blobSHA256:                     mustRuntimeProfileSHA256("28fc59c47d06990786d4480839ed91a4c40bef7b81e6ac6c901e6f4b0a0b8896"),
+		blobSHA256:                     mustRuntimeProfileSHA256("ebae8ef63309e40166caa046d1d5710e665d797abfae97f3c38fcbe4c30bff04"),
 		nativeResultCompatibility:      gotreesitter.ResultCompatibilityNativeCollapsedChildren,
 		compactPrimaryAcceptDerivation: true,
 	},
@@ -578,7 +578,7 @@ var builtinLanguageRuntimeProfiles = map[string]builtinLanguageRuntimeProfile{
 	// retry, but later widened-stack passes do not advance the selected tree.
 	// Keep that first retry while avoiding the redundant wider passes.
 	"asm": {
-		blobSHA256: mustRuntimeProfileSHA256("7001e89cc1c597efce3143c011d39a40855067fb06863b738d2c4d7e595fb71d"),
+		blobSHA256: mustRuntimeProfileSHA256("2e01730cd7095f77a237b88c8bb4b148e881d884795b2928958fa170503f3d18"),
 		fullParseAcceptedErrorRetryProfile: gotreesitter.FullParseAcceptedErrorRetryProfile{
 			MinSourceBytes:      11 * 1024,
 			InitialStackCeiling: 8,

@@ -344,6 +344,9 @@ func TestAuthzedTokenSourceIncrementalRetryHandlesAssociativityFirstByteToggle(t
 
 	lang := AuthzedLanguage()
 	parser := gotreesitter.NewParser(lang)
+	// The certified core serves Authzed by default and never takes the present
+	// engine's token-source incremental retry path; this test checks that path.
+	parser.SetAdmissionCandidateRoute(false)
 	freshOriginal := parseAuthzedForTest(t, parser, lang, src)
 	defer freshOriginal.Release()
 	freshEdited := parseAuthzedForTest(t, parser, lang, edited)

@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/coresource"
 )
 
 // AuthzedTokenSource is a custom lexer for the authzed (SpiceDB/Zanzibar)
@@ -259,13 +260,21 @@ func NewAuthzedTokenSource(src []byte, lang *gotreesitter.Language) (*AuthzedTok
 }
 
 // NewAuthzedTokenSourceOrEOF returns an authzed token source, or EOF-only
-// fallback if symbol setup fails.
+// fallback if symbol setup fails. A source that was set up is returned marked
+// for the core scan provider (internal/coresource): the parser may serve the
+// request with the core when the authzed certificate lists the provider, and
+// otherwise runs this source unchanged. The EOF-only fallback is returned as it
+// is.
 func NewAuthzedTokenSourceOrEOF(src []byte, lang *gotreesitter.Language) gotreesitter.TokenSource {
 	ts, err := NewAuthzedTokenSource(src, lang)
 	if err != nil {
 		return tokenSourceInitError{sourceLen: uint32(len(src))}
 	}
-	return ts
+	marked, _ := coresource.Mark(ts, lang, src).(gotreesitter.TokenSource)
+	if marked == nil {
+		return ts
+	}
+	return marked
 }
 
 // RebuildTokenSource provides an independent stream for incremental recovery

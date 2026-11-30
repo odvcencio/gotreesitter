@@ -17,5 +17,5 @@ import (
 var apexLexExact []byte
 
 func init() {
-	lexexact.Register(lexexact.MustHash("28fc59c47d06990786d4480839ed91a4c40bef7b81e6ac6c901e6f4b0a0b8896"), apexLexExact)
+	lexexact.Register(lexexact.MustHash("ebae8ef63309e40166caa046d1d5710e665d797abfae97f3c38fcbe4c30bff04"), apexLexExact)
 }

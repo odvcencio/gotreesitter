@@ -27,31 +27,52 @@ func TestAuthzedNullTokenInBothNameSpellings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	shippedLang, err := LoadLanguage("authzed", BlobByName("authzed"))
+	if err != nil {
+		t.Fatalf("shipped: %v", err)
+	}
+	regenLang, err := LoadLanguage("authzed", regenerated)
+	if err != nil {
+		t.Fatalf("regenerated: %v", err)
+	}
+	// Construct a copy with the pre-July-2026 "\\0" NUL-token spelling so both
+	// spellings remain exercised after refreshing the shipped authzed blob.
+	legacyLang := *shippedLang
+	legacyLang.SymbolNames = append([]string(nil), shippedLang.SymbolNames...)
+	legacyLang.SymbolMetadata = append([]gotreesitter.SymbolMetadata(nil), shippedLang.SymbolMetadata...)
+	for i, name := range legacyLang.SymbolNames {
+		if name == "\x00" {
+			legacyLang.SymbolNames[i] = "\\0"
+		}
+	}
+	for i := range legacyLang.SymbolMetadata {
+		if legacyLang.SymbolMetadata[i].Name == "\x00" {
+			legacyLang.SymbolMetadata[i].Name = "\\0"
+		}
+	}
+
 	langs := map[string]*gotreesitter.Language{}
 	for _, side := range []struct {
 		name     string
-		blob     []byte
+		lang     *gotreesitter.Language
 		spelling string
 	}{
-		{"shipped", BlobByName("authzed"), "\\0"},
-		{"regenerated", regenerated, "\x00"},
+		{"legacy", &legacyLang, "\\0"},
+		{"shipped", shippedLang, "\x00"},
+		{"regenerated", regenLang, "\x00"},
 	} {
-		lang, err := LoadLanguage("authzed", side.blob)
-		if err != nil {
-			t.Fatalf("%s: %v", side.name, err)
-		}
-		syms := lang.TokenSymbolsByName(side.spelling)
+		syms := side.lang.TokenSymbolsByName(side.spelling)
 		if len(syms) != 1 {
 			t.Fatalf("%s blob: %d tokens named %q, want 1", side.name, len(syms), side.spelling)
 		}
-		ts, err := NewAuthzedTokenSource(nil, lang)
+		ts, err := NewAuthzedTokenSource(nil, side.lang)
 		if err != nil {
 			t.Fatalf("%s: %v", side.name, err)
 		}
 		if ts.nullSym != syms[0] {
 			t.Fatalf("%s blob: the token source's NUL token is %d, want %d (%q)", side.name, ts.nullSym, syms[0], side.spelling)
 		}
-		langs[side.name] = lang
+		langs[side.name] = side.lang
 	}
 
 	// Both blobs give the same tree, node for node.
@@ -71,13 +92,17 @@ func TestAuthzedNullTokenInBothNameSpellings(t *testing.T) {
 		strings.TrimSuffix(schema, "\n"),
 	}
 	for i, input := range inputs {
+		legacy := authzedTreeRecords(t, langs["legacy"], input)
 		shipped := authzedTreeRecords(t, langs["shipped"], input)
 		regen := authzedTreeRecords(t, langs["regenerated"], input)
-		if shipped != regen {
-			t.Errorf("input %d %q: the trees differ\nshipped:\n%s\nregenerated:\n%s", i, input, shipped, regen)
+		if legacy != shipped {
+			t.Errorf("input %d %q: legacy vs shipped trees differ\nlegacy:\n%s\nshipped:\n%s", i, input, legacy, shipped)
 		}
-		if strings.Contains(regen, " error") {
-			t.Errorf("input %d %q: the regenerated blob's tree has an error:\n%s", i, input, regen)
+		if shipped != regen {
+			t.Errorf("input %d %q: shipped vs regenerated trees differ\nshipped:\n%s\nregenerated:\n%s", i, input, shipped, regen)
+		}
+		if strings.Contains(shipped, " error") {
+			t.Errorf("input %d %q: the shipped blob's tree has an error:\n%s", i, input, shipped)
 		}
 	}
 }
