@@ -35,11 +35,13 @@ func TestAuthzedNullTokenInBothNameSpellings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("regenerated: %v", err)
 	}
-	// Construct a copy with the pre-July-2026 "\\0" NUL-token spelling so both
-	// spellings remain exercised after refreshing the shipped authzed blob.
-	legacyLang := *shippedLang
-	legacyLang.SymbolNames = append([]string(nil), shippedLang.SymbolNames...)
-	legacyLang.SymbolMetadata = append([]gotreesitter.SymbolMetadata(nil), shippedLang.SymbolMetadata...)
+	// Decode an independent copy and rename its NUL token to the pre-July-2026
+	// "\\0" spelling so both spellings remain exercised after refreshing the
+	// shipped authzed blob.
+	legacyLang, err := LoadLanguage("authzed", BlobByName("authzed"))
+	if err != nil {
+		t.Fatalf("legacy: %v", err)
+	}
 	for i, name := range legacyLang.SymbolNames {
 		if name == "\x00" {
 			legacyLang.SymbolNames[i] = "\\0"
@@ -57,7 +59,7 @@ func TestAuthzedNullTokenInBothNameSpellings(t *testing.T) {
 		lang     *gotreesitter.Language
 		spelling string
 	}{
-		{"legacy", &legacyLang, "\\0"},
+		{"legacy", legacyLang, "\\0"},
 		{"shipped", shippedLang, "\x00"},
 		{"regenerated", regenLang, "\x00"},
 	} {

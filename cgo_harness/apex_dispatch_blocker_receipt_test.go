@@ -105,6 +105,9 @@ func TestApexDispatchBlockerLockedCRoutes(t *testing.T) {
 			wantError: true,
 		},
 		{
+			// Certified Apex serves the compact route through the core and
+			// matches locked C; only the legacy routes keep the recorded
+			// child-count divergence.
 			name:      "malformed-class-literal-dot",
 			source:    []byte("public class C { void m() { Object t = RecordPage.; } }"),
 			wantError: true,
@@ -113,7 +116,7 @@ func TestApexDispatchBlockerLockedCRoutes(t *testing.T) {
 				category: "shape",
 				goValue:  "children=3",
 				cValue:   "children=4",
-			}, "raw", "production", "compact", "incremental"),
+			}, "raw", "production", "incremental"),
 		},
 		{
 			// The recorded divergence stays at /parser_output/ERROR[0]. Its
@@ -130,10 +133,11 @@ func TestApexDispatchBlockerLockedCRoutes(t *testing.T) {
 			//
 			// Matching isExtra removed the shallower mismatch the
 			// divergence walk stopped at. That exposed a deeper,
-			// pre-existing gap: Go groups "t = RecordPage.class" under a
-			// nested variable_declarator/field_access. C keeps identifier,
-			// =, and scoped_type_identifier flat under ERROR. The path and
-			// the routes do not move.
+			// pre-existing gap on the legacy routes: Go groups
+			// "t = RecordPage.class" under a nested
+			// variable_declarator/field_access. C keeps identifier, =, and
+			// scoped_type_identifier flat under ERROR. Certified Apex serves
+			// the compact route through the core and matches locked C.
 			name:      "malformed-class-literal-close",
 			source:    []byte("public class C { void m() { Object t = RecordPage.class"),
 			wantError: true,
@@ -142,7 +146,7 @@ func TestApexDispatchBlockerLockedCRoutes(t *testing.T) {
 				category: "shape",
 				goValue:  "children=10",
 				cValue:   "children=12",
-			}, "raw", "production", "compact", "incremental"),
+			}, "raw", "production", "incremental"),
 		},
 	}
 

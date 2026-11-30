@@ -41,6 +41,7 @@ func retiredDispatchRouteReceiptsAllowCompactFallbackExactSource(
 		false,
 		false,
 		false,
+		"",
 	)
 }
 
@@ -49,6 +50,20 @@ func retiredDispatchRouteReceiptsAllowCompactAndForestFallbackExactSource(
 	lang *gotreesitter.Language,
 	source []byte,
 ) []retiredDispatchRouteReceipt {
+	return retiredDispatchRouteReceiptsAllowCompactAndForestFallbackExactSourceWithCoreDigest(
+		t,
+		lang,
+		source,
+		"",
+	)
+}
+
+func retiredDispatchRouteReceiptsAllowCompactAndForestFallbackExactSourceWithCoreDigest(
+	t *testing.T,
+	lang *gotreesitter.Language,
+	source []byte,
+	expectedCoreDigest string,
+) []retiredDispatchRouteReceipt {
 	return retiredDispatchRouteReceiptsWithCompactPolicyAndRoutes(
 		t,
 		lang,
@@ -56,6 +71,7 @@ func retiredDispatchRouteReceiptsAllowCompactAndForestFallbackExactSource(
 		false,
 		false,
 		true,
+		expectedCoreDigest,
 	)
 }
 
@@ -72,6 +88,7 @@ func retiredDispatchRouteReceiptsWithCompactPolicy(
 		requireDirectCompact,
 		true,
 		false,
+		"",
 	)
 }
 
@@ -82,6 +99,7 @@ func retiredDispatchRouteReceiptsWithCompactPolicyAndRoutes(
 	requireDirectCompact bool,
 	appendTrailingNewline bool,
 	allowForestFallback bool,
+	expectedCoreDigest string,
 ) []retiredDispatchRouteReceipt {
 	t.Helper()
 
@@ -128,6 +146,9 @@ func retiredDispatchRouteReceiptsWithCompactPolicyAndRoutes(
 	if direct {
 		t.Logf("compact route=direct")
 	} else {
+		if expectedCoreDigest != "" {
+			t.Fatalf("compact route fell back (%q), want direct core route for expected core digest %s", gotreesitter.AdmissionCandidateLastFallbackReason(), expectedCoreDigest)
+		}
 		t.Logf("compact route=fallback reason=%q", gotreesitter.AdmissionCandidateLastFallbackReason())
 	}
 
@@ -140,6 +161,7 @@ func retiredDispatchRouteReceiptsWithCompactPolicyAndRoutes(
 			t.Fatalf("forest route declined at %d symbol=%d reason=%s", offset, symbol, reason)
 		}
 		t.Logf("forest route=fallback offset=%d symbol=%d reason=%q", offset, symbol, reason)
+		forestParser.SetAdmissionCandidateRoute(false)
 		var fallbackErr error
 		forest, fallbackErr = forestParser.Parse(source)
 		if fallbackErr != nil {
@@ -193,6 +215,12 @@ func retiredDispatchRouteReceiptsWithCompactPolicyAndRoutes(
 		got, inspectErr := benchfixtures.InspectGoTree(receipt.tree.RootNode(), lang)
 		if inspectErr != nil {
 			t.Fatal(inspectErr)
+		}
+		if expectedCoreDigest != "" && receipt.name == "compact" {
+			if got.SHA256 != expectedCoreDigest {
+				t.Fatalf("%s digest = %s, want core %s", receipt.name, got.SHA256, expectedCoreDigest)
+			}
+			continue
 		}
 		if got.SHA256 != want.SHA256 {
 			t.Fatalf("%s digest = %s, want production %s", receipt.name, got.SHA256, want.SHA256)
