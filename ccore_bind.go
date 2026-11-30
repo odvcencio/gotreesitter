@@ -10,6 +10,7 @@ import (
 	"io"
 	"math/bits"
 	"reflect"
+	"runtime/metrics"
 	"slices"
 	"sort"
 	"strings"
@@ -1215,28 +1216,120 @@ func (p *Parser) ccoreLimitsFor(sourceLen int) ccoreLimits {
 // progress hook.
 func (l ccoreLimits) active() bool { return l.budget > 0 || l.ceiling > 0 || l.deadline }
 
+var ccoreMetricSamplesPool = sync.Pool{
+	New: func() any {
+		return &[2]metrics.Sample{
+			{Name: "/memory/classes/heap/objects:bytes"},
+			{Name: "/memory/classes/total:bytes"},
+		}
+	},
+}
+
+// ccoreReadRuntimeHeapAndSys reads live Go heap object bytes and mapped runtime
+// bytes via runtime/metrics (the same counters as MemStats.HeapAlloc and
+// MemStats.Sys) without runtime.ReadMemStats's stop-the-world pause.
+func ccoreReadRuntimeHeapAndSys() (heapAlloc, sys uint64) {
+	samples := ccoreMetricSamplesPool.Get().(*[2]metrics.Sample)
+	metrics.Read(samples[:])
+	if samples[0].Value.Kind() == metrics.KindUint64 {
+		heapAlloc = samples[0].Value.Uint64()
+	}
+	if samples[1].Value.Kind() == metrics.KindUint64 {
+		sys = samples[1].Value.Uint64()
+	}
+	ccoreMetricSamplesPool.Put(samples)
+	return heapAlloc, sys
+}
+
+// ccoreEnterRuntimeMemoryBudget arms the hard-ceiling heap-growth backstop for
+// a core parse using runtime/metrics instead of stop-the-world ReadMemStats.
+func (p *Parser) ccoreEnterRuntimeMemoryBudget(bytes int64, sourceLen int) runtimeMemoryBudgetRestore {
+	softEnabled := runtimeMemoryBudgetEnabled(p, bytes, sourceLen)
+	hardEnabled := runtimeMemoryHardCeilingEnabled(p, sourceLen)
+	if p == nil || (!softEnabled && !hardEnabled) {
+		return runtimeMemoryBudgetRestore{}
+	}
+	hardCeiling := int64(0)
+	if hardEnabled {
+		hardCeiling = parseMemoryHardCeilingBytesForParse(p, sourceLen)
+	}
+	restore := runtimeMemoryBudgetRestore{
+		parser:       p,
+		budget:       p.parseRuntimeMemoryBudgetBytes,
+		baseline:     p.parseRuntimeMemoryBaselineBytes,
+		baselineSys:  p.parseRuntimeMemoryBaselineSys,
+		poll:         p.parseRuntimeMemoryPoll,
+		volumeAtPoll: p.parseRuntimeMemoryVolumeAtPoll,
+		hardCeiling:  p.parseRuntimeMemoryHardCeilingBytes,
+	}
+	heapAlloc, sys := ccoreReadRuntimeHeapAndSys()
+	if softEnabled {
+		p.parseRuntimeMemoryBudgetBytes = bytes
+	} else {
+		p.parseRuntimeMemoryBudgetBytes = 0
+	}
+	p.parseRuntimeMemoryBaselineBytes = heapAlloc
+	p.parseRuntimeMemoryBaselineSys = sys
+	p.parseRuntimeMemoryPoll = 0
+	p.parseRuntimeMemoryVolumeAtPoll = 0
+	p.parseRuntimeMemoryHardCeilingBytes = hardCeiling
+	return restore
+}
+
+func (p *Parser) ccoreRuntimeMemoryBudgetStopReason(volumeBytes uint64) ParseStopReason {
+	if p == nil || (p.parseRuntimeMemoryBudgetBytes <= 0 && p.parseRuntimeMemoryHardCeilingBytes <= 0) {
+		return ParseStopNone
+	}
+	p.parseRuntimeMemoryPoll++
+	forced := runtimeMemoryVolumeForcesPoll(volumeBytes, p.parseRuntimeMemoryVolumeAtPoll)
+	if !forced && p.parseRuntimeMemoryPoll&runtimeMemoryPollMask(p.parseRuntimeMemoryBudgetBytes) != 0 {
+		return ParseStopNone
+	}
+	p.parseRuntimeMemoryVolumeAtPoll = volumeBytes
+	return p.ccoreRuntimeMemoryBudgetStopReasonNow()
+}
+
+func (p *Parser) ccoreRuntimeMemoryBudgetStopReasonNow() ParseStopReason {
+	if p == nil || p.parseRuntimeMemoryHardCeilingBytes <= 0 {
+		return ParseStopNone
+	}
+	heapAlloc, sys := ccoreReadRuntimeHeapAndSys()
+	heapGrowth := runtimeMemoryGrowth(heapAlloc, p.parseRuntimeMemoryBaselineBytes)
+	sysGrowth := runtimeMemoryGrowth(sys, p.parseRuntimeMemoryBaselineSys)
+	if ceiling := p.parseRuntimeMemoryHardCeilingBytes; ceiling > 0 && heapGrowth >= uint64(ceiling) {
+		return p.noteRuntimeMemoryBudgetStop(parseMemoryBudgetStopSourceHardCeiling, heapGrowth, sysGrowth)
+	}
+	return ParseStopNone
+}
+
 // ccorePoll is the one stop test: the soft memory budget against the
-// footprint (the repository's order, parsercore_phase0_stop_control.go
-// pollStopControl), then the heap-growth backstop of the hard ceiling, then the
-// deadline and the cancellation flag.
+// footprint, then the heap-growth backstop of the hard ceiling (sampled via
+// runtime/metrics when external callbacks can allocate outside the ledger, or
+// checked directly against the ledger footprint for pure-DFA core parses),
+// then the deadline and the cancellation flag.
 //
-// now asks for a real heap sample (runtimeMemoryBudgetStopReasonNow) instead of the
-// sampled check. The route asks once, after the conversion and before it
-// publishes a tree, so that a parse with few polls (one large scanner token, say)
-// cannot end with the heap above the ceiling without the route having looked.
+// now asks for a real heap sample (ccoreRuntimeMemoryBudgetStopReasonNow)
+// instead of the sampled check. The route asks once, after the conversion and
+// before it publishes a tree, so that a parse with few polls (one large scanner
+// token, say) cannot end with the heap above the ceiling without the route
+// having looked.
 func (p *Parser) ccorePoll(l ccoreLimits, footprint uint64, now bool) ParseStopReason {
 	if l.budget > 0 && footprint >= uint64(l.budget) {
 		return p.noteMemoryBudgetStop(parseMemoryBudgetStopSourceArena)
 	}
 	if l.ceiling > 0 {
-		var r ParseStopReason
-		if now {
-			r = p.runtimeMemoryBudgetStopReasonNow()
-		} else {
-			r = p.runtimeMemoryBudgetStopReason(footprint)
-		}
-		if r != ParseStopNone {
-			return r
+		if p.parseRuntimeMemoryHardCeilingBytes > 0 {
+			var r ParseStopReason
+			if now {
+				r = p.ccoreRuntimeMemoryBudgetStopReasonNow()
+			} else {
+				r = p.ccoreRuntimeMemoryBudgetStopReason(footprint)
+			}
+			if r != ParseStopNone {
+				return r
+			}
+		} else if footprint >= uint64(l.ceiling) {
+			return p.noteRuntimeMemoryBudgetStop(parseMemoryBudgetStopSourceHardCeiling, footprint, 0)
 		}
 	}
 	if l.deadline {
@@ -2586,8 +2679,16 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 			p.parseMemoryBudgetDiag = prevMemDiag
 			p.parseMemoryBudgetDiagActive = prevMemDiagActive
 		}()
-		restoreHeap := p.enterRuntimeMemoryBudget(lim.budget, len(source)) // the hard ceiling's heap-growth backstop
-		defer restoreHeap.restore()
+		// Pure-DFA core parses with no external callbacks account for every
+		// allocation on the shared ledger, so the hard ceiling is checked
+		// directly against the ledger footprint without sampling process heap
+		// metrics. When an external scanner, observer, or scan provider can
+		// allocate outside the ledger, arm the non-STW runtime/metrics heap
+		// backstop so unaccounted heap growth still trips the hard ceiling.
+		if st.scanner != nil || p.logger != nil || p.progressCallback() != nil || p.ambiguityProfile != nil || adm.provider != "" {
+			restoreHeap := p.ccoreEnterRuntimeMemoryBudget(lim.budget, len(source))
+			defer restoreHeap.restore()
+		}
 		// One ledger serves the core and the conversion: every array either allocates
 		// is reserved in it before it is made, and this closure is the one limit check.
 		cp.Ledger().SetPoll(func(total int64, sample bool) bool {
