@@ -1,0 +1,14 @@
+[
+@@repeat
+  // Service configuration with JSON5 keys, strings, and number forms.
+  {
+    service: 'export',
+    enabled: true,
+    rates: [.5, 1., +2,],
+    mask: 0xA0,
+    quota: Infinity,
+    fallback: null,
+    details: { region: 'eu', label: "café", },
+  },
+@@end
+]
