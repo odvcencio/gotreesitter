@@ -31,7 +31,7 @@ Verify freshness with `go run ./cmd/grammardashboard -check`, regenerate with
 | Mode `Scanner` | 59 | 57.3% |
 | Mode `Ranges` | 85 | 82.5% |
 | Mode `Forest` | 4 | 3.9% |
-| Mode `ErrReuse` | 62 | 60.2% |
+| Mode `ErrReuse` | 63 | 61.2% |
 | Shortcut `default` | 64 | 62.1% |
 | Shortcut `ordinary` | 36 | 35.0% |
 | Shortcut `token-stable` | 3 | 2.9% |
@@ -236,7 +236,7 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `tmux` | tail | mirror | legacy | - | - | - | - | stale: ABI,CPOL,CREC,EOFACC,NTAM | `3b8ac4ea321c` |
 | `todotxt` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges | default | - | 18/8/0 | stale: ABI,CREC,EOFACC | `236b11229df8` |
 | `toml` | top-50 (#24) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges | default | - | 18/8/0 | stale: ABI,CREC,ELS,EOFACC,NTAM | `119bfe03294f` |
-| `tsx` | top-50 (#2) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges | ordinary | - | 18/8/0 | fresh | `4642dc6a9519` |
+| `tsx` | top-50 (#2) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 18/8/0 | fresh | `4642dc6a9519` |
 | `turtle` | tail | mirror | legacy | - | - | - | - | stale: ABI,CREC,EOFACC | `e1b38073b117` |
 | `twig` | top-100 (#83) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 16/8/2 | fresh | `e9f7821ba99c` |
 | `typescript` | top-50 (#1) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges | default | - | 18/8/0 | fresh | `3e0f81584b60` |
