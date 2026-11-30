@@ -13,6 +13,29 @@ regressions. It still requires an incident and a reason that delay is worse.
 Keep release planning and campaign notes in the private
 `hypha://m31labs/gotreesitter` space.
 
+### The top-100 minor release
+
+Ship the full [top-100 cohort](roadmap.md#the-top-100-for-the-next-minor-release)
+in one minor release. On the candidate commit, verify that each cohort member
+has a certificate for its shipped blob and a `parser_parse` row served by the
+core. Use the [certificate records](../testdata/ccore_certificates.json) and the
+[route reachability table](../roottest/admission/testdata/route_reachability.golden).
+The normal release checks below also apply.
+
+Use the candidate and the previous release tag to prepare the documentation.
+
+- In `CHANGELOG.md`, name the newly certified grammars and describe changes to
+  grammar versions, trees, query captures, and parser options that users may
+  notice. Give migration steps for any behavior or API change and describe the
+  replacements for APIs scheduled for removal in v1.
+- In `README.md` and the roadmap, update the released version and certification
+  counts from that commit. Describe the capabilities granted by the shipped
+  certificates, including any grammar-specific limits on incremental parsing
+  and included ranges.
+- Update the external scanner and grammar ownership guides for changed scanner
+  or blob recipes. After publication, pin the docs site to the released module
+  version and refresh its release catalog as described in step 11.
+
 ## Release checklist
 
 1. Freeze a coherent scope. Merge the pull requests in that release scope.

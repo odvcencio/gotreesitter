@@ -38,11 +38,16 @@ import (
 
 // ExtScan is the result of one external scan.
 type ExtScan struct {
-	Token        Token
-	StateLen     int    // bytes of the serialized scanner state written to buf
-	LookaheadEnd uint32 // C ts_lexer_finish lookahead end, set even when no token was found
-	DidGetColumn bool   // the scanner read the column (C Lexer.did_get_column)
+	Token                Token
+	StateLen             int    // bytes of the serialized scanner state written to buf
+	LookaheadEnd         uint32 // C ts_lexer_finish lookahead end, set even when no token was found
+	DidGetColumn         bool   // the scanner read the column (C Lexer.did_get_column)
+	CheckpointIncomplete bool   // the port's encoding omitted data needed to resume scanning
 }
+
+// StopScannerCheckpoint is returned before the core can retain or compare an
+// incomplete scanner checkpoint.
+const StopScannerCheckpoint = "external scanner checkpoint incomplete"
 
 // ExtScanner runs a language's external scanner.
 //
@@ -337,6 +342,10 @@ func (p *Parser) lexExternal(version int, parseState uint16, mode LexMode, cur L
 		return false
 	}
 	if !found {
+		return false
+	}
+	if res.CheckpointIncomplete {
+		p.stop = StopScannerCheckpoint
 		return false
 	}
 	tok := res.Token
