@@ -1,5 +1,3 @@
-//go:build gts_parsercorephase0 && !gts_no_parsercorephase0
-
 package parse_test
 
 import (
@@ -67,42 +65,38 @@ func FuzzTokenInvariantLookaheadFlatFreshParity(f *testing.F) {
 			end.Column++
 		}
 		edit := gts.InputEdit{StartByte: uint32(offset), OldEndByte: uint32(offset) + 1, NewEndByte: uint32(offset) + 1, StartPoint: start, OldEndPoint: end, NewEndPoint: end}
-		for _, compact := range []bool{false, true} {
-			func() {
-				parser := gts.NewParser(lang)
-				parser.SetAdmissionCandidateRoute(compact)
-				old, err := parser.Parse(source)
-				if err != nil {
-					t.Fatalf("initial compact=%t: %v", compact, err)
-				}
-				defer old.Release()
-				old.Edit(edit)
-				next, err := parser.ParseIncremental(edited, old)
-				if err != nil {
-					t.Fatalf("incremental compact=%t: %v", compact, err)
-				}
-				if next != old {
-					defer next.Release()
-				}
-				freshParser := gts.NewParser(lang)
-				freshParser.SetAdmissionCandidateRoute(false)
-				fresh, err := freshParser.Parse(edited)
-				if err != nil {
-					t.Fatalf("fresh: %v", err)
-				}
-				defer fresh.Release()
-				actual, err := benchfixtures.InspectGoTree(next.RootNode(), lang)
-				if err != nil {
-					t.Fatal(err)
-				}
-				want, err := benchfixtures.InspectGoTree(fresh.RootNode(), lang)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if actual.SHA256 != want.SHA256 {
-					t.Fatalf("compact=%t source=%q offset=%d replacement=%#x incremental=%s fresh=%s", compact, source, offset, replacement, next.RootNode().SExpr(lang), fresh.RootNode().SExpr(lang))
-				}
-			}()
+		parser := gts.NewParser(lang)
+		parser.SetAdmissionCandidateRoute(false)
+		old, err := parser.Parse(source)
+		if err != nil {
+			t.Fatalf("initial: %v", err)
+		}
+		defer old.Release()
+		old.Edit(edit)
+		next, err := parser.ParseIncremental(edited, old)
+		if err != nil {
+			t.Fatalf("incremental: %v", err)
+		}
+		if next != old {
+			defer next.Release()
+		}
+		freshParser := gts.NewParser(lang)
+		freshParser.SetAdmissionCandidateRoute(false)
+		fresh, err := freshParser.Parse(edited)
+		if err != nil {
+			t.Fatalf("fresh: %v", err)
+		}
+		defer fresh.Release()
+		actual, err := benchfixtures.InspectGoTree(next.RootNode(), lang)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := benchfixtures.InspectGoTree(fresh.RootNode(), lang)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if actual.SHA256 != want.SHA256 {
+			t.Fatalf("source=%q offset=%d replacement=%#x incremental=%s fresh=%s", source, offset, replacement, next.RootNode().SExpr(lang), fresh.RootNode().SExpr(lang))
 		}
 	})
 }

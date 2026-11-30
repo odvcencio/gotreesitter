@@ -636,118 +636,6 @@ func requireCompactFootprintReleased(t *testing.T, p *gts.Parser, label string) 
 	}
 }
 
-// TestAdmissionCandidateStorageReleasedOnAcceptanceGateDecline drives the
-// acceptance-gate decline class specifically -- a different release path
-// from TestAdmissionCandidateMemoryBudgetContractPreserved's stop-control
-// class above. Here the compact scheduler run itself completes without a Go
-// error (it never reaches an accepted EOF frontier, so
-// RunFreshSchedulerSession commits rather than resets), and the runner's own
-// strict sole-exact-EOF acceptance gate declines afterward
-// (requireParserCoreFreshFullAcceptance, parsercore_phase0_fresh_full_runner.go).
-// Before the tranche B9 reset-completeness gate, this specific path retained
-// whatever the scheduler run had allocated until the next parse call on the
-// same runner reset it lazily.
-//
-// The Go generic-instantiation/type-conversion ambiguity
-// (TestAdmissionCandidateGoTypeConversionFailsClosed's witness) triggers
-// this class naturally: the compact scheduler forks on the conflict but
-// cannot rank the two arms by dynamic precedence, so it never reaches an
-// accepted EOF frontier at all ("did not accept EOF") rather than hitting a
-// hard scheduler error mid-run.
-// frozenCompactGoBlob returns the frozen compact-scheduler Go blob.
-func frozenCompactGoBlob(t testing.TB) []byte { return frozengo.Blob() }
-
-// frozenCompactGoLanguage returns the Go artifact that the compact scheduler was
-// certified against, as the registry loaded it before the shipped go blob was
-// built from upstream's grammar text.
-func frozenCompactGoLanguage(t testing.TB) *gts.Language { return frozengo.Language() }
-
-func TestAdmissionCandidateStorageReleasedOnAcceptanceGateDecline(t *testing.T) {
-	src := "package p\n\n" +
-		"type Foo[T any] struct {\n\tV T\n}\n\n" +
-		"func f() {\n" +
-		"\ta := Foo[int]{}\n" +
-		"\tb := Foo[int](a)\n" +
-		"\t_ = a\n" +
-		"\t_ = b\n" +
-		"}\n"
-	lang := frozenCompactGoLanguage(t)
-	parser := gts.NewParser(lang)
-	tree, ok, reason := gts.TryCompactFullParseRouteForTest(parser, []byte(src))
-	if ok || tree != nil {
-		t.Fatalf("candidate engine accepted instead of declining at the acceptance gate (reason=%q); "+
-			"re-verify TestAdmissionCandidateGoTypeConversionFailsClosed's witness still forks this conflict", reason)
-	}
-	if !strings.Contains(reason, "did not accept EOF") {
-		t.Fatalf("decline reason = %q, want the acceptance-gate \"did not accept EOF\" class "+
-			"(a different decline no longer exercises this path; this test needs a new acceptance-gate witness)", reason)
-	}
-	requireCompactFootprintReleased(t, parser, "acceptance-gate decline")
-}
-
-// TestAdmissionCandidateStorageReleasedOnMaterializationDecline drives the
-// materialization-decline class specifically: the scheduler accepts a clean
-// EOF frontier (the full accepted derivation graph is now committed to the
-// compact core), and then a stop-control check inside materialization
-// itself (parser.resultMaterializationStopReason, parsercore_phase0_driver.go
-// -- not the scheduler's own dispatch-loop poll) trips. Before the tranche
-// B9 reset-completeness gate, this path released nothing at all: the core
-// held the entire accepted parse graph -- the largest possible retention
-// for a given witness, since acceptance is a precondition for reaching
-// materialization at all -- while production's fallback ran beside it.
-//
-// The witness is a ~315KB clean Go source (45,000 "_ = 1" statements), well
-// past this file's other two decline witnesses: its accepted derivation
-// graph's un-released FootprintBytes measures around 77 MiB on the
-// development host, clearing compactFootprintReleasedCapBytes (64 MiB). This
-// makes the requireCompactFootprintReleased call below load-bearing -- see
-// that constant's doc comment -- unlike the stop-control and acceptance-gate
-// witnesses, which stay under the cap whether or not release runs.
-//
-// A timeout in the microsecond band where the scheduler itself has already
-// accepted but materialization has not yet finished reliably reproduces
-// this: too short and the scheduler's own dispatch-loop poll trips first (a
-// different, already-covered path, "scheduler stop-control tripped"); too
-// long and materialization finishes before the poll fires at all (a
-// successful route, not a decline). The band below is measured against this
-// witness on the development host and swept coarsely, resetting the
-// counters each attempt so a stale reason from an earlier iteration or an
-// earlier test cannot be misread as this iteration's outcome, to absorb
-// scheduling jitter; like every other timeout-banded test in this file it
-// may need retuning against a materially different host, so an unreproduced
-// band skips rather than fails.
-func TestAdmissionCandidateStorageReleasedOnMaterializationDecline(t *testing.T) {
-	lang := grammars.GoLanguage()
-	var src bytes.Buffer
-	src.WriteString("package p\n\nfunc f() {\n")
-	for i := 0; i < 45000; i++ {
-		src.WriteString("\t_ = 1\n")
-	}
-	src.WriteString("}\n")
-
-	const loBandMicros, hiBandMicros, stepMicros = 250_000, 600_000, 10_000
-	var lastReason string
-	for us := loBandMicros; us <= hiBandMicros; us += stepMicros {
-		gts.DrainArenaPools()
-		gts.ResetAdmissionCandidateCountersForTest()
-		parser := gts.NewParser(lang)
-		parser.SetTimeoutMicros(uint64(us))
-		tree, err := parser.Parse(src.Bytes())
-		if err != nil {
-			t.Fatalf("timeout=%dus: Parse() error = %v", us, err)
-		}
-		lastReason = gts.AdmissionCandidateLastFallbackReason()
-		tree.Release()
-		if strings.Contains(lastReason, "accepted-tree materialization stopped: timeout") {
-			requireCompactFootprintReleased(t, parser, "materialization decline")
-			return
-		}
-	}
-	t.Skipf("no timeout in [%d, %d]us band reproduced a materialization-band timeout decline on this host; last reason=%q "+
-		"(the band may need retuning against the current witness or host)",
-		loBandMicros, hiBandMicros, lastReason)
-}
-
 // TestAdmissionCandidateGoTypeConversionFailsClosed proves the compact candidate
 // route FAILS CLOSED on the Go generic-instantiation / type-conversion GLR
 // conflict the Phase-3 admission flip surfaced. On the ambiguous construct
@@ -1108,6 +996,16 @@ func TestAdmissionCcoreDefaultPerformanceSanity(t *testing.T) {
 			}
 		})
 	}
+}
+
+func medianFloat64(xs []float64) float64 {
+	ys := append([]float64(nil), xs...)
+	sort.Float64s(ys)
+	n := len(ys)
+	if n%2 == 1 {
+		return ys[n/2]
+	}
+	return (ys[n/2-1] + ys[n/2]) / 2
 }
 
 func checkPublicPerformanceRoute(t *testing.T, parser *gts.Parser, source []byte, core bool, decline string) {

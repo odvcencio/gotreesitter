@@ -1,5 +1,3 @@
-//go:build gts_no_parsercorephase0
-
 package gotreesitter
 
 func (p *Parser) recordLegacyParserEntry() {}
@@ -12,32 +10,28 @@ func (p *Parser) attemptCompactIncrementalRecoveryFullParse(_ []byte, _ *Tree, _
 	return nil
 }
 
-// tryCompactFullParseRoute is the emergency-build stub for the compact
-// candidate route. Phase-3 admission promoted the compact engine into the
-// default build; the emergency opt-out tag gts_no_parsercorephase0 compiles the
-// engine back out. In that build the candidate route is unavailable: every
-// eligible full parse fails closed and falls back to production. The switch
-// still resolves and its counters still move, so the routing seam is testable
-// without the engine.
+// tryCompactFullParseRoute is the fail-closed stub for the retired compact
+// candidate route. Every eligible full parse declines loudly and falls back to
+// the production route while keeping the public admission switch API and
+// counters intact until v1.0.
 func (p *Parser) tryCompactFullParseRoute(_ []byte) (*Tree, bool, string) {
-	return nil, false, "compact candidate route compiled out (built with -tags gts_no_parsercorephase0)"
+	return nil, false, "compact candidate route retired (compiled out)"
 }
 
-// DiagnosticEnableDropCohortCertificateAdmissionForTest is inert when the
-// compact parser build is disabled.
+// DiagnosticEnableDropCohortCertificateAdmissionForTest is inert now that the
+// compact parser has been retired.
 func (p *Parser) DiagnosticEnableDropCohortCertificateAdmissionForTest() func() {
 	return func() {}
 }
 
-// admissionCandidateCompactStorageBytes is the emergency-build stub: the
-// compact engine is compiled out, so no cached runner and no compact storage
-// ever exist.
+// admissionCandidateCompactStorageBytes returns 0 now that the compact engine
+// has been retired.
 func admissionCandidateCompactStorageBytes(_ *Parser) uint64 {
 	return 0
 }
 
-// admissionCandidateCompactFootprintBytes is the emergency-build stub,
-// matching admissionCandidateCompactStorageBytes above.
+// admissionCandidateCompactFootprintBytes returns 0 now that the compact engine
+// has been retired.
 func admissionCandidateCompactFootprintBytes(_ *Parser) uint64 {
 	return 0
 }

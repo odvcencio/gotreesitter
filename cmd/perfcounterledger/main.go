@@ -105,15 +105,13 @@ func run(write bool, child, langs, output, stale string) error {
 		return fmt.Errorf("--write requires all 206 languages")
 	}
 	got := ledger{Schema: schema, Rows: []row{}}
-	for _, route := range []string{"default", "candidate"} {
-		rows, err := collectSubprocess(route, langs)
-		if err != nil {
-			return err
-		}
-		got.Rows = append(got.Rows, rows...)
+	rows, err := collectSubprocess("default", langs)
+	if err != nil {
+		return err
 	}
-	if langs == "all" && len(got.Rows) != 412 {
-		return fmt.Errorf("collected %d route rows, want 412", len(got.Rows))
+	got.Rows = append(got.Rows, rows...)
+	if langs == "all" && len(got.Rows) != 206 {
+		return fmt.Errorf("collected %d route rows, want 206", len(got.Rows))
 	}
 	sort.Slice(got.Rows, func(i, j int) bool {
 		if got.Rows[i].Language != got.Rows[j].Language {
@@ -147,13 +145,13 @@ func run(write bool, child, langs, output, stale string) error {
 		if err := checkStale(want, got, os.Stdout); err != nil {
 			return err
 		}
-		fmt.Printf("counter ledger is current: %d rows, %d languages\n", len(got.Rows), len(got.Rows)/2)
+		fmt.Printf("counter ledger is current: %d rows, %d languages\n", len(got.Rows), len(got.Rows))
 		return nil
 	}
 	if err := compare(want, got); err != nil {
 		return err
 	}
-	fmt.Printf("counter ledger passed: %d rows, %d languages\n", len(got.Rows), len(got.Rows)/2)
+	fmt.Printf("counter ledger passed: %d rows, %d languages\n", len(got.Rows), len(got.Rows))
 	if stale == "notice" {
 		var report strings.Builder
 		if err := checkStale(want, got, &report); err != nil {
@@ -177,15 +175,11 @@ func collectSubprocess(route, langs string) ([]row, error) {
 		}
 		sort.Strings(names)
 	}
-	mode := "0"
-	if route == "candidate" {
-		mode = "1"
-	}
 	rows := []row{}
 	for _, name := range names {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		cmd := exec.CommandContext(ctx, binary, "--child-route", route, "--langs", name)
-		cmd.Env = append(os.Environ(), "GTS_ADMISSION_CANDIDATE="+mode, "GOWORK=off")
+		cmd.Env = append(os.Environ(), "GOWORK=off")
 		output, err := cmd.Output()
 		cancel()
 		if err != nil {
@@ -204,11 +198,8 @@ func collectSubprocess(route, langs string) ([]row, error) {
 }
 
 func collect(route, scope string) ([]row, error) {
-	if route != "default" && route != "candidate" {
+	if route != "default" {
 		return nil, fmt.Errorf("unknown route %q", route)
-	}
-	if (route == "candidate") != (os.Getenv("GTS_ADMISSION_CANDIDATE") == "1") {
-		return nil, fmt.Errorf("%s route has wrong GTS_ADMISSION_CANDIDATE value", route)
 	}
 	data, err := os.ReadFile(filepath.Join("internal", "benchfixtures", "real_corpus.json"))
 	if err != nil {
@@ -281,32 +272,14 @@ func collectOne(route, name, fixture string, source []byte, language *ts.Languag
 	item := row{Language: name, Fixture: fixture, FixtureSHA256: digest(source),
 		SessionSHA256: benchfixtures.EditingSessionSHA256(source), Route: route}
 	parser := ts.NewParser(language)
-	if route == "candidate" {
-		parser.SetCompactCertificationTelemetry(true)
-	}
-	ts.ResetAdmissionCandidateCounters()
 	old, err := parser.Parse(source)
 	if err != nil {
 		return item, fmt.Errorf("%s %s full parse: %w", name, route, err)
 	}
 	defer old.Release()
-	if route == "candidate" {
-		routed, fallbacks := ts.AdmissionCandidateCounters()
-		if fallbacks > 0 || routed == 0 {
-			item.DeclineReason = ts.AdmissionCandidateLastFallbackReason()
-			if item.DeclineReason == "" {
-				item.DeclineReason = "candidate_not_routed"
-			}
-			return item, nil
-		}
-	}
 	runtime := old.ParseRuntime()
 	maxVersions := uint64(max(0, runtime.MaxStacksSeen))
 	multiTokens := runtime.MultiStackTokens
-	if route == "candidate" {
-		maxVersions = runtime.CompactPeakHeaders
-		multiTokens = uint64(runtime.CompactMultiHeaderTokens)
-	}
 	item.Full = &counters{Tokens: runtime.TokensConsumed, NewNodes: uint64(max(0, runtime.NodesAllocated)),
 		MaxLiveVersions: maxVersions, MultiVersionTokenSharePPM: share(multiTokens, runtime.TokensConsumed),
 		StopReason: string(runtime.StopReason), RootEnd: old.RootNode().EndByte(), InputBytes: len(source), HasError: old.RootNode().HasError()}
@@ -318,30 +291,9 @@ func collectOne(route, name, fixture string, source []byte, language *ts.Languag
 		return item, fmt.Errorf("%s %s edit: %w", name, route, err)
 	}
 	defer inc.Release()
-	editRuntime := inc.ParseRuntime()
-	edit := editRow{Step: 1, Kind: "insert"}
-	if route == "default" {
-		edit.Route = "default"
-	} else {
-		switch {
-		case editRuntime.CompactIncrementalReuseRoute:
-			edit.Route = "compact_reuse"
-		case editRuntime.CompactIncrementalFullRecoveryRoute:
-			edit.Route = "compact_recovery"
-		default:
-			edit.Route = "legacy_fallback"
-			edit.DeclineReason = editRuntime.CompactIncrementalFallbackReason
-			if edit.DeclineReason == "" {
-				edit.DeclineReason = "candidate_incremental_not_routed"
-			}
-		}
-	}
+	edit := editRow{Step: 1, Kind: "insert", Route: "default"}
 	maxVersions = uint64(max(0, profile.MaxStacksSeen))
 	multiTokens = profile.MultiStackTokens
-	if edit.Route == "compact_reuse" || edit.Route == "compact_recovery" {
-		maxVersions = editRuntime.CompactPeakHeaders
-		multiTokens = uint64(editRuntime.CompactMultiHeaderTokens)
-	}
 	edit.Counters = counters{Tokens: profile.TokensConsumed, NewNodes: profile.NewNodesAllocated,
 		MaxLiveVersions: maxVersions, MultiVersionTokenSharePPM: share(multiTokens, profile.TokensConsumed),
 		ReusedBytes: profile.ReusedBytes, BlockSplices: profile.BlockSpliceSteps,

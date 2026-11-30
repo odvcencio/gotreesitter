@@ -1,4 +1,4 @@
-//go:build cgo && treesitter_c_parity && gts_parsercorephase0 && !gts_no_parsercorephase0
+//go:build cgo && treesitter_c_parity
 
 package cgoharness
 
@@ -34,89 +34,80 @@ func testTypeScriptTokenInvariantLockedC(t *testing.T, initials []string, replac
 		t.Fatal(err)
 	}
 	for _, initial := range initials {
-		for _, compact := range []bool{false, true} {
-			name := "legacy/" + initial
-			if compact {
-				name = "compact/" + initial
+		t.Run("legacy/"+initial, func(t *testing.T) {
+			language := grammars.TypescriptLanguage()
+			parser := gts.NewParser(language)
+			parser.SetAdmissionCandidateRoute(false)
+			cParser := sitter.NewParser()
+			defer cParser.Close()
+			if err := cParser.SetLanguage(cLanguage); err != nil {
+				t.Fatal(err)
 			}
-			t.Run(name, func(t *testing.T) {
-				language := grammars.TypescriptLanguage()
-				parser := gts.NewParser(language)
-				parser.SetAdmissionCandidateRoute(compact)
-				if compact {
-					parser.SetCompactCertificationTelemetry(true)
+			source := []byte(initial)
+			old, err := parser.Parse(source)
+			if err != nil || old == nil {
+				t.Fatalf("initial parse: %v", err)
+			}
+			defer func() { old.Release() }()
+			cOld := cParser.Parse(source, nil)
+			if cOld == nil {
+				t.Fatal("C initial parse returned no tree")
+			}
+			defer func() { cOld.Close() }()
+			if cOld.RootNode().HasError() {
+				t.Fatal("C initial fixture is malformed")
+			}
+			assertLockedCTreeExact(t, "initial numeric tree", old, language, cOld)
+			offset := strings.LastIndex(initial, "1")
+			for _, replacement := range replacements {
+				edited := append([]byte(nil), source...)
+				edited[offset] = replacement
+				edit := gts.InputEdit{StartByte: uint32(offset), OldEndByte: uint32(offset + 1), NewEndByte: uint32(offset + 1), StartPoint: pointAtOffset(source, offset), OldEndPoint: pointAtOffset(source, offset+1), NewEndPoint: pointAtOffset(edited, offset+1)}
+				old.Edit(edit)
+				next, profile, err := parser.ParseIncrementalProfiled(edited, old)
+				if err != nil || next == nil {
+					t.Fatalf("incremental parse: %v", err)
 				}
-				cParser := sitter.NewParser()
-				defer cParser.Close()
-				if err := cParser.SetLanguage(cLanguage); err != nil {
-					t.Fatal(err)
+				if next != old {
+					old.Release()
 				}
-				source := []byte(initial)
-				old, err := parser.Parse(source)
-				if err != nil || old == nil {
-					t.Fatalf("initial parse: %v", err)
+				old = next
+				cEdit := realCorpusCInputEdit(edit)
+				cOld.Edit(&cEdit)
+				cNext := cParser.Parse(edited, cOld)
+				if cNext == nil {
+					t.Fatal("C incremental parse returned no tree")
 				}
-				defer func() { old.Release() }()
-				cOld := cParser.Parse(source, nil)
-				if cOld == nil {
-					t.Fatal("C initial parse returned no tree")
+				cOld.Close()
+				cOld = cNext
+				cFresh := cParser.Parse(edited, nil)
+				if cFresh == nil {
+					t.Fatal("C fresh parse returned no tree")
 				}
-				defer func() { cOld.Close() }()
-				if cOld.RootNode().HasError() {
-					t.Fatal("C initial fixture is malformed")
+				func() {
+					defer cFresh.Close()
+					fresh, err := gts.NewParser(language).Parse(edited)
+					if err != nil || fresh == nil {
+						t.Fatalf("fresh parse: %v", err)
+					}
+					defer fresh.Release()
+					compare := assertLockedCTreeExact
+					if !positive {
+						compare = assertTypeScriptSyntaxTreeLockedC
+					}
+					compare(t, "fresh numeric tree", fresh, language, cFresh)
+					compare(t, "incremental versus C fresh", next, language, cFresh)
+					compare(t, "incremental versus C incremental", next, language, cNext)
+				}()
+				if positive && (profile.TokenInvariantDependencyChecks != 1 || profile.ReparseNanos != 0 || profile.NewNodesAllocated != 0 || profile.ReusedSubtrees == 0) {
+					t.Fatalf("numeric edit lost dependency-proven shortcut: %+v", profile)
 				}
-				assertLockedCTreeExact(t, "initial numeric tree", old, language, cOld)
-				offset := strings.LastIndex(initial, "1")
-				for _, replacement := range replacements {
-					edited := append([]byte(nil), source...)
-					edited[offset] = replacement
-					edit := gts.InputEdit{StartByte: uint32(offset), OldEndByte: uint32(offset + 1), NewEndByte: uint32(offset + 1), StartPoint: pointAtOffset(source, offset), OldEndPoint: pointAtOffset(source, offset+1), NewEndPoint: pointAtOffset(edited, offset+1)}
-					old.Edit(edit)
-					next, profile, err := parser.ParseIncrementalProfiled(edited, old)
-					if err != nil || next == nil {
-						t.Fatalf("incremental parse: %v", err)
-					}
-					if next != old {
-						old.Release()
-					}
-					old = next
-					cEdit := realCorpusCInputEdit(edit)
-					cOld.Edit(&cEdit)
-					cNext := cParser.Parse(edited, cOld)
-					if cNext == nil {
-						t.Fatal("C incremental parse returned no tree")
-					}
-					cOld.Close()
-					cOld = cNext
-					cFresh := cParser.Parse(edited, nil)
-					if cFresh == nil {
-						t.Fatal("C fresh parse returned no tree")
-					}
-					func() {
-						defer cFresh.Close()
-						fresh, err := gts.NewParser(language).Parse(edited)
-						if err != nil || fresh == nil {
-							t.Fatalf("fresh parse: %v", err)
-						}
-						defer fresh.Release()
-						compare := assertLockedCTreeExact
-						if !positive {
-							compare = assertTypeScriptSyntaxTreeLockedC
-						}
-						compare(t, "fresh numeric tree", fresh, language, cFresh)
-						compare(t, "incremental versus C fresh", next, language, cFresh)
-						compare(t, "incremental versus C incremental", next, language, cNext)
-					}()
-					if positive && (profile.TokenInvariantDependencyChecks != 1 || profile.ReparseNanos != 0 || profile.NewNodesAllocated != 0 || profile.ReusedSubtrees == 0) {
-						t.Fatalf("numeric edit lost dependency-proven shortcut: %+v", profile)
-					}
-					if !positive && profile.ReparseNanos == 0 && profile.NewNodesAllocated == 0 {
-						t.Fatalf("syntax/text edit incorrectly took token shortcut: %+v", profile)
-					}
-					source = edited
+				if !positive && profile.ReparseNanos == 0 && profile.NewNodesAllocated == 0 {
+					t.Fatalf("syntax/text edit incorrectly took token shortcut: %+v", profile)
 				}
-			})
-		}
+				source = edited
+			}
+		})
 	}
 }
 

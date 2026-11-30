@@ -1,4 +1,4 @@
-//go:build cgo && treesitter_c_parity && gts_no_parsercorephase0 && !gts_parsercorephase0
+//go:build cgo && treesitter_c_parity
 
 package cgoharness
 

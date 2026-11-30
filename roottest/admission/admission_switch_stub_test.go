@@ -1,5 +1,3 @@
-//go:build gts_no_parsercorephase0
-
 package admission_test
 
 import (
@@ -10,10 +8,9 @@ import (
 )
 
 // TestAdmissionSwitchDefaultBuildFallsBackLoudly proves the fail-closed
-// contract in the emergency opt-out build (-tags gts_no_parsercorephase0):
-// with the switch on, an eligible fresh full parse attempts the candidate
-// route, is declined (the compact engine is compiled out), bumps the fallback
-// counter, records a loud reason, and returns the correct production tree.
+// contract after compact scheduler retirement: with the switch on, an eligible
+// fresh full parse attempts the retired candidate route, is declined loudly,
+// bumps the fallback counter, and returns the correct production tree.
 func TestAdmissionSwitchDefaultBuildFallsBackLoudly(t *testing.T) {
 	restore := gts.AdmissionCandidateRouteDefault()
 	defer gts.SetAdmissionCandidateRouteDefault(restore)

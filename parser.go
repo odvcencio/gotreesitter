@@ -63,10 +63,6 @@ type Parser struct {
 	collapsedChildOccurrenceSet   map[uint32]struct{}
 	unaryWrapperFlatteningSet     map[unaryWrapperFlatteningKey]Symbol
 
-	// admissionCandidateRunner owns the compact runtime during a request.
-	// Diagnostics may pin it between requests. The concrete type is absent
-	// from gts_no_parsercorephase0 builds, so this slot is typed as any.
-	admissionCandidateRunner any
 	// admissionRouteSuppressed, when greater than zero, forces the production
 	// route regardless of the switch. It is raised while a reuse-consuming call
 	// or a production-only correctness reparse delegates to Parse, so a delegated

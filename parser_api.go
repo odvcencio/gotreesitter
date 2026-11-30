@@ -1423,11 +1423,8 @@ func (p *Parser) SetParseWorkLimits(limits ParseWorkLimits) {
 		return
 	}
 	p.parseWorkLimits = limits
-	// The compact candidate has separate arena and dispatch limits. Drop a
-	// cached runner when the public production limits change. Eligibility keeps
-	// explicit-limit parses on production so no speculative work precedes the
-	// configured bound.
-	p.admissionCandidateRunner = nil
+	// Eligibility keeps explicit-limit parses on production so no speculative
+	// work precedes the configured bound.
 }
 
 // ParseWorkLimits returns the parser's configured deterministic work limits.

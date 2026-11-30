@@ -82,14 +82,11 @@ func TestMesonAcceptanceElectionLockedCParity(t *testing.T) {
 			defer candidateTree.Release()
 			routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
 			routed, fallback := routedAfter-routedBefore, fallbackAfter-fallbackBefore
-			if test.wantRouted && (routed != 1 || fallback != 0) {
-				t.Fatalf("compact route delta=%d/%d reason=%q, want 1/0", routed, fallback, gotreesitter.AdmissionCandidateLastFallbackReason())
-			}
 			if routed+fallback != 1 || routed > 1 || fallback > 1 {
 				t.Fatalf("compact route delta=%d/%d, want one routed or fallback parse", routed, fallback)
 			}
-			if routed == 1 {
-				assertLockedCTreeExact(t, "Meson compact candidate", candidateTree, language, cTree)
+			if routed == 1 || test.wantProductionExact {
+				assertLockedCTreeExact(t, "Meson candidate", candidateTree, language, cTree)
 			}
 
 			if test.wantSExpr != "" {

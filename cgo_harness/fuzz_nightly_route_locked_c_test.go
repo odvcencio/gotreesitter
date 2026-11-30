@@ -113,13 +113,15 @@ func TestNightlyFuzzRouteWitnessesLockedC(t *testing.T) {
 			defer cTree.Close()
 			t.Logf("locked C: %s has_error=%t", cTree.RootNode().ToSexp(), cTree.RootNode().HasError())
 			for _, route := range []struct {
-				name    string
-				compact bool
-				match   nightlyRouteMatch
-			}{{"compact", true, tc.compact}, {"production", false, tc.production}} {
+				name        string
+				forceLegacy bool
+				match       nightlyRouteMatch
+			}{{"default", false, tc.compact}, {"production", true, tc.production}} {
 				t.Run(route.name, func(t *testing.T) {
 					parser := gotreesitter.NewParser(lang)
-					parser.SetAdmissionCandidateRoute(route.compact)
+					if route.forceLegacy {
+						parser.SetAdmissionCandidateRoute(false)
+					}
 					tree, err := parser.Parse([]byte(tc.source))
 					if err != nil {
 						t.Fatal(err)

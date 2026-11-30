@@ -290,39 +290,23 @@ func TestLockedCWitnesses(t *testing.T) {
 	}
 }
 
-// TestAdmissionCandidateDirectCOracle routes each fixture through the
-// admission candidate once and requires zero fallbacks.
+// TestAdmissionCandidateDirectCOracle checks locked-C parity for the committed
+// direct-admission fixtures on the default route.
 func TestAdmissionCandidateDirectCOracle(t *testing.T) {
 	for _, tc := range []struct{ lang, fixture string }{
 		{"graphql", "graphql_root_fields.graphql"},
 		{"svelte", "svelte_button.svelte"},
 	} {
 		t.Run(tc.lang, func(t *testing.T) {
-			gotreesitter.ResetAdmissionCandidateCounters()
 			source, err := os.ReadFile("../testdata/admission_direct/" + tc.fixture)
 			if err != nil {
 				t.Fatalf("read %s admission fixture: %v", tc.lang, err)
 			}
 
-			candidateRoute := true
-			beforeRouted, beforeFallback := gotreesitter.AdmissionCandidateCounters()
 			runParityCase(t, parityCase{
-				name:           tc.lang,
-				source:         string(source),
-				candidateRoute: &candidateRoute,
+				name:   tc.lang,
+				source: string(source),
 			}, "admission-direct", source)
-			afterRouted, afterFallback := gotreesitter.AdmissionCandidateCounters()
-
-			routed := afterRouted - beforeRouted
-			fallback := afterFallback - beforeFallback
-			if routed != 1 || fallback != 0 {
-				t.Fatalf(
-					"candidate route counters = %d/%d, want 1/0; reason=%s",
-					routed,
-					fallback,
-					gotreesitter.AdmissionCandidateLastFallbackReason(),
-				)
-			}
 		})
 	}
 }

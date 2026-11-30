@@ -1,9 +1,8 @@
-//go:build cgo && treesitter_c_parity && gts_parsercorephase0 && !gts_no_parsercorephase0
+//go:build cgo && treesitter_c_parity
 
 package cgoharness
 
 import (
-	"fmt"
 	"testing"
 
 	gts "github.com/odvcencio/gotreesitter"
@@ -40,51 +39,45 @@ func TestTSXGenericCallAppendIssue1443LockedC(t *testing.T) {
 			t.Fatalf("differences=%d", len(diffs))
 		}
 	}
-	for _, candidate := range []bool{false, true} {
-		t.Run(fmt.Sprintf("candidate=%t", candidate), func(t *testing.T) {
-			for _, test := range []struct {
-				name   string
-				source []byte
-			}{{"base", base}, {"extended", extended}} {
-				t.Run("fresh/"+test.name, func(t *testing.T) {
-					p := gts.NewParser(lang)
-					p.SetAdmissionCandidateRoute(candidate)
-					tree, err := p.Parse(test.source)
-					if err != nil {
-						t.Fatal(err)
-					}
-					defer tree.Release()
-					compare(t, test.source, tree)
-				})
+	for _, test := range []struct {
+		name   string
+		source []byte
+	}{{"base", base}, {"extended", extended}} {
+		t.Run("fresh/"+test.name, func(t *testing.T) {
+			p := gts.NewParser(lang)
+			tree, err := p.Parse(test.source)
+			if err != nil {
+				t.Fatal(err)
 			}
-			t.Run("append", func(t *testing.T) {
-				p := gts.NewParser(lang)
-				p.SetAdmissionCandidateRoute(candidate)
-				old, err := p.Parse(base)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer old.Release()
-				end := old.RootNode().EndPoint()
-				newEnd := end
-				for _, b := range suffix {
-					if b == '\n' {
-						newEnd.Row++
-						newEnd.Column = 0
-					} else {
-						newEnd.Column++
-					}
-				}
-				old.Edit(gts.InputEdit{StartByte: uint32(len(base)), OldEndByte: uint32(len(base)), NewEndByte: uint32(len(extended)), StartPoint: end, OldEndPoint: end, NewEndPoint: newEnd})
-				tree, err := p.ParseIncremental(extended, old)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if tree != old {
-					defer tree.Release()
-				}
-				compare(t, extended, tree)
-			})
+			defer tree.Release()
+			compare(t, test.source, tree)
 		})
 	}
+	t.Run("append", func(t *testing.T) {
+		p := gts.NewParser(lang)
+		old, err := p.Parse(base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer old.Release()
+		end := old.RootNode().EndPoint()
+		newEnd := end
+		for _, b := range suffix {
+			if b == '\n' {
+				newEnd.Row++
+				newEnd.Column = 0
+			} else {
+				newEnd.Column++
+			}
+		}
+		old.Edit(gts.InputEdit{StartByte: uint32(len(base)), OldEndByte: uint32(len(base)), NewEndByte: uint32(len(extended)), StartPoint: end, OldEndPoint: end, NewEndPoint: newEnd})
+		tree, err := p.ParseIncremental(extended, old)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tree != old {
+			defer tree.Release()
+		}
+		compare(t, extended, tree)
+	})
 }

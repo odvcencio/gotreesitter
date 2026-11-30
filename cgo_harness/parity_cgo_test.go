@@ -856,9 +856,7 @@ func TestParityFreshParse(t *testing.T) {
 }
 
 func TestParityCompactConvergedSplitCorpus(t *testing.T) {
-	gotreesitter.ResetAdmissionCandidateCounters()
 	parityRequireExhaustive(t, "compact converged-split corpus parity")
-	candidateRoute := true
 	tests := []struct {
 		name       string
 		corpusPath string
@@ -878,27 +876,14 @@ func TestParityCompactConvergedSplitCorpus(t *testing.T) {
 				var err error
 				source, err = os.ReadFile(test.corpusPath)
 				if err != nil {
-					t.Fatalf("read compact certification witness: %v", err)
+					t.Fatalf("read converged-split witness: %v", err)
 				}
 			}
 
-			beforeRouted, beforeFallback := gotreesitter.AdmissionCandidateCounters()
 			runParityCase(t, parityCase{
-				name:           test.name,
-				source:         string(source),
-				candidateRoute: &candidateRoute,
+				name:   test.name,
+				source: string(source),
 			}, "compact-converged-split", source)
-			afterRouted, afterFallback := gotreesitter.AdmissionCandidateCounters()
-			routed := afterRouted - beforeRouted
-			fallback := afterFallback - beforeFallback
-			if routed != 1 || fallback != 0 {
-				t.Fatalf(
-					"candidate route counters = %d/%d, want 1/0; reason=%s",
-					routed,
-					fallback,
-					gotreesitter.AdmissionCandidateLastFallbackReason(),
-				)
-			}
 		})
 	}
 }

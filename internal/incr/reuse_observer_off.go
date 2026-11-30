@@ -1,4 +1,4 @@
-//go:build !gts_parsercorephase0 && !gts_workcount && !gts_diag
+//go:build !gts_workcount && !gts_diag
 
 package incr
 
