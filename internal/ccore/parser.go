@@ -555,6 +555,18 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 		if p.forestElection != nil && !p.forestVisit(state, actions) {
 			return false
 		}
+		if !tableAmbiguous && len(actions) == 1 && actions[0].Type == ActionReduce && len(p.heads) == 1 && !p.reduceCheck && !p.noLinear {
+			action := actions[0]
+			if p.reduceLinearInPlace(action.Symbol, uint32(action.ChildCount), int32(action.DynamicPrecedence), action.ProductionID, lookahead == 0) {
+				state = p.nodes[p.heads[0].node].state
+				if lookahead == 0 {
+					needsLex = true
+				} else {
+					entry = p.tableEntry(state, p.leafSymbol(lookahead))
+				}
+				continue
+			}
+		}
 		didReduce := false
 		lastReduction := -1
 		for _, action := range actions {

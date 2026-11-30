@@ -76,6 +76,115 @@ func (p *Parser) reduceLinear(version int, sym Symbol, count uint32, dynPrec int
 	return 1, true
 }
 
+// reduceLinearInPlace is the fast path of reduceLinear when only one parser
+// head is live and the table entry holds a single unambiguous reduce action.
+// Because version 0 is the only head, it pops the linear chain and pushes the
+// reduced parent directly on head 0 instead of creating a temporary version 1
+// (addVersion) and immediately collapsing it back into head 0 (renumber).
+// Returns false with no state changes when the chain is not linear.
+func (p *Parser) reduceLinearInPlace(sym Symbol, count uint32, dynPrec int32, productionID uint16, endOfNonTerminalExtra bool) bool {
+	if count == 0 {
+		return false
+	}
+	oldHead := p.heads[0].node
+	node := oldHead
+	var subsBuf [16]Handle
+	nSubs := 0
+	var buf []Handle
+	for n := uint32(0); n < count; {
+		nd := &p.nodes[node]
+		if nd.linkCount != 1 || nd.link0Sub == 0 {
+			if buf != nil {
+				p.putBuf(buf)
+			}
+			return false
+		}
+		sub := nd.link0Sub
+		if buf == nil && nSubs < len(subsBuf) {
+			subsBuf[nSubs] = sub
+			nSubs++
+		} else {
+			if buf == nil {
+				buf = p.getBuf()
+				prefix := subsBuf[:nSubs]
+				if len(prefix) > cap(buf)-len(buf) {
+					buf = grow(&p.led, buf, len(prefix))
+				}
+				buf = append(buf, prefix...)
+			}
+			if len(buf) == cap(buf) {
+				buf = grow(&p.led, buf, 1)
+			}
+			buf = append(buf, sub)
+		}
+		if !p.extra(sub) {
+			n++
+		}
+		node = nd.link0Node
+	}
+	var subs []Handle
+	if buf != nil {
+		subs = buf
+	} else {
+		subs = subsBuf[:nSubs]
+	}
+	for a, b := 0, len(subs)-1; a < b; a, b = a+1, b-1 {
+		subs[a], subs[b] = subs[b], subs[a]
+	}
+	if p.logf != nil {
+		p.log("reduce sym:%s, child_count:%d", p.symName(sym), count)
+	}
+	p.reductions++
+	p.fastReductions++
+	var children []Handle
+	if len(subs) > 0 && p.extra(subs[len(subs)-1]) {
+		children, p.trailing = p.removeTrailingExtras(subs, p.trailing)
+	} else {
+		children = subs
+		p.trailing = p.trailing[:0]
+	}
+	parent := p.newNode(sym, children, productionID)
+	if buf != nil {
+		p.putBuf(buf)
+	}
+	state := p.nodes[node].state
+	next := p.nextState(state, sym)
+	r := p.rec(parent)
+	if endOfNonTerminalExtra && next == state {
+		r.flags |= heapExtra
+	}
+	r.parseState = state
+	r.dynamicPrecedence += dynPrec
+
+	// Release the popped linear chain back to p.free, transferring its reference
+	// on node directly to head 0 (unless a popped node is shared, in which case
+	// we stop releasing and retain node for head 0).
+	id := oldHead
+	for id != node {
+		nd := &p.nodes[id]
+		if nd.refCount > 1 {
+			nd.refCount--
+			p.nodes[node].refCount++
+			break
+		}
+		nextID := nd.link0Node
+		if len(p.free) == cap(p.free) {
+			p.free = grow(&p.led, p.free, 1)
+		}
+		p.free = append(p.free, id)
+		id = nextID
+	}
+	h := &p.heads[0]
+	h.node = node
+	h.status = headActive
+	h.lookaheadWhenPaused = 0
+	p.push(0, parent, false, next)
+	for _, t := range p.trailing {
+		p.push(0, t, false, next)
+	}
+	return true
+}
+
 // checkLinear runs the general walk on the same stack and compares: one slice,
 // the same subtrees, the same node. It then undoes the walk's changes.
 func (p *Parser) checkLinear(version int, count uint32, node int32, subs []Handle) {

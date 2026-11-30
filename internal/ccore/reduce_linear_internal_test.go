@@ -205,3 +205,145 @@ func TestLinearReductionMatchesGeneral(t *testing.T) {
 		}
 	}
 }
+
+func TestLinearReductionInPlaceMatchesGeneral(t *testing.T) {
+	tb := linTables(t)
+	nt := Symbol(tb.TokenCount)
+	L := func(s uint16) linItem { return linItem{"leaf", s} }
+	many := make([]linItem, 20)
+	for i := range many {
+		many[i] = L(uint16(2 + i%3))
+	}
+	cases := []linCase{
+		{name: "plain", items: []linItem{L(2), L(3), L(4)}, count: 2, wantFast: true},
+		{name: "trailing extras", items: []linItem{L(2), {"extra", 3}, L(4), {"extra", 5}, {"extra", 6}}, count: 2, wantFast: true},
+		{name: "pop ends at base", items: []linItem{L(2), L(3)}, count: 2, wantFast: true},
+		{name: "overflow stack buf (>16)", items: many, count: 19, wantFast: true},
+		{name: "pending link", items: []linItem{L(2), {"pending", 3}}, count: 2, wantFast: true},
+		{name: "nonzero error cost", items: []linItem{L(2), {"error", 3}, L(4)}, count: 2, wantFast: true},
+		{name: "dynamic precedence", items: []linItem{L(2), {"prec", 3}, L(4)}, count: 2, dynPrec: 3, wantFast: true},
+		{name: "child count 0 fallback", items: []linItem{L(2), L(3)}, count: 0, wantFast: false},
+		{name: "null marker fallback", items: []linItem{L(2), {"null", 3}, L(4)}, count: 3, wantFast: false},
+		{name: "shared mid-chain node", items: []linItem{L(2), L(3), L(4)}, count: 3, wantFast: true, setup: func(p *Parser) {
+			mid := p.nodes[p.heads[0].node].link0Node
+			p.nodes[mid].refCount++
+		}},
+		{name: "preserves head summary and lastExternal", items: []linItem{L(2), L(3), L(4)}, count: 2, wantFast: true, setup: func(p *Parser) {
+			p.heads[0].lastExternal = p.newLeaf(Symbol(4), Length{bytes: 1}, Length{bytes: 1}, 0, 2, false, true, false)
+			p.heads[0].nodeCountAtLastError = 1
+			p.heads[0].summary = []summaryEntry{{state: 1, depth: 1}}
+		}},
+	}
+	for _, c := range cases {
+		a, b := linBuild(t, tb, c.items), linBuild(t, tb, c.items)
+		if c.setup != nil {
+			c.setup(a)
+			c.setup(b)
+		}
+		a.noLinear = true
+		rvA := a.reduce(0, nt, c.count, c.dynPrec, 0, false, false)
+		if rvA >= 0 {
+			a.renumber(rvA, 0)
+		}
+		ok := b.reduceLinearInPlace(nt, c.count, c.dynPrec, 0, false)
+		if ok != c.wantFast {
+			t.Fatalf("%s: reduceLinearInPlace ok=%t, want %t", c.name, ok, c.wantFast)
+		}
+		if !ok {
+			rvB := b.reduce(0, nt, c.count, c.dynPrec, 0, false, false)
+			if rvB >= 0 {
+				b.renumber(rvB, 0)
+			}
+		}
+		wa, wb := int(a.recWatermark()), int(b.recWatermark())
+		if wa != wb {
+			t.Fatalf("%s: %d records against %d", c.name, wa, wb)
+		}
+		for i := 0; i < wa; i++ {
+			if !reflect.DeepEqual(*a.recAt(uint32(i)), *b.recAt(uint32(i))) {
+				t.Fatalf("%s: subtree record %d differs", c.name, i)
+			}
+		}
+		ha, hb := a.heads[0], b.heads[0]
+		if ha.status != hb.status || ha.nodeCountAtLastError != hb.nodeCountAtLastError || ha.lastExternal != hb.lastExternal ||
+			ha.lookaheadWhenPaused != hb.lookaheadWhenPaused || !reflect.DeepEqual(ha.summary, hb.summary) {
+			t.Fatalf("%s: head 0 differs: %+v against %+v", c.name, ha, hb)
+		}
+		var ga, gb []string
+		linGraph(a, ha.node, map[int32]bool{}, &ga)
+		linGraph(b, hb.node, map[int32]bool{}, &gb)
+		if !reflect.DeepEqual(ga, gb) {
+			t.Fatalf("%s: stack graph differs:\n general %v\n inplace %v", c.name, ga, gb)
+		}
+		liveA := len(a.nodes) - len(a.free)
+		liveB := len(b.nodes) - len(b.free)
+		if liveA != liveB {
+			t.Fatalf("%s: live stack nodes %d against %d", c.name, liveA, liveB)
+		}
+	}
+}
+
+func TestSinglePassBalanceMatchesFullWalk(t *testing.T) {
+	tb := linTables(t)
+	tb.Prepare()
+	// Build a JSON array containing nested arrays to produce unbalanced repeat
+	// spines AND nested same-symbol repeats inside visible children.
+	var src []byte
+	src = append(src, '[')
+	for i := 0; i < 64; i++ {
+		if i > 0 {
+			src = append(src, ',')
+		}
+		if i%8 == 0 {
+			src = append(src, '[')
+			for j := 0; j < 20; j++ {
+				if j > 0 {
+					src = append(src, ',')
+				}
+				src = append(src, '1')
+			}
+			src = append(src, ']')
+		} else {
+			src = append(src, '0')
+		}
+	}
+	src = append(src, ']')
+
+	pFast, err := NewParser(Config{Tables: tb})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tFast, stop := pFast.Parse(src)
+	if stop != "" {
+		t.Fatalf("fast balance stop: %s", stop)
+	}
+	defer tFast.Release()
+
+	// Setting a no-op progress callback (returning false to continue) disables
+	// the single-pass repeat-root fast path and forces the full-tree balance walk.
+	pFull, err := NewParser(Config{Tables: tb})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pFull.SetProgress(func(uint32, bool) bool { return false })
+	tFull, stop := pFull.Parse(src)
+	if stop != "" {
+		t.Fatalf("full balance stop: %s", stop)
+	}
+	defer tFull.Release()
+
+	if pFast.compressions == 0 {
+		t.Fatalf("expected compressions > 0 on nested 64-element JSON array")
+	}
+	if pFast.compressions != pFull.compressions {
+		t.Fatalf("compressions fast=%d != full=%d", pFast.compressions, pFull.compressions)
+	}
+	hFast, nFast := pFast.Records(tFast, nil)
+	hFull, nFull := pFull.Records(tFull, nil)
+	if hFast != hFull || nFast != nFull {
+		t.Fatalf("Records mismatch: fast=(%x, %d) != full=(%x, %d)", hFast, nFast, hFull, nFull)
+	}
+	if pFast.Digest(tFast) != pFull.Digest(tFull) {
+		t.Fatalf("Digest mismatch between single-pass and full-walk balance")
+	}
+}
