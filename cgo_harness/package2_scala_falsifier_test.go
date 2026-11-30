@@ -312,6 +312,9 @@ func runPackage2ScalaScannerStateEdit(
 
 	parser := gotreesitter.NewParser(goLanguage)
 	parser.SetAdmissionCandidateRoute(compactOldTree)
+	// The certified core also increments the admission counter. Request
+	// compact telemetry to exercise the compact tree's scanner checkpoints.
+	parser.SetCompactCertificationTelemetry(compactOldTree)
 	beforeRouted, beforeFallback := gotreesitter.AdmissionCandidateCounters()
 	oldTree, err := parser.Parse(before)
 	if err != nil {
@@ -550,6 +553,7 @@ func assertPackage2ScalaTransitionEndpoint(
 	beforeRouted, beforeFallback := gotreesitter.AdmissionCandidateCounters()
 	compactParser := gotreesitter.NewParser(goLanguage)
 	compactParser.SetAdmissionCandidateRoute(true)
+	compactParser.SetCompactCertificationTelemetry(true)
 	compactTree, err := compactParser.Parse(source)
 	if err != nil {
 		t.Fatalf("compact endpoint parse: %v", err)
@@ -684,6 +688,7 @@ func runPackage2ScalaFalsifierWitness(t *testing.T, w package2ScalaFalsifierWitn
 	beforeRouted, beforeFallback := gotreesitter.AdmissionCandidateCounters()
 	compactParser := gotreesitter.NewParser(goLanguage)
 	compactParser.SetAdmissionCandidateRoute(true)
+	compactParser.SetCompactCertificationTelemetry(true)
 	compactTree, err := compactParser.Parse(source)
 	if err != nil {
 		t.Fatalf("%s: compact candidate parse: %v", w.name, err)

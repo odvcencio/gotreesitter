@@ -22,7 +22,15 @@ func gradCleanC(c *gradCtx, text []byte) bool {
 	if p.SetLanguage(c.cLang) != nil {
 		return false
 	}
-	tree := p.Parse(text, nil)
+	// The binding copies and retains each read until parsing ends. Limit the
+	// size of a read so lexer backtracking cannot retain many full suffixes.
+	const chunkSize = 16 << 10
+	tree := p.ParseWithOptions(func(offset int, _ sitter.Point) []byte {
+		if offset >= len(text) {
+			return nil
+		}
+		return text[offset:min(offset+chunkSize, len(text))]
+	}, nil, nil)
 	if tree == nil {
 		return false
 	}

@@ -117,6 +117,16 @@ var (
 //     purpose string), not a dead pattern, and is left exactly as shipped.
 var inferredTagsQueryOverrides = map[string]string{
 	"less": "(call_expression name: (function_name) @name) @reference.call",
+	// Gleam's type_definition holds a type_name, not a bare type_identifier, so
+	// the shared type_definition rule is an impossible pattern for it. These
+	// rows follow the upstream tags query without its predicates.
+	"gleam": strings.Join([]string{
+		"(function name: (identifier) @name) @definition.function",
+		"(external_function name: (identifier) @name) @definition.function",
+		"(type_definition (type_name name: (type_identifier) @name)) @definition.type",
+		"(external_type (type_name name: (type_identifier) @name)) @definition.type",
+		"(function_call function: (identifier) @name) @reference.call",
+	}, "\n"),
 	// Cap’n Proto uses distinct direct names for its declarations. Its
 	// type_definition leaf has no children and cannot match the inferred rule.
 	"capnp": strings.Join([]string{

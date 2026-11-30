@@ -7,11 +7,12 @@ import (
 	"encoding/binary"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 // scalaExternalScannerLocalPortSHA256 identifies the marked scanner port.
 // A focused test requires an identity update when the implementation changes.
-const scalaExternalScannerLocalPortSHA256 = "e383718c2b0a41d9f582d3a17fa0e0c160db62c73a478249cb930c27d0cbe784"
+const scalaExternalScannerLocalPortSHA256 = "c012027bb5f43abea4d05c80192535951bbf441bcf9eb4361ad1d8edc4168b05"
 
 // SCALA_EXTERNAL_SCANNER_LOCAL_PORT_BEGIN
 
@@ -153,6 +154,38 @@ var scalaExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(scalaExternalScannerSpec)
+	// Checked against the pinned C scanner (cgo_harness scandiff); no mode. The built-in
+	// runtime profile wraps the raw scanner, so the core can see either type.
+	scanmode.RegisterScanner(ScalaExternalScanner{}, (*scalaState)(nil), false, func(v any) (any, []byte, bool) {
+		s := v.(ScalaExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scalaScannerKey(s), true
+	}, func(left, right any) bool {
+		return scalaSameConfig(left.(ScalaExternalScanner), right.(ScalaExternalScanner))
+	})
+	scanmode.RegisterScanner(scalaCertifiedExternalScanner{}, (*scalaState)(nil), false, func(v any) (any, []byte, bool) {
+		s := v.(scalaCertifiedExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, append([]byte{1}, scalaScannerKey(s.ScalaExternalScanner)...), true
+	}, func(left, right any) bool {
+		return scalaSameConfig(left.(scalaCertifiedExternalScanner).ScalaExternalScanner, right.(scalaCertifiedExternalScanner).ScalaExternalScanner)
+	})
+}
+
+func scalaScannerKey(s ScalaExternalScanner) []byte {
+	key := scannerKey(s.symbols[:], s.externalToToken)
+	if s.grammarIdentityPresent {
+		key = append(key, 1)
+	} else {
+		key = append(key, 0)
+	}
+	return append(key, s.grammarBlobSHA256[:]...)
+}
+
+func scalaSameConfig(a, b ScalaExternalScanner) bool {
+	return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken) &&
+		a.grammarIdentityPresent == b.grammarIdentityPresent &&
+		a.grammarBlobSHA256 == b.grammarBlobSHA256
 }
 
 // scaCaseIndentFlag marks an indent region whose `case` clauses align with
@@ -172,7 +205,7 @@ type scalaState struct {
 	lastChar int16
 	// afterColonEol tracks whether the last returned token was a
 	// fewer-braces colon. Comments in between keep the flag.
-	afterColonEol bool
+	afterColonEol int16
 }
 
 // ScalaExternalScanner handles auto-semicolons, indent/outdent, layout
@@ -210,11 +243,13 @@ type scalaCertifiedExternalScanner struct {
 }
 
 const (
-	scalaScannerCheckpointMagic    = 0x53
-	scalaScannerCheckpointVersion  = 1
-	scalaScannerCheckpointHeader   = 14
-	scalaExternalScannerABIVersion = "gotreesitter/scala-external-scanner/v1"
-	scalaExternalScannerSemantics  = "state=indents,last-indentation-size,last-newline-count,last-column,last-char,after-colon-eol;codec=framed-le-v1;failure=eager-restore;error-tree=reject"
+	// scalaScannerCheckpointHeader is the five int16 fields that C writes before
+	// the indent entries; scalaScannerCTargetBuffer is C's
+	// TREE_SITTER_SERIALIZATION_BUFFER_SIZE.
+	scalaScannerCheckpointHeader   = 10
+	scalaScannerCTargetBuffer      = 1024
+	scalaExternalScannerABIVersion = "gotreesitter/scala-external-scanner/v2"
+	scalaExternalScannerSemantics  = "state=indents,last-indentation-size,last-newline-count,last-column,last-char,after-colon-eol;codec=c-layout-le-v1;failure=eager-restore;error-tree=reject"
 )
 
 func (s scalaCertifiedExternalScanner) CheckpointIdentity() (gotreesitter.ExternalScannerCheckpointIdentity, bool) {
@@ -272,25 +307,23 @@ func (ScalaExternalScanner) Create() any {
 }
 func (ScalaExternalScanner) Destroy(payload any) {}
 
+// Serialize ports tree_sitter_scala_external_scanner_serialize
+// (C/src/scanner.c:163-188). The bytes equal the C layout: five little-endian
+// int16 fields (last_indentation_size, last_newline_count, last_column,
+// last_char, after_colon_eol), then one int16 per indent entry. A state
+// that C cannot save in its 1024-byte buffer serializes as zero bytes, which
+// the runtime reads as an absent checkpoint (fail closed).
 func (ScalaExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*scalaState)
-	if len(buf) < scalaScannerCheckpointHeader ||
-		len(s.indents) > (len(buf)-scalaScannerCheckpointHeader)/2 {
+	needed := scalaScannerCheckpointHeader + len(s.indents)*2
+	if needed > scalaScannerCTargetBuffer || needed > len(buf) {
 		return 0
 	}
-	needed := scalaScannerCheckpointHeader + len(s.indents)*2
-	buf[0] = scalaScannerCheckpointMagic
-	buf[1] = scalaScannerCheckpointVersion
-	binary.LittleEndian.PutUint16(buf[2:4], uint16(len(s.indents)))
-	binary.LittleEndian.PutUint16(buf[4:6], uint16(s.lastIndentationSize))
-	binary.LittleEndian.PutUint16(buf[6:8], uint16(s.lastNewlineCount))
-	binary.LittleEndian.PutUint16(buf[8:10], uint16(s.lastColumn))
-	binary.LittleEndian.PutUint16(buf[10:12], uint16(s.lastChar))
-	afterColonEol := uint16(0)
-	if s.afterColonEol {
-		afterColonEol = 1
-	}
-	binary.LittleEndian.PutUint16(buf[12:14], afterColonEol)
+	binary.LittleEndian.PutUint16(buf[0:2], uint16(s.lastIndentationSize))
+	binary.LittleEndian.PutUint16(buf[2:4], uint16(s.lastNewlineCount))
+	binary.LittleEndian.PutUint16(buf[4:6], uint16(s.lastColumn))
+	binary.LittleEndian.PutUint16(buf[6:8], uint16(s.lastChar))
+	binary.LittleEndian.PutUint16(buf[8:10], uint16(s.afterColonEol))
 	size := scalaScannerCheckpointHeader
 	for _, v := range s.indents {
 		binary.LittleEndian.PutUint16(buf[size:size+2], uint16(v))
@@ -299,6 +332,11 @@ func (ScalaExternalScanner) Serialize(payload any, buf []byte) int {
 	return needed
 }
 
+// Deserialize ports tree_sitter_scala_external_scanner_deserialize
+// (C/src/scanner.c:190-225). An empty buffer resets the state. C reads the
+// five header fields without checking the length; a buffer shorter than the
+// header is not a state C ever writes, so the port resets (fail closed). A
+// trailing odd byte is ignored, as in C's integer division.
 func (ScalaExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*scalaState)
 	s.indents = s.indents[:0]
@@ -306,22 +344,17 @@ func (ScalaExternalScanner) Deserialize(payload any, buf []byte) {
 	s.lastColumn = -1
 	s.lastNewlineCount = 0
 	s.lastChar = 0
-	s.afterColonEol = false
+	s.afterColonEol = 0
 
-	if len(buf) < scalaScannerCheckpointHeader ||
-		buf[0] != scalaScannerCheckpointMagic ||
-		buf[1] != scalaScannerCheckpointVersion {
+	if len(buf) < scalaScannerCheckpointHeader {
 		return
 	}
-	count := int(binary.LittleEndian.Uint16(buf[2:4]))
-	if scalaScannerCheckpointHeader+count*2 != len(buf) {
-		return
-	}
-	s.lastIndentationSize = int16(binary.LittleEndian.Uint16(buf[4:6]))
-	s.lastNewlineCount = int16(binary.LittleEndian.Uint16(buf[6:8]))
-	s.lastColumn = int16(binary.LittleEndian.Uint16(buf[8:10]))
-	s.lastChar = int16(binary.LittleEndian.Uint16(buf[10:12]))
-	s.afterColonEol = binary.LittleEndian.Uint16(buf[12:14]) != 0
+	s.lastIndentationSize = int16(binary.LittleEndian.Uint16(buf[0:2]))
+	s.lastNewlineCount = int16(binary.LittleEndian.Uint16(buf[2:4]))
+	s.lastColumn = int16(binary.LittleEndian.Uint16(buf[4:6]))
+	s.lastChar = int16(binary.LittleEndian.Uint16(buf[6:8]))
+	s.afterColonEol = int16(binary.LittleEndian.Uint16(buf[8:10]))
+	count := (len(buf) - scalaScannerCheckpointHeader) / 2
 	if count > cap(s.indents) {
 		s.indents = make([]int16, count)
 	} else {
@@ -352,12 +385,12 @@ func (scanner ScalaExternalScanner) Scan(payload any, lexer *gotreesitter.Extern
 	if ok {
 		switch tok {
 		case scaTokColonEol:
-			s.afterColonEol = true
+			s.afterColonEol = 1
 		case scaTokBlockComment:
 			// A comment between a fewer-braces colon and its body keeps the
 			// flag; leave it as-is.
 		default:
-			s.afterColonEol = false
+			s.afterColonEol = 0
 		}
 	}
 	return ok
@@ -383,8 +416,10 @@ func scaIsWordStart(c rune) bool {
 	return scaIsAlpha(c) || c == '_' || c == '$'
 }
 
+// scaIsEOF is C's lexer->eof(lexer): true only at the end of the input, not at a
+// NUL byte (C/src/scanner.c:385 and 18 other sites).
 func scaIsEOF(lexer *gotreesitter.ExternalLexer) bool {
-	return lexer.Lookahead() == 0
+	return scanmode.AtEOF(lexer)
 }
 
 func scaAdvancePastBlanks(lexer *gotreesitter.ExternalLexer) bool {
@@ -675,7 +710,9 @@ func scaSkipBlanksAndBlockComments(lexer *gotreesitter.ExternalLexer) {
 // which is what makes an `end` tag a marker and an `open` a modifier.
 func scaNameFollowsWord(lexer *gotreesitter.ExternalLexer) bool {
 	scaSkipBlanksAndBlockComments(lexer)
-	la := lexer.Lookahead()
+	// C/src/scanner.c:516-520 compares decoded lookahead to 127. Its lexer
+	// reports a decoding error as -1 and a valid U+FFFD as its code point.
+	la := scanmode.CLookahead(lexer)
 	return scaIsAlpha(la) || la == '_' || la == '$' || la == '`' || la > 127
 }
 
@@ -1370,7 +1407,7 @@ func scaScanImpl(
 	// has prevWidth == -1, so any width counts as deeper. A same-width line
 	// right after a fewer-braces colon also opens a block.
 	indentGeometry := indentationSize > prevWidth ||
-		(scanner.afterColonEol && indentationSize == prevWidth)
+		(scanner.afterColonEol != 0 && indentationSize == prevWidth)
 	if isValid(scaTokIndent) && newlineCount > 0 &&
 		// An indented block cannot start with a closing delimiter.
 		lexer.Lookahead() != '}' && lexer.Lookahead() != ')' && lexer.Lookahead() != ']' &&
@@ -1429,7 +1466,7 @@ func scaScanImpl(
 			// Nor with a leading `|`/`&` infix operator, which continues
 			// the previous expression. Only these two run here, and not
 			// after a colon, where the line can only be the body.
-			if !scanner.afterColonEol && scaIsLeadingInfixContinuation(lexer) {
+			if scanner.afterColonEol == 0 && scaIsLeadingInfixContinuation(lexer) {
 				return false, -1
 			}
 		}

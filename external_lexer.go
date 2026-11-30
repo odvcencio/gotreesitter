@@ -119,6 +119,11 @@ func (l *ExternalLexer) Lookahead() rune {
 	return r
 }
 
+// EOF reports whether the cursor is at the end of the input, as C's
+// lexer->eof(lexer) does. Lookahead returns 0 both at the end of the input and
+// for a NUL byte inside it; EOF tells them apart. It records no read.
+func (l *ExternalLexer) EOF() bool { return l.atEOF() }
+
 // Previous returns the rune immediately before the current lexer position.
 // It returns 0 only at the start of the source (pos <= 0) or when pos is out
 // of range. For invalid UTF-8 immediately before pos, it returns
