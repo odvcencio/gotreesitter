@@ -109,29 +109,45 @@ map in grammargen and the blob decoder is a separate change.
 ## Recovery
 
 Test: `cgo_harness/parity_recovery_board_test.go`
-(`TestParityRecoveryBoard`). Each case parses one malformed source on the C
-oracle and on the Go default, compact, and production routes, then compares
-the trees node by node. `GTS_PARITY_RECOVERY_STRICT=1` fails the test on any
-divergence of the default route. The compact route delegates recovery to the
-production port on every case, so the three route columns agree.
+(`TestParityRecoveryBoard` and `TestParityRecoveryBoardRatchetContract`). Each
+case parses one malformed source on the C oracle (0.27.1) and on the Go
+default, compact-flag, and legacy production routes, then compares the trees
+node by node (`FirstDivergenceDumpV1`, which includes `HasError` on the root
+and every descendant). `TestParityRecoveryBoard` enforces the non-weakening CI
+ratchet (`parityRecoveryBoardMinAgree = 79`, above the v1.0 release gate floor
+of 60 of 79 in [v1-design.md](v1-design.md#v10-release-gate), plus 100%
+`HasError` agreement and zero skipped cases) in the `parity-cgo` `smoke` shard.
+`GTS_PARITY_RECOVERY_STRICT=1` also fails on any divergence of the default
+route.
 
-Count: 79 cases, 44 agree on the default route. With `GOT_C_RECOVERY=all`,
-52 agree; the difference from the default route is JavaScript, which agrees
-on 12 of 17 cases. The compact and production route columns of the board
-report the same counts. The table shows the default route.
+Verified on `origin/main` at `705a58c3e` in Linux arm64 Docker:
 
-| Language | Cases | Agree |
-| --- | --- | --- |
-| c | 8 | 8 |
-| go | 10 | 6 |
-| java | 8 | 5 |
-| javascript | 17 | 4 (12 with the C recovery port) |
-| json | 6 | 6 |
-| python | 14 | 4 |
-| rust | 10 | 6 |
-| typescript | 6 | 5 |
+```sh
+cd cgo_harness && go test -v -tags 'cgo treesitter_c_parity' -run '^TestParityRecoveryBoard$|^TestParityRecoveryBoardRatchetContract$' -count=1 .
+```
 
-Rules the port now shares with C:
+Count: **79 of 79** agree node by node on the default route, and **79 of 79**
+agree on `HasError()`. All eight board languages (`c`, `go`, `java`,
+`javascript`, `json`, `python`, `rust`, `typescript`) are certified on
+`internal/ccore`, so the default route and the compact-flag route
+(`SetAdmissionCandidateRoute(true)`) both route through `internal/ccore` and
+agree on all 79 cases. The legacy production route
+(`SetAdmissionCandidateRoute(false)`) agrees on 47 of 79 cases.
+
+| Language | Cases | Default (`ccore`) | `HasError` agree | Legacy (production) |
+| --- | --- | --- | --- | --- |
+| c | 8 | 8 | 8 | 8 |
+| go | 10 | 10 | 10 | 8 |
+| java | 8 | 8 | 8 | 5 |
+| javascript | 17 | 17 | 17 | 5 |
+| json | 6 | 6 | 6 | 6 |
+| python | 14 | 14 | 14 | 4 |
+| rust | 10 | 10 | 10 | 6 |
+| typescript | 6 | 6 | 6 | 5 |
+| **Total** | **79** | **79** | **79** | **47** |
+
+Rules the legacy C recovery port shares with C (and that `internal/ccore`
+follows directly from pinned C 0.27.1):
 
 - An absorbed leaf carries no error bit. C gives a leaf an error cost only
   when it is missing (`ts_subtree_error_cost`), and that holds for an
@@ -151,8 +167,9 @@ Rules the port now shares with C:
   `int f( { return 1; }` reports `type:` on the primitive type inside the
   ERROR.
 
-Languages that stay on the legacy recovery path, each behind a measured
-witness:
+Languages that stay opted out of the legacy C recovery port (all four are now
+certified on `internal/ccore` for the default route, so these witnesses apply
+only to the legacy engine):
 
 | Language | Witness | Cause |
 | --- | --- | --- |
@@ -161,7 +178,8 @@ witness:
 | julia | `TestJuliaTrailingCommaAssignmentTupleCompatibility` | The scanner emits a zero-width identifier that hides the error C reports. |
 | html | `TestExternalLexStatesRecoveryElectionOptOutInventory` | The external lex election ledger keeps html opted out; no board case measures html yet. |
 
-Divergence classes that remain:
+Divergence classes that remain on the legacy production route (resolved on the
+default route by `internal/ccore` for all eight certified board languages):
 
 1. The python root repair (`repairPythonRootNode`,
    `collapsePythonRootFragments`) dissolves an extra ERROR wrapper. The

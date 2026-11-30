@@ -104,9 +104,43 @@ var parityRecoveryCases = []parityRecoveryCase{
 
 // parityRecoveryRouteResult is one route's verdict on one case.
 type parityRecoveryRouteResult struct {
-	agree bool
-	err   error
-	diff  *DumpV1Divergence
+	agree         bool
+	hasErrorAgree bool
+	err           error
+	diff          *DumpV1Divergence
+}
+
+const (
+	// parityRecoveryBoardV1GateFloor is the v1.0 release gate minimum in
+	// docs/v1-design.md (at least 60 of 79 cases, with 100% HasError agreement).
+	parityRecoveryBoardV1GateFloor = 60
+	// parityRecoveryBoardMinCases prevents silent case drops or C-reference skips.
+	parityRecoveryBoardMinCases = 79
+	// parityRecoveryBoardMinAgree is the non-weakening CI ratchet floor,
+	// pinned to the verified default-route agreement count on main.
+	parityRecoveryBoardMinAgree = 79
+)
+
+func checkParityRecoveryBoardRatchet(total, agree, hasErrorAgree, minCases, minAgree, v1GateFloor int) error {
+	if minCases <= 0 {
+		return fmt.Errorf("recovery board ratchet requires positive minCases, got %d", minCases)
+	}
+	if total < minCases {
+		return fmt.Errorf("recovery board compared %d cases, want at least %d (a missing or skipped C reference cannot pass the gate)", total, minCases)
+	}
+	if minAgree < v1GateFloor {
+		return fmt.Errorf("recovery board ratchet floor %d is below v1 gate floor %d", minAgree, v1GateFloor)
+	}
+	if minAgree > total {
+		return fmt.Errorf("recovery board ratchet floor %d exceeds executed cases %d", minAgree, total)
+	}
+	if hasErrorAgree != total {
+		return fmt.Errorf("recovery board HasError agreement %d/%d, want %d/%d (100%% required by v1 gate)", hasErrorAgree, total, total, total)
+	}
+	if agree < minAgree {
+		return fmt.Errorf("recovery board agreement %d/%d fell below ratchet floor %d (v1 gate floor %d)", agree, total, minAgree, v1GateFloor)
+	}
+	return nil
 }
 
 func parityRecoveryParseRoute(tc parityRecoveryCase, src []byte, route *bool, cRoot *sitter.Node) parityRecoveryRouteResult {
@@ -115,18 +149,76 @@ func parityRecoveryParseRoute(tc parityRecoveryCase, src []byte, route *bool, cR
 		return parityRecoveryRouteResult{err: err}
 	}
 	defer releaseGoTree(goTree)
+	hasErrorAgree := goTree.RootNode().HasError() == cRoot.HasError()
 	diff := FirstDivergenceDumpV1(goTree.RootNode(), goLang, cRoot)
-	return parityRecoveryRouteResult{agree: diff == nil, diff: diff}
+	return parityRecoveryRouteResult{agree: diff == nil, hasErrorAgree: hasErrorAgree, diff: diff}
+}
+
+// TestParityRecoveryBoardRatchetContract verifies the passing and failing cases
+// of the recovery board ratchet so the gate cannot silently weaken or pass on
+// skipped inputs.
+func TestParityRecoveryBoardRatchetContract(t *testing.T) {
+	if len(parityRecoveryCases) < parityRecoveryBoardMinCases {
+		t.Fatalf("parityRecoveryCases shrank to %d, want at least %d", len(parityRecoveryCases), parityRecoveryBoardMinCases)
+	}
+	if parityRecoveryBoardMinAgree < parityRecoveryBoardV1GateFloor {
+		t.Fatalf("parityRecoveryBoardMinAgree=%d is below v1 gate floor %d", parityRecoveryBoardMinAgree, parityRecoveryBoardV1GateFloor)
+	}
+	if parityRecoveryBoardMinAgree > len(parityRecoveryCases) {
+		t.Fatalf("parityRecoveryBoardMinAgree=%d exceeds len(parityRecoveryCases)=%d", parityRecoveryBoardMinAgree, len(parityRecoveryCases))
+	}
+
+	passing := []struct {
+		name                             string
+		total, agree, hasErr, minC, minA int
+	}{
+		{"verified_current_board", 79, 79, 79, 79, 79},
+		{"expanded_board_above_floor", 85, 80, 85, 79, 79},
+		{"exact_v1_gate_floor", 79, 60, 79, 79, 60},
+	}
+	for _, tc := range passing {
+		t.Run("pass/"+tc.name, func(t *testing.T) {
+			if err := checkParityRecoveryBoardRatchet(tc.total, tc.agree, tc.hasErr, tc.minC, tc.minA, parityRecoveryBoardV1GateFloor); err != nil {
+				t.Fatalf("expected pass, got error: %v", err)
+			}
+		})
+	}
+
+	failing := []struct {
+		name                             string
+		total, agree, hasErr, minC, minA int
+		wantSubstr                       string
+	}{
+		{"below_ratchet_floor", 79, 78, 79, 79, 79, "fell below ratchet floor"},
+		{"below_v1_gate", 79, 59, 79, 79, 60, "fell below ratchet floor"},
+		{"has_error_mismatch", 79, 79, 78, 79, 79, "HasError agreement"},
+		{"skipped_or_missing_case", 78, 78, 78, 79, 78, "compared 78 cases"},
+		{"zero_cases_compared", 0, 0, 0, 79, 79, "compared 0 cases"},
+		{"ratchet_below_v1_gate", 79, 59, 79, 79, 59, "below v1 gate floor"},
+		{"non_positive_min_cases", 79, 79, 79, 0, 79, "positive minCases"},
+	}
+	for _, tc := range failing {
+		t.Run("fail/"+tc.name, func(t *testing.T) {
+			err := checkParityRecoveryBoardRatchet(tc.total, tc.agree, tc.hasErr, tc.minC, tc.minA, parityRecoveryBoardV1GateFloor)
+			if err == nil {
+				t.Fatalf("expected ratchet failure containing %q, got nil", tc.wantSubstr)
+			}
+			if !strings.Contains(err.Error(), tc.wantSubstr) {
+				t.Fatalf("error %q does not contain %q", err.Error(), tc.wantSubstr)
+			}
+		})
+	}
 }
 
 // TestParityRecoveryBoard parses malformed sources on the C oracle and on
 // the Go routes: the default route, the compact candidate route, and the
-// production route. It reports per-language agreement counts. The board is
-// informational; GTS_PARITY_RECOVERY_STRICT=1 fails it on any divergence
-// of the default route.
+// legacy production route. It reports per-language agreement and HasError
+// counts and enforces the non-weakening CI ratchet (parityRecoveryBoardMinAgree
+// and 100% HasError agreement). GTS_PARITY_RECOVERY_STRICT=1 additionally fails
+// on any divergence of the default route.
 func TestParityRecoveryBoard(t *testing.T) {
 	strict := parityEnvBool("GTS_PARITY_RECOVERY_STRICT", false)
-	type tally struct{ total, def, compact, production int }
+	type tally struct{ total, def, hasErr, compact, production int }
 	byLang := map[string]*tally{}
 	var langs []string
 	var divergent []string
@@ -164,6 +256,9 @@ func TestParityRecoveryBoard(t *testing.T) {
 		if def.agree {
 			tl.def++
 		}
+		if def.hasErrorAgree {
+			tl.hasErr++
+		}
 		if comp.agree {
 			tl.compact++
 		}
@@ -177,28 +272,33 @@ func TestParityRecoveryBoard(t *testing.T) {
 			} else if def.diff != nil {
 				detail = fmt.Sprintf("%+v", *def.diff)
 			}
-			divergent = append(divergent, fmt.Sprintf("%s %q compact=%t production=%t\n    C: %s\n    %s", tc.lang, tc.source, comp.agree, prod.agree, cRoot.ToSexp(), detail))
+			divergent = append(divergent, fmt.Sprintf("%s %q has_error_agree=%t compact=%t production=%t\n    C: %s\n    %s", tc.lang, tc.source, def.hasErrorAgree, comp.agree, prod.agree, cRoot.ToSexp(), detail))
 		}
 		cTree.Close()
 		cParser.Close()
 	}
 	sort.Strings(langs)
 	var lines []string
-	total, agree := 0, 0
+	total, agree, hasErrorAgree := 0, 0, 0
 	for _, lang := range langs {
 		tl := byLang[lang]
 		total += tl.total
 		agree += tl.def
+		hasErrorAgree += tl.hasErr
 		gate := ""
 		if entry, ok := parityEntriesByName[lang]; ok {
 			diag := gotreesitter.DiagnoseCRecoveryGate(entry.Language())
 			gate = fmt.Sprintf("%+v", diag)
 		}
-		lines = append(lines, fmt.Sprintf("%-11s cases=%2d default=%2d compact=%2d production=%2d gate=%s", lang, tl.total, tl.def, tl.compact, tl.production, gate))
+		lines = append(lines, fmt.Sprintf("%-11s cases=%2d default=%2d has_error=%2d compact=%2d production=%2d gate=%s", lang, tl.total, tl.def, tl.hasErr, tl.compact, tl.production, gate))
 	}
-	t.Logf("recovery board: %d of %d malformed sources build the C tree on the default route\n%s", agree, total, strings.Join(lines, "\n"))
+	t.Logf("recovery board: %d of %d malformed sources build the C tree on the default route (%d of %d HasError agree; ratchet floor %d, v1 gate %d)\n%s",
+		agree, total, hasErrorAgree, total, parityRecoveryBoardMinAgree, parityRecoveryBoardV1GateFloor, strings.Join(lines, "\n"))
 	for _, d := range divergent {
 		t.Logf("diverge: %s", d)
+	}
+	if err := checkParityRecoveryBoardRatchet(total, agree, hasErrorAgree, parityRecoveryBoardMinCases, parityRecoveryBoardMinAgree, parityRecoveryBoardV1GateFloor); err != nil {
+		t.Fatal(err)
 	}
 	if strict && len(divergent) > 0 {
 		t.Fatalf("%d malformed sources diverge from C on the default route", len(divergent))
