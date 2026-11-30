@@ -395,10 +395,10 @@
     },
     {
       "grammar": "doxygen",
-      "capable": false,
+      "capable": true,
       "default": false,
-      "reason": "external scanner requires precise ExternalLexStates",
-      "external_lex_state_rows": 0,
+      "reason": "",
+      "external_lex_state_rows": 8,
       "external_lex_states_sidecar": false
     },
     {

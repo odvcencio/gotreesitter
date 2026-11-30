@@ -888,6 +888,9 @@ func TestScandiffSelfReachableDeserializeCrash(t *testing.T) {
 	elm := COracleBuildIdentity{
 		Language: "elm", GrammarCommit: "e1e8fea161a1e66f3997855d316be2a43e4e956f", GrammarPatchIdentity: "none",
 	}
+	doxygen := COracleBuildIdentity{
+		Language: "doxygen", GrammarCommit: "ccd998f378c3f9345ea4eeb223f56d7b84d16687", GrammarPatchIdentity: "none",
+	}
 	unknownPin, unknownPatch := scala, yaml
 	unknownPin.GrammarCommit = "unknown"
 	unknownPatch.GrammarPatchIdentity = "unknown"
@@ -922,6 +925,10 @@ func TestScandiffSelfReachableDeserializeCrash(t *testing.T) {
 		{"Elm truncated indent length", elm, []byte{0, 4, 0, 0, 0}, true},
 		{"Elm wrong indent length size", elm, []byte{0, 3, 0, 0, 0, 0}, true},
 		{"Elm truncated runback", elm, []byte{2, 0}, true},
+		{"Doxygen valid two-byte state", doxygen, []byte{3, 4}, false},
+		{"Doxygen empty reset", doxygen, nil, false},
+		{"Doxygen short state", doxygen, []byte{3}, true},
+		{"Doxygen long state", doxygen, []byte{3, 4, 5}, true},
 		{"unreviewed grammar", COracleBuildIdentity{Language: "perl"}, []byte{1}, false},
 		{"unreviewed grammar pin", unknownPin, []byte{1}, false},
 		{"unreviewed scanner patch", unknownPatch, []byte{1}, false},

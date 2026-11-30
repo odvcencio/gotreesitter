@@ -2,7 +2,10 @@
 
 package grammarruntime
 
-import gotreesitter "github.com/odvcencio/gotreesitter"
+import (
+	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
+)
 
 // External token indexes for the doxygen grammar. This is the external index
 // (the position of the token in the grammar's `externals: [...]` list),
@@ -14,19 +17,13 @@ import gotreesitter "github.com/odvcencio/gotreesitter"
 // hardcodes them -- see doxygenDefaultSymTable and the symbols field on
 // DoxygenExternalScanner below.
 //
-// NOTE on scope: upstream's code_block_start/code_block_end externals fire
-// for a Markdown-style triple-backtick fence (an alternate spelling of a
-// doxygen code block, alongside @code/@endcode); this port instead
-// recognizes @code/\code and @endcode/\endcode directly as the
-// code_block_start/code_block_end tokens and never scans a backtick fence.
-// The two ports diverge on backtick-fenced code blocks; that divergence is
-// unrelated to and unchanged by this binding conversion.
+// Ported from pinned upstream C/src/scanner.c (enum TokenType, lines 7-13).
 const (
-	doxygenTokBriefText         = iota // "brief_text" — text after @brief until EOL
-	doxygenTokCodeBlockStart           // "code_block_start" — @code or \code marker
-	doxygenTokCodeBlockLanguage        // "code_block_language" — {.lang} after @code
-	doxygenTokCodeBlockContent         // "code_block_content" — content until @endcode
-	doxygenTokCodeBlockEnd             // "code_block_end" — @endcode or \endcode marker
+	doxygenTokBriefText         = iota // BRIEF_TEXT ("brief_text")
+	doxygenTokCodeBlockStart           // CODE_BLOCK_START ("code_block_start")
+	doxygenTokCodeBlockLanguage        // CODE_BLOCK_LANGUAGE ("code_block_language")
+	doxygenTokCodeBlockContent         // CODE_BLOCK_CONTENT ("code_block_content")
+	doxygenTokCodeBlockEnd             // CODE_BLOCK_END ("code_block_end")
 	doxygenTokenCount
 )
 
@@ -70,18 +67,24 @@ var doxygenExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(doxygenExternalScannerSpec)
+	scanmode.RegisterScanner(DoxygenExternalScanner{}, (*doxygenState)(nil), false, func(v any) (any, []byte, bool) {
+		s := v.(DoxygenExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(DoxygenExternalScanner), right.(DoxygenExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
+}
+
+// doxygenState mirrors struct Scanner (C/src/scanner.c:15-18).
+type doxygenState struct {
+	codeblockDelimiterLength uint32
+	codeblockStartColumn     uint32
 }
 
 // DoxygenExternalScanner implements gotreesitter.ExternalScanner for
-// tree-sitter-doxygen. The doxygen grammar parses documentation comment
-// body text (without the // or /* comment markers).
-//
-// Five external tokens are handled:
-//   - brief_text: captures text after @brief/@short/\brief/\short until EOL
-//   - code_block_start: matches @code or \code
-//   - code_block_language: matches {.lang} immediately after code_block_start
-//   - code_block_content: scans all text until @endcode or \endcode
-//   - code_block_end: matches @endcode or \endcode
+// tree-sitter-doxygen (C/src/scanner.c:1-238).
 type DoxygenExternalScanner struct {
 	symbols         [doxygenTokenCount]gotreesitter.Symbol
 	externalToToken []int
@@ -98,10 +101,44 @@ func (DoxygenExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Lang
 	return s
 }
 
-func (DoxygenExternalScanner) Create() any                           { return nil }
-func (DoxygenExternalScanner) Destroy(payload any)                   {}
-func (DoxygenExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (DoxygenExternalScanner) Deserialize(payload any, buf []byte)   {}
+// Create allocates zero-initialized scanner state (C/src/scanner.c:230-233).
+func (DoxygenExternalScanner) Create() any { return &doxygenState{} }
+
+// Destroy releases scanner state (C/src/scanner.c:235-238).
+func (DoxygenExternalScanner) Destroy(payload any) {}
+
+// Serialize writes the delimiter length and start column when both fit in one
+// byte, or returns 0 otherwise (C/src/scanner.c:24-34).
+func (DoxygenExternalScanner) Serialize(payload any, buf []byte) int {
+	st, ok := payload.(*doxygenState)
+	if !ok || st == nil {
+		return 0
+	}
+	if st.codeblockStartColumn > 255 || st.codeblockDelimiterLength > 255 {
+		return 0
+	}
+	if len(buf) < 2 {
+		return 0
+	}
+	buf[0] = byte(st.codeblockDelimiterLength)
+	buf[1] = byte(st.codeblockStartColumn)
+	return 2
+}
+
+// Deserialize restores the two-byte scanner state (C/src/scanner.c:36-49).
+// C casts signed char buffer[i] to uint32_t (compiled with -fsigned-char),
+// leaves the state untouched when length == 0, and aborts on any length other
+// than 0 or 2 (unreachable from Serialize).
+func (DoxygenExternalScanner) Deserialize(payload any, data []byte) {
+	st, ok := payload.(*doxygenState)
+	if !ok || st == nil {
+		return
+	}
+	if len(data) == 2 {
+		st.codeblockDelimiterLength = uint32(int32(int8(data[0])))
+		st.codeblockStartColumn = uint32(int32(int8(data[1])))
+	}
+}
 
 func (s DoxygenExternalScanner) symbolTable() *[doxygenTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([doxygenTokenCount]gotreesitter.Symbol{}) {
@@ -111,9 +148,7 @@ func (s DoxygenExternalScanner) symbolTable() *[doxygenTokenCount]gotreesitter.S
 }
 
 // remapValidSymbols translates the parser's external-index-space validSymbols
-// slice into this scanner's token-index space via externalToToken, matching
-// the pattern used by the other positionally bound scanners in this package
-// (see d_scanner.go, ocaml_scanner.go).
+// slice into this scanner's token-index space via externalToToken.
 func (s DoxygenExternalScanner) remapValidSymbols(validSymbols []bool, semanticValid *[doxygenTokenCount]bool) []bool {
 	if len(s.externalToToken) == 0 {
 		return validSymbols
@@ -131,7 +166,28 @@ func (s DoxygenExternalScanner) remapValidSymbols(validSymbols []bool, semanticV
 	return semanticValid[:]
 }
 
+// doxygenIsSpaceC matches C's iswspace in the C locale (C/src/scanner.c:58,93,108,142,157).
+func doxygenIsSpaceC(c int32) bool {
+	return c == ' ' || (c >= '\t' && c <= '\r')
+}
+
+// doxygenIsAlphaC matches C's isalpha in the C locale (C/src/scanner.c:125).
+func doxygenIsAlphaC(c int32) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+// doxygenIsAlnumC matches C's isalnum in the C locale (C/src/scanner.c:135,136).
+func doxygenIsAlnumC(c int32) bool {
+	return doxygenIsAlphaC(c) || (c >= '0' && c <= '9')
+}
+
+// Scan implements tree_sitter_doxygen_external_scanner_scan (C/src/scanner.c:51-228).
 func (s DoxygenExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+	st, ok := payload.(*doxygenState)
+	if !ok || st == nil {
+		st = &doxygenState{}
+	}
+
 	var semanticValid [doxygenTokenCount]bool
 	validSymbols = s.remapValidSymbols(validSymbols, &semanticValid)
 	symbols := s.symbolTable()
@@ -140,194 +196,209 @@ func (s DoxygenExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLe
 		return idx >= 0 && idx < len(validSymbols) && validSymbols[idx]
 	}
 
-	// code_block_end: match @endcode or \endcode
-	if isValid(doxygenTokCodeBlockEnd) {
-		return scanDoxygenCodeBlockEnd(lexer, symbols)
+	// C/src/scanner.c:54-105
+	if isValid(doxygenTokBriefText) && !isValid(doxygenTokCodeBlockLanguage) {
+		var columnStart uint32
+		advancedOnce := false
+
+		for {
+			la := scanmode.CLookahead(lexer)
+			if !(doxygenIsSpaceC(la) || la == '*') || la == '\n' || scanmode.AtEOF(lexer) {
+				break
+			}
+			lexer.Advance(true)
+		}
+
+		if scanmode.CLookahead(lexer) == '\n' || scanmode.AtEOF(lexer) {
+			return false
+		}
+
+		columnStart = lexer.GetColumn()
+
+		for {
+			// content: (C/src/scanner.c:69-82)
+			for {
+				la := scanmode.CLookahead(lexer)
+				if la == '\n' || scanmode.AtEOF(lexer) || la == '\\' {
+					break
+				}
+				advancedOnce = true
+				if la == '*' {
+					lexer.MarkEnd()
+					lexer.Advance(false)
+					if scanmode.CLookahead(lexer) == '/' {
+						lexer.SetResultSymbol(symbols[doxygenTokBriefText])
+						return advancedOnce
+					}
+				} else {
+					lexer.Advance(false)
+				}
+			}
+
+			// C/src/scanner.c:84-86
+			if scanmode.AtEOF(lexer) {
+				return false
+			}
+
+			// C/src/scanner.c:88-95
+			lexer.MarkEnd()
+			lexer.Advance(false)
+
+			for {
+				la := scanmode.CLookahead(lexer)
+				if la == '\n' || scanmode.AtEOF(lexer) || !(doxygenIsSpaceC(la) || la == '/' || la == '*') {
+					break
+				}
+				lexer.Advance(false)
+			}
+
+			// C/src/scanner.c:97-104
+			if !scanmode.AtEOF(lexer) && lexer.GetColumn() == columnStart {
+				continue
+			}
+			if advancedOnce {
+				lexer.SetResultSymbol(symbols[doxygenTokBriefText])
+				return true
+			}
+			return false
+		}
 	}
 
-	// code_block_content: scan everything until @endcode/\endcode
-	if isValid(doxygenTokCodeBlockContent) {
-		return scanDoxygenCodeBlockContent(lexer, symbols)
-	}
-
-	// code_block_language: match {.lang}
-	if isValid(doxygenTokCodeBlockLanguage) {
-		return scanDoxygenCodeBlockLanguage(lexer, symbols)
-	}
-
-	// code_block_start: match @code or \code
+	// C/src/scanner.c:107-133
 	if isValid(doxygenTokCodeBlockStart) {
-		return scanDoxygenCodeBlockStart(lexer, symbols)
+		for doxygenIsSpaceC(scanmode.CLookahead(lexer)) && !scanmode.AtEOF(lexer) {
+			lexer.Advance(true)
+		}
+
+		if scanmode.AtEOF(lexer) {
+			return false
+		}
+
+		if scanmode.CLookahead(lexer) == '`' {
+			st.codeblockStartColumn = lexer.GetColumn()
+			lexer.Advance(false)
+			st.codeblockDelimiterLength = 1
+
+			for scanmode.CLookahead(lexer) == '`' {
+				lexer.Advance(false)
+				st.codeblockDelimiterLength++
+			}
+			if doxygenIsAlphaC(scanmode.CLookahead(lexer)) {
+				lexer.MarkEnd()
+				lexer.SetResultSymbol(symbols[doxygenTokCodeBlockStart])
+				return true
+			}
+		}
+
+		return false
 	}
 
-	// brief_text: scan text until end of line
-	if isValid(doxygenTokBriefText) {
-		return scanDoxygenBriefText(lexer, symbols)
+	// C/src/scanner.c:135-148
+	if isValid(doxygenTokCodeBlockLanguage) && doxygenIsAlnumC(scanmode.CLookahead(lexer)) {
+		for doxygenIsAlnumC(scanmode.CLookahead(lexer)) {
+			lexer.Advance(false)
+		}
+
+		lexer.MarkEnd()
+
+		for {
+			la := scanmode.CLookahead(lexer)
+			if !doxygenIsSpaceC(la) || la == '\n' {
+				break
+			}
+			lexer.Advance(false)
+		}
+
+		lexer.SetResultSymbol(symbols[doxygenTokCodeBlockLanguage])
+		la := scanmode.CLookahead(lexer)
+		return la == '\n' || la == '}'
+	}
+
+	// C/src/scanner.c:150-206
+	if isValid(doxygenTokCodeBlockContent) {
+		// C/src/scanner.c:152-154: optional language
+		if scanmode.CLookahead(lexer) == '{' {
+			return false
+		}
+
+		// C/src/scanner.c:157-162: skip ws and newline before block
+		for doxygenIsSpaceC(scanmode.CLookahead(lexer)) {
+			lexer.Advance(true)
+			if scanmode.CLookahead(lexer) == '\n' {
+				break
+			}
+		}
+
+		// C/src/scanner.c:164-166
+		for {
+			la := scanmode.CLookahead(lexer)
+			if la == '`' || la == '@' || scanmode.AtEOF(lexer) {
+				break
+			}
+			lexer.Advance(false)
+		}
+
+		// C/src/scanner.c:168-170
+		if scanmode.AtEOF(lexer) {
+			return false
+		}
+
+		// C/src/scanner.c:172-186
+		if scanmode.CLookahead(lexer) == '`' && lexer.GetColumn() == st.codeblockStartColumn {
+			lexer.MarkEnd()
+			lexer.Advance(false)
+			colCount := uint32(1)
+
+			for scanmode.CLookahead(lexer) == '`' {
+				lexer.Advance(false)
+				colCount++
+			}
+
+			if colCount == st.codeblockDelimiterLength {
+				lexer.SetResultSymbol(symbols[doxygenTokCodeBlockContent])
+				return true
+			}
+		}
+
+		// C/src/scanner.c:188-203 (separate if, not else-if, matching C)
+		if scanmode.CLookahead(lexer) == '@' {
+			lexer.MarkEnd()
+			lexer.Advance(false)
+			const remainder = "endcode"
+
+			for i := 0; i < len(remainder); i++ {
+				if scanmode.CLookahead(lexer) != int32(remainder[i]) {
+					return false
+				}
+				lexer.Advance(false)
+			}
+
+			lexer.SetResultSymbol(symbols[doxygenTokCodeBlockContent])
+			return true
+		}
+
+		return false
+	}
+
+	// C/src/scanner.c:208-225
+	if isValid(doxygenTokCodeBlockEnd) {
+		if scanmode.CLookahead(lexer) == '`' {
+			lexer.Advance(false)
+			colCount := uint32(1)
+
+			for scanmode.CLookahead(lexer) == '`' {
+				lexer.Advance(false)
+				colCount++
+			}
+
+			if colCount == st.codeblockDelimiterLength {
+				lexer.SetResultSymbol(symbols[doxygenTokCodeBlockEnd])
+				return true
+			}
+		}
+
+		return false
 	}
 
 	return false
-}
-
-// scanDoxygenBriefText scans text until end of line or EOF.
-// This captures the text content after @brief (the parser has already
-// consumed the @brief tag itself).
-func scanDoxygenBriefText(lexer *gotreesitter.ExternalLexer, symbols *[doxygenTokenCount]gotreesitter.Symbol) bool {
-	count := 0
-	for {
-		ch := lexer.Lookahead()
-		if ch == 0 || ch == '\n' {
-			break
-		}
-		lexer.Advance(false)
-		count++
-	}
-	if count == 0 {
-		return false
-	}
-	lexer.MarkEnd()
-	lexer.SetResultSymbol(symbols[doxygenTokBriefText])
-	return true
-}
-
-// scanDoxygenCodeBlockStart matches @code or \code at the current position.
-func scanDoxygenCodeBlockStart(lexer *gotreesitter.ExternalLexer, symbols *[doxygenTokenCount]gotreesitter.Symbol) bool {
-	ch := lexer.Lookahead()
-	if ch != '@' && ch != '\\' {
-		return false
-	}
-	lexer.Advance(false)
-
-	target := "code"
-	for _, expected := range target {
-		if lexer.Lookahead() != expected {
-			return false
-		}
-		lexer.Advance(false)
-	}
-
-	// Make sure we're at a word boundary (not @codeword)
-	next := lexer.Lookahead()
-	if next != 0 && next != '{' && next != '\n' && next != '\r' && next != ' ' && next != '\t' {
-		return false
-	}
-
-	lexer.MarkEnd()
-	lexer.SetResultSymbol(symbols[doxygenTokCodeBlockStart])
-	return true
-}
-
-// scanDoxygenCodeBlockLanguage matches {.lang} after @code.
-func scanDoxygenCodeBlockLanguage(lexer *gotreesitter.ExternalLexer, symbols *[doxygenTokenCount]gotreesitter.Symbol) bool {
-	if lexer.Lookahead() != '{' {
-		return false
-	}
-	lexer.Advance(false)
-
-	if lexer.Lookahead() != '.' {
-		return false
-	}
-	lexer.Advance(false)
-
-	count := 0
-	for {
-		ch := lexer.Lookahead()
-		if ch == '}' || ch == 0 || ch == '\n' {
-			break
-		}
-		lexer.Advance(false)
-		count++
-	}
-	if count == 0 {
-		return false
-	}
-
-	if lexer.Lookahead() != '}' {
-		return false
-	}
-	lexer.Advance(false)
-
-	lexer.MarkEnd()
-	lexer.SetResultSymbol(symbols[doxygenTokCodeBlockLanguage])
-	return true
-}
-
-// scanDoxygenCodeBlockContent scans everything until @endcode or \endcode is found.
-func scanDoxygenCodeBlockContent(lexer *gotreesitter.ExternalLexer, symbols *[doxygenTokenCount]gotreesitter.Symbol) bool {
-	count := 0
-	for {
-		ch := lexer.Lookahead()
-		if ch == 0 {
-			break
-		}
-
-		// Check for @endcode or \endcode
-		if ch == '@' || ch == '\\' {
-			// Try to match "endcode"
-			lexer.MarkEnd()
-
-			lexer.Advance(false)
-			if matchWord(lexer, "endcode") {
-				// Verify word boundary
-				next := lexer.Lookahead()
-				if next == 0 || next == '\n' || next == '\r' || next == ' ' || next == '\t' {
-					// Found @endcode/\endcode, emit content up to here
-					if count == 0 {
-						return false
-					}
-					lexer.SetResultSymbol(symbols[doxygenTokCodeBlockContent])
-					return true
-				}
-			}
-			// Not @endcode, continue scanning
-			count++
-			continue
-		}
-
-		lexer.Advance(false)
-		count++
-	}
-
-	// Reached EOF without finding @endcode
-	if count == 0 {
-		return false
-	}
-	lexer.MarkEnd()
-	lexer.SetResultSymbol(symbols[doxygenTokCodeBlockContent])
-	return true
-}
-
-// scanDoxygenCodeBlockEnd matches @endcode or \endcode at the current position.
-func scanDoxygenCodeBlockEnd(lexer *gotreesitter.ExternalLexer, symbols *[doxygenTokenCount]gotreesitter.Symbol) bool {
-	ch := lexer.Lookahead()
-	if ch != '@' && ch != '\\' {
-		return false
-	}
-	lexer.Advance(false)
-
-	if !matchWord(lexer, "endcode") {
-		return false
-	}
-
-	// Verify word boundary
-	next := lexer.Lookahead()
-	if next != 0 && next != '\n' && next != '\r' && next != ' ' && next != '\t' {
-		return false
-	}
-
-	lexer.MarkEnd()
-	lexer.SetResultSymbol(symbols[doxygenTokCodeBlockEnd])
-	return true
-}
-
-// matchWord checks if the lexer's current characters match the given word,
-// advancing past each matching character. Returns false if any character
-// doesn't match (leaving the lexer at the mismatching position).
-func matchWord(lexer *gotreesitter.ExternalLexer, word string) bool {
-	for _, expected := range word {
-		if lexer.Lookahead() != expected {
-			return false
-		}
-		lexer.Advance(false)
-	}
-	return true
 }

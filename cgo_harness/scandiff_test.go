@@ -786,6 +786,10 @@ func (r *sdRunner) excusesDeserializeCrash(c *sdCase, cr scandiff.Record) bool {
 			return true
 		}
 		return state[1+runbackCount] != 4 || n < 6+runbackCount
+	case [3]string{"doxygen", "ccd998f378c3f9345ea4eeb223f56d7b84d16687", "none"}:
+		// src/scanner.c:24-34 writes 0 bytes (when either field > 255) or 2 bytes.
+		// src/scanner.c:39-48 aborts on any length other than 0 or 2.
+		return n != 2
 	default:
 		return false
 	}
