@@ -180,7 +180,7 @@ var builtinLanguageRuntimeProfiles = map[string]builtinLanguageRuntimeProfile{
 	// It starts an HTML tag through the sole shift in the fourth exact row.
 	// All other repetition rows remain outside compact admission.
 	"markdown_inline": {
-		blobSHA256: mustRuntimeProfileSHA256("6a9064afbce4db62ab6cca8c143a9d3ae465e639a7ed81109eb65afd85469e0d"),
+		blobSHA256: mustRuntimeProfileSHA256("d879e7edc1ec18955f3c6dd54d1bd13675c0c3e6ab784da5270f1c734bd7b52c"),
 		conflictPolicies: []gotreesitter.ConflictPolicy{
 			{State: 18, Lookahead: 56, Kind: gotreesitter.ConflictPolicyRepetitionReduce, CompactOnly: true, CompactMinFrontierHeaders: 2, ReduceSymbols: []gotreesitter.Symbol{107}},
 			{State: 18, Lookahead: 50, Kind: gotreesitter.ConflictPolicyRepetitionReduce, CompactOnly: true, CompactMinFrontierHeaders: 2, ReduceSymbols: []gotreesitter.Symbol{107}},
