@@ -131,7 +131,7 @@ func (q *Query) compileTextPredicates() {
 // SatisfiesTextPredicates evaluates standard tree-sitter text predicates
 // (#eq?, #not-eq?, #any-eq?, #any-not-eq?, #match?, #not-match?, #any-match?,
 // #any-not-match?, #any-of?, #not-any-of?) on m against src without allocating.
-func (c *Cursor) SatisfiesTextPredicates(m NodeMatch, src []byte) bool {
+func (c *GenericCursor[N, TC]) SatisfiesTextPredicates(m GenericMatch[N], src []byte) bool {
 	if c.query == nil || int(m.PatternIndex) >= len(c.query.textPredicates) {
 		return true
 	}
@@ -147,9 +147,9 @@ func (c *Cursor) SatisfiesTextPredicates(m NodeMatch, src []byte) bool {
 	return true
 }
 
-func (c *Cursor) nodeSlice(cap NodeCapture, src []byte) []byte {
-	start := c.treeCursor.nodeStartByte(cap.Node)
-	end := c.treeCursor.nodeEndByte(cap.Node)
+func (c *GenericCursor[N, TC]) nodeSlice(cap GenericCapture[N], src []byte) []byte {
+	start := c.treeCursor.NodeStartByte(cap.Node)
+	end := c.treeCursor.NodeEndByte(cap.Node)
 	if int(end) > len(src) {
 		end = uint32(len(src))
 	}
@@ -159,7 +159,7 @@ func (c *Cursor) nodeSlice(cap NodeCapture, src []byte) []byte {
 	return src[start:end]
 }
 
-func (c *Cursor) evalTextPredicate(p *textPredicate, captures []NodeCapture, src []byte) bool {
+func (c *GenericCursor[N, TC]) evalTextPredicate(p *textPredicate, captures []GenericCapture[N], src []byte) bool {
 	switch p.kind {
 	case textPredEqCapture:
 		i, j := 0, 0

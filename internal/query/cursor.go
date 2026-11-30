@@ -53,21 +53,28 @@ func rangeWithin(a, b *bytePointRange) bool {
 		pointLTE(a.endPoint, b.endPoint)
 }
 
-// NodeCapture is one captured value node (C TSQueryCapture).
-type NodeCapture struct {
-	Node  ccore.Node
+// GenericCapture is one captured node of type N (C TSQueryCapture).
+type GenericCapture[N comparable] struct {
+	Node  N
 	Index uint16
 }
 
-// NodeMatch is one finished or streaming match returned by Cursor
+// GenericMatch is one finished or streaming match returned by GenericCursor
 // (C TSQueryMatch). Captures aliases cursor-owned storage and remains valid
 // until the next NextMatch, NextCapture, RemoveMatch, or Exec call on the same
-// Cursor.
-type NodeMatch struct {
+// cursor.
+type GenericMatch[N comparable] struct {
 	ID           uint32
 	PatternIndex uint16
-	Captures     []NodeCapture
+	Captures     []GenericCapture[N]
 }
+
+// NodeCapture is one captured ccore.Node value (C TSQueryCapture).
+type NodeCapture = GenericCapture[ccore.Node]
+
+// NodeMatch is one finished or streaming match returned by Cursor
+// (C TSQueryMatch).
+type NodeMatch = GenericMatch[ccore.Node]
 
 // Counters records deterministic execution counters for one Cursor.Exec run.
 type Counters struct {
@@ -116,30 +123,32 @@ type queryState struct {
  * CaptureListPool (C/query.c:446-514)
  ******************/
 
-type captureListPool struct {
-	lists               [][]NodeCapture
+type captureListPool[N comparable] struct {
+	lists               [][]GenericCapture[N]
 	active              []bool
 	maxCaptureListCount uint32
 	freeIDStack         []uint32
 }
 
-func newCaptureListPool() captureListPool {
-	return captureListPool{
+func newCaptureListPool[N comparable]() captureListPool[N] {
+	return captureListPool[N]{
 		maxCaptureListCount: math.MaxUint32,
 	}
 }
 
 // reset is C capture_list_pool_reset (C/query.c:455-462).
-func (p *captureListPool) reset() {
+func (p *captureListPool[N]) reset() {
 	p.freeIDStack = p.freeIDStack[:0]
 	for i := range p.lists {
+		clear(p.lists[i])
+		p.lists[i] = p.lists[i][:0]
 		p.active[i] = false
 		p.freeIDStack = append(p.freeIDStack, uint32(i))
 	}
 }
 
 // get is C capture_list_pool_get (C/query.c:472-475).
-func (p *captureListPool) get(id uint32) []NodeCapture {
+func (p *captureListPool[N]) get(id uint32) []GenericCapture[N] {
 	if int(id) >= len(p.lists) {
 		return nil
 	}
@@ -147,12 +156,12 @@ func (p *captureListPool) get(id uint32) []NodeCapture {
 }
 
 // isEmpty is C capture_list_pool_is_empty (C/query.c:482-486).
-func (p *captureListPool) isEmpty() bool {
+func (p *captureListPool[N]) isEmpty() bool {
 	return len(p.freeIDStack) == 0 && uint32(len(p.lists)) >= p.maxCaptureListCount
 }
 
 // acquire is C capture_list_pool_acquire (C/query.c:488-506).
-func (p *captureListPool) acquire(allocated *uint64) uint32 {
+func (p *captureListPool[N]) acquire(allocated *uint64) uint32 {
 	if n := len(p.freeIDStack); n > 0 {
 		id := p.freeIDStack[n-1]
 		p.freeIDStack = p.freeIDStack[:n-1]
@@ -164,7 +173,7 @@ func (p *captureListPool) acquire(allocated *uint64) uint32 {
 	if i >= p.maxCaptureListCount {
 		return captureListNone
 	}
-	p.lists = append(p.lists, make([]NodeCapture, 0, 4))
+	p.lists = append(p.lists, make([]GenericCapture[N], 0, 4))
 	p.active = append(p.active, true)
 	*allocated++
 	return i
@@ -172,9 +181,9 @@ func (p *captureListPool) acquire(allocated *uint64) uint32 {
 
 // release is C capture_list_pool_release (C/query.c:508-514).
 // Note: we leave p.lists[id]'s slice contents intact until a future acquire
-// resets it, so a returned NodeMatch.Captures remains valid until the next
-// cursor call, matching C's pointer lifetime without copying.
-func (p *captureListPool) release(id uint32) {
+// or reset clears it, so a returned match's Captures remains valid until the
+// next cursor call, matching C's pointer lifetime without copying.
+func (p *captureListPool[N]) release(id uint32) {
 	if int(id) >= len(p.lists) {
 		return
 	}
@@ -189,16 +198,16 @@ func (p *captureListPool) release(id uint32) {
  * QueryCursor (C/query.c:329-352, 516-648, 3426-4880)
  ***************/
 
-// Cursor executes compiled Queries directly over ccore.NodeReader value nodes
-// (C TSQueryCursor, C/query.c:329-352). Reuse a Cursor across calls to avoid
-// heap allocations during traversal.
-type Cursor struct {
+// GenericCursor executes compiled Queries over any TreeCursor[N]
+// (C TSQueryCursor, C/query.c:329-352). Reuse a GenericCursor across calls to
+// avoid heap allocations during traversal.
+type GenericCursor[N comparable, TC TreeCursor[N]] struct {
 	query                  *Query
-	treeCursor             ccoreTreeCursor
+	treeCursor             TC
 	states                 []queryState
 	finishedStates         []queryState
 	finishedStatesHeapSize uint32
-	pool                   captureListPool
+	pool                   captureListPool[N]
 	depth                  uint32
 	maxStartDepth          uint32
 	includedRange          bytePointRange
@@ -207,6 +216,8 @@ type Cursor struct {
 	nextFinishedStateID    uint32
 	progressCallback       func(CursorState) bool
 	workCount              uint32
+	workBudget             uint64
+	workUsed               uint64
 	onVisibleNode          bool
 	ascending              bool
 	halted                 bool
@@ -214,48 +225,95 @@ type Cursor struct {
 	counters               Counters
 }
 
+// NewGenericCursor is C ts_query_cursor_new (C/query.c:3426-3453).
+func NewGenericCursor[N comparable, TC TreeCursor[N]]() *GenericCursor[N, TC] {
+	c := &GenericCursor[N, TC]{}
+	c.initDefaults()
+	return c
+}
+
+func (c *GenericCursor[N, TC]) initDefaults() {
+	c.states = make([]queryState, 0, 8)
+	c.finishedStates = make([]queryState, 0, 8)
+	c.pool = newCaptureListPool[N]()
+	c.includedRange = bytePointRange{
+		startPoint: Point{0, 0},
+		endPoint:   pointMax,
+		startByte:  0,
+		endByte:    math.MaxUint32,
+	}
+	c.containingRange = bytePointRange{
+		startPoint: Point{0, 0},
+		endPoint:   pointMax,
+		startByte:  0,
+		endByte:    math.MaxUint32,
+	}
+	c.maxStartDepth = math.MaxUint32
+}
+
+// Cursor executes compiled Queries directly over ccore.NodeReader value nodes
+// (C TSQueryCursor, C/query.c:329-352). Reuse a Cursor across calls to avoid
+// heap allocations during traversal.
+type Cursor struct {
+	GenericCursor[ccore.Node, *ccoreTreeCursor]
+	tc ccoreTreeCursor
+}
+
 // NewCursor is C ts_query_cursor_new (C/query.c:3426-3453).
 func NewCursor() *Cursor {
-	return &Cursor{
-		states:         make([]queryState, 0, 8),
-		finishedStates: make([]queryState, 0, 8),
-		pool:           newCaptureListPool(),
-		includedRange: bytePointRange{
-			startPoint: Point{0, 0},
-			endPoint:   pointMax,
-			startByte:  0,
-			endByte:    math.MaxUint32,
-		},
-		containingRange: bytePointRange{
-			startPoint: Point{0, 0},
-			endPoint:   pointMax,
-			startByte:  0,
-			endByte:    math.MaxUint32,
-		},
-		maxStartDepth: math.MaxUint32,
+	c := &Cursor{}
+	c.initDefaults()
+	return c
+}
+
+// Exec prepares the cursor to execute q on node read via reader
+// (C ts_query_cursor_exec, C/query.c:3481-3528).
+func (c *Cursor) Exec(q *Query, reader ccore.NodeReader, node ccore.Node) {
+	var lang *Language
+	if q != nil {
+		lang = q.language
 	}
+	c.tc.reset(reader, lang, node)
+	c.GenericCursor.Exec(q, &c.tc, node.Null())
+}
+
+// ExecWithOptions is C ts_query_cursor_exec_with_options (C/query.c:3530-3543).
+func (c *Cursor) ExecWithOptions(q *Query, reader ccore.NodeReader, node ccore.Node, opts CursorOptions) {
+	c.Exec(q, reader, node)
+	c.progressCallback = opts.ProgressCallback
 }
 
 // Counters returns deterministic counters for the most recent Exec run.
-func (c *Cursor) Counters() Counters { return c.counters }
+func (c *GenericCursor[N, TC]) Counters() Counters { return c.counters }
 
 // DidExceedMatchLimit is C ts_query_cursor_did_exceed_match_limit (C/query.c:3463).
-func (c *Cursor) DidExceedMatchLimit() bool { return c.didExceedMatchLimit }
+func (c *GenericCursor[N, TC]) DidExceedMatchLimit() bool { return c.didExceedMatchLimit }
 
 // MatchLimit is C ts_query_cursor_match_limit (C/query.c:3467).
-func (c *Cursor) MatchLimit() uint32 { return c.pool.maxCaptureListCount }
+func (c *GenericCursor[N, TC]) MatchLimit() uint32 { return c.pool.maxCaptureListCount }
 
 // SetMatchLimit is C ts_query_cursor_set_match_limit (C/query.c:3471).
-func (c *Cursor) SetMatchLimit(limit uint32) { c.pool.maxCaptureListCount = limit }
+func (c *GenericCursor[N, TC]) SetMatchLimit(limit uint32) { c.pool.maxCaptureListCount = limit }
+
+// SetWorkBudget bounds the total C work units (1 + live state count per step,
+// C/query.c:4053) a cursor run may spend. A limit of 0 means unlimited. On
+// exhaustion the cursor halts and DidExceedMatchLimit reports true.
+func (c *GenericCursor[N, TC]) SetWorkBudget(limit uint64) { c.workBudget = limit }
 
 // SetMaxStartDepth is C ts_query_cursor_set_max_start_depth (C/query.c:4874).
-func (c *Cursor) SetMaxStartDepth(maxStartDepth uint32) { c.maxStartDepth = maxStartDepth }
+func (c *GenericCursor[N, TC]) SetMaxStartDepth(maxStartDepth uint32) { c.maxStartDepth = maxStartDepth }
 
 // SetByteRange is C ts_query_cursor_set_byte_range (C/query.c:3545-3559).
-func (c *Cursor) SetByteRange(startByte, endByte uint32) bool {
+func (c *GenericCursor[N, TC]) SetByteRange(startByte, endByte uint32) bool {
 	if endByte == 0 {
 		endByte = math.MaxUint32
 	}
+	return c.SetByteRangeExact(startByte, endByte)
+}
+
+// SetByteRangeExact sets the half-open byte range without treating endByte == 0
+// as unbounded (needed for exact empty UTF-16 ranges at byte 0).
+func (c *GenericCursor[N, TC]) SetByteRangeExact(startByte, endByte uint32) bool {
 	if startByte > endByte {
 		return false
 	}
@@ -265,10 +323,16 @@ func (c *Cursor) SetByteRange(startByte, endByte uint32) bool {
 }
 
 // SetPointRange is C ts_query_cursor_set_point_range (C/query.c:3561-3575).
-func (c *Cursor) SetPointRange(startPoint, endPoint Point) bool {
+func (c *GenericCursor[N, TC]) SetPointRange(startPoint, endPoint Point) bool {
 	if endPoint.Row == 0 && endPoint.Column == 0 {
 		endPoint = pointMax
 	}
+	return c.SetPointRangeExact(startPoint, endPoint)
+}
+
+// SetPointRangeExact sets the half-open point range without treating
+// endPoint == {0,0} as unbounded.
+func (c *GenericCursor[N, TC]) SetPointRangeExact(startPoint, endPoint Point) bool {
 	if pointGT(startPoint, endPoint) {
 		return false
 	}
@@ -278,7 +342,7 @@ func (c *Cursor) SetPointRange(startPoint, endPoint Point) bool {
 }
 
 // SetContainingByteRange is C ts_query_cursor_set_containing_byte_range (C/query.c:3577-3591).
-func (c *Cursor) SetContainingByteRange(startByte, endByte uint32) bool {
+func (c *GenericCursor[N, TC]) SetContainingByteRange(startByte, endByte uint32) bool {
 	if endByte == 0 {
 		endByte = math.MaxUint32
 	}
@@ -291,7 +355,7 @@ func (c *Cursor) SetContainingByteRange(startByte, endByte uint32) bool {
 }
 
 // SetContainingPointRange is C ts_query_cursor_set_containing_point_range (C/query.c:3593-3607).
-func (c *Cursor) SetContainingPointRange(startPoint, endPoint Point) bool {
+func (c *GenericCursor[N, TC]) SetContainingPointRange(startPoint, endPoint Point) bool {
 	if endPoint.Row == 0 && endPoint.Column == 0 {
 		endPoint = pointMax
 	}
@@ -303,34 +367,32 @@ func (c *Cursor) SetContainingPointRange(startPoint, endPoint Point) bool {
 	return true
 }
 
-// Exec prepares the cursor to execute q on node read via reader
-// (C ts_query_cursor_exec, C/query.c:3481-3528).
-func (c *Cursor) Exec(q *Query, reader ccore.NodeReader, node ccore.Node) {
+// Exec prepares the cursor to execute q over tc, which must already be
+// positioned at the start node (C ts_query_cursor_exec, C/query.c:3481-3528).
+// Set empty=true when the start node is null.
+func (c *GenericCursor[N, TC]) Exec(q *Query, tc TC, empty bool) {
 	c.states = c.states[:0]
 	c.finishedStates = c.finishedStates[:0]
 	c.finishedStatesHeapSize = 0
-	var lang *Language
-	if q != nil {
-		lang = q.language
-	}
-	c.treeCursor.reset(reader, lang, node)
+	c.treeCursor = tc
 	c.pool.reset()
 	c.onVisibleNode = true
 	c.nextStateID = 0
 	c.nextFinishedStateID = 0
 	c.depth = 0
 	c.ascending = false
-	c.halted = q == nil || node.Null()
+	c.halted = q == nil || empty
 	c.query = q
 	c.didExceedMatchLimit = false
 	c.workCount = 0
+	c.workUsed = 0
 	c.progressCallback = nil
 	c.counters = Counters{}
 }
 
 // ExecWithOptions is C ts_query_cursor_exec_with_options (C/query.c:3530-3543).
-func (c *Cursor) ExecWithOptions(q *Query, reader ccore.NodeReader, node ccore.Node, opts CursorOptions) {
-	c.Exec(q, reader, node)
+func (c *GenericCursor[N, TC]) ExecWithOptions(q *Query, tc TC, empty bool, opts CursorOptions) {
+	c.Exec(q, tc, empty)
 	c.progressCallback = opts.ProgressCallback
 }
 
@@ -339,7 +401,7 @@ func (c *Cursor) ExecWithOptions(q *Query, reader ccore.NodeReader, node ccore.N
  ********************/
 
 // finishedStatePrecedes is C finished_state_precedes (C/query.c:535-549).
-func (c *Cursor) finishedStatePrecedes(a, b *queryState) bool {
+func (c *GenericCursor[N, TC]) finishedStatePrecedes(a, b *queryState) bool {
 	aCaps := c.pool.get(a.captureListID)
 	bCaps := c.pool.get(b.captureListID)
 	if int(a.consumedCaptureCount) >= len(aCaps) {
@@ -348,8 +410,8 @@ func (c *Cursor) finishedStatePrecedes(a, b *queryState) bool {
 	if int(b.consumedCaptureCount) >= len(bCaps) {
 		return true
 	}
-	aByte := c.treeCursor.nodeStartByte(aCaps[a.consumedCaptureCount].Node)
-	bByte := c.treeCursor.nodeStartByte(bCaps[b.consumedCaptureCount].Node)
+	aByte := c.treeCursor.NodeStartByte(aCaps[a.consumedCaptureCount].Node)
+	bByte := c.treeCursor.NodeStartByte(bCaps[b.consumedCaptureCount].Node)
 	if aByte != bByte {
 		return aByte < bByte
 	}
@@ -360,7 +422,7 @@ func (c *Cursor) finishedStatePrecedes(a, b *queryState) bool {
 }
 
 // finishedStateSiftDown is C finished_state_sift_down (C/query.c:551-579).
-func (c *Cursor) finishedStateSiftDown(index uint32) {
+func (c *GenericCursor[N, TC]) finishedStateSiftDown(index uint32) {
 	size := uint32(len(c.finishedStates))
 	for {
 		smallest := index
@@ -381,7 +443,7 @@ func (c *Cursor) finishedStateSiftDown(index uint32) {
 }
 
 // finishedStateSiftUp is C finished_state_sift_up (C/query.c:581-599).
-func (c *Cursor) finishedStateSiftUp(index uint32) {
+func (c *GenericCursor[N, TC]) finishedStateSiftUp(index uint32) {
 	for index > 0 {
 		parent := (index - 1) / 2
 		if c.finishedStatePrecedes(&c.finishedStates[index], &c.finishedStates[parent]) {
@@ -394,7 +456,7 @@ func (c *Cursor) finishedStateSiftUp(index uint32) {
 }
 
 // finishedStatePop is C finished_state_pop (C/query.c:601-605).
-func (c *Cursor) finishedStatePop() {
+func (c *GenericCursor[N, TC]) finishedStatePop() {
 	n := len(c.finishedStates)
 	if n > 1 {
 		c.finishedStates[0] = c.finishedStates[n-1]
@@ -406,7 +468,7 @@ func (c *Cursor) finishedStatePop() {
 }
 
 // finishedStateErase is C finished_state_erase (C/query.c:608-629).
-func (c *Cursor) finishedStateErase(index uint32) {
+func (c *GenericCursor[N, TC]) finishedStateErase(index uint32) {
 	last := uint32(len(c.finishedStates) - 1)
 	if index == last {
 		c.finishedStates = c.finishedStates[:last]
@@ -422,7 +484,7 @@ func (c *Cursor) finishedStateErase(index uint32) {
 }
 
 // pushFinishedState is C ts_query_cursor__push_finished_state (C/query.c:631-637).
-func (c *Cursor) pushFinishedState(state queryState) {
+func (c *GenericCursor[N, TC]) pushFinishedState(state queryState) {
 	state.heapInsertOrder = c.nextFinishedStateID
 	c.nextFinishedStateID++
 	c.finishedStates = append(c.finishedStates, state)
@@ -430,7 +492,7 @@ func (c *Cursor) pushFinishedState(state queryState) {
 }
 
 // heapifyFinishedStates is C ts_query_cursor__heapify_finished_states (C/query.c:639-648).
-func (c *Cursor) heapifyFinishedStates() {
+func (c *GenericCursor[N, TC]) heapifyFinishedStates() {
 	for int(c.finishedStatesHeapSize) < len(c.finishedStates) {
 		c.finishedStateSiftUp(c.finishedStatesHeapSize)
 		c.finishedStatesHeapSize++
@@ -443,7 +505,7 @@ func (c *Cursor) heapifyFinishedStates() {
 
 // firstInProgressCapture is C ts_query_cursor__first_in_progress_capture
 // (C/query.c:3611-3667).
-func (c *Cursor) firstInProgressCapture(wantDefinite bool) (stateIdx, byteOffset, patternIdx uint32, isDefinite, found bool) {
+func (c *GenericCursor[N, TC]) firstInProgressCapture(wantDefinite bool) (stateIdx, byteOffset, patternIdx uint32, isDefinite, found bool) {
 	stateIdx = math.MaxUint32
 	byteOffset = math.MaxUint32
 	patternIdx = math.MaxUint32
@@ -457,13 +519,13 @@ func (c *Cursor) firstInProgressCapture(wantDefinite bool) (stateIdx, byteOffset
 			continue
 		}
 		node := captures[state.consumedCaptureCount].Node
-		if c.treeCursor.nodeEndByte(node) <= c.includedRange.startByte ||
-			pointLTE(c.treeCursor.nodeEndPoint(node), c.includedRange.startPoint) {
+		if c.treeCursor.NodeEndByte(node) <= c.includedRange.startByte ||
+			pointLTE(c.treeCursor.NodeEndPoint(node), c.includedRange.startPoint) {
 			state.consumedCaptureCount++
 			i--
 			continue
 		}
-		nodeStartByte := c.treeCursor.nodeStartByte(node)
+		nodeStartByte := c.treeCursor.NodeStartByte(node)
 		if !found || nodeStartByte < byteOffset ||
 			(nodeStartByte == byteOffset && uint32(state.patternIndex) < patternIdx) {
 			step := &c.query.steps[state.stepIndex]
@@ -482,18 +544,18 @@ func (c *Cursor) firstInProgressCapture(wantDefinite bool) (stateIdx, byteOffset
 }
 
 // compareNodes is C ts_query_cursor__compare_nodes (C/query.c:3670-3682).
-func (c *Cursor) compareNodes(left, right ccore.Node) int {
-	if !sameNode(left, right) {
-		ls := c.treeCursor.nodeStartByte(left)
-		rs := c.treeCursor.nodeStartByte(right)
+func (c *GenericCursor[N, TC]) compareNodes(left, right N) int {
+	if !c.treeCursor.SameNode(left, right) {
+		ls := c.treeCursor.NodeStartByte(left)
+		rs := c.treeCursor.NodeStartByte(right)
 		if ls < rs {
 			return -1
 		}
 		if ls > rs {
 			return 1
 		}
-		le := c.treeCursor.nodeEndByte(left)
-		re := c.treeCursor.nodeEndByte(right)
+		le := c.treeCursor.NodeEndByte(left)
+		re := c.treeCursor.NodeEndByte(right)
 		if le > re {
 			return -1
 		}
@@ -505,7 +567,7 @@ func (c *Cursor) compareNodes(left, right ccore.Node) int {
 }
 
 // compareCaptures is C ts_query_cursor__compare_captures (C/query.c:3685-3740).
-func (c *Cursor) compareCaptures(leftState, rightState *queryState) (leftContainsRight, rightContainsLeft bool) {
+func (c *GenericCursor[N, TC]) compareCaptures(leftState, rightState *queryState) (leftContainsRight, rightContainsLeft bool) {
 	leftCaps := c.pool.get(leftState.captureListID)
 	rightCaps := c.pool.get(rightState.captureListID)
 	leftContainsRight = true
@@ -516,7 +578,7 @@ func (c *Cursor) compareCaptures(leftState, rightState *queryState) (leftContain
 			if j < len(rightCaps) {
 				left := leftCaps[i]
 				right := rightCaps[j]
-				if sameNode(left.Node, right.Node) && left.Index == right.Index {
+				if c.treeCursor.SameNode(left.Node, right.Node) && left.Index == right.Index {
 					i++
 					j++
 				} else {
@@ -549,7 +611,7 @@ func (c *Cursor) compareCaptures(leftState, rightState *queryState) (leftContain
 }
 
 // statePrecedes is C ts_query_cursor__state_precedes (C/query.c:3746-3760).
-func (c *Cursor) statePrecedes(a, b *queryState) bool {
+func (c *GenericCursor[N, TC]) statePrecedes(a, b *queryState) bool {
 	if a.startDepth != b.startDepth {
 		return a.startDepth < b.startDepth
 	}
@@ -564,11 +626,11 @@ func (c *Cursor) statePrecedes(a, b *queryState) bool {
 	if len(aCaps) == 0 {
 		return false
 	}
-	return c.treeCursor.nodeStartByte(aCaps[0].Node) < c.treeCursor.nodeStartByte(bCaps[0].Node)
+	return c.treeCursor.NodeStartByte(aCaps[0].Node) < c.treeCursor.NodeStartByte(bCaps[0].Node)
 }
 
 // sortStatesByCapture is C ts_query_cursor__sort_states_by_capture (C/query.c:3764-3780).
-func (c *Cursor) sortStatesByCapture() {
+func (c *GenericCursor[N, TC]) sortStatesByCapture() {
 	states := c.states
 	for i := 1; i < len(states); i++ {
 		if !c.statePrecedes(&states[i], &states[i-1]) {
@@ -588,7 +650,7 @@ func (c *Cursor) sortStatesByCapture() {
 }
 
 // addState is C ts_query_cursor__add_state (C/query.c:3782-3843).
-func (c *Cursor) addState(pattern *patternEntry) {
+func (c *GenericCursor[N, TC]) addState(pattern *patternEntry) {
 	step := &c.query.steps[pattern.stepIndex]
 	startDepth := c.depth - uint32(step.depth)
 
@@ -629,7 +691,7 @@ func (c *Cursor) addState(pattern *patternEntry) {
 }
 
 // prepareToCapture is C ts_query_cursor__prepare_to_capture (C/query.c:3848-3893).
-func (c *Cursor) prepareToCapture(state *queryState, stateIndexToPreserve uint32) (uint32, bool) {
+func (c *GenericCursor[N, TC]) prepareToCapture(state *queryState, stateIndexToPreserve uint32) (uint32, bool) {
 	if state.captureListID == captureListNone {
 		state.captureListID = c.pool.acquire(&c.counters.CaptureListsAllocated)
 		if state.captureListID == captureListNone {
@@ -651,7 +713,7 @@ func (c *Cursor) prepareToCapture(state *queryState, stateIndexToPreserve uint32
 }
 
 // captureNode is C ts_query_cursor__capture (C/query.c:3895-3920).
-func (c *Cursor) captureNode(stateIdx int, step *queryStep, node ccore.Node) {
+func (c *GenericCursor[N, TC]) captureNode(stateIdx int, step *queryStep, node N) {
 	state := &c.states[stateIdx]
 	if state.dead {
 		return
@@ -667,7 +729,7 @@ func (c *Cursor) captureNode(stateIdx int, step *queryStep, node ccore.Node) {
 		if capID == NoStep {
 			break
 		}
-		list = append(list, NodeCapture{Node: node, Index: capID})
+		list = append(list, GenericCapture[N]{Node: node, Index: capID})
 	}
 	c.pool.lists[listID] = list
 }
@@ -675,7 +737,7 @@ func (c *Cursor) captureNode(stateIdx int, step *queryStep, node ccore.Node) {
 // copyState is C ts_query_cursor__copy_state (C/query.c:3925-3948).
 // It inserts the duplicate immediately after stateIdx and returns true if
 // copying succeeded (false when the capture list pool is exhausted).
-func (c *Cursor) copyState(stateIdx int) bool {
+func (c *GenericCursor[N, TC]) copyState(stateIdx int) bool {
 	state := c.states[stateIdx]
 	copied := state
 	copied.captureListID = captureListNone
@@ -699,13 +761,13 @@ func (c *Cursor) copyState(stateIdx int) bool {
 	return true
 }
 
-func (c *Cursor) eraseState(idx int) {
+func (c *GenericCursor[N, TC]) eraseState(idx int) {
 	copy(c.states[idx:], c.states[idx+1:])
 	c.states = c.states[:len(c.states)-1]
 }
 
 // shouldDescend is C ts_query_cursor__should_descend (C/query.c:3950-4002).
-func (c *Cursor) shouldDescend(nodeIntersectsRange bool) bool {
+func (c *GenericCursor[N, TC]) shouldDescend(nodeIntersectsRange bool) bool {
 	if nodeIntersectsRange && c.depth < c.maxStartDepth {
 		return true
 	}
@@ -720,7 +782,7 @@ func (c *Cursor) shouldDescend(nodeIntersectsRange bool) bool {
 		return false
 	}
 	if !c.onVisibleNode {
-		if sym, isRep := c.treeCursor.currentSubtreeIsRepetition(); isRep {
+		if sym, isRep := c.treeCursor.CurrentSubtreeIsRepetition(); isRep {
 			return containsSortedUint16(c.query.repeatSymbolsWithRootlessPatterns, sym)
 		}
 		return true
@@ -729,7 +791,7 @@ func (c *Cursor) shouldDescend(nodeIntersectsRange bool) bool {
 }
 
 // advance is C ts_query_cursor__advance (C/query.c:4033-4650).
-func (c *Cursor) advance(stopOnDefiniteStep bool) bool {
+func (c *GenericCursor[N, TC]) advance(stopOnDefiniteStep bool) bool {
 	didMatch := false
 	q := c.query
 
@@ -746,12 +808,21 @@ func (c *Cursor) advance(stopOnDefiniteStep bool) bool {
 			return didMatch
 		}
 
-		// Progress callback check (C/query.c:4051-4065).
-		c.workCount += 1 + uint32(len(c.states))
+		// Progress callback and work-budget check (C/query.c:4051-4065).
+		stepWork := uint32(1) + uint32(len(c.states))
+		if c.workBudget > 0 {
+			c.workUsed += uint64(stepWork)
+			if c.workUsed > c.workBudget {
+				c.didExceedMatchLimit = true
+				c.halted = true
+				continue
+			}
+		}
+		c.workCount += stepWork
 		if c.workCount >= workPerQueryCallbackCheck {
 			c.workCount = 0
 			if c.progressCallback != nil {
-				offset := c.treeCursor.nodeStartByte(c.treeCursor.currentNode())
+				offset := c.treeCursor.NodeStartByte(c.treeCursor.CurrentNode())
 				if c.progressCallback(CursorState{CurrentByteOffset: offset}) {
 					c.halted = true
 					continue
@@ -782,21 +853,21 @@ func (c *Cursor) advance(stopOnDefiniteStep bool) bool {
 				c.states = c.states[:n-deletedCount]
 			}
 
-			switch c.treeCursor.gotoNextSiblingInternal() {
-			case treeCursorStepVisible:
+			switch c.treeCursor.GotoNextSiblingInternal() {
+			case TreeStepVisible:
 				if !c.onVisibleNode {
 					c.depth++
 					c.onVisibleNode = true
 				}
 				c.ascending = false
-			case treeCursorStepHidden:
+			case TreeStepHidden:
 				if c.onVisibleNode {
 					c.depth--
 					c.onVisibleNode = false
 				}
 				c.ascending = false
 			default:
-				if c.treeCursor.gotoParent() {
+				if c.treeCursor.GotoParent() {
 					c.depth--
 				} else {
 					c.halted = true
@@ -804,24 +875,24 @@ func (c *Cursor) advance(stopOnDefiniteStep bool) bool {
 			}
 		} else {
 			// Enter a new node (C/query.c:4146-4648).
-			node := c.treeCursor.currentNode()
-			parentNode := c.treeCursor.parentNode()
+			node := c.treeCursor.CurrentNode()
+			parentNode := c.treeCursor.ParentNode()
 
-			parentIntersectsRange := parentNode.Null()
+			parentIntersectsRange := c.treeCursor.IsNull(parentNode)
 			if !parentIntersectsRange {
 				parentRange := bytePointRange{
-					startPoint: c.treeCursor.nodeStartPoint(parentNode),
-					endPoint:   c.treeCursor.nodeEndPoint(parentNode),
-					startByte:  c.treeCursor.nodeStartByte(parentNode),
-					endByte:    c.treeCursor.nodeEndByte(parentNode),
+					startPoint: c.treeCursor.NodeStartPoint(parentNode),
+					endPoint:   c.treeCursor.NodeEndPoint(parentNode),
+					startByte:  c.treeCursor.NodeStartByte(parentNode),
+					endByte:    c.treeCursor.NodeEndByte(parentNode),
 				}
 				parentIntersectsRange = rangeIntersects(&parentRange, &c.includedRange)
 			}
 			nodeRange := bytePointRange{
-				startPoint: c.treeCursor.nodeStartPoint(node),
-				endPoint:   c.treeCursor.nodeEndPoint(node),
-				startByte:  c.treeCursor.nodeStartByte(node),
-				endByte:    c.treeCursor.nodeEndByte(node),
+				startPoint: c.treeCursor.NodeStartPoint(node),
+				endPoint:   c.treeCursor.NodeEndPoint(node),
+				startByte:  c.treeCursor.NodeStartByte(node),
+				endByte:    c.treeCursor.NodeEndByte(node),
 			}
 			nodeIntersectsRange := parentIntersectsRange && rangeIntersects(&nodeRange, &c.includedRange)
 			nodeIntersectsContainingRange := rangeIntersects(&nodeRange, &c.containingRange)
@@ -829,13 +900,13 @@ func (c *Cursor) advance(stopOnDefiniteStep bool) bool {
 
 			if nodeWithinContainingRange && c.onVisibleNode {
 				c.counters.NodesEntered++
-				symbol := c.treeCursor.nodeSymbol(node)
-				isNamed := c.treeCursor.nodeIsNamed(node)
-				isMissing := c.treeCursor.nodeIsMissing(node)
-				status := c.treeCursor.currentStatus()
+				symbol := c.treeCursor.NodeSymbol(node)
+				isNamed := c.treeCursor.NodeIsNamed(node)
+				isMissing := c.treeCursor.NodeIsMissing(node)
+				status := c.treeCursor.CurrentStatus()
 
 				nodeIsError := symbol == symError
-				parentIsError := !parentNode.Null() && c.treeCursor.nodeSymbol(parentNode) == symError
+				parentIsError := !c.treeCursor.IsNull(parentNode) && c.treeCursor.NodeSymbol(parentNode) == symError
 
 				// Wildcard-root patterns (C/query.c:4206-4225).
 				if !nodeIsError {
@@ -850,8 +921,8 @@ func (c *Cursor) advance(stopOnDefiniteStep bool) bool {
 							rangeOK = parentIntersectsRange && !parentIsError
 						}
 						if rangeOK &&
-							(step.field == 0 || status.fieldID == step.field) &&
-							(step.supertypeSymbol == 0 || status.supertypeCount > 0) &&
+							(step.field == 0 || status.FieldID == step.field) &&
+							(step.supertypeSymbol == 0 || status.SupertypeCount > 0) &&
 							startDepth <= c.maxStartDepth {
 							c.addState(pat)
 						}
@@ -874,7 +945,7 @@ func (c *Cursor) advance(stopOnDefiniteStep bool) bool {
 							rangeOK = parentIntersectsRange && !parentIsError
 						}
 						if rangeOK &&
-							(step.field == 0 || status.fieldID == step.field) &&
+							(step.field == 0 || status.FieldID == step.field) &&
 							startDepth <= c.maxStartDepth {
 							c.addState(pat)
 						}
@@ -905,17 +976,17 @@ func (c *Cursor) advance(stopOnDefiniteStep bool) bool {
 						nodeDoesMatch = symbol == step.symbol && (!step.isMissing || isMissing)
 					}
 
-					laterSiblingCanMatch := status.hasLaterSiblings
+					laterSiblingCanMatch := status.HasLaterSiblings
 					if (step.isImmediate && isNamed && !state.skippedQuantifier) || state.seekingImmediateMatch {
 						laterSiblingCanMatch = false
 					}
-					if step.isLastChild && status.hasLaterNamedSiblings {
+					if step.isLastChild && status.HasLaterNamedSiblings {
 						nodeDoesMatch = false
 					}
 					if step.supertypeSymbol != 0 {
 						hasSuper := false
-						for k := uint8(0); k < status.supertypeCount; k++ {
-							if status.supertypes[k] == step.supertypeSymbol {
+						for k := uint8(0); k < status.SupertypeCount; k++ {
+							if status.Supertypes[k] == step.supertypeSymbol {
 								hasSuper = true
 								break
 							}
@@ -925,8 +996,8 @@ func (c *Cursor) advance(stopOnDefiniteStep bool) bool {
 						}
 					}
 					if step.field != 0 {
-						if step.field == status.fieldID {
-							if !status.canHaveLaterSiblingsWithThisField {
+						if step.field == status.FieldID {
+							if !status.CanHaveLaterSiblingsWithThisField {
 								laterSiblingCanMatch = false
 							}
 						} else {
@@ -939,7 +1010,7 @@ func (c *Cursor) advance(stopOnDefiniteStep bool) bool {
 							if nfID == 0 {
 								break
 							}
-							if c.treeCursor.hasChildWithField(node.H, nfID) {
+							if c.treeCursor.HasChildWithField(node, nfID) {
 								nodeDoesMatch = false
 								break
 							}
@@ -967,7 +1038,7 @@ func (c *Cursor) advance(stopOnDefiniteStep bool) bool {
 
 					// Capture skipped wildcard parent if needed (C/query.c:4362-4387).
 					if c.states[j].needsParent {
-						if parentNode.Null() {
+						if c.treeCursor.IsNull(parentNode) {
 							c.states[j].dead = true
 						} else {
 							c.states[j].needsParent = false
@@ -1026,7 +1097,7 @@ func (c *Cursor) advance(stopOnDefiniteStep bool) bool {
 								c.states[origK].stepIndex++
 								k--
 							}
-							if childStep.alternativeIsSkip && childStep.isLastChild && status.hasLaterNamedSiblings {
+							if childStep.alternativeIsSkip && childStep.isLastChild && status.HasLaterNamedSiblings {
 								continue
 							}
 							if c.copyState(origK) {
@@ -1075,7 +1146,7 @@ func (c *Cursor) advance(stopOnDefiniteStep bool) bool {
 						stateCaps := c.pool.get(state.captureListID)
 						otherCaps := c.pool.get(other.captureListID)
 						if len(stateCaps) > 0 && len(otherCaps) > 0 &&
-							c.treeCursor.nodeStartByte(otherCaps[0].Node) >= c.treeCursor.nodeEndByte(stateCaps[len(stateCaps)-1].Node) {
+							c.treeCursor.NodeStartByte(otherCaps[0].Node) >= c.treeCursor.NodeEndByte(stateCaps[len(stateCaps)-1].Node) {
 							break
 						}
 
@@ -1123,12 +1194,12 @@ func (c *Cursor) advance(stopOnDefiniteStep bool) bool {
 
 			// Descend if needed (C/query.c:4633-4648).
 			if nodeIntersectsContainingRange && c.shouldDescend(nodeIntersectsRange) {
-				switch c.treeCursor.gotoFirstChildInternal() {
-				case treeCursorStepVisible:
+				switch c.treeCursor.GotoFirstChildInternal() {
+				case TreeStepVisible:
 					c.depth++
 					c.onVisibleNode = true
 					continue
-				case treeCursorStepHidden:
+				case TreeStepHidden:
 					c.onVisibleNode = false
 					continue
 				}
@@ -1139,10 +1210,10 @@ func (c *Cursor) advance(stopOnDefiniteStep bool) bool {
 }
 
 // NextMatch is C ts_query_cursor_next_match (C/query.c:4652-4694).
-func (c *Cursor) NextMatch() (NodeMatch, bool) {
+func (c *GenericCursor[N, TC]) NextMatch() (GenericMatch[N], bool) {
 	if len(c.finishedStates) == 0 {
 		if !c.advance(false) {
-			return NodeMatch{}, false
+			return GenericMatch[N]{}, false
 		}
 	}
 	if c.finishedStatesHeapSize > 0 {
@@ -1163,7 +1234,7 @@ func (c *Cursor) NextMatch() (NodeMatch, bool) {
 		state.id = c.nextStateID
 		c.nextStateID++
 	}
-	match := NodeMatch{
+	match := GenericMatch[N]{
 		ID:           state.id,
 		PatternIndex: state.patternIndex,
 		Captures:     c.pool.get(state.captureListID),
@@ -1180,7 +1251,7 @@ func (c *Cursor) NextMatch() (NodeMatch, bool) {
 }
 
 // RemoveMatch is C ts_query_cursor_remove_match (C/query.c:4696-4734).
-func (c *Cursor) RemoveMatch(matchID uint32) {
+func (c *GenericCursor[N, TC]) RemoveMatch(matchID uint32) {
 	if c.finishedStatesHeapSize > 0 {
 		c.heapifyFinishedStates()
 	}
@@ -1209,7 +1280,7 @@ func (c *Cursor) RemoveMatch(matchID uint32) {
 }
 
 // NextCapture is C ts_query_cursor_next_capture (C/query.c:4736-4872).
-func (c *Cursor) NextCapture() (NodeMatch, uint32, bool) {
+func (c *GenericCursor[N, TC]) NextCapture() (GenericMatch[N], uint32, bool) {
 	for {
 		c.heapifyFinishedStates()
 
@@ -1229,17 +1300,17 @@ func (c *Cursor) NextCapture() (NodeMatch, uint32, bool) {
 			}
 
 			node := captures[state.consumedCaptureCount].Node
-			precedesRange := c.treeCursor.nodeEndByte(node) <= c.includedRange.startByte ||
-				pointLTE(c.treeCursor.nodeEndPoint(node), c.includedRange.startPoint)
-			followsRange := c.treeCursor.nodeStartByte(node) >= c.includedRange.endByte ||
-				pointGTE(c.treeCursor.nodeStartPoint(node), c.includedRange.endPoint)
+			precedesRange := c.treeCursor.NodeEndByte(node) <= c.includedRange.startByte ||
+				pointLTE(c.treeCursor.NodeEndPoint(node), c.includedRange.startPoint)
+			followsRange := c.treeCursor.NodeStartByte(node) >= c.includedRange.endByte ||
+				pointGTE(c.treeCursor.NodeStartPoint(node), c.includedRange.endPoint)
 			if precedesRange || followsRange {
 				state.consumedCaptureCount++
 				c.finishedStateSiftDown(0)
 				continue
 			}
 
-			nodeStartByte := c.treeCursor.nodeStartByte(node)
+			nodeStartByte := c.treeCursor.NodeStartByte(node)
 			if nodeStartByte < firstUnfinishedByte ||
 				(nodeStartByte == firstUnfinishedByte && uint32(state.patternIndex) < firstUnfinishedPat) {
 				hasFinished = true
@@ -1262,7 +1333,7 @@ func (c *Cursor) NextCapture() (NodeMatch, uint32, bool) {
 				c.nextStateID++
 			}
 			capIdx := uint32(state.consumedCaptureCount)
-			match := NodeMatch{
+			match := GenericMatch[N]{
 				ID:           state.id,
 				PatternIndex: state.patternIndex,
 				Captures:     c.pool.get(state.captureListID),
@@ -1281,13 +1352,13 @@ func (c *Cursor) NextCapture() (NodeMatch, uint32, bool) {
 		}
 
 		if !c.advance(true) && len(c.finishedStates) == 0 {
-			return NodeMatch{}, 0, false
+			return GenericMatch[N]{}, 0, false
 		}
 	}
 }
 
-// MatchRecord converts a NodeMatch returned by c into an L3 Match record.
-func (c *Cursor) MatchRecord(m NodeMatch) Match {
+// MatchRecord converts a match returned by c into an L3 Match record.
+func (c *GenericCursor[N, TC]) MatchRecord(m GenericMatch[N]) Match {
 	rec := Match{
 		Pattern:  int(m.PatternIndex),
 		Captures: make([]Capture, 0, len(m.Captures)),
@@ -1298,17 +1369,17 @@ func (c *Cursor) MatchRecord(m NodeMatch) Match {
 	return rec
 }
 
-// CaptureRecord converts a NodeCapture into a Capture record.
-func (c *Cursor) CaptureRecord(cap NodeCapture) Capture {
-	typ := c.treeCursor.nodeType(cap.Node)
+// CaptureRecord converts a capture into a Capture record.
+func (c *GenericCursor[N, TC]) CaptureRecord(cap GenericCapture[N]) Capture {
+	typ := c.treeCursor.NodeType(cap.Node)
 	if typ == "\\0" || typ == "\x00" {
 		typ = ""
 	}
 	return Capture{
 		Name:      c.query.CaptureNameForID(uint32(cap.Index)),
 		Type:      typ,
-		Named:     c.treeCursor.nodeIsNamed(cap.Node),
-		StartByte: c.treeCursor.nodeStartByte(cap.Node),
-		EndByte:   c.treeCursor.nodeEndByte(cap.Node),
+		Named:     c.treeCursor.NodeIsNamed(cap.Node),
+		StartByte: c.treeCursor.NodeStartByte(cap.Node),
+		EndByte:   c.treeCursor.NodeEndByte(cap.Node),
 	}
 }
