@@ -567,6 +567,12 @@ func (p *Parser) Tokens() int { return p.tokens }
 // MultiTokens counts lexed tokens with more than one live version.
 func (p *Parser) MultiTokens() int { return p.multiTokens }
 
+// Operations returns the number of core advance steps executed in the last parse.
+func (p *Parser) Operations() int { return p.ops }
+
+// CreatedRecords returns the number of heap subtree records allocated by the last parse.
+func (p *Parser) CreatedRecords() int { return p.nLeaf + p.nNode + p.nCopy }
+
 // ArenaUse returns the page bytes the store holds and the bytes reachable from t.
 func (p *Parser) ArenaUse(t *Tree) (used, reachable int) {
 	if t.c.released.Load() {

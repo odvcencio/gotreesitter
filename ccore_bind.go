@@ -2509,11 +2509,12 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 	}
 	if cb := p.progressCallback(); cb != nil {
 		// C's progress callback (C/parser.c:1590-1597). A true answer stops the parse
-		// as a raised cancellation flag does: the stop is marked on the parser, the
-		// core returns no tree, and the rerun on the present engine ends at once.
+		// as a raised cancellation flag does: the stop is marked on the parser and the
+		// core returns an empty stopped tree directly.
 		cp.SetProgress(func(offset uint32, hasError bool) bool {
 			if cb(ParseState{CurrentByteOffset: offset, HasError: hasError}) {
 				p.markActiveParseStopped(ParseStopCancelled)
+				stopped = ParseStopCancelled
 				return true
 			}
 			return false
@@ -2581,6 +2582,9 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 	}()
 	if stop != "" || ct == nil || ct.Root() == 0 {
 		if stopped != ParseStopNone {
+			if adm.forestElection == nil {
+				return p.ccoreStoppedTree(source, lang, st, stopped, lim, p.included, cp), true, false
+			}
 			ccoreStopDecline(stopped)
 		} else if stop == ccore.StopScannerCheckpoint {
 			ccoreDecline(ccoreDeclScannerCheckpoint)
@@ -2604,6 +2608,9 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 		var ok bool
 		included, ok = ccore.Make[Range](cp.Ledger(), len(p.included))
 		if !ok {
+			if adm.forestElection == nil && stopped != ParseStopNone {
+				return p.ccoreStoppedTree(source, lang, st, stopped, lim, p.included, cp), true, false
+			}
 			ccoreStopDecline(stopped)
 			return nil, false, false
 		}
@@ -2622,7 +2629,12 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 	}
 	if built == nil {
 		if tooDeep {
+			if adm.forestElection == nil {
+				return p.ccoreStoppedTree(source, lang, st, ParseStopStackDepthLimit, lim, p.included, cp), true, false
+			}
 			ccoreDecline(ccoreDeclDepthLimit)
+		} else if adm.forestElection == nil && stopped != ParseStopNone {
+			return p.ccoreStoppedTree(source, lang, st, stopped, lim, p.included, cp), true, false
 		} else {
 			ccoreStopDecline(stopped)
 		}
@@ -2660,6 +2672,73 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 		markTruncatedTreeHasError(*rt, built.root)
 	}
 	return built, true, false
+}
+
+// ccoreStoppedTree returns an empty ERROR tree backed by an immutable static
+// core record for a parse stopped early by timeout, cancellation, progress
+// callback, memory budget, depth limit, or work limit. C returns NULL on a
+// stop (C/parser.c:1581-1597); the public Go API returns a non-nil Tree whose
+// ParseStopReason and ParseStoppedEarly report the stop and whose ERROR root
+// covers zero bytes.
+func (p *Parser) ccoreStoppedTree(source []byte, lang *Language, st *ccoreLanguageTables, reason ParseStopReason, lim ccoreLimits, included []Range, cp *ccore.Parser) *Tree {
+	arena := &nodeArena{class: arenaClassIncremental, nodes: make([]Node, 1)}
+	arena.refs.Store(1)
+	root := &arena.nodes[0]
+	*root = Node{
+		ownerArena:   arena,
+		symbol:       errorSymbol,
+		preGotoState: StateID(65535),
+	}
+	root.setNamed(true)
+	root.setHasError(true)
+	arena.ccore = &ccoreArenaState{
+		tables: st.base,
+		binding: st.token,
+		ct:     ccore.NewStoppedTree(),
+		curLen: int64(len(source)),
+		budget: lim.budget,
+		broken: true,
+	}
+	var ranges []Range
+	if len(included) > 0 {
+		ranges = append([]Range(nil), included...)
+	}
+	t := &Tree{
+		root:                       root,
+		source:                     source,
+		sourceEncoding:             InputEncodingUTF8,
+		language:                   lang,
+		arena:                      arena,
+		includedRanges:             ranges,
+		parseRuntime:               acquireParseRuntime(),
+		incrementalReuseDisabled:   true,
+		resultCompatibilityApplied: true,
+		dependsOnColumnPropagated:  true,
+	}
+	rt := t.parseRuntime
+	rt.StopReason = reason
+	rt.SourceLen = uint32(len(source))
+	rt.ExpectedEOFByte = uint32(len(source))
+	if n := len(ranges); n != 0 {
+		rt.ExpectedEOFByte = ranges[n-1].EndByte
+	}
+	rt.RootEndByte = 0
+	rt.Truncated = rt.ExpectedEOFByte > 0
+	rt.MemoryBudgetBytes = lim.budget
+	if p != nil && p.parseWorkLimits.configured() {
+		rt.IterationLimit = p.parseWorkLimits.IterationLimit
+		rt.StackDepthLimit = p.parseWorkLimits.StackDepthLimit
+		rt.NodeLimit = p.parseWorkLimits.NodeLimit
+	}
+	if cp != nil {
+		rt.Iterations = cp.Operations()
+		rt.NodesAllocated = cp.CreatedRecords()
+		rt.MaxStacksSeen = cp.MaxVersions()
+		rt.TokensConsumed = uint64(cp.Tokens())
+		rt.MultiStackTokens = uint64(cp.MultiTokens())
+		rt.SingleStackTokens = rt.TokensConsumed - rt.MultiStackTokens
+	}
+	return t
 }
 
 // ccoreFullParse serves a fresh parse when the core admits the request.
@@ -2715,6 +2794,9 @@ func (p *Parser) ccoreUnchangedTreeAllowed(oldTree *Tree, usingProductionDFA boo
 
 // ccoreUnchangedTreeAllowedFor is ccoreUnchangedTreeAllowed for a kind of token producer.
 func (p *Parser) ccoreUnchangedTreeAllowedFor(oldTree *Tree, kind ccoreSource) bool {
+	if oldTree != nil && oldTree.rawParseStoppedEarly() {
+		return false
+	}
 	st := oldTree.ccoreStateOf()
 	if st == nil && !p.ccoreRouteEnabled() {
 		return true
@@ -3052,6 +3134,10 @@ func (p *Parser) ccoreReparseProvider(source []byte, old *Tree, provider string)
 	if oldCT != nil {
 		tree, ok, redo := p.ccoreRun(adm, source, oldCT)
 		if ok {
+			if tree.rawParseStoppedEarly() {
+				ccoreServedFresh.Add(1)
+				return tree, true
+			}
 			if old.ccoreStateOf().forestOrdinaryCompatible {
 				rt := tree.ensureParseRuntime()
 				rt.CompactIncrementalReuseRoute = true

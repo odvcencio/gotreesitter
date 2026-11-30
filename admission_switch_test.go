@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/odvcencio/gotreesitter/internal/ccore"
 	"github.com/odvcencio/gotreesitter/internal/frozengo"
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
+	"io"
 	"math/rand"
 	"os"
 	"os/exec"
@@ -1160,10 +1162,6 @@ func TestCcoreRouteChargesTheWholeFootprintDuringConversion(t *testing.T) {
 				t.Fatalf("conversion added nothing to the footprint: parse %d, total %d", parse, total)
 			}
 			budget := int64(total - 1) // the parse passes it; the conversion does not
-			pp := gts.NewParser(lang)
-			pp.SetAdmissionCandidateRoute(false)
-			pp.SetMemoryBudgetBytes(budget)
-			present, _ := pp.Parse(c.src)
 			var routed *gts.Tree
 			var decl map[string]int64
 			var served int64
@@ -1174,27 +1172,28 @@ func TestCcoreRouteChargesTheWholeFootprintDuringConversion(t *testing.T) {
 				gts.CcoreTestReset()
 				var err error
 				routed, err = rp.Parse(c.src)
-				if err != nil || routed == nil || present == nil {
+				if err != nil || routed == nil {
 					t.Fatalf("parse: %v", err)
 				}
 				decl, served = gts.CcoreTestCounters()
-				if served == 0 {
+				if routed.ParseRuntime().StopReason == gts.ParseStopMemoryBudget {
 					break
 				}
 				routed.Release()
 				parse, total = probe()
 				budget = int64(total - 1)
 			}
-			if served != 0 || decl["stop_memory_budget"] != 1 {
-				t.Errorf("budget %d (parse %d, total %d): core served %d, declines %v", budget, parse, total, served, decl)
+			defer routed.Release()
+			if served != 1 || len(decl) != 0 || !gts.CcoreTestFromCore(routed) {
+				t.Errorf("budget %d (parse %d, total %d): core served %d, declines %v, fromCore %t", budget, parse, total, served, decl, gts.CcoreTestFromCore(routed))
 			}
-			if routed.ParseRuntime().StopReason != present.ParseRuntime().StopReason {
-				t.Errorf("routed stop %q, present engine %q", routed.ParseRuntime().StopReason, present.ParseRuntime().StopReason)
+			if routed.ParseRuntime().StopReason != gts.ParseStopMemoryBudget || !routed.ParseStoppedEarly() {
+				t.Errorf("routed stop %q early=%t, want %q", routed.ParseRuntime().StopReason, routed.ParseStoppedEarly(), gts.ParseStopMemoryBudget)
 			}
-			if ccoreSExpr(routed, lang) != ccoreSExpr(present, lang) || routed.RootNode().EndByte() != present.RootNode().EndByte() {
-				t.Errorf("the tree the certified arm returned after the decline differs from the present engine's tree")
+			if root := routed.RootNode(); root == nil || !root.IsError() || !root.HasError() || root.EndByte() != 0 {
+				t.Errorf("stopped tree root = %v, want empty ERROR root", root)
 			}
-			t.Logf("%s: parse footprint %d, conversion total %d, present engine stop %q", c.name, parse, total, present.ParseRuntime().StopReason)
+			t.Logf("%s: parse footprint %d, conversion total %d, routed stop %q", c.name, parse, total, routed.ParseRuntime().StopReason)
 		})
 	}
 }
@@ -1242,16 +1241,22 @@ func TestCcoreRouteEnforcesEveryMemoryLimit(t *testing.T) {
 	defer ccoreCertifyAll()()
 	check := func(name string, configure func(*gts.Parser)) {
 		t.Helper()
-		// 1. the route alone: no heap reading is involved
+		// 1. the route alone: the core returns an empty stopped tree directly
 		rp := ccoreRouteParser(lang)
 		configure(rp)
 		gts.CcoreTestReset()
 		tr, ok := gts.CcoreTestFullParse(rp, src)
 		decl, served := gts.CcoreTestCounters()
-		if tr != nil || ok || served != 0 || decl["stop_memory_budget"] != 1 {
-			t.Errorf("%s: route alone: tree %t, ok %t, core served %d, declines %v; want no tree and one decline for memory", name, tr != nil, ok, served, decl)
+		if tr == nil || !ok || served != 1 || len(decl) != 0 || tr.ParseStopReason() != gts.ParseStopMemoryBudget || !gts.CcoreTestFromCore(tr) {
+			t.Errorf("%s: route alone: tree %t, ok %t, core served %d, declines %v, reason %v; want core empty stopped tree for memory", name, tr != nil, ok, served, decl, tr)
 		}
-		// 2. the certified arm through Parse: the core tries, is declined once for memory, the present engine answers
+		if tr != nil {
+			if root := tr.RootNode(); root == nil || !root.IsError() || !root.HasError() || root.EndByte() != 0 {
+				t.Errorf("%s: route alone: want empty ERROR root", name)
+			}
+			tr.Release()
+		}
+		// 2. the certified arm through Parse: the core serves the stop directly without falling back
 		cp := ccoreRouteParser(lang)
 		configure(cp)
 		gts.CcoreTestReset()
@@ -1262,11 +1267,11 @@ func TestCcoreRouteEnforcesEveryMemoryLimit(t *testing.T) {
 		}
 		defer got.Release()
 		reason := got.ParseRuntime().StopReason
-		if served != 0 || decl["stop_memory_budget"] != 1 || gts.CcoreTestFromCore(got) {
-			t.Errorf("%s: certified arm: core served %d, declines %v, tree from core %t; want the core declined once for memory and the present engine's tree", name, served, decl, gts.CcoreTestFromCore(got))
+		if served != 1 || len(decl) != 0 || !gts.CcoreTestFromCore(got) {
+			t.Errorf("%s: certified arm: core served %d, declines %v, tree from core %t; want core served directly with no declines", name, served, decl, gts.CcoreTestFromCore(got))
 		}
-		if reason != gts.ParseStopMemoryBudget && reason != gts.ParseStopAccepted {
-			t.Errorf("%s: the present engine's answer after the decline has stop reason %q; want %q or %q", name, reason, gts.ParseStopMemoryBudget, gts.ParseStopAccepted)
+		if reason != gts.ParseStopMemoryBudget {
+			t.Errorf("%s: certified arm stop reason %q; want %q", name, reason, gts.ParseStopMemoryBudget)
 		}
 	}
 	check("SetMemoryBudgetBytes", func(p *gts.Parser) { p.SetMemoryBudgetBytes(1 << 20) })
@@ -1315,47 +1320,25 @@ func TestCcoreRouteBudgetsMatchThePresentEngineInFreshProcesses(t *testing.T) {
 		return res
 	}
 	compared, viewsServed := 0, 0
+	emptyErrHash := sha256.Sum256([]byte("(ERROR)"))
+	emptyErrTree := fmt.Sprintf("0/0/true/%x", emptyErrHash[:4])
 	for _, mib := range []int{3, 4, 8} {
 		off := run("off", mib, false)
-		for _, arm := range []string{"uncertified", "certified"} {
-			// The uncertified arm hides the certificate; the certified arm here builds
-			// converted trees, the regime these budgets were chosen for.
-			got := run(arm, mib, false)
-			if got["CCBUDGET "] != off["CCBUDGET "] {
-				t.Errorf("%d MiB, arm %s: reasons %s, route off gives %s", mib, arm, got["CCBUDGET "], off["CCBUDGET "])
-			}
-			if got["CCTREES "] != off["CCTREES "] {
-				t.Errorf("%d MiB, arm %s: the returned trees differ from the route-off trees:\n got %s\nwant %s", mib, arm, got["CCTREES "], off["CCTREES "])
-			}
-			// The certified child must have asked the core and been declined for memory on every
-			// parse, and served nothing: without certification all arms run the present engine
-			// and the comparisons above would hold without the core.
-			want := "served=0 stop_memory_budget=6 other=0"
-			if arm == "uncertified" {
-				// The generated list has a certificate, so the route is asked; it
-				// declines each of the 6 requests because this blob has none.
-				want = "served=0 stop_memory_budget=0 other=6"
-			}
-			if got["CCCORE "] != want {
-				t.Errorf("%d MiB, arm %s: core counters %q, want %q", mib, arm, got["CCCORE "], want)
-			}
-			compared++
+		// The uncertified arm hides the certificate, declines with not_certified,
+		// and matches the route-off run identically.
+		uncert := run("uncertified", mib, false)
+		if uncert["CCBUDGET "] != off["CCBUDGET "] {
+			t.Errorf("%d MiB, arm uncertified: reasons %s, route off gives %s", mib, uncert["CCBUDGET "], off["CCBUDGET "])
 		}
+		if uncert["CCTREES "] != off["CCTREES "] {
+			t.Errorf("%d MiB, arm uncertified: trees differ:\n got %s\nwant %s", mib, uncert["CCTREES "], off["CCTREES "])
+		}
+		if want := "served=0 stop_memory_budget=0 other=6"; uncert["CCCORE "] != want {
+			t.Errorf("%d MiB, arm uncertified: core counters %q, want %q", mib, uncert["CCCORE "], want)
+		}
+		compared++
 		if !strings.Contains(off["CCBUDGET "], "memory_budget") {
 			t.Errorf("%d MiB: the present engine never stopped for memory (%s); the case proves nothing", mib, off["CCBUDGET "])
-		}
-		// The certified arm with lazy views, which is what a certificate ships. A view
-		// tree needs less memory than a converted one, so under the same budget the core
-		// may serve a request that the present engine stops on. The rule per request:
-		// one the core declines is answered by the present engine with one of the answers
-		// the present engine gives in the route-off run (a stop for memory or the accepted
-		// tree); one the core serves is the accepted tree. When the core serves nothing,
-		// the whole run equals the route-off run, as above.
-		views := run("certified", mib, true)
-		var served, stopped, other int
-		fmt.Sscanf(views["CCCORE "], "served=%d stop_memory_budget=%d other=%d", &served, &stopped, &other)
-		if served+stopped != 6 || other != 0 {
-			t.Errorf("%d MiB, views: core counters %q; want every one of the 6 requests served or declined for memory", mib, views["CCCORE "])
 		}
 		offReasons, offTrees := strings.Split(off["CCBUDGET "], ","), strings.Split(off["CCTREES "], ",")
 		accepted := ""
@@ -1364,28 +1347,49 @@ func TestCcoreRouteBudgetsMatchThePresentEngineInFreshProcesses(t *testing.T) {
 				accepted = offTrees[i]
 			}
 		}
-		allowed := map[string]bool{}
-		for i := range offReasons {
-			allowed[offReasons[i]+" "+offTrees[i]] = true
-		}
-		reasons, trees, mask := strings.Split(views["CCBUDGET "], ","), strings.Split(views["CCTREES "], ","), views["CCSERVED "]
-		if len(reasons) != 6 || len(trees) != 6 || len(mask) != 6 {
-			t.Fatalf("%d MiB, views: incomplete result: %v %v %q", mib, reasons, trees, mask)
-		}
-		if served == 0 && (views["CCBUDGET "] != off["CCBUDGET "] || views["CCTREES "] != off["CCTREES "]) {
-			t.Errorf("%d MiB, views: the core served nothing, yet the run differs from the route-off run:\n got %s %s\nwant %s %s", mib, views["CCBUDGET "], views["CCTREES "], off["CCBUDGET "], off["CCTREES "])
-		}
-		for i := range reasons {
-			if mask[i] == '1' {
-				viewsServed++
-				if reasons[i] != string(gts.ParseStopAccepted) || accepted == "" || trees[i] != accepted {
-					t.Errorf("%d MiB, views, request %d: the core served %s %s; want the accepted tree %s", mib, i, reasons[i], trees[i], accepted)
-				}
-			} else if !allowed[reasons[i]+" "+trees[i]] {
-				t.Errorf("%d MiB, views, request %d: after the core declined the answer is %s %s, which the present engine never gives in the route-off run (%s %s)", mib, i, reasons[i], trees[i], off["CCBUDGET "], off["CCTREES "])
+		// Certified arms (both eager conversion and lazy views) serve every request
+		// directly on the core without falling back to the present engine: either the
+		// accepted tree (matching route-off) or a core empty stopped tree on
+		// memory_budget.
+		for _, viewsMode := range []bool{false, true} {
+			label := "certified-eager"
+			if viewsMode {
+				label = "certified-views"
 			}
+			got := run("certified", mib, viewsMode)
+			var served, stopped, other int
+			fmt.Sscanf(got["CCCORE "], "served=%d stop_memory_budget=%d other=%d", &served, &stopped, &other)
+			if served != 6 || stopped != 0 || other != 0 || got["CCSERVED "] != "111111" {
+				t.Errorf("%d MiB, %s: core counters %q mask %q; want all 6 served by core with no declines", mib, label, got["CCCORE "], got["CCSERVED "])
+			}
+			reasons, trees := strings.Split(got["CCBUDGET "], ","), strings.Split(got["CCTREES "], ",")
+			if len(reasons) != 6 || len(trees) != 6 {
+				t.Fatalf("%d MiB, %s: incomplete result: %v %v", mib, label, reasons, trees)
+			}
+			memStops := 0
+			for i := range reasons {
+				switch reasons[i] {
+				case string(gts.ParseStopAccepted):
+					if viewsMode {
+						viewsServed++
+					}
+					if accepted == "" || trees[i] != accepted {
+						t.Errorf("%d MiB, %s, request %d: accepted tree %s, want %s", mib, label, i, trees[i], accepted)
+					}
+				case string(gts.ParseStopMemoryBudget):
+					memStops++
+					if trees[i] != emptyErrTree {
+						t.Errorf("%d MiB, %s, request %d: memory_budget tree %s, want empty stopped ERROR tree %s", mib, label, i, trees[i], emptyErrTree)
+					}
+				default:
+					t.Errorf("%d MiB, %s, request %d: unexpected stop reason %q", mib, label, i, reasons[i])
+				}
+			}
+			if !viewsMode && mib <= 4 && memStops == 0 {
+				t.Errorf("%d MiB, %s: expected at least one memory_budget stop", mib, label)
+			}
+			compared++
 		}
-		compared++
 	}
 	if compared == 0 {
 		t.Fatal("nothing was compared")
@@ -1855,8 +1859,8 @@ func TestCcoreRouteHardCeilingSeesMemoryOutsideTheCoreAccounting(t *testing.T) {
 	decl, served := gts.CcoreTestCounters()
 	held := len(hold)
 	hold = nil
-	if served != 0 || decl["stop_memory_budget"] != 1 {
-		t.Fatalf("the scanner held %d MiB outside the accounting; core served %d, declines %v", held, served, decl)
+	if served != 1 || len(decl) != 0 || tr.ParseRuntime().StopReason != gts.ParseStopMemoryBudget || !gts.CcoreTestFromCore(tr) {
+		t.Fatalf("the scanner held %d MiB outside the accounting; core served %d, declines %v, stop %q, fromCore %t", held, served, decl, tr.ParseRuntime().StopReason, gts.CcoreTestFromCore(tr))
 	}
 	// The stop must come from the first forced heap sample inside the parse, not from the
 	// check after the conversion.
@@ -1996,13 +2000,15 @@ func TestCcoreRoutePeakHeapIsAtMostThePresentEnginesPlusG(t *testing.T) {
 			b0 := alloc()
 			tr, ok := gts.CcoreTestFullParse(rp, in.src)
 			routeGrown = int64(alloc() - b0)
+			var routeStop gts.ParseStopReason
 			if tr != nil {
+				routeStop = tr.ParseStopReason()
 				tr.Release()
 			}
 			d, _ := gts.CcoreTestCounters()
-			t.Logf("%s, budget 1/%d of %d: present engine %q allocated %d; route allocated %d (declines %v)", in.name, frac, full, reason, presentGrown, routeGrown, d)
-			if ok || d["stop_memory_budget"] != 1 {
-				t.Errorf("%s, budget %d: the route served %t, declines %v; want a decline for memory", in.name, budget, ok, d)
+			t.Logf("%s, budget 1/%d of %d: present engine %q allocated %d; route %q allocated %d (declines %v)", in.name, frac, full, reason, presentGrown, routeStop, routeGrown, d)
+			if !ok || routeStop != gts.ParseStopMemoryBudget || len(d) != 0 {
+				t.Errorf("%s, budget %d: the route served %t stop %q, declines %v; want core-served memory_budget stop", in.name, budget, ok, routeStop, d)
 			}
 			if routeGrown > presentGrown+262144 {
 				t.Errorf("%s, budget %d: the route allocated %d bytes, the present engine %d (stop %q); want the route at most %d", in.name, budget, routeGrown, presentGrown, reason, presentGrown+262144)
@@ -3014,20 +3020,17 @@ func TestCcoreReclamationIsCountedAgainstTheRequestBudget(t *testing.T) {
 	if len(totals2) == 0 || totals2[0] != first {
 		t.Fatalf("limit checks %v with a budget of %d: the request started at a different total than the measured request (%d)", totals2, budget, first)
 	}
-	if decl["stop_memory_budget"] != 1 {
-		t.Fatalf("budget %d (the request starts at %d, the drain brings it to %d): declines %v; want one stop_memory_budget", budget, first, afterDrain, decl)
+	if len(decl) != 0 || c1.ParseStopReason() != gts.ParseStopMemoryBudget || !gts.CcoreTestFromCore(c1) {
+		t.Fatalf("budget %d (the request starts at %d, the drain brings it to %d): declines %v, stop %q, core tree %t; want core-served memory_budget stop", budget, first, afterDrain, decl, c1.ParseStopReason(), gts.CcoreTestFromCore(c1))
 	}
 	// The request ends at the check after the drain: nothing else was reserved for it.
 	if len(totals2) != 2 || totals2[1] <= budget {
 		t.Fatalf("limit checks %v with a budget of %d; want the request to end at the check after the drain", totals2, budget)
 	}
-	if gts.CcoreTestFromCore(c1) {
-		t.Fatal("a request over its budget was served by the core")
+	if root := c1.RootNode(); root == nil || !root.IsError() || !root.HasError() || root.EndByte() != 0 {
+		t.Fatalf("stopped reparse root = %v; want empty ERROR root", root)
 	}
-	if ccoreSExpr(c1, lang) != ccoreSExpr(f1, lang) {
-		t.Fatal("the result of the declined reparse differs from a fresh parse by the present engine")
-	}
-	t.Logf("the request starts at %d bytes; the drain takes it to %d; with a budget of %d it declines there", first, afterDrain, budget)
+	t.Logf("the request starts at %d bytes; the drain takes it to %d; with a budget of %d it stops there", first, afterDrain, budget)
 
 	// A release that comes in during the parse is freed by the drain at the exit of the request.
 	// That drain is counted too, and the check after it runs before the tree is served.
@@ -3055,17 +3058,17 @@ func TestCcoreReclamationIsCountedAgainstTheRequestBudget(t *testing.T) {
 	totals4, decl2, c3, f3 := scenario(budget2, 2)
 	defer c3.Release()
 	defer f3.Release()
-	if decl2["stop_memory_budget"] != 1 || gts.CcoreTestFromCore(c3) {
-		t.Fatalf("budget %d (the parse ends at %d, the exit drain brings it to %d): declines %v, core tree %t; want one stop_memory_budget and the present engine's tree", budget2, totals3[last-1], totals3[last], decl2, gts.CcoreTestFromCore(c3))
+	if len(decl2) != 0 || c3.ParseStopReason() != gts.ParseStopMemoryBudget || !gts.CcoreTestFromCore(c3) {
+		t.Fatalf("budget %d (the parse ends at %d, the exit drain brings it to %d): declines %v, stop %q, core tree %t; want core-served memory_budget stop", budget2, totals3[last-1], totals3[last], decl2, c3.ParseStopReason(), gts.CcoreTestFromCore(c3))
 	}
 	// The request ends at the check after the exit drain, not before it.
 	if len(totals4) != last+1 || totals4[last] <= budget2 {
 		t.Fatalf("limit checks %v with a budget of %d; want the request to end at check %d, the one after the exit drain (%v with no limit)", totals4, budget2, last+1, totals3)
 	}
-	if ccoreSExpr(c3, lang) != ccoreSExpr(f3, lang) {
-		t.Fatal("the result of the reparse declined at the exit differs from a fresh parse by the present engine")
+	if root := c3.RootNode(); root == nil || !root.IsError() || !root.HasError() || root.EndByte() != 0 {
+		t.Fatalf("stopped exit-drain reparse root = %v; want empty ERROR root", root)
 	}
-	t.Logf("a release during the parse: the exit drain adds %d bytes; with a budget of %d the request declines after it (%d limit checks)", exitDrain, budget2, len(totals4))
+	t.Logf("a release during the parse: the exit drain adds %d bytes; with a budget of %d the request stops after it (%d limit checks)", exitDrain, budget2, len(totals4))
 }
 
 // ---- Lazy public trees against the eager conversion ----
@@ -4352,7 +4355,10 @@ func TestCcoreViewsShortParseHonoursCancellationAndBudget(t *testing.T) {
 	lang := ccoreRouteLang(t, "json")
 	for _, views := range []bool{false, true} {
 		restore := gts.CcoreTestViewsOn(views)
-		for _, c := range []struct{ name, reason string }{{"cancelled", "stop_cancelled"}, {"budget", "stop_memory_budget"}} {
+		for _, c := range []struct {
+			name string
+			stop gts.ParseStopReason
+		}{{"cancelled", gts.ParseStopCancelled}, {"budget", gts.ParseStopMemoryBudget}} {
 			p := ccoreRouteParser(lang)
 			if c.name == "cancelled" {
 				flag := uint32(1)
@@ -4363,10 +4369,13 @@ func TestCcoreViewsShortParseHonoursCancellationAndBudget(t *testing.T) {
 			gts.CcoreTestReset()
 			tree, _ := p.Parse([]byte("1"))
 			decl, served := gts.CcoreTestCounters()
-			if served != 0 || decl[c.reason] != 1 {
-				t.Errorf("views %t, %s: core served %d, declines %v (want %s once)", views, c.name, served, decl, c.reason)
+			if served != 1 || len(decl) != 0 || tree == nil || tree.ParseStopReason() != c.stop || !gts.CcoreTestFromCore(tree) {
+				t.Errorf("views %t, %s: core served %d, declines %v, tree %v (want core-served %q)", views, c.name, served, decl, tree, c.stop)
 			}
 			if tree != nil {
+				if root := tree.RootNode(); root == nil || !root.IsError() || !root.HasError() || root.EndByte() != 0 {
+					t.Errorf("views %t, %s: want empty ERROR root", views, c.name)
+				}
 				tree.Release()
 			}
 		}
@@ -4825,15 +4834,17 @@ func gradSafetyStatus(failed, na int) string {
 }
 
 // gradSafetyStopOK reports whether a stop-control check in TestGraduationSafety
-// passed. Normally the routed stop reason matches the present engine's and the
-// core records the matching decline. Under memory-budget, a core that fits
-// within the 1 MiB budget may finish cleanly ("accepted", core_served > 0, no
-// declines) whether the present engine hit "memory_budget" or also accepted,
-// provided a strict 1-byte budget still triggers stop_memory_budget on the
-// core. The inverse (core hitting "memory_budget" while the present engine
-// accepts) fails.
-func gradSafetyStopOK(check, declKey, got, want string, served int64, decl map[string]int64, strictBudgetStopped bool) bool {
-	if got == want && decl[declKey] > 0 && (served == 0 || got == string(gts.ParseStopAccepted)) {
+// passed. The core serves stops directly (served > 0, no declines) with the
+// matching stop reason. Under memory-budget, a core that fits within the 1 MiB
+// budget may finish cleanly ("accepted", core_served > 0, no declines) whether
+// the present engine hit "memory_budget" or also accepted, provided a strict
+// 1-byte budget still stops with ParseStopMemoryBudget on the core. The inverse
+// (core hitting "memory_budget" while the present engine accepts) fails.
+func gradSafetyStopOK(check, _ string, got, want string, served int64, decl map[string]int64, strictBudgetStopped bool) bool {
+	if got == want && served > 0 && len(decl) == 0 {
+		if check == "memory-budget" && got == string(gts.ParseStopAccepted) {
+			return strictBudgetStopped
+		}
 		return true
 	}
 	return check == "memory-budget" &&
@@ -4859,14 +4870,24 @@ func TestGraduationSafetyStopOK(t *testing.T) {
 		wantOK              bool
 	}{
 		{
-			name:    "memory-budget both hit budget",
+			name:    "memory-budget both hit budget on core",
+			check:   "memory-budget",
+			declKey: "stop_memory_budget",
+			got:     memBudget,
+			want:    memBudget,
+			served:  1,
+			decl:    map[string]int64{},
+			wantOK:  true,
+		},
+		{
+			name:    "memory-budget declined to legacy fails",
 			check:   "memory-budget",
 			declKey: "stop_memory_budget",
 			got:     memBudget,
 			want:    memBudget,
 			served:  0,
 			decl:    map[string]int64{"stop_memory_budget": 1},
-			wantOK:  true,
+			wantOK:  false,
 		},
 		{
 			name:                "memory-budget core accepts where default hits budget",
@@ -4907,8 +4928,8 @@ func TestGraduationSafetyStopOK(t *testing.T) {
 			declKey:             "stop_memory_budget",
 			got:                 memBudget,
 			want:                accepted,
-			served:              0,
-			decl:                map[string]int64{"stop_memory_budget": 1},
+			served:              1,
+			decl:                map[string]int64{},
 			strictBudgetStopped: true,
 			wantOK:              false,
 		},
@@ -4968,13 +4989,13 @@ func TestGraduationSafetyStopOK(t *testing.T) {
 			wantOK:              false,
 		},
 		{
-			name:    "cancel-before matching stop passes",
+			name:    "cancel-before matching stop on core passes",
 			check:   "cancel-before",
 			declKey: "stop_cancelled",
 			got:     cancelled,
 			want:    cancelled,
-			served:  0,
-			decl:    map[string]int64{"stop_cancelled": 1},
+			served:  1,
+			decl:    map[string]int64{},
 			wantOK:  true,
 		},
 	} {
@@ -5150,7 +5171,7 @@ func TestGraduationSafety(t *testing.T) {
 			gts.CcoreTestReset()
 			sgot := stopOf(sp, c.src)
 			sdecl, sserved := gts.CcoreTestCounters()
-			strictBudgetStopped = sgot == string(gts.ParseStopMemoryBudget) && sdecl[c.decl] > 0 && sserved == 0
+			strictBudgetStopped = sgot == string(gts.ParseStopMemoryBudget) && sserved > 0 && len(sdecl) == 0
 			detail += fmt.Sprintf(" strict_1B_route=%q strict_served=%d strict_declines=%v", sgot, sserved, sdecl)
 		}
 		if gradSafetyStopOK(c.name, c.decl, got, want, served, decl, strictBudgetStopped) {
@@ -6543,9 +6564,12 @@ func TestCcoreProgressCallback(t *testing.T) {
 		if tree.ParseStopReason() != gts.ParseStopCancelled || !tree.ParseStoppedEarly() {
 			t.Fatalf("stop reason %q early=%t; want cancelled", tree.ParseStopReason(), tree.ParseStoppedEarly())
 		}
-		decl, _ := gts.CcoreTestCounters()
-		if decl["core_stop"] != 1 {
-			t.Fatalf("declines %v; want the core to have stopped once", decl)
+		decl, served := gts.CcoreTestCounters()
+		if served != 1 || len(decl) != 0 || !gts.CcoreTestFromCore(tree) {
+			t.Fatalf("served=%d declines=%v fromCore=%t; want core-served stop with no declines", served, decl, gts.CcoreTestFromCore(tree))
+		}
+		if root := tree.RootNode(); root == nil || !root.IsError() || !root.HasError() || root.EndByte() != 0 {
+			t.Fatalf("stopped tree root = %v; want empty ERROR root", root)
 		}
 		strict, serr := ccoreRouteParserWithProgress(lang, func(gts.ParseState) bool { return true }).ParseStrict(src)
 		if strict != nil {
@@ -6578,6 +6602,116 @@ func TestCcoreProgressCallback(t *testing.T) {
 			t.Fatal("no callback reported HasError for a source with errors")
 		}
 	})
+}
+
+func TestCcoreServesParseStopsDirectly(t *testing.T) {
+	defer gts.CcoreTestCertify(ccoreModesIncr, "ImmediateTokens", "ZeroWidthTokens", "LayoutFallbackLexState", "AfterWhitespaceLexState")()
+	lang := ccoreRouteLang(t, "json")
+	src := ccoreJSONSource(400)
+
+	cases := []struct {
+		name  string
+		setup func(*gts.Parser)
+		want  gts.ParseStopReason
+	}{
+		{
+			name: "cancelled before start",
+			setup: func(p *gts.Parser) {
+				flag := uint32(1)
+				p.SetCancellationFlag(&flag)
+			},
+			want: gts.ParseStopCancelled,
+		},
+		{
+			name: "memory budget 1B",
+			setup: func(p *gts.Parser) {
+				p.SetMemoryBudgetBytes(1)
+			},
+			want: gts.ParseStopMemoryBudget,
+		},
+		{
+			name: "timeout 1us",
+			setup: func(p *gts.Parser) {
+				p.SetTimeoutMicros(1)
+			},
+			want: gts.ParseStopTimeout,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			in := src
+			if tc.want == gts.ParseStopTimeout {
+				in = ccoreJSONSource(5000)
+			}
+			p := ccoreRouteParser(lang)
+			tc.setup(p)
+			gts.CcoreTestReset()
+			tree, err := p.Parse(in)
+			if err != nil || tree == nil {
+				t.Fatalf("Parse: tree=%v err=%v", tree, err)
+			}
+			defer tree.Release()
+			decl, served := gts.CcoreTestCounters()
+			if served != 1 || len(decl) != 0 || !gts.CcoreTestFromCore(tree) {
+				t.Fatalf("served=%d declines=%v fromCore=%t; want core-served stop", served, decl, gts.CcoreTestFromCore(tree))
+			}
+			if tree.ParseStopReason() != tc.want || !tree.ParseStoppedEarly() {
+				t.Fatalf("stop=%q early=%t, want %q", tree.ParseStopReason(), tree.ParseStoppedEarly(), tc.want)
+			}
+			root := tree.RootNode()
+			if root == nil || !root.IsError() || !root.HasError() || root.StartByte() != 0 || root.EndByte() != 0 || root.ChildCount() != 0 {
+				t.Fatalf("root=%v, want empty childless ERROR root", root)
+			}
+			if _, rows := bind.CompactRecords(tree, io.Discard); rows != 1 {
+				t.Fatalf("CompactRecords rows = %d, want 1", rows)
+			}
+			// Copy and Edit stay safe on the stopped tree.
+			cp := tree.Copy()
+			if cp == nil || cp.ParseStopReason() != tc.want || !gts.CcoreTestFromCore(cp) {
+				t.Fatalf("Copy() lost stopped core state: %v", cp)
+			}
+			cp.Edit(gts.InputEdit{StartByte: 0, OldEndByte: 0, NewEndByte: 1})
+			cp.Release()
+
+			// ParseStrict wraps the core-served stop in ParseStoppedEarlyError.
+			sp := ccoreRouteParser(lang)
+			tc.setup(sp)
+			strictTree, serr := sp.ParseStrict(in)
+			if strictTree == nil {
+				t.Fatal("ParseStrict returned nil tree")
+			}
+			defer strictTree.Release()
+			var stoppedErr *gts.ParseStoppedEarlyError
+			if !errors.As(serr, &stoppedErr) || stoppedErr.Reason != tc.want {
+				t.Fatalf("ParseStrict err = %v, want %q", serr, tc.want)
+			}
+		})
+	}
+
+	// Clearing cancellation and reparsing unchanged source must not return the
+	// prior stopped tree: it parses fresh on the core and accepts.
+	flag := uint32(1)
+	p := ccoreRouteParser(lang)
+	p.SetCancellationFlag(&flag)
+	stoppedTree, err := p.Parse(src)
+	if err != nil || stoppedTree == nil || stoppedTree.ParseStopReason() != gts.ParseStopCancelled {
+		t.Fatalf("initial cancelled parse: tree=%v err=%v", stoppedTree, err)
+	}
+	defer stoppedTree.Release()
+	flag = 0
+	gts.CcoreTestReset()
+	recovered, err := p.ParseIncremental(src, stoppedTree)
+	if err != nil || recovered == nil {
+		t.Fatalf("ParseIncremental after clearing cancel: tree=%v err=%v", recovered, err)
+	}
+	defer recovered.Release()
+	if recovered == stoppedTree || recovered.ParseStopReason() != gts.ParseStopAccepted || recovered.RootNode().HasError() {
+		t.Fatalf("ParseIncremental after clearing cancel returned stop=%q hasError=%t", recovered.ParseStopReason(), recovered.RootNode().HasError())
+	}
+	if decl, served := gts.CcoreTestCounters(); served != 1 || len(decl) != 0 {
+		t.Fatalf("recovery reparse: served=%d declines=%v; want core fresh parse", served, decl)
+	}
 }
 
 func ccoreRouteParserWithProgress(lang *gts.Language, cb func(gts.ParseState) bool) *gts.Parser {

@@ -211,6 +211,9 @@ func (s *Store) arenaUse(root Handle) (used, reachable int) {
 // bound on it measures retention, not page rounding. The caller holds no lock;
 // it takes the lease and the edit lock as Store.Info does.
 func (c *storeCore) liveRecords() int {
+	if c.static {
+		return 0
+	}
 	c.lease.Lock()
 	defer c.afterParse()
 	defer c.lease.Unlock()

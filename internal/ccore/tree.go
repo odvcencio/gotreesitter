@@ -135,6 +135,52 @@ func (t *Tree) Root() Handle {
 // Root is 0, so a walker that starts at the root finds nothing.
 var emptyStore Store
 
+// stoppedErrorRoot is the handle of the immutable empty ERROR record held in
+// stoppedErrorStore (index 1, Handle(1<<1)).
+const stoppedErrorRoot Handle = 1 << 1
+
+var (
+	stoppedErrorRecPage [recPageLen]rec
+	stoppedErrorRefPage recSidePage
+	stoppedErrorStore   storeCore
+)
+
+func init() {
+	stoppedErrorRecPage[1] = rec{
+		symbol:     symError,
+		parseState: stateNone,
+		flags:      heapVisible | heapNamed,
+		errorCost:  1,
+	}
+	stoppedErrorStore.recsIn[0] = &stoppedErrorRecPage
+	stoppedErrorStore.refsIn[0] = &stoppedErrorRefPage
+	stoppedErrorStore.recs = stoppedErrorStore.recsIn[:1]
+	stoppedErrorStore.refs = stoppedErrorStore.refsIn[:1]
+	stoppedErrorStore.nextRec = 1
+	stoppedErrorStore.pc = arenaCur{recPage: 0, recSlot: 2, kidPage: -1, kidOff: kidPageLen, stPage: -1, stOff: stPageLen}
+	stoppedErrorStore.ec = newArenaCur()
+	stoppedErrorStore.poisoned.Store(true)
+	stoppedErrorStore.static = true
+}
+
+// NewStoppedTree returns an immutable empty ERROR tree backed by a shared
+// static record, used when a parse stops early (timeout, cancellation, memory
+// budget, or work limit) where C returns NULL (C/parser.c:1581-1597).
+// It allocates no store pages and never enters the page pool.
+func NewStoppedTree() *Tree {
+	cl := &cell{store: &stoppedErrorStore}
+	cl.root.Store(uint64(stoppedErrorRoot))
+	return &Tree{
+		c: cl,
+		rd: Store{
+			core:  &stoppedErrorStore,
+			owner: cl,
+			recs:  stoppedErrorStore.recs,
+			refs:  stoppedErrorStore.refs,
+		},
+	}
+}
+
 // Reader returns a read-only view of the tree's store.
 //
 // Reader contract (the same as C's for a TSTree): one Tree value may be read by
@@ -165,7 +211,7 @@ func (t *Tree) Reader() *Store {
 // not. A poisoned store frees nothing piecemeal; it is a failure that no
 // caller could receive (an exit drain, a finalizer), so tests and gates ask.
 func (t *Tree) StoreFailure() string {
-	if !t.c.store.poisoned.Load() {
+	if t.c.store.static || !t.c.store.poisoned.Load() {
 		return ""
 	}
 	return t.c.store.failureText()
@@ -192,6 +238,11 @@ func (t *Tree) LastEditRecords() int { return t.lastEdit }
 // takes its own Copy first and reads that.
 func (t *Tree) Release() {
 	c := t.c.store
+	if c.static {
+		t.c.released.Store(true)
+		t.rd = Store{}
+		return
+	}
 	defer func() { // also when the release panics in a place that is not guarded
 		c.mu.Lock()
 		if t.c.released.Load() && !t.c.editing {
@@ -209,6 +260,12 @@ func (t *Tree) Release() {
 // snapshot is immutable and may be shared. An edit installs a new snapshot.
 func (t *Tree) Copy() *Tree {
 	c := t.c.store
+	if c.static {
+		if t.c.released.Load() {
+			return nil
+		}
+		return NewStoppedTree()
+	}
 	c.mu.Lock() // the test of released, the read of the root and the queued retain are one section
 	defer c.mu.Unlock()
 	if t.c.released.Load() {
@@ -260,6 +317,9 @@ func (t *Tree) IncludedRanges() []Range {
 // and of the old root at its commit and drains them itself, once, after it has
 // let go of its locks.
 func (t *Tree) Edit(e Edit) {
+	if t.c.store.static {
+		return
+	}
 	t.editWith(e, nil)
 }
 
@@ -268,6 +328,9 @@ func (t *Tree) Edit(e Edit) {
 // after the edit begins to allocate poisons the store; a refusal before the
 // edit begins leaves it unchanged. led is not used after the call.
 func (t *Tree) EditWithin(e Edit, led *Ledger) (ok bool) {
+	if t.c.store.static {
+		return false
+	}
 	defer func() {
 		if r := recover(); r != nil {
 			if _, stop := r.(ledgerStop); !stop {

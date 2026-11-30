@@ -176,6 +176,7 @@ type storeCore struct {
 	cells    atomic.Int64
 	ended    atomic.Bool // set under the lease when the store has ended
 	poisoned atomic.Bool // a panic or a limit refusal stopped a publication walk, a sweep, a drain or an edit (see poisonOnPanic)
+	static   bool        // immutable package-level store (NewStoppedTree); never mutated or pooled
 	failure  atomic.Pointer[string]
 
 	recLimit, countLimit, kidPageLimit atomic.Uint32
@@ -876,6 +877,9 @@ func (s *Store) stateBytes(off, n uint32) []byte {
 // pageBytes is the memory the pages of the store hold, in bytes: every record,
 // refs, child and state page in the tables and every large list.
 func (c *storeCore) pageBytes() int {
+	if c.static {
+		return 0
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	n := len(c.recs)*recPageBytes() + len(c.kids)*kidPageLen*8

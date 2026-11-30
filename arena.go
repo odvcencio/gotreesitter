@@ -627,6 +627,9 @@ func (a *nodeArena) Release() {
 		a.views.release()
 		a.views = nil
 	}
+	if len(a.nodes) < minArenaNodeCap {
+		return // minimal unpooled arena (e.g. a stopped core tree)
+	}
 	// Eviction guard must fire BEFORE reset(). reset() calls recomputeAllocatedBytes()
 	// which overwrites allocatedBytes with the post-trim retained value (~1-15 MB).
 	// Checking after reset() means an arena that grew to hundreds of MB during a
