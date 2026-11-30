@@ -4,21 +4,23 @@ The next minor release follows core certification of the top 100 grammars. v1 fi
 
 The [v1 design](v1-design.md) defines the rules and gates.
 This page says where the work stands, what is left, and how progress is measured.
-The counts are from [main at `a48d568b3`](https://github.com/odvcencio/gotreesitter/commit/a48d568b3f893d9c982eb7f47d27efa4ac9c67c7). Each row names the files to recount from.
+For the CI-checked per-grammar matrix across all 206 bundled grammars, see the [grammar status dashboard](grammar-dashboard.md).
+The counts below are from [main at `26ff8da39`](https://github.com/odvcencio/gotreesitter/commit/26ff8da3900596079fb799f4f30eb8447b120037). Each row names the files to recount from.
 
 ## Where we are
 
 | Measure | Now | Target | Source |
 | --- | --- | --- | --- |
-| Certified grammars | 78 of 206 | 206, less any owner-approved known differences | [Certificates by blob hash](../testdata/ccore_certificates.json) and the [route reachability table](../roottest/admission/testdata/route_reachability.golden) |
-| Certified top-50 grammars | 42 of 50 | 50 | the same files and the [top-50 membership](v1-design.md#top-50-membership) |
-| Certified top-100 grammars | 54 of 100 | 100 for the next minor release | the same files and the [minor-release cohort](#the-top-100-for-the-next-minor-release) |
+| Certified grammars | 97 of 206 | 206, less any owner-approved known differences | [Grammar status dashboard](grammar-dashboard.md), [certificates by blob hash](../testdata/ccore_certificates.json), and the [route reachability table](../roottest/admission/testdata/route_reachability.golden) |
+| Certified top-50 grammars | 49 of 50 | 50 | the same files and the [top-50 membership](v1-design.md#top-50-membership) |
+| Certified top-100 grammars | 73 of 100 | 100 for the next minor release | the same files and the [minor-release cohort](#the-top-100-for-the-next-minor-release) |
 | Root Go files | 621 | 120, then 25 | [`cmd/v1layout/root_files.txt`](../cmd/v1layout/root_files.txt); `rootBudget` in [`cmd/v1layout/main.go`](../cmd/v1layout/main.go) |
-| Stale grammar blobs | 192 | 0 | [`cmd/ts2go/testdata/blob_freshness_allowlist.txt`](../cmd/ts2go/testdata/blob_freshness_allowlist.txt) |
+| Stale grammar blobs | 177 | 0 | [`cmd/ts2go/testdata/blob_freshness_allowlist.txt`](../cmd/ts2go/testdata/blob_freshness_allowlist.txt) |
 | Known differences from the C oracle | 20 | 0, or owner-approved | [`cgo_harness/c_oracle_known_differences_test.go`](../cgo_harness/c_oracle_known_differences_test.go) |
 | Language-name comparisons in engine files (D6) | 285 rows | 0 | [`cmd/v1guard/language_allowlist.txt`](../cmd/v1guard/language_allowlist.txt) |
+| Recovery parity board | 79 of 79 (`HasError`: 79 of 79) | at least 60 of 79, 100% `HasError` | [C parity boards](c-parity-boards.md#recovery) (`TestParityRecoveryBoard`) |
 
-A certificate lets the core serve a grammar's exact blob in the modes it passed at the [graduation gate](v1-design.md#graduation-gate-one-language). At this snapshot, Go and JSON carry `Ranges` for included-range parsing. PowerShell and SCSS carry `ErrReuse` for incremental parsing through syntax errors. C, C++, and Java have certificates for the registered `table-v1` scan provider. The core also serves all 78 when the logger is the only observer. [Route reachability table](../roottest/admission/testdata/route_reachability.golden)
+A certificate lets the core serve a grammar's exact blob in the modes it passed at the [graduation gate](v1-design.md#graduation-gate-one-language). At this snapshot, Go, Haskell, JSON, Svelte, and Vue carry `Ranges` for included-range parsing. JavaScript, Nix, and Prisma carry `Forest` for fresh native forest epochs. Git Rebase, Haskell, PowerShell, Prisma, SCSS, Svelte, Twig, and Vue carry `ErrReuse` for incremental parsing through syntax errors. C, C++, and Java have certificates for the registered `table-v1` scan provider. The core serves all 97 when a logger or progress callback is set. [Route reachability table](../roottest/admission/testdata/route_reachability.golden)
 
 Two older engines remain:
 
@@ -41,7 +43,7 @@ embedded_template prisma nginx fish gitignore git_rebase gitcommit
 git_config diff meson starlark bicep csv llvm less
 ```
 
-At this snapshot, eight of the top 50 still need certificates: CMake, Haskell, MATLAB, Perl, Scala, Svelte, Swift, and Vue. The next batch covers CMake, Haskell, Svelte, Swift, and Vue. [Certification batch](https://github.com/odvcencio/gotreesitter/pull/1836)
+At this snapshot, one of the top 50 still needs a certificate: Swift (see the [grammar status dashboard](grammar-dashboard.md#uncertified-cohort-backlog) for the remaining 26 grammars in positions 51 through 100).
 
 Once all 100 have certificates on the candidate, follow the [top-100 release and documentation checklist](releasing.md#the-top-100-minor-release) to ship the cohort in one minor release.
 
@@ -97,19 +99,19 @@ The [v1.0 release gate](v1-design.md#v10-release-gate) is the list. In short:
 - Every other grammar certified, or recorded as an owner-approved known difference.
 - The D13 speed targets met: engine floor for all 206, tuned for the top 50.
 - Subtree reuse for every top-50 grammar, and 99th-percentile edit latency at most 20 ms at 137 KiB.
-- Recovery parity on at least 60 of 79 cases, and the same `HasError` result as C.
+- Recovery parity on at least 60 of 79 cases, and the same `HasError` result as C (now 79 of 79 and ratcheted in CI; see [C parity boards](c-parity-boards.md#recovery)).
 - The v1 API, the versioning policy, and grammar format v1 published.
-- The dashboard for all 206 grammars published.
+- The [dashboard for all 206 grammars](grammar-dashboard.md) published and kept current by `cmd/grammardashboard -check` in CI.
 - Tests passing on the six platform targets.
 
-Recurring measurement is still needed for the recovery board, the dashboard, and the D13 speed targets for the core.
+Recurring measurement is still needed for the D13 speed targets for the core.
 
 ## How progress is measured
 
 Progress is the count of certified grammars, the shrinking of the lists above, and the nightly runs.
 Recount each number from its source file rather than from this page.
 
-- **Certified grammars and release cohorts**. Match certificate hashes to the shipped blobs, or read the grammar names from the `parser_parse` rows in the route reachability table. Use the top-50 and minor-release lists above for the cohort counts.
+- **Certified grammars and release cohorts**: `go run ./cmd/grammardashboard -check` (keeps [grammar-dashboard.md](grammar-dashboard.md) aligned with certificates, blobs, route reachability, ownership, and cohort lists).
 - **Root Go files**: `go run ./cmd/v1layout`; `rootBudget` falls with each move.
 - **Stale blobs and known differences**: their allowlists may only shrink.
 - **D6 language-name rows and environment rows**: `go run ./cmd/v1guard` against its baselines.
@@ -118,6 +120,7 @@ Recount each number from its source file rather than from this page.
 
 ## References
 
+- [Grammar status dashboard](grammar-dashboard.md) for the CI-checked 206-grammar certification, route, and freshness matrix.
 - [v1 design](v1-design.md) for engine requirements and validation gates.
 - [Repository map](repository-map.md) for file locations and ownership.
 - [AGENTS.md](../AGENTS.md) for the required workflow and prose rules.

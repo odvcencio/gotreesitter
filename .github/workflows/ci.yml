@@ -122,6 +122,12 @@ jobs:
           GOWORK=off go test ./cmd/v1layout -count=1
           GOWORK=off go run ./cmd/v1layout -base FETCH_HEAD
 
+      - name: Grammar status dashboard freshness
+        if: matrix.part == 'guards'
+        run: |
+          GOWORK=off go test ./cmd/grammardashboard -count=1
+          GOWORK=off go run ./cmd/grammardashboard -check
+
       - name: Randomized benchmark driver contracts
         if: matrix.part == 'guards'
         run: bash scripts/run_randomized_benchmarks_test.sh
