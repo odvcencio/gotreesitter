@@ -23,8 +23,8 @@
 # parser_incremental_token_source	2	0	84	17	0
 # parser_incremental_edit_to_error	81	0	0	22	0
 # parser_incremental_edit_from_error	81	0	0	22	0
-# parser_included_ranges_parse	86	0	16	1	0
-# parser_included_ranges_incremental	86	0	16	1	0
+# parser_included_ranges_parse	89	0	13	1	0
+# parser_included_ranges_incremental	89	0	13	1	0
 # lang_entry_parse	103	0	0	0	0
 # lang_entry_parse_context	103	0	0	0	0
 # highlighter_highlight	103	0	0	0	0
@@ -829,8 +829,8 @@ gdscript	parser_incremental_with_old_tree_option	core:incr
 gdscript	parser_incremental_token_source	legacy:-
 gdscript	parser_incremental_edit_to_error	core:fresh<result_has_error
 gdscript	parser_incremental_edit_from_error	core:fresh<old_has_error
-gdscript	parser_included_ranges_parse	legacy:included_ranges
-gdscript	parser_included_ranges_incremental	legacy:included_ranges
+gdscript	parser_included_ranges_parse	core:fresh
+gdscript	parser_included_ranges_incremental	core:fresh<old_has_error
 gdscript	lang_entry_parse	core:fresh
 gdscript	lang_entry_parse_context	core:fresh
 gdscript	highlighter_highlight	core:fresh
@@ -2129,8 +2129,8 @@ ruby	parser_incremental_with_old_tree_option	core:incr
 ruby	parser_incremental_token_source	legacy:-
 ruby	parser_incremental_edit_to_error	core:incr
 ruby	parser_incremental_edit_from_error	core:incr
-ruby	parser_included_ranges_parse	legacy:included_ranges
-ruby	parser_included_ranges_incremental	legacy:included_ranges
+ruby	parser_included_ranges_parse	core:fresh
+ruby	parser_included_ranges_incremental	core:incr
 ruby	lang_entry_parse	core:fresh
 ruby	lang_entry_parse_context	core:fresh
 ruby	highlighter_highlight	core:fresh
@@ -2675,8 +2675,8 @@ yaml	parser_incremental_with_old_tree_option	core:incr
 yaml	parser_incremental_token_source	legacy:-
 yaml	parser_incremental_edit_to_error	core:fresh<result_has_error
 yaml	parser_incremental_edit_from_error	core:fresh<old_has_error
-yaml	parser_included_ranges_parse	legacy:included_ranges
-yaml	parser_included_ranges_incremental	legacy:included_ranges
+yaml	parser_included_ranges_parse	core:fresh
+yaml	parser_included_ranges_incremental	core:incr
 yaml	lang_entry_parse	core:fresh
 yaml	lang_entry_parse_context	core:fresh
 yaml	highlighter_highlight	core:fresh
