@@ -670,11 +670,35 @@ func (c *childCandidateCollector) collect() []int {
 		case childCandidateMatch:
 			c.dst = append(c.dst, i)
 			c.startedRun = true
+			if c.fieldEnds(i) {
+				return c.dst
+			}
 		case childCandidateStop:
 			return c.dst
+		case childCandidateSkip:
+			// A child of the field that the step cannot use still ends the wait.
+			if c.fieldEnds(i) {
+				return c.dst
+			}
 		}
 	}
 	return c.dst
+}
+
+// fieldEnds is C's rule for a step with a field (C/query.c:4296-4300): after a child that
+// fills the field, the state keeps waiting for a later sibling only if the cursor says that
+// one can fill the same field (can_have_later_siblings_with_this_field). Otherwise no
+// later child is a candidate. C applies the rule to a step that appears once; a repeated
+// step walks its own states and is left as it was.
+func (c *childCandidateCollector) fieldEnds(childIdx int) bool {
+	if c.fieldName == "" || c.step.quantifier != queryQuantifierOne {
+		return false
+	}
+	a := c.parent.ownerArena
+	if a == nil || a.ccore == nil || !c.fieldMatches(childIdx) {
+		return false
+	}
+	return !queryChildCanHaveLaterSiblingsWithField(c.parent, childIdx)
 }
 
 type childCandidateState uint8

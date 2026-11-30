@@ -31,6 +31,7 @@ package cgoharness
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
 	"math/rand"
 	"os"
@@ -837,4 +838,99 @@ func TestScandiffSelfPinnedCmakeInitializesPayload(t *testing.T) {
 			t.Fatalf("reset %d: the C scanner did not return bracket argument content", i+1)
 		}
 	}
+}
+
+func TestScandiffSelfForgedDeserializeCrash(t *testing.T) {
+	const sigAbrt, sigSegv, sigBus = 6, 11, 7
+	const deserialize = 2
+	r := &sdRunner{oracle: COracleBuildIdentity{
+		Language: "scala", GrammarCommit: "db390f312a54b04b13790e1767bfac32665c17ac", GrammarPatchIdentity: "none",
+	}}
+	for _, tc := range []struct {
+		name    string
+		damaged bool
+		signal  int
+		phase   int
+		want    bool
+	}{
+		{"abort in deserialize", true, sigAbrt, deserialize, true},
+		{"segfault in deserialize", true, sigSegv, deserialize, true},
+		{"bus error in deserialize", true, sigBus, deserialize, true},
+		{"crash in scan", true, sigSegv, 3, false},
+		{"crash in create", true, sigSegv, 1, false},
+		{"crash in serialize", true, sigSegv, 4, false},
+		{"unknown phase", true, sigSegv, 0, false},
+		{"ordinary call", false, sigSegv, deserialize, false},
+		{"no crash", true, 0, deserialize, false},
+	} {
+		c := &sdCase{damaged: tc.damaged, state: []byte{1}}
+		cr := scandiff.Record{Crash: tc.signal, CrashPhase: tc.phase}
+		if got := r.excusesDeserializeCrash(c, cr); got != tc.want {
+			t.Errorf("%s: excused=%v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestScandiffSelfReachableDeserializeCrash(t *testing.T) {
+	scala := COracleBuildIdentity{
+		Language: "scala", GrammarCommit: "db390f312a54b04b13790e1767bfac32665c17ac", GrammarPatchIdentity: "none",
+	}
+	csharp := COracleBuildIdentity{
+		Language: "c_sharp", GrammarCommit: "9150f7d56bb47f1a809fa23623f1ba1413e93fa9", GrammarPatchIdentity: "none",
+	}
+	yaml := COracleBuildIdentity{
+		Language: "yaml", GrammarCommit: "a1c4812a73ec5e089de8e441fdea3a921e8d5079",
+		GrammarPatchIdentity: "559fa554abed93bf03f05612cf3fd549da2c0d010c670bbc62cc0c87dbcf8fb5",
+	}
+	php := COracleBuildIdentity{
+		Language: "php", GrammarCommit: "3fda2fb9577166c6399834917f9844f30370beea", GrammarPatchIdentity: "none",
+	}
+	unknownPin, unknownPatch := scala, yaml
+	unknownPin.GrammarCommit = "unknown"
+	unknownPatch.GrammarPatchIdentity = "unknown"
+	yamlIncomplete := make([]byte, 13)
+	phpHeredoc := []byte{1, 0, 0, 0, 0, 0, 'A', 0, 0, 0}
+	binary.NativeEndian.PutUint32(phpHeredoc[2:6], 1)
+	binary.NativeEndian.PutUint32(phpHeredoc[6:10], 'A')
+
+	cr := scandiff.Record{Crash: 11, CrashPhase: 2}
+	for _, tc := range []struct {
+		name   string
+		oracle COracleBuildIdentity
+		state  []byte
+		want   bool
+	}{
+		{"Scala header", scala, make([]byte, 10), false},
+		{"Scala empty reset", scala, nil, false},
+		{"Scala partial level", scala, make([]byte, 11), true},
+		{"Scala short header", scala, make([]byte, 9), true},
+		{"C# interpolation frame", csharp, []byte{0, 1, 0, 0, 0, 0}, false},
+		{"C# truncated interpolation frame", csharp, []byte{0, 1, 0, 0, 0}, true},
+		{"C# short header", csharp, []byte{0}, true},
+		{"YAML indentation frame", yaml, make([]byte, 14), false},
+		{"YAML truncated indentation frame", yaml, yamlIncomplete, true},
+		{"PHP empty heredoc stack", php, []byte{0}, false},
+		{"PHP heredoc", php, phpHeredoc, false},
+		{"PHP truncated heredoc header", php, phpHeredoc[:5], true},
+		{"PHP truncated heredoc word", php, phpHeredoc[:9], true},
+		{"PHP trailing byte", php, []byte{0, 1}, true},
+		{"unreviewed grammar", COracleBuildIdentity{Language: "perl"}, []byte{1}, false},
+		{"unreviewed grammar pin", unknownPin, []byte{1}, false},
+		{"unreviewed scanner patch", unknownPatch, []byte{1}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &sdRunner{oracle: tc.oracle}
+			c := &sdCase{damaged: true, state: tc.state}
+			if got := r.excusesDeserializeCrash(c, cr); got != tc.want {
+				t.Fatalf("state %x: excused=%v, want %v", tc.state, got, tc.want)
+			}
+		})
+	}
+	t.Run("coverage object", func(t *testing.T) {
+		r := &sdRunner{oracle: yaml, cover: &sdCover{}}
+		c := &sdCase{damaged: true, state: yamlIncomplete}
+		if r.excusesDeserializeCrash(c, cr) {
+			t.Fatal("coverage object borrowed the verified oracle's exception")
+		}
+	})
 }

@@ -114,6 +114,7 @@ func *ExternalLexer.AdvanceLineContent(skip bool) (int, int, rune)
 func *ExternalLexer.AdvanceSpaces(skip bool) int
 func *ExternalLexer.AdvanceUntilNewline(skip bool) int
 func *ExternalLexer.Column() uint32
+func *ExternalLexer.EOF() bool
 func *ExternalLexer.GetColumn() uint32
 func *ExternalLexer.HasPreviousBytes(text string) bool
 func *ExternalLexer.Lookahead() rune
