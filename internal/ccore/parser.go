@@ -61,6 +61,7 @@ type Parser struct {
 	stopAt            int
 	stopPanics        bool
 	stepSlow          bool // stopAt > 0 || hasWorkLimits
+	ambObsOn          bool // ambObs != nil
 	cacheTok          Handle
 	cacheAt           uint32
 	accepts           int
@@ -535,7 +536,7 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 		}
 		actions := entry.Actions
 		tableAmbiguous := len(actions) > 1
-		if (tableAmbiguous || len(p.heads) > 1) && p.ambObs != nil {
+		if p.ambObsOn && (tableAmbiguous || len(p.heads) > 1) {
 			p.observeAction(state, lookahead, actions)
 		}
 		selectedForestAction := false
@@ -563,7 +564,7 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 		if p.forestElection != nil && !p.forestVisit(state, actions) {
 			return false
 		}
-		if !tableAmbiguous && len(actions) == 1 && actions[0].Type == ActionReduce && len(p.heads) == 1 && !p.reduceCheck && !p.noLinear && !p.stepSlow {
+		if !tableAmbiguous && len(actions) == 1 && actions[0].Type == ActionReduce && len(p.heads) == 1 && !p.reduceCheck && !p.noLinear && (!p.stepSlow || !p.hasWorkLimits) {
 			action := actions[0]
 			if p.reduceLinearInPlace(action.Symbol, uint32(action.ChildCount), int32(action.DynamicPrecedence), action.ProductionID, lookahead == 0) {
 				state = p.nodes[p.heads[0].node].state
@@ -647,11 +648,8 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 		}
 		if lastReduction >= 0 {
 			p.renumber(lastReduction, version)
-			if p.hasWorkLimits {
-				p.ops++
-				if !p.checkWorkLimits() {
-					return false
-				}
+			if p.stepSlow && !p.checkReduceWorkLimits() {
+				return false
 			}
 			state = p.nodes[p.heads[version].node].state
 			if lookahead == 0 {
@@ -769,11 +767,6 @@ func compareVersions(a, b errorStatus) int { // C/parser.c:246
 // C/parser.c:1814 ts_parser__condense_stack. It returns the minimum error
 // cost of the live versions that are not in error.
 func (p *Parser) condense() uint32 {
-	ambActive := false
-	if len(p.heads) > 1 && p.ambObs != nil && p.ambObs.OnCondense != nil {
-		ambActive = true
-		p.reportCondense(true)
-	}
 	made := false
 	minCost := ^uint32(0)
 	for i := 0; i < len(p.heads); i++ {
@@ -856,7 +849,18 @@ func (p *Parser) condense() uint32 {
 			p.log("condense")
 		}
 	}
-	if ambActive {
+	return minCost
+}
+
+//go:noinline
+func (p *Parser) condenseObserved() uint32 {
+	obs := p.ambObs
+	active := len(p.heads) > 1 && obs != nil && obs.OnCondense != nil
+	if active {
+		p.reportCondense(true)
+	}
+	minCost := p.condense()
+	if active {
 		p.reportCondense(false)
 	}
 	return minCost
@@ -1005,7 +1009,12 @@ func (p *Parser) parseWith(src []byte, old Handle) (stop string) {
 				}
 			}
 		}
-		minCost := p.condense()
+		var minCost uint32
+		if p.ambObsOn {
+			minCost = p.condenseObserved()
+		} else {
+			minCost = p.condense()
+		}
 		if p.finished != 0 && p.errorCost(p.finished) < minCost {
 			for len(p.heads) > 0 {
 				p.removeVersion(len(p.heads) - 1)
@@ -1070,6 +1079,7 @@ func (p *Parser) SetWorkLimits(limits WorkLimits) {
 	p.stepSlow = p.stopAt > 0 || p.hasWorkLimits
 }
 
+//go:noinline
 func (p *Parser) checkStepSlow() bool {
 	if p.stopAt > 0 && p.ops >= p.stopAt {
 		if p.stopPanics {
@@ -1082,6 +1092,15 @@ func (p *Parser) checkStepSlow() bool {
 		return p.checkWorkLimits()
 	}
 	return true
+}
+
+//go:noinline
+func (p *Parser) checkReduceWorkLimits() bool {
+	if !p.hasWorkLimits {
+		return true
+	}
+	p.ops++
+	return p.checkWorkLimits()
 }
 
 func (p *Parser) checkWorkLimits() bool {
@@ -1211,6 +1230,6 @@ func (p *Parser) Reset() {
 	p.scanProv = nil
 	p.iterLimit, p.nodeLimit, p.hasWorkLimits = 0, 0, false
 	p.stepSlow = p.stopAt > 0
-	p.ambObs = nil
+	p.ambObs, p.ambObsOn = nil, false
 	p.cacheTok, p.cacheAt = 0, 0
 }

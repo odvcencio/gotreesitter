@@ -30,7 +30,10 @@ type AmbiguityObserver struct {
 }
 
 // SetAmbiguityObserver installs a read-only ambiguity observer; nil clears it.
-func (p *Parser) SetAmbiguityObserver(obs *AmbiguityObserver) { p.ambObs = obs }
+func (p *Parser) SetAmbiguityObserver(obs *AmbiguityObserver) {
+	p.ambObs = obs
+	p.ambObsOn = obs != nil
+}
 
 func (p *Parser) log(format string, args ...any) {
 	if p.logf != nil {
