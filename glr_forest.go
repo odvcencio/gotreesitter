@@ -3574,22 +3574,21 @@ func (p *Parser) parseForestWithMode(arena *nodeArena, source []byte, captureExt
 			}
 			return nil, false
 		}
-		if progressState != nil {
-			progressState.progressOffset = frontier[len(frontier)-1].byteOffset
-		}
-		if reason := stopPoller.pollNow(); parseStopReasonIsTerminal(reason) {
-			// Timeout/cancellation: decline so the caller's already-established
-			// deadline is honored by whichever path re-checks it next (the
-			// ParseForestExperimental fallback's p.Parse(source), or the
-			// production loop this same *Parser is already inside when
-			// dispatched via tryForestFastPath) instead of the forest silently
-			// running unbounded.
-			p.recordForestDecline(string(reason), Token{StartByte: frontier[len(frontier)-1].byteOffset}, nil)
-			if progress.enabled {
-				progress.emit(time.Now(), "forest_decline", iter, tokens, Token{}, false, nil, 0, 0, 0, false, 0, 0,
-					forestProgressExtra(frontier, work, nextFrontier, curIndex, nextIndex, processEpoch, recoverCount, reducer, nil, "decline_reason="+string(reason)))
+		if stopPoller.check != nil {
+			offset := frontier[len(frontier)-1].byteOffset
+			if progressState != nil {
+				progressState.progressOffset = offset
 			}
-			return nil, false
+			if reason := stopPoller.pollNow(); parseStopReasonIsTerminal(reason) {
+				// Decline on a stop so the caller's parse budget stays in force
+				// if it falls back to the production parser.
+				p.recordForestDecline(string(reason), Token{StartByte: offset}, nil)
+				if progress.enabled {
+					progress.emit(time.Now(), "forest_decline", iter, tokens, Token{}, false, nil, 0, 0, 0, false, 0, 0,
+						forestProgressExtra(frontier, work, nextFrontier, curIndex, nextIndex, processEpoch, recoverCount, reducer, nil, "decline_reason="+string(reason)))
+				}
+				return nil, false
+			}
 		}
 		if reducer.capped {
 			reason := reducer.capReason
