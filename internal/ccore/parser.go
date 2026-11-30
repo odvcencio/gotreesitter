@@ -60,6 +60,9 @@ type Parser struct {
 	ops               int // steps of the parse loop in this parse (stop hook)
 	stopAt            int
 	stopPanics        bool
+	iterLimit         int
+	nodeLimit         int
+	hasWorkLimits     bool
 	cacheTok          Handle
 	cacheAt           uint32
 	accepts           int
@@ -467,6 +470,9 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 		p.stop = "stopped by hook"
 		return false
 	}
+	if p.hasWorkLimits && !p.checkWorkLimits() {
+		return false
+	}
 	// C calls ts_parser__check_progress at C/parser.c:1650, inside
 	// ts_parser__advance after the lookahead is chosen and before the actions
 	// run; here it is the first statement. The stop decisions are the same:
@@ -559,6 +565,12 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 		if !tableAmbiguous && len(actions) == 1 && actions[0].Type == ActionReduce && len(p.heads) == 1 && !p.reduceCheck && !p.noLinear {
 			action := actions[0]
 			if p.reduceLinearInPlace(action.Symbol, uint32(action.ChildCount), int32(action.DynamicPrecedence), action.ProductionID, lookahead == 0) {
+				if p.hasWorkLimits {
+					p.ops++
+					if !p.checkWorkLimits() {
+						return false
+					}
+				}
 				state = p.nodes[p.heads[0].node].state
 				if lookahead == 0 {
 					needsLex = true
@@ -640,6 +652,12 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 		}
 		if lastReduction >= 0 {
 			p.renumber(lastReduction, version)
+			if p.hasWorkLimits {
+				p.ops++
+				if !p.checkWorkLimits() {
+					return false
+				}
+			}
 			state = p.nodes[p.heads[version].node].state
 			if lookahead == 0 {
 				needsLex = true
@@ -994,6 +1012,46 @@ func (p *Parser) finishVersions() string {
 // stopProgress is the stop text of a parse that the Progress hook ended.
 const stopProgress = "stopped"
 
+// StopIterationLimit and StopNodeLimit are returned when a parse exceeds
+// explicit work limits configured through SetWorkLimits.
+const (
+	StopIterationLimit = "iteration_limit"
+	StopNodeLimit      = "node_limit"
+)
+
+// WorkLimits bounds deterministic core parser work for one parse. A zero or
+// negative field leaves that limit disabled.
+type WorkLimits struct {
+	IterationLimit int
+	NodeLimit      int
+}
+
+// SetWorkLimits sets deterministic operation and record-allocation caps for
+// subsequent parses. Zero or negative fields disable their respective caps.
+func (p *Parser) SetWorkLimits(limits WorkLimits) {
+	if limits.IterationLimit < 0 {
+		limits.IterationLimit = 0
+	}
+	if limits.NodeLimit < 0 {
+		limits.NodeLimit = 0
+	}
+	p.iterLimit = limits.IterationLimit
+	p.nodeLimit = limits.NodeLimit
+	p.hasWorkLimits = p.iterLimit > 0 || p.nodeLimit > 0
+}
+
+func (p *Parser) checkWorkLimits() bool {
+	if p.iterLimit > 0 && p.ops > p.iterLimit {
+		p.stop = StopIterationLimit
+		return false
+	}
+	if p.nodeLimit > 0 && p.nLeaf+p.nNode+p.nCopy > p.nodeLimit {
+		p.stop = StopNodeLimit
+		return false
+	}
+	return true
+}
+
 // operationsPerCheck is C OP_COUNT_PER_PARSER_CALLBACK_CHECK (C/parser.c:81).
 const operationsPerCheck = 100
 
@@ -1107,5 +1165,6 @@ func (p *Parser) Reset() {
 	p.finished = 0
 	p.src = nil
 	p.scanProv = nil
+	p.iterLimit, p.nodeLimit, p.hasWorkLimits = 0, 0, false
 	p.cacheTok, p.cacheAt = 0, 0
 }

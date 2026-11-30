@@ -83,3 +83,38 @@ func TestStoppedTreeLifecycleAndConcurrency(t *testing.T) {
 	}
 	tr.Release() // idempotent
 }
+
+func TestWorkLimitsIterationAndNode(t *testing.T) {
+	tb := linTables(t)
+	tb.BuildAscii()
+	p, err := NewParser(Config{Tables: tb})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := []byte("[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20]")
+
+	p.SetWorkLimits(WorkLimits{IterationLimit: 5})
+	tr, stop := p.Parse(src)
+	if tr != nil || stop != StopIterationLimit {
+		t.Fatalf("IterationLimit=5: tree=%v stop=%q, want nil and %q", tr, stop, StopIterationLimit)
+	}
+	if ops := p.Operations(); ops <= 5 {
+		t.Fatalf("Operations() = %d, want > 5", ops)
+	}
+
+	p.SetWorkLimits(WorkLimits{NodeLimit: 5})
+	tr, stop = p.Parse(src)
+	if tr != nil || stop != StopNodeLimit {
+		t.Fatalf("NodeLimit=5: tree=%v stop=%q, want nil and %q", tr, stop, StopNodeLimit)
+	}
+	if recs := p.CreatedRecords(); recs <= 5 {
+		t.Fatalf("CreatedRecords() = %d, want > 5", recs)
+	}
+
+	p.Reset()
+	tr, stop = p.Parse(src)
+	if tr == nil || stop != "" {
+		t.Fatalf("after Reset(): tree=%v stop=%q, want accepted tree", tr, stop)
+	}
+	tr.Release()
+}

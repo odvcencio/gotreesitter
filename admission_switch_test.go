@@ -6714,6 +6714,100 @@ func TestCcoreServesParseStopsDirectly(t *testing.T) {
 	}
 }
 
+func TestCcoreServesParseWorkLimits(t *testing.T) {
+	defer gts.CcoreTestCertify(ccoreModesIncr, "ImmediateTokens", "ZeroWidthTokens", "LayoutFallbackLexState", "AfterWhitespaceLexState")()
+	lang := ccoreRouteLang(t, "json")
+	src := ccoreJSONSource(100)
+
+	plain, err := ccoreRouteParser(lang).Parse(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer plain.Release()
+
+	// Generous limits accept cleanly on the core and echo the configured caps.
+	high := gts.ParseWorkLimits{IterationLimit: 1 << 20, StackDepthLimit: 1 << 20, NodeLimit: 1 << 20}
+	p := ccoreRouteParser(lang)
+	p.SetParseWorkLimits(high)
+	gts.CcoreTestReset()
+	tr, err := p.Parse(src)
+	if err != nil || tr == nil {
+		t.Fatalf("high limits Parse: tree=%v err=%v", tr, err)
+	}
+	defer tr.Release()
+	if decl, served := gts.CcoreTestCounters(); served != 1 || len(decl) != 0 || !gts.CcoreTestFromCore(tr) {
+		t.Fatalf("high limits: served=%d declines=%v fromCore=%t", served, decl, gts.CcoreTestFromCore(tr))
+	}
+	if rt := tr.ParseRuntime(); rt.StopReason != gts.ParseStopAccepted || rt.IterationLimit != high.IterationLimit || rt.StackDepthLimit != high.StackDepthLimit || rt.NodeLimit != high.NodeLimit {
+		t.Fatalf("high limits runtime: %+v", rt)
+	}
+	if ccoreWalkDigest(tr, lang) != ccoreWalkDigest(plain, lang) {
+		t.Fatal("high limits tree differs from plain parse")
+	}
+
+	// IterationLimit and NodeLimit trip deterministically on the core.
+	for _, tc := range []struct {
+		name   string
+		limits gts.ParseWorkLimits
+		want   gts.ParseStopReason
+	}{
+		{"iteration limit", gts.ParseWorkLimits{IterationLimit: 5}, gts.ParseStopIterationLimit},
+		{"node limit", gts.ParseWorkLimits{NodeLimit: 5}, gts.ParseStopNodeLimit},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := ccoreRouteParser(lang)
+			q.SetParseWorkLimits(tc.limits)
+			gts.CcoreTestReset()
+			stopped, err := q.Parse(src)
+			if err != nil || stopped == nil {
+				t.Fatalf("Parse: tree=%v err=%v", stopped, err)
+			}
+			defer stopped.Release()
+			if decl, served := gts.CcoreTestCounters(); served != 1 || len(decl) != 0 || !gts.CcoreTestFromCore(stopped) {
+				t.Fatalf("served=%d declines=%v fromCore=%t", served, decl, gts.CcoreTestFromCore(stopped))
+			}
+			if stopped.ParseStopReason() != tc.want || !stopped.ParseStoppedEarly() {
+				t.Fatalf("stop=%q early=%t, want %q", stopped.ParseStopReason(), stopped.ParseStoppedEarly(), tc.want)
+			}
+			if root := stopped.RootNode(); root == nil || !root.IsError() || !root.HasError() || root.EndByte() != 0 {
+				t.Fatalf("stopped root = %v, want empty ERROR root", root)
+			}
+			if _, rows := bind.CompactRecords(stopped, io.Discard); rows != 1 {
+				t.Fatalf("CompactRecords rows = %d, want 1", rows)
+			}
+			strictTree, serr := q.ParseStrict(src)
+			if strictTree != nil {
+				defer strictTree.Release()
+			}
+			var se *gts.ParseStoppedEarlyError
+			if !errors.As(serr, &se) || se.Reason != tc.want {
+				t.Fatalf("ParseStrict err = %v, want %q", serr, tc.want)
+			}
+		})
+	}
+
+	// StackDepthLimit is a deprecated no-op on certified grammars served by the core.
+	dp := ccoreRouteParser(lang)
+	dp.SetParseWorkLimits(gts.ParseWorkLimits{StackDepthLimit: 1})
+	gts.CcoreTestReset()
+	depthTree, err := dp.Parse(src)
+	if err != nil || depthTree == nil {
+		t.Fatalf("depth limit Parse: %v", err)
+	}
+	defer depthTree.Release()
+	if decl, served := gts.CcoreTestCounters(); served != 1 || len(decl) != 0 || depthTree.ParseStopReason() != gts.ParseStopAccepted {
+		t.Fatalf("depth limit on core: served=%d declines=%v stop=%q; want core accepted", served, decl, depthTree.ParseStopReason())
+	}
+
+	// Clearing work limits restores normal parsing and pooled core parsers keep no prior caps.
+	p.SetParseWorkLimits(gts.ParseWorkLimits{})
+	clean, err := p.Parse(src)
+	if err != nil || clean == nil || clean.ParseStopReason() != gts.ParseStopAccepted {
+		t.Fatalf("after clearing limits: tree=%v err=%v", clean, err)
+	}
+	clean.Release()
+}
+
 func ccoreRouteParserWithProgress(lang *gts.Language, cb func(gts.ParseState) bool) *gts.Parser {
 	p := ccoreRouteParser(lang)
 	p.SetProgressCallback(cb)

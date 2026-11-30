@@ -757,8 +757,8 @@ func (p *Parser) ccoreEligibleWithGrant(kind ccoreSource, granted sched.Mode) bo
 	modes |= p.schedImpliedModes(modes, nil)
 	if kind == ccoreSourceDFA || kind == ccoreSourceProvider {
 		// Both the built-in DFA and the qualified table provider can read
-		// selected ranges. Admission checks the blob's range grant.
-		modes &^= sched.IncludedRanges
+		// selected ranges and enforce explicit parse work limits on the core.
+		modes &^= sched.IncludedRanges | sched.WorkLimits
 		// The core serves a parser whose only observer is the logger.
 		if !p.hasUnservedObservability() {
 			modes &^= sched.Observer
@@ -996,8 +996,6 @@ func (p *Parser) ccoreAdmitQuiet() (ccoreAdmission, int, bool) {
 		return a, ccoreDeclIncludedRanges, false
 	case p.hasUnservedObservability() || p.compactCertificationTelemetry:
 		return a, ccoreDeclObserver, false
-	case p.parseWorkLimits.configured():
-		return a, ccoreDeclWorkLimits, false
 	}
 	cert, hasCert := certified.Blobs[sha]
 	tcert := certified.Current()
@@ -2521,6 +2519,13 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 		})
 		defer cp.SetProgress(nil)
 	}
+	if p.parseWorkLimits.configured() {
+		cp.SetWorkLimits(ccore.WorkLimits{
+			IterationLimit: p.parseWorkLimits.IterationLimit,
+			NodeLimit:      p.parseWorkLimits.NodeLimit,
+		})
+		defer cp.SetWorkLimits(ccore.WorkLimits{})
+	}
 	cp.SetReduceCheck(ccoreTestReduceCheck.Load())
 	// An explicit certificate can cover shortcut reuse independently of
 	// the fresh forest route. Historical certificates retain their route.
@@ -2586,6 +2591,16 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 				return p.ccoreStoppedTree(source, lang, st, stopped, lim, p.included, cp), true, false
 			}
 			ccoreStopDecline(stopped)
+		} else if stop == ccore.StopIterationLimit {
+			if adm.forestElection == nil {
+				return p.ccoreStoppedTree(source, lang, st, ParseStopIterationLimit, lim, p.included, cp), true, false
+			}
+			ccoreDecline(ccoreDeclWorkLimits)
+		} else if stop == ccore.StopNodeLimit {
+			if adm.forestElection == nil {
+				return p.ccoreStoppedTree(source, lang, st, ParseStopNodeLimit, lim, p.included, cp), true, false
+			}
+			ccoreDecline(ccoreDeclWorkLimits)
 		} else if stop == ccore.StopScannerCheckpoint {
 			ccoreDecline(ccoreDeclScannerCheckpoint)
 		} else if !ccoreHandledForestDeadEnd(adm.forestElection) {
@@ -2660,6 +2675,12 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 	}
 	rt.IncrementalOldTreeReuseRoute = old != nil
 	rt.MemoryBudgetBytes = lim.budget
+	rt.Iterations = cp.Operations()
+	if p.parseWorkLimits.configured() {
+		rt.IterationLimit = p.parseWorkLimits.IterationLimit
+		rt.StackDepthLimit = p.parseWorkLimits.StackDepthLimit
+		rt.NodeLimit = p.parseWorkLimits.NodeLimit
+	}
 	rt.MaxStacksSeen = cp.MaxVersions()
 	rt.TokensConsumed = uint64(cp.Tokens())
 	rt.MultiStackTokens = uint64(cp.MultiTokens())
@@ -2964,12 +2985,13 @@ const (
 	ccoreIncrOldHasError            // the core tree has an error (C's error cost above zero)
 	ccoreIncrResultError            // the incremental result has an error: a fresh parse decides
 	ccoreIncrEncoding               // the old tree's source is not UTF-8
+	ccoreIncrWorkLimits             // explicit ParseWorkLimits require a fresh work schedule
 	ccoreIncrCount
 )
 
 var ccoreIncrFallbackNames = [ccoreIncrCount]string{
 	"incr_not_certified", "old_tree_foreign", "old_tree_released", "old_other_binding", "old_other_language",
-	"edits_not_carried", "edit_mismatch", "old_has_error", "result_has_error", "old_encoding",
+	"edits_not_carried", "edit_mismatch", "old_has_error", "result_has_error", "old_encoding", "configured_work_limits",
 }
 
 var (
@@ -2983,6 +3005,9 @@ func ccoreIncrFallback(reason int) { ccoreIncrFallbacks[reason].Add(1) }
 // edits and the new source, and returns the core tree the reparse may read, or a reason for
 // which the reparse is a fresh core parse.
 func (p *Parser) ccoreOldFor(adm ccoreAdmission, old *Tree, source []byte) (*ccore.Tree, int) {
+	if p.parseWorkLimits.configured() {
+		return nil, ccoreIncrWorkLimits
+	}
 	if adm.modes&certified.Incr == 0 {
 		return nil, ccoreIncrNotCertified
 	}

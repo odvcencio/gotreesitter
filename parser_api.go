@@ -1185,26 +1185,29 @@ func (p *Parser) parseIncrementalWithTokenSourceChanged(source []byte, oldTree *
 // ParseOption configures ParseWith behavior.
 type ParseOption func(*parseConfig)
 
-// ParseWorkLimits overrides deterministic production parser-loop limits for
-// one Parser. Stable parse methods use the production parser when any field is
-// positive, so speculative compact and forest work cannot precede these caps.
-// A zero or negative field keeps the source-derived default for that field.
-// Positive values replace the thresholds reported in ParseRuntime.
-// Each production parser loop uses these thresholds, including recovery parses.
-// An edited incremental parse uses the fresh work schedule so its partial tree
-// and stop match a fresh parse. Unchanged reparses keep their zero-work path.
+// ParseWorkLimits overrides deterministic parser-loop limits for one Parser.
+// A zero or negative field keeps the default for that field. Positive values
+// replace the thresholds reported in ParseRuntime.
+// An edited incremental parse uses the fresh work schedule so its result and
+// stop match a fresh parse. Unchanged reparses keep their zero-work path.
 // They do not count total operation work or allocated bytes.
-// Node and depth checks occur between steps, so a step can exceed a threshold.
+// Node checks occur between steps, so a step can exceed a threshold.
 //
 // These limits count parser work and do not depend on wall-clock time. A
 // timeout, cancellation request, memory budget, or invariant failure can still
 // stop a parse before a configured work limit.
 type ParseWorkLimits struct {
-	// IterationLimit bounds the number of production parser iterations.
+	// IterationLimit bounds the number of parser iterations (core operations
+	// on certified grammars).
 	IterationLimit int
-	// StackDepthLimit bounds the primary stack depth at parser checkpoints.
+	// StackDepthLimit bounds the primary stack depth on the legacy parser.
+	//
+	// Deprecated: StackDepthLimit has no effect on certified grammars served by
+	// the core and will be removed in v1; use SetMemoryBudgetBytes,
+	// IterationLimit, or NodeLimit instead.
 	StackDepthLimit int
-	// NodeLimit bounds nodes counted by the production parser at checkpoints.
+	// NodeLimit bounds nodes allocated during a parse (subtree records on
+	// certified grammars).
 	NodeLimit int
 }
 
@@ -2672,20 +2675,7 @@ func (p *Parser) parseIncrementalProfiledChangedSourceRun(source []byte, oldTree
 		defer endBudget()
 		started := time.Now()
 		if tree, ok := p.ccoreReparse(source, oldTree); ok {
-			if st := tree.ccoreStateOf(); st != nil && st.incremental {
-				timing := incrementalParseTimingFromRuntime(*tree.rawParseRuntime())
-				timing.totalNanos = time.Since(started).Nanoseconds()
-				timing.oldTreeReuseRoute = true
-				timing.reusedSubtrees = uint64(st.reusedNodes)
-				timing.reusedBytes = st.reusedBytes
-				return tree, timing.toProfile(), nil
-			}
-			reason := "ccore_fresh"
-			if oldTree.language == p.language && len(oldTree.edits) == 0 && len(oldTree.source) != len(source) {
-				reason = incrementalMissingEditForLengthChangeReason
-			}
-			timing := freshParseFallbackTiming(started, tree, reason)
-			return tree, timing.toProfile(), nil
+			return tree, p.ccoreServedProfile(tree, oldTree, source, started), nil
 		}
 		cold := p.ensureParserColdState()
 		cold.ccoreRouteSuppressed++
@@ -2878,7 +2868,9 @@ func (p *Parser) ccoreServedProfile(tree, oldTree *Tree, source []byte, started 
 		return timing.toProfile()
 	}
 	reason := "ccore_fresh"
-	if oldTree.language == p.language && len(oldTree.edits) == 0 && len(oldTree.source) != len(source) {
+	if p.parseWorkLimits.configured() {
+		reason = "configured_work_limits"
+	} else if oldTree.language == p.language && len(oldTree.edits) == 0 && len(oldTree.source) != len(source) {
 		reason = incrementalMissingEditForLengthChangeReason
 	}
 	timing := freshParseFallbackTiming(started, tree, reason)
