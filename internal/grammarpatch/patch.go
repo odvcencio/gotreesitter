@@ -26,6 +26,11 @@ func (s Spec) RegenerateForHarness(repoDir, subdir string) error {
 }
 
 var byLanguage = map[string]Spec{
+	"go": {
+		File:             "tree-sitter-go-final-declaration.patch",
+		GeneratorVersion: "0.25.8",
+		RegenerateParser: true,
+	},
 	"javascript": {
 		File: "tree-sitter-javascript-jsx-text-ampersand.patch",
 	},

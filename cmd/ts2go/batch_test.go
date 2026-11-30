@@ -101,8 +101,8 @@ func TestUpstreamGrammarPatchPaths(t *testing.T) {
 	if js := upstreamGrammarPatchPaths("javascript", dir); len(js) != 1 || js[0] != filepath.Join(dir, "patches", "tree-sitter-javascript-jsx-text-ampersand.patch") {
 		t.Fatalf("JavaScript patch paths = %q", js)
 	}
-	if got := upstreamGrammarPatchPaths("go", dir); len(got) != 0 {
-		t.Fatalf("go patch paths = %q, want empty", got)
+	if got := upstreamGrammarPatchPaths("go", dir); len(got) != 1 || got[0] != filepath.Join(dir, "patches", "tree-sitter-go-final-declaration.patch") {
+		t.Fatalf("Go patch paths = %q", got)
 	}
 }
 

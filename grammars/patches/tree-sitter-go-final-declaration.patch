@@ -1,0 +1,9 @@
+diff --git a/grammar.js b/grammar.js
+index 3648f02..9c645d5 100644
+--- a/grammar.js
++++ b/grammar.js
+@@ -124,3 +124,3 @@ module.exports = grammar({
+       )),
+-      optional($._top_level_declaration),
++      optional(choice($._top_level_declaration, $._declaration)),
+     ),

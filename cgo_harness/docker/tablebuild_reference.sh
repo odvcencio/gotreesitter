@@ -30,12 +30,15 @@ CLI_ROOT="${TABLEBUILD_CLI_ROOT:-/opt/tree-sitter-cli}"
 MAIN_CLI="0.27.1"
 ALSO_CLI=()
 NAME=""
+OVERLAY=""
+OVERLAY_CLI=""
 
 usage() {
   cat <<'EOF'
-Usage: tablebuild_reference.sh <grammar> [--out DIR] [--also-cli VERSION]...
+Usage: tablebuild_reference.sh <grammar> [--out DIR] [--also-cli VERSION]... [--overlay PATCH CLI_VERSION]
 
   <grammar>           a name in grammars/languages.lock
+  --overlay PATCH CLI_VERSION   apply a pinned grammar patch and regenerate its parser with this CLI
   --out DIR           reference root (default: <repo>/harness_out/tablebuild_ref)
   --also-cli VERSION  also write parser-VERSION.c with the CLI of that version
 EOF
@@ -44,6 +47,7 @@ EOF
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --out) OUT_ROOT="$2"; shift 2 ;;
+    --overlay) OVERLAY="$2"; OVERLAY_CLI="$3"; shift 3 ;;
     --also-cli) ALSO_CLI+=("$2"); shift 2 ;;
     -h|--help) usage; exit 0 ;;
     -*) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -97,6 +101,12 @@ HEAD="$(git -C "$REPO" rev-parse HEAD)"
 if [[ "$HEAD" != "$COMMIT" ]]; then
   echo "checked out $HEAD, pinned $COMMIT" >&2
   exit 1
+fi
+
+if [[ -n "$OVERLAY" ]]; then
+  git -C "$REPO" apply "$(realpath "$OVERLAY")"
+  generator="$(cli "$OVERLAY_CLI")"
+  (cd "$(dirname "$REPO/$SUBDIR")" && "$generator" generate)
 fi
 
 SRC="$REPO/$SUBDIR"
@@ -156,6 +166,9 @@ done
   echo "repo $URL"
   echo "commit $COMMIT"
   echo "abi $ABI"
+  if [[ -n "$OVERLAY" ]]; then
+    echo "overlay $(basename "$OVERLAY") $(shasum -a 256 "$OVERLAY" | cut -d' ' -f1) cli $OVERLAY_CLI"
+  fi
   for v in "$MAIN_CLI" "${ALSO_CLI[@]}"; do
     echo "cli $v $("$(cli "$v")" --version)"
   done
