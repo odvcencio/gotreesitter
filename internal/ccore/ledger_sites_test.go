@@ -79,10 +79,9 @@ var exempt = map[string]string{
 	// pool: retention, at most poolMaxBytes (128 MiB), idle pages dropped after 30 s; stated, not charged to a request
 	"store.go:putPages": "page pool retention",
 	"store.go:trimPool": "page pool retention",
-	// reclamation: the free-list batches, the sort scratch and the release walk stack go
-	// through fpush and fmake (ledger.go), which count their growth without the possibility of
+	// reclamation: the free-list batches, the sort scratch, the publication walk stack and the release walk stack go
+	// through fgrow and fmake (ledger.go), which count their growth without the possibility of
 	// a refusal; the retained capacities are in StoreBytes (scratchBytes)
-	"store.go:publish":         "publication walk stack: reserveWalk (api.go) makes it at the size it can need before the walk starts, so these appends do not allocate",
 	"lifetime.go:appendOps":    "queued retain and release operations, 24 bytes per operation, outside a request",
 	"lifetime.go:drain":        "queue handover during a drain",
 	"lifetime.go:retainEdited": "retain list of Tree.Edit, one entry per child of an edited record",

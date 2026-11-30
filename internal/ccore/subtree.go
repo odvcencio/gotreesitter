@@ -1018,6 +1018,28 @@ func (p *Parser) findMulti() bool {
 	return false
 }
 
+// clearNewMarks clears heapMark on every record slot the running incremental
+// parse allocated (its completed spans, its current open span, and its popped
+// free-list slots), avoiding a per-record seen slice during findMultiWalk.
+func (p *Parser) clearNewMarks() {
+	c := p.core
+	for _, sp := range c.spans {
+		pg := p.recs[sp.page]
+		for slot := sp.first; slot < sp.last; slot++ {
+			pg[slot].flags &^= heapMark
+		}
+	}
+	if c.pc.recPage >= 0 && c.pc.recSlot > c.spanFirst {
+		pg := p.recs[c.pc.recPage]
+		for slot := c.spanFirst; slot < c.pc.recSlot; slot++ {
+			pg[slot].flags &^= heapMark
+		}
+	}
+	for _, idx := range c.taken {
+		p.recAt(idx).flags &^= heapMark
+	}
+}
+
 // findMultiWalk is the walk of findMulti: it marks the records it visits in
 // their flags word, so it also serves an incremental parse, where only new
 // records are visited. A fresh parse uses findMultiBits, which gives the same result.
@@ -1027,6 +1049,42 @@ func (p *Parser) findMultiWalk() {
 		stack = grow(&p.led, stack, 1)
 	}
 	stack = append(stack, p.finished)
+	if p.logging {
+		// Every new record of an incremental parse is tracked in the allocation
+		// log (spans + taken), so we clear heapMark from the log instead of
+		// building a per-record seen slice.
+		if p.led.Active() {
+			defer p.clearNewMarks()
+		}
+		for len(stack) > 0 {
+			h := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			if h == 0 || h&1 != 0 || !p.isNew(h) {
+				continue
+			}
+			r := p.rec(h)
+			if r.flags&heapMark != 0 {
+				p.addMulti(h)
+				continue
+			}
+			r.flags |= heapMark
+			if r.childCount > 0 {
+				for _, k := range p.kidSpan(r.childrenStart, r.childCount) {
+					if k&1 == 0 && k != 0 {
+						if len(stack) == cap(stack) {
+							stack = grow(&p.led, stack, 1)
+						}
+						stack = append(stack, k)
+					}
+				}
+			}
+		}
+		if !p.led.Active() {
+			p.clearNewMarks()
+		}
+		p.scratch = stack[:0]
+		return
+	}
 	seen := p.seen[:0]
 	if p.led.Active() {
 		defer func() {
