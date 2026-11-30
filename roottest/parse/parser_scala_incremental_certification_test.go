@@ -74,6 +74,9 @@ func TestScalaTokenInvariantLeafRejectsCheckpointIdentityDrift(t *testing.T) {
 				t.Fatal("exact Scala scanner returned no checkpoint identity")
 			}
 			parser := gts.NewParser(lang)
+			// The certified core serves Scala by default; this test checks the older
+			// engine's scanner-capability gate, so the request stays off the core.
+			parser.SetAdmissionCandidateRoute(false)
 			source := []byte("object A { def value = 1 }\n")
 			oldTree, err := parser.Parse(source)
 			if err != nil {
@@ -126,6 +129,9 @@ func TestScalaTokenInvariantLeafRejectsCheckpointCapabilityRemoval(t *testing.T)
 	originalScanner := lang.ExternalScanner
 	t.Cleanup(func() { lang.ExternalScanner = originalScanner })
 	parser := gts.NewParser(lang)
+	// The certified core serves Scala by default; this test checks the older
+	// engine's scanner-capability gate, so the request stays off the core.
+	parser.SetAdmissionCandidateRoute(false)
 	source := []byte("object A { def value = 1 }\n")
 	oldTree, err := parser.Parse(source)
 	if err != nil {

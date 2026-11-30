@@ -79,6 +79,9 @@ func TestAdmissionCandidateEOFScannerQuiescenceProbeFaultsDeclineFailClosed(t *t
 
 			gts.ResetAdmissionCandidateCountersForTest()
 			candidate := gts.NewParser(lang)
+			// The certified core serves Scala by default; this test checks the compact
+			// route's own decline, so the request stays off the core.
+			candidate.SetCompactCertificationTelemetry(true)
 			candidate.SetAdmissionCandidateRoute(true)
 			candidateTree, err := candidate.Parse(source)
 			if err != nil {

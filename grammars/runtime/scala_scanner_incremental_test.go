@@ -22,6 +22,8 @@ func TestScalaScannerCheckpointCodec(t *testing.T) {
 		{lastIndentationSize: -1, lastColumn: -1},
 		{lastIndentationSize: 7, lastNewlineCount: 3, lastColumn: 19},
 		{indents: []int16{0, 2, 4, 32767}, lastIndentationSize: -32768, lastNewlineCount: 32767, lastColumn: -1},
+		{lastIndentationSize: 2, lastColumn: 4, lastChar: 10, afterColonEol: 1},
+		{lastIndentationSize: 2, lastColumn: 4, lastChar: 10, afterColonEol: 7},
 	}
 	for index := range tests {
 		original := tests[index]
@@ -50,9 +52,10 @@ func TestScalaScannerCheckpointCodec(t *testing.T) {
 	if size := scanner.Serialize(&boundary, make([]byte, required-1)); size != 0 {
 		t.Fatalf("short checkpoint buffer produced %d bytes, want zero", size)
 	}
-	maximum := scalaState{indents: make([]int16, (4096-scalaScannerCheckpointHeader)/2)}
-	if size := scanner.Serialize(&maximum, make([]byte, 4096)); size != 4096 {
-		t.Fatalf("maximum Scala checkpoint size = %d, want 4096", size)
+	// C refuses a state above its 1024-byte buffer (scanner.c:166-168).
+	maximum := scalaState{indents: make([]int16, (scalaScannerCTargetBuffer-scalaScannerCheckpointHeader)/2)}
+	if size := scanner.Serialize(&maximum, make([]byte, 4096)); size != scalaScannerCTargetBuffer {
+		t.Fatalf("maximum Scala checkpoint size = %d, want %d", size, scalaScannerCTargetBuffer)
 	}
 	overflow := scalaState{indents: make([]int16, len(maximum.indents)+1)}
 	if size := scanner.Serialize(&overflow, make([]byte, 4096)); size != 0 {
@@ -67,6 +70,8 @@ func TestScalaScannerCheckpointCodecIsInjective(t *testing.T) {
 		{lastIndentationSize: 0, lastColumn: -1},
 		{lastIndentationSize: -1, lastNewlineCount: 1, lastColumn: -1},
 		{lastIndentationSize: -1, lastColumn: 0},
+		{lastIndentationSize: -1, lastColumn: -1, lastChar: 1},
+		{lastIndentationSize: -1, lastColumn: -1, afterColonEol: 1},
 	}
 	seen := make(map[string]int, len(states))
 	for index := range states {
@@ -102,29 +107,23 @@ func TestScalaScannerCheckpointRestoreReusesIndentCapacity(t *testing.T) {
 	}
 }
 
-func TestScalaScannerMalformedCheckpointResetsWithoutPanic(t *testing.T) {
+func TestScalaScannerShortCheckpointResetsWithoutPanic(t *testing.T) {
 	validState := scalaState{indents: []int16{2}, lastIndentationSize: 3, lastNewlineCount: 4, lastColumn: 5}
 	valid := make([]byte, 4096)
 	valid = valid[:(ScalaExternalScanner{}).Serialize(&validState, valid)]
-	malformed := [][]byte{
-		nil,
-		{scalaScannerCheckpointMagic},
-		append([]byte(nil), valid[:scalaScannerCheckpointHeader-1]...),
-		append([]byte{0}, valid[1:]...),
-		append([]byte{scalaScannerCheckpointMagic, scalaScannerCheckpointVersion + 1}, valid[2:]...),
-		append(append([]byte(nil), valid...), 0),
-	}
-	badCount := append([]byte(nil), valid...)
-	badCount[2]++
-	malformed = append(malformed, badCount)
-
-	for index, checkpoint := range malformed {
-		state := scalaState{indents: []int16{99}, lastIndentationSize: 99, lastNewlineCount: 99, lastColumn: 99}
+	for _, checkpoint := range [][]byte{nil, valid[:1], valid[:scalaScannerCheckpointHeader-1]} {
+		state := scalaState{indents: []int16{99}, lastIndentationSize: 99, lastNewlineCount: 99, lastColumn: 99, afterColonEol: 3}
 		(ScalaExternalScanner{}).Deserialize(&state, checkpoint)
 		want := scalaState{lastIndentationSize: -1, lastColumn: -1}
 		if !scalaStatesEqual(state, want) {
-			t.Fatalf("malformed case %d restored %+v, want %+v", index, state, want)
+			t.Fatalf("short checkpoint of %d bytes restored %+v, want %+v", len(checkpoint), state, want)
 		}
+	}
+	// C ignores a trailing odd byte (scanner.c:219 integer division).
+	state := scalaState{}
+	(ScalaExternalScanner{}).Deserialize(&state, append(append([]byte(nil), valid...), 0))
+	if !scalaStatesEqual(state, validState) {
+		t.Fatalf("odd trailing byte restored %+v, want %+v", state, validState)
 	}
 }
 
@@ -144,7 +143,9 @@ func scalaStatesEqual(left, right scalaState) bool {
 	return slices.Equal(left.indents, right.indents) &&
 		left.lastIndentationSize == right.lastIndentationSize &&
 		left.lastNewlineCount == right.lastNewlineCount &&
-		left.lastColumn == right.lastColumn
+		left.lastColumn == right.lastColumn &&
+		left.lastChar == right.lastChar &&
+		left.afterColonEol == right.afterColonEol
 }
 
 func TestScalaScannerExactProfile(t *testing.T) {

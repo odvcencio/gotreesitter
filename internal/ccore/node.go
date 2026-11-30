@@ -405,6 +405,131 @@ func (r NodeReader) childQ(self Node, target uint32, anon bool) (Node, bool, boo
 	}
 }
 
+// fieldLevel is one level of the walk that C ts_tree_cursor_current_status makes from a
+// visible node up through the hidden nodes above it: the production of the parent at
+// that level, the structural index of the entry within it, and whether the entry is an extra.
+type fieldLevel struct {
+	prod  uint16
+	idx   int
+	extra bool
+}
+
+// CanHaveLaterSiblingsWithThisField is the can_have_later_siblings_with_this_field answer
+// of C ts_tree_cursor_current_status (C/tree_cursor.c:506, set at :617) for the i-th visible
+// child of self. The field is the one the cursor reports for the child (the first level,
+// from the child upward, with a non-inherited entry for its index, C/tree_cursor.c:600-607).
+// The answer is true when, at any level up to the visible parent, the parent's production
+// has another entry for that field at a later structural index, inherited entries included
+// (C/tree_cursor.c:609-621). C's query cursor uses it to decide whether a state may keep
+// waiting for a later sibling that fills the same field (C/query.c:4298). ok is false when
+// the child does not exist.
+func (r NodeReader) CanHaveLaterSiblingsWithThisField(self Node, target uint32) (later, ok bool) {
+	var inline [16]fieldLevel
+	levels := inline[:0]
+	cur := self
+	for {
+		it := r.iterate(cur)
+		var child Node
+		index := uint32(0)
+		descended := false
+		for it.next(&child) {
+			if r.relevant(&child, true) {
+				if index == target {
+					levels = append(levels, fieldLevel{it.prod, int(it.structural) - 1, r.S.extra(child.H)})
+					return r.laterFromLevels(levels), true
+				}
+				index++
+				continue
+			}
+			gc := r.relevantCount(&child, true)
+			if gi := target - index; gi < gc {
+				levels = append(levels, fieldLevel{it.prod, int(it.structural) - 1, r.S.extra(child.H)})
+				cur, target, descended = child, gi, true
+				break
+			}
+			index += gc
+		}
+		if !descended {
+			return false, false
+		}
+	}
+}
+
+// laterFromLevels runs C/tree_cursor.c:506-621 over the levels, child first.
+func (r NodeReader) laterFromLevels(levels []fieldLevel) bool {
+	var field uint16
+	for i := len(levels) - 1; i >= 0; i-- {
+		if r.laterAtLevel(levels[i], &field) {
+			return true
+		}
+	}
+	return false
+}
+
+func (r NodeReader) laterAtLevel(lv fieldLevel, field *uint16) bool {
+	if lv.extra {
+		return false
+	}
+	if *field == 0 {
+		*field = r.ownField(lv.prod, lv.idx)
+	}
+	t := r.T
+	if *field == 0 || int(lv.prod) >= len(t.FieldSlices) {
+		return false
+	}
+	sl := t.FieldSlices[lv.prod]
+	end := int(sl[0]) + int(sl[1])
+	if end > len(t.FieldEntries) {
+		return false
+	}
+	for _, e := range t.FieldEntries[sl[0]:end] {
+		if e.FieldID == *field && int(e.ChildIndex) > lv.idx {
+			return true
+		}
+	}
+	return false
+}
+
+// VisitFieldStops visits visible children for which C/tree_cursor.c:506-621
+// gives a field and no later sibling with that field. It walks the raw child
+// lists once so materialization can preserve the answer after flattening.
+func (r NodeReader) VisitFieldStops(self Node, ledger *Ledger, visit func(uint32) bool) bool {
+	type frame struct {
+		it    childIter
+		level fieldLevel // this hidden node's entry in its parent's child list
+	}
+	var inline [16]frame
+	frames := append(inline[:0], frame{it: r.iterate(self)})
+	var i uint32
+	for len(frames) > 0 {
+		top := &frames[len(frames)-1]
+		var child Node
+		if !top.it.next(&child) {
+			frames = frames[:len(frames)-1]
+			continue
+		}
+		level := fieldLevel{top.it.prod, int(top.it.structural) - 1, r.S.extra(child.H)}
+		if r.relevant(&child, true) {
+			var field uint16
+			later := r.laterAtLevel(level, &field)
+			for j := len(frames) - 1; j > 0 && !later; j-- {
+				later = r.laterAtLevel(frames[j].level, &field)
+			}
+			if field != 0 && !later && !visit(i) {
+				return false
+			}
+			i++
+		} else if r.relevantCount(&child, true) > 0 {
+			var ok bool
+			frames, ok = Push(ledger, frames, frame{it: r.iterate(child), level: level})
+			if !ok {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // Child is C ts_node_child (C/node.c:593): the child at index i among the visible children.
 func (r NodeReader) Child(n Node, i uint32) (Node, bool) { return r.child(n, i, true) }
 
