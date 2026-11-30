@@ -309,6 +309,7 @@ func flattenLexStates(states []LexDFAState) ([]lexState, []LexTrans) {
 		if !contiguous && n > 0 {
 			pool = append(pool, st.Trans...)
 		}
+		wf, ws0, ws1 := computeLexWideSelfLoop(int32(i), st)
 		out[i] = lexState{
 			transStart:     off,
 			transLen:       n,
@@ -317,6 +318,9 @@ func flattenLexStates(states []LexDFAState) ([]lexState, []LexTrans) {
 			acceptToken:    st.AcceptToken,
 			acceptPriority: st.AcceptPriority,
 			flags:          fl,
+			wideFlags:      wf,
+			wideStop0:      ws0,
+			wideStop1:      ws1,
 		}
 		off += n
 	}

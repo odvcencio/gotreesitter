@@ -417,3 +417,135 @@ func TestScanMultilineASCIIFastLoopMatchesScalar(t *testing.T) {
 		}
 	}
 }
+
+func TestScanDFA16WideSelfLoopMatchesScalar(t *testing.T) {
+	// Build states exercising 1-stop (NUL + '\n'), 2-stop (NUL + '"' + '\\'),
+	// multiline dead-EOF lookahead (NUL + ')'), non-ASCII stop rejection (0x2028),
+	// and SKIP rejection.
+	states := []LexDFAState{
+		// 0: dispatch
+		{
+			Default: -1, EOF: -1, AcceptEOF: true,
+			Trans: []LexTrans{
+				{Lo: ' ', Hi: ' ', Next: 0, Skip: true},
+				{Lo: '\n', Hi: '\n', Next: 0, Skip: true},
+				{Lo: '#', Hi: '#', Next: 1}, // 1-stop single-line comment: {0, '\n'}
+				{Lo: '"', Hi: '"', Next: 2}, // 2-stop multiline string: {0, '"', '\\'}
+				{Lo: '(', Hi: '(', Next: 4}, // dead-EOF lookahead with prior accept
+				{Lo: '@', Hi: '@', Next: 6}, // non-ASCII stop 0x2028 (must NOT be wide)
+			},
+		},
+		// 1: line comment body — self-loops on 1..0x10FFFF except '\n' (1-stop + NUL)
+		{
+			Default: -1, EOF: -1, AcceptToken: 1,
+			Trans: []LexTrans{
+				{Lo: 1, Hi: '\n' - 1, Next: 1},
+				{Lo: '\n' + 1, Hi: 0x10FFFF, Next: 1},
+			},
+		},
+		// 2: multiline string body — self-loops on 1..0x10FFFF except '"' and '\\' (2-stop + NUL)
+		{
+			Default: -1, EOF: -1,
+			Trans: []LexTrans{
+				{Lo: '"', Hi: '"', Next: 3},
+				{Lo: '\\', Hi: '\\', Next: 3},
+				{Lo: 1, Hi: '"' - 1, Next: 2},
+				{Lo: '"' + 1, Hi: '\\' - 1, Next: 2},
+				{Lo: '\\' + 1, Hi: 0x10FFFF, Next: 2},
+			},
+		},
+		// 3: string close accept
+		{Default: -1, EOF: -1, AcceptToken: 2},
+		// 4: accepts '(' then scans into state 5 (non-accepting, dead-EOF) looking for ')'
+		{
+			Default: -1, EOF: -1, AcceptToken: 3,
+			Trans: []LexTrans{
+				{Lo: 1, Hi: ')' - 1, Next: 5},
+				{Lo: ')' + 1, Hi: 0x10FFFF, Next: 5},
+			},
+		},
+		// 5: non-accepting wide self-loop on 1..0x10FFFF except ')' (dead-EOF)
+		{
+			Default: -1, EOF: -1,
+			Trans: []LexTrans{
+				{Lo: ')', Hi: ')', Next: 3},
+				{Lo: 1, Hi: ')' - 1, Next: 5},
+				{Lo: ')' + 1, Hi: 0x10FFFF, Next: 5},
+			},
+		},
+		// 6: non-ASCII stop at U+2028 (must NOT qualify as wide self-loop)
+		{
+			Default: -1, EOF: -1, AcceptToken: 4,
+			Trans: []LexTrans{
+				{Lo: 1, Hi: 0x2027, Next: 6},
+				{Lo: 0x2029, Hi: 0x10FFFF, Next: 6},
+			},
+		},
+	}
+
+	flatStates, flatTrans := flattenLexStates(states)
+	ascii := BuildLexAscii(states)
+	ascii16 := BuildLexAscii16(states)
+
+	if flatStates[1].wideFlags&lexWideValid == 0 || flatStates[1].wideFlags&lexWideNLSelf != 0 {
+		t.Fatalf("state 1 wideFlags=%#x stop0=%q, want valid non-NL-self", flatStates[1].wideFlags, flatStates[1].wideStop0)
+	}
+	if flatStates[2].wideFlags&lexWideValid == 0 || flatStates[2].wideFlags&lexWideNLSelf == 0 ||
+		flatStates[2].wideFlags&(lexWideStop0|lexWideStop1|lexWideNul) != (lexWideStop0|lexWideStop1|lexWideNul) {
+		t.Fatalf("state 2 wideFlags=%#x stops=(%q,%q), want 2-stop+NUL+NLSelf", flatStates[2].wideFlags, flatStates[2].wideStop0, flatStates[2].wideStop1)
+	}
+	if flatStates[5].wideFlags&(lexWideValid|lexWideDeadEOF|lexWideNLSelf) != (lexWideValid | lexWideDeadEOF | lexWideNLSelf) {
+		t.Fatalf("state 5 wideFlags=%#x, want valid+DeadEOF+NLSelf", flatStates[5].wideFlags)
+	}
+	if flatStates[6].wideFlags&lexWideValid != 0 {
+		t.Fatalf("state 6 with U+2028 stop wrongly marked wide: %#x", flatStates[6].wideFlags)
+	}
+
+	longASCII := make([]byte, 5000)
+	for i := range longASCII {
+		longASCII[i] = 'a' + byte(i%26)
+		if i%97 == 0 {
+			longASCII[i] = '\n'
+		}
+	}
+
+	inputs := []string{
+		"",
+		"#",
+		"# comment without newline",
+		"# comment with UTF-8 \xc3\xa9 \xf0\x9f\x98\x80 and invalid \x80\xc2\n",
+		"# comment with embedded\x00nul\n",
+		"\"hello\nworld\n\xc3\xa9\n\xff\" \"escaped\\",
+		"\"\xc2\"",
+		"\"unterminated\nline2\nno-newline",
+		"\"unterminated\x00with-nul",
+		"(unclosed\nmultiline\n" + string(longASCII),
+		"(closed\nmultiline\n" + string(longASCII) + ")",
+		"\"" + string(longASCII) + "\"",
+		"@abc\xe2\x80\xa8def",
+		"#" + string(longASCII[:300]),
+	}
+	for _, s := range inputs {
+		src := []byte(s)
+		pos, row, col := 0, uint32(0), uint32(0)
+		for steps := 0; steps < 64; steps++ {
+			var tokScalar, tokAscii, tok16 Token
+			var failScalar, failAscii, fail16 [2]Length
+			okScalar := scanDFA(states, nil, src, 0, pos, row, col, &tokScalar, &failScalar)
+			okAscii := scanDFA(states, ascii, src, 0, pos, row, col, &tokAscii, &failAscii)
+			ok16 := scanDFA16(flatStates, flatTrans, ascii16, src, 0, pos, row, col, &tok16, &fail16)
+			if okAscii != okScalar || tokAscii != tokScalar || failAscii != failScalar {
+				t.Fatalf("input len=%d pos=%d: ascii (%v %+v %+v) != scalar (%v %+v %+v)",
+					len(s), pos, okAscii, tokAscii, failAscii, okScalar, tokScalar, failScalar)
+			}
+			if ok16 != okScalar || tok16 != tokScalar || fail16 != failScalar {
+				t.Fatalf("input len=%d pos=%d: ascii16 (%v %+v %+v) != scalar (%v %+v %+v)",
+					len(s), pos, ok16, tok16, fail16, okScalar, tokScalar, failScalar)
+			}
+			if !okScalar || tokScalar.Symbol == 0 || int(tokScalar.EndByte) <= pos {
+				break
+			}
+			pos, row, col = int(tokScalar.EndByte), tokScalar.EndRow, tokScalar.EndCol
+		}
+	}
+}
