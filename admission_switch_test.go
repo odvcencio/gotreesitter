@@ -562,14 +562,10 @@ func TestAdmissionCandidateMemoryBudgetContractPreserved(t *testing.T) {
 			big.Len(), minBudgetSourceBytes, routed, fallback, gts.AdmissionCandidateLastFallbackReason())
 	}
 
-	// With a low budget, a pathological large source still stops at
-	// ParseStopMemoryBudget: the candidate route attempts it, the scheduler's
-	// storage-based stop-control poll trips before completion (an engine
-	// decline, not a never-attempted eligibility decline), and production
-	// serves the fallback honoring the identical configured budget. The
-	// decline must also release the compact core's storage before returning,
-	// so production's fallback never runs alongside retained compact storage
-	// (tranche B9 storage-release gate).
+	// With a low budget, a pathological large source stops at
+	// ParseStopMemoryBudget directly on the certified core route without
+	// falling back to legacy, and drops any over-budget core parser rather than
+	// pooling its storage.
 	t.Setenv("GOT_PARSE_MEMORY_BUDGET_MB", "1")
 	gts.ResetParseEnvConfigCacheForTests()
 	defer gts.ResetParseEnvConfigCacheForTests()
@@ -589,11 +585,10 @@ func TestAdmissionCandidateMemoryBudgetContractPreserved(t *testing.T) {
 	}
 	defer hugeTree.Release()
 	if got := hugeTree.ParseStopReason(); got != gts.ParseStopMemoryBudget {
-		t.Fatalf("ParseStopReason() = %q, want %q (production must serve the fallback and honor the budget)",
-			got, gts.ParseStopMemoryBudget)
+		t.Fatalf("ParseStopReason() = %q, want %q", got, gts.ParseStopMemoryBudget)
 	}
-	if routed, fallback := gts.AdmissionCandidateCounters(); routed != 0 || (!compiledOut && fallback != 1) {
-		t.Fatalf("budgeted huge source: routed=%d fallback=%d (want routed=0, fallback=1 unless compiled out)", routed, fallback)
+	if routed, fallback := gts.AdmissionCandidateCounters(); routed != 1 || fallback != 0 || !gts.CcoreTestFromCore(hugeTree) {
+		t.Fatalf("budgeted huge source: routed=%d fallback=%d fromCore=%t (want core-served stop with no fallback)", routed, fallback, gts.CcoreTestFromCore(hugeTree))
 	}
 	// StorageBytes reads 0 after any Reset regardless of retained capacity
 	// (it counts live length, not backing-array size), so it cannot detect a
