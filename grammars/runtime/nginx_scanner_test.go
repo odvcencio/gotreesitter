@@ -7,21 +7,23 @@ import (
 	"testing"
 )
 
-func TestNginxSerializeDeserializeRoundTripWideIndent(t *testing.T) {
+// C stores one byte per indent (C/src/scanner.c:61-73), so an indent above 255
+// loses its high bits. The Go port matches C rather than widening the state.
+func TestNginxSerializeKeepsOneByteLikeC(t *testing.T) {
 	scanner := NginxExternalScanner{}
 	state := scanner.Create().(*nginxScannerState)
 	state.indents = []uint16{0, 128, 300, 1024}
 
 	buf := make([]byte, 64)
 	n := scanner.Serialize(state, buf)
-	if n != 6 {
-		t.Fatalf("Serialize size = %d, want 6", n)
+	if want := []byte{128, 44, 0}; !reflect.DeepEqual(buf[:n], want) {
+		t.Fatalf("Serialize = %v, want %v", buf[:n], want)
 	}
 
 	restored := scanner.Create().(*nginxScannerState)
 	scanner.Deserialize(restored, buf[:n])
-	if !reflect.DeepEqual(restored.indents, state.indents) {
-		t.Fatalf("Deserialize round-trip indents = %v, want %v", restored.indents, state.indents)
+	if want := []uint16{0, 128, 44, 0}; !reflect.DeepEqual(restored.indents, want) {
+		t.Fatalf("Deserialize indents = %v, want %v", restored.indents, want)
 	}
 }
 

@@ -242,7 +242,8 @@ func TestBuiltinRuntimeProfilesStayNarrow(t *testing.T) {
 	// without enabling its broader packed-reduction transaction ordering.
 	// 59 removes the YAML recover_eof entry: it was bound to the earlier YAML
 	// tables, and the shipped yaml-core blob never matched it.
-	if got, want := len(builtinLanguageRuntimeProfiles), 59; got != want {
+	// 61 adds Nginx's packed version order and Nim's full-parse convergence.
+	if got, want := len(builtinLanguageRuntimeProfiles), 61; got != want {
 		t.Fatalf("builtinLanguageRuntimeProfiles has %d entries, want %d", got, want)
 	}
 	lang := &gotreesitter.Language{ExternalScanner: KotlinExternalScanner{}}
@@ -573,23 +574,27 @@ func TestBuiltinCompactPackedGSSVersionOrderProfileRequiresExactBlobIdentity(t *
 	PurgeEmbeddedLanguageCache()
 	t.Cleanup(func() { PurgeEmbeddedLanguageCache() })
 
-	builtin := ErlangLanguage()
-	if !builtin.CompactPackedGSSVersionOrderCertified {
-		t.Fatal("exact Erlang artifact did not receive packed GSS version-order certification")
-	}
+	for _, name := range []string{"erlang", "nginx"} {
+		t.Run(name, func(t *testing.T) {
+			builtin := Language(name + ".bin")
+			if builtin == nil || !builtin.CompactPackedGSSVersionOrderCertified {
+				t.Fatal("shipped artifact did not receive packed GSS version-order certification")
+			}
 
-	custom := &gotreesitter.Language{Name: "erlang"}
-	AttachLanguageSupport("erlang", custom)
-	if custom.CompactPackedGSSVersionOrderCertified {
-		t.Fatal("same-name custom grammar enabled packed GSS version ordering")
-	}
+			custom := &gotreesitter.Language{Name: name}
+			AttachLanguageSupport(name, custom)
+			if custom.CompactPackedGSSVersionOrderCertified {
+				t.Fatal("same-name custom grammar enabled packed GSS version ordering")
+			}
 
-	stale := &gotreesitter.Language{Name: "erlang"}
-	if attachBuiltinLanguageRuntimeProfile("erlang", sha256.Sum256([]byte("stale-erlang-blob")), stale) {
-		t.Fatal("stale Erlang blob attached the runtime profile")
-	}
-	if stale.CompactPackedGSSVersionOrderCertified {
-		t.Fatal("stale Erlang blob enabled packed GSS version ordering")
+			stale := &gotreesitter.Language{Name: name}
+			if attachBuiltinLanguageRuntimeProfile(name, sha256.Sum256([]byte("stale-"+name+"-blob")), stale) {
+				t.Fatal("stale artifact attached the runtime profile")
+			}
+			if stale.CompactPackedGSSVersionOrderCertified {
+				t.Fatal("stale artifact enabled packed GSS version ordering")
+			}
+		})
 	}
 }
 
@@ -1295,9 +1300,8 @@ func TestBuiltinCSharpRetryProfileRequiresCertifiedBlob(t *testing.T) {
 	}
 }
 
-// TestBuiltinLegacyMergeAdmissionProfilesRequireExactBlobIdentity pins the
-// Q0 per-language merge admission entries (#1311). Each grant attaches only
-// to its measured grammar artifact.
+// TestBuiltinLegacyMergeAdmissionProfilesRequireExactBlobIdentity checks that
+// legacy merge profiles attach only to their measured grammar artifacts.
 func TestBuiltinLegacyMergeAdmissionProfilesRequireExactBlobIdentity(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -1308,6 +1312,7 @@ func TestBuiltinLegacyMergeAdmissionProfilesRequireExactBlobIdentity(t *testing.
 		{name: "php", policy: gotreesitter.LegacyMergeAdmitMixedRepresentation, convergence: true},
 		{name: "markdown", convergence: true},
 		{name: "kconfig", convergence: true},
+		{name: "nim", convergence: true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
