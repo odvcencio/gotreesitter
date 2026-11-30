@@ -31,7 +31,7 @@ Verify freshness with `go run ./cmd/grammardashboard -check`, regenerate with
 | Mode `Scanner` | 59 | 57.3% |
 | Mode `Ranges` | 85 | 82.5% |
 | Mode `Forest` | 4 | 3.9% |
-| Mode `ErrReuse` | 82 | 79.6% |
+| Mode `ErrReuse` | 83 | 80.6% |
 | Shortcut `default` | 45 | 43.7% |
 | Shortcut `ordinary` | 55 | 53.4% |
 | Shortcut `token-stable` | 3 | 2.9% |
@@ -148,7 +148,7 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `hyprlang` | tail | mirror | legacy | - | - | - | - | stale: ABI,CREC,EOFACC | `ae46230c968f` |
 | `ini` | top-100 (#53) | mirror | ccore | Fresh, Recover, Incr, Ranges | default | - | 22/4/0 | stale: ABI,CREC,EOFACC | `889b7add01c9` |
 | `janet` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | stale: ABI,CREC,ELS,EOFACC | `7cd2bdbc4df5` |
-| `java` | top-50 (#5) | T1 mirror | ccore | Fresh, Recover, Incr | ordinary | table-v1 | 23/3/0 | stale: ABI,CREC,EOFACC | `530c7257b13e` |
+| `java` | top-50 (#5) | T1 mirror | ccore | Fresh, Recover, Incr, ErrReuse | ordinary | table-v1 | 23/3/0 | stale: ABI,CREC,EOFACC | `530c7257b13e` |
 | `javascript` | top-50 (#3) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, Forest, ErrReuse | default | - | 23/3/0 | stale: ABI,CREC,ELS,EOFACC,RW,SUPT | `6706f93890f2` |
 | `jinja2` | top-100 (#84) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 17/3/6 | fresh | `2c0957369dc1` |
 | `jq` | tail | mirror | legacy | - | - | - | - | stale: ABI,CPOL,CREC,EOFACC | `da99dda1ffe8` |
