@@ -51,7 +51,7 @@ const (
 	l2TS2GoEnv = "TABLEBUILD_TS2GO"
 )
 
-var l2Grammars = []string{"json", "go"}
+var l2Grammars = []string{"json", "go", "swift"}
 
 // l2Build is the raw table build of one grammar and what L2 derives from it.
 type l2Build struct {
@@ -110,7 +110,7 @@ func (b *l2Build) records() []string {
 	l := b.layout
 	var out []string
 	for i, name := range l.SymbolNames {
-		out = append(out, l2Line("L2", "symbol", strconv.Itoa(i), strconv.Quote(name)))
+		out = append(out, l2Line("L2", "symbol", strconv.Itoa(i), strconv.Quote(AtRestSymbolName(name))))
 	}
 	out = append(out, l2Line("L2", "max-alias-sequence-length", strconv.Itoa(l.MaxAliasSequenceLength)))
 	for id := 0; id < l.ProductionIDCount; id++ {

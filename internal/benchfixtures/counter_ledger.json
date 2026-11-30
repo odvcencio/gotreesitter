@@ -11088,7 +11088,38 @@
       "fixture_sha256": "d2d93b53efb2a837b3d103c01be947178863cbe5af5e872171ee1dbca0b47433",
       "session_sha256": "10b9b22c75c465c6dcf85f576c8857f16124dceaece446256a91f7ae24caad91",
       "route": "candidate",
-      "decline_reason": "compact route error: parser-core fresh-full runner did not accept EOF"
+      "full": {
+        "tokens": 125,
+        "new_nodes": 309,
+        "max_live_versions": 1,
+        "multi_version_token_share_ppm": 0,
+        "reused_bytes": 0,
+        "block_splices": 0,
+        "stop_reason": "accepted",
+        "root_end": 2058,
+        "input_bytes": 2058,
+        "has_error": false
+      },
+      "edits": [
+        {
+          "step": 1,
+          "kind": "insert",
+          "route": "legacy_fallback",
+          "decline_reason": "candidate_incremental_not_routed",
+          "counters": {
+            "tokens": 28,
+            "new_nodes": 43,
+            "max_live_versions": 1,
+            "multi_version_token_share_ppm": 0,
+            "reused_bytes": 990,
+            "block_splices": 7,
+            "stop_reason": "accepted",
+            "root_end": 2059,
+            "input_bytes": 2059,
+            "has_error": false
+          }
+        }
+      ]
     },
     {
       "language": "swift",
@@ -11097,8 +11128,8 @@
       "session_sha256": "10b9b22c75c465c6dcf85f576c8857f16124dceaece446256a91f7ae24caad91",
       "route": "default",
       "full": {
-        "tokens": 127,
-        "new_nodes": 276,
+        "tokens": 125,
+        "new_nodes": 1,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -11114,11 +11145,11 @@
           "kind": "insert",
           "route": "default",
           "counters": {
-            "tokens": 127,
-            "new_nodes": 295,
+            "tokens": 8,
+            "new_nodes": 1,
             "max_live_versions": 1,
             "multi_version_token_share_ppm": 0,
-            "reused_bytes": 0,
+            "reused_bytes": 1895,
             "block_splices": 0,
             "stop_reason": "accepted",
             "root_end": 2059,

@@ -11,35 +11,35 @@ Verify freshness with `go run ./cmd/grammardashboard -check`, regenerate with
 
 | Measure | Value | Share | Source |
 | --- | --- | --- | --- |
-| Certified grammars (`internal/ccore`) | 97 / 206 | 47.1% | [`testdata/ccore_certificates.json`](../testdata/ccore_certificates.json) |
-| Certified v1 top-50 | 49 / 50 | 98.0% | [`grammars/update_tier1_top50.txt`](../grammars/update_tier1_top50.txt) + [v1-design.md](v1-design.md#top-50-membership) |
-| Certified top-100 (minor-release cohort) | 73 / 100 | 73.0% | [roadmap.md](roadmap.md#the-top-100-for-the-next-minor-release) |
+| Certified grammars (`internal/ccore`) | 98 / 206 | 47.6% | [`testdata/ccore_certificates.json`](../testdata/ccore_certificates.json) |
+| Certified v1 top-50 | 50 / 50 | 100.0% | [`grammars/update_tier1_top50.txt`](../grammars/update_tier1_top50.txt) + [v1-design.md](v1-design.md#top-50-membership) |
+| Certified top-100 (minor-release cohort) | 74 / 100 | 74.0% | [roadmap.md](roadmap.md#the-top-100-for-the-next-minor-release) |
 | Certified long-tail (101–206) | 24 / 106 | 22.6% | `grammars/grammar_blobs/*.bin` |
-| Certified Tier 1 ownership set | 29 / 30 | 96.7% | [`grammars/grammar_ownership.go`](../grammars/grammar_ownership.go) |
-| Legacy-only grammars | 109 / 206 | 52.9% | uncertified blobs |
+| Certified Tier 1 ownership set | 30 / 30 | 100.0% | [`grammars/grammar_ownership.go`](../grammars/grammar_ownership.go) |
+| Legacy-only grammars | 108 / 206 | 52.4% | uncertified blobs |
 | Blob freshness | 25 fresh ts2go, 4 own, 177 stale | 14.1% not stale | [`cmd/ts2go/testdata/blob_freshness_allowlist.txt`](../cmd/ts2go/testdata/blob_freshness_allowlist.txt) |
 | Ownership custody | 4 own, 0 lead, 202 mirror | 30 Tier 1 | [`grammars/grammar_ownership.go`](../grammars/grammar_ownership.go) |
-| Certified route reachability (26 entry points) | 1483 core, 933 legacy, 106 skip | 58.8% core | [`roottest/admission/testdata/route_reachability.golden`](../roottest/admission/testdata/route_reachability.golden) |
+| Certified route reachability (26 entry points) | 1501 core, 941 legacy, 106 skip | 58.9% core | [`roottest/admission/testdata/route_reachability.golden`](../roottest/admission/testdata/route_reachability.golden) |
 
 ## Certified modes, shortcuts, and providers
 
 | Capability | Certified grammars | Share of certified |
 | --- | --- | --- |
-| Mode `Fresh` | 97 | 100.0% |
-| Mode `Recover` | 97 | 100.0% |
-| Mode `Incr` | 97 | 100.0% |
-| Mode `Scanner` | 54 | 55.7% |
-| Mode `Ranges` | 5 | 5.2% |
+| Mode `Fresh` | 98 | 100.0% |
+| Mode `Recover` | 98 | 100.0% |
+| Mode `Incr` | 98 | 100.0% |
+| Mode `Scanner` | 55 | 56.1% |
+| Mode `Ranges` | 6 | 6.1% |
 | Mode `Forest` | 3 | 3.1% |
 | Mode `ErrReuse` | 8 | 8.2% |
-| Shortcut `default` | 64 | 66.0% |
-| Shortcut `ordinary` | 31 | 32.0% |
-| Shortcut `token-stable` | 2 | 2.1% |
+| Shortcut `default` | 64 | 65.3% |
+| Shortcut `ordinary` | 32 | 32.7% |
+| Shortcut `token-stable` | 2 | 2.0% |
 | Provider `table-v1` | 3 | 3.1% |
 
 ## Uncertified cohort backlog
 
-- **v1 top-50 remaining (1):** `swift`
+- **v1 top-50 remaining (0):** none
 - **Top-100 positions 51–100 remaining (26):** `json5`, `d`, `awk`, `elm`, `markdown_inline`, `jsdoc`, `regex`, `comment`, `fsharp`, `cuda`, `hlsl`, `wgsl`, `vhdl`, `cobol`, `crystal`, `purescript`, `luau`, `gdscript`, `astro`, `angular`, `heex`, `fish`, `gitignore`, `starlark`, `bicep`, `csv`
 
 ## All 206 grammars
@@ -225,7 +225,7 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `ssh_config` | tail | mirror | ccore | Fresh, Recover, Incr | default | - | 16/10/0 | stale: ABI,CREC,EOFACC,NTAM | `ed2aabd2cdfd` |
 | `starlark` | top-100 (#96) | mirror | legacy | - | - | - | - | stale: ABI,CREC,ELS,EOFACC,NTAM,STRUCT | `354d75997fe7` |
 | `svelte` | top-50 (#26) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 18/8/0 | stale: ABI,CPOL,CREC,ELS,EOFACC,NTAM | `f0b065092fb9` |
-| `swift` | top-50 (#18) | T1 own | legacy | - | - | - | - | own | `33fd9742ec90` |
+| `swift` | top-50 (#18) | T1 own | ccore | Fresh, Recover, Incr, Scanner, Ranges | ordinary | - | 18/8/0 | own | `6e87f5f5f3b9` |
 | `tablegen` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner | default | - | 16/10/0 | stale: ABI,CREC,ELS,EOFACC | `67444eaee648` |
 | `tcl` | tail | mirror | legacy | - | - | - | - | stale: ABI,CREC,ELS,EOFACC | `4c331e388600` |
 | `teal` | tail | mirror | legacy | - | - | - | - | stale: ABI,CREC,ELS,EOFACC | `b65de455d8a1` |

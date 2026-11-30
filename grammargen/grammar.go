@@ -70,6 +70,7 @@ type Grammar struct {
 	Inline                                     []string
 	Word                                       string
 	ReservedWordSets                           []ReservedWordSet
+	EmptyReserved                              bool // grammar.json holds an empty "reserved" object; ExportGrammarJSON writes it back
 	Supertypes                                 []string
 	Tests                                      []TestCase    // embedded test cases
 	EffectiveProductionMetadata                bool          // Intern effective aliases and inherited fields by first completed LR item.
@@ -342,6 +343,7 @@ func ExtendGrammar(name string, base *Grammar, customize func(g *Grammar)) *Gram
 		Inline:                             make([]string, len(base.Inline)),
 		Word:                               base.Word,
 		ReservedWordSets:                   cloneReservedWordSets(base.ReservedWordSets),
+		EmptyReserved:                      base.EmptyReserved,
 		Supertypes:                         make([]string, len(base.Supertypes)),
 		Tests:                              make([]TestCase, len(base.Tests)),
 		EffectiveProductionMetadata:        base.EffectiveProductionMetadata,

@@ -8,6 +8,7 @@ import (
 
 	gts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/odvcencio/gotreesitter/internal/frozenswift"
 )
 
 const versionLexerProductionSource = "a<(A<#/x/#)"
@@ -18,11 +19,8 @@ const versionLexerProductionSource = "a<(A<#/x/#)"
 // their own cursors. One lineage then shifts '#' and reaches EOF acceptance.
 func TestDiagnosticParserCoreVersionLexerProductionActivation(t *testing.T) {
 	t.Cleanup(func() { grammars.PurgeEmbeddedLanguageCache() })
-	entry := grammars.DetectLanguageByName("swift")
-	if entry == nil || entry.Language() == nil {
-		t.Fatal("swift grammar is unavailable")
-	}
-	lang := entry.Language()
+	// The compact scheduler is tested on the frozen artifact: the shipped blob is served by the certified core.
+	lang := frozenswift.Language()
 	// Resolve by name, not by number: a grammar bump renumbers concrete
 	// symbol IDs whenever it adds internal grammar symbols ahead of these in
 	// the table, even for tokens this test does not otherwise touch.
