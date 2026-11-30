@@ -4997,14 +4997,15 @@ func gradSafetyStatus(failed, na int) string {
 }
 
 // gradSafetyNeedsScannerFallback reports whether scanner-panics should retry
-// with testdata/graduation_scanner_inputs/<language>. It triggers whenever the
-// present engine never reached the external scanner on the default sample
-// (whether the core also missed it, like Racket, or only the core reached it
-// during error recovery on a non-language sample, like Doxygen). If the
-// present engine reached the scanner and the core did not, fallback is not
-// used so a core bug that skips scanning still reports na.
+// with testdata/graduation_scanner_inputs/<language>. It triggers whenever
+// either route never reached the external scanner on the default sample
+// (Racket misses on both; Doxygen misses in the present engine on its C++
+// fixture; Move has no block comment in its default sample so the core parses
+// it cleanly without scanning). Fallback only runs when a checked-in scanner
+// fixture exists for the language, so a core bug on any other grammar still
+// reports na.
 func gradSafetyNeedsScannerFallback(routeCalls, presentCalls int32) bool {
-	return presentCalls == 0
+	return routeCalls == 0 || presentCalls == 0
 }
 
 func TestGraduationSafetyNeedsScannerFallback(t *testing.T) {
@@ -5016,7 +5017,7 @@ func TestGraduationSafetyNeedsScannerFallback(t *testing.T) {
 	}{
 		{"neither path reached scanner", 0, 0, true},
 		{"core reached scanner during recovery, present did not", 1, 0, true},
-		{"present reached scanner, core missed it", 0, 1, false},
+		{"present reached scanner, core did not", 0, 1, true},
 		{"both paths reached scanner", 1, 1, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -5453,9 +5454,10 @@ func TestGraduationSafety(t *testing.T) {
 		inputName := name
 		routed, routeCalls, declines := outcome(true, small)
 		present, presentCalls, _ := outcome(false, small)
-		// Some samples never reach the scanner in the present engine (Racket's
+		// Some samples never reach the scanner on one or both routes (Racket's
 		// has no here-string; Doxygen's r4 fixture is a C++ header where only
-		// the core reaches the scanner during error recovery). An input under
+		// the core reaches it; Move's has no block comment so the core parses
+		// it cleanly without scanning). An input under
 		// testdata/graduation_scanner_inputs then gives the check a text that
 		// exercises both paths.
 		if gradSafetyNeedsScannerFallback(routeCalls, presentCalls) {

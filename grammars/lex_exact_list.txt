@@ -130,6 +130,7 @@ nim
 ninja
 nix
 norg
+nushell
 objc
 odin
 org

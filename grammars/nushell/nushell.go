@@ -11,7 +11,7 @@ import (
 )
 
 // BlobSHA256 identifies the packaged grammar artifact.
-const BlobSHA256 = "b1c447d1cef9815c095c60d60a68e788f426e43b3510e6893612fef598dd9f4a"
+const BlobSHA256 = "2bb6128b7becc1249c10b144f204105efd4ec4d496ce8302fa99a8923110aedf"
 
 func init() {
 	grammarruntime.RegisterNushellSupport()

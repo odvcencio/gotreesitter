@@ -197,7 +197,10 @@ func runStatelessScannerCertificationSample(t *testing.T, lang *gts.Language, so
 		t.Fatalf("stateless scanner did not enter useful reuse: %+v", profile)
 	}
 
-	fresh, err := gts.NewParser(lang).Parse(edited)
+	freshParser := gts.NewParser(lang)
+	// Keep the fresh oracle on the same legacy route as parser above.
+	freshParser.SetAdmissionCandidateRoute(false)
+	fresh, err := freshParser.Parse(edited)
 	if err != nil {
 		t.Fatalf("fresh parse: %v", err)
 	}
