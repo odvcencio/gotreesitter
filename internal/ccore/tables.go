@@ -1,7 +1,5 @@
 package ccore
 
-import "unsafe"
-
 // Tables is the language data the core reads. The root adapter builds one per
 // language (ccore_bind.go); lookups are plain slice reads with no interface
 // and no error return. Slices of basic types are shared with the language;
@@ -177,24 +175,25 @@ func (t *Tables) flattenParseTables() {
 	}
 
 	if len(t.SmallLookup) > 0 {
-		var basePtr *SmallPair
+		var base []SmallPair
 		contiguous := true
 		totalPairs := 0
 		for _, pairs := range t.SmallLookup {
 			if len(pairs) == 0 {
 				continue
 			}
-			if basePtr == nil {
-				basePtr = unsafe.SliceData(pairs)
-			} else if unsafe.Pointer(unsafe.SliceData(pairs)) != unsafe.Add(unsafe.Pointer(basePtr), uintptr(totalPairs)*unsafe.Sizeof(SmallPair{})) {
+			if base == nil {
+				base = pairs
+			} else if contiguous && (totalPairs+len(pairs) > cap(base) ||
+				&pairs[0] != &base[:totalPairs+1][totalPairs]) {
 				contiguous = false
 			}
 			totalPairs += len(pairs)
 		}
 		if totalPairs > 0 {
 			var flat []SmallPair
-			if contiguous && basePtr != nil {
-				flat = unsafe.Slice(basePtr, totalPairs)
+			if contiguous && base != nil {
+				flat = base[:totalPairs]
 			} else {
 				flat = make([]SmallPair, 0, totalPairs)
 			}
@@ -268,7 +267,7 @@ func flattenLexStates(states []LexDFAState) ([]lexState, []LexTrans) {
 	if len(states) == 0 {
 		return nil, nil
 	}
-	var basePtr *LexTrans
+	var base []LexTrans
 	contiguous := true
 	totalTrans := 0
 	for i := range states {
@@ -276,9 +275,10 @@ func flattenLexStates(states []LexDFAState) ([]lexState, []LexTrans) {
 		if len(tr) == 0 {
 			continue
 		}
-		if basePtr == nil {
-			basePtr = unsafe.SliceData(tr)
-		} else if unsafe.Pointer(unsafe.SliceData(tr)) != unsafe.Add(unsafe.Pointer(basePtr), uintptr(totalTrans)*unsafe.Sizeof(LexTrans{})) {
+		if base == nil {
+			base = tr
+		} else if contiguous && (totalTrans+len(tr) > cap(base) ||
+			&tr[0] != &base[:totalTrans+1][totalTrans]) {
 			contiguous = false
 		}
 		totalTrans += len(tr)
@@ -286,8 +286,8 @@ func flattenLexStates(states []LexDFAState) ([]lexState, []LexTrans) {
 	out := make([]lexState, len(states))
 	var pool []LexTrans
 	if totalTrans > 0 {
-		if contiguous && basePtr != nil {
-			pool = unsafe.Slice(basePtr, totalTrans)
+		if contiguous && base != nil {
+			pool = base[:totalTrans]
 		} else {
 			pool = make([]LexTrans, 0, totalTrans)
 		}

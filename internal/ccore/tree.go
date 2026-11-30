@@ -380,7 +380,7 @@ func (t *Tree) edit(e Edit, led *Ledger, counted, releasedMeanwhile *bool) {
 		return
 	}
 	if led != nil && cl.shortcut != nil {
-		bytes := int64(len(cl.shortcut.src)) + sizeOf[shortcutMemo]()
+		bytes := cl.shortcut.retainedBytes()
 		c.mu.Unlock()
 		if reason := led.reserveClassified(bytes); reason != reservationOK {
 			panic(ledgerStop{reason: reason})
@@ -488,6 +488,8 @@ func (t *Tree) commitEdit(old, root Handle, ops []op, edit editRange, included *
 				m.base = 0
 			}
 			m.src = nil
+			m.patches = nil
+			m.patchBytes = 0
 		}
 	}
 	switch {

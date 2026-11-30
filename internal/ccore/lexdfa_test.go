@@ -342,3 +342,78 @@ func TestScanBadStartState(t *testing.T) {
 		t.Errorf("fail = %v, want both at byte 1", fail)
 	}
 }
+
+// Multi-line ASCII self-loops (both non-skip tokens and non-accepting SKIP runs)
+// must produce identical Token and fail outputs across scalar scanDFA, ascii
+// scanDFA, and scanDFA16.
+func TestScanMultilineASCIIFastLoopMatchesScalar(t *testing.T) {
+	states := []LexDFAState{
+		// state 0: SKIP whitespace including newlines, accepts EOF, starts word(1) or block(2)
+		{
+			Default: -1, EOF: -1, AcceptEOF: true,
+			Trans: []LexTrans{
+				{Lo: ' ', Hi: ' ', Next: 0, Skip: true},
+				{Lo: '\t', Hi: '\t', Next: 0, Skip: true},
+				{Lo: '\r', Hi: '\r', Next: 0, Skip: true},
+				{Lo: '\n', Hi: '\n', Next: 0, Skip: true},
+				{Lo: 'a', Hi: 'z', Next: 1},
+				{Lo: '"', Hi: '"', Next: 2},
+			},
+		},
+		// state 1: single-line identifier
+		{
+			Default: -1, EOF: -1, AcceptToken: 1,
+			Trans: []LexTrans{{Lo: 'a', Hi: 'z', Next: 1}},
+		},
+		// state 2: multi-line quoted string body (self-loops on ASCII including \n, closes on '"')
+		{
+			Default: -1, EOF: -1,
+			Trans: []LexTrans{
+				{Lo: '"', Hi: '"', Next: 3},
+				{Lo: '\n', Hi: '\n', Next: 2},
+				{Lo: ' ', Hi: '!', Next: 2},
+				{Lo: '#', Hi: '~', Next: 2},
+				{Lo: 0x80, Hi: 0x10FFFF, Next: 2},
+			},
+		},
+		// state 3: closing quote accept
+		{Default: -1, EOF: -1, AcceptToken: 2},
+	}
+	ascii := BuildLexAscii(states)
+	ascii16 := BuildLexAscii16(states)
+	flatStates, flatTrans := flattenLexStates(states)
+
+	inputs := []string{
+		"",
+		"   \n\t  \n\n   ",
+		"\n   abc",
+		"   \n\t  \n  \"hello\nworld\n  foo\n\nbar\"  \n\t  xyz",
+		"\"line1\nline2\n\xc3\xa9\nline4\"",
+		"\"\n\n\n\"",
+		"   \n   \"unterminated\nline2\n",
+		"   \n   !",
+	}
+	for _, s := range inputs {
+		src := []byte(s)
+		pos, row, col := 0, uint32(0), uint32(0)
+		for steps := 0; steps < 64; steps++ {
+			var tokScalar, tokAscii, tok16 Token
+			var failScalar, failAscii, fail16 [2]Length
+			okScalar := scanDFA(states, nil, src, 0, pos, row, col, &tokScalar, &failScalar)
+			okAscii := scanDFA(states, ascii, src, 0, pos, row, col, &tokAscii, &failAscii)
+			ok16 := scanDFA16(flatStates, flatTrans, ascii16, src, 0, pos, row, col, &tok16, &fail16)
+			if okAscii != okScalar || tokAscii != tokScalar || failAscii != failScalar {
+				t.Fatalf("input %q pos=%d: ascii (%v %+v %+v) != scalar (%v %+v %+v)",
+					s, pos, okAscii, tokAscii, failAscii, okScalar, tokScalar, failScalar)
+			}
+			if ok16 != okScalar || tok16 != tokScalar || fail16 != failScalar {
+				t.Fatalf("input %q pos=%d: ascii16 (%v %+v %+v) != scalar (%v %+v %+v)",
+					s, pos, ok16, tok16, fail16, okScalar, tokScalar, failScalar)
+			}
+			if !okScalar || tokScalar.Symbol == 0 || int(tokScalar.EndByte) <= pos {
+				break
+			}
+			pos, row, col = int(tokScalar.EndByte), tokScalar.EndRow, tokScalar.EndCol
+		}
+	}
+}
