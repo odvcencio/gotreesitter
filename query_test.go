@@ -2239,18 +2239,23 @@ func TestMatchChildQuantifierUsesFirstContiguousNamedRun(t *testing.T) {
 		t.Fatalf("parse error: %v", err)
 	}
 
+	// Pinned C 0.27.1 (C/query.c:4345-4357, 4478-4480) emits one match per
+	// contiguous sibling run: ["a", "b"] before the intervening number, then ["c"].
 	matches := q.Execute(tree)
-	if len(matches) != 1 {
-		t.Fatalf("matches: got %d, want 1", len(matches))
+	if len(matches) != 2 {
+		t.Fatalf("matches: got %d, want 2", len(matches))
 	}
 	if len(matches[0].Captures) != 2 {
-		t.Fatalf("captures: got %d, want 2", len(matches[0].Captures))
+		t.Fatalf("match[0] captures: got %d, want 2", len(matches[0].Captures))
 	}
 	if got := matches[0].Captures[0].Node.Text(source); got != "a" {
-		t.Fatalf("capture[0]: got %q, want %q", got, "a")
+		t.Fatalf("match[0] capture[0]: got %q, want %q", got, "a")
 	}
 	if got := matches[0].Captures[1].Node.Text(source); got != "b" {
-		t.Fatalf("capture[1]: got %q, want %q", got, "b")
+		t.Fatalf("match[0] capture[1]: got %q, want %q", got, "b")
+	}
+	if len(matches[1].Captures) != 1 || matches[1].Captures[0].Node.Text(source) != "c" {
+		t.Fatalf("match[1] captures: got %v, want [c]", matches[1].Captures)
 	}
 }
 
@@ -2270,15 +2275,20 @@ func TestMatchChildQuantifierStopsAtAnonymousSiblingAfterRunStarts(t *testing.T)
 		t.Fatalf("parse error: %v", err)
 	}
 
+	// Pinned C 0.27.1 (C/query.c:4323-4338, 4345-4357) terminates each run at
+	// the anonymous "," sibling and emits one single-capture match per run.
 	matches := q.Execute(tree)
-	if len(matches) != 1 {
-		t.Fatalf("matches: got %d, want 1", len(matches))
+	want := []string{"a", "b", "c"}
+	if len(matches) != len(want) {
+		t.Fatalf("matches: got %d, want %d", len(matches), len(want))
 	}
-	if len(matches[0].Captures) != 1 {
-		t.Fatalf("captures: got %d, want 1", len(matches[0].Captures))
-	}
-	if got := matches[0].Captures[0].Node.Text(source); got != "a" {
-		t.Fatalf("capture[0]: got %q, want %q", got, "a")
+	for i, w := range want {
+		if len(matches[i].Captures) != 1 {
+			t.Fatalf("match[%d] captures: got %d, want 1", i, len(matches[i].Captures))
+		}
+		if got := matches[i].Captures[0].Node.Text(source); got != w {
+			t.Fatalf("match[%d] capture[0]: got %q, want %q", i, got, w)
+		}
 	}
 }
 
@@ -3888,7 +3898,9 @@ func TestGroupingMultiSiblingOuterCaptureDoesNotEmitSyntheticRoot(t *testing.T) 
 	for _, capture := range matches[0].Captures {
 		got = append(got, capture.Name+":"+capture.Node.Text(tree.Source()))
 	}
-	want := []string{"id:main"}
+	// Pinned C 0.27.1 (C/query.c:2957-2970) attaches an outer group capture to
+	// the group's starting step (identifier) without emitting a synthetic root.
+	want := []string{"id:main", "pair:main"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("captures: got %v, want %v", got, want)
 	}
@@ -4303,10 +4315,13 @@ func TestAlternationIdenticalStructuredArmsGiveOneMatch(t *testing.T) {
 }
 
 // Different capture names on the same node are different results.
+// Pinned C 0.27.1 (C/query.c:1293-1305) inserts root alternation arms sharing
+// a symbol and pattern index with strict entry->pattern_index < new_entry.pattern_index,
+// so later arms are prepended ahead of earlier arms and emit in reverse arm order.
 func TestAlternationStructuredArmsWithDifferentCapturesStaySeparate(t *testing.T) {
 	stmt := arTree(arStatement, arTree(arType, arLeaf(arIdentifier, "text")))
 	got := alternationResults(t, `[(statement (type (identifier) @a)) (statement (type (identifier) @b))]`, stmt)
-	requireAlternationResults(t, got, []string{"p0[a=text@0]", "p0[b=text@0]"})
+	requireAlternationResults(t, got, []string{"p0[b=text@0]", "p0[a=text@0]"})
 }
 
 func TestQuoteLedGroupIsSiblingSequenceVue(t *testing.T) {
