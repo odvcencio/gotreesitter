@@ -122,6 +122,12 @@ jobs:
           GOWORK=off go test ./cmd/v1layout -count=1
           GOWORK=off go run ./cmd/v1layout -base FETCH_HEAD
 
+      - name: Grammar status dashboard freshness
+        if: matrix.part == 'guards'
+        run: |
+          GOWORK=off go test ./cmd/grammardashboard -count=1
+          GOWORK=off go run ./cmd/grammardashboard -check
+
       - name: Randomized benchmark driver contracts
         if: matrix.part == 'guards'
         run: bash scripts/run_randomized_benchmarks_test.sh
@@ -3025,7 +3031,7 @@ jobs:
             --goflags -p=1 \
             --test-parallel 1 \
             --timeout 20m \
-            --run '^TestCOracleVendoredSources$|^TestCOracleGrammarCompileFlagsMatchRecordedFlags$|^TestIncrementalCReuseEOFInvalidatesHTTPSections$|^TestIncrementalCReuseEOFInvalidatesDartLibrary$|^TestIncrementalCReuseLedgerReadDependencies$|^TestParityFreshParse$|^TestParityIncrementalParse$|^TestParityHasNoErrors$|^TestParityIssue3Repros$|^TestParityGLRCanaryGo$|^TestParityGLRCanarySet$|^TestParityGLRCapPressureTopLanguages$|^TestParityGateCoverageRatchet$|^TestParityHighlight$|^TestOutlineOracleDifferential$|^TestOutlineLuaMatchPredicateUsesSharedCompiler$|^TestHighlightLuaMatchPredicateUsesSharedCompiler$|^TestParityJavaScriptAutomaticSemicolonBeforeTrailingComment$|^TestParityJavaScriptAdjacentBlockCommentsDoNotConsumeFollowingToken$|^TestIncludedRangesGoRootParity$|^TestIncludedRangesGoArmGuardsRootSymbol$|^TestIncludedRangesKotlinRootParity$|^TestDartNextLiveArmProbe$|^TestTsxJsxTextEqualsLockedC$|^TestTsxJsxTextAmpersandLockedC$|^TestTsxJsxTextEntityEditAndUndoLockedC$|^TestJavaScriptJsxTextAmpersandLockedC$|^TestJavaScriptJsxTextEntityEditAndUndoLockedC$|^TestGraduatedTSXContextualArrowMatchesPinnedC$|^TestGeneratedGoCoreSpansMatchPinnedC$|^TestGoOwnedLexerEOFAndConflictsMatchPinnedC$|^TestQueryCorpus$|^TestParityQueryMatchOrderGuard$|^TestParityQuerySemantics$|^TestGradCleanCHandlesChunkBoundaries$'
+            --run '^TestCOracleVendoredSources$|^TestCOracleGrammarCompileFlagsMatchRecordedFlags$|^TestIncrementalCReuseEOFInvalidatesHTTPSections$|^TestIncrementalCReuseEOFInvalidatesDartLibrary$|^TestIncrementalCReuseLedgerReadDependencies$|^TestParityFreshParse$|^TestParityIncrementalParse$|^TestParityHasNoErrors$|^TestParityIssue3Repros$|^TestParityGLRCanaryGo$|^TestParityGLRCanarySet$|^TestParityGLRCapPressureTopLanguages$|^TestParityGateCoverageRatchet$|^TestParityHighlight$|^TestOutlineOracleDifferential$|^TestOutlineLuaMatchPredicateUsesSharedCompiler$|^TestHighlightLuaMatchPredicateUsesSharedCompiler$|^TestParityJavaScriptAutomaticSemicolonBeforeTrailingComment$|^TestParityJavaScriptAdjacentBlockCommentsDoNotConsumeFollowingToken$|^TestIncludedRangesGoRootParity$|^TestIncludedRangesGoArmGuardsRootSymbol$|^TestIncludedRangesKotlinRootParity$|^TestDartNextLiveArmProbe$|^TestTsxJsxTextEqualsLockedC$|^TestTsxJsxTextAmpersandLockedC$|^TestTsxJsxTextEntityEditAndUndoLockedC$|^TestJavaScriptJsxTextAmpersandLockedC$|^TestJavaScriptJsxTextEntityEditAndUndoLockedC$|^TestGraduatedTSXContextualArrowMatchesPinnedC$|^TestGeneratedGoCoreSpansMatchPinnedC$|^TestGoOwnedLexerEOFAndConflictsMatchPinnedC$|^TestQueryCorpus$|^TestParityQueryMatchOrderGuard$|^TestParityQuerySemantics$|^TestParityRecoveryBoard$|^TestParityRecoveryBoardRatchetContract$|^TestGradCleanCHandlesChunkBoundaries$'
 
       - name: JavaScript and TypeScript contextual lookahead against locked C
         if: matrix.shard == 'smoke'
