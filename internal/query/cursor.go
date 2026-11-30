@@ -1217,8 +1217,6 @@ func (c *Cursor) NextCapture() (NodeMatch, uint32, bool) {
 			c.firstInProgressCapture(true)
 
 		hasFinished := false
-		firstFinishedByte := firstUnfinishedByte
-		firstFinishedPat := firstUnfinishedPat
 
 		for len(c.finishedStates) > 0 {
 			state := &c.finishedStates[0]
@@ -1242,11 +1240,9 @@ func (c *Cursor) NextCapture() (NodeMatch, uint32, bool) {
 			}
 
 			nodeStartByte := c.treeCursor.nodeStartByte(node)
-			if nodeStartByte < firstFinishedByte ||
-				(nodeStartByte == firstFinishedByte && uint32(state.patternIndex) < firstFinishedPat) {
+			if nodeStartByte < firstUnfinishedByte ||
+				(nodeStartByte == firstUnfinishedByte && uint32(state.patternIndex) < firstUnfinishedPat) {
 				hasFinished = true
-				firstFinishedByte = nodeStartByte
-				firstFinishedPat = uint32(state.patternIndex)
 			}
 			break
 		}
