@@ -218,6 +218,10 @@ func ImportGrammarJSON(data []byte) (*Grammar, error) {
 		})
 	}
 
+	// A present but empty "reserved" object is kept, so that an export gives
+	// the text back (generators since v0.25 write it).
+	g.EmptyReserved = raw.Reserved != nil && len(raw.reservedOrder) == 0
+
 	// Import supertypes.
 	g.Supertypes = raw.Supertypes
 

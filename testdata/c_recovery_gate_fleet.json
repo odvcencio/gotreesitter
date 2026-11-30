@@ -1422,7 +1422,7 @@
       "capable": true,
       "default": true,
       "reason": "",
-      "external_lex_state_rows": 96,
+      "external_lex_state_rows": 185,
       "external_lex_states_sidecar": false
     },
     {

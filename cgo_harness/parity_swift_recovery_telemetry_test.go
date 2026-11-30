@@ -43,16 +43,19 @@ func TestB16SwiftRecoveryTelemetryCOracle(t *testing.T) {
 		path         string
 		wantHasError bool
 	}{
+		// tree-sitter-swift 0.7.4 parses the #576 `unsafe` witnesses, so the
+		// error witnesses are the corpus files that still carry a tracked
+		// error in C and in Go (#574, #575).
 		{
-			name:         "swift-586-floating-point",
-			issue:        "#586/#576",
-			path:         filepath.Join("..", "grammars", "testdata", "swift_corpus", "stdlib_FloatingPointToString.swift"),
+			name:         "swift-574-ascii",
+			issue:        "#574",
+			path:         filepath.Join("..", "grammars", "testdata", "swift_corpus", "stdlib_ASCII.swift"),
 			wantHasError: true,
 		},
 		{
-			name:         "swift-576-collection-algorithms",
-			issue:        "#576",
-			path:         filepath.Join("..", "grammars", "testdata", "swift_corpus", "stdlib_CollectionAlgorithms.swift"),
+			name:         "swift-575-collection",
+			issue:        "#575",
+			path:         filepath.Join("..", "grammars", "testdata", "swift_corpus", "stdlib_Collection.swift"),
 			wantHasError: true,
 		},
 		{
@@ -77,6 +80,8 @@ func TestB16SwiftRecoveryTelemetryCOracle(t *testing.T) {
 
 			goLang := grammars.SwiftLanguage()
 			goParser := gotreesitter.NewParser(goLang)
+			// The telemetry belongs to the existing engine; the certified core serves Swift by default.
+			goParser.SetAdmissionCandidateRoute(false)
 			goTree, parseErr := goParser.Parse(source)
 			if parseErr != nil {
 				t.Fatalf("parse Swift witness with Go: %v", parseErr)
@@ -117,7 +122,8 @@ func TestB16SwiftRecoveryTelemetryCOracle(t *testing.T) {
 				goTree.Release()
 				t.Fatalf("root span = Go:%d..%d C:%d..%d, want 0..%d", goRoot.StartByte(), goRoot.EndByte(), cRoot.StartByte(), cRoot.EndByte(), len(source))
 			}
-			if !goStats.Enabled || !goStats.Completed {
+			// A clean first pass does not start the recovery telemetry.
+			if witness.wantHasError && (!goStats.Enabled || !goStats.Completed) {
 				cTree.Close()
 				goTree.Release()
 				t.Fatalf("telemetry status = enabled:%v completed:%v, want enabled and completed", goStats.Enabled, goStats.Completed)
