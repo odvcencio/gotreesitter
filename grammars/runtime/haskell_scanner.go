@@ -11,9 +11,9 @@ package grammarruntime
 
 import (
 	"encoding/binary"
-	"unicode"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 // ---------------------------------------------------------------------------
@@ -213,6 +213,18 @@ var hsExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(hsExternalScannerSpec)
+	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls) on
+	// the safe-state runs, with 0 differences. The pinned C scanner reads its saved
+	// state without checking the length (src/scanner.c:3434-3460). The core uses
+	// that scanner's state format. Legacy rollback uses the compact format.
+	scanmode.RegisterScanner(HaskellExternalScanner{}, (*hsState)(nil), true, func(v any) (any, []byte, bool) {
+		s := v.(HaskellExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(HaskellExternalScanner), right.(HaskellExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
 // ---------------------------------------------------------------------------
@@ -357,6 +369,7 @@ type hsLookahead struct {
 }
 
 type hsState struct {
+	scanmode.Flag
 	contexts  []hsContext
 	newline   hsNewline
 	lookahead hsLookahead
@@ -397,48 +410,41 @@ func (env *hsEnv) newlineInit() bool {
 // Unicode character classification -- Haskell spec compatible
 // ---------------------------------------------------------------------------
 
-// hsIsIdentifierChar: Unicode letters, digits, underscore, single quote.
-// Haskell allows a superset of Unicode ID chars in identifiers.
-func hsIsIdentifierChar(c rune) bool {
-	return unicode.IsLetter(c) || unicode.IsDigit(c) || unicode.Is(unicode.Nd, c) ||
-		c == '_' || c == '\''
-}
+// The classification predicates use the tables generated from the pinned C
+// scanner's src/unicode.h (haskell_unicode_tables.go), not Go's unicode package:
+// the two differ in Unicode version and in category choice.
 
-// hsIsVaridStartChar: lowercase letters and underscore-like characters.
-func hsIsVaridStartChar(c rune) bool {
-	return c == '_' || (unicode.IsLetter(c) && unicode.IsLower(c))
-}
-
-// hsIsConidStartChar: uppercase letters (and titlecase).
-func hsIsConidStartChar(c rune) bool {
-	return unicode.IsLetter(c) && (unicode.IsUpper(c) || unicode.IsTitle(c))
-}
-
-// hsIsSymopChar: symbolic operator characters per Haskell spec.
-func hsIsSymopChar(c rune) bool {
-	if c < 128 {
-		switch c {
-		case '!', '#', '$', '%', '&', '*', '+', '.', '/', '<', '=', '>', '?', '@', '\\', '^', '|', '-', '~', ':':
-			return true
+// hsInRanges reports whether c lies in one of the sorted, disjoint ranges.
+func hsInRanges(rs []hsRange, c rune) bool {
+	lo, hi := 0, len(rs)
+	for lo < hi {
+		m := int(uint(lo+hi) >> 1)
+		switch {
+		case c < rs[m].lo:
+			hi = m
+		case c > rs[m].hi:
+			lo = m + 1
 		default:
-			return false
+			return true
 		}
 	}
-	// Unicode symbol/punctuation classes
-	return unicode.IsSymbol(c) || unicode.Is(unicode.Pc, c) || unicode.Is(unicode.Pd, c) ||
-		unicode.Is(unicode.Po, c) || unicode.Is(unicode.Pi, c) || unicode.Is(unicode.Pf, c)
+	return false
 }
 
-// hsIsSpaceChar: Unicode space characters excluding newlines (horizontal space).
-func hsIsSpaceChar(c rune) bool {
-	if c == ' ' || c == '\t' {
-		return true
-	}
-	if c == '\n' || c == '\r' || c == '\f' {
-		return false
-	}
-	return unicode.Is(unicode.Zs, c)
-}
+// hsIsIdentifierChar ports C unicode.h:886 is_identifier_char.
+func hsIsIdentifierChar(c rune) bool { return hsInRanges(hsIdentifierRanges, c) }
+
+// hsIsVaridStartChar ports C unicode.h:1769 is_varid_start_char.
+func hsIsVaridStartChar(c rune) bool { return hsInRanges(hsVaridStartRanges, c) }
+
+// hsIsConidStartChar ports C unicode.h:1993 is_conid_start_char.
+func hsIsConidStartChar(c rune) bool { return hsInRanges(hsConidStartRanges, c) }
+
+// hsIsSymopChar ports C unicode.h:2401 is_symop_char.
+func hsIsSymopChar(c rune) bool { return hsInRanges(hsSymopRanges, c) }
+
+// hsIsSpaceChar ports C unicode.h:2500 is_space_char.
+func hsIsSpaceChar(c rune) bool { return hsInRanges(hsSpaceRanges, c) }
 
 func hsIsNewline(c rune) bool {
 	return c == '\n' || c == '\r' || c == '\f'
@@ -485,16 +491,18 @@ func hsTokenEnd(c rune) bool {
 // Lexer interaction
 // ---------------------------------------------------------------------------
 
+// isEof ports C lexer->eof (scanner.c:628). It tells the end of input from a NUL byte.
 func (env *hsEnv) isEof() bool {
-	return env.lexer.Lookahead() == 0
+	return scanmode.AtEOF(env.lexer)
 }
 
 func (env *hsEnv) notEof() bool {
 	return !env.isEof()
 }
 
+// peek is C's lexer->lookahead (scanner.c:71): -1 (TS_DECODE_ERROR) for a byte that is not valid UTF-8.
 func (env *hsEnv) peek() rune {
-	return env.lexer.Lookahead()
+	return rune(scanmode.CLookahead(env.lexer))
 }
 
 func (env *hsEnv) column() uint32 {
@@ -2266,95 +2274,171 @@ func (env *hsEnv) scan() bool {
 // Serialization: compact binary format
 // ---------------------------------------------------------------------------
 
-// Serialization layout:
-//   [1 byte] newline.state
-//   [1 byte] newline.end (as uint8)
-//   [4 bytes] newline.indent (uint32 LE)
-//   [1 byte] flags (bit0=eof, bit1=noSemi, bit2=skipSemi, bit3=unsafe)
-//   [2 bytes] number of contexts (uint16 LE)
-//   per context:
-//     [1 byte] sort
-//     [4 bytes] indent (uint32 LE)
+// State layout, byte for byte the C struct image that the pinned scanner writes
+// (C/tree-sitter-haskell/src/scanner.c:3388-3393 `Persist`, :3417-3432 serialize):
+//   [4 bytes] number of contexts (uint32 LE)
+//   [4 bytes] newline.state   (enum NewlineState)
+//   [4 bytes] newline.end     (enum Lexed)
+//   [4 bytes] newline.indent  (uint32)
+//   [1 byte each] newline.eof, no_semi, skip_semi, unsafe
+//   per context (8 bytes): sort (enum ContextSort, uint32), indent (uint32)
 
-const hsSerializeHeaderSize = 1 + 1 + 4 + 1 + 2 // 9 bytes
-const hsSerializeContextSize = 1 + 4            // 5 bytes
+const hsSerializeHeaderSize = 4 + 4 + 4 + 4 + 4 // 20 bytes: sizeof(Persist)
+const hsSerializeContextSize = 4 + 4            // 8 bytes: sizeof(Context)
 
+// hsSerializationBufferSize is TREE_SITTER_SERIALIZATION_BUFFER_SIZE in the C runtime.
+const hsSerializationBufferSize = 1024
+const hsMaxCContexts = (hsSerializationBufferSize - hsSerializeHeaderSize) / hsSerializeContextSize
+
+// CheckpointIncomplete reports the C wire format's overflow while leaving its
+// byte-for-byte result available to scanner parity checks (C scanner.c:3417-3432).
+func (s *hsState) CheckpointIncomplete() bool {
+	return s.On() && len(s.contexts) > hsMaxCContexts
+}
+
+// hsSerialize ports C scanner.c:3417-3432. Like C it writes nothing and returns 0
+// when the image does not fit the 1,024-byte runtime buffer.
 func hsSerialize(state *hsState, buf []byte) int {
+	if len(state.contexts) > hsMaxCContexts {
+		return 0
+	}
 	needed := hsSerializeHeaderSize + len(state.contexts)*hsSerializeContextSize
 	if needed > len(buf) {
 		return 0
 	}
-	i := 0
-	buf[i] = state.newline.state
-	i++
-	buf[i] = uint8(state.newline.end)
-	i++
-	binary.LittleEndian.PutUint32(buf[i:], state.newline.indent)
-	i += 4
-	flags := byte(0)
-	if state.newline.eof {
-		flags |= 1
+	b := func(v bool) byte {
+		if v {
+			return 1
+		}
+		return 0
 	}
-	if state.newline.noSemi {
-		flags |= 2
-	}
-	if state.newline.skipSemi {
-		flags |= 4
-	}
-	if state.newline.unsafe {
-		flags |= 8
-	}
-	buf[i] = flags
-	i++
-	binary.LittleEndian.PutUint16(buf[i:], uint16(len(state.contexts)))
-	i += 2
+	binary.LittleEndian.PutUint32(buf[0:], uint32(len(state.contexts)))
+	binary.LittleEndian.PutUint32(buf[4:], uint32(state.newline.state))
+	binary.LittleEndian.PutUint32(buf[8:], uint32(state.newline.end))
+	binary.LittleEndian.PutUint32(buf[12:], state.newline.indent)
+	buf[16] = b(state.newline.eof)
+	buf[17] = b(state.newline.noSemi)
+	buf[18] = b(state.newline.skipSemi)
+	buf[19] = b(state.newline.unsafe)
+	i := hsSerializeHeaderSize
 	for _, ctx := range state.contexts {
-		buf[i] = ctx.sort
-		i++
-		binary.LittleEndian.PutUint32(buf[i:], ctx.indent)
-		i += 4
+		binary.LittleEndian.PutUint32(buf[i:], uint32(ctx.sort))
+		binary.LittleEndian.PutUint32(buf[i+4:], ctx.indent)
+		i += hsSerializeContextSize
 	}
 	return i
 }
 
+// hsDeserialize ports C scanner.c:3434-3460. An empty buffer resets to the
+// NResume state. C trusts its saved length: it reads the header and the
+// contexts that the count names, whatever the length says. A state that the
+// runtime produced is never shorter than that, so the port reads a short buffer
+// as if zero bytes followed it (the pinned C scanner under scandiff sees
+// zeroes there). A context count that names more than the 1,024-byte runtime
+// buffer holds would read outside it in C and crashes; the port fails closed and
+// treats that state as empty.
 func hsDeserialize(state *hsState, buf []byte) {
-	state.lookahead.contents = state.lookahead.contents[:0]
-	state.lookahead.offset = 0
-	if len(buf) == 0 {
+	if len(buf) == 0 || len(buf) > hsSerializationBufferSize {
 		state.contexts = state.contexts[:0]
 		state.newline = hsNewline{state: hsNResume}
 		return
 	}
-	if len(buf) < hsSerializeHeaderSize {
+	var padded [hsSerializationBufferSize]byte
+	copy(padded[:], buf)
+	n := binary.LittleEndian.Uint32(padded[0:])
+	if n > hsMaxCContexts {
 		state.contexts = state.contexts[:0]
-		state.newline = hsNewline{}
+		state.newline = hsNewline{state: hsNResume}
 		return
 	}
-	i := 0
-	state.newline.state = buf[i]
-	i++
-	state.newline.end = int(buf[i])
-	i++
-	state.newline.indent = binary.LittleEndian.Uint32(buf[i:])
-	i += 4
-	flags := buf[i]
-	i++
-	state.newline.eof = flags&1 != 0
-	state.newline.noSemi = flags&2 != 0
-	state.newline.skipSemi = flags&4 != 0
-	state.newline.unsafe = flags&8 != 0
-	nCtx := int(binary.LittleEndian.Uint16(buf[i:]))
-	i += 2
-	if cap(state.contexts) < nCtx {
-		state.contexts = make([]hsContext, nCtx)
+	buf = padded[:]
+	state.newline.state = uint8(binary.LittleEndian.Uint32(buf[4:]))
+	state.newline.end = int(binary.LittleEndian.Uint32(buf[8:]))
+	state.newline.indent = binary.LittleEndian.Uint32(buf[12:])
+	state.newline.eof = buf[16] != 0
+	state.newline.noSemi = buf[17] != 0
+	state.newline.skipSemi = buf[18] != 0
+	state.newline.unsafe = buf[19] != 0
+	if cap(state.contexts) < int(n) {
+		state.contexts = make([]hsContext, n)
 	} else {
-		state.contexts = state.contexts[:nCtx]
+		state.contexts = state.contexts[:n]
 	}
-	for j := 0; j < nCtx && i+hsSerializeContextSize <= len(buf); j++ {
-		state.contexts[j].sort = buf[i]
-		i++
-		state.contexts[j].indent = binary.LittleEndian.Uint32(buf[i:])
-		i += 4
+	i := hsSerializeHeaderSize
+	for j := range state.contexts {
+		state.contexts[j].sort = uint8(binary.LittleEndian.Uint32(buf[i:]))
+		state.contexts[j].indent = binary.LittleEndian.Uint32(buf[i+4:])
+		i += hsSerializeContextSize
+	}
+}
+
+// The legacy lexer uses a compact checkpoint for rollback. Its 4 KiB buffer
+// can hold layout stacks that exceed the pinned C scanner's 1 KiB format.
+const (
+	hsLegacyHeaderSize  = 9
+	hsLegacyContextSize = 5
+)
+
+func hsSerializeLegacy(state *hsState, buf []byte) int {
+	n := len(state.contexts)
+	needed := hsLegacyHeaderSize + n*hsLegacyContextSize
+	if n > 0xffff || needed > len(buf) {
+		return 0
+	}
+	buf[0], buf[1] = state.newline.state, uint8(state.newline.end)
+	binary.LittleEndian.PutUint32(buf[2:], state.newline.indent)
+	buf[6] = 0
+	if state.newline.eof {
+		buf[6] |= 1
+	}
+	if state.newline.noSemi {
+		buf[6] |= 2
+	}
+	if state.newline.skipSemi {
+		buf[6] |= 4
+	}
+	if state.newline.unsafe {
+		buf[6] |= 8
+	}
+	binary.LittleEndian.PutUint16(buf[7:], uint16(n))
+	i := hsLegacyHeaderSize
+	for _, ctx := range state.contexts {
+		buf[i] = ctx.sort
+		binary.LittleEndian.PutUint32(buf[i+1:], ctx.indent)
+		i += hsLegacyContextSize
+	}
+	return needed
+}
+
+func hsDeserializeLegacy(state *hsState, buf []byte) {
+	state.contexts = state.contexts[:0]
+	state.newline = hsNewline{state: hsNResume}
+	if len(buf) < hsLegacyHeaderSize {
+		return
+	}
+	n := int(binary.LittleEndian.Uint16(buf[7:]))
+	if n > (len(buf)-hsLegacyHeaderSize)/hsLegacyContextSize {
+		return
+	}
+	flags := buf[6]
+	state.newline = hsNewline{
+		state:    buf[0],
+		end:      int(buf[1]),
+		indent:   binary.LittleEndian.Uint32(buf[2:]),
+		eof:      flags&1 != 0,
+		noSemi:   flags&2 != 0,
+		skipSemi: flags&4 != 0,
+		unsafe:   flags&8 != 0,
+	}
+	if cap(state.contexts) < n {
+		state.contexts = make([]hsContext, n)
+	} else {
+		state.contexts = state.contexts[:n]
+	}
+	i := hsLegacyHeaderSize
+	for j := range state.contexts {
+		state.contexts[j] = hsContext{sort: buf[i], indent: binary.LittleEndian.Uint32(buf[i+1:])}
+		i += hsLegacyContextSize
 	}
 }
 
@@ -2412,12 +2496,21 @@ func (HaskellExternalScanner) Destroy(_ any) {}
 
 func (HaskellExternalScanner) Serialize(payload any, buf []byte) int {
 	state := payload.(*hsState)
-	return hsSerialize(state, buf)
+	if state.On() {
+		return hsSerialize(state, buf)
+	}
+	return hsSerializeLegacy(state, buf)
 }
 
 func (HaskellExternalScanner) Deserialize(payload any, buf []byte) {
 	state := payload.(*hsState)
-	hsDeserialize(state, buf)
+	state.lookahead.contents = state.lookahead.contents[:0]
+	state.lookahead.offset = 0
+	if state.On() {
+		hsDeserialize(state, buf)
+		return
+	}
+	hsDeserializeLegacy(state, buf)
 }
 
 func (s HaskellExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
