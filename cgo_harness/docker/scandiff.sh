@@ -35,8 +35,8 @@ check_output() {
   [ -n "$rm" ] || { echo "no report_mode field in the summary" >&2; return 1; }
   local cc; cc=$(printf '%s\n' "$line" | sed -n 's/.* c_crashes=\([0-9][0-9]*\) .*/\1/p')
   [ -n "$cc" ] || { echo "no c_crashes field in the summary" >&2; return 1; }
-  # c_deser_aborts: of the crashes, aborts inside C's deserialize on a truncated real state in a
-  # SCANDIFF_HOSTILE=trunc run (the pinned C scanner's deserialize length assertion); they do not fail a run.
+  # c_deser_aborts: of the crashes, those inside C's deserialize (the driver's phase marker, not the signal)
+  # on a damaged state that C's serialize could not produce; they do not fail a run. Any other crash does.
   local ab; ab=$(printf '%s\n' "$line" | sed -n 's/.* c_deser_aborts=\([0-9][0-9]*\) .*/\1/p')
   [ -n "$ab" ] || { echo "no c_deser_aborts field in the summary" >&2; return 1; }
   if [ "$ab" -gt "$cc" ]; then echo "c_deser_aborts ($ab) exceeds c_crashes ($cc)" >&2; return 1; fi
@@ -97,8 +97,8 @@ if [ "${1:-}" = "--self-test" ]; then
   expect "C crashes in a gate run fail" 1 css "$d/crash"
   expect "C crashes in report mode are reported, not failed here" 0 css "$d/crashreport"
   expect "a summary without report_mode fails" 1 css "$d/noreport"
-  expect "deserialize aborts on truncated states alone pass" 0 css "$d/aborts"
-  expect "a crash that is not a deserialize abort fails" 1 css "$d/otherabort"
+  expect "crashes excused by the deserialize check pass" 0 css "$d/aborts"
+  expect "an unexcused C crash fails" 1 css "$d/otherabort"
   expect "more aborts than crashes fails" 1 css "$d/toomanyaborts"
   expect "a summary without c_deser_aborts fails" 1 css "$d/noaborts"
   exit "$fails"
