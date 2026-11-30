@@ -454,3 +454,39 @@ func TestParserSetIncludedRangesRepeated(t *testing.T) {
 		t.Fatal("clearing ranges left configured ranges behind")
 	}
 }
+
+func TestParserSetIncludedRangesContiguousPreservedForCcore(t *testing.T) {
+	p := NewParser(buildArithmeticLanguage())
+	contiguous := []Range{
+		{StartByte: 0, EndByte: 4, StartPoint: Point{Row: 0, Column: 0}, EndPoint: Point{Row: 0, Column: 4}},
+		{StartByte: 4, EndByte: 8, StartPoint: Point{Row: 0, Column: 4}, EndPoint: Point{Row: 0, Column: 8}},
+	}
+	p.SetIncludedRanges(contiguous)
+	// Legacy IncludedRanges stays merged.
+	if got := p.IncludedRanges(); len(got) != 1 || got[0].StartByte != 0 || got[0].EndByte != 8 {
+		t.Fatalf("legacy IncludedRanges = %+v, want 1 merged range [0,8)", got)
+	}
+	// Core ranges preserve contiguous boundaries for C ts_lexer_is_at_included_range_start parity.
+	if core := p.ccoreIncludedRanges(); len(core) != 2 || core[0].EndByte != 4 || core[1].StartByte != 4 || core[1].EndByte != 8 {
+		t.Fatalf("ccoreIncludedRanges = %+v, want 2 unmerged contiguous ranges [0,4) and [4,8)", core)
+	}
+	if allocations := testing.AllocsPerRun(100, func() { p.SetIncludedRanges(contiguous) }); allocations != 0 {
+		t.Errorf("repeating contiguous included ranges allocated %.1f objects", allocations)
+	}
+	// Switching from two contiguous ranges to one merged range with the same byte span must update ccore.
+	merged := []Range{{StartByte: 0, EndByte: 8, StartPoint: Point{Row: 0, Column: 0}, EndPoint: Point{Row: 0, Column: 8}}}
+	p.SetIncludedRanges(merged)
+	if core := p.ccoreIncludedRanges(); len(core) != 1 || core[0].StartByte != 0 || core[0].EndByte != 8 {
+		t.Fatalf("after switching to merged range, ccoreIncludedRanges = %+v, want 1 range [0,8)", core)
+	}
+	// Unsorted/overlapping ranges merge strict overlaps while preserving contiguous boundaries.
+	mixed := []Range{
+		{StartByte: 6, EndByte: 10, StartPoint: Point{Column: 6}, EndPoint: Point{Column: 10}},
+		{StartByte: 0, EndByte: 4, StartPoint: Point{Column: 0}, EndPoint: Point{Column: 4}},
+		{StartByte: 2, EndByte: 6, StartPoint: Point{Column: 2}, EndPoint: Point{Column: 6}},
+	}
+	p.SetIncludedRanges(mixed)
+	if core := p.ccoreIncludedRanges(); len(core) != 2 || core[0].StartByte != 0 || core[0].EndByte != 6 || core[1].StartByte != 6 || core[1].EndByte != 10 {
+		t.Fatalf("mixed overlapping+contiguous ccoreIncludedRanges = %+v, want [0,6) and [6,10)", core)
+	}
+}

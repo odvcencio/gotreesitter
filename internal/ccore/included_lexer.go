@@ -143,16 +143,16 @@ func scanIncludedDFA(states []LexDFAState, ascii [][128]int32, ascii16 [][128]in
 	var symbol Symbol
 	var priority int16
 	var acceptAt uint32
-	var accepted, skip, forceEnd bool
+	var accepted, skip, acceptEnd, forceEnd bool
 	eofHops := 0
 	state := int32(startState)
 	for state >= 0 && int(state) < len(states) {
 		st := &states[state]
 		atEOF := c.eof()
-		if forceEnd || st.AcceptToken != 0 || st.Skip || st.AcceptEOF && atEOF {
+		if forceEnd || st.AcceptToken != 0 || st.Skip || st.AcceptEnd || st.AcceptEOF && atEOF {
 			if !accepted || forceEnd || st.AcceptPriority < priority || st.AcceptPriority == priority && c.pos.bytes >= acceptAt {
 				end, symbol, priority = c.markEnd(), st.AcceptToken, st.AcceptPriority
-				accepted, skip, acceptAt = true, st.Skip, c.pos.bytes
+				accepted, skip, acceptEnd, acceptAt = true, st.Skip, st.AcceptEnd, c.pos.bytes
 			}
 		}
 		forceEnd = false
@@ -190,6 +190,8 @@ func scanIncludedDFA(states []LexDFAState, ascii [][128]int32, ascii16 [][128]in
 			start = c.pos
 			if skip {
 				accepted = false
+				skip = false
+				acceptEnd = false
 			}
 		}
 		state = next
@@ -214,7 +216,8 @@ func scanIncludedDFA(states []LexDFAState, ascii [][128]int32, ascii16 [][128]in
 		symbol = 0
 	}
 	*out = Token{
-		Symbol: symbol, StartByte: start.bytes, EndByte: end.bytes,
+		Symbol: symbol, BuiltinEnd: acceptEnd,
+		StartByte: start.bytes, EndByte: end.bytes,
 		StartRow: start.row, StartCol: start.col, EndRow: end.row, EndCol: end.col,
 		LookaheadEnd: max(frontier, end.bytes),
 	}

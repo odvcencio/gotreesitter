@@ -10,6 +10,7 @@ import (
 	"io"
 	"math/bits"
 	"reflect"
+	"runtime/metrics"
 	"slices"
 	"sort"
 	"strings"
@@ -1025,7 +1026,7 @@ func (p *Parser) ccoreAdmitQuiet() (ccoreAdmission, int, bool) {
 	}
 	a.sha = sha
 	switch {
-	case len(p.included) > 0 && len(p.ccoreIncludedRanges()) != len(p.included):
+	case len(p.included) > 0 && len(p.ccoreIncludedRanges()) < len(p.included):
 		return a, ccoreDeclIncludedRanges, false
 	case p.compactCertificationTelemetry:
 		return a, ccoreDeclObserver, false
@@ -1215,28 +1216,120 @@ func (p *Parser) ccoreLimitsFor(sourceLen int) ccoreLimits {
 // progress hook.
 func (l ccoreLimits) active() bool { return l.budget > 0 || l.ceiling > 0 || l.deadline }
 
+var ccoreMetricSamplesPool = sync.Pool{
+	New: func() any {
+		return &[2]metrics.Sample{
+			{Name: "/memory/classes/heap/objects:bytes"},
+			{Name: "/memory/classes/total:bytes"},
+		}
+	},
+}
+
+// ccoreReadRuntimeHeapAndSys reads live Go heap object bytes and mapped runtime
+// bytes via runtime/metrics (the same counters as MemStats.HeapAlloc and
+// MemStats.Sys) without runtime.ReadMemStats's stop-the-world pause.
+func ccoreReadRuntimeHeapAndSys() (heapAlloc, sys uint64) {
+	samples := ccoreMetricSamplesPool.Get().(*[2]metrics.Sample)
+	metrics.Read(samples[:])
+	if samples[0].Value.Kind() == metrics.KindUint64 {
+		heapAlloc = samples[0].Value.Uint64()
+	}
+	if samples[1].Value.Kind() == metrics.KindUint64 {
+		sys = samples[1].Value.Uint64()
+	}
+	ccoreMetricSamplesPool.Put(samples)
+	return heapAlloc, sys
+}
+
+// ccoreEnterRuntimeMemoryBudget arms the hard-ceiling heap-growth backstop for
+// a core parse using runtime/metrics instead of stop-the-world ReadMemStats.
+func (p *Parser) ccoreEnterRuntimeMemoryBudget(bytes int64, sourceLen int) runtimeMemoryBudgetRestore {
+	softEnabled := runtimeMemoryBudgetEnabled(p, bytes, sourceLen)
+	hardEnabled := runtimeMemoryHardCeilingEnabled(p, sourceLen)
+	if p == nil || (!softEnabled && !hardEnabled) {
+		return runtimeMemoryBudgetRestore{}
+	}
+	hardCeiling := int64(0)
+	if hardEnabled {
+		hardCeiling = parseMemoryHardCeilingBytesForParse(p, sourceLen)
+	}
+	restore := runtimeMemoryBudgetRestore{
+		parser:       p,
+		budget:       p.parseRuntimeMemoryBudgetBytes,
+		baseline:     p.parseRuntimeMemoryBaselineBytes,
+		baselineSys:  p.parseRuntimeMemoryBaselineSys,
+		poll:         p.parseRuntimeMemoryPoll,
+		volumeAtPoll: p.parseRuntimeMemoryVolumeAtPoll,
+		hardCeiling:  p.parseRuntimeMemoryHardCeilingBytes,
+	}
+	heapAlloc, sys := ccoreReadRuntimeHeapAndSys()
+	if softEnabled {
+		p.parseRuntimeMemoryBudgetBytes = bytes
+	} else {
+		p.parseRuntimeMemoryBudgetBytes = 0
+	}
+	p.parseRuntimeMemoryBaselineBytes = heapAlloc
+	p.parseRuntimeMemoryBaselineSys = sys
+	p.parseRuntimeMemoryPoll = 0
+	p.parseRuntimeMemoryVolumeAtPoll = 0
+	p.parseRuntimeMemoryHardCeilingBytes = hardCeiling
+	return restore
+}
+
+func (p *Parser) ccoreRuntimeMemoryBudgetStopReason(volumeBytes uint64) ParseStopReason {
+	if p == nil || (p.parseRuntimeMemoryBudgetBytes <= 0 && p.parseRuntimeMemoryHardCeilingBytes <= 0) {
+		return ParseStopNone
+	}
+	p.parseRuntimeMemoryPoll++
+	forced := runtimeMemoryVolumeForcesPoll(volumeBytes, p.parseRuntimeMemoryVolumeAtPoll)
+	if !forced && p.parseRuntimeMemoryPoll&runtimeMemoryPollMask(p.parseRuntimeMemoryBudgetBytes) != 0 {
+		return ParseStopNone
+	}
+	p.parseRuntimeMemoryVolumeAtPoll = volumeBytes
+	return p.ccoreRuntimeMemoryBudgetStopReasonNow()
+}
+
+func (p *Parser) ccoreRuntimeMemoryBudgetStopReasonNow() ParseStopReason {
+	if p == nil || p.parseRuntimeMemoryHardCeilingBytes <= 0 {
+		return ParseStopNone
+	}
+	heapAlloc, sys := ccoreReadRuntimeHeapAndSys()
+	heapGrowth := runtimeMemoryGrowth(heapAlloc, p.parseRuntimeMemoryBaselineBytes)
+	sysGrowth := runtimeMemoryGrowth(sys, p.parseRuntimeMemoryBaselineSys)
+	if ceiling := p.parseRuntimeMemoryHardCeilingBytes; ceiling > 0 && heapGrowth >= uint64(ceiling) {
+		return p.noteRuntimeMemoryBudgetStop(parseMemoryBudgetStopSourceHardCeiling, heapGrowth, sysGrowth)
+	}
+	return ParseStopNone
+}
+
 // ccorePoll is the one stop test: the soft memory budget against the
-// footprint (the repository's order, parsercore_phase0_stop_control.go
-// pollStopControl), then the heap-growth backstop of the hard ceiling, then the
-// deadline and the cancellation flag.
+// footprint, then the heap-growth backstop of the hard ceiling (sampled via
+// runtime/metrics when external callbacks can allocate outside the ledger, or
+// checked directly against the ledger footprint for pure-DFA core parses),
+// then the deadline and the cancellation flag.
 //
-// now asks for a real heap sample (runtimeMemoryBudgetStopReasonNow) instead of the
-// sampled check. The route asks once, after the conversion and before it
-// publishes a tree, so that a parse with few polls (one large scanner token, say)
-// cannot end with the heap above the ceiling without the route having looked.
+// now asks for a real heap sample (ccoreRuntimeMemoryBudgetStopReasonNow)
+// instead of the sampled check. The route asks once, after the conversion and
+// before it publishes a tree, so that a parse with few polls (one large scanner
+// token, say) cannot end with the heap above the ceiling without the route
+// having looked.
 func (p *Parser) ccorePoll(l ccoreLimits, footprint uint64, now bool) ParseStopReason {
 	if l.budget > 0 && footprint >= uint64(l.budget) {
 		return p.noteMemoryBudgetStop(parseMemoryBudgetStopSourceArena)
 	}
 	if l.ceiling > 0 {
-		var r ParseStopReason
-		if now {
-			r = p.runtimeMemoryBudgetStopReasonNow()
-		} else {
-			r = p.runtimeMemoryBudgetStopReason(footprint)
-		}
-		if r != ParseStopNone {
-			return r
+		if p.parseRuntimeMemoryHardCeilingBytes > 0 {
+			var r ParseStopReason
+			if now {
+				r = p.ccoreRuntimeMemoryBudgetStopReasonNow()
+			} else {
+				r = p.ccoreRuntimeMemoryBudgetStopReason(footprint)
+			}
+			if r != ParseStopNone {
+				return r
+			}
+		} else if footprint >= uint64(l.ceiling) {
+			return p.noteRuntimeMemoryBudgetStop(parseMemoryBudgetStopSourceHardCeiling, footprint, 0)
 		}
 	}
 	if l.deadline {
@@ -2586,8 +2679,16 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 			p.parseMemoryBudgetDiag = prevMemDiag
 			p.parseMemoryBudgetDiagActive = prevMemDiagActive
 		}()
-		restoreHeap := p.enterRuntimeMemoryBudget(lim.budget, len(source)) // the hard ceiling's heap-growth backstop
-		defer restoreHeap.restore()
+		// Pure-DFA core parses with no external callbacks account for every
+		// allocation on the shared ledger, so the hard ceiling is checked
+		// directly against the ledger footprint without sampling process heap
+		// metrics. When an external scanner, observer, or scan provider can
+		// allocate outside the ledger, arm the non-STW runtime/metrics heap
+		// backstop so unaccounted heap growth still trips the hard ceiling.
+		if st.scanner != nil || p.logger != nil || p.progressCallback() != nil || p.ambiguityProfile != nil || adm.provider != "" {
+			restoreHeap := p.ccoreEnterRuntimeMemoryBudget(lim.budget, len(source))
+			defer restoreHeap.restore()
+		}
 		// One ledger serves the core and the conversion: every array either allocates
 		// is reserved in it before it is made, and this closure is the one limit check.
 		cp.Ledger().SetPoll(func(total int64, sample bool) bool {
@@ -2896,7 +2997,13 @@ func (p *Parser) ccoreUnchangedTreeAllowedFor(oldTree *Tree, kind ccoreSource) b
 	if !ok {
 		return st == nil
 	}
-	return st != nil && st.binding == adm.binding
+	if st == nil || st.binding != adm.binding {
+		return false
+	}
+	if len(p.included) > 0 && (st.ct == nil || !slices.Equal(st.ct.IncludedRanges(), p.ccoreIncludedRanges())) {
+		return false
+	}
+	return true
 }
 
 // ccoreFirstFresh is the first statement of a fresh parse: when the candidate
@@ -3113,9 +3220,71 @@ func (p *Parser) ccoreOldFor(adm ccoreAdmission, old *Tree, source []byte) (*cco
 	return st.ct, -1
 }
 
-// setCcoreIncludedRanges translates the normalized ranges at configuration
-// time. A parse can borrow them without allocating an adapter slice.
+// normalizeCcoreIncludedRanges prepares ranges for internal/ccore while
+// preserving contiguous boundaries (r.StartByte == cur.EndByte), matching
+// C/lexer.c:478-504 ts_lexer_set_included_ranges so external scanners see
+// ts_lexer_is_at_included_range_start at contiguous boundaries. Empty ranges
+// are dropped to stay consistent with p.included; unsorted or strictly
+// overlapping ranges are sorted and merged so core range validation succeeds.
+func normalizeCcoreIncludedRanges(ranges []Range) []Range {
+	if len(ranges) == 0 {
+		return nil
+	}
+	tmp := make([]Range, 0, len(ranges))
+	for _, r := range ranges {
+		if r.EndByte <= r.StartByte {
+			continue
+		}
+		tmp = append(tmp, r)
+	}
+	if len(tmp) == 0 {
+		return nil
+	}
+	sort.Slice(tmp, func(i, j int) bool {
+		if tmp[i].StartByte != tmp[j].StartByte {
+			return tmp[i].StartByte < tmp[j].StartByte
+		}
+		return tmp[i].EndByte < tmp[j].EndByte
+	})
+	out := make([]Range, 0, len(tmp))
+	cur := tmp[0]
+	for i := 1; i < len(tmp); i++ {
+		r := tmp[i]
+		if r.StartByte < cur.EndByte {
+			if r.EndByte > cur.EndByte {
+				cur.EndByte = r.EndByte
+				cur.EndPoint = r.EndPoint
+			}
+			continue
+		}
+		out = append(out, cur)
+		cur = r
+	}
+	out = append(out, cur)
+	return out
+}
+
+func (p *Parser) ccoreIncludedMatches(ranges []Range) bool {
+	cur := p.ccoreIncludedRanges()
+	if len(cur) != len(ranges) {
+		return false
+	}
+	for i, r := range ranges {
+		c := cur[i]
+		if c.StartByte != r.StartByte || c.EndByte != r.EndByte ||
+			c.StartRow != r.StartPoint.Row || c.StartCol != r.StartPoint.Column ||
+			c.EndRow != r.EndPoint.Row || c.EndCol != r.EndPoint.Column {
+			return false
+		}
+	}
+	return true
+}
+
+// setCcoreIncludedRanges translates the ranges at configuration time,
+// preserving contiguous boundaries for C parity. A parse can borrow them
+// without allocating an adapter slice.
 func (p *Parser) setCcoreIncludedRanges(ranges []Range) {
+	ranges = normalizeCcoreIncludedRanges(ranges)
 	if len(ranges) == 0 {
 		if cold := p.forestDeclineMemo; cold != nil {
 			cold.ccoreIncluded = nil

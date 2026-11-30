@@ -237,3 +237,42 @@ func TestParseMemoryHardCeilingEnvOverride(t *testing.T) {
 		t.Fatal("runtimeMemoryHardCeilingEnabled() = true with hard ceiling disabled via env, want false")
 	}
 }
+
+func TestCcoreRuntimeHeapBackstopMetricsAndPureDFACeiling(t *testing.T) {
+	// Verify runtime/metrics sampling allocates nothing and tracks MemStats.
+	if allocs := testing.AllocsPerRun(50, func() {
+		_, _ = ccoreReadRuntimeHeapAndSys()
+	}); allocs != 0 {
+		t.Fatalf("ccoreReadRuntimeHeapAndSys allocated %.1f objects, want 0", allocs)
+	}
+	heapAlloc, sys := ccoreReadRuntimeHeapAndSys()
+	if heapAlloc == 0 || sys == 0 {
+		t.Fatalf("ccoreReadRuntimeHeapAndSys = (%d, %d), want non-zero", heapAlloc, sys)
+	}
+
+	// Verify pure-DFA ledger-only ceiling check (parseRuntimeMemoryHardCeilingBytes == 0)
+	// stops deterministically when footprint reaches l.ceiling without needing STW sampling.
+	p := &Parser{parseMemoryBudgetDiagActive: true}
+	lim := ccoreLimits{budget: 0, ceiling: 1024}
+	if got := p.ccorePoll(lim, 1023, true); got != ParseStopNone {
+		t.Fatalf("ccorePoll below ceiling = %q, want %q", got, ParseStopNone)
+	}
+	if got := p.ccorePoll(lim, 1024, false); got != ParseStopMemoryBudget {
+		t.Fatalf("ccorePoll at ceiling = %q, want %q", got, ParseStopMemoryBudget)
+	}
+	if got, want := p.parseMemoryBudgetDiag.source, parseMemoryBudgetStopSourceHardCeiling; got != want {
+		t.Fatalf("diag source = %q, want %q", got, want)
+	}
+
+	// Verify metrics-backed hard-ceiling backstop triggers on real heap growth.
+	p2 := &Parser{
+		parseRuntimeMemoryHardCeilingBytes: 1,
+		parseMemoryBudgetDiagActive:        true,
+	}
+	if got := p2.ccoreRuntimeMemoryBudgetStopReasonNow(); got != ParseStopMemoryBudget {
+		t.Fatalf("ccoreRuntimeMemoryBudgetStopReasonNow = %q, want %q", got, ParseStopMemoryBudget)
+	}
+	if got, want := p2.parseMemoryBudgetDiag.source, parseMemoryBudgetStopSourceHardCeiling; got != want {
+		t.Fatalf("diag source = %q, want %q", got, want)
+	}
+}

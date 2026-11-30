@@ -22,7 +22,10 @@ package ccore
 // states, over the 241 pinned parser.c files (118,580 states), where the rule
 // differs from C.
 
-import "unicode/utf8"
+import (
+	"bytes"
+	"unicode/utf8"
+)
 
 // Values of the ASCII fast-path tables: for int32, next state in bits 0-30,
 // SKIP in bit 31, and LexAsciiNoMatch when there is no transition; for the
@@ -42,8 +45,20 @@ const (
 	lexFlagAcceptEnd
 )
 
+const (
+	lexWideValid   uint8 = 1 << iota // non-skipping self-loop on invalid UTF-8, 0x80..0x10FFFF, and all ASCII except listed stops
+	lexWideNul                       // byte 0x00 is a stop byte
+	lexWideStop0                     // wideStop0 is an active non-zero ASCII stop byte
+	lexWideStop1                     // wideStop1 is an active non-zero ASCII stop byte
+	lexWideNLSelf                    // '\n' self-loops (is not a stop byte)
+	lexWideDeadEOF                   // non-accepting state with no EOF/NUL/Default exit at EOF
+)
+
+var newlineBytes = []byte{'\n'}
+
 // lexState is the compact, pointer-free representation of LexDFAState (24 bytes
-// vs 40 bytes) whose transitions live contiguously in Tables.lexTrans.
+// vs 40 bytes) whose transitions live contiguously in Tables.lexTrans. The 3
+// trailing bytes pack wide self-loop stop metadata without growing the struct.
 type lexState struct {
 	transStart     uint32
 	transLen       uint32
@@ -52,6 +67,247 @@ type lexState struct {
 	acceptToken    Symbol
 	acceptPriority int16
 	flags          uint8
+	wideFlags      uint8
+	wideStop0      byte
+	wideStop1      byte
+}
+
+// computeLexWideSelfLoop detects whether stateIdx is a non-skipping self-loop
+// for invalid UTF-8 (-1), all non-ASCII code points (0x80..0x10FFFF), and all
+// ASCII bytes except at most 2 non-NUL ASCII stop bytes (plus optional 0x00).
+// Matches scanDFA16's exact transition precedence (Trans in order, ccInvalidNext
+// for -1, then Default).
+func computeLexWideSelfLoop(stateIdx int32, st *LexDFAState) (wf uint8, stop0, stop1 byte) {
+	// 1. Check lookahead -1 (invalid UTF-8 byte).
+	invNext, invSkip := int32(-1), false
+	for i := range st.Trans {
+		tr := &st.Trans[i]
+		if -1 >= tr.Lo && -1 <= tr.Hi {
+			invNext, invSkip = tr.Next, tr.Skip
+			break
+		}
+	}
+	if invNext < 0 {
+		invNext, invSkip = ccInvalidNextTrans(st.Trans)
+	}
+	invSkip = invSkip && invNext >= 0
+	if invNext < 0 && st.Default >= 0 {
+		invNext, invSkip = st.Default, false
+	}
+	if invNext != stateIdx || invSkip {
+		return 0, 0, 0
+	}
+
+	// 2. Check all non-ASCII code points [0x80, 0x10FFFF].
+	// Reject if any transition overlapping [0x80, 0x10FFFF] leaves stateIdx or skips.
+	type span struct{ lo, hi rune }
+	var nonAscii [16]span
+	nSpans := 0
+	for i := range st.Trans {
+		tr := &st.Trans[i]
+		if tr.Hi < 0x80 || tr.Lo > 0x10FFFF {
+			continue
+		}
+		if tr.Next != stateIdx || tr.Skip {
+			return 0, 0, 0
+		}
+		lo := tr.Lo
+		if lo < 0x80 {
+			lo = 0x80
+		}
+		hi := tr.Hi
+		if hi > 0x10FFFF {
+			hi = 0x10FFFF
+		}
+		if nSpans == len(nonAscii) {
+			return 0, 0, 0
+		}
+		nonAscii[nSpans] = span{lo: lo, hi: hi}
+		nSpans++
+	}
+	if st.Default != stateIdx {
+		if nSpans == 0 {
+			return 0, 0, 0
+		}
+		spans := nonAscii[:nSpans]
+		// Insertion-sort spans by lo and verify full coverage of [0x80, 0x10FFFF].
+		for i := 1; i < len(spans); i++ {
+			cur := spans[i]
+			j := i - 1
+			for j >= 0 && spans[j].lo > cur.lo {
+				spans[j+1] = spans[j]
+				j--
+			}
+			spans[j+1] = cur
+		}
+		covered := rune(0x80)
+		for _, sp := range spans {
+			if sp.lo > covered {
+				return 0, 0, 0
+			}
+			if sp.hi >= covered {
+				covered = sp.hi + 1
+			}
+		}
+		if covered <= 0x10FFFF {
+			return 0, 0, 0
+		}
+	}
+
+	// 3. Classify all ASCII bytes [0, 127].
+	nlSelf := false
+	for c := rune(0); c < 128; c++ {
+		next, skip := int32(-1), false
+		for i := range st.Trans {
+			tr := &st.Trans[i]
+			if c >= tr.Lo && c <= tr.Hi {
+				next, skip = tr.Next, tr.Skip
+				break
+			}
+		}
+		skip = skip && next >= 0
+		if next < 0 && st.Default >= 0 {
+			next, skip = st.Default, false
+		}
+		if next == stateIdx && !skip {
+			if c == '\n' {
+				nlSelf = true
+			}
+			continue
+		}
+		if c == 0 {
+			wf |= lexWideNul
+		} else if wf&lexWideStop0 == 0 {
+			wf |= lexWideStop0
+			stop0 = byte(c)
+		} else if wf&lexWideStop1 == 0 {
+			wf |= lexWideStop1
+			stop1 = byte(c)
+		} else {
+			return 0, 0, 0
+		}
+	}
+	if nlSelf {
+		wf |= lexWideNLSelf
+	}
+	if st.AcceptToken == 0 && !st.Skip && !st.AcceptEOF && !st.AcceptEnd &&
+		st.EOF < 0 && st.Default < 0 && ccNulNextTrans(st.Trans) < 0 {
+		wf |= lexWideDeadEOF
+	}
+	return wf | lexWideValid, stop0, stop1
+}
+
+// scanAsciiSelfRun32 advances over consecutive ASCII bytes in tail whose
+// transition in row equals want, returning (consumed, nlCount, lastNL).
+func scanAsciiSelfRun32(tail []byte, row *[128]int32, want int32) (int, uint32, int) {
+	if row['\n'] != want {
+		for i, c := range tail {
+			if c >= 128 || row[c] != want {
+				return i, 0, -1
+			}
+		}
+		return len(tail), 0, -1
+	}
+	var nlCount uint32
+	lastNL := -1
+	for i, c := range tail {
+		if c >= 128 || row[c] != want {
+			return i, nlCount, lastNL
+		}
+		if c == '\n' {
+			nlCount++
+			lastNL = i
+		}
+	}
+	return len(tail), nlCount, lastNL
+}
+
+// scanAsciiSelfRun16 advances over consecutive ASCII bytes in tail whose
+// transition in row equals want, returning (consumed, nlCount, lastNL).
+// Kept as a small leaf helper so the compiler keeps the loop in registers with
+// full bounds-check elimination on amd64 and arm64.
+func scanAsciiSelfRun16(tail []byte, row *[128]int16, want int32) (int, uint32, int) {
+	if int32(row['\n']) != want {
+		for i, c := range tail {
+			if c >= 128 || int32(row[c]) != want {
+				return i, 0, -1
+			}
+		}
+		return len(tail), 0, -1
+	}
+	var nlCount uint32
+	lastNL := -1
+	for i, c := range tail {
+		if c >= 128 || int32(row[c]) != want {
+			return i, nlCount, lastNL
+		}
+		if c == '\n' {
+			nlCount++
+			lastNL = i
+		}
+	}
+	return len(tail), nlCount, lastNL
+}
+
+// scanWideSelfRun scans tail using stdlib SIMD bytes.IndexByte until the first
+// stop byte described by (wf, stop0, stop1), returning its offset or len(tail).
+// Multi-stop scans advance in bounded chunks (256 B, then 4 KiB) so a rare stop
+// byte never scans far past a nearby stop byte.
+func scanWideSelfRun(tail []byte, wf uint8, stop0, stop1 byte) int {
+	if len(tail) == 0 {
+		return 0
+	}
+	has0 := wf&lexWideStop0 != 0
+	has1 := wf&lexWideStop1 != 0
+	hasNul := wf&lexWideNul != 0
+	if !has1 {
+		if has0 && !hasNul {
+			if k := bytes.IndexByte(tail, stop0); k >= 0 {
+				return k
+			}
+			return len(tail)
+		}
+		if !has0 && hasNul {
+			if k := bytes.IndexByte(tail, 0); k >= 0 {
+				return k
+			}
+			return len(tail)
+		}
+		if !has0 && !hasNul {
+			return len(tail)
+		}
+	}
+	off := 0
+	win := 256
+	for off < len(tail) {
+		end := off + win
+		if end > len(tail) {
+			end = len(tail)
+		}
+		chunk := tail[off:end]
+		k := len(chunk)
+		if has0 {
+			if z := bytes.IndexByte(chunk, stop0); z >= 0 {
+				k = z
+			}
+		}
+		if has1 && k > 0 {
+			if z := bytes.IndexByte(chunk[:k], stop1); z >= 0 {
+				k = z
+			}
+		}
+		if hasNul && k > 0 {
+			if z := bytes.IndexByte(chunk[:k], 0); z >= 0 {
+				k = z
+			}
+		}
+		if k < len(chunk) {
+			return off + k
+		}
+		off = end
+		win = 4096
+	}
+	return len(tail)
 }
 
 // BuildLexAscii derives the ASCII fast-path table of states: for each state
@@ -278,28 +534,19 @@ func scanDFA(states []LexDFAState, ascii [][128]int32, src []byte, startState ui
 		// and changed-state transitions stay scalar.
 		if size > 0 && b < 128 && nextState == curState && ascii != nil && int(curState) < len(ascii) &&
 			(!skipTransition || (st.AcceptToken == 0 && !st.Skip && !st.AcceptEnd)) {
-			row := &ascii[curState]
 			want := curState
 			if skipTransition {
 				want |= LexAsciiSkipBit
 			}
-			end := scanPos
-			for end < len(src) {
-				c := src[end]
-				if c >= 128 || c == '\n' || row[c] != want {
-					if c == '\n' && row['\n'] == want {
-						scanRow++
-						scanCol = 0
-						end++
-						scanPos = end
-						continue
-					}
-					break
+			if n, nl, lastNL := scanAsciiSelfRun32(src[scanPos:], &ascii[curState], want); n > 0 {
+				if nl > 0 {
+					scanRow += nl
+					scanCol = uint32(n - 1 - lastNL)
+				} else {
+					scanCol += uint32(n)
 				}
-				end++
+				scanPos += n
 			}
-			scanCol += uint32(end - scanPos)
-			scanPos = end
 		}
 
 		if skipTransition {
@@ -509,30 +756,42 @@ func scanDFA16(states []lexState, trans []LexTrans, ascii [][128]int16, src []by
 			scanCol += uint32(size)
 		}
 
-		if size > 0 && b < 128 && nextState == curState &&
+		if size > 0 && nextState == curState &&
 			(!skipTransition || (st.acceptToken == 0 && st.flags&(lexFlagSkip|lexFlagAcceptEnd) == 0)) {
-			row := &ascii[curState]
-			want := int16(curState)
-			if skipTransition {
-				want |= lexAscii16SkipBit
-			}
-			end := scanPos
-			for end < len(src) {
-				c := src[end]
-				if c >= 128 || c == '\n' || row[c] != want {
-					if c == '\n' && row['\n'] == want {
-						scanRow++
-						scanCol = 0
-						end++
-						scanPos = end
-						continue
+			if !skipTransition && st.wideFlags&lexWideValid != 0 {
+				if n := scanWideSelfRun(src[scanPos:], st.wideFlags, st.wideStop0, st.wideStop1); n > 0 {
+					if scanPos+n == len(src) && acceptPos >= 0 && st.wideFlags&lexWideDeadEOF != 0 {
+						scanPos = len(src)
+						break
 					}
-					break
+					if st.wideFlags&lexWideNLSelf != 0 {
+						chunk := src[scanPos : scanPos+n]
+						if lastNL := bytes.LastIndexByte(chunk, '\n'); lastNL >= 0 {
+							scanRow += uint32(bytes.Count(chunk[:lastNL+1], newlineBytes))
+							scanCol = uint32(n - 1 - lastNL)
+						} else {
+							scanCol += uint32(n)
+						}
+					} else {
+						scanCol += uint32(n)
+					}
+					scanPos += n
 				}
-				end++
+			} else if b < 128 {
+				want := curState
+				if skipTransition {
+					want = int32(int16(curState) | lexAscii16SkipBit)
+				}
+				if n, nl, lastNL := scanAsciiSelfRun16(src[scanPos:], &ascii[curState], want); n > 0 {
+					if nl > 0 {
+						scanRow += nl
+						scanCol = uint32(n - 1 - lastNL)
+					} else {
+						scanCol += uint32(n)
+					}
+					scanPos += n
+				}
 			}
-			scanCol += uint32(end - scanPos)
-			scanPos = end
 		}
 
 		if skipTransition {
