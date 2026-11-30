@@ -658,6 +658,7 @@ func routeCells(t *testing.T, g routeGrammar, s routeSession) map[string]string 
 		p.SetParseWorkLimits(gts.ParseWorkLimits{IterationLimit: 1 << 30, StackDepthLimit: 1 << 30, NodeLimit: 1 << 30})
 	})
 	configured("parser_parse_logger_set", func(p *gts.Parser) { p.SetLogger(func(gts.ParserLogType, string) {}) })
+	//lint:ignore SA1019 reachability matrix pins routing for deprecated SetGLRTrace until v1 removal
 	configured("parser_parse_glr_trace_set", func(p *gts.Parser) { p.SetGLRTrace(true) })
 	configured("parser_parse_ambiguity_profile_set", func(p *gts.Parser) { p.SetAmbiguityProfile(&gts.AmbiguityProfile{}) })
 	configured("parser_parse_progress_callback_set", func(p *gts.Parser) { p.SetProgressCallback(func(gts.ParseState) bool { return false }) })

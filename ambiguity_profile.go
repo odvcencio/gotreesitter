@@ -587,6 +587,59 @@ func (p *AmbiguityProfile) recordMergeAfter(stacks []glrStack) {
 	}
 }
 
+func (p *AmbiguityProfile) recordMergeStatesBefore(states []uint16) {
+	if p == nil || len(states) <= 1 {
+		return
+	}
+	counts := map[StateID]int{}
+	for _, st := range states {
+		counts[StateID(st)]++
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.mergeEntries == nil {
+		p.mergeEntries = make(map[StateID]*AmbiguityStat)
+	}
+	for state, count := range counts {
+		stat := p.mergeEntries[state]
+		if stat == nil {
+			stat = &AmbiguityStat{State: state}
+			p.mergeEntries[state] = stat
+		}
+		stat.MergeCalls++
+		stat.MergeStacksIn += uint64(count)
+		if count > stat.MergeStacksInMax {
+			stat.MergeStacksInMax = count
+		}
+	}
+}
+
+func (p *AmbiguityProfile) recordMergeStatesAfter(states []uint16) {
+	if p == nil || len(states) == 0 {
+		return
+	}
+	counts := map[StateID]int{}
+	for _, st := range states {
+		counts[StateID(st)]++
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.mergeEntries == nil {
+		p.mergeEntries = make(map[StateID]*AmbiguityStat)
+	}
+	for state, count := range counts {
+		stat := p.mergeEntries[state]
+		if stat == nil {
+			stat = &AmbiguityStat{State: state}
+			p.mergeEntries[state] = stat
+		}
+		stat.MergeStacksOut += uint64(count)
+		if count > stat.MergeStacksOutMax {
+			stat.MergeStacksOutMax = count
+		}
+	}
+}
+
 func saturatingUint8(n int) uint8 {
 	if n <= 0 {
 		return 0

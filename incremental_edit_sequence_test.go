@@ -813,14 +813,15 @@ func TestRetryStopReasonRepeatSuppressedByDeadline(t *testing.T) {
 func TestRetryStopReasonThroughParserPool(t *testing.T) {
 	t.Parallel()
 	lang := grammars.PythonLanguage()
-	// A GLR trace selects the legacy retry ladder on each pool checkout. (A logger
-	// alone no longer does: the core serves it.)
+	// Select the legacy retry ladder explicitly on each pool checkout.
 	pool := gts.NewParserPool(lang,
 		gts.WithParserPoolTimeoutMicros(60_000_000),
-		gts.WithParserPoolGLRTrace(true),
 	)
 	rec := &retryStopRecorder{endAfter: "clean_wide", end: gts.ExpireParseDeadlineForTests}
-	gts.SetPoolParserInitForTests(pool, func(p *gts.Parser) { gts.SetRetryPassObserverForTests(p, rec.observe) })
+	gts.SetPoolParserInitForTests(pool, func(p *gts.Parser) {
+		p.SetCompactCertificationTelemetry(true)
+		gts.SetRetryPassObserverForTests(p, rec.observe)
+	})
 	parse := func() retryStopObservation {
 		tree, err := pool.Parse([]byte(retryStopPythonSource))
 		return observeTree(t, lang, tree, err)

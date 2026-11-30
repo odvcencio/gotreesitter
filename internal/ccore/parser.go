@@ -60,6 +60,8 @@ type Parser struct {
 	ops               int // steps of the parse loop in this parse (stop hook)
 	stopAt            int
 	stopPanics        bool
+	stepSlow          bool // stopAt > 0 || hasWorkLimits
+	ambObsOn          bool // ambObs != nil
 	cacheTok          Handle
 	cacheAt           uint32
 	accepts           int
@@ -104,6 +106,13 @@ type Parser struct {
 	includedRanges          []Range // borrowed for one parse
 	includedDifferences     rangeArray
 	includedDifferenceIndex int
+
+	// Cold work-limit and observer fields kept at the end of Parser so hot
+	// parse-loop fields retain their cache-line alignment.
+	iterLimit     int
+	nodeLimit     int
+	hasWorkLimits bool
+	ambObs        *AmbiguityObserver // read-only ambiguity observer, see SetAmbiguityObserver
 }
 
 // NewParser returns a parser for the language described by c, or an error
@@ -460,11 +469,7 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 	if p.logf != nil {
 		p.log("process version:%d, version_count:%d, state:%d, row:%d, col:%d", version, len(p.heads), n.state, n.position.row, n.position.col)
 	}
-	if p.ops++; p.stopAt > 0 && p.ops >= p.stopAt {
-		if p.stopPanics {
-			panic("ccore: stop hook")
-		}
-		p.stop = "stopped by hook"
+	if p.ops++; p.stepSlow && !p.checkStepSlow() {
 		return false
 	}
 	// C calls ts_parser__check_progress at C/parser.c:1650, inside
@@ -531,6 +536,9 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 		}
 		actions := entry.Actions
 		tableAmbiguous := len(actions) > 1
+		if p.ambObsOn && (tableAmbiguous || len(p.heads) > 1) {
+			p.observeAction(state, lookahead, actions)
+		}
 		selectedForestAction := false
 		if e := p.forestElection; e != nil && len(actions) > 1 {
 			index := e.Resolve(state, len(actions))
@@ -556,7 +564,7 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 		if p.forestElection != nil && !p.forestVisit(state, actions) {
 			return false
 		}
-		if !tableAmbiguous && len(actions) == 1 && actions[0].Type == ActionReduce && len(p.heads) == 1 && !p.reduceCheck && !p.noLinear {
+		if !tableAmbiguous && len(actions) == 1 && actions[0].Type == ActionReduce && len(p.heads) == 1 && !p.reduceCheck && !p.noLinear && (!p.stepSlow || !p.hasWorkLimits) {
 			action := actions[0]
 			if p.reduceLinearInPlace(action.Symbol, uint32(action.ChildCount), int32(action.DynamicPrecedence), action.ProductionID, lookahead == 0) {
 				state = p.nodes[p.heads[0].node].state
@@ -640,6 +648,9 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 		}
 		if lastReduction >= 0 {
 			p.renumber(lastReduction, version)
+			if p.stepSlow && !p.checkReduceWorkLimits() {
+				return false
+			}
 			state = p.nodes[p.heads[version].node].state
 			if lookahead == 0 {
 				needsLex = true
@@ -841,6 +852,46 @@ func (p *Parser) condense() uint32 {
 	return minCost
 }
 
+//go:noinline
+func (p *Parser) condenseObserved() uint32 {
+	obs := p.ambObs
+	active := len(p.heads) > 1 && obs != nil && obs.OnCondense != nil
+	if active {
+		p.reportCondense(true)
+	}
+	minCost := p.condense()
+	if active {
+		p.reportCondense(false)
+	}
+	return minCost
+}
+
+func (p *Parser) observeAction(state uint16, lookahead Handle, actions []Action) {
+	if p.ambObs.OnAction == nil {
+		return
+	}
+	var la Symbol
+	if lookahead != 0 {
+		la = p.symbol(lookahead)
+	}
+	p.ambObs.OnAction(state, la, actions, len(p.heads))
+}
+
+func (p *Parser) reportCondense(before bool) {
+	var buf [maxVersionCount + maxVersionOverflow + 4]uint16
+	n := 0
+	for i := range p.heads {
+		if n == len(buf) {
+			break
+		}
+		buf[n] = p.nodes[p.heads[i].node].state
+		n++
+	}
+	if n > 0 {
+		p.ambObs.OnCondense(before, buf[:n])
+	}
+}
+
 // parseWith is the C/parser.c:2124 ts_parser_parse loop. It runs the loop with an optional edited old tree (C: old_tree).
 // ParseWith (api.go) holds the lease, sets up the store and ends the parse.
 //
@@ -958,7 +1009,12 @@ func (p *Parser) parseWith(src []byte, old Handle) (stop string) {
 				}
 			}
 		}
-		minCost := p.condense()
+		var minCost uint32
+		if p.ambObsOn {
+			minCost = p.condenseObserved()
+		} else {
+			minCost = p.condense()
+		}
 		if p.finished != 0 && p.errorCost(p.finished) < minCost {
 			for len(p.heads) > 0 {
 				p.removeVersion(len(p.heads) - 1)
@@ -993,6 +1049,71 @@ func (p *Parser) finishVersions() string {
 
 // stopProgress is the stop text of a parse that the Progress hook ended.
 const stopProgress = "stopped"
+
+// StopIterationLimit and StopNodeLimit are returned when a parse exceeds
+// explicit work limits configured through SetWorkLimits.
+const (
+	StopIterationLimit = "iteration_limit"
+	StopNodeLimit      = "node_limit"
+)
+
+// WorkLimits bounds deterministic core parser work for one parse. A zero or
+// negative field leaves that limit disabled.
+type WorkLimits struct {
+	IterationLimit int
+	NodeLimit      int
+}
+
+// SetWorkLimits sets deterministic operation and record-allocation caps for
+// subsequent parses. Zero or negative fields disable their respective caps.
+func (p *Parser) SetWorkLimits(limits WorkLimits) {
+	if limits.IterationLimit < 0 {
+		limits.IterationLimit = 0
+	}
+	if limits.NodeLimit < 0 {
+		limits.NodeLimit = 0
+	}
+	p.iterLimit = limits.IterationLimit
+	p.nodeLimit = limits.NodeLimit
+	p.hasWorkLimits = p.iterLimit > 0 || p.nodeLimit > 0
+	p.stepSlow = p.stopAt > 0 || p.hasWorkLimits
+}
+
+//go:noinline
+func (p *Parser) checkStepSlow() bool {
+	if p.stopAt > 0 && p.ops >= p.stopAt {
+		if p.stopPanics {
+			panic("ccore: stop hook")
+		}
+		p.stop = "stopped by hook"
+		return false
+	}
+	if p.hasWorkLimits {
+		return p.checkWorkLimits()
+	}
+	return true
+}
+
+//go:noinline
+func (p *Parser) checkReduceWorkLimits() bool {
+	if !p.hasWorkLimits {
+		return true
+	}
+	p.ops++
+	return p.checkWorkLimits()
+}
+
+func (p *Parser) checkWorkLimits() bool {
+	if p.iterLimit > 0 && p.ops > p.iterLimit {
+		p.stop = StopIterationLimit
+		return false
+	}
+	if p.nodeLimit > 0 && p.nLeaf+p.nNode+p.nCopy > p.nodeLimit {
+		p.stop = StopNodeLimit
+		return false
+	}
+	return true
+}
 
 // operationsPerCheck is C OP_COUNT_PER_PARSER_CALLBACK_CHECK (C/parser.c:81).
 const operationsPerCheck = 100
@@ -1107,5 +1228,8 @@ func (p *Parser) Reset() {
 	p.finished = 0
 	p.src = nil
 	p.scanProv = nil
+	p.iterLimit, p.nodeLimit, p.hasWorkLimits = 0, 0, false
+	p.stepSlow = p.stopAt > 0
+	p.ambObs, p.ambObsOn = nil, false
 	p.cacheTok, p.cacheAt = 0, 0
 }

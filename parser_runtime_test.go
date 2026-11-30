@@ -184,8 +184,8 @@ func TestParseWorkLimitsUseProductionInsteadOfSpeculativeRoutes(t *testing.T) {
 		t.Fatalf("resolved limits = iterations:%d depth:%d nodes:%d, want %+v", runtime.IterationLimit, runtime.StackDepthLimit, runtime.NodeLimit, limits)
 	}
 	routedAfter, fallbacksAfter := AdmissionCandidateCounters()
-	if routedAfter != routedBefore || fallbacksAfter != fallbacksBefore {
-		t.Fatalf("explicit work limits changed compact counters: routed %d->%d fallbacks %d->%d", routedBefore, routedAfter, fallbacksBefore, fallbacksAfter)
+	if tree.ccoreStateOf() == nil || routedAfter != routedBefore+1 || fallbacksAfter != fallbacksBefore {
+		t.Fatalf("explicit work limits on certified grammar: fromCore=%t routed %d->%d fallbacks %d->%d; want core-served with no fallbacks", tree.ccoreStateOf() != nil, routedBefore, routedAfter, fallbacksBefore, fallbacksAfter)
 	}
 	parser.SetParseWorkLimits(ParseWorkLimits{})
 	restored := parser.tryForestFastPath([]byte(`[1, 2, 3]`))

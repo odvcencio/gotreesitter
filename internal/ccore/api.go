@@ -416,7 +416,10 @@ func (p *Parser) StoreInfo() string { return p.Store.Info() }
 // SetStopAfter makes the next parses stop after n steps of the parse loop (a
 // test hook for parses that end without a tree); n <= 0 turns it off. With
 // panicking set, the parse panics at that step instead of stopping.
-func (p *Parser) SetStopAfter(n int, panicking bool) { p.stopAt, p.stopPanics = n, panicking }
+func (p *Parser) SetStopAfter(n int, panicking bool) {
+	p.stopAt, p.stopPanics = n, panicking
+	p.stepSlow = p.stopAt > 0 || p.hasWorkLimits
+}
 
 // Edit mirrors InputEdit.
 type Edit struct {
@@ -566,6 +569,12 @@ func (p *Parser) Tokens() int { return p.tokens }
 
 // MultiTokens counts lexed tokens with more than one live version.
 func (p *Parser) MultiTokens() int { return p.multiTokens }
+
+// Operations returns the number of core advance steps executed in the last parse.
+func (p *Parser) Operations() int { return p.ops }
+
+// CreatedRecords returns the number of heap subtree records allocated by the last parse.
+func (p *Parser) CreatedRecords() int { return p.nLeaf + p.nNode + p.nCopy }
 
 // ArenaUse returns the page bytes the store holds and the bytes reachable from t.
 func (p *Parser) ArenaUse(t *Tree) (used, reachable int) {

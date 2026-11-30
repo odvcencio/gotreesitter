@@ -756,13 +756,9 @@ func (p *Parser) ccoreEligibleWithGrant(kind ccoreSource, granted sched.Mode) bo
 	}
 	modes |= p.schedImpliedModes(modes, nil)
 	if kind == ccoreSourceDFA || kind == ccoreSourceProvider {
-		// Both the built-in DFA and the qualified table provider can read
-		// selected ranges. Admission checks the blob's range grant.
-		modes &^= sched.IncludedRanges
-		// The core serves a parser whose only observer is the logger.
-		if !p.hasUnservedObservability() {
-			modes &^= sched.Observer
-		}
+		// Both the built-in DFA and the qualified table provider serve
+		// selected ranges, explicit work limits, and observers on the core.
+		modes &^= sched.IncludedRanges | sched.WorkLimits | sched.Observer
 		if len(p.included) != 0 {
 			// Automatic forest dispatch declines selected ranges. The ordinary
 			// core path still checks the matching range certificate.
@@ -940,17 +936,54 @@ func ccoreFieldsChecked(set []string, checked func(string) bool) bool {
 	return true
 }
 
-// hasUnservedObservability reports whether the parser carries an observer that the
-// core does not serve: the GLR trace, the ambiguity profile and the progress
-// telemetry describe the present engine's own parse loop, which the core does not
-// run. The logger is served: it is C's ts_parser_set_logger (C/parser.c:2069
-// ts_parser_set_logger, C/parser.c:2065 ts_parser_logger), fed with the core's
-// copy of C's log lines.
-func (p *Parser) hasUnservedObservability() bool {
-	if p == nil {
-		return false
+// ccoreAmbiguityObserver returns a read-only core observer that feeds prof, or
+// nil when prof is nil.
+func ccoreAmbiguityObserver(prof *AmbiguityProfile) *ccore.AmbiguityObserver {
+	if prof == nil {
+		return nil
 	}
-	return p.glrTrace || p.ambiguityProfile != nil || envKnobs().parseProgress
+	return &ccore.AmbiguityObserver{
+		OnAction: func(state uint16, lookahead ccore.Symbol, actions []ccore.Action, versions int) {
+			var buf [8]ParseAction
+			var pa []ParseAction
+			if len(actions) <= len(buf) {
+				pa = buf[:len(actions)]
+			} else {
+				pa = make([]ParseAction, len(actions))
+			}
+			for i, a := range actions {
+				var typ ParseActionType
+				switch a.Type {
+				case ccore.ActionShift:
+					typ = ParseActionShift
+				case ccore.ActionReduce:
+					typ = ParseActionReduce
+				case ccore.ActionAccept:
+					typ = ParseActionAccept
+				case ccore.ActionRecover:
+					typ = ParseActionRecover
+				}
+				pa[i] = ParseAction{
+					Type:              typ,
+					State:             StateID(a.State),
+					Symbol:            Symbol(a.Symbol),
+					ChildCount:        a.ChildCount,
+					DynamicPrecedence: a.DynamicPrecedence,
+					ProductionID:      a.ProductionID,
+					Extra:             a.Extra,
+					Repetition:        a.Repetition,
+				}
+			}
+			prof.record(StateID(state), Symbol(lookahead), pa, versions)
+		},
+		OnCondense: func(before bool, states []uint16) {
+			if before {
+				prof.recordMergeStatesBefore(states)
+			} else {
+				prof.recordMergeStatesAfter(states)
+			}
+		},
+	}
 }
 
 // ccoreLogSink returns the core's log receiver for the parser's logger, or nil
@@ -994,10 +1027,8 @@ func (p *Parser) ccoreAdmitQuiet() (ccoreAdmission, int, bool) {
 	switch {
 	case len(p.included) > 0 && len(p.ccoreIncludedRanges()) != len(p.included):
 		return a, ccoreDeclIncludedRanges, false
-	case p.hasUnservedObservability() || p.compactCertificationTelemetry:
+	case p.compactCertificationTelemetry:
 		return a, ccoreDeclObserver, false
-	case p.parseWorkLimits.configured():
-		return a, ccoreDeclWorkLimits, false
 	}
 	cert, hasCert := certified.Blobs[sha]
 	tcert := certified.Current()
@@ -1195,7 +1226,7 @@ func (l ccoreLimits) active() bool { return l.budget > 0 || l.ceiling > 0 || l.d
 // cannot end with the heap above the ceiling without the route having looked.
 func (p *Parser) ccorePoll(l ccoreLimits, footprint uint64, now bool) ParseStopReason {
 	if l.budget > 0 && footprint >= uint64(l.budget) {
-		return ParseStopMemoryBudget
+		return p.noteMemoryBudgetStop(parseMemoryBudgetStopSourceArena)
 	}
 	if l.ceiling > 0 {
 		var r ParseStopReason
@@ -2507,18 +2538,30 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 		cp.SetLogger(sink)
 		defer cp.SetLogger(nil) // a pooled parser keeps no consumer's logger
 	}
+	if obs := ccoreAmbiguityObserver(p.ambiguityProfile); obs != nil {
+		cp.SetAmbiguityObserver(obs)
+		defer cp.SetAmbiguityObserver(nil) // a pooled parser keeps no consumer's profile
+	}
 	if cb := p.progressCallback(); cb != nil {
 		// C's progress callback (C/parser.c:1590-1597). A true answer stops the parse
-		// as a raised cancellation flag does: the stop is marked on the parser, the
-		// core returns no tree, and the rerun on the present engine ends at once.
+		// as a raised cancellation flag does: the stop is marked on the parser and the
+		// core returns an empty stopped tree directly.
 		cp.SetProgress(func(offset uint32, hasError bool) bool {
 			if cb(ParseState{CurrentByteOffset: offset, HasError: hasError}) {
 				p.markActiveParseStopped(ParseStopCancelled)
+				stopped = ParseStopCancelled
 				return true
 			}
 			return false
 		})
 		defer cp.SetProgress(nil)
+	}
+	if p.parseWorkLimits.configured() {
+		cp.SetWorkLimits(ccore.WorkLimits{
+			IterationLimit: p.parseWorkLimits.IterationLimit,
+			NodeLimit:      p.parseWorkLimits.NodeLimit,
+		})
+		defer cp.SetWorkLimits(ccore.WorkLimits{})
 	}
 	cp.SetReduceCheck(ccoreTestReduceCheck.Load())
 	// An explicit certificate can cover shortcut reuse independently of
@@ -2535,6 +2578,14 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 		lim.budget = automaticForestMemoryBudget(p, lim.budget)
 	}
 	if lim.active() {
+		prevMemDiag := p.parseMemoryBudgetDiag
+		prevMemDiagActive := p.parseMemoryBudgetDiagActive
+		p.parseMemoryBudgetDiag = parseMemoryBudgetDiagnostic{}
+		p.parseMemoryBudgetDiagActive = true
+		defer func() {
+			p.parseMemoryBudgetDiag = prevMemDiag
+			p.parseMemoryBudgetDiagActive = prevMemDiagActive
+		}()
 		restoreHeap := p.enterRuntimeMemoryBudget(lim.budget, len(source)) // the hard ceiling's heap-growth backstop
 		defer restoreHeap.restore()
 		// One ledger serves the core and the conversion: every array either allocates
@@ -2581,7 +2632,20 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 	}()
 	if stop != "" || ct == nil || ct.Root() == 0 {
 		if stopped != ParseStopNone {
+			if adm.forestElection == nil {
+				return p.ccoreStoppedTree(source, lang, st, stopped, lim, p.included, cp), true, false
+			}
 			ccoreStopDecline(stopped)
+		} else if stop == ccore.StopIterationLimit {
+			if adm.forestElection == nil {
+				return p.ccoreStoppedTree(source, lang, st, ParseStopIterationLimit, lim, p.included, cp), true, false
+			}
+			ccoreDecline(ccoreDeclWorkLimits)
+		} else if stop == ccore.StopNodeLimit {
+			if adm.forestElection == nil {
+				return p.ccoreStoppedTree(source, lang, st, ParseStopNodeLimit, lim, p.included, cp), true, false
+			}
+			ccoreDecline(ccoreDeclWorkLimits)
 		} else if stop == ccore.StopScannerCheckpoint {
 			ccoreDecline(ccoreDeclScannerCheckpoint)
 		} else if !ccoreHandledForestDeadEnd(adm.forestElection) {
@@ -2604,6 +2668,9 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 		var ok bool
 		included, ok = ccore.Make[Range](cp.Ledger(), len(p.included))
 		if !ok {
+			if adm.forestElection == nil && stopped != ParseStopNone {
+				return p.ccoreStoppedTree(source, lang, st, stopped, lim, p.included, cp), true, false
+			}
 			ccoreStopDecline(stopped)
 			return nil, false, false
 		}
@@ -2622,7 +2689,12 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 	}
 	if built == nil {
 		if tooDeep {
+			if adm.forestElection == nil {
+				return p.ccoreStoppedTree(source, lang, st, ParseStopStackDepthLimit, lim, p.included, cp), true, false
+			}
 			ccoreDecline(ccoreDeclDepthLimit)
+		} else if adm.forestElection == nil && stopped != ParseStopNone {
+			return p.ccoreStoppedTree(source, lang, st, stopped, lim, p.included, cp), true, false
 		} else {
 			ccoreStopDecline(stopped)
 		}
@@ -2648,6 +2720,12 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 	}
 	rt.IncrementalOldTreeReuseRoute = old != nil
 	rt.MemoryBudgetBytes = lim.budget
+	rt.Iterations = cp.Operations()
+	if p.parseWorkLimits.configured() {
+		rt.IterationLimit = p.parseWorkLimits.IterationLimit
+		rt.StackDepthLimit = p.parseWorkLimits.StackDepthLimit
+		rt.NodeLimit = p.parseWorkLimits.NodeLimit
+	}
 	rt.MaxStacksSeen = cp.MaxVersions()
 	rt.TokensConsumed = uint64(cp.Tokens())
 	rt.MultiStackTokens = uint64(cp.MultiTokens())
@@ -2660,6 +2738,92 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 		markTruncatedTreeHasError(*rt, built.root)
 	}
 	return built, true, false
+}
+
+// ccoreStoppedTree returns an empty ERROR tree backed by an immutable static
+// core record for a parse stopped early by timeout, cancellation, progress
+// callback, memory budget, depth limit, or work limit. C returns NULL on a
+// stop (C/parser.c:1581-1597); the public Go API returns a non-nil Tree whose
+// ParseStopReason and ParseStoppedEarly report the stop and whose ERROR root
+// covers zero bytes.
+func (p *Parser) ccoreStoppedTree(source []byte, lang *Language, st *ccoreLanguageTables, reason ParseStopReason, lim ccoreLimits, included []Range, cp *ccore.Parser) *Tree {
+	arena := &nodeArena{class: arenaClassIncremental, nodes: make([]Node, 1)}
+	arena.refs.Store(1)
+	root := &arena.nodes[0]
+	*root = Node{
+		ownerArena:   arena,
+		symbol:       errorSymbol,
+		preGotoState: StateID(65535),
+	}
+	root.setNamed(true)
+	root.setHasError(true)
+	arena.ccore = &ccoreArenaState{
+		tables:  st.base,
+		binding: st.token,
+		ct:      ccore.NewStoppedTree(),
+		curLen:  int64(len(source)),
+		budget:  lim.budget,
+		broken:  true,
+	}
+	var ranges []Range
+	if len(included) > 0 {
+		ranges = append([]Range(nil), included...)
+	}
+	t := &Tree{
+		root:                       root,
+		source:                     source,
+		sourceEncoding:             InputEncodingUTF8,
+		language:                   lang,
+		arena:                      arena,
+		includedRanges:             ranges,
+		parseRuntime:               acquireParseRuntime(),
+		incrementalReuseDisabled:   true,
+		resultCompatibilityApplied: true,
+		dependsOnColumnPropagated:  true,
+	}
+	rt := t.parseRuntime
+	rt.StopReason = reason
+	rt.SourceLen = uint32(len(source))
+	rt.ExpectedEOFByte = uint32(len(source))
+	if n := len(ranges); n != 0 {
+		rt.ExpectedEOFByte = ranges[n-1].EndByte
+	}
+	rt.RootEndByte = 0
+	rt.Truncated = rt.ExpectedEOFByte > 0
+	rt.MemoryBudgetBytes = lim.budget
+	if reason == ParseStopMemoryBudget {
+		if p != nil && p.parseMemoryBudgetDiag.source != "" {
+			rt.MemoryBudgetStopSource = p.parseMemoryBudgetDiag.source
+			rt.RuntimeHeapGrowthBytes = p.parseMemoryBudgetDiag.runtimeHeapGrowthBytes
+			rt.RuntimeSysGrowthBytes = p.parseMemoryBudgetDiag.runtimeSysGrowthBytes
+		} else {
+			rt.MemoryBudgetStopSource = parseMemoryBudgetStopSourceArena
+		}
+		if rt.MemoryBudgetStopSource == parseMemoryBudgetStopSourceArena {
+			var footprint int64
+			if cp != nil {
+				footprint = cp.Ledger().Base + cp.Ledger().Alloc
+			}
+			if lim.budget > 0 && footprint < lim.budget {
+				footprint = lim.budget
+			}
+			rt.ArenaBytesAllocated = footprint
+		}
+	}
+	if p != nil && p.parseWorkLimits.configured() {
+		rt.IterationLimit = p.parseWorkLimits.IterationLimit
+		rt.StackDepthLimit = p.parseWorkLimits.StackDepthLimit
+		rt.NodeLimit = p.parseWorkLimits.NodeLimit
+	}
+	if cp != nil {
+		rt.Iterations = cp.Operations()
+		rt.NodesAllocated = cp.CreatedRecords()
+		rt.MaxStacksSeen = cp.MaxVersions()
+		rt.TokensConsumed = uint64(cp.Tokens())
+		rt.MultiStackTokens = uint64(cp.MultiTokens())
+		rt.SingleStackTokens = rt.TokensConsumed - rt.MultiStackTokens
+	}
+	return t
 }
 
 // ccoreFullParse serves a fresh parse when the core admits the request.
@@ -2715,6 +2879,9 @@ func (p *Parser) ccoreUnchangedTreeAllowed(oldTree *Tree, usingProductionDFA boo
 
 // ccoreUnchangedTreeAllowedFor is ccoreUnchangedTreeAllowed for a kind of token producer.
 func (p *Parser) ccoreUnchangedTreeAllowedFor(oldTree *Tree, kind ccoreSource) bool {
+	if oldTree != nil && oldTree.rawParseStoppedEarly() {
+		return false
+	}
 	st := oldTree.ccoreStateOf()
 	if st == nil && !p.ccoreRouteEnabled() {
 		return true
@@ -2882,12 +3049,13 @@ const (
 	ccoreIncrOldHasError            // the core tree has an error (C's error cost above zero)
 	ccoreIncrResultError            // the incremental result has an error: a fresh parse decides
 	ccoreIncrEncoding               // the old tree's source is not UTF-8
+	ccoreIncrWorkLimits             // explicit ParseWorkLimits require a fresh work schedule
 	ccoreIncrCount
 )
 
 var ccoreIncrFallbackNames = [ccoreIncrCount]string{
 	"incr_not_certified", "old_tree_foreign", "old_tree_released", "old_other_binding", "old_other_language",
-	"edits_not_carried", "edit_mismatch", "old_has_error", "result_has_error", "old_encoding",
+	"edits_not_carried", "edit_mismatch", "old_has_error", "result_has_error", "old_encoding", "configured_work_limits",
 }
 
 var (
@@ -2901,6 +3069,9 @@ func ccoreIncrFallback(reason int) { ccoreIncrFallbacks[reason].Add(1) }
 // edits and the new source, and returns the core tree the reparse may read, or a reason for
 // which the reparse is a fresh core parse.
 func (p *Parser) ccoreOldFor(adm ccoreAdmission, old *Tree, source []byte) (*ccore.Tree, int) {
+	if p.parseWorkLimits.configured() {
+		return nil, ccoreIncrWorkLimits
+	}
 	if adm.modes&certified.Incr == 0 {
 		return nil, ccoreIncrNotCertified
 	}
@@ -3052,6 +3223,10 @@ func (p *Parser) ccoreReparseProvider(source []byte, old *Tree, provider string)
 	if oldCT != nil {
 		tree, ok, redo := p.ccoreRun(adm, source, oldCT)
 		if ok {
+			if tree.rawParseStoppedEarly() {
+				ccoreServedFresh.Add(1)
+				return tree, true
+			}
 			if old.ccoreStateOf().forestOrdinaryCompatible {
 				rt := tree.ensureParseRuntime()
 				rt.CompactIncrementalReuseRoute = true

@@ -257,6 +257,7 @@ func dartH5ParsePair(t *testing.T, name string, genLang, refLang *gotreesitter.L
 	t.Helper()
 	genParser := gotreesitter.NewParser(genLang)
 	if name == "sample12" && os.Getenv("DART_H5_TRACE") == "1" && os.Getenv("DART_H5_TRACE_VARIANT") == "eager-default-reduce" {
+		//lint:ignore SA1019 diagnostic hook for legacy GLR traces on generated Dart tables
 		genParser.SetGLRTrace(true)
 	}
 	refParser := gotreesitter.NewParser(refLang)

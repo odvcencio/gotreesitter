@@ -242,7 +242,11 @@ func (p *Parser) forestEpochs() string {
 			}
 			return ""
 		}
-		p.condense()
+		if p.ambObsOn {
+			p.condenseObserved()
+		} else {
+			p.condense()
+		}
 		if e.Stop != "" {
 			return e.Stop
 		}

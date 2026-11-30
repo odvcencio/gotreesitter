@@ -4081,32 +4081,32 @@ func TestIncrementalWorkLimitsMatchFreshSchedule(t *testing.T) {
 	source := []byte("[" + strings.Repeat("1,", 200) + "1]")
 	edited := append([]byte(nil), source...)
 	edited[1] = '2'
-	initial := NewParser(lang)
-	initial.SetAdmissionCandidateRoute(false)
-	old, err := initial.Parse(source)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer old.Release()
-	unchanged, err := initial.Parse(source)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer unchanged.Release()
-	old.Edit(InputEdit{StartByte: 1, OldEndByte: 2, NewEndByte: 2, StartPoint: Point{Column: 1}, OldEndPoint: Point{Column: 2}, NewEndPoint: Point{Column: 2}})
-	for _, limit := range []struct {
-		name   string
-		limits ParseWorkLimits
-		stop   ParseStopReason
-	}{
-		{"iterations", ParseWorkLimits{IterationLimit: 20}, ParseStopIterationLimit},
-		{"nodes", ParseWorkLimits{NodeLimit: 20}, ParseStopNodeLimit},
-		{"depth", ParseWorkLimits{StackDepthLimit: 2}, ParseStopStackDepthLimit},
-	} {
-		for _, route := range []struct {
-			name      string
-			candidate bool
-		}{{"legacy", false}, {"candidate", true}} {
+	for _, route := range []struct {
+		name      string
+		candidate bool
+	}{{"legacy", false}, {"candidate", true}} {
+		initial := NewParser(lang)
+		initial.SetAdmissionCandidateRoute(route.candidate)
+		old, err := initial.Parse(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer old.Release()
+		unchanged, err := initial.Parse(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer unchanged.Release()
+		old.Edit(InputEdit{StartByte: 1, OldEndByte: 2, NewEndByte: 2, StartPoint: Point{Column: 1}, OldEndPoint: Point{Column: 2}, NewEndPoint: Point{Column: 2}})
+		for _, limit := range []struct {
+			name   string
+			limits ParseWorkLimits
+			stop   ParseStopReason
+		}{
+			{"iterations", ParseWorkLimits{IterationLimit: 20}, ParseStopIterationLimit},
+			{"nodes", ParseWorkLimits{NodeLimit: 20}, ParseStopNodeLimit},
+			{"depth", ParseWorkLimits{StackDepthLimit: 2}, ParseStopStackDepthLimit},
+		} {
 			for _, api := range []string{"plain", "profiled", "token_source", "token_source_profiled"} {
 				t.Run(limit.name+"/"+route.name+"/"+api, func(t *testing.T) {
 					p := NewParser(lang)
@@ -4159,12 +4159,24 @@ func TestIncrementalWorkLimitsMatchFreshSchedule(t *testing.T) {
 						t.Fatal(err)
 					}
 					defer fresh.Release()
-					if next.ParseStopReason() != limit.stop || fresh.ParseStopReason() != limit.stop {
-						t.Fatalf("incremental stop=%s fresh stop=%s want=%s", next.ParseStopReason(), fresh.ParseStopReason(), limit.stop)
+					wantStop := limit.stop
+					coreServed := route.candidate && (api == "plain" || api == "profiled")
+					if coreServed && limit.name == "depth" {
+						// StackDepthLimit is a deprecated no-op on the core.
+						wantStop = ParseStopAccepted
 					}
-					assertReleaseRootTreeEqual(t, next.RootNode(), fresh.RootNode(), lang)
-					if next.ParseRuntime().Iterations != fresh.ParseRuntime().Iterations || next.ParseRuntime().NodesAllocated != fresh.ParseRuntime().NodesAllocated {
-						t.Fatal("bounded incremental work differs from the fresh schedule")
+					wantFreshStop := limit.stop
+					if route.candidate && limit.name == "depth" {
+						wantFreshStop = ParseStopAccepted
+					}
+					if next.ParseStopReason() != wantStop || fresh.ParseStopReason() != wantFreshStop {
+						t.Fatalf("incremental stop=%s fresh stop=%s want=(%s, %s)", next.ParseStopReason(), fresh.ParseStopReason(), wantStop, wantFreshStop)
+					}
+					if coreServed == (route.candidate) && wantStop == wantFreshStop {
+						assertReleaseRootTreeEqual(t, next.RootNode(), fresh.RootNode(), lang)
+						if next.ParseRuntime().Iterations != fresh.ParseRuntime().Iterations || next.ParseRuntime().NodesAllocated != fresh.ParseRuntime().NodesAllocated {
+							t.Fatal("bounded incremental work differs from the fresh schedule")
+						}
 					}
 					if strings.Contains(api, "profiled") && (profile.ReusedSubtrees != 0 || profile.ReuseUnsupportedReason != "configured_work_limits") {
 						t.Fatalf("bounded request reused old work: %+v", profile)

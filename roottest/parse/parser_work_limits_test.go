@@ -32,6 +32,7 @@ func TestPublicParseWorkLimits(t *testing.T) {
 	if stopped.Reason != gotreesitter.ParseStopIterationLimit {
 		t.Fatalf("stop reason = %q, want %q", stopped.Reason, gotreesitter.ParseStopIterationLimit)
 	}
+	//lint:ignore SA1019 verifies deprecated StackDepthLimit stays echoed in ParseRuntime until v1 removal
 	if stopped.Runtime.IterationLimit != limits.IterationLimit || stopped.Runtime.StackDepthLimit != limits.StackDepthLimit || stopped.Runtime.NodeLimit != limits.NodeLimit {
 		t.Fatalf("resolved limits = iterations:%d depth:%d nodes:%d, want %+v", stopped.Runtime.IterationLimit, stopped.Runtime.StackDepthLimit, stopped.Runtime.NodeLimit, limits)
 	}
@@ -89,6 +90,7 @@ func TestPublicParserPoolParseWorkLimits(t *testing.T) {
 		if runtime.StopReason != gotreesitter.ParseStopIterationLimit {
 			t.Fatalf("run %d: StopReason = %q, want %q", run, runtime.StopReason, gotreesitter.ParseStopIterationLimit)
 		}
+		//lint:ignore SA1019 verifies deprecated StackDepthLimit stays echoed in ParseRuntime until v1 removal
 		if runtime.IterationLimit != limits.IterationLimit || runtime.StackDepthLimit != limits.StackDepthLimit || runtime.NodeLimit != limits.NodeLimit {
 			t.Fatalf("run %d: resolved limits = iterations:%d depth:%d nodes:%d, want %+v", run, runtime.IterationLimit, runtime.StackDepthLimit, runtime.NodeLimit, limits)
 		}
