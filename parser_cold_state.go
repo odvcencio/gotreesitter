@@ -24,6 +24,11 @@ type parserColdState struct {
 	// ccoreRouteSuppressed prevents a second core attempt within a reparse.
 	ccoreRouteSuppressed int
 	ccoreIncluded        []ccore.Range
+	// progress is the SetProgressCallback value. progressOps and progressOffset are the
+	// present engine's cadence and position (the core keeps its own).
+	progress       func(ParseState) bool
+	progressOps    int
+	progressOffset uint32
 	// Nonadvancing stateless markers require C recovery ordering and GSS paths.
 	crecoveryEmptyExternal bool
 	admissionConvergedWork [3]uint64
@@ -32,4 +37,13 @@ type parserColdState struct {
 	snippetRootMemo      map[string]*Node
 	snippetRootMemoLang  *Language
 	snippetRootMemoBytes int
+}
+
+// progressCallback returns the progress callback, or nil. The fields live in the cold state
+// so that the parser's hot layout is unchanged.
+func (p *Parser) progressCallback() func(ParseState) bool {
+	if p == nil || p.forestDeclineMemo == nil {
+		return nil
+	}
+	return p.forestDeclineMemo.progress
 }

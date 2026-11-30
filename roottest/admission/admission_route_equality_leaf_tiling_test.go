@@ -357,6 +357,9 @@ func TestCompactRouteScalaMissingInsertionWinsOverAbsorb(t *testing.T) {
 	lang := grammars.ScalaLanguage()
 	gts.ResetAdmissionCandidateCounters()
 	parser := gts.NewParser(lang)
+	// The certified core serves Scala by default; this test checks the compact
+	// route's dependency telemetry, so the request stays off the core.
+	parser.SetCompactCertificationTelemetry(true)
 	parser.SetAdmissionCandidateRoute(true)
 	tree, err := parser.Parse([]byte("(y; "))
 	if err != nil {

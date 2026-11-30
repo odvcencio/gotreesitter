@@ -3530,6 +3530,12 @@ func (p *Parser) parseForestWithMode(arena *nodeArena, source []byte, captureExt
 	// nil,false without a production retry. Only the normal Parse dispatch owns
 	// fallback semantics.
 	stopPoller := parseStopPoller{check: p.activeParseStopCheck()}
+	progressState := p.forestDeclineMemo
+	if progressState != nil && progressState.progress != nil {
+		stopPoller.check = p.parseStopReasonNow
+	} else {
+		progressState = nil
+	}
 
 	// Per-step scratch reused across every token (cleared, not reallocated): the
 	// allocation/GC of fresh maps+slices each step dominated the profile.
@@ -3568,19 +3574,21 @@ func (p *Parser) parseForestWithMode(arena *nodeArena, source []byte, captureExt
 			}
 			return nil, false
 		}
-		if reason := stopPoller.pollNow(); parseStopReasonIsTerminal(reason) {
-			// Timeout/cancellation: decline so the caller's already-established
-			// deadline is honored by whichever path re-checks it next (the
-			// ParseForestExperimental fallback's p.Parse(source), or the
-			// production loop this same *Parser is already inside when
-			// dispatched via tryForestFastPath) instead of the forest silently
-			// running unbounded.
-			p.recordForestDecline(string(reason), Token{StartByte: frontier[len(frontier)-1].byteOffset}, nil)
-			if progress.enabled {
-				progress.emit(time.Now(), "forest_decline", iter, tokens, Token{}, false, nil, 0, 0, 0, false, 0, 0,
-					forestProgressExtra(frontier, work, nextFrontier, curIndex, nextIndex, processEpoch, recoverCount, reducer, nil, "decline_reason="+string(reason)))
+		if stopPoller.check != nil {
+			offset := frontier[len(frontier)-1].byteOffset
+			if progressState != nil {
+				progressState.progressOffset = offset
 			}
-			return nil, false
+			if reason := stopPoller.pollNow(); parseStopReasonIsTerminal(reason) {
+				// Decline on a stop so the caller's parse budget stays in force
+				// if it falls back to the production parser.
+				p.recordForestDecline(string(reason), Token{StartByte: offset}, nil)
+				if progress.enabled {
+					progress.emit(time.Now(), "forest_decline", iter, tokens, Token{}, false, nil, 0, 0, 0, false, 0, 0,
+						forestProgressExtra(frontier, work, nextFrontier, curIndex, nextIndex, processEpoch, recoverCount, reducer, nil, "decline_reason="+string(reason)))
+				}
+				return nil, false
+			}
 		}
 		if reducer.capped {
 			reason := reducer.capReason
@@ -5066,6 +5074,14 @@ func (fr *forestReducer) visit(children []stackEntry, childScore int, popTo *gss
 		return
 	}
 	start := len(fr.emitChildren)
+	// Extra nodes can make each path much longer than the grammar's child
+	// count. Bound the copies for the whole reduction before growing the
+	// buffer. The step and visit limits bound the number of paths.
+	if len(children) > forestReducerMaxRetainedElements-start {
+		fr.capped = true
+		fr.capReason = "reduce-scratch-cap"
+		return
+	}
 	fr.emitChildren = append(fr.emitChildren, children...)
 	fr.emits = append(fr.emits, forestReduceEmit{
 		childStart: start,

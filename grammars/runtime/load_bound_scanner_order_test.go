@@ -569,7 +569,7 @@ var scannerSpecCases = []scannerSpecCase{
 	},
 	{
 		lang:   "cmake",
-		commit: "58993af75218bc99a1f5a04c832a5937e7c422cb",
+		commit: "c42f2fe007533b9ee9cee6d841527854cfabb96a",
 		externals: []string{
 			"bracket_argument_open",
 			"bracket_argument_content",

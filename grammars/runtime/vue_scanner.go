@@ -6,6 +6,7 @@ import (
 	"unicode"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 // External token indexes for the Vue grammar.
@@ -80,11 +81,25 @@ var vueExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(vueExternalScannerSpec)
+	// A port with a behavioural mode (internal/scanmode).
+	scanmode.RegisterScanner(VueExternalScanner{}, (*vueState)(nil), true, func(v any) (any, []byte, bool) {
+		s := v.(VueExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(VueExternalScanner), right.(VueExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
 type vueState struct {
-	tags []htmlTag
+	scanmode.Flag      // the C-faithful mode, set by the core adapter
+	tags               []htmlTag
+	ctags              []htmlCTag // the tag stack of the C-faithful mode (vue_scanner_c.go)
+	checkpointComplete bool
 }
+
+func (s *vueState) CheckpointIncomplete() bool { return !s.checkpointComplete }
 
 // VueExternalScanner handles HTML tag tracking plus Vue-specific text fragments and interpolation.
 //
@@ -124,13 +139,42 @@ func (VueExternalScanner) Destroy(payload any) {}
 
 func (VueExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*vueState)
+	if s.On() {
+		n, complete := htmlSerializeC(s.ctags, buf)
+		s.checkpointComplete = complete
+		return n
+	}
 	return htmlSerializeTags(s.tags, buf)
 }
 
 func (VueExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*vueState)
+	if s.On() {
+		s.ctags = htmlDeserializeC(buf)
+		return
+	}
 	s.tags = htmlDeserializeTagsInto(s.tags, buf)
 }
+
+// SupportsIncrementalReuse certifies the scanner's state for changed edits: the saved state is
+// the exact tag stack (scanner.c serialize), and a scan changes it only on success.
+func (VueExternalScanner) SupportsIncrementalReuse() bool { return true }
+
+// SupportsIncrementalReuseFromErrorTree remains closed until recovery ownership is certified
+// independently of the scanner's exact state proof.
+func (VueExternalScanner) SupportsIncrementalReuseFromErrorTree() bool { return false }
+
+// UsesExternalScannerCheckpoints selects exact tag-stack checkpoints.
+func (VueExternalScanner) UsesExternalScannerCheckpoints() bool { return true }
+
+// SupportsCheckpointedNonLeafReuse is false because implicit end-tag scanner transitions can be
+// hidden from the materialized tree, so parent checkpoints cannot prove the exact state at every
+// composite boundary.
+func (VueExternalScanner) SupportsCheckpointedNonLeafReuse() bool { return false }
+
+// PreservesStateOnScanFailure holds because the tag stack changes only on the successful
+// implicit-end, self-closing, start-tag and end-tag routes.
+func (VueExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
 func (sc VueExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	if len(sc.externalToToken) > 0 {
@@ -149,6 +193,9 @@ func (sc VueExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer
 	syms := sc.symbolTable()
 
 	s := payload.(*vueState)
+	if s.On() {
+		return vueScanC(&s.ctags, lexer, validSymbols, syms)
+	}
 	lx := &goLexerAdapter{lexer}
 
 	// Text fragment / interpolation text scanning.

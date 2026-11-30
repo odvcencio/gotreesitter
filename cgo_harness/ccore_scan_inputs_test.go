@@ -59,6 +59,13 @@ func ccoreEOFInputs(lang string) []ccoreInput {
 			{lang + "/eof/define_continued_body", []byte("#define A \\\n  1\n")},
 			{lang + "/eof/define_continued_no_newline", []byte("#define A \\")},
 		}
+	case "scheme":
+		return []ccoreInput{
+			{"scheme/eof/quote_adjacent_bar", []byte("'|x")},
+			{"scheme/eof/quote_adjacent_bar_newline", []byte("'|x\n")},
+			{"scheme/eof/quote_separated_bar", []byte("' |x")},
+			{"scheme/eof/quote_separated_bar_newline", []byte("' |x\n")},
+		}
 	case "earthfile":
 		// Start states whose first transition is ADVANCE_MAP(0, ...): at the end of input C returns
 		// the "\0" token.

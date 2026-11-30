@@ -20,7 +20,7 @@ import (
 const (
 	perlN31sBaseCommit         = "6eed698a13e7371fa978adb893e8b89ad1cd81ba"
 	perlN31sGrammarBlobSHA     = "86d67a0890101c16ea75282116915d7fa983272d4c872f404d9fc87ecd3fdea2"
-	perlN31sA0ManifestSHA      = "b625f586a25ae46ad665370d82560998dce806ef45e8f5dc53f79876f7799840"
+	perlN31sA0ManifestSHA      = "31bea6e80ce52ed74249680348bc9655a3c743538e75a102b2d048cb5ec71fa8"
 	perlN31sTrackedManifestSHA = "4ca49760dd5b53470f831a8bf4773f54728158607ae049e3792302285c67c874"
 	perlN31sCorpusSidecarSHA   = "2b2209597d1701ccc813bd35d1685b5b13730e6ebd285e66485ce812e35877cf"
 	perlN31sCorpusLockSHA      = "41c744279c8b1d7c9fe7b1b8e26fba733423e77cd48efea46927309c22d163ea"
@@ -109,11 +109,16 @@ func TestPerlN31sDispatcherBlockerReceipt(t *testing.T) {
 			parse := func(route string, candidate bool, fn func(*gots.Parser) (*gots.Tree, error)) {
 				p := gots.NewParser(goLang)
 				p.SetAdmissionCandidateRoute(candidate)
+				// Keep the compact arm on the scheduler this receipt measures.
+				p.SetCompactCertificationTelemetry(candidate)
 				tree, err := fn(p)
 				if err != nil {
 					t.Fatal(err)
 				}
 				defer tree.Release()
+				if candidate && tree.ParseRuntime().CompactPeakHeaders == 0 {
+					t.Fatal("compact scheduler did not record any headers")
+				}
 				inspection, err := benchfixtures.InspectGoTree(tree.RootNode(), goLang)
 				if err != nil {
 					t.Fatal(err)
@@ -135,6 +140,7 @@ func TestPerlN31sDispatcherBlockerReceipt(t *testing.T) {
 			}
 			t.Logf("compact routed=%d fallback=%d reason=%q", afterRouted-beforeRouted, afterFallback-beforeFallback, gots.AdmissionCandidateLastFallbackReason())
 			forestParser := gots.NewParser(goLang)
+			forestParser.SetAdmissionCandidateRoute(false)
 			forest, ok := forestParser.ParseForestExperimental(tc.src)
 			if ok != want.forestOK {
 				t.Fatalf("forest accepted=%t, want %t", ok, want.forestOK)
@@ -155,6 +161,7 @@ func TestPerlN31sDispatcherBlockerReceipt(t *testing.T) {
 			}
 			base := bytes.TrimSuffix(tc.src, []byte{'\n'})
 			incParser := gots.NewParser(goLang)
+			incParser.SetAdmissionCandidateRoute(false)
 			oldTree, err := incParser.Parse(base)
 			if err != nil {
 				t.Fatal(err)

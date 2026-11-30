@@ -315,11 +315,13 @@ numbering, use the public remapper:
   zero means "checkpoint absent" and reuse fails closed at that boundary. The
   empty payload itself must have a non-empty encoding so it is distinguishable
   from absence. Reuse compares the live start state and restores the recorded
-  end state. SQL, CMake, HTML, and Python use this route; Mojo and Starlark
-  record checkpoints but still opt out of reuse. The shared HTML-family tag
-  encoding is exact and fails closed when depth, custom-name length, or buffer
-  capacity cannot represent the complete state; Svelte still opts out pending
-  certification of its additional raw-text and expression-block behavior.
+  end state. SQL, CMake, HTML, Vue, Svelte, and Python use this route; Mojo and
+  Starlark record checkpoints but still opt out of reuse. The shared HTML-family
+  tag encoding is exact and fails closed when depth, custom-name length, or
+  buffer capacity cannot represent the complete state. Vue and Svelte were
+  compared with their pinned C scanners call by call (`cmd/scannercert`, the
+  scandiff harness) before they opted in, including Svelte's raw-text and
+  expression-block scans.
   Python counts indentation with the `uint16` counter used by the locked
   `tree-sitter-python` commit `26855eabccb19c6abf499fbc5b8dc7cc9ab8bc64`.
   Its checkpoint bytes are ephemeral snapshots; compact materialization copies
@@ -581,7 +583,7 @@ silently widening HTML admission.
 | `sql` | certified reuse |
 | `squirrel` | certified reuse |
 | `starlark` | fallback (explicit opt-out) |
-| `svelte` | fallback (explicit opt-out) |
+| `svelte` | certified reuse |
 | `swift` | fallback (uncertified) |
 | `tablegen` | certified reuse |
 | `tcl` | certified reuse |
@@ -594,7 +596,7 @@ silently widening HTML admission.
 | `typst` | fallback (uncertified) |
 | `uxntal` | certified reuse |
 | `vhdl` | fallback (uncertified) |
-| `vue` | fallback (uncertified) |
+| `vue` | certified reuse |
 | `wgsl` | certified reuse |
 | `wolfram` | fallback (uncertified) |
 | `xml` | fallback (uncertified) |
@@ -735,10 +737,10 @@ bash cgo_harness/docker/run_parity_in_docker.sh --label scandiff-<language> -- \
   "bash /workspace/cgo_harness/docker/scandiff.sh <language> 200000 <seed>"
 ```
 
-The gate is three runs of 200,000 calls, each exiting 0 (no difference in a gated category, no C crash): seed 1 and seed 2 with the default forged saved states, and seed 1 with `SCANDIFF_HOSTILE=off`.
+The gate runs 200,000 calls per seed. Run seed 1 and seed 2 with generated saved states, and run seed 1 with `SCANDIFF_HOSTILE=off`. Each run must exit 0 with no differences in gated categories and no unexcused C crashes.
 
-Some pinned C scanners crash or exhaust memory when they deserialize a forged saved state (for example a forged tag count or a negative depth). A port cannot pass those runs, because the fault is in C. For such a scanner the gate is the safe-state runs instead: seed 1 with `SCANDIFF_HOSTILE=off`, and seeds 1 and 2 with `SCANDIFF_HOSTILE=trunc` (shorter copies of real saved states), each with 0 differences. Record the C fault as a reproducer in the scanner's comment or test, not as a gated run. (Owner's decision, 21 Nov 2026.)
+The gate can excuse a C crash if the driver records it inside `deserialize` and the pinned C serializer could never emit the supplied bytes. The harness checks the state layout against the exact grammar commit and scanner patch for Scala, C#, YAML, and PHP. A state that fits the layout remains subject to the crash check, even if the harness changed its bytes or truncated it. Unreviewed grammar revisions and patches fail the crash check until their format is established. Coverage builds compile a separate scanner object and count its crashes in the gate. This implements the owner's decision of 28 Nov 2026.
 
-Some pinned C scanners also assert on every truncated saved state, because their deserialize checks that it read exactly the saved length (for example C#'s `assert(size == length)`, `src/scanner.c:174`). A truncated-state run then crashes C on every truncated state. Such a run passes when it has 0 differences and every C crash is an abort inside C's deserialize on a truncated real state: the summary counts those crashes as `c_deser_aborts`, and only `c_crashes` minus `c_deser_aborts` fails a gated run. Any other C crash still fails it. (Owner's decision, 21 Nov 2026: "Yes, pass it".)
+The summary reports all C crashes as `c_crashes` and the excused subset as `c_deser_aborts`. Any nonzero signal counts as a crash. The gate fails if there are crashes outside the excused subset. Record the C fault as a reproducer in the scanner's comment or test.
 
 Fix each difference in the port, cite the C `file:line`, and add a no-cgo reproducer test in `grammars/runtime/<language>_scanner_cparity_test.go` that fails on the old port.

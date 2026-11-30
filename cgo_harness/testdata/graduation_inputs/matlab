@@ -1,0 +1,19 @@
+% Graduation input for the MATLAB gate: clean code that pinned C parses without an error node.
+@@repeat
+function y = scale_values(x, factor)
+    % Scale the values and clamp them.
+    y = x * factor;
+    if y > 100
+        y = 100;
+    elseif y < 0
+        y = 0;
+    end
+    for i = 1:3
+        y = y + i;
+    end
+    names = {'alpha', "beta"};
+    m = [1 2; 3 4];
+    y = y + sum(m(:));
+end
+
+@@end

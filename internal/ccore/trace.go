@@ -12,6 +12,12 @@ import (
 // SetLogger sets the receiver of C's parse log lines; nil turns logging off.
 func (p *Parser) SetLogger(f func(string)) { p.logf = f }
 
+// SetProgress sets C's progress callback (TSParseOptions.progress_callback, C/api.h:104):
+// every 100 operations (C/parser.c:81) it receives the byte offset of the version being
+// advanced and whether every version is in error (TSParseState, C/api.h:96-100); a
+// true answer stops the parse, which then returns no tree. nil removes the callback.
+func (p *Parser) SetProgress(f func(offset uint32, hasError bool) bool) { p.progress = f }
+
 func (p *Parser) log(format string, args ...any) {
 	if p.logf != nil {
 		p.logf(fmt.Sprintf(format, args...))

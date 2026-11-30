@@ -430,6 +430,17 @@ var builtinLanguageRuntimeProfiles = map[string]builtinLanguageRuntimeProfile{
 		blobSHA256:              mustRuntimeProfileSHA256("1833730f8a79a665649d7611387cf73b7852d39ad7f04b7d93f2ea7ef022563e"),
 		fullParseGSSConvergence: true,
 	},
+	// C stack.c:708 preserves both paths when heads meet after a file/mask
+	// conflict. The legacy parser uses the same packed version order here.
+	"nginx": {
+		blobSHA256:                   mustRuntimeProfileSHA256("ed234c215302379675a35b892ff72257dba1f1a502ec626a0387d9d1cc75b6d6"),
+		compactPackedGSSVersionOrder: true,
+	},
+	// C stack.c:708 joins converged heads and keeps their alternative links.
+	"nim": {
+		blobSHA256:              mustRuntimeProfileSHA256("c063cf1c26e49c2dfc8f655f4bc8a07e2874b64656463dad2f1d97047ba1ab77"),
+		fullParseGSSConvergence: true,
+	},
 	"hack": {
 		blobSHA256:                mustRuntimeProfileSHA256("f7388868d68644eff2ef6aa3dee5d0da1bc4f926ef4a8b04f98274bd471df3e6"),
 		nativeResultCompatibility: gotreesitter.ResultCompatibilityNativeCollapsedChildren,
@@ -463,7 +474,7 @@ var builtinLanguageRuntimeProfiles = map[string]builtinLanguageRuntimeProfile{
 	// accepted-error retry ladder. Keep the full ladder, but do not run it twice
 	// for this exact built-in grammar/scanner artifact.
 	"matlab": {
-		blobSHA256:                    mustRuntimeProfileSHA256("ff3220ac992d281de156b9bd90e0a04e7f8d7015feaf6c356fdb973f15bb434e"),
+		blobSHA256:                    mustRuntimeProfileSHA256("974b21783221605727dc974e5a0b3fff9ee475cee492c382e0066fbb1372b5c9"),
 		externalScannerFullParseRetry: gotreesitter.ExternalScannerFullParseRetrySkipRepeat,
 	},
 	// Odin's accepted-error retry ladder selects the same tree on every pass,
