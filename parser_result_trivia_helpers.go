@@ -1,5 +1,10 @@
 package gotreesitter
 
+import (
+	"unicode"
+	"unicode/utf8"
+)
+
 func bytesAreTrivia(b []byte) bool {
 	for _, c := range b {
 		switch c {
@@ -8,6 +13,29 @@ func bytesAreTrivia(b []byte) bool {
 		default:
 			return false
 		}
+	}
+	return true
+}
+
+func bytesAreUnicodeTrivia(b []byte) bool {
+	for i := 0; i < len(b); {
+		if b[i] < utf8.RuneSelf {
+			switch b[i] {
+			case ' ', '\t', '\n', '\r', '\f', '\v':
+				i++
+				continue
+			default:
+				return false
+			}
+		}
+		r, size := utf8.DecodeRune(b[i:])
+		if r == utf8.RuneError && size == 1 {
+			return false
+		}
+		if !unicode.IsSpace(r) && r != '\uFEFF' {
+			return false
+		}
+		i += size
 	}
 	return true
 }

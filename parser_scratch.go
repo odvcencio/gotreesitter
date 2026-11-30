@@ -45,6 +45,9 @@ type parserScratch struct {
 	relexSnapshotBuffer      []byte
 	relexSnapshotInUse       bool
 	trackChildErrors         bool
+	expectedEOFByte          uint32
+	acceptedTrailingSkip     bool
+	lastAcceptedTrailingSkip bool
 	materializeStopPollCount uint32
 	budgetBytes              int64
 	budgetBaselineBytes      int64
@@ -465,6 +468,9 @@ func releaseParserScratchForParser(s *parserScratch, skipGSSClear bool, parser *
 	}
 	s.relexSnapshotInUse = false
 	s.trackChildErrors = false
+	s.expectedEOFByte = 0
+	s.acceptedTrailingSkip = false
+	s.lastAcceptedTrailingSkip = false
 	s.materializeStopPollCount = 0
 	s.resetReplayPages()
 	s.entries.reset()

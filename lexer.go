@@ -575,9 +575,10 @@ func (l *Lexer) scanContiguousInto(startState uint32, startPos int, startRow, st
 		curState = nextState
 	}
 
-	if acceptPos < 0 && eofHops > 0 {
-		// Older blobs omit end-token acceptance. Preserve their EOF-chain
-		// fallback when no state records an acceptance.
+	if acceptPos < 0 && (eofHops > 0 || (skippedPrefix && scanPos >= len(l.source) && tokenStartPos == scanPos)) {
+		// Older blobs omit end-token acceptance, and SKIP(state) transitions
+		// reaching EOF with no further input leave acceptPos unset even though
+		// the grammar's own DFA consumed every trailing byte as trivia.
 		acceptPos = scanPos
 		acceptRow = scanRow
 		acceptCol = scanCol

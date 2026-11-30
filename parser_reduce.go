@@ -2952,12 +2952,25 @@ func (p *Parser) applyReduceActionDispatch(source []byte, s *glrStack, act Parse
 	}
 }
 
+func (p *Parser) markAcceptedTrailingSkip(s *glrStack, tok Token) {
+	if s == nil {
+		return
+	}
+	if tok.Symbol == 0 && tok.StartByte == tok.EndByte && !tok.NoLookahead &&
+		tok.lexerSkippedPrefix() && tok.lexerSkippedPrefixStart == s.byteOffset &&
+		tok.StartByte > s.byteOffset &&
+		(p == nil || p.budgetScratch == nil || tok.StartByte >= p.budgetScratch.expectedEOFByte) {
+		s.acceptedTrailingSkip = true
+	}
+}
+
 func (p *Parser) applyAcceptAction(s *glrStack, tok Token, arena *nodeArena) {
 	if arena != nil && arena.legacyReuseReads != nil {
 		arena.legacyReuseReads.CommitDroppedInput(tok.lexerDroppedInput())
 	}
 	workCountRecordAccept()
 	s.accepted = true
+	p.markAcceptedTrailingSkip(s, tok)
 	workCountRecordAcceptedHead(p, s, "parse-action accept")
 	if p != nil && p.glrTrace {
 		fmt.Printf("      -> ACCEPT\n")
