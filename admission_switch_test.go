@@ -6391,3 +6391,156 @@ func TestCcoreQueryFieldStepWaitsOnlyWhereCursorAllows(t *testing.T) {
 		t.Fatalf("Execute: captures %v, want %v", all, want)
 	}
 }
+
+// The progress callback is C's (TSParseOptions.progress_callback): the core calls it about
+// every 100 operations with the byte offset and the error flag, and a true answer stops
+// the parse as a raised cancellation flag does, with the callback not called again.
+func TestCcoreProgressCallback(t *testing.T) {
+	defer gts.CcoreTestCertify(ccoreModesIncr, "ImmediateTokens", "ZeroWidthTokens", "LayoutFallbackLexState", "AfterWhitespaceLexState")()
+	lang := ccoreRouteLang(t, "json")
+	src := ccoreJSONSource(400)
+
+	t.Run("served by the core, never stops", func(t *testing.T) {
+		var calls int
+		var maxOff uint32
+		p := ccoreRouteParser(lang)
+		p.SetProgressCallback(func(s gts.ParseState) bool {
+			calls++
+			if s.CurrentByteOffset > maxOff {
+				maxOff = s.CurrentByteOffset
+			}
+			if s.HasError {
+				t.Error("clean source reported HasError")
+			}
+			return false
+		})
+		gts.CcoreTestReset()
+		tree, err := p.Parse(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tree.Release()
+		decl, fresh := gts.CcoreTestCounters()
+		if fresh != 1 || len(decl) != 0 {
+			t.Fatalf("core served %d, declines %v; want one served", fresh, decl)
+		}
+		if calls < 5 || maxOff == 0 || int(maxOff) > len(src) {
+			t.Fatalf("callback calls=%d max offset=%d of %d bytes", calls, maxOff, len(src))
+		}
+		if tree.ParseStopReason() != gts.ParseStopAccepted {
+			t.Fatalf("stop reason %q", tree.ParseStopReason())
+		}
+	})
+
+	t.Run("a true answer stops the parse", func(t *testing.T) {
+		var calls int
+		p := ccoreRouteParser(lang)
+		p.SetProgressCallback(func(gts.ParseState) bool { calls++; return calls == 2 })
+		gts.CcoreTestReset()
+		tree, err := p.Parse(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tree.Release()
+		if calls != 2 {
+			t.Fatalf("callback called %d times; want exactly 2 (no call after the true answer, none on the rerun)", calls)
+		}
+		if tree.ParseStopReason() != gts.ParseStopCancelled || !tree.ParseStoppedEarly() {
+			t.Fatalf("stop reason %q early=%t; want cancelled", tree.ParseStopReason(), tree.ParseStoppedEarly())
+		}
+		decl, _ := gts.CcoreTestCounters()
+		if decl["core_stop"] != 1 {
+			t.Fatalf("declines %v; want the core to have stopped once", decl)
+		}
+		strict, serr := ccoreRouteParserWithProgress(lang, func(gts.ParseState) bool { return true }).ParseStrict(src)
+		if strict != nil {
+			defer strict.Release()
+		}
+		if serr == nil {
+			t.Fatal("ParseStrict did not report the stop")
+		}
+	})
+
+	t.Run("HasError follows C", func(t *testing.T) {
+		// A stray closer before the long array forces recovery early enough
+		// for later progress callbacks to report the error.
+		bad := append([]byte("}\n"), src...)
+		seen := false
+		p := ccoreRouteParser(lang)
+		p.SetProgressCallback(func(s gts.ParseState) bool { seen = seen || s.HasError; return false })
+		tree, err := p.Parse(bad)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tree.Release()
+		if !gts.CcoreTestFromCore(tree) {
+			t.Fatal("the Go core did not serve the error-tree witness")
+		}
+		if !tree.RootNode().HasError() {
+			t.Fatal("the damaged source parsed clean")
+		}
+		if !seen {
+			t.Fatal("no callback reported HasError for a source with errors")
+		}
+	})
+}
+
+func ccoreRouteParserWithProgress(lang *gts.Language, cb func(gts.ParseState) bool) *gts.Parser {
+	p := ccoreRouteParser(lang)
+	p.SetProgressCallback(cb)
+	return p
+}
+
+// On a grammar the core does not serve, the callback is polled by the present engine.
+func TestProgressCallbackPresentEngine(t *testing.T) {
+	lang := ccoreRouteLang(t, "lua")
+	src := []byte(strings.Repeat("local x = 1\n", 600))
+	var calls int
+	p := gts.NewParser(lang)
+	p.SetProgressCallback(func(gts.ParseState) bool { calls++; return calls == 2 })
+	tree, err := p.Parse(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tree.Release()
+	if calls != 2 || tree.ParseStopReason() != gts.ParseStopCancelled {
+		t.Fatalf("calls=%d stop=%q; want 2 calls and a cancelled parse", calls, tree.ParseStopReason())
+	}
+}
+
+func TestProgressCallbackLegacyForest(t *testing.T) {
+	lang := ccoreRouteLang(t, "go")
+	src := []byte("package p\n" + strings.Repeat("var x = 1\n", 550))
+	for _, tc := range []struct {
+		name string
+		stop bool
+	}{{name: "complete"}, {name: "cancel", stop: true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := gts.NewParser(lang)
+			p.SetAdmissionCandidateRoute(false)
+			var calls int
+			var maxOffset uint32
+			p.SetProgressCallback(func(state gts.ParseState) bool {
+				calls++
+				maxOffset = max(maxOffset, state.CurrentByteOffset)
+				return tc.stop
+			})
+			tree, ok := p.ParseForestExperimental(src)
+			if tree != nil {
+				defer tree.Release()
+			}
+			if tc.stop {
+				if calls != 1 || ok || tree != nil {
+					t.Fatalf("calls=%d accepted=%t tree=%t, want one call and a cancelled attempt", calls, ok, tree != nil)
+				}
+				return
+			}
+			if !ok || tree == nil || gts.CcoreTestFromCore(tree) {
+				t.Fatal("the legacy forest did not serve the witness")
+			}
+			if calls < 2 || maxOffset == 0 || maxOffset > uint32(len(src)) {
+				t.Fatalf("calls=%d max offset=%d of %d bytes", calls, maxOffset, len(src))
+			}
+		})
+	}
+}

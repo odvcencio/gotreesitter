@@ -1807,6 +1807,7 @@ func resetSnippetParser(parser *Parser) {
 	parser.noResultCompatibilityBenchmarkOnly = false
 	parser.timeoutMicros = 0
 	parser.cancellationFlag = nil
+	parser.SetProgressCallback(nil)
 	parser.parseWorkLimits = ParseWorkLimits{}
 	parser.parseBudgetDepth = 0
 	parser.cNodeMemoOperationDepth = 0
@@ -5948,6 +5949,9 @@ func (p *Parser) parseInternal(source []byte, ts TokenSource, reuse *reuseCursor
 		}
 		reusedLookaheadThisPass := !needToken
 		passStartTokensConsumed := perfTokensConsumed
+		if cold := p.forestDeclineMemo; cold != nil {
+			cold.progressOffset = tok.StartByte
+		}
 		if reason := p.parseStopReasonNow(); parseStopReasonIsTerminal(reason) {
 			// Timeout/cancellation are checked inside the parse loop so
 			// long-running parses can terminate predictably under
@@ -10226,7 +10230,7 @@ func (p *Parser) defaultReuseProducerSchedule(ts TokenSource, source []byte, sta
 	facts.SourceIdentity = len(d.lexer.source) == len(source) && (len(source) == 0 || &d.lexer.source[0] == &source[0])
 	facts.SameLanguage = p.language != nil && d.language == p.language
 	facts.NoRanges = len(p.included) == 0 && len(d.lexer.includedRanges) == 0
-	facts.DefaultControls = p.MemoryBudgetBytes() == 0 && p.timeoutMicros == 0 && p.cancellationFlag == nil &&
+	facts.DefaultControls = p.MemoryBudgetBytes() == 0 && p.timeoutMicros == 0 && p.cancellationFlag == nil && p.progressCallback() == nil &&
 		!p.parseWorkLimits.configured() && !p.hasActiveParseObservability() && !p.noTreeBenchmarkOnly && !p.noTreeCheckpointBenchmarkOnly &&
 		!p.noResultCompatibilityBenchmarkOnly && !p.recoveryInitialOnly && !p.skipRecoveryReparse
 	initial := fullParseInitialMaxStacks(p.language, p.maxConflictWidth, source)

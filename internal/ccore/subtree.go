@@ -1147,7 +1147,7 @@ func (p *Parser) balance() bool {
 		defer func() { p.scratch, p.compressTmp = stack[:0], tmp[:0] }()
 	}
 	for len(stack) > 0 {
-		if p.led.Active() {
+		if p.led.Active() || p.progress != nil {
 			if !p.checkProgress(1) { // C/parser.c:1929
 				return false
 			}
@@ -1161,7 +1161,7 @@ func (p *Parser) balance() bool {
 				for i := uint32(delta) / 2; i > 0; i /= 2 {
 					p.compress(tree, i, &tmp)
 					p.compressions++
-					if p.led.Active() { // C/parser.c:1952, scaled by the compression size
+					if p.led.Active() || p.progress != nil { // C/parser.c:1952, scaled by the compression size
 						ops := int(i >> 4)
 						if ops == 0 {
 							ops = 1
