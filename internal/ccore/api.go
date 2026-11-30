@@ -308,7 +308,7 @@ func (p *Parser) parseAndPublish(src []byte, oldRoot Handle) (nextMemo *shortcut
 				nextMemo, stop, done = nil, le.Error(), false
 				return
 			}
-			if _, ok := r.(ledgerStop); ok { // a reservation of the publication walk or of a page was refused
+			if _, ok := r.(ledgerStop); ok { // a reservation of a page, memo, or parse buffer was refused
 				nextMemo, stop, done = nil, stopProgress, false
 				return
 			}
@@ -332,9 +332,6 @@ func (p *Parser) parseAndPublish(src []byte, oldRoot Handle) (nextMemo *shortcut
 	if p.fresh {
 		p.countFreshShared() // a fresh tree has no publication walk: it counts the owners that findMulti found
 	} else {
-		if p.led.Active() && !p.reserveWalk() {
-			return nil, stopProgress, false
-		}
 		p.publish(p.finished) // a failure here poisons the store and is swallowed
 		if p.core.poisoned.Load() {
 			return nil, p.core.failureText(), false
@@ -589,21 +586,4 @@ func (p *Parser) LiveRecords(t *Tree) int {
 	}
 	defer runtime.KeepAlive(t)
 	return t.c.store.liveRecords()
-}
-
-// reserveWalk reserves, before the publication walk starts, the stack the walk can need:
-// one slot for the root and one for every handle in the child lists that the parse made
-// (the walk pushes the children of new records only). The refusal comes before the walk
-// has changed anything, so it poisons nothing; the walk's own appends then fit the array.
-func (p *Parser) reserveWalk() (ok bool) {
-	defer func() {
-		if r := recover(); r != nil {
-			if _, stop := r.(ledgerStop); !stop {
-				panic(r)
-			}
-			ok = false
-		}
-	}()
-	p.core.walk = grow(&p.led, p.core.walk[:0], p.nKids+1)
-	return true
 }

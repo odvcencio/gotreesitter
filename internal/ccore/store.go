@@ -344,7 +344,7 @@ type Store struct {
 	recLimit uint32 // cached copy of core.recLimit (copied on view/sync/beginParse) so claim/bumpRec avoid atomic loads
 
 	nLeaf, nNode, nCopy int // records the running parse allocated, by source (statistics)
-	nKids               int // handles in the child lists the running parse made (bounds the publication walk's stack)
+	nKids               int // handles in the child lists the running parse made (statistics)
 	// led is the request account, nil outside a limited parse or EditWithin.
 	led *Ledger
 }
@@ -1022,7 +1022,11 @@ func (s *Store) publish(root Handle) {
 	c := s.core
 	defer c.poisonOnPanic()
 	hk := c.hook.Load()
-	stack := append(c.walk[:0], root)
+	stack := c.walk[:0]
+	if len(stack) == cap(stack) {
+		stack = fgrow(s.led, stack, 1)
+	}
+	stack = append(stack, root)
 	for len(stack) > 0 {
 		h := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
@@ -1047,7 +1051,11 @@ func (s *Store) publish(root Handle) {
 				(*hk)("publish") // after the first mark: a panic here leaves marks, which sweep(true) must free
 			}
 			if r.childCount > 0 {
-				stack = append(stack, s.kidSpan(r.childrenStart, r.childCount)...)
+				values := s.kidSpan(r.childrenStart, r.childCount)
+				if len(values) > cap(stack)-len(stack) {
+					stack = fgrow(s.led, stack, len(values))
+				}
+				stack = append(stack, values...)
 			}
 		default: // the same new record in two slots of the tree
 			w := &s.refs[h>>(recShift+1)].refs[(h>>1)&recMask]
