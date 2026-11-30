@@ -26,7 +26,8 @@ func (e *LangEntry) NewParser() *gotreesitter.Parser {
 // provider, the C-faithful core serves the request as it serves Parser.Parse:
 // it lexes with the grammar's own tables and does not read the token source,
 // so the tree equals the one Parser.Parse gives. Release every non-nil
-// returned tree.
+// returned tree. A complete Go file that needs an implicit semicolon at EOF
+// can use the Go token source to recover that terminator.
 func (e *LangEntry) Parse(src []byte) (*gotreesitter.Tree, error) {
 	return e.parse(context.Background(), src, false)
 }
@@ -86,6 +87,13 @@ func (e *LangEntry) parse(ctx context.Context, src []byte, strict bool) (*gotree
 		tree, err = parser.ParseStrict(src)
 	} else {
 		tree, err = parser.Parse(src)
+	}
+	if err == nil && e.Name == "go" && e.TokenSourceFactory == nil {
+		parse := parser.ParseWithTokenSource
+		if strict {
+			parse = parser.ParseWithTokenSourceStrict
+		}
+		tree, err = retryGoFinalDeclaration(ctx, src, tree, parse)
 	}
 	return entryParseResult(tree, err, ctx)
 }

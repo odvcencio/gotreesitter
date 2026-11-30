@@ -1,6 +1,7 @@
 package grammars
 
 import (
+	"context"
 	"fmt"
 	"sync"
 
@@ -38,18 +39,9 @@ func ParseFile(filename string, source []byte) (*gotreesitter.BoundTree, error) 
 		return nil, fmt.Errorf("unsupported file type: %s", filename)
 	}
 
-	lang := entry.Language()
-	parser := gotreesitter.NewParser(lang)
-
-	var tree *gotreesitter.Tree
-	var err error
-	if entry.TokenSourceFactory != nil {
-		ts := entry.TokenSourceFactory(source, lang)
-		tree, err = parser.ParseWithTokenSource(source, ts)
-	} else {
-		tree, err = parser.Parse(source)
-	}
+	tree, err := entry.Parse(source)
 	if err != nil {
+		tree.Release()
 		return nil, fmt.Errorf("parse %s: %w", filename, err)
 	}
 
@@ -94,6 +86,13 @@ func parseFilePooled(filename string, source []byte, strict bool) (*gotreesitter
 		tree, err = pp.ParseStrict(source)
 	} else {
 		tree, err = pp.Parse(source)
+	}
+	if err == nil && entry.Name == "go" && entry.TokenSourceFactory == nil {
+		parse := pp.ParseWithTokenSource
+		if strict {
+			parse = pp.ParseWithTokenSourceStrict
+		}
+		tree, err = retryGoFinalDeclaration(context.Background(), source, tree, parse)
 	}
 	if err != nil {
 		if tree != nil {
