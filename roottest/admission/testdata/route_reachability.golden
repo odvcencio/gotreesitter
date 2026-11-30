@@ -3,31 +3,31 @@
 # legacy:<decline reasons>, '-' when no decline counter moved (the core was not asked).
 # Grammars without a registered token source use an end-of-input stub: the route is chosen before a token is read.
 # entry_point	core	compact	legacy	skip	error
-# parser_parse	90	0	0	0	0
-# parser_parse_strict	90	0	0	0	0
-# parser_parse_utf16	90	0	0	0	0
-# parser_parse_token_source	3	0	87	0	0
-# parser_parse_token_source_factory	3	0	87	0	0
-# parser_parse_forest_experimental	3	0	87	0	0
-# parser_parse_timeout_set	90	0	0	0	0
-# parser_parse_cancellation_flag_set	90	0	0	0	0
-# parser_parse_memory_budget_set	90	0	0	0	0
-# parser_parse_work_limits_set	0	0	90	0	0
-# parser_parse_logger_set	90	0	0	0	0
-# parser_parse_glr_trace_set	0	0	90	0	0
-# parser_parse_ambiguity_profile_set	0	0	90	0	0
-# parser_parse_cancelled_before_start	0	0	90	0	0
-# parser_incremental_clean_edit	75	0	0	15	0
-# parser_incremental_with_old_tree_option	75	0	0	15	0
-# parser_incremental_token_source	2	0	73	15	0
-# parser_incremental_edit_to_error	70	0	0	20	0
-# parser_incremental_edit_from_error	70	0	0	20	0
-# parser_included_ranges_parse	5	0	85	0	0
-# parser_included_ranges_incremental	5	0	85	0	0
-# lang_entry_parse	90	0	0	0	0
-# lang_entry_parse_context	90	0	0	0	0
-# highlighter_highlight	90	0	0	0	0
-# highlighter_incremental	75	0	0	15	0
+# parser_parse	91	0	0	0	0
+# parser_parse_strict	91	0	0	0	0
+# parser_parse_utf16	91	0	0	0	0
+# parser_parse_token_source	3	0	88	0	0
+# parser_parse_token_source_factory	3	0	88	0	0
+# parser_parse_forest_experimental	3	0	88	0	0
+# parser_parse_timeout_set	91	0	0	0	0
+# parser_parse_cancellation_flag_set	91	0	0	0	0
+# parser_parse_memory_budget_set	91	0	0	0	0
+# parser_parse_work_limits_set	0	0	91	0	0
+# parser_parse_logger_set	91	0	0	0	0
+# parser_parse_glr_trace_set	0	0	91	0	0
+# parser_parse_ambiguity_profile_set	0	0	91	0	0
+# parser_parse_cancelled_before_start	0	0	91	0	0
+# parser_incremental_clean_edit	75	0	0	16	0
+# parser_incremental_with_old_tree_option	75	0	0	16	0
+# parser_incremental_token_source	2	0	73	16	0
+# parser_incremental_edit_to_error	70	0	0	21	0
+# parser_incremental_edit_from_error	70	0	0	21	0
+# parser_included_ranges_parse	5	0	86	0	0
+# parser_included_ranges_incremental	5	0	86	0	0
+# lang_entry_parse	91	0	0	0	0
+# lang_entry_parse_context	91	0	0	0	0
+# highlighter_highlight	91	0	0	0	0
+# highlighter_incremental	75	0	0	16	0
 ada	parser_parse	core:fresh
 ada	parser_parse_strict	core:fresh
 ada	parser_parse_utf16	core:fresh
@@ -1403,6 +1403,31 @@ markdown	lang_entry_parse	core:fresh
 markdown	lang_entry_parse_context	core:fresh
 markdown	highlighter_highlight	core:fresh
 markdown	highlighter_incremental	core:incr
+matlab	parser_parse	core:fresh
+matlab	parser_parse_strict	core:fresh
+matlab	parser_parse_utf16	core:fresh
+matlab	parser_parse_token_source	legacy:-
+matlab	parser_parse_token_source_factory	legacy:-
+matlab	parser_parse_forest_experimental	legacy:-
+matlab	parser_parse_timeout_set	core:fresh
+matlab	parser_parse_cancellation_flag_set	core:fresh
+matlab	parser_parse_memory_budget_set	core:fresh
+matlab	parser_parse_work_limits_set	legacy:-
+matlab	parser_parse_logger_set	core:fresh
+matlab	parser_parse_glr_trace_set	legacy:-
+matlab	parser_parse_ambiguity_profile_set	legacy:-
+matlab	parser_parse_cancelled_before_start	legacy:stop_cancelled
+matlab	parser_incremental_clean_edit	skip:base_has_error
+matlab	parser_incremental_with_old_tree_option	skip:base_has_error
+matlab	parser_incremental_token_source	skip:base_has_error
+matlab	parser_incremental_edit_to_error	skip:base_has_error
+matlab	parser_incremental_edit_from_error	skip:base_has_error
+matlab	parser_included_ranges_parse	legacy:included_ranges
+matlab	parser_included_ranges_incremental	legacy:included_ranges
+matlab	lang_entry_parse	core:fresh
+matlab	lang_entry_parse_context	core:fresh
+matlab	highlighter_highlight	core:fresh
+matlab	highlighter_incremental	skip:base_has_error
 meson	parser_parse	core:fresh
 meson	parser_parse_strict	core:fresh
 meson	parser_parse_utf16	core:fresh
