@@ -27,6 +27,7 @@ func TestScannersRegisteredWithoutAModeBindThroughTheCore(t *testing.T) {
 		{"cooklang", CooklangExternalScanner{}},
 		{"dhall", DhallExternalScanner{}},
 		{"elixir", ElixirExternalScanner{}},
+		{"elm", ElmExternalScanner{}},
 		{"gn", GnExternalScanner{}},
 		{"haxe", HaxeExternalScanner{}},
 		{"jsdoc", JsdocExternalScanner{}},

@@ -777,6 +777,15 @@ func (r *sdRunner) excusesDeserializeCrash(c *sdCase, cr scandiff.Record) bool {
 			state = state[int(wordBytes):]
 		}
 		return len(state) != 0
+	case [3]string{"elm", "e1e8fea161a1e66f3997855d316be2a43e4e956f", "none"}:
+		// src/scanner.c:578-613 writes runback_count, runback bytes, sizeof(uint32_t)==4,
+		// 4 bytes of indent_length, and any indents[1:] bytes; deserialize asserts size == length
+		// (src/scanner.c:651) and aborts or reads out of bounds on truncated or invalid-length states.
+		runbackCount := int(state[0])
+		if n < 2+runbackCount {
+			return true
+		}
+		return state[1+runbackCount] != 4 || n < 6+runbackCount
 	default:
 		return false
 	}
