@@ -103,13 +103,9 @@ func ecmaImportItems(statement *gts.Node, lang *gts.Language) []ImportItem {
 		case "identifier":
 			items = append(items, ImportItem{Kind: "default", Range: n.Range(), BindingRange: n.Range(), TypeOnly: typeOnly})
 		case "import_specifier", "export_specifier":
-			name := n.ChildByFieldName("name", lang)
+			name, binding := specifierNames(n, lang)
 			if name == nil || name.IsMissing() {
 				return
-			}
-			binding := n.ChildByFieldName("alias", lang)
-			if binding == nil {
-				binding = name
 			}
 			items = append(items, ImportItem{Kind: "named", Range: n.Range(), NameRange: name.Range(), BindingRange: binding.Range(), TypeOnly: typeOnly || importToken(n, lang, "type") != nil})
 		case "namespace_import", "namespace_export":
@@ -127,6 +123,15 @@ func ecmaImportItems(statement *gts.Node, lang *gts.Language) []ImportItem {
 	}
 	visit(statement, false)
 	return items
+}
+
+func specifierNames(specifier *gts.Node, lang *gts.Language) (name, alias *gts.Node) {
+	name = specifier.ChildByFieldName("name", lang)
+	alias = specifier.ChildByFieldName("alias", lang)
+	if alias == nil {
+		alias = name
+	}
+	return name, alias
 }
 
 func importToken(n *gts.Node, lang *gts.Language, typ string) *gts.Node {
