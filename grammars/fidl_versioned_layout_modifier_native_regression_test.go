@@ -59,7 +59,12 @@ func TestFIDLVersionedLayoutModifiersNeedsNoResultCompatibility(t *testing.T) {
 				t.Fatalf("raw root has no error, want C-compatible recovery: %s", raw.RootNode().SExpr(language))
 			}
 
-			production, err := gotreesitter.NewParser(language).Parse(source)
+			productionParser := gotreesitter.NewParser(language)
+			// Compare the compatibility-free legacy benchmark route against the
+			// legacy production route; the certified core route is pinned against
+			// C separately in TestFIDLVersionedLayoutModifiersRootShape.
+			productionParser.SetAdmissionCandidateRoute(false)
+			production, err := productionParser.Parse(source)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -82,42 +87,97 @@ func TestFIDLVersionedLayoutModifiersNeedsNoResultCompatibility(t *testing.T) {
 func TestFIDLVersionedLayoutModifiersRootShape(t *testing.T) {
 	language := FidlLanguage()
 	source := []byte(fidlVersionedLayoutModifierFixtures[0].source)
-	tree, err := gotreesitter.NewParser(language).Parse(source)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(tree.Release)
 
-	root := tree.RootNode()
-	if !root.HasError() {
-		t.Fatalf("root.HasError() = false, want C-compatible recovery error: %s", root.SExpr(language))
-	}
-	layout := findFIDLNodeByType(root, language, "layout_declaration")
-	if layout == nil {
-		t.Fatalf("layout_declaration not found in %s", root.SExpr(language))
-	}
-	if !layout.HasError() {
-		t.Fatal("layout_declaration.HasError() = false, want true")
-	}
-	if got, want := layout.ChildCount(), 6; got != want {
-		t.Fatalf("layout_declaration child count = %d, want %d", got, want)
-	}
-	if got := layout.Child(2); got == nil || got.Type(language) != "ERROR" || !got.IsExtra() || got.ChildCount() != 9 {
-		t.Fatalf("layout child 2 = %#v, want extra ERROR with 9 children", got)
-	}
-	if got := layout.Child(3); got == nil || got.Type(language) != "=" {
-		t.Fatalf("layout child 3 type = %v, want =", got)
-	}
-	if got := layout.Child(4); got == nil || got.Type(language) != "ERROR" || !got.IsExtra() {
-		t.Fatalf("layout child 4 = %#v, want extra ERROR", got)
-	}
-	inline := layout.Child(5)
-	if inline == nil || inline.Type(language) != "inline_layout" || inline.ChildCount() != 2 {
-		t.Fatalf("layout child 5 = %#v, want inline_layout with 2 children", inline)
-	}
-	if got := inline.Child(0); got == nil || got.Type(language) != "layout_kind" {
-		t.Fatalf("inline first child = %#v, want layout_kind", got)
-	}
+	t.Run("present_engine", func(t *testing.T) {
+		parser := gotreesitter.NewParser(language)
+		parser.SetAdmissionCandidateRoute(false)
+		tree, err := parser.Parse(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(tree.Release)
+
+		root := tree.RootNode()
+		if !root.HasError() {
+			t.Fatalf("root.HasError() = false, want C-compatible recovery error: %s", root.SExpr(language))
+		}
+		layout := findFIDLNodeByType(root, language, "layout_declaration")
+		if layout == nil {
+			t.Fatalf("layout_declaration not found in %s", root.SExpr(language))
+		}
+		if !layout.HasError() {
+			t.Fatal("layout_declaration.HasError() = false, want true")
+		}
+		if got, want := layout.ChildCount(), 6; got != want {
+			t.Fatalf("layout_declaration child count = %d, want %d", got, want)
+		}
+		if got := layout.Child(2); got == nil || got.Type(language) != "ERROR" || !got.IsExtra() || got.ChildCount() != 9 {
+			t.Fatalf("layout child 2 = %#v, want extra ERROR with 9 children", got)
+		}
+		if got := layout.Child(3); got == nil || got.Type(language) != "=" {
+			t.Fatalf("layout child 3 type = %v, want =", got)
+		}
+		if got := layout.Child(4); got == nil || got.Type(language) != "ERROR" || !got.IsExtra() {
+			t.Fatalf("layout child 4 = %#v, want extra ERROR", got)
+		}
+		inline := layout.Child(5)
+		if inline == nil || inline.Type(language) != "inline_layout" || inline.ChildCount() != 2 {
+			t.Fatalf("layout child 5 = %#v, want inline_layout with 2 children", inline)
+		}
+		if got := inline.Child(0); got == nil || got.Type(language) != "layout_kind" {
+			t.Fatalf("inline first child = %#v, want layout_kind", got)
+		}
+	})
+
+	t.Run("default_route", func(t *testing.T) {
+		tree, err := gotreesitter.NewParser(language).Parse(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(tree.Release)
+
+		root := tree.RootNode()
+		if !root.HasError() {
+			t.Fatalf("root.HasError() = false, want pinned-C recovery error: %s", root.SExpr(language))
+		}
+		layout := findFIDLNodeByType(root, language, "layout_declaration")
+		if layout == nil {
+			t.Fatalf("layout_declaration not found in %s", root.SExpr(language))
+		}
+		if !layout.HasError() {
+			t.Fatal("layout_declaration.HasError() = false, want true")
+		}
+		// Pinned C 0.27.1 keeps `type Color =` intact and wraps each stray
+		// modifier argument list in an extra ERROR inside inline_layout.
+		if got, want := layout.ChildCount(), 4; got != want {
+			t.Fatalf("layout_declaration child count = %d, want %d", got, want)
+		}
+		if got := layout.Child(2); got == nil || got.Type(language) != "=" {
+			t.Fatalf("layout child 2 = %#v, want =", got)
+		}
+		inline := layout.Child(3)
+		if inline == nil || inline.Type(language) != "inline_layout" || inline.ChildCount() != 6 {
+			t.Fatalf("layout child 3 = %#v, want inline_layout with 6 children", inline)
+		}
+		if got := inline.Child(0); got == nil || got.Type(language) != "declaration_modifiers" {
+			t.Fatalf("inline child 0 = %#v, want declaration_modifiers", got)
+		}
+		if got := inline.Child(1); got == nil || got.Type(language) != "ERROR" || !got.IsExtra() || got.ChildCount() != 4 {
+			t.Fatalf("inline child 1 = %#v, want extra ERROR with 4 children", got)
+		}
+		if got := inline.Child(2); got == nil || got.Type(language) != "declaration_modifiers" {
+			t.Fatalf("inline child 2 = %#v, want declaration_modifiers", got)
+		}
+		if got := inline.Child(3); got == nil || got.Type(language) != "ERROR" || !got.IsExtra() || got.ChildCount() != 4 {
+			t.Fatalf("inline child 3 = %#v, want extra ERROR with 4 children", got)
+		}
+		if got := inline.Child(4); got == nil || got.Type(language) != "layout_kind" {
+			t.Fatalf("inline child 4 = %#v, want layout_kind", got)
+		}
+		if got := inline.Child(5); got == nil || got.Type(language) != "layout_body" {
+			t.Fatalf("inline child 5 = %#v, want layout_body", got)
+		}
+	})
 }
 
 func findFIDLNodeByType(root *gotreesitter.Node, lang *gotreesitter.Language, typ string) *gotreesitter.Node {
@@ -163,6 +223,9 @@ func TestFIDLVersionedLayoutModifiersRoutesStayExactOrFailClosed(t *testing.T) {
 			routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
 			compactParser := gotreesitter.NewParser(language)
 			compactParser.SetAdmissionCandidateRoute(true)
+			// Keep this comparison on the legacy route even for certified FIDL.
+			// The certified core route is checked against pinned C in cgo_harness.
+			compactParser.SetCompactCertificationTelemetry(true)
 			compact, err := compactParser.Parse(source)
 			if err != nil {
 				t.Fatal(err)
@@ -184,6 +247,7 @@ func TestFIDLVersionedLayoutModifiersRoutesStayExactOrFailClosed(t *testing.T) {
 			}
 
 			forestParser := gotreesitter.NewParser(language)
+			forestParser.SetAdmissionCandidateRoute(false)
 			forest, ok := forestParser.ParseForestExperimental(source)
 			if ok && forest != nil {
 				t.Cleanup(forest.Release)

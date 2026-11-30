@@ -17,5 +17,5 @@ import (
 var gitattributesLexExact []byte
 
 func init() {
-	lexexact.Register(lexexact.MustHash("2a8d50b459ba0ba3c1ff5efed4db2d90106af0a289c0f84a69729bc7e61db5d5"), gitattributesLexExact)
+	lexexact.Register(lexexact.MustHash("169923697684dfb82c23c479a944eff1891f415d7b1ff0e5ccc25567cc753ca9"), gitattributesLexExact)
 }
