@@ -41,6 +41,9 @@ func WithParserPoolIncludedRanges(ranges []Range) ParserPoolOption {
 }
 
 // WithParserPoolGLRTrace toggles GLR trace logs on pooled parser instances.
+//
+// Deprecated: Use SetLogger instead. On certified grammars served by the core,
+// GLR trace has no effect and will be removed in v1.
 func WithParserPoolGLRTrace(enabled bool) ParserPoolOption {
 	return func(cfg *parserPoolConfig) {
 		cfg.glrTrace = enabled

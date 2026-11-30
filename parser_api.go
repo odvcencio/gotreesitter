@@ -1267,7 +1267,11 @@ func (p *Parser) Language() *Language {
 	return p.language
 }
 
-// SetGLRTrace enables verbose GLR stack tracing to stdout (debug only).
+// SetGLRTrace enables verbose GLR stack tracing to stdout on the legacy parser
+// (debug only).
+//
+// Deprecated: Use SetLogger instead. On certified grammars served by the core,
+// SetGLRTrace has no effect and will be removed in v1.
 func (p *Parser) SetGLRTrace(enabled bool) {
 	if p == nil {
 		return
@@ -1277,7 +1281,8 @@ func (p *Parser) SetGLRTrace(enabled bool) {
 
 // SetAmbiguityProfile installs an optional diagnostic ambiguity profile.
 // The profile receives parser state/lookahead/action counters for GLR-heavy
-// benchmark runs. Pass nil to disable profiling.
+// benchmark runs (fed through a read-only hook on certified grammars served by
+// the core). Pass nil to disable profiling.
 func (p *Parser) SetAmbiguityProfile(profile *AmbiguityProfile) {
 	if p == nil {
 		return

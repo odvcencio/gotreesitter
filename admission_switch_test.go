@@ -6439,10 +6439,11 @@ func TestCcoreServesLoggerObserver(t *testing.T) {
 		t.Fatalf("a later parse without a logger sent %d more lines", len(lines)-n)
 	}
 
-	// The observers that describe the present engine's loop stay on it.
+	// GLR trace (deprecated no-op on core), ambiguity profile (read-only hook),
+	// and GOT_PARSE_PROGRESS=1 are all served by the core without falling back.
 	for name, set := range map[string]func(*gts.Parser){
 		"glr trace":         func(p *gts.Parser) { p.SetGLRTrace(true) },
-		"ambiguity profile": func(p *gts.Parser) { p.SetAmbiguityProfile(&gts.AmbiguityProfile{}) },
+		"ambiguity profile": func(p *gts.Parser) { p.SetAmbiguityProfile(gts.NewAmbiguityProfile()) },
 	} {
 		q := ccoreRouteParser(lang)
 		set(q)
@@ -6451,10 +6452,69 @@ func TestCcoreServesLoggerObserver(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t2.Release()
-		if _, fresh := gts.CcoreTestCounters(); fresh != 0 {
-			t.Fatalf("%s: the core served the request", name)
+		decl2, fresh2 := gts.CcoreTestCounters()
+		if fresh2 != 1 || len(decl2) != 0 || !gts.CcoreTestFromCore(t2) {
+			t2.Release()
+			t.Fatalf("%s: core served %d declines %v fromCore %t; want core served", name, fresh2, decl2, gts.CcoreTestFromCore(t2))
 		}
+		if ccoreWalkDigest(t2, lang) != ccoreWalkDigest(plain, lang) {
+			t2.Release()
+			t.Fatalf("%s: observed parse differs from plain parse", name)
+		}
+		t2.Release()
+	}
+
+	// Verify GOT_PARSE_PROGRESS=1 also stays on the core.
+	t.Run("GOT_PARSE_PROGRESS stays on core", func(t *testing.T) {
+		t.Setenv("GOT_PARSE_PROGRESS", "1")
+		gts.ResetParseEnvConfigCacheForTests()
+		defer gts.ResetParseEnvConfigCacheForTests()
+		q := ccoreRouteParser(lang)
+		gts.CcoreTestReset()
+		t2, err := q.Parse(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer t2.Release()
+		if decl2, fresh2 := gts.CcoreTestCounters(); fresh2 != 1 || len(decl2) != 0 || !gts.CcoreTestFromCore(t2) {
+			t.Fatalf("GOT_PARSE_PROGRESS=1: served=%d declines=%v fromCore=%t; want core served", fresh2, decl2, gts.CcoreTestFromCore(t2))
+		}
+	})
+
+	// Verify SetAmbiguityProfile receives real core fork/merge counts on an
+	// ambiguous certified grammar, and that a pooled core parser drops the
+	// observer once the request ends.
+	cLang := ccoreRouteLang(t, "c")
+	cSrc := []byte("int f(void) { T *x; return (a)(b); }\n")
+	prof := gts.NewAmbiguityProfile()
+	cp := ccoreRouteParser(cLang)
+	cp.SetAmbiguityProfile(prof)
+	gts.CcoreTestReset()
+	cTree, err := cp.Parse(cSrc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cTree.Release()
+	if declC, freshC := gts.CcoreTestCounters(); freshC != 1 || len(declC) != 0 {
+		t.Fatalf("c ambiguity profile: served=%d declines=%v; want core served", freshC, declC)
+	}
+	top := prof.SnapshotTop(10)
+	var forks uint64
+	for _, row := range top {
+		forks += row.Forks
+	}
+	if len(top) == 0 || forks == 0 {
+		t.Fatalf("c ambiguity profile recorded %d buckets / %d forks; want > 0", len(top), forks)
+	}
+	beforeHits := top[0].Hits
+	cp.SetAmbiguityProfile(nil)
+	cTree2, err := cp.Parse(cSrc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cTree2.Release()
+	if afterTop := prof.SnapshotTop(10); len(afterTop) != len(top) || afterTop[0].Hits != beforeHits {
+		t.Fatalf("pooled core parser leaked ambiguity observer: hits %d -> %d", beforeHits, afterTop[0].Hits)
 	}
 }
 

@@ -18,6 +18,20 @@ func (p *Parser) SetLogger(f func(string)) { p.logf = f }
 // true answer stops the parse, which then returns no tree. nil removes the callback.
 func (p *Parser) SetProgress(f func(offset uint32, hasError bool) bool) { p.progress = f }
 
+// AmbiguityObserver receives read-only table-entry and stack-condensation
+// events from the core parse loop. When nil, the loop performs no observer work.
+type AmbiguityObserver struct {
+	// OnAction is called when a parse state consults an ambiguous table entry
+	// (len(actions) > 1) or while more than one stack version is active.
+	OnAction func(state uint16, lookahead Symbol, actions []Action, versions int)
+	// OnCondense is called before and after stack condensation while more than
+	// one stack version is active.
+	OnCondense func(before bool, states []uint16)
+}
+
+// SetAmbiguityObserver installs a read-only ambiguity observer; nil clears it.
+func (p *Parser) SetAmbiguityObserver(obs *AmbiguityObserver) { p.ambObs = obs }
+
 func (p *Parser) log(format string, args ...any) {
 	if p.logf != nil {
 		p.logf(fmt.Sprintf(format, args...))

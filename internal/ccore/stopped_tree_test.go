@@ -118,3 +118,41 @@ func TestWorkLimitsIterationAndNode(t *testing.T) {
 	}
 	tr.Release()
 }
+
+func TestAmbiguityObserverHook(t *testing.T) {
+	tb := linTables(t)
+	tb.BuildAscii()
+	p, err := NewParser(Config{Tables: tb})
+	if err != nil {
+		t.Fatal(err)
+	}
+	actionCalls := 0
+	condenseCalls := 0
+	p.SetAmbiguityObserver(&AmbiguityObserver{
+		OnAction: func(state uint16, lookahead Symbol, actions []Action, versions int) {
+			actionCalls++
+		},
+		OnCondense: func(before bool, states []uint16) {
+			condenseCalls++
+		},
+	})
+	// Invalid syntax forces multi-version error recovery in JSON, exercising both hooks.
+	tr, stop := p.Parse([]byte("{[1, 2}"))
+	if tr == nil || stop != "" {
+		t.Fatalf("Parse with observer failed: stop=%q", stop)
+	}
+	tr.Release()
+	if actionCalls == 0 || condenseCalls == 0 {
+		t.Fatalf("observer calls: actions=%d condense=%d, want > 0 for both", actionCalls, condenseCalls)
+	}
+	prevActions, prevCondense := actionCalls, condenseCalls
+	p.Reset()
+	tr2, stop := p.Parse([]byte("{[1, 2}"))
+	if tr2 == nil || stop != "" {
+		t.Fatalf("Parse after Reset failed: stop=%q", stop)
+	}
+	tr2.Release()
+	if actionCalls != prevActions || condenseCalls != prevCondense {
+		t.Fatalf("Reset did not clear AmbiguityObserver: actions %d->%d condense %d->%d", prevActions, actionCalls, prevCondense, condenseCalls)
+	}
+}

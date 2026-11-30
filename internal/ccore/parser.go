@@ -68,6 +68,7 @@ type Parser struct {
 	accepts           int
 	logf              func(string)
 	progress          func(offset uint32, hasError bool) bool // C parse_options.progress_callback, see SetProgress
+	ambObs            *AmbiguityObserver                      // read-only ambiguity observer, see SetAmbiguityObserver
 	curByte           uint32                                  // C parse_state.current_byte_offset: the position of the version being advanced
 	hasError          bool                                    // C self->has_error (C/parser.c:1481)
 	stop              string
@@ -536,6 +537,13 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 			}
 		}
 		actions := entry.Actions
+		if p.ambObs != nil && p.ambObs.OnAction != nil && (len(actions) > 1 || len(p.heads) > 1) {
+			var la Symbol
+			if lookahead != 0 {
+				la = p.symbol(lookahead)
+			}
+			p.ambObs.OnAction(state, la, actions, len(p.heads))
+		}
 		tableAmbiguous := len(actions) > 1
 		selectedForestAction := false
 		if e := p.forestElection; e != nil && len(actions) > 1 {
@@ -774,6 +782,11 @@ func compareVersions(a, b errorStatus) int { // C/parser.c:246
 // C/parser.c:1814 ts_parser__condense_stack. It returns the minimum error
 // cost of the live versions that are not in error.
 func (p *Parser) condense() uint32 {
+	ambActive := false
+	if p.ambObs != nil && p.ambObs.OnCondense != nil && len(p.heads) > 1 {
+		ambActive = true
+		p.reportCondense(true)
+	}
 	made := false
 	minCost := ^uint32(0)
 	for i := 0; i < len(p.heads); i++ {
@@ -856,7 +869,25 @@ func (p *Parser) condense() uint32 {
 			p.log("condense")
 		}
 	}
+	if ambActive {
+		p.reportCondense(false)
+	}
 	return minCost
+}
+
+func (p *Parser) reportCondense(before bool) {
+	var buf [maxVersionCount + maxVersionOverflow + 4]uint16
+	n := 0
+	for i := range p.heads {
+		if n == len(buf) {
+			break
+		}
+		buf[n] = p.nodes[p.heads[i].node].state
+		n++
+	}
+	if n > 0 {
+		p.ambObs.OnCondense(before, buf[:n])
+	}
 }
 
 // parseWith is the C/parser.c:2124 ts_parser_parse loop. It runs the loop with an optional edited old tree (C: old_tree).
@@ -1166,5 +1197,6 @@ func (p *Parser) Reset() {
 	p.src = nil
 	p.scanProv = nil
 	p.iterLimit, p.nodeLimit, p.hasWorkLimits = 0, 0, false
+	p.ambObs = nil
 	p.cacheTok, p.cacheAt = 0, 0
 }

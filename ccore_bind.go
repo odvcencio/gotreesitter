@@ -756,13 +756,9 @@ func (p *Parser) ccoreEligibleWithGrant(kind ccoreSource, granted sched.Mode) bo
 	}
 	modes |= p.schedImpliedModes(modes, nil)
 	if kind == ccoreSourceDFA || kind == ccoreSourceProvider {
-		// Both the built-in DFA and the qualified table provider can read
-		// selected ranges and enforce explicit parse work limits on the core.
-		modes &^= sched.IncludedRanges | sched.WorkLimits
-		// The core serves a parser whose only observer is the logger.
-		if !p.hasUnservedObservability() {
-			modes &^= sched.Observer
-		}
+		// Both the built-in DFA and the qualified table provider serve
+		// selected ranges, explicit work limits, and observers on the core.
+		modes &^= sched.IncludedRanges | sched.WorkLimits | sched.Observer
 		if len(p.included) != 0 {
 			// Automatic forest dispatch declines selected ranges. The ordinary
 			// core path still checks the matching range certificate.
@@ -940,17 +936,54 @@ func ccoreFieldsChecked(set []string, checked func(string) bool) bool {
 	return true
 }
 
-// hasUnservedObservability reports whether the parser carries an observer that the
-// core does not serve: the GLR trace, the ambiguity profile and the progress
-// telemetry describe the present engine's own parse loop, which the core does not
-// run. The logger is served: it is C's ts_parser_set_logger (C/parser.c:2069
-// ts_parser_set_logger, C/parser.c:2065 ts_parser_logger), fed with the core's
-// copy of C's log lines.
-func (p *Parser) hasUnservedObservability() bool {
-	if p == nil {
-		return false
+// ccoreAmbiguityObserver returns a read-only core observer that feeds prof, or
+// nil when prof is nil.
+func ccoreAmbiguityObserver(prof *AmbiguityProfile) *ccore.AmbiguityObserver {
+	if prof == nil {
+		return nil
 	}
-	return p.glrTrace || p.ambiguityProfile != nil || envKnobs().parseProgress
+	return &ccore.AmbiguityObserver{
+		OnAction: func(state uint16, lookahead ccore.Symbol, actions []ccore.Action, versions int) {
+			var buf [8]ParseAction
+			var pa []ParseAction
+			if len(actions) <= len(buf) {
+				pa = buf[:len(actions)]
+			} else {
+				pa = make([]ParseAction, len(actions))
+			}
+			for i, a := range actions {
+				var typ ParseActionType
+				switch a.Type {
+				case ccore.ActionShift:
+					typ = ParseActionShift
+				case ccore.ActionReduce:
+					typ = ParseActionReduce
+				case ccore.ActionAccept:
+					typ = ParseActionAccept
+				case ccore.ActionRecover:
+					typ = ParseActionRecover
+				}
+				pa[i] = ParseAction{
+					Type:              typ,
+					State:             StateID(a.State),
+					Symbol:            Symbol(a.Symbol),
+					ChildCount:        a.ChildCount,
+					DynamicPrecedence: a.DynamicPrecedence,
+					ProductionID:      a.ProductionID,
+					Extra:             a.Extra,
+					Repetition:        a.Repetition,
+				}
+			}
+			prof.record(StateID(state), Symbol(lookahead), pa, versions)
+		},
+		OnCondense: func(before bool, states []uint16) {
+			if before {
+				prof.recordMergeStatesBefore(states)
+			} else {
+				prof.recordMergeStatesAfter(states)
+			}
+		},
+	}
 }
 
 // ccoreLogSink returns the core's log receiver for the parser's logger, or nil
@@ -994,7 +1027,7 @@ func (p *Parser) ccoreAdmitQuiet() (ccoreAdmission, int, bool) {
 	switch {
 	case len(p.included) > 0 && len(p.ccoreIncludedRanges()) != len(p.included):
 		return a, ccoreDeclIncludedRanges, false
-	case p.hasUnservedObservability() || p.compactCertificationTelemetry:
+	case p.compactCertificationTelemetry:
 		return a, ccoreDeclObserver, false
 	}
 	cert, hasCert := certified.Blobs[sha]
@@ -2504,6 +2537,10 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 	if sink := p.ccoreLogSink(); sink != nil {
 		cp.SetLogger(sink)
 		defer cp.SetLogger(nil) // a pooled parser keeps no consumer's logger
+	}
+	if obs := ccoreAmbiguityObserver(p.ambiguityProfile); obs != nil {
+		cp.SetAmbiguityObserver(obs)
+		defer cp.SetAmbiguityObserver(nil) // a pooled parser keeps no consumer's profile
 	}
 	if cb := p.progressCallback(); cb != nil {
 		// C's progress callback (C/parser.c:1590-1597). A true answer stops the parse
