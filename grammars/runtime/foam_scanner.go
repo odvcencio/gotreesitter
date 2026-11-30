@@ -2,7 +2,10 @@
 
 package grammarruntime
 
-import gotreesitter "github.com/odvcencio/gotreesitter"
+import (
+	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
+)
 
 // External token indexes for the foam grammar. This is the external index
 // (the position of the token in the grammar's `externals: [...]` list),
@@ -56,6 +59,15 @@ var foamExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(foamExternalScannerSpec)
+	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls); no mode.
+	scanmode.RegisterScanner(FoamExternalScanner{}, nil, false, func(v any) (any, []byte, bool) {
+		s := v.(FoamExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(FoamExternalScanner), right.(FoamExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
 // FoamExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-foam.
@@ -103,7 +115,9 @@ func (FoamExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
 func (FoamExternalScanner) Deserialize(payload any, buf []byte)   {}
 func (FoamExternalScanner) SupportsIncrementalReuse() bool        { return true }
 func (FoamExternalScanner) ExternalScannerIsStateless() bool      { return true }
+func (FoamExternalScanner) PreservesStateOnScanFailure() bool     { return true }
 
+// Scan ports tree_sitter_foam_external_scanner_scan (C/src/scanner.c:64-125).
 func (sc FoamExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	if len(sc.externalToToken) > 0 {
 		var semanticValid [foamTokenCount]bool
@@ -120,53 +134,41 @@ func (sc FoamExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexe
 	}
 	syms := sc.symbolTable()
 
-	// Skip whitespace (matching original C scanner behavior).
-	for isFoamWhitespace(lexer.Lookahead()) && lexer.Lookahead() != 0 {
-		lexer.Advance(true) // skip=true: excluded from token span
+	// C/src/scanner.c:69-71: skip C-locale whitespace while not NUL.
+	for cIsSpace(lexer.Lookahead()) && lexer.Lookahead() != 0 {
+		lexer.Advance(true)
 	}
 
-	// After skipping whitespace, check if the current char can start an identifier.
+	// C/src/scanner.c:73-79: identifier start or EOF (EOF emits END_OF_FILE
+	// unconditionally without checking valid_symbols or calling mark_end).
 	ch := lexer.Lookahead()
-	if !isFoamAlpha(ch) && ch != '_' {
-		// Not an identifier start. Check for EOF.
-		if ch == 0 && foamValid(validSymbols, foamTokEOF) {
-			lexer.MarkEnd()
+	if !cIsAlpha(ch) && ch != '_' {
+		if scanmode.AtEOF(lexer) {
 			lexer.SetResultSymbol(syms[foamTokEOF])
 			return true
 		}
 		return false
 	}
 
-	// Begin scanning an identifier/boolean.
-	// Track the first 5 characters for boolean keyword matching.
-	var currentIdent [6]byte // null-terminated, max 5 chars for boolean check
-	nestingLevel := 0
-	idx := 0
-
-	// Consume the first character.
-	if idx < 5 {
-		currentIdent[idx] = byte(ch)
-		idx++
-	}
+	// C/src/scanner.c:81-118: scan identifier/boolean.
+	var currentIdent [6]byte
+	nestingLevel := int32(0)
+	currentIdent[0] = byte(ch)
 	lexer.Advance(false)
 
-	// Scan the rest of the identifier.
+	idx := 1
 	for {
-		ch = lexer.Lookahead()
-
-		if ch == 0 {
-			// EOF: end the identifier here.
-			lexer.MarkEnd()
+		if scanmode.AtEOF(lexer) {
 			break
 		}
+		ch = lexer.Lookahead()
 
-		// Stop if non-identifier char and nesting level is 0,
-		// or if nesting level falls below 0 (extra ')').
+		// C/src/scanner.c:93-96: stop on non-identifier char at nesting level 0.
 		if isFoamNonIdentChar(ch) && nestingLevel == 0 {
 			lexer.MarkEnd()
 			break
 		}
-
+		// C/src/scanner.c:97-105: track balanced parens; stop on unmatched ')'.
 		if ch == '(' {
 			nestingLevel++
 		} else if ch == ')' {
@@ -177,29 +179,23 @@ func (sc FoamExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexe
 			}
 		}
 
-		// Build up the boolean candidate string.
+		// C/src/scanner.c:107-116: append low byte up to 5 bytes and check
+		// strcmp against boolean_values; matches immediately without checking
+		// following bytes or valid_symbols[BOOLEAN].
 		if idx < 5 {
 			currentIdent[idx] = byte(ch)
 			idx++
-			word := string(currentIdent[:idx])
-			if foamIsBooleanKeyword(word) {
-				// Consume the current rune and only emit a boolean token if
-				// the keyword is a full token (not an identifier prefix).
+			if foamMatchesCStringBoolean(currentIdent[:]) {
 				lexer.Advance(false)
-				next := lexer.Lookahead()
-				if foamWouldTerminateIdentifier(next, nestingLevel) && foamValid(validSymbols, foamTokBoolean) {
-					lexer.MarkEnd()
-					lexer.SetResultSymbol(syms[foamTokBoolean])
-					return true
-				}
-				continue
+				lexer.SetResultSymbol(syms[foamTokBoolean])
+				return true
 			}
 		}
 
 		lexer.Advance(false)
 	}
 
-	// Return as identifier if the parser wants one.
+	// C/src/scanner.c:120-124.
 	if foamValid(validSymbols, foamTokIdentifier) {
 		lexer.SetResultSymbol(syms[foamTokIdentifier])
 		return true
@@ -213,22 +209,8 @@ func foamValid(validSymbols []bool, idx int) bool {
 	return idx >= 0 && idx < len(validSymbols) && validSymbols[idx]
 }
 
-// isFoamWhitespace returns true for whitespace characters.
-func isFoamWhitespace(ch rune) bool {
-	switch ch {
-	case ' ', '\t', '\n', '\r', '\f', '\x0b':
-		return true
-	}
-	return false
-}
-
-// isFoamAlpha returns true for alphabetic characters.
-func isFoamAlpha(ch rune) bool {
-	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
-}
-
 // isFoamNonIdentChar returns true for characters that cannot appear in a foam
-// identifier (matching the C scanner's non_identifier_char function).
+// identifier (matching C/src/scanner.c:34-56 non_identifier_char).
 func isFoamNonIdentChar(ch rune) bool {
 	switch ch {
 	case '"', '\'', ';', '$', '#', ' ',
@@ -239,21 +221,17 @@ func isFoamNonIdentChar(ch rune) bool {
 	return false
 }
 
-func foamIsBooleanKeyword(word string) bool {
-	switch word {
+// foamMatchesCStringBoolean matches C's strcmp(current_ident, boolean_values[j]) == 0
+// (C/src/scanner.c:110), stopping at the first NUL byte in buf.
+func foamMatchesCStringBoolean(buf []byte) bool {
+	n := 0
+	for n < len(buf) && buf[n] != 0 {
+		n++
+	}
+	switch string(buf[:n]) {
 	case "on", "off", "true", "false":
 		return true
 	default:
 		return false
 	}
-}
-
-func foamWouldTerminateIdentifier(ch rune, nestingLevel int) bool {
-	if ch == 0 {
-		return true
-	}
-	if isFoamNonIdentChar(ch) && nestingLevel == 0 {
-		return true
-	}
-	return ch == ')' && nestingLevel == 0
 }

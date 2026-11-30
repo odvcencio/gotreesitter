@@ -2,7 +2,10 @@
 
 package grammarruntime
 
-import gotreesitter "github.com/odvcencio/gotreesitter"
+import (
+	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
+)
 
 // External token indexes for the firrtl grammar. This is the external
 // index (the position of the token in the grammar's `externals: [...]`
@@ -56,6 +59,15 @@ var firrtlExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(firrtlExternalScannerSpec)
+	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls); no mode.
+	scanmode.RegisterScanner(FirrtlExternalScanner{}, (*firrtlState)(nil), false, func(v any) (any, []byte, bool) {
+		s := v.(FirrtlExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(FirrtlExternalScanner), right.(FirrtlExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
 // firrtlState tracks indent stack for FIRRTL parsing.
@@ -102,11 +114,18 @@ func (FirrtlExternalScanner) Create() any {
 
 func (FirrtlExternalScanner) Destroy(payload any) {}
 
+// Serialize ports tree_sitter_firrtl_external_scanner_serialize
+// (C/src/scanner.c:130-142): one byte per indent after the sentinel 0,
+// stopping at TREE_SITTER_SERIALIZATION_BUFFER_SIZE (1024).
 func (FirrtlExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*firrtlState)
+	limit := len(buf)
+	if limit > 1024 {
+		limit = 1024
+	}
 	n := 0
 	// Skip index 0 (always 0), serialize rest as bytes
-	for i := 1; i < len(s.indents) && n < len(buf); i++ {
+	for i := 1; i < len(s.indents) && n < limit; i++ {
 		buf[n] = byte(s.indents[i])
 		n++
 	}
@@ -173,12 +192,15 @@ func (sc FirrtlExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLe
 			if lexer.Lookahead() == '\r' {
 				lexer.Advance(true)
 			}
-			if lexer.Lookahead() == '\n' || lexer.Lookahead() == 0 {
+			// C/src/scanner.c:88 checks lexer->eof(lexer), not lookahead == 0.
+			if lexer.Lookahead() == '\n' || scanmode.AtEOF(lexer) {
 				lexer.Advance(true)
 			} else {
 				return false
 			}
-		case ch == 0:
+		case scanmode.AtEOF(lexer):
+			// C/src/scanner.c:93 checks lexer->eof(lexer); embedded NUL breaks out
+			// without setting found_end_of_line.
 			indentLen = 0
 			foundEol = true
 			goto done

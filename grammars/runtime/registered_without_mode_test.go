@@ -72,6 +72,9 @@ func TestScannersRegisteredWithoutAModeBindThroughTheCore(t *testing.T) {
 		{"gdscript", GdscriptExternalScanner{}},
 		{"bicep", BicepExternalScanner{}},
 		{"doxygen", DoxygenExternalScanner{}},
+		{"firrtl", FirrtlExternalScanner{}},
+		{"foam", FoamExternalScanner{}},
+		{"hack", HackExternalScanner{}},
 	}, extraRegisteredWithoutModeCases...) {
 		t.Run(c.lang, func(t *testing.T) {
 			checkRegisteredScanner(t, c.lang, c.scanner, false, nil)

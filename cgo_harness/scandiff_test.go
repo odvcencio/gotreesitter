@@ -795,6 +795,10 @@ func (r *sdRunner) excusesDeserializeCrash(c *sdCase, cr scandiff.Record) bool {
 		// uint8 context, uint8 pst, plus 2 alignment padding bytes) and asserts
 		// sizeof(Scanner) == length on non-empty deserialize.
 		return n != 8
+	case [3]string{"hack", "1a7ded90288189746c54861ac144ede97df95081", "none"}:
+		// src/scanner.c:163-172 writes 0 bytes or 3 flag bytes plus delimiter bytes;
+		// src/scanner.c:184 computes unsigned length-3, underflowing when length is 1 or 2.
+		return n < 3
 	default:
 		return false
 	}

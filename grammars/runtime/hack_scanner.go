@@ -3,9 +3,8 @@
 package grammarruntime
 
 import (
-	"unicode"
-
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 // External token indexes for the hack grammar. This is the external
@@ -69,6 +68,15 @@ var hackExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(hackExternalScannerSpec)
+	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls); no mode.
+	scanmode.RegisterScanner(HackExternalScanner{}, (*hackState)(nil), false, func(v any) (any, []byte, bool) {
+		s := v.(HackExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(HackExternalScanner), right.(HackExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
 // hackState tracks the heredoc delimiter and parsing phase.
@@ -118,9 +126,14 @@ func (HackExternalScanner) Create() any {
 
 func (HackExternalScanner) Destroy(payload any) {}
 
+// Serialize ports serialize (C/src/scanner.c:163-172).
 func (HackExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*hackState)
-	if len(s.delimiter)+3 >= len(buf) {
+	limit := len(buf)
+	if limit > 1024 {
+		limit = 1024
+	}
+	if len(s.delimiter)+2 >= limit || len(s.delimiter)+3 > len(buf) {
 		return 0
 	}
 	n := 0
@@ -147,9 +160,10 @@ func (HackExternalScanner) Serialize(payload any, buf []byte) int {
 	return n
 }
 
+// Deserialize ports deserialize (C/src/scanner.c:174-188).
 func (HackExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*hackState)
-	if len(buf) == 0 {
+	if len(buf) < 3 {
 		s.isNowdoc = false
 		s.didStart = false
 		s.didEnd = false
@@ -192,8 +206,10 @@ func (sc HackExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexe
 	return false
 }
 
+// hackScanStart ports scan_start (C/src/scanner.c:331-383).
 func hackScanStart(s *hackState, lexer *gotreesitter.ExternalLexer, syms *[hackTokenCount]gotreesitter.Symbol) bool {
-	for unicode.IsSpace(lexer.Lookahead()) {
+	// C/src/scanner.c:334 uses C-locale iswspace.
+	for cIsSpace(lexer.Lookahead()) {
 		lexer.Advance(true)
 	}
 
@@ -206,10 +222,12 @@ func hackScanStart(s *hackState, lexer *gotreesitter.ExternalLexer, syms *[hackT
 		lexer.Advance(false)
 	}
 
-	if hackIsIdentStart(lexer.Lookahead()) {
+	// C/src/scanner.c:345-353 uses C-locale iswalpha / iswalnum, not
+	// is_identifier_start_char (which allows 128..255 in scan_body only).
+	if cIsAlpha(lexer.Lookahead()) || lexer.Lookahead() == '_' {
 		s.delimiter = append(s.delimiter, byte(lexer.Lookahead()))
 		lexer.Advance(false)
-		for hackIsIdentPart(lexer.Lookahead()) {
+		for cIsAlnum(lexer.Lookahead()) || lexer.Lookahead() == '_' {
 			s.delimiter = append(s.delimiter, byte(lexer.Lookahead()))
 			lexer.Advance(false)
 		}
@@ -340,9 +358,11 @@ func hackScanBody(s *hackState, lexer *gotreesitter.ExternalLexer, validSymbols 
 	}
 }
 
+// hackMatchDelimiter ports scan_delimiter (C/src/scanner.c:196-206), comparing
+// signed char delimiter bytes against lexer->lookahead.
 func hackMatchDelimiter(s *hackState, lexer *gotreesitter.ExternalLexer) bool {
 	for i := 0; i < len(s.delimiter); i++ {
-		if lexer.Lookahead() == rune(s.delimiter[i]) {
+		if int32(int8(s.delimiter[i])) == scanmode.CLookahead(lexer) {
 			lexer.Advance(false)
 		} else {
 			return false
@@ -353,10 +373,6 @@ func hackMatchDelimiter(s *hackState, lexer *gotreesitter.ExternalLexer) bool {
 
 func hackIsIdentStart(ch rune) bool {
 	return ch == '_' || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= 128 && ch <= 255)
-}
-
-func hackIsIdentPart(ch rune) bool {
-	return hackIsIdentStart(ch) || (ch >= '0' && ch <= '9')
 }
 
 func hackValid(vs []bool, i int) bool { return i < len(vs) && vs[i] }

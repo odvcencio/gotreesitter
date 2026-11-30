@@ -148,6 +148,18 @@ var inferredTagsQueryOverrides = map[string]string{
 		"(external_type (type_name name: (type_identifier) @name)) @definition.type",
 		"(function_call function: (identifier) @name) @reference.call",
 	}, "\n"),
+	// Hack's call_expression wraps callee names in qualified_identifier or
+	// scoped_identifier, never a direct bare identifier, so the shared
+	// (call_expression (identifier) @name) pattern is impossible in C.
+	"hack": strings.Join([]string{
+		"(function_declaration (identifier) @name) @definition.function",
+		"(method_declaration (identifier) @name) @definition.method",
+		"(class_declaration (identifier) @name) @definition.class",
+		"(interface_declaration (identifier) @name) @definition.interface",
+		"(enum_declaration (identifier) @name) @definition.type",
+		"(call_expression (qualified_identifier (identifier) @name)) @reference.call",
+		"(call_expression (scoped_identifier (identifier) @name)) @reference.call",
+	}, "\n"),
 	// Cap’n Proto uses distinct direct names for its declarations. Its
 	// type_definition leaf has no children and cannot match the inferred rule.
 	"capnp": strings.Join([]string{

@@ -4,29 +4,23 @@ package grammarruntime
 
 import "testing"
 
-func TestFoamBooleanKeywordDetection(t *testing.T) {
-	if !foamIsBooleanKeyword("on") || !foamIsBooleanKeyword("off") || !foamIsBooleanKeyword("true") || !foamIsBooleanKeyword("false") {
-		t.Fatal("expected canonical foam boolean keywords to be detected")
-	}
-	if foamIsBooleanKeyword("only") || foamIsBooleanKeyword("offload") || foamIsBooleanKeyword("trueValue") {
-		t.Fatal("unexpected boolean keyword detection for identifier prefixes")
-	}
-}
-
-func TestFoamIdentifierTerminationBoundary(t *testing.T) {
-	if !foamWouldTerminateIdentifier(0, 0) {
-		t.Fatal("expected EOF to terminate identifier")
-	}
-	if !foamWouldTerminateIdentifier(' ', 0) {
-		t.Fatal("expected whitespace to terminate identifier")
-	}
-	if !foamWouldTerminateIdentifier(')', 0) {
-		t.Fatal("expected unmatched ')' to terminate identifier")
-	}
-	if foamWouldTerminateIdentifier('x', 0) {
-		t.Fatal("did not expect identifier rune to terminate identifier")
-	}
-	if foamWouldTerminateIdentifier(' ', 1) {
-		t.Fatal("did not expect whitespace to terminate nested identifier")
+// TestFoamMatchesCStringBoolean checks C strcmp boolean prefix detection
+// (C/src/scanner.c:107-116), including stopping at an embedded NUL byte.
+func TestFoamMatchesCStringBoolean(t *testing.T) {
+	for _, tc := range []struct {
+		buf  []byte
+		want bool
+	}{
+		{[]byte{'o', 'n', 0, 0, 0, 0}, true},
+		{[]byte{'o', 'f', 'f', 0, 0, 0}, true},
+		{[]byte{'t', 'r', 'u', 'e', 0, 0}, true},
+		{[]byte{'f', 'a', 'l', 's', 'e', 0}, true},
+		{[]byte{'o', 'n', 0, 'x', 0, 0}, true},
+		{[]byte{'o', 'n', 'l', 'y', 0, 0}, false},
+		{[]byte{'t', 'r', 'u', 't', 'h', 0}, false},
+	} {
+		if got := foamMatchesCStringBoolean(tc.buf); got != tc.want {
+			t.Errorf("foamMatchesCStringBoolean(%q) = %v, want %v", tc.buf, got, tc.want)
+		}
 	}
 }
