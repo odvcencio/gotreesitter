@@ -875,7 +875,7 @@ func (p *Parser) parseWith(src []byte, old Handle) (stop string) {
 	if p.led.Active() || p.progress != nil {
 		p.opCount = 0
 	}
-	p.hasError, p.curByte = false, 0 // C/parser.c:1999 ts_parser_reset
+	p.hasError, p.curByte = false, 0 // C/parser.c:2122-2125 ts_parser_reset
 	p.reusedNodes, p.reusedBytes, p.largestReuse = 0, 0, 0
 	p.nodes = p.nodes[:0]
 	p.free = p.free[:0]
