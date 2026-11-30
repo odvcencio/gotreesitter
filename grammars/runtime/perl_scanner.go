@@ -4,9 +4,9 @@ package grammarruntime
 
 import (
 	"strings"
-	"unicode"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 // External token indexes for the Perl grammar (order must match grammar.json
@@ -212,6 +212,15 @@ var perlExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(perlExternalScannerSpec)
+	// Checked against the pinned C scanner (cgo_harness scandiff); no mode.
+	scanmode.RegisterScanner(PerlExternalScanner{}, (*plState)(nil), false, func(v any) (any, []byte, bool) {
+		s := v.(PerlExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(PerlExternalScanner), right.(PerlExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
 // plMaxTSPStringLen is the maximum number of runes we track in a heredoc delimiter.
@@ -270,12 +279,16 @@ const (
 
 // plState is the persistent state for the Perl external scanner.
 type plState struct {
-	quotes              []plQuote
-	heredocInterpolates bool
-	heredocIndents      bool
-	heredocState        plHeredocState
-	heredocDelim        plTSPString
+	quotes               []plQuote
+	heredocInterpolates  bool
+	heredocIndents       bool
+	heredocState         plHeredocState
+	heredocDelim         plTSPString
+	checkpointIncomplete bool
 }
+
+// CheckpointIncomplete reports whether the last save omitted scanner state.
+func (st *plState) CheckpointIncomplete() bool { return st.checkpointIncomplete }
 
 func (st *plState) pushQuote(opener rune) {
 	q := plQuote{}
@@ -371,22 +384,6 @@ func plCloseForOpen(c rune) rune {
 	}
 }
 
-func plIsWhitespace(c rune) bool {
-	return unicode.IsSpace(c)
-}
-
-func plIsIDFirst(c rune) bool {
-	return c == '_' || unicode.IsLetter(c)
-}
-
-func plIsIDCont(c rune) bool {
-	return c == '_' || unicode.IsLetter(c) || unicode.IsDigit(c)
-}
-
-func plIsInterpolationEscape(c rune) bool {
-	return c < 256 && strings.ContainsRune("$@-[{\\", c)
-}
-
 // PerlExternalScanner implements gotreesitter.ExternalScanner for Perl.
 type PerlExternalScanner struct {
 	symbols         [plTokenCount]gotreesitter.Symbol
@@ -413,23 +410,20 @@ func (PerlExternalScanner) Destroy(payload any) {}
 
 func (PerlExternalScanner) Serialize(payload any, buf []byte) int {
 	st := payload.(*plState)
-	size := 0
-
-	quoteCount := len(st.quotes)
-	if quoteCount > 255 {
-		quoteCount = 255
-	}
-	if size >= len(buf) {
+	// C/src/scanner.c:311-335 uses an eight-bit quote count followed by
+	// three int32 fields per quote and the fixed-size heredoc state.
+	const fixedSize = 1 + 3 + 4 + plMaxTSPStringLen*4
+	quoteCount := min(len(st.quotes), 255)
+	needed := fixedSize + quoteCount*12
+	st.checkpointIncomplete = quoteCount != len(st.quotes) || needed > len(buf)
+	if needed > len(buf) {
 		return 0
 	}
-	buf[size] = byte(quoteCount)
-	size++
+	buf[0] = byte(quoteCount)
+	size := 1
 
 	// Each quote: open(4) + close(4) + count(4) = 12 bytes
 	for i := 0; i < quoteCount; i++ {
-		if size+12 > len(buf) {
-			return 0
-		}
 		q := &st.quotes[i]
 		plPutI32(buf[size:], q.open)
 		size += 4
@@ -440,9 +434,6 @@ func (PerlExternalScanner) Serialize(payload any, buf []byte) int {
 	}
 
 	// heredoc state: interp(1) + indent(1) + state(1)
-	if size+3 > len(buf) {
-		return 0
-	}
 	buf[size] = plBoolToByte(st.heredocInterpolates)
 	size++
 	buf[size] = plBoolToByte(st.heredocIndents)
@@ -451,10 +442,6 @@ func (PerlExternalScanner) Serialize(payload any, buf []byte) int {
 	size++
 
 	// heredoc delim: length(4) + contents(plMaxTSPStringLen * 4)
-	delimSize := 4 + plMaxTSPStringLen*4
-	if size+delimSize > len(buf) {
-		return 0
-	}
 	plPutI32(buf[size:], rune(st.heredocDelim.length))
 	size += 4
 	for i := 0; i < plMaxTSPStringLen; i++ {
@@ -465,53 +452,44 @@ func (PerlExternalScanner) Serialize(payload any, buf []byte) int {
 	return size
 }
 
+// Deserialize ports tree_sitter_perl_external_scanner_deserialize
+// (C/src/scanner.c:337-361). An empty buffer clears the quote stack and leaves the
+// heredoc fields as they are, as C does; Create starts from a zeroed state. C reads
+// a non-empty buffer without checking its length. A buffer that is too short is
+// not a state C ever writes, so the port resets the whole state (fail closed).
 func (PerlExternalScanner) Deserialize(payload any, buf []byte) {
 	st := payload.(*plState)
 	st.quotes = st.quotes[:0]
-	st.heredocInterpolates = false
-	st.heredocIndents = false
-	st.heredocState = plHeredocNone
-	st.heredocDelim.reset()
-
 	if len(buf) == 0 {
 		return
 	}
+	reset := func() {
+		st.quotes = st.quotes[:0]
+		st.heredocInterpolates = false
+		st.heredocIndents = false
+		st.heredocState = plHeredocNone
+		st.heredocDelim = plTSPString{}
+	}
 
-	size := 0
-	if size >= len(buf) {
+	quoteCount := int(buf[0])
+	size := 1
+	need := size + quoteCount*12 + 3 + 4 + plMaxTSPStringLen*4
+	if len(buf) < need {
+		reset()
 		return
 	}
-	quoteCount := int(buf[size])
-	size++
-
 	for i := 0; i < quoteCount; i++ {
-		if size+12 > len(buf) {
-			return
-		}
 		var q plQuote
 		q.open = plGetI32(buf[size:])
-		size += 4
-		q.close = plGetI32(buf[size:])
-		size += 4
-		q.count = int32(plGetI32(buf[size:]))
-		size += 4
+		q.close = plGetI32(buf[size+4:])
+		q.count = int32(plGetI32(buf[size+8:]))
+		size += 12
 		st.quotes = append(st.quotes, q)
 	}
-
-	if size+3 > len(buf) {
-		return
-	}
 	st.heredocInterpolates = buf[size] != 0
-	size++
-	st.heredocIndents = buf[size] != 0
-	size++
-	st.heredocState = plHeredocState(buf[size])
-	size++
-
-	delimSize := 4 + plMaxTSPStringLen*4
-	if size+delimSize > len(buf) {
-		return
-	}
+	st.heredocIndents = buf[size+1] != 0
+	st.heredocState = plHeredocState(buf[size+2])
+	size += 3
 	st.heredocDelim.length = int(plGetI32(buf[size:]))
 	size += 4
 	for i := 0; i < plMaxTSPStringLen; i++ {
@@ -546,14 +524,119 @@ func (s PerlExternalScanner) symbolTable() *[plTokenCount]gotreesitter.Symbol {
 	return &s.symbols
 }
 
-// plScan implements the Perl external scanner's lexing logic.
-func plScan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool, symTable *[plTokenCount]gotreesitter.Symbol) bool {
-	st := payload.(*plState)
+// plLex is the C scanner's lexer plus its local `c`: the lookahead as the last
+// ADVANCE_C or explicit read left it (C/src/scanner.c:128-137). C does not refresh
+// `c` after skip_ws_to_eol or skip_whitespace, so the port keeps the same stale
+// value where C does.
+type plLex struct {
+	l *gotreesitter.ExternalLexer
+	c int32
+}
 
-	valid := func(tok int) bool {
-		return tok < len(validSymbols) && validSymbols[tok]
+// advanceC is ADVANCE_C (C/src/scanner.c:128-137).
+func (x *plLex) advanceC() {
+	x.l.Advance(false)
+	x.c = scanmode.CLookahead(x.l)
+}
+
+// eof is lexer->eof(lexer): the end of the input, not a NUL byte.
+func (x *plLex) eof() bool { return scanmode.AtEOF(x.l) }
+
+// plIsTSPWhitespace, plIsIDFirstC and plIsIDContC are is_tsp_whitespace, isidfirst
+// and isidcont (C/src/tsp_unicode.h:1224, scanner.c:300-302).
+func plIsTSPWhitespace(c int32) bool { return plRangesContain(plWhitespaceRanges[:], c) }
+
+func plIsIDFirstC(c int32) bool { return c == '_' || plRangesContain(plIDStartRanges[:], c) }
+
+func plIsIDContC(c int32) bool { return c == '_' || plRangesContain(plIDContinueRanges[:], c) }
+
+// plStrchr is tsp_strchr (C/src/scanner.c:6-13): it also finds the terminating NUL,
+// so a zero c is "in" every set.
+func plStrchr(set string, c int32) bool {
+	if c == 0 {
+		return true
 	}
+	if c < 0 || c > 255 {
+		return false
+	}
+	return strings.IndexByte(set, byte(c)) >= 0
+}
 
+// plIswspace is iswspace in the C locale, which the pinned scanner runs under.
+func plIswspace(c int32) bool { return c == ' ' || (c >= 9 && c <= 13) }
+
+// plInterpolationEscape is is_interpolation_escape (C/src/scanner.c:309).
+func plInterpolationEscape(c int32) bool { return c < 256 && plStrchr("$@-[{\\", c) }
+
+// plSkipWhitespaceC is skip_whitespace (C/src/scanner.c:231-239).
+func plSkipWhitespaceC(l *gotreesitter.ExternalLexer) {
+	for {
+		c := scanmode.CLookahead(l)
+		if c == 0 {
+			return
+		}
+		if plIsTSPWhitespace(c) {
+			l.Advance(true)
+		} else {
+			return
+		}
+	}
+}
+
+// plSkipWSToEOLC is skip_ws_to_eol (C/src/scanner.c:241-254).
+func plSkipWSToEOLC(l *gotreesitter.ExternalLexer) {
+	for {
+		c := scanmode.CLookahead(l)
+		if c == 0 {
+			return
+		}
+		if plIsTSPWhitespace(c) {
+			l.Advance(true)
+			if c == '\n' {
+				return
+			}
+		} else {
+			return
+		}
+	}
+}
+
+// plSkipChars is _skip_chars (C/src/scanner.c:256-267).
+func (x *plLex) skipChars(maxlen int, allow string) {
+	for maxlen != 0 {
+		if x.c == 0 {
+			return
+		} else if plStrchr(allow, x.c) {
+			x.advanceC()
+			if maxlen > 0 {
+				maxlen--
+			}
+		} else {
+			break
+		}
+	}
+}
+
+// skipBraced is skip_braced (C/src/scanner.c:272-281).
+func (x *plLex) skipBraced() {
+	if x.c != '{' {
+		return
+	}
+	x.advanceC()
+	for x.c != 0 && x.c != '}' {
+		x.advanceC()
+	}
+	x.advanceC()
+}
+
+// plScan ports tree_sitter_perl_external_scanner_scan (C/src/scanner.c:356-964).
+// Each block cites the C line range it follows; validSymbols is indexed by token
+// index (the C enum TokenType).
+func plScan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool, symTable *[plTokenCount]gotreesitter.Symbol) bool {
+	state := payload.(*plState)
+	x := &plLex{l: lexer}
+
+	valid := func(tok int) bool { return tok < len(validSymbols) && validSymbols[tok] }
 	token := func(tok int) bool {
 		lexer.SetResultSymbol(symTable[tok])
 		return true
@@ -561,88 +644,77 @@ func plScan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool,
 
 	isError := valid(plTokError)
 	skippedWhitespace := false
-	c := lexer.Lookahead()
+	x.c = scanmode.CLookahead(lexer)
 
-	// TOKEN_GOBBLED_CONTENT: consume everything until EOF
+	// C/src/scanner.c:365-369
 	if !isError && valid(plTokGobbledContent) {
-		for lexer.Lookahead() != 0 {
-			lexer.Advance(false)
+		for !x.eof() {
+			x.advanceC()
 		}
 		return token(plTokGobbledContent)
 	}
 
-	// NONASSOC: force tree-sitter to stay on error branch
+	// C/src/scanner.c:373
 	if !isError && valid(plTokNonassoc) {
 		return token(plTokNonassoc)
 	}
 
-	// Heredoc middle: whitespace-sensitive, must come before whitespace skip
+	// C/src/scanner.c:377-441: heredoc contents are whitespace sensitive.
 	if valid(plTokHeredocMiddle) && !isError {
-		if st.heredocState != plHeredocContinue {
-			// Go zero-initializes line fully, contents array included.
-			// Upstream tree-sitter-perl commit bfdf528 needed an explicit
-			// {0} initializer only because C leaves stack locals
-			// uninitialized; no equivalent gap exists here.
+		if state.heredocState != plHeredocContinue {
 			var line plTSPString
-			for lexer.Lookahead() != 0 {
+			for !x.eof() {
 				line.reset()
-				isValidStartPos := st.heredocState == plHeredocEnd || lexer.Column() == 0
+				isValidStartPos := state.heredocState == plHeredocEnd || lexer.Column() == 0
 				sawEscape := false
-				if isValidStartPos && st.heredocIndents {
-					plSkipWhitespace(lexer)
-					c = lexer.Lookahead()
+				if isValidStartPos && state.heredocIndents {
+					plSkipWhitespaceC(lexer)
+					x.c = scanmode.CLookahead(lexer)
 				}
 				lexer.MarkEnd()
-				// Read the whole line
-				for c != '\n' && lexer.Lookahead() != 0 {
-					if c == '\r' {
-						lexer.Advance(false)
-						c = lexer.Lookahead()
-						if c == '\n' {
+				for x.c != '\n' && !x.eof() {
+					if x.c == '\r' {
+						x.advanceC()
+						if x.c == '\n' {
 							break
 						}
 						line.push('\r')
 					}
-					line.push(c)
-					if c == '$' || c == '@' || c == '\\' {
+					line.push(x.c)
+					if x.c == '$' || x.c == '@' || x.c == '\\' {
 						sawEscape = true
 					}
-					lexer.Advance(false)
-					c = lexer.Lookahead()
+					x.advanceC()
 				}
-				if isValidStartPos && line.eq(&st.heredocDelim) {
-					if st.heredocState != plHeredocEnd {
-						st.heredocState = plHeredocEnd
+				if isValidStartPos && line.eq(&state.heredocDelim) {
+					if state.heredocState != plHeredocEnd {
+						state.heredocState = plHeredocEnd
 						return token(plTokHeredocMiddle)
 					}
 					lexer.MarkEnd()
-					st.finishHeredoc()
+					state.finishHeredoc()
 					return token(plTokHeredocEnd)
 				}
-				if sawEscape && st.heredocInterpolates {
-					st.heredocState = plHeredocContinue
+				if sawEscape && state.heredocInterpolates {
+					state.heredocState = plHeredocContinue
 					return token(plTokHeredocMiddle)
 				}
-				// Eat the newline and loop
-				lexer.Advance(false)
-				c = lexer.Lookahead()
+				x.advanceC()
 			}
 		} else {
-			// Continue mode: read ahead until newline or interpolation escape
 			sawChars := false
 			for {
-				if plIsInterpolationEscape(c) {
+				if plInterpolationEscape(x.c) {
 					lexer.MarkEnd()
 					break
 				}
-				if c == '\n' {
+				if x.c == '\n' {
 					lexer.MarkEnd()
-					st.heredocState = plHeredocUnknown
+					state.heredocState = plHeredocUnknown
 					return token(plTokHeredocMiddle)
 				}
 				sawChars = true
-				lexer.Advance(false)
-				c = lexer.Lookahead()
+				x.advanceC()
 			}
 			if sawChars {
 				return token(plTokHeredocMiddle)
@@ -650,134 +722,105 @@ func plScan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool,
 		}
 	}
 
-	// Zero-width no-interp whitespace token. Declined during error recovery
-	// (upstream tree-sitter-perl commit 2e66b1c): tree-sitter marks every
-	// symbol valid on its recovery pass, so emitting this zero-width token
-	// there would waste the scanner's one chance to return something the
-	// parser can use, instead of falling through to a real quote token.
-	if !isError && plIsWhitespace(c) && valid(plTokNoInterpWhitespaceZW) {
+	// C/src/scanner.c:443-445
+	if !isError && plIswspace(x.c) && valid(plTokNoInterpWhitespaceZW) {
 		return token(plTokNoInterpWhitespaceZW)
 	}
-
-	// Track if initial c was whitespace before skip_ws_to_eol
-	if plIsWhitespace(c) {
-		skippedWhitespace = true
-	}
-
-	// Skip whitespace to end of line
-	plSkipWSToEOL(lexer)
-
-	// Heredoc start: heredocs override everything
+	plSkipWSToEOLC(lexer)
+	// C/src/scanner.c:448-453: heredocs override everything. `c` is the value
+	// read before skip_ws_to_eol, as in C.
 	if valid(plTokHeredocStart) {
-		if st.heredocState == plHeredocStart && lexer.Column() == 0 {
-			st.heredocState = plHeredocUnknown
+		if state.heredocState == plHeredocStart && lexer.Column() == 0 {
+			state.heredocState = plHeredocUnknown
 			return token(plTokHeredocStart)
 		}
 	}
 
-	c = lexer.Lookahead()
-
-	// Attribute value begin
-	if !isError && valid(plTokAttributeValueBegin) && c == '(' {
+	// C/src/scanner.c:455-459
+	if !isError && valid(plTokAttributeValueBegin) && x.c == '(' {
 		return token(plTokAttributeValueBegin)
 	}
 
-	// Attribute value
+	// C/src/scanner.c:461-484
 	if !isError && valid(plTokAttributeValue) {
 		delimcount := 0
-		for lexer.Lookahead() != 0 {
-			if c == '\\' {
-				lexer.Advance(false)
-				// ignore the next char
-			} else if c == '(' {
+		for !x.eof() {
+			if x.c == '\\' {
+				x.advanceC()
+			} else if x.c == '(' {
 				delimcount++
-			} else if c == ')' {
-				if delimcount > 0 {
+			} else if x.c == ')' {
+				if delimcount != 0 {
 					delimcount--
 				} else {
 					break
 				}
 			}
-			lexer.Advance(false)
-			c = lexer.Lookahead()
+			x.advanceC()
 		}
 		return token(plTokAttributeValue)
 	}
 
-	// Additional whitespace skip
-	if plIsWhitespace(c) {
+	// C/src/scanner.c:486-492
+	if plIsTSPWhitespace(x.c) {
 		skippedWhitespace = true
-		plSkipWhitespace(lexer)
-		c = lexer.Lookahead()
+		plSkipWhitespaceC(lexer)
+		x.c = scanmode.CLookahead(lexer)
 	}
 
-	// CTRL-Z (character 26) as EOF marker
-	if c == 26 && valid(plTokCtrlZ) {
+	// C/src/scanner.c:495
+	if x.c == 26 && valid(plTokCtrlZ) {
 		return token(plTokCtrlZ)
 	}
 
-	// Close an unclosed paren before inserting a semicolon: the parser needs
-	// ')' before it can accept ';'. Fires only inside function/method call
-	// argument lists, the only grammar rules that use _RECOVER_PAREN_CLOSE,
-	// so nested unclosed parens close automatically one at a time (upstream
-	// tree-sitter-perl commit 2e66b1c).
+	// C/src/scanner.c:501-506
 	if !isError && valid(plTokRecoverParenClose) {
-		if c == '}' || c == ';' || lexer.Lookahead() == 0 {
+		if x.c == '}' || x.c == ';' || x.eof() {
 			return token(plTokRecoverParenClose)
 		}
 	}
 
-	// PERLY_SEMICOLON at end of scope
+	// C/src/scanner.c:508-516
 	if valid(plTokPerlySemicolon) {
-		if c == '}' || lexer.Lookahead() == 0 {
+		if x.c == '}' || x.eof() {
 			if isError || !valid(plTokBraceEndZW) {
 				return token(plTokPerlySemicolon)
 			}
 		}
 	}
-	if lexer.Lookahead() == 0 {
+	if x.eof() {
 		return false
 	}
 
-	// Readline/fileglob/heredoc bracket handling
+	// C/src/scanner.c:519-535
 	if valid(plTokOpenFileglobBracket) || valid(plTokOpenReadlineBracket) || valid(plTokPerlyHeredoc) {
-		if c == '<' {
-			lexer.Advance(false)
-			c = lexer.Lookahead()
+		if x.c == '<' {
+			x.advanceC()
 			lexer.MarkEnd()
-			// Check for heredoc <<
-			if c == '<' {
-				return plHandleHeredocToken(st, lexer, token)
+			if x.c == '<' {
+				return plHeredocTokenHandling(x, token)
 			}
-			if c == '$' {
-				lexer.Advance(false)
-				c = lexer.Lookahead()
+			if x.c == '$' {
+				x.advanceC()
 			}
-			// Zoom past ident chars
-			for plIsIDCont(c) {
-				lexer.Advance(false)
-				c = lexer.Lookahead()
+			for plIsIDContC(x.c) {
+				x.advanceC()
 			}
-			if c == '>' {
+			if x.c == '>' {
 				return token(plTokOpenReadlineBracket)
 			}
-			st.pushQuote('<')
+			state.pushQuote('<')
 			return token(plTokOpenFileglobBracket)
 		}
 	}
 
-	// Dollar ident zero-width. Declined during error recovery (upstream
-	// tree-sitter-perl commit 2e66b1c): let a quote character fall through
-	// to the quote handlers below instead, so recovery gets a real
-	// string-opening token rather than a disambiguation hint tree-sitter
-	// discards anyway.
+	// C/src/scanner.c:537-553
 	if !isError && valid(plTokDollarIdentZW) {
-		if !plIsIDCont(c) && !strings.ContainsRune("${", c) {
-			if c == ':' {
+		if !plIsIDContC(x.c) && !plStrchr("${", x.c) {
+			if x.c == ':' {
 				lexer.MarkEnd()
-				lexer.Advance(false)
-				c = lexer.Lookahead()
-				if c == ':' {
+				x.advanceC()
+				if x.c == ':' {
 					return false
 				}
 			}
@@ -785,67 +828,62 @@ func plScan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool,
 		}
 	}
 
-	// Search slash
-	if valid(plTokSearchSlash) && c == '/' && !valid(plTokNoSearchSlashPlz) {
-		lexer.Advance(false)
-		c = lexer.Lookahead()
+	// C/src/scanner.c:555-566
+	if (valid(plTokSearchSlash) && x.c == '/') && !valid(plTokNoSearchSlashPlz) {
+		x.advanceC()
 		lexer.MarkEnd()
-		if c != '/' {
-			st.pushQuote('/')
+		if x.c != '/' {
+			state.pushQuote('/')
 			return token(plTokSearchSlash)
 		}
 		return false
 	}
-
-	// Apostrophe
-	if valid(plTokApostrophe) && c == '\'' {
-		lexer.Advance(false)
-		st.pushQuote('\'')
+	// C/src/scanner.c:567-581
+	if valid(plTokApostrophe) && x.c == '\'' {
+		x.advanceC()
+		state.pushQuote('\'')
 		return token(plTokApostrophe)
 	}
-	// Double quote
-	if valid(plTokDoubleQuote) && c == '"' {
-		lexer.Advance(false)
-		st.pushQuote('"')
+	if valid(plTokDoubleQuote) && x.c == '"' {
+		x.advanceC()
+		state.pushQuote('"')
 		return token(plTokDoubleQuote)
 	}
-	// Backtick
-	if valid(plTokBacktick) && c == '`' {
-		lexer.Advance(false)
-		st.pushQuote('`')
+	if valid(plTokBacktick) && x.c == '`' {
+		x.advanceC()
+		state.pushQuote('`')
 		return token(plTokBacktick)
 	}
 
-	// Dollar in regexp
-	if valid(plTokDollarInRegexp) && c == '$' {
-		lexer.Advance(false)
-		c = lexer.Lookahead()
-		if st.isQuoteCloser(c) != 0 {
+	// C/src/scanner.c:583-601
+	if valid(plTokDollarInRegexp) && x.c == '$' {
+		x.advanceC()
+		if state.isQuoteCloser(x.c) != 0 {
 			return token(plTokDollarInRegexp)
 		}
-		switch c {
+		switch x.c {
 		case '(', ')', '|':
 			return token(plTokDollarInRegexp)
 		}
 		return false
 	}
 
-	// POD
+	// C/src/scanner.c:603-644
 	if valid(plTokPod) {
 		column := lexer.Column()
-		if column == 0 && c == '=' {
-			cutMarker := "=cut"
+		if column == 0 && x.c == '=' {
+			const cutMarker = "=cut"
 			stage := -1
-			for lexer.Lookahead() != 0 {
-				if c == '\r' {
+			for !x.eof() {
+				if x.c == '\r' {
 					// ignore
-				} else if stage < 1 && c == '\n' {
+				} else if stage < 1 && x.c == '\n' {
 					stage = 0
-				} else if stage >= 0 && stage < 4 && c == rune(cutMarker[stage]) {
+				} else if stage >= 0 && stage < 4 && x.c == int32(cutMarker[stage]) {
 					stage++
-				} else if stage == 4 && (c == ' ' || c == '\t') {
+				} else if stage == 4 && (x.c == ' ' || x.c == '\t') {
 					stage = 5
-				} else if stage == 4 && c == '\n' {
+				} else if stage == 4 && x.c == '\n' {
 					stage = 6
 				} else {
 					stage = -1
@@ -853,91 +891,75 @@ func plScan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool,
 				if stage > 4 {
 					break
 				}
-				lexer.Advance(false)
-				c = lexer.Lookahead()
+				x.advanceC()
 			}
 			if stage < 6 {
-				for lexer.Lookahead() != 0 {
-					if c == '\n' {
+				for !x.eof() {
+					if x.c == '\n' {
 						break
 					}
-					lexer.Advance(false)
-					c = lexer.Lookahead()
+					x.advanceC()
 				}
 			}
 			return token(plTokPod)
 		}
 	}
 
-	// Past this point, bail on error
+	// C/src/scanner.c:646-648
 	if isError {
 		return false
 	}
 
-	// Heredoc delimiter
+	// C/src/scanner.c:650-714
 	if valid(plTokHeredocDelim) || valid(plTokCommandHeredocDelim) {
 		shouldIndent := false
 		shouldInterpolate := true
-		// Go zero-initializes delim fully, contents array included.
-		// Upstream tree-sitter-perl commit bfdf528 needed an explicit {0}
-		// initializer only because C leaves stack locals uninitialized; no
-		// equivalent gap exists here.
+
 		var delim plTSPString
 		delim.reset()
-
 		if !skippedWhitespace {
-			if c == '~' {
-				lexer.Advance(false)
-				c = lexer.Lookahead()
+			if x.c == '~' {
+				x.advanceC()
 				shouldIndent = true
 			}
-			if c == '\\' {
-				lexer.Advance(false)
-				c = lexer.Lookahead()
+			if x.c == '\\' {
+				x.advanceC()
 				shouldInterpolate = false
 			}
-			if plIsIDFirst(c) {
-				for plIsIDCont(c) {
-					delim.push(c)
-					lexer.Advance(false)
-					c = lexer.Lookahead()
+			if plIsIDFirstC(x.c) {
+				for plIsIDContC(x.c) {
+					delim.push(x.c)
+					x.advanceC()
 				}
-				st.addHeredoc(&delim, shouldInterpolate, shouldIndent)
+				state.addHeredoc(&delim, shouldInterpolate, shouldIndent)
 				return token(plTokHeredocDelim)
 			}
 		}
-		// If we picked up a ~ before, we may have to skip to hit the quote
 		if shouldIndent {
-			plSkipWhitespace(lexer)
-			c = lexer.Lookahead()
+			plSkipWhitespaceC(lexer)
+			x.c = scanmode.CLookahead(lexer)
 		}
-		// Quoted heredoc delimiter
-		if shouldInterpolate && (c == '\'' || c == '"' || c == '`') {
-			delimOpen := c
-			shouldInterpolate = c != '\''
-			lexer.Advance(false)
-			c = lexer.Lookahead()
-			for c != delimOpen && lexer.Lookahead() != 0 {
-				if c == '\\' {
-					toAdd := c
-					lexer.Advance(false)
-					c = lexer.Lookahead()
-					if c == delimOpen {
+		if shouldInterpolate && (x.c == '\'' || x.c == '"' || x.c == '`') {
+			delimOpen := x.c
+			shouldInterpolate = x.c != '\''
+			x.advanceC()
+			for x.c != delimOpen && !x.eof() {
+				if x.c == '\\' {
+					toAdd := x.c
+					x.advanceC()
+					if x.c == delimOpen {
 						toAdd = delimOpen
-						lexer.Advance(false)
-						c = lexer.Lookahead()
+						x.advanceC()
 					}
 					delim.push(toAdd)
 				} else {
-					delim.push(c)
-					lexer.Advance(false)
-					c = lexer.Lookahead()
+					delim.push(x.c)
+					x.advanceC()
 				}
 			}
 			if delim.length > 0 {
-				// Eat the closing delimiter quote
-				lexer.Advance(false)
-				st.addHeredoc(&delim, shouldInterpolate, shouldIndent)
+				x.advanceC()
+				state.addHeredoc(&delim, shouldInterpolate, shouldIndent)
 				if delimOpen == '`' {
 					return token(plTokCommandHeredocDelim)
 				}
@@ -946,43 +968,39 @@ func plScan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool,
 		}
 	}
 
-	// Quotelike middle skip: for 3-part quotelikes with non-paired delimiters
+	// C/src/scanner.c:716-719
 	if valid(plTokQuotelikeMiddleSkip) {
-		if !st.isPairedDelimiter() {
+		if !state.isPairedDelimiter() {
 			return token(plTokQuotelikeMiddleSkip)
 		}
 	}
 
-	// Quotelike begin (generic quote character)
+	// C/src/scanner.c:721-741
 	if valid(plTokQuotelikeBegin) {
-		delim := c
-		if skippedWhitespace && c == '#' {
+		delim := x.c
+		if skippedWhitespace && x.c == '#' {
 			return false
 		}
 		lexer.MarkEnd()
-		lexer.Advance(false)
-
-		// Guard against brace end in autoquote context
+		x.advanceC()
 		if valid(plTokBraceEndZW) && delim == '}' {
 			return token(plTokBraceEndZW)
 		}
 		lexer.MarkEnd()
-		st.pushQuote(delim)
+		state.pushQuote(delim)
 		return token(plTokQuotelikeBegin)
 	}
 
-	// Backslash handling (escape sequences and escaped delimiters)
-	if c == '\\' && !(valid(plTokQuotelikeEnd) && st.isQuoteCloser('\\') != 0) {
-		lexer.Advance(false)
-		c = lexer.Lookahead()
-		escC := c
-		if !plIsWhitespace(c) {
-			lexer.Advance(false)
-			c = lexer.Lookahead()
+	// C/src/scanner.c:743-799
+	if x.c == '\\' && !(valid(plTokQuotelikeEnd) && state.isQuoteCloser('\\') != 0) {
+		x.advanceC()
+		escC := x.c
+		if !plIsTSPWhitespace(x.c) {
+			x.advanceC()
 		}
 
 		if valid(plTokEscapedDelimiter) {
-			if st.isQuoteOpener(escC) != 0 || st.isQuoteCloser(escC) != 0 {
+			if state.isQuoteOpener(escC) != 0 || state.isQuoteCloser(escC) != 0 {
 				lexer.MarkEnd()
 				return token(plTokEscapedDelimiter)
 			}
@@ -990,61 +1008,55 @@ func plScan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool,
 
 		if valid(plTokEscapeSequence) {
 			lexer.MarkEnd()
-			// \\ is always an escape sequence
 			if escC == '\\' {
 				return token(plTokEscapeSequence)
 			}
-			// Inside q() string, only \\ is a valid escape; all else is literal
 			if valid(plTokQStringContent) {
 				return token(plTokQStringContent)
 			}
-
 			switch escC {
 			case 'x':
-				if c == '{' {
-					plSkipBraced(lexer)
+				if x.c == '{' {
+					x.skipBraced()
 				} else {
-					plSkipHexDigits(lexer, 2)
+					x.skipChars(2, "0123456789ABCDEFabcdef")
 				}
 			case 'N':
-				plSkipBraced(lexer)
+				x.skipBraced()
 			case 'o':
-				plSkipBraced(lexer)
+				x.skipBraced()
 			case '0':
-				plSkipOctDigits(lexer, 3)
+				x.skipChars(3, "01234567")
 			}
 			return token(plTokEscapeSequence)
 		}
 	}
 
-	// String content (q and qq)
+	// C/src/scanner.c:801-831
 	if valid(plTokQStringContent) || valid(plTokQQStringContent) {
 		isQQ := valid(plTokQQStringContent)
 		matched := false
-
-		for c != 0 {
-			if c == '\\' {
+		for x.c != 0 {
+			if x.c == '\\' {
 				break
 			}
-			quoteIndex := st.isQuoteOpener(c)
+			quoteIndex := state.isQuoteOpener(x.c)
 			if quoteIndex != 0 {
-				st.sawOpener(quoteIndex)
+				state.sawOpener(quoteIndex)
 			} else {
-				quoteIndex = st.isQuoteCloser(c)
+				quoteIndex = state.isQuoteCloser(x.c)
 				if quoteIndex != 0 {
-					if st.isQuoteClosed(quoteIndex) {
+					if state.isQuoteClosed(quoteIndex) {
 						break
 					}
-					st.sawCloser(quoteIndex)
-				} else if isQQ && plIsInterpolationEscape(c) {
+					state.sawCloser(quoteIndex)
+				} else if isQQ && plInterpolationEscape(x.c) {
 					break
 				}
 			}
 			matched = true
-			lexer.Advance(false)
-			c = lexer.Lookahead()
+			x.advanceC()
 		}
-
 		if matched {
 			if isQQ {
 				return token(plTokQQStringContent)
@@ -1053,108 +1065,89 @@ func plScan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool,
 		}
 	}
 
-	// Quotelike middle close
+	// C/src/scanner.c:833-840
 	if valid(plTokQuotelikeMiddleClose) {
-		quoteIndex := st.isQuoteCloser(c)
-		if quoteIndex != 0 && st.isQuoteClosed(quoteIndex) {
-			lexer.Advance(false)
+		quoteIndex := state.isQuoteCloser(x.c)
+		if quoteIndex != 0 && state.isQuoteClosed(quoteIndex) {
+			x.advanceC()
 			return token(plTokQuotelikeMiddleClose)
 		}
 	}
 
-	// Quotelike end
+	// C/src/scanner.c:842-851
 	if valid(plTokQuotelikeEnd) {
-		quoteIndex := st.isQuoteCloser(c)
+		quoteIndex := state.isQuoteCloser(x.c)
 		if quoteIndex != 0 {
 			if valid(plTokQuotelikeEndZW) {
 				return token(plTokQuotelikeEndZW)
 			}
-			lexer.Advance(false)
-			st.popQuote(quoteIndex)
+			x.advanceC()
+			state.popQuote(quoteIndex)
 			return token(plTokQuotelikeEnd)
 		}
 	}
 
-	// Prototype/signature
-	if c == '(' && (valid(plTokPrototype) || valid(plTokSignatureStart)) {
-		lexer.Advance(false)
-		c = lexer.Lookahead()
+	// C/src/scanner.c:853-880
+	if x.c == '(' && (valid(plTokPrototype) || valid(plTokSignatureStart)) {
+		x.advanceC()
 		lexer.MarkEnd()
-
 		count := 0
-		for lexer.Lookahead() != 0 {
-			if c == ')' && count == 0 {
-				lexer.Advance(false)
+		for !x.eof() {
+			if x.c == ')' && count == 0 {
+				x.advanceC()
 				break
-			} else if c == ')' {
+			} else if x.c == ')' {
 				count--
-			} else if c == '(' {
+			} else if x.c == '(' {
 				count++
-			} else if unicode.IsLetter(c) || unicode.IsDigit(c) || c == '_' {
+			} else if plRangesContain(plIDContinueRanges[:], x.c) {
 				return token(plTokSignatureStart)
 			}
-			lexer.Advance(false)
-			c = lexer.Lookahead()
+			x.advanceC()
 		}
 		lexer.MarkEnd()
 		return token(plTokPrototype)
 	}
 
-	// Save c for two-char lookahead
-	c1 := c
-
-	// File test operator -x
-	if c == '-' && valid(plTokFiletest) {
-		lexer.Advance(false)
-		c = lexer.Lookahead()
-		if strings.ContainsRune("rwxoRWXOezsfdlpSbctugkTBMAC", c) {
-			lexer.Advance(false)
-			c = lexer.Lookahead()
-			if !plIsIDCont(c) {
+	// C/src/scanner.c:884-893
+	c1 := x.c
+	if x.c == '-' && valid(plTokFiletest) {
+		x.advanceC()
+		if plStrchr("rwxoRWXOezsfdlpSbctugkTBMAC", x.c) {
+			x.advanceC()
+			if !plIsIDContC(x.c) {
 				return token(plTokFiletest)
 			}
 		}
 		return false
 	}
-
-	// Fat comma autoquoted / brace autoquoted
-	if plIsIDFirst(c) && (valid(plTokFatCommaAutoquoted) || valid(plTokBraceAutoquoted)) {
+	if plIsIDFirstC(x.c) && (valid(plTokFatCommaAutoquoted) || valid(plTokBraceAutoquoted)) {
+		// C/src/scanner.c:894-929
 		for {
-			lexer.Advance(false)
-			c = lexer.Lookahead()
-			if c == 0 || !plIsIDCont(c) {
+			x.advanceC()
+			if !(x.c != 0 && plIsIDContC(x.c)) {
 				break
 			}
 		}
 		lexer.MarkEnd()
-
-		// Skip whitespace and comments
-		for plIsWhitespace(c) || c == '#' {
-			for plIsWhitespace(c) {
-				lexer.Advance(false)
-				c = lexer.Lookahead()
+		for plIsTSPWhitespace(x.c) || x.c == '#' {
+			for plIsTSPWhitespace(x.c) {
+				x.advanceC()
 			}
-			if c == '#' {
-				lexer.Advance(false)
-				c = lexer.Lookahead()
-				// Stop at EOF too: a file ending in a comment with no
-				// trailing newline never reaches column 0, and advancing
-				// past EOF is a no-op, so the old column-only condition
-				// spun forever (upstream tree-sitter-perl commit d5ae131).
-				for lexer.Column() != 0 && lexer.Lookahead() != 0 {
-					lexer.Advance(false)
-					c = lexer.Lookahead()
+			if x.c == '#' {
+				x.advanceC()
+				for lexer.Column() != 0 && !x.eof() {
+					x.advanceC()
 				}
 			}
-			if lexer.Lookahead() == 0 {
+			if x.eof() {
 				return false
 			}
 		}
-		c1 = lexer.Lookahead()
-		lexer.Advance(false)
-		c = lexer.Lookahead()
+		c1 = scanmode.CLookahead(lexer)
+		x.advanceC()
 		if valid(plTokFatCommaAutoquoted) {
-			if c1 == '=' && c == '>' {
+			if c1 == '=' && x.c == '>' {
 				return token(plTokFatCommaAutoquoted)
 			}
 		}
@@ -1164,20 +1157,16 @@ func plScan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool,
 			}
 		}
 	} else {
-		// Zero-width lookahead section
+		// C/src/scanner.c:930-960
 		lexer.MarkEnd()
-		lexer.Advance(false)
-		c2 := lexer.Lookahead()
-		if lexer.Lookahead() == 0 {
+		x.advanceC()
+		c2 := x.c
+		if x.eof() {
 			return false
 		}
-
-		// Check for << (heredoc)
 		if c1 == '<' && c2 == '<' {
-			return plHandleHeredocToken(st, lexer, token)
+			return plHeredocTokenHandling(x, token)
 		}
-
-		// Brace end zero-width
 		if valid(plTokBraceEndZW) {
 			if c1 == '}' {
 				return token(plTokBraceEndZW)
@@ -1188,96 +1177,21 @@ func plScan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool,
 	return false
 }
 
-// plHandleHeredocToken handles the << heredoc detection.
-// This is extracted as a helper to avoid goto in Go.
-func plHandleHeredocToken(st *plState, lexer *gotreesitter.ExternalLexer, token func(int) bool) bool {
-	lexer.Advance(false)
-	c := lexer.Lookahead()
-	lexer.MarkEnd()
-	if c == '\\' || c == '~' || plIsIDFirst(c) {
+// plHeredocTokenHandling is the `heredoc_token_handling` label (C/src/scanner.c:943-955).
+// The fileglob branch and the two-character lookahead both jump to it with the
+// cursor on the second `<`.
+func plHeredocTokenHandling(x *plLex, token func(int) bool) bool {
+	x.advanceC()
+	x.l.MarkEnd()
+	if x.c == '\\' || x.c == '~' || plIsIDFirstC(x.c) {
 		return token(plTokPerlyHeredoc)
 	}
-	plSkipWhitespace(lexer)
-	c = lexer.Lookahead()
-	if c == '\'' || c == '"' || c == '`' {
+	plSkipWhitespaceC(x.l)
+	x.c = scanmode.CLookahead(x.l)
+	if x.c == '\'' || x.c == '"' || x.c == '`' {
 		return token(plTokPerlyHeredoc)
 	}
 	return false
-}
-
-// plSkipWhitespace skips all whitespace characters.
-func plSkipWhitespace(lexer *gotreesitter.ExternalLexer) {
-	for {
-		c := lexer.Lookahead()
-		if c == 0 {
-			return
-		}
-		if plIsWhitespace(c) {
-			lexer.Advance(true)
-		} else {
-			return
-		}
-	}
-}
-
-// plSkipWSToEOL skips whitespace, stopping after a newline.
-func plSkipWSToEOL(lexer *gotreesitter.ExternalLexer) {
-	for {
-		c := lexer.Lookahead()
-		if c == 0 {
-			return
-		}
-		if plIsWhitespace(c) {
-			lexer.Advance(true)
-			if c == '\n' {
-				return
-			}
-		} else {
-			return
-		}
-	}
-}
-
-// plSkipBraced skips a { ... } delimited section.
-func plSkipBraced(lexer *gotreesitter.ExternalLexer) {
-	c := lexer.Lookahead()
-	if c != '{' {
-		return
-	}
-	lexer.Advance(false)
-	c = lexer.Lookahead()
-	for c != 0 && c != '}' {
-		lexer.Advance(false)
-		c = lexer.Lookahead()
-	}
-	lexer.Advance(false)
-}
-
-// plSkipChars skips up to maxlen characters from the allow set.
-func plSkipChars(lexer *gotreesitter.ExternalLexer, maxlen int, allow string) {
-	c := lexer.Lookahead()
-	for maxlen != 0 {
-		if c == 0 {
-			return
-		}
-		if strings.ContainsRune(allow, c) {
-			lexer.Advance(false)
-			c = lexer.Lookahead()
-			if maxlen > 0 {
-				maxlen--
-			}
-		} else {
-			break
-		}
-	}
-}
-
-func plSkipHexDigits(lexer *gotreesitter.ExternalLexer, maxlen int) {
-	plSkipChars(lexer, maxlen, "0123456789ABCDEFabcdef")
-}
-
-func plSkipOctDigits(lexer *gotreesitter.ExternalLexer, maxlen int) {
-	plSkipChars(lexer, maxlen, "01234567")
 }
 
 // Helper functions for serialization

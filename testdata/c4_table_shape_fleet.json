@@ -4216,7 +4216,7 @@
     },
     {
       "grammar": "gitignore",
-      "blob_sha256": "2c71a50b47cca9250cdea219872599a47f18a258fb53469b4923c31d21a3ef9e",
+      "blob_sha256": "12d3458aa3e656b6edf39d1c0203f0b3857ddc4cac78de8158fb69aec47b1408",
       "states": 62,
       "token_count": 32,
       "symbol_count": 51,
@@ -5728,7 +5728,7 @@
     },
     {
       "grammar": "json5",
-      "blob_sha256": "963edcddf71f37e7dfb9916ada556c594053722bcf7786b9c3cde84b74d40069",
+      "blob_sha256": "458270c3f4a5387bddd3da871ba23b78704177d2c0e3b4ff030f20a9c65f3bb1",
       "states": 31,
       "token_count": 14,
       "symbol_count": 21,

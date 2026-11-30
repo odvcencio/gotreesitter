@@ -8734,7 +8734,7 @@
       "route": "default",
       "full": {
         "tokens": 91,
-        "new_nodes": 258,
+        "new_nodes": 1,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -8750,11 +8750,11 @@
           "kind": "insert",
           "route": "default",
           "counters": {
-            "tokens": 91,
-            "new_nodes": 266,
+            "tokens": 1,
+            "new_nodes": 1,
             "max_live_versions": 1,
             "multi_version_token_share_ppm": 0,
-            "reused_bytes": 0,
+            "reused_bytes": 1742,
             "block_splices": 0,
             "stop_reason": "accepted",
             "root_end": 2049,

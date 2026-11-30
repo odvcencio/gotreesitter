@@ -823,9 +823,15 @@ func TestGraduationIncremental(t *testing.T) {
 	if err := cp.SetLanguage(c.cLang); err != nil {
 		t.Fatal(err)
 	}
+	recordParser := sitter.NewParser()
+	defer recordParser.Close()
+	if err := recordParser.SetLanguage(c.cLang); err != nil {
+		t.Fatal(err)
+	}
 	p := gradRoute(c.lang)
 	var tree *g.Tree
 	var cTree *sitter.Tree
+	var cRecordTree *sitter.Tree
 	var cStale *sitter.Tree
 	steps, eqC, edits, cDiff, cUnapproved := 0, 0, 0, 0, 0
 	known := gradKnownDifferences(t)
@@ -882,7 +888,20 @@ func TestGraduationIncremental(t *testing.T) {
 				incr := service.end(st.id, before, f0, i0, oldError, next)
 				edits++
 				if incr {
-					ch, ccount, rc := corecords.Hash(cTree, "")
+					// A fresh fallback starts a new record history. Keep cTree on
+					// the uninterrupted C history for the incremental/fresh check.
+					recordTree := cTree
+					if cRecordTree != nil {
+						cRecordTree.Edit(gradSitterEdit(*st.edit))
+						nextC := recordParser.Parse(st.src, cRecordTree)
+						if nextC == nil {
+							t.Fatalf("item 3 input=%s C returned no matched-history tree", st.id)
+						}
+						cRecordTree.Close()
+						cRecordTree = nextC
+						recordTree = cRecordTree
+					}
+					ch, ccount, rc := corecords.Hash(recordTree, "")
 					gh, gn := bind.CompactRecords(next, nil)
 					recordSteps++
 					if rc == 0 && ccount > 0 && gn > 0 && ch == gh && ccount == gn {
@@ -934,7 +953,10 @@ func TestGraduationIncremental(t *testing.T) {
 				note(st.id, fmt.Sprintf("route tree differs from C: %d differences, first %s", n, why))
 			}
 			if freshC != nil {
-				freshC.Close()
+				if cRecordTree != nil {
+					cRecordTree.Close()
+				}
+				cRecordTree = freshC
 			}
 			if tree != nil && tree != next {
 				tree.Release()
@@ -945,6 +967,10 @@ func TestGraduationIncremental(t *testing.T) {
 			tree.Release()
 		}
 		cTree.Close()
+		if cRecordTree != nil {
+			cRecordTree.Close()
+			cRecordTree = nil
+		}
 		if cStale != nil {
 			cStale.Close()
 		}
