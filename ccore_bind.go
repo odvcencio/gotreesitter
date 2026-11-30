@@ -136,7 +136,7 @@ func ccoreLexStates(in []LexState, endStates []bool) []ccore.LexDFAState {
 			for _, tr := range st.Transitions {
 				pool = append(pool, ccore.LexTrans{Lo: tr.Lo, Hi: tr.Hi, Next: int32(tr.NextState), Skip: tr.Skip})
 			}
-			o.Trans = pool[start:len(pool):len(pool)]
+			o.Trans = pool[start:len(pool)]
 		}
 		out[i] = o
 	}
@@ -182,7 +182,7 @@ func buildCcoreTables(lang *Language) *ccore.Tables {
 			for _, pr := range pairs {
 				pairPool = append(pairPool, ccore.SmallPair{Sym: pr.sym, Val: pr.val})
 			}
-			t.SmallLookup[i] = pairPool[start:len(pairPool):len(pairPool)]
+			t.SmallLookup[i] = pairPool[start:len(pairPool)]
 		}
 	}
 	if len(lang.LargeStateGotos) > 0 {
