@@ -17,7 +17,7 @@ Verify freshness with `go run ./cmd/grammardashboard -check`, regenerate with
 | Certified long-tail (101–206) | 24 / 106 | 22.6% | `grammars/grammar_blobs/*.bin` |
 | Certified Tier 1 ownership set | 30 / 30 | 100.0% | [`grammars/grammar_ownership.go`](../grammars/grammar_ownership.go) |
 | Legacy-only grammars | 104 / 206 | 50.5% | uncertified blobs |
-| Blob freshness | 29 fresh ts2go, 4 own, 173 stale | 16.0% not stale | [`cmd/ts2go/testdata/blob_freshness_allowlist.txt`](../cmd/ts2go/testdata/blob_freshness_allowlist.txt) |
+| Blob freshness | 30 fresh ts2go, 4 own, 172 stale | 16.5% not stale | [`cmd/ts2go/testdata/blob_freshness_allowlist.txt`](../cmd/ts2go/testdata/blob_freshness_allowlist.txt) |
 | Ownership custody | 4 own, 0 lead, 202 mirror | 30 Tier 1 | [`grammars/grammar_ownership.go`](../grammars/grammar_ownership.go) |
 | Certified route reachability (26 entry points) | 1561 core, 977 legacy, 114 skip | 58.9% core | [`roottest/admission/testdata/route_reachability.golden`](../roottest/admission/testdata/route_reachability.golden) |
 
@@ -61,7 +61,7 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `bass` | tail | mirror | ccore | Fresh, Recover, Incr | default | - | 16/10/0 | stale: ABI,CREC,EOFACC | `79393e4d52e2` |
 | `beancount` | tail | mirror | legacy | - | - | - | - | stale: EOFACC,KWEOF,SUPT | `41eeaf740df3` |
 | `bibtex` | tail | mirror | ccore | Fresh, Recover, Incr | default | - | 16/10/0 | stale: ABI,CREC,EOFACC | `8a663bef74f5` |
-| `bicep` | top-100 (#97) | mirror | legacy | - | - | - | - | stale: ABI,CREC,ELS,EOFACC | `242d4d5acc12` |
+| `bicep` | top-100 (#97) | mirror | legacy | - | - | - | - | fresh | `63504c977196` |
 | `bitbake` | tail | mirror | legacy | - | - | - | - | stale: ABI,CREC,ELS,EOFACC,NTAM,STRUCT,SYMNAME | `318113b1f31b` |
 | `blade` | tail | mirror | legacy | - | - | - | - | stale: EOFACC | `a89a0cb02098` |
 | `brightscript` | tail | mirror | legacy | - | - | - | - | stale: ABI,CHARSET,CREC,EOFACC,STRUCT,SYMNAME | `52e12712ce9d` |

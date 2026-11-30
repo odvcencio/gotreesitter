@@ -746,6 +746,11 @@ var inferredTagsQueryOverrides = map[string]string{
 		"(call_expression (identifier) @name) @reference.call",
 		"(call_expression (selector_expression (field_identifier) @name)) @reference.call",
 	}, "\n"),
+	// Bicep: a call's callee is never a bare property_identifier.
+	"bicep": strings.Join([]string{
+		"(call_expression (identifier) @name) @reference.call",
+		"(call_expression (member_expression (property_identifier) @name)) @reference.call",
+	}, "\n"),
 	// GDScript names functions and classes with (name) rather than (identifier),
 	// and method calls use attribute_call rather than (call (attribute ...)).
 	"gdscript": strings.Join([]string{
