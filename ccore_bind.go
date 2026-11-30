@@ -1226,7 +1226,7 @@ func (l ccoreLimits) active() bool { return l.budget > 0 || l.ceiling > 0 || l.d
 // cannot end with the heap above the ceiling without the route having looked.
 func (p *Parser) ccorePoll(l ccoreLimits, footprint uint64, now bool) ParseStopReason {
 	if l.budget > 0 && footprint >= uint64(l.budget) {
-		return ParseStopMemoryBudget
+		return p.noteMemoryBudgetStop(parseMemoryBudgetStopSourceArena)
 	}
 	if l.ceiling > 0 {
 		var r ParseStopReason
@@ -2512,6 +2512,7 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 	}
 	keep := true // the parser may go back to the pool
 	stopped := ParseStopNone
+	var stoppedFootprint uint64
 	converting := false
 	defer func() {
 		if r := recover(); r != nil {
@@ -2578,6 +2579,14 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 		lim.budget = automaticForestMemoryBudget(p, lim.budget)
 	}
 	if lim.active() {
+		prevMemDiag := p.parseMemoryBudgetDiag
+		prevMemDiagActive := p.parseMemoryBudgetDiagActive
+		p.parseMemoryBudgetDiag = parseMemoryBudgetDiagnostic{}
+		p.parseMemoryBudgetDiagActive = true
+		defer func() {
+			p.parseMemoryBudgetDiag = prevMemDiag
+			p.parseMemoryBudgetDiagActive = prevMemDiagActive
+		}()
 		restoreHeap := p.enterRuntimeMemoryBudget(lim.budget, len(source)) // the hard ceiling's heap-growth backstop
 		defer restoreHeap.restore()
 		// One ledger serves the core and the conversion: every array either allocates
@@ -2588,6 +2597,7 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 			}
 			if r := p.ccorePoll(lim, uint64(total), sample); r != ParseStopNone {
 				stopped = r
+				stoppedFootprint = uint64(total)
 				return false
 			}
 			return true
@@ -2625,17 +2635,17 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 	if stop != "" || ct == nil || ct.Root() == 0 {
 		if stopped != ParseStopNone {
 			if adm.forestElection == nil {
-				return p.ccoreStoppedTree(source, lang, st, stopped, lim, p.included, cp), true, false
+				return p.ccoreStoppedTree(source, lang, st, stopped, lim, stoppedFootprint, p.included, cp), true, false
 			}
 			ccoreStopDecline(stopped)
 		} else if stop == ccore.StopIterationLimit {
 			if adm.forestElection == nil {
-				return p.ccoreStoppedTree(source, lang, st, ParseStopIterationLimit, lim, p.included, cp), true, false
+				return p.ccoreStoppedTree(source, lang, st, ParseStopIterationLimit, lim, 0, p.included, cp), true, false
 			}
 			ccoreDecline(ccoreDeclWorkLimits)
 		} else if stop == ccore.StopNodeLimit {
 			if adm.forestElection == nil {
-				return p.ccoreStoppedTree(source, lang, st, ParseStopNodeLimit, lim, p.included, cp), true, false
+				return p.ccoreStoppedTree(source, lang, st, ParseStopNodeLimit, lim, 0, p.included, cp), true, false
 			}
 			ccoreDecline(ccoreDeclWorkLimits)
 		} else if stop == ccore.StopScannerCheckpoint {
@@ -2661,7 +2671,7 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 		included, ok = ccore.Make[Range](cp.Ledger(), len(p.included))
 		if !ok {
 			if adm.forestElection == nil && stopped != ParseStopNone {
-				return p.ccoreStoppedTree(source, lang, st, stopped, lim, p.included, cp), true, false
+				return p.ccoreStoppedTree(source, lang, st, stopped, lim, stoppedFootprint, p.included, cp), true, false
 			}
 			ccoreStopDecline(stopped)
 			return nil, false, false
@@ -2682,11 +2692,11 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 	if built == nil {
 		if tooDeep {
 			if adm.forestElection == nil {
-				return p.ccoreStoppedTree(source, lang, st, ParseStopStackDepthLimit, lim, p.included, cp), true, false
+				return p.ccoreStoppedTree(source, lang, st, ParseStopStackDepthLimit, lim, 0, p.included, cp), true, false
 			}
 			ccoreDecline(ccoreDeclDepthLimit)
 		} else if adm.forestElection == nil && stopped != ParseStopNone {
-			return p.ccoreStoppedTree(source, lang, st, stopped, lim, p.included, cp), true, false
+			return p.ccoreStoppedTree(source, lang, st, stopped, lim, stoppedFootprint, p.included, cp), true, false
 		} else {
 			ccoreStopDecline(stopped)
 		}
@@ -2738,7 +2748,7 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 // stop (C/parser.c:1581-1597); the public Go API returns a non-nil Tree whose
 // ParseStopReason and ParseStoppedEarly report the stop and whose ERROR root
 // covers zero bytes.
-func (p *Parser) ccoreStoppedTree(source []byte, lang *Language, st *ccoreLanguageTables, reason ParseStopReason, lim ccoreLimits, included []Range, cp *ccore.Parser) *Tree {
+func (p *Parser) ccoreStoppedTree(source []byte, lang *Language, st *ccoreLanguageTables, reason ParseStopReason, lim ccoreLimits, stoppedFootprint uint64, included []Range, cp *ccore.Parser) *Tree {
 	arena := &nodeArena{class: arenaClassIncremental, nodes: make([]Node, 1)}
 	arena.refs.Store(1)
 	root := &arena.nodes[0]
@@ -2750,12 +2760,12 @@ func (p *Parser) ccoreStoppedTree(source []byte, lang *Language, st *ccoreLangua
 	root.setNamed(true)
 	root.setHasError(true)
 	arena.ccore = &ccoreArenaState{
-		tables: st.base,
+		tables:  st.base,
 		binding: st.token,
-		ct:     ccore.NewStoppedTree(),
-		curLen: int64(len(source)),
-		budget: lim.budget,
-		broken: true,
+		ct:      ccore.NewStoppedTree(),
+		curLen:  int64(len(source)),
+		budget:  lim.budget,
+		broken:  true,
 	}
 	var ranges []Range
 	if len(included) > 0 {
@@ -2783,6 +2793,21 @@ func (p *Parser) ccoreStoppedTree(source []byte, lang *Language, st *ccoreLangua
 	rt.RootEndByte = 0
 	rt.Truncated = rt.ExpectedEOFByte > 0
 	rt.MemoryBudgetBytes = lim.budget
+	if reason == ParseStopMemoryBudget {
+		if p != nil && p.parseMemoryBudgetDiag.source != "" {
+			rt.MemoryBudgetStopSource = p.parseMemoryBudgetDiag.source
+			rt.RuntimeHeapGrowthBytes = p.parseMemoryBudgetDiag.runtimeHeapGrowthBytes
+			rt.RuntimeSysGrowthBytes = p.parseMemoryBudgetDiag.runtimeSysGrowthBytes
+		} else {
+			rt.MemoryBudgetStopSource = parseMemoryBudgetStopSourceArena
+		}
+		if rt.MemoryBudgetStopSource == parseMemoryBudgetStopSourceArena {
+			rt.ArenaBytesAllocated = int64(stoppedFootprint)
+			if lim.budget > 0 && rt.ArenaBytesAllocated < lim.budget {
+				rt.ArenaBytesAllocated = lim.budget
+			}
+		}
+	}
 	if p != nil && p.parseWorkLimits.configured() {
 		rt.IterationLimit = p.parseWorkLimits.IterationLimit
 		rt.StackDepthLimit = p.parseWorkLimits.StackDepthLimit
