@@ -23,8 +23,8 @@
 # parser_incremental_token_source	2	0	84	17	0
 # parser_incremental_edit_to_error	81	0	0	22	0
 # parser_incremental_edit_from_error	81	0	0	22	0
-# parser_included_ranges_parse	85	0	17	1	0
-# parser_included_ranges_incremental	85	0	17	1	0
+# parser_included_ranges_parse	86	0	16	1	0
+# parser_included_ranges_incremental	86	0	16	1	0
 # lang_entry_parse	103	0	0	0	0
 # lang_entry_parse_context	103	0	0	0	0
 # highlighter_highlight	103	0	0	0	0
@@ -1271,8 +1271,8 @@ java	parser_incremental_with_old_tree_option	core:incr
 java	parser_incremental_token_source	core:incr
 java	parser_incremental_edit_to_error	core:incr
 java	parser_incremental_edit_from_error	core:incr
-java	parser_included_ranges_parse	legacy:included_ranges
-java	parser_included_ranges_incremental	legacy:included_ranges
+java	parser_included_ranges_parse	core:fresh
+java	parser_included_ranges_incremental	core:incr
 java	lang_entry_parse	core:fresh
 java	lang_entry_parse_context	core:fresh
 java	highlighter_highlight	core:fresh
