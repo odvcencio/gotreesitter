@@ -73,10 +73,10 @@ bash	parser_parse_cancelled_before_start	core:fresh
 bash	parser_incremental_clean_edit	core:incr
 bash	parser_incremental_with_old_tree_option	core:incr
 bash	parser_incremental_token_source	legacy:-
-bash	parser_incremental_edit_to_error	core:fresh<result_has_error
-bash	parser_incremental_edit_from_error	core:fresh<old_has_error
+bash	parser_incremental_edit_to_error	core:incr
+bash	parser_incremental_edit_from_error	core:incr
 bash	parser_included_ranges_parse	core:fresh
-bash	parser_included_ranges_incremental	core:fresh<old_has_error
+bash	parser_included_ranges_incremental	core:incr
 bash	lang_entry_parse	core:fresh
 bash	lang_entry_parse_context	core:fresh
 bash	highlighter_highlight	core:fresh

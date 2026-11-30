@@ -31,9 +31,9 @@ Verify freshness with `go run ./cmd/grammardashboard -check`, regenerate with
 | Mode `Scanner` | 59 | 57.3% |
 | Mode `Ranges` | 87 | 84.5% |
 | Mode `Forest` | 4 | 3.9% |
-| Mode `ErrReuse` | 85 | 82.5% |
-| Shortcut `default` | 45 | 43.7% |
-| Shortcut `ordinary` | 55 | 53.4% |
+| Mode `ErrReuse` | 86 | 83.5% |
+| Shortcut `default` | 44 | 42.7% |
+| Shortcut `ordinary` | 56 | 54.4% |
 | Shortcut `token-stable` | 3 | 2.9% |
 | Provider `table-v1` | 3 | 2.9% |
 
@@ -57,7 +57,7 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `astro` | top-100 (#81) | mirror | legacy | - | - | - | - | stale: ABI,CREC,ELS,EOFACC | `d78bb1428a69` |
 | `authzed` | tail | mirror | legacy | - | - | - | - | stale: ABI,CREC,EOFACC,STRUCT,SYMNAME | `7bd8bb78da66` |
 | `awk` | top-100 (#55) | mirror | legacy | - | - | - | - | stale: ABI,CREC,ELS,EOFACC | `925312ca0bc6` |
-| `bash` | top-50 (#8) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges | default | - | 22/4/0 | stale: ABI,CPOL,CREC,ELS,EOFACC,NTAM,SUPT | `a3e898c88f6a` |
+| `bash` | top-50 (#8) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | stale: ABI,CPOL,CREC,ELS,EOFACC,NTAM,SUPT | `a3e898c88f6a` |
 | `bass` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 22/4/0 | stale: ABI,CREC,EOFACC | `79393e4d52e2` |
 | `beancount` | tail | mirror | legacy | - | - | - | - | stale: EOFACC,KWEOF,SUPT | `41eeaf740df3` |
 | `bibtex` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 22/4/0 | stale: ABI,CREC,EOFACC | `8a663bef74f5` |
