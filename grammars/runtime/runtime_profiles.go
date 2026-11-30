@@ -848,7 +848,7 @@ var builtinLanguageRuntimeProfiles = map[string]builtinLanguageRuntimeProfile{
 	// reduction immediately, preserving a negative integer instead of wrapping
 	// a positive integer in integer_negation.
 	"gleam": {
-		blobSHA256: mustRuntimeProfileSHA256("752de405186bb191f9c2508da6208d7e60ae6a42068ab528ec1627fe81c1adf8"),
+		blobSHA256: mustRuntimeProfileSHA256("6b3a364617076d3e47efb46d13f937d30b5395303795b79c146e7aa7f369526d"),
 		conflictPolicies: []gotreesitter.ConflictPolicy{{
 			State:         gotreesitter.ConflictPolicyAnyState,
 			Lookahead:     gotreesitter.ConflictPolicyAnyLookahead,
