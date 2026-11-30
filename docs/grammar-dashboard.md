@@ -19,7 +19,7 @@ Verify freshness with `go run ./cmd/grammardashboard -check`, regenerate with
 | Legacy-only grammars | 103 / 206 | 50.0% | uncertified blobs |
 | Blob freshness | 31 fresh ts2go, 4 own, 171 stale | 17.0% not stale | [`cmd/ts2go/testdata/blob_freshness_allowlist.txt`](../cmd/ts2go/testdata/blob_freshness_allowlist.txt) |
 | Ownership custody | 4 own, 0 lead, 202 mirror | 30 Tier 1 | [`grammars/grammar_ownership.go`](../grammars/grammar_ownership.go) |
-| Certified route reachability (26 entry points) | 2147 core, 417 legacy, 114 skip | 80.2% core | [`roottest/admission/testdata/route_reachability.golden`](../roottest/admission/testdata/route_reachability.golden) |
+| Certified route reachability (26 entry points) | 2149 core, 415 legacy, 114 skip | 80.2% core | [`roottest/admission/testdata/route_reachability.golden`](../roottest/admission/testdata/route_reachability.golden) |
 
 ## Certified modes, shortcuts, and providers
 
@@ -29,7 +29,7 @@ Verify freshness with `go run ./cmd/grammardashboard -check`, regenerate with
 | Mode `Recover` | 103 | 100.0% |
 | Mode `Incr` | 103 | 100.0% |
 | Mode `Scanner` | 59 | 57.3% |
-| Mode `Ranges` | 86 | 83.5% |
+| Mode `Ranges` | 87 | 84.5% |
 | Mode `Forest` | 4 | 3.9% |
 | Mode `ErrReuse` | 85 | 82.5% |
 | Shortcut `default` | 45 | 43.7% |
@@ -148,7 +148,7 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `hyprlang` | tail | mirror | legacy | - | - | - | - | stale: ABI,CREC,EOFACC | `ae46230c968f` |
 | `ini` | top-100 (#53) | mirror | ccore | Fresh, Recover, Incr, Ranges | default | - | 22/4/0 | stale: ABI,CREC,EOFACC | `889b7add01c9` |
 | `janet` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | stale: ABI,CREC,ELS,EOFACC | `7cd2bdbc4df5` |
-| `java` | top-50 (#5) | T1 mirror | ccore | Fresh, Recover, Incr, ErrReuse | ordinary | table-v1 | 23/3/0 | stale: ABI,CREC,EOFACC | `530c7257b13e` |
+| `java` | top-50 (#5) | T1 mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | table-v1 | 25/1/0 | stale: ABI,CREC,EOFACC | `530c7257b13e` |
 | `javascript` | top-50 (#3) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, Forest, ErrReuse | default | - | 23/3/0 | stale: ABI,CREC,ELS,EOFACC,RW,SUPT | `6706f93890f2` |
 | `jinja2` | top-100 (#84) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 17/3/6 | fresh | `2c0957369dc1` |
 | `jq` | tail | mirror | legacy | - | - | - | - | stale: ABI,CPOL,CREC,EOFACC | `da99dda1ffe8` |
