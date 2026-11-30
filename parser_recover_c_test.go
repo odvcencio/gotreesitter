@@ -3379,7 +3379,8 @@ func TestRecoveryMemoTelemetryPreservesAMD64HotLayouts(t *testing.T) {
 	// EOF recovery state adds 24 bytes after the hot parser fields.
 	// Incremental proof/schedule flags and the first-leaf action memo grow the
 	// embedded reuse cursor by 24 bytes; node and stack layouts are unchanged.
-	if got, want := unsafe.Sizeof(Parser{}), uintptr(2360); got != want {
+	// Retiring the compact candidate runner removes 16 bytes from Parser (2360 -> 2344).
+	if got, want := unsafe.Sizeof(Parser{}), uintptr(2344); got != want {
 		t.Fatalf("Parser size = %d, want %d", got, want)
 	}
 	// Certification peaks and the EOF fallback count add 24 bytes to ParseRuntime.
@@ -3394,8 +3395,9 @@ func TestRecoveryMemoTelemetryPreservesAMD64HotLayouts(t *testing.T) {
 	if got, want := unsafe.Offsetof(Parser{}.cNodeMemoPeakTier), unsafe.Offsetof(Parser{}.crecoveryCostCompetitionRelevant)+2; got != want {
 		t.Fatalf("Parser memo peak offset = %d, want %d", got, want)
 	}
-	// The embedded reuse cursor moves this later field by 24 bytes.
-	if got, want := unsafe.Offsetof(Parser{}.fullParseRetryPassesTaken), uintptr(1088); got != want {
+	// The embedded reuse cursor moves this later field by 24 bytes; retiring
+	// the compact candidate runner shifts it back by 16 bytes (1088 -> 1072).
+	if got, want := unsafe.Offsetof(Parser{}.fullParseRetryPassesTaken), uintptr(1072); got != want {
 		t.Fatalf("Parser full-parse retry offset = %d, want %d", got, want)
 	}
 	if got, want := unsafe.Offsetof(Tree{}.recoveryNodeMemoPeakTier), unsafe.Offsetof(Tree{}.released)+1; got != want {

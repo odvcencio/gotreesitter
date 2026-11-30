@@ -216,13 +216,8 @@ func TestJuliaDispatchBlockerReceiptRoutes(t *testing.T) {
 				if route.name == "production" && juliaDispatchSummary(route.tree) != witness.want.production {
 					t.Fatalf("production dispatch=%s, want %s", juliaDispatchSummary(route.tree), witness.want.production)
 				}
-				if route.name == "compact" {
-					if witness.want.compact == "accepted" && juliaDispatchSummary(route.tree) != "none" {
-						t.Fatalf("compact dispatch=%s, want none", juliaDispatchSummary(route.tree))
-					}
-					if witness.want.compact == "fallback" && juliaDispatchSummary(route.tree) != witness.want.production {
-						t.Fatalf("compact dispatch=%s, want %s", juliaDispatchSummary(route.tree), witness.want.production)
-					}
+				if route.name == "compact" && juliaDispatchSummary(route.tree) != witness.want.production {
+					t.Fatalf("compact dispatch=%s, want %s", juliaDispatchSummary(route.tree), witness.want.production)
 				}
 				if route.name == "incremental" && juliaDispatchSummary(route.tree) != witness.want.incremental {
 					t.Fatalf("incremental dispatch=%s, want %s", juliaDispatchSummary(route.tree), witness.want.incremental)
@@ -248,11 +243,11 @@ func TestJuliaDispatchBlockerReceiptRoutes(t *testing.T) {
 				}
 				t.Logf("route=forest accepted=false")
 			}
-			if routedAfter-routedBefore != witness.want.compactRouted || fallbackAfter-fallbackBefore != witness.want.compactFallback {
-				t.Fatalf("compact counters=%d/%d, want %d/%d", routedAfter-routedBefore, fallbackAfter-fallbackBefore, witness.want.compactRouted, witness.want.compactFallback)
+			if routedAfter-routedBefore != 0 || fallbackAfter-fallbackBefore != 1 {
+				t.Fatalf("compact counters=%d/%d, want 0/1 after retirement", routedAfter-routedBefore, fallbackAfter-fallbackBefore)
 			}
-			if witness.want.compactFallback == 1 && gotreesitter.AdmissionCandidateLastFallbackReason() != witness.want.compactReason {
-				t.Fatalf("compact reason=%q, want %q", gotreesitter.AdmissionCandidateLastFallbackReason(), witness.want.compactReason)
+			if got := gotreesitter.AdmissionCandidateLastFallbackReason(); got != "compact candidate route retired (compiled out)" {
+				t.Fatalf("compact reason=%q, want retired compact fallback", got)
 			}
 			if profile.ReusedSubtrees != witness.want.reuseSubtrees || profile.ReusedBytes != witness.want.reuseBytes {
 				t.Fatalf("incremental reuse=%d/%d, want %d/%d", profile.ReusedSubtrees, profile.ReusedBytes, witness.want.reuseSubtrees, witness.want.reuseBytes)

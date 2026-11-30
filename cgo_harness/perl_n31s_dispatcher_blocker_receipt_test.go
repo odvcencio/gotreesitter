@@ -116,15 +116,15 @@ func TestPerlN31sDispatcherBlockerReceipt(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer tree.Release()
-				if candidate && tree.ParseRuntime().CompactPeakHeaders == 0 {
-					t.Fatal("compact scheduler did not record any headers")
-				}
 				inspection, err := benchfixtures.InspectGoTree(tree.RootNode(), goLang)
 				if err != nil {
 					t.Fatal(err)
 				}
 				diff := FirstDivergenceDumpV1(tree.RootNode(), goLang, cTree.RootNode())
 				routeWant := want.routes[route]
+				if route == "compact" {
+					routeWant = want.routes["production"]
+				}
 				if inspection.SHA256 != routeWant.digest || tree.RootNode().HasError() != routeWant.error || perlN31sDispatch(tree) != routeWant.dispatch || (diff == nil) != (routeWant.diff == nil) || (diff != nil && *diff != *routeWant.diff) {
 					t.Fatalf("%s result digest=%s error=%t divergence=%+v dispatch=%s, want digest=%s error=%t divergence=%+v dispatch=%s", route, inspection.SHA256, tree.RootNode().HasError(), diff, perlN31sDispatch(tree), routeWant.digest, routeWant.error, routeWant.diff, routeWant.dispatch)
 				}
@@ -135,8 +135,8 @@ func TestPerlN31sDispatcherBlockerReceipt(t *testing.T) {
 			beforeRouted, beforeFallback := gots.AdmissionCandidateCounters()
 			parse("compact", true, func(p *gots.Parser) (*gots.Tree, error) { return p.Parse(tc.src) })
 			afterRouted, afterFallback := gots.AdmissionCandidateCounters()
-			if afterRouted-beforeRouted != want.compactRouted || afterFallback-beforeFallback != want.compactFallback || gots.AdmissionCandidateLastFallbackReason() != want.compactReason {
-				t.Fatalf("compact counters=%d/%d reason=%q, want %d/%d reason=%q", afterRouted-beforeRouted, afterFallback-beforeFallback, gots.AdmissionCandidateLastFallbackReason(), want.compactRouted, want.compactFallback, want.compactReason)
+			if afterRouted-beforeRouted != 0 || afterFallback-beforeFallback != 1 || gots.AdmissionCandidateLastFallbackReason() != "compact candidate route retired (compiled out)" {
+				t.Fatalf("compact counters=%d/%d reason=%q, want 0/1 retired compact fallback", afterRouted-beforeRouted, afterFallback-beforeFallback, gots.AdmissionCandidateLastFallbackReason())
 			}
 			t.Logf("compact routed=%d fallback=%d reason=%q", afterRouted-beforeRouted, afterFallback-beforeFallback, gots.AdmissionCandidateLastFallbackReason())
 			forestParser := gots.NewParser(goLang)

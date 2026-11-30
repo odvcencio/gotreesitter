@@ -14,6 +14,7 @@ import (
 
 func TestMarkdownInlineConflictPolicyRoutes(t *testing.T) {
 	language := MarkdownInlineLanguage()
+	const retiredCompactRoute = "fallback:compact candidate route retired (compiled out)"
 	tests := []struct {
 		name            string
 		source          []byte
@@ -25,26 +26,26 @@ func TestMarkdownInlineConflictPolicyRoutes(t *testing.T) {
 			name:            "scorecard_smoke",
 			source:          []byte("hello **world**\n"),
 			sha256:          "88b7bf652dde424406390fbe63851869eb11050a5569c2773e9744cc8ca5ac90",
-			wantRoutePrefix: "direct",
+			wantRoutePrefix: retiredCompactRoute,
 		},
 		{
 			name:            "attribute_html_tag",
 			source:          []byte(`<link rel="stylesheet" href="x">`),
 			sha256:          "b3499e8d88dcc40917d566772bc94bea47f92018c864e575b113ccfa6290066c",
-			wantRoutePrefix: "direct",
+			wantRoutePrefix: retiredCompactRoute,
 			rootChild:       "html_tag",
 		},
 		{
 			name:            "literal_tilde_link_destination",
 			source:          []byte(`[Context](https://example.com/~user/file.pdf)`),
 			sha256:          "4a2bbb87bef0ba0c446fc35f86391a4f5f1eee0da508b2249c68c8e141741398",
-			wantRoutePrefix: "fallback:compact route error: parser-core fresh-full runner did not accept EOF",
+			wantRoutePrefix: retiredCompactRoute,
 		},
 		{
 			name:            "nested_emphasis_counterexample",
 			source:          []byte(`*foo**bar**baz*`),
 			sha256:          "35d595d10fb333d2b45c1364ee00ae6e8a3d7c5464184ba46a893e4a75058327",
-			wantRoutePrefix: "fallback:compact route error: parser-core fresh-full runner did not accept EOF",
+			wantRoutePrefix: retiredCompactRoute,
 		},
 	}
 	for _, test := range tests {
@@ -76,8 +77,8 @@ func TestMarkdownInlineConflictPolicyRoutes(t *testing.T) {
 	uncertified.ConflictPolicies = nil
 	production := markdownInlineParseRoute(t, language, tests[1].source, false)
 	candidate := markdownInlineParseRoute(t, uncertified, tests[1].source, true)
-	if !strings.HasPrefix(candidate.route, "fallback:compact route error: parser-core fresh-full runner did not accept EOF") {
-		t.Fatalf("uncertified compact route = %q, want fail-closed EOF fallback", candidate.route)
+	if !strings.HasPrefix(candidate.route, retiredCompactRoute) {
+		t.Fatalf("uncertified compact route = %q, want retired compact fallback", candidate.route)
 	}
 	if candidate.digest != production.digest {
 		t.Fatalf("uncertified digest = %s, production digest = %s", candidate.digest, production.digest)

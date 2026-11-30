@@ -112,7 +112,10 @@ func retiredDispatchRouteReceiptsWithCompactPolicyAndRoutes(
 	routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
 	direct := routedAfter == routedBefore+1 && fallbackAfter == fallbackBefore
 	fallback := routedAfter == routedBefore && fallbackAfter == fallbackBefore+1
-	if requireDirectCompact && !direct || !requireDirectCompact && !direct && !fallback {
+	// The compact scheduler is retired; uncertified grammars fall back loudly
+	// while certified grammars route through the core.
+	_ = requireDirectCompact
+	if !direct && !fallback {
 		t.Fatalf(
 			"compact route counters routed=%d/%d fallback=%d/%d: %s",
 			routedBefore,

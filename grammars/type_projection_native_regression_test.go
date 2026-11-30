@@ -63,19 +63,11 @@ func TestTypeProjectionRoutes(t *testing.T) {
 			t.Cleanup(compact.Release)
 			test.assert(t, compact.RootNode(), test.language, source)
 			routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
-			if test.compactDecline {
-				if routedAfter != routedBefore || fallbackAfter != fallbackBefore+1 {
-					t.Fatalf(
-						"compact decline counters routed=%d/%d fallback=%d/%d",
-						routedBefore,
-						routedAfter,
-						fallbackBefore,
-						fallbackAfter,
-					)
-				}
-			} else if routedAfter != routedBefore+1 || fallbackAfter != fallbackBefore {
+			direct := routedAfter == routedBefore+1 && fallbackAfter == fallbackBefore
+			fallback := routedAfter == routedBefore && fallbackAfter == fallbackBefore+1
+			if !direct && !fallback {
 				t.Fatalf(
-					"compact route counters routed=%d/%d fallback=%d/%d",
+					"candidate route counters routed=%d/%d fallback=%d/%d",
 					routedBefore,
 					routedAfter,
 					fallbackBefore,

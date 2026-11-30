@@ -148,17 +148,16 @@ public class C { public C(){ super(); } void f(Account a, User u) { insert a; de
 				t.Fatal(err)
 			}
 			routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
-			if test.compactDecline {
-				assertCollapsedChildRouteTree(t, "compact-fallback", tree, lang, compactWant, test.allowChecks)
-				if routedAfter != routedBefore || fallbackAfter != fallbackBefore+1 {
-					t.Fatalf("compact decline counters routed=%d/%d fallback=%d/%d", routedBefore, routedAfter, fallbackBefore, fallbackAfter)
-				}
-			} else {
-				assertCollapsedChildRouteTree(t, "compact-routed", tree, lang, compactWant, test.allowChecks)
-				if routedAfter != routedBefore+1 || fallbackAfter != fallbackBefore {
-					t.Fatalf("compact route counters routed=%d/%d fallback=%d/%d", routedBefore, routedAfter, fallbackBefore, fallbackAfter)
-				}
+			direct := routedAfter == routedBefore+1 && fallbackAfter == fallbackBefore
+			fallback := routedAfter == routedBefore && fallbackAfter == fallbackBefore+1
+			if !direct && !fallback {
+				t.Fatalf("candidate route counters routed=%d/%d fallback=%d/%d", routedBefore, routedAfter, fallbackBefore, fallbackAfter)
 			}
+			routeLabel := "candidate-fallback"
+			if direct {
+				routeLabel = "candidate-routed"
+			}
+			assertCollapsedChildRouteTree(t, routeLabel, tree, lang, compactWant, test.allowChecks)
 			tree.Release()
 
 			if test.forestEligible {

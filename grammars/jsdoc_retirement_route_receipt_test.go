@@ -16,7 +16,7 @@ const (
 	jsdocProducerControl       = "/**\n * @param {string} name\n */\n"
 	jsdocProducerTriggerSHA256 = "8a1683a43035994f3abf03f2f9556b96514a745018c5373ff77d3127fb27d201"
 	jsdocProducerControlSHA256 = "0f4dbe6ca5d62b8c033c09ac26689c787a66298540c46b3af7a9760a7240b5ce"
-	jsdocUncertifiedGapRoute   = "fallback:compact route declined at accept_without_materialization: accepted-leaf-tiling-gap: compact subtree symbol=38 span=7..48 has an unaccounted byte range 27..31 not covered by any child"
+	jsdocRetiredCompactRoute   = "fallback:compact candidate route retired (compiled out)"
 )
 
 func TestJsdocLexerSkipProvenanceRoutes(t *testing.T) {
@@ -34,7 +34,7 @@ func TestJsdocLexerSkipProvenanceRoutes(t *testing.T) {
 			name:             "multi_tag_trigger",
 			source:           []byte(jsdocProducerTrigger),
 			sha256:           jsdocProducerTriggerSHA256,
-			compactRoute:     "direct",
+			compactRoute:     jsdocRetiredCompactRoute,
 			forestRoute:      "fallback:51:22:dead_end",
 			incrementalRoute: "fallback:external_scanner_unsupported",
 		},
@@ -42,7 +42,7 @@ func TestJsdocLexerSkipProvenanceRoutes(t *testing.T) {
 			name:             "single_tag_control",
 			source:           []byte(jsdocProducerControl),
 			sha256:           jsdocProducerControlSHA256,
-			compactRoute:     "direct",
+			compactRoute:     jsdocRetiredCompactRoute,
 			forestRoute:      "fallback:31:0:nolook_relex_empty",
 			incrementalRoute: "fallback:external_scanner_unsupported",
 		},
@@ -89,8 +89,8 @@ func TestJsdocLexerSkipProvenanceRoutes(t *testing.T) {
 				}
 				uncertified.CompactLexerSkippedPrefixTilingCertified = false
 				uncertifiedRoute, uncertifiedDigest := jsdocCompactRoute(t, uncertified, test.source, productionDigest)
-				if uncertifiedRoute != jsdocUncertifiedGapRoute {
-					t.Fatalf("uncertified compact route=%q, want %q", uncertifiedRoute, jsdocUncertifiedGapRoute)
+				if uncertifiedRoute != jsdocRetiredCompactRoute {
+					t.Fatalf("uncertified compact route=%q, want %q", uncertifiedRoute, jsdocRetiredCompactRoute)
 				}
 				t.Logf("uncertified compact route=%s digest=%s", uncertifiedRoute, uncertifiedDigest)
 			}

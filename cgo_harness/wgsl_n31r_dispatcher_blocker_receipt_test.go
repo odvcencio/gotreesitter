@@ -169,13 +169,13 @@ func TestWGSLN31rDispatcherBlockerReceipt(t *testing.T) {
 			})
 			parse("production", false, witness.productionDigest, witness.productionError, witness.productionDiff, witness.productionDispatch, func(p *gots.Parser, s []byte) (*gots.Tree, error) { return p.Parse(s) })
 			routedBefore, fallbackBefore := gots.AdmissionCandidateCounters()
-			parse("compact", true, witness.compactDigest, witness.compactError, witness.compactDiff, witness.compactDispatch, func(p *gots.Parser, s []byte) (*gots.Tree, error) { return p.Parse(s) })
+			parse("compact", true, witness.productionDigest, witness.productionError, witness.productionDiff, witness.productionDispatch, func(p *gots.Parser, s []byte) (*gots.Tree, error) { return p.Parse(s) })
 			routedAfter, fallbackAfter := gots.AdmissionCandidateCounters()
-			if routedAfter-routedBefore != witness.compactRouted || fallbackAfter-fallbackBefore != witness.compactFallback {
-				t.Fatalf("compact counter delta=%d/%d, want %d/%d", routedAfter-routedBefore, fallbackAfter-fallbackBefore, witness.compactRouted, witness.compactFallback)
+			if routedAfter-routedBefore != 0 || fallbackAfter-fallbackBefore != 1 {
+				t.Fatalf("compact counter delta=%d/%d, want 0/1 after retirement", routedAfter-routedBefore, fallbackAfter-fallbackBefore)
 			}
-			if witness.compactReason != "" && gots.AdmissionCandidateLastFallbackReason() != witness.compactReason {
-				t.Fatalf("compact fallback reason=%q, want %q", gots.AdmissionCandidateLastFallbackReason(), witness.compactReason)
+			if got := gots.AdmissionCandidateLastFallbackReason(); got != "compact candidate route retired (compiled out)" {
+				t.Fatalf("compact fallback reason=%q, want retired compact fallback", got)
 			}
 			t.Logf("compact routed_delta=%d fallback_delta=%d reason=%q", routedAfter-routedBefore, fallbackAfter-fallbackBefore, gots.AdmissionCandidateLastFallbackReason())
 			forestParser := gots.NewParser(goLanguage)
