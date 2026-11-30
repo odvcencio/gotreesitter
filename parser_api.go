@@ -3,7 +3,6 @@ package gotreesitter
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 	"unsafe"
 
@@ -1464,11 +1463,22 @@ func (p *Parser) CancellationFlag() *uint32 {
 // SetIncludedRanges configures parser include ranges.
 // Tokens outside these ranges are skipped.
 func (p *Parser) SetIncludedRanges(ranges []Range) {
-	if p == nil || slices.Equal(p.included, ranges) {
+	if p == nil {
+		return
+	}
+	if len(ranges) == 0 {
+		if len(p.included) == 0 && len(p.ccoreIncludedRanges()) == 0 {
+			return
+		}
+		p.included = nil
+		p.setCcoreIncludedRanges(nil)
+		return
+	}
+	if len(p.included) > 0 && p.ccoreIncludedMatches(ranges) {
 		return
 	}
 	p.included = normalizeIncludedRanges(ranges)
-	p.setCcoreIncludedRanges(p.included)
+	p.setCcoreIncludedRanges(ranges)
 }
 
 // SetIncludedUTF16Ranges configures parser include ranges from UTF-16

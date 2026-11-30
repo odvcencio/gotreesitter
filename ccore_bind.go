@@ -1025,7 +1025,7 @@ func (p *Parser) ccoreAdmitQuiet() (ccoreAdmission, int, bool) {
 	}
 	a.sha = sha
 	switch {
-	case len(p.included) > 0 && len(p.ccoreIncludedRanges()) != len(p.included):
+	case len(p.included) > 0 && len(p.ccoreIncludedRanges()) < len(p.included):
 		return a, ccoreDeclIncludedRanges, false
 	case p.compactCertificationTelemetry:
 		return a, ccoreDeclObserver, false
@@ -2896,7 +2896,13 @@ func (p *Parser) ccoreUnchangedTreeAllowedFor(oldTree *Tree, kind ccoreSource) b
 	if !ok {
 		return st == nil
 	}
-	return st != nil && st.binding == adm.binding
+	if st == nil || st.binding != adm.binding {
+		return false
+	}
+	if len(p.included) > 0 && (st.ct == nil || !slices.Equal(st.ct.IncludedRanges(), p.ccoreIncludedRanges())) {
+		return false
+	}
+	return true
 }
 
 // ccoreFirstFresh is the first statement of a fresh parse: when the candidate
@@ -3113,9 +3119,71 @@ func (p *Parser) ccoreOldFor(adm ccoreAdmission, old *Tree, source []byte) (*cco
 	return st.ct, -1
 }
 
-// setCcoreIncludedRanges translates the normalized ranges at configuration
-// time. A parse can borrow them without allocating an adapter slice.
+// normalizeCcoreIncludedRanges prepares ranges for internal/ccore while
+// preserving contiguous boundaries (r.StartByte == cur.EndByte), matching
+// C/lexer.c:478-504 ts_lexer_set_included_ranges so external scanners see
+// ts_lexer_is_at_included_range_start at contiguous boundaries. Empty ranges
+// are dropped to stay consistent with p.included; unsorted or strictly
+// overlapping ranges are sorted and merged so core range validation succeeds.
+func normalizeCcoreIncludedRanges(ranges []Range) []Range {
+	if len(ranges) == 0 {
+		return nil
+	}
+	tmp := make([]Range, 0, len(ranges))
+	for _, r := range ranges {
+		if r.EndByte <= r.StartByte {
+			continue
+		}
+		tmp = append(tmp, r)
+	}
+	if len(tmp) == 0 {
+		return nil
+	}
+	sort.Slice(tmp, func(i, j int) bool {
+		if tmp[i].StartByte != tmp[j].StartByte {
+			return tmp[i].StartByte < tmp[j].StartByte
+		}
+		return tmp[i].EndByte < tmp[j].EndByte
+	})
+	out := make([]Range, 0, len(tmp))
+	cur := tmp[0]
+	for i := 1; i < len(tmp); i++ {
+		r := tmp[i]
+		if r.StartByte < cur.EndByte {
+			if r.EndByte > cur.EndByte {
+				cur.EndByte = r.EndByte
+				cur.EndPoint = r.EndPoint
+			}
+			continue
+		}
+		out = append(out, cur)
+		cur = r
+	}
+	out = append(out, cur)
+	return out
+}
+
+func (p *Parser) ccoreIncludedMatches(ranges []Range) bool {
+	cur := p.ccoreIncludedRanges()
+	if len(cur) != len(ranges) {
+		return false
+	}
+	for i, r := range ranges {
+		c := cur[i]
+		if c.StartByte != r.StartByte || c.EndByte != r.EndByte ||
+			c.StartRow != r.StartPoint.Row || c.StartCol != r.StartPoint.Column ||
+			c.EndRow != r.EndPoint.Row || c.EndCol != r.EndPoint.Column {
+			return false
+		}
+	}
+	return true
+}
+
+// setCcoreIncludedRanges translates the ranges at configuration time,
+// preserving contiguous boundaries for C parity. A parse can borrow them
+// without allocating an adapter slice.
 func (p *Parser) setCcoreIncludedRanges(ranges []Range) {
+	ranges = normalizeCcoreIncludedRanges(ranges)
 	if len(ranges) == 0 {
 		if cold := p.forestDeclineMemo; cold != nil {
 			cold.ccoreIncluded = nil
