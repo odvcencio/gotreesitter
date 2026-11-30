@@ -312,13 +312,11 @@ var matchOrderGuardCases = []matchOrderGuardCase{
 	{id: "T03_equal_first_start_three_arms", lang: "json", source: `{"a":1,"b":2}`,
 		query: `(object [(pair) @p (pair key: (string) @k) (pair key: (string (string_content) @sc))] (pair))`},
 
-	// Not fixed: these need C's cursor state model.
+	// Cross-root order and longest-match subset drop (served by internal/query on ccore-backed trees).
 	{id: "K01_order_across_roots", lang: "json", source: `[[1],2]`,
-		query: `(array (number) @n)`,
-		known: "C keeps one list of in-progress states across root nodes and returns matches in walk order; Go matches one root node at a time"},
+		query: `(array (number) @n)`},
 	{id: "K02_longest_match_subset_drop", lang: "json", source: `[1,"x"]`,
-		query: `[(array (number) @x (string) @y) (array (string) @y)]`,
-		known: "C drops a finished match whose captures are a subset of another match at the same step; Go does not"},
+		query: `[(array (number) @x (string) @y) (array (string) @y)]`},
 }
 
 // TestParityQueryMatchOrderGuard compares the ordered matches of each guard

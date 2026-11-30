@@ -47,40 +47,10 @@ type matcherGap struct {
 // matcherKnownGaps lists, by case id, every usable corpus case whose ordered
 // matches from the current matcher differ from pinned C's. The test fails when
 // a case outside the list differs (a regression) and when a listed case
-// equals C (remove it). The port in internal/query is meant to empty it.
-// On 24 November 2026 the list held the 20 review cases that the review of
-// PR 1734 found wrong, the two guard cases marked known, and three queries
-// that pinned C rejects and Go compiles.
+// equals C (remove it). All 20 review cases and K01/K02 now match pinned C
+// through internal/query on ccore-backed trees; only the 3 impossible-pattern
+// compile-time cases remain (NewQuery keeps accepting them by default).
 var matcherKnownGaps = map[string]matcherGap{
-	"review:X01": {"alternation hold", matcherBoth},
-	"review:X02": {"alternation hold", matcherBoth},
-	"review:X03": {"alternation hold", matcherBoth},
-	"review:X16": {"alternation hold", matcherBoth},
-
-	"review:X09": {"capture dropped in quantified group", matcherBoth},
-	"review:X10": {"capture dropped in quantified group", matcherBoth},
-
-	"guard:K02_longest_match_subset_drop": {"longest-match subset drop", matcherBoth},
-	"review:J18":                          {"longest-match subset drop", matcherBoth},
-
-	"review:M1":  {"merge finish", matcherBoth},
-	"review:M3":  {"merge finish", matcherBoth},
-	"review:X17": {"merge finish", matcherBoth},
-
-	"review:A29": {"non-adjacent repetition", matcherBoth},
-	"review:J04": {"non-adjacent repetition", matcherBoth},
-	"review:J05": {"non-adjacent repetition", matcherBoth},
-	"review:J28": {"non-adjacent repetition", matcherBoth},
-	"review:P11": {"non-adjacent repetition", matcherBoth},
-
-	"guard:K01_order_across_roots": {"order across roots and patterns", matcherBoth},
-	"review:J22":                   {"order across roots and patterns", matcherBoth},
-	"review:J33":                   {"order across roots and patterns", matcherBoth},
-	"review:X22":                   {"order across roots and patterns", matcherBoth},
-	"review:X23":                   {"order across roots and patterns", matcherBoth},
-
-	"review:A11": {"trailing anchor", matcherBoth},
-
 	// Pinned C rejects these queries as impossible patterns; Go compiles
 	// them (the known notes in cgo_harness/parity_query_semantics_test.go).
 	"semantics:S040": {"supertype patterns", matcherBoth},
