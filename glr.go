@@ -72,6 +72,11 @@ type glrStack struct {
 	dead bool
 	// accepted is set when the stack reaches a ParseActionAccept.
 	accepted bool
+	// acceptedTrailingSkip records that the EOF token at accept proved the
+	// tail from s.byteOffset through expectedEOFByte was grammar-skipped trivia
+	// (Token.lexerSkippedPrefix), so non-ASCII whitespace extras are accepted
+	// and included in the root span without weakening unskipped-tail guards.
+	acceptedTrailingSkip bool
 	// shifted is set when this stack consumed the current token via a SHIFT
 	// action in a GLR fork that also produced REDUCE actions. When the
 	// reducing stacks cause the same token to be re-processed, shifted

@@ -391,7 +391,7 @@ func (l *Lexer) scanIncluded(startState uint32, startPos int, startRow, startCol
 		curState = nextState
 	}
 
-	if acceptPos < 0 && eofHops > 0 {
+	if acceptPos < 0 && (eofHops > 0 || (skippedPrefix && scanCursor.rangeIdx >= len(l.includedRanges) && tokenStart == scanCursor)) {
 		var endPoint Point
 		acceptPos, endPoint = l.includedMarkEnd(scanCursor)
 		acceptRow = endPoint.Row

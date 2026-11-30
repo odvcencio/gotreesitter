@@ -2209,6 +2209,43 @@ func collectForestRootAndExtras(p *Parser, arena *nodeArena, accepted *gssForest
 	return root, extras
 }
 
+// gapIsGrammarSkippedUnicodeTrivia reports whether source[start:end] consists
+// solely of non-ASCII Unicode whitespace/BOM that the active grammar's default
+// lexer state skips as a prefix up to EOF.
+func (p *Parser) gapIsGrammarSkippedUnicodeTrivia(source []byte, start, end uint32) bool {
+	if p == nil || p.language == nil || start >= end || int(end) > len(source) {
+		return false
+	}
+	gap := source[start:end]
+	if !bytesAreUnicodeTrivia(gap) {
+		return false
+	}
+	grammar := p.language
+	if len(grammar.LexModes) == 0 || len(grammar.LexStates) == 0 {
+		return false
+	}
+	lexState := noLookaheadLexState
+	if len(grammar.LexModes) > 1 {
+		lexState = grammar.LexModes[1].LexStateIndex()
+	}
+	if lexState == noLookaheadLexState {
+		lexState = grammar.LexModes[0].LexStateIndex()
+	}
+	if lexState == noLookaheadLexState || int(lexState) >= len(grammar.LexStates) {
+		return false
+	}
+	lex := Lexer{
+		states:          grammar.LexStates,
+		asciiTable:      grammar.LexAsciiTable(),
+		language:        grammar,
+		source:          gap,
+		immediateTokens: grammar.ImmediateTokens,
+		zeroWidthTokens: grammar.ZeroWidthTokens,
+	}
+	tok := lex.Next(lexState)
+	return tok.Symbol == 0 && tok.StartByte == uint32(len(gap)) && tok.lexerSkippedPrefix()
+}
+
 // forestRootChildrenCoverNonTrivia reports whether the root's direct children
 // cover every NON-TRIVIA byte of the root span — i.e. no top-level item was
 // dropped or mis-attached into a hole in the middle of the child list. It reads
@@ -2218,7 +2255,7 @@ func collectForestRootAndExtras(p *Parser, arena *nodeArena, accepted *gssForest
 // children, so a correct tree's inter-child gaps are whitespace only. A
 // non-trivia gap means the forest took a wrong GLR path at scale and must
 // decline rather than dispatch a structurally-incomplete tree.
-func forestRootChildrenCoverNonTrivia(root *Node, source []byte) bool {
+func (p *Parser) forestRootChildrenCoverNonTrivia(root *Node, source []byte) bool {
 	if root == nil {
 		return true
 	}
@@ -2231,7 +2268,7 @@ func forestRootChildrenCoverNonTrivia(root *Node, source []byte) bool {
 		}
 		start := stackEntryNodeStartByte(entry)
 		end := stackEntryNodeEndByte(entry)
-		if start > prev && int(start) <= len(source) && !bytesAreTrivia(source[prev:start]) {
+		if start > prev && int(start) <= len(source) && !bytesAreTrivia(source[prev:start]) && !p.gapIsGrammarSkippedUnicodeTrivia(source, prev, start) {
 			return false
 		}
 		if end > prev {
@@ -2401,23 +2438,25 @@ func (p *Parser) forestEOFRecoveryCouldCompete(idx *gssForestIndex, arena *nodeA
 // so a cost-0 accept is unbeatable — the probe's question ("could some EOF
 // recovery have competed?") is definitionally "no". Callers gate the probe on
 // !this so a clean accept dispatches straight through instead of declining.
-func (p *Parser) forestAcceptedIsCleanCompleteParse(arena *nodeArena, accepted *gssForestNode, source []byte) bool {
+func (p *Parser) forestAcceptedIsCleanCompleteParse(arena *nodeArena, accepted *gssForestNode, source []byte, eofSkippedTail bool, eofSkippedStart uint32) bool {
 	// (1) zero recovery cost — the C-model master signal.
 	if accepted == nil || accepted.errorCost != 0 {
 		return false
 	}
-	// (3) full input span up to the last non-whitespace byte.
-	end := len(source)
-	for end > 0 {
-		switch source[end-1] {
-		case ' ', '\t', '\r', '\n':
-			end--
-			continue
+	// (3) full input span up to the last non-whitespace byte (or grammar-skipped EOF tail).
+	if !(eofSkippedTail && eofSkippedStart == accepted.byteOffset) {
+		end := len(source)
+		for end > 0 {
+			switch source[end-1] {
+			case ' ', '\t', '\r', '\n':
+				end--
+				continue
+			}
+			break
 		}
-		break
-	}
-	if accepted.byteOffset < uint32(end) {
-		return false
+		if accepted.byteOffset < uint32(end) {
+			return false
+		}
 	}
 	// (2) no ERROR/MISSING nodes: walk to the start-symbol root (skipping any
 	// trailing extras stacked above the accept, as collectForestRootAndExtras
@@ -3840,7 +3879,7 @@ func (p *Parser) parseForestWithMode(arena *nodeArena, source []byte, captureExt
 							lastEnd := stackEntryNodeEndByte(children[0])
 							for k := 1; k < reducedEnd; k++ {
 								cs := stackEntryNodeStartByte(children[k])
-								if cs > lastEnd && int(cs) <= len(source) && !bytesAreInterTokenTrivia(source[lastEnd:cs]) {
+								if cs > lastEnd && int(cs) <= len(source) && !bytesAreInterTokenTrivia(source[lastEnd:cs]) && !p.gapIsGrammarSkippedUnicodeTrivia(source, lastEnd, cs) {
 									return
 								}
 								if ce := stackEntryNodeEndByte(children[k]); ce > lastEnd {
@@ -4017,6 +4056,7 @@ func (p *Parser) parseForestWithMode(arena *nodeArena, source []byte, captureExt
 								fmt.Sprintf("state=%d shift_state=%d extra=%t", node.state, act.State, act.Extra)))
 					}
 					leaf := newLeafNodeInArena(arena, tok.Symbol, named(tok.Symbol), tok.StartByte, tok.EndByte, tok.StartPoint, tok.EndPoint)
+					leaf.setLexerSkippedPrefixAtSourceStart(tok.lexerSkippedPrefix() && tok.lexerSkippedPrefixStart == 0)
 					// An extra (comment/whitespace) shifts without advancing the
 					// parse state: it stays transparent to the grammar and is
 					// attached to the surrounding node as an extra child at the next
@@ -4094,8 +4134,10 @@ func (p *Parser) parseForestWithMode(arena *nodeArena, source []byte, captureExt
 			// disabled for them) and forest-vs-production materialization parity on
 			// their newly forest-routed clean files is not covered by the local
 			// corpus here — the C argument is airtight, but we stay conservative.
+			eofSkippedTail := !tok.NoLookahead && tok.Symbol == 0 && tok.StartByte == tok.EndByte &&
+				tok.StartByte == uint32(len(source)) && tok.lexerSkippedPrefix()
 			cleanAcceptBeatsRecovery := !recoverActive &&
-				p.forestAcceptedIsCleanCompleteParse(arena, accepted, source)
+				p.forestAcceptedIsCleanCompleteParse(arena, accepted, source, eofSkippedTail, tok.lexerSkippedPrefixStart)
 			if accepted != nil && !cleanAcceptBeatsRecovery && (recoverActive || p.errorCostCompetitionEnabled()) {
 				competes, reason := p.forestEOFRecoveryCouldCompete(&curIndex, arena, tok.StartByte, !recoverActive)
 				if reason != ParseStopNone {
@@ -4129,7 +4171,8 @@ func (p *Parser) parseForestWithMode(arena *nodeArena, source []byte, captureExt
 					}
 					if eroot := p.collectForestErrorRoot(&curIndex, arena); eroot != nil {
 						forestPreserveRootVisibleContainerAlternatives(p, arena, eroot, alternatives)
-						if int(eroot.endByte) < len(source) && bytesAreTrivia(source[eroot.endByte:]) {
+						if int(eroot.endByte) < len(source) &&
+							(bytesAreTrivia(source[eroot.endByte:]) || (eofSkippedTail && tok.lexerSkippedPrefixStart == eroot.endByte)) {
 							extendNodeEndTo(eroot, uint32(len(source)), source)
 						}
 						if p.forestMemoryBudgetExceeded(arena, true) {
@@ -4170,8 +4213,12 @@ func (p *Parser) parseForestWithMode(arena *nodeArena, source []byte, captureExt
 			}
 			// The production root spans the whole input, including trailing
 			// trivia; the forest root stops at the last token. Extend to match
-			// when the remaining bytes are trivia (whitespace/comments only).
-			if int(root.endByte) < len(source) && bytesAreTrivia(source[root.endByte:]) {
+			// when the remaining bytes are ASCII trivia or grammar-skipped EOF
+			// padding (non-empty roots only; empty roots decline to production
+			// so leading-skip span placement matches C).
+			if int(root.endByte) < len(source) &&
+				(bytesAreTrivia(source[root.endByte:]) ||
+					(eofSkippedTail && (resultChildCount(root) > 0 || root.endByte > 0) && tok.lexerSkippedPrefixStart == root.endByte)) {
 				extendNodeEndTo(root, uint32(len(source)), source)
 			}
 			// Coverage safety: the checks above only validate the END byte. A
@@ -4180,7 +4227,7 @@ func (p *Parser) parseForestWithMode(arena *nodeArena, source []byte, captureExt
 			// in the MIDDLE of the root's child list (dart's large bindings drop
 			// a ~7KB run of typedefs). Dispatching that hands the caller a
 			// structurally-incomplete tree. Decline so production re-runs.
-			if !forestRootChildrenCoverNonTrivia(root, source) {
+			if !p.forestRootChildrenCoverNonTrivia(root, source) {
 				p.recordForestDecline("noncontiguous_root", tok, nil)
 				if progress.enabled {
 					progress.emit(time.Now(), "forest_decline", iter, tokens, tok, true, nil, 0, 0, 0, false, 0, 0,

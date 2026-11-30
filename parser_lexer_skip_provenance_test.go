@@ -122,3 +122,71 @@ func TestLeadingSkipProvenanceSurvivesCompactAndPendingPayloads(t *testing.T) {
 		t.Fatal("unproven compact leaf retained leading skip provenance")
 	}
 }
+
+func TestIssue1866SkipTransitionEOFProvenance(t *testing.T) {
+	// Grammars commonly emit SKIP(state) transitions (LexTransition.Skip=true)
+	// rather than dedicated skip-accepting states. When those transitions
+	// consume trailing extras all the way to EOF, the lexer must report
+	// tokenFlagSkippedPrefix and must not mark the input as dropped.
+	states := []LexState{
+		{
+			Default: -1,
+			EOF:     -1,
+			Transitions: []LexTransition{
+				{Lo: '~', Hi: '~', NextState: 0, Skip: true},
+				{Lo: '\u00a0', Hi: '\u00a0', NextState: 0, Skip: true},
+				{Lo: 'a', Hi: 'a', NextState: 1},
+			},
+		},
+		{
+			Default: -1,
+			EOF:     -1,
+			Transitions: []LexTransition{
+				{Lo: 'b', Hi: 'b', NextState: 2},
+			},
+		},
+		{AcceptToken: 1, Default: -1, EOF: -1},
+	}
+
+	for _, included := range []bool{false, true} {
+		for _, tc := range []struct {
+			name        string
+			source      string
+			wantSkip    bool
+			wantDropped bool
+		}{
+			{"single_tilde", "~", true, false},
+			{"double_tilde", "~~", true, false},
+			{"trailing_nbsp", "\u00a0", true, false},
+			{"mixed_skip", "~\u00a0~", true, false},
+			{"empty", "", false, false},
+			{"invalid_bang", "!", false, true},
+			{"skip_then_invalid", "~!", false, true},
+			{"skip_then_partial_token", "~a", false, true},
+		} {
+			mode := "contiguous"
+			if included {
+				mode = "included"
+			}
+			t.Run(tc.name+"/"+mode, func(t *testing.T) {
+				lex := NewLexer(states, []byte(tc.source))
+				if included && len(tc.source) > 0 {
+					lex.setIncludedRanges([]Range{{
+						EndByte:  uint32(len(tc.source)),
+						EndPoint: advancePointByBytes(Point{}, []byte(tc.source)),
+					}})
+				}
+				tok := lex.Next(0)
+				if tok.Symbol != 0 || tok.StartByte != uint32(len(tc.source)) || tok.EndByte != tok.StartByte {
+					t.Fatalf("EOF token=%+v, want symbol 0 at %d", tok, len(tc.source))
+				}
+				if tok.lexerSkippedPrefix() != tc.wantSkip {
+					t.Fatalf("lexerSkippedPrefix()=%v, want %v (tok=%+v)", tok.lexerSkippedPrefix(), tc.wantSkip, tok)
+				}
+				if tok.lexerDroppedInput() != tc.wantDropped {
+					t.Fatalf("lexerDroppedInput()=%v, want %v (tok=%+v)", tok.lexerDroppedInput(), tc.wantDropped, tok)
+				}
+			})
+		}
+	}
+}

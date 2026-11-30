@@ -311,6 +311,9 @@ func hasCleanSiblingAtSamePosition(stacks []glrStack, self int) bool {
 // alias-target symbol, then the conservative tree-order tie-break before
 // falling back to branch order.
 func (p *Parser) buildResultFromGLR(stacks []glrStack, source []byte, arena *nodeArena, oldTree *Tree, reuseState *parseReuseState, linkScratch *[]*Node, transientParents *transientParentScratch, transientChildren *transientChildScratch, skipErrorRank bool, materializationTiming *parseMaterializationTiming) *Tree {
+	if p != nil && p.budgetScratch != nil {
+		p.budgetScratch.lastAcceptedTrailingSkip = false
+	}
 	errorTreeWithStopReason := func(reason ParseStopReason) *Tree {
 		tree := parseErrorTreeWithArena(source, p.language, arena)
 		tree.setParseStopReason(reason)
@@ -348,6 +351,14 @@ func (p *Parser) buildResultFromGLR(stacks []glrStack, source []byte, arena *nod
 		materializationTiming.resultSelectionNanos += time.Since(selectionStart).Nanoseconds()
 	}
 	selected := stacks[best]
+	if p != nil && p.budgetScratch != nil {
+		p.budgetScratch.lastAcceptedTrailingSkip = selected.acceptedTrailingSkip
+		prevActiveTrailingSkip := p.budgetScratch.acceptedTrailingSkip
+		p.budgetScratch.acceptedTrailingSkip = selected.acceptedTrailingSkip
+		defer func() {
+			p.budgetScratch.acceptedTrailingSkip = prevActiveTrailingSkip
+		}()
+	}
 	workCountRecordFinalSelect(p, stacks, &selected)
 	// crecoveryDroppedErrorForClean is set ONLY here, and only for the stack
 	// that is actually about to become the returned tree — never for a drop

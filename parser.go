@@ -2981,6 +2981,7 @@ func (p *Parser) tryAdvanceEOFOnSingleStack(s *glrStack, tok Token, expectedEOFB
 				semanticPhaseTraceRecordActionExecution(p, s, tok, act, 0, "eof-prefix-accept", false)
 			}
 			s.accepted = true
+			p.markAcceptedTrailingSkip(s, tok)
 			if workCountInstrumentationEnabled {
 				workCountTopologyRecordActionResult(s)
 			}
@@ -4918,6 +4919,9 @@ func cleanAcceptedStackSelectableAtEOF(source []byte, expectedEOFByte uint32, in
 	if stackResultErrorRank(s, arena) != 0 {
 		return true
 	}
+	if s.acceptedTrailingSkip {
+		return true
+	}
 	return parserTailAllowsCleanAcceptance(source, s.byteOffset, expectedEOFByte, included, continuationEscape)
 }
 
@@ -5353,6 +5357,9 @@ func (p *Parser) parseInternal(source []byte, ts TokenSource, reuse *reuseCursor
 	}
 	prevStopActionDiag := p.stopActionDiag
 	p.stopActionDiag = stopActionDiagRef
+	scratch.expectedEOFByte = expectedEOFByte
+	scratch.acceptedTrailingSkip = false
+	scratch.lastAcceptedTrailingSkip = false
 	defer func() {
 		p.stopActionDiag = prevStopActionDiag
 	}()
@@ -5670,7 +5677,7 @@ func (p *Parser) parseInternal(source []byte, ts TokenSource, reuse *reuseCursor
 				}
 			}
 		}
-		if stopReason == ParseStopAccepted && cleanAcceptedTreeLeavesRealTail(tree, source, expectedEOFByte, p.included, p.lineContinuationEscapeByte()) {
+		if stopReason == ParseStopAccepted && !scratch.lastAcceptedTrailingSkip && cleanAcceptedTreeLeavesRealTail(tree, source, expectedEOFByte, p.included, p.lineContinuationEscapeByte()) {
 			stopReason = ParseStopNoStacksAlive
 			tree = replaceWithOwnedErrorTree(tree, stopReason)
 		}

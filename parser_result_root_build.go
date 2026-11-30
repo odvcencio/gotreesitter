@@ -1568,7 +1568,7 @@ func (p *Parser) finalizeResultRootWithForestError(root *Node, source []byte, li
 	}
 	if extendTrailing {
 		start := materializationTimingStart(timing)
-		extendNodeToTrailingWhitespace(root, source)
+		p.extendRootToTrailingTrivia(root, source)
 		timing.addResultExtendTrailing(start)
 	}
 	if reason := p.resultMaterializationStopReason(root.ownerArena); resultMaterializationShouldStop(reason) {
@@ -1586,7 +1586,7 @@ func (p *Parser) finalizeResultRootWithForestError(root *Node, source []byte, li
 	if p != nil && p.language != nil && !root.hasError() && hasHiddenRootTrivia {
 		filterHiddenExtraTriviaRoot(root, source, p.language)
 		if extendTrailing {
-			extendNodeToTrailingWhitespace(root, source)
+			p.extendRootToTrailingTrivia(root, source)
 		}
 	}
 	summarizeDuringParentLinks := false
@@ -1616,7 +1616,7 @@ func (p *Parser) finalizeResultRootWithForestError(root *Node, source []byte, li
 		// A compatibility pass can shrink the root below the source end.
 		// Re-extend the root so it keeps trailing whitespace as span coverage.
 		if extendTrailing {
-			extendNodeToTrailingWhitespace(root, source)
+			p.extendRootToTrailingTrivia(root, source)
 		}
 	}
 	if reason := p.resultMaterializationStopReason(root.ownerArena); resultMaterializationShouldStop(reason) {
@@ -1638,6 +1638,30 @@ func (p *Parser) finalizeResultRootWithForestError(root *Node, source []byte, li
 		timing.addResultParentLink(start)
 	}
 	return errorSummary, compatibilityApplied
+}
+
+func (p *Parser) extendRootToTrailingTrivia(root *Node, source []byte) {
+	if root == nil {
+		return
+	}
+	if p != nil && p.budgetScratch != nil && p.budgetScratch.acceptedTrailingSkip && !root.hasError() {
+		eofByte := uint32(len(source))
+		if len(p.included) > 0 && p.included[len(p.included)-1].EndByte < eofByte {
+			eofByte = p.included[len(p.included)-1].EndByte
+		}
+		if root.endByte < eofByte {
+			if resultChildCount(root) == 0 && root.startByte == 0 && root.endByte == 0 {
+				endPt := advancePointByBytes(Point{}, source[:eofByte])
+				root.startByte, root.endByte = eofByte, eofByte
+				root.startPoint, root.endPoint = endPt, endPt
+				root.setLexerSkippedPrefixAtSourceStart(true)
+				return
+			}
+			extendNodeEndTo(root, eofByte, source)
+			return
+		}
+	}
+	extendNodeToTrailingWhitespace(root, source)
 }
 
 func (p *Parser) shouldDeferResultCompatibility(root *Node) bool {
