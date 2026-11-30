@@ -16,11 +16,11 @@ import (
 func TestElmScannerParityWithC(t *testing.T) {
 	sc := ElmExternalScanner{}
 
-	t.Run("create_starts_with_empty_indents", func(t *testing.T) {
+	t.Run("create_initializes_base_indent", func(t *testing.T) {
 		p := sc.Create().(*elmState)
 		defer sc.Destroy(p)
-		if len(p.indents) != 0 || len(p.runback) != 0 || p.indentLength != 0 {
-			t.Fatalf("got indents=%v runback=%v indentLength=%d; want all empty/zero", p.indents, p.runback, p.indentLength)
+		if len(p.indents) != 1 || p.indents[0] != 0 || len(p.runback) != 0 || p.indentLength != 0 {
+			t.Fatalf("got indents=%v runback=%v indentLength=%d; want [0], [], 0", p.indents, p.runback, p.indentLength)
 		}
 	})
 

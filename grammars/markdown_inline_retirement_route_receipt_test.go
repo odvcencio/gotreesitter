@@ -96,6 +96,9 @@ func markdownInlineParseRoute(t *testing.T, language *gotreesitter.Language, sou
 	routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
 	parser := gotreesitter.NewParser(language)
 	parser.SetAdmissionCandidateRoute(compact)
+	if compact {
+		parser.SetCompactCertificationTelemetry(true)
+	}
 	tree, err := parser.Parse(source)
 	if err != nil {
 		t.Fatalf("parse compact=%t: %v", compact, err)

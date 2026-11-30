@@ -119,9 +119,12 @@ func (s ElmExternalScanner) symbolTable() *[elmTokenCount]gotreesitter.Symbol {
 	return &s.symbols
 }
 
-// Create mirrors C/src/scanner.c:558-561 (tree_sitter_elm_external_scanner_create).
+// Create mirrors C/src/scanner.c:558-561 (tree_sitter_elm_external_scanner_create)
+// plus the empty-buffer reset in C/src/scanner.c:621-631 (deserialize(NULL, 0)),
+// which pushes base indent 0 before the first scan. Both ccore and scandiff call
+// Deserialize before scanning, while legacy fresh parses start directly from Create.
 func (ElmExternalScanner) Create() any {
-	return &elmState{}
+	return &elmState{indents: []uint8{0}}
 }
 
 // Destroy mirrors C/src/scanner.c:657-662 (tree_sitter_elm_external_scanner_destroy).
