@@ -31,9 +31,9 @@ Verify freshness with `go run ./cmd/grammardashboard -check`, regenerate with
 | Mode `Scanner` | 59 | 57.3% |
 | Mode `Ranges` | 90 | 87.4% |
 | Mode `Forest` | 4 | 3.9% |
-| Mode `ErrReuse` | 87 | 84.5% |
-| Shortcut `default` | 43 | 41.7% |
-| Shortcut `ordinary` | 57 | 55.3% |
+| Mode `ErrReuse` | 88 | 85.4% |
+| Shortcut `default` | 42 | 40.8% |
+| Shortcut `ordinary` | 58 | 56.3% |
 | Shortcut `token-stable` | 3 | 2.9% |
 | Provider `table-v1` | 3 | 2.9% |
 
@@ -239,7 +239,7 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `tsx` | top-50 (#2) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | fresh | `4642dc6a9519` |
 | `turtle` | tail | mirror | legacy | - | - | - | - | stale: ABI,CREC,EOFACC | `e1b38073b117` |
 | `twig` | top-100 (#83) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 20/4/2 | fresh | `e9f7821ba99c` |
-| `typescript` | top-50 (#1) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges | default | - | 22/4/0 | fresh | `3e0f81584b60` |
+| `typescript` | top-50 (#1) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | fresh | `3e0f81584b60` |
 | `typst` | tail | mirror | legacy | - | - | - | - | stale: ABI,CREC,ELS,EOFACC,NTAM | `e2c5095533a9` |
 | `uxntal` | tail | mirror | legacy | - | - | - | - | stale: ABI,CREC,ELS,EOFACC | `cca71a0e6385` |
 | `v` | tail | mirror | legacy | - | - | - | - | stale: ABI,CREC,EOFACC,NTAM,SUPT | `f5dc2cd74426` |

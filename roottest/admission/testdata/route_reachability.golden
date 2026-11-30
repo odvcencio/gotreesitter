@@ -2569,10 +2569,10 @@ typescript	parser_parse_cancelled_before_start	core:fresh
 typescript	parser_incremental_clean_edit	core:incr
 typescript	parser_incremental_with_old_tree_option	core:incr
 typescript	parser_incremental_token_source	legacy:-
-typescript	parser_incremental_edit_to_error	core:fresh<result_has_error
-typescript	parser_incremental_edit_from_error	core:fresh<old_has_error
+typescript	parser_incremental_edit_to_error	core:incr
+typescript	parser_incremental_edit_from_error	core:incr
 typescript	parser_included_ranges_parse	core:fresh
-typescript	parser_included_ranges_incremental	core:fresh<old_has_error
+typescript	parser_included_ranges_incremental	core:incr
 typescript	lang_entry_parse	core:fresh
 typescript	lang_entry_parse_context	core:fresh
 typescript	highlighter_highlight	core:fresh
