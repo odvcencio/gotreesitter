@@ -891,6 +891,9 @@ func TestScandiffSelfReachableDeserializeCrash(t *testing.T) {
 	doxygen := COracleBuildIdentity{
 		Language: "doxygen", GrammarCommit: "ccd998f378c3f9345ea4eeb223f56d7b84d16687", GrammarPatchIdentity: "none",
 	}
+	cairo := COracleBuildIdentity{
+		Language: "cairo", GrammarCommit: "6238f609bea233040fe927858156dee5515a0745", GrammarPatchIdentity: "none",
+	}
 	unknownPin, unknownPatch := scala, yaml
 	unknownPin.GrammarCommit = "unknown"
 	unknownPatch.GrammarPatchIdentity = "unknown"
@@ -929,6 +932,9 @@ func TestScandiffSelfReachableDeserializeCrash(t *testing.T) {
 		{"Doxygen empty reset", doxygen, nil, false},
 		{"Doxygen short state", doxygen, []byte{3}, true},
 		{"Doxygen long state", doxygen, []byte{3, 4, 5}, true},
+		{"Cairo full state", cairo, make([]byte, 8), false},
+		{"Cairo short state", cairo, make([]byte, 7), true},
+		{"Cairo overlong state", cairo, make([]byte, 9), true},
 		{"unreviewed grammar", COracleBuildIdentity{Language: "perl"}, []byte{1}, false},
 		{"unreviewed grammar pin", unknownPin, []byte{1}, false},
 		{"unreviewed scanner patch", unknownPatch, []byte{1}, false},

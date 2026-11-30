@@ -1,0 +1,17 @@
+(common) {
+	encode gzip zstd
+	header X-Frame-Options DENY
+}
+
+@@repeat
+example.com {
+	import common
+	root * /var/www
+	reverse_proxy /api/* localhost:5000
+	file_server
+}
+
+@@end
+:8080 {
+	respond "ok" 200
+}

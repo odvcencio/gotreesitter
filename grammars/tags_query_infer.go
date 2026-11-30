@@ -117,6 +117,27 @@ var (
 //     purpose string), not a dead pattern, and is left exactly as shipped.
 var inferredTagsQueryOverrides = map[string]string{
 	"less": "(call_expression name: (function_name) @name) @reference.call",
+	// BitBake uses python_identifier (not identifier) inside embedded Python calls
+	// and python_function_definition, so the shared (call (identifier)) rule is an
+	// impossible pattern for it.
+	"bitbake": strings.Join([]string{
+		"(function_definition (identifier) @name) @definition.function",
+		"(python_function_definition name: (python_identifier) @name) @definition.function",
+		"(call function: (python_identifier) @name) @reference.call",
+		"(call function: (attribute attribute: (python_identifier) @name)) @reference.call",
+	}, "\n"),
+	// Cairo 0's type_definition holds an identifier (not type_identifier), so the
+	// shared (type_definition (type_identifier)) rule is an impossible pattern for it.
+	"cairo": strings.Join([]string{
+		"(function_definition (identifier) @name) @definition.function",
+		"(struct_definition (identifier) @name) @definition.struct",
+		"(struct_item name: (type_identifier) @name) @definition.struct",
+		"(enum_item name: (type_identifier) @name) @definition.type",
+		"(trait_item name: (type_identifier) @name) @definition.interface",
+		"(type_definition (identifier) @name) @definition.type",
+		"(type_item name: (type_identifier) @name) @definition.type",
+		"(call_expression function: (identifier) @name) @reference.call",
+	}, "\n"),
 	// Gleam's type_definition holds a type_name, not a bare type_identifier, so
 	// the shared type_definition rule is an impossible pattern for it. These
 	// rows follow the upstream tags query without its predicates.

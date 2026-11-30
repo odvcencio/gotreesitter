@@ -597,7 +597,7 @@ var builtinLanguageRuntimeProfiles = map[string]builtinLanguageRuntimeProfile{
 		},
 	},
 	"caddy": {
-		blobSHA256: mustRuntimeProfileSHA256("94b81aa106461eaa9ef1ed8b3d25abdae36ac10b7b659ed3ec9bc21634c277db"),
+		blobSHA256: mustRuntimeProfileSHA256("2cd48245f473be928132a2ae3a1ea4ebd0bf0c36b44c4986cc39e98d6932177a"),
 		fullParseAcceptedErrorRetryProfile: gotreesitter.FullParseAcceptedErrorRetryProfile{
 			SkipCompleteAcceptedErrorRetry: true,
 		},

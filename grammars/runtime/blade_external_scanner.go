@@ -7,6 +7,7 @@ import (
 	"unicode"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 // External token indexes for the Blade grammar. This is the external index
@@ -81,11 +82,25 @@ var bladeExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(bladeExternalScannerSpec)
+	// A port with a behavioural mode (internal/scanmode).
+	scanmode.RegisterScanner(BladeExternalScanner{}, (*bladeState)(nil), true, func(v any) (any, []byte, bool) {
+		s := v.(BladeExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(BladeExternalScanner), right.(BladeExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
 type bladeState struct {
-	tags []htmlTag
+	scanmode.Flag      // the C-faithful mode, set by the core adapter
+	tags               []htmlTag
+	ctags              []htmlCTag // the tag stack of the C-faithful mode (blade_scanner_c.go)
+	checkpointComplete bool
 }
+
+func (s *bladeState) CheckpointIncomplete() bool { return !s.checkpointComplete }
 
 // BladeExternalScanner handles HTML tag tracking for Blade templates. It
 // reuses the shared HTML scanning infrastructure (html_tags.go,
@@ -113,11 +128,20 @@ func (BladeExternalScanner) Destroy(payload any) {}
 
 func (BladeExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*bladeState)
+	if s.On() {
+		n, complete := bladeSerializeC(s.ctags, buf)
+		s.checkpointComplete = complete
+		return n
+	}
 	return htmlSerializeTags(s.tags, buf)
 }
 
 func (BladeExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*bladeState)
+	if s.On() {
+		s.ctags = bladeDeserializeC(buf)
+		return
+	}
 	s.tags = htmlDeserializeTagsInto(s.tags, buf)
 }
 
@@ -139,6 +163,9 @@ func (s BladeExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexe
 		validSymbols = semanticValid[:]
 	}
 	symbols := s.symbolTable()
+	if st.On() {
+		return bladeScanC(st, lexer, validSymbols, symbols)
+	}
 
 	// Raw text in script/style tags
 	if bladeValid(validSymbols, bladeTokRawText) && !bladeValid(validSymbols, bladeTokStartTagName) &&

@@ -790,6 +790,11 @@ func (r *sdRunner) excusesDeserializeCrash(c *sdCase, cr scandiff.Record) bool {
 		// src/scanner.c:24-34 writes 0 bytes (when either field > 255) or 2 bytes.
 		// src/scanner.c:39-48 aborts on any length other than 0 or 2.
 		return n != 2
+	case [3]string{"cairo", "6238f609bea233040fe927858156dee5515a0745", "none"}:
+		// src/scanner.c:220-235 serializes sizeof(Scanner) = 8 bytes (uint32 ws_count,
+		// uint8 context, uint8 pst, plus 2 alignment padding bytes) and asserts
+		// sizeof(Scanner) == length on non-empty deserialize.
+		return n != 8
 	default:
 		return false
 	}

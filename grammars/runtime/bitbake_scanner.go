@@ -3,9 +3,9 @@
 package grammarruntime
 
 import (
-	"unicode"
-
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/grammars/internal/pythonruntime"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 // External token indexes for the BitBake grammar. This is the external
@@ -97,6 +97,15 @@ var bbExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(bbExternalScannerSpec)
+	// A port with a behavioural mode (internal/scanmode).
+	scanmode.RegisterScanner(BitbakeExternalScanner{}, (*pythonScannerState)(nil), true, func(v any) (any, []byte, bool) {
+		s := v.(BitbakeExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(BitbakeExternalScanner), right.(BitbakeExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
 // BitbakeExternalScanner handles Python-like indent/dedent, strings, concat, and shell content.
@@ -139,10 +148,15 @@ func (BitbakeExternalScanner) Create() any {
 }
 func (BitbakeExternalScanner) Destroy(payload any) {}
 
+// Serialize matches tree_sitter_bitbake_external_scanner_serialize (C/src/scanner.c:515-539)
+// in C-faithful mode and preserves the legacy layout otherwise.
 func (BitbakeExternalScanner) Serialize(payload any, buf []byte) int {
 	// Bitbake serialize format: 1 byte f-string flag, 1 byte delim count,
 	// N bytes Delimiters, remaining bytes = Indents[1:] (1 byte each).
 	s := payload.(*pythonScannerState)
+	if s.IsCFaithful() {
+		return pythonruntime.SerializeStateByteIndents(s, buf)
+	}
 	if len(buf) == 0 {
 		return 0
 	}
@@ -174,8 +188,14 @@ func (BitbakeExternalScanner) Serialize(payload any, buf []byte) int {
 	return size
 }
 
+// Deserialize matches tree_sitter_bitbake_external_scanner_deserialize (C/src/scanner.c:541-565)
+// in C-faithful mode and preserves the legacy layout otherwise.
 func (BitbakeExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*pythonScannerState)
+	if s.IsCFaithful() {
+		pythonruntime.DeserializeStateByteIndents(s, buf)
+		return
+	}
 	s.Delimiters = s.Delimiters[:0]
 	s.Indents = s.Indents[:0]
 	s.Indents = append(s.Indents, 0)
@@ -229,10 +249,10 @@ func (sc BitbakeExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalL
 	errorRecoveryMode := isValid(bbTokStringContent) && isValid(bbTokIndent)
 	withinBrackets := isValid(bbTokCloseBrace) || isValid(bbTokCloseParen) || isValid(bbTokCloseBracket)
 
-	// ---- CONCAT ----
+	// ---- CONCAT (C/src/scanner.c:175-181) ----
 	if isValid(bbTokConcat) && !errorRecoveryMode {
 		ch := lexer.Lookahead()
-		if ch != 0 && !unicode.IsSpace(ch) && ch != '(' && ch != ':' && ch != '[' && ch != '=' {
+		if ch != 0 && !cIsSpace(ch) && ch != '(' && ch != ':' && ch != '[' && ch != '=' {
 			lexer.SetResultSymbol(syms[bbTokConcat])
 			return true
 		}
@@ -348,27 +368,26 @@ func (sc BitbakeExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalL
 
 	lexer.MarkEnd()
 
-	// ---- Indent/dedent scanning ----
+	// ---- Indent/dedent scanning (C/src/scanner.c:295-346) ----
 	foundEndOfLine := false
-	var indentLength uint16
+	var indentLength uint32
 	firstCommentIndentLength := int32(-1)
 
 	for {
-		switch lexer.Lookahead() {
-		case '\n':
+		if lexer.Lookahead() == '\n' {
 			foundEndOfLine = true
 			indentLength = 0
 			lexer.Advance(true)
-		case ' ':
+		} else if lexer.Lookahead() == ' ' {
 			indentLength++
 			lexer.Advance(true)
-		case '\r', '\f':
+		} else if lexer.Lookahead() == '\r' || lexer.Lookahead() == '\f' {
 			indentLength = 0
 			lexer.Advance(true)
-		case '\t':
+		} else if lexer.Lookahead() == '\t' {
 			indentLength += 8
 			lexer.Advance(true)
-		case '#':
+		} else if lexer.Lookahead() == '#' {
 			if !foundEndOfLine {
 				return false
 			}
@@ -380,36 +399,30 @@ func (sc BitbakeExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalL
 			}
 			lexer.Advance(true)
 			indentLength = 0
-			continue
-		case '\\':
-			if isValid(bbTokStringContent) {
+		} else if lexer.Lookahead() == '\\' && isValid(bbTokStringContent) {
+			lexer.Advance(true)
+			if lexer.Lookahead() == '\r' {
 				lexer.Advance(true)
-				if lexer.Lookahead() == '\r' {
-					lexer.Advance(true)
-				}
-				if lexer.Lookahead() == '\n' || lexer.Lookahead() == 0 {
-					lexer.Advance(true)
-				} else {
-					return false
-				}
-				continue
 			}
-			goto bbAfterIndentLoop
-		case 0:
+			if lexer.Lookahead() == '\n' || scanmode.AtEOF(lexer) {
+				lexer.Advance(true)
+			} else {
+				return false
+			}
+		} else if scanmode.AtEOF(lexer) {
 			indentLength = 0
 			foundEndOfLine = true
-			goto bbAfterIndentLoop
-		default:
-			goto bbAfterIndentLoop
+			break
+		} else {
+			break
 		}
 	}
 
-bbAfterIndentLoop:
 	if foundEndOfLine {
-		currentIndent := s.Indents[len(s.Indents)-1]
+		currentIndent := uint32(s.Indents[len(s.Indents)-1])
 
 		if isValid(bbTokIndent) && indentLength > currentIndent {
-			s.Indents = append(s.Indents, indentLength)
+			s.Indents = append(s.Indents, uint16(indentLength))
 			lexer.SetResultSymbol(syms[bbTokIndent])
 			return true
 		}
@@ -497,10 +510,10 @@ bbAfterIndentLoop:
 		}
 	}
 
-	// ---- Shell content ----
+	// ---- Shell content (C/src/scanner.c:441-510) ----
 	if isValid(bbTokShellContent) && !errorRecoveryMode {
 		// Skip whitespace until newline
-		for unicode.IsSpace(lexer.Lookahead()) {
+		for cIsSpace(lexer.Lookahead()) {
 			lexer.Advance(true)
 			if lexer.Lookahead() == '\n' {
 				lexer.Advance(true)
@@ -512,7 +525,7 @@ bbAfterIndentLoop:
 		var braceDepth uint8
 		var startQuote rune
 
-		for lexer.Lookahead() != 0 && lexer.Lookahead() != '\n' {
+		for !scanmode.AtEOF(lexer) && lexer.Lookahead() != '\n' {
 			switch lexer.Lookahead() {
 			case '\'', '"':
 				if startQuote == 0 {

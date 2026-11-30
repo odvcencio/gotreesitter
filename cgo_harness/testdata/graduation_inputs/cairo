@@ -1,0 +1,14 @@
+%lang starknet
+
+@@repeat
+func step(a: felt, b: felt) -> (res: felt):
+    %{
+        ids.res = ids.a + ids.b
+    %}
+    return (res=a + b)
+end
+
+@@end
+func done() -> ():
+    return ()
+end
