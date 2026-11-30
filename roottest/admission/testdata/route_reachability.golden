@@ -970,10 +970,10 @@ haskell	parser_parse_cancelled_before_start	legacy:stop_cancelled
 haskell	parser_incremental_clean_edit	core:incr
 haskell	parser_incremental_with_old_tree_option	core:incr
 haskell	parser_incremental_token_source	legacy:-
-haskell	parser_incremental_edit_to_error	core:fresh<result_has_error
-haskell	parser_incremental_edit_from_error	core:fresh<old_has_error
+haskell	parser_incremental_edit_to_error	core:incr
+haskell	parser_incremental_edit_from_error	core:incr
 haskell	parser_included_ranges_parse	core:fresh
-haskell	parser_included_ranges_incremental	core:fresh<old_has_error
+haskell	parser_included_ranges_incremental	core:incr
 haskell	lang_entry_parse	core:fresh
 haskell	lang_entry_parse_context	core:fresh
 haskell	highlighter_highlight	core:fresh
