@@ -10,48 +10,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/odvcencio/gotreesitter/cgo_harness/internal/corecords"
 	"github.com/odvcencio/gotreesitter/internal/benchfixtures"
 	"github.com/odvcencio/gotreesitter/internal/ccore/bind/bindtest"
-	sitter "github.com/tree-sitter/go-tree-sitter"
 )
 
 // gradCleanC checks the entire C tree, including missing and error nodes.
 func gradCleanC(c *gradCtx, text []byte) bool {
-	p := sitter.NewParser()
-	defer p.Close()
-	if p.SetLanguage(c.cLang) != nil {
-		return false
-	}
-	// The binding copies and retains each read until parsing ends. Limit the
-	// size of a read so lexer backtracking cannot retain many full suffixes.
-	const chunkSize = 16 << 10
-	tree := p.ParseWithOptions(func(offset int, _ sitter.Point) []byte {
-		if offset >= len(text) {
-			return nil
-		}
-		return text[offset:min(offset+chunkSize, len(text))]
-	}, nil, nil)
-	if tree == nil {
-		return false
-	}
-	defer tree.Close()
-	root := tree.RootNode()
-	if root == nil || root.StartByte() != 0 || root.EndByte() != uint(len(text)) || root.HasError() {
-		return false
-	}
-	var visit func(*sitter.Node) bool
-	visit = func(n *sitter.Node) bool {
-		if n == nil || n.IsError() || n.IsMissing() {
-			return false
-		}
-		for i := uint(0); i < n.ChildCount(); i++ {
-			if !visit(n.Child(i)) {
-				return false
-			}
-		}
-		return true
-	}
-	return visit(root)
+	return corecords.ParseClean(c.cLang, text)
 }
 
 // gradTemplateMarkers split a template input in cgo_harness/testdata/

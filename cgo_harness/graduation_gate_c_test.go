@@ -1925,11 +1925,35 @@ func TestGraduationRSSChild(t *testing.T) {
 		current := src
 		used := make(map[uint32]bool)
 		var gen benchfixtures.CleanEditGenerator
+		sess := corecords.NewCleanSession(c.cLang, src)
+		if sess != nil {
+			defer sess.Close()
+		}
 		for step := 0; step < 1000; step++ {
 			found := false
 			for _, candidate := range gen.Candidates(current, "space+", 40, uint64(step)*7919) {
 				proposal, err := gen.Apply(current, candidate)
-				if err != nil || used[proposal.Edit.StartPoint.Row] || !gradCleanC(c, proposal.Source) {
+				if err != nil || used[proposal.Edit.StartPoint.Row] {
+					continue
+				}
+				var clean bool
+				if sess != nil {
+					e := proposal.Edit
+					clean = sess.TryEdit(corecords.CleanEdit{
+						StartByte:  e.StartByte,
+						OldEndByte: e.OldEndByte,
+						NewEndByte: e.NewEndByte,
+						StartRow:   e.StartPoint.Row,
+						StartCol:   e.StartPoint.Column,
+						OldEndRow:  e.OldEndPoint.Row,
+						OldEndCol:  e.OldEndPoint.Column,
+						NewEndRow:  e.NewEndPoint.Row,
+						NewEndCol:  e.NewEndPoint.Column,
+					}, proposal.Source)
+				} else {
+					clean = gradCleanC(c, proposal.Source)
+				}
+				if !clean {
 					continue
 				}
 				used[proposal.Edit.StartPoint.Row] = true
@@ -1941,6 +1965,10 @@ func TestGraduationRSSChild(t *testing.T) {
 			if !found {
 				break
 			}
+		}
+		if len(prepared) == 1000 && !gradCleanC(c, current) {
+			fmt.Printf("GRADRSS arm=%s work=%s status=na source=%q bytes=%d reason=%q\n", arm, work, sourceName, len(src), "final edited source did not parse cleanly fresh in C")
+			return
 		}
 		if len(prepared) != 1000 {
 			fmt.Printf("GRADRSS arm=%s work=%s status=na source=%q bytes=%d reason=%q\n", arm, work, sourceName, len(src), fmt.Sprintf("only %d distinct C-clean line ends", len(prepared)))
