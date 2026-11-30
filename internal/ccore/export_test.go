@@ -280,7 +280,7 @@ func StoreRetained(t *Tree) (pending, spare, rel, walk, taken, freedRecs int) {
 // between parses: the view of its last store, its handle and node slices, and its scratch.
 func ParserRetained(p *Parser) (pages, handles int) {
 	pages = len(p.recs) + len(p.refs) + len(p.kids) + len(p.state) + len(p.large)
-	handles = len(p.nodes) + len(p.free) + len(p.heads) + len(p.scratch) + len(p.seen) + len(p.compressTmp)
+	handles = len(p.nodes) + len(p.free) + len(p.linkPool) + len(p.linkFree) + len(p.heads) + len(p.scratch) + len(p.seen) + len(p.compressTmp)
 	return
 }
 

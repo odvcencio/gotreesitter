@@ -325,12 +325,31 @@ func (c *storeCore) afterParseLed(led *Ledger) {
 
 // retainEdited queues a retain for every child of a record the edit created
 // that the edit did not create itself (lifetime.go, step 6).
-func (s *Store) retainEdited(created []Handle, gen uint64) []op {
+func (s *Store) retainEdited(created []Handle, gen uint64, ops []op) []op {
+	if len(created) <= 32 {
+		for _, h := range created {
+			for _, k := range s.children(h) {
+				if k == 0 || k&1 != 0 {
+					continue
+				}
+				found := false
+				for _, c := range created {
+					if c == k {
+						found = true
+						break
+					}
+				}
+				if !found {
+					ops = append(ops, op{kind: opRetain, h: k, gen: gen})
+				}
+			}
+		}
+		return ops
+	}
 	made := make(map[Handle]struct{}, len(created))
 	for _, h := range created {
 		made[h] = struct{}{}
 	}
-	var ops []op
 	for _, h := range created {
 		for _, k := range s.children(h) {
 			if k == 0 || k&1 != 0 {

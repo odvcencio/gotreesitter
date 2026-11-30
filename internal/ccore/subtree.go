@@ -43,7 +43,7 @@ func (s *Store) claim() Handle {
 		cur := &c.pc
 		if cur.recSlot < recPageLen {
 			idx := uint32(cur.recPage)<<recShift | uint32(cur.recSlot)
-			if idx > c.recLimit.Load() {
+			if idx > s.recLimit {
 				c.limitPanic("record index limit reached")
 			}
 			cur.recSlot++
@@ -53,7 +53,7 @@ func (s *Store) claim() Handle {
 	}
 	var idx uint32
 	if idx = c.freeRec; idx != 0 {
-		if idx > c.recLimit.Load() {
+		if idx > s.recLimit {
 			c.limitPanic("record index limit reached")
 		}
 		// The record is logged as taken before it leaves the free list. A
@@ -102,7 +102,7 @@ func (s *Store) bumpRec(cur *arenaCur) uint32 {
 		s.growRec(cur)
 	}
 	idx := uint32(cur.recPage)<<recShift | uint32(cur.recSlot)
-	if idx > s.core.recLimit.Load() {
+	if idx > s.recLimit {
 		s.core.limitPanic("record index limit reached")
 	}
 	cur.recSlot++

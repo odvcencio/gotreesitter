@@ -187,6 +187,7 @@ func TestFreeListIndexIsCheckedAgainstTheLimit(t *testing.T) {
 		t.Fatal("nothing on the free list")
 	}
 	c.recLimit.Store(head - 1)
+	p.recLimit = head - 1
 	le := catchLimit(func() { p.add(rec{}) })
 	if le == nil || !strings.Contains(le.Error(), "record index limit") {
 		t.Fatalf("limit error %v: the index from the free list was not checked", le)
@@ -196,8 +197,8 @@ func TestFreeListIndexIsCheckedAgainstTheLimit(t *testing.T) {
 	}
 
 	// the edit allocator's free list
-	s := c.view()
 	c.recLimit.Store(defaultRecLimit)
+	s := c.view()
 	x, y := uint32(s.claimEdit()>>1), uint32(s.claimEdit()>>1)
 	c.freedEditRecs = append(c.freedEditRecs, x, y)
 	s.refs[x>>recShift][x&recMask], s.refs[y>>recShift][y&recMask] = flagEdit, flagEdit
@@ -206,6 +207,7 @@ func TestFreeListIndexIsCheckedAgainstTheLimit(t *testing.T) {
 		t.Fatalf("edit free list head %d, want %d", c.editFreeRec, x)
 	}
 	c.recLimit.Store(x - 1)
+	s.recLimit = x - 1
 	le = catchLimit(func() { s.claimEdit() })
 	if le == nil || !strings.Contains(le.Error(), "record index limit") {
 		t.Fatalf("limit error %v: the edit free list index was not checked", le)

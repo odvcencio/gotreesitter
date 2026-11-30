@@ -86,11 +86,12 @@ func linGraph(p *Parser, id int32, seen map[int32]bool, out *[]string) {
 	n := p.nodes[id]
 	s := fmt.Sprintf("st=%d pos=%v cost=%d cnt=%d dyn=%d ref=%d lc=%d", n.state, n.position, n.errorCost, n.nodeCount, n.dynPrec, n.refCount, n.linkCount)
 	for i := 0; i < int(n.linkCount); i++ {
-		s += fmt.Sprintf(" [sub=%d pend=%t]", n.links[i].sub, n.links[i].pending)
+		l := p.nodeLink(id, i)
+		s += fmt.Sprintf(" [sub=%d pend=%t]", l.sub, l.pending)
 	}
 	*out = append(*out, s)
 	for i := 0; i < int(n.linkCount); i++ {
-		linGraph(p, n.links[i].node, seen, out)
+		linGraph(p, p.nodeLink(id, i).node, seen, out)
 	}
 }
 
@@ -175,8 +176,8 @@ func TestLinearReductionMatchesGeneral(t *testing.T) {
 		}},
 		{name: "branching node on the walk", items: []linItem{L(2), L(3), L(4)}, count: 3, setup: func(p *Parser) {
 			top := p.heads[0].node
-			mid := p.nodes[top].links[0].node
-			other := p.nodes[mid].links[0].node
+			mid := p.nodes[top].link0Node
+			other := p.nodes[mid].link0Node
 			p.addLink(mid, stackLink{node: other, sub: p.newLeaf(Symbol(5), Length{bytes: 1}, Length{bytes: 1}, 0, 2, false, false, false)})
 		}},
 	}

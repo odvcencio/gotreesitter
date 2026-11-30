@@ -437,8 +437,7 @@ func (p *Parser) strictSkipCandidate(token Handle, lastPosition uint32) bool {
 	// two _ERROR children subtracts their extent costs before charging the
 	// combined extent. For a visible, non-extra ordinary leaf the result is
 	// exactly currentCost + costPerSkippedTree + token bytes + 30*token rows.
-	link := skip.links[0]
-	if link.pending || link.sub == 0 || p.symbol(link.sub) != symErrorRepeat || p.extra(link.sub) {
+	if skip.link0Pend || skip.link0Sub == 0 || p.symbol(skip.link0Sub) != symErrorRepeat || p.extra(skip.link0Sub) {
 		return false
 	}
 	total := p.totalSize(token)

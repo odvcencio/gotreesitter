@@ -388,12 +388,15 @@ func (t *Tree) edit(e Edit, led *Ledger, counted, releasedMeanwhile *bool) {
 		included = editIncludedRanges(included, span, led)
 	}
 	armed = true // from the first subtree allocation until publication, a failure poisons the store
-	root, created := s.subtreeEdit(&editor{s: s, edit: true}, old, span)
+	var createdBuf [64]Handle
+	ed := editor{s: s, edit: true}
+	root, created := s.subtreeEdit(&ed, old, span, createdBuf[:0])
 	t.lastEdit = len(created)
+	var opsBuf [64]op
 	var ops []op
 	if root != old {
 		c.fire("edit-retain")
-		ops = s.retainEdited(created, cl.gen)
+		ops = s.retainEdited(created, cl.gen, opsBuf[:0])
 	}
 	t.commitEdit(old, root, ops, span, included, releasedMeanwhile, &committed)
 }

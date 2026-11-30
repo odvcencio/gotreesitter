@@ -326,8 +326,9 @@ type Store struct {
 	// finalizer cannot run while a view of its tree exists.
 	owner *cell
 
-	fresh   bool // the running parse is the first of a new store: every record is new, nothing is logged
-	logging bool // the running parse logs its allocations and sets the new bit
+	fresh    bool   // the running parse is the first of a new store: every record is new, nothing is logged
+	logging  bool   // the running parse logs its allocations and sets the new bit
+	recLimit uint32 // cached copy of core.recLimit (copied on view/sync/beginParse) so claim/bumpRec avoid atomic loads
 
 	nLeaf, nNode, nCopy int // records the running parse allocated, by source (statistics)
 	nKids               int // handles in the child lists the running parse made (bounds the publication walk's stack)
@@ -338,13 +339,14 @@ type Store struct {
 func (c *storeCore) view() Store {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return Store{recs: c.recs, refs: c.refs, kids: c.kids, large: c.large, state: c.state, core: c}
+	return Store{recs: c.recs, refs: c.refs, kids: c.kids, large: c.large, state: c.state, core: c, recLimit: c.recLimit.Load()}
 }
 
 // syncLocked refreshes the headers of s (c.mu held).
 func (s *Store) syncLocked() {
 	c := s.core
 	s.recs, s.refs, s.kids, s.large, s.state = c.recs, c.refs, c.kids, c.large, c.state
+	s.recLimit = c.recLimit.Load()
 }
 
 func (s *Store) recAt(idx uint32) *rec { return &s.recs[idx>>recShift][idx&recMask] }
@@ -891,7 +893,7 @@ func (s *Store) claimEditIdx() uint32 {
 		s.growRec(cur)
 	}
 	idx := uint32(cur.recPage)<<recShift | uint32(cur.recSlot)
-	if idx > c.recLimit.Load() {
+	if idx > s.recLimit {
 		c.limitPanic("record index limit reached")
 	}
 	cur.recSlot++
@@ -985,6 +987,7 @@ func (s *Store) beginParse(fresh bool) {
 	c := s.core
 	s.fresh = fresh
 	s.logging = !fresh
+	s.recLimit = c.recLimit.Load()
 	s.nLeaf, s.nNode, s.nCopy, s.nKids = 0, 0, 0, 0
 	c.spans, c.taken = c.spans[:0], c.taken[:0]
 	c.spanFirst = c.pc.recSlot

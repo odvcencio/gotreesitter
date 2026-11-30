@@ -33,6 +33,8 @@ type Parser struct {
 	scanProv       ScanProvider // bound for the length of one parse (api.go ParseWithScan); nil walks the automaton
 	nodes          []stackNode
 	free           []int32
+	linkPool       []linkOverflow
+	linkFree       []int32
 	heads          []stackHead
 	slices         []stackSlice
 	iters          []stackIter
@@ -380,8 +382,8 @@ func (p *Parser) wouldRejectReduction(version, sliceVersion int, sym Symbol, nex
 		if rh.lastExternal != head.lastExternal || resident.linkCount != maxLinkCount {
 			return false
 		}
-		for i := uint16(0); i < resident.linkCount; i++ {
-			prior := resident.links[i].sub
+		for i := 0; i < int(resident.linkCount); i++ {
+			prior := p.nodeLink(rh.node, i).sub
 			if prior != 0 && p.symbol(prior) == sym && p.padding(prior).bytes == padding && p.size(prior).bytes == size {
 				return false
 			}
@@ -879,6 +881,8 @@ func (p *Parser) parseWith(src []byte, old Handle) (stop string) {
 	p.reusedNodes, p.reusedBytes, p.largestReuse = 0, 0, 0
 	p.nodes = p.nodes[:0]
 	p.free = p.free[:0]
+	p.linkPool = p.linkPool[:0]
+	p.linkFree = p.linkFree[:0]
 	p.heads = p.heads[:0]
 	p.finished, p.cacheTok, p.cacheAt, p.accepts, p.stop = 0, 0, 0, 0, ""
 	p.shifts, p.reductions, p.lexCalls, p.tokens, p.maxVersions, p.multiTokens = 0, 0, attemptCalls, attemptTokens, 0, 0
@@ -1013,7 +1017,8 @@ func (p *Parser) checkProgressNow() bool {
 // does not include the arena (capBytes) or the payload the language's own scanner holds.
 func (p *Parser) bufferBytes() int {
 	const hs = int(unsafe.Sizeof(Handle(0)))
-	n := cap(p.nodes)*int(unsafe.Sizeof(stackNode{})) + cap(p.free)*4
+	n := cap(p.nodes)*stackNodeBytes + cap(p.free)*4 +
+		cap(p.linkPool)*linkOverflowBytes + cap(p.linkFree)*4
 	n += cap(p.heads) * int(unsafe.Sizeof(stackHead{}))
 	for _, h := range p.heads[:cap(p.heads)] {
 		n += cap(h.summary) * int(unsafe.Sizeof(summaryEntry{}))

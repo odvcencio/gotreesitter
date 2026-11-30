@@ -386,7 +386,7 @@ func (p *Parser) clearHandles() {
 	p.fresh, p.logging = false, false
 	p.finished = 0
 	p.cacheTok, p.cacheAt, p.ext.cacheLast = 0, 0, 0
-	p.nodes, p.free, p.heads = p.nodes[:0], p.free[:0], p.heads[:0]
+	p.nodes, p.free, p.linkPool, p.linkFree, p.heads = p.nodes[:0], p.free[:0], p.linkPool[:0], p.linkFree[:0], p.heads[:0]
 	p.rnClear()
 	p.recs, p.refs, p.kids, p.large, p.state = nil, nil, nil, nil, nil
 }
@@ -459,7 +459,7 @@ func (p *Parser) Stats() Stats {
 		HeapRecords: p.allocatedRecords(), MaxVersions: p.maxVersions, MaxProcessed: p.maxProcessed, SelectCandidates: p.selectCandidates,
 		RecLeaf: p.nLeaf, RecNode: p.nNode, RecCopy: p.nCopy,
 		Tokens: p.tokens, MultiTokens: p.multiTokens,
-		ArenaBytes: p.capBytes() + cap(p.nodes)*168, Compressions: p.compressions,
+		ArenaBytes: p.capBytes() + cap(p.nodes)*stackNodeBytes + cap(p.linkPool)*linkOverflowBytes, Compressions: p.compressions,
 	}
 }
 

@@ -27,19 +27,19 @@ func (p *Parser) reduceLinear(version int, sym Symbol, count uint32, dynPrec int
 	node := p.heads[version].node
 	for n := uint32(0); n < count; {
 		nd := &p.nodes[node]
-		if nd.linkCount != 1 || nd.links[0].sub == 0 {
+		if nd.linkCount != 1 || nd.link0Sub == 0 {
 			p.putBuf(subs)
 			return 0, false
 		}
-		l := nd.links[0]
+		sub := nd.link0Sub
 		if len(subs) == cap(subs) {
 			subs = grow(&p.led, subs, 1)
 		}
-		subs = append(subs, l.sub)
-		if !p.extra(l.sub) {
+		subs = append(subs, sub)
+		if !p.extra(sub) {
 			n++
 		}
-		node = l.node
+		node = nd.link0Node
 	}
 	for a, b := 0, len(subs)-1; a < b; a, b = a+1, b-1 {
 		subs[a], subs[b] = subs[b], subs[a]

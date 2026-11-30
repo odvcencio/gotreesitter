@@ -283,12 +283,12 @@ func (p *Parser) hasAdvancedSinceError(version int) bool {
 	for node >= 0 {
 		n := &p.nodes[node]
 		if n.linkCount > 0 {
-			sub := n.links[0].sub
+			sub := n.link0Sub
 			if sub != 0 {
 				if p.totalSize(sub).bytes > 0 {
 					return true
 				} else if n.nodeCount > h.nodeCountAtLastError && p.errorCost(sub) == 0 {
-					node = n.links[0].node
+					node = n.link0Node
 					continue
 				}
 			}
