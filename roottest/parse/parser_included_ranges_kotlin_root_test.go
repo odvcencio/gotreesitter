@@ -106,14 +106,12 @@ func TestIncludedRangesKotlinRootStaysSourceFile(t *testing.T) {
 }
 
 // TestIncludedRangesKotlinArmMemberNowInert records the current state of the
-// arm's recovered-root member on this route: the parser's padding scan now
+// older engine's recovered-root member on this route: the parser's padding scan
 // clips to the configured included ranges, so the parse no longer forces
-// recovery between the three ranges and never hands the member an ERROR
-// root to repair. The member still runs on every parse; it now returns
-// immediately on this fixture because the root already carries the right
-// symbol before the member inspects it. If a future change reopens this
-// route to recovery, the member starts rewriting the tree again and the
-// assertion below catches it.
+// recovery between the three ranges and never hands the member an ERROR root to
+// repair. Because Kotlin's default route now serves included ranges through the
+// certified core, this test disables the candidate route explicitly to keep
+// watching the legacy production normalization pass.
 func TestIncludedRangesKotlinArmMemberNowInert(t *testing.T) {
 	lang := grammars.KotlinLanguage()
 	if lang == nil {
@@ -123,6 +121,7 @@ func TestIncludedRangesKotlinArmMemberNowInert(t *testing.T) {
 	src, ranges := loadIncludedRangesKotlinFixture(t)
 
 	parser := gotreesitter.NewParser(lang)
+	parser.SetAdmissionCandidateRoute(false)
 	parser.SetIncludedRanges(ranges)
 	tree, err := parser.Parse(src)
 	if err != nil {
@@ -137,13 +136,7 @@ func TestIncludedRangesKotlinArmMemberNowInert(t *testing.T) {
 		t.Fatalf("included-ranges root type = %q, want %q", got, "source_file")
 	}
 
-	// Census receipts are recorded on the production route only. An
-	// included-ranges parse always lands there today, because
-	// admission_switch.go declines the compact candidate route whenever the
-	// parser carries included ranges. This is a Fatal, not a Skip: if the
-	// compact runner ever gains included-ranges support, this test must fail
-	// loudly instead of turning into a silent skip that stops watching the
-	// member.
+	// Census receipts are recorded on the legacy production route only.
 	passesPtr := tree.ParseRuntime().NormalizationPasses
 	if passesPtr == nil || len(*passesPtr) == 0 {
 		t.Fatal("included-ranges parse recorded no census receipts; the route no longer pins production")
@@ -164,19 +157,11 @@ func TestIncludedRangesKotlinArmMemberNowInert(t *testing.T) {
 	}
 }
 
-// TestIncludedRangesKotlinRootHasErrorPinned pins the route's one remaining
-// known divergence from the C oracle now that the padding scan clips to the
-// included ranges: the root's HasError flag. Every other measured field now
-// matches the C oracle exactly on this fixture: span, child count, and root
-// kind. See TestIncludedRangesKotlinRootParity in
-// cgo_harness/included_ranges_kotlin_root_parity_cgo_test.go for the
-// C-oracle receipt these pins came from.
-//
-// Before the padding-scan fix, this test pinned a larger defect: the parse
-// stopped with no live GLR stacks and the root dropped the third included
-// range entirely, ending at byte 1986 instead of 3094. That truncation is
-// gone. If the HasError divergence below ever closes too, update this pin
-// from a fresh C-oracle receipt.
+// TestIncludedRangesKotlinRootHasErrorPinned pins the root fields on the
+// included-ranges route against the C-oracle receipt in
+// cgo_harness/included_ranges_kotlin_root_parity_cgo_test.go. With Kotlin
+// certified for included ranges on the core, every measured field—kind, span,
+// child count, and HasError=false—matches the C oracle.
 func TestIncludedRangesKotlinRootHasErrorPinned(t *testing.T) {
 	lang := grammars.KotlinLanguage()
 	if lang == nil {
@@ -212,7 +197,7 @@ func TestIncludedRangesKotlinRootHasErrorPinned(t *testing.T) {
 	if root.IsError() {
 		t.Error("included-ranges root is an ERROR node")
 	}
-	if !root.HasError() {
-		t.Error("included-ranges root reports no error; the pinned value is true while the C oracle reports false — refresh this pin from a fresh C-oracle receipt if this ever flips")
+	if root.HasError() {
+		t.Error("included-ranges root reports an error; want false (matches the C oracle)")
 	}
 }
