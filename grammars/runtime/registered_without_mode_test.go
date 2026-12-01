@@ -76,6 +76,11 @@ func TestScannersRegisteredWithoutAModeBindThroughTheCore(t *testing.T) {
 		{"foam", FoamExternalScanner{}},
 		{"hack", HackExternalScanner{}},
 		{"properties", PropertiesExternalScanner{}},
+		{"squirrel", SquirrelExternalScanner{}},
+		{"tlaplus", TlaplusExternalScanner{}},
+		{"typst", TypstExternalScanner{}},
+		{"uxntal", UxntalExternalScanner{}},
+		{"wolfram", WolframExternalScanner{}},
 	}, extraRegisteredWithoutModeCases...) {
 		t.Run(c.lang, func(t *testing.T) {
 			checkRegisteredScanner(t, c.lang, c.scanner, false, nil)

@@ -17,5 +17,5 @@ import (
 var templLexExact []byte
 
 func init() {
-	lexexact.Register(lexexact.MustHash("78f20ce45f9a4df12c458aadfbe9a98c80572bb13e0e2d01ffc43060e8d04701"), templLexExact)
+	lexexact.Register(lexexact.MustHash("b13742919bee70f79b72020d1c740d3772c01c2e7a64f202ec49d002b6004bdc"), templLexExact)
 }

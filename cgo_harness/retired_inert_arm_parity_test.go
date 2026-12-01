@@ -20,14 +20,15 @@ import (
 const bitbakeRetiredAddtaskSource = "SUMMARY = \"Test recipe for fetching git submodules\"\nHOMEPAGE = \"http://git.yoctoproject.org/cgit/cgit.cgi/git-submodule-test/\"\nLICENSE = \"MIT\"\nLIC_FILES_CHKSUM = \"file://${COMMON_LICENSE_DIR}/MIT;md5=0835ade698e0bcf8506ecda2f7b4f302\"\n\nINHIBIT_DEFAULT_DEPS = \"1\"\n\n# Note: this is intentionally not the latest version in the original .bb\nSRCREV = \"f280847494763cdcf71197557a81ba7d8a6bce42\"\nPV = \"0.1+git\"\nPR = \"r2\"\n\nSRC_URI = \"gitsm://git.yoctoproject.org/git-submodule-test;branch=master;protocol=https\"\nUPSTREAM_CHECK_COMMITS = \"1\"\nRECIPE_NO_UPDATE_REASON = \"This recipe is used to test devtool upgrade feature\"\n\nEXCLUDE_FROM_WORLD = \"1\"\n\ndo_test_git_as_user() {\n    cd ${S}\n    git status\n    git submodule status\n}\naddtask test_git_as_user after do_unpack\n\nfakeroot do_test_git_as_root() {\n    cd ${S}\n    git status\n    git submodule status\n}\ndo_test_git_as_root[depends] += \"virtual/fakeroot-native:do_populate_sysroot\"\naddtask test_git_as_root after do_unpack"
 
 type retiredInertArmWitness struct {
-	language     string
-	name         string
-	file         string // under testdata/retired_dispatch_arms
-	source       string
-	sourceSHA256 string
-	cDigest      string
-	goDigest     string
-	hasError     bool
+	language      string
+	name          string
+	file          string // under testdata/retired_dispatch_arms
+	source        string
+	sourceSHA256  string
+	cDigest       string
+	goDigest      string
+	hasError      bool
+	certifiedCore bool // default route serves via certified Go core and matches cDigest
 	// divergence is the first difference from locked C. It is nil when the
 	// Go tree matches locked C exactly.
 	divergence *DumpV1Divergence
@@ -65,17 +66,17 @@ func TestRetiredInertArmsLockedCParity(t *testing.T) {
 		{language: "corn", name: "malformed-quoted-path", source: "{\n    'foo.bar' = 42\n", sourceSHA256: "b86b200a916bc043d21c2b9b45f35968db1b88733c789984ae070cde7d56d324", cDigest: "e55d7e35692aa8895adedf98d61b37f5b4d6fbdbc78f5a4106ae2cac94badbdf", goDigest: "e55d7e35692aa8895adedf98d61b37f5b4d6fbdbc78f5a4106ae2cac94badbdf", hasError: true, divergence: nil},
 		{language: "dtd", name: "pe-reference-trigger", source: "<!ELEMENT colspec %ho; EMPTY >", sourceSHA256: "f6903445e1a330ae0fd42b19c43538ea30b0da6261c1fe5ae452fc713597f0c7", cDigest: "5c2393834cf7a941dfc5e0c86dacb344cb122822631b379e21f9bf607544c860", goDigest: "5c2393834cf7a941dfc5e0c86dacb344cb122822631b379e21f9bf607544c860", hasError: true, divergence: nil},
 		{language: "dtd", name: "medium-calstblx", file: "dtd/medium__calstblx.dtd", sourceSHA256: "54c96c2aa55e2a95b4d0f9ac30df90cfdd717fa1c52f6d3547f1cbd3c8ad4b85", cDigest: "6316281505e3891906174c07c691814c0b187d3619aa455fc01174efd2736a3e", goDigest: "6316281505e3891906174c07c691814c0b187d3619aa455fc01174efd2736a3e", hasError: true, divergence: nil},
-		{language: "templ", name: "a0-medium-main", file: "templ/medium__main.templ", sourceSHA256: "4415618a310cc880cb67fcd902bb7e9f82e91b9d0f461349e0cfb5cd0b1fa007", cDigest: "efab90f3a4a75a4deba8c94d67c741dd842a7c8c6708bed3f59e37e0a994a11f", goDigest: "efab90f3a4a75a4deba8c94d67c741dd842a7c8c6708bed3f59e37e0a994a11f", hasError: false, divergence: nil},
-		{language: "templ", name: "a0-medium-template", file: "templ/medium__template.templ", sourceSHA256: "e4a5934ad709206e1c5ca82ab9bc86cd20467df61484357096e6378b5dbb7791", cDigest: "7de9788750436a485bee98ec6200da09d5062700368333fe380562d71f171891", goDigest: "7de9788750436a485bee98ec6200da09d5062700368333fe380562d71f171891", hasError: false, divergence: nil},
-		{language: "templ", name: "a0-small-template", file: "templ/small__template.templ", sourceSHA256: "bdc8798d13311d9f459108d3fad77f291dde4156fe68295671706684b8dd3eb3", cDigest: "cb81fe10587416eae568216d16d2f7258bda32d00136030d8a4fcd2198e12594", goDigest: "cb81fe10587416eae568216d16d2f7258bda32d00136030d8a4fcd2198e12594", hasError: false, divergence: nil},
-		{language: "templ", name: "clean-component-import", source: "package p\n\n@templ.JSONScript(\"scriptData\", scriptData)\n", sourceSHA256: "54d6f6d873afb7b4155c87b08e3c70dedede40dfec36a0fc583d7129cbafc2e0", cDigest: "be90e19cd2f34f20303a530e3af710dae87e72d681d336aadcf7e5b605050cb6", goDigest: "93a6867460ccc0f0ce787d49d6a622d2bfa4839f5226a6ef197fb40623de22a9", hasError: true, divergence: &DumpV1Divergence{Path: "/source_file/ERROR[1]", Category: "shape", GoValue: "children=5", CValue: "children=7"}},
-		{language: "templ", name: "malformed-dangling-quote", source: "package p\n\n<div title=\" >\n", sourceSHA256: "d5f89458e03f1f63c9b42ab2a7b76ddd3d4c7117b4b8c9b579374e631cd5cafc", cDigest: "6d468842ea01aeb519c3e7cf49e000862800c3b5324e4b2a6429616788c4cd42", goDigest: "7521467f2167c771e8d7ab1e66ad47f7e1bc0ecda761f64d8ce10e059b7f64e0", hasError: true, divergence: &DumpV1Divergence{Path: "/source_file", Category: "shape", GoValue: "children=4", CValue: "children=2"}},
-		{language: "wolfram", name: "a0-large-EvaluationUtilities", file: "wolfram/large__EvaluationUtilities.wl", sourceSHA256: "e03c8588214ce3a0a5ba48d1f1335276c1826356052c33df1f3184a6d6303a53", cDigest: "44bd3aae9d0f0134a0728842d5a163e6fb1313baed36f6909667e44653a60346", goDigest: "f232ec30026f0881cc0787e0105deec717cecfc31a87093bc968455332e232fe", hasError: true, divergence: &DumpV1Divergence{Path: "/source_file", Category: "type", GoValue: "source_file", CValue: "ERROR"}},
-		{language: "wolfram", name: "a0-medium-OutputHandlingUtilities", file: "wolfram/medium__OutputHandlingUtilities.wl", sourceSHA256: "45a6287c3c8ad5f4f37298d4915d1bfb29e6e91ee0eccde1c842efb7c90e3dec", cDigest: "ba8e1803d5dc2f1ab722053029293532f3d2f179a3747046e05cf7def0190e75", goDigest: "11415133ba815f3f9192be0c105345ff3c9ef130e4e0c6dfbb116803454eaac0", hasError: true, divergence: &DumpV1Divergence{Path: "/source_file", Category: "type", GoValue: "source_file", CValue: "ERROR"}},
-		{language: "wolfram", name: "a0-small-PacletInfo", file: "wolfram/small__PacletInfo.m", sourceSHA256: "55be9b6143e5dd68ddb433bb9c95c0388a505b65c452fb6036e064d537e3f602", cDigest: "8e9966945e16f3a6fa173cc41ed6a171821f4a196bb4198057786ba4edbd464d", goDigest: "8e9966945e16f3a6fa173cc41ed6a171821f4a196bb4198057786ba4edbd464d", hasError: true, divergence: nil},
-		{language: "wolfram", name: "split-infix", source: "a + b\n", sourceSHA256: "2ff5f5b73b79baf991a11cf00ca251c8c436a9e4c768b907cd6c589211a87dec", cDigest: "f55efd4d7590d69c7a0cf938c4276db5a91c67fe864951e58fd6e222bb9dc3e8", goDigest: "f55efd4d7590d69c7a0cf938c4276db5a91c67fe864951e58fd6e222bb9dc3e8", hasError: false, divergence: nil},
-		{language: "wolfram", name: "plain-symbol", source: "a\n", sourceSHA256: "87428fc522803d31065e7bce3cf03fe475096631e5e07bbd7a0fde60c4cf25c7", cDigest: "d417ec327539473cae7cc3baffce13f6391e31563ee60835f2f289baf5c1dcba", goDigest: "d417ec327539473cae7cc3baffce13f6391e31563ee60835f2f289baf5c1dcba", hasError: false, divergence: nil},
-		{language: "wolfram", name: "malformed", source: "a +\n", sourceSHA256: "0743fffb28bab9c8a803d05f63061f6e9578b01cdcac165608c71392395fd5af", cDigest: "0239eda45e2781be67dce8d9a1cf61168e8b41e46c67f5d2be17795830b9c99a", goDigest: "647d0ecc7542b5eeab97d968c582b031258772a0d694f654a2662a88bdf96c3e", hasError: true, divergence: &DumpV1Divergence{Path: "/source_file", Category: "shape", GoValue: "children=2", CValue: "children=1"}},
+		{language: "templ", name: "a0-medium-main", file: "templ/medium__main.templ", sourceSHA256: "4415618a310cc880cb67fcd902bb7e9f82e91b9d0f461349e0cfb5cd0b1fa007", cDigest: "efab90f3a4a75a4deba8c94d67c741dd842a7c8c6708bed3f59e37e0a994a11f", goDigest: "efab90f3a4a75a4deba8c94d67c741dd842a7c8c6708bed3f59e37e0a994a11f", hasError: false, certifiedCore: true, divergence: nil},
+		{language: "templ", name: "a0-medium-template", file: "templ/medium__template.templ", sourceSHA256: "e4a5934ad709206e1c5ca82ab9bc86cd20467df61484357096e6378b5dbb7791", cDigest: "7de9788750436a485bee98ec6200da09d5062700368333fe380562d71f171891", goDigest: "7de9788750436a485bee98ec6200da09d5062700368333fe380562d71f171891", hasError: false, certifiedCore: true, divergence: nil},
+		{language: "templ", name: "a0-small-template", file: "templ/small__template.templ", sourceSHA256: "bdc8798d13311d9f459108d3fad77f291dde4156fe68295671706684b8dd3eb3", cDigest: "cb81fe10587416eae568216d16d2f7258bda32d00136030d8a4fcd2198e12594", goDigest: "cb81fe10587416eae568216d16d2f7258bda32d00136030d8a4fcd2198e12594", hasError: false, certifiedCore: true, divergence: nil},
+		{language: "templ", name: "clean-component-import", source: "package p\n\n@templ.JSONScript(\"scriptData\", scriptData)\n", sourceSHA256: "54d6f6d873afb7b4155c87b08e3c70dedede40dfec36a0fc583d7129cbafc2e0", cDigest: "be90e19cd2f34f20303a530e3af710dae87e72d681d336aadcf7e5b605050cb6", goDigest: "93a6867460ccc0f0ce787d49d6a622d2bfa4839f5226a6ef197fb40623de22a9", hasError: true, certifiedCore: true, divergence: &DumpV1Divergence{Path: "/source_file/ERROR[1]", Category: "shape", GoValue: "children=5", CValue: "children=7"}},
+		{language: "templ", name: "malformed-dangling-quote", source: "package p\n\n<div title=\" >\n", sourceSHA256: "d5f89458e03f1f63c9b42ab2a7b76ddd3d4c7117b4b8c9b579374e631cd5cafc", cDigest: "6d468842ea01aeb519c3e7cf49e000862800c3b5324e4b2a6429616788c4cd42", goDigest: "7521467f2167c771e8d7ab1e66ad47f7e1bc0ecda761f64d8ce10e059b7f64e0", hasError: true, certifiedCore: true, divergence: &DumpV1Divergence{Path: "/source_file", Category: "shape", GoValue: "children=4", CValue: "children=2"}},
+		{language: "wolfram", name: "a0-large-EvaluationUtilities", file: "wolfram/large__EvaluationUtilities.wl", sourceSHA256: "e03c8588214ce3a0a5ba48d1f1335276c1826356052c33df1f3184a6d6303a53", cDigest: "44bd3aae9d0f0134a0728842d5a163e6fb1313baed36f6909667e44653a60346", goDigest: "b24b799187a9d31a59af3c747dac7eb4a80efeeb38885c635c126279a8cb8e3c", hasError: true, certifiedCore: true, divergence: &DumpV1Divergence{Path: "/source_file", Category: "type", GoValue: "source_file", CValue: "ERROR"}},
+		{language: "wolfram", name: "a0-medium-OutputHandlingUtilities", file: "wolfram/medium__OutputHandlingUtilities.wl", sourceSHA256: "45a6287c3c8ad5f4f37298d4915d1bfb29e6e91ee0eccde1c842efb7c90e3dec", cDigest: "ba8e1803d5dc2f1ab722053029293532f3d2f179a3747046e05cf7def0190e75", goDigest: "f0c618573f7a3dbc2c05351b33c1622df15de35bd3f23ca61a434d836645f95f", hasError: true, certifiedCore: true, divergence: &DumpV1Divergence{Path: "/source_file", Category: "type", GoValue: "source_file", CValue: "ERROR"}},
+		{language: "wolfram", name: "a0-small-PacletInfo", file: "wolfram/small__PacletInfo.m", sourceSHA256: "55be9b6143e5dd68ddb433bb9c95c0388a505b65c452fb6036e064d537e3f602", cDigest: "8e9966945e16f3a6fa173cc41ed6a171821f4a196bb4198057786ba4edbd464d", goDigest: "8e9966945e16f3a6fa173cc41ed6a171821f4a196bb4198057786ba4edbd464d", hasError: true, certifiedCore: true, divergence: nil},
+		{language: "wolfram", name: "split-infix", source: "a + b\n", sourceSHA256: "2ff5f5b73b79baf991a11cf00ca251c8c436a9e4c768b907cd6c589211a87dec", cDigest: "f55efd4d7590d69c7a0cf938c4276db5a91c67fe864951e58fd6e222bb9dc3e8", goDigest: "f55efd4d7590d69c7a0cf938c4276db5a91c67fe864951e58fd6e222bb9dc3e8", hasError: false, certifiedCore: true, divergence: nil},
+		{language: "wolfram", name: "plain-symbol", source: "a\n", sourceSHA256: "87428fc522803d31065e7bce3cf03fe475096631e5e07bbd7a0fde60c4cf25c7", cDigest: "d417ec327539473cae7cc3baffce13f6391e31563ee60835f2f289baf5c1dcba", goDigest: "d417ec327539473cae7cc3baffce13f6391e31563ee60835f2f289baf5c1dcba", hasError: false, certifiedCore: true, divergence: nil},
+		{language: "wolfram", name: "malformed", source: "a +\n", sourceSHA256: "0743fffb28bab9c8a803d05f63061f6e9578b01cdcac165608c71392395fd5af", cDigest: "0239eda45e2781be67dce8d9a1cf61168e8b41e46c67f5d2be17795830b9c99a", goDigest: "647d0ecc7542b5eeab97d968c582b031258772a0d694f654a2662a88bdf96c3e", hasError: true, certifiedCore: true, divergence: &DumpV1Divergence{Path: "/source_file", Category: "shape", GoValue: "children=2", CValue: "children=1"}},
 	}
 	for _, witness := range witnesses {
 		witness := witness
@@ -155,6 +156,26 @@ func TestRetiredInertArmsLockedCParity(t *testing.T) {
 					if err := firstLockedCTreeFlagDivergence(tree.RootNode(), language, cTree.RootNode(), "/"+tree.RootNode().Type(language)); err != nil {
 						t.Fatalf("%s tree flags differ from locked C: %v", route.route, err)
 					}
+				}
+			}
+			if witness.certifiedCore {
+				coreTree, err := gotreesitter.NewParser(language).Parse(source)
+				if err != nil {
+					t.Fatalf("default core parse: %v", err)
+				}
+				t.Cleanup(coreTree.Release)
+				coreInsp, err := benchfixtures.InspectGoTree(coreTree.RootNode(), language)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if diff := FirstDivergenceDumpV1(coreTree.RootNode(), language, cTree.RootNode()); diff != nil || coreInsp.SHA256 != witness.cDigest {
+					t.Fatalf("default core digest=%s divergence=%+v, want locked C %s", coreInsp.SHA256, diff, witness.cDigest)
+				}
+				if rewritten := coreTree.ParseRuntime().NormalizationNodesRewritten; rewritten != 0 {
+					t.Fatalf("default core route rewrote %d nodes", rewritten)
+				}
+				if err := firstLockedCTreeFlagDivergence(coreTree.RootNode(), language, cTree.RootNode(), "/"+coreTree.RootNode().Type(language)); err != nil {
+					t.Fatalf("default core tree flags differ from locked C: %v", err)
 				}
 			}
 			t.Logf("source_bytes=%d go_digest=%s c_digest=%s exact=%t", len(source), witness.goDigest, witness.cDigest, witness.divergence == nil)

@@ -4,9 +4,9 @@ package grammarruntime
 
 import (
 	"encoding/binary"
-	"unicode"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 // ---------------------------------------------------------------------------
@@ -107,6 +107,15 @@ var tlaExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(tlaExternalScannerSpec)
+	// Checked against the pinned C scanner (cgo_harness scandiff); no mode.
+	scanmode.RegisterScanner(TlaplusExternalScanner{}, (*tlaNestedScanner)(nil), false, func(v any) (any, []byte, bool) {
+		s := v.(TlaplusExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(TlaplusExternalScanner), right.(TlaplusExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
 // ---------------------------------------------------------------------------
@@ -425,17 +434,26 @@ func (s *tlaScanner) serialize() []byte {
 	return buf
 }
 
+// deserialize ports scanner_deserialize (C/src/scanner.c:1016-1061) with bounds
+// checks so truncated or malformed buffers reset cleanly instead of panicking.
 func (s *tlaScanner) deserialize(data []byte) {
 	s.reset()
 	if len(data) == 0 {
 		return
 	}
+	if len(data) < 2 {
+		return
+	}
 
 	offset := 0
 
-	jlistDepth := int16(binary.LittleEndian.Uint16(data[offset:]))
+	jlistDepth := int(int16(binary.LittleEndian.Uint16(data[offset:])))
 	offset += 2
-	for i := int16(0); i < jlistDepth; i++ {
+	if jlistDepth < 0 || offset+jlistDepth*3+2 > len(data) {
+		s.reset()
+		return
+	}
+	for i := 0; i < jlistDepth; i++ {
 		jt := tlaJunctType(data[offset])
 		offset++
 		ac := int16(binary.LittleEndian.Uint16(data[offset:]))
@@ -443,9 +461,13 @@ func (s *tlaScanner) deserialize(data []byte) {
 		s.jlists = append(s.jlists, tlaJunctList{jType: jt, alignmentColumn: ac})
 	}
 
-	proofDepth := int16(binary.LittleEndian.Uint16(data[offset:]))
+	proofDepth := int(int16(binary.LittleEndian.Uint16(data[offset:])))
 	offset += 2
-	for i := int16(0); i < proofDepth; i++ {
+	if proofDepth < 0 || offset+proofDepth*4+5 > len(data) {
+		s.reset()
+		return
+	}
+	for i := 0; i < proofDepth; i++ {
 		level := int32(binary.LittleEndian.Uint32(data[offset:]))
 		offset += 4
 		s.proofs = append(s.proofs, level)
@@ -487,16 +509,29 @@ func (s *tlaScanner) getCurrentProofLevel() int32 {
 // Helper: check if a codepoint is an identifier character
 // ---------------------------------------------------------------------------
 
+// C-locale character helpers matching C/src/scanner.c:127,203,204,415,468,750,767,1131.
+func tlaIsSpace(r rune) bool {
+	return r == ' ' || (r >= '\t' && r <= '\r')
+}
+
+func tlaIsDigit(r rune) bool {
+	return r >= '0' && r <= '9'
+}
+
+func tlaIsAlnum(r rune) bool {
+	return (r >= '0' && r <= '9') || (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z')
+}
+
 func tlaIsIdentifierChar(r rune) bool {
-	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'
+	return tlaIsAlnum(r) || r == '_'
 }
 
 // ---------------------------------------------------------------------------
-// Helper: check if the lexer has more input
+// Helper: check if the lexer has more input (C/src/scanner.c:114-116)
 // ---------------------------------------------------------------------------
 
 func tlaHasNext(lexer *gotreesitter.ExternalLexer) bool {
-	return lexer.Lookahead() != 0
+	return !lexer.EOF()
 }
 
 // ---------------------------------------------------------------------------
@@ -569,12 +604,12 @@ func tlaScanExtramodularText(
 				lexer.Advance(false) // consume EOF position (noop, mirrors C ADVANCE)
 				continue
 			}
-			if unicode.IsSpace(lexer.Lookahead()) && !hasConsumedAny {
+			if tlaIsSpace(lexer.Lookahead()) && !hasConsumedAny {
 				lexer.Advance(true) // SKIP
 				state = emtConsume
 				continue
 			}
-			if unicode.IsSpace(lexer.Lookahead()) && hasConsumedAny {
+			if tlaIsSpace(lexer.Lookahead()) && hasConsumedAny {
 				tlaAdvance(lexer) // ADVANCE
 				state = emtConsume
 				continue
@@ -752,7 +787,7 @@ func tlaLexLookahead(
 	for {
 		switch state {
 		case lsConsumeLeadingSpace:
-			if unicode.IsSpace(lexer.Lookahead()) {
+			if tlaIsSpace(lexer.Lookahead()) {
 				lexer.Advance(true) // SKIP
 				state = lsConsumeLeadingSpace
 				continue
@@ -907,7 +942,7 @@ func tlaLexLookahead(
 		case lsLT:
 			b := byte(lexer.Lookahead() & 0x7F)
 			proofStepIDLevel = append(proofStepIDLevel, b)
-			if unicode.IsDigit(lexer.Lookahead()) {
+			if tlaIsDigit(lexer.Lookahead()) {
 				tlaAdvance(lexer)
 				state = lsProofLevelNumber
 				continue
@@ -1543,7 +1578,7 @@ func tlaLexLookahead(
 		// ---- Proof step ID states ----
 
 		case lsProofLevelNumber:
-			if unicode.IsDigit(lexer.Lookahead()) {
+			if tlaIsDigit(lexer.Lookahead()) {
 				proofStepIDLevel = append(proofStepIDLevel, byte(lexer.Lookahead()&0x7F))
 				tlaAdvance(lexer)
 				state = lsProofLevelNumber
@@ -1581,7 +1616,7 @@ func tlaLexLookahead(
 		case lsProofName:
 			resultLexeme = tlaLexProofStepID
 			la := lexer.Lookahead()
-			if unicode.IsLetter(la) || unicode.IsDigit(la) {
+			if tlaIsAlnum(la) {
 				tlaAdvance(lexer)
 				state = lsProofName
 				continue
@@ -1649,7 +1684,7 @@ func (s *tlaScanner) emitDedent(lexer *gotreesitter.ExternalLexer) bool {
 // char after a junct token is , or ), indicating it is a higher-level
 // parameter rather than a jlist start.
 func tlaIsJunctTokenHigherLevelOpParameter(lexer *gotreesitter.ExternalLexer) bool {
-	for unicode.IsSpace(lexer.Lookahead()) && tlaHasNext(lexer) {
+	for tlaIsSpace(lexer.Lookahead()) && tlaHasNext(lexer) {
 		lexer.Advance(true)
 	}
 	return lexer.Lookahead() == ',' || lexer.Lookahead() == ')'
@@ -1955,6 +1990,8 @@ func (ns *tlaNestedScanner) serialize() []byte {
 	return buf
 }
 
+// deserialize ports nested_scanner_deserialize (C/src/scanner.c:1888-1934) with
+// bounds checks so truncated or malformed buffers reset cleanly instead of panicking.
 func (ns *tlaNestedScanner) deserialize(data []byte) {
 	ns.enclosingContexts = nil
 	ns.currentContext.reset()
@@ -1962,31 +1999,43 @@ func (ns *tlaNestedScanner) deserialize(data []byte) {
 	if len(data) == 0 {
 		return
 	}
+	if len(data) < 2 {
+		return
+	}
 
 	offset := 0
 
-	contextDepth := int16(binary.LittleEndian.Uint16(data[offset:]))
+	contextDepth := int(int16(binary.LittleEndian.Uint16(data[offset:])))
 	offset += 2
+	if contextDepth < 1 || offset+contextDepth*4 > len(data) {
+		return
+	}
 
 	// Read N context sizes
 	contextSizes := make([]uint32, contextDepth)
-	for i := int16(0); i < contextDepth; i++ {
-		contextSizes[i] = binary.LittleEndian.Uint32(data[offset:])
+	var totalBytes uint64
+	for i := 0; i < contextDepth; i++ {
+		sz := binary.LittleEndian.Uint32(data[offset:])
+		contextSizes[i] = sz
+		totalBytes += uint64(sz)
 		offset += 4
+	}
+	if totalBytes > uint64(len(data)-offset) {
+		return
 	}
 
 	// Deserialize N-1 enclosing contexts (stored as raw bytes)
-	for i := int16(0); i < contextDepth-1; i++ {
-		sz := contextSizes[i]
+	for i := 0; i < contextDepth-1; i++ {
+		sz := int(contextSizes[i])
 		ctx := make([]byte, sz)
-		copy(ctx, data[offset:offset+int(sz)])
-		offset += int(sz)
+		copy(ctx, data[offset:offset+sz])
+		offset += sz
 		ns.enclosingContexts = append(ns.enclosingContexts, ctx)
 	}
 
 	// Deserialize current context
-	sz := contextSizes[contextDepth-1]
-	ns.currentContext.deserialize(data[offset : offset+int(sz)])
+	sz := int(contextSizes[contextDepth-1])
+	ns.currentContext.deserialize(data[offset : offset+sz])
 }
 
 func (ns *tlaNestedScanner) scan(

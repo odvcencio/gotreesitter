@@ -3,9 +3,11 @@
 package grammarruntime
 
 import (
-	"unicode"
+	"encoding/binary"
+	"unsafe"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 // External token indexes for the Typst grammar.
@@ -192,6 +194,15 @@ var typstExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(typstExternalScannerSpec)
+	// Checked against the pinned C scanner (cgo_harness scandiff); no mode.
+	scanmode.RegisterScanner(TypstExternalScanner{}, (*typstScannerState)(nil), false, func(v any) (any, []byte, bool) {
+		s := v.(TypstExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(TypstExternalScanner), right.(TypstExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
 // Container types for the Typst scanner's container stack.
@@ -263,8 +274,8 @@ func (s *typstScannerState) containerPop() {
 
 func (s *typstScannerState) termination(lexer *gotreesitter.ExternalLexer, valid []bool, at int) int {
 	if len(s.containers) == at {
-		// no container
-		if lexer.Lookahead() == 0 {
+		// no container (C/src/scanner.c:245-248)
+		if lexer.EOF() {
 			return typstTermExclusive
 		}
 		return typstTermNone
@@ -283,7 +294,7 @@ func (s *typstScannerState) termination(lexer *gotreesitter.ExternalLexer, valid
 
 	switch container {
 	case typstContainerBracket:
-		if lexer.Lookahead() == 0 {
+		if lexer.EOF() {
 			return typstTermExclusive
 		}
 		if lexer.Lookahead() == ']' {
@@ -319,7 +330,7 @@ func (s *typstScannerState) termination(lexer *gotreesitter.ExternalLexer, valid
 		if typstIsLB(lexer.Lookahead()) {
 			return typstTermExclusive
 		}
-		if lexer.Lookahead() == 0 {
+		if lexer.EOF() {
 			return typstTermExclusive
 		}
 		if len(s.containers) > 1+at {
@@ -347,7 +358,7 @@ func (s *typstScannerState) termination(lexer *gotreesitter.ExternalLexer, valid
 		if len(s.containers) > 1 && s.termination(lexer, valid, at+1) != typstTermNone {
 			return typstTermExclusive
 		}
-		if lexer.Lookahead() == 0 {
+		if lexer.EOF() {
 			return typstTermExclusive
 		}
 		if lexer.Lookahead() == ']' {
@@ -395,28 +406,29 @@ func (s TypstExternalScanner) symbolTable() *[typstTokenCount]gotreesitter.Symbo
 	return &s.symbols
 }
 
+const typstSizeTBytes = int(unsafe.Sizeof(uintptr(0)))
+
+// Create returns the initial Typst scanner state with baseline indent 0
+// (matching C/src/scanner.c:383 after empty deserialize, needed by the legacy
+// engine which starts directly from Create without calling Deserialize(nil)).
 func (TypstExternalScanner) Create() any {
 	return &typstScannerState{indentation: []uint32{0}}
 }
 
 func (TypstExternalScanner) Destroy(payload any) {}
 
+// Serialize ports tree_sitter_typst_external_scanner_serialize (C/src/scanner.c:345-358)
+// and vec_u32_serialize (C/src/scanner.c:179-189) using native size_t length prefixes.
 func (TypstExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*typstScannerState)
-	written := 0
-
-	// Serialize indentation vec: 8 bytes for length, then 4 bytes per entry
-	n := typstSerializeVecU32(s.indentation, buf[written:])
-	written += n
-
-	// Serialize containers vec
-	n = typstSerializeVecU32(s.containers, buf[written:])
-	written += n
-
-	// Serialize scalar fields (4 bytes)
-	if written+4 > len(buf) {
-		return written
+	need := 2*typstSizeTBytes + (len(s.indentation)+len(s.containers))*4 + 4
+	if need > len(buf) {
+		return 0
 	}
+	written := 0
+	written += typstSerializeVecU32(s.indentation, buf[written:])
+	written += typstSerializeVecU32(s.containers, buf[written:])
+
 	if s.immediate {
 		buf[written] = 1
 	} else {
@@ -437,6 +449,8 @@ func (TypstExternalScanner) Serialize(payload any, buf []byte) int {
 	return written
 }
 
+// Deserialize ports tree_sitter_typst_external_scanner_deserialize (C/src/scanner.c:360-385)
+// with bounds checks so truncated or malformed buffers reset cleanly instead of panicking.
 func (TypstExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*typstScannerState)
 	s.indentation = s.indentation[:0]
@@ -453,77 +467,76 @@ func (TypstExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 
 	read := 0
-	var n int
-
-	s.indentation, n = typstDeserializeVecU32(buf[read:])
+	indent, n, ok := typstDeserializeVecU32(buf[read:])
+	if !ok {
+		return
+	}
 	read += n
 
-	if read < len(buf) {
-		s.containers, n = typstDeserializeVecU32(buf[read:])
-		read += n
+	containers, n, ok := typstDeserializeVecU32(buf[read:])
+	if !ok {
+		return
 	}
+	read += n
 
-	if read+4 <= len(buf) {
-		s.immediate = buf[read] != 0
-		read++
-		s.headingLevel = buf[read]
-		read++
-		s.lineStart = buf[read] != 0
-		read++
-		s.rawLevel = buf[read]
-		read++
+	if read+4 > len(buf) {
+		return
 	}
+	s.indentation = indent
+	s.containers = containers
+	s.immediate = buf[read] != 0
+	read++
+	s.headingLevel = buf[read]
+	read++
+	s.lineStart = buf[read] != 0
+	read++
+	s.rawLevel = buf[read]
 }
 
-// typstSerializeVecU32 writes a vec<u32> to buf using the same format as the C scanner:
-// size_t (8 bytes on 64-bit, but we use a fixed 8-byte size_t for compat) followed by
-// len * 4 bytes of uint32 data.
-//
-// Actually the C scanner uses memcpy of size_t which is platform-dependent.
-// For our Go implementation we use a simpler format: 4-byte length + data.
+// typstSerializeVecU32 ports vec_u32_serialize (C/src/scanner.c:179-189).
 func typstSerializeVecU32(vec []uint32, buf []byte) int {
-	// We need at least 4 bytes for the length.
-	if len(buf) < 4 {
+	if len(buf) < typstSizeTBytes {
 		return 0
 	}
-	l := uint32(len(vec))
-	buf[0] = byte(l)
-	buf[1] = byte(l >> 8)
-	buf[2] = byte(l >> 16)
-	buf[3] = byte(l >> 24)
-	written := 4
+	if typstSizeTBytes == 8 {
+		binary.NativeEndian.PutUint64(buf[:8], uint64(len(vec)))
+	} else {
+		binary.NativeEndian.PutUint32(buf[:4], uint32(len(vec)))
+	}
+	written := typstSizeTBytes
 
-	for i := 0; i < int(l); i++ {
+	for _, v := range vec {
 		if written+4 > len(buf) {
 			break
 		}
-		v := vec[i]
-		buf[written] = byte(v)
-		buf[written+1] = byte(v >> 8)
-		buf[written+2] = byte(v >> 16)
-		buf[written+3] = byte(v >> 24)
+		binary.NativeEndian.PutUint32(buf[written:written+4], v)
 		written += 4
 	}
 	return written
 }
 
-func typstDeserializeVecU32(buf []byte) ([]uint32, int) {
-	if len(buf) < 4 {
-		return nil, 0
+// typstDeserializeVecU32 ports vec_u32_deserialize (C/src/scanner.c:190-205)
+// with bounds checking.
+func typstDeserializeVecU32(buf []byte) ([]uint32, int, bool) {
+	if len(buf) < typstSizeTBytes {
+		return nil, 0, false
 	}
-	l := uint32(buf[0]) | uint32(buf[1])<<8 | uint32(buf[2])<<16 | uint32(buf[3])<<24
-	read := 4
-
-	vec := make([]uint32, 0, l)
-	for i := uint32(0); i < l; i++ {
-		if read+4 > len(buf) {
-			break
-		}
-		v := uint32(buf[read]) | uint32(buf[read+1])<<8 | uint32(buf[read+2])<<16 | uint32(buf[read+3])<<24
-		vec = append(vec, v)
+	var l uint64
+	if typstSizeTBytes == 8 {
+		l = binary.NativeEndian.Uint64(buf[:8])
+	} else {
+		l = uint64(binary.NativeEndian.Uint32(buf[:4]))
+	}
+	read := typstSizeTBytes
+	if l > uint64(len(buf)-read)/4 {
+		return nil, 0, false
+	}
+	vec := make([]uint32, int(l))
+	for i := range vec {
+		vec[i] = binary.NativeEndian.Uint32(buf[read : read+4])
 		read += 4
 	}
-	return vec, read
+	return vec, read, true
 }
 
 // ---------------------------------------------------------------------------
@@ -548,26 +561,19 @@ func typstIsLB(c rune) bool {
 		c == 0x85 || c == 0x2028 || c == 0x2029
 }
 
-// typstIsIDStart approximates XID_Start. Uses Go's unicode.IsLetter which
-// covers the vast majority of XID_Start code points.
+// typstIsIDStart ports is_id_start (C/src/scanner.c:135, src/unicode.h).
 func typstIsIDStart(c rune) bool {
-	return unicode.IsLetter(c)
+	return typstUnicodeClass(typstUCDXIDStart, c)
 }
 
-// typstIsIDContinue approximates XID_Continue.
+// typstIsIDContinue ports is_id_continue (C/src/scanner.c:136, src/unicode.h).
 func typstIsIDContinue(c rune) bool {
-	return unicode.IsLetter(c) || unicode.IsDigit(c) ||
-		unicode.Is(unicode.Mn, c) || // Nonspacing_Mark
-		unicode.Is(unicode.Mc, c) || // Spacing_Mark
-		unicode.Is(unicode.Pc, c) || // Connector_Punctuation (includes _)
-		c == 0xB7 || c == 0x0387 // middle dot
+	return typstUnicodeClass(typstUCDXIDContinue, c)
 }
 
-// typstIsWordPart approximates the in_word table: "Alphanumeric except Han,
-// Hiragana, Katakana, Hangul". We approximate with IsLetter || IsDigit since
-// the anti-markup check is a heuristic.
+// typstIsWordPart ports is_word_part (C/src/scanner.c:137, src/unicode.h).
 func typstIsWordPart(c rune) bool {
-	return unicode.IsLetter(c) || unicode.IsDigit(c)
+	return typstUnicodeClass(typstUCDInWord, c)
 }
 
 // ---------------------------------------------------------------------------
@@ -591,9 +597,9 @@ func typstParseComment(s *typstScannerState, lexer *gotreesitter.ExternalLexer, 
 	lexer.Advance(false)
 
 	if lexer.Lookahead() == '/' {
-		// Line comment
+		// Line comment (C/src/scanner.c:390-397)
 		lexer.Advance(false)
-		for lexer.Lookahead() != 0 && !typstIsLB(lexer.Lookahead()) {
+		for !lexer.EOF() && !typstIsLB(lexer.Lookahead()) {
 			lexer.Advance(false)
 		}
 		s.immediate = false
@@ -603,10 +609,10 @@ func typstParseComment(s *typstScannerState, lexer *gotreesitter.ExternalLexer, 
 	}
 
 	if lexer.Lookahead() == '*' {
-		// Block comment (nestable)
+		// Block comment (nestable, C/src/scanner.c:398-420)
 		lexer.Advance(false)
 		level := 0
-		for lexer.Lookahead() != 0 {
+		for !lexer.EOF() {
 			if lexer.Lookahead() == '*' {
 				lexer.Advance(false)
 				if lexer.Lookahead() == '/' {
@@ -715,9 +721,9 @@ func (sc TypstExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 		return true
 	}
 
-	// RAW_SPAN_BLOB
+	// RAW_SPAN_BLOB (C/src/scanner.c:488-493)
 	if typstValid(validSymbols, typstTokRawSpanBlob) {
-		for lexer.Lookahead() != '`' && lexer.Lookahead() != 0 {
+		for lexer.Lookahead() != '`' && !lexer.EOF() {
 			lexer.Advance(false)
 		}
 		lexer.MarkEnd()
@@ -758,9 +764,9 @@ func (sc TypstExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 		return true
 	}
 
-	// RAW_BLCK_BLOB
+	// RAW_BLCK_BLOB (C/src/scanner.c:518-534)
 	if typstValid(validSymbols, typstTokRawBlckBlob) {
-		for lexer.Lookahead() != 0 {
+		for !lexer.EOF() {
 			level := uint8(0)
 			for lexer.Lookahead() == '`' {
 				lexer.Advance(false)
@@ -852,9 +858,9 @@ func (sc TypstExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 		}
 	}
 
-	// STRING_BLOB (must be before SPACE and COMMENT)
+	// STRING_BLOB (must be before SPACE and COMMENT, C/src/scanner.c:612-617)
 	if typstValid(validSymbols, typstTokStringBlob) {
-		if lexer.Lookahead() != 0 && lexer.Lookahead() != '\\' && lexer.Lookahead() != '"' {
+		if !lexer.EOF() && lexer.Lookahead() != '\\' && lexer.Lookahead() != '"' {
 			lexer.Advance(false)
 			lexer.MarkEnd()
 			lexer.SetResultSymbol(syms[typstTokStringBlob])
@@ -992,18 +998,18 @@ func (sc TypstExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 		}
 	}
 
-	// LINE_START_CHECK
+	// LINE_START_CHECK (C/src/scanner.c:731-768)
 	if typstValid(validSymbols, typstTokLineStartCheck) {
 		if lexer.Lookahead() == '=' {
 			for lexer.Lookahead() == '=' {
 				lexer.Advance(false)
 			}
-			if typstIsSP(lexer.Lookahead()) || typstIsLB(lexer.Lookahead()) || lexer.Lookahead() == 0 {
+			if typstIsSP(lexer.Lookahead()) || typstIsLB(lexer.Lookahead()) || lexer.EOF() {
 				s.lineStart = true
 			}
 		} else if lexer.Lookahead() == '-' || lexer.Lookahead() == '+' {
 			lexer.Advance(false)
-			if typstIsSP(lexer.Lookahead()) || typstIsLB(lexer.Lookahead()) || lexer.Lookahead() == 0 {
+			if typstIsSP(lexer.Lookahead()) || typstIsLB(lexer.Lookahead()) || lexer.EOF() {
 				s.lineStart = true
 			}
 		} else if lexer.Lookahead() >= '0' && lexer.Lookahead() <= '9' {
@@ -1012,7 +1018,7 @@ func (sc TypstExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 			}
 			if lexer.Lookahead() == '.' {
 				lexer.Advance(false)
-				if typstIsSP(lexer.Lookahead()) || typstIsLB(lexer.Lookahead()) || lexer.Lookahead() == 0 {
+				if typstIsSP(lexer.Lookahead()) || typstIsLB(lexer.Lookahead()) || lexer.EOF() {
 					s.lineStart = true
 				}
 			}
@@ -1131,7 +1137,7 @@ func (sc TypstExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 			lexer.Advance(false)
 			count++
 		}
-		if typstIsSP(lexer.Lookahead()) || typstIsLB(lexer.Lookahead()) || lexer.Lookahead() == 0 {
+		if typstIsSP(lexer.Lookahead()) || typstIsLB(lexer.Lookahead()) || lexer.EOF() {
 			// Check if we need to terminate a section first.
 			if len(s.containers) > 0 && s.containerAt(0) >= typstContainerSection {
 				level := int(s.containerAt(0)) - typstContainerSection
@@ -1170,7 +1176,7 @@ func (sc TypstExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 		if lexer.Lookahead() == '-' || lexer.Lookahead() == '+' {
 			column := lexer.Column()
 			lexer.Advance(false)
-			if typstIsSP(lexer.Lookahead()) || typstIsLB(lexer.Lookahead()) || lexer.Lookahead() == 0 {
+			if typstIsSP(lexer.Lookahead()) || typstIsLB(lexer.Lookahead()) || lexer.EOF() {
 				s.lineStart = false
 				s.redent(column)
 				lexer.MarkEnd()
@@ -1187,7 +1193,7 @@ func (sc TypstExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 			}
 			if lexer.Lookahead() == '.' {
 				lexer.Advance(false)
-				if typstIsSP(lexer.Lookahead()) || typstIsLB(lexer.Lookahead()) || lexer.Lookahead() == 0 {
+				if typstIsSP(lexer.Lookahead()) || typstIsLB(lexer.Lookahead()) || lexer.EOF() {
 					s.lineStart = false
 					s.redent(column)
 					lexer.MarkEnd()
@@ -1351,7 +1357,7 @@ func (sc TypstExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 			lexer.SetResultSymbol(syms[typstTokInlinedStmtEnd])
 			return true
 		}
-		if lexer.Lookahead() == 0 || lexer.Lookahead() == ']' {
+		if lexer.EOF() || lexer.Lookahead() == ']' {
 			lexer.SetResultSymbol(syms[typstTokInlinedStmtEnd])
 			return true
 		}

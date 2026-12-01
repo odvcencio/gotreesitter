@@ -3,9 +3,8 @@
 package grammarruntime
 
 import (
-	"unicode"
-
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 // External token indexes for the uxntal grammar.
@@ -47,6 +46,15 @@ var uxntalExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(uxntalExternalScannerSpec)
+	// Checked against the pinned C scanner (cgo_harness scandiff); stateless, no mode.
+	scanmode.RegisterScanner(UxntalExternalScanner{}, nil, false, func(v any) (any, []byte, bool) {
+		s := v.(UxntalExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(UxntalExternalScanner), right.(UxntalExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
 // UxntalExternalScanner handles nestable ( ) Forth-style comments for Uxntal.
@@ -93,10 +101,12 @@ func (UxntalExternalScanner) SupportsIncrementalReuse() bool    { return true }
 func (UxntalExternalScanner) ExternalScannerIsStateless() bool  { return true }
 func (UxntalExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
+// Scan ports tree_sitter_uxntal_external_scanner_scan (C/src/scanner.c:17-59).
 func (sc UxntalExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, _ []bool) bool {
 	syms := sc.symbolTable()
 
-	for unicode.IsSpace(lexer.Lookahead()) {
+	// C/src/scanner.c:19-21 consumes C-locale iswspace with advance(lexer, false).
+	for uxntalIsSpace(lexer.Lookahead()) {
 		lexer.Advance(false)
 	}
 	if lexer.Lookahead() != '(' {
@@ -121,4 +131,9 @@ func (sc UxntalExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLe
 	lexer.MarkEnd()
 	lexer.SetResultSymbol(syms[uxntalTokComment])
 	return true
+}
+
+// uxntalIsSpace mirrors C-locale iswspace (C/src/scanner.c:19).
+func uxntalIsSpace(ch rune) bool {
+	return ch == ' ' || (ch >= '\t' && ch <= '\r')
 }

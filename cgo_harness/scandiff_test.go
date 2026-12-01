@@ -799,6 +799,63 @@ func (r *sdRunner) excusesDeserializeCrash(c *sdCase, cr scandiff.Record) bool {
 		// src/scanner.c:163-172 writes 0 bytes or 3 flag bytes plus delimiter bytes;
 		// src/scanner.c:184 computes unsigned length-3, underflowing when length is 1 or 2.
 		return n < 3
+	case [3]string{"tlaplus", "add40814fda369f6efd989977b2c498aaddde984", "none"}:
+		// src/scanner.c:1837-1879 writes int16 context_depth (>=1), context_depth uint32 sizes,
+		// then each context via scanner_serialize (src/scanner.c:951-986): int16 jlist_depth,
+		// jlist_depth*(1+2) bytes, int16 proof_depth, proof_depth*4 bytes, int32 last_proof_level,
+		// and 1 byte have_seen_proof_keyword.
+		if n < 2 {
+			return true
+		}
+		depth := int(int16(binary.NativeEndian.Uint16(state[:2])))
+		if depth < 1 || 2+4*depth > n {
+			return true
+		}
+		off := 2 + 4*depth
+		for i := 0; i < depth; i++ {
+			sz := binary.NativeEndian.Uint32(state[2+4*i : 2+4*i+4])
+			if uint64(sz) > uint64(n-off) {
+				return true
+			}
+			ctx := state[off : off+int(sz)]
+			off += int(sz)
+			if len(ctx) < 9 {
+				return true
+			}
+			jDepth := int(int16(binary.NativeEndian.Uint16(ctx[:2])))
+			if jDepth < 0 || 2+3*jDepth+2 > len(ctx) {
+				return true
+			}
+			coff := 2 + 3*jDepth
+			pDepth := int(int16(binary.NativeEndian.Uint16(ctx[coff : coff+2])))
+			if pDepth < 0 || coff+2+4*pDepth+5 != len(ctx) {
+				return true
+			}
+		}
+		return off != n
+	case [3]string{"typst", "46cf4ded12ee974a70bf8457263b67ad7ee0379d", "none"}:
+		// src/scanner.c:179-189,345-358 writes two vec_u32 (each native size_t length +
+		// 4*len bytes of uint32), followed by four scalar bytes.
+		szT := int(unsafe.Sizeof(uintptr(0)))
+		if n < 2*szT+4 {
+			return true
+		}
+		readSizeT := func(b []byte) uint64 {
+			if szT == 8 {
+				return binary.NativeEndian.Uint64(b[:8])
+			}
+			return uint64(binary.NativeEndian.Uint32(b[:4]))
+		}
+		indentLen := readSizeT(state[:szT])
+		if indentLen > uint64(n-2*szT-4)/4 {
+			return true
+		}
+		off := szT + int(indentLen)*4
+		contLen := readSizeT(state[off : off+szT])
+		if contLen > uint64(n-off-szT-4)/4 {
+			return true
+		}
+		return off+szT+int(contLen)*4+4 != n
 	default:
 		return false
 	}

@@ -38,7 +38,7 @@ func TestRetiredInertArmRouteReceipts(t *testing.T) {
 		name       string
 		path       string
 		source     string
-		coreDigest string
+		coreDigest string // pinned locked-C digest for grammars certified on the Go core
 	}{
 		{language: "bitbake", name: "a0-small-error", path: "bitbake/small__error.bb"},
 		{language: "bitbake", name: "a0-medium-clang-git", path: "bitbake/medium__clang_git.bb"},
@@ -64,17 +64,32 @@ func TestRetiredInertArmRouteReceipts(t *testing.T) {
 		{language: "corn", name: "malformed-quoted-path", source: "{\n    'foo.bar' = 42\n"},
 		{language: "dtd", name: "parser-produced-pe-reference-trigger", source: "<!ELEMENT colspec %ho; EMPTY >"},
 		{language: "dtd", name: "medium-calstblx", path: "dtd/medium__calstblx.dtd"},
-		{language: "templ", name: "a0-medium-main", path: "templ/medium__main.templ"},
-		{language: "templ", name: "a0-medium-template", path: "templ/medium__template.templ"},
-		{language: "templ", name: "a0-small-template", path: "templ/small__template.templ"},
-		{language: "templ", name: "clean-component-import", source: "package p\n\n@templ.JSONScript(\"scriptData\", scriptData)\n"},
-		{language: "templ", name: "malformed-dangling-quote", source: "package p\n\n<div title=\" >\n"},
-		{language: "wolfram", name: "a0-large-EvaluationUtilities", path: "wolfram/large__EvaluationUtilities.wl"},
-		{language: "wolfram", name: "a0-medium-OutputHandlingUtilities", path: "wolfram/medium__OutputHandlingUtilities.wl"},
-		{language: "wolfram", name: "a0-small-PacletInfo", path: "wolfram/small__PacletInfo.m"},
-		{language: "wolfram", name: "plain-symbol", source: "a\n"},
-		{language: "wolfram", name: "split-infix", source: "a + b\n"},
-		{language: "wolfram", name: "malformed", source: "a +\n"},
+		{language: "templ", name: "a0-medium-main", path: "templ/medium__main.templ", coreDigest: "efab90f3a4a75a4deba8c94d67c741dd842a7c8c6708bed3f59e37e0a994a11f"},
+		{language: "templ", name: "a0-medium-template", path: "templ/medium__template.templ", coreDigest: "7de9788750436a485bee98ec6200da09d5062700368333fe380562d71f171891"},
+		{language: "templ", name: "a0-small-template", path: "templ/small__template.templ", coreDigest: "cb81fe10587416eae568216d16d2f7258bda32d00136030d8a4fcd2198e12594"},
+		{language: "templ", name: "clean-component-import", source: "package p\n\n@templ.JSONScript(\"scriptData\", scriptData)\n", coreDigest: "be90e19cd2f34f20303a530e3af710dae87e72d681d336aadcf7e5b605050cb6"},
+		{language: "templ", name: "malformed-dangling-quote", source: "package p\n\n<div title=\" >\n", coreDigest: "6d468842ea01aeb519c3e7cf49e000862800c3b5324e4b2a6429616788c4cd42"},
+		{language: "wolfram", name: "a0-large-EvaluationUtilities", path: "wolfram/large__EvaluationUtilities.wl", coreDigest: "44bd3aae9d0f0134a0728842d5a163e6fb1313baed36f6909667e44653a60346"},
+		{language: "wolfram", name: "a0-medium-OutputHandlingUtilities", path: "wolfram/medium__OutputHandlingUtilities.wl", coreDigest: "ba8e1803d5dc2f1ab722053029293532f3d2f179a3747046e05cf7def0190e75"},
+		{language: "wolfram", name: "a0-small-PacletInfo", path: "wolfram/small__PacletInfo.m", coreDigest: "8e9966945e16f3a6fa173cc41ed6a171821f4a196bb4198057786ba4edbd464d"},
+		{language: "wolfram", name: "plain-symbol", source: "a\n", coreDigest: "d417ec327539473cae7cc3baffce13f6391e31563ee60835f2f289baf5c1dcba"},
+		{language: "wolfram", name: "split-infix", source: "a + b\n", coreDigest: "f55efd4d7590d69c7a0cf938c4276db5a91c67fe864951e58fd6e222bb9dc3e8"},
+		{language: "wolfram", name: "malformed", source: "a +\n", coreDigest: "0239eda45e2781be67dce8d9a1cf61168e8b41e46c67f5d2be17795830b9c99a"},
+	}
+
+	checkNoRetiredPass := func(t *testing.T, name string, tree *gotreesitter.Tree, dispatchName string) {
+		t.Helper()
+		runtime := tree.ParseRuntime()
+		if runtime.NormalizationNodesRewritten != 0 {
+			t.Fatalf("route %s rewrote %d nodes", name, runtime.NormalizationNodesRewritten)
+		}
+		if runtime.NormalizationPasses != nil {
+			for _, pass := range *runtime.NormalizationPasses {
+				if pass.Name == dispatchName {
+					t.Fatalf("route %s recorded retired pass %s: %+v", name, dispatchName, pass)
+				}
+			}
+		}
 	}
 
 	for _, witness := range witnesses {
@@ -102,30 +117,64 @@ func TestRetiredInertArmRouteReceipts(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			receipts := retiredDispatchRouteReceiptsAllowCompactAndForestFallbackExactSourceWithCoreDigest(t, language, source, witness.coreDigest)
+			if witness.coreDigest != "" {
+				// Certified grammars route through the Go core by default and
+				// match the pinned locked-C tree without any compat pass.
+				routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
+				coreParser := gotreesitter.NewParser(language)
+				coreParser.SetAdmissionCandidateRoute(true)
+				coreTree, err := coreParser.Parse(source)
+				if err != nil {
+					t.Fatalf("core parse failed: %v", err)
+				}
+				t.Cleanup(coreTree.Release)
+				routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
+				if routedAfter != routedBefore+1 || fallbackAfter != fallbackBefore {
+					t.Fatalf("core route counters routed=%d/%d fallback=%d/%d: %s",
+						routedBefore, routedAfter, fallbackBefore, fallbackAfter,
+						gotreesitter.AdmissionCandidateLastFallbackReason())
+				}
+				coreInspection, err := benchfixtures.InspectGoTree(coreTree.RootNode(), language)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if coreInspection.SHA256 != witness.coreDigest {
+					t.Fatalf("route core digest=%s, want locked C %s", coreInspection.SHA256, witness.coreDigest)
+				}
+				checkNoRetiredPass(t, "core", coreTree, dispatchName)
+
+				// Legacy routes (core disabled) still match the raw legacy tree
+				// without any result-compatibility pass.
+				legacyParser := gotreesitter.NewParser(language)
+				legacyParser.SetAdmissionCandidateRoute(false)
+				legacyTree, err := legacyParser.Parse(source)
+				if err != nil {
+					t.Fatalf("legacy parse failed: %v", err)
+				}
+				t.Cleanup(legacyTree.Release)
+				legacyInspection, err := benchfixtures.InspectGoTree(legacyTree.RootNode(), language)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if legacyInspection.SHA256 != rawInspection.SHA256 {
+					t.Fatalf("route legacy digest=%s, want raw %s", legacyInspection.SHA256, rawInspection.SHA256)
+				}
+				checkNoRetiredPass(t, "legacy", legacyTree, dispatchName)
+
+				t.Logf("source_bytes=%d core_digest=%s legacy_digest=%s", len(source), coreInspection.SHA256, rawInspection.SHA256)
+				return
+			}
+
+			receipts := retiredDispatchRouteReceiptsAllowCompactAndForestFallbackExactSource(t, language, source)
 			for _, receipt := range receipts {
 				inspection, err := benchfixtures.InspectGoTree(receipt.tree.RootNode(), language)
 				if err != nil {
 					t.Fatal(err)
 				}
-				wantDigest := rawInspection.SHA256
-				if witness.coreDigest != "" && receipt.name == "compact" {
-					wantDigest = witness.coreDigest
+				if inspection.SHA256 != rawInspection.SHA256 {
+					t.Fatalf("route %s digest=%s, want the raw engine tree %s", receipt.name, inspection.SHA256, rawInspection.SHA256)
 				}
-				if inspection.SHA256 != wantDigest {
-					t.Fatalf("route %s digest=%s, want %s", receipt.name, inspection.SHA256, wantDigest)
-				}
-				runtime := receipt.tree.ParseRuntime()
-				if runtime.NormalizationNodesRewritten != 0 {
-					t.Fatalf("route %s rewrote %d nodes", receipt.name, runtime.NormalizationNodesRewritten)
-				}
-				if runtime.NormalizationPasses != nil {
-					for _, pass := range *runtime.NormalizationPasses {
-						if pass.Name == dispatchName {
-							t.Fatalf("route %s recorded retired pass %s: %+v", receipt.name, dispatchName, pass)
-						}
-					}
-				}
+				checkNoRetiredPass(t, receipt.name, receipt.tree, dispatchName)
 			}
 			t.Logf("source_bytes=%d routes=%d digest=%s", len(source), len(receipts), rawInspection.SHA256)
 		})
