@@ -6,6 +6,7 @@ import (
 	"unicode"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 // External token indexes for the Angular grammar. This is the external
@@ -99,11 +100,25 @@ var angularExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(angularExternalScannerSpec)
+	// A port with a behavioural mode (internal/scanmode).
+	scanmode.RegisterScanner(AngularExternalScanner{}, (*angularState)(nil), true, func(v any) (any, []byte, bool) {
+		s := v.(AngularExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(AngularExternalScanner), right.(AngularExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
 type angularState struct {
-	tags []htmlTag
+	scanmode.Flag
+	tags               []htmlTag
+	exactTags          []angularExactTag
+	checkpointComplete bool
 }
+
+func (s *angularState) CheckpointIncomplete() bool { return !s.checkpointComplete }
 
 // AngularExternalScanner handles HTML tag tracking plus Angular-specific
 // interpolation for Angular templates. It reuses the shared HTML scanning
@@ -131,17 +146,25 @@ func (AngularExternalScanner) Destroy(payload any) {}
 
 func (AngularExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*angularState)
+	if s.On() {
+		n, complete := angularSerializeExact(s.exactTags, buf)
+		s.checkpointComplete = complete
+		return n
+	}
 	return htmlSerializeTags(s.tags, buf)
 }
 
 func (AngularExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*angularState)
+	if s.On() {
+		s.exactTags = angularDeserializeExact(buf)
+		return
+	}
 	s.tags = htmlDeserializeTagsInto(s.tags, buf)
 }
 
 func (s AngularExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	st := payload.(*angularState)
-	lx := &goLexerAdapter{lexer}
 
 	if len(s.externalToToken) > 0 {
 		var semanticValid [angularTokenCount]bool
@@ -157,6 +180,10 @@ func (s AngularExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLe
 		validSymbols = semanticValid[:]
 	}
 	symbols := s.symbolTable()
+	if st.On() {
+		return angularScanExact(&st.exactTags, lexer, validSymbols, symbols)
+	}
+	lx := &goLexerAdapter{lexer}
 
 	if angularValid(validSymbols, angularTokRawText) && !angularValid(validSymbols, angularTokStartTagName) &&
 		!angularValid(validSymbols, angularTokEndTagName) {
