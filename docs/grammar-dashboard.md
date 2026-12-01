@@ -11,30 +11,30 @@ Verify freshness with `go run ./cmd/grammardashboard -check`, regenerate with
 
 | Measure | Value | Share | Source |
 | --- | --- | --- | --- |
-| Certified grammars (`internal/ccore`) | 184 / 206 | 89.3% | [`testdata/ccore_certificates.json`](../testdata/ccore_certificates.json) |
+| Certified grammars (`internal/ccore`) | 185 / 206 | 89.8% | [`testdata/ccore_certificates.json`](../testdata/ccore_certificates.json) |
 | Certified v1 top-50 | 50 / 50 | 100.0% | [`grammars/update_tier1_top50.txt`](../grammars/update_tier1_top50.txt) + [v1-design.md](v1-design.md#top-50-membership) |
 | Certified top-100 (minor-release cohort) | 96 / 100 | 96.0% | [roadmap.md](roadmap.md#the-top-100-for-the-next-minor-release) |
-| Certified long-tail (101–206) | 88 / 106 | 83.0% | `grammars/grammar_blobs/*.bin` |
+| Certified long-tail (101–206) | 89 / 106 | 84.0% | `grammars/grammar_blobs/*.bin` |
 | Certified Tier 1 ownership set | 30 / 30 | 100.0% | [`grammars/grammar_ownership.go`](../grammars/grammar_ownership.go) |
-| Legacy-only grammars | 22 / 206 | 10.7% | uncertified blobs |
-| Blob freshness | 112 fresh ts2go, 4 own, 90 stale | 56.3% not stale | [`cmd/ts2go/testdata/blob_freshness_allowlist.txt`](../cmd/ts2go/testdata/blob_freshness_allowlist.txt) |
+| Legacy-only grammars | 21 / 206 | 10.2% | uncertified blobs |
+| Blob freshness | 113 fresh ts2go, 4 own, 89 stale | 56.8% not stale | [`cmd/ts2go/testdata/blob_freshness_allowlist.txt`](../cmd/ts2go/testdata/blob_freshness_allowlist.txt) |
 | Ownership custody | 4 own, 0 lead, 202 mirror | 30 Tier 1 | [`grammars/grammar_ownership.go`](../grammars/grammar_ownership.go) |
-| Certified route reachability (26 entry points) | 3709 core, 799 legacy, 276 skip | 77.5% core | [`roottest/admission/testdata/route_reachability.golden`](../roottest/admission/testdata/route_reachability.golden) |
+| Certified route reachability (26 entry points) | 3731 core, 803 legacy, 276 skip | 77.6% core | [`roottest/admission/testdata/route_reachability.golden`](../roottest/admission/testdata/route_reachability.golden) |
 
 ## Certified modes, shortcuts, and providers
 
 | Capability | Certified grammars | Share of certified |
 | --- | --- | --- |
-| Mode `Fresh` | 184 | 100.0% |
-| Mode `Recover` | 184 | 100.0% |
-| Mode `Incr` | 184 | 100.0% |
-| Mode `Scanner` | 104 | 56.5% |
-| Mode `Ranges` | 121 | 65.8% |
+| Mode `Fresh` | 185 | 100.0% |
+| Mode `Recover` | 185 | 100.0% |
+| Mode `Incr` | 185 | 100.0% |
+| Mode `Scanner` | 104 | 56.2% |
+| Mode `Ranges` | 122 | 65.9% |
 | Mode `Forest` | 9 | 4.9% |
-| Mode `ErrReuse` | 140 | 76.1% |
-| Shortcut `default` | 39 | 21.2% |
-| Shortcut `ordinary` | 132 | 71.7% |
-| Shortcut `token-stable` | 13 | 7.1% |
+| Mode `ErrReuse` | 141 | 76.2% |
+| Shortcut `default` | 39 | 21.1% |
+| Shortcut `ordinary` | 133 | 71.9% |
+| Shortcut `token-stable` | 13 | 7.0% |
 | Provider `table-v1` | 4 | 2.2% |
 
 ## Uncertified cohort backlog
@@ -179,7 +179,7 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `nginx` | top-100 (#88) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | fresh | `ed234c215302` |
 | `nickel` | tail | mirror | legacy | - | - | - | - | stale: ABI,CREC,ELS,EOFACC | `d3cccb1bf9f3` |
 | `nim` | top-100 (#75) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | fresh | `c063cf1c26e4` |
-| `ninja` | tail | mirror | legacy | - | - | - | - | stale: ABI,CREC,EOFACC,NTAM | `f7823c3c0ec7` |
+| `ninja` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 22/4/0 | fresh | `7c9f4e210f89` |
 | `nix` | top-50 (#40) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, Forest, ErrReuse | ordinary | - | 23/3/0 | stale: EOFACC,SUPT | `3a1bbb14512f` |
 | `norg` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges | ordinary | - | 22/4/0 | fresh | `ca19e8fa30d4` |
 | `nushell` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, ErrReuse | ordinary | - | 15/5/6 | fresh | `2bb6128b7bec` |
