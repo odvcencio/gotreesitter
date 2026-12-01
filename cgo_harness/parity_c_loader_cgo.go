@@ -692,6 +692,7 @@ func parityCachedSOPath(cacheDir string, entry parityLockEntry) string {
 		entry.Commit,
 		entry.Subdir,
 		parityGrammarPatchIdentity(entry),
+		parityPinnedGenerators[entry.Name],
 		COracleGrammarCFlags,
 		compilerPath,
 		compilerVersion,
@@ -1350,19 +1351,21 @@ func resolveParserSourceWithCapture(entry parityLockEntry, repoDir string) (stri
 	parserPath := filepath.Join(srcDir, "parser.c")
 	regenerated := false
 
-	if _, err := os.Stat(parserPath); err != nil {
+	if version, ok := parityPinnedGenerators[entry.Name]; ok {
+		// Grammars owned via internal/tablebuild (or lacking a committed
+		// parser.c) build their C oracle from the pinned src/grammar.json using
+		// the matching unmodified tree-sitter generator release. No fallback to
+		// the generator on PATH: a parser.c from another version would be a
+		// different oracle.
+		regenerated = true
+		if err := generateParserWithPinnedCLI(repoDir, srcDir, version); err != nil {
+			return "", "", regenerated, err
+		}
+	} else if _, err := os.Stat(parserPath); err != nil {
 		// Some repos don't commit parser.c. Try regenerating first, then fall
 		// back to a repo-wide search.
 		regenerated = true
-		if version, ok := parityPinnedGenerators[entry.Name]; ok {
-			// No fallback to the generator on PATH: a parser.c from another
-			// version would be a different oracle.
-			if err := generateParserWithPinnedCLI(repoDir, srcDir, version); err != nil {
-				return "", "", regenerated, err
-			}
-		} else {
-			_ = regenerateParserSource(repoDir, srcDir)
-		}
+		_ = regenerateParserSource(repoDir, srcDir)
 		if _, err := os.Stat(parserPath); err != nil {
 			found, findErr := findParserC(repoDir)
 			if findErr != nil {
@@ -1402,13 +1405,17 @@ func resolveParserSourceWithCapture(entry parityLockEntry, repoDir string) (stri
 	return srcDir, parserPath, regenerated, nil
 }
 
-// parityPinnedGenerators names the grammars whose pinned commit holds no
-// parser.c and whose C oracle is written from the pinned src/grammar.json by
-// one release of the unmodified tree-sitter generator: the newest release when
-// the grammar was pinned. The release is built into the parity image under
+// parityPinnedGenerators names the grammars whose C oracle is written from the
+// pinned src/grammar.json by one release of the unmodified tree-sitter
+// generator: either because the pinned commit holds no parser.c (swift) or
+// because the grammar is grammargen-owned via internal/tablebuild (v0.27.1,
+// ABI 15) and its upstream commit holds an older ABI-14 parser.c (http,
+// liquid). The release is built into the parity image under
 // /opt/tree-sitter-cli/<version> (cgo_harness/docker/Dockerfile).
 var parityPinnedGenerators = map[string]string{
-	"swift": "0.27.2",
+	"http":   "0.27.1",
+	"liquid": "0.27.1",
+	"swift":  "0.27.2",
 }
 
 // generateParserWithPinnedCLI writes parser.c and tree_sitter/parser.h into

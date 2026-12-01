@@ -1,0 +1,16 @@
+---
+title: Catalog Page
+layout: default
+---
+<main class="catalog">
+@@repeat
+  <article class="product-card" data-sku="1042">
+    {% # Render product summary %}
+    {% assign total_count = base_count | plus: 15 %}
+    {% assign unit_label = product.title | strip | upcase %}
+    <h2>{{ unit_label }}</h2>
+    <p class="price">Price: {{ product.price | times: 100 }}</p>
+    <p class="stock">Available: {{ total_count }} units in {{ store_name }}</p>
+  </article>
+@@end
+</main>

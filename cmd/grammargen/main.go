@@ -65,6 +65,10 @@ var builtinGrammars = map[string]func() *grammargen.Grammar{
 	"yaml-core":          grammargen.YAMLCoreGrammar,
 	"swift-abi-mangling": grammargen.SwiftABIManglingGrammar,
 	"lean":               grammargen.LeanGrammar,
+	"heex":               grammargen.HeexGrammar,
+	"http":               grammargen.HttpGrammar,
+	"liquid":             grammargen.LiquidGrammar,
+	"robot":              grammargen.RobotGrammar,
 }
 
 type cliConfig struct {

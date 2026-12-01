@@ -42,6 +42,10 @@ func TestIssue454HTTPCommentRunCompletes(t *testing.T) {
 		for _, compact := range []bool{false, true} {
 			parser := gotreesitter.NewParser(HttpLanguage())
 			parser.SetAdmissionCandidateRoute(compact)
+			// The certified core serves HTTP by default; this loop verifies the
+			// legacy comment-run fast path's section grouping and node budget,
+			// so the request stays off the core.
+			parser.SetCompactCertificationTelemetry(true)
 			parser.SetTimeoutMicros(2_000_000)
 			tree, err := parser.Parse(source)
 			if err != nil {
@@ -56,6 +60,23 @@ func TestIssue454HTTPCommentRunCompletes(t *testing.T) {
 			if root.ChildCount() != sections || tree.ParseRuntime().NodesAllocated != lines+sections+1 {
 				t.Fatalf("size=%d compact=%v: sections=%d nodes=%d, want %d and %d", size, compact,
 					root.ChildCount(), tree.ParseRuntime().NodesAllocated, sections, lines+sections+1)
+			}
+			tree.Release()
+		}
+		if size <= 8 {
+			// Also verify the default certified core route matches the same
+			// 8-comment section grouping without early stop or errors.
+			parser := gotreesitter.NewParser(HttpLanguage())
+			parser.SetTimeoutMicros(2_000_000)
+			tree, err := parser.Parse(source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			root := tree.RootNode()
+			lines := bytes.Count(source, []byte{'\n'})
+			sections := (lines + 7) / 8
+			if tree.ParseStoppedEarly() || root == nil || root.HasError() || root.EndByte() != uint32(len(source)) || root.ChildCount() != sections {
+				t.Fatalf("size=%d core: sections=%d want=%d runtime=%s", size, root.ChildCount(), sections, tree.ParseRuntime().Summary())
 			}
 			tree.Release()
 		}

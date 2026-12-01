@@ -164,10 +164,10 @@ var builtinLanguageRuntimeProfiles = map[string]builtinLanguageRuntimeProfile{
 	// These exact artifacts previously needed the EOF sibling grant.
 	// The authenticated metadata route now proves the locked-C election.
 	"http": {
-		blobSHA256: mustRuntimeProfileSHA256("332d50a15b3facb407f6c449fe8bbcd2fda55efffefbfd4d8d9ce2c75fbb7bda"),
+		blobSHA256: mustRuntimeProfileSHA256("fd2a8b652d55ae447283c7091e6d1897de7b766c253c0a991937820bb38f2325"),
 	},
 	"robot": {
-		blobSHA256: mustRuntimeProfileSHA256("25075ecf5323eeb88af4f71b55f51867cef38a277aaa60f01b879ee8abb4c74f"),
+		blobSHA256: mustRuntimeProfileSHA256("a99b527962fe6b7bd20e0dab1f51b16b464c76285ab19effef7bd1751fe082f4"),
 	},
 	// The internal DFA skips each JSDoc line decoration before it produces the
 	// next tag token. The compact materializer admits the resulting interior

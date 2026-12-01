@@ -1,0 +1,23 @@
+*** Settings ***
+Documentation    Service integration test suite
+Library    Collections
+
+*** Variables ***
+${BASE_URL}    https://api.example.com/v1
+${RETRY_LIMIT}    3
+
+*** Test Cases ***
+@@repeat
+Verify Order Processing
+    [Documentation]    Validate order totals and inventory updates
+    [Tags]    smoke    orders
+    ${order_id} =    Create Order    item_alpha    120
+    Should Be Equal As Integers    ${order_id}    120
+    Log    Processed order ${order_id} with limit ${RETRY_LIMIT}
+
+@@end
+*** Keywords ***
+Create Order
+    [Arguments]    ${sku_name}    ${quantity}
+    Log    Creating order for ${sku_name} count ${quantity}
+    RETURN    ${quantity}

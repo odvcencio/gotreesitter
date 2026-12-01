@@ -1,0 +1,27 @@
+# API Smoke Collection
+@host = https://api.example.com
+@token = sample_token_42
+
+### Health check
+GET {{host}}/v1/health HTTP/1.1
+Accept: application/json
+
+@@repeat
+### Fetch item details
+GET {{host}}/v1/items/1042
+Authorization: Bearer {{token}}
+Accept: application/json
+X-Request-Id: req_9001
+
+### Create item order
+POST {{host}}/v1/orders
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "item_id": 1042,
+  "quantity": 25,
+  "status": "pending"
+}
+
+@@end
