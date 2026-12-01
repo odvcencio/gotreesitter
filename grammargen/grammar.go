@@ -24,14 +24,15 @@ const (
 	RulePrecDynamic                 // dynamic precedence: prec.dynamic(n, a)
 	RuleBlank                       // epsilon / empty
 	RuleAlias                       // alias: alias(a, "name")
+	RuleReserved                    // reserved-word context override: reserved("ctx", a)
 )
 
 // Rule is a node in the grammar rule tree.
 type Rule struct {
 	Kind     RuleKind
-	Value    string  // literal/pattern/symbol/field name
+	Value    string  // literal/pattern/symbol/field/alias/reserved context/named prec
 	Children []*Rule // sub-rules
-	Prec     int     // precedence value
+	Prec     int     // precedence value (used when Value == "" on prec rules)
 	Named    bool    // for alias: whether the alias is a named node
 }
 
@@ -238,14 +239,29 @@ func Prec(n int, rule *Rule) *Rule {
 	return &Rule{Kind: RulePrec, Prec: n, Children: []*Rule{rule}}
 }
 
+// PrecNamed sets a named precedence (resolved via Grammar.Precedences) on a rule.
+func PrecNamed(name string, rule *Rule) *Rule {
+	return &Rule{Kind: RulePrec, Value: name, Children: []*Rule{rule}}
+}
+
 // PrecLeft sets left-associative precedence on a rule.
 func PrecLeft(n int, rule *Rule) *Rule {
 	return &Rule{Kind: RulePrecLeft, Prec: n, Children: []*Rule{rule}}
 }
 
+// PrecLeftNamed sets a named left-associative precedence on a rule.
+func PrecLeftNamed(name string, rule *Rule) *Rule {
+	return &Rule{Kind: RulePrecLeft, Value: name, Children: []*Rule{rule}}
+}
+
 // PrecRight sets right-associative precedence on a rule.
 func PrecRight(n int, rule *Rule) *Rule {
 	return &Rule{Kind: RulePrecRight, Prec: n, Children: []*Rule{rule}}
+}
+
+// PrecRightNamed sets a named right-associative precedence on a rule.
+func PrecRightNamed(name string, rule *Rule) *Rule {
+	return &Rule{Kind: RulePrecRight, Value: name, Children: []*Rule{rule}}
 }
 
 // PrecDynamic sets dynamic precedence on a rule.
@@ -256,6 +272,12 @@ func PrecDynamic(n int, rule *Rule) *Rule {
 // Alias aliases a rule to a different name.
 func Alias(rule *Rule, name string, named bool) *Rule {
 	return &Rule{Kind: RuleAlias, Value: name, Named: named, Children: []*Rule{rule}}
+}
+
+// Reserved applies a named reserved-word context (from Grammar.ReservedWordSets)
+// to a rule.
+func Reserved(contextName string, rule *Rule) *Rule {
+	return &Rule{Kind: RuleReserved, Value: contextName, Children: []*Rule{rule}}
 }
 
 // Test adds an embedded test case. Input is parsed and the resulting tree

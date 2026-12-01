@@ -201,11 +201,15 @@ type jsonObject map[string]interface{}
 
 var jsonKeyOrder = []string{"type", "name", "value", "content", "members", "named"}
 var jsonAliasKeyOrder = []string{"type", "content", "named", "value"}
+var jsonReservedKeyOrder = []string{"type", "content", "context_name"}
 
 func (o jsonObject) MarshalJSON() ([]byte, error) {
 	order := jsonKeyOrder
-	if o["type"] == "ALIAS" {
+	switch o["type"] {
+	case "ALIAS":
 		order = jsonAliasKeyOrder
+	case "RESERVED":
+		order = jsonReservedKeyOrder
 	}
 	buf := []byte{'{'}
 	n := 0
@@ -349,23 +353,35 @@ func exportRuleMap(r *Rule) map[string]interface{} {
 		}
 
 	case RulePrec:
+		var val interface{} = r.Prec
+		if r.Value != "" {
+			val = r.Value
+		}
 		return map[string]interface{}{
 			"type":    "PREC",
-			"value":   r.Prec,
+			"value":   val,
 			"content": exportRule(childOrBlank(r)),
 		}
 
 	case RulePrecLeft:
+		var val interface{} = r.Prec
+		if r.Value != "" {
+			val = r.Value
+		}
 		return map[string]interface{}{
 			"type":    "PREC_LEFT",
-			"value":   r.Prec,
+			"value":   val,
 			"content": exportRule(childOrBlank(r)),
 		}
 
 	case RulePrecRight:
+		var val interface{} = r.Prec
+		if r.Value != "" {
+			val = r.Value
+		}
 		return map[string]interface{}{
 			"type":    "PREC_RIGHT",
-			"value":   r.Prec,
+			"value":   val,
 			"content": exportRule(childOrBlank(r)),
 		}
 
@@ -382,6 +398,13 @@ func exportRuleMap(r *Rule) map[string]interface{} {
 			"value":   r.Value,
 			"named":   r.Named,
 			"content": exportRule(childOrBlank(r)),
+		}
+
+	case RuleReserved:
+		return map[string]interface{}{
+			"type":         "RESERVED",
+			"context_name": r.Value,
+			"content":      exportRule(childOrBlank(r)),
 		}
 
 	default:

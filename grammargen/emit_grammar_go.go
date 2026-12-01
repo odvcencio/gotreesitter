@@ -376,7 +376,11 @@ func emitRule(buf *bytes.Buffer, r *Rule, indent int) {
 
 	case RulePrec:
 		if len(r.Children) == 1 {
-			fmt.Fprintf(buf, "%sPrec(%d,\n", tabs, r.Prec)
+			if r.Value != "" {
+				fmt.Fprintf(buf, "%sPrecNamed(%s,\n", tabs, goString(r.Value))
+			} else {
+				fmt.Fprintf(buf, "%sPrec(%d,\n", tabs, r.Prec)
+			}
 			emitRule(buf, r.Children[0], indent+1)
 			fmt.Fprintf(buf, ",\n")
 			fmt.Fprintf(buf, "%s)", tabs)
@@ -384,7 +388,11 @@ func emitRule(buf *bytes.Buffer, r *Rule, indent int) {
 
 	case RulePrecLeft:
 		if len(r.Children) == 1 {
-			fmt.Fprintf(buf, "%sPrecLeft(%d,\n", tabs, r.Prec)
+			if r.Value != "" {
+				fmt.Fprintf(buf, "%sPrecLeftNamed(%s,\n", tabs, goString(r.Value))
+			} else {
+				fmt.Fprintf(buf, "%sPrecLeft(%d,\n", tabs, r.Prec)
+			}
 			emitRule(buf, r.Children[0], indent+1)
 			fmt.Fprintf(buf, ",\n")
 			fmt.Fprintf(buf, "%s)", tabs)
@@ -392,7 +400,11 @@ func emitRule(buf *bytes.Buffer, r *Rule, indent int) {
 
 	case RulePrecRight:
 		if len(r.Children) == 1 {
-			fmt.Fprintf(buf, "%sPrecRight(%d,\n", tabs, r.Prec)
+			if r.Value != "" {
+				fmt.Fprintf(buf, "%sPrecRightNamed(%s,\n", tabs, goString(r.Value))
+			} else {
+				fmt.Fprintf(buf, "%sPrecRight(%d,\n", tabs, r.Prec)
+			}
 			emitRule(buf, r.Children[0], indent+1)
 			fmt.Fprintf(buf, ",\n")
 			fmt.Fprintf(buf, "%s)", tabs)
@@ -412,6 +424,14 @@ func emitRule(buf *bytes.Buffer, r *Rule, indent int) {
 			emitRule(buf, r.Children[0], indent+1)
 			fmt.Fprintf(buf, ",\n")
 			fmt.Fprintf(buf, "%s\t%s, %t,\n", tabs, goString(r.Value), r.Named)
+			fmt.Fprintf(buf, "%s)", tabs)
+		}
+
+	case RuleReserved:
+		if len(r.Children) == 1 {
+			fmt.Fprintf(buf, "%sReserved(%s,\n", tabs, goString(r.Value))
+			emitRule(buf, r.Children[0], indent+1)
+			fmt.Fprintf(buf, ",\n")
 			fmt.Fprintf(buf, "%s)", tabs)
 		}
 	}
