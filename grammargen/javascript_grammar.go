@@ -2,8 +2,8 @@
 
 package grammargen
 
-// JavaScriptGrammar returns the javascript grammar.
-func JavaScriptGrammar() *Grammar {
+// javascriptUpstreamGrammar returns the javascript grammar.
+func javascriptUpstreamGrammar() *Grammar {
 	g := NewGrammar("javascript")
 
 	g.Define("program",
@@ -811,7 +811,7 @@ func JavaScriptGrammar() *Grammar {
 		))
 
 	g.Define("object",
-		Prec(0,
+		PrecNamed("object",
 			Seq(
 				Str("{"),
 				Choice(
@@ -859,7 +859,7 @@ func JavaScriptGrammar() *Grammar {
 		))
 
 	g.Define("object_pattern",
-		Prec(0,
+		PrecNamed("object",
 			Seq(
 				Str("{"),
 				Choice(
@@ -1075,7 +1075,7 @@ func JavaScriptGrammar() *Grammar {
 		))
 
 	g.Define("nested_identifier",
-		Prec(24,
+		PrecNamed("member",
 			Seq(
 				Field("object",
 					Choice(
@@ -1221,7 +1221,7 @@ func JavaScriptGrammar() *Grammar {
 		))
 
 	g.Define("class",
-		Prec(1,
+		PrecNamed("literal",
 			Seq(
 				Repeat(
 					Field("decorator",
@@ -1246,7 +1246,7 @@ func JavaScriptGrammar() *Grammar {
 		))
 
 	g.Define("class_declaration",
-		Prec(2,
+		PrecNamed("declaration",
 			Seq(
 				Repeat(
 					Field("decorator",
@@ -1278,7 +1278,7 @@ func JavaScriptGrammar() *Grammar {
 		))
 
 	g.Define("function_expression",
-		Prec(1,
+		PrecNamed("literal",
 			Seq(
 				Choice(
 					Str("async"),
@@ -1299,7 +1299,7 @@ func JavaScriptGrammar() *Grammar {
 		))
 
 	g.Define("function_declaration",
-		PrecRight(2,
+		PrecRightNamed("declaration",
 			Seq(
 				Choice(
 					Str("async"),
@@ -1321,7 +1321,7 @@ func JavaScriptGrammar() *Grammar {
 		))
 
 	g.Define("generator_function",
-		Prec(1,
+		PrecNamed("literal",
 			Seq(
 				Choice(
 					Str("async"),
@@ -1343,7 +1343,7 @@ func JavaScriptGrammar() *Grammar {
 		))
 
 	g.Define("generator_function_declaration",
-		PrecRight(2,
+		PrecRightNamed("declaration",
 			Seq(
 				Choice(
 					Str("async"),
@@ -1408,7 +1408,7 @@ func JavaScriptGrammar() *Grammar {
 
 	g.Define("call_expression",
 		Choice(
-			Prec(22,
+			PrecNamed("call",
 				Seq(
 					Field("function",
 						Choice(
@@ -1421,7 +1421,7 @@ func JavaScriptGrammar() *Grammar {
 					),
 				),
 			),
-			Prec(23,
+			PrecNamed("template_call",
 				Seq(
 					Field("function",
 						Choice(
@@ -1434,7 +1434,7 @@ func JavaScriptGrammar() *Grammar {
 					),
 				),
 			),
-			Prec(24,
+			PrecNamed("member",
 				Seq(
 					Field("function",
 						Sym("primary_expression"),
@@ -1450,7 +1450,7 @@ func JavaScriptGrammar() *Grammar {
 		))
 
 	g.Define("new_expression",
-		PrecRight(4,
+		PrecRightNamed("new",
 			Seq(
 				Str("new"),
 				Field("constructor",
@@ -1471,7 +1471,7 @@ func JavaScriptGrammar() *Grammar {
 		))
 
 	g.Define("await_expression",
-		Prec(21,
+		PrecNamed("unary_void",
 			Seq(
 				Str("await"),
 				Sym("expression"),
@@ -1479,7 +1479,7 @@ func JavaScriptGrammar() *Grammar {
 		))
 
 	g.Define("member_expression",
-		Prec(24,
+		PrecNamed("member",
 			Seq(
 				Field("object",
 					Choice(
@@ -1497,9 +1497,11 @@ func JavaScriptGrammar() *Grammar {
 				Field("property",
 					Choice(
 						Sym("private_property_identifier"),
-						Alias(
-							Sym("identifier"),
-							"property_identifier", true,
+						Reserved("properties",
+							Alias(
+								Sym("identifier"),
+								"property_identifier", true,
+							),
 						),
 					),
 				),
@@ -1507,7 +1509,7 @@ func JavaScriptGrammar() *Grammar {
 		))
 
 	g.Define("subscript_expression",
-		PrecRight(24,
+		PrecRightNamed("member",
 			Seq(
 				Field("object",
 					Choice(
@@ -1542,7 +1544,7 @@ func JavaScriptGrammar() *Grammar {
 		))
 
 	g.Define("assignment_expression",
-		PrecRight(7,
+		PrecRightNamed("assign",
 			Seq(
 				Field("left",
 					Choice(
@@ -1570,7 +1572,7 @@ func JavaScriptGrammar() *Grammar {
 		))
 
 	g.Define("augmented_assignment_expression",
-		PrecRight(7,
+		PrecRightNamed("assign",
 			Seq(
 				Field("left",
 					Sym("_augmented_assignment_lhs"),
@@ -1621,7 +1623,7 @@ func JavaScriptGrammar() *Grammar {
 		))
 
 	g.Define("ternary_expression",
-		PrecRight(8,
+		PrecRightNamed("ternary",
 			Seq(
 				Field("condition",
 					Sym("expression"),
@@ -1642,7 +1644,7 @@ func JavaScriptGrammar() *Grammar {
 
 	g.Define("binary_expression",
 		Choice(
-			PrecLeft(10,
+			PrecLeftNamed("logical_and",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1655,7 +1657,7 @@ func JavaScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(9,
+			PrecLeftNamed("logical_or",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1668,7 +1670,7 @@ func JavaScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(17,
+			PrecLeftNamed("binary_shift",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1681,7 +1683,7 @@ func JavaScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(17,
+			PrecLeftNamed("binary_shift",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1694,7 +1696,7 @@ func JavaScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(17,
+			PrecLeftNamed("binary_shift",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1707,7 +1709,7 @@ func JavaScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(13,
+			PrecLeftNamed("bitwise_and",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1720,7 +1722,7 @@ func JavaScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(12,
+			PrecLeftNamed("bitwise_xor",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1733,7 +1735,7 @@ func JavaScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(11,
+			PrecLeftNamed("bitwise_or",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1746,7 +1748,7 @@ func JavaScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(18,
+			PrecLeftNamed("binary_plus",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1759,7 +1761,7 @@ func JavaScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(18,
+			PrecLeftNamed("binary_plus",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1772,7 +1774,7 @@ func JavaScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(19,
+			PrecLeftNamed("binary_times",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1785,7 +1787,7 @@ func JavaScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(19,
+			PrecLeftNamed("binary_times",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1798,7 +1800,7 @@ func JavaScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(19,
+			PrecLeftNamed("binary_times",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1811,7 +1813,7 @@ func JavaScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecRight(20,
+			PrecRightNamed("binary_exp",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1824,7 +1826,7 @@ func JavaScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(15,
+			PrecLeftNamed("binary_relation",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1837,7 +1839,7 @@ func JavaScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(15,
+			PrecLeftNamed("binary_relation",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1850,7 +1852,7 @@ func JavaScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(14,
+			PrecLeftNamed("binary_equality",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1863,7 +1865,7 @@ func JavaScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(14,
+			PrecLeftNamed("binary_equality",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1876,7 +1878,7 @@ func JavaScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(14,
+			PrecLeftNamed("binary_equality",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1889,7 +1891,7 @@ func JavaScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(14,
+			PrecLeftNamed("binary_equality",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1902,7 +1904,7 @@ func JavaScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(15,
+			PrecLeftNamed("binary_relation",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1915,7 +1917,7 @@ func JavaScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(15,
+			PrecLeftNamed("binary_relation",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1928,7 +1930,7 @@ func JavaScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(8,
+			PrecLeftNamed("ternary",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1941,7 +1943,7 @@ func JavaScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(15,
+			PrecLeftNamed("binary_relation",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1954,7 +1956,7 @@ func JavaScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(15,
+			PrecLeftNamed("binary_relation",
 				Seq(
 					Field("left",
 						Choice(
@@ -1973,7 +1975,7 @@ func JavaScriptGrammar() *Grammar {
 		))
 
 	g.Define("unary_expression",
-		PrecLeft(21,
+		PrecLeftNamed("unary_void",
 			Seq(
 				Field("operator",
 					Choice(
@@ -2452,7 +2454,7 @@ func JavaScriptGrammar() *Grammar {
 		))
 
 	g.Define("decorator_member_expression",
-		Prec(24,
+		PrecNamed("member",
 			Seq(
 				Field("object",
 					Choice(
@@ -2474,7 +2476,7 @@ func JavaScriptGrammar() *Grammar {
 		))
 
 	g.Define("decorator_call_expression",
-		Prec(22,
+		PrecNamed("call",
 			Seq(
 				Field("function",
 					Choice(
@@ -2665,18 +2667,20 @@ func JavaScriptGrammar() *Grammar {
 		))
 
 	g.Define("_property_name",
-		Choice(
-			Alias(
-				Choice(
-					Sym("identifier"),
-					Sym("_reserved_identifier"),
+		Reserved("properties",
+			Choice(
+				Alias(
+					Choice(
+						Sym("identifier"),
+						Sym("_reserved_identifier"),
+					),
+					"property_identifier", true,
 				),
-				"property_identifier", true,
+				Sym("private_property_identifier"),
+				Sym("string"),
+				Sym("number"),
+				Sym("computed_property_name"),
 			),
-			Sym("private_property_identifier"),
-			Sym("string"),
-			Sym("number"),
-			Sym("computed_property_name"),
 		))
 
 	g.Define("computed_property_name",

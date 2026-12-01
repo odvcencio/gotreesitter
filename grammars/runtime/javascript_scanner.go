@@ -36,14 +36,14 @@ const (
 // by-name) binding is required; the same pattern is used by the
 // kotlin/python/swift/dart/rust/hcl scanners.
 const (
-	jsSymAutoSemicolon  gotreesitter.Symbol = 129
-	jsSymTemplateChars  gotreesitter.Symbol = 130
-	jsSymTernaryQmark   gotreesitter.Symbol = 131
-	jsSymHtmlComment    gotreesitter.Symbol = 132
+	jsSymAutoSemicolon  gotreesitter.Symbol = 130
+	jsSymTemplateChars  gotreesitter.Symbol = 131
+	jsSymTernaryQmark   gotreesitter.Symbol = 132
+	jsSymHtmlComment    gotreesitter.Symbol = 133
 	jsSymLogicalOr      gotreesitter.Symbol = 78
 	jsSymEscapeSequence gotreesitter.Symbol = 107
 	jsSymRegexPattern   gotreesitter.Symbol = 112
-	jsSymJsxText        gotreesitter.Symbol = 133
+	jsSymJsxText        gotreesitter.Symbol = 134
 )
 
 // jsDefaultSymTable mirrors the jsTok* index order above.

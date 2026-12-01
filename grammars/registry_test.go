@@ -28,6 +28,7 @@ var tableBuilderBlobs = map[string]bool{
 	"heex":         true,
 	"http":         true,
 	"hurl":         true,
+	"javascript":   true,
 	"jq":           true,
 	"jsonnet":      true,
 	"liquid":       true,
@@ -39,11 +40,13 @@ var tableBuilderBlobs = map[string]bool{
 	"rst":          true,
 	"squirrel":     true,
 	"swift":        true,
+	"tsx":          true,
+	"typescript":   true,
 	"uxntal":       true,
 }
 
 func TestGrammargenBlobProvenance(t *testing.T) {
-	for _, name := range []string{"cobol", "disassembly", "dot", "earthfile", "fish", "fsharp", "gn", "go", "heex", "http", "hurl", "jq", "jsonnet", "liquid", "nickel", "properties", "regex", "requirements", "robot", "rst", "squirrel", "swift", "uxntal"} {
+	for _, name := range []string{"cobol", "disassembly", "dot", "earthfile", "fish", "fsharp", "gn", "go", "heex", "http", "hurl", "javascript", "jq", "jsonnet", "liquid", "nickel", "properties", "regex", "requirements", "robot", "rst", "squirrel", "swift", "tsx", "typescript", "uxntal"} {
 		t.Run(name, func(t *testing.T) {
 			if !copyleftLanguageAllowed(name) {
 				t.Skipf("%q excluded by gotreesitter_no_copyleft", name)

@@ -16,7 +16,7 @@ import (
 const (
 	javaScriptDynamicImportPositiveControlCommit = "143936b2a62b44eb779dda835b09abe0c26cc6d5"
 	javaScriptDynamicImportProducerFixCommit     = "eee20b8a54a1608b47cce0ab7fb934651e204d66"
-	javaScriptDynamicImportBlobSHA256            = "6706f93890f24d8ea90d6a140df5dde29c02ec8a3213bae16e8cc4df37e33ee0"
+	javaScriptDynamicImportBlobSHA256            = "9070c7af938b4bf4d8728e081ea6423e3ab02e5bbb13bdbf85172d7f0d82e2d5"
 )
 
 func TestJavaScriptDynamicImportRetirementRoutes(t *testing.T) {

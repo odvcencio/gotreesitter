@@ -11,8 +11,12 @@ type Spec struct {
 	GeneratorVersion string
 	// GenerateFromJSON regenerates parser.c directly from <subdir>/grammar.json
 	// at ABI 15 using the pinned generator CLI (no npm/JS evaluation).
-	GenerateFromJSON bool   `json:",omitempty"`
-	ExtraFile        string `json:",omitempty"` // applied after File
+	GenerateFromJSON bool `json:",omitempty"`
+	// InstallDependencies runs `npm ci --ignore-scripts` before invoking
+	// GeneratorVersion when a grammar's grammar.js imports npm dependencies
+	// (e.g. tree-sitter-typescript requiring tree-sitter-javascript/grammar).
+	InstallDependencies bool   `json:",omitempty"`
+	ExtraFile           string `json:",omitempty"` // applied after File
 }
 
 // PatchFiles returns patch filenames in application order.
@@ -50,7 +54,10 @@ var byLanguage = map[string]Spec{
 		GeneratorVersion: "0.27.1",
 	},
 	"javascript": {
-		File: "tree-sitter-javascript-jsx-text-ampersand.patch",
+		File:             "tree-sitter-javascript-jsx-text-ampersand.patch",
+		ExtraFile:        "tree-sitter-javascript-tagged-template-escapes.patch",
+		RegenerateParser: true,
+		GeneratorVersion: "0.27.1",
 	},
 	"jsonnet": {
 		File:             "tree-sitter-jsonnet-scanner-state.patch",
@@ -73,13 +80,17 @@ var byLanguage = map[string]Spec{
 		GenerateFromJSON: true,
 	},
 	"typescript": {
-		File:             "tree-sitter-typescript-import-type.patch",
-		RegenerateParser: true,
+		File:                "tree-sitter-typescript-import-type.patch",
+		RegenerateParser:    true,
+		GeneratorVersion:    "0.27.1",
+		InstallDependencies: true,
 	},
 	"tsx": {
-		File:             "tree-sitter-typescript-import-type.patch",
-		RegenerateParser: true,
-		ExtraFile:        "tree-sitter-tsx-jsx-text-ampersand.patch",
+		File:                "tree-sitter-typescript-import-type.patch",
+		RegenerateParser:    true,
+		GeneratorVersion:    "0.27.1",
+		InstallDependencies: true,
+		ExtraFile:           "tree-sitter-tsx-jsx-text-ampersand.patch",
 	},
 	"yaml": {
 		File: "tree-sitter-yaml-multiline-quoted-scalars.patch",

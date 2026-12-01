@@ -51,9 +51,9 @@ func TestCompactGraduationGrantDenominatorAfterEOFRetirement(t *testing.T) {
 	if len(eofSiblingGrants) != 0 {
 		t.Errorf("EOF sibling grants remain: %v", eofSiblingGrants)
 	}
-	if activeFlags != 21 || len(activeGrammars) != 12 {
+	if activeFlags != 17 || len(activeGrammars) != 11 {
 		t.Errorf(
-			"compact profile denominator is %d flags across %d grammars, want 21 across 12",
+			"compact profile denominator is %d flags across %d grammars, want 17 across 11",
 			activeFlags,
 			len(activeGrammars),
 		)

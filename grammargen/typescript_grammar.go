@@ -2,8 +2,8 @@
 
 package grammargen
 
-// TypeScriptGrammar returns the typescript grammar.
-func TypeScriptGrammar() *Grammar {
+// typescriptUpstreamGrammar returns the typescript grammar.
+func typescriptUpstreamGrammar() *Grammar {
 	g := NewGrammar("typescript")
 
 	g.Define("program",
@@ -167,7 +167,7 @@ func TypeScriptGrammar() *Grammar {
 			Sym("function_signature"),
 			Sym("abstract_class_declaration"),
 			Sym("module"),
-			Prec(13,
+			PrecNamed("declaration",
 				Sym("internal_module"),
 			),
 			Sym("type_alias_declaration"),
@@ -390,7 +390,7 @@ func TypeScriptGrammar() *Grammar {
 					Blank(),
 				),
 			),
-			Prec(13,
+			PrecNamed("declaration",
 				Seq(
 					Field("name",
 						Sym("identifier"),
@@ -865,7 +865,7 @@ func TypeScriptGrammar() *Grammar {
 		))
 
 	g.Define("object",
-		Prec(11,
+		PrecNamed("object",
 			Seq(
 				Str("{"),
 				Choice(
@@ -913,7 +913,7 @@ func TypeScriptGrammar() *Grammar {
 		))
 
 	g.Define("object_pattern",
-		Prec(11,
+		PrecNamed("object",
 			Seq(
 				Str("{"),
 				Choice(
@@ -1116,7 +1116,7 @@ func TypeScriptGrammar() *Grammar {
 		))
 
 	g.Define("nested_identifier",
-		Prec(35,
+		PrecNamed("member",
 			Seq(
 				Field("object",
 					Choice(
@@ -1256,7 +1256,7 @@ func TypeScriptGrammar() *Grammar {
 		))
 
 	g.Define("class",
-		Prec(12,
+		PrecNamed("literal",
 			Seq(
 				Repeat(
 					Field("decorator",
@@ -1287,7 +1287,7 @@ func TypeScriptGrammar() *Grammar {
 		))
 
 	g.Define("class_declaration",
-		PrecLeft(13,
+		PrecLeftNamed("declaration",
 			Seq(
 				Repeat(
 					Field("decorator",
@@ -1331,7 +1331,7 @@ func TypeScriptGrammar() *Grammar {
 		))
 
 	g.Define("function_expression",
-		Prec(12,
+		PrecNamed("literal",
 			Seq(
 				Choice(
 					Str("async"),
@@ -1352,7 +1352,7 @@ func TypeScriptGrammar() *Grammar {
 		))
 
 	g.Define("function_declaration",
-		PrecRight(13,
+		PrecRightNamed("declaration",
 			Seq(
 				Choice(
 					Str("async"),
@@ -1374,7 +1374,7 @@ func TypeScriptGrammar() *Grammar {
 		))
 
 	g.Define("generator_function",
-		Prec(12,
+		PrecNamed("literal",
 			Seq(
 				Choice(
 					Str("async"),
@@ -1396,7 +1396,7 @@ func TypeScriptGrammar() *Grammar {
 		))
 
 	g.Define("generator_function_declaration",
-		PrecRight(13,
+		PrecRightNamed("declaration",
 			Seq(
 				Choice(
 					Str("async"),
@@ -1479,7 +1479,7 @@ func TypeScriptGrammar() *Grammar {
 
 	g.Define("call_expression",
 		Choice(
-			Prec(33,
+			PrecNamed("call",
 				Seq(
 					Field("function",
 						Choice(
@@ -1498,7 +1498,7 @@ func TypeScriptGrammar() *Grammar {
 					),
 				),
 			),
-			Prec(34,
+			PrecNamed("template_call",
 				Seq(
 					Field("function",
 						Choice(
@@ -1511,7 +1511,20 @@ func TypeScriptGrammar() *Grammar {
 					),
 				),
 			),
-			Prec(35,
+			PrecNamed("call",
+				Seq(
+					Field("function",
+						Sym("expression"),
+					),
+					Field("type_arguments",
+						Sym("type_arguments"),
+					),
+					Field("arguments",
+						Sym("template_string"),
+					),
+				),
+			),
+			PrecNamed("member",
 				Seq(
 					Field("function",
 						Sym("primary_expression"),
@@ -1531,7 +1544,7 @@ func TypeScriptGrammar() *Grammar {
 		))
 
 	g.Define("new_expression",
-		PrecRight(15,
+		PrecRightNamed("new",
 			Seq(
 				Str("new"),
 				Field("constructor",
@@ -1553,7 +1566,7 @@ func TypeScriptGrammar() *Grammar {
 		))
 
 	g.Define("await_expression",
-		Prec(32,
+		PrecNamed("unary_void",
 			Seq(
 				Str("await"),
 				Sym("expression"),
@@ -1561,7 +1574,7 @@ func TypeScriptGrammar() *Grammar {
 		))
 
 	g.Define("member_expression",
-		Prec(35,
+		PrecNamed("member",
 			Seq(
 				Field("object",
 					Choice(
@@ -1589,7 +1602,7 @@ func TypeScriptGrammar() *Grammar {
 		))
 
 	g.Define("subscript_expression",
-		PrecRight(35,
+		PrecRightNamed("member",
 			Seq(
 				Field("object",
 					Choice(
@@ -1627,7 +1640,7 @@ func TypeScriptGrammar() *Grammar {
 		))
 
 	g.Define("assignment_expression",
-		PrecRight(18,
+		PrecRightNamed("assign",
 			Seq(
 				Choice(
 					Str("using"),
@@ -1662,7 +1675,7 @@ func TypeScriptGrammar() *Grammar {
 		))
 
 	g.Define("augmented_assignment_expression",
-		PrecRight(18,
+		PrecRightNamed("assign",
 			Seq(
 				Field("left",
 					Sym("_augmented_assignment_lhs"),
@@ -1713,7 +1726,7 @@ func TypeScriptGrammar() *Grammar {
 		))
 
 	g.Define("ternary_expression",
-		PrecRight(19,
+		PrecRightNamed("ternary",
 			Seq(
 				Field("condition",
 					Sym("expression"),
@@ -1734,7 +1747,7 @@ func TypeScriptGrammar() *Grammar {
 
 	g.Define("binary_expression",
 		Choice(
-			PrecLeft(21,
+			PrecLeftNamed("logical_and",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1747,7 +1760,7 @@ func TypeScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(20,
+			PrecLeftNamed("logical_or",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1760,7 +1773,7 @@ func TypeScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(28,
+			PrecLeftNamed("binary_shift",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1773,7 +1786,7 @@ func TypeScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(28,
+			PrecLeftNamed("binary_shift",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1786,7 +1799,7 @@ func TypeScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(28,
+			PrecLeftNamed("binary_shift",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1799,7 +1812,7 @@ func TypeScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(24,
+			PrecLeftNamed("bitwise_and",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1812,7 +1825,7 @@ func TypeScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(23,
+			PrecLeftNamed("bitwise_xor",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1825,7 +1838,7 @@ func TypeScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(22,
+			PrecLeftNamed("bitwise_or",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1838,7 +1851,7 @@ func TypeScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(29,
+			PrecLeftNamed("binary_plus",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1851,7 +1864,7 @@ func TypeScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(29,
+			PrecLeftNamed("binary_plus",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1864,7 +1877,7 @@ func TypeScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(30,
+			PrecLeftNamed("binary_times",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1877,7 +1890,7 @@ func TypeScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(30,
+			PrecLeftNamed("binary_times",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1890,7 +1903,7 @@ func TypeScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(30,
+			PrecLeftNamed("binary_times",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1903,7 +1916,7 @@ func TypeScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecRight(31,
+			PrecRightNamed("binary_exp",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1916,7 +1929,7 @@ func TypeScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(26,
+			PrecLeftNamed("binary_relation",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1929,7 +1942,7 @@ func TypeScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(26,
+			PrecLeftNamed("binary_relation",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1942,7 +1955,7 @@ func TypeScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(25,
+			PrecLeftNamed("binary_equality",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1955,7 +1968,7 @@ func TypeScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(25,
+			PrecLeftNamed("binary_equality",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1968,7 +1981,7 @@ func TypeScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(25,
+			PrecLeftNamed("binary_equality",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1981,7 +1994,7 @@ func TypeScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(25,
+			PrecLeftNamed("binary_equality",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -1994,7 +2007,7 @@ func TypeScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(26,
+			PrecLeftNamed("binary_relation",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -2007,7 +2020,7 @@ func TypeScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(26,
+			PrecLeftNamed("binary_relation",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -2020,7 +2033,7 @@ func TypeScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(19,
+			PrecLeftNamed("ternary",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -2033,7 +2046,7 @@ func TypeScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(26,
+			PrecLeftNamed("binary_relation",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -2046,7 +2059,7 @@ func TypeScriptGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(26,
+			PrecLeftNamed("binary_relation",
 				Seq(
 					Field("left",
 						Choice(
@@ -2065,7 +2078,7 @@ func TypeScriptGrammar() *Grammar {
 		))
 
 	g.Define("unary_expression",
-		PrecLeft(32,
+		PrecLeftNamed("unary_void",
 			Seq(
 				Field("operator",
 					Choice(
@@ -2548,7 +2561,7 @@ func TypeScriptGrammar() *Grammar {
 		))
 
 	g.Define("decorator_member_expression",
-		Prec(35,
+		PrecNamed("member",
 			Seq(
 				Field("object",
 					Choice(
@@ -2570,7 +2583,7 @@ func TypeScriptGrammar() *Grammar {
 		))
 
 	g.Define("decorator_call_expression",
-		Prec(33,
+		PrecNamed("call",
 			Seq(
 				Field("function",
 					Choice(
@@ -2816,6 +2829,7 @@ func TypeScriptGrammar() *Grammar {
 			Str("boolean"),
 			Str("string"),
 			Str("symbol"),
+			Str("unique"),
 			Str("export"),
 			Str("object"),
 			Str("new"),
@@ -2974,7 +2988,7 @@ func TypeScriptGrammar() *Grammar {
 		))
 
 	g.Define("non_null_expression",
-		PrecLeft(8,
+		PrecLeftNamed("unary",
 			Seq(
 				Sym("expression"),
 				Str("!"),
@@ -3085,7 +3099,7 @@ func TypeScriptGrammar() *Grammar {
 		))
 
 	g.Define("type_assertion",
-		PrecLeft(8,
+		PrecLeftNamed("unary",
 			Seq(
 				Sym("type_arguments"),
 				Sym("expression"),
@@ -3093,7 +3107,7 @@ func TypeScriptGrammar() *Grammar {
 		))
 
 	g.Define("as_expression",
-		PrecLeft(7,
+		PrecLeftNamed("binary",
 			Seq(
 				Sym("expression"),
 				Str("as"),
@@ -3105,7 +3119,7 @@ func TypeScriptGrammar() *Grammar {
 		))
 
 	g.Define("satisfies_expression",
-		PrecLeft(7,
+		PrecLeftNamed("binary",
 			Seq(
 				Sym("expression"),
 				Str("satisfies"),
@@ -3114,7 +3128,7 @@ func TypeScriptGrammar() *Grammar {
 		))
 
 	g.Define("instantiation_expression",
-		Prec(9,
+		PrecNamed("instantiation",
 			Seq(
 				Sym("expression"),
 				Field("type_arguments",
@@ -3150,7 +3164,7 @@ func TypeScriptGrammar() *Grammar {
 		))
 
 	g.Define("_extends_clause_single",
-		Prec(6,
+		PrecNamed("extends",
 			Seq(
 				Field("value",
 					Sym("expression"),
@@ -3202,7 +3216,7 @@ func TypeScriptGrammar() *Grammar {
 		))
 
 	g.Define("abstract_class_declaration",
-		Prec(13,
+		PrecNamed("declaration",
 			Seq(
 				Repeat(
 					Field("decorator",
@@ -3274,7 +3288,7 @@ func TypeScriptGrammar() *Grammar {
 		))
 
 	g.Define("nested_type_identifier",
-		Prec(35,
+		PrecNamed("member",
 			Seq(
 				Field("module",
 					Choice(
@@ -3424,6 +3438,16 @@ func TypeScriptGrammar() *Grammar {
 
 	g.Define("override_modifier",
 		Str("override"))
+
+	g.Define("variance",
+		Choice(
+			Seq(
+				Str("in"),
+				Str("out"),
+			),
+			Str("in"),
+			Str("out"),
+		))
 
 	g.Define("required_parameter",
 		Seq(
@@ -3589,11 +3613,31 @@ func TypeScriptGrammar() *Grammar {
 			),
 		))
 
+	g.Define("_tuple_parameter_name",
+		Choice(
+			Sym("identifier"),
+			Alias(
+				Choice(
+					Str("any"),
+					Str("number"),
+					Str("boolean"),
+					Str("string"),
+					Str("symbol"),
+					Str("void"),
+					Str("unknown"),
+					Str("never"),
+					Str("object"),
+					Str("keyof"),
+				),
+				"identifier", true,
+			),
+		))
+
 	g.Define("tuple_parameter",
 		Seq(
 			Field("name",
 				Choice(
-					Sym("identifier"),
+					Sym("_tuple_parameter_name"),
 					Sym("rest_pattern"),
 				),
 			),
@@ -3605,7 +3649,7 @@ func TypeScriptGrammar() *Grammar {
 	g.Define("optional_tuple_parameter",
 		Seq(
 			Field("name",
-				Sym("identifier"),
+				Sym("_tuple_parameter_name"),
 			),
 			Str("?"),
 			Field("type",
@@ -3675,6 +3719,7 @@ func TypeScriptGrammar() *Grammar {
 			Sym("array_type"),
 			Sym("tuple_type"),
 			Sym("flow_maybe_type"),
+			Sym("import_type"),
 			Sym("type_query"),
 			Sym("index_type_query"),
 			Alias(
@@ -3753,7 +3798,7 @@ func TypeScriptGrammar() *Grammar {
 		))
 
 	g.Define("generic_type",
-		Prec(33,
+		PrecNamed("call",
 			Seq(
 				Field("name",
 					Choice(
@@ -3884,6 +3929,36 @@ func TypeScriptGrammar() *Grammar {
 			),
 		))
 
+	g.Define("import_type",
+		PrecRight(1,
+			Seq(
+				Str("import"),
+				Str("("),
+				Field("argument",
+					Sym("string"),
+				),
+				Str(")"),
+				Choice(
+					Seq(
+						Str("."),
+						Field("qualifier",
+							Choice(
+								Sym("_type_identifier"),
+								Sym("nested_type_identifier"),
+							),
+						),
+						Field("type_arguments",
+							Choice(
+								Sym("type_arguments"),
+								Blank(),
+							),
+						),
+					),
+					Blank(),
+				),
+			),
+		))
+
 	g.Define("_type_query_instantiation_expression",
 		Seq(
 			Field("function",
@@ -3926,6 +4001,7 @@ func TypeScriptGrammar() *Grammar {
 						Sym("_type_query_instantiation_expression"),
 						"instantiation_expression", true,
 					),
+					Sym("import_type"),
 					Sym("identifier"),
 					Sym("this"),
 				),
@@ -4068,38 +4144,23 @@ func TypeScriptGrammar() *Grammar {
 						),
 						Blank(),
 					),
-					Seq(
-						Choice(
-							Sym("export_statement"),
-							Sym("property_signature"),
-							Sym("call_signature"),
-							Sym("construct_signature"),
-							Sym("index_signature"),
-							Sym("method_signature"),
-						),
-						Repeat(
-							Seq(
+					Choice(
+						Seq(
+							Repeat(
+								Sym("_terminated_object_type_member"),
+							),
+							Sym("_object_type_member"),
+							Choice(
 								Choice(
 									Str(","),
 									Sym("_semicolon"),
 								),
-								Choice(
-									Sym("export_statement"),
-									Sym("property_signature"),
-									Sym("call_signature"),
-									Sym("construct_signature"),
-									Sym("index_signature"),
-									Sym("method_signature"),
-								),
+								Blank(),
 							),
 						),
-					),
-					Choice(
-						Choice(
-							Str(","),
-							Sym("_semicolon"),
+						Repeat1(
+							Sym("_terminated_object_type_member"),
 						),
-						Blank(),
 					),
 				),
 				Blank(),
@@ -4107,6 +4168,45 @@ func TypeScriptGrammar() *Grammar {
 			Choice(
 				Str("}"),
 				Str("|}"),
+			),
+		))
+
+	g.Define("_object_type_member",
+		Choice(
+			Sym("export_statement"),
+			Sym("property_signature"),
+			Sym("call_signature"),
+			Sym("construct_signature"),
+			Sym("index_signature"),
+			Sym("method_signature"),
+		))
+
+	g.Define("_terminated_object_type_member",
+		Choice(
+			PrecRight(1,
+				Seq(
+					Sym("call_signature"),
+					Choice(
+						Str(","),
+						Sym("_semicolon"),
+						Sym("_function_signature_automatic_semicolon"),
+					),
+				),
+			),
+			PrecRight(1,
+				Seq(
+					Choice(
+						Sym("export_statement"),
+						Sym("property_signature"),
+						Sym("construct_signature"),
+						Sym("index_signature"),
+						Sym("method_signature"),
+					),
+					Choice(
+						Str(","),
+						Sym("_semicolon"),
+					),
+				),
 			),
 		))
 
@@ -4169,6 +4269,10 @@ func TypeScriptGrammar() *Grammar {
 		Seq(
 			Choice(
 				Str("const"),
+				Blank(),
+			),
+			Choice(
+				Sym("variance"),
 				Blank(),
 			),
 			Field("name",
@@ -4385,6 +4489,9 @@ func TypeScriptGrammar() *Grammar {
 		[]string{"computed_property_name", "array"},
 		[]string{"binary_expression", "_initializer"},
 		[]string{"class_static_block", "_property_name"},
+		[]string{"_tuple_parameter_name", "predefined_type"},
+		[]string{"_tuple_parameter_name", "primary_type"},
+		[]string{"_tuple_parameter_name", "index_type_query"},
 		[]string{"call_expression", "instantiation_expression", "binary_expression"},
 		[]string{"call_expression", "instantiation_expression", "binary_expression", "unary_expression"},
 		[]string{"call_expression", "instantiation_expression", "binary_expression", "update_expression"},
@@ -4437,6 +4544,8 @@ func TypeScriptGrammar() *Grammar {
 	g.SetWord("identifier")
 
 	g.SetSupertypes("statement", "declaration", "expression", "primary_expression", "pattern", "type", "primary_type")
+
+	g.EmptyReserved = true
 
 	g.Precedences = [][]PrecEntry{
 		{

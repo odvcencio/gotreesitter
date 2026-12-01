@@ -98,40 +98,34 @@ func TestYAMLArtifactHasNoCompactRecoverEOFGrant(t *testing.T) {
 	}
 }
 
-func TestJavaScriptProfileCertifiesCompactRecoveryFrontier(t *testing.T) {
+// TestJavaScriptProfileCarriesNoCompactRecoveryFrontierGrant: the compact
+// recovery frontier and terminal alias rules were bound to the earlier ts2go
+// JavaScript tables' state numbers. The shipped grammargen/tablebuild blob
+// retains only the speculative automatic forest memory allowance.
+func TestJavaScriptProfileCarriesNoCompactRecoveryFrontierGrant(t *testing.T) {
 	t.Cleanup(func() { PurgeEmbeddedLanguageCache() })
 	lang := JavascriptLanguage()
-	if !lang.CompactStrategy2ErrorRegionCertified || !lang.CompactMissingTokenInsertionCertified ||
-		!lang.CompactRecoveryPlainFirstCertified || !lang.CompactRecoveryTrailingLineageRetirementCertified ||
-		!lang.CompactRecoveryErrorModeKeywordCaptureCertified {
-		t.Fatal("the JavaScript profile did not attach its compact recovery capabilities")
+	if lang.AutomaticForestMemoryAllowanceBytes != javascriptAutomaticForestMemoryAllowance {
+		t.Fatalf("AutomaticForestMemoryAllowanceBytes = %d, want %d", lang.AutomaticForestMemoryAllowanceBytes, javascriptAutomaticForestMemoryAllowance)
 	}
-	if !slices.Equal(lang.CompactS3MixedShiftReduceClosureStates, []gotreesitter.StateID{1042}) {
-		t.Fatalf("mixed S3 closure states=%v, want [1042]", lang.CompactS3MixedShiftReduceClosureStates)
-	}
-	if lang.CompactFaithfulS5RecoveryCertified {
-		t.Fatal("the JavaScript profile unexpectedly enabled the Scala S5 route")
-	}
-	if lang.CompactS5EOFMissingInsertionCertified {
-		t.Fatal("the JavaScript profile unexpectedly enabled EOF S5 missing insertion")
-	}
-	wantAliases := []gotreesitter.CompactRecoveryTerminalAliasRule{
-		{ResumeState: 20, ResumeSymbol: 54, AliasSymbol: 261},
-		{ResumeState: 231, ResumeSymbol: 85, AliasSymbol: 261},
-		{ResumeState: 1042, ResumeSymbol: 129, AliasSymbol: 261},
-		{ResumeState: 1367, ResumeSymbol: 7, AliasSymbol: 261},
-	}
-	if !slices.Equal(lang.CompactRecoveryTerminalAliasRules, wantAliases) {
-		t.Fatalf("terminal alias rules=%+v, want %+v", lang.CompactRecoveryTerminalAliasRules, wantAliases)
+	if lang.CompactConvergedReductionSplitDropsCertified ||
+		lang.CompactStrategy2ErrorRegionCertified || lang.CompactMissingTokenInsertionCertified ||
+		lang.CompactRecoveryPlainFirstCertified || lang.CompactRecoveryTrailingLineageRetirementCertified ||
+		lang.CompactRecoveryErrorModeKeywordCaptureCertified ||
+		lang.CompactFaithfulS5RecoveryCertified || lang.CompactS5EOFMissingInsertionCertified ||
+		len(lang.CompactS3MixedShiftReduceClosureStates) != 0 ||
+		len(lang.CompactRecoveryTerminalAliasRules) != 0 {
+		t.Fatal("the tablebuild JavaScript blob received retired compact recovery grants")
 	}
 	uncertified := &gotreesitter.Language{}
 	if attachBuiltinLanguageRuntimeProfile("javascript", sha256.Sum256([]byte("wrong javascript blob")), uncertified) ||
+		uncertified.AutomaticForestMemoryAllowanceBytes != 0 ||
 		uncertified.CompactStrategy2ErrorRegionCertified || uncertified.CompactMissingTokenInsertionCertified ||
 		uncertified.CompactRecoveryPlainFirstCertified || uncertified.CompactRecoveryTrailingLineageRetirementCertified ||
 		uncertified.CompactRecoveryErrorModeKeywordCaptureCertified ||
 		len(uncertified.CompactS3MixedShiftReduceClosureStates) != 0 ||
 		len(uncertified.CompactRecoveryTerminalAliasRules) != 0 {
-		t.Fatal("a mismatched JavaScript blob received compact recovery certification")
+		t.Fatal("a mismatched JavaScript blob received a runtime profile")
 	}
 }
 
@@ -520,7 +514,6 @@ func TestBuiltinCompactConvergedSplitProfilesRequireExactBlobIdentity(t *testing
 		{name: "bash", load: BashLanguage},
 		{name: "erlang", load: ErlangLanguage},
 		{name: "haskell", load: HaskellLanguage},
-		{name: "javascript", load: JavascriptLanguage},
 		{name: "python", load: PythonLanguage},
 		// A3 certification workstream (spec.campaign.v7, finding
 		// tied-election-family-compact-retirement): Perl and Ada certify

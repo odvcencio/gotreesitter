@@ -21,8 +21,9 @@ func TestTypeScriptDefaultModeEqualsMainForGeneratedCalls(t *testing.T) {
 		"a", "x", "?", "??", "?.", "?.5", " ", "\n", "\t", " ", "\v", "\f", " ", " ", ":", ")", ",", "}", "{", "<", ">", "&", "&amp;", "&#x41;",
 		"/", "//c\n", "/*c*/", "/* c", "`", "${", "\\", "\\u{41}", "<!--", "-->", "0.5", ".5", "1", "(", "=", "\"", "'", "\x00", "\xff", "é", "<div>", "</div>", "text", "\r\n",
 	}
-	oracle := oracleTypeScriptExternalScanner{}
-	scanner := TypeScriptExternalScanner{}
+	lang := TypescriptLanguage()
+	oracle := oracleTypeScriptExternalScanner{}.ExternalScannerForLanguage(lang)
+	scanner := TypeScriptExternalScanner{}.ExternalScannerForLanguage(lang)
 	diffs := 0
 	for i := 0; i < calls; i++ {
 		var b bytes.Buffer

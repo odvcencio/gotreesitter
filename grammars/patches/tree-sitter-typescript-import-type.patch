@@ -1,10 +1,10 @@
 diff --git a/common/define-grammar.js b/common/define-grammar.js
-index efb0b76..bd08bd3 100644
+index efb0b76..1140a82 100644
 --- a/common/define-grammar.js
 +++ b/common/define-grammar.js
 @@ -71,6 +71,9 @@ module.exports = function defineGrammar(dialect) {
      ]),
-
+ 
      conflicts: ($, previous) => previous.concat([
 +      [$._tuple_parameter_name, $.predefined_type],
 +      [$._tuple_parameter_name, $.primary_type],
@@ -12,22 +12,24 @@ index efb0b76..bd08bd3 100644
        [$.call_expression, $.instantiation_expression, $.binary_expression],
        [$.call_expression, $.instantiation_expression, $.binary_expression, $.unary_expression],
        [$.call_expression, $.instantiation_expression, $.binary_expression, $.update_expression],
-@@ -180,6 +183,11 @@ module.exports = function defineGrammar(dialect) {
-           field('function', choice($.primary_expression, $.new_expression)),
-           field('arguments', $.template_string),
+@@ -178,7 +181,12 @@ module.exports = function defineGrammar(dialect) {
          )),
+         prec('template_call', seq(
+           field('function', choice($.primary_expression, $.new_expression)),
+-          field('arguments', $.template_string),
++          field('arguments', alias($._tagged_template_string, $.template_string)),
++        )),
 +        prec('call', seq(
 +          field('function', $.expression),
 +          field('type_arguments', $.type_arguments),
-+          field('arguments', $.template_string),
-+        )),
++          field('arguments', alias($._tagged_template_string, $.template_string)),
+         )),
          prec('member', seq(
            field('function', $.primary_expression),
-           '?.',
 @@ -656,6 +664,15 @@ module.exports = function defineGrammar(dialect) {
-
+ 
        override_modifier: _ => 'override',
-
+ 
 +      // TypeScript 4.7 variance annotations on type parameters.
 +      // `in` marks a type parameter as contravariant, `out` as covariant,
 +      // and `in out` explicitly marks it as invariant.
@@ -43,7 +45,7 @@ index efb0b76..bd08bd3 100644
 @@ -730,13 +747,23 @@ module.exports = function defineGrammar(dialect) {
          prec(-1, alias($._type_query_call_expression_in_type_annotation, $.call_expression)),
        ),
-
+ 
 +      // Type keywords need an explicit label alternative.
 +      // Including every contextual keyword here shadows bare type identifiers.
 +      _tuple_parameter_name: $ => choice(
@@ -59,7 +61,7 @@ index efb0b76..bd08bd3 100644
 +        field('name', choice($._tuple_parameter_name, $.rest_pattern)),
          field('type', $.type_annotation),
        ),
-
+ 
        optional_tuple_parameter: $ => seq(
 -        field('name', $.identifier),
 +        field('name', $._tuple_parameter_name),
@@ -125,7 +127,7 @@ index efb0b76..bd08bd3 100644
          )),
          choice('}', '|}'),
        ),
-
+ 
 +      _object_type_member: $ => choice(
 +        $.export_statement,
 +        $.property_signature,
@@ -153,17 +155,17 @@ index efb0b76..bd08bd3 100644
 +      ),
 +
        call_signature: $ => $._call_signature,
-
+ 
        property_signature: $ => seq(
 @@ -1004,6 +1066,7 @@ module.exports = function defineGrammar(dialect) {
-
+ 
        type_parameter: $ => seq(
          optional('const'),
 +        optional($.variance),
          field('name', $._type_identifier),
          field('constraint', optional($.constraint)),
          field('value', optional($.default_type)),
-@@ -1088,6 +1151,7 @@ module.exports = function defineGrammar(dialect) {
+@@ -1088,12 +1151,24 @@ module.exports = function defineGrammar(dialect) {
          'boolean',
          'string',
          'symbol',
@@ -171,6 +173,23 @@ index efb0b76..bd08bd3 100644
          'export',
          'object',
          'new',
+         'readonly',
+         previous,
+       ),
++
++      _tagged_template_string: $ => seq(
++        '`',
++        repeat(choice(
++          alias($._template_chars, $.string_fragment),
++          $.escape_sequence,
++          alias(token.immediate(prec(-1, seq('\\', /[xu]/))), $.string_fragment),
++          $.template_substitution,
++        )),
++        '`',
++      ),
+     },
+   });
+ };
 diff --git a/common/scanner.h b/common/scanner.h
 index 23b78b5..5bd203f 100644
 --- a/common/scanner.h
@@ -186,7 +205,7 @@ index 23b78b5..5bd203f 100644
 @@ -133,6 +132,9 @@ static bool scan_automatic_semicolon(TSLexer *lexer, const bool *valid_symbols,
          case ':':
              return false;
-
+ 
 +        case '<':
 +            return valid_symbols[FUNCTION_SIGNATURE_AUTOMATIC_SEMICOLON];
 +
@@ -201,5 +220,5 @@ index 23b78b5..5bd203f 100644
 +                return true;
 +            }
              skip(lexer);
-
+ 
              if (lexer->lookahead != 'n') {

@@ -50,10 +50,11 @@ func isTransientNPMCIError(output string) bool {
 	return false
 }
 
-func runNPMCIWithRetry(repoDir string) error {
+func runNPMCIWithRetry(repoDir string, extraArgs ...string) error {
+	args := append([]string{"ci"}, extraArgs...)
 	delay := npmCIRetryBaseDelay
 	for attempt := 1; attempt <= npmCIMaxAttempts; attempt++ {
-		install := exec.Command("npm", "ci")
+		install := exec.Command("npm", args...)
 		install.Dir = repoDir
 		out, err := install.CombinedOutput()
 		if err == nil {
@@ -93,6 +94,11 @@ func Regenerate(repoDir, subdir string, spec Spec) error {
 			return err
 		}
 	} else {
+		if spec.InstallDependencies {
+			if err := runNPMCIWithRetry(repoDir, "--ignore-scripts"); err != nil {
+				return err
+			}
+		}
 		generator = resolvePinnedGenerator(spec.GeneratorVersion)
 		out, err := exec.Command(generator, "--version").CombinedOutput()
 		if err != nil {

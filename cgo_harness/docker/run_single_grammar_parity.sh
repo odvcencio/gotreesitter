@@ -708,14 +708,20 @@ fi"
   local source_overlay_block=""
   case "$grammar" in
     javascript)
-      # Scanner-only patch: parser.c stays as pinned, so nothing is regenerated.
       source_overlay_block="
 javascript_repo=/tmp/grammar_parity/javascript
-javascript_patch=/workspace/grammars/patches/tree-sitter-javascript-jsx-text-ampersand.patch
-if ! git -C \"\$javascript_repo\" apply --reverse --check \"\$javascript_patch\" >/dev/null 2>&1; then
-  git -C \"\$javascript_repo\" apply --check \"\$javascript_patch\"
-  git -C \"\$javascript_repo\" apply \"\$javascript_patch\"
-fi
+for javascript_patch in \
+  /workspace/grammars/patches/tree-sitter-javascript-jsx-text-ampersand.patch \
+  /workspace/grammars/patches/tree-sitter-javascript-tagged-template-escapes.patch; do
+  if ! git -C \"\$javascript_repo\" apply --reverse --check \"\$javascript_patch\" >/dev/null 2>&1; then
+    git -C \"\$javascript_repo\" apply --check \"\$javascript_patch\"
+    git -C \"\$javascript_repo\" apply \"\$javascript_patch\"
+  fi
+done
+(
+  cd \"\$javascript_repo\"
+  /opt/tree-sitter-cli/0.27.1/bin/tree-sitter generate
+)
 "
       ;;
     typescript|tsx)
@@ -740,18 +746,18 @@ $scanner_patch_block
   cd \"\$typescript_repo\"
   delay=2
   for attempt in 1 2 3 4; do
-    if npm ci; then
+    if npm ci --ignore-scripts; then
       break
     fi
     if [ \"\$attempt\" -eq 4 ]; then
       exit 1
     fi
-    echo \"npm ci failed in \$typescript_repo (attempt \$attempt/4); retrying in \${delay}s\" >&2
+    echo \"npm ci --ignore-scripts failed in \$typescript_repo (attempt \$attempt/4); retrying in \${delay}s\" >&2
     sleep \"\$delay\"
     delay=\$((delay * 2))
   done
   cd \"$grammar\"
-  ../node_modules/.bin/tree-sitter generate
+  /opt/tree-sitter-cli/0.27.1/bin/tree-sitter generate
 )
 "
       ;;

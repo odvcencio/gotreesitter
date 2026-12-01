@@ -267,3 +267,49 @@ func TestRegeneratePinnedGeneratorFromRoot(t *testing.T) {
 		t.Fatalf("marker = %q (%v), want pinned", got, err)
 	}
 }
+
+func TestRegeneratePinnedCLIWithInstallDependencies(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture uses a POSIX shell")
+	}
+	dir := t.TempDir()
+	grammarDir := filepath.Join(dir, "typescript")
+	if err := os.Mkdir(grammarDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	npmScript := "#!/bin/sh\n" +
+		"[ \"$1\" = ci ] && [ \"$2\" = --ignore-scripts ] || exit 1\n" +
+		"printf installed > install.marker\n"
+	if err := os.WriteFile(filepath.Join(dir, "npm"), []byte(npmScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cliRoot := filepath.Join(dir, "cli-root")
+	pinnedDir := filepath.Join(cliRoot, "0.27.1", "bin")
+	if err := os.MkdirAll(pinnedDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pinnedScript := "#!/bin/sh\n" +
+		"if [ \"$1\" = --version ]; then echo tree-sitter 0.27.1; exit 0; fi\n" +
+		"[ \"$1\" = generate ] || exit 1\n" +
+		"[ -f ../install.marker ] || exit 1\n" +
+		"printf pinned-with-deps > parser.marker\n"
+	if err := os.WriteFile(filepath.Join(pinnedDir, "tree-sitter"), []byte(pinnedScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	prevRoot := pinnedGeneratorRoot
+	pinnedGeneratorRoot = cliRoot
+	t.Cleanup(func() { pinnedGeneratorRoot = prevRoot })
+
+	if err := Regenerate(dir, "typescript/src", Spec{
+		RegenerateParser:    true,
+		GeneratorVersion:    "0.27.1",
+		InstallDependencies: true,
+	}); err != nil {
+		t.Fatalf("Regenerate with InstallDependencies failed: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(grammarDir, "parser.marker"))
+	if err != nil || string(got) != "pinned-with-deps" {
+		t.Fatalf("marker = %q (%v), want pinned-with-deps", got, err)
+	}
+}

@@ -88,7 +88,6 @@ hyprlang
 ini
 janet
 java
-javascript
 jinja2
 jsdoc
 json
@@ -161,10 +160,8 @@ tlaplus
 tmux
 todotxt
 toml
-tsx
 turtle
 twig
-typescript
 typst
 v
 verilog

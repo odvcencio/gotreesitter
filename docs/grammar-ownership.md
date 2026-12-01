@@ -50,9 +50,10 @@ The initial Tier 1 set is:
 | XML | YAML | Zig |
 
 The code manifest is [grammar_ownership.go](../grammars/grammar_ownership.go).
-It records every Tier 1 class and all **24** `GrammarMaintenanceOwn` grammars
-(3 Tier 1: `go`, `swift`, `yaml`; 21 Tier 2: `regex` plus the 20 Go-DSL-owned
-grammars added in v0.59.0). See [Owned grammars catalog](#owned-grammars-catalog-24-grammars).
+It records every Tier 1 class and all **27** `GrammarMaintenanceOwn` grammars
+(6 Tier 1: `go`, `javascript`, `swift`, `tsx`, `typescript`, `yaml`; 21 Tier 2:
+`regex` plus the 20 Go-DSL-owned grammars added in v0.59.0). See
+[Owned grammars catalog](#owned-grammars-catalog-27-grammars).
 
 Review Tier 1 at each major release. Replace a current member before adding a
 new member beyond 30. Record an explicit capacity decision for an exception.
@@ -159,22 +160,39 @@ suite requires matching tree shape, spans, fields, and node names against pinned
 C. Any blob change must also regenerate `testdata/ccore_certificates.json` and
 `internal/ccore/certified/gen.go` (`go run ./cmd/ccorecert`).
 
-## TSX grammargen source
+## JavaScript, TypeScript, and TSX ownership
 
-TSX is Tier 1 and Mirror, so `grammars/grammar_blobs/tsx.bin` comes from the
-upstream import, not from grammargen. The grammargen definition in
-[tsx_grammar.go](../grammargen/tsx_grammar.go) is hand-written source, not
-generated output. It builds TSX from `TypeScriptGrammar` and applies four edits:
+JavaScript, TypeScript, and TSX are Tier 1 and Own. Their canonical grammar
+sources are:
 
-1. Rename the grammar to `tsx`.
-2. Drop `type_assertion` from `expression`.
-3. Add `_jsx_element` to `expression`, after `primary_expression`.
-4. Replace the `primary_type`/`type_parameter` conflict with
-   `jsx_opening_element`/`type_parameter`, and add the conflict
-   `jsx_namespace_name`/`primary_type`.
+- [javascript_grammar.go](../grammargen/javascript_grammar.go) (`javascriptUpstreamGrammar`, emitted verbatim from pinned `tree-sitter-javascript` 0.25.0 `src/grammar.json`),
+- [typescript_grammar.go](../grammargen/typescript_grammar.go) (`typescriptUpstreamGrammar`, emitted verbatim from pinned `tree-sitter-typescript` 0.23.2 plus the `import_type` / variance / tuple-label / generic-tagged-template overlay),
+- [javascript_tablebuild.go](../grammargen/javascript_tablebuild.go) (`JavaScriptGrammar` and `TypeScriptGrammar`, setting `TableBuilderTreeSitter`, grammar versions, and ES2018 tagged-template invalid backslash escape support via `applyES2018TaggedTemplateEscapes`), and
+- [tsx_grammar.go](../grammargen/tsx_grammar.go) (`TSXGrammar`, which derives TSX from `TypeScriptGrammar` with four edits so any TypeScript fix reaches TSX with no second copy of the rules: rename to `tsx`, drop `type_assertion` from `expression`, insert `_jsx_element` after `primary_expression`, and update the two JSX/type-parameter conflicts).
 
-A TypeScript grammar change reaches TSX with no second edit. Member order and
-conflict order carry through to the parse tables, so keep the edits in place.
+All three build tables with `internal/tablebuild` (`TableBuilderTreeSitter`),
+matching the tree-sitter v0.27.1 generator at ABI 15 (`javascript`: 1,879
+states, 264 symbols, 14 reserved-word sets of width 35; `typescript`: 5,984
+states, 385 symbols; `tsx`: 6,091 states, 402 symbols). Their canonical
+external scanners are [javascript_scanner.go](../grammars/runtime/javascript_scanner.go),
+[typescript_scanner.go](../grammars/runtime/typescript_scanner.go), and
+[tsx_scanner.go](../grammars/runtime/tsx_scanner.go).
+
+The equivalent pinned C overlays for differential testing live in
+[tree-sitter-javascript-jsx-text-ampersand.patch](../grammars/patches/tree-sitter-javascript-jsx-text-ampersand.patch),
+[tree-sitter-javascript-tagged-template-escapes.patch](../grammars/patches/tree-sitter-javascript-tagged-template-escapes.patch),
+[tree-sitter-typescript-import-type.patch](../grammars/patches/tree-sitter-typescript-import-type.patch),
+and [tree-sitter-tsx-jsx-text-ampersand.patch](../grammars/patches/tree-sitter-tsx-jsx-text-ampersand.patch).
+
+Regenerate the blobs with:
+
+```sh
+go run ./cmd/grammargen emit javascript -bin grammars/grammar_blobs/javascript.bin
+go run ./cmd/grammargen emit typescript -bin grammars/grammar_blobs/typescript.bin
+go run ./cmd/grammargen emit tsx -bin grammars/grammar_blobs/tsx.bin
+```
+
+None of these recipes take `-lr-split`.
 
 ## Regex ownership
 
@@ -287,12 +305,13 @@ grammar to equal the pinned `grammar.json`. `TestSwiftBlobEqualsPinnedTables`
 `cmd/ts2go` reads from the generator's `parser.c`. The Docker suite compares
 tree shape, spans, fields, and node names against the tree-sitter C parser.
 
-## Owned grammars catalog (24 grammars)
+## Owned grammars catalog (27 grammars)
 
-All **24** `GrammarMaintenanceOwn` entries in
+All **27** `GrammarMaintenanceOwn` entries in
 [grammar_ownership.go](../grammars/grammar_ownership.go) are built by
-`cmd/grammargen` (20 newly moved from upstream-blocked `ts2go` builds in
-[#1911](https://github.com/odvcencio/gotreesitter/pull/1911)–[#1914](https://github.com/odvcencio/gotreesitter/pull/1914) alongside `go`, `regex`, `swift`, and `yaml`). Every entry is
+`cmd/grammargen` (`go`, `javascript`, `regex`, `swift`, `tsx`, `typescript`,
+`yaml`, plus the 20 grammars moved from upstream-blocked `ts2go` builds in
+[#1911](https://github.com/odvcencio/gotreesitter/pull/1911)–[#1914](https://github.com/odvcencio/gotreesitter/pull/1914)). Every entry is
 verified by `TestGrammargenOwnedBlobsAreReproducible` in
 [blob_reproducibility_test.go](../grammargen/blob_reproducibility_test.go)
 (and [blob_reproducibility_disassembly_test.go](../grammargen/blob_reproducibility_disassembly_test.go)
@@ -316,6 +335,7 @@ Except for `yaml` (`yaml-core` DSL recipe) and `regex` (pinned
 | `heex` | 2 | MIT | `b5a7cb5f` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit heex -bin grammars/grammar_blobs/heex.bin` |
 | `http` | 2 | MIT | `db8b4398` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit http -bin grammars/grammar_blobs/http.bin` |
 | `hurl` | 2 | Apache-2.0 | `597efbd7` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit hurl -bin grammars/grammar_blobs/hurl.bin` |
+| `javascript` | 1 | MIT | `58404d8c` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit javascript -bin grammars/grammar_blobs/javascript.bin` |
 | `jq` | 2 | GPL-3.0 | `1e139eba` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit jq -bin grammars/grammar_blobs/jq.bin` |
 | `jsonnet` | 2 | MIT | `ddd075f1` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit jsonnet -bin grammars/grammar_blobs/jsonnet.bin` |
 | `liquid` | 2 | MIT | `fa11c7ba` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit liquid -bin grammars/grammar_blobs/liquid.bin` |
@@ -327,6 +347,8 @@ Except for `yaml` (`yaml-core` DSL recipe) and `regex` (pinned
 | `rst` | 2 | MIT | `4e562e15` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit rst -bin grammars/grammar_blobs/rst.bin` |
 | `squirrel` | 2 | MIT | `072c9697` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit squirrel -bin grammars/grammar_blobs/squirrel.bin` |
 | `swift` | 1 | MIT | `171fa3bc` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit swift -bin grammars/grammar_blobs/swift.bin` |
+| `tsx` | 1 | MIT | `75b3874e` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit tsx -bin grammars/grammar_blobs/tsx.bin` |
+| `typescript` | 1 | MIT | `75b3874e` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit typescript -bin grammars/grammar_blobs/typescript.bin` |
 | `uxntal` | 2 | MIT | `ad9b638b` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit uxntal -bin grammars/grammar_blobs/uxntal.bin` |
 | `yaml` | 1 | MIT | `a1c4812a` | `yaml-core` (`YAMLCoreGrammar`) | `go run ./cmd/grammargen emit yaml-core -bin grammars/grammar_blobs/yaml.bin` |
 
