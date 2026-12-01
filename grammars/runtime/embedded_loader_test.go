@@ -43,6 +43,11 @@ func TestRepairNoLookaheadLexModes(t *testing.T) {
 			load:  func() []gotreesitter.LexMode { return RustLanguage().LexModes },
 			state: 3820,
 		},
+		{
+			name:  "rescript_nested_extra_helper",
+			load:  func() []gotreesitter.LexMode { return Language("rescript").LexModes },
+			state: 3673,
+		},
 	}
 
 	for _, tc := range tests {
@@ -58,6 +63,36 @@ func TestRepairNoLookaheadLexModes(t *testing.T) {
 			}
 			if got := lexModes[idx].LexStateIndex(); got != ^uint32(0) {
 				t.Fatalf("LexModes[%d].LexStateIndex = %d, want %d", idx, got, ^uint32(0))
+			}
+		})
+	}
+}
+
+func TestRepairNoLookaheadLexModesPreservesOrdinaryEOFReductions(t *testing.T) {
+	t.Cleanup(func() { PurgeEmbeddedLanguageCache() })
+
+	// Ordinary EOF-only reductions (start symbols and trailing definitions)
+	// emit .lex_state = 0 in pinned C, never (TSStateId)(-1).
+	for _, tc := range []struct {
+		name   string
+		load   func() []gotreesitter.LexMode
+		states []int
+	}{
+		{"facility", func() []gotreesitter.LexMode { return Language("facility").LexModes }, []int{143, 148}},
+		{"jsdoc", func() []gotreesitter.LexMode { return Language("jsdoc").LexModes }, []int{88, 91, 93}},
+		{"doxygen", func() []gotreesitter.LexMode { return Language("doxygen").LexModes }, []int{168, 170, 173, 203}},
+		{"gitcommit", func() []gotreesitter.LexMode { return Language("gitcommit").LexModes }, []int{233, 289}},
+		{"cooklang", func() []gotreesitter.LexMode { return Language("cooklang").LexModes }, []int{172, 179, 181}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lexModes := tc.load()
+			for _, st := range tc.states {
+				if st >= len(lexModes) {
+					t.Fatalf("state %d out of range for %s (len=%d)", st, tc.name, len(lexModes))
+				}
+				if got := lexModes[st].LexStateIndex(); got == ^uint32(0) {
+					t.Fatalf("%s LexModes[%d].LexStateIndex = no-lookahead, want 0", tc.name, st)
+				}
 			}
 		})
 	}

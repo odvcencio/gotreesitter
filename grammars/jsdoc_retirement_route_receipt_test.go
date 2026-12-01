@@ -43,7 +43,7 @@ func TestJsdocLexerSkipProvenanceRoutes(t *testing.T) {
 			source:           []byte(jsdocProducerControl),
 			sha256:           jsdocProducerControlSHA256,
 			compactRoute:     jsdocRetiredCompactRoute,
-			forestRoute:      "fallback:31:0:nolook_relex_empty",
+			forestRoute:      "fallback:32:0:eof_no_root",
 			incrementalRoute: "fallback:external_scanner_unsupported",
 		},
 	} {

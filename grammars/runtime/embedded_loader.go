@@ -918,12 +918,34 @@ func decodeLanguageBlobFromPath(path string) (*gotreesitter.Language, error) {
 	return decodeLanguageBlobData(path, data)
 }
 
+// repairNoLookaheadLexModes reconstructs C's END_OF_NON_TERMINAL_EXTRA
+// ((TSStateId)(-1)) lex-mode sentinels that ts2go blobs store as 0.
+//
+// HEURISTIC: Tree-sitter's C generator emits END_OF_NON_TERMINAL_EXTRA only
+// for states that end a non-terminal extra, never for ordinary EOF reductions
+// (such as reducing the start symbol or a trailing top-level definition).
+// Candidate states have an EOF-only reduce action; we mark only those whose
+// reduced symbol is a non-terminal extra (a symbol with a self-loop
+// GOTO(s, sym) == s) or a helper non-terminal whose every GOTO lands in an
+// already-marked no-lookahead state (fixed-point closure, covering nested
+// rules such as Scala's using_directive inside comment and ReScript's
+// decorator_arguments inside decorator).
 func repairNoLookaheadLexModes(lang *gotreesitter.Language) {
 	if lang == nil || len(lang.LexModes) == 0 || len(lang.ParseActions) == 0 {
 		return
 	}
-	for state := 0; state < len(lang.LexModes) && state < int(lang.StateCount); state++ {
+	stateLimit := len(lang.LexModes)
+	if int(lang.StateCount) < stateLimit {
+		stateLimit = int(lang.StateCount)
+	}
+	var candidates []int
+	var alreadyNoLookahead map[int]bool
+	for state := 0; state < stateLimit; state++ {
 		if lang.LexModes[state].LexStateIndex() == ^uint32(0) {
+			if alreadyNoLookahead == nil {
+				alreadyNoLookahead = make(map[int]bool)
+			}
+			alreadyNoLookahead[state] = true
 			continue
 		}
 		eofIdx := grammarLookupActionIndex(lang, gotreesitter.StateID(state), 0)
@@ -953,7 +975,147 @@ func repairNoLookaheadLexModes(lang *gotreesitter.Language) {
 			}
 		}
 		if onlyEOF {
-			lang.LexModes[state].SetLexStateIndex(^uint32(0))
+			candidates = append(candidates, state)
+		}
+	}
+	if len(candidates) == 0 {
+		return
+	}
+
+	type symGotoInfo struct {
+		hasSelfGoto    bool
+		nonSelfTargets []int
+		seenTarget     map[int]struct{}
+	}
+	symGotos := make(map[gotreesitter.Symbol]*symGotoInfo, len(candidates))
+	candidateActions := make([][]gotreesitter.ParseAction, len(candidates))
+	for i, st := range candidates {
+		eofIdx := grammarLookupActionIndex(lang, gotreesitter.StateID(st), 0)
+		acts := lang.ParseActions[eofIdx].Actions
+		candidateActions[i] = acts
+		for _, act := range acts {
+			if _, ok := symGotos[act.Symbol]; !ok {
+				symGotos[act.Symbol] = &symGotoInfo{}
+			}
+		}
+	}
+
+	recordGoto := func(fromState int, sym gotreesitter.Symbol, target int) {
+		if target == 0 {
+			return
+		}
+		info, ok := symGotos[sym]
+		if !ok {
+			return
+		}
+		if target == fromState {
+			info.hasSelfGoto = true
+			return
+		}
+		if info.seenTarget == nil {
+			info.seenTarget = make(map[int]struct{})
+		}
+		if _, dup := info.seenTarget[target]; !dup {
+			info.seenTarget[target] = struct{}{}
+			info.nonSelfTargets = append(info.nonSelfTargets, target)
+		}
+	}
+
+	denseLimit := int(lang.LargeStateCount)
+	if denseLimit == 0 {
+		denseLimit = len(lang.ParseTable)
+	}
+	for sym := range symGotos {
+		for s := 0; s < denseLimit && s < stateLimit; s++ {
+			if s < len(lang.ParseTable) && int(sym) < len(lang.ParseTable[s]) {
+				recordGoto(s, sym, int(lang.ParseTable[s][sym]))
+			} else if lang.LargeStateGotos != nil {
+				if dst, ok := lang.LargeStateGotos[uint64(s)<<32|uint64(sym)]; ok {
+					recordGoto(s, sym, int(dst))
+				}
+			}
+		}
+	}
+	table := lang.SmallParseTable
+	for s := denseLimit; s < stateLimit; s++ {
+		smallIdx := s - int(lang.LargeStateCount)
+		if smallIdx < 0 || smallIdx >= len(lang.SmallParseTableMap) {
+			continue
+		}
+		offset := int(lang.SmallParseTableMap[smallIdx])
+		if offset >= len(table) {
+			continue
+		}
+		groupCount := int(table[offset])
+		pos := offset + 1
+		for g := 0; g < groupCount; g++ {
+			if pos+1 >= len(table) {
+				break
+			}
+			sectionValue := int(table[pos])
+			symbolCount := int(table[pos+1])
+			pos += 2
+			for j := 0; j < symbolCount; j++ {
+				if pos >= len(table) {
+					break
+				}
+				sym := gotreesitter.Symbol(table[pos])
+				if _, want := symGotos[sym]; want {
+					recordGoto(s, sym, sectionValue)
+				}
+				pos++
+			}
+		}
+	}
+
+	noLookahead := alreadyNoLookahead
+	if noLookahead == nil {
+		noLookahead = make(map[int]bool, len(candidates))
+	}
+	symIsExtraEnd := func(sym gotreesitter.Symbol) bool {
+		info := symGotos[sym]
+		if info == nil {
+			return false
+		}
+		if info.hasSelfGoto {
+			return true
+		}
+		if len(info.nonSelfTargets) == 0 {
+			return false
+		}
+		for _, dst := range info.nonSelfTargets {
+			if !noLookahead[dst] {
+				return false
+			}
+		}
+		return true
+	}
+	for {
+		changed := false
+		for i, st := range candidates {
+			if noLookahead[st] {
+				continue
+			}
+			allExtraEnd := true
+			for _, act := range candidateActions[i] {
+				if !symIsExtraEnd(act.Symbol) {
+					allExtraEnd = false
+					break
+				}
+			}
+			if allExtraEnd {
+				noLookahead[st] = true
+				changed = true
+			}
+		}
+		if !changed {
+			break
+		}
+	}
+
+	for _, st := range candidates {
+		if noLookahead[st] {
+			lang.LexModes[st].SetLexStateIndex(^uint32(0))
 		}
 	}
 }
