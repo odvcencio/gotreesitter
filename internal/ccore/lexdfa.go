@@ -623,6 +623,60 @@ func scanDFA(states []LexDFAState, ascii [][128]int32, src []byte, startState ui
 	return true
 }
 
+// scanKeywordAscii16 runs a prepared 16-bit ASCII keyword DFA starting after
+// the first byte (startPos) has already transitioned from state 0 to curState.
+// Returns handled=false to fall back to scanDFA16 on non-ASCII bytes, skip
+// transitions, or EOF/NUL transitions.
+func scanKeywordAscii16(states []lexState, ascii [][128]int16, src []byte, startPos int, curState int32) (sym Symbol, endByte uint32, handled bool) {
+	_ = ascii[len(states)-1]
+	scanPos := startPos + 1
+	acceptPos := -1
+	var acceptSym Symbol
+	var acceptSkip bool
+	acceptPrio := int16(32767)
+	for uint(curState) < uint(len(states)) {
+		st := &states[curState]
+		if st.acceptToken > 0 || st.flags != 0 {
+			if st.acceptToken > 0 || st.flags&(lexFlagSkip|lexFlagAcceptEnd) != 0 || (st.flags&lexFlagAcceptEOF != 0 && scanPos >= len(src)) {
+				if acceptPos < 0 || st.acceptPriority < acceptPrio || (st.acceptPriority == acceptPrio && scanPos >= acceptPos) {
+					acceptPos = scanPos
+					acceptSym = st.acceptToken
+					acceptSkip = st.flags&lexFlagSkip != 0
+					acceptPrio = st.acceptPriority
+				}
+			}
+		}
+		if scanPos >= len(src) {
+			if st.eof >= 0 || st.def >= 0 || st.transLen > 0 {
+				return 0, 0, false
+			}
+			break
+		}
+		b := src[scanPos]
+		if b >= 0x80 {
+			return 0, 0, false
+		}
+		v := ascii[curState][b]
+		if v == lexAscii16NoMatch {
+			if st.def >= 0 {
+				curState = st.def
+				scanPos++
+				continue
+			}
+			break
+		}
+		if v < 0 {
+			return 0, 0, false
+		}
+		scanPos++
+		curState = int32(v)
+	}
+	if acceptPos < 0 || acceptSkip {
+		return 0, 0, true
+	}
+	return acceptSym, uint32(acceptPos), true
+}
+
 // scanDFA16 is scanDFA over the flattened, pointer-free lexState/LexTrans pool
 // and the compact 16-bit ASCII fast-path table (256 bytes/state instead of 512).
 // Precondition: len(ascii) == len(states) and len(states) <= lexAscii16MaxStates.
@@ -643,11 +697,7 @@ func scanDFA16(states []lexState, trans []LexTrans, ascii [][128]int16, src []by
 	tokenStartPos, tokenStartRow, tokenStartCol := scanPos, scanRow, scanCol
 
 	acceptPos := -1
-	var acceptRow, acceptCol uint32
-	var acceptStartPos int
-	var acceptStartRow, acceptStartCol uint32
-	var acceptSymbol Symbol
-	var acceptSkip, acceptEnd bool
+	var acceptSkip bool
 	acceptPriorityBest := int16(32767)
 
 	eofHops := 0
@@ -659,15 +709,16 @@ func scanDFA16(states []lexState, trans []LexTrans, ascii [][128]int16, src []by
 				newPrio := st.acceptPriority
 				if acceptPos < 0 || newPrio < acceptPriorityBest || (newPrio == acceptPriorityBest && scanPos >= acceptPos) {
 					acceptPos = scanPos
-					acceptRow = scanRow
-					acceptCol = scanCol
-					acceptStartPos = tokenStartPos
-					acceptStartRow = tokenStartRow
-					acceptStartCol = tokenStartCol
-					acceptSymbol = st.acceptToken
 					acceptSkip = st.flags&lexFlagSkip != 0
-					acceptEnd = st.flags&lexFlagAcceptEnd != 0
 					acceptPriorityBest = newPrio
+					out.Symbol = st.acceptToken
+					out.BuiltinEnd = st.flags&lexFlagAcceptEnd != 0
+					out.StartByte = uint32(tokenStartPos)
+					out.EndByte = uint32(scanPos)
+					out.StartRow = tokenStartRow
+					out.StartCol = tokenStartCol
+					out.EndRow = scanRow
+					out.EndCol = scanCol
 				}
 			}
 		}
@@ -687,15 +738,16 @@ func scanDFA16(states []lexState, trans []LexTrans, ascii [][128]int16, src []by
 				if int(curState) < len(states) && curState >= 0 {
 					if tg := &states[curState]; tg.acceptToken == 0 && tg.flags&lexFlagSkip == 0 {
 						acceptPos = scanPos
-						acceptRow = scanRow
-						acceptCol = scanCol
-						acceptStartPos = tokenStartPos
-						acceptStartRow = tokenStartRow
-						acceptStartCol = tokenStartCol
-						acceptSymbol = 0
 						acceptSkip = false
-						acceptEnd = tg.flags&lexFlagAcceptEnd != 0
 						acceptPriorityBest = tg.acceptPriority
+						out.Symbol = 0
+						out.BuiltinEnd = tg.flags&lexFlagAcceptEnd != 0
+						out.StartByte = uint32(tokenStartPos)
+						out.EndByte = uint32(scanPos)
+						out.StartRow = tokenStartRow
+						out.StartCol = tokenStartCol
+						out.EndRow = scanRow
+						out.EndCol = scanCol
 					}
 				}
 				continue
@@ -714,18 +766,26 @@ func scanDFA16(states []lexState, trans []LexTrans, ascii [][128]int16, src []by
 		eofHops = 0
 		b = src[scanPos]
 		if b < 0x80 {
-			r = rune(b)
-			size = 1
-			v := ascii[curState][b]
-			if v != lexAscii16NoMatch {
+			if v := ascii[curState][b]; v != lexAscii16NoMatch {
 				nextState = int32(uint16(v) & 0x7fff)
 				skipTransition = v < 0
+				r = rune(b)
+				size = 1
+				goto matched
 			}
-		} else {
-			r, size = utf8.DecodeRune(src[scanPos:])
-			if r == utf8.RuneError && size == 1 {
-				r = -1
+			if st.def < 0 {
+				break
 			}
+			nextState = st.def
+			r = rune(b)
+			size = 1
+			goto matched
+		}
+		r, size = utf8.DecodeRune(src[scanPos:])
+		if r == utf8.RuneError && size == 1 {
+			r = -1
+		}
+		{
 			stTrans := trans[st.transStart : st.transStart+st.transLen]
 			for i := range stTrans {
 				tr := &stTrans[i]
@@ -748,6 +808,7 @@ func scanDFA16(states []lexState, trans []LexTrans, ascii [][128]int16, src []by
 			break
 		}
 
+	matched:
 		scanPos += size
 		if r == '\n' {
 			scanRow++
@@ -800,10 +861,13 @@ func scanDFA16(states []lexState, trans []LexTrans, ascii [][128]int16, src []by
 			tokenStartCol = scanCol
 			if acceptSkip {
 				acceptPos = -1
-				acceptSymbol = 0
-				acceptSkip, acceptEnd = false, false
+				acceptSkip = false
+				out.Symbol = 0
+				out.BuiltinEnd = false
 			} else if acceptPos >= 0 {
-				acceptStartPos, acceptStartRow, acceptStartCol = acceptPos, acceptRow, acceptCol
+				out.StartByte = out.EndByte
+				out.StartRow = out.EndRow
+				out.StartCol = out.EndCol
 			}
 		}
 
@@ -812,13 +876,15 @@ func scanDFA16(states []lexState, trans []LexTrans, ascii [][128]int16, src []by
 
 	if acceptPos < 0 && eofHops > 0 {
 		acceptPos = scanPos
-		acceptRow = scanRow
-		acceptCol = scanCol
-		acceptStartPos = tokenStartPos
-		acceptStartRow = tokenStartRow
-		acceptStartCol = tokenStartCol
-		acceptSymbol = 0
 		acceptSkip = true
+		out.Symbol = 0
+		out.BuiltinEnd = false
+		out.StartByte = uint32(tokenStartPos)
+		out.EndByte = uint32(scanPos)
+		out.StartRow = tokenStartRow
+		out.StartCol = tokenStartCol
+		out.EndRow = scanRow
+		out.EndCol = scanCol
 	}
 
 	frontier := uint64(scanPos) + 1
@@ -842,17 +908,7 @@ func scanDFA16(states []lexState, trans []LexTrans, ascii [][128]int16, src []by
 		return false
 	}
 
-	*out = Token{
-		Symbol:       acceptSymbol,
-		BuiltinEnd:   acceptEnd,
-		StartByte:    uint32(acceptStartPos),
-		EndByte:      uint32(acceptPos),
-		StartRow:     acceptStartRow,
-		StartCol:     acceptStartCol,
-		EndRow:       acceptRow,
-		EndCol:       acceptCol,
-		LookaheadEnd: lookaheadEnd,
-	}
+	out.LookaheadEnd = lookaheadEnd
 	if acceptSkip {
 		out.Symbol = 0
 	}

@@ -144,7 +144,7 @@ func (p *Parser) rnReset(tree Handle) { // reusable_node_reset
 // C/parser.c:753 ts_parser__reuse_node. The record of the candidate is fetched
 // once per candidate; the answers are the accessors' (symbol, totalSize,
 // hasChanges, missing, isFragile).
-func (p *Parser) reuseNode(version int, state *uint16, position uint32, lastExternal Handle, entry **ActionEntry) Handle {
+func (p *Parser) reuseNode(version int, state *uint16, position uint32, lastExternal Handle, entry **ActionEntry, outLeafSym *Symbol) Handle {
 	const heapCantReuse = heapHasChanges | heapMissing | heapFragileLeft | heapFragileRight
 	for {
 		if len(p.rn) == 0 {
@@ -299,6 +299,7 @@ func (p *Parser) reuseNode(version int, state *uint16, position uint32, lastExte
 		if totalBytes > p.largestReuse {
 			p.largestReuse = totalBytes
 		}
+		*outLeafSym = leafSym
 		return result
 	}
 	return 0

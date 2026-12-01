@@ -489,6 +489,7 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 	var entry *ActionEntry
 	lastExternal := p.heads[version].lastExternal
 	var lookahead Handle
+	var laSym Symbol
 	if e := p.forestElection; e != nil && !e.diverged {
 		var cacheEntry *ActionEntry
 		if p.cachedToken(state, position, lastExternal, &cacheEntry) != 0 {
@@ -497,16 +498,19 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 	}
 	didReuse := p.forestElection == nil
 	if allowReuse && p.reuseActive {
-		lookahead = p.reuseNode(version, &state, position, lastExternal, &entry)
+		lookahead = p.reuseNode(version, &state, position, lastExternal, &entry, &laSym)
 	}
 	if lookahead == 0 && p.forestElection == nil {
 		didReuse = false
 		lookahead = p.cachedToken(state, position, lastExternal, &entry)
-		if lookahead&1 == 0 && lookahead != 0 {
-			// lifetime.go, step 2: a cached heap token is handed out once; every later
-			// hand-out is a copy of the record with its state bytes, so that no record sits in two slots
-			// of a tree. C shares the leaf and counts two owners (C/parser.c:711-718).
-			lookahead = p.copyHeapLeaf(lookahead)
+		if lookahead != 0 {
+			laSym = p.symbol(lookahead)
+			if lookahead&1 == 0 {
+				// lifetime.go, step 2: a cached heap token is handed out once; every later
+				// hand-out is a copy of the record with its state bytes, so that no record sits in two slots
+				// of a tree. C shares the leaf and counts two owners (C/parser.c:711-718).
+				lookahead = p.copyHeapLeaf(lookahead)
+			}
 		}
 	}
 	needsLex := lookahead == 0
@@ -523,16 +527,59 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 			}
 			if lookahead != 0 {
 				p.cacheTok, p.cacheAt, p.ext.cacheLast = lookahead, position, lastExternal
-				entry = p.tableEntry(state, p.symbol(lookahead))
+				laSym = p.symbol(lookahead)
+				entry = p.tableEntry(state, laSym)
 				p.tokens++
 				if len(p.heads) > 1 {
 					p.multiTokens++
 				}
 			} else {
+				laSym = 0
 				entry = p.tableEntry(state, 0)
 			}
 			if p.hasDeferredSkip() {
 				p.resolveDeferredSkip(lookahead, entry)
+			}
+		}
+		if !p.ambObsOn && p.forestElection == nil {
+			switch entry.fastKind {
+			case actionKindSingleReduce, actionKindRepeatReduce:
+				if len(p.heads) == 1 && !p.reduceCheck && !p.noLinear && (!p.stepSlow || !p.hasWorkLimits) {
+					a := entry.first
+					if p.reduceLinearInPlace(a.Symbol, uint32(a.ChildCount), int32(a.DynamicPrecedence), a.ProductionID, entry.fastKind == actionKindRepeatReduce, lookahead == 0) {
+						state = p.nodes[p.heads[0].node].state
+						if lookahead == 0 {
+							needsLex = true
+						} else {
+							entry = p.tableEntry(state, laSym)
+						}
+						continue
+					}
+				}
+			case actionKindSingleShift:
+				a := entry.first
+				var next uint16
+				if a.Extra {
+					next = state
+					if p.logf != nil {
+						p.log("shift_extra")
+					}
+				} else {
+					next = uint16(a.State)
+					if p.logf != nil {
+						p.log("shift state:%d", next)
+					}
+				}
+				if lookahead != 0 && lookahead&1 == 0 && p.rec(lookahead).childCount > 0 {
+					lookahead = p.breakdownLookahead(lookahead, state)
+					next = p.nextState(state, p.symbol(lookahead))
+				}
+				p.shifts++
+				p.shift(version, next, lookahead, a.Extra)
+				if didReuse {
+					p.rnAdvanceAfterShift(version, lookahead)
+				}
+				return true
 			}
 		}
 		actions := entry.Actions
@@ -585,7 +632,7 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 				if lookahead == 0 {
 					needsLex = true
 				} else {
-					entry = p.tableEntry(state, p.leafSymbol(lookahead))
+					entry = p.tableEntry(state, laSym)
 				}
 				continue
 			}
@@ -669,7 +716,7 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 			if lookahead == 0 {
 				needsLex = true
 			} else {
-				entry = p.tableEntry(state, p.leafSymbol(lookahead))
+				entry = p.tableEntry(state, laSym)
 			}
 			continue
 		}
@@ -695,6 +742,7 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 					p.log("switch from_keyword:%s, to_word_token:%s", p.symName(p.symbol(lookahead)), p.symName(p.t.KeywordCapture))
 				}
 				lookahead = p.setSymbol(lookahead, p.t.KeywordCapture)
+				laSym = p.t.KeywordCapture
 				continue
 			}
 		}

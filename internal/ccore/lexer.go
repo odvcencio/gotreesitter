@@ -173,6 +173,25 @@ retry:
 	sym := tok.Symbol
 	isKeyword := false
 	if !foundExternal && sym == p.t.KeywordCapture && sym != 0 && len(p.t.KeywordLexStates) != 0 {
+		if p.includedRanges == nil && p.t.kwAsciiStartSimple && int(tok.StartByte) < len(p.src) {
+			if b0 := p.src[tok.StartByte]; b0 < 0x80 {
+				v0 := p.t.KeywordLexAscii16[0][b0]
+				if v0 == lexAscii16NoMatch {
+					goto doneKeyword
+				}
+				if v0 >= 0 {
+					if kwSym, kwEnd, handled := scanKeywordAscii16(p.t.kwLexStates, p.t.KeywordLexAscii16, p.src, int(tok.StartByte), int32(v0)); handled {
+						if kwSym != 0 {
+							isKeyword = true
+							if kwEnd == tok.EndByte && (p.hasActions(parseState, kwSym) || p.isReserved(parseState, kwSym)) {
+								sym = kwSym
+							}
+						}
+						goto doneKeyword
+					}
+				}
+			}
+		}
 		kt := &p.kwTok
 		*kt = Token{}
 		var keyword bool
@@ -193,6 +212,7 @@ retry:
 			}
 		}
 	}
+doneKeyword:
 	result := p.newLeaf(sym, padding, size, lookahead, parseState, isKeyword, foundExternal, calledGetColumn)
 	if foundExternal {
 		p.extAttach(result, &ext)
