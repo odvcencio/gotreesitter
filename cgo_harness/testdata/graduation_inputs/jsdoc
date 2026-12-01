@@ -1,0 +1,10 @@
+/**
+ * Computes normalized configuration entries for a parser module.
+@@repeat
+ * @param {string} name The identifier of the registered option.
+ * @param {Array<number>} values The numeric weights to combine.
+ * @param {Object.<string, boolean>} [flags] Optional feature flags.
+ * @returns {Promise<string>} The formatted summary line.
+ * @throws {TypeError} When the input name is empty.
+@@end
+ */

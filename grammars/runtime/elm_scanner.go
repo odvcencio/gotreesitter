@@ -3,9 +3,8 @@
 package grammarruntime
 
 import (
-	"unicode"
-
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 // External token indexes for the Elm grammar. This is the external index
@@ -70,6 +69,15 @@ var elmExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(elmExternalScannerSpec)
+	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls); no mode.
+	scanmode.RegisterScanner(ElmExternalScanner{}, (*elmState)(nil), false, func(v any) (any, []byte, bool) {
+		s := v.(ElmExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(ElmExternalScanner), right.(ElmExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
 type elmState struct {
@@ -111,20 +119,40 @@ func (s ElmExternalScanner) symbolTable() *[elmTokenCount]gotreesitter.Symbol {
 	return &s.symbols
 }
 
+// Create mirrors C/src/scanner.c:558-561 (tree_sitter_elm_external_scanner_create)
+// plus the empty-buffer reset in C/src/scanner.c:621-631 (deserialize(NULL, 0)),
+// which pushes base indent 0 before the first scan. Both ccore and scandiff call
+// Deserialize before scanning, while legacy fresh parses start directly from Create.
 func (ElmExternalScanner) Create() any {
 	return &elmState{indents: []uint8{0}}
 }
+
+// Destroy mirrors C/src/scanner.c:657-662 (tree_sitter_elm_external_scanner_destroy).
 func (ElmExternalScanner) Destroy(payload any) {}
 
+// elmSerializationBufferSize mirrors TREE_SITTER_SERIALIZATION_BUFFER_SIZE
+// checked in C/src/scanner.c:584,607.
+const elmSerializationBufferSize = 1024
+
+// Serialize mirrors C/src/scanner.c:578-613 (tree_sitter_elm_external_scanner_serialize).
 func (ElmExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*elmState)
 	size := 0
+
+	if 3+len(s.indents)+len(s.runback) >= elmSerializationBufferSize {
+		return 0
+	}
+
+	limit := len(buf)
+	if limit > elmSerializationBufferSize {
+		limit = elmSerializationBufferSize
+	}
 
 	runbackLen := len(s.runback)
 	if runbackLen > 255 {
 		runbackLen = 255
 	}
-	if 3+len(s.indents)+runbackLen >= len(buf) {
+	if 1+runbackLen+1+4 > limit {
 		return 0
 	}
 
@@ -135,7 +163,7 @@ func (ElmExternalScanner) Serialize(payload any, buf []byte) int {
 		size++
 	}
 
-	// indent_length as 4 bytes little-endian
+	// indent_length as 4 bytes little-endian (sizeof(uint32_t) == 4).
 	buf[size] = 4
 	size++
 	buf[size] = byte(s.indentLength)
@@ -144,7 +172,7 @@ func (ElmExternalScanner) Serialize(payload any, buf []byte) int {
 	buf[size+3] = byte(s.indentLength >> 24)
 	size += 4
 
-	for i := 1; i < len(s.indents) && size < len(buf); i++ {
+	for i := 1; i < len(s.indents) && size < limit; i++ {
 		buf[size] = s.indents[i]
 		size++
 	}
@@ -152,12 +180,14 @@ func (ElmExternalScanner) Serialize(payload any, buf []byte) int {
 	return size
 }
 
+// Deserialize mirrors C/src/scanner.c:621-652 (tree_sitter_elm_external_scanner_deserialize).
+// Note: when length == 0 (or indent_length_length == 0), C clears runback/indents,
+// pushes 0 onto indents, and leaves scanner->indent_length untouched.
 func (ElmExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*elmState)
 	s.runback = s.runback[:0]
 	s.indents = s.indents[:0]
 	s.indents = append(s.indents, 0)
-	s.indentLength = 0
 
 	if len(buf) == 0 {
 		return
@@ -176,11 +206,24 @@ func (ElmExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 	indentLenLen := int(buf[size])
 	size++
-	if indentLenLen > 0 && size+indentLenLen <= len(buf) {
-		s.indentLength = uint32(buf[size]) |
-			uint32(buf[size+1])<<8 |
-			uint32(buf[size+2])<<16 |
-			uint32(buf[size+3])<<24
+	if indentLenLen > 0 {
+		if size+indentLenLen > len(buf) {
+			return
+		}
+		var tmp [4]byte
+		tmp[0] = byte(s.indentLength)
+		tmp[1] = byte(s.indentLength >> 8)
+		tmp[2] = byte(s.indentLength >> 16)
+		tmp[3] = byte(s.indentLength >> 24)
+		n := indentLenLen
+		if n > 4 {
+			n = 4
+		}
+		copy(tmp[:n], buf[size:size+n])
+		s.indentLength = uint32(tmp[0]) |
+			uint32(tmp[1])<<8 |
+			uint32(tmp[2])<<16 |
+			uint32(tmp[3])<<24
 		size += indentLenLen
 	}
 
@@ -189,6 +232,7 @@ func (ElmExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
+// Scan mirrors C/src/scanner.c:165-548 (scan) and C/src/scanner.c:567-571.
 func (s ElmExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	state := payload.(*elmState)
 
@@ -281,7 +325,7 @@ func (s ElmExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer,
 			state.indentLength = lexer.Column()
 		} else if !isValid(elmTokBlockCommentBody) && ch == '-' {
 			lexer.Advance(false)
-			la := lexer.Lookahead()
+			la := scanmode.CLookahead(lexer) // C/src/scanner.c:246 (int32_t lookahead: -1 on invalid UTF-8)
 
 			// Minus without trailing whitespace (negation)
 			if isValid(elmTokOperatorIdent) &&
@@ -294,11 +338,11 @@ func (s ElmExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer,
 				return false
 			}
 
-			// Line comment: --
+			// Line comment: -- (C/src/scanner.c:156-163 advance_to_line_end)
 			if la == '-' && hasNewline {
 				canCallMarkEnd = false
 				lexer.Advance(false)
-				for lexer.Lookahead() != 0 && lexer.Lookahead() != '\n' {
+				for !lexer.EOF() && lexer.Lookahead() != '\n' {
 					lexer.Advance(false)
 				}
 			} else if isValid(elmTokBlockCommentBody) && la == '}' {
@@ -307,7 +351,7 @@ func (s ElmExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer,
 			} else {
 				return false
 			}
-		} else if lexer.Lookahead() == 0 { // EOF
+		} else if lexer.EOF() { // C/src/scanner.c:284
 			if isValid(elmTokVirtualEndSect) {
 				lexer.SetResultSymbol(syms[elmTokVirtualEndSect])
 				return true
@@ -322,12 +366,12 @@ func (s ElmExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer,
 		}
 	}
 
-	// Check for `in` keyword (ends let section)
+	// Check for `in` keyword (ends let section; C/src/scanner.c:97-112,300-310)
 	if isValid(elmTokVirtualEndSect) && lexer.Lookahead() == 'i' {
 		lexer.Advance(true)
 		if lexer.Lookahead() == 'n' {
 			lexer.Advance(true)
-			if elmIsSpace(lexer) || lexer.Lookahead() == 0 {
+			if elmIsSpace(lexer) || lexer.EOF() {
 				if hasNewline {
 					foundIn = true
 				} else {
@@ -341,7 +385,7 @@ func (s ElmExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer,
 		}
 	}
 
-	// Check for section-ending tokens: ), comma, }
+	// Check for section-ending tokens: ), comma, } (C/src/scanner.c:115-121,315-321)
 	if isValid(elmTokVirtualEndSect) &&
 		(lexer.Lookahead() == ')' || lexer.Lookahead() == ',' || lexer.Lookahead() == '}') {
 		lexer.SetResultSymbol(syms[elmTokVirtualEndSect])
@@ -351,8 +395,8 @@ func (s ElmExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer,
 		return true
 	}
 
-	// Virtual open section
-	if isValid(elmTokVirtualOpenSect) && lexer.Lookahead() != 0 {
+	// Virtual open section (C/src/scanner.c:325-332)
+	if isValid(elmTokVirtualOpenSect) && !lexer.EOF() {
 		if len(state.indents) >= 256 {
 			return false
 		}
@@ -448,14 +492,14 @@ func (s ElmExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer,
 			}
 		}
 
-		if foundIn {
-			if len(state.indents) > 0 {
-				state.indents = state.indents[:len(state.indents)-1]
-			}
+		// C/src/scanner.c:495-499
+		if foundIn && len(state.indents) > 0 {
+			state.indents = state.indents[:len(state.indents)-1]
 			state.runback = append(state.runback, 1)
+			foundIn = false
 		}
 
-		// Reverse runback so we pop from the end
+		// Reverse runback so we pop from the end (C/src/scanner.c:502)
 		for i, j := 0, len(state.runback)-1; i < j; i, j = i+1, j-1 {
 			state.runback[i], state.runback[j] = state.runback[j], state.runback[i]
 		}
@@ -470,7 +514,7 @@ func (s ElmExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer,
 			lexer.SetResultSymbol(syms[elmTokVirtualEndSect])
 			return true
 		}
-		if lexer.Lookahead() == 0 && isValid(elmTokVirtualEndSect) {
+		if lexer.EOF() && isValid(elmTokVirtualEndSect) { // C/src/scanner.c:517
 			lexer.SetResultSymbol(syms[elmTokVirtualEndSect])
 			return true
 		}
@@ -501,11 +545,13 @@ func (s ElmExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer,
 	return false
 }
 
+// elmIsSpace mirrors C/src/scanner.c:92-95 (is_elm_space).
 func elmIsSpace(lexer *gotreesitter.ExternalLexer) bool {
 	ch := lexer.Lookahead()
 	return ch == ' ' || ch == '\r' || ch == '\n'
 }
 
+// elmScanBlockComment mirrors C/src/scanner.c:123-154 (scan_block_comment).
 func elmScanBlockComment(lexer *gotreesitter.ExternalLexer) bool {
 	lexer.MarkEnd()
 	if lexer.Lookahead() != '{' {
@@ -533,9 +579,10 @@ func elmScanBlockComment(lexer *gotreesitter.ExternalLexer) bool {
 	return true
 }
 
+// elmSkipBlockComment mirrors C/src/scanner.c:376-393,412-429.
 func elmSkipBlockComment(lexer *gotreesitter.ExternalLexer) {
 	nesting := 1
-	for nesting > 0 && lexer.Lookahead() != 0 {
+	for nesting > 0 && !lexer.EOF() {
 		if lexer.Lookahead() == '{' {
 			lexer.Advance(false)
 			if lexer.Lookahead() == '-' {
@@ -554,16 +601,20 @@ func elmSkipBlockComment(lexer *gotreesitter.ExternalLexer) {
 	}
 }
 
+// elmSkipWhitespaceAndRemeasure mirrors C/src/scanner.c:395-406,430-441.
 func elmSkipWhitespaceAndRemeasure(lexer *gotreesitter.ExternalLexer, s *elmState) {
-	for unicode.IsSpace(lexer.Lookahead()) {
-		if lexer.Lookahead() == '\n' {
+	for {
+		ch := lexer.Lookahead()
+		if ch == '\n' {
 			lexer.Advance(false)
 			for lexer.Lookahead() == ' ' {
 				lexer.Advance(false)
 			}
 			s.indentLength = lexer.Column()
-		} else {
+		} else if ch == ' ' || ch == '\r' || ch == '\t' {
 			lexer.Advance(false)
+		} else {
+			break
 		}
 	}
 }

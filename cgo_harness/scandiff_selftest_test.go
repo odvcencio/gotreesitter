@@ -885,6 +885,9 @@ func TestScandiffSelfReachableDeserializeCrash(t *testing.T) {
 	php := COracleBuildIdentity{
 		Language: "php", GrammarCommit: "3fda2fb9577166c6399834917f9844f30370beea", GrammarPatchIdentity: "none",
 	}
+	elm := COracleBuildIdentity{
+		Language: "elm", GrammarCommit: "e1e8fea161a1e66f3997855d316be2a43e4e956f", GrammarPatchIdentity: "none",
+	}
 	unknownPin, unknownPatch := scala, yaml
 	unknownPin.GrammarCommit = "unknown"
 	unknownPatch.GrammarPatchIdentity = "unknown"
@@ -914,6 +917,11 @@ func TestScandiffSelfReachableDeserializeCrash(t *testing.T) {
 		{"PHP truncated heredoc header", php, phpHeredoc[:5], true},
 		{"PHP truncated heredoc word", php, phpHeredoc[:9], true},
 		{"PHP trailing byte", php, []byte{0, 1}, true},
+		{"Elm valid empty runback", elm, []byte{0, 4, 0, 0, 0, 0}, false},
+		{"Elm valid with runback and indent", elm, []byte{1, 0, 4, 2, 0, 0, 0, 4}, false},
+		{"Elm truncated indent length", elm, []byte{0, 4, 0, 0, 0}, true},
+		{"Elm wrong indent length size", elm, []byte{0, 3, 0, 0, 0, 0}, true},
+		{"Elm truncated runback", elm, []byte{2, 0}, true},
 		{"unreviewed grammar", COracleBuildIdentity{Language: "perl"}, []byte{1}, false},
 		{"unreviewed grammar pin", unknownPin, []byte{1}, false},
 		{"unreviewed scanner patch", unknownPatch, []byte{1}, false},

@@ -1,0 +1,33 @@
+module GraduationFixture exposing (render, values)
+
+
+import Html exposing (Html, div, text)
+
+
+@@repeat
+render : Int -> String
+render count =
+    let
+        offset =
+            count + 1
+    in
+    case offset of
+        0 ->
+            "zero"
+
+        _ ->
+            "nonzero"
+
+
+values : List Int
+values =
+    [ 65536
+    , 131072
+    , 1048576
+    ]
+
+
+@@end
+finalValue : Int
+finalValue =
+    0

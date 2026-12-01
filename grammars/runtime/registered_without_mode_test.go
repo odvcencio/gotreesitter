@@ -22,10 +22,12 @@ var extraRegisteredWithoutModeCases []registeredWithoutModeCase
 // behind one and two order adapters.
 func TestScannersRegisteredWithoutAModeBindThroughTheCore(t *testing.T) {
 	for _, c := range append([]registeredWithoutModeCase{
+		{"awk", AwkExternalScanner{}},
 		{"beancount", BeancountExternalScanner{}},
 		{"cooklang", CooklangExternalScanner{}},
 		{"dhall", DhallExternalScanner{}},
 		{"elixir", ElixirExternalScanner{}},
+		{"elm", ElmExternalScanner{}},
 		{"gn", GnExternalScanner{}},
 		{"haxe", HaxeExternalScanner{}},
 		{"jsdoc", JsdocExternalScanner{}},

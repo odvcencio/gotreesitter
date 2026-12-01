@@ -173,14 +173,14 @@ var builtinLanguageRuntimeProfiles = map[string]builtinLanguageRuntimeProfile{
 	// next tag token. The compact materializer admits the resulting interior
 	// gap only when the accepted terminal carries that exact prefix evidence.
 	"jsdoc": {
-		blobSHA256:                      mustRuntimeProfileSHA256("e5688e60d41d6ef2d0922de7687b597de0c880761064e9e7b994d401c5508312"),
+		blobSHA256:                      mustRuntimeProfileSHA256("90eeca10e455093a6c0ed434125613e7da1375b3348f5eee2700df9280d0f939"),
 		compactLexerSkippedPrefixTiling: true,
 	},
 	// The compact Markdown inline route reduces three proved emphasis rows.
 	// It starts an HTML tag through the sole shift in the fourth exact row.
 	// All other repetition rows remain outside compact admission.
 	"markdown_inline": {
-		blobSHA256: mustRuntimeProfileSHA256("6a9064afbce4db62ab6cca8c143a9d3ae465e639a7ed81109eb65afd85469e0d"),
+		blobSHA256: mustRuntimeProfileSHA256("d879e7edc1ec18955f3c6dd54d1bd13675c0c3e6ab784da5270f1c734bd7b52c"),
 		conflictPolicies: []gotreesitter.ConflictPolicy{
 			{State: 18, Lookahead: 56, Kind: gotreesitter.ConflictPolicyRepetitionReduce, CompactOnly: true, CompactMinFrontierHeaders: 2, ReduceSymbols: []gotreesitter.Symbol{107}},
 			{State: 18, Lookahead: 50, Kind: gotreesitter.ConflictPolicyRepetitionReduce, CompactOnly: true, CompactMinFrontierHeaders: 2, ReduceSymbols: []gotreesitter.Symbol{107}},
@@ -637,7 +637,7 @@ var builtinLanguageRuntimeProfiles = map[string]builtinLanguageRuntimeProfile{
 	// routed/production divergence on any file, and an aggregate route wall-time
 	// win after conservative production fallbacks.
 	"awk": {
-		blobSHA256:             mustRuntimeProfileSHA256("925312ca0bc6e279602402c64700b8198c55ed949ac967ce92bae40f7f21cedf"),
+		blobSHA256:             mustRuntimeProfileSHA256("78abf1a53159c5de348f0c6c464b3cbfeabaa88b0e58448766ddb2234abafb01"),
 		automaticForestEnabled: true,
 	},
 	"uxntal": {

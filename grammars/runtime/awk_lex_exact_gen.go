@@ -17,5 +17,5 @@ import (
 var awkLexExact []byte
 
 func init() {
-	lexexact.Register(lexexact.MustHash("925312ca0bc6e279602402c64700b8198c55ed949ac967ce92bae40f7f21cedf"), awkLexExact)
+	lexexact.Register(lexexact.MustHash("78abf1a53159c5de348f0c6c464b3cbfeabaa88b0e58448766ddb2234abafb01"), awkLexExact)
 }

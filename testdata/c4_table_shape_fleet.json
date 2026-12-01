@@ -436,7 +436,7 @@
     },
     {
       "grammar": "awk",
-      "blob_sha256": "925312ca0bc6e279602402c64700b8198c55ed949ac967ce92bae40f7f21cedf",
+      "blob_sha256": "78abf1a53159c5de348f0c6c464b3cbfeabaa88b0e58448766ddb2234abafb01",
       "states": 2555,
       "token_count": 142,
       "symbol_count": 215,
@@ -1462,7 +1462,7 @@
     },
     {
       "grammar": "comment",
-      "blob_sha256": "13127a5dbbc3ad2df3b87622670314731540469a236f069bda5d8a61743341e5",
+      "blob_sha256": "461da7771c150270fe8ec60904da655a451c2069816b639537eb5b4333f3ab64",
       "states": 16,
       "token_count": 27,
       "symbol_count": 35,
@@ -3136,7 +3136,7 @@
     },
     {
       "grammar": "elm",
-      "blob_sha256": "1ddf0c6e758b24b406688ec3798d9d554b6073fe723fc074e3f8da35763cc6b8",
+      "blob_sha256": "482a5a7747bc0b322041670a6c2428f011e34e9ebbadd4d4c99fe5ae0c34c681",
       "states": 1060,
       "token_count": 85,
       "symbol_count": 201,
@@ -5620,7 +5620,7 @@
     },
     {
       "grammar": "jsdoc",
-      "blob_sha256": "e5688e60d41d6ef2d0922de7687b597de0c880761064e9e7b994d401c5508312",
+      "blob_sha256": "90eeca10e455093a6c0ed434125613e7da1375b3348f5eee2700df9280d0f939",
       "states": 99,
       "token_count": 25,
       "symbol_count": 43,
@@ -6592,7 +6592,7 @@
     },
     {
       "grammar": "markdown_inline",
-      "blob_sha256": "6a9064afbce4db62ab6cca8c143a9d3ae465e639a7ed81109eb65afd85469e0d",
+      "blob_sha256": "d879e7edc1ec18955f3c6dd54d1bd13675c0c3e6ab784da5270f1c734bd7b52c",
       "states": 1161,
       "token_count": 67,
       "symbol_count": 149,
