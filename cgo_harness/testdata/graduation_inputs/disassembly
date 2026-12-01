@@ -1,0 +1,6 @@
+@@repeat
+0x40056c <main+1>     mov    %rsp,%rbp
+0x400601 <__libc_csu_init+33>   sub    %r12,%rbp
+0x0000000000400510     80 3d 1d 0b 20 00 00    cmpb   $0x0,0x200b1d(%rip)        # 0x601034
+0x00000000004005f1     4c 8d 25 e8 07 20 00    lea    0x2007e8(%rip),%r12        # 0x600de0
+@@end

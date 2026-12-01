@@ -46,6 +46,50 @@ func TestRegeneratePinnedGenerator(t *testing.T) {
 	}
 }
 
+func TestRegeneratePinnedCLIJSONMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture uses a POSIX shell")
+	}
+	cliRoot := t.TempDir()
+	binDir := filepath.Join(cliRoot, "0.27.1", "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\n" +
+		"if [ \"$1\" = --version ]; then echo tree-sitter 0.27.1; exit 0; fi\n" +
+		"[ \"$1\" = generate ] && [ \"$2\" = --abi ] && [ \"$3\" = 15 ] && [ \"$4\" = -o ] || exit 1\n" +
+		"printf '%s\\n' \"$6\" > \"$5/parser.marker\"\n"
+	if err := os.WriteFile(filepath.Join(binDir, "tree-sitter"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prevRoot := pinnedGeneratorRoot
+	pinnedGeneratorRoot = cliRoot
+	t.Cleanup(func() { pinnedGeneratorRoot = prevRoot })
+
+	repoDir := t.TempDir()
+	srcDir := filepath.Join(repoDir, "src")
+	if err := os.MkdirAll(srcDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "grammar.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Regenerate(repoDir, "src", Spec{
+		RegenerateParser: true,
+		GeneratorVersion: "0.27.1",
+		GenerateFromJSON: true,
+	}); err != nil {
+		t.Fatalf("Regenerate JSON mode failed: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(srcDir, "parser.marker"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(srcDir, "grammar.json"); strings.TrimSpace(string(got)) != want {
+		t.Fatalf("grammar.json arg = %q, want %q", strings.TrimSpace(string(got)), want)
+	}
+}
+
 func TestRegenerateGrammarOwnedGenerator(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fixture uses a POSIX shell")

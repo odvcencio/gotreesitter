@@ -1,0 +1,19 @@
+local base = {
+  version: "1.0.0",
+  enabled: true,
+};
+{
+@@repeat
+  service_alpha: {
+    host: "alpha.internal.example",
+    port: 8080,
+    retries: 3,
+  },
+  service_bravo: {
+    host: "bravo.internal.example",
+    port: 9090,
+    retries: 5,
+  },
+@@end
+  complete: true,
+}

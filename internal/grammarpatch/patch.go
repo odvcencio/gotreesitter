@@ -9,6 +9,9 @@ type Spec struct {
 	RegenerateParser bool
 	// GeneratorVersion uses the harness-provided CLI instead of a grammar-owned npm lockfile.
 	GeneratorVersion string
+	// GenerateFromJSON regenerates parser.c directly from <subdir>/grammar.json
+	// at ABI 15 using the pinned generator CLI (no npm/JS evaluation).
+	GenerateFromJSON bool   `json:",omitempty"`
 	ExtraFile        string `json:",omitempty"` // applied after File
 }
 
@@ -26,6 +29,21 @@ func (s Spec) RegenerateForHarness(repoDir, subdir string) error {
 }
 
 var byLanguage = map[string]Spec{
+	"cobol": {
+		File:             "tree-sitter-cobol-scanner-eof.patch",
+		RegenerateParser: true,
+		GeneratorVersion: "0.27.1",
+		GenerateFromJSON: true,
+	},
+	"disassembly": {
+		File:             "tree-sitter-disassembly-scanner-state.patch",
+		RegenerateParser: true,
+		GeneratorVersion: "0.27.1",
+		GenerateFromJSON: true,
+	},
+	"earthfile": {
+		File: "tree-sitter-earthfile-scanner-fixes.patch",
+	},
 	"fish": {
 		File:             "tree-sitter-fish-no-word-token.patch",
 		RegenerateParser: true,
@@ -34,10 +52,25 @@ var byLanguage = map[string]Spec{
 	"javascript": {
 		File: "tree-sitter-javascript-jsx-text-ampersand.patch",
 	},
+	"jsonnet": {
+		File:             "tree-sitter-jsonnet-scanner-state.patch",
+		RegenerateParser: true,
+		GeneratorVersion: "0.27.1",
+		GenerateFromJSON: true,
+	},
 	"make": {
 		File:             "tree-sitter-make-function-variables.patch",
 		RegenerateParser: true,
 		GeneratorVersion: "0.24.7",
+	},
+	"nickel": {
+		File: "tree-sitter-nickel-scanner-safety.patch",
+	},
+	"rst": {
+		File:             "tree-sitter-rst-scanner-serialization.patch",
+		RegenerateParser: true,
+		GeneratorVersion: "0.27.1",
+		GenerateFromJSON: true,
 	},
 	"typescript": {
 		File:             "tree-sitter-typescript-import-type.patch",

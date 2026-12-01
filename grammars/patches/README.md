@@ -77,3 +77,34 @@ symbol table, external scanner symbols, and Fish keyword tokenization via
 maximal-munch lexical precedence. The owned Go DSL (`grammargen/fish_grammar.go`)
 contains the same change, and the C oracle regenerates `src/parser.c` with
 `tree-sitter 0.27.1` so both sides match `TableBuilderTreeSitter`.
+
+The following six differential C-oracle overlays repair upstream C scanner
+defects for `GrammarMaintenanceOwn` grammars whose canonical sources live in
+`grammargen/<lang>_grammar.go` and `grammars/runtime/<lang>_scanner.go`. They
+exist so `scandiff` and the graduation gate can differentially verify our Go
+runtime without the upstream C scanner hanging, crashing, corrupting state, or
+racing on globals; the four ABI-14 grammars (`cobol`, `disassembly`, `jsonnet`,
+`rst`) also regenerate `src/parser.c` from `src/grammar.json` with pinned
+`tree-sitter 0.27.1` (`--abi 15`) to match `internal/tablebuild`:
+
+- `tree-sitter-cobol-scanner-eof.patch`: guards the columns 0–5 prefix loop
+  with `!lexer->eof(lexer)` so short lines never infinite-loop, and fixes the
+  keyword loop out-of-bounds read and `char` lookahead truncation.
+- `tree-sitter-disassembly-scanner-state.patch`: moves `EXPECTED_BYTES_COUNT`
+  and `EXPECTED_BYTES_WIDTH` out of file globals into a per-instance struct
+  with 8-byte LE serialization and clean reset on empty `deserialize`.
+- `tree-sitter-earthfile-scanner-fixes.patch`: handles `\v` (`0x0b`) and C
+  locale ASCII space in the whitespace loop so vertical tabs never
+  infinite-loop, and uses padding-free 5-byte LE serialization with canonical
+  bool deserialization (`buffer[4] != 0`).
+- `tree-sitter-jsonnet-scanner-state.patch`: moves `inside_node`,
+  `ending_char`, and `level_count` out of file globals into a per-instance
+  struct, resets all fields on empty/short `deserialize`, resets `ending_char`
+  for `|||` block strings, and fixes `\` escape handling in string content.
+- `tree-sitter-nickel-scanner-safety.patch`: adds empty-stack guards before
+  `VEC_BACK`/`VEC_POP`, fixes `uint8_t` size overflow in `serialize` and
+  `(uint8_t)` length truncation / `assert` abort in `deserialize`.
+- `tree-sitter-rst-scanner-serialization.patch`: fixes the byte-count vs
+  element-count bug in `rst_scanner_serialize` and the reversed `memcpy`
+  arguments in `rst_scanner_deserialize`, using 4-byte LE `int32` stack
+  encoding capped at `RST_SCANNER_STACK_MAX_CAPACITY`.

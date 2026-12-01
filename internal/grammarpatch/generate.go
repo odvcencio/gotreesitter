@@ -72,9 +72,19 @@ func runNPMCIWithRetry(repoDir string) error {
 	return nil
 }
 
+func resolvePinnedGenerator(version string) string {
+	if pinnedGeneratorRoot != "" {
+		candidate := filepath.Join(pinnedGeneratorRoot, version, "bin", "tree-sitter")
+		if _, err := os.Stat(candidate); err == nil {
+			return candidate
+		}
+	}
+	return "tree-sitter"
+}
+
 // Regenerate rebuilds parser.c after an overlay using its pinned generator.
-// Grammars with an npm lockfile retain their own installer; Make uses the CLI
-// version already pinned by the parity Docker image because it has no lockfile.
+// Grammars with an npm lockfile retain their own installer; grammars with
+// GeneratorVersion use a pinned CLI from /opt/tree-sitter-cli/<version> or PATH.
 func Regenerate(repoDir, subdir string, spec Spec) error {
 	generator := filepath.Join(repoDir, "node_modules", ".bin", "tree-sitter")
 	if spec.GeneratorVersion == "" {
@@ -83,13 +93,7 @@ func Regenerate(repoDir, subdir string, spec Spec) error {
 			return err
 		}
 	} else {
-		generator = "tree-sitter"
-		if pinnedGeneratorRoot != "" {
-			pinned := filepath.Join(pinnedGeneratorRoot, spec.GeneratorVersion, "bin", "tree-sitter")
-			if _, err := os.Stat(pinned); err == nil {
-				generator = pinned
-			}
-		}
+		generator = resolvePinnedGenerator(spec.GeneratorVersion)
 		out, err := exec.Command(generator, "--version").CombinedOutput()
 		if err != nil {
 			return fmt.Errorf("tree-sitter %s required to regenerate patched grammar: %w: %s", spec.GeneratorVersion, err, strings.TrimSpace(string(out)))
@@ -99,7 +103,13 @@ func Regenerate(repoDir, subdir string, spec Spec) error {
 			return fmt.Errorf("tree-sitter %s required to regenerate patched grammar; found %q", spec.GeneratorVersion, strings.TrimSpace(string(out)))
 		}
 	}
-	generate := exec.Command(generator, "generate")
+	var generate *exec.Cmd
+	if spec.GenerateFromJSON {
+		srcDir := filepath.Join(repoDir, subdir)
+		generate = exec.Command(generator, "generate", "--abi", "15", "-o", srcDir, filepath.Join(srcDir, "grammar.json"))
+	} else {
+		generate = exec.Command(generator, "generate")
+	}
 	generate.Dir = filepath.Join(repoDir, filepath.Dir(subdir))
 	if out, err := generate.CombinedOutput(); err != nil {
 		return fmt.Errorf("tree-sitter generate: %v: %s", err, strings.TrimSpace(string(out)))

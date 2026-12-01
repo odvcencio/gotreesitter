@@ -41,6 +41,7 @@ import (
 
 	sitter "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/odvcencio/gotreesitter/internal/grammarpatch"
 	"github.com/odvcencio/gotreesitter/internal/lexexact"
 )
 
@@ -103,6 +104,13 @@ func lexProbeSource(t *testing.T, name string) (srcDir, parserPath string) {
 	}
 	if err := verifyPinnedRepo(repoDir, entry.Commit); err != nil {
 		t.Fatalf("%s: %v", name, err)
+	}
+	if local && parityLocalRepoNeedsWritableStage(entry, repoDir) {
+		stagedDir := filepath.Join(t.TempDir(), "repo")
+		if err := grammarpatch.StageWritableCopy(repoDir, stagedDir); err != nil {
+			t.Fatalf("%s: stage writable copy from %s: %v", name, repoDir, err)
+		}
+		repoDir = stagedDir
 	}
 	if err := applyParityGrammarPatch(entry, repoDir); err != nil {
 		t.Fatalf("%s: grammar patch: %v", name, err)
