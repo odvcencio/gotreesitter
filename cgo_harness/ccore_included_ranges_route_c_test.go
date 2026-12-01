@@ -41,6 +41,7 @@ func TestCcoreTableProviderIncludedRangesPublicRoutes(t *testing.T) {
 		language string
 		chunks   []string
 	}{
+		{"authzed", []string{"definition user {}\ndefinition doc", "ument { relation owner: user }\n"}},
 		{"c", []string{"int kept = 1;\nint a", "bc = 2;\nint last = 3;\n"}},
 		{"cpp", []string{"auto s = R\"tag(ab", "cd)tag\"; int tail = 2;\n"}},
 		{"java", []string{"class Demo { int kept = 1; int a", "bc = 2; int tail = 3; }"}},

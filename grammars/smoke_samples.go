@@ -178,7 +178,7 @@ var ParseSmokeSamples = map[string]string{
 	"eex":             "<%= 1 + 1 %>\n",
 	"elm":             "module Main exposing (main)\nmain = 1\n",
 	"elsa":            "let x = y\n",
-	"enforce":         "package p;\n",
+	"enforce":         "class ExampleItem\n{\n\tint count = 10;\n\tfloat ratio = 1.5;\n\n\tvoid UpdateCount(int delta)\n\t{\n\t\tcount = count + delta;\n\t\tif (count > 100)\n\t\t{\n\t\t\tcount = 100;\n\t\t}\n\t}\n}\n",
 	"erlang":          "-module(hello).\n",
 	"faust":           "process = _;\n",
 	"fennel":          "(let [x 1] x)\n",
