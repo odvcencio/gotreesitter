@@ -42,6 +42,7 @@ func TestForestCapTiePinningJSON5FlatArrayTreeParity(t *testing.T) {
 		src := build(n)
 
 		forestParser := gotreesitter.NewParser(lang)
+		forestParser.SetAdmissionCandidateRoute(false)
 		forestTree, err := forestParser.Parse(src)
 		if err != nil || forestTree == nil {
 			t.Fatalf("N=%d: forest-routed parse failed: %v", n, err)
@@ -55,6 +56,7 @@ func TestForestCapTiePinningJSON5FlatArrayTreeParity(t *testing.T) {
 
 		gotreesitter.SetGLRForestEnabled(false)
 		prodParser := gotreesitter.NewParser(lang)
+		prodParser.SetAdmissionCandidateRoute(false)
 		prodTree, err := prodParser.Parse(src)
 		gotreesitter.SetGLRForestEnabled(true)
 		if err != nil || prodTree == nil {
@@ -88,6 +90,7 @@ func TestForestCapTiePinningJSON5LargeArrayTreeParity(t *testing.T) {
 
 	lang := grammars.Json5Language()
 	forestParser := gotreesitter.NewParser(lang)
+	forestParser.SetAdmissionCandidateRoute(false)
 	forestTree, err := forestParser.Parse(src)
 	if err != nil || forestTree == nil {
 		t.Fatalf("forest-routed parse failed: %v", err)
@@ -99,6 +102,7 @@ func TestForestCapTiePinningJSON5LargeArrayTreeParity(t *testing.T) {
 
 	gotreesitter.SetGLRForestEnabled(false)
 	prodParser := gotreesitter.NewParser(lang)
+	prodParser.SetAdmissionCandidateRoute(false)
 	prodTree, err := prodParser.Parse(src)
 	gotreesitter.SetGLRForestEnabled(true)
 	if err != nil || prodTree == nil {
