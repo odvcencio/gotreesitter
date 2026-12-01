@@ -17,5 +17,5 @@ import (
 var crystalLexExact []byte
 
 func init() {
-	lexexact.Register(lexexact.MustHash("e906c8fec1d2ef49d7dbb349a9ed39fb894f7d8ae0024b2ee45a9956f050bd69"), crystalLexExact)
+	lexexact.Register(lexexact.MustHash("99bd37f5d612beeb0e80f4b9f4ff2139007f62f0262969887613a70056bf3b45"), crystalLexExact)
 }

@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 // ---------------------------------------------------------------------------
@@ -239,6 +240,14 @@ var cryExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(cryExternalScannerSpec)
+	scanmode.RegisterScanner(CrystalExternalScanner{}, (*cryScannerState)(nil), true, func(v any) (any, []byte, bool) {
+		s := v.(CrystalExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(CrystalExternalScanner), right.(CrystalExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
 // ---------------------------------------------------------------------------
@@ -276,6 +285,8 @@ type cryHeredoc struct {
 }
 
 type cryScannerState struct {
+	scanmode.Flag
+	checkpointComplete    bool
 	hasLeadingWhitespace  bool
 	previousLineContinued bool
 
@@ -345,8 +356,15 @@ func (sc CrystalExternalScanner) Create() any {
 
 func (CrystalExternalScanner) Destroy(payload any) {}
 
+func (s *cryScannerState) CheckpointIncomplete() bool { return !s.checkpointComplete }
+
 func (CrystalExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*cryScannerState)
+	if s.On() {
+		n, complete := crySerializeExact(s, buf)
+		s.checkpointComplete = complete
+		return n
+	}
 	offset := 0
 
 	if offset+6 > len(buf) {
@@ -419,6 +437,10 @@ func (CrystalExternalScanner) Serialize(payload any, buf []byte) int {
 
 func (CrystalExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*cryScannerState)
+	if s.On() {
+		cryDeserializeExact(s, buf)
+		return
+	}
 
 	s.hasLeadingWhitespace = false
 	s.previousLineContinued = false
@@ -511,6 +533,10 @@ func (sc CrystalExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalL
 			}
 		}
 		validSymbols = semanticValid[:]
+	}
+
+	if s.On() {
+		return cryScanExact(s, lexer, validSymbols, sc.symbolTable())
 	}
 
 	return cryInnerScan(s, lexer, validSymbols)
