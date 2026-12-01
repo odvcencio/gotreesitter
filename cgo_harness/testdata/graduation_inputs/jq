@@ -1,0 +1,15 @@
+module {whatever:null};
+import "a" as foo;
+import "d" as d {search:"./"};
+import "data" as $d;
+
+@@repeat
+def compute:
+  if $d::d[0] != {this:"is a test", that:"is too"} then error("data import is busted")
+  elif foo::a != "a" then error("foo::a didn't work as expected")
+  elif d::meh != "meh" then error("d::meh didn't work as expected")
+  else (foo::a + "c" + d::meh) | length + 1024 end;
+
+@@end
+def finish: compute;
+finish

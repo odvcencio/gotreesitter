@@ -95,6 +95,26 @@ var blobReproducibilityCases = []blobReproducibilityCase{
 		lrSplit:  false,
 		recipe:   "yaml-core",
 	},
+	{
+		name:     "hurl",
+		blobPath: "../grammars/grammar_blobs/hurl.bin",
+		lrSplit:  false,
+	},
+	{
+		name:     "jq",
+		blobPath: "../grammars/grammar_blobs/jq.bin",
+		lrSplit:  false,
+	},
+	{
+		name:     "fsharp",
+		blobPath: "../grammars/grammar_blobs/fsharp.bin",
+		lrSplit:  false,
+	},
+	{
+		name:     "fish",
+		blobPath: "../grammars/grammar_blobs/fish.bin",
+		lrSplit:  false,
+	},
 }
 
 // TestGrammargenOwnedBlobsAreReproducible regenerates every grammargen-owned
@@ -223,6 +243,14 @@ func builtinGrammarByName(name string) (func() *Grammar, bool) {
 		return YAMLGrammar, true
 	case "yaml-core":
 		return YAMLCoreGrammar, true
+	case "hurl":
+		return HurlGrammar, true
+	case "jq":
+		return JqGrammar, true
+	case "fsharp":
+		return FsharpGrammar, true
+	case "fish":
+		return FishGrammar, true
 	default:
 		return nil, false
 	}

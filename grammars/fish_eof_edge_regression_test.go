@@ -8,7 +8,9 @@ import (
 	"testing"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/grammargen"
 	"github.com/odvcencio/gotreesitter/internal/lexexact"
+	"github.com/odvcencio/gotreesitter/internal/tablebuild"
 )
 
 // Before the converter read end-of-input conditions the way C evaluates them,
@@ -18,21 +20,33 @@ import (
 // newline lexed 1 as word, where C lexes integer.
 
 // TestFishLexerEndOfInputEdgesMatchC compares every main lexer state's
-// end-of-input edge in the shipped fish blob with the step that the exact-lexer
-// record (built from the pinned parser.c) gives C at the end of input.
+// end-of-input edge in the shipped fish blob with the step that the C-equivalent
+// tablebuild layout (tree-sitter 0.27.1 generator port) gives at end of input.
 func TestFishLexerEndOfInputEdgesMatchC(t *testing.T) {
 	lang := FishLanguage()
-	sha, ok := lang.GrammarBlobSHA256()
-	if !ok {
-		t.Fatal("fish reports no blob hash")
-	}
-	encoded, ok := lexexact.Lookup(sha)
-	if !ok {
-		t.Fatalf("no exact-lexer record for fish blob %x", sha)
-	}
-	rec, err := lexexact.Decode(encoded)
+	text, err := grammargen.ExportGrammarJSON(grammargen.FishGrammar())
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("export fish grammar.json: %v", err)
+	}
+	g, err := tablebuild.Prepare(text)
+	if err != nil {
+		t.Fatalf("prepare fish grammar: %v", err)
+	}
+	info, err := tablebuild.GetVariableInfo(g.Syntax, g.Lex, g.DefaultAliases)
+	if err != nil {
+		t.Fatalf("fish variable info: %v", err)
+	}
+	tables, err := tablebuild.BuildTables(g, info, tablebuild.OptMergeStates)
+	if err != nil {
+		t.Fatalf("build fish tables: %v", err)
+	}
+	layout, err := tablebuild.RenderTables(tables, g, tablebuild.GetSupertypeSymbolMap(g.Syntax, g.DefaultAliases, info), tablebuild.ABIVersionMax)
+	if err != nil {
+		t.Fatalf("render fish tables: %v", err)
+	}
+	rec := layout.LexExact()
+	if rec == nil {
+		t.Fatal("fish layout produced no exact-lexer record")
 	}
 	if len(rec.Main.OnEOF) != len(lang.LexStates) {
 		t.Fatalf("record has %d lexer states, blob %d", len(rec.Main.OnEOF), len(lang.LexStates))

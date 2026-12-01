@@ -125,8 +125,8 @@ func TestLexEOFEdgeFollowsCAtEndOfInput(t *testing.T) {
 // TestLexEOFEdgeFishExcerpt checks the fish lexer states that gave the shipped
 // fish blob an end-of-input edge to state 142 (word) where C takes no step:
 // `set x 1` without a final newline lexed 1 as word instead of integer. The
-// expected edges are C's: the exact-lexer record of the full pinned parser.c
-// (grammars/runtime/lex_exact/fish.lexx) holds C's step at the end of input
+// expected edges are C's: the exact-lexer record of the pinned parser.c
+// (testdata/fish_lex_eof_excerpt.lexx) holds C's step at the end of input
 // for every fish lex state.
 func TestLexEOFEdgeFishExcerpt(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("testdata", "fish_lex_eof_excerpt.c"))
@@ -137,7 +137,7 @@ func TestLexEOFEdgeFishExcerpt(t *testing.T) {
 	got := extractedEOFEdges(t, excerpt)
 	wantByState := map[int]int{30: -1, 31: 33, 33: -1, 54: -1, 61: -1, 63: -1, 141: -1, 142: -1}
 
-	record, err := os.ReadFile(filepath.Join("..", "..", "grammars", "runtime", "lex_exact", "fish.lexx"))
+	record, err := os.ReadFile(filepath.Join("testdata", "fish_lex_eof_excerpt.lexx"))
 	if err != nil {
 		t.Fatal(err)
 	}

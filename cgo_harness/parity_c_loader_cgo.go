@@ -1410,10 +1410,11 @@ func resolveParserSourceWithCapture(entry parityLockEntry, repoDir string) (stri
 // generator: either because the pinned commit holds no parser.c (swift) or
 // because the grammar is grammargen-owned via internal/tablebuild (v0.27.1,
 // ABI 15) and its upstream commit holds an older ABI-14 parser.c (http,
-// liquid). The release is built into the parity image under
+// hurl, liquid). The release is built into the parity image under
 // /opt/tree-sitter-cli/<version> (cgo_harness/docker/Dockerfile).
 var parityPinnedGenerators = map[string]string{
 	"http":   "0.27.1",
+	"hurl":   "0.27.1",
 	"liquid": "0.27.1",
 	"swift":  "0.27.2",
 }

@@ -279,3 +279,30 @@ func TestConcurrentCompileAndQueryMetadataRace(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestQuantifiedSiblingBeforeAnchorCompilation(t *testing.T) {
+	lang := minimalTestLanguage()
+	q, err := Compile(lang, `((array (number)+ @member . (number)))`)
+	if err != nil {
+		t.Fatalf("Compile failed: %v", err)
+	}
+	if got := q.PatternCount(); got != 1 {
+		t.Fatalf("PatternCount = %d, want 1", got)
+	}
+	if got := q.CaptureQuantifierForID(0, 0); got != QuantifierOneOrMore {
+		t.Fatalf("capture @member quantifier = %s, want +", got)
+	}
+	hasRepeat := false
+	hasImmediate := false
+	for _, s := range q.steps {
+		if s.alternativeIndex != NoStep {
+			hasRepeat = true
+		}
+		if s.isImmediate {
+			hasImmediate = true
+		}
+	}
+	if !hasRepeat || !hasImmediate {
+		t.Fatalf("expected repeat and immediate-anchor steps, got hasRepeat=%v hasImmediate=%v steps=%+v", hasRepeat, hasImmediate, q.StepRecords())
+	}
+}

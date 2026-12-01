@@ -66,11 +66,9 @@ faust
 fennel
 fidl
 firrtl
-fish
 foam
 forth
 fortran
-fsharp
 gdscript
 git_config
 git_rebase
@@ -91,14 +89,12 @@ haxe
 hcl
 hlsl
 html
-hurl
 hyprlang
 ini
 janet
 java
 javascript
 jinja2
-jq
 jsdoc
 json
 json5

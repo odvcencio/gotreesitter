@@ -577,7 +577,11 @@
       "language": "fsharp",
       "tier": "T1",
       "tags_query_non_empty": true,
-      "smoke_capture_count": 0,
+      "smoke_capture_count": 2,
+      "smoke_capture_names": [
+        "definition.module",
+        "name"
+      ],
       "real_corpus_present": true
     },
     {

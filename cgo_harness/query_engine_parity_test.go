@@ -70,13 +70,25 @@ func queryLanguageForParity(lang *gotreesitter.Language, tables *ccore.Tables) *
 	for i, s := range lang.SupertypeMapEntries {
 		superEntries[i] = uint16(s)
 	}
+	symNames := lang.SymbolNames
+	for i, name := range symNames {
+		if strings.Contains(name, `\?`) {
+			out := make([]string, len(symNames))
+			copy(out, symNames[:i])
+			for j := i; j < len(symNames); j++ {
+				out[j] = strings.ReplaceAll(symNames[j], `\?`, `?`)
+			}
+			symNames = out
+			break
+		}
+	}
 	return &query.Language{
 		ABIVersion:          lang.LanguageVersion,
 		SymbolCount:         lang.SymbolCount,
 		TokenCount:          lang.TokenCount,
 		StateCount:          lang.StateCount,
 		FieldCount:          lang.FieldCount,
-		SymbolNames:         lang.SymbolNames,
+		SymbolNames:         symNames,
 		SymbolMetadata:      meta,
 		FieldNames:          lang.FieldNames,
 		NonTerminalAliasMap: ntAlias,

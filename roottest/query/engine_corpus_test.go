@@ -159,13 +159,25 @@ func queryLanguageFromGo(lang *gotreesitter.Language, tables *ccore.Tables) *que
 	for i, s := range lang.SupertypeMapEntries {
 		superEntries[i] = uint16(s)
 	}
+	symNames := lang.SymbolNames
+	for i, name := range symNames {
+		if strings.Contains(name, `\?`) {
+			out := make([]string, len(symNames))
+			copy(out, symNames[:i])
+			for j := i; j < len(symNames); j++ {
+				out[j] = strings.ReplaceAll(symNames[j], `\?`, `?`)
+			}
+			symNames = out
+			break
+		}
+	}
 	return &query.Language{
 		ABIVersion:          lang.LanguageVersion,
 		SymbolCount:         lang.SymbolCount,
 		TokenCount:          lang.TokenCount,
 		StateCount:          lang.StateCount,
 		FieldCount:          lang.FieldCount,
-		SymbolNames:         lang.SymbolNames,
+		SymbolNames:         symNames,
 		SymbolMetadata:      meta,
 		FieldNames:          lang.FieldNames,
 		NonTerminalAliasMap: ntAlias,
@@ -834,4 +846,54 @@ func internalFn() {}
 			}
 		}
 	})
+}
+
+func TestFsharpHighlightQueryCoreUnescapeAndAnchoredRepeat(t *testing.T) {
+	var fsharpEntry grammars.LangEntry
+	found := false
+	for _, e := range grammars.AllLanguages() {
+		if e.Name == "fsharp" {
+			fsharpEntry = e
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("fsharp not found in grammars.AllLanguages()")
+	}
+	lang := fsharpEntry.Language()
+
+	// The full F# highlight query uses "?" and ":?>" anonymous tokens, which
+	// grammar blobs store as `\?` and `:\?>`. internal/query must compile it
+	// directly without falling back to the legacy matcher.
+	ql := queryLanguageFromGo(lang, buildTablesFromGoLang(lang))
+	if _, err := query.CompileWithOptions(ql, fsharpEntry.HighlightQuery, query.CompileOptions{AllowImpossiblePatterns: true}); err != nil {
+		t.Fatalf("internal/query rejected fsharp highlights query: %v", err)
+	}
+
+	// Pattern 65: ((long_identifier (identifier)+ @variable.member . (identifier)))
+	// Must capture BOTH System and Runtime in open System.Runtime.CompilerServices.
+	src := []byte("open System.Runtime.CompilerServices\n")
+	parser := gotreesitter.NewParser(lang)
+	tree, err := parser.Parse(src)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	defer tree.Release()
+
+	q, err := gotreesitter.NewQuery(fsharpEntry.HighlightQuery, lang)
+	if err != nil {
+		t.Fatalf("NewQuery failed: %v", err)
+	}
+	var members []string
+	for _, m := range q.Execute(tree) {
+		for _, c := range m.Captures {
+			if c.Name == "variable.member" {
+				members = append(members, c.Node.Text(src))
+			}
+		}
+	}
+	if len(members) != 2 || members[0] != "System" || members[1] != "Runtime" {
+		t.Fatalf("variable.member captures = %v, want [System Runtime]", members)
+	}
 }

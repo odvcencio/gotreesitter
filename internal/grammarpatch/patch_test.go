@@ -14,6 +14,7 @@ func TestLookup(t *testing.T) {
 		wantGenerator  string
 		wantOK         bool
 	}{
+		{name: "fish", wantFile: "tree-sitter-fish-no-word-token.patch", wantRegenerate: true, wantGenerator: "0.27.1", wantOK: true},
 		{name: "javascript", wantFile: "tree-sitter-javascript-jsx-text-ampersand.patch", wantOK: true},
 		{name: "make", wantFile: "tree-sitter-make-function-variables.patch", wantRegenerate: true, wantGenerator: "0.24.7", wantOK: true},
 		{name: "typescript", wantFile: "tree-sitter-typescript-import-type.patch", wantRegenerate: true, wantOK: true},

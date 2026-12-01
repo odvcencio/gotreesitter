@@ -26,6 +26,11 @@ func (s Spec) RegenerateForHarness(repoDir, subdir string) error {
 }
 
 var byLanguage = map[string]Spec{
+	"fish": {
+		File:             "tree-sitter-fish-no-word-token.patch",
+		RegenerateParser: true,
+		GeneratorVersion: "0.27.1",
+	},
 	"javascript": {
 		File: "tree-sitter-javascript-jsx-text-ampersand.patch",
 	},

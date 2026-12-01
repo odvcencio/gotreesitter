@@ -2,6 +2,7 @@ package grammarpatch
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -14,6 +15,7 @@ const npmCIMaxAttempts = 4
 var (
 	npmCIRetryBaseDelay = 2 * time.Second
 	npmCIRetrySleep     = time.Sleep
+	pinnedGeneratorRoot = "/opt/tree-sitter-cli"
 	transientHTTPCodeRe = regexp.MustCompile(`(?i)\b(?:status(?:\s+code)?|http(?:\s+status)?|response\s+code)[:\s]+(?:408|429|[56]\d\d)\b|\b(?:e408|e429|e[56]\d\d)\b`)
 )
 
@@ -82,6 +84,12 @@ func Regenerate(repoDir, subdir string, spec Spec) error {
 		}
 	} else {
 		generator = "tree-sitter"
+		if pinnedGeneratorRoot != "" {
+			pinned := filepath.Join(pinnedGeneratorRoot, spec.GeneratorVersion, "bin", "tree-sitter")
+			if _, err := os.Stat(pinned); err == nil {
+				generator = pinned
+			}
+		}
 		out, err := exec.Command(generator, "--version").CombinedOutput()
 		if err != nil {
 			return fmt.Errorf("tree-sitter %s required to regenerate patched grammar: %w: %s", spec.GeneratorVersion, err, strings.TrimSpace(string(out)))

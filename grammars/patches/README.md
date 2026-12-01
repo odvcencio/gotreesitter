@@ -66,3 +66,14 @@ and rejects a different version. Both blob extraction and C-oracle loading apply
 patch and generator. Remove the overlay after the pinned Make grammar includes
 equivalent variable-reference support, then refresh the blob and run the Make
 regression, corpus and Go/C parity tests.
+
+`tree-sitter-fish-no-word-token.patch` drops `word: ($) => $.word` from the
+pinned Fish grammar. With `word` set to `$.word`, tree-sitter sets
+`keyword_capture_token = sym_word` and marks actions on statement-initial
+commands non-reusable whenever external token `_begin_brace` is active, which
+disables incremental subtree reuse across `program_repeat1` and `command`
+nodes. Dropping `word` restores incremental subtree reuse while preserving the
+symbol table, external scanner symbols, and Fish keyword tokenization via
+maximal-munch lexical precedence. The owned Go DSL (`grammargen/fish_grammar.go`)
+contains the same change, and the C oracle regenerates `src/parser.c` with
+`tree-sitter 0.27.1` so both sides match `TableBuilderTreeSitter`.

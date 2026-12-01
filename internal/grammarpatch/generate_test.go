@@ -187,3 +187,39 @@ func TestRegenerateNPMCITransientRetry(t *testing.T) {
 		}
 	})
 }
+
+func TestRegeneratePinnedGeneratorFromRoot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture uses a POSIX shell")
+	}
+	dir := t.TempDir()
+	grammarDir := filepath.Join(dir, "grammar")
+	if err := os.Mkdir(grammarDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	// Put a wrong version on PATH so Regenerate must resolve the pinned CLI under PARITY_TREE_SITTER_ROOT.
+	wrongScript := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo tree-sitter 0.24.7; exit; fi\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(dir, "tree-sitter"), []byte(wrongScript), 0755); err != nil {
+		t.Fatal(err)
+	}
+	cliRoot := filepath.Join(dir, "cli-root")
+	pinnedDir := filepath.Join(cliRoot, "0.27.1", "bin")
+	if err := os.MkdirAll(pinnedDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	pinnedScript := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo tree-sitter 0.27.1; exit; fi\n[ \"$1\" = generate ] || exit 1\nprintf pinned > parser.marker\n"
+	if err := os.WriteFile(filepath.Join(pinnedDir, "tree-sitter"), []byte(pinnedScript), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	prevRoot := pinnedGeneratorRoot
+	pinnedGeneratorRoot = cliRoot
+	t.Cleanup(func() { pinnedGeneratorRoot = prevRoot })
+	if err := Regenerate(dir, "grammar/src", Spec{GeneratorVersion: "0.27.1"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(grammarDir, "parser.marker"))
+	if err != nil || string(got) != "pinned" {
+		t.Fatalf("marker = %q (%v), want pinned", got, err)
+	}
+}
