@@ -43,10 +43,39 @@ func findNodeWithSpan(t *testing.T, lang *gotreesitter.Language, n *gotreesitter
 	return nil
 }
 
+// findLastNodeWithType returns the last node of the given type in preorder,
+// searching the whole tree.
+func findLastNodeWithType(t *testing.T, lang *gotreesitter.Language, n *gotreesitter.Node, nodeType string) *gotreesitter.Node {
+	t.Helper()
+	if n == nil {
+		return nil
+	}
+	var last *gotreesitter.Node
+	if n.Type(lang) == nodeType {
+		last = n
+	}
+	for i := 0; i < n.ChildCount(); i++ {
+		if found := findLastNodeWithType(t, lang, n.Child(i), nodeType); found != nil {
+			last = found
+		}
+	}
+	return last
+}
+
 // runCobolColumnDependencyCase parses origLine and editedLine as the fourth
 // line of a COBOL program, applies edit to the original tree, and checks both
-// the column-dependent node's changed bit and the incremental result.
-func runCobolColumnDependencyCase(t *testing.T, origLine, editedLine string, edit gotreesitter.InputEdit) {
+// the edit invalidation bit and the incremental result against a fresh parse.
+//
+// When expectStringChanged is true, the edit occurs inside display_statement
+// on the same line as the later string token, so C tree-sitter's
+// ts_subtree_edit (lib/src/subtree.c) marks that later string node changed.
+// When expectStringChanged is false (an indicator-area edit inside
+// procedure_division separated from display_statement by an intervening
+// column-independent _WHITE_SPACES extra on a later row than
+// procedure_division's start), both C tree-sitter and internal/ccore stop at
+// _WHITE_SPACES while still marking procedure_division changed and re-parsing
+// the whole line incrementally to match a fresh parse.
+func runCobolColumnDependencyCase(t *testing.T, origLine, editedLine string, edit gotreesitter.InputEdit, expectStringChanged bool) {
 	t.Helper()
 	lang := grammars.CobolLanguage()
 	original := []byte(cobolColumnDependencyPrefix + origLine + "\n")
@@ -66,7 +95,13 @@ func runCobolColumnDependencyCase(t *testing.T, origLine, editedLine string, edi
 	}
 	originalSExpr := oldTree.RootNode().SExpr(lang)
 	freshSExpr := freshTree.RootNode().SExpr(lang)
-	if originalSExpr == freshSExpr {
+	if expectStringChanged {
+		// Same-line edits inside display_statement keep the AST shape while
+		// changing the string's column and byte span.
+		if string(original) == string(edited) {
+			t.Fatalf("the edit must change the input")
+		}
+	} else if originalSExpr == freshSExpr {
 		t.Fatalf("the edit must change the tree shape, got %s for both", freshSExpr)
 	}
 
@@ -76,17 +111,25 @@ func runCobolColumnDependencyCase(t *testing.T, origLine, editedLine string, edi
 	edit.NewEndByte += base
 	oldTree.Edit(edit)
 
-	columnDependent := findNodeWithSpan(t, lang, oldTree.RootNode(), "string")
-	if columnDependent == nil {
-		t.Fatalf("no string node in the original tree: %s", originalSExpr)
-	}
-	if columnDependent.StartByte() < edit.OldEndByte {
-		t.Fatalf("string node starts at %d, which is not after the edit end %d",
-			columnDependent.StartByte(), edit.OldEndByte)
-	}
-	if !columnDependent.HasChanges() {
-		t.Fatalf("string node [%d,%d) reports no changes after a same-line edit at [%d,%d)",
-			columnDependent.StartByte(), columnDependent.EndByte(), edit.StartByte, edit.OldEndByte)
+	if expectStringChanged {
+		columnDependent := findLastNodeWithType(t, lang, oldTree.RootNode(), "string")
+		if columnDependent == nil {
+			t.Fatalf("no string node in the original tree: %s", originalSExpr)
+		}
+		if columnDependent.StartByte() < edit.OldEndByte {
+			t.Fatalf("string node starts at %d, which is not after the edit end %d",
+				columnDependent.StartByte(), edit.OldEndByte)
+		}
+		if !columnDependent.HasChanges() {
+			t.Fatalf("string node [%d,%d) reports no changes after a same-line edit at [%d,%d)",
+				columnDependent.StartByte(), columnDependent.EndByte(), edit.StartByte, edit.OldEndByte)
+		}
+	} else {
+		procDiv := findNodeWithSpan(t, lang, oldTree.RootNode(), "procedure_division")
+		if procDiv == nil || !procDiv.HasChanges() {
+			t.Fatalf("procedure_division reports no changes after a same-line indicator edit at [%d,%d)",
+				edit.StartByte, edit.OldEndByte)
+		}
 	}
 
 	incremental, err := parser.ParseIncremental(edited, oldTree)
@@ -99,41 +142,72 @@ func runCobolColumnDependencyCase(t *testing.T, origLine, editedLine string, edi
 }
 
 // TestIncrementalColumnDependentTokenInvalidatedBySameLineInsert covers C's
-// child guard: the inserted byte moves every byte column on the line, so a
-// later column-dependent token on that line must be marked changed. The
-// insert moves the '*' indicator into column 6, which turns the whole line
-// into a comment.
+// child guard: an insert on the same line moves byte columns for later tokens.
+// It checks both:
+//   - an insert inside display_statement, where C tree-sitter's ts_subtree_edit
+//     marks the later column-dependent string node changed;
+//   - an indicator-area insert that moves '*' into column 6 and turns the whole
+//     line into a comment on incremental reparse.
 func TestIncrementalColumnDependentTokenInvalidatedBySameLineInsert(t *testing.T) {
-	runCobolColumnDependencyCase(t,
-		"AAAAA* DISPLAY \"Z\".",
-		"AAAAAA* DISPLAY \"Z\".",
-		gotreesitter.InputEdit{
-			StartByte:   0,
-			OldEndByte:  0,
-			NewEndByte:  1,
-			StartPoint:  gotreesitter.Point{Row: 3, Column: 0},
-			OldEndPoint: gotreesitter.Point{Row: 3, Column: 0},
-			NewEndPoint: gotreesitter.Point{Row: 3, Column: 1},
-		})
+	t.Run("display_statement_same_line_string", func(t *testing.T) {
+		runCobolColumnDependencyCase(t,
+			"       DISPLAY \"A\" \"Z\".",
+			"       DISPLAY \"AA\" \"Z\".",
+			gotreesitter.InputEdit{
+				StartByte:   16,
+				OldEndByte:  16,
+				NewEndByte:  17,
+				StartPoint:  gotreesitter.Point{Row: 3, Column: 16},
+				OldEndPoint: gotreesitter.Point{Row: 3, Column: 16},
+				NewEndPoint: gotreesitter.Point{Row: 3, Column: 17},
+			}, true)
+	})
+	t.Run("indicator_shift_to_comment", func(t *testing.T) {
+		runCobolColumnDependencyCase(t,
+			"AAAAA* DISPLAY \"Z\".",
+			"AAAAAA* DISPLAY \"Z\".",
+			gotreesitter.InputEdit{
+				StartByte:   0,
+				OldEndByte:  0,
+				NewEndByte:  1,
+				StartPoint:  gotreesitter.Point{Row: 3, Column: 0},
+				OldEndPoint: gotreesitter.Point{Row: 3, Column: 0},
+				NewEndPoint: gotreesitter.Point{Row: 3, Column: 1},
+			}, false)
+	})
 }
 
 // TestIncrementalColumnDependentTokenInvalidatedBySameLineByteEdit covers C's
-// parent guard. The replacement keeps every byte offset and every byte
-// column, so the child guard cannot fire. It swaps one two-byte rune for two
-// ASCII bytes, which adds one code point to the line and moves the '*'
-// indicator into code-point column 6.
+// parent guard. The replacement keeps every byte offset and byte column, so
+// the child guard cannot fire, while swapping one two-byte rune for two ASCII
+// bytes shifts every later code-point column on the line by one.
 func TestIncrementalColumnDependentTokenInvalidatedBySameLineByteEdit(t *testing.T) {
-	runCobolColumnDependencyCase(t,
-		"éAAAA* DISPLAY \"Z\".",
-		"ABAAAA* DISPLAY \"Z\".",
-		gotreesitter.InputEdit{
-			StartByte:   0,
-			OldEndByte:  2,
-			NewEndByte:  2,
-			StartPoint:  gotreesitter.Point{Row: 3, Column: 0},
-			OldEndPoint: gotreesitter.Point{Row: 3, Column: 2},
-			NewEndPoint: gotreesitter.Point{Row: 3, Column: 2},
-		})
+	t.Run("display_statement_same_line_string", func(t *testing.T) {
+		runCobolColumnDependencyCase(t,
+			"       DISPLAY \"é\" \"Z\".",
+			"       DISPLAY \"AB\" \"Z\".",
+			gotreesitter.InputEdit{
+				StartByte:   16,
+				OldEndByte:  18,
+				NewEndByte:  18,
+				StartPoint:  gotreesitter.Point{Row: 3, Column: 16},
+				OldEndPoint: gotreesitter.Point{Row: 3, Column: 18},
+				NewEndPoint: gotreesitter.Point{Row: 3, Column: 18},
+			}, true)
+	})
+	t.Run("indicator_shift_to_comment", func(t *testing.T) {
+		runCobolColumnDependencyCase(t,
+			"éAAAA* DISPLAY \"Z\".",
+			"ABAAAA* DISPLAY \"Z\".",
+			gotreesitter.InputEdit{
+				StartByte:   0,
+				OldEndByte:  2,
+				NewEndByte:  2,
+				StartPoint:  gotreesitter.Point{Row: 3, Column: 0},
+				OldEndPoint: gotreesitter.Point{Row: 3, Column: 2},
+				NewEndPoint: gotreesitter.Point{Row: 3, Column: 2},
+			}, false)
+	})
 }
 
 // TestIncrementalHaskellLayoutIndentEditMatchesFreshParse covers the second
@@ -178,27 +252,28 @@ func TestIncrementalHaskellLayoutIndentEditMatchesFreshParse(t *testing.T) {
 	}
 }
 
-// cobolColumnDependencyInsertEdit is the one-byte insert both the copy tests
-// and the insert case use. It moves the '*' indicator into column 6.
+// cobolColumnDependencyInsertEdit is the one-byte insert inside
+// display_statement used by both copy tests: it moves the second string's
+// column on the same line, so both C tree-sitter's ts_subtree_edit and
+// internal/ccore mark that later string node changed.
 var cobolColumnDependencyInsertEdit = gotreesitter.InputEdit{
-	StartByte:   0,
-	OldEndByte:  0,
-	NewEndByte:  1,
-	StartPoint:  gotreesitter.Point{Row: 3, Column: 0},
-	OldEndPoint: gotreesitter.Point{Row: 3, Column: 0},
-	NewEndPoint: gotreesitter.Point{Row: 3, Column: 1},
+	StartByte:   16,
+	OldEndByte:  16,
+	NewEndByte:  17,
+	StartPoint:  gotreesitter.Point{Row: 3, Column: 16},
+	OldEndPoint: gotreesitter.Point{Row: 3, Column: 16},
+	NewEndPoint: gotreesitter.Point{Row: 3, Column: 17},
 }
 
 const (
-	cobolColumnDependencyOriginalLine = "AAAAA* DISPLAY \"Z\"."
-	cobolColumnDependencyEditedLine   = "AAAAAA* DISPLAY \"Z\"."
+	cobolColumnDependencyOriginalLine = "       DISPLAY \"A\" \"Z\"."
+	cobolColumnDependencyEditedLine   = "       DISPLAY \"AA\" \"Z\"."
 )
 
 // TestCopyBeforeEditKeepsColumnDependency pins Tree.Copy against a lost
-// column dependency. Copy clones nodes into a fresh arena. The clone carries
-// each node's recorded bit, but not the arena span list the fold reads, so a
-// copy taken before the first edit would answer false for every node unless
-// Copy folds first.
+// column dependency. Copy clones nodes into a fresh arena (or clones the core
+// tree). The copy must preserve every node's depends_on_column bit so a later
+// same-line edit still marks downstream column-dependent tokens changed.
 func TestCopyBeforeEditKeepsColumnDependency(t *testing.T) {
 	lang := grammars.CobolLanguage()
 	original := []byte(cobolColumnDependencyPrefix + cobolColumnDependencyOriginalLine + "\n")
@@ -218,7 +293,7 @@ func TestCopyBeforeEditKeepsColumnDependency(t *testing.T) {
 	if copied == nil {
 		t.Fatal("Copy returned nil")
 	}
-	stringNode := findNodeWithSpan(t, lang, copied.RootNode(), "string")
+	stringNode := findLastNodeWithType(t, lang, copied.RootNode(), "string")
 	if stringNode == nil {
 		t.Fatalf("no string node in the copy: %s", copied.RootNode().SExpr(lang))
 	}
@@ -243,10 +318,9 @@ func TestCopyBeforeEditKeepsColumnDependency(t *testing.T) {
 	}
 }
 
-// TestCopyAfterEditKeepsColumnDependency pins the other Copy order. Copy
-// carries the source tree's pending edits, and the fold declines on a tree
-// that already carries edits, so Copy must also carry the flag that says the
-// fold already ran.
+// TestCopyAfterEditKeepsColumnDependency pins the other Copy order: copying an
+// already-edited tree must preserve the changed bit on the downstream
+// column-dependent string token and match a fresh parse incrementally.
 func TestCopyAfterEditKeepsColumnDependency(t *testing.T) {
 	lang := grammars.CobolLanguage()
 	original := []byte(cobolColumnDependencyPrefix + cobolColumnDependencyOriginalLine + "\n")
@@ -273,7 +347,7 @@ func TestCopyAfterEditKeepsColumnDependency(t *testing.T) {
 	if copied == nil {
 		t.Fatal("Copy returned nil")
 	}
-	stringNode := findNodeWithSpan(t, lang, copied.RootNode(), "string")
+	stringNode := findLastNodeWithType(t, lang, copied.RootNode(), "string")
 	if stringNode == nil {
 		t.Fatalf("no string node in the copy: %s", copied.RootNode().SExpr(lang))
 	}
