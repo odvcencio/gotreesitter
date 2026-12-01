@@ -14,12 +14,13 @@ import (
 )
 
 type sourceFlags struct {
-	jsInput     string
-	jsCLIInput  string
-	jsonInput   string
-	grammarFile string
-	lrSplit     bool
-	args        []string
+	jsInput      string
+	jsCLIInput   string
+	jsonInput    string
+	grammarFile  string
+	lrSplit      bool
+	tableBuilder string
+	args         []string
 }
 
 type sampleFlags struct {
@@ -117,6 +118,7 @@ func registerSourceFlags(fs *flag.FlagSet, src *sourceFlags) {
 	fs.StringVar(&src.jsonInput, "json", "", "path to a resolved tree-sitter grammar.json file to import")
 	fs.StringVar(&src.grammarFile, "grammar", "", "path to a .grammar file to parse")
 	fs.BoolVar(&src.lrSplit, "lr-split", false, "enable LR(1) state splitting before generation")
+	fs.StringVar(&src.tableBuilder, "table-builder", "", "table builder backend (e.g. tree-sitter)")
 }
 
 func registerSampleFlags(fs *flag.FlagSet, sample *sampleFlags) {
@@ -135,16 +137,20 @@ func registerParseOptionFlags(fs *flag.FlagSet, opts *parseOptions) {
 
 func loadCommandGrammar(src sourceFlags) (*grammargen.Grammar, string) {
 	cfg := cliConfig{
-		jsInput:     src.jsInput,
-		jsCLIInput:  src.jsCLIInput,
-		jsonInput:   src.jsonInput,
-		grammarFile: src.grammarFile,
-		lrSplit:     src.lrSplit,
-		args:        src.args,
+		jsInput:      src.jsInput,
+		jsCLIInput:   src.jsCLIInput,
+		jsonInput:    src.jsonInput,
+		grammarFile:  src.grammarFile,
+		lrSplit:      src.lrSplit,
+		tableBuilder: src.tableBuilder,
+		args:         src.args,
 	}
 	g, name := loadGrammar(cfg)
 	if cfg.lrSplit {
 		g.EnableLRSplitting = true
+	}
+	if cfg.tableBuilder != "" {
+		g.TableBuilder = cfg.tableBuilder
 	}
 	return g, name
 }

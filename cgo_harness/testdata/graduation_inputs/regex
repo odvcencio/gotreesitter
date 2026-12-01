@@ -1,0 +1,10 @@
+^
+@@repeat
+(?:
+  (?<year_field_iso8601_calendar_value>[0-9]{4,8})|(?<alpha_beta_gamma_delta_epsilon_label>\p{White_Space}+  word  name)|
+  (?<unicode_identifier_property_segment>\p{XID_Start}\p{XID_Continue}+)|(?<hex_octet_pair>[0-9a-fA-F]{2}:[0-9a-fA-F]{2})|
+  (?<path_segment_component>[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+)|(?<semver_triplet>[0-9]+\.[0-9]+\.[0-9]+)|
+  (?<email_local_domain_part>[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,6})|(?<ipv4_dotted_quad_address>(?:[0-9]{1,3}\.){3}[0-9]{1,3})
+)|
+@@end
+end$

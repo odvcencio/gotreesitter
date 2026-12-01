@@ -80,9 +80,10 @@ type cliConfig struct {
 	highlight   bool
 	validate    bool
 	report      bool
-	list        bool
-	lrSplit     bool
-	args        []string
+	list         bool
+	lrSplit      bool
+	tableBuilder string
+	args         []string
 }
 
 func main() {
@@ -100,6 +101,9 @@ func main() {
 	g, name := loadGrammar(cfg)
 	if cfg.lrSplit {
 		g.EnableLRSplitting = true
+	}
+	if cfg.tableBuilder != "" {
+		g.TableBuilder = cfg.tableBuilder
 	}
 
 	switch {
@@ -134,6 +138,7 @@ func parseCLIConfig() cliConfig {
 	flag.BoolVar(&cfg.report, "report", false, "show generation report with conflict diagnostics")
 	flag.BoolVar(&cfg.list, "list", false, "list available built-in grammars")
 	flag.BoolVar(&cfg.lrSplit, "lr-split", false, "enable LR(1) state splitting before generation")
+	flag.StringVar(&cfg.tableBuilder, "table-builder", "", "table builder backend (e.g. tree-sitter)")
 	flag.Parse()
 	cfg.args = flag.Args()
 	return cfg
