@@ -46,7 +46,6 @@ import (
 	"testing"
 
 	g "github.com/odvcencio/gotreesitter"
-	"github.com/odvcencio/gotreesitter/cgo_harness/internal/corecords"
 	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
 	"github.com/odvcencio/gotreesitter/internal/ccore/bind/bindtest"
 	"github.com/odvcencio/gotreesitter/internal/ccore/certified"
@@ -173,7 +172,7 @@ func (r *gradRangeTally) note(id, what string) {
 }
 
 // compare checks one route tree against C's: public tree and subtree records.
-func (r *gradRangeTally) compare(c *gradCtx, id string, tree *g.Tree, cTree *sitter.Tree) {
+func (r *gradRangeTally) compare(c *gradCtx, recMatcher *gradRecordMatcher, id string, tree *g.Tree, cTree *sitter.Tree) {
 	n, why := gradFirstDiv(tree, c, cTree)
 	if gradNeg(11) {
 		n, why = n+1, "corrupted expectation"
@@ -183,12 +182,12 @@ func (r *gradRangeTally) compare(c *gradCtx, id string, tree *g.Tree, cTree *sit
 	} else {
 		r.note(id, fmt.Sprintf("route tree differs from C: %d differences, first %s", n, why))
 	}
-	ch, ccount, rc := corecords.Hash(cTree, "")
-	gh, gn := bind.CompactRecords(tree, nil)
-	if rc == 0 && ccount > 0 && gn > 0 && ch == gh && ccount == gn && !gradNeg(11) {
+	if ok, detail := recMatcher.compareTree(tree, cTree); ok && !gradNeg(11) {
 		r.recordsEqual++
+	} else if gradNeg(11) {
+		r.note(id, "records: corrupted expectation")
 	} else {
-		r.note(id, fmt.Sprintf("records route=%x/%d C=%x/%d C_status=%d", gh, gn, ch, ccount, rc))
+		r.note(id, detail)
 	}
 }
 
@@ -258,6 +257,7 @@ func TestGraduationRanges(t *testing.T) {
 	// the core today (the error-edit limit), so the incremental phases of kind 1 are
 	// reported and do not gate; the fresh phase gates both kinds.
 	var tallies [3][2]gradRangeTally
+	recMatcher := newGradRecordMatcher(t, c)
 	used := 0
 	moved := func(f0, i0 int64) (fresh, incr int64) {
 		_, f1, i1 := bind.RouteCounters()
@@ -292,7 +292,7 @@ func TestGraduationRanges(t *testing.T) {
 			continue
 		}
 		fr.served++
-		fr.compare(c, set.name, tree, cOld)
+		fr.compare(c, recMatcher, set.name, tree, cOld)
 
 		// b. Range-only reparse: same bytes, new ranges.
 		setC(set.after)
@@ -319,7 +319,7 @@ func TestGraduationRanges(t *testing.T) {
 		} else {
 			rr.served++
 			rr.incr += int(di)
-			rr.compare(c, set.name+"/range-only", next, cNext)
+			rr.compare(c, recMatcher, set.name+"/range-only", next, cNext)
 		}
 		next.Release()
 		if tree != next {
@@ -375,7 +375,7 @@ func TestGraduationRanges(t *testing.T) {
 		} else {
 			er.served++
 			er.incr += int(di)
-			er.compare(c, set.name+"/edit-in-range", eTree, cEdited)
+			er.compare(c, recMatcher, set.name+"/edit-in-range", eTree, cEdited)
 		}
 		eTree.Release()
 		if old != eTree {
