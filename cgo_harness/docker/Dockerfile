@@ -51,7 +51,17 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 # installed CLI cannot emit it, so 0.24.7 works inside that negotiated
 # range today. This change is scoped to CI network flakes; a CLI version
 # bump needs its own parity validation pass and stays out of this change.
-RUN npm --global --loglevel=warn install tree-sitter-cli@0.24.7
+RUN set -e; \
+    delay=2; \
+    for attempt in 1 2 3 4 5; do \
+      if npm --global --loglevel=warn install tree-sitter-cli@0.24.7; then \
+        break; \
+      fi; \
+      if [ "$attempt" -eq 5 ]; then exit 1; fi; \
+      echo "npm install tree-sitter-cli@0.24.7 failed (attempt $attempt/5); retrying in ${delay}s" >&2; \
+      sleep "$delay"; \
+      delay=$((delay * 2)); \
+    done
 
 # The table-build reference set (cgo_harness/docker/tablebuild_reference.sh)
 # needs the unmodified generator at three versions: v0.27.1, which
@@ -60,10 +70,19 @@ RUN npm --global --loglevel=warn install tree-sitter-cli@0.24.7
 # pinned Go parser.c.
 # Each lives under its own prefix and is not on PATH, so every other harness
 # path keeps running the global 0.24.7 above.
-RUN for v in 0.25.8; do \
-      npm --global --prefix "/opt/tree-sitter-cli/$v" --loglevel=warn install "tree-sitter-cli@$v" \
-      && "/opt/tree-sitter-cli/$v/bin/tree-sitter" --version | grep -F "tree-sitter $v" \
-      || exit 1; \
+RUN set -e; \
+    for v in 0.25.8; do \
+      delay=2; \
+      for attempt in 1 2 3 4 5; do \
+        if npm --global --prefix "/opt/tree-sitter-cli/$v" --loglevel=warn install "tree-sitter-cli@$v"; then \
+          break; \
+        fi; \
+        if [ "$attempt" -eq 5 ]; then exit 1; fi; \
+        echo "npm install tree-sitter-cli@$v failed (attempt $attempt/5); retrying in ${delay}s" >&2; \
+        sleep "$delay"; \
+        delay=$((delay * 2)); \
+      done; \
+      "/opt/tree-sitter-cli/$v/bin/tree-sitter" --version | grep -F "tree-sitter $v" || exit 1; \
     done
 COPY --from=tree-sitter-cli-build /out/0.27.1/bin/tree-sitter /opt/tree-sitter-cli/0.27.1/bin/tree-sitter
 COPY --from=tree-sitter-cli-build /out/0.27.2/bin/tree-sitter /opt/tree-sitter-cli/0.27.2/bin/tree-sitter
