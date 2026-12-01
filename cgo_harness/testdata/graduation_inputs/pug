@@ -1,0 +1,37 @@
+doctype html
+html(lang="en")
+  head
+    title Profile Settings
+  body
+@@repeat
+    form(method="post", action="/profile?step=1")
+      // User profile section
+      - const sectionLimit = 64
+      fieldset
+        legend General
+        p
+          label(for="user[name]") Username:
+            input(type="text", name="user[name]", maxlength="64", value="#{user.name}")
+        p
+          label(for="user[email]") Email:
+            input(type="text", name="user[email]", maxlength="128", value="#{user.email}")
+            .tip.
+              Enter a valid
+              email address
+              such as <em>user@example.com</em>.
+      fieldset
+        legend Location
+        p
+          label(for="user[city]") City:
+            input(type="text", name="user[city]", maxlength="80", value="#{user.city}")
+        p
+          select(name="user[province]")
+            option(value="") -- Select Province --
+            option(value="AB") Alberta
+            option(value="BC") British Columbia
+            option(value="ON") Ontario
+            option(value="QC") Quebec
+      p.buttons
+        input(type="submit", value="Save")
+        a(href="/help?topic=profile") Need help?
+@@end

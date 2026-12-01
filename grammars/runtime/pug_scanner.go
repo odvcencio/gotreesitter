@@ -2,7 +2,10 @@
 
 package grammarruntime
 
-import gotreesitter "github.com/odvcencio/gotreesitter"
+import (
+	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
+)
 
 // External token indexes for the pug grammar. This is the external
 // index (the position of the token in the grammar's `externals: [...]`
@@ -56,6 +59,15 @@ var pugExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(pugExternalScannerSpec)
+	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls); no mode.
+	scanmode.RegisterScanner(PugExternalScanner{}, (*pugState)(nil), false, func(v any) (any, []byte, bool) {
+		s := v.(PugExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(PugExternalScanner), right.(PugExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
 // pugState tracks indent stack for Pug parsing.
@@ -102,16 +114,23 @@ func (PugExternalScanner) Create() any {
 
 func (PugExternalScanner) Destroy(payload any) {}
 
+// Serialize mirrors tree-sitter-pug src/scanner.c:61-74, capping serialized
+// indent bytes at TREE_SITTER_SERIALIZATION_BUFFER_SIZE (1024).
 func (PugExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*pugState)
+	limit := len(buf)
+	if limit > 1024 {
+		limit = 1024
+	}
 	n := 0
-	for i := 1; i < len(s.indents) && n < len(buf); i++ {
+	for i := 1; i < len(s.indents) && n < limit; i++ {
 		buf[n] = byte(s.indents[i])
 		n++
 	}
 	return n
 }
 
+// Deserialize mirrors tree-sitter-pug src/scanner.c:76-89.
 func (PugExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*pugState)
 	s.indents = s.indents[:0]
@@ -121,6 +140,7 @@ func (PugExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
+// Scan mirrors tree-sitter-pug src/scanner.c:98-143.
 func (sc PugExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	if len(sc.externalToToken) > 0 {
 		var semanticValid [pugTokenCount]bool
@@ -138,60 +158,48 @@ func (sc PugExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer
 	syms := sc.symbolTable()
 
 	s := payload.(*pugState)
-	lexer.MarkEnd()
 
-	foundEol := false
-	indentLen := uint32(0)
-
-	for {
-		ch := lexer.Lookahead()
-		switch {
-		case ch == '\n':
-			foundEol = true
-			indentLen = 0
+	// src/scanner.c:101-108: NEWLINE skips '\n' without calling mark_end.
+	if lexer.Lookahead() == '\n' {
+		if pugValid(validSymbols, pugTokNewline) {
 			lexer.Advance(true)
-		case ch == ' ':
-			indentLen++
-			lexer.Advance(true)
-		case ch == '\r' || ch == '\f':
-			indentLen = 0
-			lexer.Advance(true)
-		case ch == '\t':
-			indentLen += 2
-			lexer.Advance(true)
-		case ch == 0:
-			indentLen = 0
-			foundEol = true
-			goto done
-		default:
-			goto done
+			lexer.SetResultSymbol(syms[pugTokNewline])
+			return true
 		}
+		return false
 	}
 
-done:
-	if foundEol {
-		if len(s.indents) > 0 {
-			currentIndent := s.indents[len(s.indents)-1]
+	// src/scanner.c:110-140: INDENT/DEDENT only at column 0 with non-zero lookahead.
+	if lexer.Lookahead() != 0 && lexer.Column() == 0 {
+		indentLen := uint32(0)
 
-			if pugValid(validSymbols, pugTokIndent) && indentLen > uint32(currentIndent) {
-				s.indents = append(s.indents, uint16(indentLen))
-				lexer.MarkEnd()
-				lexer.SetResultSymbol(syms[pugTokIndent])
-				return true
-			}
+		// Indent tokens are zero width (src/scanner.c:114).
+		lexer.MarkEnd()
 
-			if (pugValid(validSymbols, pugTokDedent) || !pugValid(validSymbols, pugTokNewline)) &&
-				indentLen < uint32(currentIndent) {
-				s.indents = s.indents[:len(s.indents)-1]
-				lexer.MarkEnd()
-				lexer.SetResultSymbol(syms[pugTokDedent])
-				return true
+		for {
+			if lexer.Lookahead() == ' ' {
+				indentLen++
+				lexer.Advance(true)
+			} else if lexer.Lookahead() == '\t' {
+				indentLen += 8
+				lexer.Advance(true)
+			} else {
+				break
 			}
 		}
 
-		if pugValid(validSymbols, pugTokNewline) {
-			lexer.MarkEnd()
-			lexer.SetResultSymbol(syms[pugTokNewline])
+		back := uint32(0)
+		if len(s.indents) > 0 {
+			back = uint32(s.indents[len(s.indents)-1])
+		}
+		if indentLen > back && pugValid(validSymbols, pugTokIndent) {
+			s.indents = append(s.indents, uint16(indentLen))
+			lexer.SetResultSymbol(syms[pugTokIndent])
+			return true
+		}
+		if indentLen < back && pugValid(validSymbols, pugTokDedent) {
+			s.indents = s.indents[:len(s.indents)-1]
+			lexer.SetResultSymbol(syms[pugTokDedent])
 			return true
 		}
 	}
