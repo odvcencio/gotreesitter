@@ -11,7 +11,7 @@ import (
 )
 
 // BlobSHA256 identifies the packaged grammar artifact.
-const BlobSHA256 = "d2e579e7adbe3490f1bc489ef9d05e2a200e3c436b3feb64f48230cf306a6915"
+const BlobSHA256 = "9f21bf69af307369b06999ee9bdd592ec0344d418380d6c5a2476e2c53feb8f8"
 
 func init() { ; grammarruntime.RegisterBlob("vimdoc", grammarblobs.Vimdoc) }
 
