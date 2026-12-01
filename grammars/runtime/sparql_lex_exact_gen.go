@@ -17,5 +17,5 @@ import (
 var sparqlLexExact []byte
 
 func init() {
-	lexexact.Register(lexexact.MustHash("84d26d2003614ee278cda3c9d0f133935bd2eb83f9c17b341bb89052e75052b8"), sparqlLexExact)
+	lexexact.Register(lexexact.MustHash("a384b9f988e6de46a0e5cd90a0495871a84dfee891d3f52881fc0804c20b725e"), sparqlLexExact)
 }

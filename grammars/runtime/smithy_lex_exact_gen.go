@@ -17,5 +17,5 @@ import (
 var smithyLexExact []byte
 
 func init() {
-	lexexact.Register(lexexact.MustHash("a7a28ba018733cfe01bfbaae0bac67314e867932aaebda2b6193f7935e26f0a1"), smithyLexExact)
+	lexexact.Register(lexexact.MustHash("94139eb45860f99231c12c2acd20a7c451a66910a6c901d0f9f09f94503e549c"), smithyLexExact)
 }

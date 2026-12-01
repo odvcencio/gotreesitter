@@ -17,5 +17,5 @@ import (
 var turtleLexExact []byte
 
 func init() {
-	lexexact.Register(lexexact.MustHash("e1b38073b11760e30184ad0825bb910fbb1cc431c5116163610659968c924514"), turtleLexExact)
+	lexexact.Register(lexexact.MustHash("6ffdba25e6220d82764e69f34f661e8fa2ae817ecaaa94be46d1ebdd19adbe8c"), turtleLexExact)
 }

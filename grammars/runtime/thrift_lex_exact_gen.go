@@ -17,5 +17,5 @@ import (
 var thriftLexExact []byte
 
 func init() {
-	lexexact.Register(lexexact.MustHash("d6acf12cdf2cdc25476389e0ebb0b2af0709cf10ce9009e0b894ebefede58976"), thriftLexExact)
+	lexexact.Register(lexexact.MustHash("f3888b2364abfb8e9f50b9c4820d790801b9d80af8a2c5d2350e05a02734206e"), thriftLexExact)
 }
