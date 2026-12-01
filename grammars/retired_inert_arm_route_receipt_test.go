@@ -34,10 +34,11 @@ func TestRetiredInertArmRouteReceipts(t *testing.T) {
 	}
 	const fixtureRoot = "../testdata/retired_dispatch_arms"
 	witnesses := []struct {
-		language string
-		name     string
-		path     string
-		source   string
+		language   string
+		name       string
+		path       string
+		source     string
+		coreDigest string
 	}{
 		{language: "bitbake", name: "a0-small-error", path: "bitbake/small__error.bb"},
 		{language: "bitbake", name: "a0-medium-clang-git", path: "bitbake/medium__clang_git.bb"},
@@ -49,7 +50,16 @@ func TestRetiredInertArmRouteReceipts(t *testing.T) {
 		{language: "corn", name: "a0-compact", path: "corn/small__compact.corn"},
 		{language: "corn", name: "a0-complex", path: "corn/small__complex.corn"},
 		{language: "corn", name: "a0-readme-example", path: "corn/small__readme_example.corn"},
-		{language: "corn", name: "quoted-keys-trigger", source: "{\n    'foo.bar' = 42\n    'green.eggs'.and.ham = \"hello world\"\n    'with spaces' = true\n    'escaped\\'quote' = false\n    'escaped=equals' = -3\n}\n"},
+		{
+			// Certified Corn serves the compact route through the core and
+			// matches locked C (cDigest in cgo_harness/retired_inert_arm_parity_test.go),
+			// whereas the legacy raw/production/incremental routes keep the
+			// older children=7 divergence.
+			language:   "corn",
+			name:       "quoted-keys-trigger",
+			source:     "{\n    'foo.bar' = 42\n    'green.eggs'.and.ham = \"hello world\"\n    'with spaces' = true\n    'escaped\\'quote' = false\n    'escaped=equals' = -3\n}\n",
+			coreDigest: "92b1b5257e650d85af9692640cf30b287453eb7ec15af25f1c1560899d3b7615",
+		},
 		{language: "corn", name: "plain-path-control", source: "{\n    foo.bar = 42\n}\n"},
 		{language: "corn", name: "malformed-quoted-path", source: "{\n    'foo.bar' = 42\n"},
 		{language: "dtd", name: "parser-produced-pe-reference-trigger", source: "<!ELEMENT colspec %ho; EMPTY >"},
@@ -92,14 +102,18 @@ func TestRetiredInertArmRouteReceipts(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			receipts := retiredDispatchRouteReceiptsAllowCompactAndForestFallbackExactSource(t, language, source)
+			receipts := retiredDispatchRouteReceiptsAllowCompactAndForestFallbackExactSourceWithCoreDigest(t, language, source, witness.coreDigest)
 			for _, receipt := range receipts {
 				inspection, err := benchfixtures.InspectGoTree(receipt.tree.RootNode(), language)
 				if err != nil {
 					t.Fatal(err)
 				}
-				if inspection.SHA256 != rawInspection.SHA256 {
-					t.Fatalf("route %s digest=%s, want the raw engine tree %s", receipt.name, inspection.SHA256, rawInspection.SHA256)
+				wantDigest := rawInspection.SHA256
+				if witness.coreDigest != "" && receipt.name == "compact" {
+					wantDigest = witness.coreDigest
+				}
+				if inspection.SHA256 != wantDigest {
+					t.Fatalf("route %s digest=%s, want %s", receipt.name, inspection.SHA256, wantDigest)
 				}
 				runtime := receipt.tree.ParseRuntime()
 				if runtime.NormalizationNodesRewritten != 0 {

@@ -17,5 +17,5 @@ import (
 var circomLexExact []byte
 
 func init() {
-	lexexact.Register(lexexact.MustHash("4ab840c83d800f1ae0638e37aa22d70997fed9b2a47b633ff676e9900d30356f"), circomLexExact)
+	lexexact.Register(lexexact.MustHash("683df0933dacece14ac96f5babfaac6229cad11fe0bc96d2aca5a7e46cd49517"), circomLexExact)
 }

@@ -1,0 +1,8 @@
+; CANopen EDS graduation fixture
+@@repeat
+[DeviceInfo]
+ProductName=Controller
+RevisionNumber=1234
+BaudRate_500=1
+Granularity=8
+@@end

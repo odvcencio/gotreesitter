@@ -15,6 +15,7 @@ bibtex
 bicep
 bitbake
 blade
+brightscript
 c
 c_sharp
 caddy

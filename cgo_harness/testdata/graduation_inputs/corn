@@ -1,5 +1,6 @@
 {
 @@repeat
-    foo = "a"
+    item = "alpha"
+    count = 1234
 @@end
 }

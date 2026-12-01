@@ -11,7 +11,7 @@ import (
 )
 
 // BlobSHA256 identifies the packaged grammar artifact.
-const BlobSHA256 = "52e12712ce9da627c198613023e56d3d508d2b73366bbe8f82cb54a4079286c3"
+const BlobSHA256 = "9101175950338d18e15200d1cf3d5576e2462e0c28e6d06e86b58ab52e70b4bc"
 
 func init() { ; grammarruntime.RegisterBlob("brightscript", grammarblobs.Brightscript) }
 

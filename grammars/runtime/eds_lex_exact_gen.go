@@ -17,5 +17,5 @@ import (
 var edsLexExact []byte
 
 func init() {
-	lexexact.Register(lexexact.MustHash("b4faed5e175adbe9caa5bf7d474ef492c43cc24408aff6eb4b29a821cc6015c7"), edsLexExact)
+	lexexact.Register(lexexact.MustHash("972480a2deebc53b55d70753af457eff24da7addc16000eb963053f25afd59b6"), edsLexExact)
 }
