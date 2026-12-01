@@ -1,0 +1,9 @@
+(* Graduation input for the EBNF gate: clean grammar rules that pinned C parses without an error node. *)
+@@repeat
+program = statement , { statement } ;
+statement = identifier , "=" , expression , ";" ;
+expression = term , { "+" , term } ;
+term = identifier | number ;
+identifier = "a" | "b" | "c" ;
+number = "0" | "1" | "2" ;
+@@end

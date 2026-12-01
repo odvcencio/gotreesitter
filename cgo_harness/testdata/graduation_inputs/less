@@ -1,0 +1,17 @@
+// Graduation input for the Less gate: clean stylesheet that pinned C parses without an error node.
+@primary: #336699;
+@spacing: 12px;
+
+@@repeat
+.panel {
+  color: @primary;
+  padding: @spacing;
+  border: 1px solid #cccccc;
+
+  .header {
+    font-weight: bold;
+    margin-bottom: @spacing;
+  }
+}
+
+@@end

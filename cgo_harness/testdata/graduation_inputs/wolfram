@@ -1,0 +1,7 @@
+(* Graduation input for the Wolfram gate: clean expressions that pinned C parses without an error node. *)
+@@repeat
+scaleValue[x, factor] := Module[{result = x * factor},
+  If[result > 100, 100, result]
+]
+sampleTable = Table[scaleValue[i, 3], {i, 1, 5}]
+@@end

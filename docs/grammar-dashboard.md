@@ -19,7 +19,7 @@ Verify freshness with `go run ./cmd/grammardashboard -check`, regenerate with
 | Legacy-only grammars | 0 / 206 | 0.0% | uncertified blobs |
 | Blob freshness | 106 fresh ts2go, 24 own, 76 stale | 63.1% not stale | [`cmd/ts2go/testdata/blob_freshness_allowlist.txt`](../cmd/ts2go/testdata/blob_freshness_allowlist.txt) |
 | Ownership custody | 24 own, 0 lead, 182 mirror | 30 Tier 1 | [`grammars/grammar_ownership.go`](../grammars/grammar_ownership.go) |
-| Certified route reachability (26 entry points) | 4212 core, 836 legacy, 308 skip | 78.6% core | [`roottest/admission/testdata/route_reachability.golden`](../roottest/admission/testdata/route_reachability.golden) |
+| Certified route reachability (26 entry points) | 4282 core, 766 legacy, 308 skip | 79.9% core | [`roottest/admission/testdata/route_reachability.golden`](../roottest/admission/testdata/route_reachability.golden) |
 
 ## Certified modes, shortcuts, and providers
 
@@ -29,7 +29,7 @@ Verify freshness with `go run ./cmd/grammardashboard -check`, regenerate with
 | Mode `Recover` | 206 | 100.0% |
 | Mode `Incr` | 206 | 100.0% |
 | Mode `Scanner` | 118 | 57.3% |
-| Mode `Ranges` | 166 | 80.6% |
+| Mode `Ranges` | 202 | 98.1% |
 | Mode `Forest` | 11 | 5.3% |
 | Mode `ErrReuse` | 163 | 79.1% |
 | Shortcut `default` | 38 | 18.4% |
@@ -50,10 +50,10 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `ada` | top-100 (#69) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 22/4/0 | stale: EOFACC | `fbb1e5cf6239` |
 | `agda` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges | ordinary | - | 22/4/0 | fresh | `16b6c6dca0b9` |
-| `angular` | top-100 (#82) | mirror | ccore | Fresh, Recover, Incr, Scanner, ErrReuse | ordinary | - | 15/5/6 | fresh | `f9732e4ccf9b` |
+| `angular` | top-100 (#82) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/3/6 | fresh | `f9732e4ccf9b` |
 | `apex` | tail | mirror | ccore | Fresh, Recover, Incr | ordinary | - | 20/6/0 | fresh | `ebae8ef63309` |
 | `arduino` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, Forest | ordinary | - | 22/4/0 | fresh | `e035894e0df6` |
-| `asm` | tail | mirror | ccore | Fresh, Recover, Incr | ordinary | - | 15/5/6 | fresh | `2e01730cd709` |
+| `asm` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges | ordinary | - | 17/3/6 | fresh | `2e01730cd709` |
 | `astro` | top-100 (#81) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | fresh | `c19af0aa1dc3` |
 | `authzed` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges | ordinary | table-v1 | 25/1/0 | fresh | `b0a7e7c64f7b` |
 | `awk` | top-100 (#55) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, Forest, ErrReuse | ordinary | - | 23/3/0 | fresh | `78abf1a53159` |
@@ -67,8 +67,8 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `brightscript` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges | ordinary | - | 22/4/0 | fresh | `910117595033` |
 | `c` | top-50 (#14) | T1 mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | table-v1 | 25/1/0 | stale: EOFACC,SUPT | `db0123b46b06` |
 | `c_sharp` | top-50 (#6) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | stale: EOFACC,SUPT | `198db0d7544a` |
-| `caddy` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, ErrReuse | ordinary | - | 15/5/6 | fresh | `2cd48245f473` |
-| `cairo` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, ErrReuse | ordinary | - | 15/5/6 | fresh | `ed91f16a90f6` |
+| `caddy` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/3/6 | fresh | `2cd48245f473` |
+| `cairo` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/3/6 | fresh | `ed91f16a90f6` |
 | `capnp` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 22/4/0 | stale: ABI,CREC,EOFACC,NTAM | `b404ad7eb675` |
 | `chatito` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 17/3/6 | stale: ABI,CREC,EOFACC,SUPT | `84646adf323f` |
 | `circom` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges | ordinary | - | 22/4/0 | fresh | `683df0933dac` |
@@ -77,11 +77,11 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `cobol` | top-100 (#70) | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/3/6 | own | `6a077d808585` |
 | `comment` | top-100 (#60) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges | ordinary | - | 20/4/2 | fresh | `461da7771c15` |
 | `commonlisp` | top-100 (#71) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 22/4/0 | stale: ABI,CREC,EOFACC,NTAM | `28d567231261` |
-| `cooklang` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, ErrReuse | ordinary | - | 15/5/6 | fresh | `51e6f0790704` |
-| `corn` | tail | mirror | ccore | Fresh, Recover, Incr | ordinary | - | 20/4/2 | fresh | `0dce18253e17` |
-| `cpon` | tail | mirror | ccore | Fresh, Recover, Incr | token-stable | - | 15/5/6 | fresh | `cbbc488c4d34` |
-| `cpp` | top-50 (#9) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, ErrReuse | ordinary | table-v1 | 17/3/6 | stale: ABI,CREC,ELS,EOFACC,NTAM,SUPT | `d351f902c8f2` |
-| `crystal` | top-100 (#76) | mirror | ccore | Fresh, Recover, Incr, Scanner, ErrReuse | ordinary | - | 15/5/6 | fresh | `99bd37f5d612` |
+| `cooklang` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/3/6 | fresh | `51e6f0790704` |
+| `corn` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges | ordinary | - | 20/4/2 | fresh | `0dce18253e17` |
+| `cpon` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges | token-stable | - | 17/3/6 | fresh | `cbbc488c4d34` |
+| `cpp` | top-50 (#9) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | table-v1 | 19/1/6 | stale: ABI,CREC,ELS,EOFACC,NTAM,SUPT | `d351f902c8f2` |
+| `crystal` | top-100 (#76) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/3/6 | fresh | `99bd37f5d612` |
 | `css` | top-50 (#12) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | stale: ABI,CREC,ELS,EOFACC,NTAM | `ac216cbb231e` |
 | `csv` | top-100 (#98) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 22/4/0 | fresh | `53912a51bae5` |
 | `cuda` | top-100 (#62) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | fresh | `cb0b32a7d19d` |
@@ -95,14 +95,14 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `diff` | top-100 (#94) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 22/4/0 | stale: ABI,CREC,EOFACC | `19ed9da13248` |
 | `disassembly` | tail | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/3/6 | own | `02dc0cc7fb6e` |
 | `djot` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, ErrReuse | ordinary | - | 20/6/0 | fresh | `fc22363456f8` |
-| `dockerfile` | top-50 (#43) | mirror | ccore | Fresh, Recover, Incr, Scanner, ErrReuse | ordinary | - | 15/5/6 | stale: ABI,CPOL,CREC,ELS,EOFACC,NTAM | `82f01f923b6f` |
+| `dockerfile` | top-50 (#43) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/3/6 | stale: ABI,CPOL,CREC,ELS,EOFACC,NTAM | `82f01f923b6f` |
 | `dot` | tail | T2 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | token-stable | - | 22/4/0 | own | `63000d0984a8` |
-| `doxygen` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, ErrReuse | ordinary | - | 15/5/6 | fresh | `240a0620a01e` |
+| `doxygen` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/3/6 | fresh | `240a0620a01e` |
 | `dtd` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | default | - | 17/3/6 | stale: ABI,CREC,ELS,EOFACC | `b5b8bea4e061` |
 | `earthfile` | tail | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | own | `d3332c3332e6` |
-| `ebnf` | tail | mirror | ccore | Fresh, Recover, Incr | default | - | 15/5/6 | stale: ABI,CREC,EOFACC | `6706c12308f7` |
+| `ebnf` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges | default | - | 17/3/6 | stale: ABI,CREC,EOFACC | `6706c12308f7` |
 | `editorconfig` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | default | - | 22/4/0 | stale: ABI,CREC,ELS,EOFACC | `a195c8b8fc22` |
-| `eds` | tail | mirror | ccore | Fresh, Recover, Incr | token-stable | - | 15/5/6 | fresh | `972480a2deeb` |
+| `eds` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges | token-stable | - | 17/3/6 | fresh | `972480a2deeb` |
 | `eex` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges | ordinary | - | 20/4/2 | fresh | `213256b3f9a3` |
 | `elisp` | top-100 (#74) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 22/4/0 | stale: ABI,CREC,EOFACC | `034f9be93094` |
 | `elixir` | top-50 (#34) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges | default | - | 22/4/0 | stale: ABI,CREC,EOFACC,NTAM | `9889f5f6704e` |
@@ -111,7 +111,7 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `embedded_template` | top-100 (#86) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 20/4/2 | stale: ABI,CREC,EOFACC,NTAM | `afc2aea83a56` |
 | `enforce` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges | ordinary | - | 22/4/0 | fresh | `50aa8582d73e` |
 | `erlang` | top-50 (#38) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges | default | - | 22/4/0 | stale: EOFACC,SUPT | `aa63243bd946` |
-| `facility` | tail | mirror | ccore | Fresh, Recover, Incr, ErrReuse | ordinary | - | 15/5/6 | fresh | `59f6d369c32a` |
+| `facility` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 17/3/6 | fresh | `59f6d369c32a` |
 | `faust` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 22/4/0 | stale: ABI,CREC,EOFACC,NTAM | `fa626a24b05a` |
 | `fennel` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges | ordinary | - | 22/4/0 | fresh | `f2c1232551ba` |
 | `fidl` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges | token-stable | - | 22/4/0 | fresh | `0e9d751814ba` |
@@ -120,7 +120,7 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `foam` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges | ordinary | - | 22/4/0 | fresh | `1bd76f603e9f` |
 | `forth` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges | token-stable | - | 20/4/2 | fresh | `b632bddb9e8a` |
 | `fortran` | top-100 (#68) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | stale: ABI,CPOL,CREC,ELS,EOFACC,NTAM,SUPT | `47b5e137e181` |
-| `fsharp` | top-100 (#61) | T2 own | ccore | Fresh, Recover, Incr, Scanner, ErrReuse | ordinary | - | 15/5/6 | own | `563e391e8a52` |
+| `fsharp` | top-100 (#61) | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/3/6 | own | `563e391e8a52` |
 | `gdscript` | top-100 (#80) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | fresh | `ba7a3b4834f8` |
 | `git_config` | top-100 (#93) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 22/4/0 | stale: ABI,CPOL,CREC,EOFACC | `dab0c3a14e4b` |
 | `git_rebase` | top-100 (#91) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 17/3/6 | fresh | `34be1a9ab936` |
@@ -132,16 +132,16 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `gn` | tail | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | token-stable | - | 22/4/0 | own | `11a3d4196371` |
 | `go` | top-50 (#10) | T1 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 22/4/0 | own | `4b9d107c2e4e` |
 | `godot_resource` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | fresh | `3bb94b65533f` |
-| `gomod` | top-100 (#52) | mirror | ccore | Fresh, Recover, Incr, ErrReuse | default | - | 15/5/6 | stale: ABI,CREC,EOFACC | `e7dca79c1b46` |
+| `gomod` | top-100 (#52) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 17/3/6 | stale: ABI,CREC,EOFACC | `e7dca79c1b46` |
 | `graphql` | top-50 (#32) | T1 mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 22/4/0 | stale: ABI,CREC,EOFACC | `86f4e6c7297f` |
-| `groovy` | top-50 (#44) | mirror | ccore | Fresh, Recover, Incr, ErrReuse | default | - | 15/5/6 | stale: ABI,CREC,EOFACC,NTAM | `a1d1bb30d997` |
-| `hack` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner | ordinary | - | 15/5/6 | fresh | `fa341d487fa8` |
+| `groovy` | top-50 (#44) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 17/3/6 | stale: ABI,CREC,EOFACC,NTAM | `a1d1bb30d997` |
+| `hack` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges | ordinary | - | 17/3/6 | fresh | `fa341d487fa8` |
 | `hare` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges | ordinary | - | 22/4/0 | fresh | `173daa250c80` |
 | `haskell` | top-50 (#35) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | stale: ABI,CPOL,CREC,ELS,EOFACC,NTAM,SYMNAME | `fcfc8794bca4` |
-| `haxe` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, ErrReuse | default | - | 15/5/6 | stale: ABI,CREC,ELS,EOFACC,NTAM | `eb39b273148a` |
+| `haxe` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | default | - | 17/3/6 | stale: ABI,CREC,ELS,EOFACC,NTAM | `eb39b273148a` |
 | `hcl` | top-50 (#31) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | default | - | 22/4/0 | stale: ABI,CPOL,CREC,ELS,EOFACC | `ad180aa164b2` |
 | `heex` | top-100 (#85) | T2 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 20/4/2 | own | `da7b034e2f5f` |
-| `hlsl` | top-100 (#64) | mirror | ccore | Fresh, Recover, Incr, Scanner, ErrReuse | ordinary | - | 15/5/6 | fresh | `62d2ddf1c105` |
+| `hlsl` | top-100 (#64) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/3/6 | fresh | `62d2ddf1c105` |
 | `html` | top-50 (#11) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | stale: ABI,CREC,ELS,EOFACC | `76d3d788ec44` |
 | `http` | tail | T2 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 22/4/0 | own | `fd2a8b652d55` |
 | `hurl` | tail | T2 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 22/4/0 | own | `9c7120541982` |
@@ -152,26 +152,26 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `javascript` | top-50 (#3) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, Forest, ErrReuse | default | - | 23/3/0 | stale: ABI,CREC,ELS,EOFACC,RW,SUPT | `6706f93890f2` |
 | `jinja2` | top-100 (#84) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 17/3/6 | fresh | `2c0957369dc1` |
 | `jq` | tail | T2 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 22/4/0 | own | `ff67586e35ec` |
-| `jsdoc` | top-100 (#58) | mirror | ccore | Fresh, Recover, Incr, Scanner, ErrReuse | ordinary | - | 15/5/6 | fresh | `90eeca10e455` |
+| `jsdoc` | top-100 (#58) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/3/6 | fresh | `90eeca10e455` |
 | `json` | top-50 (#16) | T1 mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 22/4/0 | stale: EOFACC | `ad656555b690` |
 | `json5` | top-100 (#51) | mirror | ccore | Fresh, Recover, Incr, Ranges, Forest, ErrReuse | token-stable | - | 22/4/0 | fresh | `458270c3f4a5` |
 | `jsonnet` | tail | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | own | `86c7df772214` |
 | `julia` | top-50 (#36) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | stale: ABI,CREC,ELS,EOFACC,NTAM,SUPT | `c716f2b9ee38` |
 | `just` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges | ordinary | - | 22/4/0 | fresh | `b640ccf85386` |
 | `kconfig` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | stale: ABI,CREC,ELS,EOFACC,NTAM | `e88f42452a80` |
-| `kdl` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Forest | ordinary | - | 15/5/6 | fresh | `234f22f42c7a` |
+| `kdl` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, Forest | ordinary | - | 17/3/6 | fresh | `234f22f42c7a` |
 | `kotlin` | top-50 (#19) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | stale: EOFACC | `8c618126dbd4` |
 | `ledger` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 22/4/0 | fresh | `3c96fe717d4a` |
-| `less` | top-100 (#100) | mirror | ccore | Fresh, Recover, Incr, Scanner, ErrReuse | ordinary | - | 15/5/6 | fresh | `d6f550ff865c` |
-| `linkerscript` | tail | mirror | ccore | Fresh, Recover, Incr, ErrReuse | token-stable | - | 15/5/6 | fresh | `cfed1f5dd2b4` |
+| `less` | top-100 (#100) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/3/6 | fresh | `d6f550ff865c` |
+| `linkerscript` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | token-stable | - | 17/3/6 | fresh | `cfed1f5dd2b4` |
 | `liquid` | tail | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | own | `0c1f46f97708` |
 | `llvm` | top-100 (#99) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 22/4/0 | fresh | `d26eebe0d1ea` |
 | `lua` | top-50 (#21) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | stale: ABI,EOFACC,SUPT | `97b34a25e087` |
-| `luau` | top-100 (#79) | mirror | ccore | Fresh, Recover, Incr, Scanner, ErrReuse | ordinary | - | 15/5/6 | fresh | `98e202c73620` |
-| `make` | top-50 (#46) | mirror | ccore | Fresh, Recover, Incr | default | - | 15/5/6 | fresh | `8c48dd66391c` |
+| `luau` | top-100 (#79) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/3/6 | fresh | `98e202c73620` |
+| `make` | top-50 (#46) | mirror | ccore | Fresh, Recover, Incr, Ranges | default | - | 17/3/6 | fresh | `8c48dd66391c` |
 | `markdown` | top-50 (#25) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 20/4/2 | stale: ABI,CREC,ELS,EOFACC | `1833730f8a79` |
 | `markdown_inline` | top-100 (#57) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 20/4/2 | fresh | `d879e7edc1ec` |
-| `matlab` | top-50 (#50) | mirror | ccore | Fresh, Recover, Incr, Scanner, ErrReuse | ordinary | - | 15/5/6 | fresh | `974b21783221` |
+| `matlab` | top-50 (#50) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/3/6 | fresh | `974b21783221` |
 | `mermaid` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 17/3/6 | fresh | `80a42dd9f336` |
 | `meson` | top-100 (#95) | mirror | ccore | Fresh, Recover, Incr, Ranges | default | - | 22/4/0 | stale: ABI,CREC,EOFACC | `b3b7e74bcd35` |
 | `mojo` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges | ordinary | - | 22/4/0 | fresh | `9b26e439590c` |
@@ -187,7 +187,7 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `ocaml` | top-50 (#39) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | stale: CHARSET,EOFACC,SUPT | `b4419fe4c29b` |
 | `odin` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | default | - | 22/4/0 | stale: ABI,CREC,ELS,EOFACC,NTAM | `9b376bcbbe67` |
 | `org` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 20/4/2 | stale: ABI,CPOL,CREC,ELS,EOFACC,STRUCT | `67e67265d2b5` |
-| `pascal` | tail | mirror | ccore | Fresh, Recover, Incr, ErrReuse | ordinary | - | 15/5/6 | fresh | `f97a6096a0e3` |
+| `pascal` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 17/3/6 | fresh | `f97a6096a0e3` |
 | `pem` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges | token-stable | - | 22/4/0 | fresh | `c703568702a5` |
 | `perl` | top-50 (#33) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | fresh | `86d67a089010` |
 | `php` | top-50 (#7) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | stale: ABI,CPOL,CREC,EOFACC,NTAM,RW,SUPT | `15724627db47` |
@@ -195,9 +195,9 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `powershell` | top-50 (#28) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | fresh | `bdb564d9c580` |
 | `prisma` | top-100 (#87) | mirror | ccore | Fresh, Recover, Incr, Ranges, Forest, ErrReuse | token-stable | - | 23/3/0 | fresh | `bb7b343b1479` |
 | `prolog` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 22/4/0 | fresh | `5dcd7dcb4729` |
-| `promql` | tail | mirror | ccore | Fresh, Recover, Incr, ErrReuse | ordinary | - | 15/5/6 | fresh | `ebb057067f6c` |
+| `promql` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 17/3/6 | fresh | `ebb057067f6c` |
 | `properties` | tail | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | token-stable-length | - | 20/4/2 | own | `6e14e5ab7b3b` |
-| `proto` | top-50 (#42) | mirror | ccore | Fresh, Recover, Incr, ErrReuse | default | - | 15/5/6 | stale: ABI,CREC,EOFACC | `53d45fea8e98` |
+| `proto` | top-50 (#42) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 17/3/6 | stale: ABI,CREC,EOFACC | `53d45fea8e98` |
 | `pug` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/3/6 | fresh | `ccc50bd57807` |
 | `puppet` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 22/4/0 | stale: ABI,CREC,EOFACC | `d6da4f24af1b` |
 | `purescript` | top-100 (#78) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | fresh | `96cd0da0020f` |
@@ -206,8 +206,8 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `r` | top-50 (#29) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | default | - | 22/4/0 | stale: EOFACC | `b954781f75b7` |
 | `racket` | top-100 (#73) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | fresh | `cfabc837ec12` |
 | `regex` | top-100 (#59) | T2 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 22/4/0 | own | `962e97228307` |
-| `rego` | tail | mirror | ccore | Fresh, Recover, Incr, ErrReuse | ordinary | - | 15/5/6 | fresh | `36eda3864257` |
-| `requirements` | tail | T2 own | ccore | Fresh, Recover, Incr, ErrReuse | token-stable | - | 15/5/6 | own | `6a9bb43f464f` |
+| `rego` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 17/3/6 | fresh | `36eda3864257` |
+| `requirements` | tail | T2 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | token-stable | - | 17/3/6 | own | `6a9bb43f464f` |
 | `rescript` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | fresh | `5ed2505a925e` |
 | `robot` | tail | T2 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 22/4/0 | own | `a99b527962fe` |
 | `ron` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges | token-stable | - | 22/4/0 | fresh | `5854023c6d90` |
@@ -216,7 +216,7 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `rust` | top-50 (#15) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | stale: ABI,CREC,EOFACC,NTAM,SUPT | `1f00617f5a6c` |
 | `scala` | top-50 (#30) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | stale: EOFACC,SUPT | `b319fb9e030c` |
 | `scheme` | top-100 (#72) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 22/4/0 | fresh | `661155749b7b` |
-| `scss` | top-50 (#27) | mirror | ccore | Fresh, Recover, Incr, Scanner, ErrReuse | token-stable | - | 15/5/6 | stale: ABI,CREC,ELS,EOFACC,NTAM,STRUCT | `0646d27248a9` |
+| `scss` | top-50 (#27) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | token-stable | - | 17/3/6 | stale: ABI,CREC,ELS,EOFACC,NTAM,STRUCT | `0646d27248a9` |
 | `smithy` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 22/4/0 | fresh | `94139eb45860` |
 | `solidity` | top-50 (#49) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 22/4/0 | stale: ABI,CREC,EOFACC,NTAM | `79a2deeff86d` |
 | `sparql` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | token-stable | - | 22/4/0 | fresh | `a384b9f988e6` |
@@ -227,7 +227,7 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `svelte` | top-50 (#26) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | stale: ABI,CPOL,CREC,ELS,EOFACC,NTAM | `f0b065092fb9` |
 | `swift` | top-50 (#18) | T1 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | own | `6e87f5f5f3b9` |
 | `tablegen` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | stale: ABI,CREC,ELS,EOFACC | `67444eaee648` |
-| `tcl` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, ErrReuse | ordinary | - | 15/5/6 | fresh | `069f3a69ab7b` |
+| `tcl` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/3/6 | fresh | `069f3a69ab7b` |
 | `teal` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | fresh | `ef13a4f1d69b` |
 | `templ` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges | ordinary | - | 22/4/0 | fresh | `b13742919bee` |
 | `textproto` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 22/4/0 | stale: ABI,CREC,EOFACC | `38b3e0f80abf` |
@@ -243,13 +243,13 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `typst` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges | ordinary | - | 22/4/0 | fresh | `33cbc3f6d312` |
 | `uxntal` | tail | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, Forest, ErrReuse | token-stable | - | 23/3/0 | own | `4365be4f9499` |
 | `v` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 22/4/0 | fresh | `4240ddadcda4` |
-| `verilog` | top-100 (#66) | mirror | ccore | Fresh, Recover, Incr, ErrReuse | ordinary | - | 15/5/6 | fresh | `7922ae72cf98` |
+| `verilog` | top-100 (#66) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 17/3/6 | fresh | `7922ae72cf98` |
 | `vhdl` | top-100 (#67) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | fresh | `cfeb29c4d71d` |
 | `vimdoc` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 22/4/0 | fresh | `9f21bf69af30` |
 | `vue` | top-50 (#48) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | stale: ABI,CREC,ELS,EOFACC | `266c64ab6933` |
 | `wat` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 22/4/0 | fresh | `b818e9169419` |
 | `wgsl` | top-100 (#65) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/3/6 | fresh | `83e129501417` |
-| `wolfram` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, ErrReuse | ordinary | - | 15/5/6 | fresh | `eee8477edd78` |
+| `wolfram` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/3/6 | fresh | `eee8477edd78` |
 | `xml` | top-50 (#23) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | stale: ABI,CPOL,CREC,ELS,EOFACC | `79ffeb5ce06c` |
 | `yaml` | top-50 (#22) | T1 own | ccore | Fresh, Recover, Incr, Scanner, Ranges | ordinary | - | 22/4/0 | own | `785ee1373a6b` |
 | `yuck` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges | ordinary | - | 22/4/0 | fresh | `b822cc7dbfc0` |

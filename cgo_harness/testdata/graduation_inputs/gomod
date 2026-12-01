@@ -1,0 +1,12 @@
+// Graduation input for the go.mod gate: clean directives that pinned C parses without an error node.
+module example.com/graduation/fixture
+
+go 1.25
+
+@@repeat
+require (
+	example.com/alpha v1.2.3
+	example.com/beta v0.4.5 // indirect
+)
+
+@@end

@@ -1,0 +1,12 @@
+<!-- Graduation input for the Angular gate: clean template that pinned C parses without an error node. -->
+<section class="dashboard">
+@@repeat
+  <article class="card" [attr.data-kind]="kind">
+    <h2 [title]="heading">{{ heading }}</h2>
+    @if (visible) {
+      <p class="summary">{{ summary }}</p>
+      <button type="button" (click)="selectItem(item)">Select</button>
+    }
+  </article>
+@@end
+</section>
