@@ -355,10 +355,18 @@ numbering, use the public remapper:
   alternate retry starts from the original snapshot. If all retries fail, only
   the terminal failed attempt remains live.
 
-### Incremental-reuse certification matrix
+### Incremental-reuse certification matrix (legacy engine)
 
-This matrix records the production contract for every external scanner in
-the built-in registry. It is derived from the registration files under
+This matrix records the **legacy engine's** (`languageSupportsIncrementalReuse`)
+contract for external scanners when a parser falls back to or explicitly selects
+the legacy engine (`SetAdmissionCandidateRoute(false)`). On the default
+`internal/ccore` engine, all **206/206** built-in grammars (including all **118**
+with external scanners) are certified for incremental reuse (`Incr`: 206/206,
+`ErrReuse`: 163/206) using C-faithful serialized scanner checkpoints — see
+[Registering a port for the C-faithful core](#registering-a-port-for-the-c-faithful-core),
+`testdata/ccore_certificates.json`, and [grammar-dashboard.md](grammar-dashboard.md).
+
+The legacy matrix below is derived from the registration files under
 `grammars/z_subset_scanner_register_*.go` and the runtime gate in
 `languageSupportsIncrementalReuse`:
 
@@ -731,7 +739,9 @@ exported names, so out-of-tree types satisfy them):
 
 ## Registering a port for the C-faithful core
 
-`internal/ccore` serves a grammar with an external scanner only when the port is registered with `scanmode.RegisterScanner` (see the `init` functions in `grammars/runtime/*_scanner.go`). Register a port only after the scanner differential test shows that it does what the pinned C scanner does, call by call. The test compiles the C scanner with the C runtime's own lexer and drives both scanners with the same calls:
+`internal/ccore` serves a grammar with an external scanner only when the port is registered with `scanmode.RegisterScanner` (see the `init` functions in `grammars/runtime/*_scanner.go`). All **118** built-in grammars with external scanners are now registered and certified on `internal/ccore`: `TestEveryRegisteredLanguageBinds` in `internal/ccore/bind/bindall` enforces that every registered built-in language binds (`206 / 206` bound, `0` refused in default builds; `202 / 202` bound, `0` refused with `-tags gotreesitter_no_copyleft`) while a synthetic unregistered scanner is still refused fail-closed.
+
+Register any new or updated port only after the scanner differential test shows that it does what the pinned C scanner does, call by call. The test compiles the C scanner with the C runtime's own lexer and drives both scanners with the same calls:
 
 ```sh
 bash cgo_harness/docker/run_parity_in_docker.sh --label scandiff-<language> -- \
@@ -740,7 +750,7 @@ bash cgo_harness/docker/run_parity_in_docker.sh --label scandiff-<language> -- \
 
 The gate runs 200,000 calls per seed. Run seed 1 and seed 2 with generated saved states, and run seed 1 with `SCANDIFF_HOSTILE=off`. Each run must exit 0 with no differences in gated categories and no unexcused C crashes.
 
-The gate can excuse a C crash if the driver records it inside `deserialize` and the pinned C serializer could never emit the supplied bytes. The harness checks the state layout against the exact grammar commit and scanner patch for Scala, C#, YAML, PHP, and Cairo. A state that fits the layout remains subject to the crash check, even if the harness changed its bytes or truncated it. Unreviewed grammar revisions and patches fail the crash check until their format is established. Coverage builds compile a separate scanner object and count its crashes in the gate. This implements the owner's decision of 28 Nov 2026.
+The gate can excuse a C crash if the driver records it inside `deserialize` and the pinned C serializer could never emit the supplied bytes. The harness checks the state layout against the exact grammar commit and scanner patch for Scala, C#, YAML, PHP, Elm, Doxygen, Cairo, Hack, TLA+, and Typst (`cgo_harness/scandiff_test.go`). A state that fits the layout remains subject to the crash check, even if the harness changed its bytes or truncated it. Unreviewed grammar revisions and patches fail the crash check until their format is established. Coverage builds compile a separate scanner object and count its crashes in the gate. This implements the owner's decision of 28 Nov 2026.
 
 The summary reports all C crashes as `c_crashes` and the excused subset as `c_deser_aborts`. Any nonzero signal counts as a crash. The gate fails if there are crashes outside the excused subset. Record the C fault as a reproducer in the scanner's comment or test.
 

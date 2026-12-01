@@ -21,23 +21,30 @@ go get github.com/odvcencio/gotreesitter
 
 gotreesitter loads the same parse-table format that tree-sitter's C runtime uses. `ts2go` extracts grammar tables from upstream `parser.c` files, compresses them into binary blobs, and deserializes them on first use. 206 grammars ship in the registry.
 
-The current release is **v0.58.0**, in which 34 grammars parse by default
-through `ccore`, the C-faithful parser core. On `main`, certified grammars
-include Go, C, TypeScript, JSON, Python, Rust, Ruby, Kotlin, Elixir, Erlang,
-CSS, TOML and Objective-C.
-Each passed a graduation gate: trees and subtree reuse equal pinned C, and time
-and memory at or below the existing engine. The other grammars keep the
-existing engine. No API call changes, but trees for these grammars now match C
-where v0.57.0 did not (see the upgrade notes).
+The current release is **v0.59.0**. All **206 of 206** built-in grammars now
+parse by default through `ccore`, the C-faithful parser core matching pinned
+tree-sitter C 0.27.1 (up from 34 in v0.58.0, covering 50/50 top-50, 100/100
+top-100, and 30/30 Tier 1 grammars). Each passed the graduation gate: trees and
+subtree reuse equal pinned C, with time and memory at or below the legacy
+engine. No API call changes, though trees for newly certified grammars now match
+C where v0.58.0's legacy engine did not (see the upgrade notes).
 
-On `main` the default also holds for the registry helpers: `LangEntry.Parse`,
-`ParseContext` and `ParseStrict`, `grammars.ParseFile` and `ParseFilePooled`,
-and the highlighter from `LangEntry.NewHighlighter`. For C, the registry
-attaches a hand-written Go token source; when the core serves the request it
-lexes with the grammar's own tables instead, so these helpers give the same tree
-as `Parser.Parse`. In v0.58.0 they kept C on the existing engine.
+Shipped certificates grant **206/206** fresh parse, error recovery, and clean
+incremental reuse (`Fresh`, `Recover`, `Incr`), **118/118** bound external
+scanners (`Scanner`), **141/206** included-range parsing (`Ranges`; the other 65
+fall back to the legacy engine when `SetIncludedRanges` is used), **163/206**
+error-tree incremental reuse (`ErrReuse`; the other 43 reparse fresh on edits
+involving syntax errors), and **11/206** native ambiguity forest parsing
+(`Forest`).
 
-To keep the existing engine for one parser:
+The `ccore` default also holds for the registry helpers (`LangEntry.Parse`,
+`ParseContext`, `ParseStrict`, `grammars.ParseFile`, `ParseFilePooled`,
+`LangEntry.NewHighlighter`, and `ParseIncrementalWithTokenSource` with
+registered factories). For `authzed`, `c`, `cpp`, and `java`, certificates carry
+the `table-v1` scan provider so these helpers lex with the grammar's own tables
+and return the same trees as `Parser.Parse`.
+
+To keep the legacy engine for one parser:
 
 ```go
 parser := gotreesitter.NewParser(lang)
@@ -106,7 +113,7 @@ lang := typescript.Language()
 
 ## Features
 
-- **206 grammars**, all producing error-free trees on smoke samples; 119 ship a hand-written Go external scanner.
+- **206 grammars**, all producing error-free trees on smoke samples and certified on `ccore`; 118 ship a hand-written Go external scanner.
 - **Incremental reparsing** that reuses unchanged tree content by reference, plus a no-edit fast path with zero allocations.
 - **Queries** with the full S-expression pattern language and all standard tree-sitter predicates and directives.
 - **Typed query codegen** (`cmd/tsquery`) that generates Go structs and match helpers from `.scm` files.
