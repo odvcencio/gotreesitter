@@ -23,8 +23,8 @@
 # parser_incremental_token_source	3	0	156	47	0
 # parser_incremental_edit_to_error	149	0	0	57	0
 # parser_incremental_edit_from_error	149	0	0	57	0
-# parser_included_ranges_parse	139	0	63	4	0
-# parser_included_ranges_incremental	139	0	63	4	0
+# parser_included_ranges_parse	164	0	39	3	0
+# parser_included_ranges_incremental	164	0	39	3	0
 # lang_entry_parse	206	0	0	0	0
 # lang_entry_parse_context	206	0	0	0	0
 # highlighter_highlight	206	0	0	0	0
@@ -231,8 +231,8 @@ authzed	parser_incremental_with_old_tree_option	core:incr
 authzed	parser_incremental_token_source	core:incr
 authzed	parser_incremental_edit_to_error	core:fresh<result_has_error
 authzed	parser_incremental_edit_from_error	core:fresh<old_has_error
-authzed	parser_included_ranges_parse	legacy:included_ranges
-authzed	parser_included_ranges_incremental	legacy:included_ranges
+authzed	parser_included_ranges_parse	core:fresh
+authzed	parser_included_ranges_incremental	core:fresh<old_has_error
 authzed	lang_entry_parse	core:fresh
 authzed	lang_entry_parse_context	core:fresh
 authzed	highlighter_highlight	core:fresh
@@ -465,8 +465,8 @@ brightscript	parser_incremental_with_old_tree_option	core:incr
 brightscript	parser_incremental_token_source	legacy:-
 brightscript	parser_incremental_edit_to_error	core:fresh<result_has_error
 brightscript	parser_incremental_edit_from_error	core:fresh<old_has_error
-brightscript	parser_included_ranges_parse	legacy:included_ranges
-brightscript	parser_included_ranges_incremental	legacy:included_ranges
+brightscript	parser_included_ranges_parse	core:fresh
+brightscript	parser_included_ranges_incremental	core:fresh<old_has_error
 brightscript	lang_entry_parse	core:fresh
 brightscript	lang_entry_parse_context	core:fresh
 brightscript	highlighter_highlight	core:fresh
@@ -647,8 +647,8 @@ circom	parser_incremental_with_old_tree_option	core:incr
 circom	parser_incremental_token_source	legacy:-
 circom	parser_incremental_edit_to_error	core:fresh<result_has_error
 circom	parser_incremental_edit_from_error	core:fresh<old_has_error
-circom	parser_included_ranges_parse	legacy:included_ranges
-circom	parser_included_ranges_incremental	legacy:included_ranges
+circom	parser_included_ranges_parse	core:fresh
+circom	parser_included_ranges_incremental	core:fresh<old_has_error
 circom	lang_entry_parse	core:fresh
 circom	lang_entry_parse_context	core:fresh
 circom	highlighter_highlight	core:fresh
@@ -1167,8 +1167,8 @@ dhall	parser_incremental_with_old_tree_option	core:incr
 dhall	parser_incremental_token_source	legacy:-
 dhall	parser_incremental_edit_to_error	core:incr
 dhall	parser_incremental_edit_from_error	core:incr
-dhall	parser_included_ranges_parse	legacy:included_ranges
-dhall	parser_included_ranges_incremental	legacy:included_ranges
+dhall	parser_included_ranges_parse	core:fresh
+dhall	parser_included_ranges_incremental	core:incr
 dhall	lang_entry_parse	core:fresh
 dhall	lang_entry_parse_context	core:fresh
 dhall	highlighter_highlight	core:fresh
@@ -1479,8 +1479,8 @@ eex	parser_incremental_with_old_tree_option	core:incr
 eex	parser_incremental_token_source	legacy:-
 eex	parser_incremental_edit_to_error	skip:no_error_edit
 eex	parser_incremental_edit_from_error	skip:no_error_edit
-eex	parser_included_ranges_parse	legacy:included_ranges
-eex	parser_included_ranges_incremental	legacy:included_ranges
+eex	parser_included_ranges_parse	core:fresh
+eex	parser_included_ranges_incremental	core:incr
 eex	lang_entry_parse	core:fresh
 eex	lang_entry_parse_context	core:fresh
 eex	highlighter_highlight	core:fresh
@@ -1583,8 +1583,8 @@ elsa	parser_incremental_with_old_tree_option	core:incr
 elsa	parser_incremental_token_source	legacy:-
 elsa	parser_incremental_edit_to_error	core:fresh<result_has_error
 elsa	parser_incremental_edit_from_error	core:fresh<old_has_error
-elsa	parser_included_ranges_parse	legacy:included_ranges
-elsa	parser_included_ranges_incremental	legacy:included_ranges
+elsa	parser_included_ranges_parse	core:fresh
+elsa	parser_included_ranges_incremental	core:incr
 elsa	lang_entry_parse	core:fresh
 elsa	lang_entry_parse_context	core:fresh
 elsa	highlighter_highlight	core:fresh
@@ -1635,8 +1635,8 @@ enforce	parser_incremental_with_old_tree_option	core:incr
 enforce	parser_incremental_token_source	legacy:-
 enforce	parser_incremental_edit_to_error	core:fresh<result_has_error
 enforce	parser_incremental_edit_from_error	core:fresh<old_has_error
-enforce	parser_included_ranges_parse	skip:source_too_short
-enforce	parser_included_ranges_incremental	skip:source_too_short
+enforce	parser_included_ranges_parse	core:fresh
+enforce	parser_included_ranges_incremental	core:fresh<old_has_error
 enforce	lang_entry_parse	core:fresh
 enforce	lang_entry_parse_context	core:fresh
 enforce	highlighter_highlight	core:fresh
@@ -1739,8 +1739,8 @@ fennel	parser_incremental_with_old_tree_option	core:incr
 fennel	parser_incremental_token_source	legacy:-
 fennel	parser_incremental_edit_to_error	core:fresh<result_has_error
 fennel	parser_incremental_edit_from_error	core:fresh<old_has_error
-fennel	parser_included_ranges_parse	legacy:included_ranges
-fennel	parser_included_ranges_incremental	legacy:included_ranges
+fennel	parser_included_ranges_parse	core:fresh
+fennel	parser_included_ranges_incremental	core:fresh<old_has_error
 fennel	lang_entry_parse	core:fresh
 fennel	lang_entry_parse_context	core:fresh
 fennel	highlighter_highlight	core:fresh
@@ -1765,8 +1765,8 @@ fidl	parser_incremental_with_old_tree_option	core:incr
 fidl	parser_incremental_token_source	legacy:-
 fidl	parser_incremental_edit_to_error	core:fresh<result_has_error
 fidl	parser_incremental_edit_from_error	core:fresh<old_has_error
-fidl	parser_included_ranges_parse	legacy:included_ranges
-fidl	parser_included_ranges_incremental	legacy:included_ranges
+fidl	parser_included_ranges_parse	core:fresh
+fidl	parser_included_ranges_incremental	core:fresh<old_has_error
 fidl	lang_entry_parse	core:fresh
 fidl	lang_entry_parse_context	core:fresh
 fidl	highlighter_highlight	core:fresh
@@ -1791,8 +1791,8 @@ firrtl	parser_incremental_with_old_tree_option	core:incr
 firrtl	parser_incremental_token_source	legacy:-
 firrtl	parser_incremental_edit_to_error	core:incr
 firrtl	parser_incremental_edit_from_error	core:incr
-firrtl	parser_included_ranges_parse	legacy:included_ranges
-firrtl	parser_included_ranges_incremental	legacy:included_ranges
+firrtl	parser_included_ranges_parse	core:fresh
+firrtl	parser_included_ranges_incremental	core:incr
 firrtl	lang_entry_parse	core:fresh
 firrtl	lang_entry_parse_context	core:fresh
 firrtl	highlighter_highlight	core:fresh
@@ -1843,8 +1843,8 @@ foam	parser_incremental_with_old_tree_option	core:incr
 foam	parser_incremental_token_source	legacy:-
 foam	parser_incremental_edit_to_error	core:fresh<result_has_error
 foam	parser_incremental_edit_from_error	core:fresh<old_has_error
-foam	parser_included_ranges_parse	legacy:included_ranges
-foam	parser_included_ranges_incremental	legacy:included_ranges
+foam	parser_included_ranges_parse	core:fresh
+foam	parser_included_ranges_incremental	core:fresh<old_has_error
 foam	lang_entry_parse	core:fresh
 foam	lang_entry_parse_context	core:fresh
 foam	highlighter_highlight	core:fresh
@@ -1869,8 +1869,8 @@ forth	parser_incremental_with_old_tree_option	core:incr
 forth	parser_incremental_token_source	legacy:-
 forth	parser_incremental_edit_to_error	skip:no_error_edit
 forth	parser_incremental_edit_from_error	skip:no_error_edit
-forth	parser_included_ranges_parse	legacy:included_ranges
-forth	parser_included_ranges_incremental	legacy:included_ranges
+forth	parser_included_ranges_parse	core:fresh
+forth	parser_included_ranges_incremental	core:incr
 forth	lang_entry_parse	core:fresh
 forth	lang_entry_parse_context	core:fresh
 forth	highlighter_highlight	core:fresh
@@ -2025,8 +2025,8 @@ gitattributes	parser_incremental_with_old_tree_option	core:incr
 gitattributes	parser_incremental_token_source	legacy:-
 gitattributes	parser_incremental_edit_to_error	core:fresh<result_has_error
 gitattributes	parser_incremental_edit_from_error	core:fresh<old_has_error
-gitattributes	parser_included_ranges_parse	legacy:included_ranges
-gitattributes	parser_included_ranges_incremental	legacy:included_ranges
+gitattributes	parser_included_ranges_parse	core:fresh
+gitattributes	parser_included_ranges_incremental	core:incr
 gitattributes	lang_entry_parse	core:fresh
 gitattributes	lang_entry_parse_context	core:fresh
 gitattributes	highlighter_highlight	core:fresh
@@ -2207,8 +2207,8 @@ godot_resource	parser_incremental_with_old_tree_option	core:incr
 godot_resource	parser_incremental_token_source	legacy:-
 godot_resource	parser_incremental_edit_to_error	core:incr
 godot_resource	parser_incremental_edit_from_error	core:incr
-godot_resource	parser_included_ranges_parse	legacy:included_ranges
-godot_resource	parser_included_ranges_incremental	legacy:included_ranges
+godot_resource	parser_included_ranges_parse	core:fresh
+godot_resource	parser_included_ranges_incremental	core:incr
 godot_resource	lang_entry_parse	core:fresh
 godot_resource	lang_entry_parse_context	core:fresh
 godot_resource	highlighter_highlight	core:fresh
@@ -2337,8 +2337,8 @@ hare	parser_incremental_with_old_tree_option	core:incr
 hare	parser_incremental_token_source	legacy:-
 hare	parser_incremental_edit_to_error	core:fresh<result_has_error
 hare	parser_incremental_edit_from_error	core:fresh<old_has_error
-hare	parser_included_ranges_parse	legacy:included_ranges
-hare	parser_included_ranges_incremental	legacy:included_ranges
+hare	parser_included_ranges_parse	core:fresh
+hare	parser_included_ranges_incremental	core:fresh<old_has_error
 hare	lang_entry_parse	core:fresh
 hare	lang_entry_parse_context	core:fresh
 hare	highlighter_highlight	core:fresh
@@ -2571,8 +2571,8 @@ hyprlang	parser_incremental_with_old_tree_option	core:incr
 hyprlang	parser_incremental_token_source	legacy:-
 hyprlang	parser_incremental_edit_to_error	core:fresh<result_has_error
 hyprlang	parser_incremental_edit_from_error	core:fresh<old_has_error
-hyprlang	parser_included_ranges_parse	legacy:included_ranges
-hyprlang	parser_included_ranges_incremental	legacy:included_ranges
+hyprlang	parser_included_ranges_parse	core:fresh
+hyprlang	parser_included_ranges_incremental	core:fresh<old_has_error
 hyprlang	lang_entry_parse	core:fresh
 hyprlang	lang_entry_parse_context	core:fresh
 hyprlang	highlighter_highlight	core:fresh
@@ -2987,8 +2987,8 @@ ledger	parser_incremental_with_old_tree_option	core:incr
 ledger	parser_incremental_token_source	legacy:-
 ledger	parser_incremental_edit_to_error	core:incr
 ledger	parser_incremental_edit_from_error	core:incr
-ledger	parser_included_ranges_parse	legacy:included_ranges
-ledger	parser_included_ranges_incremental	legacy:included_ranges
+ledger	parser_included_ranges_parse	core:fresh
+ledger	parser_included_ranges_incremental	core:incr
 ledger	lang_entry_parse	core:fresh
 ledger	lang_entry_parse_context	core:fresh
 ledger	highlighter_highlight	core:fresh
@@ -3273,8 +3273,8 @@ mermaid	parser_incremental_with_old_tree_option	skip:base_has_error
 mermaid	parser_incremental_token_source	skip:base_has_error
 mermaid	parser_incremental_edit_to_error	skip:base_has_error
 mermaid	parser_incremental_edit_from_error	skip:base_has_error
-mermaid	parser_included_ranges_parse	legacy:included_ranges
-mermaid	parser_included_ranges_incremental	legacy:included_ranges
+mermaid	parser_included_ranges_parse	core:fresh
+mermaid	parser_included_ranges_incremental	core:incr
 mermaid	lang_entry_parse	core:fresh
 mermaid	lang_entry_parse_context	core:fresh
 mermaid	highlighter_highlight	core:fresh
@@ -3689,8 +3689,8 @@ pem	parser_incremental_with_old_tree_option	core:incr
 pem	parser_incremental_token_source	legacy:-
 pem	parser_incremental_edit_to_error	core:fresh<result_has_error
 pem	parser_incremental_edit_from_error	core:fresh<old_has_error
-pem	parser_included_ranges_parse	legacy:included_ranges
-pem	parser_included_ranges_incremental	legacy:included_ranges
+pem	parser_included_ranges_parse	core:fresh
+pem	parser_included_ranges_incremental	core:incr
 pem	lang_entry_parse	core:fresh
 pem	lang_entry_parse_context	core:fresh
 pem	highlighter_highlight	core:fresh
@@ -3845,8 +3845,8 @@ prolog	parser_incremental_with_old_tree_option	core:incr
 prolog	parser_incremental_token_source	legacy:-
 prolog	parser_incremental_edit_to_error	core:incr
 prolog	parser_incremental_edit_from_error	core:incr
-prolog	parser_included_ranges_parse	legacy:included_ranges
-prolog	parser_included_ranges_incremental	legacy:included_ranges
+prolog	parser_included_ranges_parse	core:fresh
+prolog	parser_included_ranges_incremental	core:incr
 prolog	lang_entry_parse	core:fresh
 prolog	lang_entry_parse_context	core:fresh
 prolog	highlighter_highlight	core:fresh
@@ -4729,8 +4729,8 @@ teal	parser_incremental_with_old_tree_option	core:incr
 teal	parser_incremental_token_source	legacy:-
 teal	parser_incremental_edit_to_error	core:incr
 teal	parser_incremental_edit_from_error	core:incr
-teal	parser_included_ranges_parse	legacy:included_ranges
-teal	parser_included_ranges_incremental	legacy:included_ranges
+teal	parser_included_ranges_parse	core:fresh
+teal	parser_included_ranges_incremental	core:incr
 teal	lang_entry_parse	core:fresh
 teal	lang_entry_parse_context	core:fresh
 teal	highlighter_highlight	core:fresh
@@ -4755,8 +4755,8 @@ templ	parser_incremental_with_old_tree_option	core:incr
 templ	parser_incremental_token_source	legacy:-
 templ	parser_incremental_edit_to_error	core:fresh<result_has_error
 templ	parser_incremental_edit_from_error	core:fresh<old_has_error
-templ	parser_included_ranges_parse	legacy:included_ranges
-templ	parser_included_ranges_incremental	legacy:included_ranges
+templ	parser_included_ranges_parse	core:fresh
+templ	parser_included_ranges_incremental	core:fresh<old_has_error
 templ	lang_entry_parse	core:fresh
 templ	lang_entry_parse_context	core:fresh
 templ	highlighter_highlight	core:fresh
@@ -4833,8 +4833,8 @@ tlaplus	parser_incremental_with_old_tree_option	core:incr
 tlaplus	parser_incremental_token_source	legacy:-
 tlaplus	parser_incremental_edit_to_error	core:fresh<result_has_error
 tlaplus	parser_incremental_edit_from_error	core:fresh<old_has_error
-tlaplus	parser_included_ranges_parse	legacy:included_ranges
-tlaplus	parser_included_ranges_incremental	legacy:included_ranges
+tlaplus	parser_included_ranges_parse	core:fresh
+tlaplus	parser_included_ranges_incremental	core:incr
 tlaplus	lang_entry_parse	core:fresh
 tlaplus	lang_entry_parse_context	core:fresh
 tlaplus	highlighter_highlight	core:fresh
@@ -5041,8 +5041,8 @@ typst	parser_incremental_with_old_tree_option	core:incr
 typst	parser_incremental_token_source	legacy:-
 typst	parser_incremental_edit_to_error	core:fresh<result_has_error
 typst	parser_incremental_edit_from_error	core:fresh<old_has_error
-typst	parser_included_ranges_parse	legacy:included_ranges
-typst	parser_included_ranges_incremental	legacy:included_ranges
+typst	parser_included_ranges_parse	core:fresh
+typst	parser_included_ranges_incremental	core:fresh<old_has_error
 typst	lang_entry_parse	core:fresh
 typst	lang_entry_parse_context	core:fresh
 typst	highlighter_highlight	core:fresh
@@ -5353,8 +5353,8 @@ yuck	parser_incremental_with_old_tree_option	core:incr
 yuck	parser_incremental_token_source	legacy:-
 yuck	parser_incremental_edit_to_error	core:fresh<result_has_error
 yuck	parser_incremental_edit_from_error	core:fresh<old_has_error
-yuck	parser_included_ranges_parse	legacy:included_ranges
-yuck	parser_included_ranges_incremental	legacy:included_ranges
+yuck	parser_included_ranges_parse	core:fresh
+yuck	parser_included_ranges_incremental	core:fresh<old_has_error
 yuck	lang_entry_parse	core:fresh
 yuck	lang_entry_parse_context	core:fresh
 yuck	highlighter_highlight	core:fresh
