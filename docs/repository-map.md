@@ -50,7 +50,7 @@ Provide the internal scanner-test helper for `go:linkname` before moving `Extern
 | Incremental parsing | `incremental*.go`, `parser_incremental_support.go`, `parser_relex*.go`, `w1*.go` tests | Edit application, reuse admission, splice/settle paths, and correctness gates |
 | Result compatibility | `parser_result*.go` | Oracle-gated language compatibility that remains after engine-level selection |
 | Queries and analysis | `query*.go`, `highlight*.go`, `tagger*.go`, `injection*.go`, `imports.go`, `understanding.go` | Query compilation/execution and higher-level syntax services |
-| C-faithful core | `internal/ccore/`, `internal/ccore/bind/`, root `ccore_bind.go` and `ccore_scanner.go`, `cgo_harness/ccore_*_test.go` | The C-faithful parser core, its adapters from a `*Language`, and its equality tests against pinned C 0.27.1. Certified grammars reach it through `Parser`; the list is `testdata/ccore_certificates.json`, generated into `internal/ccore/certified` by `cmd/ccorecert` |
+| C-faithful core | `internal/ccore/`, `internal/ccore/bind/`, root `ccore_bind.go` and `ccore_scanner.go`, `cgo_harness/ccore_*_test.go` | The C-faithful parser core, its adapters from a `*Language`, and its equality tests against the C reference runtime. Certified grammars reach it through `Parser`; the list is `testdata/ccore_certificates.json`, generated into `internal/ccore/certified` by `cmd/ccorecert` |
 | Allocation and storage | `arena*.go`, `raw_shape*.go`, `no_tree_node.go`, `node_field_metadata.go` | Arena lifetime, compact/raw node storage, and memory accounting |
 
 The result-compatibility tier has its own retirement rules in
