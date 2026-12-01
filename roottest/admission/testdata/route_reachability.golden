@@ -3,32 +3,32 @@
 # legacy:<decline reasons>, '-' when no decline counter moved (the core was not asked).
 # Grammars without a registered token source use an end-of-input stub: the route is chosen before a token is read.
 # entry_point	core	compact	legacy	skip	error
-# parser_parse	109	0	0	0	0
-# parser_parse_strict	109	0	0	0	0
-# parser_parse_utf16	109	0	0	0	0
-# parser_parse_token_source	3	0	106	0	0
-# parser_parse_token_source_factory	3	0	106	0	0
-# parser_parse_forest_experimental	5	0	104	0	0
-# parser_parse_timeout_set	109	0	0	0	0
-# parser_parse_cancellation_flag_set	109	0	0	0	0
-# parser_parse_memory_budget_set	109	0	0	0	0
-# parser_parse_work_limits_set	109	0	0	0	0
-# parser_parse_logger_set	109	0	0	0	0
-# parser_parse_glr_trace_set	109	0	0	0	0
-# parser_parse_ambiguity_profile_set	109	0	0	0	0
-# parser_parse_progress_callback_set	109	0	0	0	0
-# parser_parse_cancelled_before_start	109	0	0	0	0
-# parser_incremental_clean_edit	90	0	0	19	0
-# parser_incremental_with_old_tree_option	90	0	0	19	0
-# parser_incremental_token_source	2	0	88	19	0
-# parser_incremental_edit_to_error	83	0	0	26	0
-# parser_incremental_edit_from_error	83	0	0	26	0
-# parser_included_ranges_parse	93	0	15	1	0
-# parser_included_ranges_incremental	93	0	15	1	0
-# lang_entry_parse	109	0	0	0	0
-# lang_entry_parse_context	109	0	0	0	0
-# highlighter_highlight	109	0	0	0	0
-# highlighter_incremental	90	0	0	19	0
+# parser_parse	110	0	0	0	0
+# parser_parse_strict	110	0	0	0	0
+# parser_parse_utf16	110	0	0	0	0
+# parser_parse_token_source	3	0	107	0	0
+# parser_parse_token_source_factory	3	0	107	0	0
+# parser_parse_forest_experimental	5	0	105	0	0
+# parser_parse_timeout_set	110	0	0	0	0
+# parser_parse_cancellation_flag_set	110	0	0	0	0
+# parser_parse_memory_budget_set	110	0	0	0	0
+# parser_parse_work_limits_set	110	0	0	0	0
+# parser_parse_logger_set	110	0	0	0	0
+# parser_parse_glr_trace_set	110	0	0	0	0
+# parser_parse_ambiguity_profile_set	110	0	0	0	0
+# parser_parse_progress_callback_set	110	0	0	0	0
+# parser_parse_cancelled_before_start	110	0	0	0	0
+# parser_incremental_clean_edit	90	0	0	20	0
+# parser_incremental_with_old_tree_option	90	0	0	20	0
+# parser_incremental_token_source	2	0	88	20	0
+# parser_incremental_edit_to_error	83	0	0	27	0
+# parser_incremental_edit_from_error	83	0	0	27	0
+# parser_included_ranges_parse	93	0	16	1	0
+# parser_included_ranges_incremental	93	0	16	1	0
+# lang_entry_parse	110	0	0	0	0
+# lang_entry_parse_context	110	0	0	0	0
+# highlighter_highlight	110	0	0	0	0
+# highlighter_incremental	90	0	0	20	0
 ada	parser_parse	core:fresh
 ada	parser_parse_strict	core:fresh
 ada	parser_parse_utf16	core:fresh
@@ -627,6 +627,32 @@ dockerfile	lang_entry_parse	core:fresh
 dockerfile	lang_entry_parse_context	core:fresh
 dockerfile	highlighter_highlight	core:fresh
 dockerfile	highlighter_incremental	skip:base_has_error
+doxygen	parser_parse	core:fresh
+doxygen	parser_parse_strict	core:fresh
+doxygen	parser_parse_utf16	core:fresh
+doxygen	parser_parse_token_source	legacy:-
+doxygen	parser_parse_token_source_factory	legacy:-
+doxygen	parser_parse_forest_experimental	legacy:-
+doxygen	parser_parse_timeout_set	core:fresh
+doxygen	parser_parse_cancellation_flag_set	core:fresh
+doxygen	parser_parse_memory_budget_set	core:fresh
+doxygen	parser_parse_work_limits_set	core:fresh
+doxygen	parser_parse_logger_set	core:fresh
+doxygen	parser_parse_glr_trace_set	core:fresh
+doxygen	parser_parse_ambiguity_profile_set	core:fresh
+doxygen	parser_parse_progress_callback_set	core:fresh
+doxygen	parser_parse_cancelled_before_start	core:fresh
+doxygen	parser_incremental_clean_edit	skip:base_has_error
+doxygen	parser_incremental_with_old_tree_option	skip:base_has_error
+doxygen	parser_incremental_token_source	skip:base_has_error
+doxygen	parser_incremental_edit_to_error	skip:base_has_error
+doxygen	parser_incremental_edit_from_error	skip:base_has_error
+doxygen	parser_included_ranges_parse	legacy:included_ranges
+doxygen	parser_included_ranges_incremental	legacy:included_ranges
+doxygen	lang_entry_parse	core:fresh
+doxygen	lang_entry_parse_context	core:fresh
+doxygen	highlighter_highlight	core:fresh
+doxygen	highlighter_incremental	skip:base_has_error
 dtd	parser_parse	core:fresh
 dtd	parser_parse_strict	core:fresh
 dtd	parser_parse_utf16	core:fresh

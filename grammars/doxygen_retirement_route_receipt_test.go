@@ -26,6 +26,7 @@ func TestDoxygenDispatchBlockerRoutes(t *testing.T) {
 		sourceSHA256     string
 		rawDigest        string
 		productionDigest string
+		coreDigest       string
 		routeRewrites    uint64
 		wantArmPass      bool
 	}{
@@ -35,6 +36,7 @@ func TestDoxygenDispatchBlockerRoutes(t *testing.T) {
 			sourceSHA256:     "66408d6539b27d7c49b1e51777605c38c91b6d924267db5109ee00e2a1cfcf41",
 			rawDigest:        "59150832e5fc5ac5992aadb104138a447a521279e398e464e8bb6398fb16ffbc",
 			productionDigest: "59150832e5fc5ac5992aadb104138a447a521279e398e464e8bb6398fb16ffbc",
+			coreDigest:       "d6f623d2b87344001e98de5528b44e38b102e564491871a9ffb64c1b73d193c5",
 			routeRewrites:    0,
 			wantArmPass:      true,
 		},
@@ -44,6 +46,7 @@ func TestDoxygenDispatchBlockerRoutes(t *testing.T) {
 			sourceSHA256:     "31622a6c075ffa6f78a16af6e379f517213d42ff67729bbd0d10551c5fca9702",
 			rawDigest:        "38a191ac2775889c4160ddb54b290a0cb54327e22bbd01ad7c7f8aba136f8228",
 			productionDigest: "38a191ac2775889c4160ddb54b290a0cb54327e22bbd01ad7c7f8aba136f8228",
+			coreDigest:       "6660931c2bf1bf1e0f909a1cac1e4cd8446853ae4466781c943e28fbcc61e860",
 			routeRewrites:    0,
 			wantArmPass:      true,
 		},
@@ -54,6 +57,7 @@ func TestDoxygenDispatchBlockerRoutes(t *testing.T) {
 			sourceSHA256:     "86998161914382f8152e4984db091e7bf486799c1091fc6c57db4e704eee4a3b",
 			rawDigest:        "759b0da56fe76974b691734c932ac379d382e7a6f75e1880d7f43353cbf8490d",
 			productionDigest: "759b0da56fe76974b691734c932ac379d382e7a6f75e1880d7f43353cbf8490d",
+			coreDigest:       "f1938d5c7bc544856a5df6c204af75af10a5395bd1f89f560c74caef5acf191f",
 			routeRewrites:    0,
 			wantArmPass:      true,
 		},
@@ -63,6 +67,7 @@ func TestDoxygenDispatchBlockerRoutes(t *testing.T) {
 			sourceSHA256:     "ff90d209911d0d32bf44ebff0742e6f42ff40a6f4978860a00ec3f7228b2af24",
 			rawDigest:        "6c16ff1b99a3b116d575f90aa0fe5456381b442a58af021dac36e6954345ce4c",
 			productionDigest: "0e1129b2130636e62dd05b2494c22a9a2b5b6ec044aea2eeb4dc836380e38b38",
+			coreDigest:       "0e1129b2130636e62dd05b2494c22a9a2b5b6ec044aea2eeb4dc836380e38b38",
 			routeRewrites:    3,
 			wantArmPass:      true,
 		},
@@ -77,6 +82,7 @@ func TestDoxygenDispatchBlockerRoutes(t *testing.T) {
 			sourceSHA256:     "f6deae068bcf0fe684f8623d671ee5dfbfab47c93d7827ec03c3b4b5330f8309",
 			rawDigest:        "131d2425cc4bbd59336c92a6f728d15142cf72940dc0b92426e26476fcb5d1c1",
 			productionDigest: "df23e9820913fced85dd38bd693bbb6bc746b0a65c9b4dd2e3812e83ff9df5f0",
+			coreDigest:       "05813d8b13788902a7f9b9322ca16127ecf5e9c3694d60726acc7a511be622fe",
 			routeRewrites:    16,
 			wantArmPass:      true,
 		},
@@ -116,24 +122,73 @@ func TestDoxygenDispatchBlockerRoutes(t *testing.T) {
 			t.Cleanup(production.Release)
 			assertDoxygenRouteReceipt(t, "production", production, language, witness.productionDigest, 0, witness.wantArmPass, witness.routeRewrites)
 
-			routeReceipts := retiredDispatchRouteReceiptsAllowCompactAndForestFallbackExactSource(t, language, source)
-			for _, receipt := range routeReceipts {
-				assertDoxygenRouteReceipt(t, receipt.name, receipt.tree, language, witness.productionDigest, 0, witness.wantArmPass, witness.routeRewrites)
-				if receipt.name == "incremental" {
-					profile := receipt.incrementalProfile
-					if !profile.ReuseUnsupported && (!profile.OldTreeReuseRoute || profile.ReusedSubtrees == 0) {
-						t.Fatalf("incremental route has neither reuse nor documented fallback: %+v", profile)
-					}
-					t.Logf(
-						"incremental reuse=%t reused_subtrees=%d reused_bytes=%d fallback=%t reason=%q",
-						profile.OldTreeReuseRoute,
-						profile.ReusedSubtrees,
-						profile.ReusedBytes,
-						profile.ReuseUnsupported,
-						profile.ReuseUnsupportedReason,
-					)
+			// Doxygen now routes through the certified core by default and
+			// produces pinned C's tree directly with no dispatch.doxygen rewrites.
+			coreTree, err := gotreesitter.NewParser(language).Parse(source)
+			if err != nil {
+				t.Fatalf("core parse: %v", err)
+			}
+			t.Cleanup(coreTree.Release)
+			assertDoxygenRouteReceipt(t, "core", coreTree, language, witness.coreDigest, 0, false, 0)
+
+			// Keep the older retired-compact, forest-fallback, and legacy
+			// incremental probes off the certified core so they keep checking
+			// legacy dispatch.doxygen parity.
+			compactParser := gotreesitter.NewParser(language)
+			compactParser.SetAdmissionCandidateRoute(true)
+			compactParser.SetCompactCertificationTelemetry(true)
+			compact, err := compactParser.Parse(source)
+			if err != nil {
+				t.Fatalf("compact parse: %v", err)
+			}
+			t.Cleanup(compact.Release)
+			assertDoxygenRouteReceipt(t, "compact", compact, language, witness.productionDigest, 0, witness.wantArmPass, witness.routeRewrites)
+
+			forestParser := gotreesitter.NewParser(language)
+			forestParser.SetAdmissionCandidateRoute(false)
+			forest, ok := forestParser.ParseForestExperimental(source)
+			if !ok || forest == nil {
+				forest, err = forestParser.Parse(source)
+				if err != nil {
+					t.Fatalf("forest fallback parse: %v", err)
 				}
 			}
+			t.Cleanup(forest.Release)
+			assertDoxygenRouteReceipt(t, "forest-fallback", forest, language, witness.productionDigest, 0, witness.wantArmPass, witness.routeRewrites)
+
+			oldParser := gotreesitter.NewParser(language)
+			oldParser.SetAdmissionCandidateRoute(false)
+			oldTree, err := oldParser.Parse(source)
+			if err != nil {
+				t.Fatalf("incremental base parse: %v", err)
+			}
+			t.Cleanup(oldTree.Release)
+			endPt := pointAtByte(source, len(source))
+			oldTree.Edit(gotreesitter.InputEdit{
+				StartByte:   uint32(len(source)),
+				OldEndByte:  uint32(len(source)),
+				NewEndByte:  uint32(len(source)),
+				StartPoint:  endPt,
+				OldEndPoint: endPt,
+				NewEndPoint: endPt,
+			})
+			incremental, profile, err := oldParser.ParseIncrementalProfiled(source, oldTree)
+			if err != nil {
+				t.Fatalf("incremental parse: %v", err)
+			}
+			t.Cleanup(incremental.Release)
+			assertDoxygenRouteReceipt(t, "incremental", incremental, language, witness.productionDigest, 0, witness.wantArmPass, witness.routeRewrites)
+			if !profile.ReuseUnsupported && (!profile.OldTreeReuseRoute || profile.ReusedSubtrees == 0) {
+				t.Fatalf("incremental route has neither reuse nor documented fallback: %+v", profile)
+			}
+			t.Logf(
+				"incremental reuse=%t reused_subtrees=%d reused_bytes=%d fallback=%t reason=%q",
+				profile.OldTreeReuseRoute,
+				profile.ReusedSubtrees,
+				profile.ReusedBytes,
+				profile.ReuseUnsupported,
+				profile.ReuseUnsupportedReason,
+			)
 		})
 	}
 }
