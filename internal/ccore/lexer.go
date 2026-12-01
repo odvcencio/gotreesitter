@@ -205,18 +205,34 @@ retry:
 
 // C/parser.c:470 ts_parser__can_reuse_first_leaf.
 func (p *Parser) canReuseFirstLeaf(state uint16, tree Handle, entry *ActionEntry) bool {
-	leafSym := p.leafSymbol(tree)
-	leafState := p.leafParseState(tree)
+	if tree&1 != 0 {
+		leafSym := p.symbol(tree)
+		leafState := p.parseState(tree)
+		return p.canReuseFirstLeafFields(state, leafSym, leafState, uint64(tree)&inlKeyword != 0, leafState, uint32(tree>>56)&0xff, entry)
+	}
+	r := p.rec(tree)
+	var leafSym Symbol
+	var leafState uint16
+	if r.childCount == 0 {
+		leafSym, leafState = r.symbol, r.parseState
+	} else {
+		m := p.recMeta(tree)
+		leafSym, leafState = m.firstLeafSymbol, m.firstLeafState
+	}
+	return p.canReuseFirstLeafFields(state, leafSym, leafState, r.flags&heapKeyword != 0, r.parseState, r.size.bytes, entry)
+}
+
+func (p *Parser) canReuseFirstLeafFields(state uint16, leafSym Symbol, leafState uint16, isKw bool, nodeState uint16, sizeBytes uint32, entry *ActionEntry) bool {
 	cur := p.t.LexModes[state]
 	leaf := p.t.LexModes[leafState]
 	if cur.LexState == 0xFFFF {
 		return false
 	}
 	if len(entry.Actions) > 0 && leaf == cur &&
-		(leafSym != p.t.KeywordCapture || (!p.isKeyword(tree) && p.parseState(tree) == state)) {
+		(leafSym != p.t.KeywordCapture || (!isKw && nodeState == state)) {
 		return true
 	}
-	if p.size(tree).bytes == 0 && leafSym != 0 {
+	if sizeBytes == 0 && leafSym != 0 {
 		return false
 	}
 	return cur.ExternalLexState == 0 && entry.Reusable
