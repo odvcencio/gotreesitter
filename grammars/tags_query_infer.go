@@ -239,6 +239,17 @@ var inferredTagsQueryOverrides = map[string]string{
 		"(call_expression (identifier) @name) @reference.call",
 		"(call_expression (field_expression (field_identifier) @name)) @reference.call",
 	}, "\n"),
+	// HLSL inherits C++'s call_expression grammar where field_identifier sits
+	// under field_expression rather than directly under call_expression.
+	"hlsl": strings.Join([]string{
+		"(function_definition (function_declarator (identifier) @name)) @definition.function",
+		"(function_definition (function_declarator (field_identifier) @name)) @definition.function",
+		"(type_definition (type_identifier) @name) @definition.type",
+		"(class_specifier (type_identifier) @name) @definition.class",
+		"(struct_specifier (type_identifier) @name) @definition.type",
+		"(call_expression (identifier) @name) @reference.call",
+		"(call_expression (field_expression (field_identifier) @name)) @reference.call",
+	}, "\n"),
 	"c_sharp": strings.Join([]string{
 		"(method_declaration (identifier) @name) @definition.method",
 		"(class_declaration (identifier) @name) @definition.class",

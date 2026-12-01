@@ -11,7 +11,7 @@ import (
 )
 
 // BlobSHA256 identifies the packaged grammar artifact.
-const BlobSHA256 = "28eaea578abbfb699f3ad829e7aff511007029a9b1a9ea6910f1a320af598a5f"
+const BlobSHA256 = "62d2ddf1c10594c6c469de583844c9b1480f6fa891a60b6b36fc7cd039c3eb70"
 
 func init() {
 	grammarruntime.RegisterHlslSupport()
