@@ -11,29 +11,29 @@ Verify freshness with `go run ./cmd/grammardashboard -check`, regenerate with
 
 | Measure | Value | Share | Source |
 | --- | --- | --- | --- |
-| Certified grammars (`internal/ccore`) | 103 / 206 | 50.0% | [`testdata/ccore_certificates.json`](../testdata/ccore_certificates.json) |
+| Certified grammars (`internal/ccore`) | 104 / 206 | 50.5% | [`testdata/ccore_certificates.json`](../testdata/ccore_certificates.json) |
 | Certified v1 top-50 | 50 / 50 | 100.0% | [`grammars/update_tier1_top50.txt`](../grammars/update_tier1_top50.txt) + [v1-design.md](v1-design.md#top-50-membership) |
 | Certified top-100 (minor-release cohort) | 79 / 100 | 79.0% | [roadmap.md](roadmap.md#the-top-100-for-the-next-minor-release) |
-| Certified long-tail (101–206) | 24 / 106 | 22.6% | `grammars/grammar_blobs/*.bin` |
+| Certified long-tail (101–206) | 25 / 106 | 23.6% | `grammars/grammar_blobs/*.bin` |
 | Certified Tier 1 ownership set | 30 / 30 | 100.0% | [`grammars/grammar_ownership.go`](../grammars/grammar_ownership.go) |
-| Legacy-only grammars | 103 / 206 | 50.0% | uncertified blobs |
-| Blob freshness | 31 fresh ts2go, 4 own, 171 stale | 17.0% not stale | [`cmd/ts2go/testdata/blob_freshness_allowlist.txt`](../cmd/ts2go/testdata/blob_freshness_allowlist.txt) |
+| Legacy-only grammars | 102 / 206 | 49.5% | uncertified blobs |
+| Blob freshness | 32 fresh ts2go, 4 own, 170 stale | 17.5% not stale | [`cmd/ts2go/testdata/blob_freshness_allowlist.txt`](../cmd/ts2go/testdata/blob_freshness_allowlist.txt) |
 | Ownership custody | 4 own, 0 lead, 202 mirror | 30 Tier 1 | [`grammars/grammar_ownership.go`](../grammars/grammar_ownership.go) |
-| Certified route reachability (26 entry points) | 2155 core, 409 legacy, 114 skip | 80.5% core | [`roottest/admission/testdata/route_reachability.golden`](../roottest/admission/testdata/route_reachability.golden) |
+| Certified route reachability (26 entry points) | 2170 core, 414 legacy, 120 skip | 80.3% core | [`roottest/admission/testdata/route_reachability.golden`](../roottest/admission/testdata/route_reachability.golden) |
 
 ## Certified modes, shortcuts, and providers
 
 | Capability | Certified grammars | Share of certified |
 | --- | --- | --- |
-| Mode `Fresh` | 103 | 100.0% |
-| Mode `Recover` | 103 | 100.0% |
-| Mode `Incr` | 103 | 100.0% |
-| Mode `Scanner` | 59 | 57.3% |
-| Mode `Ranges` | 90 | 87.4% |
-| Mode `Forest` | 4 | 3.9% |
-| Mode `ErrReuse` | 93 | 90.3% |
-| Shortcut `default` | 39 | 37.9% |
-| Shortcut `ordinary` | 61 | 59.2% |
+| Mode `Fresh` | 104 | 100.0% |
+| Mode `Recover` | 104 | 100.0% |
+| Mode `Incr` | 104 | 100.0% |
+| Mode `Scanner` | 59 | 56.7% |
+| Mode `Ranges` | 90 | 86.5% |
+| Mode `Forest` | 4 | 3.8% |
+| Mode `ErrReuse` | 94 | 90.4% |
+| Shortcut `default` | 39 | 37.5% |
+| Shortcut `ordinary` | 62 | 59.6% |
 | Shortcut `token-stable` | 3 | 2.9% |
 | Provider `table-v1` | 3 | 2.9% |
 
@@ -111,7 +111,7 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `embedded_template` | top-100 (#86) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 20/4/2 | stale: ABI,CREC,EOFACC,NTAM | `afc2aea83a56` |
 | `enforce` | tail | mirror | legacy | - | - | - | - | stale: ABI,CREC,EOFACC,SUPT | `9ddb5d9b74c0` |
 | `erlang` | top-50 (#38) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges | default | - | 22/4/0 | stale: EOFACC,SUPT | `aa63243bd946` |
-| `facility` | tail | mirror | legacy | - | - | - | - | stale: ABI,CREC,EOFACC | `13045c68f105` |
+| `facility` | tail | mirror | ccore | Fresh, Recover, Incr, ErrReuse | ordinary | - | 15/5/6 | fresh | `59f6d369c32a` |
 | `faust` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 22/4/0 | stale: ABI,CREC,EOFACC,NTAM | `fa626a24b05a` |
 | `fennel` | tail | mirror | legacy | - | - | - | - | stale: ABI,CREC,ELS,EOFACC,NTAM | `63c25f9a4e06` |
 | `fidl` | tail | mirror | legacy | - | - | - | - | stale: ABI,CREC,EOFACC | `b7d382e88c5f` |

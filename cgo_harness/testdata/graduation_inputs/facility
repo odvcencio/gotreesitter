@@ -1,0 +1,36 @@
+/// Example service for widgets.
+[http(url: "http://local.example.com/v1")]
+service ExampleApi
+{
+@@repeat
+	/// Gets a widget preference.
+	[http(method: GET, path: "/prefs/{key}")]
+	method getPreference
+	{
+		/// The preference key.
+		key: string;
+	}:
+	{
+		/// The preference value.
+		[http(from: body)]
+		value: Preference;
+	}
+
+	/// A widget preference record.
+	data Preference
+	{
+		enabled: boolean;
+		count: int32;
+		label: string;
+		tags: string[];
+	}
+
+	/// Service status enum.
+	enum Status
+	{
+		ok,
+		pending,
+	}
+
+@@end
+}

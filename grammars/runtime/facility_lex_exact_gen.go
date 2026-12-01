@@ -17,5 +17,5 @@ import (
 var facilityLexExact []byte
 
 func init() {
-	lexexact.Register(lexexact.MustHash("13045c68f10516c73ee8ef5dd81d439d230246dcda17dbd01fba625ce0824b23"), facilityLexExact)
+	lexexact.Register(lexexact.MustHash("59f6d369c32ab9c317e3f55ae6ee194edefd70a8520739ab7efb9c350ee5bd2d"), facilityLexExact)
 }
