@@ -17,5 +17,5 @@ import (
 var cobolLexExact []byte
 
 func init() {
-	lexexact.Register(lexexact.MustHash("9d5a743e119dda948c2c63e0a1fba8f0f55cbc67c262d658cb96539d07aa9398"), cobolLexExact)
+	lexexact.Register(lexexact.MustHash("72c0d8075b80cd0f05f4814efdb73dc6b41d9dde86b997920653ccadf2e7f216"), cobolLexExact)
 }
