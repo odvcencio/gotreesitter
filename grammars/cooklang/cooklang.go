@@ -11,7 +11,7 @@ import (
 )
 
 // BlobSHA256 identifies the packaged grammar artifact.
-const BlobSHA256 = "2fd57f20461bcc0830fd14420cd06ad08750dd3cbbc440670e63056d59b3692a"
+const BlobSHA256 = "51e6f0790704befae06713dd1d2b201fced5744520b2bec74ef3070a544c0756"
 
 func init() {
 	grammarruntime.RegisterCooklangSupport()

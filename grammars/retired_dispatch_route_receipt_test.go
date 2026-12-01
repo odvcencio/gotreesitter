@@ -122,6 +122,11 @@ func retiredDispatchRouteReceiptsWithCompactPolicyAndRoutes(
 	routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
 	compactParser := gotreesitter.NewParser(lang)
 	compactParser.SetAdmissionCandidateRoute(true)
+	if expectedCoreDigest == "" {
+		// Keep the certified core out of this legacy route-receipt check; certified
+		// grammars match pinned C through the core instead of legacy error recovery.
+		compactParser.SetCompactCertificationTelemetry(true)
+	}
 	compact, err := compactParser.Parse(source)
 	if err != nil {
 		t.Fatalf("compact parse failed: %v", err)

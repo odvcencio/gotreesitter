@@ -58,23 +58,25 @@ func caddyIndentProbeLanguage() *gotreesitter.Language {
 		symNewline gotreesitter.Symbol = 1
 		symIndent  gotreesitter.Symbol = 2
 		symDedent  gotreesitter.Symbol = 3
-		symList    gotreesitter.Symbol = 4
+		symSpaces  gotreesitter.Symbol = 4
+		symList    gotreesitter.Symbol = 5
 	)
 	return &gotreesitter.Language{
 		Name:               "caddy_indent_probe",
-		SymbolCount:        5,
-		TokenCount:         4,
+		SymbolCount:        6,
+		TokenCount:         5,
 		ExternalTokenCount: 3,
 		StateCount:         4,
 		ProductionIDCount:  2,
 		InitialState:       0,
 
-		SymbolNames: []string{"EOF", "_newline", "_indent", "_dedent", "list"},
+		SymbolNames: []string{"EOF", "_newline", "_indent", "_dedent", "spaces", "list"},
 		SymbolMetadata: []gotreesitter.SymbolMetadata{
 			{Name: "EOF", Visible: false, Named: false},
 			{Name: "_newline", Visible: true, Named: false},
 			{Name: "_indent", Visible: true, Named: false},
 			{Name: "_dedent", Visible: true, Named: false},
+			{Name: "spaces", Visible: false, Named: false},
 			{Name: "list", Visible: true, Named: true},
 		},
 		FieldNames: []string{""},
@@ -95,12 +97,12 @@ func caddyIndentProbeLanguage() *gotreesitter.Language {
 			{Actions: []gotreesitter.ParseAction{{Type: gotreesitter.ParseActionReduce, Symbol: symList, ChildCount: 2, ProductionID: 1}}}, // 6: reduce list -> list token
 		},
 
-		// Columns: EOF, _newline, _indent, _dedent, list.
+		// Columns: EOF, _newline, _indent, _dedent, spaces, list.
 		ParseTable: [][]uint16{
-			{0, 1, 1, 1, 3}, // S0: shift token->S1; goto list->S2
-			{2, 2, 2, 2, 0}, // S1: reduce list->token on any lookahead
-			{5, 4, 4, 4, 0}, // S2: accept on EOF; shift token->S3
-			{6, 6, 6, 6, 0}, // S3: reduce list->list token on any lookahead
+			{0, 1, 1, 1, 1, 3}, // S0: shift token->S1; goto list->S2
+			{2, 2, 2, 2, 2, 0}, // S1: reduce list->token on any lookahead
+			{5, 4, 4, 4, 4, 0}, // S2: accept on EOF; shift token->S3
+			{6, 6, 6, 6, 6, 0}, // S3: reduce list->list token on any lookahead
 		},
 
 		LexModes: []gotreesitter.LexMode{
@@ -110,7 +112,24 @@ func caddyIndentProbeLanguage() *gotreesitter.Language {
 			{LexState: 0, ExternalLexState: 1},
 		},
 		LexStates: []gotreesitter.LexState{
-			{AcceptToken: 0, Default: -1, EOF: -1},
+			// Consume runs of spaces as a regular token after the zero-width
+			// _indent/_dedent external tokens (C/src/scanner.c:119-120).
+			{
+				AcceptToken: 0,
+				Default:     -1,
+				EOF:         -1,
+				Transitions: []gotreesitter.LexTransition{
+					{Lo: ' ', Hi: ' ', NextState: 1},
+				},
+			},
+			{
+				AcceptToken: symSpaces,
+				Default:     -1,
+				EOF:         -1,
+				Transitions: []gotreesitter.LexTransition{
+					{Lo: ' ', Hi: ' ', NextState: 1},
+				},
+			},
 		},
 	}
 }

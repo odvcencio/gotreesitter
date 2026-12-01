@@ -3,9 +3,8 @@
 package grammarruntime
 
 import (
-	"unicode"
-
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 // External token indexes for the cairo grammar. This is the external
@@ -64,6 +63,15 @@ var cairoExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(cairoExternalScannerSpec)
+	// A port with a behavioural mode (internal/scanmode).
+	scanmode.RegisterScanner(CairoExternalScanner{}, (*cairoState)(nil), true, func(v any) (any, []byte, bool) {
+		s := v.(CairoExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(CairoExternalScanner), right.(CairoExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
 // Cairo scanner context
@@ -83,11 +91,13 @@ const (
 	cairoPst3DqString = 4
 )
 
-// cairoState tracks the hint parsing context.
+// cairoState tracks the hint parsing context (C/src/scanner.c:29-33).
 type cairoState struct {
+	scanmode.Flag
 	wsCount uint32
 	context uint8
 	pst     uint8
+	pad     [2]byte // trailing C struct padding preserved across memcpy serialize/deserialize
 }
 
 // CairoExternalScanner handles %{ %} hint blocks with embedded Python in Cairo.
@@ -126,8 +136,24 @@ func (s CairoExternalScanner) symbolTable() *[cairoTokenCount]gotreesitter.Symbo
 func (CairoExternalScanner) Create() any         { return &cairoState{} }
 func (CairoExternalScanner) Destroy(payload any) {}
 
+// Serialize matches tree_sitter_cairo_external_scanner_serialize (C/src/scanner.c:220-225)
+// in C-faithful mode (sizeof(Scanner) = 8 bytes including alignment padding).
 func (CairoExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*cairoState)
+	if s.On() {
+		if len(buf) < 8 {
+			return 0
+		}
+		buf[0] = byte(s.wsCount)
+		buf[1] = byte(s.wsCount >> 8)
+		buf[2] = byte(s.wsCount >> 16)
+		buf[3] = byte(s.wsCount >> 24)
+		buf[4] = s.context
+		buf[5] = s.pst
+		buf[6] = s.pad[0]
+		buf[7] = s.pad[1]
+		return 8
+	}
 	if len(buf) < 6 {
 		return 0
 	}
@@ -140,9 +166,24 @@ func (CairoExternalScanner) Serialize(payload any, buf []byte) int {
 	return 6
 }
 
+// Deserialize matches tree_sitter_cairo_external_scanner_deserialize (C/src/scanner.c:227-235)
+// in C-faithful mode: length 0 leaves the payload unchanged; length 8 copies all 8 bytes.
 func (CairoExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*cairoState)
-	*s = cairoState{}
+	if s.On() {
+		if len(buf) == 8 {
+			s.wsCount = uint32(buf[0]) | uint32(buf[1])<<8 | uint32(buf[2])<<16 | uint32(buf[3])<<24
+			s.context = buf[4]
+			s.pst = buf[5]
+			s.pad[0] = buf[6]
+			s.pad[1] = buf[7]
+		}
+		return
+	}
+	s.wsCount = 0
+	s.context = 0
+	s.pst = 0
+	s.pad = [2]byte{}
 	if len(buf) >= 6 {
 		s.wsCount = uint32(buf[0]) | uint32(buf[1])<<8 | uint32(buf[2])<<16 | uint32(buf[3])<<24
 		s.context = buf[4]
@@ -204,16 +245,16 @@ func (sc CairoExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 			}
 		}
 
-		// Skip leading whitespace, count it
+		// Skip leading whitespace, count it (C/src/scanner.c:79-100)
 		var wsCount uint32
-		for lexer.Lookahead() != 0 {
+		for !scanmode.AtEOF(lexer) {
 			if lexer.Lookahead() == '\n' {
 				lexer.Advance(false)
 				lexer.MarkEnd()
 				lexer.SetResultSymbol(syms[cairoTokPythonCodeLine])
 				return true
 			}
-			if unicode.IsSpace(lexer.Lookahead()) {
+			if cIsSpace(lexer.Lookahead()) {
 				if lexer.Lookahead() == '\t' {
 					wsCount += 8
 				} else {
@@ -231,18 +272,18 @@ func (sc CairoExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 			}
 		}
 
-		// Scan content of line
+		// Scan content of line (C/src/scanner.c:102-202)
 		contentLen := uint32(0)
-		for lexer.Lookahead() != 0 {
+		for !scanmode.AtEOF(lexer) {
 			switch lexer.Lookahead() {
 			case '\'', '"':
 				chr := lexer.Lookahead()
 				lexer.Advance(false)
 				contentLen++
 				if s.context == cairoCtxPythonString {
-					iter := 0
-					if s.pst == cairoPst3DqString || s.pst == cairoPst3SqString {
-						iter = 2
+					iter := 2
+					if s.pst == cairoPst1DqString || s.pst == cairoPst1SqString {
+						iter = 0
 					}
 					for iter > 0 {
 						if lexer.Lookahead() != chr {
@@ -318,7 +359,7 @@ func (sc CairoExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 					continue
 				}
 				s.context = cairoCtxPythonComment
-				for lexer.Lookahead() != '\n' && lexer.Lookahead() != 0 {
+				for lexer.Lookahead() != '\n' && !scanmode.AtEOF(lexer) {
 					lexer.Advance(false)
 					contentLen++
 				}

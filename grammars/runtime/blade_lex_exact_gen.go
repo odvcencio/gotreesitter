@@ -17,5 +17,5 @@ import (
 var bladeLexExact []byte
 
 func init() {
-	lexexact.Register(lexexact.MustHash("a89a0cb02098008d5724b72e117ee7eec7232b60699942ee5810bca17f4aa434"), bladeLexExact)
+	lexexact.Register(lexexact.MustHash("e964986521f0246d8ede64a956b6e0d31a136e29eba9e7190dec3a0d33ecf989"), bladeLexExact)
 }

@@ -1,4 +1,4 @@
-//go:build !grammar_subset || grammar_subset_html || grammar_subset_vue || grammar_subset_svelte
+//go:build !grammar_subset || grammar_subset_html || grammar_subset_vue || grammar_subset_svelte || grammar_subset_blade
 
 package grammarruntime
 

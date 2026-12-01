@@ -340,8 +340,8 @@
       "files": 3,
       "checked": 3,
       "run": 3,
-      "nodes_visited": 1037,
-      "nodes_rewritten": 1021,
+      "nodes_visited": 741,
+      "nodes_rewritten": 722,
       "error_roots": 2,
       "parse_errors": 0
     },

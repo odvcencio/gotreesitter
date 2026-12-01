@@ -17,5 +17,5 @@ import (
 var beancountLexExact []byte
 
 func init() {
-	lexexact.Register(lexexact.MustHash("41eeaf740df3b1d66421c6f484e0fc7e16f0a0766a595ba4320a9a1559169627"), beancountLexExact)
+	lexexact.Register(lexexact.MustHash("c7ed4f58081d049123d1223eef79c79fe9e4152bb226e3a6d41f3dafa9cc9e47"), beancountLexExact)
 }

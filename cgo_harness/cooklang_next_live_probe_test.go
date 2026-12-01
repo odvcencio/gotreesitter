@@ -49,7 +49,7 @@ type cooklangNextWitness struct {
 const (
 	cooklangNextGrammarRepo       = "https://github.com/addcninblue/tree-sitter-cooklang"
 	cooklangNextGrammarCommit     = "4ebe237c1cf64cf3826fc249e9ec0988fe07e58e"
-	cooklangNextGrammarBlobSHA256 = "2fd57f20461bcc0830fd14420cd06ad08750dd3cbbc440670e63056d59b3692a"
+	cooklangNextGrammarBlobSHA256 = "51e6f0790704befae06713dd1d2b201fced5744520b2bec74ef3070a544c0756"
 	cooklangNextCArtifactSHA256   = "009b897908abbc248d72855a7926b70715ac7955fed1f44c8fb2e8148f7ee83c"
 )
 
@@ -119,6 +119,10 @@ func TestCooklangNextLiveArmLockedCRoutes(t *testing.T) {
 			routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
 			compactParser := gotreesitter.NewParser(language)
 			compactParser.SetAdmissionCandidateRoute(true)
+			// The certified core serves Cooklang by default; certification
+			// telemetry keeps it from pre-empting the retired compact fallback
+			// that this receipt pins.
+			compactParser.SetCompactCertificationTelemetry(true)
 			compact, err := compactParser.Parse(witness.source)
 			if err != nil {
 				t.Fatalf("compact parse: %v", err)
@@ -213,49 +217,49 @@ func cooklangNextWitnesses(t *testing.T) []cooklangNextWitness {
 			name: "a0-medium-complex", source: mustCooklangFile(t, "../testdata/dispatcher_census_a0/cooklang/medium__complex_test_recipe.cook"),
 			sourceSHA: "6120e9cafce48a745c0f5dade752499883bc2b07230cae93d6a452a788c7ba74", cDigest: "17c3be167109ab72b919cfc700715330f5b0c33e3fdea559ef25f01ae8ad7a1f",
 			routes: allRoutes(
-				divergent("aa74dea2c2d787f578e61f688b362a52cb0a9c201c253b5e5504f35d56d9d5b4", true, div("/recipe", "shape", "children=22", "children=42"), nil),
-				divergent("0b5117edb01689329acb88a4446fa96eaeddb92b69dde06b6c2c3f6538ab960a", true, div("/recipe", "shape", "children=23", "children=42"), pass(442)),
+				divergent("213debcdbf70fc8923d1922403cdb4daf420beedc59ce182d2afe29be272e4c5", true, div("/recipe/step[6]", "range", "6:3-6:25 @245..267", "6:2-6:25 @244..267"), nil),
+				divergent("c656bc06b11cf839f41c8a3c580177f7510c63d61b49b77c3f7f2a41c8e9d51c", true, div("/recipe/metadata[2]", "shape", "children=2", "children=6"), pass(353)),
 			), cExpectation: "fallback", forest: "declined",
 		},
 		{
 			name: "a0-medium-frontmatter", source: mustCooklangFile(t, "../testdata/dispatcher_census_a0/cooklang/medium__frontmatter_test_recipe.cook"),
 			sourceSHA: "956fcaf1c14e0e915efded324450789cb5d9a896cf60e4feafb71b918c8e621a", cDigest: "cc2dc5fd1f73c2def6c0f7370a431c795a229506d9ad7e762243382f95cf8327",
 			routes: allRoutes(
-				divergent("1c65416fad9cc7106dbbf7d5b25f524731f2ea78238bed9d16a20a3a66102a88", true, div("/recipe", "shape", "children=36", "children=47"), nil),
-				divergent("b7dce0fe99815ecde6939fad6547b1c00e2bddf3327cb474ebfa5fe915ed4bee", true, div("/recipe", "shape", "children=35", "children=47"), pass(287)),
+				divergent("be83e930fdd9c788d4da45466007d5672c7c37699feef56f8edacbcda780beca", true, div("/recipe", "shape", "children=45", "children=47"), nil),
+				divergent("f10a81a196b636c0c7ac7e10dde5c2af0d238f34454931e49ffd73928bb9a410", true, div("/recipe", "shape", "children=45", "children=47"), pass(181)),
 			), cExpectation: "fallback", forest: "declined",
 		},
 		{
 			name: "a0-medium-recipe", source: mustCooklangFile(t, "../testdata/dispatcher_census_a0/cooklang/medium__test_recipe.cook"),
 			sourceSHA: "1acb11626700218ebc8ff8b7d445e1a257b12af35dea7dbc0fcef0587a79468f", cDigest: "ff61d92143c45498b4db19a499414be137894e6c3d5b71c6917140edc8eb3b0b",
 			routes: allRoutes(
-				divergent("c8b112f030122446e727cb746064740568ca96ae0c2f7244df6475e166230aba", true, div("/recipe", "shape", "children=34", "children=43"), nil),
-				divergent("83a5757e3dc00f198115e21f8a34b368a3f4da118764ba899300fe47bce23189", false, div("/recipe", "error", "false", "true"), pass(292)),
+				divergent("66ff842b5c55650004ec718d7aae300d4d9becb35ed07626f9c3267831dbc739", true, div("/recipe/metadata[1]", "shape", "children=3", "children=2"), nil),
+				divergent("b1ceac852abc463741fb7fa083999df8fe510ff6cb9fd520f4834d9925f26243", false, div("/recipe", "error", "false", "true"), pass(188)),
 			), cExpectation: "fallback", forest: "declined",
 		},
 		{
 			name: "pr793-punctuation", source: []byte("Add @salt{1%tsp}.\n"),
 			sourceSHA: "8dd8b584db0c0ef919fdcc229645c2cb5d7697c7f555624b3c075e7f1a4eb53a", cDigest: "c6e4535b725516550ca7a0ee4c69974799c2d2d10fed4e5f1ba6b71e43c5ba8a",
 			routes: allRoutes(
-				divergent("cab8c8e6c3d19cd86bbed655fe0c9a17720997d0248381464cca2b72f3fa868a", true, div("/recipe", "error", "true", "false"), nil),
-				exact("c6e4535b725516550ca7a0ee4c69974799c2d2d10fed4e5f1ba6b71e43c5ba8a", pass(4)),
-			), cExpectation: "fallback", forest: "declined",
+				exact("c6e4535b725516550ca7a0ee4c69974799c2d2d10fed4e5f1ba6b71e43c5ba8a", nil),
+				exact("c6e4535b725516550ca7a0ee4c69974799c2d2d10fed4e5f1ba6b71e43c5ba8a", pass(1)),
+			), cExpectation: "fallback", forest: "accepted",
 		},
 		{
 			name: "pr793-recovered", source: []byte("---\nservings: 4\nemoji: 🥟\ntags: warm, fried, starter\n---\n\nServe hot.\n"),
 			sourceSHA: "8fefd1eb97742b1ef8349e9e51b5260c28295ed0d583d12eb5fbc04db579ce8a", cDigest: "3ae5ffba70cd0922976d24ed3e4d254cbb9d356639e8485b8b4b3abdc2667133",
 			routes: allRoutes(
-				divergent("25665d13cdbac2ffa581c12e69d3407653f8d6a312fd87a675a9a21c706d1699", true, div("/recipe", "shape", "children=6", "children=7"), nil),
-				divergent("3966cf7552a8a9363bf0d578793be7ab87020bbcca40941fb522da8843b427cd", true, div("/recipe", "shape", "children=5", "children=7"), pass(18)),
+				divergent("a2f1d8a9030cd4f9b9cd3d15ae731616ed1f8304c7021e0add238e6b3c109106", true, div("/recipe", "shape", "children=5", "children=7"), nil),
+				divergent("3966cf7552a8a9363bf0d578793be7ab87020bbcca40941fb522da8843b427cd", true, div("/recipe", "shape", "children=5", "children=7"), pass(12)),
 			), cExpectation: "fallback", forest: "declined",
 		},
 		{
 			name: "pr793-without-newline", source: []byte("Add @salt{1%tsp}."),
 			sourceSHA: "6d60ac3d4e9155e84ead7b1f9e751728dcebafe03d6561d913f3f18f58a14297", cDigest: "dd3692a1a0e9145af9f2d082126a1e798d60cbe74942427746d3f0e83bd31e1c",
 			routes: allRoutes(
-				divergent("ba559b1d32c08534e063112eb327c18bd1370faf2b2d671e4b323f17ca5b7665", true, div("/recipe", "error", "true", "false"), nil),
-				exact("dd3692a1a0e9145af9f2d082126a1e798d60cbe74942427746d3f0e83bd31e1c", pass(4)),
-			), cExpectation: "fallback", forest: "declined",
+				exact("dd3692a1a0e9145af9f2d082126a1e798d60cbe74942427746d3f0e83bd31e1c", nil),
+				exact("dd3692a1a0e9145af9f2d082126a1e798d60cbe74942427746d3f0e83bd31e1c", pass(0)),
+			), cExpectation: "fallback", forest: "accepted",
 		},
 		{
 			name: "clean-control", source: []byte("Add @salt{1%tsp}\n"),
@@ -273,9 +277,9 @@ func cooklangNextWitnesses(t *testing.T) []cooklangNextWitness {
 			name: "malformed-frontmatter", source: []byte("---\nservings:\n---\nServe hot.\n"),
 			sourceSHA: "f2c2b1b02d9b3497d42c1cc53b94373974bd7b525af438d7dcf73391725f3615", cDigest: "b7b9d810d3d03756017e082edb333785c5fa196fe46a2f69d34191eeec6b9cf0",
 			routes: allRoutes(
-				divergent("1198320d78c60620a03746f300dbbf6341618d8b82005b5caa990b776e604ba8", true, div("/recipe", "error", "true", "false"), nil),
-				exact("b7b9d810d3d03756017e082edb333785c5fa196fe46a2f69d34191eeec6b9cf0", pass(11)),
-			), cExpectation: "fallback", forest: "declined",
+				divergent("5a58002b171a1dc4230a8d5ba35c5316c12f7fedf8c12fd1f6d51259426d9622", false, div("/recipe/step[0]", "type", "step", "comment"), nil),
+				exact("b7b9d810d3d03756017e082edb333785c5fa196fe46a2f69d34191eeec6b9cf0", pass(9)),
+			), cExpectation: "fallback", forest: "accepted",
 		},
 	}
 	return witnesses

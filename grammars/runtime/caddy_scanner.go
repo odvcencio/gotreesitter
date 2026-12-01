@@ -16,7 +16,10 @@
 
 package grammarruntime
 
-import gotreesitter "github.com/odvcencio/gotreesitter"
+import (
+	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
+)
 
 // External token indexes for the caddy grammar. This is the external index
 // (the position of the token in the grammar's `externals: [...]` list),
@@ -69,6 +72,15 @@ var caddyExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(caddyExternalScannerSpec)
+	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls); no mode.
+	scanmode.RegisterScanner(CaddyExternalScanner{}, (*caddyScannerState)(nil), false, func(v any) (any, []byte, bool) {
+		s := v.(CaddyExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(CaddyExternalScanner), right.(CaddyExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
 // caddyMaxIndentDepth caps the indent stack the same way upstream commit
@@ -113,16 +125,22 @@ func (CaddyExternalScanner) Create() any {
 
 func (CaddyExternalScanner) Destroy(payload any) {}
 
+// Serialize matches tree_sitter_caddy_external_scanner_serialize (C/src/scanner.c:63-76).
 func (CaddyExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*caddyScannerState)
 	size := 0
-	for i := 1; i < len(s.indents) && size < len(buf); i++ {
+	limit := len(buf)
+	if limit > 1024 {
+		limit = 1024
+	}
+	for i := 1; i < len(s.indents) && size < limit; i++ {
 		buf[size] = byte(s.indents[i])
 		size++
 	}
 	return size
 }
 
+// Deserialize matches tree_sitter_caddy_external_scanner_deserialize (C/src/scanner.c:78-95).
 func (CaddyExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*caddyScannerState)
 	s.indents = s.indents[:0]
@@ -139,6 +157,7 @@ func (CaddyExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
+// Scan matches tree_sitter_caddy_external_scanner_scan (C/src/scanner.c:104-151).
 func (s CaddyExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	state := payload.(*caddyScannerState)
 	if len(s.externalToToken) > 0 {
@@ -154,20 +173,21 @@ func (s CaddyExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexe
 		}
 		validSymbols = semanticValid[:]
 	}
+	syms := s.symbolTable()
 
 	if lexer.Lookahead() == '\n' {
 		if caddyValid(validSymbols, caddyTokNewline) {
 			lexer.Advance(true)
-			lexer.MarkEnd()
-			lexer.SetResultSymbol(s.symbols[caddyTokNewline])
+			lexer.SetResultSymbol(syms[caddyTokNewline])
 			return true
 		}
 		return false
 	}
 
 	if lexer.Lookahead() != 0 && lexer.Column() == 0 {
-		var indentLen uint16
+		var indentLen uint32
 
+		// Indent/dedent tokens are zero-width at column 0 (C/src/scanner.c:119-120).
 		lexer.MarkEnd()
 
 		for {
@@ -183,27 +203,32 @@ func (s CaddyExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexe
 			}
 		}
 
-		top := state.indents[len(state.indents)-1]
+		top := uint32(state.indents[len(state.indents)-1])
 		if indentLen > top && caddyValid(validSymbols, caddyTokIndent) {
 			// tree-sitter-caddy commit f784fd1: only grow the indent stack
 			// while it stays below caddyMaxIndentDepth, guarding against
 			// unbounded memory growth from pathological indentation.
 			if len(state.indents) < caddyMaxIndentDepth {
-				state.indents = append(state.indents, indentLen)
-				lexer.MarkEnd()
-				lexer.SetResultSymbol(s.symbols[caddyTokIndent])
+				state.indents = append(state.indents, uint16(indentLen))
+				lexer.SetResultSymbol(syms[caddyTokIndent])
 				return true
 			}
 		}
 		if indentLen < top && caddyValid(validSymbols, caddyTokDedent) {
 			state.indents = state.indents[:len(state.indents)-1]
-			lexer.MarkEnd()
-			lexer.SetResultSymbol(s.symbols[caddyTokDedent])
+			lexer.SetResultSymbol(syms[caddyTokDedent])
 			return true
 		}
 	}
 
 	return false
+}
+
+func (s CaddyExternalScanner) symbolTable() *[caddyTokenCount]gotreesitter.Symbol {
+	if s.symbols == ([caddyTokenCount]gotreesitter.Symbol{}) {
+		return &caddyDefaultSymTable
+	}
+	return &s.symbols
 }
 
 func caddyValid(validSymbols []bool, idx int) bool {
