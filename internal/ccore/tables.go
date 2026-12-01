@@ -25,6 +25,7 @@ const (
 )
 
 // Action is one parse action (C TSParseAction).
+// Exported field order is preserved for JSON golden compatibility.
 type Action struct {
 	Type              uint8
 	State             uint32
@@ -36,10 +37,21 @@ type Action struct {
 	Repetition        bool
 }
 
+const (
+	actionKindUnprepared uint8 = iota
+	actionKindEmpty
+	actionKindSingleShift
+	actionKindSingleReduce
+	actionKindRepeatReduce
+	actionKindOther
+)
+
 // ActionEntry is the group of actions for one (state, symbol) pair.
 type ActionEntry struct {
 	Reusable bool
+	fastKind uint8
 	Actions  []Action
+	first    Action
 }
 
 // LexMode is C's TSLexerMode. Index is the DFA start state the lex walk
@@ -96,15 +108,19 @@ type Tables struct {
 	ExternalLexStates [][]bool // valid-symbol rows; empty: derived from the action table
 
 	// Precomputed compact views built by Prepare/BuildAscii (json:"-").
-	rowTable         [][]uint16  `json:"-"` // unified dense/small-token rows by state (zero-copy)
-	rowTableComplete bool        `json:"-"` // true when rowTable holds every Dense and SmallTokenLookup row
-	smallPairFlat    []SmallPair `json:"-"`
-	smallPairSpan    [][2]uint32 `json:"-"`
-	smallGotoSpan    [][2]uint32 `json:"-"` // subspan of smallPairFlat with Sym >= TokenCount
-	lexStates        []lexState  `json:"-"`
-	lexTrans         []LexTrans  `json:"-"`
-	kwLexStates      []lexState  `json:"-"`
-	kwLexTrans       []LexTrans  `json:"-"`
+	flatTable          []uint16    `json:"-"` // flat [state*flatCols+sym] when StateCount*cols <= flatTableMaxEntries
+	flatStates         uint32      `json:"-"`
+	flatCols           uint32      `json:"-"`
+	rowTable           [][]uint16  `json:"-"` // unified dense/small-token rows by state (zero-copy)
+	rowTableComplete   bool        `json:"-"` // true when rowTable holds every Dense and SmallTokenLookup row
+	smallPairFlat      []SmallPair `json:"-"`
+	smallPairSpan      [][2]uint32 `json:"-"`
+	smallGotoSpan      [][2]uint32 `json:"-"` // subspan of smallPairFlat with Sym >= TokenCount
+	lexStates          []lexState  `json:"-"`
+	lexTrans           []LexTrans  `json:"-"`
+	kwLexStates        []lexState  `json:"-"`
+	kwLexTrans         []LexTrans  `json:"-"`
+	kwAsciiStartSimple bool        `json:"-"`
 }
 
 // BuildAscii derives the compact ASCII fast-path tables and flattened lookup
@@ -117,6 +133,7 @@ func (t *Tables) BuildAscii() {
 // LexStates/LexTrans) and 16-bit ASCII fast-path tables once per language
 // binding. Call before sharing *Tables across concurrent parsers.
 func (t *Tables) Prepare() {
+	t.prepareActions()
 	t.flattenParseTables()
 	t.lexStates, t.lexTrans = flattenLexStates(t.LexStates)
 	t.LexAscii16 = BuildLexAscii16(t.LexStates)
@@ -130,16 +147,61 @@ func (t *Tables) Prepare() {
 	t.kwLexStates, t.kwLexTrans = nil, nil
 	t.KeywordLexAscii16 = nil
 	t.KeywordLexAscii = nil
+	t.kwAsciiStartSimple = false
 	if len(t.KeywordLexStates) != 0 {
 		t.kwLexStates, t.kwLexTrans = flattenLexStates(t.KeywordLexStates)
 		t.KeywordLexAscii16 = BuildLexAscii16(t.KeywordLexStates)
 		if t.KeywordLexAscii16 == nil {
 			t.KeywordLexAscii = BuildLexAscii(t.KeywordLexStates)
+		} else if len(t.kwLexStates) > 0 &&
+			t.kwLexStates[0].acceptToken == 0 &&
+			t.kwLexStates[0].flags == 0 &&
+			t.kwLexStates[0].def < 0 {
+			t.kwAsciiStartSimple = true
 		}
 	}
 }
 
+func (t *Tables) prepareActions() {
+	for i := range t.Actions {
+		e := &t.Actions[i]
+		e.first = Action{}
+		switch len(e.Actions) {
+		case 0:
+			e.fastKind = actionKindEmpty
+		case 1:
+			a := e.Actions[0]
+			if a.Type == ActionShift && !a.Repetition {
+				e.fastKind = actionKindSingleShift
+				e.first = a
+			} else if a.Type == ActionReduce {
+				e.fastKind = actionKindSingleReduce
+				e.first = a
+			} else {
+				e.fastKind = actionKindOther
+			}
+		case 2:
+			a0, a1 := e.Actions[0], e.Actions[1]
+			if a0.Type == ActionReduce && a1.Type == ActionShift && a1.Repetition {
+				e.fastKind = actionKindRepeatReduce
+				e.first = a0
+			} else if a1.Type == ActionReduce && a0.Type == ActionShift && a0.Repetition {
+				e.fastKind = actionKindRepeatReduce
+				e.first = a1
+			} else {
+				e.fastKind = actionKindOther
+			}
+		default:
+			e.fastKind = actionKindOther
+		}
+	}
+}
+
+const flatTableMaxEntries = 393216 // 768 KiB cap per language
+
 func (t *Tables) flattenParseTables() {
+	t.flatTable = nil
+	t.flatStates, t.flatCols = 0, 0
 	t.rowTable = nil
 	t.rowTableComplete = false
 	t.smallPairFlat, t.smallPairSpan, t.smallGotoSpan = nil, nil, nil
@@ -253,6 +315,78 @@ func (t *Tables) flattenParseTables() {
 			t.smallPairFlat = flat
 			t.smallPairSpan = spans
 			t.smallGotoSpan = gotoSpans
+		}
+	}
+
+	if t.StateCount > 0 {
+		var cols uint32
+		symCount := uint32(len(t.Meta))
+		if symCount < t.TokenCount {
+			symCount = t.TokenCount
+		}
+		if symCount > 0 && symCount <= uint32(symErrorRepeat) && uint64(t.StateCount)*uint64(symCount) <= flatTableMaxEntries {
+			cols = symCount
+		} else if t.TokenCount > 0 && t.TokenCount <= uint32(symErrorRepeat) && uint64(t.StateCount)*uint64(t.TokenCount) <= flatTableMaxEntries {
+			cols = t.TokenCount
+		}
+		if cols > 0 {
+			flat := make([]uint16, int(t.StateCount)*int(cols))
+			for s := uint32(0); s < t.StateCount; s++ {
+				dst := flat[int(s)*int(cols) : int(s+1)*int(cols)]
+				if int(s) < t.DenseLimit {
+					if int(s) < len(t.Dense) {
+						copy(dst, t.Dense[s])
+					}
+					continue
+				}
+				smallIdx := int(s) - t.SmallBase
+				if uint(smallIdx) >= uint(len(t.SmallMap)) {
+					continue
+				}
+				tokLen := 0
+				if smallIdx < len(t.SmallTokenLookup) {
+					row := t.SmallTokenLookup[smallIdx]
+					tokLen = len(row)
+					copy(dst, row)
+				}
+				if smallIdx < len(t.smallPairSpan) && t.smallPairSpan[smallIdx][1] > 0 {
+					sp := t.smallPairSpan[smallIdx]
+					for _, pr := range t.smallPairFlat[sp[0] : sp[0]+sp[1]] {
+						if int(pr.Sym) >= tokLen && uint32(pr.Sym) < cols && dst[pr.Sym] == 0 {
+							dst[pr.Sym] = pr.Val
+						}
+					}
+					continue
+				}
+				offset := t.SmallMap[smallIdx]
+				table := t.Small
+				if int(offset) >= len(table) {
+					continue
+				}
+				groupCount := table[offset]
+				pos := int(offset) + 1
+				for g := uint16(0); g < groupCount; g++ {
+					if pos+1 >= len(table) {
+						break
+					}
+					val := table[pos]
+					symbolCount := table[pos+1]
+					pos += 2
+					for j := uint16(0); j < symbolCount; j++ {
+						if pos >= len(table) {
+							break
+						}
+						sym := table[pos]
+						if int(sym) >= tokLen && uint32(sym) < cols && dst[sym] == 0 {
+							dst[sym] = val
+						}
+						pos++
+					}
+				}
+			}
+			t.flatTable = flat
+			t.flatStates = t.StateCount
+			t.flatCols = cols
 		}
 	}
 }
@@ -398,6 +532,9 @@ func lookupSmallPairs(pairs []SmallPair, target uint16) uint16 {
 // ActionIndex is the root's lookupActionIndex: the action index for
 // (state, symbol), or 0.
 func (t *Tables) ActionIndex(state uint32, sym Symbol) uint16 {
+	if state < t.flatStates && uint32(sym) < t.flatCols {
+		return t.flatTable[state*t.flatCols+uint32(sym)]
+	}
 	if int(state) < len(t.rowTable) {
 		if row := t.rowTable[state]; int(sym) < len(row) {
 			return row[sym]
@@ -470,6 +607,9 @@ func (t *Tables) Goto(state uint32, sym Symbol) uint32 {
 			}
 		}
 		if t.StateCount > 0 && t.InitialState > 0 {
+			if state < t.flatStates && uint32(sym) < t.flatCols {
+				return uint32(t.flatTable[state*t.flatCols+uint32(sym)])
+			}
 			if int(state) < len(t.rowTable) {
 				if row := t.rowTable[state]; int(sym) < len(row) {
 					return uint32(row[sym])
@@ -503,10 +643,16 @@ func (t *Tables) Goto(state uint32, sym Symbol) uint32 {
 	return 0
 }
 
-var emptyActionEntry ActionEntry
+var emptyActionEntry = ActionEntry{fastKind: actionKindEmpty}
 
 func (p *Parser) tableEntry(state uint16, sym Symbol) *ActionEntry { // C/language.c ts_language_table_entry
 	t := p.t
+	if uint32(state) < t.flatStates && uint32(sym) < t.flatCols {
+		if idx := t.flatTable[uint32(state)*t.flatCols+uint32(sym)]; int(idx) < len(t.Actions) {
+			return &t.Actions[idx]
+		}
+		return &emptyActionEntry
+	}
 	if int(state) < len(t.rowTable) {
 		if row := t.rowTable[state]; int(sym) < len(row) {
 			if idx := row[sym]; int(idx) < len(t.Actions) {

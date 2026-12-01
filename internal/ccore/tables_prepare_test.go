@@ -1,6 +1,9 @@
 package ccore
 
-import "testing"
+import (
+	"testing"
+	"unsafe"
+)
 
 func TestTablesPrepareSeparateAndContiguousRows(t *testing.T) {
 	t.Run("separately_allocated_rows", func(t *testing.T) {
@@ -114,6 +117,10 @@ func TestTablesPrepareSeparateAndContiguousRows(t *testing.T) {
 		if !prepared.rowTableComplete {
 			t.Fatal("expected prepared json tables to set rowTableComplete")
 		}
+		if len(prepared.flatTable) == 0 || prepared.flatStates != prepared.StateCount || prepared.flatCols < uint32(len(prepared.Meta)) {
+			t.Fatalf("expected prepared json tables to populate full flatTable: len=%d states=%d cols=%d",
+				len(prepared.flatTable), prepared.flatStates, prepared.flatCols)
+		}
 		if len(prepared.smallGotoSpan) == 0 {
 			t.Fatal("expected prepared json tables to populate smallGotoSpan")
 		}
@@ -133,6 +140,140 @@ func TestTablesPrepareSeparateAndContiguousRows(t *testing.T) {
 					t.Fatalf("tableEntry(state=%d, sym=%d) mismatch", state, sym)
 				}
 			}
+			for _, errSym := range []Symbol{symErrorRepeat, symError} {
+				if e := pPrep.tableEntry(uint16(state), errSym); len(e.Actions) != 0 || e.fastKind != actionKindEmpty {
+					t.Fatalf("tableEntry(state=%d, errSym=%#x) = %+v, want emptyActionEntry", state, errSym, e)
+				}
+			}
+		}
+	})
+}
+
+func TestTablesPrepareFlatTableCapAndFastActions(t *testing.T) {
+	if got := unsafe.Sizeof(ActionEntry{}); got > 64 {
+		t.Fatalf("unsafe.Sizeof(ActionEntry{}) = %d, want <= 64 (single cache line)", got)
+	}
+
+	t.Run("prepareActions_classifies_all_fast_kinds", func(t *testing.T) {
+		shift := Action{Type: ActionShift, State: 9}
+		repShift := Action{Type: ActionShift, State: 9, Repetition: true}
+		red := Action{Type: ActionReduce, Symbol: 12, ChildCount: 2, ProductionID: 3}
+		acc := Action{Type: ActionAccept}
+		tbl := &Tables{
+			Actions: []ActionEntry{
+				{},                                    // 0: empty
+				{Actions: []Action{shift}},            // 1: single shift
+				{Actions: []Action{repShift}},         // 2: single rep shift -> other
+				{Actions: []Action{red}},              // 3: single reduce
+				{Actions: []Action{red, repShift}},    // 4: repeat reduce (red first)
+				{Actions: []Action{repShift, red}},    // 5: repeat reduce (repShift first)
+				{Actions: []Action{shift, red}},       // 6: conflict -> other
+				{Actions: []Action{acc}},              // 7: accept -> other
+				{Actions: []Action{red, red, shift}},  // 8: 3 actions -> other
+			},
+		}
+		tbl.Prepare()
+		wantKind := []uint8{
+			actionKindEmpty,
+			actionKindSingleShift,
+			actionKindOther,
+			actionKindSingleReduce,
+			actionKindRepeatReduce,
+			actionKindRepeatReduce,
+			actionKindOther,
+			actionKindOther,
+			actionKindOther,
+		}
+		for i, want := range wantKind {
+			if got := tbl.Actions[i].fastKind; got != want {
+				t.Fatalf("Actions[%d].fastKind = %d, want %d", i, got, want)
+			}
+		}
+		if tbl.Actions[1].first != shift {
+			t.Fatalf("Actions[1].first = %+v, want %+v", tbl.Actions[1].first, shift)
+		}
+		if tbl.Actions[3].first != red || tbl.Actions[4].first != red || tbl.Actions[5].first != red {
+			t.Fatalf("unexpected reduce first entries: %+v / %+v / %+v", tbl.Actions[3].first, tbl.Actions[4].first, tbl.Actions[5].first)
+		}
+	})
+
+	t.Run("flat_table_token_only_and_over_cap_fallbacks", func(t *testing.T) {
+		// StateCount * symCount > flatTableMaxEntries, while StateCount * TokenCount <= flatTableMaxEntries.
+		const states = 4000
+		const tokens = 80
+		const syms = 120 // 4000*120 = 480000 > 393216; 4000*80 = 320000 <= 393216
+		tbl := &Tables{
+			StateCount:   states,
+			InitialState: 1,
+			TokenCount:   tokens,
+			Meta:         make([]SymbolMeta, syms),
+			DenseLimit:   2,
+			Dense: [][]uint16{
+				make([]uint16, syms),
+				make([]uint16, syms),
+			},
+			SmallBase: 2,
+			SmallMap:  make([]uint32, states-2),
+			Small:     []uint16{1, 7, 1, 5}, // group: val=7, sym=5
+			Actions:   make([]ActionEntry, 10),
+		}
+		tbl.Dense[1][4] = 3
+		tbl.Dense[1][95] = 42
+		tbl.Prepare()
+		if tbl.flatCols != tokens || tbl.flatStates != states {
+			t.Fatalf("token-only flatTable dims = (%d, %d), want (%d, %d)", tbl.flatStates, tbl.flatCols, states, tokens)
+		}
+		if got := tbl.ActionIndex(1, 4); got != 3 {
+			t.Fatalf("ActionIndex(1, 4) = %d, want 3", got)
+		}
+		if got := tbl.ActionIndex(2, 5); got != 7 {
+			t.Fatalf("ActionIndex(2, 5) = %d, want 7", got)
+		}
+		if got := tbl.Goto(1, 95); got != 42 {
+			t.Fatalf("Goto(1, 95) = %d, want 42", got)
+		}
+
+		// Over-cap even on tokens: flatTable stays nil.
+		tblBig := &Tables{
+			StateCount: 5000,
+			TokenCount: 100, // 500000 > 393216
+			Meta:       make([]SymbolMeta, 120),
+		}
+		tblBig.Prepare()
+		if tblBig.flatTable != nil || tblBig.flatStates != 0 || tblBig.flatCols != 0 {
+			t.Fatalf("over-cap table unexpectedly built flatTable: states=%d cols=%d", tblBig.flatStates, tblBig.flatCols)
+		}
+	})
+
+	t.Run("kwAsciiStartSimple_conditions", func(t *testing.T) {
+		simple := &Tables{
+			KeywordLexStates: []LexDFAState{
+				{Default: -1, EOF: -1, Trans: []LexTrans{{Lo: 'i', Hi: 'i', Next: 1}}},
+				{AcceptToken: 5, Default: -1, EOF: -1},
+			},
+		}
+		simple.Prepare()
+		if !simple.kwAsciiStartSimple {
+			t.Fatal("expected kwAsciiStartSimple=true for plain keyword DFA")
+		}
+		withDefault := &Tables{
+			KeywordLexStates: []LexDFAState{
+				{Default: 1, EOF: -1},
+				{AcceptToken: 5, Default: -1, EOF: -1},
+			},
+		}
+		withDefault.Prepare()
+		if withDefault.kwAsciiStartSimple {
+			t.Fatal("expected kwAsciiStartSimple=false when state 0 has a default transition")
+		}
+		withAccept := &Tables{
+			KeywordLexStates: []LexDFAState{
+				{AcceptToken: 2, Default: -1, EOF: -1},
+			},
+		}
+		withAccept.Prepare()
+		if withAccept.kwAsciiStartSimple {
+			t.Fatal("expected kwAsciiStartSimple=false when state 0 accepts")
 		}
 	})
 }

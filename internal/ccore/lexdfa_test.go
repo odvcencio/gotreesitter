@@ -529,7 +529,12 @@ func TestScanDFA16WideSelfLoopMatchesScalar(t *testing.T) {
 		src := []byte(s)
 		pos, row, col := 0, uint32(0), uint32(0)
 		for steps := 0; steps < 64; steps++ {
-			var tokScalar, tokAscii, tok16 Token
+			var tokScalar, tokAscii Token
+			// Pre-dirty tok16 to prove direct writes into *out leave no stale fields.
+			tok16 := Token{
+				Symbol: 99, BuiltinEnd: true, StartByte: 77, EndByte: 88,
+				StartRow: 5, StartCol: 6, EndRow: 7, EndCol: 8, LookaheadEnd: 99,
+			}
 			var failScalar, failAscii, fail16 [2]Length
 			okScalar := scanDFA(states, nil, src, 0, pos, row, col, &tokScalar, &failScalar)
 			okAscii := scanDFA(states, ascii, src, 0, pos, row, col, &tokAscii, &failAscii)
@@ -546,6 +551,107 @@ func TestScanDFA16WideSelfLoopMatchesScalar(t *testing.T) {
 				break
 			}
 			pos, row, col = int(tokScalar.EndByte), tokScalar.EndRow, tokScalar.EndCol
+		}
+	}
+}
+
+func TestScanKeywordAscii16MatchesScanDFA16(t *testing.T) {
+	// Keyword DFA recognizing:
+	//   "if" -> sym 10
+	//   "in" -> sym 11
+	//   "for" -> sym 12
+	//   "func" -> sym 13
+	//   "s " (skip transition on ' ') -> exercises handled=false fallback
+	//   "e" with EOF transition -> exercises handled=false fallback at EOF
+	states := []LexDFAState{
+		{Default: -1, EOF: -1, Trans: []LexTrans{
+			{Lo: 'i', Hi: 'i', Next: 1},
+			{Lo: 'f', Hi: 'f', Next: 4},
+			{Lo: 's', Hi: 's', Next: 10},
+			{Lo: 'e', Hi: 'e', Next: 12},
+		}},
+		{Default: -1, EOF: -1, Trans: []LexTrans{ // 1: "i"
+			{Lo: 'f', Hi: 'f', Next: 2},
+			{Lo: 'n', Hi: 'n', Next: 3},
+		}},
+		{AcceptToken: 10, Default: -1, EOF: -1}, // 2: "if"
+		{AcceptToken: 11, Default: -1, EOF: -1}, // 3: "in"
+		{Default: -1, EOF: -1, Trans: []LexTrans{ // 4: "f"
+			{Lo: 'o', Hi: 'o', Next: 5},
+			{Lo: 'u', Hi: 'u', Next: 7},
+		}},
+		{Default: -1, EOF: -1, Trans: []LexTrans{{Lo: 'r', Hi: 'r', Next: 6}}}, // 5: "fo"
+		{AcceptToken: 12, Default: -1, EOF: -1},                                // 6: "for"
+		{Default: -1, EOF: -1, Trans: []LexTrans{{Lo: 'n', Hi: 'n', Next: 8}}}, // 7: "fu"
+		{Default: -1, EOF: -1, Trans: []LexTrans{{Lo: 'c', Hi: 'c', Next: 9}}}, // 8: "fun"
+		{AcceptToken: 13, Default: -1, EOF: -1},                                // 9: "func"
+		{Default: -1, EOF: -1, Trans: []LexTrans{{Lo: ' ', Hi: ' ', Next: 11, Skip: true}}},
+		{AcceptToken: 14, Default: -1, EOF: -1},
+		{Default: -1, EOF: 13},
+		{AcceptToken: 15, Default: -1, EOF: -1},
+	}
+	tbl := &Tables{KeywordLexStates: states}
+	tbl.Prepare()
+	if !tbl.kwAsciiStartSimple {
+		t.Fatal("expected kwAsciiStartSimple=true")
+	}
+
+	cases := []struct {
+		src         string
+		startPos    int
+		wantHandled bool
+	}{
+		{"if", 0, true},
+		{"if ", 0, true},
+		{"in", 0, true},
+		{"for", 0, true},
+		{"format", 0, true},
+		{"func", 0, true},
+		{"function", 0, true},
+		{"foo", 0, true},
+		{"xif", 1, true},
+		{"for\xc3\xa9", 0, false}, // non-ASCII inside scan -> fallback
+		{"s x", 0, false},       // skip transition -> fallback
+		{"e", 0, false},         // EOF transition at end -> fallback
+	}
+	for _, tc := range cases {
+		src := []byte(tc.src)
+		var wantTok Token
+		var wantFail [2]Length
+		wantOK := scanDFA16(tbl.kwLexStates, tbl.kwLexTrans, tbl.KeywordLexAscii16, src, 0, tc.startPos, 0, uint32(tc.startPos), &wantTok, &wantFail)
+
+		v0 := tbl.KeywordLexAscii16[0][src[tc.startPos]]
+		if v0 == lexAscii16NoMatch || v0 < 0 {
+			t.Fatalf("%q: unexpected v0=%d", tc.src, v0)
+		}
+		gotSym, gotEnd, handled := scanKeywordAscii16(tbl.kwLexStates, tbl.KeywordLexAscii16, src, tc.startPos, int32(v0))
+		if handled != tc.wantHandled {
+			t.Fatalf("%q: handled=%t, want %t", tc.src, handled, tc.wantHandled)
+		}
+		if !handled {
+			continue
+		}
+		wantSym := Symbol(0)
+		wantEnd := uint32(0)
+		if wantOK && wantTok.Symbol != 0 {
+			wantSym = wantTok.Symbol
+			wantEnd = wantTok.EndByte
+		}
+		if gotSym != wantSym || gotEnd != wantEnd {
+			t.Fatalf("%q: got (%d, %d), want (%d, %d)", tc.src, gotSym, gotEnd, wantSym, wantEnd)
+		}
+	}
+
+	// Non-matching start byte rejects in one lookup matching scanDFA16.
+	for _, s := range []string{"alpha", "z", "0", "_"} {
+		src := []byte(s)
+		if v0 := tbl.KeywordLexAscii16[0][src[0]]; v0 != lexAscii16NoMatch {
+			t.Fatalf("%q: v0=%d, want lexAscii16NoMatch", s, v0)
+		}
+		var tok Token
+		var fail [2]Length
+		if scanDFA16(tbl.kwLexStates, tbl.kwLexTrans, tbl.KeywordLexAscii16, src, 0, 0, 0, 0, &tok, &fail) {
+			t.Fatalf("%q: scanDFA16 matched %+v, want no match", s, tok)
 		}
 	}
 }

@@ -1235,8 +1235,9 @@ func (s *Store) flushFreeEdit() {
 	}
 }
 
-// sortU32 sorts a in ascending order (least-significant-digit radix sort,
-// 11 bits a pass; tmp is scratch).
+// sortU32 sorts a in ascending order (insertion sort for tiny slices,
+// slices.Sort for moderate slices to avoid radix bucket clearing, and
+// 11-bit LSD radix sort for large slices; tmp is scratch).
 func sortU32(a []uint32, tmp *[]uint32, led *Ledger) {
 	n := len(a)
 	if n < 2 {
@@ -1253,6 +1254,10 @@ func sortU32(a []uint32, tmp *[]uint32, led *Ledger) {
 		}
 		return
 	}
+	if n < 1024 {
+		slices.Sort(a)
+		return
+	}
 	var max uint32
 	for _, v := range a {
 		if v > max {
@@ -1264,11 +1269,11 @@ func sortU32(a []uint32, tmp *[]uint32, led *Ledger) {
 	}
 	src, dst := a, (*tmp)[:n]
 	for shift := uint(0); shift < 32 && max>>shift != 0; shift += 11 {
-		var cnt [2048]int
+		var cnt [2048]uint32
 		for _, v := range src {
 			cnt[(v>>shift)&2047]++
 		}
-		pos := 0
+		var pos uint32
 		for i := range cnt {
 			c := cnt[i]
 			cnt[i] = pos
