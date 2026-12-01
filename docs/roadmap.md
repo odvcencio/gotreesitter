@@ -1,6 +1,6 @@
 # Roadmap
 
-v0.59.0 completes core certification across all **206 of 206** built-in grammars (including all 50 top-50, 100 top-100, and 30 Tier 1 grammars) and removes the compact scheduler ([#1858](https://github.com/odvcencio/gotreesitter/pull/1858)). What remains for `v1.0.0-rc.1` is retiring the legacy engine and completing the generated root facade. The certified core in `internal/ccore` matches pinned C (tree-sitter 0.27.1).
+v0.59.0 completes core certification across all **206 of 206** built-in grammars (including all 50 top-50, 100 top-100, and 30 Tier 1 grammars) and removes the compact scheduler ([#1858](https://github.com/odvcencio/gotreesitter/pull/1858)). What remains for `v1.0.0-rc.1` is retiring the legacy engine and completing the generated root facade. The certified core in `internal/ccore` matches the C reference runtime.
 
 The [v1 design](v1-design.md) defines the rules and gates.
 This page says where the work stands, what is left, and how progress is measured.

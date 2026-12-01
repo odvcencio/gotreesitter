@@ -34,7 +34,7 @@ for tags and release notes while still in `0.x`.
 
 - **Certified default trees across all 206 grammars**: Trees for the 172 newly
   certified grammars can change where v0.58.0's legacy engine differed from
-  pinned tree-sitter C 0.27.1, particularly on syntax errors and included
+  the C tree-sitter runtime, particularly on syntax errors and included
   ranges; they now match C. Registry helpers (`LangEntry.Parse`, `ParseContext`,
   `ParseStrict`, `grammars.ParseFile`, `ParseFilePooled`,
   `LangEntry.NewHighlighter`, and `ParseIncrementalWithTokenSource` with
@@ -67,7 +67,7 @@ for tags and release notes while still in `0.x`.
   snapshots must reparse source to regenerate them ([#1837](https://github.com/odvcencio/gotreesitter/pull/1837)).
 - **Query match order, captures, work budgets, and `SetValues`**: Public
   `Query`, `QueryCursor`, and `Highlighter` now execute through `internal/query`
-  (tree-sitter 0.27.1 semantics, [#1863](https://github.com/odvcencio/gotreesitter/pull/1863)): queries return each contiguous sibling
+  ([#1863](https://github.com/odvcencio/gotreesitter/pull/1863)): queries return each contiguous sibling
   run, emit matches in completion order, drop matches whose captures are covered
   by longer matches, and apply explicit work budgets to the whole cursor run on
   eligible trees. `QueryMatch.SetValues` now returns the last `#set!` directive
@@ -98,7 +98,7 @@ for tags and release notes while still in `0.x`.
 
 ### Added
 
-- Add `internal/query`, a pure-Go port of tree-sitter 0.27.1's query compiler,
+- Add `internal/query`, a pure-Go tree-sitter query compiler,
   parse-table pattern analyzer, and zero-alloc `ccore.NodeReader` cursor, wired
   behind public `Query`, `QueryCursor`, and `Highlighter` ([#1856](https://github.com/odvcencio/gotreesitter/pull/1856), [#1863](https://github.com/odvcencio/gotreesitter/pull/1863)).
 - Add `Parser.SetProgressCallback` on both `ccore` and legacy routes, reporting
@@ -114,7 +114,7 @@ for tags and release notes while still in `0.x`.
   and the opt-in single-line length-changing leaf shortcut
   (`ShortcutTokenStableLength` / `Parser.SetLengthShortcut`, [#1730](https://github.com/odvcencio/gotreesitter/pull/1730), [#1739](https://github.com/odvcencio/gotreesitter/pull/1739),
   [#1747](https://github.com/odvcencio/gotreesitter/pull/1747), [#1758](https://github.com/odvcencio/gotreesitter/pull/1758), [#1820](https://github.com/odvcencio/gotreesitter/pull/1820), [#1823](https://github.com/odvcencio/gotreesitter/pull/1823), [#1910](https://github.com/odvcencio/gotreesitter/pull/1910)).
-- Add `internal/tablebuild`, a pure-Go port of the tree-sitter v0.27.1 table
+- Add `internal/tablebuild`, a pure-Go tree-sitter table
   generator (prepared grammar, LR(1) construction, state merging, and lexer
   tables), and move 20 upstream-blocked grammars to canonical Go DSL ownership
   alongside Go and Swift ([#1772](https://github.com/odvcencio/gotreesitter/pull/1772), [#1773](https://github.com/odvcencio/gotreesitter/pull/1773), [#1777](https://github.com/odvcencio/gotreesitter/pull/1777), [#1778](https://github.com/odvcencio/gotreesitter/pull/1778), [#1782](https://github.com/odvcencio/gotreesitter/pull/1782), [#1790](https://github.com/odvcencio/gotreesitter/pull/1790),
@@ -241,7 +241,7 @@ for tags and release notes while still in `0.x`.
   ([`query-public-routing-bench-e1e99b870.tar.gz`](https://github.com/odvcencio/gotreesitter/releases/download/evidence/query-public-routing-bench-e1e99b870.tar.gz))
   and the `internal/ccore` optimization passes ([#1860](https://github.com/odvcencio/gotreesitter/pull/1860), [#1906](https://github.com/odvcencio/gotreesitter/pull/1906), [#1907](https://github.com/odvcencio/gotreesitter/pull/1907)).
 - Recovery parity is ratcheted in CI at **79 of 79** matching trees and
-  **79 of 79** `HasError` agreement with pinned C 0.27.1 (`TestParityRecoveryBoard`,
+  **79 of 79** `HasError` agreement with the C reference runtime (`TestParityRecoveryBoard`,
   [#1857](https://github.com/odvcencio/gotreesitter/pull/1857)); `knownCOracleDifferences` dropped from 20 to 9.
 - The exact candidate `ci [tier: heavy]` run and randomized release benchmark
   receipt are recorded with the release receipt at publication time.
@@ -286,7 +286,7 @@ for tags and release notes while still in `0.x`.
   lexer, error recovery, external scanners, edits and reuse, using only the
   standard library. It has no public API of its own; certified grammars reach
   it through the ordinary `Parser` (see Changed). On the test corpus it equals
-  pinned C 0.27.1 on 1,197 of 1,198 decision traces, 1,283 of 1,283
+  the C reference runtime on 1,197 of 1,198 decision traces, 1,283 of 1,283
   visible-tree digests, 1,233 of 1,233 record sets and 509 of 509 incremental
   session steps. On real files, 178 of 202 grammars are fully equal
   ([#1592](https://github.com/odvcencio/gotreesitter/pull/1592),
