@@ -154,6 +154,7 @@ func TestLinearReductionMatchesGeneral(t *testing.T) {
 	L := func(s uint16) linItem { return linItem{"leaf", s} }
 	cases := []linCase{
 		{name: "plain", items: []linItem{L(2), L(3), L(4)}, count: 2, wantFast: true},
+		{name: "fragile repeat", items: []linItem{L(2), L(3), L(4)}, count: 2, fragile: true, wantFast: true},
 		{name: "trailing extras", items: []linItem{L(2), {"extra", 3}, L(4), {"extra", 5}, {"extra", 6}}, count: 2, wantFast: true},
 		{name: "pop ends at the base node", items: []linItem{L(2), L(3)}, count: 2, wantFast: true},
 		{name: "pop reaches the base early", items: []linItem{L(2)}, count: 3},
@@ -216,6 +217,7 @@ func TestLinearReductionInPlaceMatchesGeneral(t *testing.T) {
 	}
 	cases := []linCase{
 		{name: "plain", items: []linItem{L(2), L(3), L(4)}, count: 2, wantFast: true},
+		{name: "fragile repeat", items: []linItem{L(2), L(3), L(4)}, count: 2, fragile: true, wantFast: true},
 		{name: "trailing extras", items: []linItem{L(2), {"extra", 3}, L(4), {"extra", 5}, {"extra", 6}}, count: 2, wantFast: true},
 		{name: "pop ends at base", items: []linItem{L(2), L(3)}, count: 2, wantFast: true},
 		{name: "overflow stack buf (>16)", items: many, count: 19, wantFast: true},
@@ -241,16 +243,16 @@ func TestLinearReductionInPlaceMatchesGeneral(t *testing.T) {
 			c.setup(b)
 		}
 		a.noLinear = true
-		rvA := a.reduce(0, nt, c.count, c.dynPrec, 0, false, false)
+		rvA := a.reduce(0, nt, c.count, c.dynPrec, 0, c.fragile, false)
 		if rvA >= 0 {
 			a.renumber(rvA, 0)
 		}
-		ok := b.reduceLinearInPlace(nt, c.count, c.dynPrec, 0, false)
+		ok := b.reduceLinearInPlace(nt, c.count, c.dynPrec, 0, c.fragile, false)
 		if ok != c.wantFast {
 			t.Fatalf("%s: reduceLinearInPlace ok=%t, want %t", c.name, ok, c.wantFast)
 		}
 		if !ok {
-			rvB := b.reduce(0, nt, c.count, c.dynPrec, 0, false, false)
+			rvB := b.reduce(0, nt, c.count, c.dynPrec, 0, c.fragile, false)
 			if rvB >= 0 {
 				b.renumber(rvB, 0)
 			}
@@ -345,5 +347,155 @@ func TestSinglePassBalanceMatchesFullWalk(t *testing.T) {
 	}
 	if pFast.Digest(tFast) != pFull.Digest(tFull) {
 		t.Fatalf("Digest mismatch between single-pass and full-walk balance")
+	}
+}
+
+func TestIncrementalSinglePassBalanceMatchesFullWalk(t *testing.T) {
+	tb := linTables(t)
+	tb.Prepare()
+	var src []byte
+	src = append(src, '[')
+	for i := 0; i < 96; i++ {
+		if i > 0 {
+			src = append(src, ',')
+		}
+		if i%12 == 0 {
+			src = append(src, '[')
+			for j := 0; j < 24; j++ {
+				if j > 0 {
+					src = append(src, ',')
+				}
+				src = append(src, '1')
+			}
+			src = append(src, ']')
+		} else {
+			src = append(src, '0')
+		}
+	}
+	src = append(src, ']')
+	nextSrc := append([]byte{'[', ' '}, src[1:]...)
+	edit := Edit{StartByte: 1, OldEndByte: 1, NewEndByte: 2, StartCol: 1, OldEndCol: 1, NewEndCol: 2}
+
+	for _, withLedger := range []bool{false, true} {
+		name := "no_ledger"
+		if withLedger {
+			name = "with_ledger"
+		}
+		t.Run(name, func(t *testing.T) {
+			pFast, err := NewParser(Config{Tables: tb})
+			if err != nil {
+				t.Fatal(err)
+			}
+			baseFast, stop := pFast.Parse(src)
+			if stop != "" {
+				t.Fatalf("baseFast: %s", stop)
+			}
+			defer baseFast.Release()
+			edFast := baseFast.Copy()
+			defer edFast.Release()
+			edFast.Edit(edit)
+			if withLedger {
+				pFast.Ledger().SetPoll(func(int64, bool) bool { return true })
+			}
+			tFast, stop := pFast.ParseWith(nextSrc, edFast)
+			if stop != "" {
+				t.Fatalf("fast incr: %s", stop)
+			}
+			defer tFast.Release()
+
+			pFull, err := NewParser(Config{Tables: tb})
+			if err != nil {
+				t.Fatal(err)
+			}
+			baseFull, stop := pFull.Parse(src)
+			if stop != "" {
+				t.Fatalf("baseFull: %s", stop)
+			}
+			defer baseFull.Release()
+			edFull := baseFull.Copy()
+			defer edFull.Release()
+			edFull.Edit(edit)
+			pFull.SetProgress(func(uint32, bool) bool { return false })
+			if withLedger {
+				pFull.Ledger().SetPoll(func(int64, bool) bool { return true })
+			}
+			tFull, stop := pFull.ParseWith(nextSrc, edFull)
+			if stop != "" {
+				t.Fatalf("full incr: %s", stop)
+			}
+			defer tFull.Release()
+
+			if pFast.compressions == 0 {
+				t.Fatal("expected compressions > 0")
+			}
+			if pFast.compressions != pFull.compressions {
+				t.Fatalf("compressions fast=%d != full=%d", pFast.compressions, pFull.compressions)
+			}
+			hFast, nFast := pFast.Records(tFast, nil)
+			hFull, nFull := pFull.Records(tFull, nil)
+			if hFast != hFull || nFast != nFull {
+				t.Fatalf("Records mismatch: fast=(%x, %d) != full=(%x, %d)", hFast, nFast, hFull, nFull)
+			}
+			if pFast.Digest(tFast) != pFull.Digest(tFull) {
+				t.Fatalf("Digest mismatch between incremental single-pass and full-walk balance")
+			}
+		})
+	}
+}
+
+func TestSummarizeKidsTwoHeapFastPathMatchesGeneral(t *testing.T) {
+	// Include a non-empty all-zero Alias[0] row as real tree-sitter blobs have,
+	// verifying aliasSeq(0) == nil (C/language.h:224) and the 2-child heap fast
+	// path matches the general loop across flags, error costs, and ext flags.
+	meta := make([]SymbolMeta, 16)
+	meta[2] = SymbolMeta{Visible: true, Named: true}
+	meta[3] = SymbolMeta{Visible: true, Named: false}
+	meta[5] = SymbolMeta{Visible: false, Named: false}
+	meta[6] = SymbolMeta{Visible: true, Named: true}
+	alias := [][]Symbol{{0, 0, 0}, {0, 6}}
+	tb := &Tables{Meta: meta, Alias: alias, TokenCount: 5}
+
+	makeP := func(extActive bool) *Parser {
+		p := &Parser{t: tb}
+		p.Store = newStoreCore().view()
+		p.beginParse(true)
+		p.ext.active = extActive
+		return p
+	}
+	for _, extActive := range []bool{false, true} {
+		p := makeP(extActive)
+		if seq := p.aliasSeq(0); seq != nil {
+			t.Fatalf("aliasSeq(0) = %v, want nil", seq)
+		}
+		c0 := p.add(rec{
+			padding: Length{bytes: 1, col: 1}, size: Length{bytes: 4, col: 4}, lookaheadBytes: 2,
+			errorCost: 10, childCount: 1, visibleChildCount: 2, namedChildCount: 1,
+			visibleDescendantCount: 3, dynamicPrecedence: 2, symbol: 5, parseState: 7,
+			flags: heapFragileLeft | heapDependsOnColumn | heapHasExternalTokens, repeatDepth: 3,
+		})
+		*p.recMeta(c0) = recMeta{firstLeafSymbol: 2, firstLeafState: 9}
+		c1 := p.add(rec{
+			padding: Length{bytes: 2, row: 1, col: 1}, size: Length{bytes: 5, col: 5}, lookaheadBytes: 1,
+			errorCost: 20, childCount: 0, symbol: 2, parseState: 11,
+			flags: heapVisible | heapNamed | heapFragileRight | heapExternalStateChange, repeatDepth: 1,
+		})
+		// Fast path: productionID 0, 2 heap children.
+		var fastRec, slowRec rec
+		var fastMeta, slowMeta recMeta
+		fastRec.symbol, slowRec.symbol = 5, 5
+		fastRec.childCount, slowRec.childCount = 2, 2
+		p.summarizeKids(&fastRec, &fastMeta, []Handle{c0, c1})
+
+		// Force the general loop by using an empty-effect non-zero alias row {0, 0}.
+		tbSlow := &Tables{Meta: meta, Alias: [][]Symbol{nil, {0, 0}}, TokenCount: 5}
+		pSlow := &Parser{t: tbSlow, Store: p.Store}
+		pSlow.ext.active = extActive
+		slowMeta.productionID = 1
+		pSlow.summarizeKids(&slowRec, &slowMeta, []Handle{c0, c1})
+		slowMeta.productionID = 0
+
+		if fastRec != slowRec || fastMeta != slowMeta {
+			t.Fatalf("ext=%t: fast=(%+v, %+v) != slow=(%+v, %+v)", extActive, fastRec, fastMeta, slowRec, slowMeta)
+		}
 	}
 }
