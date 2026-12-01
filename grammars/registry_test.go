@@ -20,6 +20,7 @@ var tableBuilderBlobs = map[string]bool{
 	"go":     true,
 	"heex":   true,
 	"http":   true,
+	"hurl":   true,
 	"liquid": true,
 	"regex":  true,
 	"robot":  true,
@@ -27,7 +28,7 @@ var tableBuilderBlobs = map[string]bool{
 }
 
 func TestGrammargenBlobProvenance(t *testing.T) {
-	for _, name := range []string{"go", "heex", "http", "liquid", "regex", "robot", "swift"} {
+	for _, name := range []string{"go", "heex", "http", "hurl", "liquid", "regex", "robot", "swift"} {
 		t.Run(name, func(t *testing.T) {
 			entry := DetectLanguageByName(name)
 			if entry == nil {

@@ -91,7 +91,6 @@ haxe
 hcl
 hlsl
 html
-hurl
 hyprlang
 ini
 janet

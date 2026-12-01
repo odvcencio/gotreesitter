@@ -95,6 +95,11 @@ var blobReproducibilityCases = []blobReproducibilityCase{
 		lrSplit:  false,
 		recipe:   "yaml-core",
 	},
+	{
+		name:     "hurl",
+		blobPath: "../grammars/grammar_blobs/hurl.bin",
+		lrSplit:  false,
+	},
 }
 
 // TestGrammargenOwnedBlobsAreReproducible regenerates every grammargen-owned
@@ -223,6 +228,8 @@ func builtinGrammarByName(name string) (func() *Grammar, bool) {
 		return YAMLGrammar, true
 	case "yaml-core":
 		return YAMLCoreGrammar, true
+	case "hurl":
+		return HurlGrammar, true
 	default:
 		return nil, false
 	}

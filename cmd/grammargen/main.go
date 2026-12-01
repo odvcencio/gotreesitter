@@ -69,6 +69,7 @@ var builtinGrammars = map[string]func() *grammargen.Grammar{
 	"http":               grammargen.HttpGrammar,
 	"liquid":             grammargen.LiquidGrammar,
 	"robot":              grammargen.RobotGrammar,
+	"hurl":               grammargen.HurlGrammar,
 }
 
 type cliConfig struct {

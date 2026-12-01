@@ -39,6 +39,7 @@ var grammarOwnershipManifest = map[string]GrammarOwnership{
 	"heex":       {Tier: 2, MaintenanceClass: GrammarMaintenanceOwn, UpstreamRepo: "https://github.com/phoenixframework/tree-sitter-heex", UpstreamCommit: "b5a7cb5f74dc695a9ff5f04919f872ebc7a895e9", UpstreamLicense: "MIT"},
 	"html":       {Tier: 1, MaintenanceClass: GrammarMaintenanceMirror},
 	"http":       {Tier: 2, MaintenanceClass: GrammarMaintenanceOwn, UpstreamRepo: "https://github.com/rest-nvim/tree-sitter-http", UpstreamCommit: "db8b4398de90b6d0b6c780aba96aaa2cd8e9202c", UpstreamLicense: "MIT"},
+	"hurl":       {Tier: 2, MaintenanceClass: GrammarMaintenanceOwn, UpstreamRepo: "https://github.com/pfeiferj/tree-sitter-hurl", UpstreamCommit: "597efbd7ce9a814bb058f48eabd055b1d1e12145", UpstreamLicense: "Apache-2.0"},
 	"java":       {Tier: 1, MaintenanceClass: GrammarMaintenanceMirror},
 	"javascript": {Tier: 1, MaintenanceClass: GrammarMaintenanceMirror},
 	"json":       {Tier: 1, MaintenanceClass: GrammarMaintenanceMirror},
