@@ -32,6 +32,7 @@ import (
 	"testing"
 
 	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/grammars"
 )
 
 const (
@@ -631,6 +632,37 @@ func TestFreshnessEntriesLeaveOutOwnedAndExemptBlobs(t *testing.T) {
 	}
 	if want := len(entries) - len(grammargenOwnedBlobs) - len(freshnessExempt); len(got) != want {
 		t.Errorf("checked %d entries, want %d", len(got), want)
+	}
+}
+
+func TestGrammargenOwnedBlobsMatchesGrammarOwnership(t *testing.T) {
+	entries, err := ParseManifest(freshnessLockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantOwned := map[string]bool{}
+	for _, entry := range entries {
+		ownership, ok := grammars.GrammarOwnershipFor(entry.Name)
+		if ok && ownership.MaintenanceClass == grammars.GrammarMaintenanceOwn {
+			wantOwned[entry.Name] = true
+			if !grammargenOwnedBlobs[entry.Name] {
+				t.Errorf("GrammarMaintenanceOwn grammar %q is missing from grammargenOwnedBlobs", entry.Name)
+			}
+		}
+	}
+	for name := range grammargenOwnedBlobs {
+		if !wantOwned[name] {
+			t.Errorf("grammargenOwnedBlobs entry %q is not marked GrammarMaintenanceOwn in grammars/grammar_ownership.go (or missing from languages.lock)", name)
+		}
+	}
+	allowlist, err := readFreshnessAllowlist(freshnessAllowlistPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name := range grammargenOwnedBlobs {
+		if _, listed := allowlist[name]; listed {
+			t.Errorf("grammargen-owned grammar %q must not appear in %s", name, freshnessAllowlistPath)
+		}
 	}
 }
 
