@@ -8,7 +8,7 @@ Use the [root file-name prefix tables](#root-file-name-prefixes) to find current
 
 ## Root file limits
 
-`cmd/v1layout` fails when the root holds more than `rootBudget` Go files (621 now).
+`cmd/v1layout` fails when the root holds more than `rootBudget` Go files (449 now, lowered from 621 after [#1858](https://github.com/odvcencio/gotreesitter/pull/1858) retired the compact scheduler).
 A PR that completes one of these moves (or, for 500, makes the first such move) must lower `rootBudget` to the matching limit or below:
 
 | Root `.go` files at most | Applies after |
@@ -114,7 +114,7 @@ fresh-tree verification.
 | --- | --- |
 | `incremental*` | Edit application, reuse admission, splice/settle paths |
 | `w1*` | Incremental splice correctness gates (leading, sibling). The block-splice test is in `roottest/parse` |
-| `compact_incremental*`, `compact_nested_reuse*`, `compact_reuse*`, `compact_recovery*` | Compact-route incremental reuse and dependency proofs. `compact_nested_reuse*` lookahead tests and `compact_recovery_incremental_admission_test.go` are in `roottest/admission` |
+| `compact_reuse*` | Legacy incremental reuse and dependency proofs (the retired compact scheduler's remaining `compact_nested_reuse*` lookahead tests and `compact_recovery_incremental_admission_test.go` live in `roottest/admission`) |
 | `oedit_*` | Differential sweep tests for leading-splice and range normalization |
 | `included_ranges*` | Injection-aware included-range tracking |
 

@@ -1,9 +1,9 @@
 # Supported languages
 
-206 grammars ship in the registry. All 206 produce error-free parse trees on smoke samples. Run `go run ./cmd/parity_report` for current status.
+206 grammars ship in the registry. All 206 are certified on `internal/ccore` (24 `GrammarMaintenanceOwn` via `grammargen` and 182 mirrored from upstream) and produce error-free parse trees on smoke samples. Run `go run ./cmd/parity_report` for current status.
 
-- 119 external scanners (hand-written Go implementations of upstream C scanners)
-- 4 hand-written Go token sources on the default path (authzed, c, cpp, java). Go and Lua token sources remain available in `grammars/runtime`; their default parse route uses the DFA lexer.
+- 118 external scanners (hand-written Go implementations of upstream C scanners, all bound and certified on `internal/ccore`)
+- 4 languages (`authzed`, `c`, `cpp`, `java`) register legacy hand-written Go token-source factories while routing their registry helpers through `internal/ccore` via `table-v1` by default. Go and Lua token sources remain available in `grammars/runtime`; their default parse route uses the DFA lexer.
 - Remaining languages use the DFA lexer generated from grammar tables
 
 ## Parse quality

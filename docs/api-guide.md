@@ -44,8 +44,7 @@ pool := gotreesitter.NewParserPool(lang,
 Positive fields replace the corresponding source-derived threshold. Zero or negative fields keep the default.
 The thresholds apply to each production parser loop, including recovery parses. They do not count total operation work or allocated bytes.
 The parser checks node and depth thresholds between steps. A step can exceed either threshold before the next check.
-Stable parse methods bypass compact and forest speculation while a work limit is configured.
-This route change can affect performance and tree selection. Clear all fields to restore normal routing.
+On certified grammars, `IterationLimit` and `NodeLimit` run directly on `internal/ccore`, returning an empty stopped `ERROR` tree with the stop reason when a limit fires. Clear all fields to restore the default source-derived thresholds.
 Timeouts, cancellation, and memory budgets can still stop a parse first.
 
 The per-parse memory budget grows with the input. It is the larger of 512 MiB
@@ -89,15 +88,15 @@ after an early stop.
 
 ## Registered token sources
 
-`gotreesitter.NewParser(lang).Parse(src)` always lexes with the built-in DFA lexer. Four languages also register a hand-written token source in the `grammars` package: authzed, c, cpp and java. `grammars.ParseFile` uses it. The `LangEntry` helpers make the same choice:
+`gotreesitter.NewParser(lang).Parse(src)` always lexes with the built-in DFA lexer. Four languages (`authzed`, `c`, `cpp`, `java`) also register a legacy hand-written token-source factory in the `grammars` package. On `internal/ccore`, `grammars.ParseFile` and the `LangEntry` helpers route these four languages through the certified core's `table-v1` provider by default (only explicit `SetAdmissionCandidateRoute(false)` or direct token-source construction uses the legacy token source):
 
 ```go
 entry := grammars.DetectLanguageByName("json")
-tree, err := entry.ParseContext(ctx, src) // token source when registered, DFA otherwise
-hl, err := entry.NewHighlighter()    // same choice for highlighting
+tree, err := entry.ParseContext(ctx, src) // certified core (table-v1 for authzed/c/cpp/java)
+hl, err := entry.NewHighlighter()         // same choice for highlighting
 ```
 
-`entry.NewParser()` returns a plain parser. It has no token source, so call `entry.Parse` to use the registered one. The hand-written source is not always the better lexer: on one real C file it reported a parse error that the DFA lexer did not. If you depend on exact trees for these languages, compare both on your own input.
+`entry.NewParser()` returns a plain parser without a custom token source. If you explicitly opt out of `internal/ccore` and compare the legacy hand-written token source against the DFA lexer, validate both on your own input.
 
 `entry.Parse(src)` remains available when no context is needed. Pass a non-nil context to `entry.ParseContext` or `entry.ParseStrict`. Use
 `context.Background()` when cancellation is not needed, and
@@ -456,25 +455,13 @@ nodes with the old tree. `ParseIncremental` updates the parent links of those
 shared nodes, so do not read the old tree from another goroutine during the
 call. After the call, read the new tree.
 
-`ParseIncremental` walks the old tree's spine, identifies the edit region, and reuses unchanged content by reference. For an admitted clean edit, re-lex/reparse work can stay close to the invalidated region: reuse covers leaf nodes, the unchanged suffix, the untouched root, and unchanged top-level siblings after the edit. Admission for top-level sibling reuse is per node: a fragility bit plus byte-range equality, not a language allowlist.
+All 206 built-in grammars are certified for clean incremental subtree reuse on `internal/ccore` (and 163 of 206 also carry `ErrReuse` for incremental reuse through syntax errors). On `internal/ccore`, the new tree owns independent view nodes while sharing immutable underlying subtrees safely; on the legacy engine, `ParseIncremental` updates parent links of shared nodes, so callers should not read the old tree concurrently during `ParseIncremental` and should read the new tree afterward.
 
 Parse reuse does not guarantee absolute `O(edit)` work. Length or point changes
 also require `Tree.Edit` to update coordinates in affected trailing subtrees.
-That maintenance grows with the number of trailing nodes or compact entries
-whose coordinates move. Same-length edits with unchanged points avoid that shift.
-The compact route also supports bounded nested nonterminal reuse when parser
-state, node provenance, and lexer dependency proofs permit it.
-The v0.52.0 release disables the unsafe same-length token-invariant shortcut.
-Ordinary subtree reuse and no-edit reuse remain available. Restoring the shortcut
-requires complete lexical dependency proofs under
-[issue #1087](https://github.com/odvcencio/gotreesitter/issues/1087).
-The unreleased implementation restores bounded reuse after authenticating earlier
-lexical reads and the edited token. Unknown coverage or an exhausted proof
-budget requires reparsing. See
-[pull request #1093](https://github.com/odvcencio/gotreesitter/pull/1093)
-for the restoration and its validation.
-External scanners need certification for general old-tree reuse. Unsupported
-cases use the legacy full-parse fallback. See the
+Same-length edits with unchanged points avoid that shift.
+On the legacy engine, v0.52.0 disabled the unsafe same-length token-invariant shortcut ([issue #1087](https://github.com/odvcencio/gotreesitter/issues/1087)) and [pull request #1093](https://github.com/odvcencio/gotreesitter/pull/1093) restored authenticated bounded reuse.
+All 118 built-in external scanners are certified for incremental reuse on `internal/ccore`; legacy fallback paths use a fresh parse for uncertified cases. See the
 [per-language incremental scanner matrix](external-scanners.md#incremental-reuse-certification-matrix).
 
 When no edit has occurred, `ParseIncremental` detects the nil-edit on a pointer check and returns in single-digit nanoseconds with zero allocations. It returns the old tree itself and adds a handle to it, so releasing the old tree does not invalidate the result.
