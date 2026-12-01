@@ -1381,7 +1381,6 @@ var pool struct {
 	kids  []kidPageEnt
 	state []statePageEnt
 	bytes int
-	timer *time.Timer
 }
 
 func takeRecPage() (*[recPageLen]rec, *recSidePage) {
@@ -1452,17 +1451,20 @@ func putPages(recs []*[recPageLen]rec, refs []*recSidePage, kids []*[kidPageLen]
 		pool.state = append(pool.state, statePageEnt{pg: pg, at: now})
 		pool.bytes += stPageLen
 	}
-	if pool.bytes > 0 && pool.timer == nil {
-		pool.timer = time.AfterFunc(poolIdle, func() { trimPool(time.Now().UnixNano()) })
-	}
+	armPoolTimerLocked(now)
 }
 
 // trimPool drops every page that has waited in the pool for more than poolIdle
 // at time now (nanoseconds), and arms the timer again while pages remain.
 func trimPool(now int64) {
-	cutoff := now - int64(poolIdle)
 	pool.mu.Lock()
 	defer pool.mu.Unlock()
+	trimPoolLocked(now)
+	rearmPoolTimerLocked()
+}
+
+func trimPoolLocked(now int64) {
+	cutoff := now - int64(poolIdle)
 	k := 0
 	for k < len(pool.recs) && pool.recs[k].at < cutoff {
 		pool.recs[k] = recPagePair{}
@@ -1490,10 +1492,6 @@ func trimPool(now int64) {
 	pool.state = append(pool.state[:0], pool.state[k:]...)
 	clear(pool.state[len(pool.state):n2])
 	pool.bytes -= k * stPageLen
-	pool.timer = nil
-	if pool.bytes > 0 {
-		pool.timer = time.AfterFunc(poolIdle, func() { trimPool(time.Now().UnixNano()) })
-	}
 }
 
 // endLocked ends the store (lifetime.go, step 11). The caller holds the lease and

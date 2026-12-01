@@ -158,10 +158,8 @@ var (
 	embeddedLanguageLRU     list.List
 	embeddedLanguageLimit   = -1 // -1 = unlimited
 
-	embeddedLanguageIdleTTL      time.Duration
-	embeddedLanguageIdleSweep    = 30 * time.Second
-	embeddedLanguageJanitorStop  chan struct{}
-	embeddedLanguageJanitorAlive bool
+	embeddedLanguageIdleTTL   time.Duration
+	embeddedLanguageIdleSweep = 30 * time.Second
 )
 
 // embeddedLanguageEvictionActive is a lock-free mirror of "is any eviction
@@ -461,12 +459,7 @@ func SetEmbeddedLanguageIdleSweepInterval(interval time.Duration) {
 		return
 	}
 	embeddedLanguageIdleSweep = interval
-	if embeddedLanguageJanitorAlive {
-		stopEmbeddedLanguageJanitorLocked()
-		if embeddedLanguageIdleTTL > 0 {
-			startEmbeddedLanguageJanitorLocked()
-		}
-	}
+	restartEmbeddedLanguageJanitorLocked()
 }
 
 // EmbeddedLanguageIdleConfig returns the current idle eviction settings.
@@ -474,43 +467,6 @@ func EmbeddedLanguageIdleConfig() (ttl time.Duration, sweepInterval time.Duratio
 	embeddedLanguageCacheMu.Lock()
 	defer embeddedLanguageCacheMu.Unlock()
 	return embeddedLanguageIdleTTL, embeddedLanguageIdleSweep
-}
-
-func startEmbeddedLanguageJanitorLocked() {
-	if embeddedLanguageJanitorAlive || embeddedLanguageIdleTTL <= 0 {
-		return
-	}
-	if embeddedLanguageIdleSweep <= 0 {
-		embeddedLanguageIdleSweep = 30 * time.Second
-	}
-	stop := make(chan struct{})
-	embeddedLanguageJanitorStop = stop
-	embeddedLanguageJanitorAlive = true
-	sweep := embeddedLanguageIdleSweep
-
-	go func() {
-		ticker := time.NewTicker(sweep)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ticker.C:
-				embeddedLanguageCacheMu.Lock()
-				evictIdleEmbeddedLanguagesLocked(time.Now())
-				embeddedLanguageCacheMu.Unlock()
-			case <-stop:
-				return
-			}
-		}
-	}()
-}
-
-func stopEmbeddedLanguageJanitorLocked() {
-	if !embeddedLanguageJanitorAlive {
-		return
-	}
-	close(embeddedLanguageJanitorStop)
-	embeddedLanguageJanitorStop = nil
-	embeddedLanguageJanitorAlive = false
 }
 
 // LookupExternalScanner returns the registered hand-written external scanner

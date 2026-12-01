@@ -1835,7 +1835,7 @@ jobs:
     needs: exhaustive_parity_scope
     if: needs.exhaustive_parity_scope.outputs.run_code_ci == 'true' && needs.exhaustive_parity_scope.outputs.tier == 'heavy'
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.GTS_ISOLATED_RUNNER_LABELS != '' && fromJSON(vars.GTS_ISOLATED_RUNNER_LABELS) || 'ubuntu-latest' }}
-    timeout-minutes: 25
+    timeout-minutes: 35
     env:
       TINYGO_VERSION: "0.41.1"
       TINYGO_SHA256: e156d1d93a376eef639a4143d13be07e8c463fb6cf2d7d447698ed4474d23e91
@@ -1864,6 +1864,37 @@ jobs:
         run: |
           tinygo version
           tinygo build -tags grammar_subset,grammar_subset_go -target wasm -no-debug -opt=z -o /tmp/gotreesitter-tinygo.wasm ./wasm/runtime
+
+      - name: TinyGo build (-target=wasm-unknown -scheduler=none, go grammar subset)
+        run: |
+          set -euo pipefail
+          trap 'rm -rf .tmp_tinygo_sched_none /tmp/gotreesitter-tinygo-sched-none.wasm' EXIT
+          mkdir -p .tmp_tinygo_sched_none
+          cat > .tmp_tinygo_sched_none/main.go <<'EOF'
+          package main
+
+          import (
+          	"github.com/odvcencio/gotreesitter"
+          	"github.com/odvcencio/gotreesitter/grammars"
+          )
+
+          //go:wasmexport parse_len
+          func parseLen() int32 {
+          	lang := grammars.GoLanguage()
+          	p := gotreesitter.NewParser(lang)
+          	t, err := p.Parse([]byte("package main\nfunc f() {}\n"))
+          	if err != nil || t == nil || t.RootNode() == nil {
+          		return -1
+          	}
+          	n := int32(t.RootNode().EndByte())
+          	t.Release()
+          	return n
+          }
+
+          func main() {}
+          EOF
+          tinygo build -target=wasm-unknown -scheduler=none -gc=conservative -panic=trap -no-debug -opt=1 -tags grammar_subset,grammar_subset_go -o /tmp/gotreesitter-tinygo-sched-none.wasm ./.tmp_tinygo_sched_none
+          ls -lh /tmp/gotreesitter-tinygo-sched-none.wasm
 
   # Compare the root package API with the highest stable version tag. This
   # keeps the baseline current without manual updates after each release.
