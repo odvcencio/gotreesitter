@@ -341,7 +341,7 @@ func registerBuiltinLanguages() {
 		Name:           "dot",
 		Extensions:     []string{".dot", ".gv"},
 		Language:       DotLanguage,
-		GrammarSource:  GrammarSourceTS2GoBlob,
+		GrammarSource:  GrammarSourceGrammargenBlob,
 		HighlightQuery: "[\n  \"strict\"\n  \"graph\"\n  \"digraph\"\n  \"subgraph\"\n  \"node\"\n  \"edge\"\n] @keyword\n(string_literal) @string\n(number_literal) @number\n\n[\n  (edgeop)\n  (operator)\n] @operator\n\n[\n  \",\"\n  \";\"\n] @punctuation.delimiter\n\n[\n  \"{\"\n  \"}\"\n  \"[\"\n  \"]\"\n  \"<\"\n  \">\"\n] @punctuation.bracket\n\n(subgraph\n  id: (id\n    (identifier) @namespace)\n)\n\n(attribute\n  name: (id\n    (identifier) @type)\n)\n\n(attribute\n  value: (id\n    (identifier) @constant)\n)\n\n[\n(comment)\n(preproc)\n] @comment\n\n(ERROR) @error\n\n(identifier) @variable\n",
 	})
 	Register(LangEntry{
@@ -567,7 +567,7 @@ func registerBuiltinLanguages() {
 		Name:           "gn",
 		Extensions:     []string{".gn", ".gni"},
 		Language:       GnLanguage,
-		GrammarSource:  GrammarSourceTS2GoBlob,
+		GrammarSource:  GrammarSourceGrammargenBlob,
 		HighlightQuery: "; Includes\n\n\"import\" @include\n\n; Conditionals\n\n[\n  \"if\"\n  \"else\"\n] @conditional\n\n; Repeats\n\n\"foreach\" @repeat\n\n; Operators\n\n[\n  \"=\"\n  \"+=\"\n  \"-=\"\n  \"!\"\n  \"+\"\n  \"-\"\n  \"<\"\n  \"<=\"\n  \">\"\n  \">=\"\n  \"==\"\n  \"!=\"\n  \"&&\"\n  \"||\"\n] @operator\n\n; Variables\n\n(identifier) @variable\n\n; Functions\n\n(call_expression function: (identifier) @function.call)\n\n; Fields\n\n(scope_access field: (identifier) @field)\n\n; Literals\n\n(string) @string\n\n(escape_sequence) @string.escape\n\n(expansion) @none\n\n(integer) @number\n\n(hex) @string.special\n\n(boolean) @boolean\n\n; Punctuation\n\n[ \"{\" \"}\" \"[\" \"]\" \"(\" \")\" ] @punctuation.bracket\n\n[\n  \".\"\n  \",\"\n] @punctuation.delimiter\n\n(expansion [\"$\" \"${\" \"}\"] @punctuation.special)\n\n; Comments\n\n(comment) @comment\n",
 	})
 	Register(LangEntry{
@@ -1030,7 +1030,7 @@ func registerBuiltinLanguages() {
 		Name:           "properties",
 		Extensions:     []string{".properties"},
 		Language:       PropertiesLanguage,
-		GrammarSource:  GrammarSourceTS2GoBlob,
+		GrammarSource:  GrammarSourceGrammargenBlob,
 		HighlightQuery: "(comment) @comment\n\n(key) @property\n\n(value) @string\n\n(value (escape) @string.escape)\n\n((index) @number\n  (#match? @number \"^[0-9]+$\"))\n\n((substitution (key) @constant)\n  (#match? @constant \"^[A-Z0-9_]+\"))\n\n(substitution\n  (key) @function\n  \"::\" @punctuation.special\n  (secret) @embedded)\n\n(property [ \"=\" \":\" ] @operator)\n\n[ \"${\" \"}\" ] @punctuation.special\n\n(substitution \":\" @punctuation.special)\n\n[ \"[\" \"]\" ] @punctuation.bracket\n\n[ \".\" \"\\\\\" ] @punctuation.delimiter\n",
 	})
 	Register(LangEntry{
@@ -1106,7 +1106,7 @@ func registerBuiltinLanguages() {
 	Register(LangEntry{
 		Name:           "requirements",
 		Language:       RequirementsLanguage,
-		GrammarSource:  GrammarSourceTS2GoBlob,
+		GrammarSource:  GrammarSourceGrammargenBlob,
 		HighlightQuery: ";; packages\n\n(package) @variable\n\n(extras (package) @variable.parameter)\n\n(path) @markup.link\n\n(url) @markup.link.url\n\n;; versions\n\n(version_cmp) @operator\n\n(version) @number\n\n;; markers\n\n(marker_var) @attribute\n\n(marker_op) @keyword\n\n;; options\n\n(option) @function\n\n\"=\" @operator\n\n;; punctuation\n\n[ \"[\" \"]\" \"(\" \")\" ] @punctuation.bracket\n\n[ \",\" \";\" \"@\" ] @punctuation.delimiter\n\n[ \"${\" \"}\" ] @punctuation.special\n\n;; misc\n\n(env_var) @constant\n\n(quoted_string) @string\n\n(linebreak) @escape\n\n(comment) @comment\n",
 	})
 	Register(LangEntry{
@@ -1204,7 +1204,7 @@ func registerBuiltinLanguages() {
 		Name:           "squirrel",
 		Extensions:     []string{".nut"},
 		Language:       SquirrelLanguage,
-		GrammarSource:  GrammarSourceTS2GoBlob,
+		GrammarSource:  GrammarSourceGrammargenBlob,
 		HighlightQuery: "; Keywords\n\n[\n  \"class\"\n  \"clone\"\n  \"delete\"\n  \"enum\"\n  \"extends\"\n  \"rawcall\"\n  \"resume\"\n  \"var\"\n] @keyword\n\n[\n  \"function\"\n] @keyword.function\n\n[\n  \"in\"\n  \"instanceof\"\n  \"typeof\"\n] @keyword.operator\n\n[\n  \"return\"\n  \"yield\"\n] @keyword.return\n\n((global_variable\n   \"::\"\n   (_) @keyword.coroutine)\n  (#any-of? @keyword.coroutine \"suspend\" \"newthread\"))\n\n; Conditionals\n\n[\n  \"if\"\n  \"else\"\n  \"switch\"\n  \"case\"\n  \"default\"\n  \"break\"\n] @conditional\n\n; Repeats\n\n[\n  \"for\"\n  \"foreach\"\n  \"do\"\n  \"while\"\n  \"continue\"\n] @repeat\n\n; Exceptions\n\n[\n  \"try\"\n  \"catch\"\n  \"throw\"\n] @exception\n\n; Storageclasses\n\n[\n  \"local\"\n] @storageclass\n\n; Qualifiers\n\n[\n  \"static\"\n  \"const\"\n] @type.qualifier\n\n; Variables\n\n(identifier) @variable \n\n(local_declaration\n  (identifier) @variable.local\n  . \"=\")\n\n\n(global_variable) @variable.global\n\n((identifier) @variable.builtin\n  (#any-of? @variable.builtin \"base\" \"this\" \"vargv\"))\n\n; Parameters\n\n(parameter\n  . (identifier) @parameter)\n\n; Properties (Slots)\n\n(deref_expression\n  \".\"\n  . (identifier) @property)\n\n(member_declaration\n  (identifier) @property\n  . \"=\")\n\n((table_slot\n  . (identifier) @property\n  . [\"=\" \":\"])\n  (#set! \"priority\" 105))\n\n; Types\n\n((identifier) @type\n (#lua-match? @type \"^[A-Z]\"))\n\n(class_declaration\n  (identifier) @type\n  \"extends\"? . (identifier)? @type)\n\n(enum_declaration\n  (identifier) @type)\n\n; Attributes\n\n(attribute_declaration\n  left: (identifier) @attribute)\n\n; Functions & Methods\n\n(member_declaration\n  (function_declaration\n    \"::\"? (_) @method . \"(\" (_)? \")\"))\n\n((function_declaration\n   \"::\"? (_) @function . \"(\" (_)? \")\")\n  (#not-has-ancestor? @function member_declaration))\n\n(call_expression\n  function: (identifier) @function.call)\n\n(call_expression\n  function: (deref_expression\n    \".\" . (identifier) @function.call))\n\n(call_expression\n  (global_variable\n    \"::\"\n    (_) @function.call))\n\n(_\n  (identifier) @function\n  \"=\"\n  (lambda_expression\n    \"@\" @symbol))\n\n(call_expression \n  [\n   function: (identifier) @function.builtin\n   function: (global_variable \"::\" (_) @function.builtin)\n   function: (deref_expression \".\" (_) @function.builtin)\n  ]\n  (#any-of? @function.builtin\n   ; General Methods\n   \"assert\" \"array\" \"callee\" \"collectgarbage\" \"compilestring\"\n   \"enabledebughook\" \"enabledebuginfo\" \"error\" \"getconsttable\"\n   \"getroottable\" \"print\" \"resurrectunreachable\" \"setconsttable\"\n   \"setdebughook\" \"seterrorhandler\" \"setroottable\" \"type\"\n\n   ; Hidden Methods\n   \"_charsize_\" \"_intsize_\" \"_floatsize_\" \"_version_\" \"_versionnumber_\"\n\n   ; Number Methods\n   \"tofloat\" \"tostring\" \"tointeger\" \"tochar\"\n\n   ; String Methods\n   \"len\" \"slice\" \"find\" \"tolower\" \"toupper\"\n\n   ; Table Methods\n   \"rawget\" \"rawset\" \"rawdelete\" \"rawin\" \"clear\" \n   \"setdelegate\" \"getdelegate\" \"filter\" \"keys\" \"values\"\n\n   ; Array Methods\n   \"append\" \"push\" \"extend\" \"pop\" \"top\" \"insert\" \"remove\" \"resize\" \"sort\"\n   \"reverse\" \"map\" \"apply\" \"reduce\"\n\n   ; Function Methods\n   \"call\" \"pcall\" \"acall\" \"pacall\" \"setroot\" \"getroot\" \"bindenv\" \"getinfos\"\n\n   ; Class Methods\n   \"instance\" \"getattributes\" \"setattributes\" \"newmember\" \"rawnewmember\"\n\n   ; Class Instance Methods\n   \"getclass\"\n\n   ; Generator Methods\n   \"getstatus\"\n\n   ; Thread Methods\n   \"call\" \"wakeup\" \"wakeupthrow\" \"getstackinfos\"\n\n   ; Weak Referece Methods\n   \"ref\" \"weakref\"\n))\n\n(member_declaration\n  \"constructor\" @constructor)\n\n; Constants\n\n(const_declaration\n  \"const\"\n  . (identifier) @constant)\n\n(enum_declaration\n  \"{\"\n  . (identifier) @constant)\n\n((identifier) @constant\n (#lua-match? @constant \"^_*[A-Z][A-Z%d_]*$\"))\n\n; Operators\n\n[\n  \"+\"\n  \"-\"\n  \"*\"\n  \"/\"\n  \"%\"\n  \"||\"\n  \"&&\"\n  \"|\"\n  \"^\"\n  \"&\"\n  \"==\"\n  \"!=\"\n  \"<=>\"\n  \">\"\n  \">=\"\n  \"<=\"\n  \"<\"\n  \"<<\"\n  \">>\"\n  \">>>\"\n  \"=\"\n  \"<-\"\n  \"+=\"\n  \"-=\"\n  \"*=\"\n  \"/=\"\n  \"%=\"\n  \"~\"\n  \"!\"\n  \"++\"\n  \"--\"\n] @operator\n\n; Punctuation\n\n[ \"{\" \"}\" ] @punctuation.bracket\n\n[ \"[\" \"]\" ] @punctuation.bracket\n\n[ \"(\" \")\" ] @punctuation.bracket\n\n[ \"</\" \"/>\" ] @punctuation.bracket\n\n[\n  \".\"\n  \",\"\n  \";\"\n  \":\"\n] @punctuation.delimiter\n\n[\n  \"::\"\n  \"...\"\n] @punctuation.special\n\n; Ternaries\n\n(ternary_expression\n  \"?\" @conditional.ternary\n  \":\" @conditional.ternary)\n\n; Literals\n\n(string) @string\n\n(verbatim_string) @string.special\n\n(char) @character\n\n(escape_sequence) @string.escape\n\n(integer) @number\n\n(float) @float\n\n(bool) @boolean\n\n(null) @constant.builtin\n\n; Comments\n\n(comment) @comment @spell\n\n((comment) @comment.documentation\n  (#lua-match? @comment.documentation \"^/[*][*][^*].*[*]/$\"))\n",
 	})
 	Register(LangEntry{
@@ -1680,7 +1680,7 @@ func registerBuiltinLanguages() {
 		Name:           "uxntal",
 		Extensions:     []string{".tal"},
 		Language:       UxntalLanguage,
-		GrammarSource:  GrammarSourceTS2GoBlob,
+		GrammarSource:  GrammarSourceGrammargenBlob,
 		HighlightQuery: "; Includes\n\n(include\n  \"~\" @include\n  _ @text.uri @string.special)\n\n; Variables\n\n(identifier) @variable\n\n; Macros\n\n(macro\n  \"%\"\n  (identifier) @function.macro)\n\n((identifier) @function.macro\n  (#lua-match? @function.macro \"^[a-z]?[0-9]*[A-Z-_]+$\"))\n\n(rune\n  . rune_start: (rune_char \",\")\n  . (identifier) @function.call)\n\n(rune\n  . rune_start: (rune_char \";\")\n  . (identifier) @function.call)\n\n((identifier) @function.call\n  (#lua-match? @function.call \"^:\"))\n\n; Keywords\n\n(opcode) @keyword\n\n; Labels\n\n(label\n  \"@\" @symbol\n  (identifier) @function)\n\n(sublabel_reference\n  (identifier) @namespace\n  \"/\" @punctuation.delimiter\n  (identifier) @label)\n\n; Repeats\n\n((identifier) @repeat\n  (#eq? @repeat \"while\"))\n\n; Literals\n\n(raw_ascii) @string\n\n(hex_literal\n  \"#\" @symbol\n  (hex_lit_value) @string.special)\n\n(number) @number\n\n; Punctuation\n\n[ \"{\" \"}\" ] @punctuation.bracket\n\n[ \"[\" \"]\" ] @punctuation.bracket\n\n[\n  \"%\"\n  \"|\"\n  \"$\"\n  \",\"\n  \"_\"\n  \".\"\n  \"-\"\n  \";\"\n  \"=\"\n  \"!\"\n  \"?\"\n  \"&\"\n] @punctuation.special\n\n; Comments\n\n(comment) @comment @spell\n",
 	})
 	Register(LangEntry{

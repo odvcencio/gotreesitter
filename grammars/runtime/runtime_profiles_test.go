@@ -1043,12 +1043,43 @@ func TestBuiltinGomodConflictPoliciesAttach(t *testing.T) {
 // found the helper's repetition-shift preference grows the LR parse-stack
 // depth O(n) with statement count for no behavioral benefit over that
 // already-flat fold (see the "NOTE on dot" comment in runtime_profiles.go).
+//
+// Freshly generated dot blobs carry their own table-derived precedence rows
+// (matching cmd/ts2go's extractConflictPolicies), so this test verifies that
+// the runtime profile attaches zero ConflictPolicies on top of the raw blob
+// and that no row targets stmt_list_repeat1 or any generated repeat helper.
 func TestBuiltinDotHasNoConflictPolicies(t *testing.T) {
 	PurgeEmbeddedLanguageCache()
 	t.Cleanup(func() { PurgeEmbeddedLanguageCache() })
 
-	if got := len(DotLanguage().ConflictPolicies); got != 0 {
-		t.Fatalf("dot ConflictPolicies = %d rows, want 0 (helper retired, not migrated)", got)
+	if profile, ok := builtinLanguageRuntimeProfiles["dot"]; ok && len(profile.conflictPolicies) != 0 {
+		t.Fatalf("dot runtime profile conflictPolicies = %d rows, want 0 (helper retired, not migrated)", len(profile.conflictPolicies))
+	}
+	blob := BlobByName("dot")
+	if len(blob) == 0 {
+		t.Fatal("BlobByName(dot) returned no data")
+	}
+	raw, err := gotreesitter.LoadLanguage(blob)
+	if err != nil {
+		t.Fatalf("LoadLanguage(dot blob): %v", err)
+	}
+	lang := DotLanguage()
+	if got, want := len(lang.ConflictPolicies), len(raw.ConflictPolicies); got != want {
+		t.Fatalf("dot ConflictPolicies = %d rows, want %d (raw blob only; helper retired, not migrated)", got, want)
+	}
+	for i, got := range lang.ConflictPolicies {
+		want := raw.ConflictPolicies[i]
+		if got.State != want.State || got.Lookahead != want.Lookahead || got.Kind != want.Kind || !slices.Equal(got.ReduceSymbols, want.ReduceSymbols) {
+			t.Fatalf("dot ConflictPolicies[%d] = %+v, want raw blob row %+v", i, got, want)
+		}
+		for _, sym := range got.ReduceSymbols {
+			if int(sym) < len(lang.SymbolNames) && lang.SymbolNames[sym] == "stmt_list_repeat1" {
+				t.Fatalf("dot ConflictPolicies[%d] unexpectedly targets retired stmt_list_repeat1: %+v", i, got)
+			}
+			if int(sym) < len(lang.SymbolMetadata) && lang.SymbolMetadata[sym].GeneratedRepeatAux {
+				t.Fatalf("dot ConflictPolicies[%d] unexpectedly targets generated repeat aux symbol %d: %+v", i, sym, got)
+			}
+		}
 	}
 }
 

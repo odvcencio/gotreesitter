@@ -641,7 +641,7 @@ var builtinLanguageRuntimeProfiles = map[string]builtinLanguageRuntimeProfile{
 		automaticForestEnabled: true,
 	},
 	"uxntal": {
-		blobSHA256:             mustRuntimeProfileSHA256("feb6a2152251cf19e58509f11ed3756ea48adcd4d40a17046c9719d572b7e36d"),
+		blobSHA256:             mustRuntimeProfileSHA256("4365be4f94998fc9dbfbd708629ea93531131d7f0aa9b7f14e57887a7c6ac317"),
 		automaticForestEnabled: true,
 	},
 	// Meson's tied smoke election compares variableunit with var_unit. The

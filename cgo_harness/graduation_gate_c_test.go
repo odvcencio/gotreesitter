@@ -24,6 +24,7 @@ package cgoharness
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -34,6 +35,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -812,6 +814,202 @@ func TestGraduationIncrementalVerdict(t *testing.T) {
 	}
 }
 
+// gradRecordMatcher compares Go ccore subtree records with pinned C subtree
+// records. When Go's blob was generated at ABI 15 (internal/tablebuild) while
+// the pinned upstream C parser.c was generated at an older ABI (< 15) with the
+// exact same parse-state count, raw parse-state IDs (st, flst) may differ by a
+// state-numbering permutation of the isomorphic LR(1) automaton. In that case
+// only, after checking exact line count, every non-state field must match byte
+// for byte and st/flst must satisfy a single session-wide bijection with fixed
+// sentinels 0 and 65535.
+type gradRecordMatcher struct {
+	allowStateBijection bool
+	tmpDir              string
+	goToC               map[uint32]uint32
+	cToGo               map[uint32]uint32
+}
+
+func newGradRecordMatcher(t *testing.T, c *gradCtx) *gradRecordMatcher {
+	t.Helper()
+	allow := c != nil && c.lang != nil && c.cLang != nil &&
+		c.lang.LanguageVersion == 15 &&
+		c.cLang.AbiVersion() < 15 &&
+		c.lang.StateCount == c.cLang.ParseStateCount()
+	return newGradRecordMatcherMode(t.TempDir(), allow)
+}
+
+func newGradRecordMatcherMode(tmpDir string, allowStateBijection bool) *gradRecordMatcher {
+	m := &gradRecordMatcher{
+		allowStateBijection: allowStateBijection,
+		tmpDir:              tmpDir,
+	}
+	if allowStateBijection {
+		m.goToC = map[uint32]uint32{0: 0, 65535: 65535}
+		m.cToGo = map[uint32]uint32{0: 0, 65535: 65535}
+	}
+	return m
+}
+
+func (m *gradRecordMatcher) compareTree(goTree *g.Tree, cTree *sitter.Tree) (bool, string) {
+	ch, ccount, rc := corecords.Hash(cTree, "")
+	gh, gn := bind.CompactRecords(goTree, nil)
+	if rc == 0 && ccount > 0 && gn > 0 && ch == gh && ccount == gn {
+		return true, ""
+	}
+	if !m.allowStateBijection || rc != 0 || ccount == 0 || gn == 0 || ccount != gn {
+		return false, fmt.Sprintf("records route=%x/%d C=%x/%d C_status=%d", gh, gn, ch, ccount, rc)
+	}
+	var gb bytes.Buffer
+	bind.CompactRecords(goTree, &gb)
+	cPath := filepath.Join(m.tmpDir, "c_records.txt")
+	if _, _, drc := corecords.Hash(cTree, cPath); drc != 0 {
+		return false, fmt.Sprintf("records dump C_status=%d", drc)
+	}
+	cb, err := os.ReadFile(cPath)
+	if err != nil {
+		return false, fmt.Sprintf("read C records dump: %v", err)
+	}
+	if detail := m.compareDumps(gb.String(), string(cb)); detail != "" {
+		return false, fmt.Sprintf("records route=%x/%d C=%x/%d (%s)", gh, gn, ch, ccount, detail)
+	}
+	return true, ""
+}
+
+func (m *gradRecordMatcher) compareCore(core *bindtest.Parser, cTree *sitter.Tree) (bool, string) {
+	ch, ccount, rc := corecords.Hash(cTree, "")
+	gh, gn := core.RecordsHash("")
+	if rc == 0 && ccount > 0 && gn > 0 && ch == gh && ccount == gn {
+		return true, ""
+	}
+	if !m.allowStateBijection || rc != 0 || ccount == 0 || gn == 0 || ccount != gn {
+		return false, fmt.Sprintf("core records=%x/%d C=%x/%d C_status=%d", gh, gn, ch, ccount, rc)
+	}
+	gPath := filepath.Join(m.tmpDir, "go_core_records.txt")
+	cPath := filepath.Join(m.tmpDir, "c_core_records.txt")
+	core.RecordsHash(gPath)
+	if _, _, drc := corecords.Hash(cTree, cPath); drc != 0 {
+		return false, fmt.Sprintf("core records dump C_status=%d", drc)
+	}
+	gb, err1 := os.ReadFile(gPath)
+	cb, err2 := os.ReadFile(cPath)
+	if err1 != nil || err2 != nil {
+		return false, fmt.Sprintf("read records dump: %v %v", err1, err2)
+	}
+	if detail := m.compareDumps(string(gb), string(cb)); detail != "" {
+		return false, fmt.Sprintf("core records=%x/%d C=%x/%d (%s)", gh, gn, ch, ccount, detail)
+	}
+	return true, ""
+}
+
+func (m *gradRecordMatcher) mapState(gs, cs uint32) bool {
+	if prev, ok := m.goToC[gs]; ok {
+		if prev != cs {
+			return false
+		}
+	} else if prevG, ok := m.cToGo[cs]; ok && prevG != gs {
+		return false
+	} else {
+		m.goToC[gs] = cs
+		m.cToGo[cs] = gs
+	}
+	return true
+}
+
+func (m *gradRecordMatcher) compareDumps(goDump, cDump string) string {
+	glines := strings.Split(strings.TrimSuffix(goDump, "\n"), "\n")
+	clines := strings.Split(strings.TrimSuffix(cDump, "\n"), "\n")
+	if len(glines) != len(clines) || len(glines) == 0 || (len(glines) == 1 && glines[0] == "") {
+		return fmt.Sprintf("line count go=%d c=%d", len(glines), len(clines))
+	}
+	for i := range glines {
+		if glines[i] == clines[i] {
+			continue
+		}
+		gf := strings.Fields(glines[i])
+		cf := strings.Fields(clines[i])
+		if len(gf) != len(cf) {
+			return fmt.Sprintf("line %d field count go=%d c=%d", i, len(gf), len(cf))
+		}
+		for j := range gf {
+			if gf[j] == cf[j] {
+				continue
+			}
+			var prefix string
+			switch {
+			case strings.HasPrefix(gf[j], "st=") && strings.HasPrefix(cf[j], "st="):
+				prefix = "st="
+			case strings.HasPrefix(gf[j], "flst=") && strings.HasPrefix(cf[j], "flst="):
+				prefix = "flst="
+			default:
+				return fmt.Sprintf("line %d field %q != %q", i, gf[j], cf[j])
+			}
+			if !m.allowStateBijection {
+				return fmt.Sprintf("line %d state %q != %q", i, gf[j], cf[j])
+			}
+			gv, err1 := strconv.ParseUint(gf[j][len(prefix):], 10, 32)
+			cv, err2 := strconv.ParseUint(cf[j][len(prefix):], 10, 32)
+			if err1 != nil || err2 != nil {
+				return fmt.Sprintf("line %d bad state %q vs %q", i, gf[j], cf[j])
+			}
+			if !m.mapState(uint32(gv), uint32(cv)) {
+				return fmt.Sprintf("line %d state bijection violated: %s%d vs %s%d", i, prefix, gv, prefix, cv)
+			}
+		}
+	}
+	return ""
+}
+
+func TestGradRecordMatcher(t *testing.T) {
+	gradRun(t)
+	g1 := "d=0 inl=0 sym=28 vis=1 named=1 extra=0 chg=0 miss=0 kw=0 fl=0 fr=0 ext=0 extchg=0 col=0 st=70 pad=0,0,0 size=10,0,10 la=1 cost=0 n=1 vc=1 nc=1 vd=1 dp=0 rd=0 prod=0 fls=1 flst=68\n"
+	c1 := "d=0 inl=0 sym=28 vis=1 named=1 extra=0 chg=0 miss=0 kw=0 fl=0 fr=0 ext=0 extchg=0 col=0 st=76 pad=0,0,0 size=10,0,10 la=1 cost=0 n=1 vc=1 nc=1 vd=1 dp=0 rd=0 prod=0 fls=1 flst=77\n"
+
+	// Passing: ABI 15 vs older ABI with consistent state bijection across steps.
+	m := newGradRecordMatcherMode(t.TempDir(), true)
+	if detail := m.compareDumps(g1, c1); detail != "" {
+		t.Fatalf("valid bijection rejected: %s", detail)
+	}
+	g2 := "d=1 inl=1 sym=1 vis=0 named=0 extra=0 chg=0 miss=0 kw=0 fl=0 fr=0 ext=0 extchg=0 col=0 st=68 pad=0,0,0 size=3,0,3 la=0 cost=0 n=0\n"
+	c2 := "d=1 inl=1 sym=1 vis=0 named=0 extra=0 chg=0 miss=0 kw=0 fl=0 fr=0 ext=0 extchg=0 col=0 st=77 pad=0,0,0 size=3,0,3 la=0 cost=0 n=0\n"
+	if detail := m.compareDumps(g2, c2); detail != "" {
+		t.Fatalf("second step consistent bijection rejected: %s", detail)
+	}
+
+	// Failing: state bijection broken on a later step (68 mapped to 77, now 78).
+	c2Bad := strings.Replace(c2, "st=77", "st=78", 1)
+	if detail := m.compareDumps(g2, c2Bad); detail == "" {
+		t.Fatal("broken state bijection was accepted")
+	}
+
+	// Failing: sentinel 0 or 65535 cannot map to a non-sentinel state.
+	mSent := newGradRecordMatcherMode(t.TempDir(), true)
+	if detail := mSent.compareDumps(strings.Replace(g2, "st=68", "st=0", 1), c2); detail == "" {
+		t.Fatal("sentinel 0 remapped to non-zero state was accepted")
+	}
+	if detail := mSent.compareDumps(strings.Replace(g2, "st=68", "st=65535", 1), c2); detail == "" {
+		t.Fatal("sentinel 65535 remapped to non-sentinel state was accepted")
+	}
+
+	// Failing: ANY non-state field diff (e.g. lookahead bytes, fragile flags, size) fails.
+	c1BadLA := strings.Replace(c1, "la=1", "la=2", 1)
+	if detail := m.compareDumps(g1, c1BadLA); detail == "" {
+		t.Fatal("non-state field diff (la) was accepted")
+	}
+	c1BadFragile := strings.Replace(c1, "fr=0", "fr=1", 1)
+	if detail := m.compareDumps(g1, c1BadFragile); detail == "" {
+		t.Fatal("non-state field diff (fr) was accepted")
+	}
+
+	// Failing: state permutation rejected when allowStateBijection is false.
+	strict := newGradRecordMatcherMode(t.TempDir(), false)
+	if detail := strict.compareDumps(g1, c1); detail == "" {
+		t.Fatal("state permutation accepted in strict mode")
+	}
+	if detail := strict.compareDumps(g1, g1); detail != "" {
+		t.Fatalf("identical dump rejected in strict mode: %s", detail)
+	}
+}
+
 func TestGraduationIncremental(t *testing.T) {
 	c := gradLoad(t)
 	base, f0, i0 := bind.RouteCounters()
@@ -839,6 +1037,8 @@ func TestGraduationIncremental(t *testing.T) {
 	var service gradService
 	lastIncr := 0
 	recordSteps, recordEqual := 0, 0
+	recMatcher := newGradRecordMatcher(t, c)
+	coreMatcher := newGradRecordMatcher(t, c)
 	core := ccoreNew(c.lang)
 	var coreTree bindtest.Tree
 	first := ""
@@ -853,6 +1053,7 @@ func TestGraduationIncremental(t *testing.T) {
 			var err error
 			if st.edit == nil {
 				cTree = cp.Parse(st.src, nil)
+				cRecordTree = recordParser.Parse(st.src, nil)
 				if stop := core.Parse(st.src, nil); stop != "" {
 					t.Fatalf("item 3 input=%s core stop=%s", st.id, stop)
 				}
@@ -884,14 +1085,19 @@ func TestGraduationIncremental(t *testing.T) {
 				oldError := tree.RootNode().HasError()
 				tree.Edit(*st.edit)
 				before, f0, i0 := service.begin()
+				_, _, v0 := bind.ViewCounters()
 				next, err = p.ParseIncremental(st.src, tree)
+				_, _, v1 := bind.ViewCounters()
+				shortcutDelta := v1["shortcut_reparses"] - v0["shortcut_reparses"]
 				incr := service.end(st.id, before, f0, i0, oldError, next)
 				edits++
 				if incr {
-					// A fresh fallback starts a new record history. Keep cTree on
-					// the uninterrupted C history for the incremental/fresh check.
-					recordTree := cTree
-					if cRecordTree != nil {
+					recordSteps++
+					sameLenEdit := st.edit.OldEndByte == st.edit.NewEndByte && st.edit.OldEndPoint == st.edit.NewEndPoint
+					singleLineLenEdit := st.edit.StartPoint.Row == st.edit.OldEndPoint.Row && st.edit.StartPoint.Row == st.edit.NewEndPoint.Row && st.edit.OldEndByte != st.edit.NewEndByte
+					switch {
+					case shortcutDelta == 0:
+						// Advance the matched-history C tree on the same edit.
 						cRecordTree.Edit(gradSitterEdit(*st.edit))
 						nextC := recordParser.Parse(st.src, cRecordTree)
 						if nextC == nil {
@@ -899,15 +1105,47 @@ func TestGraduationIncremental(t *testing.T) {
 						}
 						cRecordTree.Close()
 						cRecordTree = nextC
-						recordTree = cRecordTree
-					}
-					ch, ccount, rc := corecords.Hash(recordTree, "")
-					gh, gn := bind.CompactRecords(next, nil)
-					recordSteps++
-					if rc == 0 && ccount > 0 && gn > 0 && ch == gh && ccount == gn {
-						recordEqual++
-					} else {
-						note(st.id, fmt.Sprintf("records route=%x/%d C=%x/%d C_status=%d", gh, gn, ch, ccount, rc))
+						if ok, detail := recMatcher.compareTree(next, cRecordTree); ok {
+							recordEqual++
+						} else {
+							note(st.id, detail)
+						}
+					case shortcutDelta == 1 && sameLenEdit:
+						// A same-length shortcut kept the pre-edit root. Keep
+						// cRecordTree on that pre-edit root (matching item 5's
+						// mirrorTree) and also verify the shortcut-off core
+						// matches the uninterrupted C chain.
+						okRoute, detailRoute := recMatcher.compareTree(next, cRecordTree)
+						okCore, detailCore := coreMatcher.compareCore(core, cTree)
+						if okRoute && okCore {
+							recordEqual++
+						} else if !okRoute {
+							note(st.id, detailRoute)
+						} else {
+							note(st.id, detailCore)
+						}
+					case shortcutDelta == 1 && singleLineLenEdit:
+						// A single-line length-changing leaf shortcut preserves
+						// balanced tree shape with updated spans on the edited
+						// path. Match it against a fresh C parse and also verify
+						// the shortcut-off core matches the uninterrupted C chain.
+						nextC := recordParser.Parse(st.src, nil)
+						if nextC == nil {
+							t.Fatalf("item 3 input=%s C returned no matched-history tree", st.id)
+						}
+						cRecordTree.Close()
+						cRecordTree = nextC
+						okRoute, detailRoute := recMatcher.compareTree(next, cRecordTree)
+						okCore, detailCore := coreMatcher.compareCore(core, cTree)
+						if okRoute && okCore {
+							recordEqual++
+						} else if !okRoute {
+							note(st.id, detailRoute)
+						} else {
+							note(st.id, detailCore)
+						}
+					default:
+						note(st.id, fmt.Sprintf("invalid shortcut delta=%d edit=%+v", shortcutDelta, *st.edit))
 					}
 				}
 			}
@@ -1125,7 +1363,14 @@ func TestGraduationReuse(t *testing.T) {
 				mirrorLog = mirrorLog[:0]
 				mirrorTree.Close()
 				mirrorTree = mirror.Parse(st.src, nil)
-				// A shortcut kept the pre-edit root. Keep the mirror tree too.
+			case st.edit.OldEndByte != st.edit.NewEndByte:
+				// A single-line length-changing leaf shortcut preserved the
+				// balanced tree shape with updated spans on the edited path;
+				// match its history with a fresh C parse of the new source.
+				mirrorLog = mirrorLog[:0]
+				mirrorTree.Close()
+				mirrorTree = mirror.Parse(st.src, nil)
+				// A same-length shortcut kept the pre-edit root. Keep the mirror tree too.
 			}
 			if mirrorTree == nil {
 				t.Fatalf("item 5 input=%s: C parse with matching history failed", st.id)
@@ -1138,17 +1383,20 @@ func TestGraduationReuse(t *testing.T) {
 				if shortcutDelta != 0 {
 					shortcutSteps++
 					shortcutNodes += rprof.ReusedSubtrees
+					sameLenEdit := st.edit.OldEndByte == st.edit.NewEndByte && st.edit.OldEndPoint == st.edit.NewEndPoint
+					singleLineLenEdit := st.edit.StartPoint.Row == st.edit.OldEndPoint.Row && st.edit.StartPoint.Row == st.edit.NewEndPoint.Row && st.edit.OldEndByte != st.edit.NewEndByte
 					wantBytes := uint64(len(st.src))
 					if gradNeg(5) {
 						wantBytes++
 					}
-					validShortcut := shortcutDelta == 1 && incr && ccoreViewsEnabled() &&
-						st.edit.OldEndByte == st.edit.NewEndByte && st.edit.OldEndPoint == st.edit.NewEndPoint
+					validShortcut := shortcutDelta == 1 && incr && ccoreViewsEnabled() && (sameLenEdit || singleLineLenEdit)
 					switch {
 					case gradReuseStepRule(true, validShortcut, rprof.ReusedSubtrees, uint64(cReused)) != "":
 						problem = fmt.Sprintf("invalid shortcut: delta=%d incremental=%t views=%t edit=%+v", shortcutDelta, incr, ccoreViewsEnabled(), *st.edit)
-					case rprof.ReusedSubtrees != 1 || rprof.ReusedBytes != wantBytes:
+					case sameLenEdit && (rprof.ReusedSubtrees != 1 || rprof.ReusedBytes != wantBytes):
 						problem = fmt.Sprintf("shortcut reused %d subtrees and %d bytes, want 1 subtree and %d bytes", rprof.ReusedSubtrees, rprof.ReusedBytes, wantBytes)
+					case singleLineLenEdit && (rprof.ReusedSubtrees == 0 || rprof.ReusedBytes == 0 || rprof.ReusedBytes > uint64(len(st.src)) || gradNeg(5)):
+						problem = fmt.Sprintf("length shortcut reused %d subtrees and %d bytes, want >=1 subtree and 1..%d bytes", rprof.ReusedSubtrees, rprof.ReusedBytes, len(st.src))
 					default:
 						if divs := compactT3StructuralDivergences(rn.RootNode(), c.lang, cTree.RootNode()); len(divs) != 0 {
 							problem = "shortcut tree differs from C: " + compactT3FormatDivergence(divs[0])
@@ -1249,16 +1497,17 @@ const (
 
 // gradCounterRow is one parse's numbers: the core, pinned C and the shortcut flag.
 type gradCounterRow struct {
-	name         string
-	shortcut     bool
-	cLex         int    // C lexed_lookahead events
-	cWidth       int    // C largest version_count at a process version event
-	cCreated     uint64 // C subtree creations (leaves + nodes - scratch + clones)
-	cCountersOn  bool   // the oracle was built with gts_subtree_counters
-	coreTokens   uint64
-	coreRecords  uint64 // leaves + nodes + copies
-	coreWidth    uint64
-	coreSelected uint64 // selectChildren comparisons (printed only)
+	name           string
+	shortcut       bool
+	lengthShortcut bool
+	cLex           int    // C lexed_lookahead events
+	cWidth         int    // C largest version_count at a process version event
+	cCreated       uint64 // C subtree creations (leaves + nodes - scratch + clones)
+	cCountersOn    bool   // the oracle was built with gts_subtree_counters
+	coreTokens     uint64
+	coreRecords    uint64 // leaves + nodes + copies
+	coreWidth      uint64
+	coreSelected   uint64 // selectChildren comparisons (printed only)
 }
 
 // gradCountersVerdict applies the rule to one row.
@@ -1269,6 +1518,9 @@ func gradCountersVerdict(r gradCounterRow) (status, first string) {
 	if r.shortcut {
 		if r.coreTokens == 0 || r.coreTokens > uint64(r.cLex) {
 			return "fail", fmt.Sprintf("input=%s shortcut tokens core=%d C=%d", r.name, r.coreTokens, r.cLex)
+		}
+		if r.lengthShortcut && r.cCountersOn && r.cCreated > 0 && r.coreRecords > r.cCreated {
+			return "fail", fmt.Sprintf("input=%s length shortcut records core=%d C creations=%d", r.name, r.coreRecords, r.cCreated)
 		}
 		return "pass", ""
 	}
@@ -1352,6 +1604,12 @@ func TestGraduationCountersRule(t *testing.T) {
 		{"shortcut inside C's tokens", func(r *gradCounterRow) { r.shortcut, r.coreTokens, r.coreWidth, r.coreRecords = true, 3, 0, 0 }, "pass", ""},
 		{"shortcut with no token", func(r *gradCounterRow) { r.shortcut, r.coreTokens = true, 0 }, "fail", "shortcut tokens"},
 		{"shortcut over C's tokens", func(r *gradCounterRow) { r.shortcut, r.coreTokens = true, 51 }, "fail", "shortcut tokens"},
+		{"length shortcut inside C's creations", func(r *gradCounterRow) {
+			r.shortcut, r.lengthShortcut, r.coreTokens, r.coreWidth, r.coreRecords = true, true, 1, 0, 12
+		}, "pass", ""},
+		{"length shortcut over C's creations", func(r *gradCounterRow) {
+			r.shortcut, r.lengthShortcut, r.coreTokens, r.coreWidth, r.coreRecords = true, true, 1, 0, 101
+		}, "fail", "length shortcut records"},
 	}
 	for _, c := range cases {
 		r := base
@@ -1442,8 +1700,12 @@ func TestGraduationCounters(t *testing.T) {
 		lt.Release()
 	}
 	ln.Release()
+	isLengthEdit := st.edit.OldEndByte != st.edit.NewEndByte
+	sameLenEdit := st.edit.OldEndByte == st.edit.NewEndByte && st.edit.OldEndPoint == st.edit.NewEndPoint
+	singleLineLenEdit := isLengthEdit && st.edit.StartPoint.Row == st.edit.OldEndPoint.Row && st.edit.StartPoint.Row == st.edit.NewEndPoint.Row
 	core := ccoreNew(c.lang)
 	core.SetShortcut(editShortcut)
+	core.SetLengthShortcut(editShortcut && singleLineLenEdit)
 	if stop := core.Parse(src, nil); stop != "" {
 		gradResult(6, "na", "input="+kind, "core stop="+stop)
 		return
@@ -1474,7 +1736,7 @@ func TestGraduationCounters(t *testing.T) {
 	core.Release(nt)
 	rows := []gradCounterRow{
 		{name: kind, cLex: fullLex, cWidth: fullWidth, cCreated: cFresh.Total(), cCountersOn: countersOn, coreTokens: full.tokens, coreRecords: full.records, coreWidth: full.width, coreSelected: full.selected},
-		{name: st.id, shortcut: editShortcut, cLex: editLex, cWidth: editWidth, cCreated: cEdit.Total(), cCountersOn: countersOn, coreTokens: inc.tokens, coreRecords: inc.records, coreWidth: inc.width, coreSelected: inc.selected},
+		{name: st.id, shortcut: editShortcut, lengthShortcut: editShortcut && isLengthEdit, cLex: editLex, cWidth: editWidth, cCreated: cEdit.Total(), cCountersOn: countersOn, coreTokens: inc.tokens, coreRecords: inc.records, coreWidth: inc.width, coreSelected: inc.selected},
 	}
 	if gradNeg(6) {
 		gradCounterNegative(&rows[0])
@@ -1492,7 +1754,7 @@ func TestGraduationCounters(t *testing.T) {
 	if status == "na" && rows[0].coreWidth == 0 && defaultFreshForest && lFull == [3]uint64{} {
 		first += "; default engine reports no counters on this path: forest fast path"
 	}
-	if status == "pass" && (shortcutDelta < 0 || shortcutDelta > 1 || coreShortcut != editShortcut || (editShortcut && (route1-route0 != 1 || !ccoreViewsEnabled() || st.edit.OldEndByte-st.edit.StartByte != st.edit.NewEndByte-st.edit.StartByte || runtime.TokensConsumed != inc.tokens || uint64(runtime.MaxStacksSeen) != inc.width))) {
+	if status == "pass" && (shortcutDelta < 0 || shortcutDelta > 1 || coreShortcut != editShortcut || (editShortcut && (route1-route0 != 1 || !ccoreViewsEnabled() || !(sameLenEdit || singleLineLenEdit) || runtime.TokensConsumed != inc.tokens || uint64(runtime.MaxStacksSeen) != inc.width))) {
 		status, first = "fail", fmt.Sprintf("input=%s invalid shortcut delta=%d core_shortcut=%t route_incremental=%d route_tokens=%d route_versions=%d core_tokens=%d core_width=%d", st.id, shortcutDelta, coreShortcut, route1-route0, runtime.TokensConsumed, runtime.MaxStacksSeen, inc.tokens, inc.width)
 	}
 	if status == "pass" && editShortcut {
