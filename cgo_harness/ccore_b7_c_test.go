@@ -851,11 +851,14 @@ func TestCcoreTSXOrdinaryEditPreservesParseState(t *testing.T) {
 }
 
 // b7WantShortcutForCert mirrors ccore_bind.go's shortcut qualification check so
-// TestCcoreB7Counters expects a shortcut reparse iff views are on, the edit is
-// same-length, and the grammar's certificate policy qualifies for shortcut reuse.
+// TestCcoreB7Counters expects a shortcut reparse iff views are on, the edit
+// class is covered, and the grammar's certificate policy qualifies for shortcut reuse.
 func b7WantShortcutForCert(viewsOn bool, class string, cert certified.Cert, hasCert bool) bool {
-	if !viewsOn || class != "same" {
+	if !viewsOn {
 		return false
+	}
+	if class != "same" {
+		return hasCert && cert.Shortcut == certified.ShortcutTokenStableLength && (class == "insert" || class == "delete")
 	}
 	if !hasCert {
 		return true
@@ -863,7 +866,7 @@ func b7WantShortcutForCert(viewsOn bool, class string, cert certified.Cert, hasC
 	switch cert.Shortcut {
 	case certified.ShortcutOrdinary:
 		return false
-	case certified.ShortcutTokenStable:
+	case certified.ShortcutTokenStable, certified.ShortcutTokenStableLength:
 		return true
 	case certified.ShortcutDefault:
 		return cert.Modes&certified.Forest == 0
@@ -945,6 +948,30 @@ func TestB7WantShortcutForCert(t *testing.T) {
 			viewsOn: true,
 			class:   "insert",
 			cert:    certified.Cert{Modes: certified.Fresh | certified.Recover | certified.Incr, Shortcut: certified.ShortcutDefault},
+			hasCert: true,
+			want:    false,
+		},
+		{
+			name:    "token-stable-length enables insert shortcut",
+			viewsOn: true,
+			class:   "insert",
+			cert:    certified.Cert{Modes: certified.Fresh | certified.Recover | certified.Incr, Shortcut: certified.ShortcutTokenStableLength},
+			hasCert: true,
+			want:    true,
+		},
+		{
+			name:    "token-stable-length enables same-length shortcut",
+			viewsOn: true,
+			class:   "same",
+			cert:    certified.Cert{Modes: certified.Fresh | certified.Recover | certified.Incr, Shortcut: certified.ShortcutTokenStableLength},
+			hasCert: true,
+			want:    true,
+		},
+		{
+			name:    "token-stable-length disables shortcut when views off",
+			viewsOn: false,
+			class:   "insert",
+			cert:    certified.Cert{Modes: certified.Fresh | certified.Recover | certified.Incr, Shortcut: certified.ShortcutTokenStableLength},
 			hasCert: true,
 			want:    false,
 		},

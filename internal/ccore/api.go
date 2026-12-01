@@ -184,7 +184,7 @@ func (p *Parser) ParseWithScan(src []byte, old *Tree, prov ScanProvider) (rt *Tr
 		}
 		if p.includedRanges == nil && old.c.shortcut != nil {
 			oldShortcutBytes = old.c.shortcut.retainedBytes()
-			if p.shortcutOn {
+			if p.shortcutOn || p.lengthShortcutOn {
 				p.shortcutMemo = *old.c.shortcut
 			}
 		}
@@ -322,7 +322,7 @@ func (p *Parser) parseAndPublish(src []byte, oldRoot Handle) (nextMemo *shortcut
 	if stop != "" || p.finished == 0 {
 		return nil, stop, false
 	}
-	if p.shortcutOn && p.includedRanges == nil {
+	if (p.shortcutOn || p.lengthShortcutOn) && p.includedRanges == nil {
 		var ok bool
 		nextMemo, ok = p.buildNextShortcutMemo(src)
 		if !ok {

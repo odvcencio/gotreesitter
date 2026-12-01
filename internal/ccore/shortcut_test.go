@@ -194,3 +194,297 @@ func TestShortcutPatchAvoidsFullSourceCopyAndPreservesIsolation(t *testing.T) {
 	cur.Release()
 }
 
+func TestShortcutLengthEditReason(t *testing.T) {
+	cases := []struct {
+		name, old, src string
+		edit           editRange
+		want           string
+	}{
+		{
+			name: "insert single byte",
+			old:  "[12]", src: "[192]",
+			edit: editRange{start: Length{bytes: 2, col: 2}, oldEnd: Length{bytes: 2, col: 2}, newEnd: Length{bytes: 3, col: 3}},
+			want: "",
+		},
+		{
+			name: "delete single byte",
+			old:  "[192]", src: "[12]",
+			edit: editRange{start: Length{bytes: 2, col: 2}, oldEnd: Length{bytes: 3, col: 3}, newEnd: Length{bytes: 2, col: 2}},
+			want: "",
+		},
+		{
+			name: "replace longer",
+			old:  "[1]", src: "[123]",
+			edit: editRange{start: Length{bytes: 1, col: 1}, oldEnd: Length{bytes: 2, col: 2}, newEnd: Length{bytes: 4, col: 4}},
+			want: "",
+		},
+		{
+			name: "same length rejected by length check",
+			old:  "[1]", src: "[2]",
+			edit: editRange{start: Length{bytes: 1, col: 1}, oldEnd: Length{bytes: 2, col: 2}, newEnd: Length{bytes: 2, col: 2}},
+			want: "not-same-length",
+		},
+		{
+			name: "insert newline rejected",
+			old:  "[1]", src: "[1\n]",
+			edit: editRange{start: Length{bytes: 2, col: 2}, oldEnd: Length{bytes: 2, col: 2}, newEnd: Length{bytes: 3, col: 3}},
+			want: "newline",
+		},
+		{
+			name: "insert carriage return rejected",
+			old:  "[1]", src: "[1\r]",
+			edit: editRange{start: Length{bytes: 2, col: 2}, oldEnd: Length{bytes: 2, col: 2}, newEnd: Length{bytes: 3, col: 3}},
+			want: "newline",
+		},
+		{
+			name: "delete newline rejected",
+			old:  "[1\n]", src: "[1]",
+			edit: editRange{start: Length{bytes: 2, col: 2}, oldEnd: Length{bytes: 3, col: 3}, newEnd: Length{bytes: 2, col: 2}},
+			want: "newline",
+		},
+		{
+			name: "multi-row edit rejected",
+			old:  "[1]", src: "[12]",
+			edit: editRange{start: Length{bytes: 2, row: 0, col: 2}, oldEnd: Length{bytes: 2, row: 0, col: 2}, newEnd: Length{bytes: 3, row: 1, col: 0}},
+			want: "not-same-length",
+		},
+		{
+			name: "outside edit mismatch",
+			old:  "[12]", src: "{192]",
+			edit: editRange{start: Length{bytes: 2, col: 2}, oldEnd: Length{bytes: 2, col: 2}, newEnd: Length{bytes: 3, col: 3}},
+			want: "edit-mismatch",
+		},
+		{
+			name: "length delta mismatch",
+			old:  "[12]", src: "[1992]",
+			edit: editRange{start: Length{bytes: 2, col: 2}, oldEnd: Length{bytes: 2, col: 2}, newEnd: Length{bytes: 3, col: 3}},
+			want: "edit-mismatch",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := shortcutLengthEditReasonOverlay([]byte(tc.old), nil, []byte(tc.src), tc.edit); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestLengthChangingLeafShortcutSoundnessAndRefcounts(t *testing.T) {
+	tbl := linTables(t)
+	tbl.Prepare()
+
+	newP := func() *Parser {
+		p, err := NewParser(Config{Tables: tbl})
+		if err != nil {
+			t.Fatalf("NewParser: %v", err)
+		}
+		p.SetShortcut(true)
+		p.SetLengthShortcut(true)
+		return p
+	}
+	assertMatchesFresh := func(t *testing.T, p *Parser, tree *Tree, src []byte) {
+		t.Helper()
+		fp := newP()
+		fp.SetShortcut(false)
+		fp.SetLengthShortcut(false)
+		fresh, stop := fp.Parse(src)
+		if fresh == nil || stop != "" {
+			t.Fatalf("fresh parse failed: stop=%q", stop)
+		}
+		defer fresh.Release()
+		if got, want := p.Digest(tree), fp.Digest(fresh); got != want {
+			t.Fatalf("digest differs:\ngot:  %s\nwant: %s", got, want)
+		}
+		gh, gn := p.Records(tree, nil)
+		fh, fn := fp.Records(fresh, nil)
+		if gh != fh || gn != fn {
+			t.Fatalf("records differ: shortcut=%x/%d fresh=%x/%d", gh, gn, fh, fn)
+		}
+	}
+
+	// 1. Default SetShortcut(true) alone must still decline length-changing edits.
+	t.Run("disabled_without_opt_in", func(t *testing.T) {
+		p, err := NewParser(Config{Tables: tbl})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.SetShortcut(true)
+		src := []byte("[12,34,56]")
+		old, stop := p.Parse(src)
+		if old == nil || stop != "" {
+			t.Fatalf("parse: %q", stop)
+		}
+		defer old.Release()
+		nextSrc := []byte("[192,34,56]")
+		old.Edit(Edit{StartByte: 2, OldEndByte: 2, NewEndByte: 3, StartCol: 2, OldEndCol: 2, NewEndCol: 3})
+		next, stop := p.ParseWith(nextSrc, old)
+		if next == nil || stop != "" {
+			t.Fatalf("reparse: %q", stop)
+		}
+		defer next.Release()
+		if p.ShortcutTaken() || p.ShortcutWhy() != "not-same-length" {
+			t.Fatalf("taken=%v why=%q, want false / not-same-length", p.ShortcutTaken(), p.ShortcutWhy())
+		}
+	})
+
+	// 2. Chained insert -> same-length -> delete -> replace-longer -> delete on
+	// input without trailing newline, plus Copy() isolation and caller mutation.
+	t.Run("chained_edits_and_isolation", func(t *testing.T) {
+		p := newP()
+		src := []byte("[" + strings.Repeat("123,", 256) + "123]")
+		cur, stop := p.Parse(src)
+		if cur == nil || stop != "" {
+			t.Fatalf("initial parse: %q", stop)
+		}
+		defer func() {
+			if cur != nil {
+				cur.Release()
+			}
+		}()
+
+		branch := cur.Copy()
+		defer branch.Release()
+		branchSrc := append([]byte(nil), src...)
+
+		// Insert '9' inside middle number (no trailing newline in file).
+		mid := uint32(len(src) / 2)
+		for src[mid] < '0' || src[mid] > '9' || src[mid-1] < '0' || src[mid-1] > '9' {
+			mid++
+		}
+		nextSrc := append(append(append([]byte(nil), src[:mid]...), '9'), src[mid:]...)
+		cur.Edit(Edit{StartByte: mid, OldEndByte: mid, NewEndByte: mid + 1, StartCol: mid, OldEndCol: mid, NewEndCol: mid + 1})
+		n1, stop := p.ParseWith(nextSrc, cur)
+		if n1 == nil || stop != "" || !p.ShortcutTaken() {
+			t.Fatalf("insert step: stop=%q taken=%v why=%q", stop, p.ShortcutTaken(), p.ShortcutWhy())
+		}
+		if nodes, reusedBytes, _ := p.ReuseStats(); nodes == 0 || reusedBytes == 0 {
+			t.Fatalf("expected reused subtrees/bytes > 0, got nodes=%d bytes=%d", nodes, reusedBytes)
+		}
+		assertMatchesFresh(t, p, n1, nextSrc)
+		cur.Release()
+		cur, src = n1, nextSrc
+
+		// Same-length edit immediately after length-changing shortcut (populates overlay patches).
+		sameSrc := append([]byte(nil), src...)
+		sameSrc[mid] = '7'
+		cur.Edit(Edit{StartByte: mid, OldEndByte: mid + 1, NewEndByte: mid + 1, StartCol: mid, OldEndCol: mid + 1, NewEndCol: mid + 1})
+		n2, stop := p.ParseWith(sameSrc, cur)
+		if n2 == nil || stop != "" || !p.ShortcutTaken() {
+			t.Fatalf("same-length after insert: stop=%q taken=%v why=%q", stop, p.ShortcutTaken(), p.ShortcutWhy())
+		}
+		assertMatchesFresh(t, p, n2, sameSrc)
+		cur.Release()
+		cur, src = n2, sameSrc
+
+		// Delete '7' immediately after patched same-length shortcut (exercises shifted overlay check!).
+		delSrc := append(append([]byte(nil), src[:mid]...), src[mid+1:]...)
+		cur.Edit(Edit{StartByte: mid, OldEndByte: mid + 1, NewEndByte: mid, StartCol: mid, OldEndCol: mid + 1, NewEndCol: mid})
+		n3, stop := p.ParseWith(delSrc, cur)
+		if n3 == nil || stop != "" || !p.ShortcutTaken() {
+			t.Fatalf("delete after patched same-length: stop=%q taken=%v why=%q", stop, p.ShortcutTaken(), p.ShortcutWhy())
+		}
+		assertMatchesFresh(t, p, n3, delSrc)
+		cur.Release()
+		cur, src = n3, delSrc
+
+		// Replace 1 digit with 3 digits.
+		growSrc := append(append(append([]byte(nil), src[:mid]...), '4', '5', '6'), src[mid+1:]...)
+		cur.Edit(Edit{StartByte: mid, OldEndByte: mid + 1, NewEndByte: mid + 3, StartCol: mid, OldEndCol: mid + 1, NewEndCol: mid + 3})
+		n4, stop := p.ParseWith(growSrc, cur)
+		if n4 == nil || stop != "" || !p.ShortcutTaken() {
+			t.Fatalf("replace-longer: stop=%q taken=%v why=%q", stop, p.ShortcutTaken(), p.ShortcutWhy())
+		}
+		assertMatchesFresh(t, p, n4, growSrc)
+		cur.Release()
+		cur, src = n4, growSrc
+
+		// Independent Copy() edit on the original tree stays sound.
+		branchNextSrc := append(append(append([]byte(nil), branchSrc[:2]...), '8'), branchSrc[2:]...)
+		branch.Edit(Edit{StartByte: 2, OldEndByte: 2, NewEndByte: 3, StartCol: 2, OldEndCol: 2, NewEndCol: 3})
+		bn, stop := p.ParseWith(branchNextSrc, branch)
+		if bn == nil || stop != "" || !p.ShortcutTaken() {
+			t.Fatalf("branch insert: stop=%q taken=%v why=%q", stop, p.ShortcutTaken(), p.ShortcutWhy())
+		}
+		assertMatchesFresh(t, p, bn, branchNextSrc)
+		bn.Release()
+
+		if p.DoubleFree() != 0 || p.BadRetain() != 0 {
+			t.Fatalf("store integrity failed: doubleFree=%d badRetain=%d", p.DoubleFree(), p.BadRetain())
+		}
+	})
+
+	// 3. Declines cleanly on token split, token deletion to empty, empty input,
+	// and newline insertion while still returning the exact fresh tree.
+	t.Run("declines_soundly", func(t *testing.T) {
+		p := newP()
+		for _, tc := range []struct {
+			name    string
+			oldSrc  string
+			newSrc  string
+			edit    Edit
+			wantWhy string
+		}{
+			{
+				name:    "split_number_with_comma",
+				oldSrc:  "[123,456]",
+				newSrc:  "[1,23,456]",
+				edit:    Edit{StartByte: 2, OldEndByte: 2, NewEndByte: 3, StartCol: 2, OldEndCol: 2, NewEndCol: 3},
+				wantWhy: "relex-differs",
+			},
+			{
+				name:    "delete_entire_leaf",
+				oldSrc:  "[1,456]",
+				newSrc:  "[,456]",
+				edit:    Edit{StartByte: 1, OldEndByte: 2, NewEndByte: 1, StartCol: 1, OldEndCol: 2, NewEndCol: 1},
+				wantWhy: "relex-differs",
+			},
+			{
+				name:    "insert_newline",
+				oldSrc:  "[12,34]",
+				newSrc:  "[1\n2,34]",
+				edit:    Edit{StartByte: 2, OldEndByte: 2, NewEndByte: 3, StartCol: 2, OldEndCol: 2, NewEndRow: 1, NewEndCol: 0},
+				wantWhy: "not-same-length",
+			},
+			{
+				name:    "empty_input_to_nonempty",
+				oldSrc:  "",
+				newSrc:  "[1]",
+				edit:    Edit{StartByte: 0, OldEndByte: 0, NewEndByte: 3, StartCol: 0, OldEndCol: 0, NewEndCol: 3},
+				wantWhy: "root-extent-or-error",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				old, stop := p.Parse([]byte(tc.oldSrc))
+				if old == nil || stop != "" {
+					t.Fatalf("initial parse: %q", stop)
+				}
+				defer old.Release()
+				old.Edit(tc.edit)
+				next, stop := p.ParseWith([]byte(tc.newSrc), old)
+				if next == nil || stop != "" {
+					t.Fatalf("reparse: %q", stop)
+				}
+				defer next.Release()
+				if p.ShortcutTaken() {
+					t.Fatalf("expected decline, but shortcut was taken")
+				}
+				if p.ShortcutWhy() != tc.wantWhy {
+					t.Fatalf("why = %q, want %q", p.ShortcutWhy(), tc.wantWhy)
+				}
+				fp := newP()
+				fp.SetShortcut(false)
+				fp.SetLengthShortcut(false)
+				fresh, stop := fp.Parse([]byte(tc.newSrc))
+				if fresh == nil || stop != "" {
+					t.Fatalf("fresh parse: %q", stop)
+				}
+				defer fresh.Release()
+				if got, want := p.Digest(next), fp.Digest(fresh); got != want {
+					t.Fatalf("digest differs after decline:\ngot:  %s\nwant: %s", got, want)
+				}
+			})
+		}
+	})
+}
+

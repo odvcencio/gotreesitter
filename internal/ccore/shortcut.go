@@ -32,8 +32,12 @@ func (m *shortcutMemo) retainedBytes() int64 {
 	return int64(len(m.src)) + m.patchBytes + int64(len(m.patches))*sizeOf[shortcutPatch]() + sizeOf[shortcutMemo]()
 }
 
-// SetShortcut enables token-invariant reparses for trees this parser builds.
+// SetShortcut enables token-invariant same-length reparses for trees this parser builds.
 func (p *Parser) SetShortcut(on bool) { p.shortcutOn = on }
+
+// SetLengthShortcut enables single-line length-changing leaf reparses for trees
+// this parser builds.
+func (p *Parser) SetLengthShortcut(on bool) { p.lengthShortcutOn = on }
 
 // ShortcutTaken reports whether the last parse used the shortcut.
 func (p *Parser) ShortcutTaken() bool { return p.shortcutTaken }
@@ -76,6 +80,20 @@ type shortcutFrame struct {
 	pos     Length
 	next    int
 	entered bool
+}
+
+// shortcutSameLengthChangedLeaf compares the outputs of C/parser.c:505
+// ts_parser__lex for a single-line length-changing edit: the re-lexed leaf must
+// keep base's symbol, lookahead, keyword/missing/external/column flags and
+// scanner state, while matching the edited leaf's updated padding and size.
+func (p *Parser) shortcutSameLengthChangedLeaf(edited, base, nh Handle) bool {
+	return p.symbol(nh) == p.symbol(base) && p.padding(nh) == p.padding(edited) &&
+		p.size(nh) == p.size(edited) && p.lookaheadBytes(nh) == p.lookaheadBytes(base) &&
+		p.isKeyword(nh) == p.isKeyword(base) && p.missing(nh) == p.missing(base) &&
+		p.hasExternalTokens(nh) == p.hasExternalTokens(base) &&
+		p.hasFlag(nh, inlDependsOnColumn, heapDependsOnColumn) == p.hasFlag(base, inlDependsOnColumn, heapDependsOnColumn) &&
+		p.hasExternalStateChange(nh) == p.hasExternalStateChange(base) &&
+		bytes.Equal(p.extState(nh), p.extState(base))
 }
 
 // shortcutSameLeaf compares the outputs of C/parser.c:505 ts_parser__lex,
@@ -134,7 +152,13 @@ func (p *Parser) tryShortcut(src []byte, old Handle) bool {
 		return p.shortcutDecline("no-memo")
 	}
 	if why := shortcutEditReasonOverlay(m.src, m.patches, src, m.edit); why != "" {
+		if p.lengthShortcutOn && (why == "not-same-length" || !p.shortcutOn) {
+			return p.tryLengthShortcut(src, old)
+		}
 		return p.shortcutDecline(why)
+	}
+	if !p.shortcutOn {
+		return p.shortcutDecline("not-same-length")
 	}
 	if p.totalSize(m.base).bytes != uint32(len(src)) || p.totalSize(old).bytes != uint32(len(src)) || p.errorCost(m.base) != 0 {
 		return p.shortcutDecline("root-extent-or-error")
@@ -219,6 +243,324 @@ func (p *Parser) tryShortcut(src []byte, old Handle) bool {
 	p.maxProcessed, p.selectCandidates = 0, 0
 	p.shortcutTaken = true
 	p.shortcutCounts[0]++
+	return true
+}
+
+const lengthShortcutMaxMarkedNodes = 512
+
+type lengthShortcutFrame struct {
+	h         Handle
+	b         Handle
+	start     Length
+	pos       Length
+	next      int
+	entered   bool
+	parentIdx int
+	childSlot int
+	markedIdx int
+}
+
+type lengthShortcutMarked struct {
+	h, b        Handle
+	parentIdx   int
+	childSlot   int
+	firstLeaf   int
+	firstChild  int
+	nextSibling int
+	rebuilt     Handle
+}
+
+type lengthShortcutLeaf struct {
+	parentIdx   int
+	childSlot   int
+	nextSibling int
+	h           Handle
+	extra       bool
+}
+
+// tryLengthShortcut replays C/parser.c:505 ts_parser__lex for each leaf marked
+// by C/subtree.c:634 ts_subtree_edit after a single-line length-changing edit.
+// Phase 1 verifies every marked leaf against the edited span and base token
+// identity without allocating internal nodes. Phase 2 rebuilds only the marked
+// ancestor spine bottom-up using C/subtree.c:349 ts_subtree_summarize_children
+// length/lookahead rules, leaving all untouched subtrees shared with m.base so
+// publication retains them and sweeps any temporary lexed leaves.
+func (p *Parser) tryLengthShortcut(src []byte, old Handle) bool {
+	m := p.shortcutMemo
+	if why := shortcutLengthEditReasonOverlay(m.src, m.patches, src, m.edit); why != "" {
+		return p.shortcutDecline(why)
+	}
+	if len(m.src) == 0 || len(src) == 0 || p.totalSize(m.base).bytes != uint32(len(m.src)) || p.totalSize(old).bytes != uint32(len(src)) || p.errorCost(m.base) != 0 {
+		return p.shortcutDecline("root-extent-or-error")
+	}
+	if p.childCount(m.base) == 0 || !p.hasChanges(old) {
+		return p.shortcutDecline("leaves")
+	}
+	p.src, p.stop = src, ""
+	p.cacheTok, p.cacheAt = 0, 0
+	p.extReset(false)
+	defer p.extFinish()
+	externalOnly := p.t.externalOnlyEndLexer()
+	var frames []lengthShortcutFrame
+	var marked []lengthShortcutMarked
+	var replLeaves []lengthShortcutLeaf
+	frames = push(&p.led, frames, lengthShortcutFrame{h: old, b: m.base, parentIdx: -1, markedIdx: -1})
+	var lastExt Handle
+	leaves := 0
+	reusedNodes := 0
+	var reusedBytes uint64
+	var largestReuse uint32
+	for len(frames) != 0 {
+		f := &frames[len(frames)-1]
+		if !f.entered {
+			f.entered = true
+			if !p.hasChanges(f.h) {
+				// An unmarked external subtree starting after the edit on the
+				// same row could inspect column via the external scanner.
+				if p.ext.active && f.start.bytes >= m.edit.newEnd.bytes && f.start.row == m.edit.start.row && p.hasExternalTokens(f.b) {
+					return p.shortcutDecline("leaf-state-or-error")
+				}
+				if p.hasExternalTokens(f.b) {
+					lastExt = p.lastExternalToken(f.b)
+				}
+				tb := p.totalSize(f.b).bytes
+				reusedNodes++
+				reusedBytes += uint64(tb)
+				if tb > largestReuse {
+					largestReuse = tb
+				}
+				frames = frames[:len(frames)-1]
+				continue
+			}
+			if externalOnly && p.childCount(f.b) != 0 && p.hasExternalTokens(f.b) &&
+				p.shortcutExternalPrefixDiffers(p.parseState(f.b), p.leafParseState(f.b)) {
+				return p.shortcutDecline("leaf-state-or-error")
+			}
+			if p.childCount(f.h) != p.childCount(f.b) {
+				return p.shortcutDecline("no-memo")
+			}
+			if p.childCount(f.b) == 0 {
+				h, b, start, parentIdx, childSlot := f.h, f.b, f.start, f.parentIdx, f.childSlot
+				frames = frames[:len(frames)-1]
+				if uint32(p.symbol(b)) >= p.t.TokenCount && p.t.TokenCount > 0 {
+					if p.padding(h) != p.padding(b) || p.size(h) != p.size(b) {
+						return p.shortcutDecline("leaf-state-or-error")
+					}
+					continue
+				}
+				leaves++
+				if leaves > 64 {
+					return p.shortcutDecline("leaves")
+				}
+				state := p.parseState(b)
+				if state == 0 || state == stateNone || int(state) >= len(p.t.LexModes) ||
+					p.symbol(b) == symError || p.symbol(b) == 0 || p.missing(b) ||
+					p.hasFlag(b, inlDependsOnColumn, heapDependsOnColumn) {
+					return p.shortcutDecline("leaf-state-or-error")
+				}
+				p.nodes = p.nodes[:0]
+				p.linkPool = p.linkPool[:0]
+				p.linkFree = p.linkFree[:0]
+				p.heads = p.heads[:0]
+				p.nodes = push(&p.led, p.nodes, stackNode{refCount: 1, state: state, position: start})
+				p.heads = push(&p.led, p.heads, stackHead{node: 0, lastExternal: lastExt, status: headActive})
+				p.cacheTok, p.cacheAt = 0, 0
+				p.tokens++
+				nh, ok := p.lex(0, state)
+				if !ok || nh == 0 || p.stop != "" ||
+					!p.shortcutSameLengthChangedLeaf(h, b, nh) ||
+					(p.size(nh).bytes == 0) != (p.size(b).bytes == 0) {
+					return p.shortcutDecline("relex-differs")
+				}
+				leafIdx := len(replLeaves)
+				prevLeaf := -1
+				if parentIdx >= 0 {
+					prevLeaf = marked[parentIdx].firstLeaf
+					marked[parentIdx].firstLeaf = leafIdx
+				}
+				replLeaves = push(&p.led, replLeaves, lengthShortcutLeaf{
+					parentIdx:   parentIdx,
+					childSlot:   childSlot,
+					nextSibling: prevLeaf,
+					h:           nh,
+					extra:       p.extra(b),
+				})
+				if p.hasExternalTokens(nh) {
+					lastExt = nh
+				}
+				continue
+			}
+			if p.symbol(f.b) == symError || p.symbol(f.b) == symErrorRepeat {
+				return p.shortcutDecline("root-extent-or-error")
+			}
+			if len(marked) >= lengthShortcutMaxMarkedNodes {
+				return p.shortcutDecline("leaves")
+			}
+			idx := len(marked)
+			prevChild := -1
+			if f.parentIdx >= 0 {
+				prevChild = marked[f.parentIdx].firstChild
+				marked[f.parentIdx].firstChild = idx
+			}
+			marked = push(&p.led, marked, lengthShortcutMarked{
+				h:           f.h,
+				b:           f.b,
+				parentIdx:   f.parentIdx,
+				childSlot:   f.childSlot,
+				firstLeaf:   -1,
+				firstChild:  -1,
+				nextSibling: prevChild,
+			})
+			f.markedIdx = idx
+			f.pos = f.start
+		}
+		kids, baseKids := p.children(f.h), p.children(f.b)
+		if f.next == len(baseKids) {
+			frames = frames[:len(frames)-1]
+			continue
+		}
+		j := f.next
+		child, baseChild, pos := kids[j], baseKids[j], f.pos
+		f.next++
+		f.pos = lenAdd(f.pos, p.totalSize(child)) // positions are the edited tree's (src coordinates)
+		frames = push(&p.led, frames, lengthShortcutFrame{
+			h: child, b: baseChild, start: pos, parentIdx: f.markedIdx, childSlot: j, markedIdx: -1,
+		})
+	}
+	if leaves == 0 || len(marked) == 0 || reusedNodes == 0 {
+		return p.shortcutDecline("leaves")
+	}
+	var kidsBuf [16]Handle
+	for i := len(marked) - 1; i >= 0; i-- {
+		mk := &marked[i]
+		baseKids := p.children(mk.b)
+		var newKids []Handle
+		if len(baseKids) <= len(kidsBuf) {
+			newKids = kidsBuf[:len(baseKids)]
+		} else {
+			var ok bool
+			newKids, ok = Make[Handle](&p.led, len(baseKids))
+			if !ok {
+				p.stop = stopProgress
+				return p.shortcutDecline("leaves")
+			}
+		}
+		copy(newKids, baseKids)
+		for li := mk.firstLeaf; li >= 0; li = replLeaves[li].nextSibling {
+			lh := replLeaves[li].h
+			if replLeaves[li].extra {
+				lh = p.setExtra(lh, true)
+			}
+			newKids[replLeaves[li].childSlot] = lh
+		}
+		for ci := mk.firstChild; ci >= 0; ci = marked[ci].nextSibling {
+			newKids[marked[ci].childSlot] = marked[ci].rebuilt
+		}
+		r := *p.rec(mk.b)
+		r.flags &^= heapHasChanges | heapMark
+		var lookaheadEnd uint32
+		for j, ch := range newKids {
+			cpad, csize, clook := p.padding(ch), p.size(ch), p.lookaheadBytes(ch)
+			if j == 0 {
+				r.padding = cpad
+				r.size = csize
+			} else {
+				r.size = lenAdd(r.size, lenAdd(cpad, csize))
+			}
+			if end := r.padding.bytes + r.size.bytes + clook; end > lookaheadEnd {
+				lookaheadEnd = end
+			}
+		}
+		r.lookaheadBytes = lookaheadEnd - r.size.bytes - r.padding.bytes
+		nh := p.claim()
+		r.childrenStart = p.addKids(newKids)
+		if p.logging {
+			p.core.fire("storage")
+		}
+		p.nNode++
+		p.fill(nh, r)
+		*p.recMeta(nh) = *p.recMeta(mk.b)
+		mk.rebuilt = nh
+	}
+	root := marked[0].rebuilt
+	if p.totalSize(root).bytes != uint32(len(src)) {
+		return p.shortcutDecline("root-extent-or-error")
+	}
+	p.finished, p.stop = root, ""
+	p.reusedNodes, p.reusedBytes, p.largestReuse = reusedNodes, reusedBytes, largestReuse
+	p.shifts, p.reductions, p.maxVersions, p.multiTokens = 0, 0, 0, 0
+	p.maxProcessed, p.selectCandidates = 0, 0
+	p.shortcutTaken = true
+	p.shortcutCounts[0]++
+	return true
+}
+
+func shortcutLengthEditReasonOverlay(base []byte, patches []shortcutPatch, src []byte, e editRange) string {
+	start, oldEnd, newEnd := e.start.bytes, e.oldEnd.bytes, e.newEnd.bytes
+	if start > oldEnd || start > newEnd || oldEnd == newEnd ||
+		e.oldEnd.row != e.start.row || e.newEnd.row != e.start.row ||
+		e.oldEnd.col < e.start.col || e.newEnd.col < e.start.col ||
+		e.oldEnd.col-e.start.col != oldEnd-start || e.newEnd.col-e.start.col != newEnd-start {
+		return "not-same-length"
+	}
+	if uint64(oldEnd) > uint64(len(base)) || uint64(newEnd) > uint64(len(src)) ||
+		int64(len(src))-int64(len(base)) != int64(newEnd)-int64(oldEnd) {
+		return "edit-mismatch"
+	}
+	if bytes.IndexByte(src[start:newEnd], '\n') >= 0 || bytes.IndexByte(src[start:newEnd], '\r') >= 0 {
+		return "newline"
+	}
+	if len(patches) == 0 {
+		if bytes.IndexByte(base[start:oldEnd], '\n') >= 0 || bytes.IndexByte(base[start:oldEnd], '\r') >= 0 {
+			return "newline"
+		}
+		if !bytes.Equal(base[:start], src[:start]) || !bytes.Equal(base[oldEnd:], src[newEnd:]) {
+			return "edit-mismatch"
+		}
+		return ""
+	}
+	if shortcutOverlayHasByte(base, patches, start, oldEnd, '\n') || shortcutOverlayHasByte(base, patches, start, oldEnd, '\r') {
+		return "newline"
+	}
+	if !shortcutOverlayEqualRange(base, patches, src, 0, start) ||
+		!shortcutOverlayEqualShiftedRange(base, patches, src, oldEnd, uint32(len(base)), newEnd) {
+		return "edit-mismatch"
+	}
+	return ""
+}
+
+func shortcutOverlayEqualShiftedRange(base []byte, patches []shortcutPatch, src []byte, oldLo, oldHi, newLo uint32) bool {
+	pos := oldLo
+	for _, p := range patches {
+		pStart := p.start
+		pEnd := pStart + uint32(len(p.data))
+		if pEnd <= pos {
+			continue
+		}
+		if pStart >= oldHi {
+			break
+		}
+		if pStart > pos {
+			dstStart := newLo + (pos - oldLo)
+			dstEnd := newLo + (pStart - oldLo)
+			if !bytes.Equal(base[pos:pStart], src[dstStart:dstEnd]) {
+				return false
+			}
+			pos = pStart
+		}
+		end := min(pEnd, oldHi)
+		dstStart := newLo + (pos - oldLo)
+		dstEnd := newLo + (end - oldLo)
+		if !bytes.Equal(p.data[pos-pStart:end-pStart], src[dstStart:dstEnd]) {
+			return false
+		}
+		pos = end
+	}
+	if pos < oldHi {
+		dstStart := newLo + (pos - oldLo)
+		dstEnd := newLo + (oldHi - oldLo)
+		return bytes.Equal(base[pos:oldHi], src[dstStart:dstEnd])
+	}
 	return true
 }
 

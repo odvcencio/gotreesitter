@@ -152,6 +152,8 @@ func Render(recs []Record) ([]byte, error) {
 			b.WriteString(", Shortcut: ShortcutOrdinary")
 		case "token-stable":
 			b.WriteString(", Shortcut: ShortcutTokenStable")
+		case "token-stable-length":
+			b.WriteString(", Shortcut: ShortcutTokenStableLength")
 		default:
 			return nil, fmt.Errorf("certgen: blob %s has unknown shortcut policy %q", r.BlobSHA256, r.Shortcut)
 		}

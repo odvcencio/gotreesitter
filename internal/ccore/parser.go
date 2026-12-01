@@ -88,8 +88,9 @@ type Parser struct {
 	reduceCheck    bool
 	fastReductions int
 	noLinear       bool // tests: take the general path
-	shortcutOn     bool
-	shortcutTaken  bool
+	shortcutOn       bool
+	lengthShortcutOn bool
+	shortcutTaken    bool
 	shortcutWhy    string
 	shortcutCounts [10]uint64
 	shortcutMemo   shortcutMemo
@@ -988,7 +989,7 @@ func (p *Parser) parseWith(src []byte, old Handle) (stop string) {
 	}
 	p.src = src
 	attemptTokens, attemptCalls := 0, 0
-	if old != 0 && p.shortcutOn && p.includedRanges == nil {
+	if old != 0 && (p.shortcutOn || p.lengthShortcutOn) && p.includedRanges == nil {
 		p.stop = ""
 		// A taken shortcut returns before the resets below, so the counters it
 		// does not set itself start at zero here.
