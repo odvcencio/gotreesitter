@@ -17,7 +17,7 @@ Verify freshness with `go run ./cmd/grammardashboard -check`, regenerate with
 | Certified long-tail (101–206) | 106 / 106 | 100.0% | `grammars/grammar_blobs/*.bin` |
 | Certified Tier 1 ownership set | 30 / 30 | 100.0% | [`grammars/grammar_ownership.go`](../grammars/grammar_ownership.go) |
 | Legacy-only grammars | 0 / 206 | 0.0% | uncertified blobs |
-| Blob freshness | 106 fresh ts2go, 22 own, 78 stale | 62.1% not stale | [`cmd/ts2go/testdata/blob_freshness_allowlist.txt`](../cmd/ts2go/testdata/blob_freshness_allowlist.txt) |
+| Blob freshness | 106 fresh ts2go, 24 own, 76 stale | 63.1% not stale | [`cmd/ts2go/testdata/blob_freshness_allowlist.txt`](../cmd/ts2go/testdata/blob_freshness_allowlist.txt) |
 | Ownership custody | 24 own, 0 lead, 182 mirror | 30 Tier 1 | [`grammars/grammar_ownership.go`](../grammars/grammar_ownership.go) |
 | Certified route reachability (26 entry points) | 4162 core, 884 legacy, 310 skip | 77.7% core | [`roottest/admission/testdata/route_reachability.golden`](../roottest/admission/testdata/route_reachability.golden) |
 
@@ -143,7 +143,7 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `heex` | top-100 (#85) | T2 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 20/4/2 | own | `da7b034e2f5f` |
 | `hlsl` | top-100 (#64) | mirror | ccore | Fresh, Recover, Incr, Scanner, ErrReuse | ordinary | - | 15/5/6 | fresh | `62d2ddf1c105` |
 | `html` | top-50 (#11) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | stale: ABI,CREC,ELS,EOFACC | `76d3d788ec44` |
-| `http` | tail | T2 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 22/4/0 | stale: ABI,CPOL,CREC,EOFACC,NTAM,STRUCT | `fd2a8b652d55` |
+| `http` | tail | T2 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 22/4/0 | own | `fd2a8b652d55` |
 | `hurl` | tail | T2 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 22/4/0 | own | `9c7120541982` |
 | `hyprlang` | tail | mirror | ccore | Fresh, Recover, Incr | ordinary | - | 20/6/0 | fresh | `7611588bc134` |
 | `ini` | top-100 (#53) | mirror | ccore | Fresh, Recover, Incr, Ranges | default | - | 22/4/0 | stale: ABI,CREC,EOFACC | `889b7add01c9` |
@@ -209,7 +209,7 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `rego` | tail | mirror | ccore | Fresh, Recover, Incr, ErrReuse | ordinary | - | 15/5/6 | fresh | `36eda3864257` |
 | `requirements` | tail | T2 own | ccore | Fresh, Recover, Incr, ErrReuse | token-stable | - | 15/5/6 | own | `6a9bb43f464f` |
 | `rescript` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | fresh | `5ed2505a925e` |
-| `robot` | tail | T2 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 22/4/0 | stale: ABI,CREC,EOFACC,NTAM | `a99b527962fe` |
+| `robot` | tail | T2 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 22/4/0 | own | `a99b527962fe` |
 | `ron` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges | token-stable | - | 22/4/0 | fresh | `5854023c6d90` |
 | `rst` | tail | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | own | `b54c75574a40` |
 | `ruby` | top-50 (#17) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | stale: ABI,CPOL,CREC,EOFACC,NTAM | `9f1dc3011425` |

@@ -71,10 +71,14 @@ func TestSafeFileBase(t *testing.T) {
 }
 
 func TestGrammargenOwnedBlobSkipMessageUsesSafeEmitCommand(t *testing.T) {
-	for _, name := range []string{"go", "yaml", "swift"} {
+	for name := range grammargenOwnedBlobs {
+		if name == "regex" {
+			continue
+		}
+		name := name
 		t.Run(name, func(t *testing.T) {
 			message := grammargenOwnedBlobSkipMessage(name)
-			want := "go run ./cmd/grammargen emit " + name + " -bin grammars/grammar_blobs/" + name + ".bin"
+			want := "go run ./cmd/grammargen emit " + name + " -bin grammars/grammar_blobs/" + safeFileBase(name) + ".bin"
 			if !strings.Contains(message, want) {
 				t.Fatalf("skip message = %q, want command %q", message, want)
 			}

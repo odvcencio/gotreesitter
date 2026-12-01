@@ -39,6 +39,14 @@ it keeps the blobs embedded. Pairing `grammar_subset` with
 > `grammar_blobs_external` (none embedded). Regenerate the per-language embed
 > files after adding a grammar with `go run ./cmd/gen_subset_blob_embeds`.
 
+## Excluding copyleft-licensed grammars
+
+```sh
+go build -tags gotreesitter_no_copyleft
+```
+
+Excludes copyleft-licensed grammars from the default registry and embedded blobs so a binary links only permissively licensed grammars. See [docs/licensing.md](licensing.md) for the exact grammar list and license details.
+
 ## Grammar cache tuning (long-lived processes)
 
 ```go

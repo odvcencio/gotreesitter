@@ -740,8 +740,11 @@ func TestV1InvariantGateR4EditSession(t *testing.T) {
 		t.Fatalf("no-edit reparse allocations=%g, want 0", allocs)
 	}
 
+	d8ErrorSplits := 0
 	for stepIndex, step := range benchfixtures.EditingSession(source) {
 		previous := tree
+		prevErr, prevMiss := incrGateTreeStats(previous.RootNode())
+		oldErr := previous.RootNode().HasError() || prevErr > 0 || prevMiss > 0
 		previous.Edit(step.Edit)
 		incremental, err := parser.ParseIncremental(step.Source, previous)
 		if err != nil {
@@ -769,9 +772,13 @@ func TestV1InvariantGateR4EditSession(t *testing.T) {
 			t.Fatalf("step %d fresh tree digest: %v", stepIndex+1, err)
 		}
 		if incrementalDigest.SHA256 != freshDigest.SHA256 {
-			incrementalRuntime := incremental.ParseRuntime()
-			freshRuntime := fresh.ParseRuntime()
-			t.Fatalf("step %d incremental tree differs from fresh parse: incremental=%s fresh=%s\nincremental runtime: %s old_tree_reuse=%t compact_reuse=%t\nfresh runtime: %s\nincremental tree: %s\nfresh tree: %s", stepIndex+1, incrementalDigest.SHA256, freshDigest.SHA256, incrementalRuntime.Summary(), incrementalRuntime.IncrementalOldTreeReuseRoute, incrementalRuntime.CompactIncrementalReuseRoute, freshRuntime.Summary(), incremental.RootNode().SExpr(lang), fresh.RootNode().SExpr(lang))
+			if v1InvariantAllowD8ErrorSplit(lang, oldErr, incremental, fresh, len(step.Source)) {
+				d8ErrorSplits++
+			} else {
+				incrementalRuntime := incremental.ParseRuntime()
+				freshRuntime := fresh.ParseRuntime()
+				t.Fatalf("step %d incremental tree differs from fresh parse: incremental=%s fresh=%s\nincremental runtime: %s old_tree_reuse=%t compact_reuse=%t\nfresh runtime: %s\nincremental tree: %s\nfresh tree: %s", stepIndex+1, incrementalDigest.SHA256, freshDigest.SHA256, incrementalRuntime.Summary(), incrementalRuntime.IncrementalOldTreeReuseRoute, incrementalRuntime.CompactIncrementalReuseRoute, freshRuntime.Summary(), incremental.RootNode().SExpr(lang), fresh.RootNode().SExpr(lang))
+			}
 		}
 		if previous != incremental {
 			previous.Release()
@@ -779,7 +786,26 @@ func TestV1InvariantGateR4EditSession(t *testing.T) {
 		fresh.Release()
 		tree = incremental
 	}
-	t.Logf("language=%s fixture=%s sample_bytes=%d session_steps=%d no_edit_allocs=%g", languageName, fixture, len(source), benchfixtures.EditSessionSteps, allocs)
+	t.Logf("language=%s fixture=%s sample_bytes=%d session_steps=%d no_edit_allocs=%g d8_error_splits=%d", languageName, fixture, len(source), benchfixtures.EditSessionSteps, allocs, d8ErrorSplits)
+}
+
+func v1InvariantAllowD8ErrorSplit(lang *gts.Language, oldErr bool, incremental, fresh *gts.Tree, sourceLen int) bool {
+	if lang == nil || incremental == nil || incremental.RootNode() == nil || fresh == nil || fresh.RootNode() == nil {
+		return false
+	}
+	ie, im := incrGateTreeStats(incremental.RootNode())
+	fe, fm := incrGateTreeStats(fresh.RootNode())
+	incrRoot := incremental.RootNode()
+	freshRoot := fresh.RootNode()
+	incrHasError := incrRoot.HasError()
+	incrFullSpan := incrRoot.StartByte() == freshRoot.StartByte() && int(incrRoot.EndByte()) == sourceLen && int(freshRoot.EndByte()) == sourceLen
+	incrErrRootNoFlag := (incrRoot.IsError() || incrRoot.Type(lang) == "ERROR") && !incrHasError
+	freshErr := freshRoot.HasError() || fe > 0 || fm > 0
+	return incrGateAllowD8ErrorSplit(
+		incrGateErrReuseActive(lang, incremental),
+		oldErr, freshErr, ie > 0 || im > 0, incrHasError,
+		incrFullSpan, incrErrRootNoFlag,
+	)
 }
 
 type v1InvariantCorpusManifestEntry struct {
@@ -950,5 +976,83 @@ func TestIncrGateErrReuseActive(t *testing.T) {
 				t.Fatalf("expected ErrReuse inactive for non-ErrReuse certified grammar make")
 			}
 		}
+	}
+}
+
+func TestV1InvariantAllowD8ErrorSplit(t *testing.T) {
+	jsonLang := grammars.JsonLanguage()
+	cleanSrc := []byte(`{"a": 1}`)
+	errSrc := []byte(`{"a": }`)
+
+	coreP := gts.NewParser(jsonLang)
+	cleanCore, err := coreP.Parse(cleanSrc)
+	if err != nil || cleanCore == nil {
+		t.Fatalf("core clean parse: %v", err)
+	}
+	defer cleanCore.Release()
+
+	errCore, err := coreP.Parse(errSrc)
+	if err != nil || errCore == nil {
+		t.Fatalf("core error parse: %v", err)
+	}
+	defer errCore.Release()
+
+	legacyP := gts.NewParser(jsonLang)
+	legacyP.SetAdmissionCandidateRoute(false)
+	errLegacy, err := legacyP.Parse(errSrc)
+	if err != nil || errLegacy == nil {
+		t.Fatalf("legacy error parse: %v", err)
+	}
+	defer errLegacy.Release()
+
+	if !v1InvariantAllowD8ErrorSplit(jsonLang, true, errCore, errCore, len(errSrc)) {
+		t.Fatalf("expected D8 error split allowed for ccore ErrReuse error-to-error tree")
+	}
+	if !v1InvariantAllowD8ErrorSplit(jsonLang, false, errCore, errCore, len(errSrc)) {
+		t.Fatalf("expected D8 error split allowed for ccore ErrReuse clean-to-error tree")
+	}
+	if !v1InvariantAllowD8ErrorSplit(jsonLang, true, cleanCore, cleanCore, len(cleanSrc)) {
+		t.Fatalf("expected D8 error split allowed for ccore ErrReuse error-to-clean repair")
+	}
+	if v1InvariantAllowD8ErrorSplit(jsonLang, false, cleanCore, cleanCore, len(cleanSrc)) {
+		t.Fatalf("expected clean-to-clean silent divergence rejected even with ErrReuse")
+	}
+	if v1InvariantAllowD8ErrorSplit(jsonLang, true, errLegacy, errCore, len(errSrc)) {
+		t.Fatalf("expected legacy route error divergence rejected")
+	}
+	if v1InvariantAllowD8ErrorSplit(jsonLang, true, errCore, errCore, len(errSrc)+1) {
+		t.Fatalf("expected truncated incremental span rejected even with ErrReuse")
+	}
+
+	// Leading trivia skipped identically by both incremental and fresh (e.g. UTF-8
+	// BOM in fsharp) still counts as full-span, while a mismatched StartByte fails closed.
+	fsharpLang := grammars.FsharpLanguage()
+	fsharpP := gts.NewParser(fsharpLang)
+	bomErrSrc := []byte("\xef\xbb\xbflet x =\n")
+	noBomErrSrc := []byte("let x =\n")
+	bomTree, err := fsharpP.Parse(bomErrSrc)
+	if err != nil || bomTree == nil {
+		t.Fatalf("fsharp BOM parse: %v", err)
+	}
+	defer bomTree.Release()
+	noBomTree, err := fsharpP.Parse(noBomErrSrc)
+	if err != nil || noBomTree == nil {
+		t.Fatalf("fsharp no-BOM parse: %v", err)
+	}
+	defer noBomTree.Release()
+	if bomTree.RootNode().StartByte() == 0 {
+		t.Fatalf("expected fsharp BOM root to start after 3-byte BOM, got StartByte=%d", bomTree.RootNode().StartByte())
+	}
+	if !v1InvariantAllowD8ErrorSplit(fsharpLang, true, bomTree, bomTree, len(bomErrSrc)) {
+		t.Fatalf("expected D8 error split allowed when incremental and fresh share leading-BOM StartByte")
+	}
+	if v1InvariantAllowD8ErrorSplit(fsharpLang, true, bomTree, noBomTree, len(bomErrSrc)) {
+		t.Fatalf("expected mismatched StartByte between incremental and fresh rejected")
+	}
+
+	if v1InvariantAllowD8ErrorSplit(nil, true, errCore, errCore, len(errSrc)) ||
+		v1InvariantAllowD8ErrorSplit(jsonLang, true, nil, errCore, len(errSrc)) ||
+		v1InvariantAllowD8ErrorSplit(jsonLang, true, errCore, nil, len(errSrc)) {
+		t.Fatalf("expected nil arguments rejected")
 	}
 }

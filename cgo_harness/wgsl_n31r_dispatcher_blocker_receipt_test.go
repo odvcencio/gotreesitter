@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	wgslN31rGrammarBlobSHA256     = "bed4620b51ac8e6dde6ea1ed0d14465f8b17ab11c2487a190650ef15abe392eb"
+	wgslN31rGrammarBlobSHA256     = "83e129501417760dbe666f96169eb1edecc0671b3ac23e0142ef466748613a22"
 	wgslN31rA0ManifestSHA256      = "dd2569c25999835540290388717dc7e48a074d3878a9ecc459be2d375b08a331"
 	wgslN31rTrackedManifestSHA256 = "4ca49760dd5b53470f831a8bf4773f54728158607ae049e3792302285c67c874"
 	wgslN31rCorpusLockSHA256      = "41c744279c8b1d7c9fe7b1b8e26fba733423e77cd48efea46927309c22d163ea"
@@ -147,6 +147,12 @@ func TestWGSLN31rDispatcherBlockerReceipt(t *testing.T) {
 			parse := func(route string, candidate bool, wantDigest string, wantError bool, wantDiff *DumpV1Divergence, wantDispatch string, fn func(*gots.Parser, []byte) (*gots.Tree, error)) *gots.Tree {
 				p := gots.NewParser(goLanguage)
 				p.SetAdmissionCandidateRoute(candidate)
+				if candidate {
+					// The certified core serves WGSL by default; certification
+					// telemetry keeps it from pre-empting the retired compact
+					// fallback that this receipt pins.
+					p.SetCompactCertificationTelemetry(true)
+				}
 				tree, err := fn(p, witness.source)
 				if err != nil {
 					t.Fatal(err)

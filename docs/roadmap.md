@@ -15,7 +15,7 @@ The counts below are from [main at `b7d45f4e5`](https://github.com/odvcencio/got
 | Certified top-50 grammars | 50 of 50 | 50 | the same files and the [top-50 membership](v1-design.md#top-50-membership) |
 | Certified top-100 grammars | 100 of 100 | 100 for v0.59.0 (done) | the same files and the [minor-release cohort](#the-top-100-for-the-next-minor-release) |
 | Root Go files | 449 | 120, then 25 | [`cmd/v1layout/root_files.txt`](../cmd/v1layout/root_files.txt); `rootBudget` in [`cmd/v1layout/main.go`](../cmd/v1layout/main.go) |
-| Stale grammar blobs | 78 | 0 | [`cmd/ts2go/testdata/blob_freshness_allowlist.txt`](../cmd/ts2go/testdata/blob_freshness_allowlist.txt) |
+| Stale grammar blobs | 76 | 0 | [`cmd/ts2go/testdata/blob_freshness_allowlist.txt`](../cmd/ts2go/testdata/blob_freshness_allowlist.txt) |
 | Known differences from the C oracle | 9 | 0, or owner-approved | [`cgo_harness/c_oracle_known_differences_test.go`](../cgo_harness/c_oracle_known_differences_test.go) |
 | Language-name comparisons in engine files (D6) | 277 rows (460 uses, 33 through parameters; 91 env reads) | 0 | [`cmd/v1guard/language_allowlist.txt`](../cmd/v1guard/language_allowlist.txt) and `go run ./cmd/v1guard` |
 | Recovery parity board | 79 of 79 (`HasError`: 79 of 79) | at least 60 of 79, 100% `HasError` | [C parity boards](c-parity-boards.md#recovery) (`TestParityRecoveryBoard`) |
@@ -46,7 +46,7 @@ All 50 top-50 grammars and all 100 top-100 grammars are certified on `b7d45f4e5`
 
 ### Remaining grammar hygiene
 
-All 206 bundled grammars are certified. Ongoing hygiene tracks shrinking the 78 stale entries in the [blob freshness allowlist](../cmd/ts2go/testdata/blob_freshness_allowlist.txt), expanding `Ranges` (65 grammars remaining) and `ErrReuse` (43 grammars remaining), and retiring the 9 remaining entries in [`c_oracle_known_differences_test.go`](../cgo_harness/c_oracle_known_differences_test.go).
+All 206 bundled grammars are certified. Ongoing hygiene tracks shrinking the 76 stale entries in the [blob freshness allowlist](../cmd/ts2go/testdata/blob_freshness_allowlist.txt), expanding `Ranges` (65 grammars remaining) and `ErrReuse` (43 grammars remaining), and retiring the 9 remaining entries in [`c_oracle_known_differences_test.go`](../cgo_harness/c_oracle_known_differences_test.go).
 
 Lean 4 is opt-in and needs an admission census run before it joins the 206-grammar catalog.
 

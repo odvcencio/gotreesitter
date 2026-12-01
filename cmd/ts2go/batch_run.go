@@ -298,13 +298,21 @@ var grammargenOwnedBlobs = map[string]bool{
 	"disassembly":  true,
 	"dot":          true,
 	"earthfile":    true,
+	"fish":         true,
+	"fsharp":       true,
 	"gn":           true,
 	"go":           true,
+	"heex":         true,
+	"http":         true,
+	"hurl":         true,
+	"jq":           true,
 	"jsonnet":      true,
+	"liquid":       true,
 	"nickel":       true,
 	"properties":   true,
 	"regex":        true,
 	"requirements": true,
+	"robot":        true,
 	"rst":          true,
 	"squirrel":     true,
 	"swift":        true,
@@ -325,7 +333,7 @@ var grammargenOwnedBlobs = map[string]bool{
 // this blob must remain parity-checked against.
 func grammargenOwnedBlobSkipMessage(name string) string {
 	switch name {
-	case "cobol", "disassembly", "dot", "earthfile", "gn", "go", "jsonnet", "nickel", "properties", "requirements", "rst", "squirrel", "swift", "uxntal", "yaml":
+	case "cobol", "disassembly", "dot", "earthfile", "fish", "fsharp", "gn", "go", "heex", "http", "hurl", "jq", "jsonnet", "liquid", "nickel", "properties", "requirements", "robot", "rst", "squirrel", "swift", "uxntal", "yaml":
 		return fmt.Sprintf("skipped %s (grammargen-owned blob; regenerate with: go run ./cmd/grammargen emit %s -bin grammars/grammar_blobs/%s.bin)",
 			name, name, safeFileBase(name))
 	}
