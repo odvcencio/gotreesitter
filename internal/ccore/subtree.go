@@ -715,6 +715,11 @@ func (p *Parser) setSymbol(h Handle, sym Symbol) Handle {
 // C/subtree.c:492 ts_subtree_new_node. The children are copied into the
 // children arena (C appends the node data to the children allocation).
 func (p *Parser) newNode(sym Symbol, children []Handle, productionID uint16) Handle {
+	h, _ := p.newNodeRec(sym, children, productionID)
+	return h
+}
+
+func (p *Parser) newNodeRec(sym Symbol, children []Handle, productionID uint16) (Handle, *rec) {
 	vis, nam := p.meta(sym)
 	var fl uint16
 	if vis {
@@ -751,7 +756,7 @@ func (p *Parser) newNode(sym Symbol, children []Handle, productionID uint16) Han
 	if self.size.bytes == 0 {
 		p.zeroNodes++ // see findMulti
 	}
-	return h
+	return h, self
 }
 
 // C/subtree.c:349 ts_subtree_summarize_children.
@@ -892,9 +897,18 @@ func (p *Parser) summarizeKids(self *rec, meta *recMeta, kids []Handle) {
 				cerr = cr.errorCost
 			}
 		} else {
-			cpad, csize, clook, csym = p.padding(child), p.size(child), p.lookaheadBytes(child), p.symbol(child)
-			cextra, cvis, cnamed = p.extra(child), p.visible(child), p.named(child)
-			cerr = p.errorCost(child)
+			u := uint64(child)
+			cpad = Length{bytes: uint32(u>>48) & 0xff, row: uint32(u>>40) & 0xf, col: uint32(u>>32) & 0xff}
+			sb := uint32(u>>56) & 0xff
+			csize = Length{bytes: sb, col: sb}
+			clook = uint32(u>>44) & 0xf
+			csym = Symbol((u >> 8) & 0xff)
+			cextra = u&inlExtra != 0
+			cvis = u&inlVisible != 0
+			cnamed = u&inlNamed != 0
+			if u&inlMissing != 0 {
+				cerr = costPerMissingTree + costPerRecovery
+			}
 		}
 		if i == 0 {
 			firstRec = cr
@@ -964,9 +978,9 @@ func (p *Parser) summarizeKids(self *rec, meta *recMeta, kids []Handle) {
 		first, last := kids[0], kids[lastIdx]
 		var firstSym Symbol
 		if firstRec == nil {
-			firstSym = p.symbol(first)
+			firstSym = Symbol((first >> 8) & 0xff)
 			meta.firstLeafSymbol = firstSym
-			meta.firstLeafState = p.parseState(first)
+			meta.firstLeafState = uint16(first >> 16)
 		} else {
 			firstSym = firstRec.symbol
 			if firstRec.childCount == 0 {
@@ -1159,14 +1173,10 @@ func (p *Parser) compress(tree Handle, count uint32, stack *[]Handle) bool {
 		tree, tr, tk = grand, gr, gk
 	}
 	zeroHasSymChild := false
+	child, cr, ck := tree, tr, tk
 	for len(*stack) > initial {
-		tree = (*stack)[len(*stack)-1]
+		top := (*stack)[len(*stack)-1]
 		*stack = (*stack)[:len(*stack)-1]
-		tr := p.rec(tree)
-		tk := p.kidSpan(tr.childrenStart, tr.childCount)
-		child := tk[0]
-		cr := p.rec(child)
-		ck := p.kidSpan(cr.childrenStart, cr.childCount)
 		grand := ck[len(ck)-1]
 		gr := p.rec(grand)
 		gk := p.kidSpan(gr.childrenStart, gr.childCount)
@@ -1188,6 +1198,8 @@ func (p *Parser) compress(tree Handle, count uint32, stack *[]Handle) bool {
 				}
 			}
 		}
+		trTop := p.rec(top)
+		tkTop := p.kidSpan(trTop.childrenStart, trTop.childCount)
 		// C summarizes tree here as well. Every tree but the outermost is the
 		// first child of the tree popped next, which summarizes it again after
 		// its last child. summarizeKids resets every field except
@@ -1197,15 +1209,17 @@ func (p *Parser) compress(tree Handle, count uint32, stack *[]Handle) bool {
 		// The first call sets nothing the second does not, so only the
 		// outermost tree is summarized here.
 		if len(*stack) == initial {
-			p.summarizeKids(tr, p.recMeta(tree), tk)
-			if tr.repeatDepth == 0 && !zeroHasSymChild {
-				for _, c := range tk {
+			p.summarizeKids(trTop, p.recMeta(top), tkTop)
+			if trTop.repeatDepth == 0 && !zeroHasSymChild {
+				for _, c := range tkTop {
 					if c&1 == 0 && p.rec(c).symbol == sym {
 						zeroHasSymChild = true
 						break
 					}
 				}
 			}
+		} else {
+			child, cr, ck = top, trTop, tkTop
 		}
 	}
 	return zeroHasSymChild

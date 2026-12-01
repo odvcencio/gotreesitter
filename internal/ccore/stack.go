@@ -136,11 +136,24 @@ func (p *Parser) nodeNew(prev int32, sub Handle, pending bool, state uint16) int
 				c++
 			}
 			node.nodeCount += c
-		} else if sub != 0 {
-			node.errorCost += p.errorCost(sub)
-			node.position = lenAdd(node.position, p.totalSize(sub))
-			node.nodeCount += p.subtreeNodeCount(sub)
-			node.dynPrec += p.dynPrec(sub)
+		} else if sub != 0 { // inline leaf: all fields live in the handle
+			u := uint64(sub)
+			if u&inlMissing != 0 {
+				node.errorCost += costPerMissingTree + costPerRecovery
+			}
+			sb := uint32(u>>56) & 0xff
+			padRow := uint32(u>>40) & 0xf
+			col := (uint32(u>>32) & 0xff) + sb
+			node.position.bytes += (uint32(u>>48) & 0xff) + sb
+			if padRow == 0 {
+				node.position.col += col
+			} else {
+				node.position.row += padRow
+				node.position.col = col
+			}
+			if u&inlVisible != 0 {
+				node.nodeCount++
+			}
 		}
 	}
 	return id

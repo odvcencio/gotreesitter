@@ -1,6 +1,7 @@
 package ccore
 
 import (
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -338,5 +339,33 @@ func TestFreshTreeCountsARecordItOwnsTwice(t *testing.T) {
 	}
 	if ref(x)&flagFree == 0 {
 		t.Error("X was not freed when its last owner went")
+	}
+}
+
+func TestSortU32AllRegimes(t *testing.T) {
+	sizes := []int{0, 1, 2, 17, 47, 48, 128, 1023, 1024, 2500}
+	var tmp []uint32
+	for _, n := range sizes {
+		got := make([]uint32, n)
+		state := uint32(0x12345678 + n*97)
+		for i := range got {
+			state = state*1664525 + 1013904223
+			switch i % 7 {
+			case 0:
+				got[i] = 0
+			case 1:
+				got[i] = ^uint32(0)
+			case 2:
+				got[i] = state & 0xfff
+			default:
+				got[i] = state
+			}
+		}
+		want := slices.Clone(got)
+		slices.Sort(want)
+		sortU32(got, &tmp, nil)
+		if !slices.Equal(got, want) {
+			t.Fatalf("sortU32(n=%d) mismatch", n)
+		}
 	}
 }

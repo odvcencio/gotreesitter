@@ -217,6 +217,7 @@ func TestLinearReductionInPlaceMatchesGeneral(t *testing.T) {
 	}
 	cases := []linCase{
 		{name: "plain", items: []linItem{L(2), L(3), L(4)}, count: 2, wantFast: true},
+		{name: "count 1 in-place reuse", items: []linItem{L(2), L(3), L(4)}, count: 1, wantFast: true},
 		{name: "fragile repeat", items: []linItem{L(2), L(3), L(4)}, count: 2, fragile: true, wantFast: true},
 		{name: "trailing extras", items: []linItem{L(2), {"extra", 3}, L(4), {"extra", 5}, {"extra", 6}}, count: 2, wantFast: true},
 		{name: "pop ends at base", items: []linItem{L(2), L(3)}, count: 2, wantFast: true},
@@ -226,6 +227,9 @@ func TestLinearReductionInPlaceMatchesGeneral(t *testing.T) {
 		{name: "dynamic precedence", items: []linItem{L(2), {"prec", 3}, L(4)}, count: 2, dynPrec: 3, wantFast: true},
 		{name: "child count 0 fallback", items: []linItem{L(2), L(3)}, count: 0, wantFast: false},
 		{name: "null marker fallback", items: []linItem{L(2), {"null", 3}, L(4)}, count: 3, wantFast: false},
+		{name: "shared oldHead node", items: []linItem{L(2), L(3), L(4)}, count: 2, wantFast: true, setup: func(p *Parser) {
+			p.nodes[p.heads[0].node].refCount++
+		}},
 		{name: "shared mid-chain node", items: []linItem{L(2), L(3), L(4)}, count: 3, wantFast: true, setup: func(p *Parser) {
 			mid := p.nodes[p.heads[0].node].link0Node
 			p.nodes[mid].refCount++

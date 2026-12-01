@@ -89,7 +89,7 @@ func (p *Parser) reduceLinearInPlace(sym Symbol, count uint32, dynPrec int32, pr
 	}
 	oldHead := p.heads[0].node
 	node := oldHead
-	var subsBuf [16]Handle
+	var subsBuf [8]Handle
 	nSubs := 0
 	var buf []Handle
 	for n := uint32(0); n < count; {
@@ -144,13 +144,12 @@ func (p *Parser) reduceLinearInPlace(sym Symbol, count uint32, dynPrec int32, pr
 		children = subs
 		p.trailing = p.trailing[:0]
 	}
-	parent := p.newNode(sym, children, productionID)
+	parent, r := p.newNodeRec(sym, children, productionID)
 	if buf != nil {
 		p.putBuf(buf)
 	}
 	state := p.nodes[node].state
 	next := p.nextState(state, sym)
-	r := p.rec(parent)
 	if endOfNonTerminalExtra && next == state {
 		r.flags |= heapExtra
 	}
@@ -164,27 +163,54 @@ func (p *Parser) reduceLinearInPlace(sym Symbol, count uint32, dynPrec int32, pr
 
 	// Release the popped linear chain back to p.free, transferring its reference
 	// on node directly to head 0 (unless a popped node is shared, in which case
-	// we stop releasing and retain node for head 0).
-	id := oldHead
-	for id != node {
-		nd := &p.nodes[id]
-		if nd.refCount > 1 {
-			nd.refCount--
-			p.nodes[node].refCount++
-			break
-		}
-		nextID := nd.link0Node
-		if len(p.free) == cap(p.free) {
-			p.free = grow(&p.led, p.free, 1)
-		}
-		p.free = append(p.free, id)
-		id = nextID
-	}
+	// we stop releasing and retain node for head 0). When oldHead has a single
+	// owner, overwrite it in place as the new head node to skip freeing and
+	// immediately reallocating a stackNode and re-fetching parent's rec.
 	h := &p.heads[0]
-	h.node = node
 	h.status = headActive
 	h.lookaheadWhenPaused = 0
-	p.push(0, parent, false, next)
+	if p.nodes[oldHead].refCount == 1 {
+		id := p.nodes[oldHead].link0Node
+		for id != node {
+			nd := &p.nodes[id]
+			if nd.refCount > 1 {
+				nd.refCount--
+				p.nodes[node].refCount++
+				break
+			}
+			nextID := nd.link0Node
+			if len(p.free) == cap(p.free) {
+				p.free = grow(&p.led, p.free, 1)
+			}
+			p.free = append(p.free, id)
+			id = nextID
+		}
+		pn := &p.nodes[node]
+		dst := &p.nodes[oldHead]
+		dst.state = next
+		dst.link0Sub, dst.link0Node, dst.link0Pend = parent, node, false
+		dst.position = lenAdd(pn.position, lenAdd(r.padding, r.size))
+		dst.errorCost = pn.errorCost + r.errorCost
+		c := uint32(0)
+		dp := pn.dynPrec
+		if r.childCount != 0 {
+			c = r.visibleDescendantCount
+			dp += r.dynamicPrecedence
+		}
+		if r.flags&heapVisible != 0 {
+			c++
+		}
+		if r.symbol == symErrorRepeat {
+			c++
+		}
+		dst.nodeCount = pn.nodeCount + c
+		dst.dynPrec = dp
+	} else {
+		p.nodes[oldHead].refCount--
+		p.nodes[node].refCount++
+		h.node = node
+		p.push(0, parent, false, next)
+	}
 	for _, t := range p.trailing {
 		p.push(0, t, false, next)
 	}

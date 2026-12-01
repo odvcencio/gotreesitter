@@ -146,3 +146,48 @@ func TestSubtreeEditStackAndHeapFallback(t *testing.T) {
 	}
 	st.Release()
 }
+
+func TestNodeNewInlineLeafMatchesAccessors(t *testing.T) {
+	p := newTestParser(t)
+	base := p.nodeNew(-1, 0, false, 1)
+	p.nodes[base].position = Length{bytes: 10, row: 2, col: 4}
+	p.nodes[base].errorCost = 17
+	p.nodes[base].nodeCount = 3
+	p.nodes[base].dynPrec = 5
+
+	cases := []struct {
+		name    string
+		pad     Length
+		sz      Length
+		visible bool
+		missing bool
+	}{
+		{"same_line_visible", Length{bytes: 2, row: 0, col: 2}, Length{bytes: 5, col: 5}, true, false},
+		{"newline_pad_visible", Length{bytes: 4, row: 2, col: 3}, Length{bytes: 6, col: 6}, true, false},
+		{"same_line_hidden", Length{bytes: 1, row: 0, col: 1}, Length{bytes: 3, col: 3}, false, false},
+		{"newline_pad_missing", Length{bytes: 3, row: 1, col: 2}, Length{bytes: 0, col: 0}, true, true},
+	}
+	for _, tc := range cases {
+		sym := Symbol(3)
+		if !tc.visible {
+			sym = Symbol(0)
+		}
+		h := p.newLeaf(sym, tc.pad, tc.sz, 1, 7, false, false, false)
+		if tc.missing {
+			h |= Handle(inlMissing)
+		}
+		if h&1 == 0 {
+			t.Fatalf("%s: expected inline handle, got heap %#x", tc.name, h)
+		}
+		id := p.nodeNew(base, h, false, 9)
+		got := p.nodes[id]
+		wantPos := lenAdd(p.nodes[base].position, p.totalSize(h))
+		wantErr := p.nodes[base].errorCost + p.errorCost(h)
+		wantCnt := p.nodes[base].nodeCount + p.subtreeNodeCount(h)
+		wantDyn := p.nodes[base].dynPrec + p.dynPrec(h)
+		if got.position != wantPos || got.errorCost != wantErr || got.nodeCount != wantCnt || got.dynPrec != wantDyn {
+			t.Fatalf("%s: got (pos=%+v err=%d cnt=%d dyn=%d), want (%+v %d %d %d)",
+				tc.name, got.position, got.errorCost, got.nodeCount, got.dynPrec, wantPos, wantErr, wantCnt, wantDyn)
+		}
+	}
+}
