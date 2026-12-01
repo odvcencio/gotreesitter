@@ -14,6 +14,9 @@ func TestStackLayoutCompact(t *testing.T) {
 	if got := unsafe.Sizeof(stackNode{}); got != 48 {
 		t.Fatalf("unsafe.Sizeof(stackNode{}) = %d, want 48", got)
 	}
+	if got := unsafe.Sizeof(stackHead{}); got != 56 {
+		t.Fatalf("unsafe.Sizeof(stackHead{}) = %d, want 56", got)
+	}
 	if got := unsafe.Sizeof(rec{}); got != 64 {
 		t.Fatalf("unsafe.Sizeof(rec{}) = %d, want 64", got)
 	}

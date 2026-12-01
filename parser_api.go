@@ -1071,8 +1071,17 @@ func (p *Parser) parseWithTokenSourceRun(source []byte, ts TokenSource, reparseF
 			manageTokenSourceLifetime(ts)()
 			return tree, nil
 		}
-	} else if marked {
-		p.ccoreCountProviderDecline()
+	} else {
+		allowStream := !marked
+		if marked {
+			allowStream = p.ccoreCountProviderDecline()
+		}
+		if allowStream && !p.recoveryInitialOnly {
+			if tree, ok := p.ccoreFullParseStream(source, ts); ok {
+				manageTokenSourceLifetime(ts)()
+				return tree, nil
+			}
+		}
 	}
 	if !p.recoveryInitialOnly {
 		if tree, ok := p.attemptAdmissionCandidateFullParse(source, nil, false); ok {
@@ -1147,8 +1156,18 @@ func (p *Parser) parseIncrementalWithTokenSourceRun(source []byte, oldTree *Tree
 		if tree, ok := p.ccoreReparseProvider(source, oldTree, ccoreTableProvider); ok {
 			return tree, nil
 		}
-	} else if marked {
-		p.ccoreCountProviderDecline()
+	} else {
+		allowStream := !marked
+		if marked {
+			allowStream = p.ccoreCountProviderDecline()
+		}
+		if allowStream && !p.recoveryInitialOnly {
+			endBudget := p.enterParseBudget()
+			defer endBudget()
+			if tree, ok := p.ccoreReparseStream(source, oldTree, ts); ok {
+				return tree, nil
+			}
+		}
 	}
 	return p.parseIncrementalWithTokenSourceChanged(source, oldTree, ts, reparseFactory)
 }
@@ -2865,8 +2884,19 @@ func (p *Parser) parseIncrementalWithTokenSourceProfiled(source []byte, oldTree 
 		if tree, ok := p.ccoreReparseProvider(source, oldTree, ccoreTableProvider); ok {
 			return tree, p.ccoreServedProfile(tree, oldTree, source, started), nil
 		}
-	} else if marked {
-		p.ccoreCountProviderDecline()
+	} else {
+		allowStream := !marked
+		if marked {
+			allowStream = p.ccoreCountProviderDecline()
+		}
+		if allowStream && !p.recoveryInitialOnly && ts != nil {
+			endBudget := p.enterParseBudget()
+			defer endBudget()
+			started := time.Now()
+			if tree, ok := p.ccoreReparseStream(source, oldTree, ts); ok {
+				return tree, p.ccoreServedProfile(tree, oldTree, source, started), nil
+			}
+		}
 	}
 	return p.parseIncrementalWithTokenSourceChangedProfiled(source, oldTree, ts)
 }
@@ -2885,7 +2915,7 @@ func (p *Parser) ccoreServedProfile(tree, oldTree *Tree, source []byte, started 
 	reason := "ccore_fresh"
 	if p.parseWorkLimits.configured() {
 		reason = "configured_work_limits"
-	} else if oldTree.language == p.language && len(oldTree.edits) == 0 && len(oldTree.source) != len(source) {
+	} else if oldTree != nil && oldTree.language == p.language && len(oldTree.edits) == 0 && len(oldTree.source) != len(source) {
 		reason = incrementalMissingEditForLengthChangeReason
 	}
 	timing := freshParseFallbackTiming(started, tree, reason)

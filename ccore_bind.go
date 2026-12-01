@@ -720,12 +720,12 @@ func (l *Language) ccoreBlobCertified() bool {
 // ccoreSource says what produces the tokens of a request: the lexer the core
 // has itself (the built-in DFA), a scan provider that the certificate lists
 // and that the request qualified (a table-backed provider, which the core calls
-// in place of its automaton walk), or an ordinary stream, whose Next the core
-// never calls.
+// in place of its automaton walk), or an ordinary caller TokenSource stream
+// served through internal/ccore's TokenStream seam.
 type ccoreSource uint8
 
 const (
-	ccoreSourceStream   ccoreSource = iota // a caller's TokenSource: the present engine's
+	ccoreSourceStream   ccoreSource = iota // a caller's TokenSource stream
 	ccoreSourceDFA                         // the built-in DFA
 	ccoreSourceProvider                    // a qualified scan provider
 )
@@ -737,11 +737,7 @@ func (p *Parser) ccoreEligible(usingProductionDFA bool) bool {
 	return p.ccoreEligibleFor(ccoreSourceStream)
 }
 
-// ccoreEligibleFor is ccoreEligible for a kind of token producer. Only an
-// ordinary stream carries the scheduler's token-source requirement, which the
-// compact route keeps: a qualified provider is the core's own scan, so the
-// core does not need the requirement discharged by anything but the
-// qualification.
+// ccoreEligibleFor is ccoreEligible for a kind of token producer.
 func (p *Parser) ccoreEligibleFor(kind ccoreSource) bool {
 	return p.ccoreEligibleWithGrant(kind, 0)
 }
@@ -765,6 +761,11 @@ func (p *Parser) ccoreEligibleWithGrant(kind ccoreSource, granted sched.Mode) bo
 			// core path still checks the matching range certificate.
 			modes &^= sched.ForestRoute
 		}
+	} else if kind == ccoreSourceStream {
+		// Ordinary caller TokenSource streams run on the core's TokenStream
+		// seam, which serves selected ranges, explicit work limits, observers,
+		// and languages whose DFA default is the forest route.
+		modes &^= sched.TokenSource | sched.IncludedRanges | sched.WorkLimits | sched.Observer | sched.ForestRoute
 	}
 	return sched.Supports(sched.Request{Modes: modes &^ granted})
 }
@@ -1151,17 +1152,27 @@ func (p *Parser) ccoreProviderQualified(id string) bool {
 
 // ccoreCountProviderDecline counts why the core does not serve a request whose
 // token source is marked for the table-backed provider and bound to the
-// request, in ccoreDeclines with the other declines. It counts where a fresh
-// parse with the built-in lexer counts its own (ccoreFirstFresh): only when this
-// parser could use the core at all, so a language that is not certified, a
-// parser whose route is off, and a parser the present engine made for its own
-// recovery count nothing. The reason is the admission's, for example
-// provider_not_granted for a certificate that lists no provider.
-func (p *Parser) ccoreCountProviderDecline() {
-	if ccoreUnset() || p.recoveryInitialOnly || p.ccoreSuppressed() || !p.ccoreEligibleFor(ccoreSourceProvider) {
-		return
+// request, in ccoreDeclines with the other declines. It returns true when the
+// language is certified and admitted for the core and only the table-backed
+// provider grant was absent, so the caller may still serve the unwrapped
+// source through the ordinary stream seam without counting a second decline.
+func (p *Parser) ccoreCountProviderDecline() bool {
+	if ccoreUnset() || p.recoveryInitialOnly || p.ccoreSuppressed() {
+		return false
 	}
-	p.ccoreAdmitProvider(ccoreTableProvider) // counts the reason when it declines
+	if !p.ccoreEligibleFor(ccoreSourceProvider) {
+		return p.ccoreEligibleFor(ccoreSourceStream)
+	}
+	a, reason, ok := p.ccoreAdmitQuiet()
+	if ok {
+		if a.grants(ccoreTableProvider) {
+			return false
+		}
+		ccoreDecline(ccoreDeclProviderNotGranted)
+		return true
+	}
+	ccoreDecline(reason)
+	return false
 }
 
 // ccoreParser takes a core parser of the language from its pool. Each public
@@ -1837,6 +1848,7 @@ type ccoreArenaState struct {
 	broken                   bool
 	incremental              bool
 	viewOrigin               bool
+	fromStream               bool
 	reusedNodes              int
 	reusedBytes              uint64
 }
@@ -2586,7 +2598,7 @@ func (a *ccoreArenaState) forTreeCopy() *ccoreArenaState {
 	if c == nil {
 		return nil
 	}
-	c.edits, c.curLen, c.broken, c.budget, c.viewOrigin = a.edits, a.curLen, a.broken, a.budget, a.viewOrigin
+	c.edits, c.curLen, c.broken, c.budget, c.viewOrigin, c.fromStream = a.edits, a.curLen, a.broken, a.budget, a.viewOrigin, a.fromStream
 	if a.ct != nil && !a.ct.Released() {
 		c.ct = a.ct.Copy()
 	} else {
@@ -2596,6 +2608,10 @@ func (a *ccoreArenaState) forTreeCopy() *ccoreArenaState {
 }
 
 func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (tree *Tree, ok bool, redo bool) {
+	return p.ccoreRunWithStream(adm, source, old, nil)
+}
+
+func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccore.Tree, stream *ccoreStreamAdapter) (tree *Tree, ok bool, redo bool) {
 	st, blob := adm.st, adm.sha
 	lang := p.language
 	cp, err := st.get(lang)
@@ -2665,8 +2681,8 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 			adm.shortcut == certified.ShortcutDefault && adm.forestElection == nil && adm.modes&certified.Forest == 0)
 	lengthShortcutQualified := adm.modes&certified.Incr != 0 && adm.shortcut == certified.ShortcutTokenStableLength
 	viewsEnabled := ccoreViewsOn.Load() && !ccoreTestShortcutOff.Load()
-	cp.SetShortcut(viewsEnabled && shortcutQualified)
-	cp.SetLengthShortcut(viewsEnabled && lengthShortcutQualified)
+	cp.SetShortcut(stream == nil && viewsEnabled && shortcutQualified)
+	cp.SetLengthShortcut(stream == nil && viewsEnabled && lengthShortcutQualified)
 	if h := ccoreTestParserHook.Load(); h != nil {
 		(*h)(cp, true)
 	}
@@ -2689,7 +2705,7 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 		// metrics. When an external scanner, observer, or scan provider can
 		// allocate outside the ledger, arm the non-STW runtime/metrics heap
 		// backstop so unaccounted heap growth still trips the hard ceiling.
-		if st.scanner != nil || p.logger != nil || p.progressCallback() != nil || p.ambiguityProfile != nil || adm.provider != "" {
+		if st.scanner != nil || p.logger != nil || p.progressCallback() != nil || p.ambiguityProfile != nil || adm.provider != "" || stream != nil {
 			restoreHeap := p.ccoreEnterRuntimeMemoryBudget(lim.budget, len(source))
 			defer restoreHeap.restore()
 		}
@@ -2716,11 +2732,28 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 	t0 := nowNanos()
 	var scan ccore.ScanProvider // nil: the core walks its own automaton
 	var tableScan *ccore.TableScan
-	if adm.provider == ccore.TableScanID {
-		tableScan = ccore.NewTableScan(st.base, source)
-		scan = tableScan
+	var ct *ccore.Tree
+	var stop string
+	var resultErr bool
+	if stream != nil {
+		stream.led = cp.Ledger()
+		if lim.deadline {
+			stream.checkStop = func() bool {
+				if r := p.activeParseStopReason(); r != ParseStopNone {
+					stopped = r
+					return true
+				}
+				return false
+			}
+		}
+		ct, stop = cp.ParseWithIncludedStream(source, p.ccoreIncludedRanges(), ccore.TokenStreamFunc(stream.nextToken))
+	} else {
+		if adm.provider == ccore.TableScanID {
+			tableScan = ccore.NewTableScan(st.base, source)
+			scan = tableScan
+		}
+		ct, stop, resultErr = ccoreParseCore(cp, old, source, scan, p.ccoreIncludedRanges(), adm.forestElection, adm.modes&ccoreModeErrReuse != 0)
 	}
-	ct, stop, resultErr := ccoreParseCore(cp, old, source, scan, p.ccoreIncludedRanges(), adm.forestElection, adm.modes&ccoreModeErrReuse != 0)
 	if adm.forestElection != nil && stop != "" {
 		adm.forestElection.Stop = stop
 	}
@@ -2812,6 +2845,7 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 	}
 	built.ccoreStateOf().budget = lim.budget
 	built.ccoreStateOf().incremental = old != nil
+	built.ccoreStateOf().fromStream = stream != nil
 	built.ccoreStateOf().reusedNodes, built.ccoreStateOf().reusedBytes, _ = cp.ReuseStats()
 	rt := built.ensureParseRuntime()
 	rt.StopReason = ParseStopAccepted
@@ -2835,7 +2869,19 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 	rt.TokensConsumed = uint64(cp.Tokens())
 	rt.MultiStackTokens = uint64(cp.MultiTokens())
 	rt.SingleStackTokens = rt.TokensConsumed - rt.MultiStackTokens
-	if cp.ScannedBuiltinEnd() {
+	if stream != nil {
+		rt.LastTokenEndByte = stream.lastEndByte
+		rt.LastTokenSymbol = stream.lastSymbol
+		rt.LastTokenWasEOF = stream.lastWasEOF
+		rt.TokenSourceEOFEarly = stream.eofEarly
+		if stream.eofEarly && rt.StopReason == ParseStopAccepted {
+			rt.StopReason = ParseStopTokenSourceEOF
+		}
+		rt.Truncated = rt.RootEndByte < rt.ExpectedEOFByte
+		if rt.Truncated && !stream.eofEarly && parserTailAllowsCleanAcceptance(source, rt.RootEndByte, rt.ExpectedEOFByte, included, languageLineContinuationEscapeByte(lang)) {
+			rt.Truncated = false
+		}
+	} else if cp.ScannedBuiltinEnd() {
 		rt.Truncated = rt.RootEndByte < rt.ExpectedEOFByte
 		if rt.Truncated && rt.StopReason == ParseStopAccepted {
 			rt.StopReason = ParseStopAcceptedPrefix
@@ -2959,6 +3005,38 @@ func (p *Parser) ccoreFullParseProvider(source []byte, provider string) (tree *T
 	return tree, ok
 }
 
+// ccoreFullParseStream serves a fresh parse from an ordinary caller TokenSource
+// through internal/ccore's TokenStream seam when the core admits the request.
+// Admission is checked before any token is read from ts.
+func (p *Parser) ccoreFullParseStream(source []byte, ts TokenSource) (tree *Tree, ok bool) {
+	if ccoreUnset() || ts == nil || !p.ccoreEligibleFor(ccoreSourceStream) {
+		return nil, false
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			tree, ok = nil, false
+			ccoreDecline(ccoreDeclPanic)
+		}
+	}()
+	adm, ok := p.ccoreAdmitProvider("")
+	if !ok {
+		return nil, false
+	}
+	stream := newCcoreStreamAdapter(p.wrapIncludedRanges(ts), source, p.included)
+	tree, ok, _ = p.ccoreRunWithStream(adm, source, nil, stream)
+	if ok {
+		ccoreServedFresh.Add(1)
+	}
+	return tree, ok
+}
+
+// ccoreReparseStream serves an incremental TokenSource parse from an ordinary
+// caller stream on internal/ccore. Following D8, opaque caller streams parse
+// fresh (core:fresh) so incremental reuse is never assumed without proof.
+func (p *Parser) ccoreReparseStream(source []byte, _ *Tree, ts TokenSource) (tree *Tree, ok bool) {
+	return p.ccoreFullParseStream(source, ts)
+}
+
 // ccoreNeverServes is the first test of a reparse without edits, small enough to
 // be inlined at the call sites because such a reparse takes a few nanoseconds.
 // It is true when the language's blob has no certificate and no test
@@ -2994,7 +3072,7 @@ func (p *Parser) ccoreUnchangedTreeAllowedFor(oldTree *Tree, kind ccoreSource) b
 	if ccoreUnset() {
 		return st == nil
 	}
-	if !p.ccoreEligibleForReparse(kind, oldTree) { // a request with an ordinary caller token source is the present engine's
+	if !p.ccoreEligibleForReparse(kind, oldTree) {
 		return st == nil
 	}
 	adm, _, ok := p.ccoreAdmitQuiet()
@@ -3002,6 +3080,9 @@ func (p *Parser) ccoreUnchangedTreeAllowedFor(oldTree *Tree, kind ccoreSource) b
 		return st == nil
 	}
 	if st == nil || st.binding != adm.binding {
+		return false
+	}
+	if kind == ccoreSourceStream && !st.fromStream {
 		return false
 	}
 	if len(p.included) > 0 && (st.ct == nil || !slices.Equal(st.ct.IncludedRanges(), p.ccoreIncludedRanges())) {
@@ -3197,6 +3278,8 @@ func (p *Parser) ccoreOldFor(adm ccoreAdmission, old *Tree, source []byte) (*cco
 		return nil, ccoreIncrForeign
 	}
 	switch {
+	case st.fromStream:
+		return nil, ccoreIncrForeign
 	case st.forestElection && (!st.forestOrdinaryCompatible || adm.provider != ""):
 		return nil, ccoreIncrNotCertified
 	case old.language != p.language:
@@ -4778,6 +4861,299 @@ func sameSourceBytes(a, b []byte) bool {
 		return false
 	}
 	return len(a) == 0 || &a[0] == &b[0]
+}
+
+const (
+	ccoreMaxConsecutiveZeroWidthStreamTokens = 1024
+	ccoreMaxConsecutiveDroppedStreamTokens   = 1024
+)
+
+// ccoreStreamAdapter bridges an ordinary caller TokenSource onto
+// internal/ccore's TokenStream interface. Non-EOF tokens emitted by ts.Next()
+// are buffered by monotonic token cursor so GLR splits, backtracking, and
+// error recovery observe consistent tokens at the same cursor without losing
+// tokens or looping on zero-width or out-of-order streams.
+type ccoreStreamAdapter struct {
+	ts              TokenSource
+	stateful        interface{ SetParserState(StateID) }
+	glrStateful     interface{ SetGLRStates([]StateID) }
+	src             []byte
+	expectedEOFByte uint32
+	led             *ccore.Ledger
+	checkStop       func() bool
+
+	buf           []ccore.StreamToken
+	glrScratch    []StateID
+	done          bool
+	eofTok        ccore.StreamToken
+	eofEarly      bool
+	highWaterByte uint32
+	samePosZero   int
+
+	ptByte uint32
+	pt     Point
+
+	lastEndByte uint32
+	lastSymbol  Symbol
+	lastWasEOF  bool
+}
+
+func newCcoreStreamAdapter(ts TokenSource, src []byte, included []Range) *ccoreStreamAdapter {
+	expectedEOF := uint32(len(src))
+	if n := len(included); n != 0 {
+		expectedEOF = included[n-1].EndByte
+	}
+	stateful, _ := ts.(interface{ SetParserState(StateID) })
+	glrStateful, _ := ts.(interface{ SetGLRStates([]StateID) })
+	return &ccoreStreamAdapter{
+		ts:              ts,
+		stateful:        stateful,
+		glrStateful:     glrStateful,
+		src:             src,
+		expectedEOFByte: expectedEOF,
+	}
+}
+
+func (s *ccoreStreamAdapter) pointAt(offset uint32) Point {
+	if offset > uint32(len(s.src)) {
+		offset = uint32(len(s.src))
+	}
+	if offset < s.ptByte {
+		s.ptByte = 0
+		s.pt = Point{}
+	}
+	for s.ptByte < offset {
+		if s.src[s.ptByte] == '\n' {
+			s.pt.Row++
+			s.pt.Column = 0
+		} else {
+			s.pt.Column++
+		}
+		s.ptByte++
+	}
+	return s.pt
+}
+
+func (s *ccoreStreamAdapter) finishAtHighWater() bool {
+	eofByte := s.highWaterByte
+	if eofByte > s.expectedEOFByte {
+		eofByte = s.expectedEOFByte
+	}
+	eofPt := s.pointAt(eofByte)
+	s.done = true
+	s.eofTok = ccore.StreamToken{
+		Token: ccore.Token{
+			Symbol:       0,
+			StartByte:    eofByte,
+			EndByte:      eofByte,
+			StartRow:     eofPt.Row,
+			StartCol:     eofPt.Column,
+			EndRow:       eofPt.Row,
+			EndCol:       eofPt.Column,
+			LookaheadEnd: eofByte + 1,
+		},
+	}
+	if eofByte < s.expectedEOFByte {
+		s.eofEarly = true
+	}
+	s.lastEndByte = eofByte
+	s.lastSymbol = 0
+	s.lastWasEOF = true
+	return true
+}
+
+func (s *ccoreStreamAdapter) pullOne(parseState uint16, glrStates []uint16) bool {
+	dropped := 0
+	srcLen := uint32(len(s.src))
+	for {
+		if s.checkStop != nil && s.checkStop() {
+			return false
+		}
+		if s.glrStateful != nil {
+			if len(glrStates) > 1 {
+				if cap(s.glrScratch) < len(glrStates) {
+					if s.led != nil && s.led.Active() {
+						var ok bool
+						s.glrScratch, ok = ccore.Make[StateID](s.led, len(glrStates))
+						if !ok {
+							return false
+						}
+					} else {
+						s.glrScratch = make([]StateID, len(glrStates))
+					}
+				} else {
+					s.glrScratch = s.glrScratch[:len(glrStates)]
+				}
+				for i, st := range glrStates {
+					s.glrScratch[i] = StateID(st)
+				}
+				s.glrStateful.SetGLRStates(s.glrScratch)
+			} else {
+				s.glrStateful.SetGLRStates(nil)
+			}
+		}
+		if s.stateful != nil {
+			s.stateful.SetParserState(StateID(parseState))
+		}
+		tok := s.ts.Next()
+		if s.checkStop != nil && s.checkStop() {
+			return false
+		}
+		if tok.NoLookahead {
+			// internal/ccore handles mode.LexState == 0xFFFF natively
+			// (C/parser.c:510-514); skip synthetic NoLookahead markers emitted
+			// by legacy TokenSources so they never trigger spurious EOF reduces
+			// in ordinary parse states, while keeping a bound for termination.
+			s.samePosZero++
+			if s.samePosZero > ccoreMaxConsecutiveZeroWidthStreamTokens {
+				return s.finishAtHighWater()
+			}
+			continue
+		}
+		if tok.Symbol == 0 && !tok.Missing {
+			eofByte := tok.EndByte
+			if eofByte < tok.StartByte {
+				eofByte = tok.StartByte
+			}
+			if eofByte > s.expectedEOFByte {
+				eofByte = s.expectedEOFByte
+			}
+			if eofByte < s.highWaterByte {
+				eofByte = s.highWaterByte
+			}
+			eofPt := tok.EndPoint
+			if eofByte != tok.EndByte || (eofByte > 0 && eofPt == (Point{})) {
+				eofPt = s.pointAt(eofByte)
+			}
+			s.done = true
+			s.eofTok = ccore.StreamToken{
+				Token: ccore.Token{
+					Symbol:       0,
+					StartByte:    eofByte,
+					EndByte:      eofByte,
+					StartRow:     eofPt.Row,
+					StartCol:     eofPt.Column,
+					EndRow:       eofPt.Row,
+					EndCol:       eofPt.Column,
+					LookaheadEnd: eofByte + 1,
+				},
+			}
+			if eofByte < s.expectedEOFByte {
+				s.eofEarly = true
+			}
+			s.lastEndByte = eofByte
+			s.lastSymbol = 0
+			s.lastWasEOF = true
+			return true
+		}
+
+		startByte, endByte := tok.StartByte, tok.EndByte
+		if startByte > srcLen {
+			startByte = srcLen
+		}
+		if endByte > srcLen {
+			endByte = srcLen
+		}
+		if endByte < startByte {
+			endByte = startByte
+		}
+		if !tok.NoLookahead && startByte < s.highWaterByte {
+			dropped++
+			if dropped > ccoreMaxConsecutiveDroppedStreamTokens {
+				return s.finishAtHighWater()
+			}
+			continue
+		}
+		if tok.NoLookahead || endByte == startByte {
+			if tok.NoLookahead || startByte == s.highWaterByte {
+				s.samePosZero++
+				if s.samePosZero > ccoreMaxConsecutiveZeroWidthStreamTokens {
+					return s.finishAtHighWater()
+				}
+			} else {
+				s.samePosZero = 1
+			}
+		} else {
+			s.samePosZero = 0
+		}
+
+		startPt, endPt := tok.StartPoint, tok.EndPoint
+		if startByte != tok.StartByte || (startByte > 0 && startPt == (Point{})) {
+			startPt = s.pointAt(startByte)
+		}
+		if endByte != tok.EndByte || (endByte > 0 && endPt == (Point{})) {
+			endPt = s.pointAt(endByte)
+		}
+		if endByte == startByte {
+			endPt = startPt
+		}
+
+		st := ccore.StreamToken{
+			Token: ccore.Token{
+				Symbol:       ccore.Symbol(tok.Symbol),
+				StartByte:    startByte,
+				EndByte:      endByte,
+				StartRow:     startPt.Row,
+				StartCol:     startPt.Column,
+				EndRow:       endPt.Row,
+				EndCol:       endPt.Column,
+				LookaheadEnd: tok.lexerLookaheadEndByte,
+			},
+			Missing:         tok.Missing,
+			NoLookahead:     tok.NoLookahead,
+			External:        tok.ExternalScannerToken,
+			Keyword:         tok.isKeyword(),
+			DependsOnColumn: tok.dependsOnColumn(),
+			Error:           tok.Symbol == errorSymbol,
+		}
+		if !tok.NoLookahead && endByte > s.highWaterByte {
+			s.highWaterByte = endByte
+		}
+		if s.led != nil && s.led.Active() {
+			var ok bool
+			s.buf, ok = ccore.Push(s.led, s.buf, st)
+			if !ok {
+				return false
+			}
+		} else {
+			s.buf = append(s.buf, st)
+		}
+		s.lastEndByte = endByte
+		s.lastSymbol = tok.Symbol
+		s.lastWasEOF = false
+		return true
+	}
+}
+
+// nextToken serves ccore.TokenStream via ccore.TokenStreamFunc so no exported
+// method lands on a root type in the v1layout API snapshots.
+func (s *ccoreStreamAdapter) nextToken(parseState uint16, glrStates []uint16, start ccore.Length, cursor uint32, out *ccore.StreamToken) bool {
+	if s.checkStop != nil && s.checkStop() {
+		return false
+	}
+	for int(cursor) >= len(s.buf) && !s.done {
+		if !s.pullOne(parseState, glrStates) {
+			return false
+		}
+	}
+	if int(cursor) < len(s.buf) {
+		*out = s.buf[cursor]
+		return true
+	}
+	eof := s.eofTok
+	if eof.StartByte < start.Bytes() {
+		eof.StartByte, eof.EndByte = start.Bytes(), start.Bytes()
+		eof.StartRow, eof.StartCol = start.Row(), start.Col()
+		eof.EndRow, eof.EndCol = start.Row(), start.Col()
+	}
+	if eof.EndByte < s.expectedEOFByte {
+		s.eofEarly = true
+	}
+	s.lastEndByte = eof.EndByte
+	s.lastSymbol = 0
+	s.lastWasEOF = true
+	*out = eof
+	return true
 }
 
 func (p *Parser) runCoreForestTransport(source []byte, automatic bool) (*Tree, *ccore.ForestElection) {

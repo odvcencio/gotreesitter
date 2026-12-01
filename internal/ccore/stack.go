@@ -73,6 +73,7 @@ type stackHead struct { // C StackHead
 	lastExternal         Handle
 	lookaheadWhenPaused  Handle
 	status               uint8
+	streamCursor         uint32         // token index in Parser.streamProv; fits in existing alignment padding
 	summary              []summaryEntry // recovery (stack_summary.go)
 }
 
@@ -305,7 +306,7 @@ func (p *Parser) addVersion(original int, node int32) int { // C/stack.c ts_stac
 	if len(p.heads) == cap(p.heads) {
 		p.heads = grow(&p.led, p.heads, 1)
 	}
-	p.heads = append(p.heads, stackHead{node: node, nodeCountAtLastError: o.nodeCountAtLastError, lastExternal: o.lastExternal, status: headActive})
+	p.heads = append(p.heads, stackHead{node: node, nodeCountAtLastError: o.nodeCountAtLastError, lastExternal: o.lastExternal, status: headActive, streamCursor: o.streamCursor})
 	p.nodeRetain(node)
 	return len(p.heads) - 1
 }
@@ -496,6 +497,7 @@ func (p *Parser) canMerge(v1, v2 int) bool { // C/stack.c ts_stack_can_merge
 	}
 	return h1.status == headActive && h2.status == headActive && n1.state == n2.state &&
 		n1.position.bytes == n2.position.bytes && n1.errorCost == n2.errorCost &&
+		h1.streamCursor == h2.streamCursor &&
 		p.extStateEq(h1.lastExternal, h2.lastExternal)
 }
 

@@ -414,6 +414,9 @@ func (p *Parser) pushSkippedToken(version int, lookahead Handle, join bool) {
 	}
 	p.push(version, errorRepeat, false, 0)
 	p.extShift(version, lookahead) // C/parser.c:1463
+	if p.streamProv != nil && p.symbol(lookahead) != 0 {
+		p.heads[version].streamCursor++
+	}
 	// C/parser.c:1473-1481: the parse has an error when no version is out of error.
 	hasError := true
 	for i := range p.heads {
@@ -428,7 +431,7 @@ func (p *Parser) pushSkippedToken(version int, lookahead Handle, join bool) {
 // These conditions prove strict cost dominance only if the sibling consumes
 // the same ordinary inline leaf in a single non-extra, non-error shift.
 func (p *Parser) strictSkipCandidate(token Handle, lastPosition uint32) bool {
-	if len(p.heads) != 2 || p.ext.active || token&1 == 0 ||
+	if len(p.heads) != 2 || p.ext.active || p.streamProv != nil || token&1 == 0 ||
 		!p.visible(token) || p.extra(token) || p.missing(token) {
 		return false
 	}

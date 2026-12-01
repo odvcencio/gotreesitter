@@ -181,7 +181,13 @@ func TestJavaEOFCommentAppendUsesEditedFreshWitness(t *testing.T) {
 				if b != '\n' && rebuilds != 0 {
 					t.Fatalf("certified append %q rebuilt a fresh stream %d times", b, rebuilds)
 				}
-				if b == '\n' && rebuilds == 0 {
+				if candidate {
+					// The core serves ordinary incremental token streams directly
+					// via core:fresh (D8), so no legacy EOF-extra rebuild witness runs.
+					if rebuilds != 0 {
+						t.Fatalf("core stream append %q rebuilt a second stream %d times", b, rebuilds)
+					}
+				} else if b == '\n' && rebuilds == 0 {
 					t.Fatal("newline bypassed fresh verification")
 				}
 				old, source = next, edited

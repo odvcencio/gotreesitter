@@ -5928,18 +5928,19 @@ func scanRun(t *testing.T, langName string, call scanCall, variant string, grant
 
 var scanLangs = []string{"json", "python"}
 
-// A token source that the core cannot vouch for is never replaced: its tokens
-// give its own tree, the parser reads it, and the core serves nothing. This
-// holds for a plain stream, for a type that embeds the trusted wrapper, for a
-// wrapper made over other bytes or for another language, and for a wrapper over
-// a blob whose certificate lists no provider. Only the last is a request the
-// core declines: it is counted once as provider_not_granted, and the others are
-// ordinary streams that count no such decline.
+// A token source that the core cannot vouch for as table-v1 is never replaced
+// by the grammar's own DFA: its tokens give its own tree, the core reads it
+// through the TokenStream seam (nexts > 0, served == 1, provider scans == 0).
+// This holds for a plain stream, for a type that embeds the trusted wrapper,
+// for a wrapper made over other bytes or for another language, and for a
+// wrapper over a blob whose certificate lists no provider. Only the last counts
+// provider_not_granted once (declining table-v1 before falling through to the
+// stream seam), and the others count no such decline.
 func TestCoreScanTokenSourceNeverReplacesAStream(t *testing.T) {
 	for _, langName := range scanLangs {
 		for _, call := range scanCalls() {
 			control := scanRun(t, langName, call, "stream", []string{"table-v1"})
-			if control.nexts == 0 || control.served != 0 || control.scans != 0 {
+			if control.nexts == 0 || control.served != 1 || control.scans != 0 {
 				t.Fatalf("%s/%s control: nexts %d served %d scans %d", langName, call.name, control.nexts, control.served, control.scans)
 			}
 			if control.digest == control.expectedDigest {
@@ -5954,8 +5955,8 @@ func TestCoreScanTokenSourceNeverReplacesAStream(t *testing.T) {
 				if got.digest != control.digest {
 					t.Errorf("%s/%s/%s: tree differs from the stream's own tree", langName, call.name, variant)
 				}
-				if got.nexts == 0 || got.served != 0 || got.scans != 0 {
-					t.Errorf("%s/%s/%s: nexts %d served %d provider scans %d, want the source read and the core unused", langName, call.name, variant, got.nexts, got.served, got.scans)
+				if got.nexts == 0 || got.served != 1 || got.scans != 0 {
+					t.Errorf("%s/%s/%s: nexts %d served %d provider scans %d, want the source read on core stream seam without table-v1", langName, call.name, variant, got.nexts, got.served, got.scans)
 				}
 				if variant != "embedded" && got.closedFirst != 1 {
 					t.Errorf("%s/%s/%s: the first source was closed %d times, want 1", langName, call.name, variant, got.closedFirst)
@@ -6085,8 +6086,8 @@ func TestCoreScanTokenSourceThroughEntries(t *testing.T) {
 					}
 					return
 				}
-				if rig.nexts() == 0 || served() != 0 || gts.CcoreTestProviderScans() != 0 {
-					t.Errorf("%s: nexts %d served %d scans %d, want the stream read and the core unused", what, rig.nexts(), served(), gts.CcoreTestProviderScans())
+				if rig.nexts() == 0 || served() != wantServed || gts.CcoreTestProviderScans() != 0 || ccoreWalkDigest(tree, lang) == digest {
+					t.Errorf("%s: nexts %d served %d scans %d, want the stream read on core stream seam without table-v1", what, rig.nexts(), served(), gts.CcoreTestProviderScans())
 				}
 			}
 
@@ -6334,8 +6335,8 @@ func TestCoreScanCAndCppFollowTheirProviderGrants(t *testing.T) {
 					t.Fatalf("with the grant: core serves %d, provider scans %d, declines %v, want 1, some and none", served, scans, declines)
 				}
 			case hasCert:
-				if served != 0 || scans != 0 || declines["provider_not_granted"] != 1 {
-					t.Fatalf("without the grant: core serves %d, provider scans %d, declines %v, want none and one provider_not_granted", served, scans, declines)
+				if served != 1 || scans != 0 || declines["provider_not_granted"] != 1 {
+					t.Fatalf("without the grant: core serves %d, provider scans %d, declines %v, want 1 stream serve, 0 provider scans, and one provider_not_granted", served, scans, declines)
 				}
 			default:
 				if served != 0 || scans != 0 || len(declines) != 0 {
@@ -6414,14 +6415,15 @@ func TestCoreScanTokenSourceIncludedRanges(t *testing.T) {
 	})
 
 	for _, control := range []struct {
-		name    string
-		variant string
-		modes   uint8
-		grants  []string
+		name       string
+		variant    string
+		modes      uint8
+		grants     []string
+		wantServed int64
 	}{
-		{"missing range grant", "trusted", ccoreModesIncr, []string{ccore.TableScanID}},
-		{"missing provider grant", "trusted", ccoreModesIncr | certified.Ranges, nil},
-		{"ordinary source", "stream", ccoreModesIncr | certified.Ranges, []string{ccore.TableScanID}},
+		{"missing range grant", "trusted", ccoreModesIncr, []string{ccore.TableScanID}, 0},
+		{"missing provider grant", "trusted", ccoreModesIncr | certified.Ranges, nil, 1},
+		{"ordinary source", "stream", ccoreModesIncr | certified.Ranges, []string{ccore.TableScanID}, 1},
 	} {
 		t.Run(control.name, func(t *testing.T) {
 			if control.modes&certified.Ranges == 0 {
@@ -6449,8 +6451,8 @@ func TestCoreScanTokenSourceIncludedRanges(t *testing.T) {
 			if got != nil {
 				defer got.Release()
 			}
-			if served, scans := coreScanJavaCounts(); rig.nexts() == 0 || served != 0 || scans != 0 || rig.probes[0].closed != 1 {
-				t.Fatalf("nexts=%d closed=%d served=%d provider scans=%d", rig.nexts(), rig.probes[0].closed, served, scans)
+			if served, scans := coreScanJavaCounts(); rig.nexts() == 0 || served != control.wantServed || scans != 0 || rig.probes[0].closed != 1 {
+				t.Fatalf("nexts=%d closed=%d served=%d (want %d) provider scans=%d", rig.nexts(), rig.probes[0].closed, served, control.wantServed, scans)
 			}
 		})
 	}
@@ -7124,4 +7126,452 @@ func TestProgressCallbackLegacyForest(t *testing.T) {
 			}
 		})
 	}
+}
+
+type streamSliceSource struct {
+	tokens     []gts.Token
+	eof        gts.Token
+	idx        int
+	nexts      int
+	closes     int
+	statesSeen []gts.StateID
+	glrSeen    int
+	repeatLast bool // misbehaving stream: keep returning tokens[len-1] forever
+}
+
+func (s *streamSliceSource) Next() gts.Token {
+	s.nexts++
+	if s.idx < len(s.tokens) {
+		tok := s.tokens[s.idx]
+		if !(s.repeatLast && s.idx == len(s.tokens)-1) {
+			s.idx++
+		}
+		return tok
+	}
+	return s.eof
+}
+
+func (s *streamSliceSource) Close() { s.closes++ }
+
+func (s *streamSliceSource) SetParserState(st gts.StateID) {
+	s.statesSeen = append(s.statesSeen, st)
+}
+
+func (s *streamSliceSource) SetGLRStates(_ []gts.StateID) {
+	s.glrSeen++
+}
+
+func runStreamWithTimeout(t *testing.T, timeout time.Duration, fn func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		fn()
+	}()
+	select {
+	case <-done:
+	case <-time.After(timeout):
+		t.Fatalf("stream TokenSource parse timed out after %v", timeout)
+	}
+}
+
+// TestCcoreStreamTokenSourceEdgeCases covers PR-RC-3 ordinary caller
+// TokenSource routing on internal/ccore with strict timeouts: empty input,
+// no final newline, GLR ambiguity via GoTokenSource, invalid lookahead / error
+// recovery, misbehaving zero-width/backwards/reversed/out-of-bounds streams,
+// Missing and NoLookahead tokens, incremental edit (core:fresh + 0-alloc
+// unchanged fast path), Close-once across all entry points, SetParserState,
+// and included ranges.
+func TestCcoreStreamTokenSourceEdgeCases(t *testing.T) {
+	jsonLang := ccoreRouteLang(t, "json")
+	sym := func(lang *gts.Language, name string) gts.Symbol {
+		t.Helper()
+		s, ok := lang.SymbolByName(name)
+		if !ok {
+			t.Fatalf("symbol %q not found in %s", name, lang.Name)
+		}
+		return s
+	}
+
+	t.Run("empty_input_and_empty_stream", func(t *testing.T) {
+		runStreamWithTimeout(t, 2*time.Second, func() {
+			for _, langName := range []string{"json", "python", "go"} {
+				lang := ccoreRouteLang(t, langName)
+				ts := &streamSliceSource{}
+				gts.CcoreTestReset()
+				tree, err := gts.NewParser(lang).ParseWithTokenSourceStrict([]byte(""), ts)
+				if err != nil || tree == nil {
+					t.Fatalf("%s empty input: tree=%v err=%v", langName, tree, err)
+				}
+				defer tree.Release()
+				served, scans := coreScanJavaCounts()
+				if served != 1 || scans != 0 || ts.nexts == 0 || ts.closes != 1 {
+					t.Fatalf("%s empty: served=%d scans=%d nexts=%d closes=%d", langName, served, scans, ts.nexts, ts.closes)
+				}
+				if !gts.CcoreTestFromCore(tree) {
+					t.Fatalf("%s empty: tree not backed by core", langName)
+				}
+				if tree.ParseStopReason() != gts.ParseStopAccepted {
+					t.Fatalf("%s empty: stop=%q, want accepted", langName, tree.ParseStopReason())
+				}
+			}
+		})
+	})
+
+	t.Run("no_final_newline_and_state_callbacks", func(t *testing.T) {
+		runStreamWithTimeout(t, 2*time.Second, func() {
+			src := []byte("[1,2]")
+			ts := &streamSliceSource{
+				tokens: []gts.Token{
+					{Symbol: sym(jsonLang, "["), StartByte: 0, EndByte: 1},
+					{Symbol: sym(jsonLang, "number"), StartByte: 1, EndByte: 2},
+					{Symbol: sym(jsonLang, ","), StartByte: 2, EndByte: 3},
+					{Symbol: sym(jsonLang, "number"), StartByte: 3, EndByte: 4},
+					{Symbol: sym(jsonLang, "]"), StartByte: 4, EndByte: 5},
+				},
+				eof: gts.Token{Symbol: 0, StartByte: 5, EndByte: 5},
+			}
+			gts.CcoreTestReset()
+			tree, err := gts.NewParser(jsonLang).ParseWithTokenSourceStrict(src, ts)
+			if err != nil || tree == nil {
+				t.Fatalf("ParseWithTokenSourceStrict: %v", err)
+			}
+			defer tree.Release()
+			served, scans := coreScanJavaCounts()
+			if served != 1 || scans != 0 || ts.nexts == 0 || ts.closes != 1 || len(ts.statesSeen) == 0 {
+				t.Fatalf("served=%d scans=%d nexts=%d closes=%d states=%d", served, scans, ts.nexts, ts.closes, len(ts.statesSeen))
+			}
+			want, err := gts.NewParser(jsonLang).ParseStrict(src)
+			if err != nil || want == nil {
+				t.Fatal(err)
+			}
+			defer want.Release()
+			if ccoreWalkDigest(tree, jsonLang) != ccoreWalkDigest(want, jsonLang) {
+				t.Fatalf("tree differs from DFA: got %s, want %s", tree.RootNode().SExpr(jsonLang), want.RootNode().SExpr(jsonLang))
+			}
+		})
+	})
+
+	t.Run("glr_ambiguity_go_token_source_and_no_final_newline", func(t *testing.T) {
+		runStreamWithTimeout(t, 2*time.Second, func() {
+			goLang := ccoreRouteLang(t, "go")
+			src := []byte("package p\nfunc f() { _ = Foo[int](Foo[int](a)) }") // no final newline, GLR generic call
+			ts, err := grammars.NewGoTokenSource(src, goLang)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gts.CcoreTestReset()
+			tree, err := gts.NewParser(goLang).ParseWithTokenSourceStrict(src, ts)
+			if err != nil || tree == nil {
+				t.Fatalf("GoTokenSource parse: %v", err)
+			}
+			defer tree.Release()
+			served, scans := coreScanJavaCounts()
+			if served != 1 || scans != 0 || !gts.CcoreTestFromCore(tree) {
+				t.Fatalf("GoTokenSource: served=%d scans=%d core=%v", served, scans, gts.CcoreTestFromCore(tree))
+			}
+			if tree.RootNode().HasError() || tree.RootNode().EndByte() != uint32(len(src)) {
+				t.Fatalf("GoTokenSource: hasError=%v end=%d/%d sexpr=%s", tree.RootNode().HasError(), tree.RootNode().EndByte(), len(src), tree.RootNode().SExpr(goLang))
+			}
+		})
+	})
+
+	t.Run("invalid_lookahead_and_recovery_never_uses_dfa", func(t *testing.T) {
+		runStreamWithTimeout(t, 2*time.Second, func() {
+			// Valid JSON bytes, invalid stream tokens -> must produce error tree via core stream.
+			src := []byte("[1,2]")
+			ts := &streamSliceSource{
+				tokens: []gts.Token{
+					{Symbol: sym(jsonLang, "{"), StartByte: 0, EndByte: 1},
+					{Symbol: sym(jsonLang, ","), StartByte: 1, EndByte: 2},
+					{Symbol: sym(jsonLang, ","), StartByte: 2, EndByte: 3},
+					{Symbol: sym(jsonLang, "}"), StartByte: 3, EndByte: 5},
+				},
+				eof: gts.Token{Symbol: 0, StartByte: 5, EndByte: 5},
+			}
+			gts.CcoreTestReset()
+			tree, err := gts.NewParser(jsonLang).ParseWithTokenSource(src, ts)
+			if err != nil || tree == nil {
+				t.Fatalf("invalid lookahead: %v", err)
+			}
+			defer tree.Release()
+			served, scans := coreScanJavaCounts()
+			if served != 1 || scans != 0 || ts.nexts == 0 || ts.closes != 1 {
+				t.Fatalf("served=%d scans=%d nexts=%d closes=%d", served, scans, ts.nexts, ts.closes)
+			}
+			if !tree.RootNode().HasError() || tree.RootNode().EndByte() != uint32(len(src)) {
+				t.Fatalf("expected error tree covering %d bytes, got hasError=%v end=%d", len(src), tree.RootNode().HasError(), tree.RootNode().EndByte())
+			}
+		})
+	})
+
+	t.Run("misbehaving_streams_terminate_cleanly", func(t *testing.T) {
+		numSym := sym(jsonLang, "number")
+		commaSym := sym(jsonLang, ",")
+		cases := []struct {
+			name string
+			src  []byte
+			ts   func() *streamSliceSource
+		}{
+			{
+				name: "infinite_zero_width",
+				src:  []byte("123"),
+				ts: func() *streamSliceSource {
+					return &streamSliceSource{
+						tokens:     []gts.Token{{Symbol: numSym, StartByte: 0, EndByte: 0}},
+						repeatLast: true,
+					}
+				},
+			},
+			{
+				name: "infinite_backwards",
+				src:  []byte("123"),
+				ts: func() *streamSliceSource {
+					return &streamSliceSource{
+						tokens:     []gts.Token{{Symbol: numSym, StartByte: 0, EndByte: 1}},
+						repeatLast: true,
+					}
+				},
+			},
+			{
+				name: "reversed_and_oob_and_bad_symbol",
+				src:  []byte("123"),
+				ts: func() *streamSliceSource {
+					return &streamSliceSource{
+						tokens: []gts.Token{
+							{Symbol: numSym, StartByte: 2, EndByte: 1},       // reversed
+							{Symbol: gts.Symbol(9999), StartByte: 2, EndByte: 3}, // invalid symbol
+							{Symbol: commaSym, StartByte: 50, EndByte: 60},   // out of bounds
+						},
+					}
+				},
+			},
+			{
+				name: "missing_and_nolookahead",
+				src:  []byte("123"),
+				ts: func() *streamSliceSource {
+					return &streamSliceSource{
+						tokens: []gts.Token{
+							{Symbol: numSym, StartByte: 0, EndByte: 1},
+							{Symbol: commaSym, StartByte: 1, EndByte: 1, Missing: true},
+							{Symbol: 0, StartByte: 1, EndByte: 1, NoLookahead: true},
+							{Symbol: numSym, StartByte: 1, EndByte: 3},
+						},
+						eof: gts.Token{Symbol: 0, StartByte: 3, EndByte: 3},
+					}
+				},
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				runStreamWithTimeout(t, 2*time.Second, func() {
+					ts := tc.ts()
+					gts.CcoreTestReset()
+					tree, err := gts.NewParser(jsonLang).ParseWithTokenSource(tc.src, ts)
+					if err != nil || tree == nil || tree.RootNode() == nil {
+						t.Fatalf("%s: tree=%v err=%v", tc.name, tree, err)
+					}
+					defer tree.Release()
+					served, scans := coreScanJavaCounts()
+					if served != 1 || scans != 0 || ts.closes != 1 || !gts.CcoreTestFromCore(tree) {
+						t.Fatalf("%s: served=%d scans=%d closes=%d core=%v", tc.name, served, scans, ts.closes, gts.CcoreTestFromCore(tree))
+					}
+					if tree.RootNode().IsError() && !tree.RootNode().HasError() {
+						t.Fatalf("%s: ERROR root has HasError()==false", tc.name)
+					}
+					if tree.RootNode().EndByte() > uint32(len(tc.src)) {
+						t.Fatalf("%s: RootEndByte %d > len(src) %d", tc.name, tree.RootNode().EndByte(), len(tc.src))
+					}
+				})
+			})
+		}
+	})
+
+	t.Run("early_eof_strict_fails_closed", func(t *testing.T) {
+		runStreamWithTimeout(t, 2*time.Second, func() {
+			src := []byte("[1,2]")
+			ts := &streamSliceSource{} // EOF at byte 0
+			gts.CcoreTestReset()
+			tree, err := gts.NewParser(jsonLang).ParseWithTokenSourceStrict(src, ts)
+			if tree == nil {
+				t.Fatal("expected partial tree")
+			}
+			defer tree.Release()
+			if !errors.Is(err, gts.ErrParseStoppedEarly) {
+				t.Fatalf("err = %v, want ErrParseStoppedEarly", err)
+			}
+			rt := tree.ParseRuntime()
+			if rt.StopReason != gts.ParseStopTokenSourceEOF || !rt.TokenSourceEOFEarly {
+				t.Fatalf("StopReason=%q TokenSourceEOFEarly=%v", rt.StopReason, rt.TokenSourceEOFEarly)
+			}
+			served, scans := coreScanJavaCounts()
+			if served != 1 || scans != 0 || ts.closes != 1 {
+				t.Fatalf("served=%d scans=%d closes=%d", served, scans, ts.closes)
+			}
+		})
+	})
+
+	t.Run("incremental_edit_and_zero_alloc_unchanged_and_close_once", func(t *testing.T) {
+		runStreamWithTimeout(t, 5*time.Second, func() {
+			goLang := ccoreRouteLang(t, "go")
+			src1 := []byte("package p\nvar x = 1\n")
+			src2 := []byte("package p\nvar x = 2\n")
+			p := gts.NewParser(goLang)
+
+			makeGoStream := func(b []byte) *streamSliceSource {
+				raw, err := grammars.NewGoTokenSource(b, goLang)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var toks []gts.Token
+				for {
+					tok := raw.Next()
+					if tok.Symbol == 0 {
+						return &streamSliceSource{tokens: toks, eof: tok}
+					}
+					toks = append(toks, tok)
+				}
+			}
+
+			// Fresh parse on stream.
+			ts1 := makeGoStream(src1)
+			gts.CcoreTestReset()
+			old, err := p.ParseWithTokenSourceStrict(src1, ts1)
+			if err != nil || old == nil {
+				t.Fatalf("fresh: %v", err)
+			}
+			defer old.Release()
+			if served, scans := coreScanJavaCounts(); served != 1 || scans != 0 || ts1.closes != 1 {
+				t.Fatalf("fresh: served=%d scans=%d closes=%d", served, scans, ts1.closes)
+			}
+
+			// Unchanged incremental reparse on stream-built tree: 0 allocations, 0 Next calls, Close once.
+			var unchangedTS streamSliceSource
+			allocs := testing.AllocsPerRun(20, func() {
+				unchangedTS.nexts = 0
+				unchangedTS.closes = 0
+				same, err := p.ParseIncrementalWithTokenSource(src1, old, &unchangedTS)
+				if err != nil || same == nil {
+					t.Fatalf("unchanged: %v", err)
+				}
+				same.Release()
+			})
+			if allocs != 0 {
+				t.Fatalf("unchanged stream reparse allocated %v allocs/op, want 0", allocs)
+			}
+			if unchangedTS.nexts != 0 || unchangedTS.closes != 1 {
+				t.Fatalf("unchanged: nexts=%d closes=%d, want 0 and 1", unchangedTS.nexts, unchangedTS.closes)
+			}
+
+			// Edited incremental reparse: core:fresh on stream, matches fresh parse.
+			old.Edit(gts.InputEdit{
+				StartByte: 18, OldEndByte: 19, NewEndByte: 19,
+				StartPoint: gts.Point{Row: 1, Column: 8}, OldEndPoint: gts.Point{Row: 1, Column: 9}, NewEndPoint: gts.Point{Row: 1, Column: 9},
+			})
+			ts2 := makeGoStream(src2)
+			gts.CcoreTestReset()
+			updated, profile, err := p.ParseIncrementalWithTokenSourceProfiled(src2, old, ts2)
+			if err != nil || updated == nil {
+				t.Fatalf("incremental profiled: %v", err)
+			}
+			defer updated.Release()
+			_, fresh := gts.CcoreTestCounters()
+			_, incr := gts.CcoreTestIncr()
+			if fresh != 1 || incr != 0 || ts2.nexts == 0 || ts2.closes != 1 || !gts.CcoreTestFromCore(updated) {
+				t.Fatalf("edited stream: fresh=%d incr=%d nexts=%d closes=%d core=%v profile=%+v", fresh, incr, ts2.nexts, ts2.closes, gts.CcoreTestFromCore(updated), profile)
+			}
+			want, err := p.ParseWithTokenSourceStrict(src2, makeGoStream(src2))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer want.Release()
+			if ccoreWalkDigest(updated, goLang) != ccoreWalkDigest(want, goLang) {
+				t.Fatalf("edited stream tree differs from fresh stream parse")
+			}
+
+			// Verify Close-once and core routing across every remaining strict/factory/option entry point.
+			type entryCase struct {
+				name string
+				run  func(ts *streamSliceSource) (*gts.Tree, error)
+			}
+			entries := []entryCase{
+				{"ParseWithTokenSource", func(ts *streamSliceSource) (*gts.Tree, error) { return p.ParseWithTokenSource(src2, ts) }},
+				{"ParseWithTokenSourceStrict", func(ts *streamSliceSource) (*gts.Tree, error) { return p.ParseWithTokenSourceStrict(src2, ts) }},
+				{"ParseWithTokenSourceFactory", func(ts *streamSliceSource) (*gts.Tree, error) {
+					return p.ParseWithTokenSourceFactory(src2, func([]byte) (gts.TokenSource, error) { return ts, nil })
+				}},
+				{"ParseWithTokenSourceFactoryStrict", func(ts *streamSliceSource) (*gts.Tree, error) {
+					return p.ParseWithTokenSourceFactoryStrict(src2, func([]byte) (gts.TokenSource, error) { return ts, nil })
+				}},
+				{"ParseIncrementalWithTokenSource", func(ts *streamSliceSource) (*gts.Tree, error) {
+					return p.ParseIncrementalWithTokenSource(src2, old, ts)
+				}},
+				{"ParseIncrementalWithTokenSourceStrict", func(ts *streamSliceSource) (*gts.Tree, error) {
+					return p.ParseIncrementalWithTokenSourceStrict(src2, old, ts)
+				}},
+				{"ParseIncrementalWithTokenSourceFactory", func(ts *streamSliceSource) (*gts.Tree, error) {
+					return p.ParseIncrementalWithTokenSourceFactory(src2, old, func([]byte) (gts.TokenSource, error) { return ts, nil })
+				}},
+				{"ParseIncrementalWithTokenSourceFactoryStrict", func(ts *streamSliceSource) (*gts.Tree, error) {
+					return p.ParseIncrementalWithTokenSourceFactoryStrict(src2, old, func([]byte) (gts.TokenSource, error) { return ts, nil })
+				}},
+				{"ParseWith_WithTokenSource", func(ts *streamSliceSource) (*gts.Tree, error) {
+					res, err := p.ParseWith(src2, gts.WithTokenSource(ts))
+					return res.Tree, err
+				}},
+			}
+			for _, ec := range entries {
+				ts := makeGoStream(src2)
+				gts.CcoreTestReset()
+				tr, err := ec.run(ts)
+				if err != nil || tr == nil {
+					t.Fatalf("%s: err=%v tree=%v", ec.name, err, tr)
+				}
+				tr.Release()
+				served, scans := coreScanJavaCounts()
+				if served != 1 || scans != 0 || ts.nexts == 0 || ts.closes != 1 {
+					t.Fatalf("%s: served=%d scans=%d nexts=%d closes=%d", ec.name, served, scans, ts.nexts, ts.closes)
+				}
+			}
+		})
+	})
+
+	t.Run("included_ranges_with_ordinary_stream", func(t *testing.T) {
+		runStreamWithTimeout(t, 2*time.Second, func() {
+			src := []byte("xx[1, 2]yy")
+			ranges := []gts.Range{{StartByte: 2, EndByte: 8, StartPoint: gts.Point{Column: 2}, EndPoint: gts.Point{Column: 8}}}
+			p := gts.NewParser(jsonLang)
+			p.SetIncludedRanges(ranges)
+			ts := &streamSliceSource{
+				tokens: []gts.Token{
+					{Symbol: sym(jsonLang, "number"), StartByte: 0, EndByte: 2}, // outside range -> filtered
+					{Symbol: sym(jsonLang, "["), StartByte: 2, EndByte: 3},
+					{Symbol: sym(jsonLang, "number"), StartByte: 3, EndByte: 4},
+					{Symbol: sym(jsonLang, ","), StartByte: 4, EndByte: 5},
+					{Symbol: sym(jsonLang, "number"), StartByte: 6, EndByte: 7},
+					{Symbol: sym(jsonLang, "]"), StartByte: 7, EndByte: 8},
+					{Symbol: sym(jsonLang, "number"), StartByte: 8, EndByte: 10}, // outside range -> EOF
+				},
+				eof: gts.Token{Symbol: 0, StartByte: 10, EndByte: 10},
+			}
+			gts.CcoreTestReset()
+			tree, err := p.ParseWithTokenSourceStrict(src, ts)
+			if err != nil || tree == nil {
+				t.Fatalf("included ranges stream: %v", err)
+			}
+			defer tree.Release()
+			served, scans := coreScanJavaCounts()
+			if served != 1 || scans != 0 || ts.nexts == 0 || ts.closes != 1 {
+				t.Fatalf("served=%d scans=%d nexts=%d closes=%d", served, scans, ts.nexts, ts.closes)
+			}
+			want, err := p.ParseStrict(src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer want.Release()
+			if ccoreWalkDigest(tree, jsonLang) != ccoreWalkDigest(want, jsonLang) {
+				t.Fatalf("included ranges stream differs from DFA: got %s, want %s", tree.RootNode().SExpr(jsonLang), want.RootNode().SExpr(jsonLang))
+			}
+		})
+	})
 }
