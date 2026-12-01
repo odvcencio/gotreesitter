@@ -16,10 +16,18 @@ func isRegisteredLanguage(name string) bool {
 // tree-sitter generator's, so a decoded Language is not marked
 // GeneratedByGrammargen: that flag selects the runtime's handling of tables
 // that the legacy generator wrote.
-var tableBuilderBlobs = map[string]bool{"go": true, "regex": true, "swift": true}
+var tableBuilderBlobs = map[string]bool{
+	"go":     true,
+	"heex":   true,
+	"http":   true,
+	"liquid": true,
+	"regex":  true,
+	"robot":  true,
+	"swift":  true,
+}
 
 func TestGrammargenBlobProvenance(t *testing.T) {
-	for _, name := range []string{"go", "regex", "swift"} {
+	for _, name := range []string{"go", "heex", "http", "liquid", "regex", "robot", "swift"} {
 		t.Run(name, func(t *testing.T) {
 			entry := DetectLanguageByName(name)
 			if entry == nil {

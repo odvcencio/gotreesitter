@@ -1,1 +1,5 @@
-root!
+pre: <%= @pre %>
+<Phoenix.LiveViewTest.Support.FunctionComponent.render_with_inner_content value="the value">
+  The inner content
+</Phoenix.LiveViewTest.Support.FunctionComponent.render_with_inner_content>
+post: <%= @post %>

@@ -11,36 +11,36 @@ Verify freshness with `go run ./cmd/grammardashboard -check`, regenerate with
 
 | Measure | Value | Share | Source |
 | --- | --- | --- | --- |
-| Certified grammars (`internal/ccore`) | 186 / 206 | 90.3% | [`testdata/ccore_certificates.json`](../testdata/ccore_certificates.json) |
+| Certified grammars (`internal/ccore`) | 190 / 206 | 92.2% | [`testdata/ccore_certificates.json`](../testdata/ccore_certificates.json) |
 | Certified v1 top-50 | 50 / 50 | 100.0% | [`grammars/update_tier1_top50.txt`](../grammars/update_tier1_top50.txt) + [v1-design.md](v1-design.md#top-50-membership) |
-| Certified top-100 (minor-release cohort) | 96 / 100 | 96.0% | [roadmap.md](roadmap.md#the-top-100-for-the-next-minor-release) |
-| Certified long-tail (101–206) | 90 / 106 | 84.9% | `grammars/grammar_blobs/*.bin` |
+| Certified top-100 (minor-release cohort) | 97 / 100 | 97.0% | [roadmap.md](roadmap.md#the-top-100-for-the-next-minor-release) |
+| Certified long-tail (101–206) | 93 / 106 | 87.7% | `grammars/grammar_blobs/*.bin` |
 | Certified Tier 1 ownership set | 30 / 30 | 100.0% | [`grammars/grammar_ownership.go`](../grammars/grammar_ownership.go) |
-| Legacy-only grammars | 20 / 206 | 9.7% | uncertified blobs |
-| Blob freshness | 114 fresh ts2go, 4 own, 88 stale | 57.3% not stale | [`cmd/ts2go/testdata/blob_freshness_allowlist.txt`](../cmd/ts2go/testdata/blob_freshness_allowlist.txt) |
-| Ownership custody | 4 own, 0 lead, 202 mirror | 30 Tier 1 | [`grammars/grammar_ownership.go`](../grammars/grammar_ownership.go) |
-| Certified route reachability (26 entry points) | 3748 core, 806 legacy, 282 skip | 77.5% core | [`roottest/admission/testdata/route_reachability.golden`](../roottest/admission/testdata/route_reachability.golden) |
+| Legacy-only grammars | 16 / 206 | 7.8% | uncertified blobs |
+| Blob freshness | 112 fresh ts2go, 6 own, 88 stale | 57.3% not stale | [`cmd/ts2go/testdata/blob_freshness_allowlist.txt`](../cmd/ts2go/testdata/blob_freshness_allowlist.txt) |
+| Ownership custody | 8 own, 0 lead, 198 mirror | 30 Tier 1 | [`grammars/grammar_ownership.go`](../grammars/grammar_ownership.go) |
+| Certified route reachability (26 entry points) | 3834 core, 822 legacy, 284 skip | 77.6% core | [`roottest/admission/testdata/route_reachability.golden`](../roottest/admission/testdata/route_reachability.golden) |
 
 ## Certified modes, shortcuts, and providers
 
 | Capability | Certified grammars | Share of certified |
 | --- | --- | --- |
-| Mode `Fresh` | 186 | 100.0% |
-| Mode `Recover` | 186 | 100.0% |
-| Mode `Incr` | 186 | 100.0% |
-| Mode `Scanner` | 105 | 56.5% |
-| Mode `Ranges` | 123 | 66.1% |
-| Mode `Forest` | 9 | 4.8% |
-| Mode `ErrReuse` | 143 | 76.9% |
-| Shortcut `default` | 38 | 20.4% |
-| Shortcut `ordinary` | 135 | 72.6% |
-| Shortcut `token-stable` | 13 | 7.0% |
-| Provider `table-v1` | 4 | 2.2% |
+| Mode `Fresh` | 190 | 100.0% |
+| Mode `Recover` | 190 | 100.0% |
+| Mode `Incr` | 190 | 100.0% |
+| Mode `Scanner` | 106 | 55.8% |
+| Mode `Ranges` | 127 | 66.8% |
+| Mode `Forest` | 9 | 4.7% |
+| Mode `ErrReuse` | 147 | 77.4% |
+| Shortcut `default` | 38 | 20.0% |
+| Shortcut `ordinary` | 139 | 73.2% |
+| Shortcut `token-stable` | 13 | 6.8% |
+| Provider `table-v1` | 4 | 2.1% |
 
 ## Uncertified cohort backlog
 
 - **v1 top-50 remaining (0):** none
-- **Top-100 positions 51–100 remaining (4):** `fsharp`, `cobol`, `heex`, `fish`
+- **Top-100 positions 51–100 remaining (3):** `fsharp`, `cobol`, `fish`
 
 ## All 206 grammars
 
@@ -140,10 +140,10 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `haskell` | top-50 (#35) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | stale: ABI,CPOL,CREC,ELS,EOFACC,NTAM,SYMNAME | `fcfc8794bca4` |
 | `haxe` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, ErrReuse | default | - | 15/5/6 | stale: ABI,CREC,ELS,EOFACC,NTAM | `eb39b273148a` |
 | `hcl` | top-50 (#31) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | default | - | 22/4/0 | stale: ABI,CPOL,CREC,ELS,EOFACC | `ad180aa164b2` |
-| `heex` | top-100 (#85) | mirror | legacy | - | - | - | - | fresh | `b0538d309614` |
+| `heex` | top-100 (#85) | T2 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 20/4/2 | own | `da7b034e2f5f` |
 | `hlsl` | top-100 (#64) | mirror | ccore | Fresh, Recover, Incr, Scanner, ErrReuse | ordinary | - | 15/5/6 | fresh | `62d2ddf1c105` |
 | `html` | top-50 (#11) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | stale: ABI,CREC,ELS,EOFACC | `76d3d788ec44` |
-| `http` | tail | mirror | legacy | - | - | - | - | stale: ABI,CPOL,CREC,EOFACC,NTAM,STRUCT | `332d50a15b3f` |
+| `http` | tail | T2 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 22/4/0 | stale: ABI,CPOL,CREC,EOFACC,NTAM,STRUCT | `fd2a8b652d55` |
 | `hurl` | tail | mirror | legacy | - | - | - | - | stale: ABI,CREC,EOFACC,NTAM | `8de06e2e5cbb` |
 | `hyprlang` | tail | mirror | ccore | Fresh, Recover, Incr | ordinary | - | 20/6/0 | fresh | `7611588bc134` |
 | `ini` | top-100 (#53) | mirror | ccore | Fresh, Recover, Incr, Ranges | default | - | 22/4/0 | stale: ABI,CREC,EOFACC | `889b7add01c9` |
@@ -164,7 +164,7 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `ledger` | tail | mirror | ccore | Fresh, Recover, Incr, ErrReuse | ordinary | - | 20/6/0 | fresh | `3c96fe717d4a` |
 | `less` | top-100 (#100) | mirror | ccore | Fresh, Recover, Incr, Scanner, ErrReuse | ordinary | - | 15/5/6 | fresh | `d6f550ff865c` |
 | `linkerscript` | tail | mirror | ccore | Fresh, Recover, Incr, ErrReuse | token-stable | - | 15/5/6 | fresh | `cfed1f5dd2b4` |
-| `liquid` | tail | mirror | legacy | - | - | - | - | fresh | `bc2e50efefa3` |
+| `liquid` | tail | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | own | `0c1f46f97708` |
 | `llvm` | top-100 (#99) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 22/4/0 | fresh | `d26eebe0d1ea` |
 | `lua` | top-50 (#21) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | stale: ABI,EOFACC,SUPT | `97b34a25e087` |
 | `luau` | top-100 (#79) | mirror | ccore | Fresh, Recover, Incr, Scanner, ErrReuse | ordinary | - | 15/5/6 | fresh | `98e202c73620` |
@@ -209,7 +209,7 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `rego` | tail | mirror | ccore | Fresh, Recover, Incr, ErrReuse | ordinary | - | 15/5/6 | fresh | `36eda3864257` |
 | `requirements` | tail | mirror | legacy | - | - | - | - | stale: ABI,CREC,EOFACC,NTAM | `b091438f4aef` |
 | `rescript` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | fresh | `5ed2505a925e` |
-| `robot` | tail | mirror | legacy | - | - | - | - | stale: ABI,CREC,EOFACC,NTAM | `25075ecf5323` |
+| `robot` | tail | T2 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 22/4/0 | stale: ABI,CREC,EOFACC,NTAM | `a99b527962fe` |
 | `ron` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges | token-stable | - | 22/4/0 | fresh | `5854023c6d90` |
 | `rst` | tail | mirror | legacy | - | - | - | - | stale: ABI,CPOL,CREC,ELS,EOFACC,NTAM,SYMNAME | `73d1733b72e6` |
 | `ruby` | top-50 (#17) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | stale: ABI,CPOL,CREC,EOFACC,NTAM | `9f1dc3011425` |

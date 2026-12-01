@@ -643,7 +643,7 @@ func registerBuiltinLanguages() {
 		Name:           "heex",
 		Extensions:     []string{".heex"},
 		Language:       HeexLanguage,
-		GrammarSource:  GrammarSourceTS2GoBlob,
+		GrammarSource:  GrammarSourceGrammargenBlob,
 		HighlightQuery: "; HEEx delimiters\n[\n  \"%>\"\n  \"--%>\"\n  \"-->\"\n  \"/>\"\n  \"<!\"\n  \"<!--\"\n  \"<\"\n  \"<%!--\"\n  \"<%\"\n  \"<%#\"\n  \"<%%=\"\n  \"<%=\"\n  \"</\"\n  \"</:\"\n  \"<:\"\n  \">\"\n  \"{\"\n  \"}\"\n] @punctuation.bracket\n\n; HEEx operators are highlighted as such\n\"=\" @operator\n\n; HEEx inherits the DOCTYPE tag from HTML\n(doctype) @constant\n\n; HEEx comments are highlighted as such\n(comment) @comment\n\n; Tree-sitter parser errors\n(ERROR) @error\n\n; HEEx tags and slots are highlighted as HTML\n[\n (tag_name) \n (slot_name) \n] @tag\n\n; HEEx attributes are highlighted as HTML attributes\n(attribute_name) @attribute\n\n; HEEx special attributes are highlighted as keywords\n(special_attribute_name) @keyword\n\n[\n  (attribute_value)\n  (quoted_attribute_value)\n] @string\n\n; HEEx components are highlighted as Elixir modules and functions\n(component_name\n  [\n    (module) @module\n    (function) @function\n    \".\" @punctuation.delimiter\n  ])\n",
 	})
 	Register(LangEntry{
@@ -664,7 +664,7 @@ func registerBuiltinLanguages() {
 		Name:           "http",
 		Extensions:     []string{".http"},
 		Language:       HttpLanguage,
-		GrammarSource:  GrammarSourceTS2GoBlob,
+		GrammarSource:  GrammarSourceGrammargenBlob,
 		HighlightQuery: "; Methods\n(method) @function.method\n\n; Headers\n(header\n  name: (_) @constant)\n\n; Variables\n(variable_declaration\n  name: (identifier) @variable)\n\n; Operators\n(comment\n  \"=\" @operator)\n(variable_declaration\n  \"=\" @operator)\n\n; keywords\n(comment\n  \"@\" @keyword\n  name: (_) @keyword)\n\n; Literals\n(request\n  url: (_) @string.special.url)\n\n(http_version) @constant\n\n; Response\n(status_code) @number\n(status_text) @string\n\n; Punctuation\n[\n  \"{{\"\n  \"}}\"\n] @punctuation.bracket\n\n(header\n  \":\" @punctuation.delimiter)\n\n; external JSON body\n(external_body\n  path: (_) @string.special.path)\n\n; Comments\n[\n  (comment)\n  (request_separator)\n] @comment @spell\n",
 	})
 	Register(LangEntry{
@@ -809,7 +809,7 @@ func registerBuiltinLanguages() {
 		Name:           "liquid",
 		Extensions:     []string{".liquid"},
 		Language:       LiquidLanguage,
-		GrammarSource:  GrammarSourceTS2GoBlob,
+		GrammarSource:  GrammarSourceGrammargenBlob,
 		HighlightQuery: "([\n  \"{{\"\n  \"}}\"\n  \"{{-\"\n  \"-}}\"\n  \"{%\"\n  \"%}\"\n  \"{%-\"\n  \"-%}\"\n  ] @tag.delimiter\n (#set! priority 101))\n\n\n([\n  \"]\"\n  \"[\"\n  \")\"\n  \"(\"\n  ] @punctuation.bracket\n (#set! priority 101))\n\n([\n  \",\"\n  \".\"\n  ] @punctuation.delimiter\n (#set! priority 101))\n\n\n([\n  \"as\"\n  \"assign\"\n  (break_statement)\n  \"by\"\n  \"capture\"\n  \"case\"\n  (continue_statement)\n  (custom_unpaired_statement)\n  \"cycle\"\n  \"decrement\"\n  \"echo\"\n  \"else\"\n  \"elsif\"\n  \"endcapture\"\n  \"endcase\"\n  \"endfor\"\n  \"endform\"\n  \"endif\"\n  \"endjavascript\"\n  \"endpaginate\"\n  \"endraw\"\n  \"endschema\"\n  \"endstyle\"\n  \"endstylesheet\"\n  \"endtablerow\"\n  \"endunless\"\n  \"for\"\n  \"form\"\n  \"if\"\n  \"include\"\n  \"include_relative\"\n  \"increment\"\n  \"javascript\"\n  \"layout\"\n  \"liquid\"\n  \"paginate\"\n  \"raw\"\n  \"render\"\n  \"schema\"\n  \"section\"\n  \"sections\"\n  \"style\"\n  \"stylesheet\"\n  \"tablerow\"\n  \"unless\"\n  \"when\"\n  \"with\"\n  ] @keyword\n (#set! priority 101))\n\n([\n  \"and\"\n  \"contains\"\n  \"in\"\n  \"or\"\n  ] @keyword.operator\n (#set! priority 101))\n\n([\n  \"|\"\n  \":\"\n  \"=\"\n  (predicate)\n  ] @operator\n (#set! priority 101))\n\n((identifier) @variable (#set! priority 101))\n((string) @string (#set! priority 101))\n((boolean) @boolean (#set! priority 101))\n((number) @number (#set! priority 101))\n\n(filter\n  name: (identifier) @function.call (#set! priority 101))\n\n(raw_statement\n  (raw_content) @text.reference (#set! priority 102))\n\n((comment) @comment (#set! priority 102))\n",
 	})
 	Register(LangEntry{
@@ -1120,7 +1120,7 @@ func registerBuiltinLanguages() {
 		Name:           "robot",
 		Extensions:     []string{".robot"},
 		Language:       RobotLanguage,
-		GrammarSource:  GrammarSourceTS2GoBlob,
+		GrammarSource:  GrammarSourceGrammargenBlob,
 		HighlightQuery: "[\n  (comment)\n  (extra_text)\n] @comment\n\n[\n  (section_header)\n  (setting_statement)\n  (keyword_setting)\n  (test_case_setting)\n] @keyword\n\n(variable_definition (variable_name) @variable)\n(keyword_definition (name) @function)\n(test_case_definition (name) @function)\n\n(keyword_invocation (keyword) @function.call)\n(ellipses) @punctuation.delimiter\n\n(text_chunk) @string\n(inline_python_expression) @string.special\n[\n  (scalar_variable)\n  (list_variable)\n  (dictionary_variable)\n] @variable\n\n; Control structures\n\n[\n  \"FOR\"\n  \"IN\"\n  \"IN RANGE\"\n  \"IN ENUMERATE\"\n  \"IN ZIP\"\n  (break_statement)\n  (continue_statement)\n] @repeat\n(for_statement \"END\" @repeat)\n\n\"WHILE\" @repeat\n(while_statement \"END\" @repeat)\n\n[\n  \"IF\"\n  \"ELSE IF\"\n] @conditional\n(if_statement \"END\" @conditional)\n(if_statement (else_statement \"ELSE\" @conditional))\n\n[\n  \"TRY\"\n  \"EXCEPT\"\n  \"FINALLY\"\n] @exception\n(try_statement \"END\" @exception)\n(try_statement (else_statement \"ELSE\" @exception))\n",
 	})
 	Register(LangEntry{

@@ -98,13 +98,19 @@ func TestRobotSchemeSkippedErrorsNeedNoResultCompatibility(t *testing.T) {
 			source := []byte(test.source)
 			language := test.language()
 
-			normal, err := gotreesitter.NewParser(language).Parse(source)
+			// Compare the legacy production route with and without result
+			// compatibility; certified grammars route default Parse to the core
+			// while ParseNoResultCompatibilityBenchmarkOnly stays on legacy.
+			normalParser := gotreesitter.NewParser(language)
+			normalParser.SetAdmissionCandidateRoute(false)
+			normal, err := normalParser.Parse(source)
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(normal.Release)
-			raw, err := gotreesitter.NewParser(language).
-				ParseNoResultCompatibilityBenchmarkOnly(source)
+			rawParser := gotreesitter.NewParser(language)
+			rawParser.SetAdmissionCandidateRoute(false)
+			raw, err := rawParser.ParseNoResultCompatibilityBenchmarkOnly(source)
 			if err != nil {
 				t.Fatal(err)
 			}

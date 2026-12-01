@@ -160,7 +160,7 @@ def generate(args):
         while files:
             choices = select(files)
             small = [item for item in files if 256 <= item[0] <= 8 * 1024]
-            sample = min(small, key=lambda item: (abs(item[0] - 2048), item[1])) if small else min(files)
+            sample = min(small, key=lambda item: (abs(item[0] - 2048), item[1])) if small else max(files)
             bad = {name for _, name in choices + [sample] if b'\0' in (repo / name).read_bytes()}
             if not bad:
                 break

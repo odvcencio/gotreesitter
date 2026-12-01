@@ -89,10 +89,8 @@ hare
 haskell
 haxe
 hcl
-heex
 hlsl
 html
-http
 hurl
 hyprlang
 ini
@@ -113,7 +111,6 @@ kotlin
 ledger
 less
 linkerscript
-liquid
 llvm
 lua
 luau
@@ -154,7 +151,6 @@ racket
 rego
 requirements
 rescript
-robot
 ron
 rst
 ruby

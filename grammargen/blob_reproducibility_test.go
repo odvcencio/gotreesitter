@@ -67,6 +67,26 @@ var blobReproducibilityCases = []blobReproducibilityCase{
 		lrSplit:  false,
 	},
 	{
+		name:     "heex",
+		blobPath: "../grammars/grammar_blobs/heex.bin",
+		lrSplit:  false,
+	},
+	{
+		name:     "http",
+		blobPath: "../grammars/grammar_blobs/http.bin",
+		lrSplit:  false,
+	},
+	{
+		name:     "liquid",
+		blobPath: "../grammars/grammar_blobs/liquid.bin",
+		lrSplit:  false,
+	},
+	{
+		name:     "robot",
+		blobPath: "../grammars/grammar_blobs/robot.bin",
+		lrSplit:  false,
+	},
+	{
 		// yaml.bin is the yaml-core recipe: the authored DSL with the
 		// settings that reproduce pinned tree-sitter-yaml's external
 		// scanner rows and production metadata (YAMLCoreGrammar).
@@ -189,6 +209,14 @@ func builtinGrammarByName(name string) (func() *Grammar, bool) {
 	switch name {
 	case "go":
 		return GoCoreGrammar, true
+	case "heex":
+		return HeexGrammar, true
+	case "http":
+		return HttpGrammar, true
+	case "liquid":
+		return LiquidGrammar, true
+	case "robot":
+		return RobotGrammar, true
 	case "swift":
 		return SwiftGrammar, true
 	case "yaml":

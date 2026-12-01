@@ -13226,7 +13226,7 @@
       "source_key": "eex"
     },
     {
-      "bytes": 5,
+      "bytes": 225,
       "commit": "c0908e0a6c6bf2bdafe37e43340b726278363649",
       "committed_path": "testdata/real/heex",
       "language": "heex",
@@ -13235,11 +13235,11 @@
         "path": "LICENSE.md",
         "sha256": "5a76ffa3373ac1fbc8c8645967b980896154c26113c827d3c01c4b0158c057c6"
       },
-      "path": "test/phoenix_component/pages/another_root/root.html.heex",
+      "path": "test/support/templates/heex/dead_with_function_component_with_inner_content.html.heex",
       "repo": "https://github.com/phoenixframework/phoenix_live_view",
       "role": "sample",
-      "session_sha256": "d50dc10ee7971b8ea7b7c28a61e22247859b4cef3c91e4c6223d9cd097a5e928",
-      "sha256": "245261f06002ac0e989b15bb1453209fbe1c9ddd2330272f20e7d70d04a6c5e8",
+      "session_sha256": "b43c539d46b1ffcf687ea8485644af08ffda5470eae4b28115df82be9a396079",
+      "sha256": "0f78df7103f7f6b667e1a5b84630fc9de97eeaf8b1acd0c648d35e038907de0a",
       "source_key": "heex"
     },
     {
