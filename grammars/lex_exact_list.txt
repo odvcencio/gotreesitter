@@ -66,7 +66,6 @@ faust
 fennel
 fidl
 firrtl
-fish
 foam
 forth
 fortran

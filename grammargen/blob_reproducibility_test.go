@@ -110,6 +110,11 @@ var blobReproducibilityCases = []blobReproducibilityCase{
 		blobPath: "../grammars/grammar_blobs/fsharp.bin",
 		lrSplit:  false,
 	},
+	{
+		name:     "fish",
+		blobPath: "../grammars/grammar_blobs/fish.bin",
+		lrSplit:  false,
+	},
 }
 
 // TestGrammargenOwnedBlobsAreReproducible regenerates every grammargen-owned
@@ -244,6 +249,8 @@ func builtinGrammarByName(name string) (func() *Grammar, bool) {
 		return JqGrammar, true
 	case "fsharp":
 		return FsharpGrammar, true
+	case "fish":
+		return FishGrammar, true
 	default:
 		return nil, false
 	}
