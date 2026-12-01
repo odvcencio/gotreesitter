@@ -11,36 +11,36 @@ Verify freshness with `go run ./cmd/grammardashboard -check`, regenerate with
 
 | Measure | Value | Share | Source |
 | --- | --- | --- | --- |
-| Certified grammars (`internal/ccore`) | 121 / 206 | 58.7% | [`testdata/ccore_certificates.json`](../testdata/ccore_certificates.json) |
+| Certified grammars (`internal/ccore`) | 122 / 206 | 59.2% | [`testdata/ccore_certificates.json`](../testdata/ccore_certificates.json) |
 | Certified v1 top-50 | 50 / 50 | 100.0% | [`grammars/update_tier1_top50.txt`](../grammars/update_tier1_top50.txt) + [v1-design.md](v1-design.md#top-50-membership) |
-| Certified top-100 (minor-release cohort) | 95 / 100 | 95.0% | [roadmap.md](roadmap.md#the-top-100-for-the-next-minor-release) |
+| Certified top-100 (minor-release cohort) | 96 / 100 | 96.0% | [roadmap.md](roadmap.md#the-top-100-for-the-next-minor-release) |
 | Certified long-tail (101–206) | 26 / 106 | 24.5% | `grammars/grammar_blobs/*.bin` |
 | Certified Tier 1 ownership set | 30 / 30 | 100.0% | [`grammars/grammar_ownership.go`](../grammars/grammar_ownership.go) |
-| Legacy-only grammars | 85 / 206 | 41.3% | uncertified blobs |
+| Legacy-only grammars | 84 / 206 | 40.8% | uncertified blobs |
 | Blob freshness | 46 fresh ts2go, 4 own, 156 stale | 24.3% not stale | [`cmd/ts2go/testdata/blob_freshness_allowlist.txt`](../cmd/ts2go/testdata/blob_freshness_allowlist.txt) |
 | Ownership custody | 4 own, 0 lead, 202 mirror | 30 Tier 1 | [`grammars/grammar_ownership.go`](../grammars/grammar_ownership.go) |
-| Certified route reachability (26 entry points) | 2496 core, 484 legacy, 166 skip | 79.3% core | [`roottest/admission/testdata/route_reachability.golden`](../roottest/admission/testdata/route_reachability.golden) |
+| Certified route reachability (26 entry points) | 2518 core, 488 legacy, 166 skip | 79.4% core | [`roottest/admission/testdata/route_reachability.golden`](../roottest/admission/testdata/route_reachability.golden) |
 
 ## Certified modes, shortcuts, and providers
 
 | Capability | Certified grammars | Share of certified |
 | --- | --- | --- |
-| Mode `Fresh` | 121 | 100.0% |
-| Mode `Recover` | 121 | 100.0% |
-| Mode `Incr` | 121 | 100.0% |
-| Mode `Scanner` | 74 | 61.2% |
-| Mode `Ranges` | 102 | 84.3% |
-| Mode `Forest` | 5 | 4.1% |
-| Mode `ErrReuse` | 110 | 90.9% |
-| Shortcut `default` | 39 | 32.2% |
-| Shortcut `ordinary` | 79 | 65.3% |
-| Shortcut `token-stable` | 3 | 2.5% |
+| Mode `Fresh` | 122 | 100.0% |
+| Mode `Recover` | 122 | 100.0% |
+| Mode `Incr` | 122 | 100.0% |
+| Mode `Scanner` | 74 | 60.7% |
+| Mode `Ranges` | 103 | 84.4% |
+| Mode `Forest` | 6 | 4.9% |
+| Mode `ErrReuse` | 111 | 91.0% |
+| Shortcut `default` | 39 | 32.0% |
+| Shortcut `ordinary` | 79 | 64.8% |
+| Shortcut `token-stable` | 4 | 3.3% |
 | Provider `table-v1` | 3 | 2.5% |
 
 ## Uncertified cohort backlog
 
 - **v1 top-50 remaining (0):** none
-- **Top-100 positions 51–100 remaining (5):** `json5`, `fsharp`, `cobol`, `heex`, `fish`
+- **Top-100 positions 51–100 remaining (4):** `fsharp`, `cobol`, `heex`, `fish`
 
 ## All 206 grammars
 
@@ -154,7 +154,7 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `jq` | tail | mirror | legacy | - | - | - | - | stale: ABI,CPOL,CREC,EOFACC | `da99dda1ffe8` |
 | `jsdoc` | top-100 (#58) | mirror | ccore | Fresh, Recover, Incr, Scanner, ErrReuse | ordinary | - | 15/5/6 | fresh | `90eeca10e455` |
 | `json` | top-50 (#16) | T1 mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 22/4/0 | stale: EOFACC | `ad656555b690` |
-| `json5` | top-100 (#51) | mirror | legacy | - | - | - | - | fresh | `458270c3f4a5` |
+| `json5` | top-100 (#51) | mirror | ccore | Fresh, Recover, Incr, Ranges, Forest, ErrReuse | token-stable | - | 22/4/0 | fresh | `458270c3f4a5` |
 | `jsonnet` | tail | mirror | legacy | - | - | - | - | stale: ABI,CPOL,CREC,ELS,EOFACC,NTAM | `2580ba184de5` |
 | `julia` | top-50 (#36) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | stale: ABI,CREC,ELS,EOFACC,NTAM,SUPT | `c716f2b9ee38` |
 | `just` | tail | mirror | legacy | - | - | - | - | stale: ABI,CREC,ELS,EOFACC,NTAM | `55f5674c2415` |

@@ -804,9 +804,9 @@ func TestSchedRequestModesMatchCompactStarts(t *testing.T) {
 		})
 		break
 	}
-	if entry := grammars.DetectLanguageByName("json5"); entry != nil && gts.LanguageWantsForest(entry.Language()) {
+	if entry := grammars.DetectLanguageByName("arduino"); entry != nil && gts.LanguageWantsForest(entry.Language()) {
 		forestLang := entry.Language()
-		forestSource := []byte(grammars.ParseSmokeSample("json5"))
+		forestSource := []byte(grammars.ParseSmokeSample("arduino"))
 		forestParse := func(p *gts.Parser) (*gts.Tree, error) { return p.Parse(forestSource) }
 		fresh("forest default", gts.NewParser(forestLang), 0, forestParse)
 		forced := gts.NewParser(forestLang)
