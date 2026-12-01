@@ -26,9 +26,10 @@ const (
 type ShortcutPolicy uint8
 
 const (
-	ShortcutDefault     ShortcutPolicy = iota // the historical policy for this set of modes
-	ShortcutOrdinary                          // use ordinary native incremental reuse
-	ShortcutTokenStable                       // the certificate covers the token-stable shortcut
+	ShortcutDefault           ShortcutPolicy = iota // the historical policy for this set of modes
+	ShortcutOrdinary                                // use ordinary native incremental reuse
+	ShortcutTokenStable                             // the certificate covers the token-stable shortcut
+	ShortcutTokenStableLength                       // the certificate covers same-length and single-line length-changing leaf shortcuts
 )
 
 // Cert is one certificate of the generated list (gen.go).

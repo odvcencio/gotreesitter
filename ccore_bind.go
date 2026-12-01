@@ -2661,8 +2661,12 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 	// the fresh forest route. Historical certificates retain their route.
 	shortcutQualified := adm.modes&certified.Incr != 0 &&
 		(adm.shortcut == certified.ShortcutTokenStable ||
+			adm.shortcut == certified.ShortcutTokenStableLength ||
 			adm.shortcut == certified.ShortcutDefault && adm.forestElection == nil && adm.modes&certified.Forest == 0)
-	cp.SetShortcut(ccoreViewsOn.Load() && shortcutQualified && !ccoreTestShortcutOff.Load())
+	lengthShortcutQualified := adm.modes&certified.Incr != 0 && adm.shortcut == certified.ShortcutTokenStableLength
+	viewsEnabled := ccoreViewsOn.Load() && !ccoreTestShortcutOff.Load()
+	cp.SetShortcut(viewsEnabled && shortcutQualified)
+	cp.SetLengthShortcut(viewsEnabled && lengthShortcutQualified)
 	if h := ccoreTestParserHook.Load(); h != nil {
 		(*h)(cp, true)
 	}

@@ -103,6 +103,7 @@ func TestRenderValidatesShortcutPolicy(t *testing.T) {
 		{"", ""},
 		{"ordinary", "Shortcut: ShortcutOrdinary"},
 		{"token-stable", "Shortcut: ShortcutTokenStable"},
+		{"token-stable-length", "Shortcut: ShortcutTokenStableLength"},
 	} {
 		record.Shortcut = tc.policy
 		source, err := Render([]Record{record})

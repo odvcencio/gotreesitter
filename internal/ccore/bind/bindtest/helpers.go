@@ -53,6 +53,9 @@ func (c *Parser) ForceDerivedRows(on bool) { c.p.SetForceDerivedRows(on) }
 // SetShortcut selects the same shortcut policy as the public route.
 func (c *Parser) SetShortcut(on bool) { c.p.SetShortcut(on) }
 
+// SetLengthShortcut selects the length-changing leaf shortcut policy.
+func (c *Parser) SetLengthShortcut(on bool) { c.p.SetLengthShortcut(on) }
+
 // ShortcutTaken reports whether the last parse took the shortcut.
 func (c *Parser) ShortcutTaken() bool { return c.p.ShortcutTaken() }
 
