@@ -163,7 +163,7 @@ var ParseSmokeSamples = map[string]string{
 	"commonlisp":      "(defun f () 1)\n",
 	"cooklang":        "Add @salt{1%tsp}\n",
 	"cpon":            "{\"a\":1}\n",
-	"csv":             "a,b,c\n1,2,3\n",
+	"csv":             "id,name,score\n1,alpha,10\n2,beta,20\n3,gamma,30\n4,delta,40\n5,epsilon,50\n",
 	"cuda":            "__global__ void kernel() {}\n",
 	"cue":             "x: 1\n",
 	"cylc":            "[scheduling]\n",
