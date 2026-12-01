@@ -70,7 +70,6 @@ fish
 foam
 forth
 fortran
-fsharp
 gdscript
 git_config
 git_rebase

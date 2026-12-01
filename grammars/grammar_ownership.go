@@ -33,6 +33,7 @@ var grammarOwnershipManifest = map[string]GrammarOwnership{
 	"c_sharp":    {Tier: 1, MaintenanceClass: GrammarMaintenanceMirror},
 	"css":        {Tier: 1, MaintenanceClass: GrammarMaintenanceMirror},
 	"elixir":     {Tier: 1, MaintenanceClass: GrammarMaintenanceMirror},
+	"fsharp":     {Tier: 2, MaintenanceClass: GrammarMaintenanceOwn, UpstreamRepo: "https://github.com/ionide/tree-sitter-fsharp", UpstreamCommit: "b576ecf7ced09c0cd74a39618694512dcfc6c110", UpstreamLicense: "MIT"},
 	"go":         {Tier: 1, MaintenanceClass: GrammarMaintenanceOwn, UpstreamRepo: "https://github.com/tree-sitter/tree-sitter-go", UpstreamCommit: "2346a3ab1bb3857b48b29d779a1ef9799a248cd7", UpstreamLicense: "MIT"},
 	"graphql":    {Tier: 1, MaintenanceClass: GrammarMaintenanceMirror},
 	"hcl":        {Tier: 1, MaintenanceClass: GrammarMaintenanceMirror},

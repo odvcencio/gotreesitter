@@ -375,6 +375,18 @@ var inferredTagsQueryOverrides = map[string]string{
 		"(method_definition (method_name) @name) @definition.method",
 	}, "\n"),
 
+	// F#'s type_definition wraps its name in a concrete _type_defn_body subtype
+	// -> type_name rather than holding a direct identifier child, so the shared
+	// type_definition pattern is impossible.
+	"fsharp": strings.Join([]string{
+		"(type_definition [(record_type_defn (type_name type_name: (long_identifier) @name)) (union_type_defn (type_name type_name: (long_identifier) @name)) (enum_type_defn (type_name type_name: (long_identifier) @name)) (type_abbrev_defn (type_name type_name: (long_identifier) @name)) (anon_type_defn (type_name type_name: (long_identifier) @name)) (interface_type_defn (type_name type_name: (long_identifier) @name)) (delegate_type_defn (type_name type_name: (long_identifier) @name)) (type_declaration (type_name type_name: (long_identifier) @name))]) @definition.type",
+		"(function_or_value_defn (function_declaration_left (identifier) @name)) @definition.function",
+		"(named_module name: (long_identifier) @name) @definition.module",
+		"(namespace name: (long_identifier) @name) @definition.module",
+		"(module_defn (identifier) @name) @definition.module",
+		"(exception_definition exception_name: (long_identifier) @name) @definition.exception",
+	}, "\n"),
+
 	// Bash and fish both expose a "name" field on function_definition.
 	"bash": "(function_definition name: (word) @name) @definition.function",
 	"fish": "(function_definition name: (word) @name) @definition.function",

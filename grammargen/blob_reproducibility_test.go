@@ -105,6 +105,11 @@ var blobReproducibilityCases = []blobReproducibilityCase{
 		blobPath: "../grammars/grammar_blobs/jq.bin",
 		lrSplit:  false,
 	},
+	{
+		name:     "fsharp",
+		blobPath: "../grammars/grammar_blobs/fsharp.bin",
+		lrSplit:  false,
+	},
 }
 
 // TestGrammargenOwnedBlobsAreReproducible regenerates every grammargen-owned
@@ -237,6 +242,8 @@ func builtinGrammarByName(name string) (func() *Grammar, bool) {
 		return HurlGrammar, true
 	case "jq":
 		return JqGrammar, true
+	case "fsharp":
+		return FsharpGrammar, true
 	default:
 		return nil, false
 	}

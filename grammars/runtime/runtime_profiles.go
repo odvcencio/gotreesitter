@@ -151,7 +151,7 @@ var builtinLanguageRuntimeProfiles = map[string]builtinLanguageRuntimeProfile{
 	// (tree-sitter-fsharp b576ecf7ced0): the declaration-name wrapper of
 	// "let simple = Alpha" and "let x = 1" now has pre-goto state 6714.
 	"fsharp": {
-		blobSHA256: mustRuntimeProfileSHA256("58a08eb2c83d76bb3b1dcf249a18729982b77758becb68b66efa9808fdbfa652"),
+		blobSHA256: mustRuntimeProfileSHA256("563e391e8a52625d548d5ea0152b1a34c943dca123b68a6d6a591a90da2c8f70"),
 		nativeUnaryWrapperFlattening: []nativeUnaryWrapperFlatteningProfile{
 			{
 				publicParent:        "long_identifier_or_op",

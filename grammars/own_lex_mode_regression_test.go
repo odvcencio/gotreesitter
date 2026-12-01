@@ -32,7 +32,10 @@ func TestOwnLexModeReadAfterWhitespaceMatchesC(t *testing.T) {
 	}{
 		{"julia", JuliaLanguage, false, 22},
 		{"earthfile", EarthfileLanguage, false, 11},
-		{"fsharp", FsharpLanguage, true, 1},
+		// With FsharpExternalScanner and core certification, F# matches pinned C
+		// (tree-sitter-fsharp b576ecf7ced0) with 41 top-level children instead of
+		// the pre-scanner legacy 1-child error wrapper.
+		{"fsharp", FsharpLanguage, true, 41},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src, err := os.ReadFile("../internal/benchfixtures/testdata/real/" + tc.name)

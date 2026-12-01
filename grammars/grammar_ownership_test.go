@@ -21,7 +21,7 @@ func TestTierOneGrammarOwnershipManifest(t *testing.T) {
 }
 
 func TestOwnedGrammarRegistrySource(t *testing.T) {
-	for _, name := range []string{"go", "yaml", "swift", "regex", "heex", "http", "liquid", "robot", "hurl", "jq"} {
+	for _, name := range []string{"go", "yaml", "swift", "regex", "heex", "http", "liquid", "robot", "fsharp", "hurl", "jq"} {
 		t.Run(name, func(t *testing.T) {
 			ownership, ok := GrammarOwnershipFor(name)
 			if !ok {
