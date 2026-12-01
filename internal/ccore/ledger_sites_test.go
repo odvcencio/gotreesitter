@@ -15,7 +15,7 @@ import (
 // servedFiles are the files of this package whose code runs while a served request parses.
 // Every other non-test file must be listed in notServedFiles with the reason, so that a new
 // file cannot add an allocation to the served path without being scanned.
-var servedFiles = []string{"parser.go", "subtree.go", "stack.go", "stack_summary.go", "recover.go", "lexer.go", "lexdfa.go", "included_lexer.go", "forest_transport.go", "scanner.go", "reduce_linear.go", "reuse.go", "store.go", "lifetime.go", "edit.go", "tree.go", "api.go", "store_ledger.go", "shortcut.go", "scanprovider.go"}
+var servedFiles = []string{"parser.go", "subtree.go", "stack.go", "stack_summary.go", "recover.go", "lexer.go", "lexdfa.go", "included_lexer.go", "forest_transport.go", "scanner.go", "reduce_linear.go", "reuse.go", "store.go", "lifetime.go", "edit.go", "tree.go", "api.go", "store_ledger.go", "shortcut.go", "scanprovider.go", "runtime_std.go", "runtime_tinygo.go"}
 
 var notServedFiles = map[string]string{
 	"changed_ranges.go": "compares finished trees outside a parse request",
@@ -77,8 +77,8 @@ var exempt = map[string]string{
 	"store.go:presize":    "the page tables of a new store: presizeTables (api.go) reserves their bytes first (presizeBytes) and makes the request stop when refused",
 	"store.go:closeSpan":  "one 24-byte span per record page, claimed with that page",
 	// pool: retention, at most poolMaxBytes (128 MiB), idle pages dropped after 30 s; stated, not charged to a request
-	"store.go:putPages": "page pool retention",
-	"store.go:trimPool": "page pool retention",
+	"store.go:putPages":       "page pool retention",
+	"store.go:trimPoolLocked": "page pool retention",
 	// reclamation: the free-list batches, the sort scratch, the publication walk stack and the release walk stack go
 	// through fgrow and fmake (ledger.go), which count their growth without the possibility of
 	// a refusal; the retained capacities are in StoreBytes (scratchBytes)

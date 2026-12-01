@@ -94,7 +94,7 @@ func (cl *cell) finalize() {
 		c.endIfIdle()
 		return
 	}
-	go c.tryDrain()
+	scheduleFinalizeDrain(c)
 }
 
 // endIfIdle ends the store when the lease is free and no cell is left. A held
