@@ -839,6 +839,10 @@ var inferredTagsQueryOverrides = map[string]string{
 		"(call (identifier) @name) @reference.call",
 		"(attribute_call (identifier) @name) @reference.call",
 	}, "\n"),
+	// ReScript: a call_expression's callee is never a bare property_identifier,
+	// so the shared (call_expression (property_identifier) @name) rule is an
+	// impossible pattern on the C side.
+	"rescript": "(call_expression (member_expression (property_identifier) @name)) @reference.call",
 
 	// Lua: found via the cgo_harness C-oracle fleet census (log-only
 	// FleetCensus subtest, GTS_PARITY_MODE=top50), not the CoreNine sweep --

@@ -2,7 +2,10 @@
 
 package grammarruntime
 
-import gotreesitter "github.com/odvcencio/gotreesitter"
+import (
+	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
+)
 
 // External token indexes for the properties grammar. This is the
 // external index (the position of the token in the grammar's
@@ -51,6 +54,15 @@ var propertiesExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(propertiesExternalScannerSpec)
+	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls); no mode.
+	scanmode.RegisterScanner(PropertiesExternalScanner{}, (*propertiesScannerState)(nil), false, func(v any) (any, []byte, bool) {
+		s := v.(PropertiesExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(PropertiesExternalScanner), right.(PropertiesExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
 type propertiesScannerState struct {
@@ -96,28 +108,27 @@ func (PropertiesExternalScanner) Create() any {
 
 func (PropertiesExternalScanner) Destroy(payload any) {}
 
+// Serialize mirrors tree-sitter-properties src/scanner.c:18-20: returns 1 when
+// emittedEOF is set (leaving the buffer byte zeroed, matching C's untouched
+// zero-initialized serialization buffer) and 0 otherwise.
 func (PropertiesExternalScanner) Serialize(payload any, buf []byte) int {
 	st := payload.(*propertiesScannerState)
-	if len(buf) == 0 {
+	if !st.emittedEOF || len(buf) == 0 {
 		return 0
 	}
-	if st.emittedEOF {
-		buf[0] = 1
-	} else {
-		buf[0] = 0
-	}
+	buf[0] = 0
 	return 1
 }
 
+// Deserialize mirrors tree-sitter-properties src/scanner.c:22-24:
+// reached_eof = length (any non-empty snapshot sets emittedEOF).
 func (PropertiesExternalScanner) Deserialize(payload any, buf []byte) {
 	st := payload.(*propertiesScannerState)
-	if len(buf) == 0 {
-		st.emittedEOF = false
-		return
-	}
-	st.emittedEOF = buf[0] != 0
+	st.emittedEOF = len(buf) != 0
 }
 
+// Scan mirrors tree-sitter-properties src/scanner.c:13-16:
+// reached_eof = !reached_eof && valid_symbols[FAKE_EOL] && lexer->eof(lexer).
 func (sc PropertiesExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	if len(sc.externalToToken) > 0 {
 		var semanticValid [propertiesTokenCount]bool
@@ -135,20 +146,12 @@ func (sc PropertiesExternalScanner) Scan(payload any, lexer *gotreesitter.Extern
 	syms := sc.symbolTable()
 
 	st := payload.(*propertiesScannerState)
-	if !propertiesValid(validSymbols, propertiesTokEof) {
-		return false
-	}
-	if lexer.Lookahead() == 0 {
-		if st.emittedEOF {
-			return false
-		}
-		st.emittedEOF = true
-		lexer.MarkEnd()
+	matched := !st.emittedEOF && propertiesValid(validSymbols, propertiesTokEof) && scanmode.AtEOF(lexer)
+	st.emittedEOF = matched
+	if matched {
 		lexer.SetResultSymbol(syms[propertiesTokEof])
-		return true
 	}
-	st.emittedEOF = false
-	return false
+	return matched
 }
 
 func propertiesValid(vs []bool, i int) bool { return i < len(vs) && vs[i] }
