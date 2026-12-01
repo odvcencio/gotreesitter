@@ -17,5 +17,5 @@ import (
 var hyprlangLexExact []byte
 
 func init() {
-	lexexact.Register(lexexact.MustHash("ae46230c968f13d2d05dc85f221614af89c24c9c2312f6376eb0d66696100936"), hyprlangLexExact)
+	lexexact.Register(lexexact.MustHash("7611588bc134c28dbd1c29411bb44628ce864c21b4c4d77891f5bd5c80d646c9"), hyprlangLexExact)
 }

@@ -1,0 +1,18 @@
+// Graduation input for the Enforce gate: clean code that pinned C parses without an error node.
+@@repeat
+class ExampleItem
+{
+	int count = 10;
+	float ratio = 1.5;
+
+	void UpdateCount(int delta)
+	{
+		count = count + delta;
+		if (count > 100)
+		{
+			count = 100;
+		}
+	}
+}
+
+@@end

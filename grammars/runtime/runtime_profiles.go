@@ -619,7 +619,7 @@ var builtinLanguageRuntimeProfiles = map[string]builtinLanguageRuntimeProfile{
 	// semantic runtime state. Retain the first result instead of parsing it
 	// again; exact blob identity keeps adapted and future grammars conservative.
 	"enforce": {
-		blobSHA256: mustRuntimeProfileSHA256("9ddb5d9b74c06eb3f3f9eba98be968719eff298d86ee9aa046009ed0a868b676"),
+		blobSHA256: mustRuntimeProfileSHA256("50aa8582d73ef1416e0a248cf0bc39e0913e97a9c09ef93af4d39c38c9ccb082"),
 		fullParseAcceptedErrorRetryProfile: gotreesitter.FullParseAcceptedErrorRetryProfile{
 			ReuseCleanWideForWideRetry:   true,
 			ReuseCleanWideMinSourceBytes: 128 * 1024,

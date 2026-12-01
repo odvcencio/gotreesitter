@@ -17,5 +17,5 @@ import (
 var hareLexExact []byte
 
 func init() {
-	lexexact.Register(lexexact.MustHash("bda6bff17705ac7a9ddbf03e9beab18c4e8eac92149144a3decf5b98ba3b7416"), hareLexExact)
+	lexexact.Register(lexexact.MustHash("173daa250c804b6d8e45031f25e69c39c4d0b6237006204a17669db44f025f50"), hareLexExact)
 }
