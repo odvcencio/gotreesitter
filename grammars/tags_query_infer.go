@@ -250,6 +250,19 @@ var inferredTagsQueryOverrides = map[string]string{
 		"(call_expression (identifier) @name) @reference.call",
 		"(call_expression (field_expression (field_identifier) @name)) @reference.call",
 	}, "\n"),
+	// VHDL's interface_declaration holds an identifier_list rather than a direct
+	// identifier child, so the shared interface_declaration pattern is impossible.
+	"vhdl": strings.Join([]string{
+		"(entity_declaration entity: (identifier) @name) @definition.module",
+		"(architecture_definition architecture: (identifier) @name) @definition.module",
+		"(package_declaration package: (identifier) @name) @definition.module",
+		"(component_declaration component: (identifier) @name) @definition.class",
+		"(function_specification function: (identifier) @name) @definition.function",
+		"(procedure_specification procedure: (identifier) @name) @definition.function",
+		"(type_declaration type: (identifier) @name) @definition.type",
+		"(subtype_declaration type: (identifier) @name) @definition.type",
+		"(interface_declaration (identifier_list (identifier) @name)) @definition.interface",
+	}, "\n"),
 	"c_sharp": strings.Join([]string{
 		"(method_declaration (identifier) @name) @definition.method",
 		"(class_declaration (identifier) @name) @definition.class",

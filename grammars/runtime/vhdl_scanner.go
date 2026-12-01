@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 // ---------------------------------------------------------------------------
@@ -580,6 +581,18 @@ var vhdlExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(vhdlExternalScannerSpec)
+	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls)
+	// with the C-faithful mode on, on the safe-state runs: the pinned C scanner
+	// copies length bytes unconditionally into its 12-byte Scanner struct
+	// (C/src/scanner.c:99-102).
+	scanmode.RegisterScanner(VhdlExternalScanner{}, (*vhdlScannerState)(nil), true, func(v any) (any, []byte, bool) {
+		s := v.(VhdlExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(VhdlExternalScanner), right.(VhdlExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
 // ---------------------------------------------------------------------------
@@ -605,35 +618,20 @@ func newVhdlTrie() *vhdlTrie {
 
 // insert adds a pattern->type mapping. The pattern characters are stored
 // as-is (caller must pass lowercase for case-insensitive keywords).
-// If the pattern contains underscores, intermediate nodes get the
-// IDENTIFIER_EXPECTING_LETTER type injected (matching the C node_setup).
+// When a pattern character is '_', that '_' node receives
+// IDENTIFIER_EXPECTING_LETTER if it has no types yet (C/src/TokenTree.inc:102-109).
 func (t *vhdlTrie) insert(pattern string, tokenType int) {
 	node := t.root
-	for i, ch := range pattern {
-		if ch == '_' {
-			// If no types on this node yet, add IDENTIFIER_EXPECTING_LETTER
-			if len(node.types) == 0 {
-				node.types = append(node.types, vhdlIDENTIFIER_EXPECTING_LETTER)
-			} else {
-				hasIDExpecting := false
-				for _, tt := range node.types {
-					if tt == vhdlIDENTIFIER_EXPECTING_LETTER {
-						hasIDExpecting = true
-						break
-					}
-				}
-				if !hasIDExpecting {
-					node.types = append(node.types, vhdlIDENTIFIER_EXPECTING_LETTER)
-				}
-			}
-		}
+	for _, ch := range pattern {
 		child, ok := node.children[ch]
 		if !ok {
 			child = newVhdlTrieNode()
 			node.children[ch] = child
 		}
+		if ch == '_' && len(child.types) == 0 {
+			child.types = append(child.types, vhdlIDENTIFIER_EXPECTING_LETTER)
+		}
 		node = child
-		_ = i
 	}
 	// Add type to terminal node (avoid duplicates)
 	for _, tt := range node.types {
@@ -1285,10 +1283,14 @@ func itoa(n int) string {
 // ---------------------------------------------------------------------------
 
 type vhdlScannerState struct {
+	scanmode.Flag
 	isInDirective  bool
 	isBlockComment bool
 	bitStringBase  int
 	base           int
+	// rawPinned stores the 12-byte C struct ScannerTag layout
+	// (C/src/scanner.c:31-36, :92-102) when the C-faithful mode is on.
+	rawPinned [12]byte
 }
 
 // ---------------------------------------------------------------------------
@@ -1338,6 +1340,9 @@ func (VhdlExternalScanner) Destroy(payload any) {}
 
 func (VhdlExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*vhdlScannerState)
+	if s.On() {
+		return vhdlSerializePinnedC(s, buf)
+	}
 	if len(buf) < 4 {
 		return 0
 	}
@@ -1357,7 +1362,14 @@ func (VhdlExternalScanner) Serialize(payload any, buf []byte) int {
 
 func (VhdlExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*vhdlScannerState)
-	*s = vhdlScannerState{}
+	if s.On() {
+		vhdlDeserializePinnedC(s, buf)
+		return
+	}
+	s.isInDirective = false
+	s.isBlockComment = false
+	s.bitStringBase = 0
+	s.base = 0
 	if len(buf) >= 4 {
 		s.isInDirective = buf[0]&1 != 0
 		s.isBlockComment = buf[0]&2 != 0
@@ -1383,6 +1395,9 @@ func (sc VhdlExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexe
 	syms := sc.symbolTable()
 
 	s := payload.(*vhdlScannerState)
+	if s.On() {
+		return vhdlScanPinnedC(s, lexer, validSymbols, syms)
+	}
 
 	// Comment content / block comment end — highest priority
 	if !vhdlValid(validSymbols, vhdlERROR_SENTINEL) && vhdlValid(validSymbols, vhdlTOKEN_COMMENT_CONTENT) {
