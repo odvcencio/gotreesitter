@@ -6,6 +6,7 @@ import (
 	"unicode"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 // External token indexes for the PureScript grammar.
@@ -90,12 +91,28 @@ var psExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(psExternalScannerSpec)
+	scanmode.RegisterScanner(PurescriptExternalScanner{}, (*psScannerState)(nil), true, func(v any) (any, []byte, bool) {
+		s := v.(PurescriptExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(PurescriptExternalScanner), right.(PurescriptExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
 // psScannerState holds the indent stack for the PureScript external scanner.
 // The stack tracks layout indentation levels. Each entry is a column number (uint16).
 type psScannerState struct {
-	indents []uint16
+	scanmode.Flag
+	indents              []uint16
+	checkpointIncomplete bool
+}
+
+// CheckpointIncomplete reports whether the last exact Serialize call had to
+// drop the indent stack because it exceeded the 1024-byte tree-sitter limit.
+func (s *psScannerState) CheckpointIncomplete() bool {
+	return s != nil && s.checkpointIncomplete
 }
 
 func (s *psScannerState) push(indent uint16) {
@@ -920,6 +937,11 @@ func (PurescriptExternalScanner) Destroy(payload any) {}
 
 func (PurescriptExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*psScannerState)
+	if s.On() {
+		n, ok := psSerializeExact(s.indents, buf)
+		s.checkpointIncomplete = !ok
+		return n
+	}
 	// Each indent is a uint16, so 2 bytes per entry.
 	needed := len(s.indents) * 2
 	if needed > len(buf) {
@@ -934,6 +956,11 @@ func (PurescriptExternalScanner) Serialize(payload any, buf []byte) int {
 
 func (PurescriptExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*psScannerState)
+	if s.On() {
+		s.checkpointIncomplete = false
+		s.indents = psDeserializeExact(s.indents, buf)
+		return
+	}
 	s.indents = s.indents[:0]
 	els := len(buf) / 2
 	if els == 0 {
@@ -965,6 +992,9 @@ func (sc PurescriptExternalScanner) Scan(payload any, lexer *gotreesitter.Extern
 	syms := sc.symbolTable()
 
 	s := payload.(*psScannerState)
+	if s.On() {
+		return psScanExact(&s.indents, lexer, validSymbols, syms)
+	}
 
 	st := &psState{
 		lexer:   lexer,
