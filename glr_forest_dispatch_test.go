@@ -82,14 +82,17 @@ func TestCertifiedAutomaticForestRoutingRequiresExactArtifact(t *testing.T) {
 			} else {
 				// A certificate with the Forest and Incr modes serves the default
 				// fresh parse on the ordinary core; explicit forest parsing still
-				// exercises the forest route.
-				forest, ok := gts.NewParser(builtin).ParseForestExperimental([]byte(tt.src))
-				if !ok || forest == nil {
-					t.Fatal("built-in artifact declined explicit forest parse")
-				}
-				defer forest.Release()
-				if !forest.ParseRuntime().ForestFastPath {
-					t.Fatalf("built-in artifact explicit forest parse did not use forest fast path: %s", forest.ParseRuntime().Summary())
+				// exercises the forest route (either taking the fast path or
+				// recording a forest decline on a declining witness like KDL).
+				forestParser := gts.NewParser(builtin)
+				forest, ok := forestParser.ParseForestExperimental([]byte(tt.src))
+				if ok && forest != nil {
+					defer forest.Release()
+					if !forest.ParseRuntime().ForestFastPath {
+						t.Fatalf("built-in artifact explicit forest parse did not use forest fast path: %s", forest.ParseRuntime().Summary())
+					}
+				} else if _, _, forestDecline, _ := forestParser.ForestDeclineInfo(); forestDecline == "" {
+					t.Fatal("built-in artifact declined explicit forest parse without attempting forest")
 				}
 			}
 
@@ -102,6 +105,7 @@ func TestCertifiedAutomaticForestRoutingRequiresExactArtifact(t *testing.T) {
 				t.Fatal("caller-owned same-name grammar inherited built-in certification")
 			}
 			customParser := gts.NewParser(custom)
+			customParser.SetAdmissionCandidateRoute(false)
 			customTree, err := customParser.Parse([]byte(tt.src))
 			if err != nil {
 				t.Fatalf("caller-owned same-name parse: %v", err)
@@ -135,7 +139,12 @@ dependencies {
 `)
 
 	gts.SetGLRForestEnabled(false)
-	production, err := gts.NewParser(lang).Parse(src)
+	prodParser := gts.NewParser(lang)
+	// Pin to the legacy engine: this test verifies the automatic forest
+	// decline fallback against legacy production, while KDL routes to the
+	// certified core by default.
+	prodParser.SetAdmissionCandidateRoute(false)
+	production, err := prodParser.Parse(src)
 	if err != nil {
 		t.Fatalf("production parse: %v", err)
 	}
@@ -144,6 +153,7 @@ dependencies {
 	gts.SetGLRForestEnabled(true)
 	defer gts.SetGLRForestEnabled(true)
 	parser := gts.NewParser(lang)
+	parser.SetAdmissionCandidateRoute(false)
 	routed, err := parser.Parse(src)
 	if err != nil {
 		t.Fatalf("automatic parse: %v", err)

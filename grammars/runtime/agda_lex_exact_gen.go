@@ -17,5 +17,5 @@ import (
 var agdaLexExact []byte
 
 func init() {
-	lexexact.Register(lexexact.MustHash("dfa9e4bbccc88516d47bde22fcf5cc2d8822d84b80d3d4cb0ea76079e1cc0377"), agdaLexExact)
+	lexexact.Register(lexexact.MustHash("16b6c6dca0b90b0cd408fe285c49c8dbd2c3f66a9ad940328216558a520ac1a5"), agdaLexExact)
 }

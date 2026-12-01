@@ -17,7 +17,11 @@ import (
 func TestKDLRecoveryGarbageSuffixExact(t *testing.T) {
 	lang := grammars.KdlLanguage()
 	src := makeKDLRecoveryGarbageSource(120, 300)
-	tree, err := gotreesitter.NewParser(lang).Parse(src)
+	parser := gotreesitter.NewParser(lang)
+	// This test checks the legacy engine's C-recovery telemetry fields; the
+	// certified core serves KDL by default.
+	parser.SetAdmissionCandidateRoute(false)
+	tree, err := parser.Parse(src)
 	if err != nil {
 		t.Fatalf("parse recovery garbage suffix: %v", err)
 	}
