@@ -1,0 +1,11 @@
+module GraduationFixture where
+
+values :: Array String
+values =
+  let seed = "seed"
+  in [ seed
+@@repeat
+     , "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau"
+     , "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen"
+@@end
+     ]

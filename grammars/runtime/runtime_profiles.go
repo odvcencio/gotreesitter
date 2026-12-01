@@ -299,7 +299,7 @@ var builtinLanguageRuntimeProfiles = map[string]builtinLanguageRuntimeProfile{
 	// accepted-error retry ladder. Keep the full ladder, but do not run it twice
 	// for this exact built-in grammar/scanner artifact.
 	"crystal": {
-		blobSHA256:                    mustRuntimeProfileSHA256("e906c8fec1d2ef49d7dbb349a9ed39fb894f7d8ae0024b2ee45a9956f050bd69"),
+		blobSHA256:                    mustRuntimeProfileSHA256("99bd37f5d612beeb0e80f4b9f4ff2139007f62f0262969887613a70056bf3b45"),
 		externalScannerFullParseRetry: gotreesitter.ExternalScannerFullParseRetrySkipRepeat,
 	},
 	"cue": {

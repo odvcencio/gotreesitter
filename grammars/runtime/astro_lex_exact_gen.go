@@ -17,5 +17,5 @@ import (
 var astroLexExact []byte
 
 func init() {
-	lexexact.Register(lexexact.MustHash("d78bb1428a69bf2986bfe00495b98c399f068e9388b58b2269e9ef067233af42"), astroLexExact)
+	lexexact.Register(lexexact.MustHash("c19af0aa1dc3a41de06802c3e653735e333970bd1c91716514ea2dc622261d6d"), astroLexExact)
 }

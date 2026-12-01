@@ -24,8 +24,9 @@ type blobReproducibilityCase struct {
 	// jsonPath, when set, builds the grammar by importing a resolved
 	// tree-sitter grammar.json from this path (relative to this package)
 	// instead of calling a cmd/grammargen builtin grammar function.
-	jsonPath   string
-	skipReason string
+	jsonPath     string
+	tableBuilder string
+	skipReason   string
 }
 
 var blobReproducibilityCases = []blobReproducibilityCase{
@@ -53,18 +54,12 @@ var blobReproducibilityCases = []blobReproducibilityCase{
 		// sha256=a2e6cef007b68b11ea646d866e58747686b167c24789c1092958e9c77b27c6f6,
 		// MIT license (see that repo's LICENSE).
 		//
-		// No extra Grammar fields (BinaryRepeatMode, EnableLRSplitting) are
-		// set: confirmed 2026-09-20 by rebuilding this exact grammar.json
-		// with the historical generator from the commit that shipped this
-		// blob (1f8b714d0), which reproduces it byte-for-byte with plain
-		// ImportGrammarJSON + Generate. regex.bin was regenerated on
-		// 2026-09-20 with today's generator using that same plain recipe;
-		// the only change versus the June blob is table size, from state
-		// minimization passes (grammargen/dfa_minimize.go,
-		// grammargen/lr_state_minimize.go) added after the June bake.
-		name:     "regex",
-		blobPath: "../grammars/grammar_blobs/regex.bin",
-		jsonPath: "testdata/regex_upstream_grammar.json",
+		// Built with internal/tablebuild (TableBuilderTreeSitter) so the
+		// shipped tables match tree-sitter-regex's pinned parser.c.
+		name:         "regex",
+		blobPath:     "../grammars/grammar_blobs/regex.bin",
+		jsonPath:     "testdata/regex_upstream_grammar.json",
+		tableBuilder: TableBuilderTreeSitter,
 	},
 	{
 		name:     "swift",
@@ -162,7 +157,12 @@ func buildReproducibilityGrammar(tc blobReproducibilityCase) (*Grammar, string, 
 			return nil, "", fmt.Errorf("import %s: %w", tc.jsonPath, err)
 		}
 		grammar.EnableLRSplitting = tc.lrSplit
-		return grammar, fmt.Sprintf("go run ./cmd/grammargen -json grammargen/%s -bin %s", tc.jsonPath, tc.blobPath), nil
+		grammar.TableBuilder = tc.tableBuilder
+		tbFlag := ""
+		if tc.tableBuilder != "" {
+			tbFlag = fmt.Sprintf("-table-builder %s ", tc.tableBuilder)
+		}
+		return grammar, fmt.Sprintf("go run ./cmd/grammargen %s-json grammargen/%s -bin %s", tbFlag, tc.jsonPath, tc.blobPath), nil
 	}
 	recipe := tc.name
 	if tc.recipe != "" {

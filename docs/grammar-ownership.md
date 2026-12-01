@@ -207,17 +207,18 @@ reproducibility test does not need network access or a live checkout.
 Regenerate the blob with:
 
 ```sh
-go run ./cmd/grammargen -json grammargen/testdata/regex_upstream_grammar.json \
+go run ./cmd/grammargen -table-builder tree-sitter \
+  -json grammargen/testdata/regex_upstream_grammar.json \
   -bin grammars/grammar_blobs/regex.bin
 ```
 
-Do not set `BinaryRepeatMode` or `EnableLRSplitting`. The shipped `regex.bin` comes from that plain recipe; the pinned grammar.json
-is already the *resolved* form `tree-sitter generate` produces, so repeats
-are already lowered and the DSL-only `BinaryRepeatMode` flag does not apply.
-`TestRegexImportCharacterClassRangeParity` separately sets
-`BinaryRepeatMode = true` before parsing two samples — that is a smaller,
-independently-correct construction it uses for a behavioral check, not the
-recipe that reproduces the shipped blob's tables.
+The shipped `regex.bin` is built from that pinned `grammar.json` with
+`internal/tablebuild` (`-table-builder tree-sitter`), so its tables match
+tree-sitter-regex's pinned `parser.c`. Do not pass `-lr-split`: the
+tree-sitter table builder has no LR split option. `TestRegexImportCharacterClassRangeParity`
+separately sets `BinaryRepeatMode = true` before parsing two samples — that is
+a smaller, independently-correct construction it uses for a behavioral check,
+not the recipe that reproduces the shipped blob's tables.
 
 Run the focused evidence with:
 
