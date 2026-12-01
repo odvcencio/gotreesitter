@@ -2,7 +2,10 @@
 
 package grammarruntime
 
-import gotreesitter "github.com/odvcencio/gotreesitter"
+import (
+	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
+)
 
 // External token indexes for the wgsl grammar.
 const (
@@ -43,6 +46,16 @@ var wgslExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(wgslExternalScannerSpec)
+	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls,
+	// seeds 1 and 2 and hostile=off) with the C-faithful mode on.
+	scanmode.RegisterScanner(WgslExternalScanner{}, (*scanmode.Flag)(nil), true, func(v any) (any, []byte, bool) {
+		s := v.(WgslExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(WgslExternalScanner), right.(WgslExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
 // WgslExternalScanner handles nestable /* */ block comments for WGSL.
@@ -78,14 +91,15 @@ func (s WgslExternalScanner) symbolTable() *[wgslTokenCount]gotreesitter.Symbol 
 	return &s.symbols
 }
 
-func (WgslExternalScanner) Create() any                           { return nil }
+func (WgslExternalScanner) Create() any                           { return &scanmode.Flag{} }
 func (WgslExternalScanner) Destroy(payload any)                   {}
 func (WgslExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
 func (WgslExternalScanner) Deserialize(payload any, buf []byte)   {}
 
-// The scanner carries no payload and derives every result from local
-// lookahead plus validSymbols, so every incremental boundary is quiescent and
-// failed scans cannot mutate persistent state.
+// The scanner carries no persistent scanner state (payload carries only the
+// C-faithful mode flag) and derives every result from local lookahead plus
+// validSymbols, so every incremental boundary is quiescent and failed scans
+// cannot mutate persistent state.
 func (WgslExternalScanner) SupportsIncrementalReuse() bool    { return true }
 func (WgslExternalScanner) ExternalScannerIsStateless() bool  { return true }
 func (WgslExternalScanner) PreservesStateOnScanFailure() bool { return true }
@@ -105,6 +119,10 @@ func (sc WgslExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexe
 		validSymbols = semanticValid[:]
 	}
 	syms := sc.symbolTable()
+
+	if scanmode.Of(payload) {
+		return wgslScanPinnedC(lexer, syms[wgslTokBlockComment])
+	}
 
 	if !wgslValid(validSymbols, wgslTokBlockComment) {
 		return false
@@ -161,6 +179,57 @@ func (sc WgslExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexe
 			lexer.Advance(false)
 		}
 	}
+}
+
+// wgslScanPinnedC ports tree_sitter_wgsl_external_scanner_scan
+// (C/src/scanner.c:27-73). C never inspects valid_symbols: it unconditionally
+// skips C-locale whitespace (:32-34), matches nestable /* ... */ comments
+// (:36-66), and stops at lexer->eof (:67-68) rather than NUL bytes.
+func wgslScanPinnedC(lexer *gotreesitter.ExternalLexer, symBlockComment gotreesitter.Symbol) bool {
+	for wgslIsSpaceInt32(scanmode.CLookahead(lexer)) { // C/src/scanner.c:32-34
+		lexer.Advance(true)
+	}
+
+	if scanmode.CLookahead(lexer) != '/' { // C/src/scanner.c:36-38
+		return false
+	}
+	lexer.Advance(false) // C/src/scanner.c:39
+
+	if scanmode.CLookahead(lexer) != '*' { // C/src/scanner.c:41-43
+		return false
+	}
+	lexer.Advance(false) // C/src/scanner.c:44
+
+	commentDepth := uint32(1) // C/src/scanner.c:46
+	for {                     // C/src/scanner.c:47
+		ch := scanmode.CLookahead(lexer)
+		if ch == '/' { // C/src/scanner.c:48
+			lexer.Advance(false)
+			if scanmode.CLookahead(lexer) == '*' { // C/src/scanner.c:51
+				lexer.Advance(false)
+				commentDepth++
+			}
+		} else if ch == '*' { // C/src/scanner.c:55
+			lexer.Advance(false)
+			if scanmode.CLookahead(lexer) == '/' { // C/src/scanner.c:58
+				lexer.Advance(false)
+				commentDepth--
+				if commentDepth == 0 { // C/src/scanner.c:62
+					lexer.SetResultSymbol(symBlockComment)
+					return true
+				}
+			}
+		} else if scanmode.AtEOF(lexer) { // C/src/scanner.c:67
+			return false
+		} else { // C/src/scanner.c:69
+			lexer.Advance(false)
+		}
+	}
+}
+
+// wgslIsSpaceInt32 mirrors C-locale iswspace (C/src/scanner.c:32).
+func wgslIsSpaceInt32(c int32) bool {
+	return c == ' ' || (c >= '\t' && c <= '\r')
 }
 
 func wgslValid(vs []bool, i int) bool { return i < len(vs) && vs[i] }
