@@ -1,0 +1,21 @@
+// Graduation input for the HLSL gate: clean shader code that pinned C parses without an error node.
+cbuffer SceneConstants
+{
+    float4x4 viewProj;
+    float4 lightDir;
+};
+
+@@repeat
+struct VertexSample
+{
+    float3 position : POSITION;
+    float2 uv : TEXCOORD0;
+};
+
+float4 shadeSurface(VertexSample input) : SV_Target
+{
+    float intensity = dot(input.position, lightDir.xyz);
+    return float4(intensity, input.uv.x, input.uv.y, 1.0);
+}
+
+@@end

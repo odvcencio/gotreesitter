@@ -1,0 +1,13 @@
+// Graduation input for the Hack gate: clean code that pinned C parses without an error node.
+@@repeat
+function compute_total(int $base, int $delta): int {
+  $sum = $base + $delta;
+  if ($sum > 100) {
+    return 100;
+  }
+  return $sum;
+}
+
+@@end
+<<__EntryPoint>>
+function main(): void {}

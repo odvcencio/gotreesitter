@@ -41,6 +41,7 @@ package cgoharness
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -86,16 +87,33 @@ func gradRangeSets(src []byte) []gradRangeSet {
 			out[last][1] = end
 			return out
 		}
-		// No room to grow at the end of the text: trim the last range instead.
-		if trim := (out[last][1] - out[last][0]) / 4; trim > 0 {
+		// No room to grow by 32 at the end of the text: grow to EOF if possible,
+		// otherwise trim the last range by at least one byte so after != before.
+		if out[last][1] < n {
+			out[last][1] = n
+			return out
+		}
+		width := out[last][1] - out[last][0]
+		if width > 1 {
+			trim := width / 4
+			if trim < 1 {
+				trim = 1
+			}
 			out[last][1] -= trim
+			return out
+		}
+		if len(out) > 1 {
+			return out[:last]
 		}
 		return out
 	}
 	var out []gradRangeSet
 	add := func(name string, spans [][2]int) {
 		if valid(spans) {
-			out = append(out, gradRangeSet{name: name, before: spans, after: grow(spans)})
+			after := grow(spans)
+			if valid(after) && !slices.Equal(spans, after) {
+				out = append(out, gradRangeSet{name: name, before: spans, after: after})
+			}
 		}
 	}
 	add("injection_two_ranges", [][2]int{{align(n / 4), align(n / 2)}, {align(5 * n / 8), align(7 * n / 8)}})
@@ -217,6 +235,98 @@ func gradSnapshot() (map[string]int64, map[string]int64) {
 	return gradCopyMap(d), gradCopyMap(bind.IncrFallbacks())
 }
 
+// gradRangeVerdict computes the item 11 verdict from the accumulated tallies.
+// Gating: the fresh phase of every set (clean and error, across every tested
+// source), and both reparse phases of every clean set. At least one clean set
+// must have been reparsed incrementally by the core.
+func gradRangeVerdict(used int, tallies *[3][2]gradRangeTally) (status, first string) {
+	status = "pass"
+	gate := []*gradRangeTally{&tallies[0][0], &tallies[0][1], &tallies[1][0], &tallies[2][0]}
+	for _, r := range gate {
+		if r.served != r.steps || r.equal != r.served || r.recordsEqual != r.served {
+			status = "fail"
+		}
+		if first == "" {
+			first = r.first
+		}
+	}
+	cleanIncr := tallies[1][0].incr + tallies[2][0].incr
+	switch {
+	case used == 0:
+		return "na", "no range set produced a C tree"
+	case status != "fail" && cleanIncr == 0:
+		return "na", "no clean range set was reparsed incrementally by the core"
+	}
+	return status, first
+}
+
+func TestGradRangeSetsGrowDistinct(t *testing.T) {
+	cases := []struct {
+		name string
+		src  []byte
+		min  int
+	}{
+		{"corn_18B", []byte("{\n    foo = \"a\"\n}\n"), 4},
+		{"short_single_line", []byte("package p;\n"), 2},
+		{"three_short_lines", []byte("a\nb\nc\n"), 2},
+		{"tiny_two_bytes", []byte("ab"), 1},
+		{"one_byte_no_distinct_after", []byte("x"), 0},
+	}
+	for _, tc := range cases {
+		sets := gradRangeSets(tc.src)
+		if len(sets) < tc.min {
+			t.Errorf("%s: got %d range sets, want at least %d", tc.name, len(sets), tc.min)
+		}
+		for _, set := range sets {
+			if slices.Equal(set.before, set.after) {
+				t.Errorf("%s/%s: after %v equals before %v (would trigger zero-alloc no-op)", tc.name, set.name, set.after, set.before)
+			}
+		}
+	}
+}
+
+func TestGradRangeVerdict(t *testing.T) {
+	okTally := func(steps, incr int) gradRangeTally {
+		return gradRangeTally{steps: steps, served: steps, incr: incr, equal: steps, recordsEqual: steps}
+	}
+	t.Run("passing_sample_and_clean_source", func(t *testing.T) {
+		var tallies [3][2]gradRangeTally
+		tallies[0][0] = okTally(2, 0)
+		tallies[0][1] = okTally(8, 0)
+		tallies[1][0] = okTally(1, 1)
+		tallies[2][0] = okTally(2, 2)
+		if status, first := gradRangeVerdict(16, &tallies); status != "pass" || first != "" {
+			t.Fatalf("got (%q, %q), want (pass, \"\")", status, first)
+		}
+	})
+	t.Run("sample_error_failure_not_masked_by_clean_source", func(t *testing.T) {
+		var tallies [3][2]gradRangeTally
+		tallies[0][0] = okTally(2, 0)
+		tallies[0][1] = gradRangeTally{steps: 8, served: 8, equal: 8, recordsEqual: 7, first: "three_ranges: records differ"}
+		tallies[1][0] = okTally(1, 1)
+		tallies[2][0] = okTally(2, 2)
+		if status, first := gradRangeVerdict(16, &tallies); status != "fail" || first != "three_ranges: records differ" {
+			t.Fatalf("got (%q, %q), want (fail, three_ranges: records differ)", status, first)
+		}
+	})
+	t.Run("clean_source_reparse_failure_fails_gate", func(t *testing.T) {
+		var tallies [3][2]gradRangeTally
+		tallies[0][0] = okTally(2, 0)
+		tallies[0][1] = okTally(8, 0)
+		tallies[2][0] = gradRangeTally{steps: 2, served: 2, incr: 2, equal: 1, recordsEqual: 1, first: "clean:prefix/edit-in-range: tree differs"}
+		if status, first := gradRangeVerdict(16, &tallies); status != "fail" || first != "clean:prefix/edit-in-range: tree differs" {
+			t.Fatalf("got (%q, %q), want (fail, clean:prefix/edit-in-range: tree differs)", status, first)
+		}
+	})
+	t.Run("no_clean_incremental_is_na", func(t *testing.T) {
+		var tallies [3][2]gradRangeTally
+		tallies[0][1] = okTally(8, 0)
+		if status, _ := gradRangeVerdict(8, &tallies); status != "na" {
+			t.Fatalf("got %q, want na", status)
+		}
+	})
+}
+
 func TestGraduationRanges(t *testing.T) {
 	c := gradLoad(t)
 	base, f0, i0 := bind.RouteCounters()
@@ -237,19 +347,10 @@ func TestGraduationRanges(t *testing.T) {
 			return
 		}
 	}
-	sample, _ := gradSample(t, c.name)
-	sets := gradRangeSets(sample)
 	cp := sitter.NewParser()
 	defer cp.Close()
 	if err := cp.SetLanguage(c.cLang); err != nil {
 		t.Fatal(err)
-	}
-	setC := func(spans [][2]int) {
-		t.Helper()
-		_, cr := coreAndCIncludedRanges(sample, spans)
-		if err := cp.SetIncludedRanges(cr); err != nil {
-			t.Fatal(err)
-		}
 	}
 	// tallies[phase][kind]: phases are the fresh parse, the range-only reparse and
 	// the reparse after an edit; kind 0 is a step whose C trees (old and result) have
@@ -263,151 +364,158 @@ func TestGraduationRanges(t *testing.T) {
 		_, f1, i1 := bind.RouteCounters()
 		return f1 - f0, i1 - i0
 	}
-	for _, set := range sets {
-		setC(set.before)
-		cOld := cp.Parse(sample, nil)
-		if cOld == nil || cOld.RootNode() == nil {
-			continue // C produced no tree for this set: it compares nothing
+	runSource := func(src []byte, prefix string) {
+		sets := gradRangeSets(src)
+		setC := func(spans [][2]int) {
+			t.Helper()
+			_, cr := coreAndCIncludedRanges(src, spans)
+			if err := cp.SetIncludedRanges(cr); err != nil {
+				t.Fatal(err)
+			}
 		}
-		used++
-		kind := 0
-		if cOld.RootNode().HasError() {
-			kind = 1
-		}
-		// a. The fresh parse with ranges.
-		p := gradRoute(c.lang)
-		p.SetIncludedRanges(gradGoRanges(sample, set.before))
-		_, fa, ia := bind.RouteCounters()
-		tree, err := p.Parse(sample)
-		if err != nil || tree == nil {
-			t.Fatalf("%s: parse: %v", set.name, err)
-		}
-		fr := &tallies[0][kind]
-		fr.steps++
-		if df, _ := moved(fa, ia); df != 1 {
-			fr.declined++
-			fr.note(set.name, "fresh parse with ranges was not served by the core")
-			tree.Release()
+		for _, set := range sets {
+			setID := prefix + set.name
+			setC(set.before)
+			cOld := cp.Parse(src, nil)
+			if cOld == nil || cOld.RootNode() == nil {
+				continue // C produced no tree for this set: it compares nothing
+			}
+			used++
+			kind := 0
+			if cOld.RootNode().HasError() {
+				kind = 1
+			}
+			// a. The fresh parse with ranges.
+			p := gradRoute(c.lang)
+			p.SetIncludedRanges(gradGoRanges(src, set.before))
+			_, fa, ia := bind.RouteCounters()
+			tree, err := p.Parse(src)
+			if err != nil || tree == nil {
+				t.Fatalf("%s: parse: %v", setID, err)
+			}
+			fr := &tallies[0][kind]
+			fr.steps++
+			if df, _ := moved(fa, ia); df != 1 {
+				fr.declined++
+				fr.note(setID, "fresh parse with ranges was not served by the core")
+				tree.Release()
+				cOld.Close()
+				continue
+			}
+			fr.served++
+			fr.compare(c, recMatcher, setID, tree, cOld)
+
+			// b. Range-only reparse: same bytes, new ranges.
+			setC(set.after)
+			cNext := cp.Parse(src, cOld)
+			if cNext == nil {
+				t.Fatalf("%s: C returned no range-only reparse", setID)
+			}
+			p.SetIncludedRanges(gradGoRanges(src, set.after))
+			_, fa, ia = bind.RouteCounters()
+			dBefore, fBefore := gradSnapshot()
+			next, err := p.ParseIncremental(src, tree)
+			if err != nil || next == nil {
+				t.Fatalf("%s: range-only reparse: %v", setID, err)
+			}
+			rkind := kind
+			if cNext.RootNode().HasError() {
+				rkind = 1 // the result has an error: C reused, the route reparses fresh (result_has_error)
+			}
+			rr := &tallies[1][rkind]
+			rr.steps++
+			if df, di := moved(fa, ia); df+di != 1 {
+				rr.declined++
+				rr.note(setID, "range-only reparse was not served by the core: "+gradRouteMoves(dBefore, fBefore))
+			} else {
+				rr.served++
+				rr.incr += int(di)
+				rr.compare(c, recMatcher, setID+"/range-only", next, cNext)
+			}
+			next.Release()
+			if tree != next {
+				tree.Release()
+			}
+			cNext.Close()
 			cOld.Close()
-			continue
-		}
-		fr.served++
-		fr.compare(c, recMatcher, set.name, tree, cOld)
 
-		// b. Range-only reparse: same bytes, new ranges.
-		setC(set.after)
-		cNext := cp.Parse(sample, cOld)
-		if cNext == nil {
-			t.Fatalf("%s: C returned no range-only reparse", set.name)
+			// c. An edit inside the first range, ranges moved with the bytes.
+			at := set.before[0][1] - 1
+			if at < set.before[0][0] || at >= len(src) {
+				continue
+			}
+			edit := g.InputEdit{StartByte: uint32(at), OldEndByte: uint32(at), NewEndByte: uint32(at + 1),
+				StartPoint: gradPoint(src, at), OldEndPoint: gradPoint(src, at)}
+			after := append(append(append([]byte(nil), src[:at]...), ' '), src[at:]...)
+			edit.NewEndPoint = gradPoint(after, at+1)
+			shifted := gradShift(set.before, at)
+			setC(set.before)
+			cBase := cp.Parse(src, nil)
+			if cBase == nil {
+				continue
+			}
+			p2 := gradRoute(c.lang)
+			p2.SetIncludedRanges(gradGoRanges(src, set.before))
+			old, err := p2.Parse(src)
+			if err != nil || old == nil {
+				t.Fatalf("%s: edit session base: %v", setID, err)
+			}
+			cBase.Edit(gradSitterEdit(edit))
+			_, mc := coreAndCIncludedRanges(after, shifted)
+			if err := cp.SetIncludedRanges(mc); err != nil {
+				t.Fatal(err)
+			}
+			cEdited := cp.Parse(after, cBase)
+			old.Edit(edit)
+			p2.SetIncludedRanges(gradGoRanges(after, shifted))
+			_, fa, ia = bind.RouteCounters()
+			dBefore, fBefore = gradSnapshot()
+			eTree, err := p2.ParseIncremental(after, old)
+			if err != nil || eTree == nil || cEdited == nil {
+				t.Fatalf("%s: edit in range: %v", setID, err)
+			}
+			ekind := kind
+			if cEdited.RootNode().HasError() {
+				ekind = 1
+			}
+			er := &tallies[2][ekind]
+			er.steps++
+			if df, di := moved(fa, ia); df+di != 1 {
+				er.declined++
+				er.note(setID, "reparse after an edit in range was not served by the core: "+gradRouteMoves(dBefore, fBefore))
+			} else {
+				er.served++
+				er.incr += int(di)
+				er.compare(c, recMatcher, setID+"/edit-in-range", eTree, cEdited)
+			}
+			eTree.Release()
+			if old != eTree {
+				old.Release()
+			}
+			cEdited.Close()
+			cBase.Close()
 		}
-		p.SetIncludedRanges(gradGoRanges(sample, set.after))
-		_, fa, ia = bind.RouteCounters()
-		dBefore, fBefore := gradSnapshot()
-		next, err := p.ParseIncremental(sample, tree)
-		if err != nil || next == nil {
-			t.Fatalf("%s: range-only reparse: %v", set.name, err)
-		}
-		rkind := kind
-		if cNext.RootNode().HasError() {
-			rkind = 1 // the result has an error: C reused, the route reparses fresh (result_has_error)
-		}
-		rr := &tallies[1][rkind]
-		rr.steps++
-		if df, di := moved(fa, ia); df+di != 1 {
-			rr.declined++
-			rr.note(set.name, "range-only reparse was not served by the core: "+gradRouteMoves(dBefore, fBefore))
-		} else {
-			rr.served++
-			rr.incr += int(di)
-			rr.compare(c, recMatcher, set.name+"/range-only", next, cNext)
-		}
-		next.Release()
-		if tree != next {
-			tree.Release()
-		}
-		cNext.Close()
-		cOld.Close()
-
-		// c. An edit inside the first range, ranges moved with the bytes.
-		at := set.before[0][1] - 1
-		if at < set.before[0][0] || at >= len(sample) {
-			continue
-		}
-		edit := g.InputEdit{StartByte: uint32(at), OldEndByte: uint32(at), NewEndByte: uint32(at + 1),
-			StartPoint: gradPoint(sample, at), OldEndPoint: gradPoint(sample, at)}
-		after := append(append(append([]byte(nil), sample[:at]...), ' '), sample[at:]...)
-		edit.NewEndPoint = gradPoint(after, at+1)
-		shifted := gradShift(set.before, at)
-		setC(set.before)
-		cBase := cp.Parse(sample, nil)
-		if cBase == nil {
-			continue
-		}
-		p2 := gradRoute(c.lang)
-		p2.SetIncludedRanges(gradGoRanges(sample, set.before))
-		old, err := p2.Parse(sample)
-		if err != nil || old == nil {
-			t.Fatalf("%s: edit session base: %v", set.name, err)
-		}
-		cBase.Edit(gradSitterEdit(edit))
-		_, mc := coreAndCIncludedRanges(after, shifted)
-		if err := cp.SetIncludedRanges(mc); err != nil {
-			t.Fatal(err)
-		}
-		cEdited := cp.Parse(after, cBase)
-		old.Edit(edit)
-		p2.SetIncludedRanges(gradGoRanges(after, shifted))
-		_, fa, ia = bind.RouteCounters()
-		dBefore, fBefore = gradSnapshot()
-		eTree, err := p2.ParseIncremental(after, old)
-		if err != nil || eTree == nil || cEdited == nil {
-			t.Fatalf("%s: edit in range: %v", set.name, err)
-		}
-		ekind := kind
-		if cEdited.RootNode().HasError() {
-			ekind = 1
-		}
-		er := &tallies[2][ekind]
-		er.steps++
-		if df, di := moved(fa, ia); df+di != 1 {
-			er.declined++
-			er.note(set.name, "reparse after an edit in range was not served by the core: "+gradRouteMoves(dBefore, fBefore))
-		} else {
-			er.served++
-			er.incr += int(di)
-			er.compare(c, recMatcher, set.name+"/edit-in-range", eTree, cEdited)
-		}
-		eTree.Release()
-		if old != eTree {
-			old.Release()
-		}
-		cEdited.Close()
-		cBase.Close()
 	}
 
-	// The verdict. Gating: the fresh phase of every set, and the two reparse
-	// phases of the sets whose C tree is clean. Each must be served by the core
-	// and equal C's tree and records. At least one clean set must have been
-	// reparsed incrementally by the core, or the reuse of a ranged tree was not
-	// measured.
-	status, first := "pass", ""
-	gate := []*gradRangeTally{&tallies[0][0], &tallies[0][1], &tallies[1][0], &tallies[2][0]}
-	for _, r := range gate {
-		if r.served != r.steps || r.equal != r.served || r.recordsEqual != r.served {
-			status = "fail"
-		}
-		if first == "" {
-			first = r.first
+	sample, _ := gradSample(t, c.name)
+	runSource(sample, "")
+	cleanSourceName := ""
+	// When the committed sample has parse errors in every range set (0 clean
+	// incremental steps), keep all of its error-phase checks intact and also
+	// run the 8 range sets on the grammar's clean graduation source so clean
+	// incremental range-edit parity is genuinely proved against pinned C.
+	if tallies[1][0].incr+tallies[2][0].incr == 0 {
+		if cleanSrc, cleanKind := gradCleanSource(t, c, 4<<10); len(cleanSrc) > 0 {
+			cleanSourceName = cleanKind
+			runSource(cleanSrc, "clean:")
 		}
 	}
-	cleanIncr := tallies[1][0].incr + tallies[2][0].incr
-	switch {
-	case used == 0:
-		status, first = "na", "no range set produced a C tree"
-	case status != "fail" && cleanIncr == 0:
-		status, first = "na", "no clean range set was reparsed incrementally by the core"
-	}
+
+	status, first := gradRangeVerdict(used, &tallies)
 	nums := []string{fmt.Sprintf("sets=%d", used)}
+	if cleanSourceName != "" {
+		nums = append(nums, "clean_source="+cleanSourceName)
+	}
 	phases := []string{"fresh", "range_only", "edit_in_range"}
 	kinds := []string{"clean", "error"}
 	for i, ph := range phases {

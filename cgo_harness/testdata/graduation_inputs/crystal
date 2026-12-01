@@ -1,0 +1,14 @@
+# Graduation input for the Crystal gate: clean code that pinned C parses without an error node.
+module GraduationFixture
+@@repeat
+  def compute_metric(value : Int32, factor : Int32) : Int32
+    total = value * factor
+    if total > 100
+      total - 10
+    else
+      total + 5
+    end
+  end
+
+@@end
+end

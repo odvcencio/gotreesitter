@@ -1,0 +1,13 @@
+# Graduation input for the Rego gate: clean policy rules that pinned C parses without an error node.
+package graduation.fixture
+
+@@repeat
+allow_request {
+    input.method == "GET"
+    input.role == "reader"
+    count(input.scopes) > 0
+}
+
+default_limit := 100
+
+@@end
