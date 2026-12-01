@@ -1,0 +1,7 @@
+id,service,region,status,latency_ms,error_rate,owner
+@@repeat
+1001,auth,us-east-1,active,12.4,0.001,"platform,core"
+1002,billing,eu-west-1,active,28.7,0.003,"finance,ops"
+1003,search,ap-south-1,degraded,95.2,0.042,"discovery,team"
+1004,export,us-west-2,active,41.0,0.000,"data,pipeline"
+@@end

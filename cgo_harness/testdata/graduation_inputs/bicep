@@ -1,0 +1,44 @@
+targetScope = 'resourceGroup'
+
+param environment string = 'prod'
+param location string = resourceGroup().location
+
+type tagMap = {
+  env: string
+  tier: string
+}
+
+func makeName(prefix string, suffix string) string => '${prefix}-${suffix}'
+
+@@repeat
+// Deployment unit for graduation checks.
+var serviceName = makeName('svc', environment)
+var unitTags = {
+  env: environment
+  tier: 'standard'
+}
+
+resource storageAccount 'Microsoft.Storage/storageAccounts@2023-01-01' = {
+  name: serviceName
+  location: location
+  sku: {
+    name: 'Standard_LRS'
+  }
+  kind: 'StorageV2'
+  tags: unitTags
+  properties: {
+    supportsHttpsTrafficOnly: true
+    minimumTlsVersion: 'TLS1_2'
+  }
+}
+
+module telemetry './modules/telemetry.bicep' = {
+  name: 'telemetry-unit'
+  params: {
+    location: location
+    enabled: true
+  }
+}
+@@end
+
+output endpoint string = storageAccount.properties.primaryEndpoints.blob
