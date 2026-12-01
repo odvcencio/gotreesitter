@@ -96,13 +96,15 @@ type Tables struct {
 	ExternalLexStates [][]bool // valid-symbol rows; empty: derived from the action table
 
 	// Precomputed compact views built by Prepare/BuildAscii (json:"-").
-	rowTable      [][]uint16  `json:"-"` // unified dense/small-token rows by state (zero-copy)
-	smallPairFlat []SmallPair `json:"-"`
-	smallPairSpan [][2]uint32 `json:"-"`
-	lexStates     []lexState  `json:"-"`
-	lexTrans      []LexTrans  `json:"-"`
-	kwLexStates   []lexState  `json:"-"`
-	kwLexTrans    []LexTrans  `json:"-"`
+	rowTable         [][]uint16  `json:"-"` // unified dense/small-token rows by state (zero-copy)
+	rowTableComplete bool        `json:"-"` // true when rowTable holds every Dense and SmallTokenLookup row
+	smallPairFlat    []SmallPair `json:"-"`
+	smallPairSpan    [][2]uint32 `json:"-"`
+	smallGotoSpan    [][2]uint32 `json:"-"` // subspan of smallPairFlat with Sym >= TokenCount
+	lexStates        []lexState  `json:"-"`
+	lexTrans         []LexTrans  `json:"-"`
+	kwLexStates      []lexState  `json:"-"`
+	kwLexTrans       []LexTrans  `json:"-"`
 }
 
 // BuildAscii derives the compact ASCII fast-path tables and flattened lookup
@@ -139,7 +141,8 @@ func (t *Tables) Prepare() {
 
 func (t *Tables) flattenParseTables() {
 	t.rowTable = nil
-	t.smallPairFlat, t.smallPairSpan = nil, nil
+	t.rowTableComplete = false
+	t.smallPairFlat, t.smallPairSpan, t.smallGotoSpan = nil, nil, nil
 
 	denseRows := len(t.Dense)
 	if t.DenseLimit >= 0 && t.DenseLimit < denseRows {
@@ -155,24 +158,37 @@ func (t *Tables) flattenParseTables() {
 	if smallRows > 0 && t.SmallBase+smallRows > rowCount {
 		rowCount = t.SmallBase + smallRows
 	}
+	complete := true
 	if rowCount > 0 {
 		rows := make([][]uint16, rowCount)
 		for s := 0; s < denseRows; s++ {
-			if row := t.Dense[s]; len(row) > 0 && len(row) <= int(symErrorRepeat) {
-				rows[s] = row
+			if row := t.Dense[s]; len(row) > 0 {
+				if len(row) <= int(symErrorRepeat) {
+					rows[s] = row
+				} else {
+					complete = false
+				}
 			}
 		}
 		for smallIdx := 0; smallIdx < smallRows; smallIdx++ {
 			s := t.SmallBase + smallIdx
 			if s < 0 || s < t.DenseLimit || s >= rowCount {
+				if len(t.SmallTokenLookup[smallIdx]) > 0 {
+					complete = false
+				}
 				continue
 			}
-			if row := t.SmallTokenLookup[smallIdx]; len(row) > 0 && len(row) <= int(symErrorRepeat) {
-				rows[s] = row
+			if row := t.SmallTokenLookup[smallIdx]; len(row) > 0 {
+				if len(row) <= int(symErrorRepeat) {
+					rows[s] = row
+				} else {
+					complete = false
+				}
 			}
 		}
 		t.rowTable = rows
 	}
+	t.rowTableComplete = complete
 
 	if len(t.SmallLookup) > 0 {
 		var base []SmallPair
@@ -198,6 +214,16 @@ func (t *Tables) flattenParseTables() {
 				flat = make([]SmallPair, 0, totalPairs)
 			}
 			spans := make([][2]uint32, len(t.SmallLookup))
+			var gotoSpans [][2]uint32
+			wantGoto := t.TokenCount > 0 && t.TokenCount <= 0xffff && len(t.SmallMap) > 0
+			gotoLen := len(t.SmallLookup)
+			if len(t.SmallMap) < gotoLen {
+				gotoLen = len(t.SmallMap)
+			}
+			if wantGoto {
+				gotoSpans = make([][2]uint32, gotoLen)
+			}
+			tokLimit := uint16(t.TokenCount)
 			off := uint32(0)
 			for i, pairs := range t.SmallLookup {
 				n := uint32(len(pairs))
@@ -208,10 +234,25 @@ func (t *Tables) flattenParseTables() {
 					flat = append(flat, pairs...)
 				}
 				spans[i] = [2]uint32{off, n}
+				if wantGoto && i < gotoLen {
+					// pairs is sorted by Sym (lookupSmallPairs requires it);
+					// find the contiguous suffix with Sym >= TokenCount.
+					first := len(pairs)
+					for j, pr := range pairs {
+						if pr.Sym >= tokLimit {
+							first = j
+							break
+						}
+					}
+					if first < len(pairs) {
+						gotoSpans[i] = [2]uint32{off + uint32(first), n - uint32(first)}
+					}
+				}
 				off += n
 			}
 			t.smallPairFlat = flat
 			t.smallPairSpan = spans
+			t.smallGotoSpan = gotoSpans
 		}
 	}
 }
@@ -428,6 +469,23 @@ func (t *Tables) Goto(state uint32, sym Symbol) uint32 {
 				return target
 			}
 		}
+		if t.StateCount > 0 && t.InitialState > 0 {
+			if int(state) < len(t.rowTable) {
+				if row := t.rowTable[state]; int(sym) < len(row) {
+					return uint32(row[sym])
+				}
+			}
+			if t.rowTableComplete && int(state) >= t.DenseLimit {
+				if smallIdx := int(state) - t.SmallBase; uint(smallIdx) < uint(len(t.smallGotoSpan)) {
+					if sp := t.smallGotoSpan[smallIdx]; sp[1] > 0 {
+						return uint32(lookupSmallPairs(t.smallPairFlat[sp[0]:sp[0]+sp[1]], uint16(sym)))
+					}
+					if t.smallPairSpan[smallIdx][1] > 0 {
+						return 0
+					}
+				}
+			}
+		}
 	}
 	raw := t.ActionIndex(state, sym)
 	if raw == 0 {
@@ -464,11 +522,23 @@ func (p *Parser) tableEntrySlow(state uint16, sym Symbol) *ActionEntry {
 	if sym == symError || sym == symErrorRepeat {
 		return &emptyActionEntry
 	}
-	idx := p.t.actionIndexSlow(uint32(state), sym)
-	if int(idx) >= len(p.t.Actions) {
+	t := p.t
+	if t.rowTableComplete && int(state) >= t.DenseLimit {
+		if smallIdx := int(state) - t.SmallBase; uint(smallIdx) < uint(len(t.smallPairSpan)) && smallIdx < len(t.SmallMap) {
+			if sp := t.smallPairSpan[smallIdx]; sp[1] > 0 {
+				idx := lookupSmallPairs(t.smallPairFlat[sp[0]:sp[0]+sp[1]], uint16(sym))
+				if int(idx) < len(t.Actions) {
+					return &t.Actions[idx]
+				}
+				return &emptyActionEntry
+			}
+		}
+	}
+	idx := t.actionIndexSlow(uint32(state), sym)
+	if int(idx) >= len(t.Actions) {
 		return &emptyActionEntry
 	}
-	return &p.t.Actions[idx]
+	return &t.Actions[idx]
 }
 
 func (p *Parser) nextState(state uint16, sym Symbol) uint16 { // C/language.h ts_language_next_state
@@ -545,8 +615,9 @@ func (p *Parser) symName(sym Symbol) string { // C/language.c ts_language_symbol
 	return ""
 }
 
+// C/language.h:224 ts_language_alias_sequence: production_id 0 has no alias sequence.
 func (p *Parser) aliasSeq(productionID uint16) []Symbol {
-	if int(productionID) < len(p.t.Alias) {
+	if productionID != 0 && int(productionID) < len(p.t.Alias) {
 		return p.t.Alias[productionID]
 	}
 	return nil
