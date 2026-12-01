@@ -6,6 +6,7 @@ import (
 	"unicode"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 // External token indexes for the Astro grammar (ext[i] positions). This is
@@ -103,6 +104,15 @@ var astroExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(astroExternalScannerSpec)
+	// A port with a behavioural mode (internal/scanmode).
+	scanmode.RegisterScanner(AstroExternalScanner{}, (*astroState)(nil), true, func(v any) (any, []byte, bool) {
+		s := v.(AstroExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(AstroExternalScanner), right.(AstroExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
 // astroFragmentName is the sentinel custom-tag name used to represent
@@ -112,8 +122,13 @@ func init() {
 const astroFragmentName = "__ASTRO_FRAGMENT__"
 
 type astroState struct {
-	tags []htmlTag
+	scanmode.Flag
+	tags               []htmlTag
+	exactTags          []astroExactTag
+	checkpointComplete bool
 }
+
+func (s *astroState) CheckpointIncomplete() bool { return !s.checkpointComplete }
 
 // AstroExternalScanner handles Astro-specific external scanning:
 // HTML tag tracking, fragment tags, frontmatter, JS expressions,
@@ -155,17 +170,25 @@ func (AstroExternalScanner) Destroy(any) {}
 
 func (AstroExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*astroState)
+	if s.On() {
+		n, complete := astroSerializeExact(s.exactTags, buf)
+		s.checkpointComplete = complete
+		return n
+	}
 	return htmlSerializeTags(s.tags, buf)
 }
 
 func (AstroExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*astroState)
+	if s.On() {
+		s.exactTags = astroDeserializeExact(buf)
+		return
+	}
 	s.tags = htmlDeserializeTagsInto(s.tags, buf)
 }
 
 func (s AstroExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	state := payload.(*astroState)
-	lx := &goLexerAdapter{lexer}
 
 	if len(s.externalToToken) > 0 {
 		var semanticValid [astroTokenCount]bool
@@ -181,6 +204,10 @@ func (s AstroExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexe
 		validSymbols = semanticValid[:]
 	}
 	syms := s.symbolTable()
+	if state.On() {
+		return astroScanExact(&state.exactTags, lexer, validSymbols, syms)
+	}
+	lx := &goLexerAdapter{lexer}
 
 	// --- FRONTMATTER_JS_BLOCK ---
 	// Only valid when the tag stack is empty (we are at the top of the file,
