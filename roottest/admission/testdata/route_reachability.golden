@@ -3,32 +3,32 @@
 # legacy:<decline reasons>, '-' when no decline counter moved (the core was not asked).
 # Grammars without a registered token source use an end-of-input stub: the route is chosen before a token is read.
 # entry_point	core	compact	legacy	skip	error
-# parser_parse	184	0	0	0	0
-# parser_parse_strict	184	0	0	0	0
-# parser_parse_utf16	184	0	0	0	0
-# parser_parse_token_source	4	0	180	0	0
-# parser_parse_token_source_factory	4	0	180	0	0
-# parser_parse_forest_experimental	6	0	178	0	0
-# parser_parse_timeout_set	184	0	0	0	0
-# parser_parse_cancellation_flag_set	184	0	0	0	0
-# parser_parse_memory_budget_set	184	0	0	0	0
-# parser_parse_work_limits_set	184	0	0	0	0
-# parser_parse_logger_set	184	0	0	0	0
-# parser_parse_glr_trace_set	184	0	0	0	0
-# parser_parse_ambiguity_profile_set	184	0	0	0	0
-# parser_parse_progress_callback_set	184	0	0	0	0
-# parser_parse_cancelled_before_start	184	0	0	0	0
-# parser_incremental_clean_edit	142	0	0	42	0
-# parser_incremental_with_old_tree_option	142	0	0	42	0
-# parser_incremental_token_source	3	0	139	42	0
-# parser_incremental_edit_to_error	133	0	0	51	0
-# parser_incremental_edit_from_error	133	0	0	51	0
-# parser_included_ranges_parse	120	0	61	3	0
-# parser_included_ranges_incremental	120	0	61	3	0
-# lang_entry_parse	184	0	0	0	0
-# lang_entry_parse_context	184	0	0	0	0
-# highlighter_highlight	184	0	0	0	0
-# highlighter_incremental	142	0	0	42	0
+# parser_parse	185	0	0	0	0
+# parser_parse_strict	185	0	0	0	0
+# parser_parse_utf16	185	0	0	0	0
+# parser_parse_token_source	4	0	181	0	0
+# parser_parse_token_source_factory	4	0	181	0	0
+# parser_parse_forest_experimental	6	0	179	0	0
+# parser_parse_timeout_set	185	0	0	0	0
+# parser_parse_cancellation_flag_set	185	0	0	0	0
+# parser_parse_memory_budget_set	185	0	0	0	0
+# parser_parse_work_limits_set	185	0	0	0	0
+# parser_parse_logger_set	185	0	0	0	0
+# parser_parse_glr_trace_set	185	0	0	0	0
+# parser_parse_ambiguity_profile_set	185	0	0	0	0
+# parser_parse_progress_callback_set	185	0	0	0	0
+# parser_parse_cancelled_before_start	185	0	0	0	0
+# parser_incremental_clean_edit	143	0	0	42	0
+# parser_incremental_with_old_tree_option	143	0	0	42	0
+# parser_incremental_token_source	3	0	140	42	0
+# parser_incremental_edit_to_error	134	0	0	51	0
+# parser_incremental_edit_from_error	134	0	0	51	0
+# parser_included_ranges_parse	121	0	61	3	0
+# parser_included_ranges_incremental	121	0	61	3	0
+# lang_entry_parse	185	0	0	0	0
+# lang_entry_parse_context	185	0	0	0	0
+# highlighter_highlight	185	0	0	0	0
+# highlighter_incremental	143	0	0	42	0
 ada	parser_parse	core:fresh
 ada	parser_parse_strict	core:fresh
 ada	parser_parse_utf16	core:fresh
@@ -3071,6 +3071,32 @@ nim	lang_entry_parse	core:fresh
 nim	lang_entry_parse_context	core:fresh
 nim	highlighter_highlight	core:fresh
 nim	highlighter_incremental	core:incr
+ninja	parser_parse	core:fresh
+ninja	parser_parse_strict	core:fresh
+ninja	parser_parse_utf16	core:fresh
+ninja	parser_parse_token_source	legacy:-
+ninja	parser_parse_token_source_factory	legacy:-
+ninja	parser_parse_forest_experimental	legacy:-
+ninja	parser_parse_timeout_set	core:fresh
+ninja	parser_parse_cancellation_flag_set	core:fresh
+ninja	parser_parse_memory_budget_set	core:fresh
+ninja	parser_parse_work_limits_set	core:fresh
+ninja	parser_parse_logger_set	core:fresh
+ninja	parser_parse_glr_trace_set	core:fresh
+ninja	parser_parse_ambiguity_profile_set	core:fresh
+ninja	parser_parse_progress_callback_set	core:fresh
+ninja	parser_parse_cancelled_before_start	core:fresh
+ninja	parser_incremental_clean_edit	core:incr
+ninja	parser_incremental_with_old_tree_option	core:incr
+ninja	parser_incremental_token_source	legacy:-
+ninja	parser_incremental_edit_to_error	core:incr
+ninja	parser_incremental_edit_from_error	core:incr
+ninja	parser_included_ranges_parse	core:fresh
+ninja	parser_included_ranges_incremental	core:incr
+ninja	lang_entry_parse	core:fresh
+ninja	lang_entry_parse_context	core:fresh
+ninja	highlighter_highlight	core:fresh
+ninja	highlighter_incremental	core:incr
 nix	parser_parse	core:fresh
 nix	parser_parse_strict	core:fresh
 nix	parser_parse_utf16	core:fresh
