@@ -4,6 +4,7 @@ package grammarruntime
 
 import (
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 // ---------------------------------------------------------------------------
@@ -168,6 +169,15 @@ var rstExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(rstExternalScannerSpec)
+	// Checked against the patched pinned C scanner (cgo_harness scandiff, 600,001 calls); no mode.
+	scanmode.RegisterScanner(RstExternalScanner{}, (*rstScannerState)(nil), false, func(v any) (any, []byte, bool) {
+		s := v.(RstExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(RstExternalScanner), right.(RstExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
 // ---------------------------------------------------------------------------
@@ -560,27 +570,44 @@ func (RstExternalScanner) Create() any {
 
 func (RstExternalScanner) Destroy(payload any) {}
 
+// Serialize encodes the indent stack as 4-byte little-endian int32 values
+// (fixing upstream C/src/tree_sitter_rst/scanner.c:84-92, which passed the
+// element count instead of the byte count to memcpy).
 func (RstExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*rstScannerState)
-	n := len(s.indentStack)
-	if n > len(buf) {
-		n = len(buf)
+	count := len(s.indentStack)
+	if count > rstStackMax {
+		count = rstStackMax
 	}
-	for i := 0; i < n; i++ {
-		buf[i] = byte(s.indentStack[i])
+	if maxEntries := len(buf) / 4; count > maxEntries {
+		count = maxEntries
 	}
-	return n
+	size := 0
+	for i := 0; i < count; i++ {
+		v := uint32(int32(s.indentStack[i]))
+		buf[size] = byte(v)
+		buf[size+1] = byte(v >> 8)
+		buf[size+2] = byte(v >> 16)
+		buf[size+3] = byte(v >> 24)
+		size += 4
+	}
+	return size
 }
 
+// Deserialize restores the indent stack from 4-byte little-endian int32 values
+// (fixing upstream C/src/tree_sitter_rst/scanner.c:94-102, which reversed the
+// memcpy src/dst arguments and corrupted the saved state buffer).
 func (RstExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*rstScannerState)
 	s.indentStack = s.indentStack[:0]
-	if len(buf) > 0 {
-		// NOTE: The C scanner has a bug in deserialize (copies src→dst reversed),
-		// but we faithfully replicate the data format: each byte is one int indent value.
-		for _, b := range buf {
-			s.indentStack = append(s.indentStack, int(b))
-		}
+	count := len(buf) / 4
+	if count > rstStackMax {
+		count = rstStackMax
+	}
+	for i := 0; i < count; i++ {
+		off := i * 4
+		v := uint32(buf[off]) | uint32(buf[off+1])<<8 | uint32(buf[off+2])<<16 | uint32(buf[off+3])<<24
+		s.indentStack = append(s.indentStack, int(int32(v)))
 	}
 }
 
@@ -1441,14 +1468,13 @@ func (r *rstCtx) parseLiteralBlockMark() bool {
 	}
 	r.advance()
 	if r.lookahead != ':' {
-		if rstIsAlphanumeric(r.lookahead) && (r.valid(rstTokRoleNamePrefix) || r.valid(rstTokRoleNameSuffix)) {
+		// C/src/tree_sitter_rst/parser.c:916-921: only delegate to
+		// parse_inner_role when a role token is valid; otherwise return false
+		// so the internal lexer can match ':'.
+		if r.valid(rstTokRoleNamePrefix) || r.valid(rstTokRoleNameSuffix) {
 			return r.parseInnerRole()
 		}
-		// A lone colon is ordinary text unless the role parser consumes a
-		// following role name. The C scanner keeps that text fallback after
-		// probing for a literal-block marker; rejecting it here loses the colon.
-		r.markEnd()
-		return r.parseText(false)
+		return false
 	}
 	r.advance()
 	return r.parseInnerLiteralBlockMark()

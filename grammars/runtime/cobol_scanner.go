@@ -3,9 +3,8 @@
 package grammarruntime
 
 import (
-	"unicode"
-
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 // External token indexes for the COBOL grammar. This is the external index
@@ -35,12 +34,12 @@ const (
 // that renumbers absolute symbol IDs without touching the externals list
 // order.
 var cobolDefaultSymTable = [cobolTokenCount]gotreesitter.Symbol{
-	579, // _WHITE_SPACES
-	580, // _LINE_PREFIX_COMMENT
-	581, // _LINE_SUFFIX_COMMENT
-	582, // _LINE_COMMENT
-	583, // comment_entry
-	584, // _multiline_string
+	517, // _WHITE_SPACES
+	518, // _LINE_PREFIX_COMMENT
+	519, // _LINE_SUFFIX_COMMENT
+	520, // _LINE_COMMENT
+	521, // comment_entry
+	522, // _multiline_string
 }
 
 // cobolExternalScannerSpec records the source contract for this
@@ -69,6 +68,15 @@ var cobolExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(cobolExternalScannerSpec)
+	// Checked against the patched pinned C scanner (cgo_harness scandiff, 600,000 calls); no mode.
+	scanmode.RegisterScanner(CobolExternalScanner{}, nil, false, func(v any) (any, []byte, bool) {
+		s := v.(CobolExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(CobolExternalScanner), right.(CobolExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
 // COBOL comment entry keywords (case-insensitive prefixes).
@@ -159,9 +167,9 @@ func (sc CobolExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 
 	// LINE_PREFIX_COMMENT: columns 1-6 (0-5)
 	if cobolValid(validSymbols, cobolTokLinePrefixComment) && lexer.Column() <= 5 {
-		// Pinned C scanner.c:108-113 looks for column six across line
-		// breaks. Stop at EOF so a partial final prefix can still finish.
-		for lexer.Column() <= 5 && lexer.Lookahead() != 0 {
+		// C/src/scanner.c:108-115 (with EOF guard patch): scan columns 0-5 and
+		// stop at EOF so short lines never infinite-loop.
+		for lexer.Column() <= 5 && !lexer.EOF() {
 			lexer.Advance(true)
 		}
 		lexer.MarkEnd()
@@ -254,8 +262,10 @@ func (sc CobolExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 	return false
 }
 
+// cobolIsWhiteSpace matches C/src/scanner.c:17-19 (iswspace in the C locale
+// plus ';' and ',').
 func cobolIsWhiteSpace(c rune) bool {
-	return unicode.IsSpace(c) || c == ';' || c == ','
+	return cIsSpace(c) || c == ';' || c == ','
 }
 
 // cobolStartsWithKeyword checks if the current line starts with any comment entry keyword.
@@ -318,8 +328,13 @@ func cobolStartsWithKeyword(lexer *gotreesitter.ExternalLexer) bool {
 	}
 }
 
+// cobolCIMatch matches C/src/scanner.c:79 (towupper/towlower in C locale for
+// lowercase ASCII keyword letters).
 func cobolCIMatch(a, b rune) bool {
-	return unicode.ToUpper(a) == unicode.ToUpper(b)
+	if a == b {
+		return true
+	}
+	return b >= 'a' && b <= 'z' && a == b-'a'+'A'
 }
 
 func cobolValid(vs []bool, i int) bool { return i < len(vs) && vs[i] }

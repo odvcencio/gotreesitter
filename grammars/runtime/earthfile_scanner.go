@@ -2,7 +2,10 @@
 
 package grammarruntime
 
-import gotreesitter "github.com/odvcencio/gotreesitter"
+import (
+	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
+)
 
 // External token indexes for the earthfile grammar. This is the external
 // index (the position of the token in the grammar's `externals: [...]`
@@ -53,6 +56,15 @@ var earthfileExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(earthfileExternalScannerSpec)
+	// Checked against the patched pinned C scanner (cgo_harness scandiff, 600,000 calls); no mode.
+	scanmode.RegisterScanner(EarthfileExternalScanner{}, (*earthfileState)(nil), false, func(v any) (any, []byte, bool) {
+		s := v.(EarthfileExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(EarthfileExternalScanner), right.(EarthfileExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
 // earthfileState tracks indent level for Earthfile parsing.
@@ -142,23 +154,26 @@ func (sc EarthfileExternalScanner) Scan(payload any, lexer *gotreesitter.Externa
 	}
 	syms := sc.symbolTable()
 
-	// EOF acts as dedent
-	if lexer.Lookahead() == 0 {
+	// EOF acts as dedent (C/src/scanner.c:110).
+	if lexer.EOF() {
 		return earthfileHandleEof(lexer, s, validSymbols, syms[earthfileTokDedent])
 	}
 
 	if earthfileValid(validSymbols, earthfileTokIndent) || earthfileValid(validSymbols, earthfileTokDedent) {
-		// Skip whitespace
-		for lexer.Lookahead() != 0 && earthfileIsSpace(lexer.Lookahead()) {
+		// Skip whitespace (C/src/scanner.c:117-131, handling \v and any
+		// default space so vertical tabs never infinite-loop).
+		for !lexer.EOF() && earthfileIsSpace(lexer.Lookahead()) {
 			switch lexer.Lookahead() {
 			case '\n', '\r', '\f':
 				lexer.Advance(false)
-			case '\t', ' ':
+			case '\t', ' ', '\v':
+				lexer.Advance(true)
+			default:
 				lexer.Advance(true)
 			}
 		}
 
-		if lexer.Lookahead() == 0 {
+		if lexer.EOF() {
 			return earthfileHandleEof(lexer, s, validSymbols, syms[earthfileTokDedent])
 		}
 
@@ -191,8 +206,10 @@ func earthfileHandleEof(lexer *gotreesitter.ExternalLexer, s *earthfileState, va
 	return false
 }
 
+// earthfileIsSpace matches C/src/scanner.c:131 (isspace in the C locale,
+// including '\v' 0x0b).
 func earthfileIsSpace(ch rune) bool {
-	return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\f'
+	return cIsSpace(ch)
 }
 
 func earthfileValid(vs []bool, i int) bool { return i < len(vs) && vs[i] }

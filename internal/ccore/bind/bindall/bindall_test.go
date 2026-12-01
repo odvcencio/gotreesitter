@@ -9,16 +9,26 @@ import (
 	"strings"
 	"testing"
 
-	_ "github.com/odvcencio/gotreesitter"
+	gotreesitter "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
+type unregisteredTestScanner struct{}
+
+func (unregisteredTestScanner) Create() any                       { return nil }
+func (unregisteredTestScanner) Destroy(any)                       {}
+func (unregisteredTestScanner) Serialize(any, []byte) int         { return 0 }
+func (unregisteredTestScanner) Deserialize(any, []byte)           {}
+func (unregisteredTestScanner) Scan(any, *gotreesitter.ExternalLexer, []bool) bool {
+	return false
+}
+
 // registeredScanners are the languages whose external scanner is registered with
 // scanmode.RegisterScanner. The core serves them; every other language that has
 // an external scanner is refused with the named reason.
-var registeredScanners = map[string]bool{"python": true, "javascript": true, "typescript": true, "tsx": true, "css": true, "scss": true, "less": true, "racket": true, "mojo": true, "starlark": true, "teal": true, "templ": true, "hcl": true, "bash": true, "html": true, "rust": true, "toml": true, "move": true, "yuck": true, "beancount": true, "kdl": true, "haxe": true, "dhall": true, "cooklang": true, "gn": true, "elixir": true, "jsdoc": true, "nix": true, "tablegen": true, "nushell": true, "godot_resource": true, "julia": true, "ron": true, "lua": true, "fennel": true, "dart": true, "dockerfile": true, "erlang": true, "kotlin": true, "r": true, "ruby": true, "markdown_inline": true, "gitcommit": true, "powershell": true, "luau": true, "odin": true, "fish": true, "tcl": true, "liquid": true, "janet": true, "pkl": true, "editorconfig": true, "dtd": true, "org": true, "ocaml": true, "comment": true, "cue": true, "kconfig": true, "xml": true, "fortran": true, "markdown": true, "cpp": true, "sql": true, "c_sharp": true, "php": true, "d": true, "yaml": true, "vue": true, "svelte": true, "cmake": true, "haskell": true, "matlab": true, "perl": true, "gleam": true, "nginx": true, "scala": true, "gdscript": true, "bicep": true, "awk": true, "elm": true, "doxygen": true, "fsharp": true, "wgsl": true, "cuda": true, "hlsl": true, "vhdl": true, "astro": true, "angular": true, "crystal": true, "purescript": true, "norg": true, "djot": true, "agda": true, "arduino": true, "just": true, "bitbake": true, "blade": true, "cairo": true, "firrtl": true, "foam": true, "hack": true, "properties": true, "rescript": true, "squirrel": true, "tlaplus": true, "typst": true, "uxntal": true, "wolfram": true, "pug": true}
+var registeredScanners = map[string]bool{"python": true, "javascript": true, "typescript": true, "tsx": true, "css": true, "scss": true, "less": true, "racket": true, "mojo": true, "starlark": true, "teal": true, "templ": true, "hcl": true, "bash": true, "html": true, "rust": true, "toml": true, "move": true, "yuck": true, "beancount": true, "kdl": true, "haxe": true, "dhall": true, "cooklang": true, "gn": true, "elixir": true, "jsdoc": true, "nix": true, "tablegen": true, "nushell": true, "godot_resource": true, "julia": true, "ron": true, "lua": true, "fennel": true, "dart": true, "dockerfile": true, "erlang": true, "kotlin": true, "r": true, "ruby": true, "markdown_inline": true, "gitcommit": true, "powershell": true, "luau": true, "odin": true, "fish": true, "tcl": true, "liquid": true, "janet": true, "pkl": true, "editorconfig": true, "dtd": true, "org": true, "ocaml": true, "comment": true, "cue": true, "kconfig": true, "xml": true, "fortran": true, "markdown": true, "cpp": true, "sql": true, "c_sharp": true, "php": true, "d": true, "yaml": true, "vue": true, "svelte": true, "cmake": true, "haskell": true, "matlab": true, "perl": true, "gleam": true, "nginx": true, "scala": true, "gdscript": true, "bicep": true, "awk": true, "elm": true, "doxygen": true, "fsharp": true, "wgsl": true, "cuda": true, "hlsl": true, "vhdl": true, "astro": true, "angular": true, "crystal": true, "purescript": true, "norg": true, "djot": true, "agda": true, "arduino": true, "just": true, "bitbake": true, "blade": true, "cairo": true, "firrtl": true, "foam": true, "hack": true, "properties": true, "rescript": true, "squirrel": true, "tlaplus": true, "typst": true, "uxntal": true, "wolfram": true, "pug": true, "cobol": true, "earthfile": true, "jsonnet": true, "nickel": true, "rst": true}
 
 // TestEveryRegisteredLanguageBinds builds a parser with bind.New for every
 // registered language and checks the exact outcome for each: a language without an
@@ -38,10 +48,14 @@ func TestEveryRegisteredLanguageBinds(t *testing.T) {
 	bound, refused := 0, 0
 	registeredTypes := 0
 	refusedNames := map[string]bool{}
+	sampleWithScanner := ""
 	for i := 0; i < len(entries); i += step {
 		e := entries[i]
 		lang := e.Language()
 		if lang.ExternalScanner != nil {
+			if sampleWithScanner == "" {
+				sampleWithScanner = e.Name
+			}
 			if reg, ok := scanmode.Lookup(lang.ExternalScanner); ok {
 				if reg.Snapshot == nil {
 					t.Errorf("%s: missing snapshot", e.Name)
@@ -78,7 +92,20 @@ func TestEveryRegisteredLanguageBinds(t *testing.T) {
 	if step == 1 && refusedNames["haskell"] {
 		t.Fatal("the haskell scanner is registered in a normal build and must be served; it was refused")
 	}
-	if step == 1 && refused == 0 {
-		t.Fatal("no language was refused: the policy is not applied")
+	if step == 1 && refused != 0 {
+		t.Fatalf("%d registered languages were refused; every shipped external scanner is now registered", refused)
+	}
+	// Every shipped scanner is now registered, so verify the refusal policy
+	// directly with a synthetic unregistered ExternalScanner implementation.
+	if sampleWithScanner == "" {
+		t.Fatal("expected at least one registered language with an external scanner")
+	}
+	unreg, err := gotreesitter.LoadLanguage(grammars.BlobByName(sampleWithScanner))
+	if err != nil {
+		t.Fatalf("LoadLanguage(%q): %v", sampleWithScanner, err)
+	}
+	unreg.ExternalScanner = unregisteredTestScanner{}
+	if p, err := bind.New(unreg); err == nil || p != nil || !strings.Contains(err.Error(), scanmode.ReasonScannerNotRegistered) {
+		t.Fatalf("unregistered synthetic scanner: want refusal with %q, got parser %v, error %v", scanmode.ReasonScannerNotRegistered, p != nil, err)
 	}
 }

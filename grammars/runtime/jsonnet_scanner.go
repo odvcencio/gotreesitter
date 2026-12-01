@@ -3,9 +3,8 @@
 package grammarruntime
 
 import (
-	"unicode"
-
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 // External token indexes for the jsonnet grammar. This is the external
@@ -60,6 +59,15 @@ var jsonnetExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(jsonnetExternalScannerSpec)
+	// Checked against the patched pinned C scanner (cgo_harness scandiff, 600,000 calls); no mode.
+	scanmode.RegisterScanner(JsonnetExternalScanner{}, (*jsonnetState)(nil), false, func(v any) (any, []byte, bool) {
+		s := v.(JsonnetExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(JsonnetExternalScanner), right.(JsonnetExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
 // jsonnetState tracks whether we're inside a string and what delimiter ends it.
@@ -105,8 +113,14 @@ func (s JsonnetExternalScanner) symbolTable() *[jsonnetTokenCount]gotreesitter.S
 
 func (JsonnetExternalScanner) Create() any         { return &jsonnetState{} }
 func (JsonnetExternalScanner) Destroy(payload any) {}
+
+// Serialize encodes per-instance string state (replacing upstream
+// C/src/scanner.c:47-49 process globals with thread-safe per-instance state).
 func (JsonnetExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*jsonnetState)
+	if len(buf) < 3 {
+		return 0
+	}
 	if s.insideString {
 		buf[0] = 1
 	} else {
@@ -116,8 +130,15 @@ func (JsonnetExternalScanner) Serialize(payload any, buf []byte) int {
 	buf[2] = s.levelCount
 	return 3
 }
+
+// Deserialize resets all per-instance fields before restoring from buf,
+// fixing upstream C/src/scanner.c:64-71 which returned early on length==0
+// without resetting stale state.
 func (JsonnetExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*jsonnetState)
+	s.insideString = false
+	s.endingChar = 0
+	s.levelCount = 0
 	if len(buf) == 0 {
 		return
 	}
@@ -131,6 +152,19 @@ func (JsonnetExternalScanner) Deserialize(payload any, buf []byte) {
 }
 
 func (sc JsonnetExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+	if len(sc.externalToToken) > 0 {
+		var semanticValid [jsonnetTokenCount]bool
+		for externalIdx, valid := range validSymbols {
+			if !valid || externalIdx >= len(sc.externalToToken) {
+				continue
+			}
+			tokenIdx := sc.externalToToken[externalIdx]
+			if tokenIdx >= 0 && tokenIdx < jsonnetTokenCount {
+				semanticValid[tokenIdx] = true
+			}
+		}
+		validSymbols = semanticValid[:]
+	}
 	s := payload.(*jsonnetState)
 
 	syms := sc.symbolTable()
@@ -150,8 +184,8 @@ func (sc JsonnetExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalL
 		return false
 	}
 
-	// Skip whitespace
-	for unicode.IsSpace(lexer.Lookahead()) {
+	// Skip whitespace (C/src/scanner.c:36-40, iswspace in C locale).
+	for cIsSpace(lexer.Lookahead()) {
 		lexer.Advance(true)
 	}
 
@@ -230,16 +264,11 @@ func jsonnetScanStringContent(s *jsonnetState, lexer *gotreesitter.ExternalLexer
 	for lexer.Lookahead() != '\n' && lexer.Lookahead() != 0 && lexer.Lookahead() != s.endingChar {
 		if lexer.Lookahead() == '\\' {
 			lexer.Advance(false)
-			if lexer.Lookahead() == 'z' {
-				lexer.Advance(false)
-				for unicode.IsSpace(lexer.Lookahead()) {
-					lexer.Advance(false)
-				}
-				continue
+			if lexer.Lookahead() == 0 {
+				return true
 			}
-		}
-		if lexer.Lookahead() == 0 {
-			return true
+			lexer.Advance(false)
+			continue
 		}
 		lexer.Advance(false)
 	}
