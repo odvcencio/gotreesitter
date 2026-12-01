@@ -27,7 +27,9 @@ type hlslNextWitness struct {
 }
 
 // TestHLSLNextLiveArmLockedCRoutes records the HLSL arm on all five routes.
-// It keeps the producer gap and malformed recovery gap visible.
+// Production, compact, and incremental routes go through the certified core and
+// must match locked C exactly; raw and forest keep the legacy engine's producer
+// and malformed recovery gaps visible.
 func TestHLSLNextLiveArmLockedCRoutes(t *testing.T) {
 	gotreesitter.ResetAdmissionCandidateCounters()
 	t.Setenv("GTS_DISPATCHER_CENSUS", "1")
@@ -143,7 +145,7 @@ func TestHLSLNextLiveArmLockedCRoutes(t *testing.T) {
 			})
 
 			assertHLSLNextRoute(t, "raw", raw, goLanguage, cTree, cDigest, witness.wantError, witness.wantRawDigest, witness.wantDivergence, witness.wantRewrite, false)
-			assertHLSLNextRoute(t, "production", production, goLanguage, cTree, cDigest, witness.wantError, witness.wantNormalizedDigest, witness.wantNormalizedDiff, witness.wantRewrite, true)
+			assertHLSLNextRoute(t, "production", production, goLanguage, cTree, cDigest, witness.wantError, cDigest, nil, witness.wantRewrite, true)
 
 			routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
 			compactParser := gotreesitter.NewParser(goLanguage)
@@ -158,7 +160,7 @@ func TestHLSLNextLiveArmLockedCRoutes(t *testing.T) {
 			if fallbackAfter > fallbackBefore {
 				compactRoute = "fallback:" + gotreesitter.AdmissionCandidateLastFallbackReason()
 			}
-			assertHLSLNextRoute(t, "compact", compact, goLanguage, cTree, cDigest, witness.wantError, witness.wantNormalizedDigest, witness.wantNormalizedDiff, witness.wantRewrite, true)
+			assertHLSLNextRoute(t, "compact", compact, goLanguage, cTree, cDigest, witness.wantError, cDigest, nil, witness.wantRewrite, true)
 
 			forestParser := gotreesitter.NewParser(goLanguage)
 			forest, forestOK := forestParser.ParseForestExperimental(witness.source)
@@ -191,7 +193,7 @@ func TestHLSLNextLiveArmLockedCRoutes(t *testing.T) {
 				t.Fatalf("incremental parse: %v", err)
 			}
 			t.Cleanup(incremental.Release)
-			assertHLSLNextRoute(t, "incremental", incremental, goLanguage, cTree, cDigest, witness.wantError, witness.wantNormalizedDigest, witness.wantNormalizedDiff, witness.wantRewrite, true)
+			assertHLSLNextRoute(t, "incremental", incremental, goLanguage, cTree, cDigest, witness.wantError, cDigest, nil, witness.wantRewrite, true)
 
 			t.Logf("witness=%s bytes=%d source_sha256=%x c_digest=%s compact=%s counters=%d/%d->%d/%d forest=%s incremental_reuse=%t incremental_fallback=%t reason=%q raw_rewrite=%t production_rewrite=%t compact_rewrite=%t forest_rewrite=%t incremental_rewrite=%t", witness.name, len(witness.source), sha256.Sum256(witness.source), cDigest, compactRoute, routedBefore, fallbackBefore, routedAfter, fallbackAfter, forestRoute, profile.OldTreeReuseRoute, profile.ReuseUnsupported, profile.ReuseUnsupportedReason, witness.wantRewrite && hasHLSLCastRewrite(raw.RootNode(), goLanguage), witness.wantRewrite && hasHLSLCastRewrite(production.RootNode(), goLanguage), witness.wantRewrite && hasHLSLCastRewrite(compact.RootNode(), goLanguage), witness.wantRewrite && forest != nil && hasHLSLCastRewrite(forest.RootNode(), goLanguage), witness.wantRewrite && hasHLSLCastRewrite(incremental.RootNode(), goLanguage))
 		})
