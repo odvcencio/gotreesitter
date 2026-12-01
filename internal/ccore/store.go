@@ -1021,7 +1021,12 @@ func (s *Store) beginParse(fresh bool) {
 func (s *Store) publish(root Handle) {
 	c := s.core
 	defer c.poisonOnPanic()
+	if root == 0 || root&1 != 0 {
+		s.sweep(false)
+		return
+	}
 	hk := c.hook.Load()
+	countLimit := c.countLimit.Load()
 	stack := c.walk[:0]
 	if len(stack) == cap(stack) {
 		stack = fgrow(s.led, stack, 1)
@@ -1030,9 +1035,6 @@ func (s *Store) publish(root Handle) {
 	for len(stack) > 0 {
 		h := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
-		if h == 0 || h&1 != 0 {
-			continue
-		}
 		r := s.rec(h)
 		switch {
 		case r.flags&heapNew == 0: // a record of an older tree: one more owner
@@ -1041,7 +1043,7 @@ func (s *Store) publish(root Handle) {
 				counters.badRetain.Add(1)
 				continue
 			}
-			if *w&countMask >= c.countLimit.Load() {
+			if *w&countMask >= countLimit {
 				c.limitPanic("reference count limit reached")
 			}
 			*w++
@@ -1051,15 +1053,18 @@ func (s *Store) publish(root Handle) {
 				(*hk)("publish") // after the first mark: a panic here leaves marks, which sweep(true) must free
 			}
 			if r.childCount > 0 {
-				values := s.kidSpan(r.childrenStart, r.childCount)
-				if len(values) > cap(stack)-len(stack) {
-					stack = fgrow(s.led, stack, len(values))
+				for _, k := range s.kidSpan(r.childrenStart, r.childCount) {
+					if k&1 == 0 && k != 0 {
+						if len(stack) == cap(stack) {
+							stack = fgrow(s.led, stack, 1)
+						}
+						stack = append(stack, k)
+					}
 				}
-				stack = append(stack, values...)
 			}
 		default: // the same new record in two slots of the tree
 			w := &s.refs[h>>(recShift+1)].refs[(h>>1)&recMask]
-			if *w&countMask >= c.countLimit.Load() {
+			if *w&countMask >= countLimit {
 				c.limitPanic("reference count limit reached")
 			}
 			*w++

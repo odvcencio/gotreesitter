@@ -113,6 +113,7 @@ type Parser struct {
 	nodeLimit     int
 	hasWorkLimits bool
 	ambObs        *AmbiguityObserver // read-only ambiguity observer, see SetAmbiguityObserver
+	repeatInline  [32]Handle         // inline scratch for top-level repeat roots in findMulti
 }
 
 // NewParser returns a parser for the language described by c, or an error
@@ -136,7 +137,7 @@ func (p *Parser) SetForceDerivedRows(on bool) { p.forceRows = on }
 func (p *Parser) shift(version int, state uint16, lookahead Handle, extra bool) {
 	isLeaf := p.childCount(lookahead) == 0
 	sub := lookahead
-	if extra != p.extra(lookahead) && isLeaf {
+	if isLeaf && extra != p.extra(lookahead) {
 		sub = p.setExtra(lookahead, extra)
 	}
 	p.push(version, sub, !isLeaf, state)
@@ -564,9 +565,22 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 		if p.forestElection != nil && !p.forestVisit(state, actions) {
 			return false
 		}
-		if !tableAmbiguous && len(actions) == 1 && actions[0].Type == ActionReduce && len(p.heads) == 1 && !p.reduceCheck && !p.noLinear && (!p.stepSlow || !p.hasWorkLimits) {
-			action := actions[0]
-			if p.reduceLinearInPlace(action.Symbol, uint32(action.ChildCount), int32(action.DynamicPrecedence), action.ProductionID, lookahead == 0) {
+		if len(p.heads) == 1 && !p.reduceCheck && !p.noLinear && (!p.stepSlow || !p.hasWorkLimits) {
+			var action Action
+			canInPlace := false
+			if len(actions) == 1 && actions[0].Type == ActionReduce {
+				action = actions[0]
+				canInPlace = true
+			} else if len(actions) == 2 && !selectedForestAction {
+				if actions[0].Type == ActionReduce && actions[1].Type == ActionShift && actions[1].Repetition {
+					action = actions[0]
+					canInPlace = true
+				} else if actions[1].Type == ActionReduce && actions[0].Type == ActionShift && actions[0].Repetition {
+					action = actions[1]
+					canInPlace = true
+				}
+			}
+			if canInPlace && p.reduceLinearInPlace(action.Symbol, uint32(action.ChildCount), int32(action.DynamicPrecedence), action.ProductionID, tableAmbiguous, lookahead == 0) {
 				state = p.nodes[p.heads[0].node].state
 				if lookahead == 0 {
 					needsLex = true
@@ -1009,17 +1023,22 @@ func (p *Parser) parseWith(src []byte, old Handle) (stop string) {
 				}
 			}
 		}
-		var minCost uint32
-		if p.ambObsOn {
-			minCost = p.condenseObserved()
+		if !p.ambObsOn && p.finished == 0 && len(p.heads) == 1 && p.heads[0].status == headActive {
+			// Single active head with no finished tree: condense has no effect
+			// (C/parser.c:1814 ts_parser__condense_stack).
 		} else {
-			minCost = p.condense()
-		}
-		if p.finished != 0 && p.errorCost(p.finished) < minCost {
-			for len(p.heads) > 0 {
-				p.removeVersion(len(p.heads) - 1)
+			var minCost uint32
+			if p.ambObsOn {
+				minCost = p.condenseObserved()
+			} else {
+				minCost = p.condense()
 			}
-			break
+			if p.finished != 0 && p.errorCost(p.finished) < minCost {
+				for len(p.heads) > 0 {
+					p.removeVersion(len(p.heads) - 1)
+				}
+				break
+			}
 		}
 		for p.includedDifferenceIndex < len(p.includedDifferences) &&
 			p.includedDifferences[p.includedDifferenceIndex].EndByte <= position {

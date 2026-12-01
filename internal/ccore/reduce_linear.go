@@ -77,12 +77,13 @@ func (p *Parser) reduceLinear(version int, sym Symbol, count uint32, dynPrec int
 }
 
 // reduceLinearInPlace is the fast path of reduceLinear when only one parser
-// head is live and the table entry holds a single unambiguous reduce action.
-// Because version 0 is the only head, it pops the linear chain and pushes the
-// reduced parent directly on head 0 instead of creating a temporary version 1
-// (addVersion) and immediately collapsing it back into head 0 (renumber).
-// Returns false with no state changes when the chain is not linear.
-func (p *Parser) reduceLinearInPlace(sym Symbol, count uint32, dynPrec int32, productionID uint16, endOfNonTerminalExtra bool) bool {
+// head is live and the table entry executes a single reduce action (either an
+// unambiguous reduce or a repeat reduce paired with an ignored repetition
+// shift). Because version 0 is the only head, it pops the linear chain and
+// pushes the reduced parent directly on head 0 instead of creating a temporary
+// version 1 (addVersion) and immediately collapsing it back into head 0
+// (renumber). Returns false with no state changes when the chain is not linear.
+func (p *Parser) reduceLinearInPlace(sym Symbol, count uint32, dynPrec int32, productionID uint16, isFragile, endOfNonTerminalExtra bool) bool {
 	if count == 0 {
 		return false
 	}
@@ -153,7 +154,12 @@ func (p *Parser) reduceLinearInPlace(sym Symbol, count uint32, dynPrec int32, pr
 	if endOfNonTerminalExtra && next == state {
 		r.flags |= heapExtra
 	}
-	r.parseState = state
+	if isFragile {
+		r.flags |= heapFragileLeft | heapFragileRight
+		r.parseState = stateNone
+	} else {
+		r.parseState = state
+	}
 	r.dynamicPrecedence += dynPrec
 
 	// Release the popped linear chain back to p.free, transferring its reference

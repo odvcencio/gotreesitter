@@ -247,15 +247,18 @@ func (p *Parser) extShift(version int, pushed Handle) {
 // extSummarize is the external part of C/subtree.c:349
 // ts_subtree_summarize_children for one child. It runs before the child's
 // size is added, as in C: the row test reads the size of the earlier children.
-func (p *Parser) extSummarize(self *rec, child Handle, first bool) {
-	if (first || self.size.row == 0) && p.dependsOnColumn(child) {
+// cr is the child's heap record when child is a heap handle, or nil for an
+// inline leaf.
+func extSummarize(self, cr *rec, child Handle, first bool) {
+	if cr != nil {
+		if (first || self.size.row == 0) && cr.flags&heapDependsOnColumn != 0 {
+			self.flags |= heapDependsOnColumn
+		}
+		self.flags |= cr.flags & (heapExternalStateChange | heapHasExternalTokens)
+		return
+	}
+	if (first || self.size.row == 0) && uint64(child)&inlDependsOnColumn != 0 {
 		self.flags |= heapDependsOnColumn
-	}
-	if p.hasExternalStateChange(child) {
-		self.flags |= heapExternalStateChange
-	}
-	if p.hasExternalTokens(child) {
-		self.flags |= heapHasExternalTokens
 	}
 }
 

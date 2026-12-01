@@ -221,6 +221,9 @@ func (s *Store) retain(h Handle) {
 // there. A walk that reaches a record already on the free list stops there
 // and counts a double free.
 func (s *Store) releaseWalk(root Handle) {
+	if root == 0 || root&1 != 0 {
+		return
+	}
 	c := s.core
 	hk := c.hook.Load()
 	stack := c.rel[:0]
@@ -231,9 +234,6 @@ func (s *Store) releaseWalk(root Handle) {
 	for len(stack) > 0 {
 		h := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
-		if h == 0 || h&1 != 0 {
-			continue
-		}
 		if hk != nil {
 			(*hk)("release-record")
 		}
@@ -248,12 +248,13 @@ func (s *Store) releaseWalk(root Handle) {
 		}
 		r := s.rec(h)
 		if r.childCount > 0 {
-			{
-				values := s.kidSpan(r.childrenStart, r.childCount)
-				if len(values) > cap(stack)-len(stack) {
-					stack = fgrow(s.led, stack, len(values))
+			for _, k := range s.kidSpan(r.childrenStart, r.childCount) {
+				if k&1 == 0 && k != 0 {
+					if len(stack) == cap(stack) {
+						stack = fgrow(s.led, stack, 1)
+					}
+					stack = append(stack, k)
 				}
-				stack = append(stack, values...)
 			}
 		}
 		s.freeRecord(uint32(h>>1), r, w)

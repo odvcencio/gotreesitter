@@ -129,13 +129,49 @@ func (s *Store) addKids(children []Handle) uint32 {
 	if s.led != nil {
 		s.nKids += int(n)
 	}
-	if cur := &s.core.pc; n <= 8 && !s.logging && cur.kidPage >= 0 && cur.kidOff+int(n) <= kidPageLen { // a fresh parse: lists of 1 to 8 handles have exact size classes
+	c := s.core
+	if n == 2 {
+		if s.logging {
+			if start := c.freeKid[1]; start != 0 {
+				pg := s.kids[start>>kidShift]
+				o := start & kidMask
+				c.freeKid[1] = uint32(pg[o])
+				pg[o] = children[0]
+				pg[o+1] = children[1]
+				return start
+			}
+		}
+		if cur := &c.pc; cur.kidPage >= 0 && cur.kidOff+2 <= kidPageLen {
+			o := cur.kidOff
+			pg := s.kids[cur.kidPage]
+			pg[o] = children[0]
+			pg[o+1] = children[1]
+			cur.kidOff = o + 2
+			return uint32(cur.kidPage)<<kidShift | uint32(o)
+		}
+	} else if n == 1 {
+		if s.logging {
+			if start := c.freeKid[0]; start != 0 {
+				pg := s.kids[start>>kidShift]
+				o := start & kidMask
+				c.freeKid[0] = uint32(pg[o])
+				pg[o] = children[0]
+				return start
+			}
+		}
+		if cur := &c.pc; cur.kidPage >= 0 && cur.kidOff+1 <= kidPageLen {
+			o := cur.kidOff
+			s.kids[cur.kidPage][o] = children[0]
+			cur.kidOff = o + 1
+			return uint32(cur.kidPage)<<kidShift | uint32(o)
+		}
+	} else if cur := &c.pc; n <= 8 && !s.logging && cur.kidPage >= 0 && cur.kidOff+int(n) <= kidPageLen { // a fresh parse: lists of 1 to 8 handles have exact size classes
 		o := cur.kidOff
 		copy(s.kids[cur.kidPage][o:o+int(n)], children)
 		cur.kidOff += int(n)
 		return uint32(cur.kidPage)<<kidShift | uint32(o)
 	}
-	start := s.allocKids(&s.core.pc, n, s.logging)
+	start := s.allocKids(&c.pc, n, s.logging)
 	copy(s.kidSpan(start, n), children)
 	return start
 }
@@ -696,11 +732,22 @@ func (p *Parser) newNode(sym Symbol, children []Handle, productionID uint16) Han
 		p.core.fire("storage") // test hook: the child list exists; the record must already be ours
 	}
 	p.nNode++
-	p.fill(h, rec{symbol: sym, childCount: uint32(len(children)), childrenStart: start, flags: fl})
-	m := p.recMeta(h)
-	*m = recMeta{productionID: productionID}
+	if p.logging {
+		fl |= heapNew
+	}
 	self := p.rec(h)
-	p.summarizeKids(self, m, p.kidSpan(start, uint32(len(children))))
+	self.symbol = sym
+	self.childCount = uint32(len(children))
+	self.childrenStart = start
+	self.flags = fl
+	self.parseState = 0
+	m := p.recMeta(h)
+	m.productionID = productionID
+	if len(children) == 0 {
+		self.padding, self.size = Length{}, Length{}
+		m.firstLeafSymbol, m.firstLeafState = 0, 0
+	}
+	p.summarizeKids(self, m, children)
 	if self.size.bytes == 0 {
 		p.zeroNodes++ // see findMulti
 	}
@@ -717,16 +764,118 @@ func (p *Parser) summarize(h Handle) {
 // body of summarize, split so that a candidate that owns no record
 // (selectChildren) summarizes through the same code as a node.
 func (p *Parser) summarizeKids(self *rec, meta *recMeta, kids []Handle) {
+	alias := p.aliasSeq(meta.productionID)
+	if len(kids) == 2 && len(alias) == 0 && self.symbol != symError && self.symbol != symErrorRepeat {
+		c0, c1 := kids[0], kids[1]
+		if c0&1 == 0 && c1&1 == 0 {
+			r0, r1 := p.rec(c0), p.rec(c1)
+			self.flags &^= heapHasExternalTokens | heapDependsOnColumn | heapExternalStateChange
+			if p.ext.active {
+				if r0.flags&heapDependsOnColumn != 0 || (r0.size.row == 0 && r1.flags&heapDependsOnColumn != 0) {
+					self.flags |= heapDependsOnColumn
+				}
+				self.flags |= (r0.flags | r1.flags) & (heapExternalStateChange | heapHasExternalTokens)
+			}
+			self.padding = r0.padding
+			self.size = lenAdd(r0.size, lenAdd(r1.padding, r1.size))
+			lookaheadEnd := r0.padding.bytes + r0.size.bytes + r0.lookaheadBytes
+			if end1 := self.padding.bytes + self.size.bytes + r1.lookaheadBytes; end1 > lookaheadEnd {
+				lookaheadEnd = end1
+			}
+			self.lookaheadBytes = lookaheadEnd - self.size.bytes - self.padding.bytes
+			var err0, err1 uint32
+			if r0.flags&heapMissing != 0 {
+				err0 = costPerMissingTree + costPerRecovery
+			} else {
+				err0 = r0.errorCost
+			}
+			if r0.symbol == symErrorRepeat {
+				err0 -= p.errorExtentCost(r0.size)
+			}
+			if r1.flags&heapMissing != 0 {
+				err1 = costPerMissingTree + costPerRecovery
+			} else {
+				err1 = r1.errorCost
+			}
+			if r1.symbol == symErrorRepeat {
+				err1 -= p.errorExtentCost(r1.size)
+			}
+			self.errorCost = err0 + err1
+			var dyn int32
+			var vdesc, vchild, nchild uint32
+			if r0.childCount > 0 {
+				dyn = r0.dynamicPrecedence
+				vdesc = r0.visibleDescendantCount
+			}
+			if r0.flags&heapVisible != 0 {
+				vdesc++
+				vchild = 1
+				if r0.flags&heapNamed != 0 {
+					nchild = 1
+				}
+			} else if r0.childCount > 0 {
+				vchild = r0.visibleChildCount
+				nchild = r0.namedChildCount
+			}
+			if r1.childCount > 0 {
+				dyn += r1.dynamicPrecedence
+				vdesc += r1.visibleDescendantCount
+			}
+			if r1.flags&heapVisible != 0 {
+				vdesc++
+				vchild++
+				if r1.flags&heapNamed != 0 {
+					nchild++
+				}
+			} else if r1.childCount > 0 {
+				vchild += r1.visibleChildCount
+				nchild += r1.namedChildCount
+			}
+			self.dynamicPrecedence = dyn
+			self.visibleDescendantCount = vdesc
+			self.visibleChildCount = vchild
+			self.namedChildCount = nchild
+			if r0.symbol == symError || r1.symbol == symError {
+				self.flags |= heapFragileLeft | heapFragileRight
+				self.parseState = stateNone
+			}
+			if r0.childCount == 0 {
+				meta.firstLeafSymbol = r0.symbol
+				meta.firstLeafState = r0.parseState
+			} else {
+				fm := p.recMeta(c0)
+				meta.firstLeafSymbol = fm.firstLeafSymbol
+				meta.firstLeafState = fm.firstLeafState
+			}
+			self.flags |= (r0.flags & heapFragileLeft) | (r1.flags & heapFragileRight)
+			self.repeatDepth = 0
+			if self.flags&(heapVisible|heapNamed) == 0 && r0.symbol == self.symbol {
+				d1, d2 := uint32(r0.repeatDepth), uint32(r1.repeatDepth)
+				if p.ext.active {
+					if r0.childCount == 0 && r0.flags&heapHasExternalTokens != 0 {
+						d1 = p.repeatDepthExt(c0)
+					}
+					if r1.childCount == 0 && r1.flags&heapHasExternalTokens != 0 {
+						d2 = p.repeatDepthExt(c1)
+					}
+				}
+				if d1 > d2 {
+					self.repeatDepth = uint16(d1 + 1)
+				} else {
+					self.repeatDepth = uint16(d2 + 1)
+				}
+			}
+			return
+		}
+	}
 	self.namedChildCount, self.visibleChildCount, self.errorCost = 0, 0, 0
 	self.repeatDepth, self.visibleDescendantCount, self.dynamicPrecedence = 0, 0, 0
 	self.flags &^= heapHasExternalTokens | heapDependsOnColumn | heapExternalStateChange
 	structural := 0
-	alias := p.aliasSeq(meta.productionID)
 	var lookaheadEnd uint32
+	var firstRec, lastRec *rec
+	lastIdx := len(kids) - 1
 	for i, child := range kids {
-		if p.ext.active {
-			p.extSummarize(self, child, i == 0)
-		}
 		// One record lookup per child; an inline leaf (cr nil) has its fields in the handle.
 		var cr *rec
 		var cpad, csize Length
@@ -746,6 +895,15 @@ func (p *Parser) summarizeKids(self *rec, meta *recMeta, kids []Handle) {
 			cpad, csize, clook, csym = p.padding(child), p.size(child), p.lookaheadBytes(child), p.symbol(child)
 			cextra, cvis, cnamed = p.extra(child), p.visible(child), p.named(child)
 			cerr = p.errorCost(child)
+		}
+		if i == 0 {
+			firstRec = cr
+		}
+		if i == lastIdx {
+			lastRec = cr
+		}
+		if p.ext.active {
+			extSummarize(self, cr, child, i == 0)
 		}
 		if i == 0 {
 			self.padding = cpad
@@ -803,35 +961,42 @@ func (p *Parser) summarizeKids(self *rec, meta *recMeta, kids []Handle) {
 		self.errorCost += p.errorExtentCost(self.size)
 	}
 	if len(kids) > 0 {
-		first, last := kids[0], kids[len(kids)-1]
-		if first&1 != 0 {
-			meta.firstLeafSymbol = p.symbol(first)
+		first, last := kids[0], kids[lastIdx]
+		var firstSym Symbol
+		if firstRec == nil {
+			firstSym = p.symbol(first)
+			meta.firstLeafSymbol = firstSym
 			meta.firstLeafState = p.parseState(first)
-		} else if fr := p.rec(first); fr.childCount == 0 {
-			meta.firstLeafSymbol = fr.symbol
-			meta.firstLeafState = fr.parseState
 		} else {
-			fm := p.recMeta(first)
-			meta.firstLeafSymbol = fm.firstLeafSymbol
-			meta.firstLeafState = fm.firstLeafState
-		}
-		if p.fragileLeft(first) {
-			self.flags |= heapFragileLeft
-		}
-		if p.fragileRight(last) {
-			self.flags |= heapFragileRight
-		}
-		if len(kids) >= 2 && self.flags&(heapVisible|heapNamed) == 0 && p.symbol(first) == self.symbol {
-			var d1, d2 uint32
-			if !p.ext.active {
-				if first&1 == 0 {
-					d1 = uint32(p.rec(first).repeatDepth)
-				}
-				if last&1 == 0 {
-					d2 = uint32(p.rec(last).repeatDepth)
-				}
+			firstSym = firstRec.symbol
+			if firstRec.childCount == 0 {
+				meta.firstLeafSymbol = firstSym
+				meta.firstLeafState = firstRec.parseState
 			} else {
-				d1, d2 = p.repeatDepth(first), p.repeatDepth(last)
+				fm := p.recMeta(first)
+				meta.firstLeafSymbol = fm.firstLeafSymbol
+				meta.firstLeafState = fm.firstLeafState
+			}
+			self.flags |= firstRec.flags & heapFragileLeft
+		}
+		if lastRec != nil {
+			self.flags |= lastRec.flags & heapFragileRight
+		}
+		if len(kids) >= 2 && self.flags&(heapVisible|heapNamed) == 0 && firstSym == self.symbol {
+			var d1, d2 uint32
+			if firstRec != nil {
+				if p.ext.active && firstRec.childCount == 0 && firstRec.flags&heapHasExternalTokens != 0 {
+					d1 = p.repeatDepthExt(first)
+				} else {
+					d1 = uint32(firstRec.repeatDepth)
+				}
+			}
+			if lastRec != nil {
+				if p.ext.active && lastRec.childCount == 0 && lastRec.flags&heapHasExternalTokens != 0 {
+					d2 = p.repeatDepthExt(last)
+				} else {
+					d2 = uint32(lastRec.repeatDepth)
+				}
 			}
 			if d1 > d2 {
 				self.repeatDepth = uint16(d1 + 1)
@@ -926,39 +1091,103 @@ func (p *Parser) removeTrailingExtras(self []Handle, dest []Handle) ([]Handle, [
 }
 
 // C/subtree.c:293 ts_subtree_compress (ref counts taken as 1).
-func (p *Parser) compress(tree Handle, count uint32, stack *[]Handle) {
+func (p *Parser) compress(tree Handle, count uint32, stack *[]Handle) bool {
+	if tree&1 != 0 || count == 0 {
+		return false
+	}
+	tr := p.rec(tree)
+	if !p.fresh && tr.flags&heapNew == 0 {
+		return false
+	}
+	hasMulti := p.multi != nil
+	if hasMulti {
+		if _, twice := p.multi[tree]; twice {
+			p.balanceRefusals++
+			return false
+		}
+	}
+	if tr.childCount < 2 {
+		return false
+	}
 	initial := len(*stack)
-	sym := p.symbol(tree)
+	sym := tr.symbol
+	tk := p.kidSpan(tr.childrenStart, tr.childCount)
 	for i := uint32(0); i < count; i++ {
-		if tree&1 != 0 || p.shared(tree) || p.childCount(tree) < 2 {
+		child := tk[0]
+		if child&1 != 0 {
 			break
 		}
-		child := p.children(tree)[0]
-		if child&1 != 0 || p.childCount(child) < 2 || p.shared(child) || p.symbol(child) != sym {
+		cr := p.rec(child)
+		if cr.childCount < 2 || (!p.fresh && cr.flags&heapNew == 0) {
 			break
 		}
-		grand := p.children(child)[0]
-		if grand&1 != 0 || p.childCount(grand) < 2 || p.shared(grand) || p.symbol(grand) != sym {
+		if hasMulti {
+			if _, twice := p.multi[child]; twice {
+				p.balanceRefusals++
+				break
+			}
+		}
+		if cr.symbol != sym {
 			break
 		}
-		gk := p.children(grand)
-		p.children(tree)[0] = grand
-		p.children(child)[0] = gk[len(gk)-1]
+		ck := p.kidSpan(cr.childrenStart, cr.childCount)
+		grand := ck[0]
+		if grand&1 != 0 {
+			break
+		}
+		gr := p.rec(grand)
+		if gr.childCount < 2 || (!p.fresh && gr.flags&heapNew == 0) {
+			break
+		}
+		if hasMulti {
+			if _, twice := p.multi[grand]; twice {
+				p.balanceRefusals++
+				break
+			}
+		}
+		if gr.symbol != sym {
+			break
+		}
+		gk := p.kidSpan(gr.childrenStart, gr.childCount)
+		tk[0] = grand
+		ck[0] = gk[len(gk)-1]
 		gk[len(gk)-1] = child
 		if len(*stack) == cap(*stack) {
 			*stack = grow(&p.led, *stack, 1)
 		}
 		*stack = append(*stack, tree)
-		tree = grand
+		tree, tr, tk = grand, gr, gk
 	}
+	zeroHasSymChild := false
 	for len(*stack) > initial {
 		tree = (*stack)[len(*stack)-1]
 		*stack = (*stack)[:len(*stack)-1]
-		child := p.children(tree)[0]
-		ck := p.children(child)
+		tr := p.rec(tree)
+		tk := p.kidSpan(tr.childrenStart, tr.childCount)
+		child := tk[0]
+		cr := p.rec(child)
+		ck := p.kidSpan(cr.childrenStart, cr.childCount)
 		grand := ck[len(ck)-1]
-		p.summarize(grand)
-		p.summarize(child)
+		gr := p.rec(grand)
+		gk := p.kidSpan(gr.childrenStart, gr.childCount)
+		p.summarizeKids(gr, p.recMeta(grand), gk)
+		if gr.repeatDepth == 0 && !zeroHasSymChild {
+			for _, c := range gk {
+				if c&1 == 0 && p.rec(c).symbol == sym {
+					zeroHasSymChild = true
+					break
+				}
+			}
+		}
+		p.summarizeKids(cr, p.recMeta(child), ck)
+		if cr.repeatDepth == 0 && !zeroHasSymChild {
+			for _, c := range ck {
+				if c&1 == 0 && p.rec(c).symbol == sym {
+					zeroHasSymChild = true
+					break
+				}
+			}
+		}
 		// C summarizes tree here as well. Every tree but the outermost is the
 		// first child of the tree popped next, which summarizes it again after
 		// its last child. summarizeKids resets every field except
@@ -968,9 +1197,18 @@ func (p *Parser) compress(tree Handle, count uint32, stack *[]Handle) {
 		// The first call sets nothing the second does not, so only the
 		// outermost tree is summarized here.
 		if len(*stack) == initial {
-			p.summarize(tree)
+			p.summarizeKids(tr, p.recMeta(tree), tk)
+			if tr.repeatDepth == 0 && !zeroHasSymChild {
+				for _, c := range tk {
+					if c&1 == 0 && p.rec(c).symbol == sym {
+						zeroHasSymChild = true
+						break
+					}
+				}
+			}
 		}
 	}
+	return zeroHasSymChild
 }
 
 // shared is C's ref_count > 1 for the balance: a record that this parse did
@@ -1008,14 +1246,28 @@ func (p *Parser) shared(h Handle) bool {
 // returns. A fresh parse has no publication walk, so countFreshShared adds these
 // counts to the reference words; an incremental parse's publication walk counts
 // the same owners itself.
+//
+// When repeat-spine roots were collected during the walk (p.progress == nil and
+// either findMultiBits or incremental findMultiWalk ran), findMulti returns
+// those roots and true.
 func (p *Parser) findMulti() bool {
+	_, ok, _ := p.findMultiInto()
+	return ok
+}
+
+func (p *Parser) findMultiInto() (repeats []Handle, hasRepeats bool, ok bool) {
 	p.balanceChecks++
 	p.multi = nil
-	if p.fresh && p.findMultiBits() {
-		return true
+	if p.fresh {
+		reps, used, cont := p.findMultiBitsInto()
+		if !cont {
+			return nil, false, false
+		}
+		if used {
+			return reps, p.progress == nil, true
+		}
 	}
-	p.findMultiWalk()
-	return false
+	return p.findMultiWalkInto()
 }
 
 // clearNewMarks clears heapMark on every record slot the running incremental
@@ -1044,6 +1296,10 @@ func (p *Parser) clearNewMarks() {
 // their flags word, so it also serves an incremental parse, where only new
 // records are visited. A fresh parse uses findMultiBits, which gives the same result.
 func (p *Parser) findMultiWalk() {
+	p.findMultiWalkInto()
+}
+
+func (p *Parser) findMultiWalkInto() ([]Handle, bool, bool) {
 	stack := p.scratch[:0]
 	if len(stack) == cap(stack) {
 		stack = grow(&p.led, stack, 1)
@@ -1053,37 +1309,79 @@ func (p *Parser) findMultiWalk() {
 		// Every new record of an incremental parse is tracked in the allocation
 		// log (spans + taken), so we clear heapMark from the log instead of
 		// building a per-record seen slice.
-		if p.led.Active() {
-			defer p.clearNewMarks()
+		collectRepeats := p.progress == nil
+		ledActive := p.led.Active()
+		nInline := 0
+		spilled := false
+		if ledActive {
+			defer func() {
+				p.scratch = stack[:0]
+				p.clearNewMarks()
+			}()
 		}
 		for len(stack) > 0 {
-			h := stack[len(stack)-1]
+			entry := stack[len(stack)-1]
 			stack = stack[:len(stack)-1]
-			if h == 0 || h&1 != 0 || !p.isNew(h) {
+			h := Handle(uint32(entry))
+			if h == 0 || h&1 != 0 {
 				continue
 			}
 			r := p.rec(h)
+			if r.flags&heapNew == 0 {
+				continue
+			}
 			if r.flags&heapMark != 0 {
 				p.addMulti(h)
 				continue
 			}
 			r.flags |= heapMark
+			if ledActive && r.childCount > 0 && !p.checkProgress(1) {
+				return nil, false, false
+			}
+			var tag Handle
+			if collectRepeats && r.repeatDepth > 0 {
+				if Symbol(entry>>32) != r.symbol {
+					if !spilled && nInline < len(p.repeatInline) {
+						p.repeatInline[nInline] = h
+						nInline++
+					} else {
+						if !spilled {
+							spilled = true
+							s := p.seen[:0]
+							values := p.repeatInline[:nInline]
+							if len(values) > cap(s)-len(s) {
+								s = grow(&p.led, s, len(values))
+							}
+							s = append(s, values...)
+							p.seen = s
+						}
+						if len(p.seen) == cap(p.seen) {
+							p.seen = grow(&p.led, p.seen, 1)
+						}
+						p.seen = append(p.seen, h)
+					}
+				}
+				tag = Handle(r.symbol) << 32
+			}
 			if r.childCount > 0 {
 				for _, k := range p.kidSpan(r.childrenStart, r.childCount) {
 					if k&1 == 0 && k != 0 {
 						if len(stack) == cap(stack) {
 							stack = grow(&p.led, stack, 1)
 						}
-						stack = append(stack, k)
+						stack = append(stack, k|tag)
 					}
 				}
 			}
 		}
-		if !p.led.Active() {
+		if !ledActive {
 			p.clearNewMarks()
 		}
 		p.scratch = stack[:0]
-		return
+		if spilled {
+			return p.seen, collectRepeats, true
+		}
+		return p.repeatInline[:nInline], collectRepeats, true
 	}
 	seen := p.seen[:0]
 	if p.led.Active() {
@@ -1124,6 +1422,7 @@ func (p *Parser) findMultiWalk() {
 		p.rec(h).flags &^= heapMark
 	}
 	p.scratch, p.seen = stack[:0], seen[:0]
+	return nil, false, true
 }
 
 // addMulti accounts for map buckets before inserting a new key. The conservative
@@ -1155,11 +1454,17 @@ var maxMarkIndex uint32 = 1 << 24 // a variable so that a test can lower it
 // visited records. Every record of a fresh parse is new. It reports false, having
 // changed nothing, when the slot count is over maxMarkIndex.
 func (p *Parser) findMultiBits() bool {
+	_, used, _ := p.findMultiBitsInto()
+	return used
+}
+
+func (p *Parser) findMultiBitsInto() ([]Handle, bool, bool) {
 	wm := p.recWatermark()
 	if wm > maxMarkIndex {
-		return false
+		return nil, false, true
 	}
-	collectRepeats := !p.led.Active() && p.progress == nil
+	collectRepeats := p.progress == nil
+	ledActive := p.led.Active()
 	words := int(wm>>6) + 1
 	if cap(p.reachBits) < words {
 		p.reachBits = mk[uint64](&p.led, words) // reserved before it is made; bufferBytes counts it from then on
@@ -1167,7 +1472,11 @@ func (p *Parser) findMultiBits() bool {
 	marks := p.reachBits[:words]
 	clear(marks)
 	stack := p.scratch[:0]
-	repeats := p.seen[:0]
+	nInline := 0
+	spilled := false
+	if ledActive {
+		defer func() { p.scratch = stack[:0] }()
+	}
 	if len(stack) == cap(stack) {
 		stack = grow(&p.led, stack, 1)
 	}
@@ -1187,13 +1496,31 @@ func (p *Parser) findMultiBits() bool {
 		}
 		marks[idx>>6] |= bit
 		r := p.rec(h)
+		if ledActive && r.childCount > 0 && !p.checkProgress(1) {
+			return nil, true, false
+		}
 		var tag Handle
 		if collectRepeats && r.repeatDepth > 0 {
 			if Symbol(entry>>32) != r.symbol {
-				if len(repeats) == cap(repeats) {
-					repeats = grow(&p.led, repeats, 1)
+				if !spilled && nInline < len(p.repeatInline) {
+					p.repeatInline[nInline] = h
+					nInline++
+				} else {
+					if !spilled {
+						spilled = true
+						s := p.seen[:0]
+						values := p.repeatInline[:nInline]
+						if len(values) > cap(s)-len(s) {
+							s = grow(&p.led, s, len(values))
+						}
+						s = append(s, values...)
+						p.seen = s
+					}
+					if len(p.seen) == cap(p.seen) {
+						p.seen = grow(&p.led, p.seen, 1)
+					}
+					p.seen = append(p.seen, h)
 				}
-				repeats = append(repeats, h)
 			}
 			tag = Handle(r.symbol) << 32
 		}
@@ -1209,10 +1536,10 @@ func (p *Parser) findMultiBits() bool {
 		}
 	}
 	p.scratch = stack[:0]
-	if collectRepeats {
-		p.seen = repeats
+	if spilled {
+		return p.seen, true, true
 	}
-	return true
+	return p.repeatInline[:nInline], true, true
 }
 
 // countFreshShared gives the owners that findMulti found to the reference words
@@ -1252,56 +1579,103 @@ func (p *Parser) balance() bool {
 	if p.preBalance != nil {
 		p.preBalance() // tests only
 	}
-	usedBits := p.findMulti()
-	if usedBits && p.multi == nil && !p.led.Active() && p.progress == nil {
-		// findMultiBits already walked the entire fresh tree in DFS pre-order
-		// and collected every repeat-spine root in p.seen. Balance only those
-		// spines instead of traversing the entire tree a second time.
-		repeats := p.seen
+	repeats, hasRepeats, ok := p.findMultiInto()
+	if !ok {
+		p.seen = p.seen[:0]
+		return false
+	}
+	if hasRepeats && p.multi == nil && p.progress == nil {
+		// findMulti already walked every new node in DFS pre-order and collected
+		// every new repeat-spine root. Balance only those spines instead of
+		// traversing the entire tree a second time.
 		if len(repeats) == 0 {
+			p.seen = p.seen[:0]
 			return true
 		}
 		stack := p.scratch[:0]
 		tmp := p.compressTmp[:0]
+		ledActive := p.led.Active()
+		if ledActive {
+			defer func() { p.scratch, p.compressTmp, p.seen = stack[:0], tmp[:0], p.seen[:0] }()
+		}
 		for _, root := range repeats {
 			rr := p.rec(root)
 			if rr.repeatDepth == 0 {
 				continue
 			}
 			sym := rr.symbol
+			zeroHasSymChild := false
 			if len(stack) == cap(stack) {
 				stack = grow(&p.led, stack, 1)
 			}
 			stack = append(stack, root)
 			for len(stack) > 0 {
+				if ledActive && !p.checkProgress(1) { // C/parser.c:1929
+					return false
+				}
 				tree := stack[len(stack)-1]
 				stack = stack[:len(stack)-1]
 				r := p.rec(tree)
 				k := p.kidSpan(r.childrenStart, r.childCount)
+				var r1, r2 *rec
+				compressed := false
 				if r.repeatDepth > 0 {
 					c1, c2 := k[0], k[len(k)-1]
 					var d1, d2 uint32
-					if !p.ext.active {
-						if c1&1 == 0 {
-							d1 = uint32(p.rec(c1).repeatDepth)
+					if c1&1 == 0 {
+						r1 = p.rec(c1)
+						if p.ext.active && r1.childCount == 0 && r1.flags&heapHasExternalTokens != 0 {
+							d1 = p.repeatDepthExt(c1)
+						} else {
+							d1 = uint32(r1.repeatDepth)
 						}
-						if c2&1 == 0 {
-							d2 = uint32(p.rec(c2).repeatDepth)
+					}
+					if c2&1 == 0 {
+						r2 = p.rec(c2)
+						if p.ext.active && r2.childCount == 0 && r2.flags&heapHasExternalTokens != 0 {
+							d2 = p.repeatDepthExt(c2)
+						} else {
+							d2 = uint32(r2.repeatDepth)
 						}
-					} else {
-						d1, d2 = p.repeatDepth(c1), p.repeatDepth(c2)
 					}
 					if d1 > d2 {
+						compressed = true
 						for i := (d1 - d2) / 2; i > 0; i /= 2 {
-							p.compress(tree, i, &tmp)
+							if p.compress(tree, i, &tmp) {
+								zeroHasSymChild = true
+							}
 							p.compressions++
+							if ledActive { // C/parser.c:1952, scaled by the compression size
+								ops := int(i >> 4)
+								if ops == 0 {
+									ops = 1
+								}
+								if !p.checkProgress(ops) {
+									return false
+								}
+							}
 						}
 					}
+				}
+				if !compressed && r.repeatDepth > 0 && len(k) == 2 {
+					if r1 != nil && (zeroHasSymChild || r1.repeatDepth > 0) && r1.symbol == sym && r1.childCount >= 2 && (p.fresh || r1.flags&heapNew != 0) {
+						if len(stack) == cap(stack) {
+							stack = grow(&p.led, stack, 1)
+						}
+						stack = append(stack, k[0])
+					}
+					if r2 != nil && (zeroHasSymChild || r2.repeatDepth > 0) && r2.symbol == sym && r2.childCount >= 2 && (p.fresh || r2.flags&heapNew != 0) {
+						if len(stack) == cap(stack) {
+							stack = grow(&p.led, stack, 1)
+						}
+						stack = append(stack, k[1])
+					}
+					continue
 				}
 				for _, child := range k {
 					if child&1 == 0 {
 						cr := p.rec(child)
-						if cr.symbol == sym && cr.childCount >= 2 {
+						if (zeroHasSymChild || cr.repeatDepth > 0) && cr.symbol == sym && cr.childCount >= 2 && (p.fresh || cr.flags&heapNew != 0) {
 							if len(stack) == cap(stack) {
 								stack = grow(&p.led, stack, 1)
 							}
@@ -1311,7 +1685,7 @@ func (p *Parser) balance() bool {
 				}
 			}
 		}
-		p.scratch, p.compressTmp, p.seen = stack[:0], tmp[:0], repeats[:0]
+		p.scratch, p.compressTmp, p.seen = stack[:0], tmp[:0], p.seen[:0]
 		return true
 	}
 	p.seen = p.seen[:0]

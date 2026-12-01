@@ -98,4 +98,41 @@ func TestTablesPrepareSeparateAndContiguousRows(t *testing.T) {
 			t.Fatalf("lexTrans len = %d, want %d", got, want)
 		}
 	})
+
+	t.Run("small_goto_span_and_table_entry_match_unprepared", func(t *testing.T) {
+		raw := loadJSONTestTables(t)
+		unprepared := *raw
+		unprepared.rowTable = nil
+		unprepared.rowTableComplete = false
+		unprepared.smallPairFlat = nil
+		unprepared.smallPairSpan = nil
+		unprepared.smallGotoSpan = nil
+
+		prepared := *raw
+		prepared.Prepare()
+
+		if !prepared.rowTableComplete {
+			t.Fatal("expected prepared json tables to set rowTableComplete")
+		}
+		if len(prepared.smallGotoSpan) == 0 {
+			t.Fatal("expected prepared json tables to populate smallGotoSpan")
+		}
+		pPrep := &Parser{t: &prepared}
+		pRaw := &Parser{t: &unprepared}
+		for state := uint32(0); state < prepared.StateCount; state++ {
+			for sym := Symbol(0); sym < Symbol(len(prepared.Meta)); sym++ {
+				if got, want := prepared.Goto(state, sym), unprepared.Goto(state, sym); got != want {
+					t.Fatalf("Goto(state=%d, sym=%d) = %d, want %d", state, sym, got, want)
+				}
+				if got, want := prepared.ActionIndex(state, sym), unprepared.ActionIndex(state, sym); got != want {
+					t.Fatalf("ActionIndex(state=%d, sym=%d) = %d, want %d", state, sym, got, want)
+				}
+				eGot := pPrep.tableEntry(uint16(state), sym)
+				eWant := pRaw.tableEntry(uint16(state), sym)
+				if len(eGot.Actions) != len(eWant.Actions) || eGot.Reusable != eWant.Reusable {
+					t.Fatalf("tableEntry(state=%d, sym=%d) mismatch", state, sym)
+				}
+			}
+		}
+	})
 }

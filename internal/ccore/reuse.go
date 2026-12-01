@@ -53,10 +53,23 @@ func (p *Parser) rnAdvance() { p.rnAdvanceAfterShift(0, 0) } // reusable_node_ad
 // a copied leaf has a different handle than the one C keeps here, not
 // because of cost.
 func (p *Parser) rnAdvanceAfterShift(version int, shifted Handle) {
-	last := p.rn[len(p.rn)-1]
-	byteOffset := last.byteOffset + p.totalSize(last.tree).bytes
-	if p.hasExternalTokens(last.tree) {
-		if p.ext.active && last.tree == shifted && p.childCount(shifted) > 0 {
+	rn := p.rn
+	n := len(rn) - 1
+	last := rn[n]
+	var totalBytes uint32
+	var hasExt bool
+	var childCount uint32
+	if last.tree&1 == 0 {
+		lr := p.rec(last.tree)
+		totalBytes = lr.padding.bytes + lr.size.bytes
+		hasExt = lr.flags&heapHasExternalTokens != 0
+		childCount = lr.childCount
+	} else {
+		totalBytes = (uint32(last.tree>>48) & 0xff) + (uint32(last.tree>>56) & 0xff)
+	}
+	byteOffset := last.byteOffset + totalBytes
+	if hasExt {
+		if p.ext.active && last.tree == shifted && childCount > 0 {
 			p.rnLastExt = p.heads[version].lastExternal
 			if p.reuseCheck {
 				p.reuseChecked++
@@ -68,34 +81,45 @@ func (p *Parser) rnAdvanceAfterShift(version int, shifted Handle) {
 			p.rnLastExt = p.lastExternalToken(last.tree)
 		}
 	}
-	var tree Handle
 	var next uint32
+	var tr *rec
 	for {
-		popped := p.rn[len(p.rn)-1]
-		p.rn = p.rn[:len(p.rn)-1]
+		popped := rn[n]
+		rn = rn[:n]
+		n--
 		next = popped.childIndex + 1
-		if len(p.rn) == 0 {
+		if n < 0 {
+			p.rn = rn
 			return
 		}
-		tree = p.rn[len(p.rn)-1].tree
-		if p.childCount(tree) > next {
-			break
+		tree := rn[n].tree
+		if tree&1 == 0 {
+			tr = p.rec(tree)
+			if tr.childCount > next {
+				break
+			}
 		}
 	}
-	if len(p.rn) == cap(p.rn) {
-		p.rn = grow(&p.led, p.rn, 1)
+	child := p.kidSpan(tr.childrenStart, tr.childCount)[next]
+	if len(rn) == cap(rn) {
+		rn = grow(&p.led, rn, 1)
 	}
-	p.rn = append(p.rn, reusableEntry{tree: p.children(tree)[next], childIndex: next, byteOffset: byteOffset})
+	rn = append(rn, reusableEntry{tree: child, childIndex: next, byteOffset: byteOffset})
+	p.rn = rn
 }
 
 func (p *Parser) rnDescend() bool { // reusable_node_descend
 	last := p.rn[len(p.rn)-1]
-	if p.childCount(last.tree) > 0 {
-		if len(p.rn) == cap(p.rn) {
-			p.rn = grow(&p.led, p.rn, 1)
+	if last.tree&1 == 0 {
+		r := p.rec(last.tree)
+		if r.childCount > 0 {
+			first := p.kidSpan(r.childrenStart, r.childCount)[0]
+			if len(p.rn) == cap(p.rn) {
+				p.rn = grow(&p.led, p.rn, 1)
+			}
+			p.rn = append(p.rn, reusableEntry{tree: first, childIndex: 0, byteOffset: last.byteOffset})
+			return true
 		}
-		p.rn = append(p.rn, reusableEntry{tree: p.children(last.tree)[0], childIndex: 0, byteOffset: last.byteOffset})
-		return true
 	}
 	return false
 }
@@ -121,26 +145,29 @@ func (p *Parser) rnReset(tree Handle) { // reusable_node_reset
 // once per candidate; the answers are the accessors' (symbol, totalSize,
 // hasChanges, missing, isFragile).
 func (p *Parser) reuseNode(version int, state *uint16, position uint32, lastExternal Handle, entry **ActionEntry) Handle {
+	const heapCantReuse = heapHasChanges | heapMissing | heapFragileLeft | heapFragileRight
 	for {
-		result := p.rnTree()
+		if len(p.rn) == 0 {
+			break
+		}
+		top := p.rn[len(p.rn)-1]
+		result := top.tree
 		if result == 0 {
 			break
 		}
+		byteOffset := top.byteOffset
 		var r *rec
+		var sym Symbol
+		var totalBytes uint32
 		if result&1 == 0 {
 			r = p.rec(result)
-		}
-		var sym Symbol
-		var total Length
-		if r != nil {
 			sym = r.symbol
-			total = lenAdd(r.padding, r.size)
+			totalBytes = r.padding.bytes + r.size.bytes
 		} else {
-			sym = p.symbol(result)
-			total = p.totalSize(result)
+			sym = Symbol((result >> 8) & 0xff)
+			totalBytes = (uint32(result>>48) & 0xff) + (uint32(result>>56) & 0xff)
 		}
-		byteOffset := p.rnByteOffset()
-		endByteOffset := byteOffset + total.bytes
+		endByteOffset := byteOffset + totalBytes
 		if sym == 0 {
 			endByteOffset = ^uint32(0)
 		}
@@ -154,66 +181,110 @@ func (p *Parser) reuseNode(version int, state *uint16, position uint32, lastExte
 			if p.logf != nil {
 				p.log("past_reusable_node symbol:%s", p.symName(sym))
 			}
-			if endByteOffset <= position || !p.rnDescend() {
+			if endByteOffset > position && r != nil && r.childCount > 0 {
+				first := p.kidSpan(r.childrenStart, r.childCount)[0]
+				if len(p.rn) == cap(p.rn) {
+					p.rn = grow(&p.led, p.rn, 1)
+				}
+				p.rn = append(p.rn, reusableEntry{tree: first, childIndex: 0, byteOffset: byteOffset})
+			} else {
 				p.rnAdvance()
 			}
 			continue
 		}
-		if !p.extStateEq(p.rnLastExt, lastExternal) {
+		if p.ext.active && !p.extStateEq(p.rnLastExt, lastExternal) {
 			if p.logf != nil {
 				p.log("reusable_node_has_different_external_scanner_state symbol:%s", p.symName(sym))
 			}
 			p.rnAdvance()
 			continue
 		}
-		reason := ""
+		cantReuse := false
+		var reason string
 		if r != nil {
-			switch {
-			case r.flags&heapHasChanges != 0:
-				reason = "has_changes"
-			case sym == symError:
-				reason = "is_error"
-			case r.flags&heapMissing != 0:
-				reason = "is_missing"
-			case r.flags&(heapFragileLeft|heapFragileRight) != 0:
-				reason = "is_fragile"
+			if r.flags&heapCantReuse != 0 || sym == symError {
+				cantReuse = true
+				if p.logf != nil {
+					switch {
+					case r.flags&heapHasChanges != 0:
+						reason = "has_changes"
+					case sym == symError:
+						reason = "is_error"
+					case r.flags&heapMissing != 0:
+						reason = "is_missing"
+					default:
+						reason = "is_fragile"
+					}
+				}
 			}
-		} else {
-			switch {
-			case p.hasChanges(result):
-				reason = "has_changes"
-			case sym == symError:
-				reason = "is_error"
-			case p.missing(result):
-				reason = "is_missing"
-			case p.isFragile(result):
-				reason = "is_fragile"
+		} else if uint64(result)&(inlHasChanges|inlMissing) != 0 || sym == symError {
+			cantReuse = true
+			if p.logf != nil {
+				switch {
+				case uint64(result)&inlHasChanges != 0:
+					reason = "has_changes"
+				case sym == symError:
+					reason = "is_error"
+				default:
+					reason = "is_missing"
+				}
 			}
 		}
-		if reason == "" && p.includedDifferenceIndex < len(p.includedDifferences) {
+		if !cantReuse && p.includedDifferenceIndex < len(p.includedDifferences) {
 			end := endByteOffset
 			if sym != 0 {
-				end += p.lookaheadBytes(result)
+				if r != nil {
+					end += r.lookaheadBytes
+				} else {
+					end += uint32(result>>44) & 0xf
+				}
 			}
 			if p.includedDifferences.intersects(p.includedDifferenceIndex, byteOffset, end) {
+				cantReuse = true
 				reason = "contains_different_included_range"
 			}
 		}
-		if reason != "" {
+		if cantReuse {
 			if p.logf != nil {
 				p.log("cant_reuse_node_%s tree:%s", reason, p.symName(sym))
 			}
-			if !p.rnDescend() {
+			if r != nil && r.childCount > 0 {
+				first := p.kidSpan(r.childrenStart, r.childCount)[0]
+				if len(p.rn) == cap(p.rn) {
+					p.rn = grow(&p.led, p.rn, 1)
+				}
+				p.rn = append(p.rn, reusableEntry{tree: first, childIndex: 0, byteOffset: byteOffset})
+			} else {
 				p.rnAdvance()
 				p.breakdownTopOfStack(version)
 				*state = p.nodes[p.heads[version].node].state
 			}
 			continue
 		}
-		leafSym := p.leafSymbol(result)
+		var leafSym Symbol
+		var leafState, nodeState uint16
+		var isKw bool
+		var sizeBytes uint32
+		if r != nil {
+			if r.childCount == 0 {
+				leafSym, leafState = r.symbol, r.parseState
+			} else {
+				m := p.recMeta(result)
+				leafSym, leafState = m.firstLeafSymbol, m.firstLeafState
+			}
+			isKw = r.flags&heapKeyword != 0
+			nodeState = r.parseState
+			sizeBytes = r.size.bytes
+		} else {
+			leafSym = sym
+			leafState = uint16(result >> 16)
+			nodeState = leafState
+			isKw = uint64(result)&inlKeyword != 0
+			sizeBytes = uint32(result>>56) & 0xff
+		}
 		e := p.tableEntry(*state, leafSym)
 		*entry = e
-		if !p.canReuseFirstLeaf(*state, result, e) {
+		if !p.canReuseFirstLeafFields(*state, leafSym, leafState, isKw, nodeState, sizeBytes, e) {
 			if p.logf != nil {
 				p.log("cant_reuse_node symbol:%s, first_leaf_symbol:%s", p.symName(sym), p.symName(leafSym))
 			}
@@ -224,9 +295,9 @@ func (p *Parser) reuseNode(version int, state *uint16, position uint32, lastExte
 			p.log("reuse_node symbol:%s", p.symName(sym))
 		}
 		p.reusedNodes++
-		p.reusedBytes += uint64(total.bytes)
-		if total.bytes > p.largestReuse {
-			p.largestReuse = total.bytes
+		p.reusedBytes += uint64(totalBytes)
+		if totalBytes > p.largestReuse {
+			p.largestReuse = totalBytes
 		}
 		return result
 	}
