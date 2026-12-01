@@ -331,8 +331,10 @@ type routeFixtureRow struct {
 }
 
 // routeBases returns the candidate base sources of each language: the R4 sample
-// first, then the medians, then the largest file within a size cap. The order
-// is part of the table, so it is fixed.
+// first, then the medians, then the largest file within a size cap. For
+// manifest-only grammars (role "sample" with an empty committed_path, matching
+// cgo_harness/ccore_route_c_test.go), it falls back to grammars.ParseSmokeSample.
+// The order is part of the table, so it is fixed.
 func routeBases(t *testing.T) map[string][][]byte {
 	t.Helper()
 	raw, err := os.ReadFile("../../internal/benchfixtures/real_corpus.json")
@@ -343,33 +345,98 @@ func routeBases(t *testing.T) map[string][][]byte {
 	if err := json.Unmarshal(raw, &manifest); err != nil {
 		t.Fatal(err)
 	}
+	out, err := routeBasesFromManifest(manifest.Entries, func(rel string) ([]byte, error) {
+		return os.ReadFile(filepath.Join("../../internal/benchfixtures", rel))
+	}, grammars.ParseSmokeSample)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func routeBasesFromManifest(entries []routeFixtureRow, readFile func(string) ([]byte, error), smokeSample func(string) string) (map[string][][]byte, error) {
 	order := []string{"sample", "median_1", "median_2", "median_3", "largest"}
 	rank := map[string]int{}
 	for i, r := range order {
 		rank[r] = i
 	}
 	rows := map[string][]routeFixtureRow{}
-	for _, row := range manifest.Entries {
+	manifestOnly := map[string]bool{}
+	for _, row := range entries {
 		if _, ok := rank[row.Role]; ok && row.Path != "" && row.Bytes <= 64<<10 {
 			rows[row.Language] = append(rows[row.Language], row)
+		} else if row.Role == "sample" && row.Path == "" {
+			manifestOnly[row.Language] = true
 		}
 	}
 	out := map[string][][]byte{}
 	for lang, rs := range rows {
 		sort.SliceStable(rs, func(i, j int) bool { return rank[rs[i].Role] < rank[rs[j].Role] })
 		for _, row := range rs {
-			src, err := os.ReadFile(filepath.Join("../../internal/benchfixtures", row.Path))
+			src, err := readFile(row.Path)
 			if err != nil {
-				t.Fatalf("fixture %s: %v", row.Path, err)
+				return nil, fmt.Errorf("fixture %s: %w", row.Path, err)
 			}
 			sum := sha256.Sum256(src)
 			if len(src) != row.Bytes || hex.EncodeToString(sum[:]) != row.SHA256 {
-				t.Fatalf("fixture %s changed identity", row.Path)
+				return nil, fmt.Errorf("fixture %s changed identity", row.Path)
 			}
 			out[lang] = append(out[lang], src)
 		}
 	}
-	return out
+	for lang := range manifestOnly {
+		if len(out[lang]) != 0 {
+			continue
+		}
+		sample := smokeSample(lang)
+		if sample == "" {
+			return nil, fmt.Errorf("%s: manifest-only sample has empty smoke sample", lang)
+		}
+		out[lang] = [][]byte{[]byte(sample)}
+	}
+	return out, nil
+}
+
+func TestRouteBasesManifestOnlyFallback(t *testing.T) {
+	const committedSrc = "x = 1\n"
+	sum := sha256.Sum256([]byte(committedSrc))
+	committedHex := hex.EncodeToString(sum[:])
+
+	entries := []routeFixtureRow{
+		{Language: "committed", Role: "sample", Bytes: len(committedSrc), SHA256: committedHex, Path: "testdata/real/committed"},
+		{Language: "manifest_only", Role: "sample", Bytes: 1852, SHA256: "deadbeef", Path: ""},
+	}
+	readOK := func(rel string) ([]byte, error) {
+		if rel == "testdata/real/committed" {
+			return []byte(committedSrc), nil
+		}
+		return nil, os.ErrNotExist
+	}
+	smoke := func(lang string) string {
+		if lang == "manifest_only" {
+			return "id,val\n1,a\n"
+		}
+		return ""
+	}
+	got, err := routeBasesFromManifest(entries, readOK, smoke)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(got["committed"]) != 1 || string(got["committed"][0]) != committedSrc {
+		t.Fatalf("committed = %q, want %q", got["committed"], committedSrc)
+	}
+	if len(got["manifest_only"]) != 1 || string(got["manifest_only"][0]) != "id,val\n1,a\n" {
+		t.Fatalf("manifest_only = %q, want smoke fallback", got["manifest_only"])
+	}
+	if len(got["unlisted"]) != 0 {
+		t.Fatalf("unlisted language unexpectedly got %d candidates", len(got["unlisted"]))
+	}
+	if _, err := routeBasesFromManifest([]routeFixtureRow{{Language: "empty_smoke", Role: "sample", Path: ""}}, readOK, smoke); err == nil {
+		t.Fatal("manifest-only language with empty smoke sample should fail closed")
+	}
+	if _, err := routeBasesFromManifest([]routeFixtureRow{{Language: "bad_hash", Role: "sample", Bytes: len(committedSrc), SHA256: "00", Path: "testdata/real/committed"}}, readOK, smoke); err == nil {
+		t.Fatal("committed sample with mismatched SHA256 should fail closed")
+	}
 }
 
 func routePointAt(src []byte, off int) gts.Point {
