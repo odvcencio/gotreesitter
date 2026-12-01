@@ -17,5 +17,5 @@ import (
 var linkerscriptLexExact []byte
 
 func init() {
-	lexexact.Register(lexexact.MustHash("2a7a3ae1e6e5a6e787894b4eade540d94b907b1588846a3d4b1a37944935425d"), linkerscriptLexExact)
+	lexexact.Register(lexexact.MustHash("cfed1f5dd2b4ca880e09fbf994331459c24562cf78453af2e7792a911becb4cf"), linkerscriptLexExact)
 }

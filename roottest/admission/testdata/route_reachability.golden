@@ -3,32 +3,32 @@
 # legacy:<decline reasons>, '-' when no decline counter moved (the core was not asked).
 # Grammars without a registered token source use an end-of-input stub: the route is chosen before a token is read.
 # entry_point	core	compact	legacy	skip	error
-# parser_parse	138	0	0	0	0
-# parser_parse_strict	138	0	0	0	0
-# parser_parse_utf16	138	0	0	0	0
-# parser_parse_token_source	4	0	134	0	0
-# parser_parse_token_source_factory	4	0	134	0	0
-# parser_parse_forest_experimental	6	0	132	0	0
-# parser_parse_timeout_set	138	0	0	0	0
-# parser_parse_cancellation_flag_set	138	0	0	0	0
-# parser_parse_memory_budget_set	138	0	0	0	0
-# parser_parse_work_limits_set	138	0	0	0	0
-# parser_parse_logger_set	138	0	0	0	0
-# parser_parse_glr_trace_set	138	0	0	0	0
-# parser_parse_ambiguity_profile_set	138	0	0	0	0
-# parser_parse_progress_callback_set	138	0	0	0	0
-# parser_parse_cancelled_before_start	138	0	0	0	0
-# parser_incremental_clean_edit	110	0	0	28	0
-# parser_incremental_with_old_tree_option	110	0	0	28	0
-# parser_incremental_token_source	3	0	107	28	0
-# parser_incremental_edit_to_error	101	0	0	37	0
-# parser_incremental_edit_from_error	101	0	0	37	0
-# parser_included_ranges_parse	102	0	33	3	0
-# parser_included_ranges_incremental	102	0	33	3	0
-# lang_entry_parse	138	0	0	0	0
-# lang_entry_parse_context	138	0	0	0	0
-# highlighter_highlight	138	0	0	0	0
-# highlighter_incremental	110	0	0	28	0
+# parser_parse	146	0	0	0	0
+# parser_parse_strict	146	0	0	0	0
+# parser_parse_utf16	146	0	0	0	0
+# parser_parse_token_source	4	0	142	0	0
+# parser_parse_token_source_factory	4	0	142	0	0
+# parser_parse_forest_experimental	6	0	140	0	0
+# parser_parse_timeout_set	146	0	0	0	0
+# parser_parse_cancellation_flag_set	146	0	0	0	0
+# parser_parse_memory_budget_set	146	0	0	0	0
+# parser_parse_work_limits_set	146	0	0	0	0
+# parser_parse_logger_set	146	0	0	0	0
+# parser_parse_glr_trace_set	146	0	0	0	0
+# parser_parse_ambiguity_profile_set	146	0	0	0	0
+# parser_parse_progress_callback_set	146	0	0	0	0
+# parser_parse_cancelled_before_start	146	0	0	0	0
+# parser_incremental_clean_edit	113	0	0	33	0
+# parser_incremental_with_old_tree_option	113	0	0	33	0
+# parser_incremental_token_source	3	0	110	33	0
+# parser_incremental_edit_to_error	104	0	0	42	0
+# parser_incremental_edit_from_error	104	0	0	42	0
+# parser_included_ranges_parse	102	0	41	3	0
+# parser_included_ranges_incremental	102	0	41	3	0
+# lang_entry_parse	146	0	0	0	0
+# lang_entry_parse_context	146	0	0	0	0
+# highlighter_highlight	146	0	0	0	0
+# highlighter_incremental	113	0	0	33	0
 ada	parser_parse	core:fresh
 ada	parser_parse_strict	core:fresh
 ada	parser_parse_utf16	core:fresh
@@ -2213,6 +2213,32 @@ kotlin	lang_entry_parse	core:fresh
 kotlin	lang_entry_parse_context	core:fresh
 kotlin	highlighter_highlight	core:fresh
 kotlin	highlighter_incremental	core:incr
+ledger	parser_parse	core:fresh
+ledger	parser_parse_strict	core:fresh
+ledger	parser_parse_utf16	core:fresh
+ledger	parser_parse_token_source	legacy:-
+ledger	parser_parse_token_source_factory	legacy:-
+ledger	parser_parse_forest_experimental	legacy:-
+ledger	parser_parse_timeout_set	core:fresh
+ledger	parser_parse_cancellation_flag_set	core:fresh
+ledger	parser_parse_memory_budget_set	core:fresh
+ledger	parser_parse_work_limits_set	core:fresh
+ledger	parser_parse_logger_set	core:fresh
+ledger	parser_parse_glr_trace_set	core:fresh
+ledger	parser_parse_ambiguity_profile_set	core:fresh
+ledger	parser_parse_progress_callback_set	core:fresh
+ledger	parser_parse_cancelled_before_start	core:fresh
+ledger	parser_incremental_clean_edit	core:incr
+ledger	parser_incremental_with_old_tree_option	core:incr
+ledger	parser_incremental_token_source	legacy:-
+ledger	parser_incremental_edit_to_error	core:incr
+ledger	parser_incremental_edit_from_error	core:incr
+ledger	parser_included_ranges_parse	legacy:included_ranges
+ledger	parser_included_ranges_incremental	legacy:included_ranges
+ledger	lang_entry_parse	core:fresh
+ledger	lang_entry_parse_context	core:fresh
+ledger	highlighter_highlight	core:fresh
+ledger	highlighter_incremental	core:incr
 less	parser_parse	core:fresh
 less	parser_parse_strict	core:fresh
 less	parser_parse_utf16	core:fresh
@@ -2239,6 +2265,32 @@ less	lang_entry_parse	core:fresh
 less	lang_entry_parse_context	core:fresh
 less	highlighter_highlight	core:fresh
 less	highlighter_incremental	skip:base_has_error
+linkerscript	parser_parse	core:fresh
+linkerscript	parser_parse_strict	core:fresh
+linkerscript	parser_parse_utf16	core:fresh
+linkerscript	parser_parse_token_source	legacy:-
+linkerscript	parser_parse_token_source_factory	legacy:-
+linkerscript	parser_parse_forest_experimental	legacy:-
+linkerscript	parser_parse_timeout_set	core:fresh
+linkerscript	parser_parse_cancellation_flag_set	core:fresh
+linkerscript	parser_parse_memory_budget_set	core:fresh
+linkerscript	parser_parse_work_limits_set	core:fresh
+linkerscript	parser_parse_logger_set	core:fresh
+linkerscript	parser_parse_glr_trace_set	core:fresh
+linkerscript	parser_parse_ambiguity_profile_set	core:fresh
+linkerscript	parser_parse_progress_callback_set	core:fresh
+linkerscript	parser_parse_cancelled_before_start	core:fresh
+linkerscript	parser_incremental_clean_edit	skip:base_has_error
+linkerscript	parser_incremental_with_old_tree_option	skip:base_has_error
+linkerscript	parser_incremental_token_source	skip:base_has_error
+linkerscript	parser_incremental_edit_to_error	skip:base_has_error
+linkerscript	parser_incremental_edit_from_error	skip:base_has_error
+linkerscript	parser_included_ranges_parse	legacy:included_ranges
+linkerscript	parser_included_ranges_incremental	legacy:included_ranges
+linkerscript	lang_entry_parse	core:fresh
+linkerscript	lang_entry_parse_context	core:fresh
+linkerscript	highlighter_highlight	core:fresh
+linkerscript	highlighter_incremental	skip:base_has_error
 llvm	parser_parse	core:fresh
 llvm	parser_parse_strict	core:fresh
 llvm	parser_parse_utf16	core:fresh
@@ -2421,6 +2473,32 @@ matlab	lang_entry_parse	core:fresh
 matlab	lang_entry_parse_context	core:fresh
 matlab	highlighter_highlight	core:fresh
 matlab	highlighter_incremental	skip:base_has_error
+mermaid	parser_parse	core:fresh
+mermaid	parser_parse_strict	core:fresh
+mermaid	parser_parse_utf16	core:fresh
+mermaid	parser_parse_token_source	legacy:-
+mermaid	parser_parse_token_source_factory	legacy:-
+mermaid	parser_parse_forest_experimental	legacy:-
+mermaid	parser_parse_timeout_set	core:fresh
+mermaid	parser_parse_cancellation_flag_set	core:fresh
+mermaid	parser_parse_memory_budget_set	core:fresh
+mermaid	parser_parse_work_limits_set	core:fresh
+mermaid	parser_parse_logger_set	core:fresh
+mermaid	parser_parse_glr_trace_set	core:fresh
+mermaid	parser_parse_ambiguity_profile_set	core:fresh
+mermaid	parser_parse_progress_callback_set	core:fresh
+mermaid	parser_parse_cancelled_before_start	core:fresh
+mermaid	parser_incremental_clean_edit	skip:base_has_error
+mermaid	parser_incremental_with_old_tree_option	skip:base_has_error
+mermaid	parser_incremental_token_source	skip:base_has_error
+mermaid	parser_incremental_edit_to_error	skip:base_has_error
+mermaid	parser_incremental_edit_from_error	skip:base_has_error
+mermaid	parser_included_ranges_parse	legacy:included_ranges
+mermaid	parser_included_ranges_incremental	legacy:included_ranges
+mermaid	lang_entry_parse	core:fresh
+mermaid	lang_entry_parse_context	core:fresh
+mermaid	highlighter_highlight	core:fresh
+mermaid	highlighter_incremental	skip:base_has_error
 meson	parser_parse	core:fresh
 meson	parser_parse_strict	core:fresh
 meson	parser_parse_utf16	core:fresh
@@ -2629,6 +2707,58 @@ org	lang_entry_parse	core:fresh
 org	lang_entry_parse_context	core:fresh
 org	highlighter_highlight	core:fresh
 org	highlighter_incremental	core:incr
+pascal	parser_parse	core:fresh
+pascal	parser_parse_strict	core:fresh
+pascal	parser_parse_utf16	core:fresh
+pascal	parser_parse_token_source	legacy:-
+pascal	parser_parse_token_source_factory	legacy:-
+pascal	parser_parse_forest_experimental	legacy:-
+pascal	parser_parse_timeout_set	core:fresh
+pascal	parser_parse_cancellation_flag_set	core:fresh
+pascal	parser_parse_memory_budget_set	core:fresh
+pascal	parser_parse_work_limits_set	core:fresh
+pascal	parser_parse_logger_set	core:fresh
+pascal	parser_parse_glr_trace_set	core:fresh
+pascal	parser_parse_ambiguity_profile_set	core:fresh
+pascal	parser_parse_progress_callback_set	core:fresh
+pascal	parser_parse_cancelled_before_start	core:fresh
+pascal	parser_incremental_clean_edit	skip:base_has_error
+pascal	parser_incremental_with_old_tree_option	skip:base_has_error
+pascal	parser_incremental_token_source	skip:base_has_error
+pascal	parser_incremental_edit_to_error	skip:base_has_error
+pascal	parser_incremental_edit_from_error	skip:base_has_error
+pascal	parser_included_ranges_parse	legacy:included_ranges
+pascal	parser_included_ranges_incremental	legacy:included_ranges
+pascal	lang_entry_parse	core:fresh
+pascal	lang_entry_parse_context	core:fresh
+pascal	highlighter_highlight	core:fresh
+pascal	highlighter_incremental	skip:base_has_error
+pem	parser_parse	core:fresh
+pem	parser_parse_strict	core:fresh
+pem	parser_parse_utf16	core:fresh
+pem	parser_parse_token_source	legacy:-
+pem	parser_parse_token_source_factory	legacy:-
+pem	parser_parse_forest_experimental	legacy:-
+pem	parser_parse_timeout_set	core:fresh
+pem	parser_parse_cancellation_flag_set	core:fresh
+pem	parser_parse_memory_budget_set	core:fresh
+pem	parser_parse_work_limits_set	core:fresh
+pem	parser_parse_logger_set	core:fresh
+pem	parser_parse_glr_trace_set	core:fresh
+pem	parser_parse_ambiguity_profile_set	core:fresh
+pem	parser_parse_progress_callback_set	core:fresh
+pem	parser_parse_cancelled_before_start	core:fresh
+pem	parser_incremental_clean_edit	core:incr
+pem	parser_incremental_with_old_tree_option	core:incr
+pem	parser_incremental_token_source	legacy:-
+pem	parser_incremental_edit_to_error	core:fresh<result_has_error
+pem	parser_incremental_edit_from_error	core:fresh<old_has_error
+pem	parser_included_ranges_parse	legacy:included_ranges
+pem	parser_included_ranges_incremental	legacy:included_ranges
+pem	lang_entry_parse	core:fresh
+pem	lang_entry_parse_context	core:fresh
+pem	highlighter_highlight	core:fresh
+pem	highlighter_incremental	core:incr
 perl	parser_parse	core:fresh
 perl	parser_parse_strict	core:fresh
 perl	parser_parse_utf16	core:fresh
@@ -2759,6 +2889,58 @@ prisma	lang_entry_parse	core:fresh
 prisma	lang_entry_parse_context	core:fresh
 prisma	highlighter_highlight	core:fresh
 prisma	highlighter_incremental	core:incr
+prolog	parser_parse	core:fresh
+prolog	parser_parse_strict	core:fresh
+prolog	parser_parse_utf16	core:fresh
+prolog	parser_parse_token_source	legacy:-
+prolog	parser_parse_token_source_factory	legacy:-
+prolog	parser_parse_forest_experimental	legacy:-
+prolog	parser_parse_timeout_set	core:fresh
+prolog	parser_parse_cancellation_flag_set	core:fresh
+prolog	parser_parse_memory_budget_set	core:fresh
+prolog	parser_parse_work_limits_set	core:fresh
+prolog	parser_parse_logger_set	core:fresh
+prolog	parser_parse_glr_trace_set	core:fresh
+prolog	parser_parse_ambiguity_profile_set	core:fresh
+prolog	parser_parse_progress_callback_set	core:fresh
+prolog	parser_parse_cancelled_before_start	core:fresh
+prolog	parser_incremental_clean_edit	core:incr
+prolog	parser_incremental_with_old_tree_option	core:incr
+prolog	parser_incremental_token_source	legacy:-
+prolog	parser_incremental_edit_to_error	core:incr
+prolog	parser_incremental_edit_from_error	core:incr
+prolog	parser_included_ranges_parse	legacy:included_ranges
+prolog	parser_included_ranges_incremental	legacy:included_ranges
+prolog	lang_entry_parse	core:fresh
+prolog	lang_entry_parse_context	core:fresh
+prolog	highlighter_highlight	core:fresh
+prolog	highlighter_incremental	core:incr
+promql	parser_parse	core:fresh
+promql	parser_parse_strict	core:fresh
+promql	parser_parse_utf16	core:fresh
+promql	parser_parse_token_source	legacy:-
+promql	parser_parse_token_source_factory	legacy:-
+promql	parser_parse_forest_experimental	legacy:-
+promql	parser_parse_timeout_set	core:fresh
+promql	parser_parse_cancellation_flag_set	core:fresh
+promql	parser_parse_memory_budget_set	core:fresh
+promql	parser_parse_work_limits_set	core:fresh
+promql	parser_parse_logger_set	core:fresh
+promql	parser_parse_glr_trace_set	core:fresh
+promql	parser_parse_ambiguity_profile_set	core:fresh
+promql	parser_parse_progress_callback_set	core:fresh
+promql	parser_parse_cancelled_before_start	core:fresh
+promql	parser_incremental_clean_edit	skip:base_has_error
+promql	parser_incremental_with_old_tree_option	skip:base_has_error
+promql	parser_incremental_token_source	skip:base_has_error
+promql	parser_incremental_edit_to_error	skip:base_has_error
+promql	parser_incremental_edit_from_error	skip:base_has_error
+promql	parser_included_ranges_parse	legacy:included_ranges
+promql	parser_included_ranges_incremental	legacy:included_ranges
+promql	lang_entry_parse	core:fresh
+promql	lang_entry_parse_context	core:fresh
+promql	highlighter_highlight	core:fresh
+promql	highlighter_incremental	skip:base_has_error
 proto	parser_parse	core:fresh
 proto	parser_parse_strict	core:fresh
 proto	parser_parse_utf16	core:fresh
@@ -2967,6 +3149,32 @@ regex	lang_entry_parse	core:fresh
 regex	lang_entry_parse_context	core:fresh
 regex	highlighter_highlight	core:fresh
 regex	highlighter_incremental	core:incr
+rego	parser_parse	core:fresh
+rego	parser_parse_strict	core:fresh
+rego	parser_parse_utf16	core:fresh
+rego	parser_parse_token_source	legacy:-
+rego	parser_parse_token_source_factory	legacy:-
+rego	parser_parse_forest_experimental	legacy:-
+rego	parser_parse_timeout_set	core:fresh
+rego	parser_parse_cancellation_flag_set	core:fresh
+rego	parser_parse_memory_budget_set	core:fresh
+rego	parser_parse_work_limits_set	core:fresh
+rego	parser_parse_logger_set	core:fresh
+rego	parser_parse_glr_trace_set	core:fresh
+rego	parser_parse_ambiguity_profile_set	core:fresh
+rego	parser_parse_progress_callback_set	core:fresh
+rego	parser_parse_cancelled_before_start	core:fresh
+rego	parser_incremental_clean_edit	skip:base_has_error
+rego	parser_incremental_with_old_tree_option	skip:base_has_error
+rego	parser_incremental_token_source	skip:base_has_error
+rego	parser_incremental_edit_to_error	skip:base_has_error
+rego	parser_incremental_edit_from_error	skip:base_has_error
+rego	parser_included_ranges_parse	legacy:included_ranges
+rego	parser_included_ranges_incremental	legacy:included_ranges
+rego	lang_entry_parse	core:fresh
+rego	lang_entry_parse_context	core:fresh
+rego	highlighter_highlight	core:fresh
+rego	highlighter_incremental	skip:base_has_error
 ruby	parser_parse	core:fresh
 ruby	parser_parse_strict	core:fresh
 ruby	parser_parse_utf16	core:fresh
