@@ -100,6 +100,11 @@ var blobReproducibilityCases = []blobReproducibilityCase{
 		blobPath: "../grammars/grammar_blobs/hurl.bin",
 		lrSplit:  false,
 	},
+	{
+		name:     "jq",
+		blobPath: "../grammars/grammar_blobs/jq.bin",
+		lrSplit:  false,
+	},
 }
 
 // TestGrammargenOwnedBlobsAreReproducible regenerates every grammargen-owned
@@ -230,6 +235,8 @@ func builtinGrammarByName(name string) (func() *Grammar, bool) {
 		return YAMLCoreGrammar, true
 	case "hurl":
 		return HurlGrammar, true
+	case "jq":
+		return JqGrammar, true
 	default:
 		return nil, false
 	}

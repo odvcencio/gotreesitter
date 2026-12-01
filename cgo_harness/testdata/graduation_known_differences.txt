@@ -12,12 +12,6 @@
 # dart step18 input=8032fcb61bf74b01e7df50bbb9ea709530946ce105a695264dc6d69c66c2ef76 C incremental=a2985ed9e231fb249bc409123e91c782e0da145fe5f4513a6460941d39baa584 C fresh=e58598e8f599093f0a8c3439acdfdbd4c3f3999ce6c7764b4d8bc9a4b4c0acfd
 c_incremental_vs_fresh	dart	a58e9eec2f520b8bfde15aec7a7064b25e5c8927fe9edcd87d6ec8562c554ec0	aff5dbac01ffd57320bc1ec5d7f935558ef824efee7466adeba86a136a6de019	owner 2026-11-21 (hypha://m31labs/gotreesitter decision.2026-11-21-graduation-sweep-owner-decisions)
 
-# jq: pinned C's incremental tree differs from its fresh tree on 1 step(s) of the graduation edit session; Go's
-# incremental tree equals C's fresh tree. Reproducer: the step's input below (sha256), parsed by C incrementally from the
-# previous step's tree and fresh; the two deep digests differ.
-# jq clean31:space+@4094 input=1efdb1f72ba06d695dbec383b15ff8e4d4acc5242ee7a6c33f8d87c6b29ef7d0 C incremental=482c6c6b095d9d97dd0680d20828074d02091d166b49c40ac1276d683fbcfc4c C fresh=860a2e783fe8cc33639a98cc3ba2604f0d711e37ead371493205d0922082c173
-c_incremental_vs_fresh	jq	da99dda1ffe813f439168944c6b8eae3658a06533b8e10e36115131313a755c3	c0371c706eeeb2bac8b7abf405be793c93286bcd74545dbbbee818dd03ed8070	owner 2026-11-21 (hypha://m31labs/gotreesitter decision.2026-11-21-graduation-sweep-owner-decisions)
-
 # powershell: pinned C's incremental tree differs from its fresh tree on 66 step(s) of the graduation edit session; Go's
 # incremental tree equals C's fresh tree. Reproducer: the step's input below (sha256), parsed by C incrementally from the
 # previous step's tree and fresh; the two deep digests differ.

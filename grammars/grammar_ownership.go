@@ -42,6 +42,7 @@ var grammarOwnershipManifest = map[string]GrammarOwnership{
 	"hurl":       {Tier: 2, MaintenanceClass: GrammarMaintenanceOwn, UpstreamRepo: "https://github.com/pfeiferj/tree-sitter-hurl", UpstreamCommit: "597efbd7ce9a814bb058f48eabd055b1d1e12145", UpstreamLicense: "Apache-2.0"},
 	"java":       {Tier: 1, MaintenanceClass: GrammarMaintenanceMirror},
 	"javascript": {Tier: 1, MaintenanceClass: GrammarMaintenanceMirror},
+	"jq":         {Tier: 2, MaintenanceClass: GrammarMaintenanceOwn, UpstreamRepo: "https://github.com/nverno/tree-sitter-jq", UpstreamCommit: "1e139eba1fd3a9c34a36f0f0f47ed8b73c9b4636", UpstreamLicense: "GPL-3.0"},
 	"json":       {Tier: 1, MaintenanceClass: GrammarMaintenanceMirror},
 	"kotlin":     {Tier: 1, MaintenanceClass: GrammarMaintenanceMirror},
 	"liquid":     {Tier: 2, MaintenanceClass: GrammarMaintenanceOwn, UpstreamRepo: "https://github.com/hankthetank27/tree-sitter-liquid", UpstreamCommit: "fa11c7ba45038b61e03a8a00ad667fb5f3d72088", UpstreamLicense: "MIT"},
