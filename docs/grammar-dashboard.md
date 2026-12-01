@@ -31,9 +31,9 @@ Verify freshness with `go run ./cmd/grammardashboard -check`, regenerate with
 | Mode `Scanner` | 105 | 56.5% |
 | Mode `Ranges` | 123 | 66.1% |
 | Mode `Forest` | 9 | 4.8% |
-| Mode `ErrReuse` | 142 | 76.3% |
-| Shortcut `default` | 39 | 21.0% |
-| Shortcut `ordinary` | 134 | 72.0% |
+| Mode `ErrReuse` | 143 | 76.9% |
+| Shortcut `default` | 38 | 20.4% |
+| Shortcut `ordinary` | 135 | 72.6% |
 | Shortcut `token-stable` | 13 | 7.0% |
 | Provider `table-v1` | 4 | 2.2% |
 
@@ -65,7 +65,7 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `bitbake` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | fresh | `45bcc65536ff` |
 | `blade` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | fresh | `e964986521f0` |
 | `brightscript` | tail | mirror | ccore | Fresh, Recover, Incr | ordinary | - | 20/6/0 | fresh | `910117595033` |
-| `c` | top-50 (#14) | T1 mirror | ccore | Fresh, Recover, Incr, Ranges | default | table-v1 | 25/1/0 | stale: EOFACC,SUPT | `db0123b46b06` |
+| `c` | top-50 (#14) | T1 mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | table-v1 | 25/1/0 | stale: EOFACC,SUPT | `db0123b46b06` |
 | `c_sharp` | top-50 (#6) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 22/4/0 | stale: EOFACC,SUPT | `198db0d7544a` |
 | `caddy` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, ErrReuse | ordinary | - | 15/5/6 | fresh | `2cd48245f473` |
 | `cairo` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, ErrReuse | ordinary | - | 15/5/6 | fresh | `ed91f16a90f6` |
