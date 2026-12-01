@@ -7,7 +7,7 @@ func init() {
 		Name:           "cobol",
 		Extensions:     []string{".cob", ".cbl", ".cpy"},
 		Language:       CobolLanguage,
-		GrammarSource:  GrammarSourceTS2GoBlob,
+		GrammarSource:  GrammarSourceGrammargenBlob,
 		HighlightQuery: "(program_name) @type\n",
 	})
 }

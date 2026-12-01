@@ -73,6 +73,11 @@ var builtinGrammars = map[string]func() *grammargen.Grammar{
 	"jq":                 grammargen.JqGrammar,
 	"fsharp":             grammargen.FsharpGrammar,
 	"fish":               grammargen.FishGrammar,
+	"cobol":              grammargen.CobolGrammar,
+	"earthfile":          grammargen.EarthfileGrammar,
+	"jsonnet":            grammargen.JsonnetGrammar,
+	"nickel":             grammargen.NickelGrammar,
+	"rst":                grammargen.RstGrammar,
 }
 
 type cliConfig struct {

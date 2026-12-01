@@ -31,6 +31,16 @@ type blobReproducibilityCase struct {
 
 var blobReproducibilityCases = []blobReproducibilityCase{
 	{
+		name:     "cobol",
+		blobPath: "../grammars/grammar_blobs/cobol.bin",
+		lrSplit:  false,
+	},
+	{
+		name:     "earthfile",
+		blobPath: "../grammars/grammar_blobs/earthfile.bin",
+		lrSplit:  false,
+	},
+	{
 		name:     "go",
 		blobPath: "../grammars/grammar_blobs/go.bin",
 		lrSplit:  false,
@@ -38,6 +48,16 @@ var blobReproducibilityCases = []blobReproducibilityCase{
 		// internal/tablebuild (Grammar.TableBuilder), which has no LR split
 		// option. TestGoCoreBlobEqualsPinnedTables compares the same build
 		// with the pinned parser.c.
+	},
+	{
+		name:     "jsonnet",
+		blobPath: "../grammars/grammar_blobs/jsonnet.bin",
+		lrSplit:  false,
+	},
+	{
+		name:     "nickel",
+		blobPath: "../grammars/grammar_blobs/nickel.bin",
+		lrSplit:  false,
 	},
 	{
 		// regex.bin imports tree-sitter-regex's own resolved grammar.json
@@ -60,6 +80,11 @@ var blobReproducibilityCases = []blobReproducibilityCase{
 		blobPath:     "../grammars/grammar_blobs/regex.bin",
 		jsonPath:     "testdata/regex_upstream_grammar.json",
 		tableBuilder: TableBuilderTreeSitter,
+	},
+	{
+		name:     "rst",
+		blobPath: "../grammars/grammar_blobs/rst.bin",
+		lrSplit:  false,
 	},
 	{
 		name:     "swift",
@@ -225,18 +250,30 @@ func buildReproducibilityGrammar(tc blobReproducibilityCase) (*Grammar, string, 
 // grammar table this package can construct directly, without importing
 // package main. Keep it in sync with the grammars this test covers, not
 // with cmd/grammargen's full list.
+var extraBuiltinGrammars = map[string]func() *Grammar{}
+
 func builtinGrammarByName(name string) (func() *Grammar, bool) {
 	switch name {
+	case "cobol":
+		return CobolGrammar, true
+	case "earthfile":
+		return EarthfileGrammar, true
 	case "go":
 		return GoCoreGrammar, true
 	case "heex":
 		return HeexGrammar, true
 	case "http":
 		return HttpGrammar, true
+	case "jsonnet":
+		return JsonnetGrammar, true
 	case "liquid":
 		return LiquidGrammar, true
+	case "nickel":
+		return NickelGrammar, true
 	case "robot":
 		return RobotGrammar, true
+	case "rst":
+		return RstGrammar, true
 	case "swift":
 		return SwiftGrammar, true
 	case "yaml":
@@ -252,6 +289,7 @@ func builtinGrammarByName(name string) (func() *Grammar, bool) {
 	case "fish":
 		return FishGrammar, true
 	default:
-		return nil, false
+		fn, ok := extraBuiltinGrammars[name]
+		return fn, ok
 	}
 }

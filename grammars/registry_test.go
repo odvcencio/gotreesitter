@@ -17,22 +17,31 @@ func isRegisteredLanguage(name string) bool {
 // GeneratedByGrammargen: that flag selects the runtime's handling of tables
 // that the legacy generator wrote.
 var tableBuilderBlobs = map[string]bool{
-	"fish":   true,
-	"fsharp": true,
-	"go":     true,
-	"heex":   true,
-	"http":   true,
-	"hurl":   true,
-	"jq":     true,
-	"liquid": true,
-	"regex":  true,
-	"robot":  true,
-	"swift":  true,
+	"cobol":       true,
+	"disassembly": true,
+	"earthfile":   true,
+	"fish":        true,
+	"fsharp":      true,
+	"go":          true,
+	"heex":        true,
+	"http":        true,
+	"hurl":        true,
+	"jq":          true,
+	"jsonnet":     true,
+	"liquid":      true,
+	"nickel":      true,
+	"regex":       true,
+	"robot":       true,
+	"rst":         true,
+	"swift":       true,
 }
 
 func TestGrammargenBlobProvenance(t *testing.T) {
-	for _, name := range []string{"fish", "fsharp", "go", "heex", "http", "hurl", "jq", "liquid", "regex", "robot", "swift"} {
+	for _, name := range []string{"cobol", "disassembly", "earthfile", "fish", "fsharp", "go", "heex", "http", "hurl", "jq", "jsonnet", "liquid", "nickel", "regex", "robot", "rst", "swift"} {
 		t.Run(name, func(t *testing.T) {
+			if !copyleftLanguageAllowed(name) {
+				t.Skipf("%q excluded by gotreesitter_no_copyleft", name)
+			}
 			entry := DetectLanguageByName(name)
 			if entry == nil {
 				t.Fatalf("DetectLanguageByName(%q) returned nil", name)

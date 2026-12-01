@@ -189,7 +189,7 @@ func registerBuiltinLanguages() {
 		Name:           "cobol",
 		Extensions:     []string{".cob", ".cbl", ".cpy"},
 		Language:       CobolLanguage,
-		GrammarSource:  GrammarSourceTS2GoBlob,
+		GrammarSource:  GrammarSourceGrammargenBlob,
 		HighlightQuery: "(program_name) @type\n",
 	})
 	Register(LangEntry{
@@ -321,7 +321,7 @@ func registerBuiltinLanguages() {
 		Name:           "disassembly",
 		Extensions:     []string{".dis", ".dump"},
 		Language:       DisassemblyLanguage,
-		GrammarSource:  GrammarSourceTS2GoBlob,
+		GrammarSource:  GrammarSourceGrammargenBlob,
 		HighlightQuery: "(byte) @constant\n\n[\n  (address)\n  (hexadecimal)\n  (integer)\n] @number\n\n(identifier) @variable\n\n(bad_instruction) @text.warning\n(code_location (identifier) @function.call)\n(comment) @comment\n(instruction) @function\n(memory_dump) @string\n\n[\"<\" \">\"] @punctuation.special\n[\"+\" \":\"] @punctuation.delimiter\n",
 	})
 	Register(LangEntry{
@@ -360,7 +360,7 @@ func registerBuiltinLanguages() {
 	Register(LangEntry{
 		Name:           "earthfile",
 		Language:       EarthfileLanguage,
-		GrammarSource:  GrammarSourceTS2GoBlob,
+		GrammarSource:  GrammarSourceGrammargenBlob,
 		HighlightQuery: "(string_array \",\" @punctuation.delimiter)\n(string_array [\"[\" \"]\"] @punctuation.bracket)\n\n[\n    \"ARG\"\n    \"AS LOCAL\"\n    \"BUILD\"\n    \"CACHE\"\n    \"CMD\"\n    \"COPY\"\n    \"DO\"\n    \"ENTRYPOINT\"\n    \"ENV\"\n    \"EXPOSE\"\n    \"FROM DOCKERFILE\"\n    \"FROM\"\n    \"FUNCTION\"\n    \"GIT CLONE\"\n    \"HOST\"\n    \"IMPORT\"\n    \"LABEL\"\n    \"LET\"\n    \"PROJECT\"\n    \"RUN\"\n    \"SAVE ARTIFACT\"\n    \"SAVE IMAGE\"\n    \"SET\"\n    \"USER\"\n    \"VERSION\"\n    \"VOLUME\"\n    \"WORKDIR\"\n] @keyword\n\n(for_command [\"FOR\" \"IN\" \"END\"] @keyword.control.repeat)\n\n(if_command [\"IF\" \"END\"] @keyword.control.conditional)\n(elif_block [\"ELSE IF\"] @keyword.control.conditional)\n(else_block [\"ELSE\"] @keyword.control.conditional)\n\n(import_command [\"IMPORT\" \"AS\"] @keyword.control.import)\n\n(try_command [\"TRY\" \"FINALLY\" \"END\"] @keyword.control.exception)\n\n(wait_command [\"WAIT\" \"END\"] @keyword.control)\n(with_docker_command [\"WITH DOCKER\" \"END\"] @keyword.control)\n\n[\n    (comment)\n    (line_continuation_comment)\n] @comment\n\n(line_continuation) @operator\n\n[\n    (target_ref)\n    (target_artifact)\n    (function_ref)\n] @function\n\n(target (identifier) @function)\n\n[\n    (double_quoted_string)\n    (single_quoted_string)\n] @string\n(unquoted_string) @string.special\n(escape_sequence) @constant.character.escape\n\n(variable) @variable\n(expansion [\"$\" \"{\" \"}\" \"(\" \")\"] @punctuation.special)\n(build_arg) @variable\n(options (_) @variable.parameter)\n\n\"=\" @operator\n",
 	})
 	Register(LangEntry{
@@ -747,7 +747,7 @@ func registerBuiltinLanguages() {
 		Name:           "jsonnet",
 		Extensions:     []string{".jsonnet", ".libsonnet"},
 		Language:       JsonnetLanguage,
-		GrammarSource:  GrammarSourceTS2GoBlob,
+		GrammarSource:  GrammarSourceGrammargenBlob,
 		HighlightQuery: "(id) @variable\n(comment) @comment\n\n; Literals\n(null) @constant.builtin\n(string) @string\n(number) @number\n[\n  (true)\n  (false)\n] @boolean\n\n; Keywords\n\"for\" @repeat\n\"in\" @keyword.operator\n\"function\" @keyword.function\n[\n  \"if\"\n  \"then\"\n  \"else\"\n] @conditional\n[\n  (local)\n  (tailstrict)\n  \"function\"\n  \"assert\"\n  \"error\"\n] @keyword\n\n[\n  (dollar)\n  (self)\n  (super)\n] @variable.builtin\n((id) @variable.builtin\n (#eq? @variable.builtin \"std\"))\n\n; Operators\n[\n  (multiplicative)\n  (additive)\n  (bitshift)\n  (comparison)\n  (equality)\n  (bitand)\n  (bitxor)\n  (bitor)\n  (and)\n  (or)\n  (unaryop)\n] @operator\n\n; Punctuation\n[\n  \"[\"\n  \"]\"\n  \"{\"\n  \"}\"\n  \"(\"\n  \")\"\n] @punctuation.bracket\n\n[\n  \".\"\n  \",\"\n  \";\"\n  \":\"\n] @punctuation.delimiter\n\n[\n  \"::\"\n  \":::\"\n] @punctuation.special\n\n(field\n  (fieldname) \"+\" @punctuation.special)\n\n; Imports\n[\n  (import)\n  (importstr)\n] @include\n\n; References\n\n; Make reference same color as parameter \n; (may incur performance issues on big files)\n; Depends on locals.scm\n((id) @parameter.reference\n (#is? @parameter.reference parameter))\n\n((id) @function.reference\n (#is? @function.reference function))\n\n((id) @var.reference\n (#is? @var.reference var))\n((id) @define\n (#is? @var.reference var))\n\n; References do not apply to static field IDs\n; Workaround for `(#is-not? local)` not supported\n(fieldname (id) @field)\n(fieldname (string\n             (string_start) @text.strong\n             (string_content) @field\n             (string_end) @text.strong\n           ))\n\n; But it does apply if ID in an expression\n(fieldname\n (\"[\"\n  (id) @parameter.reference\n  \"]\"\n  (#is? @parameter.reference parameter)))\n(fieldname\n (\"[\"\n  (id) @define\n  \"]\"\n  (#is? @var.reference var)))\n\n; Functions\n(field\n  function: (fieldname (id) @function))\n(field\n  function: (fieldname\n              (string\n                (string_start) @text.strong\n                (string_content) @function\n                (string_end) @text.strong\n              )))\n(param\n  identifier: (id) @parameter)\n\n(bind (id) @define)\n(bind function: (id) @function)\n\n; Function call\n(functioncall\n  (fieldaccess\n    last: (id) @function.call\n  )?\n  (fieldaccess_super\n    (id) @function.call\n  )?\n  (id)? @function.call\n  \"(\"\n  (args\n    (named_argument\n      (id) @parameter\n    )\n  )?\n  \")\"\n)\n\n; Emphasize implicit plus usage\n(implicit_plus\n  (_ \"}\"? @text.danger)\n  (object\n    \"{\" @text.danger\n  )\n)\n\n; ERROR\n(ERROR) @error\n",
 	})
 	Register(LangEntry{
@@ -897,7 +897,7 @@ func registerBuiltinLanguages() {
 		Name:           "nickel",
 		Extensions:     []string{".ncl"},
 		Language:       NickelLanguage,
-		GrammarSource:  GrammarSourceTS2GoBlob,
+		GrammarSource:  GrammarSourceGrammargenBlob,
 		HighlightQuery: "(comment) @comment @spell\n(annot_atom doc: (static_string) @spell)\n\n[\n  \"forall\"\n  \"in\"\n  \"let\"\n  \"default\"\n  \"doc\"\n  \"rec\"\n  \"optional\"\n  \"priority\"\n  \"force\"\n  \"not_exported\"\n] @keyword\n\n\"fun\" @keyword.function\n\n\"import\" @include\n\n[ \"if\" \"then\" \"else\" ] @keyword.conditional\n\"match\" @keyword.conditional\n\n(types) @type\n\"Array\" @type.builtin\n\n; BUILTIN Constants\n(bool) @boolean\n\"null\" @constant.builtin\n(enum_tag) @constant\n\n\n(num_literal) @number\n[\n (infix_op)\n \"|>\"\n \"=\"\n \"&\"\n \"==\"\n \"/\"\n \"!=\"\n \"<\"\n \">\"\n] @operator\n\n(type_atom) @type\n\n(chunk_literal_single) @string\n(chunk_literal_multi) @string\n\n(str_esc_char) @string.escape\n\n[\n \"{\" \"}\"\n \"(\" \")\"\n \"[|\" \"|]\"\n \"[\" \"]\"\n] @punctuation.bracket\n\n[\n \",\"\n \".\"\n \":\"\n \"|\"\n \"->\"\n \"+\"\n \"-\"\n \"*\"\n] @punctuation.delimiter\n\n(multstr_start) @punctuation.bracket\n(multstr_end) @punctuation.bracket\n(interpolation_start) @punctuation.special\n(interpolation_end) @punctuation.special\n\n\n(builtin) @function.builtin\n\n(fun_expr\n  (pattern_fun\n    (ident) @parameter\n  )\n)\n\n; application where the head terms is an identifier: function arg1 arg2 arg3\n(applicative t1:\n  (applicative . (record_operand (atom (ident))) @function)\n)\n\n; application where the head terms is a record field path: foo.bar.function arg1 arg2 arg3\n(applicative t1:\n  (applicative . (record_operand (record_operation_chain)) @function)\n)\n(str_chunks) @string\n\n(_\n  (interpolation_start)\n  (term) @string.special\n)\n\n(field_path_elem)  @property\n\n(infix_expr\n  op: (infix_b_op_6)\n  t2: (infix_expr (applicative . (record_operand (record_operation_chain) @function )))\n)\n",
 	})
 	Register(LangEntry{
@@ -1134,7 +1134,7 @@ func registerBuiltinLanguages() {
 		Name:           "rst",
 		Extensions:     []string{".rst"},
 		Language:       RstLanguage,
-		GrammarSource:  GrammarSourceTS2GoBlob,
+		GrammarSource:  GrammarSourceGrammargenBlob,
 		HighlightQuery: "(title) @markup.heading\n",
 	})
 	Register(LangEntry{

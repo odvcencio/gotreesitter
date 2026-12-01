@@ -32,7 +32,12 @@ func generateWithTableBuilder(g *Grammar, opts reportBuildOptions) (*GenerateRep
 	if err != nil {
 		return nil, fmt.Errorf("export grammar.json: %w", err)
 	}
-	lang, err := tablebuild.BuildLanguage(text, g.Name, tableBuilderABI)
+	var lang *gotreesitter.Language
+	if g.TableBuilderExactEOF {
+		lang, err = tablebuild.BuildLanguageExactEOF(text, g.Name, tableBuilderABI)
+	} else {
+		lang, err = tablebuild.BuildLanguage(text, g.Name, tableBuilderABI)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("tablebuild: %w", err)
 	}

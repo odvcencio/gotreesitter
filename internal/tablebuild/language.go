@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/lexexact"
 )
 
 // This file converts a Layout into a *gotreesitter.Language the way
@@ -28,6 +29,18 @@ import (
 // Language returns the parse tables of the layout as a Language. It fails
 // when a value does not fit the Language's field.
 func (l *Layout) Language(name string) (*gotreesitter.Language, error) {
+	return l.language(name, false)
+}
+
+// LanguageExactEOF returns the parse tables of the layout as a Language, with
+// each lex state's EOF edge set to C's actual end-of-input step (OnEOF,
+// matching cmd/ts2go after #1793, including ADVANCE_MAP(0, target) transitions
+// that fire at EOF when lookahead == 0 without an explicit "if (eof)" guard).
+func (l *Layout) LanguageExactEOF(name string) (*gotreesitter.Language, error) {
+	return l.language(name, true)
+}
+
+func (l *Layout) language(name string, exactEOF bool) (*gotreesitter.Language, error) {
 	lang := &gotreesitter.Language{
 		Name:               name,
 		LanguageVersion:    uint32(l.ABIVersion),
@@ -131,7 +144,7 @@ func (l *Layout) Language(name string) (*gotreesitter.Language, error) {
 	for i, p := range l.PrimaryStateIDs {
 		lang.PrimaryStateIDs[i] = gotreesitter.StateID(p)
 	}
-	if err := l.languageLex(lang); err != nil {
+	if err := l.languageLex(lang, exactEOF); err != nil {
 		return nil, err
 	}
 	return lang, nil
@@ -140,7 +153,7 @@ func (l *Layout) Language(name string) (*gotreesitter.Language, error) {
 // languageLex converts the lex modes, the lex functions, the reserved words
 // and the external scanner tables, each only when parser.c has it (cmd/ts2go
 // leaves the field empty otherwise).
-func (l *Layout) languageLex(lang *gotreesitter.Language) error {
+func (l *Layout) languageLex(lang *gotreesitter.Language, exactEOF bool) error {
 	if len(l.LexModes) > 0 {
 		lang.LexModes = make([]gotreesitter.LexMode, len(l.LexModes))
 		for i, m := range l.LexModes {
@@ -158,10 +171,10 @@ func (l *Layout) languageLex(lang *gotreesitter.Language) error {
 		}
 	}
 	var err error
-	if lang.LexStates, err = languageLexStates(l.MainLex); err != nil {
+	if lang.LexStates, err = languageLexStates(l.MainLex, exactEOF); err != nil {
 		return err
 	}
-	if lang.KeywordLexStates, err = languageLexStates(l.KeywordLex); err != nil {
+	if lang.KeywordLexStates, err = languageLexStates(l.KeywordLex, exactEOF); err != nil {
 		return err
 	}
 	if len(l.KeywordLex) > 0 {
@@ -190,13 +203,20 @@ func (l *Layout) languageLex(lang *gotreesitter.Language) error {
 }
 
 // languageLexStates converts the states of one lex function.
-func languageLexStates(states []LexState) ([]gotreesitter.LexState, error) {
+func languageLexStates(states []LexState, exactEOF bool) ([]gotreesitter.LexState, error) {
 	if len(states) == 0 {
 		return nil, nil
 	}
 	out := make([]gotreesitter.LexState, len(states))
 	for i, s := range states {
-		st := gotreesitter.LexState{Default: -1, EOF: int(s.EOFAction)}
+		eof := int(s.EOFAction)
+		if exactEOF {
+			eof = -1
+			if step, ok := lexexact.UnpackStep(s.OnEOF); ok {
+				eof = step.Target
+			}
+		}
+		st := gotreesitter.LexState{Default: -1, EOF: eof}
 		switch {
 		case s.Accept == 1:
 			st.AcceptEOF = true
