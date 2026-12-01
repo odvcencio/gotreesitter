@@ -784,6 +784,67 @@ func applyParityGrammarPatch(entry parityLockEntry, repoDir string) error {
 	return nil
 }
 
+const parityNPMCIMaxAttempts = 4
+
+var (
+	parityNPMCIRetryBaseDelay = 2 * time.Second
+	parityNPMCIRetrySleep     = time.Sleep
+	parityTransientHTTPCodeRe = regexp.MustCompile(`(?i)\b(?:status(?:\s+code)?|http(?:\s+status)?|response\s+code)[:\s]+(?:408|429|[56]\d\d)\b|\b(?:e408|e429|e[56]\d\d)\b`)
+)
+
+func isTransientParityNPMCIError(output string) bool {
+	if parityTransientHTTPCodeRe.MatchString(output) {
+		return true
+	}
+	lower := strings.ToLower(output)
+	for _, needle := range []string{
+		"download failed",
+		"econnreset",
+		"etimedout",
+		"eai_again",
+		"enotfound",
+		"epipe",
+		"econnrefused",
+		"ehostunreach",
+		"enetunreach",
+		"socket hang up",
+		"fetch failed",
+		"network timeout",
+		"premature close",
+		"unexpected end of file",
+		"unexpected eof",
+		"eintegrity",
+		"z_buf_error",
+	} {
+		if strings.Contains(lower, needle) {
+			return true
+		}
+	}
+	return false
+}
+
+func runParityNPMCIWithRetry(repoDir string) error {
+	delay := parityNPMCIRetryBaseDelay
+	for attempt := 1; attempt <= parityNPMCIMaxAttempts; attempt++ {
+		install := exec.Command("npm", "ci")
+		install.Dir = repoDir
+		out, err := install.CombinedOutput()
+		if err == nil {
+			return nil
+		}
+		trimmed := strings.TrimSpace(string(out))
+		if attempt == parityNPMCIMaxAttempts || !isTransientParityNPMCIError(trimmed) {
+			if attempt > 1 {
+				return fmt.Errorf("npm ci (after %d attempts): %v: %s", attempt, err, trimmed)
+			}
+			return fmt.Errorf("npm ci: %v: %s", err, trimmed)
+		}
+		parityNPMCIRetrySleep(delay)
+		delay *= 2
+	}
+	return nil
+}
+
 // regenerateParityGrammar must also compile against older root revisions: W5
 // uses the current oracle harness with both baseline and candidate modules.
 func regenerateParityGrammar(repoDir, subdir string, spec any) error {
@@ -791,10 +852,8 @@ func regenerateParityGrammar(repoDir, subdir string, spec any) error {
 		return generator.RegenerateForHarness(repoDir, subdir)
 	}
 	// Older baseline modules predate the shared generator and use npm ci.
-	install := exec.Command("npm", "ci")
-	install.Dir = repoDir
-	if out, err := install.CombinedOutput(); err != nil {
-		return fmt.Errorf("npm ci: %v: %s", err, strings.TrimSpace(string(out)))
+	if err := runParityNPMCIWithRetry(repoDir); err != nil {
+		return err
 	}
 	generator := filepath.Join(repoDir, "node_modules", ".bin", "tree-sitter")
 	generate := exec.Command(generator, "generate")
