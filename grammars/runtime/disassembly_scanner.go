@@ -17,9 +17,8 @@
 package grammarruntime
 
 import (
-	"unicode"
-
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 // External token indexes for the Disassembly grammar. This is the
@@ -83,6 +82,15 @@ var disasmExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(disasmExternalScannerSpec)
+	// Checked against the patched pinned C scanner (cgo_harness scandiff, 600,000 calls); no mode.
+	scanmode.RegisterScanner(DisassemblyExternalScanner{}, (*disasmState)(nil), false, func(v any) (any, []byte, bool) {
+		s := v.(DisassemblyExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(DisassemblyExternalScanner), right.(DisassemblyExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
 type disasmState struct {
@@ -123,13 +131,40 @@ func (s DisassemblyExternalScanner) symbolTable() *[disasmTokenCount]gotreesitte
 	return &s.symbols
 }
 
-func (DisassemblyExternalScanner) Create() any                           { return &disasmState{} }
-func (DisassemblyExternalScanner) Destroy(payload any)                   {}
-func (DisassemblyExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (DisassemblyExternalScanner) Create() any         { return &disasmState{} }
+func (DisassemblyExternalScanner) Destroy(payload any) {}
+
+// Serialize encodes per-instance expectedBytesCount and expectedBytesWidth
+// as 8 bytes little-endian when non-zero (replacing upstream C/src/scanner.c:29-30
+// process globals with thread-safe per-instance serialized state).
+func (DisassemblyExternalScanner) Serialize(payload any, buf []byte) int {
+	s := payload.(*disasmState)
+	if (s.expectedBytesCount == 0 && s.expectedBytesWidth == 0) || len(buf) < 8 {
+		return 0
+	}
+	c := s.expectedBytesCount
+	w := s.expectedBytesWidth
+	buf[0] = byte(c)
+	buf[1] = byte(c >> 8)
+	buf[2] = byte(c >> 16)
+	buf[3] = byte(c >> 24)
+	buf[4] = byte(w)
+	buf[5] = byte(w >> 8)
+	buf[6] = byte(w >> 16)
+	buf[7] = byte(w >> 24)
+	return 8
+}
+
+// Deserialize resets per-instance state and restores expectedBytesCount and
+// expectedBytesWidth from 8 bytes little-endian when present.
 func (DisassemblyExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*disasmState)
 	s.expectedBytesCount = 0
 	s.expectedBytesWidth = 0
+	if len(buf) >= 8 {
+		s.expectedBytesCount = uint32(buf[0]) | uint32(buf[1])<<8 | uint32(buf[2])<<16 | uint32(buf[3])<<24
+		s.expectedBytesWidth = uint32(buf[4]) | uint32(buf[5])<<8 | uint32(buf[6])<<16 | uint32(buf[7])<<24
+	}
 }
 
 func (sc DisassemblyExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
@@ -182,10 +217,10 @@ func disasmLookAheadForBytes(lexer *gotreesitter.ExternalLexer, charsPerByte uin
 	var currentCount, totalCount uint32
 
 	for {
-		if lexer.Lookahead() == '\n' || lexer.Lookahead() == 0 {
+		if lexer.Lookahead() == '\n' || lexer.EOF() {
 			break
 		}
-		if unicode.IsSpace(lexer.Lookahead()) {
+		if cIsSpace(lexer.Lookahead()) {
 			if !inWS {
 				if currentCount != charsPerByte {
 					break
@@ -218,7 +253,7 @@ func disasmScanMemoryDump(lexer *gotreesitter.ExternalLexer, possiblyInJump bool
 		prevChar = lexer.Lookahead()
 		lexer.Advance(false)
 
-		if lexer.Lookahead() == '\n' || lexer.Lookahead() == 0 {
+		if lexer.Lookahead() == '\n' || lexer.EOF() {
 			if possiblyInJump && prevChar == '>' {
 				lexer.MarkEnd()
 				lexer.SetResultSymbol(instructionSym)
@@ -294,7 +329,7 @@ func disasmScanInstruction(s *disasmState, lexer *gotreesitter.ExternalLexer, in
 			possiblyInJump = true
 		}
 
-		if lexer.Lookahead() == '\n' || lexer.Lookahead() == 0 {
+		if lexer.Lookahead() == '\n' || lexer.EOF() {
 			if (hasPeriod || !hasSpace) && timesIterated == s.expectedBytesCount {
 				s.expectedBytesWidth = 0
 				lexer.MarkEnd()
@@ -312,7 +347,7 @@ func disasmScanInstruction(s *disasmState, lexer *gotreesitter.ExternalLexer, in
 		}
 
 		if possiblyNeedExit {
-			if !disasmIsNumber(lexer.Lookahead()) || lexer.Lookahead() == 0 {
+			if !disasmIsNumber(lexer.Lookahead()) || lexer.EOF() {
 				s.expectedBytesCount = 0
 				s.expectedBytesWidth = 0
 				return hasText
@@ -334,7 +369,7 @@ func disasmScanInstruction(s *disasmState, lexer *gotreesitter.ExternalLexer, in
 			return hasText
 		}
 
-		isWS := unicode.IsSpace(lexer.Lookahead())
+		isWS := cIsSpace(lexer.Lookahead())
 
 		if isWS {
 			if hasText {
@@ -389,7 +424,7 @@ func disasmScanCodeIdent(lexer *gotreesitter.ExternalLexer, codeIdentSym gotrees
 	possiblyInNextNum := false
 
 	for {
-		if lexer.Lookahead() == '\n' || lexer.Lookahead() == 0 {
+		if lexer.Lookahead() == '\n' || lexer.EOF() {
 			lexer.SetResultSymbol(codeIdentSym)
 			return hasText
 		}
@@ -402,7 +437,7 @@ func disasmScanCodeIdent(lexer *gotreesitter.ExternalLexer, codeIdentSym gotrees
 			}
 		}
 
-		if isMaybeAtEnd && lexer.Lookahead() != '\n' && unicode.IsSpace(lexer.Lookahead()) {
+		if isMaybeAtEnd && lexer.Lookahead() != '\n' && cIsSpace(lexer.Lookahead()) {
 			lexer.SetResultSymbol(codeIdentSym)
 			return hasText
 		}

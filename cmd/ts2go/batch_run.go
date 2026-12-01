@@ -294,18 +294,23 @@ func loadHighlightQuery(repoDir string) (string, bool) {
 // not clobber these blobs or relabel their registry entries: they advertise
 // GrammarSourceGrammargenBlob in grammars/registry_builtin_gen.go.
 var grammargenOwnedBlobs = map[string]bool{
-	"go":    true,
-	"swift": true,
-	"yaml":  true,
-	"regex": true,
+	"cobol":       true,
+	"disassembly": true,
+	"earthfile":   true,
+	"go":          true,
+	"jsonnet":     true,
+	"nickel":      true,
+	"regex":       true,
+	"rst":         true,
+	"swift":       true,
+	"yaml":        true,
 }
 
 // grammargenOwnedBlobSkipMessage returns the batch-skip log line for a
 // grammargen-owned blob, with a regeneration hint accurate for how that
-// specific language is actually built. "go", "swift", and "yaml" are
-// grammargen builtin grammar names (see builtinGrammars in
-// cmd/grammargen/main.go) and regenerate via the emit subcommand below, none
-// of them with -lr-split (confirmed 2026-09-20 for all three by
+// specific language is actually built. The builtin grammargen grammars
+// (see builtinGrammars in cmd/grammargen/main.go) regenerate via the emit
+// subcommand below, none of them with -lr-split (confirmed by
 // grammargen/blob_reproducibility_test.go). "regex" is not a grammargen
 // builtin name. It imports a resolved tree-sitter grammar.json with
 // grammargen's -json flag. The builtin command would fail for regex.
@@ -313,7 +318,8 @@ var grammargenOwnedBlobs = map[string]bool{
 // grammargen/testdata/regex_upstream_grammar.json for the pinned import path
 // this blob must remain parity-checked against.
 func grammargenOwnedBlobSkipMessage(name string) string {
-	if name == "go" || name == "yaml" || name == "swift" {
+	switch name {
+	case "cobol", "disassembly", "earthfile", "go", "jsonnet", "nickel", "rst", "swift", "yaml":
 		return fmt.Sprintf("skipped %s (grammargen-owned blob; regenerate with: go run ./cmd/grammargen emit %s -bin grammars/grammar_blobs/%s.bin)",
 			name, name, safeFileBase(name))
 	}

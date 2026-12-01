@@ -31,6 +31,21 @@ func TestGradCleanCHandlesChunkBoundaries(t *testing.T) {
 			})
 		}
 	}
+	for _, tc := range []struct {
+		name  string
+		text  string
+		clean bool
+	}{
+		{name: "leading-padding-with-syntax", text: "   [1, 2]\n", clean: true},
+		{name: "whitespace-only-rejected", text: "      \n", clean: false},
+		{name: "leading-garbage-rejected", text: "@@@ [1, 2]\n", clean: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := gradCleanC(ctx, []byte(tc.text)); got != tc.clean {
+				t.Fatalf("gradCleanC(%q) = %t, want %t", tc.text, got, tc.clean)
+			}
+		})
+	}
 }
 
 func TestGradCleanSessionIncrementalAcceptAndReject(t *testing.T) {

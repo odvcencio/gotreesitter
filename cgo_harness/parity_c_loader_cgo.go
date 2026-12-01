@@ -524,6 +524,13 @@ func buildParityCRef(rootDir, cacheDir string, entry parityLockEntry) (*parityCR
 	if os.Getenv("GTS_W5_PRIVATE_ORACLE_PREPARE") != "" {
 		candidate = freshParserCandidate(repoDir, entry)
 	}
+	if localRepo && parityLocalRepoNeedsWritableStage(entry, repoDir) {
+		stagedDir := filepath.Join(rootDir, "repos", paritySafeName(entry.Name))
+		if err := grammarpatch.StageWritableCopy(repoDir, stagedDir); err != nil {
+			return nil, fmt.Errorf("%s: stage writable copy from %s: %w", entry.Name, repoDir, err)
+		}
+		repoDir = stagedDir
+	}
 	if err := applyParityGrammarPatch(entry, repoDir); err != nil {
 		return nil, fmt.Errorf("%s: apply grammar patch: %w", entry.Name, err)
 	}
@@ -761,6 +768,24 @@ func parityGrammarPatchIdentity(entry parityLockEntry) string {
 	}
 	sum := sha256.Sum256([]byte(hashes))
 	return hex.EncodeToString(sum[:])
+}
+
+func parityLocalRepoNeedsWritableStage(entry parityLockEntry, repoDir string) bool {
+	if _, hasPatch := grammarpatch.Lookup(entry.Name); hasPatch {
+		return true
+	}
+	if _, pinned := parityPinnedGenerators[entry.Name]; pinned {
+		return true
+	}
+	parserPath := filepath.Join(repoDir, entry.Subdir, "parser.c")
+	if _, err := os.Stat(parserPath); err != nil {
+		return true
+	}
+	if version, ok := readParserLanguageVersion(parserPath); ok &&
+		(version < parityMinLanguageVersion || version > parityMaxLanguageVersion) {
+		return true
+	}
+	return false
 }
 
 func applyParityGrammarPatch(entry parityLockEntry, repoDir string) error {

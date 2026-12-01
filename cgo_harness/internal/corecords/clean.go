@@ -13,11 +13,17 @@ static bool ccore_tree_clean(const TSTree *tree, uint32_t len) {
   if (!tree) return false;
   TSNode root = ts_tree_root_node(tree);
   if (ts_node_is_null(root) ||
-      ts_node_start_byte(root) != 0 ||
       ts_node_end_byte(root) != len ||
       ts_node_has_error(root) ||
       ts_node_is_error(root) ||
       ts_node_is_missing(root)) {
+    return false;
+  }
+  // Allow leading hidden extras (such as fixed-format COBOL columns 0-5
+  // skipped before the first token) while rejecting empty/whitespace-only
+  // parses on non-empty inputs.
+  if (len > 0 && ts_node_start_byte(root) > 0 &&
+      (ts_node_start_byte(root) >= ts_node_end_byte(root) || ts_node_child_count(root) == 0)) {
     return false;
   }
   TSTreeCursor cursor = ts_tree_cursor_new(root);

@@ -26,7 +26,7 @@ var highlightQueryFiles embed.FS
 // entry. Entries that already carry captured raw-query state are copies of
 // registered entries (see Register); their query stays as the caller set it.
 func applyHighlightQueryFile(entry *LangEntry) {
-	if entry.highlightRawCaptured || entry.GrammarSource != GrammarSourceTS2GoBlob {
+	if entry.highlightRawCaptured || (entry.GrammarSource != GrammarSourceTS2GoBlob && entry.GrammarSource != GrammarSourceGrammargenBlob) {
 		return
 	}
 	if data, err := highlightQueryFiles.ReadFile("highlight_queries/" + entry.Name + ".scm"); err == nil {

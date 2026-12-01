@@ -3,9 +3,8 @@
 package grammarruntime
 
 import (
-	"unicode"
-
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 // External token indexes for the nickel grammar. This is the external
@@ -75,6 +74,15 @@ var nickelExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(nickelExternalScannerSpec)
+	// Checked against the patched pinned C scanner (cgo_harness scandiff, 600,000 calls); no mode.
+	scanmode.RegisterScanner(NickelExternalScanner{}, (*nickelState)(nil), false, func(v any) (any, []byte, bool) {
+		s := v.(NickelExternalScanner)
+		s.externalToToken = append([]int(nil), s.externalToToken...)
+		return s, scannerKey(s.symbols[:], s.externalToToken), true
+	}, func(left, right any) bool {
+		a, b := left.(NickelExternalScanner), right.(NickelExternalScanner)
+		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
+	})
 }
 
 // nickelState tracks the percent count stack for nested strings.
@@ -118,14 +126,18 @@ func (s NickelExternalScanner) symbolTable() *[nickelTokenCount]gotreesitter.Sym
 func (NickelExternalScanner) Create() any         { return &nickelState{} }
 func (NickelExternalScanner) Destroy(payload any) {}
 
+// Serialize encodes expectedPercentCount as [len, elem0, ...] (C/src/scanner.c:73-93).
 func (NickelExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*nickelState)
-	if len(s.expectedPercentCount)+1 > len(buf) {
+	if len(s.expectedPercentCount) >= len(buf) {
 		return 0
 	}
 	l := len(s.expectedPercentCount)
 	if l > 255 {
 		l = 255
+	}
+	if l+1 > len(buf) {
+		return 0
 	}
 	n := 0
 	buf[n] = byte(l)
@@ -137,6 +149,8 @@ func (NickelExternalScanner) Serialize(payload any, buf []byte) int {
 	return n
 }
 
+// Deserialize restores expectedPercentCount safely without asserting on malformed
+// buffers (C/src/scanner.c:95-107).
 func (NickelExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*nickelState)
 	s.expectedPercentCount = s.expectedPercentCount[:0]
@@ -149,11 +163,24 @@ func (NickelExternalScanner) Deserialize(payload any, buf []byte) {
 }
 
 func (sc NickelExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+	if len(sc.externalToToken) > 0 {
+		var semanticValid [nickelTokenCount]bool
+		for externalIdx, valid := range validSymbols {
+			if !valid || externalIdx >= len(sc.externalToToken) {
+				continue
+			}
+			tokenIdx := sc.externalToToken[externalIdx]
+			if tokenIdx >= 0 && tokenIdx < nickelTokenCount {
+				semanticValid[tokenIdx] = true
+			}
+		}
+		validSymbols = semanticValid[:]
+	}
 	syms := sc.symbolTable()
 
 	s := payload.(*nickelState)
 
-	// Error recovery guard
+	// Error recovery guard (C/src/scanner.c:331-335).
 	if nickelValid(validSymbols, nickelTokMultstrStart) && nickelValid(validSymbols, nickelTokMultstrEnd) &&
 		nickelValid(validSymbols, nickelTokStrStart) && nickelValid(validSymbols, nickelTokStrEnd) &&
 		nickelValid(validSymbols, nickelTokInterpStart) && nickelValid(validSymbols, nickelTokInterpEnd) &&
@@ -161,8 +188,8 @@ func (sc NickelExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLe
 		return false
 	}
 
-	// Skip whitespace
-	for unicode.IsSpace(lexer.Lookahead()) {
+	// Skip whitespace (C/src/scanner.c:338, iswspace in the C locale).
+	for cIsSpace(lexer.Lookahead()) {
 		lexer.Advance(true)
 	}
 
@@ -330,7 +357,7 @@ func nickelScanUntilSstrStartEnd(lexer *gotreesitter.ExternalLexer, mScanned boo
 	if mScanned {
 		state = stMiddle
 	}
-	for lexer.Lookahead() != 0 {
+	for !lexer.EOF() {
 		ch := lexer.Lookahead()
 		switch state {
 		case stStart:

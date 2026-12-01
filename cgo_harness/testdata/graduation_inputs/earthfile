@@ -1,0 +1,21 @@
+VERSION 0.8
+FROM alpine:3.19
+WORKDIR /work
+
+@@repeat
+build-alpha:
+    ARG TAG="alpha-0001"
+    ENV MODE="release"
+    COPY src/alpha.txt /work/alpha.txt
+    RUN echo "building $TAG in $MODE"
+
+build-bravo:
+    ARG TAG="bravo-0002"
+    ENV MODE="staging"
+    COPY src/bravo.txt /work/bravo.txt
+    RUN echo "building $TAG in $MODE"
+
+@@end
+all:
+    BUILD +build-alpha
+    BUILD +build-bravo

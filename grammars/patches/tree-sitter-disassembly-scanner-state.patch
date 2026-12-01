@@ -1,0 +1,269 @@
+diff --git a/src/scanner.c b/src/scanner.c
+index 7f1bad0..62e5156 100644
+--- a/src/scanner.c
++++ b/src/scanner.c
+@@ -16,6 +16,7 @@
+ 
+ #include "tree_sitter/parser.h"
+ 
++#include <stdlib.h>
+ #include <wctype.h>
+ 
+ enum TokenType {
+@@ -26,8 +27,10 @@ enum TokenType {
+ };
+ 
+ 
+-static unsigned int EXPECTED_BYTES_COUNT = 0;
+-static unsigned int EXPECTED_BYTES_WIDTH = 0;
++typedef struct {
++    uint32_t expected_bytes_count;
++    uint32_t expected_bytes_width;
++} Scanner;
+ 
+ 
+ /// \brief A description of a memory dump, including statistics and correctness.
+@@ -48,7 +51,7 @@ struct MemoryDumpResult
+ /// \param character Any letter to check.
+ /// \return If `character` is a hexadecimal, return `true`.
+ ///
+-static bool is_hexadecimal_character(char character) {
++static bool is_hexadecimal_character(int32_t character) {
+     switch (character) {
+         case '0':
+         case '1':
+@@ -84,7 +87,7 @@ static bool is_hexadecimal_character(char character) {
+ /// \param character Any letter to check.
+ /// \return If `character` is a number, return `true`.
+ ///
+-static bool is_number_character(char character) {
++static bool is_number_character(int32_t character) {
+     switch (character) {
+         case '0':
+         case '1':
+@@ -221,7 +224,7 @@ static unsigned int look_ahead_for_bytes(TSLexer *lexer, unsigned int characters
+ /// \param lexer The current position in a parse.
+ /// \return If an Assembly instruction was found, return `true`.
+ ///
+-static bool scan_assembly_instruction(TSLexer *lexer) {
++static bool scan_assembly_instruction(Scanner *scanner, TSLexer *lexer) {
+     bool has_text = false;
+     bool has_space = false;  // (We don't count any leading space. Just space after the first non-whitespace)
+     bool has_period = false;
+@@ -272,15 +275,15 @@ static bool scan_assembly_instruction(TSLexer *lexer) {
+                 lexer->mark_end(lexer);
+                 lexer->result_symbol = ASSEMBLY_INSTRUCTION;
+ 
+-                EXPECTED_BYTES_COUNT = 0;
+-                EXPECTED_BYTES_WIDTH = 0;
++                scanner->expected_bytes_count = 0;
++                scanner->expected_bytes_width = 0;
+ 
+                 return false;
+             }
+ 
+-            bool matches = (times_iterated + result.times_iterated + 1) == EXPECTED_BYTES_COUNT;
+-            EXPECTED_BYTES_COUNT = 0;
+-            EXPECTED_BYTES_WIDTH = 0;
++            bool matches = (times_iterated + result.times_iterated + 1) == scanner->expected_bytes_count;
++            scanner->expected_bytes_count = 0;
++            scanner->expected_bytes_width = 0;
+ 
+             if (matches)
+             {
+@@ -319,15 +322,15 @@ static bool scan_assembly_instruction(TSLexer *lexer) {
+ 
+                 if (!result.is_valid)
+                 {
+-                    EXPECTED_BYTES_COUNT = 0;
+-                    EXPECTED_BYTES_WIDTH = 0;
++                    scanner->expected_bytes_count = 0;
++                    scanner->expected_bytes_width = 0;
+ 
+                     return false;
+                 }
+ 
+-                bool matches = (times_iterated + result.times_iterated + 1) == EXPECTED_BYTES_COUNT;
+-                EXPECTED_BYTES_COUNT = 0;
+-                EXPECTED_BYTES_WIDTH = 0;
++                bool matches = (times_iterated + result.times_iterated + 1) == scanner->expected_bytes_count;
++                scanner->expected_bytes_count = 0;
++                scanner->expected_bytes_width = 0;
+ 
+                 return matches;
+             }
+@@ -344,9 +347,9 @@ static bool scan_assembly_instruction(TSLexer *lexer) {
+         }
+ 
+         if (lexer->lookahead == '\n' || lexer->eof(lexer)) {
+-            if ((has_period || !has_space) && times_iterated == EXPECTED_BYTES_COUNT)
++            if ((has_period || !has_space) && times_iterated == scanner->expected_bytes_count)
+             {
+-                EXPECTED_BYTES_WIDTH = 0;
++                scanner->expected_bytes_width = 0;
+ 
+                 // Important: We're guessing here. It's a good guess but it
+                 // might be the source of parsing bugs later
+@@ -357,8 +360,8 @@ static bool scan_assembly_instruction(TSLexer *lexer) {
+                 return true;
+             }
+ 
+-            EXPECTED_BYTES_COUNT = 0;
+-            EXPECTED_BYTES_WIDTH = 0;
++            scanner->expected_bytes_count = 0;
++            scanner->expected_bytes_width = 0;
+ 
+             if (possibly_need_to_exit)
+             {
+@@ -389,8 +392,8 @@ static bool scan_assembly_instruction(TSLexer *lexer) {
+                 // `lexer->mark_end(lexer);` was already written in a previous
+                 // iteration.
+ 
+-                EXPECTED_BYTES_COUNT = 0;
+-                EXPECTED_BYTES_WIDTH = 0;
++                scanner->expected_bytes_count = 0;
++                scanner->expected_bytes_width = 0;
+ 
+                 return has_text;
+             }
+@@ -422,8 +425,8 @@ static bool scan_assembly_instruction(TSLexer *lexer) {
+             //
+             lexer->mark_end(lexer);
+             lexer->result_symbol = ASSEMBLY_INSTRUCTION;
+-            EXPECTED_BYTES_COUNT = 0;
+-            EXPECTED_BYTES_WIDTH = 0;
++            scanner->expected_bytes_count = 0;
++            scanner->expected_bytes_width = 0;
+ 
+             return has_text;
+         }
+@@ -438,13 +441,13 @@ static bool scan_assembly_instruction(TSLexer *lexer) {
+                 has_space = true;
+             }
+ 
+-            if (is_maybe_a_byte && EXPECTED_BYTES_WIDTH == 0)
++            if (is_maybe_a_byte && scanner->expected_bytes_width == 0)
+             {
+                 // A hexadecimal `(machine_code_byte) (byte))` was found but
+                 // `EXPECTED_BYTES_WIDTH` is uninitialized. Initialize
+                 // `EXPECTED_BYTES_WIDTH` so it can be used later.
+                 //
+-                EXPECTED_BYTES_WIDTH = times_iterated;
++                scanner->expected_bytes_width = times_iterated;
+             }
+         }
+ 
+@@ -453,7 +456,7 @@ static bool scan_assembly_instruction(TSLexer *lexer) {
+                 // Check if we've encountered a reserved `(bad)` instruction.
+                 if ((offset_counter + 1) == size) {
+                     // We found "(bad)", which is not a valid assembly instruction
+-                    EXPECTED_BYTES_COUNT = 0;
++                    scanner->expected_bytes_count = 0;
+ 
+                     return false;
+                 }
+@@ -497,13 +500,13 @@ static bool scan_assembly_instruction(TSLexer *lexer) {
+ 
+             has_text = true;
+         }
+-        else if (is_maybe_a_byte && (EXPECTED_BYTES_WIDTH != 0 && hexadecimal_count == EXPECTED_BYTES_WIDTH))
++        else if (is_maybe_a_byte && (scanner->expected_bytes_width != 0 && hexadecimal_count == scanner->expected_bytes_width))
+         {
+             // We've found a hexadecimal byte.
+             skip(lexer);
+             unsigned int found = look_ahead_for_bytes(lexer, hexadecimal_count) + 1;
+ 
+-            if (found > EXPECTED_BYTES_COUNT)
++            if (found > scanner->expected_bytes_count)
+             {
+                 // *** Special state-related logic here.
+                 //
+@@ -518,7 +521,7 @@ static bool scan_assembly_instruction(TSLexer *lexer) {
+                 //
+                 // It's a bit complicated but is an invaluable piece of data to track.
+                 //
+-                EXPECTED_BYTES_COUNT = found;
++                scanner->expected_bytes_count = found;
+             }
+ 
+             // We found at least one byte so we aren't in an Assembly
+@@ -661,7 +664,7 @@ static void scan_memory_dump(
+ )
+ {
+     unsigned int times_iterated = 0;
+-    char previous_character = '\0';
++    int32_t previous_character = 0;
+ 
+     while (true) {
+         previous_character = lexer->lookahead;
+@@ -705,17 +708,37 @@ static void scan_memory_dump(
+ }
+ 
+ 
+-void *tree_sitter_disassembly_external_scanner_create() { return NULL; }
++void *tree_sitter_disassembly_external_scanner_create() {
++    return calloc(1, sizeof(Scanner));
++}
+ 
+-void tree_sitter_disassembly_external_scanner_deserialize(void *payload, const char *buffer, unsigned length) {}
++void tree_sitter_disassembly_external_scanner_deserialize(void *payload, const char *buffer, unsigned length) {
++    Scanner *scanner = (Scanner *)payload;
++    scanner->expected_bytes_count = 0;
++    scanner->expected_bytes_width = 0;
++    if (buffer != NULL && length >= 8) {
++        scanner->expected_bytes_count =
++            ((uint32_t)(uint8_t)buffer[0]) |
++            ((uint32_t)(uint8_t)buffer[1] << 8) |
++            ((uint32_t)(uint8_t)buffer[2] << 16) |
++            ((uint32_t)(uint8_t)buffer[3] << 24);
++        scanner->expected_bytes_width =
++            ((uint32_t)(uint8_t)buffer[4]) |
++            ((uint32_t)(uint8_t)buffer[5] << 8) |
++            ((uint32_t)(uint8_t)buffer[6] << 16) |
++            ((uint32_t)(uint8_t)buffer[7] << 24);
++    }
++}
+ 
+-void tree_sitter_disassembly_external_scanner_destroy(void *payload) {}
++void tree_sitter_disassembly_external_scanner_destroy(void *payload) {
++    free(payload);
++}
+ 
+ /// \brief Tree-sitter's parsing entry point. Parse the disassembly, with `lexer`.
+ bool tree_sitter_disassembly_external_scanner_scan(void *payload, TSLexer *lexer, const bool *valid_symbols) {
++    Scanner *scanner = (Scanner *)payload;
+     if (valid_symbols[ERROR_SENTINEL]) {
+         return false;
+-        // return scan_assembly_instruction(lexer);
+     }
+ 
+     if (valid_symbols[CODE_IDENTIFIER]) {
+@@ -723,10 +746,26 @@ bool tree_sitter_disassembly_external_scanner_scan(void *payload, TSLexer *lexer
+     }
+ 
+     if (valid_symbols[ASSEMBLY_INSTRUCTION]) {
+-        return scan_assembly_instruction(lexer);
++        return scan_assembly_instruction(scanner, lexer);
+     }
+ 
+     return false;
+ }
+ 
+-unsigned tree_sitter_disassembly_external_scanner_serialize(void *payload, char *buffer) { return 0; }
++unsigned tree_sitter_disassembly_external_scanner_serialize(void *payload, char *buffer) {
++    Scanner *scanner = (Scanner *)payload;
++    if (scanner->expected_bytes_count == 0 && scanner->expected_bytes_width == 0) {
++        return 0;
++    }
++    uint32_t c = scanner->expected_bytes_count;
++    uint32_t w = scanner->expected_bytes_width;
++    buffer[0] = (char)(c & 0xff);
++    buffer[1] = (char)((c >> 8) & 0xff);
++    buffer[2] = (char)((c >> 16) & 0xff);
++    buffer[3] = (char)((c >> 24) & 0xff);
++    buffer[4] = (char)(w & 0xff);
++    buffer[5] = (char)((w >> 8) & 0xff);
++    buffer[6] = (char)((w >> 16) & 0xff);
++    buffer[7] = (char)((w >> 24) & 0xff);
++    return 8;
++}

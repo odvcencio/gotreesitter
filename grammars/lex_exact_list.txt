@@ -25,7 +25,6 @@ chatito
 circom
 clojure
 cmake
-cobol
 comment
 commonlisp
 corn
@@ -43,13 +42,11 @@ desktop
 devicetree
 dhall
 diff
-disassembly
 djot
 dockerfile
 dot
 doxygen
 dtd
-earthfile
 ebnf
 editorconfig
 eds
@@ -98,7 +95,6 @@ jinja2
 jsdoc
 json
 json5
-jsonnet
 julia
 just
 kconfig
@@ -118,7 +114,6 @@ meson
 mojo
 move
 nginx
-nickel
 nim
 ninja
 nix
@@ -148,7 +143,6 @@ rego
 requirements
 rescript
 ron
-rst
 ruby
 rust
 scala

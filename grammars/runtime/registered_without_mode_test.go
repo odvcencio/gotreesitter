@@ -82,6 +82,11 @@ func TestScannersRegisteredWithoutAModeBindThroughTheCore(t *testing.T) {
 		{"uxntal", UxntalExternalScanner{}},
 		{"wolfram", WolframExternalScanner{}},
 		{"pug", PugExternalScanner{}},
+		{"cobol", CobolExternalScanner{}},
+		{"earthfile", EarthfileExternalScanner{}},
+		{"jsonnet", JsonnetExternalScanner{}},
+		{"nickel", NickelExternalScanner{}},
+		{"rst", RstExternalScanner{}},
 	}, extraRegisteredWithoutModeCases...) {
 		t.Run(c.lang, func(t *testing.T) {
 			checkRegisteredScanner(t, c.lang, c.scanner, false, nil)

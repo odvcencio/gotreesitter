@@ -1,0 +1,83 @@
+diff --git a/src/scanner.c b/src/scanner.c
+index 721af51..f015f4f 100644
+--- a/src/scanner.c
++++ b/src/scanner.c
+@@ -71,7 +71,7 @@ static inline bool eof(TSLexer *lexer) { return lexer->eof(lexer); }
+ static inline int32_t lookahead(TSLexer *lexer) { return lexer->lookahead; }
+ 
+ static unsigned serialize(Scanner *scanner, char *buffer) {
+-    uint8_t size = 0;
++    unsigned size = 0;
+ 
+     if (scanner->expected_percent_count.len >= TREE_SITTER_SERIALIZATION_BUFFER_SIZE) {
+         return 0;
+@@ -85,23 +85,19 @@ static unsigned serialize(Scanner *scanner, char *buffer) {
+     }
+ 
+     buffer[size++] = (char)len;
+-    for (uint8_t i = 0; i < len; i++) {
++    for (unsigned i = 0; i < len; i++) {
+         buffer[size++] = (char)scanner->expected_percent_count.data[i];
+     }
+ 
+     return size;
+ }
+ 
+-static void deserialize(Scanner *scanner, const char *buffer, uint8_t length) {
+-    // We have a constant size state, so this case should never happen. In
+-    // case it does, we initialize a fresh state.
++static void deserialize(Scanner *scanner, const char *buffer, unsigned length) {
+     VEC_CLEAR(scanner->expected_percent_count);
+-    if (length > 0) {
+-        uint8_t vec_length = buffer[0];
+-
+-        assert(vec_length + 1 == length);
+-        for (uint8_t i = 1; i < length; i++) {
+-            VEC_PUSH(scanner->expected_percent_count, buffer[i]);
++    if (buffer != NULL && length > 0) {
++        unsigned vec_length = (uint8_t)buffer[0];
++        for (unsigned i = 1; i <= vec_length && i < length; i++) {
++            VEC_PUSH(scanner->expected_percent_count, (uint8_t)buffer[i]);
+         }
+     }
+ }
+@@ -217,6 +213,9 @@ static bool scan_multstr_start(Scanner *scanner, TSLexer *lexer) {
+ static bool scan_multstr_end(Scanner *scanner, TSLexer *lexer) {
+     lexer->result_symbol = MULTSTR_END;
+ 
++    if (scanner->expected_percent_count.len == 0) {
++        return false;
++    }
+     uint8_t count = VEC_BACK(scanner->expected_percent_count);
+ 
+     // Consume all %-signs
+@@ -252,7 +251,9 @@ static bool scan_str_end(Scanner *scanner, TSLexer *lexer) {
+ 
+     advance(lexer);
+ 
+-    VEC_POP(scanner->expected_percent_count);
++    if (scanner->expected_percent_count.len > 0) {
++        VEC_POP(scanner->expected_percent_count);
++    }
+ 
+     return true;
+ }
+@@ -260,6 +261,9 @@ static bool scan_str_end(Scanner *scanner, TSLexer *lexer) {
+ static bool scan_interpolation_start(Scanner *scanner, TSLexer *lexer) {
+     lexer->result_symbol = INTERPOLATION_START;
+ 
++    if (scanner->expected_percent_count.len == 0) {
++        return false;
++    }
+     bool brace = false;
+     uint8_t count = VEC_BACK(scanner->expected_percent_count);
+ 
+@@ -411,7 +415,7 @@ unsigned tree_sitter_nickel_external_scanner_serialize(void *payload, char *buff
+  */
+ void tree_sitter_nickel_external_scanner_deserialize(void *payload, const char *buffer, unsigned length) {
+     Scanner *scanner = (Scanner *)(payload);
+-    deserialize(scanner, buffer, (uint8_t)length);
++    deserialize(scanner, buffer, length);
+ }
+ 
+ void tree_sitter_nickel_external_scanner_destroy(void *payload) {

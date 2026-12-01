@@ -1,0 +1,60 @@
+diff --git a/src/tree_sitter_rst/scanner.c b/src/tree_sitter_rst/scanner.c
+index eff5b6f..78f8e5d 100644
+--- a/src/tree_sitter_rst/scanner.c
++++ b/src/tree_sitter_rst/scanner.c
+@@ -83,22 +83,44 @@ static int rst_scanner_back(const RSTScanner* scanner)
+ 
+ static unsigned rst_scanner_serialize(RSTScanner* scanner, char* buffer)
+ {
+-  unsigned i = scanner->length;
+-  if (i > TREE_SITTER_SERIALIZATION_BUFFER_SIZE) {
+-    i = TREE_SITTER_SERIALIZATION_BUFFER_SIZE;
+-  }
+-  memcpy(buffer, scanner->indent_stack, i);
+-  return i;
++  unsigned count = scanner->length;
++  if (count > RST_SCANNER_STACK_MAX_CAPACITY) {
++    count = RST_SCANNER_STACK_MAX_CAPACITY;
++  }
++  unsigned max_entries = TREE_SITTER_SERIALIZATION_BUFFER_SIZE / 4;
++  if (count > max_entries) {
++    count = max_entries;
++  }
++  unsigned size = 0;
++  for (unsigned i = 0; i < count; i++) {
++    uint32_t v = (uint32_t)(int32_t)scanner->indent_stack[i];
++    buffer[size++] = (char)(v & 0xff);
++    buffer[size++] = (char)((v >> 8) & 0xff);
++    buffer[size++] = (char)((v >> 16) & 0xff);
++    buffer[size++] = (char)((v >> 24) & 0xff);
++  }
++  return size;
+ }
+ 
+ static void rst_scanner_deserialize(RSTScanner* scanner, const char* buffer, unsigned length)
+ {
+-  if (buffer != NULL && length > 0) {
+-    memcpy((void*)buffer, scanner->indent_stack, length);
+-    scanner->length = length;
+-  } else {
+-    scanner->length = 0;
++  scanner->length = 0;
++  if (buffer == NULL || length < 4) {
++    return;
++  }
++  unsigned count = length / 4;
++  if (count > RST_SCANNER_STACK_MAX_CAPACITY) {
++    count = RST_SCANNER_STACK_MAX_CAPACITY;
++  }
++  for (unsigned i = 0; i < count; i++) {
++    unsigned off = i * 4;
++    uint32_t v = ((uint32_t)(uint8_t)buffer[off])
++      | ((uint32_t)(uint8_t)buffer[off + 1] << 8)
++      | ((uint32_t)(uint8_t)buffer[off + 2] << 16)
++      | ((uint32_t)(uint8_t)buffer[off + 3] << 24);
++    scanner->indent_stack[i] = (int)(int32_t)v;
+   }
++  scanner->length = count;
+ }
+ 
+ static bool rst_scanner_scan(RSTScanner* scanner)

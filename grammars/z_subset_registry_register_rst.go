@@ -7,7 +7,7 @@ func init() {
 		Name:           "rst",
 		Extensions:     []string{".rst"},
 		Language:       RstLanguage,
-		GrammarSource:  GrammarSourceTS2GoBlob,
+		GrammarSource:  GrammarSourceGrammargenBlob,
 		HighlightQuery: "(title) @markup.heading\n",
 	})
 }

@@ -1,0 +1,38 @@
+let defaults = {
+  retries = 3,
+  timeout_ms = 5000,
+  enabled = true,
+} in
+{
+@@repeat
+  cluster_alpha = {
+    node_01 = { host = "alpha-01.internal.example", port = 8081, retries = defaults.retries, enabled = defaults.enabled },
+    node_02 = { host = "alpha-02.internal.example", port = 8082, retries = defaults.retries, enabled = defaults.enabled },
+    node_03 = { host = "alpha-03.internal.example", port = 8083, retries = defaults.retries, enabled = defaults.enabled },
+    node_04 = { host = "alpha-04.internal.example", port = 8084, retries = defaults.retries, enabled = defaults.enabled },
+    node_05 = { host = "alpha-05.internal.example", port = 8085, retries = defaults.retries, enabled = defaults.enabled },
+    node_06 = { host = "alpha-06.internal.example", port = 8086, retries = defaults.retries, enabled = defaults.enabled },
+    node_07 = { host = "alpha-07.internal.example", port = 8087, retries = defaults.retries, enabled = defaults.enabled },
+    node_08 = { host = "alpha-08.internal.example", port = 8088, retries = defaults.retries, enabled = defaults.enabled },
+    node_09 = { host = "alpha-09.internal.example", port = 8089, retries = defaults.retries, enabled = defaults.enabled },
+    node_10 = { host = "alpha-10.internal.example", port = 8090, retries = defaults.retries, enabled = defaults.enabled },
+    node_11 = { host = "alpha-11.internal.example", port = 8091, retries = defaults.retries, enabled = defaults.enabled },
+    node_12 = { host = "alpha-12.internal.example", port = 8092, retries = defaults.retries, enabled = defaults.enabled },
+  },
+  cluster_bravo = {
+    node_01 = { host = "bravo-01.internal.example", port = 9081, retries = 5, timeout = defaults.timeout_ms },
+    node_02 = { host = "bravo-02.internal.example", port = 9082, retries = 5, timeout = defaults.timeout_ms },
+    node_03 = { host = "bravo-03.internal.example", port = 9083, retries = 5, timeout = defaults.timeout_ms },
+    node_04 = { host = "bravo-04.internal.example", port = 9084, retries = 5, timeout = defaults.timeout_ms },
+    node_05 = { host = "bravo-05.internal.example", port = 9085, retries = 5, timeout = defaults.timeout_ms },
+    node_06 = { host = "bravo-06.internal.example", port = 9086, retries = 5, timeout = defaults.timeout_ms },
+    node_07 = { host = "bravo-07.internal.example", port = 9087, retries = 5, timeout = defaults.timeout_ms },
+    node_08 = { host = "bravo-08.internal.example", port = 9088, retries = 5, timeout = defaults.timeout_ms },
+    node_09 = { host = "bravo-09.internal.example", port = 9089, retries = 5, timeout = defaults.timeout_ms },
+    node_10 = { host = "bravo-10.internal.example", port = 9090, retries = 5, timeout = defaults.timeout_ms },
+    node_11 = { host = "bravo-11.internal.example", port = 9091, retries = 5, timeout = defaults.timeout_ms },
+    node_12 = { host = "bravo-12.internal.example", port = 9092, retries = 5, timeout = defaults.timeout_ms },
+  },
+@@end
+  complete = true,
+}
