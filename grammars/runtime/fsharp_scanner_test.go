@@ -5,6 +5,7 @@ package grammarruntime
 import (
 	"reflect"
 	"testing"
+	"time"
 	_ "unsafe"
 
 	"github.com/odvcencio/gotreesitter"
@@ -182,6 +183,41 @@ func TestFsharpScannerSerializeClampsCounts(t *testing.T) {
 		if restored.indents[i] != uint16(i-1) || restored.parenIndents[i] != ((i-1)%3 == 0) {
 			t.Fatalf("indent %d = %d paren %v, want %d paren %v", i, restored.indents[i], restored.parenIndents[i], i-1, (i-1)%3 == 0)
 		}
+	}
+}
+
+// TestFsharpScannerEmptyAndNoFinalNewline checks that scanning empty input and
+// input without a trailing newline terminates promptly across key valid masks.
+func TestFsharpScannerEmptyAndNoFinalNewline(t *testing.T) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		sc := FsharpExternalScanner{}
+		cases := []struct {
+			name string
+			src  string
+		}{
+			{"empty", ""},
+			{"no-final-newline", "let x = 1"},
+			{"indented-no-final-newline", "let f x =\n    x + 1"},
+			{"triple-quote-no-final-newline", `"""abc`},
+			{"block-comment-no-final-newline", `(* abc`},
+		}
+		for _, tc := range cases {
+			for _, maskTok := range []int{fsTokNewline, fsTokIndent, fsTokDedent, fsTokTripleQuoteContent, fsTokBlockCommentContent} {
+				state := sc.Create().(*fsState)
+				valid := make([]bool, fsTokenCount)
+				valid[maskTok] = true
+				lexer := newFsharpExternalLexer([]byte(tc.src), 0, 0, 0)
+				_ = sc.Scan(state, lexer, valid)
+				sc.Destroy(state)
+			}
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("fsharp scanner timed out on empty or no-final-newline input")
 	}
 }
 
