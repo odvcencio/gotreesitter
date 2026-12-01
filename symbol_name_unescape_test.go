@@ -22,6 +22,7 @@ func TestUnescapePunctuationSymbolName(t *testing.T) {
 		{`(\?<`, `(?<`, "regex"},
 		{`\?=`, `?=`, "make/vhdl"},
 		{`==\?`, `==?`, "verilog"},
+		{`:\?>`, `:?>`, "fsharp"},
 		// literal `\?` token text: generator escapes it to `\\?`, and the
 		// inverse must restore exactly one backslash (C displays `\?`).
 		{`\\?`, `\?`, "textproto"},
@@ -57,33 +58,34 @@ func TestCoreQueryUnescapesPunctuationSymbolNames(t *testing.T) {
 	lang := &Language{
 		Name:            "test_qmark_core_query",
 		LanguageVersion: 14,
-		SymbolCount:     4,
-		TokenCount:      3,
+		SymbolCount:     5,
+		TokenCount:      4,
 		StateCount:      2,
 		LargeStateCount: 2,
-		SymbolNames:     []string{"end", `\?`, "comment", "root"},
+		SymbolNames:     []string{"end", `\?`, `:\?>`, "comment", "root"},
 		SymbolMetadata: []SymbolMetadata{
 			{Visible: false, Named: true},
+			{Visible: true, Named: false},
 			{Visible: true, Named: false},
 			{Visible: true, Named: true},
 			{Visible: true, Named: true},
 		},
 		ParseTable: [][]uint16{
-			{0, 0, 0, 0},
-			{0, 0, 0, 0},
+			{0, 0, 0, 0, 0},
+			{0, 0, 0, 0, 0},
 		},
 		ParseActions: []ParseActionEntry{{}},
 		LexModes:     []LexMode{{}, {}},
 		LexStates:    []LexState{{Default: -1, EOF: -1}},
 	}
-	q, err := NewQuery(`"?" @q`+"\n"+`(root (comment)+ @doc)`, lang)
+	q, err := NewQuery(`"?" @q ":?>" @cast`+"\n"+`(root (comment)+ @doc)`, lang)
 	if err != nil {
 		t.Fatalf("NewQuery failed: %v", err)
 	}
 	if _, ok := q.ensureCoreQuery(lang); !ok {
-		t.Fatalf("ensureCoreQuery declined query referencing unescaped ? token")
+		t.Fatalf("ensureCoreQuery declined query referencing unescaped ?/:?> tokens")
 	}
-	if lang.SymbolNames[1] != `\?` {
-		t.Fatalf("lang.SymbolNames[1] was mutated to %q, want %q", lang.SymbolNames[1], `\?`)
+	if lang.SymbolNames[1] != `\?` || lang.SymbolNames[2] != `:\?>` {
+		t.Fatalf("lang.SymbolNames was mutated to [%q, %q], want [%q, %q]", lang.SymbolNames[1], lang.SymbolNames[2], `\?`, `:\?>`)
 	}
 }
