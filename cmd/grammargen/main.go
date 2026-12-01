@@ -78,21 +78,27 @@ var builtinGrammars = map[string]func() *grammargen.Grammar{
 	"jsonnet":            grammargen.JsonnetGrammar,
 	"nickel":             grammargen.NickelGrammar,
 	"rst":                grammargen.RstGrammar,
+	"dot":                grammargen.DotGrammar,
+	"gn":                 grammargen.GnGrammar,
+	"properties":         grammargen.PropertiesGrammar,
+	"requirements":       grammargen.RequirementsGrammar,
+	"squirrel":           grammargen.SquirrelGrammar,
+	"uxntal":             grammargen.UxntalGrammar,
 }
 
 type cliConfig struct {
-	binOut      string
-	cOut        string
-	goOut       string
-	jsInput     string
-	jsCLIInput  string
-	jsonInput   string
-	grammarFile string
-	pkgName     string
-	funcName    string
-	highlight   bool
-	validate    bool
-	report      bool
+	binOut       string
+	cOut         string
+	goOut        string
+	jsInput      string
+	jsCLIInput   string
+	jsonInput    string
+	grammarFile  string
+	pkgName      string
+	funcName     string
+	highlight    bool
+	validate     bool
+	report       bool
 	list         bool
 	lrSplit      bool
 	tableBuilder string

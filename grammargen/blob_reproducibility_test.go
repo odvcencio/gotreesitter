@@ -140,6 +140,36 @@ var blobReproducibilityCases = []blobReproducibilityCase{
 		blobPath: "../grammars/grammar_blobs/fish.bin",
 		lrSplit:  false,
 	},
+	{
+		name:     "dot",
+		blobPath: "../grammars/grammar_blobs/dot.bin",
+		lrSplit:  false,
+	},
+	{
+		name:     "gn",
+		blobPath: "../grammars/grammar_blobs/gn.bin",
+		lrSplit:  false,
+	},
+	{
+		name:     "properties",
+		blobPath: "../grammars/grammar_blobs/properties.bin",
+		lrSplit:  false,
+	},
+	{
+		name:     "requirements",
+		blobPath: "../grammars/grammar_blobs/requirements.bin",
+		lrSplit:  false,
+	},
+	{
+		name:     "squirrel",
+		blobPath: "../grammars/grammar_blobs/squirrel.bin",
+		lrSplit:  false,
+	},
+	{
+		name:     "uxntal",
+		blobPath: "../grammars/grammar_blobs/uxntal.bin",
+		lrSplit:  false,
+	},
 }
 
 // TestGrammargenOwnedBlobsAreReproducible regenerates every grammargen-owned
@@ -288,6 +318,18 @@ func builtinGrammarByName(name string) (func() *Grammar, bool) {
 		return FsharpGrammar, true
 	case "fish":
 		return FishGrammar, true
+	case "dot":
+		return DotGrammar, true
+	case "gn":
+		return GnGrammar, true
+	case "properties":
+		return PropertiesGrammar, true
+	case "requirements":
+		return RequirementsGrammar, true
+	case "squirrel":
+		return SquirrelGrammar, true
+	case "uxntal":
+		return UxntalGrammar, true
 	default:
 		fn, ok := extraBuiltinGrammars[name]
 		return fn, ok

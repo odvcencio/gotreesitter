@@ -44,7 +44,6 @@ dhall
 diff
 djot
 dockerfile
-dot
 doxygen
 dtd
 ebnf
@@ -74,7 +73,6 @@ gitcommit
 gitignore
 gleam
 glsl
-gn
 godot_resource
 gomod
 graphql
@@ -130,7 +128,6 @@ powershell
 prisma
 prolog
 promql
-properties
 proto
 pug
 puppet
@@ -140,7 +137,6 @@ ql
 r
 racket
 rego
-requirements
 rescript
 ron
 ruby
@@ -152,7 +148,6 @@ smithy
 solidity
 sparql
 sql
-squirrel
 ssh_config
 starlark
 svelte
@@ -171,7 +166,6 @@ turtle
 twig
 typescript
 typst
-uxntal
 v
 verilog
 vhdl

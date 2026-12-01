@@ -17,27 +17,33 @@ func isRegisteredLanguage(name string) bool {
 // GeneratedByGrammargen: that flag selects the runtime's handling of tables
 // that the legacy generator wrote.
 var tableBuilderBlobs = map[string]bool{
-	"cobol":       true,
-	"disassembly": true,
-	"earthfile":   true,
-	"fish":        true,
-	"fsharp":      true,
-	"go":          true,
-	"heex":        true,
-	"http":        true,
-	"hurl":        true,
-	"jq":          true,
-	"jsonnet":     true,
-	"liquid":      true,
-	"nickel":      true,
-	"regex":       true,
-	"robot":       true,
-	"rst":         true,
-	"swift":       true,
+	"cobol":        true,
+	"disassembly":  true,
+	"dot":          true,
+	"earthfile":    true,
+	"fish":         true,
+	"fsharp":       true,
+	"gn":           true,
+	"go":           true,
+	"heex":         true,
+	"http":         true,
+	"hurl":         true,
+	"jq":           true,
+	"jsonnet":      true,
+	"liquid":       true,
+	"nickel":       true,
+	"properties":   true,
+	"regex":        true,
+	"requirements": true,
+	"robot":        true,
+	"rst":          true,
+	"squirrel":     true,
+	"swift":        true,
+	"uxntal":       true,
 }
 
 func TestGrammargenBlobProvenance(t *testing.T) {
-	for _, name := range []string{"cobol", "disassembly", "earthfile", "fish", "fsharp", "go", "heex", "http", "hurl", "jq", "jsonnet", "liquid", "nickel", "regex", "robot", "rst", "swift"} {
+	for _, name := range []string{"cobol", "disassembly", "dot", "earthfile", "fish", "fsharp", "gn", "go", "heex", "http", "hurl", "jq", "jsonnet", "liquid", "nickel", "properties", "regex", "requirements", "robot", "rst", "squirrel", "swift", "uxntal"} {
 		t.Run(name, func(t *testing.T) {
 			if !copyleftLanguageAllowed(name) {
 				t.Skipf("%q excluded by gotreesitter_no_copyleft", name)

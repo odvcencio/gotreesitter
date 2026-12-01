@@ -21,7 +21,7 @@ func TestTierOneGrammarOwnershipManifest(t *testing.T) {
 }
 
 func TestOwnedGrammarRegistrySource(t *testing.T) {
-	for _, name := range []string{"go", "yaml", "swift", "regex", "heex", "http", "liquid", "robot", "fish", "fsharp", "hurl", "jq", "cobol", "disassembly", "earthfile", "jsonnet", "nickel", "rst"} {
+	for _, name := range []string{"go", "yaml", "swift", "regex", "heex", "http", "liquid", "robot", "fish", "fsharp", "hurl", "jq", "cobol", "disassembly", "earthfile", "jsonnet", "nickel", "rst", "dot", "gn", "properties", "requirements", "squirrel", "uxntal"} {
 		t.Run(name, func(t *testing.T) {
 			if !copyleftLanguageAllowed(name) {
 				t.Skipf("%q excluded by gotreesitter_no_copyleft", name)

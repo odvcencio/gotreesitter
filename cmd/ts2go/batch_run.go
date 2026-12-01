@@ -294,16 +294,22 @@ func loadHighlightQuery(repoDir string) (string, bool) {
 // not clobber these blobs or relabel their registry entries: they advertise
 // GrammarSourceGrammargenBlob in grammars/registry_builtin_gen.go.
 var grammargenOwnedBlobs = map[string]bool{
-	"cobol":       true,
-	"disassembly": true,
-	"earthfile":   true,
-	"go":          true,
-	"jsonnet":     true,
-	"nickel":      true,
-	"regex":       true,
-	"rst":         true,
-	"swift":       true,
-	"yaml":        true,
+	"cobol":        true,
+	"disassembly":  true,
+	"dot":          true,
+	"earthfile":    true,
+	"gn":           true,
+	"go":           true,
+	"jsonnet":      true,
+	"nickel":       true,
+	"properties":   true,
+	"regex":        true,
+	"requirements": true,
+	"rst":          true,
+	"squirrel":     true,
+	"swift":        true,
+	"uxntal":       true,
+	"yaml":         true,
 }
 
 // grammargenOwnedBlobSkipMessage returns the batch-skip log line for a
@@ -319,7 +325,7 @@ var grammargenOwnedBlobs = map[string]bool{
 // this blob must remain parity-checked against.
 func grammargenOwnedBlobSkipMessage(name string) string {
 	switch name {
-	case "cobol", "disassembly", "earthfile", "go", "jsonnet", "nickel", "rst", "swift", "yaml":
+	case "cobol", "disassembly", "dot", "earthfile", "gn", "go", "jsonnet", "nickel", "properties", "requirements", "rst", "squirrel", "swift", "uxntal", "yaml":
 		return fmt.Sprintf("skipped %s (grammargen-owned blob; regenerate with: go run ./cmd/grammargen emit %s -bin grammars/grammar_blobs/%s.bin)",
 			name, name, safeFileBase(name))
 	}
