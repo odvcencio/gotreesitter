@@ -141,7 +141,6 @@ func CcoreTestDrainPool(l *Language) {
 	for st.streamPool.Get() != nil {
 	}
 	ccore.DropPooledPages()
-	drainArenaPools()
 }
 
 // CcoreTestEmptyPool empties the language's pool of core parsers for every P
@@ -168,20 +167,7 @@ func CcoreTestPooledRecords(l *Language) int {
 	return 0
 }
 
-type ccoreFakeView struct {
-	kids    map[ccore.Handle][]ccore.Handle
-	visible map[ccore.Handle]bool
-	extra   map[ccore.Handle]bool
-	prod    map[ccore.Handle]uint16
-}
-
-func (f *ccoreFakeView) Children(h ccore.Handle) []ccore.Handle { return f.kids[h] }
-func (f *ccoreFakeView) Extra(h ccore.Handle) bool              { return f.extra[h] }
-func (f *ccoreFakeView) Visible(h ccore.Handle) bool            { return f.visible[h] }
-func (f *ccoreFakeView) ChildCount(h ccore.Handle) uint32       { return uint32(len(f.kids[h])) }
-func (f *ccoreFakeView) ProductionID(h ccore.Handle) uint16     { return f.prod[h] }
-
-func CcoreTestFromCore(t *Tree) bool { return t.ccoreStateOf() != nil }
+func CcoreTestFromCore(t *Tree) bool { return t.ccoreOwnerOf() != nil }
 
 func CcoreTestFullParse(p *Parser, source []byte) (*Tree, bool) {
 	t, ok, _ := p.ccoreFullParseProviderErr(source, "")
@@ -199,20 +185,6 @@ func CcoreTestLimits(p *Parser, sourceLen int) (budget, ceiling int64, hooked bo
 func CcoreTestAccountProbe(f func(base, alloc, arenaCharged, arenaHeld int64)) func() {
 	ccoreTestAccountHook.Store(&f)
 	return func() { ccoreTestAccountHook.Store(nil) }
-}
-
-func CcoreTestHiddenInvisibleFieldShape() (got ccore.Handle, found bool) {
-	view := &ccoreFakeView{
-		kids:    map[ccore.Handle][]ccore.Handle{1: {2, 3}, 2: {4}},
-		visible: map[ccore.Handle]bool{3: true},
-		prod:    map[ccore.Handle]uint16{1: 1},
-	}
-	conv := &ccoreConvTables{
-		fieldSlices:  [][2]uint16{{0, 0}, {0, 2}},
-		fieldEntries: []FieldMapEntry{{FieldID: 1, ChildIndex: 0}, {FieldID: 1, ChildIndex: 1}},
-	}
-	c := &ccoreConv{fs: view, conv: conv}
-	return c.cFieldChild(1, 1, 0)
 }
 
 func CcoreTestParserLease(f func(id uintptr, before bool)) func() {
@@ -235,31 +207,14 @@ func CcoreTestStopAfter(steps int, panicking bool) func() {
 }
 
 func CcoreTestCoreTree(t *Tree) *ccore.Tree {
-	if st := t.ccoreStateOf(); st != nil {
+	if st := t.ccoreOwnerOf(); st != nil {
 		return st.ct
 	}
 	return nil
 }
 
-func CcoreTestFieldOccurrence() (path []int32, ok bool) {
-	view := &ccoreFakeView{
-		kids:    map[ccore.Handle][]ccore.Handle{1: {2, 10}, 10: {2}},
-		visible: map[ccore.Handle]bool{2: true},
-		prod:    map[ccore.Handle]uint16{1: 1},
-	}
-	conv := &ccoreConvTables{
-		fieldSlices:  [][2]uint16{{0, 0}, {0, 1}},
-		fieldEntries: []FieldMapEntry{{FieldID: 1, ChildIndex: 1}},
-	}
-	c := &ccoreConv{fs: view, conv: conv}
-	if _, ok := c.cFieldChild(1, 1, 0); !ok {
-		return nil, false
-	}
-	return c.publicPath(1, c.cpath)
-}
-
 func CcoreTestFieldLookupVsReaders(t *Tree, lang *Language) (nodes, lookups int, diffs []string) {
-	st := t.ccoreStateOf()
+	st := t.ccoreOwnerOf()
 	if st == nil || st.ct == nil {
 		return 0, 0, []string{"no core tree"}
 	}
@@ -337,8 +292,8 @@ func CcoreTestPollProbe(f func(total int64, sample bool, converting bool)) func(
 }
 
 func CcoreTestPanicInConversion(n int) func() {
-	h := func(count int) {
-		if count >= n {
+	h := func(_ int) {
+		if n > 0 {
 			panic("ccore test: conversion")
 		}
 	}
@@ -371,7 +326,7 @@ func CcoreTestIncr() (map[string]int64, int64) {
 // CcoreTestLink describes the link of a public tree to its core tree: whether it
 // has one, how many edits reached it, and whether an edit did not.
 func CcoreTestLink(t *Tree) (has bool, edits int, broken bool) {
-	if st := t.ccoreStateOf(); st != nil {
+	if st := t.ccoreOwnerOf(); st != nil {
 		return st.ct != nil, st.edits, st.broken
 	}
 	return false, 0, false
@@ -380,17 +335,26 @@ func CcoreTestLink(t *Tree) (has bool, edits int, broken bool) {
 // CcoreTestReuse is the core's reuse count of the parse that built the tree
 // (nodes reused, their bytes) and whether that parse was incremental.
 func CcoreTestReuse(t *Tree) (nodes int, bytes uint64, incremental bool) {
-	if st := t.ccoreStateOf(); st != nil {
+	if st := t.ccoreOwnerOf(); st != nil {
 		return st.reusedNodes, st.reusedBytes, st.incremental
 	}
 	return 0, 0, false
 }
 
 // CcoreTestBreakLink makes the public tree look like one whose edits did not reach the core tree.
-func CcoreTestBreakLink(t *Tree) { t.ccoreStateOf().edits-- }
+func CcoreTestBreakLink(t *Tree) { t.ccoreOwnerOf().edits-- }
 
 // CcoreTestStripCore removes the core tree from a public tree (a tree from the present engine).
-func CcoreTestStripCore(t *Tree) { t.ccoreStateOf().releaseCore() }
+func CcoreTestStripCore(t *Tree) { t.ccoreOwnerOf().releaseCore() }
+
+// CcoreTestOwnerOverlayActive reports whether t currently serves edits through
+// a public edit overlay (e.g. after a refused or unrepresentable Tree.Edit).
+func CcoreTestOwnerOverlayActive(t *Tree) bool {
+	if o := t.ccoreOwnerOf(); o != nil {
+		return o.hasEditOverlay()
+	}
+	return false
+}
 
 // CcoreTestEditsDescribe is ccoreEditsDescribe.
 func CcoreTestEditsDescribe(oldSrc, newSrc []byte, edits []InputEdit) bool {
@@ -433,31 +397,29 @@ func CcoreTestSeamLink(t *Tree) *ccore.Tree { return t.ccoreLink() }
 // (the budget of the request that built the tree) and returns the page bytes the tree's
 // core store holds now.
 func CcoreTestEditBudget(t *Tree, budget int64) (pageBytes int) {
-	st := t.ccoreStateOf()
+	st := t.ccoreOwnerOf()
 	st.budget = budget
 	return st.ct.PageBytes()
 }
 
-func CcoreTestViewsOn(on bool, shortcutOff ...bool) func() {
-	prev := ccoreViewsOn.Swap(on)
+func CcoreTestViewsOn(_ bool, shortcutOff ...bool) func() {
 	if len(shortcutOff) == 0 {
-		return func() { ccoreViewsOn.Store(prev) }
+		return func() {}
 	}
 	prevShortcut := ccoreTestShortcutOff.Swap(shortcutOff[0])
-	return func() { ccoreViewsOn.Store(prev); ccoreTestShortcutOff.Store(prevShortcut) }
+	return func() { ccoreTestShortcutOff.Store(prevShortcut) }
 }
 func CcoreTestViewCounters() (int64, int64, map[string]int64) { return ccoreViewCounters() }
-func CcoreTestViewsEnabled() bool                             { return ccoreViewsOn.Load() }
-func CcoreTestMaterializeViaBacking(t *Tree)                  { materializeNodeViews(t.root) }
+func CcoreTestViewsEnabled() bool                             { return true }
 func CcoreTestViewHeaders(t *Tree) (int64, bool) {
 	if t == nil {
 		return 0, false
 	}
-	v := ccoreViewsOf(t.root)
-	if v == nil {
+	o := t.ccoreOwnerOf()
+	if o == nil || !o.isLiveCore() {
 		return 0, false
 	}
-	return v.made.Load(), true
+	return o.made.Load(), true
 }
 
 // HighlighterTestTree runs h's highlight query on a tree that is already parsed
@@ -467,65 +429,170 @@ func HighlighterTestTree(h *Highlighter, tree *Tree) []HighlightRange {
 	return h.highlightTree(tree, tree.Source())
 }
 
-// CcoreTestSparseOff makes Tree.Edit on a view tree with views below the root
-// convert the tree (the path before the sparse rebind) until the returned
-// function runs.
+// CcoreTestSparseOff makes Tree.Edit on a tree with exposed nodes below the root
+// fall back to the public edit overlay until the returned function runs.
 func CcoreTestSparseOff() func() {
 	prev := ccoreTestSparseOff.Swap(true)
 	return func() { ccoreTestSparseOff.Store(prev) }
 }
 
-// CcoreTestViewTable reports what the view table of t holds: the views in small
-// slots, in large lists and in the map of repeated slots, and its pages.
+// CcoreTestViewTable reports what the occurrence table of t holds: nodes in small
+// slots and nodes in large child lists.
 func CcoreTestViewTable(t *Tree) (small, large, repeated, pages int) {
-	v := ccoreViewsOf(t.root)
-	if v == nil {
+	o := t.ccoreOwnerOf()
+	if o == nil || !o.isLiveCore() {
 		return 0, 0, 0, 0
 	}
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	if top := v.top.Load(); top != nil {
-		for i := range top.pages {
-			page := top.pages[i].Load()
-			if page == nil {
-				continue
-			}
-			pages++
-			for j := range page {
-				if page[j].Load() != nil {
-					small++
-				}
-			}
+	o.mu.RLock()
+	defer o.mu.RUnlock()
+	for _, n := range o.occ {
+		if ccore.LargeSlot(n.value.List) {
+			large++
+		} else {
+			small++
 		}
 	}
-	return small, len(v.large), len(v.duplicates), pages
+	return small, large, 0, 0
 }
 
+// CcoreTestEager builds an independent synthetic snapshot of t directly from its
+// core tree via ccore.NodeReader (iteratively, with zero eager converter dependency).
 func CcoreTestEager(t *Tree) *Tree {
-	st := t.ccoreStateOf()
-	if st == nil || st.ct == nil || st.ct.Released() {
+	o := t.ccoreOwnerOf()
+	if o == nil || !o.isLiveCore() {
 		return nil
 	}
-	ct := st.ct.Copy()
+	ct := o.ct.Copy()
 	if ct == nil {
 		return nil
 	}
-	ccoreTablesMu.Lock()
-	binding := ccoreLanguageTablesForLocked(t.language)
-	ccoreTablesMu.Unlock()
-	var end ccoreConvEnd
-	eager, _ := ccoreConvertTree(ct, t.source, t.language, [32]byte{}, binding, &ccore.Ledger{}, &end)
-	if eager == nil {
-		ct.Release()
+	defer ct.Release()
+	rd := ccore.NewNodeReader(ct.Reader(), o.rd.T)
+	rootVal := rd.RootNode(ct.Root())
+	if rootVal.Null() {
+		return nil
 	}
-	return eager
-}
-func CcoreTestMaterialize(t *Tree) bool {
-	if t == nil || ccoreViewsOf(t.root) == nil {
-		return false
+	makeNode := func(v ccore.Node, isRoot bool) *Node {
+		end := rd.End(v)
+		sb, eb := v.Start.Bytes(), end.Bytes()
+		sp := Point{Row: v.Start.Row(), Column: v.Start.Col()}
+		ep := Point{Row: end.Row(), Column: end.Col()}
+		if o.offset != nil {
+			sb = o.offset.applyByte(sb)
+			eb = o.offset.applyByte(eb)
+			sp = o.offset.applyPoint(sp)
+			ep = o.offset.applyPoint(ep)
+		}
+		preGoto := rd.ParseState(v)
+		var ps, pgs StateID
+		if StateID(preGoto) != ccoreStateNone {
+			pgs = StateID(preGoto)
+			if o.tables != nil {
+				ps = StateID(o.tables.NextState(preGoto, rd.GrammarSymbol(v)))
+			}
+		}
+		s := &syntheticNode{
+			symbol:       Symbol(rd.Symbol(v)),
+			startByte:    sb,
+			endByte:      eb,
+			startPoint:   sp,
+			endPoint:     ep,
+			parseState:   ps,
+			preGotoState: pgs,
+			supertype:    v.Mask,
+			childIndex:   -1,
+		}
+		if rd.Named(v) {
+			s.flags |= nodeFlagNamed
+		}
+		if rd.Extra(v) {
+			s.flags |= nodeFlagExtra
+		}
+		if rd.Missing(v) {
+			s.flags |= nodeFlagMissing
+		}
+		if rd.HasError(v) || (isRoot && (o.rootForceHasError.Load() || s.symbol == errorSymbol)) {
+			s.flags |= nodeFlagHasError
+		}
+		if rd.HasChanges(v) {
+			s.flags |= nodeFlagDirty
+		}
+		s.flags |= nodeFlagExtendAtEndBoundary
+		if rd.S.DependsOnColumn(v.H) {
+			s.flags |= nodeFlagDependsOnColumn
+		}
+		return &Node{owner: newSyntheticOwner(s)}
 	}
-	ccoreMaterializeForReason(t.root, ccoreViewConvTest)
-	return true
+	rootNode := makeNode(rootVal, true)
+	stack := []syntheticFieldWork{{val: rootVal, n: rootNode}}
+	var post []syntheticFieldWork
+	var kidBuf []ccore.Node
+	for len(stack) > 0 {
+		cur := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		kidsVal := rd.Children(cur.val, kidBuf[:0])
+		if len(kidsVal) == 0 {
+			continue
+		}
+		post = append(post, cur)
+		kids := make([]*Node, len(kidsVal))
+		var fids, cfids []FieldID
+		var stops []uint32
+		anyField, anyCursorDiff := false, false
+		for i, kv := range kidsVal {
+			kn := makeNode(kv, false)
+			kn.parent = cur.n
+			kn.value.Ordinal = uint32(i)
+			kn.owner.synthetic.childIndex = int32(i)
+			kids[i] = kn
+			f := FieldID(kv.Field)
+			cf := FieldID(kv.CField)
+			if f != 0 {
+				anyField = true
+			}
+			if cf != f {
+				anyCursorDiff = true
+			}
+			if anyField {
+				if fids == nil {
+					fids = make([]FieldID, len(kidsVal))
+				}
+				fids[i] = f
+			}
+			if anyCursorDiff {
+				if cfids == nil {
+					cfids = make([]FieldID, len(kidsVal))
+					if fids != nil {
+						copy(cfids, fids[:i])
+					}
+				}
+				cfids[i] = cf
+			}
+			if later, ok := rd.CanHaveLaterSiblingsWithThisField(cur.val, uint32(i)); ok && !later {
+				stops = append(stops, uint32(i))
+			}
+		}
+		s := cur.n.owner.synthetic
+		s.children = kids
+		s.fieldIDs = fids
+		if anyCursorDiff {
+			for i := 0; i < len(kidsVal); i++ {
+				cfids[i] = FieldID(kidsVal[i].CField)
+			}
+			s.cursorFields = cfids
+		}
+		s.queryStops = stops
+		for i := len(kidsVal) - 1; i >= 0; i-- {
+			stack = append(stack, syntheticFieldWork{val: kidsVal[i], n: kids[i]})
+		}
+	}
+	populateSyntheticFieldLookups(rd, post)
+	out := NewTree(rootNode, t.source, t.language)
+	out.setIncludedRanges(t.includedRanges)
+	if len(t.edits) > 0 {
+		out.edits = append([]InputEdit(nil), t.edits...)
+	}
+	return out
 }
 
 func CcoreTestMaxDepth() int { return ccoreMaxDepth }

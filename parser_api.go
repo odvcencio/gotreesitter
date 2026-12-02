@@ -870,12 +870,11 @@ func (p *Parser) ParseIncrementalWithTokenSourceFactoryStrict(source []byte, old
 	return strictParseResult(p.parseIncrementalWithTokenSourceFactory(source, oldTree, factory))
 }
 
-func attachUTF16Source(tree *Tree, source []uint16, sourceMap *utf16SourceMap) {
+func attachUTF16Source(tree *Tree, _ []uint16, sourceMap *utf16SourceMap) {
 	if tree == nil {
 		return
 	}
 	tree.sourceEncoding = InputEncodingUTF16
-	tree.sourceUTF16 = source
 	tree.utf16Map = sourceMap
 }
 
@@ -1019,7 +1018,7 @@ func ccoreFreshProfile(tree *Tree, started time.Time, reason string) Incremental
 }
 
 func (p *Parser) ccoreServedProfile(tree, oldTree *Tree, source []byte, started time.Time) IncrementalParseProfile {
-	if st := tree.ccoreStateOf(); st != nil && st.incremental {
+	if st := tree.ccoreOwnerOf(); st != nil && st.incremental {
 		prof := ccoreProfileFromRuntime(*tree.rawParseRuntime(), time.Since(started))
 		prof.OldTreeReuseRoute = true
 		prof.ReusedSubtrees = uint64(st.reusedNodes)

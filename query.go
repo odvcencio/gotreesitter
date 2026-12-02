@@ -359,7 +359,7 @@ type QueryCursor struct {
 	hasMaxStartDepth bool
 	maxStartDepth    uint32
 
-	coreViews              *ccoreViews
+	coreOwner              *treeOwner
 	coreStartNode          *Node
 	coreStartVal           ccore.Node
 	coreQuery              *query.Query
@@ -482,8 +482,8 @@ func (q *Query) Exec(node *Node, lang *Language, source []byte) *QueryCursor {
 		coreStartNode: node,
 	}
 	if node != nil {
-		if v := ccoreViewsOf(node); v != nil && !v.released.Load() && v.lang == lang {
-			c.coreViews = v
+		if o := ccoreDirectOwnerOf(node); o != nil && o.lang == lang {
+			c.coreOwner = o
 		}
 	}
 	return c
@@ -658,7 +658,7 @@ func (c *QueryCursor) nodeIntersectsRanges(n *Node) bool {
 		return false
 	}
 	if c.hasByteRange {
-		if !byteRangeIntersects(n.startByte, n.endByte, c.startByte, c.endByte) {
+		if !byteRangeIntersects(n.StartByte(), n.EndByte(), c.startByte, c.endByte) {
 			return false
 		}
 	}
@@ -666,7 +666,8 @@ func (c *QueryCursor) nodeIntersectsRanges(n *Node) bool {
 		// Locked tree-sitter treats a zero-width node at range start as
 		// intersecting, while ordinary nodes that merely end there do not. A
 		// node beginning at range end is always outside the half-open range.
-		if !pointRangeIntersects(n.startPoint, n.endPoint, c.startPoint, c.endPoint, n.startByte == n.endByte) {
+		rng := n.Range()
+		if !pointRangeIntersects(rng.StartPoint, rng.EndPoint, c.startPoint, c.endPoint, rng.StartByte == rng.EndByte) {
 			return false
 		}
 	}
@@ -701,18 +702,12 @@ func (q *Query) executeNode(root *Node, lang *Language, source []byte) []QueryMa
 	return q.executeNodeIntoBuffer(root, lang, source, &buf)
 }
 
-// queryNodeViewBacking is separate from nodeViewBacking so parsers that do
-// not use queries need not retain the query implementation through its type.
-type queryNodeViewBacking interface {
-	executeQuery(*Query, *Node, *Language, []byte, []QueryMatch) ([]QueryMatch, bool)
-}
-
 func (q *Query) executeNodeInto(root *Node, lang *Language, source []byte, dst []QueryMatch) []QueryMatch {
 	if root == nil || lang == nil {
 		return dst
 	}
-	if views, ok := nodeViews(root).(queryNodeViewBacking); ok {
-		if result, ok := views.executeQuery(q, root, lang, source, dst); ok {
+	if o := ccoreDirectOwnerOf(root); o != nil {
+		if result, _, ok := o.executeQueryWithCursor(q, root, lang, source, dst, nil); ok {
 			return result
 		}
 	}
@@ -733,16 +728,10 @@ func (q *Query) executeNodeIntoBuffer(root *Node, lang *Language, source []byte,
 		return q.executeNode(root, lang, source)
 	}
 	buf.matches = buf.matches[:0]
-	if v := ccoreViewsOf(root); v != nil {
+	if o := ccoreDirectOwnerOf(root); o != nil {
 		var ok bool
-		if buf.matches, buf.coreCursor, ok = v.executeQueryWithCursor(q, root, lang, source, buf.matches, buf.coreCursor); ok {
+		if buf.matches, buf.coreCursor, ok = o.executeQueryWithCursor(q, root, lang, source, buf.matches, buf.coreCursor); ok {
 			return buf.matches
-		}
-	}
-	if views, ok := nodeViews(root).(queryNodeViewBacking); ok {
-		if result, ok := views.executeQuery(q, root, lang, source, buf.matches); ok {
-			buf.matches = result
-			return result
 		}
 	}
 	if matches, nc, ok := q.executeNodesWithCursor(root, lang, source, buf.matches, buf.coreNodeCursor); ok {

@@ -113,9 +113,7 @@ func TestQueryBufferedSuccessorFieldAfterHiddenSibling(t *testing.T) {
 	root := parent(14, true, []*Node{identifier, number}, []FieldID{1, 1})
 	// The flattened children came from separate hidden wrappers. A field
 	// step active at child zero cannot carry its state across that boundary.
-	root.ownerArena = &nodeArena{ccore: &ccoreArenaState{extras: map[*Node]*ccoreNodeExtra{
-		root: {queryStops: []uint32{0}},
-	}}}
+	root.owner.synthetic.queryStops = []uint32{0}
 	q, err := NewQuery(`(block (identifier) name: (number) @hit)`, lang)
 	if err != nil {
 		t.Fatal(err)
@@ -2098,7 +2096,7 @@ func TestQueryCursorRootQuantifierGroupsWithoutParentLinks(t *testing.T) {
 	program := parent(Symbol(7), true, []*Node{id0, id1, num, id2}, []FieldID{0, 0, 0, 0})
 	for _, child := range []*Node{id0, id1, num, id2} {
 		child.parent = nil
-		child.childIndex = -1
+		child.owner.synthetic.childIndex = -1
 	}
 	tree := NewTree(program, source, lang)
 

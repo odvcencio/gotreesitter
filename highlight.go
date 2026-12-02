@@ -284,8 +284,8 @@ func highlightRangesToUTF16(tree *Tree, ranges []HighlightRange) []UTF16Highligh
 func (h *Highlighter) highlightTree(tree *Tree, source []byte) []HighlightRange {
 	tiers := highlightTiers{base: h.rangeBuffer[:0]}
 	usedCore := false
-	if v := ccoreViewsOf(tree.RootNode()); v != nil {
-		if h.execBuffer.coreCursor, usedCore = v.highlightMatches(h.query, tree.RootNode(), tree.Language(), source, h.execBuffer.coreCursor, &tiers, 0); usedCore {
+	if o := ccoreDirectOwnerOf(tree.RootNode()); o != nil {
+		if h.execBuffer.coreCursor, usedCore = o.highlightMatches(h.query, tree.RootNode(), tree.Language(), source, h.execBuffer.coreCursor, &tiers, 0); usedCore {
 			if tiers.empty() && h.injectionQuery == nil {
 				h.rangeBuffer = tiers.base[:0]
 				return nil

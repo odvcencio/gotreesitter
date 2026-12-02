@@ -197,8 +197,8 @@ func collectHighlightTiers(q *Query, tree *Tree) highlightTiers {
 	if q == nil || tree == nil {
 		return tiers
 	}
-	if v := ccoreViewsOf(tree.RootNode()); v != nil {
-		if _, ok := v.highlightMatches(q, tree.RootNode(), tree.Language(), tree.Source(), nil, &tiers, 0); ok {
+	if o := ccoreDirectOwnerOf(tree.RootNode()); o != nil {
+		if _, ok := o.highlightMatches(q, tree.RootNode(), tree.Language(), tree.Source(), nil, &tiers, 0); ok {
 			return tiers
 		}
 	}

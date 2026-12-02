@@ -687,11 +687,11 @@ func rebaseInjectionTree(tree *Tree, source []byte, span Range) {
 	}
 	if tree.root != nil && (span.StartByte != 0 || span.StartPoint != (Point{})) {
 		if root := tree.RootNodeWithOffset(span.StartByte, span.StartPoint); root != nil {
-			oldArena := tree.arena
+			oldOwner := tree.owner
 			tree.root = root
-			tree.arena = root.ownerArena
-			if oldArena != nil && oldArena != tree.arena {
-				oldArena.Release()
+			tree.owner = root.owner
+			if oldOwner != nil && oldOwner != tree.owner {
+				oldOwner.release()
 			}
 		}
 	}

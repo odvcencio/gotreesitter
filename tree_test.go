@@ -22,7 +22,8 @@ func testLanguage() *Language {
 }
 
 func TestErrorRootReportsHasError(t *testing.T) {
-	errorNode := &Node{symbol: errorSymbol}
+	errorNode := newTestLeafNode(errorSymbol, false, 0, 0, Point{}, Point{})
+	errorNode.owner.synthetic.flags &^= nodeFlagHasError
 	tree := NewTree(errorNode, nil, nil)
 	defer tree.Release()
 	root := tree.RootNode()
@@ -33,27 +34,32 @@ func TestErrorRootReportsHasError(t *testing.T) {
 
 func TestNodeLayoutSizeBudget(t *testing.T) {
 	var n Node
+	var tr Tree
+	var cur TreeCursor
+	var fr cursorFrame
 	got := unsafe.Sizeof(n)
 	t.Logf(
-		"Node size=%d align=%d children=%d fieldMetadata=%d parent=%d ownerArena=%d startPoint=%d startByte=%d parseState=%d childIndex=%d symbol=%d rawShape=%d flags=%d errorRankCache=%d",
+		"Node size=%d align=%d owner=%d parent=%d value=%d | Tree=%d TreeCursor=%d cursorFrame=%d",
 		got,
 		unsafe.Alignof(n),
-		unsafe.Offsetof(n.children),
-		unsafe.Offsetof(n.fieldMetadata),
+		unsafe.Offsetof(n.owner),
 		unsafe.Offsetof(n.parent),
-		unsafe.Offsetof(n.ownerArena),
-		unsafe.Offsetof(n.startPoint),
-		unsafe.Offsetof(n.startByte),
-		unsafe.Offsetof(n.parseState),
-		unsafe.Offsetof(n.childIndex),
-		unsafe.Offsetof(n.symbol),
-		unsafe.Offsetof(n.rawShape),
-		unsafe.Offsetof(n.flags),
-		unsafe.Offsetof(n.errorRankCache),
+		unsafe.Offsetof(n.value),
+		unsafe.Sizeof(tr),
+		unsafe.Sizeof(cur),
+		unsafe.Sizeof(fr),
 	)
-	const want = 104
-	if got != want {
-		t.Fatalf("Node size = %d, want %d", got, want)
+	const wantNode = 64
+	if got != wantNode {
+		t.Fatalf("Node size = %d, want %d", got, wantNode)
+	}
+	const wantTree = 120
+	if gotTree := unsafe.Sizeof(tr); gotTree != wantTree {
+		t.Fatalf("Tree size = %d, want %d", gotTree, wantTree)
+	}
+	const wantCursor = 32
+	if gotCursor := unsafe.Sizeof(cur); gotCursor != wantCursor {
+		t.Fatalf("TreeCursor size = %d, want %d", gotCursor, wantCursor)
 	}
 }
 
@@ -362,11 +368,11 @@ func TestParentNode(t *testing.T) {
 	if child1.Parent() != parent {
 		t.Error("child1.Parent: not set to parent")
 	}
-	if child0.childIndex != 0 {
-		t.Errorf("child0.childIndex = %d, want 0", child0.childIndex)
+	if _, idx, ok := nodeParentLink(child0); !ok || idx != 0 {
+		t.Errorf("child0 parent link idx = %d (ok=%v), want 0", idx, ok)
 	}
-	if child1.childIndex != 1 {
-		t.Errorf("child1.childIndex = %d, want 1", child1.childIndex)
+	if _, idx, ok := nodeParentLink(child1); !ok || idx != 1 {
+		t.Errorf("child1 parent link idx = %d (ok=%v), want 1", idx, ok)
 	}
 
 	// Span computed from children.
@@ -708,29 +714,14 @@ func TestTreeCopyIndependentNodes(t *testing.T) {
 	}
 }
 
-func TestTreeCopyWithoutCoreKeepsPoolCheckout(t *testing.T) {
+func TestTreeCopyWithoutCoreIsIndependent(t *testing.T) {
 	root := newTestLeafNode(1, true, 0, 1, Point{}, Point{Column: 1})
 	tree := NewTree(root, []byte("x"), testLanguage())
 	defer tree.Release()
-	a := acquireNodeArena(arenaClassIncremental)
-	a.Release()
-	copy := tree.Copy()
-	defer copy.Release()
-	if copy.arena != a {
-		t.Fatal("copy did not use the prepared arena")
-	}
-	incrementalArenaPool.mu.Lock()
-	free := incrementalArenaPool.free[:cap(incrementalArenaPool.free)]
-	found := false
-	for _, slot := range free[len(incrementalArenaPool.free):] {
-		if slot == a {
-			found = true
-			break
-		}
-	}
-	incrementalArenaPool.mu.Unlock()
-	if !found {
-		t.Fatal("non-core copy cleared the checked-out arena slot")
+	cp := tree.Copy()
+	defer cp.Release()
+	if cp == nil || cp.RootNode() == nil || cp.RootNode() == tree.RootNode() {
+		t.Fatal("copy of synthetic tree did not clone its root")
 	}
 }
 
@@ -1377,8 +1368,8 @@ func TestTreeEditMatchesCMultilineDeletionAndReplacement(t *testing.T) {
 			inside := newTestLeafNode(Symbol(1), true, 12, 18, Point{Row: 1, Column: 4}, Point{Row: 3, Column: 3})
 			trailing := newTestLeafNode(Symbol(2), true, 22, 24, Point{Row: 3, Column: 7}, Point{Row: 4, Column: 2})
 			root := newTestParentNode(Symbol(3), true, []*Node{inside, trailing}, nil, 0)
-			root.startByte, root.endByte = 0, 24
-			root.startPoint, root.endPoint = Point{}, (Point{Row: 4, Column: 2})
+			root.owner.synthetic.startByte, root.owner.synthetic.endByte = 0, 24
+			root.owner.synthetic.startPoint, root.owner.synthetic.endPoint = Point{}, (Point{Row: 4, Column: 2})
 			tree := NewTree(root, make([]byte, 24), testLanguage())
 
 			tree.Edit(tc.edit)
@@ -1431,15 +1422,15 @@ func snapshotTreeEditNodeStates(root *Node) []treeEditNodeState {
 			return
 		}
 		states = append(states, treeEditNodeState{
-			startByte:  node.startByte,
-			endByte:    node.endByte,
-			startPoint: node.startPoint,
-			endPoint:   node.endPoint,
-			dirty:      node.dirty(),
-			childCount: len(node.children),
+			startByte:  node.StartByte(),
+			endByte:    node.EndByte(),
+			startPoint: node.StartPoint(),
+			endPoint:   node.EndPoint(),
+			dirty:      node.HasChanges(),
+			childCount: node.ChildCount(),
 		})
-		for _, child := range node.children {
-			visit(child)
+		for i := 0; i < node.ChildCount(); i++ {
+			visit(node.Child(i))
 		}
 	}
 	visit(root)
@@ -1516,7 +1507,7 @@ func TestTreeEditSingleByteReplacementMatchesGeneralEditor(t *testing.T) {
 			fast.Edit(edit)
 			general.edits = append(general.edits, edit)
 			var shiftScratch []*Node
-			editNodeWithDelta(general.root, edit, 0, 0, false, &shiftScratch)
+			editSyntheticWithDelta(general.root, edit, 0, 0, false, &shiftScratch)
 
 			fastState := snapshotTreeEditNodeStates(fast.root)
 			generalState := snapshotTreeEditNodeStates(general.root)
@@ -1646,11 +1637,11 @@ func TestNodeEditAfterTreeEditMovesSpanTwice(t *testing.T) {
 }
 
 func newTestLeafNode(sym Symbol, named bool, startByte, endByte uint32, startPoint, endPoint Point) *Node {
-	return newLeafNodeInArena(nil, sym, named, startByte, endByte, startPoint, endPoint)
+	return newSyntheticLeafNode(sym, named, startByte, endByte, startPoint, endPoint)
 }
 
 func newTestParentNode(sym Symbol, named bool, children []*Node, fieldIDs []FieldID, productionID uint16) *Node {
-	return newParentNodeInArena(nil, sym, named, children, fieldIDs, productionID)
+	return newSyntheticParentNode(sym, named, children, fieldIDs, productionID)
 }
 
 func loadBlobForDecode(t *testing.T, name string) *Language {

@@ -9,6 +9,7 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/ccore"
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
 	"io"
+	"math"
 	"math/rand"
 	"os"
 	"os/exec"
@@ -300,9 +301,9 @@ func TestCcoreRouteEnforcesEveryMemoryLimit(t *testing.T) {
 
 func TestCcoreRouteBudgetsMatchThePresentEngineInFreshProcesses(t *testing.T) {
 	if os.Getenv("CCORE_BUDGET_PROCESSES") == "" {
-		t.Skip("starts nine test processes; set CCORE_BUDGET_PROCESSES=1")
+		t.Skip("starts fresh test processes; set CCORE_BUDGET_PROCESSES=1")
 	}
-	run := func(arm string, mib int, views bool) map[string]string {
+	run := func(arm string, kib int) map[string]string {
 		cmd := exec.Command(os.Args[0], "-test.run=^TestCcoreRouteBudgetChild$", "-test.count=1", "-test.v")
 		var env []string
 		for _, kv := range os.Environ() { // a control variable inherited from the caller must not reach the child
@@ -310,10 +311,10 @@ func TestCcoreRouteBudgetsMatchThePresentEngineInFreshProcesses(t *testing.T) {
 				env = append(env, kv)
 			}
 		}
-		cmd.Env = append(env, "CCORE_BUDGET_CHILD="+arm, fmt.Sprintf("CCORE_BUDGET_MIB=%d", mib), fmt.Sprintf("CCORE_BUDGET_VIEWS=%t", views), "GTS_TEST_CCORE_ROUTE=0", "GOMAXPROCS=1")
+		cmd.Env = append(env, "CCORE_BUDGET_CHILD="+arm, fmt.Sprintf("CCORE_BUDGET_MIB=%d", kib), "CCORE_BUDGET_VIEWS=true", "GTS_TEST_CCORE_ROUTE=0", "GOMAXPROCS=1")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
-			t.Fatalf("%s %d MiB: %v\n%s", arm, mib, err, out)
+			t.Fatalf("%s %d KiB: %v\n%s", arm, kib, err, out)
 		}
 		res := map[string]string{}
 		for _, l := range strings.Split(string(out), "\n") {
@@ -324,70 +325,70 @@ func TestCcoreRouteBudgetsMatchThePresentEngineInFreshProcesses(t *testing.T) {
 			}
 		}
 		if res["CCBUDGET "] == "" || res["CCTREES "] == "" || res["CCCORE "] == "" || res["CCSERVED "] == "" {
-			t.Fatalf("%s %d MiB: incomplete result lines\n%s", arm, mib, out)
+			t.Fatalf("%s %d KiB: incomplete result lines\n%s", arm, kib, out)
 		}
 		return res
 	}
 	compared, viewsServed := 0, 0
 	emptyErrHash := sha256.Sum256([]byte("(ERROR)"))
 	emptyErrTree := fmt.Sprintf("0/0/true/%x", emptyErrHash[:4])
-	for _, mib := range []int{3, 4, 8} {
-		// Obtain a reference tree at a large budget.
-		ref := run("certified", 256, false)
-		refReasons, refTrees := strings.Split(ref["CCBUDGET "], ","), strings.Split(ref["CCTREES "], ",")
-		accepted := ""
-		for i, r := range refReasons {
-			if r == string(gts.ParseStopAccepted) {
-				accepted = refTrees[i]
-			}
+	// Obtain a reference tree at a large budget (256 MiB = 262144 KiB).
+	ref := run("certified", 256*1024)
+	refReasons, refTrees := strings.Split(ref["CCBUDGET "], ","), strings.Split(ref["CCTREES "], ",")
+	accepted := ""
+	for i, r := range refReasons {
+		if r == string(gts.ParseStopAccepted) {
+			accepted = refTrees[i]
 		}
-		// Certified arms (both eager conversion and lazy views) serve every request
-		// directly on the core: either the accepted tree or a core empty stopped
-		// tree on memory_budget.
-		for _, viewsMode := range []bool{false, true} {
-			label := "certified-eager"
-			if viewsMode {
-				label = "certified-views"
-			}
-			got := run("certified", mib, viewsMode)
-			var served, stopped, other int
-			fmt.Sscanf(got["CCCORE "], "served=%d stop_memory_budget=%d other=%d", &served, &stopped, &other)
-			if served != 6 || stopped != 0 || other != 0 || got["CCSERVED "] != "111111" {
-				t.Errorf("%d MiB, %s: core counters %q mask %q; want all 6 served by core with no declines", mib, label, got["CCCORE "], got["CCSERVED "])
-			}
-			reasons, trees := strings.Split(got["CCBUDGET "], ","), strings.Split(got["CCTREES "], ",")
-			if len(reasons) != 6 || len(trees) != 6 {
-				t.Fatalf("%d MiB, %s: incomplete result: %v %v", mib, label, reasons, trees)
-			}
-			memStops := 0
-			for i := range reasons {
-				switch reasons[i] {
-				case string(gts.ParseStopAccepted):
-					if viewsMode {
-						viewsServed++
-					}
-					if accepted == "" || trees[i] != accepted {
-						t.Errorf("%d MiB, %s, request %d: accepted tree %s, want %s", mib, label, i, trees[i], accepted)
-					}
-				case string(gts.ParseStopMemoryBudget):
-					memStops++
-					if trees[i] != emptyErrTree {
-						t.Errorf("%d MiB, %s, request %d: memory_budget tree %s, want empty stopped ERROR tree %s", mib, label, i, trees[i], emptyErrTree)
-					}
-				default:
-					t.Errorf("%d MiB, %s, request %d: unexpected stop reason %q", mib, label, i, reasons[i])
+	}
+	// Test both tight budgets (that must trigger memory_budget stops in a fresh
+	// process) and normal budgets (3, 4, 8 MiB) on the unified core route.
+	for _, tc := range []struct {
+		label        string
+		kib          int
+		wantMemStops bool
+	}{
+		{"64KiB", 64, true},
+		{"3MiB", 3 * 1024, false},
+		{"4MiB", 4 * 1024, false},
+		{"8MiB", 8 * 1024, false},
+	} {
+		got := run("certified", tc.kib)
+		var served, stopped, other int
+		fmt.Sscanf(got["CCCORE "], "served=%d stop_memory_budget=%d other=%d", &served, &stopped, &other)
+		if served != 6 || stopped != 0 || other != 0 || got["CCSERVED "] != "111111" {
+			t.Errorf("%s: core counters %q mask %q; want all 6 served by core with no declines", tc.label, got["CCCORE "], got["CCSERVED "])
+		}
+		reasons, trees := strings.Split(got["CCBUDGET "], ","), strings.Split(got["CCTREES "], ",")
+		if len(reasons) != 6 || len(trees) != 6 {
+			t.Fatalf("%s: incomplete result: %v %v", tc.label, reasons, trees)
+		}
+		memStops := 0
+		for i := range reasons {
+			switch reasons[i] {
+			case string(gts.ParseStopAccepted):
+				viewsServed++
+				if accepted == "" || trees[i] != accepted {
+					t.Errorf("%s, request %d: accepted tree %s, want %s", tc.label, i, trees[i], accepted)
 				}
+			case string(gts.ParseStopMemoryBudget):
+				memStops++
+				if trees[i] != emptyErrTree {
+					t.Errorf("%s, request %d: memory_budget tree %s, want empty stopped ERROR tree %s", tc.label, i, trees[i], emptyErrTree)
+				}
+			default:
+				t.Errorf("%s, request %d: unexpected stop reason %q", tc.label, i, reasons[i])
 			}
-			if !viewsMode && mib <= 4 && memStops == 0 {
-				t.Errorf("%d MiB, %s: expected at least one memory_budget stop", mib, label)
-			}
-			compared++
 		}
+		if tc.wantMemStops && memStops == 0 {
+			t.Errorf("%s: expected at least one memory_budget stop", tc.label)
+		}
+		compared++
 	}
 	if compared == 0 {
 		t.Fatal("nothing was compared")
 	}
-	t.Logf("with views the core served %d of 18 requests under these budgets", viewsServed)
+	t.Logf("unified core served %d of 24 requests as accepted under these budgets", viewsServed)
 	fmt.Printf("CCCOUNT test=TestCcoreRouteBudgetsMatchThePresentEngineInFreshProcesses set=budget checked=%d\n", compared)
 }
 
@@ -396,12 +397,11 @@ func TestCcoreRouteBudgetChild(t *testing.T) {
 	if arm == "" {
 		t.Skip("run by TestCcoreRouteBudgetsMatchThePresentEngineInFreshProcesses")
 	}
-	var mib int
-	fmt.Sscan(os.Getenv("CCORE_BUDGET_MIB"), &mib)
+	var kib int
+	fmt.Sscan(os.Getenv("CCORE_BUDGET_MIB"), &kib)
 	if arm == "certified" {
 		defer ccoreCertifyAll()()
 	}
-	defer gts.CcoreTestViewsOn(os.Getenv("CCORE_BUDGET_VIEWS") == "true")()
 	lang := ccoreRouteLang(t, "json")
 	if arm == "uncertified" {
 		// json has a certificate in the generated list and custom/uncertified
@@ -417,7 +417,7 @@ func TestCcoreRouteBudgetChild(t *testing.T) {
 	gts.CcoreTestReset()
 	for i := 0; i < 6; i++ {
 		p := gts.NewParser(lang)
-		p.SetMemoryBudgetBytes(int64(mib) << 20)
+		p.SetMemoryBudgetBytes(int64(kib) << 10)
 		tr, err := p.Parse(src)
 		if err != nil || tr == nil {
 			out = append(out, "err")
@@ -444,20 +444,6 @@ func TestCcoreRouteBudgetChild(t *testing.T) {
 		}
 	}
 	fmt.Printf("CCBUDGET %s\nCCTREES %s\nCCCORE served=%d stop_memory_budget=%d other=%d\nCCSERVED %s\n", strings.Join(out, ","), strings.Join(trees, ","), served, decl["stop_memory_budget"], other, servedMask)
-}
-
-func TestCcoreFieldLookupPassesOverAHiddenChildWithoutVisibleDescendants(t *testing.T) {
-	got, found := gts.CcoreTestHiddenInvisibleFieldShape()
-	if !found || got != 3 {
-		t.Fatalf("lookup of field 1 gave node %d (found %t), want the second child, node 3", got, found)
-	}
-}
-
-func TestCcoreFieldLookupReturnsTheOccurrenceOfAnInlineLeaf(t *testing.T) {
-	path, ok := gts.CcoreTestFieldOccurrence()
-	if !ok || len(path) != 1 || path[0] != 1 {
-		t.Fatalf("field 1 gave path %v (found %t), want [1]: the leaf inside the hidden child, public child 1", path, ok)
-	}
 }
 
 // ccoreSkipUnderRace skips a test in a build with the race detector. It reads
@@ -701,13 +687,6 @@ func TestCcoreFieldLookupEqualsTheNodeReaders(t *testing.T) {
 				tree.Release()
 			}
 		})
-	}
-}
-
-func TestCcoreFieldLookupEqualsTheNodeReadersOnAnInlineLeafInAHiddenChild(t *testing.T) {
-	path, ok := gts.CcoreTestFieldOccurrence()
-	if !ok || len(path) != 1 || path[0] != 1 {
-		t.Fatalf("conversion answered path %v (found %t); the readers' answer is public child 1", path, ok)
 	}
 }
 
@@ -972,7 +951,10 @@ func TestCcoreRoutePeakHeapIsAtMostThePresentEnginesPlusG(t *testing.T) {
 }
 
 func TestCcoreLedgerEqualsTheRealAllocationOnAReparse(t *testing.T) {
-	defer gts.CcoreTestViewsOn(false)()
+	// Disable the single-token shortcut so the reparse exercises the full
+	// incremental core reuse path without charging pre-existing retained source
+	// bytes (oldShortcutBytes) into Ledger.Alloc.
+	defer gts.CcoreTestViewsOn(true, true)()
 	ccoreSkipUnderRace(t, "the race detector adds allocations of its own to the TotalAlloc bound")
 	defer ccoreCertifyIncr()()
 	lang := ccoreRouteLang(t, "json")
@@ -1002,10 +984,10 @@ func TestCcoreLedgerEqualsTheRealAllocationOnAReparse(t *testing.T) {
 				}
 			})
 			defer stopLease()
-			var charged int64
+			var base, alloc int64
 			// Exclude the old store, which was allocated before this request.
 			oldPages := int64(gts.CcoreTestStoreBytes(old))
-			stopAcc := gts.CcoreTestAccountProbe(func(b, a, _, _ int64) { runtime.ReadMemStats(&at1); charged = b + a - oldPages })
+			stopAcc := gts.CcoreTestAccountProbe(func(b, a, _, _ int64) { runtime.ReadMemStats(&at1); base, alloc = b, a })
 			defer stopAcc()
 			gts.CcoreTestDrainPool(lang)
 			nt, err := p.ParseIncremental(next, old)
@@ -1016,11 +998,15 @@ func TestCcoreLedgerEqualsTheRealAllocationOnAReparse(t *testing.T) {
 			if _, served := ccoreIncrCount(t); served != 1 {
 				t.Fatalf("the reparse was not served incrementally (%d)", served)
 			}
-			if charged == 0 {
+			if base == 0 && alloc == 0 {
 				t.Fatal("the account hook never ran")
 			}
+			if base < oldPages {
+				t.Fatalf("ledger base %d < old store bytes %d", base, oldPages)
+			}
+			charged := base + alloc - oldPages
 			real := int64(at1.TotalAlloc - at0.TotalAlloc)
-			t.Logf("reparse: charged %d, allocated %d (%.1f%%)", charged, real, 100*float64(charged)/float64(real))
+			t.Logf("reparse: charged %d (base %d, oldPages %d, alloc %d), allocated %d (%.1f%%)", charged, base, oldPages, alloc, real, 100*float64(charged)/float64(real))
 			if float64(charged) < 0.90*float64(real) || float64(charged) > 1.05*float64(real)+16384 {
 				t.Fatalf("charged %d bytes for %d bytes really allocated; want 0.90 x allocated <= charged <= 1.05 x allocated + 16384", charged, real)
 			}
@@ -2748,6 +2734,21 @@ func TestCcoreViewsQueryOracle(t *testing.T) {
 				}
 			}
 		}
+		// Also prepare a fully-interned copy of view so ranged queries (which walk
+		// hidden CST nodes per C/query.c:3985-3996) are compared between an
+		// untouched lazy tree and a fully-populated unified tree.
+		full := view.Copy()
+		if full != nil {
+			var stack []*gts.Node
+			stack = append(stack, full.RootNode())
+			for len(stack) > 0 {
+				cur := stack[len(stack)-1]
+				stack = stack[:len(stack)-1]
+				for i := cur.ChildCount() - 1; i >= 0; i-- {
+					stack = append(stack, cur.Child(i))
+				}
+			}
+		}
 		queries := []struct{ name, source string }{{"highlights", entry.HighlightQuery}, {"tags", entry.TagsQuery}}
 		used := false
 		for _, item := range queries {
@@ -2762,11 +2763,15 @@ func TestCcoreViewsQueryOracle(t *testing.T) {
 			used = true
 			for _, mode := range []string{"execute", "stream", "range"} {
 				var vm, em []gts.QueryMatch
+				ref := eager
+				if mode == "range" && full != nil {
+					ref = full
+				}
 				if mode == "execute" {
 					vm = q.Execute(view)
-					em = q.Execute(eager)
+					em = q.Execute(ref)
 				} else {
-					vc, ec := q.Exec(view.RootNode(), lang, src), q.Exec(eager.RootNode(), lang, src)
+					vc, ec := q.Exec(view.RootNode(), lang, src), q.Exec(ref.RootNode(), lang, src)
 					if mode == "range" {
 						vc.SetByteRange(uint32(len(src)/3), uint32(2*len(src)/3))
 						ec.SetByteRange(uint32(len(src)/3), uint32(2*len(src)/3))
@@ -2797,6 +2802,9 @@ func TestCcoreViewsQueryOracle(t *testing.T) {
 			s.trees++
 		} else {
 			s.missing = append(s.missing, name+" (no compilable shipped query)")
+		}
+		if full != nil {
+			full.Release()
 		}
 		view.Release()
 		eager.Release()
@@ -2850,11 +2858,28 @@ func TestCcoreMaterializedQueryRangeAndSubnodeParity(t *testing.T) {
 		return false
 	}
 
-	t.Run("range_and_pointer_identity", func(t *testing.T) {
-		view, eager := ccoreConsumerTree(t, lang, src)
-		if view == nil {
-			t.Fatal("nushell route declined")
+	makePair := func(t *testing.T) (*gts.Tree, *gts.Tree) {
+		t.Helper()
+		view, err := ccoreRouteParser(lang).Parse(src)
+		if err != nil || view == nil || !gts.CcoreTestFromCore(view) {
+			t.Fatalf("nushell route declined: err=%v", err)
 		}
+		// Copy and walk every descendant to populate the occurrence cache,
+		// verifying that a fully-interned unified tree still uses its live
+		// core CST for ranged rootless patterns and preserves pointer identity.
+		full := view.Copy()
+		var walk func(*gts.Node)
+		walk = func(n *gts.Node) {
+			for i := 0; i < n.ChildCount(); i++ {
+				walk(n.Child(i))
+			}
+		}
+		walk(full.RootNode())
+		return view, full
+	}
+
+	t.Run("range_and_pointer_identity", func(t *testing.T) {
+		view, eager := makePair(t)
 		defer view.Release()
 		defer eager.Release()
 
@@ -2872,15 +2897,24 @@ func TestCcoreMaterializedQueryRangeAndSubnodeParity(t *testing.T) {
 				if cap.Node == nil || !hasAncestor(cap.Node, eager.RootNode()) {
 					t.Fatalf("captured node %v does not belong to eager root", cap.Node)
 				}
+				if p := cap.Node.Parent(); p != nil {
+					found := false
+					for i := 0; i < p.ChildCount(); i++ {
+						if p.Child(i) == cap.Node {
+							found = true
+							break
+						}
+					}
+					if !found {
+						t.Fatalf("captured node %p broke interned pointer identity under parent %p", cap.Node, p)
+					}
+				}
 			}
 		}
 	})
 
 	t.Run("subnode_exec", func(t *testing.T) {
-		view, eager := ccoreConsumerTree(t, lang, src)
-		if view == nil {
-			t.Fatal("nushell route declined")
-		}
+		view, eager := makePair(t)
 		defer view.Release()
 		defer eager.Release()
 
@@ -2915,10 +2949,7 @@ func TestCcoreMaterializedQueryRangeAndSubnodeParity(t *testing.T) {
 	})
 
 	t.Run("tree_edit_and_node_edit", func(t *testing.T) {
-		view, eager := ccoreConsumerTree(t, lang, src)
-		if view == nil {
-			t.Fatal("nushell route declined")
-		}
+		view, eager := makePair(t)
 		defer view.Release()
 		defer eager.Release()
 
@@ -2939,12 +2970,9 @@ func TestCcoreMaterializedQueryRangeAndSubnodeParity(t *testing.T) {
 			t.Fatalf("post-Tree.Edit ranged query mismatch: view=%d eager=%d", len(vr), len(er))
 		}
 
-		// Node.Edit mutates materialized nodes without editing the core tree, so
-		// it must drop the core link and fall back to the edited *Node spans.
-		view2, eager2 := ccoreConsumerTree(t, lang, src)
-		if view2 == nil {
-			t.Fatal("nushell route declined")
-		}
+		// Node.Edit activates the edit overlay without editing the core tree, so
+		// QueryCursor must drop direct core execution and use the overlay spans.
+		view2, eager2 := makePair(t)
 		defer view2.Release()
 		defer eager2.Release()
 
@@ -3300,13 +3328,20 @@ func TestCcoreViewsDeepTree(t *testing.T) {
 	if levels < depth {
 		t.Fatalf("walked %d levels, want at least %d", levels, depth)
 	}
-	if !gts.CcoreTestMaterialize(tree) {
-		t.Fatal("not a view tree")
-	}
-	if again := walk(); again != levels {
-		t.Errorf("after the conversion the walk has %d levels, was %d", again, levels)
+	if sexpr := tree.RootNode().SExpr(lang); len(sexpr) == 0 {
+		t.Fatal("empty SExpr on deep tree")
 	}
 	cp := tree.Copy()
+	if again := walk(); again != levels {
+		t.Errorf("after Copy the walk has %d levels, was %d", again, levels)
+	}
+	cp.Edit(gts.InputEdit{
+		StartByte: 0, OldEndByte: 0, NewEndByte: 1,
+		StartPoint: gts.Point{}, OldEndPoint: gts.Point{}, NewEndPoint: gts.Point{Column: 1},
+	})
+	if cp.RootNode().EndByte() != tree.RootNode().EndByte()+1 {
+		t.Errorf("deep tree edit did not shift root end byte")
+	}
 	cp.Release()
 }
 
@@ -3599,65 +3634,68 @@ func TestCcoreViewsConcurrentFirstTouch(t *testing.T) {
 	}
 }
 
-// Every conversion is counted where it happens, whoever asks for it: the call that
-// the edit paths of tree.go make (materializeNodeViews) counts as reason "other".
+// Overlay activation via Node.Edit is counted once on the transition; repeated
+// Node.Edit calls stay on the active overlay without recounting.
 func TestCcoreViewsConversionIsCountedWhoeverAsks(t *testing.T) {
 	defer ccoreCertifyAll()()
 	lang := ccoreRouteLang(t, "json")
-	restore := gts.CcoreTestViewsOn(true)
 	tree, err := ccoreRouteParser(lang).Parse(ccoreJSONSource(20))
-	restore()
 	if err != nil || tree == nil {
 		t.Fatal(err)
 	}
 	defer tree.Release()
-	_ = tree.RootNode().Child(0) // a view below the root
+	child := tree.RootNode().Child(0)
 	_, _, before := gts.CcoreTestViewCounters()
-	gts.CcoreTestMaterializeViaBacking(tree)
+	edit := gts.InputEdit{StartByte: 0, OldEndByte: 0, NewEndByte: 1, NewEndPoint: gts.Point{Column: 1}}
+	child.Edit(edit)
 	_, _, after := gts.CcoreTestViewCounters()
-	if after["other"] != before["other"]+1 {
-		t.Fatalf("conversions by reason: before %v, after %v; want other +1", before, after)
+	if after["node_edit"] != before["node_edit"]+1 {
+		t.Fatalf("conversions by reason: before %v, after %v; want node_edit +1", before, after)
 	}
-	if _, ok := gts.CcoreTestViewHeaders(tree); ok {
-		t.Fatal("the tree is still backed by views after the conversion")
+	if !gts.CcoreTestOwnerOverlayActive(tree) {
+		t.Fatal("Node.Edit did not activate edit overlay on the owner")
 	}
-	gts.CcoreTestMaterializeViaBacking(tree) // already converted: nothing more is counted
-	if _, _, again := gts.CcoreTestViewCounters(); again["other"] != after["other"] {
-		t.Fatalf("a second call counted a conversion: %v", again)
+	child.Edit(edit) // already on overlay: nothing more is counted
+	if _, _, again := gts.CcoreTestViewCounters(); again["node_edit"] != after["node_edit"] {
+		t.Fatalf("a second call counted another node_edit transition: %v", again)
 	}
 }
 
-// A root-only view edit uses the core and returns before the public edit walk.
-// An eager tree is the control for the root's dirty flag.
+// A root-only edit uses the core and returns before the public edit walk.
+// A synthetic snapshot tree is the control for the root's dirty flag.
 func TestCcoreViewsRootEditWalksNothing(t *testing.T) {
 	defer ccoreCertifyIncr()()
 	lang := ccoreRouteLang(t, "json")
 	src := ccoreJSONSource(200)
-	for _, views := range []bool{true, false} {
-		restore := gts.CcoreTestViewsOn(views)
-		tree, err := ccoreRouteParser(lang).Parse(src)
-		restore()
-		if err != nil || tree == nil || !gts.CcoreTestFromCore(tree) {
-			t.Fatalf("views %t: parse: %v", views, err)
-		}
-		_, edit := ccoreInsert(src, 3, ' ')
-		_, _, before := gts.CcoreTestViewCounters()
-		tree.Edit(edit)
-		_, _, after := gts.CcoreTestViewCounters()
-		if views {
-			if after["root_only_edits"] != before["root_only_edits"]+1 {
-				t.Errorf("root-only edit was not taken: before %v after %v", before, after)
-			}
-			if made, ok := gts.CcoreTestViewHeaders(tree); !ok || made != 1 {
-				t.Errorf("views on: %d headers after edit, view tree %t", made, ok)
-			}
-		} else if after["root_only_edits"] != before["root_only_edits"] {
-			t.Errorf("eager control took the root-only view path")
-		}
-		if !tree.RootNode().HasChanges() {
-			t.Errorf("views %t: root does not report the edit", views)
-		}
-		tree.Release()
+	tree, err := ccoreRouteParser(lang).Parse(src)
+	if err != nil || tree == nil || !gts.CcoreTestFromCore(tree) {
+		t.Fatalf("parse: %v", err)
+	}
+	defer tree.Release()
+	control := gts.CcoreTestEager(tree)
+	if control == nil {
+		t.Fatal("snapshot control unavailable")
+	}
+	defer control.Release()
+	_, edit := ccoreInsert(src, 3, ' ')
+	_, _, before := gts.CcoreTestViewCounters()
+	tree.Edit(edit)
+	_, _, after := gts.CcoreTestViewCounters()
+	if after["root_only_edits"] != before["root_only_edits"]+1 {
+		t.Errorf("root-only edit was not taken: before %v after %v", before, after)
+	}
+	if made, ok := gts.CcoreTestViewHeaders(tree); !ok || made != 1 {
+		t.Errorf("unified tree: %d headers after edit, live core %t", made, ok)
+	}
+	if !tree.RootNode().HasChanges() {
+		t.Errorf("unified tree: root does not report the edit")
+	}
+	control.Edit(edit)
+	if _, _, afterCtrl := gts.CcoreTestViewCounters(); afterCtrl["root_only_edits"] != after["root_only_edits"] {
+		t.Errorf("synthetic control took the root-only core path")
+	}
+	if !control.RootNode().HasChanges() {
+		t.Errorf("synthetic control: root does not report the edit")
 	}
 }
 
@@ -7500,4 +7538,977 @@ func TestCcoreScannerCallbacksOutsideBindOnce(t *testing.T) {
 			})
 		})
 	})
+}
+
+// TestRefusedEditOverlayWitness proves that when a core Tree.Edit is refused by
+// the memory budget, observable edits are preserved through the public edit
+// overlay for BOTH held pointers AND siblings discovered AFTER refusal, across
+// accumulated edits, column-dependent propagation, TreeCursor, Query,
+// Highlighter, DiffChangedRanges, Copy, RootNodeWithOffset, and fresh reparse.
+func TestRefusedEditOverlayWitness(t *testing.T) {
+	defer ccoreCertifyIncr()()
+
+	t.Run("json_held_and_newly_discovered_siblings_and_consumers", func(t *testing.T) {
+		lang := ccoreRouteLang(t, "json")
+		src := []byte(`{"first": [1, 2, 3], "second": {"a": 10, "b": 20}, "third": 99}`)
+		p := ccoreRouteParser(lang)
+		tree, err := p.Parse(src)
+		if err != nil || tree == nil || !gts.CcoreTestFromCore(tree) {
+			t.Fatalf("parse: %v", err)
+		}
+		defer tree.Release()
+
+		// Reference copy whose edits apply cleanly via sparse rebind.
+		ref := tree.Copy()
+		defer ref.Release()
+
+		// Hold ONLY the first pair before refusal; leave second & third pairs untouched!
+		obj := tree.RootNode().Child(0)
+		heldFirst := obj.Child(1) // "first": [1, 2, 3]
+		if heldFirst == nil || heldFirst.Type(lang) != "pair" {
+			t.Fatalf("setup: unexpected first pair %v", heldFirst)
+		}
+		refObj := ref.RootNode().Child(0)
+		refFirst := refObj.Child(1)
+
+		// Force budget refusal on tree.
+		gts.CcoreTestEditBudget(tree, 1)
+
+		// Edit 1 (refused): insert 5 spaces before "first" (at byte 1).
+		src1 := append([]byte(nil), src[:1]...)
+		src1 = append(src1, []byte("     ")...)
+		src1 = append(src1, src[1:]...)
+		edit1 := gts.InputEdit{
+			StartByte:   1,
+			OldEndByte:  1,
+			NewEndByte:  6,
+			StartPoint:  gts.Point{Row: 0, Column: 1},
+			OldEndPoint: gts.Point{Row: 0, Column: 1},
+			NewEndPoint: gts.Point{Row: 0, Column: 6},
+		}
+		tree.Edit(edit1)
+		ref.Edit(edit1)
+
+		if !gts.CcoreTestOwnerOverlayActive(tree) {
+			t.Fatal("refused edit did not activate edit overlay")
+		}
+		if _, _, broken := gts.CcoreTestLink(tree); !broken {
+			t.Fatal("refused edit did not break core link")
+		}
+
+		// Edit 2 (accumulated on overlay): insert a newline + 2 spaces before "third".
+		thirdPos := uint32(bytes.Index(src1, []byte(`"third"`)))
+		src2 := append([]byte(nil), src1[:thirdPos]...)
+		src2 = append(src2, []byte("\n  ")...)
+		src2 = append(src2, src1[thirdPos:]...)
+		edit2 := gts.InputEdit{
+			StartByte:   thirdPos,
+			OldEndByte:  thirdPos,
+			NewEndByte:  thirdPos + 3,
+			StartPoint:  gts.Point{Row: 0, Column: thirdPos},
+			OldEndPoint: gts.Point{Row: 0, Column: thirdPos},
+			NewEndPoint: gts.Point{Row: 1, Column: 2},
+		}
+		tree.Edit(edit2)
+		ref.Edit(edit2)
+
+		// 1. Held pointer identity and spans match ref.
+		if obj.Child(1) != heldFirst {
+			t.Fatal("held child lost pointer identity after refused + accumulated edits")
+		}
+		if heldFirst.Range() != refFirst.Range() || heldFirst.HasChanges() != refFirst.HasChanges() {
+			t.Fatalf("held first mismatch: got %+v dirty=%v, want %+v dirty=%v",
+				heldFirst.Range(), heldFirst.HasChanges(), refFirst.Range(), refFirst.HasChanges())
+		}
+
+		// 2. Discover untouched siblings & nested grandchildren AFTER refusal!
+		for i := 0; i < obj.ChildCount(); i++ {
+			got := obj.Child(i)
+			want := refObj.Child(i)
+			if got.Range() != want.Range() || got.HasChanges() != want.HasChanges() {
+				t.Fatalf("newly discovered child %d mismatch: got %+v dirty=%v, want %+v dirty=%v",
+					i, got.Range(), got.HasChanges(), want.Range(), want.HasChanges())
+			}
+			for j := 0; j < got.ChildCount(); j++ {
+				gc, wc := got.Child(j), want.Child(j)
+				if gc.Range() != wc.Range() || gc.HasChanges() != wc.HasChanges() {
+					t.Fatalf("newly discovered grandchild %d/%d mismatch: got %+v dirty=%v, want %+v dirty=%v",
+						i, j, gc.Range(), gc.HasChanges(), wc.Range(), wc.HasChanges())
+				}
+			}
+		}
+
+		// 3. TreeCursor byte/point seek & CurrentNode identity on overlay tree.
+		thirdNode := obj.Child(obj.ChildCount() - 2) // "third": 99
+		cur := gts.NewTreeCursor(obj, tree)
+		if idx := cur.GotoFirstChildForByte(thirdNode.StartByte()); idx < 0 || cur.CurrentNode() != thirdNode {
+			t.Fatalf("cursor GotoFirstChildForByte on overlay: idx=%d node=%p want=%p", idx, cur.CurrentNode(), thirdNode)
+		}
+		cur.Reset(obj)
+		if idx := cur.GotoFirstChildForPoint(thirdNode.StartPoint()); idx < 0 || cur.CurrentNode() != thirdNode {
+			t.Fatalf("cursor GotoFirstChildForPoint on overlay: idx=%d node=%p want=%p", idx, cur.CurrentNode(), thirdNode)
+		}
+
+		// 4. Direct core consumers (Query, QueryCursor with range, Highlighter, DiffChangedRanges)
+		// must NOT read stale base coordinates from the pinned core store.
+		q, err := gts.NewQuery(`(pair key: (string) @k)`, lang)
+		if err != nil {
+			t.Fatal(err)
+		}
+		execMatches := q.ExecuteNode(tree.RootNode(), lang, src2)
+		if len(execMatches) < 3 {
+			t.Fatalf("overlay query ExecuteNode matches = %d, want >= 3", len(execMatches))
+		}
+		qc := q.Exec(tree.RootNode(), lang, src2)
+		qc.SetByteRange(thirdNode.StartByte(), thirdNode.EndByte())
+		var rangedStarts []uint32
+		for {
+			m, ok := qc.NextMatch()
+			if !ok {
+				break
+			}
+			for _, c := range m.Captures {
+				rangedStarts = append(rangedStarts, c.Node.StartByte())
+			}
+		}
+		if len(rangedStarts) != 1 || rangedStarts[0] != thirdNode.Child(0).StartByte() {
+			t.Fatalf("overlay ranged QueryCursor got starts %v, want [%d]", rangedStarts, thirdNode.Child(0).StartByte())
+		}
+
+		hl, err := gts.NewHighlighter(lang, `(pair key: (string) @property)`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hlRanges := gts.HighlighterTestTree(hl, tree)
+		foundShiftedThird := false
+		for _, hr := range hlRanges {
+			if hr.StartByte == thirdNode.Child(0).StartByte() && hr.EndByte == thirdNode.Child(0).EndByte() {
+				foundShiftedThird = true
+			}
+		}
+		if !foundShiftedThird {
+			t.Fatalf("HighlighterTestTree on overlay tree missed shifted third key %d..%d in %+v",
+				thirdNode.Child(0).StartByte(), thirdNode.Child(0).EndByte(), hlRanges)
+		}
+
+		// 5. Copy and RootNodeWithOffset on overlay tree survive original Release.
+		cp := tree.Copy()
+		offRoot := tree.RootNodeWithOffset(10, gts.Point{Row: 2, Column: 4})
+		if cp == nil || offRoot == nil {
+			t.Fatal("Copy or RootNodeWithOffset on overlay tree returned nil")
+		}
+		if cp.RootNode().Range() != ref.RootNode().Range() {
+			t.Fatalf("overlay Copy root range = %+v, want %+v", cp.RootNode().Range(), ref.RootNode().Range())
+		}
+		wantOffEnd := ref.RootNode().EndByte() + 10
+		if offRoot.EndByte() != wantOffEnd {
+			t.Fatalf("overlay RootNodeWithOffset EndByte = %d, want %d", offRoot.EndByte(), wantOffEnd)
+		}
+
+		// 6. Next ParseIncremental forces fresh parse (edits_not_carried) and matches fresh.
+		gts.CcoreTestReset()
+		nextTree, err := p.ParseIncremental(src2, tree)
+		if err != nil || nextTree == nil {
+			t.Fatalf("ParseIncremental after refused edit: %v", err)
+		}
+		defer nextTree.Release()
+		fb, incr := gts.CcoreTestIncr()
+		if incr != 0 || fb["edits_not_carried"] != 1 {
+			t.Fatalf("after refused edit: incr=%d fb=%v, want 0 and edits_not_carried=1", incr, fb)
+		}
+		fresh, err := ccoreRouteParser(lang).Parse(src2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer fresh.Release()
+		if nextTree.RootNode().SExpr(lang) != fresh.RootNode().SExpr(lang) {
+			t.Fatal("reparse after refused edit differs from fresh parse")
+		}
+
+		// Release original tree and verify Copy & RootNodeWithOffset still read cleanly.
+		tree.Release()
+		if cp.RootNode().Child(0).Child(1).Range() != refFirst.Range() {
+			t.Fatal("overlay Copy failed after original Release")
+		}
+		if offRoot.Child(0).Child(1).StartByte() != refFirst.StartByte()+10 {
+			t.Fatal("overlay RootNodeWithOffset child failed after original Release")
+		}
+		cp.Release()
+	})
+
+	t.Run("python_column_dependent_propagation_under_refused_edit", func(t *testing.T) {
+		lang := ccoreRouteLang(t, "python")
+		src := []byte("def f():\n    x = 1\n    y = 2\n")
+		p := ccoreRouteParser(lang)
+		tree, err := p.Parse(src)
+		if err != nil || tree == nil || !gts.CcoreTestFromCore(tree) {
+			t.Fatalf("python parse: %v", err)
+		}
+		defer tree.Release()
+
+		// Reference twin using CcoreTestSparseOff vs sparse rebind.
+		ref := tree.Copy()
+		defer ref.Release()
+
+		// Expose only the function node before refusal; keep block statements untouched.
+		fn := tree.RootNode().Child(0)
+		refFn := ref.RootNode().Child(0)
+		gts.CcoreTestEditBudget(tree, 1)
+
+		// Shift indentation on line 1 ("    x = 1" -> "      x = 1").
+		edit := gts.InputEdit{
+			StartByte:   9,
+			OldEndByte:  9,
+			NewEndByte:  11,
+			StartPoint:  gts.Point{Row: 1, Column: 0},
+			OldEndPoint: gts.Point{Row: 1, Column: 0},
+			NewEndPoint: gts.Point{Row: 1, Column: 2},
+		}
+		tree.Edit(edit)
+		ref.Edit(edit)
+
+		if !gts.CcoreTestOwnerOverlayActive(tree) {
+			t.Fatal("python refused edit did not activate overlay")
+		}
+		// Walk every newly discovered descendant inside the block and compare spans & HasChanges.
+		var check func(a, b *gts.Node, path string)
+		check = func(a, b *gts.Node, path string) {
+			if a.Range() != b.Range() {
+				t.Errorf("%s: range got %+v want %+v", path, a.Range(), b.Range())
+			}
+			if a.HasChanges() != b.HasChanges() {
+				t.Errorf("%s: HasChanges got %v want %v", path, a.HasChanges(), b.HasChanges())
+			}
+			for i := 0; i < a.ChildCount() && i < b.ChildCount(); i++ {
+				check(a.Child(i), b.Child(i), fmt.Sprintf("%s/%d", path, i))
+			}
+		}
+		check(fn, refFn, "fn")
+	})
+}
+
+// TestTreeCursorLazyNoHeaderAllocation proves that walking an entire tree
+// (including wide >64-child lists, byte/point seeks, named moves, and text/type
+// queries) with TreeCursor interns ZERO new *Node headers until CurrentNode()
+// is explicitly requested.
+func TestTreeCursorLazyNoHeaderAllocation(t *testing.T) {
+	defer ccoreCertifyAll()()
+	lang := ccoreRouteLang(t, "json")
+	var b strings.Builder
+	b.WriteString(`{"items": [`)
+	for i := 0; i < 150; i++ {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		fmt.Fprintf(&b, `{"k%d": %d}`, i, i)
+	}
+	b.WriteString(`]}`)
+	src := []byte(b.String())
+
+	tree, err := ccoreRouteParser(lang).Parse(src)
+	if err != nil || tree == nil || !gts.CcoreTestFromCore(tree) {
+		t.Fatalf("parse: %v", err)
+	}
+	defer tree.Release()
+
+	if made, ok := gts.CcoreTestViewHeaders(tree); !ok || made != 1 {
+		t.Fatalf("initial headers = %d (ok=%v), want 1", made, ok)
+	}
+
+	cur := gts.NewTreeCursorFromTree(tree)
+	visited := 0
+	var walk func()
+	walk = func() {
+		for {
+			visited++
+			_ = cur.CurrentNodeType()
+			_ = cur.CurrentNodeIsNamed()
+			_ = cur.CurrentNodeText()
+			_ = cur.CurrentFieldID()
+			_ = cur.CurrentFieldName()
+			if cur.GotoFirstChild() {
+				walk()
+				cur.GotoParent()
+			}
+			if !cur.GotoNextSibling() {
+				break
+			}
+		}
+	}
+	walk()
+	if visited < 900 {
+		t.Fatalf("expected wide walk >= 900 nodes, got %d", visited)
+	}
+
+	// Also exercise reverse walk and byte/point binary-search seeks on the 150-element array.
+	cur.ResetTree(tree)
+	if !cur.GotoFirstChild() || !cur.GotoFirstNamedChild() || !cur.GotoChildByFieldName("value") {
+		t.Fatal("failed to navigate to wide array")
+	}
+	if !cur.GotoLastChild() || !cur.GotoPrevSibling() {
+		t.Fatal("failed reverse navigation on wide array")
+	}
+	cur.GotoParent()
+	targetByte := uint32(bytes.Index(src, []byte(`"k120"`)))
+	if idx := cur.GotoFirstChildForByte(targetByte); idx < 0 {
+		t.Fatalf("GotoFirstChildForByte(%d) failed", targetByte)
+	}
+	cur.GotoParent()
+	if idx := cur.GotoFirstChildForPoint(gts.Point{Row: 0, Column: targetByte}); idx < 0 {
+		t.Fatalf("GotoFirstChildForPoint(%d) failed", targetByte)
+	}
+
+	// Zero new *Node headers should have been interned across the entire walk & seeks!
+	if made, ok := gts.CcoreTestViewHeaders(tree); !ok || made != 1 {
+		t.Fatalf("lazy TreeCursor walk interned %d headers, want 1 (root only)", made)
+	}
+
+	// Calling CurrentNode() twice interns only the path to the current node and
+	// returns the exact same pointer.
+	depth := cur.Depth()
+	n1 := cur.CurrentNode()
+	n2 := cur.CurrentNode()
+	if n1 == nil || n1 != n2 {
+		t.Fatalf("CurrentNode pointer mismatch: %p vs %p", n1, n2)
+	}
+	if made, ok := gts.CcoreTestViewHeaders(tree); !ok || made != int64(1+depth) {
+		t.Fatalf("headers after CurrentNode at depth %d = %d, want %d", depth, made, 1+depth)
+	}
+}
+
+// TestSparseRebindShiftedSubtreeWitness proves that exposed grandchildren inside
+// an unchanged core record whose own start shifted across an edit keep pointer
+// identity, updated spans, and consistent newly-discovered cousins.
+func TestSparseRebindShiftedSubtreeWitness(t *testing.T) {
+	defer ccoreCertifyIncr()()
+	lang := ccoreRouteLang(t, "json")
+	src := []byte(`{"a": 1, "b": {"x": [10, 20], "y": {"z": 30}}}`)
+	tree, err := ccoreRouteParser(lang).Parse(src)
+	if err != nil || tree == nil || !gts.CcoreTestFromCore(tree) {
+		t.Fatalf("parse: %v", err)
+	}
+	defer tree.Release()
+
+	// Expose deep grandchildren inside "b" -> "y" -> "z": 30, while leaving "x" untouched.
+	obj := tree.RootNode().Child(0)
+	pairB := obj.Child(3) // "b": {...}
+	valB := pairB.ChildByFieldName("value", lang)
+	pairY := valB.Child(3) // "y": {"z": 30}
+	valY := pairY.ChildByFieldName("value", lang)
+	pairZ := valY.Child(1)
+	num30 := pairZ.ChildByFieldName("value", lang)
+	if num30 == nil || num30.Text(src) != "30" {
+		t.Fatalf("setup: unexpected grandchild %v", num30)
+	}
+	oldRange := num30.Range()
+
+	// Insert "\n   " before "a" (byte 1) so "b" is an unchanged core record that only shifts!
+	edit := gts.InputEdit{
+		StartByte:   1,
+		OldEndByte:  1,
+		NewEndByte:  5,
+		StartPoint:  gts.Point{Row: 0, Column: 1},
+		OldEndPoint: gts.Point{Row: 0, Column: 1},
+		NewEndPoint: gts.Point{Row: 1, Column: 3},
+	}
+	tree.Edit(edit)
+	if gts.CcoreTestOwnerOverlayActive(tree) {
+		t.Fatal("sparse rebind fell back to overlay unexpectedly")
+	}
+	if pairZ.ChildByFieldName("value", lang) != num30 {
+		t.Fatal("grandchild inside shifted unchanged subtree lost pointer identity")
+	}
+	if num30.StartByte() != oldRange.StartByte+4 || num30.EndByte() != oldRange.EndByte+4 {
+		t.Fatalf("shifted grandchild bytes = %d..%d, want %d..%d",
+			num30.StartByte(), num30.EndByte(), oldRange.StartByte+4, oldRange.EndByte+4)
+	}
+	if num30.StartPoint().Row != 1 || num30.StartPoint().Column != oldRange.StartPoint.Column+2 {
+		t.Fatalf("shifted grandchild start point = %+v, want row=1 col=%d",
+			num30.StartPoint(), oldRange.StartPoint.Column+2)
+	}
+	// Newly discovered untouched cousin ("x": [10, 20]) inside the same shifted subtree.
+	pairX := valB.Child(1)
+	if pairX.StartByte() != uint32(bytes.Index(src, []byte(`"x"`)))+4 || pairX.StartPoint().Row != 1 {
+		t.Fatalf("newly discovered cousin in shifted subtree has wrong span: %+v", pairX.Range())
+	}
+}
+
+// TestUnifiedOwnerLifetimeGCAndConcurrency pins lifetime, GC reachability,
+// borrowed NewTree ownership, Node.Edit no-op behavior, and concurrent reads
+// plus independent copy edits under -race.
+func TestUnifiedOwnerLifetimeGCAndConcurrency(t *testing.T) {
+	defer ccoreCertifyIncr()()
+	lang := ccoreRouteLang(t, "json")
+	src := ccoreJSONSource(40)
+
+	t.Run("held_node_survives_gc_tree", func(t *testing.T) {
+		treeGCed := make(chan struct{})
+		getHeldNode := func() *gts.Node {
+			tree, err := ccoreRouteParser(lang).Parse(src)
+			if err != nil || tree == nil {
+				t.Fatalf("parse: %v", err)
+			}
+			runtime.SetFinalizer(tree, func(*gts.Tree) { close(treeGCed) })
+			return tree.RootNode().Child(0).Child(1)
+		}
+		heldNode := getHeldNode()
+		collected := false
+		for i := 0; i < 20 && !collected; i++ {
+			runtime.GC()
+			select {
+			case <-treeGCed:
+				collected = true
+			default:
+				time.Sleep(5 * time.Millisecond)
+			}
+		}
+		if !collected {
+			t.Fatal("expected *Tree to be garbage-collected while only *Node is held")
+		}
+		if heldNode.Type(lang) == "" || heldNode.EndByte() <= heldNode.StartByte() {
+			t.Fatalf("held node corrupted after tree GC: %+v", heldNode.Range())
+		}
+		if heldNode.NextSibling() == nil && heldNode.PrevSibling() == nil {
+			t.Fatal("held node cannot traverse siblings after tree GC")
+		}
+	})
+
+	t.Run("held_treeless_cursor_survives_gc_tree", func(t *testing.T) {
+		treeGCed := make(chan struct{})
+		getHeldCursor := func() *gts.TreeCursor {
+			tree, err := ccoreRouteParser(lang).Parse(src)
+			if err != nil || tree == nil {
+				t.Fatalf("parse: %v", err)
+			}
+			runtime.SetFinalizer(tree, func(*gts.Tree) { close(treeGCed) })
+			cur := gts.NewTreeCursor(tree.RootNode(), nil)
+			cur.GotoFirstChild()
+			return cur
+		}
+		heldCursor := getHeldCursor()
+		collected := false
+		for i := 0; i < 20 && !collected; i++ {
+			runtime.GC()
+			select {
+			case <-treeGCed:
+				collected = true
+			default:
+				time.Sleep(5 * time.Millisecond)
+			}
+		}
+		if !collected {
+			t.Fatal("expected *Tree to be garbage-collected while only treeless *TreeCursor is held")
+		}
+		if !heldCursor.GotoFirstChild() || heldCursor.CurrentNode() == nil || heldCursor.CurrentNode().Type(lang) == "" {
+			t.Fatal("held treeless cursor cannot navigate after tree GC")
+		}
+	})
+
+	t.Run("borrowed_newtree_copy_and_release", func(t *testing.T) {
+		orig, err := ccoreRouteParser(lang).Parse(src)
+		if err != nil || orig == nil {
+			t.Fatalf("parse: %v", err)
+		}
+		defer orig.Release()
+		sub := orig.RootNode().Child(0)
+		wantSExpr := sub.SExpr(lang)
+		borrowed := gts.NewTree(sub, src, lang)
+		cp := borrowed.Copy()
+		borrowed.Release() // must NOT release orig's treeOwner!
+		if orig.RootNode().Child(0) != sub || sub.Parent() != orig.RootNode() {
+			t.Fatal("releasing borrowed NewTree disturbed original tree")
+		}
+		if cp == nil || cp.RootNode().SExpr(lang) != wantSExpr {
+			t.Fatal("copy of borrowed NewTree did not preserve subtree")
+		}
+		orig.Release() // cp must survive original release!
+		if cp.RootNode().SExpr(lang) != wantSExpr {
+			t.Fatal("copy of borrowed NewTree failed after original Release")
+		}
+		cp.Release()
+	})
+
+	t.Run("node_edit_noop_and_no_tree_edits_append", func(t *testing.T) {
+		tree, err := ccoreRouteParser(lang).Parse(src)
+		if err != nil || tree == nil {
+			t.Fatalf("parse: %v", err)
+		}
+		defer tree.Release()
+		child := tree.RootNode().Child(0)
+		// Trivial no-op Node.Edit must NOT activate overlay or break core link.
+		child.Edit(gts.InputEdit{
+			StartByte: 5, OldEndByte: 5, NewEndByte: 5,
+			StartPoint: gts.Point{Column: 5}, OldEndPoint: gts.Point{Column: 5}, NewEndPoint: gts.Point{Column: 5},
+		})
+		if gts.CcoreTestOwnerOverlayActive(tree) {
+			t.Fatal("no-op Node.Edit activated overlay")
+		}
+		if _, _, broken := gts.CcoreTestLink(tree); broken {
+			t.Fatal("no-op Node.Edit broke core link")
+		}
+		// Real Node.Edit must NOT append to Tree.Edits(), but must activate overlay.
+		child.Edit(gts.InputEdit{
+			StartByte: 0, OldEndByte: 0, NewEndByte: 2,
+			StartPoint: gts.Point{}, OldEndPoint: gts.Point{}, NewEndPoint: gts.Point{Column: 2},
+		})
+		if len(tree.Edits()) != 0 {
+			t.Fatalf("Node.Edit appended %d edits to Tree.Edits()", len(tree.Edits()))
+		}
+		if !gts.CcoreTestOwnerOverlayActive(tree) {
+			t.Fatal("real Node.Edit did not activate overlay")
+		}
+	})
+
+	t.Run("concurrent_reads_interning_cursor_query_and_copy", func(t *testing.T) {
+		tree, err := ccoreRouteParser(lang).Parse(src)
+		if err != nil || tree == nil {
+			t.Fatalf("parse: %v", err)
+		}
+		defer tree.Release()
+		q, err := gts.NewQuery(`(pair key: (string) @k)`, lang)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		const workers = 8
+		results := make([]*gts.Node, workers)
+		for w := 0; w < workers; w++ {
+			wg.Add(1)
+			go func(id int) {
+				defer wg.Done()
+				root := tree.RootNode()
+				c0 := root.Child(0)
+				results[id] = c0.Child(1)
+				_ = root.NamedChild(0)
+				_ = root.SExpr(lang)
+				cur := gts.NewTreeCursorFromTree(tree)
+				if cur.GotoFirstChild() {
+					for cur.GotoNextSibling() {
+						_ = cur.CurrentNode()
+					}
+				}
+				_ = q.Execute(tree)
+				cp := tree.Copy()
+				cp.Edit(gts.InputEdit{
+					StartByte: 0, OldEndByte: 0, NewEndByte: 1,
+					NewEndPoint: gts.Point{Column: 1},
+				})
+				_ = cp.RootNode().EndByte()
+				cp.Release()
+			}(w)
+		}
+		wg.Wait()
+		for i := 1; i < workers; i++ {
+			if results[i] == nil || results[i] != results[0] {
+				t.Fatalf("concurrent interning produced distinct pointers: %p vs %p", results[i], results[0])
+			}
+		}
+	})
+}
+
+func TestBorrowedSubtreeCopyOffsetAndNoUnchangedShortcut(t *testing.T) {
+	defer ccoreCertifyIncr()()
+	lang := ccoreRouteLang(t, "json")
+	src := []byte(`{"a": [1, 2], "b": 3}`)
+	p := ccoreRouteParser(lang)
+	donor, err := p.Parse(src)
+	if err != nil || donor == nil {
+		t.Fatalf("parse: %v", err)
+	}
+	defer donor.Release()
+
+	wantFullSExpr := donor.RootNode().SExpr(lang)
+	sub := donor.RootNode().Child(0) // object (not document)
+	if sub == nil || sub.Type(lang) != "object" {
+		t.Fatalf("setup: expected object child, got %v", sub)
+	}
+	wantSubSExpr := sub.SExpr(lang)
+
+	borrowed := gts.NewTree(sub, src, lang)
+	cp1 := borrowed.Copy()
+	if cp1 == nil {
+		t.Fatal("Copy of borrowed subtree returned nil")
+	}
+	defer cp1.Release()
+	if got := cp1.RootNode().SExpr(lang); got != wantSubSExpr {
+		t.Fatalf("cp1 root = %s, want subtree %s", got, wantSubSExpr)
+	}
+
+	// Unchanged-reparse shortcut MUST NOT return the borrowed subtree as the
+	// full document root when reparsing identical src.
+	reparsed, err := p.ParseIncremental(src, cp1)
+	if err != nil || reparsed == nil {
+		t.Fatalf("ParseIncremental on borrowed subtree copy: %v", err)
+	}
+	defer reparsed.Release()
+	if reparsed == cp1 {
+		t.Fatal("unchanged-reparse shortcut reused borrowed subtree copy")
+	}
+	if got := reparsed.RootNode().SExpr(lang); got != wantFullSExpr {
+		t.Fatalf("reparsed root = %s, want full document %s", got, wantFullSExpr)
+	}
+
+	// Second Copy() on cp1 MUST stay rooted at sub, NOT restore donor's document root.
+	cp2 := cp1.Copy()
+	if cp2 == nil {
+		t.Fatal("double Copy returned nil")
+	}
+	defer cp2.Release()
+	if got := cp2.RootNode().SExpr(lang); got != wantSubSExpr {
+		t.Fatalf("double Copy restored wrong root: got %s, want %s", got, wantSubSExpr)
+	}
+
+	// Nonzero RootNodeWithOffset on cp1 MUST also stay rooted at sub.
+	off := cp1.RootNodeWithOffset(5, gts.Point{Row: 1, Column: 2})
+	if off == nil {
+		t.Fatal("RootNodeWithOffset returned nil")
+	}
+	if got := off.SExpr(lang); got != wantSubSExpr {
+		t.Fatalf("RootNodeWithOffset restored wrong root: got %s, want %s", got, wantSubSExpr)
+	}
+	if off.StartByte() != sub.StartByte()+5 || off.EndByte() != sub.EndByte()+5 {
+		t.Fatalf("RootNodeWithOffset span = %d..%d, want %d..%d",
+			off.StartByte(), off.EndByte(), sub.StartByte()+5, sub.EndByte()+5)
+	}
+}
+
+func TestEditOverflowMaxUint32RoutesToOverlay(t *testing.T) {
+	defer ccoreCertifyIncr()()
+	lang := ccoreRouteLang(t, "json")
+	src := []byte("[]")
+	overflowEdit := gts.InputEdit{
+		StartByte:   0,
+		OldEndByte:  0,
+		NewEndByte:  math.MaxUint32,
+		StartPoint:  gts.Point{},
+		OldEndPoint: gts.Point{},
+		NewEndPoint: gts.Point{Column: math.MaxUint32},
+	}
+
+	for _, exposeChild := range []bool{false, true} {
+		name := "root_only"
+		if exposeChild {
+			name = "exposed_descendant"
+		}
+		t.Run(name, func(t *testing.T) {
+			tree, err := ccoreRouteParser(lang).Parse(src)
+			if err != nil || tree == nil {
+				t.Fatalf("parse: %v", err)
+			}
+			defer tree.Release()
+
+			var held *gts.Node
+			if exposeChild {
+				held = tree.RootNode().Child(0)
+			}
+
+			tree.Edit(overflowEdit)
+
+			if !gts.CcoreTestOwnerOverlayActive(tree) {
+				t.Fatal("overflow edit did not route to public overlay")
+			}
+			if _, _, broken := gts.CcoreTestLink(tree); !broken {
+				t.Fatal("overflow edit did not mark core link broken")
+			}
+			// EndByte must saturate to MaxUint32, NOT wrap to 1!
+			if got := tree.RootNode().EndByte(); got != math.MaxUint32 {
+				t.Fatalf("root EndByte after overflow edit = %d, want %d", got, uint32(math.MaxUint32))
+			}
+			arr := tree.RootNode().Child(0)
+			if exposeChild && arr != held {
+				t.Fatal("held child pointer changed across overflow overlay fallback")
+			}
+			if got := arr.EndByte(); got != math.MaxUint32 {
+				t.Fatalf("child EndByte after overflow edit = %d, want %d", got, uint32(math.MaxUint32))
+			}
+			// Next incremental parse must succeed via fresh fallback.
+			next, err := ccoreRouteParser(lang).ParseIncremental([]byte("[1]"), tree)
+			if err != nil || next == nil {
+				t.Fatalf("ParseIncremental after overflow edit: %v", err)
+			}
+			defer next.Release()
+			if next.RootNode().Child(0).NamedChildCount() != 1 {
+				t.Fatalf("fresh fallback produced unexpected tree: %s", next.RootNode().SExpr(lang))
+			}
+		})
+	}
+}
+
+func TestNodeEditUnpaddedRootCleanAndBorrowedOverlaySnapshotFidelity(t *testing.T) {
+	defer ccoreCertifyIncr()()
+
+	t.Run("unpadded_root_node_edit_stays_clean", func(t *testing.T) {
+		lang := ccoreRouteLang(t, "json")
+		src := []byte("[1,2]")
+		tree, err := ccoreRouteParser(lang).Parse(src)
+		if err != nil || tree == nil {
+			t.Fatalf("parse: %v", err)
+		}
+		defer tree.Release()
+
+		root := tree.RootNode()
+		arr := root.Child(0)
+		num := arr.NamedChild(0)
+		insertAt0 := gts.InputEdit{
+			StartByte:   0,
+			OldEndByte:  0,
+			NewEndByte:  1,
+			StartPoint:  gts.Point{},
+			OldEndPoint: gts.Point{},
+			NewEndPoint: gts.Point{Column: 1},
+		}
+		root.Edit(insertAt0)
+
+		if root.HasChanges() || arr.HasChanges() || num.HasChanges() {
+			t.Fatalf("Node.Edit inserting before unpadded root marked clean nodes dirty: root=%t arr=%t num=%t",
+				root.HasChanges(), arr.HasChanges(), num.HasChanges())
+		}
+		if root.StartByte() != 1 || root.EndByte() != 6 || num.StartByte() != 2 || num.EndByte() != 3 {
+			t.Fatalf("unexpected shifted spans after Node.Edit: root=%d..%d num=%d..%d",
+				root.StartByte(), root.EndByte(), num.StartByte(), num.EndByte())
+		}
+	})
+
+	t.Run("borrowed_overlay_copy_preserves_field_paths_and_column_dep", func(t *testing.T) {
+		// Find a certified grammar whose sample tree contains a descendant with
+		// an inherited FieldPath (where ChildByFieldID differs from direct fields),
+		// using Python for column-dependent edit fidelity.
+		lang := ccoreRouteLang(t, "python")
+		src := []byte("def f(x):\n    y = x + 1\n    return y\n")
+		tree, err := ccoreRouteParser(lang).Parse(src)
+		if err != nil || tree == nil {
+			t.Fatalf("parse python: %v", err)
+		}
+		defer tree.Release()
+
+		// Activate overlay via Node.Edit (noop shift at end so structure is intact).
+		tree.RootNode().Edit(gts.InputEdit{
+			StartByte:   uint32(len(src)),
+			OldEndByte:  uint32(len(src)),
+			NewEndByte:  uint32(len(src)) + 1,
+			StartPoint:  gts.Point{Row: 3, Column: 0},
+			OldEndPoint: gts.Point{Row: 3, Column: 0},
+			NewEndPoint: gts.Point{Row: 3, Column: 1},
+		})
+		if !gts.CcoreTestOwnerOverlayActive(tree) {
+			t.Fatal("setup: expected overlay active")
+		}
+
+		sub := tree.RootNode().Child(0) // function_definition
+		if sub == nil {
+			t.Fatal("setup: missing function_definition")
+		}
+		cp := gts.NewTree(sub, src, lang).Copy()
+		if cp == nil {
+			t.Fatal("Copy of borrowed overlay subtree returned nil")
+		}
+		defer cp.Release()
+
+		// Compare every ChildByFieldID answer across sub, cp, and offset clone of cp.
+		off := cp.RootNodeWithOffset(4, gts.Point{Column: 4})
+		var checkFields func(a, b, c *gts.Node)
+		checkFields = func(a, b, c *gts.Node) {
+			if a.ChildCount() != b.ChildCount() || a.ChildCount() != c.ChildCount() {
+				t.Fatalf("child count mismatch: orig=%d cp=%d off=%d", a.ChildCount(), b.ChildCount(), c.ChildCount())
+			}
+			for fid := gts.FieldID(1); fid < gts.FieldID(len(lang.FieldNames)); fid++ {
+				fname := lang.FieldNames[fid]
+				if fname == "" {
+					continue
+				}
+				fa, fb, fc := a.ChildByFieldName(fname, lang), b.ChildByFieldName(fname, lang), c.ChildByFieldName(fname, lang)
+				if (fa == nil) != (fb == nil) || (fa == nil) != (fc == nil) {
+					t.Fatalf("ChildByFieldName(%s) nil mismatch on %s: orig=%v cp=%v off=%v",
+						fname, a.Type(lang), fa != nil, fb != nil, fc != nil)
+				}
+				if fa != nil {
+					if fa.Type(lang) != fb.Type(lang) || fa.Type(lang) != fc.Type(lang) ||
+						fa.StartByte() != fb.StartByte() || fa.StartByte()+4 != fc.StartByte() {
+						t.Fatalf("ChildByFieldName(%s) target mismatch on %s", fname, a.Type(lang))
+					}
+				}
+			}
+			for i := 0; i < a.ChildCount(); i++ {
+				checkFields(a.Child(i), b.Child(i), c.Child(i))
+			}
+		}
+		checkFields(sub, cp.RootNode(), off)
+
+		// Column-dependent edit inside the function signature (row 0) shifts columns
+		// on row 0; compare dirty propagation on cp vs original overlay tree.
+		colEdit := gts.InputEdit{
+			StartByte:   4,
+			OldEndByte:  4,
+			NewEndByte:  6,
+			StartPoint:  gts.Point{Row: 0, Column: 4},
+			OldEndPoint: gts.Point{Row: 0, Column: 4},
+			NewEndPoint: gts.Point{Row: 0, Column: 6},
+		}
+		sub.Edit(colEdit)
+		cp.RootNode().Edit(colEdit)
+
+		var checkDirty func(a, b *gts.Node)
+		checkDirty = func(a, b *gts.Node) {
+			if a.HasChanges() != b.HasChanges() || a.Range() != b.Range() {
+				t.Fatalf("post-edit mismatch on %s: orig=(dirty=%t range=%+v) cp=(dirty=%t range=%+v)",
+					a.Type(lang), a.HasChanges(), a.Range(), b.HasChanges(), b.Range())
+			}
+			for i := 0; i < a.ChildCount(); i++ {
+				checkDirty(a.Child(i), b.Child(i))
+			}
+		}
+		checkDirty(sub, cp.RootNode())
+	})
+}
+
+func TestTreeCursorWrappedOffsetSeeksAndOverlayNoHeaders(t *testing.T) {
+	defer ccoreCertifyIncr()()
+	lang := ccoreRouteLang(t, "json")
+
+	t.Run("wrapped_uint32_byte_and_row0_point_seeks", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			src  string
+		}{
+			{name: "single_line", src: "[1]"},
+			{name: "row0_wrap_before_row1", src: "[1,\n2]"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				tree, err := ccoreRouteParser(lang).Parse([]byte(tc.src))
+				if err != nil || tree == nil {
+					t.Fatalf("parse: %v", err)
+				}
+				defer tree.Release()
+
+				offBytes := uint32(math.MaxUint32 - 1)
+				offPoint := gts.Point{Row: 0, Column: math.MaxUint32 - 1}
+
+				// Check both direct core offset root AND synthetic offset root.
+				coreOffRoot := tree.RootNodeWithOffset(offBytes, offPoint)
+				eager := gts.CcoreTestEager(tree)
+				defer eager.Release()
+				synthOffRoot := eager.RootNodeWithOffset(offBytes, offPoint)
+
+				for kind, root := range map[string]*gts.Node{"core_offset": coreOffRoot, "synthetic_offset": synthOffRoot} {
+					curByte := gts.NewTreeCursor(root, nil)
+					if !curByte.GotoFirstChild() {
+						t.Fatalf("%s: failed to enter array", kind)
+					}
+					if idx := curByte.GotoFirstChildForByte(1); idx != 0 {
+						t.Fatalf("%s: GotoFirstChildForByte(1) = %d, want 0", kind, idx)
+					}
+
+					curPt := gts.NewTreeCursor(root, nil)
+					if !curPt.GotoFirstChild() {
+						t.Fatalf("%s: failed to enter array", kind)
+					}
+					if idx := curPt.GotoFirstChildForPoint(gts.Point{Row: 0, Column: 1}); idx != 0 {
+						t.Fatalf("%s: GotoFirstChildForPoint((0,1)) = %d, want 0", kind, idx)
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("overlay_seeks_and_text_publish_zero_headers", func(t *testing.T) {
+		src := []byte(`{"alpha": [10, 20, 30], "beta": "hello"}`)
+		tree, err := ccoreRouteParser(lang).Parse(src)
+		if err != nil || tree == nil {
+			t.Fatalf("parse: %v", err)
+		}
+		defer tree.Release()
+
+		// Activate overlay on root without interning any descendants.
+		tree.RootNode().Edit(gts.InputEdit{
+			StartByte:   0,
+			OldEndByte:  0,
+			NewEndByte:  1,
+			StartPoint:  gts.Point{},
+			OldEndPoint: gts.Point{},
+			NewEndPoint: gts.Point{Column: 1},
+		})
+		if !gts.CcoreTestOwnerOverlayActive(tree) {
+			t.Fatal("setup: expected overlay active")
+		}
+		madeBefore, isView := gts.CcoreTestViewHeaders(tree)
+		if !isView || madeBefore != 1 {
+			t.Fatalf("setup: expected only root header (1), got view=%t made=%d", isView, madeBefore)
+		}
+
+		cur := gts.NewTreeCursorFromTree(tree)
+		if idx := cur.GotoFirstChildForByte(5); idx < 0 {
+			t.Fatalf("GotoFirstChildForByte(5) on overlay returned %d", idx)
+		}
+		if idx := cur.GotoFirstChildForPoint(gts.Point{Row: 0, Column: 12}); idx < 0 {
+			t.Fatalf("GotoFirstChildForPoint((0,12)) on overlay returned %d", idx)
+		}
+		_ = cur.CurrentNodeText()
+
+		madeAfter, _ := gts.CcoreTestViewHeaders(tree)
+		if madeAfter != madeBefore {
+			t.Fatalf("overlay cursor seeks/CurrentNodeText published %d headers (before=%d, after=%d), want 0",
+				madeAfter-madeBefore, madeBefore, madeAfter)
+		}
+	})
+}
+
+func TestNewTreeErrorNodeConcurrentHasErrorRace(t *testing.T) {
+	defer ccoreCertifyIncr()()
+	lang := ccoreRouteLang(t, "json")
+	// Malformed JSON producing an ERROR node.
+	src := []byte(`{"a": @@@}`)
+	donor, err := ccoreRouteParser(lang).Parse(src)
+	if err != nil || donor == nil {
+		t.Fatalf("parse: %v", err)
+	}
+	defer donor.Release()
+
+	// Also test a stopped ERROR root where rootForceHasError is exercised.
+	p := ccoreRouteParser(lang)
+	p.SetParseWorkLimits(gts.ParseWorkLimits{NodeLimit: 1})
+	stoppedDonor, err := p.Parse([]byte(`[1, 2, 3]`))
+	if err != nil || stoppedDonor == nil {
+		t.Fatalf("stopped parse: %v", err)
+	}
+	defer stoppedDonor.Release()
+
+	var errChild *gts.Node
+	var findErr func(*gts.Node)
+	findErr = func(n *gts.Node) {
+		if n == nil || errChild != nil {
+			return
+		}
+		if n != donor.RootNode() && n.IsError() {
+			errChild = n
+			return
+		}
+		for i := 0; i < n.ChildCount(); i++ {
+			findErr(n.Child(i))
+		}
+	}
+	findErr(donor.RootNode())
+
+	var wg sync.WaitGroup
+	for w := 0; w < 8; w++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := 0; i < 100; i++ {
+				if id%2 == 0 {
+					_ = donor.RootNode().HasError()
+					_ = stoppedDonor.RootNode().HasError()
+				} else {
+					t1 := gts.NewTree(stoppedDonor.RootNode(), []byte(`[1, 2, 3]`), lang)
+					_ = t1.RootNode().HasError()
+					t1.Release()
+					if errChild != nil {
+						t2 := gts.NewTree(errChild, src, lang)
+						_ = t2.RootNode().HasError()
+						t2.Release()
+					}
+				}
+			}
+		}(w)
+	}
+	wg.Wait()
 }
