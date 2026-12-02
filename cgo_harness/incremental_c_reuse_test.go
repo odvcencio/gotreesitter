@@ -58,7 +58,9 @@ func TestIncrementalCReuseCommentTrailingNewline(t *testing.T) {
 	defer ct.Close()
 	assertLockedCTreeExact(t, "trailing comment incremental", next, lang, ct)
 	assertLockedCTreeExact(t, "trailing comment fresh", fresh, lang, ct)
-	if !profile.OldTreeReuseRoute || profile.ReuseUnsupported || profile.ReusedSubtrees != 0 || profile.ReusedBytes != 0 {
+	// The core may reuse the unchanged prefix subtrees (matching C), while the
+	// EOF-dependent tail and root must be rebuilt.
+	if !profile.OldTreeReuseRoute || profile.ReuseUnsupported || profile.NewNodesAllocated == 0 || profile.ReusedBytes >= uint64(len(base)) || next.RootNode() == old.RootNode() {
 		t.Fatalf("EOF-dependent comment root must be rebuilt: %+v", profile)
 	}
 	t.Logf("COMMENT_EOF tokens=%d nodes=%d reused_subtrees=%d reused_bytes=%d", profile.TokensConsumed, profile.NewNodesAllocated, profile.ReusedSubtrees, profile.ReusedBytes)

@@ -1338,19 +1338,15 @@ func buildExternalLexStates(lang *gotreesitter.Language, tables *LRTables, ng *N
 					if !suppressed && symID == closeBlockSymID &&
 						blockContinuationSymID >= 0 && actionsAreReduceOnly(actionList) {
 						// A reduce-only `_close_block` state that reduces
-						// `_blank_line_newline` AND offers a `block_continuation`
-						// SHIFT is the fenced_code_block / container body: the
-						// parser can consume a continuation marker to keep reading
-						// the body, and the bundled scanner's eager `_close_block`
-						// would otherwise truncate it. Genuine block boundaries
-						// keep `_close_block`. The `_blank_line_newline` reduce is
-						// the load-bearing discriminator: the html_block type 6/7
-						// termination also reduces a blank line with a
-						// `block_continuation` shift, but via the de-merged
-						// `_html_block_blank_line_newline` (see markdown_grammar.go)
-						// — it MUST keep `_close_block` so the html block closes at
-						// its blank line, so we require the `_blank_line_newline`
-						// LHS specifically rather than any blank-line reduce.
+						// `_blank_line_newline` (either before or after shifting
+						// `block_continuation`) is inside a container/fence blank
+						// line: the bundled scanner's unconditional `_close_block`
+						// trigger would otherwise fire and wrap the continuation in
+						// an ERROR. Genuine block boundaries keep `_close_block`.
+						// The `_blank_line_newline` reduce is the load-bearing
+						// discriminator: html_block type 6/7 termination reduces a
+						// blank line via the de-merged `_html_block_blank_line_newline`
+						// (see markdown_grammar.go), so it keeps `_close_block`.
 						reducesBlankLineNewline := false
 						for _, a := range actionList {
 							if a.lhsSym >= 0 && a.lhsSym < len(ng.Symbols) &&
@@ -1360,14 +1356,7 @@ func buildExternalLexStates(lang *gotreesitter.Language, tables *LRTables, ng *N
 							}
 						}
 						if reducesBlankLineNewline {
-							if bcActs, ok := acts[blockContinuationSymID]; ok {
-								for _, a := range bcActs {
-									if a.kind == lrShift {
-										suppressed = true
-										break
-									}
-								}
-							}
+							suppressed = true
 						}
 					}
 					if !suppressed {

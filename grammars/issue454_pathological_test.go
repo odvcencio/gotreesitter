@@ -35,6 +35,10 @@ func TestIssue454HTTPCommentRunCompletes(t *testing.T) {
 	// Keep the 2/4/8 KiB sizes that the certified core block on main checked
 	// under the 2s timeout (16/32 KiB previously exercised the deleted legacy
 	// comment-run fast path only).
+	timeoutMicros := uint64(2_000_000)
+	if raceEnabled {
+		timeoutMicros = 15_000_000
+	}
 	for _, size := range []int{2, 4, 8} {
 		var b bytes.Buffer
 		for i := 0; b.Len() < size<<10; i++ {
@@ -42,7 +46,7 @@ func TestIssue454HTTPCommentRunCompletes(t *testing.T) {
 		}
 		source := b.Bytes()
 		parser := gotreesitter.NewParser(HttpLanguage())
-		parser.SetTimeoutMicros(2_000_000)
+		parser.SetTimeoutMicros(timeoutMicros)
 		tree, err := parser.Parse(source)
 		if err != nil {
 			t.Fatal(err)

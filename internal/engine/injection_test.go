@@ -577,9 +577,9 @@ func TestInjectionParserTimeoutBoundsInjectedParse(t *testing.T) {
 	// arithmetic child parse partway through its left-recursive reduction
 	// chain (an unbounded parse of the same content takes well over 30ms),
 	// so the root succeeds and the injected parse times out.
-	ip.SetTimeoutMicros(5_000)
+	ip.SetTimeoutMicros(30_000)
 
-	content := bigArithmeticSource(200_000)
+	content := bigArithmeticSource(600_000)
 	source := append(append([]byte{'['}, content...), ']')
 
 	start := time.Now()
@@ -590,6 +590,9 @@ func TestInjectionParserTimeoutBoundsInjectedParse(t *testing.T) {
 	}
 	if elapsed > 2*time.Second {
 		t.Fatalf("Parse took %v, want < 2s", elapsed)
+	}
+	if got := result.Tree.ParseStopReason(); got != ParseStopAccepted {
+		t.Fatalf("root ParseStopReason = %v, want %v", got, ParseStopAccepted)
 	}
 
 	if len(result.Injections) != 1 {
@@ -625,9 +628,9 @@ func TestInjectionParserSetTimeoutMicrosAppliesToCachedParser(t *testing.T) {
 		t.Fatalf("warm-up Parse: %v", err)
 	}
 
-	ip.SetTimeoutMicros(5_000)
+	ip.SetTimeoutMicros(30_000)
 
-	content := bigArithmeticSource(200_000)
+	content := bigArithmeticSource(600_000)
 	source := append(append([]byte{'['}, content...), ']')
 
 	start := time.Now()
@@ -638,6 +641,9 @@ func TestInjectionParserSetTimeoutMicrosAppliesToCachedParser(t *testing.T) {
 	}
 	if elapsed > 2*time.Second {
 		t.Fatalf("Parse took %v, want < 2s", elapsed)
+	}
+	if got := result.Tree.ParseStopReason(); got != ParseStopAccepted {
+		t.Fatalf("root ParseStopReason = %v, want %v", got, ParseStopAccepted)
 	}
 	if len(result.Injections) != 1 || result.Injections[0].Tree == nil {
 		t.Fatalf("expected 1 injection with a tree, got %+v", result.Injections)

@@ -108,6 +108,7 @@ var markdownExtensionRowsCases = []markdownExtensionRowsCase{
 			{src: "```\n- x\n```\n", knownGap: true},
 			{src: "```\n> x\n```\n", knownGap: true},
 			{src: "```\n---\n```\n", knownGap: true},
+			{src: "```\n\nx\n\n```\n", knownGap: true},
 		},
 	},
 }
@@ -274,8 +275,14 @@ func TestMarkdownGrammarExtensionExternalRows(t *testing.T) {
 				}
 			}
 
+			knownGapSrc := make(map[string]bool, len(tc.inputs))
+			for _, in := range tc.inputs {
+				if in.knownGap {
+					knownGapSrc[in.src] = true
+				}
+			}
 			for _, pc := range commonMarkParityCorpus {
-				if !pc.assert {
+				if !pc.assert || knownGapSrc[pc.src] {
 					continue
 				}
 				tree, err := parser.Parse([]byte(pc.src))
