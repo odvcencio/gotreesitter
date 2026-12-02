@@ -1468,7 +1468,7 @@ func TestPruningCertificatePreservingMergesAndReset(t *testing.T) {
 // RunLanguageCopyDoesNotAuthenticate checks the producer boundary, before
 // any tree edit: copies and caller-constructed metadata are not the artifact.
 func RunLanguageCopyDoesNotAuthenticate(t *testing.T, original *Language) {
-	AssertLanguageProducerKey(t, original, true)
+	assertLegacyLanguageProducerKey(t, original, true)
 	for _, variant := range []string{"copy", "modified-symbol-table", "forged-receipt"} {
 		t.Run(variant, func(t *testing.T) {
 			// Copy the public language configuration, including the grant pointer,
@@ -1491,6 +1491,7 @@ func RunLanguageCopyDoesNotAuthenticate(t *testing.T, original *Language) {
 				clone.SmallSourceReuseShadowArtifact = [32]byte{1}
 			}
 			parser := NewParser(clone)
+			parser.SetAdmissionCandidateRoute(false)
 			tree, err := parser.Parse([]byte("package p\nvar value = 1\n"))
 			if err != nil || tree == nil {
 				t.Fatalf("parse: %v", err)
@@ -1506,6 +1507,20 @@ func RunLanguageCopyDoesNotAuthenticate(t *testing.T, original *Language) {
 func AssertLanguageProducerKey(t *testing.T, language *Language, want bool) {
 	t.Helper()
 	tree, err := NewParser(language).Parse([]byte("package p\nvar value = 1\n"))
+	if err != nil || tree == nil {
+		t.Fatalf("parse: %v", err)
+	}
+	defer tree.Release()
+	if key := tree.arena.legacyReuseReads.DefaultProducerSchedule(len(tree.source)); (key != 0) != want {
+		t.Fatalf("producer key %d, expected present=%t", key, want)
+	}
+}
+
+func assertLegacyLanguageProducerKey(t *testing.T, language *Language, want bool) {
+	t.Helper()
+	p := NewParser(language)
+	p.SetAdmissionCandidateRoute(false)
+	tree, err := p.Parse([]byte("package p\nvar value = 1\n"))
 	if err != nil || tree == nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -1542,6 +1557,7 @@ func RunAuthenticatedNativeReuseWitness(t *testing.T, language *Language) {
 	}
 	after := append(append(append([]byte(nil), source[:at]...), 'x'), source[at:]...)
 	parser := NewParser(language)
+	parser.SetAdmissionCandidateRoute(false)
 	old, err := parser.Parse(source)
 	if err != nil || old == nil || old.RootNode().HasError() {
 		t.Fatalf("initial parse: %v", err)

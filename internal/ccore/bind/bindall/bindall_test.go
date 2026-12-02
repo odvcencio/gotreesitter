@@ -17,10 +17,10 @@ import (
 
 type unregisteredTestScanner struct{}
 
-func (unregisteredTestScanner) Create() any                       { return nil }
-func (unregisteredTestScanner) Destroy(any)                       {}
-func (unregisteredTestScanner) Serialize(any, []byte) int         { return 0 }
-func (unregisteredTestScanner) Deserialize(any, []byte)           {}
+func (unregisteredTestScanner) Create() any               { return nil }
+func (unregisteredTestScanner) Destroy(any)               {}
+func (unregisteredTestScanner) Serialize(any, []byte) int { return 0 }
+func (unregisteredTestScanner) Deserialize(any, []byte)   {}
 func (unregisteredTestScanner) Scan(any, *gotreesitter.ExternalLexer, []bool) bool {
 	return false
 }
@@ -95,8 +95,8 @@ func TestEveryRegisteredLanguageBinds(t *testing.T) {
 	if step == 1 && refused != 0 {
 		t.Fatalf("%d registered languages were refused; every shipped external scanner is now registered", refused)
 	}
-	// Every shipped scanner is now registered, so verify the refusal policy
-	// directly with a synthetic unregistered ExternalScanner implementation.
+	// Every shipped scanner is registered; verify that a custom unregistered
+	// ExternalScanner binds cleanly while a typed-nil scanner is still refused.
 	if sampleWithScanner == "" {
 		t.Fatal("expected at least one registered language with an external scanner")
 	}
@@ -105,7 +105,12 @@ func TestEveryRegisteredLanguageBinds(t *testing.T) {
 		t.Fatalf("LoadLanguage(%q): %v", sampleWithScanner, err)
 	}
 	unreg.ExternalScanner = unregisteredTestScanner{}
-	if p, err := bind.New(unreg); err == nil || p != nil || !strings.Contains(err.Error(), scanmode.ReasonScannerNotRegistered) {
-		t.Fatalf("unregistered synthetic scanner: want refusal with %q, got parser %v, error %v", scanmode.ReasonScannerNotRegistered, p != nil, err)
+	if p, err := bind.New(unreg); err != nil || p == nil {
+		t.Fatalf("unregistered synthetic scanner: want successful bind, got parser %v, error %v", p != nil, err)
+	}
+	var typedNil *unregisteredTestScanner
+	unreg.ExternalScanner = typedNil
+	if p, err := bind.New(unreg); err == nil || p != nil || !strings.Contains(err.Error(), scanmode.ReasonScannerNil) {
+		t.Fatalf("typed-nil custom scanner: want refusal with %q, got parser %v, error %v", scanmode.ReasonScannerNil, p != nil, err)
 	}
 }

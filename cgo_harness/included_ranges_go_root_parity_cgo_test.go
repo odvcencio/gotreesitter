@@ -188,6 +188,10 @@ func measureIncludedRangesRoots(
 	cRoot := cTree.RootNode()
 
 	goParser := gts.NewParser(goLang)
+	// Pin the legacy engine: this snapshot table tracks frozengo's legacy
+	// included-ranges spans and dispatch.go.source-file-root census (ccore
+	// already matches C on all four geometries).
+	goParser.SetAdmissionCandidateRoute(false)
 	goParser.SetIncludedRanges(goRanges)
 	goTree, err := goParser.Parse(src)
 	if err != nil {

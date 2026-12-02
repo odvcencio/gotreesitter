@@ -13,6 +13,7 @@ import (
 	gts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 	"github.com/odvcencio/gotreesitter/internal/benchfixtures"
+	"github.com/odvcencio/gotreesitter/internal/ccore/certified/certifiedtest"
 )
 
 // from admission_switch_test.go
@@ -25,9 +26,14 @@ func newAdmissionDFAParser(t *testing.T) (*gts.Parser, []byte) {
 		}
 		lang := entry.Language()
 		if name == "go" {
-			// The shipped go blob is served by the certified core. These tests
-			// drive the older engine's routing, so they use the frozen artifact.
+			// The shipped go blob and uncertified custom languages are served
+			// by internal/ccore by default. These tests drive the older
+			// engine's routing, so they use the frozen artifact and exclude its
+			// blob from ccore for the duration of the test.
 			lang = frozengo.Language()
+			if sha, ok := lang.GrammarBlobSHA256(); ok {
+				t.Cleanup(certifiedtest.Install(0, nil, [][32]byte{sha}))
+			}
 		}
 		if grammars.EvaluateParseSupport(*entry, lang).Backend != grammars.ParseBackendDFA {
 			continue

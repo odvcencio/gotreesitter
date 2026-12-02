@@ -239,6 +239,7 @@ func TestGoNearTopInsertScannerGateNotBinding(t *testing.T) {
 	src := b.Bytes()
 
 	parser := gts.NewParser(lang)
+	parser.SetAdmissionCandidateRoute(false)
 	oldTree, err := parser.Parse(src)
 	if err != nil {
 		t.Fatalf("base parse: %v", err)

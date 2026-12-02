@@ -81,7 +81,7 @@ func TestPythonIncrementalSingleByteDeleteSweepMatchesFresh(t *testing.T) {
 				NewEndPoint: pointForOffset(edited, offset),
 			})
 
-			incremental, _, err := gotreesitter.NewParser(lang).ParseIncrementalProfiled(edited, oldTree)
+			incremental, _, err := newProductionBig3Parser(lang).ParseIncrementalProfiled(edited, oldTree)
 			if err != nil {
 				oldTree.Release()
 				t.Fatal(err)
@@ -214,7 +214,7 @@ func TestGoLanguageFixtureLengthChangeIncrementalMatchesFresh(t *testing.T) {
 			OldEndPoint: gotreesitter.Point{Row: 844, Column: 28},
 			NewEndPoint: gotreesitter.Point{Row: 844, Column: 35},
 		})
-		incremental, profile, err := gotreesitter.NewParser(lang).ParseIncrementalProfiled(edited, oldTree)
+		incremental, profile, err := newProductionBig3Parser(lang).ParseIncrementalProfiled(edited, oldTree)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -249,7 +249,7 @@ func TestGoLanguageFixtureLengthChangeIncrementalMatchesFresh(t *testing.T) {
 			OldEndPoint: gotreesitter.Point{Row: 844, Column: 35},
 			NewEndPoint: gotreesitter.Point{Row: 844, Column: 28},
 		})
-		incremental, profile, err := gotreesitter.NewParser(lang).ParseIncrementalProfiled(source, oldTree)
+		incremental, profile, err := newProductionBig3Parser(lang).ParseIncrementalProfiled(source, oldTree)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -287,7 +287,7 @@ func TestCleanGoIncrementalDoesNotRunAcceptedErrorRetry(t *testing.T) {
 		OldEndPoint: gotreesitter.Point{Row: 3, Column: 2},
 		NewEndPoint: gotreesitter.Point{Row: 3, Column: 6},
 	})
-	incremental, profile, err := gotreesitter.NewParser(lang).ParseIncrementalProfiled(edited, oldTree)
+	incremental, profile, err := newProductionBig3Parser(lang).ParseIncrementalProfiled(edited, oldTree)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -329,7 +329,7 @@ func TestTokenInvariantGoLeafDoesNotEnterAcceptedErrorRetryRoute(t *testing.T) {
 		OldEndPoint: pointForOffset(original, offset+1),
 		NewEndPoint: pointForOffset(edited, offset+1),
 	})
-	incremental, profile, err := gotreesitter.NewParser(lang).ParseIncrementalProfiled(edited, oldTree)
+	incremental, profile, err := newProductionBig3Parser(lang).ParseIncrementalProfiled(edited, oldTree)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -378,7 +378,7 @@ func TestMalformedTokenInvariantGoLeafDoesNotRunBaseMergeRetry(t *testing.T) {
 		OldEndPoint: pointForOffset(original, offset+1),
 		NewEndPoint: pointForOffset(edited, offset+1),
 	})
-	incremental, profile, err := gotreesitter.NewParser(lang).ParseIncrementalProfiled(edited, oldTree)
+	incremental, profile, err := newProductionBig3Parser(lang).ParseIncrementalProfiled(edited, oldTree)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -422,7 +422,7 @@ func TestMalformedGoIncrementalRunsOneBaseMergeRetryAndKeepsFirstResult(t *testi
 		OldEndPoint: pointForOffset(original, offset+1),
 		NewEndPoint: pointForOffset(edited, offset),
 	})
-	incremental, profile, err := gotreesitter.NewParser(lang).ParseIncrementalProfiled(edited, oldTree)
+	incremental, profile, err := newProductionBig3Parser(lang).ParseIncrementalProfiled(edited, oldTree)
 	if err != nil {
 		t.Fatal(err)
 	}

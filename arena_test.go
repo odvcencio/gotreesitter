@@ -493,6 +493,7 @@ func TestArenaBreakdownSumsToAllocatedBytesAcrossParses(t *testing.T) {
 	var live []*Tree
 	for _, sc := range scenarios {
 		parser := NewParser(sc.lang)
+		parser.SetAdmissionCandidateRoute(false)
 		parser.errorCostCompetition = true
 		tree, err := parser.Parse([]byte(sc.source))
 		if err != nil {
@@ -507,6 +508,7 @@ func TestArenaBreakdownSumsToAllocatedBytesAcrossParses(t *testing.T) {
 
 	// Incremental reparse of the arithmetic tree: "1+2" -> "1+3".
 	arith := NewParser(buildArithmeticLanguage())
+	arith.SetAdmissionCandidateRoute(false)
 	old, err := arith.Parse([]byte("1+2"))
 	if err != nil {
 		t.Fatal(err)
@@ -528,6 +530,7 @@ func TestArenaBreakdownSumsToAllocatedBytesAcrossParses(t *testing.T) {
 	for _, sc := range scenarios {
 		for round := 0; round < 2; round++ {
 			parser := NewParser(sc.lang)
+			parser.SetAdmissionCandidateRoute(false)
 			parser.errorCostCompetition = true
 			tree, err := parser.Parse([]byte(sc.source))
 			if err != nil {
@@ -538,7 +541,9 @@ func TestArenaBreakdownSumsToAllocatedBytesAcrossParses(t *testing.T) {
 		}
 		// The pooled arena may carry capacity from the scenario above; a
 		// scanner-free parse on it must still balance.
-		tree, err := NewParser(buildArithmeticLanguage()).Parse([]byte("1+2"))
+		p := NewParser(buildArithmeticLanguage())
+		p.SetAdmissionCandidateRoute(false)
+		tree, err := p.Parse([]byte("1+2"))
 		if err != nil {
 			t.Fatal(err)
 		}

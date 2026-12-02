@@ -806,6 +806,8 @@ func CcoreTestDrainPool(l *Language) {
 	st := ccoreTestState(l)
 	for st.pool.Get() != nil {
 	}
+	for st.streamPool.Get() != nil {
+	}
 	ccore.DropPooledPages()
 }
 

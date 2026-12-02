@@ -44,6 +44,7 @@ func issue454RetryLanguage() *gotreesitter.Language {
 func TestIssue454RetryReportsSelectedReuseCoverage(t *testing.T) {
 	source, edited, edit := issue454GoDeleteFixture(t, 2<<10)
 	parser := gotreesitter.NewParser(issue454RetryLanguage())
+	parser.SetAdmissionCandidateRoute(false)
 	oldTree, err := parser.Parse(source)
 	if err != nil {
 		t.Fatal(err)
@@ -98,6 +99,7 @@ func benchmarkIssue454GoProfiledEdit(b *testing.B, sizeBytes int, wide bool) {
 		edit.NewEndPoint = pointAtOffset(edited, end)
 	}
 	parser := gotreesitter.NewParser(issue454RetryLanguage())
+	parser.SetAdmissionCandidateRoute(false)
 	original, err := parser.Parse(source)
 	if err != nil {
 		b.Fatal(err)
@@ -111,6 +113,7 @@ func benchmarkIssue454GoProfiledEdit(b *testing.B, sizeBytes int, wide bool) {
 		if wide {
 			// Exercise arena growth without capacity from the initial parse.
 			parser = gotreesitter.NewParser(issue454RetryLanguage())
+			parser.SetAdmissionCandidateRoute(false)
 		}
 		next, profile, err := parser.ParseIncrementalProfiled(edited, old)
 		if err != nil || next == nil || next.ParseStoppedEarly() {

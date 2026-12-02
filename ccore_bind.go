@@ -30,9 +30,9 @@ import (
 )
 
 // Adapter between this package and internal/ccore. It registers its configuration
-// with internal/ccore/bind and serves certified parses through the public parser.
-// A language the core cannot serve is refused with the reason: here for a
-// table with no blob identity, and in ccore.NewParser (internal/ccore/validate.go)
+// with internal/ccore/bind and serves parses through the public parser for both
+// certified built-in blobs and custom/grammargen/hand-built languages. A language
+// the core cannot serve is refused in ccore.NewParser (internal/ccore/validate.go)
 // for the initial state, the state, token and symbol counts, the lex modes and
 // the keyword capture symbol.
 
@@ -42,24 +42,32 @@ var ccoreTablesMu sync.Mutex
 
 type ccoreBinding struct{ _ byte }
 
+var errCcoreBindNotReady = errors.New("ccore: parser bind did not complete")
+
 type ccoreLanguageTables struct {
-	token          *ccoreBinding
-	configHash     [32]byte
-	err            error
-	rootOnly       []string
-	conv           *ccoreConvTables
-	pool           sync.Pool
-	owner          *Language
-	base           *ccore.Tables
-	nodes          *ccore.NodeTables
-	queryLang      *query.Language
-	superByBit     [32]uint16
-	hasSupers      bool
-	scanner        ExternalScanner
-	scannerType    reflect.Type
-	scannerKey     []byte
-	scannerPresent bool
-	scannerError   string
+	token             *ccoreBinding
+	configHash        [32]byte
+	err               error
+	bindOnce          sync.Once
+	bindErr           error
+	streamBase        *ccore.Tables
+	streamPool        sync.Pool
+	streamBindErr     error
+	rootOnly          []string
+	conv              *ccoreConvTables
+	pool              sync.Pool
+	owner             *Language
+	base              *ccore.Tables
+	nodes             *ccore.NodeTables
+	queryLang         *query.Language
+	superByBit        [32]uint16
+	hasSupers         bool
+	scanner           ExternalScanner
+	scannerType       reflect.Type
+	scannerKey        []byte
+	scannerRegistered bool
+	scannerPresent    bool
+	scannerError      string
 }
 
 // ccoreLanguageTablesForLocked must be called with ccoreTablesMu held.
@@ -67,14 +75,21 @@ func ccoreLanguageTablesForLocked(lang *Language) *ccoreLanguageTables {
 	var scanner ExternalScanner
 	var scannerType reflect.Type
 	var key []byte
+	var registered bool
 	var reason string
 	present := lang.ExternalScanner != nil
 	if present {
-		scanner, scannerType, key, reason = ccoreScannerSnapshot(lang.ExternalScanner)
+		scanner, scannerType, key, registered, reason = ccoreScannerSnapshotInfo(lang.ExternalScanner)
 	}
 	c := lang.ccoreTables
-	if c == nil || c.owner != lang || c.scannerPresent != present || c.scannerType != scannerType || c.scannerError != reason || !bytes.Equal(c.scannerKey, key) {
-		c = &ccoreLanguageTables{owner: lang, base: buildCcoreTables(lang), scanner: scanner, scannerType: scannerType, scannerKey: key, scannerPresent: present, scannerError: reason}
+	if c == nil || c.owner != lang || c.scannerPresent != present || c.scannerRegistered != registered ||
+		c.scannerType != scannerType || c.scannerError != reason || !bytes.Equal(c.scannerKey, key) ||
+		(present && !registered && reason == "" && !ccoreScannerMatches(c, lang.ExternalScanner)) {
+		c = &ccoreLanguageTables{
+			owner: lang, base: buildCcoreTables(lang),
+			scanner: scanner, scannerType: scannerType, scannerKey: key,
+			scannerRegistered: registered, scannerPresent: present, scannerError: reason,
+		}
 		c.token = &ccoreBinding{}
 		c.configHash, c.err = ccoreConfigHashWithTables(lang, c.base)
 		if c.scannerError != "" {
@@ -103,6 +118,32 @@ func ccoreTablesFor(lang *Language) *ccore.Tables {
 	ccoreTablesMu.Lock()
 	defer ccoreTablesMu.Unlock()
 	return ccoreLanguageTablesForLocked(lang).base
+}
+
+func ccoreLanguageTablesFor(lang *Language) *ccoreLanguageTables {
+	ccoreTablesMu.Lock()
+	defer ccoreTablesMu.Unlock()
+	st := lang.ccoreTables
+	if st == nil || st.owner != lang || !ccoreScannerMatches(st, lang.ExternalScanner) {
+		st = ccoreLanguageTablesForLocked(lang)
+	}
+	return st
+}
+
+func ccoreNodeTablesForBinding(lang *Language, st *ccoreLanguageTables) *ccore.NodeTables {
+	ccoreTablesMu.Lock()
+	defer ccoreTablesMu.Unlock()
+	return ccoreNodeTablesForLocked(lang, st)
+}
+
+func ccoreNodeTablesIfBaseMatches(lang *Language, base *ccore.Tables) *ccore.NodeTables {
+	ccoreTablesMu.Lock()
+	defer ccoreTablesMu.Unlock()
+	lt := ccoreLanguageTablesForLocked(lang)
+	if lt.base != base {
+		return nil
+	}
+	return ccoreNodeTablesForLocked(lang, lt)
 }
 
 // The ASCII table markers of internal/ccore must equal the root's.
@@ -144,47 +185,287 @@ func ccoreLexStates(in []LexState, endStates []bool) []ccore.LexDFAState {
 	return out
 }
 
+const (
+	ccoreSmallTokenDenseThreshold   = 8
+	ccoreCompactSmallTokenThreshold = 12
+	ccoreCompactSmallTokenMinTokens = 512
+)
+
+func ccoreDenseLimit(lang *Language) int {
+	if lang.LargeStateCount > 0 {
+		return int(lang.LargeStateCount)
+	}
+	return len(lang.ParseTable)
+}
+
+func ccoreSmallDenseLookupSymbolLimit(lang *Language) int {
+	if lang == nil {
+		return 0
+	}
+	limit := int(lang.TokenCount)
+	if lang.GeneratedByGrammargen && lang.SymbolCount > lang.TokenCount {
+		limit = int(lang.SymbolCount)
+	}
+	return limit
+}
+
+// buildCcoreSmallTables derives dense token rows and sorted overflow pairs for
+// small parse states directly from lang's compressed table without constructing
+// a legacy Parser or branching on lang.Name (D6).
+func buildCcoreSmallTables(lang *Language) (smallTokenLookup [][]uint16, smallLookup [][]ccore.SmallPair) {
+	if lang == nil || len(lang.SmallParseTableMap) == 0 || len(lang.SmallParseTable) == 0 {
+		return nil, nil
+	}
+	if lang.TokenCount > 0 {
+		smallTokenLookup = buildCcoreSmallTokenLookup(lang)
+	}
+	smallLookup = buildCcoreSmallLookup(lang, smallTokenLookup)
+	return smallTokenLookup, smallLookup
+}
+
+func buildCcoreSmallTokenLookup(lang *Language) [][]uint16 {
+	table := lang.SmallParseTable
+	out := make([][]uint16, len(lang.SmallParseTableMap))
+	if int(lang.TokenCount) > ccoreCompactSmallTokenMinTokens {
+		// Compact dense rows (trimmed to maxSym+1) keep memory bounded for
+		// high-token-count grammars without inspecting lang.Name.
+		tokenCount := int(lang.TokenCount)
+		threshold := ccoreCompactSmallTokenThreshold
+		seen := make([]int, tokenCount)
+		for smallIdx, offset := range lang.SmallParseTableMap {
+			pos := int(offset)
+			if pos >= len(table) {
+				continue
+			}
+			groupCount := table[pos]
+			pos++
+			used := 0
+			maxSym := -1
+			seenStamp := smallIdx + 1
+			countPos := pos
+			for i := uint16(0); i < groupCount; i++ {
+				if countPos+1 >= len(table) {
+					break
+				}
+				symbolCount := table[countPos+1]
+				countPos += 2
+				for j := uint16(0); j < symbolCount; j++ {
+					if countPos >= len(table) {
+						break
+					}
+					sym := int(table[countPos])
+					if sym >= 0 && sym < tokenCount {
+						if seen[sym] != seenStamp {
+							seen[sym] = seenStamp
+							used++
+							if sym > maxSym {
+								maxSym = sym
+							}
+						}
+					}
+					countPos++
+				}
+			}
+			if used > threshold {
+				row := make([]uint16, maxSym+1)
+				for i := uint16(0); i < groupCount; i++ {
+					if pos+1 >= len(table) {
+						break
+					}
+					val := table[pos]
+					symbolCount := table[pos+1]
+					pos += 2
+					for j := uint16(0); j < symbolCount; j++ {
+						if pos >= len(table) {
+							break
+						}
+						sym := int(table[pos])
+						if sym >= 0 && sym < len(row) {
+							row[sym] = val
+						}
+						pos++
+					}
+				}
+				out[smallIdx] = row
+			}
+		}
+		return out
+	}
+
+	threshold := ccoreSmallTokenDenseThreshold
+	if lang.GeneratedByGrammargen {
+		threshold = 0
+	}
+	symbolLimit := ccoreSmallDenseLookupSymbolLimit(lang)
+	if symbolLimit <= 0 {
+		return out
+	}
+	scratch := make([]uint16, symbolLimit)
+	for smallIdx, offset := range lang.SmallParseTableMap {
+		pos := int(offset)
+		if pos >= len(table) {
+			continue
+		}
+		groupCount := table[pos]
+		pos++
+		used := 0
+		for i := uint16(0); i < groupCount; i++ {
+			if pos+1 >= len(table) {
+				break
+			}
+			val := table[pos]
+			symbolCount := table[pos+1]
+			pos += 2
+			for j := uint16(0); j < symbolCount; j++ {
+				if pos >= len(table) {
+					break
+				}
+				sym := int(table[pos])
+				if sym >= 0 && sym < symbolLimit {
+					if scratch[sym] == 0 {
+						used++
+					}
+					scratch[sym] = val
+				}
+				pos++
+			}
+		}
+		if used > threshold {
+			row := make([]uint16, symbolLimit)
+			copy(row, scratch)
+			out[smallIdx] = row
+		}
+		clear(scratch)
+	}
+	return out
+}
+
+func buildCcoreSmallLookup(lang *Language, smallTokenLookup [][]uint16) [][]ccore.SmallPair {
+	out := make([][]ccore.SmallPair, len(lang.SmallParseTableMap))
+	table := lang.SmallParseTable
+	counts := make([]int, len(lang.SmallParseTableMap))
+	totalPairs := 0
+	for smallIdx, offset := range lang.SmallParseTableMap {
+		pos := int(offset)
+		if pos >= len(table) {
+			continue
+		}
+		groupCount := table[pos]
+		pos++
+		total := 0
+		countPos := pos
+		denseLookupLimit := 0
+		if smallIdx < len(smallTokenLookup) {
+			denseLookupLimit = len(smallTokenLookup[smallIdx])
+		}
+		for i := uint16(0); i < groupCount; i++ {
+			if countPos+1 >= len(table) {
+				total = 0
+				break
+			}
+			symbolCount := int(table[countPos+1])
+			countPos += 2
+			if denseLookupLimit == 0 {
+				total += symbolCount
+				countPos += symbolCount
+				continue
+			}
+			for j := 0; j < symbolCount; j++ {
+				if countPos >= len(table) {
+					break
+				}
+				sym := int(table[countPos])
+				if sym >= denseLookupLimit {
+					total++
+				}
+				countPos++
+			}
+		}
+		counts[smallIdx] = total
+		totalPairs += total
+	}
+	if totalPairs == 0 {
+		return out
+	}
+	pairPool := make([]ccore.SmallPair, 0, totalPairs)
+	for smallIdx, offset := range lang.SmallParseTableMap {
+		if counts[smallIdx] == 0 {
+			continue
+		}
+		pos := int(offset)
+		if pos >= len(table) {
+			continue
+		}
+		groupCount := table[pos]
+		pos++
+		denseLookupLimit := 0
+		if smallIdx < len(smallTokenLookup) {
+			denseLookupLimit = len(smallTokenLookup[smallIdx])
+		}
+		start := len(pairPool)
+		for i := uint16(0); i < groupCount; i++ {
+			if pos+1 >= len(table) {
+				break
+			}
+			val := table[pos]
+			symbolCount := table[pos+1]
+			pos += 2
+			for j := uint16(0); j < symbolCount; j++ {
+				if pos >= len(table) {
+					break
+				}
+				sym := table[pos]
+				if denseLookupLimit == 0 || int(sym) >= denseLookupLimit {
+					pairPool = append(pairPool, ccore.SmallPair{Sym: sym, Val: val})
+				}
+				pos++
+			}
+		}
+		pairs := pairPool[start:len(pairPool)]
+		slices.SortStableFunc(pairs, func(a, b ccore.SmallPair) int {
+			if a.Sym < b.Sym {
+				return -1
+			}
+			if a.Sym > b.Sym {
+				return 1
+			}
+			return 0
+		})
+		out[smallIdx] = pairs
+	}
+	return out
+}
+
 func buildCcoreTables(lang *Language) *ccore.Tables {
-	p := NewParser(lang)
+	if lang == nil {
+		return &ccore.Tables{}
+	}
+	smallTokenLookup, smallLookup := buildCcoreSmallTables(lang)
 	t := &ccore.Tables{
 		TokenCount:             lang.TokenCount,
 		StateCount:             lang.StateCount,
 		InitialState:           uint32(lang.InitialState),
-		DenseLimit:             p.denseLimit,
-		SmallBase:              p.smallBase,
+		DenseLimit:             ccoreDenseLimit(lang),
+		SmallBase:              int(lang.LargeStateCount),
 		Dense:                  lang.ParseTable,
 		SmallMap:               lang.SmallParseTableMap,
 		Small:                  lang.SmallParseTable,
-		SmallTokenLookup:       p.smallTokenLookup,
+		SmallTokenLookup:       smallTokenLookup,
+		SmallLookup:            smallLookup,
 		Names:                  lang.SymbolNames,
 		KeywordCapture:         ccore.Symbol(lang.KeywordCaptureToken),
 		MaxReservedWordSetSize: lang.MaxReservedWordSetSize,
 		ExternalLexStates:      lang.ExternalLexStates,
 	}
 	t.LexStates = ccoreLexStates(lang.LexStates, lang.lexerEndStates)
+	for _, imm := range lang.ImmediateTokens {
+		if imm {
+			t.ImmediateTokens = append([]bool(nil), lang.ImmediateTokens...)
+			break
+		}
+	}
 	if len(lang.KeywordLexStates) != 0 {
 		t.KeywordLexStates = ccoreLexStates(lang.KeywordLexStates, nil)
-	}
-	if len(p.smallLookup) > 0 {
-		totalPairs := 0
-		for _, pairs := range p.smallLookup {
-			totalPairs += len(pairs)
-		}
-		var pairPool []ccore.SmallPair
-		if totalPairs > 0 {
-			pairPool = make([]ccore.SmallPair, 0, totalPairs)
-		}
-		t.SmallLookup = make([][]ccore.SmallPair, len(p.smallLookup))
-		for i, pairs := range p.smallLookup {
-			if len(pairs) == 0 {
-				continue
-			}
-			start := len(pairPool)
-			for _, pr := range pairs {
-				pairPool = append(pairPool, ccore.SmallPair{Sym: pr.sym, Val: pr.val})
-			}
-			t.SmallLookup[i] = pairPool[start:len(pairPool)]
-		}
 	}
 	if len(lang.LargeStateGotos) > 0 {
 		t.LargeStateGotos = make(map[uint64]uint32, len(lang.LargeStateGotos))
@@ -280,11 +561,12 @@ func ccoreNodeTablesForLocked(lang *Language, c *ccoreLanguageTables) *ccore.Nod
 // ccoreConfig returns the ccore configuration of a language. Each call gets
 // its own scanner hook, so that parsers do not share scanner state.
 func ccoreConfig(lang *Language) (ccore.Config, error) {
-	ccoreTablesMu.Lock()
-	c := ccoreLanguageTablesForLocked(lang)
-	cfg := ccore.Config{Tables: c.base, Nodes: ccoreNodeTablesForLocked(lang, c)}
-	scanner, reason := c.scanner, c.scannerError
-	ccoreTablesMu.Unlock()
+	cfg, scanner, reason := func() (ccore.Config, ExternalScanner, string) {
+		ccoreTablesMu.Lock()
+		defer ccoreTablesMu.Unlock()
+		c := ccoreLanguageTablesForLocked(lang)
+		return ccore.Config{Tables: c.base, Nodes: ccoreNodeTablesForLocked(lang, c)}, c.scanner, c.scannerError
+	}()
 	if reason != "" {
 		return ccore.Config{}, errors.New(reason)
 	}
@@ -303,9 +585,6 @@ func ccoreBindConfig(lang any) (ccore.Config, error) {
 	l, ok := lang.(*Language)
 	if !ok || l == nil {
 		return ccore.Config{}, fmt.Errorf("ccore: want a non-nil *Language, got %T", lang)
-	}
-	if _, ok := l.GrammarBlobSHA256(); !ok {
-		return ccore.Config{}, errors.New("ccore: language has no blob identity (a hand-built or generated table)")
 	}
 	return ccoreConfig(l)
 }
@@ -683,16 +962,14 @@ func ccoreUnset() bool {
 	return !certified.EverActive() || (len(certified.Blobs) == 0 && certified.Current() == nil)
 }
 
-// ccoreRouteEnabled keeps a per-parser opt-out while allowing a certified blob
-// to use the core independently of the compact route's process-wide switch.
+// ccoreRouteEnabled keeps a per-parser opt-out while allowing every language
+// (both certified built-in blobs and custom/grammargen/hand-built languages)
+// to use the core independently of the retired compact route's switch.
 func (p *Parser) ccoreRouteEnabled() bool {
-	if p == nil || p.admissionCandidateRoute == admissionRouteProductionForced {
+	if p == nil || p.language == nil || p.admissionCandidateRoute == admissionRouteProductionForced {
 		return false
 	}
-	if p.language != nil && p.language.ccoreBlobCertified() {
-		return true
-	}
-	return p.admissionCandidateRouteEnabled()
+	return true
 }
 
 // ccoreBlobCertified reports whether the language's blob is in the generated
@@ -1010,9 +1287,13 @@ func (p *Parser) ccoreSuppressed() bool {
 	return p.forestDeclineMemo != nil && p.forestDeclineMemo.ccoreRouteSuppressed > 0
 }
 
-// ccoreAdmitQuiet checks the certificate before building any tables and returns
-// the applicable modes or the reason the request cannot use the core.
+// ccoreAdmitQuiet checks admission before running a DFA/provider parse and
+// returns the applicable modes or the reason the request cannot use the core.
 func (p *Parser) ccoreAdmitQuiet() (ccoreAdmission, int, bool) {
+	return p.ccoreAdmitQuietFor(false)
+}
+
+func (p *Parser) ccoreAdmitQuietFor(forStream bool) (ccoreAdmission, int, bool) {
 	var a ccoreAdmission
 	lang := p.language
 	if lang == nil {
@@ -1021,10 +1302,7 @@ func (p *Parser) ccoreAdmitQuiet() (ccoreAdmission, int, bool) {
 	if p.recoveryInitialOnly || p.admissionRouteSuppressed > 0 || p.ccoreSuppressed() {
 		return a, ccoreDeclInternalParser, false
 	}
-	sha, ok := lang.GrammarBlobSHA256()
-	if !ok {
-		return a, ccoreDeclNoBinding, false
-	}
+	sha, hasSHA := lang.GrammarBlobSHA256()
 	a.sha = sha
 	switch {
 	case len(p.included) > 0 && len(p.ccoreIncludedRanges()) < len(p.included):
@@ -1032,24 +1310,28 @@ func (p *Parser) ccoreAdmitQuiet() (ccoreAdmission, int, bool) {
 	case p.compactCertificationTelemetry:
 		return a, ccoreDeclObserver, false
 	}
-	cert, hasCert := certified.Blobs[sha]
-	tcert := certified.Current()
-	if tcert != nil && tcert.Excluded[sha] {
-		tcert = nil
+	var cert certified.Cert
+	hasCert := false
+	if hasSHA {
+		cert, hasCert = certified.Blobs[sha]
 	}
-	if !hasCert && tcert == nil {
+	tcert := certified.Current()
+	excludedByTest := false
+	if tcert != nil && hasSHA && tcert.Excluded[sha] {
+		tcert = nil
+		excludedByTest = true
+	}
+	if excludedByTest && !hasCert {
 		return a, ccoreDeclNotCertified, false
 	}
-	ccoreTablesMu.Lock()
-	st := lang.ccoreTables
-	if st == nil || st.owner != lang || !ccoreScannerMatches(st, lang.ExternalScanner) {
-		st = ccoreLanguageTablesForLocked(lang)
-	}
-	ccoreTablesMu.Unlock()
+	st := ccoreLanguageTablesFor(lang)
 	if st.err != nil {
 		if st.scannerError != "" {
 			return a, ccoreDeclScannerRefused, false // the registry refuses the scanner; st.err is its reason
 		}
+		return a, ccoreDeclNoBinding, false
+	}
+	if err := st.checkBind(lang, forStream); err != nil {
 		return a, ccoreDeclNoBinding, false
 	}
 	a.st = st
@@ -1086,6 +1368,12 @@ func (p *Parser) ccoreAdmitQuiet() (ccoreAdmission, int, bool) {
 			rootBad = true
 		}
 	}
+	if !hasCert && tcert == nil {
+		// Uncertified / custom / grammargen-generated / hand-built languages
+		// run on internal/ccore by default (Q1). ErrReuse remains off so
+		// error-tree reparses fall back safely to core:fresh (D8).
+		have = ccoreModeFresh | ccoreModeRecover | ccoreModeScan | ccoreModeIncr | ccoreModeRanges
+	}
 	if have == 0 {
 		switch {
 		case scannerBad:
@@ -1116,7 +1404,11 @@ func (p *Parser) ccoreAdmitQuiet() (ccoreAdmission, int, bool) {
 // request that asks the core to use the scan provider id also needs the blob to
 // list the provider; an empty id asks for the core's own walk.
 func (p *Parser) ccoreAdmitProvider(id string) (ccoreAdmission, bool) {
-	a, reason, ok := p.ccoreAdmitQuiet()
+	return p.ccoreAdmitProviderFor(id, false)
+}
+
+func (p *Parser) ccoreAdmitProviderFor(id string, forStream bool) (ccoreAdmission, bool) {
+	a, reason, ok := p.ccoreAdmitQuietFor(forStream)
 	if ok && id != "" {
 		if a.grants(id) {
 			a.provider = id
@@ -1175,6 +1467,78 @@ func (p *Parser) ccoreCountProviderDecline() bool {
 	return false
 }
 
+// buildCcoreStreamFallbackTables creates a stream-only copy of base when a
+// minimal hand-built Language omits LexModes or LexStates (or ExternalScanner)
+// because callers parse it exclusively through ParseWithTokenSource.
+func buildCcoreStreamFallbackTables(base *ccore.Tables, dropExternal bool) *ccore.Tables {
+	if base == nil || base.InitialState != 1 || base.StateCount == 0 || base.StateCount > 65535 {
+		return nil
+	}
+	sb := *base
+	if len(sb.LexModes) < int(sb.StateCount) {
+		modes := make([]ccore.LexMode, sb.StateCount)
+		copy(modes, sb.LexModes)
+		sb.LexModes = modes
+	}
+	if len(sb.LexStates) == 0 {
+		sb.LexStates = []ccore.LexDFAState{{Default: -1, EOF: -1}}
+	}
+	if dropExternal && len(sb.ExternalSymbols) != 0 {
+		sb.ExternalSymbols = nil
+		sb.ExternalLexStates = nil
+	}
+	sb.Prepare()
+	return &sb
+}
+
+// checkBind validates once per language binding whether ccore.NewParser accepts
+// st.base (and, when a minimal hand-built language omits DFA lex tables,
+// whether a stream-only binding succeeds). Keeping the first validated parser
+// in the pool avoids duplicate setup work on the first parse.
+func (st *ccoreLanguageTables) checkBind(lang *Language, forStream bool) error {
+	st.bindOnce.Do(func() {
+		st.bindErr = errCcoreBindNotReady
+		st.streamBindErr = errCcoreBindNotReady
+		nodes := ccoreNodeTablesForBinding(lang, st)
+		cfg := ccore.Config{Tables: st.base, Nodes: nodes}
+		if st.scanner != nil {
+			sc, err := newCcoreExtScanner(st.scanner)
+			if err != nil {
+				st.bindErr = err
+				st.streamBindErr = err
+				return
+			}
+			cfg.Scanner = sc.hook()
+		}
+		cp, err := ccore.NewParser(cfg)
+		if err == nil {
+			st.bindErr = nil
+			st.streamBindErr = nil
+			st.pool.Put(cp)
+			return
+		}
+		st.bindErr = err
+		st.streamBindErr = err
+		if !errors.Is(err, ccore.ErrNoLexAutomaton) && !errors.Is(err, ccore.ErrLexModesShort) && !errors.Is(err, ccore.ErrScannerMissing) {
+			return
+		}
+		sb := buildCcoreStreamFallbackTables(st.base, st.scanner == nil)
+		if sb == nil {
+			return
+		}
+		scfg := ccore.Config{Tables: sb, Nodes: nodes, Scanner: cfg.Scanner}
+		if scp, serr := ccore.NewParser(scfg); serr == nil {
+			st.streamBase = sb
+			st.streamBindErr = nil
+			st.streamPool.Put(scp)
+		}
+	})
+	if forStream {
+		return st.streamBindErr
+	}
+	return st.bindErr
+}
+
 // ccoreParser takes a core parser of the language from its pool. Each public
 // Parser that runs gets a parser (and a scanner hook) of its own: a parser is
 // out of the pool while it parses.
@@ -1182,9 +1546,25 @@ func (st *ccoreLanguageTables) get(lang *Language) (*ccore.Parser, error) {
 	if cp, ok := st.pool.Get().(*ccore.Parser); ok {
 		return cp, nil
 	}
-	ccoreTablesMu.Lock()
-	cfg := ccore.Config{Tables: st.base, Nodes: ccoreNodeTablesForLocked(lang, st)}
-	ccoreTablesMu.Unlock()
+	cfg := ccore.Config{Tables: st.base, Nodes: ccoreNodeTablesForBinding(lang, st)}
+	if st.scanner != nil {
+		sc, err := newCcoreExtScanner(st.scanner)
+		if err != nil {
+			return nil, err
+		}
+		cfg.Scanner = sc.hook()
+	}
+	return ccore.NewParser(cfg)
+}
+
+func (st *ccoreLanguageTables) getForStream(lang *Language) (*ccore.Parser, error) {
+	if st.streamBase == nil {
+		return st.get(lang)
+	}
+	if cp, ok := st.streamPool.Get().(*ccore.Parser); ok {
+		return cp, nil
+	}
+	cfg := ccore.Config{Tables: st.streamBase, Nodes: ccoreNodeTablesForBinding(lang, st)}
 	if st.scanner != nil {
 		sc, err := newCcoreExtScanner(st.scanner)
 		if err != nil {
@@ -2614,7 +2994,13 @@ func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (t
 func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccore.Tree, stream *ccoreStreamAdapter) (tree *Tree, ok bool, redo bool) {
 	st, blob := adm.st, adm.sha
 	lang := p.language
-	cp, err := st.get(lang)
+	var cp *ccore.Parser
+	var err error
+	if stream != nil {
+		cp, err = st.getForStream(lang)
+	} else {
+		cp, err = st.get(lang)
+	}
 	if err != nil {
 		ccoreDecline(ccoreDeclNoBinding)
 		return nil, false, false
@@ -2640,7 +3026,11 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 			if h := ccoreTestParserHook.Load(); h != nil {
 				(*h)(cp, false)
 			}
-			st.pool.Put(cp)
+			if stream != nil && st.streamBase != nil {
+				st.streamPool.Put(cp)
+			} else {
+				st.pool.Put(cp)
+			}
 		}
 	}()
 	if sink := p.ccoreLogSink(); sink != nil {
@@ -3018,7 +3408,7 @@ func (p *Parser) ccoreFullParseStream(source []byte, ts TokenSource) (tree *Tree
 			ccoreDecline(ccoreDeclPanic)
 		}
 	}()
-	adm, ok := p.ccoreAdmitProvider("")
+	adm, ok := p.ccoreAdmitProviderFor("", true)
 	if !ok {
 		return nil, false
 	}
@@ -3037,22 +3427,14 @@ func (p *Parser) ccoreReparseStream(source []byte, _ *Tree, ts TokenSource) (tre
 	return p.ccoreFullParseStream(source, ts)
 }
 
-// ccoreNeverServes is the first test of a reparse without edits, small enough to
-// be inlined at the call sites because such a reparse takes a few nanoseconds.
-// It is true when the language's blob has no certificate and no test
-// certification was ever installed in this process. The core serves only
-// certified blobs, so it never served this language and the old tree is not one
-// of its trees, whatever the candidate switch says: the tree may be returned.
-// The certificate answer is the one ccoreBlobCertified keeps on the language;
-// until it has been asked once this test is false and the caller takes
-// ccoreUnchangedTreeAllowed.
+// ccoreNeverServes is kept for unchanged-tree fast paths; because custom and
+// uncertified languages are now served by internal/ccore by default (Q1), the
+// full check in ccoreUnchangedTreeAllowedFor decides with zero allocations.
 func (p *Parser) ccoreNeverServes() bool {
-	return p.language != nil && atomic.LoadUint32(&p.language.ccoreCertState) == 1 && !certified.EverTest()
+	return false
 }
 
 // ccoreUnchangedTreeAllowed is the full decision for a reparse without edits.
-// Through ccoreRouteEnabled it also records whether the language's blob has a
-// certificate, which ccoreNeverServes reads.
 func (p *Parser) ccoreUnchangedTreeAllowed(oldTree *Tree, usingProductionDFA bool) bool {
 	if usingProductionDFA {
 		return p.ccoreUnchangedTreeAllowedFor(oldTree, ccoreSourceDFA)
@@ -3075,7 +3457,7 @@ func (p *Parser) ccoreUnchangedTreeAllowedFor(oldTree *Tree, kind ccoreSource) b
 	if !p.ccoreEligibleForReparse(kind, oldTree) {
 		return st == nil
 	}
-	adm, _, ok := p.ccoreAdmitQuiet()
+	adm, _, ok := p.ccoreAdmitQuietFor(kind == ccoreSourceStream)
 	if !ok {
 		return st == nil
 	}
@@ -4461,9 +4843,7 @@ func (v *ccoreViews) materializeFor(reason int) {
 	rd := v.rd
 	s := rd.S
 	arena := v.arena
-	ccoreTablesMu.Lock()
-	st := ccoreLanguageTablesForLocked(v.lang)
-	ccoreTablesMu.Unlock()
+	st := ccoreLanguageTablesFor(v.lang)
 	conv := &ccoreConv{s: s, fs: s, queryReader: rd, lang: v.lang, conv: st.conv, arena: arena}
 	type item struct {
 		n *Node
@@ -5304,7 +5684,25 @@ func ccoreCompactRecords(value any, w io.Writer) (hash, rows uint64) {
 	}
 	cp, err := bind.New(t.language)
 	if err != nil {
-		return 0, 0
+		if t.language == nil {
+			return 0, 0
+		}
+		st := ccoreLanguageTablesFor(t.language)
+		if st == nil || st.checkBind(t.language, true) != nil {
+			return 0, 0
+		}
+		cp, err = st.getForStream(t.language)
+		if err != nil {
+			return 0, 0
+		}
+		defer func() {
+			if st.streamBase != nil {
+				st.streamPool.Put(cp)
+			} else {
+				st.pool.Put(cp)
+			}
+		}()
+		return cp.Records(t.ccoreLink(), w)
 	}
 	defer cp.FinishScanner()
 	return cp.Records(t.ccoreLink(), w)
@@ -5887,13 +6285,7 @@ func ccoreStartNodeForMaterialized(n *Node, lang *Language) (ccore.NodeReader, c
 	if st == nil || st.ct == nil || st.ct.Released() || st.broken {
 		return ccore.NodeReader{}, ccore.Node{}, false
 	}
-	ccoreTablesMu.Lock()
-	lt := ccoreLanguageTablesForLocked(lang)
-	var nt *ccore.NodeTables
-	if st.tables == lt.base {
-		nt = ccoreNodeTablesForLocked(lang, lt)
-	}
-	ccoreTablesMu.Unlock()
+	nt := ccoreNodeTablesIfBaseMatches(lang, st.tables)
 	if nt == nil {
 		return ccore.NodeReader{}, ccore.Node{}, false
 	}

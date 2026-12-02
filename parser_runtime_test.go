@@ -1445,6 +1445,7 @@ func TestEOFDrainKeepsLiveReducedBranchAfterEarlyAccept(t *testing.T) {
 		},
 	}
 	parser := NewParser(lang)
+	parser.SetAdmissionCandidateRoute(false)
 	parser.hasRootSymbol = false
 	source := []byte("x")
 	tree, err := parser.ParseWithTokenSource(source, &slowArithmeticTokenSource{

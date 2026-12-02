@@ -1208,6 +1208,7 @@ func paddingChoiceLanguage(frontier, preferWide bool) *Language {
 func TestPaddingRelexRestoresSiblingToken(t *testing.T) {
 	lang := paddingChoiceLanguage(false, false)
 	parser := NewParser(lang)
+	parser.SetAdmissionCandidateRoute(false)
 	parser.errorCostCompetition = true
 	tree, err := parser.Parse([]byte("x y"))
 	if err != nil {
@@ -1245,6 +1246,7 @@ func TestPaddingRelexBranchSpecificSpans(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				lang := paddingChoiceLanguage(frontier, preferWide)
 				parser := NewParser(lang)
+				parser.SetAdmissionCandidateRoute(false)
 				parser.errorCostCompetition = true
 				tree, err := parser.Parse([]byte("x y"))
 				if err != nil {
