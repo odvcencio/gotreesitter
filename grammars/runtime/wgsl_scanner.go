@@ -47,8 +47,8 @@ var wgslExternalScannerSpec = ExternalScannerSpec{
 func init() {
 	RegisterExternalScannerSpec(wgslExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls,
-	// seeds 1 and 2 and hostile=off) with the C-faithful mode on.
-	scanmode.RegisterScanner(WgslExternalScanner{}, (*scanmode.Flag)(nil), true, func(v any) (any, []byte, bool) {
+	// seeds 1 and 2 and hostile=off).
+	scanmode.RegisterScanner(WgslExternalScanner{}, nil, func(v any) (any, []byte, bool) {
 		s := v.(WgslExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
@@ -91,100 +91,26 @@ func (s WgslExternalScanner) symbolTable() *[wgslTokenCount]gotreesitter.Symbol 
 	return &s.symbols
 }
 
-func (WgslExternalScanner) Create() any                           { return &scanmode.Flag{} }
+func (WgslExternalScanner) Create() any                           { return nil }
 func (WgslExternalScanner) Destroy(payload any)                   {}
 func (WgslExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
 func (WgslExternalScanner) Deserialize(payload any, buf []byte)   {}
 
-// The scanner carries no persistent scanner state (payload carries only the
-// C-faithful mode flag) and derives every result from local lookahead plus
-// validSymbols, so every incremental boundary is quiescent and failed scans
+// The scanner carries no payload and derives every result from local lookahead
+// plus validSymbols, so every incremental boundary is quiescent and failed scans
 // cannot mutate persistent state.
 func (WgslExternalScanner) SupportsIncrementalReuse() bool    { return true }
 func (WgslExternalScanner) ExternalScannerIsStateless() bool  { return true }
 func (WgslExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
+// Scan ports tree_sitter_wgsl_external_scanner_scan (C/src/scanner.c:27-73).
+// C never inspects valid_symbols: it unconditionally skips C-locale whitespace
+// (:32-34), matches nestable /* ... */ comments (:36-66), and stops at
+// lexer->eof (:67-68) rather than NUL bytes.
 func (sc WgslExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [wgslTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			tokenIdx := sc.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < wgslTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
-	syms := sc.symbolTable()
-
-	if scanmode.Of(payload) {
-		return wgslScanPinnedC(lexer, syms[wgslTokBlockComment])
-	}
-
-	if !wgslValid(validSymbols, wgslTokBlockComment) {
-		return false
-	}
-
-	// Mirror C scanner: skip leading whitespace before the comment opener so
-	// the external token may be recognized at any position the parser offers
-	// it (indented comments, comments following a token + space, a second
-	// comment after `/* a */ `, etc.). C advances with skip=true so the
-	// skipped whitespace is excluded from the token span.
-	for wgslIsSpace(lexer.Lookahead()) {
-		lexer.Advance(true)
-	}
-
-	if lexer.Lookahead() != '/' {
-		return false
-	}
-	lexer.Advance(false)
-
-	if lexer.Lookahead() != '*' {
-		return false
-	}
-	lexer.Advance(false)
-
-	// Nestable /* */ comment. Byte-faithful port of the C state machine:
-	// on '/' followed by '*' the depth increases; on '*' followed by '/' the
-	// depth decreases, and reaching depth 0 emits the token. End-of-input
-	// before closing returns false (no token) so an unterminated comment is
-	// surfaced as an error, exactly as the C scanner does.
-	commentDepth := 1
-	for {
-		ch := lexer.Lookahead()
-		switch {
-		case ch == '/':
-			lexer.Advance(false)
-			if lexer.Lookahead() == '*' {
-				lexer.Advance(false)
-				commentDepth++
-			}
-		case ch == '*':
-			lexer.Advance(false)
-			if lexer.Lookahead() == '/' {
-				lexer.Advance(false)
-				commentDepth--
-				if commentDepth == 0 {
-					lexer.SetResultSymbol(syms[wgslTokBlockComment])
-					return true
-				}
-			}
-		case ch == 0:
-			// End of input reached before the comment closed.
-			return false
-		default:
-			lexer.Advance(false)
-		}
-	}
+	return wgslScanPinnedC(lexer, sc.symbolTable()[wgslTokBlockComment])
 }
 
-// wgslScanPinnedC ports tree_sitter_wgsl_external_scanner_scan
-// (C/src/scanner.c:27-73). C never inspects valid_symbols: it unconditionally
-// skips C-locale whitespace (:32-34), matches nestable /* ... */ comments
-// (:36-66), and stops at lexer->eof (:67-68) rather than NUL bytes.
 func wgslScanPinnedC(lexer *gotreesitter.ExternalLexer, symBlockComment gotreesitter.Symbol) bool {
 	for wgslIsSpaceInt32(scanmode.CLookahead(lexer)) { // C/src/scanner.c:32-34
 		lexer.Advance(true)
@@ -230,17 +156,4 @@ func wgslScanPinnedC(lexer *gotreesitter.ExternalLexer, symBlockComment gotreesi
 // wgslIsSpaceInt32 mirrors C-locale iswspace (C/src/scanner.c:32).
 func wgslIsSpaceInt32(c int32) bool {
 	return c == ' ' || (c >= '\t' && c <= '\r')
-}
-
-func wgslValid(vs []bool, i int) bool { return i < len(vs) && vs[i] }
-
-// wgslIsSpace mirrors C's iswspace for the ASCII whitespace the WGSL scanner
-// skips before a block comment opener.
-func wgslIsSpace(r rune) bool {
-	switch r {
-	case ' ', '\t', '\n', '\r', '\v', '\f':
-		return true
-	default:
-		return false
-	}
 }

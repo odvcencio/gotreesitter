@@ -8,5 +8,5 @@ import "testing"
 // C scanner call by call (cgo_harness scandiff, mode on, safe-state runs); this test pins
 // the registration that follows from it.
 func TestCppScannerIsRegisteredAndBindsThroughTheCore(t *testing.T) {
-	checkRegisteredScanner(t, "cpp", CppExternalScanner{}, true, func(payload any) bool { return payload.(*cppState).On() })
+	checkRegisteredScanner(t, "cpp", CppExternalScanner{})
 }

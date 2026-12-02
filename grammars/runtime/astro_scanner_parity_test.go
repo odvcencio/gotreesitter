@@ -34,14 +34,14 @@ func astroWithTimeout(t *testing.T, f func()) {
 
 // TestAstroScannerIsRegisteredAndBindsThroughTheCore pins the scanmode registration.
 func TestAstroScannerIsRegisteredAndBindsThroughTheCore(t *testing.T) {
-	checkRegisteredScanner(t, "astro", AstroExternalScanner{}, true, func(payload any) bool { return payload.(*astroState).On() })
+	checkRegisteredScanner(t, "astro", AstroExternalScanner{})
 }
 
 // TestAstroTagNumbersAndStateFollowC verifies astro's lowercase tag table (C/src/tag.h:6-284)
 // and C wire layout (C/src/scanner.c:37-110), including FRAGMENT and INTERPOLATION.
 func TestAstroTagNumbersAndStateFollowC(t *testing.T) {
 	sc := AstroExternalScanner{}
-	st := cFaithfulPayload(sc)
+	st := sc.Create()
 
 	portWantScan(t, "lowercase script", portScan(sc, st, "script>", astroValidMask(astroTokStartTagName)), true, astroSymOf(astroTokScriptStartTagName), 6)
 	portWantScan(t, "fragment open", portScan(sc, st, ">", astroValidMask(astroTokStartTagName)), true, astroSymOf(astroTokFragmentTagDelim), 1)
@@ -54,7 +54,7 @@ func TestAstroTagNumbersAndStateFollowC(t *testing.T) {
 		t.Fatalf("state %v, want %v", buf[:n], want)
 	}
 
-	back := cFaithfulPayload(sc)
+	back := sc.Create()
 	sc.Deserialize(back, buf[:n])
 	portWantScan(t, "interpolation close", portScan(sc, back, "}", astroValidMask(astroTokInterpolationEnd)), true, astroSymOf(astroTokInterpolationEnd), 1)
 	portWantScan(t, "fragment close", portScan(sc, back, ">", astroValidMask(astroTokEndTagName)), true, astroSymOf(astroTokFragmentTagDelim), 1)
@@ -65,7 +65,7 @@ func TestAstroTagNumbersAndStateFollowC(t *testing.T) {
 // with an empty stack C returns true leaving result_symbol at 0 (START_TAG_NAME).
 func TestAstroSelfClosingWithNoOpenTagReturnsStartTagNameLikeC(t *testing.T) {
 	sc := AstroExternalScanner{}
-	portWantScan(t, "empty stack", portScanAt(sc, cFaithfulPayload(sc), "T/>", 1, astroValidMask(astroTokSelfClosingTagDelim)), true, astroSymOf(astroTokStartTagName), 3)
+	portWantScan(t, "empty stack", portScanAt(sc, sc.Create(), "T/>", 1, astroValidMask(astroTokSelfClosingTagDelim)), true, astroSymOf(astroTokStartTagName), 3)
 }
 
 // TestAstroSerializeLimitAndStrncpyFollowC verifies C/src/scanner.c:37-110 truncation at 1024 bytes
@@ -73,7 +73,6 @@ func TestAstroSelfClosingWithNoOpenTagReturnsStartTagNameLikeC(t *testing.T) {
 func TestAstroSerializeLimitAndStrncpyFollowC(t *testing.T) {
 	sc := AstroExternalScanner{}
 	st := sc.Create().(*astroState)
-	st.SetCFaithful(true)
 	for i := 0; i < 5; i++ {
 		st.exactTags = append(st.exactTags, astroExactTag{typ: astroExactCustom, name: bytesRepeat('a', 255)})
 	}
@@ -86,7 +85,6 @@ func TestAstroSerializeLimitAndStrncpyFollowC(t *testing.T) {
 		t.Fatal("truncated tag stack reported complete checkpoint")
 	}
 	back := sc.Create().(*astroState)
-	back.SetCFaithful(true)
 	sc.Deserialize(back, buf[:n])
 	if len(back.exactTags) != 5 || back.exactTags[3].typ != astroExactEnd {
 		t.Fatalf("deserialized %d tags, want 5 with END_ padding", len(back.exactTags))
@@ -114,7 +112,7 @@ func bytesRepeat(b byte, n int) []byte {
 // and verifies the Go port fails closed without panicking.
 func TestAstroRawTextEmptyStackDoesNotPanic(t *testing.T) {
 	sc := AstroExternalScanner{}
-	got := portScan(sc, cFaithfulPayload(sc), "hello</script>", astroValidMask(astroTokRawText))
+	got := portScan(sc, sc.Create(), "hello</script>", astroValidMask(astroTokRawText))
 	if got.ok {
 		t.Fatalf("empty-stack RAW_TEXT succeeded, want false: %+v", got)
 	}
@@ -149,7 +147,7 @@ func TestAstroEmptyInputAndNoFinalNewlineTerminate(t *testing.T) {
 				for i := range valid {
 					valid[i] = mask&(1<<i) != 0
 				}
-				portScan(sc, cFaithfulPayload(sc), src, valid)
+				portScan(sc, sc.Create(), src, valid)
 			}
 		}
 	})

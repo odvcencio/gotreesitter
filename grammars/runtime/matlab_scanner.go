@@ -103,8 +103,8 @@ var matExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(matExternalScannerSpec)
-	// Checked against the pinned C scanner (cgo_harness scandiff); no mode.
-	scanmode.RegisterScanner(MatlabExternalScanner{}, (*matlabState)(nil), false, func(v any) (any, []byte, bool) {
+	// Checked against the pinned C scanner (cgo_harness scandiff).
+	scanmode.RegisterScanner(MatlabExternalScanner{}, (*matlabState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(MatlabExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true

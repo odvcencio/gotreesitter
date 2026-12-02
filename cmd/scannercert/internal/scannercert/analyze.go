@@ -126,10 +126,6 @@ func replay(scanner gts.ExternalScanner, c *call, source []byte, contract string
 	buf, check := make([]byte, stateBufferSize), make([]byte, stateBufferSize)
 	payload := scanner.Create()
 	defer scanner.Destroy(payload)
-	if m, ok := payload.(interface{ SetCFaithful(bool) }); ok {
-		m.SetCFaithful(true)
-		defer m.SetCFaithful(false)
-	}
 	// Deserialize may keep or change its argument, so hand it a copy. The
 	// parser passes nil for an empty snapshot.
 	var wire []byte

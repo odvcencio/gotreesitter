@@ -61,8 +61,8 @@ var awkExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(awkExternalScannerSpec)
-	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls); no mode.
-	scanmode.RegisterScanner(AwkExternalScanner{}, nil, false, func(v any) (any, []byte, bool) {
+	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
+	scanmode.RegisterScanner(AwkExternalScanner{}, nil, func(v any) (any, []byte, bool) {
 		s := v.(AwkExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true

@@ -59,8 +59,8 @@ var jsonnetExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(jsonnetExternalScannerSpec)
-	// Checked against the patched pinned C scanner (cgo_harness scandiff, 600,000 calls); no mode.
-	scanmode.RegisterScanner(JsonnetExternalScanner{}, (*jsonnetState)(nil), false, func(v any) (any, []byte, bool) {
+	// Checked against the patched pinned C scanner (cgo_harness scandiff, 600,000 calls).
+	scanmode.RegisterScanner(JsonnetExternalScanner{}, (*jsonnetState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(JsonnetExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true

@@ -57,10 +57,10 @@ var arduinoExternalScannerSpec = ExternalScannerSpec{
 func init() {
 	RegisterExternalScannerSpec(arduinoExternalScannerSpec)
 	// Checked against the pinned C scanner (tree-sitter-arduino 11dd46c9, src/scanner.c,
-	// identical to tree-sitter-cpp src/scanner.c) with the C-faithful mode on, on
-	// safe-state runs: the pinned C scanner asserts length%4==0 and writes past its
-	// 16-wchar_t delimiter on forged states (scanner.c:135-143).
-	scanmode.RegisterScanner(ArduinoExternalScanner{}, (*arduinoState)(nil), true, func(v any) (any, []byte, bool) {
+	// identical to tree-sitter-cpp src/scanner.c) on safe-state runs: the pinned C
+	// scanner asserts length%4==0 and writes past its 16-wchar_t delimiter on forged
+	// states (scanner.c:135-143).
+	scanmode.RegisterScanner(ArduinoExternalScanner{}, (*arduinoState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(ArduinoExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
@@ -107,29 +107,18 @@ func (s ArduinoExternalScanner) symbolTable() *[arduinoTokenCount]gotreesitter.S
 	return &s.symbols
 }
 
-// arduinoState holds the raw-string delimiter and the C-faithful mode flag
-// (C/src/scanner.c:13-16).
+// arduinoState holds the raw-string delimiter (C/src/scanner.c:13-16).
 type arduinoState struct {
-	scanmode.Flag
 	rawStringState
 }
 
 func (ArduinoExternalScanner) Create() any         { return &arduinoState{} }
 func (ArduinoExternalScanner) Destroy(payload any) {}
 func (ArduinoExternalScanner) Serialize(payload any, buf []byte) int {
-	st := payload.(*arduinoState)
-	if st.On() {
-		return cppSerializeC(&st.rawStringState, buf)
-	}
-	return rawStringSerialize(&st.rawStringState, buf)
+	return rawStringSerializePinnedC(&payload.(*arduinoState).rawStringState, buf)
 }
 func (ArduinoExternalScanner) Deserialize(payload any, buf []byte) {
-	st := payload.(*arduinoState)
-	if st.On() {
-		cppDeserializeC(&st.rawStringState, buf)
-		return
-	}
-	rawStringDeserialize(&st.rawStringState, buf)
+	rawStringDeserializePinnedC(&payload.(*arduinoState).rawStringState, buf)
 }
 
 func (s ArduinoExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
@@ -147,12 +136,7 @@ func (s ArduinoExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLe
 		validSymbols = semanticValid[:]
 	}
 	syms := s.symbolTable()
-	st := payload.(*arduinoState)
-	if st.On() {
-		return cppScanC(&st.rawStringState, lexer, validSymbols,
-			syms[arduinoTokRawStringDelimiter], syms[arduinoTokRawStringContent])
-	}
-	return rawStringScan(&st.rawStringState, lexer, validSymbols,
+	return rawStringScanPinnedC(&payload.(*arduinoState).rawStringState, lexer, validSymbols,
 		arduinoTokRawStringDelimiter, arduinoTokRawStringContent,
 		syms[arduinoTokRawStringDelimiter], syms[arduinoTokRawStringContent])
 }

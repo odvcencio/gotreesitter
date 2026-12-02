@@ -89,8 +89,8 @@ var ftnExternalScannerSpec = ExternalScannerSpec{
 func init() {
 	RegisterExternalScannerSpec(ftnExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls) on the
-	// safe-state runs: the pinned C scanner itself fails on forged saved states; no mode.
-	scanmode.RegisterScanner(FortranExternalScanner{}, (*ftnState)(nil), false, func(v any) (any, []byte, bool) {
+	// safe-state runs: the pinned C scanner itself fails on forged saved states.
+	scanmode.RegisterScanner(FortranExternalScanner{}, (*ftnState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(FortranExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true

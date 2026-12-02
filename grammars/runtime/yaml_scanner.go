@@ -403,10 +403,10 @@ var yamlExternalScannerSpec = ExternalScannerSpec{
 func init() {
 	RegisterExternalScannerSpec(yamlExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls
-	// per run, hostile states off and truncated) with the C-faithful mode on.
+	// per run, hostile states off and truncated).
 	// A Language holds the bound *YamlExternalScanner (ExternalScannerForLanguage),
 	// so the pointer type is the one the core serves.
-	scanmode.RegisterScanner((*YamlExternalScanner)(nil), (*yamlPayload)(nil), true, func(v any) (any, []byte, bool) {
+	scanmode.RegisterScanner((*YamlExternalScanner)(nil), (*yamlPayload)(nil), func(v any) (any, []byte, bool) {
 		s := v.(*YamlExternalScanner)
 		private := &YamlExternalScanner{}
 		if s.binding != nil {
@@ -470,7 +470,6 @@ type yamlState struct {
 
 // yamlEnv holds transient per-Scan state.
 type yamlEnv struct {
-	cFaithful    bool
 	lexer        *gotreesitter.ExternalLexer
 	validSymbols []bool
 	st           *yamlState
@@ -489,11 +488,8 @@ type yamlEnv struct {
 
 // yamlPayload is stored as the scanner payload.
 type yamlPayload struct {
-	state     yamlState
-	cFaithful bool
+	state yamlState
 }
-
-func (p *yamlPayload) SetCFaithful(on bool) { p.cFaithful = on }
 
 // ---------------------------------------------------------------------------
 // Section 3: ExternalScanner interface
@@ -676,7 +672,6 @@ func (s YamlExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer
 		lexer:        lexer,
 		validSymbols: validSymbols,
 		st:           &p.state,
-		cFaithful:    p.cFaithful,
 		symMap:       syms[:],
 	}
 	return env.scan()
@@ -774,13 +769,9 @@ func (e *yamlEnv) prtInd() int16 {
 // constructs another environment and cannot inherit a rune from the old scan.
 func (e *yamlEnv) lka() int32 {
 	if !e.lookaheadValid {
-		if e.cFaithful {
-			// The pinned C lexer leaves TS_DECODE_ERROR in lookahead
-			// for malformed UTF-8 (src/lexer.c:133-143).
-			e.lookahead = scanmode.CLookahead(e.lexer)
-		} else {
-			e.lookahead = int32(e.lexer.Lookahead())
-		}
+		// The pinned C lexer leaves TS_DECODE_ERROR in lookahead
+		// for malformed UTF-8 (src/lexer.c:133-143).
+		e.lookahead = scanmode.CLookahead(e.lexer)
 		e.lookaheadValid = true
 	}
 	return e.lookahead
@@ -2485,11 +2476,9 @@ func (e *yamlEnv) scan() bool {
 	if vs[yTokErrRec] {
 		return false
 	}
-	if e.cFaithful {
-		// tree-sitter-yaml a1c4812a src/scanner.c:1388 returns true without
-		// setting result_symbol. The C runtime maps that zero to external _eof.
-		e.lexer.SetResultSymbol(e.symMap[yTokEndOfFile])
-	}
+	// tree-sitter-yaml a1c4812a src/scanner.c:1388 returns true without
+	// setting result_symbol. The C runtime maps that zero to external _eof.
+	e.lexer.SetResultSymbol(e.symMap[yTokEndOfFile])
 	return true
 }
 

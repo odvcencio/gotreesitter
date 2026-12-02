@@ -3,8 +3,6 @@
 package grammarruntime
 
 import (
-	"unicode/utf8"
-
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
@@ -60,10 +58,10 @@ var cppExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(cppExternalScannerSpec)
-	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls) with the
-	// C-faithful mode on, on the safe-state runs: the pinned C scanner corrupts its own heap
-	// on a forged saved state longer than its 16-character delimiter (scanner.c:132-140).
-	scanmode.RegisterScanner(CppExternalScanner{}, (*cppState)(nil), true, func(v any) (any, []byte, bool) {
+	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls) on
+	// safe-state runs: the pinned C scanner corrupts its own heap on a forged saved
+	// state longer than its 16-character delimiter (scanner.c:132-140).
+	scanmode.RegisterScanner(CppExternalScanner{}, (*cppState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(CppExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
@@ -111,47 +109,18 @@ func (s CppExternalScanner) symbolTable() *[cppTokenCount]gotreesitter.Symbol {
 }
 
 // cppState is the payload of the cpp scanner: the raw-string delimiter shared
-// with the other raw-string scanners, and the C-faithful mode (internal/scanmode)
-// that the core turns on.
+// with the other raw-string scanners.
 type cppState struct {
-	scanmode.Flag
 	rawStringState
 }
 
 func (CppExternalScanner) Create() any         { return &cppState{} }
 func (CppExternalScanner) Destroy(payload any) {}
 func (CppExternalScanner) Serialize(payload any, buf []byte) int {
-	if st := payload.(*cppState); st.On() {
-		return cppSerializeC(&st.rawStringState, buf)
-	}
-	payload = &payload.(*cppState).rawStringState
-	// A leading format byte distinguishes a complete empty state from an
-	// absent checkpoint. Refuse a short buffer rather than truncate a state.
-	size := 1
-	for _, r := range payload.(*rawStringState).delimiter {
-		size += utf8.RuneLen(r)
-	}
-	if len(buf) < size {
-		return 0
-	}
-	buf[0] = 1
-	n := 1
-	for _, r := range payload.(*rawStringState).delimiter {
-		n += utf8.EncodeRune(buf[n:], r)
-	}
-	return n
+	return rawStringSerializePinnedC(&payload.(*cppState).rawStringState, buf)
 }
 func (CppExternalScanner) Deserialize(payload any, buf []byte) {
-	if st := payload.(*cppState); st.On() {
-		cppDeserializeC(&st.rawStringState, buf)
-		return
-	}
-	payload = &payload.(*cppState).rawStringState
-	if len(buf) > 0 && buf[0] == 1 {
-		rawStringDeserialize(payload, buf[1:])
-	} else {
-		rawStringDeserialize(payload, nil)
-	}
+	rawStringDeserializePinnedC(&payload.(*cppState).rawStringState, buf)
 }
 
 func (CppExternalScanner) SupportsIncrementalReuse() bool       { return true }
@@ -175,10 +144,7 @@ func (s CppExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer,
 		validSymbols = semanticValid[:]
 	}
 	syms := s.symbolTable()
-	if st := payload.(*cppState); st.On() {
-		return cppScanC(&st.rawStringState, lexer, validSymbols, syms[cppTokRawStringDelimiter], syms[cppTokRawStringContent])
-	}
-	return rawStringScan(&payload.(*cppState).rawStringState, lexer, validSymbols,
+	return rawStringScanPinnedC(&payload.(*cppState).rawStringState, lexer, validSymbols,
 		cppTokRawStringDelimiter, cppTokRawStringContent,
 		syms[cppTokRawStringDelimiter], syms[cppTokRawStringContent])
 }

@@ -53,8 +53,8 @@ var kconfigExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(kconfigExternalScannerSpec)
-	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls); no mode.
-	scanmode.RegisterScanner(KconfigExternalScanner{}, nil, false, func(v any) (any, []byte, bool) {
+	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
+	scanmode.RegisterScanner(KconfigExternalScanner{}, nil, func(v any) (any, []byte, bool) {
 		s := v.(KconfigExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true

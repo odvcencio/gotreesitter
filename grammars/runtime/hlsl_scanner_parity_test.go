@@ -44,7 +44,7 @@ func TestHlslScannerParityReproducers(t *testing.T) {
 		{"error-recovery-both-valid", "ab(", []bool{true, true}, nil, false, 0, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p := cFaithfulPayload(sc)
+			p := sc.Create()
 			sc.Deserialize(p, tc.state)
 			lx := newPortParityLexer([]byte(tc.src), 0, 0, 0)
 			portInstallObserver(lx)
@@ -71,7 +71,7 @@ func TestHlslScannerParityReproducers(t *testing.T) {
 			defer close(done)
 			for _, src := range []string{"", "delim", "unterminated raw content", "a\x00b"} {
 				for _, valid := range [][]bool{delim, content} {
-					p := cFaithfulPayload(sc)
+					p := sc.Create()
 					lx := newPortParityLexer([]byte(src), 0, 0, 0)
 					portInstallObserver(lx)
 					_ = sc.Scan(p, lx, valid)

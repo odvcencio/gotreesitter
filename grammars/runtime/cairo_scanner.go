@@ -63,8 +63,7 @@ var cairoExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(cairoExternalScannerSpec)
-	// A port with a behavioural mode (internal/scanmode).
-	scanmode.RegisterScanner(CairoExternalScanner{}, (*cairoState)(nil), true, func(v any) (any, []byte, bool) {
+	scanmode.RegisterScanner(CairoExternalScanner{}, (*cairoState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(CairoExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
@@ -93,7 +92,6 @@ const (
 
 // cairoState tracks the hint parsing context (C/src/scanner.c:29-33).
 type cairoState struct {
-	scanmode.Flag
 	wsCount uint32
 	context uint8
 	pst     uint8
@@ -137,24 +135,10 @@ func (CairoExternalScanner) Create() any         { return &cairoState{} }
 func (CairoExternalScanner) Destroy(payload any) {}
 
 // Serialize matches tree_sitter_cairo_external_scanner_serialize (C/src/scanner.c:220-225)
-// in C-faithful mode (sizeof(Scanner) = 8 bytes including alignment padding).
+// (sizeof(Scanner) = 8 bytes including alignment padding).
 func (CairoExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*cairoState)
-	if s.On() {
-		if len(buf) < 8 {
-			return 0
-		}
-		buf[0] = byte(s.wsCount)
-		buf[1] = byte(s.wsCount >> 8)
-		buf[2] = byte(s.wsCount >> 16)
-		buf[3] = byte(s.wsCount >> 24)
-		buf[4] = s.context
-		buf[5] = s.pst
-		buf[6] = s.pad[0]
-		buf[7] = s.pad[1]
-		return 8
-	}
-	if len(buf) < 6 {
+	if len(buf) < 8 {
 		return 0
 	}
 	buf[0] = byte(s.wsCount)
@@ -163,31 +147,21 @@ func (CairoExternalScanner) Serialize(payload any, buf []byte) int {
 	buf[3] = byte(s.wsCount >> 24)
 	buf[4] = s.context
 	buf[5] = s.pst
-	return 6
+	buf[6] = s.pad[0]
+	buf[7] = s.pad[1]
+	return 8
 }
 
-// Deserialize matches tree_sitter_cairo_external_scanner_deserialize (C/src/scanner.c:227-235)
-// in C-faithful mode: length 0 leaves the payload unchanged; length 8 copies all 8 bytes.
+// Deserialize matches tree_sitter_cairo_external_scanner_deserialize (C/src/scanner.c:227-235):
+// length 0 leaves the payload unchanged; length 8 copies all 8 bytes.
 func (CairoExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*cairoState)
-	if s.On() {
-		if len(buf) == 8 {
-			s.wsCount = uint32(buf[0]) | uint32(buf[1])<<8 | uint32(buf[2])<<16 | uint32(buf[3])<<24
-			s.context = buf[4]
-			s.pst = buf[5]
-			s.pad[0] = buf[6]
-			s.pad[1] = buf[7]
-		}
-		return
-	}
-	s.wsCount = 0
-	s.context = 0
-	s.pst = 0
-	s.pad = [2]byte{}
-	if len(buf) >= 6 {
+	if len(buf) == 8 {
 		s.wsCount = uint32(buf[0]) | uint32(buf[1])<<8 | uint32(buf[2])<<16 | uint32(buf[3])<<24
 		s.context = buf[4]
 		s.pst = buf[5]
+		s.pad[0] = buf[6]
+		s.pad[1] = buf[7]
 	}
 }
 

@@ -8,9 +8,9 @@ import (
 )
 
 // Reproducers from the pinned C scanner (tree-sitter-php 3fda2fb9, common/scanner.h). The
-// expected results follow the C code, not the old port.
+// expected results follow the C code.
 func phpScanOnce(src string, valid int, heredocs ...string) (bool, uint32) {
-	st := &phpState{cFaithful: true}
+	st := &phpState{}
 	for _, h := range heredocs {
 		st.heredocs = append(st.heredocs, phpHeredoc{word: []rune(h)})
 	}
@@ -58,7 +58,7 @@ func TestPhpScannerCParityReproducers(t *testing.T) {
 // serialize writes them (:65-79).
 func TestPhpScannerCParityStaleHeredocEntries(t *testing.T) {
 	sc := PhpExternalScanner{}
-	st := &phpState{cFaithful: true}
+	st := &phpState{}
 	two := []byte{2, 0, 1, 0, 0, 0, 'A', 0, 0, 0, 1, 1, 0, 0, 0, 'B', 0, 0, 0}
 	sc.Deserialize(st, two)
 	sc.Deserialize(st, nil)
@@ -75,25 +75,14 @@ func TestPhpScannerCParityStaleHeredocEntries(t *testing.T) {
 	if !bytes.Equal(buf[:n], want) {
 		t.Errorf("serialize after shorter state = %v; want %v", buf[:n], want)
 	}
-	// The default mode keeps no stale entries.
-	d := &phpState{}
-	sc.Deserialize(d, two)
-	sc.Deserialize(d, nil)
-	if n := sc.Serialize(d, buf); n != 1 {
-		t.Errorf("default mode serialize after empty state = %d bytes; want 1", n)
-	}
 }
 
 // :69 the C check uses the 1,024 bytes of the C runtime, not the larger buffer of the engine.
 func TestPhpScannerCParitySerializeLimit(t *testing.T) {
 	sc := PhpExternalScanner{}
-	st := &phpState{cFaithful: true, heredocs: []phpHeredoc{{word: make([]rune, 300)}}}
+	st := &phpState{heredocs: []phpHeredoc{{word: make([]rune, 300)}}}
 	buf := make([]byte, 4096)
 	if n := sc.Serialize(st, buf); n != 0 {
-		t.Errorf("C-faithful serialize of a 1,200-byte word = %d; want 0", n)
-	}
-	st.cFaithful = false
-	if n := sc.Serialize(st, buf); n == 0 {
-		t.Errorf("default serialize of a 1,200-byte word = 0; want the state")
+		t.Errorf("serialize of a 1,200-byte word = %d; want 0", n)
 	}
 }

@@ -56,8 +56,8 @@ var bicepExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(bicepExternalScannerSpec)
-	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls); no mode.
-	scanmode.RegisterScanner(BicepExternalScanner{}, (*bicepState)(nil), false, func(v any) (any, []byte, bool) {
+	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
+	scanmode.RegisterScanner(BicepExternalScanner{}, (*bicepState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(BicepExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true

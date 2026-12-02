@@ -20,7 +20,7 @@ func TestNorgScannerCParityReproducers(t *testing.T) {
 	t.Run("invalid-utf8-serializes-negative-one", func(t *testing.T) {
 		// C/src/scanner.cc:786-791, 1347: advance() stores raw int32 lookahead
 		// (-1 = 0xffffffff for invalid UTF-8), not U+FFFD.
-		p := cFaithfulPayload(sc)
+		p := sc.Create()
 		got := portScanAt(sc, p, "\n\xff", 1, allValid)
 		portWantScan(t, "invalid-utf8", got, true, norgDefaultSymTable[norgWORD], 2)
 		var buf [19]byte
@@ -37,7 +37,7 @@ func TestNorgScannerCParityReproducers(t *testing.T) {
 	t.Run("tilde-mark-end-preserved-in-parse-text", func(t *testing.T) {
 		// C/src/scanner.cc:617-633, 1285-1304: '~' marks end right after '~',
 		// and parse_text() does not overwrite that mark.
-		p := cFaithfulPayload(sc)
+		p := sc.Create()
 		p.(*norgState).tagContext = norgTagInVerbatimTag
 		got := portScanAt(sc, p, "~~ ", 1, allValid)
 		portWantScan(t, "tilde-text", got, true, norgDefaultSymTable[norgWORD], 2)
@@ -46,7 +46,7 @@ func TestNorgScannerCParityReproducers(t *testing.T) {
 	t.Run("link-target-heading-includes-trailing-spaces", func(t *testing.T) {
 		// C/src/scanner.cc:1028-1046: LINK_TARGET_HEADING1 does not call
 		// mark_end before consuming trailing whitespace.
-		p := cFaithfulPayload(sc)
+		p := sc.Create()
 		state := []byte{
 			byte(norgLINK_LOCATION_BEGIN), 0, byte(norgTagNone), 1,
 			'{', 0, 0, 0,
@@ -61,11 +61,11 @@ func TestNorgScannerCParityReproducers(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			p := cFaithfulPayload(sc)
+			p := sc.Create()
 			if r := portScan(sc, p, "", allValid); r.ok {
 				t.Errorf("empty input unexpectedly matched %+v", r)
 			}
-			p2 := cFaithfulPayload(sc)
+			p2 := sc.Create()
 			if r := portScan(sc, p2, "hello", allValid); !r.ok || r.end != 5 {
 				t.Errorf("no-newline input = %+v, want ok with end=5", r)
 			}
@@ -78,7 +78,7 @@ func TestNorgScannerCParityReproducers(t *testing.T) {
 	})
 
 	t.Run("short-deserialize-buffer-safe", func(t *testing.T) {
-		p := cFaithfulPayload(sc)
+		p := sc.Create()
 		sc.Deserialize(p, []byte{1, 2, 3})
 		var buf [19]byte
 		if n := sc.Serialize(p, buf[:]); n != 19 {

@@ -57,10 +57,10 @@ var cudaExternalScannerSpec = ExternalScannerSpec{
 func init() {
 	RegisterExternalScannerSpec(cudaExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls)
-	// with the C-faithful mode on, on the safe-state runs: the pinned C scanner
-	// asserts on non-multiple-of-4 lengths and overflows past its 16-character
-	// delimiter on forged saved states (C/src/scanner.c:135-143).
-	scanmode.RegisterScanner(CudaExternalScanner{}, (*cudaState)(nil), true, func(v any) (any, []byte, bool) {
+	// on safe-state runs: the pinned C scanner asserts on non-multiple-of-4 lengths
+	// and overflows past its 16-character delimiter on forged saved states
+	// (C/src/scanner.c:135-143).
+	scanmode.RegisterScanner(CudaExternalScanner{}, (*cudaState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(CudaExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
@@ -107,27 +107,18 @@ func (s CudaExternalScanner) symbolTable() *[cudaTokenCount]gotreesitter.Symbol 
 	return &s.symbols
 }
 
-// cudaState holds the raw-string delimiter state and C-faithful mode flag for
-// CUDA (C/src/scanner.c:13-16).
+// cudaState holds the raw-string delimiter state for CUDA (C/src/scanner.c:13-16).
 type cudaState struct {
-	scanmode.Flag
 	rawStringState
 }
 
 func (CudaExternalScanner) Create() any         { return &cudaState{} }
 func (CudaExternalScanner) Destroy(payload any) {}
 func (CudaExternalScanner) Serialize(payload any, buf []byte) int {
-	if st := payload.(*cudaState); st.On() {
-		return rawStringSerializePinnedC(&st.rawStringState, buf)
-	}
-	return rawStringSerialize(&payload.(*cudaState).rawStringState, buf)
+	return rawStringSerializePinnedC(&payload.(*cudaState).rawStringState, buf)
 }
 func (CudaExternalScanner) Deserialize(payload any, buf []byte) {
-	if st := payload.(*cudaState); st.On() {
-		rawStringDeserializePinnedC(&st.rawStringState, buf)
-		return
-	}
-	rawStringDeserialize(&payload.(*cudaState).rawStringState, buf)
+	rawStringDeserializePinnedC(&payload.(*cudaState).rawStringState, buf)
 }
 
 func (s CudaExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
@@ -145,12 +136,7 @@ func (s CudaExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer
 		validSymbols = semanticValid[:]
 	}
 	syms := s.symbolTable()
-	if st := payload.(*cudaState); st.On() {
-		return rawStringScanPinnedC(&st.rawStringState, lexer, validSymbols,
-			cudaTokRawStringDelimiter, cudaTokRawStringContent,
-			syms[cudaTokRawStringDelimiter], syms[cudaTokRawStringContent])
-	}
-	return rawStringScan(&payload.(*cudaState).rawStringState, lexer, validSymbols,
+	return rawStringScanPinnedC(&payload.(*cudaState).rawStringState, lexer, validSymbols,
 		cudaTokRawStringDelimiter, cudaTokRawStringContent,
 		syms[cudaTokRawStringDelimiter], syms[cudaTokRawStringContent])
 }

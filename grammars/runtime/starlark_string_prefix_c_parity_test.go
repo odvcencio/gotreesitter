@@ -30,7 +30,7 @@ func TestStarlarkStringPrefixMatchesC(t *testing.T) {
 		{"`a`", true, 1},
 	}
 	for _, c := range cases {
-		got := portScan(scanner, cFaithfulPayload(scanner), c.src, valid)
+		got := portScan(scanner, scanner.Create(), c.src, valid)
 		portWantScan(t, c.src, got, c.ok, sym, c.end)
 	}
 }
@@ -43,7 +43,7 @@ func TestStarlarkIndentWidthIs32BitLikeC(t *testing.T) {
 	scanner := StarlarkExternalScanner{}
 	valid := make([]bool, slTokenCount)
 	valid[slTokIndent] = true
-	got := portScan(scanner, cFaithfulPayload(scanner), "\n"+strings.Repeat(" ", 65536)+"x", valid)
+	got := portScan(scanner, scanner.Create(), "\n"+strings.Repeat(" ", 65536)+"x", valid)
 	if !got.ok || got.sym != slDefaultSymTable[slTokIndent] {
 		t.Fatalf("65,536 spaces: Scan = %+v, want INDENT", got)
 	}

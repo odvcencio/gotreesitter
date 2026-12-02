@@ -7,10 +7,10 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
-// The C-faithful mode of the tsx scanner: the pinned scanner's code
+// TSX C-faithful scanner logic: the pinned scanner's code
 // (tree-sitter-tsx common/scanner.h) with its character classes (iswspace,
 // iswdigit and iswalpha in the C locale: ASCII only, no U+2028 as white space
-// except where C compares it). Only the core turns the mode on.
+// except where C compares it).
 
 func tsxWSAndCommentsC(lexer *gotreesitter.ExternalLexer, scannedComment *bool) bool {
 	for { // scanner.h:44-77
@@ -273,7 +273,7 @@ func (s TsxExternalScanner) scanC(lexer *gotreesitter.ExternalLexer, validSymbol
 }
 
 func init() {
-	scanmode.RegisterScanner(TsxExternalScanner{}, (*scanmode.Flag)(nil), true, func(v any) (any, []byte, bool) {
+	scanmode.RegisterScanner(TsxExternalScanner{}, nil, func(v any) (any, []byte, bool) {
 		s := v.(TsxExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true

@@ -4,7 +4,7 @@ package grammarruntime
 
 import "testing"
 
-func TestDExternalScannerCFaithfulMaskAndBoundary(t *testing.T) {
+func TestDExternalScannerMaskAndBoundary(t *testing.T) {
 	scanner := DExternalScanner{}
 	valid := make([]bool, dTokenCount)
 	valid[dTokNotIn] = true
@@ -23,9 +23,6 @@ func TestDExternalScannerCFaithfulMaskAndBoundary(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			payload := scanner.Create()
-			if mode, ok := payload.(interface{ SetCFaithful(bool) }); ok {
-				mode.SetCFaithful(true)
-			}
 			got := portScan(scanner, payload, tc.text, valid)
 			portWantScan(t, tc.name, got, tc.ok, dDefaultSymTable[dTokNotIn], tc.end)
 			if got.col != tc.col {
@@ -33,20 +30,13 @@ func TestDExternalScannerCFaithfulMaskAndBoundary(t *testing.T) {
 			}
 		})
 	}
-
-	if got := portScan(scanner, scanner.Create(), "!in_", valid); got.ok {
-		t.Errorf("ordinary scanner mode accepted !in_")
-	}
 }
 
-func TestDExternalScannerCFaithfulNumberDecoderError(t *testing.T) {
+func TestDExternalScannerNumberDecoderError(t *testing.T) {
 	scanner := DExternalScanner{}
 	valid := make([]bool, dTokenCount)
 	valid[dTokIntLiteral], valid[dTokFloatLiteral] = true, true
 	payload := scanner.Create()
-	if mode, ok := payload.(interface{ SetCFaithful(bool) }); ok {
-		mode.SetCFaithful(true)
-	}
 	// tree-sitter-d src/scanner.c:380-391 tests the decoded value after
 	// the period. A decoder error is -1, whereas U+FFFD is above 0x7f.
 	portWantScan(t, "decoder error", portScan(scanner, payload, "1.\xff", valid),

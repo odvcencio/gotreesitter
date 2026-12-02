@@ -3,8 +3,6 @@
 package grammarruntime
 
 import (
-	"unicode"
-
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
@@ -81,8 +79,7 @@ var vueExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(vueExternalScannerSpec)
-	// A port with a behavioural mode (internal/scanmode).
-	scanmode.RegisterScanner(VueExternalScanner{}, (*vueState)(nil), true, func(v any) (any, []byte, bool) {
+	scanmode.RegisterScanner(VueExternalScanner{}, (*vueState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(VueExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
@@ -93,9 +90,7 @@ func init() {
 }
 
 type vueState struct {
-	scanmode.Flag      // the C-faithful mode, set by the core adapter
-	tags               []htmlTag
-	ctags              []htmlCTag // the tag stack of the C-faithful mode (vue_scanner_c.go)
+	ctags              []htmlCTag
 	checkpointComplete bool
 }
 
@@ -139,21 +134,14 @@ func (VueExternalScanner) Destroy(payload any) {}
 
 func (VueExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*vueState)
-	if s.On() {
-		n, complete := htmlSerializeC(s.ctags, buf)
-		s.checkpointComplete = complete
-		return n
-	}
-	return htmlSerializeTags(s.tags, buf)
+	n, complete := htmlSerializeC(s.ctags, buf)
+	s.checkpointComplete = complete
+	return n
 }
 
 func (VueExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*vueState)
-	if s.On() {
-		s.ctags = htmlDeserializeC(buf)
-		return
-	}
-	s.tags = htmlDeserializeTagsInto(s.tags, buf)
+	s.ctags = htmlDeserializeC(buf)
 }
 
 // SupportsIncrementalReuse certifies the scanner's state for changed edits: the saved state is
@@ -190,167 +178,6 @@ func (sc VueExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer
 		}
 		validSymbols = semanticValid[:]
 	}
-	syms := sc.symbolTable()
-
 	s := payload.(*vueState)
-	if s.On() {
-		return vueScanC(&s.ctags, lexer, validSymbols, syms)
-	}
-	lx := &goLexerAdapter{lexer}
-
-	// Text fragment / interpolation text scanning.
-	//
-	// In the C scanner this is an inline block: when it cannot produce a
-	// TEXT_FRAGMENT/INTERPOLATION_TEXT token (e.g. the run is whitespace-only and
-	// the next significant character is `<`), control *falls through* to the rest
-	// of scan() so that a comment / implicit-end-tag / start/end tag name can be
-	// produced instead. The Go port must preserve that fall-through: a leading
-	// newline before `<!-- -->` inside a <template> would otherwise dead-end
-	// because the external `comment` token never gets a chance to fire.
-	isErrorRecovery := vueValid(validSymbols, vueTokStartTagName) && vueValid(validSymbols, vueTokRawText)
-	if !isErrorRecovery && lexer.Lookahead() != '<' &&
-		(vueValid(validSymbols, vueTokTextFragment) || vueValid(validSymbols, vueTokInterpolationText)) {
-		if result, handled := vueScanTextFragment(s, lexer, validSymbols, syms); handled {
-			return result
-		}
-	}
-
-	if vueValid(validSymbols, vueTokRawText) && !vueValid(validSymbols, vueTokStartTagName) &&
-		!vueValid(validSymbols, vueTokEndTagName) {
-		return htmlScanRawText(lx, s.tags, syms[vueTokRawText], lexer)
-	}
-
-	for unicode.IsSpace(lexer.Lookahead()) {
-		lexer.Advance(true)
-	}
-
-	switch lexer.Lookahead() {
-	case '<':
-		lexer.MarkEnd()
-		lexer.Advance(false)
-
-		if lexer.Lookahead() == '!' {
-			lexer.Advance(false)
-			return htmlScanComment(lx, syms[vueTokComment], lexer)
-		}
-
-		if vueValid(validSymbols, vueTokImplicitEndTag) {
-			return htmlScanImplicitEndTag(lx, &s.tags, syms[vueTokImplicitEndTag], lexer)
-		}
-
-	case 0:
-		if vueValid(validSymbols, vueTokImplicitEndTag) {
-			return htmlScanImplicitEndTag(lx, &s.tags, syms[vueTokImplicitEndTag], lexer)
-		}
-
-	case '/':
-		if vueValid(validSymbols, vueTokSelfClosingTagDelim) {
-			return htmlScanSelfClosingDelim(lx, &s.tags, syms[vueTokSelfClosingTagDelim], lexer)
-		}
-
-	default:
-		if (vueValid(validSymbols, vueTokStartTagName) || vueValid(validSymbols, vueTokEndTagName)) &&
-			!vueValid(validSymbols, vueTokRawText) {
-			if vueValid(validSymbols, vueTokStartTagName) {
-				return htmlScanStartTagName(lx, &s.tags, syms[vueTokStartTagName], syms[vueTokScriptStartTagName], syms[vueTokStyleStartTagName], syms[vueTokTemplateStartTagName], lexer)
-			}
-			return htmlScanEndTagName(lx, &s.tags, syms[vueTokEndTagName], syms[vueTokErroneousEndTagName], lexer)
-		}
-	}
-
-	return false
+	return vueScanC(&s.ctags, lexer, validSymbols, sc.symbolTable())
 }
-
-// vueScanTextFragment mirrors the inline text-fragment block of the C scanner's
-// scan(). It returns (result, handled): when handled is false the caller must
-// continue with the rest of Scan() (C's fall-through), otherwise result is the
-// value to return from Scan().
-func vueScanTextFragment(s *vueState, lexer *gotreesitter.ExternalLexer, validSymbols []bool, syms *[vueTokenCount]gotreesitter.Symbol) (result bool, handled bool) {
-	advancedOnce := false
-
-	if !vueValid(validSymbols, vueTokComment) {
-		for unicode.IsSpace(lexer.Lookahead()) {
-			lexer.Advance(true)
-		}
-	}
-
-	for lexer.Lookahead() != 0 {
-		switch lexer.Lookahead() {
-		case '<':
-			lexer.MarkEnd()
-			lexer.Advance(false)
-			ch := lexer.Lookahead()
-			if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '!' || ch == '?' || ch == '/' {
-				goto loopExit
-			}
-			advancedOnce = true
-
-		case '{':
-			lexer.MarkEnd()
-			lexer.Advance(false)
-			if lexer.Lookahead() == '{' {
-				goto loopExit
-			}
-			advancedOnce = true
-
-		case '}':
-			if vueValid(validSymbols, vueTokInterpolationText) {
-				lexer.MarkEnd()
-				lexer.Advance(false)
-				if lexer.Lookahead() == '}' {
-					lexer.SetResultSymbol(syms[vueTokInterpolationText])
-					return advancedOnce, true
-				}
-			} else {
-				lexer.Advance(false)
-				advancedOnce = true
-			}
-
-		case '\r':
-			// Mirror C: handle CRLF; a lone CR behaves like the default case.
-			lexer.Advance(false)
-			if lexer.Lookahead() != '\n' {
-				advancedOnce = true
-				lexer.Advance(false)
-				break
-			}
-			fallthrough
-
-		case '\n':
-			if vueValid(validSymbols, vueTokTextFragment) {
-				lexer.MarkEnd()
-				for unicode.IsSpace(lexer.Lookahead()) {
-					if advancedOnce {
-						lexer.Advance(false)
-					} else {
-						lexer.Advance(true)
-					}
-				}
-				if lexer.Lookahead() == '<' || lexer.Lookahead() == '>' {
-					goto loopExit
-				}
-			} else {
-				lexer.Advance(false)
-			}
-
-		default:
-			advancedOnce = advancedOnce || lexer.Lookahead() != '\n'
-			lexer.Advance(false)
-		}
-	}
-
-	if lexer.Lookahead() == 0 {
-		// C: `if (lexer->eof(lexer)) return false;` — a handled negative result.
-		return false, true
-	}
-
-loopExit:
-	if advancedOnce {
-		lexer.SetResultSymbol(syms[vueTokTextFragment])
-		return true, true
-	}
-	// C falls through to the remainder of scan() (comment / tags / etc.).
-	return false, false
-}
-
-func vueValid(vs []bool, i int) bool { return i < len(vs) && vs[i] }

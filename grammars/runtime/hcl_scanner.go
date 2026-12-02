@@ -4,7 +4,6 @@ package grammarruntime
 
 import (
 	"encoding/binary"
-	"unicode"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
@@ -102,18 +101,13 @@ type hclContext struct {
 
 // hclState holds scanner state across parse calls.
 type hclState struct {
-	scanmode.Flag // the C-faithful mode, set by the core adapter
-	contextStack  []hclContext
+	contextStack []hclContext
 }
 
-// space is iswspace: the six ASCII characters of the C locale in the
-// C-faithful mode (tree-sitter-hcl src/scanner.c:198, :237, :337), Unicode white
-// space in the legacy mode.
+// space is C-locale iswspace: the six ASCII whitespace characters
+// (tree-sitter-hcl src/scanner.c:198, :237, :337).
 func (s *hclState) space(ch rune) bool {
-	if s.On() {
-		return cIsSpace(ch)
-	}
-	return unicode.IsSpace(ch)
+	return cIsSpace(ch)
 }
 
 func (s *hclState) back() *hclContext {
@@ -216,11 +210,11 @@ func (HclExternalScanner) Serialize(payload any, buf []byte) int {
 		}
 		// Need space for: uint32 type + uint32 idLen + id bytes.
 		needed := 4 + 4 + idLen
-		// In the C-faithful mode, C gives up when the state would reach the serialization buffer size
+		// C gives up when the state would reach the serialization buffer size
 		// of 1024 bytes, so a state of exactly 1024 bytes is refused too
 		// (tree-sitter-hcl src/scanner.c:134-136). The limit is C's constant,
 		// not the length of buf.
-		if (s.On() && size+needed >= hclSerializationBufferSize) || size+needed > len(buf) {
+		if size+needed >= hclSerializationBufferSize || size+needed > len(buf) {
 			return 0
 		}
 		binary.LittleEndian.PutUint32(buf[size:], uint32(ctx.ctxType))
@@ -463,20 +457,10 @@ func (scanner HclExternalScanner) Scan(payload any, lexer *gotreesitter.External
 // hclValid checks whether a token index is valid in the current parse state.
 func hclValid(vs []bool, i int) bool { return i < len(vs) && vs[i] }
 
-// identChar reports whether ch may be part of an HCL heredoc identifier. In the
-// C-faithful mode it is iswalnum in the C locale, ASCII only (tree-sitter-hcl
-// src/scanner.c:315); with the mode off it is main's test.
+// identChar reports whether ch may be part of an HCL heredoc identifier
+// (C-locale iswalnum, ASCII only, plus '_' and '-'; tree-sitter-hcl src/scanner.c:315).
 func (s *hclState) identChar(ch rune) bool {
-	if s.On() {
-		return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_' || ch == '-'
-	}
-	return hclIsIdentChar(ch)
-}
-
-// hclIsIdentChar returns true for characters allowed in HCL heredoc identifiers
-// (main's test, used with the mode off).
-func hclIsIdentChar(ch rune) bool {
-	return unicode.IsLetter(ch) || unicode.IsDigit(ch) || ch == '_' || ch == '-'
+	return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_' || ch == '-'
 }
 
 // hclIsHexDigit returns true for hexadecimal digit characters.
@@ -485,8 +469,7 @@ func hclIsHexDigit(ch rune) bool {
 }
 
 func init() {
-	// A port with a behavioural mode (internal/scanmode); registered with the rest of its set.
-	scanmode.RegisterScanner(HclExternalScanner{}, (*hclState)(nil), true, func(v any) (any, []byte, bool) {
+	scanmode.RegisterScanner(HclExternalScanner{}, (*hclState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(HclExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true

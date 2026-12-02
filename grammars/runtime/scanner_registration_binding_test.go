@@ -11,12 +11,11 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
-// TestRegisteredScannersGetTheirModeThroughTheRealRegistration: for each scanner
-// that is registered with a mode (python, javascript, typescript, tsx) the scanner
-// the core binds, behind zero, one and two order adapters, takes the mode from the
-// registration and the real payload: the core accepts an input that the same
-// scanner declines with the mode off. Nothing here sets a payload flag by hand.
-func TestRegisteredScannersGetTheirModeThroughTheRealRegistration(t *testing.T) {
+// TestRegisteredScannersBindThroughTheRealRegistration verifies that each
+// scanner (python, javascript, typescript, tsx) is registered, its payload type
+// matches Create, and the core binds it directly and behind one and two order
+// adapters and produces C-faithful scan output.
+func TestRegisteredScannersBindThroughTheRealRegistration(t *testing.T) {
 	cases := []struct {
 		lang     string
 		scanner  gotreesitter.ExternalScanner
@@ -32,8 +31,8 @@ func TestRegisteredScannersGetTheirModeThroughTheRealRegistration(t *testing.T) 
 	}
 	for _, c := range cases {
 		reg, ok := scanmode.Lookup(c.scanner)
-		if !ok || !reg.NeedsMode {
-			t.Errorf("%s: registration %+v (found %v), want a scanner registered with a mode", c.lang, reg, ok)
+		if !ok {
+			t.Errorf("%s: registration not found", c.lang)
 		}
 		payload := c.scanner.Create()
 		if reg.Payload != reflect.TypeOf(payload) {
@@ -46,22 +45,14 @@ func TestRegisteredScannersGetTheirModeThroughTheRealRegistration(t *testing.T) 
 			valid[externalIndex(t, lang, c.external)] = true
 			var out ccore.ExtScan
 			if !core.Scan([]byte(c.src), c.pos, 0, uint32(c.pos), nil, valid, make([]byte, 1024), &out) {
-				t.Errorf("%s, %d layers: the core declined an input that C accepts: the mode did not reach the payload", c.lang, layers)
+				t.Errorf("%s, %d layers: the core declined an input that C accepts", c.lang, layers)
 			}
-			// The same scanner with the mode off declines it.
-			sc := lang.ExternalScanner
-			p := sc.Create()
-			lexer := newPortParityLexer([]byte(c.src), c.pos, 0, uint32(c.pos))
-			if sc.Scan(p, lexer, valid) {
-				t.Errorf("%s, %d layers: the default scan accepted the input, so it does not tell the modes apart", c.lang, layers)
-			}
-			sc.Destroy(p)
 		}
 	}
-	// python: the saved state has C's layout only with the mode on.
+	// python: the saved state has C's layout.
 	reg, ok := scanmode.Lookup(PythonExternalScanner{})
-	if !ok || !reg.NeedsMode {
-		t.Errorf("python: registration %+v (found %v), want a scanner registered with a mode", reg, ok)
+	if !ok {
+		t.Errorf("python: registration not found")
 	}
 	payload := PythonExternalScanner{}.Create()
 	if reg.Payload != reflect.TypeOf(payload) {
@@ -78,7 +69,7 @@ func TestRegisteredScannersGetTheirModeThroughTheRealRegistration(t *testing.T) 
 			t.Fatalf("python, %d layers: scan returned false", layers)
 		}
 		if got := string(buf[:out.StateLen]); got != string([]byte{0, 0, 4, 0}) {
-			t.Errorf("python, %d layers: state %v, want C's {0 0 4 0}: the mode did not reach the payload", layers, []byte(got))
+			t.Errorf("python, %d layers: state %v, want C's {0 0 4 0}", layers, []byte(got))
 		}
 	}
 }

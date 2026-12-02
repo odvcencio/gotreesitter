@@ -10,18 +10,12 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
-func jsCFaithful(scanner JavaScriptExternalScanner) any {
-	p := scanner.Create().(interface{ SetCFaithful(bool) })
-	p.SetCFaithful(true)
-	return p
-}
-
 // TestJavaScriptTernaryQmarkMatchesC pins scan_ternary_qmark of
-// tree-sitter-javascript (src/scanner.c:225-253) in the C-faithful mode. After
-// "?" the scanner marks the token end and returns at once. It does not skip white
-// space after the mark and does not reject ":", ")" or "," (those tests belong
-// to the TypeScript scanner, common/scanner.h:195-236). "?." is a ternary mark
-// only when a digit follows the dot (scanner.c:238-248).
+// tree-sitter-javascript (src/scanner.c:225-253). After "?" the scanner marks
+// the token end and returns at once. It does not skip white space after the
+// mark and does not reject ":", ")" or "," (those tests belong to the
+// TypeScript scanner, common/scanner.h:195-236). "?." is a ternary mark only
+// when a digit follows the dot (scanner.c:238-248).
 func TestJavaScriptTernaryQmarkMatchesC(t *testing.T) {
 	scanner := JavaScriptExternalScanner{}
 	valid := make([]bool, jsTokenCount)
@@ -45,79 +39,54 @@ func TestJavaScriptTernaryQmarkMatchesC(t *testing.T) {
 		{"not a mark", "x", false, 0},
 	}
 	for _, c := range cases {
-		got := portScan(scanner, jsCFaithful(scanner), c.src, valid)
+		got := portScan(scanner, scanner.Create(), c.src, valid)
 		portWantScan(t, c.name, got, c.ok, sym, c.end)
 	}
 	// C returns at once after the mark (scanner.c:238-247): the cursor stays right
 	// after "?" and does not move over the white space that follows. The marked
 	// span alone would not show a loop that skips it, so the cursor is checked.
-	if got := portScan(scanner, jsCFaithful(scanner), "? x", valid); got.col != 1 {
+	if got := portScan(scanner, scanner.Create(), "? x", valid); got.col != 1 {
 		t.Errorf("cursor after \"? x\" is at column %d, want 1", got.col)
 	}
 }
 
-// TestJavaScriptTernaryDefaultModeKeepsTheLongerRule: without the mode the scan
-// keeps the rule of the default engine: it skips white space after the mark,
-// declines ":" ")" "," and declines "?." even when a digit follows.
-func TestJavaScriptTernaryDefaultModeKeepsTheLongerRule(t *testing.T) {
-	scanner := JavaScriptExternalScanner{}
-	valid := make([]bool, jsTokenCount)
-	valid[jsTokTernaryQmark] = true
-	for _, src := range []string{"? :", "?)", "?,", "?.5"} {
-		if got := portScan(scanner, scanner.Create(), src, valid); got.ok {
-			t.Errorf("default mode %q: got %+v, want a decline", src, got)
-		}
-	}
-	portWantScan(t, "default mode \"? x\"", portScan(scanner, scanner.Create(), "? x", valid), true, jsSymTernaryQmark, 1)
-}
-
 // TestJavaScriptTernaryWhitespaceIsCLocaleLikeC: the white space before "?" is
 // iswspace of the C locale, so a no-break space ends the search (C declines
-// " ?"). The default mode skips Unicode white space.
+// " ?").
 func TestJavaScriptTernaryWhitespaceIsCLocaleLikeC(t *testing.T) {
 	scanner := JavaScriptExternalScanner{}
 	valid := make([]bool, jsTokenCount)
 	valid[jsTokTernaryQmark] = true
-	if got := portScan(scanner, jsCFaithful(scanner), " ?", valid); got.ok {
-		t.Errorf("C-faithful: a no-break space was skipped, got %+v", got)
+	if got := portScan(scanner, scanner.Create(), " ?", valid); got.ok {
+		t.Errorf("a no-break space was skipped, got %+v", got)
 	}
-	if got := portScan(scanner, jsCFaithful(scanner), "\v?", valid); !got.ok {
-		t.Errorf("C-faithful: a vertical tab must be skipped")
-	}
-	if got := portScan(scanner, scanner.Create(), " ?", valid); !got.ok {
-		t.Errorf("default mode: Unicode white space is skipped, got %+v", got)
+	if got := portScan(scanner, scanner.Create(), "\v?", valid); !got.ok {
+		t.Errorf("a vertical tab must be skipped")
 	}
 }
 
 // TestJavaScriptAutoSemicolonAtRangeStartLikeC: C returns an automatic semicolon
 // at the first byte of an included range whatever follows (src/scanner.c:133-135,
 // lexer->is_at_included_range_start). With only the automatic semicolon valid and
-// the input "a" at byte 0, the C-faithful mode finds it (an empty token); the
-// default mode does not ask that question and finds none.
+// the input "a" at byte 0, the scanner finds an empty token.
 func TestJavaScriptAutoSemicolonAtRangeStartLikeC(t *testing.T) {
 	scanner := JavaScriptExternalScanner{}
 	valid := make([]bool, jsTokenCount)
 	valid[jsTokAutoSemicolon] = true
-	portWantScan(t, "C-faithful", portScan(scanner, jsCFaithful(scanner), "a", valid), true, jsDefaultSymTable[jsTokAutoSemicolon], 0)
-	if got := portScan(scanner, scanner.Create(), "a", valid); got.ok {
-		t.Errorf("default mode: got %+v, want no token", got)
-	}
+	portWantScan(t, "at range start", portScan(scanner, scanner.Create(), "a", valid), true, jsDefaultSymTable[jsTokAutoSemicolon], 0)
 }
 
 // TestJavaScriptJsxTextKeepsLiteralAmpersandLikePatchedC: after
 // grammars/patches/tree-sitter-javascript-jsx-text-ampersand.patch the C scanner
 // keeps a bare "&" in JSX text (src/scanner.c:319-370), so "&" alone is text and
-// " &" is text over both bytes. The default mode agrees.
+// " &" is text over both bytes.
 func TestJavaScriptJsxTextKeepsLiteralAmpersandLikePatchedC(t *testing.T) {
 	scanner := JavaScriptExternalScanner{}
 	valid := make([]bool, jsTokenCount)
 	valid[jsTokJsxText] = true
 	sym := jsDefaultSymTable[jsTokJsxText]
-	portWantScan(t, "C-faithful \"&\"", portScan(scanner, jsCFaithful(scanner), "&", valid), true, sym, 1)
-	portWantScan(t, "C-faithful \" &\"", portScan(scanner, jsCFaithful(scanner), " &", valid), true, sym, 2)
-	if got := portScan(scanner, scanner.Create(), "&", valid); !got.ok {
-		t.Errorf("default mode: a bare \"&\" is text, got %+v", got)
-	}
+	portWantScan(t, "\"&\"", portScan(scanner, scanner.Create(), "&", valid), true, sym, 1)
+	portWantScan(t, "\" &\"", portScan(scanner, scanner.Create(), " &", valid), true, sym, 2)
 }
 
 // TestJavaScriptCModeJSXCharacterReferenceBoundary pins the cursor of the patched
@@ -150,7 +119,7 @@ func TestJavaScriptCModeJSXCharacterReferenceBoundary(t *testing.T) {
 	for _, tc := range cases {
 		for _, additional := range [][]int{nil, {jsTokAutoSemicolon, jsTokTernaryQmark}, {jsTokHtmlComment}} {
 			valid := jsMask(append([]int{jsTokJsxText}, additional...)...)
-			got := portScan(scanner, jsCFaithful(scanner), tc.input, valid)
+			got := portScan(scanner, scanner.Create(), tc.input, valid)
 			portWantScan(t, tc.input, got, tc.found, jsDefaultSymTable[jsTokJsxText], uint32(tc.end))
 			if got.pos != tc.cursor || got.frontier != uint32(tc.cursor+1) {
 				t.Errorf("%q mask %v: cursor/frontier = %d/%d, want %d/%d", tc.input, additional, got.pos, got.frontier, tc.cursor, tc.cursor+1)
@@ -161,19 +130,19 @@ func TestJavaScriptCModeJSXCharacterReferenceBoundary(t *testing.T) {
 	// advancing. With an automatic semicolon also valid, the dispatcher goes on to
 	// scan_automatic_semicolon, which accepts at the end of input.
 	for _, additional := range [][]int{nil, {jsTokHtmlComment}} {
-		got := portScan(scanner, jsCFaithful(scanner), "", jsMask(append([]int{jsTokJsxText}, additional...)...))
+		got := portScan(scanner, scanner.Create(), "", jsMask(append([]int{jsTokJsxText}, additional...)...))
 		if got.ok || got.pos != 0 {
 			t.Errorf("empty input mask %v: got %+v, want no token and no advance", additional, got)
 		}
 	}
-	got := portScan(scanner, jsCFaithful(scanner), "", jsMask(jsTokJsxText, jsTokAutoSemicolon, jsTokTernaryQmark))
+	got := portScan(scanner, scanner.Create(), "", jsMask(jsTokJsxText, jsTokAutoSemicolon, jsTokTernaryQmark))
 	portWantScan(t, "empty input with automatic semicolon", got, true, jsDefaultSymTable[jsTokAutoSemicolon], 0)
 	if got.pos != 0 {
 		t.Errorf("empty input with automatic semicolon advanced to %d", got.pos)
 	}
 	// Neither mask reaches the JSX scan, even when the source begins with '&'.
 	for _, enabled := range [][]int{{jsTokTernaryQmark}, {jsTokJsxText, jsTokTemplateChars, jsTokAutoSemicolon}} {
-		got := portScan(scanner, jsCFaithful(scanner), "&amp;?", jsMask(enabled...))
+		got := portScan(scanner, scanner.Create(), "&amp;?", jsMask(enabled...))
 		if got.ok || got.pos != 0 || got.frontier != 1 {
 			t.Errorf("mask %v unexpectedly examined the entity: %+v", enabled, got)
 		}
@@ -181,18 +150,13 @@ func TestJavaScriptCModeJSXCharacterReferenceBoundary(t *testing.T) {
 }
 
 // TestJavaScriptJsxTextBeforeAutoSemicolonLikeC: with both valid, C tries JSX
-// text first (src/scanner.c:339-343), so "\nx" gives JSX text over both bytes; the
-// default mode prefers the automatic semicolon at a line end.
+// text first (src/scanner.c:339-343), so "\nx" gives JSX text over both bytes.
 func TestJavaScriptJsxTextBeforeAutoSemicolonLikeC(t *testing.T) {
 	scanner := JavaScriptExternalScanner{}
 	valid := make([]bool, jsTokenCount)
 	valid[jsTokJsxText] = true
 	valid[jsTokAutoSemicolon] = true
-	portWantScan(t, "C-faithful", portScan(scanner, jsCFaithful(scanner), "\nx", valid), true, jsDefaultSymTable[jsTokJsxText], 2)
-	got := portScan(scanner, scanner.Create(), "\nx", valid)
-	if !got.ok || got.sym != jsDefaultSymTable[jsTokAutoSemicolon] {
-		t.Errorf("default mode: got %+v, want the automatic semicolon", got)
-	}
+	portWantScan(t, "jsx text before asi", portScan(scanner, scanner.Create(), "\nx", valid), true, jsDefaultSymTable[jsTokJsxText], 2)
 }
 
 // jsMask returns a valid-symbol mask with the given external tokens set.
@@ -205,8 +169,8 @@ func jsMask(tokens ...int) []bool {
 }
 
 // TestJavaScriptAutoSemicolonRulesLikeC pins scan_automatic_semicolon and
-// scan_whitespace_and_comments of the pinned C scanner (src/scanner.c:61-221) in the
-// C-faithful mode, one rule per case. Every scan starts at byte pos with an empty state.
+// scan_whitespace_and_comments of the pinned C scanner (src/scanner.c:61-221),
+// one rule per case. Every scan starts at byte pos with an empty state.
 func TestJavaScriptAutoSemicolonRulesLikeC(t *testing.T) {
 	scanner := JavaScriptExternalScanner{}
 	asi := jsDefaultSymTable[jsTokAutoSemicolon]
@@ -240,7 +204,7 @@ func TestJavaScriptAutoSemicolonRulesLikeC(t *testing.T) {
 		{"a line comment stops at U+2029", "x\n// \n,", 1, jsMask(A), true, 1, -1},
 	}
 	for _, c := range cases {
-		got := portScanAt(scanner, jsCFaithful(scanner), c.src, c.pos, c.mask)
+		got := portScanAt(scanner, scanner.Create(), c.src, c.pos, c.mask)
 		if got.ok != c.ok {
 			t.Errorf("%s: %q at %d: ok=%v, want %v", c.rule, c.src, c.pos, got.ok, c.ok)
 			continue

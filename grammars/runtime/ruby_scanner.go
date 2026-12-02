@@ -146,8 +146,7 @@ var rbyExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(rbyExternalScannerSpec)
-	// C checkpoints use a 32-bit heredoc delimiter length. The default mode retains the legacy format.
-	scanmode.RegisterScanner(RubyExternalScanner{}, (*rbyScannerState)(nil), true, func(v any) (any, []byte, bool) {
+	scanmode.RegisterScanner(RubyExternalScanner{}, (*rbyScannerState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(RubyExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
@@ -182,7 +181,6 @@ type rbyHeredoc struct {
 
 // rbyScannerState holds the mutable state for the Ruby external scanner.
 type rbyScannerState struct {
-	scanmode.Flag
 	hasLeadingWhitespace bool
 	literalStack         []rbyLiteral
 	openHeredocs         []rbyHeredoc
@@ -270,11 +268,7 @@ func (RubyExternalScanner) Serialize(payload any, buf []byte) int {
 
 	for i := range s.openHeredocs {
 		hd := &s.openHeredocs[i]
-		wordBytes := 1
-		if s.On() {
-			wordBytes = 4
-		}
-		header := 3 + wordBytes
+		const header = 3 + 4
 		if size+header+len(hd.word) >= rbyMaxSerialize {
 			return 0
 		}
@@ -299,12 +293,8 @@ func (RubyExternalScanner) Serialize(payload any, buf []byte) int {
 			buf[size] = 0
 		}
 		size++
-		if s.On() {
-			binary.NativeEndian.PutUint32(buf[size:], uint32(len(hd.word)))
-		} else {
-			buf[size] = byte(len(hd.word))
-		}
-		size += wordBytes
+		binary.NativeEndian.PutUint32(buf[size:], uint32(len(hd.word)))
+		size += 4
 		copy(buf[size:], hd.word)
 		size += len(hd.word)
 	}
@@ -347,11 +337,7 @@ func (RubyExternalScanner) Deserialize(payload any, buf []byte) {
 	size++
 	for j := 0; j < openHeredocCount && size < len(buf); j++ {
 		hd := rbyHeredoc{}
-		wordBytes := 1
-		if s.On() {
-			wordBytes = 4
-		}
-		if size+3+wordBytes > len(buf) {
+		if size+7 > len(buf) {
 			break
 		}
 		hd.endWordIndentationAllowed = buf[size] != 0
@@ -360,11 +346,8 @@ func (RubyExternalScanner) Deserialize(payload any, buf []byte) {
 		size++
 		hd.started = buf[size] != 0
 		size++
-		wordLen := uint64(buf[size])
-		if s.On() {
-			wordLen = uint64(binary.NativeEndian.Uint32(buf[size:]))
-		}
-		size += wordBytes
+		wordLen := uint64(binary.NativeEndian.Uint32(buf[size:]))
+		size += 4
 		if wordLen > uint64(len(buf)-size) {
 			break
 		}

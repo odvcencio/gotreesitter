@@ -68,8 +68,8 @@ var cobolExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(cobolExternalScannerSpec)
-	// Checked against the patched pinned C scanner (cgo_harness scandiff, 600,000 calls); no mode.
-	scanmode.RegisterScanner(CobolExternalScanner{}, nil, false, func(v any) (any, []byte, bool) {
+	// Checked against the patched pinned C scanner (cgo_harness scandiff, 600,000 calls).
+	scanmode.RegisterScanner(CobolExternalScanner{}, nil, func(v any) (any, []byte, bool) {
 		s := v.(CobolExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true

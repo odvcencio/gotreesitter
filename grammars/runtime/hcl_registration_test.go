@@ -8,5 +8,5 @@ import "testing"
 // C scanner call by call (cgo_harness scandiff, mode on, directly and behind one and two order
 // adapters); this test pins the registration that follows from it.
 func TestHclScannerIsRegisteredAndBindsThroughTheCore(t *testing.T) {
-	checkRegisteredScanner(t, "hcl", HclExternalScanner{}, true, func(payload any) bool { return payload.(*hclState).On() })
+	checkRegisteredScanner(t, "hcl", HclExternalScanner{})
 }

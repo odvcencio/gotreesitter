@@ -95,8 +95,8 @@ func init() {
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls) on the
 	// safe-state runs, with 0 differences. The pinned C scanner asserts on every saved
 	// state whose length is not exactly what it reads (src/scanner.c:174,
-	// assert(size == length)), so a truncated or forged state stops C itself; no mode.
-	scanmode.RegisterScanner(CSharpExternalScanner{}, (*csState)(nil), false, func(v any) (any, []byte, bool) {
+	// assert(size == length)), so a truncated or forged state stops C itself.
+	scanmode.RegisterScanner(CSharpExternalScanner{}, (*csState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(CSharpExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true

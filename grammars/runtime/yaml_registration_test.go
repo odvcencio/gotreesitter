@@ -13,7 +13,7 @@ import (
 // C scanner call by call (cgo_harness scandiff, mode on); this test pins the registration
 // that follows from it. A Language holds the bound *YamlExternalScanner.
 func TestYamlScannerIsRegisteredAndBindsThroughTheCore(t *testing.T) {
-	checkRegisteredScanner(t, "yaml", &YamlExternalScanner{}, true, func(payload any) bool { return payload.(*yamlPayload).cFaithful })
+	checkRegisteredScanner(t, "yaml", &YamlExternalScanner{})
 }
 
 // TestYamlScannerSnapshotOwnsItsBinding: the core's private snapshot carries the

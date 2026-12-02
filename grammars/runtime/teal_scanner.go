@@ -68,11 +68,10 @@ func init() {
 
 // tealState tracks Lua-style string parsing state.
 type tealState struct {
-	openingEqs    uint32
-	inStr         bool
-	openingQuote  rune
-	pad           [2]byte // the struct padding C copies (C-faithful mode only)
-	scanmode.Flag         // the C-faithful mode, set by the core adapter
+	openingEqs   uint32
+	inStr        bool
+	openingQuote rune
+	pad          [2]byte // struct padding copied by C memcpy
 }
 
 // TealExternalScanner handles Teal/Lua string and comment scanning.
@@ -115,21 +114,15 @@ func (TealExternalScanner) Destroy(payload any) {}
 // src/scanner.c:6-10): a 32-bit count, two one-byte fields and two bytes of
 // padding. C copies the whole struct in serialize and deserialize
 // (scanner.c:93-102), so the state is 8 bytes, the last two being the padding
-// that was copied in. The C-faithful mode does the same; the legacy mode keeps
-// its 6-byte checkpoint and clears the payload on a snapshot it cannot read
-// (documented contract: an empty snapshot resets the payload).
+// that was copied in.
 const tealStateSize = 8
 
-// reset clears the scan state and keeps the mode.
-func (s *tealState) reset() { *s = tealState{Flag: s.Flag} }
+// reset clears the scan state.
+func (s *tealState) reset() { *s = tealState{} }
 
 func (TealExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*tealState)
-	size := 6
-	if s.On() {
-		size = tealStateSize
-	}
-	if len(buf) < size {
+	if len(buf) < tealStateSize {
 		return 0
 	}
 	buf[0] = byte(s.openingEqs)
@@ -142,36 +135,22 @@ func (TealExternalScanner) Serialize(payload any, buf []byte) int {
 		buf[4] = 0
 	}
 	buf[5] = byte(s.openingQuote)
-	if s.On() {
-		buf[6], buf[7] = s.pad[0], s.pad[1]
-	}
-	return size
+	buf[6], buf[7] = s.pad[0], s.pad[1]
+	return tealStateSize
 }
 
-// Deserialize in the C-faithful mode leaves the payload untouched when the
-// saved state is shorter than the struct (scanner.c:98-102), copies the
-// padding, and reads opening_quote as a signed char (the reference of the mode, see
-// internal/scanmode). In the legacy mode any snapshot of fewer than 6 bytes resets the
-// payload, as docs/external-scanners.md requires.
+// Deserialize leaves the payload untouched when the saved state is shorter than
+// the struct (scanner.c:98-102), copies the padding, and reads opening_quote as
+// a signed char matching the pinned C scanner.
 func (TealExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*tealState)
-	if s.On() {
-		if len(buf) < tealStateSize {
-			return
-		}
-		// The count is little-endian on every target (the layout of the reference).
-		s.openingEqs = uint32(buf[0]) | uint32(buf[1])<<8 | uint32(buf[2])<<16 | uint32(buf[3])<<24
-		s.inStr = buf[4] != 0
-		s.openingQuote = rune(int8(buf[5])) // char is signed in the reference (internal/scanmode)
-		s.pad = [2]byte{buf[6], buf[7]}
+	if len(buf) < tealStateSize {
 		return
 	}
-	s.reset()
-	if len(buf) >= 6 {
-		s.openingEqs = uint32(buf[0]) | uint32(buf[1])<<8 | uint32(buf[2])<<16 | uint32(buf[3])<<24
-		s.inStr = buf[4] != 0
-		s.openingQuote = rune(buf[5])
-	}
+	s.openingEqs = uint32(buf[0]) | uint32(buf[1])<<8 | uint32(buf[2])<<16 | uint32(buf[3])<<24
+	s.inStr = buf[4] != 0
+	s.openingQuote = rune(int8(buf[5]))
+	s.pad = [2]byte{buf[6], buf[7]}
 }
 
 func (sc TealExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
@@ -192,7 +171,7 @@ func (sc TealExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexe
 
 	s := payload.(*tealState)
 
-	if !s.On() && lexer.Lookahead() == 0 || s.On() && scanmode.AtEOF(lexer) {
+	if scanmode.AtEOF(lexer) {
 		return false
 	}
 
@@ -266,78 +245,24 @@ func (sc TealExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexe
 				lexer.SetResultSymbol(syms[tealTokLongStringStart])
 				return true
 			}
-			// Main stops here. The pinned C scanner goes on to the comment alternative after a failed
-			// long-string opener (scan_long_string_start, scanner.c:152-160, then scanner.c:205), so with the
-			// mode on a COMMENT that is valid is still scanned, from where the opener stopped.
-			if !s.On() {
-				return false
-			}
+			// The pinned C scanner goes on to the comment alternative after a failed
+			// long-string opener (scan_long_string_start, scanner.c:152-160, then
+			// scanner.c:205), so a valid COMMENT is still scanned from where the
+			// opener stopped.
 		}
 	}
 
 	// Comment: -- followed by optional [=*[ for long comment
 	if tealValid(validSymbols, tealTokComment) {
-		return tealScanComment(lexer, syms[tealTokComment], s.On())
+		return tealScanCommentC(lexer, syms[tealTokComment])
 	}
 
 	return false
 }
 
-// tealScanComment scans a comment. With the mode off it is main's scan: a zero lookahead (the end of the
-// input or a NUL byte) ends the comment. With the mode on it is scan_comment of the pinned C scanner
-// (scanner.c:49-82): only the end of the input ends it, a NUL byte is a character, and a long comment that
-// ends before its closing bracket fails (EXPECT(']') at :67-69).
-func tealScanComment(lexer *gotreesitter.ExternalLexer, sym gotreesitter.Symbol, cMode bool) bool {
-	if cMode {
-		return tealScanCommentC(lexer, sym)
-	}
-	if lexer.Lookahead() != '-' {
-		return false
-	}
-	lexer.Advance(false)
-	if lexer.Lookahead() != '-' {
-		return false
-	}
-	lexer.Advance(false)
-
-	lexer.SetResultSymbol(sym)
-
-	// Check for long comment --[=*[
-	if lexer.Lookahead() != '[' {
-		tealConsumeRestOfLine(lexer)
-		return true
-	}
-	lexer.Advance(false)
-	eqs := tealConsumeEqs(lexer)
-
-	if lexer.Lookahead() != '[' {
-		tealConsumeRestOfLine(lexer)
-		return true
-	}
-
-	// Long comment: consume until ]=*]
-	for lexer.Lookahead() != 0 {
-		for lexer.Lookahead() != 0 && lexer.Lookahead() != ']' {
-			lexer.Advance(false)
-		}
-		if lexer.Lookahead() != ']' {
-			return true
-		}
-		lexer.Advance(false)
-		testEqs := tealConsumeEqs(lexer)
-		if lexer.Lookahead() == ']' {
-			lexer.Advance(false)
-			if testEqs == eqs {
-				return true
-			}
-		} else if lexer.Lookahead() != 0 {
-			lexer.Advance(false)
-		}
-	}
-
-	return true
-}
-
+// tealScanCommentC ports scan_comment of the pinned C scanner (scanner.c:49-82):
+// only the end of input ends it, a NUL byte is a character, and a long comment
+// that ends before its closing bracket fails (EXPECT(']') at :67-69).
 func tealScanCommentC(lexer *gotreesitter.ExternalLexer, sym gotreesitter.Symbol) bool {
 	if lexer.Lookahead() != '-' {
 		return false
@@ -398,12 +323,6 @@ func tealConsumeEqs(lexer *gotreesitter.ExternalLexer) uint32 {
 	return count
 }
 
-func tealConsumeRestOfLine(lexer *gotreesitter.ExternalLexer) {
-	for lexer.Lookahead() != 0 && lexer.Lookahead() != '\n' && lexer.Lookahead() != '\r' {
-		lexer.Advance(false)
-	}
-}
-
 func tealIsASCIIWhitespace(ch rune) bool {
 	return ch == '\n' || ch == '\r' || ch == ' ' || ch == '\t'
 }
@@ -411,8 +330,7 @@ func tealIsASCIIWhitespace(ch rune) bool {
 func tealValid(vs []bool, i int) bool { return i < len(vs) && vs[i] }
 
 func init() {
-	// A port with a behavioural mode (internal/scanmode); registered with the rest of its set.
-	scanmode.RegisterScanner(TealExternalScanner{}, (*tealState)(nil), true, func(v any) (any, []byte, bool) {
+	scanmode.RegisterScanner(TealExternalScanner{}, (*tealState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(TealExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true

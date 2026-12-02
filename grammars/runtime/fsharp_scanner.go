@@ -171,7 +171,7 @@ func init() {
 	RegisterExternalScannerSpec(fsExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls,
 	// seeds 1 and 2 and hostile=off): zero differences, zero crashes.
-	scanmode.RegisterScanner(FsharpExternalScanner{}, (*fsState)(nil), false, func(v any) (any, []byte, bool) {
+	scanmode.RegisterScanner(FsharpExternalScanner{}, (*fsState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(FsharpExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true

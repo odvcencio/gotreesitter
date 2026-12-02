@@ -1033,8 +1033,8 @@ func init() {
 	inner := gts.CcoreTestInnermostScanner(py.ExternalScanner)
 	payload := inner.Create()
 	inner.Destroy(payload)
-	scanmode.RegisterScanner(heapScanner{}, payload, true, func(v any) (any, []byte, bool) { return v, nil, true })
-	scanmode.RegisterScanner(gradPanicScanner{}, (*gradPanicPayload)(nil), true, func(v any) (any, []byte, bool) { return v, nil, true })
+	scanmode.RegisterScanner(heapScanner{}, payload, func(v any) (any, []byte, bool) { return v, nil, true })
+	scanmode.RegisterScanner(gradPanicScanner{}, (*gradPanicPayload)(nil), func(v any) (any, []byte, bool) { return v, nil, true })
 }
 
 func TestCcoreDefaultServesJSON(t *testing.T) {
@@ -3726,12 +3726,6 @@ type gradPanicScanner struct {
 }
 
 type gradPanicPayload struct{ inner any }
-
-func (p *gradPanicPayload) SetCFaithful(on bool) {
-	if mode, ok := p.inner.(scanmode.CFaithful); ok {
-		mode.SetCFaithful(on)
-	}
-}
 
 func (s gradPanicScanner) Create() any   { return &gradPanicPayload{inner: s.inner.Create()} }
 func (s gradPanicScanner) Destroy(p any) { s.inner.Destroy(p.(*gradPanicPayload).inner) }

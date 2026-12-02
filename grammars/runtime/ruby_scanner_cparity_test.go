@@ -2,7 +2,10 @@
 
 package grammarruntime
 
-import "testing"
+import (
+	"encoding/binary"
+	"testing"
+)
 
 // Pinned C scanner src/scanner.c:166-234.
 func TestRubyScannerCParityReproducers(t *testing.T) {
@@ -45,7 +48,8 @@ func TestRubyScannerCParityShortInterpolationAtEOF(t *testing.T) {
 
 // C src/scanner.c:710 compares a signed char heredoc byte with lookahead.
 func TestRubyScannerCParityNonASCIIHeredoc(t *testing.T) {
+	state := append(binary.NativeEndian.AppendUint32([]byte{0, 1, 0, 1, 1}, 1), 0xe9)
 	checkScannerGroup1(t, RubyExternalScanner{}, scannerGroup1Case{
-		"non-ascii-heredoc", "é\n", 0, "000000000001000000000000000000", "\x00\x01\x00\x01\x01\x01\xe9", true, 139, 0, 3, 4,
+		"non-ascii-heredoc", "é\n", 0, "000000000001000000000000000000", string(state), true, 139, 0, 3, 4,
 	})
 }

@@ -46,8 +46,8 @@ var racketExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(racketExternalScannerSpec)
-	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls) with the mode on; the mode selects the C-faithful scan, no saved state.
-	scanmode.RegisterScanner(RacketExternalScanner{}, (*scanmode.Flag)(nil), true, func(v any) (any, []byte, bool) {
+	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls); no saved state.
+	scanmode.RegisterScanner(RacketExternalScanner{}, nil, func(v any) (any, []byte, bool) {
 		s := v.(RacketExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
@@ -93,7 +93,7 @@ func (s RacketExternalScanner) symbolTable() *[racketTokenCount]gotreesitter.Sym
 	return &s.symbols
 }
 
-func (RacketExternalScanner) Create() any                           { return &scanmode.Flag{} } // the payload carries the C-faithful mode only
+func (RacketExternalScanner) Create() any                           { return nil }
 func (RacketExternalScanner) Destroy(payload any)                   {}
 func (RacketExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
 func (RacketExternalScanner) Deserialize(payload any, buf []byte)   {}
@@ -106,14 +106,6 @@ func (RacketExternalScanner) ExternalScannerIsStateless() bool  { return true }
 func (RacketExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
 func (sc RacketExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	// With the mode off this is main's scan, unchanged (racketScanLegacy below); the mode selects the C-faithful scan.
-	if scanmode.Of(payload) {
-		return sc.scanC(payload, lexer, validSymbols)
-	}
-	return sc.scanLegacy(payload, lexer, validSymbols)
-}
-
-func (sc RacketExternalScanner) scanC(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	if len(sc.externalToToken) > 0 {
 		var semanticValid [racketTokenCount]bool
 		for externalIdx, valid := range validSymbols {
@@ -167,58 +159,6 @@ func (sc RacketExternalScanner) scanC(payload any, lexer *gotreesitter.ExternalL
 	}
 }
 
-// scanLegacy is the scan of main, kept verbatim for the default engine.
-func (sc RacketExternalScanner) scanLegacy(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [racketTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			tokenIdx := sc.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < racketTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
-	syms := sc.symbolTable()
-
-	if !racketValid(validSymbols, racketTokHereStringBody) {
-		return false
-	}
-
-	// Read terminator (rest of current line)
-	var terminator []rune
-	for lexer.Lookahead() != '\n' && lexer.Lookahead() != 0 {
-		terminator = append(terminator, lexer.Lookahead())
-		lexer.Advance(false)
-	}
-	if lexer.Lookahead() == 0 {
-		return false
-	}
-	// Skip the newline
-	lexer.Advance(true)
-
-	// Read lines until we find one matching terminator
-	for {
-		var line []rune
-		for lexer.Lookahead() != '\n' && lexer.Lookahead() != 0 {
-			line = append(line, lexer.Lookahead())
-			lexer.Advance(false)
-		}
-		if racketRunesEqualLegacy(terminator, line) {
-			lexer.SetResultSymbol(syms[racketTokHereStringBody])
-			return true
-		}
-		if lexer.Lookahead() == 0 {
-			return false
-		}
-		// Skip newline
-		lexer.Advance(true)
-	}
-}
-
 func racketNewline(lexer *gotreesitter.ExternalLexer) bool { return scanmode.CLookahead(lexer) == '\n' }
 
 // racketRunesEqual compares two lines the way the pinned C scanner does
@@ -252,16 +192,3 @@ func racketCString(rs []int32) []byte {
 }
 
 func racketValid(vs []bool, i int) bool { return i < len(vs) && vs[i] }
-
-// racketRunesEqualLegacy is main's racketRunesEqual, kept for the default engine.
-func racketRunesEqualLegacy(a, b []rune) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}

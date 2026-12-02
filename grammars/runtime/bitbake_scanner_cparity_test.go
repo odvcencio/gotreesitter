@@ -31,25 +31,23 @@ func bitbakeWithTimeout(t *testing.T, f func()) {
 
 // TestBitbakeScannerIsRegisteredAndBindsThroughTheCore pins the scanmode registration.
 func TestBitbakeScannerIsRegisteredAndBindsThroughTheCore(t *testing.T) {
-	checkRegisteredScanner(t, "bitbake", BitbakeExternalScanner{}, true, func(payload any) bool {
-		return payload.(*pythonScannerState).IsCFaithful()
-	})
+	checkRegisteredScanner(t, "bitbake", BitbakeExternalScanner{})
 }
 
 // TestBitbakeConcatUsesCIsSpaceLikeC: C/src/scanner.c:175-181 uses C iswspace
 // (ASCII whitespace), so U+00A0 (NBSP) is NOT treated as whitespace and emits CONCAT.
 func TestBitbakeConcatUsesCIsSpaceLikeC(t *testing.T) {
 	sc := BitbakeExternalScanner{}
-	st := cFaithfulPayload(sc)
+	st := sc.Create()
 	got := portScan(sc, st, "\u00a0x", bitbakeValidMask(bbTokConcat))
 	portWantScan(t, "concat-nbsp", got, true, bbDefaultSymTable[bbTokConcat], 0)
 }
 
-// TestBitbakeCFaithfulSerializeMatchesCByteLayout: C/src/scanner.c:515-565
+// TestBitbakeSerializeMatchesCByteLayout: C/src/scanner.c:515-565
 // serializes the f-string flag, delimiter count, delimiters, and 1-byte indents.
-func TestBitbakeCFaithfulSerializeMatchesCByteLayout(t *testing.T) {
+func TestBitbakeSerializeMatchesCByteLayout(t *testing.T) {
 	sc := BitbakeExternalScanner{}
-	st := cFaithfulPayload(sc).(*pythonScannerState)
+	st := sc.Create().(*pythonScannerState)
 	st.Indents = []uint16{0, 4, 8}
 	buf := make([]byte, 64)
 	n := sc.Serialize(st, buf)
@@ -57,7 +55,7 @@ func TestBitbakeCFaithfulSerializeMatchesCByteLayout(t *testing.T) {
 	if !bytes.Equal(buf[:n], want) {
 		t.Fatalf("Serialize = %v, want %v", buf[:n], want)
 	}
-	st2 := cFaithfulPayload(sc).(*pythonScannerState)
+	st2 := sc.Create().(*pythonScannerState)
 	sc.Deserialize(st2, buf[:n])
 	if len(st2.Indents) != 3 || st2.Indents[0] != 0 || st2.Indents[1] != 4 || st2.Indents[2] != 8 {
 		t.Fatalf("Deserialize indents = %v, want [0 4 8]", st2.Indents)
@@ -68,7 +66,7 @@ func TestBitbakeCFaithfulSerializeMatchesCByteLayout(t *testing.T) {
 // so an embedded NUL byte inside shell content is consumed as content rather than EOF.
 func TestBitbakeShellContentNulIsNotEOF(t *testing.T) {
 	sc := BitbakeExternalScanner{}
-	st := cFaithfulPayload(sc)
+	st := sc.Create()
 	src := "echo a\x00b\n}"
 	got := portScan(sc, st, src, bitbakeValidMask(bbTokShellContent))
 	portWantScan(t, "shell-content-nul", got, true, bbDefaultSymTable[bbTokShellContent], 8)
@@ -89,7 +87,7 @@ func TestBitbakeEmptyInputAndNoFinalNewlineTerminate(t *testing.T) {
 	for _, src := range inputs {
 		for _, mask := range masks {
 			bitbakeWithTimeout(t, func() {
-				st := cFaithfulPayload(sc)
+				st := sc.Create()
 				_ = portScan(sc, st, src, mask)
 			})
 		}

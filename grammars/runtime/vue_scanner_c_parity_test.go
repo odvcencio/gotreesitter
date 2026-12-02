@@ -34,7 +34,7 @@ func vueWithTimeout(t *testing.T, f func()) {
 
 // TestVueScannerIsRegisteredAndBindsThroughTheCore pins the registration.
 func TestVueScannerIsRegisteredAndBindsThroughTheCore(t *testing.T) {
-	checkRegisteredScanner(t, "vue", VueExternalScanner{}, true, func(payload any) bool { return payload.(*vueState).On() })
+	checkRegisteredScanner(t, "vue", VueExternalScanner{})
 }
 
 // TestVueTemplateTagAndStateFollowC: scan_start_tag_name (scanner.c:244-270) gives the
@@ -42,7 +42,7 @@ func TestVueScannerIsRegisteredAndBindsThroughTheCore(t *testing.T) {
 // the tag.h numbers.
 func TestVueTemplateTagAndStateFollowC(t *testing.T) {
 	sc := VueExternalScanner{}
-	st := cFaithfulPayload(sc)
+	st := sc.Create()
 	portWantScan(t, "template", portScan(sc, st, "template>", vueValidMask(vueTokStartTagName)), true, vueSymOf(vueTokTemplateStartTagName), 8)
 	buf := make([]byte, 64)
 	n := sc.Serialize(st, buf)
@@ -77,7 +77,7 @@ func TestVueTextFragmentAndInterpolationFollowC(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			vueWithTimeout(t, func() {
-				got := portScan(sc, cFaithfulPayload(sc), tc.src, tc.valid)
+				got := portScan(sc, sc.Create(), tc.src, tc.valid)
 				if tc.ok {
 					portWantScan(t, tc.name, got, true, vueSymOf(tc.sym), tc.end)
 				} else if got.ok {
@@ -92,7 +92,7 @@ func TestVueTextFragmentAndInterpolationFollowC(t *testing.T) {
 // without setting a result symbol on an empty stack, so the lexer's initial symbol 0 stands.
 func TestVueSelfClosingWithNoOpenTagReturnsStartTagNameLikeC(t *testing.T) {
 	sc := VueExternalScanner{}
-	portWantScan(t, "empty stack", portScanAt(sc, cFaithfulPayload(sc), "T/>", 1, vueValidMask(vueTokSelfClosingTagDelim)), true, vueSymOf(vueTokStartTagName), 3)
+	portWantScan(t, "empty stack", portScanAt(sc, sc.Create(), "T/>", 1, vueValidMask(vueTokSelfClosingTagDelim)), true, vueSymOf(vueTokStartTagName), 3)
 }
 
 // TestVueSerializeLimitIs1024LikeC: scanner.c:58 and :66 end the list at 1024 bytes and the
@@ -100,7 +100,6 @@ func TestVueSelfClosingWithNoOpenTagReturnsStartTagNameLikeC(t *testing.T) {
 func TestVueSerializeLimitIs1024LikeC(t *testing.T) {
 	sc := VueExternalScanner{}
 	st := sc.Create().(*vueState)
-	st.SetCFaithful(true)
 	for i := 0; i < 5; i++ {
 		st.ctags = append(st.ctags, htmlCTag{typ: htmlCCustom, name: make([]byte, 255)})
 	}
@@ -113,7 +112,6 @@ func TestVueSerializeLimitIs1024LikeC(t *testing.T) {
 		t.Fatal("a checkpoint that omitted two tags was reported as complete")
 	}
 	back := sc.Create().(*vueState)
-	back.SetCFaithful(true)
 	sc.Deserialize(back, buf[:n])
 	if len(back.ctags) != 5 || back.ctags[3].typ != htmlCEnd {
 		t.Errorf("deserialized %d tags, want 5 with END_ padding", len(back.ctags))
@@ -139,7 +137,7 @@ func TestVueEmptyInputAndNoFinalNewlineTerminate(t *testing.T) {
 				for i := range valid {
 					valid[i] = mask&(1<<i) != 0
 				}
-				portScan(sc, cFaithfulPayload(sc), src, valid)
+				portScan(sc, sc.Create(), src, valid)
 			}
 		}
 	})

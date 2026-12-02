@@ -17,7 +17,7 @@ func TestLessScannerCParity(t *testing.T) {
 		{"asterisk", " *", true, false, 0},
 	}
 	for _, c := range cases {
-		got := portScan(scanner, cFaithfulPayload(scanner), c.source, []bool{c.valid})
+		got := portScan(scanner, scanner.Create(), c.source, []bool{c.valid})
 		portWantScan(t, c.name, got, c.found, lessDefaultSymTable[lessTokDescendantOp], c.end)
 	}
 }

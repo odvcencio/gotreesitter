@@ -8,5 +8,5 @@ import "testing"
 // C scanner call by call (cgo_harness scandiff, mode on, directly and behind one and two order
 // adapters); this test pins the registration that follows from it.
 func TestTemplScannerIsRegisteredAndBindsThroughTheCore(t *testing.T) {
-	checkRegisteredScanner(t, "templ", TemplExternalScanner{}, true, func(payload any) bool { return payload.(*templState).On() })
+	checkRegisteredScanner(t, "templ", TemplExternalScanner{})
 }

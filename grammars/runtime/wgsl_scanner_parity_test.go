@@ -17,7 +17,7 @@ func TestWgslScannerParityReproducers(t *testing.T) {
 	t.Run("ignores-valid-symbols-like-pinned-c", func(t *testing.T) {
 		// C/src/scanner.c:27-34 skips whitespace and scans block comments without
 		// checking valid_symbols.
-		p := cFaithfulPayload(sc)
+		p := sc.Create()
 		lx := newPortParityLexer([]byte("  /* ok */"), 0, 0, 0)
 		portInstallObserver(lx)
 		ok := sc.Scan(p, lx, []bool{false})
@@ -38,7 +38,7 @@ func TestWgslScannerParityReproducers(t *testing.T) {
 	t.Run("nul-inside-block-comment-is-not-eof", func(t *testing.T) {
 		// C/src/scanner.c:67 tests lexer->eof(lexer), so embedded NUL bytes are
 		// consumed as comment content rather than ending the scan.
-		p := cFaithfulPayload(sc)
+		p := sc.Create()
 		lx := newPortParityLexer([]byte("/* a\x00b */"), 0, 0, 0)
 		portInstallObserver(lx)
 		ok := sc.Scan(p, lx, []bool{true})
@@ -49,7 +49,7 @@ func TestWgslScannerParityReproducers(t *testing.T) {
 	})
 
 	t.Run("nested-and-c-locale-space", func(t *testing.T) {
-		p := cFaithfulPayload(sc)
+		p := sc.Create()
 		lx := newPortParityLexer([]byte("\v/* outer /* inner */ outer */"), 0, 0, 0)
 		portInstallObserver(lx)
 		ok := sc.Scan(p, lx, []bool{true})
@@ -72,7 +72,7 @@ func TestWgslScannerParityReproducers(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			p := cFaithfulPayload(sc)
+			p := sc.Create()
 			for _, src := range []string{"", "   ", "/", "/*", "/* unterminated", "/* /* nested", "/* a\x00b"} {
 				lx := newPortParityLexer([]byte(src), 0, 0, 0)
 				portInstallObserver(lx)

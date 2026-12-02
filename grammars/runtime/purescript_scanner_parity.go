@@ -10,8 +10,7 @@ import (
 )
 
 // Exact port of the pinned tree-sitter-purescript C scanner (C/src/scanner.c and
-// C/src/unicode.h at commit f541f95ffd6852fbbe88636317c613285bc105af), used when
-// the Go core enables scanmode on the payload.
+// C/src/unicode.h at commit f541f95ffd6852fbbe88636317c613285bc105af).
 
 // psExactUnicodeSymbol ports unicode_symbol (C/src/unicode.h:21).
 func psExactUnicodeSymbol(c int32) bool {

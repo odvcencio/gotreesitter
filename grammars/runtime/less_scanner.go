@@ -3,8 +3,6 @@
 package grammarruntime
 
 import (
-	"unicode"
-
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
@@ -55,7 +53,7 @@ var lessExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(lessExternalScannerSpec)
-	scanmode.RegisterScanner(LessExternalScanner{}, (*scanmode.Flag)(nil), true, func(v any) (any, []byte, bool) {
+	scanmode.RegisterScanner(LessExternalScanner{}, nil, func(v any) (any, []byte, bool) {
 		s := v.(LessExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
@@ -99,7 +97,7 @@ func (s LessExternalScanner) symbolTable() *[lessTokenCount]gotreesitter.Symbol 
 	return &s.symbols
 }
 
-func (LessExternalScanner) Create() any                           { return &scanmode.Flag{} }
+func (LessExternalScanner) Create() any                           { return nil }
 func (LessExternalScanner) Destroy(payload any)                   {}
 func (LessExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
 func (LessExternalScanner) Deserialize(payload any, buf []byte)   {}
@@ -111,54 +109,10 @@ func (LessExternalScanner) SupportsIncrementalReuse() bool    { return true }
 func (LessExternalScanner) ExternalScannerIsStateless() bool  { return true }
 func (LessExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
-func (sc LessExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if scanmode.Of(payload) {
-		return sc.scanC(lexer)
-	}
-	syms := sc.symbolTable()
-
-	if !lessValid(validSymbols, lessTokDescendantOp) {
-		return false
-	}
-	ch := lexer.Lookahead()
-	if !isLessSpace(ch) {
-		return false
-	}
-	lexer.Advance(true)
-	for isLessSpace(lexer.Lookahead()) {
-		lexer.Advance(true)
-	}
-	lexer.MarkEnd()
-	lexer.SetResultSymbol(syms[lessTokDescendantOp])
-
-	next := lexer.Lookahead()
-	if next == '#' || next == '.' || next == '[' || next == '-' ||
-		next == '&' || next == '*' || unicode.IsLetter(next) || unicode.IsDigit(next) {
-		return true
-	}
-	if next == ':' {
-		lexer.Advance(false)
-		if isLessSpace(lexer.Lookahead()) {
-			return false
-		}
-		for {
-			c := lexer.Lookahead()
-			if c == ';' || c == '}' || c == 0 {
-				return false
-			}
-			if c == '{' {
-				return true
-			}
-			lexer.Advance(false)
-		}
-	}
-	return false
-}
-
-// scanC follows tree-sitter-less src/scanner.c:14-35. The scanner ignores
+// Scan follows tree-sitter-less src/scanner.c:14-35. The scanner ignores
 // the valid-symbol mask and accepts a descendant before a colon directly.
 // The reference's C locale recognizes only ASCII whitespace and alphanumerics.
-func (sc LessExternalScanner) scanC(lexer *gotreesitter.ExternalLexer) bool {
+func (sc LessExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	if !isLessCSpace(lexer.Lookahead()) {
 		return false
 	}
@@ -180,9 +134,3 @@ func (sc LessExternalScanner) scanC(lexer *gotreesitter.ExternalLexer) bool {
 func isLessCSpace(ch rune) bool {
 	return ch == ' ' || ch >= '\t' && ch <= '\r'
 }
-
-func isLessSpace(ch rune) bool {
-	return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\f'
-}
-
-func lessValid(vs []bool, i int) bool { return i < len(vs) && vs[i] }

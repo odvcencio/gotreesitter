@@ -215,9 +215,8 @@ func init() {
 	RegisterExternalScannerSpec(hsExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls) on
 	// the safe-state runs, with 0 differences. The pinned C scanner reads its saved
-	// state without checking the length (src/scanner.c:3434-3460). The core uses
-	// that scanner's state format. Legacy rollback uses the compact format.
-	scanmode.RegisterScanner(HaskellExternalScanner{}, (*hsState)(nil), true, func(v any) (any, []byte, bool) {
+	// state without checking the length (src/scanner.c:3434-3460).
+	scanmode.RegisterScanner(HaskellExternalScanner{}, (*hsState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(HaskellExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
@@ -369,7 +368,6 @@ type hsLookahead struct {
 }
 
 type hsState struct {
-	scanmode.Flag
 	contexts  []hsContext
 	newline   hsNewline
 	lookahead hsLookahead
@@ -2293,7 +2291,7 @@ const hsMaxCContexts = (hsSerializationBufferSize - hsSerializeHeaderSize) / hsS
 // CheckpointIncomplete reports the C wire format's overflow while leaving its
 // byte-for-byte result available to scanner parity checks (C scanner.c:3417-3432).
 func (s *hsState) CheckpointIncomplete() bool {
-	return s.On() && len(s.contexts) > hsMaxCContexts
+	return len(s.contexts) > hsMaxCContexts
 }
 
 // hsSerialize ports C scanner.c:3417-3432. Like C it writes nothing and returns 0
@@ -2372,76 +2370,6 @@ func hsDeserialize(state *hsState, buf []byte) {
 	}
 }
 
-// The legacy lexer uses a compact checkpoint for rollback. Its 4 KiB buffer
-// can hold layout stacks that exceed the pinned C scanner's 1 KiB format.
-const (
-	hsLegacyHeaderSize  = 9
-	hsLegacyContextSize = 5
-)
-
-func hsSerializeLegacy(state *hsState, buf []byte) int {
-	n := len(state.contexts)
-	needed := hsLegacyHeaderSize + n*hsLegacyContextSize
-	if n > 0xffff || needed > len(buf) {
-		return 0
-	}
-	buf[0], buf[1] = state.newline.state, uint8(state.newline.end)
-	binary.LittleEndian.PutUint32(buf[2:], state.newline.indent)
-	buf[6] = 0
-	if state.newline.eof {
-		buf[6] |= 1
-	}
-	if state.newline.noSemi {
-		buf[6] |= 2
-	}
-	if state.newline.skipSemi {
-		buf[6] |= 4
-	}
-	if state.newline.unsafe {
-		buf[6] |= 8
-	}
-	binary.LittleEndian.PutUint16(buf[7:], uint16(n))
-	i := hsLegacyHeaderSize
-	for _, ctx := range state.contexts {
-		buf[i] = ctx.sort
-		binary.LittleEndian.PutUint32(buf[i+1:], ctx.indent)
-		i += hsLegacyContextSize
-	}
-	return needed
-}
-
-func hsDeserializeLegacy(state *hsState, buf []byte) {
-	state.contexts = state.contexts[:0]
-	state.newline = hsNewline{state: hsNResume}
-	if len(buf) < hsLegacyHeaderSize {
-		return
-	}
-	n := int(binary.LittleEndian.Uint16(buf[7:]))
-	if n > (len(buf)-hsLegacyHeaderSize)/hsLegacyContextSize {
-		return
-	}
-	flags := buf[6]
-	state.newline = hsNewline{
-		state:    buf[0],
-		end:      int(buf[1]),
-		indent:   binary.LittleEndian.Uint32(buf[2:]),
-		eof:      flags&1 != 0,
-		noSemi:   flags&2 != 0,
-		skipSemi: flags&4 != 0,
-		unsafe:   flags&8 != 0,
-	}
-	if cap(state.contexts) < n {
-		state.contexts = make([]hsContext, n)
-	} else {
-		state.contexts = state.contexts[:n]
-	}
-	i := hsLegacyHeaderSize
-	for j := range state.contexts {
-		state.contexts[j] = hsContext{sort: buf[i], indent: binary.LittleEndian.Uint32(buf[i+1:])}
-		i += hsLegacyContextSize
-	}
-}
-
 // ---------------------------------------------------------------------------
 // ExternalScanner interface
 // ---------------------------------------------------------------------------
@@ -2495,22 +2423,14 @@ func (HaskellExternalScanner) Create() any {
 func (HaskellExternalScanner) Destroy(_ any) {}
 
 func (HaskellExternalScanner) Serialize(payload any, buf []byte) int {
-	state := payload.(*hsState)
-	if state.On() {
-		return hsSerialize(state, buf)
-	}
-	return hsSerializeLegacy(state, buf)
+	return hsSerialize(payload.(*hsState), buf)
 }
 
 func (HaskellExternalScanner) Deserialize(payload any, buf []byte) {
 	state := payload.(*hsState)
 	state.lookahead.contents = state.lookahead.contents[:0]
 	state.lookahead.offset = 0
-	if state.On() {
-		hsDeserialize(state, buf)
-		return
-	}
-	hsDeserializeLegacy(state, buf)
+	hsDeserialize(state, buf)
 }
 
 func (s HaskellExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {

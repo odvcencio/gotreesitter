@@ -3,8 +3,6 @@
 package grammarruntime
 
 import (
-	"unicode"
-
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
@@ -67,8 +65,8 @@ var justExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(justExternalScannerSpec)
-	// C-faithful mode follows tree-sitter-just 60df3d5b src/scanner.c.
-	scanmode.RegisterScanner(JustExternalScanner{}, (*justState)(nil), true, func(v any) (any, []byte, bool) {
+	// Follows tree-sitter-just 60df3d5b src/scanner.c.
+	scanmode.RegisterScanner(JustExternalScanner{}, (*justState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(JustExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
@@ -81,7 +79,6 @@ func init() {
 // justState tracks indent level and brace advancement for just files
 // (C/src/scanner.c:79-83: sizeof(Scanner) == 8 with 1 byte tail padding).
 type justState struct {
-	scanmode.Flag
 	prevIndent        uint32
 	advanceBraceCount uint16
 	hasSeenEof        bool
@@ -126,26 +123,8 @@ func (JustExternalScanner) Destroy(payload any) {}
 
 func (JustExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*justState)
-	if s.On() {
-		// C/src/scanner.c:107-113: memcpy(buffer, payload, sizeof(Scanner)) (8 bytes).
-		if len(buf) < 8 {
-			return 0
-		}
-		buf[0] = byte(s.prevIndent)
-		buf[1] = byte(s.prevIndent >> 8)
-		buf[2] = byte(s.prevIndent >> 16)
-		buf[3] = byte(s.prevIndent >> 24)
-		buf[4] = byte(s.advanceBraceCount)
-		buf[5] = byte(s.advanceBraceCount >> 8)
-		if s.hasSeenEof {
-			buf[6] = 1
-		} else {
-			buf[6] = 0
-		}
-		buf[7] = s.pad
-		return 8
-	}
-	if len(buf) < 7 {
+	// C/src/scanner.c:107-113: memcpy(buffer, payload, sizeof(Scanner)) (8 bytes).
+	if len(buf) < 8 {
 		return 0
 	}
 	buf[0] = byte(s.prevIndent)
@@ -159,35 +138,25 @@ func (JustExternalScanner) Serialize(payload any, buf []byte) int {
 	} else {
 		buf[6] = 0
 	}
-	return 7
+	buf[7] = s.pad
+	return 8
 }
 
 func (JustExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*justState)
-	if s.On() {
-		// C/src/scanner.c:117-127: length == 0 resets prev_indent and has_seen_eof
-		// (leaving advance_brace_count); non-empty copies sizeof(Scanner) == 8 bytes.
-		if len(buf) == 0 {
-			s.prevIndent = 0
-			s.hasSeenEof = false
-			return
-		}
-		var raw [8]byte
-		copy(raw[:], buf)
-		s.prevIndent = uint32(raw[0]) | uint32(raw[1])<<8 | uint32(raw[2])<<16 | uint32(raw[3])<<24
-		s.advanceBraceCount = uint16(raw[4]) | uint16(raw[5])<<8
-		s.hasSeenEof = raw[6] != 0
-		s.pad = raw[7]
+	// C/src/scanner.c:117-127: length == 0 resets prev_indent and has_seen_eof
+	// (leaving advance_brace_count); non-empty copies sizeof(Scanner) == 8 bytes.
+	if len(buf) == 0 {
+		s.prevIndent = 0
+		s.hasSeenEof = false
 		return
 	}
-	s.prevIndent = 0
-	s.advanceBraceCount = 0
-	s.hasSeenEof = false
-	if len(buf) >= 7 {
-		s.prevIndent = uint32(buf[0]) | uint32(buf[1])<<8 | uint32(buf[2])<<16 | uint32(buf[3])<<24
-		s.advanceBraceCount = uint16(buf[4]) | uint16(buf[5])<<8
-		s.hasSeenEof = buf[6] != 0
-	}
+	var raw [8]byte
+	copy(raw[:], buf)
+	s.prevIndent = uint32(raw[0]) | uint32(raw[1])<<8 | uint32(raw[2])<<16 | uint32(raw[3])<<24
+	s.advanceBraceCount = uint16(raw[4]) | uint16(raw[5])<<8
+	s.hasSeenEof = raw[6] != 0
+	s.pad = raw[7]
 }
 
 func (sc JustExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
@@ -207,160 +176,7 @@ func (sc JustExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexe
 		validSymbols = semanticValid[:]
 	}
 
-	syms := sc.symbolTable()
-
-	if s.On() {
-		return justScanC(s, lexer, validSymbols, syms)
-	}
-
-	if lexer.Lookahead() == 0 {
-		return justHandleEof(lexer, s, validSymbols, syms)
-	}
-
-	// NEWLINE
-	if justValid(validSymbols, justTokNewline) {
-		escape := false
-		if lexer.Lookahead() == '\\' {
-			escape = true
-			lexer.Advance(true)
-		}
-
-		eolFound := false
-		for unicode.IsSpace(lexer.Lookahead()) {
-			if lexer.Lookahead() == '\n' {
-				lexer.Advance(true)
-				eolFound = true
-				break
-			}
-			lexer.Advance(true)
-		}
-
-		if eolFound && !escape {
-			lexer.MarkEnd()
-			lexer.SetResultSymbol(syms[justTokNewline])
-			return true
-		}
-	}
-
-	// INDENT / DEDENT
-	if justValid(validSymbols, justTokIndent) || justValid(validSymbols, justTokDedent) {
-		for lexer.Lookahead() != 0 && justIsSpace(lexer.Lookahead()) {
-			switch lexer.Lookahead() {
-			case '\n':
-				if justValid(validSymbols, justTokIndent) {
-					return false
-				}
-				lexer.Advance(true)
-			case '\t', ' ':
-				lexer.Advance(true)
-			default:
-				return false
-			}
-		}
-
-		if lexer.Lookahead() == 0 {
-			return justHandleEof(lexer, s, validSymbols, syms)
-		}
-
-		indent := lexer.Column()
-
-		if indent > s.prevIndent && justValid(validSymbols, justTokIndent) && s.prevIndent == 0 {
-			lexer.MarkEnd()
-			lexer.SetResultSymbol(syms[justTokIndent])
-			s.prevIndent = indent
-			return true
-		}
-		if indent < s.prevIndent && justValid(validSymbols, justTokDedent) && indent == 0 {
-			lexer.MarkEnd()
-			lexer.SetResultSymbol(syms[justTokDedent])
-			s.prevIndent = indent
-			return true
-		}
-	}
-
-	// TEXT
-	if justValid(validSymbols, justTokText) {
-		// Don't start text at column == prevIndent for certain chars
-		if lexer.Column() == s.prevIndent &&
-			(lexer.Lookahead() == '\n' || lexer.Lookahead() == '@' || lexer.Lookahead() == '-') {
-			return false
-		}
-
-		advancedOnce := false
-
-		// Advance past braces tracked from previous interpolation
-		for lexer.Lookahead() == '{' && s.advanceBraceCount > 0 && lexer.Lookahead() != 0 {
-			s.advanceBraceCount--
-			lexer.Advance(false)
-			advancedOnce = true
-		}
-
-		for {
-			if lexer.Lookahead() == 0 {
-				return justHandleEof(lexer, s, validSymbols, syms)
-			}
-
-			// Consume until newline or '{'
-			for lexer.Lookahead() != 0 && lexer.Lookahead() != '\n' && lexer.Lookahead() != '{' {
-				if lexer.Lookahead() == '#' && !advancedOnce {
-					lexer.Advance(false)
-					if lexer.Lookahead() == '!' {
-						return false
-					}
-				}
-				lexer.Advance(false)
-				advancedOnce = true
-			}
-
-			if lexer.Lookahead() == '\n' || lexer.Lookahead() == 0 {
-				lexer.MarkEnd()
-				lexer.SetResultSymbol(syms[justTokText])
-				if advancedOnce {
-					return true
-				}
-				if lexer.Lookahead() == 0 {
-					return justHandleEof(lexer, s, validSymbols, syms)
-				}
-				lexer.Advance(false)
-			} else if lexer.Lookahead() == '{' {
-				lexer.MarkEnd()
-				lexer.Advance(false)
-
-				if lexer.Lookahead() == 0 || lexer.Lookahead() == '\n' {
-					lexer.MarkEnd()
-					lexer.SetResultSymbol(syms[justTokText])
-					return advancedOnce
-				}
-
-				if lexer.Lookahead() == '{' {
-					lexer.Advance(false)
-
-					for lexer.Lookahead() == '{' {
-						s.advanceBraceCount++
-						lexer.Advance(false)
-					}
-
-					// Scan till balanced }}
-					for lexer.Lookahead() != 0 && lexer.Lookahead() != '\n' {
-						lexer.Advance(false)
-						if lexer.Lookahead() == '}' {
-							lexer.Advance(false)
-							if lexer.Lookahead() == '}' {
-								lexer.SetResultSymbol(syms[justTokText])
-								return advancedOnce
-							}
-						}
-					}
-
-					if !advancedOnce {
-						return false
-					}
-				}
-			}
-		}
-	}
-
-	return false
+	return justScanC(s, lexer, validSymbols, sc.symbolTable())
 }
 
 func justHandleEof(lexer *gotreesitter.ExternalLexer, s *justState, validSymbols []bool, syms *[justTokenCount]gotreesitter.Symbol) bool {
@@ -380,10 +196,6 @@ func justHandleEof(lexer *gotreesitter.ExternalLexer, s *justState, validSymbols
 		return true
 	}
 	return false
-}
-
-func justIsSpace(ch rune) bool {
-	return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\f'
 }
 
 func justValid(vs []bool, i int) bool { return i < len(vs) && vs[i] }

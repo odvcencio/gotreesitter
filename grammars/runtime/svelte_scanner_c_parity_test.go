@@ -34,7 +34,7 @@ func svelteWithTimeout(t *testing.T, f func()) {
 
 // TestSvelteScannerIsRegisteredAndBindsThroughTheCore pins the registration.
 func TestSvelteScannerIsRegisteredAndBindsThroughTheCore(t *testing.T) {
-	checkRegisteredScanner(t, "svelte", SvelteExternalScanner{}, true, func(payload any) bool { return payload.(*svelteState).On() })
+	checkRegisteredScanner(t, "svelte", SvelteExternalScanner{})
 }
 
 // TestSvelteTagNamesKeepTheirCaseLikeC: scan_tag_name (scanner.c:107-135) keeps the case and
@@ -51,7 +51,7 @@ func TestSvelteTagNamesKeepTheirCaseLikeC(t *testing.T) {
 		{"DIV", []byte{1, 0, 1, 0, byte(htmlCCustom), 3, 'D', 'I', 'V'}},
 		{"a.b", []byte{1, 0, 1, 0, byte(htmlCCustom), 3, 'a', '.', 'b'}},
 	} {
-		st := cFaithfulPayload(sc)
+		st := sc.Create()
 		portWantScan(t, tc.src, portScan(sc, st, tc.src, valid), true, svelteSymOf(svelteTokStartTagName), uint32(len(tc.src)))
 		buf := make([]byte, 64)
 		n := sc.Serialize(st, buf)
@@ -91,7 +91,7 @@ func TestSvelteRawTextCases(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			svelteWithTimeout(t, func() {
-				got := portScan(sc, cFaithfulPayload(sc), tc.src, tc.valid)
+				got := portScan(sc, sc.Create(), tc.src, tc.valid)
 				if tc.ok {
 					portWantScan(t, tc.name, got, true, svelteSymOf(tc.sym), tc.end)
 				} else if got.ok {
@@ -107,7 +107,7 @@ func TestSvelteRawTextCases(t *testing.T) {
 // scanners in this family would not.
 func TestSvelteRawTextDelimiterCastsToCharLikeC(t *testing.T) {
 	sc := SvelteExternalScanner{}
-	st := cFaithfulPayload(sc).(*svelteState)
+	st := sc.Create().(*svelteState)
 	portScan(sc, st, "script", svelteValidMask(svelteTokStartTagName))
 	src := "x</œCRIPT>"
 	got := portScan(sc, st, src, svelteValidMask(svelteTokRawText))
@@ -125,7 +125,7 @@ func TestSvelteEmptyInputAndNoFinalNewlineTerminate(t *testing.T) {
 				for i := range valid {
 					valid[i] = mask&(1<<i) != 0
 				}
-				portScan(sc, cFaithfulPayload(sc), src, valid)
+				portScan(sc, sc.Create(), src, valid)
 			}
 		}
 	})

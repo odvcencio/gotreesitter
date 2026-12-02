@@ -23,7 +23,7 @@ func init() {
 		s := gr.LuaExternalScanner{}
 		// A test-only snapshot, as in ccore_unchecked_scanners_test.go: the value
 		// is used as it is and its type name is the key.
-		scanmode.RegisterScanner(s, s.Create(), false, func(v any) (any, []byte, bool) {
+		scanmode.RegisterScanner(s, s.Create(), func(v any) (any, []byte, bool) {
 			return v, []byte(reflect.TypeOf(v).String()), true
 		})
 	}

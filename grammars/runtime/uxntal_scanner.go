@@ -47,7 +47,7 @@ var uxntalExternalScannerSpec = ExternalScannerSpec{
 func init() {
 	RegisterExternalScannerSpec(uxntalExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff); stateless, no mode.
-	scanmode.RegisterScanner(UxntalExternalScanner{}, nil, false, func(v any) (any, []byte, bool) {
+	scanmode.RegisterScanner(UxntalExternalScanner{}, nil, func(v any) (any, []byte, bool) {
 		s := v.(UxntalExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true

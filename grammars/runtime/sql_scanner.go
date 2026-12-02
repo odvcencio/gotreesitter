@@ -49,9 +49,9 @@ var sqlExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(sqlExternalScannerSpec)
-	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls) with
-	// the C-faithful mode on: C reads tag names of ASCII letters only (scanner.cc:81).
-	scanmode.RegisterScanner(SqlExternalScanner{}, (*sqlScannerState)(nil), true, func(v any) (any, []byte, bool) {
+	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls):
+	// C reads tag names of ASCII letters only (scanner.cc:81).
+	scanmode.RegisterScanner(SqlExternalScanner{}, (*sqlScannerState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(SqlExternalScanner)
 		key := append([]byte{0}, s.grammarBlobSHA256[:]...)
 		if s.grammarIdentityPresent {
@@ -67,20 +67,10 @@ func init() {
 // is open (scanner.cc:18) and the last tag read (scanner.cc:16). As in C, the tag
 // stays after the closing tag has ended the string (scanner.cc:119); it matters
 // only while started is true.
-//
-// cFaithful is the mode the core turns on (scanmode.CFaithful). C reads a tag
-// name of ASCII letters only (scanner.cc:81); the default engine also accepts a
-// leading underscore and digits after the first character, as PostgreSQL does.
 type sqlScannerState struct {
-	started   bool
-	tag       string
-	cFaithful bool
+	started bool
+	tag     string
 }
-
-// SetCFaithful implements scanmode.CFaithful.
-func (s *sqlScannerState) SetCFaithful(on bool) { s.cFaithful = on }
-
-var _ scanmode.CFaithful = (*sqlScannerState)(nil)
 
 // SqlExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-sql.
 //
@@ -166,7 +156,7 @@ func (SqlExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, v
 	// the tag, and the parser restores the saved state before the next scan; the port
 	// leaves the state alone on failure, which no scan can tell apart.
 	if sqlValid(validSymbols, sqlTokDollarTagStart) && !s.started {
-		tag, ok := scanSqlDollarTag(lexer, true, s.cFaithful)
+		tag, ok := scanSqlDollarTag(lexer, true)
 		if !ok {
 			return false
 		}
@@ -200,7 +190,7 @@ func (SqlExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, v
 // scanSqlDollarTag scans a $identifier$ or $$ tag and returns the full tag
 // string (including the $ delimiters). Returns ("", false) if the current
 // position doesn't start a valid dollar tag (scanner.cc:70-94).
-func scanSqlDollarTag(lexer *gotreesitter.ExternalLexer, skipWhitespace, cFaithful bool) (string, bool) {
+func scanSqlDollarTag(lexer *gotreesitter.ExternalLexer, skipWhitespace bool) (string, bool) {
 	if skipWhitespace {
 		// scanner.cc:71
 		for sqlIsScannerWhitespace(scanmode.CLookahead(lexer)) {
@@ -213,15 +203,10 @@ func scanSqlDollarTag(lexer *gotreesitter.ExternalLexer, skipWhitespace, cFaithf
 	lexer.Advance(false)
 
 	tag := []byte{'$'}
-	// scanner.cc:81: letters only in C; the default engine also takes '_' and,
-	// after the first character, digits.
-	for first := true; ; first = false {
+	// scanner.cc:81: ASCII letters only.
+	for {
 		ch := scanmode.CLookahead(lexer)
-		if cFaithful {
-			if !isSqlASCIILetter(ch) {
-				break
-			}
-		} else if first && !isSqlTagStart(ch) || !first && !isSqlTagChar(ch) {
+		if !isSqlASCIILetter(ch) {
 			break
 		}
 		tag = append(tag, byte(ch))
@@ -290,14 +275,6 @@ func scanSqlDollarEndTag(lexer *gotreesitter.ExternalLexer, tag string) bool {
 
 func isSqlASCIILetter(ch int32) bool {
 	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
-}
-
-func isSqlTagStart(ch int32) bool {
-	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_'
-}
-
-func isSqlTagChar(ch int32) bool {
-	return isSqlTagStart(ch) || (ch >= '0' && ch <= '9')
 }
 
 // sqlIsScannerWhitespace is iswspace in the C locale (scanner.cc:71): ASCII space,

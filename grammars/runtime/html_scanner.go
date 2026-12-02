@@ -78,8 +78,7 @@ var htmlExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(htmlExternalScannerSpec)
-	// A port with a behavioural mode (internal/scanmode).
-	scanmode.RegisterScanner(HTMLExternalScanner{}, (*htmlScannerState)(nil), true, func(v any) (any, []byte, bool) {
+	scanmode.RegisterScanner(HTMLExternalScanner{}, (*htmlScannerState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(HTMLExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
@@ -91,17 +90,13 @@ func init() {
 
 // htmlScannerState holds the tag stack for the HTML scanner.
 type htmlScannerState struct {
-	scanmode.Flag // the C-faithful mode, set by the core adapter
-	tags          []htmlTag
-	ctags         []htmlCTag // the tag stack of the C-faithful mode (html_scanner_c.go)
+	ctags []htmlCTag
 }
 
 // HTMLExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-html.
 //
 // This is a Go port of the C external scanner from tree-sitter-html
-// (https://github.com/tree-sitter/tree-sitter-html). It reuses the shared
-// HTML scanning infrastructure (html_tags.go, blade_scanner.go) that is
-// also used by the angular, astro, blade, svelte, and vue scanners.
+// (https://github.com/tree-sitter/tree-sitter-html).
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -132,20 +127,13 @@ func (HTMLExternalScanner) Destroy(payload any) {}
 
 func (HTMLExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*htmlScannerState)
-	if s.On() {
-		n, _ := htmlSerializeC(s.ctags, buf)
-		return n
-	}
-	return htmlSerializeTags(s.tags, buf)
+	n, _ := htmlSerializeC(s.ctags, buf)
+	return n
 }
 
 func (HTMLExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*htmlScannerState)
-	if s.On() {
-		s.ctags = htmlDeserializeC(buf)
-		return
-	}
-	s.tags = htmlDeserializeTagsInto(s.tags, buf)
+	s.ctags = htmlDeserializeC(buf)
 }
 
 // SupportsIncrementalReuse certifies HTML's scanner state for changed edits.
@@ -170,7 +158,6 @@ func (HTMLExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
 func (s HTMLExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	st := payload.(*htmlScannerState)
-	lx := &goLexerAdapter{lexer}
 
 	if len(s.externalToToken) > 0 {
 		var semanticValid [htmlTokenCount]bool
@@ -185,62 +172,7 @@ func (s HTMLExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer
 		}
 		validSymbols = semanticValid[:]
 	}
-	symbols := s.symbolTable()
-	if st.On() {
-		return htmlScanC(st, lexer, validSymbols, symbols)
-	}
-
-	// Raw text mode: inside <script> or <style>, scan until closing tag.
-	if htmlV(validSymbols, htmlTokRawText) &&
-		!htmlV(validSymbols, htmlTokStartTagName) &&
-		!htmlV(validSymbols, htmlTokEndTagName) {
-		return htmlScanRawText(lx, st.tags, symbols[htmlTokRawText], lexer)
-	}
-
-	// Skip whitespace.
-	for {
-		ch := lx.lookahead()
-		if ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r' {
-			break
-		}
-		lx.advance(true)
-	}
-
-	switch lx.lookahead() {
-	case '<':
-		lx.markEnd()
-		lx.advance(false)
-
-		if lx.lookahead() == '!' {
-			lx.advance(false)
-			return htmlScanComment(lx, symbols[htmlTokComment], lexer)
-		}
-
-		if htmlV(validSymbols, htmlTokImplicitEndTag) {
-			return htmlScanImplicitEndTag(lx, &st.tags, symbols[htmlTokImplicitEndTag], lexer)
-		}
-
-	case 0: // EOF
-		if htmlV(validSymbols, htmlTokImplicitEndTag) {
-			return htmlScanImplicitEndTag(lx, &st.tags, symbols[htmlTokImplicitEndTag], lexer)
-		}
-
-	case '/':
-		if htmlV(validSymbols, htmlTokSelfClosingTag) {
-			return htmlScanSelfClosingDelim(lx, &st.tags, symbols[htmlTokSelfClosingTag], lexer)
-		}
-
-	default:
-		if (htmlV(validSymbols, htmlTokStartTagName) || htmlV(validSymbols, htmlTokEndTagName)) &&
-			!htmlV(validSymbols, htmlTokRawText) {
-			if htmlV(validSymbols, htmlTokStartTagName) {
-				return htmlScanStartTagName(lx, &st.tags, symbols[htmlTokStartTagName], symbols[htmlTokScriptTagName], symbols[htmlTokStyleTagName], 0, lexer)
-			}
-			return htmlScanEndTagName(lx, &st.tags, symbols[htmlTokEndTagName], symbols[htmlTokErrEndName], lexer)
-		}
-	}
-
-	return false
+	return htmlScanC(st, lexer, validSymbols, s.symbolTable())
 }
 
 func (s HTMLExternalScanner) symbolTable() *[htmlTokenCount]gotreesitter.Symbol {
@@ -248,8 +180,4 @@ func (s HTMLExternalScanner) symbolTable() *[htmlTokenCount]gotreesitter.Symbol 
 		return &htmlDefaultSymTable
 	}
 	return &s.symbols
-}
-
-func htmlV(validSymbols []bool, idx int) bool {
-	return idx >= 0 && idx < len(validSymbols) && validSymbols[idx]
 }

@@ -9,9 +9,8 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
-// The C-faithful mode of the VHDL scanner ports tree-sitter-vhdl
-// (a09b8dc58b59) src/scanner.c, src/TokenTree.inc, and src/TokenType.inc
-// step by step.
+// Pinned C port of tree-sitter-vhdl (a09b8dc58b59) src/scanner.c,
+// src/TokenTree.inc, and src/TokenType.inc step by step.
 
 func (s *vhdlScannerState) pinnedInDirective() bool { return s.rawPinned[0] != 0 }
 func (s *vhdlScannerState) setPinnedInDirective(v bool) {

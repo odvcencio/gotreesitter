@@ -7,12 +7,11 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
-// The C-faithful scan of vue: a line-by-line port of the pinned C scanner
-// (tree-sitter-vue src/scanner.c and src/tag.h at the commit of vueExternalScannerSpec),
-// used only when the core turns the scanner mode on (internal/scanmode). Its tag.h
-// holds the same table as tree-sitter-html's (the tag numbers, the saved state and
-// tag_can_contain are the html ones, html_tags_c.go); scanner.c adds the template
-// tag, the text fragment and the interpolation text.
+// Line-by-line port of the pinned C vue scanner (tree-sitter-vue src/scanner.c
+// and src/tag.h at the commit of vueExternalScannerSpec). Its tag.h holds the
+// same table as tree-sitter-html's (the tag numbers, the saved state and
+// tag_can_contain are the html ones, html_tags_c.go); scanner.c adds the
+// template tag, the text fragment and the interpolation text.
 
 var htmlCTemplate = htmlCType("TEMPLATE")
 

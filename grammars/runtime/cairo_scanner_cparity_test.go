@@ -32,23 +32,21 @@ func cairoWithTimeout(t *testing.T, f func()) {
 
 // TestCairoScannerIsRegisteredAndBindsThroughTheCore pins the scanmode registration.
 func TestCairoScannerIsRegisteredAndBindsThroughTheCore(t *testing.T) {
-	checkRegisteredScanner(t, "cairo", CairoExternalScanner{}, true, func(payload any) bool {
-		return payload.(*cairoState).On()
-	})
+	checkRegisteredScanner(t, "cairo", CairoExternalScanner{})
 }
 
-// TestCairoCFaithfulSerializeAndDeserializeMatchC: C/src/scanner.c:220-235 copies
+// TestCairoSerializeAndDeserializeMatchC: C/src/scanner.c:220-235 copies
 // sizeof(Scanner) == 8 bytes including trailing alignment padding; length 0 leaves
 // the state unchanged. Note: upstream C asserts sizeof(Scanner) == length at
 // C/src/scanner.c:232 (SIGABRT on any non-empty buffer with length != 8), whereas
 // the Go port ignores malformed lengths safely.
-func TestCairoCFaithfulSerializeAndDeserializeMatchC(t *testing.T) {
+func TestCairoSerializeAndDeserializeMatchC(t *testing.T) {
 	sc := CairoExternalScanner{}
-	st := cFaithfulPayload(sc).(*cairoState)
+	st := sc.Create().(*cairoState)
 	in := []byte{4, 0, 0, 0, cairoCtxPythonString, cairoPst3DqString, 0xaa, 0xbb}
 	sc.Deserialize(st, in)
 
-	// Deserialize with empty slice must leave state unchanged in C-faithful mode.
+	// Deserialize with empty slice must leave state unchanged.
 	sc.Deserialize(st, nil)
 
 	buf := make([]byte, 16)
@@ -69,7 +67,7 @@ func TestCairoCFaithfulSerializeAndDeserializeMatchC(t *testing.T) {
 // and returned true).
 func TestCairoStringCloseWithZeroPstRequiresTripleQuoteLikeC(t *testing.T) {
 	sc := CairoExternalScanner{}
-	st := cFaithfulPayload(sc).(*cairoState)
+	st := sc.Create().(*cairoState)
 	st.context = cairoCtxPythonString
 	st.pst = cairoPstNone
 
@@ -84,7 +82,7 @@ func TestCairoStringCloseWithZeroPstRequiresTripleQuoteLikeC(t *testing.T) {
 // iswspace (ASCII whitespace), so embedded NUL and U+00A0 are scanned as line content.
 func TestCairoNulAndNBSPInPythonCodeLineMatchC(t *testing.T) {
 	sc := CairoExternalScanner{}
-	st := cFaithfulPayload(sc)
+	st := sc.Create()
 	src := "\u00a0a\x00b\n"
 	got := portScan(sc, st, src, cairoValidMask(cairoTokPythonCodeLine))
 	portWantScan(t, "nul-and-nbsp-line", got, true, cairoDefaultSymTable[cairoTokPythonCodeLine], uint32(len(src)))
@@ -97,7 +95,7 @@ func TestCairoEmptyInputAndNoFinalNewlineTerminate(t *testing.T) {
 	valid := cairoValidMask(cairoTokPythonCodeLine)
 	for _, src := range []string{"", "   ", "x = 1", "x = 'unterminated", "# comment without newline", "%}"} {
 		cairoWithTimeout(t, func() {
-			st := cFaithfulPayload(sc)
+			st := sc.Create()
 			_ = portScan(sc, st, src, valid)
 		})
 	}

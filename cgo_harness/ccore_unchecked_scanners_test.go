@@ -55,7 +55,7 @@ func registerScannersBoundForComparisonWithC(language string) {
 		// the key. That gives no isolation from the caller's value and tells two
 		// configurations of one type apart by nothing; the comparison with C does
 		// not need either.
-		scanmode.RegisterScanner(sc, payload, false, func(v any) (any, []byte, bool) {
+		scanmode.RegisterScanner(sc, payload, func(v any) (any, []byte, bool) {
 			return v, []byte(reflect.TypeOf(v).String()), true
 		})
 		scannersBoundForComparisonWithC = append(scannersBoundForComparisonWithC, e.Name)

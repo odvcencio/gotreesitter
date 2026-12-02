@@ -35,10 +35,10 @@ func TestSQLScannerAcceptsUncheckpointableDollarTagForFullParse(t *testing.T) {
 	maxTag := "$" + strings.Repeat("x", sqlMaxDollarTagBytes-2) + "$"
 	tooLongTag := "$" + strings.Repeat("x", sqlMaxDollarTagBytes-1) + "$"
 
-	if tag, ok := scanSqlDollarTag(newSQLExternalLexer([]byte(maxTag), 0, 0, 0), false, false); !ok || tag != maxTag {
+	if tag, ok := scanSqlDollarTag(newSQLExternalLexer([]byte(maxTag), 0, 0, 0), false); !ok || tag != maxTag {
 		t.Fatalf("maximum checkpointable tag was rejected: len=%d ok=%v", len(tag), ok)
 	}
-	if tag, ok := scanSqlDollarTag(newSQLExternalLexer([]byte(tooLongTag), 0, 0, 0), false, false); !ok || tag != tooLongTag {
+	if tag, ok := scanSqlDollarTag(newSQLExternalLexer([]byte(tooLongTag), 0, 0, 0), false); !ok || tag != tooLongTag {
 		t.Fatalf("valid uncheckpointable tag was rejected: len=%d ok=%v", len(tag), ok)
 	}
 	buf := make([]byte, 4096)
