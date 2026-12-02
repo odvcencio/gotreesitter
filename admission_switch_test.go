@@ -6897,7 +6897,11 @@ func TestCcoreNoEditIsolatesStreamAndDFA(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer old.Release()
-		noEditTS := grammars.NewCTokenSourceOrEOF(src, cLang)
+		// Use a non-pooled marked table-v1 source so repeating Close() inside
+		// testing.AllocsPerRun never returns a pooled *cTokenSource to
+		// cTokenSourcePool multiple times.
+		probe := &scanProbe{}
+		noEditTS := gts.NewCoreScanTokenSource(probe, cLang, src)
 		allocs := testing.AllocsPerRun(50, func() {
 			same, err := p.ParseIncrementalWithTokenSource(src, old, noEditTS)
 			if err != nil || same != old {
@@ -6907,6 +6911,12 @@ func TestCcoreNoEditIsolatesStreamAndDFA(t *testing.T) {
 		})
 		if allocs != 0 {
 			t.Fatalf("table-v1 provider no-edit allocated %v allocs/op, want 0", allocs)
+		}
+		if probe.next != 0 {
+			t.Fatalf("table-v1 provider no-edit read fallback %d times, want 0", probe.next)
+		}
+		if probe.closed == 0 {
+			t.Fatal("table-v1 provider no-edit did not close source")
 		}
 	})
 
@@ -7366,9 +7376,42 @@ func TestCcoreScannerCallbacksOutsideBindOnce(t *testing.T) {
 			}
 			defer old.Release()
 
-			// Swap to an always-panicking scanner and run no-edit ParseIncremental
-			// and ParseIncrementalProfiled: the panic must be converted to an error
-			// and never escape or return the stale old tree.
+			// 1. One-shot panic on no-edit ParseIncremental and ParseIncrementalProfiled
+			// must fail that exact call (not be swallowed by an internal retry), then a
+			// later call recovers cleanly.
+			once := &flakyCreateScanner{tokSym: 1}
+			once.failOnce.Store(true)
+			lang.ExternalScanner = once
+			gotOnce, errOnce := p.ParseIncremental(src, old)
+			if errOnce == nil || gotOnce != nil {
+				if gotOnce != nil {
+					gotOnce.Release()
+				}
+				t.Fatalf("failOnce ParseIncremental after scanner swap: tree=%v err=%v, want nil, error", gotOnce != nil, errOnce)
+			}
+			recovered, errRec := p.ParseIncremental(src, old)
+			if errRec != nil || recovered == nil {
+				t.Fatalf("post-failOnce ParseIncremental should recover cleanly: tree=%v err=%v", recovered != nil, errRec)
+			}
+			recovered.Release()
+
+			onceProf := &flakyCreateScanner{tokSym: 1}
+			onceProf.failOnce.Store(true)
+			lang.ExternalScanner = onceProf
+			gotOnceProf, _, errOnceProf := p.ParseIncrementalProfiled(src, old)
+			if errOnceProf == nil || gotOnceProf != nil {
+				if gotOnceProf != nil {
+					gotOnceProf.Release()
+				}
+				t.Fatalf("failOnce ParseIncrementalProfiled after scanner swap: tree=%v err=%v, want nil, error", gotOnceProf != nil, errOnceProf)
+			}
+			recoveredProf, _, errRecProf := p.ParseIncrementalProfiled(src, old)
+			if errRecProf != nil || recoveredProf == nil {
+				t.Fatalf("post-failOnce ParseIncrementalProfiled should recover cleanly: tree=%v err=%v", recoveredProf != nil, errRecProf)
+			}
+			recoveredProf.Release()
+
+			// 2. Always-panicking scanner on ParseIncremental and ParseIncrementalProfiled.
 			bad := &flakyCreateScanner{tokSym: 1}
 			bad.failAlways.Store(true)
 			lang.ExternalScanner = bad
@@ -7401,11 +7444,7 @@ func TestCcoreScannerCallbacksOutsideBindOnce(t *testing.T) {
 			}
 			defer old.Release()
 
-			bad := &flakyCreateScanner{tokSym: 1}
-			bad.failAlways.Store(true)
-			lang.ExternalScanner = bad
 			p := gts.NewParser(lang)
-
 			checkMarked := func(name string, run func(ts gts.TokenSource) (*gts.Tree, error)) {
 				t.Helper()
 				probe := &scanProbe{}
@@ -7422,6 +7461,33 @@ func TestCcoreScannerCallbacksOutsideBindOnce(t *testing.T) {
 				}
 			}
 
+			// 1. One-shot panic during table-v1 classification must return an error
+			// on that exact call (never swallowed by retry) and close the source once.
+			for _, tc := range []struct {
+				name string
+				run  func(ts gts.TokenSource) (*gts.Tree, error)
+			}{
+				{"failOnce/ParseWithTokenSource", func(ts gts.TokenSource) (*gts.Tree, error) {
+					return p.ParseWithTokenSource(src, ts)
+				}},
+				{"failOnce/ParseIncrementalWithTokenSource", func(ts gts.TokenSource) (*gts.Tree, error) {
+					return p.ParseIncrementalWithTokenSource(src, old, ts)
+				}},
+				{"failOnce/ParseIncrementalWithTokenSourceProfiled", func(ts gts.TokenSource) (*gts.Tree, error) {
+					tr, _, err := p.ParseIncrementalWithTokenSourceProfiled(src, old, ts)
+					return tr, err
+				}},
+			} {
+				once := &flakyCreateScanner{tokSym: 1}
+				once.failOnce.Store(true)
+				lang.ExternalScanner = once
+				checkMarked(tc.name, tc.run)
+			}
+
+			// 2. Always-panicking scanner across all three entry points.
+			bad := &flakyCreateScanner{tokSym: 1}
+			bad.failAlways.Store(true)
+			lang.ExternalScanner = bad
 			checkMarked("ParseWithTokenSource", func(ts gts.TokenSource) (*gts.Tree, error) {
 				return p.ParseWithTokenSource(src, ts)
 			})

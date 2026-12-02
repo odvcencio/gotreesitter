@@ -42,7 +42,10 @@ var ccoreTablesMu sync.Mutex
 
 type ccoreBinding struct{ _ byte }
 
-var errCcoreBindNotReady = errors.New("ccore: parser bind did not complete")
+var (
+	errCcoreBindNotReady = errors.New("ccore: parser bind did not complete")
+	errCcoreScannerProbe = errors.New("gotreesitter: external scanner probe panic")
+)
 
 type ccoreLanguageTables struct {
 	token             *ccoreBinding
@@ -629,7 +632,7 @@ func ccoreBindCheckTables(lang any) (checked, differ int, err error) {
 
 func init() {
 	ccoreViewsOn.Store(true)
-	bind.Register(bind.Adapter{Config: ccoreBindConfig, ConfigHash: ccoreBindConfigHash, CheckTables: ccoreBindCheckTables, RouteCounters: ccoreRouteCounters, CompactRecords: ccoreCompactRecords, IncrFallbacks: ccoreRouteIncrFallbacks, RouteNanos: ccoreRouteNanos, RouteLimits: ccoreRouteLimits, RootOnlyFields: ccoreBindRootOnlyFields, ViewsOn: ccoreSetViewsOn, ViewCounters: ccoreViewCounters})
+	bind.Register(bind.Adapter{Config: ccoreBindConfig, ConfigHash: ccoreBindConfigHash, CheckTables: ccoreBindCheckTables, RouteCounters: ccoreRouteCounters, CreatedRecords: ccoreRouteCreatedRecords, CompactRecords: ccoreCompactRecords, IncrFallbacks: ccoreRouteIncrFallbacks, RouteNanos: ccoreRouteNanos, RouteLimits: ccoreRouteLimits, RootOnlyFields: ccoreBindRootOnlyFields, ViewsOn: ccoreSetViewsOn, ViewCounters: ccoreViewCounters})
 	diag.RegisterParserHook(func(parser any, profile *diag.AmbiguityProfile) {
 		if p, ok := parser.(*Parser); ok && p != nil {
 			p.ambiguityProfile = profile
@@ -1061,14 +1064,17 @@ var ccoreDeclineNames = [ccoreDeclCount]string{
 }
 
 var (
-	ccoreDeclines    [ccoreDeclCount]atomic.Int64
-	ccoreServedFresh atomic.Int64
+	ccoreDeclines       [ccoreDeclCount]atomic.Int64
+	ccoreServedFresh    atomic.Int64
+	ccoreCreatedRecords atomic.Int64
 	// Scans that a provider answered for the core, summed over the requests it served.
 	ccoreProviderScans atomic.Int64
 	// Nanoseconds spent in the core parse and in the conversion (read by the
 	// timing test through export_test.go).
 	ccoreParseNanos, ccoreConvertNanos, ccoreEditNanos, ccoreCheckNanos atomic.Int64
 )
+
+func ccoreRouteCreatedRecords() int64 { return ccoreCreatedRecords.Load() }
 
 func ccoreDecline(reason int) { ccoreDeclines[reason].Add(1) }
 
@@ -1237,6 +1243,9 @@ func (p *Parser) ccoreAdmitQuietForErr(forStream bool) (ccoreAdmission, int, boo
 		return a, ccoreDeclNoBinding, false, st.err
 	}
 	if err := st.checkBind(lang, forStream); err != nil {
+		if errors.Is(err, errCcoreScannerProbe) {
+			return a, ccoreDeclPanic, false, err
+		}
 		return a, ccoreDeclNoBinding, false, err
 	}
 	a.st = st
@@ -1334,9 +1343,22 @@ func (p *Parser) ccoreAdmitProviderForErr(id string, forStream bool) (ccoreAdmis
 // certificate lists it.
 const ccoreTableProvider = ccore.TableScanID
 
-// ccoreTableProviderQualified is ccoreProviderQualified for the table-backed provider.
-func (p *Parser) ccoreTableProviderQualified() bool {
-	return p.ccoreProviderQualified(ccoreTableProvider)
+// ccoreTableProviderQualifiedErr reports whether the core can serve a request
+// carrying ccoreTableProvider, propagating scanner probe panics and scanner
+// refusals immediately instead of swallowing them for retry.
+func (p *Parser) ccoreTableProviderQualifiedErr() (bool, error) {
+	if !p.ccoreRouteEnabled() {
+		return false, nil
+	}
+	a, reason, ok, err := p.ccoreAdmitQuietForErr(false)
+	if !ok {
+		if reason == ccoreDeclPanic || reason == ccoreDeclScannerRefused {
+			ccoreDecline(reason)
+			return false, err
+		}
+		return false, nil
+	}
+	return a.grants(ccoreTableProvider), nil
 }
 
 // ccoreProviderQualified reports whether the core would serve a request that
@@ -1444,7 +1466,7 @@ func (st *ccoreLanguageTables) probeScanner(lang *Language, tables *ccore.Tables
 	defer func() {
 		if r := recover(); r != nil {
 			cp = nil
-			err = fmt.Errorf("gotreesitter: external scanner probe panic: %v", r)
+			err = fmt.Errorf("%w: %v", errCcoreScannerProbe, r)
 		}
 	}()
 	cfg, err := ccoreBuildConfig(tables, ccoreNodeTablesForBinding(lang, st), st.scanner)
@@ -3061,6 +3083,7 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 	}
 	t1 := nowNanos()
 	ccoreParseNanos.Add(t1 - t0)
+	ccoreCreatedRecords.Add(int64(cp.CreatedRecords()))
 	retained := false // the public tree keeps ct; every other exit releases it
 	defer func() {
 		if ct != nil && !retained {
@@ -3337,7 +3360,7 @@ func (p *Parser) ccoreFullParseStreamErr(source []byte, ts TokenSource) (tree *T
 }
 
 // ccoreUnchangedTreeAllowed is the full decision for a reparse without edits.
-func (p *Parser) ccoreUnchangedTreeAllowed(oldTree *Tree, usingProductionDFA bool) bool {
+func (p *Parser) ccoreUnchangedTreeAllowed(oldTree *Tree, usingProductionDFA bool) (bool, error) {
 	if usingProductionDFA {
 		return p.ccoreUnchangedTreeAllowedFor(oldTree, ccoreSourceDFA)
 	}
@@ -3345,31 +3368,35 @@ func (p *Parser) ccoreUnchangedTreeAllowed(oldTree *Tree, usingProductionDFA boo
 }
 
 // ccoreUnchangedTreeAllowedFor is ccoreUnchangedTreeAllowed for a kind of token producer.
-func (p *Parser) ccoreUnchangedTreeAllowedFor(oldTree *Tree, kind ccoreSource) bool {
+func (p *Parser) ccoreUnchangedTreeAllowedFor(oldTree *Tree, kind ccoreSource) (bool, error) {
 	if kind == ccoreSourceStream {
-		return false
+		return false, nil
 	}
 	if oldTree != nil && oldTree.rawParseStoppedEarly() {
-		return false
+		return false, nil
 	}
 	st := oldTree.ccoreStateOf()
 	if st == nil || st.fromStream {
-		return false
+		return false, nil
 	}
-	adm, _, ok := p.ccoreAdmitQuietFor(false)
+	adm, reason, ok, err := p.ccoreAdmitQuietForErr(false)
 	if !ok {
-		return false
+		if reason == ccoreDeclPanic || reason == ccoreDeclScannerRefused {
+			ccoreDecline(reason)
+			return false, err
+		}
+		return false, nil
 	}
 	if adm.st.scannerPresent && !adm.st.scannerRegistered {
-		return false
+		return false, nil
 	}
 	if st.binding != adm.binding {
-		return false
+		return false, nil
 	}
 	if len(p.included) > 0 && (st.ct == nil || !slices.Equal(st.ct.IncludedRanges(), p.ccoreIncludedRanges())) {
-		return false
+		return false, nil
 	}
-	return true
+	return true, nil
 }
 
 // ccoreParseCore parses with an optional old core tree.

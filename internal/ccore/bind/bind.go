@@ -39,6 +39,9 @@ type Adapter struct {
 	// RouteCounters is optional: the route's decline counts by reason, and the
 	// number of fresh parses and reparses the core served. Test programs read it.
 	RouteCounters func() (declines map[string]int64, servedFresh, servedIncr int64)
+	// CreatedRecords returns the cumulative heap subtree records allocated by
+	// core parses (including discarded GLR records).
+	CreatedRecords func() int64
 	// IncrFallbacks returns fresh-reparse counts by reason.
 	IncrFallbacks func() map[string]int64
 	// RouteNanos is optional: nanoseconds the route spent in the core parse, in
@@ -175,6 +178,16 @@ func RouteCounters() (declines map[string]int64, servedFresh, servedIncr int64) 
 		return nil, 0, 0
 	}
 	return a.RouteCounters()
+}
+
+// CreatedRecords reads the cumulative heap subtree records allocated by core
+// parses (see Adapter.CreatedRecords).
+func CreatedRecords() int64 {
+	a, err := registered()
+	if err != nil || a.CreatedRecords == nil {
+		return 0
+	}
+	return a.CreatedRecords()
 }
 
 // IncrFallbacks reads the reasons for fresh reparses.

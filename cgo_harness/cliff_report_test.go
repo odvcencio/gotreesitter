@@ -319,6 +319,7 @@ func measureCliffGo(t *testing.T, language *gts.Language, parse func(*gts.Parser
 	t.Helper()
 	parser := gts.NewParser(language)
 	_, freshBefore, _ := bind.RouteCounters()
+	recordsBefore := bind.CreatedRecords()
 	tree, err := parse(parser)
 	if err != nil || tree == nil || tree.RootNode() == nil {
 		t.Fatalf("Go ccore route returned no root: %v", err)
@@ -328,12 +329,12 @@ func measureCliffGo(t *testing.T, language *gts.Language, parse func(*gts.Parser
 	if coreServed := freshAfter - freshBefore; coreServed != 1 {
 		t.Fatalf("ccore route served %d fresh parses, want 1", coreServed)
 	}
+	recordsCreated := bind.CreatedRecords() - recordsBefore
+	if recordsCreated <= 0 {
+		t.Fatalf("ccore route reported %d created records, want > 0", recordsCreated)
+	}
 	rt := tree.ParseRuntime()
 	root := tree.RootNode()
-	_, coreRecords := bind.CompactRecords(tree, io.Discard)
-	if coreRecords == 0 {
-		t.Fatal("ccore route returned tree with 0 compact records")
-	}
 	inspection, err := benchfixtures.InspectGoTree(root, language)
 	if err != nil {
 		t.Fatal(err)
@@ -341,7 +342,7 @@ func measureCliffGo(t *testing.T, language *gts.Language, parse func(*gts.Parser
 	row := cliffRoute{
 		Route: "ccore", TreeSource: "ccore", Accepted: rt.StopReason == gts.ParseStopAccepted,
 		Stop: rt.StopReason, HasError: root.HasError(), RootEnd: root.EndByte(), TreeSHA256: inspection.SHA256,
-		Tokens: rt.TokensConsumed, NewNodes: coreRecords,
+		Tokens: rt.TokensConsumed, NewNodes: uint64(recordsCreated),
 	}
 	if rt.MaxStacksSeen == 0 || row.Tokens == 0 {
 		t.Fatal("ccore route omitted its frontier counters")
