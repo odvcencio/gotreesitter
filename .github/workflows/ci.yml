@@ -418,7 +418,7 @@ jobs:
             package_filter: '/parser_result_test$'
             test_filter: ''
           - name: support
-            package_filter: '/grep$|/taproot($|/)|/internal/(luapattern|benchfixtures|benchorder|scannerstate|grammarpatch|sched|incr|reducechoice|declarationfacts|syntaxfacts|lexrun|lexexact|lexexact/recordscheck|lexbuild|tablebuild|tablebuild/ref)$|/corpuscheck$|/roottest/bench$'
+            package_filter: '/grep$|/taproot($|/)|/internal/(luapattern|benchfixtures|benchorder|scannerstate|grammarpatch|sched|incr|reducechoice|declarationfacts|syntaxfacts|lexrun|lexexact|lexexact/recordscheck|lexbuild|tablebuild|tablebuild/ref|diag)$|/corpuscheck$|/roottest/bench$'
             test_filter: ''
           - name: grammar-support
             package_filter: '/grammars/(grammar_blobs|internal/[^/]+|lean|python|swift)$'
@@ -1048,7 +1048,7 @@ jobs:
           # when the change touches the certified core or the job's inputs.
           # An unknown change range runs it. The list follows what
           # ccore_bind.go and ccore_scanner.go import (internal/ccore,
-          # internal/coresource, internal/query, internal/sched,
+          # internal/coresource, internal/diag, internal/query, internal/sched,
           # internal/scanmode), the root
           # files the core route uses, the grammar blobs and the scanner ports
           # of the four compared languages (python, typescript, tsx; json has
@@ -1057,7 +1057,7 @@ jobs:
           # under internal/ccore/ or a direct import of ccore_bind.go or
           # ccore_scanner.go is not matched.
           run_ccore_equality=true
-          ccore_pattern='^(ccore_[^/]*\.go|tree\.go|cursor\.go|arena\.go|external_lexer\.go|parser_cold_state\.go|query_reader\.go|internal/(ccore|coresource|query|sched|scanmode)/.*|testdata/ccore_certificates\.json|grammars/grammar_blobs/.*|grammars/runtime/(python|typescript|tsx)_scanner[^/]*\.go|cgo_harness/.*|scripts/graduation_gate\.sh|\.github/workflows/ci\.yml)$'
+          ccore_pattern='^(ccore_[^/]*\.go|tree\.go|cursor\.go|arena\.go|external_lexer\.go|parser_cold_state\.go|query_reader\.go|internal/(ccore|coresource|diag|query|sched|scanmode)/.*|testdata/ccore_certificates\.json|grammars/grammar_blobs/.*|grammars/runtime/(python|typescript|tsx)_scanner[^/]*\.go|cgo_harness/.*|scripts/graduation_gate\.sh|\.github/workflows/ci\.yml)$'
           # The job's own folder: runner services can share /tmp.
           changed_files="$RUNNER_TEMP/changed-files.txt"
           reason_file="$RUNNER_TEMP/editor-latency-reason.txt"

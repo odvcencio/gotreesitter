@@ -2,7 +2,6 @@ package grammargen
 
 import (
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
@@ -256,10 +255,6 @@ func (r dartH5PairResult) summary() string {
 func dartH5ParsePair(t *testing.T, name string, genLang, refLang *gotreesitter.Language, src []byte) dartH5PairResult {
 	t.Helper()
 	genParser := gotreesitter.NewParser(genLang)
-	if name == "sample12" && os.Getenv("DART_H5_TRACE") == "1" && os.Getenv("DART_H5_TRACE_VARIANT") == "eager-default-reduce" {
-		//lint:ignore SA1019 diagnostic hook for legacy GLR traces on generated Dart tables
-		genParser.SetGLRTrace(true)
-	}
 	refParser := gotreesitter.NewParser(refLang)
 	genTree, err := genParser.Parse(src)
 	if err != nil {

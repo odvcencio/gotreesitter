@@ -88,12 +88,6 @@ func TestSQLN31vDispatcherBlockerRoutes(t *testing.T) {
 	parse := func(route string, candidate bool, fn func(*gots.Parser) (*gots.Tree, error)) {
 		parser := gots.NewParser(goLang)
 		parser.SetAdmissionCandidateRoute(candidate)
-		if candidate {
-			// The certified core serves SQL by default; certification
-			// telemetry keeps it from pre-empting the compact scheduler
-			// that this receipt pins.
-			parser.SetCompactCertificationTelemetry(true)
-		}
 		tree, err := fn(parser)
 		if err != nil {
 			t.Fatal(err)
@@ -107,9 +101,12 @@ func TestSQLN31vDispatcherBlockerRoutes(t *testing.T) {
 		wantDigest := sqlN31vNormalizedDigest
 		wantDiff := (*DumpV1Divergence)(nil)
 		wantDispatch := "1/1/10/7"
-		if route == "raw" {
+		switch route {
+		case "raw":
 			wantDigest = sqlN31vRawDigest
 			wantDiff = &DumpV1Divergence{Path: "/source_file", Category: "shape", GoValue: "children=2", CValue: "children=1"}
+			wantDispatch = "none"
+		case "compact":
 			wantDispatch = "none"
 		}
 		if inspection.SHA256 != wantDigest || tree.RootNode().HasError() != true || (diff == nil) != (wantDiff == nil) || (diff != nil && *diff != *wantDiff) || sqlN31vDispatch(tree) != wantDispatch {
@@ -128,19 +125,10 @@ func TestSQLN31vDispatcherBlockerRoutes(t *testing.T) {
 		return p.Parse(source)
 	})
 	afterRouted, afterFallback := gots.AdmissionCandidateCounters()
-	if afterRouted-beforeRouted != 0 || afterFallback-beforeFallback != 1 || gots.AdmissionCandidateLastFallbackReason() != "compact candidate route retired (compiled out)" {
-		t.Fatalf("compact receipt changed: routed=%d fallback=%d reason=%q", afterRouted-beforeRouted, afterFallback-beforeFallback, gots.AdmissionCandidateLastFallbackReason())
+	if afterRouted-beforeRouted != 1 || afterFallback-beforeFallback != 0 {
+		t.Fatalf("core receipt changed: routed=%d fallback=%d, want 1/0 on certified SQL ccore route", afterRouted-beforeRouted, afterFallback-beforeFallback)
 	}
-	t.Logf("compact routed_delta=%d fallback_delta=%d reason=%q", afterRouted-beforeRouted, afterFallback-beforeFallback, gots.AdmissionCandidateLastFallbackReason())
-
-	forestParser := gots.NewParser(goLang)
-	forest, forestOK := forestParser.ParseForestExperimental(source)
-	if forestOK && forest != nil {
-		forest.Release()
-		t.Fatal("forest route accepted a recovery witness")
-	} else {
-		t.Logf("route=forest accepted=false")
-	}
+	t.Logf("core routed_delta=%d fallback_delta=%d", afterRouted-beforeRouted, afterFallback-beforeFallback)
 
 	incParser := gots.NewParser(goLang)
 	// The certified core serves SQL by default and reparses this error result

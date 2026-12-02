@@ -262,9 +262,9 @@ func TestIncrementalParseAfterRawShapeReclamationMatchesFresh(t *testing.T) {
 
 func TestParseForestExperimentalReclaimsRawShapeStorage(t *testing.T) {
 	lang := loadBlobForDecode(t, "json")
-	tree, ok := NewParser(lang).ParseForestExperimental([]byte(`[1, 2, 3]`))
+	tree, ok := NewParser(lang).parseForestExperimental([]byte(`[1, 2, 3]`), false)
 	if !ok || tree == nil {
-		t.Fatal("ParseForestExperimental failed")
+		t.Fatal("parseForestExperimental failed")
 	}
 	defer tree.Release()
 

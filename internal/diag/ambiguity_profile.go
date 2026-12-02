@@ -1,45 +1,85 @@
-package gotreesitter
+// Package diag holds internal diagnostic profilers that observe parser
+// behavior without expanding the public gotreesitter root API.
+package diag
 
 import (
 	"sort"
 	"sync"
+
+	"github.com/odvcencio/gotreesitter/internal/ccore"
 )
 
+var (
+	parserHookMu sync.RWMutex
+	parserHook   func(parser any, profile *AmbiguityProfile)
+)
+
+// RegisterParserHook registers the root package's callback for attaching an
+// AmbiguityProfile to a *gotreesitter.Parser. Called once from the root
+// package's init function.
+func RegisterParserHook(fn func(parser any, profile *AmbiguityProfile)) {
+	if fn == nil {
+		panic("diag: RegisterParserHook needs a non-nil function")
+	}
+	parserHookMu.Lock()
+	defer parserHookMu.Unlock()
+	if parserHook != nil {
+		panic("diag: RegisterParserHook called twice")
+	}
+	parserHook = fn
+}
+
+// SetParserAmbiguityProfile attaches profile to a *gotreesitter.Parser (passed
+// as any so internal/diag does not import the root package). Passing nil
+// detaches any previously installed profile.
+func SetParserAmbiguityProfile(parser any, profile *AmbiguityProfile) {
+	if parser == nil {
+		return
+	}
+	parserHookMu.RLock()
+	fn := parserHook
+	parserHookMu.RUnlock()
+	if fn == nil {
+		panic("diag: no parser hook registered (the root gotreesitter package is not linked)")
+	}
+	fn(parser, profile)
+}
+
 // AmbiguityProfile aggregates parser states/lookaheads that contribute to GLR
-// fanout. It is intended for diagnostics and benchmark runs, not normal API use.
+// fanout. It is intended for internal diagnostics and benchmark runs.
 type AmbiguityProfile struct {
 	mu            sync.Mutex
 	entries       map[AmbiguityKey]*AmbiguityStat
 	reduceEntries map[AmbiguityKey]*AmbiguityStat
 	chainEntries  map[AmbiguityKey]*AmbiguityStat
-	mergeEntries  map[StateID]*AmbiguityStat
+	mergeEntries  map[uint32]*AmbiguityStat
 }
 
 // AmbiguityKey identifies one parse-table ambiguity bucket.
 type AmbiguityKey struct {
-	State                          StateID
-	Lookahead                      Symbol
+	State                          uint32
+	Lookahead                      uint16
 	ActionCount                    uint8
 	ShiftCount                     uint8
 	ReduceCount                    uint8
-	ReduceSymbol                   Symbol
+	ReduceSymbol                   uint16
 	ChildCount                     uint8
 	ProductionID                   uint16
-	ReduceChainTerminalState       StateID
+	ReduceChainTerminalState       uint32
 	ReduceChainTerminalActionClass uint8
 }
 
 // AmbiguityStat is a snapshot row from AmbiguityProfile.
 type AmbiguityStat struct {
-	State                          StateID
-	Lookahead                      Symbol
+	State                          uint32
+	Lookahead                      uint16
 	ActionCount                    uint8
 	ShiftCount                     uint8
 	ReduceCount                    uint8
-	ReduceSymbol                   Symbol
+	ReduceSymbol                   uint16
 	ChildCount                     uint8
 	ProductionID                   uint16
-	Actions                        []ParseAction
+	Actions                        []ccore.Action
 	Hits                           uint64
 	Forks                          uint64
 	MultiStackHits                 uint64
@@ -58,7 +98,7 @@ type AmbiguityStat struct {
 	ReduceChainStopDead            uint64
 	ReduceChainStopCycle           uint64
 	ReduceChainStopLimit           uint64
-	ReduceChainTerminalState       StateID
+	ReduceChainTerminalState       uint32
 	ReduceChainTerminalActionClass uint8
 	ActionNanos                    int64
 	ExtraShiftNanos                int64
@@ -77,30 +117,33 @@ type AmbiguityStat struct {
 	MergeStacksOutMax              int
 }
 
-type ambiguityActionTimingKind uint8
+// ActionTimingKind classifies action-dispatch timing buckets recorded on the
+// legacy parser path.
+type ActionTimingKind uint8
 
 const (
-	ambiguityActionExtraShift ambiguityActionTimingKind = iota + 1
-	ambiguityActionNoAction
-	ambiguityActionConflictChoice
-	ambiguityActionConflictFork
-	ambiguityActionSingleShift
-	ambiguityActionSingleReduce
-	ambiguityActionSingleAccept
-	ambiguityActionSingleRecover
-	ambiguityActionSingleOther
+	ActionExtraShift ActionTimingKind = iota + 1
+	ActionNoAction
+	ActionConflictChoice
+	ActionConflictFork
+	ActionSingleShift
+	ActionSingleReduce
+	ActionSingleAccept
+	ActionSingleRecover
+	ActionSingleOther
 )
 
-type reduceChainStopReason uint8
+// ReduceChainStopReason classifies why a deterministic reduce chain stopped.
+type ReduceChainStopReason uint8
 
 const (
-	reduceChainStopNoAction reduceChainStopReason = iota + 1
-	reduceChainStopMulti
-	reduceChainStopShift
-	reduceChainStopAccept
-	reduceChainStopDead
-	reduceChainStopCycle
-	reduceChainStopLimit
+	ReduceChainStopNoAction ReduceChainStopReason = iota + 1
+	ReduceChainStopMulti
+	ReduceChainStopShift
+	ReduceChainStopAccept
+	ReduceChainStopDead
+	ReduceChainStopCycle
+	ReduceChainStopLimit
 )
 
 // NewAmbiguityProfile creates an empty GLR ambiguity profile.
@@ -109,7 +152,27 @@ func NewAmbiguityProfile() *AmbiguityProfile {
 		entries:       make(map[AmbiguityKey]*AmbiguityStat),
 		reduceEntries: make(map[AmbiguityKey]*AmbiguityStat),
 		chainEntries:  make(map[AmbiguityKey]*AmbiguityStat),
-		mergeEntries:  make(map[StateID]*AmbiguityStat),
+		mergeEntries:  make(map[uint32]*AmbiguityStat),
+	}
+}
+
+// Observer returns a read-only ccore.AmbiguityObserver wired into p, or nil
+// when p is nil.
+func (p *AmbiguityProfile) Observer() *ccore.AmbiguityObserver {
+	if p == nil {
+		return nil
+	}
+	return &ccore.AmbiguityObserver{
+		OnAction: func(state uint16, lookahead ccore.Symbol, actions []ccore.Action, versions int) {
+			p.Record(uint32(state), uint16(lookahead), actions, versions)
+		},
+		OnCondense: func(before bool, states []uint16) {
+			if before {
+				p.RecordMergeStatesBefore(states)
+			} else {
+				p.RecordMergeStatesAfter(states)
+			}
+		},
 	}
 }
 
@@ -126,8 +189,8 @@ func (p *AmbiguityProfile) Reset() {
 	clear(p.mergeEntries)
 }
 
-// SnapshotTop returns the highest-impact ambiguity buckets ordered by stack
-// pressure, then hit count.
+// SnapshotTop returns the highest-impact ambiguity buckets ordered by action
+// time, stack pressure, then hit count.
 func (p *AmbiguityProfile) SnapshotTop(limit int) []AmbiguityStat {
 	if p == nil || limit == 0 {
 		return nil
@@ -137,7 +200,7 @@ func (p *AmbiguityProfile) SnapshotTop(limit int) []AmbiguityStat {
 	for _, stat := range p.entries {
 		copied := *stat
 		if len(stat.Actions) > 0 {
-			copied.Actions = append([]ParseAction(nil), stat.Actions...)
+			copied.Actions = append([]ccore.Action(nil), stat.Actions...)
 		}
 		out = append(out, copied)
 	}
@@ -176,7 +239,11 @@ func (p *AmbiguityProfile) SnapshotTopReduceChains(limit int) []AmbiguityStat {
 	p.mu.Lock()
 	out := make([]AmbiguityStat, 0, len(p.reduceEntries))
 	for _, stat := range p.reduceEntries {
-		out = append(out, *stat)
+		copied := *stat
+		if len(stat.Actions) > 0 {
+			copied.Actions = append([]ccore.Action(nil), stat.Actions...)
+		}
+		out = append(out, copied)
 	}
 	p.mu.Unlock()
 
@@ -301,16 +368,17 @@ func (p *AmbiguityProfile) SnapshotTopMergeStates(limit int) []AmbiguityStat {
 	return out
 }
 
-func (p *AmbiguityProfile) record(state StateID, lookahead Symbol, actions []ParseAction, stackCount int) {
+// Record logs an ambiguous or multi-stack parse action dispatch.
+func (p *AmbiguityProfile) Record(state uint32, lookahead uint16, actions []ccore.Action, stackCount int) {
 	if p == nil || (len(actions) <= 1 && stackCount <= 1) {
 		return
 	}
 	var shifts, reduces int
 	for _, action := range actions {
 		switch action.Type {
-		case ParseActionShift:
+		case ccore.ActionShift:
 			shifts++
-		case ParseActionReduce:
+		case ccore.ActionReduce:
 			reduces++
 		}
 	}
@@ -335,7 +403,7 @@ func (p *AmbiguityProfile) record(state StateID, lookahead Symbol, actions []Par
 			ActionCount: key.ActionCount,
 			ShiftCount:  key.ShiftCount,
 			ReduceCount: key.ReduceCount,
-			Actions:     append([]ParseAction(nil), actions...),
+			Actions:     append([]ccore.Action(nil), actions...),
 		}
 		p.entries[key] = stat
 	}
@@ -354,16 +422,17 @@ func (p *AmbiguityProfile) record(state StateID, lookahead Symbol, actions []Par
 	}
 }
 
-func (p *AmbiguityProfile) recordActionTiming(state StateID, lookahead Symbol, actions []ParseAction, kind ambiguityActionTimingKind, nanos int64) {
+// RecordActionTiming accumulates action-dispatch nanoseconds for a bucket.
+func (p *AmbiguityProfile) RecordActionTiming(state uint32, lookahead uint16, actions []ccore.Action, kind ActionTimingKind, nanos int64) {
 	if p == nil || nanos <= 0 {
 		return
 	}
 	var shifts, reduces int
 	for _, action := range actions {
 		switch action.Type {
-		case ParseActionShift:
+		case ccore.ActionShift:
 			shifts++
-		case ParseActionReduce:
+		case ccore.ActionReduce:
 			reduces++
 		}
 	}
@@ -388,39 +457,40 @@ func (p *AmbiguityProfile) recordActionTiming(state StateID, lookahead Symbol, a
 			ActionCount: key.ActionCount,
 			ShiftCount:  key.ShiftCount,
 			ReduceCount: key.ReduceCount,
-			Actions:     append([]ParseAction(nil), actions...),
+			Actions:     append([]ccore.Action(nil), actions...),
 		}
 		p.entries[key] = stat
 	}
-	if len(actions) == 1 && actions[0].Type == ParseActionReduce {
-		stat.ReduceSymbol = actions[0].Symbol
+	if len(actions) == 1 && actions[0].Type == ccore.ActionReduce {
+		stat.ReduceSymbol = uint16(actions[0].Symbol)
 		stat.ChildCount = actions[0].ChildCount
 		stat.ProductionID = actions[0].ProductionID
 	}
 	stat.ActionNanos += nanos
 	switch kind {
-	case ambiguityActionExtraShift:
+	case ActionExtraShift:
 		stat.ExtraShiftNanos += nanos
-	case ambiguityActionNoAction:
+	case ActionNoAction:
 		stat.NoActionNanos += nanos
-	case ambiguityActionConflictChoice:
+	case ActionConflictChoice:
 		stat.ConflictChoiceNanos += nanos
-	case ambiguityActionConflictFork:
+	case ActionConflictFork:
 		stat.ConflictForkNanos += nanos
-	case ambiguityActionSingleShift:
+	case ActionSingleShift:
 		stat.SingleShiftNanos += nanos
-	case ambiguityActionSingleReduce:
+	case ActionSingleReduce:
 		stat.SingleReduceNanos += nanos
-	case ambiguityActionSingleAccept:
+	case ActionSingleAccept:
 		stat.SingleAcceptNanos += nanos
-	case ambiguityActionSingleRecover:
+	case ActionSingleRecover:
 		stat.SingleRecoverNanos += nanos
-	case ambiguityActionSingleOther:
+	case ActionSingleOther:
 		stat.SingleOtherNanos += nanos
 	}
 }
 
-func (p *AmbiguityProfile) recordReduceChainStep(state StateID, lookahead Symbol, act ParseAction, chainLen int, nanos int64) {
+// RecordReduceChainStep records one deterministic reduce-chain step.
+func (p *AmbiguityProfile) RecordReduceChainStep(state uint32, lookahead uint16, act ccore.Action, chainLen int, nanos int64) {
 	if p == nil {
 		return
 	}
@@ -429,7 +499,7 @@ func (p *AmbiguityProfile) recordReduceChainStep(state StateID, lookahead Symbol
 		Lookahead:    lookahead,
 		ActionCount:  1,
 		ReduceCount:  1,
-		ReduceSymbol: act.Symbol,
+		ReduceSymbol: uint16(act.Symbol),
 		ChildCount:   act.ChildCount,
 		ProductionID: act.ProductionID,
 	}
@@ -446,10 +516,10 @@ func (p *AmbiguityProfile) recordReduceChainStep(state StateID, lookahead Symbol
 			Lookahead:    lookahead,
 			ActionCount:  key.ActionCount,
 			ReduceCount:  key.ReduceCount,
-			ReduceSymbol: act.Symbol,
+			ReduceSymbol: uint16(act.Symbol),
 			ChildCount:   act.ChildCount,
 			ProductionID: act.ProductionID,
-			Actions:      []ParseAction{act},
+			Actions:      []ccore.Action{act},
 		}
 		p.reduceEntries[key] = stat
 	}
@@ -463,7 +533,8 @@ func (p *AmbiguityProfile) recordReduceChainStep(state StateID, lookahead Symbol
 	}
 }
 
-func (p *AmbiguityProfile) recordReduceChainRun(state StateID, lookahead Symbol, terminalState StateID, terminalClass classifiedParseActionClass, steps, maxLen, classHits int, nanos int64, stop reduceChainStopReason) {
+// RecordReduceChainRun records a completed deterministic reduce-chain run.
+func (p *AmbiguityProfile) RecordReduceChainRun(state uint32, lookahead uint16, terminalState uint32, terminalClass uint8, steps, maxLen, classHits int, nanos int64, stop ReduceChainStopReason) {
 	if p == nil {
 		return
 	}
@@ -473,7 +544,7 @@ func (p *AmbiguityProfile) recordReduceChainRun(state StateID, lookahead Symbol,
 		ActionCount:                    1,
 		ReduceCount:                    1,
 		ReduceChainTerminalState:       terminalState,
-		ReduceChainTerminalActionClass: uint8(terminalClass),
+		ReduceChainTerminalActionClass: terminalClass,
 	}
 
 	p.mu.Lock()
@@ -489,7 +560,7 @@ func (p *AmbiguityProfile) recordReduceChainRun(state StateID, lookahead Symbol,
 			ActionCount:                    key.ActionCount,
 			ReduceCount:                    key.ReduceCount,
 			ReduceChainTerminalState:       terminalState,
-			ReduceChainTerminalActionClass: uint8(terminalClass),
+			ReduceChainTerminalActionClass: terminalClass,
 		}
 		p.chainEntries[key] = stat
 	}
@@ -503,102 +574,56 @@ func (p *AmbiguityProfile) recordReduceChainRun(state StateID, lookahead Symbol,
 		stat.ReduceChainMaxLen = maxLen
 	}
 	switch stop {
-	case reduceChainStopNoAction:
+	case ReduceChainStopNoAction:
 		stat.ReduceChainStopNoAction++
-	case reduceChainStopMulti:
+	case ReduceChainStopMulti:
 		stat.ReduceChainStopMulti++
-	case reduceChainStopShift:
+	case ReduceChainStopShift:
 		stat.ReduceChainStopShift++
-	case reduceChainStopAccept:
+	case ReduceChainStopAccept:
 		stat.ReduceChainStopAccept++
-	case reduceChainStopDead:
+	case ReduceChainStopDead:
 		stat.ReduceChainStopDead++
-	case reduceChainStopCycle:
+	case ReduceChainStopCycle:
 		stat.ReduceChainStopCycle++
-	case reduceChainStopLimit:
+	case ReduceChainStopLimit:
 		stat.ReduceChainStopLimit++
 	}
 }
 
-func (p *AmbiguityProfile) recordMergeBefore(stacks []glrStack) {
-	if p == nil || len(stacks) <= 1 {
-		return
-	}
-	counts := map[StateID]int{}
-	for i := range stacks {
-		if stacks[i].dead || len(stacks[i].entries) == 0 {
-			continue
-		}
-		counts[stacks[i].top().state]++
-	}
-	if len(counts) == 0 {
-		return
-	}
-
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.mergeEntries == nil {
-		p.mergeEntries = make(map[StateID]*AmbiguityStat)
-	}
-	for state, count := range counts {
-		stat := p.mergeEntries[state]
-		if stat == nil {
-			stat = &AmbiguityStat{State: state}
-			p.mergeEntries[state] = stat
-		}
-		stat.MergeCalls++
-		stat.MergeStacksIn += uint64(count)
-		if count > stat.MergeStacksInMax {
-			stat.MergeStacksInMax = count
-		}
-	}
-}
-
-func (p *AmbiguityProfile) recordMergeAfter(stacks []glrStack) {
-	if p == nil || len(stacks) == 0 {
-		return
-	}
-	counts := map[StateID]int{}
-	for i := range stacks {
-		if stacks[i].dead || len(stacks[i].entries) == 0 {
-			continue
-		}
-		counts[stacks[i].top().state]++
-	}
-	if len(counts) == 0 {
-		return
-	}
-
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.mergeEntries == nil {
-		p.mergeEntries = make(map[StateID]*AmbiguityStat)
-	}
-	for state, count := range counts {
-		stat := p.mergeEntries[state]
-		if stat == nil {
-			stat = &AmbiguityStat{State: state}
-			p.mergeEntries[state] = stat
-		}
-		stat.MergeStacksOut += uint64(count)
-		if count > stat.MergeStacksOutMax {
-			stat.MergeStacksOutMax = count
-		}
-	}
-}
-
-func (p *AmbiguityProfile) recordMergeStatesBefore(states []uint16) {
+// RecordMergeStatesBefore records pre-merge stack state counts from ccore.
+func (p *AmbiguityProfile) RecordMergeStatesBefore(states []uint16) {
 	if p == nil || len(states) <= 1 {
 		return
 	}
-	counts := map[StateID]int{}
+	counts := map[uint32]int{}
 	for _, st := range states {
-		counts[StateID(st)]++
+		counts[uint32(st)]++
+	}
+	p.RecordMergeStateCountsBefore(counts)
+}
+
+// RecordMergeStatesAfter records post-merge stack state counts from ccore.
+func (p *AmbiguityProfile) RecordMergeStatesAfter(states []uint16) {
+	if p == nil || len(states) == 0 {
+		return
+	}
+	counts := map[uint32]int{}
+	for _, st := range states {
+		counts[uint32(st)]++
+	}
+	p.RecordMergeStateCountsAfter(counts)
+}
+
+// RecordMergeStateCountsBefore records pre-merge per-state stack counts.
+func (p *AmbiguityProfile) RecordMergeStateCountsBefore(counts map[uint32]int) {
+	if p == nil || len(counts) == 0 {
+		return
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.mergeEntries == nil {
-		p.mergeEntries = make(map[StateID]*AmbiguityStat)
+		p.mergeEntries = make(map[uint32]*AmbiguityStat)
 	}
 	for state, count := range counts {
 		stat := p.mergeEntries[state]
@@ -614,18 +639,15 @@ func (p *AmbiguityProfile) recordMergeStatesBefore(states []uint16) {
 	}
 }
 
-func (p *AmbiguityProfile) recordMergeStatesAfter(states []uint16) {
-	if p == nil || len(states) == 0 {
+// RecordMergeStateCountsAfter records post-merge per-state stack counts.
+func (p *AmbiguityProfile) RecordMergeStateCountsAfter(counts map[uint32]int) {
+	if p == nil || len(counts) == 0 {
 		return
-	}
-	counts := map[StateID]int{}
-	for _, st := range states {
-		counts[StateID(st)]++
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.mergeEntries == nil {
-		p.mergeEntries = make(map[StateID]*AmbiguityStat)
+		p.mergeEntries = make(map[uint32]*AmbiguityStat)
 	}
 	for state, count := range counts {
 		stat := p.mergeEntries[state]

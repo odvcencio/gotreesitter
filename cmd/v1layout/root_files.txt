@@ -1,8 +1,6 @@
 admission_switch.go
 admission_switch_precedence_test.go
-admission_switch_stub.go
 admission_switch_test.go
-ambiguity_profile.go
 arena.go
 arena_budget_test.go
 arena_full_parse_capacity_test.go

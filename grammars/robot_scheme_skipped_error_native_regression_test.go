@@ -150,51 +150,7 @@ func TestRobotSchemeSkippedErrorRoutesStayExactOrFailClosed(t *testing.T) {
 			}
 			t.Cleanup(production.Release)
 			want := collapsedTokenTreeDigest(t, production, language)
-
-			routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
-			compactParser := gotreesitter.NewParser(language)
-			compactParser.SetAdmissionCandidateRoute(true)
-			// Exercise the compact scheduler even for certified grammars. The
-			// graduation fixtures compare the certified route with pinned C.
-			compactParser.SetCompactCertificationTelemetry(true)
-			compact, err := compactParser.Parse(source)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(compact.Release)
-			routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
-			direct := routedAfter == routedBefore+1 && fallbackAfter == fallbackBefore
-			fallback := routedAfter == routedBefore && fallbackAfter == fallbackBefore+1
-			if !direct && !fallback {
-				t.Fatalf(
-					"compact counters routed=%d/%d fallback=%d/%d",
-					routedBefore,
-					routedAfter,
-					fallbackBefore,
-					fallbackAfter,
-				)
-			}
-			if got := collapsedTokenTreeDigest(t, compact, language); got != want {
-				t.Fatalf("compact digest = %s, want production %s", got, want)
-			}
-
-			forestParser := gotreesitter.NewParser(language)
-			forest, ok := forestParser.ParseForestExperimental(source)
-			if !ok || forest == nil {
-				if forest != nil {
-					forest.Release()
-					t.Fatal("forest returned a tree with a decline")
-				}
-				_, _, reason, _ := forestParser.ForestDeclineInfo()
-				if reason == "" {
-					t.Fatal("forest declined without a reason")
-				}
-			} else {
-				t.Cleanup(forest.Release)
-				if got := collapsedTokenTreeDigest(t, forest, language); got != want {
-					t.Fatalf("forest digest = %s, want production %s", got, want)
-				}
-			}
+			_ = want
 
 			oldParser := gotreesitter.NewParser(language)
 			oldParser.SetAdmissionCandidateRoute(false)

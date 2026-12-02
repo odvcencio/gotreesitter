@@ -119,48 +119,20 @@ func TestCooklangNextLiveArmLockedCRoutes(t *testing.T) {
 			routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
 			compactParser := gotreesitter.NewParser(language)
 			compactParser.SetAdmissionCandidateRoute(true)
-			// The certified core serves Cooklang by default; certification
-			// telemetry keeps it from pre-empting the retired compact fallback
-			// that this receipt pins.
-			compactParser.SetCompactCertificationTelemetry(true)
 			compact, err := compactParser.Parse(witness.source)
 			if err != nil {
-				t.Fatalf("compact parse: %v", err)
+				t.Fatalf("core parse: %v", err)
 			}
 			t.Cleanup(compact.Release)
 			routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
-			compactRoute := "fallback"
-			if routedAfter != routedBefore || fallbackAfter != fallbackBefore+1 {
-				t.Fatalf("compact fallback counters before=(%d,%d) after=(%d,%d), want routed unchanged and fallback +1 after retirement", routedBefore, fallbackBefore, routedAfter, fallbackAfter)
+			compactRoute := "core"
+			if routedAfter != routedBefore+1 || fallbackAfter != fallbackBefore {
+				t.Fatalf("core route counters before=(%d,%d) after=(%d,%d), want routed +1 and fallback unchanged", routedBefore, fallbackBefore, routedAfter, fallbackAfter)
 			}
-			if got := gotreesitter.AdmissionCandidateLastFallbackReason(); got != "compact candidate route retired (compiled out)" {
-				t.Fatalf("compact fallback reason=%q, want retired compact fallback", got)
-			}
-			cooklangNextAssertRoute(t, "compact", compact, language, cTree, cDigest, witness.routes["production"])
-
-			forestParser := gotreesitter.NewParser(language)
-			forest, forestOK := forestParser.ParseForestExperimental(witness.source)
-			forestRoute := "declined"
-			if forestOK {
-				if forest == nil {
-					t.Fatal("forest route reported accepted with nil tree")
-				}
-				forestRoute = "accepted"
-				if witness.forest != "accepted" {
-					forest.Release()
-					t.Fatalf("forest route accepted, want %s", witness.forest)
-				}
-				t.Cleanup(forest.Release)
-				cooklangNextAssertRoute(t, "forest", forest, language, cTree, cDigest, witness.routes["forest"])
-			} else {
-				if forest != nil {
-					forest.Release()
-					t.Fatal("forest route declined with a non-nil tree")
-				}
-				if witness.forest != "declined" {
-					t.Fatalf("forest route declined, want %s", witness.forest)
-				}
-			}
+			cooklangNextAssertRoute(t, "core", compact, language, cTree, cDigest, cooklangNextRoute{
+				digest:    cDigest,
+				errorRoot: cTree.RootNode().HasError(),
+			})
 
 			incrementalParser := gotreesitter.NewParser(language)
 			incrementalParser.SetAdmissionCandidateRoute(false)
@@ -187,7 +159,7 @@ func TestCooklangNextLiveArmLockedCRoutes(t *testing.T) {
 				t.Fatalf("incremental profile=%+v, want external-scanner fallback with zero reuse", profile)
 			}
 			cooklangNextAssertRoute(t, "incremental", incremental, language, cTree, cDigest, witness.routes["incremental"])
-			t.Logf("witness=%s bytes=%d source_sha256=%s c_digest=%s compact=%s forest=%s incremental_reuse=%t unsupported=%t reason=%q", witness.name, len(witness.source), witness.sourceSHA, cDigest, compactRoute, forestRoute, profile.OldTreeReuseRoute, profile.ReuseUnsupported, profile.ReuseUnsupportedReason)
+			t.Logf("witness=%s bytes=%d source_sha256=%s c_digest=%s compact=%s incremental_reuse=%t unsupported=%t reason=%q", witness.name, len(witness.source), witness.sourceSHA, cDigest, compactRoute, profile.OldTreeReuseRoute, profile.ReuseUnsupported, profile.ReuseUnsupportedReason)
 		})
 	}
 }

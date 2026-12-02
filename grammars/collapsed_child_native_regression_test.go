@@ -160,20 +160,6 @@ public class C { public C(){ super(); } void f(Account a, User u) { insert a; de
 			assertCollapsedChildRouteTree(t, routeLabel, tree, lang, compactWant, test.allowChecks)
 			tree.Release()
 
-			if test.forestEligible {
-				forest := gotreesitter.NewParser(lang)
-				tree, ok := forest.ParseForestExperimental([]byte(test.src))
-				if !ok || tree == nil {
-					offset, symbol, reason, _ := forest.ForestDeclineInfo()
-					t.Fatalf("eligible forest route declined at %d symbol=%d reason=%s", offset, symbol, reason)
-				}
-				assertCollapsedChildRouteTree(t, "forest", tree, lang, test.want, test.allowChecks)
-				if !tree.ParseRuntime().ForestFastPath {
-					t.Fatal("forest parse did not report forest route")
-				}
-				tree.Release()
-			}
-
 			// A true adapted clone retains the exact built-in profile receipt and
 			// parent/raw-child metadata identities, including after an incremental edit.
 			adapted := *test.lang()

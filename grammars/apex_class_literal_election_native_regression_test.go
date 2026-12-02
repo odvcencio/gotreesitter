@@ -169,49 +169,6 @@ func TestApexClassLiteralElectionRoutesMatch(t *testing.T) {
 	}
 }
 
-// TestApexClassLiteralForestStillNeedsResultCompatibility documents and
-// guards the one route this fix does not cover. ParseForestExperimental is
-// a separate engine (glr_forest.go) with its own dispatch loop and
-// accept-time tie-break; it is not apex's automatic-dispatch route (apex is
-// not in builtinForestDefaults), so no ordinary Parse call reaches it, but
-// an explicit ParseForestExperimental call still needs
-// normalizeApexClassLiteralAccess to reach the C-native field_access shape.
-// If this test starts failing (the forest route stops rewriting), the
-// forest engine has been fixed natively too: update this test and dispatch.apex
-// can retire for good.
-func TestApexClassLiteralForestStillNeedsResultCompatibility(t *testing.T) {
-	t.Setenv("GTS_DISPATCHER_CENSUS", "1")
-	language := ApexLanguage()
-	source := append(append([]byte(nil), apexClassLiteralAliasFixture...), '\n')
-
-	forestParser := gotreesitter.NewParser(language)
-	forest, ok := forestParser.ParseForestExperimental(source)
-	if !ok {
-		t.Fatal("forest route declined")
-	}
-	t.Cleanup(forest.Release)
-	if !forest.ParseRuntime().ForestFastPath {
-		t.Fatal("forest parse did not report the forest route")
-	}
-	assertApexClassLiteralIsFieldAccess(t, "forest", forest.RootNode(), language)
-
-	runtime := forest.ParseRuntime()
-	rewrote := false
-	if runtime.NormalizationPasses != nil {
-		for _, pass := range *runtime.NormalizationPasses {
-			if pass.Name == "dispatch.apex.class-literal-alias" && pass.NodesRewritten > 0 {
-				rewrote = true
-			}
-		}
-	}
-	if !rewrote {
-		t.Fatal("forest route no longer needs normalizeApexClassLiteralAccess: " +
-			"the forest engine now elects field_access natively too -- " +
-			"dispatch.apex can retire (delete parser_result_apex.go and its " +
-			"dispatcher case) instead of staying live for this route alone")
-	}
-}
-
 // TestApexPlainFieldAccessUnaffected is a negative control: a bare
 // (non-".class") field access was never ambiguous and must keep resolving
 // to field_access without exercising the election this fix touches.

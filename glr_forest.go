@@ -11,7 +11,6 @@ import (
 	"unsafe"
 
 	"github.com/odvcencio/gotreesitter/internal/incr"
-	"github.com/odvcencio/gotreesitter/internal/sched"
 )
 
 // GSS-FOREST REWRITE (perf/glr-gss-forest) — the only safe cut at the #1
@@ -364,50 +363,13 @@ func forestProgressExtra(frontier, work, nextFrontier []*gssForestNode, curIndex
 	return extra
 }
 
-// ParseForestExperimental parses source with the experimental GSS-forest GLR
-// path and returns a releasable forest-produced tree. It returns nil,false when
-// the forest declines for any reason; unlike Parse, this diagnostic entry point
-// never hides a decline by running the production parser. Exported so
-// out-of-tree benchmarks and validation in packages that attach external
-// scanners (e.g. grammars) can drive it; not part of the stable API.
-//
-//go:noinline
-func (p *Parser) ParseForestExperimental(source []byte) (*Tree, bool) {
-	result, _ := sched.Parse(p.schedCall(sched.ForestRoute, nil), func(sched.Request) (forestParseResult, error) {
-		p.resetRecoveryRuntimeTelemetryDetailed()
-		tree, ok := p.parseForestExperimental(source, false)
-		return forestParseResult{tree: tree, ok: ok}, nil
-	})
-	return result.tree, result.ok
-}
-
-// forestParseResult carries the result of ParseForestExperimental through
-// sched.Parse.
-type forestParseResult struct {
-	tree *Tree
-	ok   bool
-}
-
 func (p *Parser) parseForestExperimental(source []byte, cleanOnly bool) (*Tree, bool) {
-	// Every other public parse entry point (parser_api.go: Parse,
-	// ParseWithTokenSource, ParseIncremental...) establishes the
-	// timeout/cancellation deadline via enterParseBudget before doing any
-	// work. This is a standalone entry point (out-of-tree benchmarks/
-	// validation call it directly, not just via the internal tryForestFastPath
-	// dispatch which already runs inside a caller's budget), so without this
-	// call SetTimeoutMicros/cancellation would never even compute a deadline
-	// for a bare ParseForestExperimental call. Safe to nest: enterParseBudget
-	// only (re)computes the deadline at depth 0, so calling this from within
-	// an already-budgeted Parse() (were that ever wired up) would not reset it.
 	endBudget := p.enterParseBudget()
 	defer endBudget()
 	p.resetNormalizationStats()
 	if p.language != nil && len(p.language.NativeUnaryWrapperFlattening) != 0 {
 		p.recordForestDecline(forestDeclineUnaryWrapperProfile, Token{}, nil)
 		return nil, false
-	}
-	if tree, handled := p.serveCoreForestTransport(source, false); handled {
-		return tree, tree != nil
 	}
 	arena := acquireNodeArena(arenaClassFull)
 	arena.ownership.BeginFresh()
@@ -736,9 +698,6 @@ func (p *Parser) tryForestFastPath(source []byte) *Tree {
 			progress.emit(time.Now(), "forest_try_decline", 0, 0, Token{}, false, nil, 0, 0, 0, false, 0, 0, fmt.Sprintf("reason=included_ranges count=%d", len(p.included)))
 		}
 		return nil
-	}
-	if tree, handled := p.serveCoreForestTransport(source, true); handled {
-		return tree
 	}
 	if p.forestDeclineMemoHit(source) {
 		return nil

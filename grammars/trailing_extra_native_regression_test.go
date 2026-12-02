@@ -38,15 +38,6 @@ func TestCleanTrailingExtraOwnershipDoesNotNeedResultCompatibility(t *testing.T)
 				t.Fatalf("compact tree = %s, want production %s", got, want)
 			}
 
-			forestParser := gotreesitter.NewParser(test.lang)
-			forest, ok := forestParser.ParseForestExperimental(source)
-			if !ok || forest == nil {
-				offset, symbol, reason, _ := forestParser.ForestDeclineInfo()
-				t.Fatalf("forest route declined at %d symbol=%d reason=%s", offset, symbol, reason)
-			}
-			defer forest.Release()
-			assertCleanTrailingExtraTree(t, "forest", forest, test.lang, source)
-
 			oldTree, err := productionParser.Parse(source)
 			if err != nil {
 				t.Fatal(err)

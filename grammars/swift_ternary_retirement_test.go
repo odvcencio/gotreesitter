@@ -95,32 +95,6 @@ func TestSwiftTernaryRetirementRoutes(t *testing.T) {
 			}
 			requireSwiftTernaryRetiredCensus(t, "compact", compact, fallback)
 
-			forestParser := gotreesitter.NewParser(language)
-			forest, ok := forestParser.ParseForestExperimental(source)
-			if !ok || forest == nil {
-				offset, symbol, reason, _ := forestParser.ForestDeclineInfo()
-				// symbol was 194 (_implicit_semi) before the tree-sitter-swift
-				// 00bbb0a2550f grammar bump; the bump's extra internal
-				// grammar symbols push every external token's concrete ID up
-				// by 4, so _implicit_semi is 198 now. Same token, same
-				// offset, same decline reason: verified against the locked C
-				// oracle in Docker (cgo_harness, TestSwiftTernaryRetirementMatchesLockedC/
-				// compat-as-if-condition passes), so the underlying tree this
-				// witness produces is unchanged and still C-exact.
-				if test.Name != "compat-as-if-condition" || offset != 22 || symbol != 198 || reason != "dead_end" {
-					t.Fatalf("forest declined at %d symbol=%d reason=%s", offset, symbol, reason)
-				}
-			} else {
-				t.Cleanup(forest.Release)
-				if !forest.ParseRuntime().ForestFastPath {
-					t.Fatal("forest parse did not report the forest route")
-				}
-				if got := requireSwiftTernaryRetirementTree(t, "forest", forest, language, source); got != wantDigest {
-					t.Fatalf("forest digest = %s, want raw %s", got, wantDigest)
-				}
-				requireSwiftTernaryRetiredCensus(t, "forest", forest, true)
-			}
-
 			baseSource, edit := swiftTernaryIncrementalBase(source)
 			incrementalParser := gotreesitter.NewParser(language)
 			incrementalParser.SetAdmissionCandidateRoute(false)

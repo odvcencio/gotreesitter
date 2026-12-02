@@ -140,24 +140,6 @@ func TestExpectedRootFallbackClassRoutesStayExactOrFailClosed(t *testing.T) {
 				t.Fatalf("compact digest = %s, want production %s", got, want)
 			}
 
-			forestParser := gotreesitter.NewParser(language)
-			forest, ok := forestParser.ParseForestExperimental(source)
-			if !ok || forest == nil {
-				if forest != nil {
-					forest.Release()
-					t.Fatal("forest returned a tree with a decline")
-				}
-				_, _, reason, _ := forestParser.ForestDeclineInfo()
-				if reason == "" {
-					t.Fatal("forest declined without a reason")
-				}
-			} else {
-				t.Cleanup(forest.Release)
-				if got := collapsedTokenTreeDigest(t, forest, language); got != want {
-					t.Fatalf("forest digest = %s, want production %s", got, want)
-				}
-			}
-
 			oldParser := gotreesitter.NewParser(language)
 			oldParser.SetAdmissionCandidateRoute(false)
 			oldTree, err := oldParser.Parse(baseSource)

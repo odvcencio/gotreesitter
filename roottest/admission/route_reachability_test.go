@@ -63,14 +63,11 @@ var routeEntryPoints = []string{
 	"parser_parse_utf16",
 	"parser_parse_token_source",
 	"parser_parse_token_source_factory",
-	"parser_parse_forest_experimental",
 	"parser_parse_timeout_set",
 	"parser_parse_cancellation_flag_set",
 	"parser_parse_memory_budget_set",
 	"parser_parse_work_limits_set",
 	"parser_parse_logger_set",
-	"parser_parse_glr_trace_set",
-	"parser_parse_ambiguity_profile_set",
 	"parser_parse_progress_callback_set",
 	"parser_parse_cancelled_before_start",
 	"parser_incremental_clean_edit",
@@ -120,22 +117,18 @@ var routeWaivers = map[string]string{
 }
 
 // routeMeasured maps each measured public method to the entry point that
-// measures it. ParseForestExperimental and the highlighter calls are measured
-// through their own cells.
+// measures it. The highlighter calls are measured through their own cells.
 var routeMeasured = map[string]string{
 	"Parser.Parse":                           "parser_parse",
 	"Parser.ParseStrict":                     "parser_parse_strict",
 	"Parser.ParseUTF16":                      "parser_parse_utf16",
 	"Parser.ParseWithTokenSource":            "parser_parse_token_source",
 	"Parser.ParseWithTokenSourceFactory":     "parser_parse_token_source_factory",
-	"Parser.ParseForestExperimental":         "parser_parse_forest_experimental",
 	"Parser.SetTimeoutMicros":                "parser_parse_timeout_set",
 	"Parser.SetCancellationFlag":             "parser_parse_cancellation_flag_set",
 	"Parser.SetMemoryBudgetBytes":            "parser_parse_memory_budget_set",
 	"Parser.SetParseWorkLimits":              "parser_parse_work_limits_set",
 	"Parser.SetLogger":                       "parser_parse_logger_set",
-	"Parser.SetGLRTrace":                     "parser_parse_glr_trace_set",
-	"Parser.SetAmbiguityProfile":             "parser_parse_ambiguity_profile_set",
 	"Parser.SetProgressCallback":             "parser_parse_progress_callback_set",
 	"Parser.ParseIncremental":                "parser_incremental_clean_edit",
 	"Parser.ParseWith":                       "parser_incremental_with_old_tree_option",
@@ -152,7 +145,6 @@ var routeMeasured = map[string]string{
 type routeReading struct {
 	fresh, incr int64
 	routed      uint64 // the compact route's served count
-	forestAcc   uint64
 	declines    map[string]int64
 	fallbacks   map[string]int64
 }
@@ -160,8 +152,7 @@ type routeReading struct {
 func readRoute() routeReading {
 	declines, fresh, incr := bind.RouteCounters()
 	routed, _ := gts.AdmissionCandidateCounters()
-	acc, _, _ := bind.ForestCounters()
-	r := routeReading{fresh: fresh, incr: incr, routed: routed, forestAcc: acc,
+	r := routeReading{fresh: fresh, incr: incr, routed: routed,
 		declines: map[string]int64{}, fallbacks: map[string]int64{}}
 	for k, v := range declines {
 		r.declines[k] = v
@@ -175,7 +166,6 @@ func readRoute() routeReading {
 type routeDelta struct {
 	fresh, incr int64
 	routed      int64
-	forestAcc   int64
 	declines    []string
 	fallbacks   []string
 }
@@ -183,7 +173,7 @@ type routeDelta struct {
 func (after routeReading) since(before routeReading) routeDelta {
 	d := routeDelta{
 		fresh: after.fresh - before.fresh, incr: after.incr - before.incr,
-		routed: int64(after.routed) - int64(before.routed), forestAcc: int64(after.forestAcc) - int64(before.forestAcc),
+		routed: int64(after.routed) - int64(before.routed),
 	}
 	for k, v := range after.declines {
 		if v > before.declines[k] {
@@ -206,10 +196,10 @@ func (after routeReading) since(before routeReading) routeDelta {
 // and the counters disagree: then one of the two readings is wrong and the table
 // would be a guess.
 func classifyRoute(d routeDelta, haveTree, treeCore bool) (string, error) {
-	coreCounted := d.fresh+d.incr+d.forestAcc > 0
+	coreCounted := d.fresh+d.incr > 0
 	if haveTree && treeCore != coreCounted {
-		return "", fmt.Errorf("tree has core link %v but the core counters say served=%v (fresh %+d, incr %+d, forest accepted %+d, declines %v)",
-			treeCore, coreCounted, d.fresh, d.incr, d.forestAcc, d.declines)
+		return "", fmt.Errorf("tree has core link %v but the core counters say served=%v (fresh %+d, incr %+d, declines %v)",
+			treeCore, coreCounted, d.fresh, d.incr, d.declines)
 	}
 	if coreCounted {
 		var kinds []string
@@ -218,9 +208,6 @@ func classifyRoute(d routeDelta, haveTree, treeCore bool) (string, error) {
 		}
 		if d.incr > 0 {
 			kinds = append(kinds, "incr")
-		}
-		if d.forestAcc > 0 {
-			kinds = append(kinds, "forest")
 		}
 		out := "core:" + strings.Join(kinds, "+")
 		if len(d.fallbacks) > 0 {
@@ -697,16 +684,6 @@ func routeCells(t *testing.T, g routeGrammar, s routeSession) map[string]string 
 		tree, _ := gts.NewParser(g.lang).ParseWithTokenSourceFactory(base, routeFactory(g))
 		return tree, true
 	})
-	set("parser_parse_forest_experimental", func() (*gts.Tree, bool) {
-		tree, ok := gts.NewParser(g.lang).ParseForestExperimental(base)
-		if !ok {
-			if tree != nil {
-				tree.Release()
-			}
-			return nil, false
-		}
-		return tree, true
-	})
 
 	// Parser configuration. The limits are set far above what the sample needs, so
 	// they measure which engine a configured parser reaches, not a stop.
@@ -722,12 +699,9 @@ func routeCells(t *testing.T, g routeGrammar, s routeSession) map[string]string 
 	configured("parser_parse_cancellation_flag_set", func(p *gts.Parser) { var flag uint32; p.SetCancellationFlag(&flag) })
 	configured("parser_parse_memory_budget_set", func(p *gts.Parser) { p.SetMemoryBudgetBytes(1 << 30) })
 	configured("parser_parse_work_limits_set", func(p *gts.Parser) {
-		p.SetParseWorkLimits(gts.ParseWorkLimits{IterationLimit: 1 << 30, StackDepthLimit: 1 << 30, NodeLimit: 1 << 30})
+		p.SetParseWorkLimits(gts.ParseWorkLimits{IterationLimit: 1 << 30, NodeLimit: 1 << 30})
 	})
 	configured("parser_parse_logger_set", func(p *gts.Parser) { p.SetLogger(func(gts.ParserLogType, string) {}) })
-	//lint:ignore SA1019 reachability matrix pins routing for deprecated SetGLRTrace until v1 removal
-	configured("parser_parse_glr_trace_set", func(p *gts.Parser) { p.SetGLRTrace(true) })
-	configured("parser_parse_ambiguity_profile_set", func(p *gts.Parser) { p.SetAmbiguityProfile(&gts.AmbiguityProfile{}) })
 	configured("parser_parse_progress_callback_set", func(p *gts.Parser) { p.SetProgressCallback(func(gts.ParseState) bool { return false }) })
 	configured("parser_parse_cancelled_before_start", func(p *gts.Parser) { flag := uint32(1); p.SetCancellationFlag(&flag) })
 
@@ -976,7 +950,7 @@ func TestRouteReachabilityTable(t *testing.T) {
 		}
 	}
 	got := "# Route reachability of every certified grammar, read from route counters.\n" +
-		"# Cells: engine:detail. core:fresh|incr|forest, a '<reason' suffix names the reparse fallback;\n" +
+		"# Cells: engine:detail. core:fresh|incr, a '<reason' suffix names the reparse fallback;\n" +
 		"# legacy:<decline reasons>, '-' when no decline counter moved (the core was not asked).\n" +
 		"# Grammars without a registered token source use an end-of-input stub: the route is chosen before a token is read.\n" +
 		routeSummary(rows) + rows
@@ -1039,7 +1013,7 @@ func TestRouteEntryPointCoverage(t *testing.T) {
 			}
 		}
 	}
-	check("Parser", reflect.TypeOf(&gts.Parser{}), "Parse", "SetIncludedRanges", "SetTimeoutMicros", "SetCancellationFlag", "SetMemoryBudgetBytes", "SetParseWorkLimits", "SetLogger", "SetGLRTrace", "SetAmbiguityProfile", "SetProgressCallback")
+	check("Parser", reflect.TypeOf(&gts.Parser{}), "Parse", "SetIncludedRanges", "SetTimeoutMicros", "SetCancellationFlag", "SetMemoryBudgetBytes", "SetParseWorkLimits", "SetLogger", "SetProgressCallback")
 	check("LangEntry", reflect.TypeOf(&grammars.LangEntry{}), "Parse")
 	check("Highlighter", reflect.TypeOf(&gts.Highlighter{}), "Highlight")
 	for key := range routeMeasured {

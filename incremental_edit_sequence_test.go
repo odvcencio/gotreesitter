@@ -819,7 +819,7 @@ func TestRetryStopReasonThroughParserPool(t *testing.T) {
 	)
 	rec := &retryStopRecorder{endAfter: "clean_wide", end: gts.ExpireParseDeadlineForTests}
 	gts.SetPoolParserInitForTests(pool, func(p *gts.Parser) {
-		p.SetCompactCertificationTelemetry(true)
+		gts.SuppressCcoreRouteForTests(p)
 		gts.SetRetryPassObserverForTests(p, rec.observe)
 	})
 	parse := func() retryStopObservation {

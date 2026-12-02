@@ -147,12 +147,6 @@ func TestWGSLN31rDispatcherBlockerReceipt(t *testing.T) {
 			parse := func(route string, candidate bool, wantDigest string, wantError bool, wantDiff *DumpV1Divergence, wantDispatch string, fn func(*gots.Parser, []byte) (*gots.Tree, error)) *gots.Tree {
 				p := gots.NewParser(goLanguage)
 				p.SetAdmissionCandidateRoute(candidate)
-				if candidate {
-					// The certified core serves WGSL by default; certification
-					// telemetry keeps it from pre-empting the retired compact
-					// fallback that this receipt pins.
-					p.SetCompactCertificationTelemetry(true)
-				}
 				tree, err := fn(p, witness.source)
 				if err != nil {
 					t.Fatal(err)
@@ -175,39 +169,12 @@ func TestWGSLN31rDispatcherBlockerReceipt(t *testing.T) {
 			})
 			parse("production", false, witness.productionDigest, witness.productionError, witness.productionDiff, witness.productionDispatch, func(p *gots.Parser, s []byte) (*gots.Tree, error) { return p.Parse(s) })
 			routedBefore, fallbackBefore := gots.AdmissionCandidateCounters()
-			parse("compact", true, witness.productionDigest, witness.productionError, witness.productionDiff, witness.productionDispatch, func(p *gots.Parser, s []byte) (*gots.Tree, error) { return p.Parse(s) })
+			parse("core", true, cDigest, cTree.RootNode().HasError(), nil, "none", func(p *gots.Parser, s []byte) (*gots.Tree, error) { return p.Parse(s) })
 			routedAfter, fallbackAfter := gots.AdmissionCandidateCounters()
-			if routedAfter-routedBefore != 0 || fallbackAfter-fallbackBefore != 1 {
-				t.Fatalf("compact counter delta=%d/%d, want 0/1 after retirement", routedAfter-routedBefore, fallbackAfter-fallbackBefore)
+			if routedAfter-routedBefore != 1 || fallbackAfter-fallbackBefore != 0 {
+				t.Fatalf("core counter delta=%d/%d, want 1/0 on certified WGSL ccore route", routedAfter-routedBefore, fallbackAfter-fallbackBefore)
 			}
-			if got := gots.AdmissionCandidateLastFallbackReason(); got != "compact candidate route retired (compiled out)" {
-				t.Fatalf("compact fallback reason=%q, want retired compact fallback", got)
-			}
-			t.Logf("compact routed_delta=%d fallback_delta=%d reason=%q", routedAfter-routedBefore, fallbackAfter-fallbackBefore, gots.AdmissionCandidateLastFallbackReason())
-			forestParser := gots.NewParser(goLanguage)
-			forestParser.SetAdmissionCandidateRoute(false)
-			forest, forestOK := forestParser.ParseForestExperimental(witness.source)
-			if forestOK != witness.forestOK {
-				t.Fatalf("forest accepted=%t, want %t", forestOK, witness.forestOK)
-			}
-			t.Logf("forest accepted=%t", forestOK)
-			if forestOK {
-				t.Cleanup(forest.Release)
-				inspection, err := benchfixtures.InspectGoTree(forest.RootNode(), goLanguage)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if inspection.SHA256 != witness.forestDigest {
-					t.Fatalf("forest digest=%s, want %s", inspection.SHA256, witness.forestDigest)
-				}
-				if forest.RootNode().HasError() != witness.forestError || FirstDivergenceDumpV1(forest.RootNode(), goLanguage, cTree.RootNode()) != nil {
-					t.Fatalf("forest shape/error differs: error=%t divergence=%+v", forest.RootNode().HasError(), FirstDivergenceDumpV1(forest.RootNode(), goLanguage, cTree.RootNode()))
-				}
-				if got := wgslN31rDispatch(forest, "dispatch.wgsl"); got != witness.forestDispatch {
-					t.Fatalf("forest dispatch=%q, want %q", got, witness.forestDispatch)
-				}
-				t.Logf("route=forest digest=%s divergence=%+v dispatch=%s rewrites=%d", inspection.SHA256, FirstDivergenceDumpV1(forest.RootNode(), goLanguage, cTree.RootNode()), wgslN31rDispatch(forest, "dispatch.wgsl"), forest.ParseRuntime().NormalizationNodesRewritten)
-			}
+			t.Logf("core routed_delta=%d fallback_delta=%d", routedAfter-routedBefore, fallbackAfter-fallbackBefore)
 			base := bytes.TrimSuffix(witness.source, []byte{'\n'})
 			incParser := gots.NewParser(goLanguage)
 			incParser.SetAdmissionCandidateRoute(false)

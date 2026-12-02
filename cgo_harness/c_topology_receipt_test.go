@@ -171,7 +171,6 @@ func TestCTopologyReceiptErlangOneBytePhysicalMerge(t *testing.T) {
 	routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
 	goParser := gotreesitter.NewParser(goLanguage)
 	goParser.SetAdmissionCandidateRoute(true)
-	goParser.SetCompactCertificationTelemetry(true)
 	goTree, err := goParser.Parse(source)
 	if err != nil {
 		t.Fatalf("one-byte routed Go parse: %v", err)
@@ -187,9 +186,9 @@ func TestCTopologyReceiptErlangOneBytePhysicalMerge(t *testing.T) {
 		t.Fatalf("one-byte routed Go flags diverge from C: %v", diff)
 	}
 	routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
-	if routedAfter != routedBefore || fallbackAfter != fallbackBefore+1 {
+	if routedAfter != routedBefore+1 || fallbackAfter != fallbackBefore {
 		t.Fatalf(
-			"one-byte route delta=%d/%d, want 0/1 before recovery-through-ambiguity graduation",
+			"one-byte route delta=%d/%d, want 1/0 on certified Erlang ccore route",
 			routedAfter-routedBefore, fallbackAfter-fallbackBefore,
 		)
 	}

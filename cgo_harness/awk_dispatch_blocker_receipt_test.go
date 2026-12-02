@@ -127,21 +127,6 @@ func TestAWKDispatchBlockerRoutes(t *testing.T) {
 				}
 			}
 
-			forestParser := gotreesitter.NewParser(language)
-			forest, forestOK := forestParser.ParseForestExperimental(witness.source)
-			if witness.name == "clean" {
-				if !forestOK || forest == nil {
-					t.Fatal("clean forest route declined")
-				}
-				defer forest.Release()
-				awkCheckRoute(t, "forest", forest, language, cTree, cDigest, witness.goDigest)
-			} else if forestOK || forest != nil {
-				if forest != nil {
-					forest.Release()
-				}
-				t.Fatal("recovery forest route accepted")
-			}
-
 			if witness.name == "clean" {
 				awkCheckCleanIncremental(t, language, witness.source, cLanguage)
 			}

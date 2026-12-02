@@ -417,10 +417,23 @@ func (audit *forestProductionAudit) parseRouted(src []byte) (*gts.Tree, int64, e
 
 func (audit *forestProductionAudit) parseForest(src []byte) (*gts.Tree, bool, error) {
 	audit.forestRuns++
+	langCopy := *audit.lang
+	langCopy.WantsForest = true
+	p := gts.NewParser(&langCopy)
+	p.SetAdmissionCandidateRoute(false)
 	start := time.Now()
-	tree, ok := gts.NewParser(audit.lang).ParseForestExperimental(src)
+	tree, err := p.Parse(src)
 	audit.forestNanos += time.Since(start).Nanoseconds()
-	return tree, ok, nil
+	if err != nil {
+		return nil, false, err
+	}
+	if tree == nil || !tree.ParseRuntime().ForestFastPath {
+		if tree != nil {
+			tree.Release()
+		}
+		return nil, false, nil
+	}
+	return tree, true, nil
 }
 
 func (audit *forestProductionAudit) forestDeclined(filePath string, src []byte, ok bool, root, productionRoot *gts.Node, outcome ForestAuditOutcome, fileResult *ForestAuditFileResult) bool {

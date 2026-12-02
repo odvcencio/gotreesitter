@@ -1218,12 +1218,6 @@ type ParseWorkLimits struct {
 	// IterationLimit bounds the number of parser iterations (core operations
 	// on certified grammars).
 	IterationLimit int
-	// StackDepthLimit bounds the primary stack depth on the legacy parser.
-	//
-	// Deprecated: StackDepthLimit has no effect on certified grammars served by
-	// the core and will be removed in v1; use SetMemoryBudgetBytes,
-	// IterationLimit, or NodeLimit instead.
-	StackDepthLimit int
 	// NodeLimit bounds nodes allocated during a parse (subtree records on
 	// certified grammars).
 	NodeLimit int
@@ -1233,9 +1227,6 @@ func normalizeParseWorkLimits(limits ParseWorkLimits) ParseWorkLimits {
 	if limits.IterationLimit < 0 {
 		limits.IterationLimit = 0
 	}
-	if limits.StackDepthLimit < 0 {
-		limits.StackDepthLimit = 0
-	}
 	if limits.NodeLimit < 0 {
 		limits.NodeLimit = 0
 	}
@@ -1243,7 +1234,7 @@ func normalizeParseWorkLimits(limits ParseWorkLimits) ParseWorkLimits {
 }
 
 func (limits ParseWorkLimits) configured() bool {
-	return limits.IterationLimit > 0 || limits.StackDepthLimit > 0 || limits.NodeLimit > 0
+	return limits.IterationLimit > 0 || limits.NodeLimit > 0
 }
 
 // WithOldTree enables incremental parsing against an edited prior tree.
@@ -1283,38 +1274,6 @@ func (p *Parser) Language() *Language {
 		return nil
 	}
 	return p.language
-}
-
-// SetGLRTrace enables verbose GLR stack tracing to stdout on the legacy parser
-// (debug only).
-//
-// Deprecated: Use SetLogger instead. On certified grammars served by the core,
-// SetGLRTrace has no effect and will be removed in v1.
-func (p *Parser) SetGLRTrace(enabled bool) {
-	if p == nil {
-		return
-	}
-	p.glrTrace = enabled
-}
-
-// SetAmbiguityProfile installs an optional diagnostic ambiguity profile.
-// The profile receives parser state/lookahead/action counters for GLR-heavy
-// benchmark runs (fed through a read-only hook on certified grammars served by
-// the core). Pass nil to disable profiling.
-func (p *Parser) SetAmbiguityProfile(profile *AmbiguityProfile) {
-	if p == nil {
-		return
-	}
-	p.ambiguityProfile = profile
-}
-
-// SetCompactCertificationTelemetry records compact frontier and derivation
-// peaks in ParseRuntime. Enable it only for certification runs.
-func (p *Parser) SetCompactCertificationTelemetry(enabled bool) {
-	if p == nil {
-		return
-	}
-	p.compactCertificationTelemetry = enabled
 }
 
 // SetLogger installs a parser debug logger. Pass nil to disable logging.
@@ -2351,13 +2310,6 @@ func (p *Parser) parseIncrementalChangedSourceRun(source []byte, oldTree *Tree) 
 	}
 	operationBudget := p.beginParseOperationBudget()
 	defer p.endParseOperationBudget(operationBudget)
-	tree, reason, recoveryDeclined := p.attemptCompactIncrementalParse(source, oldTree, nil)
-	if tree != nil {
-		return tree, nil
-	}
-	if tree = p.attemptCompactIncrementalRecoveryFullParse(source, oldTree, reason, recoveryDeclined, nil); tree != nil {
-		return tree, nil
-	}
 	tree, err := p.parseIncrementalChanged(source, oldTree)
 	// Scanner checkpoints prove token state, not recovery ownership. When the
 	// scanner has not certified error-tree reuse, a newly recovered result must
@@ -2367,9 +2319,6 @@ func (p *Parser) parseIncrementalChangedSourceRun(source []byte, oldTree *Tree) 
 		p.admissionCandidateFullParseEligible(nil, true) && tree.RootNode().HasError() {
 		tree.Release()
 		tree, err = p.parse(source)
-	}
-	if tree != nil && tree != oldTree {
-		tree.ensureParseRuntime().CompactIncrementalFallbackReason = reason
 	}
 	return tree, err
 }
@@ -2745,17 +2694,6 @@ func (p *Parser) parseIncrementalProfiledChangedSourceRun(source []byte, oldTree
 	}
 	operationBudget := p.beginParseOperationBudget()
 	defer p.endParseOperationBudget(operationBudget)
-	var compactTiming incrementalParseTiming
-	tree, reason, recoveryDeclined := p.attemptCompactIncrementalParse(source, oldTree, &compactTiming)
-	if tree != nil {
-		return tree, compactTiming.toProfile(), nil
-	}
-	fallbackStarted := time.Now()
-	if tree = p.attemptCompactIncrementalRecoveryFullParse(source, oldTree, reason, recoveryDeclined, &compactTiming); tree != nil {
-		fallbackTiming := freshParseFallbackTiming(fallbackStarted, tree, "compact_incremental_full_recovery")
-		fallbackTiming.addAttempt(&compactTiming)
-		return tree, fallbackTiming.toProfile(), nil
-	}
 	tree, timing, err := p.parseIncrementalChangedProfiled(source, oldTree)
 	// Match the unprofiled entry point's fresh recovery route and charge both
 	// the discarded incremental attempt and the fresh result.
@@ -2766,10 +2704,6 @@ func (p *Parser) parseIncrementalProfiledChangedSourceRun(source []byte, oldTree
 		started := time.Now()
 		tree, err = p.parse(source)
 		timing.recordFreshFallback(tree, time.Since(started).Nanoseconds(), "external_scanner_error_tree_unsupported")
-	}
-	timing.addAttempt(&compactTiming)
-	if tree != nil && tree != oldTree {
-		tree.ensureParseRuntime().CompactIncrementalFallbackReason = reason
 	}
 	return tree, timing.toProfile(), err
 }

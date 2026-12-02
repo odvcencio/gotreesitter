@@ -122,20 +122,6 @@ func TestJavaScriptDynamicImportRetirementRoutes(t *testing.T) {
 				t.Fatalf("compact digest = %s, want %s", got, test.deepDigest)
 			}
 
-			forestParser := gotreesitter.NewParser(language)
-			forest, ok := forestParser.ParseForestExperimental(test.source)
-			if !ok || forest == nil {
-				offset, symbol, reason, _ := forestParser.ForestDeclineInfo()
-				t.Fatalf("forest declined at %d symbol=%d reason=%s", offset, symbol, reason)
-			}
-			t.Cleanup(forest.Release)
-			if !forest.ParseRuntime().ForestFastPath {
-				t.Fatal("strict forest parse did not report the forest route")
-			}
-			if got := requireJavaScriptDynamicImportRetirementTree(t, "strict-forest", forest, language); got != test.deepDigest {
-				t.Fatalf("strict forest digest = %s, want %s", got, test.deepDigest)
-			}
-
 			incrementalParser := gotreesitter.NewParser(language)
 			incrementalParser.SetAdmissionCandidateRoute(false)
 			oldTree, err := incrementalParser.Parse(test.baseSource)

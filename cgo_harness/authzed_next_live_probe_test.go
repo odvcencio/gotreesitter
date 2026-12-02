@@ -282,23 +282,6 @@ func TestAuthzedNextLiveArmProbe(t *testing.T) {
 			authzedNextCheckNoPass(t, "compact", compact)
 			t.Logf("route=compact mode=%s %s", compactMode, authzedNextReceipt(compact, language, cTree, cDigest))
 
-			forestParser := gotreesitter.NewParser(language)
-			forest, forestOK := forestParser.ParseForestExperimental(source)
-			if forestOK && forest != nil {
-				if !witness.wantForest {
-					t.Fatal("forest route accepted, want decline")
-				}
-				t.Cleanup(forest.Release)
-				authzedNextCheckReceipt(t, "forest", forest, language, cTree, cDigest, witness.wantGoDigest, witness.wantRouteDiff)
-				authzedNextCheckOptionalPass(t, "forest", forest, 0)
-				t.Logf("route=forest mode=accepted %s", authzedNextReceipt(forest, language, cTree, cDigest))
-			} else {
-				if witness.wantForest {
-					t.Fatal("forest route declined, want acceptance")
-				}
-				t.Log("route=forest mode=declined")
-			}
-
 			incrementalParser := gotreesitter.NewParser(language)
 			incrementalParser.SetAdmissionCandidateRoute(false)
 			base := append(append([]byte(nil), source...), ' ')

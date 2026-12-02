@@ -250,51 +250,18 @@ func TestDartNextLiveArmProbe(t *testing.T) {
 			routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
 			compactParser := gotreesitter.NewParser(language)
 			compactParser.SetAdmissionCandidateRoute(true)
-			// The certified core serves Dart by default and gives pinned C's tree. This
-			// probe records the older compact route's own fallback accounting and
-			// digests, so the request stays off the core; the core's equality with
-			// pinned C is covered by the graduation gate.
-			compactParser.SetCompactCertificationTelemetry(true)
 			compact, err := compactParser.Parse(witness.source)
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(compact.Release)
 			routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
-			if routedAfter != routedBefore || fallbackAfter != fallbackBefore+1 {
-				t.Fatalf("compact fallback transition=%d/%d->%d/%d, want routed unchanged and fallback +1 after retirement", routedBefore, fallbackBefore, routedAfter, fallbackAfter)
+			if routedAfter != routedBefore+1 || fallbackAfter != fallbackBefore {
+				t.Fatalf("core route transition=%d/%d->%d/%d, want routed +1 and fallback unchanged", routedBefore, fallbackBefore, routedAfter, fallbackAfter)
 			}
-			assertDartNextRoute(t, "compact", compact, language, cTree, cDigest, witness.productionDigest, witness.productionRewrites, witness.productionDivergencePath, witness.productionDivergenceCat, true)
-			compactMode := fmt.Sprintf("counters=%d/%d->%d/%d", routedBefore, fallbackBefore, routedAfter, fallbackAfter)
-			if routedAfter == routedBefore && fallbackAfter == fallbackBefore+1 {
-				compactMode += " fallback:" + gotreesitter.AdmissionCandidateLastFallbackReason()
-			} else if routedAfter == routedBefore+1 && fallbackAfter == fallbackBefore {
-				compactMode += " accepted"
-			}
-			t.Logf("route=compact mode=%s %s", compactMode, dartNextReceipt(compact, language, cTree, cDigest))
-
-			forestParser := gotreesitter.NewParser(language)
-			forest, forestOK := forestParser.ParseForestExperimental(witness.source)
-			if forestOK != witness.forestAccepted {
-				if forest != nil {
-					forest.Release()
-				}
-				t.Fatalf("forest accepted=%t, want %t", forestOK, witness.forestAccepted)
-			}
-			if forestOK {
-				if forest == nil {
-					t.Fatal("forest accepted=true returned nil tree")
-				}
-				t.Cleanup(forest.Release)
-				assertDartNextRoute(t, "forest", forest, language, cTree, cDigest, witness.forestDigest, witness.forestRewrites, "", "", true)
-				t.Logf("route=forest mode=accepted %s", dartNextReceipt(forest, language, cTree, cDigest))
-			} else {
-				if forest != nil {
-					forest.Release()
-					t.Fatal("forest accepted=false returned a non-nil tree")
-				}
-				t.Log("route=forest mode=declined")
-			}
+			assertDartNextRoute(t, "core", compact, language, cTree, cDigest, cDigest, 0, "", "", false)
+			compactMode := fmt.Sprintf("counters=%d/%d->%d/%d accepted", routedBefore, fallbackBefore, routedAfter, fallbackAfter)
+			t.Logf("route=core mode=%s %s", compactMode, dartNextReceipt(compact, language, cTree, cDigest))
 
 			incrementalParser := gotreesitter.NewParser(language)
 			incrementalParser.SetAdmissionCandidateRoute(false)

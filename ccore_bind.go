@@ -25,6 +25,7 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
 	"github.com/odvcencio/gotreesitter/internal/ccore/certified"
 	"github.com/odvcencio/gotreesitter/internal/coresource"
+	"github.com/odvcencio/gotreesitter/internal/diag"
 	"github.com/odvcencio/gotreesitter/internal/query"
 	"github.com/odvcencio/gotreesitter/internal/sched"
 )
@@ -618,7 +619,12 @@ func ccoreBindCheckTables(lang any) (checked, differ int, err error) {
 
 func init() {
 	ccoreViewsOn.Store(true)
-	bind.Register(bind.Adapter{Config: ccoreBindConfig, ConfigHash: ccoreBindConfigHash, CheckTables: ccoreBindCheckTables, RouteCounters: ccoreRouteCounters, ForestCounters: ccoreForestRouteCounters, CompactRecords: ccoreCompactRecords, IncrFallbacks: ccoreRouteIncrFallbacks, RouteNanos: ccoreRouteNanos, RouteLimits: ccoreRouteLimits, RootOnlyFields: ccoreBindRootOnlyFields, ViewsOn: ccoreSetViewsOn, ViewCounters: ccoreViewCounters})
+	bind.Register(bind.Adapter{Config: ccoreBindConfig, ConfigHash: ccoreBindConfigHash, CheckTables: ccoreBindCheckTables, RouteCounters: ccoreRouteCounters, CompactRecords: ccoreCompactRecords, IncrFallbacks: ccoreRouteIncrFallbacks, RouteNanos: ccoreRouteNanos, RouteLimits: ccoreRouteLimits, RootOnlyFields: ccoreBindRootOnlyFields, ViewsOn: ccoreSetViewsOn, ViewCounters: ccoreViewCounters})
+	diag.RegisterParserHook(func(parser any, profile *diag.AmbiguityProfile) {
+		if p, ok := parser.(*Parser); ok && p != nil {
+			p.ambiguityProfile = profile
+		}
+	})
 }
 
 type cfgW struct {
@@ -1163,13 +1169,11 @@ func nowNanos() int64 { return time.Now().UnixNano() }
 // ccoreAdmission is the answer of ccoreAdmitProvider: the language state, the blob hash
 // and the modes the blob is certified for.
 type ccoreAdmission struct {
-	shortcut        certified.ShortcutPolicy
-	automaticForest bool
-	forestElection  *ccore.ForestElection
-	st              *ccoreLanguageTables
-	sha             [32]byte
-	modes           uint8
-	binding         *ccoreBinding // the identity of the binding this request qualified with
+	shortcut certified.ShortcutPolicy
+	st       *ccoreLanguageTables
+	sha      [32]byte
+	modes    uint8
+	binding  *ccoreBinding // the identity of the binding this request qualified with
 	// providers are the scan providers the blob's certificates grant, by identity;
 	// provider is the one this request asks the core to use ("" for the core's own walk).
 	providers []string
@@ -1215,56 +1219,6 @@ func ccoreFieldsChecked(set []string, checked func(string) bool) bool {
 	return true
 }
 
-// ccoreAmbiguityObserver returns a read-only core observer that feeds prof, or
-// nil when prof is nil.
-func ccoreAmbiguityObserver(prof *AmbiguityProfile) *ccore.AmbiguityObserver {
-	if prof == nil {
-		return nil
-	}
-	return &ccore.AmbiguityObserver{
-		OnAction: func(state uint16, lookahead ccore.Symbol, actions []ccore.Action, versions int) {
-			var buf [8]ParseAction
-			var pa []ParseAction
-			if len(actions) <= len(buf) {
-				pa = buf[:len(actions)]
-			} else {
-				pa = make([]ParseAction, len(actions))
-			}
-			for i, a := range actions {
-				var typ ParseActionType
-				switch a.Type {
-				case ccore.ActionShift:
-					typ = ParseActionShift
-				case ccore.ActionReduce:
-					typ = ParseActionReduce
-				case ccore.ActionAccept:
-					typ = ParseActionAccept
-				case ccore.ActionRecover:
-					typ = ParseActionRecover
-				}
-				pa[i] = ParseAction{
-					Type:              typ,
-					State:             StateID(a.State),
-					Symbol:            Symbol(a.Symbol),
-					ChildCount:        a.ChildCount,
-					DynamicPrecedence: a.DynamicPrecedence,
-					ProductionID:      a.ProductionID,
-					Extra:             a.Extra,
-					Repetition:        a.Repetition,
-				}
-			}
-			prof.record(StateID(state), Symbol(lookahead), pa, versions)
-		},
-		OnCondense: func(before bool, states []uint16) {
-			if before {
-				prof.recordMergeStatesBefore(states)
-			} else {
-				prof.recordMergeStatesAfter(states)
-			}
-		},
-	}
-}
-
 // ccoreLogSink returns the core's log receiver for the parser's logger, or nil
 // when the parser has none. C types its log lines: those the lexer writes
 // (TSLogTypeLex, C/lexer.c:10-24 and :372) are lex lines, every other line a
@@ -1304,11 +1258,8 @@ func (p *Parser) ccoreAdmitQuietFor(forStream bool) (ccoreAdmission, int, bool) 
 	}
 	sha, hasSHA := lang.GrammarBlobSHA256()
 	a.sha = sha
-	switch {
-	case len(p.included) > 0 && len(p.ccoreIncludedRanges()) < len(p.included):
+	if len(p.included) > 0 && len(p.ccoreIncludedRanges()) < len(p.included) {
 		return a, ccoreDeclIncludedRanges, false
-	case p.compactCertificationTelemetry:
-		return a, ccoreDeclObserver, false
 	}
 	var cert certified.Cert
 	hasCert := false
@@ -2216,21 +2167,19 @@ func ccoreNextParseState(t *ccore.Tables, n *Node) StateID {
 // accessor inherits the previous child's field. The last two are recorded only
 // for the nodes where they differ from the stored ids, in extras.
 type ccoreArenaState struct {
-	forestOrdinaryCompatible bool
-	forestElection           bool
-	tables                   *ccore.Tables
-	binding                  *ccoreBinding // the identity of the binding the tree was parsed with (not the state, so a tree does not keep a parser pool alive)
-	extras                   map[*Node]*ccoreNodeExtra
-	ct                       *ccore.Tree
-	edits                    int
-	curLen                   int64
-	budget                   int64
-	broken                   bool
-	incremental              bool
-	viewOrigin               bool
-	fromStream               bool
-	reusedNodes              int
-	reusedBytes              uint64
+	tables      *ccore.Tables
+	binding     *ccoreBinding // the identity of the binding the tree was parsed with (not the state, so a tree does not keep a parser pool alive)
+	extras      map[*Node]*ccoreNodeExtra
+	ct          *ccore.Tree
+	edits       int
+	curLen      int64
+	budget      int64
+	broken      bool
+	incremental bool
+	viewOrigin  bool
+	fromStream  bool
+	reusedNodes int
+	reusedBytes uint64
 }
 
 // ccoreNodeExtra is the field answers of one parent that differ from its stored ids.
@@ -2255,7 +2204,7 @@ func (a *ccoreArenaState) forCopy() *ccoreArenaState {
 	if a == nil {
 		return nil
 	}
-	return &ccoreArenaState{tables: a.tables, binding: a.binding, forestElection: a.forestElection, forestOrdinaryCompatible: a.forestOrdinaryCompatible}
+	return &ccoreArenaState{tables: a.tables, binding: a.binding}
 }
 
 func (a *ccoreArenaState) cloneExtra(dst *Node, from *ccoreArenaState, src *Node) {
@@ -3037,7 +2986,7 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 		cp.SetLogger(sink)
 		defer cp.SetLogger(nil) // a pooled parser keeps no consumer's logger
 	}
-	if obs := ccoreAmbiguityObserver(p.ambiguityProfile); obs != nil {
+	if obs := p.ambiguityProfile.Observer(); obs != nil {
 		cp.SetAmbiguityObserver(obs)
 		defer cp.SetAmbiguityObserver(nil) // a pooled parser keeps no consumer's profile
 	}
@@ -3068,7 +3017,7 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 	shortcutQualified := adm.modes&certified.Incr != 0 &&
 		(adm.shortcut == certified.ShortcutTokenStable ||
 			adm.shortcut == certified.ShortcutTokenStableLength ||
-			adm.shortcut == certified.ShortcutDefault && adm.forestElection == nil && adm.modes&certified.Forest == 0)
+			adm.shortcut == certified.ShortcutDefault && adm.modes&certified.Forest == 0)
 	lengthShortcutQualified := adm.modes&certified.Incr != 0 && adm.shortcut == certified.ShortcutTokenStableLength
 	viewsEnabled := ccoreViewsOn.Load() && !ccoreTestShortcutOff.Load()
 	cp.SetShortcut(stream == nil && viewsEnabled && shortcutQualified)
@@ -3077,9 +3026,6 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 		(*h)(cp, true)
 	}
 	lim := p.ccoreLimitsFor(len(source))
-	if adm.automaticForest {
-		lim.budget = automaticForestMemoryBudget(p, lim.budget)
-	}
 	if lim.active() {
 		prevMemDiag := p.parseMemoryBudgetDiag
 		prevMemDiagActive := p.parseMemoryBudgetDiagActive
@@ -3142,10 +3088,7 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 			tableScan = ccore.NewTableScan(st.base, source)
 			scan = tableScan
 		}
-		ct, stop, resultErr = ccoreParseCore(cp, old, source, scan, p.ccoreIncludedRanges(), adm.forestElection, adm.modes&ccoreModeErrReuse != 0)
-	}
-	if adm.forestElection != nil && stop != "" {
-		adm.forestElection.Stop = stop
+		ct, stop, resultErr = ccoreParseCore(cp, old, source, scan, p.ccoreIncludedRanges(), adm.modes&ccoreModeErrReuse != 0)
 	}
 	if tableScan != nil {
 		ccoreProviderScans.Add(int64(tableScan.Calls()))
@@ -3160,23 +3103,14 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 	}()
 	if stop != "" || ct == nil || ct.Root() == 0 {
 		if stopped != ParseStopNone {
-			if adm.forestElection == nil {
-				return p.ccoreStoppedTree(source, lang, st, stopped, lim, p.included, cp), true, false
-			}
-			ccoreStopDecline(stopped)
+			return p.ccoreStoppedTree(source, lang, st, stopped, lim, p.included, cp), true, false
 		} else if stop == ccore.StopIterationLimit {
-			if adm.forestElection == nil {
-				return p.ccoreStoppedTree(source, lang, st, ParseStopIterationLimit, lim, p.included, cp), true, false
-			}
-			ccoreDecline(ccoreDeclWorkLimits)
+			return p.ccoreStoppedTree(source, lang, st, ParseStopIterationLimit, lim, p.included, cp), true, false
 		} else if stop == ccore.StopNodeLimit {
-			if adm.forestElection == nil {
-				return p.ccoreStoppedTree(source, lang, st, ParseStopNodeLimit, lim, p.included, cp), true, false
-			}
-			ccoreDecline(ccoreDeclWorkLimits)
+			return p.ccoreStoppedTree(source, lang, st, ParseStopNodeLimit, lim, p.included, cp), true, false
 		} else if stop == ccore.StopScannerCheckpoint {
 			ccoreDecline(ccoreDeclScannerCheckpoint)
-		} else if !ccoreHandledForestDeadEnd(adm.forestElection) {
+		} else {
 			ccoreDecline(ccoreDeclCoreStop)
 		}
 		return nil, false, false
@@ -3196,7 +3130,7 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 		var ok bool
 		included, ok = ccore.Make[Range](cp.Ledger(), len(p.included))
 		if !ok {
-			if adm.forestElection == nil && stopped != ParseStopNone {
+			if stopped != ParseStopNone {
 				return p.ccoreStoppedTree(source, lang, st, stopped, lim, p.included, cp), true, false
 			}
 			ccoreStopDecline(stopped)
@@ -3217,11 +3151,8 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 	}
 	if built == nil {
 		if tooDeep {
-			if adm.forestElection == nil {
-				return p.ccoreStoppedTree(source, lang, st, ParseStopStackDepthLimit, lim, p.included, cp), true, false
-			}
-			ccoreDecline(ccoreDeclDepthLimit)
-		} else if adm.forestElection == nil && stopped != ParseStopNone {
+			return p.ccoreStoppedTree(source, lang, st, ParseStopStackDepthLimit, lim, p.included, cp), true, false
+		} else if stopped != ParseStopNone {
 			return p.ccoreStoppedTree(source, lang, st, stopped, lim, p.included, cp), true, false
 		} else {
 			ccoreStopDecline(stopped)
@@ -3252,7 +3183,6 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 	rt.Iterations = cp.Operations()
 	if p.parseWorkLimits.configured() {
 		rt.IterationLimit = p.parseWorkLimits.IterationLimit
-		rt.StackDepthLimit = p.parseWorkLimits.StackDepthLimit
 		rt.NodeLimit = p.parseWorkLimits.NodeLimit
 	}
 	rt.MaxStacksSeen = cp.MaxVersions()
@@ -3353,7 +3283,6 @@ func (p *Parser) ccoreStoppedTree(source []byte, lang *Language, st *ccoreLangua
 	}
 	if p != nil && p.parseWorkLimits.configured() {
 		rt.IterationLimit = p.parseWorkLimits.IterationLimit
-		rt.StackDepthLimit = p.parseWorkLimits.StackDepthLimit
 		rt.NodeLimit = p.parseWorkLimits.NodeLimit
 	}
 	if cp != nil {
@@ -3477,8 +3406,7 @@ func (p *Parser) ccoreUnchangedTreeAllowedFor(oldTree *Tree, kind ccoreSource) b
 // route would be asked and the core admits the request, the core serves it before
 // any shortcut of the present engine. A decline falls back to the existing route.
 // A certificate with the Forest and Incr modes grants the forest-default route
-// to the ordinary core here; ParseForestExperimental does not come here and keeps
-// the forest election.
+// to the ordinary core here.
 func (p *Parser) ccoreFirstFresh(source []byte) (*Tree, bool) {
 	if ccoreUnset() || p.ccoreSuppressed() || p.recoveryInitialOnly || !(p.ccoreEligible(true) || p.ccoreForestGrantsOrdinary()) {
 		return nil, false
@@ -3491,10 +3419,8 @@ func (p *Parser) ccoreFirstFresh(source []byte) (*Tree, bool) {
 }
 
 // ccoreParseCore parses with an optional old core tree.
-func ccoreParseCore(cp *ccore.Parser, old *ccore.Tree, source []byte, scan ccore.ScanProvider, included []ccore.Range, forest *ccore.ForestElection, errReuse bool) (ct *ccore.Tree, stop string, resultErr bool) {
-	if forest != nil {
-		ct, stop = cp.ParseFreshForest(source, forest)
-	} else if len(included) != 0 {
+func ccoreParseCore(cp *ccore.Parser, old *ccore.Tree, source []byte, scan ccore.ScanProvider, included []ccore.Range, errReuse bool) (ct *ccore.Tree, stop string, resultErr bool) {
+	if len(included) != 0 {
 		ct, stop = cp.ParseWithIncludedScan(source, old, included, scan)
 	} else {
 		ct, stop = cp.ParseWithScan(source, old, scan)
@@ -3662,8 +3588,6 @@ func (p *Parser) ccoreOldFor(adm ccoreAdmission, old *Tree, source []byte) (*cco
 	switch {
 	case st.fromStream:
 		return nil, ccoreIncrForeign
-	case st.forestElection && (!st.forestOrdinaryCompatible || adm.provider != ""):
-		return nil, ccoreIncrNotCertified
 	case old.language != p.language:
 		return nil, ccoreIncrOtherLanguage
 	case st.binding != adm.binding || st.tables != adm.st.base:
@@ -3864,12 +3788,6 @@ func (p *Parser) ccoreReparseProvider(source []byte, old *Tree, provider string)
 			if tree.rawParseStoppedEarly() {
 				ccoreServedFresh.Add(1)
 				return tree, true
-			}
-			if old.ccoreStateOf().forestOrdinaryCompatible {
-				rt := tree.ensureParseRuntime()
-				rt.CompactIncrementalReuseRoute = true
-				rt.CompactIncrementalReusedSubtrees = uint64(tree.ccoreStateOf().reusedNodes)
-				rt.CompactIncrementalReusedBytes = tree.ccoreStateOf().reusedBytes
 			}
 			ccoreServedIncr.Add(1)
 			return tree, true
@@ -5534,146 +5452,6 @@ func (s *ccoreStreamAdapter) nextToken(parseState uint16, glrStates []uint16, st
 	s.lastWasEOF = true
 	*out = eof
 	return true
-}
-
-func (p *Parser) runCoreForestTransport(source []byte, automatic bool) (*Tree, *ccore.ForestElection) {
-	e := &ccore.ForestElection{WorkLimit: forestWorklistVisitCap, ReduceLimit: forestReduceVisitCap}
-	if len(p.included) != 0 {
-		e.Stop = "admission"
-		return nil, e
-	}
-	adm, _, ok := p.ccoreAdmitQuiet()
-	if !ok || adm.modes&certified.Forest == 0 || !p.ccoreEligibleWithGrant(ccoreSourceDFA, sched.ForestRoute) {
-		e.Stop = "admission"
-		return nil, e
-	}
-	if sc := p.language.ExternalScanner; sc != nil {
-		stateless, ok := sc.(interface{ ExternalScannerIsStateless() bool })
-		if !ok || !stateless.ExternalScannerIsStateless() {
-			e.Stop = "scanner_not_stateless"
-			return nil, e
-		}
-	}
-	ts := p.acquireParserDFATokenSource(source)
-	if ts == nil {
-		e.Stop = "token_source"
-		return nil, e
-	}
-	defer ts.Close()
-	var ordered []StateID
-	var current Token
-	e.CanShift = func(offset uint32) bool { return p.guardRealShiftGap(source, &glrStack{byteOffset: offset}, current) }
-	e.Next = func(states []uint16) (ccore.Token, bool, bool, bool) {
-		ordered = ordered[:0]
-		for _, state := range states {
-			ordered = append(ordered, StateID(state))
-		}
-		ts.SetGLRStates(ordered[:])
-		ts.SetParserState(ordered[len(ordered)-1])
-		t := ts.Next()
-		current = t
-		if t.Missing {
-			e.Stop = "forest_unsupported_missing_token"
-		}
-		return ccore.Token{Symbol: ccore.Symbol(t.Symbol), StartByte: t.StartByte, EndByte: t.EndByte, StartRow: t.StartPoint.Row, StartCol: t.StartPoint.Column, EndRow: t.EndPoint.Row, EndCol: t.EndPoint.Column, LookaheadEnd: t.lexerLookaheadEndByte}, t.ExternalScannerToken, t.isKeyword(), t.NoLookahead
-	}
-	e.Resolve = func(state uint16, n int) int {
-		all := p.actionsForParseState(StateID(state), current.Symbol, p.language.ParseActions)
-		if len(all) != n {
-			return -2
-		}
-		actions := p.forestResolveConflict(StateID(state), current, all)
-		if len(actions) > 1 {
-			if folded, ok := p.cRepetitionSkipForestConflictChoice(false, actions); ok {
-				actions = p.forestSingletonActions(folded)
-			}
-		}
-		if len(actions) == len(all) {
-			return -1
-		}
-		if len(actions) == 1 {
-			for i, a := range all {
-				if a == actions[0] {
-					return i
-				}
-			}
-		}
-		return -2
-	}
-	adm.forestElection = e
-	adm.automaticForest = automatic
-	tree, _, _ := p.ccoreRun(adm, source, nil)
-	e.Next = nil
-	e.CanShift = nil
-	e.Resolve = nil
-	if tree == nil && e.Stop == "" {
-		e.Stop = "core_binding_declined"
-	}
-	if tree != nil {
-		// Only the numeric incremental route has independently validated the forest
-		// record contract. Legacy subtree reuse still needs its own checkpoints.
-		tree.incrementalReuseDisabled = true
-		tree.ccoreStateOf().forestElection = true
-		tree.ccoreStateOf().forestOrdinaryCompatible = e.OrdinaryCompatible()
-	}
-	return tree, e
-}
-
-var transportAccepted, transportDeclined, transportAbstained atomic.Uint64
-
-func ccoreForestRouteCounters() (uint64, uint64, uint64) {
-	return transportAccepted.Load(), transportDeclined.Load(), transportAbstained.Load()
-}
-
-// A non-EOF dead end is a complete strict-forest answer. The automatic route
-// may then use compact recovery. Resource failures and unhandled stops keep
-// their normal route decline counters.
-func ccoreHandledForestDeadEnd(e *ccore.ForestElection) bool {
-	return e != nil && e.Stop == "dead_end" && e.Token.Symbol != 0
-}
-
-// Both public routes use the same native forest result. Only the automatic
-// parse may ask the compact recovery parser to complete a semantic decline.
-func (p *Parser) serveCoreForestTransport(source []byte, automatic bool) (*Tree, bool) {
-	if p == nil || p.language == nil || !p.ccoreRouteEnabled() || glrForestRecover.Load() || languageWantsForestRecover(p.language.Name) {
-		return nil, false
-	}
-	tree, event := p.runCoreForestTransport(source, automatic)
-	if tree != nil {
-		root := tree.RootNode()
-		if root == nil || root.HasError() || root.EndByte() < uint32(len(bytes.TrimRight(source, " \t\r\n"))) {
-			tree.Release()
-			transportAbstained.Add(1)
-			return nil, false
-		}
-		tree.forestFastPath = true
-		rt := tree.ensureParseRuntime()
-		rt.ForestFastPath = true
-		rt.LastTokenWasEOF = true
-		rt.LastTokenEndByte = uint32(len(source))
-		rt.LastTokenSymbol = 0
-		p.recordForestDecline("", Token{}, nil)
-		ccoreServedFresh.Add(1)
-		transportAccepted.Add(1)
-		return tree, true
-	}
-	if !ccoreHandledForestDeadEnd(event) {
-		if event.Stop != "admission" {
-			transportAbstained.Add(1)
-		}
-		return nil, false
-	}
-	states := make([]StateID, len(event.States))
-	for i, state := range event.States {
-		states[i] = StateID(state)
-	}
-	p.recordForestDecline(event.Stop, Token{Symbol: Symbol(event.Token.Symbol), StartByte: event.Token.StartByte}, states)
-	transportDeclined.Add(1)
-	if !automatic {
-		return nil, true
-	}
-	recovered, ok := p.ccoreFullParse(source)
-	return recovered, ok
 }
 
 // ccoreCompactRecords exposes the stored records to the internal equality harness.

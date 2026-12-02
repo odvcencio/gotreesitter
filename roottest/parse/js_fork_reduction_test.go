@@ -6,6 +6,7 @@ import (
 
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/odvcencio/gotreesitter/internal/diag"
 )
 
 // TestJSForkReductionParity asserts that the C-faithful repetition fold does
@@ -28,9 +29,9 @@ func TestJSForkReductionParity(t *testing.T) {
 		if err != nil {
 			t.Skipf("corpus not present: %v", err)
 		}
-		profile := gotreesitter.NewAmbiguityProfile()
+		profile := diag.NewAmbiguityProfile()
 		parser := gotreesitter.NewParser(lang)
-		parser.SetAmbiguityProfile(profile)
+		diag.SetParserAmbiguityProfile(parser, profile)
 		tree, err := parser.Parse(src)
 		if err != nil {
 			t.Fatalf("%s: parse: %v", path, err)

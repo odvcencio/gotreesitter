@@ -71,19 +71,10 @@ end test
 				t.Fatal(err)
 			}
 
-			forestParser := gts.NewParser(language)
-			forest, ok := forestParser.ParseForestExperimental(test.source)
-			if ok || forest != nil {
-				if forest != nil {
-					forest.Release()
-				}
-				t.Fatalf("forest result ok=%t tree_nil=%t, want error_root decline", ok, forest == nil)
-			}
-			_, _, reason, _ := forestParser.ForestDeclineInfo()
-			if reason != "error_root" {
-				t.Fatalf("forest decline reason=%q, want error_root", reason)
-			}
-
+			langCopy := *language
+			langCopy.WantsForest = true
+			forestParser := gts.NewParser(&langCopy)
+			forestParser.SetAdmissionCandidateRoute(false)
 			fallback, err := forestParser.Parse(test.source)
 			if err != nil {
 				t.Fatal(err)
@@ -92,7 +83,18 @@ end test
 			if fallback.ParseRuntime().ForestFastPath {
 				t.Fatal("fallback used the forest route")
 			}
-			assertForestFallbackLockedC(t, fallback, language, cTree, cDigest)
+			_, _, reason, _ := forestParser.ForestDeclineInfo()
+			if reason != "dead_end" {
+				t.Fatalf("forest decline reason=%q, want dead_end", reason)
+			}
+			assertForestFallbackLockedC(t, fallback, &langCopy, cTree, cDigest)
+
+			coreTree, err := gts.NewParser(language).Parse(test.source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(coreTree.Release)
+			assertForestFallbackLockedC(t, coreTree, language, cTree, cDigest)
 		})
 	}
 }
@@ -125,15 +127,19 @@ func TestForestExperimentalCleanControlLockedC(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	forest, ok := gts.NewParser(language).ParseForestExperimental(source)
-	if !ok || forest == nil {
-		t.Fatalf("clean forest result ok=%t tree_nil=%t", ok, forest == nil)
+	langCopy := *language
+	langCopy.WantsForest = true
+	p := gts.NewParser(&langCopy)
+	p.SetAdmissionCandidateRoute(false)
+	forest, err := p.Parse(source)
+	if err != nil || forest == nil {
+		t.Fatalf("clean forest result err=%v tree_nil=%t", err, forest == nil)
 	}
 	t.Cleanup(forest.Release)
 	if !forest.ParseRuntime().ForestFastPath || forest.RootNode().IsError() || forest.RootNode().HasErrorOrMissing() {
 		t.Fatalf("clean forest runtime/root invalid: %s", forest.ParseRuntime().Summary())
 	}
-	assertForestFallbackLockedC(t, forest, language, cTree, cDigest)
+	assertForestFallbackLockedC(t, forest, &langCopy, cTree, cDigest)
 }
 
 func assertForestFallbackLockedC(

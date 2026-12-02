@@ -147,8 +147,11 @@ func TestMeasureDtierVsC(t *testing.T) {
 			t0 := time.Now()
 			var tr *gts.Tree
 			if forest {
-				ft, _ := p.ParseForestExperimental(src)
-				tr = ft
+				langCopy := *goLang
+				langCopy.WantsForest = true
+				fp := gts.NewParser(&langCopy)
+				fp.SetAdmissionCandidateRoute(false)
+				tr, _ = fp.Parse(src)
 			} else {
 				tr, _ = p.Parse(src)
 			}
@@ -253,7 +256,11 @@ func TestMeasureDtierVsC(t *testing.T) {
 		func() {
 			defer func() { _ = recover() }()
 			if forest {
-				gtree, _ = gp.ParseForestExperimental(src)
+				langCopy := *goLang
+				langCopy.WantsForest = true
+				fp := gts.NewParser(&langCopy)
+				fp.SetAdmissionCandidateRoute(false)
+				gtree, _ = fp.Parse(src)
 			} else {
 				gtree, _ = gp.Parse(src)
 			}

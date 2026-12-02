@@ -80,18 +80,6 @@ func TestTypstNestedListNativeRoutes(t *testing.T) {
 	}
 	assertTypstNestedListTree(t, "compact", compact, language, source)
 
-	forestParser := gotreesitter.NewParser(language)
-	forest, ok := forestParser.ParseForestExperimental(source)
-	if !ok || forest == nil {
-		offset, symbol, reason, _ := forestParser.ForestDeclineInfo()
-		t.Fatalf("forest declined at %d symbol=%d reason=%s", offset, symbol, reason)
-	}
-	t.Cleanup(forest.Release)
-	if !forest.ParseRuntime().ForestFastPath {
-		t.Fatal("forest parse did not report the forest route")
-	}
-	assertTypstNestedListTree(t, "forest", forest, language, source)
-
 	baseSource := append([]byte(nil), source...)
 	baseSource[2] = 'f'
 	incrementalParser := gotreesitter.NewParser(language)

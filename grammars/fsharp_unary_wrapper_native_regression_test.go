@@ -77,24 +77,6 @@ func TestFSharpUnaryWrapperRoutesStayExactOrFailClosed(t *testing.T) {
 		)
 	}
 
-	forestParser := gotreesitter.NewParser(language)
-	forest, ok := forestParser.ParseForestExperimental(source)
-	if ok && forest != nil {
-		t.Cleanup(forest.Release)
-		assertFSharpUnaryWrapperTree(t, "forest", forest, language, source)
-		if got := collapsedTokenTreeDigest(t, forest, language); got != want {
-			t.Fatalf("forest digest = %s, want production %s", got, want)
-		}
-		if !forest.ParseRuntime().ForestFastPath {
-			t.Fatal("forest parse did not report the forest route")
-		}
-	} else {
-		_, _, reason, _ := forestParser.ForestDeclineInfo()
-		if reason == "" {
-			t.Fatal("forest route failed closed without a reason")
-		}
-	}
-
 	incrementalParser := gotreesitter.NewParser(language)
 	incrementalParser.SetAdmissionCandidateRoute(false)
 	oldSource := source[:len(source)-1]

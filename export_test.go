@@ -343,23 +343,14 @@ func ParseRuntimeMemoryMinSourceBytesForTest() int {
 	return parseRuntimeMemoryMinSourceBytes
 }
 
-// TryCompactFullParseRouteForTest exposes the admission-candidate engine seam
-// directly (bypassing the public Parser.Parse eligibility checks) so external
-// test code can drive the retired compact route's fail-closed stub outcome.
-func TryCompactFullParseRouteForTest(p *Parser, source []byte) (tree *Tree, ok bool, reason string) {
-	return p.tryCompactFullParseRoute(source)
-}
-
-// AdmissionCandidateCompactStorageBytesForTest returns 0 now that the compact
-// engine has been retired.
-func AdmissionCandidateCompactStorageBytesForTest(p *Parser) uint64 {
-	return admissionCandidateCompactStorageBytes(p)
-}
-
-// AdmissionCandidateCompactFootprintBytesForTest returns 0 now that the
-// compact engine has been retired.
-func AdmissionCandidateCompactFootprintBytesForTest(p *Parser) uint64 {
-	return admissionCandidateCompactFootprintBytes(p)
+// ParseForestExperimentalForTest exposes the internal legacy forest entry point
+// to root package external tests until legacy forest removal.
+func ParseForestExperimentalForTest(p *Parser, source []byte) (*Tree, bool) {
+	if p == nil {
+		return nil, false
+	}
+	p.resetRecoveryRuntimeTelemetryDetailed()
+	return p.parseForestExperimental(source, false)
 }
 
 // BeginParseOperationBudgetForTest opens the same outer parse-budget scope
@@ -675,6 +666,14 @@ func newScratchWithAccountedBytesForTest(target int64) *parserScratch {
 // use different parsers do not share it.
 func SetRetryPassObserverForTests(p *Parser, fn func(p *Parser, logicalRung string)) {
 	p.ensureParserColdState().retryPassObserver = fn
+}
+
+// SuppressCcoreRouteForTests pins p off the certified core route across
+// ParserPool checkouts so legacy retry-ladder tests observe legacy passes.
+func SuppressCcoreRouteForTests(p *Parser) {
+	if p != nil {
+		p.ensureParserColdState().ccoreRouteSuppressed++
+	}
 }
 
 // ExpireParseDeadlineForTests moves the active parse deadline of p into the

@@ -2193,7 +2193,7 @@ func TestParseForRecoveryReusesRecoveryParser(t *testing.T) {
 
 func TestParseForRecoveryInheritsParseWorkLimits(t *testing.T) {
 	parser := NewParser(buildArithmeticLanguage())
-	limits := ParseWorkLimits{IterationLimit: 1, StackDepthLimit: 100, NodeLimit: 1_000}
+	limits := ParseWorkLimits{IterationLimit: 1, NodeLimit: 1_000}
 	parser.SetParseWorkLimits(limits)
 
 	tree, err := parser.parseForRecovery([]byte("1+2+3+4"))
@@ -2208,8 +2208,8 @@ func TestParseForRecoveryInheritsParseWorkLimits(t *testing.T) {
 	if runtime.StopReason != ParseStopIterationLimit {
 		t.Fatalf("StopReason = %q, want %q (%s)", runtime.StopReason, ParseStopIterationLimit, runtime.Summary())
 	}
-	if runtime.IterationLimit != limits.IterationLimit || runtime.StackDepthLimit != limits.StackDepthLimit || runtime.NodeLimit != limits.NodeLimit {
-		t.Fatalf("resolved limits = iterations:%d depth:%d nodes:%d, want %+v", runtime.IterationLimit, runtime.StackDepthLimit, runtime.NodeLimit, limits)
+	if runtime.IterationLimit != limits.IterationLimit || runtime.NodeLimit != limits.NodeLimit {
+		t.Fatalf("resolved limits = iterations:%d nodes:%d, want %+v", runtime.IterationLimit, runtime.NodeLimit, limits)
 	}
 }
 
@@ -2227,7 +2227,7 @@ func TestResetSnippetParserClearsTransientState(t *testing.T) {
 	parser.timeoutMicros = 99
 	flag := uint32(1)
 	parser.cancellationFlag = &flag
-	parser.parseWorkLimits = ParseWorkLimits{IterationLimit: 1, StackDepthLimit: 2, NodeLimit: 3}
+	parser.parseWorkLimits = ParseWorkLimits{IterationLimit: 1, NodeLimit: 3}
 	parser.parseBudgetDepth = 1
 	parser.cNodeMemoOperationDepth = 1
 	parser.forestDeclineMemo = &parserColdState{
@@ -4105,7 +4105,6 @@ func TestIncrementalWorkLimitsMatchFreshSchedule(t *testing.T) {
 		}{
 			{"iterations", ParseWorkLimits{IterationLimit: 20}, ParseStopIterationLimit},
 			{"nodes", ParseWorkLimits{NodeLimit: 20}, ParseStopNodeLimit},
-			{"depth", ParseWorkLimits{StackDepthLimit: 2}, ParseStopStackDepthLimit},
 		} {
 			for _, api := range []string{"plain", "profiled", "token_source", "token_source_profiled"} {
 				t.Run(limit.name+"/"+route.name+"/"+api, func(t *testing.T) {
@@ -4161,14 +4160,7 @@ func TestIncrementalWorkLimitsMatchFreshSchedule(t *testing.T) {
 					defer fresh.Release()
 					wantStop := limit.stop
 					coreServed := route.candidate
-					if coreServed && limit.name == "depth" {
-						// StackDepthLimit is a deprecated no-op on the core.
-						wantStop = ParseStopAccepted
-					}
 					wantFreshStop := limit.stop
-					if route.candidate && limit.name == "depth" {
-						wantFreshStop = ParseStopAccepted
-					}
 					if next.ParseStopReason() != wantStop || fresh.ParseStopReason() != wantFreshStop {
 						t.Fatalf("incremental stop=%s fresh stop=%s want=(%s, %s)", next.ParseStopReason(), fresh.ParseStopReason(), wantStop, wantFreshStop)
 					}

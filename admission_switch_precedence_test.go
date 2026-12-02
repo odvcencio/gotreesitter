@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/odvcencio/gotreesitter/internal/diag"
 	"github.com/odvcencio/gotreesitter/internal/sched"
 )
 
@@ -132,7 +133,7 @@ func TestAdmissionEligibilityMatchesPreTableChecks(t *testing.T) {
 				p.glrTrace = true
 			}
 			if has(3) {
-				p.ambiguityProfile = NewAmbiguityProfile()
+				p.ambiguityProfile = diag.NewAmbiguityProfile()
 			}
 			if has(4) {
 				p.parseWorkLimits = ParseWorkLimits{IterationLimit: 1}

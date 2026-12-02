@@ -120,3 +120,16 @@
 - SetDiagnosticParserCoreShadowCensusEnabledForTest: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
 - SetParserCoreCorridorEnabledForTest: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
 - SetParserCoreEagerMaterializationEnabledForTest: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
+# v1.0.0-rc.1 Phase-1 public API cleanup (owner-approved D11, D18 #2/#3/#4/#7, Q1/Q2).
+- (*Parser).DiagnosticEnableDropCohortCertificateAdmissionForTest: removed	#1928	internal test-only stub removed; no replacement
+- (*Parser).ParseForestExperimental: removed	#1928	use (*Parser).Parse; certified grammars run on internal/ccore by default
+- (*Parser).SetAmbiguityProfile: removed	#1928	moved to internal/diag; use SetLogger or SetProgressCallback for public observation
+- (*Parser).SetCompactCertificationTelemetry: removed	#1928	retired compact-scheduler stub removed; no replacement
+- (*Parser).SetGLRTrace: removed	#1928	use SetLogger or SetProgressCallback instead
+- AmbiguityKey: removed	#1928	moved to internal/diag; internal diagnostics only
+- AmbiguityProfile: removed	#1928	moved to internal/diag; internal diagnostics only
+- AmbiguityStat: removed	#1928	moved to internal/diag; internal diagnostics only
+- NewAmbiguityProfile: removed	#1928	moved to internal/diag; internal diagnostics only
+- ParseWorkLimits.StackDepthLimit: removed	#1928	deprecated field removed; use IterationLimit and NodeLimit
+- WithParserPoolAmbiguityProfile: removed	#1928	moved to internal/diag; internal diagnostics only
+- WithParserPoolGLRTrace: removed	#1928	use WithParserPoolLogger instead

@@ -3,7 +3,6 @@
 package grammars
 
 import (
-	"os"
 	"testing"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
@@ -69,28 +68,15 @@ end test
 			}
 			assertLedgerLockedCDigest(t, "production", production, language, test.lockedCDigest)
 
-			forestParser := gotreesitter.NewParser(language)
-			forest, ok := forestParser.ParseForestExperimental(test.source)
-			if ok || forest != nil {
-				if forest != nil {
-					forest.Release()
-				}
-				t.Fatalf("forest result ok=%t tree_nil=%t, want error_root decline", ok, forest == nil)
-			}
-			_, _, reason, _ := forestParser.ForestDeclineInfo()
-			if reason != "error_root" {
-				t.Fatalf("forest decline reason=%q, want error_root", reason)
-			}
-
-			fallback, err := forestParser.Parse(test.source)
+			defaultTree, err := gotreesitter.NewParser(language).Parse(test.source)
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(fallback.Release)
-			if fallback.ParseRuntime().ForestFastPath {
-				t.Fatal("forest fallback used the forest route")
+			t.Cleanup(defaultTree.Release)
+			if defaultTree.ParseRuntime().ForestFastPath {
+				t.Fatal("default parse used the forest route")
 			}
-			assertLedgerLockedCDigest(t, "forest-fallback", fallback, language, test.lockedCDigest)
+			assertLedgerLockedCDigest(t, "default", defaultTree, language, test.lockedCDigest)
 		})
 	}
 }
@@ -111,43 +97,4 @@ func assertLedgerLockedCDigest(
 		t.Fatalf("%s digest=%s, want locked C digest %s", route, inspection.SHA256, want)
 	}
 	t.Logf("%s digest=%s locked C digest", route, inspection.SHA256)
-}
-
-// TestForestExperimentalCleanRootControl proves clean forest trees remain
-// direct results after the error-root guard rejects recovery-only roots.
-func TestForestExperimentalCleanRootControl(t *testing.T) {
-	previousForest := os.Getenv("GOT_GLR_FOREST") != "0"
-	gotreesitter.SetGLRForestEnabled(false)
-	t.Cleanup(func() { gotreesitter.SetGLRForestEnabled(previousForest) })
-
-	language := BashLanguage()
-	source := []byte("x=1\n")
-	production, err := gotreesitter.NewParser(language).Parse(source)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(production.Release)
-
-	forest, ok := gotreesitter.NewParser(language).ParseForestExperimental(source)
-	if !ok || forest == nil {
-		t.Fatalf("clean forest result ok=%t tree_nil=%t", ok, forest == nil)
-	}
-	t.Cleanup(forest.Release)
-	if !forest.ParseRuntime().ForestFastPath {
-		t.Fatal("clean result did not report the forest route")
-	}
-	if forest.RootNode().IsError() || forest.RootNode().HasErrorOrMissing() {
-		t.Fatalf("clean forest root has recovery flags: %s", forest.RootNode().SExpr(language))
-	}
-	productionDigest, err := benchfixtures.InspectGoTree(production.RootNode(), language)
-	if err != nil {
-		t.Fatal(err)
-	}
-	forestDigest, err := benchfixtures.InspectGoTree(forest.RootNode(), language)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if forestDigest.SHA256 != productionDigest.SHA256 {
-		t.Fatalf("clean forest digest=%s, production=%s", forestDigest.SHA256, productionDigest.SHA256)
-	}
 }

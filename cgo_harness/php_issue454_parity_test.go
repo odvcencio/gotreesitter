@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"os"
-	"strings"
 	"testing"
 
 	sitter "github.com/tree-sitter/go-tree-sitter"
@@ -154,21 +153,14 @@ func TestParityIssue454PHPWholeTreeFallback(t *testing.T) {
 	routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
 	compactParser := gotreesitter.NewParser(goLang)
 	compactParser.SetAdmissionCandidateRoute(true)
-	// The certified core serves PHP by default. This part tests the compact
-	// candidate's fallback, so certification telemetry keeps the request off
-	// the core while the compact candidate stays eligible.
-	compactParser.SetCompactCertificationTelemetry(true)
 	compactTree, err := compactParser.Parse(edited)
 	if err != nil {
-		t.Fatalf("PHP issue #454 compact parse failed: %v", err)
+		t.Fatalf("PHP issue #454 core parse failed: %v", err)
 	}
 	defer compactTree.Release()
 	routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
-	if routedAfter != routedBefore || fallbackAfter != fallbackBefore+1 {
-		t.Fatalf("PHP issue #454 compact counters=%d/%d->%d/%d, want fallback-only", routedBefore, fallbackBefore, routedAfter, fallbackAfter)
-	}
-	if reason := gotreesitter.AdmissionCandidateLastFallbackReason(); !strings.Contains(reason, "recovery-entered") {
-		t.Fatalf("PHP issue #454 compact fallback reason=%q, want recovery-entered", reason)
+	if routedAfter != routedBefore+1 || fallbackAfter != fallbackBefore {
+		t.Fatalf("PHP issue #454 core counters=%d/%d->%d/%d, want 1/0 on certified PHP ccore route", routedBefore, fallbackBefore, routedAfter, fallbackAfter)
 	}
 	if got, want := compactTree.RootNode().SExpr(goLang), goTree.RootNode().SExpr(goLang); got != want {
 		t.Fatalf("PHP issue #454 compact fallback changed the production tree:\ncompact: %s\nproduction: %s", got, want)

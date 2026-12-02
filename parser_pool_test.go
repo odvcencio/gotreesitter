@@ -167,9 +167,8 @@ func TestParserPoolParseConcurrent(t *testing.T) {
 
 func TestParserPoolAppliesParseWorkLimits(t *testing.T) {
 	limits := ParseWorkLimits{
-		IterationLimit:  1,
-		StackDepthLimit: 100,
-		NodeLimit:       1_000,
+		IterationLimit: 1,
+		NodeLimit:      1_000,
 	}
 	pool := NewParserPool(buildArithmeticLanguage(), WithParserPoolParseWorkLimits(limits))
 
@@ -186,8 +185,8 @@ func TestParserPoolAppliesParseWorkLimits(t *testing.T) {
 		if runtime.StopReason != ParseStopIterationLimit {
 			t.Fatalf("run %d: StopReason = %q, want %q (%s)", run, runtime.StopReason, ParseStopIterationLimit, runtime.Summary())
 		}
-		if runtime.IterationLimit != limits.IterationLimit || runtime.StackDepthLimit != limits.StackDepthLimit || runtime.NodeLimit != limits.NodeLimit {
-			t.Fatalf("run %d: resolved limits = iterations:%d depth:%d nodes:%d, want %+v", run, runtime.IterationLimit, runtime.StackDepthLimit, runtime.NodeLimit, limits)
+		if runtime.IterationLimit != limits.IterationLimit || runtime.NodeLimit != limits.NodeLimit {
+			t.Fatalf("run %d: resolved limits = iterations:%d nodes:%d, want %+v", run, runtime.IterationLimit, runtime.NodeLimit, limits)
 		}
 	}
 

@@ -226,25 +226,6 @@ func goNextRunRoutes(t *testing.T, language *gotreesitter.Language, cLanguage *s
 	t.Logf("witness=%s route=compact mode=%s routed=%d/%d->%d/%d fallback_reason=%q", name, compactMode, routedBefore, fallbackBefore, routedAfter, fallbackAfter, gotreesitter.AdmissionCandidateLastFallbackReason())
 	goNextCheckRoute(t, "compact", compact, language, cTree, cDigest, witness.routeDigest, witness.routeDiff, witness.compact)
 
-	forestParser := gotreesitter.NewParser(language)
-	forest, forestOK := forestParser.ParseForestExperimental(source)
-	if forestOK && forest != nil {
-		if !witness.forestAccepted {
-			t.Fatalf("forest accepted, want decline")
-		}
-		defer forest.Release()
-		goNextCheckRoute(t, "forest", forest, language, cTree, cDigest, witness.routeDigest, witness.routeDiff, witness.forest)
-	} else {
-		if witness.forestAccepted {
-			t.Fatalf("forest declined, want acceptance")
-		}
-		if forest != nil {
-			forest.Release()
-			t.Fatal("forest declined with a non-nil tree")
-		}
-		t.Logf("witness=%s route=forest mode=declined", name)
-	}
-
 	incrementalParser := gotreesitter.NewParser(language)
 	incrementalParser.SetAdmissionCandidateRoute(false)
 	base := bytes.TrimSuffix(source, []byte{'\n'})

@@ -6,13 +6,11 @@ import "sync"
 type ParserPoolOption func(*parserPoolConfig)
 
 type parserPoolConfig struct {
-	logger           ParserLogger
-	timeoutMicros    uint64
-	included         []Range
-	glrTrace         bool
-	ambiguityProfile *AmbiguityProfile
-	parseWorkLimits  ParseWorkLimits
-	memoryBudget     int64
+	logger          ParserLogger
+	timeoutMicros   uint64
+	included        []Range
+	parseWorkLimits ParseWorkLimits
+	memoryBudget    int64
 }
 
 // WithParserPoolLogger sets the logger applied to pooled parser instances.
@@ -40,24 +38,6 @@ func WithParserPoolIncludedRanges(ranges []Range) ParserPoolOption {
 	}
 }
 
-// WithParserPoolGLRTrace toggles GLR trace logs on pooled parser instances.
-//
-// Deprecated: Use SetLogger instead. On certified grammars served by the core,
-// GLR trace has no effect and will be removed in v1.
-func WithParserPoolGLRTrace(enabled bool) ParserPoolOption {
-	return func(cfg *parserPoolConfig) {
-		cfg.glrTrace = enabled
-	}
-}
-
-// WithParserPoolAmbiguityProfile installs an optional diagnostic ambiguity
-// profile on checked-out parsers.
-func WithParserPoolAmbiguityProfile(profile *AmbiguityProfile) ParserPoolOption {
-	return func(cfg *parserPoolConfig) {
-		cfg.ambiguityProfile = profile
-	}
-}
-
 // WithParserPoolParseWorkLimits sets deterministic parser-loop limits on every
 // parser checked out from the pool. Zero fields use source-derived defaults.
 func WithParserPoolParseWorkLimits(limits ParseWorkLimits) ParserPoolOption {
@@ -80,19 +60,16 @@ func WithParserPoolMemoryBudgetBytes(bytes int64) ParserPoolOption {
 // an internal sync.Pool, applies configured defaults, runs the parse, and
 // returns the parser to the pool.
 //
-// Mutable parser state (logger, timeout, cancellation flag, included ranges,
-// GLR trace) is reset on checkout so request-local state cannot bleed across
-// callers.
+// Mutable parser state (logger, timeout, cancellation flag, included ranges) is
+// reset on checkout so request-local state cannot bleed across callers.
 type ParserPool struct {
-	language         *Language
-	logger           ParserLogger
-	timeoutMicros    uint64
-	included         []Range
-	glrTrace         bool
-	ambiguityProfile *AmbiguityProfile
-	parseWorkLimits  ParseWorkLimits
-	memoryBudget     int64
-	pool             sync.Pool
+	language        *Language
+	logger          ParserLogger
+	timeoutMicros   uint64
+	included        []Range
+	parseWorkLimits ParseWorkLimits
+	memoryBudget    int64
+	pool            sync.Pool
 }
 
 // NewParserPool creates a concurrency-safe parser pool for lang.
@@ -105,14 +82,12 @@ func NewParserPool(lang *Language, opts ...ParserPoolOption) *ParserPool {
 	}
 
 	pp := &ParserPool{
-		language:         lang,
-		logger:           cfg.logger,
-		timeoutMicros:    cfg.timeoutMicros,
-		included:         append([]Range(nil), cfg.included...),
-		glrTrace:         cfg.glrTrace,
-		ambiguityProfile: cfg.ambiguityProfile,
-		parseWorkLimits:  cfg.parseWorkLimits,
-		memoryBudget:     cfg.memoryBudget,
+		language:        lang,
+		logger:          cfg.logger,
+		timeoutMicros:   cfg.timeoutMicros,
+		included:        append([]Range(nil), cfg.included...),
+		parseWorkLimits: cfg.parseWorkLimits,
+		memoryBudget:    cfg.memoryBudget,
 	}
 	pp.pool.New = func() any {
 		p := NewParser(pp.language)
@@ -138,8 +113,8 @@ func (pp *ParserPool) applyDefaults(p *Parser) {
 	p.SetTimeoutMicros(pp.timeoutMicros)
 	p.SetCancellationFlag(nil)
 	p.SetIncludedRanges(pp.included)
-	p.SetGLRTrace(pp.glrTrace)
-	p.SetAmbiguityProfile(pp.ambiguityProfile)
+	p.glrTrace = false
+	p.ambiguityProfile = nil
 	p.SetParseWorkLimits(pp.parseWorkLimits)
 	p.SetMemoryBudgetBytes(pp.memoryBudget)
 	p.clearRecoveryRuntimeTelemetryDetailed()

@@ -10,6 +10,7 @@ import (
 
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/odvcencio/gotreesitter/internal/diag"
 )
 
 // Warm-parse benchmark: reuse one Parser to parse many files. This mirrors
@@ -207,9 +208,9 @@ func TestGSSNodeCanReachPooledFallbackRealCSharpMergeHeavyAmbiguity(t *testing.T
 	lang := grammars.CSharpLanguage()
 	src := csharpNestedGenericMethodCallAmbiguitySource(20)
 
-	profile := gotreesitter.NewAmbiguityProfile()
+	profile := diag.NewAmbiguityProfile()
 	parser := gotreesitter.NewParser(lang)
-	parser.SetAmbiguityProfile(profile)
+	diag.SetParserAmbiguityProfile(parser, profile)
 	parser.SetTimeoutMicros(20_000_000)
 
 	tree, err := parser.Parse(src)

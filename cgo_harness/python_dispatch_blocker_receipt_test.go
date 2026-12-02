@@ -202,18 +202,6 @@ func TestPythonDispatchBlockerReceiptRoutes(t *testing.T) {
 			pythonDispatchCheckPass(t, "compact", compact, witness.wantCompact)
 			pythonDispatchCheckNativeAuthority(t, "compact", compact)
 
-			forestParser := gotreesitter.NewParser(language)
-			forest, forestOK := forestParser.ParseForestExperimental(source)
-			if !forestOK || forest == nil {
-				t.Fatal("forest route declined")
-			}
-			defer forest.Release()
-			forestDiff := pythonDispatchAssertReceipt(t, "forest", forest, language, cTree, cDigest)
-			pythonDispatchCheckDigest(t, "forest", forest, language, witness.wantForestDigest)
-			requireSameDivergence(t, "forest", forestDiff, witness.wantForestDiff)
-			pythonDispatchCheckPass(t, "forest", forest, witness.wantForest)
-			pythonDispatchCheckNativeAuthority(t, "forest", forest)
-
 			incrementalParser := gotreesitter.NewParser(language)
 			incrementalParser.SetAdmissionCandidateRoute(false)
 			base := bytes.TrimSuffix(source, []byte{'\n'})
@@ -244,7 +232,7 @@ func TestPythonDispatchBlockerReceiptRoutes(t *testing.T) {
 				t.Fatalf("incremental authenticated scanner reuse declined: unsupported=%t reason=%q old_tree=%t subtrees=%d bytes=%d", profile.ReuseUnsupported, profile.ReuseUnsupportedReason, profile.OldTreeReuseRoute, profile.ReusedSubtrees, profile.ReusedBytes)
 			}
 
-			t.Logf("route-summary compact=%s raw=%s production=%s forest=%s incremental=%s reuse=%t unsupported=%t reason=%q", compactMode, pythonDispatchPassSummary(raw), pythonDispatchPassSummary(production), pythonDispatchPassSummary(forest), pythonDispatchPassSummary(incremental), profile.OldTreeReuseRoute, profile.ReuseUnsupported, profile.ReuseUnsupportedReason)
+			t.Logf("route-summary compact=%s raw=%s production=%s incremental=%s reuse=%t unsupported=%t reason=%q", compactMode, pythonDispatchPassSummary(raw), pythonDispatchPassSummary(production), pythonDispatchPassSummary(incremental), profile.OldTreeReuseRoute, profile.ReuseUnsupported, profile.ReuseUnsupportedReason)
 		})
 	}
 }

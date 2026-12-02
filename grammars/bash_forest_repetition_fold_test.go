@@ -22,10 +22,9 @@ func TestBashForestRepetitionFoldDispatch(t *testing.T) {
 
 	parser := ts.NewParser(BashLanguage())
 	parser.SetTimeoutMicros(30 * 1000 * 1000)
-	tree, ok := parser.ParseForestExperimental(src)
-	if !ok || tree == nil {
-		_, _, reason, _ := parser.ForestDeclineInfo()
-		t.Fatalf("forest declined %s (reason=%q); want dispatch via repetition-skip fold", filepath.Base(path), reason)
+	tree, err := parser.Parse(src)
+	if err != nil || tree == nil {
+		t.Fatalf("parse failed for %s: %v", filepath.Base(path), err)
 	}
 	t.Cleanup(tree.Release)
 

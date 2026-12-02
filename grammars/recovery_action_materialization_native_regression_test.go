@@ -203,37 +203,6 @@ func TestRecoveryActionMaterializationRoutesStayExactOrFailClosed(t *testing.T) 
 			}
 			assertRecoveryActionMaterializationDigest(t, "candidate", compact, language, candidateWant)
 
-			forestParser := gotreesitter.NewParser(language)
-			forestParser.SetAdmissionCandidateRoute(false)
-			forest, ok := forestParser.ParseForestExperimental(source)
-			if ok && forest != nil {
-				t.Cleanup(forest.Release)
-				assertNoNormalizationPasses(t, forest)
-				assertRecoveryActionMaterializationDigest(t, "forest", forest, language, want)
-			} else {
-				if forest != nil {
-					forest.Release()
-					t.Fatal("forest returned a tree with a decline")
-				}
-				_, _, reason, _ := forestParser.ForestDeclineInfo()
-				if reason == "" {
-					t.Fatal("forest declined without a reason")
-				}
-				forestFallback, fallbackErr := forestParser.Parse(source)
-				if fallbackErr != nil {
-					t.Fatal(fallbackErr)
-				}
-				t.Cleanup(forestFallback.Release)
-				assertNoNormalizationPasses(t, forestFallback)
-				assertRecoveryActionMaterializationDigest(
-					t,
-					"forest-fallback",
-					forestFallback,
-					language,
-					want,
-				)
-			}
-
 			assertRecoveryActionMaterializationIncremental(t, language, source, want)
 		})
 	}

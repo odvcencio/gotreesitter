@@ -98,9 +98,8 @@ func TestParseWorkLimitsStopDeterministically(t *testing.T) {
 	parser := NewParser(buildArithmeticLanguage())
 	parser.SetAdmissionCandidateRoute(true)
 	limits := ParseWorkLimits{
-		IterationLimit:  1,
-		StackDepthLimit: 100,
-		NodeLimit:       1_000,
+		IterationLimit: 1,
+		NodeLimit:      1_000,
 	}
 	parser.SetParseWorkLimits(limits)
 	if got := parser.ParseWorkLimits(); got != limits {
@@ -122,8 +121,8 @@ func TestParseWorkLimitsStopDeterministically(t *testing.T) {
 		if runtime.StopReason != ParseStopIterationLimit {
 			t.Fatalf("run %d: StopReason = %q, want %q (%s)", run, runtime.StopReason, ParseStopIterationLimit, runtime.Summary())
 		}
-		if runtime.IterationLimit != limits.IterationLimit || runtime.StackDepthLimit != limits.StackDepthLimit || runtime.NodeLimit != limits.NodeLimit {
-			t.Fatalf("run %d: resolved limits = iterations:%d depth:%d nodes:%d, want %+v", run, runtime.IterationLimit, runtime.StackDepthLimit, runtime.NodeLimit, limits)
+		if runtime.IterationLimit != limits.IterationLimit || runtime.NodeLimit != limits.NodeLimit {
+			t.Fatalf("run %d: resolved limits = iterations:%d nodes:%d, want %+v", run, runtime.IterationLimit, runtime.NodeLimit, limits)
 		}
 		if run == 0 {
 			firstIterations = runtime.Iterations
@@ -136,7 +135,7 @@ func TestParseWorkLimitsStopDeterministically(t *testing.T) {
 		t.Fatalf("explicit work limits changed compact counters: routed %d->%d fallbacks %d->%d", routedBefore, routedAfter, fallbacksBefore, fallbacksAfter)
 	}
 
-	parser.SetParseWorkLimits(ParseWorkLimits{IterationLimit: -1, StackDepthLimit: -2, NodeLimit: -3})
+	parser.SetParseWorkLimits(ParseWorkLimits{IterationLimit: -1, NodeLimit: -3})
 	if got := parser.ParseWorkLimits(); got != (ParseWorkLimits{}) {
 		t.Fatalf("negative limits normalize to %+v, want zero value", got)
 	}
@@ -158,9 +157,8 @@ func TestParseWorkLimitsUseProductionInsteadOfSpeculativeRoutes(t *testing.T) {
 	control.Release()
 
 	limits := ParseWorkLimits{
-		IterationLimit:  10_000,
-		StackDepthLimit: 1_000,
-		NodeLimit:       10_000,
+		IterationLimit: 10_000,
+		NodeLimit:      10_000,
 	}
 	parser.SetAdmissionCandidateRoute(true)
 	parser.SetParseWorkLimits(limits)
@@ -180,8 +178,8 @@ func TestParseWorkLimitsUseProductionInsteadOfSpeculativeRoutes(t *testing.T) {
 	if tree.UsedForestFastPath() || runtime.ForestFastPath {
 		t.Fatal("explicit work limits used the forest fast path")
 	}
-	if runtime.IterationLimit != limits.IterationLimit || runtime.StackDepthLimit != limits.StackDepthLimit || runtime.NodeLimit != limits.NodeLimit {
-		t.Fatalf("resolved limits = iterations:%d depth:%d nodes:%d, want %+v", runtime.IterationLimit, runtime.StackDepthLimit, runtime.NodeLimit, limits)
+	if runtime.IterationLimit != limits.IterationLimit || runtime.NodeLimit != limits.NodeLimit {
+		t.Fatalf("resolved limits = iterations:%d nodes:%d, want %+v", runtime.IterationLimit, runtime.NodeLimit, limits)
 	}
 	routedAfter, fallbacksAfter := AdmissionCandidateCounters()
 	if tree.ccoreStateOf() == nil || routedAfter != routedBefore+1 || fallbacksAfter != fallbacksBefore {
@@ -202,7 +200,6 @@ func TestParseWorkLimitsReportEachConfiguredStop(t *testing.T) {
 		want   ParseStopReason
 	}{
 		{name: "iterations", limits: ParseWorkLimits{IterationLimit: 1}, want: ParseStopIterationLimit},
-		{name: "stack depth", limits: ParseWorkLimits{StackDepthLimit: 1}, want: ParseStopStackDepthLimit},
 		{name: "nodes", limits: ParseWorkLimits{NodeLimit: 1}, want: ParseStopNodeLimit},
 	}
 	for _, test := range tests {
@@ -226,14 +223,14 @@ func TestParseWorkLimitsReportEachConfiguredStop(t *testing.T) {
 
 func TestConfigureParseCapsHonorsExactPublicWorkLimits(t *testing.T) {
 	parser := NewParser(buildArithmeticLanguage())
-	limits := ParseWorkLimits{IterationLimit: 23, StackDepthLimit: 19, NodeLimit: 17}
+	limits := ParseWorkLimits{IterationLimit: 23, NodeLimit: 17}
 	parser.SetParseWorkLimits(limits)
 	scratch := acquireParserScratch()
 	defer releaseParserScratch(scratch, false)
 
 	caps := parser.configureParseCaps([]byte("1+2"), nil, arenaClassFull, scratch, 0, 10_000, 0)
-	if caps.maxIter != limits.IterationLimit || caps.maxDepth != limits.StackDepthLimit || caps.maxNodes != limits.NodeLimit {
-		t.Fatalf("caps = iterations:%d depth:%d nodes:%d, want %+v", caps.maxIter, caps.maxDepth, caps.maxNodes, limits)
+	if caps.maxIter != limits.IterationLimit || caps.maxNodes != limits.NodeLimit {
+		t.Fatalf("caps = iterations:%d nodes:%d, want %+v", caps.maxIter, caps.maxNodes, limits)
 	}
 }
 

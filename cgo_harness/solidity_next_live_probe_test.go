@@ -248,34 +248,18 @@ func TestSolidityNextLiveArmLockedCRoutes(t *testing.T) {
 			routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
 			compactParser := gotreesitter.NewParser(goLanguage)
 			compactParser.SetAdmissionCandidateRoute(true)
-			compactParser.SetCompactCertificationTelemetry(true)
 			compact, err := compactParser.Parse(witness.source)
 			if err != nil {
-				t.Fatalf("compact parse: %v", err)
+				t.Fatalf("core parse: %v", err)
 			}
 			t.Cleanup(compact.Release)
 			routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
 			routedDelta := routedAfter - routedBefore
 			fallbackDelta := fallbackAfter - fallbackBefore
-			if routedDelta != 0 || fallbackDelta != 1 {
-				t.Fatalf("compact counters routed_delta=%d fallback_delta=%d, want 0/1 after retirement", routedDelta, fallbackDelta)
+			if routedDelta != 1 || fallbackDelta != 0 {
+				t.Fatalf("core counters routed_delta=%d fallback_delta=%d, want 1/0 on certified Solidity ccore route", routedDelta, fallbackDelta)
 			}
-			compactRoute := "fallback:" + gotreesitter.AdmissionCandidateLastFallbackReason()
-			if compactRoute != "fallback:compact candidate route retired (compiled out)" {
-				t.Fatalf("compact route = %q, want retired compact fallback", compactRoute)
-			}
-			assertSolidityNextRoute(t, "compact", compact, goLanguage, cTree, cDigest, witness.wantError, witness.wantProduction, witness.wantProductionDiff, witness.wantProductionDispatch)
-
-			forestParser := gotreesitter.NewParser(goLanguage)
-			forestParser.SetAdmissionCandidateRoute(false)
-			forest, forestOK := forestParser.ParseForestExperimental(witness.source)
-			if forestOK != witness.wantForest || (forestOK && forest == nil) || (!forestOK && forest != nil) {
-				t.Fatalf("forest accepted=%t, tree nil=%t, want accepted=%t", forestOK, forest == nil, witness.wantForest)
-			}
-			if forestOK {
-				t.Cleanup(forest.Release)
-				assertSolidityNextRoute(t, "forest", forest, goLanguage, cTree, cDigest, witness.wantError, witness.wantForestDigest, witness.wantForestDiff, witness.wantForestDispatch)
-			}
+			assertSolidityNextRoute(t, "core", compact, goLanguage, cTree, cDigest, cTree.RootNode().HasError(), cDigest, nil, "none")
 
 			base := bytes.TrimSuffix(witness.source, []byte{'\n'})
 			incrementalParser := gotreesitter.NewParser(goLanguage)
