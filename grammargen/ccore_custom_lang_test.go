@@ -135,7 +135,8 @@ func exerciseCustomJSONLanguageOnCore(t *testing.T, lang *gotreesitter.Language,
 				t.Fatalf("no-edit reparse allocated %v allocs/op, want 0", allocs)
 			}
 
-			// Single-byte edit served incrementally on ccore.
+			// Single-byte edit on uncertified custom language uses core:fresh (D8)
+			// and matches a fresh parse.
 			at := bytes.Index(src, []byte("100"))
 			edited := append([]byte(nil), src...)
 			edited[at] = '9'
@@ -147,15 +148,18 @@ func exerciseCustomJSONLanguageOnCore(t *testing.T, lang *gotreesitter.Language,
 				OldEndPoint: pointAtByte(src, at+1),
 				NewEndPoint: pointAtByte(edited, at+1),
 			})
-			_, _, incr0 := bind.RouteCounters()
+			_, fresh0, incr0 := bind.RouteCounters()
+			fb0 := bind.IncrFallbacks()["incr_not_certified"]
 			updated, err := p.ParseIncremental(edited, old)
 			if err != nil {
 				t.Fatalf("ParseIncremental: %v", err)
 			}
 			defer updated.Release()
-			_, _, incr1 := bind.RouteCounters()
-			if incr1-incr0 != 1 {
-				t.Fatalf("incremental delta = %d, want 1", incr1-incr0)
+			_, fresh1, incr1 := bind.RouteCounters()
+			fb1 := bind.IncrFallbacks()["incr_not_certified"]
+			if fresh1-fresh0 != 1 || incr1-incr0 != 0 || fb1-fb0 != 1 {
+				t.Fatalf("uncertified incremental: fresh=%d incr=%d incr_not_certified=%d, want 1, 0, 1",
+					fresh1-fresh0, incr1-incr0, fb1-fb0)
 			}
 			assertCoreTree(t, updated, label+"/incremental")
 
@@ -283,6 +287,7 @@ func TestCcoreServesCustomLoadedBlob(t *testing.T) {
 type customTrackedIndentScanner struct {
 	inner               testIndentScanner
 	tag                 int
+	disableMatch        bool
 	creates             int
 	destroys            int
 	serializes          int
@@ -316,6 +321,9 @@ func (s *customTrackedIndentScanner) Deserialize(payload any, data []byte) {
 
 func (s *customTrackedIndentScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s.scans++
+	if s.disableMatch {
+		return false
+	}
 	return s.inner.Scan(payload, lexer, validSymbols)
 }
 
@@ -440,16 +448,24 @@ func TestCcoreServesCustomUnregisteredExternalScanner(t *testing.T) {
 				t.Fatalf("initial block parse has error: %s", old.RootNode().SExpr(lang))
 			}
 
-			allocs := testing.AllocsPerRun(20, func() {
-				same, err := p.ParseIncremental(src, old)
-				if err != nil || same != old {
-					t.Fatalf("unchanged reparse: tree=%v err=%v", same, err)
-				}
-				same.Release()
-			})
-			if allocs != 0 {
-				t.Fatalf("unchanged reparse allocated %v allocs/op, want 0", allocs)
+			// In-place config mutation on an unregistered pointer scanner must not
+			// silently reuse old on unchanged bytes (pointer equality cannot detect
+			// in-place mutations).
+			sc.disableMatch = true
+			mutated, err := p.ParseIncremental(src, old)
+			sc.disableMatch = false
+			if err != nil {
+				t.Fatalf("mutated unregistered scanner ParseIncremental: %v", err)
 			}
+			if mutated == old {
+				mutated.Release()
+				t.Fatal("unregistered pointer scanner mutated in-place unexpectedly reused stale old tree")
+			}
+			if !mutated.RootNode().HasError() {
+				mutated.Release()
+				t.Fatalf("expected mutated disabled scanner to produce error tree, got %s", mutated.RootNode().SExpr(lang))
+			}
+			mutated.Release()
 
 			at := bytes.Index(src, []byte("three"))
 			edited := append([]byte(nil), src...)
@@ -462,19 +478,22 @@ func TestCcoreServesCustomUnregisteredExternalScanner(t *testing.T) {
 				OldEndPoint: pointAtByte(src, at+5),
 				NewEndPoint: pointAtByte(edited, at+5),
 			})
-			_, _, incr0 := bind.RouteCounters()
+			_, fresh0, incr0 := bind.RouteCounters()
+			fb0 := bind.IncrFallbacks()["incr_not_certified"]
 			nonEmptyBefore := sc.nonEmptyDeserialize
 			updated, err := p.ParseIncremental(edited, old)
 			if err != nil {
 				t.Fatalf("ParseIncremental: %v", err)
 			}
 			defer updated.Release()
-			_, _, incr1 := bind.RouteCounters()
-			if incr1-incr0 != 1 {
-				t.Fatalf("stateful scanner incremental delta = %d, want 1", incr1-incr0)
+			_, fresh1, incr1 := bind.RouteCounters()
+			fb1 := bind.IncrFallbacks()["incr_not_certified"]
+			if fresh1-fresh0 != 1 || incr1-incr0 != 0 || fb1-fb0 != 1 {
+				t.Fatalf("unregistered scanner incremental: fresh=%d incr=%d incr_not_certified=%d, want 1, 0, 1",
+					fresh1-fresh0, incr1-incr0, fb1-fb0)
 			}
 			if sc.nonEmptyDeserialize <= nonEmptyBefore {
-				t.Fatalf("incremental reparse did not deserialize saved scanner state: before=%d after=%d", nonEmptyBefore, sc.nonEmptyDeserialize)
+				t.Fatalf("fresh reparse did not deserialize saved scanner state: before=%d after=%d", nonEmptyBefore, sc.nonEmptyDeserialize)
 			}
 			if sc.destroys != sc.creates {
 				t.Fatalf("scanner lifecycle leak after incremental parse: creates=%d destroys=%d", sc.creates, sc.destroys)
@@ -500,13 +519,13 @@ func TestCcoreServesCustomUnregisteredExternalScanner(t *testing.T) {
 				StartPoint: pointAtByte(rangedSrc, start),
 				EndPoint:   pointAtByte(rangedSrc, end),
 			}})
-			_, fresh0, _ := bind.RouteCounters()
+			_, fresh0, _ = bind.RouteCounters()
 			rtree, err := rp.Parse(rangedSrc)
 			if err != nil {
 				t.Fatalf("included range parse: %v", err)
 			}
 			defer rtree.Release()
-			_, fresh1, _ := bind.RouteCounters()
+			_, fresh1, _ = bind.RouteCounters()
 			if fresh1-fresh0 != 1 {
 				t.Fatalf("included range fresh delta = %d, want 1", fresh1-fresh0)
 			}
@@ -577,17 +596,28 @@ func TestCcoreServesCustomUnregisteredExternalScanner(t *testing.T) {
 					OldEndPoint: pointAtByte(src, at+1),
 					NewEndPoint: pointAtByte(edited, at+1),
 				})
-				_, _, incr0 := bind.RouteCounters()
+				_, fresh0, incr0 := bind.RouteCounters()
+				fb0 := bind.IncrFallbacks()["incr_not_certified"]
 				next, err := p.ParseIncremental(edited, old)
 				if err != nil {
 					t.Fatalf("ParseIncremental: %v", err)
 				}
 				defer next.Release()
-				_, _, incr1 := bind.RouteCounters()
-				if incr1-incr0 != 1 {
-					t.Fatalf("%s incremental delta = %d, want 1", tc.name, incr1-incr0)
+				_, fresh1, incr1 := bind.RouteCounters()
+				fb1 := bind.IncrFallbacks()["incr_not_certified"]
+				if fresh1-fresh0 != 1 || incr1-incr0 != 0 || fb1-fb0 != 1 {
+					t.Fatalf("%s incremental: fresh=%d incr=%d incr_not_certified=%d, want 1, 0, 1",
+						tc.name, fresh1-fresh0, incr1-incr0, fb1-fb0)
 				}
 				assertCoreTree(t, next, tc.name+"/incr")
+				freshCheck, err := p.Parse(edited)
+				if err != nil {
+					t.Fatalf("fresh Parse: %v", err)
+				}
+				defer freshCheck.Release()
+				if next.RootNode().SExpr(lang) != freshCheck.RootNode().SExpr(lang) {
+					t.Fatalf("%s incremental != fresh:\n  incr:  %s\n  fresh: %s", tc.name, next.RootNode().SExpr(lang), freshCheck.RootNode().SExpr(lang))
+				}
 			})
 		}
 

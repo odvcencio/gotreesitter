@@ -793,11 +793,7 @@ func (p *Parser) parseIncrementalWithTokenSource(source []byte, oldTree *Tree, t
 	defer p.endParseOperationBudget(operationBudget)
 	releaseTS := manageTokenSourceLifetime(ts)
 	defer releaseTS()
-	kind := ccoreSourceStream
-	if qualified {
-		kind = ccoreSourceProvider
-	}
-	if canReuseUnchangedTree(source, oldTree, p.language, p.included) && p.ccoreUnchangedTreeAllowedFor(oldTree, kind) {
+	if qualified && canReuseUnchangedTree(source, oldTree, p.language, p.included) && p.ccoreUnchangedTreeAllowedFor(oldTree, ccoreSourceProvider) {
 		return oldTree.retainUnchangedIncrementalResult(), nil
 	}
 	endBudget := p.enterParseBudget()
@@ -927,11 +923,7 @@ func (p *Parser) parseIncrementalWithTokenSourceProfiled(source []byte, oldTree 
 	defer p.endParseOperationBudget(operationBudget)
 	releaseTS := manageTokenSourceLifetime(ts)
 	defer releaseTS()
-	kind := ccoreSourceStream
-	if qualified {
-		kind = ccoreSourceProvider
-	}
-	if canReuseUnchangedTree(source, oldTree, p.language, p.included) && p.ccoreUnchangedTreeAllowedFor(oldTree, kind) {
+	if qualified && canReuseUnchangedTree(source, oldTree, p.language, p.included) && p.ccoreUnchangedTreeAllowedFor(oldTree, ccoreSourceProvider) {
 		return oldTree.retainUnchangedIncrementalResult(), IncrementalParseProfile{}, nil
 	}
 	endBudget := p.enterParseBudget()

@@ -334,8 +334,8 @@ func (a *ccoreExtScanner) scanIncluded(src []byte, cursor ccore.ScannerCursor, p
 
 func (a *ccoreExtScanner) scanWithCursor(src []byte, pos int, row, col uint32, cursor *ccore.ScannerCursor, prev []byte, valid []bool, buf []byte, out *ccore.ExtScan) bool {
 	defer func() {
+		a.el.clearSource()
 		if cursor != nil {
-			a.el.rangeCursor = nil
 			a.rangeCursor = ccore.ScannerCursor{}
 		}
 		if r := recover(); r != nil { // a panic ends the parse: release the payload
@@ -391,10 +391,15 @@ func (a *ccoreExtScanner) scanWithCursor(src []byte, pos int, row, col uint32, c
 	return true
 }
 
-// close destroys the scanner payload if one exists (ts_parser__external_scanner_destroy).
-// The payload is detached and live is cleared before anything of the scanner runs,
-// so a panic in Destroy leaves one destruction attempt only: a second close does nothing.
+// close clears the embedded lexer and destroys the scanner payload if one exists
+// (ts_parser__external_scanner_destroy). The lexer and cursor are cleared before
+// any early return or release call so a pooled parser never retains the last
+// document slice. The payload is detached and live is cleared before anything of
+// the scanner runs, so a panic in Destroy leaves one destruction attempt only:
+// a second close does nothing.
 func (a *ccoreExtScanner) close() {
+	a.el.clearSource()
+	a.rangeCursor = ccore.ScannerCursor{}
 	if !a.live {
 		return
 	}

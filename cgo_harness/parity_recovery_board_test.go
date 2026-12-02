@@ -142,8 +142,8 @@ func checkParityRecoveryBoardRatchet(total, agree, hasErrorAgree, minCases, minA
 	return nil
 }
 
-func parityRecoveryParseRoute(tc parityRecoveryCase, src []byte, route *bool, cRoot *sitter.Node) parityRecoveryRouteResult {
-	goTree, goLang, err := parseWithGo(parityCase{name: tc.lang, source: tc.source, candidateRoute: route}, src, nil)
+func parityRecoveryParseRoute(tc parityRecoveryCase, src []byte, cRoot *sitter.Node) parityRecoveryRouteResult {
+	goTree, goLang, err := parseWithGo(parityCase{name: tc.lang, source: tc.source}, src, nil)
 	if err != nil {
 		return parityRecoveryRouteResult{err: err}
 	}
@@ -210,18 +210,16 @@ func TestParityRecoveryBoardRatchetContract(t *testing.T) {
 }
 
 // TestParityRecoveryBoard parses malformed sources on the C oracle and on
-// the Go routes: the default route, the compact candidate route, and the
-// legacy production route. It reports per-language agreement and HasError
-// counts and enforces the non-weakening CI ratchet (parityRecoveryBoardMinAgree
-// and 100% HasError agreement). GTS_PARITY_RECOVERY_STRICT=1 additionally fails
-// on any divergence of the default route.
+// the universal internal/ccore Go route. It reports per-language agreement and
+// HasError counts and enforces the non-weakening CI ratchet
+// (parityRecoveryBoardMinAgree and 100% HasError agreement).
+// GTS_PARITY_RECOVERY_STRICT=1 additionally fails on any divergence from C.
 func TestParityRecoveryBoard(t *testing.T) {
 	strict := parityEnvBool("GTS_PARITY_RECOVERY_STRICT", false)
-	type tally struct{ total, def, hasErr, compact, production int }
+	type tally struct{ total, agree, hasErr int }
 	byLang := map[string]*tally{}
 	var langs []string
 	var divergent []string
-	compact, production := true, false
 	for _, tc := range parityRecoveryCases {
 		src := []byte(tc.source)
 		cLang, err := ParityCLanguage(tc.lang)
@@ -249,29 +247,21 @@ func TestParityRecoveryBoard(t *testing.T) {
 		}
 		tl := byLang[tc.lang]
 		tl.total++
-		def := parityRecoveryParseRoute(tc, src, nil, cRoot)
-		comp := parityRecoveryParseRoute(tc, src, &compact, cRoot)
-		prod := parityRecoveryParseRoute(tc, src, &production, cRoot)
-		if def.agree {
-			tl.def++
+		got := parityRecoveryParseRoute(tc, src, cRoot)
+		if got.agree {
+			tl.agree++
 		}
-		if def.hasErrorAgree {
+		if got.hasErrorAgree {
 			tl.hasErr++
 		}
-		if comp.agree {
-			tl.compact++
-		}
-		if prod.agree {
-			tl.production++
-		}
-		if !def.agree {
+		if !got.agree {
 			detail := ""
-			if def.err != nil {
-				detail = "parse error: " + def.err.Error()
-			} else if def.diff != nil {
-				detail = fmt.Sprintf("%+v", *def.diff)
+			if got.err != nil {
+				detail = "parse error: " + got.err.Error()
+			} else if got.diff != nil {
+				detail = fmt.Sprintf("%+v", *got.diff)
 			}
-			divergent = append(divergent, fmt.Sprintf("%s %q has_error_agree=%t compact=%t production=%t\n    C: %s\n    %s", tc.lang, tc.source, def.hasErrorAgree, comp.agree, prod.agree, cRoot.ToSexp(), detail))
+			divergent = append(divergent, fmt.Sprintf("%s %q has_error_agree=%t\n    C: %s\n    %s", tc.lang, tc.source, got.hasErrorAgree, cRoot.ToSexp(), detail))
 		}
 		cTree.Close()
 		cParser.Close()
@@ -282,12 +272,11 @@ func TestParityRecoveryBoard(t *testing.T) {
 	for _, lang := range langs {
 		tl := byLang[lang]
 		total += tl.total
-		agree += tl.def
+		agree += tl.agree
 		hasErrorAgree += tl.hasErr
-		gate := "ccore"
-		lines = append(lines, fmt.Sprintf("%-11s cases=%2d default=%2d has_error=%2d compact=%2d production=%2d gate=%s", lang, tl.total, tl.def, tl.hasErr, tl.compact, tl.production, gate))
+		lines = append(lines, fmt.Sprintf("%-11s cases=%2d ccore=%2d has_error=%2d", lang, tl.total, tl.agree, tl.hasErr))
 	}
-	t.Logf("recovery board: %d of %d malformed sources build the C tree on the default route (%d of %d HasError agree; ratchet floor %d, v1 gate %d)\n%s",
+	t.Logf("recovery board: %d of %d malformed sources build the C tree on ccore (%d of %d HasError agree; ratchet floor %d, v1 gate %d)\n%s",
 		agree, total, hasErrorAgree, total, parityRecoveryBoardMinAgree, parityRecoveryBoardV1GateFloor, strings.Join(lines, "\n"))
 	for _, d := range divergent {
 		t.Logf("diverge: %s", d)
@@ -296,6 +285,6 @@ func TestParityRecoveryBoard(t *testing.T) {
 		t.Fatal(err)
 	}
 	if strict && len(divergent) > 0 {
-		t.Fatalf("%d malformed sources diverge from C on the default route", len(divergent))
+		t.Fatalf("%d malformed sources diverge from C on ccore", len(divergent))
 	}
 }
