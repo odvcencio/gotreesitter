@@ -1796,15 +1796,15 @@ func ccoreSparseEdit(t *testing.T, what string, tree *gts.Tree, edit gts.InputEd
 }
 
 // ccoreSparseTwinEdit applies edit to the twin with the sparse rebind off, so
-// the twin takes the conversion and the walk over Go nodes.
+// the twin takes the public edit overlay fallback.
 func ccoreSparseTwinEdit(t *testing.T, what string, twin *gts.Tree, edit gts.InputEdit) {
 	t.Helper()
 	madeBefore, _ := gts.CcoreTestViewHeaders(twin)
 	restore := gts.CcoreTestSparseOff()
 	twin.Edit(edit)
 	restore()
-	if _, isView := gts.CcoreTestViewHeaders(twin); isView && madeBefore > 1 {
-		t.Fatalf("%s: the twin with views below its root was not converted", what)
+	if madeBefore > 1 && !gts.CcoreTestOwnerOverlayActive(twin) {
+		t.Fatalf("%s: the twin with exposed nodes below its root did not enter edit overlay", what)
 	}
 }
 

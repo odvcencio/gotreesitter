@@ -1,30 +1,52 @@
 package gotreesitter
 
-import "sort"
+import (
+	"sort"
 
-// cursorFrame tracks a node and the child index within its parent.
-// childIndex is -1 for the cursor root (no parent context).
+	"github.com/odvcencio/gotreesitter/internal/ccore"
+)
+
+const (
+	cursorEagerChildrenThreshold = 64
+	maxCursorRetainedChildrenCap = 256
+)
+
+// cursorFrame tracks one level of TreeCursor navigation.
+// For core-backed trees, exposed stays nil until CurrentNode() is requested,
+// and children is lazily populated and reused per depth across sibling walks so
+// sequential traversal is O(1) amortized without allocating *Node headers.
+// For synthetic trees, exposed is always populated and value.Ordinal stores
+// the child index within the parent.
 type cursorFrame struct {
-	node       *Node
-	childIndex int
+	value    ccore.Node
+	exposed  *Node
+	children []ccore.Node
 }
 
-// TreeCursor provides stateful, O(1) tree navigation.
-// It maintains a stack of (node, childIndex) frames enabling efficient
-// parent, child, and sibling movement without scanning.
+// TreeCursor provides stateful, O(1) amortized tree navigation.
+// It maintains a stack of frames enabling efficient parent, child, and sibling
+// movement without allocating public *Node wrappers until CurrentNode is called.
 //
-// The cursor holds pointers to Nodes. If the underlying Tree is released,
-// edited, or replaced via incremental reparse, the cursor should be recreated.
+// The cursor holds references to the starting Node and its owning tree. If the
+// underlying Tree is released, edited, or replaced via incremental reparse, the
+// cursor should be recreated.
 type TreeCursor struct {
 	stack []cursorFrame
 	tree  *Tree
+}
+
+func cursorRootValue(node *Node) ccore.Node {
+	if node == nil {
+		return ccore.Node{}
+	}
+	return node.value
 }
 
 // NewTreeCursor creates a cursor starting at the given node.
 // The optional tree reference enables field name resolution and text extraction.
 func NewTreeCursor(node *Node, tree *Tree) *TreeCursor {
 	return &TreeCursor{
-		stack: []cursorFrame{{node: node, childIndex: -1}},
+		stack: []cursorFrame{{value: cursorRootValue(node), exposed: node}},
 		tree:  tree,
 	}
 }
@@ -39,8 +61,76 @@ func NewTreeCursorFromTree(tree *Tree) *TreeCursor {
 
 func (c *TreeCursor) ensureStack() {
 	if len(c.stack) == 0 {
-		c.stack = []cursorFrame{{node: nil, childIndex: -1}}
+		c.stack = []cursorFrame{{}}
 	}
+}
+
+func (c *TreeCursor) coreOwner() *treeOwner {
+	if c == nil || len(c.stack) == 0 {
+		return nil
+	}
+	root := c.stack[0].exposed
+	if root == nil || root.owner == nil || root.owner.synthetic != nil || !root.owner.isLiveCore() {
+		return nil
+	}
+	return root.owner
+}
+
+func (c *TreeCursor) pushFrame(val ccore.Node, exposed *Node) {
+	idx := len(c.stack)
+	if idx < cap(c.stack) {
+		c.stack = c.stack[:idx+1]
+		f := &c.stack[idx]
+		f.value = val
+		f.exposed = exposed
+		if f.children != nil {
+			if cap(f.children) > maxCursorRetainedChildrenCap {
+				f.children = nil
+			} else {
+				f.children = f.children[:0]
+			}
+		}
+		return
+	}
+	c.stack = append(c.stack, cursorFrame{value: val, exposed: exposed})
+}
+
+func (c *TreeCursor) pushSyntheticFrame(ord uint32, exposed *Node) {
+	idx := len(c.stack)
+	if idx < cap(c.stack) {
+		c.stack = c.stack[:idx+1]
+		f := &c.stack[idx]
+		f.exposed = exposed
+		f.value.Ordinal = ord
+		return
+	}
+	c.stack = append(c.stack, cursorFrame{value: ccore.Node{Ordinal: ord}, exposed: exposed})
+}
+
+func (c *TreeCursor) setTopFrame(val ccore.Node, exposed *Node) {
+	f := &c.stack[len(c.stack)-1]
+	f.value = val
+	f.exposed = exposed
+	if f.children != nil {
+		if cap(f.children) > maxCursorRetainedChildrenCap {
+			f.children = nil
+		} else {
+			f.children = f.children[:0]
+		}
+	}
+}
+
+func (c *TreeCursor) setTopSyntheticFrame(ord uint32, exposed *Node) {
+	f := &c.stack[len(c.stack)-1]
+	f.exposed = exposed
+	f.value.Ordinal = ord
+}
+
+func (c *TreeCursor) ensureChildren(o *treeOwner, frame *cursorFrame) []ccore.Node {
+	if len(frame.children) == 0 {
+		frame.children = o.rd.Children(frame.value, frame.children[:0])
+	}
+	return frame.children
 }
 
 // CurrentNode returns the node the cursor is currently pointing to.
@@ -49,7 +139,25 @@ func (c *TreeCursor) CurrentNode() *Node {
 	if c == nil || len(c.stack) == 0 {
 		return nil
 	}
-	return c.stack[len(c.stack)-1].node
+	top := len(c.stack) - 1
+	if n := c.stack[top].exposed; n != nil {
+		return n
+	}
+	root := c.stack[0].exposed
+	if root == nil || root.owner == nil || !root.owner.isLiveCore() {
+		return nil
+	}
+	o := root.owner
+	k := top - 1
+	for k > 0 && c.stack[k].exposed == nil {
+		k--
+	}
+	parent := c.stack[k].exposed
+	for i := k + 1; i <= top; i++ {
+		parent = o.intern(c.stack[i].value, parent)
+		c.stack[i].exposed = parent
+	}
+	return parent
 }
 
 // Depth returns the cursor's current depth (0 at the root). Returns 0 for
@@ -64,26 +172,93 @@ func (c *TreeCursor) Depth() int {
 // GotoFirstChild moves the cursor to the first child of the current node.
 // Returns false if the current node has no children.
 func (c *TreeCursor) GotoFirstChild() bool {
-	node := c.CurrentNode()
-	if node == nil || nodeChildCountNoMaterialize(node) == 0 {
+	if c == nil || len(c.stack) == 0 {
 		return false
 	}
-	c.stack = append(c.stack, cursorFrame{node: nodeChildAtForReason(node, 0, materializeForCursor), childIndex: 0})
+	if o := c.coreOwner(); o != nil {
+		cur := &c.stack[len(c.stack)-1]
+		if cur.value.H == 0 {
+			return false
+		}
+		if len(cur.children) > 0 {
+			c.pushFrame(cur.children[0], nil)
+			return true
+		}
+		count := int(o.rd.ChildCount(cur.value))
+		if count == 0 {
+			return false
+		}
+		if count <= cursorEagerChildrenThreshold {
+			kids := c.ensureChildren(o, cur)
+			if len(kids) == 0 {
+				return false
+			}
+			c.pushFrame(kids[0], nil)
+			return true
+		}
+		first, ok := o.rd.Child(cur.value, 0)
+		if !ok {
+			return false
+		}
+		c.pushFrame(first, nil)
+		return true
+	}
+	node := c.stack[len(c.stack)-1].exposed
+	if node == nil || node.owner == nil || node.owner.synthetic == nil {
+		return false
+	}
+	kids := node.owner.synthetic.children
+	if len(kids) == 0 {
+		return false
+	}
+	c.pushSyntheticFrame(0, kids[0])
 	return true
 }
 
 // GotoLastChild moves the cursor to the last child of the current node.
 // Returns false if the current node has no children.
 func (c *TreeCursor) GotoLastChild() bool {
-	node := c.CurrentNode()
-	if node == nil {
+	if c == nil || len(c.stack) == 0 {
 		return false
 	}
-	n := nodeChildCountNoMaterialize(node)
-	if n == 0 {
+	if o := c.coreOwner(); o != nil {
+		cur := &c.stack[len(c.stack)-1]
+		if cur.value.H == 0 {
+			return false
+		}
+		if len(cur.children) > 0 {
+			c.pushFrame(cur.children[len(cur.children)-1], nil)
+			return true
+		}
+		count := int(o.rd.ChildCount(cur.value))
+		if count == 0 {
+			return false
+		}
+		if count <= cursorEagerChildrenThreshold {
+			kids := c.ensureChildren(o, cur)
+			if len(kids) == 0 {
+				return false
+			}
+			c.pushFrame(kids[len(kids)-1], nil)
+			return true
+		}
+		last, ok := o.rd.Child(cur.value, uint32(count-1))
+		if !ok {
+			return false
+		}
+		c.pushFrame(last, nil)
+		return true
+	}
+	node := c.stack[len(c.stack)-1].exposed
+	if node == nil || node.owner == nil || node.owner.synthetic == nil {
 		return false
 	}
-	c.stack = append(c.stack, cursorFrame{node: nodeChildAtForReason(node, n-1, materializeForCursor), childIndex: n - 1})
+	kids := node.owner.synthetic.children
+	if len(kids) == 0 {
+		return false
+	}
+	last := len(kids) - 1
+	c.pushSyntheticFrame(uint32(last), kids[last])
 	return true
 }
 
@@ -94,17 +269,26 @@ func (c *TreeCursor) GotoNextSibling() bool {
 	if c == nil || len(c.stack) < 2 {
 		return false
 	}
-	frame := &c.stack[len(c.stack)-1]
-	parentNode := c.stack[len(c.stack)-2].node
-	if parentNode == nil {
+	if o := c.coreOwner(); o != nil {
+		parent := &c.stack[len(c.stack)-2]
+		next := int(c.stack[len(c.stack)-1].value.Ordinal) + 1
+		kids := c.ensureChildren(o, parent)
+		if next >= len(kids) {
+			return false
+		}
+		c.setTopFrame(kids[next], nil)
+		return true
+	}
+	parentNode := c.stack[len(c.stack)-2].exposed
+	if parentNode == nil || parentNode.owner == nil || parentNode.owner.synthetic == nil {
 		return false
 	}
-	next := frame.childIndex + 1
-	if next >= nodeChildCountNoMaterialize(parentNode) {
+	next := int(c.stack[len(c.stack)-1].value.Ordinal) + 1
+	kids := parentNode.owner.synthetic.children
+	if next >= len(kids) {
 		return false
 	}
-	frame.childIndex = next
-	frame.node = nodeChildAtForReason(parentNode, next, materializeForCursor)
+	c.setTopSyntheticFrame(uint32(next), kids[next])
 	return true
 }
 
@@ -115,17 +299,30 @@ func (c *TreeCursor) GotoPrevSibling() bool {
 	if c == nil || len(c.stack) < 2 {
 		return false
 	}
-	frame := &c.stack[len(c.stack)-1]
-	parentNode := c.stack[len(c.stack)-2].node
-	if parentNode == nil {
+	if o := c.coreOwner(); o != nil {
+		curOrd := c.stack[len(c.stack)-1].value.Ordinal
+		if curOrd == 0 {
+			return false
+		}
+		parent := &c.stack[len(c.stack)-2]
+		prev := int(curOrd) - 1
+		kids := c.ensureChildren(o, parent)
+		if prev >= len(kids) {
+			return false
+		}
+		c.setTopFrame(kids[prev], nil)
+		return true
+	}
+	parentNode := c.stack[len(c.stack)-2].exposed
+	if parentNode == nil || parentNode.owner == nil || parentNode.owner.synthetic == nil {
 		return false
 	}
-	prev := frame.childIndex - 1
-	if prev < 0 {
+	curOrd := c.stack[len(c.stack)-1].value.Ordinal
+	if curOrd == 0 {
 		return false
 	}
-	frame.childIndex = prev
-	frame.node = nodeChildAtForReason(parentNode, prev, materializeForCursor)
+	prev := int(curOrd) - 1
+	c.setTopSyntheticFrame(uint32(prev), parentNode.owner.synthetic.children[prev])
 	return true
 }
 
@@ -135,7 +332,17 @@ func (c *TreeCursor) GotoParent() bool {
 	if c == nil || len(c.stack) < 2 {
 		return false
 	}
-	c.stack = c.stack[:len(c.stack)-1]
+	idx := len(c.stack) - 1
+	f := &c.stack[idx]
+	f.exposed = nil
+	if f.children != nil {
+		if cap(f.children) > maxCursorRetainedChildrenCap {
+			f.children = nil
+		} else {
+			f.children = f.children[:0]
+		}
+	}
+	c.stack = c.stack[:idx]
 	return true
 }
 
@@ -146,20 +353,14 @@ func (c *TreeCursor) CurrentFieldID() FieldID {
 	if c == nil || len(c.stack) < 2 {
 		return 0
 	}
-	frame := c.stack[len(c.stack)-1]
-	parentNode := c.stack[len(c.stack)-2].node
+	if o := c.coreOwner(); o != nil {
+		return FieldID(c.stack[len(c.stack)-1].value.CField)
+	}
+	parentNode := c.stack[len(c.stack)-2].exposed
 	if parentNode == nil {
 		return 0
 	}
-	if a := parentNode.ownerArena; a != nil && a.ccore != nil { // a tree built by internal/ccore: C's cursor field
-		if v, ok := nodeViews(parentNode).(nodeFieldBacking); ok {
-			return v.cursorFieldAt(parentNode, frame.childIndex)
-		}
-		if fid, ok := a.ccore.cursorField(parentNode, frame.childIndex); ok {
-			return fid
-		}
-	}
-	return nodeFieldIDAt(parentNode, frame.childIndex)
+	return nodeCursorFieldAt(parentNode, int(c.stack[len(c.stack)-1].value.Ordinal))
 }
 
 // CurrentFieldName returns the field name of the current node within its parent.
@@ -180,39 +381,32 @@ func (c *TreeCursor) CurrentFieldName() string {
 // GotoChildByFieldID moves the cursor to the first child with the given field ID.
 // Returns false if no child has that field.
 func (c *TreeCursor) GotoChildByFieldID(fid FieldID) bool {
-	if fid == 0 {
+	if fid == 0 || c == nil || len(c.stack) == 0 {
 		// Field ID 0 is a sentinel meaning "no field assignment".
+		return false
+	}
+	if o := c.coreOwner(); o != nil {
+		cur := &c.stack[len(c.stack)-1]
+		if cur.value.H == 0 || o.rd.ChildCount(cur.value) == 0 {
+			return false
+		}
+		kids := c.ensureChildren(o, cur)
+		for i := range kids {
+			if FieldID(kids[i].CField) == fid {
+				c.pushFrame(kids[i], nil)
+				return true
+			}
+		}
 		return false
 	}
 	node := c.CurrentNode()
 	if node == nil {
 		return false
 	}
-	count := nodeChildCountNoMaterialize(node)
-	if a := node.ownerArena; a != nil && a.ccore != nil {
-		if v, ok := nodeViews(node).(nodeFieldBacking); ok {
-			child, index := v.cursorChildByField(node, fid)
-			if child == nil {
-				return false
-			}
-			c.stack = append(c.stack, cursorFrame{node: child, childIndex: index})
-			return true
-		}
-		for i := 0; i < count; i++ {
-			field, known := a.ccore.cursorField(node, i)
-			if !known {
-				field = nodeFieldIDAt(node, i)
-			}
-			if field == fid {
-				c.stack = append(c.stack, cursorFrame{node: nodeChildAtForReason(node, i, materializeForCursor), childIndex: i})
-				return true
-			}
-		}
-		return false
-	}
+	count := node.ChildCount()
 	for i := 0; i < count; i++ {
-		if nodeFieldIDAt(node, i) == fid {
-			c.stack = append(c.stack, cursorFrame{node: nodeChildAtForReason(node, i, materializeForCursor), childIndex: i})
+		if nodeCursorFieldAt(node, i) == fid {
+			c.pushFrame(ccore.Node{Ordinal: uint32(i)}, node.Child(i))
 			return true
 		}
 	}
@@ -240,19 +434,63 @@ func (c *TreeCursor) GotoChildByFieldName(name string) bool {
 // GotoFirstNamedChild moves the cursor to the first named child of the
 // current node, skipping anonymous nodes. Returns false if no named child exists.
 func (c *TreeCursor) GotoFirstNamedChild() bool {
+	if c == nil || len(c.stack) == 0 {
+		return false
+	}
+	if o := c.coreOwner(); o != nil {
+		cur := &c.stack[len(c.stack)-1]
+		if cur.value.H == 0 {
+			return false
+		}
+		if len(cur.children) > 0 {
+			for i := range cur.children {
+				if o.rd.Named(cur.children[i]) {
+					c.pushFrame(cur.children[i], nil)
+					return true
+				}
+			}
+			return false
+		}
+		count := int(o.rd.ChildCount(cur.value))
+		if count == 0 {
+			return false
+		}
+		if count <= cursorEagerChildrenThreshold {
+			kids := c.ensureChildren(o, cur)
+			for i := range kids {
+				if o.rd.Named(kids[i]) {
+					c.pushFrame(kids[i], nil)
+					return true
+				}
+			}
+			return false
+		}
+		k, found, quirk := o.rd.NamedChildChecked(cur.value, 0)
+		if !quirk {
+			if !found {
+				return false
+			}
+			c.pushFrame(k, nil)
+			return true
+		}
+		kids := c.ensureChildren(o, cur)
+		for i := range kids {
+			if o.rd.Named(kids[i]) {
+				c.pushFrame(kids[i], nil)
+				return true
+			}
+		}
+		return false
+	}
 	node := c.CurrentNode()
 	if node == nil {
 		return false
 	}
-	count := nodeChildCountNoMaterialize(node)
+	count := node.ChildCount()
 	for i := 0; i < count; i++ {
-		entry, ok := nodeChildEntryAtNoMaterialize(node, i)
-		if !ok || !stackEntryNodeIsNamed(entry) {
-			continue
-		}
-		child := nodeChildAtForReason(node, i, materializeForCursor)
-		if child != nil {
-			c.stack = append(c.stack, cursorFrame{node: child, childIndex: i})
+		child := node.Child(i)
+		if child != nil && child.IsNamed() {
+			c.pushFrame(ccore.Node{Ordinal: uint32(i)}, child)
 			return true
 		}
 	}
@@ -262,18 +500,63 @@ func (c *TreeCursor) GotoFirstNamedChild() bool {
 // GotoLastNamedChild moves the cursor to the last named child of the
 // current node, skipping anonymous nodes. Returns false if no named child exists.
 func (c *TreeCursor) GotoLastNamedChild() bool {
+	if c == nil || len(c.stack) == 0 {
+		return false
+	}
+	if o := c.coreOwner(); o != nil {
+		cur := &c.stack[len(c.stack)-1]
+		if cur.value.H == 0 {
+			return false
+		}
+		if len(cur.children) > 0 {
+			for i := len(cur.children) - 1; i >= 0; i-- {
+				if o.rd.Named(cur.children[i]) {
+					c.pushFrame(cur.children[i], nil)
+					return true
+				}
+			}
+			return false
+		}
+		count := int(o.rd.ChildCount(cur.value))
+		if count == 0 {
+			return false
+		}
+		if count <= cursorEagerChildrenThreshold {
+			kids := c.ensureChildren(o, cur)
+			for i := len(kids) - 1; i >= 0; i-- {
+				if o.rd.Named(kids[i]) {
+					c.pushFrame(kids[i], nil)
+					return true
+				}
+			}
+			return false
+		}
+		nc := o.rd.NamedChildCount(cur.value)
+		if nc == 0 {
+			return false
+		}
+		k, found, quirk := o.rd.NamedChildChecked(cur.value, nc-1)
+		if !quirk && found {
+			c.pushFrame(k, nil)
+			return true
+		}
+		kids := c.ensureChildren(o, cur)
+		for i := len(kids) - 1; i >= 0; i-- {
+			if o.rd.Named(kids[i]) {
+				c.pushFrame(kids[i], nil)
+				return true
+			}
+		}
+		return false
+	}
 	node := c.CurrentNode()
 	if node == nil {
 		return false
 	}
-	for i := nodeChildCountNoMaterialize(node) - 1; i >= 0; i-- {
-		entry, ok := nodeChildEntryAtNoMaterialize(node, i)
-		if !ok || !stackEntryNodeIsNamed(entry) {
-			continue
-		}
-		child := nodeChildAtForReason(node, i, materializeForCursor)
-		if child != nil {
-			c.stack = append(c.stack, cursorFrame{node: child, childIndex: i})
+	for i := node.ChildCount() - 1; i >= 0; i-- {
+		child := node.Child(i)
+		if child != nil && child.IsNamed() {
+			c.pushFrame(ccore.Node{Ordinal: uint32(i)}, child)
 			return true
 		}
 	}
@@ -287,21 +570,27 @@ func (c *TreeCursor) GotoNextNamedSibling() bool {
 	if c == nil || len(c.stack) < 2 {
 		return false
 	}
-	frame := &c.stack[len(c.stack)-1]
-	parentNode := c.stack[len(c.stack)-2].node
+	if o := c.coreOwner(); o != nil {
+		parent := &c.stack[len(c.stack)-2]
+		start := int(c.stack[len(c.stack)-1].value.Ordinal) + 1
+		kids := c.ensureChildren(o, parent)
+		for i := start; i < len(kids); i++ {
+			if o.rd.Named(kids[i]) {
+				c.setTopFrame(kids[i], nil)
+				return true
+			}
+		}
+		return false
+	}
+	parentNode := c.stack[len(c.stack)-2].exposed
 	if parentNode == nil {
 		return false
 	}
-	count := nodeChildCountNoMaterialize(parentNode)
-	for i := frame.childIndex + 1; i < count; i++ {
-		entry, ok := nodeChildEntryAtNoMaterialize(parentNode, i)
-		if !ok || !stackEntryNodeIsNamed(entry) {
-			continue
-		}
-		child := nodeChildAtForReason(parentNode, i, materializeForCursor)
-		if child != nil {
-			frame.childIndex = i
-			frame.node = child
+	count := parentNode.ChildCount()
+	for i := int(c.stack[len(c.stack)-1].value.Ordinal) + 1; i < count; i++ {
+		child := parentNode.Child(i)
+		if child != nil && child.IsNamed() {
+			c.setTopFrame(ccore.Node{Ordinal: uint32(i)}, child)
 			return true
 		}
 	}
@@ -315,20 +604,34 @@ func (c *TreeCursor) GotoPrevNamedSibling() bool {
 	if c == nil || len(c.stack) < 2 {
 		return false
 	}
-	frame := &c.stack[len(c.stack)-1]
-	parentNode := c.stack[len(c.stack)-2].node
+	if o := c.coreOwner(); o != nil {
+		curOrd := c.stack[len(c.stack)-1].value.Ordinal
+		if curOrd == 0 {
+			return false
+		}
+		parent := &c.stack[len(c.stack)-2]
+		kids := c.ensureChildren(o, parent)
+		start := min(int(curOrd)-1, len(kids)-1)
+		for i := start; i >= 0; i-- {
+			if o.rd.Named(kids[i]) {
+				c.setTopFrame(kids[i], nil)
+				return true
+			}
+		}
+		return false
+	}
+	parentNode := c.stack[len(c.stack)-2].exposed
 	if parentNode == nil {
 		return false
 	}
-	for i := frame.childIndex - 1; i >= 0; i-- {
-		entry, ok := nodeChildEntryAtNoMaterialize(parentNode, i)
-		if !ok || !stackEntryNodeIsNamed(entry) {
-			continue
-		}
-		child := nodeChildAtForReason(parentNode, i, materializeForCursor)
-		if child != nil {
-			frame.childIndex = i
-			frame.node = child
+	curOrd := c.stack[len(c.stack)-1].value.Ordinal
+	if curOrd == 0 {
+		return false
+	}
+	for i := int(curOrd) - 1; i >= 0; i-- {
+		child := parentNode.Child(i)
+		if child != nil && child.IsNamed() {
+			c.setTopFrame(ccore.Node{Ordinal: uint32(i)}, child)
 			return true
 		}
 	}
@@ -346,19 +649,150 @@ func pointGreaterThan(a, b Point) bool {
 // contains targetByte (i.e., first child where endByte > targetByte).
 // Returns the child index, or -1 when no child contains the byte.
 func (c *TreeCursor) GotoFirstChildForByte(targetByte uint32) int64 {
+	if c == nil || len(c.stack) == 0 {
+		return -1
+	}
+	if o := c.coreOwner(); o != nil {
+		cur := &c.stack[len(c.stack)-1]
+		if cur.value.H == 0 {
+			return -1
+		}
+		if o.overlay != nil {
+			states, hasOff := o.overlayChildrenForStack(c.stack)
+			if len(states) == 0 {
+				return -1
+			}
+			i := len(states)
+			if o.offset != nil || hasOff {
+				for j := range states {
+					if states[j].endByte > targetByte {
+						i = j
+						break
+					}
+				}
+			} else {
+				i = sort.Search(len(states), func(i int) bool {
+					return states[i].endByte > targetByte
+				})
+			}
+			if i >= len(states) {
+				return -1
+			}
+			if len(cur.children) > 0 || len(states) <= cursorEagerChildrenThreshold {
+				kids := c.ensureChildren(o, cur)
+				if i >= len(kids) {
+					return -1
+				}
+				c.pushFrame(kids[i], nil)
+				return int64(i)
+			}
+			k, ok := o.rd.Child(cur.value, uint32(i))
+			if !ok {
+				return -1
+			}
+			c.pushFrame(k, nil)
+			return int64(i)
+		}
+		childCount := int(o.rd.ChildCount(cur.value))
+		if childCount == 0 {
+			return -1
+		}
+		if len(cur.children) > 0 || childCount <= cursorEagerChildrenThreshold {
+			kids := c.ensureChildren(o, cur)
+			i := len(kids)
+			if o.offset != nil {
+				for j := range kids {
+					_, eb := o.valueByteRange(kids[j])
+					if eb > targetByte {
+						i = j
+						break
+					}
+				}
+			} else {
+				i = sort.Search(len(kids), func(i int) bool {
+					_, eb := o.valueByteRange(kids[i])
+					return eb > targetByte
+				})
+			}
+			if i >= len(kids) {
+				return -1
+			}
+			c.pushFrame(kids[i], nil)
+			return int64(i)
+		}
+		if o.offset != nil {
+			for i := 0; i < childCount; i++ {
+				k, ok := o.rd.Child(cur.value, uint32(i))
+				if !ok {
+					break
+				}
+				_, eb := o.valueByteRange(k)
+				if eb > targetByte {
+					c.pushFrame(k, nil)
+					return int64(i)
+				}
+			}
+			return -1
+		}
+		var found ccore.Node
+		foundIdx := -1
+		i := sort.Search(childCount, func(i int) bool {
+			k, ok := o.rd.Child(cur.value, uint32(i))
+			if !ok {
+				return false
+			}
+			_, eb := o.valueByteRange(k)
+			if eb > targetByte {
+				found = k
+				foundIdx = i
+				return true
+			}
+			return false
+		})
+		if i >= childCount {
+			return -1
+		}
+		if foundIdx != i {
+			var ok bool
+			found, ok = o.rd.Child(cur.value, uint32(i))
+			if !ok {
+				return -1
+			}
+		}
+		c.pushFrame(found, nil)
+		return int64(i)
+	}
 	node := c.CurrentNode()
-	childCount := nodeChildCountNoMaterialize(node)
+	childCount := node.ChildCount()
 	if node == nil || childCount == 0 {
 		return -1
 	}
-	i := sort.Search(childCount, func(i int) bool {
-		entry, ok := nodeChildEntryAtNoMaterialize(node, i)
-		return ok && stackEntryNodeEndByte(entry) > targetByte
-	})
+	needsLinear := node.owner != nil && node.owner.synthetic != nil && node.owner.synthetic.flags&nodeFlagHasOffset != 0
+	if !needsLinear && childCount > 1 {
+		first, last := node.Child(0), node.Child(childCount-1)
+		if first != nil && last != nil && first.EndByte() > last.EndByte() {
+			needsLinear = true
+		}
+	}
+	i := childCount
+	if needsLinear {
+		for j := 0; j < childCount; j++ {
+			child := node.Child(j)
+			if child != nil && child.EndByte() > targetByte {
+				i = j
+				break
+			}
+		}
+	} else {
+		i = sort.Search(childCount, func(i int) bool {
+			child := node.Child(i)
+			return child != nil && child.EndByte() > targetByte
+		})
+	}
 	if i >= childCount {
 		return -1
 	}
-	c.stack = append(c.stack, cursorFrame{node: nodeChildAtForReason(node, i, materializeForCursor), childIndex: i})
+	c.pushFrame(ccore.Node{Ordinal: uint32(i)}, node.Child(i))
 	return int64(i)
 }
 
@@ -366,19 +800,146 @@ func (c *TreeCursor) GotoFirstChildForByte(targetByte uint32) int64 {
 // contains targetPoint (i.e., first child where endPoint > targetPoint).
 // Returns the child index, or -1 when no child contains the point.
 func (c *TreeCursor) GotoFirstChildForPoint(targetPoint Point) int64 {
+	if c == nil || len(c.stack) == 0 {
+		return -1
+	}
+	if o := c.coreOwner(); o != nil {
+		cur := &c.stack[len(c.stack)-1]
+		if cur.value.H == 0 {
+			return -1
+		}
+		if o.overlay != nil {
+			states, hasOff := o.overlayChildrenForStack(c.stack)
+			if len(states) == 0 {
+				return -1
+			}
+			i := len(states)
+			if o.offset != nil || hasOff {
+				for j := range states {
+					if pointGreaterThan(states[j].endPoint, targetPoint) {
+						i = j
+						break
+					}
+				}
+			} else {
+				i = sort.Search(len(states), func(i int) bool {
+					return pointGreaterThan(states[i].endPoint, targetPoint)
+				})
+			}
+			if i >= len(states) {
+				return -1
+			}
+			if len(cur.children) > 0 || len(states) <= cursorEagerChildrenThreshold {
+				kids := c.ensureChildren(o, cur)
+				if i >= len(kids) {
+					return -1
+				}
+				c.pushFrame(kids[i], nil)
+				return int64(i)
+			}
+			k, ok := o.rd.Child(cur.value, uint32(i))
+			if !ok {
+				return -1
+			}
+			c.pushFrame(k, nil)
+			return int64(i)
+		}
+		childCount := int(o.rd.ChildCount(cur.value))
+		if childCount == 0 {
+			return -1
+		}
+		if len(cur.children) > 0 || childCount <= cursorEagerChildrenThreshold {
+			kids := c.ensureChildren(o, cur)
+			i := len(kids)
+			if o.offset != nil {
+				for j := range kids {
+					if pointGreaterThan(o.valueEndPoint(kids[j]), targetPoint) {
+						i = j
+						break
+					}
+				}
+			} else {
+				i = sort.Search(len(kids), func(i int) bool {
+					return pointGreaterThan(o.valueEndPoint(kids[i]), targetPoint)
+				})
+			}
+			if i >= len(kids) {
+				return -1
+			}
+			c.pushFrame(kids[i], nil)
+			return int64(i)
+		}
+		if o.offset != nil {
+			for i := 0; i < childCount; i++ {
+				k, ok := o.rd.Child(cur.value, uint32(i))
+				if !ok {
+					break
+				}
+				if pointGreaterThan(o.valueEndPoint(k), targetPoint) {
+					c.pushFrame(k, nil)
+					return int64(i)
+				}
+			}
+			return -1
+		}
+		var found ccore.Node
+		foundIdx := -1
+		i := sort.Search(childCount, func(i int) bool {
+			k, ok := o.rd.Child(cur.value, uint32(i))
+			if !ok {
+				return false
+			}
+			if pointGreaterThan(o.valueEndPoint(k), targetPoint) {
+				found = k
+				foundIdx = i
+				return true
+			}
+			return false
+		})
+		if i >= childCount {
+			return -1
+		}
+		if foundIdx != i {
+			var ok bool
+			found, ok = o.rd.Child(cur.value, uint32(i))
+			if !ok {
+				return -1
+			}
+		}
+		c.pushFrame(found, nil)
+		return int64(i)
+	}
 	node := c.CurrentNode()
-	childCount := nodeChildCountNoMaterialize(node)
+	childCount := node.ChildCount()
 	if node == nil || childCount == 0 {
 		return -1
 	}
-	i := sort.Search(childCount, func(i int) bool {
-		entry, ok := nodeChildEntryAtNoMaterialize(node, i)
-		return ok && pointGreaterThan(stackEntryNodeEndPoint(entry), targetPoint)
-	})
+	needsLinear := node.owner != nil && node.owner.synthetic != nil && node.owner.synthetic.flags&nodeFlagHasOffset != 0
+	if !needsLinear && childCount > 1 {
+		first, last := node.Child(0), node.Child(childCount-1)
+		if first != nil && last != nil && pointGreaterThan(first.EndPoint(), last.EndPoint()) {
+			needsLinear = true
+		}
+	}
+	i := childCount
+	if needsLinear {
+		for j := 0; j < childCount; j++ {
+			child := node.Child(j)
+			if child != nil && pointGreaterThan(child.EndPoint(), targetPoint) {
+				i = j
+				break
+			}
+		}
+	} else {
+		i = sort.Search(childCount, func(i int) bool {
+			child := node.Child(i)
+			return child != nil && pointGreaterThan(child.EndPoint(), targetPoint)
+		})
+	}
 	if i >= childCount {
 		return -1
 	}
-	c.stack = append(c.stack, cursorFrame{node: nodeChildAtForReason(node, i, materializeForCursor), childIndex: i})
+	c.pushFrame(ccore.Node{Ordinal: uint32(i)}, node.Child(i))
 	return int64(i)
 }
 
@@ -389,8 +950,31 @@ func (c *TreeCursor) Reset(node *Node) {
 		return
 	}
 	c.ensureStack()
+	for i := 1; i < len(c.stack); i++ {
+		c.stack[i].exposed = nil
+		if c.stack[i].children != nil {
+			if cap(c.stack[i].children) > maxCursorRetainedChildrenCap {
+				c.stack[i].children = nil
+			} else {
+				c.stack[i].children = c.stack[i].children[:0]
+			}
+		}
+	}
 	c.stack = c.stack[:1]
-	c.stack[0] = cursorFrame{node: node, childIndex: -1}
+	f := &c.stack[0]
+	f.exposed = node
+	if node != nil && node.owner != nil && node.owner.synthetic == nil {
+		f.value = node.value
+	} else {
+		f.value.Ordinal = 0
+	}
+	if f.children != nil {
+		if cap(f.children) > maxCursorRetainedChildrenCap {
+			f.children = nil
+		} else {
+			f.children = f.children[:0]
+		}
+	}
 }
 
 // ResetTree resets the cursor to the root of a new tree. Does nothing for
@@ -415,7 +999,13 @@ func (c *TreeCursor) Copy() *TreeCursor {
 		return nil
 	}
 	newStack := make([]cursorFrame, len(c.stack))
-	copy(newStack, c.stack)
+	for i := range c.stack {
+		// Do not share cached children slices across independent cursors.
+		newStack[i] = cursorFrame{
+			value:   c.stack[i].value,
+			exposed: c.stack[i].exposed,
+		}
+	}
 	return &TreeCursor{
 		stack: newStack,
 		tree:  c.tree,
@@ -426,15 +1016,22 @@ func (c *TreeCursor) Copy() *TreeCursor {
 // Requires a tree with a language to be associated. Returns "" for a nil
 // cursor.
 func (c *TreeCursor) CurrentNodeType() string {
-	if c == nil || c.tree == nil {
-		return ""
-	}
-	node := c.CurrentNode()
-	if node == nil {
+	if c == nil || c.tree == nil || len(c.stack) == 0 {
 		return ""
 	}
 	lang := c.tree.Language()
 	if lang == nil {
+		return ""
+	}
+	if o := c.coreOwner(); o != nil {
+		val := c.stack[len(c.stack)-1].value
+		if val.H == 0 {
+			return ""
+		}
+		return symbolTypeName(Symbol(o.rd.Symbol(val)), lang)
+	}
+	node := c.CurrentNode()
+	if node == nil {
 		return ""
 	}
 	return node.Type(lang)
@@ -444,18 +1041,50 @@ func (c *TreeCursor) CurrentNodeType() string {
 // Requires a tree with source to be associated. Returns "" for a nil
 // cursor.
 func (c *TreeCursor) CurrentNodeText() string {
-	if c == nil || c.tree == nil {
+	if c == nil || c.tree == nil || len(c.stack) == 0 {
 		return ""
+	}
+	source := c.tree.Source()
+	if o := c.coreOwner(); o != nil {
+		var sb, eb uint32
+		if o.overlay != nil {
+			st := o.overlayStateForStack(c.stack)
+			if st == nil {
+				return ""
+			}
+			sb, eb = st.startByte, st.endByte
+		} else {
+			val := c.stack[len(c.stack)-1].value
+			if val.H == 0 {
+				return ""
+			}
+			sb, eb = o.valueByteRange(val)
+		}
+		start, end := int(sb), int(eb)
+		if end < start || start > len(source) || end > len(source) {
+			return ""
+		}
+		return string(source[start:end])
 	}
 	node := c.CurrentNode()
 	if node == nil {
 		return ""
 	}
-	return node.Text(c.tree.Source())
+	return node.Text(source)
 }
 
 // CurrentNodeIsNamed returns whether the current node is a named node.
 func (c *TreeCursor) CurrentNodeIsNamed() bool {
+	if c == nil || len(c.stack) == 0 {
+		return false
+	}
+	if o := c.coreOwner(); o != nil {
+		val := c.stack[len(c.stack)-1].value
+		if val.H == 0 {
+			return false
+		}
+		return o.rd.Named(val)
+	}
 	node := c.CurrentNode()
 	if node == nil {
 		return false

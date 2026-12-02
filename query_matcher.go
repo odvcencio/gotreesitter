@@ -276,18 +276,15 @@ func nodeChildIndexInParent(node *Node, parent *Node) int {
 	if node == nil || parent == nil {
 		return -1
 	}
-	if views := nodeViews(node); views != nil {
-		actual, index, ok := views.parent(node)
-		if ok && actual == parent {
-			return index
+	if actual, idx, ok := nodeParentLink(node); ok {
+		if actual == parent {
+			return idx
 		}
 		return -1
 	}
-	if idx := int(node.childIndex); idx >= 0 && idx < len(parent.children) && parent.children[idx] == node {
-		return idx
-	}
-	for i, child := range parent.children {
-		if child == node {
+	childCount := parent.ChildCount()
+	for i := 0; i < childCount; i++ {
+		if parent.Child(i) == node {
 			return i
 		}
 	}
@@ -694,8 +691,7 @@ func (c *childCandidateCollector) fieldEnds(childIdx int) bool {
 	if c.fieldName == "" || c.step.quantifier != queryQuantifierOne {
 		return false
 	}
-	a := c.parent.ownerArena
-	if a == nil || a.ccore == nil || !c.fieldMatches(childIdx) {
+	if !nodeHasCoreFields(c.parent) || !c.fieldMatches(childIdx) {
 		return false
 	}
 	return !queryChildCanHaveLaterSiblingsWithField(c.parent, childIdx)
@@ -728,7 +724,7 @@ func (c *childCandidateCollector) fieldMatches(childIdx int) bool {
 	if c.fieldName == "" {
 		return true
 	}
-	if a := c.parent.ownerArena; a != nil && a.ccore != nil {
+	if nodeHasCoreFields(c.parent) {
 		field, _ := c.lang.FieldByName(c.fieldName)
 		return (publicQueryReader{}).ChildHasField(c.parent, childIdx, field, c.lang)
 	}
@@ -1356,7 +1352,7 @@ func (q *Query) alternativeFieldMatches(alt *alternativeSymbol, node *Node, pare
 	if fieldName == "" {
 		return false
 	}
-	if a := parent.ownerArena; a != nil && a.ccore != nil {
+	if nodeHasCoreFields(parent) {
 		return (publicQueryReader{}).ChildHasField(parent, childIdx, alt.field, lang)
 	}
 	return parent.FieldNameForChild(childIdx, lang) == fieldName

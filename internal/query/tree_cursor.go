@@ -1,6 +1,10 @@
 package query
 
-import "github.com/odvcencio/gotreesitter/internal/ccore"
+import (
+	"math"
+
+	"github.com/odvcencio/gotreesitter/internal/ccore"
+)
 
 // TreeStep mirrors C TreeCursorStep (C/tree_cursor.h).
 type TreeStep uint8
@@ -19,6 +23,16 @@ type treeCursorEntry struct {
 	slot                 uint32
 	childIndex           uint32
 	structuralChildIndex uint32
+	visOrdinal           uint32
+	occID                uint32
+}
+
+// occStep records one visible-child link in the occurrence ancestry arena of a
+// ccoreTreeCursor so captures can be resolved back to exact (parent, ordinal)
+// occurrences even when shared zero-width parent records repeat at the same byte.
+type occStep struct {
+	parent uint32
+	ord    uint32
 }
 
 // NodeStatus holds the facts C ts_tree_cursor_current_status computes
@@ -62,6 +76,7 @@ type ccoreTreeCursor struct {
 	lang      *Language
 	rootAlias ccore.Symbol
 	stack     []treeCursorEntry
+	occNodes  []occStep
 }
 
 var _ TreeCursor[ccore.Node] = (*ccoreTreeCursor)(nil)
@@ -86,6 +101,12 @@ func (tc *ccoreTreeCursor) reset(reader ccore.NodeReader, lang *Language, node c
 		tc.stack = make([]treeCursorEntry, 0, 64)
 	} else {
 		tc.stack = tc.stack[:0]
+	}
+	if cap(tc.occNodes) < 64 {
+		tc.occNodes = make([]occStep, 1, 64)
+	} else {
+		tc.occNodes = tc.occNodes[:1]
+		tc.occNodes[0] = occStep{}
 	}
 	if node.H != 0 {
 		tc.stack = append(tc.stack, treeCursorEntry{
@@ -168,15 +189,21 @@ func (it *cursorChildIter) next(out *treeCursorEntry, visible *bool) bool {
 // GotoFirstChildInternal is C ts_tree_cursor_goto_first_child_internal
 // (C/tree_cursor.c:195-211).
 func (tc *ccoreTreeCursor) GotoFirstChildInternal() TreeStep {
+	vis := uint32(0)
+	if len(tc.stack) > 0 && !tc.isEntryVisible(len(tc.stack)-1) {
+		vis = tc.stack[len(tc.stack)-1].visOrdinal
+	}
 	it := tc.iterateChildren()
 	var entry treeCursorEntry
 	var visible bool
 	for it.next(&entry, &visible) {
 		if visible {
+			entry.visOrdinal = vis
 			tc.stack = append(tc.stack, entry)
 			return TreeStepVisible
 		}
 		if tc.reader.S.VisibleChildCount(entry.h) > 0 {
+			entry.visOrdinal = vis
 			tc.stack = append(tc.stack, entry)
 			return TreeStepHidden
 		}
@@ -191,6 +218,7 @@ func (tc *ccoreTreeCursor) GotoNextSiblingInternal() TreeStep {
 	for len(tc.stack) > 1 {
 		entry := tc.stack[len(tc.stack)-1]
 		tc.stack = tc.stack[:len(tc.stack)-1]
+		vis := entry.visOrdinal
 
 		it := tc.iterateChildren()
 		it.childIdx = entry.childIndex
@@ -202,13 +230,20 @@ func (tc *ccoreTreeCursor) GotoNextSiblingInternal() TreeStep {
 		if visible && len(tc.stack)+1 < initialSize {
 			break
 		}
+		if visible {
+			vis++
+		} else {
+			vis += tc.reader.S.VisibleChildCount(entry.h)
+		}
 
 		for it.next(&entry, &visible) {
 			if visible {
+				entry.visOrdinal = vis
 				tc.stack = append(tc.stack, entry)
 				return TreeStepVisible
 			}
 			if tc.reader.S.VisibleChildCount(entry.h) > 0 {
+				entry.visOrdinal = vis
 				tc.stack = append(tc.stack, entry)
 				return TreeStepHidden
 			}
@@ -229,26 +264,56 @@ func (tc *ccoreTreeCursor) GotoParent() bool {
 	return false
 }
 
+func (tc *ccoreTreeCursor) ensureVisibleOccID(idx int) uint32 {
+	if idx <= 0 {
+		return 0
+	}
+	if id := tc.stack[idx].occID; id != 0 {
+		return id
+	}
+	pIdx := idx - 1
+	for pIdx > 0 && !tc.isEntryVisible(pIdx) {
+		pIdx--
+	}
+	parentOcc := tc.ensureVisibleOccID(pIdx)
+	if len(tc.occNodes) >= math.MaxUint32 {
+		return 0
+	}
+	id := uint32(len(tc.occNodes))
+	tc.occNodes = append(tc.occNodes, occStep{
+		parent: parentOcc,
+		ord:    tc.stack[idx].visOrdinal,
+	})
+	tc.stack[idx].occID = id
+	return id
+}
+
 // CurrentNode is C ts_tree_cursor_current_node (C/tree_cursor.c:483-502).
 func (tc *ccoreTreeCursor) CurrentNode() ccore.Node {
-	last := &tc.stack[len(tc.stack)-1]
+	top := len(tc.stack) - 1
+	last := &tc.stack[top]
 	isExtra := tc.reader.S.Extra(last.h)
 	var alias ccore.Symbol
 	if !isExtra {
-		if len(tc.stack) > 1 {
-			parent := &tc.stack[len(tc.stack)-2]
+		if top > 0 {
+			parent := &tc.stack[top-1]
 			prod := tc.reader.S.ProductionID(parent.h)
 			alias = ccore.Symbol(tc.lang.aliasAt(prod, last.structuralChildIndex))
 		} else {
 			alias = tc.rootAlias
 		}
 	}
+	var occID uint32
+	if top > 0 && (alias != 0 || tc.reader.S.Visible(last.h)) {
+		occID = tc.ensureVisibleOccID(top)
+	}
 	return ccore.Node{
-		H:     last.h,
-		List:  last.list,
-		Slot:  last.slot,
-		Start: last.pos,
-		Alias: alias,
+		H:       last.h,
+		List:    last.list,
+		Slot:    last.slot,
+		Start:   last.pos,
+		Alias:   alias,
+		Ordinal: occID,
 	}
 }
 

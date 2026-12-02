@@ -194,34 +194,36 @@ func (publicQueryReader) ChildHasField(parent *Node, index int, field FieldID, l
 		return false
 	}
 	name := lang.FieldNames[field]
-	if a := parent.ownerArena; a != nil && a.ccore != nil { // a tree built by internal/ccore: C's query engine reads the cursor's field
-		if v, ok := nodeViews(parent).(nodeFieldBacking); ok {
-			return name != "" && v.cursorFieldAt(parent, index) == field
-		}
-		if fid, ok := a.ccore.cursorField(parent, index); ok {
-			return name != "" && fid == field
-		}
+	if name == "" {
+		return false
 	}
-	return name != "" && parent.FieldNameForChild(index, lang) == name
+	if o := parent.owner; o != nil && (o.isLiveCore() || (o.synthetic != nil && len(o.synthetic.cursorFields) > 0)) {
+		// a tree built by internal/ccore: C's query engine reads the cursor's field
+		return nodeCursorFieldAt(parent, index) == field
+	}
+	return parent.FieldNameForChild(index, lang) == name
 }
 
 // queryChildCanHaveLaterSiblingsWithField is the can_have_later_siblings_with_this_field
 // answer of C's tree cursor for the i-th child (C/tree_cursor.c:506-621). It is true for a
 // tree the core did not build: only the core knows the hidden levels the answer reads.
 func queryChildCanHaveLaterSiblingsWithField(parent *Node, index int) bool {
-	if parent == nil || index < 0 {
+	if parent == nil || index < 0 || parent.owner == nil {
 		return true
 	}
-	if a := parent.ownerArena; a != nil && a.ccore != nil {
-		if v := ccoreViewsOf(parent); v != nil {
-			return v.cursorLaterAt(parent, index)
-		}
-		if e := a.ccore.extras[parent]; e != nil {
-			_, stopped := slices.BinarySearch(e.queryStops, uint32(index))
+	o := parent.owner
+	if s := o.synthetic; s != nil {
+		if len(s.queryStops) > 0 {
+			_, stopped := slices.BinarySearch(s.queryStops, uint32(index))
 			return !stopped
 		}
+		return true
 	}
-	return true
+	if !o.isLiveCore() || parent.value.H == 0 || uint64(index) >= 1<<32 {
+		return true
+	}
+	later, ok := o.rd.CanHaveLaterSiblingsWithThisField(parent.value, uint32(index))
+	return !ok || later
 }
 
 func (publicQueryReader) childCanHaveLaterSiblingsWithField(parent *Node, index int) bool {
@@ -232,13 +234,8 @@ func (r publicQueryReader) HasChildWithField(parent *Node, field FieldID, lang *
 	if parent == nil {
 		return false
 	}
-	if a := parent.ownerArena; a != nil && a.ccore != nil { // C answers an absent-field constraint with ts_node_child_by_field_id
-		if v, ok := nodeViews(parent).(nodeFieldBacking); ok {
-			return v.childByField(parent, field) != nil
-		}
-		if _, found, ok := a.ccore.lookupChild(parent, field); ok {
-			return found
-		}
+	if o := parent.owner; o != nil && (o.isLiveCore() || (o.synthetic != nil && o.synthetic.fieldLookup != nil)) { // C answers an absent-field constraint with ts_node_child_by_field_id
+		return nodeHasChildWithField(parent, field)
 	}
 	for index := 0; index < r.ChildCount(parent); index++ {
 		if r.ChildHasField(parent, index, field, lang) {

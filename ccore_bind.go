@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"math"
 	"math/bits"
 	"reflect"
 	"runtime/metrics"
@@ -58,7 +59,6 @@ type ccoreLanguageTables struct {
 	streamBindErr     error
 	scannerValidated  atomic.Bool
 	rootOnly          []string
-	conv              *ccoreConvTables
 	pool              sync.Pool
 	owner             *Language
 	base              *ccore.Tables
@@ -100,7 +100,7 @@ func ccoreLanguageTablesForLocked(lang *Language) *ccoreLanguageTables {
 			c.err = errors.New(c.scannerError)
 		}
 		c.rootOnly = ccoreRootOnlyFields(lang)
-		c.conv = buildCcoreConvTables(lang)
+		c.nodes = ccoreNodeTablesForLocked(lang, c)
 		lang.ccoreTables = c
 	}
 	return c
@@ -906,60 +906,6 @@ func ccoreRootOnlyFields(l *Language) []string {
 	return out
 }
 
-// ccoreConvTables is the conversion's private snapshot of the language data a
-// served tree is built from, taken at the bind from the same values the
-// configuration hash covers. The conversion reads nothing else of the language
-// value, so a change to the caller's tables after the bind (an alias row, a
-// field-map entry, a metadata flag) cannot change the structure of a tree that
-// the core serves. Kind-name and field-name accessors (Node.Type, Node.FieldName
-// and the like) still read the caller's language value when they are called:
-// they return the names the caller's value has then, while the structure (which
-// symbol, which alias, which field) is the snapshot's.
-type ccoreConvTables struct {
-	alias        [][]Symbol
-	fieldSlices  [][2]uint16
-	fieldEntries []FieldMapEntry
-	named        []bool   // SymbolMetadata[sym].Named, for the symbol an alias names
-	supertype    []uint32 // symbol -> supertype provenance bit (Language.supertypeBit)
-}
-
-func (c *ccoreConvTables) supertypeBit(sym Symbol) uint32 {
-	if int(sym) >= len(c.supertype) {
-		return 0
-	}
-	return c.supertype[sym]
-}
-
-func buildCcoreConvTables(lang *Language) *ccoreConvTables {
-	c := &ccoreConvTables{
-		alias:        make([][]Symbol, len(lang.AliasSequences)),
-		fieldSlices:  append([][2]uint16(nil), lang.FieldMapSlices...),
-		fieldEntries: append([]FieldMapEntry(nil), lang.FieldMapEntries...),
-		named:        make([]bool, len(lang.SymbolMetadata)),
-		supertype:    make([]uint32, len(lang.SymbolNames)),
-	}
-	for i, seq := range lang.AliasSequences {
-		if seq != nil {
-			c.alias[i] = append([]Symbol(nil), seq...)
-		}
-	}
-	for i, m := range lang.SymbolMetadata {
-		c.named[i] = m.Named
-	}
-	ordinal := 0
-	for i := range c.supertype { // the rule of Language.buildSymbolMaps: one bit per supertype in symbol order
-		sym := Symbol(i)
-		if !((i < len(lang.SymbolMetadata) && lang.SymbolMetadata[i].Supertype) || slices.Contains(lang.SupertypeSymbols, sym)) {
-			continue
-		}
-		if ordinal < 32 {
-			c.supertype[i] = 1 << uint(ordinal)
-		}
-		ordinal++
-	}
-	return c
-}
-
 // The mode bits of a certificate. They equal internal/ccore/certgen.
 const (
 	ccoreModeFresh    = certified.Fresh
@@ -1735,1127 +1681,51 @@ var ccoreTestReduceCheck atomic.Bool
 // 1024 nodes of a conversion with the node count, so a test can make it panic.
 var ccoreTestConvertHook atomic.Pointer[func(count int)]
 
-// ccoreRun parses source with the core and converts the result into a public
-// tree. The public tree holds ordinary nodes; it also keeps the core tree
-// (ccoreArenaState.ct) so that Tree.Edit and a later reparse can use it. The core
-// parser's buffers are reset before this returns. ok is false, with the reason counted, when the present path must
-// run. Ownership is guarded from acquisition to the end by the deferred
-// function: the core parser is reset and pooled (or dropped when it holds
-// too much) on every exit, a panic included.
-
-// ccoreFieldView is what the field searches (relevant, firstRelevant,
-// cFieldChild, publicPath, recordFieldAnswers) read of the core tree.
-type ccoreFieldView interface {
-	Children(h ccore.Handle) []ccore.Handle
-	Extra(h ccore.Handle) bool
-	Visible(h ccore.Handle) bool
-	ChildCount(h ccore.Handle) uint32
-	ProductionID(h ccore.Handle) uint16
-}
-
-type ccoreConv struct {
-	led          *ccore.Ledger // the request's account, shared with the core: every array the conversion makes is reserved in it first
-	steps        int           // visited nodes of field searches since the last limit check
-	path         []int32       // the public path being built (grown through the ledger)
-	cpath        []int32       // the raw child indexes the field search took (grown through the ledger)
-	arenaCharged int64         // bytes reserved for the public arena (cold reservation rebased, then each node)
-	s            *ccore.Store
-	fs           ccoreFieldView // the same store, as the field searches see it (a test supplies a hand-made one)
-	queryReader  ccore.NodeReader
-	lang         *Language
-	conv         *ccoreConvTables // the private snapshot taken at the bind
-	arena        *nodeArena
-	nodes        []*Node        // finished visible children, a stack
-	fids         []FieldID      // the field id of each, parallel to nodes
-	cfids        []FieldID      // the cursor field of each (ts_tree_cursor_current_field_id), parallel to nodes
-	hs           []ccore.Handle // the core node of each, parallel to nodes
-	hidden       bool           // a child with a field of its own was hidden (the lookup may differ from the stored ids)
-	count        int
-	depth        int // recursion depth of build and gather
-	stop         bool
-	tooDeep      bool
-}
-
-// ccoreCheckBytes is the most the conversion allocates between two limit checks: the
-// ledger's granularity (ccore.LedgerGranularity, 256 KiB). Every array the conversion
-// makes is reserved in the ledger before it is made; the ledger checks the limits when
-// the reservations since the last check reach this size, or at once for one reservation
-// that large, and the check sees the total with the new array included.
-const ccoreCheckBytes = ccore.LedgerGranularity
-
-// ccoreNodeBytes is the size of one public node, as the arena allocates it.
-var ccoreNodeBytes = int(unsafe.Sizeof(Node{}))
-
-// l is the conversion's ledger; a conversion built without one (a test) has none, and
-// gets a ledger with no limit.
-func (c *ccoreConv) l() *ccore.Ledger {
-	if c.led == nil {
-		c.led = &ccore.Ledger{}
-	}
-	return c.led
-}
-
-// reserve reserves n bytes about to be made. A refusal stops the conversion.
-func (c *ccoreConv) reserve(n int64) bool {
-	if c.stop {
-		return false
-	}
-	if n <= 0 || c.l().Reserve(n) {
-		return true
-	}
-	c.stop = true
-	return false
-}
-
-// checkNow asks the limits at once (the deadline and the heap sample cadence of the
-// route); a refusal stops the conversion.
-func (c *ccoreConv) checkNow() bool {
-	if c.stop {
-		return false
-	}
-	if !c.l().Check(false) {
-		c.stop = true
-		return false
-	}
-	return true
-}
-
-// step counts one visited node of a field search; the limits (the deadline
-// included) are checked every 4096 of them.
-func (c *ccoreConv) step() bool {
-	if c.stop {
-		return false
-	}
-	if c.steps++; c.steps&4095 == 0 && c.l().Active() {
-		return c.checkNow()
-	}
-	return true
-}
-
-// push appends one visible child to the conversion stacks. A stack that is full
-// grows into a new array that is reserved first, at its whole size; the arrays it
-// replaces stay charged. All four stacks grow before any of them is appended to, so
-// a refusal leaves them as they were.
-func (c *ccoreConv) push(n *Node, f, cf FieldID, h ccore.Handle) bool {
-	if c.stop {
-		return false
-	}
-	l := c.l()
-	if l.Active() {
-		// The new arrays of every full stack are reserved with one check, so a refusal
-		// leaves all four as they were.
-		nn, ok1 := ccore.GrowSize(c.nodes, 1)
-		nf, ok2 := ccore.GrowSize(c.fids, 1)
-		nc, ok3 := ccore.GrowSize(c.cfids, 1)
-		nh, ok4 := ccore.GrowSize(c.hs, 1)
-		if !ok1 || !ok2 || !ok3 || !ok4 {
-			c.stop = true
-			return false
-		}
-		total := int64(nn)*ccore.ElemBytes[*Node]() + int64(nf+nc)*ccore.ElemBytes[FieldID]() + int64(nh)*ccore.ElemBytes[ccore.Handle]()
-		if total > 0 && !c.reserve(total) {
-			return false
-		}
-		if nn > 0 {
-			c.nodes = ccore.GrowTo(c.nodes, nn)
-		}
-		if nf > 0 {
-			c.fids = ccore.GrowTo(c.fids, nf)
-		}
-		if nc > 0 {
-			c.cfids = ccore.GrowTo(c.cfids, nc)
-		}
-		if nh > 0 {
-			c.hs = ccore.GrowTo(c.hs, nh)
-		}
-	} else {
-		c.nodes, _ = ccore.Grow(l, c.nodes, 1)
-		c.fids, _ = ccore.Grow(l, c.fids, 1)
-		c.cfids, _ = ccore.Grow(l, c.cfids, 1)
-		c.hs, _ = ccore.Grow(l, c.hs, 1)
-	}
-	c.nodes, _ = ccore.Push(l, c.nodes, n)
-	c.fids, _ = ccore.Push(l, c.fids, f)
-	c.cfids, _ = ccore.Push(l, c.cfids, cf)
-	c.hs, _ = ccore.Push(l, c.hs, h)
-	return true
-}
-
-// ccoreMaxDepth bounds the recursion of the conversion. A Go stack overflow is
-// fatal and cannot be recovered, so a tree deeper than this is declined
-// (reason depth_limit) and the present path parses it.
+// ccoreMaxDepth bounds legacy depth probes; unified trees are iterative.
 const ccoreMaxDepth = 20000
 
-// hiddenInheritedField is the field that a hidden child with children passes
-// down to its own children, as C/node.c ts_node_field_name_for_child does:
-// the field map entry of the parent's production at the iterator's
-// structural_child_index - 1. For a non-extra child that is the child's own
-// index (the iterator has already stepped past it); for an extra child, which
-// does not step, it is the previous structural child.
-func (c *ccoreConv) hiddenInheritedField(prod uint16, structural int, extra bool, own, inherited FieldID) FieldID {
-	if extra {
-		own = 0
-		if structural > 0 {
-			own = c.ownField(prod, structural-1)
-		}
-	}
-	if own != 0 {
-		return own
-	}
-	return inherited
-}
-
-// alias is the alias sequence of a production (C ts_language_alias_sequence).
-func (c *ccoreConv) alias(prod uint16) []Symbol {
-	if int(prod) < len(c.conv.alias) {
-		return c.conv.alias[prod]
-	}
-	return nil
-}
-
-// ownField is the non-inherited field-map entry of a production at a
-// structural child index (C/node.c ts_node_field_name_for_child).
-func (c *ccoreConv) ownField(prod uint16, structural int) FieldID {
-	for _, e := range c.fieldMapOf(prod) {
-		if !e.Inherited && int(e.ChildIndex) == structural {
-			return e.FieldID
-		}
-	}
-	return 0
-}
-
-// gather appends the visible children of h, flattening hidden ones. start is
-// the position of h after its padding. hiddenField is the field inherited from
-// the nearest hidden ancestor that has one; mask holds the supertype bits of
-// the hidden ancestors between h and the visible parent.
-func (c *ccoreConv) gather(h ccore.Handle, start ccore.Length, hiddenField, cursorInherit FieldID, mask uint32) {
-	if c.depth++; c.depth > ccoreMaxDepth {
-		c.stop, c.tooDeep = true, true
-	}
-	defer func() { c.depth-- }()
-	s := c.s
-	prod := s.ProductionID(h)
-	seq := c.alias(prod)
-	structural := 0
-	pos := start
-	for i, child := range s.Children(h) {
-		if c.stop {
-			return
-		}
-		var a Symbol
-		var own, cur FieldID
-		extra := s.Extra(child)
-		if !extra {
-			if structural < len(seq) {
-				a = seq[structural]
-			}
-			own = c.ownField(prod, structural)
-			cur = own
-			if cur == 0 {
-				cur = cursorInherit
-			}
-			structural++
-		}
-		if i > 0 {
-			pos = pos.Add(s.Padding(child))
-		}
-		if s.Visible(child) || a != 0 {
-			f := own
-			if f == 0 && !extra {
-				f = hiddenField
-			}
-			if n := c.build(child, pos, a, mask); n != nil {
-				if !c.push(n, f, cur, child) {
-					return
-				}
-			}
-		} else if s.ChildCount(child) > 0 {
-			hf := c.hiddenInheritedField(prod, structural, extra, own, hiddenField)
-			if hf != 0 {
-				c.hidden = true // a hidden child passes a field to its children: the lookup may differ from the stored ids
-			}
-			c.gather(child, pos, hf, cur, mask|c.conv.supertypeBit(Symbol(s.Symbol(child))))
-		}
-		pos = pos.Add(s.Size(child))
-	}
-}
-
-func (c *ccoreConv) build(h ccore.Handle, start ccore.Length, alias Symbol, mask uint32) *Node {
-	if c.stop {
-		return nil
-	}
-	if c.depth++; c.depth > ccoreMaxDepth {
-		c.stop, c.tooDeep = true, true
-		c.depth--
-		return nil
-	}
-	defer func() { c.depth-- }()
-	if c.count++; c.count&1023 == 0 {
-		if h := ccoreTestConvertHook.Load(); h != nil {
-			(*h)(c.count)
-		}
-		if c.l().Active() && !c.checkNow() {
-			return nil
-		}
-	}
-	s := c.s
-	sym := Symbol(s.Symbol(h))
-	named := s.Named(h)
-	if alias != 0 {
-		sym = alias
-		if int(alias) < len(c.conv.named) {
-			named = c.conv.named[alias]
-		}
-	}
-	end := start.Add(s.Size(h))
-	sp := Point{Row: start.Row(), Column: start.Col()}
-	ep := Point{Row: end.Row(), Column: end.Col()}
-	var n *Node
-	if s.ChildCount(h) > 0 {
-		base := len(c.nodes)
-		savedHidden := c.hidden
-		c.hidden = false
-		c.gather(h, start, 0, 0, 0)
-		cnt := len(c.nodes) - base
-		if cnt > 0 && !c.stop {
-			nf := 0 // field ids are kept only when some child has a field
-			for _, f := range c.fids[base:] {
-				if f != 0 {
-					nf = cnt
-					break
-				}
-			}
-			if !c.reserveArena(cnt, nf) { // the parent node, its child list and its field storage, before any is made
-				c.hidden = savedHidden
-				c.nodes, c.fids, c.cfids, c.hs = c.nodes[:base], c.fids[:base], c.cfids[:base], c.hs[:base]
-				return nil
-			}
-			kids := c.arena.allocNodeSlice(cnt)
-			copy(kids, c.nodes[base:])
-			var fids []FieldID
-			if nf > 0 {
-				fids = c.arena.allocFieldIDSlice(cnt)
-				copy(fids, c.fids[base:])
-			}
-			n = newParentNodeInArena(c.arena, sym, named, kids, fids, s.ProductionID(h))
-			c.recordFieldAnswers(n, h, base, cnt)
-		}
-		c.hidden = savedHidden
-		c.nodes = c.nodes[:base]
-		c.fids = c.fids[:base]
-		c.cfids = c.cfids[:base]
-		c.hs = c.hs[:base]
-		if c.stop {
-			return nil
-		}
-		if n != nil {
-			n.dynamicPrecedence = s.DynamicPrecedence(h)
-		}
-	}
-	if n == nil {
-		if !c.reserveArena(0, 0) { // the leaf node
-			return nil
-		}
-		n = newLeafNodeInArena(c.arena, sym, named, 0, 0, sp, ep)
-	}
-	n.startByte, n.endByte = start.Bytes(), end.Bytes()
-	n.startPoint, n.endPoint = sp, ep
-	n.setNamed(named)
-	n.setExtra(s.Extra(h))
-	n.setMissing(s.Missing(h))
-	n.setHasError(s.ErrorCost(h) > 0) // C ts_subtree_error_cost > 0
-	if s.HasChanges(h) {              // C ts_node_has_changes
-		n.setDirty(true)
-	}
-	// C ts_node_parse_state: the core's state before the node, kept in inline leaves
-	// too (65535 is TS_TREE_STATE_NONE, a fragile node). ParseState is not
-	// computed here: ccoreNextParseState derives it when it is called, from the
-	// node's state and its grammar symbol (kept in equivVersion, which no engine
-	// reads on a core tree; an alias replaces n.symbol).
-	n.preGotoState = StateID(s.ParseState(h))
-	n.equivVersion = uint32(s.Symbol(h))
-	if mask != 0 {
-		n.addSupertypeMask(c.arena, mask)
-	}
-	if s.DependsOnColumn(h) { // C Subtree.depends_on_column; the legacy edit walk reads it
-		c.arena.setNodeDependsOnColumnBit(n, true)
-	}
-	return n
-}
-
-// ccoreConvEnd is what the conversion reserved for the public arena, by the same
-// measure the ledger uses. Tests read it through ccoreTestAccountHook.
+// ccoreConvEnd records publication storage charged against the ledger.
+// Tests read it through ccoreTestAccountHook.
 type ccoreConvEnd struct {
 	arenaCharged int64
-	arenaHeld    int64 // what the public arena holds: slabs and side arrays
+	arenaHeld    int64
 }
 
-// ccoreConvertTree converts the core's tree into a public tree. The public tree
-// holds ordinary nodes and the language tables, and keeps the core tree
-// (ccoreArenaState.ct) until its arena is released.
-// It returns nil when the ledger refused a reservation, when the tree is too deep,
-// or by panic; the conversion's arena is released here on every such exit. The last
-// check (with a real heap sample) runs before the tree is published.
-func ccoreConvertTree(ct *ccore.Tree, src []byte, lang *Language, blob [32]byte, st *ccoreLanguageTables, led *ccore.Ledger, end *ccoreConvEnd) (tree *Tree, tooDeep bool) {
-	rd := ct.Reader()
-	c := &ccoreConv{s: rd, fs: rd, queryReader: ccore.NewNodeReader(rd, ccoreNodeTablesFor(lang)), lang: lang, conv: st.conv, led: led}
-	if led.Active() && !led.Reserve(ccoreColdArenaBytes()) { // the most a cold arena can make, before it is acquired
-		return nil, false
-	}
-	arena := acquireNodeArena(arenaClassFull)
-	forgetArenaCheckout(arena) // before the core tree is attached: see forgetCheckedOut
-	c.arena = arena
-	done := false
-	defer func() {
-		if end != nil {
-			end.arenaCharged = c.arenaCharged
-			end.arenaHeld = int64(arenaAllocatedVolume(arena)) + ccoreArenaSide(arena)
-		}
-		if !done {
-			arena.Release()
-		}
-	}()
-	if led.Active() {
-		// Replace the reservation by what the arena holds: a pooled arena keeps slabs, a cold one makes them.
-		c.arenaCharged = int64(arenaAllocatedVolume(arena)) + ccoreArenaSide(arena)
-		if !led.Rebase(ccoreColdArenaBytes(), c.arenaCharged) {
-			return nil, false
-		}
-	}
-	arena.ccore = &ccoreArenaState{tables: st.base, binding: st.token, ct: ct, curLen: int64(len(src))}
-	root := c.build(ct.Root(), c.s.Padding(ct.Root()), 0, 0)
-	if root == nil || c.stop {
-		return nil, c.tooDeep
-	}
-	if led.Active() && !led.Check(true) { // the last check, with a real heap sample, before the tree is published
-		return nil, false
-	}
-	setNodeRootLink(root)
-	markPublishedRootError(root)
-	t := &Tree{
-		root: root, source: src, sourceEncoding: InputEncodingUTF8, language: lang, arena: arena,
-		parseRuntime: acquireParseRuntime(),
-	}
-	rt := t.ensureParseRuntime() // the diagnostics of a served parse that apply: the public tree's nodes and arena
-	rt.NodesAllocated = c.count
-	rt.ArenaBytesAllocated = int64(arenaAllocatedVolume(arena))
-	done = true
-	return t, false
-}
-
-// stateNone values: C marks a fragile node's parse state TS_TREE_STATE_NONE.
+// ccoreStateNone is C's TS_TREE_STATE_NONE sentinel for a fragile node without a parse state.
 const ccoreStateNone = StateID(65535)
 
-// ccoreNextParseState is C ts_node_next_parse_state: the next state of the
-// language for the node's parse_state and its grammar symbol (ts_language_next_state:
-// a goto for a non-terminal, the shift target for a terminal, the same state
-// for an extra, 0 for the error symbols). A node without a state gives 0, which
-// is what this package returns for a node without a state.
-func ccoreNextParseState(t *ccore.Tables, n *Node) StateID {
-	if n.preGotoState == ccoreStateNone {
-		return 0
-	}
-	if n.childIndex == compactViewChildIndex {
-		if v := ccoreViewsOf(n); v != nil {
-			return StateID(t.NextState(uint16(n.preGotoState), v.grammarSymbol(n)))
-		}
-	}
-	return StateID(t.NextState(uint16(n.preGotoState), ccore.Symbol(n.equivVersion)))
-}
-
-// ccoreArenaState is what the arena of a core tree (and of its copies) keeps
-// besides the nodes: the language tables, and the answers of the field APIs
-// that C gives differently from the one stored field id of each child.
-//
-// C has three field questions with three answers. ts_node_field_name_for_child
-// is the stored id (Node.FieldNameForChild). ts_node_child_by_field_id searches
-// the hidden structure and may return a child that the stored id does not name
-// (a field of a hidden node, a hidden node with visible children).
-// ts_tree_cursor_current_field_id stops at an extra ancestor, where the node
-// accessor inherits the previous child's field. The last two are recorded only
-// for the nodes where they differ from the stored ids, in extras.
-type ccoreArenaState struct {
-	tables      *ccore.Tables
-	binding     *ccoreBinding // the identity of the binding the tree was parsed with (not the state, so a tree does not keep a parser pool alive)
-	extras      map[*Node]*ccoreNodeExtra
-	ct          *ccore.Tree
-	edits       int
-	curLen      int64
-	budget      int64
-	broken      bool
-	incremental bool
-	viewOrigin  bool
-	fromStream  bool
-	reusedNodes int
-	reusedBytes uint64
-}
-
-// ccoreNodeExtra is the field answers of one parent that differ from its stored ids.
-type ccoreNodeExtra struct {
-	cursor     []FieldID       // ts_tree_cursor_current_field_id of each child; nil when it equals the stored ids
-	lookup     []ccoreFieldHit // ts_node_child_by_field_id for each field of the production; nil when it equals the stored ids
-	queryStops []uint32        // child indexes where a field step stops despite another visible child with that field
-}
-
-// ccoreFieldHit is the result of ts_node_child_by_field_id for one field: the
-// path of child indexes from the parent to the node C returns (a field inherited
-// from a visible child gives a descendant, not a child), or none.
-type ccoreFieldHit struct {
-	field FieldID
-	found bool
-	path  []int32
-}
-
-// forCopy is the state of the arena of a copy: the tables are shared; the
-// extras are filled by cloneExtra as the nodes are cloned.
-func (a *ccoreArenaState) forCopy() *ccoreArenaState {
-	if a == nil {
+// ccoreOwnerOf returns the core treeOwner of t, or nil for non-core/borrowed trees.
+func (t *Tree) ccoreOwnerOf() *treeOwner {
+	if t == nil || t.owner == nil || t.owner.synthetic != nil {
 		return nil
 	}
-	return &ccoreArenaState{tables: a.tables, binding: a.binding}
+	return t.owner
 }
 
-func (a *ccoreArenaState) cloneExtra(dst *Node, from *ccoreArenaState, src *Node) {
-	if from.extras == nil {
-		return
-	}
-	if e := from.extras[src]; e != nil { // immutable once recorded: shared by the copy
-		if a.extras == nil {
-			a.extras = map[*Node]*ccoreNodeExtra{}
-		}
-		a.extras[dst] = e
-	}
-}
-
-// lookupChild answers ChildByFieldName for a node that has a recorded lookup: the
-// path to the result (found false: none), and whether the node has one.
-func (a *ccoreArenaState) lookupChild(n *Node, fid FieldID) (path []int32, found, recorded bool) {
-	e := a.extras[n]
-	if e == nil || e.lookup == nil {
-		return nil, false, false
-	}
-	for _, h := range e.lookup {
-		if h.field == fid {
-			return h.path, h.found, true
-		}
-	}
-	return nil, false, true // not a field of the production: C finds none
-}
-
-func (a *ccoreArenaState) cursorField(parent *Node, child int) (FieldID, bool) {
-	e := a.extras[parent]
-	if e == nil || e.cursor == nil || child < 0 || child >= len(e.cursor) {
-		return 0, false
-	}
-	return e.cursor[child], true
-}
-
-// ccoreStateOf returns the arena state of the tree (nil for another tree).
-func (t *Tree) ccoreStateOf() *ccoreArenaState {
-	if t == nil || t.arena == nil {
-		return nil
-	}
-	return t.arena.ccore
-}
-
-// ccoreTablesOf returns the tables of the core that built the tree (nil for another tree).
+// ccoreTablesOf returns the core tables of t, or nil for a non-core tree.
 func (t *Tree) ccoreTablesOf() *ccore.Tables {
-	if st := t.ccoreStateOf(); st != nil {
-		return st.tables
+	if o := t.ccoreOwnerOf(); o != nil {
+		return o.tables
 	}
 	return nil
 }
 
-// fieldEntries are the field-map entries of a production for one field id, in
-// the table's order (sorted by child index), and whether the production has any
-// inherited entry at all.
-func (c *ccoreConv) fieldMapOf(prod uint16) []FieldMapEntry {
-	l := c.conv
-	if int(prod) >= len(l.fieldSlices) {
-		return nil
-	}
-	sl := l.fieldSlices[prod]
-	end := int(sl[0]) + int(sl[1])
-	if end > len(l.fieldEntries) {
-		return nil
-	}
-	return l.fieldEntries[sl[0]:end]
-}
-
-// relevant reports whether a child is a node of the public tree at its own
-// level: visible, or given a name by an alias of the production (C
-// ts_node__is_relevant with anonymous nodes included).
-func (c *ccoreConv) relevant(child ccore.Handle, seq []Symbol, structural int) bool {
-	return c.fs.Visible(child) || (structural >= 0 && structural < len(seq) && seq[structural] != 0)
-}
-
-// firstRelevant is C ts_node_child(h, 0): the first child that is relevant,
-// searching hidden children in order. On success c.cpath ends with the raw child
-// index taken at each level below h (the occurrence, not the handle: two equal
-// inline leaves have one handle); on failure c.cpath is as it was.
-func (c *ccoreConv) firstRelevant(h ccore.Handle) (ccore.Handle, bool) {
-	s := c.fs
-	mark := len(c.cpath)
-	seq := c.alias(s.ProductionID(h))
-	structural := 0
-	for j, child := range s.Children(h) {
-		if !c.step() {
-			return 0, false
-		}
-		idx := structural
-		if !s.Extra(child) {
-			structural++
-		} else {
-			idx = -1
-		}
-		if !c.pushIndex(&c.cpath, int32(j)) {
-			return 0, false
-		}
-		if c.relevant(child, seq, idx) {
-			return child, true
-		}
-		if s.ChildCount(child) > 0 {
-			if r, ok := c.firstRelevant(child); ok {
-				return r, true
-			}
-			if c.stop {
-				return 0, false
-			}
-		}
-		c.cpath = c.cpath[:mark]
-	}
-	return 0, false
-}
-
-// cFieldChild is C ts_node_child_by_field_id (node.c) on the core node h. On success
-// c.cpath ends with the raw child index taken at each level below h, so the caller
-// knows which occurrence was found (a handle does not say: equal inline leaves share one
-// handle); on failure c.cpath is as it was.
-func (c *ccoreConv) cFieldChild(h ccore.Handle, f FieldID, depth int) (ccore.Handle, bool) {
-	s := c.fs
-	mark := len(c.cpath)
-	fail := func() (ccore.Handle, bool) { c.cpath = c.cpath[:mark]; return 0, false }
-	for ; depth < ccoreMaxDepth; depth++ {
-		if f == 0 || s.ChildCount(h) == 0 || !c.step() {
-			return fail()
-		}
-		prod := s.ProductionID(h)
-		// The entries of this field: counted first, then copied into the stack buffer
-		// or, when they do not fit it, into one array that is reserved before it is made.
-		var local [8]FieldMapEntry
-		matches := 0
-		for _, e := range c.fieldMapOf(prod) {
-			if e.FieldID == f {
-				matches++
-			}
-		}
-		if matches == 0 {
-			return fail()
-		}
-		sub := local[:0]
-		if matches > len(local) {
-			var ok bool
-			if sub, ok = ccore.MakeCap[FieldMapEntry](c.l(), matches); !ok {
-				c.stop = true
-				return fail()
-			}
-		}
-		for _, e := range c.fieldMapOf(prod) {
-			if e.FieldID == f {
-				sub = sub[:len(sub)+1]
-				sub[len(sub)-1] = e
-			}
-		}
-		seq := c.alias(prod)
-		structural, k := 0, 0
-		next := ccore.Handle(0)
-		descend := false
-		for j, child := range s.Children(h) {
-			if s.Extra(child) {
-				continue
-			}
-			if !c.step() {
-				return fail()
-			}
-			idx := structural
-			structural++
-			if idx < int(sub[k].ChildIndex) {
-				continue
-			}
-			switch {
-			case sub[k].Inherited:
-				if k+1 == len(sub) { // the last possible child: continue inside it
-					next, descend = child, true
-					if !c.pushIndex(&c.cpath, int32(j)) {
-						return fail()
-					}
-				} else {
-					at := len(c.cpath)
-					if !c.pushIndex(&c.cpath, int32(j)) {
-						return fail()
-					}
-					if r, ok := c.cFieldChild(child, f, depth+1); ok {
-						return r, true
-					} else if c.stop {
-						return fail()
-					} else if c.cpath = c.cpath[:at]; k+1 == len(sub) {
-						return fail()
-					} else {
-						k++
-					}
-				}
-			case c.relevant(child, seq, idx):
-				if !c.pushIndex(&c.cpath, int32(j)) {
-					return fail()
-				}
-				return child, true
-			default:
-				// A hidden child that has visible children: C returns the first of them
-				// (ts_node_child_count(child) > 0, the visible count, not the raw one). A
-				// hidden child with none is passed over, like a leaf.
-				if s.ChildCount(child) > 0 {
-					at := len(c.cpath)
-					if !c.pushIndex(&c.cpath, int32(j)) {
-						return fail()
-					}
-					if r, ok := c.firstRelevant(child); ok {
-						return r, true
-					}
-					c.cpath = c.cpath[:at]
-					if c.stop {
-						return fail()
-					}
-				}
-				if k++; k == len(sub) {
-					return fail()
-				}
-			}
-			if descend {
-				break
-			}
-		}
-		if !descend {
-			return fail()
-		}
-		h = next
-	}
-	return fail()
-}
-
-// ccoreExtraBytes is the size of one ccoreNodeExtra. ccoreMapEntryBytes is what one
-// entry of the arena's extras map is charged: the bucket slot, the key and the
-// value pointer, with the share of the table that grows with it (an estimate;
-// TestCcoreLedgerEqualsTheRealAllocation checks the total against the heap).
-var ccoreExtraBytes = int(unsafe.Sizeof(ccoreNodeExtra{}))
-
-const ccoreMapEntryBytes = 64
-
-// recordFieldAnswers records, for the parent n just built from the core node h
-// whose visible children are c.nodes[base:base+cnt], the field answers that
-// differ from the stored ids: the cursor field of each child, and the result of
-// ts_node_child_by_field_id for each field of the production. The lookup is
-// computed only when the production inherits a field or a field names a hidden
-// child; otherwise the stored ids give C's answer. Each allocation is charged
-// before it is made, whether or not the answer is kept.
-func (c *ccoreConv) recordFieldAnswers(n *Node, h ccore.Handle, base, cnt int) {
-	var e *ccoreNodeExtra
-	cur := c.cfids[base : base+cnt]
-	for i, f := range cur {
-		if f != c.fids[base+i] {
-			if !c.reserve(int64(ccoreExtraBytes)) { // the record
-				return
-			}
-			cursor, ok := ccore.Make[FieldID](c.l(), len(cur))
-			if !ok {
-				c.stop = true
-				return
-			}
-			copy(cursor, cur)
-			e = &ccoreNodeExtra{cursor: cursor}
-			break
-		}
-	}
-	entries := c.fieldMapOf(c.fs.ProductionID(h))
-	complexMap := c.hidden
-	for _, en := range entries {
-		if en.Inherited {
-			complexMap = true
-			break
-		}
-	}
-	inMap := func(f FieldID) bool {
-		for _, en := range entries {
-			if en.FieldID == f {
-				return true
-			}
-		}
-		return false
-	}
-	if !complexMap {
-		for j := 0; j < cnt && !complexMap; j++ { // a stored field that the production's map lacks: C's lookup finds none
-			if f := c.fids[base+j]; f != 0 && !inMap(f) {
-				complexMap = true
-			}
-		}
-	}
-	if complexMap {
-		fields, ok := ccore.MakeCap[FieldID](c.l(), len(entries)+cnt) // the field list, at its largest
-		if !ok {
-			c.stop = true
-			return
-		}
-		have := func(f FieldID) bool {
-			for _, x := range fields {
-				if x == f {
-					return true
-				}
-			}
-			return false
-		}
-		for _, en := range entries {
-			if !have(en.FieldID) {
-				fields = fields[:len(fields)+1]
-				fields[len(fields)-1] = en.FieldID
-			}
-		}
-		for j := 0; j < cnt; j++ {
-			if f := c.fids[base+j]; f != 0 && !have(f) {
-				fields = fields[:len(fields)+1]
-				fields[len(fields)-1] = f
-			}
-		}
-		hits, ok := ccore.MakeCap[ccoreFieldHit](c.l(), len(fields)) // allocated whether or not it is kept
-		if !ok {
-			c.stop = true
-			return
-		}
-		differs := false
-		for _, fid := range fields {
-			hit := ccoreFieldHit{field: fid}
-			c.cpath = c.cpath[:0]
-			if _, ok := c.cFieldChild(h, fid, 0); ok {
-				if path, ok := c.publicPath(h, c.cpath); ok {
-					hit.found, hit.path = true, path
-				}
-			}
-			if c.stop {
-				return
-			}
-			stored := int32(-1)
-			for j := 0; j < cnt; j++ {
-				if c.fids[base+j] == fid {
-					stored = int32(j)
-					break
-				}
-			}
-			if hit.found != (stored >= 0) || hit.found && (len(hit.path) != 1 || hit.path[0] != stored) {
-				differs = true
-			}
-			hits = hits[:len(hits)+1]
-			hits[len(hits)-1] = hit
-		}
-		if differs {
-			if e == nil {
-				if !c.reserve(int64(ccoreExtraBytes)) { // the lookup-only record, before it is made
-					return
-				}
-				e = &ccoreNodeExtra{}
-			}
-			e.lookup = hits
-		}
-	}
-	e = c.recordQueryFieldStops(h, cur, e)
-	if e != nil {
-		if !c.reserve(ccoreMapEntryBytes) { // the map entry (an estimate for a Go map)
-			return
-		}
-		st := c.arena.ccore
-		if st.extras == nil {
-			st.extras = map[*Node]*ccoreNodeExtra{}
-		}
-		st.extras[n] = e
-	}
-}
-
-// recordQueryFieldStops keeps the cursor's field limits when hidden wrappers
-// are flattened. With no later visible occurrence the answer cannot affect a
-// match, so the arena stores only stops that can change the query result.
-func (c *ccoreConv) recordQueryFieldStops(h ccore.Handle, fields []FieldID, e *ccoreNodeExtra) *ccoreNodeExtra {
-	if c.queryReader.S == nil {
-		return e
-	}
-	for i, field := range fields {
-		if field == 0 || !slices.Contains(fields[i+1:], field) {
-			continue
-		}
-		var stops []uint32
-		if !c.queryReader.VisitFieldStops(ccore.Node{H: h}, c.l(), func(index uint32) bool {
-			f := fields[index]
-			if f == 0 || !slices.Contains(fields[index+1:], f) {
-				return true
-			}
-			var ok bool
-			stops, ok = ccore.Push(c.l(), stops, index)
-			return ok
-		}) {
-			c.stop = true
-			return e
-		}
-		if len(stops) != 0 {
-			if e == nil {
-				if !c.reserve(int64(ccoreExtraBytes)) {
-					return nil
-				}
-				e = &ccoreNodeExtra{}
-			}
-			e.queryStops = stops
-		}
-		break
-	}
-	return e
-}
-
-// publicPath is the path of public child indexes from the public node of h to the
-// public node that the raw path rp (the child indexes the field search took below
-// h, c.cpath) ends at. It follows the occurrence the search found, level by level:
-// the index at a level is the number of relevant nodes before it among the children of
-// the public parent, with hidden children flattened. The path is built in one shared
-// buffer (grown through the ledger) and copied once at the end: O(depth) storage.
-func (c *ccoreConv) publicPath(h ccore.Handle, rp []int32) ([]int32, bool) {
-	c.path = c.path[:0]
-	parent := h
-	for len(rp) > 0 {
-		idx := int32(0)
-		node, rest, ok := c.locate(parent, rp, &idx)
-		if !ok || c.stop {
-			return nil, false
-		}
-		if !c.pushIndex(&c.path, idx) {
-			return nil, false
-		}
-		parent, rp = node, rest
-	}
-	out, ok := ccore.Make[int32](c.l(), len(c.path))
-	if !ok {
-		c.stop = true
-		return nil, false
-	}
-	copy(out, c.path)
-	return out, true
-}
-
-// locate follows the raw path rp from h through hidden nodes to the first relevant node
-// on it. *idx counts the relevant nodes before that node among the children of h's
-// public level (hidden children flattened). It returns the node and the rest of the path.
-func (c *ccoreConv) locate(h ccore.Handle, rp []int32, idx *int32) (ccore.Handle, []int32, bool) {
-	s := c.fs
-	seq := c.alias(s.ProductionID(h))
-	structural := 0
-	for j, child := range s.Children(h) {
-		if !c.step() {
-			return 0, nil, false
-		}
-		sidx := -1
-		if !s.Extra(child) {
-			sidx = structural
-			structural++
-		}
-		rel := c.relevant(child, seq, sidx)
-		if int32(j) == rp[0] {
-			if rel {
-				return child, rp[1:], true
-			}
-			if len(rp) == 1 {
-				return 0, nil, false // the path ends at a hidden node: the search never returns one
-			}
-			return c.locate(child, rp[1:], idx)
-		}
-		if rel {
-			*idx++
-		} else if s.ChildCount(child) > 0 {
-			n, ok := c.countFlat(child)
-			if !ok {
-				return 0, nil, false
-			}
-			*idx += n
-		}
-	}
-	return 0, nil, false
-}
-
-// countFlat is the number of relevant nodes among the children of the hidden node h,
-// hidden children flattened.
-func (c *ccoreConv) countFlat(h ccore.Handle) (int32, bool) {
-	s := c.fs
-	seq := c.alias(s.ProductionID(h))
-	structural := 0
-	n := int32(0)
-	for _, child := range s.Children(h) {
-		if !c.step() {
-			return 0, false
-		}
-		sidx := -1
-		if !s.Extra(child) {
-			sidx = structural
-			structural++
-		}
-		if c.relevant(child, seq, sidx) {
-			n++
-		} else if s.ChildCount(child) > 0 {
-			m, ok := c.countFlat(child)
-			if !ok {
-				return 0, false
-			}
-			n += m
-		}
-	}
-	return n, true
-}
-
-func (c *ccoreConv) pushIndex(path *[]int32, v int32) bool {
-	var ok bool
-	if *path, ok = ccore.Push(c.l(), *path, v); !ok { // a full path grows into a new array, reserved first
-		c.stop = true
-		return false
-	}
-	return true
-}
-
-// The arena side of the ledger. The public arena makes its storage in slabs, a few at
-// a time and sometimes 8 MiB at once, inside calls that have no error path. So the
-// conversion asks, before each node it builds, what the arena will allocate to serve
-// it (ccoreArenaNeed), and reserves that. The functions below mirror the slab choices
-// of arena.go (allocNodeSlow, allocNodeSliceInternal, allocFieldIDSlice,
-// allocFieldSourceSlice) and of node_field_metadata.go (allocNodeFieldMetadata);
-// TestCcoreArenaSlabsAreReservedAtTheirRealSize and TestCcoreLedgerEqualsTheRealAllocation
-// compare them with the arena's own counter and with the heap.
-
-// ccoreNodeSide is the bytes of the two side arrays that a node array of l nodes can
-// grow (supertype bytes, column-dependency bits), counted at full size whether or not
-// they are ever written (at most 1.08% of the node bytes).
-func ccoreNodeSide(l int) int64 { return int64(l) + 8*int64(dependsOnColumnWords(l)) }
-
-// ccoreColdArenaBytes is the most a cold full arena makes when it is acquired: the
-// four first slabs and the side arrays of its node array.
-func ccoreColdArenaBytes() int64 {
-	nodes := nodeCapacityForClass(arenaClassFull)
-	return nodeBytesForCap(nodes) + childSliceBytesForCap(fullChildSliceCap) +
-		fieldSliceBytesForCap(fullFieldSliceCap) + fieldSourceSliceBytesForCap(fullFieldSliceCap) + ccoreNodeSide(nodes)
-}
-
-// ccoreArenaSide is the side-array bytes of the node arrays an arena holds now.
-func ccoreArenaSide(a *nodeArena) int64 {
-	if a == nil {
-		return 0
-	}
-	n := ccoreNodeSide(len(a.nodes))
-	for i := range a.nodeSlabs {
-		n += ccoreNodeSide(len(a.nodeSlabs[i].data))
-	}
-	return n
-}
-
-// ccoreSliceSlabNeed is the bytes a slab allocator makes to hand out n elements:
-// 0 when a slab from the cursor on has room, else a new slab of max(def, n)
-// elements (and the default slab first when there is none).
-func ccoreSliceSlabNeed(count, cursor int, room func(i int) int, n, def int, elem int64) int64 {
-	if count == 0 {
-		need := int64(def) * elem
-		if def < n {
-			need += int64(n) * elem
-		}
-		return need
-	}
-	if cursor < 0 || cursor >= count {
-		cursor = 0
-	}
-	for i := cursor; i < count; i++ {
-		if room(i) >= n {
-			return 0
-		}
-	}
-	return int64(max(def, n)) * elem
-}
-
-// ccoreArenaNeed returns the bytes the arena will allocate to serve one node, a child
-// slice of kids pointers and, when fids > 0, a field-id slice, a field-source slice
-// and one field-metadata record. It reads the arena and changes nothing.
-func ccoreArenaNeed(a *nodeArena, kids, fids int) int64 {
-	if a == nil {
-		return 0
-	}
-	var need int64
-	if a.used >= len(a.nodes) { // allocNodeFast fails: allocNodeSlow
-		switch {
-		case len(a.nodeSlabs) == 0:
-			c := max(nodeCapacityForClass(a.class), minArenaNodeCap)
-			need += nodeBytesForCap(c) + ccoreNodeSide(c)
-		default:
-			cur := a.nodeSlabCursor
-			if cur < 0 || cur >= len(a.nodeSlabs) {
-				cur = 0
-			}
-			room := false
-			for i := cur; i < len(a.nodeSlabs); i++ {
-				if a.nodeSlabs[i].used < len(a.nodeSlabs[i].data) {
-					room = true
-					break
-				}
-			}
-			if !room {
-				c := boundedNextSlabCap(len(a.nodeSlabs[len(a.nodeSlabs)-1].data), minArenaNodeCap, int(unsafe.Sizeof(Node{})))
-				need += nodeBytesForCap(c) + ccoreNodeSide(c)
-			}
-		}
-	}
-	if kids > 0 {
-		need += ccoreSliceSlabNeed(len(a.childSlabs), a.childSlabCursor, func(i int) int { return len(a.childSlabs[i].data) - a.childSlabs[i].used },
-			kids, defaultChildSliceCap(a.class), int64(unsafe.Sizeof((*Node)(nil))))
-	}
-	if fids > 0 {
-		need += ccoreSliceSlabNeed(len(a.fieldSlabs), a.fieldSlabCursor, func(i int) int { return len(a.fieldSlabs[i].data) - a.fieldSlabs[i].used },
-			fids, defaultFieldSliceCap(a.class), int64(unsafe.Sizeof(FieldID(0))))
-		need += ccoreSliceSlabNeed(len(a.fieldSourceSlabs), a.fieldSourceSlabCursor, func(i int) int { return len(a.fieldSourceSlabs[i].data) - a.fieldSourceSlabs[i].used },
-			fids, defaultFieldSliceCap(a.class), 1)
-	}
-	return need
-}
-
-// reserveArena reserves what the arena will make to serve one node (ccoreArenaNeed),
-// before the node is made. It counts the reservation in c.arenaCharged.
-func (c *ccoreConv) reserveArena(kids, fids int) bool {
-	if !c.l().Active() {
-		return true
-	}
-	n := ccoreArenaNeed(c.arena, kids, fids)
-	if n == 0 {
-		return true
-	}
-	if !c.reserve(n) {
-		return false
-	}
-	c.arenaCharged += n
-	return true
-}
-
-// ccoreLink (seam 2) is the link from a public tree to its core tree, nil for a
-// tree without one. Rule: the core tree belongs to the tree's arena; the arena's
-// last release (nodeArena.Release) releases it, Tree.Copy takes a copy of it
-// (Copy of the core tree retains the root), and a public tree dropped without
-// Release is covered by the core tree's finalizer. Nobody else releases it.
+// ccoreLink returns the core tree owned by t, or nil when t has none.
 func (t *Tree) ccoreLink() *ccore.Tree {
-	if st := t.ccoreStateOf(); st != nil {
-		return st.ct
+	if o := t.ccoreOwnerOf(); o != nil {
+		return o.ct
 	}
 	return nil
 }
 
 // ccoreDiffChangedRanges calls the port of ts_tree_get_changed_ranges
-// (C/tree.c:114) without materializing public node views.
+// (C/tree.c:114) directly on the core trees without creating public nodes.
 func ccoreDiffChangedRanges(oldTree, newTree *Tree) ([]Range, bool) {
-	old, next := oldTree.ccoreStateOf(), newTree.ccoreStateOf()
+	old, next := oldTree.ccoreOwnerOf(), newTree.ccoreOwnerOf()
 	if old == nil || next == nil || old.tables == nil || old.tables != next.tables ||
-		old.broken || next.broken || old.edits != len(oldTree.edits) || next.edits != len(newTree.edits) {
+		old.broken || next.broken || old.overlay != nil || next.overlay != nil ||
+		old.offset != nil || next.offset != nil ||
+		old.edits != len(oldTree.edits) || next.edits != len(newTree.edits) {
 		return nil, false
 	}
 	ranges, ok := ccore.ChangedRanges(old.ct, next.ct, old.tables,
@@ -2889,38 +1759,14 @@ func ccoreRangesOf(ranges []Range) []ccore.Range {
 	return out
 }
 
-// ccoreRoot is the core root of the public tree after the edits carried so far
-// (seam 3, read side); ok is false when the tree has no usable core tree.
+// ccoreRoot is the core root of the public tree after the edits carried so far;
+// ok is false when the tree has no usable core tree.
 func (t *Tree) ccoreRoot() (root ccore.Handle, ok bool) {
 	ct := t.ccoreLink()
 	if ct == nil || ct.Released() {
 		return 0, false
 	}
 	return ct.Root(), true
-}
-
-// releaseCore gives up the core tree (the arena's last release).
-func (a *ccoreArenaState) releaseCore() {
-	if a != nil && a.ct != nil {
-		a.ct.Release()
-		a.ct = nil
-	}
-}
-
-// forTreeCopy is the arena state of a Tree.Copy: forCopy plus a retained copy of
-// the core tree (C ts_tree_copy), with the same edits carried.
-func (a *ccoreArenaState) forTreeCopy() *ccoreArenaState {
-	c := a.forCopy()
-	if c == nil {
-		return nil
-	}
-	c.edits, c.curLen, c.broken, c.budget, c.viewOrigin, c.fromStream = a.edits, a.curLen, a.broken, a.budget, a.viewOrigin, a.fromStream
-	if a.ct != nil && !a.ct.Released() {
-		c.ct = a.ct.Copy()
-	} else {
-		c.broken = true
-	}
-	return c
 }
 
 func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (tree *Tree, ok bool, redo bool, runErr error) {
@@ -3007,9 +1853,9 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 			adm.shortcut == certified.ShortcutTokenStableLength ||
 			adm.shortcut == certified.ShortcutDefault && adm.modes&certified.Forest == 0)
 	lengthShortcutQualified := adm.modes&certified.Incr != 0 && adm.shortcut == certified.ShortcutTokenStableLength
-	viewsEnabled := ccoreViewsOn.Load() && !ccoreTestShortcutOff.Load()
-	cp.SetShortcut(stream == nil && viewsEnabled && shortcutQualified)
-	cp.SetLengthShortcut(stream == nil && viewsEnabled && lengthShortcutQualified)
+	shortcutEnabled := !ccoreTestShortcutOff.Load()
+	cp.SetShortcut(stream == nil && shortcutEnabled && shortcutQualified)
+	cp.SetLengthShortcut(stream == nil && shortcutEnabled && lengthShortcutQualified)
 	if h := ccoreTestParserHook.Load(); h != nil {
 		(*h)(cp, true)
 	}
@@ -3130,25 +1976,17 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 		}
 		copy(included, p.included)
 	}
-	var built *Tree
-	var tooDeep bool
-	if ccoreViewsOn.Load() {
-		built = ccoreViewTree(ct, source, lang, blob, st, cp.Ledger(), &end)
-	} else {
-		built, tooDeep = ccoreConvertTree(ct, source, lang, blob, st, cp.Ledger(), &end)
-	}
+	_ = blob
+	built := ccorePublishTree(ct, source, lang, st, cp.Ledger(), &end)
 	ccoreConvertNanos.Add(nowNanos() - t1)
 	if h := ccoreTestAccountHook.Load(); h != nil {
 		(*h)(cp.Ledger().Base, cp.Ledger().Alloc, end.arenaCharged, end.arenaHeld)
 	}
 	if built == nil {
-		if tooDeep {
-			return p.ccoreStoppedTree(source, lang, st, ParseStopStackDepthLimit, lim, p.included, cp), true, false, nil
-		} else if stopped != ParseStopNone {
+		if stopped != ParseStopNone {
 			return p.ccoreStoppedTree(source, lang, st, stopped, lim, p.included, cp), true, false, nil
-		} else {
-			ccoreStopDecline(stopped)
 		}
+		ccoreStopDecline(stopped)
 		return nil, false, false, errors.New("gotreesitter: core parse did not complete")
 	}
 	retained = true
@@ -3156,10 +1994,10 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 	if cp.ShortcutTaken() {
 		ccoreShortcutReparses.Add(1)
 	}
-	built.ccoreStateOf().budget = lim.budget
-	built.ccoreStateOf().incremental = old != nil
-	built.ccoreStateOf().fromStream = stream != nil
-	built.ccoreStateOf().reusedNodes, built.ccoreStateOf().reusedBytes, _ = cp.ReuseStats()
+	built.owner.budget = lim.budget
+	built.owner.incremental = old != nil
+	built.owner.fromStream = stream != nil
+	built.owner.reusedNodes, built.owner.reusedBytes, _ = cp.ReuseStats()
 	rt := built.ensureParseRuntime()
 	rt.StopReason = ParseStopAccepted
 	rt.SourceLen = uint32(len(source))
@@ -3168,7 +2006,7 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 		rt.ExpectedEOFByte = included[n-1].EndByte
 	}
 	if root := built.root; root != nil {
-		rt.RootEndByte = root.endByte
+		rt.RootEndByte = root.EndByte()
 	}
 	rt.IncrementalOldTreeReuseRoute = old != nil
 	rt.MemoryBudgetBytes = lim.budget
@@ -3219,34 +2057,39 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 // ParseStopReason and ParseStoppedEarly report the stop and whose ERROR root
 // covers zero bytes.
 func (p *Parser) ccoreStoppedTree(source []byte, lang *Language, st *ccoreLanguageTables, reason ParseStopReason, lim ccoreLimits, included []Range, cp *ccore.Parser) *Tree {
-	arena := &nodeArena{class: arenaClassIncremental, nodes: make([]Node, 1)}
-	arena.refs.Store(1)
-	root := &arena.nodes[0]
-	*root = Node{
-		ownerArena:   arena,
-		symbol:       errorSymbol,
-		preGotoState: StateID(65535),
+	ct := ccore.NewStoppedTree()
+	nt := st.nodes
+	if nt == nil {
+		nt = ccoreNodeTablesForBinding(lang, st)
 	}
-	root.setNamed(true)
-	root.setHasError(true)
-	arena.ccore = &ccoreArenaState{
+	rd := ccore.NewNodeReader(ct.Reader(), nt)
+	owner := &treeOwner{
+		ct:      ct,
+		rd:      rd,
 		tables:  st.base,
 		binding: st.token,
-		ct:      ccore.NewStoppedTree(),
+		lang:    lang,
 		curLen:  int64(len(source)),
 		budget:  lim.budget,
 		broken:  true,
 	}
+	owner.rootForceHasError.Store(true)
+	root := &Node{
+		owner: owner,
+		value: rd.RootNode(ct.Root()),
+	}
+	owner.root = root
+	owner.made.Store(1)
 	var ranges []Range
 	if len(included) > 0 {
 		ranges = append([]Range(nil), included...)
 	}
 	t := &Tree{
 		root:           root,
+		owner:          owner,
 		source:         source,
 		sourceEncoding: InputEncodingUTF8,
 		language:       lang,
-		arena:          arena,
 		includedRanges: ranges,
 		parseRuntime:   acquireParseRuntime(),
 	}
@@ -3375,8 +2218,8 @@ func (p *Parser) ccoreUnchangedTreeAllowedFor(oldTree *Tree, kind ccoreSource) (
 	if oldTree != nil && oldTree.rawParseStoppedEarly() {
 		return false, nil
 	}
-	st := oldTree.ccoreStateOf()
-	if st == nil || st.fromStream {
+	st := oldTree.ccoreOwnerOf()
+	if st == nil || st.fromStream || st.broken || st.subtreeRooted || st.overlay != nil || st.offset != nil {
 		return false, nil
 	}
 	adm, reason, ok, err := p.ccoreAdmitQuietForErr(false)
@@ -3562,7 +2405,7 @@ func (p *Parser) ccoreOldFor(adm ccoreAdmission, old *Tree, source []byte) (*cco
 	if len(old.includedRanges) > 0 && adm.modes&ccoreModeRanges == 0 {
 		return nil, ccoreIncrNotCertified
 	}
-	st := old.ccoreStateOf()
+	st := old.ccoreOwnerOf()
 	if st == nil || st.ct == nil {
 		return nil, ccoreIncrForeign
 	}
@@ -3577,7 +2420,7 @@ func (p *Parser) ccoreOldFor(adm ccoreAdmission, old *Tree, source []byte) (*cco
 		return nil, ccoreIncrReleased
 	case old.sourceEncoding != InputEncodingUTF8:
 		return nil, ccoreIncrEncoding
-	case st.broken || st.edits != len(old.edits):
+	case st.broken || st.subtreeRooted || st.edits != len(old.edits):
 		return nil, ccoreIncrEditsNotCarried
 	case !ccoreEditsDescribe(old.source, source, old.edits):
 		return nil, ccoreIncrEditMismatch
@@ -3689,19 +2532,33 @@ func ccoreEditOf(edit InputEdit) ccore.Edit {
 	}
 }
 
+// ccoreEditRepresentable reports whether edit is valid against curLen and
+// leaves a resulting byte length representable as a core uint32 span.
+func ccoreEditRepresentable(edit InputEdit, curLen int64) (int64, bool) {
+	if edit.StartByte > edit.OldEndByte || edit.StartByte > edit.NewEndByte || int64(edit.OldEndByte) > curLen {
+		return 0, false
+	}
+	nextLen := curLen + int64(edit.NewEndByte) - int64(edit.OldEndByte)
+	if nextLen < 0 || nextLen > math.MaxUint32 {
+		return 0, false
+	}
+	return nextLen, true
+}
+
 // ccoreEdit forwards a public edit to its linked core tree.
 func (t *Tree) ccoreEdit(edit InputEdit) bool {
-	st := t.ccoreStateOf()
-	if st == nil || st.ct == nil || st.broken {
+	st := t.ccoreOwnerOf()
+	if st == nil || st.ct == nil || st.broken || st.subtreeRooted {
 		return false
 	}
 	started := nowNanos()
 	defer func() { ccoreEditNanos.Add(nowNanos() - started) }()
-	if edit.StartByte > edit.OldEndByte || edit.StartByte > edit.NewEndByte || int64(edit.OldEndByte) > st.curLen {
+	nextLen, ok := ccoreEditRepresentable(edit, st.curLen)
+	if !ok {
 		st.broken = true
 		return false
 	}
-	ok := false
+	ok = false
 	defer func() {
 		if r := recover(); r != nil {
 			st.broken = true
@@ -3726,7 +2583,7 @@ func (t *Tree) ccoreEdit(edit InputEdit) bool {
 		st.ct.Edit(ce)
 	}
 	st.edits++
-	st.curLen += int64(edit.NewEndByte) - int64(edit.OldEndByte)
+	st.curLen = nextLen
 	ok = true
 	return ok
 }
@@ -3849,499 +2706,123 @@ var ccoreSparseStopNames = [ccoreSparseStopCount]string{
 	"sparse_stop_off", "sparse_stop_link", "sparse_stop_refused", "sparse_stop_duplicates", "sparse_stop_mismatch",
 }
 
-const ccoreViewPageSize = 128
-
-type ccoreViewPage [ccoreViewPageSize]atomic.Pointer[Node]
-
-type ccoreViewTop struct {
-	pages []atomic.Pointer[ccoreViewPage]
-}
-
-const ccoreLargeKey = uint32(1) << 31 // rawShape of a child of a list that has a page of its own
-
-type ccoreViews struct {
-	rd    ccore.NodeReader
-	core  *ccore.Tree
-	lang  *Language
-	arena *nodeArena
-	root  *Node
-
-	mu         sync.Mutex
-	top        atomic.Pointer[ccoreViewTop]
-	large      map[[2]uint32]*Node           // (list, index) of a large list -> view; under mu
-	largeKeys  [][2]uint32                   // rawShape&^ccoreLargeKey -> (list, index); under mu
-	pageBytes  uint64                        // under mu
-	duplicates map[ccoreViewOccurrence]*Node // repeated slots, under mu
-
-	made     atomic.Int64 // views made by this backing
-	released atomic.Bool
-}
-
-type ccoreViewOccurrence struct {
-	parent              *Node
-	list, slot, ordinal uint32
-}
-
-var _ nodeViewBacking = (*ccoreViews)(nil)
-
-// ccoreViewTree builds the public tree of a core tree without converting it:
-// the root is a view. The tree owns ct.
-func ccoreViewTree(ct *ccore.Tree, src []byte, lang *Language, blob [32]byte, st *ccoreLanguageTables, led *ccore.Ledger, end *ccoreConvEnd) *Tree {
-	if led.Active() && !led.Reserve(ccoreColdArenaBytes()) {
-		return nil
+// ccorePublishTree publishes a core parse result as a lean Tree whose root is
+// a single 64-byte Node backed directly by ct, without converting the tree.
+// The Tree owns ct.
+func ccorePublishTree(ct *ccore.Tree, src []byte, lang *Language, st *ccoreLanguageTables, led *ccore.Ledger, end *ccoreConvEnd) *Tree {
+	if h := ccoreTestConvertHook.Load(); h != nil {
+		(*h)(1)
 	}
-	arena := acquireNodeViewArena()
-	nodeViewArenaPool.forgetCheckedOut(arena)
 	if led.Active() {
-		end.arenaCharged = int64(arenaAllocatedVolume(arena)) + ccoreArenaSide(arena)
-		if !led.Rebase(ccoreColdArenaBytes(), end.arenaCharged) {
-			arena.Release()
+		if !led.Reserve(ccorePublishBaseBytes) {
 			return nil
 		}
-	}
-	done := false
-	defer func() {
-		if !done {
-			arena.Release()
+		end.arenaCharged = ccorePublishBaseBytes
+		end.arenaHeld = ccorePublishBaseBytes
+		if !led.Check(true) {
+			return nil
 		}
-	}()
-	arena.ccore = &ccoreArenaState{tables: st.base, binding: st.token, ct: ct, curLen: int64(len(src)), viewOrigin: true}
-	v := newCcoreViews(ct, lang, st, arena)
-	end.arenaHeld = int64(arenaAllocatedVolume(arena)) + ccoreArenaSide(arena)
-	if led.Active() && !led.Check(true) {
-		return nil
+	} else if end != nil {
+		end.arenaHeld = ccorePublishBaseBytes
 	}
-	markPublishedRootError(v.root)
+	nt := st.nodes
+	if nt == nil {
+		nt = ccoreNodeTablesForBinding(lang, st)
+	}
+	rd := ccore.NewNodeReader(ct.Reader(), nt)
+	owner := &treeOwner{
+		ct:      ct,
+		rd:      rd,
+		tables:  st.base,
+		binding: st.token,
+		lang:    lang,
+		curLen:  int64(len(src)),
+	}
+	root := &Node{
+		owner: owner,
+		value: rd.RootNode(ct.Root()),
+	}
+	owner.root = root
+	owner.made.Store(1)
+	markPublishedRootError(root)
 	t := &Tree{
-		root: v.root, source: src, sourceEncoding: InputEncodingUTF8, language: lang, arena: arena,
-		parseRuntime: acquireParseRuntime(),
+		root:           root,
+		owner:          owner,
+		source:         src,
+		sourceEncoding: InputEncodingUTF8,
+		language:       lang,
+		parseRuntime:   acquireParseRuntime(),
 	}
-	// These are the headers and arena volume at publication; later headers are counted by the backing.
-	t.parseRuntime.NodesAllocated = int(v.made.Load())
-	t.parseRuntime.ArenaBytesAllocated = int64(arenaAllocatedVolume(arena))
+	t.parseRuntime.NodesAllocated = 1
+	t.parseRuntime.ArenaBytesAllocated = ccorePublishBaseBytes
 	ccoreViewTrees.Add(1)
-	done = true
+	ccoreViewsMade.Add(1)
 	return t
 }
 
-// newCcoreViews makes the backing and the root view of ct and installs it in arena.
-func newCcoreViews(ct *ccore.Tree, lang *Language, st *ccoreLanguageTables, arena *nodeArena) *ccoreViews {
-	v := &ccoreViews{
-		rd:    ccore.NewNodeReader(ct.Reader(), ccoreNodeTablesFor(lang)),
-		core:  ct,
-		lang:  lang,
-		arena: arena,
-	}
-	arena.views = v
-	root := v.rd.RootNode(ct.Root())
-	v.root = v.newHeader(root, nil, 0)
-	return v
-}
-
-// newHeader fills a header from a value node. The caller holds mu, or owns v alone.
-func (v *ccoreViews) newHeader(c ccore.Node, parent *Node, key uint32) *Node {
-	rd := v.rd
-	s := rd.S
-	end := rd.End(c)
-	n := v.arena.allocNodeFast()
-	*n = Node{
-		ownerArena:        v.arena,
-		parent:            parent,
-		startPoint:        Point{Row: c.Start.Row(), Column: c.Start.Col()},
-		endPoint:          Point{Row: end.Row(), Column: end.Col()},
-		startByte:         c.Start.Bytes(),
-		endByte:           end.Bytes(),
-		preGotoState:      StateID(s.ParseState(c.H)),
-		equivVersion:      c.Ordinal,
-		dynamicPrecedence: int32(c.Mask),
-		childIndex:        compactViewChildIndex,
-		rawShape:          rawShapeRef(key),
-		symbol:            Symbol(rd.Symbol(c)),
-		productionID:      s.ProductionID(c.H),
-	}
-	n.setNamed(rd.Named(c))
-	n.setExtra(rd.Extra(c))
-	n.setMissing(rd.Missing(c))
-	n.setHasError(rd.HasError(c))
-	if rd.HasChanges(c) {
-		n.setDirty(true)
-	}
-	v.made.Add(1)
-	ccoreViewsMade.Add(1)
-	return n
-}
-
-// slotKey returns the rawShape of the slot a value node was read from, or false
-// for a node in a large list (its key is made under mu).
-func ccoreSlotKey(c ccore.Node) (uint32, bool) {
-	if ccore.LargeSlot(c.List) {
-		return 0, false
-	}
-	return c.Slot, true
-}
-
-// lookup returns the view in a small slot, if one was made.
-func (v *ccoreViews) lookup(key uint32) *Node {
-	top := v.top.Load()
-	if top == nil {
+// copyForTree implements Tree.Copy for an owned core-backed tree: one retain of
+// the core tree cell and a new root Node with an independent occurrence cache.
+func (o *treeOwner) copyForTree(t *Tree) *Tree {
+	if !o.isLiveCore() || t.released {
 		return nil
 	}
-	pi := int(key / ccoreViewPageSize)
-	if pi >= len(top.pages) {
-		return nil
-	}
-	page := top.pages[pi].Load()
-	if page == nil {
-		return nil
-	}
-	return page[key%ccoreViewPageSize].Load()
-}
-
-// viewFor returns the one header of the node read at c, making it when it does not exist.
-func (v *ccoreViews) viewFor(c ccore.Node, parent *Node) *Node {
-	if key, ok := ccoreSlotKey(c); ok {
-		if n := v.lookup(key); n != nil && n.parent == parent && n.equivVersion == c.Ordinal {
-			return n
-		}
-	}
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	return v.viewForLocked(c, parent)
-}
-
-func (v *ccoreViews) viewForLocked(c ccore.Node, parent *Node) *Node {
-	if key, ok := ccoreSlotKey(c); ok {
-		pi := int(key / ccoreViewPageSize)
-		top := v.top.Load()
-		if top == nil || pi >= len(top.pages) {
-			top = v.growTop(top, pi)
-		}
-		page := top.pages[pi].Load()
-		if page == nil {
-			page = new(ccoreViewPage)
-			v.pageBytes += uint64(unsafe.Sizeof(*page))
-			top.pages[pi].Store(page)
-		}
-		if n := page[key%ccoreViewPageSize].Load(); n != nil {
-			return v.occurrence(c, parent, n, key)
-		}
-		n := v.newHeader(c, parent, key)
-		page[key%ccoreViewPageSize].Store(n)
-		return n
-	}
-	lk := [2]uint32{c.List, c.Slot}
-	if n := v.large[lk]; n != nil {
-		return v.occurrence(c, parent, n, uint32(n.rawShape))
-	}
-	if v.large == nil {
-		v.large = map[[2]uint32]*Node{}
-	}
-	key := ccoreLargeKey | uint32(len(v.largeKeys))
-	v.largeKeys = append(v.largeKeys, lk)
-	n := v.newHeader(c, parent, key)
-	v.large[lk] = n
-	return n
-}
-
-// growTop replaces the page table while retaining its pages. The caller holds mu.
-func (v *ccoreViews) growTop(top *ccoreViewTop, pi int) *ccoreViewTop {
-	grown := &ccoreViewTop{pages: make([]atomic.Pointer[ccoreViewPage], max(pi+1, 2*lenTop(top)))}
-	if top != nil {
-		for i := range top.pages {
-			grown.pages[i].Store(top.pages[i].Load())
-		}
-	}
-	v.pageBytes += uint64(len(grown.pages)-lenTop(top)) * uint64(unsafe.Sizeof(atomic.Pointer[ccoreViewPage]{}))
-	v.top.Store(grown)
-	return grown
-}
-
-// occurrence keeps distinct headers when a child slot is reached through multiple paths.
-// The caller holds mu. Each header retains the slot key for reading the record.
-func (v *ccoreViews) occurrence(c ccore.Node, parent, first *Node, key uint32) *Node {
-	if first.parent == parent && first.equivVersion == c.Ordinal {
-		return first
-	}
-	k := ccoreViewOccurrence{parent, c.List, c.Slot, c.Ordinal}
-	if n := v.duplicates[k]; n != nil {
-		return n
-	}
-	if v.duplicates == nil {
-		v.duplicates = make(map[ccoreViewOccurrence]*Node)
-	}
-	n := v.newHeader(c, parent, key)
-	v.duplicates[k] = n
-	return n
-}
-
-func lenTop(t *ccoreViewTop) int {
-	if t == nil {
-		return 0
-	}
-	return len(t.pages)
-}
-
-// handleOf reads the handle in the slot of a view.
-func (v *ccoreViews) handleOf(n *Node) ccore.Handle {
-	if n == v.root {
-		return v.core.Root()
-	}
-	key := uint32(n.rawShape)
-	if key&ccoreLargeKey != 0 {
-		v.mu.Lock()
-		lk := v.largeKeys[key&^ccoreLargeKey]
-		v.mu.Unlock()
-		return v.rd.S.ChildHandle(lk[0], 0, lk[1])
-	}
-	return v.rd.S.HandleAt(key)
-}
-
-// value rebuilds the value node of a view. It reports false for a released
-// backing or an empty slot.
-func (v *ccoreViews) value(n *Node) (ccore.Node, bool) {
-	if n == nil || v.released.Load() {
-		return ccore.Node{}, false
-	}
-	h := v.handleOf(n)
-	if h == 0 {
-		return ccore.Node{}, false
-	}
-	return ccore.Node{
-		H:     h,
-		Start: ccore.NewLength(n.startByte, n.startPoint.Row, n.startPoint.Column),
-		Mask:  uint32(n.dynamicPrecedence),
-	}, true
-}
-
-func (v *ccoreViews) childCount(n *Node) int {
-	c, ok := v.value(n)
-	if !ok {
-		return 0
-	}
-	return int(v.rd.ChildCount(c))
-}
-
-func (v *ccoreViews) namedChildCount(n *Node) int {
-	c, ok := v.value(n)
-	if !ok {
-		return 0
-	}
-	return int(v.rd.NamedChildCount(c))
-}
-
-func (v *ccoreViews) child(n *Node, i int) *Node {
-	if i < 0 || uint64(i) >= 1<<32 {
-		return nil
-	}
-	c, ok := v.value(n)
-	if !ok {
-		return nil
-	}
-	k, ok := v.rd.Child(c, uint32(i))
-	if !ok {
-		return nil
-	}
-	return v.viewFor(k, n)
-}
-
-func (v *ccoreViews) namedChild(n *Node, i int) *Node {
-	if i < 0 || uint64(i) >= 1<<32 {
-		return nil
-	}
-	c, ok := v.value(n)
-	if !ok {
-		return nil
-	}
-	k, found, quirk := v.rd.NamedChildChecked(c, uint32(i))
-	if !quirk {
-		if !found {
-			return nil
-		}
-		return v.viewFor(k, n)
-	}
-	// C's numbering can differ here (an anonymous visible child holds named
-	// children, and ts_node_named_child may return a node below it or one past the
-	// count). The public tree selects the named nodes among the visible children
-	// in sequence, so do that: the node is then the child of n that it is.
-	var scratch [16]ccore.Node
-	named := 0
-	for _, kid := range v.rd.Children(c, scratch[:0]) {
-		if v.rd.Named(kid) {
-			if named == i {
-				return v.viewFor(kid, n)
-			}
-			named++
-		}
-	}
-	return nil
-}
-
-// children returns a new slice of the visible children, making their views.
-func (v *ccoreViews) children(n *Node) []*Node {
-	c, ok := v.value(n)
-	if !ok {
-		return nil
-	}
-	var scratch [16]ccore.Node
-	kids := v.rd.Children(c, scratch[:0])
-	if len(kids) == 0 {
-		return nil
-	}
-	out := make([]*Node, len(kids))
-	for i, k := range kids {
-		out[i] = v.viewFor(k, n)
-	}
-	return out
-}
-
-func (v *ccoreViews) parent(n *Node) (*Node, int, bool) {
-	if n == nil || n.parent == nil {
-		return nil, -1, false
-	}
-	return n.parent, int(n.equivVersion), true
-}
-
-func (v *ccoreViews) supertype(n *Node) uint32 { return uint32(n.dynamicPrecedence) }
-
-// grammarSymbol is the record's symbol, which an alias replaces in the header.
-func (v *ccoreViews) grammarSymbol(n *Node) ccore.Symbol {
-	if v.released.Load() {
-		return 0
-	}
-	h := v.handleOf(n)
-	if h == 0 {
-		return 0
-	}
-	return v.rd.S.Symbol(h)
-}
-
-// fieldIDAt is the field of the i-th visible child: ts_node_field_name_for_child.
-func (v *ccoreViews) fieldIDAt(n *Node, i int) FieldID {
-	c, ok := v.value(n)
-	if !ok || i < 0 {
-		return 0
-	}
-	k, ok := v.rd.Child(c, uint32(i))
-	if !ok {
-		return 0
-	}
-	return FieldID(k.Field)
-}
-
-// cursorFieldAt is the field of the i-th visible child as the tree cursor
-// reports it: ts_tree_cursor_current_field_id.
-func (v *ccoreViews) cursorFieldAt(n *Node, i int) FieldID {
-	c, ok := v.value(n)
-	if !ok || i < 0 {
-		return 0
-	}
-	k, ok := v.rd.Child(c, uint32(i))
-	if !ok {
-		return 0
-	}
-	return FieldID(k.CField)
-}
-
-// cursorLaterAt is can_have_later_siblings_with_this_field of the i-th visible child
-// (C/tree_cursor.c:506, :617). The answer is true when the child cannot be found.
-func (v *ccoreViews) cursorLaterAt(n *Node, i int) bool {
-	c, ok := v.value(n)
-	if !ok || i < 0 {
-		return true
-	}
-	later, ok := v.rd.CanHaveLaterSiblingsWithThisField(c, uint32(i))
-	return later || !ok
-}
-
-// cursorChildByField walks the visible children once, using cursor field semantics.
-func (v *ccoreViews) cursorChildByField(n *Node, fid FieldID) (*Node, int) {
-	c, ok := v.value(n)
-	if !ok {
-		return nil, -1
-	}
-	var scratch [16]ccore.Node
-	for i, child := range v.rd.Children(c, scratch[:0]) {
-		if FieldID(child.CField) == fid {
-			return v.viewFor(child, n), i
-		}
-	}
-	return nil, -1
-}
-
-// childByField is ts_node_child_by_field_id: the search the eager conversion
-// records, run when asked (ccore.NodeReader.FieldPath). It returns positions, so
-// equal inline handles in two slots stay distinct.
-func (v *ccoreViews) childByField(n *Node, fid FieldID) *Node {
-	c, ok := v.value(n)
-	if !ok {
-		return nil
-	}
-	path, found := v.rd.FieldPath(c, uint16(fid))
-	if !found {
-		return nil
-	}
-	cur := n
-	for _, i := range path {
-		if cur = v.child(cur, int(i)); cur == nil {
-			return nil
-		}
-	}
-	return cur
-}
-
-// equalTree compares two trees through the exported methods, as
-// incrementalTreesStructurallyEqual does for ordinary trees.
-func (v *ccoreViews) equalTree(left, right *Node, lang *Language) bool {
-	type pair struct{ a, b *Node }
-	stack := []pair{{left, right}}
-	for len(stack) != 0 {
-		last := len(stack) - 1
-		cur := stack[last]
-		stack = stack[:last]
-		l, r := cur.a, cur.b
-		if l == r {
-			continue
-		}
-		if l == nil || r == nil {
-			return false
-		}
-		if l.Symbol() != r.Symbol() || l.Range() != r.Range() ||
-			l.IsNamed() != r.IsNamed() || l.IsMissing() != r.IsMissing() ||
-			l.IsExtra() != r.IsExtra() || l.IsError() != r.IsError() ||
-			l.HasError() != r.HasError() || l.ChildCount() != r.ChildCount() {
-			return false
-		}
-		for i := l.ChildCount() - 1; i >= 0; i-- {
-			if l.FieldNameForChild(i, lang) != r.FieldNameForChild(i, lang) {
-				return false
-			}
-			stack = append(stack, pair{l.Child(i), r.Child(i)})
-		}
-	}
-	return true
-}
-
-// copyTree is Tree.Copy for a view tree: one retain of the core tree and a new
-// root view; the copy starts with an empty table.
-func (v *ccoreViews) copyTree(t *Tree) *Tree {
-	state := t.ccoreStateOf()
-	if state == nil || state.ct == nil || v.released.Load() {
-		return nil
-	}
-	copyState := state.forTreeCopy()
-	ct := copyState.ct
+	ct := o.ct.Copy()
 	if ct == nil {
 		return nil
 	}
-	arena := acquireNodeViewArena()
-	nodeViewArenaPool.forgetCheckedOut(arena)
-	arena.ccore = copyState
-	nv := newCcoreViews(ct, t.language, nil, arena)
-	markPublishedRootError(nv.root)
+	rd := ccore.NewNodeReader(ct.Reader(), o.rd.T)
+	newOwner := &treeOwner{
+		ct:            ct,
+		rd:            rd,
+		tables:        o.tables,
+		binding:       o.binding,
+		lang:          o.lang,
+		edits:         o.edits,
+		curLen:        o.curLen,
+		budget:        o.budget,
+		subtreeRooted: o.subtreeRooted || (t.root != nil && t.root != o.root),
+		broken:        o.broken,
+		fromStream:    o.fromStream,
+		offset:        o.offset,
+	}
+	if o.rootForceHasError.Load() && (t.root == nil || t.root == o.root) {
+		newOwner.rootForceHasError.Store(true)
+	}
+	var rootVal ccore.Node
+	if !newOwner.subtreeRooted {
+		rootVal = rd.RootNode(ct.Root())
+	} else if t.root != nil {
+		rootVal = t.root.value
+		rootVal.Ordinal = 0
+	}
+	newRoot := &Node{
+		owner: newOwner,
+		value: rootVal,
+	}
+	newOwner.root = newRoot
+	newOwner.made.Store(1)
+	if o.overlay != nil {
+		o.overlay.mu.RLock()
+		ops := append([]overlayOp(nil), o.overlay.ops...)
+		hadOff := o.overlay.hasOffset
+		o.overlay.mu.RUnlock()
+		ov := newOwner.ensureOverlay()
+		ov.hasOffset = hadOff
+		ov.ops = make([]overlayOp, 0, len(ops))
+		for _, op := range ops {
+			ov.ops = append(ov.ops, op)
+			applyOverlayOpToRoot(ov.root, op, ov.extendAtEndBoundary)
+		}
+	}
+	markPublishedRootError(newRoot)
 	out := &Tree{
-		root: nv.root, source: t.source, sourceEncoding: t.sourceEncoding, sourceUTF16: t.sourceUTF16, utf16Map: t.utf16Map,
-		language: t.language, arena: arena,
-		parseRuntime: acquireParseRuntime(),
+		root:           newRoot,
+		owner:          newOwner,
+		source:         t.source,
+		sourceEncoding: t.sourceEncoding,
+		utf16Map:       t.utf16Map,
+		language:       t.language,
+		parseRuntime:   acquireParseRuntime(),
 	}
 	*out.parseRuntime = *t.rawParseRuntime()
 	out.setIncludedRanges(t.includedRanges)
@@ -4350,123 +2831,398 @@ func (v *ccoreViews) copyTree(t *Tree) *Tree {
 		copy(out.edits, t.edits)
 	}
 	ccoreViewTrees.Add(1)
+	ccoreViewsMade.Add(1)
 	return out
 }
 
-func (v *ccoreViews) retainedBytes() uint64 {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	// Pages are counted exactly. The two maps are counted by entry: a key and a
-	// pointer each, without the map's own overhead, which the runtime does not
-	// report.
-	const largeEntry = 8 + 8      // [2]uint32 key and *Node
-	const duplicateEntry = 24 + 8 // ccoreViewOccurrence key (rounded up) and *Node
-	return v.pageBytes + uint64(len(v.largeKeys))*8 + uint64(len(v.large))*largeEntry + uint64(len(v.duplicates))*duplicateEntry
+// copyForBorrowedTree implements Tree.Copy for a NewTree wrapper borrowing a
+// core-backed node (either root or subtree). The copy owns its retained cell.
+func (o *treeOwner) copyForBorrowedTree(t *Tree) *Tree {
+	if !o.isLiveCore() || t.root == nil || t.root.value.H == 0 {
+		return nil
+	}
+	if o.overlay != nil && t.root != o.root {
+		// Subtree borrowed from an overlay-edited tree: snapshot effective spans.
+		out := &Tree{
+			source:         t.source,
+			sourceEncoding: t.sourceEncoding,
+			utf16Map:       t.utf16Map,
+			language:       t.language,
+			parseRuntime:   acquireParseRuntime(),
+		}
+		*out.parseRuntime = *t.rawParseRuntime()
+		out.setIncludedRanges(t.includedRanges)
+		if len(t.edits) > 0 {
+			out.edits = make([]InputEdit, len(t.edits))
+			copy(out.edits, t.edits)
+		}
+		out.root = snapshotNodeToSynthetic(t.root)
+		return out
+	}
+	ct := o.ct.Copy()
+	if ct == nil {
+		return nil
+	}
+	rd := ccore.NewNodeReader(ct.Reader(), o.rd.T)
+	subtreeRooted := o.subtreeRooted || t.root != o.root
+	newOwner := &treeOwner{
+		ct:            ct,
+		rd:            rd,
+		tables:        o.tables,
+		binding:       o.binding,
+		lang:          o.lang,
+		curLen:        o.curLen,
+		budget:        o.budget,
+		subtreeRooted: subtreeRooted,
+		broken:        true,
+		offset:        o.offset,
+	}
+	if t.root == o.root && o.rootForceHasError.Load() {
+		newOwner.rootForceHasError.Store(true)
+	}
+	rootVal := t.root.value
+	if !subtreeRooted {
+		rootVal = rd.RootNode(ct.Root())
+	} else {
+		rootVal.Ordinal = 0
+	}
+	newRoot := &Node{
+		owner: newOwner,
+		value: rootVal,
+	}
+	newOwner.root = newRoot
+	newOwner.made.Store(1)
+	if o.overlay != nil {
+		o.overlay.mu.RLock()
+		ops := append([]overlayOp(nil), o.overlay.ops...)
+		hadOff := o.overlay.hasOffset
+		o.overlay.mu.RUnlock()
+		ov := newOwner.ensureOverlay()
+		ov.hasOffset = hadOff
+		ov.ops = make([]overlayOp, 0, len(ops))
+		for _, op := range ops {
+			ov.ops = append(ov.ops, op)
+			applyOverlayOpToRoot(ov.root, op, ov.extendAtEndBoundary)
+		}
+	}
+	markPublishedRootError(newRoot)
+	out := &Tree{
+		root:           newRoot,
+		owner:          newOwner,
+		source:         t.source,
+		sourceEncoding: t.sourceEncoding,
+		utf16Map:       t.utf16Map,
+		language:       t.language,
+		parseRuntime:   acquireParseRuntime(),
+	}
+	*out.parseRuntime = *t.rawParseRuntime()
+	out.setIncludedRanges(t.includedRanges)
+	if len(t.edits) > 0 {
+		out.edits = make([]InputEdit, len(t.edits))
+		copy(out.edits, t.edits)
+	}
+	ccoreViewTrees.Add(1)
+	ccoreViewsMade.Add(1)
+	return out
 }
 
-// release ends the backing: later reads find nothing. The core tree is
-// released by the tree's release hook.
-func (v *ccoreViews) release() {
-	v.released.Store(true)
+type syntheticFieldWork struct {
+	val ccore.Node
+	n   *Node
 }
 
-// refreshRoot sets the root header from the edited core root: start after the
-// padding, end after the size, and C's has_changes. It is the whole public
-// effect of Tree.Edit when no view exists below the root.
-func (v *ccoreViews) refreshRoot() {
-	root := v.root
-	c := v.rd.RootNode(v.core.Root())
+// populateSyntheticFieldLookups computes FieldPath overrides bottom-up where C
+// ts_node_child_by_field_id differs from direct-child fieldIDs (inherited fields
+// into visible/hidden subtrees).
+func populateSyntheticFieldLookups(rd ccore.NodeReader, post []syntheticFieldWork) {
+	if rd.S == nil || rd.T == nil {
+		return
+	}
+	for i := len(post) - 1; i >= 0; i-- {
+		cur := post[i]
+		s := cur.n.owner.synthetic
+		prod := rd.S.ProductionID(cur.val.H)
+		var cand [16]FieldID
+		cands := cand[:0]
+		addCand := func(f FieldID) {
+			if f == 0 {
+				return
+			}
+			for _, x := range cands {
+				if x == f {
+					return
+				}
+			}
+			cands = append(cands, f)
+		}
+		if int(prod) < len(rd.T.FieldSlices) {
+			sl := rd.T.FieldSlices[prod]
+			if end := int(sl[0]) + int(sl[1]); end <= len(rd.T.FieldEntries) {
+				for _, e := range rd.T.FieldEntries[sl[0]:end] {
+					addCand(FieldID(e.FieldID))
+				}
+			}
+		}
+		for _, f := range s.fieldIDs {
+			addCand(f)
+		}
+		for _, fid := range cands {
+			var direct *Node
+			for ci, f := range s.fieldIDs {
+				if f == fid && ci < len(s.children) {
+					direct = s.children[ci]
+					break
+				}
+			}
+			var want *Node
+			if path, ok := rd.FieldPath(cur.val, uint16(fid)); ok {
+				target := cur.n
+				for _, step := range path {
+					target = target.Child(int(step))
+					if target == nil {
+						break
+					}
+				}
+				want = target
+			}
+			if want != direct {
+				if s.fieldLookup == nil {
+					s.fieldLookup = make(map[FieldID]*Node, 2)
+				}
+				s.fieldLookup[fid] = want
+			}
+		}
+	}
+}
+
+func snapshotNodeToSynthetic(root *Node) *Node {
+	if root == nil {
+		return nil
+	}
+	srcOwner := root.owner
+	liveCore := srcOwner != nil && srcOwner.isLiveCore()
+	hasOff := liveCore && (srcOwner.offset != nil || (srcOwner.overlay != nil && srcOwner.overlay.hasOffset))
+	makeOne := func(src *Node) *Node {
+		rng := src.Range()
+		s := &syntheticNode{
+			symbol:       src.Symbol(),
+			startByte:    rng.StartByte,
+			endByte:      rng.EndByte,
+			startPoint:   rng.StartPoint,
+			endPoint:     rng.EndPoint,
+			parseState:   src.ParseState(),
+			preGotoState: src.PreGotoState(),
+			supertype:    src.supertypeMask(),
+			childIndex:   -1,
+		}
+		if src.IsNamed() {
+			s.flags |= nodeFlagNamed
+		}
+		if src.IsExtra() {
+			s.flags |= nodeFlagExtra
+		}
+		if src.IsMissing() {
+			s.flags |= nodeFlagMissing
+		}
+		if src.HasError() {
+			s.flags |= nodeFlagHasError
+		}
+		if src.HasChanges() {
+			s.flags |= nodeFlagDirty
+		}
+		if liveCore && src.value.H != 0 {
+			s.flags |= nodeFlagExtendAtEndBoundary
+			if srcOwner.rd.S.DependsOnColumn(src.value.H) {
+				s.flags |= nodeFlagDependsOnColumn
+			}
+		}
+		if hasOff {
+			s.flags |= nodeFlagHasOffset
+		}
+		return &Node{owner: newSyntheticOwner(s)}
+	}
+	type pair struct{ old, nw *Node }
+	newRoot := makeOne(root)
+	stack := []pair{{old: root, nw: newRoot}}
+	var post []syntheticFieldWork
+	for len(stack) > 0 {
+		last := len(stack) - 1
+		p := stack[last]
+		stack = stack[:last]
+		count := p.old.ChildCount()
+		if count == 0 {
+			continue
+		}
+		if liveCore && p.old.value.H != 0 {
+			post = append(post, syntheticFieldWork{val: p.old.value, n: p.nw})
+		}
+		kids := make([]*Node, count)
+		var fids []FieldID
+		var cfids []FieldID
+		var stops []uint32
+		anyField := false
+		anyCursorDiff := false
+		for i := 0; i < count; i++ {
+			oc := p.old.Child(i)
+			nc := makeOne(oc)
+			nc.parent = p.nw
+			nc.value.Ordinal = uint32(i)
+			nc.owner.synthetic.childIndex = int32(i)
+			kids[i] = nc
+			f := nodeFieldIDAt(p.old, i)
+			cf := nodeCursorFieldAt(p.old, i)
+			if f != 0 {
+				anyField = true
+			}
+			if cf != f {
+				anyCursorDiff = true
+			}
+			if anyField {
+				if fids == nil {
+					fids = make([]FieldID, count)
+				}
+				fids[i] = f
+			}
+			if anyCursorDiff {
+				if cfids == nil {
+					cfids = make([]FieldID, count)
+					if fids != nil {
+						copy(cfids, fids[:i])
+					}
+				}
+				cfids[i] = cf
+			}
+			if liveCore && p.old.value.H != 0 {
+				if later, ok := srcOwner.rd.CanHaveLaterSiblingsWithThisField(p.old.value, uint32(i)); ok && !later {
+					stops = append(stops, uint32(i))
+				}
+			}
+		}
+		if anyCursorDiff {
+			for i := 0; i < count; i++ {
+				cfids[i] = nodeCursorFieldAt(p.old, i)
+			}
+		}
+		p.nw.owner.synthetic.children = kids
+		p.nw.owner.synthetic.fieldIDs = fids
+		p.nw.owner.synthetic.cursorFields = cfids
+		p.nw.owner.synthetic.queryStops = stops
+		for i := count - 1; i >= 0; i-- {
+			stack = append(stack, pair{old: p.old.Child(i), nw: kids[i]})
+		}
+	}
+	if liveCore && len(post) > 0 {
+		populateSyntheticFieldLookups(srcOwner.rd, post)
+	}
+	return newRoot
+}
+
+func (o *treeOwner) retainedBytes() uint64 {
+	if o == nil {
+		return 0
+	}
+	o.mu.RLock()
+	occCount := len(o.occ)
+	kidsParents := len(o.kids)
+	kidsElems := 0
+	for _, s := range o.kids {
+		kidsElems += cap(s)
+	}
+	o.mu.RUnlock()
+	const occEntry = int(unsafe.Sizeof(nodeOccKey{})) + int(unsafe.Sizeof((*Node)(nil)))
+	const kidsEntry = int(unsafe.Sizeof((*Node)(nil))) + int(unsafe.Sizeof(([]*Node)(nil)))
+	total := uint64(ccorePublishBaseBytes) +
+		uint64(max(o.made.Load()-1, 0))*uint64(unsafe.Sizeof(Node{})) +
+		uint64(occCount*occEntry) +
+		uint64(kidsParents*kidsEntry) +
+		uint64(kidsElems)*uint64(unsafe.Sizeof((*Node)(nil)))
+	if ov := o.overlay; ov != nil {
+		ov.mu.RLock()
+		total += uint64(unsafe.Sizeof(treeEditOverlay{})) + uint64(cap(ov.ops))*uint64(unsafe.Sizeof(overlayOp{}))
+		if ov.root != nil {
+			var ovStack [32]*overlayNodeState
+			walk := append(ovStack[:0], ov.root)
+			for len(walk) > 0 {
+				st := walk[len(walk)-1]
+				walk = walk[:len(walk)-1]
+				total += uint64(unsafe.Sizeof(overlayNodeState{}))
+				if len(st.kids) > 0 {
+					walk = append(walk, st.kids...)
+				}
+			}
+		}
+		ov.mu.RUnlock()
+	}
+	return total
+}
+
+func (o *treeOwner) refreshRoot() {
+	if o == nil || o.root == nil || o.ct == nil || o.rd.S == nil || o.subtreeRooted {
+		return
+	}
+	c := o.rd.RootNode(o.ct.Root())
 	if c.Null() {
 		return
 	}
-	end := v.rd.End(c)
-	root.startByte, root.endByte = c.Start.Bytes(), end.Bytes()
-	root.startPoint = Point{Row: c.Start.Row(), Column: c.Start.Col()}
-	root.endPoint = Point{Row: end.Row(), Column: end.Col()}
-	root.setDirty(v.rd.HasChanges(c))
+	o.root.value = c
 }
 
-// onlyRoot reports whether no view exists below the root.
-func (v *ccoreViews) onlyRoot() bool { return v.made.Load() <= 1 }
-
-// ---- The sparse rebind: Tree.Edit on a view tree with views below the root ----
-//
-// The core's edit copies every record on the edit path and gives each copy a new
-// child list (internal/ccore/edit.go). After it a view can be wrong in two
-// ways: its start has moved, and the slot its key names no longer holds its
-// handle. The rebind refreshes the headers that exist and makes none.
-//
-//  1. The edit is staged on a copy of the core tree (one retain of the root, as
-//     Tree.Copy takes). The tree the views describe stays readable and keeps
-//     its child lists, so a slot the edit allocates is never a slot a view names.
-//  2. Both trees are walked from the root along the records the edit copied,
-//     through the views that exist and no others. A view is found by its
-//     parent view and its ordinal among the visible children, in the slot the
-//     tree before the edit gives that child; not by its handle (one record can
-//     occur at several positions) and not by a byte offset. The children of
-//     one parent are read in one pass.
-//  3. This walk writes nothing: it lists the views of the children of copied
-//     records, each with its span, has_changes and slot after the edit. When
-//     the two trees do not match, or a new slot is taken, the staged tree is
-//     released and Tree.Edit converts the tree as it did before the rebind
-//     existed.
-//  4. Then each listed header gets its span and has_changes, and a moved one
-//     its new slot key. A listed view whose record the edit did not copy but
-//     whose start moved is the root of a subtree that only moved: the views
-//     below it keep their slots, and a second walk, through those views only,
-//     gives each its new span. A view whose record and start are as before is
-//     the root of a subtree the edit left alone: nothing below it is read.
-//     Last, the backing reads the staged tree, and the tree before the edit is
-//     released.
-//
-// The *Node pointers of the edited tree stay the same. A node of the tree a
-// reparse returns is still another pointer than the node of this tree.
-
-// ccoreRebind is the view of one child of a copied record, with what the edit
-// made of it.
+// ccoreRebind holds one exposed descendant to refresh atomically after a staged
+// core edit is validated.
 type ccoreRebind struct {
-	n          *Node
-	now        ccore.Node // the child in the edited tree
-	end        ccore.Length
-	moved      bool // the slot is not the slot before the edit
-	shifted    bool // the record is the one before the edit, at another start: the views below only move
-	hasChanges bool // C's has_changes after the edit
+	n        *Node
+	now      ccore.Node
+	oldStart ccore.Length
+	shifted  bool // record handle unchanged, start shifted: exposed descendants below only move
 }
 
-// ccoreEditSparse is Tree.Edit for a view tree with views below the root. It
-// reports false, with the reason counted, when the tree must be converted; then
-// it has changed nothing but, after a refused or failed core edit, the broken
-// mark of the link (as ccoreEdit sets it).
-func (t *Tree) ccoreEditSparse(v *ccoreViews, edit InputEdit) (done bool) {
+// shiftSubtreeStart computes the exact post-edit start of a descendant inside an
+// unchanged core record whose own start moved from oldBase to newBase.
+func shiftSubtreeStart(oldBase, newBase, oldPos ccore.Length) ccore.Length {
+	dBytes := oldPos.Bytes() - oldBase.Bytes()
+	dRow := oldPos.Row() - oldBase.Row()
+	var col uint32
+	if dRow == 0 {
+		col = newBase.Col() + (oldPos.Col() - oldBase.Col())
+	} else {
+		col = oldPos.Col()
+	}
+	return ccore.NewLength(newBase.Bytes()+dBytes, newBase.Row()+dRow, col)
+}
+
+// ccoreEditSparse stages a core edit on a copy of ct, validates all exposed
+// descendant paths before mutating any *Node, rebinds exposed pointers in place
+// (including descendants of unchanged shifted records), commits atomically, and
+// releases the prior core tree. Because the occurrence cache is keyed by
+// (parent, ordinal), shared core records and large child lists never collide.
+func (t *Tree) ccoreEditSparse(o *treeOwner, edit InputEdit) (done bool) {
 	if ccoreTestSparseOff.Load() {
 		ccoreViewSparseStops[ccoreSparseStopOff].Add(1)
 		return false
 	}
-	st := t.ccoreStateOf()
-	if st == nil || st.ct == nil || st.broken || st.ct != v.core || st.ct.Released() || v.released.Load() ||
-		edit.StartByte > edit.OldEndByte || edit.StartByte > edit.NewEndByte || int64(edit.OldEndByte) > st.curLen {
+	if o == nil || o.ct == nil || o.broken || o.subtreeRooted || o.ct.Released() || o.released.Load() {
+		ccoreViewSparseStops[ccoreSparseStopLink].Add(1)
+		return false
+	}
+	nextLen, ok := ccoreEditRepresentable(edit, o.curLen)
+	if !ok {
+		o.broken = true
 		ccoreViewSparseStops[ccoreSparseStopLink].Add(1)
 		return false
 	}
 	started := nowNanos()
 	defer func() { ccoreEditNanos.Add(nowNanos() - started) }()
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	if len(v.duplicates) != 0 {
-		// Two occurrences share a slot: moving one would need the other found and
-		// kept. The conversion handles it.
-		ccoreViewSparseStops[ccoreSparseStopDuplicates].Add(1)
-		return false
-	}
-	staged := st.ct.Copy()
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	staged := o.ct.Copy()
 	if staged == nil {
 		ccoreViewSparseStops[ccoreSparseStopLink].Add(1)
 		return false
 	}
 	const (
-		editing = iota // the core's edit runs on the staged tree
-		walking        // the two trees are compared; nothing is written
-		writing        // the headers and the table are written; no failure is handled from here
+		editing = iota
+		walking
+		writing
 	)
 	stage := editing
 	defer func() {
@@ -4476,7 +3232,7 @@ func (t *Tree) ccoreEditSparse(v *ccoreViews, edit InputEdit) (done bool) {
 		if r := recover(); r != nil {
 			done = false
 			if stage == editing {
-				st.broken = true // as ccoreEdit: the store may be poisoned
+				o.broken = true
 				ccoreViewSparseStops[ccoreSparseStopRefused].Add(1)
 			} else {
 				ccoreViewSparseStops[ccoreSparseStopMismatch].Add(1)
@@ -4485,13 +3241,12 @@ func (t *Tree) ccoreEditSparse(v *ccoreViews, edit InputEdit) (done bool) {
 		staged.Release()
 	}()
 	ce := ccoreEditOf(edit)
-	if st.budget > 0 {
-		// The same charge as ccoreEdit makes; a refusal breaks the link in the same way.
+	if o.budget > 0 {
 		var led ccore.Ledger
-		budget := st.budget
+		budget := o.budget
 		led.SetPoll(func(total int64, _ bool) bool { return total < budget })
 		if !led.Begin(int64(staged.PageBytes())) || !staged.EditWithin(ce, &led) {
-			st.broken = true
+			o.broken = true
 			ccoreViewSparseStops[ccoreSparseStopRefused].Add(1)
 			return false
 		}
@@ -4499,64 +3254,50 @@ func (t *Tree) ccoreEditSparse(v *ccoreViews, edit InputEdit) (done bool) {
 		staged.Edit(ce)
 	}
 	stage = walking
-	nrd := ccore.NewNodeReader(staged.Reader(), v.rd.T)
-	plan, ok := v.sparsePlan(nrd, staged.Root())
+	nrd := ccore.NewNodeReader(staged.Reader(), o.rd.T)
+	plan, ok := o.sparsePlanLocked(nrd, staged.Root())
 	if !ok {
 		ccoreViewSparseStops[ccoreSparseStopMismatch].Add(1)
 		return false
 	}
 	stage = writing
-	refreshed := v.sparseApply(nrd, plan)
-	before := st.ct
-	st.ct, v.core, v.rd = staged, staged, nrd
-	v.refreshRoot()
-	st.edits++
-	st.curLen += int64(edit.NewEndByte) - int64(edit.OldEndByte)
+	refreshed := o.sparseApplyLocked(nrd, plan)
+	before := o.ct
+	o.ct, o.rd = staged, nrd
+	o.refreshRoot()
+	o.edits++
+	o.curLen = nextLen
 	before.Release()
 	ccoreViewSparseEdits.Add(1)
 	ccoreViewSparseMoved.Add(int64(refreshed))
 	return true
 }
 
-// cached returns the view of the occurrence read at c below parent, or nil
-// when none was made. It makes nothing. The caller holds mu and has seen that
-// no slot has views of two occurrences.
-func (v *ccoreViews) cached(c *ccore.Node, parent *Node) *Node {
-	var n *Node
-	if key, ok := ccoreSlotKey(*c); ok {
-		n = v.lookup(key)
-	} else {
-		n = v.large[[2]uint32{c.List, c.Slot}]
-	}
-	if n == nil || n.parent != parent || n.equivVersion != c.Ordinal {
-		return nil
-	}
-	return n
-}
-
-// sparsePlan walks the tree the views describe and the edited tree (nrd, root)
-// together, along the records the edit copied, and lists the views of their
-// children. It writes nothing. It reports false when the trees do not match or
-// a slot a view would move to holds a view. The caller holds mu.
-func (v *ccoreViews) sparsePlan(nrd ccore.NodeReader, root ccore.Handle) ([]ccoreRebind, bool) {
-	ord := v.rd
-	oldRoot, newRoot := ord.RootNode(v.core.Root()), nrd.RootNode(root)
+func (o *treeOwner) sparsePlanLocked(nrd ccore.NodeReader, root ccore.Handle) ([]ccoreRebind, bool) {
+	ord := o.rd
+	oldRoot, newRoot := ord.RootNode(o.ct.Root()), nrd.RootNode(root)
 	if oldRoot.Null() || newRoot.Null() {
 		return nil, false
 	}
 	if oldRoot.H == newRoot.H {
-		return nil, true // the edit changed no record
+		return nil, true
+	}
+	if len(o.kids[o.root]) == 0 {
+		return nil, true
 	}
 	type frame struct {
 		n        *Node
-		was, now ccore.Node // a copied record, before and after the edit
+		was, now ccore.Node
 	}
-	work := []frame{{v.root, oldRoot, newRoot}}
+	work := []frame{{o.root, oldRoot, newRoot}}
 	var plan []ccoreRebind
 	var oldKids, newKids []ccore.Node
 	for len(work) > 0 {
 		f := work[len(work)-1]
 		work = work[:len(work)-1]
+		if len(o.kids[f.n]) == 0 {
+			continue
+		}
 		oldKids, newKids = ord.Children(f.was, oldKids[:0]), nrd.Children(f.now, newKids[:0])
 		if len(oldKids) != len(newKids) {
 			return nil, false
@@ -4567,400 +3308,77 @@ func (v *ccoreViews) sparsePlan(nrd ccore.NodeReader, root ccore.Handle) ([]ccor
 				ccore.LargeSlot(was.List) != ccore.LargeSlot(now.List) || ord.GrammarSymbol(*was) != nrd.GrammarSymbol(*now) {
 				return nil, false
 			}
-			n := v.cached(was, f.n)
+			n := o.occ[nodeOccKey{parent: f.n, ordinal: was.Ordinal}]
 			if n == nil {
-				continue // no view of this child, so none below it
-			}
-			moved := was.List != now.List || was.Slot != now.Slot
-			if moved {
-				taken := false
-				if key, small := ccoreSlotKey(*now); small {
-					taken = v.lookup(key) != nil
-				} else {
-					taken = v.large[[2]uint32{now.List, now.Slot}] != nil
-				}
-				if taken {
-					return nil, false
-				}
+				continue
 			}
 			copied := was.H != now.H
-			plan = append(plan, ccoreRebind{n: n, now: *now, end: nrd.End(*now), moved: moved, hasChanges: nrd.HasChanges(*now),
-				shifted: !copied && (now.Start.Bytes() != n.startByte || now.Start.Row() != n.startPoint.Row || now.Start.Col() != n.startPoint.Column)})
-			if copied {
-				work = append(work, frame{n: n, now: *now, was: ccore.Node{
-					H:     was.H,
-					Start: ccore.NewLength(n.startByte, n.startPoint.Row, n.startPoint.Column),
-					Mask:  uint32(n.dynamicPrecedence),
-				}})
+			shifted := !copied && now.Start != n.value.Start
+			plan = append(plan, ccoreRebind{
+				n:        n,
+				now:      *now,
+				oldStart: n.value.Start,
+				shifted:  shifted,
+			})
+			if copied && len(o.kids[n]) > 0 {
+				work = append(work, frame{n: n, was: n.value, now: *now})
 			}
 		}
 	}
 	return plan, true
 }
 
-// sparseApply writes the plan of sparsePlan and returns the number of headers
-// it refreshed. Every moved view leaves its slot before any enters its new one,
-// then each listed header gets its span and has_changes. A table page that the
-// moves left empty is dropped. Then the views below each listed view that only
-// moved get their spans from the edited tree nrd: their records and slots are
-// those before the edit, so there is nothing to match and nothing to move. The
-// caller holds mu.
-func (v *ccoreViews) sparseApply(nrd ccore.NodeReader, plan []ccoreRebind) (refreshed int) {
-	var vacated []int // table pages a view left, in runs
+func (o *treeOwner) sparseApplyLocked(_ ccore.NodeReader, plan []ccoreRebind) (refreshed int) {
+	type shiftFrame struct {
+		n       *Node
+		oldBase ccore.Length
+		newBase ccore.Length
+	}
+	var shiftWork []shiftFrame
 	for i := range plan {
 		it := &plan[i]
-		if !it.moved {
-			continue
-		}
-		key := uint32(it.n.rawShape)
-		if key&ccoreLargeKey != 0 {
-			delete(v.large, v.largeKeys[key&^ccoreLargeKey])
-			continue
-		}
-		pi := int(key / ccoreViewPageSize)
-		v.top.Load().pages[pi].Load()[key%ccoreViewPageSize].Store(nil)
-		if len(vacated) == 0 || vacated[len(vacated)-1] != pi {
-			vacated = append(vacated, pi)
+		it.n.value = it.now
+		refreshed++
+		if it.shifted && len(o.kids[it.n]) > 0 {
+			shiftWork = append(shiftWork, shiftFrame{
+				n:       it.n,
+				oldBase: it.oldStart,
+				newBase: it.now.Start,
+			})
 		}
 	}
-	setSpan := func(n *Node, start, end ccore.Length) {
-		n.startByte, n.endByte = start.Bytes(), end.Bytes()
-		n.startPoint = Point{Row: start.Row(), Column: start.Col()}
-		n.endPoint = Point{Row: end.Row(), Column: end.Col()}
-	}
-	type frame struct {
-		n   *Node
-		now ccore.Node
-	}
-	var work []frame
-	for i := range plan {
-		it := &plan[i]
-		n := it.n
-		if it.moved {
-			if ccore.LargeSlot(it.now.List) {
-				lk := [2]uint32{it.now.List, it.now.Slot}
-				v.largeKeys[uint32(n.rawShape)&^ccoreLargeKey] = lk
-				v.large[lk] = n
-			} else {
-				slot := it.now.Slot
-				pi := int(slot / ccoreViewPageSize)
-				top := v.top.Load()
-				if top == nil || pi >= len(top.pages) {
-					top = v.growTop(top, pi)
-				}
-				page := top.pages[pi].Load()
-				if page == nil {
-					page = new(ccoreViewPage)
-					v.pageBytes += uint64(unsafe.Sizeof(*page))
-					top.pages[pi].Store(page)
-				}
-				page[slot%ccoreViewPageSize].Store(n)
-				n.rawShape = rawShapeRef(slot)
-			}
-		}
-		setSpan(n, it.now.Start, it.end)
-		n.setDirty(it.hasChanges)
-		if it.shifted {
-			if _, kids := nrd.S.ChildSlots(it.now.H); kids != 0 {
-				work = append(work, frame{n, it.now})
-			}
-		}
-	}
-	refreshed = len(plan)
-	top := v.top.Load()
-	for _, pi := range vacated {
-		page := top.pages[pi].Load()
-		if page == nil {
-			continue
-		}
-		empty := true
-		for j := range page {
-			if page[j].Load() != nil {
-				empty = false
-				break
-			}
-		}
-		if empty {
-			top.pages[pi].Store(nil)
-			v.pageBytes -= uint64(unsafe.Sizeof(*page))
-		}
-	}
-	// The subtrees that only moved. The moved views are in their new slots by
-	// now, and these keep theirs.
-	var kids []ccore.Node
-	for len(work) > 0 {
-		f := work[len(work)-1]
-		work = work[:len(work)-1]
-		kids = nrd.Children(f.now, kids[:0])
-		for i := range kids {
-			k := &kids[i]
-			n := v.cached(k, f.n)
-			if n == nil {
-				continue
-			}
-			setSpan(n, k.Start, nrd.End(*k))
+	for len(shiftWork) > 0 {
+		f := shiftWork[len(shiftWork)-1]
+		shiftWork = shiftWork[:len(shiftWork)-1]
+		for _, child := range o.kids[f.n] {
+			oldStart := child.value.Start
+			newStart := shiftSubtreeStart(f.oldBase, f.newBase, oldStart)
+			child.value.Start = newStart
 			refreshed++
-			if _, below := nrd.S.ChildSlots(k.H); below != 0 {
-				work = append(work, frame{n, *k})
+			if len(o.kids[child]) > 0 {
+				shiftWork = append(shiftWork, shiftFrame{
+					n:       child,
+					oldBase: oldStart,
+					newBase: newStart,
+				})
 			}
 		}
 	}
 	return refreshed
 }
 
-// materialize turns the view tree into an eager tree in place: every node gets
-// a header, children, field ids and the field answers the eager conversion
-// records, and the arena stops being a view arena. Held pointers stay valid.
-// It is a worklist, so the depth of the tree does not limit it. It must run
-// before the core tree is edited, because it reads the records of the tree
-// the views describe.
-func (v *ccoreViews) materialize() { v.materializeFor(ccoreViewConvOther) }
-
-// materializeFor is the one conversion: it counts the reason when it converts.
-// Conversions outside parse requests do not charge a memory budget because those calls cannot fail.
-func (v *ccoreViews) materializeFor(reason int) {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	if v.released.Load() || v.arena.views != nodeViewBacking(v) {
-		return
+// ccoreDirectOwnerOf returns n's owner when direct core reads (ccore.NodeReader)
+// are valid without an edit overlay or coordinate offset.
+func ccoreDirectOwnerOf(n *Node) *treeOwner {
+	if n == nil || n.owner == nil || !n.owner.canUseDirectCore() {
+		return nil
 	}
-	ccoreViewConversions[reason].Add(1)
-	rd := v.rd
-	s := rd.S
-	arena := v.arena
-	st := ccoreLanguageTablesFor(v.lang)
-	conv := &ccoreConv{s: s, fs: s, queryReader: rd, lang: v.lang, conv: st.conv, arena: arena}
-	type item struct {
-		n *Node
-		c ccore.Node
-	}
-	root, _ := v.valueLocked(v.root)
-	work := []item{{v.root, root}}
-	all := make([]item, 0, 64)
-	var kids []ccore.Node
-	for len(work) > 0 {
-		it := work[len(work)-1]
-		work = work[:len(work)-1]
-		var hidden bool
-		kids, hidden = rd.ChildrenHidden(it.c, kids[:0])
-		all = append(all, it)
-		if len(kids) == 0 {
-			continue
-		}
-		children := arena.allocNodeSlice(len(kids))
-		conv.fids, conv.cfids = conv.fids[:0], conv.cfids[:0]
-		anyField := false
-		for i, k := range kids {
-			cv := v.viewForLocked(k, it.n)
-			children[i] = cv
-			conv.fids = append(conv.fids, FieldID(k.Field))
-			conv.cfids = append(conv.cfids, FieldID(k.CField))
-			if k.Field != 0 {
-				anyField = true
-			}
-			work = append(work, item{cv, k})
-		}
-		it.n.children = children
-		if anyField {
-			ids := arena.allocFieldIDSlice(len(kids))
-			copy(ids, conv.fids)
-			it.n.setFieldMetadata(ids, defaultFieldSourcesInArena(arena, ids))
-		}
-		conv.hidden = hidden
-		v.recordFieldAnswers(conv, it.n, it.c.H, 0, len(kids))
-	}
-	for _, it := range all {
-		n, c := it.n, it.c
-		mask := uint32(n.dynamicPrecedence)
-		n.dynamicPrecedence = 0
-		if len(n.children) > 0 {
-			n.dynamicPrecedence = s.DynamicPrecedence(c.H)
-			for i, ch := range n.children {
-				setNodeParentLink(ch, n, i)
-			}
-		}
-		n.rawShape = 0
-		n.equivVersion = uint32(s.Symbol(c.H))
-		if mask != 0 {
-			n.addSupertypeMask(arena, mask)
-		}
-		if s.DependsOnColumn(c.H) {
-			arena.setNodeDependsOnColumnBit(n, true)
-		}
-	}
-	setNodeRootLink(v.root)
-	arena.views = nil
-	v.released.Store(true)
+	return n.owner
 }
 
-// recordFieldAnswers keeps the field and cursor answers when views become ordinary nodes.
-func (v *ccoreViews) recordFieldAnswers(c *ccoreConv, n *Node, h ccore.Handle, base, cnt int) {
-	var e *ccoreNodeExtra
-	cur := c.cfids[base : base+cnt]
-	for i, f := range cur {
-		if f != c.fids[base+i] {
-			if !c.reserve(int64(ccoreExtraBytes)) { // the record
-				return
-			}
-			cursor, ok := ccore.Make[FieldID](c.l(), len(cur))
-			if !ok {
-				c.stop = true
-				return
-			}
-			copy(cursor, cur)
-			e = &ccoreNodeExtra{cursor: cursor}
-			break
-		}
-	}
-	entries := c.fieldMapOf(c.fs.ProductionID(h))
-	complexMap := c.hidden
-	for _, en := range entries {
-		if en.Inherited {
-			complexMap = true
-			break
-		}
-	}
-	inMap := func(f FieldID) bool {
-		for _, en := range entries {
-			if en.FieldID == f {
-				return true
-			}
-		}
-		return false
-	}
-	if !complexMap {
-		for j := 0; j < cnt && !complexMap; j++ { // a stored field that the production's map lacks: C's lookup finds none
-			if f := c.fids[base+j]; f != 0 && !inMap(f) {
-				complexMap = true
-			}
-		}
-	}
-	if complexMap {
-		fields, ok := ccore.MakeCap[FieldID](c.l(), len(entries)+cnt) // the field list, at its largest
-		if !ok {
-			c.stop = true
-			return
-		}
-		have := func(f FieldID) bool {
-			for _, x := range fields {
-				if x == f {
-					return true
-				}
-			}
-			return false
-		}
-		for _, en := range entries {
-			if !have(en.FieldID) {
-				fields = fields[:len(fields)+1]
-				fields[len(fields)-1] = en.FieldID
-			}
-		}
-		for j := 0; j < cnt; j++ {
-			if f := c.fids[base+j]; f != 0 && !have(f) {
-				fields = fields[:len(fields)+1]
-				fields[len(fields)-1] = f
-			}
-		}
-		hits, ok := ccore.MakeCap[ccoreFieldHit](c.l(), len(fields)) // allocated whether or not it is kept
-		if !ok {
-			c.stop = true
-			return
-		}
-		differs := false
-		for _, fid := range fields {
-			hit := ccoreFieldHit{field: fid}
-			if path, found := v.rd.FieldPath(ccore.Node{H: h}, uint16(fid)); found {
-				hit.found, hit.path = true, path
-			}
-			if c.stop {
-				return
-			}
-			stored := int32(-1)
-			for j := 0; j < cnt; j++ {
-				if c.fids[base+j] == fid {
-					stored = int32(j)
-					break
-				}
-			}
-			if hit.found != (stored >= 0) || hit.found && (len(hit.path) != 1 || hit.path[0] != stored) {
-				differs = true
-			}
-			hits = hits[:len(hits)+1]
-			hits[len(hits)-1] = hit
-		}
-		if differs {
-			if e == nil {
-				if !c.reserve(int64(ccoreExtraBytes)) { // the lookup-only record, before it is made
-					return
-				}
-				e = &ccoreNodeExtra{}
-			}
-			e.lookup = hits
-		}
-	}
-	e = c.recordQueryFieldStops(h, cur, e)
-	if e != nil {
-		if !c.reserve(ccoreMapEntryBytes) { // the map entry (an estimate for a Go map)
-			return
-		}
-		st := c.arena.ccore
-		if st.extras == nil {
-			st.extras = map[*Node]*ccoreNodeExtra{}
-		}
-		st.extras[n] = e
-	}
-}
-
-// valueLocked is value for a caller that holds mu.
-func (v *ccoreViews) valueLocked(n *Node) (ccore.Node, bool) {
-	var h ccore.Handle
-	switch {
-	case n == v.root:
-		h = v.core.Root()
-	case uint32(n.rawShape)&ccoreLargeKey != 0:
-		lk := v.largeKeys[uint32(n.rawShape)&^ccoreLargeKey]
-		h = v.rd.S.ChildHandle(lk[0], 0, lk[1])
-	default:
-		h = v.rd.S.HandleAt(uint32(n.rawShape))
-	}
-	if h == 0 {
-		return ccore.Node{}, false
-	}
-	return ccore.Node{
-		H:     h,
-		Start: ccore.NewLength(n.startByte, n.startPoint.Row, n.startPoint.Column),
-		Mask:  uint32(n.dynamicPrecedence),
-	}, true
-}
-
-// nodeFieldBacking is implemented by a view backing that answers the field questions.
-type nodeFieldBacking interface {
-	fieldIDAt(*Node, int) FieldID
-	cursorFieldAt(*Node, int) FieldID
-	cursorChildByField(*Node, FieldID) (*Node, int)
-	childByField(*Node, FieldID) *Node
-}
-
-var _ nodeFieldBacking = (*ccoreViews)(nil)
-
-// ccoreViewsOf returns the views backing of a node, or nil for any other node.
-func ccoreViewsOf(n *Node) *ccoreViews {
-	v, _ := nodeViews(n).(*ccoreViews)
-	return v
-}
-
-// ccoreMaterializeForReason converts the view tree of n in place and counts the reason.
-func ccoreMaterializeForReason(n *Node, reason int) {
-	if v := ccoreViewsOf(n); v != nil {
-		v.materializeFor(reason)
-		if reason == ccoreViewConvNodeEdit || reason == ccoreViewConvAdopt {
-			v.arena.ccore.releaseCore()
-		}
-	}
-}
-
-// ccoreSetViewsOn is bind.Adapter.ViewsOn.
-func ccoreSetViewsOn(on bool) (prev bool) { return ccoreViewsOn.Swap(on) }
+// ccoreSetViewsOn is bind.Adapter.ViewsOn. Unified lean core-backed nodes are
+// always enabled after eager conversion removal.
+func ccoreSetViewsOn(_ bool) (prev bool) { return true }
 
 // ccoreViewCounters is bind.Adapter.ViewCounters.
 func ccoreViewCounters() (trees, made int64, conversions map[string]int64) {
@@ -5616,7 +4034,15 @@ func (s *ccoreStreamAdapter) nextToken(parseState uint16, glrStates []uint16, st
 // ccoreCompactRecords exposes the stored records to the internal equality harness.
 func ccoreCompactRecords(value any, w io.Writer) (hash, rows uint64) {
 	t, ok := value.(*Tree)
-	if !ok || t == nil || t.ccoreLink() == nil {
+	if !ok || t == nil {
+		return 0, 0
+	}
+	o := t.ccoreOwnerOf()
+	if o == nil || !o.canUseDirectCore() || o.subtreeRooted {
+		return 0, 0
+	}
+	ct := o.ct
+	if ct == nil || ct.Released() {
 		return 0, 0
 	}
 	cp, err := bind.New(t.language)
@@ -5639,10 +4065,10 @@ func ccoreCompactRecords(value any, w io.Writer) (hash, rows uint64) {
 				st.pool.Put(cp)
 			}
 		}()
-		return cp.Records(t.ccoreLink(), w)
+		return cp.Records(ct, w)
 	}
 	defer cp.FinishScanner()
-	return cp.Records(t.ccoreLink(), w)
+	return cp.Records(ct, w)
 }
 
 // ---------------------------------------------------------------------------
@@ -6077,54 +4503,12 @@ func ccoreSameNode(a, b ccore.Node) bool {
 }
 
 type ccoreNodeResolveCache struct {
-	parentNode *Node
-	parentVal  ccore.Node
-	parentEnd  uint32
-	rd         ccore.NodeReader
-}
-
-// queryStartNode rebuilds the exact ccore.Node identity (including List, Slot,
-// Alias, Mask, and Ordinal) for any view header passed to Query.Exec / Execute.
-func (v *ccoreViews) queryStartNode(n *Node) (ccore.Node, bool) {
-	if n == nil || v.released.Load() {
-		return ccore.Node{}, false
-	}
-	h := v.handleOf(n)
-	if h == 0 {
-		return ccore.Node{}, false
-	}
-	var list, slot uint32
-	if n != v.root {
-		key := uint32(n.rawShape)
-		if key&ccoreLargeKey != 0 {
-			v.mu.Lock()
-			lk := v.largeKeys[key&^ccoreLargeKey]
-			v.mu.Unlock()
-			list, slot = lk[0], lk[1]
-		} else {
-			slot = key
-		}
-	}
-	var alias ccore.Symbol
-	if rawSym := v.rd.S.Symbol(h); Symbol(rawSym) != n.symbol {
-		alias = ccore.Symbol(n.symbol)
-	}
-	return ccore.Node{
-		H:       h,
-		List:    list,
-		Slot:    slot,
-		Start:   ccore.NewLength(n.startByte, n.startPoint.Row, n.startPoint.Column),
-		Alias:   alias,
-		Mask:    uint32(n.dynamicPrecedence),
-		Ordinal: n.equivVersion,
-	}, true
-}
-
-// descendPath finds the exact visible-node chain from cur down to target by
-// walking the raw ccore.Store subtree (which balances repeated siblings in
-// O(log N) depth) and populates exact Alias, Mask, and Ordinal on every node.
-func (v *ccoreViews) descendPath(cur ccore.Node, target ccore.Node, targetEnd uint32, mask uint32, visOrdinal uint32, out *[]ccore.Node) bool {
-	return ccoreDescendPath(v.rd, cur, target, targetEnd, mask, visOrdinal, out)
+	parentNode     *Node
+	parentVal      ccore.Node
+	parentEnd      uint32
+	parentOccID    uint32
+	parentOccValid bool
+	rd             ccore.NodeReader
 }
 
 // ccoreDescendPath finds the exact visible-node chain from cur down to target
@@ -6210,178 +4594,68 @@ func ccoreDescendPath(rd ccore.NodeReader, cur ccore.Node, target ccore.Node, ta
 	return false
 }
 
-// ccoreStartNodeForMaterialized resolves a materialized *Node that still has
-// an unbroken linked *ccore.Tree into its exact ccore.Node so ranged queries
-// walk the raw CST (including hidden repetition subtrees, C/query.c:3985-3996)
-// instead of the flattened visible tree.
-func ccoreStartNodeForMaterialized(n *Node, lang *Language) (ccore.NodeReader, ccore.Node, bool) {
-	if n == nil || lang == nil || n.ownerArena == nil {
-		return ccore.NodeReader{}, ccore.Node{}, false
-	}
-	st := n.ownerArena.ccore
-	if st == nil || st.ct == nil || st.ct.Released() || st.broken {
-		return ccore.NodeReader{}, ccore.Node{}, false
-	}
-	nt := ccoreNodeTablesIfBaseMatches(lang, st.tables)
-	if nt == nil {
-		return ccore.NodeReader{}, ccore.Node{}, false
-	}
-	rd := ccore.NewNodeReader(st.ct.Reader(), nt)
-	var idxBuf [64]uint32
-	path := idxBuf[:0]
-	root := n
-	for root.parent != nil {
-		parent := root.parent
-		if parent.ownerArena != n.ownerArena {
-			return ccore.NodeReader{}, ccore.Node{}, false
-		}
-		idx := -1
-		if ci := int(root.childIndex); ci >= 0 && ci < len(parent.children) && parent.children[ci] == root {
-			idx = ci
-		} else {
-			for i, ch := range parent.children {
-				if ch == root {
-					idx = i
-					break
-				}
-			}
-		}
-		if idx < 0 {
-			return ccore.NodeReader{}, ccore.Node{}, false
-		}
-		path = append(path, uint32(idx))
-		root = parent
-	}
-	val := rd.RootNode(st.ct.Root())
-	if val.Null() || rd.StartByte(val) != root.startByte || rd.EndByte(val) != root.endByte || Symbol(rd.Symbol(val)) != root.symbol {
-		return ccore.NodeReader{}, ccore.Node{}, false
-	}
-	for i := len(path) - 1; i >= 0; i-- {
-		next, ok := rd.Child(val, path[i])
-		if !ok || next.Null() {
-			return ccore.NodeReader{}, ccore.Node{}, false
-		}
-		val = next
-	}
-	if rd.StartByte(val) != n.startByte || rd.EndByte(val) != n.endByte || Symbol(rd.Symbol(val)) != n.symbol {
-		return ccore.NodeReader{}, ccore.Node{}, false
-	}
-	return rd, val, true
-}
-
-// ccoreResolveMaterializedNode maps a captured ccore.Node back to its existing
-// materialized *Node under startNode using the visible-child ordinals from
-// ccoreDescendPath.
-func ccoreResolveMaterializedNode(rd ccore.NodeReader, startNode *Node, startVal ccore.Node, target ccore.Node, cache *ccoreNodeResolveCache) *Node {
-	if target.H == 0 {
-		return nil
-	}
-	if ccoreSameNode(target, startVal) {
-		return startNode
-	}
-	targetStart := target.Start.Bytes()
-	targetEnd := rd.EndByte(target)
-
-	var stackBuf [64]ccore.Node
-	path := stackBuf[:0]
-	var baseNode *Node
-	var baseVal ccore.Node
-
-	if cache != nil && cache.parentNode != nil {
-		if ccoreSameNode(target, cache.parentVal) {
-			return cache.parentNode
-		}
-		if targetStart >= cache.parentVal.Start.Bytes() && targetEnd <= cache.parentEnd {
-			if ccoreDescendPath(rd, cache.parentVal, target, targetEnd, 0, 0, &path) {
-				baseNode = cache.parentNode
-				baseVal = cache.parentVal
-			}
-		}
-	}
-	if baseNode == nil {
-		path = path[:0]
-		if !ccoreDescendPath(rd, startVal, target, targetEnd, 0, 0, &path) {
-			return nil
-		}
-		baseNode = startNode
-		baseVal = startVal
-	}
-
-	parent := baseNode
-	parentVal := baseVal
-	var res *Node
-	for i := range path {
-		step := path[i]
-		idx := int(step.Ordinal)
-		if parent == nil || idx < 0 || idx >= len(parent.children) {
-			return nil
-		}
-		next := parent.children[idx]
-		if i+1 == len(path) {
-			res = next
-		} else {
-			parent = next
-			parentVal = step
-		}
-	}
-	if cache != nil && parent != nil {
-		cache.parentNode = parent
-		cache.parentVal = parentVal
-		cache.parentEnd = rd.EndByte(parentVal)
-	}
-	return res
-}
-
-func ccoreMaterializeExistingCaptures(
-	rd ccore.NodeReader,
-	cq *query.Query,
-	startNode *Node,
-	startVal ccore.Node,
-	srcCaps []query.NodeCapture,
-	cache *ccoreNodeResolveCache,
-	dst []QueryCapture,
-) []QueryCapture {
-	for _, c := range srcCaps {
-		dst = append(dst, QueryCapture{
-			Name: cq.CaptureNameForID(uint32(c.Index)),
-			Node: ccoreResolveMaterializedNode(rd, startNode, startVal, c.Node, cache),
-		})
-	}
-	return dst
-}
-
 // resolveNode returns the canonical public *Node header for target under
-// startNode without materializing any sibling or unmatched nodes.
-func (v *ccoreViews) resolveNode(startNode *Node, startVal ccore.Node, target ccore.Node, cache *ccoreNodeResolveCache) *Node {
+// startNode without creating any sibling or unmatched headers. When cur
+// recorded an occurrence ancestry for target in target.Ordinal, resolution
+// follows the exact visible-child ordinal path so repeated zero-width
+// occurrences of a shared parent record stay distinct.
+func (o *treeOwner) resolveNode(cur *query.Cursor, startNode *Node, startVal ccore.Node, target ccore.Node, cache *ccoreNodeResolveCache) *Node {
 	if target.H == 0 {
 		return nil
 	}
-	if ccoreSameNode(target, startVal) {
+	if target.Ordinal == 0 && ccoreSameNode(target, startVal) {
 		return startNode
 	}
-	targetStart := target.Start.Bytes()
-	targetEnd := v.rd.EndByte(target)
-	if key, ok := ccoreSlotKey(target); ok && targetStart < targetEnd {
-		if n := v.lookup(key); n != nil &&
-			n.startByte == targetStart &&
-			n.endByte == targetEnd &&
-			n.symbol == Symbol(v.rd.Symbol(target)) &&
-			v.handleOf(n) == target.H {
-			return n
+	if cur != nil && target.Ordinal != 0 {
+		if parentOcc, lastOrd, ok := cur.OccurrenceParent(target); ok {
+			if cache != nil && cache.parentOccValid && cache.parentNode != nil && cache.parentOccID == parentOcc {
+				next := o.lookupOcc(cache.parentNode, lastOrd)
+				if next == nil {
+					next = cache.parentNode.Child(int(lastOrd))
+				}
+				return next
+			}
+			var ordBuf [64]uint32
+			if ords, ok := cur.OccurrencePath(target, ordBuf[:0]); ok && len(ords) > 0 {
+				parent := startNode
+				var res *Node
+				for i, ord := range ords {
+					next := o.lookupOcc(parent, ord)
+					if next == nil {
+						next = parent.Child(int(ord))
+						if next == nil {
+							return nil
+						}
+					}
+					if i+1 == len(ords) {
+						res = next
+					} else {
+						parent = next
+					}
+				}
+				if cache != nil && parent != nil {
+					cache.parentNode = parent
+					cache.parentOccID = parentOcc
+					cache.parentOccValid = true
+				}
+				return res
+			}
 		}
 	}
+	targetStart := target.Start.Bytes()
+	targetEnd := o.rd.EndByte(target)
 
 	var stackBuf [64]ccore.Node
 	path := stackBuf[:0]
 	var baseNode *Node
 	var baseVal ccore.Node
 
-	if cache != nil && cache.parentNode != nil {
+	if cache != nil && cache.parentNode != nil && !cache.parentOccValid {
 		if ccoreSameNode(target, cache.parentVal) {
 			return cache.parentNode
 		}
 		if targetStart >= cache.parentVal.Start.Bytes() && targetEnd <= cache.parentEnd {
-			if v.descendPath(cache.parentVal, target, targetEnd, 0, 0, &path) {
+			if ccoreDescendPath(o.rd, cache.parentVal, target, targetEnd, 0, 0, &path) {
 				baseNode = cache.parentNode
 				baseVal = cache.parentVal
 			}
@@ -6389,7 +4663,7 @@ func (v *ccoreViews) resolveNode(startNode *Node, startVal ccore.Node, target cc
 	}
 	if baseNode == nil {
 		path = path[:0]
-		if !v.descendPath(startVal, target, targetEnd, 0, 0, &path) {
+		if !ccoreDescendPath(o.rd, startVal, target, targetEnd, 0, 0, &path) {
 			return nil
 		}
 		baseNode = startNode
@@ -6401,23 +4675,31 @@ func (v *ccoreViews) resolveNode(startNode *Node, startVal ccore.Node, target cc
 	var res *Node
 	for i := range path {
 		step := path[i]
-		next := v.viewFor(step, parent)
+		next := o.lookupOcc(parent, step.Ordinal)
+		if next == nil {
+			next = parent.Child(int(step.Ordinal))
+			if next == nil {
+				return nil
+			}
+		}
 		if i+1 == len(path) {
 			res = next
 		} else {
 			parent = next
-			parentVal = step
+			parentVal = next.value
 		}
 	}
 	if cache != nil && parent != nil {
 		cache.parentNode = parent
 		cache.parentVal = parentVal
-		cache.parentEnd = v.rd.EndByte(parentVal)
+		cache.parentEnd = o.rd.EndByte(parentVal)
+		cache.parentOccValid = false
 	}
 	return res
 }
 
-func (v *ccoreViews) materializeCaptures(
+func (o *treeOwner) materializeCaptures(
+	cur *query.Cursor,
 	cq *query.Query,
 	startNode *Node,
 	startVal ccore.Node,
@@ -6428,19 +4710,13 @@ func (v *ccoreViews) materializeCaptures(
 	for _, c := range srcCaps {
 		dst = append(dst, QueryCapture{
 			Name: cq.CaptureNameForID(uint32(c.Index)),
-			Node: v.resolveNode(startNode, startVal, c.Node, cache),
+			Node: o.resolveNode(cur, startNode, startVal, c.Node, cache),
 		})
 	}
 	return dst
 }
 
-// executeQuery implements queryNodeViewBacking on *ccoreViews.
-func (v *ccoreViews) executeQuery(q *Query, root *Node, lang *Language, source []byte, dst []QueryMatch) ([]QueryMatch, bool) {
-	out, _, ok := v.executeQueryWithCursor(q, root, lang, source, dst, nil)
-	return out, ok
-}
-
-func (v *ccoreViews) executeQueryWithCursor(
+func (o *treeOwner) executeQueryWithCursor(
 	q *Query,
 	root *Node,
 	lang *Language,
@@ -6448,21 +4724,18 @@ func (v *ccoreViews) executeQueryWithCursor(
 	dst []QueryMatch,
 	cur *query.Cursor,
 ) ([]QueryMatch, *query.Cursor, bool) {
-	if v == nil || v.released.Load() || v.lang != lang {
+	if !o.canUseDirectCore() || o.lang != lang || root == nil || root.value.H == 0 {
 		return dst, cur, false
 	}
 	cq, ok := q.ensureCoreQuery(lang)
 	if !ok {
 		return dst, cur, false
 	}
-	startVal, ok := v.queryStartNode(root)
-	if !ok {
-		return dst, cur, false
-	}
+	startVal := root.value
 	if cur == nil {
 		cur = query.NewCursor()
 	}
-	cur.Exec(cq, v.rd, startVal)
+	cur.Exec(cq, o.rd, startVal)
 
 	var cache ccoreNodeResolveCache
 	var capSlab []QueryCapture
@@ -6479,7 +4752,7 @@ func (v *ccoreViews) executeQueryWithCursor(
 		}
 		meta := &q.coreMeta[pi]
 		if meta.hasPredicates {
-			if !q.coreMatchesNonNodePredicates(pi, nm.Captures, v.rd, source) {
+			if !q.coreMatchesNonNodePredicates(pi, nm.Captures, o.rd, source) {
 				continue
 			}
 		}
@@ -6492,7 +4765,7 @@ func (v *ccoreViews) executeQueryWithCursor(
 				capSlab = make([]QueryCapture, 0, allocSize)
 			}
 			start := len(capSlab)
-			capSlab = v.materializeCaptures(cq, root, startVal, nm.Captures, &cache, capSlab)
+			capSlab = o.materializeCaptures(cur, cq, root, startVal, nm.Captures, &cache, capSlab)
 			caps = capSlab[start:len(capSlab):len(capSlab)]
 		}
 
@@ -6514,9 +4787,9 @@ func (v *ccoreViews) executeQueryWithCursor(
 }
 
 // highlightMatches streams highlight ranges directly from internal/query over
-// v.rd without allocating any *Node headers for patterns that do not use
+// o.rd without allocating any *Node headers for patterns that do not use
 // ancestor predicates or capture directives.
-func (v *ccoreViews) highlightMatches(
+func (o *treeOwner) highlightMatches(
 	q *Query,
 	root *Node,
 	lang *Language,
@@ -6525,21 +4798,18 @@ func (v *ccoreViews) highlightMatches(
 	tiers *highlightTiers,
 	patternBase int,
 ) (*query.Cursor, bool) {
-	if v == nil || v.released.Load() || v.lang != lang {
+	if !o.canUseDirectCore() || o.lang != lang || root == nil || root.value.H == 0 {
 		return cur, false
 	}
 	cq, ok := q.ensureCoreQuery(lang)
 	if !ok {
 		return cur, false
 	}
-	startVal, ok := v.queryStartNode(root)
-	if !ok {
-		return cur, false
-	}
+	startVal := root.value
 	if cur == nil {
 		cur = query.NewCursor()
 	}
-	cur.Exec(cq, v.rd, startVal)
+	cur.Exec(cq, o.rd, startVal)
 
 	priorities := highlightPatternPriorities(q)
 	hasDisabledCaps := len(q.disabledCaptureName) > 0
@@ -6557,7 +4827,7 @@ func (v *ccoreViews) highlightMatches(
 		}
 		meta := &q.coreMeta[pi]
 		if meta.hasPredicates {
-			if !q.coreMatchesNonNodePredicates(pi, nm.Captures, v.rd, source) {
+			if !q.coreMatchesNonNodePredicates(pi, nm.Captures, o.rd, source) {
 				continue
 			}
 		}
@@ -6571,8 +4841,8 @@ func (v *ccoreViews) highlightMatches(
 				if hasDisabledCaps && q.isCaptureDisabled(name) {
 					continue
 				}
-				startByte := v.rd.StartByte(c.Node)
-				endByte := v.rd.EndByte(c.Node)
+				startByte := o.rd.StartByte(c.Node)
+				endByte := o.rd.EndByte(c.Node)
 				if endByte <= startByte {
 					continue
 				}
@@ -6586,7 +4856,7 @@ func (v *ccoreViews) highlightMatches(
 			continue
 		}
 
-		scratchCaps = v.materializeCaptures(cq, root, startVal, nm.Captures, &cache, scratchCaps[:0])
+		scratchCaps = o.materializeCaptures(cur, cq, root, startVal, nm.Captures, &cache, scratchCaps[:0])
 		caps := scratchCaps
 		if meta.hasNodePredicates && !q.matchesPredicates(q.patterns[pi].predicates, caps, lang, source) {
 			continue
@@ -6614,7 +4884,7 @@ func (v *ccoreViews) highlightMatches(
 }
 
 // ---------------------------------------------------------------------------
-// Generic internal/query TreeCursor[*Node] adapter for materialized trees
+// Generic internal/query TreeCursor[*Node] adapter for overlay/offset/synthetic trees
 // ---------------------------------------------------------------------------
 
 type rootNodeCursorFrame struct {
@@ -6650,10 +4920,10 @@ func (tc *rootNodeTreeCursor) reset(lang *Language, qLang *query.Language, super
 
 func (tc *rootNodeTreeCursor) GotoFirstChildInternal() query.TreeStep {
 	top := tc.stack[len(tc.stack)-1].node
-	if nodeChildCountNoMaterialize(top) == 0 {
+	if top.ChildCount() == 0 {
 		return query.TreeStepNone
 	}
-	child := nodeChildAtForReason(top, 0, materializeForQuery)
+	child := top.Child(0)
 	if child == nil {
 		return query.TreeStepNone
 	}
@@ -6668,10 +4938,10 @@ func (tc *rootNodeTreeCursor) GotoNextSiblingInternal() query.TreeStep {
 	cur := &tc.stack[len(tc.stack)-1]
 	parent := tc.stack[len(tc.stack)-2].node
 	nextIdx := cur.childIdx + 1
-	if nextIdx >= nodeChildCountNoMaterialize(parent) {
+	if nextIdx >= parent.ChildCount() {
 		return query.TreeStepNone
 	}
-	next := nodeChildAtForReason(parent, nextIdx, materializeForQuery)
+	next := parent.Child(nextIdx)
 	if next == nil {
 		return query.TreeStepNone
 	}
@@ -6709,42 +4979,58 @@ func (tc *rootNodeTreeCursor) CurrentSubtreeIsRepetition() (uint16, bool) {
 }
 
 func nodeCursorFieldAt(parent *Node, childIdx int) FieldID {
-	if a := parent.ownerArena; a != nil && a.ccore != nil {
-		if v, ok := nodeViews(parent).(nodeFieldBacking); ok {
-			return v.cursorFieldAt(parent, childIdx)
-		}
-		if fid, ok := a.ccore.cursorField(parent, childIdx); ok {
-			return fid
-		}
+	if parent == nil || parent.owner == nil || childIdx < 0 {
+		return 0
 	}
-	if v, ok := nodeViews(parent).(nodeFieldBacking); ok {
-		return v.cursorFieldAt(parent, childIdx)
+	o := parent.owner
+	if s := o.synthetic; s != nil {
+		if len(s.cursorFields) > 0 {
+			if childIdx >= len(s.cursorFields) {
+				return 0
+			}
+			return s.cursorFields[childIdx]
+		}
+		if childIdx >= len(s.fieldIDs) {
+			return 0
+		}
+		return s.fieldIDs[childIdx]
 	}
-	return nodeFieldIDAt(parent, childIdx)
+	if !o.isLiveCore() || parent.value.H == 0 || uint64(childIdx) >= 1<<32 {
+		return 0
+	}
+	if cached := o.lookupOcc(parent, uint32(childIdx)); cached != nil {
+		return FieldID(cached.value.CField)
+	}
+	k, ok := o.rd.Child(parent.value, uint32(childIdx))
+	if !ok {
+		return 0
+	}
+	return FieldID(k.CField)
 }
 
 func nodeHasChildWithField(n *Node, fid FieldID) bool {
-	if n == nil || fid == 0 {
+	if n == nil || n.owner == nil || fid == 0 {
 		return false
 	}
-	if a := n.ownerArena; a != nil && a.ccore != nil {
-		if v, ok := nodeViews(n).(nodeFieldBacking); ok {
-			return v.childByField(n, fid) != nil
+	o := n.owner
+	if s := o.synthetic; s != nil {
+		if s.fieldLookup != nil {
+			if target, present := s.fieldLookup[fid]; present {
+				return target != nil
+			}
 		}
-		if _, found, ok := a.ccore.lookupChild(n, fid); ok {
-			return found
+		for i := 0; i < len(s.children) && i < len(s.fieldIDs); i++ {
+			if s.fieldIDs[i] == fid {
+				return true
+			}
 		}
+		return false
 	}
-	if v, ok := nodeViews(n).(nodeFieldBacking); ok {
-		return v.childByField(n, fid) != nil
+	if !o.isLiveCore() || n.value.H == 0 {
+		return false
 	}
-	count := nodeChildCountNoMaterialize(n)
-	for i := 0; i < count; i++ {
-		if nodeFieldIDAt(n, i) == fid {
-			return true
-		}
-	}
-	return false
+	_, found := o.rd.FieldPath(n.value, uint16(fid))
+	return found
 }
 
 func (tc *rootNodeTreeCursor) CurrentStatus() query.NodeStatus {
@@ -6769,13 +5055,13 @@ func (tc *rootNodeTreeCursor) CurrentStatus() query.NodeStatus {
 		}
 	}
 
-	count := nodeChildCountNoMaterialize(parent)
+	count := parent.ChildCount()
 	if cur.childIdx+1 < count {
 		status.HasLaterSiblings = true
 		checkLaterField := fid != 0 && queryChildCanHaveLaterSiblingsWithField(parent, cur.childIdx)
 		for j := cur.childIdx + 1; j < count; j++ {
 			if !status.HasLaterNamedSiblings {
-				sib := nodeChildAtForReason(parent, j, materializeForQuery)
+				sib := parent.Child(j)
 				if sib != nil && sib.IsNamed() {
 					status.HasLaterNamedSiblings = true
 				}
@@ -6948,11 +5234,8 @@ func (c *QueryCursor) initCoreIfEligible() bool {
 		return fallback()
 	}
 
-	if v := c.coreViews; v != nil && !v.released.Load() && v.lang == c.lang {
-		startVal, ok := v.queryStartNode(c.coreStartNode)
-		if !ok {
-			return fallback()
-		}
+	if o := c.coreOwner; o != nil && o.canUseDirectCore() && o.lang == c.lang && c.coreStartNode.value.H != 0 {
+		startVal := c.coreStartNode.value
 		cur := query.NewCursor()
 		if c.hasByteRange {
 			cur.SetByteRangeExact(c.startByte, c.endByte)
@@ -6969,7 +5252,7 @@ func (c *QueryCursor) initCoreIfEligible() bool {
 		if c.coreWorkBudgetExplicit && c.workBudget > 0 {
 			cur.SetWorkBudget(uint64(c.workBudget))
 		}
-		cur.Exec(cq, v.rd, startVal)
+		cur.Exec(cq, o.rd, startVal)
 		c.coreStartVal = startVal
 		c.coreQuery = cq
 		c.coreCursor = cur
@@ -6977,37 +5260,6 @@ func (c *QueryCursor) initCoreIfEligible() bool {
 		return true
 	}
 
-	if _, hasQView := nodeViews(c.coreStartNode).(queryNodeViewBacking); hasQView {
-		return fallback()
-	}
-	if c.coreStartNode == nil {
-		return fallback()
-	}
-	if rd, startVal, ok := ccoreStartNodeForMaterialized(c.coreStartNode, c.lang); ok {
-		cur := query.NewCursor()
-		if c.hasByteRange {
-			cur.SetByteRangeExact(c.startByte, c.endByte)
-		}
-		if c.hasPointRange {
-			cur.SetPointRangeExact(
-				query.Point{Row: c.startPoint.Row, Column: c.startPoint.Column},
-				query.Point{Row: c.endPoint.Row, Column: c.endPoint.Column},
-			)
-		}
-		if c.hasMaxStartDepth {
-			cur.SetMaxStartDepth(c.maxStartDepth)
-		}
-		if c.coreWorkBudgetExplicit && c.workBudget > 0 {
-			cur.SetWorkBudget(uint64(c.workBudget))
-		}
-		cur.Exec(cq, rd, startVal)
-		c.coreStartVal = startVal
-		c.coreQuery = cq
-		c.coreCursor = cur
-		c.coreCache.rd = rd
-		c.coreActive = true
-		return true
-	}
 	qLang, superByBit, hasSupers := ccoreQueryLanguageFor(c.lang)
 	if qLang == nil {
 		return fallback()
@@ -7040,24 +5292,14 @@ func (c *QueryCursor) nextMatchCore() (QueryMatch, bool) {
 		return c.nextMatchCoreNode()
 	}
 	q := c.query
-	v := c.coreViews
+	o := c.coreOwner
 	cq := c.coreQuery
 	cur := c.coreCursor
-	var rd ccore.NodeReader
-	if v != nil {
-		if v.released.Load() {
-			c.done = true
-			return QueryMatch{}, false
-		}
-		rd = v.rd
-	} else {
-		st := c.coreStartNode.ownerArena.ccore
-		if st == nil || st.ct == nil || st.ct.Released() || st.broken {
-			c.done = true
-			return QueryMatch{}, false
-		}
-		rd = c.coreCache.rd
+	if o == nil || !o.canUseDirectCore() {
+		c.done = true
+		return QueryMatch{}, false
 	}
+	rd := o.rd
 	hasDisabledCaps := len(q.disabledCaptureName) > 0
 
 	for {
@@ -7087,11 +5329,7 @@ func (c *QueryCursor) nextMatchCore() (QueryMatch, bool) {
 				c.coreCapSlab = make([]QueryCapture, 0, max(need, 64))
 			}
 			start := len(c.coreCapSlab)
-			if v != nil {
-				c.coreCapSlab = v.materializeCaptures(cq, c.coreStartNode, c.coreStartVal, nm.Captures, &c.coreCache, c.coreCapSlab)
-			} else {
-				c.coreCapSlab = ccoreMaterializeExistingCaptures(rd, cq, c.coreStartNode, c.coreStartVal, nm.Captures, &c.coreCache, c.coreCapSlab)
-			}
+			c.coreCapSlab = o.materializeCaptures(cur, cq, c.coreStartNode, c.coreStartVal, nm.Captures, &c.coreCache, c.coreCapSlab)
 			caps = c.coreCapSlab[start:len(c.coreCapSlab):len(c.coreCapSlab)]
 		}
 
@@ -7163,5 +5401,3 @@ func (c *QueryCursor) nextMatchCoreNode() (QueryMatch, bool) {
 		}, true
 	}
 }
-
-var _ queryNodeViewBacking = (*ccoreViews)(nil)

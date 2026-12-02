@@ -343,7 +343,6 @@ func *includedRangeTokenSource.SetGLRStates(states []StateID)
 func *includedRangeTokenSource.SetParserState(state StateID)
 func *includedRangeTokenSource.SkipToByte(offset uint32) Token
 func *includedRangeTokenSource.SkipToByteWithPoint(offset uint32, pt Point) Token
-func *nodeArena.Release()
 func *rootNodeTreeCursor.CurrentNode() *Node
 func *rootNodeTreeCursor.CurrentStatus() query.NodeStatus
 func *rootNodeTreeCursor.CurrentSubtreeIsRepetition() (uint16, bool)
@@ -513,7 +512,7 @@ type LexState struct { AcceptToken Symbol AcceptPriority int16 Skip bool AcceptE
 type LexTransition struct { Lo, Hi rune NextState int Skip bool }
 type Lexer struct { states []LexState language *Language asciiTable [][128]int32 source []byte pos int row uint32 col uint32 immediateTokens []bool zeroWidthTokens []bool failTokenStartPos int failTokenStartRow uint32 failTokenStartCol uint32 failTokenEndPos int failTokenEndRow uint32 failTokenEndCol uint32 errorRunLexState uint32 hasErrorRunLexState bool errorModeRetry bool }
 type LookaheadIterator struct { language *Language state StateID symbols []Symbol pos int }
-type Node struct { children []*Node fieldMetadata *nodeFieldMetadata parent *Node ownerArena *nodeArena startPoint Point endPoint Point startByte uint32 endByte uint32 parseState StateID preGotoState StateID equivVersion uint32 dynamicPrecedence int32 childIndex int32 rawShape rawShapeRef symbol Symbol productionID uint16 flags nodeFlags errorRankCache uint8 subtreeHeight uint8 }
+type Node struct { _ [0]func() owner *treeOwner parent *Node value ccore.Node }
 type OutlineOwnerRule struct { NodeType string OwnerField string Unwrap []string NameTypes []string }
 type OutlineReport struct { Symbols int OmittedNoName int OmittedDuplicate int OmittedNameConflict int OmittedConflict int OmittedOverlap int OmittedInvalidNameRange int OmittedMultipleDefinitions int OwnerRuleMisses int DeclineReason string Truncated bool TreeHasError bool }
 type OutlineSymbol struct { Kind string Name string NodeType string Range Range NameRange Range Owner string Children []OutlineSymbol }
@@ -544,7 +543,7 @@ type PointSkippableTokenSource interface { ByteSkippableTokenSource SkipToByteWi
 type ProductionSignature struct { LHS Symbol ProductionID uint16 RHS []Symbol }
 type Query struct { patterns []Pattern captures []string strings []string rootCandidatesBySymbol map[Symbol][]int rootCandidatesDense [][]int rootFallbackCandidates []int postCandidatesBySymbol map[Symbol][]int postCandidatesDense [][]int postFallbackCandidates []int rootZeroOrMorePatterns []int rootRepetitionPostPatterns []int canSkipExactRootLeaves bool disabledPatternIdx map[int]struct{} disabledCaptureName map[string]struct{} source string lang *Language coreOnce sync.Once coreQuery *query.Query coreMeta []corePatternMeta coreOK bool }
 type QueryCapture struct { Name string Node *Node TextOverride string hasRangeOverride bool startByteOverride uint32 endByteOverride uint32 startPointOverride Point endPointOverride Point }
-type QueryCursor struct { query *Query lang *Language source []byte worklist []queryCursorWorkItem hasByteRange bool startByte uint32 endByte uint32 hasPointRange bool startPoint Point endPoint Point currentNode *Node currentParent *Node currentChildIdx int currentNodeDepth uint32 currentNodePost bool currentCandidates []int candidateIdx int pendingCaptures []QueryCapture pendingCaptureIdx int pendingMatches []QueryMatch pendingMatchIdx int matchLimit uint32 matchCount uint32 limitProbePending bool didExceedMatchLim bool workBudget int orderScratch *queryOrderScratch[*Node, QueryCapture] hasMaxStartDepth bool maxStartDepth uint32 coreViews *ccoreViews coreStartNode *Node coreStartVal ccore.Node coreQuery *query.Query coreCursor *query.Cursor coreNodeCursor *rootNodeQueryCursor coreCache ccoreNodeResolveCache coreCapSlab []QueryCapture coreInitDone bool coreActive bool coreWorkBudgetExplicit bool done bool }
+type QueryCursor struct { query *Query lang *Language source []byte worklist []queryCursorWorkItem hasByteRange bool startByte uint32 endByte uint32 hasPointRange bool startPoint Point endPoint Point currentNode *Node currentParent *Node currentChildIdx int currentNodeDepth uint32 currentNodePost bool currentCandidates []int candidateIdx int pendingCaptures []QueryCapture pendingCaptureIdx int pendingMatches []QueryMatch pendingMatchIdx int matchLimit uint32 matchCount uint32 limitProbePending bool didExceedMatchLim bool workBudget int orderScratch *queryOrderScratch[*Node, QueryCapture] hasMaxStartDepth bool maxStartDepth uint32 coreOwner *treeOwner coreStartNode *Node coreStartVal ccore.Node coreQuery *query.Query coreCursor *query.Cursor coreNodeCursor *rootNodeQueryCursor coreCache ccoreNodeResolveCache coreCapSlab []QueryCapture coreInitDone bool coreActive bool coreWorkBudgetExplicit bool done bool }
 type QueryMatch struct { PatternIndex int Captures []QueryCapture }
 type QueryOption func(*queryCompileOptions)
 type QueryPredicate struct { kind queryPredicateType leftCapture string rightCapture string property string literal string values []string regex *regexp.Regexp offset [4]int countOp string countValue int allowMissing bool }
@@ -564,7 +563,7 @@ type Token struct { Text string StartByte uint32 EndByte uint32 StartPoint Point
 type TokenSource interface { Next() Token }
 type TokenSourceFactory func(source []byte) (TokenSource, error)
 type TokenSourceRebuilder interface { RebuildTokenSource(source []byte, lang *Language) (TokenSource, error) }
-type Tree struct { root *Node source []byte sourceEncoding InputEncoding sourceUTF16 []uint16 utf16Map *utf16SourceMap language *Language edits []InputEdit arena *nodeArena parseRuntime *ParseRuntime includedRanges []Range released bool extraHandles uint16 }
+type Tree struct { root *Node owner *treeOwner language *Language parseRuntime *ParseRuntime utf16Map *utf16SourceMap source []byte edits []InputEdit includedRanges []Range extraHandles uint16 sourceEncoding InputEncoding released bool }
 type TreeCursor struct { stack []cursorFrame tree *Tree }
 type TypeNameRule = declarationfacts.TypeNameRule
 type UTF16ByteOrder uint8

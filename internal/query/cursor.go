@@ -283,6 +283,34 @@ func (c *Cursor) ExecWithOptions(q *Query, reader ccore.NodeReader, node ccore.N
 	c.progressCallback = opts.ProgressCallback
 }
 
+// OccurrenceParent returns the recorded parent occurrence ID and visible-child
+// ordinal of node under this cursor, or ok=false when node has no recorded
+// occurrence identity.
+func (c *Cursor) OccurrenceParent(node ccore.Node) (parentOccID, ord uint32, ok bool) {
+	if c == nil || node.Ordinal == 0 || int(node.Ordinal) >= len(c.tc.occNodes) {
+		return 0, 0, false
+	}
+	step := c.tc.occNodes[node.Ordinal]
+	return step.parent, step.ord, true
+}
+
+// OccurrencePath appends the visible-child ordinal path from the cursor's
+// Exec start node down to node, returning ok=true when node carries a recorded
+// occurrence identity from this cursor.
+func (c *Cursor) OccurrencePath(node ccore.Node, dst []uint32) ([]uint32, bool) {
+	if c == nil || node.Ordinal == 0 || int(node.Ordinal) >= len(c.tc.occNodes) {
+		return dst, false
+	}
+	base := len(dst)
+	for cur := node.Ordinal; cur != 0; cur = c.tc.occNodes[cur].parent {
+		dst = append(dst, c.tc.occNodes[cur].ord)
+	}
+	for i, j := base, len(dst)-1; i < j; i, j = i+1, j-1 {
+		dst[i], dst[j] = dst[j], dst[i]
+	}
+	return dst, true
+}
+
 // Counters returns deterministic counters for the most recent Exec run.
 func (c *GenericCursor[N, TC]) Counters() Counters { return c.counters }
 

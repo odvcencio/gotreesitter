@@ -24,26 +24,13 @@ func TestTreeCursorNew(t *testing.T) {
 
 func TestTreeCursorCoreInheritedFieldUnderExtra(t *testing.T) {
 	// The first visible child is below an extra hidden node. Its node field is
-	// inherited, but the cursor field stops at the extra node.
-	a := newNodeArena(arenaClassIncremental)
-	a.ccore = &ccoreArenaState{}
-	view := &ccoreFakeView{
-		kids:    map[ccore.Handle][]ccore.Handle{1: {2, 3, 4}, 3: {5}},
-		visible: map[ccore.Handle]bool{4: true, 5: true},
-		extra:   map[ccore.Handle]bool{3: true},
-		prod:    map[ccore.Handle]uint16{1: 1},
-	}
-	tables := &ccoreConvTables{fieldSlices: [][2]uint16{{}, {0, 2}}, fieldEntries: []FieldMapEntry{{FieldID: 1, ChildIndex: 0}, {FieldID: 1, ChildIndex: 1}}}
-	conv := &ccoreConv{fs: view, conv: tables, arena: a}
-	inherited := conv.hiddenInheritedField(1, 1, view.Extra(3), 0, 0)
-	secondField := conv.ownField(1, 1)
+	// inherited (fieldIDs[0] == 1), but the cursor field stops at the extra node
+	// (cursorFields[0] == 0).
 	first := newTestLeafNode(1, true, 0, 1, Point{}, Point{Column: 1})
 	second := newTestLeafNode(1, true, 1, 2, Point{Column: 1}, Point{Column: 2})
-	root := newParentNodeInArena(a, 2, true, []*Node{first, second}, []FieldID{inherited, secondField}, 0)
-	conv.fids = []FieldID{inherited, secondField}
-	conv.cfids = []FieldID{0, secondField}
-	conv.recordFieldAnswers(root, 1, 0, 2)
-	tree := &Tree{root: root, arena: a, language: queryTestLanguage()}
+	root := newTestParentNode(2, true, []*Node{first, second}, []FieldID{1, 1}, 0)
+	root.owner.synthetic.cursorFields = []FieldID{0, 1}
+	tree := NewTree(root, []byte("ab"), queryTestLanguage())
 	c := NewTreeCursorFromTree(tree)
 	if !c.GotoChildByFieldID(1) || c.CurrentNode() != second || c.CurrentFieldID() != 1 {
 		t.Fatalf("cursor landed on %p with field %d, want second child %p with field 1", c.CurrentNode(), c.CurrentFieldID(), second)
@@ -52,35 +39,13 @@ func TestTreeCursorCoreInheritedFieldUnderExtra(t *testing.T) {
 	if !c.GotoChildByFieldName("name") || c.CurrentNode() != second || c.CurrentFieldID() != 1 {
 		t.Fatalf("field-name lookup landed on %p with field %d", c.CurrentNode(), c.CurrentFieldID())
 	}
-	// Reproduce the same field answers through the view seam.
-	viewArena := newNodeArena(arenaClassIncremental)
-	viewArena.ccore = &ccoreArenaState{}
-	viewRoot := *root
-	viewRoot.ownerArena, viewRoot.childIndex = viewArena, compactViewChildIndex
-	backing := &inheritedFieldTestBacking{childrenList: []*Node{first, second}, lookup: root.ChildByFieldName("name", tree.language)}
-	viewArena.views = backing
-	viewTree := &Tree{root: &viewRoot, arena: viewArena, language: tree.language}
-	for _, byName := range []bool{false, true} {
-		vc, ec := NewTreeCursorFromTree(viewTree), NewTreeCursorFromTree(tree)
-		var vr, er bool
-		if byName {
-			vr, er = vc.GotoChildByFieldName("name"), ec.GotoChildByFieldName("name")
-		} else {
-			vr, er = vc.GotoChildByFieldID(1), ec.GotoChildByFieldID(1)
-		}
-		if vr != er || vc.CurrentNode() != ec.CurrentNode() || vc.CurrentFieldID() != ec.CurrentFieldID() {
-			t.Fatalf("field navigation differs: %v/%v", vr, er)
-		}
-	}
 	reader := publicQueryReader{}
-	if reader.ChildHasField(&viewRoot, 0, 1, tree.language) {
+	if reader.ChildHasField(root, 0, 1, tree.language) {
 		t.Error("cursor field under extra must be absent")
 	}
-	backing.lookup = nil
-	if reader.HasChildWithField(&viewRoot, 1, tree.language) {
-		t.Error("view lookup must report the absent field")
+	if !reader.ChildHasField(root, 1, 1, tree.language) {
+		t.Error("cursor field on second child must be present")
 	}
-	backing.lookup = root.ChildByFieldName("name", tree.language)
 	for _, pattern := range []string{"(_ name: (_) @c)", "(_ !name) @n"} {
 		q, err := NewQuery(pattern, tree.language)
 		if err != nil {
@@ -100,24 +65,19 @@ func TestTreeCursorCoreInheritedFieldUnderExtra(t *testing.T) {
 			}
 			return out
 		}
-		var results [4][]capture
-		for i, tr := range []*Tree{tree, viewTree} {
-			results[i*2] = collect(q.Execute(tr))
-			cursor := q.Exec(tr.RootNode(), tr.language, nil)
-			var matches []QueryMatch
-			for {
-				m, ok := cursor.NextMatch()
-				if !ok {
-					break
-				}
-				matches = append(matches, m)
+		gotExec := collect(q.Execute(tree))
+		cursor := q.Exec(tree.RootNode(), tree.language, nil)
+		var matches []QueryMatch
+		for {
+			m, ok := cursor.NextMatch()
+			if !ok {
+				break
 			}
-			results[i*2+1] = collect(matches)
+			matches = append(matches, m)
 		}
-		for i := 1; i < 4; i++ {
-			if !reflect.DeepEqual(results[0], results[i]) {
-				t.Fatalf("%s: results %v", pattern, results)
-			}
+		gotCursor := collect(matches)
+		if !reflect.DeepEqual(gotExec, gotCursor) {
+			t.Fatalf("%s: execute %v != cursor %v", pattern, gotExec, gotCursor)
 		}
 	}
 }
@@ -957,9 +917,9 @@ func arithmeticCoreView(t *testing.T, src string) *Tree {
 		t.Fatalf("core parse %q: %s", src, stop)
 	}
 	var end ccoreConvEnd
-	tree := ccoreViewTree(ct, []byte(src), lang, [32]byte{}, st, &ccore.Ledger{}, &end)
+	tree := ccorePublishTree(ct, []byte(src), lang, st, &ccore.Ledger{}, &end)
 	if tree == nil {
-		t.Fatal("view tree unavailable")
+		t.Fatal("core tree unavailable")
 	}
 	return tree
 }
@@ -967,24 +927,23 @@ func arithmeticCoreView(t *testing.T, src string) *Tree {
 func TestCcoreViewsSharedSlot(t *testing.T) {
 	tree := arithmeticCoreView(t, "1+2")
 	defer tree.Release()
-	v := ccoreViewsOf(tree.root)
-	root, ok := v.value(tree.root)
-	if !ok {
-		t.Fatal("missing core root")
+	o := tree.ccoreOwnerOf()
+	if o == nil || !o.isLiveCore() {
+		t.Fatal("missing core owner")
 	}
-	child, ok := v.rd.Child(root, 0)
+	child, ok := o.rd.Child(tree.root.value, 0)
 	if !ok {
 		t.Fatal("missing child")
 	}
 	parent1, parent2 := &Node{}, &Node{}
-	first := v.viewFor(child, parent1)
-	second := v.viewFor(child, parent2)
-	if first == second || first.parent != parent1 || second.parent != parent2 || v.viewFor(child, parent2) != second {
+	first := o.intern(child, parent1)
+	second := o.intern(child, parent2)
+	if first == second || first.parent != parent1 || second.parent != parent2 || o.intern(child, parent2) != second {
 		t.Fatal("a shared slot did not get a stable header for each parent")
 	}
 	child.Ordinal++
-	third := v.viewFor(child, parent1)
-	if third == first || third.parent != parent1 || third.equivVersion != child.Ordinal || v.viewFor(child, parent1) != third {
+	third := o.intern(child, parent1)
+	if third == first || third.parent != parent1 || third.value.Ordinal != child.Ordinal || o.intern(child, parent1) != third {
 		t.Fatal("a repeated slot under one parent did not keep its occurrence")
 	}
 }
@@ -995,14 +954,14 @@ func TestCcoreViewsErrorRootCopy(t *testing.T) {
 	if !tree.root.IsError() || !tree.root.HasError() {
 		t.Fatal("setup: expected an ERROR root")
 	}
-	v := ccoreViewsOf(tree.root)
-	h := v.core.Root()
+	o := tree.ccoreOwnerOf()
+	h := o.ct.Root()
 	if h&1 != 0 {
 		t.Fatal("setup: expected a heap record")
 	}
 	// Give the error record zero cost so publication itself must set HasError.
 	// The core store has no public constructor for this record shape.
-	pages := reflect.ValueOf(v.rd.S).Elem().FieldByName("recs")
+	pages := reflect.ValueOf(o.rd.S).Elem().FieldByName("recs")
 	pageSize := pages.Type().Elem().Elem().Len()
 	index := int(h >> 1)
 	cost := pages.Index(index / pageSize).Elem().Index(index % pageSize).FieldByName("errorCost")
@@ -1010,58 +969,19 @@ func TestCcoreViewsErrorRootCopy(t *testing.T) {
 	old := *costPtr
 	*costPtr = 0
 	defer func() { *costPtr = old }()
-	if v.rd.HasError(v.rd.RootNode(h)) {
+	if o.rd.HasError(o.rd.RootNode(h)) {
 		t.Fatal("setup: core error cost remains nonzero")
 	}
-	copy := tree.Copy()
-	if copy == nil || !copy.root.IsError() || !copy.root.HasError() {
-		t.Fatalf("copy of ERROR root: %#v", copy)
+	cp := tree.Copy()
+	if cp == nil || !cp.root.IsError() || !cp.root.HasError() {
+		t.Fatalf("copy of ERROR root: %#v", cp)
 	}
-	copy.Release()
-}
-
-// inheritedFieldTestBacking supplies the cursor and node field answers of the fixture.
-type inheritedFieldTestBacking struct {
-	nodeViewBacking
-	childrenList []*Node
-	lookup       *Node
-}
-
-func (v *inheritedFieldTestBacking) childCount(*Node) int { return len(v.childrenList) }
-func (v *inheritedFieldTestBacking) child(_ *Node, i int) *Node {
-	if i < 0 || i >= len(v.childrenList) {
-		return nil
-	}
-	return v.childrenList[i]
-}
-func (v *inheritedFieldTestBacking) fieldIDAt(_ *Node, i int) FieldID {
-	if i >= 0 && i < len(v.childrenList) {
-		return 1
-	}
-	return 0
-}
-func (v *inheritedFieldTestBacking) cursorFieldAt(_ *Node, i int) FieldID {
-	if i == 1 {
-		return 1
-	}
-	return 0
-}
-func (v *inheritedFieldTestBacking) cursorChildByField(_ *Node, f FieldID) (*Node, int) {
-	if f == 1 {
-		return v.childrenList[1], 1
-	}
-	return nil, -1
-}
-func (v *inheritedFieldTestBacking) childByField(_ *Node, f FieldID) *Node {
-	if f == 1 {
-		return v.lookup
-	}
-	return nil
+	cp.Release()
 }
 
 // coreRecordField and coreChildSlot let a fixture arrange records after parsing.
-func coreRecordField(v *ccoreViews, h ccore.Handle, name string) reflect.Value {
-	store := reflect.ValueOf(v.rd.S).Elem()
+func coreRecordField(o *treeOwner, h ccore.Handle, name string) reflect.Value {
+	store := reflect.ValueOf(o.rd.S).Elem()
 	pages := store.FieldByName("recs")
 	pageSize := pages.Type().Elem().Elem().Len()
 	i := int(h >> 1)
@@ -1072,8 +992,8 @@ func coreRecordField(v *ccoreViews, h ccore.Handle, name string) reflect.Value {
 	return store.FieldByName("refs").Index(page).Elem().FieldByName("meta").Index(off).FieldByName(name)
 }
 
-func coreChildSlot(v *ccoreViews, slot uint32) *ccore.Handle {
-	pages := reflect.ValueOf(v.rd.S).Elem().FieldByName("kids")
+func coreChildSlot(o *treeOwner, slot uint32) *ccore.Handle {
+	pages := reflect.ValueOf(o.rd.S).Elem().FieldByName("kids")
 	pageSize := pages.Type().Elem().Elem().Len()
 	entry := pages.Index(int(slot) / pageSize).Elem().Index(int(slot) % pageSize)
 	return (*ccore.Handle)(unsafe.Pointer(entry.UnsafeAddr()))
@@ -1082,21 +1002,21 @@ func coreChildSlot(v *ccoreViews, slot uint32) *ccore.Handle {
 func TestCcoreViewsInheritedFieldUnderExtra(t *testing.T) {
 	tree := arithmeticCoreView(t, "1+2")
 	defer tree.Release()
-	v := ccoreViewsOf(tree.root)
-	rh := v.core.Root()
-	start, count := v.rd.S.ChildSlots(rh)
+	o := tree.ccoreOwnerOf()
+	rh := o.ct.Root()
+	start, count := o.rd.S.ChildSlots(rh)
 	if count < 3 || ccore.LargeSlot(start) {
-		t.Fatalf("setup: child slots %d/%d handles=%v", start, count, v.rd.S.Children(rh))
+		t.Fatalf("setup: child slots %d/%d handles=%v", start, count, o.rd.S.Children(rh))
 	}
-	first, second := coreChildSlot(v, start), coreChildSlot(v, start+1)
+	first, second := coreChildSlot(o, start), coreChildSlot(o, start+1)
 	oldFirst, oldSecond := *first, *second
 	if oldFirst&1 != 0 || oldSecond&1 == 0 {
 		t.Fatal("setup: expected an internal node and an inline token")
 	}
-	flags := (*uint16)(unsafe.Pointer(coreRecordField(v, oldFirst, "flags").UnsafeAddr()))
-	visible := (*uint32)(unsafe.Pointer(coreRecordField(v, rh, "visibleChildCount").UnsafeAddr()))
+	flags := (*uint16)(unsafe.Pointer(coreRecordField(o, oldFirst, "flags").UnsafeAddr()))
+	visible := (*uint32)(unsafe.Pointer(coreRecordField(o, rh, "visibleChildCount").UnsafeAddr()))
 	oldFlags, oldVisible := *flags, *visible
-	production := (*uint16)(unsafe.Pointer(coreRecordField(v, rh, "productionID").UnsafeAddr()))
+	production := (*uint16)(unsafe.Pointer(coreRecordField(o, rh, "productionID").UnsafeAddr()))
 	oldProduction := *production
 	*production = 1
 	// A hidden token precedes the hidden extra; the final child has the same field.
@@ -1113,21 +1033,16 @@ func TestCcoreViewsInheritedFieldUnderExtra(t *testing.T) {
 	lang.FieldCount = 1
 	lang.FieldMapSlices = [][2]uint16{{}, {0, 2}}
 	lang.FieldMapEntries = []FieldMapEntry{{FieldID: 1, ChildIndex: 0}, {FieldID: 1, ChildIndex: 1}}
-	v.rd.T.FieldSlices = lang.FieldMapSlices
-	v.rd.T.FieldEntries = []ccore.FieldEntry{{FieldID: 1, ChildIndex: 0}, {FieldID: 1, ChildIndex: 1}}
-	ccoreTablesMu.Lock()
-	st := ccoreLanguageTablesForLocked(lang)
-	ccoreTablesMu.Unlock()
-	st.conv = buildCcoreConvTables(lang)
-	coreRoot := v.rd.RootNode(rh)
-	children := v.rd.Children(coreRoot, nil)
+	o.rd.T.FieldSlices = lang.FieldMapSlices
+	o.rd.T.FieldEntries = []ccore.FieldEntry{{FieldID: 1, ChildIndex: 0}, {FieldID: 1, ChildIndex: 1}}
+	coreRoot := o.rd.RootNode(rh)
+	children := o.rd.Children(coreRoot, nil)
 	if len(children) != 2 || children[0].Field != 1 || children[0].CField != 0 || children[1].CField != 1 {
 		t.Fatalf("setup: unexpected fields: %+v", children)
 	}
-	var end ccoreConvEnd
-	eager, _ := ccoreConvertTree(v.core.Copy(), tree.source, lang, [32]byte{}, st, &ccore.Ledger{}, &end)
+	eager := CcoreTestEager(tree)
 	if eager == nil {
-		t.Fatal("eager conversion failed")
+		t.Fatal("snapshot conversion failed")
 	}
 	defer eager.Release()
 	for _, byName := range []bool{false, true} {
@@ -1186,12 +1101,12 @@ func TestCcoreViewsInheritedFieldUnderExtra(t *testing.T) {
 func TestCcoreViewsSharedCoreRecord(t *testing.T) {
 	tree := arithmeticCoreView(t, "1+2")
 	defer tree.Release()
-	v := ccoreViewsOf(tree.root)
-	start, count := v.rd.S.ChildSlots(v.core.Root())
+	o := tree.ccoreOwnerOf()
+	start, count := o.rd.S.ChildSlots(o.ct.Root())
 	if count < 3 || ccore.LargeSlot(start) {
 		t.Fatal("setup: expected three child slots")
 	}
-	first, third := coreChildSlot(v, start), coreChildSlot(v, start+2)
+	first, third := coreChildSlot(o, start), coreChildSlot(o, start+2)
 	if *first&1 != 0 {
 		t.Fatal("setup: first child has no heap record")
 	}
@@ -1206,8 +1121,188 @@ func TestCcoreViewsSharedCoreRecord(t *testing.T) {
 	if ca == nil || cb == nil || ca == cb || ca.Parent() != a || cb.Parent() != b || a.Child(0) != ca || b.Child(0) != cb {
 		t.Fatal("shared record's child slots did not produce stable parent-specific headers")
 	}
-	v.materialize()
+	// Editing a tree with shared core records must keep both parent-specific
+	// occurrences distinct and stable via sparse rebind.
+	tree.Edit(InputEdit{
+		StartByte: 0, OldEndByte: 0, NewEndByte: 1,
+		StartPoint: Point{}, OldEndPoint: Point{}, NewEndPoint: Point{Column: 1},
+	})
 	if a.Child(0) != ca || b.Child(0) != cb || ca.Parent() != a || cb.Parent() != b {
-		t.Fatal("materialization changed a shared occurrence")
+		t.Fatal("edit changed a shared occurrence")
+	}
+}
+
+func TestQueryCaptureRepeatedZeroWidthSharedParentRecords(t *testing.T) {
+	tree := arithmeticCoreView(t, "1+2")
+	defer tree.Release()
+	o := tree.ccoreOwnerOf()
+	start, count := o.rd.S.ChildSlots(o.ct.Root())
+	if count < 3 || ccore.LargeSlot(start) {
+		t.Fatal("setup: expected three child slots")
+	}
+	first, second := coreChildSlot(o, start), coreChildSlot(o, start+1)
+	if *first&1 != 0 {
+		t.Fatal("setup: first child has no heap record")
+	}
+	// Make the shared parent record zero-width and duplicate it in slot 1 so
+	// root.Child(0) and root.Child(1) are two zero-width occurrences of the
+	// same shared parent record at byte 0, giving their children identical
+	// (H, List, Slot, Start, Alias).
+	sizePtr := (*ccore.Length)(unsafe.Pointer(coreRecordField(o, *first, "size").UnsafeAddr()))
+	padPtr := (*ccore.Length)(unsafe.Pointer(coreRecordField(o, *first, "padding").UnsafeAddr()))
+	oldSize, oldPad := *sizePtr, *padPtr
+	oldSecond := *second
+	*sizePtr = ccore.Length{}
+	*padPtr = ccore.Length{}
+	*second = *first
+	defer func() {
+		*second = oldSecond
+		*sizePtr = oldSize
+		*padPtr = oldPad
+	}()
+
+	a, b := tree.root.Child(0), tree.root.Child(1)
+	if a == nil || b == nil || a == b {
+		t.Fatal("setup: expected two distinct parent occurrences")
+	}
+	ca, cb := a.Child(0), b.Child(0)
+	if ca == nil || cb == nil || ca == cb || ca.Parent() != a || cb.Parent() != b {
+		t.Fatalf("setup: expected distinct children under distinct parents: ca=%p cb=%p", ca, cb)
+	}
+	if !ccoreSameNode(ca.value, cb.value) {
+		t.Fatalf("setup: expected children to share (H, List, Slot, Start, Alias): %+v vs %+v", ca.value, cb.value)
+	}
+
+	childType := ca.Type(tree.language)
+	q, err := NewQuery("("+childType+") @leaf", tree.language)
+	if err != nil {
+		t.Fatalf("NewQuery: %v", err)
+	}
+	checkMatches := func(mode string, matches []QueryMatch) {
+		t.Helper()
+		if len(matches) < 2 {
+			t.Fatalf("%s: expected at least 2 matches, got %d", mode, len(matches))
+		}
+		got0 := matches[0].Captures[0].Node
+		got1 := matches[1].Captures[0].Node
+		if got0 != ca || got1 != cb {
+			t.Fatalf("%s: captures resolved to (%p parent=%p, %p parent=%p), want (%p parent=%p, %p parent=%p)",
+				mode, got0, got0.Parent(), got1, got1.Parent(), ca, a, cb, b)
+		}
+	}
+
+	checkMatches("Execute", q.Execute(tree))
+
+	cur := q.Exec(tree.RootNode(), tree.language, tree.Source())
+	var streamed []QueryMatch
+	for {
+		m, ok := cur.NextMatch()
+		if !ok {
+			break
+		}
+		streamed = append(streamed, m)
+	}
+	checkMatches("Exec", streamed)
+}
+
+func TestCompactRecordsRefusesOverlayAndSubtreeRooted(t *testing.T) {
+	tree := arithmeticCoreView(t, "1+2")
+	defer tree.Release()
+	if h, rows := ccoreCompactRecords(tree, nil); h == 0 || rows == 0 {
+		t.Fatalf("setup: expected direct compact records before overlay, got hash=%d rows=%d", h, rows)
+	}
+
+	// Borrowed subtree copy must not report donor's full-tree records.
+	sub := tree.RootNode().Child(0)
+	subCopy := NewTree(sub, tree.Source(), tree.Language()).Copy()
+	defer subCopy.Release()
+	if h, rows := ccoreCompactRecords(subCopy, nil); h != 0 || rows != 0 {
+		t.Fatalf("ccoreCompactRecords on subtree-rooted copy = (%d, %d), want (0, 0)", h, rows)
+	}
+
+	// Refused / unrepresentable edit activates overlay; ccoreCompactRecords must
+	// refuse to emit stale pre-edit records.
+	tree.Edit(InputEdit{
+		StartByte:   0,
+		OldEndByte:  0,
+		NewEndByte:  ^uint32(0),
+		NewEndPoint: Point{Column: ^uint32(0)},
+	})
+	if !tree.ccoreOwnerOf().hasEditOverlay() {
+		t.Fatal("setup: expected overlay active after unrepresentable edit")
+	}
+	if h, rows := ccoreCompactRecords(tree, nil); h != 0 || rows != 0 {
+		t.Fatalf("ccoreCompactRecords on overlay tree = (%d, %d), want (0, 0)", h, rows)
+	}
+}
+
+func TestSnapshotAndClonePreserveFieldLookup(t *testing.T) {
+	// Verify snapshotNodeToSynthetic and cloneSyntheticSubtree both preserve
+	// inherited FieldPath lookups (where ChildByFieldName resolves to a
+	// non-direct descendant stored in syntheticNode.fieldLookup).
+	tree := arithmeticCoreView(t, "1+2")
+	defer tree.Release()
+	o := tree.ccoreOwnerOf()
+	rh := o.ct.Root()
+	start, count := o.rd.S.ChildSlots(rh)
+	if count < 3 || ccore.LargeSlot(start) {
+		t.Fatalf("setup: child slots %d/%d", start, count)
+	}
+	first := coreChildSlot(o, start)
+	if *first&1 != 0 {
+		t.Fatal("setup: expected first child to be a heap record")
+	}
+	rootProd := (*uint16)(unsafe.Pointer(coreRecordField(o, rh, "productionID").UnsafeAddr()))
+	childProd := (*uint16)(unsafe.Pointer(coreRecordField(o, *first, "productionID").UnsafeAddr()))
+	oldRootProd, oldChildProd := *rootProd, *childProd
+	*rootProd = 1
+	*childProd = 2
+	defer func() {
+		*rootProd = oldRootProd
+		*childProd = oldChildProd
+	}()
+	lang := tree.language
+	lang.FieldNames = []string{"", "name"}
+	lang.FieldCount = 1
+	// Production 1 (root) inherits field "name" from visible child 0;
+	// production 2 (child 0) assigns field "name" to its own child 0.
+	lang.FieldMapSlices = [][2]uint16{{}, {0, 1}, {1, 1}}
+	lang.FieldMapEntries = []FieldMapEntry{
+		{FieldID: 1, ChildIndex: 0, Inherited: true},
+		{FieldID: 1, ChildIndex: 0, Inherited: false},
+	}
+	o.rd.T.FieldSlices = lang.FieldMapSlices
+	o.rd.T.FieldEntries = []ccore.FieldEntry{
+		{FieldID: 1, ChildIndex: 0, Inherited: true},
+		{FieldID: 1, ChildIndex: 0, Inherited: false},
+	}
+
+	want := tree.RootNode().ChildByFieldName("name", lang)
+	wantGrandchild := tree.RootNode().Child(0).Child(0)
+	if want == nil || want != wantGrandchild {
+		t.Fatalf("setup: expected inherited field target to be grandchild %p, got %p", wantGrandchild, want)
+	}
+
+	// Activate overlay, then snapshot and offset-clone the snapshot.
+	tree.RootNode().Edit(InputEdit{
+		StartByte: 0, OldEndByte: 0, NewEndByte: 2,
+		NewEndPoint: Point{Column: 2},
+	})
+	snap := snapshotNodeToSynthetic(tree.RootNode())
+	if len(snap.owner.synthetic.fieldLookup) == 0 {
+		t.Fatal("snapshotNodeToSynthetic did not populate inherited fieldLookup")
+	}
+	gotSnap := snap.ChildByFieldName("name", lang)
+	if gotSnap == nil || gotSnap != snap.Child(0).Child(0) || gotSnap.StartByte() != want.StartByte() || gotSnap.EndByte() != want.EndByte() {
+		t.Fatalf("snapshotNodeToSynthetic dropped inherited field lookup: got %v, want grandchild span %d..%d", gotSnap, want.StartByte(), want.EndByte())
+	}
+	cloned := cloneSyntheticSubtree(snap, &treeOffset{byteDelta: 5, point: Point{Column: 5}})
+	if len(cloned.owner.synthetic.fieldLookup) == 0 {
+		t.Fatal("cloneSyntheticSubtree did not remap inherited fieldLookup")
+	}
+	gotCloned := cloned.ChildByFieldName("name", lang)
+	if gotCloned == nil || gotCloned == gotSnap || gotCloned != cloned.Child(0).Child(0) ||
+		gotCloned.StartByte() != want.StartByte()+5 || gotCloned.EndByte() != want.EndByte()+5 {
+		t.Fatalf("cloneSyntheticSubtree dropped/mis-remapped fieldLookup: got %v", gotCloned)
 	}
 }

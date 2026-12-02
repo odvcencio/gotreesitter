@@ -214,8 +214,8 @@ fi
 # fresh parses, edit sessions, counters, state IDs and lookahead symbols.
 # Each test prints a CCCOUNT line for its set.
 route_env="$norm CCORE_COUNT_AS"
-for route_arm in eager views; do
-  if [ "$route_arm" = views ]; then export CCORE_VIEWS=1; else export CCORE_VIEWS=0; fi
+for route_arm in views; do
+  export CCORE_VIEWS=1
 run TestCcoreRoutePublic "$lang" CCROUTE $route_env=TestCcoreRoutePublic CCORE_LANG=$lang
 # The state comparison uses raw symbol and state IDs; only JSON has matching IDs.
 if [ "$lang" = json ]; then
