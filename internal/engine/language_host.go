@@ -3,7 +3,6 @@ package engine
 import (
 	"io"
 	"sync"
-	"sync/atomic"
 	"unsafe"
 
 	"github.com/odvcencio/gotreesitter/internal/scanner"
@@ -201,25 +200,25 @@ func (l *Language) StandaloneFields() *LanguageFields {
 	return l.standalone
 }
 
-// BindHost associates this embedded Language engine state with its enclosing
-// caller-owned *gotreesitter.Language pointer.
-func (l *Language) BindHost(host unsafe.Pointer) {
-	if l == nil || host == nil {
+// BindHost marks this embedded Language engine state as bound to its enclosing
+// caller-owned *gotreesitter.Language (which embeds engine.Language at offset 0).
+func (l *Language) BindHost() {
+	if l == nil || l.hasHost.Load() {
 		return
 	}
-	if atomic.LoadPointer(&l.host) == host {
-		return
-	}
-	atomic.StorePointer(&l.host, host)
+	l.hasHost.Store(true)
 }
 
 // HostPtr returns the enclosing *gotreesitter.Language pointer, or nil for a
-// standalone engine.Language.
+// standalone engine.Language. Because gotreesitter.Language embeds
+// engine.Language at offset 0 (asserted at compile time in language.go),
+// unsafe.Pointer(l) is the exact enclosing *gotreesitter.Language address with
+// zero pointer arithmetic and full reflect.DeepEqual value equality.
 func (l *Language) HostPtr() unsafe.Pointer {
-	if l == nil {
+	if l == nil || !l.hasHost.Load() {
 		return nil
 	}
-	return atomic.LoadPointer(&l.host)
+	return unsafe.Pointer(l)
 }
 
 // UnwrapHostLanguage converts a root *gotreesitter.Language (or *engine.Language)
@@ -268,10 +267,7 @@ func UnwrapHostScanner(sc ExternalScanner) any {
 }
 
 func (l *Language) hostPtr() unsafe.Pointer {
-	if l == nil {
-		return nil
-	}
-	return atomic.LoadPointer(&l.host)
+	return l.HostPtr()
 }
 
 func (l *Language) langName() string {

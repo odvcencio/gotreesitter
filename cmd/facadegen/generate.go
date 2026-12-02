@@ -972,6 +972,7 @@ func (g *generator) emitLanguageTypeAndHost(b *bytes.Buffer, imports map[string]
 	st := lfObj.Type().Underlying().(*types.Struct)
 
 	b.WriteString("type Language struct {\n")
+	b.WriteString("\teng engine.Language\n\n")
 	for i := 0; i < st.NumFields(); i++ {
 		f := st.Field(i)
 		pubName := f.Name()
@@ -980,8 +981,8 @@ func (g *generator) emitLanguageTypeAndHost(b *bytes.Buffer, imports map[string]
 		}
 		fmt.Fprintf(b, "\t%s %s\n", pubName, g.rootTypeExpr(f.Type(), imports))
 	}
-	b.WriteString("\n\teng engine.Language\n")
 	b.WriteString("}\n\n")
+	b.WriteString("var _ [0]struct{} = [unsafe.Offsetof(Language{}.eng)]struct{}{}\n\n")
 
 	// Emit lexModeStart facade for Language.LexModeStarts() []lexModeStart
 	b.WriteString("type lexModeStart struct {\n\traw engine.LexModeStart\n}\n\n")
@@ -1773,17 +1774,17 @@ func (g *generator) toEngineExprWithUnsafe(expr string, t types.Type, needUnsafe
 	case *types.Signature:
 		// Progress callback: func(ParseState) bool
 		if !x.Variadic() && x.Params().Len() == 1 && x.Results().Len() == 1 {
-			if pn, ok := x.Params().At(0).Type().(*types.Named); ok && pn.Obj().Pkg() == g.engPkg && pn.Obj().Name() == "ParseState" {
-				if rb, ok := x.Results().At(0).Type().(*types.Basic); ok && rb.Kind() == types.Bool {
+			if pn, ok := types.Unalias(x.Params().At(0).Type()).(*types.Named); ok && pn.Obj().Pkg() == g.engPkg && pn.Obj().Name() == "ParseState" {
+				if rb, ok := types.Unalias(x.Results().At(0).Type()).(*types.Basic); ok && rb.Kind() == types.Bool {
 					return fmt.Sprintf("wrapProgressCallback(%s)", expr), nil
 				}
 			}
 		}
 		// Simple token source factory: func(source []byte) TokenSource
 		if !x.Variadic() && x.Params().Len() == 1 && x.Results().Len() == 1 {
-			if ps, ok := x.Params().At(0).Type().(*types.Slice); ok {
-				if pe, ok := ps.Elem().(*types.Basic); ok && pe.Kind() == types.Byte {
-					if rn, ok := x.Results().At(0).Type().(*types.Named); ok && rn.Obj().Pkg() == g.engPkg && rn.Obj().Name() == "TokenSource" {
+			if ps, ok := types.Unalias(x.Params().At(0).Type()).(*types.Slice); ok {
+				if pe, ok := types.Unalias(ps.Elem()).(*types.Basic); ok && pe.Kind() == types.Byte {
+					if rn, ok := types.Unalias(x.Results().At(0).Type()).(*types.Named); ok && rn.Obj().Pkg() == g.engPkg && rn.Obj().Name() == "TokenSource" {
 						return fmt.Sprintf("wrapSimpleTokenSourceFactory(%s)", expr), nil
 					}
 				}
@@ -2080,7 +2081,7 @@ func (l *Language) engine() *engine.Language {
 	if l == nil {
 		return nil
 	}
-	l.eng.BindHost(unsafe.Pointer(l))
+	l.eng.BindHost()
 	return &l.eng
 }
 

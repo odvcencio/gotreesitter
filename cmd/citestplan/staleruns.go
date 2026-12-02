@@ -433,14 +433,15 @@ func isASCIIDigits(s string) bool {
 }
 
 // skipShellWord advances past optional horizontal whitespace and one shell word
-// (such as a redirection target like `1`, `/tmp/out.log`, or `"hi"`), returning
-// the index of the last consumed byte so the caller's loop increment moves to
-// the next byte.
+// (such as a redirection target like `1`, `/tmp/out.log`, `$(mktemp)`, or `"hi"`),
+// returning the index of the last consumed byte so the caller's loop increment
+// moves to the next byte.
 func skipShellWord(cmd string, i int) int {
 	for i < len(cmd) && (cmd[i] == ' ' || cmd[i] == '\t') {
 		i++
 	}
 	var quote byte
+	cmdSubstDepth := 0
 	for i < len(cmd) {
 		c := cmd[i]
 		if quote != 0 {
@@ -461,6 +462,20 @@ func skipShellWord(cmd string, i int) int {
 			i++
 			continue
 		}
+		if c == '$' && i+1 < len(cmd) && cmd[i+1] == '(' {
+			cmdSubstDepth++
+			i += 2
+			continue
+		}
+		if c == ')' && cmdSubstDepth > 0 {
+			cmdSubstDepth--
+			i++
+			continue
+		}
+		if cmdSubstDepth > 0 {
+			i++
+			continue
+		}
 		if c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '|' || c == ';' || c == '&' || c == '>' || c == '<' || c == ')' {
 			break
 		}
@@ -470,14 +485,16 @@ func skipShellWord(cmd string, i int) int {
 }
 
 // shellTokens splits a single `go test` command segment into words, honoring
-// single/double quotes, backslash line continuations, and shell redirections
-// (such as `2>&1`, `>out.log`, `>>out.log`, `<in`, `<<<str`, `&>all.log`), and
-// stopping at shell command separators (`|`, `;`, `&&`, `||`, `&`, `)`).
+// single/double quotes, backslash line continuations, `$(...)` command
+// substitutions, and shell redirections (such as `2>&1`, `>out.log`,
+// `>$(mktemp)`, `>>out.log`, `<in`, `<<<str`, `&>all.log`), and stopping at
+// shell command separators (`|`, `;`, `&&`, `||`, `&`, `)`).
 func shellTokens(cmd string) []string {
 	var tokens []string
 	var cur strings.Builder
 	inToken := false
 	hasQuote := false
+	cmdSubstDepth := 0
 	var quote byte
 	flush := func() {
 		if inToken {
@@ -512,6 +529,24 @@ func shellTokens(cmd string) []string {
 				cur.WriteByte(cmd[i])
 				continue
 			}
+			cur.WriteByte(c)
+			continue
+		}
+		if c == '$' && i+1 < len(cmd) && cmd[i+1] == '(' {
+			cmdSubstDepth++
+			inToken = true
+			cur.WriteString("$(")
+			i++
+			continue
+		}
+		if cmdSubstDepth > 0 {
+			if c == ')' {
+				cmdSubstDepth--
+			} else if c == '\'' || c == '"' {
+				quote = c
+				hasQuote = true
+			}
+			inToken = true
 			cur.WriteByte(c)
 			continue
 		}

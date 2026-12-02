@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/odvcencio/gotreesitter/internal/lexrun"
@@ -201,12 +202,14 @@ type ProductionSignature struct {
 }
 
 // Language holds the private runtime engine state for a parsed grammar.
-// When embedded inside gotreesitter.Language, host points to the enclosing
-// caller-owned *gotreesitter.Language and all exported table fields are read
-// live through LanguageHost. When standalone (internal/engine tests),
+// When embedded at offset 0 inside gotreesitter.Language, hasHost is true so
+// unsafe.Pointer(l) is the enclosing caller-owned *gotreesitter.Language and
+// all exported table fields are read live through LanguageHost without storing
+// a per-allocation pointer address (preserving reflect.DeepEqual on identical
+// *gotreesitter.Language values). When standalone (internal/engine tests),
 // standalone holds the table fields directly.
 type Language struct {
-	host       unsafe.Pointer
+	hasHost    atomic.Bool
 	standalone *LanguageFields
 
 	grammarBlobSHA256      [32]byte

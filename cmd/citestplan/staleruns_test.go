@@ -566,6 +566,12 @@ jobs:
 			wantSym: "TestInOther",
 		},
 		{
+			name:    "engine_with_cmd_subst_redirection_target_stays_scoped",
+			yaml:    "jobs:\n  j:\n    steps:\n      - run: go test >$(mktemp -t gts.XXXXXX) ./internal/engine -run '^TestInOther$'\n",
+			wantPkg: "internal/engine",
+			wantSym: "TestInOther",
+		},
+		{
 			name:    "multi_package_union_rejects_third_pkg",
 			yaml:    "jobs:\n  j:\n    steps:\n      - run: go test ./internal/engine ./grammars -run '^(TestInEngine|TestInOther)$' -count=1\n",
 			wantPkg: "grammars, internal/engine",

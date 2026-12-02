@@ -1321,7 +1321,7 @@ func TestGoIfElseSameLineKeywordPromotion(t *testing.T) {
 // exercises the retry rung internally without asserting on it directly.
 func TestGoMergePerKeyCapRegressionFiles(t *testing.T) {
 	for _, name := range []string{
-		"cursor_test.go",
+		"internal/engine/cursor_test.go",
 		"roottest/query/query_kotlin_regression_test.go",
 	} {
 		t.Run(name, func(t *testing.T) {

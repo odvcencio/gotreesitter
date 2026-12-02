@@ -47,11 +47,15 @@ var (
 )
 
 // Language holds the private runtime engine state for a parsed grammar.
-// When embedded inside gotreesitter.Language, host points to the enclosing
-// caller-owned *gotreesitter.Language and all exported table fields are read
-// live through LanguageHost. When standalone (internal/engine tests),
+// When embedded at offset 0 inside gotreesitter.Language, hasHost is true so
+// unsafe.Pointer(l) is the enclosing caller-owned *gotreesitter.Language and
+// all exported table fields are read live through LanguageHost without storing
+// a per-allocation pointer address (preserving reflect.DeepEqual on identical
+// *gotreesitter.Language values). When standalone (internal/engine tests),
 // standalone holds the table fields directly.
 type Language struct {
+	eng engine.Language
+
 	Name                           string
 	GeneratedByGrammargen          bool
 	LanguageVersion                uint32
@@ -95,9 +99,9 @@ type Language struct {
 	ExternalLexStates              [][]bool
 	InitialState                   StateID
 	NonTerminalAliasMap            [][]Symbol
-
-	eng engine.Language
 }
+
+var _ [0]struct{} = [unsafe.Offsetof(Language{}.eng)]struct{}{}
 
 type lexModeStart struct {
 	raw engine.LexModeStart
@@ -657,7 +661,7 @@ func (l *Language) engine() *engine.Language {
 	if l == nil {
 		return nil
 	}
-	l.eng.BindHost(unsafe.Pointer(l))
+	l.eng.BindHost()
 	return &l.eng
 }
 

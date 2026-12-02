@@ -443,32 +443,41 @@ func checkMoveInventory(root, base string) (int, error) {
 		}
 		var missing []string
 		for _, name := range dropped {
-			var dests []string
-			for _, d := range addedDests[name] {
+			remaining := addedDests[name]
+			var eligible []int
+			for idx, d := range remaining {
 				if !excluded[d] {
-					dests = append(dests, d)
+					eligible = append(eligible, idx)
 				}
 			}
-			if len(dests) == 0 {
+			if len(eligible) == 0 {
 				missing = append(missing, name)
 				continue
 			}
+			chosen := eligible[0]
 			if strings.HasPrefix(name, "Fuzz") {
 				wantSeeds := gitSeedNames(root, base, filepath.Join(filepath.Dir(srcPath), "testdata", "fuzz", name))
 				if len(wantSeeds) > 0 {
 					foundSeeds := false
-					for _, d := range dests {
+					var destNames []string
+					for _, idx := range eligible {
+						d := remaining[idx]
+						destNames = append(destNames, d)
 						gotSeeds := dirSeedNames(root, filepath.Join(filepath.Dir(d), "testdata", "fuzz", name))
 						if reflect.DeepEqual(wantSeeds, gotSeeds) {
+							chosen = idx
 							foundSeeds = true
 							break
 						}
 					}
 					if !foundSeeds {
-						return fmt.Errorf("%s seed corpus testdata/fuzz/%s must move to destination %v", name, name, dests)
+						return fmt.Errorf("%s seed corpus testdata/fuzz/%s must move to destination %v", name, name, destNames)
 					}
 				}
 			}
+			// Consume one destination slot 1-to-1 so two distinct source files
+			// dropping the same test name cannot both claim a single added copy.
+			addedDests[name] = append(remaining[:chosen], remaining[chosen+1:]...)
 		}
 		if len(missing) > 0 {
 			return fmt.Errorf("missing relocated test(s): %v", missing)

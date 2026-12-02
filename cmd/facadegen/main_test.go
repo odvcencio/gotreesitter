@@ -90,6 +90,13 @@ func TestFacadegenIndependentOfRootAndDetectsDrift(t *testing.T) {
 	if !strings.Contains(string(extGo), "[0]struct{}") || !strings.Contains(string(extGo), "= [unsafe.Offsetof(ExternalLexer{}.raw)]struct{}{}") {
 		t.Errorf("external.go missing compile-time zero-offset assertion for ExternalLexer")
 	}
+	langGo, err := os.ReadFile(filepath.Join(tmp, "language.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(langGo), "var _ [0]struct{} = [unsafe.Offsetof(Language{}.eng)]struct{}{}") {
+		t.Errorf("language.go missing compile-time zero-offset assertion for Language.eng")
+	}
 
 	// Introduce drift and verify -check fails naming the modified file.
 	treePath := filepath.Join(tmp, "tree.go")
@@ -234,5 +241,42 @@ func TestFacadegenRejectsNestedHostAdaptedTypes(t *testing.T) {
 				t.Errorf("fromEngineExprWithUnsafe(%s) unexpected error: %v", tc.name, err)
 			}
 		})
+	}
+
+	// Callback signature matching must unwrap Go type aliases cleanly.
+	inputAlias := types.NewAlias(
+		types.NewTypeName(token.NoPos, engPkg, "InputBytes", nil),
+		types.NewSlice(types.Typ[types.Byte]),
+	)
+	tsAlias := types.NewAlias(
+		types.NewTypeName(token.NoPos, engPkg, "TSAlias", nil),
+		tokSrc,
+	)
+	psAlias := types.NewAlias(
+		types.NewTypeName(token.NoPos, engPkg, "PSAlias", nil),
+		parseState,
+	)
+	boolAlias := types.NewAlias(
+		types.NewTypeName(token.NoPos, engPkg, "BoolAlias", nil),
+		types.Typ[types.Bool],
+	)
+	aliasFactorySig := types.NewSignatureType(
+		nil, nil, nil,
+		types.NewTuple(types.NewVar(token.NoPos, engPkg, "src", inputAlias)),
+		types.NewTuple(types.NewVar(token.NoPos, engPkg, "", tsAlias)),
+		false,
+	)
+	aliasProgressSig := types.NewSignatureType(
+		nil, nil, nil,
+		types.NewTuple(types.NewVar(token.NoPos, engPkg, "st", psAlias)),
+		types.NewTuple(types.NewVar(token.NoPos, engPkg, "", boolAlias)),
+		false,
+	)
+	needUnsafe := false
+	if got, err := g.toEngineExprWithUnsafe("cb", aliasFactorySig, &needUnsafe); err != nil || got != "wrapSimpleTokenSourceFactory(cb)" {
+		t.Errorf("toEngineExprWithUnsafe(alias factory) = (%q, %v), want (wrapSimpleTokenSourceFactory(cb), nil)", got, err)
+	}
+	if got, err := g.toEngineExprWithUnsafe("cb", aliasProgressSig, &needUnsafe); err != nil || got != "wrapProgressCallback(cb)" {
+		t.Errorf("toEngineExprWithUnsafe(alias progress) = (%q, %v), want (wrapProgressCallback(cb), nil)", got, err)
 	}
 }

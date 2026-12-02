@@ -561,11 +561,13 @@ func (p *publicCheckpointPayload) CheckpointIncomplete() bool {
 var _ scanmode.CheckpointStatus = (*publicCheckpointPayload)(nil)
 
 type publicResolvedScanner struct {
-	plusSym         gts.Symbol
-	checkpointCalls *int
-	sawRangeStart   *bool
-	sawCLookahead   *int32
-	sawNonEOF       *bool
+	plusSym           gts.Symbol
+	checkpointCalls   *int
+	sawRangeStartTrue *bool
+	sawRangeStartFals *bool
+	sawCLookahead     *int32
+	sawAtEOFFalse     *bool
+	sawAtEOFTrue      *bool
 }
 
 func (s publicResolvedScanner) Create() any {
@@ -575,19 +577,35 @@ func (publicResolvedScanner) Destroy(any)               {}
 func (publicResolvedScanner) Serialize(any, []byte) int { return 0 }
 func (publicResolvedScanner) Deserialize(any, []byte)   {}
 func (s publicResolvedScanner) Scan(_ any, lexer *gts.ExternalLexer, valid []bool) bool {
-	if len(valid) == 0 || !valid[0] || lexer.EOF() || lexer.Lookahead() != '#' {
+	if len(valid) == 0 || !valid[0] {
 		return false
 	}
-	if s.sawNonEOF != nil && !scanmode.AtEOF(lexer) {
-		*s.sawNonEOF = true
+	if scanmode.AtEOF(lexer) {
+		if s.sawAtEOFTrue != nil {
+			*s.sawAtEOFTrue = true
+		}
+		return false
+	}
+	if lexer.Lookahead() != '#' {
+		return false
+	}
+	if s.sawAtEOFFalse != nil {
+		*s.sawAtEOFFalse = true
 	}
 	if s.sawCLookahead != nil {
 		*s.sawCLookahead = scanmode.CLookahead(lexer)
 	}
-	if s.sawRangeStart != nil && scanmode.AtRangeStart(lexer) {
-		*s.sawRangeStart = true
+	if scanmode.AtRangeStart(lexer) {
+		if s.sawRangeStartTrue != nil {
+			*s.sawRangeStartTrue = true
+		}
+	} else if s.sawRangeStartFals != nil {
+		*s.sawRangeStartFals = true
 	}
 	lexer.Advance(false)
+	if s.sawAtEOFTrue != nil && scanmode.AtEOF(lexer) {
+		*s.sawAtEOFTrue = true
+	}
 	lexer.MarkEnd()
 	lexer.SetResultSymbol(s.plusSym)
 	return true
@@ -609,17 +627,21 @@ func TestPublicExternalScannerHostBridgeConsumerAndCapabilities(t *testing.T) {
 	}
 
 	var (
-		checkpointCalls int
-		sawRangeStart   bool
-		sawCLookahead   int32
-		sawNonEOF       bool
+		checkpointCalls   int
+		sawRangeStartTrue bool
+		sawRangeStartFals bool
+		sawCLookahead     int32
+		sawAtEOFFalse     bool
+		sawAtEOFTrue      bool
 	)
 	sc := publicResolvedScanner{
-		plusSym:         plusByName,
-		checkpointCalls: &checkpointCalls,
-		sawRangeStart:   &sawRangeStart,
-		sawCLookahead:   &sawCLookahead,
-		sawNonEOF:       &sawNonEOF,
+		plusSym:           plusByName,
+		checkpointCalls:   &checkpointCalls,
+		sawRangeStartTrue: &sawRangeStartTrue,
+		sawRangeStartFals: &sawRangeStartFals,
+		sawCLookahead:     &sawCLookahead,
+		sawAtEOFFalse:     &sawAtEOFFalse,
+		sawAtEOFTrue:      &sawAtEOFTrue,
 	}
 	srcLang.ExternalScanner = sc
 
@@ -630,6 +652,9 @@ func TestPublicExternalScannerHostBridgeConsumerAndCapabilities(t *testing.T) {
 	valid := []bool{true}
 	if !gts.RunExternalScanner(srcLang, nil, lx, valid) {
 		t.Fatal("RunExternalScanner returned false")
+	}
+	if !sawAtEOFFalse || !sawAtEOFTrue {
+		t.Fatalf("RunExternalScanner scanmode.AtEOF branches: false=%v true=%v, want true/true", sawAtEOFFalse, sawAtEOFTrue)
 	}
 	if !raceEnabled {
 		allocs := testing.AllocsPerRun(100, func() {
@@ -644,9 +669,13 @@ func TestPublicExternalScannerHostBridgeConsumerAndCapabilities(t *testing.T) {
 	}
 
 	// Non-contiguous included ranges across the public hostExternalScanner bridge.
-	sawRangeStart = false
+	// Reset probe flags so both AtEOF branches and both AtRangeStart branches are
+	// observed through real Parser.Parse + hostExternalScanner calls.
+	sawRangeStartTrue = false
+	sawRangeStartFals = false
 	sawCLookahead = 0
-	sawNonEOF = false
+	sawAtEOFFalse = false
+	sawAtEOFTrue = false
 	p := gts.NewParser(srcLang)
 	p.SetIncludedRanges([]gts.Range{
 		{StartPoint: gts.Point{Column: 3}, EndPoint: gts.Point{Column: 4}, StartByte: 3, EndByte: 4},
@@ -676,9 +705,9 @@ func TestPublicExternalScannerHostBridgeConsumerAndCapabilities(t *testing.T) {
 	if checkpointCalls == 0 {
 		t.Fatal("scanmode.CheckpointStatus.CheckpointIncomplete was not invoked across hostExternalScanner")
 	}
-	if !sawRangeStart || !sawNonEOF || sawCLookahead != '#' {
-		t.Fatalf("scanmode lexer probes across hostExternalScanner: rangeStart=%v nonEOF=%v clookahead=%d, want true/true/'#'",
-			sawRangeStart, sawNonEOF, sawCLookahead)
+	if !sawRangeStartTrue || !sawAtEOFFalse || !sawAtEOFTrue || sawCLookahead != '#' {
+		t.Fatalf("scanmode lexer probes during ranged parse: rangeStartTrue=%v atEOFFalse=%v atEOFTrue=%v clookahead=%d, want true/true/true/'#'",
+			sawRangeStartTrue, sawAtEOFFalse, sawAtEOFTrue, sawCLookahead)
 	}
 
 	// AdaptExternalScannerByExternalOrder remapping an external token to a
@@ -736,6 +765,9 @@ func TestPublicExternalScannerHostBridgeConsumerAndCapabilities(t *testing.T) {
 		t.Fatalf("scanmode.CheckpointStatus.CheckpointIncomplete not invoked through AdaptExternalScannerByExternalOrder (before=%d after=%d)",
 			beforeAdaptedCheckpoints, checkpointCalls)
 	}
+	if !sawRangeStartFals {
+		t.Fatal("scanmode.AtRangeStart(false) branch was not observed mid-range on \"10#20\"")
+	}
 
 	// Real registered external scanner (Python) end-to-end through the public
 	// facade: full parse + 0-alloc unchanged incremental reparse.
@@ -760,5 +792,52 @@ func TestPublicExternalScannerHostBridgeConsumerAndCapabilities(t *testing.T) {
 		if allocs != 0 {
 			t.Fatalf("Python unchanged ParseIncremental allocated %v times, want 0", allocs)
 		}
+	}
+}
+
+func TestLanguageReflectDeepEqualAcrossHostBind(t *testing.T) {
+	langA := buildContractLanguage(nil)
+	langB := buildContractLanguage(nil)
+	if langA == langB {
+		t.Fatal("expected distinct *Language allocations")
+	}
+	gts.InferGeneratedRepeatAuxMetadata(langA)
+	gts.InferGeneratedRepeatAuxMetadata(langB)
+	gts.RepairNoLookaheadLexModes(langA)
+	gts.RepairNoLookaheadLexModes(langB)
+	if err := langA.SetLexerEndStates([]uint32{0}); err != nil {
+		t.Fatalf("langA.SetLexerEndStates: %v", err)
+	}
+	if err := langB.SetLexerEndStates([]uint32{0}); err != nil {
+		t.Fatalf("langB.SetLexerEndStates: %v", err)
+	}
+	if !reflect.DeepEqual(langA, langB) {
+		t.Fatal("reflect.DeepEqual returned false for two identical host-bound *Language allocations")
+	}
+
+	blob, err := gts.EncodeLanguageBlob(langA)
+	if err != nil {
+		t.Fatalf("EncodeLanguageBlob: %v", err)
+	}
+	decA, err := gts.LoadLanguage(blob)
+	if err != nil {
+		t.Fatalf("LoadLanguage(A): %v", err)
+	}
+	decB, err := gts.LoadLanguage(blob)
+	if err != nil {
+		t.Fatalf("LoadLanguage(B): %v", err)
+	}
+	if decA == decB {
+		t.Fatal("expected distinct LoadLanguage allocations")
+	}
+	if !reflect.DeepEqual(decA, decB) {
+		t.Fatal("reflect.DeepEqual returned false for two identical LoadLanguage results")
+	}
+	// Verify offset-0 HostPtr recovery returns each parser's exact enclosing *Language.
+	if got := gts.NewParser(decA).Language(); got != decA {
+		t.Fatalf("NewParser(decA).Language() = %p, want %p", got, decA)
+	}
+	if got := gts.NewParser(decB).Language(); got != decB {
+		t.Fatalf("NewParser(decB).Language() = %p, want %p", got, decB)
 	}
 }

@@ -333,4 +333,46 @@ func TestMoveInventoryHandlesRenameToNonTestAndRenamePlusSplit(t *testing.T) {
 			t.Fatalf("incomplete R+A split escaped checkMoveInventory: %v", err)
 		}
 	})
+
+	t.Run("two_dropped_same_name_cannot_share_one_added_copy", func(t *testing.T) {
+		root, git := newRepo(t)
+		unixSrc := "//go:build unix\n\npackage pkg\nimport \"testing\"\nfunc TestPlatform(t *testing.T) {}\n"
+		winSrc := "//go:build windows\n\npackage pkg\nimport \"testing\"\nfunc TestPlatform(t *testing.T) {}\n"
+		if err := os.WriteFile(filepath.Join(root, "plat_unix_test.go"), []byte(unixSrc), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "plat_windows_test.go"), []byte(winSrc), 0644); err != nil {
+			t.Fatal(err)
+		}
+		git("add", "plat_unix_test.go", "plat_windows_test.go")
+		git("commit", "-qm", "baseline")
+		base := git("rev-parse", "HEAD")
+
+		// Drop both build-tagged files and relocate only one copy of TestPlatform:
+		// 1-to-1 multiplicity must reject the uncompensated second drop.
+		git("rm", "-q", "plat_unix_test.go", "plat_windows_test.go")
+		if err := os.MkdirAll(filepath.Join(root, "internal", "engine"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		onlyOne := "//go:build unix\n\npackage engine\nimport \"testing\"\nfunc TestPlatform(t *testing.T) {}\n"
+		if err := os.WriteFile(filepath.Join(root, "internal", "engine", "plat_unix_test.go"), []byte(onlyOne), 0644); err != nil {
+			t.Fatal(err)
+		}
+		git("add", "internal/engine/plat_unix_test.go")
+		git("commit", "-qm", "drop one of two build-tagged tests")
+		if _, err := checkMoveInventory(root, base); err == nil || !strings.Contains(err.Error(), "TestPlatform") {
+			t.Fatalf("duplicate drop claimed single destination copy: %v", err)
+		}
+
+		// Adding the second relocated copy satisfies 1-to-1 multiplicity.
+		second := "//go:build windows\n\npackage engine\nimport \"testing\"\nfunc TestPlatform(t *testing.T) {}\n"
+		if err := os.WriteFile(filepath.Join(root, "internal", "engine", "plat_windows_test.go"), []byte(second), 0644); err != nil {
+			t.Fatal(err)
+		}
+		git("add", "internal/engine/plat_windows_test.go")
+		git("commit", "-qm", "relocate second build-tagged test")
+		if _, err := checkMoveInventory(root, base); err != nil {
+			t.Fatalf("both relocated copies failed checkMoveInventory: %v", err)
+		}
+	})
 }
