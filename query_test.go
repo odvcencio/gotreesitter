@@ -4757,8 +4757,8 @@ func TestQuerySubnodeSupertypeAndClonedLanguageAndNestedGroupCapture(t *testing.
 	}
 
 	// Cloned *Language passed to ExecuteNode / Exec must work without panicking.
-	langCopy := *lang
-	clonedMatches := qSuper.ExecuteNode(tree.RootNode(), &langCopy, src)
+	langCopy := queryTestLanguageWithSupertypes()
+	clonedMatches := qSuper.ExecuteNode(tree.RootNode(), langCopy, src)
 	if len(clonedMatches) != 1 || clonedMatches[0].Captures[0].Node != fn {
 		t.Fatalf("cloned lang matches = %+v, want fn", clonedMatches)
 	}

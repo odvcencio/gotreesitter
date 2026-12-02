@@ -367,12 +367,17 @@ func (tc *ccoreTreeCursor) ParentNode() ccore.Node {
 			alias = tc.rootAlias
 		}
 		if isVisible {
+			var occID uint32
+			if i > 0 {
+				occID = tc.ensureVisibleOccID(i)
+			}
 			return ccore.Node{
-				H:     entry.h,
-				List:  entry.list,
-				Slot:  entry.slot,
-				Start: entry.pos,
-				Alias: alias,
+				H:       entry.h,
+				List:    entry.list,
+				Slot:    entry.slot,
+				Start:   entry.pos,
+				Alias:   alias,
+				Ordinal: occID,
 			}
 		}
 	}
