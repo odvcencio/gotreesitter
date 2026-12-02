@@ -93,8 +93,7 @@ Every step first passes fresh Go = incremental Go = fresh C = incremental C,
 using deep tree digests, both profiled and public Go APIs, complete roots,
 accepted parses, and unchanged immutable C snapshots. Correctness runs in
 Docker one language at a time before the paired 2% counter ledger and timing.
-The C oracle is the locked C reference runtime, pinned Go binding, and locked
-`-O2` grammars (fingerprinted in `cgo_harness/internal/coracle/upstream.json`). Both revisions use exactly the same driver and oracle.
+The C oracle is the locked C reference runtime and pinned Go binding (fingerprinted in `cgo_harness/internal/coracle/upstream.json`) together with the locked `-O2` grammars (pinned in `grammars/languages.lock`). Both revisions use exactly the same driver and oracle.
 
 Timing uses twenty matching shuffle seeds, alternating base/head order,
 Go-C-C-Go samples, `GOMAXPROCS=1`, `GOWORK=off`, `-count=1`, `750ms`, and
