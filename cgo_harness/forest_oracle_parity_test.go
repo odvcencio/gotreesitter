@@ -210,16 +210,24 @@ func (audit *forestCOracleAudit) evaluateFile(filePath string) {
 }
 
 func parseForestWithBudget(lang *gts.Language, src []byte, budget time.Duration) (*gts.Tree, bool, string, int64) {
-	parser := gts.NewParser(lang)
+	langCopy := *lang
+	langCopy.WantsForest = true
+	parser := gts.NewParser(&langCopy)
+	parser.SetAdmissionCandidateRoute(false)
 	timeoutMicros := uint64(budget / time.Microsecond)
 	if budget > 0 && timeoutMicros == 0 {
 		timeoutMicros = 1
 	}
 	parser.SetTimeoutMicros(timeoutMicros)
 	start := time.Now()
-	tree, ok := parser.ParseForestExperimental(src)
+	tree, err := parser.Parse(src)
+	ok := err == nil && tree != nil && tree.ParseRuntime().ForestFastPath
 	declineReason := ""
 	if !ok {
+		if tree != nil {
+			tree.Release()
+			tree = nil
+		}
 		_, _, declineReason, _ = parser.ForestDeclineInfo()
 	}
 	return tree, ok, declineReason, time.Since(start).Nanoseconds()
@@ -247,7 +255,7 @@ func TestParseForestWithBudgetStopsSynchronously(t *testing.T) {
 		t.Fatalf("timed forest parse took %s, want <= 1s", time.Duration(elapsed))
 	}
 	if after := forestExperimentalGoroutines(t); after != before {
-		t.Fatalf("ParseForestExperimental goroutines after return = %d, before = %d", after, before)
+		t.Fatalf("parseForestExperimental goroutines after return = %d, before = %d", after, before)
 	}
 }
 
@@ -258,7 +266,7 @@ func forestExperimentalGoroutines(t *testing.T) int {
 	if n == len(stack) {
 		t.Fatal("goroutine stack snapshot was truncated")
 	}
-	return strings.Count(string(stack[:n]), ".ParseForestExperimental(")
+	return strings.Count(string(stack[:n]), ".parseForestExperimental(")
 }
 
 func (audit *forestCOracleAudit) forestDeclined(src []byte, ok bool, root *gts.Node, outcome ForestAuditOutcome, fileResult *ForestAuditFileResult) bool {

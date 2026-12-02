@@ -51,7 +51,7 @@ func TestForestAttemptResetsNormalizationStatsOnParserReuse(t *testing.T) {
 		parser := NewParser(lang)
 		seedStaleForestNormalizationStats(parser)
 
-		tree, ok := parser.ParseForestExperimental([]byte(`[`))
+		tree, ok := parser.parseForestExperimental([]byte(`[`), false)
 		if tree != nil {
 			tree.Release()
 		}

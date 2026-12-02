@@ -215,14 +215,6 @@ func TestTypeScriptDispatchBlockerRoutes(t *testing.T) {
 			typescriptDispatchAssertExact(t, "compact", compact, goLang, cTree, witness.wantDigest)
 			typescriptDispatchCheckPass(t, "compact", compact, witness.wantProductionVisited, witness.wantProductionRewritten)
 
-			forestParser := gotreesitter.NewParser(goLang)
-			forest, forestOK := forestParser.ParseForestExperimental(source)
-			if !forestOK || forest == nil {
-				t.Fatal("forest route declined for an accessible TypeScript witness")
-			}
-			t.Cleanup(forest.Release)
-			typescriptDispatchAssertExact(t, "forest", forest, goLang, cTree, witness.wantDigest)
-
 			incrementalParser := gotreesitter.NewParser(goLang)
 			incrementalParser.SetAdmissionCandidateRoute(false)
 			base := bytes.TrimSuffix(source, []byte{'\n'})

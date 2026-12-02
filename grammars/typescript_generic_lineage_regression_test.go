@@ -51,29 +51,14 @@ func TestTypeScriptGenericLineageRegressions(t *testing.T) {
 			defer productionTree.Release()
 			assertTypeScriptGenericLineageTree(t, "production", productionTree, lang, test.source, test.wantShapes)
 
-			routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
-			compact := gotreesitter.NewParser(lang)
-			compact.SetAdmissionCandidateRoute(true)
-			compact.SetCompactCertificationTelemetry(true)
-			compactTree, err := compact.Parse(test.source)
+			coreTree, err := gotreesitter.NewParser(lang).Parse(test.source)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer compactTree.Release()
-			assertTypeScriptGenericLineageTree(t, "compact fallback", compactTree, lang, test.source, test.wantShapes)
-
-			routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
-			if routedAfter != routedBefore || fallbackAfter != fallbackBefore+1 {
-				t.Fatalf(
-					"compact counters routed=%d/%d fallback=%d/%d, want one safe fallback",
-					routedBefore,
-					routedAfter,
-					fallbackBefore,
-					fallbackAfter,
-				)
-			}
-			if got, want := compactTree.RootNode().SExpr(lang), productionTree.RootNode().SExpr(lang); got != want {
-				t.Fatalf("compact fallback tree differs from production\ncompact: %s\nproduction: %s", got, want)
+			defer coreTree.Release()
+			assertTypeScriptGenericLineageTree(t, "core", coreTree, lang, test.source, test.wantShapes)
+			if got, want := coreTree.RootNode().SExpr(lang), productionTree.RootNode().SExpr(lang); got != want {
+				t.Fatalf("core tree differs from production\ncore: %s\nproduction: %s", got, want)
 			}
 		})
 	}

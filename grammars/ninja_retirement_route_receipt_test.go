@@ -112,35 +112,6 @@ func runNinjaRouteReceipt(
 	assertNinjaRouteReceipt(t, compactRoute, compact, language, wantDigest)
 	assertNinjaNoRewrites(t, "compact", compact)
 
-	forestParser := gotreesitter.NewParser(language)
-	forest, ok := forestParser.ParseForestExperimental(source)
-	forestRoute := "forest"
-	if ok && forest != nil {
-		t.Cleanup(forest.Release)
-		if !forest.ParseRuntime().ForestFastPath {
-			t.Fatal("forest route returned a tree without the forest fast path")
-		}
-		assertNinjaRouteReceipt(t, forestRoute, forest, language, wantDigest)
-		assertNinjaNoRewrites(t, "forest", forest)
-	} else {
-		if forest != nil {
-			forest.Release()
-			t.Fatal("forest route returned a tree with a decline")
-		}
-		_, _, reason, _ := forestParser.ForestDeclineInfo()
-		if reason == "" {
-			t.Fatal("forest declined without a reason")
-		}
-		forestRoute = "forest-fallback: " + reason
-		forestFallback, fallbackErr := forestParser.Parse(source)
-		if fallbackErr != nil {
-			t.Fatalf("forest fallback parse: %v", fallbackErr)
-		}
-		t.Cleanup(forestFallback.Release)
-		assertNinjaRouteReceipt(t, forestRoute, forestFallback, language, wantDigest)
-		assertNinjaNoRewrites(t, "forest-fallback", forestFallback)
-	}
-
 	if len(source) == 0 || source[len(source)-1] != '\n' {
 		t.Fatal("A0 Ninja witness must end with a newline for the incremental receipt")
 	}
@@ -178,10 +149,9 @@ func runNinjaRouteReceipt(
 	assertNinjaRouteReceipt(t, incrementalRoute, incremental, language, wantDigest)
 	assertNinjaNoRewrites(t, "incremental", incremental)
 	t.Logf(
-		"route receipt production=%s compact=%s forest=%s incremental=%s profile=%+v",
+		"route receipt production=%s compact=%s incremental=%s profile=%+v",
 		wantDigest,
 		compactRoute,
-		forestRoute,
 		incrementalRoute,
 		profile,
 	)

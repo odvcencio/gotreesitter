@@ -135,8 +135,7 @@ func TestIssue728RefutedExternalScannersFailClosed(t *testing.T) {
 
 			gotreesitter.ResetAdmissionCandidateCountersForTest()
 			parser := gotreesitter.NewParser(tc.lang())
-			parser.SetAdmissionCandidateRoute(true)
-			parser.SetCompactCertificationTelemetry(true)
+			parser.SetAdmissionCandidateRoute(false)
 			oldTree, err := parser.Parse(src)
 			if err != nil {
 				t.Fatalf("initial parse: %v", err)

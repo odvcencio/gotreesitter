@@ -10,9 +10,8 @@ import (
 
 func TestPublicParseWorkLimits(t *testing.T) {
 	limits := gotreesitter.ParseWorkLimits{
-		IterationLimit:  1,
-		StackDepthLimit: 100,
-		NodeLimit:       1_000,
+		IterationLimit: 1,
+		NodeLimit:      1_000,
 	}
 	parser := gotreesitter.NewParser(grammars.GoLanguage())
 	parser.SetParseWorkLimits(limits)
@@ -32,9 +31,8 @@ func TestPublicParseWorkLimits(t *testing.T) {
 	if stopped.Reason != gotreesitter.ParseStopIterationLimit {
 		t.Fatalf("stop reason = %q, want %q", stopped.Reason, gotreesitter.ParseStopIterationLimit)
 	}
-	//lint:ignore SA1019 verifies deprecated StackDepthLimit stays echoed in ParseRuntime until v1 removal
-	if stopped.Runtime.IterationLimit != limits.IterationLimit || stopped.Runtime.StackDepthLimit != limits.StackDepthLimit || stopped.Runtime.NodeLimit != limits.NodeLimit {
-		t.Fatalf("resolved limits = iterations:%d depth:%d nodes:%d, want %+v", stopped.Runtime.IterationLimit, stopped.Runtime.StackDepthLimit, stopped.Runtime.NodeLimit, limits)
+	if stopped.Runtime.IterationLimit != limits.IterationLimit || stopped.Runtime.NodeLimit != limits.NodeLimit {
+		t.Fatalf("resolved limits = iterations:%d nodes:%d, want %+v", stopped.Runtime.IterationLimit, stopped.Runtime.NodeLimit, limits)
 	}
 }
 
@@ -68,9 +66,8 @@ func TestPublicParseWorkLimitsIncrementalStrict(t *testing.T) {
 
 func TestPublicParserPoolParseWorkLimits(t *testing.T) {
 	limits := gotreesitter.ParseWorkLimits{
-		IterationLimit:  1,
-		StackDepthLimit: 100,
-		NodeLimit:       1_000,
+		IterationLimit: 1,
+		NodeLimit:      1_000,
 	}
 	pool := gotreesitter.NewParserPool(
 		grammars.GoLanguage(),
@@ -90,9 +87,8 @@ func TestPublicParserPoolParseWorkLimits(t *testing.T) {
 		if runtime.StopReason != gotreesitter.ParseStopIterationLimit {
 			t.Fatalf("run %d: StopReason = %q, want %q", run, runtime.StopReason, gotreesitter.ParseStopIterationLimit)
 		}
-		//lint:ignore SA1019 verifies deprecated StackDepthLimit stays echoed in ParseRuntime until v1 removal
-		if runtime.IterationLimit != limits.IterationLimit || runtime.StackDepthLimit != limits.StackDepthLimit || runtime.NodeLimit != limits.NodeLimit {
-			t.Fatalf("run %d: resolved limits = iterations:%d depth:%d nodes:%d, want %+v", run, runtime.IterationLimit, runtime.StackDepthLimit, runtime.NodeLimit, limits)
+		if runtime.IterationLimit != limits.IterationLimit || runtime.NodeLimit != limits.NodeLimit {
+			t.Fatalf("run %d: resolved limits = iterations:%d nodes:%d, want %+v", run, runtime.IterationLimit, runtime.NodeLimit, limits)
 		}
 	}
 }

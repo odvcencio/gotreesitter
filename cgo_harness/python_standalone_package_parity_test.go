@@ -54,14 +54,6 @@ func TestStandalonePythonPackageLockedCRoutes(t *testing.T) {
 			defer compact.Release()
 			assertLockedCTreeExact(t, "standalone Python compact", compact, language, cTree)
 
-			forestParser := gotreesitter.NewParser(language)
-			forest, ok := forestParser.ParseForestExperimental(source)
-			if !ok || forest == nil {
-				t.Fatal("standalone Python forest route declined")
-			}
-			defer forest.Release()
-			assertLockedCTreeExact(t, "standalone Python forest", forest, language, cTree)
-
 			incrementalParser := gotreesitter.NewParser(language)
 			incrementalParser.SetAdmissionCandidateRoute(false)
 			base := bytes.TrimSuffix(source, []byte{'\n'})

@@ -33,10 +33,9 @@ func TestForestNoNonTriviaRootGap(t *testing.T) {
 			continue
 		}
 		lang := c.lang()
-		tr, ok := gts.NewParser(lang).ParseForestExperimental(src)
-		if !ok {
-			t.Logf("%s: forest declined (safe)", c.name)
-			continue
+		tr, err := gts.NewParser(lang).Parse(src)
+		if err != nil || tr == nil {
+			t.Fatalf("%s: parse failed: %v", c.name, err)
 		}
 		// Dispatched -> the tree is USED, so it must cover all non-trivia bytes.
 		r := tr.RootNode()

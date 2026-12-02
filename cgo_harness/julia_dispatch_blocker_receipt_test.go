@@ -145,22 +145,12 @@ func TestJuliaDispatchBlockerReceiptRoutes(t *testing.T) {
 			routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
 			compactParser := gotreesitter.NewParser(goLanguage)
 			compactParser.SetAdmissionCandidateRoute(true)
-			// The certified core serves Julia by default; certification
-			// telemetry keeps it from pre-empting the compact scheduler
-			// that this receipt pins.
-			compactParser.SetCompactCertificationTelemetry(true)
 			compact, err := compactParser.Parse(source)
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(compact.Release)
 			routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
-			forestParser := gotreesitter.NewParser(goLanguage)
-			forestParser.SetAdmissionCandidateRoute(false)
-			forest, forestOK := forestParser.ParseForestExperimental(source)
-			if forestOK && forest != nil {
-				t.Cleanup(forest.Release)
-			}
 
 			base := bytes.TrimSuffix(source, []byte{'\n'})
 			incrementalParser := gotreesitter.NewParser(goLanguage)
@@ -199,15 +189,21 @@ func TestJuliaDispatchBlockerReceiptRoutes(t *testing.T) {
 				}
 				diff := FirstDivergenceDumpV1(route.tree.RootNode(), goLanguage, cTree.RootNode())
 				wantDigest := witness.want.goDigest
-				if route.name == "raw" {
+				switch route.name {
+				case "raw":
 					wantDigest = witness.want.rawDigest
+				case "compact":
+					wantDigest = cDigest
 				}
 				if inspection.SHA256 != wantDigest {
 					t.Fatalf("%s digest=%s, want %s", route.name, inspection.SHA256, wantDigest)
 				}
 				wantDiff := witness.want.routeDiff
-				if route.name == "raw" {
+				switch route.name {
+				case "raw":
 					wantDiff = witness.want.rawDiff
+				case "compact":
+					wantDiff = nil
 				}
 				requireSameDivergence(t, route.name, diff, wantDiff)
 				if route.name == "raw" && juliaDispatchSummary(route.tree) != "none" {
@@ -216,38 +212,16 @@ func TestJuliaDispatchBlockerReceiptRoutes(t *testing.T) {
 				if route.name == "production" && juliaDispatchSummary(route.tree) != witness.want.production {
 					t.Fatalf("production dispatch=%s, want %s", juliaDispatchSummary(route.tree), witness.want.production)
 				}
-				if route.name == "compact" && juliaDispatchSummary(route.tree) != witness.want.production {
-					t.Fatalf("compact dispatch=%s, want %s", juliaDispatchSummary(route.tree), witness.want.production)
+				if route.name == "compact" && juliaDispatchSummary(route.tree) != "none" {
+					t.Fatalf("core dispatch=%s, want none", juliaDispatchSummary(route.tree))
 				}
 				if route.name == "incremental" && juliaDispatchSummary(route.tree) != witness.want.incremental {
 					t.Fatalf("incremental dispatch=%s, want %s", juliaDispatchSummary(route.tree), witness.want.incremental)
 				}
 				t.Logf("route=%s digest=%s error=%t divergence=%+v dispatch=%s rewrites=%d", route.name, inspection.SHA256, route.tree.RootNode().HasError(), diff, juliaDispatchSummary(route.tree), route.tree.ParseRuntime().NormalizationNodesRewritten)
 			}
-			if forestOK && forest != nil {
-				inspection, err := benchfixtures.InspectGoTree(forest.RootNode(), goLanguage)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if !witness.want.forestAccepted || inspection.SHA256 != witness.want.forestDigest {
-					t.Fatalf("forest digest=%s, want %s", inspection.SHA256, witness.want.forestDigest)
-				}
-				requireSameDivergence(t, "forest", FirstDivergenceDumpV1(forest.RootNode(), goLanguage, cTree.RootNode()), witness.want.forestDiff)
-				if juliaDispatchSummary(forest) != witness.want.forestDispatch {
-					t.Fatalf("forest dispatch=%s, want %s", juliaDispatchSummary(forest), witness.want.forestDispatch)
-				}
-				t.Logf("route=forest accepted=true digest=%s error=%t divergence=%+v dispatch=%s rewrites=%d", inspection.SHA256, forest.RootNode().HasError(), FirstDivergenceDumpV1(forest.RootNode(), goLanguage, cTree.RootNode()), juliaDispatchSummary(forest), forest.ParseRuntime().NormalizationNodesRewritten)
-			} else {
-				if witness.want.forestAccepted {
-					t.Fatal("forest route declined")
-				}
-				t.Logf("route=forest accepted=false")
-			}
-			if routedAfter-routedBefore != 0 || fallbackAfter-fallbackBefore != 1 {
-				t.Fatalf("compact counters=%d/%d, want 0/1 after retirement", routedAfter-routedBefore, fallbackAfter-fallbackBefore)
-			}
-			if got := gotreesitter.AdmissionCandidateLastFallbackReason(); got != "compact candidate route retired (compiled out)" {
-				t.Fatalf("compact reason=%q, want retired compact fallback", got)
+			if routedAfter-routedBefore != 1 || fallbackAfter-fallbackBefore != 0 {
+				t.Fatalf("core counters=%d/%d, want 1/0 on certified Julia ccore route", routedAfter-routedBefore, fallbackAfter-fallbackBefore)
 			}
 			if profile.ReusedSubtrees != witness.want.reuseSubtrees || profile.ReusedBytes != witness.want.reuseBytes {
 				t.Fatalf("incremental reuse=%d/%d, want %d/%d", profile.ReusedSubtrees, profile.ReusedBytes, witness.want.reuseSubtrees, witness.want.reuseBytes)

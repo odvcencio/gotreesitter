@@ -182,20 +182,6 @@ func TestZeroWidthArtifactNativeRoutes(t *testing.T) {
 			t.Cleanup(production.Release)
 			assertNoZeroWidthArtifact(t, "production", production, test.language)
 
-			forestParser := gotreesitter.NewParser(test.language)
-			forest, ok := forestParser.ParseForestExperimental(test.source)
-			if !ok || forest == nil {
-				offset, symbol, reason, _ := forestParser.ForestDeclineInfo()
-				t.Fatalf(
-					"forest declined at %d symbol=%d reason=%s",
-					offset,
-					symbol,
-					reason,
-				)
-			}
-			t.Cleanup(forest.Release)
-			assertNoZeroWidthArtifact(t, "forest", forest, test.language)
-
 			nextSource := append(append([]byte(nil), test.source...), ' ')
 			oldTree, err := productionParser.Parse(test.source)
 			if err != nil {

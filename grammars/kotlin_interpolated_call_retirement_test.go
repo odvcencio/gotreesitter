@@ -75,18 +75,6 @@ func TestKotlinInterpolatedCallRetirementRoutes(t *testing.T) {
 	}
 	requireKotlinInterpolatedCallRetirementTree(t, "compact", compact, language)
 
-	forestParser := gotreesitter.NewParser(language)
-	forest, ok := forestParser.ParseForestExperimental(source)
-	if !ok || forest == nil {
-		offset, symbol, reason, _ := forestParser.ForestDeclineInfo()
-		t.Fatalf("forest declined at %d symbol=%d reason=%s", offset, symbol, reason)
-	}
-	t.Cleanup(forest.Release)
-	if !forest.ParseRuntime().ForestFastPath {
-		t.Fatal("strict forest did not report the forest route")
-	}
-	requireKotlinInterpolatedCallRetirementTree(t, "forest", forest, language)
-
 	baseSource := bytes.Replace(source, []byte("Instant"), []byte("Moments"), 1)
 	incrementalParser := gotreesitter.NewParser(language)
 	incrementalParser.SetAdmissionCandidateRoute(false)

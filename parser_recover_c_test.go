@@ -3381,7 +3381,9 @@ func TestRecoveryMemoTelemetryPreservesAMD64HotLayouts(t *testing.T) {
 	// Incremental proof/schedule flags and the first-leaf action memo grow the
 	// embedded reuse cursor by 24 bytes; node and stack layouts are unchanged.
 	// Retiring the compact candidate runner removes 16 bytes from Parser (2360 -> 2344).
-	if got, want := unsafe.Sizeof(Parser{}), uintptr(2344); got != want {
+	// Removing ParseWorkLimits.StackDepthLimit and compactCertificationTelemetry removes
+	// another 8 bytes from Parser (2344 -> 2336).
+	if got, want := unsafe.Sizeof(Parser{}), uintptr(2336); got != want {
 		t.Fatalf("Parser size = %d, want %d", got, want)
 	}
 	// Certification peaks and the EOF fallback count add 24 bytes to ParseRuntime.

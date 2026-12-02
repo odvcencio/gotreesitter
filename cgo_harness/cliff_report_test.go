@@ -340,20 +340,15 @@ func measureCliffGo(t *testing.T, language *gts.Language, parse func(*gts.Parser
 		}
 		return tree
 	}
+	if candidate {
+		gts.ResetAdmissionCandidateCounters()
+	}
 	_, freshBefore, _ := bind.RouteCounters()
 	tree := run()
 	_, freshAfter, _ := bind.RouteCounters()
 	coreServed := freshAfter - freshBefore
 	if coreServed != 0 && (!candidate || coreServed != 1) {
 		t.Fatalf("candidate=%t routed %d fresh ccore parses, want at most one on the candidate route", candidate, coreServed)
-	}
-	if candidate && coreServed == 0 {
-		// Compact telemetry would prevent ccore admission. Collect it only
-		// after the unobserved request chose the compact candidate.
-		tree.Release()
-		parser.SetCompactCertificationTelemetry(true)
-		gts.ResetAdmissionCandidateCounters()
-		tree = run()
 	}
 	defer tree.Release()
 	runtime := tree.ParseRuntime()

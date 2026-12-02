@@ -42,10 +42,11 @@ func testForestCSSScannerWidthLockedC(t *testing.T, name string, base *gts.Langu
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			parser := gts.NewParser(language)
+			parser.SetAdmissionCandidateRoute(false)
 			source := []byte("a:hover { margin: 1px; color: red; }\n.b { padding: 4px; }\n")
-			old, ok := parser.ParseForestExperimental(source)
-			if !ok || old == nil {
-				t.Fatal("initial forest parse declined")
+			old, err := parser.Parse(source)
+			if err != nil || old == nil {
+				t.Fatalf("initial forest parse failed: %v", err)
 			}
 			defer func() { old.Release() }()
 			if !old.ParseRuntime().ForestFastPath || old.RootNode().HasError() {

@@ -184,7 +184,7 @@ func TestForestIncrementalCheckpointAdmission(t *testing.T) {
 
 	oldParser := gts.NewParser(lang)
 	oldParser.SetAdmissionCandidateRoute(false)
-	oldTree, ok := oldParser.ParseForestExperimental(source)
+	oldTree, ok := gts.ParseForestExperimentalForTest(oldParser, source)
 	if !ok {
 		_, _, reason, states := oldParser.ForestDeclineInfo()
 		t.Fatalf("checkpoint forest parse declined: reason=%s states=%v", reason, states)
@@ -222,7 +222,7 @@ func TestForestCheckpointAdmissionFailsClosedWithoutExactSnapshot(t *testing.T) 
 	lang.ExternalScanner = unavailableForestCheckpointScanner{ExternalScanner: lang.ExternalScanner}
 
 	parser := gts.NewParser(&lang)
-	tree, ok := parser.ParseForestExperimental([]byte("<div>value</div>"))
+	tree, ok := gts.ParseForestExperimentalForTest(parser, []byte("<div>value</div>"))
 	if tree != nil {
 		tree.Release()
 	}
@@ -251,7 +251,7 @@ func TestForestIncrementalOwnershipRegressionGo(t *testing.T) {
 	for i, candidate := range edits {
 		oldParser := gts.NewParser(lang)
 		oldParser.SetAdmissionCandidateRoute(false)
-		oldTree, ok := oldParser.ParseForestExperimental(source)
+		oldTree, ok := gts.ParseForestExperimentalForTest(oldParser, source)
 		if !ok {
 			_, _, reason, states := oldParser.ForestDeclineInfo()
 			t.Fatalf("edit %d: forest declined: reason=%s states=%v", i, reason, states)

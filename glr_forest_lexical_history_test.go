@@ -18,7 +18,7 @@ func TestForestTokenInvariantHistoryLifecycle(t *testing.T) {
 			parser := NewParser(lang)
 			parse := func(source string) *Tree {
 				if experimental {
-					tree, _ := parser.ParseForestExperimental([]byte(source))
+					tree, _ := parser.parseForestExperimental([]byte(source), false)
 					return tree
 				}
 				return parser.tryForestFastPath([]byte(source))

@@ -174,15 +174,6 @@ func TestAdaNextLiveArmProbe(t *testing.T) {
 			}
 			t.Logf("route=compact mode=%s %s", compactRoute, adaProbeReceipt(compact, language, cTree, cDigest))
 
-			forestParser := gotreesitter.NewParser(language)
-			forest, forestOK := forestParser.ParseForestExperimental(target)
-			if forestOK && forest != nil {
-				t.Cleanup(forest.Release)
-				t.Logf("route=forest mode=accepted %s", adaProbeReceipt(forest, language, cTree, cDigest))
-			} else {
-				t.Logf("route=forest mode=declined")
-			}
-
 			incrementalParser := gotreesitter.NewParser(language)
 			incrementalParser.SetAdmissionCandidateRoute(false)
 			base := bytes.TrimSuffix(target, []byte{'\n'})

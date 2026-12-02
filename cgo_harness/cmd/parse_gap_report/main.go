@@ -24,6 +24,7 @@ import (
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	cgoharness "github.com/odvcencio/gotreesitter/cgo_harness"
 	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/odvcencio/gotreesitter/internal/diag"
 	"github.com/odvcencio/gotreesitter/internal/luapattern"
 	sitter "github.com/tree-sitter/go-tree-sitter"
 )
@@ -88,7 +89,7 @@ type runner struct {
 	goParser      *gotreesitter.Parser
 	cLang         *sitter.Language
 	c             *sitter.Parser
-	profile       *gotreesitter.AmbiguityProfile
+	profile       *diag.AmbiguityProfile
 	hotShapeLimit int
 }
 
@@ -929,13 +930,13 @@ func (r *runner) setHotShapeLimit(limit int) {
 	r.hotShapeLimit = limit
 	if limit <= 0 {
 		r.profile = nil
-		r.goParser.SetAmbiguityProfile(nil)
+		diag.SetParserAmbiguityProfile(r.goParser, nil)
 		return
 	}
 	if r.profile == nil {
-		r.profile = gotreesitter.NewAmbiguityProfile()
+		r.profile = diag.NewAmbiguityProfile()
 	}
-	r.goParser.SetAmbiguityProfile(r.profile)
+	diag.SetParserAmbiguityProfile(r.goParser, r.profile)
 }
 
 func (r *runner) resetMeasurementDiagnostics() {
@@ -1309,20 +1310,20 @@ func arenaLiveBytes(b gotreesitter.ArenaBreakdown, externalScannerCheckpointByte
 		externalScannerCheckpointBytes
 }
 
-func hotGLRStatesFromProfile(lang *gotreesitter.Language, stats []gotreesitter.AmbiguityStat) []hotGLRState {
+func hotGLRStatesFromProfile(lang *gotreesitter.Language, stats []diag.AmbiguityStat) []hotGLRState {
 	if len(stats) == 0 {
 		return nil
 	}
 	out := make([]hotGLRState, 0, len(stats))
 	for _, stat := range stats {
 		row := hotGLRState{
-			State:                          uint32(stat.State),
-			Lookahead:                      uint16(stat.Lookahead),
-			LookaheadName:                  symbolName(lang, stat.Lookahead),
+			State:                          stat.State,
+			Lookahead:                      stat.Lookahead,
+			LookaheadName:                  symbolName(lang, gotreesitter.Symbol(stat.Lookahead)),
 			ActionCount:                    stat.ActionCount,
 			ShiftCount:                     stat.ShiftCount,
 			ReduceCount:                    stat.ReduceCount,
-			ReduceSymbol:                   uint16(stat.ReduceSymbol),
+			ReduceSymbol:                   stat.ReduceSymbol,
 			ChildCount:                     stat.ChildCount,
 			ProductionID:                   stat.ProductionID,
 			Hits:                           stat.Hits,
@@ -1343,7 +1344,7 @@ func hotGLRStatesFromProfile(lang *gotreesitter.Language, stats []gotreesitter.A
 			ReduceChainStopDead:            stat.ReduceChainStopDead,
 			ReduceChainStopCycle:           stat.ReduceChainStopCycle,
 			ReduceChainStopLimit:           stat.ReduceChainStopLimit,
-			ReduceChainTerminalState:       uint32(stat.ReduceChainTerminalState),
+			ReduceChainTerminalState:       stat.ReduceChainTerminalState,
 			ReduceChainTerminalActionClass: stat.ReduceChainTerminalActionClass,
 			ReduceChainTerminalActionName:  classifiedActionClassName(stat.ReduceChainTerminalActionClass),
 			ActionNS:                       stat.ActionNanos,
@@ -1363,17 +1364,17 @@ func hotGLRStatesFromProfile(lang *gotreesitter.Language, stats []gotreesitter.A
 			MergeStacksOutMax:              stat.MergeStacksOutMax,
 		}
 		if stat.ReduceSymbol != 0 || stat.ChildCount != 0 || stat.ProductionID != 0 {
-			row.ReduceSymbolName = symbolName(lang, stat.ReduceSymbol)
+			row.ReduceSymbolName = symbolName(lang, gotreesitter.Symbol(stat.ReduceSymbol))
 		}
 		if len(stat.Actions) > 0 {
 			row.Actions = make([]hotGLRAction, 0, len(stat.Actions))
 			for _, action := range stat.Actions {
 				row.Actions = append(row.Actions, hotGLRAction{
-					Type:              uint8(action.Type),
-					TypeName:          parseActionTypeName(action.Type),
-					State:             uint32(action.State),
+					Type:              action.Type,
+					TypeName:          parseActionTypeName(gotreesitter.ParseActionType(action.Type)),
+					State:             action.State,
 					Symbol:            uint16(action.Symbol),
-					SymbolName:        symbolName(lang, action.Symbol),
+					SymbolName:        symbolName(lang, gotreesitter.Symbol(action.Symbol)),
 					ChildCount:        action.ChildCount,
 					DynamicPrecedence: action.DynamicPrecedence,
 					ProductionID:      action.ProductionID,

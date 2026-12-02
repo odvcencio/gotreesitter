@@ -20,18 +20,20 @@ func TestForestTrailingExtraRetained(t *testing.T) {
 
 	t.Run("minimal_single_trailing_comment", func(t *testing.T) {
 		src := []byte("x = 1\n-- c\n")
-		ft, ok := gts.NewParser(lua()).ParseForestExperimental(src)
-		if !ok {
-			t.Fatal("forest declined a trivial statement + trailing comment")
+		ft, err := gts.NewParser(lua()).Parse(src)
+		if err != nil || ft == nil {
+			t.Fatalf("default parse failed: %v", err)
 		}
 		defer ft.Release()
-		pt, _ := gts.NewParser(lua()).Parse(src)
+		prodParser := gts.NewParser(lua())
+		prodParser.SetAdmissionCandidateRoute(false)
+		pt, _ := prodParser.Parse(src)
 		defer pt.Release()
 		if got, want := ft.RootNode().EndByte(), pt.RootNode().EndByte(); got != want {
-			t.Fatalf("trailing comment dropped: forest end=%d production end=%d", got, want)
+			t.Fatalf("trailing comment dropped: default end=%d production end=%d", got, want)
 		}
 		if got, want := ft.RootNode().ChildCount(), pt.RootNode().ChildCount(); got != want {
-			t.Fatalf("forest root ChildCount=%d != production %d", got, want)
+			t.Fatalf("default root ChildCount=%d != production %d", got, want)
 		}
 	})
 
@@ -40,15 +42,17 @@ func TestForestTrailingExtraRetained(t *testing.T) {
 		if err != nil {
 			t.Skip("corpus absent")
 		}
-		ft, ok := gts.NewParser(lua()).ParseForestExperimental(src)
-		if !ok {
-			t.Fatal("forest declined lua small__functions")
+		ft, err := gts.NewParser(lua()).Parse(src)
+		if err != nil || ft == nil {
+			t.Fatalf("default parse failed: %v", err)
 		}
 		defer ft.Release()
-		pt, _ := gts.NewParser(lua()).Parse(src)
+		prodParser := gts.NewParser(lua())
+		prodParser.SetAdmissionCandidateRoute(false)
+		pt, _ := prodParser.Parse(src)
 		defer pt.Release()
 		if ft.RootNode().EndByte() != pt.RootNode().EndByte() || ft.RootNode().ChildCount() != pt.RootNode().ChildCount() {
-			t.Fatalf("forest (end=%d children=%d) != production (end=%d children=%d)",
+			t.Fatalf("default (end=%d children=%d) != production (end=%d children=%d)",
 				ft.RootNode().EndByte(), ft.RootNode().ChildCount(), pt.RootNode().EndByte(), pt.RootNode().ChildCount())
 		}
 	})
@@ -66,16 +70,16 @@ func TestForestOmitsZeroWidthRootExtraLikeProduction(t *testing.T) {
 	}
 	defer production.Release()
 
-	forest, ok := gts.NewParser(lang).ParseForestExperimental(source)
-	if !ok || forest == nil {
-		t.Fatal("forest declined the zero-width external extra fixture")
+	tree, err := gts.NewParser(lang).Parse(source)
+	if err != nil || tree == nil {
+		t.Fatalf("default parse failed: %v", err)
 	}
-	defer forest.Release()
+	defer tree.Release()
 
-	if got, want := forest.RootNode().SExpr(lang), production.RootNode().SExpr(lang); got != want {
-		t.Fatalf("forest shape=%s, want production %s", got, want)
+	if got, want := tree.RootNode().SExpr(lang), production.RootNode().SExpr(lang); got != want {
+		t.Fatalf("default shape=%s, want production %s", got, want)
 	}
-	if got, want := forest.RootNode().ChildCount(), production.RootNode().ChildCount(); got != want {
-		t.Fatalf("forest root children=%d, want %d", got, want)
+	if got, want := tree.RootNode().ChildCount(), production.RootNode().ChildCount(); got != want {
+		t.Fatalf("default root children=%d, want %d", got, want)
 	}
 }

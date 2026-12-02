@@ -8,6 +8,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/odvcencio/gotreesitter/internal/diag"
 	"github.com/odvcencio/gotreesitter/internal/incr"
 )
 
@@ -1179,9 +1180,9 @@ func TestIncrementalFreshVerifierAdmissionObservability(t *testing.T) {
 			case "logger":
 				p.SetLogger(func(ParserLogType, string) {})
 			case "trace":
-				p.SetGLRTrace(true)
+				p.glrTrace = true
 			case "ambiguity":
-				p.SetAmbiguityProfile(&AmbiguityProfile{})
+				p.ambiguityProfile = diag.NewAmbiguityProfile()
 			}
 			want := p.admissionCandidateFullParseEligible(nil, true)
 			verifier := p.newIncrementalFreshVerifier()

@@ -85,7 +85,7 @@ func TestCertifiedAutomaticForestRoutingRequiresExactArtifact(t *testing.T) {
 				// exercises the forest route (either taking the fast path or
 				// recording a forest decline on a declining witness like KDL).
 				forestParser := gts.NewParser(builtin)
-				forest, ok := forestParser.ParseForestExperimental([]byte(tt.src))
+				forest, ok := gts.ParseForestExperimentalForTest(forestParser, []byte(tt.src))
 				if ok && forest != nil {
 					defer forest.Release()
 					if !forest.ParseRuntime().ForestFastPath {
@@ -288,14 +288,14 @@ func TestForestExperimentalAppliesBashCompatibility(t *testing.T) {
 	// these two newline-separated assignments apart; the forest path's compatibility
 	// target is the present engine, so the comparison keeps the request off the core.
 	prodParser := gts.NewParser(lang)
-	prodParser.SetCompactCertificationTelemetry(true)
+	prodParser.SetAdmissionCandidateRoute(false)
 	prod, err := prodParser.Parse(src)
 	if err != nil {
 		t.Fatalf("production parse: %v", err)
 	}
 	defer prod.Release()
 
-	forest, ok := gts.NewParser(lang).ParseForestExperimental(src)
+	forest, ok := gts.ParseForestExperimentalForTest(gts.NewParser(lang), src)
 	if !ok || forest == nil || forest.RootNode() == nil {
 		t.Fatalf("forest experimental ok=%v tree nil=%v", ok, forest == nil)
 	}
@@ -338,7 +338,7 @@ func TestBeancountDefaultSkipsForestAndExplicitReportsDecline(t *testing.T) {
 	}
 
 	explicitParser := gts.NewParser(lang)
-	explicit, ok := explicitParser.ParseForestExperimental(src)
+	explicit, ok := gts.ParseForestExperimentalForTest(explicitParser, src)
 	if ok || explicit != nil {
 		if explicit != nil {
 			explicit.Release()
@@ -384,7 +384,7 @@ func TestExplicitOnlyLanguagesHaveStrictForestOutcomes(t *testing.T) {
 			}
 
 			explicitParser := gts.NewParser(lang)
-			explicit, ok := explicitParser.ParseForestExperimental(src)
+			explicit, ok := gts.ParseForestExperimentalForTest(explicitParser, src)
 			if ok != (explicit != nil) {
 				if explicit != nil {
 					explicit.Release()
@@ -493,7 +493,7 @@ func TestForestDispatchPromotesJavaScript(t *testing.T) {
 	}
 
 	// The explicit forest entry point keeps the forest election.
-	forest, ok := gts.NewParser(lang).ParseForestExperimental(src)
+	forest, ok := gts.ParseForestExperimentalForTest(gts.NewParser(lang), src)
 	if !ok || forest == nil {
 		t.Fatal("JavaScript explicit forest parse declined")
 	}

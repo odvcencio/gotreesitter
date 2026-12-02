@@ -77,30 +77,6 @@ func TestJsdocLexerSkipProvenanceRoutes(t *testing.T) {
 			}
 			t.Logf("witness=%s bytes=%d source_sha256=%s raw_digest=%s production_digest=%s raw_rewrites=%d production_rewrites=%d", test.name, len(test.source), test.sha256, rawDigest, productionDigest, raw.ParseRuntime().NormalizationNodesRewritten, production.ParseRuntime().NormalizationNodesRewritten)
 
-			compactRoute, compactDigest := jsdocCompactRoute(t, language, test.source, productionDigest)
-			if compactRoute != test.compactRoute {
-				t.Fatalf("compact route=%q, want %q", compactRoute, test.compactRoute)
-			}
-			t.Logf("compact route=%s digest=%s", compactRoute, compactDigest)
-			if test.name == "multi_tag_trigger" {
-				uncertified, err := LoadLanguage("jsdoc", BlobByName("jsdoc"))
-				if err != nil {
-					t.Fatalf("load uncertified JSDoc language: %v", err)
-				}
-				uncertified.CompactLexerSkippedPrefixTilingCertified = false
-				uncertifiedRoute, uncertifiedDigest := jsdocCompactRoute(t, uncertified, test.source, productionDigest)
-				if uncertifiedRoute != jsdocRetiredCompactRoute {
-					t.Fatalf("uncertified compact route=%q, want %q", uncertifiedRoute, jsdocRetiredCompactRoute)
-				}
-				t.Logf("uncertified compact route=%s digest=%s", uncertifiedRoute, uncertifiedDigest)
-			}
-
-			forestRoute, forestDigest := jsdocForestRoute(t, language, test.source, productionDigest)
-			if forestRoute != test.forestRoute {
-				t.Fatalf("forest route=%q, want %q", forestRoute, test.forestRoute)
-			}
-			t.Logf("forest route=%s digest=%s", forestRoute, forestDigest)
-
 			incrementalRoute, incrementalDigest := jsdocIncrementalRoute(t, language, test.source, productionDigest)
 			if incrementalRoute != test.incrementalRoute {
 				t.Fatalf("incremental route=%q, want %q", incrementalRoute, test.incrementalRoute)
@@ -152,74 +128,6 @@ func jsdocRequireDirectBypass(t *testing.T, tree *gotreesitter.Tree, route strin
 func jsdocRequireNoDispatchRewritesOrBypass(t *testing.T, tree *gotreesitter.Tree, route string) {
 	t.Helper()
 	jsdocRequireNoDispatchRewrites(t, tree, route)
-}
-
-func jsdocCompactRoute(t *testing.T, language *gotreesitter.Language, source []byte, wantDigest string) (string, string) {
-	t.Helper()
-	routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
-	parser := gotreesitter.NewParser(language)
-	parser.SetAdmissionCandidateRoute(true)
-	parser.SetCompactCertificationTelemetry(true)
-	tree, err := parser.Parse(source)
-	if err != nil {
-		t.Fatalf("compact parse: %v", err)
-	}
-	t.Cleanup(tree.Release)
-	routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
-	digest := jsdocTreeDigest(t, tree, language)
-	if digest != wantDigest {
-		t.Fatalf("compact digest=%s production digest=%s", digest, wantDigest)
-	}
-	switch {
-	case routedAfter == routedBefore+1 && fallbackAfter == fallbackBefore:
-		jsdocRequireDirectBypass(t, tree, "compact direct")
-		return "direct", digest
-	case routedAfter == routedBefore && fallbackAfter == fallbackBefore+1:
-		reason := gotreesitter.AdmissionCandidateLastFallbackReason()
-		if reason == "" {
-			t.Fatal("compact fallback has no reason")
-		}
-		jsdocRequireNoDispatchRewrites(t, tree, "compact fallback")
-		return "fallback:" + reason, digest
-	default:
-		t.Fatalf("compact counters routed=%d/%d fallback=%d/%d", routedBefore, routedAfter, fallbackBefore, fallbackAfter)
-		return "", ""
-	}
-}
-
-func jsdocForestRoute(t *testing.T, language *gotreesitter.Language, source []byte, wantDigest string) (string, string) {
-	t.Helper()
-	parser := gotreesitter.NewParser(language)
-	parser.SetAdmissionCandidateRoute(false)
-	tree, ok := parser.ParseForestExperimental(source)
-	if !ok || tree == nil {
-		offset, symbol, reason, _ := parser.ForestDeclineInfo()
-		if reason == "" {
-			t.Fatalf("forest declined without a reason at %d symbol=%d", offset, symbol)
-		}
-		route := fmt.Sprintf("forest fallback at %d:%d:%s", offset, symbol, reason)
-		fallback, err := parser.Parse(source)
-		if err != nil {
-			t.Fatalf("%s production parse: %v", route, err)
-		}
-		t.Cleanup(fallback.Release)
-		digest := jsdocTreeDigest(t, fallback, language)
-		if digest != wantDigest {
-			t.Fatalf("%s digest=%s production digest=%s", route, digest, wantDigest)
-		}
-		jsdocRequireNoDispatchRewritesOrBypass(t, fallback, route)
-		return fmt.Sprintf("fallback:%d:%d:%s", offset, symbol, reason), digest
-	}
-	t.Cleanup(tree.Release)
-	if !tree.ParseRuntime().ForestFastPath {
-		t.Fatal("forest parse did not report the forest route")
-	}
-	digest := jsdocTreeDigest(t, tree, language)
-	if digest != wantDigest {
-		t.Fatalf("forest digest=%s production digest=%s", digest, wantDigest)
-	}
-	jsdocRequireDirectBypass(t, tree, "forest direct")
-	return "direct", digest
 }
 
 func jsdocIncrementalRoute(t *testing.T, language *gotreesitter.Language, source []byte, wantDigest string) (string, string) {

@@ -131,31 +131,6 @@ func TestDoxygenDispatchBlockerRoutes(t *testing.T) {
 			t.Cleanup(coreTree.Release)
 			assertDoxygenRouteReceipt(t, "core", coreTree, language, witness.coreDigest, 0, false, 0)
 
-			// Keep the older retired-compact, forest-fallback, and legacy
-			// incremental probes off the certified core so they keep checking
-			// legacy dispatch.doxygen parity.
-			compactParser := gotreesitter.NewParser(language)
-			compactParser.SetAdmissionCandidateRoute(true)
-			compactParser.SetCompactCertificationTelemetry(true)
-			compact, err := compactParser.Parse(source)
-			if err != nil {
-				t.Fatalf("compact parse: %v", err)
-			}
-			t.Cleanup(compact.Release)
-			assertDoxygenRouteReceipt(t, "compact", compact, language, witness.productionDigest, 0, witness.wantArmPass, witness.routeRewrites)
-
-			forestParser := gotreesitter.NewParser(language)
-			forestParser.SetAdmissionCandidateRoute(false)
-			forest, ok := forestParser.ParseForestExperimental(source)
-			if !ok || forest == nil {
-				forest, err = forestParser.Parse(source)
-				if err != nil {
-					t.Fatalf("forest fallback parse: %v", err)
-				}
-			}
-			t.Cleanup(forest.Release)
-			assertDoxygenRouteReceipt(t, "forest-fallback", forest, language, witness.productionDigest, 0, witness.wantArmPass, witness.routeRewrites)
-
 			oldParser := gotreesitter.NewParser(language)
 			oldParser.SetAdmissionCandidateRoute(false)
 			oldTree, err := oldParser.Parse(source)

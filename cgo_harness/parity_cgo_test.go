@@ -25,6 +25,7 @@ import (
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/odvcencio/gotreesitter/internal/diag"
 )
 
 type parityMeta struct {
@@ -1293,8 +1294,8 @@ func TestParityJavaScriptIncrementalRepetitionFoldControl(t *testing.T) {
 	}
 	defer releaseGoTree(oldTree)
 	oldTree.Edit(edit)
-	ambiguity := gotreesitter.NewAmbiguityProfile()
-	goParser.SetAmbiguityProfile(ambiguity)
+	ambiguity := diag.NewAmbiguityProfile()
+	diag.SetParserAmbiguityProfile(goParser, ambiguity)
 	goTree, incrementalProfile, err := goParser.ParseIncrementalProfiled(edited, oldTree)
 	if err != nil {
 		t.Fatal(err)
@@ -1358,17 +1359,17 @@ func TestParityJavaScriptIncrementalRepetitionFoldControl(t *testing.T) {
 	}
 }
 
-func ambiguityProfileHasUnprofiledRepetitionReduceChoice(profile *gotreesitter.AmbiguityProfile, lang *gotreesitter.Language) bool {
+func ambiguityProfileHasUnprofiledRepetitionReduceChoice(profile *diag.AmbiguityProfile, lang *gotreesitter.Language) bool {
 	if profile == nil || lang == nil {
 		return false
 	}
 	for _, stat := range profile.SnapshotTop(-1) {
-		if stat.ConflictChoiceNanos == 0 || len(stat.Actions) != 2 {
+		if (stat.ConflictChoiceNanos == 0 && stat.Hits == 0) || len(stat.Actions) != 2 {
 			continue
 		}
 		var repetitionShifts, reductions int
 		for _, action := range stat.Actions {
-			switch action.Type {
+			switch gotreesitter.ParseActionType(action.Type) {
 			case gotreesitter.ParseActionShift:
 				if action.Repetition {
 					repetitionShifts++
@@ -1382,8 +1383,8 @@ func ambiguityProfileHasUnprofiledRepetitionReduceChoice(profile *gotreesitter.A
 		}
 		profiled := false
 		for _, policy := range lang.ConflictPolicies {
-			stateMatch := policy.State == stat.State || policy.State == gotreesitter.ConflictPolicyAnyState
-			lookaheadMatch := policy.Lookahead == stat.Lookahead || policy.Lookahead == gotreesitter.ConflictPolicyAnyLookahead
+			stateMatch := policy.State == gotreesitter.StateID(stat.State) || policy.State == gotreesitter.ConflictPolicyAnyState
+			lookaheadMatch := policy.Lookahead == gotreesitter.Symbol(stat.Lookahead) || policy.Lookahead == gotreesitter.ConflictPolicyAnyLookahead
 			if stateMatch && lookaheadMatch {
 				profiled = true
 				break

@@ -324,17 +324,10 @@ func (p *Parser) attemptAdmissionCandidateFullParse(source []byte, oldTree *Tree
 	if !p.admissionCandidateFullParseEligible(oldTree, usingProductionDFA) {
 		return nil, false
 	}
-	tree, ok, reason := p.tryCompactFullParseRoute(source)
 	countAdmission := p.forestDeclineMemo == nil || !p.forestDeclineMemo.admissionCountersSuppressed
-	if ok && tree != nil {
-		if countAdmission {
-			admissionCandidateRouted.Add(1)
-		}
-		return tree, true
-	}
 	if countAdmission {
 		admissionCandidateFallback.Add(1)
-		admissionCandidateLastFallbackReason.Store(reason)
+		admissionCandidateLastFallbackReason.Store("compact candidate route retired (compiled out)")
 	}
 	return nil, false
 }

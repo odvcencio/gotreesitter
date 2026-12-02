@@ -291,9 +291,9 @@ func TestIssue1866GrammargenTrailingUnicodeWhitespaceExtras(t *testing.T) {
 		} {
 			p := gts.NewParser(jsLang)
 			p.SetAdmissionCandidateRoute(false)
-			tree, ok := p.ParseForestExperimental([]byte(tc.src))
-			if !ok || tree == nil {
-				t.Fatalf("forest declined %q on legacy route", tc.src)
+			tree, err := p.Parse([]byte(tc.src))
+			if err != nil || tree == nil {
+				t.Fatalf("legacy parse failed %q: %v", tc.src, err)
 			}
 			defer tree.Release()
 			root := tree.RootNode()

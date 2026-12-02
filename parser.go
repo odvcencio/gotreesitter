@@ -3,11 +3,13 @@ package gotreesitter
 import (
 	"bytes"
 	"fmt"
-	"github.com/odvcencio/gotreesitter/internal/ccore/certified"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/odvcencio/gotreesitter/internal/ccore"
+	"github.com/odvcencio/gotreesitter/internal/ccore/certified"
+	"github.com/odvcencio/gotreesitter/internal/diag"
 	"github.com/odvcencio/gotreesitter/internal/incr"
 	sharedrecover "github.com/odvcencio/gotreesitter/internal/recover"
 	"github.com/odvcencio/gotreesitter/internal/recoveryturn"
@@ -354,7 +356,7 @@ type Parser struct {
 	included                           []Range
 	logger                             ParserLogger
 	glrTrace                           bool // verbose GLR stack tracing
-	ambiguityProfile                   *AmbiguityProfile
+	ambiguityProfile                   *diag.AmbiguityProfile
 	maxConflictWidth                   int // widest N-way conflict in the parse table
 	timeoutMicros                      uint64
 	cancellationFlag                   *uint32
@@ -463,9 +465,6 @@ type Parser struct {
 	// slice the GSS-forest path reuses when a scoped conflict rule collapses a
 	// multi-action set to one C-preferred action, avoiding a per-node allocation.
 	forestConflictChoice [1]ParseAction
-	// compactCertificationTelemetry enables peak path observation for one parser.
-	// Ordinary parses leave it false.
-	compactCertificationTelemetry bool
 	// pendingForkStacks buffers extra stacks produced by gated multi-link GSS
 	// reductions. The dispatch loop drains them into stacks for same-token
 	// re-dispatch.
@@ -3249,7 +3248,7 @@ func (p *Parser) parseIncrementalInternalWithMergePerKeyOverride(source []byte, 
 	if canReuseUnchangedTree(source, oldTree, p.language, p.included) && (p.ccoreNeverServes() || !certified.EverActive() || p.ccoreUnchangedTreeAllowed(oldTree, underlyingDFATokenSource(ts) != nil)) {
 		return oldTree.retainUnchangedIncrementalResult(), nil
 	}
-	if incr.RequiresFreshWorkLimits(p.parseWorkLimits.NodeLimit, p.parseWorkLimits.IterationLimit, p.parseWorkLimits.StackDepthLimit) {
+	if incr.RequiresFreshWorkLimits(p.parseWorkLimits.NodeLimit, p.parseWorkLimits.IterationLimit, 0) {
 		if timing != nil {
 			timing.reuseUnsupported = true
 			timing.reuseUnsupportedReason = "configured_work_limits"
@@ -5050,7 +5049,6 @@ func compactPackedGSSVersionOrderActiveForParse(language *Language, reuse *reuse
 // Stacks that error out are dropped. Only duplicate stack versions are
 // merged; distinct alternatives are preserved.
 func (p *Parser) parseInternal(source []byte, ts TokenSource, reuse *reuseCursor, oldTree *Tree, arenaClass arenaClass, timing *incrementalParseTiming, maxStacksOverride int, maxNodesOverride int, maxMergePerKeyOverride int, deterministicExternalConflicts bool) *Tree {
-	p.recordLegacyParserEntry()
 	outerRetainMissing := p.retainExternalFallbackMissingFlags
 	p.retainExternalFallbackMissingFlags = false
 	defer func() { p.retainExternalFallbackMissingFlags = outerRetainMissing }()
@@ -5275,7 +5273,7 @@ func (p *Parser) parseInternal(source []byte, ts TokenSource, reuse *reuseCursor
 		if nanos <= 0 || p == nil || p.ambiguityProfile == nil {
 			return
 		}
-		p.ambiguityProfile.recordActionTiming(state, lookahead, actions, kind, nanos)
+		p.recordAmbiguityActionTiming(state, lookahead, actions, kind, nanos)
 	}
 	var parserLoopNanos int64
 	var tokenNextNanos int64
@@ -6685,7 +6683,7 @@ func (p *Parser) parseInternal(source []byte, ts TokenSource, reuse *reuseCursor
 			}
 			p.traceStackActions(si, currentState, tok.Symbol, actions)
 			if p.ambiguityProfile != nil {
-				p.ambiguityProfile.record(currentState, tok.Symbol, actions, dispatchVersionCount)
+				p.recordAmbiguity(currentState, tok.Symbol, actions, dispatchVersionCount)
 			}
 			// Keep certified table policies consistent between fresh reductions
 			// and reuse dispatch. Bypassing a repeat policy here records a
@@ -8297,9 +8295,6 @@ func (p *Parser) configureParseCaps(source []byte, reuse *reuseCursor, arenaClas
 		maxIter = p.parseWorkLimits.IterationLimit
 	}
 	maxDepth := parseStackDepth(len(source))
-	if p.parseWorkLimits.StackDepthLimit > 0 {
-		maxDepth = p.parseWorkLimits.StackDepthLimit
-	}
 	return parseCaps{
 		maxStacks:           maxStacks,
 		retryPass:           retryPass,
@@ -8414,7 +8409,7 @@ func (p *Parser) prepareParseStacksForIteration(stacks []glrStack, scratch *pars
 	scratch.merge.deferExactDedupe = languageDefersExactDedupe(p.language, p.noTreeBenchmarkOnly)
 	scratch.merge.frontierMergeHash = p.usesGenericFrontierMergeHash()
 	if p.ambiguityProfile != nil {
-		p.ambiguityProfile.recordMergeBefore(stacks)
+		p.recordAmbiguityMergeBefore(stacks)
 	}
 	if p.glrTrace {
 		p.traceCRecoverPrepareStacks("pre-merge", stacks)
@@ -8439,7 +8434,7 @@ func (p *Parser) prepareParseStacksForIteration(stacks []glrStack, scratch *pars
 		p.traceCRecoverPrepareStacks("post-merge", result.stacks)
 	}
 	if p.ambiguityProfile != nil {
-		p.ambiguityProfile.recordMergeAfter(result.stacks)
+		p.recordAmbiguityMergeAfter(result.stacks)
 	}
 	if len(result.stacks) == 0 {
 		result.stop(ParseStopNoStacksAlive, true)
@@ -10290,4 +10285,110 @@ func (p *Parser) smallIdentifierReuseAdmission(source []byte, old *Tree, ts Toke
 	}
 	// Keyword reclassification is outside this bounded identifier filter.
 	return !p.language.keywordLexCouldMatch(old.source, int(begin), int(oldEnd)) && !p.language.keywordLexCouldMatch(source, int(begin), int(newEnd))
+}
+
+type ambiguityActionTimingKind = diag.ActionTimingKind
+
+const (
+	ambiguityActionExtraShift     = diag.ActionExtraShift
+	ambiguityActionNoAction       = diag.ActionNoAction
+	ambiguityActionConflictChoice = diag.ActionConflictChoice
+	ambiguityActionConflictFork   = diag.ActionConflictFork
+	ambiguityActionSingleShift    = diag.ActionSingleShift
+	ambiguityActionSingleReduce   = diag.ActionSingleReduce
+	ambiguityActionSingleAccept   = diag.ActionSingleAccept
+	ambiguityActionSingleRecover  = diag.ActionSingleRecover
+	ambiguityActionSingleOther    = diag.ActionSingleOther
+)
+
+type reduceChainStopReason = diag.ReduceChainStopReason
+
+const (
+	reduceChainStopNoAction = diag.ReduceChainStopNoAction
+	reduceChainStopMulti    = diag.ReduceChainStopMulti
+	reduceChainStopShift    = diag.ReduceChainStopShift
+	reduceChainStopAccept   = diag.ReduceChainStopAccept
+	reduceChainStopDead     = diag.ReduceChainStopDead
+	reduceChainStopCycle    = diag.ReduceChainStopCycle
+	reduceChainStopLimit    = diag.ReduceChainStopLimit
+)
+
+func diagActionFromParseAction(a ParseAction) ccore.Action {
+	return ccore.Action{
+		Type:              uint8(a.Type),
+		State:             uint32(a.State),
+		Symbol:            ccore.Symbol(a.Symbol),
+		ChildCount:        a.ChildCount,
+		DynamicPrecedence: a.DynamicPrecedence,
+		ProductionID:      a.ProductionID,
+		Extra:             a.Extra,
+		Repetition:        a.Repetition,
+	}
+}
+
+func diagActionsFromParseActions(actions []ParseAction) []ccore.Action {
+	if len(actions) == 0 {
+		return nil
+	}
+	out := make([]ccore.Action, len(actions))
+	for i, a := range actions {
+		out[i] = diagActionFromParseAction(a)
+	}
+	return out
+}
+
+func (p *Parser) recordAmbiguity(state StateID, lookahead Symbol, actions []ParseAction, stackCount int) {
+	if p == nil || p.ambiguityProfile == nil {
+		return
+	}
+	p.ambiguityProfile.Record(uint32(state), uint16(lookahead), diagActionsFromParseActions(actions), stackCount)
+}
+
+func (p *Parser) recordAmbiguityActionTiming(state StateID, lookahead Symbol, actions []ParseAction, kind ambiguityActionTimingKind, nanos int64) {
+	if p == nil || p.ambiguityProfile == nil || nanos <= 0 {
+		return
+	}
+	p.ambiguityProfile.RecordActionTiming(uint32(state), uint16(lookahead), diagActionsFromParseActions(actions), kind, nanos)
+}
+
+func (p *Parser) recordAmbiguityReduceChainStep(state StateID, lookahead Symbol, act ParseAction, chainLen int, nanos int64) {
+	if p == nil || p.ambiguityProfile == nil {
+		return
+	}
+	p.ambiguityProfile.RecordReduceChainStep(uint32(state), uint16(lookahead), diagActionFromParseAction(act), chainLen, nanos)
+}
+
+func (p *Parser) recordAmbiguityReduceChainRun(state StateID, lookahead Symbol, terminalState StateID, terminalClass classifiedParseActionClass, steps, maxLen, classHits int, nanos int64, stop reduceChainStopReason) {
+	if p == nil || p.ambiguityProfile == nil {
+		return
+	}
+	p.ambiguityProfile.RecordReduceChainRun(uint32(state), uint16(lookahead), uint32(terminalState), uint8(terminalClass), steps, maxLen, classHits, nanos, stop)
+}
+
+func (p *Parser) recordAmbiguityMergeBefore(stacks []glrStack) {
+	if p == nil || p.ambiguityProfile == nil || len(stacks) <= 1 {
+		return
+	}
+	counts := map[uint32]int{}
+	for i := range stacks {
+		if stacks[i].dead || len(stacks[i].entries) == 0 {
+			continue
+		}
+		counts[uint32(stacks[i].top().state)]++
+	}
+	p.ambiguityProfile.RecordMergeStateCountsBefore(counts)
+}
+
+func (p *Parser) recordAmbiguityMergeAfter(stacks []glrStack) {
+	if p == nil || p.ambiguityProfile == nil || len(stacks) == 0 {
+		return
+	}
+	counts := map[uint32]int{}
+	for i := range stacks {
+		if stacks[i].dead || len(stacks[i].entries) == 0 {
+			continue
+		}
+		counts[uint32(stacks[i].top().state)]++
+	}
+	p.ambiguityProfile.RecordMergeStateCountsAfter(counts)
 }

@@ -130,9 +130,8 @@ func TestDartTopLevelSiblingsPoorYieldRetriesFresh(t *testing.T) {
 			sp := gts.Point{Row: row, Column: col}
 			lang := grammars.DartLanguage()
 			for _, route := range []struct {
-				name      string
-				candidate bool
-			}{{name: "production"}, {name: "compact", candidate: true}} {
+				name string
+			}{{name: "production"}} {
 				t.Run(route.name, func(t *testing.T) {
 					for _, kind := range []string{"insert", "delete"} {
 						t.Run(kind, func(t *testing.T) {
@@ -149,10 +148,9 @@ func TestDartTopLevelSiblingsPoorYieldRetriesFresh(t *testing.T) {
 								edit.OldEndPoint, edit.NewEndPoint = end, sp
 							}
 							parser := gts.NewParser(lang)
-							parser.SetAdmissionCandidateRoute(route.candidate)
 							// The certified core serves Dart by default; this test measures the
 							// present engine's reuse budget, so the request stays off the core.
-							parser.SetCompactCertificationTelemetry(true)
+							parser.SetAdmissionCandidateRoute(false)
 							old, err := parser.Parse(source)
 							if err != nil {
 								t.Fatal(err)

@@ -52,42 +52,12 @@ func TestTypeProjectionRoutes(t *testing.T) {
 			t.Cleanup(production.Release)
 			test.assert(t, production.RootNode(), test.language, source)
 
-			routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
-			compactParser := gotreesitter.NewParser(test.language)
-			compactParser.SetAdmissionCandidateRoute(true)
-			compactParser.SetCompactCertificationTelemetry(true)
-			compact, err := compactParser.Parse(source)
+			coreTree, err := gotreesitter.NewParser(test.language).Parse(source)
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(compact.Release)
-			test.assert(t, compact.RootNode(), test.language, source)
-			routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
-			direct := routedAfter == routedBefore+1 && fallbackAfter == fallbackBefore
-			fallback := routedAfter == routedBefore && fallbackAfter == fallbackBefore+1
-			if !direct && !fallback {
-				t.Fatalf(
-					"candidate route counters routed=%d/%d fallback=%d/%d",
-					routedBefore,
-					routedAfter,
-					fallbackBefore,
-					fallbackAfter,
-				)
-			}
-
-			gotreesitter.SetGLRForestEnabled(true)
-			forestParser := gotreesitter.NewParser(test.language)
-			forest, ok := forestParser.ParseForestExperimental(source)
-			gotreesitter.SetGLRForestEnabled(false)
-			if !ok || forest == nil {
-				offset, symbol, reason, _ := forestParser.ForestDeclineInfo()
-				t.Fatalf("forest declined at %d symbol=%d reason=%s", offset, symbol, reason)
-			}
-			t.Cleanup(forest.Release)
-			test.assert(t, forest.RootNode(), test.language, source)
-			if !forest.ParseRuntime().ForestFastPath {
-				t.Fatal("forest parse did not report the forest route")
-			}
+			t.Cleanup(coreTree.Release)
+			test.assert(t, coreTree.RootNode(), test.language, source)
 
 			incrementalParser := gotreesitter.NewParser(test.language)
 			incrementalParser.SetAdmissionCandidateRoute(false)
@@ -122,14 +92,8 @@ func TestTypeProjectionRoutes(t *testing.T) {
 			}
 
 			want := typeProjectionTreeDigest(t, production, test.language)
-			for route, tree := range map[string]*gotreesitter.Tree{
-				"compact":     compact,
-				"forest":      forest,
-				"incremental": incremental,
-			} {
-				if got := typeProjectionTreeDigest(t, tree, test.language); got != want {
-					t.Fatalf("%s digest = %s, want %s", route, got, want)
-				}
+			if got := typeProjectionTreeDigest(t, incremental, test.language); got != want {
+				t.Fatalf("incremental digest = %s, want %s", got, want)
 			}
 		})
 	}

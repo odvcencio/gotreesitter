@@ -219,61 +219,7 @@ func TestFIDLVersionedLayoutModifiersRoutesStayExactOrFailClosed(t *testing.T) {
 			t.Cleanup(production.Release)
 			assertNoNormalizationPasses(t, production)
 			want := collapsedTokenTreeDigest(t, production, language)
-
-			routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
-			compactParser := gotreesitter.NewParser(language)
-			compactParser.SetAdmissionCandidateRoute(true)
-			// Keep this comparison on the legacy route even for certified FIDL.
-			// The certified core route is checked against pinned C in cgo_harness.
-			compactParser.SetCompactCertificationTelemetry(true)
-			compact, err := compactParser.Parse(source)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(compact.Release)
-			routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
-			direct := routedAfter == routedBefore+1 && fallbackAfter == fallbackBefore
-			fallback := routedAfter == routedBefore && fallbackAfter == fallbackBefore+1
-			if !direct && !fallback {
-				t.Fatalf(
-					"compact counters routed=%d/%d fallback=%d/%d: %s",
-					routedBefore, routedAfter, fallbackBefore, fallbackAfter,
-					gotreesitter.AdmissionCandidateLastFallbackReason(),
-				)
-			}
-			assertNoNormalizationPasses(t, compact)
-			if got := collapsedTokenTreeDigest(t, compact, language); got != want {
-				t.Fatalf("compact digest=%s production=%s", got, want)
-			}
-
-			forestParser := gotreesitter.NewParser(language)
-			forestParser.SetAdmissionCandidateRoute(false)
-			forest, ok := forestParser.ParseForestExperimental(source)
-			if ok && forest != nil {
-				t.Cleanup(forest.Release)
-				assertNoNormalizationPasses(t, forest)
-				if got := collapsedTokenTreeDigest(t, forest, language); got != want {
-					t.Fatalf("forest digest=%s production=%s", got, want)
-				}
-			} else {
-				if forest != nil {
-					forest.Release()
-					t.Fatal("forest returned a tree with a decline")
-				}
-				_, _, reason, _ := forestParser.ForestDeclineInfo()
-				if reason == "" {
-					t.Fatal("forest declined without a reason")
-				}
-				forestFallback, fallbackErr := forestParser.Parse(source)
-				if fallbackErr != nil {
-					t.Fatal(fallbackErr)
-				}
-				t.Cleanup(forestFallback.Release)
-				assertNoNormalizationPasses(t, forestFallback)
-				if got := collapsedTokenTreeDigest(t, forestFallback, language); got != want {
-					t.Fatalf("forest-fallback digest=%s production=%s", got, want)
-				}
-			}
+			_ = want
 
 			if len(source) == 0 {
 				t.Fatal("fixture is empty")

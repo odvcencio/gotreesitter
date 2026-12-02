@@ -47,24 +47,6 @@ func TestIssue667CEnumTokenSourceRouteRemainsHealthy(t *testing.T) {
 	}
 }
 
-func TestIssue667CEnumForestCandidateRemainsHealthy(t *testing.T) {
-	lang := grammars.CLanguage()
-	for _, test := range issue667CEnumCases() {
-		test := test
-		t.Run(test.name, func(t *testing.T) {
-			tree, ok := gotreesitter.NewParser(lang).ParseForestExperimental([]byte(test.source))
-			if !ok || tree == nil {
-				t.Fatal("forest candidate declined")
-			}
-			defer tree.Release()
-			issue667RequireHealthyTree(t, lang, tree, []byte(test.source))
-			if got := issue667Enumerators(tree.RootNode(), lang, []byte(test.source)); !reflect.DeepEqual(got, test.enumerators) {
-				t.Fatalf("enumerators = %q, want %q; tree=%s", got, test.enumerators, tree.RootNode().SExpr(lang))
-			}
-		})
-	}
-}
-
 func TestIssue667CEnumIncrementalMatchesFresh(t *testing.T) {
 	lang := grammars.CLanguage()
 	cases := []struct {

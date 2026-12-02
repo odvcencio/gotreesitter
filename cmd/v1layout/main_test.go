@@ -159,8 +159,8 @@ func TestAdapterFilesBudgetAndTags(t *testing.T) {
 			}
 		}
 	}
-	if rootBudget != 447+exist {
-		t.Errorf("budget %d, want 447 plus %d existing adapter files = %d", rootBudget, exist, 447+exist)
+	if rootBudget != 445+exist {
+		t.Errorf("budget %d, want 445 plus %d existing adapter files = %d", rootBudget, exist, 445+exist)
 	}
 }
 

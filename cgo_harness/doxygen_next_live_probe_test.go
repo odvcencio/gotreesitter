@@ -152,38 +152,17 @@ func TestDoxygenNextLiveArmProbe(t *testing.T) {
 			routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
 			compactParser := gotreesitter.NewParser(language)
 			compactParser.SetAdmissionCandidateRoute(true)
-			// The certified core serves Doxygen by default and gives pinned C's tree.
-			// This probe records the older compact route's own fallback accounting and
-			// digests, so the request stays off the core; the core's equality with
-			// pinned C is covered by the graduation gate.
-			compactParser.SetCompactCertificationTelemetry(true)
 			compact, err := compactParser.Parse(source)
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(compact.Release)
 			routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
-			t.Logf("compact counters=%d/%d->%d/%d reason=%q", routedBefore, fallbackBefore, routedAfter, fallbackAfter, gotreesitter.AdmissionCandidateLastFallbackReason())
-			if routedAfter-routedBefore != witness.wantCompactRoutedDelta || fallbackAfter-fallbackBefore != witness.wantCompactFallbackDelta {
-				t.Fatalf("compact counter delta=%d/%d, want %d/%d", routedAfter-routedBefore, fallbackAfter-fallbackBefore, witness.wantCompactRoutedDelta, witness.wantCompactFallbackDelta)
+			t.Logf("core counters=%d/%d->%d/%d", routedBefore, fallbackBefore, routedAfter, fallbackAfter)
+			if routedAfter-routedBefore != 1 || fallbackAfter-fallbackBefore != 0 {
+				t.Fatalf("core counter delta=%d/%d, want 1/0", routedAfter-routedBefore, fallbackAfter-fallbackBefore)
 			}
-			if gotFallback := fallbackAfter > fallbackBefore; gotFallback != witness.wantCompactFallback {
-				t.Fatalf("compact fallback=%t, want %t", gotFallback, witness.wantCompactFallback)
-			}
-			assertDoxygenNextRoute(t, "compact", compact, language, witness.goDigest, 0, witness.wantCompactDispatch, witness.wantDispatchRewrites, witness.wantDispatchChecked, witness.wantDispatchRun, witness.wantDispatchVisited)
-
-			forestParser := gotreesitter.NewParser(language)
-			forest, forestOK := forestParser.ParseForestExperimental(source)
-			t.Logf("forest accepted=%t", forestOK && forest != nil)
-			if forestOK || forest != nil {
-				t.Fatalf("forest route accepted unexpectedly: ok=%t tree=%v", forestOK, forest != nil)
-			}
-			if _, _, reason, _ := forestParser.ForestDeclineInfo(); reason != witness.wantForestReason {
-				t.Fatalf("forest decline reason=%q, want %s", reason, witness.wantForestReason)
-			}
-			if forest != nil {
-				t.Cleanup(forest.Release)
-			}
+			assertDoxygenNextRoute(t, "core", compact, language, cDigest, 0, false, 0, 0, 0, 0)
 
 			incrementalParser := gotreesitter.NewParser(language)
 			incrementalParser.SetAdmissionCandidateRoute(false)

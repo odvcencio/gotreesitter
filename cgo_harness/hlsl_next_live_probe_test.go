@@ -162,17 +162,6 @@ func TestHLSLNextLiveArmLockedCRoutes(t *testing.T) {
 			}
 			assertHLSLNextRoute(t, "compact", compact, goLanguage, cTree, cDigest, witness.wantError, cDigest, nil, witness.wantRewrite, true)
 
-			forestParser := gotreesitter.NewParser(goLanguage)
-			forest, forestOK := forestParser.ParseForestExperimental(witness.source)
-			forestRoute := "declined"
-			if forestOK && forest != nil {
-				forestRoute = "accepted"
-				t.Cleanup(forest.Release)
-				assertHLSLNextRoute(t, "forest", forest, goLanguage, cTree, cDigest, witness.wantError, witness.wantNormalizedDigest, witness.wantNormalizedDiff, witness.wantRewrite, true)
-			} else if witness.wantForest {
-				t.Fatal("forest route declined for a required witness")
-			}
-
 			base := bytes.TrimSuffix(witness.source, []byte{'\n'})
 			incrementalParser := gotreesitter.NewParser(goLanguage)
 			oldTree, err := incrementalParser.Parse(base)
@@ -195,7 +184,7 @@ func TestHLSLNextLiveArmLockedCRoutes(t *testing.T) {
 			t.Cleanup(incremental.Release)
 			assertHLSLNextRoute(t, "incremental", incremental, goLanguage, cTree, cDigest, witness.wantError, cDigest, nil, witness.wantRewrite, true)
 
-			t.Logf("witness=%s bytes=%d source_sha256=%x c_digest=%s compact=%s counters=%d/%d->%d/%d forest=%s incremental_reuse=%t incremental_fallback=%t reason=%q raw_rewrite=%t production_rewrite=%t compact_rewrite=%t forest_rewrite=%t incremental_rewrite=%t", witness.name, len(witness.source), sha256.Sum256(witness.source), cDigest, compactRoute, routedBefore, fallbackBefore, routedAfter, fallbackAfter, forestRoute, profile.OldTreeReuseRoute, profile.ReuseUnsupported, profile.ReuseUnsupportedReason, witness.wantRewrite && hasHLSLCastRewrite(raw.RootNode(), goLanguage), witness.wantRewrite && hasHLSLCastRewrite(production.RootNode(), goLanguage), witness.wantRewrite && hasHLSLCastRewrite(compact.RootNode(), goLanguage), witness.wantRewrite && forest != nil && hasHLSLCastRewrite(forest.RootNode(), goLanguage), witness.wantRewrite && hasHLSLCastRewrite(incremental.RootNode(), goLanguage))
+			t.Logf("witness=%s bytes=%d source_sha256=%x c_digest=%s compact=%s counters=%d/%d->%d/%d incremental_reuse=%t incremental_fallback=%t reason=%q raw_rewrite=%t production_rewrite=%t compact_rewrite=%t incremental_rewrite=%t", witness.name, len(witness.source), sha256.Sum256(witness.source), cDigest, compactRoute, routedBefore, fallbackBefore, routedAfter, fallbackAfter, profile.OldTreeReuseRoute, profile.ReuseUnsupported, profile.ReuseUnsupportedReason, witness.wantRewrite && hasHLSLCastRewrite(raw.RootNode(), goLanguage), witness.wantRewrite && hasHLSLCastRewrite(production.RootNode(), goLanguage), witness.wantRewrite && hasHLSLCastRewrite(compact.RootNode(), goLanguage), witness.wantRewrite && hasHLSLCastRewrite(incremental.RootNode(), goLanguage))
 		})
 	}
 }

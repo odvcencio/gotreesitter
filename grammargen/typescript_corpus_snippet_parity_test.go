@@ -468,8 +468,6 @@ func logCorpusSnippetDiag(t *testing.T, label string, lang *gotreesitter.Languag
 	t.Helper()
 
 	parser := gotreesitter.NewParser(lang)
-	//lint:ignore SA1019 diagnostic hook for legacy GLR traces on generated vs reference tables
-	parser.SetGLRTrace(true)
 	parser.SetLogger(func(kind gotreesitter.ParserLogType, msg string) {
 		switch kind {
 		case gotreesitter.ParserLogLex:

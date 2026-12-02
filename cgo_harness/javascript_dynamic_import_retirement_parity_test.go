@@ -93,18 +93,6 @@ func TestJavaScriptDynamicImportRetirementLockedCRoutes(t *testing.T) {
 			}
 			assertJavaScriptDynamicImportLockedCExact(t, "JavaScript dynamic import compact", compact, language, cTree, test.deepDigest)
 
-			forestParser := gotreesitter.NewParser(language)
-			forest, ok := forestParser.ParseForestExperimental(test.source)
-			if !ok || forest == nil {
-				offset, symbol, reason, _ := forestParser.ForestDeclineInfo()
-				t.Fatalf("forest declined at %d symbol=%d reason=%s", offset, symbol, reason)
-			}
-			t.Cleanup(forest.Release)
-			if !forest.ParseRuntime().ForestFastPath {
-				t.Fatal("strict forest parse did not report the forest route")
-			}
-			assertJavaScriptDynamicImportLockedCExact(t, "JavaScript dynamic import forest", forest, language, cTree, test.deepDigest)
-
 			incrementalParser := gotreesitter.NewParser(language)
 			incrementalParser.SetAdmissionCandidateRoute(false)
 			oldTree, err := incrementalParser.Parse(test.baseSource)

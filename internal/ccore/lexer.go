@@ -81,9 +81,6 @@ func keywordAcceptsEndOnly(states []LexDFAState) bool {
 // retry, error skip, keyword promotion and leaf construction.
 func (p *Parser) lex(version int, parseState uint16) (Handle, bool) {
 	p.lexCalls++
-	if p.forestElection != nil {
-		return p.forestLex(version, parseState)
-	}
 	if p.streamProv != nil {
 		return p.streamLex(version, parseState)
 	}

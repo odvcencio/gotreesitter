@@ -119,65 +119,26 @@ func retiredDispatchRouteReceiptsWithCompactPolicyAndRoutes(
 		t.Fatal("production parse reported the forest route")
 	}
 
-	routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
-	compactParser := gotreesitter.NewParser(lang)
-	compactParser.SetAdmissionCandidateRoute(true)
-	if expectedCoreDigest == "" {
-		// Keep the certified core out of this legacy route-receipt check; certified
-		// grammars match pinned C through the core instead of legacy error recovery.
-		compactParser.SetCompactCertificationTelemetry(true)
-	}
-	compact, err := compactParser.Parse(source)
-	if err != nil {
-		t.Fatalf("compact parse failed: %v", err)
-	}
-	t.Cleanup(compact.Release)
-	routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
-	direct := routedAfter == routedBefore+1 && fallbackAfter == fallbackBefore
-	fallback := routedAfter == routedBefore && fallbackAfter == fallbackBefore+1
-	// The compact scheduler is retired; uncertified grammars fall back loudly
-	// while certified grammars route through the core.
-	_ = requireDirectCompact
-	if !direct && !fallback {
-		t.Fatalf(
-			"compact route counters routed=%d/%d fallback=%d/%d: %s",
-			routedBefore,
-			routedAfter,
-			fallbackBefore,
-			fallbackAfter,
-			gotreesitter.AdmissionCandidateLastFallbackReason(),
-		)
-	}
-	if direct {
-		t.Logf("compact route=direct")
-	} else {
-		if expectedCoreDigest != "" {
+	var compact *gotreesitter.Tree
+	if expectedCoreDigest != "" {
+		routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
+		compactParser := gotreesitter.NewParser(lang)
+		compactParser.SetAdmissionCandidateRoute(true)
+		var compactErr error
+		compact, compactErr = compactParser.Parse(source)
+		if compactErr != nil {
+			t.Fatalf("compact parse failed: %v", compactErr)
+		}
+		t.Cleanup(compact.Release)
+		routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
+		direct := routedAfter == routedBefore+1 && fallbackAfter == fallbackBefore
+		_ = requireDirectCompact
+		if !direct {
 			t.Fatalf("compact route fell back (%q), want direct core route for expected core digest %s", gotreesitter.AdmissionCandidateLastFallbackReason(), expectedCoreDigest)
 		}
-		t.Logf("compact route=fallback reason=%q", gotreesitter.AdmissionCandidateLastFallbackReason())
+		t.Logf("compact route=direct")
 	}
-
-	forestParser := gotreesitter.NewParser(lang)
-	forest, ok := forestParser.ParseForestExperimental(source)
-	forestName := "forest"
-	if !ok || forest == nil {
-		offset, symbol, reason, _ := forestParser.ForestDeclineInfo()
-		if !allowForestFallback {
-			t.Fatalf("forest route declined at %d symbol=%d reason=%s", offset, symbol, reason)
-		}
-		t.Logf("forest route=fallback offset=%d symbol=%d reason=%q", offset, symbol, reason)
-		forestParser.SetAdmissionCandidateRoute(false)
-		var fallbackErr error
-		forest, fallbackErr = forestParser.Parse(source)
-		if fallbackErr != nil {
-			t.Fatalf("forest fallback parse failed: %v", fallbackErr)
-		}
-		forestName = "forest-fallback"
-	}
-	t.Cleanup(forest.Release)
-	if forestName == "forest" && !forest.ParseRuntime().ForestFastPath {
-		t.Fatal("forest parse did not report the forest route")
-	}
+	_ = allowForestFallback
 
 	oldParser := gotreesitter.NewParser(lang)
 	oldParser.SetAdmissionCandidateRoute(false)
@@ -208,10 +169,11 @@ func retiredDispatchRouteReceiptsWithCompactPolicyAndRoutes(
 
 	receipts := []retiredDispatchRouteReceipt{
 		{name: "production", tree: production},
-		{name: "compact", tree: compact},
-		{name: forestName, tree: forest},
-		{name: "incremental", tree: incremental, incrementalProfile: incrementalProfile},
 	}
+	if compact != nil {
+		receipts = append(receipts, retiredDispatchRouteReceipt{name: "compact", tree: compact})
+	}
+	receipts = append(receipts, retiredDispatchRouteReceipt{name: "incremental", tree: incremental, incrementalProfile: incrementalProfile})
 	want, err := benchfixtures.InspectGoTree(production.RootNode(), lang)
 	if err != nil {
 		t.Fatal(err)

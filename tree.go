@@ -1454,7 +1454,6 @@ type ParseRuntime struct {
 	// when the work ran to its end, and when it stopped at its fixed pass limit
 	// (that limit does not depend on time). A first pass that times out reports
 	// StopReason ParseStopTimeout and leaves RetryStopReason at ParseStopNone.
-	// ParseForestExperimental runs no retry passes and reports ParseStopNone.
 	RetryStopReason ParseStopReason
 	ForestFastPath  bool
 	// IncrementalAcceptedErrorRetryAttempts records the bounded second
@@ -1490,8 +1489,8 @@ type ParseRuntime struct {
 	CompactIncrementalFallbackReason string
 	// CompactReductions counts reductions executed by the compact scheduler.
 	CompactReductions uint64
-	// CompactPeakHeaders and CompactPeakDerivations are populated only when
-	// SetCompactCertificationTelemetry is enabled on a compact parse.
+	// CompactPeakHeaders and CompactPeakDerivations are retired compact-scheduler
+	// telemetry fields retained as zero on the core route.
 	CompactPeakHeaders     uint64
 	CompactPeakDerivations uint64
 	// CRecoveryEnteredErrorState is true when the faithful C error-recovery

@@ -470,7 +470,7 @@ func BenchmarkPythonParseFStringForestDFA(b *testing.B) {
 	lang := grammars.PythonLanguage()
 	parser := gotreesitter.NewParser(lang)
 	source := makePythonFStringSplatBenchmarkSource(2048)
-	warm, ok := parser.ParseForestExperimental(source)
+	warm, ok := gotreesitter.ParseForestExperimentalForTest(parser, source)
 	if !ok || warm == nil {
 		b.Fatal("Python f-string forest warmup declined")
 	}
@@ -485,7 +485,7 @@ func BenchmarkPythonParseFStringForestDFA(b *testing.B) {
 	b.ResetTimer()
 
 	for i := 0; i < b.N; i++ {
-		tree, ok := parser.ParseForestExperimental(source)
+		tree, ok := gotreesitter.ParseForestExperimentalForTest(parser, source)
 		if !ok || tree == nil {
 			b.Fatal("Python f-string forest parse declined")
 		}

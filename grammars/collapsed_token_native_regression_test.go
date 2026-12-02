@@ -85,23 +85,6 @@ func TestCollapsedTokenRetirementRoutes(t *testing.T) {
 				)
 			}
 
-			forestParser := gotreesitter.NewParser(language)
-			forest, ok := forestParser.ParseForestExperimental(source)
-			if !ok || forest == nil {
-				offset, symbol, reason, _ := forestParser.ForestDeclineInfo()
-				t.Fatalf(
-					"forest declined at %d symbol=%d reason=%s",
-					offset,
-					symbol,
-					reason,
-				)
-			}
-			t.Cleanup(forest.Release)
-			test.assert(t, forest, language, source)
-			if !forest.ParseRuntime().ForestFastPath {
-				t.Fatal("forest parse did not report the forest route")
-			}
-
 			incrementalParser := gotreesitter.NewParser(language)
 			incrementalParser.SetAdmissionCandidateRoute(false)
 			oldTree, err := incrementalParser.Parse(test.source)
@@ -137,7 +120,6 @@ func TestCollapsedTokenRetirementRoutes(t *testing.T) {
 			want := collapsedTokenTreeDigest(t, production, language)
 			for route, tree := range map[string]*gotreesitter.Tree{
 				"compact":     compact,
-				"forest":      forest,
 				"incremental": incremental,
 			} {
 				if got := collapsedTokenTreeDigest(t, tree, language); got != want {

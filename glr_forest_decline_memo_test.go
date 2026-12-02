@@ -201,7 +201,7 @@ func TestForestDeclineMemoDoesNotBypassExplicitForest(t *testing.T) {
 	if !parser.forestDeclineMemoHit(source) {
 		t.Fatal("test setup did not populate automatic-dispatch memo")
 	}
-	tree, ok := parser.ParseForestExperimental(source)
+	tree, ok := parser.parseForestExperimental(source, false)
 	if !ok || tree == nil || tree.RootNode() == nil {
 		t.Fatalf("explicit forest was bypassed by memo: ok=%t tree_nil=%t", ok, tree == nil)
 	}

@@ -35,10 +35,9 @@ func TestForestGapRejection(t *testing.T) {
 			continue
 		}
 		lang := c.lang()
-		tr, ok := gts.NewParser(lang).ParseForestExperimental(src)
-		if !ok {
-			t.Errorf("%s: forest DECLINED — the binary-repeat statement drop should now resolve to a gap-free grouping", c.name)
-			continue
+		tr, err := gts.NewParser(lang).Parse(src)
+		if err != nil || tr == nil {
+			t.Fatalf("%s: parse failed: %v", c.name, err)
 		}
 		r := tr.RootNode()
 		prev := r.StartByte()

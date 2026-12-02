@@ -29,7 +29,6 @@ type Parser struct {
 	t              *Tables
 	scanner        ExtScanner
 	src            []byte
-	forestElection *ForestElection
 	scanProv       ScanProvider // bound for the length of one parse (api.go ParseWithScan); nil walks the automaton
 	nodes          []stackNode
 	free           []int32
@@ -273,9 +272,6 @@ func (p *Parser) reduce(version int, sym Symbol, count uint32, dynPrec int32, pr
 		slice := pop[i]
 		sliceVersion := slice.version - removed
 		if sliceVersion > vcap+maxVersionOverflow+halted {
-			if p.forestElection != nil {
-				p.forestElection.Stop = "forest_unproved_reduce_cap"
-			}
 			p.removeVersion(sliceVersion)
 			p.putBuf(slice.subtrees)
 			removed++
@@ -392,9 +388,6 @@ func (p *Parser) wouldRejectReduction(version, sliceVersion int, sym Symbol, nex
 		}
 		rh := p.heads[j]
 		resident := &p.nodes[rh.node]
-		if e := p.forestElection; e != nil && rh.status == headForestShifted && resident.state == next && resident.position.bytes == uint32(end) && resident.errorCost == 0 {
-			e.diverged = true
-		}
 		if rh.status != headActive || resident.state != next || resident.position.bytes != uint32(end) || resident.errorCost != 0 {
 			continue
 		}
@@ -501,18 +494,12 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 	lastExternal := p.heads[version].lastExternal
 	var lookahead Handle
 	var laSym Symbol
-	if e := p.forestElection; e != nil && !e.diverged {
-		var cacheEntry *ActionEntry
-		if p.cachedToken(state, position, lastExternal, &cacheEntry) != 0 {
-			e.diverged = true
-		}
-	}
 	didReuse := false
 	if allowReuse && p.reuseActive {
 		lookahead = p.reuseNode(version, &state, position, lastExternal, &entry, &laSym)
 		didReuse = lookahead != 0
 	}
-	if lookahead == 0 && p.forestElection == nil && (p.streamProv == nil || p.cacheStreamCursor == p.heads[version].streamCursor) {
+	if lookahead == 0 && (p.streamProv == nil || p.cacheStreamCursor == p.heads[version].streamCursor) {
 		lookahead = p.cachedToken(state, position, lastExternal, &entry)
 		if lookahead != 0 {
 			laSym = p.symbol(lookahead)
@@ -552,7 +539,7 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 				p.resolveDeferredSkip(lookahead, entry)
 			}
 		}
-		if !p.ambObsOn && p.forestElection == nil {
+		if !p.ambObsOn {
 			switch entry.fastKind {
 			case actionKindSingleReduce, actionKindRepeatReduce:
 				if len(p.heads) == 1 && !p.reduceCheck && !p.noLinear && (!p.stepSlow || !p.hasWorkLimits) {
@@ -598,38 +585,13 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 		if p.ambObsOn && (tableAmbiguous || len(p.heads) > 1) {
 			p.observeAction(state, lookahead, actions)
 		}
-		selectedForestAction := false
-		if e := p.forestElection; e != nil && len(actions) > 1 {
-			index := e.Resolve(state, len(actions))
-			if index == -2 {
-				e.Stop = "forest_conflict_policy"
-				p.stop = e.Stop
-				return false
-			}
-			if index >= 0 {
-				if !e.diverged {
-					for j, a := range actions {
-						ignored := a.Type == ActionShift && a.Repetition
-						if (j == index) == ignored {
-							e.diverged = true
-							break
-						}
-					}
-				}
-				actions = actions[index : index+1]
-				selectedForestAction = true
-			}
-		}
-		if p.forestElection != nil && !p.forestVisit(state, actions) {
-			return false
-		}
 		if len(p.heads) == 1 && !p.reduceCheck && !p.noLinear && (!p.stepSlow || !p.hasWorkLimits) {
 			var action Action
 			canInPlace := false
 			if len(actions) == 1 && actions[0].Type == ActionReduce {
 				action = actions[0]
 				canInPlace = true
-			} else if len(actions) == 2 && !selectedForestAction {
+			} else if len(actions) == 2 {
 				if actions[0].Type == ActionReduce && actions[1].Type == ActionShift && actions[1].Repetition {
 					action = actions[0]
 					canInPlace = true
@@ -653,17 +615,12 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 		for actIdx, action := range actions {
 			switch action.Type {
 			case ActionShift:
-				if action.Repetition && !selectedForestAction {
+				if action.Repetition {
 					continue
-				}
-				if e := p.forestElection; e != nil && !e.CanShift(p.nodes[p.heads[version].node].position.bytes) {
-					e.diverged = true
-					p.heads[version].status = headHalted
-					return true
 				}
 				hasMoreActions := false
 				for _, rem := range actions[actIdx+1:] {
-					if rem.Type == ActionShift && rem.Repetition && !selectedForestAction {
+					if rem.Type == ActionShift && rem.Repetition {
 						continue
 					}
 					hasMoreActions = true
@@ -701,43 +658,34 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 						p.shifts++
 						p.shift(forkVer, next, forkLA, action.Extra)
 						merged := false
-						if p.forestElection == nil {
-							for j := 0; j < forkVer; j++ {
-								if j == version {
-									continue
-								}
-								origStatus := p.heads[j].status
-								if origStatus != headActive && origStatus != headShifted {
-									continue
-								}
-								if origStatus == headShifted {
-									p.heads[j].status = headActive
-								}
-								ok := p.merge(j, forkVer)
-								if origStatus == headShifted {
-									p.heads[j].status = headShifted
-								}
-								if ok {
-									merged = true
-									break
-								}
+						for j := 0; j < forkVer; j++ {
+							if j == version {
+								continue
+							}
+							origStatus := p.heads[j].status
+							if origStatus != headActive && origStatus != headShifted {
+								continue
+							}
+							if origStatus == headShifted {
+								p.heads[j].status = headActive
+							}
+							ok := p.merge(j, forkVer)
+							if origStatus == headShifted {
+								p.heads[j].status = headShifted
+							}
+							if ok {
+								merged = true
+								break
 							}
 						}
 						if !merged {
-							if p.forestElection != nil {
-								p.heads[forkVer].status = headForestShifted
-							} else {
-								p.heads[forkVer].status = headShifted
-							}
+							p.heads[forkVer].status = headShifted
 						}
 					}
 					continue
 				}
 				p.shifts++
 				p.shift(version, next, lookahead, action.Extra)
-				if p.forestElection != nil {
-					p.heads[version].status = headForestShifted
-				}
 				if didReuse {
 					p.rnAdvanceAfterShift(version, lookahead)
 				}
@@ -759,11 +707,6 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 				p.accept(version, lookahead)
 				return true
 			case ActionRecover:
-				if p.forestElection != nil {
-					p.forestElection.diverged = true
-					p.heads[version].status = headHalted
-					return true
-				}
 				if p.childCount(lookahead) > 0 {
 					lookahead = p.breakdownLookahead(lookahead, 0)
 				}
@@ -788,17 +731,6 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 			continue
 		}
 		if didReduce {
-			p.heads[version].status = headHalted
-			return true
-		}
-		if e := p.forestElection; e != nil {
-			if !e.diverged {
-				if p.canDiscardNumericPause(version, state, lookahead) {
-					e.dominatedPauses++
-				} else {
-					e.diverged = true
-				}
-			}
 			p.heads[version].status = headHalted
 			return true
 		}
@@ -945,9 +877,6 @@ func (p *Parser) condense() uint32 {
 	}
 	vcap := p.t.maxVersions()
 	for len(p.heads) > vcap {
-		if p.forestElection != nil {
-			p.forestElection.Stop = "forest_unproved_version_cap"
-		}
 		p.removeVersion(vcap)
 		made = true
 	}
@@ -1108,12 +1037,6 @@ func (p *Parser) parseWith(src []byte, old Handle) (stop string) {
 		if p.logf != nil {
 			p.log("new_parse")
 		}
-	}
-	if p.forestElection != nil {
-		if stop := p.forestEpochs(); stop != "" {
-			return stop
-		}
-		return p.finishVersions()
 	}
 	var position, lastPosition uint32
 	versionCount := 0

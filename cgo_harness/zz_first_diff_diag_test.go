@@ -503,9 +503,6 @@ func TestFirstDiffDiag(t *testing.T) {
 		defer gts.DebugDFA.Store(false)
 	}
 	gp := gts.NewParser(goLang)
-	if os.Getenv("REPRO_GLR_TRACE") == "1" {
-		gp.SetGLRTrace(true)
-	}
 	tr, _ := gp.Parse(src)
 	if tr == nil || tr.RootNode() == nil {
 		t.Fatalf("go parse failed")

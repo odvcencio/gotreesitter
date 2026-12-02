@@ -159,18 +159,13 @@ func TestForestRegenGuardRepeatedTopLevelItems(t *testing.T) {
 				}
 				if freshAfter-freshBefore == 1 && !routedTree.UsedForestFastPath() {
 					// A certificate with the Forest and Incr modes serves the default
-					// fresh parse on the ordinary core, so the forest route is the
-					// explicit entry point. The core records its live version count
-					// in MaxStacksSeen: 1 when no fork occurred.
-					forestTree, forestOK := gotreesitter.NewParser(lang).ParseForestExperimental(src)
-					forestRouted := forestOK && forestTree != nil && forestTree.UsedForestFastPath()
-					if forestTree != nil {
-						forestTree.Release()
-					}
+					// fresh parse on the ordinary core. The core records its live
+					// version count in MaxStacksSeen: 1 when no fork occurred.
 					maxStacks := routedTree.ParseRuntime().MaxStacksSeen
+					hasError := routedTree.RootNode() == nil || routedTree.RootNode().HasError()
 					routedTree.Release()
-					if !forestRouted {
-						t.Fatalf("N=%d: the explicit forest entry point declined a trivial repeated-item corpus; a table regen regressed forest coverage", n)
+					if hasError {
+						t.Fatalf("N=%d: the core produced errors on a trivial repeated-item corpus", n)
 					}
 					if maxStacks > 1 {
 						t.Fatalf("N=%d: the core kept %d live versions, want 1 on this trivial repeated-item corpus (genuine multi-stack fork)", n, maxStacks)
@@ -178,12 +173,10 @@ func TestForestRegenGuardRepeatedTopLevelItems(t *testing.T) {
 					continue
 				}
 				if !routedTree.UsedForestFastPath() {
-					diagParser := gotreesitter.NewParser(lang)
-					_, forestOK := diagParser.ParseForestExperimental(src)
-					offset, sym, reason, states := diagParser.ForestDeclineInfo()
+					offset, sym, reason, states := routedParser.ForestDeclineInfo()
 					routedTree.Release()
-					t.Fatalf("N=%d: Parse did not route through the forest fast path (forest engine standalone ok=%v; decline offset=%d sym=%d reason=%q states=%v); a table regen regressed forest coverage on a trivial repeated-item corpus",
-						n, forestOK, offset, sym, reason, states)
+					t.Fatalf("N=%d: Parse did not route through the forest fast path (decline offset=%d sym=%d reason=%q states=%v); a table regen regressed forest coverage on a trivial repeated-item corpus",
+						n, offset, sym, reason, states)
 				}
 				if maxStacks := routedTree.ParseRuntime().MaxStacksSeen; maxStacks != 0 {
 					routedTree.Release()

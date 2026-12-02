@@ -405,12 +405,10 @@ func TestCompactT3JavaScriptRecoveryMutationDifferential(t *testing.T) {
 	// both requests off the core while the compact candidate stays eligible.
 	compactParser := gotreesitter.NewParser(goLanguage)
 	compactParser.SetAdmissionCandidateRoute(true)
-	compactParser.SetCompactCertificationTelemetry(true)
 	s3OnlyLanguage := *goLanguage
 	s3OnlyLanguage.CompactMissingTokenInsertionCertified = false
 	s3OnlyParser := gotreesitter.NewParser(&s3OnlyLanguage)
 	s3OnlyParser.SetAdmissionCandidateRoute(true)
-	s3OnlyParser.SetCompactCertificationTelemetry(true)
 
 	var cases, routed, fallback, s3OnlyRouted, missingExpanded, missingContracted int
 	check := func(witnessID, mutation string, source []byte) {

@@ -214,22 +214,6 @@ func TestApexDispatchBlockerLockedCRoutes(t *testing.T) {
 				t.Fatalf("compact dispatch.apex rewrites=%d, want 0", got)
 			}
 
-			forestParser := gotreesitter.NewParser(language)
-			forest, forestOK := forestParser.ParseForestExperimental(target)
-			forestRoute := "declined"
-			forestRewrite := uint64(0)
-			if forestOK && forest != nil {
-				t.Cleanup(forest.Release)
-				forestRoute = "accepted"
-				assertApexBlockerRouteExact(t, "forest", forest, language, cTree, cDigest, witness.wantError, apexExpectedRoute(witness.expected, "forest"))
-				forestRewrite = apexDispatchRewriteCount(forest)
-				if forestRewrite != witness.wantForestRewrites {
-					t.Fatalf("forest dispatch.apex rewrites=%d, want %d", forestRewrite, witness.wantForestRewrites)
-				}
-			} else if witness.wantForestRewrite {
-				t.Fatalf("forest route declined for the live positive control")
-			}
-
 			incrementalParser := gotreesitter.NewParser(language)
 			incrementalParser.SetAdmissionCandidateRoute(false)
 			base := bytes.TrimSuffix(target, []byte{'\n'})
@@ -256,7 +240,7 @@ func TestApexDispatchBlockerLockedCRoutes(t *testing.T) {
 				t.Fatalf("incremental dispatch.apex rewrites=%d, want 0", got)
 			}
 
-			t.Logf("witness=%s bytes=%d source_sha256=%x c_digest=%s compact=%s forest=%s forest_rewrites=%d incremental_reuse=%t reuse_unsupported=%t reuse_reason=%s reused_subtrees=%d reused_bytes=%d raw_rewrites=%d production_rewrites=%d compact_rewrites=%d incremental_rewrites=%d error_root=%t", witness.name, len(target), sha256.Sum256(target), cDigest, compactRoute, forestRoute, forestRewrite, profile.OldTreeReuseRoute, profile.ReuseUnsupported, profile.ReuseUnsupportedReason, profile.ReusedSubtrees, profile.ReusedBytes, raw.ParseRuntime().NormalizationNodesRewritten, production.ParseRuntime().NormalizationNodesRewritten, compact.ParseRuntime().NormalizationNodesRewritten, incremental.ParseRuntime().NormalizationNodesRewritten, witness.wantError)
+			t.Logf("witness=%s bytes=%d source_sha256=%x c_digest=%s compact=%s incremental_reuse=%t reuse_unsupported=%t reuse_reason=%s reused_subtrees=%d reused_bytes=%d raw_rewrites=%d production_rewrites=%d compact_rewrites=%d incremental_rewrites=%d error_root=%t", witness.name, len(target), sha256.Sum256(target), cDigest, compactRoute, profile.OldTreeReuseRoute, profile.ReuseUnsupported, profile.ReuseUnsupportedReason, profile.ReusedSubtrees, profile.ReusedBytes, raw.ParseRuntime().NormalizationNodesRewritten, production.ParseRuntime().NormalizationNodesRewritten, compact.ParseRuntime().NormalizationNodesRewritten, incremental.ParseRuntime().NormalizationNodesRewritten, witness.wantError)
 		})
 	}
 }

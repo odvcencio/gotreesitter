@@ -5,7 +5,6 @@ package grammars
 import (
 	"crypto/sha256"
 	"fmt"
-	"strings"
 	"testing"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
@@ -14,38 +13,34 @@ import (
 
 func TestMarkdownInlineConflictPolicyRoutes(t *testing.T) {
 	language := MarkdownInlineLanguage()
-	const retiredCompactRoute = "fallback:compact candidate route retired (compiled out)"
 	tests := []struct {
-		name            string
-		source          []byte
-		sha256          string
-		wantRoutePrefix string
-		rootChild       string
+		name           string
+		source         []byte
+		sha256         string
+		wantCoreDigest string
+		rootChild      string
 	}{
 		{
-			name:            "scorecard_smoke",
-			source:          []byte("hello **world**\n"),
-			sha256:          "88b7bf652dde424406390fbe63851869eb11050a5569c2773e9744cc8ca5ac90",
-			wantRoutePrefix: retiredCompactRoute,
+			name:   "scorecard_smoke",
+			source: []byte("hello **world**\n"),
+			sha256: "88b7bf652dde424406390fbe63851869eb11050a5569c2773e9744cc8ca5ac90",
 		},
 		{
-			name:            "attribute_html_tag",
-			source:          []byte(`<link rel="stylesheet" href="x">`),
-			sha256:          "b3499e8d88dcc40917d566772bc94bea47f92018c864e575b113ccfa6290066c",
-			wantRoutePrefix: retiredCompactRoute,
-			rootChild:       "html_tag",
+			name:      "attribute_html_tag",
+			source:    []byte(`<link rel="stylesheet" href="x">`),
+			sha256:    "b3499e8d88dcc40917d566772bc94bea47f92018c864e575b113ccfa6290066c",
+			rootChild: "html_tag",
 		},
 		{
-			name:            "literal_tilde_link_destination",
-			source:          []byte(`[Context](https://example.com/~user/file.pdf)`),
-			sha256:          "4a2bbb87bef0ba0c446fc35f86391a4f5f1eee0da508b2249c68c8e141741398",
-			wantRoutePrefix: retiredCompactRoute,
+			name:   "literal_tilde_link_destination",
+			source: []byte(`[Context](https://example.com/~user/file.pdf)`),
+			sha256: "4a2bbb87bef0ba0c446fc35f86391a4f5f1eee0da508b2249c68c8e141741398",
 		},
 		{
-			name:            "nested_emphasis_counterexample",
-			source:          []byte(`*foo**bar**baz*`),
-			sha256:          "35d595d10fb333d2b45c1364ee00ae6e8a3d7c5464184ba46a893e4a75058327",
-			wantRoutePrefix: retiredCompactRoute,
+			name:           "nested_emphasis_counterexample",
+			source:         []byte(`*foo**bar**baz*`),
+			sha256:         "35d595d10fb333d2b45c1364ee00ae6e8a3d7c5464184ba46a893e4a75058327",
+			wantCoreDigest: "c51938c15ce9b4ecac9854dde998c791bc49edb8c6b54226cef977ac5df4101d",
 		},
 	}
 	for _, test := range tests {
@@ -55,16 +50,20 @@ func TestMarkdownInlineConflictPolicyRoutes(t *testing.T) {
 			}
 			production := markdownInlineParseRoute(t, language, test.source, false)
 			candidate := markdownInlineParseRoute(t, language, test.source, true)
-			if !strings.HasPrefix(candidate.route, test.wantRoutePrefix) {
-				t.Fatalf("compact route = %q, want prefix %q", candidate.route, test.wantRoutePrefix)
+			if candidate.route != "direct" {
+				t.Fatalf("candidate route = %q, want direct on certified markdown_inline core", candidate.route)
 			}
-			if candidate.digest != production.digest {
-				t.Fatalf("compact digest = %s, production digest = %s", candidate.digest, production.digest)
+			wantDigest := production.digest
+			if test.wantCoreDigest != "" {
+				wantDigest = test.wantCoreDigest
+			}
+			if candidate.digest != wantDigest {
+				t.Fatalf("candidate digest = %s, want %s (production=%s)", candidate.digest, wantDigest, production.digest)
 			}
 			if test.rootChild != "" {
 				root := candidate.tree.RootNode()
 				if root.HasError() || root.ChildCount() != 1 || root.Child(0).Type(language) != test.rootChild {
-					t.Fatalf("compact tree = %s, want one clean %s child", root.SExpr(language), test.rootChild)
+					t.Fatalf("candidate tree = %s, want one clean %s child", root.SExpr(language), test.rootChild)
 				}
 			}
 		})
@@ -77,11 +76,11 @@ func TestMarkdownInlineConflictPolicyRoutes(t *testing.T) {
 	uncertified.ConflictPolicies = nil
 	production := markdownInlineParseRoute(t, language, tests[1].source, false)
 	candidate := markdownInlineParseRoute(t, uncertified, tests[1].source, true)
-	if !strings.HasPrefix(candidate.route, retiredCompactRoute) {
-		t.Fatalf("uncertified compact route = %q, want retired compact fallback", candidate.route)
+	if candidate.route != "direct" {
+		t.Fatalf("core route without ConflictPolicies = %q, want direct", candidate.route)
 	}
 	if candidate.digest != production.digest {
-		t.Fatalf("uncertified digest = %s, production digest = %s", candidate.digest, production.digest)
+		t.Fatalf("core digest without ConflictPolicies = %s, production digest = %s", candidate.digest, production.digest)
 	}
 }
 
@@ -96,9 +95,6 @@ func markdownInlineParseRoute(t *testing.T, language *gotreesitter.Language, sou
 	routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
 	parser := gotreesitter.NewParser(language)
 	parser.SetAdmissionCandidateRoute(compact)
-	if compact {
-		parser.SetCompactCertificationTelemetry(true)
-	}
 	tree, err := parser.Parse(source)
 	if err != nil {
 		t.Fatalf("parse compact=%t: %v", compact, err)

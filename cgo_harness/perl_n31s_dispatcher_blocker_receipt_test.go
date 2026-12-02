@@ -109,8 +109,6 @@ func TestPerlN31sDispatcherBlockerReceipt(t *testing.T) {
 			parse := func(route string, candidate bool, fn func(*gots.Parser) (*gots.Tree, error)) {
 				p := gots.NewParser(goLang)
 				p.SetAdmissionCandidateRoute(candidate)
-				// Keep the compact arm on the scheduler this receipt measures.
-				p.SetCompactCertificationTelemetry(candidate)
 				tree, err := fn(p)
 				if err != nil {
 					t.Fatal(err)
@@ -123,7 +121,11 @@ func TestPerlN31sDispatcherBlockerReceipt(t *testing.T) {
 				diff := FirstDivergenceDumpV1(tree.RootNode(), goLang, cTree.RootNode())
 				routeWant := want.routes[route]
 				if route == "compact" {
-					routeWant = want.routes["production"]
+					routeWant = perlN31sRoute{
+						digest:   cDigest,
+						error:    cTree.RootNode().HasError(),
+						dispatch: "none",
+					}
 				}
 				if inspection.SHA256 != routeWant.digest || tree.RootNode().HasError() != routeWant.error || perlN31sDispatch(tree) != routeWant.dispatch || (diff == nil) != (routeWant.diff == nil) || (diff != nil && *diff != *routeWant.diff) {
 					t.Fatalf("%s result digest=%s error=%t divergence=%+v dispatch=%s, want digest=%s error=%t divergence=%+v dispatch=%s", route, inspection.SHA256, tree.RootNode().HasError(), diff, perlN31sDispatch(tree), routeWant.digest, routeWant.error, routeWant.diff, routeWant.dispatch)
@@ -135,30 +137,10 @@ func TestPerlN31sDispatcherBlockerReceipt(t *testing.T) {
 			beforeRouted, beforeFallback := gots.AdmissionCandidateCounters()
 			parse("compact", true, func(p *gots.Parser) (*gots.Tree, error) { return p.Parse(tc.src) })
 			afterRouted, afterFallback := gots.AdmissionCandidateCounters()
-			if afterRouted-beforeRouted != 0 || afterFallback-beforeFallback != 1 || gots.AdmissionCandidateLastFallbackReason() != "compact candidate route retired (compiled out)" {
-				t.Fatalf("compact counters=%d/%d reason=%q, want 0/1 retired compact fallback", afterRouted-beforeRouted, afterFallback-beforeFallback, gots.AdmissionCandidateLastFallbackReason())
+			if afterRouted-beforeRouted != 1 || afterFallback-beforeFallback != 0 {
+				t.Fatalf("core counters=%d/%d, want 1/0 on certified Perl ccore route", afterRouted-beforeRouted, afterFallback-beforeFallback)
 			}
-			t.Logf("compact routed=%d fallback=%d reason=%q", afterRouted-beforeRouted, afterFallback-beforeFallback, gots.AdmissionCandidateLastFallbackReason())
-			forestParser := gots.NewParser(goLang)
-			forestParser.SetAdmissionCandidateRoute(false)
-			forest, ok := forestParser.ParseForestExperimental(tc.src)
-			if ok != want.forestOK {
-				t.Fatalf("forest accepted=%t, want %t", ok, want.forestOK)
-			}
-			if ok {
-				defer forest.Release()
-				inspection, err := benchfixtures.InspectGoTree(forest.RootNode(), goLang)
-				if err != nil {
-					t.Fatal(err)
-				}
-				diff := FirstDivergenceDumpV1(forest.RootNode(), goLang, cTree.RootNode())
-				if inspection.SHA256 != want.forestDigest || forest.RootNode().HasError() != want.forestError || perlN31sDispatch(forest) != want.forestDispatch || diff != nil {
-					t.Fatalf("forest digest=%s error=%t divergence=%+v dispatch=%s", inspection.SHA256, forest.RootNode().HasError(), diff, perlN31sDispatch(forest))
-				}
-				t.Logf("forest accepted=true digest=%s error=%t divergence=%+v dispatch=%s rewrites=%d", inspection.SHA256, forest.RootNode().HasError(), FirstDivergenceDumpV1(forest.RootNode(), goLang, cTree.RootNode()), perlN31sDispatch(forest), forest.ParseRuntime().NormalizationNodesRewritten)
-			} else {
-				t.Logf("forest accepted=false")
-			}
+			t.Logf("core routed=%d fallback=%d", afterRouted-beforeRouted, afterFallback-beforeFallback)
 			base := bytes.TrimSuffix(tc.src, []byte{'\n'})
 			incParser := gots.NewParser(goLang)
 			incParser.SetAdmissionCandidateRoute(false)

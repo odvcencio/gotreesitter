@@ -34,6 +34,7 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
 	"github.com/odvcencio/gotreesitter/internal/ccore/certified"
 	"github.com/odvcencio/gotreesitter/internal/ccore/certified/certifiedtest"
+	"github.com/odvcencio/gotreesitter/internal/diag"
 	"github.com/odvcencio/gotreesitter/internal/sched"
 )
 
@@ -596,47 +597,6 @@ func TestAdmissionCandidateMemoryBudgetContractPreserved(t *testing.T) {
 	if routed, fallback := gts.AdmissionCandidateCounters(); routed != 1 || fallback != 0 || !gts.CcoreTestFromCore(hugeTree) {
 		t.Fatalf("budgeted huge source: routed=%d fallback=%d fromCore=%t (want core-served stop with no fallback)", routed, fallback, gts.CcoreTestFromCore(hugeTree))
 	}
-	// StorageBytes reads 0 after any Reset regardless of retained capacity
-	// (it counts live length, not backing-array size), so it cannot detect a
-	// decline that reset length but left a large arena retained -- assert
-	// FootprintBytes instead, which reads real capacity. requireCompactFootprintReleased
-	// bounds it well under the pre-fix retained level (157-193MB measured for
-	// this decline class before the retention-cap gate existed).
-	requireCompactFootprintReleased(t, hugeParser, "stop-control memory-budget decline")
-}
-
-// compactFootprintReleasedCapBytes bounds a "genuinely released" reading in
-// the tests below. It intentionally sits above internal/parsercorephase0's
-// own coreRetentionCapBytes (48 MiB): these tests assert the OUTCOME
-// (retention stays in the same order of magnitude as production's own
-// steady-state ~12-15MB, not the 157-193MB measured before the tranche B9
-// retention-cap gate), not the exact internal threshold, so the two can
-// evolve independently without coupling this test to that constant's value.
-//
-// Only one of the three requireCompactFootprintReleased call sites below is
-// load-bearing against a deleted release call. Measured on the development
-// host with release disabled: the stop-control decline's witness peaks
-// around 1 MiB, and the acceptance-gate decline's witness peaks under
-// 0.1 MiB -- both already well under this cap whether or not release runs,
-// so their own assertions pass either way and prove only the OUTPUT (a
-// small footprint), not that release produced it. The
-// materialization-decline witness peaks around 77 MiB un-released, so it
-// is the one call site here that actually fails when the release call is
-// removed. Keep that witness large enough to clear this cap if it is ever
-// resized.
-const compactFootprintReleasedCapBytes = 64 << 20 // 64 MiB
-
-// requireCompactFootprintReleased asserts p's cached admission-candidate
-// runner's compact-core FootprintBytes (real retained capacity, not live
-// length) stays well under the pre-fix retained level after a decline,
-// proving the tranche B9 storage-release gate for the class of decline
-// label names.
-func requireCompactFootprintReleased(t *testing.T, p *gts.Parser, label string) {
-	t.Helper()
-	if got := gts.AdmissionCandidateCompactFootprintBytesForTest(p); got > compactFootprintReleasedCapBytes {
-		t.Fatalf("%s: compact footprint retained after decline: %d bytes (want <= %d, released before production's fallback ran)",
-			label, got, compactFootprintReleasedCapBytes)
-	}
 }
 
 // TestAdmissionCandidateGoTypeConversionFailsClosed proves the compact candidate
@@ -791,7 +751,7 @@ func TestSchedRequestModesMatchCompactStarts(t *testing.T) {
 		p.SetIncludedRanges([]gts.Range{{StartByte: 0, EndByte: uint32(len(source)), EndPoint: pointForOffset(source, len(source))}})
 	}), 0, parse)
 	fresh("logger", newParser(func(p *gts.Parser) { p.SetLogger(func(gts.ParserLogType, string) {}) }), 0, parse)
-	fresh("ambiguity profile", newParser(func(p *gts.Parser) { p.SetAmbiguityProfile(gts.NewAmbiguityProfile()) }), 0, parse)
+	fresh("ambiguity profile", newParser(func(p *gts.Parser) { diag.SetParserAmbiguityProfile(p, diag.NewAmbiguityProfile()) }), 0, parse)
 	fresh("work limits", newParser(func(p *gts.Parser) {
 		p.SetParseWorkLimits(gts.ParseWorkLimits{IterationLimit: 1 << 30})
 	}), 0, parse)
@@ -889,7 +849,7 @@ func TestSchedRequestModesMatchCompactStarts(t *testing.T) {
 		}
 		scannerSource := []byte(grammars.ParseSmokeSample(name))
 		scannerParser := gts.NewParser(scannerLang)
-		scannerParser.SetCompactCertificationTelemetry(true)
+		scannerParser.SetAdmissionCandidateRoute(false)
 		incremental("ParseIncremental with a stateful scanner ("+name+")", scannerParser, sched.Incremental, scannerSource,
 			func(p *gts.Parser) (*gts.Tree, error) { return p.Parse(scannerSource) },
 			reparse)
@@ -920,10 +880,9 @@ func TestAdmissionCcoreDefaultPerformanceSanity(t *testing.T) {
 		t.Skip("performance sanity gate skipped under -short")
 	}
 	const (
-		maxRatio        = 1.15
-		maxDeclineRatio = 1.10
-		rounds          = 25
-		batch           = 8
+		maxRatio = 1.15
+		rounds   = 25
+		batch    = 8
 	)
 	procs := runtime.GOMAXPROCS(1)
 	defer runtime.GOMAXPROCS(procs)
@@ -933,12 +892,10 @@ func TestAdmissionCcoreDefaultPerformanceSanity(t *testing.T) {
 
 	for _, tc := range []struct {
 		name, language string
-		observer       bool
 	}{
-		{"json", "json", false},
-		{"json_observer", "json", true},
-		{"python", "python", false},
-		{"go", "go", false},
+		{"json", "json"},
+		{"python", "python"},
+		{"go", "go"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			lang := ccoreRouteLang(t, tc.language)
@@ -955,14 +912,8 @@ func TestAdmissionCcoreDefaultPerformanceSanity(t *testing.T) {
 			legacy := gts.NewParser(lang)
 			legacy.SetAdmissionCandidateRoute(false)
 			candidate := gts.NewParser(lang)
-			legacy.SetCompactCertificationTelemetry(tc.observer)
-			candidate.SetCompactCertificationTelemetry(tc.observer)
-			decline := ""
-			if tc.observer {
-				decline = "observer"
-			}
 			checkPublicPerformanceRoute(t, legacy, source, false, "")
-			checkPublicPerformanceRoute(t, candidate, source, hasCertificate && !tc.observer, decline)
+			checkPublicPerformanceRoute(t, candidate, source, hasCertificate, "")
 
 			timed := func(p *gts.Parser) time.Duration {
 				var elapsed time.Duration
@@ -991,12 +942,8 @@ func TestAdmissionCcoreDefaultPerformanceSanity(t *testing.T) {
 			}
 			ratio := medianFloat64(ratios)
 			t.Logf("public default/forced legacy median = %.3f over %d paired samples", ratio, rounds)
-			limit := maxRatio
-			if decline != "" {
-				limit = maxDeclineRatio
-			}
-			if ratio > limit {
-				t.Fatalf("public default/forced legacy median %.3f exceeds %.2f", ratio, limit)
+			if ratio > maxRatio {
+				t.Fatalf("public default/forced legacy median %.3f exceeds %.2f", ratio, maxRatio)
 			}
 		})
 	}
@@ -6539,12 +6486,12 @@ func TestCcoreShortcutPolicyKeepsFirstForestEditNative(t *testing.T) {
 			certified.Blobs[blob] = cert
 			// Other tests may have cached the miss before this temporary certificate.
 			parser := ccoreRouteParser(lang)
-			old, ok := parser.ParseForestExperimental(src)
+			old, err := parser.Parse(src)
 			if old != nil {
 				defer old.Release()
 			}
-			if !ok || old == nil || !old.UsedForestFastPath() || !gts.CcoreTestFromCore(old) {
-				t.Fatal("fresh input did not produce a native forest tree")
+			if err != nil || old == nil || !gts.CcoreTestFromCore(old) {
+				t.Fatalf("fresh input did not produce a core tree: %v", err)
 			}
 			old.Edit(edit)
 			_, _, previousIncremental := bind.RouteCounters()
@@ -6673,11 +6620,10 @@ func TestCcoreServesLoggerObserver(t *testing.T) {
 		t.Fatalf("a later parse without a logger sent %d more lines", len(lines)-n)
 	}
 
-	// GLR trace (deprecated no-op on core), ambiguity profile (read-only hook),
-	// and GOT_PARSE_PROGRESS=1 are all served by the core without falling back.
+	// Ambiguity profile (internal/diag read-only hook) and GOT_PARSE_PROGRESS=1
+	// are served by the core without falling back.
 	for name, set := range map[string]func(*gts.Parser){
-		"glr trace":         func(p *gts.Parser) { p.SetGLRTrace(true) },
-		"ambiguity profile": func(p *gts.Parser) { p.SetAmbiguityProfile(gts.NewAmbiguityProfile()) },
+		"ambiguity profile": func(p *gts.Parser) { diag.SetParserAmbiguityProfile(p, diag.NewAmbiguityProfile()) },
 	} {
 		q := ccoreRouteParser(lang)
 		set(q)
@@ -6715,14 +6661,14 @@ func TestCcoreServesLoggerObserver(t *testing.T) {
 		}
 	})
 
-	// Verify SetAmbiguityProfile receives real core fork/merge counts on an
-	// ambiguous certified grammar, and that a pooled core parser drops the
+	// Verify internal/diag AmbiguityProfile receives real core fork/merge counts
+	// on an ambiguous certified grammar, and that a pooled core parser drops the
 	// observer once the request ends.
 	cLang := ccoreRouteLang(t, "c")
 	cSrc := []byte("int f(void) { T *x; return (a)(b); }\n")
-	prof := gts.NewAmbiguityProfile()
+	prof := diag.NewAmbiguityProfile()
 	cp := ccoreRouteParser(cLang)
-	cp.SetAmbiguityProfile(prof)
+	diag.SetParserAmbiguityProfile(cp, prof)
 	gts.CcoreTestReset()
 	cTree, err := cp.Parse(cSrc)
 	if err != nil {
@@ -6741,7 +6687,7 @@ func TestCcoreServesLoggerObserver(t *testing.T) {
 		t.Fatalf("c ambiguity profile recorded %d buckets / %d forks; want > 0", len(top), forks)
 	}
 	beforeHits := top[0].Hits
-	cp.SetAmbiguityProfile(nil)
+	diag.SetParserAmbiguityProfile(cp, nil)
 	cTree2, err := cp.Parse(cSrc)
 	if err != nil {
 		t.Fatal(err)
@@ -7020,7 +6966,7 @@ func TestCcoreServesParseWorkLimits(t *testing.T) {
 	defer plain.Release()
 
 	// Generous limits accept cleanly on the core and echo the configured caps.
-	high := gts.ParseWorkLimits{IterationLimit: 1 << 20, StackDepthLimit: 1 << 20, NodeLimit: 1 << 20}
+	high := gts.ParseWorkLimits{IterationLimit: 1 << 20, NodeLimit: 1 << 20}
 	p := ccoreRouteParser(lang)
 	p.SetParseWorkLimits(high)
 	gts.CcoreTestReset()
@@ -7032,7 +6978,7 @@ func TestCcoreServesParseWorkLimits(t *testing.T) {
 	if decl, served := gts.CcoreTestCounters(); served != 1 || len(decl) != 0 || !gts.CcoreTestFromCore(tr) {
 		t.Fatalf("high limits: served=%d declines=%v fromCore=%t", served, decl, gts.CcoreTestFromCore(tr))
 	}
-	if rt := tr.ParseRuntime(); rt.StopReason != gts.ParseStopAccepted || rt.IterationLimit != high.IterationLimit || rt.StackDepthLimit != high.StackDepthLimit || rt.NodeLimit != high.NodeLimit {
+	if rt := tr.ParseRuntime(); rt.StopReason != gts.ParseStopAccepted || rt.IterationLimit != high.IterationLimit || rt.NodeLimit != high.NodeLimit {
 		t.Fatalf("high limits runtime: %+v", rt)
 	}
 	if ccoreWalkDigest(tr, lang) != ccoreWalkDigest(plain, lang) {
@@ -7078,19 +7024,6 @@ func TestCcoreServesParseWorkLimits(t *testing.T) {
 				t.Fatalf("ParseStrict err = %v, want %q", serr, tc.want)
 			}
 		})
-	}
-
-	// StackDepthLimit is a deprecated no-op on certified grammars served by the core.
-	dp := ccoreRouteParser(lang)
-	dp.SetParseWorkLimits(gts.ParseWorkLimits{StackDepthLimit: 1})
-	gts.CcoreTestReset()
-	depthTree, err := dp.Parse(src)
-	if err != nil || depthTree == nil {
-		t.Fatalf("depth limit Parse: %v", err)
-	}
-	defer depthTree.Release()
-	if decl, served := gts.CcoreTestCounters(); served != 1 || len(decl) != 0 || depthTree.ParseStopReason() != gts.ParseStopAccepted {
-		t.Fatalf("depth limit on core: served=%d declines=%v stop=%q; want core accepted", served, decl, depthTree.ParseStopReason())
 	}
 
 	// Clearing work limits restores normal parsing and pooled core parsers keep no prior caps.
@@ -7142,7 +7075,7 @@ func TestProgressCallbackLegacyForest(t *testing.T) {
 				maxOffset = max(maxOffset, state.CurrentByteOffset)
 				return tc.stop
 			})
-			tree, ok := p.ParseForestExperimental(src)
+			tree, ok := gts.ParseForestExperimentalForTest(p, src)
 			if tree != nil {
 				defer tree.Release()
 			}
