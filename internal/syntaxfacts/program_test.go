@@ -1,8 +1,11 @@
 package syntaxfacts
 
 import (
-	"github.com/odvcencio/gotreesitter/internal/declarationfacts"
+	"reflect"
+	"sync"
 	"testing"
+
+	"github.com/odvcencio/gotreesitter/internal/declarationfacts"
 )
 
 func testGrammar() declarationfacts.Grammar {
@@ -24,32 +27,33 @@ func TestCompileOwnsRowsAndFailsClosed(t *testing.T) {
 	g := testGrammar()
 	sig := SignatureRule{NodeType: "function", Kind: "function", NameField: "name", NameNodeType: "identifier", ParametersField: "parameters", ListNodeTypes: []string{"list"}, Parameters: []ParameterRule{{NodeType: "parameter", NameField: "name", NameNodeType: "identifier", TypeField: "type"}}}
 	args := CallArgumentRule{NodeType: "call", ArgumentsField: "arguments", ListNodeType: "list", SpreadNodeType: "spread", Kinds: []ExpressionKindRule{{NodeType: "identifier", Kind: "identifier"}}}
-	p := CompileSignatures(g, declarationfacts.Reader[int]{}, []SignatureRule{sig})
-	a := CompileArguments(g, declarationfacts.Reader[int]{}, []CallArgumentRule{args})
+	p := CompileSignatures(g, []SignatureRule{sig})
+	a := CompileArguments(g, []CallArgumentRule{args})
 	sig.Parameters[0].TypeField = "absent"
 	sig.ListNodeTypes[0] = "absent"
 	args.Kinds[0].Kind = "changed"
 	if p == nil || len(p.rules[1][0].parameters) != 1 || !p.rules[1][0].lists[3] || a.rules[5].kinds[2] != "identifier" {
 		t.Fatal("rules were not owned")
 	}
-	if CompileSignatures(g, declarationfacts.Reader[int]{}, []SignatureRule{sig}) != nil {
+	if CompileSignatures(g, []SignatureRule{sig}) != nil {
 		t.Fatal("unresolved signature compiled")
 	}
 	args.ArgumentsField = "absent"
-	if CompileArguments(g, declarationfacts.Reader[int]{}, []CallArgumentRule{args}) != nil {
+	if CompileArguments(g, []CallArgumentRule{args}) != nil {
 		t.Fatal("unresolved arguments compiled")
 	}
-	if CompileSignatures(g, declarationfacts.Reader[int]{}, nil) != nil || CompileArguments(g, declarationfacts.Reader[int]{}, nil) != nil {
+	if CompileSignatures(g, nil) != nil || CompileArguments(g, nil) != nil {
 		t.Fatal("empty rules compiled")
 	}
 	var signatures []SignatureFact
 	var arguments []CallArgumentFact
-	p.Extract(0, nil, &signatures)
-	a.Extract(0, nil, nil, &arguments)
-	(*Signatures[int])(nil).Extract(1, nil, &signatures)
-	(*Arguments[int])(nil).Extract(1, nil, nil, &arguments)
-	p.Extract(1, nil, nil)
-	a.Extract(1, nil, nil, nil)
+	r := declarationfacts.Reader[int]{}
+	ExtractSignatures(p, r, 0, nil, &signatures)
+	ExtractArguments(a, r, 0, nil, nil, &arguments)
+	ExtractSignatures((*Signatures)(nil), r, 1, nil, &signatures)
+	ExtractArguments((*Arguments)(nil), r, 1, nil, nil, &arguments)
+	ExtractSignatures(p, r, 1, nil, nil)
+	ExtractArguments(a, r, 1, nil, nil, nil)
 	if len(signatures) != 0 || len(arguments) != 0 {
 		t.Fatal("nil extraction changed facts")
 	}
@@ -113,7 +117,7 @@ func TestCompileParameterAndSpreadExtensionsFailClosed(t *testing.T) {
 		}
 	}
 	args := CallArgumentRule{NodeType: "call", ArgumentsField: "arguments", ListNodeType: "list", SpreadNodeType: "spread", SpreadNodeTypes: []string{"list"}}
-	a := CompileArguments(g, declarationfacts.Reader[int]{}, []CallArgumentRule{args})
+	a := CompileArguments(g, []CallArgumentRule{args})
 	args.SpreadNodeTypes[0] = "absent"
 	if a == nil || !a.rules[5].spread[6] || !a.rules[5].spread[3] {
 		t.Fatal("spread node types were not compiled and owned")
@@ -128,7 +132,7 @@ func TestCompileUntypedParametersAndValueRows(t *testing.T) {
 	good := SignatureRule{NodeType: "function", Kind: "function", NameField: "name", NameNodeType: "identifier", DelegateField: "type", DelegateNodeTypes: []string{"function"},
 		ParametersField: "parameters", SingleParameterField: "name", ListNodeTypes: []string{"list"}, RequireContainer: true,
 		Parameters: []ParameterRule{{NodeType: "identifier", NameSelf: true}, {NodeType: "parameter", NameNodeType: "identifier", Variadic: true}}}
-	p := CompileSignatures(g, declarationfacts.Reader[int]{}, []SignatureRule{good})
+	p := CompileSignatures(g, []SignatureRule{good})
 	if p == nil {
 		t.Fatal("untyped value row did not compile")
 	}
@@ -156,7 +160,110 @@ func TestCompileUntypedParametersAndValueRows(t *testing.T) {
 		}
 	}
 	standalone := CallArgumentRule{NodeType: "call", ArgumentsField: "arguments", ListNodeType: "list", Standalone: true}
-	if a := CompileArguments(g, declarationfacts.Reader[int]{}, []CallArgumentRule{standalone}); a == nil || !a.rules[5].standalone {
+	if a := CompileArguments(g, []CallArgumentRule{standalone}); a == nil || !a.rules[5].standalone {
 		t.Fatal("standalone flag lost")
 	}
+}
+
+func TestSignaturesAndArgumentsConcurrentReaders(t *testing.T) {
+	type node struct {
+		symbol     uint16
+		parent     int
+		children   []int
+		fields     []uint16
+		start, end uint32
+	}
+	g := testGrammar()
+	makeReader := func(nodes []node) declarationfacts.Reader[int] {
+		return declarationfacts.Reader[int]{
+			Language:   "unregistered",
+			Symbol:     func(n int) uint16 { return nodes[n].symbol },
+			Parent:     func(n int) int { return nodes[n].parent },
+			ChildCount: func(n int) int { return len(nodes[n].children) },
+			Child:      func(n, i int) int { return nodes[n].children[i] },
+			Field:      func(n, i int) uint16 { return nodes[n].fields[i] },
+			Missing:    func(int) bool { return false },
+			Named:      func(int) bool { return true },
+			Text:       func(n int, s []byte) string { return string(s[nodes[n].start:nodes[n].end]) },
+			NodeType:   func(n int) string { return g.Names[nodes[n].symbol] },
+			StartByte:  func(n int) uint32 { return nodes[n].start },
+			EndByte:    func(n int) uint32 { return nodes[n].end },
+		}
+	}
+
+	// function(name: identifier, parameters: list(parameter(name: identifier, type: identifier))) + call(arguments: list(identifier))
+	srcA := "fnA(x int) call(a)"
+	nodesA := []node{
+		{},
+		{symbol: 1, children: []int{2, 3, 7}, fields: []uint16{1, 2, 0}, start: 0, end: 18},
+		{symbol: 2, parent: 1, start: 0, end: 3},
+		{symbol: 3, parent: 1, children: []int{4}, fields: []uint16{0}, start: 3, end: 10},
+		{symbol: 4, parent: 3, children: []int{5, 6}, fields: []uint16{1, 3}, start: 4, end: 9},
+		{symbol: 2, parent: 4, start: 4, end: 5},
+		{symbol: 2, parent: 4, start: 6, end: 9},
+		{symbol: 5, parent: 1, children: []int{8}, fields: []uint16{4}, start: 11, end: 18},
+		{symbol: 3, parent: 7, children: []int{9}, fields: []uint16{0}, start: 15, end: 18},
+		{symbol: 2, parent: 8, start: 16, end: 17},
+	}
+	srcB := "fnB(y str) call(b, c)"
+	nodesB := []node{
+		{},
+		{symbol: 1, children: []int{2, 3, 7}, fields: []uint16{1, 2, 0}, start: 0, end: 21},
+		{symbol: 2, parent: 1, start: 0, end: 3},
+		{symbol: 3, parent: 1, children: []int{4}, fields: []uint16{0}, start: 3, end: 10},
+		{symbol: 4, parent: 3, children: []int{5, 6}, fields: []uint16{1, 3}, start: 4, end: 9},
+		{symbol: 2, parent: 4, start: 4, end: 5},
+		{symbol: 2, parent: 4, start: 6, end: 9},
+		{symbol: 5, parent: 1, children: []int{8}, fields: []uint16{4}, start: 11, end: 21},
+		{symbol: 3, parent: 7, children: []int{9, 10}, fields: []uint16{0, 0}, start: 15, end: 21},
+		{symbol: 2, parent: 8, start: 16, end: 17},
+		{symbol: 2, parent: 8, start: 19, end: 20},
+	}
+
+	sigs := CompileSignatures(g, []SignatureRule{{
+		NodeType: "function", Kind: "function", NameField: "name", NameNodeType: "identifier",
+		ParametersField: "parameters", ListNodeTypes: []string{"list"},
+		Parameters: []ParameterRule{{NodeType: "parameter", NameField: "name", NameNodeType: "identifier", TypeField: "type"}},
+	}})
+	args := CompileArguments(g, []CallArgumentRule{{
+		NodeType: "call", ArgumentsField: "arguments", ListNodeType: "list",
+		Kinds: []ExpressionKindRule{{NodeType: "identifier", Kind: "identifier"}},
+	}})
+	rA, rB := makeReader(nodesA), makeReader(nodesB)
+	accept := func(int, []byte) bool { return true }
+
+	var wantSigA, wantSigB []SignatureFact
+	var wantArgA, wantArgB []CallArgumentFact
+	ExtractSignatures(sigs, rA, 1, []byte(srcA), &wantSigA)
+	ExtractSignatures(sigs, rB, 1, []byte(srcB), &wantSigB)
+	ExtractArguments(args, rA, 1, []byte(srcA), accept, &wantArgA)
+	ExtractArguments(args, rB, 1, []byte(srcB), accept, &wantArgB)
+
+	var wg sync.WaitGroup
+	for gID := 0; gID < 8; gID++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := 0; i < 100; i++ {
+				var gotSig []SignatureFact
+				var gotArg []CallArgumentFact
+				if (id+i)%2 == 0 {
+					ExtractSignatures(sigs, rA, 1, []byte(srcA), &gotSig)
+					ExtractArguments(args, rA, 1, []byte(srcA), accept, &gotArg)
+					if !reflect.DeepEqual(gotSig, wantSigA) || !reflect.DeepEqual(gotArg, wantArgA) {
+						t.Errorf("tree A mismatch: sig=%#v arg=%#v", gotSig, gotArg)
+						return
+					}
+				} else {
+					ExtractSignatures(sigs, rB, 1, []byte(srcB), &gotSig)
+					ExtractArguments(args, rB, 1, []byte(srcB), accept, &gotArg)
+					if !reflect.DeepEqual(gotSig, wantSigB) || !reflect.DeepEqual(gotArg, wantArgB) {
+						t.Errorf("tree B mismatch: sig=%#v arg=%#v", gotSig, gotArg)
+						return
+					}
+				}
+			}
+		}(gID)
+	}
+	wg.Wait()
 }

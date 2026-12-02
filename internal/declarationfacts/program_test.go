@@ -1,6 +1,10 @@
 package declarationfacts
 
-import "testing"
+import (
+	"reflect"
+	"sync"
+	"testing"
+)
 
 func testGrammar() Grammar {
 	names := []string{"end", "var_spec", "identifier", "source_file"}
@@ -36,15 +40,15 @@ func TestCompileDropsUnresolvedRules(t *testing.T) {
 			case "container":
 				bad.ContainerNameField = "name"
 			}
-			if got := Compile(testGrammar(), Reader[int]{}, []Rule{bad}); got != nil {
+			if got := Compile(testGrammar(), []Rule{bad}); got != nil {
 				t.Fatal("unresolved rule compiled")
 			}
-			if got := Compile(testGrammar(), Reader[int]{}, []Rule{bad, good}); got == nil || len(got.rules[1]) != 1 {
+			if got := Compile(testGrammar(), []Rule{bad, good}); got == nil || len(got.rules[1]) != 1 {
 				t.Fatal("valid rule lost or invalid rule retained")
 			}
 		})
 	}
-	if got := Compile(testGrammar(), Reader[int]{}, nil); got != nil {
+	if got := Compile(testGrammar(), nil); got != nil {
 		t.Fatal("empty rules compiled")
 	}
 }
@@ -81,10 +85,10 @@ func TestCompileCopiesAncestorsAndExtractsSiblingNames(t *testing.T) {
 		EndByte:    func(n int) uint32 { return nodes[n].end },
 	}
 	rules := []Rule{{NodeType: "var_spec", Kind: "variable", NameField: "name", NameNodeType: "identifier", Ancestors: []string{"source_file"}}}
-	program := Compile(grammar, reader, rules)
+	program := Compile(grammar, rules)
 	rules[0].Ancestors[0] = "absent"
 	var facts []Fact
-	program.Extract(1, []byte(source), &facts)
+	Extract(program, reader, 1, []byte(source), &facts)
 	if len(facts) != 2 {
 		t.Fatalf("facts = %#v", facts)
 	}
@@ -96,9 +100,9 @@ func TestCompileCopiesAncestorsAndExtractsSiblingNames(t *testing.T) {
 			t.Errorf("fact %d = %#v, want %#v", i, facts[i], want)
 		}
 	}
-	program.Extract(0, []byte(source), &facts)
-	(*Program[int])(nil).Extract(1, []byte(source), &facts)
-	program.Extract(1, []byte(source), nil)
+	Extract(program, reader, 0, []byte(source), &facts)
+	Extract((*Program)(nil), reader, 1, []byte(source), &facts)
+	Extract(program, reader, 1, []byte(source), nil)
 	if len(facts) != 2 {
 		t.Fatal("nil extraction changed facts")
 	}
@@ -116,13 +120,13 @@ func TestCompileNewRuleFieldsFailClosed(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			bad := good
 			mutate(&bad)
-			if got := Compile(testGrammar(), Reader[int]{}, []Rule{bad}); got != nil {
+			if got := Compile(testGrammar(), []Rule{bad}); got != nil {
 				t.Fatal("invalid rule compiled")
 			}
 		})
 	}
 	ok := Rule{NodeType: "var_spec", Kind: "variable", NameSelf: true, NameNodeType: "var_spec", ParentChildField: "name", ParentChildNodeType: "identifier"}
-	if got := Compile(testGrammar(), Reader[int]{}, []Rule{ok}); got == nil {
+	if got := Compile(testGrammar(), []Rule{ok}); got == nil {
 		t.Fatal("valid self rule with a parent requirement failed to compile")
 	}
 	if !ValidRule(testGrammar(), ok) {
@@ -150,12 +154,12 @@ func TestResolveSymbolsReturnsEveryNamedSymbol(t *testing.T) {
 
 func TestCompileDropsUnresolvedNameWrappers(t *testing.T) {
 	rule := Rule{NodeType: "var_spec", Kind: "variable", NameField: "name", NameNodeType: "identifier", NameWrappers: []string{"source_file"}}
-	program := Compile(testGrammar(), Reader[int]{}, []Rule{rule})
+	program := Compile(testGrammar(), []Rule{rule})
 	rule.NameWrappers[0] = "absent"
 	if program == nil || !program.rules[1][0].wrappers[3] {
 		t.Fatal("wrapper rows were not compiled and owned")
 	}
-	if Compile(testGrammar(), Reader[int]{}, []Rule{rule}) != nil {
+	if Compile(testGrammar(), []Rule{rule}) != nil {
 		t.Fatal("rule with unresolved wrapper compiled")
 	}
 }
@@ -175,4 +179,84 @@ func TestShapeStaysTypesOnly(t *testing.T) {
 			t.Fatalf("%s shape = %q; want %q", kind, compiled.shape, want)
 		}
 	}
+}
+
+func TestProgramConcurrentReaders(t *testing.T) {
+	type node struct {
+		symbol     uint16
+		parent     int
+		children   []int
+		fields     []uint16
+		start, end uint32
+	}
+	makeReader := func(src string, nodes []node, g Grammar) Reader[int] {
+		return Reader[int]{
+			Language:   "unregistered",
+			Symbol:     func(n int) uint16 { return nodes[n].symbol },
+			Parent:     func(n int) int { return nodes[n].parent },
+			ChildCount: func(n int) int { return len(nodes[n].children) },
+			Child:      func(n, i int) int { return nodes[n].children[i] },
+			Field:      func(n, i int) uint16 { return nodes[n].fields[i] },
+			Missing:    func(int) bool { return false },
+			Named:      func(int) bool { return true },
+			Text:       func(n int, s []byte) string { return string(s[nodes[n].start:nodes[n].end]) },
+			NodeType:   func(n int) string { return g.Names[nodes[n].symbol] },
+			StartByte:  func(n int) uint32 { return nodes[n].start },
+			EndByte:    func(n int) uint32 { return nodes[n].end },
+		}
+	}
+	g := testGrammar()
+	srcA := "alpha string"
+	nodesA := []node{
+		{},
+		{symbol: 3, children: []int{2}, fields: []uint16{0}, end: uint32(len(srcA))},
+		{symbol: 1, parent: 1, children: []int{3}, fields: []uint16{1}, end: uint32(len(srcA))},
+		{symbol: 2, parent: 2, start: 0, end: 5},
+	}
+	srcB := "beta, gamma int"
+	nodesB := []node{
+		{},
+		{symbol: 3, children: []int{2}, fields: []uint16{0}, end: uint32(len(srcB))},
+		{symbol: 1, parent: 1, children: []int{3, 4}, fields: []uint16{1, 1}, end: uint32(len(srcB))},
+		{symbol: 2, parent: 2, start: 0, end: 4},
+		{symbol: 2, parent: 2, start: 6, end: 11},
+	}
+	readerA := makeReader(srcA, nodesA, g)
+	readerB := makeReader(srcB, nodesB, g)
+	program := Compile(g, []Rule{{NodeType: "var_spec", Kind: "variable", NameField: "name", NameNodeType: "identifier", Ancestors: []string{"source_file"}}})
+	if program == nil {
+		t.Fatal("Compile returned nil")
+	}
+
+	var wantA, wantB []Fact
+	Extract(program, readerA, 1, []byte(srcA), &wantA)
+	Extract(program, readerB, 1, []byte(srcB), &wantB)
+	if len(wantA) != 1 || len(wantB) != 2 {
+		t.Fatalf("unexpected baseline facts: A=%#v B=%#v", wantA, wantB)
+	}
+
+	var wg sync.WaitGroup
+	for gID := 0; gID < 8; gID++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := 0; i < 100; i++ {
+				var got []Fact
+				if (id+i)%2 == 0 {
+					Extract(program, readerA, 1, []byte(srcA), &got)
+					if !reflect.DeepEqual(got, wantA) {
+						t.Errorf("tree A mismatch: got %#v want %#v", got, wantA)
+						return
+					}
+				} else {
+					Extract(program, readerB, 1, []byte(srcB), &got)
+					if !reflect.DeepEqual(got, wantB) {
+						t.Errorf("tree B mismatch: got %#v want %#v", got, wantB)
+						return
+					}
+				}
+			}
+		}(gID)
+	}
+	wg.Wait()
 }

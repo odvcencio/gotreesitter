@@ -287,6 +287,45 @@ func (c *Cursor) ExecWithOptions(q *Query, reader ccore.NodeReader, node ccore.N
 	c.progressCallback = opts.ProgressCallback
 }
 
+// ClearTree releases references to the last executed query and tree reader
+// while retaining internal slice capacities for reuse across executions.
+func (c *Cursor) ClearTree() {
+	if c == nil {
+		return
+	}
+	c.query = nil
+	c.progressCallback = nil
+	c.armPredFilter = nil
+	c.workBudget = 0
+	c.workUsed = 0
+	c.workCount = 0
+	c.attemptWorkBudget = 0
+	c.patternAttemptWork = c.patternAttemptWork[:0]
+	c.patternLiveStates = c.patternLiveStates[:0]
+	c.didExceedMatchLimit = false
+	c.halted = false
+	c.maxStartDepth = math.MaxUint32
+	c.includedRange = bytePointRange{
+		startPoint: Point{0, 0},
+		endPoint:   pointMax,
+		startByte:  0,
+		endByte:    math.MaxUint32,
+	}
+	c.containingRange = bytePointRange{
+		startPoint: Point{0, 0},
+		endPoint:   pointMax,
+		startByte:  0,
+		endByte:    math.MaxUint32,
+	}
+	c.pool.maxCaptureListCount = math.MaxUint32
+	c.tc.reader = ccore.NodeReader{}
+	c.tc.lang = nil
+	c.tc.rootAlias = 0
+	c.tc.rootMask = 0
+	c.tc.stack = c.tc.stack[:0]
+	c.tc.occNodes = c.tc.occNodes[:0]
+}
+
 // OccurrenceParent returns the recorded parent occurrence ID and visible-child
 // ordinal of node under this cursor, or ok=false when node has no recorded
 // occurrence identity.
@@ -410,7 +449,9 @@ func (c *GenericCursor[N, TC]) chargeAttemptWork(patIdx uint16, units uint64) bo
 }
 
 // SetMaxStartDepth is C ts_query_cursor_set_max_start_depth (C/query.c:4874).
-func (c *GenericCursor[N, TC]) SetMaxStartDepth(maxStartDepth uint32) { c.maxStartDepth = maxStartDepth }
+func (c *GenericCursor[N, TC]) SetMaxStartDepth(maxStartDepth uint32) {
+	c.maxStartDepth = maxStartDepth
+}
 
 // SetArmPredicateFilter installs an optional callback evaluated when a lowered
 // alternation arm with arm-local predicates finishes, before competing states

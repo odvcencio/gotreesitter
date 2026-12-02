@@ -3,7 +3,9 @@ package gotreesitter
 import (
 	"fmt"
 	"strings"
+	"sync"
 
+	"github.com/odvcencio/gotreesitter/internal/ccore"
 	"github.com/odvcencio/gotreesitter/internal/declarationfacts"
 	"github.com/odvcencio/gotreesitter/internal/syntaxfacts"
 )
@@ -71,9 +73,9 @@ type FactProgram struct {
 	fields        factProgramFields
 	importer      factImporter
 	hasOperations bool
-	declarations  *declarationfacts.Program[*Node]
-	signatures    *syntaxfacts.Signatures[*Node]
-	arguments     *syntaxfacts.Arguments[*Node]
+	declarations  *declarationfacts.Program
+	signatures    *syntaxfacts.Signatures
+	arguments     *syntaxfacts.Arguments
 }
 
 type factInstruction uint16
@@ -188,7 +190,7 @@ func WithDeclarationRules(rules []DeclarationRule) FactProgramOption {
 		if p.kinds&FactDeclarations == 0 {
 			return
 		}
-		p.declarations = declarationfacts.Compile(p.factGrammar(), p.factReader(), rules)
+		p.declarations = declarationfacts.Compile(p.factGrammar(), rules)
 	}
 }
 
@@ -213,18 +215,7 @@ func (p *FactProgram) Extract(tree *Tree) FactSet {
 	}
 
 	var facts FactSet
-	if p.hasOperations {
-		p.extractNode(root, tree.Source(), p.importer != factImporterNone, &facts)
-	}
-	if p.declarations != nil {
-		p.declarations.Extract(root, tree.Source(), &facts.Declarations)
-	}
-	if p.signatures != nil {
-		p.signatures.Extract(root, tree.Source(), &facts.Signatures)
-	}
-	if p.arguments != nil {
-		p.arguments.Extract(root, tree.Source(), p.acceptArgumentCall, &facts.CallArguments)
-	}
+	p.extractTo(tree, root, &facts)
 	return facts
 }
 
@@ -260,17 +251,62 @@ func (p *FactProgram) ExtractInto(tree *Tree, dst *FactSet) {
 	if p == nil || tree == nil || tree.Language() != p.language || (!p.hasOperations && p.declarations == nil && p.signatures == nil && p.arguments == nil) {
 		return
 	}
-	if p.hasOperations {
-		p.extractNode(tree.RootNode(), tree.Source(), p.importer != factImporterNone, dst)
+	root := tree.RootNode()
+	if root == nil {
+		return
 	}
+	p.extractTo(tree, root, dst)
+}
+
+func (p *FactProgram) extractTo(tree *Tree, root *Node, dst *FactSet) {
+	source := tree.Source()
+	if rd, _, startVal, ok := directCoreTreeRoot(tree); ok {
+		if p.hasOperations {
+			p.extractCoreNode(rd, startVal, source, p.importer != factImporterNone, dst)
+		}
+		if p.declarations != nil || p.signatures != nil || p.arguments != nil {
+			walk := acquireCoreFactWalk()
+			defer releaseCoreFactWalk(walk)
+			if startFact, ok := walk.init(rd, p.language, root); ok {
+				if p.declarations != nil {
+					declarationfacts.Extract(p.declarations, walk, startFact, source, &dst.Declarations)
+				}
+				if p.signatures != nil {
+					syntaxfacts.ExtractSignatures(p.signatures, walk, startFact, source, &dst.Signatures)
+				}
+				if p.arguments != nil {
+					syntaxfacts.ExtractArguments(p.arguments, walk, startFact, source, func(id coreFactID, src []byte) bool {
+						return p.acceptArgumentCallCore(rd, walk.nodeVal(id), src)
+					}, &dst.CallArguments)
+				}
+				return
+			}
+			reader := publicFactReader{lang: p.language}
+			if p.declarations != nil {
+				declarationfacts.Extract(p.declarations, reader, root, source, &dst.Declarations)
+			}
+			if p.signatures != nil {
+				syntaxfacts.ExtractSignatures(p.signatures, reader, root, source, &dst.Signatures)
+			}
+			if p.arguments != nil {
+				syntaxfacts.ExtractArguments(p.arguments, reader, root, source, p.acceptArgumentCall, &dst.CallArguments)
+			}
+		}
+		return
+	}
+
+	if p.hasOperations {
+		p.extractNode(root, source, p.importer != factImporterNone, dst)
+	}
+	reader := publicFactReader{lang: p.language}
 	if p.declarations != nil {
-		p.declarations.Extract(tree.RootNode(), tree.Source(), &dst.Declarations)
+		declarationfacts.Extract(p.declarations, reader, root, source, &dst.Declarations)
 	}
 	if p.signatures != nil {
-		p.signatures.Extract(tree.RootNode(), tree.Source(), &dst.Signatures)
+		syntaxfacts.ExtractSignatures(p.signatures, reader, root, source, &dst.Signatures)
 	}
 	if p.arguments != nil {
-		p.arguments.Extract(tree.RootNode(), tree.Source(), p.acceptArgumentCall, &dst.CallArguments)
+		syntaxfacts.ExtractArguments(p.arguments, reader, root, source, p.acceptArgumentCall, &dst.CallArguments)
 	}
 }
 
@@ -707,7 +743,7 @@ type CallArgumentRule = syntaxfacts.CallArgumentRule
 func WithSignatureRules(rules []SignatureRule) FactProgramOption {
 	return func(p *FactProgram) {
 		if p.kinds&FactSignatures != 0 {
-			p.signatures = syntaxfacts.CompileSignatures(p.factGrammar(), p.factReader(), rules)
+			p.signatures = syntaxfacts.CompileSignatures(p.factGrammar(), rules)
 		}
 	}
 }
@@ -719,7 +755,7 @@ func WithSignatureRules(rules []SignatureRule) FactProgramOption {
 func WithCallArgumentRules(rules []CallArgumentRule) FactProgramOption {
 	return func(p *FactProgram) {
 		if p.kinds&FactCallArguments != 0 {
-			p.arguments = syntaxfacts.CompileArguments(p.factGrammar(), p.factReader(), rules)
+			p.arguments = syntaxfacts.CompileArguments(p.factGrammar(), rules)
 		}
 	}
 }
@@ -731,13 +767,534 @@ func (p *FactProgram) factGrammar() declarationfacts.Grammar {
 		Field:  func(name string) (uint16, bool) { f, ok := lang.FieldByName(name); return uint16(f), ok }}
 }
 
-func (p *FactProgram) factReader() declarationfacts.Reader[*Node] {
-	lang := p.language
-	return declarationfacts.Reader[*Node]{Language: lang.Name,
-		Symbol: func(n *Node) uint16 { return uint16(n.Symbol()) }, Parent: (*Node).Parent,
-		ChildCount: nodeChildCountNoMaterialize, Child: func(n *Node, i int) *Node { return nodeChildAtForReason(n, i, materializeForParentAPI) },
-		Field: func(n *Node, i int) uint16 { return uint16(nodeFieldIDAt(n, i)) }, Missing: (*Node).IsMissing, Named: (*Node).IsNamed,
-		Text: (*Node).Text, NodeType: func(n *Node) string { return n.Type(lang) }, StartByte: (*Node).StartByte, EndByte: (*Node).EndByte}
+type publicFactReader struct {
+	lang *Language
+}
+
+func (r publicFactReader) Lang() string               { return r.lang.Name }
+func (r publicFactReader) NodeSymbol(n *Node) uint16  { return uint16(n.Symbol()) }
+func (r publicFactReader) NodeParent(n *Node) *Node   { return n.Parent() }
+func (r publicFactReader) NodeChildCount(n *Node) int { return nodeChildCountNoMaterialize(n) }
+func (r publicFactReader) NodeChild(n *Node, i int) *Node {
+	return nodeChildAtForReason(n, i, materializeForParentAPI)
+}
+func (r publicFactReader) NodeField(n *Node, i int) uint16   { return uint16(nodeFieldIDAt(n, i)) }
+func (r publicFactReader) NodeMissing(n *Node) bool          { return n.IsMissing() }
+func (r publicFactReader) NodeNamed(n *Node) bool            { return n.IsNamed() }
+func (r publicFactReader) NodeText(n *Node, s []byte) string { return n.Text(s) }
+func (r publicFactReader) NodeTypeName(n *Node) string       { return n.Type(r.lang) }
+func (r publicFactReader) NodeStartByte(n *Node) uint32      { return n.StartByte() }
+func (r publicFactReader) NodeEndByte(n *Node) uint32        { return n.EndByte() }
+func (r publicFactReader) EnterNode(*Node)                   {}
+func (r publicFactReader) LeaveNode()                        {}
+
+// coreFactID is a compact 4-byte index into coreFactWalk's LIFO arena.
+// Zero represents the null node; valid IDs start at 1.
+type coreFactID uint32
+
+type coreWalkFrame struct {
+	nodeID     coreFactID
+	nodesMark  int
+	kidsStart  int
+	kidsLen    int
+	kidsLoaded bool
+}
+
+type coreAuxSlot struct {
+	nodeID coreFactID
+	start  int
+	count  int
+}
+
+type coreFactWalk struct {
+	rd      ccore.NodeReader
+	lang    *Language
+	vals    []ccore.Node
+	parents []coreFactID
+	stack   []coreWalkFrame
+	aux     [8]coreAuxSlot
+	auxNext uint32
+}
+
+var coreFactWalkPool = sync.Pool{
+	New: func() any {
+		return &coreFactWalk{}
+	},
+}
+
+const (
+	coreFactWalkMaxPoolVals  = 8192
+	coreFactWalkMaxPoolStack = 256
+)
+
+func acquireCoreFactWalk() *coreFactWalk {
+	return coreFactWalkPool.Get().(*coreFactWalk)
+}
+
+func releaseCoreFactWalk(w *coreFactWalk) {
+	if w == nil {
+		return
+	}
+	w.rd = ccore.NodeReader{}
+	w.lang = nil
+	w.aux = [8]coreAuxSlot{}
+	w.auxNext = 0
+	if cap(w.vals) > coreFactWalkMaxPoolVals {
+		w.vals = nil
+		w.parents = nil
+	} else {
+		w.vals = w.vals[:0]
+		w.parents = w.parents[:0]
+	}
+	if cap(w.stack) > coreFactWalkMaxPoolStack {
+		w.stack = nil
+	} else {
+		w.stack = w.stack[:0]
+	}
+	coreFactWalkPool.Put(w)
+}
+
+var _ declarationfacts.NodeReader[coreFactID] = (*coreFactWalk)(nil)
+
+func (w *coreFactWalk) init(rd ccore.NodeReader, lang *Language, root *Node) (coreFactID, bool) {
+	w.rd = rd
+	w.lang = lang
+	w.vals = append(w.vals[:0], ccore.Node{})
+	w.parents = append(w.parents[:0], 0)
+	w.stack = w.stack[:0]
+	w.aux = [8]coreAuxSlot{}
+	w.auxNext = 0
+	if root == nil || root.value.H == 0 {
+		return 0, false
+	}
+	if root.parent == nil {
+		w.vals = append(w.vals, root.value)
+		w.parents = append(w.parents, 0)
+		return 1, true
+	}
+	var chainBuf [32]*Node
+	chain := chainBuf[:0]
+	for cur := root; cur != nil; cur = cur.parent {
+		if cur.owner != root.owner || cur.value.H == 0 {
+			return 0, false
+		}
+		chain = append(chain, cur)
+	}
+	for i, j := 0, len(chain)-1; i < j; i, j = i+1, j-1 {
+		chain[i], chain[j] = chain[j], chain[i]
+	}
+	w.vals = append(w.vals, chain[0].value)
+	w.parents = append(w.parents, 0)
+	cur := coreFactID(1)
+	for step := 0; step < len(chain)-1; step++ {
+		w.EnterNode(cur)
+		ord := int(chain[step+1].value.Ordinal)
+		next := w.NodeChild(cur, ord)
+		if next == 0 {
+			return 0, false
+		}
+		nv := w.vals[next]
+		if nv.H == 0 || nv.H != chain[step+1].value.H || nv.Start != chain[step+1].value.Start {
+			return 0, false
+		}
+		cur = next
+	}
+	return cur, true
+}
+
+func (w *coreFactWalk) nodeVal(id coreFactID) ccore.Node {
+	if id == 0 || int(id) >= len(w.vals) {
+		return ccore.Node{}
+	}
+	return w.vals[id]
+}
+
+func (w *coreFactWalk) Lang() string { return w.lang.Name }
+
+func (w *coreFactWalk) NodeSymbol(id coreFactID) uint16 {
+	if id == 0 || int(id) >= len(w.vals) {
+		return 0
+	}
+	return uint16(w.rd.Symbol(w.vals[id]))
+}
+
+func (w *coreFactWalk) NodeParent(id coreFactID) coreFactID {
+	if id == 0 || int(id) >= len(w.parents) {
+		return 0
+	}
+	return w.parents[id]
+}
+
+func (w *coreFactWalk) NodeChildCount(id coreFactID) int {
+	if id == 0 || int(id) >= len(w.vals) {
+		return 0
+	}
+	return int(w.rd.ChildCount(w.vals[id]))
+}
+
+func (w *coreFactWalk) appendChildren(id coreFactID) (int, int) {
+	start := len(w.vals)
+	w.vals = w.rd.Children(w.vals[id], w.vals)
+	count := len(w.vals) - start
+	if count == 0 {
+		return start, 0
+	}
+	if need := len(w.vals); cap(w.parents) < need {
+		newCap := cap(w.parents) * 2
+		if newCap < need {
+			newCap = need
+		}
+		grown := make([]coreFactID, len(w.parents), newCap)
+		copy(grown, w.parents)
+		w.parents = grown
+	}
+	w.parents = w.parents[:len(w.vals)]
+	for i := start; i < len(w.vals); i++ {
+		w.parents[i] = id
+	}
+	return start, count
+}
+
+func (w *coreFactWalk) childrenRange(id coreFactID) (int, int) {
+	if id == 0 || int(id) >= len(w.vals) {
+		return 0, 0
+	}
+	if n := len(w.stack); n > 0 {
+		if top := &w.stack[n-1]; top.nodeID == id {
+			if !top.kidsLoaded {
+				top.kidsStart, top.kidsLen = w.appendChildren(id)
+				top.kidsLoaded = true
+			}
+			return top.kidsStart, top.kidsLen
+		}
+		for i := n - 2; i >= 0; i-- {
+			if w.stack[i].nodeID == id && w.stack[i].kidsLoaded {
+				return w.stack[i].kidsStart, w.stack[i].kidsLen
+			}
+		}
+	}
+	for i := range w.aux {
+		if w.aux[i].nodeID == id {
+			return w.aux[i].start, w.aux[i].count
+		}
+	}
+	start, count := w.appendChildren(id)
+	slot := w.auxNext & 7
+	w.auxNext++
+	w.aux[slot] = coreAuxSlot{nodeID: id, start: start, count: count}
+	return start, count
+}
+
+func (w *coreFactWalk) NodeChild(id coreFactID, i int) coreFactID {
+	if id == 0 || i < 0 {
+		return 0
+	}
+	start, count := w.childrenRange(id)
+	if i >= count {
+		return 0
+	}
+	return coreFactID(start + i)
+}
+
+func (w *coreFactWalk) NodeField(id coreFactID, i int) uint16 {
+	if id == 0 || i < 0 {
+		return 0
+	}
+	start, count := w.childrenRange(id)
+	if i >= count {
+		return 0
+	}
+	return w.vals[start+i].Field
+}
+
+func (w *coreFactWalk) NodeMissing(id coreFactID) bool {
+	return id != 0 && int(id) < len(w.vals) && w.rd.Missing(w.vals[id])
+}
+
+func (w *coreFactWalk) NodeNamed(id coreFactID) bool {
+	return id != 0 && int(id) < len(w.vals) && w.rd.Named(w.vals[id])
+}
+
+func (w *coreFactWalk) NodeText(id coreFactID, source []byte) string {
+	if id == 0 || int(id) >= len(w.vals) {
+		return ""
+	}
+	return coreNodeText(w.rd, w.vals[id], source)
+}
+
+func (w *coreFactWalk) NodeTypeName(id coreFactID) string {
+	if id == 0 || int(id) >= len(w.vals) {
+		return ""
+	}
+	return coreNodeType(w.rd, w.vals[id], w.lang)
+}
+
+func (w *coreFactWalk) NodeStartByte(id coreFactID) uint32 {
+	if id == 0 || int(id) >= len(w.vals) {
+		return 0
+	}
+	return w.rd.StartByte(w.vals[id])
+}
+
+func (w *coreFactWalk) NodeEndByte(id coreFactID) uint32 {
+	if id == 0 || int(id) >= len(w.vals) {
+		return 0
+	}
+	return w.rd.EndByte(w.vals[id])
+}
+
+func (w *coreFactWalk) EnterNode(id coreFactID) {
+	w.stack = append(w.stack, coreWalkFrame{nodeID: id, nodesMark: len(w.vals)})
+}
+
+func (w *coreFactWalk) LeaveNode() {
+	topIdx := len(w.stack) - 1
+	if topIdx < 0 {
+		return
+	}
+	mark := w.stack[topIdx].nodesMark
+	w.stack = w.stack[:topIdx]
+	if mark < len(w.vals) {
+		w.vals = w.vals[:mark]
+		w.parents = w.parents[:mark]
+		for i := range w.aux {
+			if w.aux[i].nodeID != 0 && (int(w.aux[i].nodeID) >= mark || w.aux[i].start >= mark) {
+				w.aux[i] = coreAuxSlot{}
+			}
+		}
+	}
+}
+
+func (p *FactProgram) instructionCore(rd ccore.NodeReader, n ccore.Node) factInstruction {
+	if n.Null() {
+		return 0
+	}
+	symbol := int(rd.Symbol(n))
+	if symbol >= len(p.code) {
+		return 0
+	}
+	return p.code[symbol]
+}
+
+func (p *FactProgram) extractCoreNode(rd ccore.NodeReader, root ccore.Node, source []byte, importsActive bool, facts *FactSet) {
+	if root.Null() {
+		return
+	}
+	onlyImports := p.kinds&^FactImports == 0
+	suppressDepth := -1
+	rd.WalkVisible(root, func(n ccore.Node, depth int) bool {
+		if suppressDepth >= 0 && depth <= suppressDepth {
+			suppressDepth = -1
+		}
+		instruction := p.instructionCore(rd, n)
+		if instruction == 0 {
+			return true
+		}
+		defKind := factDefinitionKind(instruction & factDefinitionKindMask)
+		if defKind != factDefinitionNone {
+			if span, ok := p.definitionSpanCore(rd, n, defKind, source); ok {
+				if p.kinds&FactDefinitions != 0 {
+					facts.Definitions = append(facts.Definitions, span)
+				}
+				if instruction&factOpHeritage != 0 {
+					appendHeritageForCoreNodeWithSpan(span, rd, n, p.language, source, &facts.Heritage)
+				}
+			}
+		}
+		if instruction&factOpConstructor != 0 {
+			facts.Calls = append(facts.Calls, constructorRefCore(rd, n, p.language, source))
+		}
+		if instruction&factOpCall != 0 {
+			if ref, ok := p.callRefCore(rd, n, source); ok {
+				facts.Calls = append(facts.Calls, ref)
+			}
+		}
+		if importsActive && suppressDepth < 0 && instruction&factOpImport != 0 {
+			if !p.extractImportCoreNode(rd, n, source, &facts.Imports) {
+				if onlyImports {
+					return false
+				}
+				suppressDepth = depth
+			}
+		}
+		return true
+	})
+}
+
+func (p *FactProgram) definitionSpanCore(rd ccore.NodeReader, n ccore.Node, kind factDefinitionKind, source []byte) (DefinitionSpan, bool) {
+	nameNode, ok := factChildByFieldCore(rd, n, p.fields.definitionName)
+	if !ok {
+		nameNode, ok = p.firstDescendantWithRoleCore(rd, n, factRoleDefinitionName)
+	}
+	if !ok {
+		return DefinitionSpan{}, false
+	}
+	name := strings.TrimSpace(coreNodeText(rd, nameNode, source))
+	if name == "" {
+		return DefinitionSpan{}, false
+	}
+	return DefinitionSpan{
+		Lang:          p.language.Name,
+		Kind:          kind.String(),
+		Name:          name,
+		NodeType:      coreNodeType(rd, n, p.language),
+		StartByte:     rd.StartByte(n),
+		EndByte:       rd.EndByte(n),
+		NameStartByte: rd.StartByte(nameNode),
+		NameEndByte:   rd.EndByte(nameNode),
+	}, true
+}
+
+func (p *FactProgram) callRefCore(rd ccore.NodeReader, n ccore.Node, source []byte) (CallRef, bool) {
+	target, ok := factChildByAnyFieldCore(rd, n, p.fields.callTarget[:])
+	if !ok && rd.ChildCount(n) > 0 {
+		var kidBuf [16]ccore.Node
+		for _, child := range rd.Children(n, kidBuf[:0]) {
+			if p.instructionCore(rd, child)&factRoleCallTargetSkip != 0 {
+				continue
+			}
+			target = child
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		target = ccore.Node{}
+	}
+	name, receiver, nameStart, nameEnd := p.expressionNameCore(rd, target, source)
+	if name == "" {
+		return CallRef{}, false
+	}
+	return CallRef{
+		Lang:          p.language.Name,
+		Kind:          "call",
+		Name:          name,
+		Receiver:      receiver,
+		NodeType:      coreNodeType(rd, n, p.language),
+		StartByte:     rd.StartByte(n),
+		EndByte:       rd.EndByte(n),
+		NameStartByte: nameStart,
+		NameEndByte:   nameEnd,
+	}, true
+}
+
+func (p *FactProgram) expressionNameCore(rd ccore.NodeReader, n ccore.Node, source []byte) (name, receiver string, nameStart, nameEnd uint32) {
+	if n.Null() {
+		return "", "", 0, 0
+	}
+	nameNode, ok := factChildByAnyFieldCore(rd, n, p.fields.expressionName[:])
+	if !ok {
+		nameNode, ok = p.lastDescendantWithRoleCore(rd, n, factRoleCallName)
+	}
+	if ok {
+		name = strings.TrimSpace(coreNodeText(rd, nameNode, source))
+		nameStart = rd.StartByte(nameNode)
+		nameEnd = rd.EndByte(nameNode)
+		nStart := rd.StartByte(n)
+		if nameStart > nStart && int(nameStart) <= len(source) {
+			receiver = strings.TrimSpace(string(source[nStart:nameStart]))
+			receiver = strings.TrimRight(receiver, ".")
+		}
+		return name, receiver, nameStart, nameEnd
+	}
+
+	text := strings.TrimSpace(coreNodeText(rd, n, source))
+	if text == "" {
+		return "", "", 0, 0
+	}
+	name = lastDottedName(text)
+	if name == "" {
+		return "", "", 0, 0
+	}
+	if index := strings.LastIndex(text, name); index >= 0 {
+		nameStart = rd.StartByte(n) + uint32(index)
+		nameEnd = nameStart + uint32(len(name))
+		receiver = strings.TrimRight(strings.TrimSpace(text[:index]), ".")
+	}
+	return name, receiver, nameStart, nameEnd
+}
+
+func factChildByAnyFieldCore(rd ccore.NodeReader, n ccore.Node, fields []FieldID) (ccore.Node, bool) {
+	if n.Null() || rd.ChildCount(n) == 0 {
+		return ccore.Node{}, false
+	}
+	var kidBuf [16]ccore.Node
+	kids := rd.Children(n, kidBuf[:0])
+	for _, field := range fields {
+		if field == 0 {
+			continue
+		}
+		for _, child := range kids {
+			if FieldID(child.Field) == field {
+				return child, true
+			}
+		}
+	}
+	return ccore.Node{}, false
+}
+
+func factChildByFieldCore(rd ccore.NodeReader, n ccore.Node, field FieldID) (ccore.Node, bool) {
+	if n.Null() || field == 0 || rd.ChildCount(n) == 0 {
+		return ccore.Node{}, false
+	}
+	var kidBuf [16]ccore.Node
+	for _, child := range rd.Children(n, kidBuf[:0]) {
+		if FieldID(child.Field) == field {
+			return child, true
+		}
+	}
+	return ccore.Node{}, false
+}
+
+func (p *FactProgram) firstDescendantWithRoleCore(rd ccore.NodeReader, n ccore.Node, role factInstruction) (ccore.Node, bool) {
+	if n.Null() {
+		return ccore.Node{}, false
+	}
+	var found ccore.Node
+	foundOK := false
+	rd.WalkVisible(n, func(cur ccore.Node, _ int) bool {
+		if foundOK {
+			return false
+		}
+		if p.instructionCore(rd, cur)&role != 0 {
+			found = cur
+			foundOK = true
+			return false
+		}
+		return true
+	})
+	return found, foundOK
+}
+
+func (p *FactProgram) lastDescendantWithRoleCore(rd ccore.NodeReader, n ccore.Node, role factInstruction) (ccore.Node, bool) {
+	if n.Null() {
+		return ccore.Node{}, false
+	}
+	var found ccore.Node
+	foundOK := false
+	rd.WalkVisible(n, func(cur ccore.Node, _ int) bool {
+		if p.instructionCore(rd, cur)&role != 0 {
+			found = cur
+			foundOK = true
+		}
+		return true
+	})
+	return found, foundOK
+}
+
+func (p *FactProgram) extractImportCoreNode(rd ccore.NodeReader, n ccore.Node, source []byte, refs *[]ImportRef) bool {
+	switch p.importer {
+	case factImporterGo:
+		return extractGoImportCoreNode(rd, n, p.language, source, refs)
+	case factImporterJava:
+		return extractJavaImportCoreNode(rd, n, p.language, source, refs)
+	case factImporterPython:
+		return extractPythonImportCoreNode(rd, n, p.language, source, refs)
+	case factImporterStarlark:
+		return extractStarlarkImportCoreNode(rd, n, p.language, source, refs)
+	default:
+		return true
+	}
 }
 
 func (p *FactProgram) acceptArgumentCall(n *Node, source []byte) bool {
@@ -745,5 +1302,13 @@ func (p *FactProgram) acceptArgumentCall(n *Node, source []byte) bool {
 		return false
 	}
 	_, ok := p.callRef(n, source)
+	return ok
+}
+
+func (p *FactProgram) acceptArgumentCallCore(rd ccore.NodeReader, n ccore.Node, source []byte) bool {
+	if !isCallNode(p.language.Name, coreNodeType(rd, n, p.language)) {
+		return false
+	}
+	_, ok := p.callRefCore(rd, n, source)
 	return ok
 }

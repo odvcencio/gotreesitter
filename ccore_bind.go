@@ -5761,3 +5761,334 @@ func (c *QueryCursor) nextMatchCoreNode() (QueryMatch, bool) {
 		}, true
 	}
 }
+
+// ---------------------------------------------------------------------------
+// Direct ccore.NodeReader consumer helpers (zero public *Node header creation)
+// ---------------------------------------------------------------------------
+
+// directCoreTreeRoot returns the live core reader, root header, and start
+// occurrence value for tree when it is eligible for direct core reads (no
+// overlay, offset, synthetic backing, release, or language mismatch).
+func directCoreTreeRoot(tree *Tree) (ccore.NodeReader, *Node, ccore.Node, bool) {
+	if tree == nil {
+		return ccore.NodeReader{}, nil, ccore.Node{}, false
+	}
+	root := tree.RootNode()
+	lang := tree.Language()
+	if root == nil || lang == nil {
+		return ccore.NodeReader{}, nil, ccore.Node{}, false
+	}
+	o := ccoreDirectOwnerOf(root)
+	if o == nil || o.lang != lang || root.value.H == 0 {
+		return ccore.NodeReader{}, nil, ccore.Node{}, false
+	}
+	return o.rd, root, root.value, true
+}
+
+// coreNodeText mirrors Node.Text(source) exactly: an out-of-range span yields "".
+func coreNodeText(rd ccore.NodeReader, n ccore.Node, source []byte) string {
+	if n.Null() {
+		return ""
+	}
+	start := int(rd.StartByte(n))
+	end := int(rd.EndByte(n))
+	if end < start || start > len(source) || end > len(source) {
+		return ""
+	}
+	return string(source[start:end])
+}
+
+// coreNodeType mirrors Node.Type(lang) directly over rd.
+func coreNodeType(rd ccore.NodeReader, n ccore.Node, lang *Language) string {
+	if n.Null() || lang == nil {
+		return ""
+	}
+	return symbolTypeName(Symbol(rd.Symbol(n)), lang)
+}
+
+// coreNodeRange returns the canonical UTF-8 byte/point range of n over rd.
+func coreNodeRange(rd ccore.NodeReader, n ccore.Node) Range {
+	if n.Null() {
+		return Range{}
+	}
+	end := rd.End(n)
+	return Range{
+		StartByte:  n.Start.Bytes(),
+		EndByte:    end.Bytes(),
+		StartPoint: Point{Row: n.Start.Row(), Column: n.Start.Col()},
+		EndPoint:   Point{Row: end.Row(), Column: end.Col()},
+	}
+}
+
+// coreChildByFieldID mirrors Node.ChildByFieldName using ccore.NodeReader.ChildByFieldID
+// so direct and hidden/inherited fields resolve identically without interning *Node headers.
+func coreChildByFieldID(rd ccore.NodeReader, n ccore.Node, fid FieldID) (ccore.Node, bool) {
+	if n.Null() || fid == 0 {
+		return ccore.Node{}, false
+	}
+	return rd.ChildByFieldID(n, uint16(fid))
+}
+
+func coreChildByFieldName(rd ccore.NodeReader, n ccore.Node, name string, lang *Language) (ccore.Node, bool) {
+	if n.Null() || lang == nil {
+		return ccore.Node{}, false
+	}
+	fid, ok := lang.FieldByName(name)
+	if !ok || fid == 0 {
+		return ccore.Node{}, false
+	}
+	return coreChildByFieldID(rd, n, fid)
+}
+
+func walkCoreTree(rd ccore.NodeReader, root ccore.Node, visit func(ccore.Node) bool) {
+	rd.WalkVisible(root, func(n ccore.Node, _ int) bool {
+		return visit(n)
+	})
+}
+
+func firstDescendantByTypeCore(rd ccore.NodeReader, n ccore.Node, lang *Language, types ...string) (ccore.Node, bool) {
+	if n.Null() {
+		return ccore.Node{}, false
+	}
+	var found ccore.Node
+	foundOK := false
+	rd.WalkVisible(n, func(cur ccore.Node, _ int) bool {
+		if foundOK {
+			return false
+		}
+		typ := coreNodeType(rd, cur, lang)
+		for _, want := range types {
+			if typ == want {
+				found = cur
+				foundOK = true
+				return false
+			}
+		}
+		return true
+	})
+	return found, foundOK
+}
+
+func firstDescendantTextCore(rd ccore.NodeReader, n ccore.Node, lang *Language, source []byte, types ...string) string {
+	if child, ok := firstDescendantByTypeCore(rd, n, lang, types...); ok {
+		return coreNodeText(rd, child, source)
+	}
+	return ""
+}
+
+func lastDescendantByTypeCore(rd ccore.NodeReader, n ccore.Node, lang *Language, types ...string) (ccore.Node, bool) {
+	if n.Null() {
+		return ccore.Node{}, false
+	}
+	var found ccore.Node
+	foundOK := false
+	rd.WalkVisible(n, func(cur ccore.Node, _ int) bool {
+		typ := coreNodeType(rd, cur, lang)
+		for _, want := range types {
+			if typ == want {
+				found = cur
+				foundOK = true
+				break
+			}
+		}
+		return true
+	})
+	return found, foundOK
+}
+
+func collectDescendantsByTypeCore(rd ccore.NodeReader, n ccore.Node, lang *Language, typ string) []ccore.Node {
+	if n.Null() {
+		return nil
+	}
+	var out []ccore.Node
+	rd.WalkVisible(n, func(cur ccore.Node, _ int) bool {
+		if coreNodeType(rd, cur, lang) == typ {
+			out = append(out, cur)
+		}
+		return true
+	})
+	return out
+}
+
+var coreQueryCursorPool = sync.Pool{
+	New: func() any {
+		return query.NewCursor()
+	},
+}
+
+func acquireCoreQueryCursor() *query.Cursor {
+	return coreQueryCursorPool.Get().(*query.Cursor)
+}
+
+func releaseCoreQueryCursor(cur *query.Cursor) {
+	if cur == nil {
+		return
+	}
+	cur.ClearTree()
+	coreQueryCursorPool.Put(cur)
+}
+
+// coreAncestors appends the visible ancestors strictly above target starting
+// from startVal down to target's direct visible parent, without interning any
+// public *Node headers.
+func coreAncestors(cur *query.Cursor, rd ccore.NodeReader, startVal, target ccore.Node, dst []ccore.Node) ([]ccore.Node, bool) {
+	if target.Null() {
+		return dst, false
+	}
+	if target.Ordinal == 0 && ccoreSameNode(target, startVal) {
+		return dst, true
+	}
+	if cur != nil && target.Ordinal != 0 {
+		var ordBuf [64]uint32
+		if ords, ok := cur.OccurrencePath(target, ordBuf[:0]); ok && len(ords) > 0 {
+			dst = append(dst, startVal)
+			curVal := startVal
+			for i := 0; i < len(ords)-1; i++ {
+				next, ok := rd.Child(curVal, ords[i])
+				if !ok {
+					return dst, false
+				}
+				curVal = next
+				dst = append(dst, curVal)
+			}
+			return dst, true
+		}
+	}
+	var pathBuf [64]ccore.Node
+	path := pathBuf[:0]
+	if !ccoreDescendPath(rd, startVal, target, rd.EndByte(target), 0, 0, &path) || len(path) == 0 {
+		return dst, false
+	}
+	dst = append(dst, startVal)
+	dst = append(dst, path[:len(path)-1]...)
+	return dst, true
+}
+
+func coreNodeMatchesAnyType(rd ccore.NodeReader, n ccore.Node, names []string, lang *Language) bool {
+	if n.Null() || lang == nil {
+		return false
+	}
+	if typeNameMatchesAny(coreNodeType(rd, n, lang), names) {
+		return true
+	}
+	internal := Symbol(rd.Symbol(n))
+	public := lang.PublicSymbol(internal)
+	for _, name := range names {
+		if nodeSymbolMatchesTypeName(internal, public, name, lang) {
+			return true
+		}
+	}
+	return false
+}
+
+// coreMatchesNodePredicatesList evaluates #has-parent?, #not-has-parent?,
+// #has-ancestor?, and #not-has-ancestor? directly over core value captures
+// using OccurrencePath without interning any public *Node headers.
+func (q *Query) coreMatchesNodePredicatesList(
+	preds []QueryPredicate,
+	ids [][2]uint16,
+	caps []query.NodeCapture,
+	cur *query.Cursor,
+	rd ccore.NodeReader,
+	startNode *Node,
+	startVal ccore.Node,
+	lang *Language,
+) bool {
+	var ancBuf [64]ccore.Node
+	for idx := range preds {
+		pred := &preds[idx]
+		var parentOnly, negated bool
+		switch pred.kind {
+		case predicateHasParent:
+			parentOnly = true
+		case predicateNotHasParent:
+			parentOnly = true
+			negated = true
+		case predicateHasAncestor:
+		case predicateNotHasAncestor:
+			negated = true
+		default:
+			continue
+		}
+		leftID := ids[idx][0]
+		found, matched := false, false
+		for _, c := range caps {
+			if c.Index != leftID || c.Node.Null() {
+				continue
+			}
+			found = true
+			ancs, ok := coreAncestors(cur, rd, startVal, c.Node, ancBuf[:0])
+			if ok {
+				if parentOnly {
+					if len(ancs) > 0 {
+						if coreNodeMatchesAnyType(rd, ancs[len(ancs)-1], pred.values, lang) {
+							matched = true
+							break
+						}
+					} else if startNode != nil && startNode.parent != nil {
+						if nodeTypeMatchesAnyWithReader(startNode.parent, pred.values, lang, publicQueryReader{}) {
+							matched = true
+							break
+						}
+					}
+				} else {
+					for i := len(ancs) - 1; i >= 0; i-- {
+						if coreNodeMatchesAnyType(rd, ancs[i], pred.values, lang) {
+							matched = true
+							break
+						}
+					}
+					if matched {
+						break
+					}
+					if startNode != nil {
+						for p := startNode.parent; p != nil; p = p.Parent() {
+							if nodeTypeMatchesAnyWithReader(p, pred.values, lang, publicQueryReader{}) {
+								matched = true
+								break
+							}
+						}
+						if matched {
+							break
+						}
+					}
+				}
+			}
+		}
+		if !(found && (matched != negated)) {
+			return false
+		}
+	}
+	return true
+}
+
+// installCoreValueArmPredFilter evaluates arm-local alternation predicates
+// directly over value captures without interning any public *Node headers.
+func installCoreValueArmPredFilter(
+	cur *query.Cursor,
+	rd ccore.NodeReader,
+	q *Query,
+	armPreds []coreArmPredGroup,
+	startNode *Node,
+	startVal ccore.Node,
+	lang *Language,
+	source []byte,
+) {
+	if len(armPreds) == 0 {
+		return
+	}
+	cur.SetArmPredicateFilter(func(armID uint16, caps []query.NodeCapture) bool {
+		idx := int(armID) - 1
+		if idx < 0 || idx >= len(armPreds) {
+			return true
+		}
+		grp := &armPreds[idx]
+		if grp.hasNonNodePreds && !q.coreMatchesNonNodePredicatesList(grp.preds, grp.predCaptureIDs, caps, rd, source) {
+			return false
+		}
+		if grp.hasNodePreds && !q.coreMatchesNodePredicatesList(grp.preds, grp.predCaptureIDs, caps, cur, rd, startNode, startVal, lang) {
+			return false
+		}
+		return true
+	})
+}

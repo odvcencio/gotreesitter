@@ -323,6 +323,20 @@ func *TreeCursor.GotoPrevNamedSibling() bool
 func *TreeCursor.GotoPrevSibling() bool
 func *TreeCursor.Reset(node *Node)
 func *TreeCursor.ResetTree(tree *Tree)
+func *coreFactWalk.EnterNode(id coreFactID)
+func *coreFactWalk.Lang() string
+func *coreFactWalk.LeaveNode()
+func *coreFactWalk.NodeChild(id coreFactID, i int) coreFactID
+func *coreFactWalk.NodeChildCount(id coreFactID) int
+func *coreFactWalk.NodeEndByte(id coreFactID) uint32
+func *coreFactWalk.NodeField(id coreFactID, i int) uint16
+func *coreFactWalk.NodeMissing(id coreFactID) bool
+func *coreFactWalk.NodeNamed(id coreFactID) bool
+func *coreFactWalk.NodeParent(id coreFactID) coreFactID
+func *coreFactWalk.NodeStartByte(id coreFactID) uint32
+func *coreFactWalk.NodeSymbol(id coreFactID) uint16
+func *coreFactWalk.NodeText(id coreFactID, source []byte) string
+func *coreFactWalk.NodeTypeName(id coreFactID) string
 func *coreScanTokenSource.Close()
 func *coreScanTokenSource.Next() Token
 func *coreScanTokenSource.RebuildTokenSource(source []byte, lang *Language) (TokenSource, error)
@@ -444,6 +458,20 @@ func WrapLanguageBlobEnvelope(compressed []byte) ([]byte, error)
 func WrapLanguageBlobVersionHeader(payload []byte, minRuntimeVersion uint32, generatorVersion string) ([]byte, error)
 func factDefinitionKind.String() string
 func outlineError.Error() string
+func publicFactReader.EnterNode(*Node)
+func publicFactReader.Lang() string
+func publicFactReader.LeaveNode()
+func publicFactReader.NodeChild(n *Node, i int) *Node
+func publicFactReader.NodeChildCount(n *Node) int
+func publicFactReader.NodeEndByte(n *Node) uint32
+func publicFactReader.NodeField(n *Node, i int) uint16
+func publicFactReader.NodeMissing(n *Node) bool
+func publicFactReader.NodeNamed(n *Node) bool
+func publicFactReader.NodeParent(n *Node) *Node
+func publicFactReader.NodeStartByte(n *Node) uint32
+func publicFactReader.NodeSymbol(n *Node) uint16
+func publicFactReader.NodeText(n *Node, s []byte) string
+func publicFactReader.NodeTypeName(n *Node) string
 func publicQueryReader.CaptureName(capture QueryCapture) string
 func publicQueryReader.CaptureNode(capture QueryCapture) *Node
 func publicQueryReader.CaptureRangeOverride(capture QueryCapture) (uint32, uint32, Point, Point, bool)
@@ -482,7 +510,7 @@ type ExternalScanner interface { Create() any Destroy(payload any) Serialize(pay
 type ExternalScannerState struct { Data []byte }
 type ExternalSymbolResolver struct { byName map[string]Symbol byIndex []Symbol }
 type FactKind uint8
-type FactProgram struct { language *Language kinds FactKind code []factInstruction fields factProgramFields importer factImporter hasOperations bool declarations *declarationfacts.Program[*Node] signatures *syntaxfacts.Signatures[*Node] arguments *syntaxfacts.Arguments[*Node] }
+type FactProgram struct { language *Language kinds FactKind code []factInstruction fields factProgramFields importer factImporter hasOperations bool declarations *declarationfacts.Program signatures *syntaxfacts.Signatures arguments *syntaxfacts.Arguments }
 type FactProgramOption func(*FactProgram)
 type FactSet struct { Definitions []DefinitionSpan Calls []CallRef Heritage []HeritageRef Imports []ImportRef Declarations []DeclarationFact `json:",omitempty"` Signatures []SignatureFact `json:",omitempty"` CallArguments []CallArgumentFact `json:",omitempty"` }
 type FieldID uint16
@@ -556,7 +584,7 @@ type StateID uint32
 type Symbol uint16
 type SymbolMetadata struct { Name string Visible bool Named bool Supertype bool GeneratedRepeatAux bool }
 type Tag struct { Kind string Name string Range Range NameRange Range }
-type Tagger struct { parser *Parser query *Query lang *Language tokenSourceFactory func(source []byte) TokenSource matchesBuf []QueryMatch }
+type Tagger struct { parser *Parser query *Query lang *Language tokenSourceFactory func(source []byte) TokenSource matchesBuf []QueryMatch coreCursor *query.Cursor coreCapsBuf []queryValueCapture[ccore.Node] }
 type TaggerOption func(*Tagger)
 type Token struct { Text string StartByte uint32 EndByte uint32 StartPoint Point EndPoint Point lexerLookaheadEndByte uint32 missingStackRef uint32 ExternalScannerStartByte uint32 lexerSkippedPrefixStart uint32 Symbol Symbol Missing bool NoLookahead bool ExternalScannerToken bool lexFlags tokenLexFlags }
 type TokenSource interface { Next() Token }

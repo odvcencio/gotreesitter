@@ -3,6 +3,7 @@ package gotreesitter
 import (
 	"strings"
 
+	"github.com/odvcencio/gotreesitter/internal/ccore"
 	"github.com/odvcencio/gotreesitter/internal/declarationfacts"
 	"github.com/odvcencio/gotreesitter/internal/syntaxfacts"
 )
@@ -102,6 +103,16 @@ func ExtractDefinitionSpans(tree *Tree) []DefinitionSpan {
 	}
 	lang := tree.Language()
 	source := tree.Source()
+	if rd, _, start, ok := directCoreTreeRoot(tree); ok {
+		var spans []DefinitionSpan
+		rd.WalkVisible(start, func(n ccore.Node, _ int) bool {
+			if span, ok := definitionSpanForCoreNode(rd, n, lang, source); ok {
+				spans = append(spans, span)
+			}
+			return true
+		})
+		return spans
+	}
 	var spans []DefinitionSpan
 	walkTree(tree.RootNode(), lang, func(n *Node) bool {
 		if span, ok := definitionSpanForNode(n, lang, source); ok {
@@ -120,6 +131,16 @@ func ExtractCalls(tree *Tree) []CallRef {
 	}
 	lang := tree.Language()
 	source := tree.Source()
+	if rd, _, start, ok := directCoreTreeRoot(tree); ok {
+		var refs []CallRef
+		rd.WalkVisible(start, func(n ccore.Node, _ int) bool {
+			if ref, ok := callRefForCoreNode(rd, n, lang, source); ok {
+				refs = append(refs, ref)
+			}
+			return true
+		})
+		return refs
+	}
 	var refs []CallRef
 	walkTree(tree.RootNode(), lang, func(n *Node) bool {
 		if ref, ok := callRefForNode(n, lang, source); ok {
@@ -138,6 +159,14 @@ func ExtractHeritage(tree *Tree) []HeritageRef {
 	}
 	lang := tree.Language()
 	source := tree.Source()
+	if rd, _, start, ok := directCoreTreeRoot(tree); ok {
+		var refs []HeritageRef
+		rd.WalkVisible(start, func(n ccore.Node, _ int) bool {
+			appendHeritageForCoreNode(rd, n, lang, source, &refs)
+			return true
+		})
+		return refs
+	}
 	var refs []HeritageRef
 	walkTree(tree.RootNode(), lang, func(n *Node) bool {
 		appendHeritageForNode(n, lang, source, &refs)
@@ -155,6 +184,9 @@ func EnclosingDefinition(tree *Tree, byteOffset uint32) (DefinitionSpan, bool) {
 	}
 	lang := tree.Language()
 	source := tree.Source()
+	if rd, root, start, ok := directCoreTreeRoot(tree); ok {
+		return enclosingDefinitionCore(rd, root, start, byteOffset, lang, source)
+	}
 	for n := tree.NamedNodeAtByte(byteOffset); n != nil; n = n.Parent() {
 		if span, ok := definitionSpanForNode(n, lang, source); ok {
 			return span, true
@@ -597,4 +629,387 @@ func lastDescendantByType(n *Node, lang *Language, types ...string) *Node {
 	}
 	walk(n)
 	return found
+}
+
+func enclosingDefinitionCore(rd ccore.NodeReader, root *Node, start ccore.Node, byteOffset uint32, lang *Language, source []byte) (DefinitionSpan, bool) {
+	sb, eb := rd.StartByte(start), rd.EndByte(start)
+	if byteOffset < sb || byteOffset > eb {
+		return DefinitionSpan{}, false
+	}
+	endByte := byteOffset
+	if byteOffset < eb {
+		endByte = byteOffset + 1
+	}
+
+	// Mirror Node.NamedNodeAtByte -> descendantForByteRangeContainedCore
+	// without interning any public *Node headers.
+	var bestChainBuf [64]ccore.Node
+	bestChain := bestChainBuf[:0]
+	bestValid := false
+	if rd.Named(start) {
+		bestChain = append(bestChain, start)
+		bestValid = true
+	}
+
+	type frame struct {
+		start int
+		end   int
+		idx   int
+	}
+	var curChainBuf [64]ccore.Node
+	curChain := append(curChainBuf[:0], start)
+	var kidBuf [64]ccore.Node
+	kidPool := kidBuf[:0]
+	var stackBuf [32]frame
+	stack := stackBuf[:0]
+	if rd.ChildCount(start) > 0 {
+		s := len(kidPool)
+		kidPool = rd.Children(start, kidPool)
+		stack = append(stack, frame{start: s, end: len(kidPool), idx: s})
+	}
+	for len(stack) > 0 {
+		top := &stack[len(stack)-1]
+		if top.idx >= top.end {
+			kidPool = kidPool[:top.start]
+			stack = stack[:len(stack)-1]
+			if len(curChain) > 1 {
+				curChain = curChain[:len(curChain)-1]
+			}
+			continue
+		}
+		k := kidPool[top.idx]
+		top.idx++
+		ksb, keb := rd.StartByte(k), rd.EndByte(k)
+		if byteOffset < ksb || endByte > keb {
+			continue
+		}
+		curChain = append(curChain, k)
+		if rd.Named(k) {
+			bestChain = append(bestChain[:0], curChain...)
+			bestValid = true
+		}
+		if rd.ChildCount(k) > 0 {
+			s := len(kidPool)
+			kidPool = rd.Children(k, kidPool)
+			stack = append(stack, frame{start: s, end: len(kidPool), idx: s})
+		} else {
+			curChain = curChain[:len(curChain)-1]
+		}
+	}
+	if !bestValid {
+		return DefinitionSpan{}, false
+	}
+	for i := len(bestChain) - 1; i >= 0; i-- {
+		if span, ok := definitionSpanForCoreNode(rd, bestChain[i], lang, source); ok {
+			return span, true
+		}
+	}
+	if root != nil {
+		for p := root.parent; p != nil; p = p.Parent() {
+			if span, ok := definitionSpanForNode(p, lang, source); ok {
+				return span, true
+			}
+		}
+	}
+	return DefinitionSpan{}, false
+}
+
+func definitionSpanForCoreNode(rd ccore.NodeReader, n ccore.Node, lang *Language, source []byte) (DefinitionSpan, bool) {
+	if n.Null() || lang == nil {
+		return DefinitionSpan{}, false
+	}
+	sym := rd.Symbol(n)
+	if int(sym) >= len(lang.SymbolNames) {
+		return DefinitionSpan{}, false
+	}
+	nodeType := lang.SymbolNames[sym]
+	kind := definitionKind(lang.Name, nodeType)
+	if kind == "" {
+		return DefinitionSpan{}, false
+	}
+	nameNode, ok := definitionNameCoreNode(rd, n, lang)
+	if !ok {
+		return DefinitionSpan{}, false
+	}
+	name := strings.TrimSpace(coreNodeText(rd, nameNode, source))
+	if name == "" {
+		return DefinitionSpan{}, false
+	}
+	return DefinitionSpan{
+		Lang:          lang.Name,
+		Kind:          kind,
+		Name:          name,
+		NodeType:      nodeType,
+		StartByte:     rd.StartByte(n),
+		EndByte:       rd.EndByte(n),
+		NameStartByte: rd.StartByte(nameNode),
+		NameEndByte:   rd.EndByte(nameNode),
+	}, true
+}
+
+func definitionNameCoreNode(rd ccore.NodeReader, n ccore.Node, lang *Language) (ccore.Node, bool) {
+	if child, ok := coreChildByFieldName(rd, n, "name", lang); ok {
+		return child, true
+	}
+	return firstDescendantByTypeCore(rd, n, lang,
+		"type_identifier",
+		"identifier",
+		"field_identifier",
+		"property_identifier",
+	)
+}
+
+func callRefForCoreNode(rd ccore.NodeReader, n ccore.Node, lang *Language, source []byte) (CallRef, bool) {
+	if n.Null() || lang == nil {
+		return CallRef{}, false
+	}
+	sym := rd.Symbol(n)
+	if int(sym) >= len(lang.SymbolNames) {
+		return CallRef{}, false
+	}
+	nodeType := lang.SymbolNames[sym]
+	if !isCallNode(lang.Name, nodeType) {
+		return CallRef{}, false
+	}
+	target, _ := callTargetCoreNode(rd, n, lang)
+	name, receiver, nameStart, nameEnd := expressionNameCore(rd, target, lang, source)
+	if name == "" {
+		return CallRef{}, false
+	}
+	return CallRef{
+		Lang:          lang.Name,
+		Kind:          "call",
+		Name:          name,
+		Receiver:      receiver,
+		NodeType:      nodeType,
+		StartByte:     rd.StartByte(n),
+		EndByte:       rd.EndByte(n),
+		NameStartByte: nameStart,
+		NameEndByte:   nameEnd,
+	}, true
+}
+
+// constructorRefCore records the site even when its target is computed at runtime.
+func constructorRefCore(rd ccore.NodeReader, n ccore.Node, lang *Language, source []byte) CallRef {
+	ref := CallRef{Lang: lang.Name, Kind: "constructor", NodeType: "new_expression", StartByte: rd.StartByte(n), EndByte: rd.EndByte(n)}
+	target, ok := coreChildByFieldName(rd, n, "constructor", lang)
+	if !ok {
+		return ref
+	}
+	name := target
+	switch coreNodeType(rd, target, lang) {
+	case "identifier":
+	case "member_expression":
+		prop, okProp := coreChildByFieldName(rd, target, "property", lang)
+		object, okObj := coreChildByFieldName(rd, target, "object", lang)
+		if !okProp || coreNodeType(rd, prop, lang) != "property_identifier" || !okObj {
+			return ref
+		}
+		name = prop
+		base := object
+		for !base.Null() && coreNodeType(rd, base, lang) == "member_expression" {
+			next, ok := coreChildByFieldName(rd, base, "object", lang)
+			if !ok {
+				base = ccore.Node{}
+				break
+			}
+			base = next
+		}
+		if base.Null() {
+			return ref
+		}
+		switch coreNodeType(rd, base, lang) {
+		case "identifier", "this", "super":
+		default:
+			return ref
+		}
+		ref.Receiver = coreNodeText(rd, object, source)
+	default:
+		return ref
+	}
+	ref.Name, ref.NameStartByte, ref.NameEndByte = coreNodeText(rd, name, source), rd.StartByte(name), rd.EndByte(name)
+	return ref
+}
+
+func callTargetCoreNode(rd ccore.NodeReader, n ccore.Node, lang *Language) (ccore.Node, bool) {
+	for _, field := range []string{"function", "name", "constructor"} {
+		if child, ok := coreChildByFieldName(rd, n, field, lang); ok {
+			return child, true
+		}
+	}
+	if rd.ChildCount(n) == 0 {
+		return ccore.Node{}, false
+	}
+	var kidBuf [16]ccore.Node
+	for _, child := range rd.Children(n, kidBuf[:0]) {
+		switch coreNodeType(rd, child, lang) {
+		case "argument_list", "arguments", "type_arguments":
+			continue
+		case "(", ")":
+			continue
+		}
+		return child, true
+	}
+	return ccore.Node{}, false
+}
+
+func expressionNameCore(rd ccore.NodeReader, n ccore.Node, lang *Language, source []byte) (name, receiver string, nameStart, nameEnd uint32) {
+	if n.Null() {
+		return "", "", 0, 0
+	}
+	if child, ok := expressionNameCoreNode(rd, n, lang); ok {
+		name = strings.TrimSpace(coreNodeText(rd, child, source))
+		nameStart = rd.StartByte(child)
+		nameEnd = rd.EndByte(child)
+		nStart := rd.StartByte(n)
+		if nameStart > nStart && int(nameStart) <= len(source) {
+			receiver = strings.TrimSpace(string(source[nStart:nameStart]))
+			receiver = strings.TrimRight(receiver, ".")
+		}
+		return name, receiver, nameStart, nameEnd
+	}
+	text := strings.TrimSpace(coreNodeText(rd, n, source))
+	if text == "" {
+		return "", "", 0, 0
+	}
+	name = lastDottedName(text)
+	if name == "" {
+		return "", "", 0, 0
+	}
+	if idx := strings.LastIndex(text, name); idx >= 0 {
+		nameStart = rd.StartByte(n) + uint32(idx)
+		nameEnd = nameStart + uint32(len(name))
+		receiver = strings.TrimRight(strings.TrimSpace(text[:idx]), ".")
+	}
+	return name, receiver, nameStart, nameEnd
+}
+
+func expressionNameCoreNode(rd ccore.NodeReader, n ccore.Node, lang *Language) (ccore.Node, bool) {
+	for _, field := range []string{"name", "field", "attribute", "property"} {
+		if child, ok := coreChildByFieldName(rd, n, field, lang); ok {
+			return child, true
+		}
+	}
+	return lastDescendantByTypeCore(rd, n, lang,
+		"field_identifier",
+		"property_identifier",
+		"identifier",
+		"type_identifier",
+	)
+}
+
+func appendHeritageForCoreNode(rd ccore.NodeReader, n ccore.Node, lang *Language, source []byte, refs *[]HeritageRef) {
+	span, ok := definitionSpanForCoreNode(rd, n, lang, source)
+	if !ok {
+		return
+	}
+	appendHeritageForCoreNodeWithSpan(span, rd, n, lang, source, refs)
+}
+
+func appendHeritageForCoreNodeWithSpan(span DefinitionSpan, rd ccore.NodeReader, n ccore.Node, lang *Language, source []byte, refs *[]HeritageRef) {
+	switch lang.Name {
+	case "java":
+		appendJavaHeritageCore(span, rd, n, source, refs)
+	case "python":
+		appendPythonHeritageCore(span, rd, n, lang, source, refs)
+	case "javascript", "typescript", "tsx":
+		appendECMAHeritageCore(span, rd, n, lang, source, refs)
+	}
+}
+
+func appendJavaHeritageCore(span DefinitionSpan, rd ccore.NodeReader, n ccore.Node, source []byte, refs *[]HeritageRef) {
+	if span.Kind != "class" && span.Kind != "interface" && span.Kind != "record" {
+		return
+	}
+	header := declarationHeader(coreNodeText(rd, n, source))
+	startByte := rd.StartByte(n)
+	appendDelimitedHeritage(span, header, "extends", "extends", []string{"implements", "permits"}, startByte, refs)
+	appendDelimitedHeritage(span, header, "implements", "implements", []string{"permits"}, startByte, refs)
+}
+
+func appendPythonHeritageCore(span DefinitionSpan, rd ccore.NodeReader, n ccore.Node, lang *Language, source []byte, refs *[]HeritageRef) {
+	bases, ok := coreChildByFieldName(rd, n, "superclasses", lang)
+	if !ok || rd.ChildCount(bases) == 0 {
+		return
+	}
+	var kidBuf [16]ccore.Node
+	for _, base := range rd.Children(bases, kidBuf[:0]) {
+		if !rd.Named(base) {
+			continue
+		}
+		switch coreNodeType(rd, base, lang) {
+		case "keyword_argument", "dictionary_splat":
+			continue
+		}
+		appendHeritageExpressionCore(span, "base", rd, base, base, lang, source, refs)
+	}
+}
+
+func appendECMAHeritageCore(span DefinitionSpan, rd ccore.NodeReader, n ccore.Node, lang *Language, source []byte, refs *[]HeritageRef) {
+	if rd.ChildCount(n) == 0 {
+		return
+	}
+	var clauseBuf [16]ccore.Node
+	var partBuf [16]ccore.Node
+	for _, clause := range rd.Children(n, clauseBuf[:0]) {
+		if !rd.Named(clause) {
+			continue
+		}
+		switch coreNodeType(rd, clause, lang) {
+		case "extends_type_clause":
+			appendHeritageListCore(span, "extends", rd, clause, lang, source, refs)
+		case "class_heritage":
+			if rd.ChildCount(clause) == 0 {
+				continue
+			}
+			for _, part := range rd.Children(clause, partBuf[:0]) {
+				if !rd.Named(part) {
+					continue
+				}
+				switch coreNodeType(rd, part, lang) {
+				case "extends_clause":
+					base, okBase := coreChildByFieldName(rd, part, "value", lang)
+					if !okBase {
+						continue
+					}
+					end, okEnd := coreChildByFieldName(rd, part, "type_arguments", lang)
+					if !okEnd {
+						end = base
+					}
+					appendHeritageExpressionCore(span, "extends", rd, base, end, lang, source, refs)
+				case "implements_clause":
+					appendHeritageListCore(span, "implements", rd, part, lang, source, refs)
+				default:
+					// JavaScript puts its extends expression directly in class_heritage.
+					appendHeritageExpressionCore(span, "extends", rd, part, part, lang, source, refs)
+				}
+			}
+		}
+	}
+}
+
+func appendHeritageListCore(span DefinitionSpan, kind string, rd ccore.NodeReader, clause ccore.Node, lang *Language, source []byte, refs *[]HeritageRef) {
+	if rd.ChildCount(clause) == 0 {
+		return
+	}
+	var kidBuf [16]ccore.Node
+	for _, base := range rd.Children(clause, kidBuf[:0]) {
+		if !rd.Named(base) {
+			continue
+		}
+		appendHeritageExpressionCore(span, kind, rd, base, base, lang, source, refs)
+	}
+}
+
+func appendHeritageExpressionCore(span DefinitionSpan, kind string, rd ccore.NodeReader, base, end ccore.Node, lang *Language, source []byte, refs *[]HeritageRef) {
+	if base.Null() || end.Null() || rd.Extra(base) || rd.IsError(base) || rd.Missing(base) || rd.Missing(end) {
+		return
+	}
+	startByte, endByte := rd.StartByte(base), rd.EndByte(end)
+	*refs = append(*refs, HeritageRef{
+		Lang: span.Lang, Kind: kind, Name: span.Name, NodeType: span.NodeType,
+		StartByte: span.StartByte, EndByte: span.EndByte,
+		Parent: string(source[startByte:endByte]), ParentNodeType: coreNodeType(rd, base, lang),
+		ParentStartByte: startByte, ParentEndByte: endByte,
+	})
 }

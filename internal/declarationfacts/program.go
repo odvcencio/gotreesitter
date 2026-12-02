@@ -52,6 +52,26 @@ type Grammar struct {
 	Field  func(string) (uint16, bool)
 }
 
+// NodeReader is the compile-time-specialized reader seam used by fact
+// extractors. Passing the reader per extraction call keeps compiled programs
+// immutable and safe for concurrent use across independent trees.
+type NodeReader[N comparable] interface {
+	Lang() string
+	NodeSymbol(N) uint16
+	NodeParent(N) N
+	NodeChildCount(N) int
+	NodeChild(N, int) N
+	NodeField(N, int) uint16
+	NodeMissing(N) bool
+	NodeNamed(N) bool
+	NodeText(N, []byte) string
+	NodeTypeName(N) string
+	NodeStartByte(N) uint32
+	NodeEndByte(N) uint32
+	EnterNode(N)
+	LeaveNode()
+}
+
 // Reader adapts the parser's node representation without materializing wrappers.
 type Reader[N comparable] struct {
 	Language           string
@@ -66,6 +86,21 @@ type Reader[N comparable] struct {
 	NodeType           func(N) string
 	StartByte, EndByte func(N) uint32
 }
+
+func (r Reader[N]) Lang() string                  { return r.Language }
+func (r Reader[N]) NodeSymbol(n N) uint16         { return r.Symbol(n) }
+func (r Reader[N]) NodeParent(n N) N              { return r.Parent(n) }
+func (r Reader[N]) NodeChildCount(n N) int        { return r.ChildCount(n) }
+func (r Reader[N]) NodeChild(n N, i int) N        { return r.Child(n, i) }
+func (r Reader[N]) NodeField(n N, i int) uint16   { return r.Field(n, i) }
+func (r Reader[N]) NodeMissing(n N) bool          { return r.Missing(n) }
+func (r Reader[N]) NodeNamed(n N) bool            { return r.Named(n) }
+func (r Reader[N]) NodeText(n N, s []byte) string { return r.Text(n, s) }
+func (r Reader[N]) NodeTypeName(n N) string       { return r.NodeType(n) }
+func (r Reader[N]) NodeStartByte(n N) uint32      { return r.StartByte(n) }
+func (r Reader[N]) NodeEndByte(n N) uint32        { return r.EndByte(n) }
+func (r Reader[N]) EnterNode(N)                   {}
+func (r Reader[N]) LeaveNode()                    {}
 
 type compiledRule struct {
 	kind, shape                            string
@@ -87,19 +122,18 @@ type compiledRule struct {
 }
 
 // Program holds immutable compiled rules. Concurrent extractions need separate
-// destination slices. Compile returns nil when no rule can be resolved.
-type Program[N comparable] struct {
-	reader Reader[N]
-	rules  map[uint16][]compiledRule
-	names  map[uint16][]*Names[N]
+// destination slices and per-call readers. Compile returns nil when no rule can be resolved.
+type Program struct {
+	rules map[uint16][]compiledRule
+	names map[uint16][]*Names
 }
 
 // Compile resolves grammar data once and owns all retained ancestor storage.
-func Compile[N comparable](grammar Grammar, reader Reader[N], rules []Rule) *Program[N] {
-	var program *Program[N]
+func Compile(grammar Grammar, rules []Rule) *Program {
+	var program *Program
 	for _, rule := range rules {
 		compiled, ok := compileRule(grammar, rule)
-		names, validNames := CompileNames(grammar, reader, rule.TypeNames, rule.ContainerPath)
+		names, validNames := CompileNames(grammar, rule.TypeNames, rule.ContainerPath)
 		ok = ok && validNames
 		if !ok {
 			continue
@@ -107,7 +141,7 @@ func Compile[N comparable](grammar Grammar, reader Reader[N], rules []Rule) *Pro
 		set, _ := ResolveSymbols(grammar, rule.NodeType)
 		for symbol := range set {
 			if program == nil {
-				program = &Program[N]{reader: reader, rules: make(map[uint16][]compiledRule), names: make(map[uint16][]*Names[N])}
+				program = &Program{rules: make(map[uint16][]compiledRule), names: make(map[uint16][]*Names)}
 			}
 			program.rules[uint16(symbol)] = append(program.rules[uint16(symbol)], compiled)
 			program.names[uint16(symbol)] = append(program.names[uint16(symbol)], names)
@@ -194,51 +228,54 @@ func compileRule(grammar Grammar, rule Rule) (compiledRule, bool) {
 	return compiled, true
 }
 
-// Extract appends facts in source-tree order. A nil program or root does nothing.
-func (p *Program[N]) Extract(root N, source []byte, dst *[]Fact) {
+// Extract appends facts in source-tree order using r for this extraction.
+// A nil program, zero root, or nil destination does nothing.
+func Extract[N comparable, R NodeReader[N]](p *Program, r R, root N, source []byte, dst *[]Fact) {
 	var zero N
 	if p == nil || root == zero || dst == nil {
 		return
 	}
-	p.walk(root, source, dst)
+	walk(p, r, root, source, dst)
 }
 
-func (p *Program[N]) walk(n N, source []byte, dst *[]Fact) {
+func walk[N comparable, R NodeReader[N]](p *Program, r R, n N, source []byte, dst *[]Fact) {
 	var zero N
 	if n == zero {
 		return
 	}
-	p.appendFacts(n, source, dst)
-	for i, count := 0, p.reader.ChildCount(n); i < count; i++ {
-		p.walk(p.reader.Child(n, i), source, dst)
+	r.EnterNode(n)
+	appendFacts(p, r, n, source, dst)
+	for i, count := 0, r.NodeChildCount(n); i < count; i++ {
+		walk(p, r, r.NodeChild(n, i), source, dst)
 	}
+	r.LeaveNode()
 }
 
-func (p *Program[N]) childByField(n N, field uint16) N {
-	for i, count := 0, p.reader.ChildCount(n); i < count; i++ {
-		if p.reader.Field(n, i) == field {
-			return p.reader.Child(n, i)
+func childByField[N comparable, R NodeReader[N]](r R, n N, field uint16) N {
+	for i, count := 0, r.NodeChildCount(n); i < count; i++ {
+		if r.NodeField(n, i) == field {
+			return r.NodeChild(n, i)
 		}
 	}
 	var zero N
 	return zero
 }
 
-func (p *Program[N]) appendFacts(n N, source []byte, dst *[]Fact) {
+func appendFacts[N comparable, R NodeReader[N]](p *Program, r R, n N, source []byte, dst *[]Fact) {
 	var zero N
-	r := p.reader
-	for index, rule := range p.rules[r.Symbol(n)] {
+	sym := r.NodeSymbol(n)
+	for index, rule := range p.rules[sym] {
 		if rule.typeField != 0 {
-			typ := p.childByField(n, rule.typeField)
-			if typ == zero || !rule.typeNode[r.Symbol(typ)] {
+			typ := childByField(r, n, rule.typeField)
+			if typ == zero || !rule.typeNode[r.NodeSymbol(typ)] {
 				continue
 			}
 		}
 		ancestor, child := n, n
 		matches := true
 		for _, symbol := range rule.ancestors {
-			child, ancestor = ancestor, r.Parent(ancestor)
-			if ancestor == zero || !HasSymbol(symbol, r.Symbol(ancestor)) {
+			child, ancestor = ancestor, r.NodeParent(ancestor)
+			if ancestor == zero || !HasSymbol(symbol, r.NodeSymbol(ancestor)) {
 				matches = false
 				break
 			}
@@ -246,13 +283,13 @@ func (p *Program[N]) appendFacts(n N, source []byte, dst *[]Fact) {
 		if !matches {
 			continue
 		}
-		if rule.parentField != 0 && !HasFieldChild(r, r.Parent(n), rule.parentField, rule.parentTypes) {
+		if rule.parentField != 0 && !HasFieldChild(r, r.NodeParent(n), rule.parentField, rule.parentTypes) {
 			continue
 		}
-		names := p.names[r.Symbol(n)][index]
+		names := p.names[sym][index]
 		var containers []Container[N]
 		if len(names.containers) > 0 {
-			containers = names.Containers(ancestor, source)
+			containers = Containers(names, r, ancestor, source)
 			if len(containers) == 0 {
 				continue
 			}
@@ -261,36 +298,36 @@ func (p *Program[N]) appendFacts(n N, source []byte, dst *[]Fact) {
 		if rule.containerNameField != 0 {
 			// A named ancestor must declare this exact body, not an anonymous body
 			// nested inside it. Never infer ownership from the nearest name alone.
-			if p.childByField(ancestor, rule.containerTypeField) != child {
+			if childByField(r, ancestor, rule.containerTypeField) != child {
 				continue
 			}
-			name := p.singleName(ancestor, rule.containerNameField, rule.containerNameType)
+			name := singleName(r, ancestor, rule.containerNameField, rule.containerNameType)
 			if name == zero {
 				continue
 			}
-			containerName = r.Text(name, source)
+			containerName = r.NodeText(name, source)
 			if containerName == "" || containerName == "_" {
 				continue
 			}
 		}
 		if rule.baseName {
 			// Named fields must never also become embeddings.
-			if rule.nameField != 0 && p.childByField(n, rule.nameField) != zero {
+			if rule.nameField != 0 && childByField(r, n, rule.nameField) != zero {
 				continue
 			}
 			emitted := false
 			typ := SingleChild(r, n)
-			for i, count := 0, r.ChildCount(n); ; i++ {
+			for i, count := 0, r.NodeChildCount(n); ; i++ {
 				if rule.baseNameField != 0 {
-					for i < count && r.Field(n, i) != rule.baseNameField {
+					for i < count && r.NodeField(n, i) != rule.baseNameField {
 						i++
 					}
 					if i >= count {
 						break
 					}
-					typ = r.Child(n, i)
+					typ = r.NodeChild(n, i)
 				}
-				if p.appendBase(n, typ, rule, names, containerName, ancestor, containers, source, dst) {
+				if appendBase(r, n, typ, rule, names, containerName, ancestor, containers, source, dst) {
 					emitted = true
 				}
 				if rule.baseNameField == 0 {
@@ -303,22 +340,22 @@ func (p *Program[N]) appendFacts(n N, source []byte, dst *[]Fact) {
 			continue
 		}
 		if rule.nameSelf {
-			name := r.Text(n, source)
-			if r.Missing(n) || name == "" || name == "_" {
+			name := r.NodeText(n, source)
+			if r.NodeMissing(n) || name == "" || name == "_" {
 				continue
 			}
-			fact := Fact{Lang: r.Language, Kind: rule.kind, Name: name, NodeType: r.NodeType(n), StartByte: r.StartByte(n), EndByte: r.EndByte(n),
-				NameStartByte: r.StartByte(n), NameEndByte: r.EndByte(n), Shape: rule.shape, Container: containerName}
+			fact := Fact{Lang: r.Lang(), Kind: rule.kind, Name: name, NodeType: r.NodeTypeName(n), StartByte: r.NodeStartByte(n), EndByte: r.NodeEndByte(n),
+				NameStartByte: r.NodeStartByte(n), NameEndByte: r.NodeEndByte(n), Shape: rule.shape, Container: containerName}
 			if containerName != "" {
-				fact.ContainerStartByte, fact.ContainerEndByte = r.StartByte(ancestor), r.EndByte(ancestor)
+				fact.ContainerStartByte, fact.ContainerEndByte = r.NodeStartByte(ancestor), r.NodeEndByte(ancestor)
 			}
-			p.appendContainers(fact, containers, dst)
+			appendContainers(r, fact, containers, dst)
 			return
 		}
 		before := len(*dst)
-		for i, count := 0, r.ChildCount(n); i < count; i++ {
-			if r.Field(n, i) == rule.nameField {
-				p.appendName(&rule, r.Child(n, i), n, ancestor, containerName, containers, source, dst)
+		for i, count := 0, r.NodeChildCount(n); i < count; i++ {
+			if r.NodeField(n, i) == rule.nameField {
+				appendName(r, &rule, r.NodeChild(n, i), n, ancestor, containerName, containers, source, dst)
 			}
 		}
 		if len(*dst) > before {
@@ -328,14 +365,13 @@ func (p *Program[N]) appendFacts(n N, source []byte, dst *[]Fact) {
 }
 
 // appendBase emits one embedding for typ and reports whether it did.
-func (p *Program[N]) appendBase(n, typ N, rule compiledRule, names *Names[N], containerName string, ancestor N, containers []Container[N], source []byte, dst *[]Fact) bool {
+func appendBase[N comparable, R NodeReader[N]](r R, n, typ N, rule compiledRule, names *Names, containerName string, ancestor N, containers []Container[N], source []byte, dst *[]Fact) bool {
 	var zero N
-	r := p.reader
-	nameNode := names.Base(typ)
+	nameNode := Base(names, r, typ)
 	if nameNode == zero {
 		return false
 	}
-	name := r.Text(nameNode, source)
+	name := r.NodeText(nameNode, source)
 	excluded := name == "" || name == "_"
 	// A qualified identifier is a named reference, even when its base
 	// spelling matches a predeclared constraint term.
@@ -349,55 +385,54 @@ func (p *Program[N]) appendBase(n, typ N, rule compiledRule, names *Names[N], co
 	if excluded {
 		return false
 	}
-	f := Fact{Lang: r.Language, Kind: rule.kind, Name: name, NodeType: r.NodeType(n), StartByte: r.StartByte(n), EndByte: r.EndByte(n), NameStartByte: r.StartByte(nameNode), NameEndByte: r.EndByte(nameNode), Embedded: rule.embedded, Container: containerName}
+	f := Fact{Lang: r.Lang(), Kind: rule.kind, Name: name, NodeType: r.NodeTypeName(n), StartByte: r.NodeStartByte(n), EndByte: r.NodeEndByte(n), NameStartByte: r.NodeStartByte(nameNode), NameEndByte: r.NodeEndByte(nameNode), Embedded: rule.embedded, Container: containerName}
 	if containerName != "" {
-		f.ContainerStartByte, f.ContainerEndByte = r.StartByte(ancestor), r.EndByte(ancestor)
+		f.ContainerStartByte, f.ContainerEndByte = r.NodeStartByte(ancestor), r.NodeEndByte(ancestor)
 	}
-	p.appendContainers(f, containers, dst)
+	appendContainers(r, f, containers, dst)
 	return true
 }
 
 // appendName emits one fact for a name node, or one per binding inside a
 // wrapper node. Nodes of other types and underscore names produce nothing.
-func (p *Program[N]) appendName(rule *compiledRule, nameNode, n, ancestor N, containerName string, containers []Container[N], source []byte, dst *[]Fact) {
+func appendName[N comparable, R NodeReader[N]](r R, rule *compiledRule, nameNode, n, ancestor N, containerName string, containers []Container[N], source []byte, dst *[]Fact) {
 	var zero N
-	r := p.reader
-	if nameNode == zero || r.Missing(nameNode) {
+	if nameNode == zero || r.NodeMissing(nameNode) {
 		return
 	}
-	if rule.wrappers[r.Symbol(nameNode)] {
-		for i, count := 0, r.ChildCount(nameNode); i < count; i++ {
-			p.appendName(rule, r.Child(nameNode, i), n, ancestor, containerName, containers, source, dst)
+	if rule.wrappers[r.NodeSymbol(nameNode)] {
+		for i, count := 0, r.NodeChildCount(nameNode); i < count; i++ {
+			appendName(r, rule, r.NodeChild(nameNode, i), n, ancestor, containerName, containers, source, dst)
 		}
 		return
 	}
-	if !rule.nameType[r.Symbol(nameNode)] {
+	if !rule.nameType[r.NodeSymbol(nameNode)] {
 		return
 	}
-	name := r.Text(nameNode, source)
+	name := r.NodeText(nameNode, source)
 	if name == "" || name == "_" {
 		return
 	}
 	fact := Fact{
-		Lang: r.Language, Kind: rule.kind, Name: name, NodeType: r.NodeType(n),
-		StartByte: r.StartByte(n), EndByte: r.EndByte(n),
-		NameStartByte: r.StartByte(nameNode), NameEndByte: r.EndByte(nameNode),
+		Lang: r.Lang(), Kind: rule.kind, Name: name, NodeType: r.NodeTypeName(n),
+		StartByte: r.NodeStartByte(n), EndByte: r.NodeEndByte(n),
+		NameStartByte: r.NodeStartByte(nameNode), NameEndByte: r.NodeEndByte(nameNode),
 		Shape: rule.shape, Container: containerName,
 	}
 	if containerName != "" {
-		fact.ContainerStartByte, fact.ContainerEndByte = r.StartByte(ancestor), r.EndByte(ancestor)
+		fact.ContainerStartByte, fact.ContainerEndByte = r.NodeStartByte(ancestor), r.NodeEndByte(ancestor)
 	}
-	p.appendContainers(fact, containers, dst)
+	appendContainers(r, fact, containers, dst)
 }
 
-func (p *Program[N]) singleName(n N, field uint16, nodeType SymbolSet) N {
+func singleName[N comparable, R NodeReader[N]](r R, n N, field uint16, nodeType SymbolSet) N {
 	var zero, name N
-	for i, count := 0, p.reader.ChildCount(n); i < count; i++ {
-		if p.reader.Field(n, i) != field {
+	for i, count := 0, r.NodeChildCount(n); i < count; i++ {
+		if r.NodeField(n, i) != field {
 			continue
 		}
-		candidate := p.reader.Child(n, i)
-		if candidate == zero || !nodeType[p.reader.Symbol(candidate)] || p.reader.Missing(candidate) || name != zero {
+		candidate := r.NodeChild(n, i)
+		if candidate == zero || !nodeType[r.NodeSymbol(candidate)] || r.NodeMissing(candidate) || name != zero {
 			return zero
 		}
 		name = candidate
@@ -405,15 +440,15 @@ func (p *Program[N]) singleName(n N, field uint16, nodeType SymbolSet) N {
 	return name
 }
 
-func (p *Program[N]) appendContainers(f Fact, containers []Container[N], dst *[]Fact) {
+func appendContainers[N comparable, R NodeReader[N]](r R, f Fact, containers []Container[N], dst *[]Fact) {
 	if len(containers) == 0 {
 		*dst = append(*dst, f)
 		return
 	}
 	for _, c := range containers {
 		f.Container = c.Name
-		f.ContainerStartByte = p.reader.StartByte(c.Node)
-		f.ContainerEndByte = p.reader.EndByte(c.Node)
+		f.ContainerStartByte = r.NodeStartByte(c.Node)
+		f.ContainerEndByte = r.NodeEndByte(c.Node)
 		*dst = append(*dst, f)
 	}
 }
@@ -421,6 +456,6 @@ func (p *Program[N]) appendContainers(f Fact, containers []Container[N], dst *[]
 // ValidRule reports whether all of a rule's grammar references resolve.
 func ValidRule(g Grammar, rule Rule) bool {
 	_, ok := compileRule(g, rule)
-	_, namesOK := CompileNames(g, Reader[int]{}, rule.TypeNames, rule.ContainerPath)
+	_, namesOK := CompileNames(g, rule.TypeNames, rule.ContainerPath)
 	return ok && namesOK
 }

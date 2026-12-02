@@ -1,5 +1,10 @@
 package gotreesitter
 
+import (
+	"github.com/odvcencio/gotreesitter/internal/ccore"
+	"github.com/odvcencio/gotreesitter/internal/query"
+)
+
 // Tag represents a tagged symbol in source code, extracted by a Tagger.
 // Kind follows tree-sitter convention: "definition.function", "reference.call", etc.
 // Name is the captured symbol text (e.g., the function name).
@@ -36,7 +41,9 @@ type Tagger struct {
 	lang               *Language
 	tokenSourceFactory func(source []byte) TokenSource
 	// matchesBuf is reused across Tag calls to eliminate per-call slice allocation.
-	matchesBuf []QueryMatch
+	matchesBuf  []QueryMatch
+	coreCursor  *query.Cursor
+	coreCapsBuf []queryValueCapture[ccore.Node]
 }
 
 // TaggerOption configures a Tagger.
@@ -232,9 +239,16 @@ func (tg *Tagger) parseUTF16(source []uint16, oldTree *Tree) *Tree {
 }
 
 func (tg *Tagger) tagTree(tree *Tree) []Tag {
+	if tags, handled := tg.tagTreeCore(tree); handled {
+		return tags
+	}
 	// Reuse the matches buffer across calls to eliminate the per-call
 	// []QueryMatch allocation. ExecuteInto appends into the pre-allocated slice.
 	tg.matchesBuf = tg.query.ExecuteInto(tree, tg.matchesBuf[:0])
+	defer func() {
+		clear(tg.matchesBuf)
+		tg.matchesBuf = tg.matchesBuf[:0]
+	}()
 	if len(tg.matchesBuf) == 0 {
 		return nil
 	}
@@ -249,6 +263,137 @@ func (tg *Tagger) tagTree(tree *Tree) []Tag {
 		}
 	}
 	return tags
+}
+
+func (tg *Tagger) tagTreeCore(tree *Tree) ([]Tag, bool) {
+	rd, root, startVal, ok := directCoreTreeRoot(tree)
+	if !ok {
+		return nil, false
+	}
+	lang := tree.Language()
+	q := tg.query
+	cq, metaList, armPreds, ok := q.ensureCorePlan(lang)
+	if !ok {
+		return nil, false
+	}
+	if tg.coreCursor == nil {
+		tg.coreCursor = query.NewCursor()
+	}
+	cur := tg.coreCursor
+	defer func() {
+		cur.ClearTree()
+		clear(tg.coreCapsBuf)
+		tg.coreCapsBuf = tg.coreCapsBuf[:0]
+	}()
+
+	source := tree.Source()
+	cur.Exec(cq, rd, startVal)
+	if len(armPreds) > 0 {
+		installCoreValueArmPredFilter(cur, rd, q, armPreds, root, startVal, lang, source)
+	}
+	hasDisabledCaps := len(q.disabledCaptureName) > 0
+	var tags []Tag
+	matchedAny := false
+
+	for {
+		nm, ok := cur.NextMatch()
+		if !ok {
+			break
+		}
+		pi := int(nm.PatternIndex)
+		if q.isPatternDisabled(pi) {
+			continue
+		}
+		meta := &metaList[pi]
+		if meta.hasNonNodePredicates {
+			if !q.coreMatchesNonNodePredicatesList(q.patterns[pi].predicates, meta.predCaptureIDs, nm.Captures, rd, source) {
+				continue
+			}
+		}
+		if meta.hasNodePredicates {
+			if !q.coreMatchesNodePredicatesList(q.patterns[pi].predicates, meta.predCaptureIDs, nm.Captures, cur, rd, root, startVal, lang) {
+				continue
+			}
+		}
+		matchedAny = true
+
+		var tag Tag
+		if !meta.hasDirectives {
+			var (
+				hasName  bool
+				nameNode ccore.Node
+				kind     string
+				defNode  ccore.Node
+			)
+			for _, c := range nm.Captures {
+				name := cq.CaptureNameForID(uint32(c.Index))
+				if hasDisabledCaps && q.isCaptureDisabled(name) {
+					continue
+				}
+				switch {
+				case name == "name":
+					hasName = true
+					nameNode = c.Node
+				case len(name) > 11 && name[:11] == "definition." ||
+					len(name) > 10 && name[:10] == "reference.":
+					kind = name
+					defNode = c.Node
+				}
+			}
+			if kind != "" {
+				tag.Kind = kind
+				tag.Range = coreNodeRange(rd, defNode)
+				if hasName {
+					tag.Name = coreNodeText(rd, nameNode, source)
+					tag.NameRange = coreNodeRange(rd, nameNode)
+				}
+				if tag.Name == "" {
+					tag.Name = coreNodeText(rd, defNode, source)
+					tag.NameRange = tag.Range
+				}
+			}
+		} else {
+			caps := tg.coreCapsBuf[:0]
+			for _, c := range nm.Captures {
+				caps = append(caps, queryValueCapture[ccore.Node]{
+					Name: cq.CaptureNameForID(uint32(c.Index)),
+					Node: c.Node,
+				})
+			}
+			caps = coreApplyDirectives(q.patterns[pi].predicates, caps, rd, source)
+			tg.coreCapsBuf = caps
+			for _, c := range caps {
+				if hasDisabledCaps && q.isCaptureDisabled(c.Name) {
+					continue
+				}
+				switch {
+				case c.Name == "name":
+					tag.Name = queryValueCaptureText(c, rd, source)
+					tag.NameRange = queryValueCaptureRange(c, rd)
+				case len(c.Name) > 11 && c.Name[:11] == "definition." ||
+					len(c.Name) > 10 && c.Name[:10] == "reference.":
+					tag.Kind = c.Name
+					tag.Range = queryValueCaptureRange(c, rd)
+				}
+			}
+			if tag.Kind != "" && tag.Name == "" {
+				if tag.Range.EndByte >= tag.Range.StartByte && int(tag.Range.EndByte) <= len(source) {
+					tag.Name = string(source[tag.Range.StartByte:tag.Range.EndByte])
+				}
+				tag.NameRange = tag.Range
+			}
+		}
+		if tag.Kind != "" {
+			tags = append(tags, tag)
+		}
+	}
+	if !matchedAny {
+		return nil, true
+	}
+	if tags == nil {
+		return []Tag{}, true
+	}
+	return tags, true
 }
 
 func (tg *Tagger) tagTreeUTF16(tree *Tree) []UTF16Tag {

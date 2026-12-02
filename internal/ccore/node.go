@@ -549,19 +549,131 @@ func (r NodeReader) Children(n Node, dst []Node) []Node {
 	return dst
 }
 
+func ownFieldIn(fields []FieldEntry, structural int) uint16 {
+	for _, e := range fields {
+		if !e.Inherited && int(e.ChildIndex) == structural {
+			return e.FieldID
+		}
+	}
+	return 0
+}
+
 // ChildrenHidden is Children, and also reports whether a hidden child with
 // children passed a field down to its own children (a hidden node that the
 // parent's field map names, or one that inherits a field).
 func (r NodeReader) ChildrenHidden(n Node, dst []Node) ([]Node, bool) {
+	if n.H == 0 {
+		return dst, false
+	}
+	s := r.S
+	list, count := s.ChildSlots(n.H)
+	if count == 0 {
+		return dst, false
+	}
+	visTotal := int(s.VisibleChildCount(n.H))
+	if visTotal == 0 {
+		return dst, false
+	}
+	if cap(dst)-len(dst) < visTotal {
+		newCap := cap(dst) * 2
+		if newCap < len(dst)+visTotal {
+			newCap = len(dst) + visTotal
+		}
+		grown := make([]Node, len(dst), newCap)
+		copy(grown, dst)
+		dst = grown
+	}
+	prod := s.ProductionID(n.H)
+	t := r.T
+	var seq []Symbol
+	if prod != 0 && int(prod) < len(t.Base.Alias) {
+		seq = t.Base.Alias[prod]
+	}
+	var fields []FieldEntry
+	if int(prod) < len(t.FieldSlices) {
+		sl := t.FieldSlices[prod]
+		if sl[1] > 0 && int(sl[0])+int(sl[1]) <= len(t.FieldEntries) {
+			fields = t.FieldEntries[sl[0] : sl[0]+sl[1]]
+		}
+	}
+	pos := n.Start
+	structural := uint32(0)
+	vis := uint32(0)
+	hidden := false
+	large := LargeSlot(list)
+	for i := uint32(0); i < count; i++ {
+		child := s.ChildHandle(list, count, i)
+		extra := s.extra(child)
+		var alias Symbol
+		if !extra {
+			if int(structural) < len(seq) {
+				alias = seq[structural]
+			}
+			structural++
+		}
+		if i > 0 {
+			pos = lenAdd(pos, s.padding(child))
+		}
+		if s.visible(child) || alias != 0 {
+			slot := i
+			if !large {
+				slot = list + i
+			}
+			var f uint16
+			if !extra && len(fields) > 0 {
+				f = ownFieldIn(fields, int(structural)-1)
+			}
+			dst = append(dst, Node{
+				H:       child,
+				List:    list,
+				Slot:    slot,
+				Start:   pos,
+				Alias:   alias,
+				Field:   f,
+				CField:  f,
+				Ordinal: vis,
+			})
+			vis++
+		} else if s.VisibleChildCount(child) > 0 {
+			var f uint16
+			if len(fields) > 0 {
+				f = ownFieldIn(fields, int(structural)-1)
+			}
+			inh := f
+			if inh != 0 {
+				hidden = true
+			}
+			cur := f
+			if extra {
+				cur = 0
+			}
+			var subHidden bool
+			dst, vis, subHidden = r.childrenHiddenSubtree(child, pos, inh, cur, r.superBit(child), vis, dst)
+			if subHidden {
+				hidden = true
+			}
+		}
+		pos = lenAdd(pos, s.size(child))
+	}
+	return dst, hidden
+}
+
+// childrenHiddenSubtree flattens a hidden subtree with visible descendants
+// iteratively, matching C ts_node_child_iterator_next (C/node.c:80).
+func (r NodeReader) childrenHiddenSubtree(h Handle, start Length, inherited, curInh uint16, mask uint32, vis uint32, dst []Node) ([]Node, uint32, bool) {
 	type frame struct {
 		it        childIter
 		inherited uint16
 		curInh    uint16
 		mask      uint32
 	}
-	var stack [16]frame
-	st := append(stack[:0], frame{it: r.iterate(n)})
-	vis := uint32(0)
+	var stack [15]frame
+	st := append(stack[:0], frame{
+		it:        r.iterate(Node{H: h, Start: start}),
+		inherited: inherited,
+		curInh:    curInh,
+		mask:      mask,
+	})
 	hidden := false
 	for len(st) > 0 {
 		top := &st[len(st)-1]
@@ -601,7 +713,170 @@ func (r NodeReader) ChildrenHidden(n Node, dst []Node) ([]Node, bool) {
 			st = append(st, next) // top is not used after this
 		}
 	}
-	return dst, hidden
+	return dst, vis, hidden
+}
+
+// WalkVisible visits n and its visible descendants in C pre-order
+// (C/node.c:80 ts_node_child_iterator_next, C/node.c:568 ts_node__child),
+// flattening hidden nodes and applying parent production aliases without
+// allocating child slices or computing per-child fields. Depth is 0 for n and
+// increments by 1 for each visible level. Returning false skips descending into
+// that node's children.
+func (r NodeReader) WalkVisible(n Node, visit func(Node, int) bool) {
+	if n.Null() {
+		return
+	}
+	if !visit(n, 0) {
+		return
+	}
+	if r.S.VisibleChildCount(n.H) == 0 {
+		return
+	}
+	r.walkVisibleChildren(n.H, n.Start, 1, visit)
+}
+
+func (r NodeReader) walkVisibleChildren(h Handle, start Length, depth int, visit func(Node, int) bool) {
+	s := r.S
+	list, count := s.ChildSlots(h)
+	if count == 0 {
+		return
+	}
+	prod := s.ProductionID(h)
+	var seq []Symbol
+	if prod != 0 && int(prod) < len(r.T.Base.Alias) {
+		seq = r.T.Base.Alias[prod]
+	}
+	pos := start
+	structural := uint32(0)
+	large := LargeSlot(list)
+	for i := uint32(0); i < count; i++ {
+		child := s.ChildHandle(list, count, i)
+		var alias Symbol
+		if !s.extra(child) {
+			if int(structural) < len(seq) {
+				alias = seq[structural]
+			}
+			structural++
+		}
+		if i > 0 {
+			pos = lenAdd(pos, s.padding(child))
+		}
+		if s.visible(child) || alias != 0 {
+			slot := i
+			if !large {
+				slot = list + i
+			}
+			node := Node{H: child, List: list, Slot: slot, Start: pos, Alias: alias}
+			if visit(node, depth) && s.VisibleChildCount(child) > 0 {
+				r.walkVisibleChildren(child, pos, depth+1, visit)
+			}
+		} else if s.VisibleChildCount(child) > 0 {
+			r.walkVisibleChildren(child, pos, depth, visit)
+		}
+		pos = lenAdd(pos, s.size(child))
+	}
+}
+
+// ChildByFieldID is C ts_node_child_by_field_id (C/node.c:601). It resolves
+// direct visible non-inherited fields without allocating a path slice, falling
+// back to FieldPath for hidden or inherited fields.
+func (r NodeReader) ChildByFieldID(n Node, f uint16) (Node, bool) {
+	if n.Null() || f == 0 {
+		return Node{}, false
+	}
+	s := r.S
+	if s.VisibleChildCount(n.H) == 0 {
+		return Node{}, false
+	}
+	prod := s.ProductionID(n.H)
+	t := r.T
+	if int(prod) >= len(t.FieldSlices) {
+		return Node{}, false
+	}
+	sl := t.FieldSlices[prod]
+	end := int(sl[0]) + int(sl[1])
+	if sl[1] == 0 || end > len(t.FieldEntries) {
+		return Node{}, false
+	}
+	entries := t.FieldEntries[sl[0]:end]
+	firstIdx := -1
+	for i := range entries {
+		if entries[i].FieldID == f {
+			firstIdx = i
+			break
+		}
+	}
+	if firstIdx < 0 {
+		return Node{}, false
+	}
+	first := entries[firstIdx]
+	if !first.Inherited {
+		list, count := s.ChildSlots(n.H)
+		var seq []Symbol
+		if prod != 0 && int(prod) < len(t.Base.Alias) {
+			seq = t.Base.Alias[prod]
+		}
+		pos := n.Start
+		sidx := 0
+		vis := uint32(0)
+		large := LargeSlot(list)
+		for i := uint32(0); i < count; i++ {
+			child := s.ChildHandle(list, count, i)
+			if i > 0 {
+				pos = lenAdd(pos, s.padding(child))
+			}
+			extra := s.extra(child)
+			var alias Symbol
+			curSidx := -1
+			if !extra {
+				curSidx = sidx
+				if sidx < len(seq) {
+					alias = seq[sidx]
+				}
+				sidx++
+			}
+			relA := s.visible(child) || alias != 0
+			if !extra && curSidx == int(first.ChildIndex) {
+				if relA {
+					slot := i
+					if !large {
+						slot = list + i
+					}
+					own := ownFieldIn(entries, curSidx)
+					return Node{
+						H:       child,
+						List:    list,
+						Slot:    slot,
+						Start:   pos,
+						Alias:   alias,
+						Field:   own,
+						CField:  own,
+						Ordinal: vis,
+					}, true
+				}
+				break
+			}
+			if relA {
+				vis++
+			} else {
+				vis += s.VisibleChildCount(child)
+			}
+			pos = lenAdd(pos, s.size(child))
+		}
+	}
+	path, found := r.FieldPath(n, f)
+	if !found {
+		return Node{}, false
+	}
+	cur := n
+	for _, idx := range path {
+		var ok bool
+		cur, ok = r.Child(cur, uint32(idx))
+		if !ok {
+			return Node{}, false
+		}
+	}
+	return cur, true
 }
 
 // ---- field search (C/node.c:601, ts_node_child_by_field_id) ----

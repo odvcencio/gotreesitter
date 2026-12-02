@@ -368,6 +368,138 @@ func TestFieldPathAdvancesPastACandidateWithNoVisibleChildren(t *testing.T) {
 	}
 }
 
+func TestWalkVisibleMatchesChildrenAndZeroAllocs(t *testing.T) {
+	meta := namedTestMeta()
+	p := nodeTestParser(t, meta, [][]Symbol{nil, {0, 4}}) // prod 1 aliases structural child 1 to symbol 4
+	inner := p.newNode(3, []Handle{nodeLeaf(p, 1)}, 0)
+	hidden := p.newNode(6, []Handle{inner, nodeLeaf(p, 7)}, 1) // child 1 is hidden symbol 7 aliased to visible 4
+	root := p.newNode(5, []Handle{hidden, nodeLeaf(p, 2)}, 0)
+	r := NewNodeReader(&p.Store, &NodeTables{Base: p.t, SuperBit: make([]uint32, 16)})
+	rn := r.RootNode(root)
+
+	type item struct {
+		sym   Symbol
+		start uint32
+		end   uint32
+		depth int
+	}
+	var want []item
+	var collect func(n Node, depth int)
+	collect = func(n Node, depth int) {
+		want = append(want, item{sym: r.Symbol(n), start: r.StartByte(n), end: r.EndByte(n), depth: depth})
+		for _, c := range r.Children(n, nil) {
+			collect(c, depth+1)
+		}
+	}
+	collect(rn, 0)
+
+	var got []item
+	r.WalkVisible(rn, func(n Node, depth int) bool {
+		got = append(got, item{sym: r.Symbol(n), start: r.StartByte(n), end: r.EndByte(n), depth: depth})
+		return true
+	})
+	if len(got) != len(want) {
+		t.Fatalf("WalkVisible len=%d, want %d (%v vs %v)", len(got), len(want), got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("WalkVisible[%d]=%v, want %v", i, got[i], want[i])
+		}
+	}
+
+	// Returning false skips descendants of symbol 3 (inner), still visiting its siblings.
+	var pruned []Symbol
+	r.WalkVisible(rn, func(n Node, _ int) bool {
+		sym := r.Symbol(n)
+		pruned = append(pruned, sym)
+		return sym != 3
+	})
+	wantPruned := []Symbol{5, 3, 4, 2}
+	if len(pruned) != len(wantPruned) {
+		t.Fatalf("pruned=%v, want %v", pruned, wantPruned)
+	}
+	for i := range wantPruned {
+		if pruned[i] != wantPruned[i] {
+			t.Fatalf("pruned[%d]=%d, want %d", i, pruned[i], wantPruned[i])
+		}
+	}
+
+	count := 0
+	if allocs := testing.AllocsPerRun(50, func() {
+		count = 0
+		r.WalkVisible(rn, func(n Node, _ int) bool {
+			count++
+			return true
+		})
+	}); allocs != 0 {
+		t.Fatalf("WalkVisible allocated %v times per run; want 0", allocs)
+	}
+	if count != len(want) {
+		t.Fatalf("WalkVisible visited %d nodes, want %d", count, len(want))
+	}
+}
+
+func TestChildByFieldIDMatchesFieldPathAndZeroAllocs(t *testing.T) {
+	meta := make([]SymbolMeta, 16)
+	meta[1] = SymbolMeta{Visible: true, Named: true}
+	meta[5] = SymbolMeta{Visible: true, Named: true}
+	p := nodeTestParser(t, meta, nil)
+
+	// 1. Direct non-inherited field on second equal inline handle: must match FieldPath+Child with 0 allocs.
+	a, b := nodeLeaf(p, 1), nodeLeaf(p, 1)
+	rootDirect := p.newNode(5, []Handle{a, b}, 1)
+	rDirect := fieldTestReader(p, [][2]uint16{{}, {0, 1}}, []FieldEntry{{FieldID: 4, ChildIndex: 1}})
+	rnDirect := rDirect.RootNode(rootDirect)
+	gotDirect, okDirect := rDirect.ChildByFieldID(rnDirect, 4)
+	if !okDirect {
+		t.Fatal("ChildByFieldID direct returned false")
+	}
+	pathDirect, okPath := rDirect.FieldPath(rnDirect, 4)
+	if !okPath || len(pathDirect) != 1 {
+		t.Fatalf("FieldPath direct = %v, %v", pathDirect, okPath)
+	}
+	wantDirect, _ := rDirect.Child(rnDirect, uint32(pathDirect[0]))
+	if gotDirect != wantDirect {
+		t.Fatalf("ChildByFieldID direct = %+v, want %+v", gotDirect, wantDirect)
+	}
+	if allocs := testing.AllocsPerRun(50, func() {
+		_, _ = rDirect.ChildByFieldID(rnDirect, 4)
+		_, _ = rDirect.ChildByFieldID(rnDirect, 9)
+	}); allocs != 0 {
+		t.Fatalf("ChildByFieldID direct/miss allocated %v times per run; want 0", allocs)
+	}
+
+	// 2. Hidden empty first candidate advancing to second visible candidate.
+	emptyHidden := p.newNode(6, []Handle{nodeLeaf(p, 7)}, 0)
+	rootAdvance := p.newNode(5, []Handle{emptyHidden, nodeLeaf(p, 1)}, 1)
+	rAdvance := fieldTestReader(p, [][2]uint16{{}, {0, 2}}, []FieldEntry{{FieldID: 4, ChildIndex: 0}, {FieldID: 4, ChildIndex: 1}})
+	rnAdvance := rAdvance.RootNode(rootAdvance)
+	gotAdv, okAdv := rAdvance.ChildByFieldID(rnAdvance, 4)
+	pathAdv, okPathAdv := rAdvance.FieldPath(rnAdvance, 4)
+	if !okAdv || !okPathAdv || len(pathAdv) != 1 {
+		t.Fatalf("advance: got=%v path=%v,%v", okAdv, pathAdv, okPathAdv)
+	}
+	wantAdv, _ := rAdvance.Child(rnAdvance, uint32(pathAdv[0]))
+	if gotAdv != wantAdv {
+		t.Fatalf("ChildByFieldID advance = %+v, want %+v", gotAdv, wantAdv)
+	}
+
+	// 3. Inherited field through hidden wrapper.
+	inner := p.newNode(6, []Handle{nodeLeaf(p, 1)}, 3)
+	rootInh := p.newNode(5, []Handle{inner}, 2)
+	rInh := fieldTestReader(p, [][2]uint16{{}, {}, {0, 1}, {1, 1}}, []FieldEntry{{FieldID: 4, ChildIndex: 0, Inherited: true}, {FieldID: 4, ChildIndex: 0}})
+	rnInh := rInh.RootNode(rootInh)
+	gotInh, okInh := rInh.ChildByFieldID(rnInh, 4)
+	pathInh, okPathInh := rInh.FieldPath(rnInh, 4)
+	if !okInh || !okPathInh || len(pathInh) != 1 {
+		t.Fatalf("inherited: got=%v path=%v,%v", okInh, pathInh, okPathInh)
+	}
+	wantInh, _ := rInh.Child(rnInh, uint32(pathInh[0]))
+	if gotInh != wantInh {
+		t.Fatalf("ChildByFieldID inherited = %+v, want %+v", gotInh, wantInh)
+	}
+}
+
 func fieldTestReader(p *Parser, slices [][2]uint16, entries []FieldEntry) NodeReader {
 	return NewNodeReader(&p.Store, &NodeTables{Base: p.t, FieldSlices: slices, FieldEntries: entries, SuperBit: make([]uint32, 16)})
 }

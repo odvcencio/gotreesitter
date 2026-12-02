@@ -3,6 +3,9 @@ package gotreesitter
 import (
 	"sort"
 	"strings"
+
+	"github.com/odvcencio/gotreesitter/internal/ccore"
+	"github.com/odvcencio/gotreesitter/internal/query"
 )
 
 // outlineDefinitionPrefix is the tags-query capture prefix that marks a
@@ -263,6 +266,18 @@ func (o *Outliner) OutlineTree(tree *Tree) ([]OutlineSymbol, OutlineReport) {
 	report.TreeHasError = root.HasError()
 
 	source := tree.Source()
+	if owner := ccoreDirectOwnerOf(root); owner != nil && owner.lang == o.lang && root.value.H != 0 {
+		if cq, metaList, armPreds, ok := o.query.ensureCorePlan(o.lang); ok {
+			candidates, truncated := o.collectOutlineCandidatesCore(owner.rd, cq, metaList, armPreds, root, root.value, source, &report)
+			report.Truncated = truncated
+
+			kept := filterOutlineCandidates(candidates, &report)
+			symbols := buildOutlineForestWithReader(kept, o.ownerRules, owner.rd, o.lang, source, &report)
+			report.Symbols = countOutlineSymbols(symbols)
+			return symbols, report
+		}
+	}
+
 	candidates, truncated := o.collectOutlineCandidates(root, source, &report)
 	report.Truncated = truncated
 
@@ -327,7 +342,8 @@ type outlineCandidate struct {
 	// it: symbols already spend Range for the same span, and Node exposes no
 	// other data OutlineSymbol does not already carry through Kind, Name,
 	// NodeType, Range, and NameRange.
-	node *Node
+	node     *Node
+	coreNode ccore.Node
 }
 
 // collectOutlineCandidates runs the tags query and reduces each match to at
@@ -414,6 +430,167 @@ func (o *Outliner) collectOutlineCandidates(root *Node, source []byte, report *O
 	}
 
 	return candidates, cursor.DidExceedMatchLimit()
+}
+
+func (o *Outliner) collectOutlineCandidatesCore(
+	rd ccore.NodeReader,
+	cq *query.Query,
+	metaList []corePatternMeta,
+	armPreds []coreArmPredGroup,
+	startNode *Node,
+	startVal ccore.Node,
+	source []byte,
+	report *OutlineReport,
+) ([]outlineCandidate, bool) {
+	cur := acquireCoreQueryCursor()
+	defer releaseCoreQueryCursor(cur)
+
+	if o.hasWorkBudget {
+		cur.SetWorkBudget(uint64(o.workBudget))
+	} else {
+		cur.SetAttemptWorkBudget(uint64(defaultQueryMatchWorkBudget))
+	}
+	cur.Exec(cq, rd, startVal)
+	if len(armPreds) > 0 {
+		installCoreValueArmPredFilter(cur, rd, o.query, armPreds, startNode, startVal, o.lang, source)
+	}
+
+	q := o.query
+	hasDisabledCaps := len(q.disabledCaptureName) > 0
+	var capsBuf []queryValueCapture[ccore.Node]
+	var candidates []outlineCandidate
+	order := 0
+	matchCount := uint32(0)
+	truncated := false
+
+	for {
+		nm, ok := cur.NextMatch()
+		if !ok {
+			if cur.DidExceedMatchLimit() {
+				truncated = true
+			}
+			break
+		}
+		pi := int(nm.PatternIndex)
+		if q.isPatternDisabled(pi) {
+			continue
+		}
+		meta := &metaList[pi]
+		if meta.hasNonNodePredicates {
+			if !q.coreMatchesNonNodePredicatesList(q.patterns[pi].predicates, meta.predCaptureIDs, nm.Captures, rd, source) {
+				continue
+			}
+		}
+		if meta.hasNodePredicates {
+			if !q.coreMatchesNodePredicatesList(q.patterns[pi].predicates, meta.predCaptureIDs, nm.Captures, cur, rd, startNode, startVal, o.lang) {
+				continue
+			}
+		}
+
+		if o.hasMatchLimit {
+			if matchCount >= o.matchLimit {
+				truncated = true
+				break
+			}
+			matchCount++
+		}
+
+		var (
+			defCapture string
+			defNode    ccore.Node
+			defRange   Range
+			defCount   int
+			hasName    bool
+			nameText   string
+			nameSpan   Range
+		)
+		if !meta.hasDirectives {
+			var nameNode ccore.Node
+			for _, c := range nm.Captures {
+				if c.Node.Null() {
+					continue
+				}
+				name := cq.CaptureNameForID(uint32(c.Index))
+				if hasDisabledCaps && q.isCaptureDisabled(name) {
+					continue
+				}
+				switch {
+				case name == outlineNameCapture:
+					hasName = true
+					nameNode = c.Node
+				case isOutlineDefinitionCapture(name):
+					defCapture = name
+					defNode = c.Node
+					defCount++
+				}
+			}
+			if defCount == 0 {
+				continue
+			}
+			if defCount > 1 {
+				report.OmittedMultipleDefinitions++
+				continue
+			}
+			defRange = coreNodeRange(rd, defNode)
+			if hasName {
+				nameText = coreNodeText(rd, nameNode, source)
+				nameSpan = coreNodeRange(rd, nameNode)
+			}
+		} else {
+			caps := capsBuf[:0]
+			for _, c := range nm.Captures {
+				caps = append(caps, queryValueCapture[ccore.Node]{
+					Name: cq.CaptureNameForID(uint32(c.Index)),
+					Node: c.Node,
+				})
+			}
+			caps = coreApplyDirectives(q.patterns[pi].predicates, caps, rd, source)
+			capsBuf = caps
+			for _, c := range caps {
+				if c.Node.Null() {
+					continue
+				}
+				if hasDisabledCaps && q.isCaptureDisabled(c.Name) {
+					continue
+				}
+				switch {
+				case c.Name == outlineNameCapture:
+					hasName = true
+					nameText = queryValueCaptureText(c, rd, source)
+					nameSpan = queryValueCaptureRange(c, rd)
+				case isOutlineDefinitionCapture(c.Name):
+					defCapture = c.Name
+					defNode = c.Node
+					defRange = queryValueCaptureRange(c, rd)
+					defCount++
+				}
+			}
+			if defCount == 0 {
+				continue
+			}
+			if defCount > 1 {
+				report.OmittedMultipleDefinitions++
+				continue
+			}
+		}
+
+		nodeType := coreNodeType(rd, defNode, o.lang)
+		candidate := outlineCandidate{
+			order:    order,
+			kind:     normalizeOutlineKind(defCapture, nodeType),
+			nodeType: nodeType,
+			rng:      defRange,
+			coreNode: defNode,
+		}
+		if hasName {
+			candidate.name = nameText
+			candidate.nameRange = nameSpan
+		}
+		candidates = append(candidates, candidate)
+		order++
+	}
+
+	return candidates, truncated
 }
 
 // isOutlineDefinitionCapture reports whether a capture name marks a definition
@@ -585,6 +762,10 @@ func outlineRangeContains(outer, inner Range) bool {
 // resolveOutlineOwner and its test-only caller (runOutlineRules) rely on that
 // nil case costing nothing beyond the nil check.
 func buildOutlineForest(candidates []outlineCandidate, ownerRules map[string][]OutlineOwnerRule, lang *Language, source []byte, report *OutlineReport) []OutlineSymbol {
+	return buildOutlineForestWithReader(candidates, ownerRules, ccore.NodeReader{}, lang, source, report)
+}
+
+func buildOutlineForestWithReader(candidates []outlineCandidate, ownerRules map[string][]OutlineOwnerRule, rd ccore.NodeReader, lang *Language, source []byte, report *OutlineReport) []OutlineSymbol {
 	if len(candidates) == 0 {
 		return nil
 	}
@@ -641,13 +822,19 @@ func buildOutlineForest(candidates []outlineCandidate, ownerRules map[string][]O
 	built := make([]OutlineSymbol, len(accepted))
 	for idx := len(accepted) - 1; idx >= 0; idx-- {
 		candidate := accepted[idx]
+		var owner string
+		if !candidate.coreNode.Null() && rd.S != nil {
+			owner = resolveOutlineOwnerCore(ownerRules, rd, candidate.coreNode, candidate.nodeType, lang, source, report)
+		} else {
+			owner = resolveOutlineOwner(ownerRules, candidate.node, candidate.nodeType, lang, source, report)
+		}
 		symbol := OutlineSymbol{
 			Kind:      candidate.kind,
 			Name:      candidate.name,
 			NodeType:  candidate.nodeType,
 			Range:     candidate.rng,
 			NameRange: candidate.nameRange,
-			Owner:     resolveOutlineOwner(ownerRules, candidate.node, candidate.nodeType, lang, source, report),
+			Owner:     owner,
 		}
 		if kids := childrenOf[idx]; len(kids) > 0 {
 			symbol.Children = make([]OutlineSymbol, 0, len(kids))

@@ -5,6 +5,8 @@ import (
 	gotoken "go/token"
 	"strconv"
 	"strings"
+
+	"github.com/odvcencio/gotreesitter/internal/ccore"
 )
 
 // ImportRef is a compact language-neutral dependency declaration extracted
@@ -54,6 +56,28 @@ func ExtractImports(tree *Tree) []ImportRef {
 	}
 	lang := tree.Language()
 	source := tree.Source()
+	if rd, _, start, ok := directCoreTreeRoot(tree); ok {
+		var refs []ImportRef
+		switch lang.Name {
+		case "go":
+			walkCoreTree(rd, start, func(n ccore.Node) bool {
+				return extractGoImportCoreNode(rd, n, lang, source, &refs)
+			})
+		case "java":
+			walkCoreTree(rd, start, func(n ccore.Node) bool {
+				return extractJavaImportCoreNode(rd, n, lang, source, &refs)
+			})
+		case "python":
+			walkCoreTree(rd, start, func(n ccore.Node) bool {
+				return extractPythonImportCoreNode(rd, n, lang, source, &refs)
+			})
+		case "starlark":
+			walkCoreTree(rd, start, func(n ccore.Node) bool {
+				return extractStarlarkImportCoreNode(rd, n, lang, source, &refs)
+			})
+		}
+		return refs
+	}
 	var refs []ImportRef
 	walkTree(tree.RootNode(), lang, func(n *Node) bool {
 		switch lang.Name {
@@ -182,6 +206,144 @@ func goImportAlias(spec, pathNode *Node, lang *Language, source []byte) string {
 		}
 	}
 	return ""
+}
+
+func extractGoImportCoreNode(rd ccore.NodeReader, n ccore.Node, lang *Language, source []byte, refs *[]ImportRef) bool {
+	switch coreNodeType(rd, n, lang) {
+	case "package_clause":
+		if name := firstDescendantTextCore(rd, n, lang, source, "package_identifier", "identifier"); name != "" {
+			*refs = append(*refs, ImportRef{
+				Lang:      lang.Name,
+				Kind:      "package",
+				Name:      name,
+				StartByte: rd.StartByte(n),
+				EndByte:   rd.EndByte(n),
+			})
+		}
+		return false
+	case "import_declaration":
+		specs := collectDescendantsByTypeCore(rd, n, lang, "import_spec")
+		if len(specs) == 0 {
+			specs = []ccore.Node{n}
+		}
+		for _, spec := range specs {
+			pathNode, ok := firstDescendantByTypeCore(rd, spec, lang, "interpreted_string_literal", "raw_string_literal")
+			if !ok {
+				continue
+			}
+			path := importStringLiteralText(coreNodeText(rd, pathNode, source))
+			if path == "" {
+				continue
+			}
+			ref := ImportRef{
+				Lang:      lang.Name,
+				Kind:      "import",
+				Path:      path,
+				Name:      lastDottedName(path),
+				Alias:     goImportAliasCore(rd, spec, pathNode, lang, source),
+				StartByte: rd.StartByte(spec),
+				EndByte:   rd.EndByte(spec),
+			}
+			*refs = append(*refs, ref)
+		}
+		return false
+	}
+	return true
+}
+
+func goImportAliasCore(rd ccore.NodeReader, spec, pathNode ccore.Node, lang *Language, source []byte) string {
+	if rd.ChildCount(spec) == 0 {
+		return ""
+	}
+	pathStart := rd.StartByte(pathNode)
+	var kidBuf [16]ccore.Node
+	for _, child := range rd.Children(spec, kidBuf[:0]) {
+		if child.Null() || child == pathNode || rd.StartByte(child) >= pathStart {
+			break
+		}
+		switch coreNodeType(rd, child, lang) {
+		case "package_identifier", "identifier":
+			return coreNodeText(rd, child, source)
+		}
+		text := strings.TrimSpace(coreNodeText(rd, child, source))
+		if text == "." || text == "_" {
+			return text
+		}
+	}
+	return ""
+}
+
+func extractJavaImportCoreNode(rd ccore.NodeReader, n ccore.Node, lang *Language, source []byte, refs *[]ImportRef) bool {
+	switch coreNodeType(rd, n, lang) {
+	case "package_declaration":
+		text := strings.TrimSpace(coreNodeText(rd, n, source))
+		text = strings.TrimPrefix(text, "package")
+		text = strings.TrimSuffix(strings.TrimSpace(text), ";")
+		if text != "" {
+			*refs = append(*refs, ImportRef{
+				Lang:      lang.Name,
+				Kind:      "package",
+				Path:      text,
+				Name:      lastDottedName(text),
+				StartByte: rd.StartByte(n),
+				EndByte:   rd.EndByte(n),
+			})
+		}
+		return false
+	case "import_declaration":
+		text := strings.TrimSpace(coreNodeText(rd, n, source))
+		text = strings.TrimPrefix(text, "import")
+		text = strings.TrimSuffix(strings.TrimSpace(text), ";")
+		ref := ImportRef{
+			Lang:      lang.Name,
+			Kind:      "import",
+			StartByte: rd.StartByte(n),
+			EndByte:   rd.EndByte(n),
+		}
+		if strings.HasPrefix(text, "static ") {
+			ref.Static = true
+			text = strings.TrimSpace(strings.TrimPrefix(text, "static"))
+		}
+		if strings.HasSuffix(text, ".*") {
+			ref.Wildcard = true
+			text = strings.TrimSuffix(text, ".*")
+		}
+		ref.Path = text
+		ref.Name = lastDottedName(text)
+		*refs = append(*refs, ref)
+		return false
+	}
+	return true
+}
+
+func extractPythonImportCoreNode(rd ccore.NodeReader, n ccore.Node, lang *Language, source []byte, refs *[]ImportRef) bool {
+	switch coreNodeType(rd, n, lang) {
+	case "import_statement", "import_from_statement", "future_import_statement":
+		start := rd.StartByte(n)
+		result := extractPythonImportsFromSourceWithReport(lang, []byte(coreNodeText(rd, n, source)))
+		for _, ref := range result.Imports {
+			ref.StartByte += start
+			ref.EndByte += start
+			*refs = append(*refs, ref)
+		}
+		return false
+	}
+	return true
+}
+
+func extractStarlarkImportCoreNode(rd ccore.NodeReader, n ccore.Node, lang *Language, source []byte, refs *[]ImportRef) bool {
+	if coreNodeType(rd, n, lang) != "call" {
+		return true
+	}
+	raw := coreNodeText(rd, n, source)
+	text := strings.TrimLeft(raw, " \t\r\n")
+	open := strings.IndexByte(text, '(')
+	if open <= 0 || strings.TrimSpace(text[:open]) != "load" {
+		return true
+	}
+	startAdjust := len(raw) - len(text)
+	appendStarlarkLoadRefs(lang, text, rd.StartByte(n)+uint32(startAdjust), rd.EndByte(n), refs)
+	return false
 }
 
 func extractGoImportsFromSourceWithReport(lang *Language, source []byte) ImportExtractResult {
