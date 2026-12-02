@@ -2,13 +2,28 @@
 
 ## Eligibility
 
-Publish a standard minor release on any day after the exact commit on `main`
-passes the full hosted continuous integration (CI) workflow. Require complete
-correctness and performance evidence. Do not use a calendar delay as a
-replacement for release evidence.
+Publish a standard minor release (`planned-minor`), a major release
+(`planned-major`), or a major-version release candidate (`release-candidate`)
+on any day after the exact commit on `main` passes the full hosted continuous
+integration (CI) workflow. Require complete correctness and performance
+evidence. Do not use a calendar delay as a replacement for release evidence.
 
-Use the urgent patch route only for urgent correctness, security, or packaging
-regressions. It still requires an incident and a reason that delay is worse.
+- `planned-minor`: stable `vX.(Y+1).0` release (`prerelease == false`,
+  `version_increment == "next-minor"`).
+- `planned-major`: stable `v(X+1).0.0` release (`prerelease == false`,
+  `version_increment == "next-major"`).
+- `release-candidate`: prerelease `v(X+1).0.0-rc.1` (when no RC exists for that
+  major base, `version_increment == "next-major-rc1"`) or `vX.Y.Z-rc.(N+1)`
+  following an existing `vX.Y.Z-rc.N` (`version_increment == "next-rc"`).
+  Prereleases keep `The current release is **<latest-stable>**.` in `README.md`
+  and require `The current prerelease is **<version>**.` alongside it. The
+  workflow creates the GitHub release with `--prerelease` and verifies
+  `.prerelease == true` (and `.prerelease == false` for stable releases).
+
+Use the urgent patch route (`urgent-patch`) only for urgent correctness,
+security, or packaging regressions (`prerelease == false`,
+`version_increment == "next-patch"`). It still requires an incident and a
+reason that delay is worse.
 
 Keep release planning and campaign notes in the private
 `hypha://m31labs/gotreesitter` space.
@@ -70,6 +85,16 @@ Use the candidate and the previous release tag to prepare the documentation.
 
 Tags are immutable. If a release is wrong, preserve its tag and publish a
 follow-up version.
+
+If a previous governed run pushed the annotated tag for the candidate commit
+but failed before creating the GitHub release, rerunning `release.yml` for the
+exact same `version` and `candidate_sha` recovers safely: `releasegate` sets
+`evidence.tag_matches_candidate = true` only when the existing remote annotated
+tag peels to `candidate_sha` (failing closed to `false` whenever the tag is
+absent or points elsewhere), `.github/policy/release.arb` requires
+`evidence.release_absent and (evidence.tag_absent or evidence.tag_matches_candidate)`,
+and `publish` skips tag creation while re-verifying the peeled remote tag commit
+before running `gh release create`.
 
 Keep the `receipt_uri` input name for workflow dispatch compatibility. Supply a
 signed Hyphae receipt ID, not a `hypha://` URI. Use

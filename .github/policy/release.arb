@@ -12,8 +12,8 @@ strategy ReleasePublication returns ReleaseDecision {
         and evidence.ci_heavy_tier
         and evidence.ci_successful
         and evidence.ci_completion_not_future
-        and evidence.tag_absent
         and evidence.release_absent
+        and (evidence.tag_absent or evidence.tag_matches_candidate)
         and evidence.receipt_valid
         and evidence.changelog_section_present
         and evidence.changelog_notes_present
@@ -24,13 +24,28 @@ strategy ReleasePublication returns ReleaseDecision {
         and (
             (
                 release.kind == "planned-minor"
+                and not release.prerelease
                 and release.version_increment == "next-minor"
             )
             or (
                 release.kind == "urgent-patch"
+                and not release.prerelease
                 and release.version_increment == "next-patch"
                 and release.incident_present
                 and release.delay_rationale_present
+            )
+            or (
+                release.kind == "release-candidate"
+                and release.prerelease
+                and (
+                    release.version_increment == "next-major-rc1"
+                    or release.version_increment == "next-rc"
+                )
+            )
+            or (
+                release.kind == "planned-major"
+                and not release.prerelease
+                and release.version_increment == "next-major"
             )
         )
     } then Allow {
