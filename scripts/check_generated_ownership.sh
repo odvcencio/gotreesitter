@@ -42,11 +42,17 @@ expected_owner() {
     grammargen/fortran_grammar.go|grammargen/go_grammar.go|grammargen/javascript_grammar.go|grammargen/kotlin_grammar.go|grammargen/swift_grammar.go|grammargen/typescript_grammar.go)
       printf '%s\n' 'cmd/grammargen emit'
       ;;
+    external.go|highlight.go|language.go|lexer.go|load_language.go|parser_api.go|parser_config.go|query.go|tree.go)
+      printf '%s\n' 'cmd/facadegen'
+      ;;
   esac
 }
 
 owner_exists() {
   case "$1" in
+    cmd/facadegen)
+      [[ -d cmd/facadegen ]]
+      ;;
     cmd/gen_linguist)
       [[ -d cmd/gen_linguist ]]
       ;;

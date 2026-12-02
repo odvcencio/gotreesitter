@@ -241,7 +241,7 @@ unset route_arm CCORE_VIEWS
 if [ "$lang" = json ]; then
   # The root test that starts nine test processes to compare stop reasons under memory budgets.
   budget_out=$(mktemp)
-  if (cd .. && CCORE_BUDGET_PROCESSES=1 go test -count=1 -v -run '^TestCcoreRouteBudgetsMatchThePresentEngineInFreshProcesses$' .) >"$budget_out" 2>&1 && budget_n=$(check_output TestCcoreRouteBudgetsMatchThePresentEngineInFreshProcesses budget "$budget_out" 2>"$budget_out.why"); then
+  if (cd .. && CCORE_BUDGET_PROCESSES=1 go test -count=1 -v -run '^TestCcoreRouteBudgetsMatchThePresentEngineInFreshProcesses$' ./internal/engine) >"$budget_out" 2>&1 && budget_n=$(check_output TestCcoreRouteBudgetsMatchThePresentEngineInFreshProcesses budget "$budget_out" 2>"$budget_out.why"); then
     echo "ok   TestCcoreRouteBudgetsMatchThePresentEngineInFreshProcesses compared=${budget_n}"
   else
     echo "FAIL TestCcoreRouteBudgetsMatchThePresentEngineInFreshProcesses: $(cat "$budget_out.why" 2>/dev/null)"; tail -n 20 "$budget_out"; failed=1

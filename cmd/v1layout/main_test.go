@@ -137,7 +137,7 @@ func TestRootAllowlistGrowthAllowsOnlyNamedAdapters(t *testing.T) {
 	}
 }
 
-// TestAdapterFilesBudgetAndTags: the budget is 110 plus the number of files of
+// TestAdapterFilesBudgetAndTags: the budget is 16 plus the number of files of
 // the named list that exist in the root, and none of them has a //go:build
 // line (the tag-atom check only rejects atoms it does not know).
 func TestAdapterFilesBudgetAndTags(t *testing.T) {
@@ -159,8 +159,8 @@ func TestAdapterFilesBudgetAndTags(t *testing.T) {
 			}
 		}
 	}
-	if rootBudget != 110+exist {
-		t.Errorf("budget %d, want 110 plus %d existing adapter files = %d", rootBudget, exist, 110+exist)
+	if rootBudget != 16+exist {
+		t.Errorf("budget %d, want 16 plus %d existing adapter files = %d", rootBudget, exist, 16+exist)
 	}
 }
 
@@ -184,4 +184,195 @@ func TestCheckFuzzSeedsKeepsCorpusWithMovedTest(t *testing.T) {
 	if err := checkFuzzSeeds(src, base, partial); err == nil {
 		t.Fatal("partial corpus: want an error")
 	}
+}
+
+func TestMoveInventoryChecksSplitAndDeletedRootTestFiles(t *testing.T) {
+	root := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = root
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q")
+	git("config", "user.name", "Layout Test")
+	git("config", "user.email", "layout@example.invalid")
+
+	origRootTest := "package root\nimport \"testing\"\nfunc TestKeep(t *testing.T) {}\nfunc TestMovedOne(t *testing.T) {}\nfunc TestMovedTwo(t *testing.T) {}\n"
+	if err := os.WriteFile(filepath.Join(root, "parser_test.go"), []byte(origRootTest), 0644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "parser_test.go")
+	git("commit", "-qm", "baseline")
+	base := git("rev-parse", "HEAD")
+
+	// Split parser_test.go into a slim root test + internal/engine/parser_core_test.go
+	// keeping every test accounted for: must pass.
+	if err := os.MkdirAll(filepath.Join(root, "internal", "engine"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	slimRootTest := "package root\nimport \"testing\"\nfunc TestKeep(t *testing.T) {}\nfunc TestNewContract(t *testing.T) {}\n"
+	movedTests := "package engine\nimport \"testing\"\nfunc TestMovedOne(t *testing.T) {}\nfunc TestMovedTwo(t *testing.T) {}\n"
+	if err := os.WriteFile(filepath.Join(root, "parser_test.go"), []byte(slimRootTest), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "internal", "engine", "parser_core_test.go"), []byte(movedTests), 0644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "parser_test.go", "internal/engine/parser_core_test.go")
+	git("commit", "-qm", "split root tests")
+	if moves, err := checkMoveInventory(root, base); err != nil || moves != 1 {
+		t.Fatalf("complete split failed: moves=%d err=%v", moves, err)
+	}
+
+	// Dropping TestMovedTwo from the split destination must fail naming TestMovedTwo.
+	incompleteMoved := "package engine\nimport \"testing\"\nfunc TestMovedOne(t *testing.T) {}\n"
+	if err := os.WriteFile(filepath.Join(root, "internal", "engine", "parser_core_test.go"), []byte(incompleteMoved), 0644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "internal/engine/parser_core_test.go")
+	git("commit", "-qm", "drop TestMovedTwo")
+	if _, err := checkMoveInventory(root, base); err == nil || !strings.Contains(err.Error(), "TestMovedTwo") {
+		t.Fatalf("dropped split test escaped checkMoveInventory: %v", err)
+	}
+
+	// Deleting parser_test.go without relocating TestKeep must fail naming TestKeep.
+	if err := os.WriteFile(filepath.Join(root, "internal", "engine", "parser_core_test.go"), []byte(movedTests), 0644); err != nil {
+		t.Fatal(err)
+	}
+	git("rm", "-q", "parser_test.go")
+	git("add", "internal/engine/parser_core_test.go")
+	git("commit", "-qm", "delete root test file")
+	if _, err := checkMoveInventory(root, base); err == nil || !strings.Contains(err.Error(), "TestKeep") {
+		t.Fatalf("deleted root test escaped checkMoveInventory: %v", err)
+	}
+}
+
+func TestMoveInventoryHandlesRenameToNonTestAndRenamePlusSplit(t *testing.T) {
+	newRepo := func(t *testing.T) (string, func(args ...string) string) {
+		t.Helper()
+		root := t.TempDir()
+		git := func(args ...string) string {
+			t.Helper()
+			cmd := exec.Command("git", args...)
+			cmd.Dir = root
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("git %v: %v: %s", args, err, out)
+			}
+			return strings.TrimSpace(string(out))
+		}
+		git("init", "-q")
+		git("config", "user.name", "Layout Test")
+		git("config", "user.email", "layout@example.invalid")
+		return root, git
+	}
+
+	t.Run("rename_test_file_to_non_test_file_fails", func(t *testing.T) {
+		root, git := newRepo(t)
+		body := "package pkg\nimport \"testing\"\n" +
+			strings.Repeat("// Keep rename recognizable to git.\n", 20) +
+			"func TestNeverDropMe(t *testing.T) {}\n"
+		if err := os.WriteFile(filepath.Join(root, "foo_test.go"), []byte(body), 0644); err != nil {
+			t.Fatal(err)
+		}
+		git("add", "foo_test.go")
+		git("commit", "-qm", "baseline")
+		base := git("rev-parse", "HEAD")
+
+		git("mv", "foo_test.go", "foo.go")
+		git("commit", "-qm", "rename test file to non-test file")
+		if _, err := checkMoveInventory(root, base); err == nil || !strings.Contains(err.Error(), "TestNeverDropMe") {
+			t.Fatalf("foo_test.go -> foo.go escaped checkMoveInventory: %v", err)
+		}
+	})
+
+	t.Run("rename_plus_added_split_file_passes_when_complete_and_fails_when_missing", func(t *testing.T) {
+		root, git := newRepo(t)
+		sharedPrefix := "package pkg\nimport \"testing\"\n" +
+			strings.Repeat("// Shared content so git detects R rename.\n", 25) +
+			"func TestPartOne(t *testing.T) {}\n"
+		orig := sharedPrefix + "func TestPartTwo(t *testing.T) {}\n"
+		if err := os.WriteFile(filepath.Join(root, "combo_test.go"), []byte(orig), 0644); err != nil {
+			t.Fatal(err)
+		}
+		git("add", "combo_test.go")
+		git("commit", "-qm", "baseline")
+		base := git("rev-parse", "HEAD")
+
+		if err := os.MkdirAll(filepath.Join(root, "internal", "engine"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		git("mv", "combo_test.go", "internal/engine/part1_test.go")
+		if err := os.WriteFile(filepath.Join(root, "internal", "engine", "part1_test.go"), []byte(sharedPrefix), 0644); err != nil {
+			t.Fatal(err)
+		}
+		part2 := "package pkg\nimport \"testing\"\nfunc TestPartTwo(t *testing.T) {}\n"
+		if err := os.WriteFile(filepath.Join(root, "internal", "engine", "part2_test.go"), []byte(part2), 0644); err != nil {
+			t.Fatal(err)
+		}
+		git("add", "internal/engine/part1_test.go", "internal/engine/part2_test.go")
+		git("commit", "-qm", "split via rename plus add")
+
+		if moves, err := checkMoveInventory(root, base); err != nil || moves != 1 {
+			t.Fatalf("complete R+A split failed: moves=%d err=%v", moves, err)
+		}
+
+		// Omitting TestPartTwo from part2_test.go must fail naming TestPartTwo.
+		incompletePart2 := "package pkg\nimport \"testing\"\nfunc TestUnrelated(t *testing.T) {}\n"
+		if err := os.WriteFile(filepath.Join(root, "internal", "engine", "part2_test.go"), []byte(incompletePart2), 0644); err != nil {
+			t.Fatal(err)
+		}
+		git("add", "internal/engine/part2_test.go")
+		git("commit", "-qm", "drop TestPartTwo from split")
+		if _, err := checkMoveInventory(root, base); err == nil || !strings.Contains(err.Error(), "TestPartTwo") {
+			t.Fatalf("incomplete R+A split escaped checkMoveInventory: %v", err)
+		}
+	})
+
+	t.Run("two_dropped_same_name_cannot_share_one_added_copy", func(t *testing.T) {
+		root, git := newRepo(t)
+		unixSrc := "//go:build unix\n\npackage pkg\nimport \"testing\"\nfunc TestPlatform(t *testing.T) {}\n"
+		winSrc := "//go:build windows\n\npackage pkg\nimport \"testing\"\nfunc TestPlatform(t *testing.T) {}\n"
+		if err := os.WriteFile(filepath.Join(root, "plat_unix_test.go"), []byte(unixSrc), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "plat_windows_test.go"), []byte(winSrc), 0644); err != nil {
+			t.Fatal(err)
+		}
+		git("add", "plat_unix_test.go", "plat_windows_test.go")
+		git("commit", "-qm", "baseline")
+		base := git("rev-parse", "HEAD")
+
+		// Drop both build-tagged files and relocate only one copy of TestPlatform:
+		// 1-to-1 multiplicity must reject the uncompensated second drop.
+		git("rm", "-q", "plat_unix_test.go", "plat_windows_test.go")
+		if err := os.MkdirAll(filepath.Join(root, "internal", "engine"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		onlyOne := "//go:build unix\n\npackage engine\nimport \"testing\"\nfunc TestPlatform(t *testing.T) {}\n"
+		if err := os.WriteFile(filepath.Join(root, "internal", "engine", "plat_unix_test.go"), []byte(onlyOne), 0644); err != nil {
+			t.Fatal(err)
+		}
+		git("add", "internal/engine/plat_unix_test.go")
+		git("commit", "-qm", "drop one of two build-tagged tests")
+		if _, err := checkMoveInventory(root, base); err == nil || !strings.Contains(err.Error(), "TestPlatform") {
+			t.Fatalf("duplicate drop claimed single destination copy: %v", err)
+		}
+
+		// Adding the second relocated copy satisfies 1-to-1 multiplicity.
+		second := "//go:build windows\n\npackage engine\nimport \"testing\"\nfunc TestPlatform(t *testing.T) {}\n"
+		if err := os.WriteFile(filepath.Join(root, "internal", "engine", "plat_windows_test.go"), []byte(second), 0644); err != nil {
+			t.Fatal(err)
+		}
+		git("add", "internal/engine/plat_windows_test.go")
+		git("commit", "-qm", "relocate second build-tagged test")
+		if _, err := checkMoveInventory(root, base); err != nil {
+			t.Fatalf("both relocated copies failed checkMoveInventory: %v", err)
+		}
+	})
 }

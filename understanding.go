@@ -2,11 +2,82 @@ package gotreesitter
 
 import (
 	"strings"
+	"unsafe"
 
 	"github.com/odvcencio/gotreesitter/internal/ccore"
 	"github.com/odvcencio/gotreesitter/internal/declarationfacts"
+	"github.com/odvcencio/gotreesitter/internal/engine"
 	"github.com/odvcencio/gotreesitter/internal/syntaxfacts"
 )
+
+func init() {
+	engine.RegisterHighlightFragmentWrapper("go", "package main\nfunc __gts_markdown_fence__() {\n", "\n}\n")
+}
+
+func directCoreTreeRoot(tree *Tree) (ccore.NodeReader, *Node, ccore.Node, bool) {
+	rd, root, start, ok := engine.DirectTreeRoot((*engine.Tree)(unsafe.Pointer(tree)))
+	return rd, (*Node)(unsafe.Pointer(root)), start, ok
+}
+
+func coreNodeText(rd ccore.NodeReader, n ccore.Node, source []byte) string {
+	return engine.CoreNodeText(rd, n, source)
+}
+
+func coreNodeType(rd ccore.NodeReader, n ccore.Node, lang *Language) string {
+	return engine.CoreNodeType(rd, n, lang.engine())
+}
+
+func coreChildByFieldName(rd ccore.NodeReader, n ccore.Node, name string, lang *Language) (ccore.Node, bool) {
+	return engine.CoreChildByFieldName(rd, n, name, lang.engine())
+}
+
+func coreChildByFieldID(rd ccore.NodeReader, n ccore.Node, fid FieldID) (ccore.Node, bool) {
+	return engine.CoreChildByFieldID(rd, n, engine.FieldID(fid))
+}
+
+func walkCoreTree(rd ccore.NodeReader, root ccore.Node, fn func(ccore.Node) bool) {
+	engine.WalkCoreTree(rd, root, fn)
+}
+
+func firstDescendantByTypeCore(rd ccore.NodeReader, n ccore.Node, lang *Language, types ...string) (ccore.Node, bool) {
+	return engine.FirstDescendantByTypeCore(rd, n, lang.engine(), types...)
+}
+
+func firstDescendantTextCore(rd ccore.NodeReader, n ccore.Node, lang *Language, source []byte, types ...string) string {
+	return engine.FirstDescendantTextCore(rd, n, lang.engine(), source, types...)
+}
+
+func lastDescendantByTypeCore(rd ccore.NodeReader, n ccore.Node, lang *Language, types ...string) (ccore.Node, bool) {
+	return engine.LastDescendantByTypeCore(rd, n, lang.engine(), types...)
+}
+
+func collectDescendantsByTypeCore(rd ccore.NodeReader, n ccore.Node, lang *Language, typ string) []ccore.Node {
+	return engine.CollectDescendantsByTypeCore(rd, n, lang.engine(), typ)
+}
+
+func unescapePunctuationSymbolName(name string) string {
+	return engine.UnescapePunctuationSymbolName(name)
+}
+
+func nodeChildCountNoMaterialize(n *Node) int {
+	return engine.NodeChildCountNoMaterialize((*engine.Node)(unsafe.Pointer(n)))
+}
+
+func nodeChildAtForParentAPI(n *Node, i int) *Node {
+	return (*Node)(unsafe.Pointer(engine.NodeChildAtForParentAPI((*engine.Node)(unsafe.Pointer(n)), i)))
+}
+
+func nodeFieldIDAt(n *Node, i int) FieldID {
+	return FieldID(engine.NodeFieldIDAt((*engine.Node)(unsafe.Pointer(n)), i))
+}
+
+func boundTreeInner(bt *BoundTree) *Tree {
+	return (*Tree)(unsafe.Pointer(engine.BoundTreeInner((*engine.BoundTree)(unsafe.Pointer(bt)))))
+}
+
+func nodeCoreChain(n *Node, buf []ccore.Node) ([]ccore.Node, bool) {
+	return engine.NodeCoreChain((*engine.Node)(unsafe.Pointer(n)), buf)
+}
 
 // DefinitionSpan is a compact language-neutral declaration span extracted from
 // a syntax tree. Each declared name has its own NameStartByte/NameEndByte.
@@ -708,10 +779,9 @@ func enclosingDefinitionCore(rd ccore.NodeReader, root *Node, start ccore.Node, 
 		}
 	}
 	if root != nil {
-		rootOwner := root.owner
-		for p := root.parent; p != nil; p = p.Parent() {
-			if rootOwner != nil && p.owner == rootOwner && p.value.H != 0 {
-				if span, ok := definitionSpanForCoreNode(rd, p.value, lang, source); ok {
+		for p := root.Parent(); p != nil; p = p.Parent() {
+			if val, ok := engine.SameCoreOwnerValue((*engine.Node)(unsafe.Pointer(root)), (*engine.Node)(unsafe.Pointer(p))); ok {
+				if span, ok := definitionSpanForCoreNode(rd, val, lang, source); ok {
 					return span, true
 				}
 				continue

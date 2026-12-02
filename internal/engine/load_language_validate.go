@@ -1,0 +1,277 @@
+package engine
+
+import "fmt"
+
+// maxSaneLanguageTableCount bounds every count field on a decoded Language
+// (SymbolCount, TokenCount, StateCount, and friends). It is set far above the
+// largest shipped grammar (COBOL, ~67K states as of v0.43.1) so it only ever
+// rejects a corrupted or adversarial count, never a legitimate large grammar.
+const maxSaneLanguageTableCount = 4_000_000
+
+// validateDecodedLanguage performs structural sanity checks on a Language
+// freshly gob-decoded from an untrusted grammar blob. LoadLanguage calls it
+// before returning, so a malformed or adversarial blob fails to load with a
+// clear error instead of reaching the lexer or parser later with an index
+// that runs past the end of the table it indexes into -- which panics,
+// because the hot parse and lex loops trust a Language's internal table
+// consistency and mostly do not re-check it themselves.
+//
+// The checks are deliberately conservative: every shipped grammar blob must
+// pass them (see TestValidateDecodedLanguageAcceptsAllShippedBlobs), so they
+// verify only the index bounds that later table lookups rely on, not
+// grammar-specific semantics.
+func validateDecodedLanguage(lang *Language) error {
+	if lang == nil {
+		return fmt.Errorf("validate language: nil language")
+	}
+	if err := validateLanguageCountFields(lang); err != nil {
+		return err
+	}
+	if err := validateLanguageSymbolTables(lang); err != nil {
+		return err
+	}
+	if err := validateLanguageLexTables(lang); err != nil {
+		return err
+	}
+	if err := validateLanguageParseTables(lang); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validateLanguageCountFields(lang *Language) error {
+	counts := []struct {
+		name  string
+		value uint32
+	}{
+		{"SymbolCount", lang.symbolCount()},
+		{"TokenCount", lang.tokenCount()},
+		{"ExternalTokenCount", lang.externalTokenCount()},
+		{"StateCount", lang.stateCount()},
+		{"LargeStateCount", lang.largeStateCount()},
+		{"FieldCount", lang.fieldCount()},
+		{"ProductionIDCount", lang.productionIDCount()},
+	}
+	for _, c := range counts {
+		if c.value > maxSaneLanguageTableCount {
+			return fmt.Errorf("validate language: %s = %d exceeds the sane limit of %d", c.name, c.value, maxSaneLanguageTableCount)
+		}
+	}
+	if lang.symbolCount() > 0 && lang.tokenCount() > lang.symbolCount() {
+		return fmt.Errorf("validate language: TokenCount (%d) exceeds SymbolCount (%d)", lang.tokenCount(), lang.symbolCount())
+	}
+	if lang.stateCount() > 0 && lang.largeStateCount() > lang.stateCount() {
+		return fmt.Errorf("validate language: LargeStateCount (%d) exceeds StateCount (%d)", lang.largeStateCount(), lang.stateCount())
+	}
+	return nil
+}
+
+func validateLanguageSymbolTables(lang *Language) error {
+	symbolCount := int(lang.symbolCount())
+	if symbolCount == 0 {
+		return nil
+	}
+	if len(lang.symbolNames()) > 0 && len(lang.symbolNames()) < symbolCount {
+		return fmt.Errorf("validate language: SymbolNames has %d entries, shorter than SymbolCount %d", len(lang.symbolNames()), symbolCount)
+	}
+	if len(lang.symbolMetadata()) > 0 && len(lang.symbolMetadata()) < symbolCount {
+		return fmt.Errorf("validate language: SymbolMetadata has %d entries, shorter than SymbolCount %d", len(lang.symbolMetadata()), symbolCount)
+	}
+	for i, sym := range lang.externalSymbols() {
+		if int(sym) >= symbolCount {
+			return fmt.Errorf("validate language: ExternalSymbols[%d] = %d is outside SymbolCount %d", i, sym, symbolCount)
+		}
+	}
+	for i, sym := range lang.supertypeSymbols() {
+		if int(sym) >= symbolCount {
+			return fmt.Errorf("validate language: SupertypeSymbols[%d] = %d is outside SymbolCount %d", i, sym, symbolCount)
+		}
+	}
+	for i, sym := range lang.reservedWords() {
+		if sym != 0 && int(sym) >= symbolCount {
+			return fmt.Errorf("validate language: ReservedWords[%d] = %d is outside SymbolCount %d", i, sym, symbolCount)
+		}
+	}
+	// Alias sequences can legitimately name "virtual" alias symbols beyond
+	// SymbolCount: ts2go's extractor (cmd/ts2go/extract.go) appends AliasCount
+	// extra entries to SymbolNames/SymbolMetadata past the real symbol range
+	// and lets AliasSequences reference that extended range. The runtime does
+	// not carry AliasCount separately, so the widest available name/metadata
+	// table is the real bound here, not SymbolCount.
+	aliasCeiling := symbolCount
+	if n := len(lang.symbolNames()); n > aliasCeiling {
+		aliasCeiling = n
+	}
+	if n := len(lang.symbolMetadata()); n > aliasCeiling {
+		aliasCeiling = n
+	}
+	for i, row := range lang.aliasSequences() {
+		for j, sym := range row {
+			if sym != 0 && int(sym) >= aliasCeiling {
+				return fmt.Errorf("validate language: AliasSequences[%d][%d] = %d is outside the symbol+alias range %d", i, j, sym, aliasCeiling)
+			}
+		}
+	}
+	return nil
+}
+
+func validateLanguageLexTables(lang *Language) error {
+	stateCount := int(lang.stateCount())
+	if stateCount > 0 && len(lang.lexModes()) > 0 && stateCount > len(lang.lexModes()) {
+		return fmt.Errorf("validate language: StateCount (%d) exceeds LexModes length (%d)", stateCount, len(lang.lexModes()))
+	}
+
+	numLexStates := len(lang.lexStates())
+	for i, mode := range lang.lexModes() {
+		if numLexStates > 0 {
+			if idx := mode.LexStateIndex(); idx != ^uint32(0) && int(idx) >= numLexStates {
+				return fmt.Errorf("validate language: LexModes[%d] references lex state %d, outside LexStates (len %d)", i, idx, numLexStates)
+			}
+			// AfterWhitespaceLexState==0 means "same as LexState", not a
+			// literal index into LexStates -- see LexMode's doc comment.
+			if idx := mode.AfterWhitespaceLexStateIndex(); idx != ^uint32(0) && idx != 0 && int(idx) >= numLexStates {
+				return fmt.Errorf("validate language: LexModes[%d] references after-whitespace lex state %d, outside LexStates (len %d)", i, idx, numLexStates)
+			}
+		}
+		if len(lang.externalLexStates()) > 0 && int(mode.ExternalLexState) >= len(lang.externalLexStates()) {
+			return fmt.Errorf("validate language: LexModes[%d] references ExternalLexStates row %d, outside table (len %d)", i, mode.ExternalLexState, len(lang.externalLexStates()))
+		}
+	}
+
+	symbolCount := int(lang.symbolCount())
+	for i, ls := range lang.lexStates() {
+		if symbolCount > 0 && ls.AcceptToken != 0 && int(ls.AcceptToken) >= symbolCount {
+			return fmt.Errorf("validate language: LexStates[%d].AcceptToken %d is outside SymbolCount %d", i, ls.AcceptToken, symbolCount)
+		}
+		if ls.Default >= 0 && ls.Default >= numLexStates {
+			return fmt.Errorf("validate language: LexStates[%d].Default %d is outside LexStates (len %d)", i, ls.Default, numLexStates)
+		}
+		if ls.EOF >= 0 && ls.EOF >= numLexStates {
+			return fmt.Errorf("validate language: LexStates[%d].EOF %d is outside LexStates (len %d)", i, ls.EOF, numLexStates)
+		}
+		for j, tr := range ls.Transitions {
+			if tr.NextState >= 0 && tr.NextState >= numLexStates {
+				return fmt.Errorf("validate language: LexStates[%d].Transitions[%d].NextState %d is outside LexStates (len %d)", i, j, tr.NextState, numLexStates)
+			}
+		}
+	}
+	return nil
+}
+
+func validateLanguageParseTables(lang *Language) error {
+	symbolCount := int(lang.symbolCount())
+	tokenCount := int(lang.tokenCount())
+	stateCount := int(lang.stateCount())
+	numActions := len(lang.parseActions())
+
+	validateCell := func(sym int, val uint16) error {
+		if val == 0 || symbolCount == 0 {
+			return nil
+		}
+		if sym < 0 || sym >= symbolCount {
+			return fmt.Errorf("parse table symbol %d is outside SymbolCount %d", sym, symbolCount)
+		}
+		if sym < tokenCount {
+			if int(val) >= numActions {
+				return fmt.Errorf("parse table terminal action index %d is outside ParseActions (len %d)", val, numActions)
+			}
+			return nil
+		}
+		if stateCount > 0 && int(val) >= stateCount {
+			return fmt.Errorf("parse table goto state %d is outside StateCount %d", val, stateCount)
+		}
+		return nil
+	}
+
+	for si, row := range lang.parseTable() {
+		for sym, val := range row {
+			if err := validateCell(sym, val); err != nil {
+				return fmt.Errorf("validate language: %w (ParseTable state %d)", err, si)
+			}
+		}
+	}
+
+	if len(lang.smallParseTableMap()) > 0 {
+		table := lang.smallParseTable()
+		if len(table) == 0 {
+			return fmt.Errorf("validate language: SmallParseTableMap has %d entries but SmallParseTable is empty", len(lang.smallParseTableMap()))
+		}
+		for si, offset := range lang.smallParseTableMap() {
+			pos := int(offset)
+			if pos < 0 || pos >= len(table) {
+				return fmt.Errorf("validate language: SmallParseTableMap[%d] offset %d is outside SmallParseTable (len %d)", si, pos, len(table))
+			}
+			groupCount := int(table[pos])
+			pos++
+			for i := 0; i < groupCount; i++ {
+				if pos+1 >= len(table) {
+					return fmt.Errorf("validate language: SmallParseTable group header at offset %d is truncated", pos)
+				}
+				val := table[pos]
+				n := int(table[pos+1])
+				pos += 2
+				if n < 0 || pos+n > len(table) {
+					return fmt.Errorf("validate language: SmallParseTable group symbols at offset %d are truncated", pos)
+				}
+				for j := 0; j < n; j++ {
+					if err := validateCell(int(table[pos+j]), val); err != nil {
+						return fmt.Errorf("validate language: %w (SmallParseTableMap[%d])", err, si)
+					}
+				}
+				pos += n
+			}
+		}
+	}
+
+	if stateCount > 0 {
+		var gotoErr error
+		lang.iterLargeStateGotos(func(key uint64, target StateID) bool {
+			state := int(key >> 32)
+			sym := int(uint32(key))
+			if state < 0 || state >= stateCount {
+				gotoErr = fmt.Errorf("validate language: LargeStateGotos source state %d is outside StateCount %d", state, stateCount)
+				return false
+			}
+			if symbolCount > 0 && (sym < 0 || sym >= symbolCount) {
+				gotoErr = fmt.Errorf("validate language: LargeStateGotos symbol %d is outside SymbolCount %d", sym, symbolCount)
+				return false
+			}
+			if target != 0 && int(target) >= stateCount {
+				gotoErr = fmt.Errorf("validate language: LargeStateGotos target state %d is outside StateCount %d", target, stateCount)
+				return false
+			}
+			return true
+		})
+		if gotoErr != nil {
+			return gotoErr
+		}
+	}
+
+	symMetaLen := len(lang.symbolMetadata())
+	symNamesLen := len(lang.symbolNames())
+	for ai, entry := range lang.parseActions() {
+		for _, action := range entry.Actions {
+			switch action.Type {
+			case ParseActionShift, ParseActionRecover:
+				if stateCount > 0 && int(action.State) >= stateCount {
+					return fmt.Errorf("validate language: ParseActions[%d] shift/recover target state %d is outside StateCount %d", ai, action.State, stateCount)
+				}
+			case ParseActionReduce:
+				if symbolCount > 0 && int(action.Symbol) >= symbolCount {
+					return fmt.Errorf("validate language: ParseActions[%d] reduce symbol %d is outside SymbolCount %d", ai, action.Symbol, symbolCount)
+				}
+				if symMetaLen > 0 && int(action.Symbol) >= symMetaLen {
+					return fmt.Errorf("validate language: ParseActions[%d] reduce symbol %d is outside SymbolMetadata (len %d)", ai, action.Symbol, symMetaLen)
+				}
+				if symNamesLen > 0 && int(action.Symbol) >= symNamesLen {
+					return fmt.Errorf("validate language: ParseActions[%d] reduce symbol %d is outside SymbolNames (len %d)", ai, action.Symbol, symNamesLen)
+				}
+			case ParseActionAccept:
+			default:
+				return fmt.Errorf("validate language: ParseActions[%d] has an unsupported action type %d", ai, action.Type)
+			}
+		}
+	}
+
+	return nil
+}

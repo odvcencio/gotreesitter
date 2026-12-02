@@ -32,7 +32,8 @@ func repositoryRoot(t *testing.T) string {
 }
 
 // TestProductionImports checks the direct imports of this package's files and
-// of the root's ccore_*.go files. It needs no go tool, so it runs everywhere.
+// of internal/engine's ccore_*.go files (plus any root ccore_*.go files). It
+// needs no go tool, so it runs everywhere.
 func TestProductionImports(t *testing.T) {
 	root := repositoryRoot(t)
 	dir := filepath.Join(root, "internal", "ccore", "bind")
@@ -40,15 +41,20 @@ func TestProductionImports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	engineFiles, err := filepath.Glob(filepath.Join(root, "internal", "engine", "ccore_*.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	rootFiles, err := filepath.Glob(filepath.Join(root, "ccore_*.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rootFiles) == 0 {
-		t.Fatal("no ccore_*.go file in the repository root")
+	ccoreFiles := append(engineFiles, rootFiles...)
+	if len(ccoreFiles) == 0 {
+		t.Fatal("no ccore_*.go file in internal/engine or repository root")
 	}
 	var prod []string
-	for _, f := range append(files, rootFiles...) {
+	for _, f := range append(files, ccoreFiles...) {
 		if !strings.HasSuffix(f, "_test.go") {
 			prod = append(prod, f)
 		}

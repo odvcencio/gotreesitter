@@ -9,7 +9,9 @@
 // every `func TestX`/`BenchmarkX`/`FuzzX`/`ExampleX` declaration found under
 // a repository root. The declaration scan is a plain text scan of every
 // `*_test.go` file, so it sees a name regardless of the file's build tags.
-// Root `go test . -run` selectors are checked against root declarations only.
+// When a `go test` command names explicit local target package(s) (such as `.`,
+// `./internal/engine`, or `./grammars/`), each selector is checked only against
+// declarations in those target package(s).
 package main
 
 import (
@@ -18,6 +20,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"regexp/syntax"
@@ -308,7 +311,7 @@ func findRunPatterns(script string) []string {
 
 type runPatternRef struct {
 	raw  string
-	root bool
+	pkgs []string
 }
 
 // rootTestCommandRe matches "go test" aimed at the root package. Flags, flag
@@ -316,23 +319,432 @@ type runPatternRef struct {
 // `go test -tags gts_parsercorephase0 . -run ...`.
 var rootTestCommandRe = regexp.MustCompile(`\bgo\s+test\s+(?:-\S+\s+|'[^']*'\s+|"[^"]*"\s+|[^-.\s]\S*\s+)*\.\s+`)
 
+var (
+	goTestWordRe   = regexp.MustCompile(`\bgo\s+test\b`)
+	standaloneCdRe = regexp.MustCompile(`^[ \t]*cd\s+([^\s;&|"']+)[ \t]*$`)
+	inlineCdRe     = regexp.MustCompile(`\bcd\s+([^\s;&|"']+)`)
+)
+
+// goTestValueFlags lists `go test` flags that consume the following shell word
+// when written without an `=` separator.
+var goTestValueFlags = map[string]bool{
+	"-run": true, "--run": true,
+	"-bench": true, "--bench": true,
+	"-fuzz": true, "--fuzz": true,
+	"-fuzztime": true, "--fuzztime": true,
+	"-fuzzminimizetime": true, "--fuzzminimizetime": true,
+	"-count": true, "--count": true,
+	"-timeout": true, "--timeout": true,
+	"-p": true, "-parallel": true, "--parallel": true,
+	"-tags": true, "--tags": true,
+	"-cpu": true, "--cpu": true,
+	"-benchtime": true, "--benchtime": true,
+	"-list": true, "--list": true,
+	"-skip": true, "--skip": true,
+	"-coverprofile": true, "-covermode": true, "-coverpkg": true,
+	"-cpuprofile": true, "-memprofile": true, "-blockprofile": true,
+	"-mutexprofile": true, "-trace": true, "-outputdir": true,
+	"-exec": true, "-gcflags": true, "-ldflags": true, "-asmflags": true,
+	"-mod": true, "-modfile": true, "-o": true, "-shuffle": true,
+	"-vet": true, "-C": true,
+}
+
+func normalizeWorkDir(dir string) string {
+	dir = strings.TrimSpace(dir)
+	if dir == "" || dir == "." || dir == "./" {
+		return "."
+	}
+	dir = strings.ReplaceAll(dir, "\\", "/")
+	clean := path.Clean(dir)
+	if clean == "" || clean == "." {
+		return "."
+	}
+	return strings.TrimPrefix(clean, "./")
+}
+
+func applyCdTarget(curDir, target string) string {
+	target = strings.TrimSpace(target)
+	if target == "" || looksDynamic(target) || strings.HasPrefix(target, "$") {
+		return curDir
+	}
+	target = strings.ReplaceAll(target, "\\", "/")
+	if target == "/workspace" || target == "/workspace/" {
+		return "."
+	}
+	if strings.HasPrefix(target, "/workspace/") {
+		return normalizeWorkDir(strings.TrimPrefix(target, "/workspace/"))
+	}
+	if strings.HasPrefix(target, "/") {
+		return curDir
+	}
+	return normalizeWorkDir(path.Join(normalizeWorkDir(curDir), target))
+}
+
+func workingDirBeforeOffset(script string, offset int, initialDir string) string {
+	dir := normalizeWorkDir(initialDir)
+	for _, line := range strings.Split(script[:offset], "\n") {
+		if m := standaloneCdRe.FindStringSubmatch(line); m != nil {
+			dir = applyCdTarget(dir, m[1])
+		}
+	}
+	return dir
+}
+
+// logicalCommandSpan returns the [start, end) byte span of the backslash-
+// continued logical shell line containing offset.
+func logicalCommandSpan(script string, offset int) (int, int) {
+	start := strings.LastIndexByte(script[:offset], '\n') + 1
+	for start > 0 {
+		prevEnd := start - 1
+		prevStart := strings.LastIndexByte(script[:prevEnd], '\n') + 1
+		if !strings.HasSuffix(strings.TrimSpace(script[prevStart:prevEnd]), "\\") {
+			break
+		}
+		start = prevStart
+	}
+	end := offset
+	for {
+		nl := strings.IndexByte(script[end:], '\n')
+		var lineEnd int
+		if nl < 0 {
+			lineEnd = len(script)
+		} else {
+			lineEnd = end + nl
+		}
+		if nl < 0 || !strings.HasSuffix(strings.TrimSpace(script[end:lineEnd]), "\\") {
+			end = lineEnd
+			break
+		}
+		end = lineEnd + 1
+	}
+	return start, end
+}
+
+func isASCIIDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// skipShellWord advances past optional horizontal whitespace and one shell word
+// (such as a redirection target like `1`, `/tmp/out.log`, `$(mktemp)`, or `"hi"`),
+// returning the index of the last consumed byte so the caller's loop increment
+// moves to the next byte.
+func skipShellWord(cmd string, i int) int {
+	for i < len(cmd) && (cmd[i] == ' ' || cmd[i] == '\t') {
+		i++
+	}
+	var quote byte
+	cmdSubstDepth := 0
+	for i < len(cmd) {
+		c := cmd[i]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			} else if quote == '"' && c == '\\' && i+1 < len(cmd) {
+				i++
+			}
+			i++
+			continue
+		}
+		if c == '\\' && i+1 < len(cmd) {
+			i += 2
+			continue
+		}
+		if c == '\'' || c == '"' {
+			quote = c
+			i++
+			continue
+		}
+		if c == '$' && i+1 < len(cmd) && cmd[i+1] == '(' {
+			cmdSubstDepth++
+			i += 2
+			continue
+		}
+		if cmdSubstDepth > 0 {
+			if c == '(' {
+				cmdSubstDepth++
+			} else if c == ')' {
+				cmdSubstDepth--
+			}
+			i++
+			continue
+		}
+		if c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '|' || c == ';' || c == '&' || c == '>' || c == '<' || c == ')' {
+			break
+		}
+		i++
+	}
+	return i - 1
+}
+
+// shellTokens splits a single `go test` command segment into words, honoring
+// single/double quotes, backslash line continuations, `$(...)` command
+// substitutions, and shell redirections (such as `2>&1`, `>out.log`,
+// `>$(mktemp)`, `>>out.log`, `<in`, `<<<str`, `&>all.log`), and stopping at
+// shell command separators (`|`, `;`, `&&`, `||`, `&`, `)`).
+func shellTokens(cmd string) []string {
+	var tokens []string
+	var cur strings.Builder
+	inToken := false
+	hasQuote := false
+	cmdSubstDepth := 0
+	var quote byte
+	flush := func() {
+		if inToken {
+			tokens = append(tokens, cur.String())
+			cur.Reset()
+			inToken = false
+			hasQuote = false
+		}
+	}
+	discard := func() {
+		cur.Reset()
+		inToken = false
+		hasQuote = false
+	}
+	for i := 0; i < len(cmd); i++ {
+		c := cmd[i]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+				continue
+			}
+			if quote == '"' && c == '\\' && i+1 < len(cmd) {
+				if cmd[i+1] == '\n' {
+					i++
+					continue
+				}
+				if cmd[i+1] == '\r' && i+2 < len(cmd) && cmd[i+2] == '\n' {
+					i += 2
+					continue
+				}
+				i++
+				cur.WriteByte(cmd[i])
+				continue
+			}
+			cur.WriteByte(c)
+			continue
+		}
+		if c == '$' && i+1 < len(cmd) && cmd[i+1] == '(' {
+			cmdSubstDepth++
+			inToken = true
+			cur.WriteString("$(")
+			i++
+			continue
+		}
+		if cmdSubstDepth > 0 {
+			if c == '\\' && i+1 < len(cmd) {
+				inToken = true
+				cur.WriteByte(c)
+				i++
+				cur.WriteByte(cmd[i])
+				continue
+			}
+			if c == '(' {
+				cmdSubstDepth++
+			} else if c == ')' {
+				cmdSubstDepth--
+			} else if c == '\'' || c == '"' {
+				quote = c
+				hasQuote = true
+			}
+			inToken = true
+			cur.WriteByte(c)
+			continue
+		}
+		switch c {
+		case '\\':
+			if i+1 < len(cmd) && cmd[i+1] == '\n' {
+				i++
+				continue
+			}
+			if i+2 < len(cmd) && cmd[i+1] == '\r' && cmd[i+2] == '\n' {
+				i += 2
+				continue
+			}
+			if i+1 < len(cmd) {
+				i++
+				inToken = true
+				cur.WriteByte(cmd[i])
+			}
+		case '\'', '"':
+			quote = c
+			inToken = true
+			hasQuote = true
+		case ' ', '\t', '\r', '\n':
+			flush()
+		case '|', ';', ')':
+			flush()
+			return tokens
+		case '&':
+			if i+1 < len(cmd) && cmd[i+1] == '>' {
+				// `&>` or `&>>` stdout+stderr redirection: skip operator + target word.
+				flush()
+				i += 2
+				if i < len(cmd) && cmd[i] == '>' {
+					i++
+				}
+				i = skipShellWord(cmd, i)
+				continue
+			}
+			flush()
+			return tokens
+		case '>', '<':
+			// An unquoted all-digit token immediately before `>` or `<` is a
+			// file descriptor prefix (e.g. `2>&1`, `1>&2`, `2>err.log`), not a
+			// positional command argument.
+			if inToken && !hasQuote && isASCIIDigits(cur.String()) {
+				discard()
+			} else {
+				flush()
+			}
+			j := i + 1
+			if c == '>' {
+				if j < len(cmd) && (cmd[j] == '>' || cmd[j] == '&' || cmd[j] == '|') {
+					j++
+				}
+			} else {
+				if j < len(cmd) && (cmd[j] == '&' || cmd[j] == '>') {
+					j++
+				} else if j < len(cmd) && cmd[j] == '<' {
+					j++
+					if j < len(cmd) && (cmd[j] == '<' || cmd[j] == '-') {
+						j++
+					}
+				}
+			}
+			i = skipShellWord(cmd, j)
+		default:
+			inToken = true
+			cur.WriteByte(c)
+		}
+	}
+	flush()
+	return tokens
+}
+
+// extractGoTestPackages returns the normalized local package directories
+// targeted by the `go test` invocation owning the -run flag at relRunOffset
+// within logicalLine, or nil if the invocation is not a direct `go test` call
+// or uses wildcards / dynamic package expressions.
+func extractGoTestPackages(logicalLine string, relRunOffset int, baseWorkDir string) []string {
+	prefix := logicalLine[:relRunOffset]
+	matches := goTestWordRe.FindAllStringIndex(prefix, -1)
+	if len(matches) == 0 {
+		return nil
+	}
+	last := matches[len(matches)-1]
+	between := strings.ReplaceAll(prefix[last[1]:], "\\\r\n", " ")
+	between = strings.ReplaceAll(between, "\\\n", " ")
+	// Ensure no shell separator splits `go test` from `-run`.
+	if strings.ContainsAny(between, ";|\n") || strings.Contains(between, "&&") || strings.Contains(between, "||") {
+		return nil
+	}
+
+	// Track any inline `cd <dir>` in the same logical line before `go test`
+	// (such as `-- "cd /workspace/cgo_harness && go test ..."`).
+	workDir := normalizeWorkDir(baseWorkDir)
+	for _, m := range inlineCdRe.FindAllStringSubmatch(prefix[:last[0]], -1) {
+		workDir = applyCdTarget(workDir, m[1])
+	}
+
+	// Trim an enclosing outer double quote when the whole command was passed as
+	// one quoted string (e.g. `run_parity_in_docker.sh -- "cd ... && go test ... ."`).
+	rest := logicalLine[last[1]:]
+	if strings.Count(prefix[:last[0]], `"`)%2 == 1 {
+		if endQuote := findUnescapedDoubleQuote(rest); endQuote >= 0 {
+			rest = rest[:endQuote]
+		}
+	}
+
+	tokens := shellTokens(rest)
+	var positional []string
+	for i := 0; i < len(tokens); i++ {
+		tok := tokens[i]
+		if tok == "--" {
+			break
+		}
+		if strings.HasPrefix(tok, "-") {
+			if strings.Contains(tok, "=") {
+				continue
+			}
+			if goTestValueFlags[tok] && i+1 < len(tokens) {
+				i++
+			}
+			continue
+		}
+		positional = append(positional, tok)
+	}
+
+	if len(positional) == 0 {
+		return []string{workDir}
+	}
+
+	seen := make(map[string]bool, len(positional))
+	var pkgs []string
+	for _, arg := range positional {
+		if arg == "" || strings.Contains(arg, "$") || strings.Contains(arg, "...") || strings.ContainsAny(arg, "*?") {
+			return nil
+		}
+		if arg != "." && arg != "./" && !strings.HasPrefix(arg, "./") {
+			return nil
+		}
+		resolved := normalizeWorkDir(path.Join(workDir, strings.TrimSuffix(arg, "/")))
+		if !seen[resolved] {
+			seen[resolved] = true
+			pkgs = append(pkgs, resolved)
+		}
+	}
+	sort.Strings(pkgs)
+	return pkgs
+}
+
+func findUnescapedDoubleQuote(s string) int {
+	inSingle := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if inSingle {
+			if c == '\'' {
+				inSingle = false
+			}
+			continue
+		}
+		if c == '\\' && i+1 < len(s) {
+			i++
+			continue
+		}
+		if c == '\'' {
+			inSingle = true
+			continue
+		}
+		if c == '"' {
+			return i
+		}
+	}
+	return -1
+}
+
 func findRunPatternRefs(script string) []runPatternRef {
+	return findRunPatternRefsWithWorkDir(script, ".")
+}
+
+func findRunPatternRefsWithWorkDir(script, stepWorkDir string) []runPatternRef {
 	var refs []runPatternRef
 	for _, re := range []*regexp.Regexp{runSingleQuotedRe, runDoubleQuotedRe} {
 		for _, m := range re.FindAllStringSubmatchIndex(script, -1) {
-			start := strings.LastIndexByte(script[:m[0]], '\n') + 1
-			for start > 0 {
-				previousEnd := start - 1
-				previousStart := strings.LastIndexByte(script[:previousEnd], '\n') + 1
-				if !strings.HasSuffix(strings.TrimSpace(script[previousStart:previousEnd]), "\\") {
-					break
-				}
-				start = previousStart
-			}
-			prefix := script[start:m[0]]
+			start, end := logicalCommandSpan(script, m[0])
+			baseDir := workingDirBeforeOffset(script, start, stepWorkDir)
+			pkgs := extractGoTestPackages(script[start:end], m[0]-start, baseDir)
 			refs = append(refs, runPatternRef{
 				raw:  script[m[2]:m[3]],
-				root: rootTestCommandRe.MatchString(prefix) && !strings.Contains(prefix, "cgo_harness"),
+				pkgs: pkgs,
 			})
 		}
 	}
@@ -347,14 +759,19 @@ type finding struct {
 	Step    int
 	Pattern string
 	Name    string
+	Package string
 	Reason  string
 }
 
 func (f finding) String() string {
-	if f.Reason != "" {
-		return fmt.Sprintf("%s: job %q step %d: -run %q: %s", f.File, f.Job, f.Step, f.Pattern, f.Reason)
+	pkgSuffix := ""
+	if f.Package != "" {
+		pkgSuffix = fmt.Sprintf(" (package %q)", f.Package)
 	}
-	return fmt.Sprintf("%s: job %q step %d: -run %q references undefined test/benchmark/fuzz/example %q", f.File, f.Job, f.Step, f.Pattern, f.Name)
+	if f.Reason != "" {
+		return fmt.Sprintf("%s: job %q step %d: -run %q%s: %s", f.File, f.Job, f.Step, f.Pattern, pkgSuffix, f.Reason)
+	}
+	return fmt.Sprintf("%s: job %q step %d: -run %q%s references undefined test/benchmark/fuzz/example %q", f.File, f.Job, f.Step, f.Pattern, pkgSuffix, f.Name)
 }
 
 func hasPrefixMatch(sorted []string, prefix string) bool {
@@ -370,18 +787,51 @@ func hasPrefixMatch(sorted []string, prefix string) bool {
 // the stale references found and the number of patterns it was able to
 // check.
 func auditWorkflowFile(path string, data []byte, defined map[string]bool, sortedNames []string) ([]finding, int, error) {
-	return auditWorkflowFileScoped(path, data, defined, sortedNames, nil)
+	return auditWorkflowFileByPackage(path, data, defined, sortedNames, nil)
 }
 
 func auditWorkflowFileScoped(path string, data []byte, defined map[string]bool, sortedNames []string, rootNames map[string]bool) ([]finding, int, error) {
+	var byPackage map[string]map[string]bool
+	if rootNames != nil {
+		byPackage = map[string]map[string]bool{".": rootNames}
+	}
+	return auditWorkflowFileByPackage(path, data, defined, sortedNames, byPackage)
+}
+
+func scopedNamesForPackages(byPackage map[string]map[string]bool, pkgs []string) (map[string]bool, []string) {
+	if len(pkgs) == 1 {
+		scoped := byPackage[pkgs[0]]
+		if scoped == nil {
+			return map[string]bool{}, nil
+		}
+		return scoped, sortedKeys(scoped)
+	}
+	merged := make(map[string]bool)
+	for _, pkg := range pkgs {
+		for name := range byPackage[pkg] {
+			merged[name] = true
+		}
+	}
+	return merged, sortedKeys(merged)
+}
+
+func auditWorkflowFileByPackage(path string, data []byte, defined map[string]bool, sortedNames []string, byPackage map[string]map[string]bool) ([]finding, int, error) {
+	type runDefaults struct {
+		Run struct {
+			WorkingDirectory string `yaml:"working-directory"`
+		} `yaml:"run"`
+	}
 	type runStep struct {
-		Run string `yaml:"run"`
+		Run              string `yaml:"run"`
+		WorkingDirectory string `yaml:"working-directory"`
 	}
 	type runJob struct {
-		Steps []runStep `yaml:"steps"`
+		Defaults runDefaults `yaml:"defaults"`
+		Steps    []runStep   `yaml:"steps"`
 	}
 	var wf struct {
-		Jobs map[string]runJob `yaml:"jobs"`
+		Defaults runDefaults       `yaml:"defaults"`
+		Jobs     map[string]runJob `yaml:"jobs"`
 	}
 	if err := yaml.Unmarshal(data, &wf); err != nil {
 		return nil, 0, fmt.Errorf("%s: %w", path, err)
@@ -400,19 +850,28 @@ func auditWorkflowFileScoped(path string, data []byte, defined map[string]bool, 
 	checked := 0
 	for _, jobName := range jobNames {
 		j := wf.Jobs[jobName]
+		jobDir := wf.Defaults.Run.WorkingDirectory
+		if strings.TrimSpace(j.Defaults.Run.WorkingDirectory) != "" {
+			jobDir = j.Defaults.Run.WorkingDirectory
+		}
 		for stepIdx, step := range j.Steps {
 			if strings.TrimSpace(step.Run) == "" {
 				continue
 			}
+			stepDir := jobDir
+			if strings.TrimSpace(step.WorkingDirectory) != "" {
+				stepDir = step.WorkingDirectory
+			}
 			script := stripDocLines(step.Run)
 			sv := extractScriptVars(script)
-			for _, ref := range findRunPatternRefs(script) {
+			for _, ref := range findRunPatternRefsWithWorkDir(script, stepDir) {
 				raw := ref.raw
 				names := defined
 				sorted := sortedNames
-				if ref.root && rootNames != nil {
-					names = rootNames
-					sorted = sortedKeys(rootNames)
+				pkgLabel := ""
+				if byPackage != nil && len(ref.pkgs) > 0 {
+					names, sorted = scopedNamesForPackages(byPackage, ref.pkgs)
+					pkgLabel = strings.Join(ref.pkgs, ", ")
 				}
 				pattern, skip, _ := resolveContent(raw, sv)
 				if skip {
@@ -425,7 +884,7 @@ func auditWorkflowFileScoped(path string, data []byte, defined map[string]bool, 
 				alts, err := expandPattern(top)
 				if err != nil {
 					findings = append(findings, finding{
-						File: path, Job: jobName, Step: stepIdx, Pattern: raw,
+						File: path, Job: jobName, Step: stepIdx, Pattern: raw, Package: pkgLabel,
 						Reason: "invalid regexp: " + err.Error(),
 					})
 					continue
@@ -438,13 +897,13 @@ func auditWorkflowFileScoped(path string, data []byte, defined map[string]bool, 
 					case altExact:
 						if a.text != "" && !names[a.text] {
 							findings = append(findings, finding{
-								File: path, Job: jobName, Step: stepIdx, Pattern: raw, Name: a.text,
+								File: path, Job: jobName, Step: stepIdx, Pattern: raw, Name: a.text, Package: pkgLabel,
 							})
 						}
 					case altPrefix:
 						if !hasPrefixMatch(sorted, a.text) {
 							findings = append(findings, finding{
-								File: path, Job: jobName, Step: stepIdx, Pattern: raw, Name: a.text,
+								File: path, Job: jobName, Step: stepIdx, Pattern: raw, Name: a.text, Package: pkgLabel,
 								Reason: fmt.Sprintf("prefix %q matches no defined test/benchmark/fuzz/example", a.text),
 							})
 						}
@@ -567,7 +1026,7 @@ func runStaleRunNamesCheck(workflowGlob, repoRoot string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		findings, n, err := auditWorkflowFileScoped(p, data, defined, sortedNames, byPackage["."])
+		findings, n, err := auditWorkflowFileByPackage(p, data, defined, sortedNames, byPackage)
 		if err != nil {
 			return err
 		}

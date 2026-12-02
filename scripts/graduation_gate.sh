@@ -465,12 +465,12 @@ for item in 1 2 3 4 5 6 7 8 9 10 11; do
       [ "$source_status" = pass ] || source_file=""
       export GRAD_SOURCE_REQUIRED=1 GRAD_SOURCE_FILE="$source_file" GRAD_SOURCE_NAME="$source_name" GRAD_EDITS_FILE="$edits_file"
       cd "$root" || exit 2
-      go test -c -vet=off -tags gts_ccore_test_certify -o "$rbin" . >"$out/build-root.log" 2>&1 || { emit "$lang" 8 fail "source=$source_name bytes=$source_bytes build=failed" "$(tail -n 3 "$out/build-root.log" | tr '\n' ' ' | cut -c1-200)"; cd "$root/cgo_harness" || exit 2; stop_if_needed 8; continue; }
+      go test -c -vet=off -tags gts_ccore_test_certify -o "$rbin" ./internal/engine >"$out/build-root.log" 2>&1 || { emit "$lang" 8 fail "source=$source_name bytes=$source_bytes build=failed" "$(tail -n 3 "$out/build-root.log" | tr '\n' ' ' | cut -c1-200)"; cd "$root/cgo_harness" || exit 2; stop_if_needed 8; continue; }
       "$rbin" -test.run '^TestGraduationSafety$' -test.count=1 -test.v -test.timeout=40m >"$out/item8.log" 2>&1; rc=$?
       safety_line=$(emit_from_log "$lang" 8 "$out/item8.log" $rc)
       safety_status=$(cut -d' ' -f4 <<<"$safety_line")
       if [ "$race" = 1 ]; then
-        go test -race -c -vet=off -tags gts_ccore_test_certify -o "$rrace" . >"$out/build-race.log" 2>&1
+        go test -race -c -vet=off -tags gts_ccore_test_certify -o "$rrace" ./internal/engine >"$out/build-race.log" 2>&1
         if [ -x "$rrace" ]; then
           "$rrace" -test.run '^TestGraduationSafety$' -test.count=1 -test.v -test.timeout=40m >"$out/item8-race.log" 2>&1; rrc=$?
           if [ "$rrc" -ne 0 ] || grep -aq 'WARNING: DATA RACE' "$out/item8-race.log"; then

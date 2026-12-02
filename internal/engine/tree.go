@@ -1,0 +1,3539 @@
+package engine
+
+import (
+	"fmt"
+	"io"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"unsafe"
+
+	"github.com/odvcencio/gotreesitter/internal/ccore"
+)
+
+// Range is a span of source text.
+type Range struct {
+	StartByte  uint32
+	EndByte    uint32
+	StartPoint Point
+	EndPoint   Point
+}
+
+type nodeFlags uint16
+
+const (
+	nodeFlagNamed nodeFlags = 1 << iota
+	nodeFlagExtra
+	nodeFlagMissing
+	nodeFlagHasError
+	nodeFlagDirty
+	nodeFlagExternalScannerToken
+	nodeFlagDependsOnColumn
+	nodeFlagExtendAtEndBoundary
+	nodeFlagHasOffset
+)
+
+// Node is a syntax tree node representing one visible occurrence in one tree owner.
+// Layout is performance-sensitive. Keep TestNodeLayoutSizeBudget updated
+// when changing field order or adding fields.
+type Node struct {
+	_      [0]func()  // preserves value non-comparability while *Node stays comparable
+	owner  *treeOwner // owning tree backing (nil for zero-value Node)
+	parent *Node      // canonical visible parent occurrence (nil for root)
+	value  ccore.Node // core value node (48 B)
+}
+
+// nodeOccKey uniquely identifies a visible occurrence below a canonical parent.
+type nodeOccKey struct {
+	parent  *Node
+	ordinal uint32
+}
+
+// treeOffset stores a chained RootNodeWithOffset coordinate transform using
+// C's wrapping uint32 point_add arithmetic.
+type treeOffset struct {
+	byteDelta uint32
+	point     Point
+	prev      *treeOffset
+}
+
+func (o *treeOffset) applyByte(b uint32) uint32 {
+	if o == nil {
+		return b
+	}
+	if o.prev != nil {
+		b = o.prev.applyByte(b)
+	}
+	return b + o.byteDelta
+}
+
+func (o *treeOffset) applyPoint(p Point) Point {
+	if o == nil {
+		return p
+	}
+	if o.prev != nil {
+		p = o.prev.applyPoint(p)
+	}
+	originalRow := p.Row
+	p.Row += o.point.Row
+	if originalRow == 0 {
+		p.Column += o.point.Column
+	}
+	return p
+}
+
+// overlayEditKind records the effect an overlay operation had on a node so its
+// children can lazily replay the exact same operation when discovered later.
+type overlayEditKind uint8
+
+const (
+	overlayEditNone overlayEditKind = iota
+	overlayEditShift
+	overlayEditColumnMark
+	overlayEditShiftAndMark
+	overlayEditRecurse
+	overlayEditOffset
+)
+
+type overlayOp struct {
+	isOffset       bool
+	includePadding bool
+	edit           InputEdit
+	offsetBytes    uint32
+	offsetPoint    Point
+}
+
+type overlayNodeState struct {
+	padStartByte uint32
+	startByte    uint32
+	endByte      uint32
+	startPoint   Point
+	endPoint     Point
+	dirty        bool
+	dependsOnCol bool
+	hasError     bool
+	isMissing    bool
+	kidsBuilt    bool
+	syncedEdits  int
+	actions      []overlayEditKind
+	postStartRow []uint32
+	kids         []*overlayNodeState
+}
+
+func (s *overlayNodeState) recordStep(kind overlayEditKind) {
+	s.actions = append(s.actions, kind)
+	s.postStartRow = append(s.postStartRow, s.startPoint.Row)
+	s.syncedEdits++
+}
+
+func (s *overlayNodeState) editHitsPadding(edit InputEdit) bool {
+	return s.padStartByte < s.startByte && edit.StartByte >= s.padStartByte && edit.OldEndByte <= s.startByte
+}
+
+func (s *overlayNodeState) shift(edit InputEdit, byteDelta, rowDelta int64) {
+	if s.padStartByte >= edit.OldEndByte {
+		s.padStartByte = addUint32Delta(s.padStartByte, byteDelta)
+	} else if s.padStartByte > edit.StartByte {
+		s.padStartByte = edit.NewEndByte
+	}
+	s.startByte = addUint32Delta(s.startByte, byteDelta)
+	s.endByte = addUint32Delta(s.endByte, byteDelta)
+	s.startPoint = shiftPointAfterEdit(s.startPoint, edit, rowDelta)
+	s.endPoint = shiftPointAfterEdit(s.endPoint, edit, rowDelta)
+}
+
+func (s *overlayNodeState) applyOffset(offsetBytes uint32, offsetPoint Point) {
+	s.padStartByte += offsetBytes
+	s.startByte += offsetBytes
+	s.endByte += offsetBytes
+	sOrig := s.startPoint.Row
+	s.startPoint.Row += offsetPoint.Row
+	if sOrig == 0 {
+		s.startPoint.Column += offsetPoint.Column
+	}
+	eOrig := s.endPoint.Row
+	s.endPoint.Row += offsetPoint.Row
+	if eOrig == 0 {
+		s.endPoint.Column += offsetPoint.Column
+	}
+}
+
+// treeEditOverlay lazily computes post-edit spans and HasChanges flags on top
+// of a pinned pre-edit core tree when a core edit was refused, invalid,
+// unrepresentable, or invoked via Node.Edit. Both previously held pointers and
+// newly discovered siblings observe identical accumulated edits.
+type treeEditOverlay struct {
+	mu                  sync.RWMutex
+	ops                 []overlayOp
+	root                *overlayNodeState
+	extendAtEndBoundary bool
+	hasOffset           bool
+}
+
+// syntheticNode backs hand-built test nodes created outside the core parser.
+type syntheticNode struct {
+	children     []*Node
+	fieldIDs     []FieldID
+	cursorFields []FieldID
+	fieldLookup  map[FieldID]*Node
+	queryStops   []uint32
+	startPoint   Point
+	endPoint     Point
+	startByte    uint32
+	endByte      uint32
+	parseState   StateID
+	preGotoState StateID
+	supertype    uint32
+	symbol       Symbol
+	productionID uint16
+	flags        nodeFlags
+	childIndex   int32
+}
+
+// treeOwner owns the backing store, occurrence interning cache, lifecycle state,
+// and optional offset/overlay/synthetic backing for one published public tree.
+// Held *Node and *TreeCursor values reference treeOwner, keeping its core tree
+// cell reachable until all references drop or Tree.Release runs.
+type treeOwner struct {
+	ct      *ccore.Tree
+	rd      ccore.NodeReader
+	tables  *ccore.Tables
+	binding *ccoreBinding
+	lang    *Language
+	root    *Node
+
+	// Core reuse and edit tracking (previously on ccoreArenaState).
+	edits       int
+	curLen      int64
+	budget      int64
+	reusedNodes int
+	reusedBytes uint64
+
+	offset    *treeOffset
+	overlay   *treeEditOverlay
+	synthetic *syntheticNode
+
+	// Interning cache for visible descendants below root.
+	// Guarded by mu for concurrent reads and sparse edit rebinding.
+	mu   sync.RWMutex
+	occ  map[nodeOccKey]*Node
+	kids map[*Node][]*Node
+
+	made              atomic.Int64
+	released          atomic.Bool
+	rootForceHasError atomic.Bool
+
+	subtreeRooted bool
+	broken        bool
+	incremental   bool
+	fromStream    bool
+}
+
+func (o *treeOwner) isLiveCore() bool {
+	return o != nil && o.synthetic == nil && o.ct != nil && o.rd.S != nil && !o.released.Load()
+}
+
+func (o *treeOwner) canUseDirectCore() bool {
+	return o.isLiveCore() && o.overlay == nil && o.offset == nil
+}
+
+func (o *treeOwner) hasEditOverlay() bool {
+	return o != nil && o.overlay != nil
+}
+
+func (o *treeOwner) onlyRoot() bool {
+	return o != nil && o.made.Load() <= 1
+}
+
+func (o *treeOwner) lookupOcc(parent *Node, ordinal uint32) *Node {
+	o.mu.RLock()
+	n := o.occ[nodeOccKey{parent: parent, ordinal: ordinal}]
+	o.mu.RUnlock()
+	return n
+}
+
+func (o *treeOwner) intern(c ccore.Node, parent *Node) *Node {
+	if n := o.lookupOcc(parent, c.Ordinal); n != nil {
+		return n
+	}
+	o.mu.Lock()
+	key := nodeOccKey{parent: parent, ordinal: c.Ordinal}
+	if n := o.occ[key]; n != nil {
+		o.mu.Unlock()
+		return n
+	}
+	if o.occ == nil {
+		o.occ = make(map[nodeOccKey]*Node, 8)
+		o.kids = make(map[*Node][]*Node, 4)
+	}
+	n := &Node{
+		owner:  o,
+		parent: parent,
+		value:  c,
+	}
+	o.occ[key] = n
+	o.kids[parent] = append(o.kids[parent], n)
+	o.made.Add(1)
+	o.mu.Unlock()
+	ccoreViewsMade.Add(1)
+	return n
+}
+
+func (o *treeOwner) internChildren(kids []ccore.Node, parent *Node) []*Node {
+	out := make([]*Node, len(kids))
+	o.mu.RLock()
+	missing := 0
+	for i := range kids {
+		if n := o.occ[nodeOccKey{parent: parent, ordinal: kids[i].Ordinal}]; n != nil {
+			out[i] = n
+		} else {
+			missing++
+		}
+	}
+	o.mu.RUnlock()
+	if missing == 0 {
+		return out
+	}
+	var created int64
+	o.mu.Lock()
+	if o.occ == nil {
+		o.occ = make(map[nodeOccKey]*Node, max(8, len(kids)))
+		o.kids = make(map[*Node][]*Node, 4)
+	}
+	for i := range kids {
+		if out[i] != nil {
+			continue
+		}
+		key := nodeOccKey{parent: parent, ordinal: kids[i].Ordinal}
+		if n := o.occ[key]; n != nil {
+			out[i] = n
+			continue
+		}
+		n := &Node{
+			owner:  o,
+			parent: parent,
+			value:  kids[i],
+		}
+		o.occ[key] = n
+		o.kids[parent] = append(o.kids[parent], n)
+		out[i] = n
+		created++
+	}
+	if created != 0 {
+		o.made.Add(created)
+	}
+	o.mu.Unlock()
+	if created != 0 {
+		ccoreViewsMade.Add(created)
+	}
+	return out
+}
+
+func (o *treeOwner) release() {
+	if o == nil || o.synthetic != nil {
+		return
+	}
+	if !o.released.CompareAndSwap(false, true) {
+		return
+	}
+	o.releaseCore()
+	o.mu.Lock()
+	o.occ = nil
+	o.kids = nil
+	o.overlay = nil
+	o.root = nil
+	o.mu.Unlock()
+}
+
+func (o *treeOwner) releaseCore() {
+	if o == nil {
+		return
+	}
+	if o.ct != nil {
+		o.ct.Release()
+		o.ct = nil
+	}
+	o.rd = ccore.NodeReader{}
+}
+
+func (o *treeOwner) valueByteRange(c ccore.Node) (uint32, uint32) {
+	sb := c.Start.Bytes()
+	eb := o.rd.EndByte(c)
+	if o.offset != nil {
+		sb = o.offset.applyByte(sb)
+		eb = o.offset.applyByte(eb)
+	}
+	return sb, eb
+}
+
+func (o *treeOwner) valueStartPoint(c ccore.Node) Point {
+	p := Point{Row: c.Start.Row(), Column: c.Start.Col()}
+	if o.offset != nil {
+		p = o.offset.applyPoint(p)
+	}
+	return p
+}
+
+func (o *treeOwner) valueEndPoint(c ccore.Node) Point {
+	end := o.rd.End(c)
+	p := Point{Row: end.Row(), Column: end.Col()}
+	if o.offset != nil {
+		p = o.offset.applyPoint(p)
+	}
+	return p
+}
+
+func (o *treeOwner) valueRange(c ccore.Node) Range {
+	end := o.rd.End(c)
+	sb, eb := c.Start.Bytes(), end.Bytes()
+	sp := Point{Row: c.Start.Row(), Column: c.Start.Col()}
+	ep := Point{Row: end.Row(), Column: end.Col()}
+	if o.offset != nil {
+		sb = o.offset.applyByte(sb)
+		eb = o.offset.applyByte(eb)
+		sp = o.offset.applyPoint(sp)
+		ep = o.offset.applyPoint(ep)
+	}
+	return Range{StartByte: sb, EndByte: eb, StartPoint: sp, EndPoint: ep}
+}
+
+func (o *treeOwner) baseOverlayNodeState(c ccore.Node, isRoot bool) *overlayNodeState {
+	rng := o.valueRange(c)
+	hasErr := o.rd.HasError(c)
+	if isRoot && o.rootForceHasError.Load() {
+		hasErr = true
+	}
+	padBytes := o.rd.S.Padding(c.H).Bytes()
+	padStart := uint32(0)
+	if rng.StartByte >= padBytes {
+		padStart = rng.StartByte - padBytes
+	}
+	return &overlayNodeState{
+		padStartByte: padStart,
+		startByte:    rng.StartByte,
+		endByte:      rng.EndByte,
+		startPoint:   rng.StartPoint,
+		endPoint:     rng.EndPoint,
+		dirty:        o.rd.HasChanges(c),
+		dependsOnCol: o.rd.S.DependsOnColumn(c.H),
+		hasError:     hasErr,
+		isMissing:    o.rd.Missing(c),
+	}
+}
+
+func (o *treeOwner) ensureOverlay() *treeEditOverlay {
+	if o.overlay != nil {
+		return o.overlay
+	}
+	if !o.isLiveCore() || o.root == nil {
+		return nil
+	}
+	ov := &treeEditOverlay{
+		root:                o.baseOverlayNodeState(o.root.value, true),
+		extendAtEndBoundary: true,
+	}
+	o.overlay = ov
+	return ov
+}
+
+func (o *treeOwner) applyOverlayOp(op overlayOp) {
+	ov := o.ensureOverlay()
+	if ov == nil {
+		return
+	}
+	ov.mu.Lock()
+	if op.isOffset {
+		ov.hasOffset = true
+	}
+	ov.ops = append(ov.ops, op)
+	applyOverlayOpToRoot(ov.root, op, ov.extendAtEndBoundary)
+	ov.mu.Unlock()
+}
+
+func (o *treeOwner) applyOverlayEdit(edit InputEdit) {
+	o.applyOverlayOp(overlayOp{edit: edit, includePadding: true})
+}
+
+func (o *treeOwner) applyOverlayNodeEdit(edit InputEdit) {
+	o.applyOverlayOp(overlayOp{edit: edit, includePadding: false})
+}
+
+func applyOverlayOpToRoot(st *overlayNodeState, op overlayOp, extendAtEndBoundary bool) {
+	if op.isOffset {
+		st.applyOffset(op.offsetBytes, op.offsetPoint)
+		st.recordStep(overlayEditOffset)
+		return
+	}
+	edit := op.edit
+	if inputEditIsSingleByteReplacement(edit) {
+		if st.endByte <= edit.StartByte || (st.startByte >= edit.OldEndByte && !(op.includePadding && st.editHitsPadding(edit))) {
+			st.recordStep(overlayEditNone)
+			return
+		}
+		st.dirty = true
+		st.recordStep(overlayEditRecurse)
+		return
+	}
+	byteDelta := int64(edit.NewEndByte) - int64(edit.OldEndByte)
+	rowDelta := int64(edit.NewEndPoint.Row) - int64(edit.OldEndPoint.Row)
+	hasTailShift := byteDelta != 0 || edit.NewEndPoint != edit.OldEndPoint
+	applyOverlayEditOverlap(st, edit, byteDelta, rowDelta, hasTailShift, extendAtEndBoundary, op.includePadding)
+}
+
+func applyOverlayEditOverlap(st *overlayNodeState, edit InputEdit, byteDelta, rowDelta int64, hasTailShift, extendAtEndBoundary, includePadding bool) {
+	if st.endByte < edit.StartByte && !st.hasError && !st.isMissing {
+		st.recordStep(overlayEditNone)
+		return
+	}
+	if st.endByte <= edit.StartByte && !(hasTailShift && st.endByte == edit.StartByte && extendAtEndBoundary) {
+		st.recordStep(overlayEditNone)
+		return
+	}
+	if st.startByte >= edit.OldEndByte {
+		if includePadding && st.editHitsPadding(edit) {
+			if hasTailShift {
+				st.shift(edit, byteDelta, rowDelta)
+			}
+			st.dirty = true
+			st.recordStep(overlayEditRecurse)
+			return
+		}
+		if !hasTailShift {
+			st.recordStep(overlayEditNone)
+			return
+		}
+		st.shift(edit, byteDelta, rowDelta)
+		st.recordStep(overlayEditShift)
+		return
+	}
+	st.dirty = true
+	if st.padStartByte > edit.StartByte {
+		st.padStartByte = edit.NewEndByte
+	}
+	if st.startByte > edit.StartByte {
+		st.startByte = edit.NewEndByte
+		st.startPoint = edit.NewEndPoint
+	}
+	if st.endByte <= edit.OldEndByte {
+		st.endByte = edit.NewEndByte
+		st.endPoint = edit.NewEndPoint
+	} else {
+		st.endByte = addUint32Delta(st.endByte, byteDelta)
+		st.endPoint = shiftPointAfterEdit(st.endPoint, edit, rowDelta)
+	}
+	st.recordStep(overlayEditRecurse)
+}
+
+func applyOverlayOpToChildren(pState *overlayNodeState, kids []*overlayNodeState, op overlayOp, step int, extendAtEndBoundary bool) {
+	pAction := pState.actions[step]
+	pStartRow := pState.postStartRow[step]
+	switch pAction {
+	case overlayEditNone:
+		for _, c := range kids {
+			c.recordStep(overlayEditNone)
+		}
+	case overlayEditOffset:
+		for _, c := range kids {
+			c.applyOffset(op.offsetBytes, op.offsetPoint)
+			c.recordStep(overlayEditOffset)
+		}
+	case overlayEditShift:
+		edit := op.edit
+		byteDelta := int64(edit.NewEndByte) - int64(edit.OldEndByte)
+		rowDelta := int64(edit.NewEndPoint.Row) - int64(edit.OldEndPoint.Row)
+		for _, c := range kids {
+			c.shift(edit, byteDelta, rowDelta)
+			c.recordStep(overlayEditShift)
+		}
+	case overlayEditColumnMark:
+		prevEndRow := pStartRow
+		stopped := false
+		for i, c := range kids {
+			if !stopped && i > 0 && (!pState.dependsOnCol || prevEndRow > pStartRow) {
+				stopped = true
+			}
+			if stopped {
+				c.recordStep(overlayEditNone)
+				continue
+			}
+			endRow := c.endPoint.Row
+			c.dirty = true
+			c.recordStep(overlayEditColumnMark)
+			prevEndRow = endRow
+		}
+	case overlayEditShiftAndMark:
+		edit := op.edit
+		byteDelta := int64(edit.NewEndByte) - int64(edit.OldEndByte)
+		rowDelta := int64(edit.NewEndPoint.Row) - int64(edit.OldEndPoint.Row)
+		prevEndRow := pStartRow
+		stopped := false
+		for i, c := range kids {
+			c.shift(edit, byteDelta, rowDelta)
+			if !stopped && i > 0 && (!pState.dependsOnCol || prevEndRow > pStartRow) {
+				stopped = true
+			}
+			if stopped {
+				c.recordStep(overlayEditShift)
+				continue
+			}
+			endRow := c.endPoint.Row
+			c.dirty = true
+			c.recordStep(overlayEditShiftAndMark)
+			prevEndRow = endRow
+		}
+	case overlayEditRecurse:
+		edit := op.edit
+		if inputEditIsSingleByteReplacement(edit) {
+			rule := editColumnRule{
+				parentDependsOnColumn: pState.dependsOnCol,
+				columnShifted:         editShiftsTextAfterIt(edit),
+				parentStartRow:        pStartRow,
+				editOldEndRow:         edit.OldEndPoint.Row,
+			}
+			prevEndRow := pStartRow
+			broke := false
+			for _, c := range kids {
+				if broke {
+					c.recordStep(overlayEditNone)
+					continue
+				}
+				childLeftRow := prevEndRow
+				prevEndRow = c.endPoint.Row
+				if c.endByte <= edit.StartByte {
+					c.recordStep(overlayEditNone)
+					continue
+				}
+				if c.startByte >= edit.OldEndByte {
+					if op.includePadding && c.editHitsPadding(edit) {
+						c.dirty = true
+						c.recordStep(overlayEditRecurse)
+						continue
+					}
+					if !rule.active() || rule.breaksAt(c.dependsOnCol, childLeftRow) {
+						broke = true
+						c.recordStep(overlayEditNone)
+						continue
+					}
+					c.dirty = true
+					c.recordStep(overlayEditColumnMark)
+					continue
+				}
+				c.dirty = true
+				c.recordStep(overlayEditRecurse)
+			}
+			return
+		}
+		byteDelta := int64(edit.NewEndByte) - int64(edit.OldEndByte)
+		rowDelta := int64(edit.NewEndPoint.Row) - int64(edit.OldEndPoint.Row)
+		hasTailShift := byteDelta != 0 || edit.NewEndPoint != edit.OldEndPoint
+		rule := editColumnRule{
+			parentDependsOnColumn: pState.dependsOnCol,
+			columnShifted:         hasTailShift,
+			parentStartRow:        pStartRow,
+			editOldEndRow:         edit.OldEndPoint.Row,
+		}
+		prevEndRow := pStartRow
+		broke := false
+		for _, c := range kids {
+			if broke {
+				c.recordStep(overlayEditNone)
+				continue
+			}
+			childLeftRow := prevEndRow
+			prevEndRow = c.endPoint.Row
+			if c.endByte <= edit.StartByte && !(hasTailShift && c.endByte == edit.StartByte && extendAtEndBoundary) {
+				c.recordStep(overlayEditNone)
+				continue
+			}
+			if c.startByte >= edit.OldEndByte {
+				if op.includePadding && c.editHitsPadding(edit) {
+					if hasTailShift {
+						c.shift(edit, byteDelta, rowDelta)
+					}
+					c.dirty = true
+					c.recordStep(overlayEditRecurse)
+					continue
+				}
+				invalidate := rule.active() && !rule.breaksAt(c.dependsOnCol, childLeftRow)
+				if !invalidate && !hasTailShift {
+					broke = true
+					c.recordStep(overlayEditNone)
+					continue
+				}
+				if hasTailShift {
+					c.shift(edit, byteDelta, rowDelta)
+				}
+				if invalidate {
+					c.dirty = true
+					if hasTailShift {
+						c.recordStep(overlayEditShiftAndMark)
+					} else {
+						c.recordStep(overlayEditColumnMark)
+					}
+				} else {
+					c.recordStep(overlayEditShift)
+				}
+				continue
+			}
+			applyOverlayEditOverlap(c, edit, byteDelta, rowDelta, hasTailShift, extendAtEndBoundary, op.includePadding)
+		}
+	}
+}
+
+// overlayState returns the synchronized overlay state for n, evaluating any
+// unsynced ancestor levels iteratively top-down so deep trees never recurse.
+func (o *treeOwner) overlayState(n *Node) *overlayNodeState {
+	ov := o.overlay
+	if ov == nil || n == nil {
+		return nil
+	}
+	ov.mu.RLock()
+	totalOps := len(ov.ops)
+	if n == o.root {
+		st := ov.root
+		ov.mu.RUnlock()
+		return st
+	}
+	var ordBuf [64]uint32
+	ords := ordBuf[:0]
+	cur := n
+	reachedRoot := false
+	for cur != nil {
+		if cur == o.root {
+			reachedRoot = true
+			break
+		}
+		if cur.parent == nil {
+			break
+		}
+		ords = append(ords, cur.value.Ordinal)
+		cur = cur.parent
+	}
+	if reachedRoot {
+		st := ov.root
+		found := true
+		for i := len(ords) - 1; i >= 0; i-- {
+			ord := int(ords[i])
+			if !st.kidsBuilt || ord < 0 || ord >= len(st.kids) {
+				found = false
+				break
+			}
+			st = st.kids[ord]
+		}
+		if found && st.syncedEdits == totalOps {
+			ov.mu.RUnlock()
+			return st
+		}
+	}
+	ov.mu.RUnlock()
+
+	ov.mu.Lock()
+	defer ov.mu.Unlock()
+	return o.overlayStateLocked(ov, n)
+}
+
+func (o *treeOwner) overlayStateLocked(ov *treeEditOverlay, n *Node) *overlayNodeState {
+	if n == o.root {
+		return ov.root
+	}
+	var chainBuf [64]*Node
+	chain := chainBuf[:0]
+	cur := n
+	for cur != nil && cur != o.root {
+		chain = append(chain, cur)
+		cur = cur.parent
+	}
+	if cur != o.root {
+		return ov.root
+	}
+	var scratch [16]ccore.Node
+	pState := ov.root
+	for i := len(chain) - 1; i >= 0; i-- {
+		target := chain[i]
+		parent := target.parent
+		if parent == nil {
+			return ov.root
+		}
+		kids := o.overlayChildrenAtLocked(ov, parent.value, pState, scratch[:0])
+		idx := int(target.value.Ordinal)
+		if idx < 0 || idx >= len(kids) {
+			return pState
+		}
+		pState = kids[idx]
+	}
+	return pState
+}
+
+func (o *treeOwner) overlayChildrenAtLocked(ov *treeEditOverlay, pVal ccore.Node, pState *overlayNodeState, scratch []ccore.Node) []*overlayNodeState {
+	totalOps := len(ov.ops)
+	if !pState.kidsBuilt {
+		rawKids := o.rd.Children(pVal, scratch[:0])
+		kids := make([]*overlayNodeState, len(rawKids))
+		for i := range rawKids {
+			kids[i] = o.baseOverlayNodeState(rawKids[i], false)
+		}
+		pState.kids = kids
+		pState.kidsBuilt = true
+	}
+	kids := pState.kids
+	if len(kids) == 0 {
+		return kids
+	}
+	synced := kids[0].syncedEdits
+	for step := synced; step < totalOps; step++ {
+		applyOverlayOpToChildren(pState, kids, ov.ops[step], step, ov.extendAtEndBoundary)
+	}
+	return kids
+}
+
+func (o *treeOwner) overlayStateForStackLocked(ov *treeEditOverlay, stack []cursorFrame) *overlayNodeState {
+	if len(stack) == 0 {
+		return nil
+	}
+	pState := ov.root
+	if rootNode := stack[0].exposed; rootNode != nil && rootNode != o.root {
+		pState = o.overlayStateLocked(ov, rootNode)
+	}
+	if pState == nil || len(stack) == 1 {
+		return pState
+	}
+	var scratch [16]ccore.Node
+	for i := 1; i < len(stack); i++ {
+		kids := o.overlayChildrenAtLocked(ov, stack[i-1].value, pState, scratch[:0])
+		idx := int(stack[i].value.Ordinal)
+		if idx < 0 || idx >= len(kids) {
+			return nil
+		}
+		pState = kids[idx]
+	}
+	return pState
+}
+
+// overlayStateForStack returns the synchronized overlay state for the cursor's
+// top frame without interning any public *Node headers.
+func (o *treeOwner) overlayStateForStack(stack []cursorFrame) *overlayNodeState {
+	ov := o.overlay
+	if ov == nil || len(stack) == 0 {
+		return nil
+	}
+	ov.mu.RLock()
+	totalOps := len(ov.ops)
+	if len(stack) == 1 && (stack[0].exposed == nil || stack[0].exposed == o.root) {
+		st := ov.root
+		ov.mu.RUnlock()
+		return st
+	}
+	if stack[0].exposed == nil || stack[0].exposed == o.root {
+		st := ov.root
+		found := true
+		for i := 1; i < len(stack); i++ {
+			ord := int(stack[i].value.Ordinal)
+			if !st.kidsBuilt || ord < 0 || ord >= len(st.kids) {
+				found = false
+				break
+			}
+			st = st.kids[ord]
+		}
+		if found && st.syncedEdits == totalOps {
+			ov.mu.RUnlock()
+			return st
+		}
+	}
+	ov.mu.RUnlock()
+
+	ov.mu.Lock()
+	defer ov.mu.Unlock()
+	return o.overlayStateForStackLocked(ov, stack)
+}
+
+// overlayChildrenForStack returns the synchronized overlay child states for the
+// cursor's top frame without interning any public *Node headers, along with
+// whether any offset op was applied to this overlay.
+func (o *treeOwner) overlayChildrenForStack(stack []cursorFrame) ([]*overlayNodeState, bool) {
+	ov := o.overlay
+	if ov == nil || len(stack) == 0 {
+		return nil, false
+	}
+	ov.mu.Lock()
+	defer ov.mu.Unlock()
+	pState := o.overlayStateForStackLocked(ov, stack)
+	if pState == nil {
+		return nil, ov.hasOffset
+	}
+	var scratch [16]ccore.Node
+	return o.overlayChildrenAtLocked(ov, stack[len(stack)-1].value, pState, scratch[:0]), ov.hasOffset
+}
+
+func newSyntheticOwner(s *syntheticNode) *treeOwner {
+	return &treeOwner{synthetic: s}
+}
+
+func (n *Node) supertypeMask() uint32 {
+	if n == nil || n.owner == nil {
+		return 0
+	}
+	if s := n.owner.synthetic; s != nil {
+		return s.supertype
+	}
+	return n.value.Mask
+}
+
+func (n *Node) hasSupertype(lang *Language, supertype Symbol) bool {
+	bit := lang.supertypeBit(supertype)
+	return bit != 0 && n.supertypeMask()&bit != 0
+}
+
+func (n *Node) isNamed() bool   { return n.IsNamed() }
+func (n *Node) isExtra() bool   { return n.IsExtra() }
+func (n *Node) isMissing() bool { return n.IsMissing() }
+func (n *Node) hasError() bool  { return n.HasError() }
+func (n *Node) dirty() bool     { return n.HasChanges() }
+
+func (n *Node) setSyntheticFlag(flag nodeFlags, enabled bool) {
+	if n == nil {
+		return
+	}
+	if n.owner == nil {
+		n.owner = newSyntheticOwner(&syntheticNode{childIndex: -1})
+	}
+	s := n.owner.synthetic
+	if s == nil {
+		return
+	}
+	if enabled {
+		s.flags |= flag
+	} else {
+		s.flags &^= flag
+	}
+}
+
+func (n *Node) setNamed(v bool)   { n.setSyntheticFlag(nodeFlagNamed, v) }
+func (n *Node) setExtra(v bool)   { n.setSyntheticFlag(nodeFlagExtra, v) }
+func (n *Node) setMissing(v bool) { n.setSyntheticFlag(nodeFlagMissing, v) }
+func (n *Node) setHasError(v bool) {
+	if n != nil && n.owner != nil && n.owner.synthetic == nil {
+		if n == n.owner.root {
+			n.owner.rootForceHasError.Store(v)
+		}
+		return
+	}
+	n.setSyntheticFlag(nodeFlagHasError, v)
+}
+func (n *Node) setDirty(v bool) { n.setSyntheticFlag(nodeFlagDirty, v) }
+
+func nodeHasCoreFields(n *Node) bool {
+	if n == nil || n.owner == nil {
+		return false
+	}
+	if s := n.owner.synthetic; s != nil {
+		return len(s.cursorFields) > 0 || len(s.queryStops) > 0
+	}
+	return n.owner.isLiveCore()
+}
+
+func nodeParentLink(n *Node) (*Node, int, bool) {
+	if n == nil || n.parent == nil {
+		return nil, -1, false
+	}
+	if o := n.owner; o != nil && o.synthetic != nil {
+		if o.synthetic.childIndex >= 0 {
+			return n.parent, int(o.synthetic.childIndex), true
+		}
+		return n.parent, -1, false
+	}
+	return n.parent, int(n.value.Ordinal), true
+}
+
+func nodeEditRoot(n *Node) *Node {
+	if n == nil {
+		return nil
+	}
+	if o := n.owner; o != nil && o.synthetic == nil && o.root != nil {
+		return o.root
+	}
+	root := n
+	for root.parent != nil {
+		root = root.parent
+	}
+	return root
+}
+
+type materializeReason uint8
+
+const (
+	materializeForParentAPI materializeReason = iota
+	materializeForQuery
+	materializeForCursor
+	materializeForEdit
+)
+
+type stackEntry struct {
+	node *Node
+}
+
+func stackEntryHasNode(entry stackEntry) bool         { return entry.node != nil }
+func stackEntryNode(entry stackEntry) *Node           { return entry.node }
+func stackEntryNodeSymbol(entry stackEntry) Symbol    { return entry.node.Symbol() }
+func stackEntryNodeIsNamed(entry stackEntry) bool     { return entry.node.IsNamed() }
+func stackEntryNodeIsMissing(entry stackEntry) bool   { return entry.node.IsMissing() }
+func stackEntryNodeStartByte(entry stackEntry) uint32 { return entry.node.StartByte() }
+func stackEntryNodeEndByte(entry stackEntry) uint32   { return entry.node.EndByte() }
+func stackEntryNodeStartPoint(entry stackEntry) Point { return entry.node.StartPoint() }
+func stackEntryNodeEndPoint(entry stackEntry) Point   { return entry.node.EndPoint() }
+func stackEntryNodeChildCount(entry stackEntry) int   { return entry.node.ChildCount() }
+
+func nodeChildCount(n *Node) int            { return n.ChildCount() }
+func nodeChildCountNoMaterialize(n *Node) int { return n.ChildCount() }
+
+func nodeChildAtForReason(n *Node, i int, _ materializeReason) *Node {
+	return n.Child(i)
+}
+
+func nodeChildrenForReason(n *Node, _ materializeReason) []*Node {
+	return n.Children()
+}
+
+func nodeChildEntryAtNoMaterialize(n *Node, i int) (stackEntry, bool) {
+	child := n.Child(i)
+	if child == nil {
+		return stackEntry{}, false
+	}
+	return stackEntry{node: child}, true
+}
+
+func nodeFieldIDAt(n *Node, i int) FieldID {
+	if n == nil || n.owner == nil || i < 0 {
+		return 0
+	}
+	o := n.owner
+	if s := o.synthetic; s != nil {
+		if i >= len(s.fieldIDs) {
+			return 0
+		}
+		return s.fieldIDs[i]
+	}
+	if !o.isLiveCore() || n.value.H == 0 || uint64(i) >= 1<<32 {
+		return 0
+	}
+	if cached := o.lookupOcc(n, uint32(i)); cached != nil {
+		return FieldID(cached.value.Field)
+	}
+	k, ok := o.rd.Child(n.value, uint32(i))
+	if !ok {
+		return 0
+	}
+	return FieldID(k.Field)
+}
+
+// ParseStopReason reports why parsing terminated.
+type ParseStopReason string
+
+const (
+	ParseStopNone               ParseStopReason = "none"
+	ParseStopAccepted           ParseStopReason = "accepted"
+	ParseStopAcceptedPrefix     ParseStopReason = "accepted_prefix"
+	ParseStopNoStacksAlive      ParseStopReason = "no_stacks_alive"
+	ParseStopTokenSourceEOF     ParseStopReason = "token_source_eof"
+	ParseStopTimeout            ParseStopReason = "timeout"
+	ParseStopCancelled          ParseStopReason = "cancelled"
+	ParseStopIterationLimit     ParseStopReason = "iteration_limit"
+	ParseStopStackDepthLimit    ParseStopReason = "stack_depth_limit"
+	ParseStopNodeLimit          ParseStopReason = "node_limit"
+	ParseStopMemoryBudget       ParseStopReason = "memory_budget"
+	ParseStopReuseBudget        ParseStopReason = "reuse_budget"
+	ParseStopInvariantViolation ParseStopReason = "invariant_violation"
+)
+
+// ParseRuntime captures parser-loop diagnostics for a completed tree.
+type ParseRuntime struct {
+	StopReason                   ParseStopReason
+	RetryStopReason              ParseStopReason
+	IncrementalOldTreeReuseRoute bool
+	SourceLen                    uint32
+	ExpectedEOFByte              uint32
+	RootEndByte                  uint32
+	Truncated                    bool
+	TokenSourceEOFEarly          bool
+	TokensConsumed               uint64
+	LastTokenEndByte             uint32
+	LastTokenSymbol              Symbol
+	LastTokenWasEOF              bool
+	IterationLimit               int
+	NodeLimit                    int
+	MemoryBudgetBytes            int64
+	MemoryBudgetStopSource       string
+	RuntimeHeapGrowthBytes       uint64
+	RuntimeSysGrowthBytes        uint64
+	Iterations                   int
+	NodesAllocated               int
+	ArenaBytesAllocated          int64
+	MaxStacksSeen                int
+	SingleStackTokens            uint64
+	MultiStackTokens             uint64
+}
+
+var parseRuntimePool = sync.Pool{
+	New: func() any {
+		return &ParseRuntime{StopReason: ParseStopNone}
+	},
+}
+
+var parseRuntimeNone = ParseRuntime{StopReason: ParseStopNone}
+
+func acquireParseRuntime() *ParseRuntime {
+	rt := parseRuntimePool.Get().(*ParseRuntime)
+	*rt = ParseRuntime{StopReason: ParseStopNone}
+	return rt
+}
+
+func releaseParseRuntime(rt *ParseRuntime) {
+	if rt == nil || rt == &parseRuntimeNone {
+		return
+	}
+	*rt = ParseRuntime{}
+	parseRuntimePool.Put(rt)
+}
+
+func (rt ParseRuntime) Summary() string {
+	stopReason := rt.StopReason
+	if stopReason == "" {
+		stopReason = ParseStopNone
+	}
+	s := fmt.Sprintf(
+		"truncated=%v stopReason=%s tokenEOFEarly=%v tokens=%d lastTokenEnd=%d expectedEOF=%d lastTokenSymbol=%d lastTokenEOF=%v iterations=%d/%d nodes=%d/%d arena=%d/%d maxStacks=%d",
+		rt.Truncated, stopReason, rt.TokenSourceEOFEarly, rt.TokensConsumed,
+		rt.LastTokenEndByte, rt.ExpectedEOFByte, rt.LastTokenSymbol, rt.LastTokenWasEOF,
+		rt.Iterations, rt.IterationLimit, rt.NodesAllocated, rt.NodeLimit,
+		rt.ArenaBytesAllocated, rt.MemoryBudgetBytes, rt.MaxStacksSeen,
+	)
+	if rt.MemoryBudgetStopSource != "" {
+		s += fmt.Sprintf(
+			" memoryBudgetStop={source=%s heapGrowth=%d sysGrowth=%d}",
+			rt.MemoryBudgetStopSource,
+			rt.RuntimeHeapGrowthBytes,
+			rt.RuntimeSysGrowthBytes,
+		)
+	}
+	return s
+}
+
+// Symbol returns the node's grammar symbol. Returns 0 for a nil node.
+func (n *Node) Symbol() Symbol {
+	if n == nil || n.owner == nil {
+		return 0
+	}
+	if s := n.owner.synthetic; s != nil {
+		return s.symbol
+	}
+	o := n.owner
+	if !o.isLiveCore() || n.value.H == 0 {
+		return 0
+	}
+	return Symbol(o.rd.Symbol(n.value))
+}
+
+// ParseState returns the parser state associated with this node. Returns 0
+// for a nil node.
+func (n *Node) ParseState() StateID {
+	if n == nil || n.owner == nil {
+		return 0
+	}
+	if s := n.owner.synthetic; s != nil {
+		return s.parseState
+	}
+	o := n.owner
+	if !o.isLiveCore() || n.value.H == 0 || o.tables == nil {
+		return 0
+	}
+	st := o.rd.ParseState(n.value)
+	if StateID(st) == ccoreStateNone {
+		return 0
+	}
+	return StateID(o.tables.NextState(st, o.rd.GrammarSymbol(n.value)))
+}
+
+// PreGotoState returns the parse state recorded for this node. Returns 0 for
+// a nil node or a fragile node without a state.
+func (n *Node) PreGotoState() StateID {
+	if n == nil || n.owner == nil {
+		return 0
+	}
+	if s := n.owner.synthetic; s != nil {
+		return s.preGotoState
+	}
+	o := n.owner
+	if !o.isLiveCore() || n.value.H == 0 {
+		return 0
+	}
+	st := o.rd.ParseState(n.value)
+	if StateID(st) == ccoreStateNone {
+		return 0
+	}
+	return StateID(st)
+}
+
+// IsNamed reports whether this is a named node. Returns false for a nil node.
+func (n *Node) IsNamed() bool {
+	if n == nil || n.owner == nil {
+		return false
+	}
+	if s := n.owner.synthetic; s != nil {
+		return s.flags&nodeFlagNamed != 0
+	}
+	o := n.owner
+	if !o.isLiveCore() || n.value.H == 0 {
+		return false
+	}
+	return o.rd.Named(n.value)
+}
+
+// IsExtra reports whether this node was marked as extra syntax.
+func (n *Node) IsExtra() bool {
+	if n == nil || n.owner == nil {
+		return false
+	}
+	if s := n.owner.synthetic; s != nil {
+		return s.flags&nodeFlagExtra != 0
+	}
+	o := n.owner
+	if !o.isLiveCore() || n.value.H == 0 {
+		return false
+	}
+	return o.rd.Extra(n.value)
+}
+
+// IsMissing reports whether this node was inserted by error recovery.
+func (n *Node) IsMissing() bool {
+	if n == nil || n.owner == nil {
+		return false
+	}
+	if s := n.owner.synthetic; s != nil {
+		return s.flags&nodeFlagMissing != 0
+	}
+	o := n.owner
+	if !o.isLiveCore() || n.value.H == 0 {
+		return false
+	}
+	return o.rd.Missing(n.value)
+}
+
+// IsError reports whether this node is an explicit error node.
+func (n *Node) IsError() bool {
+	return n != nil && n.Symbol() == errorSymbol
+}
+
+// HasError reports whether this node or any descendant contains a parse error.
+func (n *Node) HasError() bool {
+	if n == nil || n.owner == nil {
+		return false
+	}
+	if s := n.owner.synthetic; s != nil {
+		return s.flags&nodeFlagHasError != 0
+	}
+	o := n.owner
+	if !o.isLiveCore() || n.value.H == 0 {
+		return false
+	}
+	if n == o.root && o.rootForceHasError.Load() {
+		return true
+	}
+	return o.rd.HasError(n.value)
+}
+
+// HasErrorOrMissing reports whether this node or a descendant contains an
+// ERROR or MISSING node.
+func (n *Node) HasErrorOrMissing() bool {
+	if n == nil || n.owner == nil {
+		return false
+	}
+	if n.HasError() || n.IsError() || n.IsMissing() {
+		return true
+	}
+	o := n.owner
+	if o.synthetic == nil {
+		if !o.isLiveCore() || n.value.H == 0 {
+			return false
+		}
+		var local [64]ccore.Node
+		stack := append(local[:0], n.value)
+		var kidBuf [16]ccore.Node
+		for len(stack) > 0 {
+			last := len(stack) - 1
+			cur := stack[last]
+			stack = stack[:last]
+			for _, child := range o.rd.Children(cur, kidBuf[:0]) {
+				if o.rd.HasError(child) || o.rd.IsError(child) || o.rd.Missing(child) {
+					return true
+				}
+				if o.rd.ChildCount(child) > 0 {
+					stack = append(stack, child)
+				}
+			}
+		}
+		return false
+	}
+	var local [64]*Node
+	stack := append(local[:0], n)
+	for len(stack) > 0 {
+		last := len(stack) - 1
+		current := stack[last]
+		stack = stack[:last]
+		if current.owner == nil || current.owner.synthetic == nil {
+			continue
+		}
+		for _, child := range current.owner.synthetic.children {
+			if child == nil {
+				continue
+			}
+			if child.HasError() || child.IsError() || child.IsMissing() {
+				return true
+			}
+			stack = append(stack, child)
+		}
+	}
+	return false
+}
+
+// HasChanges reports whether this node was marked dirty by Tree.Edit.
+func (n *Node) HasChanges() bool {
+	if n == nil || n.owner == nil {
+		return false
+	}
+	if s := n.owner.synthetic; s != nil {
+		return s.flags&nodeFlagDirty != 0
+	}
+	o := n.owner
+	if !o.isLiveCore() || n.value.H == 0 {
+		return false
+	}
+	if o.overlay != nil {
+		if st := o.overlayState(n); st != nil {
+			return st.dirty
+		}
+	}
+	return o.rd.HasChanges(n.value)
+}
+
+// StartByte returns the byte offset where this node begins.
+func (n *Node) StartByte() uint32 {
+	if n == nil || n.owner == nil {
+		return 0
+	}
+	if s := n.owner.synthetic; s != nil {
+		return s.startByte
+	}
+	o := n.owner
+	if !o.isLiveCore() || n.value.H == 0 {
+		return 0
+	}
+	if o.overlay != nil {
+		if st := o.overlayState(n); st != nil {
+			return st.startByte
+		}
+	}
+	sb := n.value.Start.Bytes()
+	if o.offset != nil {
+		sb = o.offset.applyByte(sb)
+	}
+	return sb
+}
+
+// EndByte returns the byte offset where this node ends (exclusive).
+func (n *Node) EndByte() uint32 {
+	if n == nil || n.owner == nil {
+		return 0
+	}
+	if s := n.owner.synthetic; s != nil {
+		return s.endByte
+	}
+	o := n.owner
+	if !o.isLiveCore() || n.value.H == 0 {
+		return 0
+	}
+	if o.overlay != nil {
+		if st := o.overlayState(n); st != nil {
+			return st.endByte
+		}
+	}
+	eb := o.rd.EndByte(n.value)
+	if o.offset != nil {
+		eb = o.offset.applyByte(eb)
+	}
+	return eb
+}
+
+// StartPoint returns the row/column position where this node begins.
+func (n *Node) StartPoint() Point {
+	if n == nil || n.owner == nil {
+		return Point{}
+	}
+	if s := n.owner.synthetic; s != nil {
+		return s.startPoint
+	}
+	o := n.owner
+	if !o.isLiveCore() || n.value.H == 0 {
+		return Point{}
+	}
+	if o.overlay != nil {
+		if st := o.overlayState(n); st != nil {
+			return st.startPoint
+		}
+	}
+	return o.valueStartPoint(n.value)
+}
+
+// EndPoint returns the row/column position where this node ends.
+func (n *Node) EndPoint() Point {
+	if n == nil || n.owner == nil {
+		return Point{}
+	}
+	if s := n.owner.synthetic; s != nil {
+		return s.endPoint
+	}
+	o := n.owner
+	if !o.isLiveCore() || n.value.H == 0 {
+		return Point{}
+	}
+	if o.overlay != nil {
+		if st := o.overlayState(n); st != nil {
+			return st.endPoint
+		}
+	}
+	return o.valueEndPoint(n.value)
+}
+
+// Range returns the full span of this node as a Range.
+func (n *Node) Range() Range {
+	if n == nil || n.owner == nil {
+		return Range{}
+	}
+	if s := n.owner.synthetic; s != nil {
+		return Range{
+			StartByte:  s.startByte,
+			EndByte:    s.endByte,
+			StartPoint: s.startPoint,
+			EndPoint:   s.endPoint,
+		}
+	}
+	o := n.owner
+	if !o.isLiveCore() || n.value.H == 0 {
+		return Range{}
+	}
+	if o.overlay != nil {
+		if st := o.overlayState(n); st != nil {
+			return Range{
+				StartByte:  st.startByte,
+				EndByte:    st.endByte,
+				StartPoint: st.startPoint,
+				EndPoint:   st.endPoint,
+			}
+		}
+	}
+	return o.valueRange(n.value)
+}
+
+// Parent returns this node's parent, or nil if it is the root.
+func (n *Node) Parent() *Node {
+	if n == nil {
+		return nil
+	}
+	return n.parent
+}
+
+// ChildCount returns the number of children (both named and anonymous).
+func (n *Node) ChildCount() int {
+	if n == nil || n.owner == nil {
+		return 0
+	}
+	if s := n.owner.synthetic; s != nil {
+		return len(s.children)
+	}
+	o := n.owner
+	if !o.isLiveCore() || n.value.H == 0 {
+		return 0
+	}
+	return int(o.rd.ChildCount(n.value))
+}
+
+// Child returns the i-th child, or nil if i is out of range.
+func (n *Node) Child(i int) *Node {
+	if n == nil || n.owner == nil || i < 0 {
+		return nil
+	}
+	o := n.owner
+	if s := o.synthetic; s != nil {
+		if i >= len(s.children) {
+			return nil
+		}
+		return s.children[i]
+	}
+	if !o.isLiveCore() || n.value.H == 0 || uint64(i) >= 1<<32 {
+		return nil
+	}
+	if cached := o.lookupOcc(n, uint32(i)); cached != nil {
+		return cached
+	}
+	k, ok := o.rd.Child(n.value, uint32(i))
+	if !ok {
+		return nil
+	}
+	return o.intern(k, n)
+}
+
+// NextSibling returns the next sibling node, or nil when this is the last child
+// or has no parent.
+func (n *Node) NextSibling() *Node {
+	if n == nil || n.parent == nil {
+		return nil
+	}
+	if o := n.owner; o != nil && o.synthetic == nil {
+		return n.parent.Child(int(n.value.Ordinal) + 1)
+	}
+	parent, index, ok := nodeParentLink(n)
+	if parent == nil {
+		return nil
+	}
+	childCount := parent.ChildCount()
+	if ok && index >= 0 && index < childCount && parent.Child(index) == n {
+		if index+1 < childCount {
+			return parent.Child(index + 1)
+		}
+		return nil
+	}
+	for i := 0; i < childCount; i++ {
+		if parent.Child(i) != n {
+			continue
+		}
+		if i+1 < childCount {
+			return parent.Child(i + 1)
+		}
+		return nil
+	}
+	return nil
+}
+
+// PrevSibling returns the previous sibling node, or nil when this is the first
+// child or has no parent.
+func (n *Node) PrevSibling() *Node {
+	if n == nil || n.parent == nil {
+		return nil
+	}
+	if o := n.owner; o != nil && o.synthetic == nil {
+		if n.value.Ordinal == 0 {
+			return nil
+		}
+		return n.parent.Child(int(n.value.Ordinal) - 1)
+	}
+	parent, index, ok := nodeParentLink(n)
+	if parent == nil {
+		return nil
+	}
+	childCount := parent.ChildCount()
+	if ok && index >= 0 && index < childCount && parent.Child(index) == n {
+		if index > 0 {
+			return parent.Child(index - 1)
+		}
+		return nil
+	}
+	for i := 0; i < childCount; i++ {
+		if parent.Child(i) != n {
+			continue
+		}
+		if i > 0 {
+			return parent.Child(i - 1)
+		}
+		return nil
+	}
+	return nil
+}
+
+// NamedChildCount returns the number of named children.
+func (n *Node) NamedChildCount() int {
+	if n == nil || n.owner == nil {
+		return 0
+	}
+	o := n.owner
+	if s := o.synthetic; s != nil {
+		count := 0
+		for _, child := range s.children {
+			if child != nil && child.IsNamed() {
+				count++
+			}
+		}
+		return count
+	}
+	if !o.isLiveCore() || n.value.H == 0 {
+		return 0
+	}
+	return int(o.rd.NamedChildCount(n.value))
+}
+
+// NamedChild returns the i-th named child (skipping anonymous children),
+// or nil if i is out of range.
+func (n *Node) NamedChild(i int) *Node {
+	if n == nil || n.owner == nil || i < 0 {
+		return nil
+	}
+	o := n.owner
+	if s := o.synthetic; s != nil {
+		count := 0
+		for _, child := range s.children {
+			if child == nil || !child.IsNamed() {
+				continue
+			}
+			if count == i {
+				return child
+			}
+			count++
+		}
+		return nil
+	}
+	if !o.isLiveCore() || n.value.H == 0 || uint64(i) >= 1<<32 {
+		return nil
+	}
+	k, found, quirk := o.rd.NamedChildChecked(n.value, uint32(i))
+	if !quirk {
+		if !found {
+			return nil
+		}
+		return o.intern(k, n)
+	}
+	// When an anonymous visible child holds named descendants, C's numbering can
+	// step below it; the public API selects named direct visible children in order.
+	var scratch [16]ccore.Node
+	named := 0
+	for _, kid := range o.rd.Children(n.value, scratch[:0]) {
+		if o.rd.Named(kid) {
+			if named == i {
+				return o.intern(kid, n)
+			}
+			named++
+		}
+	}
+	return nil
+}
+
+// ChildByFieldName returns the first child assigned to the given field name,
+// or nil if no child has that field.
+func (n *Node) ChildByFieldName(name string, lang *Language) *Node {
+	if n == nil || n.owner == nil {
+		return nil
+	}
+	fid, ok := lang.FieldByName(name)
+	if !ok || fid == 0 {
+		return nil
+	}
+	o := n.owner
+	if s := o.synthetic; s != nil {
+		if s.fieldLookup != nil {
+			if target, present := s.fieldLookup[fid]; present {
+				return target
+			}
+		}
+		for i := 0; i < len(s.children) && i < len(s.fieldIDs); i++ {
+			if s.fieldIDs[i] == fid {
+				return s.children[i]
+			}
+		}
+		return nil
+	}
+	if !o.isLiveCore() || n.value.H == 0 {
+		return nil
+	}
+	path, found := o.rd.FieldPath(n.value, uint16(fid))
+	if !found {
+		return nil
+	}
+	cur := n
+	for _, idx := range path {
+		if cur = cur.Child(int(idx)); cur == nil {
+			return nil
+		}
+	}
+	return cur
+}
+
+// FieldNameForChild returns the field name assigned to the i-th child,
+// or an empty string when no field is assigned.
+func (n *Node) FieldNameForChild(i int, lang *Language) string {
+	if n == nil || lang == nil || i < 0 || i >= n.ChildCount() {
+		return ""
+	}
+	fid := nodeFieldIDAt(n, i)
+	if fid == 0 || int(fid) >= len(lang.fieldNames()) {
+		return ""
+	}
+	return lang.fieldNames()[fid]
+}
+
+// Children returns a slice of all children.
+func (n *Node) Children() []*Node {
+	if n == nil || n.owner == nil {
+		return nil
+	}
+	o := n.owner
+	if s := o.synthetic; s != nil {
+		return s.children
+	}
+	if !o.isLiveCore() || n.value.H == 0 {
+		return nil
+	}
+	var scratch [16]ccore.Node
+	kids := o.rd.Children(n.value, scratch[:0])
+	if len(kids) == 0 {
+		return nil
+	}
+	return o.internChildren(kids, n)
+}
+
+// SExpr returns a tree-sitter-style S-expression for this node.
+func (n *Node) SExpr(lang *Language) string {
+	if n == nil || lang == nil {
+		return ""
+	}
+	if !n.IsNamed() && !n.IsError() {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(sexprGrowHint(n.StartByte(), n.EndByte()))
+	if o := n.owner; o != nil && o.synthetic == nil && o.isLiveCore() && n.value.H != 0 {
+		sexprWriteCore(o, n.value, lang, &b)
+		return b.String()
+	}
+	sexprWriteSynthetic(n, lang, &b)
+	return b.String()
+}
+
+const sexprGrowCap = 1 << 20 // 1 MiB
+
+func sexprGrowHint(startByte, endByte uint32) int {
+	if endByte < startByte {
+		return 32
+	}
+	span := uint64(endByte - startByte)
+	hint := span*5 + 32
+	if hint > sexprGrowCap {
+		return sexprGrowCap
+	}
+	return int(hint)
+}
+
+func symbolTypeName(sym Symbol, lang *Language) string {
+	if lang == nil {
+		return ""
+	}
+	if sym == errorSymbol {
+		return "ERROR"
+	}
+	if int(sym) < len(lang.symbolNames()) {
+		return unescapePunctuationSymbolName(lang.symbolNames()[sym])
+	}
+	return ""
+}
+
+func sexprWriteCore(o *treeOwner, root ccore.Node, lang *Language, b *strings.Builder) {
+	type frame struct {
+		node  ccore.Node
+		close bool
+		space bool
+	}
+	var stackBuf [64]frame
+	stack := append(stackBuf[:0], frame{node: root})
+	var kidBuf [16]ccore.Node
+	for len(stack) > 0 {
+		last := len(stack) - 1
+		f := stack[last]
+		stack = stack[:last]
+		if f.close {
+			b.WriteByte(')')
+			continue
+		}
+		if f.space {
+			b.WriteByte(' ')
+		}
+		b.WriteByte('(')
+		b.WriteString(symbolTypeName(Symbol(o.rd.Symbol(f.node)), lang))
+		stack = append(stack, frame{close: true})
+		if o.rd.ChildCount(f.node) == 0 {
+			continue
+		}
+		kids := o.rd.Children(f.node, kidBuf[:0])
+		for i := len(kids) - 1; i >= 0; i-- {
+			k := kids[i]
+			if !o.rd.Named(k) && Symbol(o.rd.Symbol(k)) != errorSymbol {
+				continue
+			}
+			stack = append(stack, frame{node: k, space: true})
+		}
+	}
+}
+
+func sexprWriteSynthetic(n *Node, lang *Language, b *strings.Builder) {
+	type frame struct {
+		node  *Node
+		close bool
+		space bool
+	}
+	var stackBuf [64]frame
+	stack := append(stackBuf[:0], frame{node: n})
+	for len(stack) > 0 {
+		last := len(stack) - 1
+		f := stack[last]
+		stack = stack[:last]
+		if f.close {
+			b.WriteByte(')')
+			continue
+		}
+		if f.node == nil || (!f.node.IsNamed() && !f.node.IsError()) {
+			continue
+		}
+		if f.space {
+			b.WriteByte(' ')
+		}
+		b.WriteByte('(')
+		b.WriteString(f.node.Type(lang))
+		stack = append(stack, frame{close: true})
+		count := f.node.ChildCount()
+		for i := count - 1; i >= 0; i-- {
+			child := f.node.Child(i)
+			if child == nil || (!child.IsNamed() && !child.IsError()) {
+				continue
+			}
+			stack = append(stack, frame{node: child, space: true})
+		}
+	}
+}
+
+// Text returns the source text covered by this node.
+func (n *Node) Text(source []byte) string {
+	if n == nil {
+		return ""
+	}
+	start := int(n.StartByte())
+	end := int(n.EndByte())
+	if end < start || start > len(source) || end > len(source) {
+		return ""
+	}
+	return string(source[start:end])
+}
+
+// Type returns the node's type name from the language.
+func (n *Node) Type(lang *Language) string {
+	if n == nil || lang == nil {
+		return ""
+	}
+	return symbolTypeName(n.Symbol(), lang)
+}
+
+func unescapePunctuationSymbolName(name string) string {
+	if !strings.Contains(name, `\?`) {
+		return name
+	}
+	return strings.ReplaceAll(name, `\?`, `?`)
+}
+
+func pointLessThan(a, b Point) bool {
+	if a.Row != b.Row {
+		return a.Row < b.Row
+	}
+	return a.Column < b.Column
+}
+
+func pointLessOrEqual(a, b Point) bool {
+	if a.Row != b.Row {
+		return a.Row < b.Row
+	}
+	return a.Column <= b.Column
+}
+
+func (n *Node) containsByteRange(startByte, endByte uint32) bool {
+	return startByte >= n.StartByte() && endByte <= n.EndByte()
+}
+
+func (n *Node) descendantForByteRange(startByte, endByte uint32, namedOnly bool) *Node {
+	if n == nil || endByte < startByte {
+		return nil
+	}
+	if o := n.owner; o != nil && o.synthetic == nil && o.overlay == nil && o.isLiveCore() && n.value.H != 0 {
+		return descendantForByteRangeCore(o, n, startByte, endByte, namedOnly)
+	}
+	node := n
+	lastRelevant := n
+	for {
+		descended := false
+		childCount := node.ChildCount()
+		for i := 0; i < childCount; i++ {
+			child := node.Child(i)
+			if child == nil {
+				continue
+			}
+			childStart := child.StartByte()
+			childEnd := child.EndByte()
+			if childEnd < endByte {
+				continue
+			}
+			if childStart == childEnd {
+				if childEnd < startByte {
+					continue
+				}
+			} else if childEnd <= startByte {
+				continue
+			}
+			if childStart > startByte {
+				break
+			}
+			node = child
+			if !namedOnly || child.IsNamed() {
+				lastRelevant = child
+			}
+			descended = true
+			break
+		}
+		if !descended {
+			break
+		}
+	}
+	return lastRelevant
+}
+
+func descendantForByteRangeCore(o *treeOwner, start *Node, startByte, endByte uint32, namedOnly bool) *Node {
+	curVal := start.value
+	var ordBuf [64]uint32
+	path := ordBuf[:0]
+	lastRelevantLen := 0
+	var kidBuf [16]ccore.Node
+	for {
+		descended := false
+		kids := o.rd.Children(curVal, kidBuf[:0])
+		for i := range kids {
+			k := kids[i]
+			childStart, childEnd := o.valueByteRange(k)
+			if childEnd < endByte {
+				continue
+			}
+			if childStart == childEnd {
+				if childEnd < startByte {
+					continue
+				}
+			} else if childEnd <= startByte {
+				continue
+			}
+			if childStart > startByte {
+				break
+			}
+			path = append(path, k.Ordinal)
+			curVal = k
+			if !namedOnly || o.rd.Named(k) {
+				lastRelevantLen = len(path)
+			}
+			descended = true
+			break
+		}
+		if !descended {
+			break
+		}
+	}
+	cur := start
+	for _, ord := range path[:lastRelevantLen] {
+		next := cur.Child(int(ord))
+		if next == nil {
+			return cur
+		}
+		cur = next
+	}
+	return cur
+}
+
+func (n *Node) descendantForByteRangeContained(startByte, endByte uint32, namedOnly bool) *Node {
+	if n == nil || endByte < startByte || !n.containsByteRange(startByte, endByte) {
+		return nil
+	}
+	if o := n.owner; o != nil && o.synthetic == nil && o.overlay == nil && o.isLiveCore() && n.value.H != 0 {
+		return descendantForByteRangeContainedCore(o, n, startByte, endByte, namedOnly)
+	}
+	var deepest *Node
+	if !namedOnly || n.IsNamed() {
+		deepest = n
+	}
+	childCount := n.ChildCount()
+	for i := 0; i < childCount; i++ {
+		child := n.Child(i)
+		if child == nil || !child.containsByteRange(startByte, endByte) {
+			continue
+		}
+		if d := child.descendantForByteRangeContained(startByte, endByte, namedOnly); d != nil {
+			deepest = d
+		}
+	}
+	return deepest
+}
+
+func descendantForByteRangeContainedCore(o *treeOwner, start *Node, startByte, endByte uint32, namedOnly bool) *Node {
+	var bestPath []uint32
+	bestValid := false
+	if !namedOnly || o.rd.Named(start.value) {
+		bestValid = true
+	}
+	type frame struct {
+		kids []ccore.Node
+		idx  int
+	}
+	var curPathBuf [64]uint32
+	curPath := curPathBuf[:0]
+	stack := make([]frame, 0, 16)
+	rootKids := o.rd.Children(start.value, nil)
+	if len(rootKids) > 0 {
+		stack = append(stack, frame{kids: rootKids, idx: 0})
+	}
+	for len(stack) > 0 {
+		top := &stack[len(stack)-1]
+		if top.idx >= len(top.kids) {
+			stack = stack[:len(stack)-1]
+			if len(curPath) > 0 {
+				curPath = curPath[:len(curPath)-1]
+			}
+			continue
+		}
+		k := top.kids[top.idx]
+		top.idx++
+		sb, eb := o.valueByteRange(k)
+		if startByte < sb || endByte > eb {
+			continue
+		}
+		curPath = append(curPath, k.Ordinal)
+		if !namedOnly || o.rd.Named(k) {
+			bestPath = append(bestPath[:0], curPath...)
+			bestValid = true
+		}
+		if o.rd.ChildCount(k) > 0 {
+			stack = append(stack, frame{kids: o.rd.Children(k, nil), idx: 0})
+		} else {
+			curPath = curPath[:len(curPath)-1]
+		}
+	}
+	if !bestValid {
+		return nil
+	}
+	cur := start
+	for _, ord := range bestPath {
+		next := cur.Child(int(ord))
+		if next == nil {
+			return cur
+		}
+		cur = next
+	}
+	return cur
+}
+
+func (n *Node) descendantForPointRange(startPoint, endPoint Point, namedOnly bool) *Node {
+	if n == nil || pointLessThan(endPoint, startPoint) {
+		return nil
+	}
+	if o := n.owner; o != nil && o.synthetic == nil && o.overlay == nil && o.isLiveCore() && n.value.H != 0 {
+		return descendantForPointRangeCore(o, n, startPoint, endPoint, namedOnly)
+	}
+	node := n
+	lastRelevant := n
+	for {
+		descended := false
+		childCount := node.ChildCount()
+		for i := 0; i < childCount; i++ {
+			child := node.Child(i)
+			if child == nil {
+				continue
+			}
+			childStart := child.StartPoint()
+			childEnd := child.EndPoint()
+			if pointLessThan(childEnd, endPoint) {
+				continue
+			}
+			if childStart == childEnd {
+				if pointLessThan(childEnd, startPoint) {
+					continue
+				}
+			} else if pointLessOrEqual(childEnd, startPoint) {
+				continue
+			}
+			if pointGreaterThan(childStart, startPoint) {
+				break
+			}
+			node = child
+			if !namedOnly || child.IsNamed() {
+				lastRelevant = child
+			}
+			descended = true
+			break
+		}
+		if !descended {
+			break
+		}
+	}
+	return lastRelevant
+}
+
+func descendantForPointRangeCore(o *treeOwner, start *Node, startPoint, endPoint Point, namedOnly bool) *Node {
+	curVal := start.value
+	var ordBuf [64]uint32
+	path := ordBuf[:0]
+	lastRelevantLen := 0
+	var kidBuf [16]ccore.Node
+	for {
+		descended := false
+		kids := o.rd.Children(curVal, kidBuf[:0])
+		for i := range kids {
+			k := kids[i]
+			childStart := o.valueStartPoint(k)
+			childEnd := o.valueEndPoint(k)
+			if pointLessThan(childEnd, endPoint) {
+				continue
+			}
+			if childStart == childEnd {
+				if pointLessThan(childEnd, startPoint) {
+					continue
+				}
+			} else if pointLessOrEqual(childEnd, startPoint) {
+				continue
+			}
+			if pointGreaterThan(childStart, startPoint) {
+				break
+			}
+			path = append(path, k.Ordinal)
+			curVal = k
+			if !namedOnly || o.rd.Named(k) {
+				lastRelevantLen = len(path)
+			}
+			descended = true
+			break
+		}
+		if !descended {
+			break
+		}
+	}
+	cur := start
+	for _, ord := range path[:lastRelevantLen] {
+		next := cur.Child(int(ord))
+		if next == nil {
+			return cur
+		}
+		cur = next
+	}
+	return cur
+}
+
+// DescendantForByteRange returns the smallest descendant covering [startByte, endByte].
+func (n *Node) DescendantForByteRange(startByte, endByte uint32) *Node {
+	return n.descendantForByteRange(startByte, endByte, false)
+}
+
+// NodeAtByte returns the smallest descendant that contains byteOffset.
+func (n *Node) NodeAtByte(byteOffset uint32) *Node {
+	if n == nil {
+		return nil
+	}
+	sb, eb := n.StartByte(), n.EndByte()
+	if byteOffset < sb || byteOffset > eb {
+		return nil
+	}
+	endByte := byteOffset
+	if byteOffset < eb {
+		endByte = byteOffset + 1
+	}
+	return n.descendantForByteRangeContained(byteOffset, endByte, false)
+}
+
+// NamedDescendantForByteRange returns the smallest named descendant covering [startByte, endByte].
+func (n *Node) NamedDescendantForByteRange(startByte, endByte uint32) *Node {
+	return n.descendantForByteRange(startByte, endByte, true)
+}
+
+// NamedNodeAtByte returns the smallest named descendant that contains byteOffset.
+func (n *Node) NamedNodeAtByte(byteOffset uint32) *Node {
+	if n == nil {
+		return nil
+	}
+	sb, eb := n.StartByte(), n.EndByte()
+	if byteOffset < sb || byteOffset > eb {
+		return nil
+	}
+	endByte := byteOffset
+	if byteOffset < eb {
+		endByte = byteOffset + 1
+	}
+	return n.descendantForByteRangeContained(byteOffset, endByte, true)
+}
+
+// DescendantForPointRange returns the smallest descendant covering [startPoint, endPoint].
+func (n *Node) DescendantForPointRange(startPoint, endPoint Point) *Node {
+	return n.descendantForPointRange(startPoint, endPoint, false)
+}
+
+// NamedDescendantForPointRange returns the smallest named descendant covering [startPoint, endPoint].
+func (n *Node) NamedDescendantForPointRange(startPoint, endPoint Point) *Node {
+	return n.descendantForPointRange(startPoint, endPoint, true)
+}
+
+func newSyntheticLeafNode(sym Symbol, named bool, startByte, endByte uint32, startPoint, endPoint Point) *Node {
+	s := &syntheticNode{
+		symbol:     sym,
+		startByte:  startByte,
+		endByte:    endByte,
+		startPoint: startPoint,
+		endPoint:   endPoint,
+		childIndex: -1,
+	}
+	if named {
+		s.flags |= nodeFlagNamed
+	}
+	if sym == errorSymbol {
+		s.flags |= nodeFlagHasError
+	}
+	return &Node{owner: newSyntheticOwner(s)}
+}
+
+func newSyntheticParentNode(sym Symbol, named bool, children []*Node, fieldIDs []FieldID, productionID uint16) *Node {
+	if len(children) > 0 {
+		hasNil := false
+		for _, c := range children {
+			if c == nil {
+				hasNil = true
+				break
+			}
+		}
+		if hasNil {
+			filtered := make([]*Node, 0, len(children))
+			var filteredFields []FieldID
+			if len(fieldIDs) > 0 {
+				filteredFields = make([]FieldID, 0, len(fieldIDs))
+			}
+			for i, c := range children {
+				if c == nil {
+					continue
+				}
+				filtered = append(filtered, c)
+				if i < len(fieldIDs) {
+					filteredFields = append(filteredFields, fieldIDs[i])
+				}
+			}
+			children = filtered
+			fieldIDs = filteredFields
+		}
+	}
+	s := &syntheticNode{
+		symbol:       sym,
+		productionID: productionID,
+		children:     children,
+		fieldIDs:     fieldIDs,
+		childIndex:   -1,
+	}
+	if named {
+		s.flags |= nodeFlagNamed
+	}
+	if sym == errorSymbol {
+		s.flags |= nodeFlagHasError
+	}
+	n := &Node{owner: newSyntheticOwner(s)}
+	if len(children) > 0 {
+		s.startByte = children[0].StartByte()
+		s.startPoint = children[0].StartPoint()
+		s.endByte = children[len(children)-1].EndByte()
+		s.endPoint = children[len(children)-1].EndPoint()
+		for i, c := range children {
+			c.parent = n
+			c.value.Ordinal = uint32(i)
+			if c.owner != nil && c.owner.synthetic != nil {
+				c.owner.synthetic.childIndex = int32(i)
+			}
+			if c.HasError() || c.IsError() {
+				s.flags |= nodeFlagHasError
+			}
+			if cs := c.StartByte(); cs < s.startByte {
+				s.startByte = cs
+				s.startPoint = c.StartPoint()
+			}
+			if ce := c.EndByte(); ce > s.endByte {
+				s.endByte = ce
+				s.endPoint = c.EndPoint()
+			}
+		}
+	}
+	return n
+}
+
+// Tree holds a complete syntax tree along with its source text and language.
+// Tree is safe for concurrent reads after construction. Edit and Release are
+// not safe for concurrent use.
+type Tree struct {
+	root           *Node
+	owner          *treeOwner
+	language       *Language
+	parseRuntime   *ParseRuntime
+	utf16Map       *utf16SourceMap
+	source         []byte
+	edits          []InputEdit
+	includedRanges []Range
+	extraHandles   uint16
+	sourceEncoding InputEncoding
+	released       bool
+}
+
+const maxRetainedTreeEditCap = 8
+const maxTreeExtraHandles = ^uint16(0)
+
+func markPublishedRootError(root *Node) {
+	if root == nil || !root.IsError() {
+		return
+	}
+	if o := root.owner; o != nil {
+		if o.synthetic != nil {
+			if o.synthetic.flags&nodeFlagHasError == 0 {
+				o.synthetic.flags |= nodeFlagHasError
+			}
+		} else if root == o.root && !o.rootForceHasError.Load() && (!o.isLiveCore() || !o.rd.HasError(root.value)) {
+			o.rootForceHasError.Store(true)
+		}
+	}
+}
+
+// NewTree creates a new Tree.
+//
+// Deprecated: NewTree wraps a hand-built pointer tree. Parse source with a Parser to get a Tree instead.
+func NewTree(root *Node, source []byte, lang *Language) *Tree {
+	markPublishedRootError(root)
+	return &Tree{
+		root:           root,
+		source:         source,
+		sourceEncoding: InputEncodingUTF8,
+		language:       lang,
+		parseRuntime:   acquireParseRuntime(),
+	}
+}
+
+func reusableTreeEditScratch(edits []InputEdit) []InputEdit {
+	if cap(edits) == 0 || cap(edits) > maxRetainedTreeEditCap {
+		return nil
+	}
+	return edits[:0]
+}
+
+// Release releases core storage owned by this tree.
+// After Release, the tree should be treated as invalid and not reused.
+func (t *Tree) Release() {
+	if t == nil || t.released {
+		return
+	}
+	if t.extraHandles != 0 {
+		if t.extraHandles != maxTreeExtraHandles {
+			t.extraHandles--
+		}
+		return
+	}
+	t.released = true
+	edits := reusableTreeEditScratch(t.edits)
+	if t.owner != nil {
+		t.owner.release()
+		t.owner = nil
+	}
+	t.root = nil
+	t.source = nil
+	t.sourceEncoding = InputEncodingUTF8
+	t.utf16Map = nil
+	t.language = nil
+	t.edits = edits
+	if rt := t.parseRuntime; rt != nil {
+		t.parseRuntime = nil
+		releaseParseRuntime(rt)
+	}
+	t.includedRanges = nil
+}
+
+func (t *Tree) retainUnchangedIncrementalResult() *Tree {
+	if t != nil && !t.released && t.extraHandles != maxTreeExtraHandles {
+		t.extraHandles++
+	}
+	return t
+}
+
+// RootNode returns the tree's root node. Returns nil for a nil tree.
+func (t *Tree) RootNode() *Node {
+	if t == nil {
+		return nil
+	}
+	return t.root
+}
+
+// RootNodeWithOffset returns a copy of the root node with all spans shifted by
+// the provided byte and point offsets.
+func (t *Tree) RootNodeWithOffset(offsetBytes uint32, offsetExtent Point) *Node {
+	if t == nil || t.root == nil {
+		return nil
+	}
+	if offsetBytes == 0 && offsetExtent == (Point{}) {
+		return t.root
+	}
+	return cloneNodeWithOffset(t.root, offsetBytes, offsetExtent)
+}
+
+func cloneNodeWithOffset(root *Node, offsetBytes uint32, offsetExtent Point) *Node {
+	if root == nil {
+		return nil
+	}
+	o := root.owner
+	if o != nil && o.synthetic == nil {
+		if !o.isLiveCore() || root.value.H == 0 {
+			return nil
+		}
+		if o.overlay != nil && root != o.root {
+			// Borrowed subtree from an overlay-edited tree: snapshot effective
+			// spans before applying the offset so ancestor column-dependent
+			// changes remain exact.
+			return cloneSyntheticSubtree(snapshotNodeToSynthetic(root), &treeOffset{byteDelta: offsetBytes, point: offsetExtent})
+		}
+		cpCT := o.ct.Copy()
+		if cpCT == nil {
+			return nil
+		}
+		rd := ccore.NewNodeReader(cpCT.Reader(), o.rd.T)
+		subtreeRooted := o.subtreeRooted || root != o.root
+		newOwner := &treeOwner{
+			ct:            cpCT,
+			rd:            rd,
+			tables:        o.tables,
+			binding:       o.binding,
+			lang:          o.lang,
+			curLen:        o.curLen,
+			budget:        o.budget,
+			subtreeRooted: subtreeRooted,
+			broken:        true,
+		}
+		if root == o.root && o.rootForceHasError.Load() {
+			newOwner.rootForceHasError.Store(true)
+		}
+		rootVal := root.value
+		if !subtreeRooted {
+			rootVal = rd.RootNode(cpCT.Root())
+		} else {
+			rootVal.Ordinal = 0
+		}
+		newRoot := &Node{
+			owner: newOwner,
+			value: rootVal,
+		}
+		newOwner.root = newRoot
+		newOwner.made.Store(1)
+		if o.overlay != nil {
+			// Preserve existing pre-overlay offset and replay all overlay ops, then
+			// append the new offset op so arbitrary edit/offset sequences stay exact.
+			newOwner.offset = o.offset
+			o.overlay.mu.RLock()
+			ops := append([]overlayOp(nil), o.overlay.ops...)
+			o.overlay.mu.RUnlock()
+			ov := newOwner.ensureOverlay()
+			ov.hasOffset = true
+			ov.ops = make([]overlayOp, 0, len(ops)+1)
+			for _, op := range ops {
+				ov.ops = append(ov.ops, op)
+				applyOverlayOpToRoot(ov.root, op, ov.extendAtEndBoundary)
+			}
+			offOp := overlayOp{isOffset: true, offsetBytes: offsetBytes, offsetPoint: offsetExtent}
+			ov.ops = append(ov.ops, offOp)
+			applyOverlayOpToRoot(ov.root, offOp, ov.extendAtEndBoundary)
+		} else {
+			newOwner.offset = &treeOffset{
+				byteDelta: offsetBytes,
+				point:     offsetExtent,
+				prev:      o.offset,
+			}
+		}
+		markPublishedRootError(newRoot)
+		ccoreViewConversions[ccoreViewConvOffsetRoot].Add(1)
+		return newRoot
+	}
+	return cloneSyntheticSubtree(root, &treeOffset{byteDelta: offsetBytes, point: offsetExtent})
+}
+
+func cloneSyntheticSubtree(root *Node, off *treeOffset) *Node {
+	if root == nil {
+		return nil
+	}
+	var oldToNew map[*Node]*Node
+	type lookupPair struct {
+		src map[FieldID]*Node
+		dst *syntheticNode
+	}
+	var pendingLookups []lookupPair
+	cloneOne := func(src *Node) *Node {
+		s := &syntheticNode{childIndex: -1}
+		if src.owner != nil && src.owner.synthetic != nil {
+			*s = *src.owner.synthetic
+			s.children = nil
+			s.fieldLookup = nil
+			if len(src.owner.synthetic.fieldIDs) > 0 {
+				s.fieldIDs = append([]FieldID(nil), src.owner.synthetic.fieldIDs...)
+			}
+			if len(src.owner.synthetic.cursorFields) > 0 {
+				s.cursorFields = append([]FieldID(nil), src.owner.synthetic.cursorFields...)
+			}
+			if len(src.owner.synthetic.queryStops) > 0 {
+				s.queryStops = append([]uint32(nil), src.owner.synthetic.queryStops...)
+			}
+			if len(src.owner.synthetic.fieldLookup) > 0 {
+				pendingLookups = append(pendingLookups, lookupPair{src: src.owner.synthetic.fieldLookup, dst: s})
+			}
+			s.childIndex = -1
+		}
+		if off != nil {
+			s.startByte = off.applyByte(s.startByte)
+			s.endByte = off.applyByte(s.endByte)
+			s.startPoint = off.applyPoint(s.startPoint)
+			s.endPoint = off.applyPoint(s.endPoint)
+			s.flags |= nodeFlagHasOffset
+		}
+		nw := &Node{owner: newSyntheticOwner(s)}
+		if len(pendingLookups) > 0 || (src.owner != nil && src.owner.synthetic != nil && len(src.owner.synthetic.fieldLookup) > 0) {
+			if oldToNew == nil {
+				oldToNew = make(map[*Node]*Node, 16)
+			}
+			oldToNew[src] = nw
+		}
+		return nw
+	}
+	type pair struct{ old, nw *Node }
+	newRoot := cloneOne(root)
+	stack := []pair{{old: root, nw: newRoot}}
+	for len(stack) > 0 {
+		last := len(stack) - 1
+		p := stack[last]
+		stack = stack[:last]
+		if oldToNew != nil {
+			oldToNew[p.old] = p.nw
+		}
+		var oldKids []*Node
+		if p.old.owner != nil && p.old.owner.synthetic != nil {
+			oldKids = p.old.owner.synthetic.children
+		}
+		if len(oldKids) == 0 {
+			continue
+		}
+		kids := make([]*Node, len(oldKids))
+		p.nw.owner.synthetic.children = kids
+		for i, oc := range oldKids {
+			if oc == nil {
+				continue
+			}
+			nc := cloneOne(oc)
+			nc.parent = p.nw
+			nc.value.Ordinal = uint32(i)
+			nc.owner.synthetic.childIndex = int32(i)
+			kids[i] = nc
+			stack = append(stack, pair{old: oc, nw: nc})
+		}
+	}
+	if len(pendingLookups) > 0 {
+		// Ensure every node is mapped even if pendingLookups became non-empty mid-walk.
+		if len(oldToNew) == 0 {
+			oldToNew = make(map[*Node]*Node, 16)
+		}
+		if _, ok := oldToNew[root]; !ok {
+			remapStack := []pair{{old: root, nw: newRoot}}
+			for len(remapStack) > 0 {
+				last := len(remapStack) - 1
+				p := remapStack[last]
+				remapStack = remapStack[:last]
+				oldToNew[p.old] = p.nw
+				if p.old.owner != nil && p.old.owner.synthetic != nil && p.nw.owner != nil && p.nw.owner.synthetic != nil {
+					okids := p.old.owner.synthetic.children
+					nkids := p.nw.owner.synthetic.children
+					for i := 0; i < len(okids) && i < len(nkids); i++ {
+						if okids[i] != nil && nkids[i] != nil {
+							remapStack = append(remapStack, pair{old: okids[i], nw: nkids[i]})
+						}
+					}
+				}
+			}
+		}
+		for _, lp := range pendingLookups {
+			m := make(map[FieldID]*Node, len(lp.src))
+			for fid, target := range lp.src {
+				if target == nil {
+					m[fid] = nil
+				} else if mapped, ok := oldToNew[target]; ok {
+					m[fid] = mapped
+				}
+			}
+			lp.dst.fieldLookup = m
+		}
+	}
+	return newRoot
+}
+
+// Source returns the original source text. Returns nil for a nil tree.
+func (t *Tree) Source() []byte {
+	if t == nil {
+		return nil
+	}
+	return t.source
+}
+
+// SourceEncoding returns the encoding used by the caller that produced this tree.
+func (t *Tree) SourceEncoding() InputEncoding {
+	if t == nil {
+		return InputEncodingUTF8
+	}
+	return t.sourceEncoding
+}
+
+// SourceUTF16 returns the original UTF-16 source for trees produced by ParseUTF16.
+func (t *Tree) SourceUTF16() []uint16 {
+	if t == nil || t.sourceEncoding != InputEncodingUTF16 || t.utf16Map == nil {
+		return nil
+	}
+	return t.utf16Map.source
+}
+
+// UTF16OffsetForByte converts a parser UTF-8 byte offset to a UTF-16 code-unit offset.
+func (t *Tree) UTF16OffsetForByte(offset uint32) (uint32, bool) {
+	if t == nil || t.utf16Map == nil {
+		return 0, false
+	}
+	return t.utf16Map.byteToUTF16Unit(offset)
+}
+
+// UTF8ByteForUTF16Offset converts a UTF-16 code-unit offset to a UTF-8 byte offset.
+func (t *Tree) UTF8ByteForUTF16Offset(offset uint32) (uint32, bool) {
+	if t == nil || t.utf16Map == nil {
+		return 0, false
+	}
+	return t.utf16Map.utf16UnitToByte(offset)
+}
+
+// UTF16PointForByte converts a parser UTF-8 byte offset to a UTF-16 point.
+func (t *Tree) UTF16PointForByte(offset uint32) (Point, bool) {
+	if t == nil || t.utf16Map == nil {
+		return Point{}, false
+	}
+	return t.utf16Map.pointForByte(offset)
+}
+
+// UTF16RangeForNode returns a node range in UTF-16 code-unit coordinates.
+func (t *Tree) UTF16RangeForNode(n *Node) (UTF16Range, bool) {
+	if t == nil || t.utf16Map == nil {
+		return UTF16Range{}, false
+	}
+	return t.utf16Map.rangeForNode(n)
+}
+
+// UTF16RangeForByteRange converts a canonical UTF-8 byte range into UTF-16 code-unit coordinates.
+func (t *Tree) UTF16RangeForByteRange(startByte, endByte uint32) (UTF16Range, bool) {
+	if t == nil || t.utf16Map == nil {
+		return UTF16Range{}, false
+	}
+	return t.utf16Map.rangeForByteRange(startByte, endByte)
+}
+
+// UTF16RangeForRange converts a canonical UTF-8 Range into UTF-16 code-unit coordinates.
+func (t *Tree) UTF16RangeForRange(r Range) (UTF16Range, bool) {
+	return t.UTF16RangeForByteRange(r.StartByte, r.EndByte)
+}
+
+func (t *Tree) descendantForUTF16Range(startCodeUnit, endCodeUnit uint32, namedOnly bool) *Node {
+	if t == nil || t.utf16Map == nil || t.root == nil || endCodeUnit < startCodeUnit {
+		return nil
+	}
+	startByte, ok := t.utf16Map.utf16UnitToByte(startCodeUnit)
+	if !ok {
+		return nil
+	}
+	endByte, ok := t.utf16Map.utf16UnitToByte(endCodeUnit)
+	if !ok {
+		return nil
+	}
+	return t.root.descendantForByteRange(startByte, endByte, namedOnly)
+}
+
+// DescendantForUTF16Range returns the smallest descendant covering the UTF-16 range.
+func (t *Tree) DescendantForUTF16Range(startCodeUnit, endCodeUnit uint32) *Node {
+	return t.descendantForUTF16Range(startCodeUnit, endCodeUnit, false)
+}
+
+// NamedDescendantForUTF16Range returns the smallest named descendant covering the UTF-16 range.
+func (t *Tree) NamedDescendantForUTF16Range(startCodeUnit, endCodeUnit uint32) *Node {
+	return t.descendantForUTF16Range(startCodeUnit, endCodeUnit, true)
+}
+
+// UTF16SourceForNode returns the original UTF-16 code units covered by n.
+func (t *Tree) UTF16SourceForNode(n *Node) ([]uint16, bool) {
+	rng, ok := t.UTF16RangeForNode(n)
+	if !ok || rng.EndCodeUnit < rng.StartCodeUnit {
+		return nil, false
+	}
+	source := t.SourceUTF16()
+	start := int(rng.StartCodeUnit)
+	end := int(rng.EndCodeUnit)
+	if start > len(source) || end > len(source) {
+		return nil, false
+	}
+	return source[start:end], true
+}
+
+// Language returns the language used to parse this tree.
+func (t *Tree) Language() *Language {
+	if t == nil {
+		return nil
+	}
+	return t.language
+}
+
+// WriteDOT writes a DOT graph representation of this tree to w.
+func (t *Tree) WriteDOT(w io.Writer, lang *Language) error {
+	if w == nil {
+		return fmt.Errorf("tree: nil writer")
+	}
+	if t == nil || t.root == nil {
+		_, err := io.WriteString(w, "digraph gotreesitter {\n}\n")
+		return err
+	}
+
+	type dotItem struct {
+		node *Node
+		id   int
+	}
+
+	if _, err := io.WriteString(w, "digraph gotreesitter {\n"); err != nil {
+		return err
+	}
+
+	nextID := 1
+	stack := []dotItem{{node: t.root, id: 0}}
+	for len(stack) > 0 {
+		last := len(stack) - 1
+		item := stack[last]
+		stack = stack[:last]
+		n := item.node
+		if n == nil {
+			continue
+		}
+
+		label := fmt.Sprintf("%s [%d,%d)", n.Type(lang), n.StartByte(), n.EndByte())
+		if _, err := fmt.Fprintf(w, "  n%d [label=%q];\n", item.id, label); err != nil {
+			return err
+		}
+
+		childCount := n.ChildCount()
+		for i := 0; i < childCount; i++ {
+			child := n.Child(i)
+			if child == nil {
+				continue
+			}
+			childID := nextID
+			nextID++
+			if _, err := fmt.Fprintf(w, "  n%d -> n%d;\n", item.id, childID); err != nil {
+				return err
+			}
+			stack = append(stack, dotItem{node: child, id: childID})
+		}
+	}
+
+	_, err := io.WriteString(w, "}\n")
+	return err
+}
+
+// DOT returns a DOT graph representation of this tree.
+func (t *Tree) DOT(lang *Language) string {
+	var b strings.Builder
+	_ = t.WriteDOT(&b, lang)
+	return b.String()
+}
+
+// Copy returns an independent copy of this tree.
+func (t *Tree) Copy() *Tree {
+	if t == nil {
+		return nil
+	}
+	if t.owner != nil && t.owner.synthetic == nil {
+		return t.owner.copyForTree(t)
+	}
+	if t.root != nil && t.root.owner != nil && t.root.owner.synthetic == nil {
+		// Borrowed wrapper created via NewTree(parsedNode, source, lang).
+		// Copy from the root's core owner so the copy is independent and owns its cell.
+		return t.root.owner.copyForBorrowedTree(t)
+	}
+
+	out := &Tree{
+		source:         t.source,
+		sourceEncoding: t.sourceEncoding,
+		utf16Map:       t.utf16Map,
+		language:       t.language,
+		parseRuntime:   acquireParseRuntime(),
+	}
+	*out.parseRuntime = *t.rawParseRuntime()
+	out.setIncludedRanges(t.includedRanges)
+	if len(t.edits) > 0 {
+		out.edits = make([]InputEdit, len(t.edits))
+		copy(out.edits, t.edits)
+	}
+	if t.root == nil {
+		return out
+	}
+	out.root = cloneSyntheticSubtree(t.root, nil)
+	return out
+}
+
+// ParseStopReason reports why parsing terminated.
+func (t *Tree) ParseStopReason() ParseStopReason {
+	if t == nil {
+		return ParseStopNone
+	}
+	return t.rawParseStopReason()
+}
+
+// RetryStopReason reports whether a timeout or cancellation cut retry work short.
+func (t *Tree) RetryStopReason() ParseStopReason {
+	if t == nil || t.parseRuntime == nil || t.parseRuntime.RetryStopReason == "" {
+		return ParseStopNone
+	}
+	return t.parseRuntime.RetryStopReason
+}
+
+// NodeAtByte returns the smallest root descendant that contains byteOffset.
+func (t *Tree) NodeAtByte(byteOffset uint32) *Node {
+	if t == nil {
+		return nil
+	}
+	return t.RootNode().NodeAtByte(byteOffset)
+}
+
+// NamedNodeAtByte returns the smallest named root descendant that contains byteOffset.
+func (t *Tree) NamedNodeAtByte(byteOffset uint32) *Node {
+	if t == nil {
+		return nil
+	}
+	return t.RootNode().NamedNodeAtByte(byteOffset)
+}
+
+// ParseStoppedEarly reports whether parsing hit an early-stop condition.
+func (t *Tree) ParseStoppedEarly() bool {
+	if t == nil {
+		return false
+	}
+	return t.rawParseStoppedEarly()
+}
+
+func (t *Tree) rawParseStopReason() ParseStopReason {
+	if t == nil || t.parseRuntime == nil || t.parseRuntime.StopReason == "" {
+		return ParseStopNone
+	}
+	return t.parseRuntime.StopReason
+}
+
+func (t *Tree) rawParseStoppedEarly() bool {
+	switch t.rawParseStopReason() {
+	case ParseStopAcceptedPrefix, ParseStopIterationLimit, ParseStopStackDepthLimit, ParseStopNodeLimit, ParseStopMemoryBudget, ParseStopReuseBudget, ParseStopTokenSourceEOF, ParseStopTimeout, ParseStopCancelled, ParseStopInvariantViolation:
+		return true
+	default:
+		return false
+	}
+}
+
+// ParseRuntime returns parser-loop diagnostics captured when this tree was built.
+func (t *Tree) ParseRuntime() ParseRuntime {
+	if t == nil {
+		return ParseRuntime{StopReason: ParseStopNone, RetryStopReason: ParseStopNone}
+	}
+	out := *t.rawParseRuntime()
+	if out.StopReason == "" {
+		out.StopReason = ParseStopNone
+	}
+	if out.RetryStopReason == "" {
+		out.RetryStopReason = ParseStopNone
+	}
+	return out
+}
+
+func (t *Tree) rawParseRuntime() *ParseRuntime {
+	if t == nil {
+		return nil
+	}
+	if t.parseRuntime == nil {
+		return &parseRuntimeNone
+	}
+	return t.parseRuntime
+}
+
+func (t *Tree) ensureParseRuntime() *ParseRuntime {
+	if t == nil {
+		return nil
+	}
+	if t.parseRuntime == nil {
+		t.parseRuntime = acquireParseRuntime()
+	}
+	return t.parseRuntime
+}
+
+func (t *Tree) setParseRuntime(rt ParseRuntime) {
+	if t == nil {
+		return
+	}
+	if rt.StopReason == "" {
+		rt.StopReason = ParseStopNone
+	}
+	*t.ensureParseRuntime() = rt
+}
+
+func (t *Tree) setIncludedRanges(ranges []Range) {
+	if t == nil {
+		return
+	}
+	if len(ranges) == 0 {
+		t.includedRanges = nil
+		return
+	}
+	t.includedRanges = append(t.includedRanges[:0], ranges...)
+}
+
+func (t *Tree) setParseStopReason(reason ParseStopReason) {
+	if t == nil || reason == "" {
+		return
+	}
+	rt := *t.rawParseRuntime()
+	rt.StopReason = reason
+	t.setParseRuntime(rt)
+}
+
+// InputEdit describes a single edit to the source text.
+type InputEdit struct {
+	StartByte   uint32
+	OldEndByte  uint32
+	NewEndByte  uint32
+	StartPoint  Point
+	OldEndPoint Point
+	NewEndPoint Point
+}
+
+// InputEditForUTF16 converts a UTF-16 code-unit edit into the parser's internal
+// UTF-8 byte-coordinate edit.
+func (t *Tree) InputEditForUTF16(edit UTF16Edit, newSource []uint16) (InputEdit, bool) {
+	if t == nil || t.utf16Map == nil {
+		return InputEdit{}, false
+	}
+	if edit.OldEndCodeUnit < edit.StartCodeUnit || edit.NewEndCodeUnit < edit.StartCodeUnit {
+		return InputEdit{}, false
+	}
+	if !utf16Boundary(newSource, edit.StartCodeUnit) || !utf16Boundary(newSource, edit.NewEndCodeUnit) {
+		return InputEdit{}, false
+	}
+	startByte, ok := t.utf16Map.utf16UnitToByte(edit.StartCodeUnit)
+	if !ok {
+		return InputEdit{}, false
+	}
+	oldEndByte, ok := t.utf16Map.utf16UnitToByte(edit.OldEndCodeUnit)
+	if !ok {
+		return InputEdit{}, false
+	}
+	replacementByteLen, replacementPoint := measureUTF16AsUTF8(newSource[edit.StartCodeUnit:edit.NewEndCodeUnit])
+	if replacementByteLen > ^uint32(0)-startByte {
+		return InputEdit{}, false
+	}
+	newEndByte := startByte + replacementByteLen
+	startPoint, ok := t.utf16Map.pointForUTF8Byte(startByte)
+	if !ok {
+		return InputEdit{}, false
+	}
+	oldEndPoint, ok := t.utf16Map.pointForUTF8Byte(oldEndByte)
+	if !ok {
+		return InputEdit{}, false
+	}
+	newEndPoint := addPointDelta(startPoint, replacementPoint)
+	return InputEdit{
+		StartByte:   startByte,
+		OldEndByte:  oldEndByte,
+		NewEndByte:  newEndByte,
+		StartPoint:  startPoint,
+		OldEndPoint: oldEndPoint,
+		NewEndPoint: newEndPoint,
+	}, true
+}
+
+// EditUTF16 records a UTF-16 code-unit edit on a UTF-16 tree.
+func (t *Tree) EditUTF16(edit UTF16Edit, newSource []uint16) bool {
+	inputEdit, ok := t.InputEditForUTF16(edit, newSource)
+	if !ok {
+		return false
+	}
+	t.Edit(inputEdit)
+	return true
+}
+
+// Edit adjusts this node's byte/point span for a source edit.
+// Unlike Tree.Edit, Node.Edit ignores trivial no-op edits and does not append
+// to Tree.Edits(), while dropping core incremental reuse on core-backed trees.
+func (n *Node) Edit(edit InputEdit) {
+	if n == nil || inputEditIsNoop(edit) {
+		return
+	}
+	if n.owner == nil {
+		n.owner = newSyntheticOwner(&syntheticNode{childIndex: -1})
+	}
+	o := n.owner
+	if o.synthetic == nil {
+		if !o.isLiveCore() {
+			return
+		}
+		if o.overlay == nil {
+			ccoreViewConversions[ccoreViewConvNodeEdit].Add(1)
+		}
+		o.broken = true
+		o.applyOverlayNodeEdit(edit)
+		return
+	}
+	if root := nodeEditRoot(n); root != nil {
+		editSyntheticNode(root, edit)
+	}
+}
+
+func inputEditIsNoop(edit InputEdit) bool {
+	return edit.StartByte == edit.OldEndByte &&
+		edit.OldEndByte == edit.NewEndByte &&
+		edit.StartPoint == edit.OldEndPoint &&
+		edit.OldEndPoint == edit.NewEndPoint
+}
+
+func subtractPointDelta(a, b Point) Point {
+	if a.Row > b.Row {
+		return Point{Row: a.Row - b.Row, Column: a.Column}
+	}
+	column := uint32(0)
+	if a.Column >= b.Column {
+		column = a.Column - b.Column
+	}
+	return Point{Column: column}
+}
+
+func (t *Tree) editIncludedRanges(edit InputEdit) {
+	if t == nil {
+		return
+	}
+	for i := range t.includedRanges {
+		range_ := &t.includedRanges[i]
+		if range_.EndByte >= edit.OldEndByte {
+			if range_.EndByte != ^uint32(0) {
+				range_.EndByte = edit.NewEndByte + (range_.EndByte - edit.OldEndByte)
+				range_.EndPoint = addPointDelta(edit.NewEndPoint,
+					subtractPointDelta(range_.EndPoint, edit.OldEndPoint))
+				if range_.EndByte < edit.NewEndByte {
+					range_.EndByte = ^uint32(0)
+					range_.EndPoint = Point{Row: ^uint32(0), Column: ^uint32(0)}
+				}
+			}
+		} else if range_.EndByte > edit.StartByte {
+			range_.EndByte = edit.StartByte
+			range_.EndPoint = edit.StartPoint
+		}
+		if range_.StartByte >= edit.OldEndByte {
+			range_.StartByte = edit.NewEndByte + (range_.StartByte - edit.OldEndByte)
+			range_.StartPoint = addPointDelta(edit.NewEndPoint,
+				subtractPointDelta(range_.StartPoint, edit.OldEndPoint))
+			if range_.StartByte < edit.NewEndByte {
+				range_.StartByte = ^uint32(0)
+				range_.StartPoint = Point{Row: ^uint32(0), Column: ^uint32(0)}
+			}
+		} else if range_.StartByte > edit.StartByte {
+			range_.StartByte = edit.StartByte
+			range_.StartPoint = edit.StartPoint
+		}
+	}
+}
+
+func inputEditIsSingleByteReplacement(edit InputEdit) bool {
+	return edit.NewEndByte == edit.OldEndByte &&
+		edit.OldEndByte > edit.StartByte &&
+		edit.OldEndByte-edit.StartByte == 1 &&
+		edit.NewEndPoint == edit.OldEndPoint
+}
+
+// Edit records an edit on this tree. Call this before ParseIncremental to
+// inform the parser which regions changed.
+func (t *Tree) Edit(edit InputEdit) {
+	if t == nil {
+		return
+	}
+	if o := t.owner; o != nil && o.synthetic == nil {
+		if o.isLiveCore() {
+			if o.overlay == nil && !o.broken && o.offset == nil {
+				if o.onlyRoot() {
+					if t.ccoreEdit(edit) {
+						o.refreshRoot()
+						ccoreViewRootEdits.Add(1)
+						t.edits = append(t.edits, edit)
+						t.editIncludedRanges(edit)
+						return
+					}
+					// Root-only core edit was refused or out of bounds; keep base store
+					// pinned and apply observable edits through the public overlay.
+					o.broken = true
+					o.applyOverlayEdit(edit)
+					t.edits = append(t.edits, edit)
+					t.editIncludedRanges(edit)
+					return
+				}
+				if t.ccoreEditSparse(o, edit) {
+					t.edits = append(t.edits, edit)
+					t.editIncludedRanges(edit)
+					return
+				}
+				ccoreViewConversions[ccoreViewConvEditWithViews].Add(1)
+			}
+			o.broken = true
+			o.applyOverlayEdit(edit)
+		}
+		t.edits = append(t.edits, edit)
+		t.editIncludedRanges(edit)
+		return
+	}
+	t.edits = append(t.edits, edit)
+	t.editIncludedRanges(edit)
+	if t.root == nil {
+		return
+	}
+	if o := t.root.owner; o != nil && o.synthetic == nil {
+		// Borrowed core-backed root wrapped in NewTree: keep base store pinned
+		// and apply observable edits through the public overlay.
+		if o.isLiveCore() {
+			if o.overlay == nil {
+				ccoreViewConversions[ccoreViewConvEditWithViews].Add(1)
+			}
+			o.broken = true
+			o.applyOverlayEdit(edit)
+		}
+		return
+	}
+	editSyntheticNode(t.root, edit)
+}
+
+// Edits returns the pending edits recorded on this tree.
+func (t *Tree) Edits() []InputEdit {
+	if t == nil {
+		return nil
+	}
+	return t.edits
+}
+
+// ChangedRanges converts this tree's recorded edits into changed source ranges.
+func (t *Tree) ChangedRanges() []Range {
+	if t == nil || len(t.edits) == 0 {
+		return nil
+	}
+	ranges := make([]Range, 0, len(t.edits))
+	for _, e := range t.edits {
+		for i := range ranges {
+			shiftChangedRangeForEdit(&ranges[i], e)
+		}
+		ranges = append(ranges, Range{
+			StartByte:  e.StartByte,
+			EndByte:    e.NewEndByte,
+			StartPoint: e.StartPoint,
+			EndPoint:   e.NewEndPoint,
+		})
+	}
+	return coalesceRanges(ranges)
+}
+
+func shiftChangedRangeForEdit(r *Range, edit InputEdit) {
+	if edit.StartByte >= r.EndByte {
+		return
+	}
+	byteDelta := int64(edit.NewEndByte) - int64(edit.OldEndByte)
+	rowDelta := int64(edit.NewEndPoint.Row) - int64(edit.OldEndPoint.Row)
+	if edit.OldEndByte <= r.StartByte {
+		r.StartByte = addUint32Delta(r.StartByte, byteDelta)
+		r.StartPoint = shiftPointAfterEdit(r.StartPoint, edit, rowDelta)
+		r.EndByte = addUint32Delta(r.EndByte, byteDelta)
+		r.EndPoint = shiftPointAfterEdit(r.EndPoint, edit, rowDelta)
+		return
+	}
+	if edit.StartByte < r.StartByte {
+		r.StartByte = edit.StartByte
+		r.StartPoint = edit.StartPoint
+	}
+	if edit.OldEndByte >= r.EndByte {
+		r.EndByte = edit.NewEndByte
+		r.EndPoint = edit.NewEndPoint
+	} else {
+		r.EndByte = addUint32Delta(r.EndByte, byteDelta)
+		r.EndPoint = shiftPointAfterEdit(r.EndPoint, edit, rowDelta)
+	}
+}
+
+func rangesOverlapOrTouch(a, b Range) bool {
+	return !(a.EndByte < b.StartByte || b.EndByte < a.StartByte)
+}
+
+func coalesceRanges(in []Range) []Range {
+	if len(in) <= 1 {
+		return in
+	}
+	sort.Slice(in, func(i, j int) bool {
+		if in[i].StartByte != in[j].StartByte {
+			return in[i].StartByte < in[j].StartByte
+		}
+		return in[i].EndByte < in[j].EndByte
+	})
+	out := make([]Range, 0, len(in))
+	current := in[0]
+	for i := 1; i < len(in); i++ {
+		r := in[i]
+		if rangesOverlapOrTouch(current, r) {
+			if r.StartByte < current.StartByte {
+				current.StartByte = r.StartByte
+				current.StartPoint = r.StartPoint
+			}
+			if r.EndByte > current.EndByte {
+				current.EndByte = r.EndByte
+				current.EndPoint = r.EndPoint
+			}
+			continue
+		}
+		out = append(out, current)
+		current = r
+	}
+	out = append(out, current)
+	return out
+}
+
+func editSyntheticNode(n *Node, edit InputEdit) {
+	if n == nil || n.owner == nil || n.owner.synthetic == nil {
+		return
+	}
+	if inputEditIsSingleByteReplacement(edit) {
+		editSyntheticSingleByteReplacement(n, edit)
+		return
+	}
+	byteDelta := int64(edit.NewEndByte) - int64(edit.OldEndByte)
+	rowDelta := int64(edit.NewEndPoint.Row) - int64(edit.OldEndPoint.Row)
+	hasTailShift := byteDelta != 0 || edit.NewEndPoint != edit.OldEndPoint
+	var shiftScratch []*Node
+	editSyntheticWithDelta(n, edit, byteDelta, rowDelta, hasTailShift, &shiftScratch)
+}
+
+func addUint32Delta(value uint32, delta int64) uint32 {
+	next := int64(value) + delta
+	if next < 0 {
+		return 0
+	}
+	if next > int64(^uint32(0)) {
+		return ^uint32(0)
+	}
+	return uint32(next)
+}
+
+type editColumnRule struct {
+	parentDependsOnColumn bool
+	columnShifted         bool
+	parentStartRow        uint32
+	editOldEndRow         uint32
+}
+
+func (r editColumnRule) active() bool {
+	return r.parentDependsOnColumn || r.columnShifted
+}
+
+func (r editColumnRule) breaksAt(childDependsOnColumn bool, childLeftRow uint32) bool {
+	if r.parentDependsOnColumn && childLeftRow <= r.parentStartRow {
+		return false
+	}
+	if childDependsOnColumn && r.columnShifted && childLeftRow <= r.editOldEndRow {
+		return false
+	}
+	return true
+}
+
+func editShiftsTextAfterIt(edit InputEdit) bool {
+	return edit.NewEndByte != edit.OldEndByte || edit.NewEndPoint != edit.OldEndPoint
+}
+
+func markSyntheticColumnDependentSubtreeChanged(n *Node) {
+	if n == nil || n.owner == nil || n.owner.synthetic == nil {
+		return
+	}
+	s := n.owner.synthetic
+	s.flags |= nodeFlagDirty
+	if len(s.children) == 0 {
+		return
+	}
+	parentDependsOnColumn := s.flags&nodeFlagDependsOnColumn != 0
+	prevEndRow := s.startPoint.Row
+	for i, c := range s.children {
+		if c == nil || c.owner == nil || c.owner.synthetic == nil {
+			continue
+		}
+		if i > 0 && (!parentDependsOnColumn || prevEndRow > s.startPoint.Row) {
+			break
+		}
+		endRow := c.owner.synthetic.endPoint.Row
+		markSyntheticColumnDependentSubtreeChanged(c)
+		prevEndRow = endRow
+	}
+}
+
+func editSyntheticSingleByteReplacement(n *Node, edit InputEdit) {
+	s := n.owner.synthetic
+	if s.endByte <= edit.StartByte || s.startByte >= edit.OldEndByte {
+		return
+	}
+	s.flags |= nodeFlagDirty
+	rule := editColumnRule{
+		parentDependsOnColumn: s.flags&nodeFlagDependsOnColumn != 0,
+		columnShifted:         editShiftsTextAfterIt(edit),
+		parentStartRow:        s.startPoint.Row,
+		editOldEndRow:         edit.OldEndPoint.Row,
+	}
+	prevEndRow := s.startPoint.Row
+	for _, child := range s.children {
+		if child == nil || child.owner == nil || child.owner.synthetic == nil {
+			continue
+		}
+		cs := child.owner.synthetic
+		childLeftRow := prevEndRow
+		prevEndRow = cs.endPoint.Row
+		if cs.endByte <= edit.StartByte {
+			continue
+		}
+		if cs.startByte >= edit.OldEndByte {
+			if !rule.active() || rule.breaksAt(cs.flags&nodeFlagDependsOnColumn != 0, childLeftRow) {
+				break
+			}
+			markSyntheticColumnDependentSubtreeChanged(child)
+			continue
+		}
+		editSyntheticSingleByteReplacement(child, edit)
+	}
+}
+
+func editSyntheticWithDelta(n *Node, edit InputEdit, byteDelta, rowDelta int64, hasTailShift bool, shiftScratch *[]*Node) {
+	s := n.owner.synthetic
+	if s.endByte < edit.StartByte && s.flags&(nodeFlagHasError|nodeFlagMissing) == 0 {
+		return
+	}
+	extendAtEnd := s.flags&nodeFlagExtendAtEndBoundary != 0
+	if s.endByte <= edit.StartByte && !(hasTailShift && s.endByte == edit.StartByte && extendAtEnd) {
+		return
+	}
+	if s.startByte >= edit.OldEndByte {
+		if !hasTailShift {
+			return
+		}
+		s.startByte = addUint32Delta(s.startByte, byteDelta)
+		s.endByte = addUint32Delta(s.endByte, byteDelta)
+		s.startPoint = shiftPointAfterEdit(s.startPoint, edit, rowDelta)
+		s.endPoint = shiftPointAfterEdit(s.endPoint, edit, rowDelta)
+		shiftSyntheticSubtreeAfterEdit(s.children, edit, byteDelta, rowDelta, shiftScratch)
+		return
+	}
+
+	s.flags |= nodeFlagDirty
+	if s.startByte > edit.StartByte {
+		s.startByte = edit.NewEndByte
+		s.startPoint = edit.NewEndPoint
+	}
+	if s.endByte <= edit.OldEndByte {
+		s.endByte = edit.NewEndByte
+		s.endPoint = edit.NewEndPoint
+	} else {
+		s.endByte = addUint32Delta(s.endByte, byteDelta)
+		s.endPoint = shiftPointAfterEdit(s.endPoint, edit, rowDelta)
+	}
+
+	rule := editColumnRule{
+		parentDependsOnColumn: s.flags&nodeFlagDependsOnColumn != 0,
+		columnShifted:         hasTailShift,
+		parentStartRow:        s.startPoint.Row,
+		editOldEndRow:         edit.OldEndPoint.Row,
+	}
+	prevEndRow := s.startPoint.Row
+	for _, c := range s.children {
+		if c == nil || c.owner == nil || c.owner.synthetic == nil {
+			continue
+		}
+		cs := c.owner.synthetic
+		childLeftRow := prevEndRow
+		prevEndRow = cs.endPoint.Row
+		cExtend := cs.flags&nodeFlagExtendAtEndBoundary != 0
+		if cs.endByte <= edit.StartByte && !(hasTailShift && cs.endByte == edit.StartByte && cExtend) {
+			continue
+		}
+		if cs.startByte >= edit.OldEndByte {
+			invalidate := rule.active() && !rule.breaksAt(cs.flags&nodeFlagDependsOnColumn != 0, childLeftRow)
+			if !invalidate && !hasTailShift {
+				break
+			}
+			if hasTailShift {
+				var roots [1]*Node
+				roots[0] = c
+				shiftSyntheticSubtreeAfterEdit(roots[:], edit, byteDelta, rowDelta, shiftScratch)
+			}
+			if invalidate {
+				markSyntheticColumnDependentSubtreeChanged(c)
+			}
+			continue
+		}
+		editSyntheticWithDelta(c, edit, byteDelta, rowDelta, hasTailShift, shiftScratch)
+	}
+}
+
+func shiftSyntheticSubtreeAfterEdit(roots []*Node, edit InputEdit, byteDelta, rowDelta int64, shiftScratch *[]*Node) {
+	if len(roots) == 0 {
+		return
+	}
+	var stack []*Node
+	if shiftScratch != nil {
+		stack = (*shiftScratch)[:0]
+	}
+	stack = append(stack, roots...)
+	for len(stack) > 0 {
+		n := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if n == nil || n.owner == nil || n.owner.synthetic == nil {
+			continue
+		}
+		s := n.owner.synthetic
+		s.startByte = addUint32Delta(s.startByte, byteDelta)
+		s.endByte = addUint32Delta(s.endByte, byteDelta)
+		s.startPoint = shiftPointAfterEdit(s.startPoint, edit, rowDelta)
+		s.endPoint = shiftPointAfterEdit(s.endPoint, edit, rowDelta)
+		stack = append(stack, s.children...)
+	}
+	if shiftScratch != nil {
+		*shiftScratch = stack[:0]
+	}
+}
+
+func shiftPointAfterEdit(p Point, edit InputEdit, rowDelta int64) Point {
+	if p.Row < edit.OldEndPoint.Row {
+		return p
+	}
+	if p.Row > edit.OldEndPoint.Row {
+		p.Row = addUint32Delta(p.Row, rowDelta)
+		return p
+	}
+	p.Row = addUint32Delta(p.Row, rowDelta)
+	columnDelta := uint32(0)
+	if p.Column >= edit.OldEndPoint.Column {
+		columnDelta = p.Column - edit.OldEndPoint.Column
+	}
+	p.Column = addUint32Delta(edit.NewEndPoint.Column, int64(columnDelta))
+	return p
+}
+
+// DiffChangedRanges compares two syntax trees and returns the minimal
+// ranges where syntactic structure differs.
+func DiffChangedRanges(oldTree, newTree *Tree) []Range {
+	if oldTree == nil || newTree == nil {
+		return nil
+	}
+	if ranges, ok := ccoreDiffChangedRanges(oldTree, newTree); ok {
+		return ranges
+	}
+	oldRoot := oldTree.RootNode()
+	newRoot := newTree.RootNode()
+	if oldRoot == nil || newRoot == nil {
+		return nil
+	}
+	var ranges []Range
+	diffNodes(oldRoot, newRoot, &ranges)
+	return coalesceRanges(ranges)
+}
+
+func diffNodes(oldNode, newNode *Node, ranges *[]Range) {
+	if nodesStructurallyEqual(oldNode, newNode) {
+		return
+	}
+	if oldNode.Symbol() != newNode.Symbol() {
+		addChangedRange(oldNode, newNode, ranges)
+		return
+	}
+	if oldNode.ChildCount() != newNode.ChildCount() {
+		diffChildLists(oldNode, newNode, ranges)
+		return
+	}
+	if oldNode.ChildCount() == 0 {
+		addChangedRange(oldNode, newNode, ranges)
+		return
+	}
+	for i := 0; i < oldNode.ChildCount(); i++ {
+		diffNodes(oldNode.Child(i), newNode.Child(i), ranges)
+	}
+}
+
+func diffChildLists(oldNode, newNode *Node, ranges *[]Range) {
+	oldCount, newCount := oldNode.ChildCount(), newNode.ChildCount()
+	limit := min(oldCount, newCount)
+	prefix := 0
+	for prefix < limit && nodesStructurallyEqual(oldNode.Child(prefix), newNode.Child(prefix)) {
+		prefix++
+	}
+	suffix := 0
+	for suffix < limit-prefix && nodesStructurallyEqual(oldNode.Child(oldCount-1-suffix), newNode.Child(newCount-1-suffix)) {
+		suffix++
+	}
+	if prefix == 0 && suffix == 0 {
+		addChangedRange(oldNode, newNode, ranges)
+		return
+	}
+	var span *Range
+	widen := func(n *Node) {
+		r := Range{StartByte: n.StartByte(), EndByte: n.EndByte(), StartPoint: n.StartPoint(), EndPoint: n.EndPoint()}
+		if span == nil {
+			span = &r
+			return
+		}
+		if r.StartByte < span.StartByte {
+			span.StartByte, span.StartPoint = r.StartByte, r.StartPoint
+		}
+		if r.EndByte > span.EndByte {
+			span.EndByte, span.EndPoint = r.EndByte, r.EndPoint
+		}
+	}
+	for i := prefix; i < oldCount-suffix; i++ {
+		widen(oldNode.Child(i))
+	}
+	for i := prefix; i < newCount-suffix; i++ {
+		widen(newNode.Child(i))
+	}
+	if span != nil {
+		*ranges = append(*ranges, *span)
+	}
+}
+
+func nodesStructurallyEqual(a, b *Node) bool {
+	if a.Symbol() != b.Symbol() {
+		return false
+	}
+	if a.StartByte() != b.StartByte() || a.EndByte() != b.EndByte() {
+		return false
+	}
+	if a.ChildCount() != b.ChildCount() {
+		return false
+	}
+	return !a.HasChanges() && !b.HasChanges()
+}
+
+func addChangedRange(oldNode, newNode *Node, ranges *[]Range) {
+	startByte := min(oldNode.StartByte(), newNode.StartByte())
+	endByte := max(oldNode.EndByte(), newNode.EndByte())
+	startPoint := oldNode.StartPoint()
+	endPoint := newNode.EndPoint()
+	if newNode.StartByte() < oldNode.StartByte() {
+		startPoint = newNode.StartPoint()
+	}
+	if oldNode.EndByte() > newNode.EndByte() {
+		endPoint = oldNode.EndPoint()
+	}
+	*ranges = append(*ranges, Range{
+		StartByte:  startByte,
+		EndByte:    endByte,
+		StartPoint: startPoint,
+		EndPoint:   endPoint,
+	})
+}
+
+const ccorePublishBaseBytes = int64(unsafe.Sizeof(treeOwner{})) + int64(unsafe.Sizeof(Node{})) + int64(unsafe.Sizeof(Tree{}))

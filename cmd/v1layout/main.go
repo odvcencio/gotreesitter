@@ -21,7 +21,7 @@ import (
 	"strings"
 )
 
-const rootBudget = 112
+const rootBudget = 16
 
 // adapterFiles is the named exception to "root files may only shrink" (owner
 // decision 6 of the ccore route design). Exactly these root file names may be
@@ -360,19 +360,191 @@ func checkMoveInventory(root, base string) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("git move inventory: %w", err)
 	}
-	moves := 0
+
+	type diffEntry struct {
+		status string
+		old    string
+		newer  string
+	}
+	var entries []diffEntry
 	for _, line := range strings.Split(strings.TrimSpace(string(output)), "\n") {
-		fields := strings.Split(line, "\t")
-		if len(fields) != 3 || !strings.HasPrefix(fields[0], "R") || !strings.HasSuffix(fields[1], "_test.go") || !strings.HasSuffix(fields[2], "_test.go") {
+		if line == "" {
 			continue
 		}
-		oldCmd := exec.Command("git", "show", base+":"+fields[1])
-		oldCmd.Dir = root
-		old, err := oldCmd.Output()
-		if err != nil {
-			return moves, err
+		fields := strings.Split(line, "\t")
+		switch {
+		case len(fields) == 3 && strings.HasPrefix(fields[0], "R"):
+			entries = append(entries, diffEntry{status: fields[0], old: fields[1], newer: fields[2]})
+		case len(fields) == 2:
+			entries = append(entries, diffEntry{status: fields[0], old: fields[1], newer: fields[1]})
 		}
-		newer, err := os.ReadFile(filepath.Join(root, fields[2]))
+	}
+
+	gitFile := func(path string) ([]byte, error) {
+		c := exec.Command("git", "show", base+":"+path)
+		c.Dir = root
+		return c.Output()
+	}
+
+	// Build the inventory of test/benchmark/fuzz/example functions added to
+	// destination *_test.go files (A, M, or R) so split, low-similarity moved,
+	// or renamed-to-non-test *_test.go files cannot silently drop tests.
+	addedDests := map[string][]string{}
+	indexed := false
+	ensureAddedIndex := func() error {
+		if indexed {
+			return nil
+		}
+		indexed = true
+		for _, e := range entries {
+			if !strings.HasSuffix(e.newer, "_test.go") {
+				continue
+			}
+			if e.status != "A" && e.status != "M" && !strings.HasPrefix(e.status, "R") {
+				continue
+			}
+			newerBytes, err := os.ReadFile(filepath.Join(root, e.newer))
+			if err != nil {
+				return err
+			}
+			after, err := testNames(newerBytes)
+			if err != nil {
+				return fmt.Errorf("%s: %w", e.newer, err)
+			}
+			var before []string
+			if e.status == "M" || (strings.HasPrefix(e.status, "R") && strings.HasSuffix(e.old, "_test.go")) {
+				oldBytes, err := gitFile(e.old)
+				if err != nil {
+					return err
+				}
+				before, err = testNames(oldBytes)
+				if err != nil {
+					return fmt.Errorf("%s:%s: %w", base, e.old, err)
+				}
+			}
+			added, _ := difference(before, after)
+			for _, name := range added {
+				addedDests[name] = append(addedDests[name], e.newer)
+			}
+		}
+		return nil
+	}
+
+	verifyRelocated := func(srcPath string, dropped []string, exclude ...string) error {
+		if len(dropped) == 0 {
+			return nil
+		}
+		if err := ensureAddedIndex(); err != nil {
+			return err
+		}
+		excluded := make(map[string]bool, len(exclude))
+		for _, p := range exclude {
+			excluded[p] = true
+		}
+		var missing []string
+		for _, name := range dropped {
+			remaining := addedDests[name]
+			var eligible []int
+			for idx, d := range remaining {
+				if !excluded[d] {
+					eligible = append(eligible, idx)
+				}
+			}
+			if len(eligible) == 0 {
+				missing = append(missing, name)
+				continue
+			}
+			chosen := eligible[0]
+			if strings.HasPrefix(name, "Fuzz") {
+				wantSeeds := gitSeedNames(root, base, filepath.Join(filepath.Dir(srcPath), "testdata", "fuzz", name))
+				if len(wantSeeds) > 0 {
+					foundSeeds := false
+					var destNames []string
+					for _, idx := range eligible {
+						d := remaining[idx]
+						destNames = append(destNames, d)
+						gotSeeds := dirSeedNames(root, filepath.Join(filepath.Dir(d), "testdata", "fuzz", name))
+						if reflect.DeepEqual(wantSeeds, gotSeeds) {
+							chosen = idx
+							foundSeeds = true
+							break
+						}
+					}
+					if !foundSeeds {
+						return fmt.Errorf("%s seed corpus testdata/fuzz/%s must move to destination %v", name, name, destNames)
+					}
+				}
+			}
+			// Consume one destination slot 1-to-1 so two distinct source files
+			// dropping the same test name cannot both claim a single added copy.
+			addedDests[name] = append(remaining[:chosen], remaining[chosen+1:]...)
+		}
+		if len(missing) > 0 {
+			return fmt.Errorf("missing relocated test(s): %v", missing)
+		}
+		return nil
+	}
+
+	moves := 0
+	for _, e := range entries {
+		if strings.HasPrefix(e.status, "R") {
+			if !strings.HasSuffix(e.old, "_test.go") {
+				continue
+			}
+			old, err := gitFile(e.old)
+			if err != nil {
+				return moves, err
+			}
+			before, err := testNames(old)
+			if err != nil {
+				return moves, err
+			}
+			if !strings.HasSuffix(e.newer, "_test.go") {
+				// Renaming *_test.go to a non-test .go file stops Go from running
+				// any tests inside it; fail closed unless every test was relocated
+				// to a destination *_test.go file.
+				if len(before) == 0 {
+					continue
+				}
+				if err := verifyRelocated(e.old, before, e.old, e.newer); err != nil {
+					return moves, fmt.Errorf("test file %s renamed to non-test file %s without relocating tests: %w", e.old, e.newer, err)
+				}
+				moves++
+				continue
+			}
+			newer, err := os.ReadFile(filepath.Join(root, e.newer))
+			if err != nil {
+				return moves, err
+			}
+			after, err := testNames(newer)
+			if err != nil {
+				return moves, err
+			}
+			_, dropped := difference(before, after)
+			if err := verifyRelocated(e.old, dropped, e.old, e.newer); err != nil {
+				return moves, fmt.Errorf("test inventory changed in move %s -> %s: before %v, after %v (%w)", e.old, e.newer, before, after, err)
+			}
+			if err := checkFuzzSeeds(newer,
+				func(name string) []string {
+					return gitSeedNames(root, base, filepath.Join(filepath.Dir(e.old), "testdata", "fuzz", name))
+				},
+				func(name string) []string {
+					return dirSeedNames(root, filepath.Join(filepath.Dir(e.newer), "testdata", "fuzz", name))
+				},
+			); err != nil {
+				return moves, fmt.Errorf("move %s -> %s: %w", e.old, e.newer, err)
+			}
+			moves++
+			continue
+		}
+
+		// Audit modified or deleted root *_test.go files so splitting a root test
+		// file into internal/ or deleting a root test file cannot silently drop
+		// tests without relocating them.
+		if (e.status != "M" && e.status != "D") || strings.Contains(e.old, "/") || !strings.HasSuffix(e.old, "_test.go") {
+			continue
+		}
+		old, err := gitFile(e.old)
 		if err != nil {
 			return moves, err
 		}
@@ -380,22 +552,23 @@ func checkMoveInventory(root, base string) (int, error) {
 		if err != nil {
 			return moves, err
 		}
-		after, err := testNames(newer)
-		if err != nil {
-			return moves, err
+		var after []string
+		if e.status == "M" {
+			newer, err := os.ReadFile(filepath.Join(root, e.newer))
+			if err != nil {
+				return moves, err
+			}
+			after, err = testNames(newer)
+			if err != nil {
+				return moves, err
+			}
 		}
-		if !reflect.DeepEqual(before, after) {
-			return moves, fmt.Errorf("test inventory changed in move %s -> %s: before %v, after %v", fields[1], fields[2], before, after)
+		_, dropped := difference(before, after)
+		if len(dropped) == 0 {
+			continue
 		}
-		if err := checkFuzzSeeds(newer,
-			func(name string) []string {
-				return gitSeedNames(root, base, filepath.Join(filepath.Dir(fields[1]), "testdata", "fuzz", name))
-			},
-			func(name string) []string {
-				return dirSeedNames(root, filepath.Join(filepath.Dir(fields[2]), "testdata", "fuzz", name))
-			},
-		); err != nil {
-			return moves, fmt.Errorf("move %s -> %s: %w", fields[1], fields[2], err)
+		if err := verifyRelocated(e.old, dropped, e.old); err != nil {
+			return moves, fmt.Errorf("root test inventory dropped from %s without relocation: %w", e.old, err)
 		}
 		moves++
 	}
