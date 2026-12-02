@@ -107,6 +107,9 @@ type Parser struct {
 	includedRanges          []Range // borrowed for one parse
 	includedDifferences     rangeArray
 	includedDifferenceIndex int
+	includedLexPos          Length // C self->lexer.current_position for included-range ts_lexer_reset (C/lexer.c:424-428)
+	includedLexIndex        int    // C self->lexer.current_included_range_index
+	includedLexValid        bool
 
 	// Cold work-limit and observer fields kept at the end of Parser so hot
 	// parse-loop fields retain their cache-line alignment.
@@ -1012,6 +1015,7 @@ func (p *Parser) parseWith(src []byte, old Handle) (stop string) {
 		p.opCount = 0
 	}
 	p.hasError, p.curByte = false, 0 // C/parser.c:2122-2125 ts_parser_reset
+	p.includedLexValid = false
 	p.reusedNodes, p.reusedBytes, p.largestReuse = 0, 0, 0
 	p.nodes = p.nodes[:0]
 	p.free = p.free[:0]

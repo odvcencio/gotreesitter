@@ -88,15 +88,19 @@ func (p *Parser) forestLex(version int, state uint16) (Handle, bool) {
 	// Native marks a capture leaf when the keyword DFA recognizes even a prefix.
 	// Promotion of the public token symbol is a separate decision.
 	if !external && !keyword && t.Symbol != 0 && t.Symbol == p.t.KeywordCapture && len(p.t.KeywordLexStates) != 0 {
-		kt := &p.kwTok
-		*kt = Token{}
-		var matched bool
-		if len(p.t.kwLexStates) != 0 && len(p.t.KeywordLexAscii16) == len(p.t.kwLexStates) {
-			matched = scanDFA16(p.t.kwLexStates, p.t.kwLexTrans, p.t.KeywordLexAscii16, p.src, 0, int(t.StartByte), t.StartRow, t.StartCol, kt, &p.kwFail)
+		if p.t.kwEndOnly || (len(p.t.kwLexStates) == 0 && keywordAcceptsEndOnly(p.t.KeywordLexStates)) {
+			keyword = true
 		} else {
-			matched = scanDFA(p.t.KeywordLexStates, p.t.KeywordLexAscii, p.src, 0, int(t.StartByte), t.StartRow, t.StartCol, kt, &p.kwFail)
+			kt := &p.kwTok
+			*kt = Token{}
+			var matched bool
+			if len(p.t.kwLexStates) != 0 && len(p.t.KeywordLexAscii16) == len(p.t.kwLexStates) {
+				matched = scanDFA16(p.t.kwLexStates, p.t.kwLexTrans, p.t.KeywordLexAscii16, p.src, 0, int(t.StartByte), t.StartRow, t.StartCol, kt, &p.kwFail)
+			} else {
+				matched = scanDFA(p.t.KeywordLexStates, p.t.KeywordLexAscii, p.src, 0, int(t.StartByte), t.StartRow, t.StartCol, kt, &p.kwFail)
+			}
+			keyword = matched && (kt.Symbol != 0 || kt.BuiltinEnd)
 		}
-		keyword = matched && kt.Symbol != 0
 	}
 	pad, size := lenSub(first, start), lenSub(end, first)
 	if !e.diverged {

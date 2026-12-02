@@ -190,7 +190,7 @@ func (p *Parser) handleError(version int, lookahead Handle) {
 				// position lies outside any included range.
 				var padding Length
 				if len(p.includedRanges) > 0 {
-					cursor := newIncludedCursor(p.src, p.includedRanges, position)
+					cursor := p.resetIncludedCursor(position)
 					padding = lenSub(cursor.markEnd(), position)
 				}
 				lookaheadBytes := p.totalSize(lookahead).bytes + p.lookaheadBytes(lookahead)

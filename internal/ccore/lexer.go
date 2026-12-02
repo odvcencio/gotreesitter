@@ -35,11 +35,43 @@ func (p *Parser) scan(lexState uint32, pos int, row, col uint32, out *Token) boo
 }
 
 func (p *Parser) scanIncluded(lexState uint32, pos int, row, col uint32, out *Token) (bool, bool) {
-	cursor := newIncludedCursor(p.src, p.includedRanges, NewLength(uint32(pos), row, col))
+	cursor := p.resetIncludedCursor(NewLength(uint32(pos), row, col))
 	if p.scanProv != nil {
-		return p.scanProv.(RangedScanProvider).ScanIncluded(lexState, ScannerCursor{cursor}, out, &p.fail)
+		ok, atEnd := p.scanProv.(RangedScanProvider).ScanIncluded(lexState, ScannerCursor{cursor}, out, &p.fail)
+		lastEnd := p.includedRanges[len(p.includedRanges)-1].EndByte
+		if ok && out.EndByte > lastEnd {
+			p.setIncludedCursor(includedCursor{
+				src:    p.src,
+				ranges: p.includedRanges,
+				pos:    NewLength(out.EndByte, out.EndRow, out.EndCol),
+				index:  len(p.includedRanges),
+			})
+		} else {
+			p.includedLexValid = false
+		}
+		return ok, atEnd
 	}
-	return scanIncludedDFA(p.t.LexStates, p.t.LexAscii, p.t.LexAscii16, cursor, lexState, out, &p.fail)
+	ok, atEnd := scanIncludedDFA(p.t.LexStates, p.t.LexAscii, p.t.LexAscii16, &cursor, lexState, out, &p.fail)
+	p.setIncludedCursor(cursor)
+	return ok, atEnd
+}
+
+// keywordAcceptsEndOnly reports whether a keyword DFA is the single-state
+// unconditional ACCEPT_TOKEN(ts_builtin_sym_end) emitted when a grammar sets
+// keyword_capture_token with zero keywords.
+//
+// HEURISTIC. The blob format encodes ACCEPT_TOKEN(0) in KeywordLexStates as
+// AcceptEOF on state 0. Checked on all 23,057 pinned keyword lex states across
+// 88 grammars in lex_exact (178 files): 2 states match (beancount and foam,
+// both single-state unconditional ACCEPT_TOKEN(ts_builtin_sym_end)), 0 differ
+// from pinned C.
+func keywordAcceptsEndOnly(states []LexDFAState) bool {
+	if len(states) != 1 {
+		return false
+	}
+	st := &states[0]
+	return (st.AcceptEnd || st.AcceptEOF) && st.AcceptToken == 0 && !st.Skip &&
+		st.Default < 0 && st.EOF < 0 && len(st.Trans) == 0
 }
 
 // C/parser.c:505 ts_parser__lex: external scan, internal scan, error-mode
@@ -197,7 +229,7 @@ retry:
 			}
 		}
 		if !lexed && errorMode && p.includedRanges != nil {
-			cursor := newIncludedCursor(p.src, p.includedRanges, NewLength(uint32(pos), row, col))
+			cursor := p.resetIncludedCursor(NewLength(uint32(pos), row, col))
 			if cursor.eof() {
 				end := cursor.pos
 				*tok = Token{StartByte: end.bytes, EndByte: end.bytes, StartRow: end.row, EndRow: end.row,
@@ -275,6 +307,18 @@ retry:
 	sym := tok.Symbol
 	isKeyword := false
 	if !foundExternal && sym == p.t.KeywordCapture && sym != 0 && len(p.t.KeywordLexStates) != 0 {
+		if p.t.kwEndOnly || (len(p.t.kwLexStates) == 0 && keywordAcceptsEndOnly(p.t.KeywordLexStates)) {
+			// C/parser.c:653-670: ts_lex_keywords resets to token_start_position and
+			// returns true with result_symbol 0 (ts_builtin_sym_end) at token_start.
+			if p.includedRanges != nil {
+				p.resetIncludedCursor(tokStart)
+			}
+			isKeyword = true
+			if tok.StartByte == tok.EndByte && (p.hasActions(parseState, 0) || p.isReserved(parseState, 0)) {
+				sym = 0
+			}
+			goto doneKeyword
+		}
 		if p.includedRanges == nil && p.t.kwAsciiStartSimple && int(tok.StartByte) < len(p.src) {
 			if b0 := p.src[tok.StartByte]; b0 < 0x80 {
 				v0 := p.t.KeywordLexAscii16[0][b0]
@@ -304,10 +348,13 @@ retry:
 				keyword = scanDFA(p.t.KeywordLexStates, p.t.KeywordLexAscii, p.src, 0, int(tok.StartByte), tok.StartRow, tok.StartCol, kt, &p.kwFail)
 			}
 		} else {
-			cursor := newIncludedCursor(p.src, p.includedRanges, tokStart)
-			keyword, _ = scanIncludedDFA(p.t.KeywordLexStates, p.t.KeywordLexAscii, p.t.KeywordLexAscii16, cursor, 0, kt, &p.kwFail)
+			cursor := p.resetIncludedCursor(tokStart)
+			keyword, _ = scanIncludedDFA(p.t.KeywordLexStates, p.t.KeywordLexAscii, p.t.KeywordLexAscii16, &cursor, 0, kt, &p.kwFail)
+			p.setIncludedCursor(cursor)
 		}
-		if keyword && kt.Symbol != 0 {
+		// C/parser.c:658-669: is_keyword is the return value of ts_lex_keywords,
+		// including when it accepts ts_builtin_sym_end (symbol 0, BuiltinEnd).
+		if keyword && (kt.Symbol != 0 || kt.BuiltinEnd) {
 			isKeyword = true
 			if kt.EndByte == tok.EndByte && (p.hasActions(parseState, kt.Symbol) || p.isReserved(parseState, kt.Symbol)) {
 				sym = kt.Symbol
@@ -423,11 +470,12 @@ func (p *Parser) lexErrorSkip(version int, parseState uint16, start Length, mode
 
 func (p *Parser) advanceErrorRune(at Length) (Length, bool) {
 	if p.includedRanges != nil {
-		cursor := newIncludedCursor(p.src, p.includedRanges, at)
+		cursor := p.resetIncludedCursor(at)
 		if cursor.eof() {
 			return at, false
 		}
 		cursor.advance(cursor.lookahead())
+		p.setIncludedCursor(cursor)
 		return cursor.pos, true
 	}
 	if int(at.bytes) >= len(p.src) {

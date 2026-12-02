@@ -1,0 +1,449 @@
+package ccore
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+	"time"
+)
+
+func runTestWithTimeout(t *testing.T, limit time.Duration, fn func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		fn()
+	}()
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+		t.Fatalf("timed out after %v", limit)
+	}
+}
+
+// zeroKeywordTables builds a minimal grammar with KeywordCapture=1 (identifier)
+// and a keyword DFA matching either the single-state AcceptEOF (beancount/foam)
+// or explicit AcceptEnd forms.
+func zeroKeywordTables(kwStates []LexDFAState) *Tables {
+	// Grammar:
+	//   root -> ident
+	// Symbols: 0=end, 1=ident, 2=root.
+	actions := []ActionEntry{
+		{}, // 0: empty
+		{Actions: []Action{{Type: ActionShift, State: 2}}},                  // 1: shift ident -> 2
+		{Actions: []Action{{Type: ActionReduce, Symbol: 2, ChildCount: 1}}}, // 2: reduce root
+		{Actions: []Action{{Type: ActionAccept}}},                           // 3: accept
+		{Actions: []Action{{Type: ActionRecover}}},                          // 4: recover
+	}
+	dense := [][]uint16{
+		{4, 4, 0}, // state 0 (error)
+		{0, 1, 3}, // state 1 (start): ident->shift 2, root->goto 3
+		{2, 0, 0}, // state 2: end->reduce root
+		{3, 0, 0}, // state 3: end->accept
+	}
+	lexStates := []LexDFAState{
+		{
+			Default: -1, EOF: -1, AcceptEOF: true,
+			Trans: []LexTrans{
+				{Lo: ' ', Hi: ' ', Next: 0, Skip: true},
+				{Lo: '\n', Hi: '\n', Next: 0, Skip: true},
+				{Lo: 'a', Hi: 'z', Next: 1},
+			},
+		},
+		{
+			Default: -1, EOF: -1, AcceptToken: 1,
+			Trans: []LexTrans{{Lo: 'a', Hi: 'z', Next: 1}},
+		},
+	}
+	t := &Tables{
+		TokenCount:       2,
+		StateCount:       4,
+		InitialState:     1,
+		DenseLimit:       4,
+		Dense:            dense,
+		Actions:          actions,
+		LexModes:         []LexMode{{Index: 0}, {Index: 0}, {Index: 0}, {Index: 0}},
+		Meta:             []SymbolMeta{{}, {Visible: true, Named: true}, {Visible: true, Named: true}},
+		Names:            []string{"end", "ident", "root"},
+		KeywordCapture:   1,
+		LexStates:        lexStates,
+		KeywordLexStates: kwStates,
+	}
+	t.Prepare()
+	return t
+}
+
+func TestZeroKeywordCaptureAcceptEnd(t *testing.T) {
+	// C/parser.c:653-670 sets is_keyword to the return value of ts_lex_keywords,
+	// including when it executes ACCEPT_TOKEN(ts_builtin_sym_end) (symbol 0).
+	variants := []struct {
+		name     string
+		kwStates []LexDFAState
+	}{
+		{
+			name:     "sole_state_accept_eof_blob_form",
+			kwStates: []LexDFAState{{AcceptEOF: true, Default: -1, EOF: -1}},
+		},
+		{
+			name:     "sole_state_accept_end",
+			kwStates: []LexDFAState{{AcceptEnd: true, Default: -1, EOF: -1}},
+		},
+		{
+			name: "multi_state_accept_end_after_prefix",
+			kwStates: []LexDFAState{
+				{Default: -1, EOF: -1, Trans: []LexTrans{{Lo: 'd', Hi: 'd', Next: 1}}},
+				{AcceptEnd: true, Default: -1, EOF: -1},
+			},
+		},
+	}
+
+	for _, v := range variants {
+		t.Run(v.name, func(t *testing.T) {
+			runTestWithTimeout(t, 5*time.Second, func() {
+				tbl := zeroKeywordTables(v.kwStates)
+				p, err := NewParser(Config{Tables: tbl})
+				if err != nil {
+					t.Fatalf("NewParser: %v", err)
+				}
+
+				// 1. Included-range suffix without final newline.
+				src := []byte("xx doc")
+				ranges := []Range{{StartByte: 2, StartCol: 2, EndByte: 6, EndCol: 6}}
+				tree, stop := p.ParseIncluded(src, ranges)
+				if tree == nil || stop != "" {
+					t.Fatalf("ParseIncluded(no-newline): tree=%v stop=%q", tree, stop)
+				}
+				var buf bytes.Buffer
+				p.Records(tree, &buf)
+				tree.Release()
+				if !strings.Contains(buf.String(), "sym=1 vis=1 named=1 extra=0 chg=0 miss=0 kw=1") {
+					t.Fatalf("included-range ident leaf missing kw=1:\n%s", buf.String())
+				}
+
+				// 2. Full parse without final newline.
+				tree, stop = p.Parse([]byte("doc"))
+				if tree == nil || stop != "" {
+					t.Fatalf("Parse(no-newline): tree=%v stop=%q", tree, stop)
+				}
+				buf.Reset()
+				p.Records(tree, &buf)
+				tree.Release()
+				if !strings.Contains(buf.String(), "sym=1 vis=1 named=1 extra=0 chg=0 miss=0 kw=1") {
+					t.Fatalf("full-parse ident leaf missing kw=1:\n%s", buf.String())
+				}
+
+				// 3. Empty input (must terminate cleanly without hanging).
+				tree, stop = p.ParseIncluded(nil, []Range{{StartByte: 0, EndByte: 0}})
+				if tree == nil || stop != "" {
+					t.Fatalf("ParseIncluded(empty): tree=%v stop=%q", tree, stop)
+				}
+				tree.Release()
+			})
+		})
+	}
+}
+
+// utf8BoundaryEOFScanner simulates an external scanner that queries the column
+// at included-range EOF (advancing a temporary cursor from line start across a
+// split multi-byte UTF-8 rune) and emits a zero-width EOF marker token once.
+type utf8BoundaryEOFScanner struct {
+	eofSym Symbol
+}
+
+func (s *utf8BoundaryEOFScanner) Scan(src []byte, pos int, row, col uint32, prev []byte, valid []bool, buf []byte, out *ExtScan) bool {
+	if len(valid) == 0 || !valid[0] || pos < len(src) {
+		out.LookaheadEnd = uint32(pos) + 1
+		return false
+	}
+	out.DidGetColumn = true
+	out.LookaheadEnd = uint32(pos) + 1
+	out.Token = Token{
+		Symbol:       s.eofSym,
+		StartByte:    uint32(pos),
+		EndByte:      uint32(pos),
+		StartRow:     row,
+		StartCol:     col,
+		EndRow:       row,
+		EndCol:       col,
+		LookaheadEnd: uint32(pos) + 1,
+	}
+	return true
+}
+
+func (s *utf8BoundaryEOFScanner) ScanIncluded(src []byte, cursor ScannerCursor, prev []byte, valid []bool, buf []byte, out *ExtScan) bool {
+	// Mirror ExternalLexer.computeIncludedColumn: walk from line start up to
+	// goal = cursor.Position().Bytes(), which crosses any split multi-byte rune
+	// at the end of the final range and records the resulting cursor frontier.
+	pos := cursor.Position()
+	lineStart := uint32(0)
+	if pos.Bytes() > pos.Col() {
+		lineStart = pos.Bytes() - pos.Col()
+	}
+	walk := cursor.At(NewLength(lineStart, pos.Row(), 0))
+	for !walk.EOF() && walk.Position().Bytes() < pos.Bytes() {
+		walk.Advance()
+	}
+	afterCol := walk.Position()
+	out.DidGetColumn = true
+	out.LookaheadEnd = afterCol.Bytes() + 1
+
+	if len(valid) == 0 || !valid[0] || !cursor.EOF() {
+		return false
+	}
+	// MarkEnd before returning zero-width token at the cursor's initial pos,
+	// matching a scanner that called MarkEnd() before Column().
+	end := cursor.MarkEnd()
+	out.Token = Token{
+		Symbol:       s.eofSym,
+		StartByte:    pos.Bytes(),
+		EndByte:      end.Bytes(),
+		StartRow:     pos.Row(),
+		StartCol:     pos.Col(),
+		EndRow:       end.Row(),
+		EndCol:       end.Col(),
+		LookaheadEnd: out.LookaheadEnd,
+	}
+	return true
+}
+
+func (*utf8BoundaryEOFScanner) Close() {}
+
+func utf8BoundaryTables() *Tables {
+	// Grammar:
+	//   root -> word ext_eof
+	// Symbols: 0=end, 1=word, 2=ext_eof, 3=root.
+	actions := []ActionEntry{
+		{}, // 0
+		{Actions: []Action{{Type: ActionShift, State: 2}}},                  // 1: shift word -> 2
+		{Actions: []Action{{Type: ActionShift, State: 3}}},                  // 2: shift ext_eof -> 3
+		{Actions: []Action{{Type: ActionReduce, Symbol: 3, ChildCount: 2}}}, // 3: reduce root
+		{Actions: []Action{{Type: ActionAccept}}},                           // 4: accept
+		{Actions: []Action{{Type: ActionRecover}}},                          // 5: recover
+	}
+	dense := [][]uint16{
+		{5, 5, 5, 0}, // state 0 (error)
+		{0, 1, 0, 4}, // state 1 (start): word->shift 2, root->goto 4
+		{0, 0, 2, 0}, // state 2: ext_eof->shift 3
+		{3, 0, 0, 0}, // state 3: end->reduce root
+		{4, 0, 0, 0}, // state 4: end->accept
+	}
+	lexStates := []LexDFAState{
+		{
+			Default: -1, EOF: -1, AcceptEOF: true,
+			Trans: []LexTrans{
+				{Lo: ' ', Hi: ' ', Next: 0, Skip: true},
+				{Lo: 'a', Hi: 0x10FFFF, Next: 1},
+			},
+		},
+		{
+			Default: -1, EOF: -1, AcceptToken: 1,
+			Trans: []LexTrans{{Lo: 'a', Hi: 0x10FFFF, Next: 1}},
+		},
+	}
+	t := &Tables{
+		TokenCount:   3,
+		StateCount:   5,
+		InitialState: 1,
+		DenseLimit:   5,
+		Dense:        dense,
+		Actions:      actions,
+		LexModes: []LexMode{
+			{LexState: 0, ExternalLexState: 1, Index: 0},
+			{LexState: 0, ExternalLexState: 0, Index: 0},
+			{LexState: 0, ExternalLexState: 1, Index: 0},
+			{LexState: 0, ExternalLexState: 2, Index: 0},
+			{LexState: 0, ExternalLexState: 2, Index: 0},
+		},
+		Meta: []SymbolMeta{
+			{},
+			{Visible: true, Named: true},
+			{Visible: false, Named: true},
+			{Visible: true, Named: true},
+		},
+		Names:             []string{"end", "word", "ext_eof", "root"},
+		LexStates:         lexStates,
+		ExternalSymbols:   []Symbol{2},
+		ExternalLexStates: [][]bool{{false}, {true}, {false}},
+	}
+	t.Prepare()
+	return t
+}
+
+func TestIncludedRangeUTF8BoundaryLookaheadReset(t *testing.T) {
+	// C/lexer.c:424-428 ts_lexer_reset keeps current_position when the parser is
+	// already at position.bytes, including when a multi-byte UTF-8 rune crossed
+	// the end of the last included range.
+	runTestWithTimeout(t, 5*time.Second, func() {
+		tbl := utf8BoundaryTables()
+		p, err := NewParser(Config{Tables: tbl, Scanner: &utf8BoundaryEOFScanner{eofSym: 2}})
+		if err != nil {
+			t.Fatalf("NewParser: %v", err)
+		}
+
+		// Input without final newline: "a 🚀" where 🚀 is 4 bytes (2..6) and the
+		// included range [0, 3) splits 🚀 after its lead byte 0xf0.
+		src := []byte("a \xf0\x9f\x9a\x80")
+		ranges := []Range{{StartByte: 0, StartRow: 0, StartCol: 0, EndByte: 3, EndRow: 0, EndCol: 3}}
+		tree, stop := p.ParseIncluded(src, ranges)
+		if tree == nil || stop != "" {
+			t.Fatalf("ParseIncluded(split-utf8): tree=%v stop=%q", tree, stop)
+		}
+		var buf bytes.Buffer
+		p.Records(tree, &buf)
+		tree.Release()
+		dump := buf.String()
+		for _, line := range strings.Split(strings.TrimSuffix(dump, "\n"), "\n") {
+			if strings.Contains(line, "sym=2 ") || strings.Contains(line, "sym=0 ") {
+				if !strings.Contains(line, "la=1 ") {
+					t.Fatalf("expected la=1 on post-split-UTF8 EOF token, got:\n%s\nfull dump:\n%s", line, dump)
+				}
+			}
+		}
+
+		// Empty input must terminate cleanly.
+		tree, stop = p.ParseIncluded(nil, []Range{{StartByte: 0, EndByte: 0}})
+		if tree == nil || stop != "" {
+			t.Fatalf("ParseIncluded(empty): tree=%v stop=%q", tree, stop)
+		}
+		tree.Release()
+	})
+}
+
+func TestResetIncludedCursorBehavior(t *testing.T) {
+	// C/lexer.c:424-428: ts_lexer_reset is a no-op when position.bytes matches
+	// current_position.bytes, and repositions via ts_lexer_goto otherwise.
+	runTestWithTimeout(t, 5*time.Second, func() {
+		src := []byte("a \xf0\x9f\x9a\x80")
+		ranges := []Range{{StartByte: 0, StartRow: 0, StartCol: 0, EndByte: 3, EndRow: 0, EndCol: 3}}
+		p := &Parser{
+			src:            src,
+			includedRanges: ranges,
+		}
+		// Consume through the split 4-byte rune so cursor lands at byte 6 > EndByte 3.
+		c := p.resetIncludedCursor(Length{})
+		for !c.eof() {
+			c.advance(c.lookahead())
+		}
+		p.setIncludedCursor(c)
+		if c.pos.bytes != 6 || c.index != 1 {
+			t.Fatalf("after advancing split rune: pos=%d idx=%d, want pos=6 idx=1", c.pos.bytes, c.index)
+		}
+		// Reset to same byte offset keeps pos=6 (no-op per C/lexer.c:425).
+		same := p.resetIncludedCursor(Length{bytes: 6, col: 6})
+		if same.pos.bytes != 6 || same.index != 1 || !same.eof() {
+			t.Fatalf("same-byte reset moved cursor: pos=%d idx=%d eof=%v", same.pos.bytes, same.index, same.eof())
+		}
+		// Reset to a different byte offset (e.g. jump to EndByte=3) calls goto and clamps at EOF.
+		jumped := p.resetIncludedCursor(Length{bytes: 3, col: 3})
+		if jumped.pos.bytes != 3 || jumped.index != 1 || !jumped.eof() {
+			t.Fatalf("jump reset at EndByte: pos=%d idx=%d eof=%v, want pos=3 idx=1 eof=true", jumped.pos.bytes, jumped.index, jumped.eof())
+		}
+		// Subsequent reset back to 6 jumps from 3 != 6 and clamps at last.EndByte=3.
+		clamped := p.resetIncludedCursor(Length{bytes: 6, col: 6})
+		if clamped.pos.bytes != 3 || clamped.index != 1 || !clamped.eof() {
+			t.Fatalf("clamped jump reset: pos=%d idx=%d eof=%v, want pos=3 idx=1 eof=true", clamped.pos.bytes, clamped.index, clamped.eof())
+		}
+	})
+}
+
+// buildNestedErrorRepeatTree builds a repeat spine whose ancestor compresses
+// through a same-symbol repeatDepth==0 intermediate node (child 0 is non-repeat,
+// child 1 is an unbalanced 9-leaf ERROR_REPEAT chain), matching apex three_ranges.
+func buildNestedErrorRepeatTree(p *Parser) (root, inner Handle) {
+	leaf := func(sz uint32) Handle {
+		return p.newLeaf(1, Length{bytes: 1, col: 1}, Length{bytes: sz, col: sz}, 1, 0, false, false, false)
+	}
+	wrap := func(h Handle) Handle {
+		return p.newNode(symErrorRepeat, []Handle{h}, 0)
+	}
+	// Build a left-leaning 9-token ERROR_REPEAT chain (rd=8).
+	inner = wrap(leaf(2))
+	for i := 1; i < 9; i++ {
+		inner = p.newNode(symErrorRepeat, []Handle{inner, wrap(leaf(uint32(2 + i%3)))}, 0)
+	}
+	// Intermediate ERROR_REPEAT with child 0 != symErrorRepeat -> rd=0,
+	// while child 1 == inner has rd=8.
+	mid := p.newNode(symErrorRepeat, []Handle{leaf(3), inner}, 0)
+	if p.rec(mid).repeatDepth != 0 {
+		panic("expected intermediate ERROR_REPEAT to have repeatDepth==0")
+	}
+	// Outer ERROR_REPEAT spine: grand=[wrap, leaf] (rd=1), a2=[grand, mid, wrap]
+	// (rd=2), a3=[a2, wrap] (rd=3, delta=2, i=1). Compressing (a3, a2, grand)
+	// moves leaf into a2[0], dropping a2.repeatDepth to 0 while leaving mid
+	// (sym=ERROR_REPEAT) as a2[1], so compress sets zeroHasSymChild=true.
+	// The outer walk then descends a3 -> grand -> a2 -> mid -> inner (balancing
+	// inner once to rd=4); without the visited guard, repeats balances inner a
+	// second time (rd=4 -> rd=5).
+	grand := p.newNode(symErrorRepeat, []Handle{wrap(leaf(2)), leaf(2)}, 0)
+	a2 := p.newNode(symErrorRepeat, []Handle{grand, mid, wrap(leaf(2))}, 0)
+	a3 := p.newNode(symErrorRepeat, []Handle{a2, wrap(leaf(2))}, 0)
+	return p.newErrorNode([]Handle{a3}, true), inner
+}
+
+func TestBalanceDoesNotDoubleCompressNestedRepeatRoot(t *testing.T) {
+	runTestWithTimeout(t, 5*time.Second, func() {
+		for _, incremental := range []bool{false, true} {
+			name := "fresh"
+			if incremental {
+				name = "incremental"
+			}
+			t.Run(name, func(t *testing.T) {
+				makeParser := func() (*Parser, Handle) {
+					p := &Parser{t: &Tables{
+						TokenCount: 2,
+						Meta:       []SymbolMeta{{}, {Visible: true, Named: true}},
+						Names:      []string{"end", "tok"},
+					}}
+					p.Store = newStoreCore().view()
+					p.beginParse(!incremental)
+					root, inner := buildNestedErrorRepeatTree(p)
+					p.finished = root
+					return p, inner
+				}
+
+				// Fast path (p.progress == nil): collects repeats in findMulti.
+				fast, fastInner := makeParser()
+				if !fast.balance() {
+					t.Fatal("fast balance returned false")
+				}
+				// Reference full-tree DFS path (C/parser.c:1919-1974): forces the
+				// full stack walk by attaching a no-op progress callback.
+				ref, refInner := makeParser()
+				ref.progress = func(uint32, bool) bool { return true }
+				if !ref.balance() {
+					t.Fatal("reference balance returned false")
+				}
+
+				if got, want := fast.repeatDepth(fastInner), ref.repeatDepth(refInner); got != want || want != 4 {
+					t.Fatalf("inner ERROR_REPEAT repeatDepth = %d, want %d (ref=%d)", got, 4, want)
+				}
+				var fastBuf, refBuf bytes.Buffer
+				fh, fn := fast.records(fast.finished, &fastBuf)
+				rh, rn := ref.records(ref.finished, &refBuf)
+				if fh != rh || fn != rn {
+					t.Fatalf("fast balance records (%x/%d) != reference (%x/%d)\nFAST:\n%s\nREF:\n%s",
+						fh, fn, rh, rn, fastBuf.String(), refBuf.String())
+				}
+				// Verify no stale heapMark flags remain on new records.
+				if incremental {
+					var check func(Handle)
+					check = func(h Handle) {
+						if h == 0 || h&1 != 0 {
+							return
+						}
+						r := fast.rec(h)
+						if r.flags&heapMark != 0 {
+							t.Fatalf("stale heapMark left on handle %d", h)
+						}
+						for _, k := range fast.children(h) {
+							check(k)
+						}
+					}
+					check(fast.finished)
+				}
+			})
+		}
+	})
+}

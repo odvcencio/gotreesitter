@@ -124,7 +124,7 @@ func TestScanIncludedDFAAcceptEndMatchesScanDFA(t *testing.T) {
 			var incTok Token
 			var incFail [2]Length
 			cur := newIncludedCursor(tc.src, tc.ranges, tc.pos)
-			ok, atEnd := scanIncludedDFA(states, ascii, ascii16, cur, tc.state, &incTok, &incFail)
+			ok, atEnd := scanIncludedDFA(states, ascii, ascii16, &cur, tc.state, &incTok, &incFail)
 			if !ok || !atEnd || !incTok.BuiltinEnd || incTok.Symbol != 0 {
 				t.Fatalf("scanIncludedDFA = (ok=%t, atEnd=%t, tok=%+v), want ok=true atEnd=true BuiltinEnd=true Symbol=0", ok, atEnd, incTok)
 			}

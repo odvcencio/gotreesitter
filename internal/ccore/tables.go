@@ -121,6 +121,7 @@ type Tables struct {
 	kwLexStates        []lexState  `json:"-"`
 	kwLexTrans         []LexTrans  `json:"-"`
 	kwAsciiStartSimple bool        `json:"-"`
+	kwEndOnly          bool        `json:"-"`
 }
 
 // BuildAscii derives the compact ASCII fast-path tables and flattened lookup
@@ -148,6 +149,7 @@ func (t *Tables) Prepare() {
 	t.KeywordLexAscii16 = nil
 	t.KeywordLexAscii = nil
 	t.kwAsciiStartSimple = false
+	t.kwEndOnly = keywordAcceptsEndOnly(t.KeywordLexStates)
 	if len(t.KeywordLexStates) != 0 {
 		t.kwLexStates, t.kwLexTrans = flattenLexStates(t.KeywordLexStates)
 		t.KeywordLexAscii16 = BuildLexAscii16(t.KeywordLexStates)
