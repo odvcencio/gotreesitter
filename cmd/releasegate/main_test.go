@@ -493,6 +493,54 @@ func TestReleaseCandidateAndMajorVersionFacts(t *testing.T) {
 			t.Fatalf("unexpected evidence facts: %+v", ev)
 		}
 	})
+
+	t.Run("v1.0.0-rc.1 partial-publication recovery", func(t *testing.T) {
+		input := plannedInput(t, now)
+		input.Version = "v1.0.0-rc.1"
+		input.LatestTag = "v0.59.0"
+		input.LatestRCTag = ""
+		input.ReleaseKind = "release-candidate"
+		input.TagAbsent = false
+		input.TagMatchesCandidate = true
+		input.ReleaseAbsent = true
+		writeReleaseFilesWithReadme(t, input.RepositoryRoot, input.Version, localDate(t, now), "v0.59.0",
+			"### Highlights\n\n- First v1.0.0 release candidate.\n",
+			"# gotreesitter\n\nThe current release is **v0.59.0**. The current prerelease is **v1.0.0-rc.1**.\n")
+
+		result := collect(t, input)
+		rel := result.PolicyFacts.Release
+		ev := result.PolicyFacts.Evidence
+		if rel.VersionIncrement != "next-major-rc1" || !rel.Prerelease {
+			t.Fatalf("unexpected release facts: %+v", rel)
+		}
+		if ev.TagAbsent || !ev.TagMatchesCandidate || !ev.ReleaseAbsent || !ev.ReadmeMatches || !ev.VersionLinkMatches {
+			t.Fatalf("unexpected evidence facts: %+v", ev)
+		}
+	})
+
+	t.Run("v1.0.0-rc.2 partial-publication recovery", func(t *testing.T) {
+		input := plannedInput(t, now)
+		input.Version = "v1.0.0-rc.2"
+		input.LatestTag = "v0.59.0"
+		input.LatestRCTag = "v1.0.0-rc.1"
+		input.ReleaseKind = "release-candidate"
+		input.TagAbsent = false
+		input.TagMatchesCandidate = true
+		input.ReleaseAbsent = true
+		writeReleaseFilesWithReadme(t, input.RepositoryRoot, input.Version, localDate(t, now), "v1.0.0-rc.1",
+			"### Fixed\n\n- RC.2 fix.\n",
+			"# gotreesitter\n\nThe current release is **v0.59.0**. The current prerelease is **v1.0.0-rc.2**.\n")
+
+		result := collect(t, input)
+		rel := result.PolicyFacts.Release
+		ev := result.PolicyFacts.Evidence
+		if rel.VersionIncrement != "next-rc" || !rel.Prerelease {
+			t.Fatalf("unexpected release facts: %+v", rel)
+		}
+		if ev.TagAbsent || !ev.TagMatchesCandidate || !ev.ReleaseAbsent || !ev.ReadmeMatches || !ev.VersionLinkMatches {
+			t.Fatalf("unexpected evidence facts: %+v", ev)
+		}
+	})
 }
 
 func TestInvalidRCVersionsAndJumps(t *testing.T) {
@@ -537,6 +585,7 @@ func TestInvalidRCVersionsAndJumps(t *testing.T) {
 			{name: "non-zero minor on rc.1", version: "v1.1.0-rc.1", latestTag: "v0.59.0", latestRCTag: ""},
 			{name: "rc base mismatch", version: "v1.0.0-rc.2", latestTag: "v0.59.0", latestRCTag: "v2.0.0-rc.1"},
 			{name: "minor bump rc.1", version: "v0.60.0-rc.1", latestTag: "v0.59.0", latestRCTag: ""},
+			{name: "rc.2 after major already shipped", version: "v1.0.0-rc.2", latestTag: "v1.0.0", latestRCTag: "v1.0.0-rc.1"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				input := plannedInput(t, now)
@@ -593,6 +642,18 @@ func TestReadmeMatchesDistinguishesStableAndPrerelease(t *testing.T) {
 			version: "v1.0.0-rc.1",
 			readme:  "The current release is **v0.59.0**. The current prerelease is **v1.0.0-rc.1**.\n",
 			want:    true,
+		},
+		{
+			name:    "prerelease rejects missing stable line",
+			version: "v1.0.0-rc.1",
+			readme:  "The current prerelease is **v1.0.0-rc.1**.\n",
+			want:    false,
+		},
+		{
+			name:    "prerelease rejects wrong stable version",
+			version: "v1.0.0-rc.1",
+			readme:  "The current release is **v0.58.0**. The current prerelease is **v1.0.0-rc.1**.\n",
+			want:    false,
 		},
 		{
 			name:    "prerelease rejects stable release line",

@@ -60,6 +60,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          [[ "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]
           [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$GITHUB_REF" = "refs/heads/main"
           test "$GITHUB_SHA" = "$CANDIDATE_SHA"
@@ -95,9 +96,61 @@ jobs:
           arbiter fmt --check .github/policy/release.arb .github/policy/release.test.arb
           arbiter test .github/policy/release.test.arb
 
+      - id: presence
+        name: Collect tag and release facts
+        shell: bash
+        run: |
+          set -euo pipefail
+          query_absence() {
+            local label="$1"
+            local url="$2"
+            local body="$RUNNER_TEMP/${label}.json"
+            local status
+            if ! status="$(curl --silent --show-error --location \
+              --output "$body" --write-out '%{http_code}' \
+              --header "Authorization: Bearer $GH_TOKEN" \
+              --header "Accept: application/vnd.github+json" \
+              --header "X-GitHub-Api-Version: 2022-11-28" \
+              "$url")"; then
+              echo "The $label query failed." >&2
+              exit 1
+            fi
+            if test "$status" = "404"; then
+              echo "true"
+              return
+            fi
+            if test "$status" = "200"; then
+              echo "false"
+              return
+            fi
+            jq -r '.message // "The GitHub query returned an error."' "$body" >&2
+            exit 1
+          }
+
+          api="https://api.github.com/repos/$GITHUB_REPOSITORY"
+          tag_absent="$(query_absence "tag" "$api/git/ref/tags/$VERSION")"
+          release_absent="$(query_absence "release" "$api/releases/tags/$VERSION")"
+          tag_matches_candidate=false
+          if test "$tag_absent" = "false"; then
+            peeled_lines="$(git ls-remote --tags origin "refs/tags/${VERSION}^{}" |
+              awk -v want="refs/tags/${VERSION}^{}" '$2 == want { print $1 }')"
+            peeled_count="$(printf '%s\n' "$peeled_lines" | sed '/^$/d' | wc -l)"
+            if test "$peeled_count" -eq 1 && test "$peeled_lines" = "$CANDIDATE_SHA"; then
+              tag_matches_candidate=true
+            fi
+          fi
+          {
+            echo "tag_absent=$tag_absent"
+            echo "tag_matches_candidate=$tag_matches_candidate"
+            echo "release_absent=$release_absent"
+          } >> "$GITHUB_OUTPUT"
+
       - id: facts
         name: Collect main and hosted check facts
         shell: bash
+        env:
+          TAG_ABSENT: ${{ steps.presence.outputs.tag_absent }}
+          TAG_MATCHES_CANDIDATE: ${{ steps.presence.outputs.tag_matches_candidate }}
         run: |
           set -euo pipefail
           git fetch --force --tags origin refs/heads/main:refs/remotes/origin/main
@@ -107,18 +160,27 @@ jobs:
             main_exact_candidate=true
           fi
 
+          exclude_tag=""
+          if test "$TAG_ABSENT" = "false" && test "$TAG_MATCHES_CANDIDATE" = "true"; then
+            exclude_tag="$VERSION"
+          fi
+
           latest_tag="$(git tag --list --sort=-version:refname |
-            awk '$0 ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ && first == "" { first=$0 } END { print first }')"
+            awk -v exclude="$exclude_tag" '
+              $0 != exclude && $0 ~ /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/ && first == "" { first = $0 }
+              END { print first }')"
           test -n "$latest_tag"
 
           base="${VERSION%%-rc.*}"
           latest_rc_tag="$(git tag --list "${base}-rc.*" |
-            awk -v prefix="${base}-rc." '
-              index($0, prefix) == 1 {
+            awk -v prefix="${base}-rc." -v exclude="$exclude_tag" '
+              $0 != exclude && index($0, prefix) == 1 {
                 suffix = substr($0, length(prefix) + 1)
                 if (suffix ~ /^[1-9][0-9]*$/) {
-                  n = suffix + 0
-                  if (n > best_n) { best_n = n; best = $0 }
+                  if (best == "" || length(suffix) > length(best_suffix) || (length(suffix) == length(best_suffix) && suffix > best_suffix)) {
+                    best_suffix = suffix
+                    best = $0
+                  }
                 }
               }
               END { print best }')"
@@ -182,60 +244,15 @@ jobs:
             echo "ci_completed_at=$ci_completed_at"
           } >> "$GITHUB_OUTPUT"
 
-      - id: presence
-        name: Collect tag and release facts
-        shell: bash
-        run: |
-          set -euo pipefail
-          query_absence() {
-            local label="$1"
-            local url="$2"
-            local body="$RUNNER_TEMP/${label}.json"
-            local status
-            if ! status="$(curl --silent --show-error --location \
-              --output "$body" --write-out '%{http_code}' \
-              --header "Authorization: Bearer $GH_TOKEN" \
-              --header "Accept: application/vnd.github+json" \
-              --header "X-GitHub-Api-Version: 2022-11-28" \
-              "$url")"; then
-              echo "The $label query failed." >&2
-              exit 1
-            fi
-            if test "$status" = "404"; then
-              echo "true"
-              return
-            fi
-            if test "$status" = "200"; then
-              echo "false"
-              return
-            fi
-            jq -r '.message // "The GitHub query returned an error."' "$body" >&2
-            exit 1
-          }
-
-          api="https://api.github.com/repos/$GITHUB_REPOSITORY"
-          tag_absent="$(query_absence "tag" "$api/git/ref/tags/$VERSION")"
-          release_absent="$(query_absence "release" "$api/releases/tags/$VERSION")"
-          tag_matches_candidate=false
-          if test "$tag_absent" = "false"; then
-            peeled_sha="$(git ls-remote --tags origin "refs/tags/${VERSION}^{}" | awk '{print $1}')"
-            if test -n "$peeled_sha" && test "$peeled_sha" = "$CANDIDATE_SHA"; then
-              tag_matches_candidate=true
-            fi
-          fi
-          {
-            echo "tag_absent=$tag_absent"
-            echo "tag_matches_candidate=$tag_matches_candidate"
-            echo "release_absent=$release_absent"
-          } >> "$GITHUB_OUTPUT"
-
       - name: Test the release validator
         run: go test ./cmd/releasegate -count=1
 
       - name: Validate release evidence
         shell: bash
         env:
-          # The run name holds a branch name: pass it as data, not as script text.
+          # Pass dynamic git/workflow outputs as data, not as script text.
+          LATEST_TAG: ${{ steps.facts.outputs.latest_tag }}
+          LATEST_RC_TAG: ${{ steps.facts.outputs.latest_rc_tag }}
           CI_RUN_NAME: ${{ steps.facts.outputs.ci_run_name }}
         run: |
           set -euo pipefail
@@ -247,8 +264,8 @@ jobs:
             -receipt-uri "$RECEIPT_URI" \
             -incident "$INCIDENT" \
             -why-waiting-is-worse "$WHY_WAITING_IS_WORSE" \
-            -latest-tag "${{ steps.facts.outputs.latest_tag }}" \
-            -latest-rc-tag "${{ steps.facts.outputs.latest_rc_tag }}" \
+            -latest-tag "$LATEST_TAG" \
+            -latest-rc-tag "$LATEST_RC_TAG" \
             -ci-run-id "${{ steps.facts.outputs.ci_run_id }}" \
             -ci-run-url "${{ steps.facts.outputs.ci_run_url }}" \
             -ci-run-name "$CI_RUN_NAME" \
@@ -304,6 +321,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          [[ "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]
           [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$GITHUB_REF" = "refs/heads/main"
           test "$GITHUB_SHA" = "$CANDIDATE_SHA"
@@ -331,9 +349,61 @@ jobs:
           chmod 0755 "$bin_dir/arbiter"
           echo "$bin_dir" >> "$GITHUB_PATH"
 
+      - id: presence
+        name: Recollect tag and release facts
+        shell: bash
+        run: |
+          set -euo pipefail
+          query_absence() {
+            local label="$1"
+            local url="$2"
+            local body="$RUNNER_TEMP/${label}.json"
+            local status
+            if ! status="$(curl --silent --show-error --location \
+              --output "$body" --write-out '%{http_code}' \
+              --header "Authorization: Bearer $GH_TOKEN" \
+              --header "Accept: application/vnd.github+json" \
+              --header "X-GitHub-Api-Version: 2022-11-28" \
+              "$url")"; then
+              echo "The $label query failed." >&2
+              exit 1
+            fi
+            if test "$status" = "404"; then
+              echo "true"
+              return
+            fi
+            if test "$status" = "200"; then
+              echo "false"
+              return
+            fi
+            jq -r '.message // "The GitHub query returned an error."' "$body" >&2
+            exit 1
+          }
+
+          api="https://api.github.com/repos/$GITHUB_REPOSITORY"
+          tag_absent="$(query_absence "tag" "$api/git/ref/tags/$VERSION")"
+          release_absent="$(query_absence "release" "$api/releases/tags/$VERSION")"
+          tag_matches_candidate=false
+          if test "$tag_absent" = "false"; then
+            peeled_lines="$(git ls-remote --tags origin "refs/tags/${VERSION}^{}" |
+              awk -v want="refs/tags/${VERSION}^{}" '$2 == want { print $1 }')"
+            peeled_count="$(printf '%s\n' "$peeled_lines" | sed '/^$/d' | wc -l)"
+            if test "$peeled_count" -eq 1 && test "$peeled_lines" = "$CANDIDATE_SHA"; then
+              tag_matches_candidate=true
+            fi
+          fi
+          {
+            echo "tag_absent=$tag_absent"
+            echo "tag_matches_candidate=$tag_matches_candidate"
+            echo "release_absent=$release_absent"
+          } >> "$GITHUB_OUTPUT"
+
       - id: facts
         name: Recollect main and hosted check facts
         shell: bash
+        env:
+          TAG_ABSENT: ${{ steps.presence.outputs.tag_absent }}
+          TAG_MATCHES_CANDIDATE: ${{ steps.presence.outputs.tag_matches_candidate }}
         run: |
           set -euo pipefail
           git fetch --force --tags origin refs/heads/main:refs/remotes/origin/main
@@ -343,18 +413,27 @@ jobs:
             main_exact_candidate=true
           fi
 
+          exclude_tag=""
+          if test "$TAG_ABSENT" = "false" && test "$TAG_MATCHES_CANDIDATE" = "true"; then
+            exclude_tag="$VERSION"
+          fi
+
           latest_tag="$(git tag --list --sort=-version:refname |
-            awk '$0 ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ && first == "" { first=$0 } END { print first }')"
+            awk -v exclude="$exclude_tag" '
+              $0 != exclude && $0 ~ /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/ && first == "" { first = $0 }
+              END { print first }')"
           test -n "$latest_tag"
 
           base="${VERSION%%-rc.*}"
           latest_rc_tag="$(git tag --list "${base}-rc.*" |
-            awk -v prefix="${base}-rc." '
-              index($0, prefix) == 1 {
+            awk -v prefix="${base}-rc." -v exclude="$exclude_tag" '
+              $0 != exclude && index($0, prefix) == 1 {
                 suffix = substr($0, length(prefix) + 1)
                 if (suffix ~ /^[1-9][0-9]*$/) {
-                  n = suffix + 0
-                  if (n > best_n) { best_n = n; best = $0 }
+                  if (best == "" || length(suffix) > length(best_suffix) || (length(suffix) == length(best_suffix) && suffix > best_suffix)) {
+                    best_suffix = suffix
+                    best = $0
+                  }
                 }
               }
               END { print best }')"
@@ -418,57 +497,12 @@ jobs:
             echo "ci_completed_at=$ci_completed_at"
           } >> "$GITHUB_OUTPUT"
 
-      - id: presence
-        name: Recollect tag and release facts
-        shell: bash
-        run: |
-          set -euo pipefail
-          query_absence() {
-            local label="$1"
-            local url="$2"
-            local body="$RUNNER_TEMP/${label}.json"
-            local status
-            if ! status="$(curl --silent --show-error --location \
-              --output "$body" --write-out '%{http_code}' \
-              --header "Authorization: Bearer $GH_TOKEN" \
-              --header "Accept: application/vnd.github+json" \
-              --header "X-GitHub-Api-Version: 2022-11-28" \
-              "$url")"; then
-              echo "The $label query failed." >&2
-              exit 1
-            fi
-            if test "$status" = "404"; then
-              echo "true"
-              return
-            fi
-            if test "$status" = "200"; then
-              echo "false"
-              return
-            fi
-            jq -r '.message // "The GitHub query returned an error."' "$body" >&2
-            exit 1
-          }
-
-          api="https://api.github.com/repos/$GITHUB_REPOSITORY"
-          tag_absent="$(query_absence "tag" "$api/git/ref/tags/$VERSION")"
-          release_absent="$(query_absence "release" "$api/releases/tags/$VERSION")"
-          tag_matches_candidate=false
-          if test "$tag_absent" = "false"; then
-            peeled_sha="$(git ls-remote --tags origin "refs/tags/${VERSION}^{}" | awk '{print $1}')"
-            if test -n "$peeled_sha" && test "$peeled_sha" = "$CANDIDATE_SHA"; then
-              tag_matches_candidate=true
-            fi
-          fi
-          {
-            echo "tag_absent=$tag_absent"
-            echo "tag_matches_candidate=$tag_matches_candidate"
-            echo "release_absent=$release_absent"
-          } >> "$GITHUB_OUTPUT"
-
       - name: Revalidate release evidence
         shell: bash
         env:
-          # The run name holds a branch name: pass it as data, not as script text.
+          # Pass dynamic git/workflow outputs as data, not as script text.
+          LATEST_TAG: ${{ steps.facts.outputs.latest_tag }}
+          LATEST_RC_TAG: ${{ steps.facts.outputs.latest_rc_tag }}
           CI_RUN_NAME: ${{ steps.facts.outputs.ci_run_name }}
         run: |
           set -euo pipefail
@@ -480,8 +514,8 @@ jobs:
             -receipt-uri "$RECEIPT_URI" \
             -incident "$INCIDENT" \
             -why-waiting-is-worse "$WHY_WAITING_IS_WORSE" \
-            -latest-tag "${{ steps.facts.outputs.latest_tag }}" \
-            -latest-rc-tag "${{ steps.facts.outputs.latest_rc_tag }}" \
+            -latest-tag "$LATEST_TAG" \
+            -latest-rc-tag "$LATEST_RC_TAG" \
             -ci-run-id "${{ steps.facts.outputs.ci_run_id }}" \
             -ci-run-url "${{ steps.facts.outputs.ci_run_url }}" \
             -ci-run-name "$CI_RUN_NAME" \
@@ -511,6 +545,8 @@ jobs:
 
       - name: Publish the immutable tag and release
         shell: bash
+        env:
+          TAG_ABSENT: ${{ steps.presence.outputs.tag_absent }}
         run: |
           set -euo pipefail
           output="$RUNNER_TEMP/releasegate-publish"
@@ -518,13 +554,15 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git fetch --force origin refs/heads/main:refs/remotes/origin/main
           test "$(git rev-parse refs/remotes/origin/main)" = "$CANDIDATE_SHA"
-          if test "${{ steps.presence.outputs.tag_absent }}" = "true"; then
+          if test "$TAG_ABSENT" = "true"; then
             git tag --annotate "$VERSION" "$CANDIDATE_SHA" --message "gotreesitter $VERSION"
             git push origin "refs/tags/$VERSION:refs/tags/$VERSION"
           else
-            peeled_sha="$(git ls-remote --tags origin "refs/tags/${VERSION}^{}" | awk '{print $1}')"
-            test -n "$peeled_sha"
-            test "$peeled_sha" = "$CANDIDATE_SHA"
+            peeled_lines="$(git ls-remote --tags origin "refs/tags/${VERSION}^{}" |
+              awk -v want="refs/tags/${VERSION}^{}" '$2 == want { print $1 }')"
+            peeled_count="$(printf '%s\n' "$peeled_lines" | sed '/^$/d' | wc -l)"
+            test "$peeled_count" -eq 1
+            test "$peeled_lines" = "$CANDIDATE_SHA"
           fi
           is_prerelease="$(jq -r '.release.prerelease' "$output/policy-facts.json")"
           release_args=(
@@ -543,7 +581,11 @@ jobs:
         run: |
           set -euo pipefail
           output="$RUNNER_TEMP/releasegate-publish"
-          peeled_sha="$(git ls-remote --tags origin "refs/tags/$VERSION^{}" | awk '{print $1}')"
+          peeled_lines="$(git ls-remote --tags origin "refs/tags/${VERSION}^{}" |
+            awk -v want="refs/tags/${VERSION}^{}" '$2 == want { print $1 }')"
+          peeled_count="$(printf '%s\n' "$peeled_lines" | sed '/^$/d' | wc -l)"
+          test "$peeled_count" -eq 1
+          peeled_sha="$peeled_lines"
           test "$peeled_sha" = "$CANDIDATE_SHA"
 
           is_prerelease="$(jq -r '.release.prerelease' "$output/policy-facts.json")"

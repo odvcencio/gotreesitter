@@ -215,9 +215,11 @@ func collectReleaseEvidence(input validationInput) (validationResult, error) {
 	unreleasedLink := "[Unreleased]: https://github.com/odvcencio/gotreesitter/compare/" + input.Version + "...HEAD"
 	versionLink := "[" + strings.TrimPrefix(input.Version, "v") + "]: https://github.com/odvcencio/gotreesitter/compare/" +
 		compareBase + "..." + input.Version
-	expectedReadmeLine := "The current release is **" + input.Version + "**."
+	readmeText := string(readme)
+	readmeMatches := strings.Contains(readmeText, "The current release is **"+input.Version+"**.")
 	if isPrerelease {
-		expectedReadmeLine = "The current prerelease is **" + input.Version + "**."
+		readmeMatches = strings.Contains(readmeText, "The current prerelease is **"+input.Version+"**.") &&
+			strings.Contains(readmeText, "The current release is **"+input.LatestTag+"**.")
 	}
 	receiptID := strings.TrimSpace(input.ReceiptURI)
 
@@ -245,7 +247,7 @@ func collectReleaseEvidence(input validationInput) (validationResult, error) {
 			ChangelogSectionPresent: sectionPresent,
 			ChangelogNotesPresent:   notesPresent,
 			ChangelogDateMatches:    sectionPresent && date == localNow.Format("2006-01-02"),
-			ReadmeMatches:           strings.Contains(string(readme), expectedReadmeLine),
+			ReadmeMatches:           readmeMatches,
 			UnreleasedLinkMatches:   containsLine(string(changelog), unreleasedLink),
 			VersionLinkMatches:      containsLine(string(changelog), versionLink),
 		},
@@ -296,6 +298,9 @@ func classifyVersionIncrement(version, latestStable, latestRC releaseVersion, ha
 		return "next-major-rc1"
 	}
 	if version.rc >= 2 && hasLatestRC &&
+		version.major == latestStable.major+1 &&
+		version.minor == 0 &&
+		version.patch == 0 &&
 		version.major == latestRC.major &&
 		version.minor == latestRC.minor &&
 		version.patch == latestRC.patch &&
