@@ -1,4 +1,4 @@
-package gotreesitter_test
+package query_test
 
 // Tests for the opt-in impossible-pattern structural validator
 // (query_impossible_pattern.go / query_impossible_pattern_analysis.go):

@@ -1,8 +1,7 @@
-package gotreesitter_test
+package bench_test
 
 import (
 	"crypto/sha256"
-	_ "embed"
 	"fmt"
 	"os"
 	"sort"
@@ -13,9 +12,6 @@ import (
 	"github.com/odvcencio/gotreesitter/grammars"
 	"github.com/odvcencio/gotreesitter/internal/benchfixtures"
 )
-
-//go:embed grammars/languages.lock
-var benchmarkLanguagesLock string
 
 // BenchmarkGoParseWarmRealDFA measures warm full-parse lifecycle cost on
 // authenticated snapshots of human-authored Go source. Fixture decompression,
@@ -127,7 +123,11 @@ func benchmarkWarmRealGoDFA(b *testing.B, fixture benchfixtures.LoadedFixture, l
 }
 
 func verifyRealGoBenchmarkGrammarIdentity() error {
-	commit, err := lockedGrammarCommit(benchmarkLanguagesLock, "go")
+	rawLock, err := os.ReadFile(repoRootPath("grammars", "languages.lock"))
+	if err != nil {
+		return err
+	}
+	commit, err := lockedGrammarCommit(string(rawLock), "go")
 	if err != nil {
 		return err
 	}

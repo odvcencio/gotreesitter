@@ -348,7 +348,7 @@ func main() {
 			Name:    "perf-bench-trio",
 			Dir:     ".",
 			Env:     env,
-			Command: []string{"go", "test", ".", "-run", "^$", "-bench", benchRegex, "-benchmem", "-count", fmt.Sprintf("%d", benchCount), "-benchtime", benchBenchtime},
+			Command: []string{"go", "test", "./roottest/bench", "-run", "^$", "-bench", benchRegex, "-benchmem", "-count", fmt.Sprintf("%d", benchCount), "-benchtime", benchBenchtime},
 			LogPath: benchHeadPath,
 		}))
 		if strings.TrimSpace(benchBase) != "" {

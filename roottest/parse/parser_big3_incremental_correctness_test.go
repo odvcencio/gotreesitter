@@ -1,4 +1,4 @@
-package gotreesitter_test
+package parse_test
 
 import (
 	"bytes"
@@ -113,7 +113,7 @@ func TestPythonIncrementalSingleByteDeleteSweepMatchesFresh(t *testing.T) {
 }
 
 func TestPythonLengthChangingEditUsesDedentCheckpoints(t *testing.T) {
-	source, err := os.ReadFile("cgo_harness/corpus_structural/python_sample.py")
+	source, err := os.ReadFile(repoRootPath("cgo_harness", "corpus_structural", "python_sample.py"))
 	if err != nil {
 		t.Fatal(err)
 	}

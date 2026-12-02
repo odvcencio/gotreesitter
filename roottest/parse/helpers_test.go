@@ -284,26 +284,6 @@ func requireIncrementalDeepTreeMatchesFresh(t *testing.T, incremental, fresh *go
 	}
 }
 
-// from parser_go_test.go
-// findNamedChild does a depth-first search of the subtree rooted at node,
-// returning the first named descendant with the given type. It searches
-// through both named and unnamed children recursively.
-func findNamedChild(lang *gotreesitter.Language, node *gotreesitter.Node, typeName string) *gotreesitter.Node {
-	if node == nil {
-		return nil
-	}
-	for i := 0; i < node.ChildCount(); i++ {
-		child := node.Child(i)
-		if child.IsNamed() && child.Type(lang) == typeName {
-			return child
-		}
-		if found := findNamedChild(lang, child, typeName); found != nil {
-			return found
-		}
-	}
-	return nil
-}
-
 // from parser_sql_incremental_certification_test.go
 func requireSQLAcceptedEOF(t *testing.T, tree *gts.Tree, source []byte, phase string) {
 	t.Helper()

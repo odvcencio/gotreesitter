@@ -1,4 +1,4 @@
-package gotreesitter_test
+package parse_test
 
 import (
 	"encoding/json"
@@ -27,7 +27,7 @@ type invariantLedger struct {
 
 func readInvariantLedger(t *testing.T) invariantLedger {
 	t.Helper()
-	data, err := os.ReadFile("testdata/incremental_invariant_ledger.json")
+	data, err := os.ReadFile(repoRootPath("testdata", "incremental_invariant_ledger.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

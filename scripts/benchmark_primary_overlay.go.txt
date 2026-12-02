@@ -43,8 +43,12 @@ func prepare() error {
 		if err != nil {
 			return err
 		}
-		target := filepath.Join(root, "benchmark_test.go")
+		target := filepath.Join(root, "roottest", "bench", "benchmark_test.go")
 		info, err := os.Lstat(target)
+		if os.IsNotExist(err) {
+			target = filepath.Join(root, "benchmark_test.go")
+			info, err = os.Lstat(target)
+		}
 		if err != nil {
 			return err
 		}
@@ -105,7 +109,7 @@ func appendSuite(original, source []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if originalFile.Name.Name != suiteFile.Name.Name {
+	if originalFile.Name.Name != suiteFile.Name.Name && originalFile.Name.Name != "bench_test" {
 		return nil, fmt.Errorf("primary suite package %s differs from %s", suiteFile.Name.Name, originalFile.Name.Name)
 	}
 	var suite *ast.FuncDecl

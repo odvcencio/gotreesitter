@@ -8,7 +8,7 @@ Use the [root file-name prefix tables](#root-file-name-prefixes) to find current
 
 ## Root file limits
 
-`cmd/v1layout` fails when the root holds more than `rootBudget` Go files (449 now, lowered from 621 after [#1858](https://github.com/odvcencio/gotreesitter/pull/1858) retired the compact scheduler).
+`cmd/v1layout` fails when the root holds more than `rootBudget` Go files (116 now, lowered from 134 after moving the remaining black-box tests and benchmarks into `roottest/`).
 A PR that completes one of these moves (or, for 500, makes the first such move) must lower `rootBudget` to the matching limit or below:
 
 | Root `.go` files at most | Applies after |
@@ -168,7 +168,7 @@ fresh-tree verification.
 
 | Prefix | Owns |
 | --- | --- |
-| `benchmark*` | In-package benchmarks (see [benchmarks.md](benchmarks.md) for the canonical results) |
+| `benchmark*` | Black-box benchmarks now live in `roottest/bench` (see [benchmarks.md](benchmarks.md) for the canonical results); `utf16_benchmark_test.go` stays in root to benchmark unexported UTF-16 helpers |
 | `fuzz_*` | Fuzz targets (`go test -fuzz`). The parser and scanner-grammar fuzz targets are in `roottest/parse`. `fuzz_admission_route_equality_test.go` and its seeds are in `roottest/admission` |
 | `race_*` | Race-lane build-tag stubs |
 | `perf_*` | Perf-counter and perf-metrics instrumentation |

@@ -1,8 +1,7 @@
-package gotreesitter_test
+package bench_test
 
 import (
 	"fmt"
-	"os"
 	"runtime"
 	"strings"
 	"sync"
@@ -10,31 +9,45 @@ import (
 
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/odvcencio/gotreesitter/internal/benchfixtures"
 	"github.com/odvcencio/gotreesitter/internal/diag"
 )
+
+func loadWarmReuseGoSources(tb testing.TB) ([][]byte, int) {
+	tb.Helper()
+	fixtures, err := benchfixtures.LoadGoFullParseFixtures()
+	if err != nil {
+		tb.Fatalf("load Go fixtures: %v", err)
+	}
+	srcs := make([][]byte, len(fixtures))
+	var totalBytes int
+	for i, fixture := range fixtures {
+		srcs[i] = fixture.Source
+		totalBytes += len(fixture.Source)
+	}
+	return srcs, totalBytes
+}
+
+func loadLargestWarmReuseGoSource(tb testing.TB) []byte {
+	tb.Helper()
+	srcs, _ := loadWarmReuseGoSources(tb)
+	var largest []byte
+	for _, src := range srcs {
+		if len(src) > len(largest) {
+			largest = src
+		}
+	}
+	if len(largest) == 0 {
+		tb.Fatal("no Go benchmark fixtures loaded")
+	}
+	return largest
+}
 
 // Warm-parse benchmark: reuse one Parser to parse many files. This mirrors
 // the indexer workload (a code indexer, an IDE). If the arena pool works correctly,
 // the per-parse allocation should drop sharply after the first parse.
 func BenchmarkSelfParseWarmReuse(b *testing.B) {
-	files := []string{
-		"parser.go",
-		"parser_reduce.go",
-		"parser_test.go",
-		"query_test.go",
-		"parser_result_csharp_query.go",
-		"parser_result_scala_template.go",
-	}
-	srcs := make([][]byte, len(files))
-	var totalBytes int
-	for i, n := range files {
-		data, err := os.ReadFile(n)
-		if err != nil {
-			b.Fatalf("read %s: %v", n, err)
-		}
-		srcs[i] = data
-		totalBytes += len(data)
-	}
+	srcs, totalBytes := loadWarmReuseGoSources(b)
 
 	b.Run("cold_fresh_parser_each_time", func(b *testing.B) {
 		b.ReportAllocs()
@@ -123,10 +136,7 @@ func TestArenaGCRetentionAfterRelease(t *testing.T) {
 	// Those blobs do not belong to this arena test. Purge the cache before the
 	// baseline so the limit measures this parse lifecycle.
 	grammars.PurgeEmbeddedLanguageCache()
-	src, err := os.ReadFile("parser_test.go")
-	if err != nil {
-		t.Fatalf("read parser_test.go: %v", err)
-	}
+	src := loadLargestWarmReuseGoSource(t)
 	runtime.GC()
 	runtime.GC()
 	var baseline runtime.MemStats
@@ -301,10 +311,7 @@ func TestGSSNodeHashPooledFallbackRealPHPTransientErrorChain(t *testing.T) {
 // mirrors a typical code-indexing workload where many files are parsed in parallel.
 // The heap_MB metric after the benchmark reflects warm arena retention per worker.
 func BenchmarkParserPoolConcurrentRSS(b *testing.B) {
-	src, err := os.ReadFile("parser_test.go")
-	if err != nil {
-		b.Fatalf("read parser_test.go: %v", err)
-	}
+	src := loadLargestWarmReuseGoSource(b)
 
 	pool := gotreesitter.NewParserPool(grammars.GoLanguage())
 

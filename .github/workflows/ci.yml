@@ -200,7 +200,7 @@ jobs:
         # are in scope, so the gate covers both production and test code. ./grammars/, ./cmd/... and
         # the roottest packages that received root test files are clean
         # under the same checks and stay in the gate.
-        run: staticcheck -checks 'SA4000,SA4003,SA5011,SA4006,SA4009,SA1019' . ./internal/... ./grammargen/ ./grammars/ ./cmd/... ./roottest/admission ./roottest/bench ./roottest/parse
+        run: staticcheck -checks 'SA4000,SA4003,SA5011,SA4006,SA4009,SA1019' . ./internal/... ./grammargen/ ./grammars/ ./cmd/... ./roottest/admission ./roottest/bench ./roottest/parse ./roottest/query
 
       - name: Test Compile
         if: matrix.part == 'testcompile'
@@ -217,7 +217,7 @@ jobs:
       - name: Incremental invariant sessions and no-edit allocation gate
         if: matrix.part == 'guards'
         run: |
-          GOWORK=off go test . \
+          GOWORK=off go test ./roottest/parse \
             -run '^(TestIssue454ReconstructedSessionMatrix|TestIncrementalInvariantProbeLedger|TestIncrementalNoEditAllocations)$' \
             -count=1 -timeout=10m -v
 
@@ -2595,7 +2595,7 @@ jobs:
               --output "${head_output}"
               --lock-path "/tmp/gotreesitter-ci-bench-${UID}.lock"
               --runs 20 --seed-start 1 --benchtime 750ms
-              --primary-go-suite --package . --tags ''
+              --primary-go-suite --package ./roottest/bench --tags ''
               --require-benchmarks "${BENCH_REQUIRED}"
             )
             if [ -n "${BENCH_NODE_SCALE}" ]; then
@@ -2625,8 +2625,16 @@ jobs:
 
           BASE_RSS_BIN="${OUT_DIR}/base_rss.test"
           HEAD_RSS_BIN="${OUT_DIR}/head_rss.test"
-          (cd "${BASE_TREE}" && go test -c -o "${BASE_RSS_BIN}" .)
-          go test -c -o "${HEAD_RSS_BIN}" .
+          BASE_BENCH_PKG=.
+          if [ -f "${BASE_TREE}/roottest/bench/benchmark_test.go" ]; then
+            BASE_BENCH_PKG=./roottest/bench
+          fi
+          HEAD_BENCH_PKG=.
+          if [ -f "roottest/bench/benchmark_test.go" ]; then
+            HEAD_BENCH_PKG=./roottest/bench
+          fi
+          (cd "${BASE_TREE}" && go test -c -o "${BASE_RSS_BIN}" "${BASE_BENCH_PKG}")
+          go test -c -o "${HEAD_RSS_BIN}" "${HEAD_BENCH_PKG}"
 
           if [ -n "${BENCH_NODE_SCALE}" ]; then
             (
