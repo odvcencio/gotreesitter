@@ -463,8 +463,12 @@ specification and [versioning.md](versioning.md) for `v1.x` compatibility rules.
   raw bytes passed to `LoadLanguage`). `Language.CompatibleWithRuntime()` checks
   only the grammar ABI version (`LanguageVersion`, 13–15, where 0 is treated as
   compatible), and `Language.BlobInfo()` reports header metadata.
-- Decode paths differ slightly: `gotreesitter.LoadLanguage` decodes and
-  validates the blob standalone (running `InferGeneratedRepeatAuxMetadata`),
-  while `grammars.LoadLanguage` additionally attaches registered external
-  scanners, external lex states, and sidecar ABI 15 reserved-word tables for
-  built-in grammars. Load through one door consistently.
+- Decode paths differ: `gotreesitter.LoadLanguage` decodes and validates the
+  blob standalone (running `InferGeneratedRepeatAuxMetadata`);
+  `grammars.LoadLanguage(name, data)` calls `gotreesitter.LoadLanguage` and then
+  `AttachLanguageSupport` to adapt and attach the registered external scanner
+  (and external lex states); and built-in embedded loaders
+  (`grammars.<Lang>Language()`, `grammars/<name>.Language()`) decode through
+  `decodeLanguageBlobData`, which additionally runs table compaction,
+  `repairNoLookaheadLexModes`, sidecar ABI 15 reserved-word attachment, and
+  built-in decode repairs. Load through one door consistently.

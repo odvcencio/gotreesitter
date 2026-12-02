@@ -42,11 +42,8 @@ pool := gotreesitter.NewParserPool(lang,
     gotreesitter.WithParserPoolParseWorkLimits(limits))
 ```
 
-Positive fields replace the corresponding source-derived threshold. Zero or negative fields keep the default.
-The thresholds apply to each production parser loop, including recovery parses. They do not count total operation work or allocated bytes.
+Positive fields set deterministic operation (`IterationLimit`) and record-allocation (`NodeLimit`) caps directly on `internal/ccore`, returning an empty stopped `ERROR` tree with the stop reason when a limit fires. Zero or negative fields disable their respective work-limit cap (clear all fields to disable work limits; timeouts, cancellation, and memory budgets still bound the parse).
 The parser checks iteration and node thresholds between steps. A step can exceed either threshold before the next check.
-`IterationLimit` and `NodeLimit` run directly on `internal/ccore`, returning an empty stopped `ERROR` tree with the stop reason when a limit fires. Clear all fields to restore the default source-derived thresholds.
-Timeouts, cancellation, and memory budgets can still stop a parse first.
 
 The per-parse memory budget grows with the input. It is the larger of 512 MiB
 and 512 bytes for each input byte, so valid input does not need a manual
@@ -464,8 +461,9 @@ uncertified custom or modified grammar, an unregistered external scanner, a
 caller `TokenSource` stream, explicit `ParseWorkLimits`, or a syntax-error tree
 on the 43 grammars without `ErrReuse` — `ParseIncremental` fails closed to a
 fresh parse on `internal/ccore` and records the reason in
-`IncrementalParseProfile.ReuseUnsupportedReason`. See the
-[per-language incremental scanner matrix](external-scanners.md#incremental-reuse-certification-matrix).
+`IncrementalParseProfile.ReuseUnsupportedReason`. See
+[external-scanners.md#incremental-reuse](external-scanners.md#incremental-reuse)
+and the [grammar status dashboard](grammar-dashboard.md).
 
 Parse reuse does not guarantee absolute `O(edit)` work. Length or point changes
 also require `Tree.Edit` to update coordinates in affected trailing subtrees.

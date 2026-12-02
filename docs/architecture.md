@@ -87,17 +87,20 @@ core trees directly through `ccore.NodeReader` without allocating public `*Node`
 headers.
 
 **Query engine (`internal/query`)** — Unified S-expression pattern compiler and
-zero-allocation flat-bytecode cursor operating directly on `ccore.NodeReader`
-(and `*Node` views when needed). Supports structural quantifiers, alternations,
-fields, negated fields, supertypes, anchors, and standard predicates/directives
-(`#eq?`, `#match?`, `#any-of?`, `#has-ancestor?`, `#set!`, `#offset!`,
-`#select-adjacent!`, `#strip!`).
+flat-bytecode cursor operating directly on `ccore.NodeReader` (and `*Node` views
+when needed). Cursor construction allocates small state slices; traversal over
+core trees avoids per-node `*Node` header interning. Supports structural
+quantifiers, alternations, fields, negated fields, supertypes, anchors, and
+standard predicates/directives (`#eq?`, `#match?`, `#any-of?`,
+`#has-ancestor?`, `#set!`, `#offset!`, `#select-adjacent!`, `#strip!`).
 
 **Injection parser and Rewriter** — `InjectionParser` runs injection queries to
-find embedded language regions, parses child languages via `SetIncludedRanges`,
-and reuses unchanged child trees across incremental reparses. `Rewriter`
-collects non-overlapping byte-range edits, applies them in a single pass, and
-emits `InputEdit` records ready for `ParseIncremental`.
+find embedded language regions and reuses unchanged child trees across
+incremental reparses. Single-range injections normally parse a slice of the
+source and rebase the resulting tree into document coordinates, falling back to
+full-source `SetIncludedRanges` for multi-range injections or early stops.
+`Rewriter` collects non-overlapping byte-range edits, applies them in a single
+pass, and emits `InputEdit` records ready for `ParseIncremental`.
 
 **Grammar loading (`internal/tablebuild`, `grammargen`, and `ts2go`)** — `ts2go`
 extracts parse/lex tables from upstream `parser.c` files, while `grammargen`

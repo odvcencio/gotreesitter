@@ -93,8 +93,8 @@ Every step first passes fresh Go = incremental Go = fresh C = incremental C,
 using deep tree digests, both profiled and public Go APIs, complete roots,
 accepted parses, and unchanged immutable C snapshots. Correctness runs in
 Docker one language at a time before the paired 2% counter ledger and timing.
-The C oracle is the locked v0.27.1 runtime, v0.25.0 Go binding, and locked
-`-O2` grammars. Both revisions use exactly the same driver and oracle.
+The C oracle is the locked C reference runtime, pinned Go binding, and locked
+`-O2` grammars (fingerprinted in `cgo_harness/internal/coracle/upstream.json`). Both revisions use exactly the same driver and oracle.
 
 Timing uses twenty matching shuffle seeds, alternating base/head order,
 Go-C-C-Go samples, `GOMAXPROCS=1`, `GOWORK=off`, `-count=1`, `750ms`, and
@@ -116,21 +116,21 @@ step; it never selects or skips fixtures at run time.
 
 Every new "versus C" claim names and fingerprints the same oracle inputs:
 
-- upstream tree-sitter runtime v0.27.1, commit
-  `10eb5ac119eec9cb4267a8e035066473983f5f3a`;
-- `github.com/tree-sitter/go-tree-sitter v0.25.0` wrapper commit
+- upstream C reference runtime pinned at commit
+  `10eb5ac119eec9cb4267a8e035066473983f5f3a` (`cgo_harness/internal/coracle/upstream.json`);
+- `github.com/tree-sitter/go-tree-sitter` wrapper commit
   `adc13ffd8b2c0b01b878fda9f7c422ce0df5fad3` for in-process parity, with its
-  sources vendored in `cgo_harness/internal/coracle` and the runtime sources
-  pinned by `cgo_harness/internal/coracle/upstream.json`;
+  sources vendored in `cgo_harness/internal/coracle`;
 - tree-sitter-go commit
   `2346a3ab1bb3857b48b29d779a1ef9799a248cd7`, from
   `grammars/languages.lock`;
 - C runtime and grammar compiled with `-O2` into the static publication
   artifact, with compiler identity, flags, and artifact SHA-256 in the receipt.
 
-Receipts and ratios published before the oracle moved to v0.27.1 measured
-against v0.25.1 (commit `f5afe475deb7c0bae6407fb776c76824f717bb61`) and stay as
-recorded; they are not re-measured. New "versus C" claims name v0.27.1.
+Receipts and ratios published before the oracle pin moved to
+`10eb5ac119eec9cb4267a8e035066473983f5f3a` measured against commit
+`f5afe475deb7c0bae6407fb776c76824f717bb61` and stay as recorded; they are not
+re-measured. New "versus C" claims fingerprint the current pinned oracle commit.
 
 The in-process cgo parity transport and the static throughput artifact must
 consume those same runtime and grammar sources. The former

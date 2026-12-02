@@ -227,8 +227,8 @@ p := gotreesitter.NewParser(lang)
 p.SetLogger(func(kind gotreesitter.ParserLogType, msg string) {
     log.Printf("[%v] %s", kind, msg)
 })
-p.SetProgressCallback(func(state gotreesitter.ParseProgress) bool {
-    return true // return false to cancel
+p.SetProgressCallback(func(state gotreesitter.ParseState) bool {
+    return false // return true to cancel the parse with ParseStopCancelled
 })
 ```
 

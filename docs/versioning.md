@@ -23,7 +23,11 @@ method signatures, and documented behavioral contracts of:
 - `github.com/odvcencio/gotreesitter/grammargen` and `grammargen/grammarjs`
 - `github.com/odvcencio/gotreesitter/taproot`, `taproot/walk`, and `taproot/diag`
 - `github.com/odvcencio/gotreesitter/grep`
-- `github.com/odvcencio/gotreesitter/wasm/runtime`
+
+`wasm/runtime` (`//go:build js && wasm`) is a `package main` WebAssembly
+command rather than an importable Go library package; its public surface is the
+JavaScript/WASM runtime API exposed on `globalThis.gotreesitter` (`parse`,
+`query`, `highlight`, `loadBlob`, `open`, `update`, `close`, `queryDocument`).
 
 The following paths are **not** part of the Go library API compatibility
 contract:

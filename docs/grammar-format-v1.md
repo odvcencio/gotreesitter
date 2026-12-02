@@ -61,7 +61,7 @@ Defined in `internal/engine/language_blob_version_header.go` and exposed through
 | `8` | 2 | `uint16` BE | `SchemaVersion` | Must equal `1`; other values fail closed |
 | `10` | 4 | `uint32` BE | `MinRuntimeVersion` | Must be `<= BlobRuntimeVersion` (`2`); higher values fail closed with an upgrade error |
 | `14` | 2 | `uint16` BE | `GeneratorVersionLen` | Byte length of `GeneratorVersion` (`0..65535`) |
-| `16` | `N` | UTF-8 bytes | `GeneratorVersion` | Producer identity (default: `DefaultBlobGeneratorVersion = "gotreesitter"`, or e.g. `"ts2go"`) |
+| `16` | `N` | raw bytes | `GeneratorVersion` | Producer identity stored as a Go `string` with no UTF-8 validation enforced on decode (default: `DefaultBlobGeneratorVersion = "gotreesitter"`, or e.g. `"ts2go"`) |
 | `16+N` | rest | `[]byte` | Inner payload | Passed to Layer 2 |
 
 ### Headerless legacy blobs
@@ -189,10 +189,11 @@ Entries are sorted ascending by `Key`. On decode:
   that intentionally ship a larger grammar may raise `MaxDecompressedBlobSize`
   before calling `LoadLanguage`.
 - **Gzip `ISIZE` pre-allocation hint cap (`gzipSizeHintCap = 512 MiB`)**: When
-  the gzip stream's trailing 4-byte little-endian `ISIZE` is in
-  `(0, min(512 MiB, MaxDecompressedBlobSize)]`, the destination slice is
-  pre-allocated to avoid doubling churn during `io.ReadAll`. Untrusted or
-  oversized `ISIZE` values fall back to buffered reads still strictly capped by
+  the gzip stream's trailing 4-byte little-endian `ISIZE` satisfies
+  `0 < isize < 512 MiB` (strictly less than `512 MiB`) and
+  `isize <= MaxDecompressedBlobSize`, the destination slice is pre-allocated to
+  avoid doubling churn during `io.ReadAll`. Untrusted or oversized `ISIZE`
+  values fall back to buffered reads still strictly capped by
   `MaxDecompressedBlobSize`.
 
 ### Structural validation (`validateDecodedLanguage`)
@@ -224,12 +225,19 @@ field.
 
 ### Loader entry points
 
-- **`gotreesitter.LoadLanguage(data []byte)`**: Decodes the blob with no
-  registry dependency. Recommended for standalone custom DSL blobs.
+- **`gotreesitter.LoadLanguage(data []byte)`**: Decodes and validates the blob
+  with no registry dependency (running `InferGeneratedRepeatAuxMetadata`).
+  Recommended for standalone custom DSL blobs.
 - **`grammars.LoadLanguage(name string, data []byte)`**: Calls
-  `gotreesitter.LoadLanguage(data)` and additionally attaches any registered
-  external scanner, external lex-state table, and sidecar ABI 15 reserved-word
-  table for `name`.
+  `gotreesitter.LoadLanguage(data)` and then `AttachLanguageSupport(name, lang)`
+  to adapt and attach the registered external scanner (and external lex states)
+  for `name`.
+- **Built-in embedded language loaders** (`grammars.<Lang>Language()`,
+  `grammars/<name>.Language()`): Decode embedded blobs through
+  `decodeLanguageBlobData`, which additionally runs table compaction,
+  `repairNoLookaheadLexModes`, sidecar ABI 15 reserved-word table attachment
+  (`attachReservedWordsForBlob`), and built-in decode repairs before attaching
+  the registered external scanner and external lex states.
 
 ## Orthogonal versioning: Grammar ABI (`LanguageVersion`)
 

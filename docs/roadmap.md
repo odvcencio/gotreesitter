@@ -111,9 +111,9 @@ Stage 2 is complete:
    `cmd/facadegen`, lowering `cmd/v1layout`'s `rootBudget` from 449 to **16**
    root Go files.
 
-### Public API changes for v1 (complete)
+### Public API changes for v1
 
-All planned `v1.0` public API cleanups are landed and documented in
+All planned `v1.0` public API cleanups are complete and documented in
 [v1-migration.md](v1-migration.md):
 
 | Public path | v1 outcome |

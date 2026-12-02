@@ -20,14 +20,39 @@ func TestW5WorkExemptions(t *testing.T) {
 		}
 		return g
 	}
-	t.Run("exact failing receipts", func(t *testing.T) {
+	t.Run("zero observations fail closed", func(t *testing.T) {
 		g := newGate(t)
-		for _, e := range entries {
-			if err := g.Check(e.FixtureSHA256, e.Cell, e.Class, e.Value, e.Ceiling); err != nil {
+		if err := g.Complete(); err == nil {
+			t.Fatal("Complete() accepted zero observed cells")
+		}
+		if err := g.Complete(RequiredW5SlowTierCells()...); err == nil {
+			t.Fatal("Complete(required...) accepted zero observed cells")
+		}
+	})
+	t.Run("missing required cell fails closed", func(t *testing.T) {
+		req := RequiredW5SlowTierCells()
+		if len(req) != 6 {
+			t.Fatalf("expected 6 required slow-tier cells, got %d", len(req))
+		}
+		g := newGate(t)
+		for _, cell := range req[1:] {
+			if err := g.Check(cell.FixtureSHA256, cell.Cell, cell.Class, 100, 262400); err != nil {
 				t.Fatal(err)
 			}
 		}
-		if err := g.Complete(); err != nil {
+		if err := g.Complete(req...); err == nil {
+			t.Fatal("Complete(required...) accepted a sweep missing a required cell")
+		}
+	})
+	t.Run("all required cells observed passing", func(t *testing.T) {
+		req := RequiredW5SlowTierCells()
+		g := newGate(t)
+		for _, cell := range req {
+			if err := g.Check(cell.FixtureSHA256, cell.Cell, cell.Class, 100, 262400); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := g.Complete(req...); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -39,7 +64,11 @@ func TestW5WorkExemptions(t *testing.T) {
 		})
 	}
 	t.Run("ordinary passing cell", func(t *testing.T) {
-		if err := newGate(t).Check("other", "other", "insert", 10, 20); err != nil {
+		g := newGate(t)
+		if err := g.Check("other", "other", "insert", 10, 20); err != nil {
+			t.Fatal(err)
+		}
+		if err := g.Complete(); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -50,7 +79,7 @@ func TestW5WorkExemptions(t *testing.T) {
 	})
 	t.Run("unapproved addition rejected", func(t *testing.T) {
 		bogus := W5TokenExemption{
-			FixtureSHA256:        "4733779015d7c5d5e4c3cdcc588e84d726a936a96a07ba2ab00fd4920c44e507",
+			FixtureSHA256:        w5TypeScriptFixtureSHA256,
 			Cell:                 "typescript/1MB/start",
 			Class:                "delete-transient-error",
 			Value:                285159,
@@ -64,6 +93,17 @@ func TestW5WorkExemptions(t *testing.T) {
 	if len(entries) == 0 {
 		return
 	}
+	t.Run("exact failing receipts", func(t *testing.T) {
+		g := newGate(t)
+		for _, e := range entries {
+			if err := g.Check(e.FixtureSHA256, e.Cell, e.Class, e.Value, e.Ceiling); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := g.Complete(); err != nil {
+			t.Fatal(err)
+		}
+	})
 	e := entries[0]
 	for name, change := range map[string]func(*W5TokenExemption){
 		"changed digest":  func(e *W5TokenExemption) { e.FixtureSHA256 = "changed" },

@@ -15,7 +15,7 @@ Test: `cgo_harness/parity_query_semantics_test.go`
 both `gotreesitter` and the C reference oracle and compares captures. A query
 rejected by the C compiler should be rejected by Go too.
 
-Count: 103 cases, 99 agree, 4 tracked divergences (three where the C query
+Count: 103 cases, 100 agree, 3 tracked divergences (where the C query
 compiler rejects a supertype pattern on ABI 15 grammars because `identifier` is
 not a listed subtype of `expression` while Go compiles it, tracked in
 [issue #1545](https://github.com/odvcencio/gotreesitter/issues/1545); on ABI 14
@@ -24,7 +24,6 @@ both sides).
 
 | Case | Owner board | Cause |
 | --- | --- | --- |
-| python `(primary_expression)` on `x = (1 +` | recovery | Error-region wrapping vs. hidden `primary_expression` retention. |
 | javascript `(expression (identifier) @i)` | query compiler (issue #1545) | `identifier` is not a listed subtype of `expression` in the ABI 15 subtype map; C reports `Impossible pattern`, Go compiles it. |
 | python `(expression (identifier) @i)` | query compiler (issue #1545) | `identifier` is not a listed subtype of `expression` in the ABI 15 subtype map; C reports `Impossible pattern`, Go compiles it. |
 | javascript `(expression . (identifier) @i)` | query compiler (issue #1545) | `identifier` is not a listed subtype of `expression` in the ABI 15 subtype map; C reports `Impossible pattern`, Go compiles it. |

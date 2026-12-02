@@ -61,12 +61,12 @@ The root `gotreesitter` package holds 16 Go files:
 | `external.go` | `cmd/facadegen` | `ExternalLexer`, `ExternalScanner`, `ExternalScannerState`, `ExternalSymbolResolver`, `AdaptExternalScannerByExternalOrder`, and zero-allocation host scanner bridging |
 | `highlight.go` | `cmd/facadegen` | `Highlighter`, `HighlightRange`, `InjectionParser`, `Tagger`, `Outliner`, and `Rewriter` facades |
 | `language.go` | `cmd/facadegen` | `Language`, `Symbol`, `StateID`, `FieldID`, `LexState`, `LexMode`, `ParseAction`, `SymbolMetadata`, ABI constants (`MinCompatibleLanguageVersion`, `RuntimeLanguageVersion`), and host table bridge |
-| `lexer.go` | `cmd/facadegen` | `Lexer`, `NewLexer`, `Token`, `Point`, `Range`, `InputEdit`, `UTF16Edit`, `UTF16Range`, and `InputEncoding` |
+| `lexer.go` | `cmd/facadegen` | `Lexer`, `NewLexer`, `Token`, `Point`, `Range`, `TokenSource`, `TokenSourceFactory`, and token-source extension interfaces (`ByteSkippableTokenSource`, `PointSkippableTokenSource`, `IncrementalReuseTokenSource`, `TokenSourceRebuilder`) |
 | `load_language.go` | `cmd/facadegen` | `LoadLanguage`, `EncodeLanguageBlob*`, `BlobRuntimeVersion`, `MaxDecompressedBlobSize`, `ErrDecompressedBlobTooLarge`, `LanguageBlobInfo`, version-header/envelope/trailer helpers |
-| `parser_api.go` | `cmd/facadegen` | `Parser`, `ParserPool`, `TokenSource`, `TokenSourceFactory`, `ParseRuntime`, `IncrementalParseProfile`, `ParseWorkLimits`, `ParseStopReason`, `ParseResult`, and parse options |
-| `parser_config.go` | `cmd/facadegen` | `Parser` and `ParserPool` configuration helpers (`SetLogger`, `SetProgressCallback`, `SetIncludedRanges`, `SetMemoryBudgetBytes`, `SetTimeoutMicros`, `SetParseWorkLimits`) |
+| `parser_api.go` | `cmd/facadegen` | `Parser`, `ParserPool`, parser configuration setters/getters (`SetLogger`, `SetProgressCallback`, `SetIncludedRanges`, `SetMemoryBudgetBytes`, `SetTimeoutMicros`, `SetParseWorkLimits`, `SetCancellationFlag`), `ParseRuntime`, `IncrementalParseProfile`, `ParseWorkLimits`, `ParseStopReason`, `ParseState`, `ParseResult`, and parse options |
+| `parser_config.go` | `cmd/facadegen` | `GOT_PARSE_MEMORY_BUDGET_MB` and `GOT_PARSE_MEMORY_HARD_CEILING_MB` environment-provider registration for `internal/engine` |
 | `query.go` | `cmd/facadegen` | `Query`, `QueryCursor`, `QueryMatch`, `QueryCapture`, `Pattern`, `QueryStep`, `QueryPredicate`, `LookaheadIterator`, and query validation helpers |
-| `tree.go` | `cmd/facadegen` | `Tree`, `Node`, `BoundTree`, `TreeCursor`, `Walk`, and `DiffChangedRanges` |
+| `tree.go` | `cmd/facadegen` | `Tree`, `Node`, `BoundTree`, `TreeCursor`, `InputEdit`, `InputEncoding`, `UTF16Edit`, `UTF16Range`, `UTF16ByteOrder`, UTF-16 helpers, `Walk`, and `DiffChangedRanges` |
 | `fact_program.go` | Handwritten | `FactProgram` compiled syntax-fact extraction with direct `ccore.NodeReader` traversal |
 | `imports.go` | Handwritten | `ExtractImports` for Go, Java, Python, and Starlark |
 | `understanding.go` | Handwritten | `ExtractCodeUnderstanding`, `ExtractDefinitionSpans`, `ExtractCalls`, `ExtractHeritage`, `EnclosingDefinition` |
