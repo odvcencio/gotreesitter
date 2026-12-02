@@ -467,12 +467,12 @@ func skipShellWord(cmd string, i int) int {
 			i += 2
 			continue
 		}
-		if c == ')' && cmdSubstDepth > 0 {
-			cmdSubstDepth--
-			i++
-			continue
-		}
 		if cmdSubstDepth > 0 {
+			if c == '(' {
+				cmdSubstDepth++
+			} else if c == ')' {
+				cmdSubstDepth--
+			}
 			i++
 			continue
 		}
@@ -540,7 +540,16 @@ func shellTokens(cmd string) []string {
 			continue
 		}
 		if cmdSubstDepth > 0 {
-			if c == ')' {
+			if c == '\\' && i+1 < len(cmd) {
+				inToken = true
+				cur.WriteByte(c)
+				i++
+				cur.WriteByte(cmd[i])
+				continue
+			}
+			if c == '(' {
+				cmdSubstDepth++
+			} else if c == ')' {
 				cmdSubstDepth--
 			} else if c == '\'' || c == '"' {
 				quote = c
