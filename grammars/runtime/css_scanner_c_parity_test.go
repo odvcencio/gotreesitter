@@ -30,7 +30,7 @@ func TestCssPseudoClassColonScanMatchesC(t *testing.T) {
 		{"only a brace in a comment", ":a/*{*/;", false},
 	}
 	for _, c := range cases {
-		got := portScan(scanner, cFaithfulPayload(scanner), c.src, valid)
+		got := portScan(scanner, scanner.Create(), c.src, valid)
 		portWantScan(t, c.name, got, c.ok, sym, 1)
 	}
 }
@@ -42,9 +42,9 @@ func TestCssDescendantOpAlnumIsAsciiLikeC(t *testing.T) {
 	valid := make([]bool, cssTokenCount)
 	valid[cssTokDescendantOp] = true
 	sym := cssDefaultSymTable[cssTokDescendantOp]
-	got := portScan(scanner, cFaithfulPayload(scanner), " a", valid)
+	got := portScan(scanner, scanner.Create(), " a", valid)
 	portWantScan(t, "space then ascii letter", got, true, sym, 1)
-	got = portScan(scanner, cFaithfulPayload(scanner), " é", valid)
+	got = portScan(scanner, scanner.Create(), " é", valid)
 	portWantScan(t, "space then e acute", got, false, sym, 0)
 }
 
@@ -59,7 +59,7 @@ func TestCssNulWhitespaceAndResultLikeC(t *testing.T) {
 	scanner := CssExternalScanner{}
 	colon := make([]bool, cssTokenCount)
 	colon[cssTokColon] = true
-	if got := portScan(scanner, cFaithfulPayload(scanner), ":a\x00;", colon); got.ok {
+	if got := portScan(scanner, scanner.Create(), ":a\x00;", colon); got.ok {
 		t.Errorf("colon over NUL: got %+v, want a decline", got)
 	}
 	desc := make([]bool, cssTokenCount)
@@ -67,9 +67,9 @@ func TestCssNulWhitespaceAndResultLikeC(t *testing.T) {
 	sym := cssDefaultSymTable[cssTokDescendantOp]
 	// The colon lookahead of the descendant operator also goes on over a NUL byte
 	// (scanner.c:48-57): " :a\x00{" is a descendant operator that ends after the space.
-	portWantScan(t, "NUL in the descendant lookahead", portScan(scanner, cFaithfulPayload(scanner), " :a\x00{", desc), true, cssDefaultSymTable[cssTokDescendantOp], 1)
-	portWantScan(t, "vertical tab", portScan(scanner, cFaithfulPayload(scanner), "\vfoo", desc), true, sym, 1)
-	got := portScan(scanner, cFaithfulPayload(scanner), " $", desc)
+	portWantScan(t, "NUL in the descendant lookahead", portScan(scanner, scanner.Create(), " :a\x00{", desc), true, cssDefaultSymTable[cssTokDescendantOp], 1)
+	portWantScan(t, "vertical tab", portScan(scanner, scanner.Create(), "\vfoo", desc), true, sym, 1)
+	got := portScan(scanner, scanner.Create(), " $", desc)
 	if got.ok || !got.hasTok {
 		t.Errorf("\" $\": ok=%v hasTok=%v, want a failed scan that keeps its result symbol", got.ok, got.hasTok)
 	}

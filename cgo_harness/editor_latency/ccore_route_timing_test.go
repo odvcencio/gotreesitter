@@ -43,7 +43,7 @@ func init() {
 		}
 		payload := scanner.Create()
 		scanner.Destroy(payload)
-		scanmode.RegisterScanner(scanner, payload, false, func(v any) (any, []byte, bool) {
+		scanmode.RegisterScanner(scanner, payload, func(v any) (any, []byte, bool) {
 			return v, []byte(reflect.TypeOf(v).String()), true
 		})
 	}

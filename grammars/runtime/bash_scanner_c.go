@@ -9,15 +9,10 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
-// The C-faithful scan of bash: a line-by-line port of the pinned C scanner
-// (tree-sitter-bash src/scanner.c), used only when the core turns the scanner
-// mode on (internal/scanmode). With the mode off the port keeps the scan of main
-// (bshScan in bash_scanner.go).
-//
-// Differences from main that the mode removes (each pinned by a test in
-// bash_scanner_c_parity_test.go):
+// Line-by-line port of the pinned C bash scanner (tree-sitter-bash src/scanner.c).
+// Key C semantics (each pinned by a test in bash_scanner_c_parity_test.go):
 //   - C has no OPENING_PAREN or ESAC scan: both tokens are declared but never
-//     produced (scanner.c:9-39; the enum), so the mode never returns them.
+//     produced (scanner.c:9-39; the enum), so the port never returns them.
 //   - C tests lexer->eof for the end of the input in some places and
 //     lexer->lookahead == 0 in others; a NUL byte is not the end of the input.
 //   - Character classes are those of the C locale (iswspace, iswalpha, iswalnum,

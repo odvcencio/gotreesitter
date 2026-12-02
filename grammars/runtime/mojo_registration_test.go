@@ -8,5 +8,5 @@ import "testing"
 // C scanner call by call (cgo_harness scandiff, mode on, directly and behind one and two order
 // adapters); this test pins the registration that follows from it.
 func TestMojoScannerIsRegisteredAndBindsThroughTheCore(t *testing.T) {
-	checkRegisteredScanner(t, "mojo", MojoExternalScanner{}, true, func(payload any) bool { return payload.(*pythonScannerState).IsCFaithful() })
+	checkRegisteredScanner(t, "mojo", MojoExternalScanner{})
 }

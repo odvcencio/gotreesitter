@@ -147,8 +147,8 @@ var scalaExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(scalaExternalScannerSpec)
-	// Checked against the pinned C scanner (cgo_harness scandiff); no mode.
-	scanmode.RegisterScanner(ScalaExternalScanner{}, (*scalaState)(nil), false, func(v any) (any, []byte, bool) {
+	// Checked against the pinned C scanner (cgo_harness scandiff).
+	scanmode.RegisterScanner(ScalaExternalScanner{}, (*scalaState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(ScalaExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scalaScannerKey(s), true
@@ -195,9 +195,7 @@ type scalaState struct {
 
 // ScalaExternalScanner handles auto-semicolons, indent/outdent, layout
 // gating, XML mode, operator precedence classification, and string scanning
-// for Scala. The raw scanner remains conservative. The exact built-in runtime
-// profile wraps it with incremental checkpoint capabilities after it
-// verifies the blob.
+// for Scala.
 type ScalaExternalScanner struct {
 	symbols                [scaTokenCount]gotreesitter.Symbol
 	externalToToken        []int
@@ -226,10 +224,6 @@ const (
 	scalaScannerCheckpointHeader = 10
 	scalaScannerCTargetBuffer    = 1024
 )
-
-// ScalaExternalScanner opts out of the legacy external-scanner certification
-// flag in docs/external-scanners.md until PR-RC-7 removes the matrix.
-func (ScalaExternalScanner) SupportsIncrementalReuse() bool { return false }
 
 func (s ScalaExternalScanner) symbolTable() *[scaTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([scaTokenCount]gotreesitter.Symbol{}) {

@@ -11,8 +11,7 @@ import (
 )
 
 // Exact port of the pinned tree-sitter-angular C scanner (C/src/scanner.c and
-// C/src/tag.h at commit 38a8014ed5452cd6b7cf1399c00177a1f5374256), used when
-// the Go core enables scanmode on the payload.
+// C/src/tag.h at commit 38a8014ed5452cd6b7cf1399c00177a1f5374256).
 
 // angularExactTagNames lists TAG_TYPES_BY_TAG_NAME (C/src/tag.h:154-281):
 // 23 void tags (0..22), 102 non-void tags (24..125; END_OF_VOID_TAGS is 23),

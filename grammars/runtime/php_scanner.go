@@ -89,11 +89,11 @@ var phpExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(phpExternalScannerSpec)
-	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls) with the
-	// C-faithful mode on: 0 differences on real saved states. The pinned C scanner asserts
-	// on every saved state whose length is not what it reads (common/scanner.h:118) and
+	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls):
+	// 0 differences on real saved states. The pinned C scanner asserts on every
+	// saved state whose length is not what it reads (common/scanner.h:118) and
 	// reads past the buffer on forged ones.
-	scanmode.RegisterScanner(PhpExternalScanner{}, (*phpState)(nil), true, func(v any) (any, []byte, bool) {
+	scanmode.RegisterScanner(PhpExternalScanner{}, (*phpState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(PhpExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
@@ -114,13 +114,7 @@ type phpHeredoc struct {
 
 type phpState struct {
 	heredocs []phpHeredoc
-	// cFaithful is the mode the core turns on (internal/scanmode): the saved state has
-	// the bytes and the stale entries of the pinned C scanner.
-	cFaithful bool
 }
-
-// SetCFaithful implements scanmode.CFaithful.
-func (s *phpState) SetCFaithful(on bool) { s.cFaithful = on }
 
 // phpLA is lexer->lookahead as C sees it: 0 at the end or for a NUL byte, and -1 for a
 // byte that is not valid UTF-8.
@@ -174,7 +168,7 @@ func (PhpExternalScanner) Serialize(payload any, buf []byte) int {
 		return 0
 	}
 	limit := len(buf)
-	if s.cFaithful && limit > phpSerializationBufferSize {
+	if limit > phpSerializationBufferSize {
 		// common/scanner.h:69 checks against the 1,024 bytes of the C runtime.
 		limit = phpSerializationBufferSize
 	}
@@ -204,15 +198,11 @@ func (PhpExternalScanner) Serialize(payload any, buf []byte) int {
 
 func (PhpExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*phpState)
-	if s.cFaithful {
-		// common/scanner.h:88-90: C empties the word of every entry it holds but keeps
-		// the entries, so the stack keeps its size (and serializes the empty entries)
-		// until the new state is longer.
-		for i := range s.heredocs {
-			s.heredocs[i] = phpHeredoc{}
-		}
-	} else {
-		s.heredocs = s.heredocs[:0]
+	// common/scanner.h:88-90: C empties the word of every entry it holds but keeps
+	// the entries, so the stack keeps its size (and serializes the empty entries)
+	// until the new state is longer.
+	for i := range s.heredocs {
+		s.heredocs[i] = phpHeredoc{}
 	}
 
 	if len(buf) == 0 {
@@ -241,7 +231,7 @@ func (PhpExternalScanner) Deserialize(payload any, buf []byte) {
 				size += 4
 			}
 		}
-		if s.cFaithful && i < len(s.heredocs) {
+		if i < len(s.heredocs) {
 			s.heredocs[i] = hd // common/scanner.h:99-100 reuses the entry
 		} else {
 			s.heredocs = append(s.heredocs, hd) // common/scanner.h:102-104

@@ -5,7 +5,7 @@ package grammarruntime
 import "testing"
 
 // Reproducers from the pinned C scanner (m-novikov/tree-sitter-sql 587f30d1,
-// src/scanner.cc). The expected results follow the C code, not the old port.
+// src/scanner.cc). The expected results follow the C code.
 func TestSQLScannerCParityReproducers(t *testing.T) {
 	const (
 		tag     = 1 << sqlTokDollarTagStart
@@ -17,7 +17,6 @@ func TestSQLScannerCParityReproducers(t *testing.T) {
 		valid     int
 		state     *sqlScannerState
 		pos       int
-		cFaithful bool
 		found     bool
 		sym       int // external token index, when found
 		endByte   uint32
@@ -41,17 +40,14 @@ func TestSQLScannerCParityReproducers(t *testing.T) {
 		{name: "content-signed-tag-byte", src: "ÿ", valid: content, state: &sqlScannerState{started: true, tag: "\xff"}, found: false},
 		// :53, :65 an empty tag reads as NUL and never matches: the scan advances to the end.
 		{name: "content-empty-tag-runs-on", src: "ab", valid: content, state: &sqlScannerState{started: true}, pos: 0, found: false},
-		// :81 C reads only ASCII letters in a tag name; the default engine also takes
-		// digits and underscores.
-		{name: "tag-digit-c", src: "$a1$", valid: tag, state: &sqlScannerState{}, cFaithful: true, found: false},
-		{name: "tag-underscore-c", src: "$_a$", valid: tag, state: &sqlScannerState{}, cFaithful: true, found: false},
-		{name: "tag-digit-default", src: "$a1$", valid: tag, state: &sqlScannerState{}, found: true, sym: sqlTokDollarTagStart, endByte: 4},
-		{name: "tag-letters-c", src: "$aB$", valid: tag, state: &sqlScannerState{}, cFaithful: true, found: true, sym: sqlTokDollarTagStart, endByte: 4, wantState: "\x01$aB$"},
+		// :81 C reads only ASCII letters in a tag name.
+		{name: "tag-digit-c", src: "$a1$", valid: tag, state: &sqlScannerState{}, found: false},
+		{name: "tag-underscore-c", src: "$_a$", valid: tag, state: &sqlScannerState{}, found: false},
+		{name: "tag-letters-c", src: "$aB$", valid: tag, state: &sqlScannerState{}, found: true, sym: sqlTokDollarTagStart, endByte: 4, wantState: "\x01$aB$"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			sc := SqlExternalScanner{}
 			state := *c.state
-			state.cFaithful = c.cFaithful
 			valid := make([]bool, sqlTokDollarTagEnd+1)
 			for i := range valid {
 				valid[i] = c.valid&(1<<i) != 0

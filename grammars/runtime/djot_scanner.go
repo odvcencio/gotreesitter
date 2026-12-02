@@ -300,8 +300,8 @@ var djotExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(djotExternalScannerSpec)
-	// C-faithful mode follows tree-sitter-djot 74fac1f5 src/scanner.c.
-	scanmode.RegisterScanner(DjotExternalScanner{}, (*djotScannerState)(nil), true, func(v any) (any, []byte, bool) {
+	// Follows tree-sitter-djot 74fac1f5 src/scanner.c.
+	scanmode.RegisterScanner(DjotExternalScanner{}, (*djotScannerState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(DjotExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
@@ -395,7 +395,6 @@ type djotInline struct {
 }
 
 type djotScannerState struct {
-	scanmode.Flag
 	openBlocks      []djotBlock
 	openInline      []djotInline
 	blocksToClose   uint8
@@ -2715,22 +2714,9 @@ func djotMarkSpanBegin(s *djotScannerState, lexer *gotreesitter.ExternalLexer, v
 
 	if djotValid(vs, djotTokInFallback) {
 		if inlineType == djotInlineSquareBracketSpan {
-			if s.On() {
-				// C/src/scanner.c:2778-2829: update the bracket lookahead flags
-				// and fall through to the common fallback path emitting token.
-				djotUpdateSquareBracketLookaheadStates(s, lexer, top)
-			} else {
-				// The shared lookahead can serve both the fallback shift and the
-				// bracketed-text reduction. Resolve the delimiter before emitting
-				// its zero-width marker so the link branch receives an open span.
-				if !djotUpdateSquareBracketLookaheadStates(s, lexer, top) {
-					djotSetResult(s, lexer, djotTokInFallback)
-					return true
-				}
-				djotPushInline(s, inlineType, 0)
-				djotSetResult(s, lexer, token)
-				return true
-			}
+			// C/src/scanner.c:2778-2829: update the bracket lookahead flags
+			// and fall through to the common fallback path emitting token.
+			djotUpdateSquareBracketLookaheadStates(s, lexer, top)
 		}
 		if inlineType == djotInlineParensSpan && (s.state&djotStateBracketStartsInlineLink != 0) {
 			return false
@@ -2835,13 +2821,10 @@ func djotScan(s *djotScannerState, lexer *gotreesitter.ExternalLexer, vs []bool)
 		return true
 	}
 	if s.blocksToClose > 0 {
-		if s.On() {
-			// C/src/scanner.c:2954-2956: `return ERROR;` returns nonzero (true)
-			// without changing result_symbol (which stays IGNORED=0).
-			djotSetResult(s, lexer, djotTokIgnored)
-			return true
-		}
-		return false
+		// C/src/scanner.c:2954-2956: `return ERROR;` returns nonzero (true)
+		// without changing result_symbol (which stays IGNORED=0).
+		djotSetResult(s, lexer, djotTokIgnored)
+		return true
 	}
 
 	// Close list nested block if needed.

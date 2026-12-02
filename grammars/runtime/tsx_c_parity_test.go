@@ -21,11 +21,6 @@ func TestTsxCModeRulesLikeC(t *testing.T) {
 		}
 		return m
 	}
-	cf := func() any {
-		p := scanner.Create().(interface{ SetCFaithful(bool) })
-		p.SetCFaithful(true)
-		return p
-	}
 	cases := []struct {
 		rule string
 		src  string
@@ -47,7 +42,7 @@ func TestTsxCModeRulesLikeC(t *testing.T) {
 		{"a name that starts with i gives a semicolon", "x\nix", 1, mask(tsxTokAutoSemicolon), true},
 	}
 	for _, c := range cases {
-		got := portScanAt(scanner, cf(), c.src, c.pos, c.mask)
+		got := portScanAt(scanner, scanner.Create(), c.src, c.pos, c.mask)
 		if got.ok != c.ok {
 			t.Errorf("%s: %q at %d: ok=%v, want %v", c.rule, c.src, c.pos, got.ok, c.ok)
 		}
@@ -62,8 +57,7 @@ func TestTsxCModeRulesLikeC(t *testing.T) {
 // column 1 of the second line; a scan that returns at the "i" ends at column 0.
 func TestTsxCModeReadsPastTheIOfAnIdentifierLikeC(t *testing.T) {
 	scanner := TsxExternalScanner{}
-	p := scanner.Create().(interface{ SetCFaithful(bool) })
-	p.SetCFaithful(true)
+	p := scanner.Create()
 	m := make([]bool, tsxTokenCount)
 	m[tsxTokAutoSemicolon] = true
 	m[tsxTokLogicalOr] = true
@@ -77,9 +71,8 @@ func TestTsxCModeReadsPastTheIOfAnIdentifierLikeC(t *testing.T) {
 // the character after its semicolon would satisfy another external rule.
 func TestTsxCModeJSXCharacterReferenceBoundary(t *testing.T) {
 	scanner := TsxExternalScanner{}
-	payload := scanner.Create().(interface{ SetCFaithful(bool) })
+	payload := scanner.Create()
 	defer scanner.Destroy(payload)
-	payload.SetCFaithful(true)
 	cases := []struct {
 		input       string
 		found       bool

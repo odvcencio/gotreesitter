@@ -32,9 +32,7 @@ func bladeWithTimeout(t *testing.T, f func()) {
 
 // TestBladeScannerIsRegisteredAndBindsThroughTheCore pins the scanmode registration.
 func TestBladeScannerIsRegisteredAndBindsThroughTheCore(t *testing.T) {
-	checkRegisteredScanner(t, "blade", BladeExternalScanner{}, true, func(payload any) bool {
-		return payload.(*bladeState).On()
-	})
+	checkRegisteredScanner(t, "blade", BladeExternalScanner{})
 }
 
 // TestBladeXSlotClassificationAndBareClose: C/src/tag.h:297-314 classifies "X-SLOT"
@@ -44,7 +42,7 @@ func TestBladeXSlotClassificationAndBareClose(t *testing.T) {
 	sc := BladeExternalScanner{}
 
 	// "x-slot:" (len 7) must be CUSTOM (126), not X_SLOT (127).
-	st := cFaithfulPayload(sc)
+	st := sc.Create()
 	portWantScan(t, "x-slot-colon", portScan(sc, st, "x-slot:", bladeValidMask(bladeTokStartTagName)), true, bladeDefaultSymTable[bladeTokStartTagName], 7)
 	buf := make([]byte, 64)
 	n := sc.Serialize(st, buf)
@@ -54,7 +52,7 @@ func TestBladeXSlotClassificationAndBareClose(t *testing.T) {
 	}
 
 	// "x-slot:header" (len > 7) is X_SLOT (127) and bare "x-slot" closes it.
-	st = cFaithfulPayload(sc)
+	st = sc.Create()
 	portWantScan(t, "x-slot-named", portScan(sc, st, "x-slot:header", bladeValidMask(bladeTokStartTagName)), true, bladeDefaultSymTable[bladeTokStartTagName], 13)
 	n = sc.Serialize(st, buf)
 	wantNamed := append([]byte{1, 0, 1, 0, byte(bladeCXSlot), 13}, []byte("X-SLOT:HEADER")...)
@@ -74,10 +72,10 @@ func TestBladeXSlotClassificationAndBareClose(t *testing.T) {
 // custom tag when the tag stack is empty.
 func TestBladeDotTagNameAndSelfClosingEmptyStack(t *testing.T) {
 	sc := BladeExternalScanner{}
-	st := cFaithfulPayload(sc)
+	st := sc.Create()
 	portWantScan(t, "dot-tag", portScan(sc, st, "x-card.body", bladeValidMask(bladeTokStartTagName)), true, bladeDefaultSymTable[bladeTokStartTagName], 11)
 
-	st2 := cFaithfulPayload(sc)
+	st2 := sc.Create()
 	got := portScan(sc, st2, "/>", bladeValidMask(bladeTokSelfClosingTagDelim))
 	portWantScan(t, "self-closing-empty-stack", got, true, bladeDefaultSymTable[bladeTokStartTagName], 2)
 }
@@ -86,7 +84,7 @@ func TestBladeDotTagNameAndSelfClosingEmptyStack(t *testing.T) {
 // tag names (>255 bytes) match C truncation and mark CheckpointIncomplete.
 func TestBladeSerializeTruncatedMarksCheckpointIncomplete(t *testing.T) {
 	sc := BladeExternalScanner{}
-	st := cFaithfulPayload(sc).(*bladeState)
+	st := sc.Create().(*bladeState)
 	longName := strings.Repeat("a", 300)
 	portWantScan(t, "long-tag", portScan(sc, st, longName, bladeValidMask(bladeTokStartTagName)), true, bladeDefaultSymTable[bladeTokStartTagName], 300)
 	buf := make([]byte, 1024)
@@ -111,7 +109,7 @@ func TestBladeEmptyInputAndNoFinalNewlineTerminate(t *testing.T) {
 	for _, src := range inputs {
 		for _, mask := range masks {
 			bladeWithTimeout(t, func() {
-				st := cFaithfulPayload(sc)
+				st := sc.Create()
 				_ = portScan(sc, st, src, mask)
 			})
 		}

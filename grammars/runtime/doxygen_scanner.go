@@ -67,7 +67,7 @@ var doxygenExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(doxygenExternalScannerSpec)
-	scanmode.RegisterScanner(DoxygenExternalScanner{}, (*doxygenState)(nil), false, func(v any) (any, []byte, bool) {
+	scanmode.RegisterScanner(DoxygenExternalScanner{}, (*doxygenState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(DoxygenExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true

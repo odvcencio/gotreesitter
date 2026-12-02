@@ -28,8 +28,8 @@ var pythonExternalScannerSpec = ExternalScannerSpec{
 }
 
 func init() {
-	// A checked port with a behavioural mode: the core serves it (internal/scanmode).
-	scanmode.RegisterScanner(PythonExternalScanner{}, (*pythonScannerState)(nil), true, func(v any) (any, []byte, bool) {
+	// Checked against the pinned C scanner (internal/scanmode).
+	scanmode.RegisterScanner(PythonExternalScanner{}, (*pythonScannerState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(PythonExternalScanner)
 		private, symbols, tokens := pythonruntime.Snapshot(s.PythonExternalScanner)
 		return PythonExternalScanner{PythonExternalScanner: private}, scannerKey(symbols, tokens), true

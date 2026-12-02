@@ -56,8 +56,8 @@ var earthfileExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(earthfileExternalScannerSpec)
-	// Checked against the patched pinned C scanner (cgo_harness scandiff, 600,000 calls); no mode.
-	scanmode.RegisterScanner(EarthfileExternalScanner{}, (*earthfileState)(nil), false, func(v any) (any, []byte, bool) {
+	// Checked against the patched pinned C scanner (cgo_harness scandiff, 600,000 calls).
+	scanmode.RegisterScanner(EarthfileExternalScanner{}, (*earthfileState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(EarthfileExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true

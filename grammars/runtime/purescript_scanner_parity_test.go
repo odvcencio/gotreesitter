@@ -36,9 +36,7 @@ func psWithTimeout(t *testing.T, f func()) {
 
 // TestPurescriptScannerIsRegisteredAndBindsThroughTheCore pins the scanmode registration.
 func TestPurescriptScannerIsRegisteredAndBindsThroughTheCore(t *testing.T) {
-	checkRegisteredScanner(t, "purescript", PurescriptExternalScanner{}, true, func(payload any) bool {
-		return payload.(*psScannerState).On()
-	})
+	checkRegisteredScanner(t, "purescript", PurescriptExternalScanner{})
 }
 
 func TestPurescriptParityEmptyAndNoFinalNewline(t *testing.T) {
@@ -46,7 +44,7 @@ func TestPurescriptParityEmptyAndNoFinalNewline(t *testing.T) {
 		sc := PurescriptExternalScanner{}
 
 		// Empty input at EOF emits EMPTY when valid (C/src/scanner.c:715-719).
-		st := cFaithfulPayload(sc)
+		st := sc.Create()
 		portWantScan(t, "empty file", portScan(sc, st, "", psValidMask(psTokEmpty)), true, psSymOf(psTokEmpty), 0)
 		if len(st.(*psScannerState).indents) != 0 {
 			t.Fatalf("empty file pushed indent: %v", st.(*psScannerState).indents)
@@ -54,7 +52,7 @@ func TestPurescriptParityEmptyAndNoFinalNewline(t *testing.T) {
 
 		// Module-less input without final newline initializes indent stack at col 0
 		// (C/src/scanner.c:733-750).
-		st = cFaithfulPayload(sc)
+		st = sc.Create()
 		portWantScan(t, "no-final-newline init", portScan(sc, st, "x = 1", psValidMask(psTokIndent)), true, psSymOf(psTokIndent), 0)
 		if got := st.(*psScannerState).indents; len(got) != 1 || got[0] != 0 {
 			t.Fatalf("no-final-newline indents = %v, want [0]", got)
@@ -62,13 +60,13 @@ func TestPurescriptParityEmptyAndNoFinalNewline(t *testing.T) {
 
 		// Inline comment without trailing newline terminates cleanly at EOF
 		// (C/src/scanner.c:862-877).
-		st = cFaithfulPayload(sc)
+		st = sc.Create()
 		st.(*psScannerState).indents = []uint16{0}
 		portWantScan(t, "inline comment no newline", portScan(sc, st, "-- no newline", psValidMask(psTokComment)), true, psSymOf(psTokComment), uint32(len("-- no newline")))
 
 		// Unterminated block comment without trailing newline terminates cleanly
 		// without hanging (C/src/scanner.c:967-987).
-		st = cFaithfulPayload(sc)
+		st = sc.Create()
 		st.(*psScannerState).indents = []uint16{0}
 		portWantScan(t, "unterminated block comment", portScan(sc, st, "{- unterminated", psValidMask(psTokComment)), false, 0, 0)
 	})
@@ -76,7 +74,7 @@ func TestPurescriptParityEmptyAndNoFinalNewline(t *testing.T) {
 
 func TestPurescriptParityDeserializePreservesOnShortAndSkipsOddByte(t *testing.T) {
 	sc := PurescriptExternalScanner{}
-	payload := cFaithfulPayload(sc)
+	payload := sc.Create()
 	st := payload.(*psScannerState)
 
 	// Load [2, 6].
@@ -108,7 +106,7 @@ func TestPurescriptParityDeserializePreservesOnShortAndSkipsOddByte(t *testing.T
 
 func TestPurescriptParitySerializeOverflowSetsIncomplete(t *testing.T) {
 	sc := PurescriptExternalScanner{}
-	payload := cFaithfulPayload(sc)
+	payload := sc.Create()
 	st := payload.(*psScannerState)
 
 	st.indents = make([]uint16, 513) // 1026 bytes > 1024 limit
@@ -137,7 +135,7 @@ func TestPurescriptParityElseQuirkAndUnicodeSymbol(t *testing.T) {
 		// without rewinding: on "else x", token("else instance") consumes "else ",
 		// so the second token("else") sees "x" and returns false.
 		sc := PurescriptExternalScanner{}
-		st := cFaithfulPayload(sc)
+		st := sc.Create()
 		st.(*psScannerState).indents = []uint16{0}
 		portWantScan(t, "else x no-rewind", portScan(sc, st, "else x", psValidMask(psTokEnd)), false, 0, 0)
 

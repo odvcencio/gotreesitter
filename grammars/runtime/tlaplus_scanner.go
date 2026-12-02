@@ -107,8 +107,8 @@ var tlaExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(tlaExternalScannerSpec)
-	// Checked against the pinned C scanner (cgo_harness scandiff); no mode.
-	scanmode.RegisterScanner(TlaplusExternalScanner{}, (*tlaNestedScanner)(nil), false, func(v any) (any, []byte, bool) {
+	// Checked against the pinned C scanner (cgo_harness scandiff).
+	scanmode.RegisterScanner(TlaplusExternalScanner{}, (*tlaNestedScanner)(nil), func(v any) (any, []byte, bool) {
 		s := v.(TlaplusExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true

@@ -37,9 +37,6 @@ type ccoreExtScanner struct {
 	reg          scanmode.Registered
 	unregistered bool
 	layers       int
-	// failed is the reason a mode reset failed in close. Once set, every later scan
-	// panics with it before Create, Deserialize or Scan of the scanner is called.
-	failed string
 }
 
 // ccoreValueComparable reports whether v can be compared with == at runtime
@@ -125,14 +122,11 @@ func ccoreScannerMatches(st *ccoreLanguageTables, sc ExternalScanner) bool {
 	return ccoreCustomScannerEqual(sc, private, st.scannerType)
 }
 
-// Reasons a grammar is not served by the core. Binding fails with one of them and
-// the present engine parses.
+// Reasons a grammar is not served by the core.
 const (
 	errScannerNotRegistered = scanmode.ReasonScannerNotRegistered
 	errScannerNil           = scanmode.ReasonScannerNil
 	errPayloadNotRegistered = scanmode.ReasonPayloadNotRegistered
-	errScanModeNotDelivered = scanmode.ReasonModeNotDelivered
-	errModeNotReset         = scanmode.ReasonModeNotReset
 )
 
 // isNilValue reports whether v is a nil interface or holds a nil pointer, map,
@@ -153,7 +147,7 @@ func isNilValue(v any) bool {
 // errScannerNil before any method of it is called. For a built-in scanner
 // registered with scanmode.RegisterScanner, registered is true and reg holds
 // its registration; for any other non-nil custom ExternalScanner, registered is
-// false and the core runs it directly without C-faithful mode switching.
+// false and the core runs it directly.
 func ccoreScannerChain(sc ExternalScanner) (reg scanmode.Registered, registered bool, layers int, reason string) {
 	scanmode.Freeze()
 	for {
@@ -269,9 +263,9 @@ func ccoreScannerSnapshotInfo(sc ExternalScanner) (ExternalScanner, reflect.Type
 
 // ccoreEnter walks a payload created by the chain: order adapter payloads (each
 // marked as driven by the core), then for a registered scanner checks the
-// innermost payload's concrete type and turns on the C-faithful mode when
-// declared. Unregistered custom scanners skip payload type/mode enforcement.
-func ccoreEnter(payload any, reg scanmode.Registered, unregistered bool, layers int) (err error) {
+// innermost payload's concrete type. Unregistered custom scanners skip payload
+// type enforcement.
+func ccoreEnter(payload any, reg scanmode.Registered, unregistered bool, layers int) error {
 	for i := 0; i < layers; i++ {
 		w, ok := payload.(*externalScannerOrderAdapterPayload)
 		if !ok || w == nil {
@@ -281,102 +275,45 @@ func ccoreEnter(payload any, reg scanmode.Registered, unregistered bool, layers 
 		payload = w.inner
 	}
 	if unregistered {
-		if m, ok := payload.(scanmode.CFaithful); ok && !isNilValue(payload) {
-			m.SetCFaithful(true)
-		}
 		return nil
 	}
 	if _, isAdapter := payload.(*externalScannerOrderAdapterPayload); isAdapter || reflect.TypeOf(payload) != reg.Payload {
 		return errors.New(errPayloadNotRegistered)
 	}
-	if reg.NeedsMode {
-		m, ok := payload.(scanmode.CFaithful)
-		if !ok || isNilValue(payload) {
-			return errors.New(errScanModeNotDelivered)
-		}
-		m.SetCFaithful(true)
-	}
 	return nil
 }
 
-// ccoreLeave switches off what ccoreEnter switched on. It clears the flag of every
-// adapter payload (the walk is bounded by layers and ends at the first payload that
-// is not an adapter payload), and then, only for a registered scanner that declares
-// the mode and only for a payload of exactly the registered type, calls
-// SetCFaithful(false) once. It never calls a method on a payload that validation
-// rejected. The cursor is advanced before any call into the port, so a panic in the
-// port ends the walk: it returns errModeNotReset in that case and never calls the
-// setter again.
-func ccoreLeave(payload any, reg scanmode.Registered, unregistered bool, layers int) (err error) {
+// ccoreLeave clears the adapter flag on every order-adapter layer of payload.
+func ccoreLeave(payload any, layers int) {
 	for i := 0; i < layers; i++ {
 		w, ok := payload.(*externalScannerOrderAdapterPayload)
 		if !ok || w == nil {
-			return nil
+			return
 		}
 		next := w.inner
 		w.coreMode = false
 		payload = next
 	}
-	if unregistered {
-		if isNilValue(payload) {
-			return nil
-		}
-		m, ok := payload.(scanmode.CFaithful)
-		if !ok {
-			return nil
-		}
-		defer func() {
-			if recover() != nil {
-				err = errors.New(errModeNotReset)
-			}
-		}()
-		m.SetCFaithful(false)
-		return nil
-	}
-	if !reg.NeedsMode || reflect.TypeOf(payload) != reg.Payload || isNilValue(payload) {
-		return nil
-	}
-	m, ok := payload.(scanmode.CFaithful)
-	if !ok {
-		return nil
-	}
-	defer func() {
-		if recover() != nil {
-			err = errors.New(errModeNotReset)
-		}
-	}()
-	m.SetCFaithful(false)
-	return nil
 }
 
-// ccoreRelease ends the core's use of a payload: the mode goes off, then the scanner's
-// Destroy runs exactly once, so a scanner that pools payloads never publishes one
-// with a mode on while the setter works. If the setter panicked, the payload is still
-// passed to Destroy once and the error is returned: the caller must not use the
-// scanner again.
-func ccoreRelease(sc ExternalScanner, payload any, reg scanmode.Registered, unregistered bool, layers int) error {
-	err := ccoreLeave(payload, reg, unregistered, layers)
+// ccoreRelease ends the core's use of a payload: adapter flags are cleared and
+// the scanner's Destroy runs exactly once.
+func ccoreRelease(sc ExternalScanner, payload any, layers int) {
+	ccoreLeave(payload, layers)
 	sc.Destroy(payload)
-	return err
 }
 
 // newCcoreExtScanner builds the core's scanner hook over sc, or fails with the
 // named reason when the scanner is nil or a registered scanner's payload violates
-// its contract: it creates a probe payload, enters it, and releases it, with the
-// release deferred from the moment the payload exists so that a panic anywhere
-// leaves every flag off and the payload destroyed.
-func newCcoreExtScanner(sc ExternalScanner) (a *ccoreExtScanner, err error) {
+// its contract: it creates a probe payload, enters it, and releases it.
+func newCcoreExtScanner(sc ExternalScanner) (*ccoreExtScanner, error) {
 	reg, registered, layers, reason := ccoreScannerChain(sc)
 	if reason != "" {
 		return nil, errors.New(reason)
 	}
 	unregistered := !registered
 	p := sc.Create()
-	defer func() {
-		if rerr := ccoreRelease(sc, p, reg, unregistered, layers); rerr != nil && err == nil {
-			a, err = nil, rerr
-		}
-	}()
+	defer ccoreRelease(sc, p, layers)
 	if err := ccoreEnter(p, reg, unregistered, layers); err != nil {
 		return nil, err
 	}
@@ -401,14 +338,11 @@ func (a *ccoreExtScanner) scanWithCursor(src []byte, pos int, row, col uint32, c
 			a.el.rangeCursor = nil
 			a.rangeCursor = ccore.ScannerCursor{}
 		}
-		if r := recover(); r != nil { // a panic ends the parse: release the payload with the mode off
+		if r := recover(); r != nil { // a panic ends the parse: release the payload
 			a.close()
 			panic(r)
 		}
 	}()
-	if a.failed != "" { // a failed mode reset ended this hook: the scanner is not called again
-		panic(a.failed)
-	}
 	if !a.live { // ts_parser__external_scanner_create
 		a.payload, a.live = a.sc.Create(), true
 		if err := ccoreEnter(a.payload, a.reg, a.unregistered, a.layers); err != nil {
@@ -459,8 +393,7 @@ func (a *ccoreExtScanner) scanWithCursor(src []byte, pos int, row, col uint32, c
 
 // close destroys the scanner payload if one exists (ts_parser__external_scanner_destroy).
 // The payload is detached and live is cleared before anything of the scanner runs,
-// so a panic in the mode switch or in Destroy leaves one destruction attempt only:
-// a second close does nothing.
+// so a panic in Destroy leaves one destruction attempt only: a second close does nothing.
 func (a *ccoreExtScanner) close() {
 	if !a.live {
 		return
@@ -468,10 +401,7 @@ func (a *ccoreExtScanner) close() {
 	p := a.payload
 	a.payload, a.live = nil, false
 	a.checkpoint = nil
-	if err := ccoreRelease(a.sc, p, a.reg, a.unregistered, a.layers); err != nil {
-		a.failed = err.Error()
-		panic(a.failed)
-	}
+	ccoreRelease(a.sc, p, a.layers)
 }
 
 // hook returns the ccore.ExtScanner for this scanner.

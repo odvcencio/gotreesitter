@@ -97,8 +97,7 @@ var bbExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(bbExternalScannerSpec)
-	// A port with a behavioural mode (internal/scanmode).
-	scanmode.RegisterScanner(BitbakeExternalScanner{}, (*pythonScannerState)(nil), true, func(v any) (any, []byte, bool) {
+	scanmode.RegisterScanner(BitbakeExternalScanner{}, (*pythonScannerState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(BitbakeExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
@@ -148,77 +147,14 @@ func (BitbakeExternalScanner) Create() any {
 }
 func (BitbakeExternalScanner) Destroy(payload any) {}
 
-// Serialize matches tree_sitter_bitbake_external_scanner_serialize (C/src/scanner.c:515-539)
-// in C-faithful mode and preserves the legacy layout otherwise.
+// Serialize matches tree_sitter_bitbake_external_scanner_serialize (C/src/scanner.c:515-539).
 func (BitbakeExternalScanner) Serialize(payload any, buf []byte) int {
-	// Bitbake serialize format: 1 byte f-string flag, 1 byte delim count,
-	// N bytes Delimiters, remaining bytes = Indents[1:] (1 byte each).
-	s := payload.(*pythonScannerState)
-	if s.IsCFaithful() {
-		return pythonruntime.SerializeStateByteIndents(s, buf)
-	}
-	if len(buf) == 0 {
-		return 0
-	}
-	size := 0
-	if s.InsideInterpolatedString {
-		buf[size] = 1
-	} else {
-		buf[size] = 0
-	}
-	size++
-
-	delimCount := len(s.Delimiters)
-	if delimCount > 255 {
-		delimCount = 255
-	}
-	if size >= len(buf) {
-		return size
-	}
-	buf[size] = byte(delimCount)
-	size++
-	for i := 0; i < delimCount && size < len(buf); i++ {
-		buf[size] = byte(s.Delimiters[i])
-		size++
-	}
-	for i := 1; i < len(s.Indents) && size < len(buf); i++ {
-		buf[size] = byte(s.Indents[i])
-		size++
-	}
-	return size
+	return pythonruntime.SerializeStateByteIndents(payload.(*pythonScannerState), buf)
 }
 
-// Deserialize matches tree_sitter_bitbake_external_scanner_deserialize (C/src/scanner.c:541-565)
-// in C-faithful mode and preserves the legacy layout otherwise.
+// Deserialize matches tree_sitter_bitbake_external_scanner_deserialize (C/src/scanner.c:541-565).
 func (BitbakeExternalScanner) Deserialize(payload any, buf []byte) {
-	s := payload.(*pythonScannerState)
-	if s.IsCFaithful() {
-		pythonruntime.DeserializeStateByteIndents(s, buf)
-		return
-	}
-	s.Delimiters = s.Delimiters[:0]
-	s.Indents = s.Indents[:0]
-	s.Indents = append(s.Indents, 0)
-	s.InsideInterpolatedString = false
-
-	if len(buf) == 0 {
-		return
-	}
-	size := 0
-	s.InsideInterpolatedString = buf[size] != 0
-	size++
-	if size >= len(buf) {
-		return
-	}
-	delimCount := int(buf[size])
-	size++
-	for i := 0; i < delimCount && size < len(buf); i++ {
-		s.Delimiters = append(s.Delimiters, pyDelimiter(buf[size]))
-		size++
-	}
-	for ; size < len(buf); size++ {
-		s.Indents = append(s.Indents, uint16(buf[size]))
-	}
+	pythonruntime.DeserializeStateByteIndents(payload.(*pythonScannerState), buf)
 }
 
 func (sc BitbakeExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {

@@ -3,9 +3,6 @@
 package grammarruntime
 
 import (
-	"strings"
-	"unicode"
-
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
@@ -82,8 +79,7 @@ var bladeExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(bladeExternalScannerSpec)
-	// A port with a behavioural mode (internal/scanmode).
-	scanmode.RegisterScanner(BladeExternalScanner{}, (*bladeState)(nil), true, func(v any) (any, []byte, bool) {
+	scanmode.RegisterScanner(BladeExternalScanner{}, (*bladeState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(BladeExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
@@ -94,18 +90,13 @@ func init() {
 }
 
 type bladeState struct {
-	scanmode.Flag      // the C-faithful mode, set by the core adapter
-	tags               []htmlTag
-	ctags              []htmlCTag // the tag stack of the C-faithful mode (blade_scanner_c.go)
+	ctags              []htmlCTag
 	checkpointComplete bool
 }
 
 func (s *bladeState) CheckpointIncomplete() bool { return !s.checkpointComplete }
 
-// BladeExternalScanner handles HTML tag tracking for Blade templates. It
-// reuses the shared HTML scanning infrastructure (html_tags.go,
-// blade_scanner.go) that is also used by the angular, astro, html, svelte,
-// and vue scanners.
+// BladeExternalScanner handles HTML tag tracking for Blade templates.
 type BladeExternalScanner struct {
 	symbols         [bladeTokenCount]gotreesitter.Symbol
 	externalToToken []int
@@ -128,26 +119,18 @@ func (BladeExternalScanner) Destroy(payload any) {}
 
 func (BladeExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*bladeState)
-	if s.On() {
-		n, complete := bladeSerializeC(s.ctags, buf)
-		s.checkpointComplete = complete
-		return n
-	}
-	return htmlSerializeTags(s.tags, buf)
+	n, complete := bladeSerializeC(s.ctags, buf)
+	s.checkpointComplete = complete
+	return n
 }
 
 func (BladeExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*bladeState)
-	if s.On() {
-		s.ctags = bladeDeserializeC(buf)
-		return
-	}
-	s.tags = htmlDeserializeTagsInto(s.tags, buf)
+	s.ctags = bladeDeserializeC(buf)
 }
 
 func (s BladeExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	st := payload.(*bladeState)
-	lx := &goLexerAdapter{lexer}
 
 	if len(s.externalToToken) > 0 {
 		var semanticValid [bladeTokenCount]bool
@@ -162,57 +145,7 @@ func (s BladeExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexe
 		}
 		validSymbols = semanticValid[:]
 	}
-	symbols := s.symbolTable()
-	if st.On() {
-		return bladeScanC(st, lexer, validSymbols, symbols)
-	}
-
-	// Raw text in script/style tags
-	if bladeValid(validSymbols, bladeTokRawText) && !bladeValid(validSymbols, bladeTokStartTagName) &&
-		!bladeValid(validSymbols, bladeTokEndTagName) {
-		return htmlScanRawText(lx, st.tags, symbols[bladeTokRawText], lexer)
-	}
-
-	// Skip whitespace
-	for unicode.IsSpace(lexer.Lookahead()) {
-		lexer.Advance(true)
-	}
-
-	switch lexer.Lookahead() {
-	case '<':
-		lexer.MarkEnd()
-		lexer.Advance(false)
-
-		if lexer.Lookahead() == '!' {
-			lexer.Advance(false)
-			return htmlScanComment(lx, symbols[bladeTokComment], lexer)
-		}
-
-		if bladeValid(validSymbols, bladeTokImplicitEndTag) {
-			return bladeScanImplicitEndTag(lx, &st.tags, symbols[bladeTokImplicitEndTag], lexer)
-		}
-
-	case 0:
-		if bladeValid(validSymbols, bladeTokImplicitEndTag) {
-			return bladeScanImplicitEndTag(lx, &st.tags, symbols[bladeTokImplicitEndTag], lexer)
-		}
-
-	case '/':
-		if bladeValid(validSymbols, bladeTokSelfClosingTagDelim) {
-			return htmlScanSelfClosingDelim(lx, &st.tags, symbols[bladeTokSelfClosingTagDelim], lexer)
-		}
-
-	default:
-		if (bladeValid(validSymbols, bladeTokStartTagName) || bladeValid(validSymbols, bladeTokEndTagName)) &&
-			!bladeValid(validSymbols, bladeTokRawText) {
-			if bladeValid(validSymbols, bladeTokStartTagName) {
-				return htmlScanStartTagName(lx, &st.tags, symbols[bladeTokStartTagName], symbols[bladeTokScriptStartTagName], symbols[bladeTokStyleStartTagName], 0, lexer)
-			}
-			return bladeScanEndTagName(lx, &st.tags, symbols[bladeTokEndTagName], symbols[bladeTokErroneousEndTagName], lexer)
-		}
-	}
-
-	return false
+	return bladeScanC(st, lexer, validSymbols, s.symbolTable())
 }
 
 func (s BladeExternalScanner) symbolTable() *[bladeTokenCount]gotreesitter.Symbol {
@@ -220,112 +153,4 @@ func (s BladeExternalScanner) symbolTable() *[bladeTokenCount]gotreesitter.Symbo
 		return &bladeDefaultSymTable
 	}
 	return &s.symbols
-}
-
-func bladeValid(vs []bool, i int) bool { return i < len(vs) && vs[i] }
-
-// --- Blade-specific tag matching (upstream b5291d1b: scoped slots) ---
-//
-// tree-sitter-blade@b5291d1b (PR #133, "support scoped slots") added an
-// X_SLOT tag type to src/tag.h: a bare closing "</x-slot>" now matches any
-// open "<x-slot:name>" tag, in addition to the existing exact-name match. The
-// upstream src/scanner.c diff itself only gates name serialization on
-// `tag.type == CUSTOM || tag.type == X_SLOT` (serialize/deserialize); the
-// matching behavior lives in tag_eq (src/tag.h), which scan_end_tag_name and
-// scan_implicit_end_tag call.
-//
-// blade_scanner.go and html_tags.go are shared with angular, astro, html,
-// svelte, and vue, so this rule is implemented here against the existing
-// htmlTagCustom bucket instead of touching htmlTagEq, keeping the shared
-// helper's behavior unchanged for every other language.
-
-const bladeXSlotTagName = "X-SLOT"
-
-// bladeIsXSlotName reports whether name is the bare "X-SLOT" tag or a
-// specifically named "X-SLOT:name" tag. Both map to htmlTagCustom in the
-// shared tag model; upstream tag_type_for_name classifies both as X_SLOT.
-func bladeIsXSlotName(name string) bool {
-	return name == bladeXSlotTagName || strings.HasPrefix(name, bladeXSlotTagName+":")
-}
-
-// bladeTagEq mirrors htmlTagEq and adds upstream tag_eq's X_SLOT rule: a
-// bare "X-SLOT" closing tag matches any open "X-SLOT" or "X-SLOT:name" tag,
-// on top of the ordinary exact-name match every other custom tag already
-// gets from htmlTagEq.
-func bladeTagEq(a, b *htmlTag) bool {
-	if a.tagType != b.tagType {
-		return false
-	}
-	if a.tagType == htmlTagCustom && bladeIsXSlotName(a.customName) && b.customName == bladeXSlotTagName {
-		return true
-	}
-	return htmlTagEq(a, b)
-}
-
-// bladeScanEndTagName ports scan_end_tag_name 1:1, using bladeTagEq so a
-// bare "</x-slot>" can close a specifically named "<x-slot:name>" tag.
-func bladeScanEndTagName(lx htmlLexer, tags *[]htmlTag, endSym, errEndSym gotreesitter.Symbol, lexer *gotreesitter.ExternalLexer) bool {
-	tagName := htmlScanTagName(lx)
-	if len(tagName) == 0 {
-		return false
-	}
-
-	tag := htmlTagForName(tagName)
-	lx.markEnd()
-	if len(*tags) > 0 && bladeTagEq(&(*tags)[len(*tags)-1], &tag) {
-		*tags = (*tags)[:len(*tags)-1]
-		lexer.SetResultSymbol(endSym)
-	} else {
-		lexer.SetResultSymbol(errEndSym)
-	}
-	return true
-}
-
-// bladeScanImplicitEndTag ports scan_implicit_end_tag 1:1, using bladeTagEq
-// for the same reason as bladeScanEndTagName.
-func bladeScanImplicitEndTag(lx htmlLexer, tags *[]htmlTag, implicitEndTagSym gotreesitter.Symbol, lexer *gotreesitter.ExternalLexer) bool {
-	var parent *htmlTag
-	if len(*tags) > 0 {
-		parent = &(*tags)[len(*tags)-1]
-	}
-
-	isClosingTag := false
-	if lx.lookahead() == '/' {
-		isClosingTag = true
-		lx.advance(false)
-	} else {
-		if parent != nil && htmlTagIsVoid(parent) {
-			*tags = (*tags)[:len(*tags)-1]
-			lexer.SetResultSymbol(implicitEndTagSym)
-			return true
-		}
-	}
-
-	tagName := htmlScanTagName(lx)
-	if len(tagName) == 0 && !lx.eof() {
-		return false
-	}
-
-	nextTag := htmlTagForName(tagName)
-
-	if isClosingTag {
-		if len(*tags) > 0 && bladeTagEq(&(*tags)[len(*tags)-1], &nextTag) {
-			return false
-		}
-		for i := len(*tags); i > 0; i-- {
-			if (*tags)[i-1].tagType == nextTag.tagType {
-				*tags = (*tags)[:len(*tags)-1]
-				lexer.SetResultSymbol(implicitEndTagSym)
-				return true
-			}
-		}
-	} else if parent != nil &&
-		(!htmlTagCanContain(parent, &nextTag) ||
-			((parent.tagType == htmlTagHtml || parent.tagType == htmlTagHead || parent.tagType == htmlTagBody) && lx.eof())) {
-		*tags = (*tags)[:len(*tags)-1]
-		lexer.SetResultSymbol(implicitEndTagSym)
-		return true
-	}
-
-	return false
 }

@@ -212,8 +212,8 @@ var perlExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(perlExternalScannerSpec)
-	// Checked against the pinned C scanner (cgo_harness scandiff); no mode.
-	scanmode.RegisterScanner(PerlExternalScanner{}, (*plState)(nil), false, func(v any) (any, []byte, bool) {
+	// Checked against the pinned C scanner (cgo_harness scandiff).
+	scanmode.RegisterScanner(PerlExternalScanner{}, (*plState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(PerlExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true

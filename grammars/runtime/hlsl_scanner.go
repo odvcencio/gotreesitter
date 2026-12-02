@@ -57,10 +57,10 @@ var hlslExternalScannerSpec = ExternalScannerSpec{
 func init() {
 	RegisterExternalScannerSpec(hlslExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls)
-	// with the C-faithful mode on, on the safe-state runs: the pinned C scanner
-	// asserts on non-multiple-of-4 lengths and overflows past its 16-character
-	// delimiter on forged saved states (C/src/scanner.c:135-143).
-	scanmode.RegisterScanner(HlslExternalScanner{}, (*hlslState)(nil), true, func(v any) (any, []byte, bool) {
+	// on safe-state runs: the pinned C scanner asserts on non-multiple-of-4 lengths
+	// and overflows past its 16-character delimiter on forged saved states
+	// (C/src/scanner.c:135-143).
+	scanmode.RegisterScanner(HlslExternalScanner{}, (*hlslState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(HlslExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
@@ -107,27 +107,18 @@ func (s HlslExternalScanner) symbolTable() *[hlslTokenCount]gotreesitter.Symbol 
 	return &s.symbols
 }
 
-// hlslState holds the raw-string delimiter state and C-faithful mode flag for
-// HLSL (C/src/scanner.c:13-16).
+// hlslState holds the raw-string delimiter state for HLSL (C/src/scanner.c:13-16).
 type hlslState struct {
-	scanmode.Flag
 	rawStringState
 }
 
 func (HlslExternalScanner) Create() any         { return &hlslState{} }
 func (HlslExternalScanner) Destroy(payload any) {}
 func (HlslExternalScanner) Serialize(payload any, buf []byte) int {
-	if st := payload.(*hlslState); st.On() {
-		return rawStringSerializePinnedC(&st.rawStringState, buf)
-	}
-	return rawStringSerialize(&payload.(*hlslState).rawStringState, buf)
+	return rawStringSerializePinnedC(&payload.(*hlslState).rawStringState, buf)
 }
 func (HlslExternalScanner) Deserialize(payload any, buf []byte) {
-	if st := payload.(*hlslState); st.On() {
-		rawStringDeserializePinnedC(&st.rawStringState, buf)
-		return
-	}
-	rawStringDeserialize(&payload.(*hlslState).rawStringState, buf)
+	rawStringDeserializePinnedC(&payload.(*hlslState).rawStringState, buf)
 }
 
 func (s HlslExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
@@ -145,12 +136,7 @@ func (s HlslExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer
 		validSymbols = semanticValid[:]
 	}
 	syms := s.symbolTable()
-	if st := payload.(*hlslState); st.On() {
-		return rawStringScanPinnedC(&st.rawStringState, lexer, validSymbols,
-			hlslTokRawStringDelimiter, hlslTokRawStringContent,
-			syms[hlslTokRawStringDelimiter], syms[hlslTokRawStringContent])
-	}
-	return rawStringScan(&payload.(*hlslState).rawStringState, lexer, validSymbols,
+	return rawStringScanPinnedC(&payload.(*hlslState).rawStringState, lexer, validSymbols,
 		hlslTokRawStringDelimiter, hlslTokRawStringContent,
 		syms[hlslTokRawStringDelimiter], syms[hlslTokRawStringContent])
 }

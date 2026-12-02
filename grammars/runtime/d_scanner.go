@@ -66,8 +66,8 @@ var dExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(dExternalScannerSpec)
-	// Qualified against the pinned C scanner. Only the core enters scanner mode.
-	scanmode.RegisterScanner(DExternalScanner{}, (*scanmode.Flag)(nil), true, func(value any) (any, []byte, bool) {
+	// Qualified against the pinned C scanner.
+	scanmode.RegisterScanner(DExternalScanner{}, nil, func(value any) (any, []byte, bool) {
 		scanner := value.(DExternalScanner)
 		scanner.externalToToken = append([]int(nil), scanner.externalToToken...)
 		return scanner, scannerKey(scanner.symbols[:], scanner.externalToToken), true
@@ -95,7 +95,7 @@ func (DExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) 
 	return s
 }
 
-func (DExternalScanner) Create() any                           { return &scanmode.Flag{} }
+func (DExternalScanner) Create() any                           { return nil }
 func (DExternalScanner) Destroy(payload any)                   {}
 func (DExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
 func (DExternalScanner) Deserialize(payload any, buf []byte)   {}
@@ -141,7 +141,6 @@ func (s DExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, v
 	symbols := s.symbolTable()
 
 	c := lexer.Lookahead()
-	faithful := scanmode.Of(payload)
 	startOfLine := lexer.Column() == 0
 
 	// After-EOF token: consume all remaining input.
@@ -155,7 +154,7 @@ func (s DExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, v
 	}
 
 	// Skip whitespace.
-	for dIsScannerSpace(c, faithful) && c != 0 {
+	for dIsScannerSpace(c) && c != 0 {
 		if dIsEOL(c) {
 			startOfLine = true
 		}
@@ -165,7 +164,7 @@ func (s DExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, v
 
 	// Directive: # at start of line.
 	if c == '#' && startOfLine {
-		return dMatchDirective(lexer, validSymbols, symbols, faithful)
+		return dMatchDirective(lexer, validSymbols, symbols)
 	}
 
 	if lexer.Lookahead() == 0 { // EOF after whitespace
@@ -174,12 +173,12 @@ func (s DExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, v
 
 	// Number literals.
 	if c == '.' || (c >= '0' && c <= '9') {
-		return dMatchNumber(lexer, validSymbols, symbols, faithful)
+		return dMatchNumber(lexer, validSymbols, symbols)
 	}
 
 	// !in and !is operators.
 	if c == '!' {
-		return dMatchNotInIs(lexer, validSymbols, symbols, faithful)
+		return dMatchNotInIs(lexer, validSymbols, symbols)
 	}
 
 	// Delimited string: q"..."
@@ -195,14 +194,11 @@ func dIsEOL(c rune) bool {
 }
 
 // tree-sitter-d src/scanner.c:515-522 uses C-locale whitespace.
-func dIsScannerSpace(c rune, faithful bool) bool {
-	if !faithful {
-		return unicode.IsSpace(c) || dIsEOL(c)
-	}
+func dIsScannerSpace(c rune) bool {
 	return c == ' ' || c >= '\t' && c <= '\r' || dIsEOL(c)
 }
 
-func dMatchDirective(lexer *gotreesitter.ExternalLexer, valid []bool, symbols *[dTokenCount]gotreesitter.Symbol, faithful bool) bool {
+func dMatchDirective(lexer *gotreesitter.ExternalLexer, valid []bool, symbols *[dTokenCount]gotreesitter.Symbol) bool {
 	if !dValid(valid, dTokDirective) {
 		return false
 	}
@@ -213,7 +209,7 @@ func dMatchDirective(lexer *gotreesitter.ExternalLexer, valid []bool, symbols *[
 		return false
 	}
 	// Skip spaces (not newlines)
-	for dIsScannerSpace(c, faithful) && c != 0 {
+	for dIsScannerSpace(c) && c != 0 {
 		if dIsEOL(c) {
 			return false
 		}
@@ -234,15 +230,12 @@ func dMatchDirective(lexer *gotreesitter.ExternalLexer, valid []bool, symbols *[
 
 // tree-sitter-d src/scanner.c:380-391 distinguishes a decoder error from
 // a decoded replacement character when choosing a numeric suffix.
-func dNumberLookahead(lexer *gotreesitter.ExternalLexer, faithful bool) rune {
-	if faithful {
-		return rune(scanmode.CLookahead(lexer))
-	}
-	return lexer.Lookahead()
+func dNumberLookahead(lexer *gotreesitter.ExternalLexer) rune {
+	return rune(scanmode.CLookahead(lexer))
 }
 
-func dMatchNumber(lexer *gotreesitter.ExternalLexer, valid []bool, symbols *[dTokenCount]gotreesitter.Symbol, faithful bool) bool {
-	c := dNumberLookahead(lexer, faithful)
+func dMatchNumber(lexer *gotreesitter.ExternalLexer, valid []bool, symbols *[dTokenCount]gotreesitter.Symbol) bool {
+	c := dNumberLookahead(lexer)
 	isHex := false
 	isBin := false
 	hasDot := false
@@ -251,14 +244,14 @@ func dMatchNumber(lexer *gotreesitter.ExternalLexer, valid []bool, symbols *[dTo
 
 	if c == '.' {
 		lexer.Advance(false)
-		c = dNumberLookahead(lexer, faithful)
+		c = dNumberLookahead(lexer)
 		if c < '0' || c > '9' {
 			return false
 		}
 		hasDot = true
 	} else if c == '0' {
 		lexer.Advance(false)
-		c = dNumberLookahead(lexer, faithful)
+		c = dNumberLookahead(lexer)
 		switch c {
 		case 'b', 'B':
 			isBin = true
@@ -276,8 +269,8 @@ func dMatchNumber(lexer *gotreesitter.ExternalLexer, valid []bool, symbols *[dTo
 	}
 
 	done := false
-	for dNumberLookahead(lexer, faithful) != 0 && !done {
-		c = dNumberLookahead(lexer, faithful)
+	for dNumberLookahead(lexer) != 0 && !done {
+		c = dNumberLookahead(lexer)
 		if c > 0x7f || unicode.IsSpace(c) || c == ';' {
 			break
 		}
@@ -303,7 +296,7 @@ func dMatchNumber(lexer *gotreesitter.ExternalLexer, valid []bool, symbols *[dTo
 			}
 			lexer.MarkEnd()
 			lexer.Advance(false)
-			c = dNumberLookahead(lexer, faithful)
+			c = dNumberLookahead(lexer)
 			if (c >= '0' && c <= '9') || (isHex && dIsXDigit(c)) {
 				hasDot = true
 				continue
@@ -331,7 +324,7 @@ func dMatchNumber(lexer *gotreesitter.ExternalLexer, valid []bool, symbols *[dTo
 				return false
 			}
 			lexer.Advance(false)
-			c = dNumberLookahead(lexer, faithful)
+			c = dNumberLookahead(lexer)
 			if c == '+' || c == '-' {
 				lexer.Advance(false)
 			}
@@ -347,10 +340,10 @@ func dMatchNumber(lexer *gotreesitter.ExternalLexer, valid []bool, symbols *[dTo
 	if !hasDigit {
 		return false
 	}
-	return dMatchNumberSuffix(lexer, valid, hasDot || inExp, symbols, faithful)
+	return dMatchNumberSuffix(lexer, valid, hasDot || inExp, symbols)
 }
 
-func dMatchNumberSuffix(lexer *gotreesitter.ExternalLexer, valid []bool, isFloat bool, symbols *[dTokenCount]gotreesitter.Symbol, faithful bool) bool {
+func dMatchNumberSuffix(lexer *gotreesitter.ExternalLexer, valid []bool, isFloat bool, symbols *[dTokenCount]gotreesitter.Symbol) bool {
 	seenL := false
 	seenI := false
 	seenU := false
@@ -358,8 +351,8 @@ func dMatchNumberSuffix(lexer *gotreesitter.ExternalLexer, valid []bool, isFloat
 	tok := 0 // 0=unset, dTokIntLiteral or dTokFloatLiteral
 	done := false
 
-	for dNumberLookahead(lexer, faithful) != 0 && !done {
-		c := dNumberLookahead(lexer, faithful)
+	for dNumberLookahead(lexer) != 0 && !done {
+		c := dNumberLookahead(lexer)
 		switch c {
 		case 'u', 'U':
 			if seenU || seenI || seenF || isFloat {
@@ -392,7 +385,7 @@ func dMatchNumberSuffix(lexer *gotreesitter.ExternalLexer, valid []bool, isFloat
 		}
 	}
 
-	c := dNumberLookahead(lexer, faithful)
+	c := dNumberLookahead(lexer)
 	if dIsAlphaNum(c) || (c > 0x7f && !dIsEOL(c)) {
 		return false
 	}
@@ -414,7 +407,7 @@ func dMatchNumberSuffix(lexer *gotreesitter.ExternalLexer, valid []bool, isFloat
 
 // tree-sitter-d src/scanner.c:432-473 checks the selected token before
 // consuming its last letter and uses the C-locale word boundary.
-func dMatchNotInIs(lexer *gotreesitter.ExternalLexer, valid []bool, symbols *[dTokenCount]gotreesitter.Symbol, faithful bool) bool {
+func dMatchNotInIs(lexer *gotreesitter.ExternalLexer, valid []bool, symbols *[dTokenCount]gotreesitter.Symbol) bool {
 	if !dValid(valid, dTokNotIn) && !dValid(valid, dTokNotIs) {
 		return false
 	}
@@ -422,7 +415,7 @@ func dMatchNotInIs(lexer *gotreesitter.ExternalLexer, valid []bool, symbols *[dT
 	lexer.Advance(false)
 	// Skip whitespace
 	for c := lexer.Lookahead(); c != 0; c = lexer.Lookahead() {
-		if !dIsScannerSpace(c, faithful) {
+		if !dIsScannerSpace(c) {
 			break
 		}
 		lexer.Advance(false)
@@ -441,16 +434,13 @@ func dMatchNotInIs(lexer *gotreesitter.ExternalLexer, valid []bool, symbols *[dT
 	default:
 		return false
 	}
-	if faithful && !dValid(valid, token) {
+	if !dValid(valid, token) {
 		return false
 	}
 	lexer.Advance(false)
 	// Must not be followed by alphanumeric
 	c := lexer.Lookahead()
-	if dIsAlphaNum(c) || !faithful && c == '_' || (c > 0x7f && !dIsEOL(c)) {
-		return false
-	}
-	if !dValid(valid, token) {
+	if dIsAlphaNum(c) || (c > 0x7f && !dIsEOL(c)) {
 		return false
 	}
 	lexer.MarkEnd()

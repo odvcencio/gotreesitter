@@ -15,7 +15,7 @@ func TestDjotScannerCParityReproducers(t *testing.T) {
 	t.Run("nul-byte-is-not-eof", func(t *testing.T) {
 		// C/src/scanner.c:3133: EOF_OR_NEWLINE requires lexer->eof(lexer),
 		// not a NUL byte inside the input.
-		p := cFaithfulPayload(sc)
+		p := sc.Create()
 		valid := make([]bool, djotTokenCount)
 		valid[djotTokEOFOrNewline] = true
 		got := portScanAt(sc, p, "\xff\x00", 1, valid)
@@ -27,7 +27,7 @@ func TestDjotScannerCParityReproducers(t *testing.T) {
 	t.Run("square-bracket-fallback-emits-mark-begin", func(t *testing.T) {
 		// C/src/scanner.c:2778-2829: in fallback mode, SQUARE_BRACKET_SPAN
 		// updates lookahead flags and still emits SQUARE_BRACKET_SPAN_MARK_BEGIN.
-		p := cFaithfulPayload(sc)
+		p := sc.Create()
 		valid := make([]bool, djotTokenCount)
 		valid[djotTokSquareBracketSpanMarkBegin] = true
 		valid[djotTokInFallback] = true
@@ -41,11 +41,11 @@ func TestDjotScannerCParityReproducers(t *testing.T) {
 			defer close(done)
 			valid := make([]bool, djotTokenCount)
 			valid[djotTokEOFOrNewline] = true
-			p := cFaithfulPayload(sc)
+			p := sc.Create()
 			got := portScan(sc, p, "", valid)
 			portWantScan(t, "empty", got, true, djotDefaultSymTable[djotTokEOFOrNewline], 0)
 
-			p2 := cFaithfulPayload(sc)
+			p2 := sc.Create()
 			got2 := portScanAt(sc, p2, "hello", 5, valid)
 			portWantScan(t, "no-newline-eof", got2, true, djotDefaultSymTable[djotTokEOFOrNewline], 5)
 		}()
@@ -57,7 +57,7 @@ func TestDjotScannerCParityReproducers(t *testing.T) {
 	})
 
 	t.Run("short-deserialize-buffer-safe", func(t *testing.T) {
-		p := cFaithfulPayload(sc)
+		p := sc.Create()
 		sc.Deserialize(p, []byte{1, 2})
 		var buf [64]byte
 		if n := sc.Serialize(p, buf[:]); n != 5 {

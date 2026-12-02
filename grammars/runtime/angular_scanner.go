@@ -3,8 +3,6 @@
 package grammarruntime
 
 import (
-	"unicode"
-
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
@@ -100,8 +98,7 @@ var angularExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(angularExternalScannerSpec)
-	// A port with a behavioural mode (internal/scanmode).
-	scanmode.RegisterScanner(AngularExternalScanner{}, (*angularState)(nil), true, func(v any) (any, []byte, bool) {
+	scanmode.RegisterScanner(AngularExternalScanner{}, (*angularState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(AngularExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
@@ -112,8 +109,6 @@ func init() {
 }
 
 type angularState struct {
-	scanmode.Flag
-	tags               []htmlTag
 	exactTags          []angularExactTag
 	checkpointComplete bool
 }
@@ -121,9 +116,7 @@ type angularState struct {
 func (s *angularState) CheckpointIncomplete() bool { return !s.checkpointComplete }
 
 // AngularExternalScanner handles HTML tag tracking plus Angular-specific
-// interpolation for Angular templates. It reuses the shared HTML scanning
-// infrastructure (html_tags.go, blade_scanner.go) that is also used by the
-// astro, blade, html, svelte, and vue scanners.
+// interpolation for Angular templates.
 type AngularExternalScanner struct {
 	symbols         [angularTokenCount]gotreesitter.Symbol
 	externalToToken []int
@@ -146,21 +139,14 @@ func (AngularExternalScanner) Destroy(payload any) {}
 
 func (AngularExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*angularState)
-	if s.On() {
-		n, complete := angularSerializeExact(s.exactTags, buf)
-		s.checkpointComplete = complete
-		return n
-	}
-	return htmlSerializeTags(s.tags, buf)
+	n, complete := angularSerializeExact(s.exactTags, buf)
+	s.checkpointComplete = complete
+	return n
 }
 
 func (AngularExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*angularState)
-	if s.On() {
-		s.exactTags = angularDeserializeExact(buf)
-		return
-	}
-	s.tags = htmlDeserializeTagsInto(s.tags, buf)
+	s.exactTags = angularDeserializeExact(buf)
 }
 
 func (s AngularExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
@@ -179,108 +165,7 @@ func (s AngularExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLe
 		}
 		validSymbols = semanticValid[:]
 	}
-	symbols := s.symbolTable()
-	if st.On() {
-		return angularScanExact(&st.exactTags, lexer, validSymbols, symbols)
-	}
-	lx := &goLexerAdapter{lexer}
-
-	if angularValid(validSymbols, angularTokRawText) && !angularValid(validSymbols, angularTokStartTagName) &&
-		!angularValid(validSymbols, angularTokEndTagName) {
-		return htmlScanRawText(lx, st.tags, symbols[angularTokRawText], lexer)
-	}
-
-	for unicode.IsSpace(lexer.Lookahead()) {
-		lexer.Advance(true)
-	}
-
-	switch lexer.Lookahead() {
-	case '<':
-		lexer.MarkEnd()
-		lexer.Advance(false)
-
-		if lexer.Lookahead() == '!' {
-			lexer.Advance(false)
-			return htmlScanComment(lx, symbols[angularTokComment], lexer)
-		}
-
-		if angularValid(validSymbols, angularTokImplicitEndTag) {
-			return htmlScanImplicitEndTag(lx, &st.tags, symbols[angularTokImplicitEndTag], lexer)
-		}
-
-	case 0:
-		if angularValid(validSymbols, angularTokImplicitEndTag) {
-			return htmlScanImplicitEndTag(lx, &st.tags, symbols[angularTokImplicitEndTag], lexer)
-		}
-
-	case '/':
-		if angularValid(validSymbols, angularTokSelfClosingTagDelim) {
-			return htmlScanSelfClosingDelim(lx, &st.tags, symbols[angularTokSelfClosingTagDelim], lexer)
-		}
-
-	case '{':
-		if angularValid(validSymbols, angularTokInterpolationStart) {
-			lexer.MarkEnd()
-			lexer.Advance(false)
-			if lexer.Lookahead() == '{' {
-				lexer.Advance(false)
-				lexer.MarkEnd()
-				st.tags = append(st.tags, htmlTag{tagType: htmlTagInterpolation})
-				lexer.SetResultSymbol(symbols[angularTokInterpolationStart])
-				return true
-			}
-		}
-
-	case '}':
-		if angularValid(validSymbols, angularTokInterpolationEnd) {
-			lexer.MarkEnd()
-			lexer.Advance(false)
-			if lexer.Lookahead() == '}' && len(st.tags) > 0 &&
-				st.tags[len(st.tags)-1].tagType == htmlTagInterpolation {
-				lexer.Advance(false)
-				lexer.MarkEnd()
-				st.tags = st.tags[:len(st.tags)-1]
-				lexer.SetResultSymbol(symbols[angularTokInterpolationEnd])
-				return true
-			}
-		}
-
-	case '@':
-		if angularValid(validSymbols, angularTokControlFlowStart) {
-			lexer.Advance(false)
-			lexer.MarkEnd()
-			lexer.SetResultSymbol(symbols[angularTokControlFlowStart])
-			return true
-		}
-
-	case '"':
-		// tree-sitter-angular@6a31043: lex a bare `""` as one
-		// EMPTY_QUOTED_STRING token when the grammar asks for it (used by
-		// `_binding_assignment` to alias `=""` without an expression
-		// between the quotes), instead of two independent double-quote
-		// tokens with nothing between them.
-		if angularValid(validSymbols, angularTokEmptyQuotedString) {
-			lexer.MarkEnd()
-			lexer.Advance(false)
-			if lexer.Lookahead() == '"' {
-				lexer.Advance(false)
-				lexer.MarkEnd()
-				lexer.SetResultSymbol(symbols[angularTokEmptyQuotedString])
-				return true
-			}
-		}
-
-	default:
-		if (angularValid(validSymbols, angularTokStartTagName) || angularValid(validSymbols, angularTokEndTagName)) &&
-			!angularValid(validSymbols, angularTokRawText) {
-			if angularValid(validSymbols, angularTokStartTagName) {
-				return htmlScanStartTagName(lx, &st.tags, symbols[angularTokStartTagName], symbols[angularTokScriptStartTagName], symbols[angularTokStyleStartTagName], 0, lexer)
-			}
-			return htmlScanEndTagName(lx, &st.tags, symbols[angularTokEndTagName], symbols[angularTokErroneousEndTagName], lexer)
-		}
-	}
-
-	return false
+	return angularScanExact(&st.exactTags, lexer, validSymbols, s.symbolTable())
 }
 
 func (s AngularExternalScanner) symbolTable() *[angularTokenCount]gotreesitter.Symbol {
@@ -289,5 +174,3 @@ func (s AngularExternalScanner) symbolTable() *[angularTokenCount]gotreesitter.S
 	}
 	return &s.symbols
 }
-
-func angularValid(vs []bool, i int) bool { return i < len(vs) && vs[i] }

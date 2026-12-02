@@ -47,7 +47,7 @@ var squirrelExternalScannerSpec = ExternalScannerSpec{
 func init() {
 	RegisterExternalScannerSpec(squirrelExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff); stateless, no mode.
-	scanmode.RegisterScanner(SquirrelExternalScanner{}, nil, false, func(v any) (any, []byte, bool) {
+	scanmode.RegisterScanner(SquirrelExternalScanner{}, nil, func(v any) (any, []byte, bool) {
 		s := v.(SquirrelExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true

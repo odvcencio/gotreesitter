@@ -16,7 +16,7 @@ func TestVhdlScannerParityReproducers(t *testing.T) {
 
 	t.Run("12-byte-c-struct-state-layout", func(t *testing.T) {
 		// C/src/scanner.c:31-36, :92-102: 12-byte struct memcpy.
-		p := cFaithfulPayload(sc)
+		p := sc.Create()
 		want := make([]byte, 12)
 		want[0] = 1                                                    // is_in_directive
 		want[1] = 1                                                    // is_block_comment
@@ -41,7 +41,7 @@ func TestVhdlScannerParityReproducers(t *testing.T) {
 	t.Run("underscore-prefix-identifier-expecting-letter", func(t *testing.T) {
 		// C/src/TokenTree.inc:102-109 attaches IDENTIFIER_EXPECTING_LETTER on
 		// the '_' node itself, so "std_foo" resolves to IDENTIFIER.
-		p := cFaithfulPayload(sc)
+		p := sc.Create()
 		valid := make([]bool, vhdlTokenCount)
 		valid[vhdlIDENTIFIER] = true
 		lx := newPortParityLexer([]byte("std_foo "), 0, 0, 0)
@@ -54,7 +54,7 @@ func TestVhdlScannerParityReproducers(t *testing.T) {
 
 	t.Run("nul-inside-comment-not-eof", func(t *testing.T) {
 		// C/src/scanner.c:272 uses lexer->eof(lexer) rather than lookahead != 0.
-		p := cFaithfulPayload(sc)
+		p := sc.Create()
 		valid := make([]bool, vhdlTokenCount)
 		valid[vhdlTOKEN_COMMENT_CONTENT] = true
 		lx := newPortParityLexer([]byte("a\x00b\n"), 0, 0, 0)
@@ -71,7 +71,7 @@ func TestVhdlScannerParityReproducers(t *testing.T) {
 			defer close(done)
 			for _, src := range []string{"", "   ", "entity foo is", "16#FF#", "-- line comment", "/* block", `x"FF"`, `'1'`} {
 				for _, tok := range []int{vhdlEND_OF_FILE, vhdlIDENTIFIER, vhdlTOKEN_DECIMAL_INTEGER, vhdlTOKEN_COMMENT_CONTENT, vhdlTOKEN_BLOCK_COMMENT_END} {
-					p := cFaithfulPayload(sc)
+					p := sc.Create()
 					valid := make([]bool, vhdlTokenCount)
 					valid[tok] = true
 					lx := newPortParityLexer([]byte(src), 0, 0, 0)

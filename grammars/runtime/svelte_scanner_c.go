@@ -7,12 +7,11 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
-// The C-faithful scan of svelte: a line-by-line port of the pinned C scanner
-// (tree-sitter-svelte src/scanner.c and src/tag.h at the commit of
-// svelteExternalScannerSpec), used only when the core turns the scanner mode on
-// (internal/scanmode). Its tag.h numbers the tags like tree-sitter-html's (the saved
-// state is the html one, html_tags_c.go) but keys the table by lowercase names and
-// keeps the case of a tag name: <DIV> is a custom tag, <div> is DIV.
+// Line-by-line port of the pinned C svelte scanner (tree-sitter-svelte
+// src/scanner.c and src/tag.h at the commit of svelteExternalScannerSpec).
+// Its tag.h numbers the tags like tree-sitter-html's (the saved state is the
+// html one, html_tags_c.go) but keys the table by lowercase names and keeps
+// the case of a tag name: <DIV> is a custom tag, <div> is DIV.
 
 type svelteC struct {
 	lx   *gotreesitter.ExternalLexer

@@ -8,5 +8,5 @@ import "testing"
 // C scanner call by call (cgo_harness scandiff, mode on); this test pins the registration
 // that follows from it.
 func TestSqlScannerIsRegisteredAndBindsThroughTheCore(t *testing.T) {
-	checkRegisteredScanner(t, "sql", SqlExternalScanner{}, true, func(payload any) bool { return payload.(*sqlScannerState).cFaithful })
+	checkRegisteredScanner(t, "sql", SqlExternalScanner{})
 }

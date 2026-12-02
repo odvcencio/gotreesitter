@@ -63,7 +63,7 @@ func TestCppScannerCParityReproducers(t *testing.T) {
 		{"eof-ends-content", "ab", content, le('x'), true, 2, le('x')},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			p := cFaithfulPayload(sc)
+			p := sc.Create()
 			sc.Deserialize(p, c.state)
 			r := cppParityScan(sc, p, c.src, c.valid)
 			if r.ok != c.found {
@@ -82,7 +82,7 @@ func TestCppScannerCParityReproducers(t *testing.T) {
 	}
 	t.Run("deserialize-length", func(t *testing.T) {
 		// :132-140 length / 4 characters are restored.
-		p := cFaithfulPayload(sc)
+		p := sc.Create()
 		sc.Deserialize(p, le('a', 0x4e16, 0x1f600))
 		if got := string(p.(*cppState).delimiter); got != "a世\U0001f600" {
 			t.Errorf("delimiter=%q", got)

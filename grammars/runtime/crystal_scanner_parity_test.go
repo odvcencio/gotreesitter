@@ -34,14 +34,14 @@ func cryWithTimeout(t *testing.T, f func()) {
 
 // TestCrystalScannerIsRegisteredAndBindsThroughTheCore pins the scanmode registration.
 func TestCrystalScannerIsRegisteredAndBindsThroughTheCore(t *testing.T) {
-	checkRegisteredScanner(t, "crystal", CrystalExternalScanner{}, true, func(payload any) bool { return payload.(*cryScannerState).On() })
+	checkRegisteredScanner(t, "crystal", CrystalExternalScanner{})
 }
 
 // TestCrystalSerializeMatchesPinnedC verifies C/src/scanner.c:2108-2205 wire layout
 // (2 flags, literals count + 4-byte records, heredocs count + entries; no placeholder bytes).
 func TestCrystalSerializeMatchesPinnedC(t *testing.T) {
 	sc := CrystalExternalScanner{}
-	st := cFaithfulPayload(sc)
+	st := sc.Create()
 
 	portWantScan(t, "string start", portScan(sc, st, `"hi"`, cryValidMask(cryExactStringLiteralStart)), true, crySymOf(cryExactStringLiteralStart), 1)
 	buf := make([]byte, 64)
@@ -51,7 +51,7 @@ func TestCrystalSerializeMatchesPinnedC(t *testing.T) {
 		t.Fatalf("state %v, want %v", buf[:n], want)
 	}
 
-	back := cFaithfulPayload(sc)
+	back := sc.Create()
 	sc.Deserialize(back, buf[:n])
 	portWantScan(t, "string content", portScanAt(sc, back, `"hi"`, 1, cryValidMask(cryExactDelimitedStringContents)), true, crySymOf(cryExactDelimitedStringContents), 3)
 	portWantScan(t, "string end", portScanAt(sc, back, `"hi"`, 3, cryValidMask(cryExactStringLiteralEnd)), true, crySymOf(cryExactStringLiteralEnd), 4)
@@ -60,10 +60,10 @@ func TestCrystalSerializeMatchesPinnedC(t *testing.T) {
 // TestCrystalBinaryStarAndWhitespaceFollowC covers C/src/scanner.c:297-357 and :1439-1485.
 func TestCrystalBinaryStarAndWhitespaceFollowC(t *testing.T) {
 	sc := CrystalExternalScanner{}
-	portWantScan(t, "binary star", portScan(sc, cFaithfulPayload(sc), "* b", cryValidMask(cryExactUnaryStar, cryExactBinaryStar)), true, crySymOf(cryExactBinaryStar), 1)
-	portWantScan(t, "unary star", portScan(sc, cFaithfulPayload(sc), " *b", cryValidMask(cryExactUnaryStar, cryExactBinaryStar)), true, crySymOf(cryExactUnaryStar), 2)
-	portWantScan(t, "line break before range", portScan(sc, cFaithfulPayload(sc), "\n..b", cryValidMask(cryExactLineBreak)), true, crySymOf(cryExactLineBreak), 1)
-	got := portScan(sc, cFaithfulPayload(sc), "\n.foo", cryValidMask(cryExactLineBreak))
+	portWantScan(t, "binary star", portScan(sc, sc.Create(), "* b", cryValidMask(cryExactUnaryStar, cryExactBinaryStar)), true, crySymOf(cryExactBinaryStar), 1)
+	portWantScan(t, "unary star", portScan(sc, sc.Create(), " *b", cryValidMask(cryExactUnaryStar, cryExactBinaryStar)), true, crySymOf(cryExactUnaryStar), 2)
+	portWantScan(t, "line break before range", portScan(sc, sc.Create(), "\n..b", cryValidMask(cryExactLineBreak)), true, crySymOf(cryExactLineBreak), 1)
+	got := portScan(sc, sc.Create(), "\n.foo", cryValidMask(cryExactLineBreak))
 	if got.ok {
 		t.Fatalf("method continuation after newline matched LINE_BREAK: %+v", got)
 	}
@@ -75,7 +75,7 @@ func TestCrystalBinaryStarAndWhitespaceFollowC(t *testing.T) {
 func TestCrystalTruncatedDeserializeDoesNotPanic(t *testing.T) {
 	sc := CrystalExternalScanner{}
 	for _, buf := range [][]byte{{1}, {0, 0, 5, 1}, {0, 0, 0, 2, 1, 0, 9, 'a'}} {
-		st := cFaithfulPayload(sc)
+		st := sc.Create()
 		sc.Deserialize(st, buf)
 	}
 }
@@ -95,7 +95,7 @@ func TestCrystalEmptyInputAndNoFinalNewlineTerminate(t *testing.T) {
 		}
 		for _, src := range inputs {
 			for _, m := range masks {
-				portScan(sc, cFaithfulPayload(sc), src, m)
+				portScan(sc, sc.Create(), src, m)
 			}
 		}
 	})

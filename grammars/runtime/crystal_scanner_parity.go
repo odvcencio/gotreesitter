@@ -8,8 +8,7 @@ import (
 )
 
 // Exact port of the pinned tree-sitter-crystal C scanner (C/src/scanner.c and
-// C/src/unicode.c at commit 51ad1411de9414b4600227553bb70953c352a627), used
-// when the Go core enables scanmode on the payload.
+// C/src/unicode.c at commit 51ad1411de9414b4600227553bb70953c352a627).
 
 // Token indices matching enum Token in C/src/scanner.c:17-99.
 const (

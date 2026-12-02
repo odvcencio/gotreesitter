@@ -11,8 +11,7 @@ import (
 )
 
 // Exact port of the pinned tree-sitter-astro C scanner (C/src/scanner.c and
-// C/src/tag.h at commit 213f6e6973d9b456c6e50e86f19f66877e7ef0ee), used when
-// the Go core enables scanmode on the payload.
+// C/src/tag.h at commit 213f6e6973d9b456c6e50e86f19f66877e7ef0ee).
 
 // astroExactTagNames lists the initialized tag names from TAG_TYPES_BY_TAG_NAME
 // (C/src/tag.h:157-284): 21 void tags (0..20), 102 non-void tags (22..123;
@@ -367,6 +366,15 @@ func (a *astroExactScan) scanJSString() {
 		a.adv()
 	}
 }
+
+// astroJSCommentState tracks whether the JS scanner is inside a comment.
+type astroJSCommentState int
+
+const (
+	astroNotInComment astroJSCommentState = iota
+	astroSingleLine
+	astroMultiLine
+)
 
 // scanJSExprWithDelimiter ports scan_js_expr_with_delimiter (C/src/scanner.c:216-310).
 func (a *astroExactScan) scanJSExprWithDelimiter(endType int) {

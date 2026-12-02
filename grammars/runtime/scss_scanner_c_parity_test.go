@@ -30,7 +30,7 @@ func TestScssAlnumIsAsciiLikeC(t *testing.T) {
 		{"descendant before e acute", " é", descendant, scssTokDescendantOp, false, 0},
 	}
 	for _, c := range cases {
-		got := portScan(scanner, cFaithfulPayload(scanner), c.src, c.valid)
+		got := portScan(scanner, scanner.Create(), c.src, c.valid)
 		portWantScan(t, c.name, got, c.ok, scssDefaultSymTable[c.sym], c.end)
 	}
 }
@@ -45,6 +45,6 @@ func TestScssVerticalTabAndNulLikeC(t *testing.T) {
 	valid := make([]bool, scssTokenCount)
 	valid[scssTokDescendantOp] = true
 	sym := scssDefaultSymTable[scssTokDescendantOp]
-	portWantScan(t, "vertical tab", portScan(scanner, cFaithfulPayload(scanner), "\va", valid), true, sym, 1)
-	portWantScan(t, "NUL in the lookahead", portScan(scanner, cFaithfulPayload(scanner), " :a\x00{", valid), true, sym, 1)
+	portWantScan(t, "vertical tab", portScan(scanner, scanner.Create(), "\va", valid), true, sym, 1)
+	portWantScan(t, "NUL in the lookahead", portScan(scanner, scanner.Create(), " :a\x00{", valid), true, sym, 1)
 }

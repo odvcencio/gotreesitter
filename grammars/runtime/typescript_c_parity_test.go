@@ -18,11 +18,6 @@ func TestTypeScriptCModeRulesLikeC(t *testing.T) {
 		}
 		return m
 	}
-	cf := func() any {
-		p := scanner.Create().(interface{ SetCFaithful(bool) })
-		p.SetCFaithful(true)
-		return p
-	}
 	cases := []struct {
 		rule string
 		src  string
@@ -44,7 +39,7 @@ func TestTypeScriptCModeRulesLikeC(t *testing.T) {
 		{"a name that starts with i gives a semicolon", "x\nix", 1, mask(tsTokAutoSemicolon), true},
 	}
 	for _, c := range cases {
-		got := portScanAt(scanner, cf(), c.src, c.pos, c.mask)
+		got := portScanAt(scanner, scanner.Create(), c.src, c.pos, c.mask)
 		if got.ok != c.ok {
 			t.Errorf("%s: %q at %d: ok=%v, want %v", c.rule, c.src, c.pos, got.ok, c.ok)
 		}
@@ -59,8 +54,7 @@ func TestTypeScriptCModeRulesLikeC(t *testing.T) {
 // column 1 of the second line; a scan that returns at the "i" ends at column 0.
 func TestTypeScriptCModeReadsPastTheIOfAnIdentifierLikeC(t *testing.T) {
 	scanner := TypeScriptExternalScanner{}
-	p := scanner.Create().(interface{ SetCFaithful(bool) })
-	p.SetCFaithful(true)
+	p := scanner.Create()
 	m := make([]bool, tsTokenCount)
 	m[tsTokAutoSemicolon] = true
 	m[tsTokLogicalOr] = true

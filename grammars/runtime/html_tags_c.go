@@ -7,19 +7,14 @@ import (
 	"encoding/binary"
 )
 
-// The C-faithful scan of html: a line-by-line port of the pinned C scanner
-// (tree-sitter-html src/scanner.c and src/tag.h), used only when the core turns the
-// scanner mode on (internal/scanmode). The tag table of the C scanner is kept here,
-// beside html_tags.go, which the angular, astro, blade, svelte and vue ports share
-// and which stays as it is: it numbers the tags in another order (so the saved
-// state differs), lacks some tags (COMMAND, ISINDEX, NEXTID, AUDIO, ...) and
-// has another content model for <p>.
+// Line-by-line port of the pinned C HTML tag table and state serializer
+// (tree-sitter-html src/scanner.c and src/tag.h), shared by the html, blade,
+// svelte, and vue scanners.
 //
 // Byte order: the pinned C scanner copies the two uint16_t counts of its saved state in native
 // byte order (scanner.c:33-34, :58, :73-77): with one AREA tag it writes 01 00 01 00 00 on a
-// little-endian target and 00 01 00 01 00 on a big-endian one. The mode fixes the reference to
-// little-endian (internal/scanmode), so the counts are little-endian on every target; a C build
-// for a big-endian target differs from the reference in the layout of the saved state.
+// little-endian target and 00 01 00 01 00 on a big-endian one. This port uses little-endian on
+// every target to match the pinned x86-64 C reference.
 
 // htmlCTagNames is TAG_TYPES_BY_TAG_NAME of tag.h:151-278 (126 entries). The tag
 // type of an entry is its index, plus one from the entry after the last void tag

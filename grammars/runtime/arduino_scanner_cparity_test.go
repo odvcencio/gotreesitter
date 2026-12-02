@@ -26,7 +26,7 @@ func TestArduinoScannerCParityReproducers(t *testing.T) {
 	t.Run("delimiter-and-nul-and-c-locale-space", func(t *testing.T) {
 		// C/src/scanner.c:43-55, 125-133: 4-byte LE wchar_t layout, NUL is allowed
 		// in delimiter, U+00A0 is not C-locale iswspace, \v ends delimiter with partial state kept.
-		p := cFaithfulPayload(sc)
+		p := sc.Create()
 		got := portScan(sc, p, "a\x00\u00a0(", delim)
 		portWantScan(t, "delim", got, true, arduinoDefaultSymTable[arduinoTokRawStringDelimiter], 4)
 		var buf [64]byte
@@ -35,7 +35,7 @@ func TestArduinoScannerCParityReproducers(t *testing.T) {
 			t.Fatalf("state = %x, want %x", buf[:n], want)
 		}
 
-		p2 := cFaithfulPayload(sc)
+		p2 := sc.Create()
 		got2 := portScan(sc, p2, "a\v(", delim)
 		if got2.ok {
 			t.Fatalf("vertical tab delimiter unexpectedly matched %+v", got2)
@@ -50,19 +50,19 @@ func TestArduinoScannerCParityReproducers(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			p := cFaithfulPayload(sc)
+			p := sc.Create()
 			sc.Deserialize(p, le('x'))
 			got := portScan(sc, p, "a\x00b)x\"", content)
 			portWantScan(t, "nul-in-content", got, true, arduinoDefaultSymTable[arduinoTokRawStringContent], 3)
 
-			p2 := cFaithfulPayload(sc)
+			p2 := sc.Create()
 			if r := portScan(sc, p2, "", delim); r.ok {
 				t.Errorf("empty delim unexpectedly matched %+v", r)
 			}
 			gotEOF := portScan(sc, p2, "", content)
 			portWantScan(t, "empty-content", gotEOF, true, arduinoDefaultSymTable[arduinoTokRawStringContent], 0)
 
-			p3 := cFaithfulPayload(sc)
+			p3 := sc.Create()
 			sc.Deserialize(p3, le('x'))
 			gotNoNL := portScan(sc, p3, "abc", content)
 			portWantScan(t, "no-newline-content", gotNoNL, true, arduinoDefaultSymTable[arduinoTokRawStringContent], 3)

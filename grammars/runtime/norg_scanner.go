@@ -419,7 +419,7 @@ var norgExternalScannerSpec = ExternalScannerSpec{
 func init() {
 	RegisterExternalScannerSpec(norgExternalScannerSpec)
 	// C-faithful port of tree-sitter-norg d89d95af src/scanner.cc.
-	scanmode.RegisterScanner(NorgExternalScanner{}, (*norgState)(nil), true, func(v any) (any, []byte, bool) {
+	scanmode.RegisterScanner(NorgExternalScanner{}, (*norgState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(NorgExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
@@ -442,7 +442,6 @@ const (
 
 // norgState is the persistent scanner state.
 type norgState struct {
-	scanmode.Flag
 	previous        rune
 	current         rune
 	tagContext      norgTagType

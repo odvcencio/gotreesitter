@@ -7,10 +7,10 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
-// The C-faithful mode of the typescript scanner: the pinned scanner's code
+// TypeScript C-faithful scanner logic: the pinned scanner's code
 // (tree-sitter-typescript common/scanner.h) with its character classes (iswspace,
 // iswdigit and iswalpha in the C locale: ASCII only, no U+2028 as white space
-// except where C compares it). Only the core turns the mode on.
+// except where C compares it).
 
 func tsWSAndCommentsC(lexer *gotreesitter.ExternalLexer, scannedComment *bool) bool {
 	for { // scanner.h:44-77
@@ -254,7 +254,7 @@ func (s TypeScriptExternalScanner) scanC(lexer *gotreesitter.ExternalLexer, vali
 }
 
 func init() {
-	scanmode.RegisterScanner(TypeScriptExternalScanner{}, (*scanmode.Flag)(nil), true, func(v any) (any, []byte, bool) {
+	scanmode.RegisterScanner(TypeScriptExternalScanner{}, nil, func(v any) (any, []byte, bool) {
 		s := v.(TypeScriptExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true

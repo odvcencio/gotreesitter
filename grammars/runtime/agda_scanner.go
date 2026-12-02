@@ -60,10 +60,10 @@ var agdaExternalScannerSpec = ExternalScannerSpec{
 func init() {
 	RegisterExternalScannerSpec(agdaExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls,
-	// seeds 1 & 2, SCANDIFF_HOSTILE=off) with the C-faithful mode on: the pinned C
-	// scanner aborts on forged even-length states (scanner.c:285 assert(size == length))
-	// and underflows indents when forged states lack a leading 0 (scanner.c:205-209).
-	scanmode.RegisterScanner(AgdaExternalScanner{}, (*agdaState)(nil), true, func(v any) (any, []byte, bool) {
+	// seeds 1 & 2, SCANDIFF_HOSTILE=off): the pinned C scanner aborts on forged
+	// even-length states (scanner.c:285 assert(size == length)) and underflows
+	// indents when forged states lack a leading 0 (scanner.c:205-209).
+	scanmode.RegisterScanner(AgdaExternalScanner{}, (*agdaState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(AgdaExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
@@ -76,7 +76,6 @@ func init() {
 // agdaState tracks indent stack, queued dedents, and queued tokens for Agda parsing
 // (C/src/scanner.c:134-138).
 type agdaState struct {
-	scanmode.Flag
 	indents           []uint16
 	queuedDedentCount uint32
 	tokens            []uint16
@@ -125,56 +124,40 @@ const agdaCSerializationBufferSize = 1024
 
 func (AgdaExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*agdaState)
-	if s.On() {
-		// C/src/scanner.c:232-250
-		needed := len(s.indents)*2 + 1
-		if needed > agdaCSerializationBufferSize || needed > len(buf) {
-			return 0
-		}
-		buf[0] = byte(s.queuedDedentCount)
-		off := 1
-		for _, v := range s.indents {
-			buf[off] = byte(v)
-			buf[off+1] = byte(v >> 8)
-			off += 2
-		}
-		return off
+	// C/src/scanner.c:232-250
+	needed := len(s.indents)*2 + 1
+	if needed > agdaCSerializationBufferSize || needed > len(buf) {
+		return 0
 	}
-	n := 0
-	for i := 1; i < len(s.indents) && n < len(buf); i++ {
-		buf[n] = byte(s.indents[i])
-		n++
+	buf[0] = byte(s.queuedDedentCount)
+	off := 1
+	for _, v := range s.indents {
+		buf[off] = byte(v)
+		buf[off+1] = byte(v >> 8)
+		off += 2
 	}
-	return n
+	return off
 }
 
 func (AgdaExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*agdaState)
-	if s.On() {
-		// C/src/scanner.c:252-286: does not clear s.tokens.
-		s.queuedDedentCount = 0
-		s.indents = s.indents[:0]
-		if len(buf) == 0 {
-			s.indents = append(s.indents, 0)
-			return
-		}
-		s.queuedDedentCount = uint32(buf[0])
-		if len(buf) > 1 {
-			count := (len(buf) - 1) / 2
-			for i := 0; i < count; i++ {
-				off := 1 + i*2
-				s.indents = append(s.indents, uint16(buf[off])|uint16(buf[off+1])<<8)
-			}
-		}
-		if len(s.indents) == 0 {
-			s.indents = append(s.indents, 0)
-		}
+	// C/src/scanner.c:252-286: does not clear s.tokens.
+	s.queuedDedentCount = 0
+	s.indents = s.indents[:0]
+	if len(buf) == 0 {
+		s.indents = append(s.indents, 0)
 		return
 	}
-	s.indents = s.indents[:0]
-	s.indents = append(s.indents, 0)
-	for i := 0; i < len(buf); i++ {
-		s.indents = append(s.indents, uint16(buf[i]))
+	s.queuedDedentCount = uint32(buf[0])
+	if len(buf) > 1 {
+		count := (len(buf) - 1) / 2
+		for i := 0; i < count; i++ {
+			off := 1 + i*2
+			s.indents = append(s.indents, uint16(buf[off])|uint16(buf[off+1])<<8)
+		}
+	}
+	if len(s.indents) == 0 {
+		s.indents = append(s.indents, 0)
 	}
 }
 
@@ -194,115 +177,7 @@ func (sc AgdaExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexe
 		}
 		validSymbols = semanticValid[:]
 	}
-	syms := sc.symbolTable()
-
-	if s.On() {
-		return agdaScanC(s, lexer, validSymbols, syms)
-	}
-
-	lexer.MarkEnd()
-
-	foundEol := false
-	indentLen := uint32(0)
-
-	for {
-		ch := lexer.Lookahead()
-		switch {
-		case ch == '\n':
-			foundEol = true
-			indentLen = 0
-			lexer.Advance(true)
-		case ch == ' ':
-			indentLen++
-			lexer.Advance(true)
-		case ch == '\r' || ch == '\f':
-			indentLen = 0
-			lexer.Advance(true)
-		case ch == '\t':
-			indentLen += 8
-			lexer.Advance(true)
-		case ch == '-':
-			// Skip -- line comments
-			lexer.Advance(true)
-			if lexer.Lookahead() == '-' {
-				for lexer.Lookahead() != 0 && lexer.Lookahead() != '\n' {
-					lexer.Advance(true)
-				}
-				indentLen = 0
-			} else {
-				// Not a comment, put us back
-				if foundEol {
-					break
-				}
-				return false
-			}
-		case ch == '{':
-			// Skip {- -} block comments
-			lexer.Advance(true)
-			if lexer.Lookahead() == '-' {
-				lexer.Advance(true)
-				depth := 1
-				for depth > 0 && lexer.Lookahead() != 0 {
-					if lexer.Lookahead() == '{' {
-						lexer.Advance(true)
-						if lexer.Lookahead() == '-' {
-							depth++
-							lexer.Advance(true)
-						}
-					} else if lexer.Lookahead() == '-' {
-						lexer.Advance(true)
-						if lexer.Lookahead() == '}' {
-							depth--
-							lexer.Advance(true)
-						}
-					} else {
-						lexer.Advance(true)
-					}
-				}
-				indentLen = 0
-			} else {
-				if foundEol {
-					break
-				}
-				return false
-			}
-		case ch == 0:
-			indentLen = 0
-			foundEol = true
-			goto done
-		default:
-			goto done
-		}
-		continue
-	done:
-		break
-	}
-
-	if foundEol {
-		if len(s.indents) > 0 {
-			currentIndent := s.indents[len(s.indents)-1]
-
-			if agdaValid(validSymbols, agdaTokIndent) && indentLen > uint32(currentIndent) {
-				s.indents = append(s.indents, uint16(indentLen))
-				lexer.SetResultSymbol(syms[agdaTokIndent])
-				return true
-			}
-
-			if (agdaValid(validSymbols, agdaTokDedent) || !agdaValid(validSymbols, agdaTokNewline)) &&
-				indentLen < uint32(currentIndent) {
-				s.indents = s.indents[:len(s.indents)-1]
-				lexer.SetResultSymbol(syms[agdaTokDedent])
-				return true
-			}
-		}
-
-		if agdaValid(validSymbols, agdaTokNewline) {
-			lexer.SetResultSymbol(syms[agdaTokNewline])
-			return true
-		}
-	}
-
-	return false
+	return agdaScanC(s, lexer, validSymbols, sc.symbolTable())
 }
 
 func agdaValid(vs []bool, i int) bool { return i < len(vs) && vs[i] }

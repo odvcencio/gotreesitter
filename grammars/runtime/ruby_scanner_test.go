@@ -7,8 +7,6 @@ import (
 	"encoding/binary"
 	"strings"
 	"testing"
-
-	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 func TestRubyScannerMinusSymbolOrderMatchesGrammar(t *testing.T) {
@@ -32,30 +30,17 @@ func TestRubyScannerMinusSymbolOrderMatchesGrammar(t *testing.T) {
 	}
 }
 
-func TestRubyScannerHeredocCheckpointFormats(t *testing.T) {
+func TestRubyScannerHeredocCheckpointFormat(t *testing.T) {
 	scanner := RubyExternalScanner{}
 	for _, tc := range []struct {
-		name     string
-		word     string
-		faithful bool
+		name string
+		word string
 	}{
-		{name: "legacy", word: "DOC"},
-		{name: "C faithful", word: strings.Repeat("X", 256), faithful: true},
+		{name: "short", word: "DOC"},
+		{name: "long", word: strings.Repeat("X", 256)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			newPayload := func() *rbyScannerState {
-				t.Helper()
-				state := scanner.Create().(*rbyScannerState)
-				if tc.faithful {
-					mode, ok := any(state).(scanmode.CFaithful)
-					if !ok {
-						t.Fatal("scanner payload does not support C-faithful checkpoints")
-					}
-					mode.SetCFaithful(true)
-				}
-				return state
-			}
-			state := newPayload()
+			state := scanner.Create().(*rbyScannerState)
 			state.openHeredocs = []rbyHeredoc{{
 				word:                      []byte(tc.word),
 				endWordIndentationAllowed: true,
@@ -63,18 +48,14 @@ func TestRubyScannerHeredocCheckpointFormats(t *testing.T) {
 				started:                   true,
 			}}
 			want := []byte{0, 1, 1, 1, 1}
-			if tc.faithful {
-				want = binary.NativeEndian.AppendUint32(want, uint32(len(tc.word)))
-			} else {
-				want = append(want, byte(len(tc.word)))
-			}
+			want = binary.NativeEndian.AppendUint32(want, uint32(len(tc.word)))
 			want = append(want, tc.word...)
 
 			buffer := make([]byte, rbyMaxSerialize)
 			if count := scanner.Serialize(state, buffer); !bytes.Equal(buffer[:count], want) {
 				t.Fatalf("serialized checkpoint has %d bytes, want %d matching bytes", count, len(want))
 			}
-			restored := newPayload()
+			restored := scanner.Create().(*rbyScannerState)
 			scanner.Deserialize(restored, want)
 			if len(restored.openHeredocs) != 1 {
 				t.Fatalf("restored %d heredocs, want 1", len(restored.openHeredocs))

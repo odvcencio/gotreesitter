@@ -79,11 +79,11 @@ var rescriptExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(rescriptExternalScannerSpec)
-	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls) with the
-	// C-faithful mode on, on the safe-state runs (HOSTILE=off and HOSTILE=trunc): the pinned
-	// C scanner corrupts its own heap on a forged saved state longer than sizeof(ScannerState)
+	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls)
+	// on safe-state runs (HOSTILE=off and HOSTILE=trunc): the pinned C scanner
+	// corrupts its own heap on a forged saved state longer than sizeof(ScannerState)
 	// (8 bytes) via unbounded memcpy(state, buffer, n_bytes) (src/scanner.c:46-48).
-	scanmode.RegisterScanner(RescriptExternalScanner{}, (*rescriptState)(nil), true, func(v any) (any, []byte, bool) {
+	scanmode.RegisterScanner(RescriptExternalScanner{}, (*rescriptState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(RescriptExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
@@ -104,8 +104,7 @@ type rescriptState struct {
 	inQuotes      byte
 	inBackticks   byte
 	eofReported   byte
-	pad           byte // struct padding byte copied by C memcpy (C-faithful mode only)
-	scanmode.Flag      // C-faithful mode, set by the core adapter
+	pad           byte // struct padding byte copied by C memcpy
 }
 
 // RescriptExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-rescript.
@@ -153,16 +152,11 @@ func (RescriptExternalScanner) Create() any {
 
 func (RescriptExternalScanner) Destroy(payload any) {}
 
-// Serialize mirrors tree-sitter-rescript src/scanner.c:41-44 in C-faithful mode
-// (sizeof(ScannerState)==8 with raw bool bytes and struct padding), and keeps
-// the 7-byte encoding in legacy mode.
+// Serialize mirrors tree-sitter-rescript src/scanner.c:41-44
+// (sizeof(ScannerState)==8 with raw bool bytes and struct padding).
 func (RescriptExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*rescriptState)
-	size := 7
-	if s.On() {
-		size = rescriptStateSize
-	}
-	if len(buf) < size {
+	if len(buf) < rescriptStateSize {
 		return 0
 	}
 	// Encode parensNesting as 4 bytes (little-endian).
@@ -170,56 +164,37 @@ func (RescriptExternalScanner) Serialize(payload any, buf []byte) int {
 	buf[1] = byte(s.parensNesting >> 8)
 	buf[2] = byte(s.parensNesting >> 16)
 	buf[3] = byte(s.parensNesting >> 24)
-	if s.On() {
-		buf[4] = s.inQuotes
-		buf[5] = s.inBackticks
-		buf[6] = s.eofReported
-		buf[7] = s.pad
-		return rescriptStateSize
-	}
-	buf[4] = rescriptBoolByte(s.inQuotes != 0)
-	buf[5] = rescriptBoolByte(s.inBackticks != 0)
-	buf[6] = rescriptBoolByte(s.eofReported != 0)
-	return 7
+	buf[4] = s.inQuotes
+	buf[5] = s.inBackticks
+	buf[6] = s.eofReported
+	buf[7] = s.pad
+	return rescriptStateSize
 }
 
-// Deserialize mirrors tree-sitter-rescript src/scanner.c:46-48 in C-faithful
-// mode: memcpy(state, buffer, n_bytes) overwrites only the first min(len, 8)
-// bytes and leaves the rest untouched (including on len==0). Legacy mode resets
-// on snapshots shorter than 7 bytes per docs/external-scanners.md.
+// Deserialize mirrors tree-sitter-rescript src/scanner.c:46-48:
+// memcpy(state, buffer, n_bytes) overwrites only the first min(len, 8)
+// bytes and leaves the rest untouched (including on len==0).
 func (RescriptExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*rescriptState)
-	if s.On() {
-		n := len(buf)
-		if n > rescriptStateSize {
-			n = rescriptStateSize
-		}
-		var raw [rescriptStateSize]byte
-		raw[0] = byte(s.parensNesting)
-		raw[1] = byte(s.parensNesting >> 8)
-		raw[2] = byte(s.parensNesting >> 16)
-		raw[3] = byte(s.parensNesting >> 24)
-		raw[4] = s.inQuotes
-		raw[5] = s.inBackticks
-		raw[6] = s.eofReported
-		raw[7] = s.pad
-		copy(raw[:n], buf[:n])
-		s.parensNesting = int32(raw[0]) | int32(raw[1])<<8 | int32(raw[2])<<16 | int32(raw[3])<<24
-		s.inQuotes = raw[4]
-		s.inBackticks = raw[5]
-		s.eofReported = raw[6]
-		s.pad = raw[7]
-		return
+	n := len(buf)
+	if n > rescriptStateSize {
+		n = rescriptStateSize
 	}
-	if len(buf) < 7 {
-		*s = rescriptState{Flag: s.Flag}
-		return
-	}
-	s.parensNesting = int32(buf[0]) | int32(buf[1])<<8 | int32(buf[2])<<16 | int32(buf[3])<<24
-	s.inQuotes = rescriptBoolByte(buf[4] != 0)
-	s.inBackticks = rescriptBoolByte(buf[5] != 0)
-	s.eofReported = rescriptBoolByte(buf[6] != 0)
-	s.pad = 0
+	var raw [rescriptStateSize]byte
+	raw[0] = byte(s.parensNesting)
+	raw[1] = byte(s.parensNesting >> 8)
+	raw[2] = byte(s.parensNesting >> 16)
+	raw[3] = byte(s.parensNesting >> 24)
+	raw[4] = s.inQuotes
+	raw[5] = s.inBackticks
+	raw[6] = s.eofReported
+	raw[7] = s.pad
+	copy(raw[:n], buf[:n])
+	s.parensNesting = int32(raw[0]) | int32(raw[1])<<8 | int32(raw[2])<<16 | int32(raw[3])<<24
+	s.inQuotes = raw[4]
+	s.inBackticks = raw[5]
+	s.eofReported = raw[6]
+	s.pad = raw[7]
 }
 
 func (sc RescriptExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {

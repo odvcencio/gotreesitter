@@ -3,8 +3,6 @@
 package grammarruntime
 
 import (
-	"unicode"
-
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
@@ -87,7 +85,7 @@ var jsExternalScannerSpec = ExternalScannerSpec{
 }
 
 func init() {
-	scanmode.RegisterScanner(JavaScriptExternalScanner{}, (*scanmode.Flag)(nil), true, func(v any) (any, []byte, bool) {
+	scanmode.RegisterScanner(JavaScriptExternalScanner{}, nil, func(v any) (any, []byte, bool) {
 		s := v.(JavaScriptExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
@@ -128,8 +126,7 @@ func (JavaScriptExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.L
 	return s
 }
 
-// Create returns a payload that holds only the C-faithful mode (internal/scanmode).
-func (JavaScriptExternalScanner) Create() any                           { return &scanmode.Flag{} }
+func (JavaScriptExternalScanner) Create() any                           { return nil }
 func (JavaScriptExternalScanner) Destroy(payload any)                   {}
 func (JavaScriptExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
 func (JavaScriptExternalScanner) Deserialize(payload any, buf []byte)   {}
@@ -185,56 +182,32 @@ func (s JavaScriptExternalScanner) Scan(payload any, lexer *gotreesitter.Externa
 		return jsScanTemplateChars(lexer, symbols)
 	}
 
-	// The C-faithful mode follows C's order: JSX text first (scanner.c:339), and no
-	// preference for the automatic semicolon (a rule of the default engine).
-	cf := scanmode.Of(payload)
-	preferAutoSemicolon := !cf && jsPreferAutoSemicolonOverJsxText(lexer, validSymbols)
-
-	if jsValid(validSymbols, jsTokJsxText) && !preferAutoSemicolon {
-		if cf {
-			// After looking through a character reference no other external
-			// rule can use this cursor (the patched scanner.c dispatch).
-			if text, atReference := jsScanJsxTextC(lexer, symbols); text || atReference {
-				return text
-			}
-		} else if jsScanJsxText(lexer, symbols) {
-			return true
+	if jsValid(validSymbols, jsTokJsxText) {
+		// After looking through a character reference no other external
+		// rule can use this cursor (the patched scanner.c dispatch).
+		if text, atReference := jsScanJsxTextC(lexer, symbols); text || atReference {
+			return text
 		}
 	}
 
 	if jsValid(validSymbols, jsTokAutoSemicolon) {
 		scannedComment := false
-		var ret bool
-		if cf {
-			ret = jsScanAutoSemicolonC(lexer, !jsValid(validSymbols, jsTokLogicalOr), symbols, &scannedComment)
-		} else {
-			ret = jsScanAutoSemicolon(lexer, validSymbols, symbols, &scannedComment)
-		}
+		ret := jsScanAutoSemicolonC(lexer, !jsValid(validSymbols, jsTokLogicalOr), symbols, &scannedComment)
 		if !ret && !scannedComment && jsValid(validSymbols, jsTokTernaryQmark) && lexer.Lookahead() == '?' {
-			return jsScanTernaryQmark(lexer, symbols, cf)
-		}
-		if !ret && !scannedComment && preferAutoSemicolon && jsValid(validSymbols, jsTokJsxText) {
-			return jsScanJsxText(lexer, symbols)
+			return jsScanTernaryQmarkC(lexer, symbols)
 		}
 		return ret
 	}
 
-	if jsValid(validSymbols, jsTokJsxText) && preferAutoSemicolon {
-		return jsScanJsxText(lexer, symbols)
-	}
-
 	if jsValid(validSymbols, jsTokTernaryQmark) {
-		return jsScanTernaryQmark(lexer, symbols, cf)
+		return jsScanTernaryQmarkC(lexer, symbols)
 	}
 
 	if jsValid(validSymbols, jsTokHtmlComment) &&
 		!jsValid(validSymbols, jsTokLogicalOr) &&
 		!jsValid(validSymbols, jsTokEscapeSequence) &&
 		!jsValid(validSymbols, jsTokRegexPattern) {
-		if cf {
-			return jsScanClosingCommentC(lexer, symbols)
-		}
-		return jsScanClosingComment(lexer, symbols)
+		return jsScanClosingCommentC(lexer, symbols)
 	}
 
 	return false
@@ -269,243 +242,7 @@ func jsScanTemplateChars(lexer *gotreesitter.ExternalLexer, symbols *[jsTokenCou
 	}
 }
 
-func jsScanAutoSemicolon(lexer *gotreesitter.ExternalLexer, validSymbols []bool, symbols *[jsTokenCount]gotreesitter.Symbol, scannedComment *bool) bool {
-	lexer.SetResultSymbol(symbols[jsTokAutoSemicolon])
-	lexer.MarkEnd()
-
-	for {
-		ch := lexer.Lookahead()
-		if ch == 0 {
-			return true
-		}
-		if ch == '/' {
-			result := jsProbeWhitespaceAndComments(lexer, scannedComment, false)
-			if result == jsWhitespaceReject {
-				return false
-			}
-			if result == jsWhitespaceAccept &&
-				!jsValid(validSymbols, jsTokLogicalOr) &&
-				lexer.Lookahead() != ',' && lexer.Lookahead() != '=' {
-				return true
-			}
-			ch = lexer.Lookahead()
-		}
-		if ch == '}' {
-			lexer.Advance(true)
-			for unicode.IsSpace(lexer.Lookahead()) {
-				lexer.Advance(true)
-			}
-			switch lexer.Lookahead() {
-			case ':':
-				return jsValid(validSymbols, jsTokLogicalOr)
-			default:
-				if jsValid(validSymbols, jsTokJsxText) {
-					return false
-				}
-			}
-			switch lexer.Lookahead() {
-			case '>':
-				return false
-			case '/':
-				lexer.Advance(true)
-				return lexer.Lookahead() != '>'
-			case '<':
-				lexer.Advance(true)
-				return lexer.Lookahead() != '/'
-			default:
-				return true
-			}
-		}
-		if !unicode.IsSpace(ch) {
-			return false
-		}
-		if ch == '\n' {
-			break
-		}
-		lexer.Advance(true)
-	}
-
-	lexer.Advance(true)
-
-	if !jsScanWSAndComments(lexer, scannedComment) {
-		return false
-	}
-
-	switch lexer.Lookahead() {
-	case '`', ',', '.', ';', '*', '%', '>', '<', '=', '?', '^', '|', '&', '/', ':':
-		return false
-	case '{':
-		// JavaScript has no func_sig_auto_semi, so no special handling here.
-	case '(', '[':
-		if jsValid(validSymbols, jsTokLogicalOr) {
-			return false
-		}
-	case '+':
-		lexer.Advance(true)
-		return lexer.Lookahead() == '+'
-	case '-':
-		lexer.Advance(true)
-		return lexer.Lookahead() == '-'
-	case '!':
-		lexer.Advance(true)
-		return lexer.Lookahead() != '='
-	case 'i':
-		lexer.Advance(true)
-		if lexer.Lookahead() != 'n' {
-			return true
-		}
-		lexer.Advance(true)
-		if !unicode.IsLetter(lexer.Lookahead()) {
-			return false
-		}
-		stanceof := "stanceof"
-		for i := 0; i < len(stanceof); i++ {
-			if lexer.Lookahead() != rune(stanceof[i]) {
-				return true
-			}
-			lexer.Advance(true)
-		}
-		if !unicode.IsLetter(lexer.Lookahead()) {
-			return false
-		}
-	}
-
-	return true
-}
-
-// jsProbeWhitespaceAndComments mirrors the pinned JavaScript scanner's
-// same-line comment probe. In particular, a valid automatic semicolon is
-// emitted at the scanner's original mark before the comment is shifted as an
-// extra. Keeping that ordering is what lets the parser reduce `} ASI` first and
-// replay the following comment into the surrounding statement list.
-func jsProbeWhitespaceAndComments(lexer *gotreesitter.ExternalLexer, scannedComment *bool, consume bool) jsWhitespaceResult {
-	sawBlockNewline := false
-	for {
-		for unicode.IsSpace(lexer.Lookahead()) {
-			lexer.Advance(true)
-		}
-
-		if lexer.Lookahead() != '/' {
-			return jsWhitespaceAccept
-		}
-		lexer.Advance(true)
-		switch lexer.Lookahead() {
-		case '/':
-			lexer.Advance(true)
-			for lexer.Lookahead() != 0 && lexer.Lookahead() != '\n' &&
-				lexer.Lookahead() != 0x2028 && lexer.Lookahead() != 0x2029 {
-				lexer.Advance(true)
-			}
-			*scannedComment = true
-		case '*':
-			lexer.Advance(true)
-		scanBlock:
-			for lexer.Lookahead() != 0 {
-				switch lexer.Lookahead() {
-				case '*':
-					lexer.Advance(true)
-					if lexer.Lookahead() == '/' {
-						lexer.Advance(true)
-						*scannedComment = true
-						if lexer.Lookahead() != '/' && !consume {
-							if sawBlockNewline {
-								return jsWhitespaceAccept
-							}
-							return jsWhitespaceNoNewline
-						}
-						break scanBlock
-					}
-				case '\n', 0x2028, 0x2029:
-					sawBlockNewline = true
-					lexer.Advance(true)
-				default:
-					lexer.Advance(true)
-				}
-			}
-		default:
-			return jsWhitespaceReject
-		}
-	}
-}
-
-func jsScanWSAndComments(lexer *gotreesitter.ExternalLexer, scannedComment *bool) bool {
-	for {
-		for unicode.IsSpace(lexer.Lookahead()) {
-			lexer.Advance(true)
-		}
-		if lexer.Lookahead() == '/' {
-			lexer.Advance(true)
-			if lexer.Lookahead() == '/' {
-				lexer.Advance(true)
-				for lexer.Lookahead() != 0 && lexer.Lookahead() != '\n' {
-					lexer.Advance(true)
-				}
-				*scannedComment = true
-			} else if lexer.Lookahead() == '*' {
-				lexer.Advance(true)
-				for lexer.Lookahead() != 0 {
-					if lexer.Lookahead() == '*' {
-						lexer.Advance(true)
-						if lexer.Lookahead() == '/' {
-							lexer.Advance(true)
-							break
-						}
-					} else {
-						lexer.Advance(true)
-					}
-				}
-			} else {
-				return false
-			}
-		} else {
-			return true
-		}
-	}
-}
-
-// jsScanTernaryQmark is the default engine's ternary scan; the C-faithful mode
-// uses jsScanTernaryQmarkC.
-func jsScanTernaryQmark(lexer *gotreesitter.ExternalLexer, symbols *[jsTokenCount]gotreesitter.Symbol, cf bool) bool {
-	if cf {
-		return jsScanTernaryQmarkC(lexer, symbols)
-	}
-	return jsScanTernaryQmarkDefault(lexer, symbols)
-}
-
-func jsScanTernaryQmarkDefault(lexer *gotreesitter.ExternalLexer, symbols *[jsTokenCount]gotreesitter.Symbol) bool {
-	for unicode.IsSpace(lexer.Lookahead()) {
-		lexer.Advance(true)
-	}
-
-	if lexer.Lookahead() != '?' {
-		return false
-	}
-	lexer.Advance(false)
-
-	// Optional chaining
-	if lexer.Lookahead() == '?' || lexer.Lookahead() == '.' {
-		return false
-	}
-
-	lexer.MarkEnd()
-	lexer.SetResultSymbol(symbols[jsTokTernaryQmark])
-
-	for unicode.IsSpace(lexer.Lookahead()) {
-		lexer.Advance(false)
-	}
-
-	if lexer.Lookahead() == ':' || lexer.Lookahead() == ')' || lexer.Lookahead() == ',' {
-		return false
-	}
-
-	if lexer.Lookahead() == '.' {
-		lexer.Advance(false)
-		return unicode.IsDigit(lexer.Lookahead())
-	}
-	return true
-}
-
-// jsScanTernaryQmark mirrors scan_ternary_qmark in tree-sitter-javascript at
+// jsScanTernaryQmarkC mirrors scan_ternary_qmark in tree-sitter-javascript at
 // the pinned commit (src/scanner.c:225-253). After "?" the C scanner marks the
 // token end and returns at once; it does not skip whitespace and does not test
 // for ":", ")" or "," (that longer lookahead belongs to the TypeScript
@@ -534,42 +271,6 @@ func jsScanTernaryQmarkC(lexer *gotreesitter.ExternalLexer, symbols *[jsTokenCou
 		// iswdigit accepts only 0-9 (scanner.c:245).
 		return lexer.Lookahead() >= '0' && lexer.Lookahead() <= '9'
 	}
-	return true
-}
-
-func jsScanClosingComment(lexer *gotreesitter.ExternalLexer, symbols *[jsTokenCount]gotreesitter.Symbol) bool {
-	for unicode.IsSpace(lexer.Lookahead()) || lexer.Lookahead() == 0x2028 || lexer.Lookahead() == 0x2029 {
-		lexer.Advance(true)
-	}
-
-	commentStart := "<!--"
-	commentEnd := "-->"
-
-	if lexer.Lookahead() == '<' {
-		for i := 0; i < len(commentStart); i++ {
-			if lexer.Lookahead() != rune(commentStart[i]) {
-				return false
-			}
-			lexer.Advance(false)
-		}
-	} else if lexer.Lookahead() == '-' {
-		for i := 0; i < len(commentEnd); i++ {
-			if lexer.Lookahead() != rune(commentEnd[i]) {
-				return false
-			}
-			lexer.Advance(false)
-		}
-	} else {
-		return false
-	}
-
-	for lexer.Lookahead() != 0 && lexer.Lookahead() != '\n' &&
-		lexer.Lookahead() != 0x2028 && lexer.Lookahead() != 0x2029 {
-		lexer.Advance(false)
-	}
-
-	lexer.SetResultSymbol(symbols[jsTokHtmlComment])
-	lexer.MarkEnd()
 	return true
 }
 
@@ -611,79 +312,6 @@ func jsScanJsxTextC(lexer *gotreesitter.ExternalLexer, symbols *[jsTokenCount]go
 	}
 	lexer.SetResultSymbol(symbols[jsTokJsxText])
 	return sawText, false
-}
-
-func jsScanJsxText(lexer *gotreesitter.ExternalLexer, symbols *[jsTokenCount]gotreesitter.Symbol) bool {
-	sawText := false
-	atNewline := false
-	onlyWhitespace := true
-
-	for lexer.Lookahead() != 0 && lexer.Lookahead() != '<' && lexer.Lookahead() != '>' &&
-		lexer.Lookahead() != '{' && lexer.Lookahead() != '}' {
-		if lexer.Lookahead() == '&' {
-			lexer.MarkEnd()
-			if jsScanHTMLCharacterReference(lexer) {
-				// A full html_character_reference (for example "&amp;")
-				// follows. Stop the text token here so that token can lex
-				// the entity, same as before this fix.
-				lexer.SetResultSymbol(symbols[jsTokJsxText])
-				return sawText
-			}
-			// Not a character reference. Real JSX text allows a bare '&'
-			// (tsc accepts it); only the external scanner used to stop
-			// here unconditionally. Treat the '&', and any letters/digits
-			// already examined while checking, as literal text. See
-			// gotreesitter issue #1242 and the upstream
-			// tree-sitter-javascript#366 report this mirrors.
-			sawText = true
-			onlyWhitespace = false
-			atNewline = false
-			continue
-		}
-		if lexer.Lookahead() == '/' && onlyWhitespace {
-			lexer.Advance(false)
-			if lexer.Lookahead() == '>' {
-				return false
-			}
-			sawText = true
-			onlyWhitespace = false
-			continue
-		}
-		if onlyWhitespace && (lexer.Lookahead() == '_' || unicode.IsLetter(lexer.Lookahead())) {
-			for {
-				lexer.Advance(false)
-				ch := lexer.Lookahead()
-				if ch == '_' || ch == '-' || ch == ':' || ch == '.' ||
-					unicode.IsLetter(ch) || unicode.IsDigit(ch) {
-					continue
-				}
-				break
-			}
-			for unicode.IsSpace(lexer.Lookahead()) {
-				lexer.Advance(false)
-			}
-			sawText = true
-			onlyWhitespace = false
-			continue
-		}
-		isWS := unicode.IsSpace(lexer.Lookahead())
-		if lexer.Lookahead() == '\n' {
-			atNewline = true
-		} else {
-			atNewline = atNewline && isWS
-			if !atNewline {
-				sawText = true
-			}
-		}
-		if !isWS {
-			onlyWhitespace = false
-		}
-		lexer.Advance(false)
-	}
-
-	lexer.MarkEnd()
-	lexer.SetResultSymbol(symbols[jsTokJsxText])
-	return sawText
 }
 
 // jsScanHTMLCharacterReference reports whether the lexer, positioned at
@@ -747,22 +375,10 @@ func isJsHexDigit(r rune) bool {
 
 func jsValid(vs []bool, i int) bool { return i < len(vs) && vs[i] }
 
-func jsPreferAutoSemicolonOverJsxText(lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if !jsValid(validSymbols, jsTokAutoSemicolon) || !jsValid(validSymbols, jsTokJsxText) {
-		return false
-	}
-	switch lexer.Lookahead() {
-	case 0, '\n', '\r', 0x2028, 0x2029:
-		return true
-	default:
-		return false
-	}
-}
-
-// The functions below are the pinned C scanner's (tree-sitter-javascript
+// The functions below follow the pinned C scanner (tree-sitter-javascript
 // src/scanner.c) with its character classes: iswspace and iswdigit/iswalpha in
-// the C locale (ASCII), explicit comparisons with U+2028 and U+2029 where C has
-// them. Only the C-faithful mode runs them.
+// the C locale (ASCII), and explicit comparisons with U+2028 and U+2029 where C
+// has them.
 
 // jsWhitespaceAndCommentsC is scan_whitespace_and_comments (scanner.c:61-100).
 func jsWhitespaceAndCommentsC(lexer *gotreesitter.ExternalLexer, scannedComment *bool, consume bool) jsWhitespaceResult {

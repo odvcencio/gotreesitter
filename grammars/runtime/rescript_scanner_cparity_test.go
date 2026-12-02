@@ -12,10 +12,9 @@ import (
 func TestRescriptScannerCParityReproducers(t *testing.T) {
 	sc := RescriptExternalScanner{}
 
-	t.Run("c-faithful-8-byte-struct-and-partial-deserialize", func(t *testing.T) {
+	t.Run("8-byte-struct-and-partial-deserialize", func(t *testing.T) {
 		p := sc.Create().(*rescriptState)
 		defer sc.Destroy(p)
-		p.SetCFaithful(true)
 
 		// :41-48 sizeof(ScannerState)==8 (int32 + 3 bools + 1 padding byte).
 		in := []byte{0x02, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x5a}
@@ -23,35 +22,20 @@ func TestRescriptScannerCParityReproducers(t *testing.T) {
 		var out [16]byte
 		n := sc.Serialize(p, out[:])
 		if n != 8 || !bytes.Equal(out[:n], in) {
-			t.Fatalf("c-faithful roundtrip = (%d, %x), want (8, %x)", n, out[:n], in)
+			t.Fatalf("roundtrip = (%d, %x), want (8, %x)", n, out[:n], in)
 		}
-		// Empty deserialize leaves state untouched in C-faithful mode (:46-48 memcpy(state, buf, 0)).
+		// Empty deserialize leaves state untouched (:46-48 memcpy(state, buf, 0)).
 		sc.Deserialize(p, nil)
 		n = sc.Serialize(p, out[:])
 		if n != 8 || !bytes.Equal(out[:n], in) {
-			t.Fatalf("c-faithful empty deserialize = (%d, %x), want unchanged (8, %x)", n, out[:n], in)
+			t.Fatalf("empty deserialize = (%d, %x), want unchanged (8, %x)", n, out[:n], in)
 		}
 		// Partial deserialize overwrites only prefix bytes.
 		sc.Deserialize(p, []byte{0x05})
 		n = sc.Serialize(p, out[:])
 		want := []byte{0x05, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x5a}
 		if n != 8 || !bytes.Equal(out[:n], want) {
-			t.Fatalf("c-faithful partial deserialize = (%d, %x), want (8, %x)", n, out[:n], want)
-		}
-	})
-
-	t.Run("legacy-mode-7-byte-and-reset-on-empty", func(t *testing.T) {
-		p := sc.Create().(*rescriptState)
-		defer sc.Destroy(p)
-		in := []byte{0x02, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01}
-		sc.Deserialize(p, in)
-		var out [16]byte
-		if n := sc.Serialize(p, out[:]); n != 7 || !bytes.Equal(out[:n], in) {
-			t.Fatalf("legacy serialize = (%d, %x), want (7, %x)", n, out[:n], in)
-		}
-		sc.Deserialize(p, nil)
-		if n := sc.Serialize(p, out[:]); n != 7 || !bytes.Equal(out[:n], make([]byte, 7)) {
-			t.Fatalf("legacy reset = (%d, %x), want 7 zero bytes", n, out[:n])
+			t.Fatalf("partial deserialize = (%d, %x), want (8, %x)", n, out[:n], want)
 		}
 	})
 

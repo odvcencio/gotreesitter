@@ -6,7 +6,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 	"unicode/utf8"
 
 	"github.com/odvcencio/gotreesitter/internal/ccore"
@@ -473,51 +472,25 @@ func TestScanmodeProbes(t *testing.T) {
 	}
 }
 
-// TestScanmodeFlagPayload: the payload of a port without scanner state reads as
-// off until the mode is turned on; a typed-nil flag neither panics nor takes it.
-func TestScanmodeFlagPayload(t *testing.T) {
-	var nilFlag *scanmode.Flag
-	if nilFlag.On() || scanmode.Of(nil) || scanmode.Of(&scanmode.Flag{}) {
-		t.Fatal("the mode must read as off for a nil flag, a missing payload and a fresh flag")
-	}
-	f := &scanmode.Flag{}
-	var m scanmode.CFaithful = f
-	m.SetCFaithful(true)
-	if !f.On() || !scanmode.Of(f) {
-		t.Fatal("SetCFaithful(true) did not turn the mode on")
-	}
-	nilFlag.SetCFaithful(true) // a typed-nil flag must not panic
-}
-
 func init() {
-	scanmode.RegisterScanner(modeProbeScanner{}, (*modeProbe)(nil), true, func(v any) (any, []byte, bool) { return v, nil, true })
-	scanmode.RegisterScanner(emittingScanner{}, nil, false, func(v any) (any, []byte, bool) {
+	scanmode.RegisterScanner(modeProbeScanner{}, (*modeProbe)(nil), func(v any) (any, []byte, bool) { return v, nil, true })
+	scanmode.RegisterScanner(emittingScanner{}, nil, func(v any) (any, []byte, bool) {
 		ccoreEmittingSnapshots.Add(1)
 		s := v.(emittingScanner)
 		return s, []byte{byte(s.sym), byte(s.sym >> 8)}, true
 	}, func(a, b any) bool {
 		return a.(emittingScanner) == b.(emittingScanner)
 	})
-	scanmode.RegisterScanner(pooledScanner{}, (*modeProbe)(nil), true, func(v any) (any, []byte, bool) { return v, nil, true })
-	scanmode.RegisterScanner(panicScanner{}, (*modeProbe)(nil), true, func(v any) (any, []byte, bool) { return v, nil, true })
-	scanmode.RegisterScanner(lyingScanner{}, (*modeProbe)(nil), true, func(v any) (any, []byte, bool) { return v, nil, true })
-	scanmode.RegisterScanner(panickyEntryScanner{}, (*panickyProbe)(nil), true, func(v any) (any, []byte, bool) { return v, nil, true })
-	scanmode.RegisterScanner(recordingScanner{}, nil, false, func(v any) (any, []byte, bool) { return v, nil, true })
-	scanmode.RegisterScanner(clearsThenPanicsScanner{}, (*offPanicProbe)(nil), true, func(v any) (any, []byte, bool) { return v, nil, true })
-	scanmode.RegisterScanner(panicsBeforeClearingScanner{}, (*offPanicProbe)(nil), true, func(v any) (any, []byte, bool) { return v, nil, true })
-	scanmode.RegisterScanner(noModeScanner{}, (*countingProbe)(nil), false, func(v any) (any, []byte, bool) { return v, nil, true })
-	scanmode.RegisterScanner(lyingCountingScanner{}, (*modeProbe)(nil), true, func(v any) (any, []byte, bool) { return v, nil, true })
-	scanmode.RegisterScanner(destroyPanicScanner{}, (*modeProbe)(nil), true, func(v any) (any, []byte, bool) { return v, nil, true })
-	scanmode.RegisterScanner((*pointerScanner)(nil), nil, false, func(v any) (any, []byte, bool) { return v, nil, true })
+	scanmode.RegisterScanner(lyingScanner{}, (*modeProbe)(nil), func(v any) (any, []byte, bool) { return v, nil, true })
+	scanmode.RegisterScanner(recordingScanner{}, nil, func(v any) (any, []byte, bool) { return v, nil, true })
+	scanmode.RegisterScanner(destroyPanicScanner{}, (*modeProbe)(nil), func(v any) (any, []byte, bool) { return v, nil, true })
+	scanmode.RegisterScanner((*pointerScanner)(nil), nil, func(v any) (any, []byte, bool) { return v, nil, true })
 }
 
-// modeProbe is a scanner payload that records whether the mode is on.
-type modeProbe struct{ on, set bool }
+// modeProbe is a scanner payload used by registration tests.
+type modeProbe struct{}
 
-func (p *modeProbe) SetCFaithful(on bool) { p.on, p.set = on, on || p.set }
-
-// modeProbeScanner is a registered scanner with a behavioural mode whose payload
-// is a *modeProbe.
+// modeProbeScanner is a registered scanner whose payload is a *modeProbe.
 type modeProbeScanner struct{ payload *modeProbe }
 
 func (s modeProbeScanner) Create() any {
@@ -556,20 +529,18 @@ func identityOrderAdapter(inner ExternalScanner) *externalScannerOrderAdapter {
 }
 
 // forwardingWrapper embeds a scanner: it forwards the five scanner methods and
-// hides everything else the wrapped value has. The core must not serve it.
+// hides everything else the wrapped value has.
 type forwardingWrapper struct{ ExternalScanner }
 
 // lyingScanner is registered with payload type *modeProbe but its Create returns
-// a payload of another type that carries a mode of its own and holds the
-// payload that should have been returned.
+// a payload of another type holding the payload that should have been returned.
 type lyingScanner struct{}
 
-type opaqueModePayload struct {
-	scanmode.Flag
+type opaquePayload struct {
 	inner any
 }
 
-func (lyingScanner) Create() any                           { return &opaqueModePayload{inner: &modeProbe{}} }
+func (lyingScanner) Create() any                           { return &opaquePayload{inner: &modeProbe{}} }
 func (lyingScanner) Destroy(any)                           {}
 func (lyingScanner) Scan(any, *ExternalLexer, []bool) bool { return false }
 func (lyingScanner) Serialize(any, []byte) int             { return 0 }
@@ -578,54 +549,18 @@ func (lyingScanner) Deserialize(any, []byte)               {}
 // unregisteredScanner is not on the list.
 type unregisteredScanner struct{ modeProbeScanner }
 
-// TestCcoreAdapterTurnsCFaithfulModeOn: the mode is on while the core uses a
-// payload and off after release.
-func TestCcoreAdapterTurnsCFaithfulModeOn(t *testing.T) {
-	p := &modeProbe{}
-	a, _, _ := scanThroughCore(t, modeProbeScanner{payload: p}, []bool{true})
-	if !p.on {
-		t.Fatalf("payload mode on=%v while the core uses it, want true", p.on)
-	}
-	a.close()
-	if p.on {
-		t.Fatal("the mode is still on after the core released the payload")
-	}
-}
-
-// TestModeReachesInnermostPayloadThroughOrderAdapters: zero to three order adapters.
-func TestModeReachesInnermostPayloadThroughOrderAdapters(t *testing.T) {
-	for layers := 0; layers <= 3; layers++ {
-		p := &modeProbe{}
-		var sc ExternalScanner = modeProbeScanner{payload: p}
-		for i := 0; i < layers; i++ {
-			sc = identityOrderAdapter(sc)
-		}
-		a, _, _ := scanThroughCore(t, sc, []bool{true})
-		if !p.on {
-			t.Errorf("%d layers: the mode did not reach the innermost payload", layers)
-		}
-		a.close()
-		if p.on {
-			t.Errorf("%d layers: the mode is on after close", layers)
-		}
-	}
-}
-
-// TestBindingFailsForScannersAndPayloadsThatAreNotKnown: a nil scanner, a
-// registered scanner whose payload is not the registered type (even one that
-// carries a mode of its own), and a registered scanner needing a mode whose
-// payload is nil all fail binding with a named reason. Unregistered custom
-// scanners bind and run directly without C-faithful mode switching.
+// TestBindingFailsForScannersAndPayloadsThatAreNotKnown: a nil scanner and a
+// registered scanner whose payload is not the registered type fail binding with
+// a named reason. Unregistered custom scanners bind and run directly.
 func TestBindingFailsForScannersAndPayloadsThatAreNotKnown(t *testing.T) {
 	probe := func() ExternalScanner { return modeProbeScanner{payload: &modeProbe{}} }
 	cases := map[string]struct {
 		sc   ExternalScanner
 		want string
 	}{
-		"nil adapter inner":            {&externalScannerOrderAdapter{}, errScannerNil},
-		"payload of another type":      {lyingScanner{}, errPayloadNotRegistered},
-		"order(payload another type)":  {identityOrderAdapter(lyingScanner{}), errPayloadNotRegistered},
-		"needs a mode, payload is nil": {modeProbeScanner{}, errScanModeNotDelivered},
+		"nil adapter inner":           {&externalScannerOrderAdapter{}, errScannerNil},
+		"payload of another type":     {lyingScanner{}, errPayloadNotRegistered},
+		"order(payload another type)": {identityOrderAdapter(lyingScanner{}), errPayloadNotRegistered},
 	}
 	for name, c := range cases {
 		if _, err := newCcoreExtScanner(c.sc); err == nil || err.Error() != c.want {
@@ -659,7 +594,7 @@ func TestBindingFailsForScannersAndPayloadsThatAreNotKnown(t *testing.T) {
 // past the bind check, the core adapter does not run it: the first scan panics with
 // the named reason.
 func TestRunPathPanicsWithTheNamedReasonWhenTheChainIsNotKnown(t *testing.T) {
-	a := &ccoreExtScanner{sc: lyingScanner{}, reg: scanmode.Registered{Payload: reflect.TypeOf((*modeProbe)(nil)), NeedsMode: true}, layers: 0}
+	a := &ccoreExtScanner{sc: lyingScanner{}, reg: scanmode.Registered{Payload: reflect.TypeOf((*modeProbe)(nil))}, layers: 0}
 	defer func() {
 		if r := recover(); r != errPayloadNotRegistered {
 			t.Fatalf("recovered %v, want the named reason", r)
@@ -669,135 +604,8 @@ func TestRunPathPanicsWithTheNamedReasonWhenTheChainIsNotKnown(t *testing.T) {
 	t.Fatal("scan returned")
 }
 
-// pooledScanner keeps a free list of payloads, as a scanner might: Destroy
-// publishes the payload, Create takes it back.
-type pooledScanner struct {
-	pool *[]*modeProbe
-	// onInDestroy, when set, records the payload's mode as Destroy starts, before
-	// the payload is published.
-	onInDestroy *[]bool
-}
-
-func (s pooledScanner) Create() any {
-	if n := len(*s.pool); n > 0 {
-		p := (*s.pool)[n-1]
-		*s.pool = (*s.pool)[:n-1]
-		return p
-	}
-	return &modeProbe{}
-}
-func (s pooledScanner) Destroy(p any) {
-	if s.onInDestroy != nil {
-		*s.onInDestroy = append(*s.onInDestroy, p.(*modeProbe).on)
-	}
-	*s.pool = append(*s.pool, p.(*modeProbe))
-}
-func (pooledScanner) Scan(any, *ExternalLexer, []bool) bool { return false }
-func (pooledScanner) Serialize(any, []byte) int             { return 0 }
-func (pooledScanner) Deserialize(any, []byte)               {}
-
-// panicScanner panics in Scan.
-type panicScanner struct{ pooledScanner }
-
-func (panicScanner) Scan(any, *ExternalLexer, []bool) bool { panic("scanner failure") }
-
-// TestPayloadUsedByTheCoreHasTheModeOffForTheDefaultEngine: after a core parse ends
-// by close or by a panic in the scanner, the payload that the scanner pooled and the
-// default engine then obtains has the mode off.
-func TestPayloadUsedByTheCoreHasTheModeOffForTheDefaultEngine(t *testing.T) {
-	var pool []*modeProbe
-	var onInDestroy []bool
-	base := pooledScanner{pool: &pool, onInDestroy: &onInDestroy}
-	check := func(name string) {
-		t.Helper()
-		if len(pool) != 1 {
-			t.Fatalf("%s: %d payloads pooled, want 1", name, len(pool))
-		}
-		// The mode must already be off when Destroy publishes the payload.
-		if len(onInDestroy) == 0 {
-			t.Fatalf("%s: Destroy was not reached", name)
-		}
-		for _, on := range onInDestroy {
-			if on {
-				t.Fatalf("%s: the mode was on inside Destroy (before the payload was published): %v", name, onInDestroy)
-			}
-		}
-		if got := base.Create().(*modeProbe); got.on {
-			t.Errorf("%s: the default engine received a payload with the mode on", name)
-		}
-	}
-	a, _, _ := scanThroughCore(t, identityOrderAdapter(base), []bool{true})
-	a.close()
-	check("close")
-	func() {
-		defer func() { _ = recover() }()
-		a, err := newCcoreExtScanner(identityOrderAdapter(panicScanner{base}))
-		if err != nil {
-			t.Fatal(err)
-		}
-		a.scan([]byte("x"), 0, 0, 0, nil, []bool{true}, make([]byte, 16), new(ccore.ExtScan))
-	}()
-	check("panic")
-}
-
-// panickyProbe sets its flag and then panics when the mode is turned on.
-type panickyProbe struct{ on bool }
-
-func (p *panickyProbe) SetCFaithful(on bool) {
-	p.on = on
-	if on {
-		panic("mode entry failure")
-	}
-}
-
-// panickyEntryScanner pools its payload and records destruction.
-type panickyEntryScanner struct {
-	payload   *panickyProbe
-	destroyed *int
-}
-
-func (s panickyEntryScanner) Create() any                         { return s.payload }
-func (s panickyEntryScanner) Destroy(any)                         { *s.destroyed++ }
-func (panickyEntryScanner) Scan(any, *ExternalLexer, []bool) bool { return false }
-func (panickyEntryScanner) Serialize(any, []byte) int             { return 0 }
-func (panickyEntryScanner) Deserialize(any, []byte)               {}
-
-// TestPanicDuringModeEntryLeavesFlagsOffAndDestroysThePayload: at bind time and in
-// the scan hook, a panic while the mode is turned on, alone or behind adapters,
-// leaves the flag off and the payload destroyed.
-func TestPanicDuringModeEntryLeavesFlagsOffAndDestroysThePayload(t *testing.T) {
-	for _, layers := range []int{0, 2} {
-		build := func(p *panickyProbe, destroyed *int) ExternalScanner {
-			var sc ExternalScanner = panickyEntryScanner{payload: p, destroyed: destroyed}
-			for i := 0; i < layers; i++ {
-				sc = identityOrderAdapter(sc)
-			}
-			return sc
-		}
-		// bind time
-		p, destroyed := &panickyProbe{}, new(int)
-		func() {
-			defer func() { _ = recover() }()
-			newCcoreExtScanner(build(p, destroyed))
-		}()
-		if p.on || *destroyed != 1 {
-			t.Errorf("%d layers, bind: flag on=%v destroyed=%d, want off and 1", layers, p.on, *destroyed)
-		}
-		// scan hook
-		p, destroyed = &panickyProbe{}, new(int)
-		a := &ccoreExtScanner{sc: build(p, destroyed), reg: scanmode.Registered{Payload: reflect.TypeOf((*panickyProbe)(nil)), NeedsMode: true}, layers: layers}
-		func() {
-			defer func() { _ = recover() }()
-			a.scan([]byte("x"), 0, 0, 0, nil, []bool{true}, make([]byte, 16), new(ccore.ExtScan))
-		}()
-		if p.on || *destroyed != 1 {
-			t.Errorf("%d layers, scan: flag on=%v destroyed=%d, want off and 1", layers, p.on, *destroyed)
-		}
-	}
-}
-
-// emittingScanner has one behaviour, no mode and no payload: it returns result
-// symbol sym whatever the valid-symbol mask says, as a C scanner may.
+// emittingScanner has no payload: it returns result symbol sym whatever the
+// valid-symbol mask says, as a C scanner may.
 type emittingScanner struct{ sym Symbol }
 
 func (emittingScanner) Create() any               { return nil }
@@ -835,11 +643,10 @@ func identityOverMapped(inner ExternalScanner) *externalScannerOrderAdapter {
 	}
 }
 
-// TestOrderAdapterPassThroughDependsOnlyOnTheCoreBeingTheCaller: a scanner with one
-// behaviour and no mode (nothing to turn on) returns a symbol while the validity
-// mask is false or true. The default engine keeps a result only when its bit was
-// true. The core keeps a mapped result whatever the bit and drops a source symbol
-// with no target external; through one and two layers.
+// TestOrderAdapterPassThroughDependsOnlyOnTheCoreBeingTheCaller: a scanner returns
+// a symbol while the validity mask is false or true. Direct Scan keeps a result
+// only when its bit was true. The core keeps a mapped result whatever the bit and
+// drops a source symbol with no target external; through one and two layers.
 func TestOrderAdapterPassThroughDependsOnlyOnTheCoreBeingTheCaller(t *testing.T) {
 	for _, layers := range []int{1, 2} {
 		build := func(sym Symbol) ExternalScanner {
@@ -854,7 +661,7 @@ func TestOrderAdapterPassThroughDependsOnlyOnTheCoreBeingTheCaller(t *testing.T)
 				sc := build(sym)
 				got := sc.Scan(sc.Create(), newExternalLexer([]byte("x"), 0, 0, 0), []bool{bit})
 				if want := sym == 5 && bit; got != want {
-					t.Errorf("%d layers, symbol %d, bit %v: default engine accepted=%v, want %v", layers, sym, bit, got, want)
+					t.Errorf("%d layers, symbol %d, bit %v: direct Scan accepted=%v, want %v", layers, sym, bit, got, want)
 				}
 			}
 			a, out, ok := scanThroughCore(t, build(5), []bool{bit})
@@ -931,184 +738,6 @@ func TestWrappedLifecycleCallsReachTheInnerScannerOnce(t *testing.T) {
 	}
 }
 
-// offPanicProbe takes the mode and panics when it is switched off. The flag is
-// cleared first in one scanner (clearsThenPanicsScanner) and left on in the other
-// (panicsBeforeClearingScanner), as a defective port might.
-type offPanicProbe struct {
-	on        bool
-	clearsOff bool
-	offCalls  int
-}
-
-func (p *offPanicProbe) SetCFaithful(on bool) {
-	if on {
-		p.on = true
-		return
-	}
-	p.offCalls++
-	if p.clearsOff {
-		p.on = false
-	}
-	panic("mode exit failure")
-}
-
-type clearsThenPanicsScanner struct {
-	payload   *offPanicProbe
-	destroyed *int
-	calls     *int // Create, Deserialize and Scan calls
-}
-
-func (s clearsThenPanicsScanner) Create() any {
-	*s.calls++
-	s.payload.clearsOff = true
-	return s.payload
-}
-func (s clearsThenPanicsScanner) Destroy(any)                           { *s.destroyed++ }
-func (s clearsThenPanicsScanner) Scan(any, *ExternalLexer, []bool) bool { *s.calls++; return false }
-func (clearsThenPanicsScanner) Serialize(any, []byte) int               { return 0 }
-func (s clearsThenPanicsScanner) Deserialize(any, []byte)               { *s.calls++ }
-
-type panicsBeforeClearingScanner struct {
-	payload   *offPanicProbe
-	destroyed *int
-	calls     *int
-}
-
-func (s panicsBeforeClearingScanner) Create() any                           { *s.calls++; return s.payload }
-func (s panicsBeforeClearingScanner) Destroy(any)                           { *s.destroyed++ }
-func (s panicsBeforeClearingScanner) Scan(any, *ExternalLexer, []bool) bool { *s.calls++; return false }
-func (panicsBeforeClearingScanner) Serialize(any, []byte) int               { return 0 }
-func (s panicsBeforeClearingScanner) Deserialize(any, []byte)               { *s.calls++ }
-
-// TestPanicWhileSwitchingTheModeOffEndsCleanupAndStillDestroys: a setter that panics
-// when the mode goes off (after clearing its flag, or before) must not make cleanup
-// retry it: the walk ends, Destroy is reached once, the setter is called once, and
-// the failure is reported with its named reason, at bind time and when the core
-// releases a payload it used.
-func TestPanicWhileSwitchingTheModeOffEndsCleanupAndStillDestroys(t *testing.T) {
-	builders := map[string]func(p *offPanicProbe, destroyed, calls *int) ExternalScanner{
-		"clears then panics":     func(p *offPanicProbe, d, c *int) ExternalScanner { return clearsThenPanicsScanner{p, d, c} },
-		"panics before clearing": func(p *offPanicProbe, d, c *int) ExternalScanner { return panicsBeforeClearingScanner{p, d, c} },
-	}
-	within := func(name string, f func()) {
-		t.Helper()
-		done := make(chan struct{})
-		go func() { defer close(done); f() }()
-		select {
-		case <-done:
-		case <-time.After(5 * time.Second):
-			t.Fatalf("%s: cleanup did not end", name)
-		}
-	}
-	for name, build := range builders {
-		for _, layers := range []int{0, 2} {
-			wrap := func(sc ExternalScanner) ExternalScanner {
-				for i := 0; i < layers; i++ {
-					sc = identityOrderAdapter(sc)
-				}
-				return sc
-			}
-			// bind time
-			p, destroyed, calls := &offPanicProbe{}, new(int), new(int)
-			var err error
-			within(name+" bind", func() { _, err = newCcoreExtScanner(wrap(build(p, destroyed, calls))) })
-			if err == nil || err.Error() != errModeNotReset {
-				t.Errorf("%s, %d layers, bind: error %v, want %q", name, layers, err, errModeNotReset)
-			}
-			if p.offCalls != 1 || *destroyed != 1 {
-				t.Errorf("%s, %d layers, bind: setter calls %d, Destroy calls %d, want 1 and 1", name, layers, p.offCalls, *destroyed)
-			}
-			// release of a payload the core used
-			p, destroyed, calls = &offPanicProbe{}, new(int), new(int)
-			a := &ccoreExtScanner{sc: wrap(build(p, destroyed, calls)), reg: scanmode.Registered{Payload: reflect.TypeOf((*offPanicProbe)(nil)), NeedsMode: true}, layers: layers}
-			a.scan([]byte("x"), 0, 0, 0, nil, []bool{true}, make([]byte, 16), new(ccore.ExtScan))
-			var got any
-			within(name+" close", func() {
-				defer func() { got = recover() }()
-				a.close()
-			})
-			if got != errModeNotReset {
-				t.Errorf("%s, %d layers, close: recovered %v, want %q", name, layers, got, errModeNotReset)
-			}
-			within(name+" second close", a.close)
-			// The hook is ended: a caller that recovered the panic and scans again
-			// reaches no callback of the scanner.
-			before := *calls
-			var again any
-			within(name+" scan after failed reset", func() {
-				defer func() { again = recover() }()
-				a.scan([]byte("x"), 0, 0, 0, nil, []bool{true}, make([]byte, 16), new(ccore.ExtScan))
-			})
-			if again != errModeNotReset {
-				t.Errorf("%s, %d layers: scan after a failed reset recovered %v, want %q", name, layers, again, errModeNotReset)
-			}
-			if *calls != before || *destroyed != 1 || p.offCalls != 1 {
-				t.Errorf("%s, %d layers: scan after a failed reset reached the scanner: calls %d -> %d, Destroy %d, setter %d", name, layers, before, *calls, *destroyed, p.offCalls)
-			}
-			if p.offCalls != 1 || *destroyed != 1 {
-				t.Errorf("%s, %d layers, close: setter calls %d, Destroy calls %d, want 1 and 1", name, layers, p.offCalls, *destroyed)
-			}
-		}
-	}
-}
-
-// countingProbe counts SetCFaithful calls of any value.
-type countingProbe struct{ calls int }
-
-func (p *countingProbe) SetCFaithful(bool) { p.calls++ }
-
-// noModeScanner is registered without a behavioural mode, but its payload happens
-// to have a SetCFaithful method.
-type noModeScanner struct{ payload *countingProbe }
-
-func (s noModeScanner) Create() any                         { return s.payload }
-func (noModeScanner) Destroy(any)                           {}
-func (noModeScanner) Scan(any, *ExternalLexer, []bool) bool { return false }
-func (noModeScanner) Serialize(any, []byte) int             { return 0 }
-func (noModeScanner) Deserialize(any, []byte)               {}
-
-// lyingCountingScanner is registered with payload type *modeProbe and a mode, but
-// its Create returns a *countingProbe.
-type lyingCountingScanner struct{ payload *countingProbe }
-
-func (s lyingCountingScanner) Create() any                         { return s.payload }
-func (lyingCountingScanner) Destroy(any)                           {}
-func (lyingCountingScanner) Scan(any, *ExternalLexer, []bool) bool { return false }
-func (lyingCountingScanner) Serialize(any, []byte) int             { return 0 }
-func (lyingCountingScanner) Deserialize(any, []byte)               {}
-
-// TestCleanupNeverCallsAnOptionalModeMethod: the mode method of a payload is called
-// only on the exact registered payload type of a registration that declares the
-// mode. A scanner registered without a mode never receives it, and a payload that
-// validation rejected receives nothing, at bind time and at close.
-func TestCleanupNeverCallsAnOptionalModeMethod(t *testing.T) {
-	for _, layers := range []int{0, 2} {
-		wrap := func(sc ExternalScanner) ExternalScanner {
-			for i := 0; i < layers; i++ {
-				sc = identityOrderAdapter(sc)
-			}
-			return sc
-		}
-		p := &countingProbe{}
-		a, err := newCcoreExtScanner(wrap(noModeScanner{payload: p}))
-		if err != nil {
-			t.Fatalf("%d layers: a scanner without a mode must bind: %v", layers, err)
-		}
-		a.scan([]byte("x"), 0, 0, 0, nil, []bool{true}, make([]byte, 16), new(ccore.ExtScan))
-		a.close()
-		if p.calls != 0 {
-			t.Errorf("%d layers: the mode method of a scanner registered without a mode was called %d times", layers, p.calls)
-		}
-		q := &countingProbe{}
-		if _, err := newCcoreExtScanner(wrap(lyingCountingScanner{payload: q})); err == nil || err.Error() != errPayloadNotRegistered {
-			t.Errorf("%d layers: bind error %v, want %q", layers, err, errPayloadNotRegistered)
-		}
-		if q.calls != 0 {
-			t.Errorf("%d layers: a payload rejected by validation received %d mode calls", layers, q.calls)
-		}
-	}
-}
-
 // TestRegisterScannerRejectsDuplicatesAndLateRegistrations: a registration never
 // changes: registering a type twice panics and leaves the first registration, and
 // so does registering after binding has started.
@@ -1119,19 +748,19 @@ func TestRegisterScannerRejectsDuplicatesAndLateRegistrations(t *testing.T) {
 		return nil
 	}
 	before, ok := scanmode.Lookup(modeProbeScanner{})
-	if !ok || !before.NeedsMode {
-		t.Fatal("the test scanner is not registered with a mode")
+	if !ok {
+		t.Fatal("the test scanner is not registered")
 	}
 	if r := panics(func() {
-		scanmode.RegisterScanner(modeProbeScanner{}, (*modeProbe)(nil), false, func(v any) (any, []byte, bool) { return v, nil, true })
+		scanmode.RegisterScanner(modeProbeScanner{}, nil, func(v any) (any, []byte, bool) { return v, nil, true })
 	}); r == nil || !strings.Contains(r.(string), "twice") {
 		t.Errorf("a duplicate registration: recovered %v, want the duplicate panic", r)
 	}
 	// Registered holds a function, so it is compared field by field; the
 	// snapshot function is compared by its code pointer.
-	if after, _ := scanmode.Lookup(modeProbeScanner{}); after.Payload != before.Payload || after.NeedsMode != before.NeedsMode ||
+	if after, _ := scanmode.Lookup(modeProbeScanner{}); after.Payload != before.Payload ||
 		reflect.ValueOf(after.Snapshot).Pointer() != reflect.ValueOf(before.Snapshot).Pointer() {
-		t.Errorf("a rejected duplicate changed the registration: payload %v mode %v, was payload %v mode %v", after.Payload, after.NeedsMode, before.Payload, before.NeedsMode)
+		t.Errorf("a rejected duplicate changed the registration: payload %v, was payload %v", after.Payload, before.Payload)
 	}
 	// Binding starts: from here no registration is accepted.
 	if _, err := newCcoreExtScanner(modeProbeScanner{payload: &modeProbe{}}); err != nil {
@@ -1139,7 +768,7 @@ func TestRegisterScannerRejectsDuplicatesAndLateRegistrations(t *testing.T) {
 	}
 	type lateScanner struct{ modeProbeScanner }
 	if r := panics(func() {
-		scanmode.RegisterScanner(lateScanner{}, nil, false, func(v any) (any, []byte, bool) { return v, nil, true })
+		scanmode.RegisterScanner(lateScanner{}, nil, func(v any) (any, []byte, bool) { return v, nil, true })
 	}); r == nil || !strings.Contains(r.(string), "after binding started") {
 		t.Errorf("a late registration: recovered %v, want the late panic", r)
 	}

@@ -12,28 +12,20 @@ func newNulLexer(source []byte, pos int, row, col uint32) *gotreesitter.External
 
 // TestPythonNulIsNotTheEndLikeC: with indents
 // [0,4], input "\x00x" and only DEDENT valid, C does not take the NUL byte for
-// the end of the input (lexer->eof is false, scanner.c:258) and returns false;
-// the legacy mode takes the NUL for the end and dedents.
+// the end of the input (lexer->eof is false, scanner.c:258) and returns false.
 func TestPythonNulIsNotTheEndLikeC(t *testing.T) {
 	scanner := PythonExternalScanner{}
 	valid := make([]bool, pyTokenCount)
 	valid[pyTokDedent] = true
-	for _, cf := range []bool{true, false} {
-		st := scanner.Create().(*State)
-		st.SetCFaithful(cf)
-		st.Indents = []uint16{0, 4}
-		got := scanner.Scan(st, newNulLexer([]byte("\x00x"), 0, 0, 0), valid)
-		if cf && got {
-			t.Errorf("C-faithful: dedent at a NUL byte")
-		}
-		if !cf && !got {
-			t.Errorf("legacy: expected the NUL read as the end (dedent)")
-		}
+	st := scanner.Create().(*State)
+	st.Indents = []uint16{0, 4}
+	if scanner.Scan(st, newNulLexer([]byte("\x00x"), 0, 0, 0), valid) {
+		t.Errorf("dedent at a NUL byte")
 	}
 }
 
-// TestPythonCModeScanCases pins three scan behaviours of the pinned C scanner in the
-// C-faithful mode: a backslash before a NUL byte is not a line continuation
+// TestPythonCModeScanCases pins three scan behaviours of the pinned C scanner:
+// a backslash before a NUL byte is not a line continuation
 // (scanner.c:258: the end-of-input test is lexer->eof); a comment stops at a NUL
 // byte, which is then skipped (scanner.c:243-246), so the cursor ends after it; and a
 // dedent at the end of input does not depend on a format delimiter that is still on
@@ -44,7 +36,6 @@ func TestPythonCModeScanCases(t *testing.T) {
 	dedent[pyTokDedent] = true
 	run := func(state []byte, src string) (bool, uint32) {
 		st := scanner.Create().(*State)
-		st.SetCFaithful(true)
 		scanner.Deserialize(st, state)
 		l := newNulLexer([]byte(src), 0, 0, 0)
 		ok := scanner.Scan(st, l, dedent)
@@ -69,7 +60,6 @@ func TestPythonCModeScanCases(t *testing.T) {
 func TestPythonCModeSerializeSignalsAStateThatDoesNotFit(t *testing.T) {
 	scanner := PythonExternalScanner{}
 	st := scanner.Create().(*State)
-	st.SetCFaithful(true)
 	st.Delimiters = []Delimiter{DelimiterDoubleQuote}
 	st.Indents = make([]uint16, 512)
 	for i := range st.Indents {

@@ -17,7 +17,7 @@ func TestAgdaScannerCParityReproducers(t *testing.T) {
 	t.Run("indent-and-serialize-layout", func(t *testing.T) {
 		// C/src/scanner.c:177-188, 232-250: 1 byte queued_dedent_count +
 		// little-endian uint16 per indent entry (starting with 0).
-		p := cFaithfulPayload(sc)
+		p := sc.Create()
 		got := portScan(sc, p, "\n  x", allValid)
 		portWantScan(t, "indent", got, true, agdaDefaultSymTable[agdaTokIndent], 3)
 		var buf [32]byte
@@ -31,7 +31,7 @@ func TestAgdaScannerCParityReproducers(t *testing.T) {
 	t.Run("dedent-queues-newline-and-multi-dedent", func(t *testing.T) {
 		// C/src/scanner.c:204-229: non-newline dedent pops inner indents,
 		// queues DEDENT+NEWLINE, and increments queued_dedent_count for extra pops.
-		p := cFaithfulPayload(sc)
+		p := sc.Create()
 		// Initial state: queued=0, indents=[0, 2, 4]
 		sc.Deserialize(p, []byte{0, 0, 0, 2, 0, 4, 0})
 
@@ -51,7 +51,7 @@ func TestAgdaScannerCParityReproducers(t *testing.T) {
 	t.Run("eof-vs-nul-byte", func(t *testing.T) {
 		// C/src/scanner.c:166: only lexer->eof(lexer) takes the EOF branch;
 		// a NUL byte inside input takes the non-EOF column branch.
-		p := cFaithfulPayload(sc)
+		p := sc.Create()
 		valid := []bool{true, false, false}
 		gotNul := portScan(sc, p, "\x00", valid)
 		if gotNul.ok {
@@ -65,11 +65,11 @@ func TestAgdaScannerCParityReproducers(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			p := cFaithfulPayload(sc)
+			p := sc.Create()
 			got := portScan(sc, p, "", allValid)
 			portWantScan(t, "empty", got, true, agdaDefaultSymTable[agdaTokNewline], 0)
 
-			p2 := cFaithfulPayload(sc)
+			p2 := sc.Create()
 			got2 := portScanAt(sc, p2, "foo", 3, allValid)
 			portWantScan(t, "no-newline-eof", got2, true, agdaDefaultSymTable[agdaTokNewline], 3)
 		}()

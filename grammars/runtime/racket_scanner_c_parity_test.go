@@ -27,7 +27,7 @@ func TestRacketHereStringEndMatchesC(t *testing.T) {
 		{"line with a zero low byte equals the empty line", "\nbody\nĀ", true, 8},
 	}
 	for _, c := range cases {
-		got := portScan(scanner, cFaithfulPayload(scanner), c.src, valid)
+		got := portScan(scanner, scanner.Create(), c.src, valid)
 		portWantScan(t, c.name, got, c.ok, sym, c.end)
 	}
 }
@@ -43,8 +43,8 @@ func TestRacketHereStringRawBytesLikeC(t *testing.T) {
 	valid := make([]bool, racketTokenCount)
 	valid[racketTokHereStringBody] = true
 	sym := racketDefaultSymTable[racketTokHereStringBody]
-	portWantScan(t, "invalid bytes", portScan(scanner, cFaithfulPayload(scanner), "\xffA\n\xffB", valid), false, sym, 0)
-	portWantScan(t, "NUL is a character", portScan(scanner, cFaithfulPayload(scanner), "A\x00B\nA", valid), true, sym, 5)
+	portWantScan(t, "invalid bytes", portScan(scanner, scanner.Create(), "\xffA\n\xffB", valid), false, sym, 0)
+	portWantScan(t, "NUL is a character", portScan(scanner, scanner.Create(), "A\x00B\nA", valid), true, sym, 5)
 	// A literal U+FFFD is not a decode error: its bytes hold zero, so the lines match.
-	portWantScan(t, "literal U+FFFD", portScan(scanner, cFaithfulPayload(scanner), "\xef\xbf\xbdA\n\xef\xbf\xbdB", valid), true, sym, 9)
+	portWantScan(t, "literal U+FFFD", portScan(scanner, scanner.Create(), "\xef\xbf\xbdA\n\xef\xbf\xbdB", valid), true, sym, 9)
 }

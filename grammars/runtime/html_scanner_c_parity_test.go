@@ -8,9 +8,7 @@ import (
 	gotreesitter "github.com/odvcencio/gotreesitter"
 )
 
-// Each test runs the C-faithful mode (cFaithfulPayload) and, where main's scan differs, pins
-// main's behaviour with the mode off. C references are src/scanner.c and src/tag.h of the pinned
-// tree-sitter-html commit.
+// C references are src/scanner.c and src/tag.h of the pinned tree-sitter-html commit.
 
 func htmlValid(toks ...int) []bool {
 	v := make([]bool, htmlTokenCount)
@@ -24,58 +22,40 @@ func htmlSymOf(tok int) gotreesitter.Symbol { return htmlDefaultSymTable[tok] }
 
 // TestHTMLSelfClosingWithNoOpenTagReturnsStartTagNameLikeC: scan_self_closing_tag_delimiter
 // (scanner.c:276-287) returns true without setting a result symbol when the stack is empty; the
-// C lexer starts a scan with result_symbol 0, the external START_TAG_NAME. Main returned no
-// token.
+// C lexer starts a scan with result_symbol 0, the external START_TAG_NAME.
 func TestHTMLSelfClosingWithNoOpenTagReturnsStartTagNameLikeC(t *testing.T) {
 	sc := HTMLExternalScanner{}
 	valid := htmlValid(htmlTokSelfClosingTag)
-	portWantScan(t, "mode on", portScanAt(sc, cFaithfulPayload(sc), "T/>", 1, valid), true, htmlSymOf(htmlTokStartTagName), 3)
-	if got := portScanAt(sc, sc.Create(), "T/>", 1, valid); got.hasTok {
-		t.Errorf("mode off (main): expected no token, got %+v", got)
-	}
+	portWantScan(t, "empty stack", portScanAt(sc, sc.Create(), "T/>", 1, valid), true, htmlSymOf(htmlTokStartTagName), 3)
 }
 
 // TestHTMLTagTableAndStateFollowC: the saved state is the C layout (scanner.c:28-60): two counts
 // (written, held) then one byte per tag with the tag.h enum (AREA 0 ... WBR 22, END_OF_VOID_TAGS
-// 23, A 24, ...). <audio> is a known tag in C (AUDIO) and a custom tag in main's table.
+// 23, A 24, ...). <audio> is a known tag in C (AUDIO).
 func TestHTMLTagTableAndStateFollowC(t *testing.T) {
 	sc := HTMLExternalScanner{}
 	valid := htmlValid(htmlTokStartTagName)
-	st := cFaithfulPayload(sc)
+	st := sc.Create()
 	portScan(sc, st, "audio", valid)
 	buf := make([]byte, 64)
 	n := sc.Serialize(st, buf)
 	want := []byte{1, 0, 1, 0, byte(htmlCType("AUDIO"))}
 	if string(buf[:n]) != string(want) {
-		t.Errorf("mode on: state %v, want %v", buf[:n], want)
+		t.Errorf("state %v, want %v", buf[:n], want)
 	}
 	if htmlCType("AUDIO") != 29 || htmlCType("WBR") != 22 || htmlCType("A") != 24 || htmlCType("CUSTOM") != 126 {
 		t.Errorf("tag.h numbering: AUDIO=%d WBR=%d A=%d CUSTOM=%d", htmlCType("AUDIO"), htmlCType("WBR"), htmlCType("A"), htmlCType("CUSTOM"))
 	}
-	off := sc.Create()
-	portScan(sc, off, "audio", valid)
-	n = sc.Serialize(off, buf)
-	if string(buf[:n]) == string(want) {
-		t.Errorf("mode off (main) wrote the C state: %v", buf[:n])
-	}
 }
 
 // TestHTMLParagraphContentModelFollowsC: tag_can_contain for P (tag.h:356-362) forbids exactly the
-// 26 listed tags. HGROUP, NOSCRIPT, SCRIPT, TABLE, TEMPLATE, UL are block tags in main's table
-// and not in C's list; HR and... are in both. A <p> followed by <ul> stays open in C.
+// 26 listed tags. A <p> followed by <ul> stays open in C.
 func TestHTMLParagraphContentModelFollowsC(t *testing.T) {
 	sc := HTMLExternalScanner{}
-	for _, on := range []bool{true, false} {
-		st := sc.Create().(*htmlScannerState)
-		st.SetCFaithful(on)
-		portScan(sc, st, "p", htmlValid(htmlTokStartTagName))
-		got := portScan(sc, st, "<ul>", htmlValid(htmlTokImplicitEndTag))
-		if on && got.ok {
-			t.Errorf("mode on: <ul> closed the paragraph")
-		}
-		if !on && !got.ok {
-			t.Errorf("mode off (main): <ul> should close the paragraph")
-		}
+	st := sc.Create().(*htmlScannerState)
+	portScan(sc, st, "p", htmlValid(htmlTokStartTagName))
+	if got := portScan(sc, st, "<ul>", htmlValid(htmlTokImplicitEndTag)); got.ok {
+		t.Errorf("<ul> closed the paragraph")
 	}
 }
 
@@ -84,8 +64,8 @@ func TestHTMLParagraphContentModelFollowsC(t *testing.T) {
 func TestHTMLWhiteSpaceIsTheCLocale(t *testing.T) {
 	sc := HTMLExternalScanner{}
 	valid := htmlValid(htmlTokStartTagName)
-	portWantScan(t, "vertical tab", portScan(sc, cFaithfulPayload(sc), "\vdiv", valid), true, htmlSymOf(htmlTokStartTagName), 4)
-	if got := portScan(sc, cFaithfulPayload(sc), "\u0085div", valid); got.ok {
+	portWantScan(t, "vertical tab", portScan(sc, sc.Create(), "\vdiv", valid), true, htmlSymOf(htmlTokStartTagName), 4)
+	if got := portScan(sc, sc.Create(), "\u0085div", valid); got.ok {
 		t.Errorf("U+0085 taken for white space: %+v", got)
 	}
 }
@@ -95,7 +75,6 @@ func TestHTMLWhiteSpaceIsTheCLocale(t *testing.T) {
 func TestHTMLSerializeLimitIs1024LikeC(t *testing.T) {
 	sc := HTMLExternalScanner{}
 	st := sc.Create().(*htmlScannerState)
-	st.SetCFaithful(true)
 	for i := 0; i < 5; i++ {
 		st.ctags = append(st.ctags, htmlCTag{typ: htmlCCustom, name: make([]byte, 255)})
 	}
@@ -106,7 +85,6 @@ func TestHTMLSerializeLimitIs1024LikeC(t *testing.T) {
 		t.Errorf("state length %d written %d held %d, want 775, 3, 5", n, buf[0], buf[2])
 	}
 	back := sc.Create().(*htmlScannerState)
-	back.SetCFaithful(true)
 	sc.Deserialize(back, buf[:n])
 	if len(back.ctags) != 5 || back.ctags[3].typ != htmlCEnd {
 		t.Errorf("deserialized %d tags, tag 3 type %d, want 5 tags and END_ padding", len(back.ctags), back.ctags[3].typ)
