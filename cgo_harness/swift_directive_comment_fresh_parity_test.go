@@ -29,7 +29,6 @@ func TestSwiftLedgerDirectivesMatchLockedC(t *testing.T) {
 	}
 	lang := grammars.SwiftLanguage()
 	parser := gotreesitter.NewParser(lang)
-	parser.SetAdmissionCandidateRoute(false)
 	full, err := parser.Parse(source)
 	if err != nil {
 		t.Fatal(err)

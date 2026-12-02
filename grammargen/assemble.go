@@ -229,7 +229,6 @@ func assemble(
 		lang.LexModes[0].SetLexStateIndex(uint32(lexModeOffsets[errorModeIndex]))
 		lang.LexModes[0].SetAfterWhitespaceLexStateIndex(0)
 	}
-	lang.ConflictPolicies = buildConflictPolicies(tables, ng)
 
 	if err := buildReservedWordTables(lang, ng); err != nil {
 		return nil, err
@@ -323,8 +322,6 @@ func assemble(
 
 	stampABI15LanguageVersionIfNeeded(lang)
 
-	certifyGeneratedCRecoveryCostCompetition(lang)
-
 	return lang, nil
 }
 
@@ -349,10 +346,6 @@ func stampABI15LanguageVersionIfNeeded(lang *gotreesitter.Language) {
 	if hasABI15Surface {
 		lang.LanguageVersion = 15
 	}
-}
-
-func certifyGeneratedCRecoveryCostCompetition(lang *gotreesitter.Language) {
-	gotreesitter.CertifyCRecoveryCostCompetition(lang)
 }
 
 func buildHiddenChoicePassthroughSymbols(ng *NormalizedGrammar, symbolCount int) []bool {

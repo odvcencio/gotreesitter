@@ -20,7 +20,6 @@ func BenchmarkCIncrementalRecoveryGrowth(b *testing.B) {
 			site := bytes.Index(source, []byte("x0"))
 			edited := append(append([]byte{}, source[:site]...), source[site+1:]...)
 			oldParser := gotreesitter.NewParser(lang)
-			oldParser.SetAdmissionCandidateRoute(false)
 			parser := gotreesitter.NewParser(lang)
 			b.ReportAllocs()
 			b.SetBytes(int64(len(edited)))

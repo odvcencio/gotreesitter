@@ -217,24 +217,21 @@ func loadEmbeddedLanguage(blobName string) *gotreesitter.Language {
 }
 
 // LoadLanguage deserializes a raw grammar blob and attaches registered
-// gotreesitter/grammars runtime support for name, including external scanners,
-// external lex-state tables, and any runtime profile certified for this exact
-// blob. Use this instead of gotreesitter.LoadLanguage when loading blobs that
-// came from BlobByName, grammar_subset, or a remote WASM bundle and the caller
-// knows the language name.
+// gotreesitter/grammars runtime support for name, including external scanners
+// and external lex-state tables. Use this instead of gotreesitter.LoadLanguage
+// when loading blobs that came from BlobByName, grammar_subset, or a remote
+// WASM bundle and the caller knows the language name.
 func LoadLanguage(name string, data []byte) (*gotreesitter.Language, error) {
 	lang, err := gotreesitter.LoadLanguage(data)
 	if err != nil {
 		return nil, err
 	}
 	AttachLanguageSupport(name, lang)
-	attachBuiltinLanguageRuntimeProfile(name, sha256.Sum256(data), lang)
 	return lang, nil
 }
 
 // AttachLanguageSupport attaches registered scanner and external lex-state
-// support for name to lang. Certified runtime profiles require the original
-// blob identity and are attached by LoadLanguage or the embedded loader.
+// support for name to lang.
 func AttachLanguageSupport(name string, lang *gotreesitter.Language) bool {
 	if lang == nil {
 		return false
@@ -270,12 +267,10 @@ func loadEmbeddedLanguageBase(blobName string) *gotreesitter.Language {
 	entry.once.Do(func() {
 		entry.lang, entry.blobSHA256, entry.err = decodeEmbeddedLanguage(blobName)
 		if entry.err == nil {
-			// Attach external scanner, lex states, and certified runtime profile
-			// if registered.
+			// Attach external scanner and lex states if registered.
 			name := strings.TrimSuffix(blobName, ".bin")
 			attachExternalScannerForLanguage(name, entry.lang)
 			attachRegisteredExternalLexStates(name, entry.lang)
-			attachBuiltinLanguageRuntimeProfile(name, entry.blobSHA256, entry.lang)
 		}
 	})
 	if entry.err != nil {
@@ -504,11 +499,6 @@ func attachExternalScannerForLanguage(name string, lang *gotreesitter.Language) 
 // native Symbol IDs, then builds an adapter that remaps them to the target
 // Language's Symbol IDs.
 func AdaptScannerForLanguage(name string, targetLang *gotreesitter.Language) bool {
-	if targetLang != nil {
-		// Adaptation may replace scanner or lex state contracts. A decoded
-		// artifact grant does not survive even an unsuccessful adaptation.
-		targetLang.SmallSourceReuseAuthority = nil
-	}
 	if targetLang == nil || len(targetLang.ExternalSymbols) == 0 {
 		return false
 	}
@@ -576,7 +566,6 @@ func attachRegisteredExternalLexStates(name string, targetLang *gotreesitter.Lan
 	if len(els) > 0 && len(targetLang.ExternalLexStates) == 0 {
 		targetLang.ExternalLexStates = els
 	}
-	gotreesitter.CertifyCRecoveryCostCompetition(targetLang)
 }
 
 func decodeEmbeddedLanguage(blobName string) (*gotreesitter.Language, [32]byte, error) {
@@ -637,7 +626,6 @@ func decodeLanguageBlobData(blobName string, data []byte) (*gotreesitter.Languag
 	repairJavaScriptTypeScriptOptionalChainTokenSymbol(blobName, lang)
 	repairDartCollapsedLeafTokenSymbols(blobName, lang)
 	repairDhallUnicodeAnonymousSymbolNames(blobName, lang)
-	attachReduceChainHints(blobName, lang)
 
 	return lang, nil
 }
@@ -813,45 +801,6 @@ func repairCollapsedLeafTokenSymbol(lang *gotreesitter.Language, parentName, chi
 		Visible: true,
 		Named:   false,
 	})
-}
-
-func attachReduceChainHints(blobName string, lang *gotreesitter.Language) {
-	if lang == nil || len(lang.ReduceChainHints) != 0 {
-		return
-	}
-	name := strings.TrimSuffix(blobName, ".bin")
-	if slash := strings.LastIndexAny(name, "/\\"); slash >= 0 {
-		name = name[slash+1:]
-	}
-	switch name {
-	case "python":
-		if !embeddedLanguageSymbolNameMatches(lang, gotreesitter.Symbol(101), "_newline") {
-			return
-		}
-		lang.ReduceChainHints = []gotreesitter.ReduceChainHint{{
-			StartState:     gotreesitter.StateID(1101),
-			Lookahead:      gotreesitter.Symbol(101),
-			TerminalStates: []gotreesitter.StateID{gotreesitter.StateID(2336), gotreesitter.StateID(2361), gotreesitter.StateID(2098), gotreesitter.StateID(2460)},
-			TerminalAction: gotreesitter.ReduceChainTerminalSingleShift,
-			MaxSteps:       10,
-		}}
-	case "rust":
-		if !embeddedLanguageSymbolNameMatches(lang, gotreesitter.Symbol(5), ")") {
-			return
-		}
-		lang.ReduceChainHints = []gotreesitter.ReduceChainHint{{
-			StartState:     gotreesitter.StateID(205),
-			Lookahead:      gotreesitter.Symbol(5),
-			TerminalStates: []gotreesitter.StateID{gotreesitter.StateID(98), gotreesitter.StateID(132), gotreesitter.StateID(133)},
-			TerminalAction: gotreesitter.ReduceChainTerminalSingleShift,
-			MaxSteps:       32,
-		}}
-	}
-}
-
-func embeddedLanguageSymbolNameMatches(lang *gotreesitter.Language, sym gotreesitter.Symbol, name string) bool {
-	idx := int(sym)
-	return idx >= 0 && idx < len(lang.SymbolNames) && lang.SymbolNames[idx] == name
 }
 
 func embeddedLanguageHasSymbolName(lang *gotreesitter.Language, name string) bool {

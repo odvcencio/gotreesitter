@@ -18,8 +18,6 @@ func TestForestSCSSScannerWidthEdits(t *testing.T) {
 
 func testForestScannerWidthEdits(t *testing.T, language *gts.Language) {
 	t.Helper()
-	gts.SetGLRForestEnabled(true)
-	t.Cleanup(func() { gts.SetGLRForestEnabled(true) })
 	language = explicitForestLanguage(t, language)
 	for _, test := range []struct {
 		name              string

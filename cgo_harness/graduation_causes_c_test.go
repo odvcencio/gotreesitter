@@ -349,8 +349,10 @@ func TestGraduationCauseDeclines(t *testing.T) {
 	c := gradLoad(t)
 	sample, _ := gradSample(t, c.name)
 	sc := c.lang.ExternalScanner
-	reuse, hasReuse := sc.(g.IncrementalReuseExternalScanner)
-	errReuse, hasErr := sc.(g.ErrorTreeIncrementalReuseExternalScanner)
+	reuse, hasReuse := sc.(interface{ SupportsIncrementalReuse() bool })
+	errReuse, hasErr := sc.(interface {
+		SupportsIncrementalReuseFromErrorTree() bool
+	})
 	reuseVal, errVal := "n/a", "n/a"
 	if hasReuse {
 		reuseVal = fmt.Sprint(reuse.SupportsIncrementalReuse())

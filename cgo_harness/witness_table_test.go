@@ -8,8 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	gotreesitter "github.com/odvcencio/gotreesitter"
-	"github.com/odvcencio/gotreesitter/grammars"
 	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
 )
 
@@ -58,7 +56,6 @@ func runWitnessSet(t *testing.T, s witnessSet) {
 		label := cmp.Or(s.label, name)
 		lang := cmp.Or(row.lang, s.lang)
 		t.Run(name, func(t *testing.T) {
-			skipKnownCOracleDifference(t)
 			if s.scavenge {
 				scheduleParityMemoryScavenge(t)
 			}
@@ -86,19 +83,11 @@ func runWitnessSet(t *testing.T, s witnessSet) {
 	}
 }
 
-// recoveryStackVersionOrder turns on the recovery stack version order for one
-// language for the test, and optionally selects the matching GOT_C_RECOVERY mode.
+// recoveryStackVersionOrder is retained as a no-op witness setup hook now that
+// all grammars run on internal/ccore.
 func recoveryStackVersionOrder(language string, recoveryEnv bool) func(*testing.T) {
 	return func(t *testing.T) {
-		lang := grammars.DetectLanguageByName(language).Language()
-		previous := lang.RecoveryStackVersionOrderEnabled
-		lang.RecoveryStackVersionOrderEnabled = true
-		t.Cleanup(func() { lang.RecoveryStackVersionOrderEnabled = previous })
-		if recoveryEnv {
-			t.Setenv("GOT_C_RECOVERY", language)
-			gotreesitter.ResetParseEnvConfigCacheForTests()
-			t.Cleanup(gotreesitter.ResetParseEnvConfigCacheForTests)
-		}
+		_, _ = language, recoveryEnv
 	}
 }
 

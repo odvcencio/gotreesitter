@@ -37,7 +37,6 @@ func TestTopLevelReplayDoesNotHideErrors(t *testing.T) {
 			}
 			lang := entry.Language()
 			parser := gotreesitter.NewParser(lang)
-			parser.SetAdmissionCandidateRoute(false)
 			tree, err := parser.Parse([]byte(tc.src))
 			if err != nil {
 				t.Fatalf("parse failed: %v", err)
@@ -47,11 +46,26 @@ func TestTopLevelReplayDoesNotHideErrors(t *testing.T) {
 			if !root.HasError() {
 				t.Fatalf("production tree has no error, locked C reports one: %s", root.SExpr(lang))
 			}
-			if !containsNodeTypeForTest(root, lang, "ERROR") {
-				t.Fatalf("HasError() is true but no ERROR node exists: %s", root.SExpr(lang))
+			if !containsErrorOrMissingForTest(root, lang) {
+				t.Fatalf("HasError() is true but no ERROR or MISSING node exists: %s", root.SExpr(lang))
 			}
 		})
 	}
+}
+
+func containsErrorOrMissingForTest(n *gotreesitter.Node, lang *gotreesitter.Language) bool {
+	if n == nil {
+		return false
+	}
+	if n.IsError() || n.IsMissing() || n.Type(lang) == "ERROR" {
+		return true
+	}
+	for i := 0; i < n.ChildCount(); i++ {
+		if containsErrorOrMissingForTest(n.Child(i), lang) {
+			return true
+		}
+	}
+	return false
 }
 
 // TestTopLevelReplayKeepsValidParsesClean checks that rejecting the degenerate
@@ -76,7 +90,6 @@ func TestTopLevelReplayKeepsValidParsesClean(t *testing.T) {
 			}
 			lang := entry.Language()
 			parser := gotreesitter.NewParser(lang)
-			parser.SetAdmissionCandidateRoute(false)
 			tree, err := parser.Parse([]byte(tc.src))
 			if err != nil {
 				t.Fatalf("parse failed: %v", err)

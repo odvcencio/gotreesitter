@@ -35,7 +35,6 @@ func TestPythonEscapeSequenceIssue1275SiblingSpans(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, candidate := range []bool{false, true} {
 				parser := gotreesitter.NewParser(lang)
-				parser.SetAdmissionCandidateRoute(candidate)
 				tree, err := parser.Parse([]byte(tc.source))
 				if err != nil {
 					t.Fatal(err)

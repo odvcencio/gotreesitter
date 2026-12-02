@@ -5,7 +5,7 @@ package cgoharness
 import (
 	"crypto/sha256"
 	"fmt"
-	"github.com/odvcencio/gotreesitter/internal/frozengo"
+	"github.com/odvcencio/gotreesitter/grammars"
 	"os"
 	"testing"
 
@@ -34,7 +34,7 @@ func TestGoIssue490FragmentBoundaryLockedC(t *testing.T) {
 		}
 		return source
 	}
-	language := frozengo.Language()
+	language := grammars.GoLanguage()
 	if language == nil {
 		t.Fatal("Go grammar unavailable")
 	}
@@ -75,7 +75,6 @@ func TestGoIssue490FragmentBoundaryLockedC(t *testing.T) {
 			}{{"production", false}, {"candidate", true}} {
 				t.Run(route.name, func(t *testing.T) {
 					parser := gts.NewParser(language)
-					parser.SetAdmissionCandidateRoute(route.candidate)
 					gt, err := parser.Parse(witness.source)
 					if err != nil {
 						t.Fatal(err)

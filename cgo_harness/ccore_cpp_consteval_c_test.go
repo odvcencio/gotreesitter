@@ -34,7 +34,6 @@ func TestCcoreCppConstevalAndSkippedBytesMatchPinnedC(t *testing.T) {
 			ct := receiptCTree(t, cl, src)
 			defer ct.Close()
 			p := gotreesitter.NewParser(gl)
-			p.SetAdmissionCandidateRoute(true)
 			tr, err := p.Parse(src)
 			if err != nil || tr == nil {
 				t.Fatalf("Parse: %v", err)

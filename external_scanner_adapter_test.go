@@ -1,7 +1,6 @@
 package gotreesitter
 
 import (
-	"crypto/sha256"
 	"testing"
 )
 
@@ -34,199 +33,6 @@ func (s *recordingExternalScanner) Scan(_ any, lexer *ExternalLexer, valid []boo
 
 type staleResultExternalScanner struct {
 	result Symbol
-}
-
-type capabilityExternalScanner struct{ recordingExternalScanner }
-
-func (*capabilityExternalScanner) SupportsIncrementalReuse() bool { return true }
-func (*capabilityExternalScanner) SupportsIncrementalReuseFromErrorTree() bool {
-	return false
-}
-func (*capabilityExternalScanner) UsesExternalScannerCheckpoints() bool {
-	return true
-}
-func (*capabilityExternalScanner) CheckpointIdentity() (ExternalScannerCheckpointIdentity, bool) {
-	return ExternalScannerCheckpointIdentity{
-		Scanner: []byte("adapter-test-scanner-v1"),
-		Grammar: []byte("adapter-test-grammar-v1"),
-	}, true
-}
-func (*capabilityExternalScanner) RequiresIncrementalPrefixFrontierProof() bool {
-	return true
-}
-func (*capabilityExternalScanner) AllowsIncrementalReuseWithoutCheckpoint() bool {
-	return true
-}
-func (*capabilityExternalScanner) ExternalScannerIsStateless() bool { return true }
-func (*capabilityExternalScanner) ExternalScannerASCIIEquivalenceClass(b byte) uint8 {
-	if b >= '0' && b <= '9' {
-		return 7
-	}
-	return 0
-}
-func (*capabilityExternalScanner) PreservesStateOnScanFailure() bool {
-	return true
-}
-
-type retainingCapabilityExternalScanner struct{ recordingExternalScanner }
-
-func (*retainingCapabilityExternalScanner) RetainsStateOnScanFailure() bool { return true }
-
-func TestExternalScannerOrderAdapterPreservesOptionalCapabilities(t *testing.T) {
-	scanner := &capabilityExternalScanner{}
-	sourceLang := &Language{
-		SymbolNames:     []string{"", "a"},
-		ExternalSymbols: []Symbol{1},
-		ExternalScanner: scanner,
-	}
-	targetLang := &Language{
-		SymbolNames:     []string{"", "", "a"},
-		ExternalSymbols: []Symbol{2},
-	}
-	targetGrammar := sha256.Sum256([]byte("adapter-target-grammar-v1"))
-	targetLang.grammarBlobSHA256 = targetGrammar
-	targetLang.grammarBlobSHA256Valid = true
-	adapted, ok := AdaptExternalScannerByExternalOrder(sourceLang, targetLang)
-	if !ok {
-		t.Fatal("adapter not created")
-	}
-	if reusable, ok := adapted.(IncrementalReuseExternalScanner); !ok || !reusable.SupportsIncrementalReuse() {
-		t.Fatal("incremental-reuse capability was not preserved")
-	}
-	if errorTreeReusable, ok := adapted.(ErrorTreeIncrementalReuseExternalScanner); !ok ||
-		errorTreeReusable.SupportsIncrementalReuseFromErrorTree() {
-		t.Fatal("error-tree incremental reuse restriction was not preserved")
-	}
-	if checkpointed, ok := adapted.(CheckpointedExternalScanner); !ok || !checkpointed.UsesExternalScannerCheckpoints() {
-		t.Fatal("checkpoint capability was not preserved")
-	}
-	if identityProvider, ok := adapted.(ExternalScannerCheckpointIdentityProvider); !ok {
-		t.Fatal("checkpoint identity capability was not preserved")
-	} else if got, valid := identityProvider.CheckpointIdentity(); !valid ||
-		string(got.Scanner) != "adapter-test-scanner-v1" || string(got.Grammar) != string(targetGrammar[:]) {
-		t.Fatalf("adapted checkpoint identity = %+v/%t, want the inner scanner and target grammar", got, valid)
-	}
-	if prefixSensitive, ok := adapted.(IncrementalPrefixFrontierExternalScanner); !ok || !prefixSensitive.RequiresIncrementalPrefixFrontierProof() {
-		t.Fatal("incremental prefix-frontier capability was not preserved")
-	}
-	if checkpointless, ok := adapted.(CheckpointlessExternalScannerReuse); !ok || !checkpointless.AllowsIncrementalReuseWithoutCheckpoint() {
-		t.Fatal("checkpointless capability was not preserved")
-	}
-	if stateless, ok := adapted.(StatelessExternalScanner); !ok || !stateless.ExternalScannerIsStateless() {
-		t.Fatal("stateless capability was not preserved")
-	}
-	if invariant, ok := adapted.(ASCIIEquivalenceExternalScanner); !ok || invariant.ExternalScannerASCIIEquivalenceClass('1') != 7 || invariant.ExternalScannerASCIIEquivalenceClass('x') != 0 {
-		t.Fatal("digit-equivalence capability was not preserved")
-	}
-	if (&externalScannerOrderAdapter{inner: &recordingExternalScanner{}}).ExternalScannerASCIIEquivalenceClass('1') != 0 {
-		t.Fatal("adapter invented digit equivalence for an uncertified scanner")
-	}
-	if preserving, ok := adapted.(FailurePreservingExternalScanner); !ok || !preserving.PreservesStateOnScanFailure() {
-		t.Fatal("failure-preserving capability was not preserved")
-	}
-	if retaining, ok := adapted.(FailureStateRetainingExternalScanner); !ok || retaining.RetainsStateOnScanFailure() {
-		t.Fatal("adapter reported failure retention for a preserving scanner")
-	}
-}
-
-func TestExternalScannerOrderAdapterRequiresTargetGrammarCheckpointIdentity(t *testing.T) {
-	sourceLang := &Language{
-		SymbolNames:     []string{"", "a"},
-		ExternalSymbols: []Symbol{1},
-		ExternalScanner: &capabilityExternalScanner{},
-	}
-	targetLang := &Language{
-		SymbolNames:     []string{"", "", "a"},
-		ExternalSymbols: []Symbol{2},
-	}
-	adapted, ok := AdaptExternalScannerByExternalOrder(sourceLang, targetLang)
-	if !ok {
-		t.Fatal("adapter not created")
-	}
-	provider, ok := adapted.(ExternalScannerCheckpointIdentityProvider)
-	if !ok {
-		t.Fatal("identity-bearing source did not produce an identity-bearing adapter")
-	}
-	if identity, valid := provider.CheckpointIdentity(); valid || identity.complete() {
-		t.Fatalf("unauthenticated target identity = %+v/%t, want incomplete and invalid", identity, valid)
-	}
-	identity, required, valid := externalScannerCheckpointIdentityStatus(&Language{ExternalScanner: adapted})
-	if !required || valid || identity.complete() {
-		t.Fatalf("unauthenticated target status = %+v/%t/%t, want required and invalid", identity, required, valid)
-	}
-}
-
-func TestExternalScannerOrderAdapterBindsAuthenticatedTargetAcrossNestedAdapters(t *testing.T) {
-	sourceLang := &Language{
-		SymbolNames:     []string{"", "a"},
-		ExternalSymbols: []Symbol{1},
-		ExternalScanner: &capabilityExternalScanner{},
-	}
-	intermediate := &Language{
-		SymbolNames:     []string{"", "", "a"},
-		ExternalSymbols: []Symbol{2},
-	}
-	adapted, ok := AdaptExternalScannerByExternalOrder(sourceLang, intermediate)
-	if !ok {
-		t.Fatal("intermediate adapter not created")
-	}
-	intermediate.ExternalScanner = adapted
-
-	targetGrammar := sha256.Sum256([]byte("nested-adapter-target-grammar-v1"))
-	target := &Language{
-		SymbolNames:            []string{"", "", "", "a"},
-		ExternalSymbols:        []Symbol{3},
-		grammarBlobSHA256:      targetGrammar,
-		grammarBlobSHA256Valid: true,
-	}
-	adapted, ok = AdaptExternalScannerByExternalOrder(intermediate, target)
-	if !ok {
-		t.Fatal("target adapter not created")
-	}
-	identity, required, valid := externalScannerCheckpointIdentityStatus(&Language{ExternalScanner: adapted})
-	if !required || !valid || string(identity.Scanner) != "adapter-test-scanner-v1" ||
-		string(identity.Grammar) != string(targetGrammar[:]) {
-		t.Fatalf("nested target status = %+v/%t/%t, want the source scanner and target grammar", identity, required, valid)
-	}
-}
-
-func TestExternalScannerOrderAdapterKeepsLegacyCheckpointIdentityOptional(t *testing.T) {
-	sourceLang := &Language{
-		ExternalSymbols: []Symbol{1},
-		ExternalScanner: c26qLegacyCheckpointScanner{},
-	}
-	targetLang := &Language{ExternalSymbols: []Symbol{2}}
-	adapted, ok := AdaptExternalScannerByExternalOrder(sourceLang, targetLang)
-	if !ok {
-		t.Fatal("adapter not created")
-	}
-	identity, required, valid := externalScannerCheckpointIdentityStatus(&Language{ExternalScanner: adapted})
-	if required || !valid || len(identity.Scanner) != 0 || len(identity.Grammar) != 0 {
-		t.Fatalf("legacy adapted identity status = %+v/%t/%t, want optional and valid", identity, required, valid)
-	}
-}
-
-func TestExternalScannerOrderAdapterPreservesFailureRetention(t *testing.T) {
-	scanner := &retainingCapabilityExternalScanner{}
-	sourceLang := &Language{
-		SymbolNames:     []string{"", "a"},
-		ExternalSymbols: []Symbol{1},
-		ExternalScanner: scanner,
-	}
-	targetLang := &Language{
-		SymbolNames:     []string{"", "", "a"},
-		ExternalSymbols: []Symbol{2},
-	}
-	adapted, ok := AdaptExternalScannerByExternalOrder(sourceLang, targetLang)
-	if !ok {
-		t.Fatal("adapter not created")
-	}
-	if retaining, ok := adapted.(FailureStateRetainingExternalScanner); !ok || !retaining.RetainsStateOnScanFailure() {
-		t.Fatal("failure-state-retaining capability was not preserved")
-	}
-	if preserving, ok := adapted.(FailurePreservingExternalScanner); !ok || preserving.PreservesStateOnScanFailure() {
-		t.Fatal("adapter reported failure preservation for a retaining scanner")
-	}
 }
 
 func (s staleResultExternalScanner) Create() any { return nil }
@@ -455,13 +261,11 @@ func TestExternalScannerOrderAdapterPreservesGeneratedExternalLexStateRows(t *te
 	}
 	targetLang := &Language{
 		GeneratedByGrammargen:           true,
-		CRecoveryCostCompetitionCapable: true,
 		SymbolNames:                     targetNames,
 		ExternalSymbols:                 []Symbol{100, 200},
 		ExternalLexStates:               targetRows,
 	}
-	addCRecoveryRuntimeSurfaceForAdapterTest(targetLang, len(targetNames))
-	scanner, ok := AdaptExternalScannerByExternalOrder(sourceLang, targetLang)
+	_, ok := AdaptExternalScannerByExternalOrder(sourceLang, targetLang)
 	if !ok {
 		t.Fatal("adapter not created")
 	}
@@ -476,30 +280,5 @@ func TestExternalScannerOrderAdapterPreservesGeneratedExternalLexStateRows(t *te
 			}
 		}
 	}
-	if targetLang.CRecoveryCostCompetitionEnabledByDefault {
-		t.Fatal("generated capable language default-certified before scanner attachment")
-	}
-	targetLang.ExternalScanner = scanner
-	CertifyCRecoveryCostCompetition(targetLang)
-	if !targetLang.CRecoveryCostCompetitionEnabledByDefault {
-		t.Fatal("generated capable language was not default-certified after scanner attachment")
-	}
 }
 
-func addCRecoveryRuntimeSurfaceForAdapterTest(lang *Language, symbolCount int) {
-	lang.InitialState = 1
-	lang.StateCount = 2
-	lang.SymbolCount = uint32(symbolCount)
-	lang.TokenCount = uint32(symbolCount)
-	lang.SymbolMetadata = make([]SymbolMetadata, symbolCount)
-	lang.ParseTable = [][]uint16{
-		make([]uint16, symbolCount),
-		make([]uint16, symbolCount),
-	}
-	lang.ParseActions = []ParseActionEntry{
-		{},
-		{Actions: []ParseAction{{Type: ParseActionRecover, State: 0}}},
-	}
-	lang.LexModes = []LexMode{{LexState: 0}, {LexState: 0}}
-	lang.LexStates = []LexState{{Default: -1, EOF: -1}}
-}

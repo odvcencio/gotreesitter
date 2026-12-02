@@ -61,13 +61,11 @@ func TestCppConsecutiveStorageClassSpecifiersProductionRouteMatchesCompact(t *te
 		"#include <vector>\nstruct Rule {};\nstatic inline void f(std::vector<Rule> *v) {}\n",
 	} {
 		production := gts.NewParser(lang)
-		production.SetAdmissionCandidateRoute(false)
 		productionTree, err := production.Parse([]byte(src))
 		if err != nil {
 			t.Fatalf("production parse %q: %v", src, err)
 		}
 		compact := gts.NewParser(lang)
-		compact.SetAdmissionCandidateRoute(true)
 		compactTree, err := compact.Parse([]byte(src))
 		if err != nil {
 			t.Fatalf("compact parse %q: %v", src, err)

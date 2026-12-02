@@ -113,28 +113,9 @@ func (pp *ParserPool) applyDefaults(p *Parser) {
 	p.SetTimeoutMicros(pp.timeoutMicros)
 	p.SetCancellationFlag(nil)
 	p.SetIncludedRanges(pp.included)
-	p.glrTrace = false
 	p.ambiguityProfile = nil
 	p.SetParseWorkLimits(pp.parseWorkLimits)
 	p.SetMemoryBudgetBytes(pp.memoryBudget)
-	p.clearRecoveryRuntimeTelemetryDetailed()
-	p.resetCRecoveryCostCompetitionState()
-	p.noTreeBenchmarkOnly = false
-	p.noTreeCheckpointBenchmarkOnly = false
-	p.compactNoTreeShiftLeaves = false
-	p.compactFullShiftLeaves = false
-	p.pendingFullParents = false
-	p.skipInvisibleFullLeafCheckpoints = false
-	p.noResultCompatibilityBenchmarkOnly = false
-	// Scrub the Phase-3 admission switch state so a pooled parser follows the
-	// process-wide default again and never carries a stale override or
-	// suppression depth across checkouts. Keep the compact runner: it holds
-	// no request state between parses, and a cold runner allocates its
-	// arenas again on the next parse. SetParseWorkLimits drops the runner
-	// when the limits change, and a pooled parser keeps its runner the same
-	// way a long-lived Parser does.
-	p.admissionCandidateRoute = admissionRouteFollowDefault
-	p.admissionRouteSuppressed = 0
 }
 
 func (pp *ParserPool) checkout() *Parser {
@@ -156,16 +137,6 @@ func (pp *ParserPool) release(p *Parser) {
 	}
 	// Keep parser state scrubbed before re-adding to the shared pool.
 	pp.applyDefaults(p)
-	// Release *Node refs so the last-used arena can be GC'd.
-	p.reuseCursor.releaseNodeRefs()
-	p.reuseScratch.releaseNodeRefs()
-	// Drop pending stack references and pathological retained capacity while
-	// the parser is idle in the pool.
-	p.resetPendingStackBuffersAtBoundary()
-	// Return the recovery sub-parser so its reuseCursor *Node refs (and the
-	// arena they pin) are released while preserving its language-level caches.
-	p.clearRecoveryParser()
-	p.releaseCompatibilityBorrowedArenas()
 	pp.pool.Put(p)
 }
 
@@ -187,44 +158,6 @@ func (pp *ParserPool) ParseStrict(source []byte) (*Tree, error) {
 	}
 	defer pp.release(p)
 	return p.ParseStrict(source)
-}
-
-// ParseNoTreeBenchmarkOnly delegates to Parser.ParseNoTreeBenchmarkOnly.
-// It is intended only for parser-loop performance experiments; the returned
-// tree is not API-compatible.
-func (pp *ParserPool) ParseNoTreeBenchmarkOnly(source []byte) (*Tree, error) {
-	p := pp.checkout()
-	if p == nil {
-		return nil, ErrNoLanguage
-	}
-	defer pp.release(p)
-	return p.ParseNoTreeBenchmarkOnly(source)
-}
-
-// ParseNoTreeWithExternalCheckpointsBenchmarkOnly delegates to
-// Parser.ParseNoTreeWithExternalCheckpointsBenchmarkOnly. It is intended only
-// for parser performance attribution; the returned tree is not API-compatible.
-func (pp *ParserPool) ParseNoTreeWithExternalCheckpointsBenchmarkOnly(source []byte) (*Tree, error) {
-	p := pp.checkout()
-	if p == nil {
-		return nil, ErrNoLanguage
-	}
-	defer pp.release(p)
-	return p.ParseNoTreeWithExternalCheckpointsBenchmarkOnly(source)
-}
-
-// ParseNoResultCompatibilityBenchmarkOnly delegates to
-// Parser.ParseNoResultCompatibilityBenchmarkOnly. It is intended only for
-// performance attribution. The result tree is materialized, but other
-// diagnostic materialization strategies may still key off this mode, and the
-// returned tree is not API-compatible.
-func (pp *ParserPool) ParseNoResultCompatibilityBenchmarkOnly(source []byte) (*Tree, error) {
-	p := pp.checkout()
-	if p == nil {
-		return nil, ErrNoLanguage
-	}
-	defer pp.release(p)
-	return p.ParseNoResultCompatibilityBenchmarkOnly(source)
 }
 
 // ParseUTF16 delegates to a pooled Parser.ParseUTF16 call.

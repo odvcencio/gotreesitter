@@ -220,11 +220,6 @@ func TestJuliaTrailingCommaAssignmentTupleCompatibility(t *testing.T) {
 		t.Fatal("JuliaLanguage returned nil")
 	}
 	source := []byte("function f()\n    minarg, maxarg, = T_IFUNC[iidx]\nend\n")
-	t.Run("present_engine", func(t *testing.T) {
-		parser := gotreesitter.NewParser(lang)
-		parser.SetAdmissionCandidateRoute(false)
-		checkJuliaTrailingCommaTuple(t, parser, lang, source)
-	})
 	t.Run("default_route", func(t *testing.T) {
 		parser := gotreesitter.NewParser(lang)
 		tree, err := parser.Parse(source)
@@ -255,42 +250,6 @@ func TestJuliaTrailingCommaAssignmentTupleCompatibility(t *testing.T) {
 			t.Fatalf("open_tuple ERROR child count = %d, want %d; tree:\n%s", got, want, tree.RootNode().SExpr(lang))
 		}
 	})
-}
-
-func checkJuliaTrailingCommaTuple(t *testing.T, parser *gotreesitter.Parser, lang *gotreesitter.Language, source []byte) {
-	t.Helper()
-	tree, err := parser.Parse(source)
-	if err != nil {
-		t.Fatalf("Parse returned error: %v", err)
-	}
-	if tree == nil || tree.RootNode() == nil {
-		t.Fatal("Parse returned nil tree")
-	}
-	defer tree.Release()
-
-	if !tree.RootNode().HasError() {
-		t.Fatalf("root HasError=false, want true (a lexer-skipped \"=\" is a real error); tree:\n%s", tree.RootNode().SExpr(lang))
-	}
-
-	tuple := findNodeByText(tree.RootNode(), lang, source, "open_tuple", "minarg, maxarg, = T_IFUNC[iidx]")
-	if tuple == nil {
-		t.Fatalf("open_tuple not found:\n%s", tree.RootNode().SExpr(lang))
-	}
-	if got, want := tuple.ChildCount(), 6; got != want {
-		t.Fatalf("open_tuple child count = %d, want %d; tree:\n%s", got, want, tree.RootNode().SExpr(lang))
-	}
-	if got := tuple.Child(4).Type(lang); got != "ERROR" {
-		t.Fatalf("open_tuple child[4] = %q, want ERROR; tree:\n%s", got, tree.RootNode().SExpr(lang))
-	}
-	if got := tuple.Child(4).Text(source); got != " = " {
-		t.Fatalf("open_tuple ERROR text = %q, want %q", got, " = ")
-	}
-	if !tuple.Child(4).IsExtra() {
-		t.Fatalf("open_tuple ERROR IsExtra=false, want true (materializeSkippedGapAsExtraError, parser.go); tree:\n%s", tree.RootNode().SExpr(lang))
-	}
-	if got, want := tuple.Child(4).ChildCount(), 0; got != want {
-		t.Fatalf("open_tuple ERROR child count = %d, want %d (a flat EXTRA leaf, not a wrapped operator); tree:\n%s", got, want, tree.RootNode().SExpr(lang))
-	}
 }
 
 func findNodeByText(root *gotreesitter.Node, lang *gotreesitter.Language, source []byte, typ, text string) *gotreesitter.Node {

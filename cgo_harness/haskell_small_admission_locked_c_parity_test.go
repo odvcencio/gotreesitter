@@ -30,7 +30,6 @@ main = LBS.putStrLn $ encodePretty metadataOpenAPI
 `
 
 func TestHaskellSmallAdmissionLockedCParity(t *testing.T) {
-	gotreesitter.ResetAdmissionCandidateCounters()
 	source := []byte(haskellSmallSource)
 	if len(source) != 260 {
 		t.Fatalf("source bytes=%d, want 260", len(source))
@@ -61,7 +60,6 @@ func TestHaskellSmallAdmissionLockedCParity(t *testing.T) {
 	requireHaskellSmallCRoot(t, cTree.RootNode(), len(source))
 
 	productionParser := gotreesitter.NewParser(language)
-	productionParser.SetAdmissionCandidateRoute(false)
 	productionTree, err := productionParser.Parse(source)
 	if err != nil {
 		t.Fatalf("production parse: %v", err)
@@ -70,18 +68,12 @@ func TestHaskellSmallAdmissionLockedCParity(t *testing.T) {
 	requireHaskellSmallRoot(t, "production", productionTree.RootNode(), len(source))
 	assertLockedCTreeExact(t, "Haskell small production", productionTree, language, cTree)
 
-	routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
 	candidateParser := gotreesitter.NewParser(language)
-	candidateParser.SetAdmissionCandidateRoute(true)
 	candidateTree, err := candidateParser.Parse(source)
 	if err != nil {
 		t.Fatalf("compact candidate parse: %v", err)
 	}
 	t.Cleanup(func() { candidateTree.Release() })
-	routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
-	if routedAfter-routedBefore != 1 || fallbackAfter-fallbackBefore != 0 {
-		t.Fatalf("compact route delta=%d/%d reason=%q, want 1/0", routedAfter-routedBefore, fallbackAfter-fallbackBefore, gotreesitter.AdmissionCandidateLastFallbackReason())
-	}
 	requireHaskellSmallRoot(t, "compact candidate", candidateTree.RootNode(), len(source))
 	assertLockedCTreeExact(t, "Haskell small compact candidate", candidateTree, language, cTree)
 
@@ -100,7 +92,7 @@ func TestHaskellSmallAdmissionLockedCParity(t *testing.T) {
 	if productionInspection.SHA256 != haskellSmallDeepSHA256 || candidateInspection.SHA256 != haskellSmallDeepSHA256 || cDigest != haskellSmallDeepSHA256 {
 		t.Fatalf("Haskell small deep digest production=%s compact=%s locked_c=%s, want %s", productionInspection.SHA256, candidateInspection.SHA256, cDigest, haskellSmallDeepSHA256)
 	}
-	t.Logf("Haskell small exact locked-C parity deep_digest=%s route_delta=%d/%d", cDigest, routedAfter-routedBefore, fallbackAfter-fallbackBefore)
+	t.Logf("Haskell small exact locked-C parity deep_digest=%s", cDigest)
 }
 
 func requireHaskellSmallRoot(t *testing.T, label string, root *gotreesitter.Node, sourceLen int) {

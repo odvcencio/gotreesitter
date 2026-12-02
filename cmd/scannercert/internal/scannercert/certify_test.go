@@ -29,9 +29,11 @@ func (s hashScanner) Serialize(payload any, buf []byte) int {
 	return 1
 }
 
-func (hashScanner) Deserialize(payload any, buf []byte) {
+func (s hashScanner) Deserialize(payload any, buf []byte) {
 	st := payload.(*hashState)
-	st.seen = 0
+	if !s.omitState {
+		st.seen = 0
+	}
 	if len(buf) > 0 {
 		st.seen = buf[0]
 	}
@@ -73,10 +75,12 @@ func (panickingScanner) Scan(any, *gts.ExternalLexer, []bool) bool { panic("scan
 func miniLanguage(scanner gts.ExternalScanner) *gts.Language {
 	return &gts.Language{
 		Name:              "mini",
-		SymbolCount:       4,
-		TokenCount:        3,
-		StateCount:        5,
-		ProductionIDCount: 2,
+		SymbolCount:        4,
+		TokenCount:         3,
+		ExternalTokenCount: 1,
+		StateCount:         6,
+		InitialState:       1,
+		ProductionIDCount:  2,
 		SymbolNames:       []string{"EOF", "NUMBER", "+", "expression"},
 		SymbolMetadata: []gts.SymbolMetadata{
 			{Name: "EOF"},
@@ -87,22 +91,30 @@ func miniLanguage(scanner gts.ExternalScanner) *gts.Language {
 		FieldNames: []string{""},
 		ParseActions: []gts.ParseActionEntry{
 			{},
-			{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 1}}},
-			{Actions: []gts.ParseAction{{Type: gts.ParseActionReduce, Symbol: 3, ChildCount: 1, ProductionID: 0}}},
 			{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 2}}},
-			{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 3}}},
-			{Actions: []gts.ParseAction{{Type: gts.ParseActionAccept}}},
+			{Actions: []gts.ParseAction{{Type: gts.ParseActionReduce, Symbol: 3, ChildCount: 1, ProductionID: 0}}},
 			{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 4}}},
+			{Actions: []gts.ParseAction{{Type: gts.ParseActionAccept}}},
+			{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 5}}},
 			{Actions: []gts.ParseAction{{Type: gts.ParseActionReduce, Symbol: 3, ChildCount: 3, ProductionID: 1}}},
 		},
 		ParseTable: [][]uint16{
+			{0, 0, 0, 0},
 			{0, 1, 0, 3},
 			{2, 2, 2, 0},
-			{5, 0, 4, 0},
-			{0, 6, 0, 0},
-			{7, 7, 7, 0},
+			{4, 0, 3, 0},
+			{0, 5, 0, 0},
+			{6, 6, 6, 0},
 		},
-		LexModes: make([]gts.LexMode, 5),
+		LexModes: []gts.LexMode{
+			{},
+			{},
+			{ExternalLexState: 1},
+			{ExternalLexState: 1},
+			{},
+			{ExternalLexState: 1},
+		},
+		ExternalLexStates: [][]bool{nil, {true}},
 		LexStates: []gts.LexState{
 			{Default: -1, EOF: -1, Transitions: []gts.LexTransition{
 				{Lo: '0', Hi: '9', NextState: 1},
@@ -420,7 +432,6 @@ func TestMiniScannerCorpusParseOutcomes(t *testing.T) {
 	lang := miniLanguage(hashScanner{})
 	for i, src := range miniCorpus().Sources {
 		p := gts.NewParser(lang)
-		p.SetAdmissionCandidateRoute(false)
 		tree, err := p.Parse(src)
 		if err != nil {
 			t.Fatalf("source %d: %v", i, err)
@@ -469,7 +480,6 @@ func TestMiniScannersRecognizeSpacedHash(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := gts.NewParser(miniLanguage(tc.scanner))
-			p.SetAdmissionCandidateRoute(false)
 			tree, err := p.Parse([]byte("1 # 2"))
 			if err != nil {
 				t.Fatal(err)

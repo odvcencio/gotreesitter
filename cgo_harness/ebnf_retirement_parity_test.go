@@ -18,7 +18,7 @@ func TestEBNFRecoveredRootRetirementCOracleParity(t *testing.T) {
 	}
 	language := entry.Language()
 	goTree, err := gotreesitter.NewParser(language).
-		ParseNoResultCompatibilityBenchmarkOnly(source)
+		Parse(source)
 	if err != nil {
 		t.Fatal(err)
 	}

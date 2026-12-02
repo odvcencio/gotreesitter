@@ -75,8 +75,6 @@ func pointAtByte(src []byte, off int) gotreesitter.Point {
 func exerciseCustomJSONLanguageOnCore(t *testing.T, lang *gotreesitter.Language, label string) {
 	t.Helper()
 	p := gotreesitter.NewParser(lang)
-	legacy := gotreesitter.NewParser(lang)
-	legacy.SetAdmissionCandidateRoute(false)
 
 	// 1. Fresh parses: normal, empty, and no final newline.
 	for _, tc := range []struct {
@@ -106,14 +104,6 @@ func exerciseCustomJSONLanguageOnCore(t *testing.T, lang *gotreesitter.Language,
 				}
 				if tree.RootNode().EndByte() != uint32(len(tc.src)) {
 					t.Fatalf("EndByte = %d, want %d", tree.RootNode().EndByte(), len(tc.src))
-				}
-				ref, err := legacy.Parse(tc.src)
-				if err != nil {
-					t.Fatalf("legacy Parse: %v", err)
-				}
-				defer ref.Release()
-				if tree.RootNode().SExpr(lang) != ref.RootNode().SExpr(lang) {
-					t.Fatalf("core != legacy:\n  core:   %s\n  legacy: %s", tree.RootNode().SExpr(lang), ref.RootNode().SExpr(lang))
 				}
 			})
 		})

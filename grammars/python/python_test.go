@@ -32,15 +32,6 @@ func TestLanguageLoadsWithoutAggregateRegistry(t *testing.T) {
 	if lang.ExternalScanner == nil || len(lang.ExternalLexStates) == 0 {
 		t.Fatal("standalone Python language lacks external scanner support")
 	}
-	if lang.ExternalScannerFullParseRetryPolicy != gotreesitter.ExternalScannerFullParseRetrySkipRepeat {
-		t.Fatal("standalone Python language lacks its certified retry policy")
-	}
-	if !lang.CompactConvergedReductionSplitDropsCertified ||
-		!lang.CompactPrimaryAcceptanceDerivationCertified ||
-		!lang.CompactAcceptanceStructuralElectionCertified ||
-		!lang.CompactMixedGSSMergeCertified {
-		t.Fatal("standalone Python language lacks its certified compact profile")
-	}
 }
 
 func TestWarmLanguageLookupDoesNotAllocate(t *testing.T) {

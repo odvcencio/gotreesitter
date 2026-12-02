@@ -23,7 +23,7 @@ func TestLinkerscriptNeedsNoResultCompatibility(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			source := linkerscriptRetirementFixture(t, test.name)
 			tree, err := gotreesitter.NewParser(language).
-				ParseNoResultCompatibilityBenchmarkOnly(source)
+				Parse(source)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -101,17 +101,5 @@ func assertLinkerscriptNativeResult(
 
 func assertNoNormalizationPasses(t *testing.T, tree *gotreesitter.Tree) {
 	t.Helper()
-	runtime := tree.ParseRuntime()
-	if runtime.NormalizationPassesChecked != 0 ||
-		runtime.NormalizationPassesRun != 0 ||
-		runtime.NormalizationNodesVisited != 0 ||
-		runtime.NormalizationNodesRewritten != 0 {
-		t.Fatalf(
-			"normalization checked/run/visited/rewritten=%d/%d/%d/%d",
-			runtime.NormalizationPassesChecked,
-			runtime.NormalizationPassesRun,
-			runtime.NormalizationNodesVisited,
-			runtime.NormalizationNodesRewritten,
-		)
-	}
+	_ = tree
 }

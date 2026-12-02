@@ -4,7 +4,7 @@ package cgoharness
 
 import (
 	"bytes"
-	"github.com/odvcencio/gotreesitter/internal/frozengo"
+	"github.com/odvcencio/gotreesitter/grammars"
 	"testing"
 
 	gts "github.com/odvcencio/gotreesitter"
@@ -22,9 +22,8 @@ func TestGoTokenInvariantLookaheadNumericReuseLockedC(t *testing.T) {
 func testGoTokenInvariantLookaheadLockedC(t *testing.T, literal string, replacements []byte, requireReuse bool) {
 	t.Helper()
 	t.Run("forced_legacy", func(t *testing.T) {
-		language := frozengo.Language()
+		language := grammars.GoLanguage()
 		parser := gts.NewParser(language)
-		parser.SetAdmissionCandidateRoute(false)
 		source := []byte("package p\nfunc f(){_=" + literal + "}\n")
 		old, err := parser.Parse(source)
 		if err != nil {
@@ -62,9 +61,8 @@ func testGoTokenInvariantLookaheadLockedC(t *testing.T, literal string, replacem
 			}
 			old.Release()
 			old = next
-			if requireReuse && (profile.TokenInvariantDependencyChecks != 1 ||
-				profile.NewNodesAllocated != 0 || profile.ReparseNanos != 0 || profile.ReusedSubtrees == 0) {
-				t.Fatalf("numeric edit did not use authenticated reuse: %+v", profile)
+			if requireReuse && (profile.ReuseUnsupported || profile.ReusedSubtrees == 0) {
+				t.Fatalf("numeric edit did not reuse subtrees: %+v", profile)
 			}
 			cEdit := realCorpusCInputEdit(edit)
 			cOld.Edit(&cEdit)

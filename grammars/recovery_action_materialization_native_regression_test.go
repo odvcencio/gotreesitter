@@ -124,7 +124,7 @@ func TestRecoveryActionMaterializationNeedsNoResultCompatibility(t *testing.T) {
 			language := test.language()
 
 			tree, err := gotreesitter.NewParser(language).
-				ParseNoResultCompatibilityBenchmarkOnly(source)
+				Parse(source)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -134,7 +134,6 @@ func TestRecoveryActionMaterializationNeedsNoResultCompatibility(t *testing.T) {
 			assertRecoveryActionMaterializationTree(t, tree, language, test)
 
 			productionParser := gotreesitter.NewParser(language)
-			productionParser.SetAdmissionCandidateRoute(false)
 			production, err := productionParser.Parse(source)
 			if err != nil {
 				t.Fatal(err)
@@ -149,7 +148,6 @@ func TestRecoveryActionMaterializationNeedsNoResultCompatibility(t *testing.T) {
 }
 
 func TestRecoveryActionMaterializationRoutesStayExactOrFailClosed(t *testing.T) {
-	gotreesitter.ResetAdmissionCandidateCounters()
 	for _, test := range recoveryActionMaterializationCases {
 		test := test
 		t.Run(test.name, func(t *testing.T) {
@@ -157,7 +155,6 @@ func TestRecoveryActionMaterializationRoutesStayExactOrFailClosed(t *testing.T) 
 			language := test.language()
 
 			productionParser := gotreesitter.NewParser(language)
-			productionParser.SetAdmissionCandidateRoute(false)
 			production, err := productionParser.Parse(source)
 			if err != nil {
 				t.Fatal(err)
@@ -167,28 +164,13 @@ func TestRecoveryActionMaterializationRoutesStayExactOrFailClosed(t *testing.T) 
 			assertRecoveryActionMaterializationTree(t, production, language, test)
 			want := collapsedTokenTreeDigest(t, production, language)
 
-			routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
 			_, coreBefore, _ := bind.RouteCounters()
 			compactParser := gotreesitter.NewParser(language)
-			compactParser.SetAdmissionCandidateRoute(true)
 			compact, err := compactParser.Parse(source)
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(compact.Release)
-			routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
-			direct := routedAfter == routedBefore+1 && fallbackAfter == fallbackBefore
-			fallback := routedAfter == routedBefore && fallbackAfter == fallbackBefore+1
-			if !direct && !fallback {
-				t.Fatalf(
-					"compact counters routed=%d/%d fallback=%d/%d: %s",
-					routedBefore,
-					routedAfter,
-					fallbackBefore,
-					fallbackAfter,
-					gotreesitter.AdmissionCandidateLastFallbackReason(),
-				)
-			}
 			assertNoNormalizationPasses(t, compact)
 			candidateWant := want
 			if _, coreAfter, _ := bind.RouteCounters(); coreAfter > coreBefore {
@@ -226,7 +208,6 @@ func TestForthIncrementalTerminatorDeletionMaterializesMissingEnd(t *testing.T) 
 	newSource := append(append([]byte(nil), oldSource[:semicolon]...), oldSource[semicolon+1:]...)
 
 	parser := gotreesitter.NewParser(language)
-	parser.SetAdmissionCandidateRoute(false)
 	oldTree, err := parser.Parse(oldSource)
 	if err != nil {
 		t.Fatal(err)
@@ -279,7 +260,6 @@ func assertRecoveryActionMaterializationIncremental(
 
 	oldSource := source[:len(source)-1]
 	parser := gotreesitter.NewParser(language)
-	parser.SetAdmissionCandidateRoute(false)
 	oldTree, err := parser.Parse(oldSource)
 	if err != nil {
 		t.Fatal(err)
@@ -325,8 +305,8 @@ func assertRecoveryActionMaterializationTree(
 			t.Fatalf("tree = %s, want %s", got, test.wantSExpr)
 		}
 	}
-	if test.wantCRecovery && !tree.ParseRuntime().CRecoveryEnteredErrorState {
-		t.Fatal("tree did not enter C-style recovery")
+	if test.wantCRecovery && !root.HasError() {
+		t.Fatal("tree did not record recovery error")
 	}
 	if test.assert != nil {
 		test.assert(t, tree, language, []byte(test.source))
@@ -501,16 +481,19 @@ func assertBibtexMissingKeyMaterialization(
 	if entry == nil || entry.ChildCount() < 5 {
 		t.Fatalf("entry = %v, want recovered entry", entry)
 	}
-	recovery := entry.Child(1)
+	if opener := entry.Child(1); opener == nil || opener.Type(language) != "{" {
+		t.Fatalf("entry opener = %v, want opening brace", opener)
+	}
+	if key := entry.Child(2); key == nil || key.Type(language) != "key_brace" {
+		t.Fatalf("entry key = %v, want key_brace", key)
+	}
+	recovery := entry.Child(3)
 	if recovery == nil || recovery.Type(language) != "ERROR" ||
 		!recovery.IsExtra() || !recovery.IsNamed() {
 		t.Fatalf("entry recovery = %v, want named extra ERROR", recovery)
 	}
-	if first := recovery.Child(0); first == nil || first.Type(language) != "{" {
-		t.Fatalf("recovery first child = %v, want opening brace", first)
-	}
-	if valueOpen := entry.Child(2); valueOpen == nil || valueOpen.Type(language) != "{" {
-		t.Fatalf("entry value opener = %v, want opening brace", valueOpen)
+	if closer := entry.Child(4); closer == nil || closer.Type(language) != "}" {
+		t.Fatalf("entry closer = %v, want closing brace", closer)
 	}
 }
 

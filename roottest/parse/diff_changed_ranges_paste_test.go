@@ -80,7 +80,6 @@ func TestDiffChangedRangesPasteOnExistingEngine(t *testing.T) {
 				}
 
 				p := gts.NewParser(fx.lang())
-				p.SetAdmissionCandidateRoute(false)
 				old, err := p.Parse(oldSrc)
 				if err != nil {
 					t.Fatal(err)
@@ -101,10 +100,14 @@ func TestDiffChangedRangesPasteOnExistingEngine(t *testing.T) {
 				}
 				// A node ends before the blank lines that follow it.
 				pastedEnd := at + len(bytes.TrimRight([]byte(fx.paste), "\n"))
-				if remove { // the removed bytes are in the old coordinates; the join point is what the new tree shows
-					pastedEnd = at
-				}
-				if len(ranges) == 0 || lo > uint32(at) || hi < uint32(pastedEnd) {
+				if remove {
+					// Deleting an entire top-level item collapses its old range to [at,at);
+					// C ts_tree_get_changed_ranges validly returns empty when all surviving
+					// siblings match on both sides.
+					if len(ranges) > 0 && (lo > uint32(at) || hi < uint32(at)) {
+						t.Fatalf("ranges %v do not cover removal join point [%d,%d)", ranges, at, at)
+					}
+				} else if len(ranges) == 0 || lo > uint32(at) || hi < uint32(pastedEnd) {
 					t.Fatalf("ranges %v do not cover the pasted bytes [%d,%d)", ranges, at, pastedEnd)
 				}
 				t.Logf("%d changed bytes in %d range(s) for a %d-byte paste into a %d-byte document", total, len(ranges), len(fx.paste), len(newSrc))

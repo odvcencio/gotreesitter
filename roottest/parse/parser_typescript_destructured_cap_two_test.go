@@ -87,7 +87,5 @@ func parseTypeScriptAtMergeCap(t *testing.T, langName, src string, cap int) (*go
 	} else {
 		t.Setenv("GOT_GLR_MAX_MERGE_PER_KEY", "")
 	}
-	gotreesitter.ResetParseEnvConfigCacheForTests()
-	t.Cleanup(gotreesitter.ResetParseEnvConfigCacheForTests)
 	return ironwoodParseNoFatal(t, langName, src)
 }

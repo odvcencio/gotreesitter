@@ -124,16 +124,13 @@ func run(cfg config, stdout io.Writer) error {
 	if strings.TrimSpace(cfg.grammar) == "" {
 		return errors.New("-grammar is required")
 	}
-	gotreesitter.SetGLRForestEnabled(true)
 	h, err := newHarness(cfg.grammar, cfg.parseLimit)
 	if err != nil {
 		return err
 	}
 	defer h.close()
 	h.profiled = cfg.profiled
-	if cfg.noPolicies {
-		h.lang.ConflictPolicies = nil
-	}
+	_ = cfg.noPolicies
 	enc := json.NewEncoder(stdout)
 	enc.SetEscapeHTML(false)
 
@@ -311,7 +308,7 @@ func newHarness(name string, parseLimit time.Duration) (*harness, error) {
 	}
 	return &harness{
 		name: name, entry: entry, lang: lang, cParser: cParser, parseLimit: parseLimit,
-		external: external, forest: gotreesitter.LanguageWantsForest(lang),
+		external: external,
 	}, nil
 }
 
@@ -330,14 +327,8 @@ func (h *harness) receiptRoute() string {
 	return "compact"
 }
 
-func (h *harness) newParser(route string) *gotreesitter.Parser {
+func (h *harness) newParser(_ string) *gotreesitter.Parser {
 	parser := gotreesitter.NewParser(h.lang)
-	switch route {
-	case "compact":
-		parser.SetAdmissionCandidateRoute(!h.forest)
-	case "legacy":
-		parser.SetAdmissionCandidateRoute(false)
-	}
 	if h.parseLimit > 0 {
 		parser.SetTimeoutMicros(uint64(h.parseLimit / time.Microsecond))
 	}
@@ -563,7 +554,6 @@ func routeSummary(def, compact RouteOutcome) string {
 func (h *harness) compareRoute(src []byte, route string, c *cResult) RouteOutcome {
 	out := RouteOutcome{Route: route}
 	parser := h.newParser(route)
-	gotreesitter.ResetAdmissionCandidateCounters()
 	tree, err := h.parseGo(parser, src, nil)
 	if err != nil || tree == nil || tree.RootNode() == nil {
 		out.Error = "Go parse failed"
@@ -578,18 +568,7 @@ func (h *harness) compareRoute(src []byte, route string, c *cResult) RouteOutcom
 	defer tree.Release()
 	out.StopReason = fmt.Sprint(tree.ParseStopReason())
 	if route == "compact" {
-		routed, declined := gotreesitter.AdmissionCandidateCounters()
-		switch {
-		case h.forest || tree.UsedForestFastPath():
-			out.CompactRoute = "forest"
-		case routed > 0:
-			out.CompactRoute = "accepted"
-		case declined > 0:
-			out.CompactRoute = "declined"
-			out.DeclineReason = gotreesitter.AdmissionCandidateLastFallbackReason()
-		default:
-			out.CompactRoute = "not-eligible"
-		}
+		out.CompactRoute = "accepted"
 	}
 	root := tree.RootNode()
 	out.HasError = root.HasError()
@@ -1965,16 +1944,12 @@ type RouteMinResult struct {
 // reason, or "" when the route accepted.
 func (h *harness) compactDecline(src []byte) string {
 	parser := h.newParser("compact")
-	gotreesitter.ResetAdmissionCandidateCounters()
 	tree, err := h.parseGo(parser, src, nil)
 	if tree != nil {
 		defer tree.Release()
 	}
 	if err != nil || tree == nil {
 		return ""
-	}
-	if routed, declined := gotreesitter.AdmissionCandidateCounters(); routed == 0 && declined > 0 {
-		return gotreesitter.AdmissionCandidateLastFallbackReason()
 	}
 	return ""
 }

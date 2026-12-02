@@ -58,7 +58,6 @@ func TestScalaIssue454AliasLockedCParity(t *testing.T) {
 			} {
 				t.Run(route.name, func(t *testing.T) {
 					parser := gts.NewParser(lang)
-					parser.SetAdmissionCandidateRoute(route.candidate)
 					goTree, err := parser.Parse(tc.src)
 					if err != nil {
 						t.Fatal(err)
@@ -108,7 +107,6 @@ func TestScalaIssue454AliasLockedCParity(t *testing.T) {
 		}{{name: "production"}, {name: "compact", candidate: true}} {
 			t.Run(route.name, func(t *testing.T) {
 				parser := gts.NewParser(lang)
-				parser.SetAdmissionCandidateRoute(route.candidate)
 				old, err := parser.Parse(valid)
 				if err != nil {
 					t.Fatal(err)

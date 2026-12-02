@@ -69,7 +69,6 @@ func TestCInitializerRepetitionEditsMatchFreshAndLockedC(t *testing.T) {
 	for _, tc := range []struct{ name, needle, replacement string }{{"numeric", "0x3", "0x9"}, {"trailing-comma", ", }", " }"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			parser := gotreesitter.NewParser(lang)
-			parser.SetAdmissionCandidateRoute(false)
 			old, err := parser.Parse(source)
 			if err != nil {
 				t.Fatal(err)
@@ -91,7 +90,6 @@ func TestCInitializerRepetitionEditsMatchFreshAndLockedC(t *testing.T) {
 			}
 			defer incremental.Release()
 			freshParser := gotreesitter.NewParser(lang)
-			freshParser.SetAdmissionCandidateRoute(false)
 			fresh, err := freshParser.Parse(edited)
 			if err != nil {
 				t.Fatal(err)

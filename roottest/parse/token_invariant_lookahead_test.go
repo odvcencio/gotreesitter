@@ -25,23 +25,18 @@ func TestTokenInvariantLookaheadLongestMatch(t *testing.T) {
 			}
 			g.Define("word", grammargen.Pat("a|ab+c"))
 			g.Define("letter", grammargen.Pat("[bcd]"))
-			for _, route := range []string{"legacy", "forest"} {
+			for _, route := range []string{"core"} {
 				t.Run(route, func(t *testing.T) {
 					routeLang, err := grammargen.GenerateLanguage(g)
 					if err != nil {
 						t.Fatal(err)
 					}
-					routeLang.WantsForest = route == "forest"
 					p := gts.NewParser(routeLang)
-					p.SetAdmissionCandidateRoute(false)
 					old, err := p.Parse([]byte("(abbbd;"))
 					if err != nil {
 						t.Fatal(err)
 					}
 					defer func() { old.Release() }()
-					if old.ParseRuntime().ForestFastPath != (route == "forest") {
-						t.Fatal("initial tree used the wrong engine")
-					}
 					if old.RootNode().HasError() {
 						t.Fatal("initial fixture contains an error")
 					}
@@ -60,7 +55,6 @@ func TestTokenInvariantLookaheadLongestMatch(t *testing.T) {
 							t.Fatal(err)
 						}
 						freshParser := gts.NewParser(freshLang)
-						freshParser.SetAdmissionCandidateRoute(false)
 						fresh, err := freshParser.Parse([]byte(source))
 						if err != nil {
 							t.Fatal(err)

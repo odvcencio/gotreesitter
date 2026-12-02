@@ -1,10 +1,6 @@
 package grammars
 
-import (
-	"testing"
-
-	"github.com/odvcencio/gotreesitter"
-)
+import "testing"
 
 // TestJavascriptExternalLexStatesRegression guards the default javascript
 // ExternalLexStates table against drift from the pinned
@@ -53,15 +49,5 @@ func TestJavascriptExternalLexStatesRegression(t *testing.T) {
 	}
 	if maxELS >= len(lang.ExternalLexStates) {
 		t.Fatalf("LexModes reference external_lex_state %d but table only has %d rows", maxELS, len(lang.ExternalLexStates))
-	}
-
-	// The table makes the C-recovery surface valid, but JavaScript remains an
-	// explicit default opt-out because its clean large-file path regresses.
-	diag := gotreesitter.DiagnoseCRecoveryGate(lang)
-	if !diag.Supported {
-		t.Fatalf("DiagnoseCRecoveryGate not supported with precise ELS: %s", diag.Reason)
-	}
-	if lang.CRecoveryCostCompetitionEnabledByDefault {
-		t.Fatal("javascript C recovery default-enabled despite performance opt-out")
 	}
 }

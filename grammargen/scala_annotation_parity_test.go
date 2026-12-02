@@ -71,14 +71,12 @@ func TestScalaConstructorOwnershipMatchesLockedC(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			data := []byte(test.source)
 			generatedParser := gotreesitter.NewParser(generated)
-			generatedParser.SetAdmissionCandidateRoute(false)
 			generatedTree, err := generatedParser.Parse(data)
 			if err != nil {
 				t.Fatalf("generated parse: %v", err)
 			}
 			defer generatedTree.Release()
 			referenceParser := gotreesitter.NewParser(reference)
-			referenceParser.SetAdmissionCandidateRoute(false)
 			referenceTree, err := referenceParser.Parse(data)
 			if err != nil {
 				t.Fatalf("locked C parse: %v", err)

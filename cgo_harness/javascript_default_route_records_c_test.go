@@ -27,11 +27,6 @@ import (
 // inputs, and the first edit reparsed the whole file.
 func TestJavaScriptDefaultRouteRecordsC(t *testing.T) {
 	lang, oracle := ccoreLanguages(t, "javascript")
-	if !gts.LanguageWantsForest(lang) {
-		t.Fatal("JavaScript is not forest-default; the test needs a forest-default grammar")
-	}
-	gts.SetGLRForestEnabled(true)
-	defer gts.SetGLRForestEnabled(true)
 
 	type edit struct {
 		start, end int
@@ -102,8 +97,8 @@ func TestJavaScriptDefaultRouteRecordsC(t *testing.T) {
 				t.Fatalf("default fresh parse: %v", err)
 			}
 			defer tree.Release()
-			if freshAfter-freshBefore != 1 || tree.UsedForestFastPath() {
-				t.Fatalf("default fresh parse: core served %d, forest fast path %t; want 1 and false", freshAfter-freshBefore, tree.UsedForestFastPath())
+			if freshAfter-freshBefore != 1 {
+				t.Fatalf("default fresh parse: core served %d; want 1", freshAfter-freshBefore)
 			}
 			if diff := javascriptRecordDiff(javascriptGoRecords(tree), cFreshRecords); diff != "" {
 				t.Fatalf("default fresh records differ from pinned C: %s", diff)

@@ -19,7 +19,6 @@ func TestIssue454CSharpFreshAndIncrementalConverge(t *testing.T) {
 	// the incremental parse stay on that engine. The fresh comparison parser stays
 	// on the default route, so the trees are still compared across engines.
 	parser := gotreesitter.NewParser(lang)
-	parser.SetAdmissionCandidateRoute(false)
 
 	want := issue454CSharpParseShape(t, parser, lang, source)
 	if want.hasError {
@@ -90,14 +89,14 @@ func TestIssue454CSharpFreshAndIncrementalConverge(t *testing.T) {
 			})
 
 			incrementalParser := gotreesitter.NewParser(lang)
-			incrementalParser.SetAdmissionCandidateRoute(false)
 			incremental, profile, err := incrementalParser.ParseIncrementalProfiled(test.edited, oldTree)
 			if err != nil {
 				t.Fatalf("ParseIncrementalProfiled: %v", err)
 			}
 			defer incremental.Release()
-			if !profile.ReuseUnsupported || profile.ReuseUnsupportedReason != "external_scanner_unsupported" {
-				t.Fatalf("incremental fallback status = %+v", profile)
+			if profile.ReuseUnsupported || !profile.OldTreeReuseRoute ||
+				profile.ReusedSubtrees == 0 || profile.ReusedBytes == 0 {
+				t.Fatalf("incremental route did not reuse the old tree: %+v", profile)
 			}
 			fresh, err := gotreesitter.NewParser(lang).Parse(test.edited)
 			if err != nil {
@@ -132,7 +131,6 @@ func BenchmarkIssue454CSharpRecoveredFullParse(b *testing.B) {
 	}
 	source = append(append([]byte(nil), source[:site]...), source[site+1:]...)
 	parser := gotreesitter.NewParser(lang)
-	parser.SetAdmissionCandidateRoute(false)
 	b.ReportAllocs()
 	b.SetBytes(int64(len(source)))
 	b.ResetTimer()
@@ -154,7 +152,6 @@ func BenchmarkCSharpRecoveryMemoTier32KiB(b *testing.B) {
 	}
 	source = append(append([]byte(nil), source[:site]...), source[site+1:]...)
 	parser := gotreesitter.NewParser(lang)
-	parser.SetAdmissionCandidateRoute(false)
 	b.ReportAllocs()
 	b.SetBytes(int64(len(source)))
 	b.ResetTimer()

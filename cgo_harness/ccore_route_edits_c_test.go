@@ -369,9 +369,7 @@ func TestCcoreRouteRangeMissReduce(t *testing.T) {
 		t.Fatal(err)
 	}
 	route := g.NewParser(lang)
-	route.SetAdmissionCandidateRoute(true)
 	present := g.NewParser(lang)
-	present.SetAdmissionCandidateRoute(false)
 	misses := func(vs [][]byte) bool {
 		r, _, c, _, ok := ccoreChainProbe(cp, lang, route, present, vs)
 		return ok && ccoreRelation(r, c) == ccoreRelMisses
@@ -516,9 +514,7 @@ func TestCcoreKnownDifferenceDiffChangedRangesMissesBytesThatCReports(t *testing
 		t.Fatal(err)
 	}
 	route := g.NewParser(lang)
-	route.SetAdmissionCandidateRoute(true)
 	present := g.NewParser(lang)
-	present.SetAdmissionCandidateRoute(false)
 	oldSrc := []byte("        writer = DecodeMapWriter(fpx \"cp949ext\", uhcdecmap)\n        writer.updat_decodxe_map(UHCL1_C1, UHCL1_C2)\n")
 	newSrc := []byte("        writer = DecodeMapWriter(fpx \"cp949ext\", uhcdecmap)\n       xwriter.updat_decodxe_map(UHCL1_C1, UHCL1_C2)\n")
 	r, p, c, _, ok := ccoreChainProbe(cp, lang, route, present, [][]byte{oldSrc, newSrc})

@@ -23,31 +23,17 @@ func TestCollapsedTokenProducerNeedsNoResultCompatibility(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			language := test.language()
 			tree, err := gotreesitter.NewParser(language).
-				ParseNoResultCompatibilityBenchmarkOnly(test.source)
+				Parse(test.source)
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(tree.Release)
 			test.assert(t, tree, language, test.source)
-			runtime := tree.ParseRuntime()
-			if runtime.NormalizationPassesChecked != 0 ||
-				runtime.NormalizationPassesRun != 0 ||
-				runtime.NormalizationNodesVisited != 0 ||
-				runtime.NormalizationNodesRewritten != 0 {
-				t.Fatalf(
-					"normalization checked/run/visited/rewritten=%d/%d/%d/%d",
-					runtime.NormalizationPassesChecked,
-					runtime.NormalizationPassesRun,
-					runtime.NormalizationNodesVisited,
-					runtime.NormalizationNodesRewritten,
-				)
-			}
 		})
 	}
 }
 
 func TestCollapsedTokenRetirementRoutes(t *testing.T) {
-	gotreesitter.ResetAdmissionCandidateCounters()
 	for _, test := range collapsedTokenRetirementCases() {
 		test := test
 		t.Run(test.name, func(t *testing.T) {
@@ -55,7 +41,6 @@ func TestCollapsedTokenRetirementRoutes(t *testing.T) {
 			source := append(append([]byte(nil), test.source...), '\n')
 
 			productionParser := gotreesitter.NewParser(language)
-			productionParser.SetAdmissionCandidateRoute(false)
 			production, err := productionParser.Parse(source)
 			if err != nil {
 				t.Fatal(err)
@@ -63,30 +48,7 @@ func TestCollapsedTokenRetirementRoutes(t *testing.T) {
 			t.Cleanup(production.Release)
 			test.assert(t, production, language, source)
 
-			routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
-			compactParser := gotreesitter.NewParser(language)
-			compactParser.SetAdmissionCandidateRoute(true)
-			compact, err := compactParser.Parse(source)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(compact.Release)
-			test.assert(t, compact, language, source)
-			routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
-			direct := routedAfter == routedBefore+1 && fallbackAfter == fallbackBefore
-			fallback := routedAfter == routedBefore && fallbackAfter == fallbackBefore+1
-			if !direct && !fallback {
-				t.Fatalf(
-					"candidate route counters routed=%d/%d fallback=%d/%d",
-					routedBefore,
-					routedAfter,
-					fallbackBefore,
-					fallbackAfter,
-				)
-			}
-
 			incrementalParser := gotreesitter.NewParser(language)
-			incrementalParser.SetAdmissionCandidateRoute(false)
 			oldTree, err := incrementalParser.Parse(test.source)
 			if err != nil {
 				t.Fatal(err)
@@ -118,13 +80,8 @@ func TestCollapsedTokenRetirementRoutes(t *testing.T) {
 			}
 
 			want := collapsedTokenTreeDigest(t, production, language)
-			for route, tree := range map[string]*gotreesitter.Tree{
-				"compact":     compact,
-				"incremental": incremental,
-			} {
-				if got := collapsedTokenTreeDigest(t, tree, language); got != want {
-					t.Fatalf("%s digest = %s, want production %s", route, got, want)
-				}
+			if got := collapsedTokenTreeDigest(t, incremental, language); got != want {
+				t.Fatalf("incremental digest = %s, want production %s", got, want)
 			}
 		})
 	}

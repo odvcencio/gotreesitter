@@ -15,7 +15,6 @@ import (
 )
 
 func TestJavaScriptDynamicImportRetirementLockedCRoutes(t *testing.T) {
-	gotreesitter.ResetAdmissionCandidateCounters()
 	t.Setenv("GTS_DISPATCHER_CENSUS", "1")
 	language := grammars.JavascriptLanguage()
 	cLanguage, err := COracleLanguage("javascript")
@@ -62,8 +61,7 @@ func TestJavaScriptDynamicImportRetirementLockedCRoutes(t *testing.T) {
 			t.Cleanup(cTree.Close)
 
 			rawParser := gotreesitter.NewParser(language)
-			rawParser.SetAdmissionCandidateRoute(false)
-			raw, err := rawParser.ParseNoResultCompatibilityBenchmarkOnly(test.source)
+			raw, err := rawParser.Parse(test.source)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -71,7 +69,6 @@ func TestJavaScriptDynamicImportRetirementLockedCRoutes(t *testing.T) {
 			assertJavaScriptDynamicImportLockedCExact(t, "JavaScript dynamic import raw", raw, language, cTree, test.deepDigest)
 
 			productionParser := gotreesitter.NewParser(language)
-			productionParser.SetAdmissionCandidateRoute(false)
 			production, err := productionParser.Parse(test.source)
 			if err != nil {
 				t.Fatal(err)
@@ -79,22 +76,15 @@ func TestJavaScriptDynamicImportRetirementLockedCRoutes(t *testing.T) {
 			t.Cleanup(production.Release)
 			assertJavaScriptDynamicImportLockedCExact(t, "JavaScript dynamic import production", production, language, cTree, test.deepDigest)
 
-			routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
 			compactParser := gotreesitter.NewParser(language)
-			compactParser.SetAdmissionCandidateRoute(true)
 			compact, err := compactParser.Parse(test.source)
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(compact.Release)
-			routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
-			if routedAfter != routedBefore+1 || fallbackAfter != fallbackBefore {
-				t.Fatalf("compact route counters routed=%d/%d fallback=%d/%d reason=%s", routedBefore, routedAfter, fallbackBefore, fallbackAfter, gotreesitter.AdmissionCandidateLastFallbackReason())
-			}
 			assertJavaScriptDynamicImportLockedCExact(t, "JavaScript dynamic import compact", compact, language, cTree, test.deepDigest)
 
 			incrementalParser := gotreesitter.NewParser(language)
-			incrementalParser.SetAdmissionCandidateRoute(false)
 			oldTree, err := incrementalParser.Parse(test.baseSource)
 			if err != nil {
 				t.Fatal(err)

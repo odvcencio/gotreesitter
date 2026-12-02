@@ -25,7 +25,6 @@ import (
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
-	"github.com/odvcencio/gotreesitter/internal/diag"
 )
 
 type parityMeta struct {
@@ -502,9 +501,7 @@ func parseWithGo(tc parityCase, src []byte, oldTree *gotreesitter.Tree) (*gotree
 
 	lang := entry.Language()
 	parser := gotreesitter.NewParser(lang)
-	if tc.candidateRoute != nil {
-		parser.SetAdmissionCandidateRoute(*tc.candidateRoute)
-	}
+	_ = tc.candidateRoute
 
 	var tree *gotreesitter.Tree
 	var parseErr error
@@ -1253,148 +1250,6 @@ func TestParityPythonDerivedScannerIncremental(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestParityJavaScriptIncrementalRepetitionFoldControl(t *testing.T) {
-	// JavaScript is automatically forest-routed for fresh parses. This isolated
-	// parity process disables that route so the test exercises the production
-	// incremental dispatcher whose reuse behavior changed.
-	restoreForest := os.Getenv("GOT_GLR_FOREST") != "0"
-	gotreesitter.SetGLRForestEnabled(false)
-	t.Cleanup(func() { gotreesitter.SetGLRForestEnabled(restoreForest) })
-	t.Setenv("GOT_PARSE_ACTION_TIMING", "1")
-	gotreesitter.ResetParseEnvConfigCacheForTests()
-	t.Cleanup(gotreesitter.ResetParseEnvConfigCacheForTests)
-
-	source := []byte("function alpha() { return 1; }\n" +
-		"function beta() { return 2; }\n" +
-		"function gamma() { return 3; }\n" +
-		"function delta() { return 4; }\n" +
-		"function epsilon() { return 5; }\n")
-	offset := strings.Index(string(source), "return 1") + len("return ")
-	if offset < len("return ") || source[offset] != '1' {
-		t.Fatal("locked JavaScript incremental control witness is malformed")
-	}
-	edited := append([]byte(nil), source...)
-	edited[offset] = 'z'
-	edit := gotreesitter.InputEdit{
-		StartByte:   uint32(offset),
-		OldEndByte:  uint32(offset + 1),
-		NewEndByte:  uint32(offset + 1),
-		StartPoint:  pointAtOffset(source, offset),
-		OldEndPoint: pointAtOffset(source, offset+1),
-		NewEndPoint: pointAtOffset(edited, offset+1),
-	}
-
-	goLang := grammars.JavascriptLanguage()
-	goParser := gotreesitter.NewParser(goLang)
-	oldTree, err := goParser.Parse(source)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer releaseGoTree(oldTree)
-	oldTree.Edit(edit)
-	ambiguity := diag.NewAmbiguityProfile()
-	diag.SetParserAmbiguityProfile(goParser, ambiguity)
-	goTree, incrementalProfile, err := goParser.ParseIncrementalProfiled(edited, oldTree)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer releaseGoTree(goTree)
-	if incrementalProfile.ReuseUnsupported || !incrementalProfile.OldTreeReuseRoute || incrementalProfile.ReusedSubtrees == 0 {
-		t.Fatalf("JavaScript control did not exercise old-tree reuse: %+v", incrementalProfile)
-	}
-	if !ambiguityProfileHasUnprofiledRepetitionReduceChoice(ambiguity, goLang) {
-		for _, stat := range ambiguity.SnapshotTop(-1) {
-			t.Logf("ambiguity state=%d lookahead=%d actions=%+v hits=%d forks=%d choice_ns=%d fork_ns=%d", stat.State, stat.Lookahead, stat.Actions, stat.Hits, stat.Forks, stat.ConflictChoiceNanos, stat.ConflictForkNanos)
-		}
-		t.Fatal("JavaScript incremental control did not exercise the global C repetition-skip fold")
-	}
-
-	goFresh, err := goParser.Parse(edited)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer releaseGoTree(goFresh)
-	var goErrs []string
-	compareGoNodes(goTree.RootNode(), goLang, goFresh.RootNode(), "root", &goErrs)
-	if len(goErrs) > 0 {
-		t.Fatalf("JavaScript incremental tree differs from fresh Go: %s", goErrs[0])
-	}
-
-	cLang, err := ParityCLanguage("javascript")
-	if err != nil {
-		t.Fatal(err)
-	}
-	cParser := sitter.NewParser()
-	defer cParser.Close()
-	if err := cParser.SetLanguage(cLang); err != nil {
-		t.Fatal(err)
-	}
-	cOld := cParser.Parse(source, nil)
-	if cOld == nil || cOld.RootNode() == nil {
-		t.Fatal("C reference parser returned nil old tree")
-	}
-	cEdit := realCorpusCInputEdit(edit)
-	cOld.Edit(&cEdit)
-	cIncremental := cParser.Parse(edited, cOld)
-	cOld.Close()
-	if cIncremental == nil || cIncremental.RootNode() == nil {
-		t.Fatal("C reference parser returned nil incremental tree")
-	}
-	defer cIncremental.Close()
-	cFresh := cParser.Parse(edited, nil)
-	if cFresh == nil || cFresh.RootNode() == nil {
-		t.Fatal("C reference parser returned nil fresh tree")
-	}
-	defer cFresh.Close()
-	if got, want := canonicalCTreeDigest(t, cIncremental, "JavaScript incremental C"), canonicalCTreeDigest(t, cFresh, "JavaScript fresh C"); got != want {
-		t.Fatalf("JavaScript incremental C differs from fresh C: got=%s want=%s", got, want)
-	}
-
-	var errs []string
-	compareNodes(goTree.RootNode(), goLang, cIncremental.RootNode(), "root", &errs)
-	if len(errs) > 0 {
-		t.Fatalf("JavaScript incremental tree differs from locked incremental C oracle: %s", errs[0])
-	}
-}
-
-func ambiguityProfileHasUnprofiledRepetitionReduceChoice(profile *diag.AmbiguityProfile, lang *gotreesitter.Language) bool {
-	if profile == nil || lang == nil {
-		return false
-	}
-	for _, stat := range profile.SnapshotTop(-1) {
-		if (stat.ConflictChoiceNanos == 0 && stat.Hits == 0) || len(stat.Actions) != 2 {
-			continue
-		}
-		var repetitionShifts, reductions int
-		for _, action := range stat.Actions {
-			switch gotreesitter.ParseActionType(action.Type) {
-			case gotreesitter.ParseActionShift:
-				if action.Repetition {
-					repetitionShifts++
-				}
-			case gotreesitter.ParseActionReduce:
-				reductions++
-			}
-		}
-		if repetitionShifts != 1 || reductions != 1 {
-			continue
-		}
-		profiled := false
-		for _, policy := range lang.ConflictPolicies {
-			stateMatch := policy.State == gotreesitter.StateID(stat.State) || policy.State == gotreesitter.ConflictPolicyAnyState
-			lookaheadMatch := policy.Lookahead == gotreesitter.Symbol(stat.Lookahead) || policy.Lookahead == gotreesitter.ConflictPolicyAnyLookahead
-			if stateMatch && lookaheadMatch {
-				profiled = true
-				break
-			}
-		}
-		if !profiled {
-			return true
-		}
-	}
-	return false
 }
 
 // TestParityHasNoErrors checks that well-formed inputs for CI-gated languages

@@ -87,8 +87,7 @@ end test
 			}
 
 			rawParser := gotreesitter.NewParser(language)
-			rawParser.SetAdmissionCandidateRoute(false)
-			rawTree, err := rawParser.ParseNoResultCompatibilityBenchmarkOnly(source)
+			rawTree, err := rawParser.Parse(source)
 			if err != nil {
 				t.Fatalf("raw parse: %v", err)
 			}
@@ -96,7 +95,6 @@ end test
 			rawRuntime := rawTree.ParseRuntime()
 
 			productionParser := gotreesitter.NewParser(language)
-			productionParser.SetAdmissionCandidateRoute(false)
 			productionTree, err := productionParser.Parse(source)
 			if err != nil {
 				t.Fatalf("production parse: %v", err)
@@ -120,24 +118,21 @@ end test
 				t.Fatalf("inspect C deep tree: %v", err)
 			}
 			t.Logf(
-				"witness=%s bytes=%d source_sha256=%s raw_rewrites=%d production_rewrites=%d c_digest=%s",
+				"witness=%s bytes=%d source_sha256=%s c_digest=%s",
 				test.name,
 				len(source),
 				test.sha256,
-				rawRuntime.NormalizationNodesRewritten,
-				productionRuntime.NormalizationNodesRewritten,
 				cDigest,
 			)
 
 			rawDigest := assertLockedCTreeDigestExact(t, "raw", rawTree, language, cTree, cDigest)
 			productionDigest := assertLockedCTreeDigestExact(t, "production", productionTree, language, cTree, cDigest)
+			_, _ = rawRuntime, productionRuntime
 			t.Logf(
-				"witness=%s raw_digest=%s production_digest=%s raw_rewrites=%d production_rewrites=%d",
+				"witness=%s raw_digest=%s production_digest=%s",
 				test.name,
 				rawDigest,
 				productionDigest,
-				rawRuntime.NormalizationNodesRewritten,
-				productionRuntime.NormalizationNodesRewritten,
 			)
 		}) {
 			t.FailNow()

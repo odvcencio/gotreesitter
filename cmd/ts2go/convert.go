@@ -12,9 +12,6 @@ import (
 // language when compact is not nil, and encodes the blob.
 func encodeConvertedBlob(grammar *ExtractedGrammar, source []byte, compact func(*gotreesitter.Language)) ([]byte, error) {
 	lang := BuildLanguage(grammar)
-	if err := applyCertifiedConflictPolicyProfiles(source, grammar, lang); err != nil {
-		return nil, fmt.Errorf("certified conflict policy: %w", err)
-	}
 	if compact != nil {
 		compact(lang)
 	}

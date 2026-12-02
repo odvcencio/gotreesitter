@@ -112,7 +112,6 @@ func parseGoProduction(t *testing.T, src string) (*gotreesitter.Tree, *gotreesit
 	t.Helper()
 	lang := grammars.GoLanguage()
 	parser := gotreesitter.NewParser(lang)
-	parser.SetAdmissionCandidateRoute(false)
 	srcBytes := []byte(src)
 	var (
 		tree *gotreesitter.Tree
@@ -1322,7 +1321,7 @@ func TestGoIfElseSameLineKeywordPromotion(t *testing.T) {
 // exercises the retry rung internally without asserting on it directly.
 func TestGoMergePerKeyCapRegressionFiles(t *testing.T) {
 	for _, name := range []string{
-		"language_forest_optin_test.go",
+		"cursor_test.go",
 		"roottest/query/query_kotlin_regression_test.go",
 	} {
 		t.Run(name, func(t *testing.T) {

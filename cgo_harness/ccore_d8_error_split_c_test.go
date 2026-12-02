@@ -126,7 +126,6 @@ func TestCcoreD8BashCleanOldPos2113MatchesPinnedC(t *testing.T) {
 	}
 
 	gp := g.NewParser(gl)
-	gp.SetAdmissionCandidateRoute(true)
 	gBase, err := gp.Parse(src)
 	if err != nil || gBase == nil {
 		t.Fatalf("Go baseline parse: %v", err)
@@ -169,7 +168,6 @@ func TestCcoreD8BashCleanOldPos2113MatchesPinnedC(t *testing.T) {
 			gOld := gBase.Copy()
 			gOld.Edit(ge)
 			gIncrP := g.NewParser(gl)
-			gIncrP.SetAdmissionCandidateRoute(true)
 			gIncr, err := gIncrP.ParseIncremental(edited, gOld)
 			gOld.Release()
 			if err != nil || gIncr == nil {
@@ -238,7 +236,6 @@ func TestCcoreD8TypeScriptProbeLedgerMatchesPinnedC(t *testing.T) {
 		t.Fatal(err)
 	}
 	gp := g.NewParser(gl)
-	gp.SetAdmissionCandidateRoute(true)
 
 	cTree := cp.Parse(source, nil)
 	if cTree == nil {

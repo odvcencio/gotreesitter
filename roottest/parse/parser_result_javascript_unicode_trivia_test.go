@@ -19,7 +19,6 @@ func TestJavaScriptUnicodeLineSeparatorAfterExtraParsesClean(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			parser := gts.NewParser(lang)
-			parser.SetAdmissionCandidateRoute(candidate)
 			tree, err := parser.Parse(source)
 			if err != nil {
 				t.Fatal(err)

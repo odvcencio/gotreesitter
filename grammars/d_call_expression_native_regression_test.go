@@ -48,7 +48,7 @@ func TestDCallExpressionNeedsNoResultCompatibility(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			tree, err := gotreesitter.NewParser(language).
-				ParseNoResultCompatibilityBenchmarkOnly([]byte(test.source))
+				Parse([]byte(test.source))
 			if err != nil {
 				t.Fatal(err)
 			}

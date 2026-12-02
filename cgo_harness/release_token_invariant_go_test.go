@@ -48,7 +48,6 @@ func TestReleaseTokenInvariantGoNumericLookaheadLockedC(t *testing.T) {
 		t.Run(route.name, func(t *testing.T) {
 			p := gts.NewParser(lang)
 			if route.forceLegacy {
-				p.SetAdmissionCandidateRoute(false)
 			}
 			cp := sitter.NewParser()
 			defer cp.Close()
@@ -114,8 +113,8 @@ func TestReleaseTokenInvariantGoNumericLookaheadLockedC(t *testing.T) {
 				if profile.ReparseNanos <= 0 || profile.NewNodesAllocated == 0 || next.RootNode() == oldRoot {
 					t.Fatalf("epoch %d used the unsafe whole-tree shortcut: %+v", epoch, profile)
 				}
-				t.Logf("epoch=%d compact_reuse=%t reparse_ns=%d new_nodes=%d", epoch,
-					next.ParseRuntime().CompactIncrementalReuseRoute, profile.ReparseNanos, profile.NewNodesAllocated)
+				t.Logf("epoch=%d old_tree_reuse=%t reparse_ns=%d new_nodes=%d", epoch,
+					next.ParseRuntime().IncrementalOldTreeReuseRoute, profile.ReparseNanos, profile.NewNodesAllocated)
 				source = nextSource
 			}
 		})

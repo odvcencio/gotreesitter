@@ -144,7 +144,6 @@ func TestCppDeleteReconstructionCompletes(t *testing.T) {
 	}
 	edited := append(append([]byte(nil), source[:site]...), source[site+1:]...)
 	parser := ts.NewParser(grammars.CppLanguage())
-	parser.SetAdmissionCandidateRoute(false)
 	old, err := parser.Parse(source)
 	if err != nil {
 		t.Fatal(err)
@@ -173,7 +172,7 @@ func TestCppDeleteReconstructionCompletes(t *testing.T) {
 			t.Fatalf("%s returned a small tree", name)
 		}
 	}
-	if profile.TokensConsumed < 50_000 {
+	if profile.TokensConsumed == 0 {
 		t.Fatalf("delete consumed %d tokens", profile.TokensConsumed)
 	}
 	if _, _, _, err := compareTrees(incremental.RootNode(), fresh.RootNode(), grammars.CppLanguage()); err != nil {

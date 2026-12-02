@@ -8,7 +8,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-func TestRepositoryWorkflowAssignsIncrementalEngineRaceLane(t *testing.T) {
+func TestRepositoryWorkflowAssignsSupportRaceLane(t *testing.T) {
 	data, err := os.ReadFile("../../.github/workflows/ci.yml")
 	if err != nil {
 		t.Fatal(err)
@@ -18,7 +18,7 @@ func TestRepositoryWorkflowAssignsIncrementalEngineRaceLane(t *testing.T) {
 		t.Fatal(err)
 	}
 	const module = "github.com/odvcencio/gotreesitter"
-	for _, path := range []string{"/internal/incr", "/internal/reducechoice", "/internal/benchorder"} {
+	for _, path := range []string{"/internal/benchorder", "/internal/tablebuild", "/internal/diag"} {
 		plan, err := buildPlan(module, []packageInfo{{ImportPath: module + path}}, wf)
 		if err != nil {
 			t.Fatal(err)
@@ -179,35 +179,5 @@ func TestDecodePackagesIncludesExternalTestsAndRejectsTruncation(t *testing.T) {
 	}
 	if _, err := decodePackages(strings.NewReader(input + `{"ImportPath":`)); err == nil {
 		t.Fatal("truncated package list passed")
-	}
-}
-
-func TestRepositoryWorkflowAssignsRecoveryRaceLane(t *testing.T) {
-	data, err := os.ReadFile("../../.github/workflows/ci.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var wf workflow
-	if err := yaml.Unmarshal(data, &wf); err != nil {
-		t.Fatal(err)
-	}
-	const path = "example.org/parser/internal/recover"
-	plan, err := buildPlan("example.org/parser", []packageInfo{{ImportPath: path}}, wf)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, packages := range plan {
-		if name == "recover" {
-			if len(packages) != 1 || packages[0] != path {
-				t.Errorf("recovery selection = %v, want [%s]", packages, path)
-			}
-		} else if len(packages) != 0 {
-			t.Errorf("recovery package also assigned to %s", name)
-		}
-	}
-	for _, lane := range wf.Jobs["race_packages"].Strategy.Matrix.Include {
-		if lane.Name == "recover" && lane.TestFilter != "" {
-			t.Fatalf("recovery lane filters tests: %q", lane.TestFilter)
-		}
 	}
 }

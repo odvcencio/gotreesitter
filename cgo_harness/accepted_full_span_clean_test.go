@@ -4,43 +4,45 @@ import (
 	"testing"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/grammars"
 )
 
 func TestIsAcceptedFullSpanCleanGoTreeRejectsIncompleteAndErrorRoots(t *testing.T) {
-	src := []byte("abcdef")
-	tests := []struct {
-		name  string
-		root  *gotreesitter.Node
-		clean bool
-	}{
-		{
-			name:  "accepted-full-span",
-			root:  gotreesitter.NewLeafNode(1, true, 0, 6, gotreesitter.Point{}, gotreesitter.Point{Column: 6}),
-			clean: true,
-		},
-		{
-			name: "prefix-start",
-			root: gotreesitter.NewLeafNode(1, true, 1, 6,
-				gotreesitter.Point{Column: 1}, gotreesitter.Point{Column: 6}),
-		},
-		{
-			name: "truncated-end",
-			root: gotreesitter.NewLeafNode(1, true, 0, 5, gotreesitter.Point{}, gotreesitter.Point{Column: 5}),
-		},
-		{
-			name: "full-span-error-root",
-			// 65535 is Tree-sitter's stable ERROR symbol.
-			root: gotreesitter.NewLeafNode(gotreesitter.Symbol(65535), true, 0, 6,
-				gotreesitter.Point{}, gotreesitter.Point{Column: 6}),
-		},
+	lang := grammars.JsonLanguage()
+	parser := gotreesitter.NewParser(lang)
+
+	cleanSrc := []byte(`{"a":1}`)
+	cleanTree, err := parser.Parse(cleanSrc)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			tree := gotreesitter.NewTree(tc.root, src, nil)
-			defer tree.Release()
-			if got := IsAcceptedFullSpanCleanGoTree(tree, len(src)); got != tc.clean {
-				t.Fatalf("IsAcceptedFullSpanCleanGoTree()=%v, want %v", got, tc.clean)
-			}
-		})
+	defer cleanTree.Release()
+	if !IsAcceptedFullSpanCleanGoTree(cleanTree, len(cleanSrc)) {
+		t.Fatalf("expected accepted full-span clean tree")
+	}
+
+	// Prefix start: root starts at byte 1 instead of 0.
+	objChild := cleanTree.RootNode().Child(0)
+	pairChild := objChild.NamedChild(0)
+	prefixTree := gotreesitter.NewTree(pairChild, cleanSrc, lang)
+	defer prefixTree.Release()
+	if IsAcceptedFullSpanCleanGoTree(prefixTree, len(cleanSrc)) {
+		t.Fatalf("expected prefix-start tree to be rejected")
+	}
+
+	// Truncated end: source longer than root's EndByte.
+	if IsAcceptedFullSpanCleanGoTree(cleanTree, len(cleanSrc)+2) {
+		t.Fatalf("expected truncated-end tree to be rejected")
+	}
+
+	// Error root: invalid JSON.
+	errSrc := []byte(`{{{`)
+	errTree, err := parser.Parse(errSrc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer errTree.Release()
+	if IsAcceptedFullSpanCleanGoTree(errTree, len(errSrc)) {
+		t.Fatalf("expected error tree to be rejected")
 	}
 }

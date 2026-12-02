@@ -13,7 +13,7 @@ const dStorageClassSource = "module m;\nvoid f() { static int value; }"
 func TestDStorageClassWrapperNeedsNoResultCompatibility(t *testing.T) {
 	language := DLanguage()
 	tree, err := gotreesitter.NewParser(language).
-		ParseNoResultCompatibilityBenchmarkOnly([]byte(dStorageClassSource))
+		Parse([]byte(dStorageClassSource))
 	if err != nil {
 		t.Fatal(err)
 	}

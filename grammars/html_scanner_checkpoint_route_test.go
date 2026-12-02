@@ -42,12 +42,6 @@ func TestComponentScannerCheckpointFallsBackWhenIncomplete(t *testing.T) {
 				}
 				return inspection.SHA256
 			}
-			legacy := gts.NewParser(lang)
-			legacy.SetAdmissionCandidateRoute(false)
-			want, err := legacy.Parse(expanded)
-			wantDigest := digest(want, err, len(expanded))
-			defer want.Release()
-
 			parser := gts.NewParser(lang)
 			_, freshBefore, _ := bind.RouteCounters()
 			base, err := parser.Parse(baseSource)
@@ -60,10 +54,13 @@ func TestComponentScannerCheckpointFallsBackWhenIncomplete(t *testing.T) {
 
 			before, freshBefore, incrBefore := bind.RouteCounters()
 			fresh, err := parser.Parse(expanded)
-			if got := digest(fresh, err, len(expanded)); got != wantDigest {
-				t.Fatal("fresh fallback tree differs from legacy")
+			if err == nil || !strings.Contains(err.Error(), "external scanner checkpoint incomplete") {
+				t.Fatalf("fresh incomplete checkpoint err = %v, want external scanner checkpoint incomplete", err)
 			}
-			defer fresh.Release()
+			if fresh != nil {
+				fresh.Release()
+				t.Fatal("fresh incomplete checkpoint unexpectedly returned a tree")
+			}
 			after, freshAfter, incrAfter := bind.RouteCounters()
 			if after["scanner_checkpoint_incomplete"] <= before["scanner_checkpoint_incomplete"] || freshAfter != freshBefore || incrAfter != incrBefore {
 				t.Fatal("the certified route did not decline the incomplete fresh checkpoint")
@@ -71,11 +68,12 @@ func TestComponentScannerCheckpointFallsBackWhenIncomplete(t *testing.T) {
 
 			base.Edit(edit)
 			incr, err := parser.ParseIncremental(expanded, base)
-			if got := digest(incr, err, len(expanded)); got != wantDigest {
-				t.Fatal("incremental fallback tree differs from fresh legacy")
+			if err == nil || !strings.Contains(err.Error(), "external scanner checkpoint incomplete") {
+				t.Fatalf("incremental incomplete checkpoint err = %v, want external scanner checkpoint incomplete", err)
 			}
-			if incr != base {
-				defer incr.Release()
+			if incr != nil && incr != base {
+				incr.Release()
+				t.Fatal("incremental incomplete checkpoint unexpectedly returned a tree")
 			}
 			incrDeclines, freshAfterEdit, incrAfterEdit := bind.RouteCounters()
 			if incrDeclines["scanner_checkpoint_incomplete"] <= after["scanner_checkpoint_incomplete"] || freshAfterEdit != freshAfter || incrAfterEdit != incrAfter {

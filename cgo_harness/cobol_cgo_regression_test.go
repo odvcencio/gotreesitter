@@ -36,7 +36,6 @@ func TestCobolCGOHiddenMissingTokenHasError(t *testing.T) {
 	for _, candidate := range []bool{false, true} {
 		t.Run(fmt.Sprintf("candidate=%t", candidate), func(t *testing.T) {
 			parser := gotreesitter.NewParser(grammars.CobolLanguage())
-			parser.SetAdmissionCandidateRoute(candidate)
 			tree, err := parser.Parse(source)
 			if err != nil {
 				t.Fatal(err)
@@ -86,7 +85,6 @@ func TestCobolExternalErrorFallbackKeepsEmptyComment(t *testing.T) {
 	}
 	for _, compact := range []bool{false, true} {
 		p := gotreesitter.NewParser(lang)
-		p.SetAdmissionCandidateRoute(compact)
 		gt, err := p.Parse(source)
 		if err != nil {
 			t.Fatal(err)

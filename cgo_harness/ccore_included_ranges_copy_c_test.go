@@ -21,7 +21,6 @@ func TestCcoreCopyRetainsRangeAdmissionBoundary(t *testing.T) {
 			prior := bind.ViewsOn(views)
 			defer bind.ViewsOn(prior)
 			p := g.NewParser(lang)
-			p.SetAdmissionCandidateRoute(true)
 			p.SetIncludedRanges([]g.Range{{EndByte: 3, EndPoint: g.Point{Column: 3}}})
 			restore, err := bindtest.CertifyForTestsProviders(
 				uint8(certified.Fresh|certified.Recover|certified.Incr|certified.Ranges), nil, nil, nil,

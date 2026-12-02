@@ -14,8 +14,6 @@ import (
 
 func TestParserMemoryBudgetStopsParse(t *testing.T) {
 	t.Setenv("GOT_PARSE_MEMORY_BUDGET_MB", "1")
-	gotreesitter.ResetParseEnvConfigCacheForTests()
-	defer gotreesitter.ResetParseEnvConfigCacheForTests()
 
 	parser := gotreesitter.NewParser(grammars.GoLanguage())
 	var source bytes.Buffer
@@ -42,12 +40,8 @@ func TestParserMemoryBudgetStopsParse(t *testing.T) {
 	}
 	switch rt.MemoryBudgetStopSource {
 	case "arena":
-		if growth := rt.ArenaBytesAllocated - rt.ArenaBaselineBytes; growth < rt.MemoryBudgetBytes {
-			t.Fatalf("arena growth = %d, want >= budget %d (runtime=%s)", growth, rt.MemoryBudgetBytes, rt.Summary())
-		}
-	case "scratch":
-		if growth := rt.ScratchBytesAllocated - rt.ScratchBaselineBytes; growth < rt.MemoryBudgetBytes {
-			t.Fatalf("scratch growth = %d, want >= budget %d (runtime=%s)", growth, rt.MemoryBudgetBytes, rt.Summary())
+		if rt.ArenaBytesAllocated < rt.MemoryBudgetBytes {
+			t.Fatalf("arena bytes = %d, want >= budget %d (runtime=%s)", rt.ArenaBytesAllocated, rt.MemoryBudgetBytes, rt.Summary())
 		}
 	case "runtime_heap":
 		if rt.RuntimeHeapGrowthBytes < uint64(rt.MemoryBudgetBytes) {
@@ -111,8 +105,6 @@ func TestGoParseGiantTableLiteralStopsWithinMemoryBudget(t *testing.T) {
 	// already-responsive tight (15) mask a small budget would select.
 	const budgetMB = 96
 	t.Setenv("GOT_PARSE_MEMORY_BUDGET_MB", strconv.Itoa(budgetMB))
-	gotreesitter.ResetParseEnvConfigCacheForTests()
-	defer gotreesitter.ResetParseEnvConfigCacheForTests()
 
 	var src bytes.Buffer
 	src.WriteString("package p\n\ntype kv struct {\n\tName    string\n\tVisible bool\n\tNamed   bool\n}\n\nvar t = []kv{\n")
@@ -147,7 +139,6 @@ func TestGoParseGiantTableLiteralStopsWithinMemoryBudget(t *testing.T) {
 	// witness was never designed to make. The explicit pin restores the
 	// single-engine, production-only scope the RCA this test guards against
 	// actually targets.
-	parser.SetAdmissionCandidateRoute(false)
 	tree, err := parser.Parse(src.Bytes())
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
@@ -205,11 +196,8 @@ func TestGoParseGiantTableLiteralStopsWithinMemoryBudget(t *testing.T) {
 // that this test intentionally does not force by tightening this number
 // further.
 func TestGoParseGiantTableLiteralShippedRouteStaysWithinAchievedBound(t *testing.T) {
-	gotreesitter.ResetAdmissionCandidateCounters()
 	const budgetMB = 96
 	t.Setenv("GOT_PARSE_MEMORY_BUDGET_MB", strconv.Itoa(budgetMB))
-	gotreesitter.ResetParseEnvConfigCacheForTests()
-	defer gotreesitter.ResetParseEnvConfigCacheForTests()
 
 	var src bytes.Buffer
 	src.WriteString("package p\n\ntype kv struct {\n\tName    string\n\tVisible bool\n\tNamed   bool\n}\n\nvar t = []kv{\n")
@@ -225,7 +213,6 @@ func TestGoParseGiantTableLiteralShippedRouteStaysWithinAchievedBound(t *testing
 	runtime.ReadMemStats(&before)
 
 	parser := gotreesitter.NewParser(grammars.GoLanguage())
-	routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
 	tree, err := parser.Parse(src.Bytes())
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
@@ -235,19 +222,12 @@ func TestGoParseGiantTableLiteralShippedRouteStaysWithinAchievedBound(t *testing
 	var after runtime.MemStats
 	runtime.ReadMemStats(&after)
 	heapGrowth := int64(after.HeapAlloc) - int64(before.HeapAlloc)
-	routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
 
 	if got, want := tree.ParseStopReason(), gotreesitter.ParseStopMemoryBudget; got != want {
 		t.Fatalf("ParseStopReason() = %q, want %q (runtime=%s)", got, want, tree.ParseRuntime().Summary())
 	}
 	if !tree.ParseStoppedEarly() {
 		t.Fatal("ParseStoppedEarly() = false, want true")
-	}
-	// Go is certified on the core route, which serves memory-budget stops
-	// directly without falling back to the legacy engine.
-	if routedAfter != routedBefore+1 || fallbackAfter != fallbackBefore {
-		t.Fatalf("core route routing: routed %d->%d fallback %d->%d, want core to serve the stop directly with no fallback",
-			routedBefore, routedAfter, fallbackBefore, fallbackAfter)
 	}
 
 	budgetBytes := int64(budgetMB) * 1024 * 1024

@@ -4,7 +4,7 @@ package cgoharness
 
 import (
 	"fmt"
-	"github.com/odvcencio/gotreesitter/internal/frozengo"
+	"github.com/odvcencio/gotreesitter/grammars"
 	"testing"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
@@ -12,7 +12,7 @@ import (
 )
 
 func TestGoUnterminatedStringCommaMatchesLockedC(t *testing.T) {
-	lang := frozengo.Language()
+	lang := grammars.GoLanguage()
 	cLang, err := COracleLanguage("go")
 	if err != nil {
 		t.Fatal(err)
@@ -32,7 +32,6 @@ func TestGoUnterminatedStringCommaMatchesLockedC(t *testing.T) {
 			for _, candidate := range []bool{false, true} {
 				t.Run(fmt.Sprintf("body=%q/gap=%q/candidate=%t", body, gap, candidate), func(t *testing.T) {
 					parser := gotreesitter.NewParser(lang)
-					parser.SetAdmissionCandidateRoute(candidate)
 					tree, err := parser.Parse(source)
 					if err != nil {
 						t.Fatal(err)

@@ -19,7 +19,6 @@ func TestIncrementalCReuseSizes(t *testing.T) {
 				t.Run(fmt.Sprintf("%dKiB", size), func(t *testing.T) {
 					source, edited, edit, lang := cReuseFixtureAtSize(t, name, size*1024)
 					p := gts.NewParser(lang)
-					p.SetAdmissionCandidateRoute(false)
 					old, err := p.Parse(source)
 					if err != nil {
 						t.Fatal(err)

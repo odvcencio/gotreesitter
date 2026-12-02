@@ -39,7 +39,6 @@ func assertGLRCanaryRuntime(t *testing.T, tc parityCase, src []byte, minStacks i
 	// This assertion verifies the live production GLR engine's branching
 	// telemetry. Compact admission establishes structural parity in runParityCase
 	// above but intentionally does not reconstruct live stack counters.
-	parser.SetAdmissionCandidateRoute(false)
 	goTree, err := parser.Parse(src)
 	if err != nil {
 		t.Fatalf("[%s/%s] gotreesitter parse error: %v", tc.name, "glr-canary", err)
@@ -64,10 +63,6 @@ func assertGLRCanaryRuntime(t *testing.T, tc parityCase, src []byte, minStacks i
 	}
 	if root.HasError() {
 		t.Fatalf("[%s/%s] root has error: type=%q %s", tc.name, "glr-canary", root.Type(goLang), rt.Summary())
-	}
-	if rt.ForestFastPath {
-		t.Logf("[%s/%s] accepted through forest fast path: %s", tc.name, "glr-canary", rt.Summary())
-		return
 	}
 	if rt.MaxStacksSeen < minStacks {
 		t.Fatalf("[%s/%s] expected GLR branching (min=%d), maxStacks=%d %s",

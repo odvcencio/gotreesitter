@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 	"unicode/utf8"
-	"unsafe"
+	_ "unsafe"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
 )
@@ -26,18 +26,16 @@ type diffScanner interface {
 }
 
 type diffResult struct {
-	ok                          bool
-	sym                         gotreesitter.Symbol
-	start, end                  uint32
-	hasTok                      bool
-	pos                         int
-	row, col                    uint32
-	gotColumn                   bool
-	frontier                    uint32
-	readLookahead, readExamined uint32
-	readNonlocal                bool
-	stateLen                    int
-	state                       string
+	ok         bool
+	sym        gotreesitter.Symbol
+	start, end uint32
+	hasTok     bool
+	pos        int
+	row, col   uint32
+	gotColumn  bool
+	frontier   uint32
+	stateLen   int
+	state      string
 }
 
 func diffRun(sc diffScanner, prev []byte, src []byte, pos int, row, col uint32, valid []bool) diffResult {
@@ -45,9 +43,6 @@ func diffRun(sc diffScanner, prev []byte, src []byte, pos int, row, col uint32, 
 	defer sc.Destroy(p)
 	sc.Deserialize(p, prev)
 	lexer := newNulLexer(src, pos, row, col)
-	// The scan's read observer, as the parser installs it: every read is recorded.
-	f := reflect.ValueOf(lexer).Elem().FieldByName("readFrontier")
-	reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem().Set(reflect.New(f.Type().Elem()))
 	r := diffResult{ok: sc.Scan(p, lexer, valid)}
 	// Observations come from the lexer's fields: no method that records a read or a
 	// column use is called before they are taken.
@@ -59,11 +54,6 @@ func diffRun(sc diffScanner, prev []byte, src []byte, pos int, row, col uint32, 
 	r.frontier = uint32(rv.FieldByName("lookaheadEndByte").Uint())
 	if f := diffLookaheadEnd(lexer); f > r.frontier {
 		r.frontier = f
-	}
-	if o := rv.FieldByName("readFrontier").Elem(); o.IsValid() {
-		r.readLookahead = uint32(o.FieldByName("lookahead").Uint())
-		r.readExamined = uint32(o.FieldByName("examined").Uint())
-		r.readNonlocal = o.FieldByName("nonlocal").Bool()
 	}
 	if tok, has := diffLexerToken(lexer); has {
 		r.hasTok, r.sym, r.start, r.end = true, tok.Symbol, tok.StartByte, tok.EndByte

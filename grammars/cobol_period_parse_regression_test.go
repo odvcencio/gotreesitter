@@ -11,7 +11,6 @@ func TestCobolHiddenMissingTokenPreservesRootError(t *testing.T) {
 	for _, candidate := range []bool{false, true} {
 		t.Run(fmt.Sprintf("candidate=%t", candidate), func(t *testing.T) {
 			parser := ts.NewParser(CobolLanguage())
-			parser.SetAdmissionCandidateRoute(candidate)
 			for _, tc := range []struct {
 				source    string
 				wantError bool

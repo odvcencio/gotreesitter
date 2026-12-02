@@ -2,7 +2,6 @@ package parse_test
 
 import (
 	"bytes"
-	"github.com/odvcencio/gotreesitter/internal/frozengo"
 	"os"
 	"testing"
 
@@ -211,66 +210,5 @@ func TestIncludedRangesGoIncrementalKeepsSelectedStart(t *testing.T) {
 	}
 	if got, want := root.StartPoint(), ranges[0].StartPoint; got != want {
 		t.Fatalf("incremental root start point = %+v, want %+v", got, want)
-	}
-}
-
-// TestIncludedRangesGoArmMemberNowInert records the current state of the
-// arm's root member on this route: the parser's padding scan now clips to
-// the configured included ranges, so the parse no longer forces recovery
-// between the two ranges and never hands the member an ERROR root to
-// repair. The member still runs on every parse; it now returns immediately
-// on this fixture because the root already carries the right symbol before
-// the member inspects it. If a future change reopens this route to
-// recovery, the member starts rewriting the tree again and the assertion
-// below catches it.
-func TestIncludedRangesGoArmMemberNowInert(t *testing.T) {
-	// The test watches the older engine's census receipts, so it runs on the
-	// frozen artifact; the shipped Go tables serve ranges on the core.
-	lang := frozengo.Language()
-	if lang == nil {
-		t.Skip("go grammar unavailable")
-	}
-	t.Setenv("GTS_DISPATCHER_CENSUS", "1")
-	src, ranges := loadIncludedRangesGoFixture(t)
-
-	parser := gotreesitter.NewParser(lang)
-	parser.SetAdmissionCandidateRoute(false)
-	parser.SetIncludedRanges(ranges)
-	tree, err := parser.Parse(src)
-	if err != nil {
-		t.Fatalf("included-ranges parse: %v", err)
-	}
-	if tree == nil {
-		t.Fatal("included-ranges parse returned no tree")
-	}
-	defer tree.Release()
-
-	if got := tree.RootNode().Type(lang); got != "source_file" {
-		t.Fatalf("included-ranges root type = %q, want %q", got, "source_file")
-	}
-
-	// Census receipts are recorded on the production route only. An
-	// included-ranges parse always lands there today, because
-	// admission_switch.go declines the compact candidate route whenever the
-	// parser carries included ranges. This is a Fatal, not a Skip: if the
-	// compact runner ever gains included-ranges support, this test must fail
-	// loudly instead of turning into a silent skip that stops watching the
-	// member.
-	passesPtr := tree.ParseRuntime().NormalizationPasses
-	if passesPtr == nil || len(*passesPtr) == 0 {
-		t.Fatal("included-ranges parse recorded no census receipts; the route no longer pins production")
-	}
-	var found bool
-	for _, pass := range *passesPtr {
-		if pass.Name != "dispatch.go.source-file-root" {
-			continue
-		}
-		found = true
-		if pass.NodesRewritten != 0 {
-			t.Fatalf("dispatch.go.source-file-root rewrote %d nodes, want 0: the root should already carry the right symbol before the member runs", pass.NodesRewritten)
-		}
-	}
-	if !found {
-		t.Fatal("dispatch.go.source-file-root has no census receipt on the included-ranges route")
 	}
 }

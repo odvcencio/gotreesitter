@@ -450,17 +450,6 @@ func TestSymbolNames(t *testing.T) {
 	}
 }
 
-func TestRecorderKeepsACheckpointIdentity(t *testing.T) {
-	identity := identityScanner{answeringScanner{yes: map[string]bool{"UsesExternalScannerCheckpoints": true}}}
-	got, ok := newRecorder(identity).install().(gts.ExternalScannerCheckpointIdentityProvider)
-	if !ok || !got.UsesExternalScannerCheckpoints() {
-		t.Fatal("the recorder hides the checkpoint identity")
-	}
-	if id, ok := got.CheckpointIdentity(); !ok || string(id.Scanner) != "scanner" || string(id.Grammar) != "grammar" {
-		t.Fatalf("identity = %+v %v, want the scanner's own", id, ok)
-	}
-}
-
 // A fresh payload is zero already, but restoring an empty snapshot over a
 // rejected scan must clear the live state as well.
 type incompleteResetScanner struct{}

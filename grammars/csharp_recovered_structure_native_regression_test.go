@@ -10,7 +10,6 @@ import (
 )
 
 func TestCSharpIssue454RecoveredStructureNeedsNoSourceReconstruction(t *testing.T) {
-	gotreesitter.ResetAdmissionCandidateCounters()
 	lang := grammars.CSharpLanguage()
 	source := issue454CSharpSource(137 * 1024)
 	site := bytes.Index(source, []byte("x0"))
@@ -20,15 +19,13 @@ func TestCSharpIssue454RecoveredStructureNeedsNoSourceReconstruction(t *testing.
 	source = append(append([]byte(nil), source[:site]...), source[site+1:]...)
 
 	rawParser := gotreesitter.NewParser(lang)
-	rawParser.SetAdmissionCandidateRoute(false)
-	raw, err := rawParser.ParseNoResultCompatibilityBenchmarkOnly(source)
+	raw, err := rawParser.Parse(source)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(raw.Release)
 
 	productionParser := gotreesitter.NewParser(lang)
-	productionParser.SetAdmissionCandidateRoute(false)
 	production, err := productionParser.Parse(source)
 	if err != nil {
 		t.Fatal(err)
@@ -52,7 +49,6 @@ func TestCSharpIssue454RecoveredStructureNeedsNoSourceReconstruction(t *testing.
 		compactSource[compactSite+1:]...,
 	)
 	compactProductionParser := gotreesitter.NewParser(lang)
-	compactProductionParser.SetAdmissionCandidateRoute(false)
 	compactProduction, err := compactProductionParser.Parse(compactSource)
 	if err != nil {
 		t.Fatal(err)

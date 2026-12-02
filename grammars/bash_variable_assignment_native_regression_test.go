@@ -42,15 +42,13 @@ func TestBashVariableAssignmentWrapperNeedsNoResultCompatibility(t *testing.T) {
 			language := BashLanguage()
 
 			rawParser := gotreesitter.NewParser(language)
-			rawParser.SetAdmissionCandidateRoute(false)
-			raw, err := rawParser.ParseNoResultCompatibilityBenchmarkOnly(source)
+			raw, err := rawParser.Parse(source)
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(raw.Release)
 
 			productionParser := gotreesitter.NewParser(language)
-			productionParser.SetAdmissionCandidateRoute(false)
 			production, err := productionParser.Parse(source)
 			if err != nil {
 				t.Fatal(err)
@@ -71,9 +69,6 @@ func TestBashVariableAssignmentWrapperRoutes(t *testing.T) {
 	for _, test := range bashVariableAssignmentWrapperCases {
 		test := test
 		t.Run(test.name, func(t *testing.T) {
-			gotreesitter.SetGLRForestEnabled(false)
-			t.Cleanup(func() { gotreesitter.SetGLRForestEnabled(true) })
-
 			receipts := retiredDispatchRouteReceiptsAllowCompactFallback(
 				t,
 				BashLanguage(),
@@ -110,7 +105,7 @@ func TestBashIfConditionKeepsNativeFieldWithoutAWrapper(t *testing.T) {
 	source := []byte("if [ $ret -eq 0 ]; then\n  echo hi\nfi\n")
 	language := BashLanguage()
 
-	tree, err := gotreesitter.NewParser(language).ParseNoResultCompatibilityBenchmarkOnly(source)
+	tree, err := gotreesitter.NewParser(language).Parse(source)
 	if err != nil {
 		t.Fatal(err)
 	}

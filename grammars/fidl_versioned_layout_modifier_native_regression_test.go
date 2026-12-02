@@ -49,7 +49,7 @@ func TestFIDLVersionedLayoutModifiersNeedsNoResultCompatibility(t *testing.T) {
 			source := []byte(fixture.source)
 
 			raw, err := gotreesitter.NewParser(language).
-				ParseNoResultCompatibilityBenchmarkOnly(source)
+				Parse(source)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -63,7 +63,6 @@ func TestFIDLVersionedLayoutModifiersNeedsNoResultCompatibility(t *testing.T) {
 			// Compare the compatibility-free legacy benchmark route against the
 			// legacy production route; the certified core route is pinned against
 			// C separately in TestFIDLVersionedLayoutModifiersRootShape.
-			productionParser.SetAdmissionCandidateRoute(false)
 			production, err := productionParser.Parse(source)
 			if err != nil {
 				t.Fatal(err)
@@ -80,54 +79,10 @@ func TestFIDLVersionedLayoutModifiersNeedsNoResultCompatibility(t *testing.T) {
 }
 
 // TestFIDLVersionedLayoutModifiersRootShape locks the exact recovery shape
-// the C oracle produces for the two-modifier witness: an extra ERROR
-// wrapping the first modifier's stray argument list, the `=` token, a
-// second extra ERROR wrapping the second modifier's stray argument list,
-// and an inline_layout that keeps only its layout_kind and layout_body.
+// pinned C 0.27.1 produces for the two-modifier witness.
 func TestFIDLVersionedLayoutModifiersRootShape(t *testing.T) {
 	language := FidlLanguage()
 	source := []byte(fidlVersionedLayoutModifierFixtures[0].source)
-
-	t.Run("present_engine", func(t *testing.T) {
-		parser := gotreesitter.NewParser(language)
-		parser.SetAdmissionCandidateRoute(false)
-		tree, err := parser.Parse(source)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(tree.Release)
-
-		root := tree.RootNode()
-		if !root.HasError() {
-			t.Fatalf("root.HasError() = false, want C-compatible recovery error: %s", root.SExpr(language))
-		}
-		layout := findFIDLNodeByType(root, language, "layout_declaration")
-		if layout == nil {
-			t.Fatalf("layout_declaration not found in %s", root.SExpr(language))
-		}
-		if !layout.HasError() {
-			t.Fatal("layout_declaration.HasError() = false, want true")
-		}
-		if got, want := layout.ChildCount(), 6; got != want {
-			t.Fatalf("layout_declaration child count = %d, want %d", got, want)
-		}
-		if got := layout.Child(2); got == nil || got.Type(language) != "ERROR" || !got.IsExtra() || got.ChildCount() != 9 {
-			t.Fatalf("layout child 2 = %#v, want extra ERROR with 9 children", got)
-		}
-		if got := layout.Child(3); got == nil || got.Type(language) != "=" {
-			t.Fatalf("layout child 3 type = %v, want =", got)
-		}
-		if got := layout.Child(4); got == nil || got.Type(language) != "ERROR" || !got.IsExtra() {
-			t.Fatalf("layout child 4 = %#v, want extra ERROR", got)
-		}
-		inline := layout.Child(5)
-		if inline == nil || inline.Type(language) != "inline_layout" || inline.ChildCount() != 2 {
-			t.Fatalf("layout child 5 = %#v, want inline_layout with 2 children", inline)
-		}
-		if got := inline.Child(0); got == nil || got.Type(language) != "layout_kind" {
-			t.Fatalf("inline first child = %#v, want layout_kind", got)
-		}
-	})
 
 	t.Run("default_route", func(t *testing.T) {
 		tree, err := gotreesitter.NewParser(language).Parse(source)
@@ -202,8 +157,6 @@ func findFIDLNodeByType(root *gotreesitter.Node, lang *gotreesitter.Language, ty
 // this recovery-heavy shape; when it does, its own Parse fallback must still
 // match production exactly.
 func TestFIDLVersionedLayoutModifiersRoutesStayExactOrFailClosed(t *testing.T) {
-	gotreesitter.ResetAdmissionCandidateCounters()
-	t.Setenv("GTS_DISPATCHER_CENSUS", "1")
 	language := FidlLanguage()
 	for _, fixture := range fidlVersionedLayoutModifierFixtures {
 		fixture := fixture
@@ -211,7 +164,6 @@ func TestFIDLVersionedLayoutModifiersRoutesStayExactOrFailClosed(t *testing.T) {
 			source := []byte(fixture.source)
 
 			productionParser := gotreesitter.NewParser(language)
-			productionParser.SetAdmissionCandidateRoute(false)
 			production, err := productionParser.Parse(source)
 			if err != nil {
 				t.Fatal(err)
@@ -226,7 +178,6 @@ func TestFIDLVersionedLayoutModifiersRoutesStayExactOrFailClosed(t *testing.T) {
 			}
 			oldSource := source[:len(source)-1]
 			incrementalParser := gotreesitter.NewParser(language)
-			incrementalParser.SetAdmissionCandidateRoute(false)
 			oldTree, err := incrementalParser.Parse(oldSource)
 			if err != nil {
 				t.Fatal(err)

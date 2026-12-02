@@ -78,7 +78,6 @@ func TestSwiftNestedGenericCallAdjacentClosers(t *testing.T) {
 		t.Run(route.name, func(t *testing.T) {
 			src := []byte("let v = X<Y<Z>>()\n")
 			parser := gotreesitter.NewParser(lang)
-			parser.SetAdmissionCandidateRoute(route.compact)
 			tree, err := parser.Parse(src)
 			if err != nil {
 				t.Fatalf("parse nested generic call: %v", err)
@@ -256,7 +255,6 @@ func TestSwiftRightShiftOperatorUnaffected(t *testing.T) {
 		t.Run(route.name, func(t *testing.T) {
 			src := []byte("let v = x >> y\n")
 			parser := gotreesitter.NewParser(lang)
-			parser.SetAdmissionCandidateRoute(route.compact)
 			tree, err := parser.Parse(src)
 			if err != nil {
 				t.Fatalf("parse right shift: %v", err)
@@ -1066,7 +1064,6 @@ func TestSwiftCustomOperatorCloseAngleRunsUnaffected(t *testing.T) {
 			} {
 				t.Run(route.name, func(t *testing.T) {
 					parser := gotreesitter.NewParser(lang)
-					parser.SetAdmissionCandidateRoute(route.compact)
 					src := []byte(tc.src)
 					tree, err := parser.Parse(src)
 					if err != nil {

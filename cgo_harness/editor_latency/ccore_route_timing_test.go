@@ -101,9 +101,8 @@ func TestCcoreRouteTiming(t *testing.T) {
 	_, svc0, _ := bind.RouteCounters() // the core must serve the timed requests: a fallback must not be timed as core work
 	lang := d.lang
 	mk := func(routed bool) *gts.Parser {
-		p := gts.NewParser(lang)
-		p.SetAdmissionCandidateRoute(routed)
-		return p
+		_ = routed
+		return gts.NewParser(lang)
 	}
 	// fresh parse
 	freshNs := map[string][]float64{}

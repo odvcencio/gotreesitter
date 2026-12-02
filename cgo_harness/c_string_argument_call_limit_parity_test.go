@@ -52,7 +52,6 @@ func TestCStringArgumentCallCountMatchesLockedC(t *testing.T) {
 			}
 			goLang := grammars.CLanguage()
 			goParser := gotreesitter.NewParser(goLang)
-			goParser.SetAdmissionCandidateRoute(false)
 			goTree, err := goParser.ParseWithTokenSource(source, grammars.NewCTokenSourceOrEOF(source, goLang))
 			if err != nil {
 				t.Fatalf("TokenSource parse: %v", err)

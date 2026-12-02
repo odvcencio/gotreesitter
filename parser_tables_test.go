@@ -7,17 +7,17 @@ import (
 
 func TestLookupActionIndexSmallUsesDenseTokenRows(t *testing.T) {
 	lang := &Language{
-		Name:               "cobol",
-		TokenCount:         64,
+		Name:               "large_token_grammar",
+		TokenCount:         600,
 		LargeStateCount:    1,
 		SmallParseTableMap: []uint32{0},
 		// groupCount=2
 		// action 11 for token symbols 1..13
-		// action 17 for nonterminal symbol 70
+		// action 17 for nonterminal symbol 700
 		SmallParseTable: []uint16{
 			2,
 			11, 13, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
-			17, 1, 70,
+			17, 1, 700,
 		},
 	}
 
@@ -38,7 +38,7 @@ func TestLookupActionIndexSmallUsesDenseTokenRows(t *testing.T) {
 	if got := p.lookupActionIndexSmall(1, 14); got != 0 {
 		t.Fatalf("lookupActionIndexSmall missing token = %d, want 0", got)
 	}
-	if got, want := p.lookupActionIndexSmall(1, 70), uint16(17); got != want {
+	if got, want := p.lookupActionIndexSmall(1, 700), uint16(17); got != want {
 		t.Fatalf("lookupActionIndexSmall nonterminal = %d, want %d", got, want)
 	}
 	if len(p.smallTokenLookup) != 1 || len(p.smallTokenLookup[0]) != 14 {

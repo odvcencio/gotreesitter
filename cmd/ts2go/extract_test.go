@@ -732,14 +732,6 @@ const TSLanguage *tree_sitter_policy(void) {
 	if len(got.ReduceSymbols) != 2 || got.ReduceSymbols[0] != 4 || got.ReduceSymbols[1] != 5 {
 		t.Fatalf("ReduceSymbols = %v, want [4 5]", got.ReduceSymbols)
 	}
-
-	lang := BuildLanguage(g)
-	if len(lang.ConflictPolicies) != 1 {
-		t.Fatalf("BuildLanguage ConflictPolicies = %d, want 1", len(lang.ConflictPolicies))
-	}
-	if lang.ConflictPolicies[0].State != 3 || lang.ConflictPolicies[0].Lookahead != 1 {
-		t.Fatalf("runtime policy = %+v, want parser.c state/lookahead", lang.ConflictPolicies[0])
-	}
 }
 
 func TestExtractConflictPoliciesFromSmallParseTable(t *testing.T) {
@@ -818,32 +810,6 @@ func TestExtractConflictPoliciesRejectsUnsafeActionShapes(t *testing.T) {
 				t.Fatalf("conflictPolicyForExtractedActionRow accepted %+v, want reject", policy)
 			}
 		})
-	}
-}
-
-func TestBuildLanguageDropsGeneratedRepeatAuxConflictPolicies(t *testing.T) {
-	lang := BuildLanguage(&ExtractedGrammar{
-		Name:        "repeat_policy",
-		SymbolCount: 4,
-		TokenCount:  2,
-		SymbolNames: []string{"end", "token", "module_repeat1", "module"},
-		SymbolMetadata: []SymbolMeta{
-			{Named: true},
-			{},
-			{},
-			{Visible: true, Named: true},
-		},
-		ConflictPolicies: []ExtractedConflictPolicy{
-			{State: 4, Lookahead: 1, Kind: "repetition_shift", ReduceSymbols: []int{2}},
-			{State: 5, Lookahead: 1, Kind: "repetition_shift", ReduceSymbols: []int{3}},
-		},
-	})
-
-	if len(lang.ConflictPolicies) != 1 {
-		t.Fatalf("BuildLanguage kept %d policies, want only non-generated reduce policy", len(lang.ConflictPolicies))
-	}
-	if lang.ConflictPolicies[0].State != 5 || len(lang.ConflictPolicies[0].ReduceSymbols) != 1 || lang.ConflictPolicies[0].ReduceSymbols[0] != 3 {
-		t.Fatalf("kept policy = %+v, want state 5 reduce symbol 3", lang.ConflictPolicies[0])
 	}
 }
 
@@ -1120,19 +1086,6 @@ func TestExtractCRecoveryCostCompetitionCapabilityDoesNotDefaultEnable(t *testin
 	}
 	if g.CRecoveryCostCompetitionEnabledByDefault {
 		t.Fatal("ExtractGrammar default-enabled C recovery from parser.c evidence")
-	}
-	lang := BuildLanguage(g)
-	if !lang.CRecoveryCostCompetitionCapable {
-		t.Fatal("BuildLanguage did not preserve C recovery capability")
-	}
-	if lang.CRecoveryCostCompetitionEnabledByDefault {
-		t.Fatal("BuildLanguage default-enabled C recovery from parser.c evidence")
-	}
-
-	g.CRecoveryCostCompetitionEnabledByDefault = true
-	lang = BuildLanguage(g)
-	if !lang.CRecoveryCostCompetitionCapable || !lang.CRecoveryCostCompetitionEnabledByDefault {
-		t.Fatal("BuildLanguage did not preserve explicit C recovery default certification")
 	}
 }
 

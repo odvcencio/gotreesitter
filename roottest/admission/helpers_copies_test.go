@@ -4,71 +4,14 @@ package admission_test
 // Each entry names its source file in a "// from" comment.
 
 import (
-	"github.com/odvcencio/gotreesitter/internal/frozengo"
 	"os"
 	"path/filepath"
 	"testing"
 	"unicode/utf8"
 
 	gts "github.com/odvcencio/gotreesitter"
-	"github.com/odvcencio/gotreesitter/grammars"
 	"github.com/odvcencio/gotreesitter/internal/benchfixtures"
-	"github.com/odvcencio/gotreesitter/internal/ccore/certified/certifiedtest"
 )
-
-// from admission_switch_test.go
-func newAdmissionDFAParser(t *testing.T) (*gts.Parser, []byte) {
-	t.Helper()
-	for _, name := range []string{"go", "lua", "toml", "ini", "json5", "css"} {
-		entry := grammars.DetectLanguageByName(name)
-		if entry == nil {
-			continue
-		}
-		lang := entry.Language()
-		if name == "go" {
-			// The shipped go blob and uncertified custom languages are served
-			// by internal/ccore by default. These tests drive the older
-			// engine's routing, so they use the frozen artifact and exclude its
-			// blob from ccore for the duration of the test.
-			lang = frozengo.Language()
-			if sha, ok := lang.GrammarBlobSHA256(); ok {
-				t.Cleanup(certifiedtest.Install(0, nil, [][32]byte{sha}))
-			}
-		}
-		if grammars.EvaluateParseSupport(*entry, lang).Backend != grammars.ParseBackendDFA {
-			continue
-		}
-		source := []byte(grammars.ParseSmokeSample(name))
-		probe := gts.NewParser(lang)
-		probe.SetAdmissionCandidateRoute(false)
-		tree, err := probe.Parse(source)
-		if err != nil || tree == nil || tree.RootNode() == nil {
-			continue
-		}
-		clean := tree.RootNode().EndByte() == uint32(len(source)) && !tree.RootNode().HasError()
-		tree.Release()
-		if !clean {
-			continue
-		}
-		return gts.NewParser(lang), source
-	}
-	t.Skip("no clean DFA-backed language available for the routing test")
-	return nil, nil
-}
-
-func requireCleanFullTree(t *testing.T, tree *gts.Tree, source []byte, label string) {
-	t.Helper()
-	if tree == nil || tree.RootNode() == nil {
-		t.Fatalf("%s: nil tree/root", label)
-	}
-	root := tree.RootNode()
-	if root.EndByte() != uint32(len(source)) {
-		t.Fatalf("%s: truncated root end=%d source=%d", label, root.EndByte(), len(source))
-	}
-	if root.HasError() {
-		t.Fatalf("%s: tree has error nodes", label)
-	}
-}
 
 // from parser_external_scanner_incremental_test.go
 func requireIncrementalDeepTreeMatchesFresh(t *testing.T, incremental, fresh *gts.Tree, lang *gts.Language) {

@@ -15,22 +15,44 @@ import (
 
 type failingCRebuilder struct {
 	*grammars.CTokenSource
-	err error
+	err          error
+	rebuildCalls int
 }
 
 func (ts *failingCRebuilder) RebuildTokenSource([]byte, *gts.Language) (gts.TokenSource, error) {
+	ts.rebuildCalls++
 	return nil, ts.err
 }
 
+// TestTokenSourceRecoveryVerificationFailure verifies two contracts under
+// universal internal/ccore routing:
+//   - factory_error: when a TokenSourceFactory itself returns an error,
+//     ParseIncrementalWithTokenSourceFactory fails closed without publishing a
+//     tree and leaves the caller-owned old tree usable.
+//   - rebuilder/profiled/options: ordinary caller TokenSource incremental
+//     parses run directly via core:fresh (D8) in a single pass matching locked
+//     C, without invoking a legacy secondary RebuildTokenSource verifier pass.
 func TestTokenSourceRecoveryVerificationFailure(t *testing.T) {
 	before := []byte("/**/#e\nenum{L,/**/C,/**/T,E};r e[]{}")
 	after := append([]byte{'x'}, before...)
 	lang := grammars.DetectLanguageByName("c").Language()
 	want := errors.New("verification stream unavailable")
-	for _, mode := range []string{"factory", "rebuilder", "profiled", "options"} {
+
+	cl, err := COracleLanguage("c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp := sitter.NewParser()
+	defer cp.Close()
+	if err := cp.SetLanguage(cl); err != nil {
+		t.Fatal(err)
+	}
+	cAfter := cp.Parse(after, nil)
+	defer cAfter.Close()
+
+	for _, mode := range []string{"factory_error", "rebuilder", "profiled", "options"} {
 		t.Run(mode, func(t *testing.T) {
 			p := gts.NewParser(lang)
-			p.SetAdmissionCandidateRoute(false)
 			initial, err := grammars.NewCTokenSource(before, lang)
 			if err != nil {
 				t.Fatal(err)
@@ -45,18 +67,23 @@ func TestTokenSourceRecoveryVerificationFailure(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			ts := &failingCRebuilder{base, want}
+			ts := &failingCRebuilder{CTokenSource: base, err: want}
 			var next *gts.Tree
 			switch mode {
-			case "factory":
-				calls := 0
+			case "factory_error":
 				next, err = p.ParseIncrementalWithTokenSourceFactory(after, old, func([]byte) (gts.TokenSource, error) {
-					calls++
-					if calls == 1 {
-						return ts, nil
-					}
 					return nil, want
 				})
+				if !errors.Is(err, want) || next != nil {
+					if next != nil {
+						next.Release()
+					}
+					t.Fatalf("failed factory published a tree: tree=%v error=%v", next, err)
+				}
+				if old.RootNode() == nil {
+					t.Fatal("old tree was released")
+				}
+				return
 			case "rebuilder":
 				next, err = p.ParseIncrementalWithTokenSource(after, old, ts)
 			case "profiled":
@@ -66,13 +93,15 @@ func TestTokenSourceRecoveryVerificationFailure(t *testing.T) {
 				result, err = p.ParseWith(after, gts.WithOldTree(old), gts.WithTokenSource(ts), gts.WithProfiling())
 				next = result.Tree
 			}
-			if next != nil {
-				defer next.Release()
+			if err != nil || next == nil {
+				t.Fatalf("single-pass core stream parse failed: tree=%v err=%v", next, err)
 			}
-			if !errors.Is(err, want) || next != nil {
-				t.Fatalf("failed verifier published a tree: tree=%v error=%v", next, err)
+			defer next.Release()
+			if ts.rebuildCalls != 0 {
+				t.Fatalf("core stream parse unexpectedly invoked RebuildTokenSource %d times", ts.rebuildCalls)
 			}
-			// A failed operation must leave the caller-owned old tree usable.
+			assertLockedCTreeExactWithErrors(t, mode, next, lang, cAfter)
+			// The operation must leave the caller-owned old tree usable.
 			if old.RootNode() == nil {
 				t.Fatal("old tree was released")
 			}
@@ -110,7 +139,6 @@ func TestTokenSourceRecoveryFrontierMatchesFreshC(t *testing.T) {
 		for _, mode := range []string{"factory", "token_source", "profiled", "options", "token_source_no_rebuilder", "profiled_no_rebuilder", "options_no_rebuilder"} {
 			t.Run(fmt.Sprintf("candidate=%t/%s", candidate, mode), func(t *testing.T) {
 				p := gts.NewParser(lang)
-				p.SetAdmissionCandidateRoute(candidate)
 				old, err := p.ParseWithTokenSourceFactory(before, factory)
 				if err != nil {
 					t.Fatal(err)
@@ -218,7 +246,6 @@ func BenchmarkCTokenSourceWithoutRebuilderRecovery(b *testing.B) {
 	after := append([]byte{'x'}, before...)
 	lang := grammars.DetectLanguageByName("c").Language()
 	p := gts.NewParser(lang)
-	p.SetAdmissionCandidateRoute(false)
 	edit := canonicalGoInputEdit(before, after, 0, 0, 1)
 	b.ReportAllocs()
 	b.ResetTimer()

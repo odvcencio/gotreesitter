@@ -3,17 +3,9 @@
 package grammarruntime
 
 import (
-	"crypto/sha256"
-
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
-
-// sqlExternalScannerLocalPortSHA256 identifies the marked local scanner port.
-// A focused test checks this value against the source region below.
-const sqlExternalScannerLocalPortSHA256 = "f2b02624937fb8de4d127c8eb103d4d1948415487b8c9bc69e807e5983ec47d5"
-
-// C26Q_SQL_SCANNER_LOCAL_PORT_BEGIN
 
 // External token indexes for the SQL grammar (DerekStride/tree-sitter-sql).
 const (
@@ -112,18 +104,6 @@ func (SqlExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language
 		}
 	}
 	return scanner
-}
-
-// CheckpointIdentity returns the stable SQL scanner identity and its bound
-// grammar blob identity. Both values are raw 32-byte SHA-256 values.
-func (s SqlExternalScanner) CheckpointIdentity() (gotreesitter.ExternalScannerCheckpointIdentity, bool) {
-	if !s.grammarIdentityPresent {
-		return gotreesitter.ExternalScannerCheckpointIdentity{}, false
-	}
-	return gotreesitter.ExternalScannerCheckpointIdentity{
-		Scanner: append([]byte(nil), sqlExternalScannerIdentity[:]...),
-		Grammar: append([]byte(nil), s.grammarBlobSHA256[:]...),
-	}, true
 }
 
 func (SqlExternalScanner) Create() any {
@@ -329,16 +309,3 @@ func sqlIsScannerWhitespace(ch int32) bool {
 func sqlValid(validSymbols []bool, idx int) bool {
 	return idx >= 0 && idx < len(validSymbols) && validSymbols[idx]
 }
-
-// C26Q_SQL_SCANNER_LOCAL_PORT_END
-
-var sqlExternalScannerIdentity = sha256.Sum256([]byte(
-	sqlExternalScannerIdentityVersion + "\x00" +
-		"local-port=" + sqlExternalScannerLocalPortSHA256 + "\x00" +
-		sqlExternalScannerUpstreamRepo + "\x00" +
-		sqlExternalScannerUpstreamCommit + "\x00" +
-		"src/grammar.json=" + sqlExternalScannerGrammarSHA256 + "\x00" +
-		"src/scanner.cc=" + sqlExternalScannerSourceSHA256 + "\x00" +
-		"externals=_dollar_quoted_string_tag,_dollar_quoted_string_content,_dollar_quoted_string_end_tag\x00" +
-		sqlExternalScannerSemantics,
-))

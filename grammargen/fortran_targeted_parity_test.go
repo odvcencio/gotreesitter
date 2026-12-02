@@ -102,8 +102,6 @@ func TestFortranTargetedParserParity(t *testing.T) {
 			genParser := gotreesitter.NewParser(lang)
 			refParser := gotreesitter.NewParser(ref)
 			if os.Getenv("GTS_GRAMMARGEN_FORTRAN_TARGETED_TRACE") == "1" {
-				gotreesitter.DebugDFA.Store(true)
-				defer gotreesitter.DebugDFA.Store(false)
 				genParser.SetLogger(func(kind gotreesitter.ParserLogType, msg string) {
 					if kind == gotreesitter.ParserLogLex {
 						t.Logf("GEN lex: %s", msg)

@@ -26,7 +26,6 @@ func TestForestTrailingExtraRetained(t *testing.T) {
 		}
 		defer ft.Release()
 		prodParser := gts.NewParser(lua())
-		prodParser.SetAdmissionCandidateRoute(false)
 		pt, _ := prodParser.Parse(src)
 		defer pt.Release()
 		if got, want := ft.RootNode().EndByte(), pt.RootNode().EndByte(); got != want {
@@ -48,7 +47,6 @@ func TestForestTrailingExtraRetained(t *testing.T) {
 		}
 		defer ft.Release()
 		prodParser := gts.NewParser(lua())
-		prodParser.SetAdmissionCandidateRoute(false)
 		pt, _ := prodParser.Parse(src)
 		defer pt.Release()
 		if ft.RootNode().EndByte() != pt.RootNode().EndByte() || ft.RootNode().ChildCount() != pt.RootNode().ChildCount() {
@@ -63,7 +61,6 @@ func TestForestOmitsZeroWidthRootExtraLikeProduction(t *testing.T) {
 	lang := grammars.NimLanguage()
 
 	productionParser := gts.NewParser(lang)
-	productionParser.SetAdmissionCandidateRoute(false)
 	production, err := productionParser.Parse(source)
 	if err != nil {
 		t.Fatal(err)

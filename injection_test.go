@@ -36,8 +36,9 @@ func buildContainerLanguage() *Language {
 		SymbolCount:        6,
 		TokenCount:         4,
 		ExternalTokenCount: 0,
-		StateCount:         6,
-		LargeStateCount:    0,
+		StateCount:         7,
+		LargeStateCount:    7,
+		InitialState:       1,
 		FieldCount:         1,
 		ProductionIDCount:  2,
 
@@ -62,29 +63,28 @@ func buildContainerLanguage() *Language {
 
 		ParseActions: []ParseActionEntry{
 			{Actions: nil}, // 0: error
-			{Actions: []ParseAction{{Type: ParseActionShift, State: 1}}},                                   // 1: shift to 1
-			{Actions: []ParseAction{{Type: ParseActionShift, State: 2}}},                                   // 2: shift to 2
+			{Actions: []ParseAction{{Type: ParseActionShift, State: 2}}},                                   // 1: shift to 2
+			{Actions: []ParseAction{{Type: ParseActionShift, State: 3}}},                                   // 2: shift to 3
 			{Actions: []ParseAction{{Type: ParseActionReduce, Symbol: 5, ChildCount: 1, ProductionID: 0}}}, // 3: reduce content
-			{Actions: []ParseAction{{Type: ParseActionShift, State: 3}}},                                   // 4: goto 3
-			{Actions: []ParseAction{{Type: ParseActionShift, State: 4}}},                                   // 5: shift to 4
-			{Actions: []ParseAction{{Type: ParseActionReduce, Symbol: 4, ChildCount: 3, ProductionID: 1}}}, // 6: reduce document
-			{Actions: []ParseAction{{Type: ParseActionShift, State: 5}}},                                   // 7: goto 5
-			{Actions: []ParseAction{{Type: ParseActionAccept}}},                                            // 8: accept
+			{Actions: []ParseAction{{Type: ParseActionShift, State: 5}}},                                   // 4: shift to 5
+			{Actions: []ParseAction{{Type: ParseActionReduce, Symbol: 4, ChildCount: 3, ProductionID: 1}}}, // 5: reduce document
+			{Actions: []ParseAction{{Type: ParseActionAccept}}},                                            // 6: accept
 		},
 
 		// Columns: EOF(0), LBRACKET(1), RBRACKET(2), TEXT(3), document(4), content(5)
 		ParseTable: [][]uint16{
-			{0, 1, 0, 0, 7, 0}, // state 0
-			{0, 0, 5, 2, 0, 4}, // state 1
-			{3, 3, 3, 3, 0, 0}, // state 2
-			{0, 0, 5, 0, 0, 0}, // state 3
-			{6, 6, 6, 6, 0, 0}, // state 4
-			{8, 0, 0, 0, 0, 0}, // state 5
+			{0, 0, 0, 0, 0, 0}, // state 0 (error)
+			{0, 1, 0, 0, 6, 0}, // state 1 (start): shift '['->2, goto document->6
+			{0, 0, 4, 2, 0, 4}, // state 2: shift ']'->5, shift TEXT->3, goto content->4
+			{3, 3, 3, 3, 0, 0}, // state 3: reduce content
+			{0, 0, 4, 0, 0, 0}, // state 4: shift ']'->5
+			{5, 5, 5, 5, 0, 0}, // state 5: reduce document
+			{6, 0, 0, 0, 0, 0}, // state 6: accept on EOF
 		},
 
 		LexModes: []LexMode{
 			{LexState: 0}, {LexState: 0}, {LexState: 0},
-			{LexState: 0}, {LexState: 0}, {LexState: 0},
+			{LexState: 0}, {LexState: 0}, {LexState: 0}, {LexState: 0},
 		},
 
 		LexStates: []LexState{
@@ -577,9 +577,9 @@ func TestInjectionParserTimeoutBoundsInjectedParse(t *testing.T) {
 	// arithmetic child parse partway through its left-recursive reduction
 	// chain (an unbounded parse of the same content takes well over 30ms),
 	// so the root succeeds and the injected parse times out.
-	ip.SetTimeoutMicros(30_000)
+	ip.SetTimeoutMicros(5_000)
 
-	content := bigArithmeticSource(50_000)
+	content := bigArithmeticSource(200_000)
 	source := append(append([]byte{'['}, content...), ']')
 
 	start := time.Now()
@@ -625,9 +625,9 @@ func TestInjectionParserSetTimeoutMicrosAppliesToCachedParser(t *testing.T) {
 		t.Fatalf("warm-up Parse: %v", err)
 	}
 
-	ip.SetTimeoutMicros(30_000)
+	ip.SetTimeoutMicros(5_000)
 
-	content := bigArithmeticSource(50_000)
+	content := bigArithmeticSource(200_000)
 	source := append(append([]byte{'['}, content...), ']')
 
 	start := time.Now()
@@ -660,14 +660,14 @@ func TestSetValuesNilQuery(t *testing.T) {
 // rows: points on later rows must keep their column (C point_add).
 func TestInjectionShiftNodePointsFollowsPointAdd(t *testing.T) {
 	build := func() *Node {
-		a := NewLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
-		b := NewLeafNode(Symbol(2), true, 4, 6, Point{Row: 1, Column: 2}, Point{Row: 1, Column: 4})
-		c := NewLeafNode(Symbol(1), true, 8, 10, Point{Row: 2, Column: 1}, Point{Row: 2, Column: 3})
-		return NewParentNode(Symbol(3), true, []*Node{a, b, c}, nil, 0)
+		a := newTestLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
+		b := newTestLeafNode(Symbol(2), true, 4, 6, Point{Row: 1, Column: 2}, Point{Row: 1, Column: 4})
+		c := newTestLeafNode(Symbol(1), true, 8, 10, Point{Row: 2, Column: 1}, Point{Row: 2, Column: 3})
+		return newTestParentNode(Symbol(3), true, []*Node{a, b, c}, nil, 0)
 	}
 	for _, offset := range []Point{{Row: 0, Column: 5}, {Row: 2, Column: 5}} {
-		root := build()
-		shiftNodePoints(root, offset)
+		tree := NewTree(build(), nil, nil)
+		root := tree.RootNodeWithOffset(0, offset)
 		want := []Point{
 			{Row: offset.Row, Column: 5}, {Row: offset.Row, Column: 8},
 			{Row: offset.Row + 1, Column: 2}, {Row: offset.Row + 1, Column: 4},

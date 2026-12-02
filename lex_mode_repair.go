@@ -1,5 +1,7 @@
 package gotreesitter
 
+const noLookaheadLexState = ^uint32(0)
+
 // RepairNoLookaheadLexModes marks parser states as no-lookahead when they only
 // need EOF-triggered reductions plus external/trivia handling. Tree-sitter's C
 // runtime uses these states to reduce before lexing the next real token.

@@ -15,8 +15,6 @@ const goMissingDependencyAssignmentTree = "(source_file (assignment_statement le
 func TestCMissingSemicolonLookaheadIncrementalParity(t *testing.T) {
 	source := []byte("int a int b;\n")
 	goLanguage := grammars.CLanguage()
-	gotreesitter.EnableArenaBreakdown(true)
-	t.Cleanup(func() { gotreesitter.EnableArenaBreakdown(false) })
 	cLanguage, err := COracleLanguage("c")
 	if err != nil {
 		t.Fatal(err)
@@ -48,10 +46,6 @@ func TestCMissingSemicolonLookaheadIncrementalParity(t *testing.T) {
 			goMissing := findFirstMissingDependencyGoNode(goOld.RootNode())
 			if goMissing == nil || goMissing.Type(goLanguage) != ";" || goMissing.StartByte() != 5 || goMissing.EndByte() != 5 {
 				t.Fatal("Go initial tree lacks the missing-semicolon witness")
-			}
-			breakdown, recorded := goOld.ArenaBreakdown()
-			if !recorded || breakdown.MissingNodeDependencyCount == 0 || breakdown.MissingNodeDependencyBytesAllocated == 0 {
-				t.Fatalf("Go parse did not record missing-dependency telemetry: recorded=%t breakdown=%+v", recorded, breakdown)
 			}
 
 			cParser := sitter.NewParser()

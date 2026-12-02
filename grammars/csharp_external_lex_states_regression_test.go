@@ -82,18 +82,6 @@ func TestCSharpExternalLexStatesRegression(t *testing.T) {
 	if maxELS >= len(lang.ExternalLexStates) {
 		t.Fatalf("LexModes reference external_lex_state %d but table only has %d rows", maxELS, len(lang.ExternalLexStates))
 	}
-
-	// The precise table is also the C-recovery election gate for c_sharp:
-	// with it registered (plus the attached scanner), the faithful C
-	// error-recovery cost competition must be ELECTED by default.
-	diag := gotreesitter.DiagnoseCRecoveryGate(lang)
-	if !diag.Supported {
-		t.Fatalf("DiagnoseCRecoveryGate not supported: %s", diag.Reason)
-	}
-	if !lang.CRecoveryCostCompetitionCapable || !lang.CRecoveryCostCompetitionEnabledByDefault {
-		t.Fatalf("c_sharp not elected for C recovery: capable=%v default=%v",
-			lang.CRecoveryCostCompetitionCapable, lang.CRecoveryCostCompetitionEnabledByDefault)
-	}
 }
 
 // TestCSharpInterpolatedStringFirstPassNoStacksAlive is the end-to-end regression

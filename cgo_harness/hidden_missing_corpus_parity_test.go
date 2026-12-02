@@ -84,8 +84,6 @@ func testHiddenMissingCorpusLockedC(t *testing.T, name string, firstEdit bool) {
 	// Do not inspect old children: lazy materialization before Tree.Edit can
 	// change invalidation/reuse and would test a different operation.
 	parser := gts.NewParser(language)
-	parser.SetAdmissionCandidateRoute(false)
-	gts.ResetAdmissionCandidateCounters()
 	old, err := parser.Parse(source)
 	if err != nil || old == nil || old.RootNode() == nil {
 		t.Fatalf("initial parse: tree=%t err=%v", old != nil, err)
@@ -98,7 +96,6 @@ func testHiddenMissingCorpusLockedC(t *testing.T, name string, firstEdit bool) {
 		MultiVersionTokenSharePPM: hiddenMissingCorpusShare(runtime.MultiStackTokens, runtime.TokensConsumed),
 		StopReason:                string(runtime.StopReason), RootEnd: old.RootNode().EndByte(), InputBytes: len(source), HasError: old.RootNode().HasError(),
 	}
-	fullRouted, fullFallback := gts.AdmissionCandidateCounters()
 	var inc *gts.Tree
 	var profile gts.IncrementalParseProfile
 	var edited *hiddenMissingCorpusCounters
@@ -115,21 +112,18 @@ func testHiddenMissingCorpusLockedC(t *testing.T, name string, firstEdit bool) {
 			Tokens: profile.TokensConsumed, NewNodes: profile.NewNodesAllocated,
 			MaxLiveVersions:           uint64(max(0, profile.MaxStacksSeen)),
 			MultiVersionTokenSharePPM: hiddenMissingCorpusShare(profile.MultiStackTokens, profile.TokensConsumed),
-			ReusedBytes:               profile.ReusedBytes, BlockSplices: profile.BlockSpliceSteps,
-			StopReason: string(profile.StopReason), RootEnd: inc.RootNode().EndByte(), InputBytes: len(step.Source), HasError: inc.RootNode().HasError(),
+			ReusedBytes:               profile.ReusedBytes,
+			StopReason:                string(profile.StopReason), RootEnd: inc.RootNode().EndByte(), InputBytes: len(step.Source), HasError: inc.RootNode().HasError(),
 		}
 	}
 	// Counter capture is complete. C setup, deep tree walks, logs and extra
 	// Go parses are safe from this point onward.
-	routed, fallback := gts.AdmissionCandidateCounters()
 	if firstEdit && (len(step.Source) != sourceBytes+1 || fmt.Sprintf("%x", sha256.Sum256(step.Source)) != firstEditSHA) {
 		t.Fatal("frozen first-edit source changed")
 	}
 	record, err := json.Marshal(map[string]any{
 		"language": name, "route": "default", "first_edit": firstEdit, "full": full, "edit": edited, "profile": profile,
 		"source_sha256": sourceSHA, "session_sha256": sessionSHA,
-		"actual_initial_compact_routes": fullRouted, "actual_initial_compact_fallbacks": fullFallback,
-		"actual_edit_compact_routes": routed - fullRouted, "actual_edit_compact_fallbacks": fallback - fullFallback,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -187,7 +181,6 @@ func testHiddenMissingCorpusLockedC(t *testing.T, name string, firstEdit bool) {
 	}
 	defer freshC.Close()
 	freshParser := gts.NewParser(language)
-	freshParser.SetAdmissionCandidateRoute(false)
 	fresh, err := freshParser.Parse(step.Source)
 	if err != nil || fresh == nil || fresh.RootNode() == nil {
 		t.Fatalf("independent fresh Go: tree=%t err=%v", fresh != nil, err)

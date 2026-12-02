@@ -14,7 +14,7 @@ func TestDModuleSpanNeedsNoResultCompatibility(t *testing.T) {
 	source := []byte(dModuleSpanRetirementSource)
 	language := DLanguage()
 	tree, err := gotreesitter.NewParser(language).
-		ParseNoResultCompatibilityBenchmarkOnly(source)
+		Parse(source)
 	if err != nil {
 		t.Fatal(err)
 	}

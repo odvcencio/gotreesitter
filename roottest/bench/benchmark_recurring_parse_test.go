@@ -42,9 +42,6 @@ func BenchmarkKDLParseRecurringTinyCleanAfterRecovery(b *testing.B) {
 
 	prime, err := parser.Parse(primeSrc)
 	requireRecurringBenchmarkTree(b, prime, err, true)
-	if rt := prime.ParseRuntime(); !rt.CRecoveryEnteredErrorState {
-		b.Fatalf("priming parse did not enter C recovery: %s", rt.Summary())
-	}
 	if got, want := prime.RootNode().EndByte(), uint32(len(primeSrc)); got != want {
 		b.Fatalf("priming parse truncated: root.EndByte=%d want=%d", got, want)
 	}

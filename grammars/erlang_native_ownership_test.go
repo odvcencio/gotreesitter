@@ -12,7 +12,7 @@ func TestErlangMacroReplacementElectionIsNative(t *testing.T) {
 		test := test
 		t.Run(test.name, func(t *testing.T) {
 			language := ErlangLanguage()
-			tree, err := gotreesitter.NewParser(language).ParseNoResultCompatibilityBenchmarkOnly(test.source)
+			tree, err := gotreesitter.NewParser(language).Parse(test.source)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -88,7 +88,7 @@ func assertErlangNativeElection(
 func TestErlangTopLevelFormBoundsAreNative(t *testing.T) {
 	source := []byte("% lead\n-module(sample).\nfoo() -> ok.\n")
 	language := ErlangLanguage()
-	tree, err := gotreesitter.NewParser(language).ParseNoResultCompatibilityBenchmarkOnly(source)
+	tree, err := gotreesitter.NewParser(language).Parse(source)
 	if err != nil {
 		t.Fatal(err)
 	}

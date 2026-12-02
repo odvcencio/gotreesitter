@@ -4,7 +4,6 @@ package cgoharness
 
 import (
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -147,10 +146,6 @@ func assertGLRCapPressureRuntime(t *testing.T, tc parityCase, src []byte, wantSt
 // forest telemetry, not production stack pressure.
 func TestParityGLRCapPressureTopLanguages(t *testing.T) {
 	parityRequireExhaustive(t, "TestParityGLRCapPressureTopLanguages")
-	gotreesitter.SetGLRForestEnabled(false)
-	t.Cleanup(func() {
-		gotreesitter.SetGLRForestEnabled(os.Getenv("GOT_GLR_FOREST") != "0")
-	})
 
 	cases := []struct {
 		lang   string

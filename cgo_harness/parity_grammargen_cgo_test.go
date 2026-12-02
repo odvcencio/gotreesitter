@@ -142,7 +142,7 @@ var grammargenCGOGrammars = []grammargenCGOGrammar{
 	{name: "cpp", jsonPath: "/tmp/grammar_parity/cpp/src/grammar.json", blobFunc: grammars.CppLanguage, genTimeout: 300 * time.Second},
 	{name: "cuda", jsonPath: "/tmp/grammar_parity/cuda/src/grammar.json", blobFunc: grammars.CudaLanguage, genTimeout: 300 * time.Second},
 	{name: "c_sharp", jsonPath: "/tmp/grammar_parity/c_sharp/src/grammar.json", blobFunc: grammars.CSharpLanguage, genTimeout: 300 * time.Second},
-	{name: "cobol", jsonPath: "/tmp/grammar_parity/cobol/src/grammar.json", blobFunc: grammars.CobolLanguage, genTimeout: 60 * time.Second},
+	{name: "cobol", grammar: grammargen.CobolGrammar, jsonPath: "/tmp/grammar_parity/cobol/src/grammar.json", blobFunc: grammars.CobolLanguage, genTimeout: 60 * time.Second},
 	// ── Languages without prior C oracle ──
 	{name: "csv", jsonPath: "/tmp/grammar_parity/csv/csv/src/grammar.json", blobFunc: grammars.CsvLanguage},
 	{name: "diff", jsonPath: "/tmp/grammar_parity/diff/src/grammar.json", blobFunc: grammars.DiffLanguage},
@@ -329,7 +329,19 @@ func TestGrammargenCGOParity(t *testing.T) {
 				metrics.Eligible++
 
 				// Parse with grammargen Go runtime.
-				genTree, _ := genParser.Parse(src)
+				genTree, parseErr := genParser.Parse(src)
+				if parseErr != nil || genTree == nil || genTree.RootNode() == nil {
+					metrics.Divergences++
+					if mismatchLogs < 3 {
+						mismatchLogs++
+						t.Logf("sample %d (%s:%s): grammargen Parse failed: err=%v", i, sample.Source, sample.Path, parseErr)
+					}
+					cTree.Close()
+					if genTree != nil {
+						genTree.Release()
+					}
+					continue
+				}
 				genRoot := genTree.RootNode()
 				if genRoot.HasError() {
 					metrics.Divergences++

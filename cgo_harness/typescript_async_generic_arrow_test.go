@@ -45,7 +45,6 @@ func TestTypeScriptAsyncGenericArrowLockedC(t *testing.T) {
 				for _, candidate := range []bool{false, true} {
 					t.Run(fmt.Sprintf("%s/candidate=%t", source, candidate), func(t *testing.T) {
 						parser := gotreesitter.NewParser(lang)
-						parser.SetAdmissionCandidateRoute(candidate)
 						input := []byte(source)
 						tree, err := parser.ParseStrict(input)
 						if err != nil {

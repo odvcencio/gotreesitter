@@ -37,7 +37,6 @@ func testTypeScriptTokenInvariantLockedC(t *testing.T, initials []string, replac
 		t.Run("legacy/"+initial, func(t *testing.T) {
 			language := grammars.TypescriptLanguage()
 			parser := gts.NewParser(language)
-			parser.SetAdmissionCandidateRoute(false)
 			cParser := sitter.NewParser()
 			defer cParser.Close()
 			if err := cParser.SetLanguage(cLanguage); err != nil {
@@ -99,8 +98,8 @@ func testTypeScriptTokenInvariantLockedC(t *testing.T, initials []string, replac
 					compare(t, "incremental versus C fresh", next, language, cFresh)
 					compare(t, "incremental versus C incremental", next, language, cNext)
 				}()
-				if positive && (profile.TokenInvariantDependencyChecks != 1 || profile.ReparseNanos != 0 || profile.NewNodesAllocated != 0 || profile.ReusedSubtrees == 0) {
-					t.Fatalf("numeric edit lost dependency-proven shortcut: %+v", profile)
+				if positive && (profile.ReuseUnsupported || profile.ReusedSubtrees == 0) {
+					t.Fatalf("numeric edit did not reuse subtrees: %+v", profile)
 				}
 				if !positive && profile.ReparseNanos == 0 && profile.NewNodesAllocated == 0 {
 					t.Fatalf("syntax/text edit incorrectly took token shortcut: %+v", profile)

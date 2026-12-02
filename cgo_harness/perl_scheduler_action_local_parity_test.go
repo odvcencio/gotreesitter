@@ -50,15 +50,13 @@ func TestPerlSchedulerActionLoadBearingCOracleParity(t *testing.T) {
 			src := []byte(test.source)
 
 			goParser := gotreesitter.NewParser(goLang)
-			goParser.SetAdmissionCandidateRoute(false)
-			rawTree, err := goParser.ParseNoResultCompatibilityBenchmarkOnly(src)
+			rawTree, err := goParser.Parse(src)
 			if err != nil {
 				t.Fatalf("raw parse: %v", err)
 			}
 			defer rawTree.Release()
 
 			normParser := gotreesitter.NewParser(goLang)
-			normParser.SetAdmissionCandidateRoute(false)
 			normTree, err := normParser.Parse(src)
 			if err != nil {
 				t.Fatalf("normalized parse: %v", err)
@@ -137,8 +135,7 @@ func TestPerlSchedulerActionKnownGapCOracleParity(t *testing.T) {
 			src := []byte(test.source)
 
 			goParser := gotreesitter.NewParser(goLang)
-			goParser.SetAdmissionCandidateRoute(false)
-			rawTree, err := goParser.ParseNoResultCompatibilityBenchmarkOnly(src)
+			rawTree, err := goParser.Parse(src)
 			if err != nil {
 				t.Fatalf("raw parse: %v", err)
 			}

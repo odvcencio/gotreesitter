@@ -259,7 +259,6 @@ func TestLegacyTSXDeferredSelectedEOF(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			parser := g.NewParser(lang)
-			parser.SetAdmissionCandidateRoute(false)
 			ranges := []g.Range{
 				{StartByte: uint32(len(prefix)), EndByte: uint32(len(prefix + one)), StartPoint: gradPoint(source, len(prefix)), EndPoint: gradPoint(source, len(prefix+one))},
 				{StartByte: uint32(twoStart), EndByte: uint32(test.end), StartPoint: gradPoint(source, twoStart), EndPoint: gradPoint(source, test.end)},

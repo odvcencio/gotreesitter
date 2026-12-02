@@ -73,7 +73,6 @@ func TestGeneratedHCLSplatLockedCParity(t *testing.T) {
 				t.Fatal("locked C fixture contains errors or omits source bytes")
 			}
 			parser := gotreesitter.NewParser(generated)
-			parser.SetAdmissionCandidateRoute(false)
 			tree, err := parser.Parse(source)
 			if err != nil {
 				t.Fatal(err)

@@ -140,32 +140,17 @@ func benchmarkTop50GoParseFull(b *testing.B, tc top50BenchmarkCase) {
 
 	var arenaBytes uint64
 	var nodes uint64
-	var compactLeafMaterialized uint64
-	var pendingParentMaterialized uint64
-	var transientParents uint64
-	var transientChildPointers uint64
-	var normalizationRewrites uint64
 	for i := 0; i < b.N; i++ {
 		tree := parseTop50GoFull(b, tc, parser)
 		rt := tree.ParseRuntime()
 		arenaBytes += uint64(rt.ArenaBytesAllocated)
 		nodes += uint64(rt.NodesAllocated)
-		compactLeafMaterialized += uint64(rt.CompactFullLeafMaterialized)
-		pendingParentMaterialized += uint64(rt.PendingParentMaterialized)
-		transientParents += uint64(rt.TransientParentNodesMaterialized)
-		transientChildPointers += uint64(rt.TransientChildPointersMaterialized)
-		normalizationRewrites += uint64(rt.NormalizationNodesRewritten)
 		releaseGoTree(tree)
 	}
 	if b.N > 0 {
 		n := float64(b.N)
 		b.ReportMetric(float64(arenaBytes)/n, "arena_B/op")
 		b.ReportMetric(float64(nodes)/n, "nodes/op")
-		b.ReportMetric(float64(compactLeafMaterialized)/n, "compact_leaf_mat/op")
-		b.ReportMetric(float64(pendingParentMaterialized)/n, "pending_parent_mat/op")
-		b.ReportMetric(float64(transientParents)/n, "transient_parent_mat/op")
-		b.ReportMetric(float64(transientChildPointers)/n, "transient_child_ptr_mat/op")
-		b.ReportMetric(float64(normalizationRewrites)/n, "normalization_rewrites/op")
 	}
 }
 
@@ -284,11 +269,6 @@ func TestParityTop50ParseSmoke(t *testing.T) {
 func TestParityTop50ParseMaterializationTrends(t *testing.T) {
 	parityRequireTop50(t, "TestParityTop50ParseMaterializationTrends")
 
-	gotreesitter.EnableRuntimeAudit(true)
-	t.Cleanup(func() {
-		gotreesitter.EnableRuntimeAudit(false)
-	})
-
 	for _, name := range top50ParityLanguages {
 		if parityLanguageExcluded(name) {
 			continue
@@ -316,7 +296,7 @@ func TestParityTop50ParseMaterializationTrends(t *testing.T) {
 			rt := tree.ParseRuntime()
 			divergences, firstDivergence := top50StructuralDivergenceSummary(t, tc, src, tree, lang)
 
-			t.Logf("TOP50_PARSE_MATERIALIZATION language=%s backend=%s bytes=%d root=%q has_error=%v structural_divergences=%d first_divergence=%q stop=%s tokens=%d nodes_alloc=%d final_nodes=%d final_parents=%d final_leaves=%d max_stacks=%d arena_bytes=%d scratch_bytes=%d gss_bytes=%d parent_alloc=%d parent_retained=%d leaf_alloc=%d leaf_retained=%d compact_leaf_created=%d compact_leaf_materialized=%d compact_leaf_final=%d pending_parent_created=%d pending_parent_materialized=%d pending_parent_final=%d transient_parent_alloc=%d transient_parent_materialized=%d transient_child_slices_alloc=%d transient_child_slices_materialized=%d transient_child_ptrs_alloc=%d transient_child_ptrs_materialized=%d normalization_checked=%d normalization_run=%d normalization_rewritten=%d summary=%q",
+			t.Logf("TOP50_PARSE_MATERIALIZATION language=%s backend=%s bytes=%d root=%q has_error=%v structural_divergences=%d first_divergence=%q stop=%s tokens=%d nodes_alloc=%d max_stacks=%d arena_bytes=%d summary=%q",
 				tc.name,
 				report.Backend,
 				len(src),
@@ -327,32 +307,8 @@ func TestParityTop50ParseMaterializationTrends(t *testing.T) {
 				rt.StopReason,
 				rt.TokensConsumed,
 				rt.NodesAllocated,
-				rt.FinalNodes,
-				rt.FinalParentNodes,
-				rt.FinalLeafNodes,
 				rt.MaxStacksSeen,
 				rt.ArenaBytesAllocated,
-				rt.ScratchBytesAllocated,
-				rt.GSSBytesAllocated,
-				rt.ParentNodesAllocated,
-				rt.ParentNodesRetained,
-				rt.LeafNodesAllocated,
-				rt.LeafNodesRetained,
-				rt.CompactFullLeafCreated,
-				rt.CompactFullLeafMaterialized,
-				rt.CompactFullLeafMaterializedForFinalTree,
-				rt.PendingParentCreated,
-				rt.PendingParentMaterialized,
-				rt.PendingParentMaterializedForFinalTree,
-				rt.TransientParentNodesAllocated,
-				rt.TransientParentNodesMaterialized,
-				rt.TransientChildSlicesAllocated,
-				rt.TransientChildSlicesMaterialized,
-				rt.TransientChildPointersAllocated,
-				rt.TransientChildPointersMaterialized,
-				rt.NormalizationPassesChecked,
-				rt.NormalizationPassesRun,
-				rt.NormalizationNodesRewritten,
 				rt.Summary(),
 			)
 		})

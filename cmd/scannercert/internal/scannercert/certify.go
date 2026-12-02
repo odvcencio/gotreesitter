@@ -121,7 +121,6 @@ type parsed struct {
 // force a stop.
 func parseAll(lang *gts.Language, sources [][]byte, begin func(int), configure func(*gts.Parser)) ([]parsed, error) {
 	parser := gts.NewParser(lang)
-	parser.SetAdmissionCandidateRoute(false)
 	if configure != nil {
 		configure(parser)
 	}
@@ -185,15 +184,15 @@ func declared(scanner gts.ExternalScanner) Declared {
 		return "false"
 	}
 	var d Declared
-	reuse, ok := scanner.(gts.IncrementalReuseExternalScanner)
+	reuse, ok := scanner.(interface{ SupportsIncrementalReuse() bool })
 	d.IncrementalReuse = tri(ok, ok && reuse.SupportsIncrementalReuse())
-	checkpointed, ok := scanner.(gts.CheckpointedExternalScanner)
+	checkpointed, ok := scanner.(interface{ UsesExternalScannerCheckpoints() bool })
 	d.Checkpointed = tri(ok, ok && checkpointed.UsesExternalScannerCheckpoints())
-	stateless, ok := scanner.(gts.StatelessExternalScanner)
+	stateless, ok := scanner.(interface{ ExternalScannerIsStateless() bool })
 	d.Stateless = tri(ok, ok && stateless.ExternalScannerIsStateless())
-	preserving, ok := scanner.(gts.FailurePreservingExternalScanner)
+	preserving, ok := scanner.(interface{ PreservesStateOnScanFailure() bool })
 	d.PreservesStateOnFailure = tri(ok, ok && preserving.PreservesStateOnScanFailure())
-	retaining, ok := scanner.(gts.FailureStateRetainingExternalScanner)
+	retaining, ok := scanner.(interface{ RetainsStateOnScanFailure() bool })
 	d.RetainsStateOnFailure = tri(ok, ok && retaining.RetainsStateOnScanFailure())
 	d.FailureContract = failureContractOf(scanner)
 	return d

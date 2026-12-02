@@ -202,8 +202,8 @@ func TestParseMemoryHardCeilingStopsIndependentlyOfSoftBudget(t *testing.T) {
 // finish. If this test ever needs to change, the Poppler docker perf lane
 // witness must be re-verified before merge.
 func TestParseMemoryHardCeilingDefaultClearsPopplerMargin(t *testing.T) {
-	ResetParseEnvConfigCacheForTests()
-	defer ResetParseEnvConfigCacheForTests()
+	resetParseEnvConfigCacheForTests()
+	defer resetParseEnvConfigCacheForTests()
 
 	// 1.67GiB expressed in whole bytes: 1.67 * 1024 * 1024 * 1024, rounded down.
 	const popplerWitnessGrowthBytes = int64(1793147207)
@@ -222,14 +222,14 @@ func TestParseMemoryHardCeilingDefaultClearsPopplerMargin(t *testing.T) {
 // is honored, including the documented 0=off escape hatch.
 func TestParseMemoryHardCeilingEnvOverride(t *testing.T) {
 	t.Setenv("GOT_PARSE_MEMORY_HARD_CEILING_MB", "5")
-	ResetParseEnvConfigCacheForTests()
-	defer ResetParseEnvConfigCacheForTests()
+	resetParseEnvConfigCacheForTests()
+	defer resetParseEnvConfigCacheForTests()
 	if got, want := parseMemoryHardCeilingBytes(), int64(5)*1024*1024; got != want {
 		t.Fatalf("parseMemoryHardCeilingBytes() = %d, want %d", got, want)
 	}
 
 	t.Setenv("GOT_PARSE_MEMORY_HARD_CEILING_MB", "0")
-	ResetParseEnvConfigCacheForTests()
+	resetParseEnvConfigCacheForTests()
 	if got := parseMemoryHardCeilingBytes(); got != 0 {
 		t.Fatalf("parseMemoryHardCeilingBytes() with 0 override = %d, want 0 (disabled)", got)
 	}

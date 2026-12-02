@@ -16,7 +16,6 @@ import (
 const csharpVariableDeclarationsSourceSHA256 = "d532120abe52b3af477aa079e33a6998ef6b1a4370cff257277d319cd1912dd1"
 
 func TestCSharpVariableDeclarationsAdmissionLockedCParity(t *testing.T) {
-	gotreesitter.ResetAdmissionCandidateCounters()
 	source, err := os.ReadFile("../testdata/admission_direct/recursive_insert/c_sharp.cs")
 	if err != nil {
 		t.Fatalf("read C# variableDeclarations source: %v", err)
@@ -50,7 +49,6 @@ func TestCSharpVariableDeclarationsAdmissionLockedCParity(t *testing.T) {
 	requireCSharpVariableDeclarationsCRoot(t, cTree.RootNode(), len(source))
 
 	productionParser := gotreesitter.NewParser(language)
-	productionParser.SetAdmissionCandidateRoute(false)
 	productionTree, err := productionParser.Parse(source)
 	if err != nil {
 		t.Fatalf("production parse: %v", err)
@@ -59,31 +57,12 @@ func TestCSharpVariableDeclarationsAdmissionLockedCParity(t *testing.T) {
 	requireCSharpVariableDeclarationsRoot(t, "production", productionTree.RootNode(), len(source))
 	assertLockedCTreeExact(t, "C# variableDeclarations production", productionTree, language, cTree)
 
-	routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
 	candidateParser := gotreesitter.NewParser(language)
-	candidateParser.SetAdmissionCandidateRoute(true)
 	candidateTree, err := candidateParser.Parse(source)
 	if err != nil {
 		t.Fatalf("compact candidate parse: %v", err)
 	}
 	t.Cleanup(func() { candidateTree.Release() })
-	routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
-	routed := routedAfter - routedBefore
-	fallback := fallbackAfter - fallbackBefore
-	// tree-sitter-c-sharp@9150f7d56bb4 (collection expressions, extension
-	// declarations, slice patterns, and the _lambda_paren_open external)
-	// reshapes the parse table enough that this LINQ-heavy witness declines the
-	// compact route at no_action instead of routing directly. Accept either
-	// outcome: the assertLockedCTreeExact call below still requires the
-	// candidate tree to match the locked C oracle exactly.
-	if routed != 1 && fallback != 1 {
-		t.Fatalf(
-			"compact candidate counters routed=%d fallback=%d reason=%q, want 1/0 or 0/1",
-			routed,
-			fallback,
-			gotreesitter.AdmissionCandidateLastFallbackReason(),
-		)
-	}
 	requireCSharpVariableDeclarationsRoot(t, "compact candidate", candidateTree.RootNode(), len(source))
 	assertLockedCTreeExact(t, "C# variableDeclarations compact candidate", candidateTree, language, cTree)
 }

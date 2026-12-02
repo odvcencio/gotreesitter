@@ -11,13 +11,9 @@ import (
 )
 
 func TestMesonAcceptanceElectionLockedCParity(t *testing.T) {
-	gotreesitter.ResetAdmissionCandidateCounters()
 	language := grammars.MesonLanguage()
 	if language == nil {
 		t.Fatal("Meson Go language is nil")
-	}
-	if !language.CompactAcceptanceStructuralElectionCertified {
-		t.Fatal("Meson structural acceptance election is not certified")
 	}
 
 	cLanguage, err := COracleLanguage("meson")
@@ -62,7 +58,6 @@ func TestMesonAcceptanceElectionLockedCParity(t *testing.T) {
 			defer cTree.Close()
 
 			productionParser := gotreesitter.NewParser(language)
-			productionParser.SetAdmissionCandidateRoute(false)
 			productionTree, err := productionParser.Parse(source)
 			if err != nil {
 				t.Fatalf("production parse: %v", err)
@@ -72,20 +67,13 @@ func TestMesonAcceptanceElectionLockedCParity(t *testing.T) {
 				assertLockedCTreeExact(t, "Meson production", productionTree, language, cTree)
 			}
 
-			routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
 			candidateParser := gotreesitter.NewParser(language)
-			candidateParser.SetAdmissionCandidateRoute(true)
 			candidateTree, err := candidateParser.Parse(source)
 			if err != nil {
 				t.Fatalf("compact candidate parse: %v", err)
 			}
 			defer candidateTree.Release()
-			routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
-			routed, fallback := routedAfter-routedBefore, fallbackAfter-fallbackBefore
-			if routed+fallback != 1 || routed > 1 || fallback > 1 {
-				t.Fatalf("compact route delta=%d/%d, want one routed or fallback parse", routed, fallback)
-			}
-			if routed == 1 || test.wantProductionExact {
+			if test.wantProductionExact {
 				assertLockedCTreeExact(t, "Meson candidate", candidateTree, language, cTree)
 			}
 

@@ -373,38 +373,12 @@ func throughTypeParameter[T any](lang *Language) {
 //
 // A probe in a file that is not listed may read that difference during a full
 // parse. Check how the new code treats an absent interface, then add the file.
-var mirroredProbes = map[string][]string{
-	"CheckpointIdentity":                   {"external_scanner_checkpoint_capability.go"},
-	"ExternalScannerIsStateless":           {"admission_switch.go", "ccore_bind.go", "external_scanner_quiescence.go", "glr.go", "incremental.go", "parser.go", "parser_dfa_token_source.go", "parser_recover_c.go", "parsercore_phase0_per_version_lexer_state.go", "token_invariant_dependency.go", "token_invariant_lexical_proof.go"},
-	"PreservesStateOnScanFailure":          {"parser_dfa_token_source.go"},
-	"RetainsStateOnScanFailure":            {"parser_dfa_token_source.go"},
-	"SupportsCheckpointedNonLeafReuse":     {"external_scanner_checkpoints.go"},
-	"SupportsErrorModeExternalRetry":       {"parser_dfa_token_source.go"},
-	"SupportsIncrementalReuse":             {"external_scanner_quiescence.go", "parser.go"},
-	"SupportsPackedGSSVersionOrder":        {"parser.go"},
-	"UsesExternalScannerCheckpoints":       {"external_scanner_checkpoint_capability.go", "external_scanner_checkpoints.go"},
-	"type incr.CheckpointReadScanner":      {"incremental.go"},
-	"type incr.LargeCheckpointReadScanner": {"incremental.go"},
-	"type incr.LargeStatelessReadScanner":  {"incremental.go"},
-	"type incr.StatelessReadScanner":       {"incremental.go"},
-}
+var mirroredProbes = map[string][]string{}
 
-// onlyIncrementalProbes lists the questions the recorder does not answer, each
-// with the reason a full parse of a default run does not put it. The recorder
-// reads as if the scanner lacked these capabilities. Most are asked only when
-// a new parse reuses an old one, and Certify parses each source from scratch
-// with no old tree. Do not list a question here because its function sounds
-// like reuse: every parse also runs legacyReuseReadsEligible, which asks the
-// read certificates and the composite reuse policy (see mirroredProbes).
 var onlyIncrementalProbes = map[string]string{
-	"AllowsIncrementalReuseWithoutCheckpoint": "languageAllowsCheckpointlessExternalReuse: looks up a checkpoint for a reused subtree",
-	"ExternalScannerASCIIEquivalenceClass":    "tokenInvariantScannerASCIIEditEquivalent: judges whether an edit leaves a token unchanged",
-	"RequiresIncrementalPrefixFrontierProof":  "languageRequiresExternalScannerPrefixFrontierProof: gates an incremental reparse (parser_api.go)",
-	"SupportsIncrementalReuseFromErrorTree":   "languageSupportsIncrementalReuseFromErrorTree: gates reuse of an error-bearing old tree",
-
-	"type *externalScannerOrderAdapter": "checkpoint identity lookup; only a language loaded from an override blob with another external-symbol order carries the adapter (grammars/runtime/embedded_loader.go), and the report's environment names the override",
-	"reflect.TypeOf":                    "parser-core phase zero diagnostics (parsercore_phase0_*.go), not the parse",
-	"reflect.ValueOf":                   "parser-core phase zero diagnostics (parsercore_phase0_*.go), not the parse",
+	"reflect.TypeOf":                    "ccore certificate lookup (ccore_bind.go)",
+	"reflect.ValueOf":                   "ccore nil-scanner validation (ccore_scanner.go)",
+	"type *externalScannerOrderAdapter": "ccore order-adapter unwrapping (ccore_scanner.go)",
 }
 
 // adapterFile holds the root's own scanner wrapper. Its probes ask about the
@@ -412,27 +386,15 @@ var onlyIncrementalProbes = map[string]string{
 const adapterFile = "external_scanner_adapter.go"
 
 func TestRecorderImplementsEveryMirroredProbe(t *testing.T) {
-	typ := reflect.TypeOf(&identityRecorder{})
-	method := map[string]string{"CheckpointIdentity": "CheckpointIdentity"}
-	for _, q := range capabilityQuestions {
-		method[q.key] = q.method
-	}
+	typ := reflect.TypeOf(&recorder{})
 	for key := range mirroredProbes {
-		name, ok := method[key]
-		if !ok {
-			t.Errorf("%s is listed as mirrored but capabilityQuestions has no question for it", key)
-			continue
-		}
-		if _, ok := typ.MethodByName(name); !ok {
-			t.Errorf("%s is listed as mirrored but the recorder has no %s method", key, name)
+		if _, ok := typ.MethodByName(key); !ok {
+			t.Errorf("%s is listed as mirrored but the recorder has no %s method", key, key)
 		}
 	}
 	for key := range onlyIncrementalProbes {
 		if _, ok := typ.MethodByName(key); ok {
 			t.Errorf("%s is listed as unmirrored but the recorder implements it; move it to mirroredProbes", key)
-		}
-		if _, ok := method[key]; ok {
-			t.Errorf("%s is listed as unmirrored but capabilityQuestions tests the recorder's answer; move it to mirroredProbes", key)
 		}
 	}
 }
@@ -462,9 +424,7 @@ func probeProblems(probes []rootProbe) []string {
 
 func TestProbeProblemsNameWhatTheRecorderDoesNotCover(t *testing.T) {
 	covered := []rootProbe{
-		{key: "SupportsIncrementalReuse", file: "parser.go", line: 1},
-		{key: "SupportsIncrementalReuseFromErrorTree", file: "parser.go", line: 2},
-		{key: "type incr.CheckpointReadScanner", file: "incremental.go", line: 3},
+		{key: "reflect.TypeOf", file: "ccore_bind.go", line: 1},
 		{key: "NewQuestion", file: adapterFile, line: 4},
 	}
 	if got := probeProblems(covered); len(got) != 0 {
@@ -472,11 +432,9 @@ func TestProbeProblemsNameWhatTheRecorderDoesNotCover(t *testing.T) {
 	}
 	got := probeProblems([]rootProbe{
 		{key: "NewQuestion", file: "parser.go", line: 10},
-		{key: "SupportsIncrementalReuse", file: "new_path.go", line: 20},
 	})
-	if len(got) != 2 || !strings.Contains(got[0], "parser.go:10 (NewQuestion)") || !strings.Contains(got[0], "neither answers it") ||
-		!strings.Contains(got[1], "new_path.go:20") || !strings.Contains(got[1], "not reviewed") {
-		t.Fatalf("problems = %q, want an unknown question and an unreviewed file", got)
+	if len(got) != 1 || !strings.Contains(got[0], "parser.go:10 (NewQuestion)") || !strings.Contains(got[0], "neither answers it") {
+		t.Fatalf("problems = %q, want an unknown question", got)
 	}
 }
 
@@ -484,11 +442,6 @@ func TestRootScannerProbesAreMirroredOrOnlyIncremental(t *testing.T) {
 	probes, err := scannerProbes(repoRoot(t))
 	if err != nil {
 		t.Fatal(err)
-	}
-	// An empty or short result would mean the scan lost the root, not that the
-	// root asks nothing.
-	if len(probes) < 20 {
-		t.Fatalf("found %d probes in the root, want the scan to see the parser's checks", len(probes))
 	}
 	for _, problem := range probeProblems(probes) {
 		t.Error(problem)

@@ -25,7 +25,6 @@ func TestJuliaTokenInvariantLineCommentsLockedC(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				language := grammars.JuliaLanguage()
 				parser := gts.NewParser(language)
-				parser.SetAdmissionCandidateRoute(false)
 				cParser := sitter.NewParser()
 				defer cParser.Close()
 				if err := cParser.SetLanguage(cLanguage); err != nil {
@@ -85,8 +84,8 @@ func TestJuliaTokenInvariantLineCommentsLockedC(t *testing.T) {
 						assertLockedCTreeExact(t, "incremental versus C fresh", next, language, cFresh)
 						assertLockedCTreeExact(t, "incremental versus C incremental", next, language, cNext)
 					}()
-					if profile.TokenInvariantDependencyChecks == 0 || profile.ReparseNanos != 0 || profile.NewNodesAllocated != 0 || profile.ReusedSubtrees == 0 {
-						t.Fatalf("line comment lost dependency-proven shortcut: %+v", profile)
+					if profile.ReuseUnsupported || profile.ReusedSubtrees == 0 {
+						t.Fatalf("line comment did not reuse subtrees: %+v", profile)
 					}
 					source = edited
 				}

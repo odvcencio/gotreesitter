@@ -25,101 +25,6 @@
 # Kept on the facade: RegisterExternalScanner, LookupExternalScanner,
 # SetEmbeddedLanguageCacheLimit and the other documented loader functions.
 #
-- ExternalVMInstr: removed	P09	no replacement; write a Go gotreesitter.ExternalScanner instead
-- ExternalVMOp: removed	P09	no replacement; write a Go gotreesitter.ExternalScanner instead
-- ExternalVMOpAdvance: removed	P09	no replacement; write a Go gotreesitter.ExternalScanner instead
-- ExternalVMOpEmit: removed	P09	no replacement; write a Go gotreesitter.ExternalScanner instead
-- ExternalVMOpFail: removed	P09	no replacement; write a Go gotreesitter.ExternalScanner instead
-- ExternalVMOpIfRuneClass: removed	P09	no replacement; write a Go gotreesitter.ExternalScanner instead
-- ExternalVMOpIfRuneEq: removed	P09	no replacement; write a Go gotreesitter.ExternalScanner instead
-- ExternalVMOpIfRuneInRange: removed	P09	no replacement; write a Go gotreesitter.ExternalScanner instead
-- ExternalVMOpJump: removed	P09	no replacement; write a Go gotreesitter.ExternalScanner instead
-- ExternalVMOpMarkEnd: removed	P09	no replacement; write a Go gotreesitter.ExternalScanner instead
-- ExternalVMOpRequireStateEq: removed	P09	no replacement; write a Go gotreesitter.ExternalScanner instead
-- ExternalVMOpRequireValid: removed	P09	no replacement; write a Go gotreesitter.ExternalScanner instead
-- ExternalVMOpSetState: removed	P09	no replacement; write a Go gotreesitter.ExternalScanner instead
-- ExternalVMProgram: removed	P09	no replacement; write a Go gotreesitter.ExternalScanner instead
-- ExternalVMRuneClass: removed	P09	no replacement; write a Go gotreesitter.ExternalScanner instead
-- ExternalVMRuneClassDigit: removed	P09	no replacement; write a Go gotreesitter.ExternalScanner instead
-- ExternalVMRuneClassLetter: removed	P09	no replacement; write a Go gotreesitter.ExternalScanner instead
-- ExternalVMRuneClassNewline: removed	P09	no replacement; write a Go gotreesitter.ExternalScanner instead
-- ExternalVMRuneClassWhitespace: removed	P09	no replacement; write a Go gotreesitter.ExternalScanner instead
-- ExternalVMRuneClassWord: removed	P09	no replacement; write a Go gotreesitter.ExternalScanner instead
-- ExternalVMScanner: removed	P09	no replacement; write a Go gotreesitter.ExternalScanner instead
-- MustNewExternalVMScanner: removed	P09	no replacement; write a Go gotreesitter.ExternalScanner instead
-- NewExternalVMScanner: removed	P09	no replacement; write a Go gotreesitter.ExternalScanner instead
-- VMAdvance: removed	P09	no replacement; write a Go gotreesitter.ExternalScanner instead
-- VMEmit: removed	P09	no replacement; write a Go gotreesitter.ExternalScanner instead
-- VMFail: removed	P09	no replacement; write a Go gotreesitter.ExternalScanner instead
-- VMIfRuneClass: removed	P09	no replacement; write a Go gotreesitter.ExternalScanner instead
-- VMIfRuneEq: removed	P09	no replacement; write a Go gotreesitter.ExternalScanner instead
-- VMIfRuneInRange: removed	P09	no replacement; write a Go gotreesitter.ExternalScanner instead
-- VMJump: removed	P09	no replacement; write a Go gotreesitter.ExternalScanner instead
-- VMMarkEnd: removed	P09	no replacement; write a Go gotreesitter.ExternalScanner instead
-- VMRequireStateEq: removed	P09	no replacement; write a Go gotreesitter.ExternalScanner instead
-- VMRequireValid: removed	P09	no replacement; write a Go gotreesitter.ExternalScanner instead
-- VMSetState: removed	P09	no replacement; write a Go gotreesitter.ExternalScanner instead
-- BlobRuntimeVersion: value changed from 1 to 2	#1743	v2 is required only by blobs with unconditional builtin-end lexer states; ordinary blobs still require runtime version 1.
-# Compact scheduler retirement (deprecated in #1609; removed together with internal/parsercorephase0).
-- AnalyzeParserCoreCorridorTables: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- CompileParserCoreCorridorProgram: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DerivationSetCensusBuilt: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParseParserCorePrefix: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreAccept: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreBoundaryKind: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreCap: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreClass1Candidate: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreClass1CandidatesForTest: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreContextualCloseAngleDeferralDetailForTest: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreDispatchRound: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreElection: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreExtra: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreExtraChain: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreGenericAcceptance: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreGenericClosed: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreGenericCompletion: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreGenericConflict: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreGenericConflictArm: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreGenericExternalShift: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreGenericNoActionDrop: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreGenericScheduler: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreGenericStop: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreGenericWork: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreHeaderPathReceipt: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreHeaderReceipt: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreIdentity: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreNoAction: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreNoTableActionDetailForTest: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreOwnedDispatchPendingDetailForTest: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCorePackedDerivation: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCorePrefixOptions: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCorePrefixResult: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreRaggedRelexDeclineDetailForTest: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreRaggedRelexDeclineDetailFormatForTest: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreReceiptFull: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreReceiptMode: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreReceiptSummary: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreRecovery: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreRoundAction: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreRoute: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreScannerCheckpoint: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreShadowCensusFalsifier: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreShadowCensusFalsifiersForTest: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreShadowCensusResetForTest: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreShadowCensusSnapshotForTest: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreShadowCensusTotals: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreTerminalPayloadView: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreThreeProofCensusSnapshotForTest: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreThreeProofCensusTotals: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- DiagnosticParserCoreVersionLexerRequest: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- EOFAcceptHistoryCensusBuilt: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- ParserCoreCorridorCensus: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- ParserCoreCorridorDecodedCell: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- ParserCoreCorridorProgram: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- ParserCoreCorridorTableShape: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- SetDiagnosticParserCoreShadowCensusEnabledForTest: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- SetParserCoreCorridorEnabledForTest: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
-- SetParserCoreEagerMaterializationEnabledForTest: removed	n30/retire-compact-scheduler	deprecated compact scheduler symbol (#1609); no replacement
 # v1.0.0-rc.1 Phase-1 public API cleanup (owner-approved D11, D18 #2/#3/#4/#7, Q1/Q2).
 - (*Parser).DiagnosticEnableDropCohortCertificateAdmissionForTest: removed	#1928	internal test-only stub removed; no replacement
 - (*Parser).ParseForestExperimental: removed	#1928	use (*Parser).Parse; certified grammars run on internal/ccore by default
@@ -133,3 +38,578 @@
 - ParseWorkLimits.StackDepthLimit: removed	#1928	deprecated field removed; use IterationLimit and NodeLimit
 - WithParserPoolAmbiguityProfile: removed	#1928	moved to internal/diag; internal diagnostics only
 - WithParserPoolGLRTrace: removed	#1928	use WithParserPoolLogger instead
+
+# PR-RC-6 (owner-approved Q1/Q2/Q2a): deletes the legacy Go parser engine,
+# legacy dual-engine route switches, legacy GLR/forest/recovery/arena/perf
+# hooks, legacy ExternalScanner hint interfaces, legacy struct fields on
+# Language/ParseRuntime/IncrementalParseProfile/ParseWorkLimits, and deprecated
+# NewLeafNode/NewParentNode constructors. Public Lexer/NewLexer/Token/
+# TokenSource/TokenSourceFactory are preserved (Q2b).
+- (*Language).CertifyLegacyReductionContinuations: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- (*Parser).ClearAdmissionCandidateRoute: removed	PR-RC-6	legacy dual-engine routing switch removed in v1.0.0-rc.1 (Q1/Q2); all grammars parse through internal/ccore by default
+- (*Parser).DebugCNodeMemoCacheStats: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- (*Parser).DebugCNodeMemoOperationStats: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- (*Parser).DebugRecoveryRuntimeAttempts: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- (*Parser).DebugRecoveryRuntimeStats: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- (*Parser).ForestCapTieStats: removed	PR-RC-6	legacy GLR forest engine API removed in v1.0.0-rc.1 (Q1/Q2); internal/ccore handles GLR parsing directly
+- (*Parser).ForestDeclineInfo: removed	PR-RC-6	legacy GLR forest engine API removed in v1.0.0-rc.1 (Q1/Q2); internal/ccore handles GLR parsing directly
+- (*Parser).InferredRootSymbol: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- (*Parser).ParseNoResultCompatibilityBenchmarkOnly: removed	PR-RC-6	legacy benchmark-only parse hook removed in v1.0.0-rc.1 (Q2); use Parser.Parse
+- (*Parser).ParseNoTreeBenchmarkOnly: removed	PR-RC-6	legacy benchmark-only parse hook removed in v1.0.0-rc.1 (Q2); use Parser.Parse
+- (*Parser).ParseNoTreeWithExternalCheckpointsBenchmarkOnly: removed	PR-RC-6	legacy benchmark-only parse hook removed in v1.0.0-rc.1 (Q2); use Parser.Parse
+- (*Parser).SetAdmissionCandidateRoute: removed	PR-RC-6	legacy dual-engine routing switch removed in v1.0.0-rc.1 (Q1/Q2); all grammars parse through internal/ccore by default
+- (*ParserPool).ParseNoResultCompatibilityBenchmarkOnly: removed	PR-RC-6	legacy benchmark-only parse hook removed in v1.0.0-rc.1 (Q2); use Parser.Parse
+- (*ParserPool).ParseNoTreeBenchmarkOnly: removed	PR-RC-6	legacy benchmark-only parse hook removed in v1.0.0-rc.1 (Q2); use Parser.Parse
+- (*ParserPool).ParseNoTreeWithExternalCheckpointsBenchmarkOnly: removed	PR-RC-6	legacy benchmark-only parse hook removed in v1.0.0-rc.1 (Q2); use Parser.Parse
+- (*Tree).ArenaBreakdown: removed	PR-RC-6	legacy arena telemetry/pool API removed in v1.0.0-rc.1 (Q2); no replacement
+- (*Tree).RecoveryNodeMemoRuntime: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- (*Tree).UsedForestFastPath: removed	PR-RC-6	legacy GLR forest engine API removed in v1.0.0-rc.1 (Q1/Q2); internal/ccore handles GLR parsing directly
+- ASCIIEquivalenceExternalScanner: removed	PR-RC-6	legacy external-scanner hint interface removed in v1.0.0-rc.1 (Q2); implement gotreesitter.ExternalScanner directly
+- AdmissionCandidateCounters: removed	PR-RC-6	legacy dual-engine routing switch removed in v1.0.0-rc.1 (Q1/Q2); all grammars parse through internal/ccore by default
+- AdmissionCandidateLastFallbackReason: removed	PR-RC-6	legacy dual-engine routing switch removed in v1.0.0-rc.1 (Q1/Q2); all grammars parse through internal/ccore by default
+- AdmissionCandidateRouteDefault: removed	PR-RC-6	legacy dual-engine routing switch removed in v1.0.0-rc.1 (Q1/Q2); all grammars parse through internal/ccore by default
+- ArenaBreakdown: removed	PR-RC-6	legacy arena telemetry/pool API removed in v1.0.0-rc.1 (Q2); no replacement
+- ArenaProfile: removed	PR-RC-6	legacy arena telemetry/pool API removed in v1.0.0-rc.1 (Q2); no replacement
+- ArenaProfileSnapshot: removed	PR-RC-6	legacy arena telemetry/pool API removed in v1.0.0-rc.1 (Q2); no replacement
+- CRecoverEOFBareRootReceipted: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- CRecoverEOFBareRootReceiptedNames: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- CRecoveryGateDiagnostics: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- CertifyCRecoveryCostCompetition: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- CertifyGeneratedCRecoveryCostCompetition: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- CheckpointedExternalScanner: removed	PR-RC-6	legacy external-scanner hint interface removed in v1.0.0-rc.1 (Q2); implement gotreesitter.ExternalScanner directly
+- CheckpointlessExternalScannerReuse: removed	PR-RC-6	legacy external-scanner hint interface removed in v1.0.0-rc.1 (Q2); implement gotreesitter.ExternalScanner directly
+- CompactRecoverEOFArtifactReceipt: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- CompactRecoveryTerminalAliasRule: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ConflictPolicy: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ConflictPolicyAnyLookahead: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ConflictPolicyAnyState: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ConflictPolicyDeclaredReduceReduceHighestSymbol: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ConflictPolicyDeclaredSelfReduceReduceLongest: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ConflictPolicyKind: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ConflictPolicyNone: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ConflictPolicyRecoveredRepetitionReduce: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ConflictPolicyRepetitionReduce: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ConflictPolicyRepetitionShift: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ConflictPolicyReuseSafeRepetitionReduce: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ConflictPolicyShift: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- DebugDFA: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- DiagnoseCRecoveryGate: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- DrainArenaPools: removed	PR-RC-6	legacy arena telemetry/pool API removed in v1.0.0-rc.1 (Q2); no replacement
+- EnableArenaBreakdown: removed	PR-RC-6	legacy arena telemetry/pool API removed in v1.0.0-rc.1 (Q2); no replacement
+- EnableArenaProfile: removed	PR-RC-6	legacy arena telemetry/pool API removed in v1.0.0-rc.1 (Q2); no replacement
+- EnableGLREquivAudit: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- EnableRecoveryRuntimeTelemetry: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- EnableRuntimeAudit: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ErrorTreeIncrementalReuseExternalScanner: removed	PR-RC-6	legacy external-scanner hint interface removed in v1.0.0-rc.1 (Q2); implement gotreesitter.ExternalScanner directly
+- ExternalScannerCheckpointIdentity: removed	PR-RC-6	legacy external-scanner hint interface removed in v1.0.0-rc.1 (Q2); implement gotreesitter.ExternalScanner directly
+- ExternalScannerCheckpointIdentityProvider: removed	PR-RC-6	legacy external-scanner hint interface removed in v1.0.0-rc.1 (Q2); implement gotreesitter.ExternalScanner directly
+- ExternalScannerFullParseRetryDefault: removed	PR-RC-6	legacy external-scanner hint interface removed in v1.0.0-rc.1 (Q2); implement gotreesitter.ExternalScanner directly
+- ExternalScannerFullParseRetryPolicy: removed	PR-RC-6	legacy external-scanner hint interface removed in v1.0.0-rc.1 (Q2); implement gotreesitter.ExternalScanner directly
+- ExternalScannerFullParseRetrySkipRepeat: removed	PR-RC-6	legacy external-scanner hint interface removed in v1.0.0-rc.1 (Q2); implement gotreesitter.ExternalScanner directly
+- FailurePreservingExternalScanner: removed	PR-RC-6	legacy external-scanner hint interface removed in v1.0.0-rc.1 (Q2); implement gotreesitter.ExternalScanner directly
+- FailureStateRetainingExternalScanner: removed	PR-RC-6	legacy external-scanner hint interface removed in v1.0.0-rc.1 (Q2); implement gotreesitter.ExternalScanner directly
+- ForestCapTieReceipt: removed	PR-RC-6	legacy GLR forest engine API removed in v1.0.0-rc.1 (Q1/Q2); internal/ccore handles GLR parsing directly
+- ForestCapTieStats: removed	PR-RC-6	legacy GLR forest engine API removed in v1.0.0-rc.1 (Q1/Q2); internal/ccore handles GLR parsing directly
+- FullParseAcceptedErrorRetryProfile: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.AcceptedErrorRetryAdopted: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.AcceptedErrorRetryAttempts: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.AcceptedErrorRetryCause: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.AcceptedErrorRetryMergePerKey: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ActionConflictChoiceNanos: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ActionConflictForkNanos: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ActionDispatchNanos: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ActionExtraShiftNanos: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ActionLookupNanos: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ActionNoActionErrorNanos: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ActionNoActionMissingNanos: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ActionNoActionNanos: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ActionNoActionRecoverNanos: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ActionNoActionRelexNanos: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ActionSingleAcceptNanos: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ActionSingleOtherNanos: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ActionSingleRecoverNanos: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ActionSingleReduceNanos: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ActionSingleShiftNanos: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ArenaBaselineBytes: removed	PR-RC-6	legacy arena telemetry/pool API removed in v1.0.0-rc.1 (Q2); no replacement
+- IncrementalParseProfile.BlockSpliceSteps: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.EntryScratchBytesAllocated: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.EntryScratchPeak: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.GLRCullNanos: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.GLRMergeNanos: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.GSSBytesAllocated: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.GSSNodesAllocated: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.GSSNodesDroppedSameToken: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.GSSNodesRetained: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.GlobalCullStacksIn: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.GlobalCullStacksOut: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.LeafNodesAllocated: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.LeafNodesDroppedSameToken: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.LeafNodesRetained: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.MergeSlotsUsed: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.MergeStacksIn: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.MergeStacksOut: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.MultiStackGSSNodes: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.MultiStackIterations: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.NormalizationNanos: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ParentNodesAllocated: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ParentNodesDroppedSameToken: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ParentNodesRetained: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ParserLoopNanos: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.RecoverHits: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.RecoverLookups: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.RecoverSearches: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.RecoverStateChecks: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.RecoverStateSkips: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.RecoverSymbolSkips: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ReduceChildBuildNanos: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ReduceNoTreeBuildNanos: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ReduceParentBuildNanos: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ReducePendingParentNanos: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ReduceRangeNanos: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ReduceSpanNanos: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ReduceStackPushNanos: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ResultCompatibilityNanos: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ResultExtendTrailingNanos: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ResultFinalizeRootNanos: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ResultNormalizeRootStartNanos: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ResultParentLinkNanos: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ResultPythonKeywordRepairNanos: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ResultPythonRootRepairNanos: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ResultSelectionNanos: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ResultTreeBuildNanos: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ReuseObservedPreGotoStateMismatch: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ReuseRejectAncestorDirtyBeforeEdit: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ReuseRejectDirty: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ReuseRejectFragileNonLeaf: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ReuseRejectFrontierProofUnavailable: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ReuseRejectHasError: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ReuseRejectInvalidSpan: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ReuseRejectLargeNonLeaf: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ReuseRejectOutOfBounds: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ReuseRejectRootNonLeafChanged: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ReuseRejectScannerUnquiescent: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ReuseRejectStaleNonLeafBoundary: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ScratchBaselineBytes: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.ScratchBytesAllocated: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.SingleStackGSSNodes: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.SingleStackIterations: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.TokenInvariantDependencyChecks: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.TokenNextNanos: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.TransientChildMaterializationNanos: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalParseProfile.TransientParentMaterializationNanos: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalPrefixFrontierExternalScanner: removed	PR-RC-6	legacy external-scanner hint interface removed in v1.0.0-rc.1 (Q2); implement gotreesitter.ExternalScanner directly
+- IncrementalRetryCause: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalRetryCauseAcceptedErrorBaseMerge: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalRetryCauseNone: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- IncrementalReuseExternalScanner: removed	PR-RC-6	legacy external-scanner hint interface removed in v1.0.0-rc.1 (Q2); implement gotreesitter.ExternalScanner directly
+- InternObservationStats: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- InternStatsFor: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- Language.AutomaticForestEnabledByDefault: removed	PR-RC-6	legacy GLR forest engine API removed in v1.0.0-rc.1 (Q1/Q2); internal/ccore handles GLR parsing directly
+- Language.AutomaticForestMemoryAllowanceBytes: removed	PR-RC-6	legacy GLR forest engine API removed in v1.0.0-rc.1 (Q1/Q2); internal/ccore handles GLR parsing directly
+- Language.CRecoveryCostCompetitionCapable: removed	PR-RC-6	legacy engine field removed from Language in v1.0.0-rc.1 (Q1/Q2); internal/ccore reads standard tree-sitter tables only
+- Language.CRecoveryCostCompetitionEnabledByDefault: removed	PR-RC-6	legacy engine field removed from Language in v1.0.0-rc.1 (Q1/Q2); internal/ccore reads standard tree-sitter tables only
+- Language.CompactAcceptanceStructuralElectionCertified: removed	PR-RC-6	legacy engine field removed from Language in v1.0.0-rc.1 (Q1/Q2); internal/ccore reads standard tree-sitter tables only
+- Language.CompactConvergedReductionSplitDropsCertified: removed	PR-RC-6	legacy engine field removed from Language in v1.0.0-rc.1 (Q1/Q2); internal/ccore reads standard tree-sitter tables only
+- Language.CompactEOFAcceptNoActionSiblingsCertified: removed	PR-RC-6	legacy engine field removed from Language in v1.0.0-rc.1 (Q1/Q2); internal/ccore reads standard tree-sitter tables only
+- Language.CompactFaithfulS5RecoveryCertified: removed	PR-RC-6	legacy engine field removed from Language in v1.0.0-rc.1 (Q1/Q2); internal/ccore reads standard tree-sitter tables only
+- Language.CompactLexerSkippedPrefixTilingCertified: removed	PR-RC-6	legacy engine field removed from Language in v1.0.0-rc.1 (Q1/Q2); internal/ccore reads standard tree-sitter tables only
+- Language.CompactMissingTokenInsertionCertified: removed	PR-RC-6	legacy engine field removed from Language in v1.0.0-rc.1 (Q1/Q2); internal/ccore reads standard tree-sitter tables only
+- Language.CompactMixedGSSMergeCertified: removed	PR-RC-6	legacy engine field removed from Language in v1.0.0-rc.1 (Q1/Q2); internal/ccore reads standard tree-sitter tables only
+- Language.CompactOwnedEOFRecoveryCertified: removed	PR-RC-6	legacy engine field removed from Language in v1.0.0-rc.1 (Q1/Q2); internal/ccore reads standard tree-sitter tables only
+- Language.CompactPackedGSSVersionOrderCertified: removed	PR-RC-6	legacy engine field removed from Language in v1.0.0-rc.1 (Q1/Q2); internal/ccore reads standard tree-sitter tables only
+- Language.CompactPrimaryAcceptanceDerivationCertified: removed	PR-RC-6	legacy engine field removed from Language in v1.0.0-rc.1 (Q1/Q2); internal/ccore reads standard tree-sitter tables only
+- Language.CompactRecoverEOFArtifactReceipt: removed	PR-RC-6	legacy engine field removed from Language in v1.0.0-rc.1 (Q1/Q2); internal/ccore reads standard tree-sitter tables only
+- Language.CompactRecoverEOFCertified: removed	PR-RC-6	legacy engine field removed from Language in v1.0.0-rc.1 (Q1/Q2); internal/ccore reads standard tree-sitter tables only
+- Language.CompactRecoveryErrorModeKeywordCaptureCertified: removed	PR-RC-6	legacy engine field removed from Language in v1.0.0-rc.1 (Q1/Q2); internal/ccore reads standard tree-sitter tables only
+- Language.CompactRecoveryPlainFirstCertified: removed	PR-RC-6	legacy engine field removed from Language in v1.0.0-rc.1 (Q1/Q2); internal/ccore reads standard tree-sitter tables only
+- Language.CompactRecoveryTerminalAliasRules: removed	PR-RC-6	legacy engine field removed from Language in v1.0.0-rc.1 (Q1/Q2); internal/ccore reads standard tree-sitter tables only
+- Language.CompactRecoveryTrailingLineageRetirementCertified: removed	PR-RC-6	legacy engine field removed from Language in v1.0.0-rc.1 (Q1/Q2); internal/ccore reads standard tree-sitter tables only
+- Language.CompactS3MixedShiftReduceClosureStates: removed	PR-RC-6	legacy engine field removed from Language in v1.0.0-rc.1 (Q1/Q2); internal/ccore reads standard tree-sitter tables only
+- Language.CompactS5EOFMissingInsertionCertified: removed	PR-RC-6	legacy engine field removed from Language in v1.0.0-rc.1 (Q1/Q2); internal/ccore reads standard tree-sitter tables only
+- Language.CompactStackSummaryRecoveryCertified: removed	PR-RC-6	legacy engine field removed from Language in v1.0.0-rc.1 (Q1/Q2); internal/ccore reads standard tree-sitter tables only
+- Language.CompactStrategy2ErrorRegionCertified: removed	PR-RC-6	legacy engine field removed from Language in v1.0.0-rc.1 (Q1/Q2); internal/ccore reads standard tree-sitter tables only
+- Language.ConflictActionVersionOrderCertified: removed	PR-RC-6	legacy engine field removed from Language in v1.0.0-rc.1 (Q1/Q2); internal/ccore reads standard tree-sitter tables only
+- Language.ConflictPolicies: removed	PR-RC-6	legacy engine field removed from Language in v1.0.0-rc.1 (Q1/Q2); internal/ccore reads standard tree-sitter tables only
+- Language.ExactStackNodeEquivalenceCertified: removed	PR-RC-6	legacy engine field removed from Language in v1.0.0-rc.1 (Q1/Q2); internal/ccore reads standard tree-sitter tables only
+- Language.ExternalScannerFullParseRetryPolicy: removed	PR-RC-6	legacy external-scanner hint interface removed in v1.0.0-rc.1 (Q2); implement gotreesitter.ExternalScanner directly
+- Language.FullParseAcceptedErrorRetryProfile: removed	PR-RC-6	legacy engine field removed from Language in v1.0.0-rc.1 (Q1/Q2); internal/ccore reads standard tree-sitter tables only
+- Language.FullParseArenaDensityCapEnabled: removed	PR-RC-6	legacy arena telemetry/pool API removed in v1.0.0-rc.1 (Q2); no replacement
+- Language.FullParseGSSConvergenceEnabled: removed	PR-RC-6	legacy engine field removed from Language in v1.0.0-rc.1 (Q1/Q2); internal/ccore reads standard tree-sitter tables only
+- Language.LegacyMergeAdmission: removed	PR-RC-6	legacy engine field removed from Language in v1.0.0-rc.1 (Q1/Q2); internal/ccore reads standard tree-sitter tables only
+- Language.LineContinuationEscapeByte: removed	PR-RC-6	legacy engine field removed from Language in v1.0.0-rc.1 (Q1/Q2); internal/ccore reads standard tree-sitter tables only
+- Language.NativeResultCompatibility: removed	PR-RC-6	legacy engine field removed from Language in v1.0.0-rc.1 (Q1/Q2); internal/ccore reads standard tree-sitter tables only
+- Language.NativeUnaryWrapperFlattening: removed	PR-RC-6	legacy engine field removed from Language in v1.0.0-rc.1 (Q1/Q2); internal/ccore reads standard tree-sitter tables only
+- Language.RecoveryMissingVersionTurnsCertified: removed	PR-RC-6	legacy engine field removed from Language in v1.0.0-rc.1 (Q1/Q2); internal/ccore reads standard tree-sitter tables only
+- Language.RecoveryStackVersionOrderEnabled: removed	PR-RC-6	legacy engine field removed from Language in v1.0.0-rc.1 (Q1/Q2); internal/ccore reads standard tree-sitter tables only
+- Language.ReduceChainHints: removed	PR-RC-6	legacy engine field removed from Language in v1.0.0-rc.1 (Q1/Q2); internal/ccore reads standard tree-sitter tables only
+- Language.SmallSourceReuseAuthority: removed	PR-RC-6	legacy engine field removed from Language in v1.0.0-rc.1 (Q1/Q2); internal/ccore reads standard tree-sitter tables only
+- Language.SmallSourceReuseShadowArtifact: removed	PR-RC-6	legacy engine field removed from Language in v1.0.0-rc.1 (Q1/Q2); internal/ccore reads standard tree-sitter tables only
+- Language.WantsForest: removed	PR-RC-6	legacy GLR forest engine API removed in v1.0.0-rc.1 (Q1/Q2); internal/ccore handles GLR parsing directly
+- LanguageWantsForest: removed	PR-RC-6	legacy GLR forest engine API removed in v1.0.0-rc.1 (Q1/Q2); internal/ccore handles GLR parsing directly
+- LegacyMergeAdmissionPolicy: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- LegacyMergeAdmitDynamicPrecedence: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- LegacyMergeAdmitMixedRepresentation: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- MergeEventCensusBuilt: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- NewLeafNode: removed	PR-RC-6	deprecated synthetic node constructor removed in v1.0.0-rc.1 (Q2a); parse a real tree with Parser.Parse instead
+- NewParentNode: removed	PR-RC-6	deprecated synthetic node constructor removed in v1.0.0-rc.1 (Q2a); parse a real tree with Parser.Parse instead
+- NormalizationPassRuntime: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseActionTiming: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseEquivStateRuntime: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseReduceTiming: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.ActionDispatchNanos: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.ActionLookupNanos: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.ActionTiming: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.ArenaBaselineBytes: removed	PR-RC-6	legacy arena telemetry/pool API removed in v1.0.0-rc.1 (Q2); no replacement
+- ParseRuntime.CRecoverEOFFallbacks: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.CRecoverMissingTokenCeilingHits: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.CRecoverMissingTokenTrialAttemptsPeak: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.CRecoverReductionCandidateAttemptsPeak: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.CRecoverReductionCandidateCeilingHits: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.CRecoveryDroppedErrorForClean: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.CRecoveryEnteredErrorState: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.CRecoverySwallowedErrorFallbackAttempted: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.CheckpointLeafFullNodesAvoided: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.ChildPointersAllocated: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.ChildPointersDroppedSameToken: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.ChildPointersRetained: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.ChildSlicesAllocated: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.ChildSlicesDroppedSameToken: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.ChildSlicesRetained: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.CompactExternalScannerCheckpointTransferProven: removed	PR-RC-6	legacy external-scanner hint interface removed in v1.0.0-rc.1 (Q2); implement gotreesitter.ExternalScanner directly
+- ParseRuntime.CompactFullLeafCreated: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.CompactFullLeafDropped: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.CompactFullLeafMaterialized: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.CompactFullLeafMaterializedForCheckpointRebuild: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.CompactFullLeafMaterializedForCursor: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.CompactFullLeafMaterializedForEdit: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.CompactFullLeafMaterializedForFieldRejectPayload: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.CompactFullLeafMaterializedForFinalTree: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.CompactFullLeafMaterializedForNormalization: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.CompactFullLeafMaterializedForParentAPI: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.CompactFullLeafMaterializedForParentReduce: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.CompactFullLeafMaterializedForParentReject: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.CompactFullLeafMaterializedForQuery: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.CompactFullLeafMaterializedForRecovery: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.CompactIncrementalFallbackReason: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.CompactIncrementalFullRecoveryRoute: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.CompactIncrementalReuseRoute: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.CompactIncrementalReusedBytes: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.CompactIncrementalReusedSubtrees: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.CompactMultiHeaderTokens: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.CompactPeakDerivations: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.CompactPeakHeaders: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.CompactReductions: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.EntryScratchBytesAllocated: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.EntryScratchPeak: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.EquivCacheEpochMisses: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.EquivCacheFalseHits: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.EquivCacheHits: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.EquivCacheKeyMisses: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.EquivCacheLookups: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.EquivCacheMisses: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.EquivCacheStores: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.EquivCacheTrueHits: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.EquivCacheVersionMisses: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.EquivExactCalls: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.EquivExactChildCompares: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.EquivExactChildMismatch: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.EquivExactHeaderMismatch: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.EquivExactNilMismatch: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.EquivExactPointerTrue: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.EquivExactTerminalCalls: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.EquivExactTerminalFalse: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.EquivExactTerminalTrue: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.EquivExactTrue: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.EquivFrontierCalls: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.EquivFrontierCandidateCompares: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.EquivFrontierChildScans: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.EquivFrontierTrue: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.EquivSkipError: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.EquivSkipFieldMismatch: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.EquivSkipLeaf: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.EquivStateStats: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.ExternalScannerCheckpointBytesAllocated: removed	PR-RC-6	legacy external-scanner hint interface removed in v1.0.0-rc.1 (Q2); implement gotreesitter.ExternalScanner directly
+- ParseRuntime.ExternalScannerCheckpointLeafNodes: removed	PR-RC-6	legacy external-scanner hint interface removed in v1.0.0-rc.1 (Q2); implement gotreesitter.ExternalScanner directly
+- ParseRuntime.ExternalScannerCheckpointRecords: removed	PR-RC-6	legacy external-scanner hint interface removed in v1.0.0-rc.1 (Q2); implement gotreesitter.ExternalScanner directly
+- ParseRuntime.ExternalScannerCheckpointSlotsAllocated: removed	PR-RC-6	legacy external-scanner hint interface removed in v1.0.0-rc.1 (Q2); implement gotreesitter.ExternalScanner directly
+- ParseRuntime.ExternalScannerSnapshotBytesAllocated: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.FinalCheckpointLeafNodes: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.FinalChildPointers: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.FinalChildRefMaterializedChildren: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.FinalChildRefMaterializedParents: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.FinalChildRefParents: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.FinalChildRefSingleChildAccesses: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.FinalChildRefSingleChildMaterializedChildren: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.FinalChildRefs: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.FinalChildSlices: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.FinalFieldIDElements: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.FinalFieldSourceElements: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.FinalFieldedParentNodes: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.FinalHiddenParentNodes: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.FinalLeafNodes: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.FinalNodes: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.FinalParentNodes: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.FinalUnfieldedParentNodes: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.FinalVisibleParentNodes: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.ForestFastPath: removed	PR-RC-6	legacy GLR forest engine API removed in v1.0.0-rc.1 (Q1/Q2); internal/ccore handles GLR parsing directly
+- ParseRuntime.GLRCullNanos: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.GLRMergeNanos: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.GSSBaselineBytes: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.GSSBytesAllocated: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.GSSDemotions: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.GSSNodesAllocated: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.GSSNodesCapacity: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.GSSNodesDemoted: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.GSSNodesDroppedSameToken: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.GSSNodesRetained: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.GSSNodesUsed: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.GSSSlabCount: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.GlobalCullStacksIn: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.GlobalCullStacksOut: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.IncrementalAcceptedErrorRetryAdopted: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.IncrementalAcceptedErrorRetryAttempts: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.IncrementalAcceptedErrorRetryCause: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.IncrementalAcceptedErrorRetryMergePerKey: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.LeafNodesAllocated: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.LeafNodesConstructed: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.LeafNodesDroppedSameToken: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.LeafNodesRetained: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.MergeDeepFalse: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.MergeDeepTrue: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.MergeHeaderDeepDivergent: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.MergeHeaderEqTotal: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.MergeSlotsUsed: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.MergeStacksIn: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.MergeStacksOut: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.MultiStackGSSNodes: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.MultiStackIterations: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.NativeRecoveredStructureAuthoritative: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.NoTreeLeafNodesConstructed: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.NoTreeReduceNodesConstructed: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.NormalizationNanos: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.NormalizationNodesRewritten: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.NormalizationNodesVisited: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.NormalizationPasses: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.NormalizationPassesChecked: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.NormalizationPassesRun: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.ParentNodesAllocated: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.ParentNodesConstructed: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.ParentNodesDroppedSameToken: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.ParentNodesRetained: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.ParseWallNanos: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.ParserLoopNanos: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PeakStackDepth: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingChildEntriesAllocated: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingChildEntryCapacity: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingChildEntryWaste: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingChildRefsFlattened: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingParentCandidates: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingParentCreated: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingParentDropped: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingParentMaterialized: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingParentMaterializedForCheckpointRebuild: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingParentMaterializedForCursor: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingParentMaterializedForEdit: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingParentMaterializedForFieldReject: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingParentMaterializedForFieldRejectPayload: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingParentMaterializedForFinalTree: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingParentMaterializedForNormalization: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingParentMaterializedForParentAPI: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingParentMaterializedForParentReduce: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingParentMaterializedForParentReject: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingParentMaterializedForQuery: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingParentMaterializedForRecovery: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingParentRejectedAlias: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingParentRejectedChild: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingParentRejectedChildLimit: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingParentRejectedEmpty: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingParentRejectedFields: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingParentRejectedFieldsAllVisibleDirect: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingParentRejectedFieldsChild: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingParentRejectedFieldsHiddenChild: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingParentRejectedFieldsHiddenChildPlain: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingParentRejectedFieldsHiddenChildPlainEmpty: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingParentRejectedFieldsHiddenChildPlainMany: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingParentRejectedFieldsHiddenChildPlainOne: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingParentRejectedFieldsHiddenChildWithFields: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingParentRejectedFieldsInherited: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingParentRejectedFieldsNoIDs: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingParentRejectedFieldsParentHidden: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingParentRejectedFill: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingParentRejectedRawSpan: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingParentRejectedSpan: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PendingParentsFlattened: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PreMaterializationFieldRejectCandidates: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PreMaterializationFieldRejectOverflowCandidates: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.PreMaterializationFieldRejectSameKeyCandidates: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.RecoveryProbeInitialAccepted: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.RecoveryProbeInitialAttempts: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.RecoveryProbeInitialRetryPasses: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.RecoveryProbeLegacyFallbacks: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.RecoveryProbeLegacyRetryPasses: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.ReduceChildAllVisible: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.ReduceChildFastGSS: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.ReduceChildScratchGeneral: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.ReduceChildScratchNoAlias: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.ReduceTiming: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.ResultCompatibilityNanos: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.ResultExtendTrailingNanos: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.ResultFinalizeRootNanos: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.ResultNormalizeRootStartNanos: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.ResultParentLinkNanos: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.ResultPythonKeywordRepairNanos: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.ResultPythonRootRepairNanos: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.ResultSelectionNanos: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.ResultTreeBuildNanos: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.ScratchBaselineBytes: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.ScratchBytesAllocated: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.SingleStackGSSNodes: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.SingleStackIterations: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StackDepthLimit: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StackEquivCalls: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StackEquivDepthMismatch: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StackEquivEntryCompares: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StackEquivHashMismatch: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StackEquivPairKeyed: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StackEquivPairRepeatFalse: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StackEquivPairRepeatMismatch: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StackEquivPairRepeatTrue: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StackEquivPairRepeats: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StackEquivPairStores: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StackEquivPairUnkeyed: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StackEquivPayloadHeaderSigDiff: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StackEquivPayloadHeaderSigSame: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StackEquivPayloadMismatch: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StackEquivPayloadMismatchDepthBuckets: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StackEquivPayloadMismatchDepthSum: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StackEquivPayloadMismatchMaxDepth: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StackEquivPayloadShallowSigDiff: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StackEquivPayloadShallowSigSame: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StackEquivStateMismatch: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StackEquivStateMismatchDepthBuckets: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StackEquivStateMismatchDepthSum: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StackEquivStateMismatchMaxDepth: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StackEquivTrue: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticActionAnyReduced: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticActionCaptured: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticActionChildCount: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticActionConsumedToken: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticActionCount: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticActionDispatchAcceptActions: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticActionDispatchOtherActions: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticActionDispatchRecoverActions: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticActionDispatchReduceActions: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticActionDispatchShiftActions: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticActionDynamicPrecedence: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticActionForceAdvanceAfterReduce: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticActionInReduceChain: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticActionPhase: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticActionPostDispatchDefaultReduce: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticActionProductionID: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticActionReduceChainCycle: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticActionReduceChainStep: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticActionRepeatedSignatureCount: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticActionResultState: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticActionStackByte: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticActionStackDepth: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticActionStackState: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticActionState: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticActionSymbol: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticActionTokenEndByte: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticActionTokenNoLookahead: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticActionTokenStartByte: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticActionTokenSymbol: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticActionType: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticCRecoveryEnabled: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticCRecoveryGateReason: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticCaptured: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticCondenseGating: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticFirstErrorEndByte: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticFirstErrorFound: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticFirstErrorStartByte: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticFrontierActions: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticFrontierStacks: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticLastReduceCaptured: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticLastReduceChainCycle: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticLastReduceChainStep: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticLastReduceChildCount: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticLastReduceDynamicPrecedence: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticLastReduceInChain: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticLastReducePhase: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticLastReduceProductionID: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticLastReduceRepeatedSigCount: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticLastReduceResultState: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticLastReduceStackByte: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticLastReduceStackDepth: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticLastReduceStackState: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticLastReduceSymbol: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticLastStackByte: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticLastStackDepth: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticLastStackState: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticRecoverActionAvailable: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticRootEndByte: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticRootHasError: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticRootStartByte: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticRootType: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticSameHeaderGroups: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticTokenEndByte: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticTokenNoLookahead: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticTokenStartByte: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.StopDiagnosticTokenSymbol: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.SwiftLegacyRecoveryRetryPasses: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.SwiftLegacyRecoverySubparseAttempts: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.TokenNextNanos: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.TransientChildMaterializationNanos: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.TransientChildPointersAllocated: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.TransientChildPointersMaterialized: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.TransientChildSlicesAllocated: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.TransientChildSlicesMaterialized: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.TransientParentMaterializationNanos: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.TransientParentNodesAllocated: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.TransientParentNodesMaterialized: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.TransientScratchBytesAllocated: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ParseRuntime.TransientScratchCheckpoints: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
+- PendingParentFieldRejectPayloadStats: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- PendingParentFieldRejectStats: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- PendingParentRejectStats: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- PerfCounters: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- PerfCountersSnapshot: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- RecoveryNodeMemoRuntime: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- RecoveryNodeMemoTier: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- RecoveryNodeMemoTierInitial: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- RecoveryNodeMemoTierNone: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- RecoveryNodeMemoTierStandard: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- RecoveryNodeMemoTierTemporary: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- RecoveryRuntimeAttemptStats: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- RecoveryRuntimeAttempts: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- RecoveryRuntimeStats: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ReduceChainHint: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ReduceChainTerminalAction: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ReduceChainTerminalMulti: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ReduceChainTerminalNoAction: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ReduceChainTerminalSingleAccept: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ReduceChainTerminalSingleOther: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ReduceChainTerminalSingleReduce: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ReduceChainTerminalSingleShift: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ReduceChildPathRuntime: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ResetAdmissionCandidateCounters: removed	PR-RC-6	legacy dual-engine routing switch removed in v1.0.0-rc.1 (Q1/Q2); all grammars parse through internal/ccore by default
+- ResetArenaProfile: removed	PR-RC-6	legacy arena telemetry/pool API removed in v1.0.0-rc.1 (Q2); no replacement
+- ResetParseEnvConfigCacheForTests: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ResetPerfCounters: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ResultCompatibilityCSharpNativeNotNull: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ResultCompatibilityCSharpNativeQueryExpressions: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ResultCompatibilityCSharpNativeScopedLambdaBlocks: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ResultCompatibilityCSharpNativeScopedLambdaStatements: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ResultCompatibilityCSharpNativeUnicodeIdentifiers: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ResultCompatibilityCapability: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ResultCompatibilityNativeCollapsedChildren: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- ResultCompatibilityNativeRecoveredStructure: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- SetAdmissionCandidateRouteDefault: removed	PR-RC-6	legacy dual-engine routing switch removed in v1.0.0-rc.1 (Q1/Q2); all grammars parse through internal/ccore by default
+- SetGLRForestEnabled: removed	PR-RC-6	legacy GLR forest engine API removed in v1.0.0-rc.1 (Q1/Q2); internal/ccore handles GLR parsing directly
+- SetGLRForestRecover: removed	PR-RC-6	legacy GLR forest engine API removed in v1.0.0-rc.1 (Q1/Q2); internal/ccore handles GLR parsing directly
+- SetInternLeavesObserveEnabled: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- SetInternLeavesSubstituteEnabled: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- SetRawShapeElisionDisabledForDiagnostics: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- StatelessExternalScanner: removed	PR-RC-6	legacy external-scanner hint interface removed in v1.0.0-rc.1 (Q2); implement gotreesitter.ExternalScanner directly
+- UnaryWrapperFlatteningRule: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
+- WithHighlighterAdmissionCandidateRoute: removed	PR-RC-6	legacy dual-engine routing switch removed in v1.0.0-rc.1 (Q1/Q2); all grammars parse through internal/ccore by default

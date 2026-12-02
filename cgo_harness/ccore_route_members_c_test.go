@@ -58,7 +58,6 @@ func TestCcoreRouteClassMembers(t *testing.T) {
 			cTree := compactT3ParseC(t, cLang, src)
 			_, f0, _ := bind.RouteCounters()
 			p := g.NewParser(lang)
-			p.SetAdmissionCandidateRoute(true)
 			tree, err := p.Parse(src)
 			if err != nil || tree == nil {
 				t.Fatalf("%s member %d: %v", name, i, err)

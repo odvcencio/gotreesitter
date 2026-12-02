@@ -5,7 +5,6 @@ import (
 	"unicode/utf8"
 	"unsafe"
 
-	"github.com/odvcencio/gotreesitter/internal/incr"
 	"github.com/odvcencio/gotreesitter/internal/lexrun"
 )
 
@@ -124,49 +123,31 @@ func bytesToStringNoCopy(b []byte) string {
 
 // Lexer tokenizes source text using a table-driven DFA.
 type Lexer struct {
-	// The source owns this aggregate. Lexer snapshots share it so rollback
-	// cannot erase reads from failed or discarded primitive scans.
-	tokenInvariantReadSpanMax *uint32
-	reuseReads                *incr.Reads
-
-	states           []LexState
-	language         *Language    // unconditional end states, if present
-	asciiTable       [][128]int32 // ASCII fast-path transition table (nil = not available)
-	source           []byte
-	pos              int
-	row              uint32
-	col              uint32
-	includedRanges   []Range
-	includedRangeIdx int
-	immediateTokens  []bool // symbol IDs that are token.immediate(); rejected after whitespace skip
-	zeroWidthTokens  []bool // symbol IDs whose terminal pattern can intentionally match empty input
+	states          []LexState
+	language        *Language    // unconditional end states, if present
+	asciiTable      [][128]int32 // ASCII fast-path transition table (nil = not available)
+	source          []byte
+	pos             int
+	row             uint32
+	col             uint32
+	immediateTokens []bool // symbol IDs that are token.immediate(); rejected after whitespace skip
+	zeroWidthTokens []bool // symbol IDs whose terminal pattern can intentionally match empty input
 
 	// Set by scan on failure: where the token attempt began after the DFA
-	// consumed skip (whitespace) transitions. errorRunToken uses this so an
-	// unlexable run starts after legitimately skipped whitespace, like C.
-	failTokenStartPos      int
-	failTokenStartRow      uint32
-	failTokenStartCol      uint32
-	failTokenStartRangeIdx int
-	failTokenEnd           includedLexerCursor
+	// consumed skip (whitespace) transitions.
+	failTokenStartPos int
+	failTokenStartRow uint32
+	failTokenStartCol uint32
+	failTokenEndPos   int
+	failTokenEndRow   uint32
+	failTokenEndCol   uint32
 
 	// The grammar's most permissive lex state (LexModes[0], C's ERROR_STATE
 	// mode). NextWithErrorRuns only emits an error-run token when even this
-	// state cannot lex at a position — mirroring C, which retries failed
-	// lexes in error mode before skipping characters into an error subtree.
+	// state cannot lex at a position.
 	errorRunLexState    uint32
 	hasErrorRunLexState bool
-
-	// errorModeRetry enables the full C ts_parser__lex failure behavior for
-	// NextWithErrorRuns (faithful C error-recovery port, parser_recover_c.go):
-	// when the requested lex state fails, re-lex from the call's start
-	// position in errorRunLexState and return THAT token — C switches
-	// lex_mode to the ERROR_STATE mode and continues, surfacing real (often
-	// invisible) tokens like scheme's block_comment_token1 which the recovery
-	// then absorbs as hidden error-region leaves. Without the flag, a failed
-	// scan falls through to the error-run check / silent skip exactly as
-	// before.
-	errorModeRetry bool
+	errorModeRetry      bool
 }
 
 // NewLexer creates a new Lexer that will tokenize source using the given
@@ -208,13 +189,8 @@ func (l *Lexer) next(startState uint32, emitErrorRuns bool) Token {
 // attempt in one C-style lex call. C updates lookahead_end_byte after each
 // internal, external, and error-mode attempt, including attempts that fail.
 func (l *Lexer) nextWithFrontier(startState uint32, emitErrorRuns bool, lookaheadEndByte uint32) Token {
-	l.normalizeIncludedPosition()
 	l.skipLeadingBOM()
-	// C ts_parser__lex resets to the lex call's start position (before any
-	// whitespace the failed attempt skipped) when it switches to error-mode
-	// lexing; capture it for the errorModeRetry branch below.
 	callStartPos, callStartRow, callStartCol := l.pos, l.row, l.col
-	callStartRangeIdx := l.includedRangeIdx
 	const (
 		prefixSkipped uint8 = 1 << iota
 		prefixFailed
@@ -222,9 +198,8 @@ func (l *Lexer) nextWithFrontier(startState uint32, emitErrorRuns bool, lookahea
 	var prefixState uint8
 	for {
 		// EOF check.
-		if l.atLogicalEOF() {
+		if l.pos >= len(l.source) {
 			lookaheadEndByte = maxUint32(lookaheadEndByte, l.lookaheadEndByteAt(l.pos, false))
-			recordTokenInvariantReadSpan(l.tokenInvariantReadSpanMax, l.pos, l.lookaheadEndByteAt(l.pos, false))
 			tok := Token{
 				StartByte:             uint32(l.pos),
 				EndByte:               uint32(l.pos),
@@ -235,9 +210,6 @@ func (l *Lexer) nextWithFrontier(startState uint32, emitErrorRuns bool, lookahea
 			if prefixState&prefixFailed != 0 {
 				tok.missingStackRef = ^uint32(0)
 			}
-			// EOF retains proof of grammar-owned skips, just like a real
-			// token. A failed scan must not certify discarded input as
-			// padding, even if a later skip reaches EOF.
 			if prefixState == prefixSkipped {
 				tok.setLexFlag(tokenFlagSkippedPrefix, true)
 				tok.lexerSkippedPrefixStart = uint32(callStartPos)
@@ -253,10 +225,7 @@ func (l *Lexer) nextWithFrontier(startState uint32, emitErrorRuns bool, lookahea
 		ok := l.scanInto(startState, tokenStartPos, tokenStartRow, tokenStartCol, &tok)
 		lookaheadEndByte = maxUint32(lookaheadEndByte, tok.lexerLookaheadEndByte)
 		if ok {
-			if tok.Symbol == 0 && (!tok.lexerInternalDFALexed() || l.atLogicalEOF()) {
-				// Skip token (whitespace). Verify the lexer actually
-				// advanced past the skipped content to prevent an
-				// infinite loop on zero-width skip matches.
+			if tok.Symbol == 0 && (!tok.lexerInternalDFALexed() || l.pos >= len(l.source)) {
 				if l.pos <= tokenStartPos {
 					prefixState &^= prefixSkipped
 					prefixState |= prefixFailed
@@ -279,14 +248,7 @@ func (l *Lexer) nextWithFrontier(startState uint32, emitErrorRuns bool, lookahea
 		prefixState &^= prefixSkipped
 
 		if emitErrorRuns && l.hasErrorRunLexState && l.errorModeRetry && startState != l.errorRunLexState {
-			// Faithful C error-recovery port: ts_parser__lex retries a failed
-			// lex in the ERROR_STATE mode (LexModes[0]) from the call's start
-			// position and returns its token; characters are skipped into an
-			// errorSymbol run only when even error mode cannot lex. The
-			// recursive call has startState == errorRunLexState, so it takes
-			// the error-run branch below on failure instead of recursing.
 			l.pos, l.row, l.col = callStartPos, callStartRow, callStartCol
-			l.includedRangeIdx = callStartRangeIdx
 			tok := l.nextWithFrontier(l.errorRunLexState, true, lookaheadEndByte)
 			tok.setLexFlag(tokenFlagErrorModeRetried, true)
 			return tok
@@ -312,34 +274,25 @@ func (l *Lexer) skipLeadingBOM() {
 // starting at the given position, without moving the lexer.
 func (l *Lexer) canLexAt(lexState uint32, pos int, row, col uint32, frontier *uint32) bool {
 	savedPos, savedRow, savedCol := l.pos, l.row, l.col
-	savedRangeIdx := l.includedRangeIdx
 	var tok Token
 	ok := l.scanInto(lexState, pos, row, col, &tok)
 	if frontier != nil {
 		*frontier = maxUint32(*frontier, tok.lexerLookaheadEndByte)
 	}
 	l.pos, l.row, l.col = savedPos, savedRow, savedCol
-	l.includedRangeIdx = savedRangeIdx
 	return ok
 }
 
 // errorRunToken consumes the unlexable run beginning at the last failed
 // scan's token start (i.e. after any whitespace the DFA skipped) and returns
-// it as an errorSymbol token. The run ends at the first position where the
-// error-mode lex state can lex again, matching C's character-by-character
-// error skipping.
+// it as an errorSymbol token.
 func (l *Lexer) errorRunToken(frontier *uint32) Token {
-	// Position the lexer at the real error start: scan records where the
-	// token attempt began after consuming skip (whitespace) transitions.
 	if l.failTokenStartPos > l.pos && l.failTokenStartPos <= len(l.source) {
 		l.pos = l.failTokenStartPos
 		l.row = l.failTokenStartRow
 		l.col = l.failTokenStartCol
-		l.includedRangeIdx = l.failTokenStartRangeIdx
 	}
-	l.normalizeIncludedPosition()
-	if l.atLogicalEOF() {
-		// Only whitespace remained: this is end-of-input, not an error run.
+	if l.pos >= len(l.source) {
 		if frontier != nil {
 			*frontier = maxUint32(*frontier, l.lookaheadEndByteAt(l.pos, false))
 		}
@@ -354,7 +307,7 @@ func (l *Lexer) errorRunToken(frontier *uint32) Token {
 	startPos, startRow, startCol := l.pos, l.row, l.col
 
 	l.advanceFailedErrorAttempt()
-	for !l.atLogicalEOF() {
+	for l.pos < len(l.source) {
 		if l.canLexAt(l.errorRunLexState, l.pos, l.row, l.col, frontier) {
 			break
 		}
@@ -365,7 +318,7 @@ func (l *Lexer) errorRunToken(frontier *uint32) Token {
 	}
 	return Token{
 		Symbol:                errorSymbol,
-		Text:                  l.tokenText(startPos, l.pos),
+		Text:                  bytesToStringNoCopy(l.source[startPos:l.pos]),
 		StartByte:             uint32(startPos),
 		EndByte:               uint32(l.pos),
 		StartPoint:            Point{Row: startRow, Column: startCol},
@@ -374,12 +327,9 @@ func (l *Lexer) errorRunToken(frontier *uint32) Token {
 	}
 }
 
-// advanceFailedErrorAttempt preserves bytes consumed by a failed error-mode lex.
-// C skips one character only when the failed attempt made no progress.
 func (l *Lexer) advanceFailedErrorAttempt() {
-	if l.errorModeRetry && l.failTokenEnd.pos > l.pos {
-		l.pos, l.row, l.col = l.failTokenEnd.pos, l.failTokenEnd.row, l.failTokenEnd.col
-		l.includedRangeIdx = l.failTokenEnd.rangeIdx
+	if l.errorModeRetry && l.failTokenEndPos > l.pos {
+		l.pos, l.row, l.col = l.failTokenEndPos, l.failTokenEndRow, l.failTokenEndCol
 		return
 	}
 	l.skipOneRune()
@@ -396,39 +346,7 @@ func (l *Lexer) scan(startState uint32, startPos int, startRow, startCol uint32)
 
 // scanInto replaces the complete output token, including when the scan fails.
 func (l *Lexer) scanInto(startState uint32, startPos int, startRow, startCol uint32, tok *Token) bool {
-	var ok bool
-	if len(l.includedRanges) != 0 {
-		*tok, ok = l.scanIncluded(startState, startPos, startRow, startCol)
-	} else {
-		ok = l.scanContiguousInto(startState, startPos, startRow, startCol, tok)
-	}
-	if l.tokenInvariantReadSpanMax != nil {
-		recordTokenInvariantReadSpan(l.tokenInvariantReadSpanMax, startPos, tokenInvariantExaminedEnd(l.source, tok.lexerLookaheadEndByte))
-	}
-	if l.reuseReads != nil {
-		l.reuseReads.Record(startPos, tokenInvariantExaminedEnd(l.source, tok.lexerLookaheadEndByte))
-	}
-	return ok
-}
-
-// C frontiers identify the first byte of valid lookahead. Dependency checks
-// must include every byte decoded from that rune, including continuation bytes.
-func tokenInvariantExaminedEnd(source []byte, frontier uint32) uint32 {
-	if frontier == 0 || uint64(frontier) > uint64(len(source)) || source[frontier-1] < utf8.RuneSelf {
-		return frontier
-	}
-	_, width := utf8.DecodeRune(source[frontier-1:])
-	return uint32(min(uint64(^uint32(0)), uint64(frontier)+uint64(width-1)))
-}
-
-func recordTokenInvariantReadSpan(maximum *uint32, start int, frontier uint32) {
-	if maximum == nil || start < 0 || uint64(frontier) <= uint64(start) {
-		return
-	}
-	span := uint32(uint64(frontier) - uint64(start))
-	if span > *maximum {
-		*maximum = span
-	}
+	return l.scanContiguousInto(startState, startPos, startRow, startCol, tok)
 }
 
 func (l *Lexer) scanContiguous(startState uint32, startPos int, startRow, startCol uint32) (Token, bool) {
@@ -438,8 +356,6 @@ func (l *Lexer) scanContiguous(startState uint32, startPos int, startRow, startC
 }
 
 func (l *Lexer) scanContiguousInto(startState uint32, startPos int, startRow, startCol uint32, tok *Token) bool {
-	// work-count-assembly: raw main-lexer invocation seam
-	workCountRecordRawMainLexerInvocation()
 	curState := int32(startState)
 	if curState < 0 || int(curState) >= len(l.states) {
 		*tok = Token{}
@@ -590,16 +506,17 @@ func (l *Lexer) scanContiguousInto(startState uint32, startPos int, startRow, st
 	}
 
 	lookaheadEndByte := l.lookaheadEndByteAt(scanPos, true)
-	if lookaheadEndByte < uint32(maxInt(acceptPos, 0)) {
-		lookaheadEndByte = uint32(maxInt(acceptPos, 0))
+	if lookaheadEndByte < uint32(max(acceptPos, 0)) {
+		lookaheadEndByte = uint32(max(acceptPos, 0))
 	}
 
 	if acceptPos < 0 {
 		l.failTokenStartPos = tokenStartPos
 		l.failTokenStartRow = tokenStartRow
 		l.failTokenStartCol = tokenStartCol
-		l.failTokenStartRangeIdx = 0
-		l.failTokenEnd = includedLexerCursor{pos: scanPos, row: scanRow, col: scanCol}
+		l.failTokenEndPos = scanPos
+		l.failTokenEndRow = scanRow
+		l.failTokenEndCol = scanCol
 		*tok = Token{lexerLookaheadEndByte: lookaheadEndByte}
 		return false
 	}
@@ -682,10 +599,6 @@ func (l *Lexer) lookaheadEndByteAt(pos int, inspectInvalid bool) uint32 {
 
 // skipOneRune advances the lexer position by one rune, updating row/column.
 func (l *Lexer) skipOneRune() {
-	if len(l.includedRanges) != 0 {
-		l.skipOneIncludedRune()
-		return
-	}
 	if l.pos >= len(l.source) {
 		return
 	}

@@ -12,7 +12,6 @@ func TestRecoverySkippedGapBeforeConflict(t *testing.T) {
 	for _, source := range []string{";;%t", "a();%b();"} {
 		t.Run(source, func(t *testing.T) {
 			parser := gts.NewParser(lang)
-			parser.SetAdmissionCandidateRoute(false)
 			tree, err := parser.Parse([]byte(source))
 			if err != nil {
 				t.Fatal(err)
@@ -31,11 +30,9 @@ func TestRecoverySkippedGapInvalidPrefix(t *testing.T) {
 	for _, name := range []string{"javascript", "typescript"} {
 		t.Run(name, func(t *testing.T) {
 			language := *grammars.DetectLanguageByName(name).Language()
-			language.AutomaticForestEnabledByDefault = false
 			for _, compact := range []bool{false, true} {
 				for _, source := range []string{"\x01%O", "\x00%O", "\x02%O", "\x01 \t%O"} {
 					parser := gts.NewParser(&language)
-					parser.SetAdmissionCandidateRoute(compact)
 					tree, err := parser.Parse([]byte(source))
 					if err != nil {
 						t.Fatal(err)

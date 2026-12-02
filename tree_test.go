@@ -3,6 +3,7 @@ package gotreesitter
 import (
 	"fmt"
 	"io"
+	"os"
 	"reflect"
 	"strings"
 	"sync"
@@ -27,54 +28,6 @@ func TestErrorRootReportsHasError(t *testing.T) {
 	root := tree.RootNode()
 	if !root.IsError() || !root.HasError() {
 		t.Fatal("a published ERROR root must report HasError")
-	}
-}
-
-func TestPopulateParentNodeDerivesErrorFromSelfAndChildren(t *testing.T) {
-	clean := &Node{symbol: 1}
-	missing := &Node{symbol: 2}
-	missing.setMissing(true)
-	for _, tc := range []struct {
-		name     string
-		parent   *Node
-		children []*Node
-	}{
-		{"error with clean child", &Node{symbol: errorSymbol}, []*Node{clean}},
-		{"error with no children", &Node{symbol: errorSymbol}, nil},
-		{"missing child", &Node{symbol: 3}, []*Node{clean, missing}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			populateParentNode(tc.parent, tc.children)
-			if !tc.parent.HasError() {
-				t.Fatal("parent lost its error state")
-			}
-			deferred := &Node{symbol: tc.parent.symbol}
-			populateParentNodeNoLinks(deferred, tc.children, true)
-			if !deferred.HasError() {
-				t.Fatal("deferred parent lost its error state")
-			}
-		})
-	}
-}
-
-func TestIncrementalWholeDocumentErrorSignature(t *testing.T) {
-	parser := &Parser{hasRootSymbol: true, rootSymbol: 1}
-	child := &Node{symbol: 1, endByte: 5}
-	root := &Node{symbol: errorSymbol, endByte: 5, children: []*Node{child}}
-	tree := NewTree(root, nil, nil)
-	defer tree.Release()
-	if !incrementalWholeDocumentError(tree, parser) {
-		t.Fatal("a complete grammar root inside ERROR needs verification")
-	}
-	root.children = append(root.children, &Node{symbol: 2})
-	if incrementalWholeDocumentError(tree, parser) {
-		t.Fatal("an ordinary recovery root must not force verification")
-	}
-	root.symbol = 1
-	root.children = []*Node{{symbol: errorSymbol, endByte: 5}}
-	root.setHasError(true)
-	if !incrementalWholeDocumentError(tree, parser) {
-		t.Fatal("a whole-document ERROR child needs verification")
 	}
 }
 
@@ -211,44 +164,6 @@ func checkAllExportedMethods(t *testing.T, typeName string, val reflect.Value, a
 	}
 }
 
-func TestRawParseRuntimeUsesStoredRecordWithoutArenaOverlay(t *testing.T) {
-	var nilTree *Tree
-	if got := nilTree.rawParseRuntime(); got != nil {
-		t.Fatalf("nil tree runtime = %p, want nil", got)
-	}
-	if got := nilTree.ParseRuntime().StopReason; got != ParseStopNone {
-		t.Fatalf("nil tree public stop reason = %q, want %q", got, ParseStopNone)
-	}
-
-	tree := &Tree{
-		arena: &nodeArena{
-			finalChildRefsCreated: 23,
-		},
-		parseRuntime: &ParseRuntime{
-			StopReason:     ParseStopAccepted,
-			FinalChildRefs: 7,
-			NodeLimit:      41,
-		},
-	}
-	stored := tree.rawParseRuntime()
-	if stored != tree.parseRuntime {
-		t.Fatal("internal runtime accessor returned a copy")
-	}
-	if stored.StopReason != ParseStopAccepted || stored.NodeLimit != 41 || stored.FinalChildRefs != 7 {
-		t.Fatalf("stored runtime = {stop:%q node_limit:%d child_refs:%d}", stored.StopReason, stored.NodeLimit, stored.FinalChildRefs)
-	}
-	public := tree.ParseRuntime()
-	if public.FinalChildRefs != 23 {
-		t.Fatalf("public FinalChildRefs = %d, want live arena count 23", public.FinalChildRefs)
-	}
-	if stored.FinalChildRefs != 7 {
-		t.Fatalf("public runtime overlay mutated stored FinalChildRefs to %d", stored.FinalChildRefs)
-	}
-}
-
-// TestNewTreeParseRuntimeDefaultsToStopNone confirms a Tree built directly
-// with NewTree (not through the parser) reports the same default StopReason
-// as a fresh parse result would before any parse loop wrote to it.
 func TestNewTreeParseRuntimeDefaultsToStopNone(t *testing.T) {
 	tree := NewTree(nil, []byte("x"), testLanguage())
 	defer tree.Release()
@@ -306,7 +221,7 @@ func TestTreeParseRuntimeConcurrentReads(t *testing.T) {
 func TestLeafNode(t *testing.T) {
 	lang := testLanguage()
 
-	n := NewLeafNode(
+	n := newTestLeafNode(
 		Symbol(1), // identifier
 		true,      // named
 		5, 10,
@@ -367,7 +282,7 @@ func TestLeafNode(t *testing.T) {
 }
 
 func TestNodeFlagAccessors(t *testing.T) {
-	n := NewLeafNode(Symbol(1), true, 0, 1, Point{}, Point{Row: 0, Column: 1})
+	n := newTestLeafNode(Symbol(1), true, 0, 1, Point{}, Point{Row: 0, Column: 1})
 	n.setExtra(true)
 	n.setDirty(true)
 	if !n.IsExtra() {
@@ -377,7 +292,7 @@ func TestNodeFlagAccessors(t *testing.T) {
 		t.Fatal("HasChanges should be true")
 	}
 
-	errNode := NewLeafNode(errorSymbol, false, 0, 1, Point{}, Point{Row: 0, Column: 1})
+	errNode := newTestLeafNode(errorSymbol, false, 0, 1, Point{}, Point{Row: 0, Column: 1})
 	if !errNode.IsError() {
 		t.Fatal("IsError should be true for errorSymbol node")
 	}
@@ -385,7 +300,7 @@ func TestNodeFlagAccessors(t *testing.T) {
 
 func TestLeafNodeTypeOutOfRange(t *testing.T) {
 	lang := testLanguage()
-	n := NewLeafNode(Symbol(999), true, 0, 1, Point{}, Point{Row: 0, Column: 1})
+	n := newTestLeafNode(Symbol(999), true, 0, 1, Point{}, Point{Row: 0, Column: 1})
 	if got := n.Type(lang); got != "" {
 		t.Errorf("Type out of range: got %q, want empty", got)
 	}
@@ -412,7 +327,7 @@ func TestLeafNodeTypeUnescapesPunctuationSymbols(t *testing.T) {
 	}
 
 	for _, tc := range tests {
-		n := NewLeafNode(tc.sym, true, 0, 1, Point{}, Point{Row: 0, Column: 1})
+		n := newTestLeafNode(tc.sym, true, 0, 1, Point{}, Point{Row: 0, Column: 1})
 		if got := n.Type(lang); got != tc.want {
 			t.Fatalf("Type(%d) = %q, want %q", tc.sym, got, tc.want)
 		}
@@ -420,10 +335,10 @@ func TestLeafNodeTypeUnescapesPunctuationSymbols(t *testing.T) {
 }
 
 func TestParentNode(t *testing.T) {
-	child0 := NewLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
-	child1 := NewLeafNode(Symbol(2), true, 4, 7, Point{Row: 0, Column: 4}, Point{Row: 0, Column: 7})
+	child0 := newTestLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
+	child1 := newTestLeafNode(Symbol(2), true, 4, 7, Point{Row: 0, Column: 4}, Point{Row: 0, Column: 7})
 
-	parent := NewParentNode(
+	parent := newTestParentNode(
 		Symbol(3), true,
 		[]*Node{child0, child1},
 		[]FieldID{FieldID(1), FieldID(2)}, // left, right
@@ -476,7 +391,7 @@ func TestParentNode(t *testing.T) {
 }
 
 func TestParentNodeEmptyChildren(t *testing.T) {
-	parent := NewParentNode(Symbol(3), true, nil, nil, 0)
+	parent := newTestParentNode(Symbol(3), true, nil, nil, 0)
 	if parent.StartByte() != 0 || parent.EndByte() != 0 {
 		t.Errorf("Empty parent bytes: got %d-%d, want 0-0", parent.StartByte(), parent.EndByte())
 	}
@@ -486,11 +401,11 @@ func TestParentNodeEmptyChildren(t *testing.T) {
 }
 
 func TestNamedChild(t *testing.T) {
-	named0 := NewLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
-	unnamed := NewLeafNode(Symbol(2), false, 3, 4, Point{Row: 0, Column: 3}, Point{Row: 0, Column: 4})
-	named1 := NewLeafNode(Symbol(1), true, 4, 7, Point{Row: 0, Column: 4}, Point{Row: 0, Column: 7})
+	named0 := newTestLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
+	unnamed := newTestLeafNode(Symbol(2), false, 3, 4, Point{Row: 0, Column: 3}, Point{Row: 0, Column: 4})
+	named1 := newTestLeafNode(Symbol(1), true, 4, 7, Point{Row: 0, Column: 4}, Point{Row: 0, Column: 7})
 
-	parent := NewParentNode(
+	parent := newTestParentNode(
 		Symbol(3), true,
 		[]*Node{named0, unnamed, named1},
 		[]FieldID{0, 0, 0},
@@ -509,10 +424,10 @@ func TestNamedChild(t *testing.T) {
 }
 
 func TestSiblingNavigation(t *testing.T) {
-	first := NewLeafNode(Symbol(1), true, 0, 1, Point{}, Point{Row: 0, Column: 1})
-	second := NewLeafNode(Symbol(2), true, 2, 3, Point{Row: 0, Column: 2}, Point{Row: 0, Column: 3})
-	third := NewLeafNode(Symbol(1), true, 4, 5, Point{Row: 0, Column: 4}, Point{Row: 0, Column: 5})
-	parent := NewParentNode(Symbol(3), true, []*Node{first, second, third}, nil, 0)
+	first := newTestLeafNode(Symbol(1), true, 0, 1, Point{}, Point{Row: 0, Column: 1})
+	second := newTestLeafNode(Symbol(2), true, 2, 3, Point{Row: 0, Column: 2}, Point{Row: 0, Column: 3})
+	third := newTestLeafNode(Symbol(1), true, 4, 5, Point{Row: 0, Column: 4}, Point{Row: 0, Column: 5})
+	parent := newTestParentNode(Symbol(3), true, []*Node{first, second, third}, nil, 0)
 
 	if first.PrevSibling() != nil {
 		t.Fatal("first.PrevSibling should be nil")
@@ -533,7 +448,7 @@ func TestSiblingNavigation(t *testing.T) {
 		t.Fatal("third.PrevSibling should return second")
 	}
 
-	leafWithoutParent := NewLeafNode(Symbol(1), true, 6, 7, Point{Row: 0, Column: 6}, Point{Row: 0, Column: 7})
+	leafWithoutParent := newTestLeafNode(Symbol(1), true, 6, 7, Point{Row: 0, Column: 6}, Point{Row: 0, Column: 7})
 	if leafWithoutParent.NextSibling() != nil {
 		t.Fatal("leaf without parent should have nil NextSibling")
 	}
@@ -546,89 +461,14 @@ func TestSiblingNavigation(t *testing.T) {
 	}
 }
 
-func TestDeferredParentLinksWireOnAccess(t *testing.T) {
-	arena := acquireNodeArena(arenaClassFull)
-	defer arena.Release()
-
-	first := newLeafNodeInArena(arena, Symbol(1), true, 0, 1, Point{}, Point{Row: 0, Column: 1})
-	second := newLeafNodeInArena(arena, Symbol(2), true, 2, 3, Point{Row: 0, Column: 2}, Point{Row: 0, Column: 3})
-	children := arena.allocNodeSliceNoClear(2)
-	children[0] = first
-	children[1] = second
-	parent := newParentNodeInArenaNoLinksWithFieldSources(arena, Symbol(3), true, children, nil, nil, 0, false)
-	arena.deferParentLinks(parent)
-
-	if first.parent != nil || second.parent != nil {
-		t.Fatal("expected deferred links to leave children unwired before access")
-	}
-	if got := first.Parent(); got != parent {
-		t.Fatalf("first.Parent() = %p, want %p", got, parent)
-	}
-	// First parent access now wires ALL deferred links once, under parentLinkMu
-	// (so the sibling is wired too). This replaced the previous per-path lazy
-	// wiring, which wrote parent pointers outside the lock and raced with
-	// concurrent Parent()/sibling reads on a freshly parsed java/python/ts/tsx
-	// tree (issue #93 parser-core sweep). The defer-until-first-access property
-	// is preserved (links stay unwired until the first access above).
-	if second.parent != parent {
-		t.Fatalf("expected first access to wire all links once; second.parent = %p, want %p", second.parent, parent)
-	}
-	if got := first.NextSibling(); got != second {
-		t.Fatalf("first.NextSibling() = %p, want %p", got, second)
-	}
-	if got := second.PrevSibling(); got != first {
-		t.Fatalf("second.PrevSibling() = %p, want %p", got, first)
-	}
-	if parent.Parent() != nil {
-		t.Fatal("root parent should remain nil after deferred wiring")
-	}
-}
-
-func TestFinalizeResultRootDefersSelectedLanguageParentLinks(t *testing.T) {
-	for _, name := range []string{"java", "python", "typescript", "tsx"} {
-		t.Run(name, func(t *testing.T) {
-			arena := acquireNodeArena(arenaClassFull)
-			defer arena.Release()
-
-			child := newLeafNodeInArena(arena, Symbol(1), true, 0, 1, Point{}, Point{Row: 0, Column: 1})
-			children := arena.allocNodeSliceNoClear(1)
-			children[0] = child
-			root := newParentNodeInArenaNoLinksWithFieldSources(arena, Symbol(2), true, children, nil, nil, 0, false)
-			parser := NewParser(&Language{Name: name})
-
-			parser.finalizeResultRoot(root, []byte("x"), nil, true, false, nil)
-
-			if !arena.parentLinksDeferred.Load() {
-				t.Fatalf("expected %s finalization to defer parent links", name)
-			}
-			if child.parent != nil {
-				t.Fatal("expected child parent link to stay unwired until access")
-			}
-			if got := child.Parent(); got != root {
-				t.Fatalf("child.Parent() = %p, want %p", got, root)
-			}
-			// First parent access wires ALL deferred links once (under
-			// parentLinkMu) and clears the flag — this replaced the previous
-			// lazy per-path wiring, which wrote parent pointers outside the lock
-			// and raced with concurrent Parent()/sibling reads (issue #93 sweep).
-			if arena.parentLinksDeferred.Load() {
-				t.Fatal("expected first parent access to wire all links once and clear the deferred flag")
-			}
-			if child.parent != root {
-				t.Fatalf("expected child parent link wired to root after access; got %p", child.parent)
-			}
-		})
-	}
-}
-
 func TestChildByFieldName(t *testing.T) {
 	lang := testLanguage()
 
-	leftChild := NewLeafNode(Symbol(1), true, 0, 1, Point{}, Point{Row: 0, Column: 1})
-	opChild := NewLeafNode(Symbol(2), false, 1, 2, Point{Row: 0, Column: 1}, Point{Row: 0, Column: 2})
-	rightChild := NewLeafNode(Symbol(1), true, 2, 3, Point{Row: 0, Column: 2}, Point{Row: 0, Column: 3})
+	leftChild := newTestLeafNode(Symbol(1), true, 0, 1, Point{}, Point{Row: 0, Column: 1})
+	opChild := newTestLeafNode(Symbol(2), false, 1, 2, Point{Row: 0, Column: 1}, Point{Row: 0, Column: 2})
+	rightChild := newTestLeafNode(Symbol(1), true, 2, 3, Point{Row: 0, Column: 2}, Point{Row: 0, Column: 3})
 
-	parent := NewParentNode(
+	parent := newTestParentNode(
 		Symbol(3), true,
 		[]*Node{leftChild, opChild, rightChild},
 		[]FieldID{FieldID(1), FieldID(3), FieldID(2)}, // left, operator, right
@@ -651,7 +491,7 @@ func TestChildByFieldName(t *testing.T) {
 
 func TestText(t *testing.T) {
 	source := []byte("hello world")
-	n := NewLeafNode(Symbol(1), true, 6, 11, Point{Row: 0, Column: 6}, Point{Row: 0, Column: 11})
+	n := newTestLeafNode(Symbol(1), true, 6, 11, Point{Row: 0, Column: 6}, Point{Row: 0, Column: 11})
 
 	if got := n.Text(source); got != "world" {
 		t.Errorf("Text: got %q, want %q", got, "world")
@@ -673,22 +513,22 @@ func TestTextReturnsEmptyForOutOfBoundsRange(t *testing.T) {
 	}{
 		{
 			name:   "end beyond source",
-			node:   NewLeafNode(Symbol(1), true, 2, 8, Point{}, Point{}),
+			node:   newTestLeafNode(Symbol(1), true, 2, 8, Point{}, Point{}),
 			source: []byte("hello"),
 		},
 		{
 			name:   "start beyond source",
-			node:   NewLeafNode(Symbol(1), true, 8, 8, Point{}, Point{}),
+			node:   newTestLeafNode(Symbol(1), true, 8, 8, Point{}, Point{}),
 			source: []byte("hello"),
 		},
 		{
 			name:   "end before start",
-			node:   NewLeafNode(Symbol(1), true, 4, 2, Point{}, Point{}),
+			node:   newTestLeafNode(Symbol(1), true, 4, 2, Point{}, Point{}),
 			source: []byte("hello"),
 		},
 		{
 			name:   "nil source with non-empty range",
-			node:   NewLeafNode(Symbol(1), true, 0, 1, Point{}, Point{}),
+			node:   newTestLeafNode(Symbol(1), true, 0, 1, Point{}, Point{}),
 			source: nil,
 		},
 	}
@@ -703,7 +543,7 @@ func TestTextReturnsEmptyForOutOfBoundsRange(t *testing.T) {
 }
 
 func TestTreeReleaseClearsRoot(t *testing.T) {
-	root := NewLeafNode(Symbol(1), true, 0, 1, Point{}, Point{Row: 0, Column: 1})
+	root := newTestLeafNode(Symbol(1), true, 0, 1, Point{}, Point{Row: 0, Column: 1})
 	tree := NewTree(root, []byte("x"), testLanguage())
 	if tree.RootNode() == nil {
 		t.Fatal("precondition: root should be non-nil")
@@ -718,10 +558,10 @@ func TestTreeReleaseClearsRoot(t *testing.T) {
 
 func TestNodeSExpr(t *testing.T) {
 	lang := testLanguage()
-	left := NewLeafNode(Symbol(1), true, 0, 1, Point{}, Point{Row: 0, Column: 1})
-	op := NewLeafNode(Symbol(2), false, 1, 2, Point{Row: 0, Column: 1}, Point{Row: 0, Column: 2})
-	right := NewLeafNode(Symbol(1), true, 2, 3, Point{Row: 0, Column: 2}, Point{Row: 0, Column: 3})
-	root := NewParentNode(Symbol(3), true, []*Node{left, op, right}, nil, 0)
+	left := newTestLeafNode(Symbol(1), true, 0, 1, Point{}, Point{Row: 0, Column: 1})
+	op := newTestLeafNode(Symbol(2), false, 1, 2, Point{Row: 0, Column: 1}, Point{Row: 0, Column: 2})
+	right := newTestLeafNode(Symbol(1), true, 2, 3, Point{Row: 0, Column: 2}, Point{Row: 0, Column: 3})
+	root := newTestParentNode(Symbol(3), true, []*Node{left, op, right}, nil, 0)
 
 	if got, want := root.SExpr(lang), "(expression (identifier) (identifier))"; got != want {
 		t.Fatalf("SExpr: got %q, want %q", got, want)
@@ -731,12 +571,12 @@ func TestNodeSExpr(t *testing.T) {
 func TestNodeSExprIncludesErrorRootAndChildren(t *testing.T) {
 	lang := testLanguage()
 	for _, named := range []bool{false, true} {
-		leaf := NewLeafNode(Symbol(1), true, 0, 1, Point{}, Point{Column: 1})
-		errNode := NewParentNode(errorSymbol, named, []*Node{leaf}, nil, 0)
+		leaf := newTestLeafNode(Symbol(1), true, 0, 1, Point{}, Point{Column: 1})
+		errNode := newTestParentNode(errorSymbol, named, []*Node{leaf}, nil, 0)
 		if got, want := errNode.SExpr(lang), "(ERROR (identifier))"; got != want {
 			t.Fatalf("ERROR named=%t: SExpr = %q, want %q", named, got, want)
 		}
-		root := NewParentNode(Symbol(3), true, []*Node{errNode}, nil, 0)
+		root := newTestParentNode(Symbol(3), true, []*Node{errNode}, nil, 0)
 		if got, want := root.SExpr(lang), "(expression (ERROR (identifier)))"; got != want {
 			t.Fatalf("ERROR child named=%t: SExpr = %q, want %q", named, got, want)
 		}
@@ -749,7 +589,7 @@ func TestNodeSExprIncludesErrorRootAndChildren(t *testing.T) {
 // ask strings.Builder.Grow for a multi-gigabyte pre-allocation.
 func TestSExprInvertedSpanDoesNotOverAllocate(t *testing.T) {
 	lang := testLanguage()
-	n := NewLeafNode(Symbol(1), true, 10, 5, Point{}, Point{})
+	n := newTestLeafNode(Symbol(1), true, 10, 5, Point{}, Point{})
 
 	if got, want := n.SExpr(lang), "(identifier)"; got != want {
 		t.Fatalf("SExpr: got %q, want %q", got, want)
@@ -763,11 +603,11 @@ func TestSExprInvertedSpanDoesNotOverAllocate(t *testing.T) {
 }
 
 func TestNewParentNodeDropsNilChildren(t *testing.T) {
-	left := NewLeafNode(Symbol(1), true, 0, 1, Point{}, Point{Row: 0, Column: 1})
-	right := NewLeafNode(Symbol(1), true, 1, 2, Point{Row: 0, Column: 1}, Point{Row: 0, Column: 2})
+	left := newTestLeafNode(Symbol(1), true, 0, 1, Point{}, Point{Row: 0, Column: 1})
+	right := newTestLeafNode(Symbol(1), true, 1, 2, Point{Row: 0, Column: 1}, Point{Row: 0, Column: 2})
 	fieldIDs := []FieldID{1, 0, 2}
 
-	root := NewParentNode(Symbol(3), true, []*Node{left, nil, right}, fieldIDs, 0)
+	root := newTestParentNode(Symbol(3), true, []*Node{left, nil, right}, fieldIDs, 0)
 
 	if got, want := root.ChildCount(), 2; got != want {
 		t.Fatalf("ChildCount: got %d, want %d", got, want)
@@ -789,8 +629,8 @@ func TestTree(t *testing.T) {
 	lang := testLanguage()
 	source := []byte("x + y")
 
-	leaf := NewLeafNode(Symbol(1), true, 0, 1, Point{}, Point{Row: 0, Column: 1})
-	root := NewParentNode(Symbol(4), true, []*Node{leaf}, nil, 0)
+	leaf := newTestLeafNode(Symbol(1), true, 0, 1, Point{}, Point{Row: 0, Column: 1})
+	root := newTestParentNode(Symbol(4), true, []*Node{leaf}, nil, 0)
 
 	tree := NewTree(root, source, lang)
 
@@ -820,9 +660,9 @@ func TestReusableTreeEditScratch(t *testing.T) {
 
 func TestTreeCopyIndependentNodes(t *testing.T) {
 	lang := testLanguage()
-	left := NewLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
-	right := NewLeafNode(Symbol(2), true, 3, 6, Point{Row: 0, Column: 3}, Point{Row: 0, Column: 6})
-	root := NewParentNode(Symbol(3), true, []*Node{left, right}, nil, 0)
+	left := newTestLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
+	right := newTestLeafNode(Symbol(2), true, 3, 6, Point{Row: 0, Column: 3}, Point{Row: 0, Column: 6})
+	root := newTestParentNode(Symbol(3), true, []*Node{left, right}, nil, 0)
 	tree := NewTree(root, []byte("abcdef"), lang)
 	tree.Edit(InputEdit{
 		StartByte:   3,
@@ -869,7 +709,7 @@ func TestTreeCopyIndependentNodes(t *testing.T) {
 }
 
 func TestTreeCopyWithoutCoreKeepsPoolCheckout(t *testing.T) {
-	root := NewLeafNode(1, true, 0, 1, Point{}, Point{Column: 1})
+	root := newTestLeafNode(1, true, 0, 1, Point{}, Point{Column: 1})
 	tree := NewTree(root, []byte("x"), testLanguage())
 	defer tree.Release()
 	a := acquireNodeArena(arenaClassIncremental)
@@ -896,7 +736,7 @@ func TestTreeCopyWithoutCoreKeepsPoolCheckout(t *testing.T) {
 
 func TestTreeCopySurvivesOriginalRelease(t *testing.T) {
 	lang := testLanguage()
-	root := NewLeafNode(Symbol(1), true, 0, 1, Point{}, Point{Row: 0, Column: 1})
+	root := newTestLeafNode(Symbol(1), true, 0, 1, Point{}, Point{Row: 0, Column: 1})
 	tree := NewTree(root, []byte("x"), lang)
 	cp := tree.Copy()
 	if cp == nil || cp.RootNode() == nil {
@@ -914,9 +754,9 @@ func TestTreeCopySurvivesOriginalRelease(t *testing.T) {
 
 func TestTreeRootNodeWithOffsetShiftsDescendants(t *testing.T) {
 	lang := testLanguage()
-	a := NewLeafNode(Symbol(1), true, 1, 3, Point{Row: 0, Column: 1}, Point{Row: 0, Column: 3})
-	b := NewLeafNode(Symbol(2), true, 4, 8, Point{Row: 1, Column: 0}, Point{Row: 1, Column: 4})
-	root := NewParentNode(Symbol(3), true, []*Node{a, b}, nil, 0)
+	a := newTestLeafNode(Symbol(1), true, 1, 3, Point{Row: 0, Column: 1}, Point{Row: 0, Column: 3})
+	b := newTestLeafNode(Symbol(2), true, 4, 8, Point{Row: 1, Column: 0}, Point{Row: 1, Column: 4})
+	root := newTestParentNode(Symbol(3), true, []*Node{a, b}, nil, 0)
 	tree := NewTree(root, []byte("abcdefgh"), lang)
 
 	offset := tree.RootNodeWithOffset(10, Point{Row: 3, Column: 7})
@@ -983,10 +823,10 @@ func TestTreeRootNodeWithOffsetFollowsPointAdd(t *testing.T) {
 	// is on row 2, so the root starts on a row above zero.
 	build := func(leadingRows uint32) *Tree {
 		r := leadingRows
-		a := NewLeafNode(Symbol(1), true, 4, 6, Point{Row: r, Column: 2}, Point{Row: r, Column: 4})
-		b := NewLeafNode(Symbol(2), true, 7, 9, Point{Row: r, Column: 5}, Point{Row: r, Column: 7})
-		c := NewLeafNode(Symbol(1), true, 12, 14, Point{Row: r + 1, Column: 2}, Point{Row: r + 1, Column: 4})
-		root := NewParentNode(Symbol(3), true, []*Node{a, b, c}, nil, 0)
+		a := newTestLeafNode(Symbol(1), true, 4, 6, Point{Row: r, Column: 2}, Point{Row: r, Column: 4})
+		b := newTestLeafNode(Symbol(2), true, 7, 9, Point{Row: r, Column: 5}, Point{Row: r, Column: 7})
+		c := newTestLeafNode(Symbol(1), true, 12, 14, Point{Row: r + 1, Column: 2}, Point{Row: r + 1, Column: 4})
+		root := newTestParentNode(Symbol(3), true, []*Node{a, b, c}, nil, 0)
 		return NewTree(root, []byte("x\n\n  ab cd\n  ef\n"), lang)
 	}
 	offsets := []Point{{Row: 0, Column: 5}, {Row: 2, Column: 5}, {Row: 2, Column: 0}, {Row: 1}}
@@ -1016,9 +856,9 @@ func TestTreeRootNodeWithOffsetFollowsPointAdd(t *testing.T) {
 // C adds positions as unsigned 32-bit values, so they wrap on overflow.
 func TestTreeRootNodeWithOffsetWrapsLikeC(t *testing.T) {
 	const max = ^uint32(0)
-	leaf := NewLeafNode(Symbol(1), true, 0, 1, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 1})
-	next := NewLeafNode(Symbol(2), true, 2, 3, Point{Row: 1, Column: 0}, Point{Row: 1, Column: 1})
-	root := NewParentNode(Symbol(3), true, []*Node{leaf, next}, nil, 0)
+	leaf := newTestLeafNode(Symbol(1), true, 0, 1, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 1})
+	next := newTestLeafNode(Symbol(2), true, 2, 3, Point{Row: 1, Column: 0}, Point{Row: 1, Column: 1})
+	root := newTestParentNode(Symbol(3), true, []*Node{leaf, next}, nil, 0)
 	tree := NewTree(root, []byte("1\n2"), testLanguage())
 	for _, tc := range []struct {
 		name         string
@@ -1046,9 +886,9 @@ func TestTreeRootNodeWithOffsetWrapsLikeC(t *testing.T) {
 
 func TestTreeWriteDOT(t *testing.T) {
 	lang := testLanguage()
-	left := NewLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
-	right := NewLeafNode(Symbol(2), true, 3, 6, Point{Row: 0, Column: 3}, Point{Row: 0, Column: 6})
-	root := NewParentNode(Symbol(3), true, []*Node{left, right}, nil, 0)
+	left := newTestLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
+	right := newTestLeafNode(Symbol(2), true, 3, 6, Point{Row: 0, Column: 3}, Point{Row: 0, Column: 6})
+	root := newTestParentNode(Symbol(3), true, []*Node{left, right}, nil, 0)
 	tree := NewTree(root, []byte("abcdef"), lang)
 
 	dot := tree.DOT(lang)
@@ -1065,10 +905,10 @@ func TestTreeWriteDOT(t *testing.T) {
 
 func TestDescendantForByteRange(t *testing.T) {
 	lang := testLanguage()
-	left := NewLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
-	inner := NewLeafNode(Symbol(2), true, 4, 7, Point{Row: 1, Column: 0}, Point{Row: 1, Column: 3})
-	right := NewParentNode(Symbol(3), true, []*Node{inner}, nil, 0)
-	root := NewParentNode(Symbol(4), true, []*Node{left, right}, nil, 0)
+	left := newTestLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
+	inner := newTestLeafNode(Symbol(2), true, 4, 7, Point{Row: 1, Column: 0}, Point{Row: 1, Column: 3})
+	right := newTestParentNode(Symbol(3), true, []*Node{inner}, nil, 0)
+	root := newTestParentNode(Symbol(4), true, []*Node{left, right}, nil, 0)
 	tree := NewTree(root, []byte("abc\ndef"), lang)
 
 	got := tree.RootNode().DescendantForByteRange(4, 6)
@@ -1083,10 +923,10 @@ func TestDescendantForByteRange(t *testing.T) {
 
 func TestNodeAtByte(t *testing.T) {
 	lang := testLanguage()
-	left := NewLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
-	inner := NewLeafNode(Symbol(2), true, 4, 7, Point{Row: 1, Column: 0}, Point{Row: 1, Column: 3})
-	right := NewParentNode(Symbol(3), true, []*Node{inner}, nil, 0)
-	root := NewParentNode(Symbol(4), true, []*Node{left, right}, nil, 0)
+	left := newTestLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
+	inner := newTestLeafNode(Symbol(2), true, 4, 7, Point{Row: 1, Column: 0}, Point{Row: 1, Column: 3})
+	right := newTestParentNode(Symbol(3), true, []*Node{inner}, nil, 0)
+	root := newTestParentNode(Symbol(4), true, []*Node{left, right}, nil, 0)
 	tree := NewTree(root, []byte("abc\ndef"), lang)
 
 	if got := root.NodeAtByte(5); got != inner {
@@ -1104,10 +944,10 @@ func TestNodeAtByte(t *testing.T) {
 }
 
 func TestDescendantForPointRange(t *testing.T) {
-	left := NewLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
-	inner := NewLeafNode(Symbol(2), true, 4, 7, Point{Row: 1, Column: 0}, Point{Row: 1, Column: 3})
-	right := NewParentNode(Symbol(3), true, []*Node{inner}, nil, 0)
-	root := NewParentNode(Symbol(4), true, []*Node{left, right}, nil, 0)
+	left := newTestLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
+	inner := newTestLeafNode(Symbol(2), true, 4, 7, Point{Row: 1, Column: 0}, Point{Row: 1, Column: 3})
+	right := newTestParentNode(Symbol(3), true, []*Node{inner}, nil, 0)
+	root := newTestParentNode(Symbol(4), true, []*Node{left, right}, nil, 0)
 
 	got := root.DescendantForPointRange(Point{Row: 1, Column: 0}, Point{Row: 1, Column: 2})
 	if got != inner {
@@ -1117,28 +957,28 @@ func TestDescendantForPointRange(t *testing.T) {
 
 func TestHasErrorPropagation(t *testing.T) {
 	// Create a child with an error.
-	errChild := NewLeafNode(Symbol(5), true, 0, 1, Point{}, Point{Row: 0, Column: 1})
+	errChild := newTestLeafNode(Symbol(5), true, 0, 1, Point{}, Point{Row: 0, Column: 1})
 	errChild.setHasError(true)
 
-	normalChild := NewLeafNode(Symbol(1), true, 1, 2, Point{Row: 0, Column: 1}, Point{Row: 0, Column: 2})
+	normalChild := newTestLeafNode(Symbol(1), true, 1, 2, Point{Row: 0, Column: 1}, Point{Row: 0, Column: 2})
 
-	parent := NewParentNode(Symbol(3), true, []*Node{errChild, normalChild}, nil, 0)
+	parent := newTestParentNode(Symbol(3), true, []*Node{errChild, normalChild}, nil, 0)
 	if !parent.HasError() {
 		t.Error("Parent HasError: got false, want true (child has error)")
 	}
 
 	// Normal case: no error children → parent has no error.
-	clean0 := NewLeafNode(Symbol(1), true, 0, 1, Point{}, Point{Row: 0, Column: 1})
-	clean1 := NewLeafNode(Symbol(2), true, 1, 2, Point{Row: 0, Column: 1}, Point{Row: 0, Column: 2})
-	cleanParent := NewParentNode(Symbol(3), true, []*Node{clean0, clean1}, nil, 0)
+	clean0 := newTestLeafNode(Symbol(1), true, 0, 1, Point{}, Point{Row: 0, Column: 1})
+	clean1 := newTestLeafNode(Symbol(2), true, 1, 2, Point{Row: 0, Column: 1}, Point{Row: 0, Column: 2})
+	cleanParent := newTestParentNode(Symbol(3), true, []*Node{clean0, clean1}, nil, 0)
 	if cleanParent.HasError() {
 		t.Error("Clean parent HasError: got true, want false")
 	}
 }
 
 func TestOutOfRange(t *testing.T) {
-	child := NewLeafNode(Symbol(1), true, 0, 1, Point{}, Point{Row: 0, Column: 1})
-	parent := NewParentNode(Symbol(3), true, []*Node{child}, nil, 0)
+	child := newTestLeafNode(Symbol(1), true, 0, 1, Point{}, Point{Row: 0, Column: 1})
+	parent := newTestParentNode(Symbol(3), true, []*Node{child}, nil, 0)
 
 	if parent.Child(-1) != nil {
 		t.Error("Child(-1): expected nil")
@@ -1162,14 +1002,14 @@ func TestOutOfRange(t *testing.T) {
 func TestDiffChangedRangesIdenticalTrees(t *testing.T) {
 	lang := testLanguage()
 	// Build two identical trees: program -> [identifier, number]
-	oldLeaf0 := NewLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
-	oldLeaf1 := NewLeafNode(Symbol(2), true, 4, 7, Point{Row: 0, Column: 4}, Point{Row: 0, Column: 7})
-	oldRoot := NewParentNode(Symbol(4), true, []*Node{oldLeaf0, oldLeaf1}, nil, 0)
+	oldLeaf0 := newTestLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
+	oldLeaf1 := newTestLeafNode(Symbol(2), true, 4, 7, Point{Row: 0, Column: 4}, Point{Row: 0, Column: 7})
+	oldRoot := newTestParentNode(Symbol(4), true, []*Node{oldLeaf0, oldLeaf1}, nil, 0)
 	oldTree := NewTree(oldRoot, []byte("abc def"), lang)
 
-	newLeaf0 := NewLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
-	newLeaf1 := NewLeafNode(Symbol(2), true, 4, 7, Point{Row: 0, Column: 4}, Point{Row: 0, Column: 7})
-	newRoot := NewParentNode(Symbol(4), true, []*Node{newLeaf0, newLeaf1}, nil, 0)
+	newLeaf0 := newTestLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
+	newLeaf1 := newTestLeafNode(Symbol(2), true, 4, 7, Point{Row: 0, Column: 4}, Point{Row: 0, Column: 7})
+	newRoot := newTestParentNode(Symbol(4), true, []*Node{newLeaf0, newLeaf1}, nil, 0)
 	newTree := NewTree(newRoot, []byte("abc def"), lang)
 
 	ranges := DiffChangedRanges(oldTree, newTree)
@@ -1182,9 +1022,9 @@ func TestDiffChangedRangesLeafChanged(t *testing.T) {
 	lang := testLanguage()
 
 	// Old tree: program -> [identifier(0-3), number(4-7)]
-	oldLeaf0 := NewLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
-	oldLeaf1 := NewLeafNode(Symbol(2), true, 4, 7, Point{Row: 0, Column: 4}, Point{Row: 0, Column: 7})
-	oldRoot := NewParentNode(Symbol(4), true, []*Node{oldLeaf0, oldLeaf1}, nil, 0)
+	oldLeaf0 := newTestLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
+	oldLeaf1 := newTestLeafNode(Symbol(2), true, 4, 7, Point{Row: 0, Column: 4}, Point{Row: 0, Column: 7})
+	oldRoot := newTestParentNode(Symbol(4), true, []*Node{oldLeaf0, oldLeaf1}, nil, 0)
 	oldTree := NewTree(oldRoot, []byte("abc 123"), lang)
 
 	// Simulate an edit in the second leaf: "123" -> "4567" (bytes 4-7 -> 4-8)
@@ -1198,9 +1038,9 @@ func TestDiffChangedRangesLeafChanged(t *testing.T) {
 	})
 
 	// New tree: program -> [identifier(0-3), number(4-8)]
-	newLeaf0 := NewLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
-	newLeaf1 := NewLeafNode(Symbol(2), true, 4, 8, Point{Row: 0, Column: 4}, Point{Row: 0, Column: 8})
-	newRoot := NewParentNode(Symbol(4), true, []*Node{newLeaf0, newLeaf1}, nil, 0)
+	newLeaf0 := newTestLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
+	newLeaf1 := newTestLeafNode(Symbol(2), true, 4, 8, Point{Row: 0, Column: 4}, Point{Row: 0, Column: 8})
+	newRoot := newTestParentNode(Symbol(4), true, []*Node{newLeaf0, newLeaf1}, nil, 0)
 	newTree := NewTree(newRoot, []byte("abc 4567"), lang)
 
 	ranges := DiffChangedRanges(oldTree, newTree)
@@ -1217,9 +1057,9 @@ func TestDiffChangedRangesStructureChanged(t *testing.T) {
 	lang := testLanguage()
 
 	// Old tree: program -> [identifier(0-3), number(4-7)]
-	oldLeaf0 := NewLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
-	oldLeaf1 := NewLeafNode(Symbol(2), true, 4, 7, Point{Row: 0, Column: 4}, Point{Row: 0, Column: 7})
-	oldRoot := NewParentNode(Symbol(4), true, []*Node{oldLeaf0, oldLeaf1}, nil, 0)
+	oldLeaf0 := newTestLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
+	oldLeaf1 := newTestLeafNode(Symbol(2), true, 4, 7, Point{Row: 0, Column: 4}, Point{Row: 0, Column: 7})
+	oldRoot := newTestParentNode(Symbol(4), true, []*Node{oldLeaf0, oldLeaf1}, nil, 0)
 	oldTree := NewTree(oldRoot, []byte("abc 123"), lang)
 
 	// Simulate an edit — mark the root as dirty
@@ -1234,10 +1074,10 @@ func TestDiffChangedRangesStructureChanged(t *testing.T) {
 
 	// New tree: program -> [identifier(0-3), expression(4-7), number(8-11)]
 	// Different child count (3 vs 2) -> entire root range reported
-	newLeaf0 := NewLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
-	newLeaf1 := NewLeafNode(Symbol(3), true, 4, 7, Point{Row: 0, Column: 4}, Point{Row: 0, Column: 7})
-	newLeaf2 := NewLeafNode(Symbol(2), true, 8, 11, Point{Row: 0, Column: 8}, Point{Row: 0, Column: 11})
-	newRoot := NewParentNode(Symbol(4), true, []*Node{newLeaf0, newLeaf1, newLeaf2}, nil, 0)
+	newLeaf0 := newTestLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
+	newLeaf1 := newTestLeafNode(Symbol(3), true, 4, 7, Point{Row: 0, Column: 4}, Point{Row: 0, Column: 7})
+	newLeaf2 := newTestLeafNode(Symbol(2), true, 8, 11, Point{Row: 0, Column: 8}, Point{Row: 0, Column: 11})
+	newRoot := newTestParentNode(Symbol(4), true, []*Node{newLeaf0, newLeaf1, newLeaf2}, nil, 0)
 	newTree := NewTree(newRoot, []byte("abc expr 123"), lang)
 
 	ranges := DiffChangedRanges(oldTree, newTree)
@@ -1254,15 +1094,15 @@ func TestDiffChangedRangesSymbolChanged(t *testing.T) {
 	lang := testLanguage()
 
 	// Old tree: program -> [identifier(0-3)]
-	oldLeaf := NewLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
+	oldLeaf := newTestLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
 	oldLeaf.setDirty(true) // simulate edit marking
-	oldRoot := NewParentNode(Symbol(4), true, []*Node{oldLeaf}, nil, 0)
+	oldRoot := newTestParentNode(Symbol(4), true, []*Node{oldLeaf}, nil, 0)
 	oldRoot.setDirty(true)
 	oldTree := NewTree(oldRoot, []byte("abc"), lang)
 
 	// New tree: program -> [number(0-3)] — same position, different symbol
-	newLeaf := NewLeafNode(Symbol(2), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
-	newRoot := NewParentNode(Symbol(4), true, []*Node{newLeaf}, nil, 0)
+	newLeaf := newTestLeafNode(Symbol(2), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
+	newRoot := newTestParentNode(Symbol(4), true, []*Node{newLeaf}, nil, 0)
 	newTree := NewTree(newRoot, []byte("123"), lang)
 
 	ranges := DiffChangedRanges(oldTree, newTree)
@@ -1276,8 +1116,8 @@ func TestDiffChangedRangesSymbolChanged(t *testing.T) {
 
 func TestDiffChangedRangesNilTrees(t *testing.T) {
 	lang := testLanguage()
-	leaf := NewLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
-	root := NewParentNode(Symbol(4), true, []*Node{leaf}, nil, 0)
+	leaf := newTestLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
+	root := newTestParentNode(Symbol(4), true, []*Node{leaf}, nil, 0)
 	tree := NewTree(root, []byte("abc"), lang)
 
 	if ranges := DiffChangedRanges(nil, tree); ranges != nil {
@@ -1304,10 +1144,10 @@ func TestDiffChangedRangesMultipleChanges(t *testing.T) {
 	lang := testLanguage()
 
 	// Old tree: program -> [identifier(0-3), number(4-7), identifier(8-11)]
-	oldLeaf0 := NewLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
-	oldLeaf1 := NewLeafNode(Symbol(2), true, 4, 7, Point{Row: 0, Column: 4}, Point{Row: 0, Column: 7})
-	oldLeaf2 := NewLeafNode(Symbol(1), true, 8, 11, Point{Row: 0, Column: 8}, Point{Row: 0, Column: 11})
-	oldRoot := NewParentNode(Symbol(4), true, []*Node{oldLeaf0, oldLeaf1, oldLeaf2}, nil, 0)
+	oldLeaf0 := newTestLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
+	oldLeaf1 := newTestLeafNode(Symbol(2), true, 4, 7, Point{Row: 0, Column: 4}, Point{Row: 0, Column: 7})
+	oldLeaf2 := newTestLeafNode(Symbol(1), true, 8, 11, Point{Row: 0, Column: 8}, Point{Row: 0, Column: 11})
+	oldRoot := newTestParentNode(Symbol(4), true, []*Node{oldLeaf0, oldLeaf1, oldLeaf2}, nil, 0)
 	oldTree := NewTree(oldRoot, []byte("abc 123 def"), lang)
 
 	// Mark first and third children as dirty (simulating edits to non-adjacent ranges)
@@ -1316,10 +1156,10 @@ func TestDiffChangedRangesMultipleChanges(t *testing.T) {
 	oldRoot.setDirty(true)
 
 	// New tree: first and third leaves have different byte ranges
-	newLeaf0 := NewLeafNode(Symbol(1), true, 0, 4, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 4})
-	newLeaf1 := NewLeafNode(Symbol(2), true, 5, 8, Point{Row: 0, Column: 5}, Point{Row: 0, Column: 8})
-	newLeaf2 := NewLeafNode(Symbol(1), true, 9, 13, Point{Row: 0, Column: 9}, Point{Row: 0, Column: 13})
-	newRoot := NewParentNode(Symbol(4), true, []*Node{newLeaf0, newLeaf1, newLeaf2}, nil, 0)
+	newLeaf0 := newTestLeafNode(Symbol(1), true, 0, 4, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 4})
+	newLeaf1 := newTestLeafNode(Symbol(2), true, 5, 8, Point{Row: 0, Column: 5}, Point{Row: 0, Column: 8})
+	newLeaf2 := newTestLeafNode(Symbol(1), true, 9, 13, Point{Row: 0, Column: 9}, Point{Row: 0, Column: 13})
+	newRoot := newTestParentNode(Symbol(4), true, []*Node{newLeaf0, newLeaf1, newLeaf2}, nil, 0)
 	newTree := NewTree(newRoot, []byte("abcd 123 defg"), lang)
 
 	ranges := DiffChangedRanges(oldTree, newTree)
@@ -1345,18 +1185,18 @@ func TestDiffChangedRangesCoalescing(t *testing.T) {
 	lang := testLanguage()
 
 	// Two adjacent changed children should be coalesced into one range.
-	oldLeaf0 := NewLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
-	oldLeaf1 := NewLeafNode(Symbol(2), true, 3, 6, Point{Row: 0, Column: 3}, Point{Row: 0, Column: 6})
-	oldRoot := NewParentNode(Symbol(4), true, []*Node{oldLeaf0, oldLeaf1}, nil, 0)
+	oldLeaf0 := newTestLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
+	oldLeaf1 := newTestLeafNode(Symbol(2), true, 3, 6, Point{Row: 0, Column: 3}, Point{Row: 0, Column: 6})
+	oldRoot := newTestParentNode(Symbol(4), true, []*Node{oldLeaf0, oldLeaf1}, nil, 0)
 	oldLeaf0.setDirty(true)
 	oldLeaf1.setDirty(true)
 	oldRoot.setDirty(true)
 	oldTree := NewTree(oldRoot, []byte("abcdef"), lang)
 
 	// New tree: same structure but different byte ranges
-	newLeaf0 := NewLeafNode(Symbol(1), true, 0, 4, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 4})
-	newLeaf1 := NewLeafNode(Symbol(2), true, 4, 8, Point{Row: 0, Column: 4}, Point{Row: 0, Column: 8})
-	newRoot := NewParentNode(Symbol(4), true, []*Node{newLeaf0, newLeaf1}, nil, 0)
+	newLeaf0 := newTestLeafNode(Symbol(1), true, 0, 4, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 4})
+	newLeaf1 := newTestLeafNode(Symbol(2), true, 4, 8, Point{Row: 0, Column: 4}, Point{Row: 0, Column: 8})
+	newRoot := newTestParentNode(Symbol(4), true, []*Node{newLeaf0, newLeaf1}, nil, 0)
 	newTree := NewTree(newRoot, []byte("abcdEFGH"), lang)
 
 	ranges := DiffChangedRanges(oldTree, newTree)
@@ -1371,7 +1211,7 @@ func TestDiffChangedRangesCoalescing(t *testing.T) {
 
 func TestTreeChangedRanges(t *testing.T) {
 	lang := testLanguage()
-	root := NewLeafNode(Symbol(1), true, 0, 6, Point{}, Point{Row: 0, Column: 6})
+	root := newTestLeafNode(Symbol(1), true, 0, 6, Point{}, Point{Row: 0, Column: 6})
 	tree := NewTree(root, []byte("abcdef"), lang)
 
 	tree.Edit(InputEdit{
@@ -1407,7 +1247,7 @@ func TestTreeChangedRanges(t *testing.T) {
 // frozen in the coordinates that existed when it was recorded.
 func TestTreeChangedRangesLaterEditPrecedesEarlierOne(t *testing.T) {
 	lang := testLanguage()
-	root := NewLeafNode(Symbol(1), true, 0, 10, Point{}, Point{Row: 0, Column: 10})
+	root := newTestLeafNode(Symbol(1), true, 0, 10, Point{}, Point{Row: 0, Column: 10})
 	tree := NewTree(root, []byte("abcdefghij"), lang)
 
 	// First recorded edit: a same-length replacement late in the source.
@@ -1448,9 +1288,9 @@ func TestTreeChangedRangesLaterEditPrecedesEarlierOne(t *testing.T) {
 }
 
 func TestTreeEditShiftsPointsAfterMultilineInsertion(t *testing.T) {
-	left := NewLeafNode(Symbol(1), true, 0, 1, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 1})
-	right := NewLeafNode(Symbol(2), true, 2, 3, Point{Row: 1, Column: 0}, Point{Row: 1, Column: 1})
-	root := NewParentNode(Symbol(3), true, []*Node{left, right}, nil, 0)
+	left := newTestLeafNode(Symbol(1), true, 0, 1, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 1})
+	right := newTestLeafNode(Symbol(2), true, 2, 3, Point{Row: 1, Column: 0}, Point{Row: 1, Column: 1})
+	root := newTestParentNode(Symbol(3), true, []*Node{left, right}, nil, 0)
 	tree := NewTree(root, []byte("a\nb"), testLanguage())
 
 	tree.Edit(InputEdit{
@@ -1472,10 +1312,10 @@ func TestTreeEditShiftsPointsAfterMultilineInsertion(t *testing.T) {
 		t.Fatalf("right EndPoint = %+v, want %+v", got, want)
 	}
 
-	left = NewLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 1, Column: 1})
-	right = NewLeafNode(Symbol(2), true, 3, 4, Point{Row: 1, Column: 1}, Point{Row: 1, Column: 2})
-	last := NewLeafNode(Symbol(3), true, 5, 6, Point{Row: 2, Column: 0}, Point{Row: 2, Column: 1})
-	root = NewParentNode(Symbol(4), true, []*Node{left, right, last}, nil, 0)
+	left = newTestLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 1, Column: 1})
+	right = newTestLeafNode(Symbol(2), true, 3, 4, Point{Row: 1, Column: 1}, Point{Row: 1, Column: 2})
+	last := newTestLeafNode(Symbol(3), true, 5, 6, Point{Row: 2, Column: 0}, Point{Row: 2, Column: 1})
+	root = newTestParentNode(Symbol(4), true, []*Node{left, right, last}, nil, 0)
 	tree = NewTree(root, []byte("a\nxy\nz"), testLanguage())
 
 	tree.Edit(InputEdit{
@@ -1495,32 +1335,6 @@ func TestTreeEditShiftsPointsAfterMultilineInsertion(t *testing.T) {
 	}
 	if got, want := last.StartPoint(), (Point{Row: 3, Column: 0}); got != want {
 		t.Fatalf("later-row tail StartPoint = %+v, want %+v", got, want)
-	}
-}
-
-func TestEditStackEntryShiftsMultilineEndPoint(t *testing.T) {
-	leaf := &compactFullLeaf{
-		noTreeNode: noTreeNode{startByte: 0, endByte: 6},
-		startPoint: Point{Row: 0, Column: 0},
-		endPoint:   Point{Row: 2, Column: 1},
-	}
-	entry := newStackEntryCompactFullLeaf(0, leaf)
-	edit := InputEdit{
-		StartByte:   3,
-		OldEndByte:  3,
-		NewEndByte:  4,
-		StartPoint:  Point{Row: 1, Column: 1},
-		OldEndPoint: Point{Row: 1, Column: 1},
-		NewEndPoint: Point{Row: 2, Column: 0},
-	}
-	var scratch []*Node
-	editStackEntryWithDelta(nil, entry, edit, 1, 1, true, &scratch, nil)
-
-	if got, want := stackEntryNodeEndByte(entry), uint32(7); got != want {
-		t.Fatalf("compact entry EndByte = %d, want %d", got, want)
-	}
-	if got, want := stackEntryNodeEndPoint(entry), (Point{Row: 3, Column: 1}); got != want {
-		t.Fatalf("compact entry EndPoint = %+v, want %+v", got, want)
 	}
 }
 
@@ -1560,9 +1374,9 @@ func TestTreeEditMatchesCMultilineDeletionAndReplacement(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			inside := NewLeafNode(Symbol(1), true, 12, 18, Point{Row: 1, Column: 4}, Point{Row: 3, Column: 3})
-			trailing := NewLeafNode(Symbol(2), true, 22, 24, Point{Row: 3, Column: 7}, Point{Row: 4, Column: 2})
-			root := NewParentNode(Symbol(3), true, []*Node{inside, trailing}, nil, 0)
+			inside := newTestLeafNode(Symbol(1), true, 12, 18, Point{Row: 1, Column: 4}, Point{Row: 3, Column: 3})
+			trailing := newTestLeafNode(Symbol(2), true, 22, 24, Point{Row: 3, Column: 7}, Point{Row: 4, Column: 2})
+			root := newTestParentNode(Symbol(3), true, []*Node{inside, trailing}, nil, 0)
 			root.startByte, root.endByte = 0, 24
 			root.startPoint, root.endPoint = Point{}, (Point{Row: 4, Column: 2})
 			tree := NewTree(root, make([]byte, 24), testLanguage())
@@ -1671,7 +1485,7 @@ func TestTreeEditSingleByteReplacementMatchesGeneralEditor(t *testing.T) {
 	buildTree := func() *Tree {
 		leaves := make([]*Node, 5)
 		for i := range leaves {
-			leaves[i] = NewLeafNode(
+			leaves[i] = newTestLeafNode(
 				Symbol(1),
 				true,
 				uint32(i),
@@ -1680,9 +1494,9 @@ func TestTreeEditSingleByteReplacementMatchesGeneralEditor(t *testing.T) {
 				Point{Column: uint32(i + 1)},
 			)
 		}
-		left := NewParentNode(Symbol(3), true, leaves[:2], nil, 0)
-		right := NewParentNode(Symbol(3), true, leaves[3:], nil, 0)
-		root := NewParentNode(Symbol(4), true, []*Node{left, leaves[2], right}, nil, 0)
+		left := newTestParentNode(Symbol(3), true, leaves[:2], nil, 0)
+		right := newTestParentNode(Symbol(3), true, leaves[3:], nil, 0)
+		root := newTestParentNode(Symbol(4), true, []*Node{left, leaves[2], right}, nil, 0)
 		return NewTree(root, []byte("abcde"), testLanguage())
 	}
 
@@ -1702,61 +1516,14 @@ func TestTreeEditSingleByteReplacementMatchesGeneralEditor(t *testing.T) {
 			fast.Edit(edit)
 			general.edits = append(general.edits, edit)
 			var shiftScratch []*Node
-			editNodeWithDelta(general.root, edit, 0, 0, false, &shiftScratch, &general.lastEditedLeaf)
+			editNodeWithDelta(general.root, edit, 0, 0, false, &shiftScratch)
 
 			fastState := snapshotTreeEditNodeStates(fast.root)
 			generalState := snapshotTreeEditNodeStates(general.root)
 			if !reflect.DeepEqual(fastState, generalState) {
 				t.Fatalf("tree state differs: fast=%#v general=%#v", fastState, generalState)
 			}
-			if fast.lastEditedLeaf == nil || general.lastEditedLeaf == nil {
-				t.Fatalf("leaf hint is nil: fast=%p general=%p", fast.lastEditedLeaf, general.lastEditedLeaf)
-			}
-			if fast.lastEditedLeaf.startByte != general.lastEditedLeaf.startByte ||
-				fast.lastEditedLeaf.endByte != general.lastEditedLeaf.endByte {
-				t.Fatalf("leaf hint differs: fast=%+v general=%+v", fast.lastEditedLeaf, general.lastEditedLeaf)
-			}
 		})
-	}
-}
-
-func TestEditPendingParentAndChildrenMatchesCMultilineCoordinates(t *testing.T) {
-	arena := newNodeArena(arenaClassFull)
-	inside := newCompactFullLeafInArena(arena, 1, true, 12, 18, Point{Row: 1, Column: 4}, Point{Row: 3, Column: 3})
-	trailing := newCompactFullLeafInArena(arena, 2, true, 22, 24, Point{Row: 3, Column: 7}, Point{Row: 4, Column: 2})
-	parent := newPendingParentInArena(arena, 3, true, 0, []stackEntry{
-		newStackEntryCompactFullLeaf(1, inside),
-		newStackEntryCompactFullLeaf(2, trailing),
-	}, 12, 24, Point{Row: 1, Column: 4}, Point{Row: 4, Column: 2}, false)
-	entry := newStackEntryPendingParent(3, parent)
-	edit := InputEdit{
-		StartByte: 10, OldEndByte: 20, NewEndByte: 25,
-		StartPoint: Point{Row: 1, Column: 2}, OldEndPoint: Point{Row: 3, Column: 5}, NewEndPoint: Point{Row: 2, Column: 4},
-	}
-	var scratch []*Node
-
-	editStackEntryWithDelta(arena, entry, edit, 5, -1, true, &scratch, nil)
-
-	if got, want := parent.startByte, uint32(25); got != want {
-		t.Fatalf("parent startByte = %d, want %d", got, want)
-	}
-	if got, want := parent.startPoint, (Point{Row: 2, Column: 4}); got != want {
-		t.Fatalf("parent startPoint = %+v, want %+v", got, want)
-	}
-	if got, want := parent.endPoint, (Point{Row: 3, Column: 2}); got != want {
-		t.Fatalf("parent endPoint = %+v, want %+v", got, want)
-	}
-	if got, want := inside.startPoint, (Point{Row: 2, Column: 4}); got != want {
-		t.Fatalf("inside startPoint = %+v, want %+v", got, want)
-	}
-	if got, want := inside.endPoint, (Point{Row: 2, Column: 4}); got != want {
-		t.Fatalf("inside endPoint = %+v, want %+v", got, want)
-	}
-	if got, want := trailing.startPoint, (Point{Row: 2, Column: 6}); got != want {
-		t.Fatalf("trailing startPoint = %+v, want %+v", got, want)
-	}
-	if got, want := trailing.endPoint, (Point{Row: 3, Column: 2}); got != want {
-		t.Fatalf("trailing endPoint = %+v, want %+v", got, want)
 	}
 }
 
@@ -1771,9 +1538,9 @@ func TestNodeEditFromSubnodeMutatesContainingRoot(t *testing.T) {
 	} {
 		for _, treeEdit := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/tree_edit=%t", tc.name, treeEdit), func(t *testing.T) {
-				left := NewLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
-				right := NewLeafNode(Symbol(2), true, 3, 6, Point{Row: 0, Column: 3}, Point{Row: 0, Column: 6})
-				root := NewParentNode(Symbol(4), true, []*Node{left, right}, nil, 0)
+				left := newTestLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
+				right := newTestLeafNode(Symbol(2), true, 3, 6, Point{Row: 0, Column: 3}, Point{Row: 0, Column: 6})
+				root := newTestParentNode(Symbol(4), true, []*Node{left, right}, nil, 0)
 				tree := NewTree(root, []byte("abcdef"), testLanguage())
 
 				edit := InputEdit{
@@ -1819,7 +1586,7 @@ func TestNodeEditFromSubnodeMutatesContainingRoot(t *testing.T) {
 }
 
 func TestNodeEditDetachedNode(t *testing.T) {
-	n := NewLeafNode(Symbol(1), true, 5, 7, Point{Row: 1, Column: 5}, Point{Row: 1, Column: 7})
+	n := newTestLeafNode(Symbol(1), true, 5, 7, Point{Row: 1, Column: 5}, Point{Row: 1, Column: 7})
 	n.Edit(InputEdit{
 		StartByte:   0,
 		OldEndByte:  0,
@@ -1845,8 +1612,8 @@ func TestNodeEditDetachedNode(t *testing.T) {
 // update this test deliberately, not by accident.
 func TestNodeEditAfterTreeEditMovesSpanTwice(t *testing.T) {
 	lang := testLanguage()
-	leaf := NewLeafNode(Symbol(1), true, 5, 10, Point{Row: 0, Column: 5}, Point{Row: 0, Column: 10})
-	root := NewParentNode(Symbol(4), true, []*Node{leaf}, nil, 0)
+	leaf := newTestLeafNode(Symbol(1), true, 5, 10, Point{Row: 0, Column: 5}, Point{Row: 0, Column: 10})
+	root := newTestParentNode(Symbol(4), true, []*Node{leaf}, nil, 0)
 	tree := NewTree(root, []byte("aaaaaXXXXXbbbbb"), lang)
 
 	edit := InputEdit{
@@ -1878,69 +1645,23 @@ func TestNodeEditAfterTreeEditMovesSpanTwice(t *testing.T) {
 	}
 }
 
-func TestPrivatePagedCompatibilitySnapshotMutationAndScrub(t *testing.T) {
-	compactCompatibilitySnapshotSpare.Store(nil)
-	children := make([]*Node, 520)
-	for i := range children {
-		children[i] = &Node{symbol: Symbol(i % 100), startByte: uint32(i), endByte: uint32(i + 1)}
+func newTestLeafNode(sym Symbol, named bool, startByte, endByte uint32, startPoint, endPoint Point) *Node {
+	return newLeafNodeInArena(nil, sym, named, startByte, endByte, startPoint, endPoint)
+}
+
+func newTestParentNode(sym Symbol, named bool, children []*Node, fieldIDs []FieldID, productionID uint16) *Node {
+	return newParentNodeInArena(nil, sym, named, children, fieldIDs, productionID)
+}
+
+func loadBlobForDecode(t *testing.T, name string) *Language {
+	t.Helper()
+	data, err := os.ReadFile(fmt.Sprintf("grammars/grammar_blobs/%s.bin", name))
+	if err != nil {
+		t.Skipf("blob %s not present: %v", name, err)
 	}
-	root := &Node{children: children, startByte: 0, endByte: 520}
-	ids := make([]FieldID, len(children))
-	sources := make([]uint8, len(children))
-	ids[0] = 1
-	sources[0] = 1
-	root.setFieldMetadata(ids, sources)
-	s := snapshotCompactCompatibilityTree(root, true)
-	if s == nil || s.nodeCount != 521 || len(s.nodePages) != 2 || !s.matches(root) {
-		t.Fatal("multi-page snapshot does not match")
+	lang, err := LoadLanguage(data)
+	if err != nil {
+		t.Fatalf("%s: load language: %v", name, err)
 	}
-	original := children[510]
-	children[510] = children[511]
-	if s.matches(root) {
-		t.Fatal("child pointer mutation missed")
-	}
-	children[510] = original
-	ids[0] = 2
-	if s.matches(root) {
-		t.Fatal("field mutation missed")
-	}
-	ids[0] = 1
-	sources[0] = 2
-	if s.matches(root) {
-		t.Fatal("field source mutation missed")
-	}
-	sources[0] = 1
-	children[519].dynamicPrecedence++
-	if s.matches(root) {
-		t.Fatal("deep node mutation missed")
-	}
-	children[519].dynamicPrecedence--
-	if !s.matches(root) || s.matches(&Node{}) {
-		t.Fatal("snapshot restore or root identity failed")
-	}
-	s.release()
-	retained := compactCompatibilitySnapshotSpare.Swap(nil)
-	if retained != s {
-		t.Fatal("bounded snapshot not pooled")
-	}
-	if retained.root != nil || retained.nodeCount != 0 {
-		t.Fatal("pooled metadata retained root")
-	}
-	for _, page := range retained.nodePages {
-		for i := range page {
-			if page[i].node != nil {
-				t.Fatal("pooled page retained node")
-			}
-		}
-	}
-	for _, child := range retained.children[:cap(retained.children)] {
-		if child != nil {
-			t.Fatal("pooled child retained node")
-		}
-	}
-	for _, node := range retained.stack[:cap(retained.stack)] {
-		if node != nil {
-			t.Fatal("pooled stack retained node")
-		}
-	}
+	return lang
 }

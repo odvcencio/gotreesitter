@@ -105,7 +105,6 @@ func TestGoNewMakeResidualParity(t *testing.T) {
 	for _, candidate := range []bool{false, true} {
 		t.Run(fmt.Sprintf("candidate=%t", candidate), func(t *testing.T) {
 			goParser := gts.NewParser(goLang)
-			goParser.SetAdmissionCandidateRoute(candidate)
 
 			routeForms := forms
 			if candidate {
@@ -120,16 +119,12 @@ func TestGoNewMakeResidualParity(t *testing.T) {
 					var cb strings.Builder
 					nmCSExpr(cTree.RootNode(), src, &cb, 0, "")
 
-					gts.ResetAdmissionCandidateCounters()
 					goTree, err := goParser.Parse(src)
 					if err != nil {
 						t.Fatalf("go parse: %v", err)
 					}
 					defer goTree.Release()
-					if candidate {
-						routed, fallback := gts.AdmissionCandidateCounters()
-						t.Logf("compact=%d fallback=%d reason=%q", routed, fallback, gts.AdmissionCandidateLastFallbackReason())
-					}
+					_ = candidate
 					var gb strings.Builder
 					nmGoSExpr(goTree.RootNode(), goLang, src, &gb, 0, "")
 

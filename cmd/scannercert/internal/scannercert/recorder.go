@@ -7,7 +7,6 @@ import (
 	"slices"
 
 	gts "github.com/odvcencio/gotreesitter"
-	"github.com/odvcencio/gotreesitter/internal/incr"
 )
 
 // stateBufferSize is the buffer the parser hands to Serialize
@@ -88,93 +87,8 @@ func (r *recorder) Destroy(payload any)             { r.inner.Destroy(payload) }
 func (r *recorder) Serialize(p any, buf []byte) int { return r.inner.Serialize(p, buf) }
 func (r *recorder) Deserialize(p any, buf []byte)   { r.inner.Deserialize(p, buf) }
 
-func (r *recorder) SupportsIncrementalReuse() bool {
-	s, ok := r.inner.(gts.IncrementalReuseExternalScanner)
-	return ok && s.SupportsIncrementalReuse()
-}
-
-func (r *recorder) UsesExternalScannerCheckpoints() bool {
-	s, ok := r.inner.(gts.CheckpointedExternalScanner)
-	return ok && s.UsesExternalScannerCheckpoints()
-}
-
-func (r *recorder) ExternalScannerIsStateless() bool {
-	s, ok := r.inner.(gts.StatelessExternalScanner)
-	return ok && s.ExternalScannerIsStateless()
-}
-
-func (r *recorder) PreservesStateOnScanFailure() bool {
-	s, ok := r.inner.(gts.FailurePreservingExternalScanner)
-	return ok && s.PreservesStateOnScanFailure()
-}
-
-func (r *recorder) RetainsStateOnScanFailure() bool {
-	s, ok := r.inner.(gts.FailureStateRetainingExternalScanner)
-	return ok && s.RetainsStateOnScanFailure()
-}
-
-// SupportsErrorModeExternalRetry reads true when the scanner has no opinion,
-// as the parser does.
-func (r *recorder) SupportsErrorModeExternalRetry() bool {
-	s, ok := r.inner.(interface{ SupportsErrorModeExternalRetry() bool })
-	return !ok || s.SupportsErrorModeExternalRetry()
-}
-
-// SupportsPackedGSSVersionOrder reads true when the scanner has no opinion, as
-// the parser does.
-func (r *recorder) SupportsPackedGSSVersionOrder(n int) bool {
-	s, ok := r.inner.(interface{ SupportsPackedGSSVersionOrder(int) bool })
-	return !ok || s.SupportsPackedGSSVersionOrder(n)
-}
-
-// The next four methods answer what every parse asks when it starts
-// (legacyReuseReadsEligible, through beginLegacyReuseReads). The answers decide
-// whether the parse records read history and charges it to the arena budget.
-// The root reads a missing interface and a false answer alike, so the recorder
-// reads false where the scanner has no opinion.
-
-func (r *recorder) SupportsStatelessReadDependencies() bool {
-	s, ok := r.inner.(incr.StatelessReadScanner)
-	return ok && s.SupportsStatelessReadDependencies()
-}
-
-func (r *recorder) SupportsLargeStatelessReadDependencies() bool {
-	s, ok := r.inner.(incr.LargeStatelessReadScanner)
-	return ok && s.SupportsLargeStatelessReadDependencies()
-}
-
-func (r *recorder) SupportsCheckpointReadDependencies() bool {
-	s, ok := r.inner.(incr.CheckpointReadScanner)
-	return ok && s.SupportsCheckpointReadDependencies()
-}
-
-func (r *recorder) SupportsLargeCheckpointReadDependencies() bool {
-	s, ok := r.inner.(incr.LargeCheckpointReadScanner)
-	return ok && s.SupportsLargeCheckpointReadDependencies()
-}
-
-// SupportsCheckpointedNonLeafReuse reads true when the scanner has no opinion,
-// as the parser does. The check that asks the certificates above asks it next
-// for a scanner that certifies checkpoint reads.
-func (r *recorder) SupportsCheckpointedNonLeafReuse() bool {
-	s, ok := r.inner.(interface{ SupportsCheckpointedNonLeafReuse() bool })
-	return !ok || s.SupportsCheckpointedNonLeafReuse()
-}
-
-// identityRecorder adds the checkpoint identity method for a scanner that has
-// one. The parser treats the method's presence, not only its value, as a
-// requirement, so a scanner without it must not gain it.
-type identityRecorder struct{ *recorder }
-
-func (r *identityRecorder) CheckpointIdentity() (gts.ExternalScannerCheckpointIdentity, bool) {
-	return r.inner.(gts.ExternalScannerCheckpointIdentityProvider).CheckpointIdentity()
-}
-
 // install returns the scanner to put in the language in place of rec.inner.
 func (r *recorder) install() gts.ExternalScanner {
-	if _, ok := r.inner.(gts.ExternalScannerCheckpointIdentityProvider); ok {
-		return &identityRecorder{r}
-	}
 	return r
 }
 

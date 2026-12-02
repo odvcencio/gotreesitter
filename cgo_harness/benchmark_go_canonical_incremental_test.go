@@ -228,81 +228,15 @@ func TestCanonicalIncrementalClassificationRejectsFallback(t *testing.T) {
 	}
 }
 
-func TestCanonicalIncrementalClassificationCompactReparse(t *testing.T) {
-	profile := gotreesitter.IncrementalParseProfile{
-		OldTreeReuseRoute: true, ReparseNanos: 1, TokensConsumed: 8,
-		NewNodesAllocated: 12, ReusedSubtrees: 1, ReusedBytes: 14,
-	}
-	runtime := gotreesitter.ParseRuntime{
-		StopReason: gotreesitter.ParseStopAccepted, IncrementalOldTreeReuseRoute: true,
-		CompactIncrementalReuseRoute: true, CompactIncrementalReusedSubtrees: 1,
-		CompactIncrementalReusedBytes: 14, TokensConsumed: 8, NodesAllocated: 12,
-	}
-	if got := classifyCanonicalIncrementalDirection(true, false, profile, runtime, false); got != "compact_incremental_reparse" {
-		t.Fatalf("compact classification=%q", got)
-	}
-	for _, mutate := range []func(*gotreesitter.ParseRuntime){
-		func(r *gotreesitter.ParseRuntime) { r.CompactIncrementalReuseRoute = false },
-		func(r *gotreesitter.ParseRuntime) { r.CompactIncrementalReusedBytes++ },
-		func(r *gotreesitter.ParseRuntime) { r.NodesAllocated = 0 },
-		func(r *gotreesitter.ParseRuntime) { r.CompactIncrementalFullRecoveryRoute = true },
-	} {
-		changed := runtime
-		mutate(&changed)
-		if got := classifyCanonicalIncrementalDirection(true, false, profile, changed, false); got == "compact_incremental_reparse" {
-			t.Fatalf("incomplete compact proof accepted: %+v", changed)
-		}
-	}
-}
-
-func TestCanonicalIncrementalClassificationTokenInvariantLeaf(t *testing.T) {
-	profile := gotreesitter.IncrementalParseProfile{
-		TokenInvariantDependencyChecks: 1, TokensConsumed: 1, ReusedSubtrees: 1,
-		ReusedBytes: 30, MaxStacksSeen: 1, SingleStackIterations: 1,
-	}
-	runtime := gotreesitter.ParseRuntime{
-		StopReason: gotreesitter.ParseStopAccepted, TokensConsumed: 1, MaxStacksSeen: 1,
-	}
-	if got := classifyCanonicalIncrementalDirection(true, false, profile, runtime, false); got != "token_invariant_leaf_validation" {
-		t.Fatalf("authenticated leaf classification=%q", got)
-	}
-	for _, mutate := range []func(*gotreesitter.IncrementalParseProfile){
-		func(p *gotreesitter.IncrementalParseProfile) { p.TokenInvariantDependencyChecks = 0 },
-		func(p *gotreesitter.IncrementalParseProfile) { p.NewNodesAllocated = 1 },
-		func(p *gotreesitter.IncrementalParseProfile) { p.TokensConsumed = 2 },
-		func(p *gotreesitter.IncrementalParseProfile) { p.ReusedSubtrees = 0 },
-		func(p *gotreesitter.IncrementalParseProfile) { p.ReparseNanos = 1 },
-		func(p *gotreesitter.IncrementalParseProfile) { p.ReuseUnsupported = true },
-	} {
-		changed := profile
-		mutate(&changed)
-		if classifyCanonicalIncrementalDirection(true, false, changed, runtime, false) == "token_invariant_leaf_validation" {
-			t.Fatalf("incomplete leaf proof accepted: %+v", changed)
-		}
-	}
-	for _, mutate := range []func(*gotreesitter.ParseRuntime){
-		func(r *gotreesitter.ParseRuntime) { r.Truncated = true },
-		func(r *gotreesitter.ParseRuntime) { r.CRecoveryEnteredErrorState = true },
-		func(r *gotreesitter.ParseRuntime) { r.NodesAllocated = 1 },
-		func(r *gotreesitter.ParseRuntime) { r.CompactIncrementalReuseRoute = true },
-	} {
-		changed := runtime
-		mutate(&changed)
-		if classifyCanonicalIncrementalDirection(true, false, profile, changed, false) == "token_invariant_leaf_validation" {
-			t.Fatalf("incomplete leaf runtime accepted: %+v", changed)
-		}
-	}
-}
-
 func TestCanonicalIncrementalClassificationSingleStackReparse(t *testing.T) {
 	profile := gotreesitter.IncrementalParseProfile{
 		OldTreeReuseRoute: true, ReparseNanos: 1, TokensConsumed: 3,
 		NewNodesAllocated: 2, ReusedSubtrees: 2, ReusedBytes: 4,
-		MaxStacksSeen: 1, SingleStackIterations: 3,
+		MaxStacksSeen: 1,
 	}
 	runtime := gotreesitter.ParseRuntime{
 		StopReason: gotreesitter.ParseStopAccepted, IncrementalOldTreeReuseRoute: true,
-		MaxStacksSeen: 1, SingleStackIterations: 3,
+		MaxStacksSeen: 1,
 	}
 	if got := classifyCanonicalIncrementalDirection(true, false, profile, runtime, false); got != "single_stack_incremental_reparse" {
 		t.Fatalf("classification=%q", got)
@@ -320,37 +254,11 @@ func TestCanonicalIncrementalClassificationSingleStackReparse(t *testing.T) {
 		}
 	}
 	profile.MaxStacksSeen = 2
-	profile.MultiStackIterations = 1
 	if got := classifyCanonicalIncrementalDirection(true, false, profile, runtime, false); got != "genuine_incremental_glr" {
 		t.Fatalf("multi-stack classification=%q", got)
 	}
 	if got := classifyCanonicalIncrementalDirection(false, true, gotreesitter.IncrementalParseProfile{}, runtime, false); got != "unchanged_snapshot_identity" {
 		t.Fatalf("no-edit classification=%q", got)
-	}
-}
-
-func TestCanonicalIncrementalClassificationRecognizesAcceptedErrorRetry(t *testing.T) {
-	profile := gotreesitter.IncrementalParseProfile{
-		AcceptedErrorRetryAttempts:    1,
-		AcceptedErrorRetryAdopted:     true,
-		AcceptedErrorRetryMergePerKey: 3,
-		AcceptedErrorRetryCause:       gotreesitter.IncrementalRetryCauseAcceptedErrorBaseMerge,
-		OldTreeReuseRoute:             true,
-		TokensConsumed:                2,
-		NewNodesAllocated:             1,
-		MaxStacksSeen:                 2,
-		MultiStackIterations:          1,
-	}
-	runtime := gotreesitter.ParseRuntime{
-		StopReason:                               gotreesitter.ParseStopAccepted,
-		IncrementalAcceptedErrorRetryAttempts:    1,
-		IncrementalAcceptedErrorRetryAdopted:     true,
-		IncrementalAcceptedErrorRetryMergePerKey: 3,
-		IncrementalAcceptedErrorRetryCause:       gotreesitter.IncrementalRetryCauseAcceptedErrorBaseMerge,
-		IncrementalOldTreeReuseRoute:             true,
-	}
-	if got := classifyCanonicalIncrementalDirection(true, false, profile, runtime, false); got != "accepted_error_base_merge_retry" {
-		t.Fatalf("accepted-error retry classification=%q want=accepted_error_base_merge_retry", got)
 	}
 }
 
@@ -702,42 +610,22 @@ func admitCanonicalGoIncrementalDirection(tb testing.TB, editName string, direct
 			ChildCount: int(cFreshRoot.ChildCount()),
 		},
 		Profile: canonicalIncrementalProfileReceipt{
-			ReuseUnsupported:               profile.ReuseUnsupported,
-			ReuseUnsupportedReason:         profile.ReuseUnsupportedReason,
-			AcceptedErrorRetryAttempts:     profile.AcceptedErrorRetryAttempts,
-			AcceptedErrorRetryAdopted:      profile.AcceptedErrorRetryAdopted,
-			AcceptedErrorRetryMergePerKey:  profile.AcceptedErrorRetryMergePerKey,
-			AcceptedErrorRetryCause:        canonicalIncrementalRetryCause(profile.AcceptedErrorRetryCause),
-			OldTreeReuseRoute:              profile.OldTreeReuseRoute,
-			ReusedSubtrees:                 profile.ReusedSubtrees,
-			ReusedBytes:                    profile.ReusedBytes,
-			NewNodesAllocated:              profile.NewNodesAllocated,
-			TokenInvariantDependencyChecks: profile.TokenInvariantDependencyChecks,
-			TokensConsumed:                 profile.TokensConsumed,
-			MaxStacksSeen:                  profile.MaxStacksSeen,
-			SingleStackIterations:          profile.SingleStackIterations,
-			MultiStackIterations:           profile.MultiStackIterations,
-			RecoverSearches:                profile.RecoverSearches,
-			RecoverStateChecks:             profile.RecoverStateChecks,
-			RecoverHits:                    profile.RecoverHits,
-			StopReason:                     string(profile.StopReason),
+			ReuseUnsupported:       profile.ReuseUnsupported,
+			ReuseUnsupportedReason: profile.ReuseUnsupportedReason,
+			OldTreeReuseRoute:      profile.OldTreeReuseRoute,
+			ReusedSubtrees:         profile.ReusedSubtrees,
+			ReusedBytes:            profile.ReusedBytes,
+			NewNodesAllocated:      profile.NewNodesAllocated,
+			TokensConsumed:         profile.TokensConsumed,
+			MaxStacksSeen:          profile.MaxStacksSeen,
+			StopReason:             string(profile.StopReason),
 		},
 		Runtime: canonicalIncrementalRuntimeReceipt{
-			StopReason:                         string(runtime.StopReason),
-			AcceptedErrorRetryAttempts:         runtime.IncrementalAcceptedErrorRetryAttempts,
-			AcceptedErrorRetryAdopted:          runtime.IncrementalAcceptedErrorRetryAdopted,
-			AcceptedErrorRetryMergePerKey:      runtime.IncrementalAcceptedErrorRetryMergePerKey,
-			AcceptedErrorRetryCause:            canonicalIncrementalRetryCause(runtime.IncrementalAcceptedErrorRetryCause),
-			OldTreeReuseRoute:                  runtime.IncrementalOldTreeReuseRoute,
-			TokensConsumed:                     runtime.TokensConsumed,
-			MaxStacksSeen:                      runtime.MaxStacksSeen,
-			SingleStackIterations:              runtime.SingleStackIterations,
-			MultiStackIterations:               runtime.MultiStackIterations,
-			NodesAllocated:                     runtime.NodesAllocated,
-			CRecoveryEnteredErrorState:         runtime.CRecoveryEnteredErrorState,
-			ExternalScannerCheckpointRecords:   runtime.ExternalScannerCheckpointRecords,
-			ExternalScannerCheckpointLeafNodes: runtime.ExternalScannerCheckpointLeafNodes,
-			ExternalScannerSnapshotBytes:       runtime.ExternalScannerSnapshotBytesAllocated,
+			StopReason:        string(runtime.StopReason),
+			OldTreeReuseRoute: runtime.IncrementalOldTreeReuseRoute,
+			TokensConsumed:    runtime.TokensConsumed,
+			MaxStacksSeen:     runtime.MaxStacksSeen,
+			NodesAllocated:    runtime.NodesAllocated,
 		},
 	}
 }
@@ -778,31 +666,10 @@ func classifyCanonicalIncrementalDirection(appliedEdit, returnedOldTree bool, pr
 	if !appliedEdit && returnedOldTree && canonicalIncrementalProfileIsZero(profile) {
 		return "unchanged_snapshot_identity"
 	}
-	if appliedEdit && !returnedOldTree && !rootHasError && canonicalTokenInvariantLeafProof(profile, runtime) {
-		return "token_invariant_leaf_validation"
-	}
-	if appliedEdit && !returnedOldTree && !rootHasError && canonicalCompactReparseProof(profile, runtime) {
-		return "compact_incremental_reparse"
-	}
-	if appliedEdit && !returnedOldTree && !rootHasError &&
-		profile.AcceptedErrorRetryAttempts == 1 && profile.AcceptedErrorRetryAdopted &&
-		profile.AcceptedErrorRetryMergePerKey > 0 &&
-		profile.AcceptedErrorRetryCause == gotreesitter.IncrementalRetryCauseAcceptedErrorBaseMerge &&
-		profile.OldTreeReuseRoute &&
-		runtime.IncrementalAcceptedErrorRetryAttempts == 1 && runtime.IncrementalAcceptedErrorRetryAdopted &&
-		runtime.IncrementalAcceptedErrorRetryMergePerKey == profile.AcceptedErrorRetryMergePerKey &&
-		runtime.IncrementalAcceptedErrorRetryCause == profile.AcceptedErrorRetryCause &&
-		runtime.IncrementalOldTreeReuseRoute {
-		return "accepted_error_base_merge_retry"
-	}
-	if rootHasError && runtime.CRecoveryEnteredErrorState {
+	if rootHasError {
 		return "recovery_incremental"
 	}
-	if runtime.ExternalScannerCheckpointRecords > 0 && runtime.ExternalScannerCheckpointLeafNodes > 0 && runtime.ExternalScannerSnapshotBytesAllocated > 0 {
-		return "scanner_state_incremental"
-	}
-	if appliedEdit && !returnedOldTree && profile.TokensConsumed > 1 && profile.NewNodesAllocated > 0 &&
-		(profile.MultiStackIterations > 0 || profile.MaxStacksSeen > 1) {
+	if appliedEdit && !returnedOldTree && profile.TokensConsumed > 1 && profile.NewNodesAllocated > 0 && profile.MaxStacksSeen > 1 {
 		return "genuine_incremental_glr"
 	}
 	if appliedEdit && !returnedOldTree && !rootHasError && canonicalSingleStackReparseProof(profile, runtime) {
@@ -811,55 +678,21 @@ func classifyCanonicalIncrementalDirection(appliedEdit, returnedOldTree bool, pr
 	return "unclassified"
 }
 
-// This existing fast path validates the edited token and its lexical
-// dependencies, then shares the syntax without running the parser again.
-// Require its positive dependency-check counter as well as zero rebuild work.
-func canonicalTokenInvariantLeafProof(profile gotreesitter.IncrementalParseProfile, runtime gotreesitter.ParseRuntime) bool {
-	return profile.TokenInvariantDependencyChecks == 1 && !profile.ReuseUnsupported &&
-		!profile.OldTreeReuseRoute && !runtime.IncrementalOldTreeReuseRoute &&
-		profile.ReparseNanos == 0 && profile.TokensConsumed == 1 && profile.NewNodesAllocated == 0 &&
-		profile.ReusedSubtrees == 1 && profile.ReusedBytes > 0 && profile.MaxStacksSeen == 1 &&
-		profile.SingleStackIterations == 1 && profile.MultiStackIterations == 0 &&
-		profile.AcceptedErrorRetryAttempts == 0 && profile.RecoverSearches == 0 && profile.RecoverStateChecks == 0 && profile.RecoverHits == 0 &&
-		runtime.TokensConsumed == 1 && runtime.NodesAllocated == 0 && runtime.MaxStacksSeen == 1 &&
-		runtime.StopReason == gotreesitter.ParseStopAccepted && !runtime.CRecoveryEnteredErrorState &&
-		!runtime.Truncated && !runtime.TokenSourceEOFEarly && !runtime.CompactIncrementalReuseRoute && !runtime.CompactIncrementalFullRecoveryRoute
-}
-
-func canonicalCompactReparseProof(profile gotreesitter.IncrementalParseProfile, runtime gotreesitter.ParseRuntime) bool {
-	return runtime.CompactIncrementalReuseRoute && !runtime.CompactIncrementalFullRecoveryRoute &&
-		!profile.ReuseUnsupported && profile.OldTreeReuseRoute && runtime.IncrementalOldTreeReuseRoute &&
-		profile.ReparseNanos > 0 && profile.TokensConsumed > 1 && profile.NewNodesAllocated > 0 &&
-		profile.ReusedSubtrees > 0 && profile.ReusedBytes > 0 &&
-		runtime.CompactIncrementalReusedSubtrees == profile.ReusedSubtrees && runtime.CompactIncrementalReusedBytes == profile.ReusedBytes &&
-		runtime.TokensConsumed == profile.TokensConsumed && runtime.NodesAllocated > 0 && uint64(runtime.NodesAllocated) == profile.NewNodesAllocated &&
-		runtime.StopReason == gotreesitter.ParseStopAccepted && !runtime.CRecoveryEnteredErrorState &&
-		!runtime.Truncated && !runtime.TokenSourceEOFEarly && profile.AcceptedErrorRetryAttempts == 0 &&
-		profile.RecoverSearches == 0 && profile.RecoverStateChecks == 0 && profile.RecoverHits == 0
-}
-
 func canonicalSingleStackReparseProof(profile gotreesitter.IncrementalParseProfile, runtime gotreesitter.ParseRuntime) bool {
 	return !profile.ReuseUnsupported && profile.OldTreeReuseRoute && runtime.IncrementalOldTreeReuseRoute &&
-		!runtime.CompactIncrementalReuseRoute &&
 		profile.ReparseNanos > 0 && profile.TokensConsumed > 1 && profile.NewNodesAllocated > 0 &&
 		profile.ReusedSubtrees > 0 && profile.ReusedBytes > 0 &&
-		profile.MaxStacksSeen == 1 && profile.SingleStackIterations > 0 && profile.MultiStackIterations == 0 &&
-		runtime.MaxStacksSeen == 1 && runtime.SingleStackIterations > 0 && runtime.MultiStackIterations == 0 &&
-		runtime.StopReason == gotreesitter.ParseStopAccepted && !runtime.CRecoveryEnteredErrorState &&
-		!runtime.Truncated && !runtime.TokenSourceEOFEarly && profile.AcceptedErrorRetryAttempts == 0 &&
-		profile.RecoverSearches == 0 && profile.RecoverStateChecks == 0 && profile.RecoverHits == 0
+		profile.MaxStacksSeen == 1 && runtime.MaxStacksSeen == 1 &&
+		runtime.StopReason == gotreesitter.ParseStopAccepted &&
+		!runtime.Truncated && !runtime.TokenSourceEOFEarly
 }
 
 func canonicalIncrementalProfileIsZero(profile gotreesitter.IncrementalParseProfile) bool {
 	return profile.ReuseCursorNanos == 0 && profile.ReparseNanos == 0 &&
 		profile.ReusedSubtrees == 0 && profile.ReusedBytes == 0 && profile.NewNodesAllocated == 0 &&
 		!profile.ReuseUnsupported && profile.ReuseUnsupportedReason == "" &&
-		profile.AcceptedErrorRetryAttempts == 0 && !profile.AcceptedErrorRetryAdopted &&
-		profile.AcceptedErrorRetryMergePerKey == 0 && profile.AcceptedErrorRetryCause == gotreesitter.IncrementalRetryCauseNone &&
 		!profile.OldTreeReuseRoute &&
 		profile.TokensConsumed == 0 && profile.MaxStacksSeen == 0 &&
-		profile.SingleStackIterations == 0 && profile.MultiStackIterations == 0 &&
-		profile.RecoverSearches == 0 && profile.RecoverStateChecks == 0 && profile.RecoverHits == 0 &&
 		(profile.StopReason == "" || profile.StopReason == gotreesitter.ParseStopNone)
 }
 
@@ -875,29 +708,16 @@ func requireCanonicalIncrementalClassification(tb testing.TB, label string, dire
 		tb.Fatalf("%s manifest omitted expected classification", label)
 	}
 	if observed != direction.expectedClassification {
-		tb.Fatalf("%s classification=%s want=%s: returned_old=%v profile={reuse=%d/%d new=%d tokens=%d stacks=%d single=%d multi=%d recovery=%d/%d/%d unsupported=%v:%q} runtime={tokens=%d stacks=%d single=%d multi=%d nodes=%d recovery=%v checkpoints=%d leaves=%d snapshot=%d} root_error=%v",
+		tb.Fatalf("%s classification=%s want=%s: returned_old=%v profile={reuse=%d/%d new=%d tokens=%d stacks=%d unsupported=%v:%q} runtime={tokens=%d stacks=%d nodes=%d} root_error=%v",
 			label, observed, direction.expectedClassification, returnedOldTree,
 			profile.ReusedSubtrees, profile.ReusedBytes, profile.NewNodesAllocated, profile.TokensConsumed, profile.MaxStacksSeen,
-			profile.SingleStackIterations, profile.MultiStackIterations, profile.RecoverSearches, profile.RecoverStateChecks, profile.RecoverHits,
 			profile.ReuseUnsupported, profile.ReuseUnsupportedReason,
-			runtime.TokensConsumed, runtime.MaxStacksSeen, runtime.SingleStackIterations, runtime.MultiStackIterations, runtime.NodesAllocated,
-			runtime.CRecoveryEnteredErrorState, runtime.ExternalScannerCheckpointRecords, runtime.ExternalScannerCheckpointLeafNodes,
-			runtime.ExternalScannerSnapshotBytesAllocated, rootHasError)
+			runtime.TokensConsumed, runtime.MaxStacksSeen, runtime.NodesAllocated, rootHasError)
 	}
 	switch observed {
 	case "unchanged_snapshot_identity":
 		if direction.applyEdit || !returnedOldTree || !canonicalIncrementalProfileIsZero(profile) {
 			tb.Fatalf("%s identity classification lacks pointer/profile proof", label)
-		}
-	case "token_invariant_leaf_validation":
-		if !direction.applyEdit || returnedOldTree || rootHasError || !canonicalTokenInvariantLeafProof(profile, runtime) ||
-			profile.ReusedBytes != uint64(len(direction.to)) {
-			tb.Fatalf("%s leaf validation lacks dependency and whole-syntax reuse proof: %+v runtime=%s", label, profile, runtime.Summary())
-		}
-	case "compact_incremental_reparse":
-		if !direction.applyEdit || returnedOldTree || rootHasError || !canonicalCompactReparseProof(profile, runtime) ||
-			profile.ReusedBytes >= uint64(len(direction.to)) {
-			tb.Fatalf("%s compact reparse lacks authenticated work and partial reuse: %+v runtime=%s", label, profile, runtime.Summary())
 		}
 	case "single_stack_incremental_reparse":
 		if !direction.applyEdit || returnedOldTree || rootHasError || !canonicalSingleStackReparseProof(profile, runtime) ||
@@ -906,44 +726,15 @@ func requireCanonicalIncrementalClassification(tb testing.TB, label string, dire
 		}
 	case "genuine_incremental_glr":
 		if !direction.applyEdit || returnedOldTree || profile.TokensConsumed <= 1 || profile.NewNodesAllocated == 0 ||
-			(profile.MultiStackIterations == 0 && profile.MaxStacksSeen <= 1) || rootHasError {
+			profile.MaxStacksSeen <= 1 || rootHasError {
 			tb.Fatalf("%s genuine GLR classification lacks clean multi-stack incremental work proof: %+v root_error=%v", label, profile, rootHasError)
 		}
-	case "accepted_error_base_merge_retry":
-		if !direction.applyEdit || returnedOldTree || rootHasError ||
-			profile.AcceptedErrorRetryAttempts != 1 || !profile.AcceptedErrorRetryAdopted ||
-			profile.AcceptedErrorRetryMergePerKey != 3 ||
-			profile.AcceptedErrorRetryCause != gotreesitter.IncrementalRetryCauseAcceptedErrorBaseMerge || !profile.OldTreeReuseRoute ||
-			runtime.IncrementalAcceptedErrorRetryAttempts != 1 || !runtime.IncrementalAcceptedErrorRetryAdopted ||
-			runtime.IncrementalAcceptedErrorRetryMergePerKey != 3 ||
-			runtime.IncrementalAcceptedErrorRetryCause != gotreesitter.IncrementalRetryCauseAcceptedErrorBaseMerge || !runtime.IncrementalOldTreeReuseRoute ||
-			profile.TokensConsumed <= 1 || profile.NewNodesAllocated == 0 ||
-			(profile.MultiStackIterations == 0 && profile.MaxStacksSeen <= 1) {
-			tb.Fatalf("%s accepted-error retry lacks exact adopted old-tree retry proof: profile=%+v runtime=%s root_error=%v", label, profile, runtime.Summary(), rootHasError)
-		}
 	case "recovery_incremental":
-		if !direction.applyEdit || returnedOldTree || !rootHasError || !runtime.CRecoveryEnteredErrorState || profile.TokensConsumed == 0 {
+		if !direction.applyEdit || returnedOldTree || !rootHasError || profile.TokensConsumed == 0 {
 			tb.Fatalf("%s recovery classification lacks ERROR/recovery work proof: %+v runtime=%s root_error=%v", label, profile, runtime.Summary(), rootHasError)
-		}
-	case "scanner_state_incremental":
-		if !direction.applyEdit || returnedOldTree || profile.TokensConsumed == 0 || profile.ReusedSubtrees == 0 ||
-			runtime.ExternalScannerCheckpointRecords == 0 || runtime.ExternalScannerCheckpointLeafNodes == 0 ||
-			runtime.ExternalScannerSnapshotBytesAllocated == 0 {
-			tb.Fatalf("%s scanner-state classification lacks checkpointed reuse proof: %+v runtime=%s", label, profile, runtime.Summary())
 		}
 	default:
 		tb.Fatalf("%s unrecognized incremental classification %q", label, observed)
-	}
-}
-
-func canonicalIncrementalRetryCause(cause gotreesitter.IncrementalRetryCause) string {
-	switch cause {
-	case gotreesitter.IncrementalRetryCauseNone:
-		return "none"
-	case gotreesitter.IncrementalRetryCauseAcceptedErrorBaseMerge:
-		return "accepted_error_base_merge"
-	default:
-		return fmt.Sprintf("unknown_%d", cause)
 	}
 }
 

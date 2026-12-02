@@ -296,7 +296,7 @@ func collectOne(route, name, fixture string, source []byte, language *ts.Languag
 	multiTokens = profile.MultiStackTokens
 	edit.Counters = counters{Tokens: profile.TokensConsumed, NewNodes: profile.NewNodesAllocated,
 		MaxLiveVersions: maxVersions, MultiVersionTokenSharePPM: share(multiTokens, profile.TokensConsumed),
-		ReusedBytes: profile.ReusedBytes, BlockSplices: profile.BlockSpliceSteps,
+		ReusedBytes: profile.ReusedBytes, BlockSplices: 0,
 		StopReason: string(profile.StopReason), RootEnd: inc.RootNode().EndByte(), InputBytes: len(step.Source), HasError: inc.RootNode().HasError()}
 	item.Edits = []editRow{edit}
 	return item, nil

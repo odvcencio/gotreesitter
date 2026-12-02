@@ -130,17 +130,12 @@ func TestIssue667CEnumTokenSourceIncrementalMatchesFresh(t *testing.T) {
 	defer oldTree.Release()
 	issue667ApplyEdit(t, oldTree, before, after)
 
-	incremental, profile, err := gotreesitter.NewParser(lang).ParseIncrementalWithTokenSourceProfiled(after, oldTree, grammars.NewCTokenSourceOrEOF(after, lang))
+	incremental, _, err := gotreesitter.NewParser(lang).ParseIncrementalWithTokenSourceProfiled(after, oldTree, grammars.NewCTokenSourceOrEOF(after, lang))
 	if err != nil {
 		t.Fatalf("ParseIncrementalWithTokenSourceProfiled: %v", err)
 	}
 	defer incremental.Release()
 	issue667RequireHealthyTree(t, lang, incremental, after)
-	if incremental.UsedForestFastPath() {
-		if got, want := profile.ReuseUnsupportedReason, "forest_recovery_fallback"; got != want {
-			t.Fatalf("reuse unsupported reason = %q, want %q", got, want)
-		}
-	}
 
 	fresh, err := gotreesitter.NewParser(lang).ParseWithTokenSource(after, grammars.NewCTokenSourceOrEOF(after, lang))
 	if err != nil {
@@ -163,9 +158,6 @@ func TestIssue667ForestFallbackRejectsIncompleteInput(t *testing.T) {
 	defer tree.Release()
 	if !tree.RootNode().HasErrorOrMissing() {
 		t.Fatalf("incomplete input returned a healthy tree: %s", tree.RootNode().SExpr(lang))
-	}
-	if tree.UsedForestFastPath() {
-		t.Fatal("forest fallback accepted incomplete input")
 	}
 }
 

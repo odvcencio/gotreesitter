@@ -21,7 +21,6 @@ func TestPurescriptDeriveInstanceWhereLayout(t *testing.T) {
 			t.Run(fmt.Sprintf("compact=%t/%s", compact, tc.source), func(t *testing.T) {
 				lang := grammars.PurescriptLanguage()
 				parser := gotreesitter.NewParser(lang)
-				parser.SetAdmissionCandidateRoute(compact)
 				tree, err := parser.Parse([]byte(tc.source))
 				if err != nil {
 					t.Fatal(err)

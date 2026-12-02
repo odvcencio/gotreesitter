@@ -498,10 +498,6 @@ func TestFirstDiffDiag(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
-	if os.Getenv("REPRO_DEBUG_DFA") == "1" {
-		gts.DebugDFA.Store(true)
-		defer gts.DebugDFA.Store(false)
-	}
 	gp := gts.NewParser(goLang)
 	tr, _ := gp.Parse(src)
 	if tr == nil || tr.RootNode() == nil {

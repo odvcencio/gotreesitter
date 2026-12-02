@@ -412,7 +412,6 @@ func TestCcoreDigest(t *testing.T) {
 	}
 	spike := ccoreNew(gl)
 	legacy := g.NewParser(gl)
-	legacy.SetAdmissionCandidateRoute(false)
 	doubleTrees, zeroNodes, balanceChecks, balanceRefusals, allocRecs, reachRecs := 0, 0, 0, 0, 0, 0
 	checked := 0
 	for _, in := range ccoreInputs(t, name, false) {
@@ -526,7 +525,6 @@ func BenchmarkCcore(b *testing.B) {
 					ccorePairedFresh(b, sp, cp, in.Src)
 				case "legacy":
 					p := g.NewParser(gl)
-					p.SetAdmissionCandidateRoute(false)
 					b.ReportAllocs()
 					b.ResetTimer()
 					for i := 0; i < b.N; i++ {
@@ -538,13 +536,9 @@ func BenchmarkCcore(b *testing.B) {
 					}
 				case "compact":
 					p := g.NewParser(gl)
-					p.SetAdmissionCandidateRoute(true)
-					r0, f0 := g.AdmissionCandidateCounters()
 					if tree, err := p.Parse(in.Src); err == nil {
 						tree.Release()
 					}
-					r1, f1 := g.AdmissionCandidateCounters()
-					fmt.Printf("CCCOMPACT input=%s routed=%d fallbacks=%d reason=%q\n", in.ID, r1-r0, f1-f0, g.AdmissionCandidateLastFallbackReason())
 					b.ReportAllocs()
 					b.ResetTimer()
 					for i := 0; i < b.N; i++ {
@@ -597,7 +591,6 @@ func BenchmarkCcoreSet(b *testing.B) {
 			b.Run(set.id+"/"+arm, func(b *testing.B) {
 				sp := ccoreNew(gl)
 				lp := g.NewParser(gl)
-				lp.SetAdmissionCandidateRoute(false)
 				cp := sitter.NewParser()
 				defer cp.Close()
 				if err := cp.SetLanguage(cl); err != nil {

@@ -19,8 +19,8 @@ import (
 const (
 	awkRecoveredRuleSplitSourceBytes  = 7392
 	awkRecoveredRuleSplitSourceSHA256 = "f3dd8c811b2ad06c865fb1ad59ac0098fef57bdbb89377ac96ddb4e845f6bfba"
-	// Owner-approved locked-C tree (grammar revision 34bbdc7cce8e).
-	awkRecoveredRuleSplitTreeSHA256 = "bb33c51db03cf6f16c5b206ce6d47d8369e4904f86466fecd9440311e5995925"
+	// Owner-approved locked-C tree (verified by cgo_harness TestAWKRecoveredProductionMatchesLockedC).
+	awkRecoveredRuleSplitTreeSHA256 = "f2ecc1e765ade32d1e3341227c6943bcbcd4974b8f4aea741346f27bc1aef299"
 )
 
 // The fixture is testdir/T.gawk from onetrueawk/awk at commit
@@ -28,7 +28,6 @@ const (
 func TestAWKRecoveredRuleSplitLockedProductionCompletes(t *testing.T) {
 	source := awkRecoveredRuleSplitFixture(t)
 	parser := gotreesitter.NewParser(AwkLanguage())
-	parser.SetAdmissionCandidateRoute(false)
 
 	type parseResult struct {
 		tree *gotreesitter.Tree

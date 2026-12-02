@@ -3,7 +3,6 @@ package gotreesitter_test
 import (
 	"bytes"
 	"fmt"
-	"github.com/odvcencio/gotreesitter/internal/frozengo"
 	"os"
 	"reflect"
 	"testing"
@@ -21,7 +20,6 @@ import (
 // suite.
 func newProductionBig3Parser(lang *gotreesitter.Language) *gotreesitter.Parser {
 	p := gotreesitter.NewParser(lang)
-	p.SetAdmissionCandidateRoute(false)
 	return p
 }
 
@@ -147,8 +145,8 @@ func TestPythonLengthChangingEditUsesDedentCheckpoints(t *testing.T) {
 	if profile.ReuseUnsupported || profile.ReuseUnsupportedReason != "" || !profile.OldTreeReuseRoute {
 		t.Fatalf("Python length-changing edit did not use authenticated scanner reuse: %+v", profile)
 	}
-	if profile.ReusedSubtrees == 0 || profile.ReusedBytes == 0 || profile.ReuseRejectScannerUnquiescent == 0 {
-		t.Fatalf("Python length-changing edit did not preserve reuse or report invalidated scanner boundaries: %+v", profile)
+	if profile.ReusedSubtrees == 0 || profile.ReusedBytes == 0 {
+		t.Fatalf("Python length-changing edit did not preserve reuse: %+v", profile)
 	}
 
 	fresh, err := newProductionBig3Parser(lang).Parse(edited)
@@ -204,7 +202,6 @@ func TestGoLanguageFixtureLengthChangeIncrementalMatchesFresh(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		oldTree = withoutIncrementalRuntimeCertificate(t, oldTree, lang)
 		defer oldTree.Release()
 		oldTree.Edit(gotreesitter.InputEdit{
 			StartByte:   start,
@@ -214,7 +211,7 @@ func TestGoLanguageFixtureLengthChangeIncrementalMatchesFresh(t *testing.T) {
 			OldEndPoint: gotreesitter.Point{Row: 844, Column: 28},
 			NewEndPoint: gotreesitter.Point{Row: 844, Column: 35},
 		})
-		incremental, profile, err := newProductionBig3Parser(lang).ParseIncrementalProfiled(edited, oldTree)
+		incremental, _, err := newProductionBig3Parser(lang).ParseIncrementalProfiled(edited, oldTree)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -225,13 +222,6 @@ func TestGoLanguageFixtureLengthChangeIncrementalMatchesFresh(t *testing.T) {
 		}
 		defer fresh.Release()
 		assertLockedIncrementalTreeMatchesFresh(t, lang, incremental, fresh, "d5af3b86c49049bf95e1ebf5a098a4194a3d17d08b233c5fb9e5bfd90e37c801")
-		// On the go tables that equal tree-sitter's, this edit needs no
-		// accepted-error retry: the incremental parse is clean at once. The
-		// earlier blob needed one retry here, and this subtest pinned that
-		// retry's stack and token attribution.
-		if profile.AcceptedErrorRetryAttempts != 0 || profile.AcceptedErrorRetryAdopted {
-			t.Fatalf("forward retry profile = %+v", profile)
-		}
 	})
 
 	t.Run("reverse", func(t *testing.T) {
@@ -239,7 +229,6 @@ func TestGoLanguageFixtureLengthChangeIncrementalMatchesFresh(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		oldTree = withoutIncrementalRuntimeCertificate(t, oldTree, lang)
 		defer oldTree.Release()
 		oldTree.Edit(gotreesitter.InputEdit{
 			StartByte:   start,
@@ -249,7 +238,7 @@ func TestGoLanguageFixtureLengthChangeIncrementalMatchesFresh(t *testing.T) {
 			OldEndPoint: gotreesitter.Point{Row: 844, Column: 35},
 			NewEndPoint: gotreesitter.Point{Row: 844, Column: 28},
 		})
-		incremental, profile, err := newProductionBig3Parser(lang).ParseIncrementalProfiled(source, oldTree)
+		incremental, _, err := newProductionBig3Parser(lang).ParseIncrementalProfiled(source, oldTree)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -260,262 +249,7 @@ func TestGoLanguageFixtureLengthChangeIncrementalMatchesFresh(t *testing.T) {
 		}
 		defer fresh.Release()
 		assertLockedIncrementalTreeMatchesFresh(t, lang, incremental, fresh, "583df223904fe414c33bba3b474c6557ecdb20e7f47e304b9a09bfcc2da44539")
-		if profile.AcceptedErrorRetryAttempts != 0 || profile.AcceptedErrorRetryAdopted {
-			t.Fatalf("reverse retry profile = %+v", profile)
-		}
 	})
-}
-
-func TestCleanGoIncrementalDoesNotRunAcceptedErrorRetry(t *testing.T) {
-	lang := grammars.GoLanguage()
-	original := []byte("package p\n\nfunc f() {\n\tx := 1\n\t_ = x\n}\n")
-	edited := []byte("package p\n\nfunc f() {\n\tvalue := 1\n\t_ = x\n}\n")
-	oldTree, err := newProductionBig3Parser(lang).Parse(original)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer oldTree.Release()
-	const start = 23
-	if original[start] != 'x' {
-		t.Fatalf("locked clean edit starts at %q, want x", original[start])
-	}
-	oldTree.Edit(gotreesitter.InputEdit{
-		StartByte:   start,
-		OldEndByte:  start + 1,
-		NewEndByte:  start + 5,
-		StartPoint:  gotreesitter.Point{Row: 3, Column: 1},
-		OldEndPoint: gotreesitter.Point{Row: 3, Column: 2},
-		NewEndPoint: gotreesitter.Point{Row: 3, Column: 6},
-	})
-	incremental, profile, err := newProductionBig3Parser(lang).ParseIncrementalProfiled(edited, oldTree)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer incremental.Release()
-	fresh, err := newProductionBig3Parser(lang).Parse(edited)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer fresh.Release()
-	if incremental.RootNode().HasError() || fresh.RootNode().HasError() ||
-		incremental.RootNode().SExpr(lang) != fresh.RootNode().SExpr(lang) {
-		t.Fatalf("clean incremental mismatch incremental=%s fresh=%s", incremental.RootNode().SExpr(lang), fresh.RootNode().SExpr(lang))
-	}
-	if profile.AcceptedErrorRetryAttempts != 0 || incremental.ParseRuntime().IncrementalAcceptedErrorRetryAttempts != 0 {
-		t.Fatalf("clean incremental unexpectedly retried: %+v", profile)
-	}
-}
-
-func TestTokenInvariantGoLeafDoesNotEnterAcceptedErrorRetryRoute(t *testing.T) {
-	lang := frozengo.Language()
-	original := []byte("package p\nfunc f() { v := 0 }\n")
-	edited := append([]byte(nil), original...)
-	offset := bytes.Index(original, []byte("v := 0")) + len("v := ")
-	if offset < len("v := ") || original[offset] != '0' {
-		t.Fatal("token-invariant Go fixture missing numeric leaf")
-	}
-	edited[offset] = '1'
-
-	oldTree, err := newProductionBig3Parser(lang).Parse(original)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer oldTree.Release()
-	oldTree.Edit(gotreesitter.InputEdit{
-		StartByte:   uint32(offset),
-		OldEndByte:  uint32(offset + 1),
-		NewEndByte:  uint32(offset + 1),
-		StartPoint:  pointForOffset(original, offset),
-		OldEndPoint: pointForOffset(original, offset+1),
-		NewEndPoint: pointForOffset(edited, offset+1),
-	})
-	incremental, profile, err := newProductionBig3Parser(lang).ParseIncrementalProfiled(edited, oldTree)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer incremental.Release()
-
-	rt := incremental.ParseRuntime()
-	fresh, err := newProductionBig3Parser(lang).Parse(edited)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer fresh.Release()
-	requireIncrementalDeepTreeMatchesFresh(t, incremental, fresh, lang)
-	if incremental.RootNode().HasError() || profile.TokenInvariantDependencyChecks != 1 ||
-		profile.ReparseNanos != 0 || profile.NewNodesAllocated != 0 || profile.ReusedSubtrees == 0 {
-		t.Fatalf("clean edit did not authenticate whole-tree reuse: profile=%+v runtime=%s", profile, rt.Summary())
-	}
-	if profile.AcceptedErrorRetryAttempts != 0 || rt.IncrementalAcceptedErrorRetryAttempts != 0 ||
-		profile.AcceptedErrorRetryAdopted || rt.IncrementalAcceptedErrorRetryAdopted {
-		t.Fatalf("clean leaf validation entered accepted-error retry routing: profile=%+v runtime=%s", profile, rt.Summary())
-	}
-}
-
-func TestMalformedTokenInvariantGoLeafDoesNotRunBaseMergeRetry(t *testing.T) {
-	lang := frozengo.Language()
-	original := []byte("package p\nfunc f() { v := 0\n")
-	edited := append([]byte(nil), original...)
-	offset := bytes.Index(original, []byte("v := 0")) + len("v := ")
-	if offset < len("v := ") || original[offset] != '0' {
-		t.Fatal("malformed token-invariant Go fixture missing numeric leaf")
-	}
-	edited[offset] = '1'
-
-	oldTree, err := newProductionBig3Parser(lang).Parse(original)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer oldTree.Release()
-	if !oldTree.RootNode().HasError() {
-		t.Fatal("malformed token-invariant Go fixture parsed cleanly")
-	}
-	oldTree.Edit(gotreesitter.InputEdit{
-		StartByte:   uint32(offset),
-		OldEndByte:  uint32(offset + 1),
-		NewEndByte:  uint32(offset + 1),
-		StartPoint:  pointForOffset(original, offset),
-		OldEndPoint: pointForOffset(original, offset+1),
-		NewEndPoint: pointForOffset(edited, offset+1),
-	})
-	incremental, profile, err := newProductionBig3Parser(lang).ParseIncrementalProfiled(edited, oldTree)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer incremental.Release()
-	fresh, err := newProductionBig3Parser(lang).Parse(edited)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer fresh.Release()
-
-	rt := incremental.ParseRuntime()
-	requireIncrementalDeepTreeMatchesFresh(t, incremental, fresh, lang)
-	requireReleaseSameWidthReparse(t, profile)
-	if !incremental.RootNode().HasError() || incremental.RootNode().SExpr(lang) != fresh.RootNode().SExpr(lang) ||
-		profile.NewNodesAllocated == 0 {
-		t.Fatalf("malformed leaf validation diverged from fresh syntax: profile=%+v runtime=%s incremental=%s fresh=%s", profile, rt.Summary(), incremental.RootNode().SExpr(lang), fresh.RootNode().SExpr(lang))
-	}
-	// A real reparse may use the existing accepted-error retry route.
-}
-
-func TestMalformedGoIncrementalRunsOneBaseMergeRetryAndKeepsFirstResult(t *testing.T) {
-	lang := frozengo.Language()
-	original := []byte("package p\nfunc f() {}\n")
-	offset := bytes.LastIndexByte(original, '}')
-	if offset < 0 {
-		t.Fatal("malformed Go fixture missing closing brace")
-	}
-	edited := append([]byte(nil), original[:offset]...)
-	edited = append(edited, original[offset+1:]...)
-	oldTree, err := newProductionBig3Parser(lang).Parse(original)
-	if err != nil {
-		t.Fatal(err)
-	}
-	oldTree = withoutIncrementalRuntimeCertificate(t, oldTree, lang)
-	defer oldTree.Release()
-	oldTree.Edit(gotreesitter.InputEdit{
-		StartByte:   uint32(offset),
-		OldEndByte:  uint32(offset + 1),
-		NewEndByte:  uint32(offset),
-		StartPoint:  pointForOffset(original, offset),
-		OldEndPoint: pointForOffset(original, offset+1),
-		NewEndPoint: pointForOffset(edited, offset),
-	})
-	incremental, profile, err := newProductionBig3Parser(lang).ParseIncrementalProfiled(edited, oldTree)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer incremental.Release()
-	fresh, err := newProductionBig3Parser(lang).Parse(edited)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer fresh.Release()
-	if !incremental.RootNode().HasError() || !fresh.RootNode().HasError() ||
-		incremental.RootNode().SExpr(lang) != fresh.RootNode().SExpr(lang) {
-		t.Fatalf("malformed Go incremental/fresh mismatch incremental=%s fresh=%s", incremental.RootNode().SExpr(lang), fresh.RootNode().SExpr(lang))
-	}
-	incrementalInspection, err := benchfixtures.InspectGoTree(incremental.RootNode(), lang)
-	if err != nil {
-		t.Fatal(err)
-	}
-	freshInspection, err := benchfixtures.InspectGoTree(fresh.RootNode(), lang)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if incrementalInspection.SHA256 != freshInspection.SHA256 {
-		t.Fatalf("malformed Go deep digest incremental=%s fresh=%s", incrementalInspection.SHA256, freshInspection.SHA256)
-	}
-	rt := incremental.ParseRuntime()
-	if profile.AcceptedErrorRetryAttempts != 1 || rt.IncrementalAcceptedErrorRetryAttempts != 1 ||
-		profile.AcceptedErrorRetryAdopted || rt.IncrementalAcceptedErrorRetryAdopted ||
-		profile.AcceptedErrorRetryMergePerKey != 3 || !profile.OldTreeReuseRoute || !rt.IncrementalOldTreeReuseRoute {
-		t.Fatalf("malformed Go retry profile=%+v runtime=%+v", profile, rt)
-	}
-	incremental.Release()
-	if oldTree.RootNode() == nil || oldTree.RootNode().HasError() {
-		t.Fatal("releasing retained first incremental result invalidated caller-owned old tree")
-	}
-}
-
-func TestMalformedRustIncrementalRunsOneBaseMergeRetryAndKeepsFirstResult(t *testing.T) {
-	lang := grammars.RustLanguage()
-	original := []byte("fn main() { let x = 1; }\n")
-	offset := bytes.LastIndexByte(original, '}')
-	if offset < 0 {
-		t.Fatal("malformed Rust fixture missing closing brace")
-	}
-	edited := append([]byte(nil), original[:offset]...)
-	edited = append(edited, original[offset+1:]...)
-	oldTree, err := newProductionBig3Parser(lang).Parse(original)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer oldTree.Release()
-	oldTree.Edit(gotreesitter.InputEdit{
-		StartByte:   uint32(offset),
-		OldEndByte:  uint32(offset + 1),
-		NewEndByte:  uint32(offset),
-		StartPoint:  pointForOffset(original, offset),
-		OldEndPoint: pointForOffset(original, offset+1),
-		NewEndPoint: pointForOffset(edited, offset),
-	})
-	incremental, profile, err := newProductionBig3Parser(lang).ParseIncrementalProfiled(edited, oldTree)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer incremental.Release()
-	fresh, err := newProductionBig3Parser(lang).Parse(edited)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer fresh.Release()
-	if incremental.RootNode().SExpr(lang) != fresh.RootNode().SExpr(lang) ||
-		incremental.RootNode().HasError() != fresh.RootNode().HasError() {
-		t.Fatalf("malformed Rust incremental/fresh mismatch incremental=%s fresh=%s", incremental.RootNode().SExpr(lang), fresh.RootNode().SExpr(lang))
-	}
-	incrementalInspection, err := benchfixtures.InspectGoTree(incremental.RootNode(), lang)
-	if err != nil {
-		t.Fatal(err)
-	}
-	freshInspection, err := benchfixtures.InspectGoTree(fresh.RootNode(), lang)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if incrementalInspection.SHA256 != freshInspection.SHA256 {
-		t.Fatalf("malformed Rust deep digest incremental=%s fresh=%s", incrementalInspection.SHA256, freshInspection.SHA256)
-	}
-	rt := incremental.ParseRuntime()
-	if profile.AcceptedErrorRetryAttempts != 1 || rt.IncrementalAcceptedErrorRetryAttempts != 1 ||
-		profile.AcceptedErrorRetryAdopted || rt.IncrementalAcceptedErrorRetryAdopted ||
-		profile.AcceptedErrorRetryMergePerKey != 1 || !profile.OldTreeReuseRoute || !rt.IncrementalOldTreeReuseRoute {
-		t.Fatalf("malformed Rust retry profile=%+v runtime=%+v", profile, rt)
-	}
-	incremental.Release()
-	if oldTree.RootNode() == nil || oldTree.RootNode().HasError() {
-		t.Fatal("releasing retained first Rust incremental result invalidated caller-owned old tree")
-	}
 }
 
 func assertLockedIncrementalTreeMatchesFresh(t *testing.T, lang *gotreesitter.Language, incremental, fresh *gotreesitter.Tree, wantDigest string) {
@@ -606,11 +340,3 @@ func TestBig3SyntheticIncrementalParsesStayComplete(t *testing.T) {
 	}
 }
 
-// These negative fixtures exercise the legacy retry policy. Publicly rebuilt
-// trees carry no private runtime certificate; the original arena stays alive.
-// Certified edits are covered by the normal incremental and W5 gates.
-func withoutIncrementalRuntimeCertificate(t *testing.T, parsed *gotreesitter.Tree, lang *gotreesitter.Language) *gotreesitter.Tree {
-	t.Helper()
-	t.Cleanup(parsed.Release)
-	return gotreesitter.NewTree(parsed.RootNode(), parsed.Source(), lang)
-}

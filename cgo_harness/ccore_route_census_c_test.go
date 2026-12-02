@@ -54,7 +54,6 @@ func TestCcoreRouteScannerAndErrorReparses(t *testing.T) {
 		}
 		src, _ := ccoreRouteSource(t, name)
 		p := g.NewParser(lang)
-		p.SetAdmissionCandidateRoute(true)
 		tree, err := p.Parse(src)
 		if err != nil || tree == nil {
 			t.Fatalf("%s: %v", name, err)

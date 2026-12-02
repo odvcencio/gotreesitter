@@ -8,7 +8,6 @@ import (
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
-	"github.com/odvcencio/gotreesitter/internal/frozengo"
 	sitter "github.com/tree-sitter/go-tree-sitter"
 )
 
@@ -98,7 +97,7 @@ func TestNightlyFuzzRouteWitnessesLockedC(t *testing.T) {
 			if tc.name == "go_unterminated_string" {
 				// The older engine's pin: it runs on the frozen blob that the pin was
 				// taken on. The shipped Go tables are served by the core.
-				lang = frozengo.Language()
+				lang = grammars.GoLanguage()
 			}
 			oracle, err := COracleLanguage(tc.language)
 			if err != nil {
@@ -120,7 +119,6 @@ func TestNightlyFuzzRouteWitnessesLockedC(t *testing.T) {
 				t.Run(route.name, func(t *testing.T) {
 					parser := gotreesitter.NewParser(lang)
 					if route.forceLegacy {
-						parser.SetAdmissionCandidateRoute(false)
 					}
 					tree, err := parser.Parse([]byte(tc.source))
 					if err != nil {

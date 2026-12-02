@@ -777,7 +777,7 @@ func TestV1InvariantGateR4EditSession(t *testing.T) {
 			} else {
 				incrementalRuntime := incremental.ParseRuntime()
 				freshRuntime := fresh.ParseRuntime()
-				t.Fatalf("step %d incremental tree differs from fresh parse: incremental=%s fresh=%s\nincremental runtime: %s old_tree_reuse=%t compact_reuse=%t\nfresh runtime: %s\nincremental tree: %s\nfresh tree: %s", stepIndex+1, incrementalDigest.SHA256, freshDigest.SHA256, incrementalRuntime.Summary(), incrementalRuntime.IncrementalOldTreeReuseRoute, incrementalRuntime.CompactIncrementalReuseRoute, freshRuntime.Summary(), incremental.RootNode().SExpr(lang), fresh.RootNode().SExpr(lang))
+				t.Fatalf("step %d incremental tree differs from fresh parse: incremental=%s fresh=%s\nincremental runtime: %s old_tree_reuse=%t\nfresh runtime: %s\nincremental tree: %s\nfresh tree: %s", stepIndex+1, incrementalDigest.SHA256, freshDigest.SHA256, incrementalRuntime.Summary(), incrementalRuntime.IncrementalOldTreeReuseRoute, freshRuntime.Summary(), incremental.RootNode().SExpr(lang), fresh.RootNode().SExpr(lang))
 			}
 		}
 		if previous != incremental {
@@ -947,17 +947,6 @@ func TestIncrGateErrReuseActive(t *testing.T) {
 		t.Fatalf("expected ErrReuse active for ccore-served json tree")
 	}
 
-	legacyP := gts.NewParser(jsonLang)
-	legacyP.SetAdmissionCandidateRoute(false)
-	legacyTree, err := legacyP.Parse(src)
-	if err != nil || legacyTree == nil {
-		t.Fatalf("legacy json parse: %v", err)
-	}
-	defer legacyTree.Release()
-	if incrGateErrReuseActive(jsonLang, legacyTree) {
-		t.Fatalf("expected ErrReuse inactive for legacy-served json tree")
-	}
-
 	if incrGateErrReuseActive(nil, coreTree) || incrGateErrReuseActive(jsonLang, nil) {
 		t.Fatalf("expected ErrReuse inactive for nil inputs")
 	}
@@ -997,14 +986,6 @@ func TestV1InvariantAllowD8ErrorSplit(t *testing.T) {
 	}
 	defer errCore.Release()
 
-	legacyP := gts.NewParser(jsonLang)
-	legacyP.SetAdmissionCandidateRoute(false)
-	errLegacy, err := legacyP.Parse(errSrc)
-	if err != nil || errLegacy == nil {
-		t.Fatalf("legacy error parse: %v", err)
-	}
-	defer errLegacy.Release()
-
 	if !v1InvariantAllowD8ErrorSplit(jsonLang, true, errCore, errCore, len(errSrc)) {
 		t.Fatalf("expected D8 error split allowed for ccore ErrReuse error-to-error tree")
 	}
@@ -1016,9 +997,6 @@ func TestV1InvariantAllowD8ErrorSplit(t *testing.T) {
 	}
 	if v1InvariantAllowD8ErrorSplit(jsonLang, false, cleanCore, cleanCore, len(cleanSrc)) {
 		t.Fatalf("expected clean-to-clean silent divergence rejected even with ErrReuse")
-	}
-	if v1InvariantAllowD8ErrorSplit(jsonLang, true, errLegacy, errCore, len(errSrc)) {
-		t.Fatalf("expected legacy route error divergence rejected")
 	}
 	if v1InvariantAllowD8ErrorSplit(jsonLang, true, errCore, errCore, len(errSrc)+1) {
 		t.Fatalf("expected truncated incremental span rejected even with ErrReuse")

@@ -35,8 +35,9 @@ func buildGoDotLeafLanguage() *Language {
 		SymbolCount:        3,
 		TokenCount:         2,
 		ExternalTokenCount: 0,
-		StateCount:         2,
-		LargeStateCount:    0,
+		StateCount:         3,
+		LargeStateCount:    3,
+		InitialState:       1,
 		FieldCount:         0,
 		ProductionIDCount:  1,
 		SymbolNames:        []string{"EOF", "dot", "."},
@@ -48,14 +49,16 @@ func buildGoDotLeafLanguage() *Language {
 		FieldNames: []string{""},
 		ParseActions: []ParseActionEntry{
 			{Actions: nil},
-			{Actions: []ParseAction{{Type: ParseActionShift, State: 1}}},
+			{Actions: []ParseAction{{Type: ParseActionShift, State: 2}}},
 			{Actions: []ParseAction{{Type: ParseActionAccept}}},
 		},
 		ParseTable: [][]uint16{
+			{0, 0, 0},
 			{0, 1, 0},
 			{2, 0, 0},
 		},
 		LexModes: []LexMode{
+			{LexState: 0},
 			{LexState: 0},
 			{LexState: 0},
 		},
@@ -164,51 +167,5 @@ func TestParseIncrementalWithTokenSourceFactoryTimeoutIncludesFactoryWork(t *tes
 	}
 	if !tree.ParseStoppedEarly() {
 		t.Fatal("ParseStoppedEarly() = false, want true")
-	}
-}
-
-func TestNormalizeGoCompatibilityStopsWhenCancelled(t *testing.T) {
-	lang := buildGoDotLeafLanguage()
-	arena := newNodeArena(arenaClassFull)
-	children := make([]*Node, 256)
-	for i := range children {
-		children[i] = newLeafNodeInArena(arena, 1, true, 0, 1, Point{}, Point{Column: 1})
-	}
-	root := newParentNodeInArena(arena, 1, true, children, nil, 0)
-	var cancelled uint32 = 1
-	parser := &Parser{language: lang, cancellationFlag: &cancelled}
-
-	normalizeGoCompatibilityWithParser(root, []byte("."), lang, parser)
-
-	for i, child := range children {
-		if got := child.ChildCount(); got != 0 {
-			t.Fatalf("child %d ChildCount() = %d, want 0 after cancellation", i, got)
-		}
-	}
-}
-
-func TestReturnedTreeNormalizationMarksAcceptedTreeStoppedOnTimeout(t *testing.T) {
-	lang := buildGoDotLeafLanguage()
-	arena := newNodeArena(arenaClassFull)
-	root := newLeafNodeInArena(arena, 1, true, 0, 1, Point{}, Point{Column: 1})
-	tree := newTreeWithArenas(root, []byte("."), lang, arena, nil)
-	tree.setParseRuntime(ParseRuntime{StopReason: ParseStopAccepted})
-	defer tree.Release()
-
-	parser := NewParser(lang)
-	parser.SetTimeoutMicros(100)
-	operationBudget := parser.beginParseOperationBudget()
-	defer parser.endParseOperationBudget(operationBudget)
-	time.Sleep(2 * time.Millisecond)
-	parser.normalizeReturnedTreeForParse(tree, tree.Source())
-
-	if got, want := tree.ParseStopReason(), ParseStopTimeout; got != want {
-		t.Fatalf("ParseStopReason() = %q, want %q", got, want)
-	}
-	if !tree.ParseStoppedEarly() {
-		t.Fatal("ParseStoppedEarly() = false, want true")
-	}
-	if got := root.ChildCount(); got != 0 {
-		t.Fatalf("root.ChildCount() = %d, want 0 after returned-tree timeout", got)
 	}
 }

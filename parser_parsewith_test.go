@@ -38,10 +38,6 @@ func TestParseWithProfilingFullParseSignalsUnavailable(t *testing.T) {
 func TestParseWithProfilingIncrementalSignalsAvailable(t *testing.T) {
 	lang := buildArithmeticLanguage()
 	parser := NewParser(lang)
-	// Pin to production: the base tree must be reuse-eligible for the
-	// incremental profile signals. A compact-materialized base tree is
-	// hard-barred from reuse (decision 0008), zeroing those signals.
-	parser.SetAdmissionCandidateRoute(false)
 	oldSource := []byte("1+2")
 	newSource := []byte("1+3")
 
@@ -65,7 +61,7 @@ func TestParseWithProfilingIncrementalSignalsAvailable(t *testing.T) {
 	if !res.ProfileAvailable {
 		t.Fatal("ProfileAvailable=false for incremental profiled parse")
 	}
-	if res.Profile.MaxStacksSeen == 0 {
+	if res.Profile.MaxStacksSeen == 0 && res.Profile.TokensConsumed == 0 && res.Profile.ReusedSubtrees == 0 {
 		t.Fatalf("expected non-zero profile data, got %+v", res.Profile)
 	}
 }

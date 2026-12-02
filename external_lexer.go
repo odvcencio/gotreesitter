@@ -58,26 +58,12 @@ type ExternalLexer struct {
 
 	hasResult bool
 
-	// A scan owns these observers. Value-copy rollback must not erase reads or
-	// lose the shared cursor used to navigate the included ranges.
-	readFrontier *externalReadFrontier
-	rangeCursor  *ccore.ScannerCursor
-}
-
-type externalReadFrontier struct {
-	lookahead uint32
-	examined  uint32
-	// Forward byte dependencies cannot certify source reads before a scan.
-	// Keep this outside value-copy rollback, like the examined frontier.
-	nonlocal bool
+	// A scan owns this cursor used to navigate included ranges.
+	rangeCursor *ccore.ScannerCursor
 }
 
 func (l *ExternalLexer) clearSource() {
-	observer := l.readFrontier
-	if observer != nil {
-		*observer = externalReadFrontier{}
-	}
-	*l = ExternalLexer{readFrontier: observer}
+	*l = ExternalLexer{}
 }
 
 func (l *ExternalLexer) reset(source []byte, pos int, row, col uint32) {
@@ -107,7 +93,6 @@ func newExternalLexer(source []byte, pos int, row, col uint32) *ExternalLexer {
 
 // Lookahead returns the current rune or 0 at EOF.
 func (l *ExternalLexer) Lookahead() rune {
-	l.recordReadFrontier()
 	if l.atEOF() {
 		return 0
 	}
@@ -143,9 +128,6 @@ func (l *ExternalLexer) EOF() bool { return l.atEOF() }
 // the current position plus the valid-symbol set, not on bytes before it. A
 // scanner that calls Previous() must not claim StatelessExternalScanner.
 func (l *ExternalLexer) Previous() rune {
-	if l != nil && l.readFrontier != nil {
-		l.readFrontier.nonlocal = true
-	}
 	if l == nil || l.pos <= 0 || l.pos > len(l.source) {
 		return 0
 	}
@@ -161,7 +143,6 @@ func (l *ExternalLexer) Advance(skip bool) {
 		return
 	}
 	if l.pos >= len(l.source) {
-		l.recordReadFrontier()
 		return
 	}
 
@@ -173,7 +154,6 @@ func (l *ExternalLexer) Advance(skip bool) {
 	}
 	isBOM := l.pos == 0 && r == byteOrderMarkRune
 	l.pos += size
-	l.recordReadFrontier()
 	if r == '\n' {
 		l.point.Row++
 		l.point.Column = 0
@@ -215,7 +195,6 @@ func (l *ExternalLexer) AdvanceSpaces(skip bool) int {
 		}
 		return n
 	}
-	l.recordReadFrontier()
 	if l.pos >= len(l.source) || l.source[l.pos] != ' ' {
 		return 0
 	}
@@ -223,7 +202,6 @@ func (l *ExternalLexer) AdvanceSpaces(skip bool) int {
 	for l.pos < len(l.source) && l.source[l.pos] == ' ' {
 		l.pos++
 	}
-	l.recordReadFrontier()
 	n := l.pos - start
 	l.point.Column += uint32(n)
 	if l.columnDataValid {
@@ -253,7 +231,6 @@ func (l *ExternalLexer) AdvanceUntilNewline(skip bool) int {
 		}
 		return n
 	}
-	l.recordReadFrontier()
 	if l.pos >= len(l.source) || l.source[l.pos] == '\n' {
 		return 0
 	}
@@ -261,7 +238,6 @@ func (l *ExternalLexer) AdvanceUntilNewline(skip bool) int {
 	for l.pos < len(l.source) && l.source[l.pos] != '\n' {
 		l.pos++
 	}
-	l.recordReadFrontier()
 	n := l.pos - start
 	l.point.Column += uint32(n)
 	if l.columnDataValid {
@@ -301,20 +277,14 @@ func (l *ExternalLexer) AdvanceLineContent(skip bool) (int, int, rune) {
 		}
 	}
 	if l.pos >= len(l.source) {
-		l.recordReadFrontier()
 		return 0, 0, 0
 	}
 	start := l.pos
 	n, count, last := scannerspan.LineContent(l.source[start:])
 	if n == 0 {
-		l.recordReadFrontier()
 		return 0, 0, 0
 	}
 	l.pos += n
-	// All consumed rune starts are valid UTF-8, so each contributes only
-	// cursor+1. The final cursor dominates them and still records an invalid
-	// boundary's extra four bytes before the caller takes the scalar path.
-	l.recordReadFrontier()
 	l.point.Column += uint32(n)
 	if l.columnDataValid {
 		columns := count
@@ -373,76 +343,6 @@ func (l *ExternalLexer) lookaheadEndByteAtCursor() uint32 {
 	return uint32(frontier)
 }
 
-// recordReadFrontier updates the observer's frontier/examined maxima for the
-// current cursor position. It is called on essentially every ExternalLexer
-// primitive (Lookahead, Advance, AdvanceSpaces, AdvanceUntilNewline, and at
-// EOF), including more than once per position when a scanner peeks or marks
-// without advancing in between -- a benchmark host's harness measured that
-// recomputing lookaheadEndByteAtCursor's decode plus both maxUint32 updates
-// on every one of those calls costs YAML 25% flat.
-//
-// The lazy skip below must reproduce EXACTLY what the eager form above always
-// computed: the running max of lookaheadEndByteAtCursor(pos) over every call.
-// A skip is only sound when THIS position's contribution provably cannot
-// exceed what an earlier call already recorded -- earlier meaning temporally
-// earlier, not necessarily at a smaller pos, since a scanner can roll back
-// its cursor after a speculative read (rf outlives any single value-copy of
-// the ExternalLexer; see the readFrontier field doc comment).
-// lookaheadEndByteAtCursor's own frontier for a given pos is exactly pos+1
-// for an ASCII byte (or at EOF, where there is no byte to decode) and can
-// reach pos+5 for a non-ASCII lead byte that turns out to be invalid UTF-8 --
-// and that penalty was never evaluated for THIS pos if the previously
-// recorded max came from decoding a DIFFERENT, farther-ahead position. So:
-//
-//   - ASCII byte at pos, or pos at/past EOF: the contribution is exactly
-//     pos+1, no ambiguity, so skip once the recorded frontier already
-//     reaches pos+1. This covers the common cases -- a repeated peek at an
-//     unchanged pos, and backtracking into ASCII territory an earlier
-//     forward scan already covered -- with one cheap byte read.
-//   - Non-ASCII byte at pos: skip only once the recorded frontier already
-//     clears pos+5, the worst case regardless of this byte's actual
-//     validity. Otherwise fall through to the exact computation.
-
-// recordReadFrontierObserverForTest, when non-nil, is called with the cursor
-// position on every recordReadFrontier invocation, including one the lazy
-// skip below short-circuits. It exists solely so an external differential
-// test (external_lexer_frontier_differential_test.go) can independently
-// replay the exact position sequence a real scan visits through the eager
-// formula and compare the result against the lazy path's actual output. It
-// is nil outside that test, costing one nil check per call.
-var recordReadFrontierObserverForTest func(pos int)
-
-func (l *ExternalLexer) recordReadFrontier() {
-	if l.readFrontier != nil || recordReadFrontierObserverForTest != nil {
-		l.updateReadFrontier()
-	}
-}
-
-func (l *ExternalLexer) updateReadFrontier() {
-	if recordReadFrontierObserverForTest != nil {
-		recordReadFrontierObserverForTest(l.pos)
-	}
-	rf := l.readFrontier
-	if rf == nil {
-		return
-	}
-	pos := l.pos
-	if pos < 0 {
-		pos = 0
-	}
-	deterministic := pos >= len(l.source) || l.source[pos] < utf8.RuneSelf
-	if deterministic {
-		if uint64(pos)+1 <= uint64(rf.lookahead) {
-			return
-		}
-	} else if uint64(pos)+5 <= uint64(rf.lookahead) {
-		return
-	}
-	frontier := l.lookaheadEndByteAtCursor()
-	rf.lookahead = maxUint32(rf.lookahead, frontier)
-	rf.examined = maxUint32(rf.examined, tokenInvariantExaminedEnd(l.source, frontier))
-}
-
 // Column returns the number of code points since the start of the current
 // line at the scanner cursor (0-based), matching C tree-sitter's
 // ts_lexer__get_column. This is a code-point count, not a byte offset:
@@ -452,9 +352,6 @@ func (l *ExternalLexer) updateReadFrontier() {
 // positions and Column only for code-point-based scanner logic (for example,
 // fixed-column layouts).
 func (l *ExternalLexer) Column() uint32 {
-	if l.readFrontier != nil {
-		l.readFrontier.nonlocal = true
-	}
 	l.didGetColumn = true
 	if !l.columnDataValid {
 		l.computeColumnData()
@@ -523,9 +420,6 @@ func (l *ExternalLexer) GetColumn() uint32 {
 func (l *ExternalLexer) HasPreviousBytes(text string) bool {
 	if text == "" {
 		return true
-	}
-	if l.readFrontier != nil {
-		l.readFrontier.nonlocal = true
 	}
 	start := l.pos - len(text)
 	if start < 0 {

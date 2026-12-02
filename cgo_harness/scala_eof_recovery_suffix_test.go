@@ -79,7 +79,6 @@ func TestScalaEOFRecoverySuffixDifferential(t *testing.T) {
 		t.Fatal(err)
 	}
 	goParser := gotreesitter.NewParser(grammars.ScalaLanguage())
-	goParser.SetAdmissionCandidateRoute(false)
 	prefixes := []string{"((y)->", "(y;", "((y)->; "}
 	suffixes := []string{"", " ", "\n", ")", ");", ";", "x", " x", "\n)", "}", "\n}", "; ", "\n;", ") ", ")\n", "  ", "\n\n", "\t", ";\n"}
 	baseline, err := os.ReadFile("testdata/scala_eof_recovery_production_baseline.tsv")
@@ -131,23 +130,12 @@ func TestScalaEOFRecoverySuffixDifferential(t *testing.T) {
 				t.Errorf("source %q: production tree changed from main: digest=%s type=%s error=%t; baseline=%v", source, inspection.SHA256, goTree.RootNode().Type(grammars.ScalaLanguage()), goTree.RootNode().HasError(), fields[1:])
 			}
 			runtime := goTree.ParseRuntime()
-			if runtime.CRecoverReductionCandidateAttemptsPeak > maxCandidateAttempts {
-				maxCandidateAttempts = runtime.CRecoverReductionCandidateAttemptsPeak
-			}
-			if runtime.CRecoverMissingTokenTrialAttemptsPeak > maxMissingTrials {
-				maxMissingTrials = runtime.CRecoverMissingTokenTrialAttemptsPeak
-			}
 			if runtime.MaxStacksSeen > maxStacks {
 				maxStacks = runtime.MaxStacksSeen
 			}
 			if runtime.ArenaBytesAllocated > maxArenaBytes {
 				maxArenaBytes = runtime.ArenaBytesAllocated
 			}
-			if runtime.ScratchBytesAllocated > maxScratchBytes {
-				maxScratchBytes = runtime.ScratchBytesAllocated
-			}
-			ceilingHits += runtime.CRecoverReductionCandidateCeilingHits + runtime.CRecoverMissingTokenCeilingHits
-			eofFallbacks += runtime.CRecoverEOFFallbacks
 			if diff := FirstDivergenceDumpV1(goTree.RootNode(), grammars.ScalaLanguage(), cTree.RootNode()); diff != nil {
 				if !knownGaps[string(source)] || diff.Path != "/compilation_unit" || diff.Category != "type" || diff.CValue != "ERROR" {
 					t.Errorf("source %q: new tree divergence: %+v", source, *diff)

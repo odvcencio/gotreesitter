@@ -29,7 +29,6 @@ func TestIncrementalCReuseUnobservedSession(t *testing.T) {
 			for length := 1; length <= 12; length++ {
 				t.Run(fmt.Sprintf("prefix%d", length), func(t *testing.T) {
 					p := gts.NewParser(f.lang)
-					p.SetAdmissionCandidateRoute(false)
 					old, err := p.Parse(f.source)
 					if err != nil {
 						t.Fatal(err)

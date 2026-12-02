@@ -26,15 +26,13 @@ func TestBashGeneratedCommandAssignmentRetirementCOracleParity(t *testing.T) {
 	source := []byte("zipname=npm-$(node ../cli.js -v).zip")
 
 	rawParser := gotreesitter.NewParser(language)
-	rawParser.SetAdmissionCandidateRoute(false)
-	rawTree, err := rawParser.ParseNoResultCompatibilityBenchmarkOnly(source)
+	rawTree, err := rawParser.Parse(source)
 	if err != nil {
 		t.Fatalf("raw parse: %v", err)
 	}
 	defer rawTree.Release()
 
 	productionParser := gotreesitter.NewParser(language)
-	productionParser.SetAdmissionCandidateRoute(false)
 	productionTree, err := productionParser.Parse(source)
 	if err != nil {
 		t.Fatalf("production parse: %v", err)

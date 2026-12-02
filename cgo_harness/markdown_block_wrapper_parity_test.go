@@ -43,7 +43,6 @@ func TestMarkdownBlockWrappersMatchLockedC(t *testing.T) {
 		for _, candidate := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/candidate=%t", tc.name, candidate), func(t *testing.T) {
 				gp := gotreesitter.NewParser(lang)
-				gp.SetAdmissionCandidateRoute(candidate)
 				tree, err := gp.Parse([]byte(source))
 				if err != nil {
 					t.Fatal(err)

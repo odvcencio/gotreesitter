@@ -685,11 +685,14 @@ func rebaseInjectionTree(tree *Tree, source []byte, span Range) {
 	if tree == nil {
 		return
 	}
-	if tree.root != nil {
-		if !shiftNodeBytes(tree.root, int64(span.StartByte)) {
-			tree.root = tree.RootNodeWithOffset(span.StartByte, span.StartPoint)
-		} else {
-			shiftNodePoints(tree.root, span.StartPoint)
+	if tree.root != nil && (span.StartByte != 0 || span.StartPoint != (Point{})) {
+		if root := tree.RootNodeWithOffset(span.StartByte, span.StartPoint); root != nil {
+			oldArena := tree.arena
+			tree.root = root
+			tree.arena = root.ownerArena
+			if oldArena != nil && oldArena != tree.arena {
+				oldArena.Release()
+			}
 		}
 	}
 	tree.source = source
@@ -713,37 +716,6 @@ func rebaseInjectionTree(tree *Tree, source []byte, span Range) {
 	tree.setParseRuntime(rt)
 }
 
-func shiftNodePoints(root *Node, offset Point) {
-	if root == nil || offset == (Point{}) {
-		return
-	}
-	stack := []*Node{root}
-	for len(stack) > 0 {
-		last := len(stack) - 1
-		n := stack[last]
-		stack = stack[:last]
-
-		startRow := n.startPoint.Row
-		n.startPoint.Row = addUint32Delta(n.startPoint.Row, int64(offset.Row))
-		if startRow == 0 {
-			n.startPoint.Column = addUint32Delta(n.startPoint.Column, int64(offset.Column))
-		}
-
-		endRow := n.endPoint.Row
-		n.endPoint.Row = addUint32Delta(n.endPoint.Row, int64(offset.Row))
-		if endRow == 0 {
-			n.endPoint.Column = addUint32Delta(n.endPoint.Column, int64(offset.Column))
-		}
-
-		childCount := nodeChildCountNoMaterialize(n)
-		for i := 0; i < childCount; i++ {
-			if child := nodeChildAtForReason(n, i, materializeForParentAPI); child != nil {
-				stack = append(stack, child)
-			}
-		}
-	}
-}
-
 // getParser returns a cached Parser for the language, creating one if needed.
 func (ip *InjectionParser) getParser(name string, lang *Language) *Parser {
 	if p, ok := ip.parsers[name]; ok {
@@ -752,9 +724,6 @@ func (ip *InjectionParser) getParser(name string, lang *Language) *Parser {
 		return p
 	}
 	p := NewParser(lang)
-	// Injection child parsers build injection subtrees the admission scorecard
-	// never validated: keep them on production regardless of the global default.
-	p.pinToProductionRoute()
 	p.SetTimeoutMicros(ip.timeoutMicros)
 	p.SetCancellationFlag(ip.cancellationFlag)
 	ip.parsers[name] = p

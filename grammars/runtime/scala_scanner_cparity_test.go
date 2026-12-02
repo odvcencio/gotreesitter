@@ -116,9 +116,7 @@ func TestScalaScannerEmptyAndUnterminatedInputTerminate(t *testing.T) {
 }
 
 func TestScalaScannerIsRegisteredForTheCore(t *testing.T) {
-	for _, scanner := range []any{ScalaExternalScanner{}, scalaCertifiedExternalScanner{}} {
-		if _, ok := scanmode.Lookup(scanner); !ok {
-			t.Fatalf("%T is not registered with scanmode", scanner)
-		}
+	if _, ok := scanmode.Lookup(ScalaExternalScanner{}); !ok {
+		t.Fatalf("%T is not registered with scanmode", ScalaExternalScanner{})
 	}
 }

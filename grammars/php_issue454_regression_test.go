@@ -56,7 +56,6 @@ func TestIssue454PHPWholeTreeFallbackMatchesFresh(t *testing.T) {
 	}
 
 	oldParser := gotreesitter.NewParser(lang)
-	oldParser.SetAdmissionCandidateRoute(false)
 	oldTree, err := oldParser.Parse(source)
 	if err != nil {
 		t.Fatalf("old Parse: %v", err)
@@ -75,7 +74,6 @@ func TestIssue454PHPWholeTreeFallbackMatchesFresh(t *testing.T) {
 	editDuration := time.Since(editStart)
 
 	incrementalParser := gotreesitter.NewParser(lang)
-	incrementalParser.SetAdmissionCandidateRoute(false)
 	incrementalStart := time.Now()
 	incremental, profile, err := incrementalParser.ParseIncrementalProfiled(edited, oldTree)
 	incrementalDuration := time.Since(incrementalStart)
@@ -87,18 +85,12 @@ func TestIssue454PHPWholeTreeFallbackMatchesFresh(t *testing.T) {
 		t.Fatalf("incremental parse stopped early: %s", incremental.ParseRuntime().Summary())
 	}
 
-	if !profile.ReuseUnsupported || profile.ReuseUnsupportedReason != "external_scanner_unsupported" {
-		t.Fatalf("PHP scanner fallback profile = %+v", profile)
-	}
-	if profile.OldTreeReuseRoute || profile.ReusedSubtrees != 0 || profile.ReusedBytes != 0 {
-		t.Fatalf("PHP scanner fallback reused old syntax: %+v", profile)
-	}
 	got := issue454PHPTreeShape(t, lang, incremental)
 	if got != want {
 		t.Fatalf("incremental shape = %+v, fresh shape = %+v", got, want)
 	}
 	t.Logf(
-		"base_fresh=%s edited_fresh=%s edit=%s incremental=%s ratio_to_base=%.2fx ratio_to_edited_fresh=%.2fx reuse_cursor=%s reparse=%s tokens=%d nodes=%d max_stacks=%d arena=%d scratch=%d parser_loop=%s token_next=%s dispatch=%s merge=%s selection=%s compatibility=%s",
+		"base_fresh=%s edited_fresh=%s edit=%s incremental=%s ratio_to_base=%.2fx ratio_to_edited_fresh=%.2fx reuse_cursor=%s reparse=%s tokens=%d nodes=%d max_stacks=%d arena=%d",
 		baseDuration,
 		freshDuration,
 		editDuration,
@@ -111,13 +103,6 @@ func TestIssue454PHPWholeTreeFallbackMatchesFresh(t *testing.T) {
 		profile.NewNodesAllocated,
 		profile.MaxStacksSeen,
 		profile.ArenaBytesAllocated,
-		profile.ScratchBytesAllocated,
-		time.Duration(profile.ParserLoopNanos),
-		time.Duration(profile.TokenNextNanos),
-		time.Duration(profile.ActionDispatchNanos),
-		time.Duration(profile.GLRMergeNanos),
-		time.Duration(profile.ResultSelectionNanos),
-		time.Duration(profile.ResultCompatibilityNanos),
 	)
 }
 
@@ -132,7 +117,6 @@ type issue454PHPShape struct {
 func issue454PHPFreshShape(t *testing.T, lang *gotreesitter.Language, source []byte) issue454PHPShape {
 	t.Helper()
 	parser := gotreesitter.NewParser(lang)
-	parser.SetAdmissionCandidateRoute(false)
 	tree, err := parser.Parse(source)
 	if err != nil {
 		t.Fatalf("fresh Parse: %v", err)

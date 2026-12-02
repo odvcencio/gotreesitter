@@ -62,8 +62,6 @@ func TestParityScalaRealWorldCorpus(t *testing.T) {
 	if _, ok := os.LookupEnv("GOT_GLR_MAX_STACKS"); !ok {
 		t.Setenv("GOT_GLR_MAX_STACKS", "8")
 	}
-	gotreesitter.ResetParseEnvConfigCacheForTests()
-	t.Cleanup(gotreesitter.ResetParseEnvConfigCacheForTests)
 	strict := scalaRealWorldStrictMode()
 
 	repoDir := checkoutRealWorldRepo(t, scalaRealWorldRepoURL, scalaRealWorldCommit)

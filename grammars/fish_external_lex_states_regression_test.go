@@ -81,11 +81,6 @@ func TestFishBlobCarriesExternalLexStates(t *testing.T) {
 	if got := len(lang.ExternalLexStates); got != 8 {
 		t.Fatalf("fish ExternalLexStates rows = %d, want the 8 rows of the pinned parser.c", got)
 	}
-	if !lang.CRecoveryCostCompetitionCapable || !lang.CRecoveryCostCompetitionEnabledByDefault {
-		t.Fatalf("fish C recovery capable=%v default=%v, want both true; gate: %s",
-			lang.CRecoveryCostCompetitionCapable, lang.CRecoveryCostCompetitionEnabledByDefault,
-			gotreesitter.DiagnoseCRecoveryGate(lang).Reason)
-	}
 }
 
 func TestFishExternalLexStatesTreesMatchC(t *testing.T) {

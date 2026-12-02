@@ -11,7 +11,6 @@ import (
 
 func TestReferenceAtlasTraceEmitsOrderedGoEventsFromProduction(t *testing.T) {
 	parser := gotreesitter.NewParser(grammars.GoLanguage())
-	parser.SetAdmissionCandidateRoute(false)
 	gotreesitter.BeginDiagnosticWorkCount()
 	gotreesitter.BeginDiagnosticSemanticPhaseTrace()
 	gotreesitter.BeginDiagnosticReferenceAtlasTrace()

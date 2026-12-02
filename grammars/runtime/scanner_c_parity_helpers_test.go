@@ -3,7 +3,7 @@ package grammarruntime
 import (
 	"reflect"
 	"testing"
-	"unsafe"
+	_ "unsafe"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
 )
@@ -58,12 +58,9 @@ type portScanResult struct {
 	state    string
 }
 
-// portInstallObserver gives lexer the read observer a scan owns in the parser
-// (ExternalLexer.readFrontier), so that every read of the scan is recorded.
-func portInstallObserver(lexer *gotreesitter.ExternalLexer) {
-	f := reflect.ValueOf(lexer).Elem().FieldByName("readFrontier")
-	reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem().Set(reflect.New(f.Type().Elem()))
-}
+// portInstallObserver is a no-op now that ExternalLexer tracks lookaheadEndByte
+// directly without the legacy readFrontier observer.
+func portInstallObserver(*gotreesitter.ExternalLexer) {}
 
 // portObserve reads the lexer's state after a scan.
 func portObserve(lexer *gotreesitter.ExternalLexer, ok bool) portScanResult {
@@ -80,12 +77,6 @@ func portObserve(lexer *gotreesitter.ExternalLexer, ok bool) portScanResult {
 	}
 	if tok, has := portParityLexerToken(lexer); has {
 		r.hasTok, r.sym, r.start, r.end = true, tok.Symbol, tok.StartByte, tok.EndByte
-	}
-	if obs := rv.FieldByName("readFrontier"); !obs.IsNil() {
-		o := obs.Elem()
-		r.readLookahead = uint32(o.FieldByName("lookahead").Uint())
-		r.readExamined = uint32(o.FieldByName("examined").Uint())
-		r.readNonlocal = o.FieldByName("nonlocal").Bool()
 	}
 	return r
 }

@@ -13,7 +13,7 @@ func TestObjcStructSizedTypeSpecifierNeedsNoCompatibilityCOracle(t *testing.T) {
 	source := []byte("@interface Box : NSObject\n{\n  unsigned long _version;\n}\n@end\n")
 	language := parityEntriesByName["objc"].Language()
 	goTree, err := gotreesitter.NewParser(language).
-		ParseNoResultCompatibilityBenchmarkOnly(source)
+		Parse(source)
 	if err != nil {
 		t.Fatal(err)
 	}

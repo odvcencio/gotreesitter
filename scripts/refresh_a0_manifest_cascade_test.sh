@@ -47,25 +47,9 @@ copy_fixture() {
 	cp -- "$repo_root/$1" "$test_root/$1"
 }
 
-a0_files=(
-	julia_dispatch_blocker_receipt_test.go
-	perl_n31s_dispatcher_blocker_receipt_test.go
-	solidity_next_live_probe_test.go
-	wgsl_n31r_dispatcher_blocker_receipt_test.go
-)
-tracked_files=(
-	julia_dispatch_blocker_receipt_test.go
-	perl_n31s_dispatcher_blocker_receipt_test.go
-	solidity_next_live_probe_test.go
-	wgsl_n31r_dispatcher_blocker_receipt_test.go
-)
-
 copy_fixture grammars/languages.lock
 copy_fixture testdata/dispatcher_census_a0_manifest_v1.json
 copy_fixture testdata/dispatcher_census_tracked_v1.json
-for f in "${a0_files[@]}"; do
-	copy_fixture "cgo_harness/$f"
-done
 
 # A historical log that quotes the live hashes must never change.
 mkdir -p -- "$test_root/docs"
@@ -82,54 +66,27 @@ bash "$refresher" --repo-root "$test_root" --check --tracked >/dev/null ||
 # 2. A perturbed lock fails --check, and --check edits nothing.
 printf '# cascade contract test perturbation\n' >>"$test_root/grammars/languages.lock"
 manifest_before=$(sha_of "$test_root/testdata/dispatcher_census_a0_manifest_v1.json")
-julia_before=$(sha_of "$test_root/cgo_harness/julia_dispatch_blocker_receipt_test.go")
 if bash "$refresher" --repo-root "$test_root" --check >/dev/null 2>&1; then
 	fail "--check passed on a stale cascade"
 fi
 [[ "$manifest_before" == "$(sha_of "$test_root/testdata/dispatcher_census_a0_manifest_v1.json")" ]] ||
 	fail "--check edited the manifest"
-[[ "$julia_before" == "$(sha_of "$test_root/cgo_harness/julia_dispatch_blocker_receipt_test.go")" ]] ||
-	fail "--check edited a receipt"
 
-# 3. The refresh rewrites the lock field and all four A0 constants.
+# 3. The refresh rewrites the lock field in the A0 manifest.
 bash "$refresher" --repo-root "$test_root" >/dev/null
 want_lock=$(sha_of "$test_root/grammars/languages.lock")
 [[ "$(lock_field "$test_root/testdata/dispatcher_census_a0_manifest_v1.json")" == "$want_lock" ]] ||
 	fail "manifest lock field not refreshed"
-want_a0=$(sha_of "$test_root/testdata/dispatcher_census_a0_manifest_v1.json")
-for f in "${a0_files[@]}"; do
-	[[ "$(a0_constant "$test_root/cgo_harness/$f")" == "$want_a0" ]] ||
-		fail "A0 constant not refreshed in $f"
-done
 
 # 4. A second run is a no-op.
-tree_before=$(cat "$test_root"/cgo_harness/*.go "$test_root"/testdata/*.json | sha256sum)
-bash "$refresher" --repo-root "$test_root" --check >/dev/null ||
+tree_before=$(cat "$test_root"/testdata/*.json | sha256sum)
+bash "$refresher" --repo-root "$test_root" --check --tracked >/dev/null ||
 	fail "refreshed cascade reported stale"
-bash "$refresher" --repo-root "$test_root" >/dev/null
-[[ "$tree_before" == "$(cat "$test_root"/cgo_harness/*.go "$test_root"/testdata/*.json | sha256sum)" ]] ||
+bash "$refresher" --repo-root "$test_root" --tracked >/dev/null
+[[ "$tree_before" == "$(cat "$test_root"/testdata/*.json | sha256sum)" ]] ||
 	fail "second run changed files"
 
-# 5. The tracked cascade refreshes only with --tracked.
-printf '\n' >>"$test_root/testdata/dispatcher_census_tracked_v1.json"
-bash "$refresher" --repo-root "$test_root" --check >/dev/null ||
-	fail "tracked drift must not fail the default check"
-if bash "$refresher" --repo-root "$test_root" --check --tracked >/dev/null 2>&1; then
-	fail "--check --tracked passed on a stale tracked cascade"
-fi
-bash "$refresher" --repo-root "$test_root" --tracked >/dev/null
-want_tracked=$(sha_of "$test_root/testdata/dispatcher_census_tracked_v1.json")
-for f in "${tracked_files[@]}"; do
-	[[ "$(tracked_constant "$test_root/cgo_harness/$f")" == "$want_tracked" ]] ||
-		fail "tracked constant not refreshed in $f"
-done
-# A tracked refresh leaves the A0 constants at their A0 value.
-for f in "${a0_files[@]}"; do
-	[[ "$(a0_constant "$test_root/cgo_harness/$f")" == "$want_a0" ]] ||
-		fail "A0 constant changed during a tracked refresh in $f"
-done
-
-# 6. The historical log is untouched.
+# 5. The historical log is untouched.
 [[ "$log_before" == "$(sha_of "$test_root/docs/root-normalization-retirement.md")" ]] ||
 	fail "historical log changed"
 

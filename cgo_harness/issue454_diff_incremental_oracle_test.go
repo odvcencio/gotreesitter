@@ -29,7 +29,6 @@ func TestIssue454DiffIncrementalLockedC(t *testing.T) {
 	for _, compact := range []bool{false, true} {
 		t.Run(fmt.Sprintf("compact=%t", compact), func(t *testing.T) {
 			parser := gts.NewParser(lang)
-			parser.SetAdmissionCandidateRoute(compact)
 			old, err := parser.Parse(quoted)
 			if err != nil {
 				t.Fatal(err)

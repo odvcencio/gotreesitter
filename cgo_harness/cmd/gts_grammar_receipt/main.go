@@ -142,7 +142,6 @@ func run(name, outputPath, repoRoot, corpusRoot, corpusLock, expectedLockSHA, le
 			return fmt.Errorf("set Lean C oracle lock: %w", err)
 		}
 	}
-	gotreesitter.SetGLRForestEnabled(true)
 
 	head := strings.TrimSpace(gotreesitterCommit)
 	if head == "" {
@@ -337,7 +336,6 @@ func writeTimeoutReceipt(name, outputPath, repoRoot, corpusRoot, corpusLock, exp
 			return fmt.Errorf("set Lean C oracle lock: %w", err)
 		}
 	}
-	gotreesitter.SetGLRForestEnabled(true)
 	commit := strings.TrimSpace(gotreesitterCommit)
 	if !validGitCommit(commit) {
 		return fmt.Errorf("gotreesitter commit %q is not a full Git commit", commit)
@@ -526,12 +524,6 @@ func routeProbe(entry grammars.LangEntry, lang *gotreesitter.Language) (grammarr
 	}
 	probe := []byte(probeSource)
 	route := grammarreceipt.CompactRoute{Probe: probeName, ProbeSHA256: sha256String(probe)}
-	if gotreesitter.LanguageWantsForest(lang) {
-		route.Status = grammarreceipt.RouteForest
-		route.SampledFiles = 1
-		route.ForestFiles = 1
-		return route, nil
-	}
 	support := grammars.EvaluateParseSupport(entry, lang)
 	if support.Backend != grammars.ParseBackendDFA {
 		route.Status = grammarreceipt.RouteDeclined
@@ -541,43 +533,20 @@ func routeProbe(entry grammars.LangEntry, lang *gotreesitter.Language) (grammarr
 		return route, nil
 	}
 	parser := gotreesitter.NewParser(lang)
-	parser.SetAdmissionCandidateRoute(true)
-	gotreesitter.ResetAdmissionCandidateCounters()
 	tree, parseErr := parser.Parse(probe)
-	usedForest := tree != nil && tree.UsedForestFastPath()
 	if tree != nil {
 		tree.Release()
 	}
-	if usedForest {
-		route.Status = grammarreceipt.RouteForest
-		route.SampledFiles = 1
-		route.ForestFiles = 1
-		return route, nil
-	}
-	routed, declined := gotreesitter.AdmissionCandidateCounters()
-	if routed > 0 {
+	if parseErr == nil {
 		route.Status = grammarreceipt.RouteAccepted
 		route.AcceptedFiles = 1
 		route.SampledFiles = 1
 		return route, nil
 	}
-	if declined > 0 {
-		route.Status = grammarreceipt.RouteDeclined
-		route.DeclineReason = gotreesitter.AdmissionCandidateLastFallbackReason()
-		route.DeclinedFiles = 1
-		route.SampledFiles = 1
-		if route.DeclineReason == "" {
-			route.DeclineReason = "compact candidate declined without a published reason"
-		}
-		return route, nil
-	}
 	route.Status = grammarreceipt.RouteDeclined
-	route.DeclineReason = "compact candidate route was not eligible for the smoke probe"
+	route.DeclineReason = parseErr.Error()
 	route.SampledFiles = 1
 	route.DeclinedFiles = 1
-	if parseErr != nil {
-		route.DeclineReason += ": " + parseErr.Error()
-	}
 	return route, nil
 }
 
@@ -597,14 +566,11 @@ func graduationCohort(name string, lang *gotreesitter.Language, route grammarrec
 		}
 		return "3"
 	}
-	if gotreesitter.LanguageWantsForest(lang) {
-		return "4-F"
-	}
 	if cohortFourE[name] {
 		return "4-E"
 	}
 	if lang.ExternalScanner != nil {
-		if scanner, ok := lang.ExternalScanner.(gotreesitter.StatelessExternalScanner); ok && scanner.ExternalScannerIsStateless() {
+		if scanner, ok := lang.ExternalScanner.(interface{ ExternalScannerIsStateless() bool }); ok && scanner.ExternalScannerIsStateless() {
 			return "4-B"
 		}
 		return "4-C"
@@ -637,10 +603,8 @@ func loadTop50Ranks(root string) (map[string]int, error) {
 	return ranks, nil
 }
 
-func newGoParser(lang *gotreesitter.Language, route grammarreceipt.RouteStatus) *gotreesitter.Parser {
-	parser := gotreesitter.NewParser(lang)
-	parser.SetAdmissionCandidateRoute(route != grammarreceipt.RouteForest)
-	return parser
+func newGoParser(lang *gotreesitter.Language, _ grammarreceipt.RouteStatus) *gotreesitter.Parser {
+	return gotreesitter.NewParser(lang)
 }
 
 func freshParity(entry grammars.LangEntry, lang *gotreesitter.Language, route grammarreceipt.CompactRoute, files []selectedFile, parser *gotreesitter.Parser, cParser *sitter.Parser) grammarreceipt.ParityResult {
@@ -654,7 +618,6 @@ func freshParity(entry grammars.LangEntry, lang *gotreesitter.Language, route gr
 		fileResult := grammarreceipt.FileResult{
 			Path: file.identity.Path, SourceSHA256: file.identity.SHA256, Bytes: len(file.source),
 		}
-		gotreesitter.ResetAdmissionCandidateCounters()
 		goTree, goErr := parseFresh(entry, lang, parser, file.source)
 		fileResult.Route, fileResult.DeclineReason = observedRoute(lang, route, goTree)
 		if goTree == nil || goTree.RootNode() == nil || goErr != nil {
@@ -727,20 +690,9 @@ func markFreshFailure(result *grammarreceipt.ParityResult, failure grammarreceip
 	}
 }
 
-func observedRoute(lang *gotreesitter.Language, probe grammarreceipt.CompactRoute, tree *gotreesitter.Tree) (grammarreceipt.RouteStatus, string) {
-	if probe.Status == grammarreceipt.RouteForest || gotreesitter.LanguageWantsForest(lang) || (tree != nil && tree.UsedForestFastPath()) {
-		return grammarreceipt.RouteForest, ""
-	}
-	routed, declined := gotreesitter.AdmissionCandidateCounters()
-	if routed > 0 {
+func observedRoute(_ *gotreesitter.Language, probe grammarreceipt.CompactRoute, tree *gotreesitter.Tree) (grammarreceipt.RouteStatus, string) {
+	if tree != nil {
 		return grammarreceipt.RouteAccepted, ""
-	}
-	if declined > 0 {
-		reason := gotreesitter.AdmissionCandidateLastFallbackReason()
-		if reason == "" {
-			reason = "compact candidate declined without a published reason"
-		}
-		return grammarreceipt.RouteDeclined, reason
 	}
 	if probe.Status == grammarreceipt.RouteDeclined && probe.DeclineReason != "" {
 		return grammarreceipt.RouteDeclined, probe.DeclineReason

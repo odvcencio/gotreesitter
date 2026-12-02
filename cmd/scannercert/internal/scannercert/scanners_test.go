@@ -297,10 +297,3 @@ func certified(inner gts.ExternalScanner, src string, masks ...[]bool) analysis 
 	scanEvery(rec, src, masks...)
 	return rec.analyze(inner, symbolNames{})
 }
-
-// identityScanner is a checkpointed scanner that names its implementation.
-type identityScanner struct{ answeringScanner }
-
-func (identityScanner) CheckpointIdentity() (gts.ExternalScannerCheckpointIdentity, bool) {
-	return gts.ExternalScannerCheckpointIdentity{Scanner: []byte("scanner"), Grammar: []byte("grammar")}, true
-}

@@ -12,7 +12,7 @@ func TestObjcStructSizedTypeSpecifierNeedsNoResultCompatibility(t *testing.T) {
 	source := []byte("@interface Box : NSObject\n{\n  unsigned long _version;\n}\n@end\n")
 	language := ObjcLanguage()
 	parser := gotreesitter.NewParser(language)
-	tree, err := parser.ParseNoResultCompatibilityBenchmarkOnly(source)
+	tree, err := parser.Parse(source)
 	if err != nil {
 		t.Fatal(err)
 	}

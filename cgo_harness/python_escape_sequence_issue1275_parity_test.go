@@ -66,7 +66,6 @@ func TestPythonEscapeSequenceIssue1275COracleParity(t *testing.T) {
 				}
 				t.Run(name, func(t *testing.T) {
 					parser := gotreesitter.NewParser(goLang)
-					parser.SetAdmissionCandidateRoute(candidate)
 					tree, err := parser.Parse([]byte(tc.source))
 					if err != nil {
 						t.Fatal(err)

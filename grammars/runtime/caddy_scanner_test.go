@@ -66,9 +66,9 @@ func caddyIndentProbeLanguage() *gotreesitter.Language {
 		SymbolCount:        6,
 		TokenCount:         5,
 		ExternalTokenCount: 3,
-		StateCount:         4,
+		StateCount:         5,
 		ProductionIDCount:  2,
-		InitialState:       0,
+		InitialState:       1,
 
 		SymbolNames: []string{"EOF", "_newline", "_indent", "_dedent", "spaces", "list"},
 		SymbolMetadata: []gotreesitter.SymbolMetadata{
@@ -89,23 +89,24 @@ func caddyIndentProbeLanguage() *gotreesitter.Language {
 
 		ParseActions: []gotreesitter.ParseActionEntry{
 			{Actions: nil}, // 0: error
-			{Actions: []gotreesitter.ParseAction{{Type: gotreesitter.ParseActionShift, State: 1}}},                                         // 1: shift token -> S1
+			{Actions: []gotreesitter.ParseAction{{Type: gotreesitter.ParseActionShift, State: 2}}},                                         // 1: shift token -> S2
 			{Actions: []gotreesitter.ParseAction{{Type: gotreesitter.ParseActionReduce, Symbol: symList, ChildCount: 1, ProductionID: 0}}}, // 2: reduce list -> token
-			{Actions: []gotreesitter.ParseAction{{Type: gotreesitter.ParseActionShift, State: 2}}},                                         // 3: goto list -> S2
-			{Actions: []gotreesitter.ParseAction{{Type: gotreesitter.ParseActionShift, State: 3}}},                                         // 4: shift token -> S3
-			{Actions: []gotreesitter.ParseAction{{Type: gotreesitter.ParseActionAccept}}},                                                  // 5: accept
-			{Actions: []gotreesitter.ParseAction{{Type: gotreesitter.ParseActionReduce, Symbol: symList, ChildCount: 2, ProductionID: 1}}}, // 6: reduce list -> list token
+			{Actions: []gotreesitter.ParseAction{{Type: gotreesitter.ParseActionShift, State: 4}}},                                         // 3: shift token -> S4
+			{Actions: []gotreesitter.ParseAction{{Type: gotreesitter.ParseActionAccept}}},                                                  // 4: accept
+			{Actions: []gotreesitter.ParseAction{{Type: gotreesitter.ParseActionReduce, Symbol: symList, ChildCount: 2, ProductionID: 1}}}, // 5: reduce list -> list token
 		},
 
-		// Columns: EOF, _newline, _indent, _dedent, spaces, list.
+		// Columns: EOF, _newline, _indent, _dedent, spaces, list (goto target state).
 		ParseTable: [][]uint16{
-			{0, 1, 1, 1, 1, 3}, // S0: shift token->S1; goto list->S2
-			{2, 2, 2, 2, 2, 0}, // S1: reduce list->token on any lookahead
-			{5, 4, 4, 4, 4, 0}, // S2: accept on EOF; shift token->S3
-			{6, 6, 6, 6, 6, 0}, // S3: reduce list->list token on any lookahead
+			{0, 0, 0, 0, 0, 0}, // S0: error state
+			{0, 1, 1, 1, 1, 3}, // S1 (initial): shift token->S2; goto list->S3
+			{2, 2, 2, 2, 2, 0}, // S2: reduce list->token on any lookahead
+			{4, 3, 3, 3, 3, 0}, // S3: accept on EOF; shift token->S4
+			{5, 5, 5, 5, 5, 0}, // S4: reduce list->list token on any lookahead
 		},
 
 		LexModes: []gotreesitter.LexMode{
+			{LexState: 0, ExternalLexState: 0},
 			{LexState: 0, ExternalLexState: 1},
 			{LexState: 0, ExternalLexState: 1},
 			{LexState: 0, ExternalLexState: 1},

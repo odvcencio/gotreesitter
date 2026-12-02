@@ -3,14 +3,6 @@ package grammarruntime
 import (
 	"bytes"
 	"testing"
-
-	gts "github.com/odvcencio/gotreesitter"
-)
-
-var (
-	_ gts.IncrementalReuseExternalScanner          = MarkdownExternalScanner{}
-	_ gts.ErrorTreeIncrementalReuseExternalScanner = MarkdownExternalScanner{}
-	_ gts.CheckpointedExternalScanner              = MarkdownExternalScanner{}
 )
 
 func TestMarkdownScannerCheckpointRoundTrip(t *testing.T) {

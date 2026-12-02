@@ -38,7 +38,6 @@ func TestCStringArgumentCallCountBoundary(t *testing.T) {
 				before := cStringArgumentCalls(tc.count-1, tc.functions)
 				after := cStringArgumentCalls(tc.count, tc.functions)
 				parser := gotreesitter.NewParser(lang)
-				parser.SetAdmissionCandidateRoute(false)
 				parseFresh := func(source []byte) *gotreesitter.Tree {
 					t.Helper()
 					var tree *gotreesitter.Tree

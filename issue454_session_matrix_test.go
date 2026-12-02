@@ -62,7 +62,6 @@ func TestIssue454ReconstructedSessionMatrix(t *testing.T) {
 			for _, compact := range []bool{false, true} {
 				t.Run(fmt.Sprintf("compact=%t", compact), func(t *testing.T) {
 					parser := gts.NewParser(fixture.lang)
-					parser.SetAdmissionCandidateRoute(compact)
 					old, err := parser.Parse(fixture.source)
 					if err != nil {
 						t.Fatal(err)

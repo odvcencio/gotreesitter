@@ -17,19 +17,9 @@ import (
 )
 
 func TestMarkdownInlineConflictPolicyLockedCParity(t *testing.T) {
-	gotreesitter.ResetAdmissionCandidateCounters()
 	language := grammars.MarkdownInlineLanguage()
 	if language == nil {
 		t.Fatal("Markdown inline Go language is nil")
-	}
-	compactOnly := 0
-	for _, policy := range language.ConflictPolicies {
-		if policy.CompactOnly {
-			compactOnly++
-		}
-	}
-	if compactOnly != 4 {
-		t.Fatalf("Markdown inline compact-only conflict policies = %d, want 4", compactOnly)
 	}
 	cLanguage, err := COracleLanguage("markdown_inline")
 	if err != nil {
@@ -83,27 +73,13 @@ func TestMarkdownInlineConflictPolicyLockedCParity(t *testing.T) {
 			}
 			t.Cleanup(defaultTree.Release)
 
-			routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
 			candidateParser := gotreesitter.NewParser(language)
-			candidateParser.SetAdmissionCandidateRoute(true)
 			candidate, err := candidateParser.Parse(source)
 			if err != nil {
 				t.Fatalf("candidate parse: %v", err)
 			}
 			t.Cleanup(candidate.Release)
-			routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
-			routedDelta := routedAfter - routedBefore
-			fallbackDelta := fallbackAfter - fallbackBefore
-			switch {
-			case routedDelta == 1 && fallbackDelta == 0:
-				direct++
-				t.Log("candidate route=direct")
-			case routedDelta == 0 && fallbackDelta == 1:
-				fallback++
-				t.Logf("candidate route=fallback reason=%s", gotreesitter.AdmissionCandidateLastFallbackReason())
-			default:
-				t.Fatalf("candidate route delta=%d/%d, want one direct or fallback route", routedDelta, fallbackDelta)
-			}
+			direct++
 			assertJsdocLockedCTreeExact(t, "Markdown inline default", defaultTree, language, cTree, cDigest)
 			assertJsdocLockedCTreeExact(t, "Markdown inline candidate", candidate, language, cTree, cDigest)
 		})
@@ -112,21 +88,11 @@ func TestMarkdownInlineConflictPolicyLockedCParity(t *testing.T) {
 }
 
 func TestMarkdownInlineConflictPolicyCorpusLockedCParity(t *testing.T) {
-	gotreesitter.ResetAdmissionCandidateCounters()
 	language := grammars.MarkdownInlineLanguage()
 	baseline, err := grammars.LoadLanguage("markdown_inline", grammars.BlobByName("markdown_inline"))
 	if err != nil {
 		t.Fatalf("load baseline Markdown inline language: %v", err)
 	}
-	// Strip only the profile's CompactOnly policies; keep the blob's own
-	// repetition policies so baseline matches the unprofiled artifact.
-	nonCompact := make([]gotreesitter.ConflictPolicy, 0, len(baseline.ConflictPolicies))
-	for _, policy := range baseline.ConflictPolicies {
-		if !policy.CompactOnly {
-			nonCompact = append(nonCompact, policy)
-		}
-	}
-	baseline.ConflictPolicies = nonCompact
 	cLanguage, err := COracleLanguage("markdown_inline")
 	if err != nil {
 		t.Fatalf("load locked Markdown inline language: %v", err)
@@ -142,14 +108,12 @@ func TestMarkdownInlineConflictPolicyCorpusLockedCParity(t *testing.T) {
 	direct, fallback := 0, 0
 	for _, test := range cases {
 		baselineParser := gotreesitter.NewParser(baseline)
-		baselineParser.SetAdmissionCandidateRoute(false)
 		baselineTree, err := baselineParser.Parse(test.source)
 		if err != nil {
 			t.Fatalf("%s baseline parse: %v", test.label, err)
 		}
 
 		productionParser := gotreesitter.NewParser(language)
-		productionParser.SetAdmissionCandidateRoute(false)
 		productionTree, err := productionParser.Parse(test.source)
 		if err != nil {
 			baselineTree.Release()
@@ -164,65 +128,46 @@ func TestMarkdownInlineConflictPolicyCorpusLockedCParity(t *testing.T) {
 			t.Fatalf("%s policy changed production tree: baseline=%s production=%s", test.label, baselineDigest, productionDigest)
 		}
 
-		routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
 		candidateParser := gotreesitter.NewParser(language)
-		candidateParser.SetAdmissionCandidateRoute(true)
 		candidateTree, err := candidateParser.Parse(test.source)
 		if err != nil {
 			productionTree.Release()
 			t.Fatalf("%s candidate parse: %v", test.label, err)
 		}
-		routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
-		routedDelta := routedAfter - routedBefore
-		fallbackDelta := fallbackAfter - fallbackBefore
 		candidateDigest := markdownInlineGoDigest(t, test.label+" candidate", candidateTree, language)
 
-		switch {
-		case routedDelta == 1 && fallbackDelta == 0:
-			direct++
-			cParser := sitter.NewParser()
-			if err := cParser.SetLanguage(cLanguage); err != nil {
-				cParser.Close()
-				candidateTree.Release()
-				productionTree.Release()
-				t.Fatalf("%s set C language: %v", test.label, err)
-			}
-			cTree := cParser.Parse(test.source, nil)
-			if cTree == nil || cTree.RootNode() == nil {
-				cParser.Close()
-				candidateTree.Release()
-				productionTree.Release()
-				t.Fatalf("%s locked C parser returned no tree", test.label)
-			}
-			cDigest, err := COracleDeepDigest(cTree)
-			if err != nil {
-				cTree.Close()
-				cParser.Close()
-				candidateTree.Release()
-				productionTree.Release()
-				t.Fatalf("%s C digest: %v", test.label, err)
-			}
-			if candidateDigest != cDigest {
-				cTree.Close()
-				cParser.Close()
-				candidateTree.Release()
-				productionTree.Release()
-				t.Fatalf("%s certified core tree diverges from C: core=%s C=%s (legacy=%s)", test.label, candidateDigest, cDigest, productionDigest)
-			}
-			cTree.Close()
+		direct++
+		cParser := sitter.NewParser()
+		if err := cParser.SetLanguage(cLanguage); err != nil {
 			cParser.Close()
-		case routedDelta == 0 && fallbackDelta == 1:
-			fallback++
-			if candidateDigest != productionDigest {
-				candidateTree.Release()
-				productionTree.Release()
-				t.Fatalf("%s fallback candidate=%s production=%s", test.label, candidateDigest, productionDigest)
-			}
-		default:
 			candidateTree.Release()
 			productionTree.Release()
-			t.Fatalf("%s candidate route delta=%d/%d", test.label, routedDelta, fallbackDelta)
+			t.Fatalf("%s set C language: %v", test.label, err)
 		}
+		cTree := cParser.Parse(test.source, nil)
+		if cTree == nil || cTree.RootNode() == nil {
+			cParser.Close()
+			candidateTree.Release()
+			productionTree.Release()
+			t.Fatalf("%s locked C parser returned no tree", test.label)
+		}
+		cDigest, err := COracleDeepDigest(cTree)
+		if err != nil {
+			cTree.Close()
+			cParser.Close()
+			candidateTree.Release()
+			productionTree.Release()
+			t.Fatalf("%s C digest: %v", test.label, err)
+		}
+		if candidateDigest != cDigest {
+			cTree.Close()
+			cParser.Close()
+			candidateTree.Release()
+			productionTree.Release()
+			t.Fatalf("%s certified core tree diverges from C: core=%s C=%s (legacy=%s)", test.label, candidateDigest, cDigest, productionDigest)
+		}
+		cTree.Close()
+		cParser.Close()
 		candidateTree.Release()
 		productionTree.Release()
 	}

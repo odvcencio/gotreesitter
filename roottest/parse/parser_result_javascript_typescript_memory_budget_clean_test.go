@@ -41,8 +41,6 @@ func TestJSTSCompatCleanParseUnaffectedByMemoryBudgetFix(t *testing.T) {
 				t.Run(label, func(t *testing.T) {
 					if label == "budget=4096MB" {
 						t.Setenv("GOT_PARSE_MEMORY_BUDGET_MB", "4096")
-						gotreesitter.ResetParseEnvConfigCacheForTests()
-						defer gotreesitter.ResetParseEnvConfigCacheForTests()
 					}
 					tree, lang := parseLanguageSample(t, tc.lang, tc.src)
 					t.Cleanup(tree.Release)

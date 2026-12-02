@@ -32,18 +32,9 @@ func TestSQLLanguageOverridePropagatesIdentityAndReusesEqualBlob(t *testing.T) {
 	if got == sha256.Sum256(original) {
 		t.Fatal("SQL override inherited the checked-in source grammar identity")
 	}
-	provider, ok := loaded.ExternalScanner.(gotreesitter.ExternalScannerCheckpointIdentityProvider)
-	if !ok {
-		t.Fatal("SQL override scanner is not identity-bearing")
-	}
-	identity, ok := provider.CheckpointIdentity()
-	if !ok || string(identity.Grammar) != string(got[:]) {
-		t.Fatal("SQL override scanner did not receive the override grammar identity")
-	}
 
 	source := []byte("SELECT $$x$$;\n")
 	parser := gotreesitter.NewParser(loaded)
-	parser.SetAdmissionCandidateRoute(false)
 	oldTree, err := parser.Parse(source)
 	if err != nil {
 		t.Fatalf("SQL override base parse: %v", err)
@@ -92,7 +83,6 @@ func TestSQLLanguageOverrideRejectsOldTreeAfterBlobDrift(t *testing.T) {
 		t.Fatal("first SQL override did not record its own blob identity")
 	}
 	oldParser := gotreesitter.NewParser(oldLanguage)
-	oldParser.SetAdmissionCandidateRoute(false)
 	oldTree, err := oldParser.Parse([]byte("SELECT $$x$$;\n"))
 	if err != nil {
 		t.Fatalf("first SQL override parse: %v", err)
@@ -119,7 +109,6 @@ func TestSQLLanguageOverrideRejectsOldTreeAfterBlobDrift(t *testing.T) {
 		NewEndPoint: gotreesitter.Point{Column: 10},
 	})
 	parser := gotreesitter.NewParser(newLanguage)
-	parser.SetAdmissionCandidateRoute(false)
 	updated, profile, err := parser.ParseIncrementalProfiled([]byte("SELECT $$y$$;\n"), oldTree)
 	if err != nil {
 		t.Fatalf("drifted SQL override incremental parse: %v", err)
@@ -135,20 +124,6 @@ func TestSQLLanguageOverrideRejectsOldTreeAfterBlobDrift(t *testing.T) {
 	defer fresh.Release()
 	if got, want := updated.RootNode().SExpr(newLanguage), fresh.RootNode().SExpr(newLanguage); got != want {
 		t.Fatalf("drifted SQL override tree differs from fresh parse:\n got %s\nwant %s", got, want)
-	}
-}
-
-func TestSQLAdaptedScannerFailsClosedWithoutGrammarIdentity(t *testing.T) {
-	lang := &gotreesitter.Language{ExternalSymbols: append([]gotreesitter.Symbol(nil), SqlLanguage().ExternalSymbols...)}
-	if !AdaptScannerForLanguage("sql", lang) {
-		t.Fatal("SQL scanner adaptation failed for a structurally valid target")
-	}
-	provider, ok := lang.ExternalScanner.(gotreesitter.ExternalScannerCheckpointIdentityProvider)
-	if !ok {
-		t.Fatal("adapted SQL scanner does not expose checkpoint identity")
-	}
-	if _, ok := provider.CheckpointIdentity(); ok {
-		t.Fatal("adapted SQL scanner exposed identity without a target grammar blob")
 	}
 }
 
@@ -268,43 +243,6 @@ func TestJsonLanguageUsesPreferredGrammargenBlobOverride(t *testing.T) {
 	}
 	if loaded.Name != "json-override" {
 		t.Fatalf("JsonLanguage().Name = %q, want %q", loaded.Name, "json-override")
-	}
-}
-
-func TestJavaLanguageOverrideDoesNotInheritBuiltinRetryProfile(t *testing.T) {
-	PurgeEmbeddedLanguageCache()
-	purgePreferredLanguageOverrideCache()
-	t.Cleanup(func() {
-		PurgeEmbeddedLanguageCache()
-		purgePreferredLanguageOverrideCache()
-	})
-
-	original, err := os.ReadFile(filepath.Join("..", "grammar_blobs", "java.bin"))
-	if err != nil {
-		t.Fatalf("read checked-in java blob: %v", err)
-	}
-	lang, err := decodeLanguageBlobData("../grammar_blobs/java.bin", original)
-	if err != nil {
-		t.Fatalf("decode checked-in java blob: %v", err)
-	}
-	lang.Name = "java-override"
-
-	overrideDir := t.TempDir()
-	overridePath := filepath.Join(overrideDir, "java.bin")
-	if err := os.WriteFile(overridePath, encodeLanguageBlobForTest(t, lang), 0o644); err != nil {
-		t.Fatalf("write override blob: %v", err)
-	}
-	t.Setenv(grammargenBlobDirEnv, overrideDir)
-
-	loaded := JavaLanguage()
-	if loaded == nil {
-		t.Fatal("JavaLanguage() returned nil with override present")
-	}
-	if loaded.Name != "java-override" {
-		t.Fatalf("JavaLanguage().Name = %q, want %q", loaded.Name, "java-override")
-	}
-	if got := loaded.FullParseAcceptedErrorRetryProfile; got.MinSourceBytes != 0 || got.InitialStackCeiling != 0 {
-		t.Fatalf("Java override inherited built-in retry profile: %+v", got)
 	}
 }
 

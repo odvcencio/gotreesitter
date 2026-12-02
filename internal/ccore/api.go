@@ -112,6 +112,7 @@ func (p *Parser) ParseWith(src []byte, old *Tree) (rt *Tree, rstop string) {
 func (p *Parser) ParseWithScan(src []byte, old *Tree, prov ScanProvider) (rt *Tree, rstop string) {
 	p.scanProv = prov
 	p.scannedBuiltinEnd = false
+	p.acceptedNonEOF = false
 	defer func() { p.scanProv = nil }()
 	p.shortcutTaken, p.shortcutWhy = false, ""
 	p.shortcutMemo = shortcutMemo{}
@@ -564,6 +565,10 @@ func (p *Parser) ArenaDigest(t *Tree) string {
 // ScannedBuiltinEnd reports whether the last byte-source parse read a token
 // from a state that unconditionally accepts builtin end.
 func (p *Parser) ScannedBuiltinEnd() bool { return p.scannedBuiltinEnd }
+
+// AcceptedNonEOF reports whether the last parse executed ActionAccept on a
+// non-EOF lookahead.
+func (p *Parser) AcceptedNonEOF() bool { return p.acceptedNonEOF }
 
 // RootEnd is the end byte of t.
 func (p *Parser) RootEnd(t *Tree) uint32 {

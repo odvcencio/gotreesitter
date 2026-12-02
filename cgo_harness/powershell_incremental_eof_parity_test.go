@@ -31,7 +31,6 @@ func TestPowerShellIncrementalEOFCommandMatchesCReference(t *testing.T) {
 				t.Run(fmt.Sprintf("%s/compactOld=%t/profiled=%t", text, compactOld, profiled), func(t *testing.T) {
 					before, after := []byte(text), []byte(text+"x")
 					parser := gotreesitter.NewParser(lang)
-					parser.SetAdmissionCandidateRoute(compactOld)
 					old, err := parser.Parse(before)
 					if err != nil {
 						t.Fatal(err)
@@ -42,7 +41,6 @@ func TestPowerShellIncrementalEOFCommandMatchesCReference(t *testing.T) {
 						StartByte: uint32(len(before)), OldEndByte: uint32(len(before)), NewEndByte: uint32(len(after)),
 						StartPoint: point, OldEndPoint: point, NewEndPoint: pointAtOffset(after, len(after)),
 					})
-					parser.SetAdmissionCandidateRoute(true)
 					var inc *gotreesitter.Tree
 					if profiled {
 						inc, _, err = parser.ParseIncrementalProfiled(after, old)

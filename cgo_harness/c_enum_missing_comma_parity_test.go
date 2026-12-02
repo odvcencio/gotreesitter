@@ -3,22 +3,16 @@
 package cgoharness
 
 import (
-	"os"
 	"testing"
 
-	gotreesitter "github.com/odvcencio/gotreesitter"
 	sitter "github.com/tree-sitter/go-tree-sitter"
 )
 
 // TestCEnumThreeValuedEnumeratorsLeadingTriviaMatchesCReference locks the
-// reduced PR #739 witness against the pinned C parser. Leading trivia selects
-// the production GLR route, so this case must not rely on the forest fallback.
+// reduced PR #739 witness against the pinned C parser.
 func TestCEnumThreeValuedEnumeratorsLeadingTriviaMatchesCReference(t *testing.T) {
 	const src = "\ntypedef enum { A = 0, B = 1, C = MAX } t;"
 	source := []byte(src)
-	restoreForest := os.Getenv("GOT_GLR_FOREST") != "0"
-	gotreesitter.SetGLRForestEnabled(false)
-	t.Cleanup(func() { gotreesitter.SetGLRForestEnabled(restoreForest) })
 
 	cLang, err := ParityCLanguage("c")
 	if err != nil {

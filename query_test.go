@@ -136,13 +136,13 @@ func TestQueryBufferedSuccessorFieldAfterHiddenSibling(t *testing.T) {
 
 // Helper to make leaf nodes quickly.
 func leaf(sym Symbol, named bool, start, end uint32) *Node {
-	return NewLeafNode(sym, named, start, end,
+	return newTestLeafNode(sym, named, start, end,
 		Point{Row: 0, Column: start}, Point{Row: 0, Column: end})
 }
 
 // Helper to make parent nodes quickly.
 func parent(sym Symbol, named bool, children []*Node, fields []FieldID) *Node {
-	return NewParentNode(sym, named, children, fields, 0)
+	return newTestParentNode(sym, named, children, fields, 0)
 }
 
 func requireStepCapture(t *testing.T, q *Query, step QueryStep, want string) {
@@ -2738,7 +2738,7 @@ func TestQueryCursorPointRangeUsesLockedCEmptyNodeBoundaries(t *testing.T) {
 				t.Fatalf("matches zero=%t number=%t, want zero=%t number=%t", gotZero, gotNumber, tc.wantZero, tc.wantNumber)
 			}
 
-			entry := newStackEntryNode(1, zero)
+			entry := stackEntry{node: zero}
 			if got := cursor.stackEntryIntersectsRanges(entry); got != tc.wantZero {
 				t.Fatalf("stack entry intersects = %t, want %t", got, tc.wantZero)
 			}
@@ -2749,43 +2749,6 @@ func TestQueryCursorPointRangeUsesLockedCEmptyNodeBoundaries(t *testing.T) {
 	reversed.SetPointRange(Point{Column: 7}, Point{Column: 6})
 	if _, ok := reversed.NextMatch(); !ok {
 		t.Fatal("reversed SetPointRange should be ignored like locked C")
-	}
-}
-
-func TestQueryCursorRangeGateRejectsFinalChildRefBeforeMaterialization(t *testing.T) {
-	lang := queryTestLanguage()
-	arena := newNodeArena(arenaClassFull)
-	defer arena.Release()
-	arena.finalChildRefs = true
-
-	child := newCompactFullLeafInArena(arena, Symbol(2), true, 1, 5, Point{Column: 1}, Point{Column: 5})
-	pendingRoot := newPendingParentInArena(arena, Symbol(7), true, 0, []stackEntry{
-		newStackEntryCompactFullLeaf(child.parseState, child),
-	}, 1, 6, Point{Column: 1}, Point{Column: 6}, false)
-	rootEntry := newStackEntryPendingParent(pendingRoot.parseState, pendingRoot)
-	root := materializeStackEntryPendingParent(arena, &rootEntry, pendingParentMaterializeForFinalTree)
-	if root == nil || !nodeHasFinalChildRefs(root) {
-		t.Fatal("test root did not retain final child refs")
-	}
-
-	query, err := NewQuery(`(number) @value`, lang)
-	if err != nil {
-		t.Fatalf("NewQuery: %v", err)
-	}
-	cursor := query.Exec(root, lang, []byte("12345x"))
-	// The root overlaps [5,6), but its non-empty child only ends at 5 and must
-	// be rejected by the stack-entry gate before nodeChildAtForReason runs.
-	cursor.SetByteRange(5, 6)
-	parentsBefore := arena.finalChildRefsMaterializedParents
-	childrenBefore := arena.finalChildRefsSingleChildMaterializedChildren
-	if _, ok := cursor.NextMatch(); ok {
-		t.Fatal("boundary-touching non-empty child unexpectedly matched")
-	}
-	if got := arena.finalChildRefsMaterializedParents; got != parentsBefore {
-		t.Fatalf("range rejection materialized parent refs: before=%d after=%d", parentsBefore, got)
-	}
-	if got := arena.finalChildRefsSingleChildMaterializedChildren; got != childrenBefore {
-		t.Fatalf("range rejection materialized child: before=%d after=%d", childrenBefore, got)
 	}
 }
 

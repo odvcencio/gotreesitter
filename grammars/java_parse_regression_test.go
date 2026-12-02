@@ -867,7 +867,6 @@ func TestJavaTokenSourceKeepsRelationalShiftOperator(t *testing.T) {
 			lang := JavaLanguage()
 			input := []byte("class Main { void f() { boolean x = a < b " + operator + " c; var y = foo(); } }")
 			parser := gotreesitter.NewParser(lang)
-			parser.SetAdmissionCandidateRoute(false)
 			lexer, err := NewJavaTokenSource(input, lang)
 			if err != nil {
 				t.Fatal(err)
@@ -901,7 +900,6 @@ func TestJavaTokenSourceClosesGenericBeforeRelationalOperator(t *testing.T) {
 			lang := JavaLanguage()
 			input := []byte("class Main { void f() { boolean x = o instanceof " + rhs + ">y; } }")
 			parser := gotreesitter.NewParser(lang)
-			parser.SetAdmissionCandidateRoute(false)
 			lexer, err := NewJavaTokenSource(input, lang)
 			if err != nil {
 				t.Fatal(err)
@@ -929,7 +927,6 @@ func TestJavaTokenSourceClosesAnnotatedNestedGeneric(t *testing.T) {
 	src := []byte("class Main { void f() { Object x = new A<B<@Mark(v=1) C<D>>>(arg); } }")
 	lang := JavaLanguage()
 	parser := gotreesitter.NewParser(lang)
-	parser.SetAdmissionCandidateRoute(false)
 	lexer, err := NewJavaTokenSource(src, lang)
 	if err != nil {
 		t.Fatal(err)
@@ -961,7 +958,6 @@ func TestJavaTokenSourcePreservesComparisonAfterGenericAndShiftAssignment(t *tes
 		t.Run(tc.statement, func(t *testing.T) {
 			input := []byte("class A { void f() { " + tc.statement + " } }")
 			p := gotreesitter.NewParser(lang)
-			p.SetAdmissionCandidateRoute(false)
 			s, err := NewJavaTokenSource(input, lang)
 			if err != nil {
 				t.Fatal(err)
