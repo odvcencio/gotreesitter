@@ -93,8 +93,8 @@ func (r *recorder) install() gts.ExternalScanner {
 }
 
 // Scan runs the real scanner and records the call. It reads the lexer's
-// origin by reflection because every lexer method would update the parser's
-// read-frontier bookkeeping.
+// origin via internal/scanner.SnapshotOf so recording does not disturb any
+// lexer bookkeeping.
 func (r *recorder) Scan(payload any, lexer *gts.ExternalLexer, valid []bool) bool {
 	if lexer == nil {
 		return r.inner.Scan(payload, lexer, valid)
@@ -140,7 +140,7 @@ func observe(scanner gts.ExternalScanner, payload any, lexer *gts.ExternalLexer,
 	tok, has := lexerToken(lexer)
 	o = outcome{accepted: accepted, hasSymbol: has}
 	if has {
-		o.symbol = tok.Symbol
+		o.symbol = gts.Symbol(tok.Symbol)
 	}
 	if accepted && has {
 		o.start, o.end = tok.StartByte, tok.EndByte

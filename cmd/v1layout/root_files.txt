@@ -7,8 +7,6 @@ cursor.go
 cursor_test.go
 export_test.go
 external.go
-external_lexer.go
-external_lexer_test.go
 external_scanner_adapter.go
 external_scanner_adapter_test.go
 external_symbol_resolver.go

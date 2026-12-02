@@ -28,9 +28,6 @@ func Certify(lang *gts.Language, corpus *Corpus) (*Report, error) {
 	if lang == nil || lang.ExternalScanner == nil {
 		return nil, ErrNoScanner
 	}
-	if _, err := lexerLayout(); err != nil {
-		return nil, err
-	}
 	inner := lang.ExternalScanner
 	defer func() { lang.ExternalScanner = inner }()
 

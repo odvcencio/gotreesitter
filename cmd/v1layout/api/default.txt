@@ -477,7 +477,7 @@ type DeclarationFact = declarationfacts.Fact
 type DeclarationRule = declarationfacts.Rule
 type DefinitionSpan struct { Lang string Kind string Name string NodeType string StartByte uint32 EndByte uint32 NameStartByte uint32 NameEndByte uint32 }
 type ExpressionKindRule = syntaxfacts.ExpressionKindRule
-type ExternalLexer struct { source []byte startPos int pos int endPos int startPoint Point point Point endPoint Point columnData uint32 lookaheadEndByte uint32 resultSymbol Symbol endMarked bool columnDataValid bool didGetColumn bool advancedContent bool hasResult bool rangeCursor *ccore.ScannerCursor }
+type ExternalLexer struct { raw scanner.Lexer }
 type ExternalScanner interface { Create() any Destroy(payload any) Serialize(payload any, buf []byte) int Deserialize(payload any, buf []byte) Scan(payload any, lexer *ExternalLexer, validSymbols []bool) bool }
 type ExternalScannerState struct { Data []byte }
 type ExternalSymbolResolver struct { byName map[string]Symbol byIndex []Symbol }

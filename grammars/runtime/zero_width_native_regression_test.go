@@ -4,9 +4,9 @@ package grammarruntime
 
 import (
 	"testing"
-	_ "unsafe"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanner"
 )
 
 // typstHistoricalZeroWidthCommaSource minimizes the pinned
@@ -31,20 +31,20 @@ func TestHaskellFreshScannerStartsHeaderlessLayout(t *testing.T) {
 	validSymbols := make([]bool, len(hsDefaultSymTable))
 	validSymbols[hsSTART] = true
 	validSymbols[hsUPDATE] = true
-	scanner := HaskellExternalScanner{}
-	payload := scanner.Create()
-	defer scanner.Destroy(payload)
+	sc := HaskellExternalScanner{}
+	payload := sc.Create()
+	defer sc.Destroy(payload)
 
 	for attempt := 0; attempt < 4; attempt++ {
-		lexer := newZeroWidthRetirementLexer(source, 0, 0, 0)
-		if !scanner.Scan(payload, lexer, validSymbols) {
+		lexer := scanner.NewHostLexer[*gotreesitter.ExternalLexer](source, 0, 0, 0)
+		if !sc.Scan(payload, lexer, validSymbols) {
 			t.Fatal("fresh Haskell scanner did not emit the top-level layout start")
 		}
-		token, ok := zeroWidthRetirementLexerToken(lexer)
+		token, ok := scanner.ResultOf(lexer)
 		if !ok {
 			t.Fatal("scanner accepted a layout token without returning it")
 		}
-		if token.Symbol == hsDefaultSymTable[hsSTART] {
+		if gotreesitter.Symbol(token.Symbol) == hsDefaultSymTable[hsSTART] {
 			if token.StartByte != 0 || token.EndByte != 0 {
 				t.Fatalf("layout start span = %d..%d, want 0..0", token.StartByte, token.EndByte)
 			}
@@ -54,7 +54,7 @@ func TestHaskellFreshScannerStartsHeaderlessLayout(t *testing.T) {
 			}
 			return
 		}
-		if token.Symbol != hsDefaultSymTable[hsUPDATE] {
+		if gotreesitter.Symbol(token.Symbol) != hsDefaultSymTable[hsUPDATE] {
 			t.Fatalf("initial scanner token = %+v, want UPDATE or START", token)
 		}
 	}
@@ -63,21 +63,21 @@ func TestHaskellFreshScannerStartsHeaderlessLayout(t *testing.T) {
 
 func TestHaskellUpdateControlTokenIsZeroWidth(t *testing.T) {
 	source := []byte("\nmodule Main where\n")
-	lexer := newZeroWidthRetirementLexer(source, 0, 0, 0)
+	lexer := scanner.NewHostLexer[*gotreesitter.ExternalLexer](source, 0, 0, 0)
 	validSymbols := make([]bool, len(hsDefaultSymTable))
 	validSymbols[hsUPDATE] = true
-	scanner := HaskellExternalScanner{}
-	payload := scanner.Create()
-	defer scanner.Destroy(payload)
+	sc := HaskellExternalScanner{}
+	payload := sc.Create()
+	defer sc.Destroy(payload)
 
-	if !scanner.Scan(payload, lexer, validSymbols) {
+	if !sc.Scan(payload, lexer, validSymbols) {
 		t.Fatal("Haskell scanner rejected the UPDATE control token")
 	}
-	token, ok := zeroWidthRetirementLexerToken(lexer)
+	token, ok := scanner.ResultOf(lexer)
 	if !ok {
 		t.Fatal("Haskell scanner accepted UPDATE without a token")
 	}
-	if got, want := token.Symbol, hsDefaultSymTable[hsUPDATE]; got != want {
+	if got, want := gotreesitter.Symbol(token.Symbol), hsDefaultSymTable[hsUPDATE]; got != want {
 		t.Fatalf("token symbol = %d, want %d", got, want)
 	}
 	if token.StartByte != 0 || token.EndByte != 0 {
@@ -249,9 +249,3 @@ func assertNoZeroWidthArtifact(
 	}
 	inspect(root)
 }
-
-//go:linkname newZeroWidthRetirementLexer github.com/odvcencio/gotreesitter.newExternalLexer
-func newZeroWidthRetirementLexer(source []byte, pos int, row, col uint32) *gotreesitter.ExternalLexer
-
-//go:linkname zeroWidthRetirementLexerToken github.com/odvcencio/gotreesitter.(*ExternalLexer).token
-func zeroWidthRetirementLexerToken(*gotreesitter.ExternalLexer) (gotreesitter.Token, bool)

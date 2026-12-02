@@ -6,9 +6,9 @@ import (
 	"reflect"
 	"testing"
 	"time"
-	_ "unsafe"
 
 	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanner"
 )
 
 // TestFsharpKeywordDedentFallbackFollowsPinnedC pins the keyword fallback of
@@ -34,7 +34,7 @@ func TestFsharpKeywordDedentFallbackFollowsPinnedC(t *testing.T) {
 		{src: "endif", wantEmpty: false, wantBase: false},
 	}
 
-	scanner := FsharpExternalScanner{}
+	sc := FsharpExternalScanner{}
 	valid := make([]bool, fsTokenCount)
 	valid[fsTokDedent] = true
 
@@ -48,16 +48,16 @@ func TestFsharpKeywordDedentFallbackFollowsPinnedC(t *testing.T) {
 					state.parenIndents = []bool{false}
 					want = tt.wantBase
 				}
-				lexer := newFsharpExternalLexer([]byte(tt.src), 0, 0, 0)
-				got := scanner.Scan(state, lexer, valid)
+				lexer := scanner.NewHostLexer[*gotreesitter.ExternalLexer]([]byte(tt.src), 0, 0, 0)
+				got := sc.Scan(state, lexer, valid)
 				if got != want {
 					t.Fatalf("base stack %v: Scan() = %v, want %v", base, got, want)
 				}
-				tok, ok := fsharpExternalLexerToken(lexer)
+				tok, ok := scanner.ResultOf(lexer)
 				if ok != want {
 					t.Fatalf("base stack %v: token present = %v, want %v", base, ok, want)
 				}
-				if want && tok.Symbol != fsDefaultSymTable[fsTokDedent] {
+				if want && gotreesitter.Symbol(tok.Symbol) != fsDefaultSymTable[fsTokDedent] {
 					t.Fatalf("base stack %v: token symbol %d, want DEDENT %d", base, tok.Symbol, fsDefaultSymTable[fsTokDedent])
 				}
 				wantDepth := 0
@@ -208,7 +208,7 @@ func TestFsharpScannerEmptyAndNoFinalNewline(t *testing.T) {
 				state := sc.Create().(*fsState)
 				valid := make([]bool, fsTokenCount)
 				valid[maskTok] = true
-				lexer := newFsharpExternalLexer([]byte(tc.src), 0, 0, 0)
+				lexer := scanner.NewHostLexer[*gotreesitter.ExternalLexer]([]byte(tc.src), 0, 0, 0)
 				_ = sc.Scan(state, lexer, valid)
 				sc.Destroy(state)
 			}
@@ -220,9 +220,3 @@ func TestFsharpScannerEmptyAndNoFinalNewline(t *testing.T) {
 		t.Fatal("fsharp scanner timed out on empty or no-final-newline input")
 	}
 }
-
-//go:linkname newFsharpExternalLexer github.com/odvcencio/gotreesitter.newExternalLexer
-func newFsharpExternalLexer(source []byte, pos int, row, col uint32) *gotreesitter.ExternalLexer
-
-//go:linkname fsharpExternalLexerToken github.com/odvcencio/gotreesitter.(*ExternalLexer).token
-func fsharpExternalLexerToken(*gotreesitter.ExternalLexer) (gotreesitter.Token, bool)

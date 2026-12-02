@@ -435,6 +435,9 @@ jobs:
           - name: wasm
             package_filter: '/wasm/runtime$'
             test_filter: ''
+          - name: scanner
+            package_filter: '/internal/scanner$'
+            test_filter: ''
           - name: ccore
             package_filter: '/internal/ccore$'
             test_filter: ''
@@ -1006,7 +1009,7 @@ jobs:
           # An unknown change range runs it. The list follows what
           # ccore_bind.go and ccore_scanner.go import (internal/ccore,
           # internal/coresource, internal/diag, internal/query, internal/sched,
-          # internal/scanmode), the root
+          # internal/scanmode, internal/scanner), the root
           # files the core route uses, the grammar blobs and the scanner ports
           # of the four compared languages (python, typescript, tsx; json has
           # none), everything under cgo_harness/, the graduation gate script
@@ -1014,7 +1017,7 @@ jobs:
           # under internal/ccore/ or a direct import of ccore_bind.go or
           # ccore_scanner.go is not matched.
           run_ccore_equality=true
-          ccore_pattern='^(ccore_[^/]*\.go|tree\.go|cursor\.go|arena\.go|external_lexer\.go|parser_cold_state\.go|query_reader\.go|internal/(ccore|coresource|diag|query|sched|scanmode)/.*|testdata/ccore_certificates\.json|grammars/grammar_blobs/.*|grammars/runtime/(python|typescript|tsx)_scanner[^/]*\.go|cgo_harness/.*|scripts/graduation_gate\.sh|\.github/workflows/ci\.yml)$'
+          ccore_pattern='^(ccore_[^/]*\.go|tree\.go|cursor\.go|arena\.go|external\.go|parser_cold_state\.go|query_reader\.go|internal/(ccore|coresource|diag|query|sched|scanmode|scanner)/.*|testdata/ccore_certificates\.json|grammars/grammar_blobs/.*|grammars/runtime/(python|typescript|tsx)_scanner[^/]*\.go|cgo_harness/.*|scripts/graduation_gate\.sh|\.github/workflows/ci\.yml)$'
           # The job's own folder: runner services can share /tmp.
           changed_files="$RUNNER_TEMP/changed-files.txt"
           reason_file="$RUNNER_TEMP/editor-latency-reason.txt"
@@ -1503,7 +1506,7 @@ jobs:
             lanes: support grammarreceipt grammargen-support
             go_version_file: go.mod
           - shard: 2
-            lanes: cmd ccore ccore-bind ccore-bindtest ccore-bindall ccore-certgen
+            lanes: cmd scanner ccore ccore-bind ccore-bindtest ccore-bindall ccore-certgen
             go_version_file: go.mod
           # grammargen tests use cgo_harness's toolchain floor; see grammargen_stable.
           - shard: 3

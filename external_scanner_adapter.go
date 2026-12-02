@@ -79,8 +79,7 @@ func (a *externalScannerOrderAdapter) Scan(payload any, lexer *ExternalLexer, va
 
 	if !a.mapResultSymbol(lexer, sourceValid, adapterPayload != nil && adapterPayload.coreMode) {
 		if lexer != nil {
-			lexer.resultSymbol = 0
-			lexer.hasResult = false
+			lexer.raw.ClearResult()
 		}
 		return false
 	}
@@ -118,11 +117,16 @@ func (a *externalScannerOrderAdapter) mapValidSymbols(validSymbols []bool, sourc
 // external: then it is kept, as a C parser would keep it. A symbol with no target
 // external is dropped in both cases.
 func (a *externalScannerOrderAdapter) mapResultSymbol(lexer *ExternalLexer, sourceValid []bool, passThrough bool) bool {
-	if lexer == nil || !lexer.hasResult {
+	if lexer == nil {
 		return true
 	}
-	if mapped, exists := a.sourceResultToTarget[lexer.resultSymbol]; exists && ((passThrough && a.sourceSymbolHasTarget(lexer.resultSymbol)) || a.sourceResultWasValid(lexer.resultSymbol, sourceValid)) {
-		lexer.resultSymbol = mapped
+	rawSym, hasResult := lexer.raw.ResultSymbol()
+	if !hasResult {
+		return true
+	}
+	sym := Symbol(rawSym)
+	if mapped, exists := a.sourceResultToTarget[sym]; exists && ((passThrough && a.sourceSymbolHasTarget(sym)) || a.sourceResultWasValid(sym, sourceValid)) {
+		lexer.SetResultSymbol(mapped)
 		return true
 	}
 	return false

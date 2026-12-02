@@ -5,9 +5,9 @@ package grammarruntime
 import (
 	"slices"
 	"testing"
-	_ "unsafe"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanner"
 )
 
 func TestScalaScannerCheckpointCodec(t *testing.T) {
@@ -142,5 +142,6 @@ func scalaStatesEqual(left, right scalaState) bool {
 		left.afterColonEol == right.afterColonEol
 }
 
-//go:linkname newScalaExternalLexer github.com/odvcencio/gotreesitter.newExternalLexer
-func newScalaExternalLexer(source []byte, pos int, row, col uint32) *gotreesitter.ExternalLexer
+func newScalaExternalLexer(source []byte, pos int, row, col uint32) *gotreesitter.ExternalLexer {
+	return scanner.NewHostLexer[*gotreesitter.ExternalLexer](source, pos, row, col)
+}

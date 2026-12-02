@@ -149,6 +149,6 @@
 //     forestIncrementalReuseProven, which compares the result with "proven", so
 //     a refusal and no opinion read the same there.
 //
-// The package reaches unexported parts of the root package through go:linkname
-// and reflection; see lexer_link.go. lexer_link_test.go fails if those change.
+// The package constructs and observes ExternalLexer values through the
+// internal/scanner host bridge; see lexer_link.go and lexer_link_test.go.
 package scannercert

@@ -21,7 +21,7 @@ import (
 	"strings"
 )
 
-const rootBudget = 114
+const rootBudget = 112
 
 // adapterFiles is the named exception to "root files may only shrink" (owner
 // decision 6 of the ccore route design). Exactly these root file names may be
