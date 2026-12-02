@@ -2735,11 +2735,6 @@ func TestQueryCursorPointRangeUsesLockedCEmptyNodeBoundaries(t *testing.T) {
 			if gotZero != tc.wantZero || gotNumber != tc.wantNumber {
 				t.Fatalf("matches zero=%t number=%t, want zero=%t number=%t", gotZero, gotNumber, tc.wantZero, tc.wantNumber)
 			}
-
-			entry := stackEntry{node: zero}
-			if got := cursor.stackEntryIntersectsRanges(entry); got != tc.wantZero {
-				t.Fatalf("stack entry intersects = %t, want %t", got, tc.wantZero)
-			}
 		})
 	}
 
@@ -4403,6 +4398,39 @@ func TestAlternationStructuredArmSharesCallerBudget(t *testing.T) {
 	if limitedCount >= fullCount {
 		t.Fatalf("budget 100: got %d matches, want fewer than %d", limitedCount, fullCount)
 	}
+
+	// Verify that a progressive structured-arm query with budget 100 returns
+	// genuine bounded partial results (0 < count < full) rather than halting at 0.
+	qProg, err := NewQuery(`[(block (identifier) @a (identifier) @b (identifier) @c) (call_expression)]`, lang)
+	if err != nil {
+		t.Fatal(err)
+	}
+	progFull := qProg.Exec(tree.RootNode(), lang, tree.Source())
+	progFullCount := 0
+	for {
+		if _, ok := progFull.NextMatch(); !ok {
+			break
+		}
+		progFullCount++
+	}
+	if progFullCount != 816 {
+		t.Fatalf("progressive full matches: got %d, want 816", progFullCount)
+	}
+	progLimited := qProg.Exec(tree.RootNode(), lang, tree.Source())
+	progLimited.SetMatchWorkBudget(100)
+	progLimitedCount := 0
+	for {
+		if _, ok := progLimited.NextMatch(); !ok {
+			break
+		}
+		progLimitedCount++
+	}
+	if !progLimited.DidExceedMatchLimit() {
+		t.Fatal("progressive budget 100: DidExceedMatchLimit is false, want true")
+	}
+	if progLimitedCount <= 0 || progLimitedCount >= progFullCount {
+		t.Fatalf("progressive budget 100: got %d matches, want 0 < count < %d", progLimitedCount, progFullCount)
+	}
 }
 
 // The tests below hard-code the match order that the pinned C query cursor
@@ -4590,4 +4618,468 @@ func TestQueryCapturedStepAfterOptionalEndsHold(t *testing.T) {
 		`p0[a=1@2 b="y"@16]`,
 		`p0[a=2@6 b="y"@16]`,
 	})
+}
+
+func TestQueryOverflowCapturesAndNegatedFields(t *testing.T) {
+	lang := &Language{
+		Name: "test_overflow",
+		SymbolNames: []string{
+			"", "identifier", "item", "program",
+		},
+		SymbolMetadata: []SymbolMetadata{
+			{Name: "", Visible: false, Named: false},
+			{Name: "identifier", Visible: true, Named: true},
+			{Name: "item", Visible: true, Named: true},
+			{Name: "program", Visible: true, Named: true},
+		},
+		FieldNames: []string{"", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10"},
+		FieldCount: 10,
+	}
+	src := []byte("ok bad9 bad10")
+	idOK := leaf(1, true, 0, 2)
+	idBad9 := leaf(1, true, 3, 7)
+	idBad10 := leaf(1, true, 8, 13)
+	itemOK := parent(2, true, []*Node{idOK}, []FieldID{0})
+	itemBad9 := parent(2, true, []*Node{idBad9}, []FieldID{9})
+	itemBad10 := parent(2, true, []*Node{idBad10}, []FieldID{10})
+	prog := parent(3, true, []*Node{itemOK, itemBad9, itemBad10}, []FieldID{0, 0, 0})
+	tree := NewTree(prog, src, lang)
+
+	// 5 captures on one step (> C's 3-capture cap) + 10 negated fields (> C's 8-field cap)
+	// + predicate referencing the 5th capture.
+	q, err := NewQuery(`((item !f1 !f2 !f3 !f4 !f5 !f6 !f7 !f8 !f9 !f10) @c1 @c2 @c3 @c4 @c5 (#eq? @c5 "ok"))`, lang)
+	if err != nil {
+		t.Fatalf("NewQuery: %v", err)
+	}
+	matches := q.Execute(tree)
+	if len(matches) != 1 {
+		t.Fatalf("matches: got %d, want 1", len(matches))
+	}
+	gotNames := make([]string, len(matches[0].Captures))
+	for i, c := range matches[0].Captures {
+		gotNames[i] = c.Name + "=" + c.Node.Text(src)
+	}
+	wantNames := []string{"c1=ok", "c2=ok", "c3=ok", "c4=ok", "c5=ok"}
+	if !slices.Equal(gotNames, wantNames) {
+		t.Fatalf("captures: got %v, want %v", gotNames, wantNames)
+	}
+
+	// DisableCapture on the 5th capture still allows #eq? @c5 "ok" to match, while omitting @c5 from output.
+	q.DisableCapture("c5")
+	afterDisable := q.Execute(tree)
+	if len(afterDisable) != 1 || len(afterDisable[0].Captures) != 4 {
+		t.Fatalf("after DisableCapture(c5): got %+v, want 1 match with 4 captures", afterDisable)
+	}
+
+	// >3 captures on a skipped wildcard root step.
+	qWild, err := NewQuery(`(_ (identifier) @id) @p1 @p2 @p3 @p4`, lang)
+	if err != nil {
+		t.Fatalf("NewQuery wildcard overflow: %v", err)
+	}
+	wMatches := qWild.Execute(NewTree(itemOK, src, lang))
+	if len(wMatches) != 1 || len(wMatches[0].Captures) != 5 {
+		t.Fatalf("wildcard overflow matches: got %+v, want 1 match with 5 captures", wMatches)
+	}
+	if wMatches[0].Captures[3].Name != "p4" || wMatches[0].Captures[3].Node != itemOK || wMatches[0].Captures[4].Name != "id" {
+		t.Fatalf("wildcard overflow captures: got %+v", wMatches[0].Captures)
+	}
+}
+
+func TestQueryFieldFallbackExecutionAndOptionalArmPredicate(t *testing.T) {
+	lang := &Language{
+		Name: "test_field_fallback_exec",
+		SymbolNames: []string{
+			"", "option", "identifier", "string", "block", "call_expression",
+		},
+		SymbolMetadata: []SymbolMetadata{
+			{Name: "", Visible: false, Named: false},
+			{Name: "option", Visible: true, Named: true},
+			{Name: "identifier", Visible: true, Named: true},
+			{Name: "string", Visible: true, Named: true},
+			{Name: "block", Visible: true, Named: true},
+			{Name: "call_expression", Visible: true, Named: true},
+		},
+		FieldNames: []string{"", "option_key"},
+		FieldCount: 1,
+	}
+
+	src := []byte("alpha")
+	id := leaf(2, true, 0, 5)
+	opt := parent(1, true, []*Node{id}, []FieldID{1})
+	qField, err := NewQuery(`(option key: (identifier) @k)`, lang)
+	if err != nil {
+		t.Fatalf("NewQuery field fallback: %v", err)
+	}
+	ms := qField.Execute(NewTree(opt, src, lang))
+	if len(ms) != 1 || len(ms[0].Captures) != 1 || ms[0].Captures[0].Node.Text(src) != "alpha" {
+		t.Fatalf("field fallback matches = %+v, want alpha", ms)
+	}
+
+	// Optional child predicate inside alternation arm allows missing capture when child is absent.
+	qOpt, err := NewQuery(`[(block (identifier) @a ((string) @b (#eq? @b "hi"))?) (call_expression) @a]`, lang)
+	if err != nil {
+		t.Fatalf("NewQuery optional arm pred: %v", err)
+	}
+	srcNoStr := []byte("x")
+	blkNoStr := parent(4, true, []*Node{leaf(2, true, 0, 1)}, []FieldID{0})
+	msNoStr := qOpt.Execute(NewTree(blkNoStr, srcNoStr, lang))
+	if len(msNoStr) != 1 || len(msNoStr[0].Captures) != 1 || msNoStr[0].Captures[0].Node.Text(srcNoStr) != "x" {
+		t.Fatalf("optional absent matches = %+v, want [a=x]", msNoStr)
+	}
+
+	srcWithStr := []byte("x hi")
+	blkWithStr := parent(4, true, []*Node{leaf(2, true, 0, 1), leaf(3, true, 2, 4)}, []FieldID{0, 0})
+	msWithStr := qOpt.Execute(NewTree(blkWithStr, srcWithStr, lang))
+	if len(msWithStr) != 1 || len(msWithStr[0].Captures) != 2 || msWithStr[0].Captures[1].Node.Text(srcWithStr) != "hi" {
+		t.Fatalf("optional present matches = %+v, want [a=x b=hi]", msWithStr)
+	}
+}
+
+func TestQuerySubnodeSupertypeAndClonedLanguageAndNestedGroupCapture(t *testing.T) {
+	lang := queryTestLanguageWithSupertypes()
+	src := []byte("func main() 42")
+	id := leaf(1, true, 5, 9)
+	params := leaf(13, true, 9, 11)
+	blk := leaf(14, true, 12, 14)
+	fn := parent(5, true, []*Node{id, params, blk}, []FieldID{1, 5, 2})
+	fn.owner.synthetic.supertype |= lang.supertypeBit(16)
+	prog := parent(7, true, []*Node{fn}, []FieldID{0})
+	tree := NewTree(prog, src, lang)
+
+	// Subnode Exec starting directly on fn must still see fn's hidden supertype (declaration).
+	qSuper, err := NewQuery(`(declaration/function_declaration) @decl`, lang)
+	if err != nil {
+		t.Fatalf("NewQuery supertype: %v", err)
+	}
+	subMatches := qSuper.ExecuteNode(fn, lang, src)
+	if len(subMatches) != 1 || subMatches[0].Captures[0].Node != fn {
+		t.Fatalf("subnode supertype matches = %+v, want fn", subMatches)
+	}
+
+	// Cloned *Language passed to ExecuteNode / Exec must work without panicking.
+	langCopy := queryTestLanguageWithSupertypes()
+	clonedMatches := qSuper.ExecuteNode(tree.RootNode(), langCopy, src)
+	if len(clonedMatches) != 1 || clonedMatches[0].Captures[0].Node != fn {
+		t.Fatalf("cloned lang matches = %+v, want fn", clonedMatches)
+	}
+
+	// Nested grouped child with outer capture attaches outer capture to group's first step
+	// without shifting public step indices (StepIsDefinite(0, 1) stays true).
+	qGrp, err := NewQuery(`(function_declaration ((identifier) @id (parameter_list) @params) @grp)`, lang)
+	if err != nil {
+		t.Fatalf("NewQuery nested group capture: %v", err)
+	}
+	if len(qGrp.patterns[0].steps) != 3 {
+		t.Fatalf("nested group step count = %d, want 3 (inlined)", len(qGrp.patterns[0].steps))
+	}
+	if !qGrp.StepIsDefinite(0, 1) {
+		t.Fatal("StepIsDefinite(0, 1) = false, want true (identifier step must not shift behind synthetic wildcard)")
+	}
+	if !qGrp.IsPatternGuaranteedAtStep(0, 1) {
+		t.Fatal("IsPatternGuaranteedAtStep(0, 1) = false, want true")
+	}
+	grpMatches := qGrp.Execute(tree)
+	if len(grpMatches) != 1 {
+		t.Fatalf("nested group matches = %d, want 1", len(grpMatches))
+	}
+	var got []string
+	for _, c := range grpMatches[0].Captures {
+		got = append(got, c.Name+":"+c.Node.Text(src))
+	}
+	want := []string{"id:main", "grp:main", "params:()"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("nested group captures = %v, want %v", got, want)
+	}
+}
+
+func TestQueryNestedAlternativesQuantifiedAndNegatedFieldArms(t *testing.T) {
+	lang := queryTestLanguage()
+
+	// 1. Nested alternatives [[(identifier) (number)] (string)] @x must NOT collapse to wildcard.
+	src := []byte("foo 123 \"hi\" true false")
+	blk := parent(14, true, []*Node{
+		leaf(1, true, 0, 3),   // identifier "foo"
+		leaf(2, true, 4, 7),   // number "123"
+		leaf(15, true, 8, 12), // string "\"hi\""
+		leaf(3, true, 13, 17), // true
+		leaf(4, true, 18, 23), // false
+	}, []FieldID{0, 0, 0, 0, 0})
+	tree := NewTree(blk, src, lang)
+
+	qNested, err := NewQuery(`[[(identifier) (number)] (string)] @x`, lang)
+	if err != nil {
+		t.Fatalf("NewQuery nested alt: %v", err)
+	}
+	var gotNested []string
+	for _, m := range qNested.Execute(tree) {
+		for _, c := range m.Captures {
+			gotNested = append(gotNested, c.Node.Text(src))
+		}
+	}
+	wantNested := []string{"foo", "123", `"hi"`}
+	if !slices.Equal(gotNested, wantNested) {
+		t.Fatalf("nested alternatives = %v, want %v (must not match true/false/block)", gotNested, wantNested)
+	}
+
+	// 2. Quantified single-step arm [(identifier)+ (string)] @x inside a parent.
+	srcQuant := []byte("a b \"s\" true")
+	blkQuant := parent(14, true, []*Node{
+		leaf(1, true, 0, 1),   // a
+		leaf(1, true, 2, 3),   // b
+		leaf(15, true, 4, 7),  // "s"
+		leaf(3, true, 8, 12),  // true
+	}, []FieldID{0, 0, 0, 0})
+	treeQuant := NewTree(blkQuant, srcQuant, lang)
+
+	qQuant, err := NewQuery(`(block [(identifier)+ (string)] @x)`, lang)
+	if err != nil {
+		t.Fatalf("NewQuery quantified arm: %v", err)
+	}
+	var gotQuant [][]string
+	for _, m := range qQuant.Execute(treeQuant) {
+		var row []string
+		for _, c := range m.Captures {
+			row = append(row, c.Node.Text(srcQuant))
+		}
+		gotQuant = append(gotQuant, row)
+	}
+	foundRun := false
+	foundStr := false
+	for _, row := range gotQuant {
+		if slices.Equal(row, []string{"a", "b"}) {
+			foundRun = true
+		}
+		if slices.Equal(row, []string{`"s"`}) {
+			foundStr = true
+		}
+		for _, tok := range row {
+			if tok == "true" {
+				t.Fatalf("quantified arm matched unrelated node %q in %v", tok, gotQuant)
+			}
+		}
+	}
+	if !foundRun || !foundStr {
+		t.Fatalf("quantified arm matches = %v, want run [a b] and [\"s\"]", gotQuant)
+	}
+
+	// 3. Negated-field single-step arm [(function_declaration !body) (number)] @x.
+	srcNeg := []byte("f1{} f2 99")
+	fnWithBody := parent(5, true, []*Node{
+		leaf(1, true, 0, 2),
+		leaf(14, true, 2, 4),
+	}, []FieldID{1, 2}) // field 2 = body
+	fnNoBody := parent(5, true, []*Node{
+		leaf(1, true, 5, 7),
+	}, []FieldID{1})
+	numLeaf := leaf(2, true, 8, 10)
+	progNeg := parent(7, true, []*Node{fnWithBody, fnNoBody, numLeaf}, []FieldID{0, 0, 0})
+	treeNeg := NewTree(progNeg, srcNeg, lang)
+
+	qNeg, err := NewQuery(`[(function_declaration !body) (number)] @x`, lang)
+	if err != nil {
+		t.Fatalf("NewQuery negated-field arm: %v", err)
+	}
+	var gotNeg []string
+	for _, m := range qNeg.Execute(treeNeg) {
+		gotNeg = append(gotNeg, m.Captures[0].Node.Text(srcNeg))
+	}
+	wantNeg := []string{"f2", "99"}
+	if !slices.Equal(gotNeg, wantNeg) {
+		t.Fatalf("negated-field arm = %v, want %v", gotNeg, wantNeg)
+	}
+}
+
+func TestQueryDefaultWorkBudgetAndLimitProbePreservesExhaustion(t *testing.T) {
+	lang := alternationResultsLanguage()
+
+	// 1. Default Exec (no explicit SetMatchWorkBudget) must enforce the 1M default bound.
+	var kids []arNode
+	for i := 0; i < 30; i++ {
+		kids = append(kids, arLeaf(arIdentifier, "x"))
+	}
+	kids = append(kids, arLeaf(arFunction, "f"))
+	bigTree := buildAlternationResultsTree(lang, arTree(arBlock, kids...))
+	qCombo, err := NewQuery(`(block (identifier) @a (identifier) @b (identifier) @c (identifier) @d (identifier) @e (function_declaration) @r)`, lang)
+	if err != nil {
+		t.Fatalf("NewQuery combo: %v", err)
+	}
+	defCur := qCombo.Exec(bigTree.RootNode(), lang, bigTree.Source())
+	for {
+		if _, ok := defCur.NextMatch(); !ok {
+			break
+		}
+	}
+	if !defCur.DidExceedMatchLimit() {
+		t.Fatal("default Exec work budget did not trigger DidExceedMatchLimit on combinatorial query")
+	}
+
+	// 2. When SetMatchLimit(n) hits work-budget exhaustion during the +1 probe
+	// (nextMatchRaw returns ok=false while setting didExceedMatchLim=true),
+	// DidExceedMatchLimit must remain true rather than being cleared to false.
+	var secondBlockKids []arNode
+	for i := 0; i < 18; i++ {
+		secondBlockKids = append(secondBlockKids, arLeaf(arIdentifier, "x"))
+	}
+	probeTree := buildAlternationResultsTree(lang, arTree(arProgram,
+		arTree(arBlock, arLeaf(arIdentifier, "hit")),
+		arTree(arBlock, secondBlockKids...),
+	))
+	qProbe, err := NewQuery(`
+		(block (identifier) @hit (#eq? @hit "hit"))
+		(block (identifier) @a (identifier) @b (identifier) @c (function_declaration) @r)
+	`, lang)
+	if err != nil {
+		t.Fatalf("NewQuery probe: %v", err)
+	}
+	probeCur := qProbe.Exec(probeTree.RootNode(), lang, probeTree.Source())
+	probeCur.SetMatchLimit(1)
+	probeCur.SetMatchWorkBudget(80)
+	gotCount := 0
+	for {
+		if _, ok := probeCur.NextMatch(); !ok {
+			break
+		}
+		gotCount++
+	}
+	if gotCount != 1 {
+		t.Fatalf("probe test got %d matches, want 1", gotCount)
+	}
+	if !probeCur.DidExceedMatchLimit() {
+		t.Fatal("DidExceedMatchLimit cleared to false when +1 probe hit work-budget exhaustion")
+	}
+
+	// 3. Traversing many unrelated nodes before a simple match must not exhaust
+	// a small work budget when no combinatorial blowup occurs.
+	var unrelatedKids []arNode
+	for i := 0; i < 500; i++ {
+		unrelatedKids = append(unrelatedKids, arLeaf(arNumber, "1"))
+	}
+	unrelatedKids = append(unrelatedKids, arLeaf(arIdentifier, "target"))
+	wideSimpleTree := buildAlternationResultsTree(lang, arTree(arBlock, unrelatedKids...))
+	qSimple, err := NewQuery(`(identifier) @id`, lang)
+	if err != nil {
+		t.Fatalf("NewQuery simple: %v", err)
+	}
+	simpleCur := qSimple.Exec(wideSimpleTree.RootNode(), lang, wideSimpleTree.Source())
+	simpleCur.SetMatchWorkBudget(5)
+	var simpleGot []string
+	for {
+		m, ok := simpleCur.NextMatch()
+		if !ok {
+			break
+		}
+		simpleGot = append(simpleGot, m.Captures[0].Node.Text(wideSimpleTree.Source()))
+	}
+	if !slices.Equal(simpleGot, []string{"target"}) {
+		t.Fatalf("simple query after 500 unrelated nodes with budget=5 got %v, want [target]", simpleGot)
+	}
+	if simpleCur.DidExceedMatchLimit() {
+		t.Fatal("simple query after 500 unrelated nodes set DidExceedMatchLimit=true, want false")
+	}
+}
+
+func TestQueryNineSupertypesAndMismatchedLanguageNamedness(t *testing.T) {
+	// 1. Subnode Exec with >=9 active supertype bits must not truncate the 9th/10th bit.
+	superLang := &Language{
+		Name:               "many_supers",
+		SymbolNames:        make([]string, 13),
+		SymbolMetadata:     make([]SymbolMetadata, 13),
+		SupertypeMapSlices: make([][2]uint16, 13),
+		SupertypeMapEntries: []Symbol{2},
+	}
+	superLang.SymbolNames[1] = "program"
+	superLang.SymbolMetadata[1] = SymbolMetadata{Name: "program", Visible: true, Named: true}
+	superLang.SymbolNames[2] = "identifier"
+	superLang.SymbolMetadata[2] = SymbolMetadata{Name: "identifier", Visible: true, Named: true}
+	for i := 3; i <= 12; i++ {
+		name := fmt.Sprintf("super_%d", i-2)
+		superLang.SymbolNames[i] = name
+		superLang.SymbolMetadata[i] = SymbolMetadata{Name: name, Visible: false, Named: true, Supertype: true}
+		superLang.SupertypeSymbols = append(superLang.SupertypeSymbols, Symbol(i))
+		superLang.SupertypeMapSlices[i] = [2]uint16{0, 1}
+	}
+	idNode := leaf(2, true, 0, 1)
+	for i := 3; i <= 12; i++ {
+		idNode.owner.synthetic.supertype |= superLang.supertypeBit(Symbol(i))
+	}
+	src := []byte("x")
+	for _, pat := range []string{"(super_9/identifier) @s", "(super_10/identifier) @s"} {
+		qSup, err := NewQuery(pat, superLang)
+		if err != nil {
+			t.Fatalf("NewQuery(%q): %v", pat, err)
+		}
+		ms := qSup.ExecuteNode(idNode, superLang, src)
+		if len(ms) != 1 || ms[0].Captures[0].Node != idNode {
+			t.Fatalf("subnode ExecuteNode(%q) = %+v, want 1 match on idNode", pat, ms)
+		}
+	}
+
+	// 2. Mismatched *Language: named identifier at ID 1 in langA must NOT match
+	// anonymous "+" at ID 1 in langB, and must remap to langB's named identifier at ID 3.
+	langA := &Language{
+		Name:        "lang_a",
+		SymbolNames: []string{"", "identifier", "program"},
+		SymbolMetadata: []SymbolMetadata{
+			{},
+			{Name: "identifier", Visible: true, Named: true},
+			{Name: "program", Visible: true, Named: true},
+		},
+	}
+	langB := &Language{
+		Name:        "lang_b",
+		SymbolNames: []string{"", "+", "program", "identifier"},
+		SymbolMetadata: []SymbolMetadata{
+			{},
+			{Name: "+", Visible: true, Named: false},
+			{Name: "program", Visible: true, Named: true},
+			{Name: "identifier", Visible: true, Named: true},
+		},
+	}
+	langC := &Language{
+		Name:        "lang_c",
+		SymbolNames: []string{"", "+", "program"},
+		SymbolMetadata: []SymbolMetadata{
+			{},
+			{Name: "+", Visible: true, Named: false},
+			{Name: "program", Visible: true, Named: true},
+		},
+	}
+
+	qA, err := NewQuery(`(identifier) @id`, langA)
+	if err != nil {
+		t.Fatalf("NewQuery langA: %v", err)
+	}
+
+	srcB := []byte("+ x")
+	plusB := leaf(1, false, 0, 1)
+	identB := leaf(3, true, 2, 3)
+	rootB := parent(2, true, []*Node{plusB, identB}, []FieldID{0, 0})
+	msB := qA.ExecuteNode(rootB, langB, srcB)
+	if len(msB) != 1 || msB[0].Captures[0].Node != identB {
+		t.Fatalf("mismatched langB matches = %+v, want only identB (must not match anonymous + at ID 1)", msB)
+	}
+
+	srcC := []byte("+")
+	rootC := parent(2, true, []*Node{leaf(1, false, 0, 1)}, []FieldID{0})
+	if msC := qA.ExecuteNode(rootC, langC, srcC); len(msC) != 0 {
+		t.Fatalf("mismatched langC matches = %+v, want 0", msC)
+	}
+
+	// Synthetic node with contradictory isNamed=false on langA's named symbol 1.
+	badAnon := parent(2, true, []*Node{leaf(1, false, 0, 1)}, []FieldID{0})
+	if msBad := qA.ExecuteNode(badAnon, langA, []byte("x")); len(msBad) != 0 {
+		t.Fatalf("anonymous synthetic node carrying named symbol ID matched (identifier): %+v", msBad)
+	}
+
+	// Unknown anonymous literals lower to SymNeverMatch and must NEVER match
+	// a contradictory-namedness node (sentinel must not equal sentinel).
+	for _, pat := range []string{`"nonexistent_literal" @x`, `(program "nonexistent_literal" @x)`} {
+		qUnk, err := NewQuery(pat, langA)
+		if err != nil {
+			t.Fatalf("NewQuery(%q): %v", pat, err)
+		}
+		if ms := qUnk.ExecuteNode(badAnon, langA, []byte("x")); len(ms) != 0 {
+			t.Fatalf("unknown literal %q matched contradictory-namedness node: %+v", pat, ms)
+		}
+	}
 }

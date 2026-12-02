@@ -100,6 +100,7 @@ type queryStep struct {
 	depth                   uint16
 	alternativeIndex        uint16
 	negatedFieldListID      uint16
+	armPredID               uint16 // 1-based branch-predicate check ID for lowered alternations; 0 otherwise
 	isNamed                 bool
 	isImmediate             bool
 	isLastChild             bool
@@ -182,6 +183,12 @@ type Query struct {
 	repeatSymbolsWithRootlessPatterns []uint16
 	language                          *Language
 	wildcardRootPatternCount          uint16
+	hasSkippedWildcardRoot            bool
+
+	// overflowCaptures holds the 4th+ capture IDs for lowered steps that bind
+	// more than maxStepCaptureCount (3) captures. Nil for C-compiled queries and
+	// for all lowered queries with <= 3 captures per step.
+	overflowCaptures map[uint16][]uint16
 
 	// Compiled standard text predicates per pattern (lazily built on first use).
 	textPredicates [][]textPredicate
@@ -1359,8 +1366,25 @@ func (q *Query) IsPatternGuaranteedAtStep(byteOffset uint32) bool {
 func (q *Query) DisableCapture(name string) {
 	id := q.captures.idForName(name)
 	if id != -1 {
+		target := uint16(id)
 		for i := range q.steps {
-			q.steps[i].removeCapture(uint16(id))
+			q.steps[i].removeCapture(target)
+		}
+		if q.overflowCaptures != nil {
+			for stepIdx, caps := range q.overflowCaptures {
+				w := 0
+				for _, c := range caps {
+					if c != target {
+						caps[w] = c
+						w++
+					}
+				}
+				if w == 0 {
+					delete(q.overflowCaptures, stepIdx)
+				} else {
+					q.overflowCaptures[stepIdx] = caps[:w]
+				}
+			}
 		}
 	}
 }
@@ -1368,9 +1392,10 @@ func (q *Query) DisableCapture(name string) {
 // DisablePattern is C ts_query_disable_pattern (C/query.c:3407-3420).
 func (q *Query) DisablePattern(patternIndex uint32) {
 	w := 0
+	origWildcardCount := int(q.wildcardRootPatternCount)
 	for i := range q.patternMap {
 		if uint32(q.patternMap[i].patternIndex) == patternIndex {
-			if i < int(q.wildcardRootPatternCount) {
+			if i < origWildcardCount {
 				q.wildcardRootPatternCount--
 			}
 			continue

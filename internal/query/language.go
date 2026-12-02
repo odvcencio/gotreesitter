@@ -10,6 +10,7 @@ const (
 	// Built-in symbol IDs matching tree-sitter C (C/parser.h, C/language.h:11).
 	symError       uint16 = 0xFFFF // ts_builtin_sym_error
 	symErrorRepeat uint16 = 0xFFFE // ts_builtin_sym_error_repeat
+	SymNeverMatch  uint16 = 0xFFFD // sentinel for lowered unmatchable steps
 	wildcardSymbol uint16 = 0      // WILDCARD_SYMBOL (C/query.c:358)
 
 	// ABI version thresholds matching C/language.h:13-14.

@@ -24,25 +24,16 @@ type Query struct {
 	captures []string // capture name by index
 	strings  []string // string literals by index
 
-	rootCandidatesBySymbol     map[Symbol][]int
-	rootCandidatesDense        [][]int
-	rootFallbackCandidates     []int
-	postCandidatesBySymbol     map[Symbol][]int
-	postCandidatesDense        [][]int
-	postFallbackCandidates     []int
-	rootZeroOrMorePatterns     []int
-	rootRepetitionPostPatterns []int
-	canSkipExactRootLeaves     bool
-
 	disabledPatternIdx  map[int]struct{}
 	disabledCaptureName map[string]struct{}
 
-	source    string
-	lang      *Language
-	coreOnce  sync.Once
-	coreQuery *query.Query
-	coreMeta  []corePatternMeta
-	coreOK    bool
+	source       string
+	lang         *Language
+	coreOnce     sync.Once
+	coreQuery    *query.Query
+	coreMeta     []corePatternMeta
+	coreArmPreds []coreArmPredGroup
+	coreOK       bool
 }
 
 // Pattern is a single top-level S-expression pattern in a query.
@@ -61,10 +52,11 @@ type QueryStep struct {
 	// supertype (Node.hasSupertype). A supertype node pattern compiles to a
 	// wildcard step with supertype set, and `super/sub` keeps symbol = sub,
 	// as in the C query parser.
-	supertype    Symbol
-	absentFields []FieldID       // fields that must be absent on this node
-	captureIDs   []int           // all captures in declaration order
-	isNamed      bool            // whether we expect a named node
+	supertype       Symbol
+	absentFields    []FieldID       // fields that must be absent on this node
+	captureIDs      []int           // all captures in declaration order
+	groupCaptureIDs []int           // outer captures attached to a synthetic grouped-sibling root
+	isNamed         bool            // whether we expect a named node
 	depth        int             // nesting depth (0 = top-level node in pattern)
 	quantifier   queryQuantifier // ?, *, + (default: exactly one)
 	anchorBefore bool            // '.' before this step (first child / immediate sibling)
@@ -319,8 +311,6 @@ type QueryCursor struct {
 	lang   *Language
 	source []byte
 
-	worklist []queryCursorWorkItem
-
 	hasByteRange bool
 	startByte    uint32
 	endByte      uint32
@@ -329,32 +319,17 @@ type QueryCursor struct {
 	startPoint    Point
 	endPoint      Point
 
-	currentNode       *Node
-	currentParent     *Node
-	currentChildIdx   int
-	currentNodeDepth  uint32
-	currentNodePost   bool
-	currentCandidates []int
-	candidateIdx      int
-
 	// Pending captures from the last match returned by NextMatch.
 	pendingCaptures   []QueryCapture
 	pendingCaptureIdx int
-
-	pendingMatches  []QueryMatch
-	pendingMatchIdx int
 
 	matchLimit        uint32
 	matchCount        uint32
 	limitProbePending bool
 	didExceedMatchLim bool
 
-	workBudget int
-
-	// orderScratch holds the buffers that reorder the matches of one pattern
-	// at one node. It is nil until matches first need reordering, and is
-	// reused across nodes.
-	orderScratch *queryOrderScratch[*Node, QueryCapture]
+	workBudget         int
+	workBudgetExplicit bool
 
 	hasMaxStartDepth bool
 	maxStartDepth    uint32
@@ -363,32 +338,20 @@ type QueryCursor struct {
 	coreStartNode          *Node
 	coreStartVal           ccore.Node
 	coreQuery              *query.Query
+	coreMeta               []corePatternMeta
+	coreArmPreds           []coreArmPredGroup
 	coreCursor             *query.Cursor
 	coreNodeCursor         *rootNodeQueryCursor
 	coreCache              ccoreNodeResolveCache
 	coreCapSlab            []QueryCapture
-	coreInitDone           bool
-	coreActive             bool
-	coreWorkBudgetExplicit bool
+	coreInitDone   bool
+	coreActive     bool
 
 	done bool
 }
 
-type queryCursorWorkItem struct {
-	node     *Node
-	parent   *Node
-	childIdx int
-	depth    uint32
-	post     bool
-}
-
 type queryExecBuffer struct {
 	matches        []QueryMatch
-	readerMatches  []queryReaderMatch[QueryCapture]
-	readerWorklist []queryReaderWorkItem[*Node]
-	// order holds the buffers that reorder a pattern's matches; it is nil
-	// until a pattern's matches first need reordering.
-	order          *queryOrderScratch[*Node, QueryCapture]
 	coreCursor     *query.Cursor
 	coreNodeCursor *rootNodeQueryCursor
 }
@@ -428,8 +391,6 @@ func NewQueryWithOptions(source string, lang *Language, opts ...QueryOption) (*Q
 	if err := p.parse(); err != nil {
 		return nil, err
 	}
-	p.q.buildAlternationIndices()
-	p.q.buildRootPatternIndex()
 	if cfg.strictPatternValidation {
 		if issues := ValidateQueryPatterns(lang, p.q); len(issues) > 0 {
 			return nil, fmt.Errorf("%s", issues[0].String())
@@ -599,8 +560,9 @@ func (c *QueryCursor) SetMatchWorkBudget(limit int) {
 		return
 	}
 	c.workBudget = limit
-	c.coreWorkBudgetExplicit = true
+	c.workBudgetExplicit = true
 	if c.coreCursor != nil {
+		c.coreCursor.SetAttemptWorkBudget(0)
 		if limit > 0 {
 			c.coreCursor.SetWorkBudget(uint64(limit))
 		} else {
@@ -608,6 +570,7 @@ func (c *QueryCursor) SetMatchWorkBudget(limit int) {
 		}
 	}
 	if c.coreNodeCursor != nil {
+		c.coreNodeCursor.SetAttemptWorkBudget(0)
 		if limit > 0 {
 			c.coreNodeCursor.SetWorkBudget(uint64(limit))
 		} else {
@@ -632,68 +595,6 @@ func (c *QueryCursor) SetMaxStartDepth(depth uint32) {
 	}
 }
 
-func byteRangeIntersects(start, end, rangeStart, rangeEnd uint32) bool {
-	if rangeEnd < rangeStart {
-		return false
-	}
-	isEmpty := start == end
-	if end < rangeStart || (!isEmpty && end == rangeStart) {
-		return false
-	}
-	return start < rangeEnd
-}
-
-func pointRangeIntersects(start, end, rangeStart, rangeEnd Point, isEmpty bool) bool {
-	if pointLessThan(rangeEnd, rangeStart) {
-		return false
-	}
-	if pointLessThan(end, rangeStart) || (!isEmpty && end == rangeStart) {
-		return false
-	}
-	return pointLessThan(start, rangeEnd)
-}
-
-func (c *QueryCursor) nodeIntersectsRanges(n *Node) bool {
-	if n == nil {
-		return false
-	}
-	if c.hasByteRange {
-		if !byteRangeIntersects(n.StartByte(), n.EndByte(), c.startByte, c.endByte) {
-			return false
-		}
-	}
-	if c.hasPointRange {
-		// Locked tree-sitter treats a zero-width node at range start as
-		// intersecting, while ordinary nodes that merely end there do not. A
-		// node beginning at range end is always outside the half-open range.
-		rng := n.Range()
-		if !pointRangeIntersects(rng.StartPoint, rng.EndPoint, c.startPoint, c.endPoint, rng.StartByte == rng.EndByte) {
-			return false
-		}
-	}
-	return true
-}
-
-func (c *QueryCursor) stackEntryIntersectsRanges(e stackEntry) bool {
-	if c == nil {
-		return false
-	}
-	if c.hasByteRange {
-		if !byteRangeIntersects(stackEntryNodeStartByte(e), stackEntryNodeEndByte(e), c.startByte, c.endByte) {
-			return false
-		}
-	}
-	if c.hasPointRange {
-		startPoint := stackEntryNodeStartPoint(e)
-		endPoint := stackEntryNodeEndPoint(e)
-		isEmpty := stackEntryNodeStartByte(e) == stackEntryNodeEndByte(e)
-		if !pointRangeIntersects(startPoint, endPoint, c.startPoint, c.endPoint, isEmpty) {
-			return false
-		}
-	}
-	return true
-}
-
 func (q *Query) executeNode(root *Node, lang *Language, source []byte) []QueryMatch {
 	if root == nil || lang == nil {
 		return nil
@@ -703,24 +604,19 @@ func (q *Query) executeNode(root *Node, lang *Language, source []byte) []QueryMa
 }
 
 func (q *Query) executeNodeInto(root *Node, lang *Language, source []byte, dst []QueryMatch) []QueryMatch {
-	if root == nil || lang == nil {
+	if q == nil || root == nil || lang == nil {
 		return dst
 	}
-	if o := ccoreDirectOwnerOf(root); o != nil {
+	if root.owner != nil && root.owner.released.Load() {
+		return dst
+	}
+	if o := ccoreDirectOwnerOf(root); o != nil && o.lang == lang {
 		if result, _, ok := o.executeQueryWithCursor(q, root, lang, source, dst, nil); ok {
 			return result
 		}
 	}
-
-	cursor := q.Exec(root, lang, source)
-	for {
-		m, ok := cursor.NextMatch()
-		if !ok {
-			break
-		}
-		dst = append(dst, m)
-	}
-	return dst
+	result, _, _ := q.executeNodesWithCursor(root, lang, source, dst, nil)
+	return result
 }
 
 func (q *Query) executeNodeIntoBuffer(root *Node, lang *Language, source []byte, buf *queryExecBuffer) []QueryMatch {
@@ -728,224 +624,40 @@ func (q *Query) executeNodeIntoBuffer(root *Node, lang *Language, source []byte,
 		return q.executeNode(root, lang, source)
 	}
 	buf.matches = buf.matches[:0]
-	if o := ccoreDirectOwnerOf(root); o != nil {
+	if q == nil || root == nil || lang == nil {
+		return buf.matches
+	}
+	if root.owner != nil && root.owner.released.Load() {
+		return buf.matches
+	}
+	if o := ccoreDirectOwnerOf(root); o != nil && o.lang == lang {
 		var ok bool
 		if buf.matches, buf.coreCursor, ok = o.executeQueryWithCursor(q, root, lang, source, buf.matches, buf.coreCursor); ok {
 			return buf.matches
 		}
 	}
-	if matches, nc, ok := q.executeNodesWithCursor(root, lang, source, buf.matches, buf.coreNodeCursor); ok {
-		buf.matches = matches
-		buf.coreNodeCursor = nc
-		return matches
-	}
-	buf.readerMatches, buf.readerWorklist, buf.order = executeQueryWithReader(
-		q, root, lang, source, publicQueryReader{}, buf.readerMatches, buf.readerWorklist, buf.order,
-	)
-	buf.matches = slices.Grow(buf.matches, len(buf.readerMatches))
-	for _, match := range buf.readerMatches {
-		buf.matches = append(buf.matches, QueryMatch(match))
-	}
-	return buf.matches
+	matches, nc, _ := q.executeNodesWithCursor(root, lang, source, buf.matches, buf.coreNodeCursor)
+	buf.matches = matches
+	buf.coreNodeCursor = nc
+	return matches
 }
 
-func (q *Query) rootPatternCandidates(sym Symbol) []int {
-	if int(sym) < len(q.rootCandidatesDense) {
-		if cands := q.rootCandidatesDense[sym]; cands != nil {
-			return cands
+// filterDisabledCaptures drops captures whose name DisableCapture removed
+// from a finished match's captures, after predicates and directives have
+// already evaluated the full set. DisableCapture's doc comment promises
+// matching is unchanged; this keeps that promise by filtering only the
+// returned output, not the captures predicates see while matching runs.
+func (q *Query) filterDisabledCaptures(captures []QueryCapture) []QueryCapture {
+	if len(q.disabledCaptureName) == 0 || len(captures) == 0 {
+		return captures
+	}
+	out := captures[:0]
+	for _, capture := range captures {
+		if !q.isCaptureDisabled(capture.Name) {
+			out = append(out, capture)
 		}
-	}
-	if cands, ok := q.rootCandidatesBySymbol[sym]; ok {
-		return cands
-	}
-	return q.rootFallbackCandidates
-}
-
-func (q *Query) postorderPatternCandidates(sym Symbol) []int {
-	if int(sym) < len(q.postCandidatesDense) {
-		if cands := q.postCandidatesDense[sym]; cands != nil {
-			return cands
-		}
-	}
-	if cands, ok := q.postCandidatesBySymbol[sym]; ok {
-		return cands
-	}
-	return q.postFallbackCandidates
-}
-
-func (q *Query) hasPostorderPatterns() bool {
-	return len(q.rootRepetitionPostPatterns) > 0 ||
-		len(q.postFallbackCandidates) > 0 ||
-		len(q.postCandidatesBySymbol) > 0
-}
-
-func mergePatternIndexLists(a, b []int) []int {
-	if len(a) == 0 {
-		out := make([]int, len(b))
-		copy(out, b)
-		return out
-	}
-	if len(b) == 0 {
-		out := make([]int, len(a))
-		copy(out, a)
-		return out
-	}
-
-	out := make([]int, 0, len(a)+len(b))
-	i, j := 0, 0
-	last := -1
-	hasLast := false
-
-	appendUnique := func(v int) {
-		if hasLast && v == last {
-			return
-		}
-		out = append(out, v)
-		last = v
-		hasLast = true
-	}
-
-	for i < len(a) && j < len(b) {
-		if a[i] < b[j] {
-			appendUnique(a[i])
-			i++
-			continue
-		}
-		if b[j] < a[i] {
-			appendUnique(b[j])
-			j++
-			continue
-		}
-		appendUnique(a[i])
-		i++
-		j++
-	}
-	for ; i < len(a); i++ {
-		appendUnique(a[i])
-	}
-	for ; j < len(b); j++ {
-		appendUnique(b[j])
 	}
 	return out
-}
-
-func (q *Query) buildRootPatternIndex() {
-	bySymbolExact := make(map[Symbol][]int)
-	postBySymbolExact := make(map[Symbol][]int)
-	var wildcard []int
-	var complex []int
-	var postWildcard []int
-	var postComplex []int
-	q.rootZeroOrMorePatterns = q.rootZeroOrMorePatterns[:0]
-	q.rootRepetitionPostPatterns = q.rootRepetitionPostPatterns[:0]
-
-	for pi, pat := range q.patterns {
-		if len(pat.steps) == 0 {
-			continue
-		}
-		step := pat.steps[0]
-
-		if step.quantifier == queryQuantifierZeroOrMore {
-			complex = append(complex, pi)
-			q.rootZeroOrMorePatterns = append(q.rootZeroOrMorePatterns, pi)
-			q.rootRepetitionPostPatterns = append(q.rootRepetitionPostPatterns, pi)
-			continue
-		}
-		if step.quantifier == queryQuantifierOneOrMore {
-			q.rootRepetitionPostPatterns = append(q.rootRepetitionPostPatterns, pi)
-		}
-
-		if patternHasPostorderChildRepetition(pat) {
-			addRootPatternCandidate(pi, step, postBySymbolExact, &postWildcard, &postComplex)
-			continue
-		}
-
-		addRootPatternCandidate(pi, step, bySymbolExact, &wildcard, &complex)
-	}
-
-	fallback := mergePatternIndexLists(wildcard, complex)
-	q.rootFallbackCandidates = fallback
-	q.rootCandidatesBySymbol = make(map[Symbol][]int, len(bySymbolExact))
-	maxSymbol := Symbol(0)
-	for sym, exact := range bySymbolExact {
-		if sym > maxSymbol {
-			maxSymbol = sym
-		}
-		q.rootCandidatesBySymbol[sym] = mergePatternIndexLists(exact, fallback)
-	}
-	q.rootCandidatesDense = make([][]int, int(maxSymbol)+1)
-	for sym, candidates := range q.rootCandidatesBySymbol {
-		q.rootCandidatesDense[sym] = candidates
-	}
-
-	postFallback := mergePatternIndexLists(postWildcard, postComplex)
-	q.postFallbackCandidates = postFallback
-	q.postCandidatesBySymbol = make(map[Symbol][]int, len(postBySymbolExact))
-	maxPostSymbol := Symbol(0)
-	for sym, exact := range postBySymbolExact {
-		if sym > maxPostSymbol {
-			maxPostSymbol = sym
-		}
-		q.postCandidatesBySymbol[sym] = mergePatternIndexLists(exact, postFallback)
-	}
-	q.postCandidatesDense = make([][]int, int(maxPostSymbol)+1)
-	for sym, candidates := range q.postCandidatesBySymbol {
-		q.postCandidatesDense[sym] = candidates
-	}
-	q.canSkipExactRootLeaves = len(q.rootFallbackCandidates) == 0 &&
-		len(q.rootRepetitionPostPatterns) == 0 &&
-		len(q.postFallbackCandidates) == 0 &&
-		len(q.postCandidatesBySymbol) == 0
-}
-
-func addRootPatternCandidate(pi int, step QueryStep, bySymbolExact map[Symbol][]int, wildcard *[]int, complex *[]int) {
-	if len(step.alternatives) > 0 {
-		complexAlt := false
-		for _, alt := range step.alternatives {
-			if alt.textMatch != "" || alt.symbol == 0 {
-				complexAlt = true
-				break
-			}
-		}
-		if complexAlt {
-			*complex = append(*complex, pi)
-			return
-		}
-
-		seen := make(map[Symbol]struct{}, len(step.alternatives))
-		for _, alt := range step.alternatives {
-			if _, ok := seen[alt.symbol]; ok {
-				continue
-			}
-			seen[alt.symbol] = struct{}{}
-			bySymbolExact[alt.symbol] = append(bySymbolExact[alt.symbol], pi)
-		}
-		return
-	}
-
-	if step.textMatch != "" {
-		*complex = append(*complex, pi)
-		return
-	}
-	if step.symbol == 0 {
-		*wildcard = append(*wildcard, pi)
-		return
-	}
-
-	bySymbolExact[step.symbol] = append(bySymbolExact[step.symbol], pi)
-}
-
-func patternHasPostorderChildRepetition(pat Pattern) bool {
-	for i := 1; i < len(pat.steps); i++ {
-		step := pat.steps[i]
-		if step.depth == 0 {
-			continue
-		}
-		if step.quantifier == queryQuantifierZeroOrMore || step.quantifier == queryQuantifierOneOrMore {
-			return true
-		}
-	}
-	return false
 }
 
 // NextMatch yields the next query match from the cursor.
@@ -977,7 +689,9 @@ func (c *QueryCursor) NextMatch() (QueryMatch, bool) {
 
 	if c.limitProbePending {
 		_, ok := c.nextMatchRaw()
-		c.didExceedMatchLim = ok
+		if ok {
+			c.didExceedMatchLim = true
+		}
 		c.limitProbePending = false
 	}
 	c.done = true
@@ -988,202 +702,17 @@ func (c *QueryCursor) nextMatchRaw() (QueryMatch, bool) {
 	if c == nil || c.done || c.query == nil || c.lang == nil {
 		return QueryMatch{}, false
 	}
-	if !c.coreInitDone || c.coreActive {
-		if c.initCoreIfEligible() {
-			return c.nextMatchCore()
+	if !c.coreInitDone {
+		if !c.initCore() {
+			c.done = true
+			return QueryMatch{}, false
 		}
 	}
-	if c.pendingMatchIdx < len(c.pendingMatches) {
-		m := c.pendingMatches[c.pendingMatchIdx]
-		c.pendingMatchIdx++
-		if c.pendingMatchIdx >= len(c.pendingMatches) {
-			c.pendingMatches = nil
-			c.pendingMatchIdx = 0
-		}
-		return m, true
-	}
-	q := c.query
-	if q.rootCandidatesBySymbol == nil && q.rootFallbackCandidates == nil {
-		q.buildRootPatternIndex()
-	}
-
-	for {
-		if c.currentNode == nil {
-			if len(c.worklist) == 0 {
-				c.done = true
-				return QueryMatch{}, false
-			}
-
-			// Pop next node in DFS order.
-			item := c.worklist[len(c.worklist)-1]
-			c.worklist = c.worklist[:len(c.worklist)-1]
-			n := item.node
-			depth := item.depth
-			if (c.hasByteRange || c.hasPointRange) && !c.nodeIntersectsRanges(n) {
-				continue
-			}
-			if item.post {
-				c.currentNode = n
-				c.currentParent = item.parent
-				c.currentChildIdx = item.childIdx
-				c.currentNodeDepth = depth
-				c.currentNodePost = true
-				postCandidates := q.postorderPatternCandidates(c.lang.PublicSymbolForNamedness(n.Symbol(), n.IsNamed()))
-				c.currentCandidates = mergePatternIndexLists(q.rootRepetitionPostPatterns, postCandidates)
-				c.candidateIdx = 0
-				continue
-			}
-
-			if c.hasMaxStartDepth && depth > c.maxStartDepth {
-				continue
-			}
-
-			c.currentNode = n
-			c.currentParent = item.parent
-			c.currentChildIdx = item.childIdx
-			c.currentNodeDepth = depth
-			c.currentNodePost = false
-			c.currentCandidates = q.rootPatternCandidates(c.lang.PublicSymbolForNamedness(n.Symbol(), n.IsNamed()))
-			c.candidateIdx = 0
-		}
-
-		for c.candidateIdx < len(c.currentCandidates) {
-			pi := c.currentCandidates[c.candidateIdx]
-			c.candidateIdx++
-			if q.isPatternDisabled(pi) {
-				continue
-			}
-			pat := q.patterns[pi]
-			if !c.currentNodePost {
-				if match, ok := q.singleStepQueryMatch(&pat, pi, c.currentNode, c.lang); ok {
-					return match, true
-				}
-			}
-			budget := newQueryMatchBudget(c.workBudget)
-			var captureSets [][]QueryCapture
-			if c.currentNodePost {
-				if pat.steps[0].quantifier == queryQuantifierZeroOrMore || pat.steps[0].quantifier == queryQuantifierOneOrMore {
-					captureSets = q.matchPatternPostorderAll(&pat, c.currentNode, c.currentParent, c.currentChildIdx, c.lang, c.source, budget)
-				} else {
-					captureSets, c.orderScratch = q.matchPatternAll(&pat, c.currentNode, c.lang, c.source, budget, c.orderScratch)
-				}
-			} else {
-				captureSets, c.orderScratch = q.matchPatternAll(&pat, c.currentNode, c.lang, c.source, budget, c.orderScratch)
-			}
-			if budget.tripped() {
-				c.didExceedMatchLim = true
-			}
-			if len(captureSets) == 0 {
-				continue
-			}
-			first := QueryMatch{
-				PatternIndex: pi,
-				Captures:     captureSets[0],
-			}
-			if len(captureSets) > 1 {
-				c.pendingMatches = make([]QueryMatch, len(captureSets)-1)
-				for i := 1; i < len(captureSets); i++ {
-					c.pendingMatches[i-1] = QueryMatch{
-						PatternIndex: pi,
-						Captures:     captureSets[i],
-					}
-				}
-			}
-			return first, true
-		}
-
-		// Exhausted candidates for this node; advance to the next node.
-		c.pushCurrentNodeChildren()
-		c.currentNode = nil
-		c.currentParent = nil
-		c.currentChildIdx = -1
-		c.currentNodeDepth = 0
-		c.currentNodePost = false
-		c.currentCandidates = nil
-		c.candidateIdx = 0
-	}
-}
-
-func (q *Query) singleStepQueryMatch(pat *Pattern, patternIndex int, node *Node, lang *Language) (QueryMatch, bool) {
-	if q == nil || pat == nil || node == nil || len(pat.predicates) != 0 || len(pat.steps) != 1 {
+	if !c.coreActive {
+		c.done = true
 		return QueryMatch{}, false
 	}
-	step := &pat.steps[0]
-	if step.field != 0 ||
-		len(step.absentFields) != 0 ||
-		len(step.alternatives) != 0 ||
-		step.textMatch != "" ||
-		step.depth != 0 ||
-		step.quantifier != queryQuantifierOne ||
-		step.anchorBefore ||
-		step.anchorAfter ||
-		!q.nodeMatchesStep(step, node, lang) {
-		return QueryMatch{}, false
-	}
-	var captures []QueryCapture
-	q.appendCaptureIDs(step.captureIDs, node, &captures)
-	captures = q.filterDisabledCaptures(captures)
-	return QueryMatch{
-		PatternIndex: patternIndex,
-		Captures:     captures,
-	}, true
-}
-
-func (q *Query) canSkipQueryLeafEntry(entry stackEntry, lang *Language) bool {
-	if q == nil || lang == nil || !q.canSkipExactRootLeaves {
-		return false
-	}
-	if stackEntryNodeChildCount(entry) != 0 {
-		return false
-	}
-	nodeNamed := stackEntryNodeIsNamed(entry)
-	sym := lang.PublicSymbolForNamedness(stackEntryNodeSymbol(entry), nodeNamed)
-	return len(q.rootPatternCandidates(sym)) == 0
-}
-
-func (c *QueryCursor) pushCurrentNodeChildren() {
-	n := c.currentNode
-	if n == nil {
-		return
-	}
-	if c.currentNodePost {
-		return
-	}
-	if c.query != nil && c.query.hasPostorderPatterns() {
-		c.worklist = append(c.worklist, queryCursorWorkItem{
-			node:     n,
-			parent:   c.currentParent,
-			childIdx: c.currentChildIdx,
-			depth:    c.currentNodeDepth,
-			post:     true,
-		})
-	}
-	if c.hasMaxStartDepth && c.currentNodeDepth >= c.maxStartDepth {
-		return
-	}
-	nextDepth := c.currentNodeDepth + 1
-	rangeLimited := c.hasByteRange || c.hasPointRange
-	// Push children in reverse order so leftmost is visited first.
-	for i := nodeChildCountNoMaterialize(n) - 1; i >= 0; i-- {
-		entry, ok := nodeChildEntryAtNoMaterialize(n, i)
-		if ok {
-			if rangeLimited && !c.stackEntryIntersectsRanges(entry) {
-				continue
-			}
-			if c.query.canSkipQueryLeafEntry(entry, c.lang) {
-				continue
-			}
-		}
-		child := nodeChildAtForReason(n, i, materializeForQuery)
-		if child != nil && (!rangeLimited || c.nodeIntersectsRanges(child)) {
-			c.worklist = append(c.worklist, queryCursorWorkItem{
-				node:     child,
-				parent:   n,
-				childIdx: i,
-				depth:    nextDepth,
-			})
-		}
-	}
+	return c.nextMatchCore()
 }
 
 // NextCapture yields captures in match order by draining NextMatch results.
@@ -1208,19 +737,6 @@ func (c *QueryCursor) NextCapture() (QueryCapture, bool) {
 		c.pendingCaptures = m.Captures
 		c.pendingCaptureIdx = 0
 	}
-}
-
-func (q *Query) matchStepWithRollbackPredicates(steps []QueryStep, stepIdx int, node *Node, lang *Language, source []byte, predicates []QueryPredicate, captures *[]QueryCapture) bool {
-	return q.matchStepWithRollbackAtParentPredicates(steps, stepIdx, node, nil, -1, lang, source, predicates, captures)
-}
-
-func (q *Query) matchStepWithRollbackAtParentPredicates(steps []QueryStep, stepIdx int, node *Node, parent *Node, childIdx int, lang *Language, source []byte, predicates []QueryPredicate, captures *[]QueryCapture) bool {
-	checkpoint := len(*captures)
-	if q.matchStepsWithParentPredicates(steps, stepIdx, node, parent, childIdx, lang, source, predicates, captures) {
-		return true
-	}
-	*captures = (*captures)[:checkpoint]
-	return false
 }
 
 // PatternCount returns the number of patterns in the query.

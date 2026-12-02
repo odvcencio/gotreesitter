@@ -137,7 +137,7 @@ func TestRootAllowlistGrowthAllowsOnlyNamedAdapters(t *testing.T) {
 	}
 }
 
-// TestAdapterFilesBudgetAndTags: the budget is 114 plus the number of files of
+// TestAdapterFilesBudgetAndTags: the budget is 112 plus the number of files of
 // the named list that exist in the root, and none of them has a //go:build
 // line (the tag-atom check only rejects atoms it does not know).
 func TestAdapterFilesBudgetAndTags(t *testing.T) {
@@ -159,8 +159,8 @@ func TestAdapterFilesBudgetAndTags(t *testing.T) {
 			}
 		}
 	}
-	if rootBudget != 114+exist {
-		t.Errorf("budget %d, want 114 plus %d existing adapter files = %d", rootBudget, exist, 114+exist)
+	if rootBudget != 112+exist {
+		t.Errorf("budget %d, want 112 plus %d existing adapter files = %d", rootBudget, exist, 112+exist)
 	}
 }
 

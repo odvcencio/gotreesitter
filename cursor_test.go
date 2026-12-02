@@ -1203,6 +1203,40 @@ func TestQueryCaptureRepeatedZeroWidthSharedParentRecords(t *testing.T) {
 		streamed = append(streamed, m)
 	}
 	checkMatches("Exec", streamed)
+
+	// Skipped wildcard-root parent captures (_ (<child>) @c) @p capture
+	// ParentNode(), which must also carry its occurrence Ordinal so repeated
+	// zero-width shared parents resolve to distinct nodes a and b.
+	qWild, err := NewQuery("(_ ("+childType+") @c) @p", tree.language)
+	if err != nil {
+		t.Fatalf("NewQuery wildcard parent: %v", err)
+	}
+	checkWild := func(mode string, matches []QueryMatch) {
+		t.Helper()
+		if len(matches) < 2 {
+			t.Fatalf("%s wildcard: expected at least 2 matches, got %d", mode, len(matches))
+		}
+		if len(matches[0].Captures) != 2 || len(matches[1].Captures) != 2 {
+			t.Fatalf("%s wildcard: expected 2 captures per match, got %d and %d", mode, len(matches[0].Captures), len(matches[1].Captures))
+		}
+		p0, c0 := matches[0].Captures[0].Node, matches[0].Captures[1].Node
+		p1, c1 := matches[1].Captures[0].Node, matches[1].Captures[1].Node
+		if p0 != a || c0 != ca || p1 != b || c1 != cb {
+			t.Fatalf("%s wildcard: got [(%p,%p), (%p,%p)], want [(%p,%p), (%p,%p)]",
+				mode, p0, c0, p1, c1, a, ca, b, cb)
+		}
+	}
+	checkWild("Execute", qWild.Execute(tree))
+	curWild := qWild.Exec(tree.RootNode(), tree.language, tree.Source())
+	var streamedWild []QueryMatch
+	for {
+		m, ok := curWild.NextMatch()
+		if !ok {
+			break
+		}
+		streamedWild = append(streamedWild, m)
+	}
+	checkWild("Exec", streamedWild)
 }
 
 func TestCompactRecordsRefusesOverlayAndSubtreeRooted(t *testing.T) {

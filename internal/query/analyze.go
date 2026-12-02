@@ -920,7 +920,7 @@ func (q *Query) performAnalysis(
 					}
 
 					for {
-						if nextStep.isPassThrough {
+						if nextStep.isPassThrough || nextStep.armPredID != 0 {
 							nextState.stepIndex++
 							nextStep = &q.steps[nextState.stepIndex]
 							continue
@@ -1002,6 +1002,9 @@ func (q *Query) analyzePatterns(allowImpossible bool) (uint32, bool) {
 					childStep := &q.steps[j]
 					if childStep.depth == DoneDepth || childStep.depth <= step.depth {
 						break
+					}
+					if childStep.armPredID != 0 {
+						continue
 					}
 					if childStep.depth == step.depth+1 && childStep.symbol != wildcardSymbol {
 						valid := false
@@ -1219,6 +1222,11 @@ func (q *Query) propagateFallibility() {
 		endStep := pat.stepsOffset + pat.stepsLength
 		for j := pat.stepsOffset; j < endStep; j++ {
 			step := &q.steps[j]
+			if step.armPredID != 0 {
+				step.parentPatternGuaranteed = false
+				step.rootPatternGuaranteed = false
+				continue
+			}
 			for k := 0; k < maxStepCaptureCount; k++ {
 				capID := step.captureIDs[k]
 				if capID == NoStep {
@@ -1227,6 +1235,14 @@ func (q *Query) propagateFallibility() {
 				if containsSortedUint16(predCaptureIDs, capID) {
 					step.rootPatternGuaranteed = false
 					break
+				}
+			}
+			if q.overflowCaptures != nil && step.rootPatternGuaranteed {
+				for _, capID := range q.overflowCaptures[uint16(j)] {
+					if containsSortedUint16(predCaptureIDs, capID) {
+						step.rootPatternGuaranteed = false
+						break
+					}
 				}
 			}
 		}
@@ -1276,6 +1292,9 @@ func (q *Query) stepIsFallible(stepIndex uint16) bool {
 		if !nextStep.isPassThrough {
 			break
 		}
+	}
+	if nextStep.armPredID != 0 {
+		return true
 	}
 	return nextStep.depth != DoneDepth &&
 		(nextStep.depth > step.depth || (nextStep.depth == step.depth && nextStep.isImmediate)) &&

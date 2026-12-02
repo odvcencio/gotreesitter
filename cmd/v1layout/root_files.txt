@@ -86,9 +86,7 @@ query_compile_predicates.go
 query_impossible_pattern.go
 query_impossible_pattern_analysis.go
 query_match_budget.go
-query_matcher.go
 query_matcher_budget_test.go
-query_matcher_generic.go
 query_offset.go
 query_offset_test.go
 query_predicates.go
