@@ -401,9 +401,11 @@ func appendName[N comparable, R NodeReader[N]](r R, rule *compiledRule, nameNode
 		return
 	}
 	if rule.wrappers[r.NodeSymbol(nameNode)] {
+		r.EnterNode(nameNode)
 		for i, count := 0, r.NodeChildCount(nameNode); i < count; i++ {
 			appendName(r, rule, r.NodeChild(nameNode, i), n, ancestor, containerName, containers, source, dst)
 		}
+		r.LeaveNode()
 		return
 	}
 	if !rule.nameType[r.NodeSymbol(nameNode)] {

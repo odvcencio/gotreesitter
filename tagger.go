@@ -265,6 +265,8 @@ func (tg *Tagger) tagTree(tree *Tree) []Tag {
 	return tags
 }
 
+const taggerMaxRetainedCoreCaps = 64
+
 func (tg *Tagger) tagTreeCore(tree *Tree) ([]Tag, bool) {
 	rd, root, startVal, ok := directCoreTreeRoot(tree)
 	if !ok {
@@ -280,9 +282,17 @@ func (tg *Tagger) tagTreeCore(tree *Tree) ([]Tag, bool) {
 		tg.coreCursor = query.NewCursor()
 	}
 	cur := tg.coreCursor
+	maxCoreCaps := 0
 	defer func() {
 		cur.ClearTree()
-		clear(tg.coreCapsBuf)
+		if cap(tg.coreCapsBuf) > taggerMaxRetainedCoreCaps {
+			tg.coreCapsBuf = nil
+			return
+		}
+		if maxCoreCaps > cap(tg.coreCapsBuf) {
+			maxCoreCaps = cap(tg.coreCapsBuf)
+		}
+		clear(tg.coreCapsBuf[:maxCoreCaps])
 		tg.coreCapsBuf = tg.coreCapsBuf[:0]
 	}()
 
@@ -360,6 +370,10 @@ func (tg *Tagger) tagTreeCore(tree *Tree) ([]Tag, bool) {
 					Node: c.Node,
 				})
 			}
+			if len(caps) > maxCoreCaps {
+				maxCoreCaps = len(caps)
+			}
+			tg.coreCapsBuf = caps
 			caps = coreApplyDirectives(q.patterns[pi].predicates, caps, rd, source)
 			tg.coreCapsBuf = caps
 			for _, c := range caps {

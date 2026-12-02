@@ -120,6 +120,7 @@ func walkArguments[N comparable, R declarationfacts.NodeReader[N]](p *Arguments,
 	if rule, ok := p.rules[r.NodeSymbol(n)]; ok && (rule.standalone || accept(n, source)) {
 		list := declarationfacts.ChildByField(r, n, rule.field)
 		if list != zero && rule.list[r.NodeSymbol(list)] {
+			r.EnterNode(list)
 			index := 0
 			for i, count := 0, r.NodeChildCount(list); i < count; i++ {
 				arg := r.NodeChild(list, i)
@@ -129,6 +130,7 @@ func walkArguments[N comparable, R declarationfacts.NodeReader[N]](p *Arguments,
 				operand := arg
 				spread := rule.spread[r.NodeSymbol(arg)]
 				if spread {
+					r.EnterNode(arg)
 					operand = declarationfacts.SingleChild(r, arg)
 				}
 				kind := "other"
@@ -138,8 +140,12 @@ func walkArguments[N comparable, R declarationfacts.NodeReader[N]](p *Arguments,
 					}
 				}
 				*dst = append(*dst, CallArgumentFact{CallStartByte: r.NodeStartByte(n), CallEndByte: r.NodeEndByte(n), Index: index, Kind: kind, NodeType: r.NodeTypeName(arg), StartByte: r.NodeStartByte(arg), EndByte: r.NodeEndByte(arg), Spread: spread})
+				if spread {
+					r.LeaveNode()
+				}
 				index++
 			}
+			r.LeaveNode()
 		}
 	}
 	for i, count := 0, r.NodeChildCount(n); i < count; i++ {

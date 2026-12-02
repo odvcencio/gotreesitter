@@ -503,3 +503,33 @@ func TestChildByFieldIDMatchesFieldPathAndZeroAllocs(t *testing.T) {
 func fieldTestReader(p *Parser, slices [][2]uint16, entries []FieldEntry) NodeReader {
 	return NewNodeReader(&p.Store, &NodeTables{Base: p.t, FieldSlices: slices, FieldEntries: entries, SuperBit: make([]uint32, 16)})
 }
+
+func TestNodeReaderChildrenHiddenFieldSliceUint16Boundary(t *testing.T) {
+	meta := make([]SymbolMeta, 8)
+	meta[1] = SymbolMeta{Visible: true, Named: true}
+	meta[5] = SymbolMeta{Visible: true, Named: true}
+	p := nodeTestParser(t, meta, nil)
+
+	a, b := nodeLeaf(p, 1), nodeLeaf(p, 1)
+	root := p.newNode(5, []Handle{a, b}, 1)
+
+	entries := make([]FieldEntry, 65536)
+	entries[65535] = FieldEntry{FieldID: 7, ChildIndex: 1}
+	r := fieldTestReader(p, [][2]uint16{{}, {65535, 1}}, entries)
+	rn := r.RootNode(root)
+
+	kids, hidden := r.ChildrenHidden(rn, nil)
+	if hidden {
+		t.Fatalf("ChildrenHidden hidden = true, want false")
+	}
+	if len(kids) != 2 {
+		t.Fatalf("ChildrenHidden len = %d, want 2", len(kids))
+	}
+	if kids[0].Field != 0 || kids[1].Field != 7 || kids[1].CField != 7 {
+		t.Fatalf("ChildrenHidden fields = (%d, %d/%d), want (0, 7/7)", kids[0].Field, kids[1].Field, kids[1].CField)
+	}
+	got, ok := r.ChildByFieldID(rn, 7)
+	if !ok || got != kids[1] {
+		t.Fatalf("ChildByFieldID(7) = (%+v, %v), want (%+v, true)", got, ok, kids[1])
+	}
+}

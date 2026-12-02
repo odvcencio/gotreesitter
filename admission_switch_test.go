@@ -9453,6 +9453,236 @@ def build(name):
 			}
 		}
 	})
+
+	t.Run("wide_signature_linear_arena", func(t *testing.T) {
+		const paramCount = 250
+		var b strings.Builder
+		b.WriteString("package p\n\nfunc Wide(")
+		for i := 0; i < paramCount; i++ {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			fmt.Fprintf(&b, "p%d int", i)
+		}
+		b.WriteString(") int {\n\treturn Wide(")
+		for i := 0; i < paramCount; i++ {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			fmt.Fprintf(&b, "p%d", i)
+		}
+		b.WriteString(")\n}\n")
+		src := []byte(b.String())
+
+		entry, lang, tree := parseEntryForDirectCoreTest(t, "go", src)
+		defer tree.Release()
+		eager := gts.CcoreTestEager(tree)
+		defer eager.Release()
+
+		prog, err := gts.NewFactProgramWithOptions(lang, gts.FactAll|gts.FactDeclarations|gts.FactSignatures|gts.FactCallArguments,
+			gts.WithDeclarationRules(grammars.DeclarationRules(*entry)),
+			gts.WithSignatureRules(grammars.SignatureRules(*entry)),
+			gts.WithCallArgumentRules(grammars.CallArgumentRules(*entry)),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		want := prog.Extract(eager)
+		var got gts.FactSet
+		assertZeroNewHeaders(t, "wide signature FactProgram", tree, func() {
+			got = prog.Extract(tree)
+		})
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("wide signature FactProgram mismatch vs eager")
+		}
+		if len(got.Signatures) != 1 || len(got.Signatures[0].Parameters) != paramCount {
+			t.Fatalf("got signatures=%d params=%d, want 1/%d", len(got.Signatures), len(got.Signatures[0].Parameters), paramCount)
+		}
+		if len(got.CallArguments) != paramCount {
+			t.Fatalf("got call args=%d, want %d", len(got.CallArguments), paramCount)
+		}
+
+		peakCap, ok := gts.CcoreTestFactWalkPeakCap(tree, prog)
+		if !ok {
+			t.Fatal("CcoreTestFactWalkPeakCap returned ok=false")
+		}
+		// parameter_list + argument_list each hold ~501 visible children; linear O(k)
+		// reuse keeps peak capacity well under 2048 (quadratic eviction grew >16k).
+		if peakCap > 2048 {
+			t.Fatalf("coreFactWalk peak vals cap = %d for %d params; expected O(k) <= 2048", peakCap, paramCount)
+		}
+	})
+
+	t.Run("heritage_partial_source", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			src  string
+			cut  string
+		}{
+			{
+				name: "python",
+				src:  "class Child(Base, Mixin):\n    pass\n",
+				cut:  "class Child(",
+			},
+			{
+				name: "typescript",
+				src:  "class Child extends Base<T> implements Runnable {}\n",
+				cut:  "class Child extends ",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				full := []byte(tc.src)
+				cutIdx := len(tc.cut)
+				_, lang, donor := parseEntryForDirectCoreTest(t, tc.name, full)
+				defer donor.Release()
+				eagerDonor := gts.CcoreTestEager(donor)
+				defer eagerDonor.Release()
+
+				prog, err := gts.NewFactProgram(lang, gts.FactDefinitions|gts.FactHeritage)
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				for _, mode := range []struct {
+					label   string
+					partial []byte
+				}{
+					// Capacity equals length: slicing past len would panic.
+					{"cap_clamped", full[:cutIdx:cutIdx]},
+					// Capacity exceeds length: slicing past len would read hidden tail bytes.
+					{"len_truncated", full[:cutIdx]},
+				} {
+					wrapped := gts.NewTree(donor.RootNode(), mode.partial, lang)
+					eagerWrapped := gts.NewTree(eagerDonor.RootNode(), mode.partial, lang)
+
+					wantHer := gts.ExtractHeritage(eagerWrapped)
+					wantFacts := prog.Extract(eagerWrapped)
+
+					var gotHer []gts.HeritageRef
+					var gotFacts gts.FactSet
+					assertZeroNewHeaders(t, tc.name+"/"+mode.label+" partial-source heritage", donor, func() {
+						gotHer = gts.ExtractHeritage(wrapped)
+						gotFacts = prog.Extract(wrapped)
+					})
+					wrapped.Release()
+					eagerWrapped.Release()
+
+					if len(wantHer) != 0 || len(gotHer) != 0 || len(wantFacts.Heritage) != 0 || len(gotFacts.Heritage) != 0 {
+						t.Fatalf("%s: expected 0 heritage refs on partial source, got direct=%+v eager=%+v progDirect=%+v progEager=%+v",
+							mode.label, gotHer, wantHer, gotFacts.Heritage, wantFacts.Heritage)
+					}
+					if !reflect.DeepEqual(gotFacts, wantFacts) {
+						t.Fatalf("%s: FactProgram diff on partial source:\ngot:  %+v\nwant: %+v", mode.label, gotFacts, wantFacts)
+					}
+					if len(gotFacts.Definitions) != 1 || gotFacts.Definitions[0].Name != "Child" {
+						t.Fatalf("%s: expected Child definition from partial source prefix, got %+v", mode.label, gotFacts.Definitions)
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("wrapped_function_body_enclosing_definition", func(t *testing.T) {
+		src := []byte("package p\n\nfunc Work(x int) int {\n\treturn x + 1\n}\n")
+		_, lang, donor := parseEntryForDirectCoreTest(t, "go", src)
+		defer donor.Release()
+		eagerDonor := gts.CcoreTestEager(donor)
+		defer eagerDonor.Release()
+
+		// Walk directly to the function body without touching the function's name sibling.
+		var funcDecl, eagerFuncDecl *gts.Node
+		for i := 0; i < donor.RootNode().ChildCount(); i++ {
+			c := donor.RootNode().Child(i)
+			if c.Type(lang) == "function_declaration" {
+				funcDecl = c
+				eagerFuncDecl = eagerDonor.RootNode().Child(i)
+				break
+			}
+		}
+		if funcDecl == nil || eagerFuncDecl == nil {
+			t.Fatal("function_declaration not found")
+		}
+		body := funcDecl.ChildByFieldName("body", lang)
+		eagerBody := eagerFuncDecl.ChildByFieldName("body", lang)
+		if body == nil || eagerBody == nil {
+			t.Fatal("function body not found")
+		}
+
+		wrapped := gts.NewTree(body, src, lang)
+		defer wrapped.Release()
+		eagerWrapped := gts.NewTree(eagerBody, src, lang)
+		defer eagerWrapped.Release()
+
+		off := uint32(bytes.Index(src, []byte("x + 1")))
+		wantEnc, wantOK := gts.EnclosingDefinition(eagerWrapped, off)
+		if !wantOK || wantEnc.Name != "Work" || wantEnc.Kind != "function" {
+			t.Fatalf("eager EnclosingDefinition = (%+v, %v), want function Work", wantEnc, wantOK)
+		}
+
+		var gotEnc gts.DefinitionSpan
+		var gotOK bool
+		assertZeroNewHeaders(t, "wrapped function body EnclosingDefinition", donor, func() {
+			gotEnc, gotOK = gts.EnclosingDefinition(wrapped, off)
+		})
+		if gotOK != wantOK || gotEnc != wantEnc {
+			t.Fatalf("wrapped EnclosingDefinition = (%+v, %v), want (%+v, %v)", gotEnc, gotOK, wantEnc, wantOK)
+		}
+	})
+
+	t.Run("tagger_core_caps_buf_clears_high_water", func(t *testing.T) {
+		src := []byte("package p\n\nfunc PrefixBig(a int) int { return a }\nfunc Small() {}\n")
+		_, lang, tree := parseEntryForDirectCoreTest(t, "go", src)
+		defer tree.Release()
+		eager := gts.CcoreTestEager(tree)
+		defer eager.Release()
+
+		// Case 1: Earlier match has 4 captures with #strip!, final match has 2 captures.
+		qShortFinal := `
+((function_declaration name: (identifier) @name parameters: (parameter_list) @p result: (type_identifier) @r body: (block) @b) @definition.function
+  (#strip! @name "^Prefix"))
+((function_declaration name: (identifier) @name) @definition.function
+  (#eq? @name "Small")
+  (#strip! @name "^NeverMatches"))
+`
+		tg1, err := gts.NewTagger(lang, qShortFinal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want1 := tg1.TagTree(eager)
+		var got1 []gts.Tag
+		assertZeroNewHeaders(t, "tagger shorter final match", tree, func() {
+			got1 = tg1.TagTree(tree)
+		})
+		if !reflect.DeepEqual(got1, want1) {
+			t.Fatalf("shorter final match tags diff:\ngot:  %+v\nwant: %+v", got1, want1)
+		}
+		if dirty := gts.TaggerCoreCapsDirtyCountForTest(tg1); dirty != 0 {
+			t.Fatalf("shorter final match left %d dirty entries in coreCapsBuf backing array", dirty)
+		}
+
+		// Case 2: #strip! followed by #select-adjacent! shrinking caps in place.
+		qSelectAdjacent := `
+((function_declaration name: (identifier) @name parameters: (parameter_list) @params body: (block) @body) @definition.function
+  (#strip! @name "^Prefix")
+  (#select-adjacent! @name @body))
+`
+		tg2, err := gts.NewTagger(lang, qSelectAdjacent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want2 := tg2.TagTree(eager)
+		var got2 []gts.Tag
+		assertZeroNewHeaders(t, "tagger select-adjacent shrink", tree, func() {
+			got2 = tg2.TagTree(tree)
+		})
+		if !reflect.DeepEqual(got2, want2) {
+			t.Fatalf("select-adjacent tags diff:\ngot:  %+v\nwant: %+v", got2, want2)
+		}
+		if dirty := gts.TaggerCoreCapsDirtyCountForTest(tg2); dirty != 0 {
+			t.Fatalf("select-adjacent shrink left %d dirty entries in coreCapsBuf backing array", dirty)
+		}
+	})
 }
 
 func TestDirectCoreConsumersConcurrentSafety(t *testing.T) {

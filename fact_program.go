@@ -792,18 +792,9 @@ func (r publicFactReader) LeaveNode()                        {}
 // Zero represents the null node; valid IDs start at 1.
 type coreFactID uint32
 
-type coreWalkFrame struct {
-	nodeID     coreFactID
-	nodesMark  int
-	kidsStart  int
-	kidsLen    int
-	kidsLoaded bool
-}
-
-type coreAuxSlot struct {
-	nodeID coreFactID
-	start  int
-	count  int
+type coreKidSpan struct {
+	start uint32
+	count uint32
 }
 
 type coreFactWalk struct {
@@ -811,9 +802,8 @@ type coreFactWalk struct {
 	lang    *Language
 	vals    []ccore.Node
 	parents []coreFactID
-	stack   []coreWalkFrame
-	aux     [8]coreAuxSlot
-	auxNext uint32
+	kids    []coreKidSpan
+	stack   []int
 }
 
 var coreFactWalkPool = sync.Pool{
@@ -837,14 +827,14 @@ func releaseCoreFactWalk(w *coreFactWalk) {
 	}
 	w.rd = ccore.NodeReader{}
 	w.lang = nil
-	w.aux = [8]coreAuxSlot{}
-	w.auxNext = 0
-	if cap(w.vals) > coreFactWalkMaxPoolVals {
+	if cap(w.vals) > coreFactWalkMaxPoolVals || cap(w.parents) > coreFactWalkMaxPoolVals || cap(w.kids) > coreFactWalkMaxPoolVals {
 		w.vals = nil
 		w.parents = nil
+		w.kids = nil
 	} else {
 		w.vals = w.vals[:0]
 		w.parents = w.parents[:0]
+		w.kids = w.kids[:0]
 	}
 	if cap(w.stack) > coreFactWalkMaxPoolStack {
 		w.stack = nil
@@ -861,15 +851,15 @@ func (w *coreFactWalk) init(rd ccore.NodeReader, lang *Language, root *Node) (co
 	w.lang = lang
 	w.vals = append(w.vals[:0], ccore.Node{})
 	w.parents = append(w.parents[:0], 0)
+	w.kids = append(w.kids[:0], coreKidSpan{})
 	w.stack = w.stack[:0]
-	w.aux = [8]coreAuxSlot{}
-	w.auxNext = 0
 	if root == nil || root.value.H == 0 {
 		return 0, false
 	}
 	if root.parent == nil {
 		w.vals = append(w.vals, root.value)
 		w.parents = append(w.parents, 0)
+		w.kids = append(w.kids, coreKidSpan{})
 		return 1, true
 	}
 	var chainBuf [32]*Node
@@ -885,6 +875,7 @@ func (w *coreFactWalk) init(rd ccore.NodeReader, lang *Language, root *Node) (co
 	}
 	w.vals = append(w.vals, chain[0].value)
 	w.parents = append(w.parents, 0)
+	w.kids = append(w.kids, coreKidSpan{})
 	cur := coreFactID(1)
 	for step := 0; step < len(chain)-1; step++ {
 		w.EnterNode(cur)
@@ -939,7 +930,8 @@ func (w *coreFactWalk) appendChildren(id coreFactID) (int, int) {
 	if count == 0 {
 		return start, 0
 	}
-	if need := len(w.vals); cap(w.parents) < need {
+	need := len(w.vals)
+	if cap(w.parents) < need {
 		newCap := cap(w.parents) * 2
 		if newCap < need {
 			newCap = need
@@ -948,9 +940,20 @@ func (w *coreFactWalk) appendChildren(id coreFactID) (int, int) {
 		copy(grown, w.parents)
 		w.parents = grown
 	}
-	w.parents = w.parents[:len(w.vals)]
-	for i := start; i < len(w.vals); i++ {
+	w.parents = w.parents[:need]
+	if cap(w.kids) < need {
+		newCap := cap(w.kids) * 2
+		if newCap < need {
+			newCap = need
+		}
+		grown := make([]coreKidSpan, len(w.kids), newCap)
+		copy(grown, w.kids)
+		w.kids = grown
+	}
+	w.kids = w.kids[:need]
+	for i := start; i < need; i++ {
 		w.parents[i] = id
+		w.kids[i] = coreKidSpan{}
 	}
 	return start, count
 }
@@ -959,29 +962,16 @@ func (w *coreFactWalk) childrenRange(id coreFactID) (int, int) {
 	if id == 0 || int(id) >= len(w.vals) {
 		return 0, 0
 	}
-	if n := len(w.stack); n > 0 {
-		if top := &w.stack[n-1]; top.nodeID == id {
-			if !top.kidsLoaded {
-				top.kidsStart, top.kidsLen = w.appendChildren(id)
-				top.kidsLoaded = true
-			}
-			return top.kidsStart, top.kidsLen
-		}
-		for i := n - 2; i >= 0; i-- {
-			if w.stack[i].nodeID == id && w.stack[i].kidsLoaded {
-				return w.stack[i].kidsStart, w.stack[i].kidsLen
-			}
-		}
-	}
-	for i := range w.aux {
-		if w.aux[i].nodeID == id {
-			return w.aux[i].start, w.aux[i].count
+	if span := w.kids[id]; span.count > 0 {
+		start, count := int(span.start), int(span.count)
+		if start+count <= len(w.vals) && w.parents[start] == id && w.parents[start+count-1] == id {
+			return start, count
 		}
 	}
 	start, count := w.appendChildren(id)
-	slot := w.auxNext & 7
-	w.auxNext++
-	w.aux[slot] = coreAuxSlot{nodeID: id, start: start, count: count}
+	if count > 0 {
+		w.kids[id] = coreKidSpan{start: uint32(start), count: uint32(count)}
+	}
 	return start, count
 }
 
@@ -1044,7 +1034,8 @@ func (w *coreFactWalk) NodeEndByte(id coreFactID) uint32 {
 }
 
 func (w *coreFactWalk) EnterNode(id coreFactID) {
-	w.stack = append(w.stack, coreWalkFrame{nodeID: id, nodesMark: len(w.vals)})
+	_ = id
+	w.stack = append(w.stack, len(w.vals))
 }
 
 func (w *coreFactWalk) LeaveNode() {
@@ -1052,16 +1043,12 @@ func (w *coreFactWalk) LeaveNode() {
 	if topIdx < 0 {
 		return
 	}
-	mark := w.stack[topIdx].nodesMark
+	mark := w.stack[topIdx]
 	w.stack = w.stack[:topIdx]
 	if mark < len(w.vals) {
 		w.vals = w.vals[:mark]
 		w.parents = w.parents[:mark]
-		for i := range w.aux {
-			if w.aux[i].nodeID != 0 && (int(w.aux[i].nodeID) >= mark || w.aux[i].start >= mark) {
-				w.aux[i] = coreAuxSlot{}
-			}
-		}
+		w.kids = w.kids[:mark]
 	}
 }
 

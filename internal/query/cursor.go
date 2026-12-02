@@ -147,6 +147,29 @@ func (p *captureListPool[N]) reset() {
 	}
 }
 
+// trim clears pooled capture lists and releases oversized pool arrays or
+// per-list capture buffers so a single large execution does not keep peak
+// memory resident across subsequent small calls.
+func (p *captureListPool[N]) trim(maxLists, maxListCap int) {
+	if cap(p.lists) > maxLists || cap(p.active) > maxLists || cap(p.freeIDStack) > maxLists {
+		p.lists = nil
+		p.active = nil
+		p.freeIDStack = nil
+		return
+	}
+	p.freeIDStack = p.freeIDStack[:0]
+	for i := range p.lists {
+		if cap(p.lists[i]) > maxListCap {
+			p.lists[i] = nil
+		} else {
+			clear(p.lists[i])
+			p.lists[i] = p.lists[i][:0]
+		}
+		p.active[i] = false
+		p.freeIDStack = append(p.freeIDStack, uint32(i))
+	}
+}
+
 // get is C capture_list_pool_get (C/query.c:472-475).
 func (p *captureListPool[N]) get(id uint32) []GenericCapture[N] {
 	if int(id) >= len(p.lists) {
@@ -287,8 +310,21 @@ func (c *Cursor) ExecWithOptions(q *Query, reader ccore.NodeReader, node ccore.N
 	c.progressCallback = opts.ProgressCallback
 }
 
+const (
+	// Keep retention cutoffs on par with coreFactWalk (~256-416 KiB) so normal
+	// files (e.g. a 500-function Go source) reuse scratch with zero churn while
+	// oversized large-file bursts are dropped on ClearTree.
+	cursorMaxRetainedOccNodes       = 32768 // 256 KiB of occStep (8 B each)
+	cursorMaxRetainedStack          = 256   // ~10 KiB of treeCursorEntry (40 B each)
+	cursorMaxRetainedStates         = 256   // ~6 KiB per state slice
+	cursorMaxRetainedCaptureLists   = 64
+	cursorMaxRetainedCaptureListCap = 64
+	cursorMaxRetainedPatterns       = 256
+)
+
 // ClearTree releases references to the last executed query and tree reader
-// while retaining internal slice capacities for reuse across executions.
+// while retaining normal-sized internal slice capacities for reuse across
+// executions and dropping oversized buffers from large-file runs.
 func (c *Cursor) ClearTree() {
 	if c == nil {
 		return
@@ -300,8 +336,27 @@ func (c *Cursor) ClearTree() {
 	c.workUsed = 0
 	c.workCount = 0
 	c.attemptWorkBudget = 0
-	c.patternAttemptWork = c.patternAttemptWork[:0]
-	c.patternLiveStates = c.patternLiveStates[:0]
+	if cap(c.patternAttemptWork) > cursorMaxRetainedPatterns {
+		c.patternAttemptWork = nil
+	} else {
+		c.patternAttemptWork = c.patternAttemptWork[:0]
+	}
+	if cap(c.patternLiveStates) > cursorMaxRetainedPatterns {
+		c.patternLiveStates = nil
+	} else {
+		c.patternLiveStates = c.patternLiveStates[:0]
+	}
+	if cap(c.states) > cursorMaxRetainedStates {
+		c.states = nil
+	} else {
+		c.states = c.states[:0]
+	}
+	if cap(c.finishedStates) > cursorMaxRetainedStates {
+		c.finishedStates = nil
+	} else {
+		c.finishedStates = c.finishedStates[:0]
+	}
+	c.finishedStatesHeapSize = 0
 	c.didExceedMatchLimit = false
 	c.halted = false
 	c.maxStartDepth = math.MaxUint32
@@ -318,12 +373,21 @@ func (c *Cursor) ClearTree() {
 		endByte:    math.MaxUint32,
 	}
 	c.pool.maxCaptureListCount = math.MaxUint32
+	c.pool.trim(cursorMaxRetainedCaptureLists, cursorMaxRetainedCaptureListCap)
 	c.tc.reader = ccore.NodeReader{}
 	c.tc.lang = nil
 	c.tc.rootAlias = 0
 	c.tc.rootMask = 0
-	c.tc.stack = c.tc.stack[:0]
-	c.tc.occNodes = c.tc.occNodes[:0]
+	if cap(c.tc.stack) > cursorMaxRetainedStack {
+		c.tc.stack = nil
+	} else {
+		c.tc.stack = c.tc.stack[:0]
+	}
+	if cap(c.tc.occNodes) > cursorMaxRetainedOccNodes {
+		c.tc.occNodes = nil
+	} else {
+		c.tc.occNodes = c.tc.occNodes[:0]
+	}
 }
 
 // OccurrenceParent returns the recorded parent occurrence ID and visible-child

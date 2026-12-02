@@ -516,6 +516,9 @@ func appendHeritageExpression(span DefinitionSpan, kind string, base, end *Node,
 		return
 	}
 	startByte, endByte := base.StartByte(), end.EndByte()
+	if startByte > endByte || uint64(endByte) > uint64(len(source)) {
+		return
+	}
 	*refs = append(*refs, HeritageRef{
 		Lang: span.Lang, Kind: kind, Name: span.Name, NodeType: span.NodeType,
 		StartByte: span.StartByte, EndByte: span.EndByte,
@@ -705,7 +708,14 @@ func enclosingDefinitionCore(rd ccore.NodeReader, root *Node, start ccore.Node, 
 		}
 	}
 	if root != nil {
+		rootOwner := root.owner
 		for p := root.parent; p != nil; p = p.Parent() {
+			if rootOwner != nil && p.owner == rootOwner && p.value.H != 0 {
+				if span, ok := definitionSpanForCoreNode(rd, p.value, lang, source); ok {
+					return span, true
+				}
+				continue
+			}
 			if span, ok := definitionSpanForNode(p, lang, source); ok {
 				return span, true
 			}
@@ -1006,6 +1016,9 @@ func appendHeritageExpressionCore(span DefinitionSpan, kind string, rd ccore.Nod
 		return
 	}
 	startByte, endByte := rd.StartByte(base), rd.EndByte(end)
+	if startByte > endByte || uint64(endByte) > uint64(len(source)) {
+		return
+	}
 	*refs = append(*refs, HeritageRef{
 		Lang: span.Lang, Kind: kind, Name: span.Name, NodeType: span.NodeType,
 		StartByte: span.StartByte, EndByte: span.EndByte,

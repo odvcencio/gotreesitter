@@ -281,6 +281,7 @@ func walkSignatures[N comparable, R declarationfacts.NodeReader[N]](p *Signature
 			continue
 		}
 		if receiver != zero {
+			r.EnterNode(receiver)
 			param := declarationfacts.SingleChild(r, receiver)
 			var typ N
 			if rows := c.parameters[r.NodeSymbol(param)]; len(rows) > 0 {
@@ -290,6 +291,7 @@ func walkSignatures[N comparable, R declarationfacts.NodeReader[N]](p *Signature
 			if base != zero {
 				f.Container = r.NodeText(base, source)
 			}
+			r.LeaveNode()
 		} else {
 			body := n
 			for range c.ancestors {
@@ -306,7 +308,9 @@ func walkSignatures[N comparable, R declarationfacts.NodeReader[N]](p *Signature
 		f.TypeParameters = extractParameters(r, declarationfacts.ChildByField(r, src, c.types), source, c, false)
 		f.Parameters = extractParameters(r, declarationfacts.ChildByField(r, src, c.params), source, c, false)
 		if bare := declarationfacts.ChildByField(r, src, c.single); bare != zero && !r.NodeMissing(bare) {
+			r.EnterNode(bare)
 			f.Parameters = extractParameter(r, bare, source, c, false)
+			r.LeaveNode()
 		}
 		f.Results = extractParameters(r, declarationfacts.ChildByField(r, src, c.results), source, c, false)
 		*dst = append(*dst, f)
@@ -325,19 +329,29 @@ func extractParameters[N comparable, R declarationfacts.NodeReader[N]](r R, n N,
 	}
 	if !c.lists[r.NodeSymbol(n)] {
 		if c.wrappers[r.NodeSymbol(n)] {
-			if n = declarationfacts.SingleChild(r, n); n == zero {
+			r.EnterNode(n)
+			inner := declarationfacts.SingleChild(r, n)
+			if inner == zero {
+				r.LeaveNode()
 				return nil
 			}
+			fact := ParameterFact{Type: r.NodeText(inner, source), TypeStartByte: r.NodeStartByte(inner), TypeEndByte: r.NodeEndByte(inner), StartByte: r.NodeStartByte(inner), EndByte: r.NodeEndByte(inner)}
+			r.LeaveNode()
+			return []ParameterFact{fact}
 		}
 		return []ParameterFact{{Type: r.NodeText(n, source), TypeStartByte: r.NodeStartByte(n), TypeEndByte: r.NodeEndByte(n), StartByte: r.NodeStartByte(n), EndByte: r.NodeEndByte(n)}}
 	}
+	r.EnterNode(n)
 	var facts []ParameterFact
 	for i, count := 0, r.NodeChildCount(n); i < count; i++ {
 		decl := r.NodeChild(n, i)
 		if decl != zero && !r.NodeMissing(decl) {
+			r.EnterNode(decl)
 			facts = append(facts, extractParameter(r, decl, source, c, receiver)...)
+			r.LeaveNode()
 		}
 	}
+	r.LeaveNode()
 	return facts
 }
 

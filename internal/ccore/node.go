@@ -592,8 +592,8 @@ func (r NodeReader) ChildrenHidden(n Node, dst []Node) ([]Node, bool) {
 	var fields []FieldEntry
 	if int(prod) < len(t.FieldSlices) {
 		sl := t.FieldSlices[prod]
-		if sl[1] > 0 && int(sl[0])+int(sl[1]) <= len(t.FieldEntries) {
-			fields = t.FieldEntries[sl[0] : sl[0]+sl[1]]
+		if end := int(sl[0]) + int(sl[1]); sl[1] > 0 && end <= len(t.FieldEntries) {
+			fields = t.FieldEntries[int(sl[0]):end]
 		}
 	}
 	pos := n.Start

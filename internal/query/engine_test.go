@@ -306,3 +306,96 @@ func TestQuantifiedSiblingBeforeAnchorCompilation(t *testing.T) {
 		t.Fatalf("expected repeat and immediate-anchor steps, got hasRepeat=%v hasImmediate=%v steps=%+v", hasRepeat, hasImmediate, q.StepRecords())
 	}
 }
+
+func TestCursorClearTreeDropsOversizedScratchAndRetainsNormal(t *testing.T) {
+	cur := NewCursor()
+
+	// Normal-sized scratch capacities must stay retained across ClearTree.
+	cur.tc.occNodes = make([]occStep, 32, 128)
+	cur.tc.stack = make([]treeCursorEntry, 8, 64)
+	cur.states = make([]queryState, 4, 32)
+	cur.finishedStates = make([]queryState, 2, 16)
+	cur.finishedStatesHeapSize = 2
+	cur.patternAttemptWork = make([]uint64, 8, 32)
+	cur.patternLiveStates = make([]uint32, 8, 32)
+	cur.pool.lists = make([][]NodeCapture, 4, 8)
+	cur.pool.lists[0] = make([]NodeCapture, 3, 16)
+	cur.pool.active = make([]bool, 4, 8)
+	cur.pool.active[0] = true
+	cur.pool.freeIDStack = make([]uint32, 0, 8)
+
+	cur.ClearTree()
+
+	if len(cur.tc.occNodes) != 0 || cap(cur.tc.occNodes) != 128 {
+		t.Fatalf("normal occNodes = len %d cap %d, want 0/128", len(cur.tc.occNodes), cap(cur.tc.occNodes))
+	}
+	if len(cur.tc.stack) != 0 || cap(cur.tc.stack) != 64 {
+		t.Fatalf("normal stack = len %d cap %d, want 0/64", len(cur.tc.stack), cap(cur.tc.stack))
+	}
+	if len(cur.states) != 0 || cap(cur.states) != 32 {
+		t.Fatalf("normal states = len %d cap %d, want 0/32", len(cur.states), cap(cur.states))
+	}
+	if len(cur.finishedStates) != 0 || cap(cur.finishedStates) != 16 || cur.finishedStatesHeapSize != 0 {
+		t.Fatalf("normal finishedStates = len %d cap %d heap %d, want 0/16/0", len(cur.finishedStates), cap(cur.finishedStates), cur.finishedStatesHeapSize)
+	}
+	if len(cur.patternAttemptWork) != 0 || cap(cur.patternAttemptWork) != 32 {
+		t.Fatalf("normal patternAttemptWork = len %d cap %d, want 0/32", len(cur.patternAttemptWork), cap(cur.patternAttemptWork))
+	}
+	if len(cur.patternLiveStates) != 0 || cap(cur.patternLiveStates) != 32 {
+		t.Fatalf("normal patternLiveStates = len %d cap %d, want 0/32", len(cur.patternLiveStates), cap(cur.patternLiveStates))
+	}
+	if len(cur.pool.lists) != 4 || cap(cur.pool.lists[0]) != 16 || len(cur.pool.lists[0]) != 0 {
+		t.Fatalf("normal pool = lists %d list0 len/cap %d/%d, want 4 and 0/16", len(cur.pool.lists), len(cur.pool.lists[0]), cap(cur.pool.lists[0]))
+	}
+	if cur.pool.active[0] || len(cur.pool.freeIDStack) != 4 {
+		t.Fatalf("normal pool active/free = (%v, %d), want (false, 4)", cur.pool.active[0], len(cur.pool.freeIDStack))
+	}
+
+	// Single oversized inner capture list must be dropped while keeping a normal-sized outer pool.
+	cur.pool.lists[0] = make([]NodeCapture, 4, cursorMaxRetainedCaptureListCap+1)
+	cur.ClearTree()
+	if len(cur.pool.lists) != 4 || cur.pool.lists[0] != nil || cap(cur.pool.lists[0]) != 0 {
+		t.Fatalf("oversized inner capture list not dropped: lists=%d list0 cap=%d", len(cur.pool.lists), cap(cur.pool.lists[0]))
+	}
+
+	// Oversized cursor scratch buffers must all be dropped on ClearTree.
+	cur.tc.occNodes = make([]occStep, 1, cursorMaxRetainedOccNodes+1)
+	cur.tc.stack = make([]treeCursorEntry, 1, cursorMaxRetainedStack+1)
+	cur.states = make([]queryState, 1, cursorMaxRetainedStates+1)
+	cur.finishedStates = make([]queryState, 1, cursorMaxRetainedStates+1)
+	cur.patternAttemptWork = make([]uint64, 1, cursorMaxRetainedPatterns+1)
+	cur.patternLiveStates = make([]uint32, 1, cursorMaxRetainedPatterns+1)
+	cur.pool.lists = make([][]NodeCapture, cursorMaxRetainedCaptureLists+1)
+	cur.pool.active = make([]bool, cursorMaxRetainedCaptureLists+1)
+	cur.pool.freeIDStack = make([]uint32, cursorMaxRetainedCaptureLists+1)
+
+	cur.ClearTree()
+
+	if cap(cur.tc.occNodes) != 0 {
+		t.Fatalf("oversized occNodes retained cap=%d", cap(cur.tc.occNodes))
+	}
+	if cap(cur.tc.stack) != 0 {
+		t.Fatalf("oversized stack retained cap=%d", cap(cur.tc.stack))
+	}
+	if cap(cur.states) != 0 || cap(cur.finishedStates) != 0 {
+		t.Fatalf("oversized states retained caps=%d/%d", cap(cur.states), cap(cur.finishedStates))
+	}
+	if cap(cur.patternAttemptWork) != 0 || cap(cur.patternLiveStates) != 0 {
+		t.Fatalf("oversized pattern work buffers retained caps=%d/%d", cap(cur.patternAttemptWork), cap(cur.patternLiveStates))
+	}
+	if cap(cur.pool.lists) != 0 || cap(cur.pool.active) != 0 || cap(cur.pool.freeIDStack) != 0 {
+		t.Fatalf("oversized pool retained caps=%d/%d/%d", cap(cur.pool.lists), cap(cur.pool.active), cap(cur.pool.freeIDStack))
+	}
+
+	// Cursor remains usable after dropping oversized buffers.
+	var alloc uint64
+	id := cur.pool.acquire(&alloc)
+	if id != 0 || alloc != 1 {
+		t.Fatalf("post-trim acquire = (%d, %d), want (0, 1)", id, alloc)
+	}
+	cur.pool.release(id)
+	cur.Exec(nil, ccore.NodeReader{}, ccore.Node{})
+	if _, ok := cur.NextMatch(); ok {
+		t.Fatal("NextMatch on nil query after trim should return false")
+	}
+}

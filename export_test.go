@@ -10,6 +10,8 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/ccore"
 	"github.com/odvcencio/gotreesitter/internal/ccore/certified"
 	"github.com/odvcencio/gotreesitter/internal/ccore/certified/certifiedtest"
+	"github.com/odvcencio/gotreesitter/internal/declarationfacts"
+	"github.com/odvcencio/gotreesitter/internal/syntaxfacts"
 )
 
 // ParseRuntimeMemoryMinSourceBytesForTest exposes the source-length floor
@@ -601,4 +603,52 @@ func CcoreTestMaxDepth() int { return ccoreMaxDepth }
 // code does through internal/coresource.
 func NewCoreScanTokenSource(fallback TokenSource, lang *Language, src []byte) TokenSource {
 	return newCoreScanTokenSource(fallback, lang, src)
+}
+
+// CcoreTestFactWalkPeakCap runs a fresh unpooled coreFactWalk for prog over
+// tree and returns the peak vals slice capacity reached during declaration,
+// signature, and call-argument extraction.
+func CcoreTestFactWalkPeakCap(tree *Tree, prog *FactProgram) (int, bool) {
+	if tree == nil || prog == nil {
+		return 0, false
+	}
+	rd, root, _, ok := directCoreTreeRoot(tree)
+	if !ok {
+		return 0, false
+	}
+	var walk coreFactWalk
+	startFact, ok := walk.init(rd, prog.language, root)
+	if !ok {
+		return 0, false
+	}
+	source := tree.Source()
+	var dst FactSet
+	if prog.declarations != nil {
+		declarationfacts.Extract(prog.declarations, &walk, startFact, source, &dst.Declarations)
+	}
+	if prog.signatures != nil {
+		syntaxfacts.ExtractSignatures(prog.signatures, &walk, startFact, source, &dst.Signatures)
+	}
+	if prog.arguments != nil {
+		syntaxfacts.ExtractArguments(prog.arguments, &walk, startFact, source, func(id coreFactID, src []byte) bool {
+			return prog.acceptArgumentCallCore(rd, walk.nodeVal(id), src)
+		}, &dst.CallArguments)
+	}
+	return cap(walk.vals), true
+}
+
+// TaggerCoreCapsDirtyCountForTest returns the number of non-zero entries
+// remaining anywhere in tg.coreCapsBuf[:cap(tg.coreCapsBuf)] after TagTree.
+func TaggerCoreCapsDirtyCountForTest(tg *Tagger) int {
+	if tg == nil {
+		return 0
+	}
+	full := tg.coreCapsBuf[:cap(tg.coreCapsBuf)]
+	dirty := 0
+	for i := range full {
+		if full[i] != (queryValueCapture[ccore.Node]{}) {
+			dirty++
+		}
+	}
+	return dirty
 }
