@@ -58,10 +58,16 @@ func TestIncrementalCReuseCommentTrailingNewline(t *testing.T) {
 	defer ct.Close()
 	assertLockedCTreeExact(t, "trailing comment incremental", next, lang, ct)
 	assertLockedCTreeExact(t, "trailing comment fresh", fresh, lang, ct)
-	// The core may reuse the unchanged prefix subtrees (matching C), while the
-	// EOF-dependent tail and root must be rebuilt.
-	if !profile.OldTreeReuseRoute || profile.ReuseUnsupported || profile.NewNodesAllocated == 0 || profile.ReusedBytes >= uint64(len(base)) || next.RootNode() == old.RootNode() {
-		t.Fatalf("EOF-dependent comment root must be rebuilt: %+v", profile)
+	// The core may reuse the unchanged prefix subtrees ("one ", bytes [0..4),
+	// matching C), while the EOF-dependent "line" tail [4..8) and root must be
+	// rebuilt. Bounding ReusedBytes <= tailStart proves no reused subtree can
+	// overlap the EOF-dependent tail.
+	tailStart := uint64(bytes.Index(base, []byte("line")))
+	if !profile.OldTreeReuseRoute || profile.ReuseUnsupported ||
+		profile.NewNodesAllocated == 0 ||
+		profile.ReusedBytes > tailStart ||
+		next.RootNode() == old.RootNode() {
+		t.Fatalf("EOF-dependent comment tail [%d..%d) and root must be rebuilt: %+v", tailStart, len(base), profile)
 	}
 	t.Logf("COMMENT_EOF tokens=%d nodes=%d reused_subtrees=%d reused_bytes=%d", profile.TokensConsumed, profile.NewNodesAllocated, profile.ReusedSubtrees, profile.ReusedBytes)
 }

@@ -1338,15 +1338,16 @@ func buildExternalLexStates(lang *gotreesitter.Language, tables *LRTables, ng *N
 					if !suppressed && symID == closeBlockSymID &&
 						blockContinuationSymID >= 0 && actionsAreReduceOnly(actionList) {
 						// A reduce-only `_close_block` state that reduces
-						// `_blank_line_newline` (either before or after shifting
+						// `_blank_line_newline` and either offers a
+						// `block_continuation` SHIFT or reduces `_blank_line_newline`
+						// on an equivalent non-external lookahead (after shifting
 						// `block_continuation`) is inside a container/fence blank
 						// line: the bundled scanner's unconditional `_close_block`
 						// trigger would otherwise fire and wrap the continuation in
-						// an ERROR. Genuine block boundaries keep `_close_block`.
-						// The `_blank_line_newline` reduce is the load-bearing
-						// discriminator: html_block type 6/7 termination reduces a
-						// blank line via the de-merged `_html_block_blank_line_newline`
-						// (see markdown_grammar.go), so it keeps `_close_block`.
+						// an ERROR. States where `_close_block` is the sole valid
+						// lookahead (such as a two-blank-line list-item boundary)
+						// keep `_close_block`, as does `_html_block_blank_line_newline`
+						// (see markdown_grammar.go).
 						reducesBlankLineNewline := false
 						for _, a := range actionList {
 							if a.lhsSym >= 0 && a.lhsSym < len(ng.Symbols) &&
@@ -1356,7 +1357,19 @@ func buildExternalLexStates(lang *gotreesitter.Language, tables *LRTables, ng *N
 							}
 						}
 						if reducesBlankLineNewline {
-							suppressed = true
+							hasBlockContinuationShift := false
+							if bcActs, ok := acts[blockContinuationSymID]; ok {
+								for _, a := range bcActs {
+									if a.kind == lrShift {
+										hasBlockContinuationShift = true
+										break
+									}
+								}
+							}
+							if hasBlockContinuationShift ||
+								hasEquivalentNonExternalReduceAction(acts, actionList, extSymSet, tokenCount) {
+								suppressed = true
+							}
 						}
 					}
 					if !suppressed {

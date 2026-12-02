@@ -108,6 +108,11 @@ var markdownExtensionRowsCases = []markdownExtensionRowsCase{
 			{src: "```\n- x\n```\n", knownGap: true},
 			{src: "```\n> x\n```\n", knownGap: true},
 			{src: "```\n---\n```\n", knownGap: true},
+			// Merging _fenced_code_block_newline into _newline leaks
+			// _blank_line_start into the post-block_continuation _newline
+			// state, so a blank line inside the fence body hits the same
+			// LALR external-row union gap under C-faithful ccore (the
+			// deleted legacy engine's non-C zero-width fallback masked it).
 			{src: "```\n\nx\n\n```\n", knownGap: true},
 		},
 	},
@@ -296,4 +301,98 @@ func TestMarkdownGrammarExtensionExternalRows(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestAssemblePreservesCloseBlockWhenSoleLookahead verifies that
+// buildExternalLexStates only suppresses `_close_block` on reduce-only
+// `_blank_line_newline` states when `block_continuation` can shift or an
+// equivalent non-external reduce lookahead exists. A state whose sole valid
+// lookahead is `_close_block` (modeling Markdown's two-blank-line list-item
+// close boundary) must keep `_close_block` valid.
+func TestAssemblePreservesCloseBlockWhenSoleLookahead(t *testing.T) {
+	g := NewGrammar("close_block_boundary")
+	g.Define("doc", Choice(
+		// Boundary where _blank_line_newline is followed solely by _close_block.
+		Seq(Str("a"), Sym("_blank_line_newline"), Sym("_close_block")),
+		// Container where _blank_line_newline is followed by a regular token.
+		Seq(Str("b"), Sym("_blank_line_newline"), Str("x")),
+	))
+	g.Define("_blank_line_newline", Seq(
+		Sym("_line_ending"),
+		Choice(Sym("block_continuation"), Blank()),
+	))
+	g.SetExternals(
+		Sym("_line_ending"),
+		Sym("block_continuation"),
+		Sym("_close_block"),
+	)
+
+	lang, err := GenerateLanguage(g)
+	if err != nil {
+		t.Fatalf("GenerateLanguage: %v", err)
+	}
+	closeIdx := -1
+	for i, sym := range lang.ExternalSymbols {
+		if int(sym) < len(lang.SymbolNames) && lang.SymbolNames[sym] == "_close_block" {
+			closeIdx = i
+			break
+		}
+	}
+	if closeIdx < 0 {
+		t.Fatal("_close_block missing from ExternalSymbols")
+	}
+	closeSym := lang.ExternalSymbols[closeIdx]
+	sawCloseBlockValid := false
+	for state := 0; state < len(lang.LexModes); state++ {
+		extRow := int(lang.LexModes[state].ExternalLexState)
+		if extRow < 0 || extRow >= len(lang.ExternalLexStates) {
+			continue
+		}
+		if lang.ExternalLexStates[extRow][closeIdx] {
+			// Check whether this state reduces _blank_line_newline on _close_block.
+			if actIdx := lookupTestAction(lang, state, closeSym); actIdx != 0 {
+				for _, act := range lang.ParseActions[actIdx].Actions {
+					if act.Type == gotreesitter.ParseActionReduce &&
+						int(act.Symbol) < len(lang.SymbolNames) &&
+						lang.SymbolNames[act.Symbol] == "_blank_line_newline" {
+						sawCloseBlockValid = true
+					}
+				}
+			}
+		}
+	}
+	if !sawCloseBlockValid {
+		t.Fatal("_close_block was suppressed even in the sole-lookahead _blank_line_newline boundary state")
+	}
+}
+
+func lookupTestAction(lang *gotreesitter.Language, state int, sym gotreesitter.Symbol) uint16 {
+	if state < int(lang.LargeStateCount) {
+		if state < len(lang.ParseTable) && int(sym) < len(lang.ParseTable[state]) {
+			return lang.ParseTable[state][sym]
+		}
+		return 0
+	}
+	smallIdx := state - int(lang.LargeStateCount)
+	if smallIdx >= len(lang.SmallParseTableMap) {
+		return 0
+	}
+	offset := lang.SmallParseTableMap[smallIdx]
+	if int(offset) >= len(lang.SmallParseTable) {
+		return 0
+	}
+	groupCount := int(lang.SmallParseTable[offset])
+	pos := int(offset) + 1
+	for g := 0; g < groupCount && pos+1 < len(lang.SmallParseTable); g++ {
+		val := lang.SmallParseTable[pos]
+		count := int(lang.SmallParseTable[pos+1])
+		pos += 2
+		for i := 0; i < count && pos < len(lang.SmallParseTable); i++ {
+			if gotreesitter.Symbol(lang.SmallParseTable[pos]) == sym {
+				return val
+			}
+			pos++
+		}
+	}
+	return 0
 }
