@@ -376,9 +376,12 @@ func throughTypeParameter[T any](lang *Language) {
 var mirroredProbes = map[string][]string{}
 
 var onlyIncrementalProbes = map[string]string{
-	"reflect.TypeOf":                    "ccore certificate lookup (ccore_bind.go)",
-	"reflect.ValueOf":                   "ccore nil-scanner validation (ccore_scanner.go)",
-	"type *externalScannerOrderAdapter": "ccore order-adapter unwrapping (ccore_scanner.go)",
+	"reflect.TypeOf":                    "ccore certificate lookup (internal/engine/ccore_bind.go)",
+	"reflect.ValueOf":                   "ccore nil-scanner validation (internal/engine/ccore_scanner.go)",
+	"type *externalScannerOrderAdapter": "ccore order-adapter unwrapping (internal/engine/ccore_scanner.go)",
+	"type engineExternalScanner":        "root facade unwrapping of engine-owned scanner adapters (external.go)",
+	"UnwrapHostScanner":                 "engine unwrapping of root host external scanner bridge (internal/engine/ccore_scanner.go, language_host.go)",
+	"UnwrapEngineScanner":               "engine unwrapping of root engine scanner wrapper (internal/engine/ccore_scanner.go)",
 }
 
 // adapterFile holds the root's own scanner wrapper. Its probes ask about the
@@ -439,11 +442,13 @@ func TestProbeProblemsNameWhatTheRecorderDoesNotCover(t *testing.T) {
 }
 
 func TestRootScannerProbesAreMirroredOrOnlyIncremental(t *testing.T) {
-	probes, err := scannerProbes(repoRoot(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, problem := range probeProblems(probes) {
-		t.Error(problem)
+	for _, dir := range []string{repoRoot(t), filepath.Join(repoRoot(t), "internal", "engine")} {
+		probes, err := scannerProbes(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, problem := range probeProblems(probes) {
+			t.Error(problem)
+		}
 	}
 }

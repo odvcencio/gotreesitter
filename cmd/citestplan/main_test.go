@@ -45,7 +45,9 @@ func testWorkflow(t *testing.T) workflow {
             package_filter: '/wasm/runtime$'
   race_root_shards:
     steps:
-      - run: go test . -race -run "$pattern"
+      - run: |
+          go test . -race -count=1
+          go test ./internal/engine -race -run "$pattern"
   grammargen_stable:
     steps:
       - run: go test ./grammargen -race -count=1 -timeout 15m -skip '^(TestLexMinimizeParityAcrossGrammars)$'
@@ -86,6 +88,7 @@ func TestDedicatedPackagesRequireTheirCommands(t *testing.T) {
 	const module = "example.org/parser"
 	for _, tc := range []struct{ path, job string }{
 		{module, "race_root_shards"},
+		{module + "/internal/engine", "race_root_shards"},
 		{module + "/grammargen", "grammargen_stable"},
 	} {
 		t.Run(tc.job, func(t *testing.T) {

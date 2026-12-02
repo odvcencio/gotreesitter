@@ -122,6 +122,12 @@ jobs:
           GOWORK=off go test ./cmd/v1layout -count=1
           GOWORK=off go run ./cmd/v1layout -base FETCH_HEAD
 
+      - name: Root facade freshness
+        if: matrix.part == 'guards'
+        run: |
+          GOWORK=off go test ./cmd/facadegen -count=1
+          GOWORK=off go run ./cmd/facadegen -check
+
       - name: Grammar status dashboard freshness
         if: matrix.part == 'guards'
         run: |
@@ -304,8 +310,12 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p harness_out/root-race
+          if [ "${{ matrix.shard }}" = "0" ]; then
+            go test . -race -count=1 -timeout 15m -json |
+              tee "harness_out/root-race/root.json"
+          fi
           pattern="$(bash .github/scripts/root_race_shard.sh regex "${{ matrix.shard }}" 5)"
-          go test . -race -count=1 -timeout 15m -run "$pattern" -json |
+          go test ./internal/engine -race -count=1 -timeout 15m -run "$pattern" -json |
             tee "harness_out/root-race/shard-${{ matrix.shard }}.json"
 
   root_race_plan:
@@ -352,7 +362,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p harness_out/root-race
-          go test . -race -count=1 -timeout 15m -run '^${{ matrix.target }}$' -json |
+          go test ./internal/engine -race -count=1 -timeout 15m -run '^${{ matrix.target }}$' -json |
             tee "harness_out/root-race/isolated-${{ matrix.target }}.json"
 
   # Preserve the existing aggregate job ID consumed by the required `build`
@@ -607,7 +617,7 @@ jobs:
 
       - name: Focused tests
         run: |
-          go test . -run '^(TestLookupActionIndexSmallUsesDenseTokenRows|TestLookupActionIndexSmallUsesFullTokenRowsForOtherLanguages|TestLookupActionIndexSmallUsesFullSymbolRowsForGo)$' -count=1
+          go test ./internal/engine -run '^(TestLookupActionIndexSmallUsesDenseTokenRows|TestLookupActionIndexSmallUsesFullTokenRowsForOtherLanguages|TestLookupActionIndexSmallUsesFullSymbolRowsForGo)$' -count=1
 
   parity_report:
     needs: exhaustive_parity_scope
@@ -695,7 +705,7 @@ jobs:
           set -o pipefail
           tests='TestCcoreLedgerEqualsTheRealAllocation TestCcoreLedgerEqualsTheRealAllocationOnAReparse TestCcoreRoutePeakHeapIsAtMostThePresentEnginesPlusG TestCcoreReclamationIsCountedAgainstTheRequestBudget'
           pattern="^($(printf '%s' "$tests" | tr ' ' '|'))\$"
-          GOWORK=off go test . -run "$pattern" -count=1 -v -timeout 6m | tee "$RUNNER_TEMP/ccore-heap-accounting.log"
+          GOWORK=off go test ./internal/engine -run "$pattern" -count=1 -v -timeout 6m | tee "$RUNNER_TEMP/ccore-heap-accounting.log"
           for t in $tests; do
             grep -q -- "^--- PASS: ${t} " "$RUNNER_TEMP/ccore-heap-accounting.log" || {
               echo "::error::${t} did not pass: it was skipped or did not run"
@@ -732,7 +742,7 @@ jobs:
       - name: Full editor-latency gate sweep (20KB/137KB/1MB)
         run: |
           GTS_W5_SLOW_TIER=1 \
-          go test . \
+          go test ./internal/engine \
             -run '^(TestW5EditorLatencyGate|TestW5JavaScriptFamilyTransientErrorGate)$' \
             -count=1 -v -timeout 8m
 
@@ -1017,7 +1027,7 @@ jobs:
           # under internal/ccore/ or a direct import of ccore_bind.go or
           # ccore_scanner.go is not matched.
           run_ccore_equality=true
-          ccore_pattern='^(ccore_[^/]*\.go|tree\.go|cursor\.go|arena\.go|external\.go|parser_cold_state\.go|query_reader\.go|internal/(ccore|coresource|diag|query|sched|scanmode|scanner)/.*|testdata/ccore_certificates\.json|grammars/grammar_blobs/.*|grammars/runtime/(python|typescript|tsx)_scanner[^/]*\.go|cgo_harness/.*|scripts/graduation_gate\.sh|\.github/workflows/ci\.yml)$'
+          ccore_pattern='^(ccore_[^/]*\.go|tree\.go|cursor\.go|arena\.go|external\.go|language\.go|lexer\.go|parser_api\.go|query\.go|parser_cold_state\.go|query_reader\.go|internal/(ccore|coresource|diag|engine|query|sched|scanmode|scanner)/.*|testdata/ccore_certificates\.json|grammars/grammar_blobs/.*|grammars/runtime/(python|typescript|tsx)_scanner[^/]*\.go|cgo_harness/.*|scripts/graduation_gate\.sh|\.github/workflows/ci\.yml)$'
           # The job's own folder: runner services can share /tmp.
           changed_files="$RUNNER_TEMP/changed-files.txt"
           reason_file="$RUNNER_TEMP/editor-latency-reason.txt"
@@ -1478,7 +1488,7 @@ jobs:
           # -timeout 25m: a generous budget. On two draft PRs (22 and 23
           # November 2026) the root package took 353 s and 391 s, and the
           # whole job 9 to 10 minutes.
-          go test . ./grammars ./grammars/runtime ./roottest/admission ./roottest/bench ./roottest/parse -count=1 -timeout 25m
+          go test . ./internal/engine ./grammars ./grammars/runtime ./roottest/admission ./roottest/bench ./roottest/parse -count=1 -timeout 25m
 
   # Light tier only: the non-root package tests without the race detector, so
   # that a light run tests every package. In the heavy tier race_packages and

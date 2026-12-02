@@ -1,680 +1,437 @@
-package gotreesitter
+package gotreesitter_test
 
-import "testing"
+import (
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
 
-func TestNewParser(t *testing.T) {
-	lang := buildArithmeticLanguage()
-	parser := NewParser(lang)
-	if parser == nil {
-		t.Fatal("NewParser returned nil")
-	}
-	if parser.language != lang {
-		t.Error("parser.language does not match the provided language")
-	}
+	gts "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
+)
+
+type contractScanner struct {
+	created   int
+	destroyed int
+	scanned   int
+	gotCol    uint32
+	prevRune  rune
 }
 
-func TestParserSingleNumber(t *testing.T) {
-	lang := buildArithmeticLanguage()
-	parser := NewParser(lang)
-
-	tree := mustParse(t, parser, []byte("42"))
-	root := tree.RootNode()
-	if root == nil {
-		t.Fatal("tree has nil root")
-	}
-
-	// Root should be "expression".
-	if root.Symbol() != 3 {
-		t.Errorf("root symbol = %d, want 3 (expression)", root.Symbol())
-	}
-	if root.Type(lang) != "expression" {
-		t.Errorf("root type = %q, want %q", root.Type(lang), "expression")
-	}
-	if !root.IsNamed() {
-		t.Error("root IsNamed = false, want true")
-	}
-
-	// expression -> NUMBER: 1 child.
-	if root.ChildCount() != 1 {
-		t.Fatalf("root child count = %d, want 1", root.ChildCount())
-	}
-
-	child := root.Child(0)
-	if child.Symbol() != 1 {
-		t.Errorf("child symbol = %d, want 1 (NUMBER)", child.Symbol())
-	}
-	if child.Type(lang) != "NUMBER" {
-		t.Errorf("child type = %q, want %q", child.Type(lang), "NUMBER")
-	}
-	if !child.IsNamed() {
-		t.Error("NUMBER child IsNamed = false, want true")
-	}
-
-	// Verify the text span.
-	if child.Text(tree.Source()) != "42" {
-		t.Errorf("NUMBER text = %q, want %q", child.Text(tree.Source()), "42")
-	}
-	if child.StartByte() != 0 || child.EndByte() != 2 {
-		t.Errorf("NUMBER bytes = [%d,%d), want [0,2)", child.StartByte(), child.EndByte())
-	}
-}
-
-func TestParserSimpleExpression(t *testing.T) {
-	lang := buildArithmeticLanguage()
-	parser := NewParser(lang)
-
-	tree := mustParse(t, parser, []byte("1+2"))
-	root := tree.RootNode()
-	if root == nil {
-		t.Fatal("tree has nil root")
-	}
-
-	// Root should be "expression" with 3 children: expression, PLUS, NUMBER.
-	if root.Symbol() != 3 {
-		t.Errorf("root symbol = %d, want 3 (expression)", root.Symbol())
-	}
-	if root.ChildCount() != 3 {
-		t.Fatalf("root child count = %d, want 3", root.ChildCount())
-	}
-
-	// Child 0: inner expression (expression -> NUMBER "1").
-	inner := root.Child(0)
-	if inner.Symbol() != 3 {
-		t.Errorf("child 0 symbol = %d, want 3 (expression)", inner.Symbol())
-	}
-	if inner.ChildCount() != 1 {
-		t.Fatalf("inner expression child count = %d, want 1", inner.ChildCount())
-	}
-	num1 := inner.Child(0)
-	if num1.Text(tree.Source()) != "1" {
-		t.Errorf("first NUMBER text = %q, want %q", num1.Text(tree.Source()), "1")
-	}
-
-	// Child 1: PLUS "+".
-	plus := root.Child(1)
-	if plus.Symbol() != 2 {
-		t.Errorf("child 1 symbol = %d, want 2 (PLUS)", plus.Symbol())
-	}
-	if plus.IsNamed() {
-		t.Error("PLUS IsNamed = true, want false")
-	}
-	if plus.Text(tree.Source()) != "+" {
-		t.Errorf("PLUS text = %q, want %q", plus.Text(tree.Source()), "+")
-	}
-
-	// Child 2: NUMBER "2".
-	num2 := root.Child(2)
-	if num2.Symbol() != 1 {
-		t.Errorf("child 2 symbol = %d, want 1 (NUMBER)", num2.Symbol())
-	}
-	if num2.Text(tree.Source()) != "2" {
-		t.Errorf("second NUMBER text = %q, want %q", num2.Text(tree.Source()), "2")
-	}
-}
-
-func TestParserChainedExpression(t *testing.T) {
-	lang := buildArithmeticLanguage()
-	parser := NewParser(lang)
-
-	// "1+2+3" should parse as left-associative: ((1)+2)+3
-	tree := mustParse(t, parser, []byte("1+2+3"))
-	root := tree.RootNode()
-	if root == nil {
-		t.Fatal("tree has nil root")
-	}
-
-	// Root: expression -> expression PLUS NUMBER
-	if root.Symbol() != 3 {
-		t.Errorf("root symbol = %d, want 3", root.Symbol())
-	}
-	if root.ChildCount() != 3 {
-		t.Fatalf("root child count = %d, want 3", root.ChildCount())
-	}
-
-	// root.Child(2) should be NUMBER "3".
-	num3 := root.Child(2)
-	if num3.Text(tree.Source()) != "3" {
-		t.Errorf("rightmost NUMBER text = %q, want %q", num3.Text(tree.Source()), "3")
-	}
-
-	// root.Child(0) should be an expression with 3 children (the "1+2" part).
-	middle := root.Child(0)
-	if middle.Symbol() != 3 {
-		t.Errorf("middle expression symbol = %d, want 3", middle.Symbol())
-	}
-	if middle.ChildCount() != 3 {
-		t.Fatalf("middle expression child count = %d, want 3", middle.ChildCount())
-	}
-
-	// middle.Child(0) is expression -> NUMBER "1".
-	innerExpr := middle.Child(0)
-	if innerExpr.Symbol() != 3 {
-		t.Errorf("inner expression symbol = %d, want 3", innerExpr.Symbol())
-	}
-	if innerExpr.ChildCount() != 1 {
-		t.Fatalf("inner expression child count = %d, want 1", innerExpr.ChildCount())
-	}
-	if innerExpr.Child(0).Text(tree.Source()) != "1" {
-		t.Errorf("innermost NUMBER text = %q, want %q", innerExpr.Child(0).Text(tree.Source()), "1")
-	}
-
-	// middle.Child(2) is NUMBER "2".
-	num2 := middle.Child(2)
-	if num2.Text(tree.Source()) != "2" {
-		t.Errorf("middle NUMBER text = %q, want %q", num2.Text(tree.Source()), "2")
-	}
-}
-
-func TestParserEmptyInput(t *testing.T) {
-	lang := buildArithmeticLanguage()
-	parser := NewParser(lang)
-
-	tree := mustParse(t, parser, []byte(""))
-
-	// Empty input still produces a root, as in tree-sitter C. This grammar has
-	// no action for EOF in its start state, so the root is an empty ERROR node.
-	root := tree.RootNode()
-	if root == nil {
-		t.Fatal("expected a root for empty input, got nil")
-	}
-	if !root.IsError() || !root.HasError() {
-		t.Errorf("expected ERROR root with HasError for empty input, got symbol %d hasError=%t",
-			root.Symbol(), root.HasError())
-	}
-	if root.ChildCount() != 0 || root.StartByte() != 0 || root.EndByte() != 0 {
-		t.Errorf("expected empty root span [0,0) with no children, got [%d,%d) with %d children",
-			root.StartByte(), root.EndByte(), root.ChildCount())
-	}
-}
-
-func TestParserWhitespace(t *testing.T) {
-	lang := buildArithmeticLanguage()
-	parser := NewParser(lang)
-
-	// Whitespace between tokens should be handled correctly.
-	tree := mustParse(t, parser, []byte("  1  +  2  "))
-	root := tree.RootNode()
-	if root == nil {
-		t.Fatal("tree has nil root")
-	}
-
-	if root.Symbol() != 3 {
-		t.Errorf("root symbol = %d, want 3 (expression)", root.Symbol())
-	}
-	if root.ChildCount() != 3 {
-		t.Fatalf("root child count = %d, want 3", root.ChildCount())
-	}
-
-	// Verify that the inner expression's NUMBER is "1" and the outer NUMBER is "2".
-	inner := root.Child(0)
-	if inner.ChildCount() < 1 {
-		t.Fatal("inner expression has no children")
-	}
-	if inner.Child(0).Text(tree.Source()) != "1" {
-		t.Errorf("first NUMBER text = %q, want %q", inner.Child(0).Text(tree.Source()), "1")
-	}
-	if root.Child(2).Text(tree.Source()) != "2" {
-		t.Errorf("second NUMBER text = %q, want %q", root.Child(2).Text(tree.Source()), "2")
-	}
-}
-
-func TestParserErrorRecovery(t *testing.T) {
-	lang := buildArithmeticLanguage()
-	parser := NewParser(lang)
-
-	// "+1" starts with PLUS which is invalid in state 0.
-	// The parser should create an error node for "+" and then parse "1".
-	tree := mustParse(t, parser, []byte("+1"))
-	root := tree.RootNode()
-	if root == nil {
-		t.Fatal("tree has nil root for error input")
-	}
-
-	// The tree should have an error somewhere.
-	if !root.HasError() {
-		t.Error("expected HasError=true for invalid input")
-	}
-}
-
-func TestParserPreservesPartialTreeOnNoStacksAlive(t *testing.T) {
-	lang := buildArithmeticLanguage()
-	parser := NewParser(lang)
-
-	tree := mustParse(t, parser, []byte("1+"))
-	if tree == nil || tree.RootNode() == nil {
-		t.Fatal("parse returned nil tree/root")
-	}
-	root := tree.RootNode()
-	switch got := tree.ParseStopReason(); got {
-	case ParseStopNoStacksAlive:
-		if gotText := root.Text(tree.Source()); gotText != "1+" {
-			t.Fatalf("partial tree text = %q, want %q", gotText, "1+")
-		}
-	case ParseStopAccepted:
-		if gotText := root.Text(tree.Source()); gotText != "1+" {
-			t.Fatalf("accepted recovered text = %q, want %q", gotText, "1+")
-		}
-	default:
-		t.Fatalf("ParseStopReason = %q, want %q or %q", got, ParseStopNoStacksAlive, ParseStopAccepted)
-	}
-	if got := root.Symbol(); got == errorSymbol {
-		t.Fatalf("root symbol = %d, want partial preserved root", got)
-	}
-	if got := root.ChildCount(); got == 0 {
-		t.Fatal("expected partial tree with children after no_stacks_alive")
-	}
-}
-
-func TestParserRecoverAction(t *testing.T) {
-	lang := buildArithmeticLanguage()
-
-	// In this custom grammar, NUMBER should trigger ParseActionRecover.
-	lang.ParseTable = [][]uint16{
-		{0, 1}, // EOF has no action, NUMBER -> recover action.
-		{0, 0},
-	}
-	lang.ParseActions = []ParseActionEntry{
-		{}, // index 0 is unused / error
-		{Actions: []ParseAction{{Type: ParseActionRecover}}},
-	}
-
-	parser := NewParser(lang)
-	tree := mustParse(t, parser, []byte("1"))
-	root := tree.RootNode()
-	if root == nil {
-		t.Fatal("tree root is nil after recover action")
-	}
-
-	if root.Symbol() != errorSymbol {
-		t.Errorf("root symbol = %d, want %d (error symbol)", root.Symbol(), errorSymbol)
-	}
-	if !root.HasError() {
-		t.Error("expected recovered parse root to have HasError=true")
-	}
-}
-
-func TestParserAncestorRecoverActionPreservesLeftExpression(t *testing.T) {
-	lang := buildArithmeticRecoverLanguage()
-	parser := NewParser(lang)
-
-	tree := mustParse(t, parser, []byte("1+*2"))
-	if tree.RootNode() == nil {
-		t.Fatal("parse returned nil root")
-	}
-	root := tree.RootNode()
-
-	if root.Symbol() != 4 {
-		t.Fatalf("root symbol = %d, want 4 (expression)", root.Symbol())
-	}
-	if !root.HasError() {
-		t.Fatal("expected recovered tree to have HasError=true")
-	}
-	if root.ChildCount() != 4 {
-		t.Fatalf("root child count = %d, want 4 (sexpr=%s)", root.ChildCount(), root.SExpr(lang))
-	}
-
-	if got := root.Child(0).Symbol(); got != 4 {
-		t.Fatalf("child[0] symbol = %d, want 4 (left expression preserved)", got)
-	}
-	if got := root.Child(1).Symbol(); got != 2 {
-		t.Fatalf("child[1] symbol = %d, want 2 (PLUS preserved)", got)
-	}
-	if got := root.Child(2).Symbol(); got != errorSymbol {
-		t.Fatalf("child[2] symbol = %d, want %d (error node)", got, errorSymbol)
-	}
-	if got := root.Child(3).Symbol(); got != 1 {
-		t.Fatalf("child[3] symbol = %d, want 1 (NUMBER)", got)
-	}
-}
-func TestParserMultiDigitNumbers(t *testing.T) {
-	lang := buildArithmeticLanguage()
-	parser := NewParser(lang)
-
-	tree := mustParse(t, parser, []byte("123+456"))
-	root := tree.RootNode()
-	if root == nil {
-		t.Fatal("tree has nil root")
-	}
-
-	if root.ChildCount() != 3 {
-		t.Fatalf("root child count = %d, want 3", root.ChildCount())
-	}
-
-	inner := root.Child(0)
-	if inner.ChildCount() < 1 {
-		t.Fatal("inner expression has no children")
-	}
-	if inner.Child(0).Text(tree.Source()) != "123" {
-		t.Errorf("first NUMBER text = %q, want %q", inner.Child(0).Text(tree.Source()), "123")
-	}
-	if root.Child(2).Text(tree.Source()) != "456" {
-		t.Errorf("second NUMBER text = %q, want %q", root.Child(2).Text(tree.Source()), "456")
-	}
-}
-func TestParserLongChain(t *testing.T) {
-	lang := buildArithmeticLanguage()
-	parser := NewParser(lang)
-
-	// "1+2+3+4+5" — deeply left-nested.
-	tree := mustParse(t, parser, []byte("1+2+3+4+5"))
-	root := tree.RootNode()
-	if root == nil {
-		t.Fatal("tree has nil root")
-	}
-
-	// The rightmost child should be NUMBER "5".
-	if root.ChildCount() != 3 {
-		t.Fatalf("root child count = %d, want 3", root.ChildCount())
-	}
-	if root.Child(2).Text(tree.Source()) != "5" {
-		t.Errorf("rightmost NUMBER text = %q, want %q", root.Child(2).Text(tree.Source()), "5")
-	}
-
-	// Walk down the left spine and count depth.
-	depth := 0
-	node := root
-	for node.ChildCount() == 3 {
-		node = node.Child(0)
-		depth++
-	}
-	// "1+2+3+4+5" has 4 additions, so 4 levels of nesting.
-	if depth != 4 {
-		t.Errorf("left-nesting depth = %d, want 4", depth)
-	}
-
-	// The innermost expression should have 1 child (NUMBER "1").
-	if node.ChildCount() != 1 {
-		t.Errorf("innermost expression child count = %d, want 1", node.ChildCount())
-	}
-	if node.Child(0).Text(tree.Source()) != "1" {
-		t.Errorf("innermost NUMBER text = %q, want %q", node.Child(0).Text(tree.Source()), "1")
-	}
-}
-
-func TestParserByteSpans(t *testing.T) {
-	lang := buildArithmeticLanguage()
-	parser := NewParser(lang)
-
-	tree := mustParse(t, parser, []byte("1+2"))
-	root := tree.RootNode()
-	if root == nil {
-		t.Fatal("tree has nil root")
-	}
-
-	// Root expression should span the entire input [0, 3).
-	if root.StartByte() != 0 {
-		t.Errorf("root StartByte = %d, want 0", root.StartByte())
-	}
-	if root.EndByte() != 3 {
-		t.Errorf("root EndByte = %d, want 3", root.EndByte())
-	}
-
-	// PLUS token at byte 1.
-	plus := root.Child(1)
-	if plus.StartByte() != 1 || plus.EndByte() != 2 {
-		t.Errorf("PLUS bytes = [%d,%d), want [1,2)", plus.StartByte(), plus.EndByte())
-	}
-}
-
-func TestParserPointPositions(t *testing.T) {
-	lang := buildArithmeticLanguage()
-	parser := NewParser(lang)
-
-	tree := mustParse(t, parser, []byte("1+2"))
-	root := tree.RootNode()
-	if root == nil {
-		t.Fatal("tree has nil root")
-	}
-
-	// Check start/end points of the root.
-	if root.StartPoint() != (Point{Row: 0, Column: 0}) {
-		t.Errorf("root StartPoint = %v, want {0,0}", root.StartPoint())
-	}
-	if root.EndPoint() != (Point{Row: 0, Column: 3}) {
-		t.Errorf("root EndPoint = %v, want {0,3}", root.EndPoint())
-	}
-
-	// NUMBER "2" starts at column 2.
-	num2 := root.Child(2)
-	if num2.StartPoint() != (Point{Row: 0, Column: 2}) {
-		t.Errorf("NUMBER '2' StartPoint = %v, want {0,2}", num2.StartPoint())
-	}
-}
-
-func TestParserParentPointers(t *testing.T) {
-	lang := buildArithmeticLanguage()
-	parser := NewParser(lang)
-
-	tree := mustParse(t, parser, []byte("1+2"))
-	root := tree.RootNode()
-	if root == nil {
-		t.Fatal("tree has nil root")
-	}
-
-	// Root has no parent.
-	// (NewParentNode does not set the parent of the root itself.)
-
-	// Each child should have the root as parent.
-	for i := 0; i < root.ChildCount(); i++ {
-		child := root.Child(i)
-		if child.Parent() != root {
-			t.Errorf("child %d parent != root", i)
-		}
-	}
-
-	// The inner expression's child should point to the inner expression.
-	inner := root.Child(0)
-	if inner.ChildCount() > 0 {
-		if inner.Child(0).Parent() != inner {
-			t.Error("inner expression's child has wrong parent")
-		}
-	}
-}
-
-func TestParserTreeMetadata(t *testing.T) {
-	lang := buildArithmeticLanguage()
-	parser := NewParser(lang)
-
-	source := []byte("1+2")
-	tree := mustParse(t, parser, source)
-
-	if tree.Language() != lang {
-		t.Error("tree.Language() does not match")
-	}
-	if string(tree.Source()) != "1+2" {
-		t.Errorf("tree.Source() = %q, want %q", tree.Source(), "1+2")
-	}
-}
-
-func TestParserNamedChildAccess(t *testing.T) {
-	lang := buildArithmeticLanguage()
-	parser := NewParser(lang)
-
-	tree := mustParse(t, parser, []byte("1+2"))
-	root := tree.RootNode()
-	if root == nil {
-		t.Fatal("tree has nil root")
-	}
-
-	// Root has 3 children: expression (named), PLUS (anonymous), NUMBER (named).
-	// So NamedChildCount should be 2.
-	if root.NamedChildCount() != 2 {
-		t.Errorf("root NamedChildCount = %d, want 2", root.NamedChildCount())
-	}
-
-	// NamedChild(0) should be the expression.
-	nc0 := root.NamedChild(0)
-	if nc0 == nil || nc0.Symbol() != 3 {
-		t.Errorf("NamedChild(0) symbol = %v, want 3 (expression)", nc0)
-	}
-
-	// NamedChild(1) should be the NUMBER "2".
-	nc1 := root.NamedChild(1)
-	if nc1 == nil || nc1.Symbol() != 1 {
-		t.Errorf("NamedChild(1) symbol = %v, want 1 (NUMBER)", nc1)
-	}
-}
-
-func TestParserLookupActionOutOfRange(t *testing.T) {
-	lang := buildArithmeticLanguage()
-	parser := NewParser(lang)
-
-	// State out of range.
-	action := parser.lookupAction(StateID(999), Symbol(0))
-	if action != nil {
-		t.Error("expected nil for out-of-range state")
-	}
-
-	// Symbol out of range.
-	action = parser.lookupAction(StateID(0), Symbol(999))
-	if action != nil {
-		t.Error("expected nil for out-of-range symbol")
-	}
-}
-
-func TestParserOnlyWhitespace(t *testing.T) {
-	lang := buildArithmeticLanguage()
-	parser := NewParser(lang)
-
-	// Only whitespace — should produce a root like empty input, ending at the end of the input.
-	tree := mustParse(t, parser, []byte("   "))
-	root := tree.RootNode()
-	if root == nil {
-		t.Fatal("expected a root for whitespace-only input, got nil")
-	}
-	if !root.IsError() || !root.HasError() {
-		t.Errorf("expected ERROR root with HasError for whitespace-only input, got symbol %d hasError=%t",
-			root.Symbol(), root.HasError())
-	}
-	// Like C's recover_eof root, it is zero-width at the end of the input.
-	if root.ChildCount() != 0 || root.StartByte() != 3 || root.EndByte() != 3 {
-		t.Errorf("expected empty root span [3,3), got [%d,%d) with %d children",
-			root.StartByte(), root.EndByte(), root.ChildCount())
-	}
-}
-
-type hashPlusExternalScanner struct{}
-
-func (s *hashPlusExternalScanner) Create() any                           { return nil }
-func (s *hashPlusExternalScanner) Destroy(payload any)                   {}
-func (s *hashPlusExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (s *hashPlusExternalScanner) Deserialize(payload any, buf []byte)   {}
-func (s *hashPlusExternalScanner) Scan(payload any, lexer *ExternalLexer, valid []bool) bool {
+func (s *contractScanner) Create() any                           { s.created++; return s }
+func (s *contractScanner) Destroy(payload any)                   { s.destroyed++ }
+func (s *contractScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (s *contractScanner) Deserialize(payload any, buf []byte)   {}
+func (s *contractScanner) Scan(payload any, lexer *gts.ExternalLexer, valid []bool) bool {
+	s.scanned++
 	if len(valid) == 0 || !valid[0] {
 		return false
 	}
-	if lexer.Lookahead() != '#' {
+	if lexer.EOF() || lexer.Lookahead() != '#' {
 		return false
 	}
+	s.gotCol = lexer.GetColumn()
+	_ = lexer.Column()
 	lexer.Advance(false)
+	s.prevRune = lexer.Previous()
+	if !lexer.HasPreviousBytes("#") {
+		return false
+	}
 	lexer.MarkEnd()
-	lexer.SetResultSymbol(Symbol(2)) // PLUS
+	lexer.SetResultSymbol(gts.Symbol(2))
 	return true
 }
 
-func TestParserExternalScannerToken(t *testing.T) {
-	lang := buildArithmeticLanguage()
-	lang.ExternalTokenCount = 1
-	lang.ExternalScanner = &hashPlusExternalScanner{}
-	lang.ExternalSymbols = []Symbol{2} // PLUS token comes from external scanner
-	lang.ExternalLexStates = [][]bool{{false}, {true}}
-	lang.LexModes[2].ExternalLexState = 1
-	lang.LexModes[3].ExternalLexState = 1
-	lang.LexModes[5].ExternalLexState = 1
-
-	parser := NewParser(lang)
-	tree := mustParse(t, parser, []byte("1#2"))
-	root := tree.RootNode()
-	if root == nil {
-		t.Fatal("tree has nil root")
-	}
-	if root.HasError() {
-		t.Fatal("external scanner token path produced error tree")
-	}
-	if root.ChildCount() != 3 {
-		t.Fatalf("root child count = %d, want 3", root.ChildCount())
-	}
-	if got := root.Child(1).Text(tree.Source()); got != "#" {
-		t.Fatalf("operator text = %q, want %q", got, "#")
+func buildContractLanguage(sc gts.ExternalScanner) *gts.Language {
+	return &gts.Language{
+		Name:               "contract_expr",
+		SymbolCount:        4,
+		TokenCount:         3,
+		ExternalTokenCount: 1,
+		StateCount:         6,
+		LargeStateCount:    6,
+		InitialState:       1,
+		ProductionIDCount:  2,
+		SymbolNames:        []string{"EOF", "number", "plus", "expression"},
+		SymbolMetadata: []gts.SymbolMetadata{
+			{Name: "EOF", Visible: false, Named: false},
+			{Name: "number", Visible: true, Named: true},
+			{Name: "plus", Visible: true, Named: false},
+			{Name: "expression", Visible: true, Named: true},
+		},
+		FieldNames: []string{""},
+		ParseTable: [][]uint16{
+			{0, 0, 0, 0}, // state 0: error
+			{0, 1, 0, 3}, // state 1: shift number -> 2, goto expr -> 3
+			{2, 2, 2, 0}, // state 2: reduce expr -> number
+			{4, 0, 3, 0}, // state 3: accept on EOF, shift plus -> 4
+			{0, 5, 0, 0}, // state 4: shift number -> 5
+			{6, 6, 6, 0}, // state 5: reduce expr -> expr plus number
+		},
+		ParseActions: []gts.ParseActionEntry{
+			{},
+			{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 2}}},
+			{Actions: []gts.ParseAction{{Type: gts.ParseActionReduce, Symbol: 3, ChildCount: 1, ProductionID: 0}}},
+			{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 4}}},
+			{Actions: []gts.ParseAction{{Type: gts.ParseActionAccept}}},
+			{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 5}}},
+			{Actions: []gts.ParseAction{{Type: gts.ParseActionReduce, Symbol: 3, ChildCount: 3, ProductionID: 1}}},
+		},
+		LexModes: []gts.LexMode{
+			{LexState: 0, ExternalLexState: 0},
+			{LexState: 0, ExternalLexState: 0},
+			{LexState: 0, ExternalLexState: 1},
+			{LexState: 0, ExternalLexState: 1},
+			{LexState: 0, ExternalLexState: 0},
+			{LexState: 0, ExternalLexState: 1},
+		},
+		LexStates: []gts.LexState{
+			{
+				Default: -1,
+				EOF:     -1,
+				Transitions: []gts.LexTransition{
+					{Lo: ' ', Hi: ' ', NextState: 1, Skip: true},
+					{Lo: '0', Hi: '9', NextState: 2},
+				},
+			},
+			{AcceptToken: 0, Skip: true, Default: -1, EOF: -1},
+			{
+				AcceptToken: 1,
+				Default:     -1,
+				EOF:         -1,
+				Transitions: []gts.LexTransition{
+					{Lo: '0', Hi: '9', NextState: 2},
+				},
+			},
+		},
+		ExternalScanner: sc,
+		ExternalSymbols: []gts.Symbol{2},
+		ExternalLexStates: [][]bool{
+			{false},
+			{true},
+		},
 	}
 }
 
-// TestFieldIDsAlignAfterExtrasFold verifies that when buildResult folds
-// extra nodes (e.g. leading comments) into a root's children, the fieldIDs
-// slice is padded to maintain index alignment with children.
-//
-// Regression test for: prepending extras into realRoot.children without
-func TestParserIncrementalArithmeticEditMatchesFreshParse(t *testing.T) {
-	lang := buildArithmeticLanguage()
-	parser := NewParser(lang)
-
-	oldSrc := []byte("1+2")
-	oldTree := mustParse(t, parser, oldSrc)
-
-	newSrc := []byte("1+3")
-	edit := InputEdit{
-		StartByte:   2,
-		OldEndByte:  3,
-		NewEndByte:  3,
-		StartPoint:  Point{Row: 0, Column: 2},
-		OldEndPoint: Point{Row: 0, Column: 3},
-		NewEndPoint: Point{Row: 0, Column: 3},
+func TestExternalLexerMethodSetAndScannerBridge(t *testing.T) {
+	typ := reflect.TypeOf((*gts.ExternalLexer)(nil))
+	var got []string
+	for i := 0; i < typ.NumMethod(); i++ {
+		got = append(got, typ.Method(i).Name)
 	}
-	oldTree.Edit(edit)
-
-	incrTree := mustParseIncremental(t, parser, newSrc, oldTree)
-	freshTree := mustParse(t, parser, newSrc)
-
-	incrRoot := incrTree.RootNode()
-	freshRoot := freshTree.RootNode()
-	if incrRoot == nil || freshRoot == nil {
-		t.Fatal("expected non-nil roots")
+	want := []string{
+		"Advance",
+		"AdvanceLineContent",
+		"AdvanceSpaces",
+		"AdvanceUntilNewline",
+		"Column",
+		"EOF",
+		"GetColumn",
+		"HasPreviousBytes",
+		"Lookahead",
+		"MarkEnd",
+		"Previous",
+		"SetResultSymbol",
 	}
-	if got, want := incrRoot.SExpr(lang), freshRoot.SExpr(lang); got != want {
-		t.Fatalf("incremental SExpr mismatch:\n  got:  %s\n  want: %s", got, want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("*ExternalLexer exported methods = %v, want %v", got, want)
 	}
-	if incrRoot.HasError() != freshRoot.HasError() {
-		t.Fatalf("incremental HasError=%v, fresh HasError=%v", incrRoot.HasError(), freshRoot.HasError())
+
+	sc := &contractScanner{}
+	lang := buildContractLanguage(nil)
+	p := gts.NewParser(lang)
+
+	// Caller-owned live mutation: attach ExternalScanner after NewParser.
+	lang.ExternalScanner = sc
+	tree, err := p.Parse([]byte("1#2"))
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	defer tree.Release()
+
+	if sc.created == 0 || sc.scanned == 0 {
+		t.Fatalf("external scanner not invoked through facade: created=%d scanned=%d", sc.created, sc.scanned)
+	}
+	if sc.prevRune != '#' || sc.gotCol != 1 {
+		t.Fatalf("external lexer state mismatch: prev=%q col=%d", sc.prevRune, sc.gotCol)
+	}
+	if root := tree.RootNode(); root == nil || root.HasError() || root.ChildCount() != 3 {
+		t.Fatalf("unexpected tree: root=%v hasError=%v children=%d", root, root != nil && root.HasError(), func() int {
+			if root == nil {
+				return -1
+			}
+			return root.ChildCount()
+		}())
+	}
+
+	// Verify scanmode sees the exact concrete scanner type unwrapped through the facade.
+	if _, ok := scanmode.Lookup(sc); ok {
+		t.Fatalf("unregistered contractScanner unexpectedly matched scanmode.Lookup")
 	}
 }
 
-func TestParserIncrementalArithmeticEditThenUndoMatchesFreshParse(t *testing.T) {
-	lang := buildArithmeticLanguage()
-	parser := NewParser(lang)
-
-	originalSrc := []byte("1+2")
-	tree := mustParse(t, parser, originalSrc)
-
-	editedSrc := []byte("1+9")
-	forwardEdit := InputEdit{
-		StartByte:   2,
-		OldEndByte:  3,
-		NewEndByte:  3,
-		StartPoint:  Point{Row: 0, Column: 2},
-		OldEndPoint: Point{Row: 0, Column: 3},
-		NewEndPoint: Point{Row: 0, Column: 3},
+func TestLanguageExportedMapFieldAndBlobRoundTrip(t *testing.T) {
+	lt := reflect.TypeOf(gts.Language{})
+	var mapFields []string
+	for i := 0; i < lt.NumField(); i++ {
+		f := lt.Field(i)
+		if f.IsExported() && f.Type.Kind() == reflect.Map {
+			mapFields = append(mapFields, f.Name)
+		}
 	}
-	tree.Edit(forwardEdit)
-	tree = mustParseIncremental(t, parser, editedSrc, tree)
-
-	undoEdit := InputEdit{
-		StartByte:   2,
-		OldEndByte:  3,
-		NewEndByte:  3,
-		StartPoint:  Point{Row: 0, Column: 2},
-		OldEndPoint: Point{Row: 0, Column: 3},
-		NewEndPoint: Point{Row: 0, Column: 3},
+	if !slices.Equal(mapFields, []string{"LargeStateGotos"}) {
+		t.Fatalf("Language exported map fields = %v, want [LargeStateGotos]", mapFields)
 	}
-	tree.Edit(undoEdit)
-	incrUndo := mustParseIncremental(t, parser, originalSrc, tree)
-	freshUndo := mustParse(t, parser, originalSrc)
 
-	incrRoot := incrUndo.RootNode()
-	freshRoot := freshUndo.RootNode()
-	if incrRoot == nil || freshRoot == nil {
-		t.Fatal("expected non-nil roots")
+	lang := buildContractLanguage(nil)
+	lang.LargeStateGotos = map[uint64]gts.StateID{
+		(uint64(1) << 32) | 3: 4,
 	}
-	if got, want := incrRoot.SExpr(lang), freshRoot.SExpr(lang); got != want {
-		t.Fatalf("incremental undo SExpr mismatch:\n  got:  %s\n  want: %s", got, want)
+	blob, err := gts.EncodeLanguageBlob(lang)
+	if err != nil {
+		t.Fatalf("EncodeLanguageBlob: %v", err)
+	}
+
+	// MaxDecompressedBlobSize must be forwarded dynamically at point of use.
+	origMax := gts.MaxDecompressedBlobSize
+	defer func() { gts.MaxDecompressedBlobSize = origMax }()
+	gts.MaxDecompressedBlobSize = 16
+	if _, err := gts.LoadLanguage(blob); !errors.Is(err, gts.ErrDecompressedBlobTooLarge) {
+		t.Fatalf("LoadLanguage with tiny MaxDecompressedBlobSize: err=%v, want ErrDecompressedBlobTooLarge", err)
+	}
+	gts.MaxDecompressedBlobSize = origMax
+
+	decoded, err := gts.LoadLanguage(blob)
+	if err != nil {
+		t.Fatalf("LoadLanguage: %v", err)
+	}
+	if decoded.Name != lang.Name || !slices.Equal(decoded.SymbolNames, lang.SymbolNames) {
+		t.Fatalf("decoded mismatch: name=%q symbols=%v", decoded.Name, decoded.SymbolNames)
+	}
+	if got := decoded.LargeStateGotos[(uint64(1)<<32)|3]; got != 4 {
+		t.Fatalf("decoded LargeStateGotos = %d, want 4", got)
+	}
+}
+
+type contractTokenSource struct {
+	tokens   []gts.Token
+	idx      int
+	closed   int
+	resetCnt int
+	states   []gts.StateID
+	glrCalls int
+	rebuilt  int
+}
+
+func (s *contractTokenSource) Next() gts.Token {
+	if s.idx >= len(s.tokens) {
+		return gts.Token{Symbol: 0}
+	}
+	tok := s.tokens[s.idx]
+	s.idx++
+	return tok
+}
+func (s *contractTokenSource) Close()                         { s.closed++ }
+func (s *contractTokenSource) Reset(source []byte)            { s.resetCnt++; s.idx = 0 }
+func (s *contractTokenSource) SetParserState(st gts.StateID)  { s.states = append(s.states, st) }
+func (s *contractTokenSource) SetGLRStates(st []gts.StateID)  { s.glrCalls++ }
+func (s *contractTokenSource) SupportsIncrementalReuse() bool { return true }
+func (s *contractTokenSource) SkipToByte(offset uint32) gts.Token {
+	for s.idx < len(s.tokens) && s.tokens[s.idx].StartByte < offset {
+		s.idx++
+	}
+	return s.Next()
+}
+func (s *contractTokenSource) SkipToByteWithPoint(offset uint32, pt gts.Point) gts.Token {
+	return s.SkipToByte(offset)
+}
+func (s *contractTokenSource) RebuildTokenSource(source []byte, lang *gts.Language) (gts.TokenSource, error) {
+	s.rebuilt++
+	return &contractTokenSource{tokens: s.tokens}, nil
+}
+
+var (
+	_ gts.TokenSource                 = (*contractTokenSource)(nil)
+	_ gts.ByteSkippableTokenSource    = (*contractTokenSource)(nil)
+	_ gts.PointSkippableTokenSource   = (*contractTokenSource)(nil)
+	_ gts.IncrementalReuseTokenSource = (*contractTokenSource)(nil)
+	_ gts.TokenSourceRebuilder        = (*contractTokenSource)(nil)
+)
+
+func TestFacadeTokenSourceAndOptionsContract(t *testing.T) {
+	lang := buildContractLanguage(nil)
+	src := []byte("42")
+	ts := &contractTokenSource{
+		tokens: []gts.Token{
+			{Symbol: 1, Text: "42", StartByte: 0, EndByte: 2, EndPoint: gts.Point{Column: 2}},
+			{Symbol: 0, StartByte: 2, EndByte: 2, StartPoint: gts.Point{Column: 2}, EndPoint: gts.Point{Column: 2}},
+		},
+	}
+
+	p := gts.NewParser(lang)
+	res, err := p.ParseWith(src, gts.WithTokenSource(ts), gts.WithProfiling())
+	if err != nil {
+		t.Fatalf("ParseWith: %v", err)
+	}
+	defer res.Tree.Release()
+	if ts.closed == 0 || len(ts.states) == 0 {
+		t.Fatalf("optional TokenSource hooks not invoked: closed=%d states=%d", ts.closed, len(ts.states))
+	}
+
+	// Verify custom option closures and ParserPoolOption compile and run cleanly.
+	pool := gts.NewParserPool(lang,
+		gts.WithParserPoolTimeoutMicros(5_000_000),
+		gts.WithParserPoolMemoryBudgetBytes(32<<20),
+		gts.WithParserPoolParseWorkLimits(gts.ParseWorkLimits{NodeLimit: 100_000}),
+	)
+	ptree, err := pool.Parse(src)
+	if err != nil {
+		t.Fatalf("ParserPool.Parse: %v", err)
+	}
+	ptree.Release()
+
+	// Verify QueryOption, HighlighterOption, TaggerOption, OutlinerOption compilation.
+	if _, err := gts.NewQueryWithOptions("(expression) @expr", lang, gts.WithStrictPatternValidation()); err != nil {
+		t.Fatalf("NewQueryWithOptions: %v", err)
+	}
+	if _, err := gts.NewHighlighter(lang, "(expression) @number"); err != nil {
+		t.Fatalf("NewHighlighter: %v", err)
+	}
+	if _, err := gts.NewTagger(lang, "(expression) @name"); err != nil {
+		t.Fatalf("NewTagger: %v", err)
+	}
+	if _, err := gts.NewOutliner(lang, "(expression) @name"); err != nil {
+		t.Fatalf("NewOutliner: %v", err)
+	}
+}
+
+func TestFacadeNodeIdentityNoEditZeroAllocAndErrors(t *testing.T) {
+	lang := grammars.GoLanguage()
+	src := []byte("package p\n\nimport \"fmt\"\n\nfunc Hello(x int) int {\n\tfmt.Println(x)\n\treturn x + 1\n}\n")
+	p := gts.NewParser(lang)
+	tree, err := p.Parse(src)
+	if err != nil {
+		t.Fatalf("Parse Go: %v", err)
+	}
+	defer tree.Release()
+
+	// *Node pointer identity per tree.
+	r1 := tree.RootNode()
+	r2 := tree.RootNode()
+	if r1 == nil || r1 != r2 {
+		t.Fatalf("RootNode pointer identity broken: %p != %p", r1, r2)
+	}
+	if r1.ChildCount() == 0 {
+		t.Fatal("RootNode has no children")
+	}
+	if c1, c2 := r1.Child(0), r1.Child(0); c1 != c2 {
+		t.Fatalf("Child(0) pointer identity broken: %p != %p", c1, c2)
+	}
+
+	// Unchanged-reparse *Tree pointer identity and zero allocations.
+	reparse, err := p.ParseIncremental(src, tree)
+	if err != nil {
+		t.Fatalf("ParseIncremental unchanged: %v", err)
+	}
+	if reparse != tree {
+		t.Fatalf("unchanged reparse returned distinct *Tree: %p != %p", reparse, tree)
+	}
+	if !raceEnabled {
+		allocs := testing.AllocsPerRun(50, func() {
+			same, err := p.ParseIncremental(src, tree)
+			if err != nil || same != tree {
+				t.Fatalf("no-edit reparse failed: same=%v err=%v", same == tree, err)
+			}
+		})
+		if allocs != 0 {
+			t.Fatalf("unchanged ParseIncremental allocated %v allocs/op, want 0", allocs)
+		}
+	}
+
+	// Public understanding/imports/fact-program smoke check + nil receiver safety.
+	var nilTree *gts.Tree
+	if _, ok := nilTree.EnclosingDefinition(0); ok {
+		t.Fatalf("nil Tree.EnclosingDefinition ok = true, want false")
+	}
+	if imps := gts.ExtractImports(tree); len(imps) != 2 || imps[1].Path != "fmt" {
+		t.Fatalf("ExtractImports = %+v, want package + fmt", imps)
+	}
+	if defs := gts.ExtractDefinitionSpans(tree); len(defs) == 0 {
+		t.Fatalf("ExtractDefinitionSpans returned empty slice")
+	}
+	if def, ok := tree.EnclosingDefinition(uint32(len(src) - 10)); !ok || def.Name != "Hello" {
+		t.Fatalf("EnclosingDefinition = (%+v, %v), want Hello", def, ok)
+	}
+	prog, err := gts.NewFactProgram(lang, gts.FactImports|gts.FactDefinitions)
+	if err != nil {
+		t.Fatalf("NewFactProgram: %v", err)
+	}
+	facts := prog.Extract(tree)
+	if len(facts.Imports) != 2 || len(facts.Definitions) == 0 {
+		t.Fatalf("FactProgram.Extract incomplete: imports=%d defs=%d", len(facts.Imports), len(facts.Definitions))
+	}
+
+	// ParseStoppedEarlyError errors.Is and errors.As fidelity.
+	limited := gts.NewParser(lang)
+	limited.SetParseWorkLimits(gts.ParseWorkLimits{NodeLimit: 1})
+	_, stopErr := limited.ParseStrict(src)
+	if !errors.Is(stopErr, gts.ErrParseStoppedEarly) {
+		t.Fatalf("ParseStrict with NodeLimit=1: err=%v, want ErrParseStoppedEarly", stopErr)
+	}
+	var stopped *gts.ParseStoppedEarlyError
+	if !errors.As(stopErr, &stopped) || stopped.Reason != gts.ParseStopNodeLimit {
+		t.Fatalf("errors.As ParseStoppedEarlyError failed: err=%v stopped=%+v", stopErr, stopped)
+	}
+}
+
+func TestFactWalkLinearArenaPeakCap(t *testing.T) {
+	const paramCount = 250
+	var b strings.Builder
+	b.WriteString("package p\n\nfunc Wide(")
+	for i := 0; i < paramCount; i++ {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		fmt.Fprintf(&b, "p%d int", i)
+	}
+	b.WriteString(") int {\n\treturn Wide(")
+	for i := 0; i < paramCount; i++ {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		fmt.Fprintf(&b, "p%d", i)
+	}
+	b.WriteString(")\n}\n")
+	src := []byte(b.String())
+
+	entry := grammars.DetectLanguageByName("go")
+	if entry == nil {
+		t.Fatal("go grammar entry not found")
+	}
+	lang := entry.Language()
+	p := gts.NewParser(lang)
+	tree, err := p.Parse(src)
+	if err != nil {
+		t.Fatalf("Parse Go: %v", err)
+	}
+	defer tree.Release()
+
+	prog, err := gts.NewFactProgramWithOptions(lang, gts.FactAll|gts.FactDeclarations|gts.FactSignatures|gts.FactCallArguments,
+		gts.WithDeclarationRules(grammars.DeclarationRules(*entry)),
+		gts.WithSignatureRules(grammars.SignatureRules(*entry)),
+		gts.WithCallArgumentRules(grammars.CallArgumentRules(*entry)),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peakCap, ok := gts.CcoreTestFactWalkPeakCap(tree, prog)
+	if !ok {
+		t.Fatal("CcoreTestFactWalkPeakCap returned ok=false")
+	}
+	if peakCap > 2048 {
+		t.Fatalf("coreFactWalk peak vals cap = %d for %d params; expected O(k) <= 2048", peakCap, paramCount)
 	}
 }

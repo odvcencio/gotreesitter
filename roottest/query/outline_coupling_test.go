@@ -16,9 +16,9 @@ import (
 // The static scan below reads exactly these files, so a new outline source
 // file must be added here or the scan will not cover it.
 var outlineSourceFiles = []string{
-	"outline.go",
-	"outline_owner.go",
-	"outline_report.go",
+	"internal/engine/outline.go",
+	"internal/engine/outline_owner.go",
+	"internal/engine/outline_report.go",
 }
 
 // outlineForbiddenIdentifiers names the parser-core surfaces the outline must
@@ -71,28 +71,35 @@ func TestOutlineSourceHasNoParserCoreCoupling(t *testing.T) {
 // scan that reads a stale file list is the exact failure this repository has
 // seen before: a test that exists, passes, and covers nothing.
 func TestOutlineSourceScanCoversEveryOutlineFile(t *testing.T) {
-	entries, err := os.ReadDir(outlineRepositoryRoot(t))
-	if err != nil {
-		t.Fatalf("read package directory: %v", err)
-	}
+	root := outlineRepositoryRoot(t)
 	listed := map[string]bool{}
 	for _, file := range outlineSourceFiles {
 		listed[file] = true
 	}
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasPrefix(name, "outline") || !strings.HasSuffix(name, ".go") {
-			continue
+	for _, dir := range []string{"", "internal/engine"} {
+		entries, err := os.ReadDir(filepath.Join(root, dir))
+		if err != nil {
+			t.Fatalf("read package directory %q: %v", dir, err)
 		}
-		if strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		if !listed[name] {
-			t.Errorf("%s carries outline code but is missing from outlineSourceFiles, so the coupling scan skips it", name)
+		for _, entry := range entries {
+			name := entry.Name()
+			if entry.IsDir() || !strings.HasPrefix(name, "outline") || !strings.HasSuffix(name, ".go") {
+				continue
+			}
+			if strings.HasSuffix(name, "_test.go") {
+				continue
+			}
+			rel := name
+			if dir != "" {
+				rel = dir + "/" + name
+			}
+			if !listed[rel] {
+				t.Errorf("%s carries outline code but is missing from outlineSourceFiles, so the coupling scan skips it", rel)
+			}
 		}
 	}
 	for _, file := range outlineSourceFiles {
-		if _, err := os.Stat(filepath.Join(outlineRepositoryRoot(t), file)); err != nil {
+		if _, err := os.Stat(filepath.Join(root, file)); err != nil {
 			t.Errorf("outlineSourceFiles names %s, which does not exist: %v", file, err)
 		}
 	}

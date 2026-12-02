@@ -316,7 +316,7 @@ func (p *FactProgram) ExtractBound(tree *BoundTree) FactSet {
 	if tree == nil {
 		return p.Extract(nil)
 	}
-	return p.Extract(tree.tree)
+	return p.Extract(boundTreeInner(tree))
 }
 
 func (p *FactProgram) compileFields() {
@@ -557,7 +557,7 @@ func (p *FactProgram) extractNode(n *Node, source []byte, importsActive bool, fa
 
 	childCount := nodeChildCountNoMaterialize(n)
 	for i := 0; i < childCount; i++ {
-		p.extractNode(nodeChildAtForReason(n, i, materializeForParentAPI), source, descendImports, facts)
+		p.extractNode(nodeChildAtForParentAPI(n, i), source, descendImports, facts)
 	}
 }
 
@@ -590,7 +590,7 @@ func (p *FactProgram) callRef(n *Node, source []byte) (CallRef, bool) {
 	if target == nil {
 		childCount := nodeChildCountNoMaterialize(n)
 		for i := 0; i < childCount; i++ {
-			child := nodeChildAtForReason(n, i, materializeForParentAPI)
+			child := nodeChildAtForParentAPI(n, i)
 			if child == nil || p.instruction(child)&factRoleCallTargetSkip != 0 {
 				continue
 			}
@@ -666,7 +666,7 @@ func factChildByField(n *Node, field FieldID) *Node {
 	childCount := nodeChildCountNoMaterialize(n)
 	for i := 0; i < childCount; i++ {
 		if nodeFieldIDAt(n, i) == field {
-			return nodeChildAtForReason(n, i, materializeForParentAPI)
+			return nodeChildAtForParentAPI(n, i)
 		}
 	}
 	return nil
@@ -681,7 +681,7 @@ func (p *FactProgram) firstDescendantWithRole(n *Node, role factInstruction) *No
 	}
 	childCount := nodeChildCountNoMaterialize(n)
 	for i := 0; i < childCount; i++ {
-		if found := p.firstDescendantWithRole(nodeChildAtForReason(n, i, materializeForParentAPI), role); found != nil {
+		if found := p.firstDescendantWithRole(nodeChildAtForParentAPI(n, i), role); found != nil {
 			return found
 		}
 	}
@@ -698,7 +698,7 @@ func (p *FactProgram) lastDescendantWithRole(n *Node, role factInstruction) *Nod
 	}
 	childCount := nodeChildCountNoMaterialize(n)
 	for i := 0; i < childCount; i++ {
-		if childFound := p.lastDescendantWithRole(nodeChildAtForReason(n, i, materializeForParentAPI), role); childFound != nil {
+		if childFound := p.lastDescendantWithRole(nodeChildAtForParentAPI(n, i), role); childFound != nil {
 			found = childFound
 		}
 	}
@@ -776,7 +776,7 @@ func (r publicFactReader) NodeSymbol(n *Node) uint16  { return uint16(n.Symbol()
 func (r publicFactReader) NodeParent(n *Node) *Node   { return n.Parent() }
 func (r publicFactReader) NodeChildCount(n *Node) int { return nodeChildCountNoMaterialize(n) }
 func (r publicFactReader) NodeChild(n *Node, i int) *Node {
-	return nodeChildAtForReason(n, i, materializeForParentAPI)
+	return nodeChildAtForParentAPI(n, i)
 }
 func (r publicFactReader) NodeField(n *Node, i int) uint16   { return uint16(nodeFieldIDAt(n, i)) }
 func (r publicFactReader) NodeMissing(n *Node) bool          { return n.IsMissing() }
@@ -853,39 +853,30 @@ func (w *coreFactWalk) init(rd ccore.NodeReader, lang *Language, root *Node) (co
 	w.parents = append(w.parents[:0], 0)
 	w.kids = append(w.kids[:0], coreKidSpan{})
 	w.stack = w.stack[:0]
-	if root == nil || root.value.H == 0 {
+	var chainBuf [32]ccore.Node
+	chain, ok := nodeCoreChain(root, chainBuf[:0])
+	if !ok || len(chain) == 0 {
 		return 0, false
 	}
-	if root.parent == nil {
-		w.vals = append(w.vals, root.value)
+	if len(chain) == 1 {
+		w.vals = append(w.vals, chain[0])
 		w.parents = append(w.parents, 0)
 		w.kids = append(w.kids, coreKidSpan{})
 		return 1, true
 	}
-	var chainBuf [32]*Node
-	chain := chainBuf[:0]
-	for cur := root; cur != nil; cur = cur.parent {
-		if cur.owner != root.owner || cur.value.H == 0 {
-			return 0, false
-		}
-		chain = append(chain, cur)
-	}
-	for i, j := 0, len(chain)-1; i < j; i, j = i+1, j-1 {
-		chain[i], chain[j] = chain[j], chain[i]
-	}
-	w.vals = append(w.vals, chain[0].value)
+	w.vals = append(w.vals, chain[0])
 	w.parents = append(w.parents, 0)
 	w.kids = append(w.kids, coreKidSpan{})
 	cur := coreFactID(1)
 	for step := 0; step < len(chain)-1; step++ {
 		w.EnterNode(cur)
-		ord := int(chain[step+1].value.Ordinal)
+		ord := int(chain[step+1].Ordinal)
 		next := w.NodeChild(cur, ord)
 		if next == 0 {
 			return 0, false
 		}
 		nv := w.vals[next]
-		if nv.H == 0 || nv.H != chain[step+1].value.H || nv.Start != chain[step+1].value.Start {
+		if nv.H == 0 || nv.H != chain[step+1].H || nv.Start != chain[step+1].Start {
 			return 0, false
 		}
 		cur = next

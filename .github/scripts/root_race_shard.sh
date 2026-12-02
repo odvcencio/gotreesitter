@@ -39,7 +39,7 @@ load_isolated_targets() {
 
 load_targets() {
   mapfile -t root_targets < <(
-    go test -race . -list '^(Test|Example|Fuzz)' |
+    go test -race ./internal/engine -list '^(Test|Example|Fuzz)' |
       awk '/^(Test|Example|Fuzz)/ { print }' |
       LC_ALL=C sort -u
   )

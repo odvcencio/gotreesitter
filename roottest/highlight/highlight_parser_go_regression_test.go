@@ -9,9 +9,9 @@ import (
 )
 
 func TestHighlightParserGoRealFile(t *testing.T) {
-	src, err := os.ReadFile("../../ccore_bind.go")
+	src, err := os.ReadFile("../../internal/engine/ccore_bind.go")
 	if err != nil {
-		t.Fatalf("read ccore_bind.go: %v", err)
+		t.Fatalf("read internal/engine/ccore_bind.go: %v", err)
 	}
 
 	entry := grammars.DetectLanguage("ccore_bind.go")

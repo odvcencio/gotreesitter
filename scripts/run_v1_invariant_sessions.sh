@@ -31,7 +31,7 @@ import hashlib, json, os, sys
 files = {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(Path('.').rglob('*.go')) if p.is_file()}
 Path(sys.argv[1]).write_text(json.dumps({'source_sha': os.environ.get('GTS_V1_SOURCE_SHA'), 'go_files': files}, sort_keys=True) + '\n')
 PYCODE
-go test -c -o "$evidence/root.test" . > "$evidence/root-build.log" 2>&1
+go test -c -o "$evidence/root.test" ./internal/engine > "$evidence/root-build.log" 2>&1
 go build -o "$evidence/ledger" ./cmd/perfcounterledger > "$evidence/ledger-build.log" 2>&1
 "$evidence/ledger" --write --output "$evidence/counters.json" > "$evidence/counter-build.log" 2>&1
 python3 - "$evidence" <<'PYCODE'

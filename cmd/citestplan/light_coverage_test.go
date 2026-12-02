@@ -104,8 +104,8 @@ func TestPackagesNoRaceCoversEveryRaceLane(t *testing.T) {
 			correctness = step.Run
 		}
 	}
-	if !regexp.MustCompile(`(?m)^go test \. \./grammars \./grammars/runtime \./roottest/admission \./roottest/bench \./roottest/parse -count=1 `).MatchString(correctness) {
-		t.Fatalf("draft-correctness must run ./grammars ./grammars/runtime ./roottest/admission ./roottest/parse in full:\n%s", correctness)
+	if !regexp.MustCompile(`(?m)^go test \. \./internal/engine \./grammars \./grammars/runtime \./roottest/admission \./roottest/bench \./roottest/parse -count=1 `).MatchString(correctness) {
+		t.Fatalf("draft-correctness must run ./internal/engine ./grammars ./grammars/runtime ./roottest/admission ./roottest/parse in full:\n%s", correctness)
 	}
 
 	var stableSkip, step gateWorkflowStep
@@ -201,7 +201,7 @@ func TestCcoreScopeCoversCoreImports(t *testing.T) {
 	if err != nil || count == 0 {
 		t.Fatalf("walk internal/ccore: %d files, %v", count, err)
 	}
-	for _, src := range []string{"ccore_bind.go", "ccore_scanner.go"} {
+	for _, src := range []string{"internal/engine/ccore_bind.go", "internal/engine/ccore_scanner.go"} {
 		matches(src)
 		file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(root, src), nil, parser.ImportsOnly)
 		if err != nil {
@@ -226,7 +226,8 @@ func TestCcoreScopeCoversCoreImports(t *testing.T) {
 		}
 	}
 	for _, rel := range []string{
-		"tree.go", "cursor.go", "arena.go", "external.go", "internal/scanner/external_lexer.go", "parser_cold_state.go", "query_reader.go",
+		"tree.go", "external.go", "internal/scanner/external_lexer.go",
+		"internal/engine/cursor.go", "internal/engine/arena.go", "internal/engine/parser_cold_state.go", "internal/engine/query_reader.go",
 		"grammars/runtime/python_scanner.go", "grammars/runtime/python_scanner_shared.go",
 		"grammars/runtime/typescript_scanner_c.go", "grammars/runtime/tsx_scanner.go",
 		"grammars/grammar_blobs/json.bin", "testdata/ccore_certificates.json",
