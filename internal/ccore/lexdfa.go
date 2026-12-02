@@ -637,7 +637,10 @@ func scanKeywordAscii16(states []lexState, ascii [][128]int16, src []byte, start
 	for uint(curState) < uint(len(states)) {
 		st := &states[curState]
 		if st.acceptToken > 0 || st.flags != 0 {
-			if st.acceptToken > 0 || st.flags&(lexFlagSkip|lexFlagAcceptEnd) != 0 || (st.flags&lexFlagAcceptEOF != 0 && scanPos >= len(src)) {
+			if st.flags&lexFlagAcceptEnd != 0 {
+				return 0, 0, false
+			}
+			if st.acceptToken > 0 || st.flags&lexFlagSkip != 0 || (st.flags&lexFlagAcceptEOF != 0 && scanPos >= len(src)) {
 				if acceptPos < 0 || st.acceptPriority < acceptPrio || (st.acceptPriority == acceptPrio && scanPos >= acceptPos) {
 					acceptPos = scanPos
 					acceptSym = st.acceptToken

@@ -129,10 +129,34 @@ func (c *ScannerCursor) Advance() (rune, uint32) {
 	return r, width
 }
 
+// resetIncludedCursor mirrors C/lexer.c:424-428 ts_lexer_reset: when the lexer
+// is already at position.bytes, it keeps the existing cursor (preserving a
+// position past the last included range left by a multi-byte UTF-8 rune that
+// crossed the range boundary) instead of running ts_lexer_goto again.
+func (p *Parser) resetIncludedCursor(at Length) includedCursor {
+	if p.includedLexValid && at.bytes == p.includedLexPos.bytes {
+		return includedCursor{
+			src:    p.src,
+			ranges: p.includedRanges,
+			pos:    p.includedLexPos,
+			index:  p.includedLexIndex,
+		}
+	}
+	c := newIncludedCursor(p.src, p.includedRanges, at)
+	p.setIncludedCursor(c)
+	return c
+}
+
+func (p *Parser) setIncludedCursor(c includedCursor) {
+	p.includedLexPos = c.pos
+	p.includedLexIndex = c.index
+	p.includedLexValid = true
+}
+
 // scanIncludedDFA walks the same tables as scanDFA with the range cursor.
 // Dispatch stays outside scanDFA so ordinary scanning keeps its ASCII run
 // loop. The second result distinguishes the end token from a skipped run.
-func scanIncludedDFA(states []LexDFAState, ascii [][128]int32, ascii16 [][128]int16, c includedCursor, startState uint32, out *Token, fail *[2]Length) (bool, bool) {
+func scanIncludedDFA(states []LexDFAState, ascii [][128]int32, ascii16 [][128]int16, c *includedCursor, startState uint32, out *Token, fail *[2]Length) (bool, bool) {
 	if c.pos.bytes == 0 {
 		if r, width := c.lookahead(); r == '\ufeff' {
 			c.advance(r, width)

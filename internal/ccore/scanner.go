@@ -333,9 +333,14 @@ func (p *Parser) lexExternal(version int, parseState uint16, mode LexMode, cur L
 		}
 		found = p.scanner.Scan(p.src, scanPos, scanRow, scanCol, prev, valid, e.buf, res)
 	} else {
-		cursor := ScannerCursor{newIncludedCursor(p.src, p.includedRanges, cur)}
-		scanStart = cursor.Position()
-		found = p.scanner.(RangedExtScanner).ScanIncluded(p.src, cursor, prev, valid, e.buf, res)
+		// C/parser.c:529 + C/lexer.c:424-428 ts_lexer_reset: reuse the current
+		// included-range cursor when already at cur.bytes (preserving a position
+		// past the last range after a multi-byte rune crossed its end). On a
+		// failed scan or ignored empty token, C/parser.c:589 resets back to
+		// current_position (scanStart), which resetIncludedCursor already holds.
+		cursor := p.resetIncludedCursor(cur)
+		scanStart = cursor.pos
+		found = p.scanner.(RangedExtScanner).ScanIncluded(p.src, ScannerCursor{cursor}, prev, valid, e.buf, res)
 	}
 	*calledGetColumn = *calledGetColumn || res.DidGetColumn
 	if res.LookaheadEnd > *lookaheadEnd { // ts_lexer_finish
@@ -371,6 +376,21 @@ func (p *Parser) lexExternal(version int, parseState uint16, mode LexMode, cur L
 				p.log("ignore_empty_external_token symbol:%s", p.symName(tok.Symbol))
 			}
 			return false
+		}
+	}
+	if p.includedRanges != nil {
+		lastEnd := p.includedRanges[len(p.includedRanges)-1].EndByte
+		if tok.EndByte > lastEnd {
+			p.setIncludedCursor(includedCursor{
+				src:    p.src,
+				ranges: p.includedRanges,
+				pos:    NewLength(tok.EndByte, tok.EndRow, tok.EndCol),
+				index:  len(p.includedRanges),
+			})
+		} else {
+			// An external scan that succeeded inside the ranges may have advanced
+			// past tok.EndByte; invalidate so the next lex runs ts_lexer_goto.
+			p.includedLexValid = false
 		}
 	}
 	out.tok, out.changed = tok, changed

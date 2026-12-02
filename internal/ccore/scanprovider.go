@@ -75,7 +75,7 @@ func (s *TableScan) Scan(lexState uint32, pos int, row, col uint32, out *Token, 
 // ScanIncluded implements RangedScanProvider.
 func (s *TableScan) ScanIncluded(lexState uint32, cursor ScannerCursor, out *Token, fail *[2]Length) (bool, bool) {
 	s.calls++
-	return scanIncludedDFA(s.states, s.ascii, s.ascii16, cursor.includedCursor, lexState, out, fail)
+	return scanIncludedDFA(s.states, s.ascii, s.ascii16, &cursor.includedCursor, lexState, out, fail)
 }
 
 // StreamToken is one pre-tokenized token supplied by a caller TokenStream.

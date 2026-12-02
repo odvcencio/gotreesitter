@@ -1,0 +1,15 @@
+# Graduation input for the Nushell gate: clean code that pinned C parses without an error node.
+let header = "fixture"
+@@repeat
+def compute-total [base: int, delta: int] {
+  let sum = ($base + $delta)
+  if ($sum > 100) {
+    100
+  } else {
+    $sum
+  }
+}
+
+let items = [1 2 3] | each {|x| $x * 2 }
+@@end
+let final = (compute-total 10 20)

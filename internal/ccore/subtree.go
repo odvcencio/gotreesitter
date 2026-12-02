@@ -1483,7 +1483,8 @@ func (p *Parser) findMultiBitsInto() ([]Handle, bool, bool) {
 	if cap(p.reachBits) < words {
 		p.reachBits = mk[uint64](&p.led, words) // reserved before it is made; bufferBytes counts it from then on
 	}
-	marks := p.reachBits[:words]
+	p.reachBits = p.reachBits[:words]
+	marks := p.reachBits
 	clear(marks)
 	stack := p.scratch[:0]
 	nInline := 0
@@ -1609,13 +1610,35 @@ func (p *Parser) balance() bool {
 		stack := p.scratch[:0]
 		tmp := p.compressTmp[:0]
 		ledActive := p.led.Active()
+		anyZero := false
+		trackVisited := len(repeats) > 1
 		if ledActive {
-			defer func() { p.scratch, p.compressTmp, p.seen = stack[:0], tmp[:0], p.seen[:0] }()
+			defer func() {
+				if anyZero && !p.fresh {
+					p.clearNewMarks()
+				}
+				p.scratch, p.compressTmp, p.seen = stack[:0], tmp[:0], p.seen[:0]
+			}()
 		}
 		for _, root := range repeats {
 			rr := p.rec(root)
 			if rr.repeatDepth == 0 {
 				continue
+			}
+			// C/parser.c:1919-1974 ts_parser__balance_subtree visits each node at
+			// most once. When an earlier root compressed through a same-symbol
+			// repeatDepth==0 node (zeroHasSymChild), its walk may already have
+			// balanced a descendant that findMulti also listed in repeats; skip
+			// it here instead of compressing it a second time.
+			if anyZero {
+				if p.fresh {
+					idx := uint32(root >> 1)
+					if p.reachBits[idx>>6]&(uint64(1)<<(idx&63)) == 0 {
+						continue
+					}
+				} else if rr.flags&heapMark != 0 {
+					continue
+				}
 			}
 			sym := rr.symbol
 			zeroHasSymChild := false
@@ -1630,6 +1653,14 @@ func (p *Parser) balance() bool {
 				tree := stack[len(stack)-1]
 				stack = stack[:len(stack)-1]
 				r := p.rec(tree)
+				if zeroHasSymChild && trackVisited {
+					if p.fresh {
+						idx := uint32(tree >> 1)
+						p.reachBits[idx>>6] &^= uint64(1) << (idx & 63)
+					} else {
+						r.flags |= heapMark
+					}
+				}
 				k := p.kidSpan(r.childrenStart, r.childCount)
 				var r1, r2 *rec
 				compressed := false
@@ -1657,6 +1688,7 @@ func (p *Parser) balance() bool {
 						for i := (d1 - d2) / 2; i > 0; i /= 2 {
 							if p.compress(tree, i, &tmp) {
 								zeroHasSymChild = true
+								anyZero = true
 							}
 							p.compressions++
 							if ledActive { // C/parser.c:1952, scaled by the compression size
@@ -1699,7 +1731,12 @@ func (p *Parser) balance() bool {
 				}
 			}
 		}
-		p.scratch, p.compressTmp, p.seen = stack[:0], tmp[:0], p.seen[:0]
+		if !ledActive {
+			if anyZero && !p.fresh {
+				p.clearNewMarks()
+			}
+			p.scratch, p.compressTmp, p.seen = stack[:0], tmp[:0], p.seen[:0]
+		}
 		return true
 	}
 	p.seen = p.seen[:0]
