@@ -147,10 +147,16 @@ func (p *captureListPool[N]) reset() {
 	}
 }
 
-// trim clears pooled capture lists and releases oversized pool arrays or
+// trim resets pooled capture lists and releases oversized pool arrays or
 // per-list capture buffers so a single large execution does not keep peak
 // memory resident across subsequent small calls.
-func (p *captureListPool[N]) trim(maxLists, maxListCap int) {
+//
+// When clearEntries is false (used by (*Cursor).ClearTree, where N is the
+// pointer-free value type ccore.Node), retained slices are resliced to length 0
+// without zeroing their backing arrays so a previously returned Match.Captures
+// slice remains readable until the next NextMatch, NextCapture, RemoveMatch, or
+// Exec call on the cursor.
+func (p *captureListPool[N]) trim(maxLists, maxListCap int, clearEntries bool) {
 	if cap(p.lists) > maxLists || cap(p.active) > maxLists || cap(p.freeIDStack) > maxLists {
 		p.lists = nil
 		p.active = nil
@@ -162,7 +168,9 @@ func (p *captureListPool[N]) trim(maxLists, maxListCap int) {
 		if cap(p.lists[i]) > maxListCap {
 			p.lists[i] = nil
 		} else {
-			clear(p.lists[i])
+			if clearEntries {
+				clear(p.lists[i])
+			}
 			p.lists[i] = p.lists[i][:0]
 		}
 		p.active[i] = false
@@ -373,7 +381,7 @@ func (c *Cursor) ClearTree() {
 		endByte:    math.MaxUint32,
 	}
 	c.pool.maxCaptureListCount = math.MaxUint32
-	c.pool.trim(cursorMaxRetainedCaptureLists, cursorMaxRetainedCaptureListCap)
+	c.pool.trim(cursorMaxRetainedCaptureLists, cursorMaxRetainedCaptureListCap, false)
 	c.tc.reader = ccore.NodeReader{}
 	c.tc.lang = nil
 	c.tc.rootAlias = 0
