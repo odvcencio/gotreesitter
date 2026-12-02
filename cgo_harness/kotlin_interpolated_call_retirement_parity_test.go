@@ -89,10 +89,10 @@ func TestKotlinInterpolatedCallRetirementLockedCRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(incremental.Release)
-	if !profile.ReuseUnsupported || profile.ReuseUnsupportedReason != "external_scanner_unsupported" || profile.OldTreeReuseRoute || profile.ReusedSubtrees != 0 || profile.ReusedBytes != 0 {
-		t.Fatalf("incremental fallback receipt changed: %+v", profile)
+	if profile.ReuseUnsupported || !profile.OldTreeReuseRoute || profile.ReusedSubtrees == 0 || profile.ReusedBytes == 0 {
+		t.Fatalf("incremental Kotlin reuse receipt changed: %+v", profile)
 	}
-	assertKotlinInterpolatedCallLockedCExact(t, "incremental-fresh-fallback", incremental, language, cTree)
+	assertKotlinInterpolatedCallLockedCExact(t, "incremental", incremental, language, cTree)
 }
 
 func assertKotlinInterpolatedCallLockedCExact(t *testing.T, route string, tree *gotreesitter.Tree, language *gotreesitter.Language, cTree *sitter.Tree) {
