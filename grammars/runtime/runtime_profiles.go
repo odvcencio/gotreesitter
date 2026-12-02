@@ -95,7 +95,7 @@ var builtinLanguageRuntimeProfiles = map[string]builtinLanguageRuntimeProfile{
 	// Exact link comparisons retain async generic-arrow histories until selection.
 	"typescript": {
 		exactStackNodeEquivalence:    true,
-		blobSHA256:                   mustRuntimeProfileSHA256("3e0f81584b60292daf0687cd54eefc50146a28a5bf7d3f1cc2c537d683c5c53e"),
+		blobSHA256:                   mustRuntimeProfileSHA256("6e5a6df26840679a8e365b5140ded375bda3921a265138d1334d296b50f6b0db"),
 		compactPackedGSSVersionOrder: true,
 		conflictActionVersionOrder:   true,
 	},
@@ -104,7 +104,7 @@ var builtinLanguageRuntimeProfiles = map[string]builtinLanguageRuntimeProfile{
 	// Issue #1443 certifies the conflict rule without packed reduction ordering.
 	"tsx": {
 		exactStackNodeEquivalence:  true,
-		blobSHA256:                 mustRuntimeProfileSHA256("4642dc6a95190584d30ef1928c8dc8b2d72f1b025ef2acaa846090e2b951f42b"),
+		blobSHA256:                 mustRuntimeProfileSHA256("4935ded0664f937beaf558e72ad86a2559418d57d4f548cd203e66a5cf6270a2"),
 		conflictActionVersionOrder: true,
 	},
 	// The Agda table's repetition shift at state 4039 on `id` must decline so
@@ -202,31 +202,14 @@ var builtinLanguageRuntimeProfiles = map[string]builtinLanguageRuntimeProfile{
 		blobSHA256:                mustRuntimeProfileSHA256("c04e841cf500f2b213d699681930a16f3c5f0e74e60f8a4488c36c38015bc09f"),
 		exactStackNodeEquivalence: true,
 	},
-	// JavaScript's speculative automatic forest phase is bounded separately
-	// from the production fallback. The exact locked corpus retained identical
-	// trees and outcomes across all files while cutting aggregate allocations;
-	// explicit forest parsing and non-certified languages keep the full budget.
-	//
-	// The same exact artifact certifies the complete pinned compact recovery
-	// frontier. All eight witnesses route with exact C parity. State 1042 keeps
-	// its mixed closure because js_log_3 and its 2,954-case mutation sweep match
-	// C there. Other mixed states decline instead of losing reduction versions.
+	// The javascript blob is built from the Go DSL by internal/tablebuild.
+	// It carries no compact recovery or converged-split grants: those were
+	// certified against the earlier ts2go blob's state numbers and say nothing
+	// about these tables. It keeps the speculative automatic forest memory
+	// allowance, which bounds the legacy speculative forest phase.
 	"javascript": {
-		blobSHA256:                        mustRuntimeProfileSHA256("6706f93890f24d8ea90d6a140df5dde29c02ec8a3213bae16e8cc4df37e33ee0"),
-		automaticForestMemoryAllowance:    javascriptAutomaticForestMemoryAllowance,
-		compactConvergedSplitDrops:        true,
-		compactStrategy2ErrorRegion:       true,
-		compactS3MixedShiftReduceStates:   []gotreesitter.StateID{1042},
-		compactMissingTokenInsertion:      true,
-		compactRecoveryTrailingRetirement: true,
-		compactRecoveryErrorModeKeyword:   true,
-		compactRecoveryTerminalAliases: []compactRecoveryTerminalAliasProfile{
-			{resumeState: 20, resumeSymbol: "class", aliasSymbol: "property_identifier"},
-			{resumeState: 231, resumeSymbol: "+", aliasSymbol: "property_identifier"},
-			{resumeState: 1042, resumeSymbol: "_automatic_semicolon", aliasSymbol: "property_identifier"},
-			{resumeState: 1367, resumeSymbol: "{", aliasSymbol: "property_identifier"},
-		},
-		compactRecoveryPlainFirst: true,
+		blobSHA256:                     mustRuntimeProfileSHA256("9070c7af938b4bf4d8728e081ea6423e3ab02e5bbb13bdbf85172d7f0d82e2d5"),
+		automaticForestMemoryAllowance: javascriptAutomaticForestMemoryAllowance,
 	},
 	// The locked Scala artifact certifies S5 missing insertion through a
 	// physical graph-head merge and a per-version lexer split. It also certifies

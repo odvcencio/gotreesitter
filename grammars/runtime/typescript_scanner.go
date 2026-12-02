@@ -38,16 +38,16 @@ const (
 // by-name) binding is required; the same pattern is used by the
 // javascript/kotlin/python/swift/dart/rust/hcl scanners.
 const (
-	tsSymAutoSemicolon   gotreesitter.Symbol = 160
-	tsSymTemplateChars   gotreesitter.Symbol = 161
-	tsSymTernaryQmark    gotreesitter.Symbol = 162
-	tsSymHtmlComment     gotreesitter.Symbol = 163
+	tsSymAutoSemicolon   gotreesitter.Symbol = 161
+	tsSymTemplateChars   gotreesitter.Symbol = 162
+	tsSymTernaryQmark    gotreesitter.Symbol = 163
+	tsSymHtmlComment     gotreesitter.Symbol = 164
 	tsSymLogicalOr       gotreesitter.Symbol = 72
 	tsSymEscapeSequence  gotreesitter.Symbol = 103
 	tsSymRegexPattern    gotreesitter.Symbol = 108
-	tsSymJsxText         gotreesitter.Symbol = 164
-	tsSymFuncSigAutoSemi gotreesitter.Symbol = 165
-	tsSymErrorRecovery   gotreesitter.Symbol = 166
+	tsSymJsxText         gotreesitter.Symbol = 165
+	tsSymFuncSigAutoSemi gotreesitter.Symbol = 166
+	tsSymErrorRecovery   gotreesitter.Symbol = 167
 )
 
 // tsDefaultSymTable mirrors the tsTok* index order above.

@@ -1,0 +1,31 @@
+diff --git a/grammar.js b/grammar.js
+index 7ca23ff..9e03298 100644
+--- a/grammar.js
++++ b/grammar.js
+@@ -861,7 +861,7 @@ module.exports = grammar({
+       )),
+       prec('template_call', seq(
+         field('function', choice($.primary_expression, $.new_expression)),
+-        field('arguments', $.template_string),
++        field('arguments', alias($._tagged_template_string, $.template_string)),
+       )),
+       prec('member', seq(
+         field('function', $.primary_expression),
+@@ -1298,6 +1298,17 @@ module.exports = grammar({
+     ),
+ 
+     _semicolon: $ => choice($._automatic_semicolon, ';'),
++
++    _tagged_template_string: $ => seq(
++      '`',
++      repeat(choice(
++        alias($._template_chars, $.string_fragment),
++        $.escape_sequence,
++        alias(token.immediate(prec(-1, seq('\\', /[xu]/))), $.string_fragment),
++        $.template_substitution,
++      )),
++      '`',
++    ),
+   },
+ });
+ 

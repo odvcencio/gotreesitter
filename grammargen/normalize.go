@@ -307,6 +307,48 @@ func (st *symbolTable) uniqueInternalSymbolName(base string) string {
 }
 
 // Normalize transforms a Grammar into a NormalizedGrammar.
+// lowerRuleForLegacyNormalize unwraps RuleReserved wrappers and resolves
+// named precedences (Rule.Value != "" with Rule.Prec == 0) to their numeric
+// values from Grammar.Precedences for the legacy normalization pipeline.
+func lowerRuleForLegacyNormalize(r *Rule, namedPrecs map[string]int) *Rule {
+	if r == nil {
+		return nil
+	}
+	if r.Kind == RuleReserved {
+		if len(r.Children) > 0 {
+			return lowerRuleForLegacyNormalize(r.Children[0], namedPrecs)
+		}
+		return Blank()
+	}
+	needsCopy := (r.Kind == RulePrec || r.Kind == RulePrecLeft || r.Kind == RulePrecRight) && r.Value != "" && r.Prec == 0
+	var newChildren []*Rule
+	for i, c := range r.Children {
+		lc := lowerRuleForLegacyNormalize(c, namedPrecs)
+		if lc != c {
+			if newChildren == nil {
+				newChildren = make([]*Rule, len(r.Children))
+				copy(newChildren, r.Children[:i])
+			}
+		}
+		if newChildren != nil {
+			newChildren[i] = lc
+		}
+	}
+	if !needsCopy && newChildren == nil {
+		return r
+	}
+	cp := *r
+	if newChildren != nil {
+		cp.Children = newChildren
+	}
+	if needsCopy {
+		if val, ok := namedPrecs[r.Value]; ok {
+			cp.Prec = val
+		}
+	}
+	return &cp
+}
+
 func Normalize(g *Grammar) (*NormalizedGrammar, error) {
 	if len(g.RuleOrder) == 0 {
 		return nil, fmt.Errorf("grammar has no rules")
@@ -320,11 +362,14 @@ func Normalize(g *Grammar) (*NormalizedGrammar, error) {
 	}
 
 	// Shallow-clone g so later phases (e.g. liftInlineTokens) that write
-	// back into g.Rules don't mutate the caller's Grammar.
+	// back into g.Rules don't mutate the caller's Grammar. Also lower
+	// TableBuilderTreeSitter-only rule annotations (RuleReserved and named
+	// precedences without a pre-resolved integer Prec) for the legacy pipeline.
 	gCopy := *g
+	namedPrecs := buildNamedPrecMapFromLevels(g.Precedences)
 	gCopy.Rules = make(map[string]*Rule, len(g.Rules))
 	for k, v := range g.Rules {
-		gCopy.Rules[k] = v
+		gCopy.Rules[k] = lowerRuleForLegacyNormalize(v, namedPrecs)
 	}
 	g = &gCopy
 

@@ -13,7 +13,12 @@ confirmed correctness gap that must be shipped before its next release.
 - accepts predefined type keywords and `keyof` as required and optional tuple
   labels;
 - accepts type arguments on tagged template calls, such as
-  ``tag<string[]>`text` ``; and
+  ``tag<string[]>`text` ``;
+- accepts ES2018 tagged-template invalid backslash escapes (such as
+  ``String.raw`\x` ``, ``String.raw`\u945` ``, and
+  ``String.raw`C:\Users\a b\.t3\x` ``) via `_tagged_template_string` aliased
+  to `template_string`, while keeping strict escapes in regular strings and
+  untagged templates (#1669 / tree-sitter-javascript#337); and
 - accepts `unique` as an expression identifier while preserving `unique symbol`.
 
 Required and optional tuple names use the identifier token, single-word
@@ -43,9 +48,18 @@ same text and passes the entity boundary tests.
 applied to the JavaScript scanner (`src/scanner.c`). It keeps a bare ampersand
 inside JSX text, such as `<p>Org & Team</p>` and `<p>AT&T</p>`, and leaves a
 complete HTML character reference such as `&amp;` as its own token. It changes
-only the scanner, so `parser.c` and the blob stay as pinned, and the oracle
-builds and the Go scanner's C-faithful mode follow it. Remove it when the pinned
-upstream scanner accepts the same text and passes the entity boundary tests.
+only the scanner, and the oracle builds and the Go scanner's C-faithful mode
+follow it. Remove it when the pinned upstream scanner accepts the same text
+and passes the entity boundary tests.
+
+`tree-sitter-javascript-tagged-template-escapes.patch` adds ES2018
+tagged-template invalid backslash escape support (`_tagged_template_string`,
+aliased to `template_string` in `call_expression`) to `grammar.js` for
+differential testing against the owned JavaScript Go DSL
+(`grammargen/javascript_tablebuild.go`). The C oracle regenerates
+`src/parser.c` with `tree-sitter 0.27.1` so both sides match
+`TableBuilderTreeSitter`. Remove it when pinned upstream `tree-sitter-javascript`
+resolves issue 337.
 
 `tree-sitter-yaml-multiline-quoted-scalars.patch` repairs quoted scalar
 continuation and termination after a line break. It applies to the YAML commit

@@ -406,13 +406,14 @@ func (r *jsonReaderImpl) Read(p []byte) (int, error) {
 
 // jsonRuleNode is the JSON representation of a rule node.
 type jsonRuleNode struct {
-	Type    string            `json:"type"`
-	Value   interface{}       `json:"value"`   // string for STRING/PATTERN, int for PREC*
-	Name    string            `json:"name"`    // for SYMBOL, FIELD
-	Content json.RawMessage   `json:"content"` // for wrappers (TOKEN, PREC*, REPEAT, etc.)
-	Members []json.RawMessage `json:"members"` // for SEQ, CHOICE
-	Named   bool              `json:"named"`   // for ALIAS
-	Flags   string            `json:"flags"`   // for PATTERN: "i" = case-insensitive
+	Type        string            `json:"type"`
+	Value       interface{}       `json:"value"`        // string for STRING/PATTERN/named PREC*, int for PREC*
+	Name        string            `json:"name"`         // for SYMBOL, FIELD
+	ContextName string            `json:"context_name"` // for RESERVED
+	Content     json.RawMessage   `json:"content"`      // for wrappers (TOKEN, PREC*, REPEAT, RESERVED, etc.)
+	Members     []json.RawMessage `json:"members"`      // for SEQ, CHOICE
+	Named       bool              `json:"named"`        // for ALIAS
+	Flags       string            `json:"flags"`        // for PATTERN: "i" = case-insensitive
 }
 
 // jsonConverter holds context for converting grammar.json rules.
@@ -532,14 +533,11 @@ func (c *jsonConverter) convertRule(data json.RawMessage) (*Rule, error) {
 		return Alias(child, val, node.Named), nil
 
 	case "RESERVED":
-		// Keep the existing structural unwrapping of context-specific RESERVED
-		// nodes. This IR does not retain a per-production reserved-set choice;
-		// explicit global reserved words are imported independently above.
 		child, err := c.convertRule(node.Content)
 		if err != nil {
 			return nil, fmt.Errorf("RESERVED: %w", err)
 		}
-		return child, nil
+		return Reserved(node.ContextName, child), nil
 
 	default:
 		return nil, fmt.Errorf("unsupported rule type %q", node.Type)
@@ -547,15 +545,18 @@ func (c *jsonConverter) convertRule(data json.RawMessage) (*Rule, error) {
 }
 
 // convertPrecRule handles PREC/PREC_LEFT/PREC_RIGHT/PREC_DYNAMIC nodes.
-// Resolves named precedence strings to numeric values via the namedPrecs map.
+// Preserves named precedence strings in Rule.Value for TableBuilderTreeSitter
+// while also resolving numeric values via namedPrecs for legacy normalization.
 func (c *jsonConverter) convertPrecRule(node jsonRuleNode, make_ func(int, *Rule) *Rule) (*Rule, error) {
 	prec := 0
+	precName := ""
 	switch v := node.Value.(type) {
 	case float64:
 		prec = int(v)
 	case int:
 		prec = v
 	case string:
+		precName = v
 		if val, ok := c.namedPrecs[v]; ok {
 			prec = val
 		}
@@ -565,7 +566,11 @@ func (c *jsonConverter) convertPrecRule(node jsonRuleNode, make_ func(int, *Rule
 	if err != nil {
 		return nil, err
 	}
-	return make_(prec, child), nil
+	r := make_(prec, child)
+	if precName != "" {
+		r.Value = precName
+	}
+	return r, nil
 }
 
 // convertRuleList converts a list of JSON rule nodes to Rules.

@@ -50,6 +50,11 @@ var blobReproducibilityCases = []blobReproducibilityCase{
 		// with the pinned parser.c.
 	},
 	{
+		name:     "javascript",
+		blobPath: "../grammars/grammar_blobs/javascript.bin",
+		lrSplit:  false,
+	},
+	{
 		name:     "jsonnet",
 		blobPath: "../grammars/grammar_blobs/jsonnet.bin",
 		lrSplit:  false,
@@ -89,6 +94,16 @@ var blobReproducibilityCases = []blobReproducibilityCase{
 	{
 		name:     "swift",
 		blobPath: "../grammars/grammar_blobs/swift.bin",
+		lrSplit:  false,
+	},
+	{
+		name:     "tsx",
+		blobPath: "../grammars/grammar_blobs/tsx.bin",
+		lrSplit:  false,
+	},
+	{
+		name:     "typescript",
+		blobPath: "../grammars/grammar_blobs/typescript.bin",
 		lrSplit:  false,
 	},
 	{
@@ -294,6 +309,8 @@ func builtinGrammarByName(name string) (func() *Grammar, bool) {
 		return HeexGrammar, true
 	case "http":
 		return HttpGrammar, true
+	case "javascript":
+		return JavaScriptGrammar, true
 	case "jsonnet":
 		return JsonnetGrammar, true
 	case "liquid":
@@ -306,6 +323,10 @@ func builtinGrammarByName(name string) (func() *Grammar, bool) {
 		return RstGrammar, true
 	case "swift":
 		return SwiftGrammar, true
+	case "tsx":
+		return TSXGrammar, true
+	case "typescript":
+		return TypeScriptGrammar, true
 	case "yaml":
 		return YAMLGrammar, true
 	case "yaml-core":
