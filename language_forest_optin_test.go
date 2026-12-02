@@ -178,8 +178,16 @@ func TestCcoreConfigHashAndAdapter(t *testing.T) {
 		t.Fatalf("changed name did not change hash: %v", err)
 	}
 	l.ExternalScanner = &c26lPlainScanner{}
+	withCustom, err := bind.ConfigHash(l)
+	if err != nil || withCustom == ([32]byte{}) || withCustom == changed {
+		t.Fatalf("unregistered custom scanner hash: %x %v", withCustom, err)
+	}
+	if again, err := bind.ConfigHash(l); err != nil || again != withCustom {
+		t.Fatalf("unregistered custom scanner hash not stable: %x vs %x (%v)", again, withCustom, err)
+	}
+	l.ExternalScanner = (*c26lPlainScanner)(nil)
 	if hash, err := bind.ConfigHash(l); err == nil || hash != ([32]byte{}) {
-		t.Fatalf("unregistered scanner accepted: %x %v", hash, err)
+		t.Fatalf("typed-nil scanner accepted: %x %v", hash, err)
 	}
 	if _, err := bind.ConfigHash((*Language)(nil)); err == nil {
 		t.Fatal("nil language accepted")

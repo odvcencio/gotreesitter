@@ -612,21 +612,17 @@ func TestModeReachesInnermostPayloadThroughOrderAdapters(t *testing.T) {
 	}
 }
 
-// TestBindingFailsForScannersAndPayloadsThatAreNotKnown: nothing is discovered. A
-// scanner that is not registered, a struct that embeds a registered scanner and
-// forwards only the scanner methods, a wrapper of another type around an adapter,
-// and a registered scanner whose payload is not the registered type (even one that
-// carries a mode of its own) all fail binding with a named reason.
+// TestBindingFailsForScannersAndPayloadsThatAreNotKnown: a nil scanner, a
+// registered scanner whose payload is not the registered type (even one that
+// carries a mode of its own), and a registered scanner needing a mode whose
+// payload is nil all fail binding with a named reason. Unregistered custom
+// scanners bind and run directly without C-faithful mode switching.
 func TestBindingFailsForScannersAndPayloadsThatAreNotKnown(t *testing.T) {
 	probe := func() ExternalScanner { return modeProbeScanner{payload: &modeProbe{}} }
 	cases := map[string]struct {
 		sc   ExternalScanner
 		want string
 	}{
-		"unregistered scanner":         {unregisteredScanner{}, errScannerNotRegistered},
-		"embedding wrapper":            {forwardingWrapper{probe()}, errScannerNotRegistered},
-		"order(embedding wrapper)":     {identityOrderAdapter(forwardingWrapper{probe()}), errScannerNotRegistered},
-		"embedding wrapper(order)":     {forwardingWrapper{identityOrderAdapter(probe())}, errScannerNotRegistered},
 		"nil adapter inner":            {&externalScannerOrderAdapter{}, errScannerNil},
 		"payload of another type":      {lyingScanner{}, errPayloadNotRegistered},
 		"order(payload another type)":  {identityOrderAdapter(lyingScanner{}), errPayloadNotRegistered},
@@ -637,8 +633,26 @@ func TestBindingFailsForScannersAndPayloadsThatAreNotKnown(t *testing.T) {
 			t.Errorf("%s: bind error %v, want %q", name, err, c.want)
 		}
 	}
-	if _, err := ccoreConfig(&Language{ExternalScanner: unregisteredScanner{}}); err == nil {
-		t.Error("ccoreConfig must fail for an unknown scanner")
+	for name, sc := range map[string]ExternalScanner{
+		"unregistered scanner":     unregisteredScanner{},
+		"embedding wrapper":        forwardingWrapper{probe()},
+		"order(embedding wrapper)": identityOrderAdapter(forwardingWrapper{probe()}),
+		"embedding wrapper(order)": forwardingWrapper{identityOrderAdapter(probe())},
+	} {
+		a, err := newCcoreExtScanner(sc)
+		if err != nil || a == nil {
+			t.Errorf("%s: want custom scanner to bind, got parser=%v err=%v", name, a != nil, err)
+			continue
+		}
+		var out ccore.ExtScan
+		a.scan([]byte("x"), 0, 0, 0, nil, []bool{true}, make([]byte, 16), &out)
+		a.close()
+	}
+	if _, err := ccoreConfig(&Language{ExternalScanner: unregisteredScanner{}}); err != nil {
+		t.Errorf("ccoreConfig must accept a non-nil custom scanner: %v", err)
+	}
+	if _, err := ccoreConfig(&Language{ExternalScanner: &externalScannerOrderAdapter{}}); err == nil {
+		t.Error("ccoreConfig must fail for an adapter with a nil inner scanner")
 	}
 }
 
@@ -1458,5 +1472,131 @@ func TestExternalLexerColumnReplaysCompleteRune(t *testing.T) {
 	lexer := newExternalLexer([]byte{'x', 0xff, 0x80, 'y'}, 2, 0, 2)
 	if got := lexer.Column(); got != 2 || lexer.pos != 2 {
 		t.Fatalf("invalid byte must not be treated as part of a valid rune: column=%d pos=%d", got, lexer.pos)
+	}
+}
+
+type nonComparableSliceScanner struct {
+	sym  Symbol
+	tags []string
+}
+
+func (nonComparableSliceScanner) Create() any               { return nil }
+func (nonComparableSliceScanner) Destroy(any)               {}
+func (nonComparableSliceScanner) Serialize(any, []byte) int { return 0 }
+func (nonComparableSliceScanner) Deserialize(any, []byte)   {}
+func (s nonComparableSliceScanner) Scan(_ any, l *ExternalLexer, valid []bool) bool {
+	if len(valid) > 0 && valid[0] && l.Lookahead() == 'x' {
+		l.Advance(false)
+		l.MarkEnd()
+		l.SetResultSymbol(s.sym)
+		return true
+	}
+	return false
+}
+
+// embeddedInterfaceScanner mimics wrappers like struct{ ExternalScanner } whose
+// static reflect.Type.Comparable() is true even when the embedded interface
+// holds an uncomparable concrete scanner.
+type embeddedInterfaceScanner struct {
+	ExternalScanner
+}
+
+type arrayInterfaceScanner struct {
+	ExternalScanner
+	extra [1]any
+}
+
+func TestCcoreCustomScannerEqualAndTablesMuPanicSafety(t *testing.T) {
+	innerA := nonComparableSliceScanner{sym: 1, tags: []string{"a"}}
+	innerB := nonComparableSliceScanner{sym: 1, tags: []string{"a"}}
+	innerC := nonComparableSliceScanner{sym: 1, tags: []string{"b"}}
+
+	wrapA := embeddedInterfaceScanner{ExternalScanner: innerA}
+	wrapB := embeddedInterfaceScanner{ExternalScanner: innerB}
+	wrapC := embeddedInterfaceScanner{ExternalScanner: innerC}
+	if !reflect.TypeOf(wrapA).Comparable() {
+		t.Fatal("test precondition: embeddedInterfaceScanner must have Comparable() == true")
+	}
+	if !ccoreCustomScannerEqual(wrapA, wrapB, reflect.TypeOf(wrapA)) {
+		t.Fatal("equal embedded uncomparable scanners reported unequal")
+	}
+	if ccoreCustomScannerEqual(wrapA, wrapC, reflect.TypeOf(wrapA)) {
+		t.Fatal("different embedded uncomparable scanners reported equal")
+	}
+
+	arrA := arrayInterfaceScanner{ExternalScanner: innerA, extra: [1]any{map[string]int{"k": 1}}}
+	arrB := arrayInterfaceScanner{ExternalScanner: innerB, extra: [1]any{map[string]int{"k": 1}}}
+	if !ccoreCustomScannerEqual(arrA, arrB, reflect.TypeOf(arrA)) {
+		t.Fatal("equal array-of-interface scanners reported unequal")
+	}
+
+	ptrA := &nonComparableSliceScanner{sym: 1, tags: []string{"a"}}
+	if !ccoreCustomScannerEqual(ptrA, ptrA, reflect.TypeOf(ptrA)) {
+		t.Fatal("identical pointer scanners reported unequal")
+	}
+
+	lang := &Language{
+		Name:               "embedded_noncomparable_scanner_test",
+		SymbolCount:        3,
+		TokenCount:         2,
+		StateCount:         4,
+		InitialState:       1,
+		ExternalTokenCount: 1,
+		ExternalSymbols:    []Symbol{1},
+		ExternalLexStates:  [][]bool{{false}, {true}},
+		ExternalScanner:    wrapA,
+		SymbolNames:        []string{"end", "x", "root"},
+		SymbolMetadata: []SymbolMetadata{
+			{Name: "end"},
+			{Name: "x", Visible: true, Named: true},
+			{Name: "root", Visible: true, Named: true},
+		},
+		ParseActions: []ParseActionEntry{
+			{},
+			{Actions: []ParseAction{{Type: ParseActionShift, State: 2}}},
+			{Actions: []ParseAction{{Type: ParseActionReduce, Symbol: 2, ChildCount: 1}}},
+			{Actions: []ParseAction{{Type: ParseActionAccept}}},
+		},
+		ParseTable: [][]uint16{
+			{0, 0, 0},
+			{0, 1, 3},
+			{2, 0, 0},
+			{3, 0, 0},
+		},
+		LexModes: []LexMode{
+			{},
+			{ExternalLexState: 1},
+			{ExternalLexState: 1},
+			{ExternalLexState: 1},
+		},
+		LexStates: []LexState{{Default: -1, EOF: -1}},
+	}
+	p := NewParser(lang)
+	first, _, ok := p.ccoreAdmitQuiet()
+	if !ok || first.st == nil {
+		t.Fatal("first ccoreAdmitQuiet failed for embedded uncomparable scanner")
+	}
+	second, _, ok := p.ccoreAdmitQuiet()
+	if !ok || second.st != first.st {
+		t.Fatal("second ccoreAdmitQuiet did not reuse cached binding for embedded uncomparable scanner")
+	}
+
+	// Verify a panic while holding ccoreTablesMu releases the mutex via defer
+	// and never deadlocks subsequent bindings.
+	panicked := false
+	func() {
+		defer func() {
+			if recover() != nil {
+				panicked = true
+			}
+		}()
+		_ = ccoreLanguageTablesFor(nil)
+	}()
+	if !panicked {
+		t.Fatal("expected ccoreLanguageTablesFor(nil) to panic")
+	}
+	third, _, ok := p.ccoreAdmitQuiet()
+	if !ok || third.st != first.st {
+		t.Fatal("ccoreAdmitQuiet failed after recovered panic inside ccoreTablesMu")
 	}
 }

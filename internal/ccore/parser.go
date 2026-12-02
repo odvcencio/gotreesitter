@@ -85,15 +85,15 @@ type Parser struct {
 	NormNames bool
 
 	// linear reduction (reduce_linear.go)
-	reduceCheck    bool
-	fastReductions int
-	noLinear       bool // tests: take the general path
+	reduceCheck      bool
+	fastReductions   int
+	noLinear         bool // tests: take the general path
 	shortcutOn       bool
 	lengthShortcutOn bool
 	shortcutTaken    bool
-	shortcutWhy    string
-	shortcutCounts [10]uint64
-	shortcutMemo   shortcutMemo
+	shortcutWhy      string
+	shortcutCounts   [10]uint64
+	shortcutMemo     shortcutMemo
 
 	// Counters, always on.
 	shifts, reductions, lexCalls, tokens, maxVersions, multiTokens int
@@ -268,10 +268,11 @@ func (p *Parser) reduce(version int, sym Symbol, count uint32, dynPrec int32, pr
 	pop := p.iter(version, popCount, count)
 	removed := 0
 	halted := p.haltedCount()
+	vcap := p.t.maxVersions()
 	for i := 0; i < len(pop); i++ {
 		slice := pop[i]
 		sliceVersion := slice.version - removed
-		if sliceVersion > maxVersionCount+maxVersionOverflow+halted {
+		if sliceVersion > vcap+maxVersionOverflow+halted {
 			if p.forestElection != nil {
 				p.forestElection.Stop = "forest_unproved_reduce_cap"
 			}
@@ -556,7 +557,7 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 			case actionKindSingleReduce, actionKindRepeatReduce:
 				if len(p.heads) == 1 && !p.reduceCheck && !p.noLinear && (!p.stepSlow || !p.hasWorkLimits) {
 					a := entry.first
-					if p.reduceLinearInPlace(a.Symbol, uint32(a.ChildCount), int32(a.DynamicPrecedence), a.ProductionID, entry.fastKind == actionKindRepeatReduce, lookahead == 0) {
+					if p.reduceLinearInPlace(a.Symbol, uint32(a.ChildCount), int32(a.DynamicPrecedence), a.ProductionID, entry.fastKind == actionKindRepeatReduce, lookahead == 0 || a.Extra) {
 						state = p.nodes[p.heads[0].node].state
 						if lookahead == 0 {
 							needsLex = true
@@ -637,7 +638,7 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 					canInPlace = true
 				}
 			}
-			if canInPlace && p.reduceLinearInPlace(action.Symbol, uint32(action.ChildCount), int32(action.DynamicPrecedence), action.ProductionID, tableAmbiguous, lookahead == 0) {
+			if canInPlace && p.reduceLinearInPlace(action.Symbol, uint32(action.ChildCount), int32(action.DynamicPrecedence), action.ProductionID, tableAmbiguous, lookahead == 0 || action.Extra) {
 				state = p.nodes[p.heads[0].node].state
 				if lookahead == 0 {
 					needsLex = true
@@ -649,7 +650,7 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 		}
 		didReduce := false
 		lastReduction := -1
-		for _, action := range actions {
+		for actIdx, action := range actions {
 			switch action.Type {
 			case ActionShift:
 				if action.Repetition && !selectedForestAction {
@@ -659,6 +660,14 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 					e.diverged = true
 					p.heads[version].status = headHalted
 					return true
+				}
+				hasMoreActions := false
+				for _, rem := range actions[actIdx+1:] {
+					if rem.Type == ActionShift && rem.Repetition && !selectedForestAction {
+						continue
+					}
+					hasMoreActions = true
+					break
 				}
 				var next uint16
 				if action.Extra {
@@ -676,6 +685,54 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 					lookahead = p.breakdownLookahead(lookahead, state)
 					next = p.nextState(state, p.symbol(lookahead))
 				}
+				if hasMoreActions {
+					// grammargen can emit multiple shift targets (or shifts before reduces)
+					// in one ParseActionEntry (e.g. nonterminal extra-chain GLR states).
+					// Fork a stack version for each earlier shift while keeping version on
+					// the unshifted node for the remaining actions. Mark the fork headShifted
+					// so parseWith does not advance it a second time in the same round, and
+					// merge into any head already shifted to the same state/position.
+					if len(p.heads) <= p.t.maxVersions()+maxVersionOverflow+p.haltedCount() {
+						forkVer := p.addVersion(version, p.heads[version].node)
+						forkLA := lookahead
+						if forkLA != 0 && forkLA&1 == 0 && p.childCount(forkLA) == 0 {
+							forkLA = p.copyHeapLeaf(forkLA)
+						}
+						p.shifts++
+						p.shift(forkVer, next, forkLA, action.Extra)
+						merged := false
+						if p.forestElection == nil {
+							for j := 0; j < forkVer; j++ {
+								if j == version {
+									continue
+								}
+								origStatus := p.heads[j].status
+								if origStatus != headActive && origStatus != headShifted {
+									continue
+								}
+								if origStatus == headShifted {
+									p.heads[j].status = headActive
+								}
+								ok := p.merge(j, forkVer)
+								if origStatus == headShifted {
+									p.heads[j].status = headShifted
+								}
+								if ok {
+									merged = true
+									break
+								}
+							}
+						}
+						if !merged {
+							if p.forestElection != nil {
+								p.heads[forkVer].status = headForestShifted
+							} else {
+								p.heads[forkVer].status = headShifted
+							}
+						}
+					}
+					continue
+				}
 				p.shifts++
 				p.shift(version, next, lookahead, action.Extra)
 				if p.forestElection != nil {
@@ -690,7 +747,7 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 					p.log("reduce sym:%s, child_count:%d", p.symName(action.Symbol), action.ChildCount)
 				}
 				p.reductions++
-				rv := p.reduce(version, action.Symbol, uint32(action.ChildCount), int32(action.DynamicPrecedence), action.ProductionID, tableAmbiguous, lookahead == 0)
+				rv := p.reduce(version, action.Symbol, uint32(action.ChildCount), int32(action.DynamicPrecedence), action.ProductionID, tableAmbiguous, lookahead == 0 || action.Extra)
 				didReduce = true
 				if rv >= 0 {
 					lastReduction = rv
@@ -849,6 +906,8 @@ func (p *Parser) condense() uint32 {
 			p.removeVersion(i)
 			i--
 			continue
+		} else if status == headShifted {
+			p.heads[i].status = headActive
 		}
 		si := p.versionStatus(i)
 		if !si.inError && si.cost < minCost {
@@ -884,11 +943,12 @@ func (p *Parser) condense() uint32 {
 			}
 		}
 	}
-	for len(p.heads) > maxVersionCount {
+	vcap := p.t.maxVersions()
+	for len(p.heads) > vcap {
 		if p.forestElection != nil {
 			p.forestElection.Stop = "forest_unproved_version_cap"
 		}
-		p.removeVersion(maxVersionCount)
+		p.removeVersion(vcap)
 		made = true
 	}
 	if len(p.heads) > 0 {

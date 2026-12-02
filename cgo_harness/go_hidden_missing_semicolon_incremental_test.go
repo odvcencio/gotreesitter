@@ -6,10 +6,11 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"fmt"
-	"github.com/odvcencio/gotreesitter/internal/frozengo"
 	"testing"
 
 	gts "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/ccore/certified/certifiedtest"
+	"github.com/odvcencio/gotreesitter/internal/frozengo"
 	sitter "github.com/tree-sitter/go-tree-sitter"
 )
 
@@ -29,6 +30,13 @@ func TestGoHiddenMissingSemicolonEditsMatchLockedC(t *testing.T) {
 	language := frozengo.Language()
 	if language == nil {
 		t.Fatal("Go grammar unavailable")
+	}
+	// frozengo models _automatic_semicolon as an external token and relies on
+	// the legacy engine's RecoveryMissingVersionTurnsCertified path; exclude
+	// its frozen SHA from default ccore admission so both legacy production and
+	// candidate routes remain exercised here.
+	if sha, ok := language.GrammarBlobSHA256(); ok {
+		t.Cleanup(certifiedtest.Install(0, nil, [][32]byte{sha}))
 	}
 	cLanguage := loadCanonicalGoCLanguage(t)
 	for _, route := range []struct {

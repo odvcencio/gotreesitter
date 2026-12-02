@@ -4,7 +4,10 @@ package ccore
 // keyword promotion, token cache, leaf construction) is core code. The
 // automaton walk is lexdfa.go.
 
-import "unicode/utf8"
+import (
+	"unicode"
+	"unicode/utf8"
+)
 
 // Token is one lexed token.
 type Token struct {
@@ -186,6 +189,40 @@ func (p *Parser) streamLex(version int, parseState uint16) (Handle, bool) {
 	return result, true
 }
 
+// followsWhitespace reports whether pos immediately follows a shifted
+// whitespace extra token on version's stack. Non-extra tokens that end in
+// whitespace (such as string literal content ending with a space) do not
+// count as whitespace layout.
+func (p *Parser) followsWhitespace(version, pos int) bool {
+	if pos <= 0 || pos > len(p.src) {
+		return false
+	}
+	ch := p.src[pos-1]
+	if ch < utf8.RuneSelf {
+		if ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r' && ch != '\v' && ch != '\f' {
+			return false
+		}
+	} else {
+		r, _ := utf8.DecodeLastRune(p.src[:pos])
+		if !unicode.IsSpace(r) {
+			return false
+		}
+	}
+	for n := p.heads[version].node; n >= 0 && p.nodes[n].linkCount > 0; n = p.nodes[n].link0Node {
+		sub := p.nodes[n].link0Sub
+		if sub == 0 {
+			return false
+		}
+		if p.size(sub).bytes > 0 {
+			return p.extra(sub)
+		}
+		if p.padding(sub).bytes > 0 {
+			return false
+		}
+	}
+	return false
+}
+
 func (p *Parser) nativeLex(version int, parseState uint16) (Handle, bool) {
 	if int(parseState) >= len(p.t.LexModes) {
 		p.stop = "needs recovery: no lex mode"
@@ -219,14 +256,68 @@ retry:
 	}
 	for !foundExternal {
 		var lexed bool
+		afterWS := mode.afterWhitespaceIndex()
+		followedWS := (afterWS != 0 || len(p.t.ImmediateTokens) != 0) && (pos > int(start.bytes) || p.followsWhitespace(version, pos))
+		lexIdx := mode.Index
+		if afterWS != 0 && followedWS {
+			lexIdx = afterWS
+		}
 		if p.includedRanges == nil {
-			lexed = p.scan(mode.Index, pos, row, col, tok)
+			lexed = p.scan(lexIdx, pos, row, col, tok)
 		} else {
 			var includedEnd bool
-			lexed, includedEnd = p.scanIncluded(mode.Index, pos, row, col, tok)
+			lexed, includedEnd = p.scanIncluded(lexIdx, pos, row, col, tok)
 			if includedEnd {
 				break
 			}
+		}
+		if afterWS != 0 && !followedWS {
+			if lexed && tok.StartByte > uint32(pos) {
+				var afterTok Token
+				var afterOK bool
+				if p.includedRanges == nil {
+					afterOK = p.scan(afterWS, pos, row, col, &afterTok)
+				} else {
+					var afterEnd bool
+					afterOK, afterEnd = p.scanIncluded(afterWS, pos, row, col, &afterTok)
+					if afterEnd {
+						afterOK = false
+					}
+				}
+				if tok.LookaheadEnd > afterTok.LookaheadEnd {
+					afterTok.LookaheadEnd = tok.LookaheadEnd
+				}
+				if afterOK {
+					*tok = afterTok
+				} else {
+					tok.LookaheadEnd = afterTok.LookaheadEnd
+					lexed = false
+				}
+			} else if !lexed {
+				var afterTok Token
+				var afterOK bool
+				if p.includedRanges == nil {
+					afterOK = p.scan(afterWS, pos, row, col, &afterTok)
+				} else {
+					var afterEnd bool
+					afterOK, afterEnd = p.scanIncluded(afterWS, pos, row, col, &afterTok)
+					if afterEnd {
+						afterOK = false
+					}
+				}
+				if tok.LookaheadEnd > afterTok.LookaheadEnd {
+					afterTok.LookaheadEnd = tok.LookaheadEnd
+				}
+				if afterOK && afterTok.StartByte > uint32(pos) {
+					*tok = afterTok
+					lexed = true
+				} else {
+					tok.LookaheadEnd = afterTok.LookaheadEnd
+				}
+			}
+		}
+		if lexed && int(tok.Symbol) < len(p.t.ImmediateTokens) && p.t.ImmediateTokens[tok.Symbol] && (tok.StartByte > start.bytes || followedWS) {
+			lexed = false
 		}
 		if !lexed && errorMode && p.includedRanges != nil {
 			cursor := p.resetIncludedCursor(NewLength(uint32(pos), row, col))

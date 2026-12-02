@@ -1976,6 +1976,7 @@ func TestCompactPackedGSSActionTransactionProcessesReductionVersionSameRound(t *
 		t.Run(test.name, func(t *testing.T) {
 			language := cActionCellIntegrationLanguage(test.actions)
 			parser := NewParser(language)
+			parser.SetAdmissionCandidateRoute(false)
 			parser.hasRootSymbol = false
 			tree, err := parser.ParseWithTokenSource([]byte("x"), &cActionCellTokenSource{tokens: []Token{
 				{Symbol: 1, StartByte: 0, EndByte: 1, EndPoint: Point{Column: 1}},

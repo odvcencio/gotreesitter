@@ -53,6 +53,7 @@ func issue380CNodeMemoGrowthScenario(t *testing.T) (cacheLen int, thrash uint32)
 	const insertOffset = 200
 
 	parser := gotreesitter.NewParser(lang)
+	parser.SetAdmissionCandidateRoute(false)
 	oldTree, err := parser.Parse(src)
 	if err != nil {
 		t.Fatalf("base parse: %v", err)
@@ -136,6 +137,7 @@ func TestCNodeMemoCacheStaysSmallForCleanFullParse(t *testing.T) {
 				t.Skipf("read %s: %v", f, err)
 			}
 			parser := gotreesitter.NewParser(lang)
+			parser.SetAdmissionCandidateRoute(false)
 			tree, err := parser.Parse(src)
 			if err != nil {
 				t.Fatalf("parse %s: %v", f, err)

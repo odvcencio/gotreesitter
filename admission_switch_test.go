@@ -33,6 +33,7 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/benchfixtures"
 	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
 	"github.com/odvcencio/gotreesitter/internal/ccore/certified"
+	"github.com/odvcencio/gotreesitter/internal/ccore/certified/certifiedtest"
 	"github.com/odvcencio/gotreesitter/internal/sched"
 )
 
@@ -60,9 +61,14 @@ func newAdmissionDFAParser(t *testing.T) (*gts.Parser, []byte) {
 		}
 		lang := entry.Language()
 		if name == "go" {
-			// The shipped go blob is served by the certified core. These tests
-			// drive the older engine's routing, so they use the frozen artifact.
+			// The shipped go blob and uncertified custom languages are served
+			// by internal/ccore by default. These tests drive the older
+			// engine's routing, so they use the frozen artifact and exclude its
+			// blob from ccore for the duration of the test.
 			lang = frozengo.Language()
+			if sha, ok := lang.GrammarBlobSHA256(); ok {
+				t.Cleanup(certifiedtest.Install(0, nil, [][32]byte{sha}))
+			}
 		}
 		if grammars.EvaluateParseSupport(*entry, lang).Backend != grammars.ParseBackendDFA {
 			continue
@@ -659,6 +665,9 @@ func TestAdmissionCandidateGoTypeConversionFailsClosed(t *testing.T) {
 		"\t_ = b\n" +
 		"}\n"
 	lang := frozengo.Language()
+	if sha, ok := lang.GrammarBlobSHA256(); ok {
+		t.Cleanup(certifiedtest.Install(0, nil, [][32]byte{sha}))
+	}
 
 	prod := gts.NewParser(lang)
 	prod.SetAdmissionCandidateRoute(false)
@@ -1404,11 +1413,12 @@ func TestCcoreRouteBudgetChild(t *testing.T) {
 	defer gts.CcoreTestViewsOn(os.Getenv("CCORE_BUDGET_VIEWS") == "true")()
 	lang := ccoreRouteLang(t, "json")
 	if arm == "uncertified" {
-		// json has a certificate in the generated list. This arm is the candidate
-		// switch with nothing certified, so it parses with a copy of the language
-		// whose blob identity is not in that list.
+		// json has a certificate in the generated list and custom/uncertified
+		// blobs now default to ccore. Exclude this synthetic blob via the test
+		// certification so this arm exercises the declined-with-not_certified path.
 		lang = ccoreCopyLanguage(lang)
 		gts.CcoreTestSetBlob(lang, [32]byte{1})
+		defer certifiedtest.Install(0, nil, [][32]byte{{1}})()
 	}
 	src := ccoreJSONSource(3000)
 	var out, trees []string
@@ -2119,11 +2129,22 @@ func TestCcoreDefaultServesJSON(t *testing.T) {
 		t.Fatalf("opt-out parse: %v", err)
 	}
 	legacy.Release()
+	// Uncertified/custom languages are served by internal/ccore by default (Q1).
 	uncertified, err := gts.NewParser(ccoreUncertifiedJSONLanguage(t)).Parse(src)
-	if err != nil || uncertified == nil || gts.CcoreTestFromCore(uncertified) {
-		t.Fatalf("parse of an uncertified blob: %v", err)
+	if err != nil || uncertified == nil || !gts.CcoreTestFromCore(uncertified) {
+		t.Fatalf("parse of an uncertified custom blob should use core: %v", err)
 	}
 	uncertified.Release()
+	// An explicitly excluded uncertified blob is still declined.
+	exclLang := ccoreCopyLanguage(lang)
+	gts.CcoreTestSetBlob(exclLang, [32]byte{9})
+	restoreExcl := certifiedtest.Install(0, nil, [][32]byte{{9}})
+	excluded, err := gts.NewParser(exclLang).Parse(src)
+	restoreExcl()
+	if err != nil || excluded == nil || gts.CcoreTestFromCore(excluded) {
+		t.Fatalf("parse of an explicitly excluded blob: %v", err)
+	}
+	excluded.Release()
 }
 
 func ccoreUncertifiedJSONLanguage(t *testing.T) *gts.Language {
@@ -2158,14 +2179,27 @@ func TestCcoreUnchangedReparseWithACertificateInTheBuild(t *testing.T) {
 	uncertified := gts.NewParser(ccoreUncertifiedJSONLanguage(t))
 	src := []byte(`[123,456]`)
 	tree, err := uncertified.Parse(src)
-	if err != nil || tree == nil || gts.CcoreTestFromCore(tree) {
-		t.Fatalf("parse of an uncertified blob: %v", err)
+	if err != nil || tree == nil || !gts.CcoreTestFromCore(tree) {
+		t.Fatalf("parse of an uncertified custom blob should use core: %v", err)
 	}
 	defer tree.Release()
 	for i := 0; i < 3; i++ {
 		again, err := uncertified.ParseIncremental(src, tree)
 		if err != nil || again != tree {
-			t.Fatalf("reparse %d without edits of an uncertified grammar did not return the old tree: %v", i, err)
+			t.Fatalf("reparse %d without edits of an uncertified custom grammar did not return the old tree: %v", i, err)
+		}
+	}
+	optedOut := gts.NewParser(ccoreUncertifiedJSONLanguage(t))
+	optedOut.SetAdmissionCandidateRoute(false)
+	legacyTree, err := optedOut.Parse(src)
+	if err != nil || legacyTree == nil || gts.CcoreTestFromCore(legacyTree) {
+		t.Fatalf("opt-out parse of an uncertified custom blob: %v", err)
+	}
+	defer legacyTree.Release()
+	for i := 0; i < 3; i++ {
+		again, err := optedOut.ParseIncremental(src, legacyTree)
+		if err != nil || again != legacyTree {
+			t.Fatalf("reparse %d without edits of an opted-out grammar did not return the old tree: %v", i, err)
 		}
 	}
 
@@ -7339,9 +7373,9 @@ func TestCcoreStreamTokenSourceEdgeCases(t *testing.T) {
 				ts: func() *streamSliceSource {
 					return &streamSliceSource{
 						tokens: []gts.Token{
-							{Symbol: numSym, StartByte: 2, EndByte: 1},       // reversed
+							{Symbol: numSym, StartByte: 2, EndByte: 1},           // reversed
 							{Symbol: gts.Symbol(9999), StartByte: 2, EndByte: 3}, // invalid symbol
-							{Symbol: commaSym, StartByte: 50, EndByte: 60},   // out of bounds
+							{Symbol: commaSym, StartByte: 50, EndByte: 60},       // out of bounds
 						},
 					}
 				},
@@ -7571,6 +7605,364 @@ func TestCcoreStreamTokenSourceEdgeCases(t *testing.T) {
 			defer want.Release()
 			if ccoreWalkDigest(tree, jsonLang) != ccoreWalkDigest(want, jsonLang) {
 				t.Fatalf("included ranges stream differs from DFA: got %s, want %s", tree.RootNode().SExpr(jsonLang), want.RootNode().SExpr(jsonLang))
+			}
+		})
+	})
+}
+
+type handBuiltOrderScanner struct {
+	tokSym gts.Symbol
+	scans  *int
+}
+
+type handBuiltSliceScanner struct {
+	handBuiltOrderScanner
+	tags []string
+}
+
+type handBuiltEmbeddedIfaceScanner struct {
+	gts.ExternalScanner
+}
+
+func (handBuiltOrderScanner) Create() any               { return nil }
+func (handBuiltOrderScanner) Destroy(any)               {}
+func (handBuiltOrderScanner) Serialize(any, []byte) int { return 0 }
+func (handBuiltOrderScanner) Deserialize(any, []byte)   {}
+func (s handBuiltOrderScanner) Scan(_ any, l *gts.ExternalLexer, valid []bool) bool {
+	if s.scans != nil {
+		*s.scans++
+	}
+	for l.Lookahead() == ' ' {
+		l.Advance(true)
+	}
+	if len(valid) > 0 && valid[0] && l.Lookahead() == 'x' {
+		l.Advance(false)
+		l.MarkEnd()
+		l.SetResultSymbol(s.tokSym)
+		return true
+	}
+	return false
+}
+
+// TestCcoreServesHandBuiltLanguages proves minimal hand-built *Language structs
+// (no blob identity) run on internal/ccore cleanly for both DFA and
+// TokenSource-only grammars (even with LexStates == nil and LexModes == nil),
+// that InitialState == 0 legacy test grammars decline cleanly without panicking,
+// and that custom scanners wrapped in AdaptExternalScannerByExternalOrder bind
+// and run on ccore.
+func TestCcoreServesHandBuiltLanguages(t *testing.T) {
+	// Grammar: root -> x | root x
+	// Symbols: 0=end, 1=x, 2=root
+	// States (InitialState=1, state 0=error):
+	//   State 1: x -> shift 2, root -> goto 3
+	//   State 2: EOF/x -> reduce root -> x (1 child)
+	//   State 3: EOF -> accept, x -> shift 4
+	//   State 4: EOF/x -> reduce root -> root x (2 children)
+	makeHandBuilt := func(withLex bool) *gts.Language {
+		lang := &gts.Language{
+			Name:           "hand_built_x",
+			SymbolCount:    3,
+			TokenCount:     2,
+			StateCount:     5,
+			InitialState:   1,
+			SymbolNames:    []string{"end", "x", "root"},
+			SymbolMetadata: []gts.SymbolMetadata{{Name: "end"}, {Name: "x", Visible: true, Named: true}, {Name: "root", Visible: true, Named: true}},
+			ParseActions: []gts.ParseActionEntry{
+				{},
+				{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 2}}},
+				{Actions: []gts.ParseAction{{Type: gts.ParseActionReduce, Symbol: 2, ChildCount: 1}}},
+				{Actions: []gts.ParseAction{{Type: gts.ParseActionAccept}}},
+				{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 4}}},
+				{Actions: []gts.ParseAction{{Type: gts.ParseActionReduce, Symbol: 2, ChildCount: 2}}},
+			},
+			ParseTable: [][]uint16{
+				{0, 0, 0},
+				{0, 1, 3},
+				{2, 2, 0},
+				{3, 4, 0},
+				{5, 5, 0},
+			},
+		}
+		if withLex {
+			lang.LexModes = make([]gts.LexMode, 5)
+			lang.LexStates = []gts.LexState{
+				{
+					Default: -1,
+					EOF:     -1,
+					Transitions: []gts.LexTransition{
+						{Lo: 'x', Hi: 'x', NextState: 1},
+						{Lo: ' ', Hi: ' ', NextState: 2, Skip: true},
+					},
+				},
+				{AcceptToken: 1, Default: -1, EOF: -1},
+				{Skip: true, Default: -1, EOF: -1, Transitions: []gts.LexTransition{{Lo: ' ', Hi: ' ', NextState: 2, Skip: true}}},
+			}
+		}
+		return lang
+	}
+
+	t.Run("dfa_hand_built", func(t *testing.T) {
+		runStreamWithTimeout(t, 5*time.Second, func() {
+			lang := makeHandBuilt(true)
+			if _, ok := lang.GrammarBlobSHA256(); ok {
+				t.Fatal("hand-built language unexpectedly has a blob SHA")
+			}
+			p := gts.NewParser(lang)
+			for _, src := range [][]byte{[]byte(""), []byte("x"), []byte("x x x")} {
+				gts.CcoreTestReset()
+				tree, err := p.Parse(src)
+				if err != nil || tree == nil {
+					t.Fatalf("Parse(%q): tree=%v err=%v", src, tree, err)
+				}
+				_, fresh := gts.CcoreTestCounters()
+				_, rows := bind.CompactRecords(tree, io.Discard)
+				if fresh != 1 || rows == 0 || !gts.CcoreTestFromCore(tree) {
+					t.Fatalf("Parse(%q): fresh=%d rows=%d core=%v", src, fresh, rows, gts.CcoreTestFromCore(tree))
+				}
+				if len(src) > 0 && (tree.RootNode().HasError() || tree.RootNode().EndByte() != uint32(len(src))) {
+					t.Fatalf("Parse(%q): hasError=%v end=%d sexpr=%s", src, tree.RootNode().HasError(), tree.RootNode().EndByte(), tree.RootNode().SExpr(lang))
+				}
+				tree.Release()
+			}
+
+			// Incremental edit + 0-alloc unchanged reparse.
+			src := []byte("x x x")
+			old, err := p.Parse(src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer old.Release()
+			allocs := testing.AllocsPerRun(20, func() {
+				same, err := p.ParseIncremental(src, old)
+				if err != nil || same != old {
+					t.Fatalf("unchanged: tree=%v err=%v", same, err)
+				}
+				same.Release()
+			})
+			if allocs != 0 {
+				t.Fatalf("unchanged reparse allocated %v allocs/op, want 0", allocs)
+			}
+			edited := []byte("x x x x")
+			old.Edit(gts.InputEdit{
+				StartByte: 5, OldEndByte: 5, NewEndByte: 7,
+				StartPoint: gts.Point{Column: 5}, OldEndPoint: gts.Point{Column: 5}, NewEndPoint: gts.Point{Column: 7},
+			})
+			gts.CcoreTestReset()
+			next, err := p.ParseIncremental(edited, old)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer next.Release()
+			_, incr := gts.CcoreTestIncr()
+			_, rows := bind.CompactRecords(next, io.Discard)
+			if incr != 1 || rows == 0 || !gts.CcoreTestFromCore(next) {
+				t.Fatalf("incremental: incr=%d rows=%d core=%v", incr, rows, gts.CcoreTestFromCore(next))
+			}
+
+			// Included ranges.
+			rsrc := []byte("  x x  ")
+			rp := gts.NewParser(lang)
+			rp.SetIncludedRanges([]gts.Range{{StartByte: 2, EndByte: 5, StartPoint: gts.Point{Column: 2}, EndPoint: gts.Point{Column: 5}}})
+			gts.CcoreTestReset()
+			rtree, err := rp.Parse(rsrc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rtree.Release()
+			if _, fresh := gts.CcoreTestCounters(); fresh != 1 || !gts.CcoreTestFromCore(rtree) || rtree.RootNode().HasError() {
+				t.Fatalf("included ranges: core=%v hasError=%v sexpr=%s", gts.CcoreTestFromCore(rtree), rtree.RootNode().HasError(), rtree.RootNode().SExpr(lang))
+			}
+		})
+	})
+
+	t.Run("token_source_only_without_lex_tables", func(t *testing.T) {
+		runStreamWithTimeout(t, 5*time.Second, func() {
+			lang := makeHandBuilt(false) // LexStates == nil, LexModes == nil
+			p := gts.NewParser(lang)
+			src := []byte("x x")
+			ts := &streamSliceSource{
+				tokens: []gts.Token{
+					{Symbol: 1, StartByte: 0, EndByte: 1, StartPoint: gts.Point{Column: 0}, EndPoint: gts.Point{Column: 1}},
+					{Symbol: 1, StartByte: 2, EndByte: 3, StartPoint: gts.Point{Column: 2}, EndPoint: gts.Point{Column: 3}},
+				},
+				eof: gts.Token{Symbol: 0, StartByte: 3, EndByte: 3, StartPoint: gts.Point{Column: 3}, EndPoint: gts.Point{Column: 3}},
+			}
+			gts.CcoreTestReset()
+			tree, err := p.ParseWithTokenSourceStrict(src, ts)
+			if err != nil || tree == nil {
+				t.Fatalf("ParseWithTokenSourceStrict: tree=%v err=%v", tree, err)
+			}
+			defer tree.Release()
+			_, fresh := gts.CcoreTestCounters()
+			_, rows := bind.CompactRecords(tree, io.Discard)
+			if fresh != 1 || rows == 0 || !gts.CcoreTestFromCore(tree) || ts.closes != 1 {
+				t.Fatalf("stream-only hand-built: fresh=%d rows=%d core=%v closes=%d", fresh, rows, gts.CcoreTestFromCore(tree), ts.closes)
+			}
+			if tree.RootNode().HasError() || tree.RootNode().Type(lang) != "root" {
+				t.Fatalf("unexpected tree: hasError=%v sexpr=%s", tree.RootNode().HasError(), tree.RootNode().SExpr(lang))
+			}
+
+			// 0-alloc unchanged stream reparse on LexStates==nil language.
+			var unchanged streamSliceSource
+			allocs := testing.AllocsPerRun(20, func() {
+				unchanged.nexts = 0
+				unchanged.closes = 0
+				same, err := p.ParseIncrementalWithTokenSource(src, tree, &unchanged)
+				if err != nil || same != tree {
+					t.Fatalf("unchanged stream: tree=%v err=%v", same, err)
+				}
+				same.Release()
+			})
+			if allocs != 0 {
+				t.Fatalf("unchanged stream reparse allocated %v allocs/op, want 0", allocs)
+			}
+		})
+	})
+
+	t.Run("initial_state_zero_declines_cleanly", func(t *testing.T) {
+		runStreamWithTimeout(t, 5*time.Second, func() {
+			lang := &gts.Language{
+				Name:           "legacy_zero_state",
+				SymbolCount:    3,
+				TokenCount:     2,
+				StateCount:     4,
+				InitialState:   0,
+				SymbolNames:    []string{"EOF", "x", "root"},
+				SymbolMetadata: []gts.SymbolMetadata{{Name: "EOF"}, {Name: "x", Visible: true, Named: true}, {Name: "root", Visible: true, Named: true}},
+				ParseActions: []gts.ParseActionEntry{
+					{},
+					{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 1}}},
+					{Actions: []gts.ParseAction{{Type: gts.ParseActionReduce, Symbol: 2, ChildCount: 1}}},
+					{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 2}}},
+					{Actions: []gts.ParseAction{{Type: gts.ParseActionAccept}}},
+				},
+				ParseTable: [][]uint16{
+					{0, 1, 3},
+					{2, 2, 0},
+					{4, 0, 0},
+					{0, 0, 0},
+				},
+				LexModes: make([]gts.LexMode, 4),
+				LexStates: []gts.LexState{
+					{Default: -1, EOF: -1, Transitions: []gts.LexTransition{{Lo: 'x', Hi: 'x', NextState: 1}}},
+					{AcceptToken: 1, Default: -1, EOF: -1},
+				},
+			}
+			p := gts.NewParser(lang)
+			src := []byte("x")
+			gts.CcoreTestReset()
+			tree, err := p.Parse(src)
+			if err != nil || tree == nil {
+				t.Fatalf("InitialState=0 parse: tree=%v err=%v", tree, err)
+			}
+			defer tree.Release()
+			decl, fresh := gts.CcoreTestCounters()
+			if fresh != 0 || decl["no_binding"] == 0 || gts.CcoreTestFromCore(tree) {
+				t.Fatalf("InitialState=0 should decline cleanly with no_binding: fresh=%d decl=%v core=%v", fresh, decl, gts.CcoreTestFromCore(tree))
+			}
+			allocs := testing.AllocsPerRun(20, func() {
+				same, err := p.ParseIncremental(src, tree)
+				if err != nil || same != tree {
+					t.Fatalf("unchanged InitialState=0: tree=%v err=%v", same, err)
+				}
+				same.Release()
+			})
+			if allocs != 0 {
+				t.Fatalf("InitialState=0 unchanged reparse allocated %v allocs/op, want 0", allocs)
+			}
+		})
+	})
+
+	t.Run("custom_scanner_under_order_adapter", func(t *testing.T) {
+		runStreamWithTimeout(t, 5*time.Second, func() {
+			var scans int
+			sourceLang := &gts.Language{
+				SymbolNames:     []string{"end", "ext_x"},
+				ExternalSymbols: []gts.Symbol{1},
+				ExternalScanner: handBuiltOrderScanner{tokSym: 1, scans: &scans},
+			}
+			targetLang := makeHandBuilt(true)
+			targetLang.SymbolNames[1] = "ext_x"
+			targetLang.ExternalTokenCount = 1
+			targetLang.ExternalSymbols = []gts.Symbol{1}
+			targetLang.ExternalLexStates = [][]bool{{false}, {true}}
+			for i := range targetLang.LexModes {
+				targetLang.LexModes[i].ExternalLexState = 1
+			}
+			// Disable DFA recognition of 'x' so only the adapted custom external scanner matches it.
+			targetLang.LexStates[0].Transitions = []gts.LexTransition{{Lo: ' ', Hi: ' ', NextState: 2, Skip: true}}
+			adapted, ok := gts.AdaptExternalScannerByExternalOrder(sourceLang, targetLang)
+			if !ok || adapted == nil {
+				t.Fatal("AdaptExternalScannerByExternalOrder failed")
+			}
+			targetLang.ExternalScanner = adapted
+
+			p := gts.NewParser(targetLang)
+			gts.CcoreTestReset()
+			tree, err := p.Parse([]byte("x x"))
+			if err != nil || tree == nil {
+				t.Fatalf("Parse with order-adapted custom scanner: tree=%v err=%v", tree, err)
+			}
+			defer tree.Release()
+			_, fresh := gts.CcoreTestCounters()
+			_, rows := bind.CompactRecords(tree, io.Discard)
+			if fresh != 1 || rows == 0 || !gts.CcoreTestFromCore(tree) || scans == 0 {
+				t.Fatalf("adapted custom scanner: fresh=%d rows=%d core=%v scans=%d", fresh, rows, gts.CcoreTestFromCore(tree), scans)
+			}
+			if tree.RootNode().HasError() || tree.RootNode().EndByte() != 3 {
+				t.Fatalf("unexpected tree: hasError=%v end=%d sexpr=%s", tree.RootNode().HasError(), tree.RootNode().EndByte(), tree.RootNode().SExpr(targetLang))
+			}
+		})
+	})
+
+	t.Run("embedded_noncomparable_scanner_parses_and_reparses", func(t *testing.T) {
+		runStreamWithTimeout(t, 5*time.Second, func() {
+			var scans int
+			lang := makeHandBuilt(true)
+			lang.SymbolNames[1] = "ext_x"
+			lang.ExternalTokenCount = 1
+			lang.ExternalSymbols = []gts.Symbol{1}
+			lang.ExternalLexStates = [][]bool{{false}, {true}}
+			for i := range lang.LexModes {
+				lang.LexModes[i].ExternalLexState = 1
+			}
+			lang.LexStates[0].Transitions = []gts.LexTransition{{Lo: ' ', Hi: ' ', NextState: 2, Skip: true}}
+			lang.ExternalScanner = handBuiltEmbeddedIfaceScanner{
+				ExternalScanner: handBuiltSliceScanner{
+					handBuiltOrderScanner: handBuiltOrderScanner{tokSym: 1, scans: &scans},
+					tags:                  []string{"noncomparable"},
+				},
+			}
+
+			p := gts.NewParser(lang)
+			gts.CcoreTestReset()
+			first, err := p.Parse([]byte("x x"))
+			if err != nil || first == nil || first.RootNode().HasError() || !gts.CcoreTestFromCore(first) {
+				t.Fatalf("first parse: tree=%v err=%v core=%v", first, err, first != nil && gts.CcoreTestFromCore(first))
+			}
+			defer first.Release()
+
+			// Second parse hits cached lang.ccoreTables -> ccoreScannerMatches.
+			gts.CcoreTestReset()
+			second, err := p.Parse([]byte("x x x"))
+			if err != nil || second == nil || second.RootNode().HasError() || !gts.CcoreTestFromCore(second) {
+				t.Fatalf("second parse: tree=%v err=%v core=%v", second, err, second != nil && gts.CcoreTestFromCore(second))
+			}
+			defer second.Release()
+
+			// Incremental edit + reparse must not panic or deadlock.
+			first.Edit(gts.InputEdit{
+				StartByte: 3, OldEndByte: 3, NewEndByte: 5,
+				StartPoint: gts.Point{Column: 3}, OldEndPoint: gts.Point{Column: 3}, NewEndPoint: gts.Point{Column: 5},
+			})
+			gts.CcoreTestReset()
+			incrTree, err := p.ParseIncremental([]byte("x x x"), first)
+			if err != nil || incrTree == nil || incrTree.RootNode().HasError() || !gts.CcoreTestFromCore(incrTree) {
+				t.Fatalf("incremental parse: tree=%v err=%v core=%v", incrTree, err, incrTree != nil && gts.CcoreTestFromCore(incrTree))
+			}
+			defer incrTree.Release()
+			if scans == 0 {
+				t.Fatal("expected embedded custom scanner Scan to run")
 			}
 		})
 	})

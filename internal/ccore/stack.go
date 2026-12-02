@@ -65,6 +65,7 @@ const (
 	headDominated     // retire at the next ordinary condensation
 	headForestShifted // a compact forest version waiting for the next token epoch
 	headAwaitingSkip  // lookaheadWhenPaused holds an inline skip until the next sibling lex
+	headShifted       // forked shift already at the next token position; resumes at condense
 )
 
 type stackHead struct { // C StackHead

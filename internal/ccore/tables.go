@@ -67,6 +67,13 @@ type LexMode struct {
 	Index                     uint32
 }
 
+func (m LexMode) afterWhitespaceIndex() uint32 {
+	if m.AfterWhitespaceLexStateID != 0 {
+		return m.AfterWhitespaceLexStateID
+	}
+	return uint32(m.AfterWhitespaceLexState)
+}
+
 // SymbolMeta is C's TSSymbolMetadata (the fields the core reads).
 type SymbolMeta struct{ Visible, Named bool }
 
@@ -106,8 +113,11 @@ type Tables struct {
 
 	ExternalSymbols   []Symbol // external token index -> symbol
 	ExternalLexStates [][]bool // valid-symbol rows; empty: derived from the action table
+	ImmediateTokens   []bool   `json:"ImmediateTokens,omitempty"` // grammargen token.immediate() bitmask; nil for C blobs
 
 	// Precomputed compact views built by Prepare/BuildAscii (json:"-").
+	extraNonterminals  []bool      `json:"-"` // nonterminal symbols reduced with Action.Extra (grammargen extra chains)
+	versionCap         int         `json:"-"` // max live GLR versions in condense (C maxVersionCount=6; wider only for grammargen multi-shift entries)
 	flatTable          []uint16    `json:"-"` // flat [state*flatCols+sym] when StateCount*cols <= flatTableMaxEntries
 	flatStates         uint32      `json:"-"`
 	flatCols           uint32      `json:"-"`
@@ -165,9 +175,29 @@ func (t *Tables) Prepare() {
 }
 
 func (t *Tables) prepareActions() {
+	var extraNT []bool
+	maxEntryShifts := 0
 	for i := range t.Actions {
 		e := &t.Actions[i]
 		e.first = Action{}
+		shifts := 0
+		for j := range e.Actions {
+			a := e.Actions[j]
+			if a.Type == ActionShift && !a.Repetition {
+				shifts++
+			}
+			if a.Type == ActionReduce && a.Extra && uint32(a.Symbol) >= t.TokenCount {
+				if len(extraNT) <= int(a.Symbol) {
+					grown := make([]bool, int(a.Symbol)+1)
+					copy(grown, extraNT)
+					extraNT = grown
+				}
+				extraNT[a.Symbol] = true
+			}
+		}
+		if shifts > maxEntryShifts {
+			maxEntryShifts = shifts
+		}
 		switch len(e.Actions) {
 		case 0:
 			e.fastKind = actionKindEmpty
@@ -197,6 +227,26 @@ func (t *Tables) prepareActions() {
 			e.fastKind = actionKindOther
 		}
 	}
+	t.extraNonterminals = extraNT
+	if maxEntryShifts > 1 {
+		vcap := maxEntryShifts * maxEntryShifts
+		if vcap < maxVersionCount {
+			vcap = maxVersionCount
+		}
+		if vcap > 64 {
+			vcap = 64
+		}
+		t.versionCap = vcap
+	} else {
+		t.versionCap = maxVersionCount
+	}
+}
+
+func (t *Tables) maxVersions() int {
+	if t != nil && t.versionCap > maxVersionCount {
+		return t.versionCap
+	}
+	return maxVersionCount
 }
 
 const flatTableMaxEntries = 393216 // 768 KiB cap per language
@@ -706,7 +756,11 @@ func (p *Parser) nextState(state uint16, sym Symbol) uint16 { // C/language.h ts
 		}
 		return 0
 	}
-	return uint16(p.t.Goto(uint32(state), sym))
+	g := uint16(p.t.Goto(uint32(state), sym))
+	if g == 0 && int(sym) < len(p.t.extraNonterminals) && p.t.extraNonterminals[sym] {
+		return state
+	}
+	return g
 }
 
 func (p *Parser) hasActions(state uint16, sym Symbol) bool { // C/language.h ts_language_has_actions

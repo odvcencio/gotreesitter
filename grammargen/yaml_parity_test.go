@@ -147,7 +147,10 @@ func loadGeneratedYAMLLanguagesForParity(t *testing.T) (*gotreesitter.Language, 
 	t.Helper()
 
 	if yamlOwnedGrammarCache.lang == nil && yamlOwnedGrammarCache.err == nil {
-		yamlOwnedGrammarCache.lang, yamlOwnedGrammarCache.err = generateWithTimeout(YAMLGrammar(), 90*time.Second)
+		// Use the ccore YAML recipe (YAMLCoreGrammar, which sets BinaryRepeatMode
+		// so C-faithful subtree balancing never rotates a repeat subtree into a
+		// block_sequence_item alias slot, matching shipped grammars/grammar_blobs/yaml.bin).
+		yamlOwnedGrammarCache.lang, yamlOwnedGrammarCache.err = generateWithTimeout(YAMLCoreGrammar(), 90*time.Second)
 	}
 	if yamlOwnedGrammarCache.err != nil {
 		t.Fatalf("generate owned YAML grammar: %v", yamlOwnedGrammarCache.err)

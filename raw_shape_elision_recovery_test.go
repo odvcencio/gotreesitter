@@ -101,7 +101,9 @@ func TestArithmeticRecoveryGarbageLanguageActuallyEntersCRecovery(t *testing.T) 
 		t.Fatalf("language is not C-recovery eligible: capable=%v enabledByDefault=%v (DiagnoseCRecoveryGate=%+v)",
 			lang.CRecoveryCostCompetitionCapable, lang.CRecoveryCostCompetitionEnabledByDefault, DiagnoseCRecoveryGate(lang))
 	}
-	tree := mustParse(t, NewParser(lang), []byte("1 #"))
+	p := NewParser(lang)
+	p.SetAdmissionCandidateRoute(false)
+	tree := mustParse(t, p, []byte("1 #"))
 	defer tree.Release()
 
 	rt := tree.ParseRuntime()
@@ -126,13 +128,17 @@ func TestRawShapeElisionDifferentialRecoveryFromSingleStackPrefix(t *testing.T) 
 	source := []byte("1 #")
 
 	SetRawShapeElisionDisabledForDiagnostics(false)
-	gateOn := mustParse(t, NewParser(lang), source)
+	pOn := NewParser(lang)
+	pOn.SetAdmissionCandidateRoute(false)
+	gateOn := mustParse(t, pOn, source)
 	defer gateOn.Release()
 	gateOnRuntime := gateOn.ParseRuntime()
 
 	SetRawShapeElisionDisabledForDiagnostics(true)
 	defer SetRawShapeElisionDisabledForDiagnostics(false)
-	gateOff := mustParse(t, NewParser(lang), source)
+	pOff := NewParser(lang)
+	pOff.SetAdmissionCandidateRoute(false)
+	gateOff := mustParse(t, pOff, source)
 	defer gateOff.Release()
 	gateOffRuntime := gateOff.ParseRuntime()
 

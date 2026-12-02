@@ -789,7 +789,7 @@ func TestRetryStopReasonRepeatSuppressedByDeadline(t *testing.T) {
 
 	// Without a deadline the default policy repeats the whole ladder.
 	free := &retryStopRecorder{}
-	base := gts.NewParser(lang)
+	base := newProductionBig3Parser(lang)
 	gts.SetRetryPassObserverForTests(base, free.observe)
 	tree, err := base.Parse(src)
 	if obs := observeTree(t, lang, tree, err); obs.retryStop != gts.ParseStopNone {

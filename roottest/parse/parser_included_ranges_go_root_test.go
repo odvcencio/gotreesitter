@@ -234,6 +234,7 @@ func TestIncludedRangesGoArmMemberNowInert(t *testing.T) {
 	src, ranges := loadIncludedRangesGoFixture(t)
 
 	parser := gotreesitter.NewParser(lang)
+	parser.SetAdmissionCandidateRoute(false)
 	parser.SetIncludedRanges(ranges)
 	tree, err := parser.Parse(src)
 	if err != nil {
