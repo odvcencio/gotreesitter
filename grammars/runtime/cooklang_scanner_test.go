@@ -2,26 +2,26 @@ package grammarruntime
 
 import (
 	"testing"
-	_ "unsafe"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanner"
 )
 
 func TestCooklangExternalScannerEmitsZeroWidthNewline(t *testing.T) {
 	src := []byte("@a{}\n@b{}\n")
 	newlineAt := uint32(4)
 
-	lexer := newCooklangExternalLexer(src, int(newlineAt), 0, newlineAt)
+	lexer := scanner.NewHostLexer[*gotreesitter.ExternalLexer](src, int(newlineAt), 0, newlineAt)
 	validSymbols := []bool{true}
-	scanner := CooklangExternalScanner{}
-	if !scanner.Scan(nil, lexer, validSymbols) {
+	sc := CooklangExternalScanner{}
+	if !sc.Scan(nil, lexer, validSymbols) {
 		t.Fatal("Scan returned false for valid newline")
 	}
-	tok, ok := cooklangExternalLexerToken(lexer)
+	tok, ok := scanner.ResultOf(lexer)
 	if !ok {
 		t.Fatal("scanner did not produce a token")
 	}
-	if got, want := tok.Symbol, cooklangDefaultSymTable[cooklangTokNewline]; got != want {
+	if got, want := gotreesitter.Symbol(tok.Symbol), cooklangDefaultSymTable[cooklangTokNewline]; got != want {
 		t.Fatalf("token Symbol = %d, want %d", got, want)
 	}
 	if got, want := tok.StartByte, newlineAt; got != want {
@@ -50,9 +50,3 @@ func TestCooklangParseProgressesAfterZeroWidthNewline(t *testing.T) {
 		t.Fatalf("root NamedChildCount = %d, want %d; tree=%s", got, want, root.SExpr(lang))
 	}
 }
-
-//go:linkname newCooklangExternalLexer github.com/odvcencio/gotreesitter.newExternalLexer
-func newCooklangExternalLexer(source []byte, pos int, row, col uint32) *gotreesitter.ExternalLexer
-
-//go:linkname cooklangExternalLexerToken github.com/odvcencio/gotreesitter.(*ExternalLexer).token
-func cooklangExternalLexerToken(*gotreesitter.ExternalLexer) (gotreesitter.Token, bool)

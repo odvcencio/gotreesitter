@@ -4,16 +4,13 @@ import (
 	"testing"
 
 	gts "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanner"
 )
 
-// The root exposes no constructor for ExternalLexer and no reader for its
-// scan result. This package reaches both through go:linkname, which the
-// linker does not type-check. These tests fail loudly if the root changes the
-// linked signatures or the lexer fields the recorder reads.
+// TestLexerLinkContract verifies the internal/scanner host bridge used to
+// construct an ExternalLexer, observe its origin without side effects, and read
+// the scan result.
 func TestLexerLinkContract(t *testing.T) {
-	if _, err := lexerLayout(); err != nil {
-		t.Fatal(err)
-	}
 	src := []byte("ab\ncde")
 	lx := newLexer(src, 3, 1, 0)
 	source, pos, row, column := lexerOrigin(lx)
@@ -28,8 +25,8 @@ func TestLexerLinkContract(t *testing.T) {
 	lx.MarkEnd()
 	lx.SetResultSymbol(gts.Symbol(7))
 	tok, ok := lexerToken(lx)
-	if !ok || tok.Symbol != 7 || tok.StartByte != 3 || tok.EndByte != 5 ||
-		tok.EndPoint != (gts.Point{Row: 1, Column: 2}) {
+	if !ok || tok.Symbol != scanner.Symbol(7) || tok.StartByte != 3 || tok.EndByte != 5 ||
+		tok.EndPoint != (scanner.Point{Row: 1, Column: 2}) {
 		t.Fatalf("token = %+v ok=%v, want symbol 7 spanning bytes 3-5 ending at 1:2", tok, ok)
 	}
 	// Reading the origin must not disturb the scan state.

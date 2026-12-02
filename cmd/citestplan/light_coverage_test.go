@@ -226,7 +226,7 @@ func TestCcoreScopeCoversCoreImports(t *testing.T) {
 		}
 	}
 	for _, rel := range []string{
-		"tree.go", "cursor.go", "arena.go", "external_lexer.go", "parser_cold_state.go", "query_reader.go",
+		"tree.go", "cursor.go", "arena.go", "external.go", "internal/scanner/external_lexer.go", "parser_cold_state.go", "query_reader.go",
 		"grammars/runtime/python_scanner.go", "grammars/runtime/python_scanner_shared.go",
 		"grammars/runtime/typescript_scanner_c.go", "grammars/runtime/tsx_scanner.go",
 		"grammars/grammar_blobs/json.bin", "testdata/ccore_certificates.json",

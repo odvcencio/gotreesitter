@@ -11,6 +11,7 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/ccore"
 	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
+	"github.com/odvcencio/gotreesitter/internal/scanner"
 )
 
 // External scanner hook for internal/ccore: the language's ExternalScanner
@@ -29,7 +30,7 @@ type ccoreExtScanner struct {
 	checkpoint  scanmode.CheckpointStatus
 	live        bool
 	el          ExternalLexer
-	rangeCursor ccore.ScannerCursor
+	rangeCursor bind.ScannerRangeCursor
 	// reg is the registration of the innermost scanner (scanmode.RegisterScanner);
 	// unregistered is true when the innermost scanner is a custom ExternalScanner
 	// not registered in scanmode (zero value false keeps registered checks on).
@@ -327,16 +328,16 @@ func (a *ccoreExtScanner) scan(src []byte, pos int, row, col uint32, prev []byte
 }
 
 func (a *ccoreExtScanner) scanIncluded(src []byte, cursor ccore.ScannerCursor, prev []byte, valid []bool, buf []byte, out *ccore.ExtScan) bool {
-	a.rangeCursor = cursor
+	a.rangeCursor.Reset(cursor)
 	at := cursor.Position()
 	return a.scanWithCursor(src, int(at.Bytes()), at.Row(), at.Col(), &a.rangeCursor, prev, valid, buf, out)
 }
 
-func (a *ccoreExtScanner) scanWithCursor(src []byte, pos int, row, col uint32, cursor *ccore.ScannerCursor, prev []byte, valid []bool, buf []byte, out *ccore.ExtScan) bool {
+func (a *ccoreExtScanner) scanWithCursor(src []byte, pos int, row, col uint32, cursor scanner.RangeCursor, prev []byte, valid []bool, buf []byte, out *ccore.ExtScan) bool {
 	defer func() {
-		a.el.clearSource()
+		a.el.raw.ClearSource()
 		if cursor != nil {
-			a.rangeCursor = ccore.ScannerCursor{}
+			a.rangeCursor.Clear()
 		}
 		if r := recover(); r != nil { // a panic ends the parse: release the payload
 			a.close()
@@ -355,38 +356,33 @@ func (a *ccoreExtScanner) scanWithCursor(src []byte, pos int, row, col uint32, c
 		a.checkpoint, _ = inner.(scanmode.CheckpointStatus)
 	}
 	el := &a.el
-	el.reset(src, pos, row, col) // ts_lexer_start
 	if cursor != nil {
-		el.rangeCursor = cursor
-		if pos == 0 && !el.atEOF() {
-			if el.Lookahead() == byteOrderMarkRune {
-				el.Advance(true)
-			}
-			el.columnData, el.columnDataValid = 0, true
-		}
+		el.raw.ResetIncluded(src, pos, row, col, cursor)
+	} else {
+		el.raw.Reset(src, pos, row, col) // ts_lexer_start
 	}
 	a.sc.Deserialize(a.payload, prev)
 	found := a.sc.Scan(a.payload, el, valid)
-	out.DidGetColumn = el.didGetColumn
-	out.LookaheadEnd = el.lookaheadEndByteAtCursor() // ts_lexer_finish
+	out.DidGetColumn = el.raw.DidGetColumn()
+	out.LookaheadEnd = el.raw.LookaheadEndByte() // ts_lexer_finish
 	if !found {
 		return false
 	}
-	tok, ok := el.token()
+	res, ok := el.raw.Result()
 	if !ok {
 		return false
 	}
 	out.StateLen = a.sc.Serialize(a.payload, buf)
 	out.CheckpointIncomplete = a.checkpoint != nil && a.checkpoint.CheckpointIncomplete()
 	out.Token = ccore.Token{
-		Symbol:       ccore.Symbol(tok.Symbol),
-		StartByte:    tok.StartByte,
-		EndByte:      tok.EndByte,
-		StartRow:     tok.StartPoint.Row,
-		StartCol:     tok.StartPoint.Column,
-		EndRow:       tok.EndPoint.Row,
-		EndCol:       tok.EndPoint.Column,
-		LookaheadEnd: tok.lexerLookaheadEndByte,
+		Symbol:       ccore.Symbol(res.Symbol),
+		StartByte:    res.StartByte,
+		EndByte:      res.EndByte,
+		StartRow:     res.StartPoint.Row,
+		StartCol:     res.StartPoint.Column,
+		EndRow:       res.EndPoint.Row,
+		EndCol:       res.EndPoint.Column,
+		LookaheadEnd: res.LookaheadEndByte,
 	}
 	return true
 }
@@ -398,8 +394,8 @@ func (a *ccoreExtScanner) scanWithCursor(src []byte, pos int, row, col uint32, c
 // the scanner runs, so a panic in Destroy leaves one destruction attempt only:
 // a second close does nothing.
 func (a *ccoreExtScanner) close() {
-	a.el.clearSource()
-	a.rangeCursor = ccore.ScannerCursor{}
+	a.el.raw.ClearSource()
+	a.rangeCursor.Clear()
 	if !a.live {
 		return
 	}

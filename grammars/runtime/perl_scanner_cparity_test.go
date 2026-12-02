@@ -6,14 +6,15 @@ import (
 	"bytes"
 	"testing"
 	"time"
-	_ "unsafe"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
+	"github.com/odvcencio/gotreesitter/internal/scanner"
 )
 
-//go:linkname newPerlExternalLexer github.com/odvcencio/gotreesitter.newExternalLexer
-func newPerlExternalLexer(source []byte, pos int, row, col uint32) *gotreesitter.ExternalLexer
+func newPerlExternalLexer(source []byte, pos int, row, col uint32) *gotreesitter.ExternalLexer {
+	return scanner.NewHostLexer[*gotreesitter.ExternalLexer](source, pos, row, col)
+}
 
 // The pinned C scanner (tree-sitter-perl 8917c6e94b30, src/scanner.c) finds a
 // character class with tsp_strchr, which also matches the terminating NUL

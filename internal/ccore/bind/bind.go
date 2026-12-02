@@ -6,9 +6,9 @@
 // init function. It exports nothing for this. The parse route and the
 // cgo_harness equality tests (through internal/ccore/bind/bindtest) ask this
 // package for a configured parser for a language passed as any. The root
-// package imports this package in every build, so it imports internal/ccore
-// and the standard library only: no test support, and it never imports the
-// root package.
+// package imports this package in every build, so it imports internal/ccore,
+// internal/scanner, and the standard library only: no test support, and it
+// never imports the root package.
 package bind
 
 import (

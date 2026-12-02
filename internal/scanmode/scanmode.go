@@ -25,6 +25,8 @@ package scanmode
 import (
 	"reflect"
 	"sync"
+
+	"github.com/odvcencio/gotreesitter/internal/scanner"
 )
 
 // CheckpointStatus lets a scanner payload report when its last serialization
@@ -99,25 +101,30 @@ func Lookup(scanner any) (Registered, bool) {
 	return r, ok
 }
 
-// The probes are set by the root package, which owns the lexer type.
+// Optional probe overrides installed via SetProbes. By default, AtEOF,
+// CLookahead, and AtRangeStart dispatch directly to internal/scanner on
+// *scanner.ExternalLexer values without requiring init-time wiring from root.
 var (
 	eofProbe        func(lexer any) bool
 	lookaheadProbe  func(lexer any) int32
 	rangeStartProbe func(lexer any) bool
 )
 
-// SetProbes is called once by the root package.
+// SetProbes installs optional probe overrides for custom lexer types.
 func SetProbes(eof func(lexer any) bool, lookahead func(lexer any) int32, rangeStart func(lexer any) bool) {
 	eofProbe, lookaheadProbe, rangeStartProbe = eof, lookahead, rangeStart
 }
 
 // AtEOF reports whether the cursor is at the end of the input, as C's
 // lexer->eof. The public lexer returns 0 from Lookahead both at the end and at a
-// NUL byte; this tells them apart. Without a probe it falls back to the
-// lookahead being 0.
+// NUL byte; this tells them apart. For custom lexer implementations without an
+// override probe it falls back to the lookahead being 0.
 func AtEOF(lexer interface{ Lookahead() rune }) bool {
 	if eofProbe != nil {
 		return eofProbe(lexer)
+	}
+	if l := scanner.UnwrapHostLexer(lexer); l != nil {
+		return l.AtEOF()
 	}
 	return lexer.Lookahead() == 0
 }
@@ -129,6 +136,9 @@ func CLookahead(lexer interface{ Lookahead() rune }) int32 {
 	if lookaheadProbe != nil {
 		return lookaheadProbe(lexer)
 	}
+	if l := scanner.UnwrapHostLexer(lexer); l != nil {
+		return l.CLookahead()
+	}
 	return int32(lexer.Lookahead())
 }
 
@@ -136,8 +146,14 @@ func CLookahead(lexer interface{ Lookahead() rune }) int32 {
 // is at the first byte of the current included range. For a parse over the whole
 // input there is one range that starts at byte 0, so the answer is true only there
 // and only when the input is not empty (C's lexer is at the end of input, with its
-// ranges consumed, for an empty source: lexer.c:97, :356). Without a probe it
-// reports false.
+// ranges consumed, for an empty source: lexer.c:97, :356). For custom lexer
+// implementations without an override probe it reports false.
 func AtRangeStart(lexer any) bool {
-	return rangeStartProbe != nil && rangeStartProbe(lexer)
+	if rangeStartProbe != nil {
+		return rangeStartProbe(lexer)
+	}
+	if l := scanner.UnwrapHostLexer(lexer); l != nil {
+		return l.AtRangeStart()
+	}
+	return false
 }

@@ -6,9 +6,9 @@ import (
 	"encoding/hex"
 	"strings"
 	"testing"
-	_ "unsafe"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanner"
 )
 
 func TestSQLScannerCheckpointRoundTrip(t *testing.T) {
@@ -95,5 +95,6 @@ func checkpointTagName(tag string) string {
 	return tag
 }
 
-//go:linkname newSQLExternalLexer github.com/odvcencio/gotreesitter.newExternalLexer
-func newSQLExternalLexer(source []byte, pos int, row, col uint32) *gotreesitter.ExternalLexer
+func newSQLExternalLexer(source []byte, pos int, row, col uint32) *gotreesitter.ExternalLexer {
+	return scanner.NewHostLexer[*gotreesitter.ExternalLexer](source, pos, row, col)
+}

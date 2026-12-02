@@ -309,7 +309,7 @@ func (tc *ccoreTreeCursor) ensureVisibleOccID(idx int) uint32 {
 		pIdx--
 	}
 	parentOcc := tc.ensureVisibleOccID(pIdx)
-	if len(tc.occNodes) >= math.MaxUint32 {
+	if uint64(len(tc.occNodes)) >= math.MaxUint32 {
 		return 0
 	}
 	id := uint32(len(tc.occNodes))

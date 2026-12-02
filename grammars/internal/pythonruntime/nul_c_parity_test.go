@@ -2,13 +2,14 @@ package pythonruntime
 
 import (
 	"testing"
-	_ "unsafe"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanner"
 )
 
-//go:linkname newNulLexer github.com/odvcencio/gotreesitter.newExternalLexer
-func newNulLexer(source []byte, pos int, row, col uint32) *gotreesitter.ExternalLexer
+func newNulLexer(source []byte, pos int, row, col uint32) *gotreesitter.ExternalLexer {
+	return scanner.NewHostLexer[*gotreesitter.ExternalLexer](source, pos, row, col)
+}
 
 // TestPythonNulIsNotTheEndLikeC: with indents
 // [0,4], input "\x00x" and only DEDENT valid, C does not take the NUL byte for

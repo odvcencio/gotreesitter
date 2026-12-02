@@ -1,8 +1,26 @@
 package gotreesitter
 
 import (
+	"bytes"
+	"reflect"
+	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"unicode/utf8"
+
+	"github.com/odvcencio/gotreesitter/internal/ccore"
+	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
+	"github.com/odvcencio/gotreesitter/internal/ccore/certified/certifiedtest"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
+	"github.com/odvcencio/gotreesitter/internal/scanner"
 )
+
+var ccoreEmittingSnapshots atomic.Int64
+
+func newTestExternalLexer(source []byte, pos int, row, col uint32) *ExternalLexer {
+	return scanner.NewHostLexer[*ExternalLexer](source, pos, row, col)
+}
 
 type recordingExternalScanner struct {
 	seen [][]bool
@@ -71,15 +89,15 @@ func TestExternalScannerOrderAdapterReusesAndClearsSourceValid(t *testing.T) {
 	if !adapted.Scan(payload, lexer, []bool{false, true}) {
 		t.Fatal("first scan failed")
 	}
-	if lexer.resultSymbol != 200 {
-		t.Fatalf("first result symbol = %d, want 200", lexer.resultSymbol)
+	if sym, ok := lexer.raw.ResultSymbol(); !ok || Symbol(sym) != 200 {
+		t.Fatalf("first result symbol = %d (ok=%v), want 200", sym, ok)
 	}
 	lexer = &ExternalLexer{}
 	if !adapted.Scan(payload, lexer, []bool{true, false}) {
 		t.Fatal("second scan failed")
 	}
-	if lexer.resultSymbol != 100 {
-		t.Fatalf("second result symbol = %d, want 100", lexer.resultSymbol)
+	if sym, ok := lexer.raw.ResultSymbol(); !ok || Symbol(sym) != 100 {
+		t.Fatalf("second result symbol = %d (ok=%v), want 100", sym, ok)
 	}
 	if len(scanner.seen) != 2 {
 		t.Fatalf("scanner saw %d calls, want 2", len(scanner.seen))
@@ -116,8 +134,8 @@ func TestExternalScannerOrderAdapterRejectsInvalidSourceResult(t *testing.T) {
 	if adapted.Scan(payload, lexer, []bool{false, true}) {
 		t.Fatal("scan succeeded with invalid source result, want false")
 	}
-	if lexer.hasResult {
-		t.Fatalf("lexer result was preserved after invalid source result: %d", lexer.resultSymbol)
+	if sym, ok := lexer.raw.ResultSymbol(); ok {
+		t.Fatalf("lexer result was preserved after invalid source result: %d", sym)
 	}
 }
 
@@ -184,8 +202,8 @@ func TestExternalScannerOrderAdapterUsesGeneratedOrderBeforeNameMatches(t *testi
 	if !adapted.Scan(payload, lexer, []bool{false, true}) {
 		t.Fatal("scan failed for alias-renamed external")
 	}
-	if got, want := lexer.resultSymbol, Symbol(200); got != want {
-		t.Fatalf("result symbol = %d, want %d", got, want)
+	if sym, ok := lexer.raw.ResultSymbol(); !ok || Symbol(sym) != 200 {
+		t.Fatalf("result symbol = %d (ok=%v), want 200", sym, ok)
 	}
 	if len(scanner.seen) != 1 {
 		t.Fatalf("scanner saw %d calls, want 1", len(scanner.seen))
@@ -282,3 +300,1150 @@ func TestExternalScannerOrderAdapterPreservesGeneratedExternalLexStateRows(t *te
 	}
 }
 
+
+// --- scanner mode: probes, delivery, wrappers, pass-through ---
+
+// TestScanmodeProbes pins the three questions the public lexer cannot answer:
+// a NUL byte is not the end of the input; an invalid UTF-8 byte is -1 for C where
+// Lookahead returns U+FFFD (a literal U+FFFD stays 0xFFFD); the cursor is at an
+// included range's start only at byte 0 of a non-empty parse over the whole input
+// (C's lexer has no range start for an empty source: lexer.c:97, :356).
+func TestScanmodeProbes(t *testing.T) {
+	l := newTestExternalLexer([]byte("\x00\xffa"), 0, 0, 0)
+	if l.Lookahead() != 0 || scanmode.AtEOF(l) {
+		t.Fatal("a NUL byte must read as lookahead 0 and not as the end")
+	}
+	if !scanmode.AtRangeStart(l) {
+		t.Fatal("byte 0 is the start of the range")
+	}
+	l.Advance(false)
+	if scanmode.AtRangeStart(l) {
+		t.Fatal("byte 1 is not the start of the range")
+	}
+	if l.Lookahead() != utf8.RuneError || scanmode.CLookahead(l) != -1 {
+		t.Fatalf("invalid byte: Lookahead %U, CLookahead %d, want U+FFFD and -1", l.Lookahead(), scanmode.CLookahead(l))
+	}
+	l.Advance(false)
+	l.Advance(false)
+	if l.Lookahead() != 0 || !scanmode.AtEOF(l) {
+		t.Fatal("past the last byte the lexer must be at the end")
+	}
+	if got := scanmode.CLookahead(newTestExternalLexer([]byte("\xef\xbf\xbd"), 0, 0, 0)); got != 0xFFFD {
+		t.Fatalf("literal U+FFFD: CLookahead %d, want 65533", got)
+	}
+	empty := newTestExternalLexer(nil, 0, 0, 0)
+	if scanmode.AtRangeStart(empty) || !scanmode.AtEOF(empty) {
+		t.Fatal("an empty source is at its end and has no range start")
+	}
+}
+
+func init() {
+	scanmode.RegisterScanner(modeProbeScanner{}, (*modeProbe)(nil), func(v any) (any, []byte, bool) { return v, nil, true })
+	scanmode.RegisterScanner(emittingScanner{}, nil, func(v any) (any, []byte, bool) {
+		ccoreEmittingSnapshots.Add(1)
+		s := v.(emittingScanner)
+		return s, []byte{byte(s.sym), byte(s.sym >> 8)}, true
+	}, func(a, b any) bool {
+		return a.(emittingScanner) == b.(emittingScanner)
+	})
+	scanmode.RegisterScanner(lyingScanner{}, (*modeProbe)(nil), func(v any) (any, []byte, bool) { return v, nil, true })
+	scanmode.RegisterScanner(recordingScanner{}, nil, func(v any) (any, []byte, bool) { return v, nil, true })
+	scanmode.RegisterScanner(destroyPanicScanner{}, (*modeProbe)(nil), func(v any) (any, []byte, bool) { return v, nil, true })
+	scanmode.RegisterScanner((*pointerScanner)(nil), nil, func(v any) (any, []byte, bool) { return v, nil, true })
+}
+
+// modeProbe is a scanner payload used by registration tests.
+type modeProbe struct{}
+
+// modeProbeScanner is a registered scanner whose payload is a *modeProbe.
+type modeProbeScanner struct{ payload *modeProbe }
+
+func (s modeProbeScanner) Create() any {
+	if s.payload == nil {
+		return (*modeProbe)(nil)
+	}
+	return s.payload
+}
+func (modeProbeScanner) Destroy(any)                           {}
+func (modeProbeScanner) Scan(any, *ExternalLexer, []bool) bool { return false }
+func (modeProbeScanner) Serialize(any, []byte) int             { return 0 }
+func (modeProbeScanner) Deserialize(any, []byte)               {}
+
+// scanThroughCore binds sc as the core does and runs one scan with the valid mask.
+func scanThroughCore(t *testing.T, sc ExternalScanner, valid []bool) (*ccoreExtScanner, ccore.ExtScan, bool) {
+	t.Helper()
+	a, err := newCcoreExtScanner(sc)
+	if err != nil {
+		t.Fatalf("binding failed: %v", err)
+	}
+	var out ccore.ExtScan
+	ok := a.scan([]byte("x"), 0, 0, 0, nil, valid, make([]byte, 16), &out)
+	return a, out, ok
+}
+
+// identityOrderAdapter wraps inner in an order adapter with an identity mapping
+// over one external whose result symbol is 5.
+func identityOrderAdapter(inner ExternalScanner) *externalScannerOrderAdapter {
+	return &externalScannerOrderAdapter{
+		inner:                inner,
+		targetToSource:       []int{0},
+		sourceCount:          1,
+		sourceSymbolToIndex:  map[Symbol]int{5: 0},
+		sourceResultToTarget: map[Symbol]Symbol{5: 5},
+	}
+}
+
+// forwardingWrapper embeds a scanner: it forwards the five scanner methods and
+// hides everything else the wrapped value has.
+type forwardingWrapper struct{ ExternalScanner }
+
+// lyingScanner is registered with payload type *modeProbe but its Create returns
+// a payload of another type holding the payload that should have been returned.
+type lyingScanner struct{}
+
+type opaquePayload struct {
+	inner any
+}
+
+func (lyingScanner) Create() any                           { return &opaquePayload{inner: &modeProbe{}} }
+func (lyingScanner) Destroy(any)                           {}
+func (lyingScanner) Scan(any, *ExternalLexer, []bool) bool { return false }
+func (lyingScanner) Serialize(any, []byte) int             { return 0 }
+func (lyingScanner) Deserialize(any, []byte)               {}
+
+// unregisteredScanner is not on the list.
+type unregisteredScanner struct{ modeProbeScanner }
+
+// TestBindingFailsForScannersAndPayloadsThatAreNotKnown: a nil scanner and a
+// registered scanner whose payload is not the registered type fail binding with
+// a named reason. Unregistered custom scanners bind and run directly.
+func TestBindingFailsForScannersAndPayloadsThatAreNotKnown(t *testing.T) {
+	probe := func() ExternalScanner { return modeProbeScanner{payload: &modeProbe{}} }
+	cases := map[string]struct {
+		sc   ExternalScanner
+		want string
+	}{
+		"nil adapter inner":           {&externalScannerOrderAdapter{}, errScannerNil},
+		"payload of another type":     {lyingScanner{}, errPayloadNotRegistered},
+		"order(payload another type)": {identityOrderAdapter(lyingScanner{}), errPayloadNotRegistered},
+	}
+	for name, c := range cases {
+		if _, err := newCcoreExtScanner(c.sc); err == nil || err.Error() != c.want {
+			t.Errorf("%s: bind error %v, want %q", name, err, c.want)
+		}
+	}
+	for name, sc := range map[string]ExternalScanner{
+		"unregistered scanner":     unregisteredScanner{},
+		"embedding wrapper":        forwardingWrapper{probe()},
+		"order(embedding wrapper)": identityOrderAdapter(forwardingWrapper{probe()}),
+		"embedding wrapper(order)": forwardingWrapper{identityOrderAdapter(probe())},
+	} {
+		a, err := newCcoreExtScanner(sc)
+		if err != nil || a == nil {
+			t.Errorf("%s: want custom scanner to bind, got parser=%v err=%v", name, a != nil, err)
+			continue
+		}
+		var out ccore.ExtScan
+		a.scan([]byte("x"), 0, 0, 0, nil, []bool{true}, make([]byte, 16), &out)
+		a.close()
+	}
+	if _, err := ccoreConfig(&Language{ExternalScanner: unregisteredScanner{}}); err != nil {
+		t.Errorf("ccoreConfig must accept a non-nil custom scanner: %v", err)
+	}
+	if _, err := ccoreConfig(&Language{ExternalScanner: &externalScannerOrderAdapter{}}); err == nil {
+		t.Error("ccoreConfig must fail for an adapter with a nil inner scanner")
+	}
+}
+
+// TestRunPathPanicsWithTheNamedReasonWhenTheChainIsNotKnown: even if a scanner got
+// past the bind check, the core adapter does not run it: the first scan panics with
+// the named reason.
+func TestRunPathPanicsWithTheNamedReasonWhenTheChainIsNotKnown(t *testing.T) {
+	a := &ccoreExtScanner{sc: lyingScanner{}, reg: scanmode.Registered{Payload: reflect.TypeOf((*modeProbe)(nil))}, layers: 0}
+	defer func() {
+		if r := recover(); r != errPayloadNotRegistered {
+			t.Fatalf("recovered %v, want the named reason", r)
+		}
+	}()
+	a.scan([]byte("x"), 0, 0, 0, nil, []bool{true}, make([]byte, 16), new(ccore.ExtScan))
+	t.Fatal("scan returned")
+}
+
+// emittingScanner has no payload: it returns result symbol sym whatever the
+// valid-symbol mask says, as a C scanner may.
+type emittingScanner struct{ sym Symbol }
+
+func (emittingScanner) Create() any               { return nil }
+func (emittingScanner) Destroy(any)               {}
+func (emittingScanner) Serialize(any, []byte) int { return 0 }
+func (emittingScanner) Deserialize(any, []byte)   {}
+func (s emittingScanner) Scan(_ any, l *ExternalLexer, _ []bool) bool {
+	l.SetResultSymbol(s.sym)
+	l.MarkEnd()
+	return true
+}
+
+// mappedAdapter has two source externals (symbols 5 and 6) and one target
+// external (symbol 9): source 5 maps to target 9; source 6 has no target and keeps
+// only the identity entry that the adapter adds for unmatched externals.
+func mappedAdapter(inner ExternalScanner) *externalScannerOrderAdapter {
+	return &externalScannerOrderAdapter{
+		inner:                inner,
+		targetToSource:       []int{0},
+		sourceCount:          2,
+		sourceSymbolToIndex:  map[Symbol]int{5: 0, 6: 1},
+		sourceResultToTarget: map[Symbol]Symbol{5: 9, 6: 6},
+	}
+}
+
+// identityOverMapped wraps a mappedAdapter in a second layer that maps the first
+// layer's target external (symbol 9) to itself.
+func identityOverMapped(inner ExternalScanner) *externalScannerOrderAdapter {
+	return &externalScannerOrderAdapter{
+		inner:                inner,
+		targetToSource:       []int{0},
+		sourceCount:          1,
+		sourceSymbolToIndex:  map[Symbol]int{9: 0},
+		sourceResultToTarget: map[Symbol]Symbol{9: 9},
+	}
+}
+
+// TestOrderAdapterPassThroughDependsOnlyOnTheCoreBeingTheCaller: a scanner returns
+// a symbol while the validity mask is false or true. Direct Scan keeps a result
+// only when its bit was true. The core keeps a mapped result whatever the bit and
+// drops a source symbol with no target external; through one and two layers.
+func TestOrderAdapterPassThroughDependsOnlyOnTheCoreBeingTheCaller(t *testing.T) {
+	for _, layers := range []int{1, 2} {
+		build := func(sym Symbol) ExternalScanner {
+			var sc ExternalScanner = mappedAdapter(emittingScanner{sym: sym})
+			if layers == 2 {
+				sc = identityOverMapped(sc)
+			}
+			return sc
+		}
+		for _, bit := range []bool{false, true} {
+			for _, sym := range []Symbol{5, 6} {
+				sc := build(sym)
+				got := sc.Scan(sc.Create(), newTestExternalLexer([]byte("x"), 0, 0, 0), []bool{bit})
+				if want := sym == 5 && bit; got != want {
+					t.Errorf("%d layers, symbol %d, bit %v: direct Scan accepted=%v, want %v", layers, sym, bit, got, want)
+				}
+			}
+			a, out, ok := scanThroughCore(t, build(5), []bool{bit})
+			if !ok || out.Token.Symbol != 9 {
+				t.Errorf("%d layers, bit %v: the core lost a mapped result (ok=%v symbol %d, want 9)", layers, bit, ok, out.Token.Symbol)
+			}
+			a.close()
+			a, _, ok = scanThroughCore(t, build(6), []bool{bit})
+			if ok {
+				t.Errorf("%d layers, bit %v: the core accepted a source symbol with no target mapping", layers, bit)
+			}
+			a.close()
+		}
+	}
+}
+
+// TestOrderAdapterDefaultPathKeepsTheValidityRule: for a payload the core never
+// marked, the adapter accepts a result exactly when the symbol is mapped and its
+// validity bit was true, for every combination.
+func TestOrderAdapterDefaultPathKeepsTheValidityRule(t *testing.T) {
+	for _, sym := range []Symbol{5, 6, 7} {
+		for _, bit := range []bool{false, true} {
+			sc := mappedAdapter(emittingScanner{sym: sym})
+			_, exists := sc.sourceResultToTarget[sym]
+			idx, known := sc.sourceSymbolToIndex[sym]
+			want := exists && known && idx == 0 && bit
+			got := sc.Scan(sc.Create(), newTestExternalLexer([]byte("x"), 0, 0, 0), []bool{bit})
+			if got != want {
+				t.Errorf("symbol %d, validity bit %v: accepted=%v, want %v", sym, bit, got, want)
+			}
+		}
+	}
+}
+
+// recordingScanner counts lifecycle calls and keeps the bytes it was given.
+type recordingScanner struct {
+	nilPayload bool
+	log        *[]string
+	saved      *[]byte
+}
+
+func (s recordingScanner) Create() any {
+	*s.log = append(*s.log, "create")
+	return nil
+}
+func (s recordingScanner) Destroy(any) { *s.log = append(*s.log, "destroy") }
+func (s recordingScanner) Serialize(_ any, buf []byte) int {
+	*s.log = append(*s.log, "serialize")
+	return copy(buf, []byte{1, 2, 3})
+}
+func (s recordingScanner) Deserialize(_ any, buf []byte) {
+	*s.log = append(*s.log, "deserialize")
+	*s.saved = append([]byte(nil), buf...)
+}
+func (recordingScanner) Scan(any, *ExternalLexer, []bool) bool { return false }
+
+// TestWrappedLifecycleCallsReachTheInnerScannerOnce: Serialize, Deserialize and
+// Destroy through three layers each reach the innermost scanner exactly once with
+// the right bytes.
+func TestWrappedLifecycleCallsReachTheInnerScannerOnce(t *testing.T) {
+	var log []string
+	var saved []byte
+	sc := ExternalScanner(identityOrderAdapter(identityOrderAdapter(identityOrderAdapter(recordingScanner{log: &log, saved: &saved}))))
+	p := sc.Create()
+	sc.Deserialize(p, []byte{7, 8})
+	buf := make([]byte, 8)
+	n := sc.Serialize(p, buf)
+	sc.Destroy(p)
+	if !bytes.Equal(buf[:n], []byte{1, 2, 3}) || !bytes.Equal(saved, []byte{7, 8}) {
+		t.Errorf("saved %v, restored %v", buf[:n], saved)
+	}
+	if want := []string{"create", "deserialize", "serialize", "destroy"}; !reflect.DeepEqual(log, want) {
+		t.Errorf("inner calls %v, want %v", log, want)
+	}
+}
+
+// TestRegisterScannerRejectsDuplicatesAndLateRegistrations: a registration never
+// changes: registering a type twice panics and leaves the first registration, and
+// so does registering after binding has started.
+func TestRegisterScannerRejectsDuplicatesAndLateRegistrations(t *testing.T) {
+	panics := func(f func()) (r any) {
+		defer func() { r = recover() }()
+		f()
+		return nil
+	}
+	before, ok := scanmode.Lookup(modeProbeScanner{})
+	if !ok {
+		t.Fatal("the test scanner is not registered")
+	}
+	if r := panics(func() {
+		scanmode.RegisterScanner(modeProbeScanner{}, nil, func(v any) (any, []byte, bool) { return v, nil, true })
+	}); r == nil || !strings.Contains(r.(string), "twice") {
+		t.Errorf("a duplicate registration: recovered %v, want the duplicate panic", r)
+	}
+	// Registered holds a function, so it is compared field by field; the
+	// snapshot function is compared by its code pointer.
+	if after, _ := scanmode.Lookup(modeProbeScanner{}); after.Payload != before.Payload ||
+		reflect.ValueOf(after.Snapshot).Pointer() != reflect.ValueOf(before.Snapshot).Pointer() {
+		t.Errorf("a rejected duplicate changed the registration: payload %v, was payload %v", after.Payload, before.Payload)
+	}
+	// Binding starts: from here no registration is accepted.
+	if _, err := newCcoreExtScanner(modeProbeScanner{payload: &modeProbe{}}); err != nil {
+		t.Fatal(err)
+	}
+	type lateScanner struct{ modeProbeScanner }
+	if r := panics(func() {
+		scanmode.RegisterScanner(lateScanner{}, nil, func(v any) (any, []byte, bool) { return v, nil, true })
+	}); r == nil || !strings.Contains(r.(string), "after binding started") {
+		t.Errorf("a late registration: recovered %v, want the late panic", r)
+	}
+	if _, ok := scanmode.Lookup(lateScanner{}); ok {
+		t.Error("a registration after binding started took effect")
+	}
+}
+
+// pointerScanner has pointer methods that do not dereference the receiver; Create
+// counts its calls.
+type pointerScanner struct{}
+
+var pointerScannerCreates int
+
+func (*pointerScanner) Create() any                           { pointerScannerCreates++; return nil }
+func (*pointerScanner) Destroy(any)                           {}
+func (*pointerScanner) Scan(any, *ExternalLexer, []bool) bool { return false }
+func (*pointerScanner) Serialize(any, []byte) int             { return 0 }
+func (*pointerScanner) Deserialize(any, []byte)               {}
+
+// TestBindingRefusesANilScannerValueBeforeCreate: a nil interface, a typed nil
+// scanner and an adapter without an inner scanner are refused with the named
+// reason, directly and under adapters, without calling Create.
+func TestBindingRefusesANilScannerValueBeforeCreate(t *testing.T) {
+	var typedNil *pointerScanner
+	var nilScanner ExternalScanner
+	cases := map[string]ExternalScanner{
+		"nil interface":              nilScanner,
+		"typed nil":                  typedNil,
+		"adapter(typed nil)":         identityOrderAdapter(typedNil),
+		"adapter(adapter(typed))":    identityOrderAdapter(identityOrderAdapter(typedNil)),
+		"adapter(nil interface)":     &externalScannerOrderAdapter{},
+		"typed nil adapter":          (*externalScannerOrderAdapter)(nil),
+		"adapter(typed nil adapter)": identityOrderAdapter((*externalScannerOrderAdapter)(nil)),
+	}
+	for name, sc := range cases {
+		if _, err := newCcoreExtScanner(sc); err == nil || err.Error() != errScannerNil {
+			t.Errorf("%s: bind error %v, want %q", name, err, errScannerNil)
+		}
+	}
+	if pointerScannerCreates != 0 {
+		t.Errorf("Create was called %d times on a nil scanner value", pointerScannerCreates)
+	}
+	// A non-nil value of the same registered type binds.
+	if _, err := newCcoreExtScanner(&pointerScanner{}); err != nil {
+		t.Errorf("a non-nil value of the registered type must bind: %v", err)
+	}
+}
+
+// destroyPanicScanner panics in Scan, and in Destroy once armed.
+type destroyPanicScanner struct {
+	destroyed *int
+	armed     *bool
+}
+
+func (destroyPanicScanner) Create() any { return &modeProbe{} }
+func (s destroyPanicScanner) Destroy(any) {
+	*s.destroyed++
+	if *s.armed {
+		panic("destroy failure")
+	}
+}
+func (destroyPanicScanner) Scan(any, *ExternalLexer, []bool) bool { panic("scanner failure") }
+func (destroyPanicScanner) Serialize(any, []byte) int             { return 0 }
+func (destroyPanicScanner) Deserialize(any, []byte)               {}
+
+// TestScanPanicThenDestroyPanicDestroysTheRuntimePayloadOnce: a scan panics, the
+// panic handler releases the payload, Destroy publishes it and panics; the parser's
+// own deferred release must not destroy the payload a second time.
+func TestScanPanicThenDestroyPanicDestroysTheRuntimePayloadOnce(t *testing.T) {
+	for _, layers := range []int{0, 2} {
+		destroyed, armed := new(int), new(bool)
+		var sc ExternalScanner = destroyPanicScanner{destroyed: destroyed, armed: armed}
+		for i := 0; i < layers; i++ {
+			sc = identityOrderAdapter(sc)
+		}
+		a, err := newCcoreExtScanner(sc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		*destroyed, *armed = 0, true // the bind probe has been destroyed; count the runtime payload
+		var got any
+		func() {
+			defer func() { got = recover() }()
+			a.scan([]byte("x"), 0, 0, 0, nil, []bool{true}, make([]byte, 16), new(ccore.ExtScan))
+		}()
+		if got != "destroy failure" {
+			t.Fatalf("%d layers: recovered %v, want the destruction failure", layers, got)
+		}
+		func() { // the parser's deferred release
+			defer func() { _ = recover() }()
+			a.close()
+		}()
+		if *destroyed != 1 {
+			t.Errorf("%d layers: Destroy was attempted %d times for one payload, want 1", layers, *destroyed)
+		}
+	}
+}
+
+// A reader belongs to the table binding from which it was created; caller
+// mutation of the language must not rewrite an already-bound field map.
+func TestCcoreNodeReaderFieldMapSnapshot(t *testing.T) {
+	lang := loadBlobForDecode(t, "json")
+	src := []byte(`{"a":1}`)
+	coreRead := func(l *Language) (*ccore.Tree, ccore.NodeReader) {
+		t.Helper()
+		cfg, err := ccoreConfig(l)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := ccore.NewParser(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tree, stop := p.Parse(src)
+		if tree == nil || stop != "" {
+			t.Fatalf("core parse %q", stop)
+		}
+		return tree, ccore.NewNodeReader(tree.Reader(), cfg.Nodes)
+	}
+	coreFields := func(tree *ccore.Tree, r ccore.NodeReader) []uint16 {
+		var out []uint16
+		var visit func(ccore.Node)
+		visit = func(n ccore.Node) {
+			for i := uint32(0); i < r.ChildCount(n); i++ {
+				c, ok := r.Child(n, i)
+				if !ok {
+					t.Fatal("core child")
+				}
+				if c.Field != 0 {
+					out = append(out, c.Field)
+				}
+				visit(c)
+			}
+		}
+		visit(r.RootNode(tree.Root()))
+		return out
+	}
+	legacyFields := func(l *Language) []string {
+		p := NewParser(l)
+		tree, err := p.Parse(src)
+		if tree == nil || err != nil {
+			t.Fatalf("legacy %v", err)
+		}
+		defer tree.Release()
+		var out []string
+		var visit func(*Node)
+		visit = func(n *Node) {
+			for i := 0; i < n.ChildCount(); i++ {
+				if f := n.FieldNameForChild(i, l); f != "" {
+					out = append(out, f)
+				}
+				visit(n.Child(i))
+			}
+		}
+		visit(tree.RootNode())
+		return out
+	}
+	tree, reader := coreRead(lang)
+	defer tree.Release()
+	if got := coreFields(tree, reader); !reflect.DeepEqual(got, []uint16{1, 2}) {
+		t.Fatalf("initial core fields: %v", got)
+	}
+	if got := legacyFields(lang); !reflect.DeepEqual(got, []string{"key", "value"}) {
+		t.Fatalf("initial legacy fields: %v", got)
+	}
+	if len(lang.FieldMapSlices) < 2 || lang.FieldMapSlices[1][1] == 0 {
+		t.Fatal("unexpected JSON field table")
+	}
+	lang.FieldMapSlices[1] = [2]uint16{}
+	if got := coreFields(tree, reader); !reflect.DeepEqual(got, []uint16{1, 2}) {
+		t.Fatalf("existing reader changed: %v", got)
+	}
+	if got := legacyFields(lang); !reflect.DeepEqual(got, []string{"key", "value"}) {
+		t.Fatalf("warmed legacy changed: %v", got)
+	}
+	changed := loadBlobForDecode(t, "json")
+	changed.FieldMapSlices[1] = [2]uint16{}
+	newTree, newReader := coreRead(changed)
+	defer newTree.Release()
+	if got := coreFields(newTree, newReader); len(got) != 0 {
+		t.Fatalf("new core binding ignored change: %v", got)
+	}
+	if got := legacyFields(changed); len(got) != 0 {
+		t.Fatalf("new legacy binding ignored change: %v", got)
+	}
+}
+
+// A reader must not race with later mutation of the language field table.
+func TestCcoreFieldReaderConcurrentLanguageMutation(t *testing.T) {
+	lang := loadBlobForDecode(t, "json")
+	cfg, err := ccoreConfig(lang)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := ccore.NewParser(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, stop := p.Parse([]byte(`{"a":1}`))
+	if tree == nil || stop != "" {
+		t.Fatalf("parse: %q", stop)
+	}
+	defer tree.Release()
+	reader := ccore.NewNodeReader(tree.Reader(), cfg.Nodes)
+	var parent ccore.Node
+	var childIndex uint32
+	found := false
+	var visit func(ccore.Node)
+	visit = func(n ccore.Node) {
+		for i := uint32(0); i < reader.ChildCount(n) && !found; i++ {
+			child, ok := reader.Child(n, i)
+			if !ok {
+				t.Fatal("missing child")
+			}
+			if child.Field != 0 {
+				parent, childIndex, found = n, i, true
+				return
+			}
+			visit(child)
+		}
+	}
+	visit(reader.RootNode(tree.Root()))
+	if !found || len(lang.FieldMapSlices) < 2 {
+		t.Fatal("missing JSON field")
+	}
+	original := lang.FieldMapSlices[1]
+	initial, ok := reader.Child(parent, childIndex)
+	if !ok || initial.Field == 0 {
+		t.Fatal("missing initial field")
+	}
+	start, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		<-start
+		for i := 0; i < 20000; i++ {
+			lang.FieldMapSlices[1] = [2]uint16{}
+			lang.FieldMapSlices[1] = original
+		}
+	}()
+	close(start)
+	changes := 0
+	for i := 0; i < 20000; i++ {
+		child, ok := reader.Child(parent, childIndex)
+		if !ok || child.Field != initial.Field {
+			changes++
+		}
+	}
+	<-done
+	if changes != 0 {
+		t.Fatalf("field changed during language mutation in %d reads", changes)
+	}
+}
+
+func TestCcoreScannerAdapterSnapshot(t *testing.T) {
+	original := &externalScannerOrderAdapter{
+		inner: emittingScanner{sym: 1}, targetToSource: []int{0}, sourceCount: 1,
+		sourceSymbolToIndex: map[Symbol]int{1: 0}, sourceResultToTarget: map[Symbol]Symbol{1: 2},
+	}
+	private, typ, key, reason := ccoreScannerSnapshot(original)
+	if reason != "" {
+		t.Fatal(reason)
+	}
+	saved := append([]byte(nil), key...)
+	dup := private.(*externalScannerOrderAdapter)
+	original.targetToSource[0] = -1
+	original.sourceSymbolToIndex[1] = 5
+	original.sourceResultToTarget[1] = 7
+	if dup.targetToSource[0] != 0 || dup.sourceSymbolToIndex[1] != 0 || dup.sourceResultToTarget[1] != 2 || !bytes.Equal(key, saved) {
+		t.Fatal("adapter snapshot shares memory")
+	}
+	_, nextType, nextKey, reason := ccoreScannerSnapshot(original)
+	if reason != "" || typ != nextType || bytes.Equal(key, nextKey) {
+		t.Fatal("adapter change was not identified")
+	}
+}
+
+func TestCcoreScannerEmptyAdapterBinding(t *testing.T) {
+	lang := loadBlobForDecode(t, "json")
+	adapter := &externalScannerOrderAdapter{inner: emittingScanner{sym: 1}, targetToSource: []int{}}
+	lang.ExternalScanner = adapter
+	defer certifiedtest.Install(ccoreModeFresh|ccoreModeRecover|ccoreModeScan, nil, nil)()
+	p := NewParser(lang)
+	admission, reason, ok := p.ccoreAdmitQuiet()
+	if !ok {
+		t.Fatalf("admission declined: %s", ccoreDeclineNames[reason])
+	}
+	first := admission.st
+	snapshots := ccoreEmittingSnapshots.Load()
+	for i := 0; i < 3; i++ {
+		next, _, ok := p.ccoreAdmitQuiet()
+		if !ok || next.st != first {
+			t.Fatal("unchanged scanner rebuilt its binding")
+		}
+	}
+	if got := ccoreEmittingSnapshots.Load(); got != snapshots {
+		t.Fatalf("unchanged scanner created %d more snapshots", got-snapshots)
+	}
+	if got := first.scanner.(*externalScannerOrderAdapter).targetToSource; got == nil {
+		t.Fatal("snapshot lost the non-nil empty adapter slice")
+	}
+	adapter.targetToSource = append(adapter.targetToSource, 0)
+	changed, _, ok := p.ccoreAdmitQuiet()
+	if !ok || changed.st == first {
+		t.Fatal("changed scanner reused its binding")
+	}
+	adapter.inner = emittingScanner{sym: 2}
+	changedAgain, _, ok := p.ccoreAdmitQuiet()
+	if !ok || changedAgain.st == changed.st {
+		t.Fatal("changed scanner receiver reused its binding")
+	}
+}
+
+type nonComparableSliceScanner struct {
+	sym  Symbol
+	tags []string
+}
+
+func (nonComparableSliceScanner) Create() any               { return nil }
+func (nonComparableSliceScanner) Destroy(any)               {}
+func (nonComparableSliceScanner) Serialize(any, []byte) int { return 0 }
+func (nonComparableSliceScanner) Deserialize(any, []byte)   {}
+func (s nonComparableSliceScanner) Scan(_ any, l *ExternalLexer, valid []bool) bool {
+	if len(valid) > 0 && valid[0] && l.Lookahead() == 'x' {
+		l.Advance(false)
+		l.MarkEnd()
+		l.SetResultSymbol(s.sym)
+		return true
+	}
+	return false
+}
+
+// embeddedInterfaceScanner mimics wrappers like struct{ ExternalScanner } whose
+// static reflect.Type.Comparable() is true even when the embedded interface
+// holds an uncomparable concrete scanner.
+type embeddedInterfaceScanner struct {
+	ExternalScanner
+}
+
+type arrayInterfaceScanner struct {
+	ExternalScanner
+	extra [1]any
+}
+
+func TestCcoreCustomScannerEqualAndTablesMuPanicSafety(t *testing.T) {
+	innerA := nonComparableSliceScanner{sym: 1, tags: []string{"a"}}
+	innerB := nonComparableSliceScanner{sym: 1, tags: []string{"a"}}
+	innerC := nonComparableSliceScanner{sym: 1, tags: []string{"b"}}
+
+	wrapA := embeddedInterfaceScanner{ExternalScanner: innerA}
+	wrapB := embeddedInterfaceScanner{ExternalScanner: innerB}
+	wrapC := embeddedInterfaceScanner{ExternalScanner: innerC}
+	if !reflect.TypeOf(wrapA).Comparable() {
+		t.Fatal("test precondition: embeddedInterfaceScanner must have Comparable() == true")
+	}
+	if !ccoreCustomScannerEqual(wrapA, wrapB, reflect.TypeOf(wrapA)) {
+		t.Fatal("equal embedded uncomparable scanners reported unequal")
+	}
+	if ccoreCustomScannerEqual(wrapA, wrapC, reflect.TypeOf(wrapA)) {
+		t.Fatal("different embedded uncomparable scanners reported equal")
+	}
+
+	arrA := arrayInterfaceScanner{ExternalScanner: innerA, extra: [1]any{map[string]int{"k": 1}}}
+	arrB := arrayInterfaceScanner{ExternalScanner: innerB, extra: [1]any{map[string]int{"k": 1}}}
+	if !ccoreCustomScannerEqual(arrA, arrB, reflect.TypeOf(arrA)) {
+		t.Fatal("equal array-of-interface scanners reported unequal")
+	}
+
+	ptrA := &nonComparableSliceScanner{sym: 1, tags: []string{"a"}}
+	if !ccoreCustomScannerEqual(ptrA, ptrA, reflect.TypeOf(ptrA)) {
+		t.Fatal("identical pointer scanners reported unequal")
+	}
+
+	lang := &Language{
+		Name:               "embedded_noncomparable_scanner_test",
+		SymbolCount:        3,
+		TokenCount:         2,
+		StateCount:         4,
+		InitialState:       1,
+		ExternalTokenCount: 1,
+		ExternalSymbols:    []Symbol{1},
+		ExternalLexStates:  [][]bool{{false}, {true}},
+		ExternalScanner:    wrapA,
+		SymbolNames:        []string{"end", "x", "root"},
+		SymbolMetadata: []SymbolMetadata{
+			{Name: "end"},
+			{Name: "x", Visible: true, Named: true},
+			{Name: "root", Visible: true, Named: true},
+		},
+		ParseActions: []ParseActionEntry{
+			{},
+			{Actions: []ParseAction{{Type: ParseActionShift, State: 2}}},
+			{Actions: []ParseAction{{Type: ParseActionReduce, Symbol: 2, ChildCount: 1}}},
+			{Actions: []ParseAction{{Type: ParseActionAccept}}},
+		},
+		ParseTable: [][]uint16{
+			{0, 0, 0},
+			{0, 1, 3},
+			{2, 0, 0},
+			{3, 0, 0},
+		},
+		LexModes: []LexMode{
+			{},
+			{ExternalLexState: 1},
+			{ExternalLexState: 1},
+			{ExternalLexState: 1},
+		},
+		LexStates: []LexState{{Default: -1, EOF: -1}},
+	}
+	p := NewParser(lang)
+	first, _, ok := p.ccoreAdmitQuiet()
+	if !ok || first.st == nil {
+		t.Fatal("first ccoreAdmitQuiet failed for embedded uncomparable scanner")
+	}
+	second, _, ok := p.ccoreAdmitQuiet()
+	if !ok || second.st != first.st {
+		t.Fatal("second ccoreAdmitQuiet did not reuse cached binding for embedded uncomparable scanner")
+	}
+
+	// Verify a panic while holding ccoreTablesMu releases the mutex via defer
+	// and never deadlocks subsequent bindings.
+	panicked := false
+	func() {
+		defer func() {
+			if recover() != nil {
+				panicked = true
+			}
+		}()
+		_ = ccoreLanguageTablesFor(nil)
+	}()
+	if !panicked {
+		t.Fatal("expected ccoreLanguageTablesFor(nil) to panic")
+	}
+	third, _, ok := p.ccoreAdmitQuiet()
+	if !ok || third.st != first.st {
+		t.Fatal("ccoreAdmitQuiet failed after recovered panic inside ccoreTablesMu")
+	}
+}
+
+type noopMatchScanner struct {
+	sym Symbol
+}
+
+func (noopMatchScanner) Create() any               { return nil }
+func (noopMatchScanner) Destroy(any)               {}
+func (noopMatchScanner) Serialize(any, []byte) int { return 0 }
+func (noopMatchScanner) Deserialize(any, []byte)   {}
+func (s noopMatchScanner) Scan(_ any, l *ExternalLexer, valid []bool) bool {
+	if len(valid) > 0 && valid[0] && l.Lookahead() == 'x' {
+		l.Advance(false)
+		l.MarkEnd()
+		l.SetResultSymbol(s.sym)
+		return true
+	}
+	return false
+}
+
+// TestCcoreExtScannerClearsLexerSourceOnCloseAndPanic verifies that
+// ccoreExtScanner clears its embedded ExternalLexer (dropping any reference to
+// the document backing array and included-range cursor) after every scan,
+// close, and panic path.
+func TestCcoreExtScannerClearsLexerSourceOnCloseAndPanic(t *testing.T) {
+	a, err := newCcoreExtScanner(noopMatchScanner{sym: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := []byte("x")
+	var out ccore.ExtScan
+	if !a.scan(doc, 0, 0, 0, nil, []bool{true}, make([]byte, 16), &out) {
+		t.Fatal("expected noopMatchScanner to match 'x'")
+	}
+	if snap := a.el.raw.Snapshot(); snap.Source != nil || snap.HasRangeCursor || !reflect.ValueOf(a.rangeCursor).IsZero() {
+		t.Fatalf("after scan: el.Source=%v el.HasRangeCursor=%v rangeCursorZero=%v, want all zero",
+			snap.Source != nil, snap.HasRangeCursor, reflect.ValueOf(a.rangeCursor).IsZero())
+	}
+
+	// Simulate an unreleased source directly in a.el and verify close() clears it
+	// even when !a.live.
+	a.close()
+	a.el.raw.Reset(doc, 0, 0, 0)
+	a.close()
+	if snap := a.el.raw.Snapshot(); snap.Source != nil || snap.HasRangeCursor || !reflect.ValueOf(a.rangeCursor).IsZero() {
+		t.Fatalf("after close(!live): el.Source=%v el.HasRangeCursor=%v, want cleared",
+			snap.Source != nil, snap.HasRangeCursor)
+	}
+
+	// Verify panic in Scan + panic in Destroy still clears a.el before unwinding.
+	destroyed, armed := new(int), new(bool)
+	panicHook, err := newCcoreExtScanner(destroyPanicScanner{destroyed: destroyed, armed: armed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	*destroyed, *armed = 0, true
+	var recovered any
+	func() {
+		defer func() { recovered = recover() }()
+		panicHook.scan(doc, 0, 0, 0, nil, []bool{true}, make([]byte, 16), &out)
+	}()
+	if recovered != "destroy failure" {
+		t.Fatalf("recovered %v, want %q", recovered, "destroy failure")
+	}
+	if snap := panicHook.el.raw.Snapshot(); snap.Source != nil || snap.HasRangeCursor || !reflect.ValueOf(panicHook.rangeCursor).IsZero() {
+		t.Fatalf("after panic: el.Source=%v el.HasRangeCursor=%v, want cleared",
+			snap.Source != nil, snap.HasRangeCursor)
+	}
+}
+
+// TestExternalLexerExportedMethodSetPinned ensures ExternalLexer keeps its
+// exact 12 exported methods and nil-safety / value-copy contracts.
+func TestExternalLexerExportedMethodSetPinned(t *testing.T) {
+	typ := reflect.TypeOf((*ExternalLexer)(nil))
+	var got []string
+	for i := 0; i < typ.NumMethod(); i++ {
+		got = append(got, typ.Method(i).Name)
+	}
+	want := []string{
+		"Advance",
+		"AdvanceLineContent",
+		"AdvanceSpaces",
+		"AdvanceUntilNewline",
+		"Column",
+		"EOF",
+		"GetColumn",
+		"HasPreviousBytes",
+		"Lookahead",
+		"MarkEnd",
+		"Previous",
+		"SetResultSymbol",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("*ExternalLexer exported methods = %v, want %v", got, want)
+	}
+	var nilLexer *ExternalLexer
+	if nilLexer.Previous() != 0 || nilLexer.AdvanceSpaces(false) != 0 || nilLexer.AdvanceUntilNewline(false) != 0 {
+		t.Fatal("nil *ExternalLexer helper returned non-zero")
+	}
+	if n, count, last := nilLexer.AdvanceLineContent(false); n != 0 || count != 0 || last != 0 {
+		t.Fatalf("nil AdvanceLineContent = (%d, %d, %d), want zero", n, count, last)
+	}
+	if !nilLexer.HasPreviousBytes("") {
+		t.Fatal("nil (*ExternalLexer).HasPreviousBytes(\"\") = false, want true")
+	}
+	if nilLexer.HasPreviousBytes("x") {
+		t.Fatal("nil (*ExternalLexer).HasPreviousBytes(\"x\") = true, want false")
+	}
+
+	// Value-copy restore must restore cursor and marks cleanly.
+	l := newTestExternalLexer([]byte("ab"), 0, 0, 0)
+	saved := *l
+	l.Advance(false)
+	if l.Lookahead() != 'b' {
+		t.Fatalf("Lookahead after advance = %q, want 'b'", l.Lookahead())
+	}
+	*l = saved
+	if l.Lookahead() != 'a' {
+		t.Fatalf("Lookahead after value-copy restore = %q, want 'a'", l.Lookahead())
+	}
+}
+
+// TestCcoreExtScannerSteadyStateZeroAllocs verifies that steady-state scans
+// through ccoreExtScanner allocate 0 bytes.
+func TestCcoreExtScannerSteadyStateZeroAllocs(t *testing.T) {
+	a, err := newCcoreExtScanner(noopMatchScanner{sym: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.close()
+	doc := []byte("x")
+	valid := []bool{true}
+	buf := make([]byte, 16)
+	var out ccore.ExtScan
+	if !a.scan(doc, 0, 0, 0, nil, valid, buf, &out) {
+		t.Fatal("warmup scan failed")
+	}
+	if allocs := testing.AllocsPerRun(200, func() {
+		if !a.scan(doc, 0, 0, 0, nil, valid, buf, &out) {
+			t.Fatal("scan failed")
+		}
+	}); allocs != 0 {
+		t.Fatalf("steady-state plain scan allocated %v times, want 0", allocs)
+	}
+}
+
+// TestExternalScannerConsumerCompatibility verifies that custom external
+// scanners written against gotreesitter.{Symbol,Point,ExternalLexer,ExternalScanner}
+// compile and work identically across direct RunExternalScanner calls, full
+// parses, and non-contiguous included ranges.
+func TestExternalScannerConsumerCompatibility(t *testing.T) {
+	lang := &Language{
+		Name:               "consumer_compat_scanner_test",
+		SymbolCount:        3,
+		TokenCount:         2,
+		StateCount:         4,
+		InitialState:       1,
+		ExternalTokenCount: 1,
+		ExternalSymbols:    []Symbol{1},
+		ExternalLexStates:  [][]bool{{false}, {true}},
+		ExternalScanner:    noopMatchScanner{sym: 1},
+		SymbolNames:        []string{"end", "x", "root"},
+		SymbolMetadata: []SymbolMetadata{
+			{Name: "end"},
+			{Name: "x", Visible: true, Named: true},
+			{Name: "root", Visible: true, Named: true},
+		},
+		ParseActions: []ParseActionEntry{
+			{},
+			{Actions: []ParseAction{{Type: ParseActionShift, State: 2}}},
+			{Actions: []ParseAction{{Type: ParseActionReduce, Symbol: 2, ChildCount: 1}}},
+			{Actions: []ParseAction{{Type: ParseActionAccept}}},
+		},
+		ParseTable: [][]uint16{
+			{0, 0, 0},
+			{0, 1, 3},
+			{2, 0, 0},
+			{3, 0, 0},
+		},
+		LexModes: []LexMode{
+			{},
+			{ExternalLexState: 1},
+			{ExternalLexState: 1},
+			{ExternalLexState: 1},
+		},
+		LexStates: []LexState{{Default: -1, EOF: -1}},
+	}
+
+	// Direct RunExternalScanner call.
+	lx := newTestExternalLexer([]byte("x"), 0, 0, 0)
+	if !RunExternalScanner(lang, nil, lx, []bool{true}) {
+		t.Fatal("RunExternalScanner returned false")
+	}
+
+	// Full parse and included-range parse through Parser.
+	p := NewParser(lang)
+	tree, err := p.Parse([]byte("x"))
+	if err != nil || tree == nil || tree.RootNode().HasError() {
+		t.Fatalf("full parse failed: err=%v tree=%v", err, tree)
+	}
+	tree.Release()
+
+	p.SetIncludedRanges([]Range{{
+		StartPoint: Point{Row: 0, Column: 3},
+		EndPoint:   Point{Row: 0, Column: 4},
+		StartByte:  3,
+		EndByte:    4,
+	}})
+	rangedTree, err := p.Parse([]byte("...x..."))
+	if err != nil || rangedTree == nil || rangedTree.RootNode().HasError() {
+		t.Fatalf("included-range parse failed: err=%v tree=%v", err, rangedTree)
+	}
+	defer rangedTree.Release()
+	if got, want := rangedTree.RootNode().StartPoint(), (Point{Row: 0, Column: 3}); got != want {
+		t.Fatalf("ranged StartPoint = %+v, want %+v", got, want)
+	}
+	if got, want := rangedTree.RootNode().EndPoint(), (Point{Row: 0, Column: 4}); got != want {
+		t.Fatalf("ranged EndPoint = %+v, want %+v", got, want)
+	}
+}
+
+type twoRangeRestoreScanner struct {
+	sym Symbol
+}
+
+func (twoRangeRestoreScanner) Create() any               { return nil }
+func (twoRangeRestoreScanner) Destroy(any)               {}
+func (twoRangeRestoreScanner) Serialize(any, []byte) int { return 0 }
+func (twoRangeRestoreScanner) Deserialize(any, []byte)   {}
+func (s twoRangeRestoreScanner) Scan(_ any, l *ExternalLexer, valid []bool) bool {
+	if len(valid) == 0 || !valid[0] || !scanmode.AtRangeStart(l) || l.Lookahead() != 'a' {
+		return false
+	}
+	// Save value copy before advancing across the included-range gap.
+	saved := *l
+	l.Advance(false) // 'a'
+	l.Advance(false) // 'b' -> jumps across gap to range 1 start ('c')
+	if l.Lookahead() != 'c' || !scanmode.AtRangeStart(l) {
+		return false
+	}
+	// Restore from value copy while the cached RangeCursor sits at range 1.
+	*l = saved
+	if l.Lookahead() != 'a' || !scanmode.AtRangeStart(l) {
+		return false
+	}
+	l.Advance(false) // 'a'
+	l.Advance(false) // 'b' -> jumps to range 1 start ('c')
+	if l.Lookahead() != 'c' || !scanmode.AtRangeStart(l) {
+		return false
+	}
+	// Column() must recompute across the gap (2 code points: 'a', 'b').
+	if l.Column() != 2 {
+		return false
+	}
+	// MarkEnd at range 1 start must record range 0 end (byte 2, col 2).
+	l.MarkEnd()
+	l.Advance(false) // look ahead past 'c' to byte 7 ('d')
+	if l.Lookahead() != 'd' {
+		return false
+	}
+	l.SetResultSymbol(s.sym)
+	return true
+}
+
+// TestCcoreExtScannerIncludedRangeRestoreAndZeroAllocs drives a real
+// ccoreExtScanner with a real two-range ccore.ScannerCursor produced by
+// ccore.Parser.SetIncludedRanges, verifying value-copy restore across the
+// range gap, MarkEnd/Column/AtRangeStart semantics, post-scan source clearing,
+// and 0 allocs/op on steady-state scanIncluded calls.
+func TestCcoreExtScannerIncludedRangeRestoreAndZeroAllocs(t *testing.T) {
+	lang := &Language{
+		Name:               "two_range_included_scanner_test",
+		SymbolCount:        3,
+		TokenCount:         2,
+		StateCount:         4,
+		InitialState:       1,
+		ExternalTokenCount: 1,
+		ExternalSymbols:    []Symbol{1},
+		ExternalLexStates:  [][]bool{{false}, {true}},
+		ExternalScanner:    twoRangeRestoreScanner{sym: 1},
+		SymbolNames:        []string{"end", "tok", "root"},
+		SymbolMetadata: []SymbolMetadata{
+			{Name: "end"},
+			{Name: "tok", Visible: true, Named: true},
+			{Name: "root", Visible: true, Named: true},
+		},
+		ParseActions: []ParseActionEntry{
+			{},
+			{Actions: []ParseAction{{Type: ParseActionShift, State: 2}}},
+			{Actions: []ParseAction{{Type: ParseActionReduce, Symbol: 2, ChildCount: 1}}},
+			{Actions: []ParseAction{{Type: ParseActionAccept}}},
+		},
+		ParseTable: [][]uint16{
+			{0, 0, 0},
+			{0, 1, 3},
+			{2, 0, 0},
+			{3, 0, 0},
+		},
+		LexModes: []LexMode{
+			{},
+			{ExternalLexState: 1},
+			{ExternalLexState: 1},
+			{ExternalLexState: 1},
+		},
+		LexStates: []LexState{{Default: -1, EOF: -1}},
+	}
+
+	// Capture a real two-range ccore.ScannerCursor directly from ccore.Parser.
+	src := []byte("abSKIPcd")
+	cfg, err := ccoreConfig(lang)
+	if err != nil {
+		t.Fatalf("ccoreConfig: %v", err)
+	}
+	var captured ccore.ScannerCursor
+	var gotCursor bool
+	cfg.Scanner = bind.NewRangedFuncScanner(
+		func([]byte, int, uint32, uint32, []byte, []bool, []byte, *ccore.ExtScan) bool { return false },
+		func(_ []byte, cursor ccore.ScannerCursor, _ []byte, _ []bool, _ []byte, _ *ccore.ExtScan) bool {
+			if !gotCursor {
+				captured = cursor
+				gotCursor = true
+			}
+			return false
+		},
+		func() {},
+	)
+	cp, err := ccore.NewParser(cfg)
+	if err != nil {
+		t.Fatalf("ccore.NewParser: %v", err)
+	}
+	if tree, _ := cp.ParseIncluded(src, []ccore.Range{
+		{StartByte: 0, EndByte: 2, StartRow: 0, StartCol: 0, EndRow: 0, EndCol: 2},
+		{StartByte: 6, EndByte: 8, StartRow: 0, StartCol: 6, EndRow: 0, EndCol: 8},
+	}); tree != nil {
+		tree.Release()
+	}
+	if !gotCursor {
+		t.Fatal("ccore.Parser did not invoke ScanIncluded to supply a two-range ScannerCursor")
+	}
+
+	// Drive the real ccoreExtScanner adapter directly over the two-range cursor.
+	a, err := newCcoreExtScanner(twoRangeRestoreScanner{sym: 1})
+	if err != nil {
+		t.Fatalf("newCcoreExtScanner: %v", err)
+	}
+	defer a.close()
+
+	valid := []bool{true}
+	buf := make([]byte, 16)
+	var out ccore.ExtScan
+	if !a.scanIncluded(src, captured, nil, valid, buf, &out) {
+		t.Fatal("scanIncluded returned false, want true")
+	}
+	if out.Token.Symbol != 1 || out.Token.StartByte != 0 || out.Token.EndByte != 2 ||
+		out.Token.StartRow != 0 || out.Token.StartCol != 0 || out.Token.EndRow != 0 || out.Token.EndCol != 2 {
+		t.Fatalf("scanIncluded token = %+v, want sym=1 span 0..2 (0:0..0:2)", out.Token)
+	}
+	if !out.DidGetColumn {
+		t.Fatal("scanIncluded DidGetColumn = false, want true")
+	}
+	if out.LookaheadEnd != 8 {
+		t.Fatalf("scanIncluded LookaheadEnd = %d, want 8", out.LookaheadEnd)
+	}
+	if snap := a.el.raw.Snapshot(); snap.Source != nil || snap.HasRangeCursor || !reflect.ValueOf(a.rangeCursor).IsZero() {
+		t.Fatalf("after scanIncluded: el.Source=%v el.HasRangeCursor=%v rangeCursorZero=%v, want all zero",
+			snap.Source != nil, snap.HasRangeCursor, reflect.ValueOf(a.rangeCursor).IsZero())
+	}
+
+	if allocs := testing.AllocsPerRun(200, func() {
+		if !a.scanIncluded(src, captured, nil, valid, buf, &out) {
+			t.Fatal("steady-state scanIncluded returned false")
+		}
+	}); allocs != 0 {
+		t.Fatalf("steady-state two-range scanIncluded allocated %v times, want 0", allocs)
+	}
+}

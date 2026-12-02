@@ -4,22 +4,22 @@ package grammarruntime
 
 import (
 	"testing"
-	_ "unsafe"
 
 	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanner"
 )
 
 func TestUxntalScannerConsumesWhitespaceAndNestedComment(t *testing.T) {
 	source := []byte("\n\t( outer (inner) tail )next")
-	lexer := newUxntalExternalLexer(source, 0, 0, 0)
+	lexer := scanner.NewHostLexer[*gotreesitter.ExternalLexer](source, 0, 0, 0)
 	if !((UxntalExternalScanner{}).Scan(nil, lexer, nil)) {
 		t.Fatal("Scan returned false for a nested comment")
 	}
-	tok, ok := uxntalExternalLexerToken(lexer)
+	tok, ok := scanner.ResultOf(lexer)
 	if !ok {
 		t.Fatal("Scan returned true without a token")
 	}
-	if got, want := tok.Symbol, uxntalDefaultSymTable[uxntalTokComment]; got != want {
+	if got, want := gotreesitter.Symbol(tok.Symbol), uxntalDefaultSymTable[uxntalTokComment]; got != want {
 		t.Fatalf("token symbol = %d, want %d", got, want)
 	}
 	if got, want := tok.StartByte, uint32(0); got != want {
@@ -34,11 +34,11 @@ func TestUxntalScannerConsumesWhitespaceAndNestedComment(t *testing.T) {
 }
 
 func TestUxntalScannerRejectsUnterminatedComment(t *testing.T) {
-	lexer := newUxntalExternalLexer([]byte(" (unterminated"), 0, 0, 0)
+	lexer := scanner.NewHostLexer[*gotreesitter.ExternalLexer]([]byte(" (unterminated"), 0, 0, 0)
 	if (UxntalExternalScanner{}).Scan(nil, lexer, []bool{true}) {
 		t.Fatal("Scan returned true for an unterminated comment")
 	}
-	if tok, ok := uxntalExternalLexerToken(lexer); ok {
+	if tok, ok := scanner.ResultOf(lexer); ok {
 		t.Fatalf("Scan returned false but produced token %+v", tok)
 	}
 }
@@ -69,9 +69,3 @@ func TestParseUxntalConsecutiveCommentsStaysCleanAndSingleStacked(t *testing.T) 
 		t.Fatalf("MaxStacksSeen = %d, want <= 1", got)
 	}
 }
-
-//go:linkname newUxntalExternalLexer github.com/odvcencio/gotreesitter.newExternalLexer
-func newUxntalExternalLexer(source []byte, pos int, row, col uint32) *gotreesitter.ExternalLexer
-
-//go:linkname uxntalExternalLexerToken github.com/odvcencio/gotreesitter.(*ExternalLexer).token
-func uxntalExternalLexerToken(*gotreesitter.ExternalLexer) (gotreesitter.Token, bool)

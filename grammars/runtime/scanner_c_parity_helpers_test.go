@@ -1,29 +1,39 @@
 package grammarruntime
 
 import (
-	"reflect"
 	"testing"
-	_ "unsafe"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanner"
 )
 
 // These helpers drive an external scanner port through a real ExternalLexer
 // without cgo, so the tests named *_c_parity_test.go can pin what the pinned C
 // scanner does (the C file and line is named in each test comment).
 
-//go:linkname newPortParityLexer github.com/odvcencio/gotreesitter.newExternalLexer
-func newPortParityLexer(source []byte, pos int, row, col uint32) *gotreesitter.ExternalLexer
+func newPortParityLexer(source []byte, pos int, row, col uint32) *gotreesitter.ExternalLexer {
+	return scanner.NewHostLexer[*gotreesitter.ExternalLexer](source, pos, row, col)
+}
 
-//go:linkname portParityLexerToken github.com/odvcencio/gotreesitter.(*ExternalLexer).token
-func portParityLexerToken(*gotreesitter.ExternalLexer) (gotreesitter.Token, bool)
+func portParityLexerToken(l *gotreesitter.ExternalLexer) (gotreesitter.Token, bool) {
+	res, ok := scanner.ResultOf(l)
+	if !ok {
+		return gotreesitter.Token{}, false
+	}
+	return gotreesitter.Token{
+		Symbol:     gotreesitter.Symbol(res.Symbol),
+		Text:       string(res.Text),
+		StartByte:  res.StartByte,
+		EndByte:    res.EndByte,
+		StartPoint: gotreesitter.Point{Row: res.StartPoint.Row, Column: res.StartPoint.Column},
+		EndPoint:   gotreesitter.Point{Row: res.EndPoint.Row, Column: res.EndPoint.Column},
+	}, true
+}
 
-//go:linkname portLookaheadEnd github.com/odvcencio/gotreesitter.(*ExternalLexer).lookaheadEndByteAtCursor
-func portLookaheadEnd(*gotreesitter.ExternalLexer) uint32
-
-// portScanResult is the outcome of one Scan call. Every observation is taken from
-// the lexer's fields without calling a method that records a read or a column use,
-// so that taking it does not change what a later observation shows.
+// portScanResult is the outcome of one Scan call. Every observation is taken
+// through internal/scanner.SnapshotOf without calling a method that records a
+// read or a column use, so that taking it does not change what a later
+// observation shows.
 type portScanResult struct {
 	ok        bool                // value returned by Scan
 	hasTok    bool                // the lexer holds a result token
@@ -52,28 +62,26 @@ type portScanResult struct {
 // directly without the legacy readFrontier observer.
 func portInstallObserver(*gotreesitter.ExternalLexer) {}
 
-// portObserve reads the lexer's state after a scan.
+// portObserve reads the lexer's state after a scan without side effects.
 func portObserve(lexer *gotreesitter.ExternalLexer, ok bool) portScanResult {
-	r := portScanResult{ok: ok}
-	rv := reflect.ValueOf(lexer).Elem()
-	r.pos = int(rv.FieldByName("pos").Int())
-	pt := rv.FieldByName("point")
-	r.row = uint32(pt.FieldByName("Row").Uint())
-	r.col = uint32(pt.FieldByName("Column").Uint())
-	r.gotColumn = rv.FieldByName("didGetColumn").Bool()
-	r.frontier = uint32(rv.FieldByName("lookaheadEndByte").Uint())
-	if f := portLookaheadEnd(lexer); f > r.frontier {
-		r.frontier = f
+	snap := scanner.SnapshotOf(lexer)
+	r := portScanResult{
+		ok:        ok,
+		pos:       snap.Pos,
+		row:       snap.Point.Row,
+		col:       snap.Point.Column,
+		gotColumn: snap.DidGetColumn,
+		frontier:  snap.LookaheadEndByte,
 	}
-	if tok, has := portParityLexerToken(lexer); has {
-		r.hasTok, r.sym, r.start, r.end = true, tok.Symbol, tok.StartByte, tok.EndByte
+	if tok, has := scanner.ResultOf(lexer); has {
+		r.hasTok, r.sym, r.start, r.end = true, gotreesitter.Symbol(tok.Symbol), tok.StartByte, tok.EndByte
 	}
 	return r
 }
 
 // portScanAt runs one Scan of scanner on src starting at byte offset pos (row and
 // column are those of the offset in src).
-func portScanAt(scanner gotreesitter.ExternalScanner, payload any, src string, pos int, valid []bool) portScanResult {
+func portScanAt(sc gotreesitter.ExternalScanner, payload any, src string, pos int, valid []bool) portScanResult {
 	row, col := uint32(0), uint32(0)
 	for i := 0; i < pos; i++ {
 		if src[i] == '\n' {
@@ -83,13 +91,13 @@ func portScanAt(scanner gotreesitter.ExternalScanner, payload any, src string, p
 		}
 	}
 	lexer := newPortParityLexer([]byte(src), pos, row, col)
-	ok := scanner.Scan(payload, lexer, valid)
+	ok := sc.Scan(payload, lexer, valid)
 	return portObserve(lexer, ok)
 }
 
 // portScan runs one Scan of scanner on src from byte 0.
-func portScan(scanner gotreesitter.ExternalScanner, payload any, src string, valid []bool) portScanResult {
-	return portScanAt(scanner, payload, src, 0, valid)
+func portScan(sc gotreesitter.ExternalScanner, payload any, src string, valid []bool) portScanResult {
+	return portScanAt(sc, payload, src, 0, valid)
 }
 
 // portWantScan fails the test unless got has the wanted return value and, when
