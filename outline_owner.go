@@ -1,5 +1,7 @@
 package gotreesitter
 
+import "github.com/odvcencio/gotreesitter/internal/ccore"
+
 // resolveOutlineOwner resolves the non-lexical Owner of one definition node
 // against the rules registered for its NodeType.
 //
@@ -103,4 +105,68 @@ func outlineOwnerTypeListHas(list []string, nodeType string) bool {
 		}
 	}
 	return false
+}
+
+func resolveOutlineOwnerCore(rules map[string][]OutlineOwnerRule, rd ccore.NodeReader, node ccore.Node, nodeType string, lang *Language, source []byte, report *OutlineReport) string {
+	if len(rules) == 0 {
+		return ""
+	}
+	rows, ok := rules[nodeType]
+	if !ok || len(rows) == 0 {
+		return ""
+	}
+	if !node.Null() && rd.S != nil && lang != nil {
+		for _, rule := range rows {
+			if owner, resolved := resolveOutlineOwnerRuleCore(rule, rd, node, lang, source); resolved {
+				return owner
+			}
+		}
+	}
+	report.OwnerRuleMisses++
+	return ""
+}
+
+func resolveOutlineOwnerRuleCore(rule OutlineOwnerRule, rd ccore.NodeReader, node ccore.Node, lang *Language, source []byte) (string, bool) {
+	field, ok := coreChildByFieldName(rd, node, rule.OwnerField, lang)
+	if !ok {
+		return "", false
+	}
+	matches := collectOutlineOwnerNameNodesCore(rd, field, rule, lang)
+	if len(matches) != 1 {
+		return "", false
+	}
+	text := coreNodeText(rd, matches[0], source)
+	if text == "" {
+		return "", false
+	}
+	return text, true
+}
+
+func collectOutlineOwnerNameNodesCore(rd ccore.NodeReader, start ccore.Node, rule OutlineOwnerRule, lang *Language) []ccore.Node {
+	var matches []ccore.Node
+	var walk func(n ccore.Node)
+	walk = func(n ccore.Node) {
+		if n.Null() {
+			return
+		}
+		t := coreNodeType(rd, n, lang)
+		if outlineOwnerTypeListHas(rule.NameTypes, t) {
+			matches = append(matches, n)
+			return
+		}
+		if !outlineOwnerTypeListHas(rule.Unwrap, t) {
+			return
+		}
+		if rd.ChildCount(n) == 0 {
+			return
+		}
+		var kidBuf [16]ccore.Node
+		for _, child := range rd.Children(n, kidBuf[:0]) {
+			if rd.Named(child) {
+				walk(child)
+			}
+		}
+	}
+	walk(start)
+	return matches
 }

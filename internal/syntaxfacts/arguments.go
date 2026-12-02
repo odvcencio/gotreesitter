@@ -38,9 +38,9 @@ type compiledArguments struct {
 }
 
 // Arguments holds immutable call-argument instructions.
-type Arguments[N comparable] struct {
-	reader declarationfacts.Reader[N]
-	rules  map[uint16]compiledArguments
+// Concurrent extractions need separate destination slices and per-call readers.
+type Arguments struct {
+	rules map[uint16]compiledArguments
 }
 
 func compileArguments(g declarationfacts.Grammar, rule CallArgumentRule) (compiledArguments, bool) {
@@ -82,15 +82,15 @@ func ValidCallArgumentRule(g declarationfacts.Grammar, rule CallArgumentRule) bo
 }
 
 // CompileArguments owns rows. No valid rows returns nil.
-func CompileArguments[N comparable](g declarationfacts.Grammar, r declarationfacts.Reader[N], rules []CallArgumentRule) *Arguments[N] {
-	var p *Arguments[N]
+func CompileArguments(g declarationfacts.Grammar, rules []CallArgumentRule) *Arguments {
+	var p *Arguments
 	for _, rule := range rules {
 		c, ok := compileArguments(g, rule)
 		if !ok {
 			continue
 		}
 		if p == nil {
-			p = &Arguments[N]{r, make(map[uint16]compiledArguments)}
+			p = &Arguments{rules: make(map[uint16]compiledArguments)}
 		}
 		set, _ := declarationfacts.ResolveSymbols(g, rule.NodeType)
 		for sym := range set {
@@ -100,49 +100,56 @@ func CompileArguments[N comparable](g declarationfacts.Grammar, r declarationfac
 	return p
 }
 
-// Extract appends arguments when accept recognizes the same call as CallRef,
-// or when the row is Standalone.
+// ExtractArguments appends arguments when accept recognizes the same call as
+// CallRef, or when the row is Standalone.
 // It visits nested calls independently; each call's arguments are in source order.
-func (p *Arguments[N]) Extract(root N, source []byte, accept func(N, []byte) bool, dst *[]CallArgumentFact) {
+func ExtractArguments[N comparable, R declarationfacts.NodeReader[N]](p *Arguments, r R, root N, source []byte, accept func(N, []byte) bool, dst *[]CallArgumentFact) {
 	var zero N
 	if p == nil || root == zero || dst == nil {
 		return
 	}
-	p.walk(root, source, accept, dst)
+	walkArguments(p, r, root, source, accept, dst)
 }
 
-func (p *Arguments[N]) walk(n N, source []byte, accept func(N, []byte) bool, dst *[]CallArgumentFact) {
+func walkArguments[N comparable, R declarationfacts.NodeReader[N]](p *Arguments, r R, n N, source []byte, accept func(N, []byte) bool, dst *[]CallArgumentFact) {
 	var zero N
 	if n == zero {
 		return
 	}
-	r := p.reader
-	if rule, ok := p.rules[r.Symbol(n)]; ok && (rule.standalone || accept(n, source)) {
+	r.EnterNode(n)
+	if rule, ok := p.rules[r.NodeSymbol(n)]; ok && (rule.standalone || accept(n, source)) {
 		list := declarationfacts.ChildByField(r, n, rule.field)
-		if list != zero && rule.list[r.Symbol(list)] {
+		if list != zero && rule.list[r.NodeSymbol(list)] {
+			r.EnterNode(list)
 			index := 0
-			for i := 0; i < r.ChildCount(list); i++ {
-				arg := r.Child(list, i)
-				if arg == zero || !r.Named(arg) || r.NodeType(arg) == "comment" || r.Missing(arg) {
+			for i, count := 0, r.NodeChildCount(list); i < count; i++ {
+				arg := r.NodeChild(list, i)
+				if arg == zero || !r.NodeNamed(arg) || r.NodeTypeName(arg) == "comment" || r.NodeMissing(arg) {
 					continue
 				}
 				operand := arg
-				spread := rule.spread[r.Symbol(arg)]
+				spread := rule.spread[r.NodeSymbol(arg)]
 				if spread {
+					r.EnterNode(arg)
 					operand = declarationfacts.SingleChild(r, arg)
 				}
 				kind := "other"
 				if operand != zero {
-					if mapped := rule.kinds[r.Symbol(operand)]; mapped != "" {
+					if mapped := rule.kinds[r.NodeSymbol(operand)]; mapped != "" {
 						kind = mapped
 					}
 				}
-				*dst = append(*dst, CallArgumentFact{CallStartByte: r.StartByte(n), CallEndByte: r.EndByte(n), Index: index, Kind: kind, NodeType: r.NodeType(arg), StartByte: r.StartByte(arg), EndByte: r.EndByte(arg), Spread: spread})
+				*dst = append(*dst, CallArgumentFact{CallStartByte: r.NodeStartByte(n), CallEndByte: r.NodeEndByte(n), Index: index, Kind: kind, NodeType: r.NodeTypeName(arg), StartByte: r.NodeStartByte(arg), EndByte: r.NodeEndByte(arg), Spread: spread})
+				if spread {
+					r.LeaveNode()
+				}
 				index++
 			}
+			r.LeaveNode()
 		}
 	}
-	for i := 0; i < r.ChildCount(n); i++ {
-		p.walk(r.Child(n, i), source, accept, dst)
+	for i, count := 0, r.NodeChildCount(n); i < count; i++ {
+		walkArguments(p, r, r.NodeChild(n, i), source, accept, dst)
 	}
+	r.LeaveNode()
 }

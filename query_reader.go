@@ -1,6 +1,10 @@
 package gotreesitter
 
-import "slices"
+import (
+	"slices"
+
+	"github.com/odvcencio/gotreesitter/internal/ccore"
+)
 
 // queryNodeReader is the compile-time-specialized syntax-tree seam used by
 // the non-streaming matcher. N and C are value types selected by the caller;
@@ -180,4 +184,119 @@ func (publicQueryReader) SetCaptureRangeOverride(capture *QueryCapture, startByt
 	capture.endByteOverride = endByte
 	capture.startPointOverride = startPoint
 	capture.endPointOverride = endPoint
+}
+
+func queryValueCaptureText(c queryValueCapture[ccore.Node], rd ccore.NodeReader, source []byte) string {
+	if c.TextOverride != "" {
+		return c.TextOverride
+	}
+	if c.HasRangeOverride {
+		if source == nil || c.EndByteOverride < c.StartByteOverride || int(c.EndByteOverride) > len(source) {
+			return ""
+		}
+		return string(source[c.StartByteOverride:c.EndByteOverride])
+	}
+	return coreNodeText(rd, c.Node, source)
+}
+
+func queryValueCaptureRange(c queryValueCapture[ccore.Node], rd ccore.NodeReader) Range {
+	if c.HasRangeOverride {
+		return Range{
+			StartByte:  c.StartByteOverride,
+			EndByte:    c.EndByteOverride,
+			StartPoint: c.StartPointOverride,
+			EndPoint:   c.EndPointOverride,
+		}
+	}
+	return coreNodeRange(rd, c.Node)
+}
+
+// coreApplyDirectives applies #select-adjacent!, #strip!, and #offset! in
+// source order directly over value captures without interning *Node headers.
+func coreApplyDirectives(
+	predicates []QueryPredicate,
+	caps []queryValueCapture[ccore.Node],
+	rd ccore.NodeReader,
+	source []byte,
+) []queryValueCapture[ccore.Node] {
+	for _, pred := range predicates {
+		switch pred.kind {
+		case predicateSelectAdjacent:
+			var inline [8]captureBoundary
+			anchors := inline[:0]
+			for _, capture := range caps {
+				if capture.Name == pred.rightCapture && !capture.Node.Null() {
+					anchors = append(anchors, captureBoundary{rd.StartByte(capture.Node), rd.EndByte(capture.Node)})
+				}
+			}
+			out := caps[:0]
+			for _, capture := range caps {
+				if capture.Name != pred.leftCapture {
+					out = append(out, capture)
+					continue
+				}
+				adjacent := false
+				if !capture.Node.Null() {
+					start, end := rd.StartByte(capture.Node), rd.EndByte(capture.Node)
+					for _, anchor := range anchors {
+						if end == anchor.start || start == anchor.end {
+							adjacent = true
+							break
+						}
+					}
+				}
+				if adjacent {
+					out = append(out, capture)
+				}
+			}
+			caps = out
+		case predicateStrip:
+			if pred.regex == nil {
+				continue
+			}
+			for i := range caps {
+				if caps[i].Name != pred.leftCapture || caps[i].Node.Null() {
+					continue
+				}
+				text := coreNodeText(rd, caps[i].Node, source)
+				if stripped := pred.regex.ReplaceAllString(text, ""); stripped != text {
+					caps[i].TextOverride = stripped
+				}
+			}
+		case predicateOffset:
+			for i := range caps {
+				if caps[i].Name != pred.leftCapture {
+					continue
+				}
+				var startPoint, endPoint Point
+				if caps[i].HasRangeOverride {
+					startPoint, endPoint = caps[i].StartPointOverride, caps[i].EndPointOverride
+				} else if !caps[i].Node.Null() {
+					startPoint = pointForByte(source, rd.StartByte(caps[i].Node))
+					endPoint = pointForByte(source, rd.EndByte(caps[i].Node))
+				} else {
+					continue
+				}
+				newStartPoint := Point{
+					Row:    addOffsetComponent(startPoint.Row, pred.offset[0]),
+					Column: addOffsetComponent(startPoint.Column, pred.offset[1]),
+				}
+				newEndPoint := Point{
+					Row:    addOffsetComponent(endPoint.Row, pred.offset[2]),
+					Column: addOffsetComponent(endPoint.Column, pred.offset[3]),
+				}
+				newStartByte := byteForPoint(source, newStartPoint)
+				newEndByte := byteForPoint(source, newEndPoint)
+				if newEndByte < newStartByte {
+					newEndByte = newStartByte
+				}
+				caps[i].HasRangeOverride = true
+				caps[i].StartByteOverride = newStartByte
+				caps[i].EndByteOverride = newEndByte
+				caps[i].StartPointOverride = newStartPoint
+				caps[i].EndPointOverride = newEndPoint
+			}
+		}
+	}
+	return caps
 }

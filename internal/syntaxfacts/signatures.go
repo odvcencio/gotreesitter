@@ -83,25 +83,25 @@ type compiledParameter struct {
 	nameTypes, variadicTypes, anonymous                    declarationfacts.SymbolSet
 	variadic, typeOptional, optional, self, unwrapVariadic bool
 }
-type compiledSignature[N comparable] struct {
+type compiledSignature struct {
 	kind                                                   string
 	name, receiver, types, params, results, pointer        uint16
 	nameTypes, lists, wrappers, delegateTypes, parentTypes declarationfacts.SymbolSet
 	parameters                                             map[uint16][]compiledParameter
 	ancestors                                              []declarationfacts.SymbolSet
-	names                                                  *declarationfacts.Names[N]
+	names                                                  *declarationfacts.Names
 	delegate, single, parentField                          uint16
 	requireContainer                                       bool
 }
 
 // Signatures holds immutable compiled instructions for declarations.
-type Signatures[N comparable] struct {
-	reader declarationfacts.Reader[N]
-	rules  map[uint16][]compiledSignature[N]
+// Concurrent extractions need separate destination slices and per-call readers.
+type Signatures struct {
+	rules map[uint16][]compiledSignature
 }
 
-func compileSignature[N comparable](g declarationfacts.Grammar, r declarationfacts.Reader[N], rule SignatureRule) (compiledSignature[N], bool) {
-	var c compiledSignature[N]
+func compileSignature(g declarationfacts.Grammar, rule SignatureRule) (compiledSignature, bool) {
+	var c compiledSignature
 	var ok bool
 	if rule.Kind == "" || len(rule.ListNodeTypes) == 0 || len(rule.Parameters) == 0 {
 		return c, false
@@ -208,26 +208,26 @@ func compileSignature[N comparable](g declarationfacts.Grammar, r declarationfac
 		c.ancestors = append(c.ancestors, sym)
 	}
 	c.requireContainer = rule.RequireContainer
-	c.names, ok = declarationfacts.CompileNames(g, r, rule.TypeNames, rule.ContainerPath)
+	c.names, ok = declarationfacts.CompileNames(g, rule.TypeNames, rule.ContainerPath)
 	return c, ok
 }
 
 // ValidSignatureRule checks all referenced grammar data.
 func ValidSignatureRule(g declarationfacts.Grammar, rule SignatureRule) bool {
-	_, ok := compileSignature(g, declarationfacts.Reader[int]{}, rule)
+	_, ok := compileSignature(g, rule)
 	return ok
 }
 
 // CompileSignatures resolves and owns rows. An empty valid set returns nil.
-func CompileSignatures[N comparable](g declarationfacts.Grammar, r declarationfacts.Reader[N], rules []SignatureRule) *Signatures[N] {
-	var p *Signatures[N]
+func CompileSignatures(g declarationfacts.Grammar, rules []SignatureRule) *Signatures {
+	var p *Signatures
 	for _, rule := range rules {
-		c, ok := compileSignature(g, r, rule)
+		c, ok := compileSignature(g, rule)
 		if !ok {
 			continue
 		}
 		if p == nil {
-			p = &Signatures[N]{r, make(map[uint16][]compiledSignature[N])}
+			p = &Signatures{rules: make(map[uint16][]compiledSignature)}
 		}
 		set, _ := declarationfacts.ResolveSymbols(g, rule.NodeType)
 		for sym := range set {
@@ -237,65 +237,67 @@ func CompileSignatures[N comparable](g declarationfacts.Grammar, r declarationfa
 	return p
 }
 
-// Extract appends signatures in source-tree order.
-func (p *Signatures[N]) Extract(root N, source []byte, dst *[]SignatureFact) {
+// ExtractSignatures appends signatures in source-tree order using r for this call.
+func ExtractSignatures[N comparable, R declarationfacts.NodeReader[N]](p *Signatures, r R, root N, source []byte, dst *[]SignatureFact) {
 	var zero N
 	if p == nil || root == zero || dst == nil {
 		return
 	}
-	p.walk(root, source, dst)
+	walkSignatures(p, r, root, source, dst)
 }
 
-func (p *Signatures[N]) walk(n N, source []byte, dst *[]SignatureFact) {
+func walkSignatures[N comparable, R declarationfacts.NodeReader[N]](p *Signatures, r R, n N, source []byte, dst *[]SignatureFact) {
 	var zero N
 	if n == zero {
 		return
 	}
-	r := p.reader
-	for _, c := range p.rules[r.Symbol(n)] {
+	r.EnterNode(n)
+	for _, c := range p.rules[r.NodeSymbol(n)] {
 		if !declarationfacts.MatchesAncestors(r, n, c.ancestors) {
 			continue
 		}
-		if c.parentField != 0 && !declarationfacts.HasFieldChild(r, r.Parent(n), c.parentField, c.parentTypes) {
+		if c.parentField != 0 && !declarationfacts.HasFieldChild(r, r.NodeParent(n), c.parentField, c.parentTypes) {
 			continue
 		}
 		name := declarationfacts.ChildByField(r, n, c.name)
-		if name == zero || !c.nameTypes[r.Symbol(name)] || r.Missing(name) {
+		if name == zero || !c.nameTypes[r.NodeSymbol(name)] || r.NodeMissing(name) {
 			continue
 		}
 		src := n
 		if c.delegate != 0 {
 			src = declarationfacts.ChildByField(r, n, c.delegate)
-			if src == zero || r.Missing(src) || !c.delegateTypes[r.Symbol(src)] {
+			if src == zero || r.NodeMissing(src) || !c.delegateTypes[r.NodeSymbol(src)] {
 				continue
 			}
 		}
-		nameText := r.Text(name, source)
+		nameText := r.NodeText(name, source)
 		if nameText == "" {
 			continue
 		}
-		f := SignatureFact{Lang: r.Language, Kind: c.kind, Name: nameText, NodeType: r.NodeType(n), StartByte: r.StartByte(n), EndByte: r.EndByte(n), NameStartByte: r.StartByte(name), NameEndByte: r.EndByte(name)}
+		f := SignatureFact{Lang: r.Lang(), Kind: c.kind, Name: nameText, NodeType: r.NodeTypeName(n), StartByte: r.NodeStartByte(n), EndByte: r.NodeEndByte(n), NameStartByte: r.NodeStartByte(name), NameEndByte: r.NodeEndByte(name)}
 		receiver := declarationfacts.ChildByField(r, src, c.receiver)
-		f.Receiver = p.parameters(receiver, source, c, true)
+		f.Receiver = extractParameters(r, receiver, source, c, true)
 		if len(f.Receiver) > 1 {
 			continue
 		}
 		if receiver != zero {
+			r.EnterNode(receiver)
 			param := declarationfacts.SingleChild(r, receiver)
 			var typ N
-			if rows := c.parameters[r.Symbol(param)]; len(rows) > 0 {
+			if rows := c.parameters[r.NodeSymbol(param)]; len(rows) > 0 {
 				typ = declarationfacts.ChildByField(r, param, rows[0].typ)
 			}
-			base := c.names.Base(typ)
+			base := declarationfacts.Base(c.names, r, typ)
 			if base != zero {
-				f.Container = r.Text(base, source)
+				f.Container = r.NodeText(base, source)
 			}
+			r.LeaveNode()
 		} else {
 			body := n
 			for range c.ancestors {
-				body = r.Parent(body)
+				body = r.NodeParent(body)
 			}
-			owners := c.names.Containers(body, source)
+			owners := declarationfacts.Containers(c.names, r, body, source)
 			if len(owners) == 0 && c.requireContainer {
 				continue
 			}
@@ -303,102 +305,113 @@ func (p *Signatures[N]) walk(n N, source []byte, dst *[]SignatureFact) {
 				f.Container = owners[0].Name
 			}
 		}
-		f.TypeParameters = p.parameters(declarationfacts.ChildByField(r, src, c.types), source, c, false)
-		f.Parameters = p.parameters(declarationfacts.ChildByField(r, src, c.params), source, c, false)
-		if bare := declarationfacts.ChildByField(r, src, c.single); bare != zero && !r.Missing(bare) {
-			f.Parameters = p.parameter(bare, source, c, false)
+		f.TypeParameters = extractParameters(r, declarationfacts.ChildByField(r, src, c.types), source, c, false)
+		f.Parameters = extractParameters(r, declarationfacts.ChildByField(r, src, c.params), source, c, false)
+		if bare := declarationfacts.ChildByField(r, src, c.single); bare != zero && !r.NodeMissing(bare) {
+			r.EnterNode(bare)
+			f.Parameters = extractParameter(r, bare, source, c, false)
+			r.LeaveNode()
 		}
-		f.Results = p.parameters(declarationfacts.ChildByField(r, src, c.results), source, c, false)
+		f.Results = extractParameters(r, declarationfacts.ChildByField(r, src, c.results), source, c, false)
 		*dst = append(*dst, f)
 		break
 	}
-	for i := 0; i < r.ChildCount(n); i++ {
-		p.walk(r.Child(n, i), source, dst)
+	for i, count := 0, r.NodeChildCount(n); i < count; i++ {
+		walkSignatures(p, r, r.NodeChild(n, i), source, dst)
 	}
+	r.LeaveNode()
 }
 
-func (p *Signatures[N]) parameters(n N, source []byte, c compiledSignature[N], receiver bool) []ParameterFact {
+func extractParameters[N comparable, R declarationfacts.NodeReader[N]](r R, n N, source []byte, c compiledSignature, receiver bool) []ParameterFact {
 	var zero N
-	if n == zero || p.reader.Missing(n) {
+	if n == zero || r.NodeMissing(n) {
 		return nil
 	}
-	r := p.reader
-	if !c.lists[r.Symbol(n)] {
-		if c.wrappers[r.Symbol(n)] {
-			if n = declarationfacts.SingleChild(r, n); n == zero {
+	if !c.lists[r.NodeSymbol(n)] {
+		if c.wrappers[r.NodeSymbol(n)] {
+			r.EnterNode(n)
+			inner := declarationfacts.SingleChild(r, n)
+			if inner == zero {
+				r.LeaveNode()
 				return nil
 			}
+			fact := ParameterFact{Type: r.NodeText(inner, source), TypeStartByte: r.NodeStartByte(inner), TypeEndByte: r.NodeEndByte(inner), StartByte: r.NodeStartByte(inner), EndByte: r.NodeEndByte(inner)}
+			r.LeaveNode()
+			return []ParameterFact{fact}
 		}
-		return []ParameterFact{{Type: r.Text(n, source), TypeStartByte: r.StartByte(n), TypeEndByte: r.EndByte(n), StartByte: r.StartByte(n), EndByte: r.EndByte(n)}}
+		return []ParameterFact{{Type: r.NodeText(n, source), TypeStartByte: r.NodeStartByte(n), TypeEndByte: r.NodeEndByte(n), StartByte: r.NodeStartByte(n), EndByte: r.NodeEndByte(n)}}
 	}
+	r.EnterNode(n)
 	var facts []ParameterFact
-	for i := 0; i < r.ChildCount(n); i++ {
-		decl := r.Child(n, i)
-		if decl != zero && !r.Missing(decl) {
-			facts = append(facts, p.parameter(decl, source, c, receiver)...)
+	for i, count := 0, r.NodeChildCount(n); i < count; i++ {
+		decl := r.NodeChild(n, i)
+		if decl != zero && !r.NodeMissing(decl) {
+			r.EnterNode(decl)
+			facts = append(facts, extractParameter(r, decl, source, c, receiver)...)
+			r.LeaveNode()
 		}
 	}
+	r.LeaveNode()
 	return facts
 }
 
-// parameter tries rows in order. A row can preserve an unnamed parameter,
+// extractParameter tries rows in order. A row can preserve an unnamed parameter,
 // name the whole node, or select direct names by field or symbol set.
-func (p *Signatures[N]) parameter(decl N, source []byte, c compiledSignature[N], receiver bool) []ParameterFact {
+func extractParameter[N comparable, R declarationfacts.NodeReader[N]](r R, decl N, source []byte, c compiledSignature, receiver bool) []ParameterFact {
 	var zero N
-	r := p.reader
-	for _, rule := range c.parameters[r.Symbol(decl)] {
+	for _, rule := range c.parameters[r.NodeSymbol(decl)] {
 		var typ N
 		if rule.typ != 0 {
 			typ = declarationfacts.ChildByField(r, decl, rule.typ)
-			if typ != zero && r.Missing(typ) {
+			if typ != zero && r.NodeMissing(typ) {
 				typ = zero
 			}
-			if typ != zero && c.wrappers[r.Symbol(typ)] {
+			if typ != zero && c.wrappers[r.NodeSymbol(typ)] {
 				typ = declarationfacts.SingleChild(r, typ)
 			}
 			if typ == zero && !rule.typeOptional {
 				continue
 			}
 		}
-		f := ParameterFact{StartByte: r.StartByte(decl), EndByte: r.EndByte(decl), Variadic: rule.variadic, Optional: rule.optional}
+		f := ParameterFact{StartByte: r.NodeStartByte(decl), EndByte: r.NodeEndByte(decl), Variadic: rule.variadic, Optional: rule.optional}
 		if typ != zero {
-			f.Type, f.TypeStartByte, f.TypeEndByte = r.Text(typ, source), r.StartByte(typ), r.EndByte(typ)
-			f.Pointer = receiver && c.names.HasType(typ, c.pointer)
+			f.Type, f.TypeStartByte, f.TypeEndByte = r.NodeText(typ, source), r.NodeStartByte(typ), r.NodeEndByte(typ)
+			f.Pointer = receiver && declarationfacts.HasType(c.names, r, typ, c.pointer)
 		}
 		if rule.self {
-			f.Name, f.NameStartByte, f.NameEndByte = r.Text(decl, source), r.StartByte(decl), r.EndByte(decl)
+			f.Name, f.NameStartByte, f.NameEndByte = r.NodeText(decl, source), r.NodeStartByte(decl), r.NodeEndByte(decl)
 			return []ParameterFact{f}
 		}
 		var facts []ParameterFact
 		selected := false
-		for i := 0; i < r.ChildCount(decl); i++ {
-			name := r.Child(decl, i)
+		for i, count := 0, r.NodeChildCount(decl); i < count; i++ {
+			name := r.NodeChild(decl, i)
 			if rule.name != 0 {
-				if r.Field(decl, i) != rule.name {
+				if r.NodeField(decl, i) != rule.name {
 					continue
 				}
-			} else if name == zero || (!rule.nameTypes[r.Symbol(name)] && !rule.variadicTypes[r.Symbol(name)] && !rule.anonymous[r.Symbol(name)]) {
+			} else if name == zero || (!rule.nameTypes[r.NodeSymbol(name)] && !rule.variadicTypes[r.NodeSymbol(name)] && !rule.anonymous[r.NodeSymbol(name)]) {
 				continue
 			}
 			selected = true
-			if name == zero || r.Missing(name) {
+			if name == zero || r.NodeMissing(name) {
 				continue
 			}
 			param := f
-			if rule.variadicTypes[r.Symbol(name)] {
+			if rule.variadicTypes[r.NodeSymbol(name)] {
 				param.Variadic = true
 				if rule.unwrapVariadic {
 					name = declarationfacts.SingleChild(r, name)
 				}
 			}
-			if name == zero || r.Missing(name) {
+			if name == zero || r.NodeMissing(name) {
 				continue
 			}
 			switch {
-			case rule.nameTypes[r.Symbol(name)]:
-				param.Name, param.NameStartByte, param.NameEndByte = r.Text(name, source), r.StartByte(name), r.EndByte(name)
+			case rule.nameTypes[r.NodeSymbol(name)]:
+				param.Name, param.NameStartByte, param.NameEndByte = r.NodeText(name, source), r.NodeStartByte(name), r.NodeEndByte(name)
 				facts = append(facts, param)
-			case rule.anonymous[r.Symbol(name)]:
+			case rule.anonymous[r.NodeSymbol(name)]:
 				facts = append(facts, param)
 			}
 		}

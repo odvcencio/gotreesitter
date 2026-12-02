@@ -147,6 +147,37 @@ func (p *captureListPool[N]) reset() {
 	}
 }
 
+// trim resets pooled capture lists and releases oversized pool arrays or
+// per-list capture buffers so a single large execution does not keep peak
+// memory resident across subsequent small calls.
+//
+// When clearEntries is false (used by (*Cursor).ClearTree, where N is the
+// pointer-free value type ccore.Node), retained slices are resliced to length 0
+// without zeroing their backing arrays so a previously returned Match.Captures
+// slice remains readable until the next NextMatch, NextCapture, RemoveMatch, or
+// Exec call on the cursor.
+func (p *captureListPool[N]) trim(maxLists, maxListCap int, clearEntries bool) {
+	if cap(p.lists) > maxLists || cap(p.active) > maxLists || cap(p.freeIDStack) > maxLists {
+		p.lists = nil
+		p.active = nil
+		p.freeIDStack = nil
+		return
+	}
+	p.freeIDStack = p.freeIDStack[:0]
+	for i := range p.lists {
+		if cap(p.lists[i]) > maxListCap {
+			p.lists[i] = nil
+		} else {
+			if clearEntries {
+				clear(p.lists[i])
+			}
+			p.lists[i] = p.lists[i][:0]
+		}
+		p.active[i] = false
+		p.freeIDStack = append(p.freeIDStack, uint32(i))
+	}
+}
+
 // get is C capture_list_pool_get (C/query.c:472-475).
 func (p *captureListPool[N]) get(id uint32) []GenericCapture[N] {
 	if int(id) >= len(p.lists) {
@@ -287,6 +318,86 @@ func (c *Cursor) ExecWithOptions(q *Query, reader ccore.NodeReader, node ccore.N
 	c.progressCallback = opts.ProgressCallback
 }
 
+const (
+	// Keep retention cutoffs on par with coreFactWalk (~256-416 KiB) so normal
+	// files (e.g. a 500-function Go source) reuse scratch with zero churn while
+	// oversized large-file bursts are dropped on ClearTree.
+	cursorMaxRetainedOccNodes       = 32768 // 256 KiB of occStep (8 B each)
+	cursorMaxRetainedStack          = 256   // ~10 KiB of treeCursorEntry (40 B each)
+	cursorMaxRetainedStates         = 256   // ~6 KiB per state slice
+	cursorMaxRetainedCaptureLists   = 64
+	cursorMaxRetainedCaptureListCap = 64
+	cursorMaxRetainedPatterns       = 256
+)
+
+// ClearTree releases references to the last executed query and tree reader
+// while retaining normal-sized internal slice capacities for reuse across
+// executions and dropping oversized buffers from large-file runs.
+func (c *Cursor) ClearTree() {
+	if c == nil {
+		return
+	}
+	c.query = nil
+	c.progressCallback = nil
+	c.armPredFilter = nil
+	c.workBudget = 0
+	c.workUsed = 0
+	c.workCount = 0
+	c.attemptWorkBudget = 0
+	if cap(c.patternAttemptWork) > cursorMaxRetainedPatterns {
+		c.patternAttemptWork = nil
+	} else {
+		c.patternAttemptWork = c.patternAttemptWork[:0]
+	}
+	if cap(c.patternLiveStates) > cursorMaxRetainedPatterns {
+		c.patternLiveStates = nil
+	} else {
+		c.patternLiveStates = c.patternLiveStates[:0]
+	}
+	if cap(c.states) > cursorMaxRetainedStates {
+		c.states = nil
+	} else {
+		c.states = c.states[:0]
+	}
+	if cap(c.finishedStates) > cursorMaxRetainedStates {
+		c.finishedStates = nil
+	} else {
+		c.finishedStates = c.finishedStates[:0]
+	}
+	c.finishedStatesHeapSize = 0
+	c.didExceedMatchLimit = false
+	c.halted = false
+	c.maxStartDepth = math.MaxUint32
+	c.includedRange = bytePointRange{
+		startPoint: Point{0, 0},
+		endPoint:   pointMax,
+		startByte:  0,
+		endByte:    math.MaxUint32,
+	}
+	c.containingRange = bytePointRange{
+		startPoint: Point{0, 0},
+		endPoint:   pointMax,
+		startByte:  0,
+		endByte:    math.MaxUint32,
+	}
+	c.pool.maxCaptureListCount = math.MaxUint32
+	c.pool.trim(cursorMaxRetainedCaptureLists, cursorMaxRetainedCaptureListCap, false)
+	c.tc.reader = ccore.NodeReader{}
+	c.tc.lang = nil
+	c.tc.rootAlias = 0
+	c.tc.rootMask = 0
+	if cap(c.tc.stack) > cursorMaxRetainedStack {
+		c.tc.stack = nil
+	} else {
+		c.tc.stack = c.tc.stack[:0]
+	}
+	if cap(c.tc.occNodes) > cursorMaxRetainedOccNodes {
+		c.tc.occNodes = nil
+	} else {
+		c.tc.occNodes = c.tc.occNodes[:0]
+	}
+}
+
 // OccurrenceParent returns the recorded parent occurrence ID and visible-child
 // ordinal of node under this cursor, or ok=false when node has no recorded
 // occurrence identity.
@@ -410,7 +521,9 @@ func (c *GenericCursor[N, TC]) chargeAttemptWork(patIdx uint16, units uint64) bo
 }
 
 // SetMaxStartDepth is C ts_query_cursor_set_max_start_depth (C/query.c:4874).
-func (c *GenericCursor[N, TC]) SetMaxStartDepth(maxStartDepth uint32) { c.maxStartDepth = maxStartDepth }
+func (c *GenericCursor[N, TC]) SetMaxStartDepth(maxStartDepth uint32) {
+	c.maxStartDepth = maxStartDepth
+}
 
 // SetArmPredicateFilter installs an optional callback evaluated when a lowered
 // alternation arm with arm-local predicates finishes, before competing states

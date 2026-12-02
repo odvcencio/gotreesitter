@@ -34,15 +34,15 @@ type compiledContainer struct {
 }
 
 // Names holds compiled base-name and container paths shared by fact projections.
-type Names[N comparable] struct {
-	reader     Reader[N]
+// It is immutable and safe for concurrent use with per-call readers.
+type Names struct {
 	types      map[uint16]compiledName
 	containers []compiledContainer
 }
 
 // CompileNames validates every referenced symbol and field, copying all paths.
-func CompileNames[N comparable](g Grammar, r Reader[N], types []TypeNameRule, containers []ContainerRule) (*Names[N], bool) {
-	p := &Names[N]{reader: r, types: make(map[uint16]compiledName)}
+func CompileNames(g Grammar, types []TypeNameRule, containers []ContainerRule) (*Names, bool) {
+	p := &Names{types: make(map[uint16]compiledName)}
 	for _, rule := range types {
 		set, ok := ResolveSymbols(g, rule.NodeType)
 		if !ok {
@@ -88,7 +88,7 @@ func CompileNames[N comparable](g Grammar, r Reader[N], types []TypeNameRule, co
 				*path.dst = append(*path.dst, sym)
 			}
 		}
-		wrappers, valid := CompileNames(g, r, rule.BodyWrappers, nil)
+		wrappers, valid := CompileNames(g, rule.BodyWrappers, nil)
 		if !valid {
 			return nil, false
 		}
@@ -99,31 +99,31 @@ func CompileNames[N comparable](g Grammar, r Reader[N], types []TypeNameRule, co
 }
 
 // ChildByField returns the first direct child with this field.
-func ChildByField[N comparable](r Reader[N], n N, field uint16) N {
+func ChildByField[N comparable, R NodeReader[N]](r R, n N, field uint16) N {
 	var zero N
 	if n == zero || field == 0 {
 		return zero
 	}
-	for i := 0; i < r.ChildCount(n); i++ {
-		if r.Field(n, i) == field {
-			return r.Child(n, i)
+	for i, count := 0, r.NodeChildCount(n); i < count; i++ {
+		if r.NodeField(n, i) == field {
+			return r.NodeChild(n, i)
 		}
 	}
 	return zero
 }
 
 // SingleChild returns the sole named, present, non-comment direct child.
-func SingleChild[N comparable](r Reader[N], n N) N {
+func SingleChild[N comparable, R NodeReader[N]](r R, n N) N {
 	var zero, result N
 	if n == zero {
 		return zero
 	}
-	for i := 0; i < r.ChildCount(n); i++ {
-		c := r.Child(n, i)
-		if c == zero || !r.Named(c) || r.NodeType(c) == "comment" {
+	for i, count := 0, r.NodeChildCount(n); i < count; i++ {
+		c := r.NodeChild(n, i)
+		if c == zero || !r.NodeNamed(c) || r.NodeTypeName(c) == "comment" {
 			continue
 		}
-		if r.Missing(c) || result != zero {
+		if r.NodeMissing(c) || result != zero {
 			return zero
 		}
 		result = c
@@ -132,47 +132,47 @@ func SingleChild[N comparable](r Reader[N], n N) N {
 }
 
 // Base selects an identifier through only the compiled grammar paths.
-func (p *Names[N]) Base(n N) N {
+func Base[N comparable, R NodeReader[N]](p *Names, r R, n N) N {
 	var zero N
-	if p == nil || n == zero || p.reader.Missing(n) {
+	if p == nil || n == zero || r.NodeMissing(n) {
 		return zero
 	}
-	rule, ok := p.types[p.reader.Symbol(n)]
+	rule, ok := p.types[r.NodeSymbol(n)]
 	if !ok {
 		return zero
 	}
 	if rule.leaf {
 		return n
 	}
-	next := SingleChild(p.reader, n)
+	next := SingleChild(r, n)
 	if rule.field != 0 {
-		next = ChildByField(p.reader, n, rule.field)
+		next = ChildByField(r, n, rule.field)
 	}
 	if next == n {
 		return zero
 	}
-	return p.Base(next)
+	return Base(p, r, next)
 }
 
 // HasType checks a node and its grammar-owned type path for a symbol.
 // Wrappers may occur at any depth; traversal stops at a leaf or an unknown type.
-func (p *Names[N]) HasType(n N, symbol uint16) bool {
+func HasType[N comparable, R NodeReader[N]](p *Names, r R, n N, symbol uint16) bool {
 	var zero N
-	if p == nil || n == zero || p.reader.Missing(n) {
+	if p == nil || n == zero || r.NodeMissing(n) {
 		return false
 	}
-	if p.reader.Symbol(n) == symbol {
+	if r.NodeSymbol(n) == symbol {
 		return true
 	}
-	rule, ok := p.types[p.reader.Symbol(n)]
+	rule, ok := p.types[r.NodeSymbol(n)]
 	if !ok || rule.leaf {
 		return false
 	}
-	next := SingleChild(p.reader, n)
+	next := SingleChild(r, n)
 	if rule.field != 0 {
-		next = ChildByField(p.reader, n, rule.field)
+		next = ChildByField(r, n, rule.field)
 	}
-	return next != n && p.HasType(next, symbol)
+	return next != n && HasType(p, r, next, symbol)
 }
 
 // Container is a named syntax owner and its range-bearing node.
@@ -182,20 +182,19 @@ type Container[N comparable] struct {
 }
 
 // Containers finds exact owners of body and expands grouped names as siblings.
-func (p *Names[N]) Containers(body N, source []byte) []Container[N] {
+func Containers[N comparable, R NodeReader[N]](p *Names, r R, body N, source []byte) []Container[N] {
 	var zero N
 	if p == nil || body == zero {
 		return nil
 	}
-	r := p.reader
 	for _, rule := range p.containers {
 		wrapped := body
 		owner := body
 		if !rule.self {
-			owner = r.Parent(wrapped)
+			owner = r.NodeParent(wrapped)
 		}
 		for owner != zero && !rule.self {
-			wrapper, ok := rule.wrappers[r.Symbol(owner)]
+			wrapper, ok := rule.wrappers[r.NodeSymbol(owner)]
 			if !ok {
 				break
 			}
@@ -207,12 +206,12 @@ func (p *Names[N]) Containers(body N, source []byte) []Container[N] {
 				break
 			}
 			wrapped = owner
-			owner = r.Parent(wrapped)
+			owner = r.NodeParent(wrapped)
 		}
 		if owner == zero {
 			continue
 		}
-		if !HasSymbol(rule.node, r.Symbol(owner)) || (!rule.self && ChildByField(r, owner, rule.typeField) != wrapped) {
+		if !HasSymbol(rule.node, r.NodeSymbol(owner)) || (!rule.self && ChildByField(r, owner, rule.typeField) != wrapped) {
 			continue
 		}
 		if !MatchesAncestors(r, owner, rule.ancestors) {
@@ -222,8 +221,8 @@ func (p *Names[N]) Containers(body N, source []byte) []Container[N] {
 		if len(rule.parentPath) > 0 {
 			parent := owner
 			for _, sym := range rule.parentPath {
-				parent = r.Parent(parent)
-				if parent == zero || !HasSymbol(sym, r.Symbol(parent)) {
+				parent = r.NodeParent(parent)
+				if parent == zero || !HasSymbol(sym, r.NodeSymbol(parent)) {
 					parent = zero
 					break
 				}
@@ -231,18 +230,18 @@ func (p *Names[N]) Containers(body N, source []byte) []Container[N] {
 			if parent == zero {
 				continue
 			}
-			parents = p.Containers(parent, source)
+			parents = Containers(p, r, parent, source)
 			if len(parents) == 0 {
 				continue
 			}
 		}
 		var result []Container[N]
-		for i := 0; i < r.ChildCount(owner); i++ {
-			name := r.Child(owner, i)
-			if r.Field(owner, i) != rule.nameField || name == zero || !HasSymbol(rule.nameType, r.Symbol(name)) || r.Missing(name) {
+		for i, count := 0, r.NodeChildCount(owner); i < count; i++ {
+			name := r.NodeChild(owner, i)
+			if r.NodeField(owner, i) != rule.nameField || name == zero || !HasSymbol(rule.nameType, r.NodeSymbol(name)) || r.NodeMissing(name) {
 				continue
 			}
-			text := r.Text(name, source)
+			text := r.NodeText(name, source)
 			if text == "" || text == "_" {
 				continue
 			}
@@ -308,17 +307,17 @@ func HasSymbol(set SymbolSet, symbol uint16) bool { return set[symbol] }
 
 // HasFieldChild reports whether n has a direct child in field whose symbol is
 // one of symbols.
-func HasFieldChild[N comparable](r Reader[N], n N, field uint16, symbols SymbolSet) bool {
+func HasFieldChild[N comparable, R NodeReader[N]](r R, n N, field uint16, symbols SymbolSet) bool {
 	var zero N
 	if n == zero || field == 0 {
 		return false
 	}
-	for i := 0; i < r.ChildCount(n); i++ {
-		if r.Field(n, i) != field {
+	for i, count := 0, r.NodeChildCount(n); i < count; i++ {
+		if r.NodeField(n, i) != field {
 			continue
 		}
-		child := r.Child(n, i)
-		if child != zero && !r.Missing(child) && HasSymbol(symbols, r.Symbol(child)) {
+		child := r.NodeChild(n, i)
+		if child != zero && !r.NodeMissing(child) && HasSymbol(symbols, r.NodeSymbol(child)) {
 			return true
 		}
 	}
@@ -326,11 +325,11 @@ func HasFieldChild[N comparable](r Reader[N], n N, field uint16, symbols SymbolS
 }
 
 // MatchesAncestors checks an exact parent chain, nearest first.
-func MatchesAncestors[N comparable](r Reader[N], n N, path []SymbolSet) bool {
+func MatchesAncestors[N comparable, R NodeReader[N]](r R, n N, path []SymbolSet) bool {
 	var zero N
 	for _, symbol := range path {
-		n = r.Parent(n)
-		if n == zero || !HasSymbol(symbol, r.Symbol(n)) {
+		n = r.NodeParent(n)
+		if n == zero || !HasSymbol(symbol, r.NodeSymbol(n)) {
 			return false
 		}
 	}
