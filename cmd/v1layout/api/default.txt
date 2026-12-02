@@ -449,7 +449,6 @@ func publicQueryReader.CaptureNode(capture QueryCapture) *Node
 func publicQueryReader.CaptureRangeOverride(capture QueryCapture) (uint32, uint32, Point, Point, bool)
 func publicQueryReader.CaptureTextOverride(capture QueryCapture) string
 func publicQueryReader.Child(node *Node, index int) (*Node, bool)
-func publicQueryReader.ChildCanMatch(q *Query, step *QueryStep, parent *Node, index int, lang *Language) bool
 func publicQueryReader.ChildCount(node *Node) int
 func publicQueryReader.ChildHasField(parent *Node, index int, field FieldID, lang *Language) bool
 func publicQueryReader.ChildNamed(node *Node, index int) (bool, bool)
@@ -541,14 +540,14 @@ type PatternIssueKind uint8
 type Point struct { Row uint32 Column uint32 }
 type PointSkippableTokenSource interface { ByteSkippableTokenSource SkipToByteWithPoint(offset uint32, pt Point) Token }
 type ProductionSignature struct { LHS Symbol ProductionID uint16 RHS []Symbol }
-type Query struct { patterns []Pattern captures []string strings []string rootCandidatesBySymbol map[Symbol][]int rootCandidatesDense [][]int rootFallbackCandidates []int postCandidatesBySymbol map[Symbol][]int postCandidatesDense [][]int postFallbackCandidates []int rootZeroOrMorePatterns []int rootRepetitionPostPatterns []int canSkipExactRootLeaves bool disabledPatternIdx map[int]struct{} disabledCaptureName map[string]struct{} source string lang *Language coreOnce sync.Once coreQuery *query.Query coreMeta []corePatternMeta coreOK bool }
+type Query struct { patterns []Pattern captures []string strings []string disabledPatternIdx map[int]struct{} disabledCaptureName map[string]struct{} source string lang *Language coreOnce sync.Once coreQuery *query.Query coreMeta []corePatternMeta coreArmPreds []coreArmPredGroup coreOK bool }
 type QueryCapture struct { Name string Node *Node TextOverride string hasRangeOverride bool startByteOverride uint32 endByteOverride uint32 startPointOverride Point endPointOverride Point }
-type QueryCursor struct { query *Query lang *Language source []byte worklist []queryCursorWorkItem hasByteRange bool startByte uint32 endByte uint32 hasPointRange bool startPoint Point endPoint Point currentNode *Node currentParent *Node currentChildIdx int currentNodeDepth uint32 currentNodePost bool currentCandidates []int candidateIdx int pendingCaptures []QueryCapture pendingCaptureIdx int pendingMatches []QueryMatch pendingMatchIdx int matchLimit uint32 matchCount uint32 limitProbePending bool didExceedMatchLim bool workBudget int orderScratch *queryOrderScratch[*Node, QueryCapture] hasMaxStartDepth bool maxStartDepth uint32 coreOwner *treeOwner coreStartNode *Node coreStartVal ccore.Node coreQuery *query.Query coreCursor *query.Cursor coreNodeCursor *rootNodeQueryCursor coreCache ccoreNodeResolveCache coreCapSlab []QueryCapture coreInitDone bool coreActive bool coreWorkBudgetExplicit bool done bool }
+type QueryCursor struct { query *Query lang *Language source []byte hasByteRange bool startByte uint32 endByte uint32 hasPointRange bool startPoint Point endPoint Point pendingCaptures []QueryCapture pendingCaptureIdx int matchLimit uint32 matchCount uint32 limitProbePending bool didExceedMatchLim bool workBudget int workBudgetExplicit bool hasMaxStartDepth bool maxStartDepth uint32 coreOwner *treeOwner coreStartNode *Node coreStartVal ccore.Node coreQuery *query.Query coreMeta []corePatternMeta coreArmPreds []coreArmPredGroup coreCursor *query.Cursor coreNodeCursor *rootNodeQueryCursor coreCache ccoreNodeResolveCache coreCapSlab []QueryCapture coreInitDone bool coreActive bool done bool }
 type QueryMatch struct { PatternIndex int Captures []QueryCapture }
 type QueryOption func(*queryCompileOptions)
 type QueryPredicate struct { kind queryPredicateType leftCapture string rightCapture string property string literal string values []string regex *regexp.Regexp offset [4]int countOp string countValue int allowMissing bool }
 type QueryPropertyPredicate struct { Property string Capture string Positive bool }
-type QueryStep struct { symbol Symbol field FieldID supertype Symbol absentFields []FieldID captureIDs []int isNamed bool depth int quantifier queryQuantifier anchorBefore bool anchorAfter bool synthetic bool alternatives []alternativeSymbol altIndex *queryAlternationIndex textMatch string isMissing bool }
+type QueryStep struct { symbol Symbol field FieldID supertype Symbol absentFields []FieldID captureIDs []int groupCaptureIDs []int isNamed bool depth int quantifier queryQuantifier anchorBefore bool anchorAfter bool synthetic bool alternatives []alternativeSymbol altIndex *queryAlternationIndex textMatch string isMissing bool }
 type Range struct { StartByte uint32 EndByte uint32 StartPoint Point EndPoint Point }
 type Rewriter struct { source []byte edits []rewriteEdit }
 type SignatureFact = syntaxfacts.SignatureFact

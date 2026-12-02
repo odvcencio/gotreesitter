@@ -215,9 +215,13 @@ type GenericCursor[N comparable, TC TreeCursor[N]] struct {
 	nextStateID            uint32
 	nextFinishedStateID    uint32
 	progressCallback       func(CursorState) bool
+	armPredFilter          func(armPredID uint16, captures []GenericCapture[N]) bool
 	workCount              uint32
 	workBudget             uint64
 	workUsed               uint64
+	attemptWorkBudget      uint64
+	patternAttemptWork     []uint64
+	patternLiveStates      []uint32
 	onVisibleNode          bool
 	ascending              bool
 	halted                 bool
@@ -323,13 +327,97 @@ func (c *GenericCursor[N, TC]) MatchLimit() uint32 { return c.pool.maxCaptureLis
 // SetMatchLimit is C ts_query_cursor_set_match_limit (C/query.c:3471).
 func (c *GenericCursor[N, TC]) SetMatchLimit(limit uint32) { c.pool.maxCaptureListCount = limit }
 
-// SetWorkBudget bounds the total C work units (1 + live state count per step,
-// C/query.c:4053) a cursor run may spend. A limit of 0 means unlimited. On
-// exhaustion the cursor halts and DidExceedMatchLimit reports true.
+// SetWorkBudget bounds active matching work (pattern starts, active-state
+// steps, state splits, and dedup comparisons) across a cursor run without
+// charging empty-state traversal of unrelated nodes. A limit of 0 means
+// unlimited. On exhaustion the cursor halts and DidExceedMatchLimit reports true.
 func (c *GenericCursor[N, TC]) SetWorkBudget(limit uint64) { c.workBudget = limit }
+
+// SetAttemptWorkBudget bounds combinatorial branching work (state splits and
+// same-pattern dedup comparisons) per pattern attempt; each pattern's counter
+// resets independently whenever no live states remain for that pattern, so
+// ordinary non-branching queries (even multiple independent patterns) on
+// arbitrarily large trees never truncate. A limit of 0 disables the bound.
+func (c *GenericCursor[N, TC]) SetAttemptWorkBudget(limit uint64) {
+	c.attemptWorkBudget = limit
+	c.initPatternAttemptBuffers()
+}
+
+func (c *GenericCursor[N, TC]) initPatternAttemptBuffers() {
+	if c.attemptWorkBudget > 0 && c.query != nil && len(c.query.patterns) > 0 {
+		n := len(c.query.patterns)
+		if cap(c.patternAttemptWork) < n {
+			c.patternAttemptWork = make([]uint64, n)
+			c.patternLiveStates = make([]uint32, n)
+		} else {
+			c.patternAttemptWork = c.patternAttemptWork[:n]
+			c.patternLiveStates = c.patternLiveStates[:n]
+			clear(c.patternAttemptWork)
+			clear(c.patternLiveStates)
+		}
+		for i := range c.states {
+			if pi := int(c.states[i].patternIndex); pi < n {
+				c.patternLiveStates[pi]++
+			}
+		}
+		return
+	}
+	c.patternAttemptWork = c.patternAttemptWork[:0]
+	c.patternLiveStates = c.patternLiveStates[:0]
+}
+
+func (c *GenericCursor[N, TC]) onPatternStateAdded(patIdx uint16) {
+	if c.attemptWorkBudget == 0 || int(patIdx) >= len(c.patternLiveStates) {
+		return
+	}
+	c.patternLiveStates[patIdx]++
+}
+
+func (c *GenericCursor[N, TC]) onPatternStateRemoved(patIdx uint16) {
+	if c.attemptWorkBudget == 0 || int(patIdx) >= len(c.patternLiveStates) {
+		return
+	}
+	if c.patternLiveStates[patIdx] > 0 {
+		c.patternLiveStates[patIdx]--
+		if c.patternLiveStates[patIdx] == 0 {
+			c.patternAttemptWork[patIdx] = 0
+		}
+	}
+}
+
+func (c *GenericCursor[N, TC]) chargeWork(units uint64) bool {
+	if c.workBudget > 0 {
+		c.workUsed += units
+		if c.workUsed > c.workBudget {
+			c.didExceedMatchLimit = true
+			c.halted = true
+			return false
+		}
+	}
+	return true
+}
+
+func (c *GenericCursor[N, TC]) chargeAttemptWork(patIdx uint16, units uint64) bool {
+	if c.attemptWorkBudget > 0 && int(patIdx) < len(c.patternAttemptWork) {
+		c.patternAttemptWork[patIdx] += units
+		if c.patternAttemptWork[patIdx] > c.attemptWorkBudget {
+			c.didExceedMatchLimit = true
+			c.halted = true
+			return false
+		}
+	}
+	return true
+}
 
 // SetMaxStartDepth is C ts_query_cursor_set_max_start_depth (C/query.c:4874).
 func (c *GenericCursor[N, TC]) SetMaxStartDepth(maxStartDepth uint32) { c.maxStartDepth = maxStartDepth }
+
+// SetArmPredicateFilter installs an optional callback evaluated when a lowered
+// alternation arm with arm-local predicates finishes, before competing states
+// can merge. Reset to nil on every Exec call.
+func (c *GenericCursor[N, TC]) SetArmPredicateFilter(fn func(armPredID uint16, captures []GenericCapture[N]) bool) {
+	c.armPredFilter = fn
+}
 
 // SetByteRange is C ts_query_cursor_set_byte_range (C/query.c:3545-3559).
 func (c *GenericCursor[N, TC]) SetByteRange(startByte, endByte uint32) bool {
@@ -414,7 +502,9 @@ func (c *GenericCursor[N, TC]) Exec(q *Query, tc TC, empty bool) {
 	c.didExceedMatchLimit = false
 	c.workCount = 0
 	c.workUsed = 0
+	c.initPatternAttemptBuffers()
 	c.progressCallback = nil
+	c.armPredFilter = nil
 	c.counters = Counters{}
 }
 
@@ -679,6 +769,9 @@ func (c *GenericCursor[N, TC]) sortStatesByCapture() {
 
 // addState is C ts_query_cursor__add_state (C/query.c:3782-3843).
 func (c *GenericCursor[N, TC]) addState(pattern *patternEntry) {
+	if !c.chargeWork(1) {
+		return
+	}
 	step := &c.query.steps[pattern.stepIndex]
 	startDepth := c.depth - uint32(step.depth)
 
@@ -712,6 +805,7 @@ func (c *GenericCursor[N, TC]) addState(pattern *patternEntry) {
 		seekingImmediateMatch: true,
 		needsParent:           step.depth == 1,
 	}
+	c.onPatternStateAdded(pattern.patternIndex)
 	c.counters.StatesCreated++
 	if uint64(len(c.states)) > c.counters.PeakLiveStates {
 		c.counters.PeakLiveStates = uint64(len(c.states))
@@ -741,7 +835,7 @@ func (c *GenericCursor[N, TC]) prepareToCapture(state *queryState, stateIndexToP
 }
 
 // captureNode is C ts_query_cursor__capture (C/query.c:3895-3920).
-func (c *GenericCursor[N, TC]) captureNode(stateIdx int, step *queryStep, node N) {
+func (c *GenericCursor[N, TC]) captureNode(stateIdx int, stepIdx uint16, step *queryStep, node N) {
 	state := &c.states[stateIdx]
 	if state.dead {
 		return
@@ -759,6 +853,13 @@ func (c *GenericCursor[N, TC]) captureNode(stateIdx int, step *queryStep, node N
 		}
 		list = append(list, GenericCapture[N]{Node: node, Index: capID})
 	}
+	if c.query.overflowCaptures != nil {
+		if extra := c.query.overflowCaptures[stepIdx]; len(extra) > 0 {
+			for _, capID := range extra {
+				list = append(list, GenericCapture[N]{Node: node, Index: capID})
+			}
+		}
+	}
 	c.pool.lists[listID] = list
 }
 
@@ -767,6 +868,9 @@ func (c *GenericCursor[N, TC]) captureNode(stateIdx int, step *queryStep, node N
 // copying succeeded (false when the capture list pool is exhausted).
 func (c *GenericCursor[N, TC]) copyState(stateIdx int) bool {
 	state := c.states[stateIdx]
+	if !c.chargeWork(1) || !c.chargeAttemptWork(state.patternIndex, 1) {
+		return false
+	}
 	copied := state
 	copied.captureListID = captureListNone
 
@@ -782,6 +886,7 @@ func (c *GenericCursor[N, TC]) copyState(stateIdx int) bool {
 	c.states = append(c.states, queryState{})
 	copy(c.states[stateIdx+2:], c.states[stateIdx+1:])
 	c.states[stateIdx+1] = copied
+	c.onPatternStateAdded(state.patternIndex)
 	c.counters.StatesSplit++
 	if uint64(len(c.states)) > c.counters.PeakLiveStates {
 		c.counters.PeakLiveStates = uint64(len(c.states))
@@ -790,6 +895,7 @@ func (c *GenericCursor[N, TC]) copyState(stateIdx int) bool {
 }
 
 func (c *GenericCursor[N, TC]) eraseState(idx int) {
+	c.onPatternStateRemoved(c.states[idx].patternIndex)
 	copy(c.states[idx:], c.states[idx+1:])
 	c.states = c.states[:len(c.states)-1]
 }
@@ -797,6 +903,9 @@ func (c *GenericCursor[N, TC]) eraseState(idx int) {
 // shouldDescend is C ts_query_cursor__should_descend (C/query.c:3950-4002).
 func (c *GenericCursor[N, TC]) shouldDescend(nodeIntersectsRange bool) bool {
 	if nodeIntersectsRange && c.depth < c.maxStartDepth {
+		return true
+	}
+	if nodeIntersectsRange && c.depth == c.maxStartDepth && c.query.hasSkippedWildcardRoot {
 		return true
 	}
 	for i := range c.states {
@@ -828,6 +937,7 @@ func (c *GenericCursor[N, TC]) advance(stopOnDefiniteStep bool) bool {
 			for len(c.states) > 0 {
 				last := c.states[len(c.states)-1]
 				c.states = c.states[:len(c.states)-1]
+				c.onPatternStateRemoved(last.patternIndex)
 				c.pool.release(last.captureListID)
 			}
 		}
@@ -837,16 +947,11 @@ func (c *GenericCursor[N, TC]) advance(stopOnDefiniteStep bool) bool {
 		}
 
 		// Progress callback and work-budget check (C/query.c:4051-4065).
-		stepWork := uint32(1) + uint32(len(c.states))
-		if c.workBudget > 0 {
-			c.workUsed += uint64(stepWork)
-			if c.workUsed > c.workBudget {
-				c.didExceedMatchLimit = true
-				c.halted = true
-				continue
-			}
+		liveStates := uint32(len(c.states))
+		if liveStates > 0 && !c.chargeWork(uint64(liveStates)) {
+			continue
 		}
-		c.workCount += stepWork
+		c.workCount += uint32(1) + liveStates
 		if c.workCount >= workPerQueryCallbackCheck {
 			c.workCount = 0
 			if c.progressCallback != nil {
@@ -868,10 +973,12 @@ func (c *GenericCursor[N, TC]) advance(stopOnDefiniteStep bool) bool {
 					step := &q.steps[state.stepIndex]
 					if step.depth == DoneDepth && (uint32(state.startDepth) > c.depth || c.depth == 0) {
 						c.pushFinishedState(state)
+						c.onPatternStateRemoved(state.patternIndex)
 						didMatch = true
 						deletedCount++
 					} else if step.depth != DoneDepth && uint32(state.startDepth)+uint32(step.depth) > c.depth {
 						c.pool.release(state.captureListID)
+						c.onPatternStateRemoved(state.patternIndex)
 						c.counters.StatesDroppedLeave++
 						deletedCount++
 					} else if deletedCount > 0 {
@@ -950,35 +1057,46 @@ func (c *GenericCursor[N, TC]) advance(stopOnDefiniteStep bool) bool {
 						}
 						if rangeOK &&
 							(step.field == 0 || status.FieldID == step.field) &&
-							(step.supertypeSymbol == 0 || status.SupertypeCount > 0) &&
+							(step.supertypeSymbol == 0 || status.HasAnySupertype()) &&
 							startDepth <= c.maxStartDepth {
 							c.addState(pat)
+							if c.halted {
+								break
+							}
 						}
 					}
 				}
 
 				// Symbol-matched root patterns (C/query.c:4228-4253).
-				if idx, found := q.patternMapSearch(symbol); found {
-					for int(idx) < len(q.patternMap) {
-						pat := &q.patternMap[idx]
-						step := &q.steps[pat.stepIndex]
-						if step.symbol != symbol {
-							break
+				if !c.halted && symbol != SymNeverMatch {
+					if idx, found := q.patternMapSearch(symbol); found {
+						for int(idx) < len(q.patternMap) {
+							pat := &q.patternMap[idx]
+							step := &q.steps[pat.stepIndex]
+							if step.symbol != symbol {
+								break
+							}
+							startDepth := c.depth - uint32(step.depth)
+							var rangeOK bool
+							if pat.isRooted {
+								rangeOK = nodeIntersectsRange
+							} else {
+								rangeOK = parentIntersectsRange && !parentIsError
+							}
+							if rangeOK &&
+								(step.field == 0 || status.FieldID == step.field) &&
+								startDepth <= c.maxStartDepth {
+								c.addState(pat)
+								if c.halted {
+									break
+								}
+							}
+							idx++
 						}
-						startDepth := c.depth - uint32(step.depth)
-						var rangeOK bool
-						if pat.isRooted {
-							rangeOK = nodeIntersectsRange
-						} else {
-							rangeOK = parentIntersectsRange && !parentIsError
-						}
-						if rangeOK &&
-							(step.field == 0 || status.FieldID == step.field) &&
-							startDepth <= c.maxStartDepth {
-							c.addState(pat)
-						}
-						idx++
 					}
+				}
+				if c.halted {
+					continue
 				}
 
 				// Advance all in-progress states (C/query.c:4256-4510).
@@ -987,6 +1105,35 @@ func (c *GenericCursor[N, TC]) advance(stopOnDefiniteStep bool) bool {
 					state := &c.states[j]
 					step := &q.steps[state.stepIndex]
 					state.hasInProgressAlternatives = false
+
+					if step.armPredID != 0 {
+						if c.armPredFilter != nil && !c.armPredFilter(step.armPredID, c.pool.get(state.captureListID)) {
+							c.pool.release(state.captureListID)
+							c.eraseState(j)
+							continue
+						}
+						state.stepIndex++
+						for {
+							ns := &q.steps[state.stepIndex]
+							if ns.armPredID != 0 {
+								if c.armPredFilter != nil && !c.armPredFilter(ns.armPredID, c.pool.get(state.captureListID)) {
+									c.pool.release(state.captureListID)
+									state.captureListID = captureListNone
+									state.dead = true
+									break
+								}
+								state.stepIndex++
+								continue
+							}
+							if ns.isDeadEnd && ns.alternativeIndex != NoStep {
+								state.stepIndex = ns.alternativeIndex
+								continue
+							}
+							break
+						}
+						j++
+						continue
+					}
 
 					if uint32(state.startDepth)+uint32(step.depth) != c.depth {
 						j++
@@ -1001,7 +1148,7 @@ func (c *GenericCursor[N, TC]) advance(stopOnDefiniteStep bool) bool {
 							nodeDoesMatch = !nodeIsError && (isNamed || !step.isNamed)
 						}
 					} else {
-						nodeDoesMatch = symbol == step.symbol && (!step.isMissing || isMissing)
+						nodeDoesMatch = symbol != SymNeverMatch && step.symbol != SymNeverMatch && symbol == step.symbol && (!step.isMissing || isMissing)
 					}
 
 					laterSiblingCanMatch := status.HasLaterSiblings
@@ -1011,17 +1158,8 @@ func (c *GenericCursor[N, TC]) advance(stopOnDefiniteStep bool) bool {
 					if step.isLastChild && status.HasLaterNamedSiblings {
 						nodeDoesMatch = false
 					}
-					if step.supertypeSymbol != 0 {
-						hasSuper := false
-						for k := uint8(0); k < status.SupertypeCount; k++ {
-							if status.Supertypes[k] == step.supertypeSymbol {
-								hasSuper = true
-								break
-							}
-						}
-						if !hasSuper {
-							nodeDoesMatch = false
-						}
+					if step.supertypeSymbol != 0 && !status.HasSupertype(step.supertypeSymbol) {
+						nodeDoesMatch = false
 					}
 					if step.field != 0 {
 						if step.field == status.FieldID {
@@ -1074,20 +1212,20 @@ func (c *GenericCursor[N, TC]) advance(stopOnDefiniteStep bool) bool {
 							for {
 								skippedIdx--
 								s := &q.steps[skippedIdx]
-								if !s.isDeadEnd && !s.isPassThrough && s.depth == 0 {
+								if !s.isDeadEnd && !s.isPassThrough && s.armPredID == 0 && s.depth == 0 {
 									break
 								}
 							}
 							skippedStep := &q.steps[skippedIdx]
 							if skippedStep.captureIDs[0] != NoStep {
-								c.captureNode(j, skippedStep, parentNode)
+								c.captureNode(j, uint16(skippedIdx), skippedStep, parentNode)
 							}
 						}
 					}
 
 					// Capture current node (C/query.c:4390-4392).
 					if step.captureIDs[0] != NoStep {
-						c.captureNode(j, step, node)
+						c.captureNode(j, c.states[j].stepIndex, step, node)
 					}
 
 					if c.states[j].dead {
@@ -1110,11 +1248,23 @@ func (c *GenericCursor[N, TC]) advance(stopOnDefiniteStep bool) bool {
 						didMatch = true
 					}
 
-					// Expand alternatives, dead ends, and pass-throughs (C/query.c:4432-4509).
+					// Expand alternatives, dead ends, arm-predicate checks, and pass-throughs
+					// (C/query.c:4432-4509).
 					endIndex := j + 1
 					for k := j; k < endIndex; k++ {
 						origK := k
 						childStep := &q.steps[c.states[origK].stepIndex]
+						if childStep.armPredID != 0 {
+							if c.armPredFilter != nil && !c.armPredFilter(childStep.armPredID, c.pool.get(c.states[origK].captureListID)) {
+								c.pool.release(c.states[origK].captureListID)
+								c.states[origK].captureListID = captureListNone
+								c.states[origK].dead = true
+								continue
+							}
+							c.states[origK].stepIndex++
+							k--
+							continue
+						}
 						if childStep.alternativeIndex != NoStep {
 							if childStep.isDeadEnd {
 								c.states[origK].stepIndex = childStep.alternativeIndex
@@ -1149,18 +1299,30 @@ func (c *GenericCursor[N, TC]) advance(stopOnDefiniteStep bool) bool {
 					}
 
 					j += 1 + copyCount
+					if c.halted {
+						break
+					}
+				}
+				if c.halted {
+					continue
 				}
 
 				// Stable-sort states by capture position (C/query.c:4514).
 				c.sortStatesByCapture()
 
 				// Longest-match dedup + pattern finish pass (C/query.c:4516-4630).
+				var dedupChecks uint32
+				lastDedupPat := uint16(math.MaxUint16)
 				for j := 0; j < len(c.states); j++ {
 					if c.states[j].dead {
 						c.eraseState(j)
 						c.counters.StatesDroppedDead++
 						j--
 						continue
+					}
+					if c.states[j].patternIndex != lastDedupPat {
+						lastDedupPat = c.states[j].patternIndex
+						dedupChecks = 0
 					}
 
 					didRemove := false
@@ -1169,6 +1331,14 @@ func (c *GenericCursor[N, TC]) advance(stopOnDefiniteStep bool) bool {
 						other := &c.states[k]
 						if other.startDepth != state.startDepth || other.patternIndex != state.patternIndex {
 							break
+						}
+						if c.workBudget > 0 || c.attemptWorkBudget > 0 {
+							dedupChecks++
+							if dedupChecks&15 == 0 {
+								if !c.chargeWork(1) || !c.chargeAttemptWork(state.patternIndex, 1) {
+									break
+								}
+							}
 						}
 
 						stateCaps := c.pool.get(state.captureListID)
@@ -1202,6 +1372,9 @@ func (c *GenericCursor[N, TC]) advance(stopOnDefiniteStep bool) bool {
 							}
 							c.states[j].hasInProgressAlternatives = true
 						}
+					}
+					if c.halted {
+						break
 					}
 
 					if !didRemove {

@@ -44,6 +44,37 @@ type NodeStatus struct {
 	CanHaveLaterSiblingsWithThisField bool
 	Supertypes                        [8]uint16
 	SupertypeCount                    uint8
+	ExtraSupertypes                   []uint16
+}
+
+// AddSupertype records a supertype symbol on s without truncating past 8 entries.
+func (s *NodeStatus) AddSupertype(sym uint16) {
+	if int(s.SupertypeCount) < len(s.Supertypes) {
+		s.Supertypes[s.SupertypeCount] = sym
+		s.SupertypeCount++
+		return
+	}
+	s.ExtraSupertypes = append(s.ExtraSupertypes, sym)
+}
+
+// HasAnySupertype reports whether s carries at least one supertype symbol.
+func (s *NodeStatus) HasAnySupertype() bool {
+	return s.SupertypeCount > 0 || len(s.ExtraSupertypes) > 0
+}
+
+// HasSupertype reports whether sym is among the recorded supertypes on s.
+func (s *NodeStatus) HasSupertype(sym uint16) bool {
+	for k := uint8(0); k < s.SupertypeCount; k++ {
+		if s.Supertypes[k] == sym {
+			return true
+		}
+	}
+	for _, extra := range s.ExtraSupertypes {
+		if extra == sym {
+			return true
+		}
+	}
+	return false
 }
 
 // TreeCursor is the store-agnostic cursor contract driven by GenericCursor.
@@ -75,6 +106,7 @@ type ccoreTreeCursor struct {
 	reader    ccore.NodeReader
 	lang      *Language
 	rootAlias ccore.Symbol
+	rootMask  uint32
 	stack     []treeCursorEntry
 	occNodes  []occStep
 }
@@ -97,6 +129,7 @@ func (tc *ccoreTreeCursor) reset(reader ccore.NodeReader, lang *Language, node c
 	tc.reader = reader
 	tc.lang = lang
 	tc.rootAlias = node.Alias
+	tc.rootMask = node.Mask
 	if cap(tc.stack) < 64 {
 		tc.stack = make([]treeCursorEntry, 0, 64)
 	} else {
@@ -368,6 +401,15 @@ func (tc *ccoreTreeCursor) CurrentStatus() NodeStatus {
 	s := tc.reader.S
 	lang := tc.lang
 
+	if len(tc.stack) == 1 && tc.rootMask != 0 && tc.reader.T != nil {
+		for sym, bit := range tc.reader.T.SuperBit {
+			if bit != 0 && (tc.rootMask&bit) != 0 {
+				status.AddSupertype(lang.publicSymbol(uint16(sym)))
+			}
+		}
+		return status
+	}
+
 	for i := len(tc.stack) - 1; i > 0; i-- {
 		entry := &tc.stack[i]
 		parent := &tc.stack[i-1]
@@ -390,9 +432,8 @@ func (tc *ccoreTreeCursor) CurrentStatus() NodeStatus {
 			break
 		}
 
-		if entryMeta.Supertype && int(status.SupertypeCount) < len(status.Supertypes) {
-			status.Supertypes[status.SupertypeCount] = entrySym
-			status.SupertypeCount++
+		if entryMeta.Supertype {
+			status.AddSupertype(entrySym)
 		}
 
 		if !status.HasLaterNamedSiblings {

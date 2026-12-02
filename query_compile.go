@@ -309,9 +309,14 @@ func (b *patternBodyParser) appendSyntheticGroupedChildPattern(childPat *Pattern
 	for i := 1; i < len(childPat.steps); i++ {
 		step := childPat.steps[i]
 		step.depth--
-		if i == 1 && (b.pendingAnchor || root.anchorBefore) {
-			step.anchorBefore = true
-			b.pendingAnchor = false
+		if i == 1 {
+			if b.pendingAnchor || root.anchorBefore {
+				step.anchorBefore = true
+				b.pendingAnchor = false
+			}
+			if len(root.groupCaptureIDs) > 0 {
+				step.groupCaptureIDs = append(step.groupCaptureIDs, root.groupCaptureIDs...)
+			}
 		}
 		b.pat.steps = append(b.pat.steps, step)
 		if step.depth == rootDepth {
@@ -362,10 +367,12 @@ func (b *patternBodyParser) captureNamesForPattern(pat *Pattern) map[string]stru
 	names := make(map[string]struct{})
 	for i := range pat.steps {
 		b.addCaptureNames(names, pat.steps[i].captureIDs)
+		b.addCaptureNames(names, pat.steps[i].groupCaptureIDs)
 		for j := range pat.steps[i].alternatives {
 			b.addCaptureNames(names, pat.steps[i].alternatives[j].captureIDs)
 			for k := range pat.steps[i].alternatives[j].steps {
 				b.addCaptureNames(names, pat.steps[i].alternatives[j].steps[k].captureIDs)
+				b.addCaptureNames(names, pat.steps[i].alternatives[j].steps[k].groupCaptureIDs)
 			}
 		}
 	}
@@ -451,6 +458,8 @@ func (b *patternBodyParser) parseRootCapture() error {
 		captureID := b.p.ensureCapture(capName)
 		if !root.synthetic {
 			root.captureIDs = append(root.captureIDs, captureID)
+		} else {
+			root.groupCaptureIDs = append(root.groupCaptureIDs, captureID)
 		}
 	}
 	return nil
@@ -539,6 +548,8 @@ func (p *queryParser) parseStepSuffixInto(step *QueryStep) error {
 			captureID := p.ensureCapture(capName)
 			if !step.synthetic {
 				step.captureIDs = append(step.captureIDs, captureID)
+			} else {
+				step.groupCaptureIDs = append(step.groupCaptureIDs, captureID)
 			}
 		}
 		p.skipWhitespaceAndComments()
@@ -628,7 +639,9 @@ func (p *queryParser) parseAlternationBranch(depth int, parentSymbolHint Symbol)
 		alt.field = root.field
 		branchPat.steps[0].field = 0
 	}
-	if len(branchPat.predicates) > 0 || len(branchPat.steps) > 1 || alt.field != 0 {
+	if len(branchPat.predicates) > 0 || len(branchPat.steps) > 1 || alt.field != 0 ||
+		len(root.alternatives) > 0 || root.quantifier != queryQuantifierOne ||
+		len(root.absentFields) > 0 || root.synthetic || root.anchorBefore || root.anchorAfter {
 		alt.steps = make([]QueryStep, len(branchPat.steps))
 		copy(alt.steps, branchPat.steps)
 		alt.predicates = make([]QueryPredicate, len(branchPat.predicates))

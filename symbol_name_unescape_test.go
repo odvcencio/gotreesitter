@@ -82,8 +82,17 @@ func TestCoreQueryUnescapesPunctuationSymbolNames(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewQuery failed: %v", err)
 	}
-	if _, ok := q.ensureCoreQuery(lang); !ok {
-		t.Fatalf("ensureCoreQuery declined query referencing unescaped ?/:?> tokens")
+	cq, _, _, ok := q.ensureCorePlan(lang)
+	if !ok || cq == nil {
+		t.Fatalf("ensureCorePlan declined query referencing unescaped ?/:?> tokens")
+	}
+	src := []byte("? :?>")
+	qNode := leaf(Symbol(1), false, 0, 1)
+	castNode := leaf(Symbol(2), false, 2, 5)
+	root := parent(Symbol(4), true, []*Node{qNode, castNode}, []FieldID{0, 0})
+	matches := q.Execute(NewTree(root, src, lang))
+	if len(matches) != 2 || matches[0].Captures[0].Name != "q" || matches[1].Captures[0].Name != "cast" {
+		t.Fatalf("unexpected matches for unescaped ?/:?> tokens: %+v", matches)
 	}
 	if lang.SymbolNames[1] != `\?` || lang.SymbolNames[2] != `:\?>` {
 		t.Fatalf("lang.SymbolNames was mutated to [%q, %q], want [%q, %q]", lang.SymbolNames[1], lang.SymbolNames[2], `\?`, `:\?>`)

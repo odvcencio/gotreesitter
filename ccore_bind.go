@@ -4095,7 +4095,7 @@ func ccoreQueryLanguageFor(lang *Language) (*query.Language, [32]uint16, bool) {
 		meta[i] = query.SymbolMetadata{
 			Visible:   m.Visible,
 			Named:     m.Named,
-			Supertype: m.Supertype,
+			Supertype: m.Supertype || slices.Contains(lang.SupertypeSymbols, Symbol(i)),
 		}
 	}
 	var ntAlias [][]uint16
@@ -4198,115 +4198,370 @@ func ccoreQueryLanguageFor(lang *Language) (*query.Language, [32]uint16, bool) {
 }
 
 type corePatternMeta struct {
-	hasPredicates     bool
-	hasNodePredicates bool
-	hasDirectives     bool
-	predCaptureIDs    [][2]uint16
+	hasNonNodePredicates bool
+	hasNodePredicates    bool
+	hasDirectives        bool
+	predCaptureIDs       [][2]uint16
 }
 
-func stepsHaveAltPredicates(steps []QueryStep) bool {
+type coreArmPredGroup struct {
+	preds           []QueryPredicate
+	predCaptureIDs  [][2]uint16
+	hasNonNodePreds bool
+	hasNodePreds    bool
+}
+
+func lowerQueryQuantifier(q queryQuantifier) query.LowerQuantifier {
+	switch q {
+	case queryQuantifierZeroOrOne:
+		return query.LowerQuantifierZeroOrOne
+	case queryQuantifierZeroOrMore:
+		return query.LowerQuantifierZeroOrMore
+	case queryQuantifierOneOrMore:
+		return query.LowerQuantifierOneOrMore
+	default:
+		return query.LowerQuantifierOne
+	}
+}
+
+func buildCorePredMeta(preds []QueryPredicate, lookupCap func(string) uint16) (meta corePatternMeta, predCapIDs []uint16) {
+	if len(preds) == 0 {
+		return corePatternMeta{}, nil
+	}
+	meta.predCaptureIDs = make([][2]uint16, len(preds))
+	for j, pred := range preds {
+		lID := lookupCap(pred.leftCapture)
+		rID := lookupCap(pred.rightCapture)
+		meta.predCaptureIDs[j] = [2]uint16{lID, rID}
+		if lID != query.NoStep {
+			predCapIDs = append(predCapIDs, lID)
+		}
+		if rID != query.NoStep {
+			predCapIDs = append(predCapIDs, rID)
+		}
+		switch pred.kind {
+		case predicateIs, predicateIsNot, predicateSet:
+		case predicateOffset, predicateSelectAdjacent, predicateStrip:
+			meta.hasDirectives = true
+		case predicateHasAncestor, predicateNotHasAncestor, predicateHasParent, predicateNotHasParent:
+			meta.hasNodePredicates = true
+		default:
+			meta.hasNonNodePredicates = true
+		}
+	}
+	return meta, predCapIDs
+}
+
+func remapSymbolForLanguage(srcLang, dstLang *Language, sym Symbol, isNamed bool) uint16 {
+	if sym == 0 {
+		return 0
+	}
+	if sym == errorSymbol {
+		return uint16(errorSymbol)
+	}
+	if srcLang == nil || dstLang == nil || int(sym) >= len(srcLang.SymbolNames) {
+		return query.SymNeverMatch
+	}
+	name := srcLang.SymbolNames[sym]
+	if name == "" {
+		return query.SymNeverMatch
+	}
+	if len(dstLang.SymbolMetadata) == 0 {
+		if dstSym, ok := dstLang.SymbolByName(name); ok {
+			return uint16(dstSym)
+		}
+		return query.SymNeverMatch
+	}
+	fallback := uint16(0)
+	for i, dstName := range dstLang.SymbolNames {
+		if dstName != name || i >= len(dstLang.SymbolMetadata) {
+			continue
+		}
+		m := dstLang.SymbolMetadata[i]
+		if m.Named != isNamed {
+			continue
+		}
+		if m.Visible || m.Supertype {
+			return uint16(i)
+		}
+		if fallback == 0 {
+			fallback = uint16(i)
+		}
+	}
+	if fallback != 0 {
+		return fallback
+	}
+	return query.SymNeverMatch
+}
+
+func remapSupertypeForLanguage(srcLang, dstLang *Language, super Symbol) (uint16, bool) {
+	if super == 0 {
+		return 0, true
+	}
+	if srcLang == nil || dstLang == nil || int(super) >= len(srcLang.SymbolNames) {
+		return 0, false
+	}
+	name := srcLang.SymbolNames[super]
+	if name == "" {
+		return 0, false
+	}
+	for i, dstName := range dstLang.SymbolNames {
+		if dstName != name {
+			continue
+		}
+		isSuper := (i < len(dstLang.SymbolMetadata) && dstLang.SymbolMetadata[i].Supertype) ||
+			slices.Contains(dstLang.SupertypeSymbols, Symbol(i))
+		if isSuper {
+			return uint16(i), true
+		}
+	}
+	return 0, false
+}
+
+func remapFieldForLanguage(srcLang, dstLang *Language, fid FieldID) (uint16, bool) {
+	if fid == 0 {
+		return 0, true
+	}
+	if srcLang == nil || dstLang == nil || int(fid) >= len(srcLang.FieldNames) {
+		return 0, false
+	}
+	name := srcLang.FieldNames[fid]
+	if name == "" {
+		return 0, false
+	}
+	if dstFID, ok := dstLang.FieldByName(name); ok {
+		return uint16(dstFID), true
+	}
+	return 0, false
+}
+
+func lowerQuerySteps(steps []QueryStep, srcLang, dstLang *Language, lookupCap func(string) uint16, armPreds *[]coreArmPredGroup) []query.LowerStep {
+	if len(steps) == 0 {
+		return nil
+	}
+	remap := srcLang != nil && dstLang != nil && srcLang != dstLang
+	out := make([]query.LowerStep, len(steps))
 	for i := range steps {
-		for j := range steps[i].alternatives {
-			alt := &steps[i].alternatives[j]
-			if len(alt.predicates) > 0 || stepsHaveAltPredicates(alt.steps) {
-				return true
-			}
+		st := &steps[i]
+		ls := query.LowerStep{
+			Symbol:       uint16(st.symbol),
+			Supertype:    uint16(st.supertype),
+			Field:        uint16(st.field),
+			IsNamed:      st.isNamed,
+			IsMissing:    st.isMissing,
+			Depth:        st.depth,
+			Quantifier:   lowerQueryQuantifier(st.quantifier),
+			AnchorBefore: st.anchorBefore,
+			AnchorAfter:  st.anchorAfter,
+			Synthetic:    st.synthetic,
+			TextMatch:    st.textMatch,
 		}
-	}
-	return false
-}
-
-// ensureCoreQuery lazily compiles the internal/query representation of q for
-// lang so NewQuery pays zero compile-time overhead when queries run only on
-// legacy trees or in compile-only benchmarks.
-func (q *Query) ensureCoreQuery(lang *Language) (*query.Query, bool) {
-	if q == nil || lang == nil || q.source == "" || (q.lang != nil && q.lang != lang) {
-		return nil, false
-	}
-	q.coreOnce.Do(func() {
-		for i := range q.patterns {
-			if stepsHaveAltPredicates(q.patterns[i].steps) {
-				return
-			}
-		}
-		qLang, _, _ := ccoreQueryLanguageFor(lang)
-		if qLang == nil {
-			return
-		}
-		cq, compErr := query.CompileWithOptions(qLang, q.source, query.CompileOptions{
-			AllowImpossiblePatterns: true,
-		})
-		if compErr != nil || int(cq.PatternCount()) != len(q.patterns) {
-			return
-		}
-		capByName := make(map[string]uint16, cq.CaptureCount())
-		for id := uint32(0); id < cq.CaptureCount(); id++ {
-			capByName[cq.CaptureNameForID(id)] = uint16(id)
-		}
-		lookupCap := func(name string) uint16 {
-			if name == "" {
-				return query.NoStep
-			}
-			if id, ok := capByName[name]; ok {
-				return id
-			}
-			return query.NoStep
-		}
-		meta := make([]corePatternMeta, len(q.patterns))
-		for pi := range q.patterns {
-			preds := q.patterns[pi].predicates
-			if len(preds) == 0 {
-				continue
-			}
-			m := corePatternMeta{
-				predCaptureIDs: make([][2]uint16, len(preds)),
-			}
-			for j, pred := range preds {
-				m.predCaptureIDs[j] = [2]uint16{lookupCap(pred.leftCapture), lookupCap(pred.rightCapture)}
-				switch pred.kind {
-				case predicateIs, predicateIsNot, predicateSet:
-				case predicateOffset, predicateSelectAdjacent, predicateStrip:
-					m.hasDirectives = true
-				case predicateHasAncestor, predicateNotHasAncestor, predicateHasParent, predicateNotHasParent:
-					m.hasPredicates = true
-					m.hasNodePredicates = true
-				default:
-					m.hasPredicates = true
+		if remap {
+			if !st.synthetic && len(st.alternatives) == 0 {
+				if st.textMatch == "" {
+					ls.Symbol = remapSymbolForLanguage(srcLang, dstLang, st.symbol, st.isNamed)
+				}
+				if st.supertype != 0 {
+					if sup, ok := remapSupertypeForLanguage(srcLang, dstLang, st.supertype); ok {
+						ls.Supertype = sup
+					} else {
+						ls.Symbol = query.SymNeverMatch
+						ls.Supertype = 0
+						ls.TextMatch = ""
+					}
+				}
+				if st.field != 0 {
+					if fid, ok := remapFieldForLanguage(srcLang, dstLang, st.field); ok {
+						ls.Field = fid
+					} else {
+						ls.Symbol = query.SymNeverMatch
+						ls.Field = 0
+						ls.TextMatch = ""
+					}
+				}
+			} else if st.field != 0 {
+				if fid, ok := remapFieldForLanguage(srcLang, dstLang, st.field); ok {
+					ls.Field = fid
+				} else {
+					ls.Field = query.SymNeverMatch
 				}
 			}
-			meta[pi] = m
 		}
-		for pi := range q.disabledPatternIdx {
-			cq.DisablePattern(uint32(pi))
+		if len(st.absentFields) > 0 {
+			if remap {
+				for _, f := range st.absentFields {
+					if fid, ok := remapFieldForLanguage(srcLang, dstLang, f); ok {
+						ls.AbsentFields = append(ls.AbsentFields, fid)
+					}
+				}
+			} else {
+				ls.AbsentFields = make([]uint16, len(st.absentFields))
+				for j, f := range st.absentFields {
+					ls.AbsentFields[j] = uint16(f)
+				}
+			}
+		}
+		if len(st.captureIDs) > 0 {
+			ls.CaptureIDs = make([]uint16, len(st.captureIDs))
+			for j, id := range st.captureIDs {
+				ls.CaptureIDs[j] = uint16(id)
+			}
+		}
+		if len(st.groupCaptureIDs) > 0 {
+			ls.GroupCaptureIDs = make([]uint16, len(st.groupCaptureIDs))
+			for j, id := range st.groupCaptureIDs {
+				ls.GroupCaptureIDs[j] = uint16(id)
+			}
+		}
+		if len(st.alternatives) > 0 {
+			ls.Alternatives = make([]query.LowerAlternative, len(st.alternatives))
+			for j := range st.alternatives {
+				alt := &st.alternatives[j]
+				la := query.LowerAlternative{
+					Symbol:    uint16(alt.symbol),
+					Supertype: uint16(alt.supertype),
+					Field:     uint16(alt.field),
+					IsNamed:   alt.isNamed,
+					IsMissing: alt.isMissing,
+					TextMatch: alt.textMatch,
+				}
+				if len(alt.captureIDs) > 0 {
+					la.CaptureIDs = make([]uint16, len(alt.captureIDs))
+					for k, id := range alt.captureIDs {
+						la.CaptureIDs[k] = uint16(id)
+					}
+				}
+				if len(alt.steps) > 0 {
+					la.Steps = lowerQuerySteps(alt.steps, srcLang, dstLang, lookupCap, armPreds)
+					if remap && alt.field != 0 {
+						if fid, ok := remapFieldForLanguage(srcLang, dstLang, alt.field); ok {
+							la.Field = fid
+						} else {
+							la.Field = query.SymNeverMatch
+						}
+					}
+				} else if remap {
+					if alt.textMatch == "" {
+						la.Symbol = remapSymbolForLanguage(srcLang, dstLang, alt.symbol, alt.isNamed)
+					}
+					if alt.supertype != 0 {
+						if sup, ok := remapSupertypeForLanguage(srcLang, dstLang, alt.supertype); ok {
+							la.Supertype = sup
+						} else {
+							la.Symbol = query.SymNeverMatch
+							la.Supertype = 0
+							la.TextMatch = ""
+						}
+					}
+					if alt.field != 0 {
+						if fid, ok := remapFieldForLanguage(srcLang, dstLang, alt.field); ok {
+							la.Field = fid
+						} else {
+							la.Symbol = query.SymNeverMatch
+							la.Field = 0
+							la.TextMatch = ""
+						}
+					}
+				}
+				if predicatesCanRejectMatch(alt.predicates) {
+					m, _ := buildCorePredMeta(alt.predicates, lookupCap)
+					*armPreds = append(*armPreds, coreArmPredGroup{
+						preds:           alt.predicates,
+						predCaptureIDs:  m.predCaptureIDs,
+						hasNonNodePreds: m.hasNonNodePredicates,
+						hasNodePreds:    m.hasNodePredicates,
+					})
+					la.ArmPredID = uint16(len(*armPreds))
+				}
+				ls.Alternatives[j] = la
+			}
+		}
+		out[i] = ls
+	}
+	return out
+}
+
+func (q *Query) buildCorePlan(lang *Language) (*query.Query, []corePatternMeta, []coreArmPredGroup, bool) {
+	if q == nil || lang == nil {
+		return nil, nil, nil, false
+	}
+	qLang, _, _ := ccoreQueryLanguageFor(lang)
+	if qLang == nil {
+		return nil, nil, nil, false
+	}
+	capByName := make(map[string]uint16, len(q.captures))
+	for id, name := range q.captures {
+		capByName[name] = uint16(id)
+	}
+	lookupCap := func(name string) uint16 {
+		if name == "" {
+			return query.NoStep
+		}
+		if id, ok := capByName[name]; ok {
+			return id
+		}
+		return query.NoStep
+	}
+	meta := make([]corePatternMeta, len(q.patterns))
+	lowerPats := make([]query.LowerPattern, len(q.patterns))
+	var armPreds []coreArmPredGroup
+	for pi := range q.patterns {
+		pat := &q.patterns[pi]
+		m, predCapIDs := buildCorePredMeta(pat.predicates, lookupCap)
+		meta[pi] = m
+		lowerPats[pi] = query.LowerPattern{
+			StartByte:      pat.startByte,
+			EndByte:        pat.endByte,
+			Steps:          lowerQuerySteps(pat.steps, q.lang, lang, lookupCap, &armPreds),
+			PredCaptureIDs: predCapIDs,
+		}
+	}
+	cq := query.BuildFromAST(qLang, q.captures, lowerPats)
+	for pi := range q.disabledPatternIdx {
+		cq.DisablePattern(uint32(pi))
+	}
+	return cq, meta, armPreds, true
+}
+
+// ensureCorePlan lazily lowers q's public AST into an executable *query.Query
+// for lang. Queries compiled against lang cache the lowered plan once via
+// coreOnce so NewQuery pays zero lowering overhead in compile-only workloads.
+func (q *Query) ensureCorePlan(lang *Language) (*query.Query, []corePatternMeta, []coreArmPredGroup, bool) {
+	if q == nil || lang == nil {
+		return nil, nil, nil, false
+	}
+	if q.lang != nil && q.lang != lang {
+		return q.buildCorePlan(lang)
+	}
+	q.coreOnce.Do(func() {
+		cq, meta, armPreds, ok := q.buildCorePlan(lang)
+		if !ok {
+			return
 		}
 		q.coreQuery = cq
 		q.coreMeta = meta
+		q.coreArmPreds = armPreds
 		q.coreOK = true
 	})
 	if !q.coreOK {
-		return nil, false
+		return nil, nil, nil, false
 	}
-	return q.coreQuery, true
+	return q.coreQuery, q.coreMeta, q.coreArmPreds, true
 }
 
 func ccoreNodeSlice(rd ccore.NodeReader, n ccore.Node, source []byte) []byte {
 	start := rd.StartByte(n)
 	end := rd.EndByte(n)
-	if int(end) > len(source) {
-		end = uint32(len(source))
-	}
-	if start > end {
+	if end < start || int(start) > len(source) || int(end) > len(source) {
 		return nil
 	}
 	return source[start:end]
 }
 
-// coreMatchesNonNodePredicates evaluates every non-ancestor predicate on
-// pattern pi directly over ccore.Node captures and source bytes with zero
-// *Node or string allocations, matching query_predicates.go exactly.
-func (q *Query) coreMatchesNonNodePredicates(pi int, caps []query.NodeCapture, rd ccore.NodeReader, source []byte) bool {
-	preds := q.patterns[pi].predicates
-	ids := q.coreMeta[pi].predCaptureIDs
+// coreMatchesNonNodePredicatesList evaluates every non-ancestor predicate in
+// preds directly over ccore.Node captures and source bytes with zero *Node or
+// string allocations, matching query_predicates.go exactly.
+func (q *Query) coreMatchesNonNodePredicatesList(preds []QueryPredicate, ids [][2]uint16, caps []query.NodeCapture, rd ccore.NodeReader, source []byte) bool {
 	for idx := range preds {
 		pred := &preds[idx]
 		leftID, rightID := ids[idx][0], ids[idx][1]
@@ -4716,6 +4971,75 @@ func (o *treeOwner) materializeCaptures(
 	return dst
 }
 
+func installOwnerArmPredFilter(
+	cur *query.Cursor,
+	o *treeOwner,
+	q *Query,
+	cq *query.Query,
+	armPreds []coreArmPredGroup,
+	startNode *Node,
+	startVal ccore.Node,
+	lang *Language,
+	source []byte,
+) {
+	if len(armPreds) == 0 {
+		return
+	}
+	var armCaps []QueryCapture
+	var armCache ccoreNodeResolveCache
+	rd := o.rd
+	cur.SetArmPredicateFilter(func(armID uint16, caps []query.NodeCapture) bool {
+		idx := int(armID) - 1
+		if idx < 0 || idx >= len(armPreds) {
+			return true
+		}
+		grp := &armPreds[idx]
+		if grp.hasNonNodePreds && !q.coreMatchesNonNodePredicatesList(grp.preds, grp.predCaptureIDs, caps, rd, source) {
+			return false
+		}
+		if grp.hasNodePreds {
+			armCaps = armCaps[:0]
+			for _, capItem := range caps {
+				armCaps = append(armCaps, QueryCapture{
+					Name: cq.CaptureNameForID(uint32(capItem.Index)),
+					Node: o.resolveNode(cur, startNode, startVal, capItem.Node, &armCache),
+				})
+			}
+			return q.matchesPredicates(grp.preds, armCaps, lang, source)
+		}
+		return true
+	})
+}
+
+func installNodeArmPredFilter(
+	nc *rootNodeQueryCursor,
+	q *Query,
+	cq *query.Query,
+	armPreds []coreArmPredGroup,
+	lang *Language,
+	source []byte,
+) {
+	if len(armPreds) == 0 {
+		return
+	}
+	var armCaps []QueryCapture
+	nc.SetArmPredicateFilter(func(armID uint16, caps []query.GenericCapture[*Node]) bool {
+		idx := int(armID) - 1
+		if idx < 0 || idx >= len(armPreds) {
+			return true
+		}
+		grp := &armPreds[idx]
+		armCaps = armCaps[:0]
+		for _, capItem := range caps {
+			armCaps = append(armCaps, QueryCapture{
+				Name: cq.CaptureNameForID(uint32(capItem.Index)),
+				Node: capItem.Node,
+			})
+		}
+		return q.matchesPredicates(grp.preds, armCaps, lang, source)
+	})
+}
+
 func (o *treeOwner) executeQueryWithCursor(
 	q *Query,
 	root *Node,
@@ -4727,7 +5051,7 @@ func (o *treeOwner) executeQueryWithCursor(
 	if !o.canUseDirectCore() || o.lang != lang || root == nil || root.value.H == 0 {
 		return dst, cur, false
 	}
-	cq, ok := q.ensureCoreQuery(lang)
+	cq, metaList, armPreds, ok := q.ensureCorePlan(lang)
 	if !ok {
 		return dst, cur, false
 	}
@@ -4738,6 +5062,10 @@ func (o *treeOwner) executeQueryWithCursor(
 	cur.Exec(cq, o.rd, startVal)
 
 	var cache ccoreNodeResolveCache
+	if len(armPreds) > 0 {
+		installOwnerArmPredFilter(cur, o, q, cq, armPreds, root, startVal, lang, source)
+	}
+
 	var capSlab []QueryCapture
 	hasDisabledCaps := len(q.disabledCaptureName) > 0
 
@@ -4750,26 +5078,28 @@ func (o *treeOwner) executeQueryWithCursor(
 		if q.isPatternDisabled(pi) {
 			continue
 		}
-		meta := &q.coreMeta[pi]
-		if meta.hasPredicates {
-			if !q.coreMatchesNonNodePredicates(pi, nm.Captures, o.rd, source) {
+		meta := &metaList[pi]
+		if meta.hasNonNodePredicates {
+			if !q.coreMatchesNonNodePredicatesList(q.patterns[pi].predicates, meta.predCaptureIDs, nm.Captures, o.rd, source) {
 				continue
 			}
 		}
 
 		need := len(nm.Captures)
 		var caps []QueryCapture
+		start := len(capSlab)
 		if need > 0 {
 			if len(capSlab)+need > cap(capSlab) {
 				allocSize := max(need, 256)
 				capSlab = make([]QueryCapture, 0, allocSize)
+				start = 0
 			}
-			start := len(capSlab)
 			capSlab = o.materializeCaptures(cur, cq, root, startVal, nm.Captures, &cache, capSlab)
 			caps = capSlab[start:len(capSlab):len(capSlab)]
 		}
 
 		if meta.hasNodePredicates && !q.matchesPredicates(q.patterns[pi].predicates, caps, lang, source) {
+			capSlab = capSlab[:start]
 			continue
 		}
 		if meta.hasDirectives {
@@ -4801,7 +5131,7 @@ func (o *treeOwner) highlightMatches(
 	if !o.canUseDirectCore() || o.lang != lang || root == nil || root.value.H == 0 {
 		return cur, false
 	}
-	cq, ok := q.ensureCoreQuery(lang)
+	cq, metaList, armPreds, ok := q.ensureCorePlan(lang)
 	if !ok {
 		return cur, false
 	}
@@ -4814,6 +5144,9 @@ func (o *treeOwner) highlightMatches(
 	priorities := highlightPatternPriorities(q)
 	hasDisabledCaps := len(q.disabledCaptureName) > 0
 	var cache ccoreNodeResolveCache
+	if len(armPreds) > 0 {
+		installOwnerArmPredFilter(cur, o, q, cq, armPreds, root, startVal, lang, source)
+	}
 	var scratchCaps []QueryCapture
 
 	for {
@@ -4825,9 +5158,9 @@ func (o *treeOwner) highlightMatches(
 		if q.isPatternDisabled(pi) {
 			continue
 		}
-		meta := &q.coreMeta[pi]
-		if meta.hasPredicates {
-			if !q.coreMatchesNonNodePredicates(pi, nm.Captures, o.rd, source) {
+		meta := &metaList[pi]
+		if meta.hasNonNodePredicates {
+			if !q.coreMatchesNonNodePredicatesList(q.patterns[pi].predicates, meta.predCaptureIDs, nm.Captures, o.rd, source) {
 				continue
 			}
 		}
@@ -5035,25 +5368,26 @@ func nodeHasChildWithField(n *Node, fid FieldID) bool {
 
 func (tc *rootNodeTreeCursor) CurrentStatus() query.NodeStatus {
 	var status query.NodeStatus
-	if len(tc.stack) < 2 {
+	if len(tc.stack) == 0 {
 		return status
 	}
 	cur := tc.stack[len(tc.stack)-1]
-	parent := tc.stack[len(tc.stack)-2].node
-	fid := nodeCursorFieldAt(parent, cur.childIdx)
-	status.FieldID = uint16(fid)
-
-	if tc.hasSupers {
+	if tc.hasSupers && cur.node != nil {
 		mask := cur.node.supertypeMask()
-		for mask != 0 && int(status.SupertypeCount) < len(status.Supertypes) {
+		for mask != 0 {
 			bit := bits.TrailingZeros32(mask)
 			mask &= mask - 1
 			if sym := tc.superByBit[bit]; sym != 0 {
-				status.Supertypes[status.SupertypeCount] = sym
-				status.SupertypeCount++
+				status.AddSupertype(sym)
 			}
 		}
 	}
+	if len(tc.stack) < 2 {
+		return status
+	}
+	parent := tc.stack[len(tc.stack)-2].node
+	fid := nodeCursorFieldAt(parent, cur.childIdx)
+	status.FieldID = uint16(fid)
 
 	count := parent.ChildCount()
 	if cur.childIdx+1 < count {
@@ -5083,7 +5417,14 @@ func (tc *rootNodeTreeCursor) NodeSymbol(n *Node) uint16 {
 	if n.IsError() {
 		return 0xFFFF
 	}
-	return tc.qLang.PublicSymbol(uint16(n.Symbol()))
+	sym := n.Symbol()
+	if int(sym) < len(tc.lang.SymbolMetadata) && tc.lang.SymbolMetadata[sym].Named != n.IsNamed() {
+		if pub := tc.lang.PublicSymbolForNamedness(sym, n.IsNamed()); int(pub) < len(tc.lang.SymbolMetadata) && tc.lang.SymbolMetadata[pub].Named == n.IsNamed() {
+			return uint16(pub)
+		}
+		return query.SymNeverMatch
+	}
+	return tc.qLang.PublicSymbol(uint16(sym))
 }
 
 func (tc *rootNodeTreeCursor) NodeType(n *Node) string {
@@ -5150,7 +5491,7 @@ func (q *Query) executeNodesWithCursor(
 	if root == nil || lang == nil {
 		return dst, nc, false
 	}
-	cq, ok := q.ensureCoreQuery(lang)
+	cq, metaList, armPreds, ok := q.ensureCorePlan(lang)
 	if !ok {
 		return dst, nc, false
 	}
@@ -5162,6 +5503,7 @@ func (q *Query) executeNodesWithCursor(
 		nc = newRootNodeQueryCursor()
 	}
 	nc.exec(cq, lang, qLang, superByBit, hasSupers, root)
+	installNodeArmPredFilter(nc, q, cq, armPreds, lang, source)
 
 	var capSlab []QueryCapture
 	hasDisabledCaps := len(q.disabledCaptureName) > 0
@@ -5175,7 +5517,7 @@ func (q *Query) executeNodesWithCursor(
 		if q.isPatternDisabled(pi) {
 			continue
 		}
-		meta := &q.coreMeta[pi]
+		meta := &metaList[pi]
 		need := len(nm.Captures)
 		var caps []QueryCapture
 		start := len(capSlab)
@@ -5192,7 +5534,7 @@ func (q *Query) executeNodesWithCursor(
 			}
 			caps = capSlab[start:len(capSlab):len(capSlab)]
 		}
-		if (meta.hasPredicates || meta.hasNodePredicates) && !q.matchesPredicates(q.patterns[pi].predicates, caps, lang, source) {
+		if (meta.hasNonNodePredicates || meta.hasNodePredicates) && !q.matchesPredicates(q.patterns[pi].predicates, caps, lang, source) {
 			capSlab = capSlab[:start]
 			continue
 		}
@@ -5210,28 +5552,26 @@ func (q *Query) executeNodesWithCursor(
 	return dst, nc, true
 }
 
-// initCoreIfEligible lazily binds c to internal/query on the first NextMatch
-// call so all SetByteRange / SetPointRange / SetMaxStartDepth /
-// SetMatchWorkBudget calls applied after Query.Exec take effect before Exec.
-func (c *QueryCursor) initCoreIfEligible() bool {
+// initCore lazily binds c to internal/query on the first NextMatch call so all
+// SetByteRange / SetPointRange / SetMaxStartDepth / SetMatchWorkBudget calls
+// applied after Query.Exec take effect before Exec.
+func (c *QueryCursor) initCore() bool {
 	if c.coreInitDone {
 		return c.coreActive
 	}
 	c.coreInitDone = true
-	fallback := func() bool {
-		if c.coreStartNode != nil && len(c.worklist) == 0 {
-			c.worklist = make([]queryCursorWorkItem, 1, 32)
-			c.worklist[0] = queryCursorWorkItem{node: c.coreStartNode, childIdx: -1, depth: 0}
-		}
-		return false
-	}
 	if c.coreStartNode == nil {
 		c.done = true
 		return false
 	}
-	cq, ok := c.query.ensureCoreQuery(c.lang)
+	if c.coreStartNode.owner != nil && c.coreStartNode.owner.released.Load() {
+		c.done = true
+		return false
+	}
+	cq, metaList, armPreds, ok := c.query.ensureCorePlan(c.lang)
 	if !ok {
-		return fallback()
+		c.done = true
+		return false
 	}
 
 	if o := c.coreOwner; o != nil && o.canUseDirectCore() && o.lang == c.lang && c.coreStartNode.value.H != 0 {
@@ -5249,12 +5589,21 @@ func (c *QueryCursor) initCoreIfEligible() bool {
 		if c.hasMaxStartDepth {
 			cur.SetMaxStartDepth(c.maxStartDepth)
 		}
-		if c.coreWorkBudgetExplicit && c.workBudget > 0 {
-			cur.SetWorkBudget(uint64(c.workBudget))
+		if c.workBudget > 0 {
+			if c.workBudgetExplicit {
+				cur.SetWorkBudget(uint64(c.workBudget))
+			} else {
+				cur.SetAttemptWorkBudget(uint64(c.workBudget))
+			}
 		}
 		cur.Exec(cq, o.rd, startVal)
+		if len(armPreds) > 0 {
+			installOwnerArmPredFilter(cur, o, c.query, cq, armPreds, c.coreStartNode, startVal, c.lang, c.source)
+		}
 		c.coreStartVal = startVal
 		c.coreQuery = cq
+		c.coreMeta = metaList
+		c.coreArmPreds = armPreds
 		c.coreCursor = cur
 		c.coreActive = true
 		return true
@@ -5262,7 +5611,8 @@ func (c *QueryCursor) initCoreIfEligible() bool {
 
 	qLang, superByBit, hasSupers := ccoreQueryLanguageFor(c.lang)
 	if qLang == nil {
-		return fallback()
+		c.done = true
+		return false
 	}
 	nc := newRootNodeQueryCursor()
 	if c.hasByteRange {
@@ -5277,11 +5627,19 @@ func (c *QueryCursor) initCoreIfEligible() bool {
 	if c.hasMaxStartDepth {
 		nc.SetMaxStartDepth(c.maxStartDepth)
 	}
-	if c.coreWorkBudgetExplicit && c.workBudget > 0 {
-		nc.SetWorkBudget(uint64(c.workBudget))
+	if c.workBudget > 0 {
+		if c.workBudgetExplicit {
+			nc.SetWorkBudget(uint64(c.workBudget))
+		} else {
+			nc.SetAttemptWorkBudget(uint64(c.workBudget))
+		}
 	}
 	nc.exec(cq, c.lang, qLang, superByBit, hasSupers, c.coreStartNode)
+	installNodeArmPredFilter(nc, c.query, cq, armPreds, c.lang, c.source)
+	c.coreOwner = nil
 	c.coreQuery = cq
+	c.coreMeta = metaList
+	c.coreArmPreds = armPreds
 	c.coreNodeCursor = nc
 	c.coreActive = true
 	return true
@@ -5315,25 +5673,27 @@ func (c *QueryCursor) nextMatchCore() (QueryMatch, bool) {
 		if q.isPatternDisabled(pi) {
 			continue
 		}
-		meta := &q.coreMeta[pi]
-		if meta.hasPredicates {
-			if !q.coreMatchesNonNodePredicates(pi, nm.Captures, rd, c.source) {
+		meta := &c.coreMeta[pi]
+		if meta.hasNonNodePredicates {
+			if !q.coreMatchesNonNodePredicatesList(q.patterns[pi].predicates, meta.predCaptureIDs, nm.Captures, rd, c.source) {
 				continue
 			}
 		}
 
 		need := len(nm.Captures)
 		var caps []QueryCapture
+		start := len(c.coreCapSlab)
 		if need > 0 {
 			if len(c.coreCapSlab)+need > cap(c.coreCapSlab) {
 				c.coreCapSlab = make([]QueryCapture, 0, max(need, 64))
+				start = 0
 			}
-			start := len(c.coreCapSlab)
 			c.coreCapSlab = o.materializeCaptures(cur, cq, c.coreStartNode, c.coreStartVal, nm.Captures, &c.coreCache, c.coreCapSlab)
 			caps = c.coreCapSlab[start:len(c.coreCapSlab):len(c.coreCapSlab)]
 		}
 
 		if meta.hasNodePredicates && !q.matchesPredicates(q.patterns[pi].predicates, caps, c.lang, c.source) {
+			c.coreCapSlab = c.coreCapSlab[:start]
 			continue
 		}
 		if meta.hasDirectives {
@@ -5368,7 +5728,7 @@ func (c *QueryCursor) nextMatchCoreNode() (QueryMatch, bool) {
 		if q.isPatternDisabled(pi) {
 			continue
 		}
-		meta := &q.coreMeta[pi]
+		meta := &c.coreMeta[pi]
 		need := len(nm.Captures)
 		var caps []QueryCapture
 		start := len(c.coreCapSlab)
@@ -5385,7 +5745,7 @@ func (c *QueryCursor) nextMatchCoreNode() (QueryMatch, bool) {
 			}
 			caps = c.coreCapSlab[start:len(c.coreCapSlab):len(c.coreCapSlab)]
 		}
-		if (meta.hasPredicates || meta.hasNodePredicates) && !q.matchesPredicates(q.patterns[pi].predicates, caps, c.lang, c.source) {
+		if (meta.hasNonNodePredicates || meta.hasNodePredicates) && !q.matchesPredicates(q.patterns[pi].predicates, caps, c.lang, c.source) {
 			c.coreCapSlab = c.coreCapSlab[:start]
 			continue
 		}

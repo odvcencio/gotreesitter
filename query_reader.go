@@ -25,7 +25,6 @@ type queryNodeReader[N comparable, C any] interface {
 	ChildCount(N) int
 	Child(N, int) (N, bool)
 	ChildNamed(N, int) (bool, bool)
-	ChildCanMatch(*Query, *QueryStep, N, int, *Language) bool
 	ChildHasField(N, int, FieldID, *Language) bool
 	// childCanHaveLaterSiblingsWithField is can_have_later_siblings_with_this_field of
 	// C's tree cursor for the child (C/tree_cursor.c:506-621); true when the reader cannot tell.
@@ -62,90 +61,8 @@ type queryValueCapture[N comparable] struct {
 	EndPointOverride   Point
 }
 
-type queryReaderMatch[C any] struct {
-	PatternIndex int
-	Captures     []C
-}
-
-type queryReaderWorkItem[N comparable] struct {
-	node     N
-	parent   N
-	childIdx int
-	post     bool
-}
-
-// executeQueryWithReader is the sole non-streaming matcher traversal. dst and
-// worklist are caller-owned reusable buffers; returned captures hold reader
-// value nodes directly.
-//
-// scratch holds the buffers that reorder a pattern's matches when they need
-// it; it is allocated on first use and returned, so callers that run queries
-// repeatedly can keep it. It may be nil.
-func executeQueryWithReader[N comparable, C any, R queryNodeReader[N, C]](q *Query, root N, lang *Language, source []byte, reader R, dst []queryReaderMatch[C], worklist []queryReaderWorkItem[N], scratch *queryOrderScratch[N, C]) ([]queryReaderMatch[C], []queryReaderWorkItem[N], *queryOrderScratch[N, C]) {
-	dst = dst[:0]
-	worklist = worklist[:0]
-	if q == nil || lang == nil || reader.IsNil(root) {
-		return dst, worklist, scratch
-	}
-	if q.rootCandidatesBySymbol == nil && q.rootFallbackCandidates == nil {
-		q.buildRootPatternIndex()
-	}
-	worklist = append(worklist, queryReaderWorkItem[N]{node: root, childIdx: -1})
-	for len(worklist) > 0 {
-		last := len(worklist) - 1
-		item := worklist[last]
-		worklist = worklist[:last]
-		node := item.node
-		if reader.IsNil(node) {
-			continue
-		}
-		if item.post {
-			candidates := q.postorderPatternCandidates(lang.PublicSymbolForNamedness(reader.Symbol(node), reader.IsNamed(node)))
-			candidates = mergePatternIndexLists(q.rootRepetitionPostPatterns, candidates)
-			for _, patternIndex := range candidates {
-				if q.isPatternDisabled(patternIndex) {
-					continue
-				}
-				pattern := &q.patterns[patternIndex]
-				budget := newQueryMatchBudget(defaultQueryMatchWorkBudget)
-				var captureSets [][]C
-				if pattern.steps[0].quantifier == queryQuantifierZeroOrMore || pattern.steps[0].quantifier == queryQuantifierOneOrMore {
-					captureSets = matchPatternPostorderAllWithReader(q, pattern, node, item.parent, item.childIdx, lang, source, budget, reader)
-				} else {
-					captureSets, scratch = matchPatternAllWithReader(q, pattern, node, lang, source, budget, scratch, reader)
-				}
-				for _, captures := range captureSets {
-					dst = append(dst, queryReaderMatch[C]{PatternIndex: patternIndex, Captures: captures})
-				}
-			}
-			continue
-		}
-		if q.hasPostorderPatterns() {
-			worklist = append(worklist, queryReaderWorkItem[N]{node: node, parent: item.parent, childIdx: item.childIdx, post: true})
-		}
-		for index := reader.ChildCount(node) - 1; index >= 0; index-- {
-			child, ok := reader.Child(node, index)
-			if ok {
-				worklist = append(worklist, queryReaderWorkItem[N]{node: child, parent: node, childIdx: index})
-			}
-		}
-		for _, patternIndex := range q.rootPatternCandidates(lang.PublicSymbolForNamedness(reader.Symbol(node), reader.IsNamed(node))) {
-			if q.isPatternDisabled(patternIndex) {
-				continue
-			}
-			pattern := &q.patterns[patternIndex]
-			var captures [][]C
-			captures, scratch = matchPatternAllWithReader(q, pattern, node, lang, source, newQueryMatchBudget(defaultQueryMatchWorkBudget), scratch, reader)
-			for _, set := range captures {
-				dst = append(dst, queryReaderMatch[C]{PatternIndex: patternIndex, Captures: set})
-			}
-		}
-	}
-	return dst, worklist, scratch
-}
-
-// publicQueryReader preserves the public Node/QueryCapture representation as
-// one concrete specialization of the shared matcher.
+// publicQueryReader preserves the public Node/QueryCapture representation for
+// public predicate and directive evaluation.
 type publicQueryReader struct{}
 
 func (publicQueryReader) IsNil(node *Node) bool                  { return node == nil }
@@ -181,10 +98,6 @@ func (publicQueryReader) Child(node *Node, index int) (*Node, bool) {
 func (publicQueryReader) ChildNamed(node *Node, index int) (bool, bool) {
 	entry, ok := nodeChildEntryAtNoMaterialize(node, index)
 	return ok && stackEntryNodeIsNamed(entry), ok
-}
-func (publicQueryReader) ChildCanMatch(q *Query, step *QueryStep, parent *Node, index int, lang *Language) bool {
-	entry, ok := nodeChildEntryAtNoMaterialize(parent, index)
-	return ok && q.stackEntryCanMatchStep(step, entry, lang)
 }
 func (publicQueryReader) ChildHasField(parent *Node, index int, field FieldID, lang *Language) bool {
 	if field == 0 {
