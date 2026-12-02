@@ -491,12 +491,10 @@ func (p *Parser) checkDFALexer() error {
 	return nil
 }
 
-func manageTokenSourceLifetime(ts TokenSource) func() {
-	closer, ok := ts.(closeableTokenSource)
-	if !ok {
-		return func() {}
+func closeTokenSource(ts TokenSource) {
+	if closer, ok := ts.(closeableTokenSource); ok {
+		closer.Close()
 	}
-	return closer.Close
 }
 
 func (p *Parser) classifyCoreScanTokenSource(source []byte, ts TokenSource, factory TokenSourceFactory) (_ TokenSource, _ TokenSourceFactory, marked, qualified bool) {
@@ -613,11 +611,10 @@ func (p *Parser) parseWithTokenSource(source []byte, ts TokenSource) (*Tree, err
 	if ts == nil {
 		return nil, ErrNoTokenSource
 	}
+	defer closeTokenSource(ts)
 	ts, _, marked, qualified := p.classifyCoreScanTokenSource(source, ts, nil)
 	endBudget := p.enterParseBudget()
 	defer endBudget()
-	releaseTS := manageTokenSourceLifetime(ts)
-	defer releaseTS()
 	if qualified {
 		if tree, ok, err := p.ccoreFullParseProviderErr(source, ccoreTableProvider); ok || err != nil {
 			return tree, err
@@ -788,11 +785,10 @@ func (p *Parser) parseIncrementalWithTokenSource(source []byte, oldTree *Tree, t
 	if ts == nil {
 		return nil, ErrNoTokenSource
 	}
+	defer closeTokenSource(ts)
 	ts, _, marked, qualified := p.classifyCoreScanTokenSource(source, ts, nil)
 	operationBudget := p.beginParseOperationBudget()
 	defer p.endParseOperationBudget(operationBudget)
-	releaseTS := manageTokenSourceLifetime(ts)
-	defer releaseTS()
 	if qualified && canReuseUnchangedTree(source, oldTree, p.language, p.included) && p.ccoreUnchangedTreeAllowedFor(oldTree, ccoreSourceProvider) {
 		return oldTree.retainUnchangedIncrementalResult(), nil
 	}
@@ -918,11 +914,10 @@ func (p *Parser) parseIncrementalWithTokenSourceProfiled(source []byte, oldTree 
 	if ts == nil {
 		return nil, IncrementalParseProfile{}, ErrNoTokenSource
 	}
+	defer closeTokenSource(ts)
 	ts, _, marked, qualified := p.classifyCoreScanTokenSource(source, ts, nil)
 	operationBudget := p.beginParseOperationBudget()
 	defer p.endParseOperationBudget(operationBudget)
-	releaseTS := manageTokenSourceLifetime(ts)
-	defer releaseTS()
 	if qualified && canReuseUnchangedTree(source, oldTree, p.language, p.included) && p.ccoreUnchangedTreeAllowedFor(oldTree, ccoreSourceProvider) {
 		return oldTree.retainUnchangedIncrementalResult(), IncrementalParseProfile{}, nil
 	}

@@ -6847,17 +6847,34 @@ func TestCcoreNoEditIsolatesStreamAndDFA(t *testing.T) {
 			cLang := ccoreRouteLang(t, "c")
 			src := []byte("int x = 1;\n")
 			p := gts.NewParser(cLang)
-			streamOld, err := p.ParseWithTokenSource(src, &streamSliceSource{})
+			// Emit an accepted, full-span, error-free C expression_statement over
+			// "int x = 1;\n" (different AST than DFA's declaration) so base
+			// ccoreUnchangedTreeAllowedFor would NOT reject it as stopped-early.
+			altStream := &streamSliceSource{
+				tokens: []gts.Token{
+					{Symbol: sym(cLang, "number_literal"), StartByte: 0, EndByte: 9, StartPoint: gts.Point{Column: 0}, EndPoint: gts.Point{Column: 9}},
+					{Symbol: sym(cLang, ";"), StartByte: 9, EndByte: 10, StartPoint: gts.Point{Column: 9}, EndPoint: gts.Point{Column: 10}},
+				},
+				eof: gts.Token{Symbol: 0, StartByte: 11, EndByte: 11, StartPoint: gts.Point{Row: 1, Column: 0}, EndPoint: gts.Point{Row: 1, Column: 0}},
+			}
+			streamOld, err := p.ParseWithTokenSourceStrict(src, altStream)
 			if err != nil || streamOld == nil {
-				t.Fatalf("empty stream parse: %v", err)
+				t.Fatalf("full-span stream parse: %v", err)
 			}
 			defer streamOld.Release()
+			if streamOld.ParseStoppedEarly() || streamOld.RootNode().HasError() || streamOld.ParseStopReason() != gts.ParseStopAccepted {
+				t.Fatalf("setup: streamOld must be accepted and clean, got stopped=%v err=%v reason=%q",
+					streamOld.ParseStoppedEarly(), streamOld.RootNode().HasError(), streamOld.ParseStopReason())
+			}
 
 			want, err := p.Parse(src)
 			if err != nil || want == nil {
 				t.Fatalf("fresh C parse: %v", err)
 			}
 			defer want.Release()
+			if ccoreWalkDigest(streamOld, cLang) == ccoreWalkDigest(want, cLang) {
+				t.Fatal("setup: full-span stream tree matches DFA tree; test would prove nothing")
+			}
 
 			gts.CcoreTestReset()
 			got, err := p.ParseIncrementalWithTokenSource(src, streamOld, grammars.NewCTokenSourceOrEOF(src, cLang))
@@ -6869,6 +6886,28 @@ func TestCcoreNoEditIsolatesStreamAndDFA(t *testing.T) {
 				t.Fatalf("table-v1 provider no-edit reused stream tree or diverged from fresh C parse")
 			}
 		})
+	})
+
+	t.Run("provider_no_edit_remains_zero_alloc", func(t *testing.T) {
+		cLang := ccoreRouteLang(t, "c")
+		src := []byte("int x = 1;\n")
+		p := gts.NewParser(cLang)
+		old, err := p.ParseWithTokenSource(src, grammars.NewCTokenSourceOrEOF(src, cLang))
+		if err != nil || old == nil {
+			t.Fatal(err)
+		}
+		defer old.Release()
+		noEditTS := grammars.NewCTokenSourceOrEOF(src, cLang)
+		allocs := testing.AllocsPerRun(50, func() {
+			same, err := p.ParseIncrementalWithTokenSource(src, old, noEditTS)
+			if err != nil || same != old {
+				t.Fatalf("provider no-edit: same=%v err=%v", same == old, err)
+			}
+			same.Release()
+		})
+		if allocs != 0 {
+			t.Fatalf("table-v1 provider no-edit allocated %v allocs/op, want 0", allocs)
+		}
 	})
 
 	t.Run("distinct_custom_streams_on_identical_bytes_never_alias", func(t *testing.T) {
@@ -7173,17 +7212,18 @@ func TestCcoreBindConfigExternalSymbolsWithAndWithoutScanner(t *testing.T) {
 }
 
 type flakyCreateScanner struct {
-	tokSym    gts.Symbol
-	failOnce  atomic.Bool
-	reenter   atomic.Bool
-	reenterFn func()
-	creates   atomic.Int64
-	destroys  atomic.Int64
+	tokSym     gts.Symbol
+	failOnce   atomic.Bool
+	failAlways atomic.Bool
+	reenter    atomic.Bool
+	reenterFn  func()
+	creates    atomic.Int64
+	destroys   atomic.Int64
 }
 
 func (s *flakyCreateScanner) Create() any {
 	s.creates.Add(1)
-	if s.failOnce.Swap(false) {
+	if s.failAlways.Load() || s.failOnce.Swap(false) {
 		panic("transient create panic")
 	}
 	if s.reenter.Swap(false) && s.reenterFn != nil {
@@ -7311,6 +7351,87 @@ func TestCcoreScannerCallbacksOutsideBindOnce(t *testing.T) {
 				t.Fatalf("reentrant parse tree: hasError=%v end=%d sexpr=%s",
 					tree.RootNode().HasError(), tree.RootNode().EndByte(), tree.RootNode().SExpr(lang))
 			}
+		})
+	})
+
+	t.Run("panic_on_no_edit_after_scanner_swap_does_not_escape", func(t *testing.T) {
+		runStreamWithTimeout(t, 5*time.Second, func() {
+			good := &flakyCreateScanner{tokSym: 1}
+			lang := makeLang(good)
+			p := gts.NewParser(lang)
+			src := []byte("x x")
+			old, err := p.Parse(src)
+			if err != nil || old == nil {
+				t.Fatalf("initial parse: %v", err)
+			}
+			defer old.Release()
+
+			// Swap to an always-panicking scanner and run no-edit ParseIncremental
+			// and ParseIncrementalProfiled: the panic must be converted to an error
+			// and never escape or return the stale old tree.
+			bad := &flakyCreateScanner{tokSym: 1}
+			bad.failAlways.Store(true)
+			lang.ExternalScanner = bad
+
+			got, err := p.ParseIncremental(src, old)
+			if err == nil || got != nil {
+				if got != nil {
+					got.Release()
+				}
+				t.Fatalf("ParseIncremental after panicking scanner swap: tree=%v err=%v, want nil, error", got != nil, err)
+			}
+			gotProf, _, errProf := p.ParseIncrementalProfiled(src, old)
+			if errProf == nil || gotProf != nil {
+				if gotProf != nil {
+					gotProf.Release()
+				}
+				t.Fatalf("ParseIncrementalProfiled after panicking scanner swap: tree=%v err=%v, want nil, error", gotProf != nil, errProf)
+			}
+		})
+	})
+
+	t.Run("panic_during_table_v1_classification_does_not_escape_and_closes_source", func(t *testing.T) {
+		runStreamWithTimeout(t, 5*time.Second, func() {
+			good := &flakyCreateScanner{tokSym: 1}
+			lang := makeLang(good)
+			src := []byte("x x")
+			old, err := gts.NewParser(lang).Parse(src)
+			if err != nil || old == nil {
+				t.Fatalf("initial parse: %v", err)
+			}
+			defer old.Release()
+
+			bad := &flakyCreateScanner{tokSym: 1}
+			bad.failAlways.Store(true)
+			lang.ExternalScanner = bad
+			p := gts.NewParser(lang)
+
+			checkMarked := func(name string, run func(ts gts.TokenSource) (*gts.Tree, error)) {
+				t.Helper()
+				probe := &scanProbe{}
+				marked := gts.NewCoreScanTokenSource(probe, lang, src)
+				tr, err := run(marked)
+				if tr != nil {
+					tr.Release()
+				}
+				if err == nil {
+					t.Fatalf("%s: expected error from panicking scanner, got nil", name)
+				}
+				if probe.closed != 1 {
+					t.Fatalf("%s: marked source closed %d times, want 1", name, probe.closed)
+				}
+			}
+
+			checkMarked("ParseWithTokenSource", func(ts gts.TokenSource) (*gts.Tree, error) {
+				return p.ParseWithTokenSource(src, ts)
+			})
+			checkMarked("ParseIncrementalWithTokenSource", func(ts gts.TokenSource) (*gts.Tree, error) {
+				return p.ParseIncrementalWithTokenSource(src, old, ts)
+			})
+			checkMarked("ParseIncrementalWithTokenSourceProfiled", func(ts gts.TokenSource) (*gts.Tree, error) {
+				tr, _, err := p.ParseIncrementalWithTokenSourceProfiled(src, old, ts)
+				return tr, err
+			})
 		})
 	})
 }

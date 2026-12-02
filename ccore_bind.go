@@ -1436,6 +1436,24 @@ func (st *ccoreLanguageTables) validateTables(lang *Language) {
 	})
 }
 
+// probeScanner runs the one-time user scanner probe outside bindOnce.Do with
+// panic recovery so a panicking Create/Destroy callback never escapes public
+// parse entry points (including pre-reparse unchanged checks and table-v1
+// classification) or poisons table initialization.
+func (st *ccoreLanguageTables) probeScanner(lang *Language, tables *ccore.Tables) (cp *ccore.Parser, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			cp = nil
+			err = fmt.Errorf("gotreesitter: external scanner probe panic: %v", r)
+		}
+	}()
+	cfg, err := ccoreBuildConfig(tables, ccoreNodeTablesForBinding(lang, st), st.scanner)
+	if err != nil {
+		return nil, err
+	}
+	return ccore.NewParser(cfg)
+}
+
 // checkBind validates immutable tables once per language binding and probes
 // user external scanners outside bindOnce.Do so panics or synchronous re-entry
 // in scanner callbacks never poison or deadlock table initialization.
@@ -1457,11 +1475,7 @@ func (st *ccoreLanguageTables) checkBind(lang *Language, forStream bool) error {
 		tables = st.base
 	}
 	if st.scanner != nil && !st.scannerValidated.Load() {
-		cfg, err := ccoreBuildConfig(tables, ccoreNodeTablesForBinding(lang, st), st.scanner)
-		if err != nil {
-			return err
-		}
-		cp, err := ccore.NewParser(cfg)
+		cp, err := st.probeScanner(lang, tables)
 		if err != nil {
 			return err
 		}

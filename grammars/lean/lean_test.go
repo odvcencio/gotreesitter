@@ -210,8 +210,8 @@ end Demo
 		t.Fatalf("parse fresh source: %v", err)
 	}
 	defer fresh.Release()
-	if profile.ReusedSubtrees == 0 {
-		t.Fatalf("incremental parse reused no subtrees: %+v", profile)
+	if !profile.ReuseUnsupported || profile.ReuseUnsupportedReason != "ccore_fresh" || profile.ReusedSubtrees != 0 {
+		t.Fatalf("uncertified opt-in lean grammar must fall back to core:fresh under D8: %+v", profile)
 	}
 	if incremental.RootNode().HasError() || incremental.ParseStoppedEarly() {
 		t.Fatalf("incremental parse is not clean: %s", incremental.RootNode().SExpr(lang))

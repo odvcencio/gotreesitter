@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/ccore/certified"
+	"github.com/odvcencio/gotreesitter/internal/ccore/certified/certifiedtest"
 )
 
 func TestSQLLanguageOverridePropagatesIdentityAndReusesEqualBlob(t *testing.T) {
@@ -35,6 +37,35 @@ func TestSQLLanguageOverridePropagatesIdentityAndReusesEqualBlob(t *testing.T) {
 
 	source := []byte("SELECT $$x$$;\n")
 	parser := gotreesitter.NewParser(loaded)
+	// Without certification, an uncertified override blob must fall back to
+	// core:fresh on incremental edits under D8.
+	uncertOld, err := parser.Parse(source)
+	if err != nil {
+		t.Fatalf("SQL override uncertified base parse: %v", err)
+	}
+	defer uncertOld.Release()
+	uncertOld.Edit(gotreesitter.InputEdit{
+		StartByte:   9,
+		OldEndByte:  10,
+		NewEndByte:  10,
+		StartPoint:  gotreesitter.Point{Column: 9},
+		OldEndPoint: gotreesitter.Point{Column: 10},
+		NewEndPoint: gotreesitter.Point{Column: 10},
+	})
+	uncertUpdated, uncertProfile, err := parser.ParseIncrementalProfiled([]byte("SELECT $$y$$;\n"), uncertOld)
+	if err != nil {
+		t.Fatalf("SQL override uncertified incremental parse: %v", err)
+	}
+	defer uncertUpdated.Release()
+	if !uncertProfile.ReuseUnsupported || uncertProfile.ReuseUnsupportedReason != "ccore_fresh" || uncertProfile.ReusedSubtrees != 0 {
+		t.Fatalf("uncertified SQL override should fall back to core:fresh under D8: %+v", uncertProfile)
+	}
+
+	// Once certified for incremental reuse, equal override blob identity
+	// propagates through the adapted scanner and preserves subtree reuse.
+	restoreCert := certifiedtest.Install(certified.Fresh|certified.Recover|certified.Scan|certified.Incr|certified.Ranges, nil, nil)
+	defer restoreCert()
+
 	oldTree, err := parser.Parse(source)
 	if err != nil {
 		t.Fatalf("SQL override base parse: %v", err)
@@ -61,6 +92,9 @@ func TestSQLLanguageOverridePropagatesIdentityAndReusesEqualBlob(t *testing.T) {
 		t.Fatalf("SQL override fresh parse: %v", err)
 	}
 	defer fresh.Release()
+	if got, want := uncertUpdated.RootNode().SExpr(loaded), fresh.RootNode().SExpr(loaded); got != want {
+		t.Fatalf("uncertified SQL override tree differs from fresh parse:\n got %s\nwant %s", got, want)
+	}
 	if got, want := updated.RootNode().SExpr(loaded), fresh.RootNode().SExpr(loaded); got != want {
 		t.Fatalf("SQL override incremental tree differs from fresh parse:\n got %s\nwant %s", got, want)
 	}
@@ -73,6 +107,8 @@ func TestSQLLanguageOverrideRejectsOldTreeAfterBlobDrift(t *testing.T) {
 		PurgeEmbeddedLanguageCache()
 		purgePreferredLanguageOverrideCache()
 	})
+	restoreCert := certifiedtest.Install(certified.Fresh|certified.Recover|certified.Scan|certified.Incr|certified.Ranges, nil, nil)
+	defer restoreCert()
 
 	overrideDir := t.TempDir()
 	first, _ := writeSQLOverrideBlob(t, overrideDir, "sql-override-first")

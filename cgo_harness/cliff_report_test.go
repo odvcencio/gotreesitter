@@ -214,7 +214,7 @@ func TestCliffReportMeasuresCertifiedJSON(t *testing.T) {
 		t.Fatalf("JSON report did not record ccore route: %+v", report.Routes)
 	}
 	route := report.Routes[0]
-	if !route.Accepted || !route.MatchesC || !route.Frontier.Measured || route.Tokens == 0 || route.NSPerOp <= 0 {
+	if !route.Accepted || !route.MatchesC || !route.Frontier.Measured || route.Tokens == 0 || route.NewNodes <= 1 || route.NSPerOp <= 0 {
 		t.Fatalf("incomplete ccore report: %+v", route)
 	}
 }
@@ -330,6 +330,10 @@ func measureCliffGo(t *testing.T, language *gts.Language, parse func(*gts.Parser
 	}
 	rt := tree.ParseRuntime()
 	root := tree.RootNode()
+	_, coreRecords := bind.CompactRecords(tree, io.Discard)
+	if coreRecords == 0 {
+		t.Fatal("ccore route returned tree with 0 compact records")
+	}
 	inspection, err := benchfixtures.InspectGoTree(root, language)
 	if err != nil {
 		t.Fatal(err)
@@ -337,7 +341,7 @@ func measureCliffGo(t *testing.T, language *gts.Language, parse func(*gts.Parser
 	row := cliffRoute{
 		Route: "ccore", TreeSource: "ccore", Accepted: rt.StopReason == gts.ParseStopAccepted,
 		Stop: rt.StopReason, HasError: root.HasError(), RootEnd: root.EndByte(), TreeSHA256: inspection.SHA256,
-		Tokens: rt.TokensConsumed, NewNodes: uint64(rt.NodesAllocated),
+		Tokens: rt.TokensConsumed, NewNodes: coreRecords,
 	}
 	if rt.MaxStacksSeen == 0 || row.Tokens == 0 {
 		t.Fatal("ccore route omitted its frontier counters")
@@ -369,6 +373,11 @@ func measureCliffTiming(t *testing.T, row *cliffReport, goLanguage *gts.Language
 		tree, err := parse(goParser)
 		if err != nil || tree == nil {
 			t.Fatalf("timed Go parse: %v", err)
+		}
+		if tree.ParseStoppedEarly() {
+			reason := tree.ParseStopReason()
+			tree.Release()
+			t.Fatalf("timed Go parse stopped early: %s", reason)
 		}
 		tree.Release()
 	}
