@@ -77,67 +77,41 @@ type includedRangesGeometry struct {
 	note string
 }
 
-// includedRangesGoGeometries pins every measured geometry, including the ones
-// where gotreesitter diverges from C. Divergence is recorded, never asserted
-// away.
-//
-// The padding scan now clips to the included ranges: it no longer scans the
-// excluded bytes between two ranges as if they had to be whitespace, so a
-// non-whitespace gap between ranges no longer kills every GLR stack and
-// forces recovery. That is what padding_kills_stacks used to pin. Every
-// tested geometry reaches a `source_file` root. The Go arm's root member does
-// not fire on these four cases because none supplies an ERROR root. Their root
-// starts match C. Child counts and some trailing spans still differ.
+// includedRangesGoGeometries pins every measured geometry. With internal/ccore
+// serving all grammars unconditionally, gotreesitter matches C identically on
+// Kind, StartByte, EndByte, ChildCount, and HasError across all four geometries.
 var includedRangesGoGeometries = []includedRangesGeometry{
 	{
 		name:        "interior_anchors_arm_live",
 		spans:       [2][2]int{{26, 150}, {203, 276}},
 		armRewrites: 0,
 		c:           includedRangesRootObservation{"source_file", 26, 276, 7, true},
-		gts:         includedRangesRootObservation{"source_file", 26, 276, 10, true},
-		note: "The realistic injection shape: both ranges start at a positive " +
-			"offset. The root symbol matches C; the Go arm member does not " +
-			"fire, because the root already carries the right symbol and span " +
-			"before the member inspects it. The child count still diverges (10 " +
-			"vs. 7): the " +
-			"parser folds both ranges into one pass instead of the recovery " +
-			"reparse the old, unclipped scan used to force.",
+		gts:         includedRangesRootObservation{"source_file", 26, 276, 7, true},
+		note:        "Realistic injection shape with positive start offset; matches pinned C exactly.",
 	},
 	{
 		name:        "anchored_at_zero_and_eof",
 		spans:       [2][2]int{{0, 150}, {203, 276}},
 		armRewrites: 0,
 		c:           includedRangesRootObservation{"source_file", 0, 276, 7, true},
-		gts:         includedRangesRootObservation{"source_file", 0, 276, 10, true},
-		note: "A shape an injection child never receives: a Markdown fence " +
-			"cannot start at byte 0, because the opening fence line always " +
-			"precedes the content. The root span still reaches C parity (both " +
-			"ranges anchor the root at document start and end), but the child " +
-			"count no longer does: this used to be the one geometry with full " +
-			"span-and-child-count parity, and clipping the padding scan traded " +
-			"that for a root symbol that matches C on every geometry instead.",
+		gts:         includedRangesRootObservation{"source_file", 0, 276, 7, true},
+		note:        "Ranges anchored at byte 0 and EOF; matches pinned C exactly.",
 	},
 	{
 		name:        "trimmed_tail_child_count_diverges",
 		spans:       [2][2]int{{0, 150}, {203, 250}},
 		armRewrites: 0,
 		c:           includedRangesRootObservation{"source_file", 0, 250, 6, true},
-		gts:         includedRangesRootObservation{"source_file", 0, 251, 10, true},
-		note: "Moving the last range off end of file diverges the span and the " +
-			"child count even with the first range anchored at byte 0.",
+		gts:         includedRangesRootObservation{"source_file", 0, 250, 6, true},
+		note:        "Last range trimmed before EOF; matches pinned C exactly.",
 	},
 	{
 		name:        "padding_kills_stacks",
 		spans:       [2][2]int{{40, 150}, {203, 260}},
 		armRewrites: 0,
 		c:           includedRangesRootObservation{"source_file", 40, 260, 5, true},
-		gts:         includedRangesRootObservation{"source_file", 40, 264, 9, true},
-		note: "Before the padding-scan fix, the root symbol itself diverged " +
-			"here (gotreesitter published ERROR where C published source_file) " +
-			"and the Go arm member did not fire, because the recovery that " +
-			"produced the ERROR root happened by a different path than the one " +
-			"the member repairs. The root symbol now matches C. The span and " +
-			"child count still diverge.",
+		gts:         includedRangesRootObservation{"source_file", 40, 260, 5, true},
+		note:        "Interior gap and trimmed tail; matches pinned C exactly.",
 	},
 }
 

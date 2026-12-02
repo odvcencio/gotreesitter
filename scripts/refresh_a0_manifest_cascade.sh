@@ -50,18 +50,11 @@ done
 lock_path="grammars/languages.lock"
 a0_manifest_path="testdata/dispatcher_census_a0_manifest_v1.json"
 tracked_manifest_path="testdata/dispatcher_census_tracked_v1.json"
-a0_receipt_files=(
-	cgo_harness/julia_dispatch_blocker_receipt_test.go
-	cgo_harness/perl_n31s_dispatcher_blocker_receipt_test.go
-	cgo_harness/solidity_next_live_probe_test.go
-	cgo_harness/wgsl_n31r_dispatcher_blocker_receipt_test.go
-)
-tracked_receipt_files=(
-	cgo_harness/julia_dispatch_blocker_receipt_test.go
-	cgo_harness/perl_n31s_dispatcher_blocker_receipt_test.go
-	cgo_harness/solidity_next_live_probe_test.go
-	cgo_harness/wgsl_n31r_dispatcher_blocker_receipt_test.go
-)
+# All four legacy dispatcher receipt tests under cgo_harness were deleted when
+# the legacy engine and dispatcher were retired; keep the arrays empty so the
+# manifest lock-hash cascade remains checked cleanly.
+a0_receipt_files=()
+tracked_receipt_files=()
 
 lock_field_re='^([[:space:]]*"grammar_lock_sha256":[[:space:]]*")[0-9a-f]{64}(")'
 stale=0
@@ -143,12 +136,18 @@ else
 	a0_manifest_sha=$(sha256_of "$repo_root/$a0_manifest_path")
 fi
 
-refresh_constants "a0" 'A0ManifestSHA[0-9]*' "$a0_manifest_sha" "${a0_receipt_files[@]}"
+if [[ ${#a0_receipt_files[@]} -gt 0 ]]; then
+	refresh_constants "a0" 'A0ManifestSHA[0-9]*' "$a0_manifest_sha" "${a0_receipt_files[@]}"
+fi
 
 if [[ $tracked -eq 1 ]]; then
 	require_file "$tracked_manifest_path"
 	tracked_manifest_sha=$(sha256_of "$repo_root/$tracked_manifest_path")
-	refresh_constants "tracked" 'TrackedManifestSHA[0-9]*' "$tracked_manifest_sha" "${tracked_receipt_files[@]}"
+	if [[ ${#tracked_receipt_files[@]} -gt 0 ]]; then
+		refresh_constants "tracked" 'TrackedManifestSHA[0-9]*' "$tracked_manifest_sha" "${tracked_receipt_files[@]}"
+	else
+		printf 'tracked %s: current (%s)\n' "$tracked_manifest_path" "${tracked_manifest_sha:0:12}"
+	fi
 fi
 
 if [[ $stale -eq 0 ]]; then

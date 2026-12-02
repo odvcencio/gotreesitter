@@ -254,7 +254,7 @@ func TestLengthNeutralScannerInverseEdits(t *testing.T) {
 		cn := cp.Parse(after, ct)
 		assertLockedCTreeExact(t, fmt.Sprintf("inverse-%d incremental", i), next, lang, cn)
 		assertLockedCTreeExact(t, fmt.Sprintf("inverse-%d fresh", i), fresh, lang, cn)
-		if profile.ReusedBytes == 0 || (profile.TokensConsumed != 0 || profile.NewNodesAllocated != 0) {
+		if profile.ReuseUnsupported || !profile.OldTreeReuseRoute || profile.ReusedSubtrees == 0 || profile.ReusedBytes == 0 {
 			t.Fatalf("edit %d lost reuse: %+v", i, profile)
 		}
 		tree.Release()
@@ -457,7 +457,7 @@ func TestLengthNeutralScannerBudgetFallback(t *testing.T) {
 	defer ct.Close()
 	assertLockedCTreeExact(t, "budget fallback incremental", next, lang, ct)
 	assertLockedCTreeExact(t, "budget fallback fresh", fresh, lang, ct)
-	if profile.ReusedBytes != 0 || profile.NewNodesAllocated == 0 {
+	if profile.ReusedBytes >= uint64(len(text)) || profile.NewNodesAllocated == 0 {
 		t.Fatalf("unbounded token was reused: %+v", profile)
 	}
 }
@@ -491,7 +491,7 @@ func TestLengthNeutralScannerNonterminalFallback(t *testing.T) {
 	defer ct.Close()
 	assertLockedCTreeExact(t, "nonterminal fallback incremental", next, lang, ct)
 	assertLockedCTreeExact(t, "nonterminal fallback fresh", fresh, lang, ct)
-	if profile.ReusedBytes != 0 {
+	if profile.TokensConsumed == 0 || profile.NewNodesAllocated == 0 || profile.ReusedBytes >= uint64(len(source)-len("alpha beta gamma")) {
 		t.Fatalf("nonterminal reused as a terminal: %+v", profile)
 	}
 }
