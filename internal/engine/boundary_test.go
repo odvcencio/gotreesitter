@@ -1,14 +1,19 @@
 package engine_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
+	"testing"
 	"unsafe"
 
 	gts "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/grammars"
 	"github.com/odvcencio/gotreesitter/internal/ccore"
 	"github.com/odvcencio/gotreesitter/internal/coresource"
 	"github.com/odvcencio/gotreesitter/internal/engine"
+	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 func repoPath(parts ...string) string {
@@ -270,4 +275,232 @@ func NewCoreScanTokenSource(fallback gts.TokenSource, lang *gts.Language, src []
 
 func TaggerCoreCapsDirtyCountForTest(tg *gts.Tagger) int {
 	return engine.TaggerCoreCapsDirtyCountForTest((*engine.Tagger)(unsafe.Pointer(tg)))
+}
+
+// TestPublicMaxDecompressedBlobSizeAuthoritativeOverEngineVar proves that when
+// the root host package is linked, gotreesitter.MaxDecompressedBlobSize takes
+// precedence over engine.MaxDecompressedBlobSize in both directions (raising
+// and lowering).
+func TestPublicMaxDecompressedBlobSizeAuthoritativeOverEngineVar(t *testing.T) {
+	lang := &gts.Language{
+		Name:            "blob_precedence_test",
+		SymbolCount:     2,
+		TokenCount:      1,
+		StateCount:      2,
+		LargeStateCount: 2,
+		InitialState:    1,
+		SymbolNames:     []string{"EOF", "root"},
+		SymbolMetadata: []gts.SymbolMetadata{
+			{Name: "EOF"},
+			{Name: "root", Visible: true, Named: true},
+		},
+		ParseTable:   [][]uint16{{0, 0}, {1, 0}},
+		ParseActions: []gts.ParseActionEntry{{}, {Actions: []gts.ParseAction{{Type: gts.ParseActionAccept}}}},
+		LexModes:     []gts.LexMode{{}, {}},
+		LexStates:    []gts.LexState{{Default: -1, EOF: -1}},
+	}
+	blob, err := gts.EncodeLanguageBlob(lang)
+	if err != nil {
+		t.Fatalf("EncodeLanguageBlob: %v", err)
+	}
+
+	origPub := gts.MaxDecompressedBlobSize
+	origEng := engine.MaxDecompressedBlobSize
+	t.Cleanup(func() {
+		gts.MaxDecompressedBlobSize = origPub
+		engine.MaxDecompressedBlobSize = origEng
+	})
+
+	// Lowering public limit must take effect even when engine.MaxDecompressedBlobSize
+	// is set to a large non-default value.
+	engine.MaxDecompressedBlobSize = 128 << 20
+	gts.MaxDecompressedBlobSize = 16
+	if _, err := gts.LoadLanguage(blob); !errors.Is(err, gts.ErrDecompressedBlobTooLarge) {
+		t.Fatalf("LoadLanguage with lowered public limit and large engine var: err=%v, want ErrDecompressedBlobTooLarge", err)
+	}
+
+	// Raising public limit must take effect even when engine.MaxDecompressedBlobSize
+	// is set to a tiny non-default value.
+	engine.MaxDecompressedBlobSize = 16
+	gts.MaxDecompressedBlobSize = 128 << 20
+	decoded, err := gts.LoadLanguage(blob)
+	if err != nil {
+		t.Fatalf("LoadLanguage with raised public limit and tiny engine var: %v", err)
+	}
+	if decoded.Name != lang.Name {
+		t.Fatalf("decoded.Name = %q, want %q", decoded.Name, lang.Name)
+	}
+}
+
+type hostBridgePlainScanner struct {
+	sym gts.Symbol
+}
+
+func (hostBridgePlainScanner) Create() any               { return nil }
+func (hostBridgePlainScanner) Destroy(any)               {}
+func (hostBridgePlainScanner) Serialize(any, []byte) int { return 0 }
+func (hostBridgePlainScanner) Deserialize(any, []byte)   {}
+func (s hostBridgePlainScanner) Scan(_ any, l *gts.ExternalLexer, valid []bool) bool {
+	if len(valid) == 0 || !valid[0] || l.EOF() || l.Lookahead() != 'x' {
+		return false
+	}
+	l.Advance(false)
+	l.MarkEnd()
+	l.SetResultSymbol(s.sym)
+	return true
+}
+
+type hostBridgeTwoRangeScanner struct {
+	sym gts.Symbol
+}
+
+func (hostBridgeTwoRangeScanner) Create() any               { return nil }
+func (hostBridgeTwoRangeScanner) Destroy(any)               {}
+func (hostBridgeTwoRangeScanner) Serialize(any, []byte) int { return 0 }
+func (hostBridgeTwoRangeScanner) Deserialize(any, []byte)   {}
+func (s hostBridgeTwoRangeScanner) Scan(_ any, l *gts.ExternalLexer, valid []bool) bool {
+	if len(valid) == 0 || !valid[0] || l.Lookahead() != 'a' {
+		return false
+	}
+	saved := *l
+	l.Advance(false) // 'a'
+	l.Advance(false) // 'b' -> jumps across range gap to 'c'
+	if l.Lookahead() != 'c' {
+		return false
+	}
+	*l = saved
+	if l.Lookahead() != 'a' {
+		return false
+	}
+	l.Advance(false)
+	l.Advance(false)
+	if l.Lookahead() != 'c' || l.Column() != 2 {
+		return false
+	}
+	l.MarkEnd()
+	l.Advance(false) // look ahead to 'd'
+	if l.Lookahead() != 'd' {
+		return false
+	}
+	l.SetResultSymbol(s.sym)
+	return true
+}
+
+// TestHostExternalScannerBridgeZeroAllocsAndIdentity exercises a public
+// gotreesitter.ExternalScanner across the real hostExternalScanner bridge into
+// ccoreExtScanner (both plain scan and two-range scanIncluded), proving 0
+// steady-state allocations and exact unwrapAnyScanner / scanmode identity.
+func TestHostExternalScannerBridgeZeroAllocsAndIdentity(t *testing.T) {
+	pubPlain := hostBridgePlainScanner{sym: 1}
+	engPlain := engine.WrapHostScanner(pubPlain)
+	if _, ok := engPlain.(engine.HostExternalScanner); !ok {
+		t.Fatalf("WrapHostScanner(pubPlain) type = %T, want engine.HostExternalScanner", engPlain)
+	}
+	if got := engine.CcoreTestUnwrapAnyScanner(engPlain); got != pubPlain {
+		t.Fatalf("unwrapAnyScanner(hostExternalScanner) = %#v, want %#v", got, pubPlain)
+	}
+
+	out, allocs := engine.CcoreTestScanExternalScannerAllocs(t, engPlain, []byte("x"), []bool{true})
+	if out.Token.Symbol != 1 || out.Token.StartByte != 0 || out.Token.EndByte != 1 {
+		t.Fatalf("plain hostExternalScanner scan token = %+v, want sym=1 0..1", out.Token)
+	}
+	if !raceEnabled && allocs != 0 {
+		t.Fatalf("steady-state ccoreExtScanner.scan across hostExternalScanner allocated %v times, want 0", allocs)
+	}
+
+	// Two-range scanIncluded across hostExternalScanner.
+	rangedLang := &gts.Language{
+		Name:               "host_bridge_two_range_test",
+		SymbolCount:        3,
+		TokenCount:         2,
+		StateCount:         4,
+		InitialState:       1,
+		ExternalTokenCount: 1,
+		ExternalSymbols:    []gts.Symbol{1},
+		ExternalLexStates:  [][]bool{{false}, {true}},
+		ExternalScanner:    hostBridgeTwoRangeScanner{sym: 1},
+		SymbolNames:        []string{"end", "tok", "root"},
+		SymbolMetadata: []gts.SymbolMetadata{
+			{Name: "end"},
+			{Name: "tok", Visible: true, Named: true},
+			{Name: "root", Visible: true, Named: true},
+		},
+		ParseActions: []gts.ParseActionEntry{
+			{},
+			{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 2}}},
+			{Actions: []gts.ParseAction{{Type: gts.ParseActionReduce, Symbol: 2, ChildCount: 1}}},
+			{Actions: []gts.ParseAction{{Type: gts.ParseActionAccept}}},
+		},
+		ParseTable: [][]uint16{
+			{0, 0, 0},
+			{0, 1, 3},
+			{2, 0, 0},
+			{3, 0, 0},
+		},
+		LexModes: []gts.LexMode{
+			{},
+			{ExternalLexState: 1},
+			{ExternalLexState: 1},
+			{ExternalLexState: 1},
+		},
+		LexStates: []gts.LexState{{Default: -1, EOF: -1}},
+	}
+	incOut, incAllocs := engine.CcoreTestScanIncludedExternalScannerAllocs(
+		t,
+		engLang(rangedLang),
+		[]byte("abSKIPcd"),
+		[]ccore.Range{
+			{StartByte: 0, EndByte: 2, StartRow: 0, StartCol: 0, EndRow: 0, EndCol: 2},
+			{StartByte: 6, EndByte: 8, StartRow: 0, StartCol: 6, EndRow: 0, EndCol: 8},
+		},
+		[]bool{true},
+	)
+	if incOut.Token.Symbol != 1 || incOut.Token.StartByte != 0 || incOut.Token.EndByte != 2 || !incOut.DidGetColumn || incOut.LookaheadEnd != 8 {
+		t.Fatalf("scanIncluded across hostExternalScanner = %+v, want sym=1 0..2 DidGetColumn=true LookaheadEnd=8", incOut)
+	}
+	if !raceEnabled && incAllocs != 0 {
+		t.Fatalf("steady-state ccoreExtScanner.scanIncluded across hostExternalScanner allocated %v times, want 0", incAllocs)
+	}
+
+	// Verify real registered scanner (Python) unwraps cleanly through both
+	// hostExternalScanner and AdaptExternalScannerByExternalOrder.
+	py := grammars.PythonLanguage()
+	if py.ExternalScanner == nil {
+		t.Fatal("PythonLanguage.ExternalScanner is nil")
+	}
+	pyEng := engine.WrapHostScanner(py.ExternalScanner)
+	unwrappedPy := engine.CcoreTestUnwrapAnyScanner(pyEng)
+	if reflect.TypeOf(unwrappedPy) != reflect.TypeOf(py.ExternalScanner) {
+		t.Fatalf("unwrapAnyScanner(Python) type = %T, want %T", unwrappedPy, py.ExternalScanner)
+	}
+	pyReg, ok := scanmode.Lookup(unwrappedPy)
+	if !ok {
+		t.Fatal("scanmode.Lookup failed on unwrapped Python scanner")
+	}
+	if pyReg.SameConfig == nil || !pyReg.SameConfig(unwrappedPy, py.ExternalScanner) {
+		t.Fatal("scanmode.SameConfig returned false for unwrapped Python scanner")
+	}
+	if reg, layers, reason := engine.CcoreTestScannerChainInfo(pyEng); !reg || layers != 0 || reason != "" {
+		t.Fatalf("CcoreTestScannerChainInfo(Python) = (%v, %d, %q), want (true, 0, \"\")", reg, layers, reason)
+	}
+
+	pyTarget := &gts.Language{
+		Name:               py.Name,
+		SymbolNames:        py.SymbolNames,
+		ExternalSymbols:    py.ExternalSymbols,
+		ExternalTokenCount: py.ExternalTokenCount,
+	}
+	adapted, ok := gts.AdaptExternalScannerByExternalOrder(py, pyTarget)
+	if !ok || adapted == nil {
+		t.Fatalf("AdaptExternalScannerByExternalOrder(Python) = (%v, %v), want non-nil, true", adapted, ok)
+	}
+	pyTarget.ExternalScanner = adapted
+	pyAdaptedEng := engine.WrapHostScanner(pyTarget.ExternalScanner)
+	if reg, layers, reason := engine.CcoreTestScannerChainInfo(pyAdaptedEng); !reg || layers != 1 || reason != "" {
+		t.Fatalf("CcoreTestScannerChainInfo(Python adapted) = (%v, %d, %q), want (true, 1, \"\")", reg, layers, reason)
+	}
+	innermostPy := CcoreTestInnermostScanner(pyTarget.ExternalScanner)
+	if reflect.TypeOf(innermostPy) != reflect.TypeOf(py.ExternalScanner) || !pyReg.SameConfig(innermostPy, py.ExternalScanner) {
+		t.Fatalf("CcoreTestInnermostScanner(Python adapted) mismatch: got %T, want %T", innermostPy, py.ExternalScanner)
+	}
 }

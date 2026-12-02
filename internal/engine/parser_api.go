@@ -22,6 +22,7 @@ type Parser struct {
 	smallLookup      [][]smallActionPair
 
 	logger            ParserLogger
+	hostLogger        any
 	timeoutMicros     uint64
 	cancellationFlag  *uint32
 	memoryBudgetBytes int64
@@ -230,7 +231,28 @@ func (p *Parser) SetLogger(logger ParserLogger) {
 	if p == nil {
 		return
 	}
+	p.hostLogger = nil
 	p.logger = logger
+}
+
+// SetHostLogger installs both the engine logger callback and its original host
+// callback value so root's Logger/SetLogger round-trips without growing a
+// nested forwarding closure chain.
+func (p *Parser) SetHostLogger(host any, logger ParserLogger) {
+	if p == nil {
+		return
+	}
+	p.hostLogger = host
+	p.logger = logger
+}
+
+// HostLogger returns the original host logger installed via SetHostLogger, or
+// nil if no host logger is set.
+func (p *Parser) HostLogger() any {
+	if p == nil {
+		return nil
+	}
+	return p.hostLogger
 }
 
 // Logger returns the currently configured parser debug logger.

@@ -7,6 +7,7 @@ type ParserPoolOption func(*parserPoolConfig)
 
 type parserPoolConfig struct {
 	logger          ParserLogger
+	hostLogger      any
 	timeoutMicros   uint64
 	included        []Range
 	parseWorkLimits ParseWorkLimits
@@ -16,6 +17,16 @@ type parserPoolConfig struct {
 // WithParserPoolLogger sets the logger applied to pooled parser instances.
 func WithParserPoolLogger(logger ParserLogger) ParserPoolOption {
 	return func(cfg *parserPoolConfig) {
+		cfg.hostLogger = nil
+		cfg.logger = logger
+	}
+}
+
+// WithParserPoolHostLogger sets both the engine logger callback and its
+// original host callback value for root facade round-trip fidelity.
+func WithParserPoolHostLogger(host any, logger ParserLogger) ParserPoolOption {
+	return func(cfg *parserPoolConfig) {
+		cfg.hostLogger = host
 		cfg.logger = logger
 	}
 }
@@ -65,6 +76,7 @@ func WithParserPoolMemoryBudgetBytes(bytes int64) ParserPoolOption {
 type ParserPool struct {
 	language        *Language
 	logger          ParserLogger
+	hostLogger      any
 	timeoutMicros   uint64
 	included        []Range
 	parseWorkLimits ParseWorkLimits
@@ -84,6 +96,7 @@ func NewParserPool(lang *Language, opts ...ParserPoolOption) *ParserPool {
 	pp := &ParserPool{
 		language:        lang,
 		logger:          cfg.logger,
+		hostLogger:      cfg.hostLogger,
 		timeoutMicros:   cfg.timeoutMicros,
 		included:        append([]Range(nil), cfg.included...),
 		parseWorkLimits: cfg.parseWorkLimits,
@@ -109,7 +122,7 @@ func (pp *ParserPool) applyDefaults(p *Parser) {
 	if p == nil {
 		return
 	}
-	p.SetLogger(pp.logger)
+	p.SetHostLogger(pp.hostLogger, pp.logger)
 	p.SetTimeoutMicros(pp.timeoutMicros)
 	p.SetCancellationFlag(nil)
 	p.SetIncludedRanges(pp.included)

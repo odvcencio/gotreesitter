@@ -360,19 +360,119 @@ func checkMoveInventory(root, base string) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("git move inventory: %w", err)
 	}
-	moves := 0
+
+	type diffEntry struct {
+		status string
+		old    string
+		newer  string
+	}
+	var entries []diffEntry
 	for _, line := range strings.Split(strings.TrimSpace(string(output)), "\n") {
-		fields := strings.Split(line, "\t")
-		if len(fields) != 3 || !strings.HasPrefix(fields[0], "R") || !strings.HasSuffix(fields[1], "_test.go") || !strings.HasSuffix(fields[2], "_test.go") {
+		if line == "" {
 			continue
 		}
-		oldCmd := exec.Command("git", "show", base+":"+fields[1])
-		oldCmd.Dir = root
-		old, err := oldCmd.Output()
-		if err != nil {
-			return moves, err
+		fields := strings.Split(line, "\t")
+		switch {
+		case len(fields) == 3 && strings.HasPrefix(fields[0], "R"):
+			entries = append(entries, diffEntry{status: fields[0], old: fields[1], newer: fields[2]})
+		case len(fields) == 2:
+			entries = append(entries, diffEntry{status: fields[0], old: fields[1], newer: fields[1]})
 		}
-		newer, err := os.ReadFile(filepath.Join(root, fields[2]))
+	}
+
+	gitFile := func(path string) ([]byte, error) {
+		c := exec.Command("git", "show", base+":"+path)
+		c.Dir = root
+		return c.Output()
+	}
+
+	// Build the inventory of test/benchmark/fuzz/example functions added to
+	// destination *_test.go files (A or M) so split or low-similarity moved root
+	// *_test.go files cannot silently drop tests.
+	addedDests := map[string][]string{}
+	indexed := false
+	ensureAddedIndex := func() error {
+		if indexed {
+			return nil
+		}
+		indexed = true
+		for _, e := range entries {
+			if (e.status != "A" && e.status != "M") || !strings.HasSuffix(e.newer, "_test.go") {
+				continue
+			}
+			newerBytes, err := os.ReadFile(filepath.Join(root, e.newer))
+			if err != nil {
+				return err
+			}
+			after, err := testNames(newerBytes)
+			if err != nil {
+				return fmt.Errorf("%s: %w", e.newer, err)
+			}
+			var before []string
+			if e.status == "M" {
+				oldBytes, err := gitFile(e.old)
+				if err != nil {
+					return err
+				}
+				before, err = testNames(oldBytes)
+				if err != nil {
+					return fmt.Errorf("%s:%s: %w", base, e.old, err)
+				}
+			}
+			added, _ := difference(before, after)
+			for _, name := range added {
+				addedDests[name] = append(addedDests[name], e.newer)
+			}
+		}
+		return nil
+	}
+
+	moves := 0
+	for _, e := range entries {
+		if strings.HasPrefix(e.status, "R") {
+			if !strings.HasSuffix(e.old, "_test.go") || !strings.HasSuffix(e.newer, "_test.go") {
+				continue
+			}
+			old, err := gitFile(e.old)
+			if err != nil {
+				return moves, err
+			}
+			newer, err := os.ReadFile(filepath.Join(root, e.newer))
+			if err != nil {
+				return moves, err
+			}
+			before, err := testNames(old)
+			if err != nil {
+				return moves, err
+			}
+			after, err := testNames(newer)
+			if err != nil {
+				return moves, err
+			}
+			if !reflect.DeepEqual(before, after) {
+				return moves, fmt.Errorf("test inventory changed in move %s -> %s: before %v, after %v", e.old, e.newer, before, after)
+			}
+			if err := checkFuzzSeeds(newer,
+				func(name string) []string {
+					return gitSeedNames(root, base, filepath.Join(filepath.Dir(e.old), "testdata", "fuzz", name))
+				},
+				func(name string) []string {
+					return dirSeedNames(root, filepath.Join(filepath.Dir(e.newer), "testdata", "fuzz", name))
+				},
+			); err != nil {
+				return moves, fmt.Errorf("move %s -> %s: %w", e.old, e.newer, err)
+			}
+			moves++
+			continue
+		}
+
+		// Audit modified or deleted root *_test.go files so splitting a root test
+		// file into internal/ or deleting a root test file cannot silently drop
+		// tests without relocating them.
+		if (e.status != "M" && e.status != "D") || strings.Contains(e.old, "/") || !strings.HasSuffix(e.old, "_test.go") {
+			continue
+		}
+		old, err := gitFile(e.old)
 		if err != nil {
 			return moves, err
 		}
@@ -380,22 +480,55 @@ func checkMoveInventory(root, base string) (int, error) {
 		if err != nil {
 			return moves, err
 		}
-		after, err := testNames(newer)
-		if err != nil {
+		var after []string
+		if e.status == "M" {
+			newer, err := os.ReadFile(filepath.Join(root, e.newer))
+			if err != nil {
+				return moves, err
+			}
+			after, err = testNames(newer)
+			if err != nil {
+				return moves, err
+			}
+		}
+		_, dropped := difference(before, after)
+		if len(dropped) == 0 {
+			continue
+		}
+		if err := ensureAddedIndex(); err != nil {
 			return moves, err
 		}
-		if !reflect.DeepEqual(before, after) {
-			return moves, fmt.Errorf("test inventory changed in move %s -> %s: before %v, after %v", fields[1], fields[2], before, after)
+		var missing []string
+		for _, name := range dropped {
+			var dests []string
+			for _, d := range addedDests[name] {
+				if d != e.old {
+					dests = append(dests, d)
+				}
+			}
+			if len(dests) == 0 {
+				missing = append(missing, name)
+				continue
+			}
+			if strings.HasPrefix(name, "Fuzz") {
+				wantSeeds := gitSeedNames(root, base, filepath.Join(filepath.Dir(e.old), "testdata", "fuzz", name))
+				if len(wantSeeds) > 0 {
+					foundSeeds := false
+					for _, d := range dests {
+						gotSeeds := dirSeedNames(root, filepath.Join(filepath.Dir(d), "testdata", "fuzz", name))
+						if reflect.DeepEqual(wantSeeds, gotSeeds) {
+							foundSeeds = true
+							break
+						}
+					}
+					if !foundSeeds {
+						return moves, fmt.Errorf("split/delete %s: %s seed corpus testdata/fuzz/%s must move to destination %v", e.old, name, name, dests)
+					}
+				}
+			}
 		}
-		if err := checkFuzzSeeds(newer,
-			func(name string) []string {
-				return gitSeedNames(root, base, filepath.Join(filepath.Dir(fields[1]), "testdata", "fuzz", name))
-			},
-			func(name string) []string {
-				return dirSeedNames(root, filepath.Join(filepath.Dir(fields[2]), "testdata", "fuzz", name))
-			},
-		); err != nil {
-			return moves, fmt.Errorf("move %s -> %s: %w", fields[1], fields[2], err)
+		if len(missing) > 0 {
+			return moves, fmt.Errorf("root test inventory dropped from %s without relocation: %v", e.old, missing)
 		}
 		moves++
 	}

@@ -29,7 +29,7 @@ type Lexer struct {
 }
 
 var (
-	_ [unsafe.Offsetof(Lexer{}.raw)]struct{}
+	_ [0]struct{}                       = [unsafe.Offsetof(Lexer{}.raw)]struct{}{}
 	_ [unsafe.Sizeof(Lexer{})]struct{}  = [unsafe.Sizeof(engine.Lexer{})]struct{}{}
 	_ [unsafe.Alignof(Lexer{})]struct{} = [unsafe.Alignof(engine.Lexer{})]struct{}{}
 )

@@ -17,7 +17,7 @@ type ExternalLexer struct {
 }
 
 var (
-	_ [unsafe.Offsetof(ExternalLexer{}.raw)]struct{}
+	_ [0]struct{}                               = [unsafe.Offsetof(ExternalLexer{}.raw)]struct{}{}
 	_ [unsafe.Sizeof(ExternalLexer{})]struct{}  = [unsafe.Sizeof(scanner.Lexer{})]struct{}{}
 	_ [unsafe.Alignof(ExternalLexer{})]struct{} = [unsafe.Alignof(scanner.Lexer{})]struct{}{}
 )
@@ -170,7 +170,7 @@ type ExternalSymbolResolver struct {
 }
 
 var (
-	_ [unsafe.Offsetof(ExternalSymbolResolver{}.raw)]struct{}
+	_ [0]struct{}                                        = [unsafe.Offsetof(ExternalSymbolResolver{}.raw)]struct{}{}
 	_ [unsafe.Sizeof(ExternalSymbolResolver{})]struct{}  = [unsafe.Sizeof(engine.ExternalSymbolResolver{})]struct{}{}
 	_ [unsafe.Alignof(ExternalSymbolResolver{})]struct{} = [unsafe.Alignof(engine.ExternalSymbolResolver{})]struct{}{}
 )

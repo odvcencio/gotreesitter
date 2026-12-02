@@ -11,6 +11,7 @@ import (
 	gts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
+	"github.com/odvcencio/gotreesitter/internal/scanner"
 )
 
 type contractScanner struct {
@@ -433,5 +434,276 @@ func TestFactWalkLinearArenaPeakCap(t *testing.T) {
 	}
 	if peakCap > 2048 {
 		t.Fatalf("coreFactWalk peak vals cap = %d for %d params; expected O(k) <= 2048", peakCap, paramCount)
+	}
+}
+
+func TestMaxDecompressedBlobSizePrecedence(t *testing.T) {
+	lang := buildContractLanguage(nil)
+	blob, err := gts.EncodeLanguageBlob(lang)
+	if err != nil {
+		t.Fatalf("EncodeLanguageBlob: %v", err)
+	}
+
+	orig := gts.MaxDecompressedBlobSize
+	t.Cleanup(func() { gts.MaxDecompressedBlobSize = orig })
+
+	// Lowering below blob size must fail with ErrDecompressedBlobTooLarge.
+	gts.MaxDecompressedBlobSize = 32
+	if _, err := gts.LoadLanguage(blob); !errors.Is(err, gts.ErrDecompressedBlobTooLarge) {
+		t.Fatalf("LoadLanguage with lowered MaxDecompressedBlobSize=32: err=%v, want ErrDecompressedBlobTooLarge", err)
+	}
+
+	// Raising above default must take effect dynamically and allow decoding.
+	gts.MaxDecompressedBlobSize = 128 << 20
+	decoded, err := gts.LoadLanguage(blob)
+	if err != nil {
+		t.Fatalf("LoadLanguage with raised MaxDecompressedBlobSize=128MiB: %v", err)
+	}
+	if decoded.Name != lang.Name {
+		t.Fatalf("decoded.Name = %q, want %q", decoded.Name, lang.Name)
+	}
+
+	// Lowering again after raising must fail again.
+	gts.MaxDecompressedBlobSize = 16
+	if _, err := gts.LoadLanguage(blob); !errors.Is(err, gts.ErrDecompressedBlobTooLarge) {
+		t.Fatalf("LoadLanguage after re-lowering MaxDecompressedBlobSize=16: err=%v, want ErrDecompressedBlobTooLarge", err)
+	}
+}
+
+func TestParserLoggerSaveRestoreIdentityAndNoChainGrowth(t *testing.T) {
+	lang := grammars.GoLanguage()
+	p := gts.NewParser(lang)
+
+	var nilParser *gts.Parser
+	if nilParser.Logger() != nil {
+		t.Fatal("nil Parser.Logger() != nil")
+	}
+
+	var baseCalls, otherCalls int
+	base := func(kind gts.ParserLogType, msg string) {
+		baseCalls++
+	}
+	other := func(kind gts.ParserLogType, msg string) {
+		otherCalls++
+	}
+	basePtr := reflect.ValueOf(base).Pointer()
+
+	p.SetLogger(base)
+	if got := p.Logger(); got == nil || reflect.ValueOf(got).Pointer() != basePtr {
+		t.Fatalf("initial Parser.Logger() did not preserve exact callback identity")
+	}
+
+	// Repeated save/replace/restore cycles must return the exact original
+	// callback and never nest forwarding closures.
+	for range 100 {
+		orig := p.Logger()
+		p.SetLogger(other)
+		p.SetLogger(orig)
+	}
+	if got := p.Logger(); got == nil || reflect.ValueOf(got).Pointer() != basePtr {
+		t.Fatalf("Parser.Logger() identity drifted after 100 save/restore cycles")
+	}
+
+	src := []byte("package p\nfunc f() int { return 1 }\n")
+	tree, err := p.Parse(src)
+	if err != nil {
+		t.Fatalf("Parse with restored logger: %v", err)
+	}
+	tree.Release()
+	if baseCalls == 0 {
+		t.Fatalf("restored base logger received 0 calls; want > 0")
+	}
+	if otherCalls != 0 {
+		t.Fatalf("replaced other logger received %d calls; want 0", otherCalls)
+	}
+
+	// Passing nil clears the logger cleanly.
+	prevCalls := baseCalls
+	p.SetLogger(nil)
+	if p.Logger() != nil {
+		t.Fatal("Parser.Logger() != nil after SetLogger(nil)")
+	}
+	tree, err = p.Parse(src)
+	if err != nil {
+		t.Fatalf("Parse after SetLogger(nil): %v", err)
+	}
+	tree.Release()
+	if baseCalls != prevCalls {
+		t.Fatalf("cleared logger received %d calls after SetLogger(nil); want 0", baseCalls-prevCalls)
+	}
+
+	// Verify WithParserPoolLogger preserves callback wiring on pooled parses.
+	poolCalls := 0
+	pool := gts.NewParserPool(lang, gts.WithParserPoolLogger(func(kind gts.ParserLogType, msg string) {
+		poolCalls++
+	}))
+	ptree, err := pool.Parse(src)
+	if err != nil {
+		t.Fatalf("ParserPool.Parse with logger: %v", err)
+	}
+	ptree.Release()
+	if poolCalls == 0 {
+		t.Fatal("WithParserPoolLogger callback received 0 calls; want > 0")
+	}
+}
+
+type publicResolvedScanner struct {
+	plusSym gts.Symbol
+}
+
+func (publicResolvedScanner) Create() any               { return nil }
+func (publicResolvedScanner) Destroy(any)               {}
+func (publicResolvedScanner) Serialize(any, []byte) int { return 0 }
+func (publicResolvedScanner) Deserialize(any, []byte)   {}
+func (s publicResolvedScanner) Scan(_ any, lexer *gts.ExternalLexer, valid []bool) bool {
+	if len(valid) == 0 || !valid[0] || lexer.EOF() || lexer.Lookahead() != '#' {
+		return false
+	}
+	lexer.Advance(false)
+	lexer.MarkEnd()
+	lexer.SetResultSymbol(s.plusSym)
+	return true
+}
+
+func TestPublicExternalScannerHostBridgeConsumerAndCapabilities(t *testing.T) {
+	srcLang := buildContractLanguage(nil)
+	resolver := gts.NewExternalSymbolResolver(srcLang)
+	if resolver.Count() != 1 {
+		t.Fatalf("ExternalSymbolResolver.Count() = %d, want 1", resolver.Count())
+	}
+	plusByIdx, ok := resolver.ByIndex(0)
+	if !ok || plusByIdx != gts.Symbol(2) {
+		t.Fatalf("ExternalSymbolResolver.ByIndex(0) = (%d, %v), want (2, true)", plusByIdx, ok)
+	}
+	plusByName, ok := resolver.ByName("plus")
+	if !ok || plusByName != plusByIdx {
+		t.Fatalf("ExternalSymbolResolver.ByName(\"plus\") = (%d, %v), want (%d, true)", plusByName, ok, plusByIdx)
+	}
+
+	sc := publicResolvedScanner{plusSym: plusByName}
+	srcLang.ExternalScanner = sc
+
+	// Direct RunExternalScanner through the public facade must allocate 0 times.
+	hashSrc := []byte("#")
+	lx := scanner.NewHostLexer[*gts.ExternalLexer](hashSrc, 0, 0, 0)
+	rawLx := scanner.UnwrapHostLexer(lx)
+	valid := []bool{true}
+	if !gts.RunExternalScanner(srcLang, nil, lx, valid) {
+		t.Fatal("RunExternalScanner returned false")
+	}
+	if !raceEnabled {
+		allocs := testing.AllocsPerRun(100, func() {
+			rawLx.Reset(hashSrc, 0, 0, 0)
+			if !gts.RunExternalScanner(srcLang, nil, lx, valid) {
+				t.Fatal("RunExternalScanner failed during alloc check")
+			}
+		})
+		if allocs != 0 {
+			t.Fatalf("public RunExternalScanner allocated %v times, want 0", allocs)
+		}
+	}
+
+	// Non-contiguous included ranges across the public hostExternalScanner bridge.
+	p := gts.NewParser(srcLang)
+	p.SetIncludedRanges([]gts.Range{
+		{StartPoint: gts.Point{Column: 3}, EndPoint: gts.Point{Column: 4}, StartByte: 3, EndByte: 4},
+		{StartPoint: gts.Point{Column: 8}, EndPoint: gts.Point{Column: 9}, StartByte: 8, EndByte: 9},
+		{StartPoint: gts.Point{Column: 13}, EndPoint: gts.Point{Column: 14}, StartByte: 13, EndByte: 14},
+	})
+	rangedTree, err := p.Parse([]byte("...1....#....2..."))
+	if err != nil {
+		t.Fatalf("included-range parse with public ExternalScanner: %v", err)
+	}
+	defer rangedTree.Release()
+	if root := rangedTree.RootNode(); root == nil || root.HasError() || root.ChildCount() != 3 {
+		t.Fatalf("unexpected ranged tree: root=%v hasError=%v children=%d", root, root != nil && root.HasError(), func() int {
+			if root == nil {
+				return -1
+			}
+			return root.ChildCount()
+		}())
+	} else {
+		if root.StartByte() != 3 || root.EndByte() != 14 {
+			t.Fatalf("ranged root bytes = %d..%d, want 3..14", root.StartByte(), root.EndByte())
+		}
+		if plus := root.Child(1); plus == nil || plus.StartByte() != 8 || plus.EndByte() != 9 {
+			t.Fatalf("ranged external token = %v, want 8..9", plus)
+		}
+	}
+
+	// AdaptExternalScannerByExternalOrder remapping an external token to a
+	// different external index and symbol ID through the public facade.
+	dstLang := buildContractLanguage(nil)
+	dstLang.Name = "contract_expr_remapped"
+	dstLang.SymbolCount = 5
+	dstLang.TokenCount = 4
+	dstLang.ExternalTokenCount = 2
+	dstLang.SymbolNames = []string{"EOF", "number", "unused_ext", "plus", "expression"}
+	dstLang.SymbolMetadata = []gts.SymbolMetadata{
+		{Name: "EOF"},
+		{Name: "number", Visible: true, Named: true},
+		{Name: "unused_ext", Visible: false, Named: false},
+		{Name: "plus", Visible: true, Named: false},
+		{Name: "expression", Visible: true, Named: true},
+	}
+	dstLang.ParseTable = [][]uint16{
+		{0, 0, 0, 0, 0},
+		{0, 1, 0, 0, 3},
+		{2, 2, 0, 2, 0},
+		{4, 0, 0, 3, 0},
+		{0, 5, 0, 0, 0},
+		{6, 6, 0, 6, 0},
+	}
+	dstLang.ParseActions = []gts.ParseActionEntry{
+		{},
+		{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 2}}},
+		{Actions: []gts.ParseAction{{Type: gts.ParseActionReduce, Symbol: 4, ChildCount: 1, ProductionID: 0}}},
+		{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 4}}},
+		{Actions: []gts.ParseAction{{Type: gts.ParseActionAccept}}},
+		{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 5}}},
+		{Actions: []gts.ParseAction{{Type: gts.ParseActionReduce, Symbol: 4, ChildCount: 3, ProductionID: 1}}},
+	}
+	dstLang.ExternalSymbols = []gts.Symbol{2, 3} // plus moved from idx 0/sym 2 to idx 1/sym 3
+	dstLang.ExternalLexStates = [][]bool{
+		{false, false},
+		{false, true},
+	}
+	adaptedScanner, ok := gts.AdaptExternalScannerByExternalOrder(srcLang, dstLang)
+	if !ok || adaptedScanner == nil {
+		t.Fatalf("AdaptExternalScannerByExternalOrder = (%v, %v), want non-nil, true", adaptedScanner, ok)
+	}
+	dstLang.ExternalScanner = adaptedScanner
+	remappedTree, err := gts.NewParser(dstLang).Parse([]byte("10#20"))
+	if err != nil {
+		t.Fatalf("Parse with remapped public ExternalScanner: %v", err)
+	}
+	defer remappedTree.Release()
+	if root := remappedTree.RootNode(); root == nil || root.HasError() || root.ChildCount() != 3 || root.Child(1).Symbol() != gts.Symbol(3) {
+		t.Fatalf("remapped parse failed: root=%v hasError=%v", root, root != nil && root.HasError())
+	}
+
+	// Real registered external scanner (Python) end-to-end through the public
+	// facade: full parse + 0-alloc unchanged incremental reparse.
+	pyLang := grammars.PythonLanguage()
+	pySrc := []byte("def greet(name):\n    if name:\n        return name\n    return ''\n")
+	pyParser := gts.NewParser(pyLang)
+	pyTree, err := pyParser.Parse(pySrc)
+	if err != nil {
+		t.Fatalf("Parse Python: %v", err)
+	}
+	defer pyTree.Release()
+	if pyTree.RootNode() == nil || pyTree.RootNode().HasError() {
+		t.Fatal("Python parse produced error tree")
+	}
+	if !raceEnabled {
+		allocs := testing.AllocsPerRun(50, func() {
+			same, err := pyParser.ParseIncremental(pySrc, pyTree)
+			if err != nil || same != pyTree {
+				t.Fatalf("Python no-edit reparse failed: same=%v err=%v", same == pyTree, err)
+			}
+		})
+		if allocs != 0 {
+			t.Fatalf("Python unchanged ParseIncremental allocated %v times, want 0", allocs)
+		}
 	}
 }

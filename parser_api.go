@@ -243,7 +243,7 @@ type Parser struct {
 }
 
 var (
-	_ [unsafe.Offsetof(Parser{}.raw)]struct{}
+	_ [0]struct{}                        = [unsafe.Offsetof(Parser{}.raw)]struct{}{}
 	_ [unsafe.Sizeof(Parser{})]struct{}  = [unsafe.Sizeof(engine.Parser{})]struct{}{}
 	_ [unsafe.Alignof(Parser{})]struct{} = [unsafe.Alignof(engine.Parser{})]struct{}{}
 )
@@ -268,8 +268,13 @@ func (p *Parser) Language() *Language {
 
 // Logger returns the currently configured parser debug logger.
 func (p *Parser) Logger() ParserLogger {
-	r0 := (*engine.Parser)(unsafe.Pointer(p)).Logger()
-	return unwrapParserLogger(r0)
+	ep := (*engine.Parser)(unsafe.Pointer(p))
+	if host := ep.HostLogger(); host != nil {
+		if fn, ok := host.(ParserLogger); ok {
+			return fn
+		}
+	}
+	return unwrapParserLogger(ep.Logger())
 }
 
 // MemoryBudgetBytes returns the value set by SetMemoryBudgetBytes. Zero means
@@ -495,7 +500,11 @@ func (p *Parser) SetIncludedUTF16Ranges(source []uint16, ranges []UTF16Range) bo
 
 // SetLogger installs a parser debug logger. Pass nil to disable logging.
 func (p *Parser) SetLogger(logger ParserLogger) {
-	(*engine.Parser)(unsafe.Pointer(p)).SetLogger(wrapParserLogger(logger))
+	var host any
+	if logger != nil {
+		host = logger
+	}
+	(*engine.Parser)(unsafe.Pointer(p)).SetHostLogger(host, wrapParserLogger(logger))
 }
 
 // SetMemoryBudgetBytes sets a fixed per-parse memory budget for later parse
@@ -564,7 +573,7 @@ type ParserPool struct {
 }
 
 var (
-	_ [unsafe.Offsetof(ParserPool{}.raw)]struct{}
+	_ [0]struct{}                            = [unsafe.Offsetof(ParserPool{}.raw)]struct{}{}
 	_ [unsafe.Sizeof(ParserPool{})]struct{}  = [unsafe.Sizeof(engine.ParserPool{})]struct{}{}
 	_ [unsafe.Alignof(ParserPool{})]struct{} = [unsafe.Alignof(engine.ParserPool{})]struct{}{}
 )
@@ -733,7 +742,11 @@ func WithParserPoolIncludedRanges(ranges []Range) ParserPoolOption {
 
 // WithParserPoolLogger sets the logger applied to pooled parser instances.
 func WithParserPoolLogger(logger ParserLogger) ParserPoolOption {
-	opt := engine.WithParserPoolLogger(wrapParserLogger(logger))
+	var host any
+	if logger != nil {
+		host = logger
+	}
+	opt := engine.WithParserPoolHostLogger(host, wrapParserLogger(logger))
 	return func(cfg *parserPoolConfig) {
 		if cfg != nil {
 			opt(&cfg.raw)

@@ -85,18 +85,21 @@ var engineInternalExports = map[string]bool{
 	"UnwrapHostLanguage":               true,
 	"UnwrapHostScanner":                true,
 	"WalkCoreTree":                     true,
+	"WithParserPoolHostLogger":         true,
 	"WrapHostScanner":                  true,
 }
 
 // engineInternalMethods are methods on exported engine types that are strictly
 // for internal/engine <-> root bridging and must NOT be emitted on root types.
 var engineInternalMethods = map[string]bool{
-	"Language.BindHost":             true,
-	"Language.HostPtr":              true,
-	"Language.StandaloneFields":     true,
-	"Parser.ParseWithConfig":        true,
-	"Parser.ParseWithStrictConfig":  true,
-	"ParserPool.ParseWithConfig":    true,
+	"Language.BindHost":                true,
+	"Language.HostPtr":                 true,
+	"Language.StandaloneFields":        true,
+	"Parser.HostLogger":                true,
+	"Parser.ParseWithConfig":           true,
+	"Parser.ParseWithStrictConfig":     true,
+	"Parser.SetHostLogger":             true,
+	"ParserPool.ParseWithConfig":       true,
 	"ParserPool.ParseWithStrictConfig": true,
 }
 
@@ -707,10 +710,14 @@ func (g *generator) generateFile(filename string) ([]byte, error) {
 		case isStructType(named.Underlying()):
 			needEngine = true
 			if name == "HighlighterInjectionSpec" {
-				g.emitStructType(&body, name, named.Underlying().(*types.Struct), imports, false)
+				if err := g.emitStructType(&body, name, named.Underlying().(*types.Struct), imports, false); err != nil {
+					return nil, fmt.Errorf("struct %s: %w", name, err)
+				}
 			} else {
 				needUnsafe = true
-				g.emitStructType(&body, name, named.Underlying().(*types.Struct), imports, true)
+				if err := g.emitStructType(&body, name, named.Underlying().(*types.Struct), imports, true); err != nil {
+					return nil, fmt.Errorf("struct %s: %w", name, err)
+				}
 			}
 		default:
 			return nil, fmt.Errorf("unsupported type kind for %s: %T", name, named.Underlying())
@@ -809,7 +816,7 @@ func isStructType(t types.Type) bool    { _, ok := t.(*types.Struct); return ok 
 
 func (g *generator) emitOpaqueAssertions(b *bytes.Buffer, name string) {
 	fmt.Fprintf(b, "var (\n")
-	fmt.Fprintf(b, "\t_ [unsafe.Offsetof(%s{}.raw)]struct{}\n", name)
+	fmt.Fprintf(b, "\t_ [0]struct{} = [unsafe.Offsetof(%s{}.raw)]struct{}{}\n", name)
 	fmt.Fprintf(b, "\t_ [unsafe.Sizeof(%s{})]struct{} = [unsafe.Sizeof(engine.%s{})]struct{}{}\n", name, name)
 	fmt.Fprintf(b, "\t_ [unsafe.Alignof(%s{})]struct{} = [unsafe.Alignof(engine.%s{})]struct{}{}\n", name, name)
 	fmt.Fprintf(b, ")\n\n")
@@ -865,7 +872,7 @@ type ExternalLexer struct {
 }
 
 var (
-	_ [unsafe.Offsetof(ExternalLexer{}.raw)]struct{}
+	_ [0]struct{}                               = [unsafe.Offsetof(ExternalLexer{}.raw)]struct{}{}
 	_ [unsafe.Sizeof(ExternalLexer{})]struct{}  = [unsafe.Sizeof(scanner.Lexer{})]struct{}{}
 	_ [unsafe.Alignof(ExternalLexer{})]struct{} = [unsafe.Alignof(scanner.Lexer{})]struct{}{}
 )
@@ -978,7 +985,7 @@ func (g *generator) emitLanguageTypeAndHost(b *bytes.Buffer, imports map[string]
 
 	// Emit lexModeStart facade for Language.LexModeStarts() []lexModeStart
 	b.WriteString("type lexModeStart struct {\n\traw engine.LexModeStart\n}\n\n")
-	b.WriteString("var (\n\t_ [unsafe.Offsetof(lexModeStart{}.raw)]struct{}\n\t_ [unsafe.Sizeof(lexModeStart{})]struct{} = [unsafe.Sizeof(engine.LexModeStart{})]struct{}{}\n\t_ [unsafe.Alignof(lexModeStart{})]struct{} = [unsafe.Alignof(engine.LexModeStart{})]struct{}{}\n)\n\n")
+	b.WriteString("var (\n\t_ [0]struct{} = [unsafe.Offsetof(lexModeStart{}.raw)]struct{}{}\n\t_ [unsafe.Sizeof(lexModeStart{})]struct{} = [unsafe.Sizeof(engine.LexModeStart{})]struct{}{}\n\t_ [unsafe.Alignof(lexModeStart{})]struct{} = [unsafe.Alignof(engine.LexModeStart{})]struct{}{}\n)\n\n")
 
 	// Emit LanguageHost registration generated directly from engine.LanguageFields!
 	b.WriteString("func init() {\n")
@@ -1030,7 +1037,10 @@ func (g *generator) emitLanguageTypeAndHost(b *bytes.Buffer, imports map[string]
 			b.WriteString("\t\t},\n")
 		default:
 			engTypeStr := g.engineTypeExpr(f.Type())
-			conv := g.toEngineExpr("(*Language)(host)."+pubField, f.Type())
+			conv, err := g.toEngineExpr("(*Language)(host)."+pubField, f.Type())
+			if err != nil {
+				return fmt.Errorf("LanguageHost.%s: %w", engField, err)
+			}
 			fmt.Fprintf(b, "\t\t%s: func(host unsafe.Pointer) %s { return %s },\n", engField, engTypeStr, conv)
 		}
 	}
@@ -1067,7 +1077,10 @@ func (g *generator) emitLanguageTypeAndHost(b *bytes.Buffer, imports map[string]
 			b.WriteString("\t\tLargeStateGotos: lsg,\n")
 			continue
 		}
-		conv := g.fromEngineExprWithUnsafe("f."+engField, f.Type(), &unused)
+		conv, err := g.fromEngineExprWithUnsafe("f."+engField, f.Type(), &unused)
+		if err != nil {
+			return fmt.Errorf("encodeFieldsLanguageGob.%s: %w", engField, err)
+		}
 		fmt.Fprintf(b, "\t\t%s: %s,\n", pubField, conv)
 	}
 	b.WriteString("\t}\n")
@@ -1097,7 +1110,15 @@ func (g *generator) emitFuncType(b *bytes.Buffer, name string, sig *types.Signat
 	fmt.Fprintf(b, "type %s func%s\n\n", name, g.rootSigExpr(sig, imports))
 }
 
-func (g *generator) emitStructType(b *bytes.Buffer, name string, st *types.Struct, imports map[string]bool, layoutAssert bool) {
+func (g *generator) emitStructType(b *bytes.Buffer, name string, st *types.Struct, imports map[string]bool, layoutAssert bool) error {
+	if layoutAssert {
+		for i := 0; i < st.NumFields(); i++ {
+			f := st.Field(i)
+			if bad, ok := g.nestedHostAdaptedType(f.Type(), nil); ok {
+				return fmt.Errorf("layout-cast struct %s field %s contains host-adapted type %s", name, f.Name(), bad)
+			}
+		}
+	}
 	fmt.Fprintf(b, "type %s struct {\n", name)
 	type fieldPair struct {
 		rootName string
@@ -1140,6 +1161,7 @@ func (g *generator) emitStructType(b *bytes.Buffer, name string, st *types.Struc
 		}
 		fmt.Fprintf(b, ")\n\n")
 	}
+	return nil
 }
 
 func (g *generator) rootTypeExpr(t types.Type, imports map[string]bool) string {
@@ -1307,6 +1329,22 @@ func (g *generator) emitMethod(b *bytes.Buffer, typeName string, m *types.Func, 
 	retDecl := g.buildResultList(sig, imports)
 	fmt.Fprintf(b, "func (%s %s) %s(%s)%s {\n", recvName, recvType, m.Name(), paramDecls, retDecl)
 
+	// Special logger methods that preserve root ParserLogger identity across
+	// save/replace/restore cycles without growing nested forwarding closures.
+	if typeName == "Parser" && m.Name() == "SetLogger" {
+		*needUnsafe = true
+		fmt.Fprintf(b, "\tvar host any\n\tif %s != nil {\n\t\thost = %s\n\t}\n", paramNames[0], paramNames[0])
+		fmt.Fprintf(b, "\t%s.SetHostLogger(host, wrapParserLogger(%s))\n}\n\n", g.recvToEngine(recvName, typeName, recvPtr), paramNames[0])
+		return nil
+	}
+	if typeName == "Parser" && m.Name() == "Logger" {
+		*needUnsafe = true
+		fmt.Fprintf(b, "\tep := %s\n", g.recvToEngine(recvName, typeName, recvPtr))
+		fmt.Fprintf(b, "\tif host := ep.HostLogger(); host != nil {\n\t\tif fn, ok := host.(ParserLogger); ok {\n\t\t\treturn fn\n\t\t}\n\t}\n")
+		fmt.Fprintf(b, "\treturn unwrapParserLogger(ep.Logger())\n}\n\n")
+		return nil
+	}
+
 	// Special option-taking methods (ParseWith, ParseWithStrict)
 	if (typeName == "Parser" || typeName == "ParserPool") && (m.Name() == "ParseWith" || m.Name() == "ParseWithStrict") {
 		*needUnsafe = true
@@ -1413,9 +1451,19 @@ func (g *generator) emitFunc(b *bytes.Buffer, fn *types.Func, imports map[string
 }
 
 func (g *generator) emitOptionConstructor(b *bytes.Buffer, funcName, optName string, sig *types.Signature, paramNames []string, needUnsafe *bool) error {
+	if funcName == "WithParserPoolLogger" {
+		fmt.Fprintf(b, "\tvar host any\n\tif %s != nil {\n\t\thost = %s\n\t}\n", paramNames[0], paramNames[0])
+		fmt.Fprintf(b, "\topt := engine.WithParserPoolHostLogger(host, wrapParserLogger(%s))\n", paramNames[0])
+		fmt.Fprintf(b, "\treturn func(cfg *parserPoolConfig) {\n\t\tif cfg != nil {\n\t\t\topt(&cfg.raw)\n\t\t}\n\t}\n}\n\n")
+		return nil
+	}
 	var args []string
 	for i := 0; i < sig.Params().Len(); i++ {
-		args = append(args, g.toEngineExprWithUnsafe(paramNames[i], sig.Params().At(i).Type(), needUnsafe))
+		arg, err := g.toEngineExprWithUnsafe(paramNames[i], sig.Params().At(i).Type(), needUnsafe)
+		if err != nil {
+			return fmt.Errorf("%s param %d: %w", funcName, i, err)
+		}
+		args = append(args, arg)
 	}
 	target := map[string]string{
 		"ParseOption":       "cfg *parseConfig",
@@ -1464,7 +1512,11 @@ func (g *generator) recvToEngine(recvName, typeName string, recvPtr bool) string
 func (g *generator) emitForwardBody(b *bytes.Buffer, callTarget string, sig *types.Signature, paramNames []string, needUnsafe *bool) error {
 	var args []string
 	for i := 0; i < sig.Params().Len(); i++ {
-		args = append(args, g.toEngineExprWithUnsafe(paramNames[i], sig.Params().At(i).Type(), needUnsafe))
+		arg, err := g.toEngineExprWithUnsafe(paramNames[i], sig.Params().At(i).Type(), needUnsafe)
+		if err != nil {
+			return fmt.Errorf("param %d (%s): %w", i, paramNames[i], err)
+		}
+		args = append(args, arg)
 	}
 	callExpr := fmt.Sprintf("%s(%s)", callTarget, strings.Join(args, ", "))
 	res := sig.Results()
@@ -1476,7 +1528,11 @@ func (g *generator) emitForwardBody(b *bytes.Buffer, callTarget string, sig *typ
 	for i := 0; i < res.Len(); i++ {
 		rv := fmt.Sprintf("r%d", i)
 		retVars = append(retVars, rv)
-		retExprs = append(retExprs, g.fromEngineExprWithUnsafe(rv, res.At(i).Type(), needUnsafe))
+		retExpr, err := g.fromEngineExprWithUnsafe(rv, res.At(i).Type(), needUnsafe)
+		if err != nil {
+			return fmt.Errorf("result %d: %w", i, err)
+		}
+		retExprs = append(retExprs, retExpr)
 	}
 	fmt.Fprintf(b, "\t%s := %s\n", strings.Join(retVars, ", "), callExpr)
 	fmt.Fprintf(b, "\treturn %s\n}\n\n", strings.Join(retExprs, ", "))
@@ -1529,144 +1585,370 @@ func (g *generator) buildResultList(sig *types.Signature, imports map[string]boo
 	return " (" + strings.Join(parts, ", ") + ")"
 }
 
-func (g *generator) toEngineExpr(expr string, t types.Type) string {
+var hostAdaptedNamedTypes = map[string]bool{
+	"Language":                 true,
+	"ExternalScanner":          true,
+	"TokenSource":              true,
+	"TokenSourceFactory":       true,
+	"ParserLogger":             true,
+	"HighlighterInjectionSpec": true,
+}
+
+// nestedHostAdaptedType reports whether t (or any element/key/field/parameter
+// inside t) contains a type that requires host-side adaptation rather than
+// zero-cost layout casting (unsafe.Pointer / sliceCast / valueCast).
+func (g *generator) nestedHostAdaptedType(t types.Type, seen map[types.Type]bool) (string, bool) {
+	if t == nil {
+		return "", false
+	}
+	if seen == nil {
+		seen = map[types.Type]bool{}
+	}
+	if seen[t] {
+		return "", false
+	}
+	seen[t] = true
+	switch x := t.(type) {
+	case *types.Basic:
+		return "", false
+	case *types.Alias:
+		if x.Obj().Name() == "any" && x.Obj().Pkg() == nil {
+			return "", false
+		}
+		return g.nestedHostAdaptedType(types.Unalias(x), seen)
+	case *types.Pointer:
+		return g.nestedHostAdaptedType(x.Elem(), seen)
+	case *types.Slice:
+		return g.nestedHostAdaptedType(x.Elem(), seen)
+	case *types.Array:
+		return g.nestedHostAdaptedType(x.Elem(), seen)
+	case *types.Chan:
+		if g.needsCast(x.Elem()) {
+			return x.String(), true
+		}
+		return g.nestedHostAdaptedType(x.Elem(), seen)
+	case *types.Map:
+		if g.needsCast(x.Key()) || g.needsCast(x.Elem()) {
+			return x.String(), true
+		}
+		if bad, ok := g.nestedHostAdaptedType(x.Key(), seen); ok {
+			return bad, true
+		}
+		return g.nestedHostAdaptedType(x.Elem(), seen)
+	case *types.Struct:
+		for i := 0; i < x.NumFields(); i++ {
+			if bad, ok := g.nestedHostAdaptedType(x.Field(i).Type(), seen); ok {
+				return bad, true
+			}
+		}
+		return "", false
+	case *types.Signature:
+		for i := 0; i < x.Params().Len(); i++ {
+			pt := x.Params().At(i).Type()
+			if g.needsCast(pt) {
+				return pt.String(), true
+			}
+			if bad, ok := g.nestedHostAdaptedType(pt, seen); ok {
+				return bad, true
+			}
+		}
+		for i := 0; i < x.Results().Len(); i++ {
+			rt := x.Results().At(i).Type()
+			if g.needsCast(rt) {
+				return rt.String(), true
+			}
+			if bad, ok := g.nestedHostAdaptedType(rt, seen); ok {
+				return bad, true
+			}
+		}
+		return "", false
+	case *types.Interface:
+		for i := 0; i < x.NumMethods(); i++ {
+			if bad, ok := g.nestedHostAdaptedType(x.Method(i).Type(), seen); ok {
+				return bad, true
+			}
+		}
+		return "", false
+	case *types.Named:
+		if x.Obj().Pkg() == nil && x.Obj().Name() == "error" {
+			return "error", true
+		}
+		if x.Obj().Pkg() != g.engPkg {
+			return "", false
+		}
+		name := x.Obj().Name()
+		if hostAdaptedNamedTypes[name] {
+			return name, true
+		}
+		if opaqueHandles[name] {
+			return "", false
+		}
+		return g.nestedHostAdaptedType(x.Underlying(), seen)
+	default:
+		return "", false
+	}
+}
+
+func (g *generator) toEngineExpr(expr string, t types.Type) (string, error) {
 	dummy := false
 	return g.toEngineExprWithUnsafe(expr, t, &dummy)
 }
 
-func (g *generator) toEngineExprWithUnsafe(expr string, t types.Type, needUnsafe *bool) string {
+func (g *generator) toEngineExprWithUnsafe(expr string, t types.Type, needUnsafe *bool) (string, error) {
 	switch x := t.(type) {
 	case *types.Basic:
-		return expr
+		return expr, nil
 	case *types.Alias:
 		if x.Obj().Name() == "any" && x.Obj().Pkg() == nil {
-			return expr
+			return expr, nil
 		}
 		return g.toEngineExprWithUnsafe(expr, types.Unalias(x), needUnsafe)
 	case *types.Interface:
-		return expr
+		if bad, ok := g.nestedHostAdaptedType(x, nil); ok {
+			return "", fmt.Errorf("unsupported interface containing host-adapted type %s (%s)", bad, t)
+		}
+		return expr, nil
 	case *types.Array:
-		return expr
+		if bad, ok := g.nestedHostAdaptedType(x.Elem(), nil); ok {
+			return "", fmt.Errorf("cannot layout-cast array containing host-adapted type %s (%s)", bad, t)
+		}
+		if g.needsCast(x.Elem()) {
+			return "", fmt.Errorf("cannot layout-cast array of engine type (%s)", t)
+		}
+		return expr, nil
+	case *types.Map:
+		if bad, ok := g.nestedHostAdaptedType(x, nil); ok {
+			return "", fmt.Errorf("cannot layout-cast map containing host-adapted type %s (%s)", bad, t)
+		}
+		if g.needsCast(x.Key()) || g.needsCast(x.Elem()) {
+			return "", fmt.Errorf("cannot layout-cast map with engine key/value type (%s)", t)
+		}
+		return expr, nil
+	case *types.Chan:
+		if bad, ok := g.nestedHostAdaptedType(x.Elem(), nil); ok {
+			return "", fmt.Errorf("cannot layout-cast chan containing host-adapted type %s (%s)", bad, t)
+		}
+		if g.needsCast(x.Elem()) {
+			return "", fmt.Errorf("cannot layout-cast chan of engine type (%s)", t)
+		}
+		return expr, nil
+	case *types.Struct:
+		if bad, ok := g.nestedHostAdaptedType(x, nil); ok {
+			return "", fmt.Errorf("cannot layout-cast anonymous struct containing host-adapted type %s (%s)", bad, t)
+		}
+		if g.needsCast(x) {
+			return "", fmt.Errorf("cannot layout-cast anonymous struct referencing engine type (%s)", t)
+		}
+		return expr, nil
 	case *types.Pointer:
 		if named, ok := x.Elem().(*types.Named); ok && named.Obj().Pkg() == g.engPkg {
 			if named.Obj().Name() == "Language" {
-				return expr + ".engine()"
+				return expr + ".engine()", nil
+			}
+			if hostAdaptedNamedTypes[named.Obj().Name()] {
+				return "", fmt.Errorf("cannot unsafe-cast pointer to host-adapted type %s (%s)", named.Obj().Name(), t)
+			}
+			if bad, ok := g.nestedHostAdaptedType(named, nil); ok {
+				return "", fmt.Errorf("cannot unsafe-cast pointer containing host-adapted type %s (%s)", bad, t)
 			}
 			*needUnsafe = true
-			return fmt.Sprintf("(*engine.%s)(unsafe.Pointer(%s))", named.Obj().Name(), expr)
+			return fmt.Sprintf("(*engine.%s)(unsafe.Pointer(%s))", named.Obj().Name(), expr), nil
 		}
-		return expr
+		if bad, ok := g.nestedHostAdaptedType(x.Elem(), nil); ok {
+			return "", fmt.Errorf("cannot unsafe-cast nested pointer containing host-adapted type %s (%s)", bad, t)
+		}
+		if g.needsCast(x.Elem()) {
+			return "", fmt.Errorf("cannot unsafe-cast pointer to composite engine type (%s)", t)
+		}
+		return expr, nil
 	case *types.Slice:
+		if bad, ok := g.nestedHostAdaptedType(x.Elem(), nil); ok {
+			return "", fmt.Errorf("cannot sliceCast slice containing host-adapted type %s (%s)", bad, t)
+		}
 		if g.needsCast(x.Elem()) {
 			*needUnsafe = true
-			return fmt.Sprintf("sliceCast[%s, %s](%s)", g.rootTypeExpr(x.Elem(), map[string]bool{}), g.engineTypeExpr(x.Elem()), expr)
+			return fmt.Sprintf("sliceCast[%s, %s](%s)", g.rootTypeExpr(x.Elem(), map[string]bool{}), g.engineTypeExpr(x.Elem()), expr), nil
 		}
-		return expr
+		return expr, nil
 	case *types.Signature:
 		// Progress callback: func(ParseState) bool
 		if x.Params().Len() == 1 && x.Results().Len() == 1 {
 			if pn, ok := x.Params().At(0).Type().(*types.Named); ok && pn.Obj().Pkg() == g.engPkg && pn.Obj().Name() == "ParseState" {
-				return fmt.Sprintf("wrapProgressCallback(%s)", expr)
+				return fmt.Sprintf("wrapProgressCallback(%s)", expr), nil
 			}
 		}
 		// Simple token source factory: func(source []byte) TokenSource
 		if x.Params().Len() == 1 && x.Results().Len() == 1 {
 			if rn, ok := x.Results().At(0).Type().(*types.Named); ok && rn.Obj().Pkg() == g.engPkg && rn.Obj().Name() == "TokenSource" {
-				return fmt.Sprintf("wrapSimpleTokenSourceFactory(%s)", expr)
+				return fmt.Sprintf("wrapSimpleTokenSourceFactory(%s)", expr), nil
 			}
 		}
-		return expr
+		if bad, ok := g.nestedHostAdaptedType(x, nil); ok {
+			return "", fmt.Errorf("unsupported func signature referencing host-adapted or engine type %s (%s)", bad, t)
+		}
+		return expr, nil
 	case *types.Named:
 		if x.Obj().Pkg() != g.engPkg {
-			return expr
+			return expr, nil
 		}
 		name := x.Obj().Name()
 		switch name {
 		case "ExternalScanner":
-			return fmt.Sprintf("wrapExternalScanner(%s)", expr)
+			return fmt.Sprintf("wrapExternalScanner(%s)", expr), nil
 		case "TokenSource":
-			return fmt.Sprintf("wrapTokenSource(%s)", expr)
+			return fmt.Sprintf("wrapTokenSource(%s)", expr), nil
 		case "TokenSourceFactory":
-			return fmt.Sprintf("wrapTokenSourceFactory(%s)", expr)
+			return fmt.Sprintf("wrapTokenSourceFactory(%s)", expr), nil
 		case "ParserLogger":
-			return fmt.Sprintf("wrapParserLogger(%s)", expr)
+			return fmt.Sprintf("wrapParserLogger(%s)", expr), nil
 		case "HighlighterInjectionSpec":
-			return fmt.Sprintf("wrapHighlighterInjectionSpec(%s)", expr)
+			return fmt.Sprintf("wrapHighlighterInjectionSpec(%s)", expr), nil
+		case "Language":
+			return "", fmt.Errorf("cannot pass Language by value (%s)", t)
 		}
 		if isBasicType(x.Underlying()) {
-			return fmt.Sprintf("engine.%s(%s)", name, expr)
+			return fmt.Sprintf("engine.%s(%s)", name, expr), nil
 		}
 		if opaqueHandles[name] {
-			return expr + ".raw"
+			return expr + ".raw", nil
+		}
+		if bad, ok := g.nestedHostAdaptedType(x.Underlying(), nil); ok {
+			return "", fmt.Errorf("cannot valueCast %s containing host-adapted type %s", name, bad)
 		}
 		*needUnsafe = true
-		return fmt.Sprintf("valueCast[%s, engine.%s](%s)", name, name, expr)
+		return fmt.Sprintf("valueCast[%s, engine.%s](%s)", name, name, expr), nil
 	default:
-		return expr
+		return expr, nil
 	}
 }
 
-func (g *generator) fromEngineExprWithUnsafe(expr string, t types.Type, needUnsafe *bool) string {
+func (g *generator) fromEngineExprWithUnsafe(expr string, t types.Type, needUnsafe *bool) (string, error) {
 	switch x := t.(type) {
 	case *types.Basic:
-		return expr
+		return expr, nil
 	case *types.Alias:
 		if x.Obj().Name() == "any" && x.Obj().Pkg() == nil {
-			return expr
+			return expr, nil
 		}
 		return g.fromEngineExprWithUnsafe(expr, types.Unalias(x), needUnsafe)
 	case *types.Array:
-		return expr
+		if bad, ok := g.nestedHostAdaptedType(x.Elem(), nil); ok {
+			return "", fmt.Errorf("cannot layout-cast array containing host-adapted type %s (%s)", bad, t)
+		}
+		if g.needsCast(x.Elem()) {
+			return "", fmt.Errorf("cannot layout-cast array of engine type (%s)", t)
+		}
+		return expr, nil
+	case *types.Map:
+		if bad, ok := g.nestedHostAdaptedType(x, nil); ok {
+			return "", fmt.Errorf("cannot layout-cast map containing host-adapted type %s (%s)", bad, t)
+		}
+		if g.needsCast(x.Key()) || g.needsCast(x.Elem()) {
+			return "", fmt.Errorf("cannot layout-cast map with engine key/value type (%s)", t)
+		}
+		return expr, nil
+	case *types.Chan:
+		if bad, ok := g.nestedHostAdaptedType(x.Elem(), nil); ok {
+			return "", fmt.Errorf("cannot layout-cast chan containing host-adapted type %s (%s)", bad, t)
+		}
+		if g.needsCast(x.Elem()) {
+			return "", fmt.Errorf("cannot layout-cast chan of engine type (%s)", t)
+		}
+		return expr, nil
 	case *types.Pointer:
 		if named, ok := x.Elem().(*types.Named); ok && named.Obj().Pkg() == g.engPkg {
 			if named.Obj().Name() == "Language" {
-				return fmt.Sprintf("wrapLanguage(%s)", expr)
+				return fmt.Sprintf("wrapLanguage(%s)", expr), nil
+			}
+			if hostAdaptedNamedTypes[named.Obj().Name()] {
+				return "", fmt.Errorf("cannot unsafe-cast pointer to host-adapted type %s (%s)", named.Obj().Name(), t)
+			}
+			if bad, ok := g.nestedHostAdaptedType(named, nil); ok {
+				return "", fmt.Errorf("cannot unsafe-cast pointer containing host-adapted type %s (%s)", bad, t)
 			}
 			*needUnsafe = true
-			return fmt.Sprintf("(*%s)(unsafe.Pointer(%s))", named.Obj().Name(), expr)
+			return fmt.Sprintf("(*%s)(unsafe.Pointer(%s))", named.Obj().Name(), expr), nil
 		}
-		return expr
+		if bad, ok := g.nestedHostAdaptedType(x.Elem(), nil); ok {
+			return "", fmt.Errorf("cannot unsafe-cast nested pointer containing host-adapted type %s (%s)", bad, t)
+		}
+		if g.needsCast(x.Elem()) {
+			return "", fmt.Errorf("cannot unsafe-cast pointer to composite engine type (%s)", t)
+		}
+		return expr, nil
 	case *types.Slice:
+		if bad, ok := g.nestedHostAdaptedType(x.Elem(), nil); ok {
+			return "", fmt.Errorf("cannot sliceCast slice containing host-adapted type %s (%s)", bad, t)
+		}
 		if g.needsCast(x.Elem()) {
 			*needUnsafe = true
-			return fmt.Sprintf("sliceCast[%s, %s](%s)", g.engineTypeExpr(x.Elem()), g.rootTypeExpr(x.Elem(), map[string]bool{}), expr)
+			return fmt.Sprintf("sliceCast[%s, %s](%s)", g.engineTypeExpr(x.Elem()), g.rootTypeExpr(x.Elem(), map[string]bool{}), expr), nil
 		}
-		return expr
+		return expr, nil
 	case *types.Named:
 		if x.Obj().Pkg() == nil && x.Obj().Name() == "error" {
-			return fmt.Sprintf("wrapEngineError(%s)", expr)
+			return fmt.Sprintf("wrapEngineError(%s)", expr), nil
 		}
 		if x.Obj().Pkg() != g.engPkg {
-			return expr
+			return expr, nil
 		}
 		name := x.Obj().Name()
 		switch name {
 		case "ExternalScanner":
-			return fmt.Sprintf("unwrapExternalScanner(%s)", expr)
+			return fmt.Sprintf("unwrapExternalScanner(%s)", expr), nil
 		case "ParserLogger":
-			return fmt.Sprintf("unwrapParserLogger(%s)", expr)
+			return fmt.Sprintf("unwrapParserLogger(%s)", expr), nil
+		case "Language", "TokenSource", "TokenSourceFactory", "HighlighterInjectionSpec":
+			return "", fmt.Errorf("unsupported return of host-adapted type %s (%s)", name, t)
 		}
 		if isBasicType(x.Underlying()) {
-			return fmt.Sprintf("%s(%s)", name, expr)
+			return fmt.Sprintf("%s(%s)", name, expr), nil
 		}
 		if opaqueHandles[name] {
-			return fmt.Sprintf("%s{raw: %s}", name, expr)
+			return fmt.Sprintf("%s{raw: %s}", name, expr), nil
+		}
+		if bad, ok := g.nestedHostAdaptedType(x.Underlying(), nil); ok {
+			return "", fmt.Errorf("cannot valueCast %s containing host-adapted type %s", name, bad)
 		}
 		*needUnsafe = true
-		return fmt.Sprintf("valueCast[engine.%s, %s](%s)", name, name, expr)
+		return fmt.Sprintf("valueCast[engine.%s, %s](%s)", name, name, expr), nil
 	default:
-		return expr
+		if bad, ok := g.nestedHostAdaptedType(t, nil); ok {
+			return "", fmt.Errorf("unsupported return containing host-adapted type %s (%s)", bad, t)
+		}
+		if g.needsCast(t) {
+			return "", fmt.Errorf("unsupported return referencing engine type (%s)", t)
+		}
+		return expr, nil
 	}
 }
 
 func (g *generator) needsCast(t types.Type) bool {
 	switch x := t.(type) {
-	case *types.Basic, *types.Array:
+	case *types.Basic:
 		return false
+	case *types.Alias:
+		if x.Obj().Name() == "any" && x.Obj().Pkg() == nil {
+			return false
+		}
+		return g.needsCast(types.Unalias(x))
+	case *types.Array:
+		return g.needsCast(x.Elem())
 	case *types.Slice:
 		return g.needsCast(x.Elem())
 	case *types.Pointer:
 		return g.needsCast(x.Elem())
+	case *types.Chan:
+		return g.needsCast(x.Elem())
+	case *types.Map:
+		return g.needsCast(x.Key()) || g.needsCast(x.Elem())
+	case *types.Struct:
+		for i := 0; i < x.NumFields(); i++ {
+			if g.needsCast(x.Field(i).Type()) {
+				return true
+			}
+		}
+		return false
 	case *types.Named:
 		return x.Obj().Pkg() == g.engPkg
 	default:

@@ -471,3 +471,101 @@ func TestHasPrefixMatch(t *testing.T) {
 		t.Fatal("did not expect a prefix match for TestDelta")
 	}
 }
+
+func TestAuditWorkflowFileScopesExplicitPackageSelectors(t *testing.T) {
+	byPackage := map[string]map[string]bool{
+		".":               {"TestInRoot": true},
+		"internal/engine": {"TestInEngine": true},
+		"grammars":        {"TestInGrammars": true},
+		"cgo_harness":     {"TestInCgoHarness": true},
+		"otherpkg":        {"TestInOther": true},
+	}
+	defined := map[string]bool{
+		"TestInRoot":       true,
+		"TestInEngine":     true,
+		"TestInGrammars":   true,
+		"TestInCgoHarness": true,
+		"TestInOther":      true,
+	}
+	sorted := sortedKeys(defined)
+
+	passWorkflow := []byte(`
+jobs:
+  scoped_pass:
+    steps:
+      - run: go test ./internal/engine -run '^TestInEngine$' -count=1
+      - run: go test ./grammars/ -tags gotreesitter_no_copyleft -run '^TestInGrammars$' -count=1
+      - run: |
+          bash cgo_harness/docker/run_parity_in_docker.sh \
+            -- "cd /workspace/cgo_harness && go test -tags 'a b' -run '^TestInCgoHarness$' -count=1 ."
+      - working-directory: cgo_harness
+        run: go test . -run '^TestInCgoHarness$' -count=1
+      - run: go test ./internal/engine ./grammars -run '^(TestInEngine|TestInGrammars)$' -count=1
+      - run: bash cgo_harness/docker/run_parity_in_docker.sh --run '^TestInCgoHarness$'
+`)
+	findings, checked, err := auditWorkflowFileByPackage("ci.yml", passWorkflow, defined, sorted, byPackage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if checked != 6 || len(findings) != 0 {
+		t.Fatalf("scoped pass workflow failed: checked=%d findings=%+v", checked, findings)
+	}
+
+	failCases := []struct {
+		name    string
+		yaml    string
+		wantPkg string
+		wantSym string
+	}{
+		{
+			name:    "moved_out_of_internal_engine",
+			yaml:    "jobs:\n  j:\n    steps:\n      - run: go test ./internal/engine -run '^TestInOther$' -count=1\n",
+			wantPkg: "internal/engine",
+			wantSym: "TestInOther",
+		},
+		{
+			name:    "continued_multiline_internal_engine_miss",
+			yaml:    "jobs:\n  j:\n    steps:\n      - run: |\n          GOWORK=off go test ./internal/engine \\\n            -run '^TestInOther$' \\\n            -count=1\n",
+			wantPkg: "internal/engine",
+			wantSym: "TestInOther",
+		},
+		{
+			name:    "trailing_slash_package_miss",
+			yaml:    "jobs:\n  j:\n    steps:\n      - run: go test ./grammars/ -tags gotreesitter_no_copyleft -run '^TestInEngine$' -count=1\n",
+			wantPkg: "grammars",
+			wantSym: "TestInEngine",
+		},
+		{
+			name:    "empty_target_package_fails_closed",
+			yaml:    "jobs:\n  j:\n    steps:\n      - run: go test ./no_tests_here -run '^TestInEngine$' -count=1\n",
+			wantPkg: "no_tests_here",
+			wantSym: "TestInEngine",
+		},
+		{
+			name:    "working_directory_cgo_harness_miss",
+			yaml:    "jobs:\n  j:\n    steps:\n      - working-directory: cgo_harness\n        run: go test . -run '^TestInRoot$' -count=1\n",
+			wantPkg: "cgo_harness",
+			wantSym: "TestInRoot",
+		},
+		{
+			name:    "multi_package_union_rejects_third_pkg",
+			yaml:    "jobs:\n  j:\n    steps:\n      - run: go test ./internal/engine ./grammars -run '^(TestInEngine|TestInOther)$' -count=1\n",
+			wantPkg: "grammars, internal/engine",
+			wantSym: "TestInOther",
+		},
+	}
+	for _, tc := range failCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, checked, err := auditWorkflowFileByPackage("ci.yml", []byte(tc.yaml), defined, sorted, byPackage)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if checked != 1 || len(got) != 1 {
+				t.Fatalf("checked=%d findings=%+v, want 1 finding", checked, got)
+			}
+			if got[0].Name != tc.wantSym || got[0].Package != tc.wantPkg {
+				t.Fatalf("finding = %+v, want Name=%q Package=%q", got[0], tc.wantSym, tc.wantPkg)
+			}
+		})
+	}
+}

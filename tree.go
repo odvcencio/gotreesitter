@@ -40,7 +40,7 @@ type BoundTree struct {
 }
 
 var (
-	_ [unsafe.Offsetof(BoundTree{}.raw)]struct{}
+	_ [0]struct{}                           = [unsafe.Offsetof(BoundTree{}.raw)]struct{}{}
 	_ [unsafe.Sizeof(BoundTree{})]struct{}  = [unsafe.Sizeof(engine.BoundTree{})]struct{}{}
 	_ [unsafe.Alignof(BoundTree{})]struct{} = [unsafe.Alignof(engine.BoundTree{})]struct{}{}
 )
@@ -152,7 +152,7 @@ type Node struct {
 }
 
 var (
-	_ [unsafe.Offsetof(Node{}.raw)]struct{}
+	_ [0]struct{}                      = [unsafe.Offsetof(Node{}.raw)]struct{}{}
 	_ [unsafe.Sizeof(Node{})]struct{}  = [unsafe.Sizeof(engine.Node{})]struct{}{}
 	_ [unsafe.Alignof(Node{})]struct{} = [unsafe.Alignof(engine.Node{})]struct{}{}
 )
@@ -385,7 +385,7 @@ type Rewriter struct {
 }
 
 var (
-	_ [unsafe.Offsetof(Rewriter{}.raw)]struct{}
+	_ [0]struct{}                          = [unsafe.Offsetof(Rewriter{}.raw)]struct{}{}
 	_ [unsafe.Sizeof(Rewriter{})]struct{}  = [unsafe.Sizeof(engine.Rewriter{})]struct{}{}
 	_ [unsafe.Alignof(Rewriter{})]struct{} = [unsafe.Alignof(engine.Rewriter{})]struct{}{}
 )
@@ -439,7 +439,7 @@ type Tree struct {
 }
 
 var (
-	_ [unsafe.Offsetof(Tree{}.raw)]struct{}
+	_ [0]struct{}                      = [unsafe.Offsetof(Tree{}.raw)]struct{}{}
 	_ [unsafe.Sizeof(Tree{})]struct{}  = [unsafe.Sizeof(engine.Tree{})]struct{}{}
 	_ [unsafe.Alignof(Tree{})]struct{} = [unsafe.Alignof(engine.Tree{})]struct{}{}
 )
@@ -638,7 +638,7 @@ type TreeCursor struct {
 }
 
 var (
-	_ [unsafe.Offsetof(TreeCursor{}.raw)]struct{}
+	_ [0]struct{}                            = [unsafe.Offsetof(TreeCursor{}.raw)]struct{}{}
 	_ [unsafe.Sizeof(TreeCursor{})]struct{}  = [unsafe.Sizeof(engine.TreeCursor{})]struct{}{}
 	_ [unsafe.Alignof(TreeCursor{})]struct{} = [unsafe.Alignof(engine.TreeCursor{})]struct{}{}
 )

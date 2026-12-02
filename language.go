@@ -104,7 +104,7 @@ type lexModeStart struct {
 }
 
 var (
-	_ [unsafe.Offsetof(lexModeStart{}.raw)]struct{}
+	_ [0]struct{}                              = [unsafe.Offsetof(lexModeStart{}.raw)]struct{}{}
 	_ [unsafe.Sizeof(lexModeStart{})]struct{}  = [unsafe.Sizeof(engine.LexModeStart{})]struct{}{}
 	_ [unsafe.Alignof(lexModeStart{})]struct{} = [unsafe.Alignof(engine.LexModeStart{})]struct{}{}
 )

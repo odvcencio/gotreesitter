@@ -185,3 +185,69 @@ func TestCheckFuzzSeedsKeepsCorpusWithMovedTest(t *testing.T) {
 		t.Fatal("partial corpus: want an error")
 	}
 }
+
+func TestMoveInventoryChecksSplitAndDeletedRootTestFiles(t *testing.T) {
+	root := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = root
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q")
+	git("config", "user.name", "Layout Test")
+	git("config", "user.email", "layout@example.invalid")
+
+	origRootTest := "package root\nimport \"testing\"\nfunc TestKeep(t *testing.T) {}\nfunc TestMovedOne(t *testing.T) {}\nfunc TestMovedTwo(t *testing.T) {}\n"
+	if err := os.WriteFile(filepath.Join(root, "parser_test.go"), []byte(origRootTest), 0644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "parser_test.go")
+	git("commit", "-qm", "baseline")
+	base := git("rev-parse", "HEAD")
+
+	// Split parser_test.go into a slim root test + internal/engine/parser_core_test.go
+	// keeping every test accounted for: must pass.
+	if err := os.MkdirAll(filepath.Join(root, "internal", "engine"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	slimRootTest := "package root\nimport \"testing\"\nfunc TestKeep(t *testing.T) {}\nfunc TestNewContract(t *testing.T) {}\n"
+	movedTests := "package engine\nimport \"testing\"\nfunc TestMovedOne(t *testing.T) {}\nfunc TestMovedTwo(t *testing.T) {}\n"
+	if err := os.WriteFile(filepath.Join(root, "parser_test.go"), []byte(slimRootTest), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "internal", "engine", "parser_core_test.go"), []byte(movedTests), 0644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "parser_test.go", "internal/engine/parser_core_test.go")
+	git("commit", "-qm", "split root tests")
+	if moves, err := checkMoveInventory(root, base); err != nil || moves != 1 {
+		t.Fatalf("complete split failed: moves=%d err=%v", moves, err)
+	}
+
+	// Dropping TestMovedTwo from the split destination must fail naming TestMovedTwo.
+	incompleteMoved := "package engine\nimport \"testing\"\nfunc TestMovedOne(t *testing.T) {}\n"
+	if err := os.WriteFile(filepath.Join(root, "internal", "engine", "parser_core_test.go"), []byte(incompleteMoved), 0644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "internal/engine/parser_core_test.go")
+	git("commit", "-qm", "drop TestMovedTwo")
+	if _, err := checkMoveInventory(root, base); err == nil || !strings.Contains(err.Error(), "TestMovedTwo") {
+		t.Fatalf("dropped split test escaped checkMoveInventory: %v", err)
+	}
+
+	// Deleting parser_test.go without relocating TestKeep must fail naming TestKeep.
+	if err := os.WriteFile(filepath.Join(root, "internal", "engine", "parser_core_test.go"), []byte(movedTests), 0644); err != nil {
+		t.Fatal(err)
+	}
+	git("rm", "-q", "parser_test.go")
+	git("add", "internal/engine/parser_core_test.go")
+	git("commit", "-qm", "delete root test file")
+	if _, err := checkMoveInventory(root, base); err == nil || !strings.Contains(err.Error(), "TestKeep") {
+		t.Fatalf("deleted root test escaped checkMoveInventory: %v", err)
+	}
+}

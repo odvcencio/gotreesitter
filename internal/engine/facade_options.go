@@ -66,6 +66,7 @@ func NewParserPoolWithConfig(lang *Language, cfg *ParserPoolConfig) *ParserPool 
 	pp := &ParserPool{
 		language:        lang,
 		logger:          c.logger,
+		hostLogger:      c.hostLogger,
 		timeoutMicros:   c.timeoutMicros,
 		included:        append([]Range(nil), c.included...),
 		parseWorkLimits: c.parseWorkLimits,

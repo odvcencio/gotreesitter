@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"go/token"
+	"go/types"
 	"os"
 	"path/filepath"
 	"strings"
@@ -85,8 +87,8 @@ func TestFacadegenIndependentOfRootAndDetectsDrift(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(extGo), "unsafe.Offsetof(ExternalLexer{}.raw)") {
-		t.Errorf("external.go missing compile-time offset-0 assertion for ExternalLexer")
+	if !strings.Contains(string(extGo), "[0]struct{}") || !strings.Contains(string(extGo), "= [unsafe.Offsetof(ExternalLexer{}.raw)]struct{}{}") {
+		t.Errorf("external.go missing compile-time zero-offset assertion for ExternalLexer")
 	}
 
 	// Introduce drift and verify -check fails naming the modified file.
@@ -101,5 +103,117 @@ func TestFacadegenIndependentOfRootAndDetectsDrift(t *testing.T) {
 	err = run(tmp, false)
 	if err == nil || !strings.Contains(err.Error(), "tree.go") {
 		t.Fatalf("expected drift failure naming tree.go, got: %v", err)
+	}
+}
+
+func TestFacadegenRejectsNestedHostAdaptedTypes(t *testing.T) {
+	root := repoRoot(t)
+	exports, err := loadExports(root)
+	if err != nil {
+		t.Fatalf("loadExports: %v", err)
+	}
+	fset := token.NewFileSet()
+	engPkg, engDocs, err := loadPackage(root, "internal/engine", enginePkgPath, exports, fset)
+	if err != nil {
+		t.Fatalf("loadPackage(engine): %v", err)
+	}
+	scanPkg, scanDocs, err := loadPackage(root, "internal/scanner", scannerPkgPath, exports, fset)
+	if err != nil {
+		t.Fatalf("loadPackage(scanner): %v", err)
+	}
+	g := &generator{
+		engPkg:   engPkg,
+		scanPkg:  scanPkg,
+		engDocs:  engDocs,
+		scanDocs: scanDocs,
+	}
+
+	lookup := func(name string) types.Type {
+		t.Helper()
+		obj := engPkg.Scope().Lookup(name)
+		if obj == nil {
+			t.Fatalf("engine.%s not found", name)
+		}
+		return obj.Type()
+	}
+
+	langPtr := types.NewPointer(lookup("Language"))
+	extScanner := lookup("ExternalScanner")
+	tokSrc := lookup("TokenSource")
+	logger := lookup("ParserLogger")
+	injSpec := lookup("HighlighterInjectionSpec")
+	sym := lookup("Symbol")
+	rng := lookup("Range")
+	nodePtr := types.NewPointer(lookup("Node"))
+	errType := types.Universe.Lookup("error").Type()
+
+	langStruct := types.NewStruct([]*types.Var{
+		types.NewField(token.NoPos, engPkg, "Lang", langPtr, false),
+	}, nil)
+	langStructNamed := types.NewNamed(
+		types.NewTypeName(token.NoPos, engPkg, "BadLangHolder", nil),
+		langStruct,
+		nil,
+	)
+
+	rejected := []struct {
+		name string
+		typ  types.Type
+	}{
+		{"slice_of_lang_ptr", types.NewSlice(langPtr)},
+		{"array_of_lang_ptr", types.NewArray(langPtr, 2)},
+		{"map_to_lang_ptr", types.NewMap(types.Typ[types.String], langPtr)},
+		{"chan_of_lang_ptr", types.NewChan(types.SendRecv, langPtr)},
+		{"ptr_to_lang_ptr", types.NewPointer(langPtr)},
+		{"slice_of_external_scanner", types.NewSlice(extScanner)},
+		{"slice_of_token_source", types.NewSlice(tokSrc)},
+		{"slice_of_parser_logger", types.NewSlice(logger)},
+		{"slice_of_injection_spec", types.NewSlice(injSpec)},
+		{"slice_of_error", types.NewSlice(errType)},
+		{"slice_of_engine_map", types.NewSlice(types.NewMap(types.Typ[types.String], sym))},
+		{"anon_struct_with_lang_ptr", langStruct},
+		{"named_struct_with_lang_ptr", langStructNamed},
+		{"ptr_to_named_struct_with_lang_ptr", types.NewPointer(langStructNamed)},
+		{"slice_of_named_struct_with_lang_ptr", types.NewSlice(langStructNamed)},
+		{"func_taking_lang_ptr", types.NewSignatureType(nil, nil, nil, types.NewTuple(types.NewVar(token.NoPos, engPkg, "l", langPtr)), nil, false)},
+	}
+	for _, tc := range rejected {
+		t.Run("reject_"+tc.name, func(t *testing.T) {
+			needUnsafe := false
+			if got, err := g.toEngineExprWithUnsafe("x", tc.typ, &needUnsafe); err == nil {
+				t.Errorf("toEngineExprWithUnsafe(%s) succeeded with %q; want error", tc.name, got)
+			}
+			needUnsafe = false
+			if got, err := g.fromEngineExprWithUnsafe("x", tc.typ, &needUnsafe); err == nil {
+				t.Errorf("fromEngineExprWithUnsafe(%s) succeeded with %q; want error", tc.name, got)
+			}
+		})
+	}
+
+	var buf bytes.Buffer
+	if err := g.emitStructType(&buf, "BadLangHolder", langStruct, map[string]bool{}, true); err == nil {
+		t.Errorf("emitStructType(layoutAssert=true) accepted struct containing *Language; want error")
+	}
+
+	allowed := []struct {
+		name string
+		typ  types.Type
+	}{
+		{"slice_of_range", types.NewSlice(rng)},
+		{"slice_of_node_ptr", types.NewSlice(nodePtr)},
+		{"array_of_uint16", types.NewArray(types.Typ[types.Uint16], 2)},
+		{"slice_of_slice_of_symbol", types.NewSlice(types.NewSlice(sym))},
+	}
+	for _, tc := range allowed {
+		t.Run("allow_"+tc.name, func(t *testing.T) {
+			needUnsafe := false
+			if _, err := g.toEngineExprWithUnsafe("x", tc.typ, &needUnsafe); err != nil {
+				t.Errorf("toEngineExprWithUnsafe(%s) unexpected error: %v", tc.name, err)
+			}
+			needUnsafe = false
+			if _, err := g.fromEngineExprWithUnsafe("x", tc.typ, &needUnsafe); err != nil {
+				t.Errorf("fromEngineExprWithUnsafe(%s) unexpected error: %v", tc.name, err)
+			}
+		})
 	}
 }

@@ -90,12 +90,28 @@ func parseMemoryHardCeilingEnv() (int, bool) {
 	return 2048, false
 }
 
-const defaultMaxDecompressedBlobSize int64 = 64 * 1024 * 1024
+var (
+	testMaxDecompBlobMu     sync.RWMutex
+	testMaxDecompBlobActive bool
+	testMaxDecompBlobValue  int64
+)
+
+func setTestMaxDecompressedBlobSizeOverride(active bool, limit int64) (prevActive bool, prevLimit int64) {
+	testMaxDecompBlobMu.Lock()
+	prevActive, prevLimit = testMaxDecompBlobActive, testMaxDecompBlobValue
+	testMaxDecompBlobActive, testMaxDecompBlobValue = active, limit
+	testMaxDecompBlobMu.Unlock()
+	return prevActive, prevLimit
+}
 
 func currentMaxDecompressedBlobSize() int64 {
-	if MaxDecompressedBlobSize != defaultMaxDecompressedBlobSize {
-		return MaxDecompressedBlobSize
+	testMaxDecompBlobMu.RLock()
+	if testMaxDecompBlobActive {
+		v := testMaxDecompBlobValue
+		testMaxDecompBlobMu.RUnlock()
+		return v
 	}
+	testMaxDecompBlobMu.RUnlock()
 	memoryEnvMu.RLock()
 	fn := maxDecompBlobFn
 	memoryEnvMu.RUnlock()

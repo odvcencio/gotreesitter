@@ -25,7 +25,7 @@ type LookaheadIterator struct {
 }
 
 var (
-	_ [unsafe.Offsetof(LookaheadIterator{}.raw)]struct{}
+	_ [0]struct{}                                   = [unsafe.Offsetof(LookaheadIterator{}.raw)]struct{}{}
 	_ [unsafe.Sizeof(LookaheadIterator{})]struct{}  = [unsafe.Sizeof(engine.LookaheadIterator{})]struct{}{}
 	_ [unsafe.Alignof(LookaheadIterator{})]struct{} = [unsafe.Alignof(engine.LookaheadIterator{})]struct{}{}
 )
@@ -71,7 +71,7 @@ type Pattern struct {
 }
 
 var (
-	_ [unsafe.Offsetof(Pattern{}.raw)]struct{}
+	_ [0]struct{}                         = [unsafe.Offsetof(Pattern{}.raw)]struct{}{}
 	_ [unsafe.Sizeof(Pattern{})]struct{}  = [unsafe.Sizeof(engine.Pattern{})]struct{}{}
 	_ [unsafe.Alignof(Pattern{})]struct{} = [unsafe.Alignof(engine.Pattern{})]struct{}{}
 )
@@ -126,7 +126,7 @@ type Query struct {
 }
 
 var (
-	_ [unsafe.Offsetof(Query{}.raw)]struct{}
+	_ [0]struct{}                       = [unsafe.Offsetof(Query{}.raw)]struct{}{}
 	_ [unsafe.Sizeof(Query{})]struct{}  = [unsafe.Sizeof(engine.Query{})]struct{}{}
 	_ [unsafe.Alignof(Query{})]struct{} = [unsafe.Alignof(engine.Query{})]struct{}{}
 )
@@ -342,7 +342,7 @@ type QueryCursor struct {
 }
 
 var (
-	_ [unsafe.Offsetof(QueryCursor{}.raw)]struct{}
+	_ [0]struct{}                             = [unsafe.Offsetof(QueryCursor{}.raw)]struct{}{}
 	_ [unsafe.Sizeof(QueryCursor{})]struct{}  = [unsafe.Sizeof(engine.QueryCursor{})]struct{}{}
 	_ [unsafe.Alignof(QueryCursor{})]struct{} = [unsafe.Alignof(engine.QueryCursor{})]struct{}{}
 )
@@ -464,7 +464,7 @@ type QueryPredicate struct {
 }
 
 var (
-	_ [unsafe.Offsetof(QueryPredicate{}.raw)]struct{}
+	_ [0]struct{}                                = [unsafe.Offsetof(QueryPredicate{}.raw)]struct{}{}
 	_ [unsafe.Sizeof(QueryPredicate{})]struct{}  = [unsafe.Sizeof(engine.QueryPredicate{})]struct{}{}
 	_ [unsafe.Alignof(QueryPredicate{})]struct{} = [unsafe.Alignof(engine.QueryPredicate{})]struct{}{}
 )
@@ -500,7 +500,7 @@ type QueryStep struct {
 }
 
 var (
-	_ [unsafe.Offsetof(QueryStep{}.raw)]struct{}
+	_ [0]struct{}                           = [unsafe.Offsetof(QueryStep{}.raw)]struct{}{}
 	_ [unsafe.Sizeof(QueryStep{})]struct{}  = [unsafe.Sizeof(engine.QueryStep{})]struct{}{}
 	_ [unsafe.Alignof(QueryStep{})]struct{} = [unsafe.Alignof(engine.QueryStep{})]struct{}{}
 )

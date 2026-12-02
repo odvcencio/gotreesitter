@@ -184,10 +184,14 @@ func TestValidateDecodedLanguageRejectsOutOfRangeLargeStateGoto(t *testing.T) {
 	}
 }
 
+func overrideMaxDecompressedBlobSizeForTest(t *testing.T, limit int64) {
+	t.Helper()
+	prevActive, prevLimit := setTestMaxDecompressedBlobSizeOverride(true, limit)
+	t.Cleanup(func() { setTestMaxDecompressedBlobSizeOverride(prevActive, prevLimit) })
+}
+
 func TestReadAllGzipWithSizeHintEnforcesMaxDecompressedBlobSize(t *testing.T) {
-	original := MaxDecompressedBlobSize
-	t.Cleanup(func() { MaxDecompressedBlobSize = original })
-	MaxDecompressedBlobSize = 64
+	overrideMaxDecompressedBlobSizeForTest(t, 64)
 
 	payload := bytes.Repeat([]byte{'x'}, 4096)
 	var buf bytes.Buffer
@@ -216,9 +220,7 @@ func TestReadAllGzipWithSizeHintEnforcesLimitWithoutTrustworthyHint(t *testing.T
 	// (mod 2^32 wraparound, or a hand-crafted lie) must still be bounded by
 	// MaxDecompressedBlobSize via the fallback io.ReadAll path's LimitReader,
 	// not just the ISIZE-preallocated fast path.
-	original := MaxDecompressedBlobSize
-	t.Cleanup(func() { MaxDecompressedBlobSize = original })
-	MaxDecompressedBlobSize = 64
+	overrideMaxDecompressedBlobSizeForTest(t, 64)
 
 	payload := bytes.Repeat([]byte{'y'}, 4096)
 	var buf bytes.Buffer
@@ -250,9 +252,7 @@ func TestReadAllGzipWithSizeHintEnforcesLimitWithoutTrustworthyHint(t *testing.T
 }
 
 func TestReadAllGzipWithSizeHintAllowsUnderLimit(t *testing.T) {
-	original := MaxDecompressedBlobSize
-	t.Cleanup(func() { MaxDecompressedBlobSize = original })
-	MaxDecompressedBlobSize = 1 << 20
+	overrideMaxDecompressedBlobSizeForTest(t, 1<<20)
 
 	payload := []byte("small payload well under the limit")
 	var buf bytes.Buffer

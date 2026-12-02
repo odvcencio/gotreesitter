@@ -50,7 +50,7 @@ type Highlighter struct {
 }
 
 var (
-	_ [unsafe.Offsetof(Highlighter{}.raw)]struct{}
+	_ [0]struct{}                             = [unsafe.Offsetof(Highlighter{}.raw)]struct{}{}
 	_ [unsafe.Sizeof(Highlighter{})]struct{}  = [unsafe.Sizeof(engine.Highlighter{})]struct{}{}
 	_ [unsafe.Alignof(Highlighter{})]struct{} = [unsafe.Alignof(engine.Highlighter{})]struct{}{}
 )
@@ -161,7 +161,7 @@ type InjectionParser struct {
 }
 
 var (
-	_ [unsafe.Offsetof(InjectionParser{}.raw)]struct{}
+	_ [0]struct{}                                 = [unsafe.Offsetof(InjectionParser{}.raw)]struct{}{}
 	_ [unsafe.Sizeof(InjectionParser{})]struct{}  = [unsafe.Sizeof(engine.InjectionParser{})]struct{}{}
 	_ [unsafe.Alignof(InjectionParser{})]struct{} = [unsafe.Alignof(engine.InjectionParser{})]struct{}{}
 )
@@ -407,7 +407,7 @@ type Outliner struct {
 }
 
 var (
-	_ [unsafe.Offsetof(Outliner{}.raw)]struct{}
+	_ [0]struct{}                          = [unsafe.Offsetof(Outliner{}.raw)]struct{}{}
 	_ [unsafe.Sizeof(Outliner{})]struct{}  = [unsafe.Sizeof(engine.Outliner{})]struct{}{}
 	_ [unsafe.Alignof(Outliner{})]struct{} = [unsafe.Alignof(engine.Outliner{})]struct{}{}
 )
@@ -506,7 +506,7 @@ type Tagger struct {
 }
 
 var (
-	_ [unsafe.Offsetof(Tagger{}.raw)]struct{}
+	_ [0]struct{}                        = [unsafe.Offsetof(Tagger{}.raw)]struct{}{}
 	_ [unsafe.Sizeof(Tagger{})]struct{}  = [unsafe.Sizeof(engine.Tagger{})]struct{}{}
 	_ [unsafe.Alignof(Tagger{})]struct{} = [unsafe.Alignof(engine.Tagger{})]struct{}{}
 )

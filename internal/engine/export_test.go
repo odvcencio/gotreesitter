@@ -4,10 +4,12 @@ import (
 	"fmt"
 	"runtime"
 	"sync/atomic"
+	"testing"
 	"time"
 	"unsafe"
 
 	"github.com/odvcencio/gotreesitter/internal/ccore"
+	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
 	"github.com/odvcencio/gotreesitter/internal/ccore/certified"
 	"github.com/odvcencio/gotreesitter/internal/ccore/certified/certifiedtest"
 )
@@ -617,4 +619,92 @@ func TaggerCoreCapsDirtyCountForTest(tg *Tagger) int {
 		}
 	}
 	return dirty
+}
+
+// CcoreTestUnwrapAnyScanner exposes unwrapAnyScanner for host-bridge identity tests.
+func CcoreTestUnwrapAnyScanner(v any) any {
+	return unwrapAnyScanner(v)
+}
+
+// CcoreTestScannerChainInfo reports whether sc resolves to a registered scanner
+// through ccoreScannerChain, how many order adapter layers wrap it, and any
+// rejection reason.
+func CcoreTestScannerChainInfo(sc ExternalScanner) (registered bool, layers int, reason string) {
+	_, registered, layers, reason = ccoreScannerChain(sc)
+	return registered, layers, reason
+}
+
+// CcoreTestScanExternalScannerAllocs drives a real ccoreExtScanner over sc
+// (including a hostExternalScanner wrapping a public gotreesitter.ExternalScanner)
+// and returns the steady-state allocations per scan plus the scanned result.
+func CcoreTestScanExternalScannerAllocs(t *testing.T, sc ExternalScanner, doc []byte, valid []bool) (ccore.ExtScan, float64) {
+	t.Helper()
+	a, err := newCcoreExtScanner(sc)
+	if err != nil {
+		t.Fatalf("newCcoreExtScanner: %v", err)
+	}
+	defer a.close()
+	buf := make([]byte, 32)
+	var out ccore.ExtScan
+	if !a.scan(doc, 0, 0, 0, nil, valid, buf, &out) {
+		t.Fatal("warmup scan returned false")
+	}
+	allocs := testing.AllocsPerRun(200, func() {
+		if !a.scan(doc, 0, 0, 0, nil, valid, buf, &out) {
+			t.Fatal("steady-state scan returned false")
+		}
+	})
+	return out, allocs
+}
+
+// CcoreTestScanIncludedExternalScannerAllocs captures a real multi-range
+// ccore.ScannerCursor from ccore.Parser.ParseIncluded and drives a real
+// ccoreExtScanner over lang.externalScanner(), returning the scan result and
+// steady-state allocations per scanIncluded call.
+func CcoreTestScanIncludedExternalScannerAllocs(t *testing.T, lang *Language, src []byte, ranges []ccore.Range, valid []bool) (ccore.ExtScan, float64) {
+	t.Helper()
+	cfg, err := ccoreConfig(lang)
+	if err != nil {
+		t.Fatalf("ccoreConfig: %v", err)
+	}
+	var captured ccore.ScannerCursor
+	var gotCursor bool
+	cfg.Scanner = bind.NewRangedFuncScanner(
+		func([]byte, int, uint32, uint32, []byte, []bool, []byte, *ccore.ExtScan) bool { return false },
+		func(_ []byte, cursor ccore.ScannerCursor, _ []byte, _ []bool, _ []byte, _ *ccore.ExtScan) bool {
+			if !gotCursor {
+				captured = cursor
+				gotCursor = true
+			}
+			return false
+		},
+		func() {},
+	)
+	cp, err := ccore.NewParser(cfg)
+	if err != nil {
+		t.Fatalf("ccore.NewParser: %v", err)
+	}
+	if tree, _ := cp.ParseIncluded(src, ranges); tree != nil {
+		tree.Release()
+	}
+	if !gotCursor {
+		t.Fatal("ccore.Parser did not invoke ScanIncluded to supply a ScannerCursor")
+	}
+
+	a, err := newCcoreExtScanner(lang.externalScanner())
+	if err != nil {
+		t.Fatalf("newCcoreExtScanner: %v", err)
+	}
+	defer a.close()
+	buf := make([]byte, 32)
+	var out ccore.ExtScan
+	if !a.scanIncluded(src, captured, nil, valid, buf, &out) {
+		t.Fatal("warmup scanIncluded returned false")
+	}
+	allocs := testing.AllocsPerRun(200, func() {
+		if !a.scanIncluded(src, captured, nil, valid, buf, &out) {
+			t.Fatal("steady-state scanIncluded returned false")
+		}
+	})
+	return out, allocs
 }
