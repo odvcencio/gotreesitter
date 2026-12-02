@@ -23,8 +23,8 @@
 # parser_incremental_token_source	159	0	0	47	0
 # parser_incremental_edit_to_error	149	0	0	57	0
 # parser_incremental_edit_from_error	149	0	0	57	0
-# parser_included_ranges_parse	199	0	4	3	0
-# parser_included_ranges_incremental	199	0	4	3	0
+# parser_included_ranges_parse	203	0	0	3	0
+# parser_included_ranges_incremental	203	0	0	3	0
 # lang_entry_parse	206	0	0	0	0
 # lang_entry_parse_context	206	0	0	0	0
 # highlighter_highlight	206	0	0	0	0
@@ -127,8 +127,8 @@ apex	parser_incremental_with_old_tree_option	core:incr
 apex	parser_incremental_token_source	core:fresh
 apex	parser_incremental_edit_to_error	core:fresh<result_has_error
 apex	parser_incremental_edit_from_error	core:fresh<old_has_error
-apex	parser_included_ranges_parse	legacy:included_ranges
-apex	parser_included_ranges_incremental	legacy:included_ranges
+apex	parser_included_ranges_parse	core:fresh
+apex	parser_included_ranges_incremental	core:fresh<old_has_error
 apex	lang_entry_parse	core:fresh
 apex	lang_entry_parse_context	core:fresh
 apex	highlighter_highlight	core:fresh
@@ -335,8 +335,8 @@ beancount	parser_incremental_with_old_tree_option	core:incr
 beancount	parser_incremental_token_source	core:fresh
 beancount	parser_incremental_edit_to_error	core:fresh<result_has_error
 beancount	parser_incremental_edit_from_error	core:fresh<old_has_error
-beancount	parser_included_ranges_parse	legacy:included_ranges
-beancount	parser_included_ranges_incremental	legacy:included_ranges
+beancount	parser_included_ranges_parse	core:fresh
+beancount	parser_included_ranges_incremental	core:incr
 beancount	lang_entry_parse	core:fresh
 beancount	lang_entry_parse_context	core:fresh
 beancount	highlighter_highlight	core:fresh
@@ -1245,8 +1245,8 @@ djot	parser_incremental_with_old_tree_option	core:incr
 djot	parser_incremental_token_source	core:fresh
 djot	parser_incremental_edit_to_error	core:incr
 djot	parser_incremental_edit_from_error	core:incr
-djot	parser_included_ranges_parse	legacy:included_ranges
-djot	parser_included_ranges_incremental	legacy:included_ranges
+djot	parser_included_ranges_parse	core:fresh
+djot	parser_included_ranges_incremental	core:incr
 djot	lang_entry_parse	core:fresh
 djot	lang_entry_parse_context	core:fresh
 djot	highlighter_highlight	core:fresh
@@ -3533,8 +3533,8 @@ nushell	parser_incremental_with_old_tree_option	skip:base_has_error
 nushell	parser_incremental_token_source	skip:base_has_error
 nushell	parser_incremental_edit_to_error	skip:base_has_error
 nushell	parser_incremental_edit_from_error	skip:base_has_error
-nushell	parser_included_ranges_parse	legacy:included_ranges
-nushell	parser_included_ranges_incremental	legacy:included_ranges
+nushell	parser_included_ranges_parse	core:fresh
+nushell	parser_included_ranges_incremental	core:incr
 nushell	lang_entry_parse	core:fresh
 nushell	lang_entry_parse_context	core:fresh
 nushell	highlighter_highlight	core:fresh
