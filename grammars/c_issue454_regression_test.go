@@ -222,90 +222,76 @@ func testIssue454CParseIncrementalMatchesProfiledOnBudgetFullRetry(t *testing.T,
 	const (
 		repeats     = 3
 		minProfiled = 10 * time.Millisecond
-		maxBatch    = 64
+		maxBatch    = 256
 	)
 
-	// Scale the per-trial batch until ParseIncrementalProfiled measures well
-	// above coarse OS timer ticks (e.g. Windows rounding sub-millisecond parses
-	// to 0s), preserving the exact 3x ratio check on every platform.
+	// Scale the per-trial batch until ParseIncrementalProfiled's measured best
+	// trial is well above coarse OS timer ticks (e.g. Windows rounding
+	// sub-millisecond parses to 0s), preserving the exact 3x ratio check on
+	// every platform.
 	batch := 1
-	for batch < maxBatch {
-		old := newEditedOldTree(t)
-		results := make([]*gotreesitter.Tree, batch)
-		start := time.Now()
-		for j := 0; j < batch; j++ {
-			incremental, _, err := newIssue454CRecoveryParser(lang).ParseIncrementalProfiled(edited, old)
-			if err != nil {
-				t.Fatalf("calibration ParseIncrementalProfiled: %v", err)
+	var plainBest, profiledBest time.Duration
+	var plainShape, profiledShape issue454CShape
+	for {
+		plainBest, profiledBest = 0, 0
+		for i := 0; i < repeats; i++ {
+			old := newEditedOldTree(t)
+			results := make([]*gotreesitter.Tree, batch)
+			start := time.Now()
+			for j := 0; j < batch; j++ {
+				incremental, err := newIssue454CRecoveryParser(lang).ParseIncremental(edited, old)
+				if err != nil {
+					t.Fatalf("ParseIncremental: %v", err)
+				}
+				results[j] = incremental
 			}
-			results[j] = incremental
+			if d := time.Since(start); i == 0 || d < plainBest {
+				plainBest = d
+			}
+			plainShape = issue454CTreeShape(t, lang, results[batch-1])
+			for _, tr := range results {
+				tr.Release()
+			}
+			old.Release()
 		}
-		elapsed := time.Since(start)
-		for _, tr := range results {
-			tr.Release()
+
+		for i := 0; i < repeats; i++ {
+			old := newEditedOldTree(t)
+			results := make([]*gotreesitter.Tree, batch)
+			var lastProfile gotreesitter.IncrementalParseProfile
+			start := time.Now()
+			for j := 0; j < batch; j++ {
+				incremental, profile, err := newIssue454CRecoveryParser(lang).ParseIncrementalProfiled(edited, old)
+				if err != nil {
+					t.Fatalf("ParseIncrementalProfiled: %v", err)
+				}
+				results[j] = incremental
+				lastProfile = profile
+			}
+			if d := time.Since(start); i == 0 || d < profiledBest {
+				profiledBest = d
+			}
+			wantRetry := "incremental_parse_reuse_budget_full_retry"
+			if physicalRecoveryOrder {
+				wantRetry = ""
+				if lastProfile.ReusedSubtrees == 0 {
+					t.Fatalf("run %d: certified recovery did not reuse the old tree: %+v", i, lastProfile)
+				}
+			}
+			if lastProfile.ReuseUnsupportedReason != wantRetry {
+				t.Fatalf("run %d: reuse unsupported reason = %q, want %q; profile=%+v", i, lastProfile.ReuseUnsupportedReason, wantRetry, lastProfile)
+			}
+			profiledShape = issue454CTreeShape(t, lang, results[batch-1])
+			for _, tr := range results {
+				tr.Release()
+			}
+			old.Release()
 		}
-		old.Release()
-		if elapsed >= minProfiled {
+
+		if profiledBest >= minProfiled || batch >= maxBatch {
 			break
 		}
 		batch *= 2
-	}
-
-	var plainBest, profiledBest time.Duration
-	var plainShape, profiledShape issue454CShape
-
-	for i := 0; i < repeats; i++ {
-		old := newEditedOldTree(t)
-		results := make([]*gotreesitter.Tree, batch)
-		start := time.Now()
-		for j := 0; j < batch; j++ {
-			incremental, err := newIssue454CRecoveryParser(lang).ParseIncremental(edited, old)
-			if err != nil {
-				t.Fatalf("ParseIncremental: %v", err)
-			}
-			results[j] = incremental
-		}
-		if d := time.Since(start); plainBest == 0 || d < plainBest {
-			plainBest = d
-		}
-		plainShape = issue454CTreeShape(t, lang, results[batch-1])
-		for _, tr := range results {
-			tr.Release()
-		}
-		old.Release()
-	}
-
-	for i := 0; i < repeats; i++ {
-		old := newEditedOldTree(t)
-		results := make([]*gotreesitter.Tree, batch)
-		var lastProfile gotreesitter.IncrementalParseProfile
-		start := time.Now()
-		for j := 0; j < batch; j++ {
-			incremental, profile, err := newIssue454CRecoveryParser(lang).ParseIncrementalProfiled(edited, old)
-			if err != nil {
-				t.Fatalf("ParseIncrementalProfiled: %v", err)
-			}
-			results[j] = incremental
-			lastProfile = profile
-		}
-		if d := time.Since(start); profiledBest == 0 || d < profiledBest {
-			profiledBest = d
-		}
-		wantRetry := "incremental_parse_reuse_budget_full_retry"
-		if physicalRecoveryOrder {
-			wantRetry = ""
-			if lastProfile.ReusedSubtrees == 0 {
-				t.Fatalf("run %d: certified recovery did not reuse the old tree: %+v", i, lastProfile)
-			}
-		}
-		if lastProfile.ReuseUnsupportedReason != wantRetry {
-			t.Fatalf("run %d: reuse unsupported reason = %q, want %q; profile=%+v", i, lastProfile.ReuseUnsupportedReason, wantRetry, lastProfile)
-		}
-		profiledShape = issue454CTreeShape(t, lang, results[batch-1])
-		for _, tr := range results {
-			tr.Release()
-		}
-		old.Release()
 	}
 
 	if plainShape != profiledShape {
@@ -320,6 +306,10 @@ func testIssue454CParseIncrementalMatchesProfiledOnBudgetFullRetry(t *testing.T,
 	}
 	fresh.Release()
 	t.Logf("fresh=%v batch=%d plain(best of %d)=%v profiled(best of %d)=%v", freshElapsed, batch, repeats, plainBest, repeats, profiledBest)
+
+	if profiledBest < minProfiled {
+		t.Fatalf("inconclusive timing measurement at max batch=%d: ParseIncrementalProfiled best=%v (< %v)", batch, profiledBest, minProfiled)
+	}
 
 	// The regression was plain ParseIncremental costing ~7x what
 	// ParseIncrementalProfiled cost on the identical edit (3.56s vs 512ms).
