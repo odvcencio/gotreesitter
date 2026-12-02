@@ -9,14 +9,14 @@ import (
 )
 
 func TestHighlightParserGoRealFile(t *testing.T) {
-	src, err := os.ReadFile("../../parser.go")
+	src, err := os.ReadFile("../../ccore_bind.go")
 	if err != nil {
-		t.Fatalf("read parser.go: %v", err)
+		t.Fatalf("read ccore_bind.go: %v", err)
 	}
 
-	entry := grammars.DetectLanguage("parser.go")
+	entry := grammars.DetectLanguage("ccore_bind.go")
 	if entry == nil {
-		t.Fatal("DetectLanguage(parser.go) returned nil")
+		t.Fatal("DetectLanguage(ccore_bind.go) returned nil")
 	}
 	lang := entry.Language()
 	if lang == nil {

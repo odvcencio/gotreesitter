@@ -62,26 +62,3 @@ func TestRustTokenTreeParity(t *testing.T) {
 	t.Logf("root=%s hasError=%v macro_invocations=%d token_trees=%d",
 		root.Type(lang), root.HasError(), macros, tokenTrees)
 }
-
-// TestRustTokenTreeForkCount measures SURVIVING GLR forks (perf counters, built
-// with -tags perf). The C-faithful fold should keep state-83 continuation
-// forks collapsed. Without the perf build tag the counters are zero and the
-// test logs + skips assertions.
-func TestRustTokenTreeForkCount(t *testing.T) {
-	lang := grammars.RustLanguage()
-	gotreesitter.ResetPerfCounters()
-	parser := gotreesitter.NewParser(lang)
-	tree, err := parser.Parse([]byte(rustTokenTreeSource))
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	if tree.RootNode().HasError() {
-		t.Fatalf("parse error")
-	}
-	snap := gotreesitter.PerfCountersSnapshot()
-	if snap.ForkCount == 0 && snap.ConflictRS == 0 {
-		t.Skip("perf counters disabled (build with -tags perf to measure forks)")
-	}
-	t.Logf("SURVIVING forks=%d conflictRS=%d conflictRR=%d maxStacks=%d",
-		snap.ForkCount, snap.ConflictRS, snap.ConflictRR, snap.MaxConcurrentStacks)
-}

@@ -208,7 +208,6 @@ func (s *gradService) numbers() string {
 // that engine. gradServedBy verifies that this parser does not use the core.
 func gradDefault(lang *g.Language) *g.Parser {
 	p := g.NewParser(lang)
-	p.SetAdmissionCandidateRoute(false)
 	return p
 }
 
@@ -248,7 +247,6 @@ func gradAssertDefaultArm(t *testing.T, c *gradCtx) {
 func gradRoute(lang *g.Language) *g.Parser {
 	p := g.NewParser(lang)
 	if gradCensus() {
-		p.SetAdmissionCandidateRoute(true)
 	}
 	return p
 }
@@ -1687,7 +1685,6 @@ func TestGraduationCounters(t *testing.T) {
 		t.Fatalf("item 6 input=%s default parse error=%v", kind, err)
 	}
 	lr := lt.ParseRuntime()
-	defaultFreshForest := lr.ForestFastPath
 	lFull := [3]uint64{lr.TokensConsumed, uint64(lr.NodesAllocated), uint64(lr.MaxStacksSeen)}
 	lt.Edit(*st.edit)
 	ln, err := lp.ParseIncremental(st.src, lt)
@@ -1750,9 +1747,6 @@ func TestGraduationCounters(t *testing.T) {
 				break
 			}
 		}
-	}
-	if status == "na" && rows[0].coreWidth == 0 && defaultFreshForest && lFull == [3]uint64{} {
-		first += "; default engine reports no counters on this path: forest fast path"
 	}
 	if status == "pass" && (shortcutDelta < 0 || shortcutDelta > 1 || coreShortcut != editShortcut || (editShortcut && (route1-route0 != 1 || !ccoreViewsEnabled() || !(sameLenEdit || singleLineLenEdit) || runtime.TokensConsumed != inc.tokens || uint64(runtime.MaxStacksSeen) != inc.width))) {
 		status, first = "fail", fmt.Sprintf("input=%s invalid shortcut delta=%d core_shortcut=%t route_incremental=%d route_tokens=%d route_versions=%d core_tokens=%d core_width=%d", st.id, shortcutDelta, coreShortcut, route1-route0, runtime.TokensConsumed, runtime.MaxStacksSeen, inc.tokens, inc.width)

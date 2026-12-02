@@ -38,7 +38,6 @@ func TestYAMLRecoveredMappingQuotesLockedC(t *testing.T) {
 			for _, route := range []string{"default", "candidate"} {
 				p := gts.NewParser(lang)
 				if route == "candidate" {
-					p.SetAdmissionCandidateRoute(true)
 				}
 				gt, err := p.Parse([]byte(source))
 				if err != nil {

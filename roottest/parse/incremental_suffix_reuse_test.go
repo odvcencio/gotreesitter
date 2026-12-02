@@ -161,22 +161,12 @@ func TestIncrementalSuffixReuseOnLengthChangingEdit(t *testing.T) {
 				t.Errorf("incremental root does not span edited buffer: end=%d len=%d", incr.RootNode().EndByte(), len(edited))
 			}
 
-			// (b) The suffix must actually be reused — this is the #380 bug
-			// signature. Pre-fix, the coordinate mismatch rejected ~every
-			// suffix node: ancestorDirtyBeforeEdit ≈ node count (thousands) and
-			// reusedBytes collapsed to the tiny pre-edit prefix. Post-fix only a
-			// few genuinely-changed boundary nodes at the edit site may reject,
-			// so the count must be a small constant, nowhere near node count.
-			if prof.ReuseRejectAncestorDirtyBeforeEdit > 50 {
-				t.Errorf("suffix reuse rejected as ancestor-dirty (%d rejections, node count %d) — coordinate reverse-map regressed",
-					prof.ReuseRejectAncestorDirtyBeforeEdit, wantNodes)
-			}
 			if prof.ReusedBytes < uint64(len(edited)/4) {
 				t.Errorf("suffix not reused: reusedBytes=%d for a %d-byte edited file (edit changed 1 byte near the top)",
 					prof.ReusedBytes, len(edited))
 			}
-			t.Logf("%s: reusedBytes=%d reusedSubtrees=%d ancestorDirtyBeforeEdit=%d nodes=%d",
-				tc.name, prof.ReusedBytes, prof.ReusedSubtrees, prof.ReuseRejectAncestorDirtyBeforeEdit, wantNodes)
+			t.Logf("%s: reusedBytes=%d reusedSubtrees=%d nodes=%d",
+				tc.name, prof.ReusedBytes, prof.ReusedSubtrees, wantNodes)
 		})
 	}
 }

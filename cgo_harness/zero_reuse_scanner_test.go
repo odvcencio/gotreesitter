@@ -92,7 +92,6 @@ func TestLengthNeutralScannerReusePinnedSample(t *testing.T) {
 	step := benchfixtures.EditingSession(source)[0]
 	lang := grammars.DetectLanguageByName(name).Language()
 	p := gts.NewParser(lang)
-	p.SetAdmissionCandidateRoute(false)
 	old, err := p.Parse(source)
 	if err != nil {
 		t.Fatal(err)
@@ -154,7 +153,6 @@ func BenchmarkLengthNeutralScannerCompleteEdit(b *testing.B) {
 			b.ReportAllocs()
 			if impl == "Go1" || impl == "Go2" {
 				p := gts.NewParser(grammars.DetectLanguageByName(name).Language())
-				p.SetAdmissionCandidateRoute(false)
 				old, err := p.Parse(source)
 				if err != nil {
 					b.Fatal(err)
@@ -206,7 +204,6 @@ func BenchmarkLengthNeutralScannerFull(b *testing.B) {
 	source, _ := lengthNeutralReuseWorkload(b, name)
 	source = bytes.Clone(source)
 	p := gts.NewParser(grammars.DetectLanguageByName(name).Language())
-	p.SetAdmissionCandidateRoute(false)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
@@ -229,7 +226,6 @@ func TestLengthNeutralScannerInverseEdits(t *testing.T) {
 	restore := canonicalGoInputEdit(step.Source, source, int(step.Edit.StartByte), int(step.Edit.NewEndByte), int(step.Edit.OldEndByte))
 	lang := grammars.DetectLanguageByName(name).Language()
 	p := gts.NewParser(lang)
-	p.SetAdmissionCandidateRoute(false)
 	tree, err := p.Parse(source)
 	if err != nil {
 		t.Fatal(err)
@@ -297,7 +293,6 @@ func BenchmarkLengthNeutralScannerNoEdit(b *testing.B) {
 	name := os.Getenv("GTS_ZERO_REUSE_LANGUAGE")
 	source := lengthNeutralReuseSample(b, name)
 	p := gts.NewParser(grammars.DetectLanguageByName(name).Language())
-	p.SetAdmissionCandidateRoute(false)
 	tree, err := p.Parse(source)
 	if err != nil {
 		b.Fatal(err)
@@ -381,7 +376,6 @@ func TestLengthNeutralScannerGenerated(t *testing.T) {
 	source, step := lengthNeutralReuseWorkload(t, name)
 	lang := grammars.DetectLanguageByName(name).Language()
 	p := gts.NewParser(lang)
-	p.SetAdmissionCandidateRoute(false)
 	old, err := p.Parse(source)
 	if err != nil {
 		t.Fatal(err)
@@ -441,7 +435,6 @@ func TestLengthNeutralScannerBudgetFallback(t *testing.T) {
 	edit := canonicalGoInputEdit(source, nextSource, at, at, at+1)
 	lang := grammars.DetectLanguageByName(name).Language()
 	p := gts.NewParser(lang)
-	p.SetAdmissionCandidateRoute(false)
 	old, err := p.Parse(source)
 	if err != nil {
 		t.Fatal(err)
@@ -476,7 +469,6 @@ func TestLengthNeutralScannerNonterminalFallback(t *testing.T) {
 	edit := canonicalGoInputEdit(source, nextSource, at, at, at+1)
 	lang := grammars.DetectLanguageByName("starlark").Language()
 	p := gts.NewParser(lang)
-	p.SetAdmissionCandidateRoute(false)
 	old, err := p.Parse(source)
 	if err != nil {
 		t.Fatal(err)

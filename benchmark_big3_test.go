@@ -74,12 +74,6 @@ func benchmarkParseFullDFA(b *testing.B, spec dfaBenchmarkSpec) {
 	}
 	src := spec.source(funcCount)
 	statsEnabled := strings.TrimSpace(os.Getenv("GOT_STATS")) != ""
-	if statsEnabled {
-		gotreesitter.ResetArenaProfile()
-		gotreesitter.ResetPerfCounters()
-		gotreesitter.EnableArenaProfile(true)
-		defer gotreesitter.EnableArenaProfile(false)
-	}
 	if spec.warmupBeforeRun {
 		tree, err := parser.Parse(src)
 		if err != nil {
@@ -90,10 +84,6 @@ func benchmarkParseFullDFA(b *testing.B, spec dfaBenchmarkSpec) {
 			b.Fatalf("warmup full dfa parse produced errors: root=%q %s", root.Type(lang), tree.ParseRuntime().Summary())
 		}
 		tree.Release()
-		if statsEnabled {
-			gotreesitter.ResetArenaProfile()
-			gotreesitter.ResetPerfCounters()
-		}
 	}
 
 	b.ReportAllocs()
@@ -114,49 +104,10 @@ func benchmarkParseFullDFA(b *testing.B, spec dfaBenchmarkSpec) {
 		tree.Release()
 	}
 	if statsEnabled {
-		a := gotreesitter.ArenaProfileSnapshot()
-		p := gotreesitter.PerfCountersSnapshot()
 		fmt.Printf(
-			"STATS_LANG name=%s glr_max_stacks=%d\n",
-			spec.name, effectiveGLRMaxStacksForStats(),
+			"STATS_PARSE name=%s nodes_new=%d tokens=%d max_stacks=%d\n",
+			spec.name, lastRuntime.NodesAllocated, lastRuntime.TokensConsumed, lastRuntime.MaxStacksSeen,
 		)
-		fmt.Printf(
-			"STATS arena_full_acquire=%d arena_full_new=%d arena_inc_acquire=%d arena_inc_new=%d\n",
-			a.FullAcquire, a.FullNew, a.IncrementalAcquire, a.IncrementalNew,
-		)
-		fmt.Printf(
-			"STATS_PERF merge_calls=%d merge_dead_pruned=%d merge_perkey_overflow=%d merge_replacements=%d stackeq_calls=%d stackeq_true=%d stackeq_hash_miss_skips=%d stackcmp_calls=%d forks=%d first_conflict_token=%d max_stacks=%d lex_bytes=%d lex_tokens=%d\n",
-			p.MergeCalls, p.MergeDeadPruned, p.MergePerKeyOverflow, p.MergeReplacements, p.StackEquivalentCalls, p.StackEquivalentTrue, p.StackEqHashMissSkips, p.StackCompareCalls, p.ForkCount, p.FirstConflictToken, p.MaxConcurrentStacks, p.LexBytes, p.LexTokens,
-		)
-		reportReduceForkPerfCounters(p)
-		fmt.Printf(
-			"STATS_PARSE nodes_new=%d children_ptrs=%d extras=%d errors=%d reuse_bytes=%d max_stacks=%d\n",
-			lastRuntime.NodesAllocated, p.ParentChildPointers, p.ExtraNodes, p.ErrorNodes, p.ReuseNonLeafBytes, lastRuntime.MaxStacksSeen,
-		)
-	}
-	reportTransientReduceMetrics(b, lastRuntime)
-}
-
-func reportTransientReduceMetrics(b *testing.B, rt gotreesitter.ParseRuntime) {
-	if rt.TokensConsumed == 0 {
-		return
-	}
-	if rt.TransientChildSlicesAllocated == 0 &&
-		rt.TransientChildSlicesMaterialized == 0 &&
-		rt.TransientParentNodesAllocated == 0 &&
-		rt.TransientParentNodesMaterialized == 0 {
-		return
-	}
-	tokens := float64(rt.TokensConsumed)
-	b.ReportMetric(float64(rt.TransientChildSlicesAllocated)/tokens, "transient_child_slices_alloc/token")
-	b.ReportMetric(float64(rt.TransientChildPointersAllocated)/tokens, "transient_child_ptrs_alloc/token")
-	b.ReportMetric(float64(rt.TransientChildSlicesMaterialized)/tokens, "transient_child_slices_materialized/token")
-	b.ReportMetric(float64(rt.TransientChildPointersMaterialized)/tokens, "transient_child_ptrs_materialized/token")
-	b.ReportMetric(float64(rt.TransientParentNodesAllocated)/tokens, "transient_parent_nodes_alloc/token")
-	b.ReportMetric(float64(rt.TransientParentNodesMaterialized)/tokens, "transient_parent_nodes_materialized/token")
-	if rt.TransientParentNodesAllocated >= rt.TransientParentNodesMaterialized {
-		dropped := rt.TransientParentNodesAllocated - rt.TransientParentNodesMaterialized
-		b.ReportMetric(float64(dropped)/tokens, "transient_parent_nodes_dropped/token")
 	}
 }
 
@@ -187,25 +138,12 @@ func benchmarkParseIncrementalSingleByteEditDFA(b *testing.B, spec dfaBenchmarkS
 		NewEndPoint: site.end,
 	}
 	statsEnabled := strings.TrimSpace(os.Getenv("GOT_STATS")) != ""
-	if statsEnabled {
-		gotreesitter.ResetArenaProfile()
-		gotreesitter.ResetPerfCounters()
-		gotreesitter.EnableArenaProfile(true)
-		defer gotreesitter.EnableArenaProfile(false)
-	}
 	var editTotalNS uint64
 	var reuseTotalNS uint64
 	var parseTotalNS uint64
 	var reusedSubtrees uint64
 	var reusedBytes uint64
 	var newNodesAllocated uint64
-	var recoverSearches uint64
-	var recoverStateChecks uint64
-	var recoverStateSkips uint64
-	var recoverSymbolSkips uint64
-	var recoverLookups uint64
-	var recoverHits uint64
-	var entryScratchPeak uint64
 	maxStacksSeen := 0
 	reuseUnsupported := false
 	reuseUnsupportedReason := ""
@@ -228,15 +166,6 @@ func benchmarkParseIncrementalSingleByteEditDFA(b *testing.B, spec dfaBenchmarkS
 			reusedSubtrees += prof.ReusedSubtrees
 			reusedBytes += prof.ReusedBytes
 			newNodesAllocated += prof.NewNodesAllocated
-			recoverSearches += prof.RecoverSearches
-			recoverStateChecks += prof.RecoverStateChecks
-			recoverStateSkips += prof.RecoverStateSkips
-			recoverSymbolSkips += prof.RecoverSymbolSkips
-			recoverLookups += prof.RecoverLookups
-			recoverHits += prof.RecoverHits
-			if prof.EntryScratchPeak > entryScratchPeak {
-				entryScratchPeak = prof.EntryScratchPeak
-			}
 			if prof.MaxStacksSeen > maxStacksSeen {
 				maxStacksSeen = prof.MaxStacksSeen
 			}
@@ -260,34 +189,12 @@ func benchmarkParseIncrementalSingleByteEditDFA(b *testing.B, spec dfaBenchmarkS
 		}
 	}
 	if statsEnabled {
-		a := gotreesitter.ArenaProfileSnapshot()
-		p := gotreesitter.PerfCountersSnapshot()
 		fmt.Printf(
-			"STATS_LANG name=%s glr_max_stacks=%d reuse_unsupported=%t reuse_reason=%q\n",
-			spec.name, effectiveGLRMaxStacksForStats(), reuseUnsupported, reuseUnsupportedReason,
+			"STATS_LANG name=%s reuse_unsupported=%t reuse_reason=%q edits=%d edit_ns=%d reuse_ns=%d parse_ns=%d reused_subtrees=%d reused_bytes=%d new_nodes=%d max_stacks=%d\n",
+			spec.name, reuseUnsupported, reuseUnsupportedReason, b.N, editTotalNS, reuseTotalNS, parseTotalNS, reusedSubtrees, reusedBytes, newNodesAllocated, maxStacksSeen,
 		)
-		fmt.Printf(
-			"STATS edits=%d edit_ns=%d reuse_ns=%d parse_ns=%d reused_subtrees=%d reused_bytes=%d new_nodes=%d recover_searches=%d recover_state_checks=%d recover_state_skips=%d recover_symbol_skips=%d recover_lookups=%d recover_hits=%d max_stacks=%d scratch_peak_entries=%d\n",
-			b.N, editTotalNS, reuseTotalNS, parseTotalNS, reusedSubtrees, reusedBytes, newNodesAllocated, recoverSearches, recoverStateChecks, recoverStateSkips, recoverSymbolSkips, recoverLookups, recoverHits, maxStacksSeen, entryScratchPeak,
-		)
-		fmt.Printf(
-			"STATS arena_full_acquire=%d arena_full_new=%d arena_inc_acquire=%d arena_inc_new=%d\n",
-			a.FullAcquire, a.FullNew, a.IncrementalAcquire, a.IncrementalNew,
-		)
-		fmt.Printf(
-			"STATS_PERF merge_calls=%d merge_dead_pruned=%d merge_perkey_overflow=%d merge_replacements=%d stackeq_calls=%d stackeq_true=%d stackeq_hash_miss_skips=%d stackcmp_calls=%d forks=%d first_conflict_token=%d max_stacks=%d lex_bytes=%d lex_tokens=%d reuse_nodes_visited=%d reuse_nodes_pushed=%d reuse_nodes_popped=%d reuse_candidates=%d reuse_successes=%d reuse_leaf_successes=%d reuse_nonleaf_checks=%d reuse_nonleaf_successes=%d reuse_nonleaf_bytes=%d reuse_nonleaf_nogoto=%d reuse_nonleaf_nogoto_term=%d reuse_nonleaf_nogoto_nonterm=%d reuse_nonleaf_statemiss=%d reuse_nonleaf_statezero=%d\n",
-			p.MergeCalls, p.MergeDeadPruned, p.MergePerKeyOverflow, p.MergeReplacements, p.StackEquivalentCalls, p.StackEquivalentTrue, p.StackEqHashMissSkips, p.StackCompareCalls, p.ForkCount, p.FirstConflictToken, p.MaxConcurrentStacks, p.LexBytes, p.LexTokens, p.ReuseNodesVisited, p.ReuseNodesPushed, p.ReuseNodesPopped, p.ReuseCandidatesChecked, p.ReuseSuccesses, p.ReuseLeafSuccesses, p.ReuseNonLeafChecks, p.ReuseNonLeafSuccesses, p.ReuseNonLeafBytes, p.ReuseNonLeafNoGoto, p.ReuseNonLeafNoGotoTerm, p.ReuseNonLeafNoGotoNt, p.ReuseNonLeafStateMiss, p.ReuseNonLeafStateZero,
-		)
-		reportReduceForkPerfCounters(p)
 	}
 	tree.Release()
-}
-
-func reportReduceForkPerfCounters(p gotreesitter.PerfCounters) {
-	fmt.Printf(
-		"STATS_PERF reduce_fork_calls=%d reduce_fork_windows=%d reduce_fork_max_windows=%d post_reduce_merge_attempts=%d post_reduce_merge_primary_successes=%d post_reduce_merge_pending_successes=%d post_reduce_merge_disabled_skips=%d post_reduce_merge_finalization_risk_skips=%d pending_fork_stack_appends=%d pending_fork_stacks_max_len=%d\n",
-		p.ReduceForkCalls, p.ReduceForkWindows, p.ReduceForkMaxWindows, p.PostReduceMergeAttempts, p.PostReduceMergePrimarySuccesses, p.PostReduceMergePendingSuccesses, p.PostReduceMergeDisabledSkips, p.PostReduceMergeFinalizationRiskSkips, p.PendingForkStackAppends, p.PendingForkStacksMaxLen,
-	)
 }
 
 func benchmarkParseIncrementalNoEditDFA(b *testing.B, spec dfaBenchmarkSpec) {
@@ -301,11 +208,6 @@ func benchmarkParseIncrementalNoEditDFA(b *testing.B, spec dfaBenchmarkSpec) {
 	}
 	if tree.RootNode() == nil {
 		b.Fatal("initial parse returned nil root")
-	}
-
-	statsEnabled := strings.TrimSpace(os.Getenv("GOT_STATS")) != ""
-	if statsEnabled {
-		gotreesitter.ResetPerfCounters()
 	}
 
 	b.ReportAllocs()
@@ -324,9 +226,6 @@ func benchmarkParseIncrementalNoEditDFA(b *testing.B, spec dfaBenchmarkSpec) {
 		if old != tree {
 			old.Release()
 		}
-	}
-	if statsEnabled {
-		reportReduceForkPerfCounters(gotreesitter.PerfCountersSnapshot())
 	}
 	tree.Release()
 }
@@ -460,40 +359,6 @@ func BenchmarkPythonParseFStringCompatibilityDFA(b *testing.B) {
 		tree.Release()
 	}
 	b.StopTimer()
-	b.ReportMetric(float64(last.NormalizationPassesChecked), "norm_checked/op")
-	b.ReportMetric(float64(last.NormalizationPassesRun), "norm_runs/op")
-	b.ReportMetric(float64(last.NormalizationNodesVisited), "norm_visited/op")
-	b.ReportMetric(float64(last.NormalizationNanos), "norm_ns/op")
-}
-
-func BenchmarkPythonParseFStringForestDFA(b *testing.B) {
-	lang := grammars.PythonLanguage()
-	parser := gotreesitter.NewParser(lang)
-	source := makePythonFStringSplatBenchmarkSource(2048)
-	warm, ok := gotreesitter.ParseForestExperimentalForTest(parser, source)
-	if !ok || warm == nil {
-		b.Fatal("Python f-string forest warmup declined")
-	}
-	root := requireCompleteParse(b, warm, source, lang, "Python f-string forest warmup")
-	if root.HasError() {
-		warm.Release()
-		b.Fatal("Python f-string forest warmup produced errors")
-	}
-	warm.Release()
-	b.ReportAllocs()
-	b.SetBytes(int64(len(source)))
-	b.ResetTimer()
-
-	for i := 0; i < b.N; i++ {
-		tree, ok := gotreesitter.ParseForestExperimentalForTest(parser, source)
-		if !ok || tree == nil {
-			b.Fatal("Python f-string forest parse declined")
-		}
-		root := requireCompleteParse(b, tree, source, lang, "Python f-string forest")
-		if root.HasError() {
-			tree.Release()
-			b.Fatal("Python f-string forest parse produced errors")
-		}
-		tree.Release()
-	}
+	b.ReportMetric(float64(last.TokensConsumed), "tokens/op")
+	b.ReportMetric(float64(last.NodesAllocated), "nodes/op")
 }

@@ -59,10 +59,10 @@ func TestMakeLargeFileTypingAtEndMatchesFresh(t *testing.T) {
 					t.Logf("keystroke 1 incremental=%s fresh=%s", incremental.ParseRuntime().Summary(), fresh.ParseRuntime().Summary())
 				}
 				if diff != "" {
-					t.Errorf("keystroke %d (%q), bytes=%d, base children=%d: %s\nincremental tail: %s\nfresh tail: %s\nincremental runtime: %s (retry attempts=%d adopted=%v cause=%d old-tree-reuse=%v)\nfresh runtime: %s",
+					t.Errorf("keystroke %d (%q), bytes=%d, base children=%d: %s\nincremental tail: %s\nfresh tail: %s\nincremental runtime: %s (old-tree-reuse=%v)\nfresh runtime: %s",
 						i+1, b, len(after), tc.children, diff,
 						makeLargeFileLastChildren(incremental.RootNode(), lang),
-						makeLargeFileLastChildren(fresh.RootNode(), lang), incremental.ParseRuntime().Summary(), incremental.ParseRuntime().IncrementalAcceptedErrorRetryAttempts, incremental.ParseRuntime().IncrementalAcceptedErrorRetryAdopted, incremental.ParseRuntime().IncrementalAcceptedErrorRetryCause, incremental.ParseRuntime().IncrementalOldTreeReuseRoute, fresh.ParseRuntime().Summary())
+						makeLargeFileLastChildren(fresh.RootNode(), lang), incremental.ParseRuntime().Summary(), incremental.ParseRuntime().IncrementalOldTreeReuseRoute, fresh.ParseRuntime().Summary())
 					fresh.Release()
 					incremental.Release()
 					return

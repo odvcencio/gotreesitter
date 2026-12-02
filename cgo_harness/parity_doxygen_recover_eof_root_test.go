@@ -69,8 +69,6 @@ func TestParityDoxygenRecoverEOFRootMatchesC(t *testing.T) {
 	// exercises the recover_eof unwrapping mechanism, not doxygen's opt-out
 	// default (covered separately by TestCRecoveryGateDoxygenOptOut).
 	t.Setenv("GOT_C_RECOVERY", "doxygen")
-	gotreesitter.ResetParseEnvConfigCacheForTests()
-	t.Cleanup(gotreesitter.ResetParseEnvConfigCacheForTests)
 
 	source := []byte(`/** Adds all words in \a s to document \a doc with weight \a wfd */`)
 

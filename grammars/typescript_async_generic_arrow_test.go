@@ -25,7 +25,6 @@ func TestTypeScriptAsyncGenericArrow(t *testing.T) {
 					} {
 						t.Run(source, func(t *testing.T) {
 							parser := gotreesitter.NewParser(lang)
-							parser.SetAdmissionCandidateRoute(candidate)
 							tree, err := parser.ParseStrict([]byte(source))
 							if err != nil {
 								t.Fatal(err)

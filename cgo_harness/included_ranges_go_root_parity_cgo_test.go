@@ -32,7 +32,7 @@ package cgoharness
 //        -run TestIncludedRangesGo -v
 
 import (
-	"github.com/odvcencio/gotreesitter/internal/frozengo"
+	"github.com/odvcencio/gotreesitter/grammars"
 	"os"
 	"path/filepath"
 	"testing"
@@ -191,7 +191,6 @@ func measureIncludedRangesRoots(
 	// Pin the legacy engine: this snapshot table tracks frozengo's legacy
 	// included-ranges spans and dispatch.go.source-file-root census (ccore
 	// already matches C on all four geometries).
-	goParser.SetAdmissionCandidateRoute(false)
 	goParser.SetIncludedRanges(goRanges)
 	goTree, err := goParser.Parse(src)
 	if err != nil {
@@ -204,13 +203,6 @@ func measureIncludedRangesRoots(
 	goRoot := goTree.RootNode()
 
 	var armRewrites uint64
-	if passes := goTree.ParseRuntime().NormalizationPasses; passes != nil {
-		for _, pass := range *passes {
-			if pass.Name == "dispatch.go.source-file-root" {
-				armRewrites = pass.NodesRewritten
-			}
-		}
-	}
 
 	return includedRangesRootObservation{
 			Kind:       cRoot.Kind(),
@@ -245,7 +237,7 @@ func loadIncludedRangesGoFixture(t *testing.T) []byte {
 // the per-geometry note before citing any row as evidence.
 func TestIncludedRangesGoRootParity(t *testing.T) {
 	cLang := loadCanonicalGoCLanguage(t)
-	goLang := frozengo.Language()
+	goLang := grammars.GoLanguage()
 	if goLang == nil {
 		t.Skip("go grammar unavailable")
 	}
@@ -287,7 +279,7 @@ func TestIncludedRangesGoRootParity(t *testing.T) {
 // the route is at span or child-count parity.
 func TestIncludedRangesGoArmGuardsRootSymbol(t *testing.T) {
 	cLang := loadCanonicalGoCLanguage(t)
-	goLang := frozengo.Language()
+	goLang := grammars.GoLanguage()
 	if goLang == nil {
 		t.Skip("go grammar unavailable")
 	}

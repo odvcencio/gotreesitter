@@ -43,15 +43,12 @@ func TestRecoverySkippedEOFMatchesLockedC(t *testing.T) {
 					defer cTree.Close()
 					for _, candidate := range []bool{false, true} {
 						parser := gotreesitter.NewParser(language)
-						parser.SetAdmissionCandidateRoute(candidate)
-						routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
 						tree, err := parser.Parse([]byte(source))
 						if err != nil {
 							t.Fatal(err)
 						}
 						defer tree.Release()
-						routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
-						t.Logf("candidate=%t routed=%d fallback=%d span=%d..%d", candidate, routedAfter-routedBefore, fallbackAfter-fallbackBefore, tree.RootNode().StartByte(), tree.RootNode().EndByte())
+						t.Logf("candidate=%t span=%d..%d", candidate, tree.RootNode().StartByte(), tree.RootNode().EndByte())
 						if tree.ParseStopReason() != gotreesitter.ParseStopAccepted {
 							t.Fatalf("candidate=%t stop=%s", candidate, tree.ParseStopReason())
 						}
@@ -120,7 +117,6 @@ func testRecoveryAWKSkippedEOFEditsMatchLockedC(t *testing.T) {
 	}
 	for _, candidate := range []bool{false, true} {
 		parser := gotreesitter.NewParser(language)
-		parser.SetAdmissionCandidateRoute(candidate)
 		source := []byte("\\")
 		old, err := parser.Parse(source)
 		if err != nil {
@@ -141,7 +137,6 @@ func testRecoveryAWKSkippedEOFEditsMatchLockedC(t *testing.T) {
 				t.Fatal(err)
 			}
 			freshParser := gotreesitter.NewParser(language)
-			freshParser.SetAdmissionCandidateRoute(candidate)
 			fresh, err := freshParser.Parse(nextSource)
 			if err != nil {
 				t.Fatal(err)

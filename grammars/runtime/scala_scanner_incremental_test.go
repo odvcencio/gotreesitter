@@ -3,12 +3,6 @@
 package grammarruntime
 
 import (
-	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
-	"os"
-	"path/filepath"
-	"runtime"
 	"slices"
 	"testing"
 	_ "unsafe"
@@ -146,98 +140,6 @@ func scalaStatesEqual(left, right scalaState) bool {
 		left.lastColumn == right.lastColumn &&
 		left.lastChar == right.lastChar &&
 		left.afterColonEol == right.afterColonEol
-}
-
-func TestScalaScannerExactProfile(t *testing.T) {
-	t.Cleanup(func() { PurgeEmbeddedLanguageCache() })
-	lang := ScalaLanguage()
-	scanner := lang.ExternalScanner
-	reusable, ok := scanner.(gotreesitter.IncrementalReuseExternalScanner)
-	if !ok || reusable.SupportsIncrementalReuse() {
-		t.Fatalf("exact Scala scanner capability = %T/%v, want explicit general-reuse rejection", scanner, ok)
-	}
-	checkpointed, ok := scanner.(gotreesitter.CheckpointedExternalScanner)
-	if !ok || !checkpointed.UsesExternalScannerCheckpoints() {
-		t.Fatalf("exact Scala scanner is not checkpoint-certified: %T", scanner)
-	}
-	errorReuse, ok := scanner.(gotreesitter.ErrorTreeIncrementalReuseExternalScanner)
-	if !ok || errorReuse.SupportsIncrementalReuseFromErrorTree() {
-		t.Fatalf("exact Scala scanner error-tree capability = %T/%v, want explicit rejection", scanner, ok)
-	}
-	if _, ok := scanner.(gotreesitter.FailurePreservingExternalScanner); ok {
-		t.Fatal("Scala advertised failure-state preservation despite mutating failed scans")
-	}
-
-	provider, ok := scanner.(gotreesitter.ExternalScannerCheckpointIdentityProvider)
-	if !ok {
-		t.Fatalf("exact Scala scanner has no checkpoint identity: %T", scanner)
-	}
-	identity, ok := provider.CheckpointIdentity()
-	grammarIdentity, grammarOK := lang.GrammarBlobSHA256()
-	if !ok || !grammarOK || !bytes.Equal(identity.Grammar, grammarIdentity[:]) ||
-		!bytes.Equal(identity.Scanner, scalaExternalScannerIdentity[:]) {
-		t.Fatalf("Scala checkpoint identity is not bound to the exact scanner and grammar")
-	}
-	identity.Scanner[0]++
-	identity.Grammar[0]++
-	second, ok := provider.CheckpointIdentity()
-	if !ok || bytes.Equal(identity.Scanner, second.Scanner) || bytes.Equal(identity.Grammar, second.Grammar) {
-		t.Fatal("Scala checkpoint identity returned mutable aliased storage")
-	}
-
-	rawLanguage := &gotreesitter.Language{Name: "scala"}
-	raw := ScalaExternalScanner{}.ExternalScannerForLanguage(rawLanguage)
-	if _, ok := raw.(gotreesitter.IncrementalReuseExternalScanner); ok {
-		t.Fatal("an unverified raw Scala scanner advertised incremental reuse")
-	}
-	rawLanguage.ExternalScanner = raw
-	if attachBuiltinLanguageRuntimeProfile("scala", sha256.Sum256([]byte("wrong Scala blob")), rawLanguage) {
-		t.Fatal("a mismatched Scala blob received a runtime profile")
-	}
-	if _, ok := rawLanguage.ExternalScanner.(gotreesitter.IncrementalReuseExternalScanner); ok {
-		t.Fatal("a mismatched Scala blob received scanner reuse certification")
-	}
-}
-
-func TestScalaScannerAdaptationStaysConservative(t *testing.T) {
-	native := ScalaLanguage()
-	target := &gotreesitter.Language{
-		Name:            "foreign-scala-shape",
-		SymbolNames:     append([]string(nil), native.SymbolNames...),
-		ExternalSymbols: append([]gotreesitter.Symbol(nil), native.ExternalSymbols...),
-	}
-	if !AdaptScannerForLanguage("scala", target) || target.ExternalScanner == nil {
-		t.Fatal("Scala scanner adaptation failed")
-	}
-	if _, ok := target.ExternalScanner.(gotreesitter.IncrementalReuseExternalScanner); ok {
-		t.Fatalf("adapted Scala scanner advertised exact-blob reuse: %T", target.ExternalScanner)
-	}
-}
-
-func TestScalaScannerIdentityBindsLocalPortSource(t *testing.T) {
-	_, testFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	source, err := os.ReadFile(filepath.Join(filepath.Dir(testFile), "scala_scanner.go"))
-	if err != nil {
-		t.Fatalf("read Scala scanner source: %v", err)
-	}
-	begin := []byte("// SCALA_EXTERNAL_SCANNER_LOCAL_PORT_BEGIN\n")
-	end := []byte("// SCALA_EXTERNAL_SCANNER_LOCAL_PORT_END\n")
-	start := bytes.Index(source, begin)
-	if start < 0 {
-		t.Fatal("Scala scanner local-port begin marker is missing")
-	}
-	start += len(begin)
-	finish := bytes.Index(source[start:], end)
-	if finish < 0 {
-		t.Fatal("Scala scanner local-port end marker is missing")
-	}
-	digest := sha256.Sum256(source[start : start+finish])
-	if got := hex.EncodeToString(digest[:]); got != scalaExternalScannerLocalPortSHA256 {
-		t.Fatalf("Scala scanner source hash = %s, want %s; update its ABI identity", got, scalaExternalScannerLocalPortSHA256)
-	}
 }
 
 //go:linkname newScalaExternalLexer github.com/odvcencio/gotreesitter.newExternalLexer

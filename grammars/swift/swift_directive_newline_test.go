@@ -35,20 +35,15 @@ func TestSwiftDirectiveNewlineRepros(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			for _, candidate := range []bool{false, true} {
-				t.Run(candidateRouteName(candidate), func(t *testing.T) {
-					p := gotreesitter.NewParser(lang)
-					p.SetAdmissionCandidateRoute(candidate)
-					tree, err := p.Parse([]byte(tc.src))
-					if err != nil {
-						t.Fatalf("parse error: %v", err)
-					}
-					defer tree.Release()
-					root := tree.RootNode()
-					if root.HasError() {
-						t.Errorf("expected clean parse, got error: %s", root.SExpr(lang))
-					}
-				})
+			p := gotreesitter.NewParser(lang)
+			tree, err := p.Parse([]byte(tc.src))
+			if err != nil {
+				t.Fatalf("parse error: %v", err)
+			}
+			defer tree.Release()
+			root := tree.RootNode()
+			if root.HasError() {
+				t.Errorf("expected clean parse, got error: %s", root.SExpr(lang))
 			}
 		})
 	}
@@ -67,28 +62,16 @@ func TestSwiftDirectiveSyntaxErrors(t *testing.T) {
 
 	for _, tc := range negativeCases {
 		t.Run(tc.name, func(t *testing.T) {
-			for _, candidate := range []bool{false, true} {
-				t.Run(candidateRouteName(candidate), func(t *testing.T) {
-					p := gotreesitter.NewParser(lang)
-					p.SetAdmissionCandidateRoute(candidate)
-					tree, err := p.Parse([]byte(tc.src))
-					if err != nil {
-						t.Fatalf("parse error: %v", err)
-					}
-					defer tree.Release()
-					root := tree.RootNode()
-					if !root.HasError() {
-						t.Errorf("expected syntax error, got clean parse: %s", root.SExpr(lang))
-					}
-				})
+			p := gotreesitter.NewParser(lang)
+			tree, err := p.Parse([]byte(tc.src))
+			if err != nil {
+				t.Fatalf("parse error: %v", err)
+			}
+			defer tree.Release()
+			root := tree.RootNode()
+			if !root.HasError() {
+				t.Errorf("expected syntax error, got clean parse: %s", root.SExpr(lang))
 			}
 		})
 	}
-}
-
-func candidateRouteName(candidate bool) string {
-	if candidate {
-		return "candidate"
-	}
-	return "production"
 }

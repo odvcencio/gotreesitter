@@ -27,7 +27,6 @@ func TestCInitializerBoundsTransientRecoveryStacks(t *testing.T) {
 func TestCInitializerRepetitionReduceStaysSingleVersion(t *testing.T) {
 	source := cleanSuffixInitializerSource(40)
 	parser := gotreesitter.NewParser(grammars.CLanguage())
-	parser.SetAdmissionCandidateRoute(false)
 	tree, err := parser.Parse(source)
 	if err != nil {
 		t.Fatal(err)

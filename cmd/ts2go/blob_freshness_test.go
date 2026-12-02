@@ -790,9 +790,6 @@ func TestBlobFreshnessClassifiesTableDifferences(t *testing.T) {
 		want   string
 	}{
 		{"language version", func(l *gotreesitter.Language) { l.LanguageVersion++ }, "ABI"},
-		{"C recovery flag", func(l *gotreesitter.Language) {
-			l.CRecoveryCostCompetitionCapable = !l.CRecoveryCostCompetitionCapable
-		}, "CREC"},
 		{"end-of-input acceptance", func(l *gotreesitter.Language) {
 			l.LexStates = copyStates(l.LexStates)
 			l.LexStates[plainState(l)].AcceptEOF = true
@@ -809,9 +806,6 @@ func TestBlobFreshnessClassifiesTableDifferences(t *testing.T) {
 			l.LexStates = copyStates(l.LexStates)
 			l.LexStates[plainState(l)].Transitions[0].NextState++
 		}, "CHARSET"},
-		{"conflict policies", func(l *gotreesitter.Language) {
-			l.ConflictPolicies = append(l.ConflictPolicies, gotreesitter.ConflictPolicy{State: 1, Lookahead: 1})
-		}, "CPOL"},
 		{"external lex states", func(l *gotreesitter.Language) { l.ExternalLexStates = [][]bool{{false}, {true}} }, "ELS"},
 		{"alias map", func(l *gotreesitter.Language) { l.NonTerminalAliasMap = [][]gotreesitter.Symbol{{1}} }, "NTAM"},
 		{"reserved words", func(l *gotreesitter.Language) { l.MaxReservedWordSetSize++ }, "RW"},
@@ -870,7 +864,7 @@ func TestBlobFreshnessClassifiesTableDifferences(t *testing.T) {
 	// A nil and an empty table are the same table.
 	shipped, _ = gotreesitter.LoadLanguage(blob)
 	fresh, _ = gotreesitter.LoadLanguage(blob)
-	shipped.ConflictPolicies, fresh.ConflictPolicies = nil, []gotreesitter.ConflictPolicy{}
+	shipped.SupertypeMapEntries, fresh.SupertypeMapEntries = nil, []gotreesitter.Symbol{}
 	if diffs := compareDecodedTables(shipped, fresh); len(diffs) != 0 {
 		t.Fatalf("nil and empty slices differ: %+v", diffs)
 	}

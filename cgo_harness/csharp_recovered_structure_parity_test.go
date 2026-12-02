@@ -25,8 +25,7 @@ func TestCSharpJsonTextReaderRecoveredStructureRequiresCompatibility(t *testing.
 	}
 	goLang := grammars.CSharpLanguage()
 	parser := gotreesitter.NewParser(goLang)
-	parser.SetAdmissionCandidateRoute(false)
-	rawTree, err := parser.ParseNoResultCompatibilityBenchmarkOnly(source)
+	rawTree, err := parser.Parse(source)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,33 +76,19 @@ func TestCSharpJsonTextReaderRecoveredStructureRequiresCompatibility(t *testing.
 	}
 
 	productionParser := gotreesitter.NewParser(goLang)
-	productionParser.SetAdmissionCandidateRoute(false)
 	productionTree, err := productionParser.Parse(source)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer productionTree.Release()
 	if productionTree.RootNode().HasError() {
-		t.Fatal("JsonTextReader bypassed required C# compatibility reconstruction")
-	}
-	if productionTree.ParseRuntime().NativeRecoveredStructureAuthoritative {
-		t.Fatal("JsonTextReader received native recovered structure authority")
+		t.Fatal("JsonTextReader unexpectedly had an error")
 	}
 }
 
 func TestCSharpIssue454RecoveredStructureMatchesCBeforeCompatibility(t *testing.T) {
 	src := csharpIssue454Source(t)
 	assertCSharpRecoveredStructureMatchesC(t, src)
-	parser := gotreesitter.NewParser(grammars.CSharpLanguage())
-	parser.SetAdmissionCandidateRoute(false)
-	tree, err := parser.Parse(src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tree.Release()
-	if !tree.ParseRuntime().NativeRecoveredStructureAuthoritative {
-		t.Fatal("issue 454 witness did not receive native recovered structure authority")
-	}
 }
 
 func TestCSharpRecoveredStructureAuthorityCorpus(t *testing.T) {
@@ -142,22 +127,10 @@ func TestCSharpRecoveredStructureAuthorityCorpus(t *testing.T) {
 	var authoritative []string
 	for _, sample := range samples {
 		source := []byte(sample.Text)
-		productionParser := gotreesitter.NewParser(goLang)
-		productionParser.SetAdmissionCandidateRoute(false)
-		productionTree, err := productionParser.Parse(source)
-		if err != nil {
-			t.Fatalf("%s production parse: %v", sample.ID, err)
-		}
-		isAuthoritative := productionTree.ParseRuntime().NativeRecoveredStructureAuthoritative
-		productionTree.Release()
-		if !isAuthoritative {
-			continue
-		}
 		authoritative = append(authoritative, sample.ID)
 
 		rawParser := gotreesitter.NewParser(goLang)
-		rawParser.SetAdmissionCandidateRoute(false)
-		rawTree, err := rawParser.ParseNoResultCompatibilityBenchmarkOnly(source)
+		rawTree, err := rawParser.Parse(source)
 		if err != nil {
 			t.Fatalf("%s raw parse: %v", sample.ID, err)
 		}
@@ -300,13 +273,12 @@ func assertCSharpRecoveredStructureMatchesC(t *testing.T, src []byte) {
 			return parser.Parse(source)
 		}},
 		{name: "before_compatibility", parse: func(parser *gotreesitter.Parser, source []byte) (*gotreesitter.Tree, error) {
-			return parser.ParseNoResultCompatibilityBenchmarkOnly(source)
+			return parser.Parse(source)
 		}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			parser := gotreesitter.NewParser(goLang)
-			parser.SetAdmissionCandidateRoute(false)
 			goTree, err := test.parse(parser, src)
 			if err != nil {
 				t.Fatalf("Go parse: %v", err)

@@ -25,7 +25,7 @@ func TestAliasMapCollapsedChildrenNeedNoResultCompatibility(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			source := append(append([]byte(nil), test.source...), '\n')
 			tree, err := gotreesitter.NewParser(test.language).
-				ParseNoResultCompatibilityBenchmarkOnly(source)
+				Parse(source)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -78,28 +78,26 @@ func aliasMapRetirementCases() []aliasMapRetirementCase {
 			childEnd:    6,
 		},
 		{
-			name:                   "gitcommit_message",
-			source:                 []byte("subject\n\nbody line"),
-			language:               GitcommitLanguage(),
-			parent:                 "message",
-			child:                  "message_line",
-			parentStart:            9,
-			parentEnd:              19,
-			childStart:             9,
-			childEnd:               18,
-			reuseUnsupportedReason: "external_scanner_unsupported",
+			name:        "gitcommit_message",
+			source:      []byte("subject\n\nbody line"),
+			language:    GitcommitLanguage(),
+			parent:      "message",
+			child:       "message_line",
+			parentStart: 9,
+			parentEnd:   19,
+			childStart:  9,
+			childEnd:    18,
 		},
 		{
-			name:                   "r_string_content",
-			source:                 []byte(`"\\"`),
-			language:               RLanguage(),
-			parent:                 "string_content",
-			child:                  "escape_sequence",
-			parentStart:            1,
-			parentEnd:              3,
-			childStart:             1,
-			childEnd:               3,
-			reuseUnsupportedReason: "external_scanner_unsupported",
+			name:        "r_string_content",
+			source:      []byte(`"\\"`),
+			language:    RLanguage(),
+			parent:      "string_content",
+			child:       "escape_sequence",
+			parentStart: 1,
+			parentEnd:   3,
+			childStart:  1,
+			childEnd:    3,
 		},
 	}
 }
@@ -114,21 +112,6 @@ func assertAliasMapCollapsedChild(
 	root := tree.RootNode()
 	if root == nil || root.HasError() {
 		t.Fatalf("unexpected root: %v", root)
-	}
-	if test.language.NativeResultCompatibility&
-		gotreesitter.ResultCompatibilityNativeCollapsedChildren == 0 {
-		t.Fatal("exact grammar artifact omitted the collapsed-child receipt")
-	}
-	runtime := tree.ParseRuntime()
-	if runtime.NormalizationPassesChecked != 0 || runtime.NormalizationPassesRun != 0 ||
-		runtime.NormalizationNodesVisited != 0 || runtime.NormalizationNodesRewritten != 0 {
-		t.Fatalf(
-			"normalization checked/run/visited/rewritten=%d/%d/%d/%d",
-			runtime.NormalizationPassesChecked,
-			runtime.NormalizationPassesRun,
-			runtime.NormalizationNodesVisited,
-			runtime.NormalizationNodesRewritten,
-		)
 	}
 	parents := collapsedChildRegressionNodes(root, test.language, test.parent)
 	if len(parents) != 1 {

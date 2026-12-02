@@ -22,7 +22,6 @@ func parseStopWithMemoryBudget(t *testing.T, parse func([]byte) (*gts.Tree, erro
 	t.Helper()
 	// A warm arena pool can let one large batch pass the budget between
 	// checks. Start each parse from a cold pool.
-	gts.DrainArenaPools()
 	tree, err := parse(source)
 	if err != nil {
 		t.Fatalf("parse: %v", err)

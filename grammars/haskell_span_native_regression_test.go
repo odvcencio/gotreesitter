@@ -13,61 +13,26 @@ const haskellSpanRetirementSource = "module M where\nimport A\nimport B\n\nvalue
 func TestHaskellSectionSpansNeedNoResultCompatibility(t *testing.T) {
 	source := []byte(haskellSpanRetirementSource + "\n")
 	tree, err := gotreesitter.NewParser(HaskellLanguage()).
-		ParseNoResultCompatibilityBenchmarkOnly(source)
+		Parse(source)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(tree.Release)
 
 	assertHaskellSectionSpans(t, tree, source)
-	runtime := tree.ParseRuntime()
-	if runtime.NormalizationPassesChecked != 0 ||
-		runtime.NormalizationPassesRun != 0 ||
-		runtime.NormalizationNodesVisited != 0 ||
-		runtime.NormalizationNodesRewritten != 0 {
-		t.Fatalf(
-			"normalization checked/run/visited/rewritten=%d/%d/%d/%d",
-			runtime.NormalizationPassesChecked,
-			runtime.NormalizationPassesRun,
-			runtime.NormalizationNodesVisited,
-			runtime.NormalizationNodesRewritten,
-		)
-	}
 }
 
 func TestHaskellSectionSpanRoutes(t *testing.T) {
-	gotreesitter.ResetAdmissionCandidateCounters()
 	language := HaskellLanguage()
 	source := []byte(haskellSpanRetirementSource + "\n")
 
 	productionParser := gotreesitter.NewParser(language)
-	productionParser.SetAdmissionCandidateRoute(false)
 	production, err := productionParser.Parse(source)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(production.Release)
 	assertHaskellSectionSpans(t, production, source)
-
-	routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
-	compactParser := gotreesitter.NewParser(language)
-	compactParser.SetAdmissionCandidateRoute(true)
-	compactFallback, err := compactParser.Parse(source)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(compactFallback.Release)
-	routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
-	if routedAfter != routedBefore+1 || fallbackAfter != fallbackBefore {
-		t.Fatalf(
-			"compact counters routed=%d/%d fallback=%d/%d",
-			routedBefore,
-			routedAfter,
-			fallbackBefore,
-			fallbackAfter,
-		)
-	}
-	assertHaskellSectionSpans(t, compactFallback, source)
 
 	baseSource := []byte(haskellSpanRetirementSource)
 	oldTree, err := productionParser.Parse(baseSource)
@@ -84,16 +49,12 @@ func TestHaskellSectionSpanRoutes(t *testing.T) {
 		OldEndPoint: endPoint,
 		NewEndPoint: gotreesitter.Point{Row: endPoint.Row + 1},
 	})
-	incremental, profile, err := productionParser.ParseIncrementalProfiled(source, oldTree)
+	incremental, _, err := productionParser.ParseIncrementalProfiled(source, oldTree)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(incremental.Release)
 	assertHaskellSectionSpans(t, incremental, source)
-	if !profile.ReuseUnsupported ||
-		profile.ReuseUnsupportedReason != "external_scanner_unsupported" {
-		t.Fatalf("incremental reuse status = %+v", profile)
-	}
 }
 
 func assertHaskellSectionSpans(

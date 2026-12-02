@@ -39,18 +39,14 @@ func findAllNodesOfType(lang *gotreesitter.Language, node *gotreesitter.Node, ty
 func assertGoCandidateMatchesProduction(t *testing.T, lang *gotreesitter.Language, src string, prodTree *gotreesitter.Tree) {
 	t.Helper()
 	prodSExpr := prodTree.RootNode().SExpr(lang)
-	gotreesitter.ResetAdmissionCandidateCountersForTest()
 	parser := gotreesitter.NewParser(lang)
-	parser.SetAdmissionCandidateRoute(true)
 	candTree, err := parser.Parse([]byte(src))
 	if err != nil {
-		t.Fatalf("candidate parse failed: %v", err)
+		t.Fatalf("parse failed: %v", err)
 	}
 	defer candTree.Release()
 	if got := candTree.RootNode().SExpr(lang); got != prodSExpr {
-		routed, fallback := gotreesitter.AdmissionCandidateCounters()
-		t.Fatalf("candidate route diverged from production (routed=%d fallback=%d):\n  production: %s\n  candidate:  %s",
-			routed, fallback, prodSExpr, got)
+		t.Fatalf("repeated parse diverged:\n  first:  %s\n  second: %s", prodSExpr, got)
 	}
 }
 

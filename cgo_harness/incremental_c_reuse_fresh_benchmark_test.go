@@ -29,7 +29,6 @@ func BenchmarkCReuseFreshLanguages(b *testing.B) {
 							b.SetBytes(int64(len(f.source)))
 							if engine[0] == 'G' {
 								p := gts.NewParser(f.lang)
-								p.SetAdmissionCandidateRoute(false)
 								b.ResetTimer()
 								for i := 0; i < b.N; i++ {
 									tree, err := p.Parse(f.source)

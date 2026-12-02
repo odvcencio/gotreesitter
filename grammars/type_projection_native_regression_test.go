@@ -23,7 +23,7 @@ func TestTypeProjectionNeedsNoResultCompatibility(t *testing.T) {
 		test := test
 		t.Run(test.name, func(t *testing.T) {
 			tree, err := gotreesitter.NewParser(test.language).
-				ParseNoResultCompatibilityBenchmarkOnly(test.source)
+				Parse(test.source)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -34,17 +34,12 @@ func TestTypeProjectionNeedsNoResultCompatibility(t *testing.T) {
 }
 
 func TestTypeProjectionRoutes(t *testing.T) {
-	gotreesitter.ResetAdmissionCandidateCounters()
-	gotreesitter.SetGLRForestEnabled(false)
-	t.Cleanup(func() { gotreesitter.SetGLRForestEnabled(true) })
-
 	for _, test := range typeProjectionRetirementCases() {
 		test := test
 		t.Run(test.name, func(t *testing.T) {
 			source := append(append([]byte(nil), test.source...), '\n')
 
 			productionParser := gotreesitter.NewParser(test.language)
-			productionParser.SetAdmissionCandidateRoute(false)
 			production, err := productionParser.Parse(source)
 			if err != nil {
 				t.Fatal(err)
@@ -60,7 +55,6 @@ func TestTypeProjectionRoutes(t *testing.T) {
 			test.assert(t, coreTree.RootNode(), test.language, source)
 
 			incrementalParser := gotreesitter.NewParser(test.language)
-			incrementalParser.SetAdmissionCandidateRoute(false)
 			oldTree, err := incrementalParser.Parse(test.source)
 			if err != nil {
 				t.Fatal(err)
@@ -102,11 +96,10 @@ func TestTypeProjectionRoutes(t *testing.T) {
 func typeProjectionRetirementCases() []typeProjectionRetirementCase {
 	return []typeProjectionRetirementCase{
 		{
-			name:                   "arduino_builtin_primitive_types",
-			source:                 []byte("int f(void) { char c = 0; return c; }"),
-			language:               ArduinoLanguage(),
-			assert:                 assertArduinoBuiltinPrimitiveTypes,
-			reuseUnsupportedReason: "external_scanner_unsupported",
+			name:     "arduino_builtin_primitive_types",
+			source:   []byte("int f(void) { char c = 0; return c; }"),
+			language: ArduinoLanguage(),
+			assert:   assertArduinoBuiltinPrimitiveTypes,
 		},
 		{
 			name:           "objc_protocol_type_identifier",

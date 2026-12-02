@@ -52,7 +52,7 @@ func TestCrystalBraceOpenersNeedNoResultCompatibility(t *testing.T) {
 			source := []byte(test.source)
 			language := CrystalLanguage()
 			tree, err := gotreesitter.NewParser(language).
-				ParseNoResultCompatibilityBenchmarkOnly(source)
+				Parse(source)
 			if err != nil {
 				t.Fatal(err)
 			}

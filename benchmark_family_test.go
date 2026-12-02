@@ -309,8 +309,8 @@ func BenchmarkPackedLaneParseFull(b *testing.B) {
 				tree.Release()
 			}
 			b.StopTimer()
-			b.ReportMetric(float64(rt.MultiStackGSSNodes), "multistack_gss_nodes")
-			b.ReportMetric(float64(rt.SingleStackGSSNodes), "singlestack_gss_nodes")
+			b.ReportMetric(float64(rt.MultiStackTokens), "multistack_tokens")
+			b.ReportMetric(float64(rt.SingleStackTokens), "singlestack_tokens")
 		})
 	}
 }

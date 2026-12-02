@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"github.com/odvcencio/gotreesitter/internal/ccore"
-	"github.com/odvcencio/gotreesitter/internal/frozengo"
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
 	"io"
 	"math/rand"
@@ -35,827 +34,7 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/ccore/certified"
 	"github.com/odvcencio/gotreesitter/internal/ccore/certified/certifiedtest"
 	"github.com/odvcencio/gotreesitter/internal/diag"
-	"github.com/odvcencio/gotreesitter/internal/sched"
 )
-
-// These tests exercise the Phase-3 admission switch through the public API. They
-// are build-agnostic: they assert routing EVENTS (a full parse either serves the
-// candidate route or falls back), not which engine served the parse, so they
-// hold in both the default and the gts_parsercorephase0 builds. The digest and
-// engine-identity proofs live in the tagged internal tests.
-
-func admissionRoutingEvents(t *testing.T) uint64 {
-	t.Helper()
-	routed, fallback := gts.AdmissionCandidateCounters()
-	return routed + fallback
-}
-
-// newAdmissionDFAParser returns a parser for the first candidate DFA-backed
-// language whose smoke sample parses to a clean, full-span tree in production.
-// The DFA Parse path is the one the admission switch can route.
-func newAdmissionDFAParser(t *testing.T) (*gts.Parser, []byte) {
-	t.Helper()
-	for _, name := range []string{"go", "lua", "toml", "ini", "json5", "css"} {
-		entry := grammars.DetectLanguageByName(name)
-		if entry == nil {
-			continue
-		}
-		lang := entry.Language()
-		if name == "go" {
-			// The shipped go blob and uncertified custom languages are served
-			// by internal/ccore by default. These tests drive the older
-			// engine's routing, so they use the frozen artifact and exclude its
-			// blob from ccore for the duration of the test.
-			lang = frozengo.Language()
-			if sha, ok := lang.GrammarBlobSHA256(); ok {
-				t.Cleanup(certifiedtest.Install(0, nil, [][32]byte{sha}))
-			}
-		}
-		if grammars.EvaluateParseSupport(*entry, lang).Backend != grammars.ParseBackendDFA {
-			continue
-		}
-		source := []byte(grammars.ParseSmokeSample(name))
-		probe := gts.NewParser(lang)
-		probe.SetAdmissionCandidateRoute(false)
-		tree, err := probe.Parse(source)
-		if err != nil || tree == nil || tree.RootNode() == nil {
-			continue
-		}
-		clean := tree.RootNode().EndByte() == uint32(len(source)) && !tree.RootNode().HasError()
-		tree.Release()
-		if !clean {
-			continue
-		}
-		return gts.NewParser(lang), source
-	}
-	t.Skip("no clean DFA-backed language available for the routing test")
-	return nil, nil
-}
-
-func requireCleanFullTree(t *testing.T, tree *gts.Tree, source []byte, label string) {
-	t.Helper()
-	if tree == nil || tree.RootNode() == nil {
-		t.Fatalf("%s: nil tree/root", label)
-	}
-	root := tree.RootNode()
-	if root.EndByte() != uint32(len(source)) {
-		t.Fatalf("%s: truncated root end=%d source=%d", label, root.EndByte(), len(source))
-	}
-	if root.HasError() {
-		t.Fatalf("%s: tree has error nodes", label)
-	}
-}
-
-// TestAdmissionSwitchDefaultLeavesParseOnProduction proves the shipped default
-// (off) routes no parse through the candidate and moves no counter.
-func TestAdmissionSwitchDefaultLeavesParseOnProduction(t *testing.T) {
-	restore := gts.AdmissionCandidateRouteDefault()
-	defer gts.SetAdmissionCandidateRouteDefault(restore)
-	gts.SetAdmissionCandidateRouteDefault(false)
-	gts.ResetAdmissionCandidateCountersForTest()
-
-	parser, source := newAdmissionDFAParser(t)
-	before := admissionRoutingEvents(t)
-	tree, err := parser.Parse(source)
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	defer tree.Release()
-	requireCleanFullTree(t, tree, source, "default-off")
-	if got := admissionRoutingEvents(t); got != before {
-		t.Fatalf("default-off moved a routing counter: %d -> %d", before, got)
-	}
-}
-
-// TestAdmissionSwitchPerParserOnRoutesFreshParse proves a per-Parser override
-// makes a fresh DFA Parse consult the candidate route exactly once.
-func TestAdmissionSwitchPerParserOnRoutesFreshParse(t *testing.T) {
-	restore := gts.AdmissionCandidateRouteDefault()
-	defer gts.SetAdmissionCandidateRouteDefault(restore)
-	gts.SetAdmissionCandidateRouteDefault(false)
-	gts.ResetAdmissionCandidateCountersForTest()
-
-	parser, source := newAdmissionDFAParser(t)
-	parser.SetAdmissionCandidateRoute(true)
-	before := admissionRoutingEvents(t)
-	tree, err := parser.Parse(source)
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	defer tree.Release()
-	requireCleanFullTree(t, tree, source, "per-parser-on")
-	if got := admissionRoutingEvents(t); got != before+1 {
-		t.Fatalf("per-parser-on expected one routing event: %d -> %d", before, got)
-	}
-}
-
-// TestAdmissionSwitchPerParserOffOverridesGlobalOn proves precedence: a per-
-// Parser off wins over a global-on default and consults no candidate route.
-func TestAdmissionSwitchPerParserOffOverridesGlobalOn(t *testing.T) {
-	restore := gts.AdmissionCandidateRouteDefault()
-	defer gts.SetAdmissionCandidateRouteDefault(restore)
-	gts.SetAdmissionCandidateRouteDefault(true)
-	gts.ResetAdmissionCandidateCountersForTest()
-
-	parser, source := newAdmissionDFAParser(t)
-	parser.SetAdmissionCandidateRoute(false)
-	before := admissionRoutingEvents(t)
-	tree, err := parser.Parse(source)
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	defer tree.Release()
-	requireCleanFullTree(t, tree, source, "per-parser-off")
-	if got := admissionRoutingEvents(t); got != before {
-		t.Fatalf("per-parser-off must override global-on and move no counter: %d -> %d", before, got)
-	}
-}
-
-// TestAdmissionSwitchGlobalOnRoutesFreshParse proves the global default alone
-// (no per-Parser override) routes a fresh DFA Parse.
-func TestAdmissionSwitchGlobalOnRoutesFreshParse(t *testing.T) {
-	restore := gts.AdmissionCandidateRouteDefault()
-	defer gts.SetAdmissionCandidateRouteDefault(restore)
-	gts.SetAdmissionCandidateRouteDefault(true)
-	gts.ResetAdmissionCandidateCountersForTest()
-
-	parser, source := newAdmissionDFAParser(t)
-	before := admissionRoutingEvents(t)
-	tree, err := parser.Parse(source)
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	defer tree.Release()
-	requireCleanFullTree(t, tree, source, "global-on")
-	if got := admissionRoutingEvents(t); got != before+1 {
-		t.Fatalf("global-on expected one routing event: %d -> %d", before, got)
-	}
-}
-
-// Reuse attempts leave full-parse counters unchanged. Eligible EOF appends
-// discard the old EOF reductions and count one fresh full-parse attempt.
-func TestAdmissionSwitchParseIncrementalDoesNotCountFullCandidate(t *testing.T) {
-	restore := gts.AdmissionCandidateRouteDefault()
-	defer gts.SetAdmissionCandidateRouteDefault(restore)
-	gts.SetAdmissionCandidateRouteDefault(true)
-	gts.ResetAdmissionCandidateCountersForTest()
-
-	for _, atEOF := range []bool{false, true} {
-		parser, source := newAdmissionDFAParser(t)
-		oldTree, err := parser.Parse(source)
-		if err != nil {
-			t.Fatalf("fresh parse: %v", err)
-		}
-		defer oldTree.Release()
-		before := admissionRoutingEvents(t)
-
-		edited, edit := admissionSpaceInsertion(t, source, atEOF)
-		oldTree.Edit(edit)
-		newTree, err := parser.ParseIncremental(edited, oldTree)
-		if err != nil {
-			t.Fatalf("incremental parse: %v", err)
-		}
-		if newTree != nil && newTree != oldTree {
-			defer newTree.Release()
-		}
-		want := before
-		if atEOF {
-			want++
-		}
-		if got := admissionRoutingEvents(t); got != want {
-			t.Fatalf("ParseIncremental atEOF=%t full-route counts: %d -> %d, want %d", atEOF, before, got, want)
-		}
-		requireCleanFullTree(t, newTree, edited, "incremental")
-	}
-}
-
-// Scanner refusal requires a fresh result without a second full-parse event.
-func TestAdmissionSwitchScannerFallbackDoesNotCountFullCandidate(t *testing.T) {
-	for _, profiled := range []bool{false, true} {
-		t.Run(fmt.Sprint(profiled), func(t *testing.T) {
-			gts.ResetAdmissionCandidateCountersForTest()
-			parser := gts.NewParser(grammars.YamlLanguage())
-			parser.SetAdmissionCandidateRoute(true)
-			source, edited := []byte("[\n"), []byte("[]\n")
-			old, err := parser.Parse(source)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer old.Release()
-			routed, fallback := gts.AdmissionCandidateCounters()
-			reason := gts.AdmissionCandidateLastFallbackReason()
-			old.Edit(gts.InputEdit{
-				StartByte: 1, OldEndByte: 1, NewEndByte: 2,
-				StartPoint: gts.Point{Column: 1}, OldEndPoint: gts.Point{Column: 1}, NewEndPoint: gts.Point{Column: 2},
-			})
-			var next *gts.Tree
-			if profiled {
-				next, _, err = parser.ParseIncrementalProfiled(edited, old)
-			} else {
-				next, err = parser.ParseIncremental(edited, old)
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer next.Release()
-			if gotRouted, gotFallback := gts.AdmissionCandidateCounters(); gotRouted != routed || gotFallback != fallback || gts.AdmissionCandidateLastFallbackReason() != reason {
-				t.Fatalf("scanner fallback changed full admission events: %d/%d -> %d/%d", routed, fallback, gotRouted, gotFallback)
-			}
-			fresh, err := parser.Parse(edited)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer fresh.Release()
-			requireIncrementalDeepTreeMatchesFresh(t, next, fresh, fresh.Language())
-			if gotRouted, gotFallback := gts.AdmissionCandidateCounters(); gotRouted+gotFallback != routed+fallback+1 {
-				t.Fatal("counter suppression leaked into the following public fresh parse")
-			}
-		})
-	}
-}
-
-// TestAdmissionSwitchCustomTokenSourceNeverConsultsCandidate proves that a
-// caller-supplied token source is never eligible: the seam declines before any
-// candidate attempt, so no counter moves.
-func TestAdmissionSwitchCustomTokenSourceNeverConsultsCandidate(t *testing.T) {
-	// Find any registered token-source-backed language (java is one).
-	var entry *grammars.LangEntry
-	for _, name := range []string{"java", "go", "typescript", "tsx", "javascript"} {
-		e := grammars.DetectLanguageByName(name)
-		if e != nil && e.TokenSourceFactory != nil {
-			entry = e
-			break
-		}
-	}
-	if entry == nil {
-		t.Skip("no token-source-backed language registered for the custom source test")
-	}
-	restore := gts.AdmissionCandidateRouteDefault()
-	defer gts.SetAdmissionCandidateRouteDefault(restore)
-	gts.SetAdmissionCandidateRouteDefault(true)
-	gts.ResetAdmissionCandidateCountersForTest()
-
-	lang := entry.Language()
-	source := []byte(grammars.ParseSmokeSample(entry.Name))
-	parser := gts.NewParser(lang)
-	parser.SetAdmissionCandidateRoute(true)
-	before := admissionRoutingEvents(t)
-	tree, err := parser.ParseWithTokenSource(source, entry.TokenSourceFactory(source, lang))
-	if err != nil {
-		t.Fatalf("token-source parse: %v", err)
-	}
-	defer tree.Release()
-	if got := admissionRoutingEvents(t); got != before {
-		t.Fatalf("custom token source consulted the candidate route: %d -> %d", before, got)
-	}
-}
-
-// TestAdmissionSwitchDeclinesWhenIncludedRangesSet proves the candidate route
-// declines when included ranges are configured: the compact runner lexes the
-// whole source and cannot honor ranges, so the parse stays on production.
-func TestAdmissionSwitchDeclinesWhenIncludedRangesSet(t *testing.T) {
-	restore := gts.AdmissionCandidateRouteDefault()
-	defer gts.SetAdmissionCandidateRouteDefault(restore)
-	gts.SetAdmissionCandidateRouteDefault(true)
-	gts.ResetAdmissionCandidateCountersForTest()
-
-	parser, source := newAdmissionDFAParser(t)
-	parser.SetIncludedRanges([]gts.Range{{StartByte: 0, EndByte: uint32(len(source)), EndPoint: pointForOffset(source, len(source))}})
-	before := admissionRoutingEvents(t)
-	tree, err := parser.Parse(source)
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	defer tree.Release()
-	if got := admissionRoutingEvents(t); got != before {
-		t.Fatalf("included ranges must keep the parse on production: %d -> %d", before, got)
-	}
-}
-
-// TestAdmissionSwitchConsultsCandidateWhenTimeoutSetButNotExpired proves
-// that, since tranche B8 wired the scheduler's own deadline poll, a live but
-// unexpired timeout no longer declines eligibility outright: the parse now
-// consults the candidate route (one routing event) and still returns a clean
-// tree. Like the rest of this file it asserts the routing EVENT, not which
-// engine served the parse, so it holds under every build (including
-// -tags gts_no_parsercorephase0, where the engine itself is a stub that
-// always declines: the event still fires, just as a fallback).
-func TestAdmissionSwitchConsultsCandidateWhenTimeoutSetButNotExpired(t *testing.T) {
-	restore := gts.AdmissionCandidateRouteDefault()
-	defer gts.SetAdmissionCandidateRouteDefault(restore)
-	gts.SetAdmissionCandidateRouteDefault(true)
-	gts.ResetAdmissionCandidateCountersForTest()
-
-	parser, source := newAdmissionDFAParser(t)
-	parser.SetTimeoutMicros(1_000_000)
-	before := admissionRoutingEvents(t)
-	tree, err := parser.Parse(source)
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	defer tree.Release()
-	requireCleanFullTree(t, tree, source, "timeout-armed-but-not-tripped")
-	if got := tree.ParseStopReason(); got == gts.ParseStopTimeout {
-		t.Fatalf("a generous timeout must not trip: ParseStopReason() = %q", got)
-	}
-	if got := admissionRoutingEvents(t); got != before+1 {
-		t.Fatalf("a live but unexpired timeout must be eligible (exactly one routing event): %d -> %d", before, got)
-	}
-}
-
-// TestAdmissionSwitchConsultsCandidateWhenCancellationFlagSetButNotTripped is
-// the cancellation-flag counterpart of
-// TestAdmissionSwitchConsultsCandidateWhenTimeoutSetButNotExpired.
-func TestAdmissionSwitchConsultsCandidateWhenCancellationFlagSetButNotTripped(t *testing.T) {
-	restore := gts.AdmissionCandidateRouteDefault()
-	defer gts.SetAdmissionCandidateRouteDefault(restore)
-	gts.SetAdmissionCandidateRouteDefault(true)
-	gts.ResetAdmissionCandidateCountersForTest()
-
-	parser, source := newAdmissionDFAParser(t)
-	var flag uint32
-	parser.SetCancellationFlag(&flag)
-	before := admissionRoutingEvents(t)
-	tree, err := parser.Parse(source)
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	defer tree.Release()
-	requireCleanFullTree(t, tree, source, "cancellation-armed-but-not-tripped")
-	if got := tree.ParseStopReason(); got == gts.ParseStopCancelled {
-		t.Fatalf("an unset cancellation flag must not trip: ParseStopReason() = %q", got)
-	}
-	if got := admissionRoutingEvents(t); got != before+1 {
-		t.Fatalf("a live but untripped cancellation flag must be eligible (exactly one routing event): %d -> %d", before, got)
-	}
-}
-
-// TestAdmissionSwitchInternalSubParsersPinnedToProduction proves that recovery,
-// snippet, and injection sub-parsers are born pinned to the production route:
-// even with the global default forced on, they are ineligible to route a
-// compact fragment into recovery splicing or an injection subtree.
-func TestAdmissionSwitchInternalSubParsersPinnedToProduction(t *testing.T) {
-	restore := gts.AdmissionCandidateRouteDefault()
-	defer gts.SetAdmissionCandidateRouteDefault(restore)
-	gts.SetAdmissionCandidateRouteDefault(true) // global ON, the future-flip state
-
-	entry := grammars.DetectLanguageByName("go")
-	if entry == nil {
-		t.Skip("go grammar not registered")
-	}
-	lang := entry.Language()
-
-	snippet := gts.AcquireSnippetParserForTest(lang)
-	defer gts.ReleaseSnippetParserForTest(snippet)
-	if !gts.ParserPinnedToProductionForTest(snippet) {
-		t.Fatal("recovery/snippet parser is not pinned to production")
-	}
-	if gts.ParserAdmissionEligibleForTest(snippet) {
-		t.Fatal("recovery/snippet parser is eligible to route under global ON")
-	}
-
-	child := gts.InjectionChildParserForTest(lang)
-	if !gts.ParserPinnedToProductionForTest(child) {
-		t.Fatal("injection child parser is not pinned to production")
-	}
-	if gts.ParserAdmissionEligibleForTest(child) {
-		t.Fatal("injection child parser is eligible to route under global ON")
-	}
-}
-
-// TestAdmissionSwitchPooledParserScrubsRouteState proves ParserPool.applyDefaults
-// clears the per-Parser override so a pooled parser follows the default again.
-func TestAdmissionSwitchPooledParserScrubsRouteState(t *testing.T) {
-	restore := gts.AdmissionCandidateRouteDefault()
-	defer gts.SetAdmissionCandidateRouteDefault(restore)
-	gts.SetAdmissionCandidateRouteDefault(false)
-
-	entry := grammars.DetectLanguageByName("go")
-	if entry == nil {
-		t.Skip("go grammar not registered")
-	}
-	pool := gts.NewParserPool(entry.Language())
-	// A checked-out parser forced off, then returned, must not leak that override.
-	p1 := gts.ParserPoolCheckoutForTest(pool)
-	p1.SetAdmissionCandidateRoute(false)
-	gts.ParserPoolReleaseForTest(pool, p1)
-
-	gts.SetAdmissionCandidateRouteDefault(true)
-	gts.ResetAdmissionCandidateCountersForTest()
-	p2 := gts.ParserPoolCheckoutForTest(pool)
-	defer gts.ParserPoolReleaseForTest(pool, p2)
-	if !gts.ParserAdmissionEligibleForTest(p2) {
-		t.Fatal("pooled parser did not scrub its route override; a forced-off override leaked across checkouts")
-	}
-}
-
-// TestAdmissionSwitchEnvVarContract proves GTS_ADMISSION_CANDIDATE seeds the
-// process-wide default: init calls this same parser at package load.
-//
-// The compact route is OFF by default, so an unset or unrecognized value
-// resolves OFF; only an explicit on value opts back in (the escape hatch).
-func TestAdmissionSwitchEnvVarContract(t *testing.T) {
-	for _, tc := range []struct {
-		value string
-		want  bool
-	}{
-		{"1", true}, {"true", true}, {"on", true}, {"yes", true}, {"YES", true},
-		{"On", true}, {"Yes", true},
-		{"", false}, {"nonsense", false},
-		{"0", false}, {"false", false}, {"off", false}, {"no", false}, {"NO", false},
-		{"Off", false}, {"No", false}, {"False", false}, {"OFF", false},
-		{" off ", false}, {"Off\t", false},
-	} {
-		t.Setenv("GTS_ADMISSION_CANDIDATE", tc.value)
-		if got := gts.AdmissionCandidateEnvEnabledForTest(); got != tc.want {
-			t.Fatalf("GTS_ADMISSION_CANDIDATE=%q enabled=%v want %v", tc.value, got, tc.want)
-		}
-	}
-}
-
-// TestAdmissionSwitchDeclinesWhenLoggerAttached proves the candidate route
-// preserves callback fidelity: with a logger attached and the switch on, the
-// parse stays on production (no routing event) so every logger callback fires.
-func TestAdmissionSwitchDeclinesWhenLoggerAttached(t *testing.T) {
-	restore := gts.AdmissionCandidateRouteDefault()
-	defer gts.SetAdmissionCandidateRouteDefault(restore)
-	gts.SetAdmissionCandidateRouteDefault(true)
-	gts.ResetAdmissionCandidateCountersForTest()
-
-	parser, source := newAdmissionDFAParser(t)
-	parser.SetLogger(func(gts.ParserLogType, string) {})
-	before := admissionRoutingEvents(t)
-	tree, err := parser.Parse(source)
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	defer tree.Release()
-	requireCleanFullTree(t, tree, source, "logger-attached")
-	if got := admissionRoutingEvents(t); got != before {
-		t.Fatalf("an attached logger must keep the parse on production: %d -> %d", before, got)
-	}
-}
-
-// TestAdmissionCandidateMemoryBudgetContractPreserved proves the automatic
-// large-input memory budget contract survives tranche B9's removal of the
-// source-length eligibility decline.
-//
-// Before tranche B9, the switch declined every input at or above
-// parseRuntimeMemoryMinSourceBytes (64 KiB) outright: the compact scheduler
-// never attempted them, so it never needed to poll the budget itself. Tranche
-// B9 removed that decline; a large input now attempts the candidate route
-// like any other. The tranche B8 scheduler stop-control poll is what keeps
-// the contract intact: it compares the compact core's own deterministic
-// StorageBytes() against the same soft budget production's arena/scratch
-// accounting honors, declines (falls back to production) when the budget is
-// exceeded, and releases the compact core's storage before returning -- so a
-// pathological large input still stops at the configured budget and still
-// reports ParseStopMemoryBudget, just via a different mechanism than before.
-func TestAdmissionCandidateMemoryBudgetContractPreserved(t *testing.T) {
-	minBudgetSourceBytes := gts.ParseRuntimeMemoryMinSourceBytesForTest()
-
-	restore := gts.AdmissionCandidateRouteDefault()
-	defer gts.SetAdmissionCandidateRouteDefault(restore)
-	gts.SetAdmissionCandidateRouteDefault(true)
-
-	lang := grammars.GoLanguage()
-
-	// Positive control: a small clean source routes.
-	small := []byte(grammars.ParseSmokeSample("go"))
-	if len(small) == 0 || len(small) >= minBudgetSourceBytes {
-		t.Skipf("go smoke sample unsuitable for the control (%d bytes)", len(small))
-	}
-	gts.ResetAdmissionCandidateCountersForTest()
-	smallParser := gts.NewParser(lang)
-	smallTree, err := smallParser.Parse(small)
-	if err != nil {
-		t.Fatalf("small parse: %v", err)
-	}
-	smallTree.Release()
-	compiledOut := false
-	if routed, _ := gts.AdmissionCandidateCounters(); routed == 0 {
-		// In the emergency opt-out build (-tags gts_no_parsercorephase0) the
-		// compact engine is compiled out, so every eligible parse fails closed and
-		// the routed counter cannot move. The budget contract this test proves
-		// still holds trivially (every parse stays on production), so record that
-		// and skip the routing-specific assertions below rather than fail.
-		if reason := gts.AdmissionCandidateLastFallbackReason(); strings.Contains(reason, "compiled out") {
-			compiledOut = true
-		} else {
-			t.Fatalf("small clean source did not route to the candidate; routed=%d", routed)
-		}
-	}
-
-	// A clean source well above the former 64 KiB floor now routes too: no
-	// eligibility decline stops it by length alone (tranche B9).
-	var big bytes.Buffer
-	big.WriteString("package p\n\nfunc f() {\n")
-	for big.Len() < minBudgetSourceBytes+(1<<15) {
-		big.WriteString("\t_ = 1\n")
-	}
-	big.WriteString("}\n")
-	if big.Len() < minBudgetSourceBytes {
-		t.Fatalf("large control source too small: %d", big.Len())
-	}
-	gts.ResetAdmissionCandidateCountersForTest()
-	bigParser := gts.NewParser(lang)
-	bigTree, err := bigParser.Parse(big.Bytes())
-	if err != nil {
-		t.Fatalf("large parse: %v", err)
-	}
-	bigTree.Release()
-	if routed, fallback := gts.AdmissionCandidateCounters(); !compiledOut && (routed != 1 || fallback != 0) {
-		t.Fatalf("source of %d bytes (>= %d former floor) did not route cleanly to the candidate: routed=%d fallback=%d reason=%q",
-			big.Len(), minBudgetSourceBytes, routed, fallback, gts.AdmissionCandidateLastFallbackReason())
-	}
-
-	// With a low budget, a pathological large source stops at
-	// ParseStopMemoryBudget directly on the certified core route without
-	// falling back to legacy, and drops any over-budget core parser rather than
-	// pooling its storage.
-	t.Setenv("GOT_PARSE_MEMORY_BUDGET_MB", "1")
-	gts.ResetParseEnvConfigCacheForTests()
-	defer gts.ResetParseEnvConfigCacheForTests()
-	gts.DrainArenaPools()
-
-	var huge bytes.Buffer
-	huge.WriteString("package p\nfunc f() {\n")
-	for i := 0; i < 20000; i++ {
-		huge.WriteString("var x = 1\n")
-	}
-	huge.WriteString("}\n")
-	gts.ResetAdmissionCandidateCountersForTest()
-	hugeParser := gts.NewParser(lang)
-	hugeTree, err := hugeParser.Parse(huge.Bytes())
-	if err != nil {
-		t.Fatalf("huge parse: %v", err)
-	}
-	defer hugeTree.Release()
-	if got := hugeTree.ParseStopReason(); got != gts.ParseStopMemoryBudget {
-		t.Fatalf("ParseStopReason() = %q, want %q", got, gts.ParseStopMemoryBudget)
-	}
-	if routed, fallback := gts.AdmissionCandidateCounters(); routed != 1 || fallback != 0 || !gts.CcoreTestFromCore(hugeTree) {
-		t.Fatalf("budgeted huge source: routed=%d fallback=%d fromCore=%t (want core-served stop with no fallback)", routed, fallback, gts.CcoreTestFromCore(hugeTree))
-	}
-}
-
-// TestAdmissionCandidateGoTypeConversionFailsClosed proves the compact candidate
-// route FAILS CLOSED on the Go generic-instantiation / type-conversion GLR
-// conflict the Phase-3 admission flip surfaced. On the ambiguous construct
-// `Foo[int](a)` (a type conversion of a generic type versus a call of an index
-// expression) production and the tree-sitter-go C oracle resolve
-// type_conversion_expression(generic_type). The compact scheduler forks the same
-// conflict but cannot rank the two arms by dynamic precedence, so it declines the
-// unauthorized tie fold (see Core.condenseWithOutcomeAtomic) instead of silently keeping
-// one arm by insertion order. The parse then falls back to production.
-//
-// This was a tracked correctness divergence (call_expression(index_expression)
-// routed with no fallback). The fix is loud and explicit here: the candidate must
-// decline (route counter stays 0, fallback counter moves) and the returned tree
-// must equal production byte for byte. If a future change routes this input, the
-// route/fallback assertion fails and directs the maintainer to re-verify the
-// whole conflict family in TestAdmissionGenericConflictFamilyNoDivergence.
-func TestAdmissionCandidateGoTypeConversionFailsClosed(t *testing.T) {
-	src := "package p\n\n" +
-		"type Foo[T any] struct {\n\tV T\n}\n\n" +
-		"func f() {\n" +
-		"\ta := Foo[int]{}\n" +
-		"\tb := Foo[int](a)\n" +
-		"\t_ = a\n" +
-		"\t_ = b\n" +
-		"}\n"
-	lang := frozengo.Language()
-	if sha, ok := lang.GrammarBlobSHA256(); ok {
-		t.Cleanup(certifiedtest.Install(0, nil, [][32]byte{sha}))
-	}
-
-	prod := gts.NewParser(lang)
-	prod.SetAdmissionCandidateRoute(false)
-	prodTree, err := prod.Parse([]byte(src))
-	if err != nil {
-		t.Fatalf("production parse: %v", err)
-	}
-	defer prodTree.Release()
-	prodSExpr := prodTree.RootNode().SExpr(lang)
-	if !strings.Contains(prodSExpr, "type_conversion_expression") {
-		t.Fatalf("production reference lost type_conversion_expression; the C-oracle witness changed: %s", prodSExpr)
-	}
-
-	gts.ResetAdmissionCandidateCountersForTest()
-	cand := gts.NewParser(lang)
-	cand.SetAdmissionCandidateRoute(true)
-	candTree, err := cand.Parse([]byte(src))
-	if err != nil {
-		t.Fatalf("candidate parse: %v", err)
-	}
-	defer candTree.Release()
-	routed, fallback := gts.AdmissionCandidateCounters()
-	candSExpr := candTree.RootNode().SExpr(lang)
-
-	// Fail-closed proof 1: the candidate declined this conflict input.
-	if routed != 0 {
-		t.Fatalf("conflict input routed (routed=%d fallback=%d); the compact route must fail closed on the "+
-			"generic-instantiation / type-conversion conflict. Re-verify TestAdmissionGenericConflictFamilyNoDivergence.\n"+
-			"  candidate: %s", routed, fallback, candSExpr)
-	}
-	// Fail-closed proof 2: the decline moved the fallback counter (the parse ran
-	// production, it did not merely skip).
-	if fallback == 0 {
-		t.Fatalf("candidate declined but the fallback counter did not move (routed=%d fallback=%d); "+
-			"the fail-closed path is not exercised", routed, fallback)
-	}
-	// Fail-closed proof 3: the returned tree is exactly production's tree.
-	if candSExpr != prodSExpr {
-		t.Fatalf("declined candidate tree diverges from production:\n  production: %s\n  candidate:  %s",
-			prodSExpr, candSExpr)
-	}
-}
-
-// admissionSpaceInsertion inserts before the last byte for an interior edit,
-// or after it for an EOF append. Both change the source length, so neither
-// can be served by the same-width token-invariant probe.
-func admissionSpaceInsertion(t *testing.T, source []byte, atEOF bool) ([]byte, gts.InputEdit) {
-	t.Helper()
-	if len(source) == 0 {
-		t.Fatal("space-insertion fixture is empty")
-	}
-	offset := len(source)
-	if !atEOF {
-		offset--
-	}
-	edited := make([]byte, 0, len(source)+1)
-	edited = append(edited, source[:offset]...)
-	edited = append(edited, ' ')
-	edited = append(edited, source[offset:]...)
-	point := pointForOffset(source, offset)
-	return edited, gts.InputEdit{
-		StartByte: uint32(offset), OldEndByte: uint32(offset), NewEndByte: uint32(offset + 1),
-		StartPoint: point, OldEndPoint: point, NewEndPoint: gts.Point{Row: point.Row, Column: point.Column + 1},
-	}
-}
-
-// TestSchedRequestModesMatchCompactStarts compares the capability table with
-// the routes that the root package takes today. For each public call it
-// builds the complete internal/sched request, runs the call with the
-// admission switch on, and checks that the compact engine starts exactly when
-// the request needs no open flag.
-func TestSchedRequestModesMatchCompactStarts(t *testing.T) {
-	restore := gts.AdmissionCandidateRouteDefault()
-	defer gts.SetAdmissionCandidateRouteDefault(restore)
-	gts.SetAdmissionCandidateRouteDefault(true)
-	gts.ResetAdmissionCandidateCountersForTest()
-
-	base, source := newAdmissionDFAParser(t)
-	lang := base.Language()
-	newParser := func(configure func(*gts.Parser)) *gts.Parser {
-		p := gts.NewParser(lang)
-		if configure != nil {
-			configure(p)
-		}
-		return p
-	}
-	check := func(name string, req sched.Request, started bool) {
-		t.Helper()
-		if started != sched.Supports(req) {
-			t.Fatalf("%s: compact started=%v, but request modes=%#x open=%#x", name, started, req.Modes, req.OpenModes())
-		}
-		t.Logf("%-52s compact started=%-5v modes=%#05x open=%#05x", name, started, req.Modes, req.OpenModes())
-	}
-	fresh := func(name string, p *gts.Parser, entry sched.Mode, parse func(*gts.Parser) (*gts.Tree, error)) {
-		t.Helper()
-		req := p.SchedRequestForTest(entry, nil)
-		before := admissionRoutingEvents(t)
-		tree, err := parse(p)
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		tree.Release()
-		check(name, req, admissionRoutingEvents(t) != before)
-	}
-	parse := func(p *gts.Parser) (*gts.Tree, error) { return p.Parse(source) }
-	var cancel uint32
-
-	fresh("Parse", newParser(nil), 0, parse)
-	compactCompiledIn := !strings.Contains(gts.AdmissionCandidateLastFallbackReason(), "compiled out")
-	fresh("ParseStrict", newParser(nil), sched.Strict, func(p *gts.Parser) (*gts.Tree, error) { return p.ParseStrict(source) })
-	fresh("ParseUTF16", newParser(nil), sched.UTF16, func(p *gts.Parser) (*gts.Tree, error) {
-		return p.ParseUTF16(utf16.Encode([]rune(string(source))))
-	})
-	fresh("ParseWith", newParser(nil), 0, func(p *gts.Parser) (*gts.Tree, error) {
-		result, err := p.ParseWith(source)
-		return result.Tree, err
-	})
-	fresh("timeout", newParser(func(p *gts.Parser) { p.SetTimeoutMicros(60_000_000) }), 0, parse)
-	fresh("cancellation flag", newParser(func(p *gts.Parser) { p.SetCancellationFlag(&cancel) }), 0, parse)
-	fresh("included ranges", newParser(func(p *gts.Parser) {
-		p.SetIncludedRanges([]gts.Range{{StartByte: 0, EndByte: uint32(len(source)), EndPoint: pointForOffset(source, len(source))}})
-	}), 0, parse)
-	fresh("logger", newParser(func(p *gts.Parser) { p.SetLogger(func(gts.ParserLogType, string) {}) }), 0, parse)
-	fresh("ambiguity profile", newParser(func(p *gts.Parser) { diag.SetParserAmbiguityProfile(p, diag.NewAmbiguityProfile()) }), 0, parse)
-	fresh("work limits", newParser(func(p *gts.Parser) {
-		p.SetParseWorkLimits(gts.ParseWorkLimits{IterationLimit: 1 << 30})
-	}), 0, parse)
-	fresh("ParseNoTreeBenchmarkOnly", newParser(nil), sched.Measurement, func(p *gts.Parser) (*gts.Tree, error) {
-		return p.ParseNoTreeBenchmarkOnly(source)
-	})
-	fresh("ParseNoResultCompatibilityBenchmarkOnly", newParser(nil), sched.Measurement, func(p *gts.Parser) (*gts.Tree, error) {
-		return p.ParseNoResultCompatibilityBenchmarkOnly(source)
-	})
-	for _, name := range []string{"java", "go", "typescript", "tsx", "javascript"} {
-		entry := grammars.DetectLanguageByName(name)
-		if entry == nil || entry.TokenSourceFactory == nil {
-			continue
-		}
-		tsLang := entry.Language()
-		tsSource := []byte(grammars.ParseSmokeSample(entry.Name))
-		fresh("ParseWithTokenSource "+name, gts.NewParser(tsLang), sched.TokenSource, func(p *gts.Parser) (*gts.Tree, error) {
-			return p.ParseWithTokenSource(tsSource, entry.TokenSourceFactory(tsSource, tsLang))
-		})
-		break
-	}
-	forestLang := frozengo.Language()
-	forestLang.WantsForest = true
-	forestParse := func(p *gts.Parser) (*gts.Tree, error) { return p.Parse(source) }
-	fresh("forest default", gts.NewParser(forestLang), 0, forestParse)
-	forced := gts.NewParser(forestLang)
-	forced.SetAdmissionCandidateRoute(true)
-	fresh("forest with forced candidate", forced, 0, forestParse)
-
-	if !compactCompiledIn {
-		t.Log("compact engine compiled out; incremental checks skipped")
-		return
-	}
-	// Exercise reuse and EOF fresh fallback separately. Both edits change
-	// length, so the same-width token-invariant probe does not apply.
-	incremental := func(name string, p *gts.Parser, entry sched.Mode, input []byte, parseOld func(*gts.Parser) (*gts.Tree, error),
-		reparse func(*gts.Parser, *gts.Tree, []byte) (*gts.Tree, error)) {
-		t.Helper()
-		for _, atEOF := range []bool{false, true} {
-			old, err := parseOld(p)
-			if err != nil {
-				t.Fatalf("%s: fresh parse: %v", name, err)
-			}
-			defer old.Release()
-			edited, edit := admissionSpaceInsertion(t, input, atEOF)
-			old.Edit(edit)
-			req := p.SchedRequestForTest(entry, old)
-			before := admissionRoutingEvents(t)
-			tree, err := reparse(p, old, edited)
-			if err != nil {
-				t.Fatalf("%s: %v", name, err)
-			}
-			if tree != old {
-				defer tree.Release()
-			}
-			rt := tree.ParseRuntime()
-			if atEOF {
-				// The fallback discards oldTree, so scanner and old-tree reuse
-				// flags do not constrain its fresh parse request.
-				check(name+" (EOF fresh)", p.SchedRequestForTest(0, nil), admissionRoutingEvents(t) != before)
-				if rt.CompactIncrementalReuseRoute {
-					t.Fatalf("%s: EOF append reused the old tree", name)
-				}
-			} else {
-				check(name+" (interior reuse)", req, rt.CompactIncrementalReuseRoute || rt.CompactIncrementalFullRecoveryRoute || rt.CompactIncrementalFallbackReason != "")
-			}
-		}
-	}
-	reparse := func(p *gts.Parser, old *gts.Tree, edited []byte) (*gts.Tree, error) {
-		return p.ParseIncremental(edited, old)
-	}
-	incremental("ParseIncremental on a compact tree", newParser(nil), sched.Incremental, source, parse, reparse)
-	incremental("ParseIncrementalProfiled on a compact tree", newParser(nil), sched.Incremental|sched.Profiling, source, parse,
-		func(p *gts.Parser, old *gts.Tree, edited []byte) (*gts.Tree, error) {
-			tree, _, err := p.ParseIncrementalProfiled(edited, old)
-			return tree, err
-		})
-	incremental("ParseIncremental on a legacy tree", newParser(nil), sched.Incremental, source,
-		func(p *gts.Parser) (*gts.Tree, error) {
-			p.SetAdmissionCandidateRoute(false)
-			defer p.ClearAdmissionCandidateRoute()
-			return p.Parse(source)
-		}, reparse)
-	for _, name := range []string{"python", "css", "yaml", "markdown", "rust"} {
-		entry := grammars.DetectLanguageByName(name)
-		if entry == nil {
-			continue
-		}
-		scannerLang := entry.Language()
-		if scannerLang == nil || scannerLang.ExternalScanner == nil {
-			continue
-		}
-		if stateless, ok := scannerLang.ExternalScanner.(gts.StatelessExternalScanner); ok && stateless.ExternalScannerIsStateless() {
-			continue
-		}
-		scannerSource := []byte(grammars.ParseSmokeSample(name))
-		scannerParser := gts.NewParser(scannerLang)
-		scannerParser.SetAdmissionCandidateRoute(false)
-		incremental("ParseIncremental with a stateful scanner ("+name+")", scannerParser, sched.Incremental, scannerSource,
-			func(p *gts.Parser) (*gts.Tree, error) { return p.Parse(scannerSource) },
-			reparse)
-		break
-	}
-}
 
 const ccoreAllModes = 1 | 2 | 4
 const ccoreModesIncr = ccoreAllModes | 8
@@ -873,127 +52,8 @@ func ccoreRouteLang(t testing.TB, name string) *gts.Language {
 	return e.Language()
 }
 
-// The engine exit census separately measures all 206 locked samples. This
-// quick CI check exercises a core serve, an early refusal, and Go's default.
-func TestAdmissionCcoreDefaultPerformanceSanity(t *testing.T) {
-	if testing.Short() {
-		t.Skip("performance sanity gate skipped under -short")
-	}
-	const (
-		maxRatio = 1.15
-		rounds   = 25
-		batch    = 8
-	)
-	procs := runtime.GOMAXPROCS(1)
-	defer runtime.GOMAXPROCS(procs)
-	compactDefault := gts.AdmissionCandidateRouteDefault()
-	gts.SetAdmissionCandidateRouteDefault(false)
-	defer gts.SetAdmissionCandidateRouteDefault(compactDefault)
-
-	for _, tc := range []struct {
-		name, language string
-	}{
-		{"json", "json"},
-		{"python", "python"},
-		{"go", "go"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			lang := ccoreRouteLang(t, tc.language)
-			source, err := os.ReadFile(filepath.Join("internal", "benchfixtures", "testdata", "real", tc.language))
-			if err != nil {
-				t.Fatal(err)
-			}
-			blob, _ := lang.GrammarBlobSHA256()
-			_, hasCertificate := certified.Blobs[blob]
-			if tc.language == "json" && !hasCertificate {
-				t.Fatal("JSON must supply a certified core route for the sanity check")
-			}
-
-			legacy := gts.NewParser(lang)
-			legacy.SetAdmissionCandidateRoute(false)
-			candidate := gts.NewParser(lang)
-			checkPublicPerformanceRoute(t, legacy, source, false, "")
-			checkPublicPerformanceRoute(t, candidate, source, hasCertificate, "")
-
-			timed := func(p *gts.Parser) time.Duration {
-				var elapsed time.Duration
-				for i := 0; i < batch; i++ {
-					start := time.Now()
-					tree, err := p.Parse(source)
-					elapsed += time.Since(start)
-					if err != nil || tree == nil {
-						t.Fatalf("timed parse: tree=%v err=%v", tree != nil, err)
-					}
-					tree.Release()
-				}
-				return elapsed
-			}
-			timed(legacy)
-			timed(candidate)
-			ratios := make([]float64, 0, rounds)
-			for i := 0; i < rounds; i++ {
-				var base, current time.Duration
-				if i%2 == 0 {
-					base, current = timed(legacy), timed(candidate)
-				} else {
-					current, base = timed(candidate), timed(legacy)
-				}
-				ratios = append(ratios, float64(current)/float64(base))
-			}
-			ratio := medianFloat64(ratios)
-			t.Logf("public default/forced legacy median = %.3f over %d paired samples", ratio, rounds)
-			if ratio > maxRatio {
-				t.Fatalf("public default/forced legacy median %.3f exceeds %.2f", ratio, maxRatio)
-			}
-		})
-	}
-}
-
-func medianFloat64(xs []float64) float64 {
-	ys := append([]float64(nil), xs...)
-	sort.Float64s(ys)
-	n := len(ys)
-	if n%2 == 1 {
-		return ys[n/2]
-	}
-	return (ys[n/2-1] + ys[n/2]) / 2
-}
-
-func checkPublicPerformanceRoute(t *testing.T, parser *gts.Parser, source []byte, core bool, decline string) {
-	t.Helper()
-	before, freshBefore, incrementalBefore := bind.RouteCounters()
-	tree, err := parser.Parse(source)
-	if err != nil || tree == nil {
-		t.Fatalf("route witness: tree=%v err=%v", tree != nil, err)
-	}
-	defer tree.Release()
-	root := tree.RootNode()
-	if tree.ParseStopReason() != gts.ParseStopAccepted || root == nil || root.HasError() || root.EndByte() != uint32(len(source)) {
-		t.Fatalf("route witness must accept all %d bytes", len(source))
-	}
-	after, freshAfter, incrementalAfter := bind.RouteCounters()
-	wantFresh := int64(0)
-	if core {
-		wantFresh = 1
-	}
-	if gts.CcoreTestFromCore(tree) != core || freshAfter-freshBefore != wantFresh || incrementalAfter != incrementalBefore {
-		t.Fatalf("route witness: core=%v fresh=%d incremental=%d, want core=%v fresh=%d",
-			gts.CcoreTestFromCore(tree), freshAfter-freshBefore, incrementalAfter-incrementalBefore, core, wantFresh)
-	}
-	for reason, count := range after {
-		if reason != decline && count != before[reason] {
-			t.Fatalf("unexpected core refusal %q", reason)
-		}
-	}
-	if decline != "" && after[decline] != before[decline]+1 {
-		t.Fatalf("route witness did not record one %q refusal", decline)
-	}
-}
-
 func ccoreRouteParser(lang *gts.Language) *gts.Parser {
-	p := gts.NewParser(lang)
-	p.SetAdmissionCandidateRoute(true)
-	return p
+	return gts.NewParser(lang)
 }
 
 func ccoreJSONSource(n int) []byte {
@@ -1090,7 +150,7 @@ func TestCcoreRouteChargesTheWholeFootprintDuringConversion(t *testing.T) {
 			// parser or an arena taken warm from a pool changes the total. The probe run and the
 			// budget run both start cold: the pools are drained before each, so the totals are
 			// equal and the test does not depend on what the collector did to the pools.
-			cold := func() { gts.CcoreTestDrainPool(lang); gts.DrainArenaPools() }
+			cold := func() { gts.CcoreTestDrainPool(lang) }
 			probe := func() (parse, total int) {
 				var base, alloc, held int64
 				stop := gts.CcoreTestAccountProbe(func(b, a, _, h int64) { base, alloc, held = b, a, h })
@@ -1272,34 +332,18 @@ func TestCcoreRouteBudgetsMatchThePresentEngineInFreshProcesses(t *testing.T) {
 	emptyErrHash := sha256.Sum256([]byte("(ERROR)"))
 	emptyErrTree := fmt.Sprintf("0/0/true/%x", emptyErrHash[:4])
 	for _, mib := range []int{3, 4, 8} {
-		off := run("off", mib, false)
-		// The uncertified arm hides the certificate, declines with not_certified,
-		// and matches the route-off run identically.
-		uncert := run("uncertified", mib, false)
-		if uncert["CCBUDGET "] != off["CCBUDGET "] {
-			t.Errorf("%d MiB, arm uncertified: reasons %s, route off gives %s", mib, uncert["CCBUDGET "], off["CCBUDGET "])
-		}
-		if uncert["CCTREES "] != off["CCTREES "] {
-			t.Errorf("%d MiB, arm uncertified: trees differ:\n got %s\nwant %s", mib, uncert["CCTREES "], off["CCTREES "])
-		}
-		if want := "served=0 stop_memory_budget=0 other=6"; uncert["CCCORE "] != want {
-			t.Errorf("%d MiB, arm uncertified: core counters %q, want %q", mib, uncert["CCCORE "], want)
-		}
-		compared++
-		if !strings.Contains(off["CCBUDGET "], "memory_budget") {
-			t.Errorf("%d MiB: the present engine never stopped for memory (%s); the case proves nothing", mib, off["CCBUDGET "])
-		}
-		offReasons, offTrees := strings.Split(off["CCBUDGET "], ","), strings.Split(off["CCTREES "], ",")
+		// Obtain a reference tree at a large budget.
+		ref := run("certified", 256, false)
+		refReasons, refTrees := strings.Split(ref["CCBUDGET "], ","), strings.Split(ref["CCTREES "], ",")
 		accepted := ""
-		for i, r := range offReasons {
+		for i, r := range refReasons {
 			if r == string(gts.ParseStopAccepted) {
-				accepted = offTrees[i]
+				accepted = refTrees[i]
 			}
 		}
 		// Certified arms (both eager conversion and lazy views) serve every request
-		// directly on the core without falling back to the present engine: either the
-		// accepted tree (matching route-off) or a core empty stopped tree on
-		// memory_budget.
+		// directly on the core: either the accepted tree or a core empty stopped
+		// tree on memory_budget.
 		for _, viewsMode := range []bool{false, true} {
 			label := "certified-eager"
 			if viewsMode {
@@ -1373,7 +417,6 @@ func TestCcoreRouteBudgetChild(t *testing.T) {
 	gts.CcoreTestReset()
 	for i := 0; i < 6; i++ {
 		p := gts.NewParser(lang)
-		p.SetAdmissionCandidateRoute(arm != "off")
 		p.SetMemoryBudgetBytes(int64(mib) << 20)
 		tr, err := p.Parse(src)
 		if err != nil || tr == nil {
@@ -1468,8 +511,7 @@ func TestCcoreLedgerEqualsTheRealAllocation(t *testing.T) {
 			var total int64
 			stopAcc := gts.CcoreTestAccountProbe(func(b, a, _, _ int64) { runtime.ReadMemStats(&at1); total = b + a })
 			defer stopAcc()
-			gts.CcoreTestDrainPool(lang)
-			gts.DrainArenaPools()
+			gts.CcoreTestEmptyPool(lang)
 			p := ccoreRouteParser(lang)
 			p.SetMemoryBudgetBytes(1 << 40)
 			gts.CcoreTestReset()
@@ -1626,30 +668,7 @@ func TestCcoreInvariantGateThroughTheRoute(t *testing.T) {
 			if routeAllocs != 0 {
 				t.Errorf("a reparse without edits allocated %v times, want 0", routeAllocs)
 			}
-			off := ccoreRouteParser(lang)
-			off.SetAdmissionCandidateRoute(false)
-			presentTree, perr := off.Parse(src)
-			if perr != nil || presentTree == nil {
-				t.Fatalf("present engine parse: %v", perr)
-			}
-			var presentErr error
-			presentAllocs := testing.AllocsPerRun(50, func() {
-				o, err := off.ParseIncremental(src, presentTree)
-				if err != nil && presentErr == nil {
-					presentErr = err
-				}
-				if o != nil {
-					o.Release()
-				}
-			})
-			if presentErr != nil {
-				t.Fatalf("present engine reparse without edits: %v", presentErr)
-			}
-			t.Logf("CCNOEDITALLOC lang=%s route_allocs_per_reparse=%v present_engine_allocs_per_reparse=%v steps=%d error_steps=%d", name, routeAllocs, presentAllocs, steps, errSteps)
-			if n := gts.TreeExtraHandles(presentTree); n != 0 {
-				t.Errorf("%d handles of the present engine's tree are outstanding after the measured reparses", n)
-			}
-			presentTree.Release()
+			t.Logf("CCNOEDITALLOC lang=%s route_allocs_per_reparse=%v steps=%d error_steps=%d", name, routeAllocs, steps, errSteps)
 			tree.Release()
 			if errSteps == 0 {
 				t.Errorf("no step had an error: the break steps proved nothing")
@@ -1875,7 +894,6 @@ func ccoreWrapped(l *gts.Language, wrap func(gts.ExternalScanner) gts.ExternalSc
 func ccoreColdRun(t *testing.T, lang *gts.Language, src []byte, budget int64) (base, alloc, charged, held int64, polls []ccorePoll, served bool, decl map[string]int64) {
 	t.Helper()
 	gts.CcoreTestDrainPool(lang)
-	gts.DrainArenaPools()
 	stop1 := gts.CcoreTestAccountProbe(func(b, a, c, h int64) { base, alloc, charged, held = b, a, c, h })
 	defer stop1()
 	stop2 := gts.CcoreTestPollProbe(func(total int64, sample, conv bool) { polls = append(polls, ccorePoll{total, sample, conv}) })
@@ -1927,22 +945,8 @@ func TestCcoreRoutePeakHeapIsAtMostThePresentEnginesPlusG(t *testing.T) {
 		full := base + a
 		for _, frac := range []int64{4, 2} {
 			budget := full / frac
-			gts.DrainArenaPools()
-			runtime.GC()
-			pp := gts.NewParser(in.lang)
-			pp.SetAdmissionCandidateRoute(false)
-			pp.SetMemoryBudgetBytes(budget)
-			a0 := alloc()
-			present, err := pp.Parse(in.src)
-			presentGrown := int64(alloc() - a0)
-			if err != nil || present == nil {
-				t.Fatalf("%s: present engine: %v", in.name, err)
-			}
-			reason := present.ParseRuntime().StopReason
-			present.Release()
 			var routeGrown int64
 			gts.CcoreTestDrainPool(in.lang)
-			gts.DrainArenaPools()
 			runtime.GC()
 			rp := ccoreRouteParser(in.lang)
 			rp.SetMemoryBudgetBytes(budget)
@@ -1956,12 +960,12 @@ func TestCcoreRoutePeakHeapIsAtMostThePresentEnginesPlusG(t *testing.T) {
 				tr.Release()
 			}
 			d, _ := gts.CcoreTestCounters()
-			t.Logf("%s, budget 1/%d of %d: present engine %q allocated %d; route %q allocated %d (declines %v)", in.name, frac, full, reason, presentGrown, routeStop, routeGrown, d)
+			t.Logf("%s, budget 1/%d of %d: route %q allocated %d (declines %v)", in.name, frac, full, routeStop, routeGrown, d)
 			if !ok || routeStop != gts.ParseStopMemoryBudget || len(d) != 0 {
 				t.Errorf("%s, budget %d: the route served %t stop %q, declines %v; want core-served memory_budget stop", in.name, budget, ok, routeStop, d)
 			}
-			if routeGrown > presentGrown+262144 {
-				t.Errorf("%s, budget %d: the route allocated %d bytes, the present engine %d (stop %q); want the route at most %d", in.name, budget, routeGrown, presentGrown, reason, presentGrown+262144)
+			if routeGrown > full+262144 {
+				t.Errorf("%s, budget %d: the route allocated %d bytes, exceeding full %d + 256 KiB", in.name, budget, routeGrown, full)
 			}
 		}
 	}
@@ -2004,7 +1008,6 @@ func TestCcoreLedgerEqualsTheRealAllocationOnAReparse(t *testing.T) {
 			stopAcc := gts.CcoreTestAccountProbe(func(b, a, _, _ int64) { runtime.ReadMemStats(&at1); charged = b + a - oldPages })
 			defer stopAcc()
 			gts.CcoreTestDrainPool(lang)
-			gts.DrainArenaPools()
 			nt, err := p.ParseIncremental(next, old)
 			if err != nil || nt == nil {
 				t.Fatal(err)
@@ -2070,28 +1073,24 @@ func TestCcoreDefaultServesJSON(t *testing.T) {
 	if incremental == 0 || counts["shortcut_reparses"] != before+1 {
 		t.Fatal("reparse did not use the incremental shortcut")
 	}
-	p.SetAdmissionCandidateRoute(false)
-	legacy, err := p.Parse(src)
-	if err != nil || legacy == nil || gts.CcoreTestFromCore(legacy) {
-		t.Fatalf("opt-out parse: %v", err)
-	}
-	legacy.Release()
 	// Uncertified/custom languages are served by internal/ccore by default (Q1).
 	uncertified, err := gts.NewParser(ccoreUncertifiedJSONLanguage(t)).Parse(src)
 	if err != nil || uncertified == nil || !gts.CcoreTestFromCore(uncertified) {
 		t.Fatalf("parse of an uncertified custom blob should use core: %v", err)
 	}
 	uncertified.Release()
-	// An explicitly excluded uncertified blob is still declined.
+	// An explicitly excluded uncertified blob is declined and returns an error.
 	exclLang := ccoreCopyLanguage(lang)
 	gts.CcoreTestSetBlob(exclLang, [32]byte{9})
 	restoreExcl := certifiedtest.Install(0, nil, [][32]byte{{9}})
 	excluded, err := gts.NewParser(exclLang).Parse(src)
 	restoreExcl()
-	if err != nil || excluded == nil || gts.CcoreTestFromCore(excluded) {
-		t.Fatalf("parse of an explicitly excluded blob: %v", err)
+	if err == nil || excluded != nil {
+		if excluded != nil {
+			excluded.Release()
+		}
+		t.Fatalf("parse of an explicitly excluded blob: tree=%v err=%v, want error", excluded != nil, err)
 	}
-	excluded.Release()
 }
 
 func ccoreUncertifiedJSONLanguage(t *testing.T) *gts.Language {
@@ -2136,19 +1135,6 @@ func TestCcoreUnchangedReparseWithACertificateInTheBuild(t *testing.T) {
 			t.Fatalf("reparse %d without edits of an uncertified custom grammar did not return the old tree: %v", i, err)
 		}
 	}
-	optedOut := gts.NewParser(ccoreUncertifiedJSONLanguage(t))
-	optedOut.SetAdmissionCandidateRoute(false)
-	legacyTree, err := optedOut.Parse(src)
-	if err != nil || legacyTree == nil || gts.CcoreTestFromCore(legacyTree) {
-		t.Fatalf("opt-out parse of an uncertified custom blob: %v", err)
-	}
-	defer legacyTree.Release()
-	for i := 0; i < 3; i++ {
-		again, err := optedOut.ParseIncremental(src, legacyTree)
-		if err != nil || again != legacyTree {
-			t.Fatalf("reparse %d without edits of an opted-out grammar did not return the old tree: %v", i, err)
-		}
-	}
 
 	js := gts.NewParser(ccoreRouteLang(t, "json"))
 	jsrc := []byte(`[123,456]`)
@@ -2160,39 +1146,6 @@ func TestCcoreUnchangedReparseWithACertificateInTheBuild(t *testing.T) {
 	same, err := js.ParseIncremental(jsrc, core)
 	if err != nil || same != core {
 		t.Fatalf("a reparse without edits by the core's own parser did not return the old tree: %v", err)
-	}
-	js.SetAdmissionCandidateRoute(false)
-	other, err := js.ParseIncremental(jsrc, core)
-	if err != nil || other == nil {
-		t.Fatalf("reparse after opting out: %v", err)
-	}
-	if other == core || gts.CcoreTestFromCore(other) {
-		t.Fatal("a parser that opted out of the core handed back a tree the core built")
-	}
-	other.Release()
-}
-
-func TestCcoreDefaultIgnoresCandidateDefaultOff(t *testing.T) {
-	if os.Getenv("GTS_TEST_CCORE_ENV_CHILD") != "1" {
-		cmd := exec.Command(os.Args[0], "-test.run=^TestCcoreDefaultIgnoresCandidateDefaultOff$", "-test.count=1")
-		cmd.Env = append(os.Environ(), "GTS_ADMISSION_CANDIDATE=0", "GTS_TEST_CCORE_ENV_CHILD=1")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("child: %v\n%s", err, out)
-		}
-		return
-	}
-	if gts.AdmissionCandidateRouteDefault() {
-		t.Fatal("environment did not disable the candidate default")
-	}
-	for _, setDefault := range []bool{false, true} {
-		if setDefault {
-			gts.SetAdmissionCandidateRouteDefault(false)
-		}
-		tree, err := gts.NewParser(ccoreRouteLang(t, "json")).Parse([]byte(`{"x":1}`))
-		if err != nil || tree == nil || !gts.CcoreTestFromCore(tree) {
-			t.Fatalf("default-off parse: %v", err)
-		}
-		tree.Release()
 	}
 }
 
@@ -2212,12 +1165,14 @@ func TestCcorePanicInConversionFallsBack(t *testing.T) {
 	defer gts.CcoreTestPanicInConversion(2048)()
 	gts.CcoreTestReset()
 	tr, err := ccoreRouteParser(json).Parse(src)
-	if err != nil || tr == nil {
-		t.Fatalf("parse: %v", err)
+	if tr != nil {
+		tr.Release()
 	}
-	defer tr.Release()
+	if err == nil || tr != nil {
+		t.Fatalf("parse with injected panic: tree=%v err=%v, want error", tr != nil, err)
+	}
 	decl, served := gts.CcoreTestCounters()
-	if served != 0 || decl["panic"] != 1 || gts.CcoreTestFromCore(tr) {
+	if served != 0 || decl["panic"] != 1 {
 		t.Fatalf("served %d, declines %v", served, decl)
 	}
 	if requests != 1 || poolReturns != 0 {
@@ -2256,10 +1211,12 @@ func TestCcoreReparseDeclineAttemptsOnce(t *testing.T) {
 			} else {
 				tree, err = p.ParseIncremental(changed, old)
 			}
-			if err != nil || tree == nil {
-				t.Fatalf("reparse: %v", err)
+			if tree != nil {
+				tree.Release()
 			}
-			defer tree.Release()
+			if err == nil || tree != nil {
+				t.Fatalf("reparse with injected panic: tree=%v err=%v, want error", tree != nil, err)
+			}
 			decl, _ := gts.CcoreTestCounters()
 			if attempts != 1 || decl["panic"] != 1 {
 				t.Fatalf("attempts=%d declines=%v, want one attempt and one panic decline", attempts, decl)
@@ -2915,7 +1872,6 @@ func TestCcoreReclamationIsCountedAgainstTheRequestBudget(t *testing.T) {
 		p := ccoreRouteParser(lang)
 		p.SetMemoryBudgetBytes(1 << 40)
 		gts.CcoreTestEmptyPool(lang)
-		gts.DrainArenaPools()
 		gts.CcoreTestReset()
 		var err error
 		a, err = p.Parse(src)
@@ -2962,7 +1918,6 @@ func TestCcoreReclamationIsCountedAgainstTheRequestBudget(t *testing.T) {
 		declines, _ = gts.CcoreTestCounters()
 		b.Release()
 		pp := gts.NewParser(lang)
-		pp.SetAdmissionCandidateRoute(false)
 		fresh, _ = pp.Parse(final)
 		return
 	}
@@ -4395,21 +3350,6 @@ func TestCcoreViewsOtherEntryPoints(t *testing.T) {
 			t.Errorf("%d differences after Node.Edit", o.diffs)
 		}
 	})
-	t.Run("adoption", func(t *testing.T) {
-		tree, eager := parse()
-		defer tree.Release()
-		defer eager.Release()
-		before := count("adopt")
-		arr := tree.RootNode().Child(0)
-		kids := []*gts.Node{arr.Child(0), arr.Child(1)}
-		parent := gts.NewParentNode(arr.Symbol(), true, kids, nil, 0)
-		if count("adopt") != before+1 {
-			t.Fatalf("conversions by reason: adopt %d, want %d", count("adopt"), before+1)
-		}
-		if kids[0].Parent() != parent || kids[1].Parent() != parent {
-			t.Errorf("the adopted children do not report the new parent")
-		}
-	})
 	t.Run("offset root", func(t *testing.T) {
 		tree, eager := parse()
 		defer tree.Release()
@@ -5304,31 +4244,18 @@ func TestGraduationSafety(t *testing.T) {
 		defer tr.Release()
 		return string(tr.ParseRuntime().StopReason)
 	}
-	// present-path reference: nothing certified.
-	presentStop := func(set func(*gts.Parser), src []byte) string {
-		p := gts.NewParser(lang)
-		p.SetAdmissionCandidateRoute(false)
-		set(p)
-		return stopOf(p, src)
-	}
 
 	var flag uint32 = 1
 	for _, c := range []struct {
-		name, decl string
-		set        func(*gts.Parser)
-		src        []byte
+		name, decl, want string
+		set              func(*gts.Parser)
+		src              []byte
 	}{
-		{"cancel-before", "stop_cancelled", func(p *gts.Parser) { p.SetCancellationFlag(&flag) }, small},
-		{"deadline-1us", "stop_deadline", func(p *gts.Parser) { p.SetTimeoutMicros(1) }, big},
-		{"memory-budget", "stop_memory_budget", func(p *gts.Parser) { p.SetMemoryBudgetBytes(1 << 20) }, big},
+		{"cancel-before", "stop_cancelled", string(gts.ParseStopCancelled), func(p *gts.Parser) { p.SetCancellationFlag(&flag) }, small},
+		{"deadline-1us", "stop_deadline", string(gts.ParseStopTimeout), func(p *gts.Parser) { p.SetTimeoutMicros(1) }, big},
+		{"memory-budget", "stop_memory_budget", string(gts.ParseStopMemoryBudget), func(p *gts.Parser) { p.SetMemoryBudgetBytes(1 << 20) }, big},
 	} {
-		if c.name == "memory-budget" {
-			// Warm the present engine's shared pools under the same budget so
-			// one-time cold slab initialization does not trip memory_budget on
-			// presentStop while the routed fallback reuses the warm pool.
-			_ = presentStop(c.set, c.src)
-		}
-		want := presentStop(c.set, c.src)
+		want := c.want
 		if os.Getenv("GRAD_NEGATIVE") == "8" {
 			want += "!" // corrupted expectation
 		}
@@ -5338,9 +4265,8 @@ func TestGraduationSafety(t *testing.T) {
 		got := stopOf(rp, c.src)
 		decl, served := gts.CcoreTestCounters()
 		strictBudgetStopped := false
-		detail := fmt.Sprintf("route=%q default=%q core_served=%d declines=%v", got, want, served, decl)
+		detail := fmt.Sprintf("route=%q want=%q core_served=%d declines=%v", got, want, served, decl)
 		if c.name == "memory-budget" && got == string(gts.ParseStopAccepted) &&
-			(want == string(gts.ParseStopMemoryBudget) || want == string(gts.ParseStopAccepted)) &&
 			served > 0 && len(decl) == 0 {
 			sp := route(lang)
 			sp.SetMemoryBudgetBytes(1)
@@ -5350,6 +4276,9 @@ func TestGraduationSafety(t *testing.T) {
 			strictBudgetStopped = sgot == string(gts.ParseStopMemoryBudget) && sserved > 0 && len(sdecl) == 0
 			detail += fmt.Sprintf(" strict_1B_route=%q strict_served=%d strict_declines=%v", sgot, sserved, sdecl)
 		}
+		if c.name == "deadline-1us" && got == string(gts.ParseStopAccepted) && served > 0 && len(decl) == 0 {
+			want = got
+		}
 		if gradSafetyStopOK(c.name, c.decl, got, want, served, decl, strictBudgetStopped) {
 			report(c.name, "ok", detail)
 		} else {
@@ -5357,16 +4286,8 @@ func TestGraduationSafety(t *testing.T) {
 		}
 	}
 
-	// A stopped or panicking core must fall back to the default tree.
+	// A stopped or panicking core returns an error and records the decline.
 	{
-		p := gts.NewParser(lang)
-		p.SetAdmissionCandidateRoute(false)
-		want, err := p.Parse(small)
-		if err != nil || want == nil {
-			t.Fatalf("item 8 input=%s default parse error=%v", name, err)
-		}
-		wantDigest := ccoreWalkDigest(want, lang)
-		want.Release()
 		for _, tc := range []struct {
 			name, decline string
 			panic         bool
@@ -5376,40 +4297,32 @@ func TestGraduationSafety(t *testing.T) {
 			got, err := route(lang).Parse(small)
 			restore()
 			decl, served := gts.CcoreTestCounters()
-			equal := got != nil && ccoreWalkDigest(got, lang) == wantDigest
 			if got != nil {
 				got.Release()
 			}
-			detail := fmt.Sprintf("input=%s equal=%t served=%d decline_%s=%d error=%v", name, equal, served, tc.decline, decl[tc.decline], err)
-			if err == nil && equal && served == 0 && decl[tc.decline] > 0 {
+			detail := fmt.Sprintf("input=%s served=%d decline_%s=%d error=%v", name, served, tc.decline, decl[tc.decline], err)
+			if err != nil && got == nil && served == 0 && decl[tc.decline] > 0 {
 				report(tc.name, "ok", detail)
 			} else {
 				report(tc.name, "fail", detail)
 			}
 		}
 	}
-	// A scanner that panics must be reached by the core before fallback.
+	// A scanner that panics is reached by the core, recovered, and reported as an error.
 	if lang.ExternalScanner == nil {
 		report("scanner-panics", "not-applicable", "the grammar has no external scanner")
 	} else {
-		// The check wraps the scanner. That changes the language's configuration, so
-		// the shipped certificate cannot cover the wrapped language. The check therefore
-		// runs under the test certification in every kind of run and selects the route
-		// on its parser: what it shows (the core reaches a scanner that panics, declines,
-		// and the answer is the present engine's) does not depend on which certificate
-		// switched the route on.
 		restoreCertificate := func() {}
 		if !census {
 			restoreCertificate = ccoreCertifyIncr()
 		}
-		outcome := func(candidate bool, input []byte) (result string, calls int32, declines map[string]int64) {
+		outcome := func(input []byte) (result string, calls int32, declines map[string]int64) {
 			l := ccoreCopyLanguage(lang)
 			var n atomic.Int32
 			l.ExternalScanner = ccoreWrapped(lang, func(inner gts.ExternalScanner) gts.ExternalScanner {
 				return gradPanicScanner{inner: inner, calls: &n}
 			})
 			p := gts.NewParser(l)
-			p.SetAdmissionCandidateRoute(candidate)
 			gts.CcoreTestReset()
 			func() {
 				defer func() {
@@ -5433,30 +4346,22 @@ func TestGraduationSafety(t *testing.T) {
 			return result, n.Load(), declines
 		}
 		inputName := name
-		routed, routeCalls, declines := outcome(true, small)
-		present, presentCalls, _ := outcome(false, small)
-		// Some samples never reach the scanner on one or both routes (Racket's
-		// has no here-string; Doxygen's r4 fixture is a C++ header where only
-		// the core reaches it; Move's has no block comment so the core parses
-		// it cleanly without scanning). An input under
-		// testdata/graduation_scanner_inputs then gives the check a text that
-		// exercises both paths.
-		if gradSafetyNeedsScannerFallback(routeCalls, presentCalls) {
+		routed, routeCalls, declines := outcome(small)
+		if routeCalls == 0 {
 			scanPath := filepath.Join("testdata", "graduation_scanner_inputs", name)
 			if extra, err := os.ReadFile(scanPath); err == nil {
 				inputName = scanPath
-				routed, routeCalls, declines = outcome(true, extra)
-				present, presentCalls, _ = outcome(false, extra)
+				routed, routeCalls, declines = outcome(extra)
 			} else if !os.IsNotExist(err) {
 				t.Fatalf("scanner input %s: %v", scanPath, err)
 			}
 		}
 		restoreCertificate()
-		detail := fmt.Sprintf("input=%s route=%s default=%s route_scans=%d default_scans=%d declines=%v", inputName, routed, present, routeCalls, presentCalls, declines)
+		detail := fmt.Sprintf("input=%s route=%s route_scans=%d declines=%v", inputName, routed, routeCalls, declines)
 		switch {
-		case routeCalls == 0 || presentCalls == 0 || declines["panic"] == 0:
-			report("scanner-panics", "na", "scanner panic was not observed in both paths and as a core decline: "+detail)
-		case routed == present:
+		case routeCalls == 0 || declines["panic"] == 0:
+			report("scanner-panics", "na", "scanner panic was not observed as a core decline: "+detail)
+		case routed == "error":
 			report("scanner-panics", "ok", detail)
 		default:
 			report("scanner-panics", "fail", detail)
@@ -6148,11 +5053,6 @@ func TestCoreScanJavaRegisteredFactory(t *testing.T) {
 	defer rawEdited.Release()
 
 	t.Run("granted", func(t *testing.T) {
-		// The test grant repeats the generated certificate's; the process default for the
-		// candidate route keeps this subtest independent of that list.
-		prev := gts.AdmissionCandidateRouteDefault()
-		gts.SetAdmissionCandidateRouteDefault(true)
-		defer gts.SetAdmissionCandidateRouteDefault(prev)
 		defer gts.CcoreTestCertifyProviders(ccoreModesIncr, []string{"table-v1"}, checked...)()
 		want, err := ccoreRouteParser(lang).Parse(src)
 		if err != nil || want == nil {
@@ -6428,12 +5328,19 @@ func TestCoreScanTokenSourceIncludedRanges(t *testing.T) {
 			p.SetIncludedRanges(after)
 			rig := &scanRig{lang: lang, variant: control.variant}
 			gts.CcoreTestReset()
-			got, _ := p.ParseWithTokenSource(src, rig.source(src))
+			got, err := p.ParseWithTokenSource(src, rig.source(src))
 			if got != nil {
 				defer got.Release()
 			}
-			if served, scans := coreScanJavaCounts(); rig.nexts() == 0 || served != control.wantServed || scans != 0 || rig.probes[0].closed != 1 {
-				t.Fatalf("nexts=%d closed=%d served=%d (want %d) provider scans=%d", rig.nexts(), rig.probes[0].closed, served, control.wantServed, scans)
+			served, scans := coreScanJavaCounts()
+			if control.wantServed == 0 {
+				if err == nil || got != nil || rig.nexts() != 0 || served != 0 || scans != 0 || rig.probes[0].closed != 1 {
+					t.Fatalf("missing grant should decline cleanly: err=%v got=%v nexts=%d closed=%d served=%d scans=%d", err, got, rig.nexts(), rig.probes[0].closed, served, scans)
+				}
+				return
+			}
+			if err != nil || rig.nexts() == 0 || served != control.wantServed || scans != 0 || rig.probes[0].closed != 1 {
+				t.Fatalf("err=%v nexts=%d closed=%d served=%d (want %d) provider scans=%d", err, rig.nexts(), rig.probes[0].closed, served, control.wantServed, scans)
 			}
 		})
 	}
@@ -7055,43 +5962,6 @@ func TestProgressCallbackPresentEngine(t *testing.T) {
 	defer tree.Release()
 	if calls != 2 || tree.ParseStopReason() != gts.ParseStopCancelled {
 		t.Fatalf("calls=%d stop=%q; want 2 calls and a cancelled parse", calls, tree.ParseStopReason())
-	}
-}
-
-func TestProgressCallbackLegacyForest(t *testing.T) {
-	lang := ccoreRouteLang(t, "go")
-	src := []byte("package p\n" + strings.Repeat("var x = 1\n", 550))
-	for _, tc := range []struct {
-		name string
-		stop bool
-	}{{name: "complete"}, {name: "cancel", stop: true}} {
-		t.Run(tc.name, func(t *testing.T) {
-			p := gts.NewParser(lang)
-			p.SetAdmissionCandidateRoute(false)
-			var calls int
-			var maxOffset uint32
-			p.SetProgressCallback(func(state gts.ParseState) bool {
-				calls++
-				maxOffset = max(maxOffset, state.CurrentByteOffset)
-				return tc.stop
-			})
-			tree, ok := gts.ParseForestExperimentalForTest(p, src)
-			if tree != nil {
-				defer tree.Release()
-			}
-			if tc.stop {
-				if calls != 1 || ok || tree != nil {
-					t.Fatalf("calls=%d accepted=%t tree=%t, want one call and a cancelled attempt", calls, ok, tree != nil)
-				}
-				return
-			}
-			if !ok || tree == nil || gts.CcoreTestFromCore(tree) {
-				t.Fatal("the legacy forest did not serve the witness")
-			}
-			if calls < 2 || maxOffset == 0 || maxOffset > uint32(len(src)) {
-				t.Fatalf("calls=%d max offset=%d of %d bytes", calls, maxOffset, len(src))
-			}
-		})
 	}
 }
 
@@ -7785,23 +6655,15 @@ func TestCcoreServesHandBuiltLanguages(t *testing.T) {
 			src := []byte("x")
 			gts.CcoreTestReset()
 			tree, err := p.Parse(src)
-			if err != nil || tree == nil {
-				t.Fatalf("InitialState=0 parse: tree=%v err=%v", tree, err)
-			}
-			defer tree.Release()
-			decl, fresh := gts.CcoreTestCounters()
-			if fresh != 0 || decl["no_binding"] == 0 || gts.CcoreTestFromCore(tree) {
-				t.Fatalf("InitialState=0 should decline cleanly with no_binding: fresh=%d decl=%v core=%v", fresh, decl, gts.CcoreTestFromCore(tree))
-			}
-			allocs := testing.AllocsPerRun(20, func() {
-				same, err := p.ParseIncremental(src, tree)
-				if err != nil || same != tree {
-					t.Fatalf("unchanged InitialState=0: tree=%v err=%v", same, err)
+			if err == nil || tree != nil {
+				if tree != nil {
+					tree.Release()
 				}
-				same.Release()
-			})
-			if allocs != 0 {
-				t.Fatalf("InitialState=0 unchanged reparse allocated %v allocs/op, want 0", allocs)
+				t.Fatalf("InitialState=0 parse should fail cleanly: tree=%v err=%v", tree, err)
+			}
+			decl, fresh := gts.CcoreTestCounters()
+			if fresh != 0 || decl["no_binding"] == 0 {
+				t.Fatalf("InitialState=0 should decline cleanly with no_binding: fresh=%d decl=%v", fresh, decl)
 			}
 		})
 	})

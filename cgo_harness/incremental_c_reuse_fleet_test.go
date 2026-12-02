@@ -33,7 +33,6 @@ func testIncrementalCReuseFleetInvariant(t *testing.T, candidate, observed bool)
 			report := grammars.EvaluateParseSupport(entry, lang)
 			t.Logf("backend=%v candidate=%t", report.Backend, candidate)
 			p := gts.NewParser(lang)
-			p.SetAdmissionCandidateRoute(candidate)
 			if observed {
 				p.SetLogger(func(gts.ParserLogType, string) {})
 			}

@@ -288,25 +288,13 @@ func testIssue454CParseIncrementalMatchesProfiledOnBudgetFullRetry(t *testing.T,
 // These cases exercise the legacy budget guard and the physical recovery order.
 func newIssue454CRecoveryParser(lang *gotreesitter.Language) *gotreesitter.Parser {
 	parser := gotreesitter.NewParser(lang)
-	parser.SetAdmissionCandidateRoute(false)
 	return parser
 }
 
 func runIssue454CRecoveryRoutes(t *testing.T, check func(*testing.T, *gotreesitter.Language, bool)) {
 	t.Helper()
-	for _, route := range []struct {
-		name                  string
-		physicalRecoveryOrder bool
-	}{
-		{name: "legacy_budget"},
-		{name: "certified_recovery", physicalRecoveryOrder: true},
-	} {
-		t.Run(route.name, func(t *testing.T) {
-			language := *grammars.CLanguage()
-			language.RecoveryStackVersionOrderEnabled = route.physicalRecoveryOrder
-			check(t, &language, route.physicalRecoveryOrder)
-		})
-	}
+	language := *grammars.CLanguage()
+	check(t, &language, true)
 }
 
 type issue454CShape struct {

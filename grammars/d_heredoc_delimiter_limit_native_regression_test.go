@@ -32,7 +32,7 @@ func TestDHeredocDelimiterLimit(t *testing.T) {
 			source := []byte(fmt.Sprintf("void f() { auto s = q\"%s\nhello\n%s\"; }\n", ident, ident))
 
 			tree, err := gotreesitter.NewParser(language).
-				ParseNoResultCompatibilityBenchmarkOnly(source)
+				Parse(source)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -48,7 +48,7 @@ func TestQLSignatureExprElectionNeedsNoResultCompatibility(t *testing.T) {
 	language := QlLanguage()
 
 	for _, fixture := range [][]byte{qlBareSignatureFixture, qlQualifiedSignatureFixture} {
-		tree, err := gotreesitter.NewParser(language).ParseNoResultCompatibilityBenchmarkOnly(fixture)
+		tree, err := gotreesitter.NewParser(language).Parse(fixture)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -61,9 +61,6 @@ func TestQLSignatureExprElectionNeedsNoResultCompatibility(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(production.Release)
-		if runtime := production.ParseRuntime(); runtime.NormalizationNodesRewritten != 0 {
-			t.Fatalf("production normalization rewrote %d nodes", runtime.NormalizationNodesRewritten)
-		}
 		assertQLSignatureExprIsTypeExprClassName(t, "production", production.RootNode(), language, fixture)
 	}
 }

@@ -25,7 +25,6 @@ func TestPerlDeclaredShiftEditsMatchFreshAndLockedC(t *testing.T) {
 		t.Run(source, func(t *testing.T) {
 			for _, candidate := range []bool{false, true} {
 				p := ts.NewParser(lang)
-				p.SetAdmissionCandidateRoute(candidate)
 				before := []byte(source)
 				old, err := p.Parse(before)
 				if err != nil {
@@ -47,7 +46,6 @@ func TestPerlDeclaredShiftEditsMatchFreshAndLockedC(t *testing.T) {
 				}
 				defer inc.Release()
 				freshParser := ts.NewParser(lang)
-				freshParser.SetAdmissionCandidateRoute(candidate)
 				fresh, err := freshParser.Parse(after)
 				if err != nil {
 					t.Fatal(err)

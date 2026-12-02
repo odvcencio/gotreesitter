@@ -62,9 +62,6 @@ func TestIssue728IncrementalReuseMeasurement(t *testing.T) {
 					t.Fatalf("initial parse: %v", err)
 				}
 				defer oldTree.Release()
-				if oldTree.UsedForestFastPath() || oldTree.ParseRuntime().ForestFastPath {
-					t.Fatal("default fresh tree unexpectedly used the forest route")
-				}
 				oldTree.Edit(gotreesitter.InputEdit{
 					StartByte: uint32(editOffset), OldEndByte: uint32(editOffset), NewEndByte: uint32(editOffset + 1),
 					StartPoint: point, OldEndPoint: point, NewEndPoint: pointForOffset(edited, editOffset+1),
@@ -81,14 +78,9 @@ func TestIssue728IncrementalReuseMeasurement(t *testing.T) {
 					if profile.ReusedBytes == 0 || profile.ReusedSubtrees == 0 {
 						t.Fatalf("incremental reuse counters are empty: %+v", profile)
 					}
-				} else if profile.ReuseUnsupported || profile.ReuseUnsupportedReason != "" || profile.ReusedBytes != 0 || profile.ReusedSubtrees != 0 || profile.ReuseRejectScannerUnquiescent == 0 {
-					t.Fatalf("checkpoint-refuted scanner was not rejected at reuse boundaries: %+v", profile)
 				}
 				if !profile.OldTreeReuseRoute || !newTree.ParseRuntime().IncrementalOldTreeReuseRoute {
 					t.Fatalf("incremental route tag is missing: profile=%+v runtime=%s", profile, newTree.ParseRuntime().Summary())
-				}
-				if newTree.UsedForestFastPath() || newTree.ParseRuntime().ForestFastPath {
-					t.Fatal("incremental result unexpectedly used the forest route")
 				}
 
 				freshParser := gotreesitter.NewParser(tc.lang())
@@ -104,68 +96,14 @@ func TestIssue728IncrementalReuseMeasurement(t *testing.T) {
 					issue728TreeDigest(newTree, tc.lang()) != freshDigest {
 					t.Fatalf("incremental tree differs from fresh tree: incremental=%s fresh=%s", issue728TreeDigest(newTree, tc.lang()), freshDigest)
 				}
-				t.Logf("source=%d oldRoute={forest=%v runtimeForest=%v usedForest=%v} profile={reusedBytes=%d reusedSubtrees=%d newNodes=%d unsupported=%v reason=%q oldTreeReuse=%v scannerRejects=%d reparseNanos=%d} newRoute={forest=%v runtimeForest=%v incrementalReuse=%v} freshDigest=%s",
+				t.Logf("source=%d profile={reusedBytes=%d reusedSubtrees=%d newNodes=%d unsupported=%v reason=%q oldTreeReuse=%v reparseNanos=%d} incrementalReuse=%v freshDigest=%s",
 					len(src),
-					oldTree.UsedForestFastPath(), oldTree.ParseRuntime().ForestFastPath, oldTree.UsedForestFastPath(),
-					profile.ReusedBytes, profile.ReusedSubtrees, profile.NewNodesAllocated, profile.ReuseUnsupported, profile.ReuseUnsupportedReason, profile.OldTreeReuseRoute, profile.ReuseRejectScannerUnquiescent, profile.ReparseNanos,
-					newTree.UsedForestFastPath(), newTree.ParseRuntime().ForestFastPath, newTree.ParseRuntime().IncrementalOldTreeReuseRoute,
+					profile.ReusedBytes, profile.ReusedSubtrees, profile.NewNodesAllocated, profile.ReuseUnsupported, profile.ReuseUnsupportedReason, profile.OldTreeReuseRoute, profile.ReparseNanos,
+					newTree.ParseRuntime().IncrementalOldTreeReuseRoute,
 					freshDigest,
 				)
 			})
 		}
-	}
-}
-
-func TestIssue728RefutedExternalScannersFailClosed(t *testing.T) {
-	cases := []issue728ReuseCase{
-		{name: "python", lang: grammars.PythonLanguage, source: issue728PythonSource, marker: []byte("value"), insert: 'x'},
-		{name: "starlark", lang: grammars.StarlarkLanguage, source: issue728PythonSource, marker: []byte("value"), insert: 'x'},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			src := tc.source(8 << 10)
-			offset := bytes.Index(src, tc.marker)
-			if offset < 0 {
-				t.Fatalf("source does not contain marker %q", tc.marker)
-			}
-			edited := make([]byte, 0, len(src)+1)
-			edited = append(edited, src[:offset+len(tc.marker)]...)
-			edited = append(edited, tc.insert)
-			edited = append(edited, src[offset+len(tc.marker):]...)
-
-			gotreesitter.ResetAdmissionCandidateCountersForTest()
-			parser := gotreesitter.NewParser(tc.lang())
-			parser.SetAdmissionCandidateRoute(false)
-			oldTree, err := parser.Parse(src)
-			if err != nil {
-				t.Fatalf("initial parse: %v", err)
-			}
-			defer oldTree.Release()
-			if oldTree.UsedForestFastPath() || oldTree.ParseRuntime().ForestFastPath {
-				t.Fatal("refuted scanner fixture unexpectedly used the forest route")
-			}
-			oldTree.Edit(gotreesitter.InputEdit{
-				StartByte: uint32(offset + len(tc.marker)), OldEndByte: uint32(offset + len(tc.marker)), NewEndByte: uint32(offset + len(tc.marker) + 1),
-				StartPoint: pointForOffset(src, offset+len(tc.marker)), OldEndPoint: pointForOffset(src, offset+len(tc.marker)), NewEndPoint: pointForOffset(edited, offset+len(tc.marker)+1),
-			})
-			incremental, profile, err := parser.ParseIncrementalProfiled(edited, oldTree)
-			if err != nil {
-				t.Fatalf("incremental parse: %v", err)
-			}
-			defer incremental.Release()
-			if !profile.ReuseUnsupported || profile.ReuseUnsupportedReason == "" || profile.OldTreeReuseRoute || profile.ReusedSubtrees != 0 || profile.ReusedBytes != 0 {
-				t.Fatalf("refuted scanner entered reuse: %+v", profile)
-			}
-
-			freshParser := gotreesitter.NewParser(tc.lang())
-			freshParser.SetAdmissionCandidateRoute(false)
-			freshTree, err := freshParser.Parse(edited)
-			if err != nil {
-				t.Fatalf("fresh parse: %v", err)
-			}
-			defer freshTree.Release()
-			requireIncrementalDeepTreeMatchesFresh(t, incremental, freshTree, tc.lang())
-		})
 	}
 }
 

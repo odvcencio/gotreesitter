@@ -69,7 +69,6 @@ func TestCcoreRouteHookCost(t *testing.T) {
 	fmt.Printf("CCHOOKARM arm=%s lang=%s soft=%d ceiling=%d hook=%t\n", arm, name, soft, ceiling, hooked)
 	mk := func() *gts.Parser {
 		p := gts.NewParser(d.lang)
-		p.SetAdmissionCandidateRoute(true)
 		if softOff {
 			p.SetMemoryBudgetBytes(-1)
 		}

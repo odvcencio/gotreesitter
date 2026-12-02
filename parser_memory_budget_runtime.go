@@ -3,6 +3,65 @@ package gotreesitter
 import "runtime"
 
 const (
+	parseMemoryBudgetBytesPerSourceByte = 512
+	maxScaledParseMemoryBudget          = int64(1) << 60
+)
+
+func parseMemoryBudgetMB() int {
+	mb, _ := parseMemoryBudgetEnv()
+	return mb
+}
+
+func parseMemoryBudgetFixedByEnv() bool {
+	_, fromEnv := parseMemoryBudgetEnv()
+	return fromEnv
+}
+
+func parseMemoryHardCeilingMB() int {
+	mb, _ := parseMemoryHardCeilingEnv()
+	return mb
+}
+
+func parseMemoryHardCeilingFixedByEnv() bool {
+	_, fromEnv := parseMemoryHardCeilingEnv()
+	return fromEnv
+}
+
+func parseMemoryHardCeilingBytes() int64 {
+	mb := parseMemoryHardCeilingMB()
+	if mb <= 0 {
+		return 0
+	}
+	return int64(mb) * 1024 * 1024
+}
+
+func parseMemoryBudget(sourceLen int) int64 {
+	mb := parseMemoryBudgetMB()
+	if mb <= 0 {
+		return 0
+	}
+	budget := int64(mb) * 1024 * 1024
+	if parseMemoryBudgetFixedByEnv() || sourceLen <= 0 {
+		return budget
+	}
+	scaled := maxScaledParseMemoryBudget
+	if int64(sourceLen) < maxScaledParseMemoryBudget/parseMemoryBudgetBytesPerSourceByte {
+		scaled = int64(sourceLen) * parseMemoryBudgetBytesPerSourceByte
+	}
+	return max(budget, scaled)
+}
+
+func parseMemoryBudgetForParser(p *Parser, sourceLen int) int64 {
+	budget := parseMemoryBudget(sourceLen)
+	if configured := p.MemoryBudgetBytes(); configured > 0 {
+		budget = configured
+	} else if configured < 0 {
+		budget = 0
+	}
+	return budget
+}
+
+const (
 	// Arena and parser scratch enforce their budgets at every materialization
 	// boundary. The runtime-wide guard covers untracked Go heap growth, but the
 	// coarse iteration-count poll mask alone lets overshoot balloon 16-26x past

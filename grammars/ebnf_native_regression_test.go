@@ -15,7 +15,7 @@ func TestEBNFRecoveredRootNeedsNoResultCompatibility(t *testing.T) {
 	source := []byte(ebnfRecoveredRootRetirementSource)
 	language := EbnfLanguage()
 	tree, err := gotreesitter.NewParser(language).
-		ParseNoResultCompatibilityBenchmarkOnly(source)
+		Parse(source)
 	if err != nil {
 		t.Fatal(err)
 	}

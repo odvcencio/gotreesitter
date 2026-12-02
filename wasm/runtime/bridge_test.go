@@ -264,86 +264,70 @@ func TestRuntimeLanguageIncrementalUTF16UsesRegisteredTokenSourceFactory(t *test
 	}
 	sum, _ := entry.Language().GrammarBlobSHA256()
 	cert, certifiedBlob := certified.Blobs[sum]
-	granted := certifiedBlob && cert.HasProvider("table-v1")
-	for _, tc := range []struct {
-		name     string
-		routeOff bool
-	}{{"default_route", false}, {"existing_engine", true}} {
-		t.Run(tc.name, func(t *testing.T) {
-			core := granted && !tc.routeOff
-			loaded := newRuntimeLanguage("c", entry.Language())
-			if loaded.tokenSourceFactory == nil {
-				t.Fatal("C runtime language did not retain its registered token-source factory")
-			}
-			factory := loaded.tokenSourceFactory
-			var factorySources []string
-			loaded.tokenSourceFactory = func(source []byte) gotreesitter.TokenSource {
-				factorySources = append(factorySources, string(source))
-				return factory(source)
-			}
-			newParser := func() *gotreesitter.Parser {
-				p := gotreesitter.NewParser(loaded.language)
-				if tc.routeOff {
-					p.SetAdmissionCandidateRoute(false)
-				}
-				return p
-			}
-			parser := newParser()
-			oldSource := units(`char *s = "gotreesitter";`)
-			newSource := units(`char *s = "treesitter";`)
-			served0, declined0 := bridgeCoreCounts()
-			oldTree, err := loaded.parseUTF16Units(parser, oldSource, nil)
-			if err != nil {
-				t.Fatalf("parse old source: %v", err)
-			}
-			if oldTree == nil {
-				t.Fatal("parse old source returned no tree")
-			}
-			defer oldTree.Release()
-
-			edit, changed := utf16EditBetween(oldSource, newSource)
-			if !changed || !oldTree.EditUTF16(edit, newSource) {
-				t.Fatalf("apply UTF-16 edit: changed=%v edit=%+v", changed, edit)
-			}
-			served1, _ := bridgeCoreCounts()
-			newTree, err := loaded.parseUTF16Units(parser, newSource, oldTree)
-			if err != nil {
-				t.Fatalf("incremental parse: %v", err)
-			}
-			if newTree == nil {
-				t.Fatal("incremental parse returned no tree")
-			}
-			defer newTree.Release()
-			served2, declined2 := bridgeCoreCounts()
-			if newTree.RootNode() == nil || newTree.RootNode().HasError() {
-				t.Fatalf("incremental parse returned invalid tree: %v", newTree.RootNode())
-			}
-			wantSources := []string{`char *s = "gotreesitter";`, `char *s = "treesitter";`}
-			if !core {
-				wantSources = append(wantSources, `char *s = "treesitter";`) // the fresh-result check
-			}
-			if !reflect.DeepEqual(factorySources, wantSources) {
-				t.Fatalf("factory sources (core=%t) = %q, want %q", core, factorySources, wantSources)
-			}
-			switch {
-			case core && (served1-served0 != 1 || served2-served1 != 1 || declined2 != declined0):
-				t.Fatalf("core: served full %d and incremental %d, declined %d; want 1, 1 and 0", served1-served0, served2-served1, declined2-declined0)
-			case !core && served2 != served0:
-				t.Fatalf("existing engine: the core served %d requests, want 0", served2-served0)
-			}
-			fresh, err := loaded.parseUTF16Units(newParser(), newSource, nil)
-			if err != nil {
-				t.Fatalf("fresh parse: %v", err)
-			}
-			defer fresh.Release()
-			gotJSON, gotTruncated := buildJSONTree(newTree, loaded.language, newTree.RootNode(), maxTreeNodes)
-			wantJSON, wantTruncated := buildJSONTree(fresh, loaded.language, fresh.RootNode(), maxTreeNodes)
-			if gotTruncated || wantTruncated || !reflect.DeepEqual(gotJSON, wantJSON) {
-				t.Fatalf("incremental UTF-16 tree differs from fresh: got=%+v want=%+v", gotJSON, wantJSON)
-			}
-			t.Logf("core=%t factory calls=%d; incremental UTF-16 tree equals fresh", core, len(factorySources))
-		})
+	if !certifiedBlob || !cert.HasProvider("table-v1") {
+		t.Fatalf("C blob %x is not table-v1 certified", sum)
 	}
+	loaded := newRuntimeLanguage("c", entry.Language())
+	if loaded.tokenSourceFactory == nil {
+		t.Fatal("C runtime language did not retain its registered token-source factory")
+	}
+	factory := loaded.tokenSourceFactory
+	var factorySources []string
+	loaded.tokenSourceFactory = func(source []byte) gotreesitter.TokenSource {
+		factorySources = append(factorySources, string(source))
+		return factory(source)
+	}
+	newParser := func() *gotreesitter.Parser {
+		return gotreesitter.NewParser(loaded.language)
+	}
+	parser := newParser()
+	oldSource := units(`char *s = "gotreesitter";`)
+	newSource := units(`char *s = "treesitter";`)
+	served0, declined0 := bridgeCoreCounts()
+	oldTree, err := loaded.parseUTF16Units(parser, oldSource, nil)
+	if err != nil {
+		t.Fatalf("parse old source: %v", err)
+	}
+	if oldTree == nil {
+		t.Fatal("parse old source returned no tree")
+	}
+	defer oldTree.Release()
+
+	edit, changed := utf16EditBetween(oldSource, newSource)
+	if !changed || !oldTree.EditUTF16(edit, newSource) {
+		t.Fatalf("apply UTF-16 edit: changed=%v edit=%+v", changed, edit)
+	}
+	served1, _ := bridgeCoreCounts()
+	newTree, err := loaded.parseUTF16Units(parser, newSource, oldTree)
+	if err != nil {
+		t.Fatalf("incremental parse: %v", err)
+	}
+	if newTree == nil {
+		t.Fatal("incremental parse returned no tree")
+	}
+	defer newTree.Release()
+	served2, declined2 := bridgeCoreCounts()
+	if newTree.RootNode() == nil || newTree.RootNode().HasError() {
+		t.Fatalf("incremental parse returned invalid tree: %v", newTree.RootNode())
+	}
+	wantSources := []string{`char *s = "gotreesitter";`, `char *s = "treesitter";`}
+	if !reflect.DeepEqual(factorySources, wantSources) {
+		t.Fatalf("factory sources = %q, want %q", factorySources, wantSources)
+	}
+	if served1-served0 != 1 || served2-served1 != 1 || declined2 != declined0 {
+		t.Fatalf("core: served full %d and incremental %d, declined %d; want 1, 1 and 0", served1-served0, served2-served1, declined2-declined0)
+	}
+	fresh, err := loaded.parseUTF16Units(newParser(), newSource, nil)
+	if err != nil {
+		t.Fatalf("fresh parse: %v", err)
+	}
+	defer fresh.Release()
+	gotJSON, gotTruncated := buildJSONTree(newTree, loaded.language, newTree.RootNode(), maxTreeNodes)
+	wantJSON, wantTruncated := buildJSONTree(fresh, loaded.language, fresh.RootNode(), maxTreeNodes)
+	if gotTruncated || wantTruncated || !reflect.DeepEqual(gotJSON, wantJSON) {
+		t.Fatalf("incremental UTF-16 tree differs from fresh: got=%+v want=%+v", gotJSON, wantJSON)
+	}
+	t.Logf("factory calls=%d; incremental UTF-16 tree equals fresh", len(factorySources))
 }
 
 // bridgeCoreCounts is the number of requests the certified core served, fresh

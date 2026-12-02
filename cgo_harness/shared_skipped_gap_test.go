@@ -22,7 +22,6 @@ func TestSharedSkippedGapLockedC(t *testing.T) {
 			t.Setenv("GOT_C_RECOVERY", "0")
 			entry := grammars.DetectLanguageByName(name)
 			language := *entry.Language()
-			language.AutomaticForestEnabledByDefault = false
 			cLanguage, err := ParityCLanguage(name)
 			if err != nil {
 				t.Fatal(err)
@@ -38,7 +37,6 @@ func TestSharedSkippedGapLockedC(t *testing.T) {
 			var parsers [2]*gts.Parser
 			for i := range parsers {
 				parsers[i] = gts.NewParser(&language)
-				parsers[i].SetAdmissionCandidateRoute(i == 1)
 			}
 			for _, source := range []string{"%O", "  %O", "let a = 1;\n\n%O();\n", "let a = 1;\n\t%F();\n%G();\n", "let a = 1;\n", "%O"} {
 				t.Run(source, func(t *testing.T) {
@@ -88,7 +86,6 @@ func TestSharedSkippedGapInvalidPrefixLockedC(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("GOT_C_RECOVERY", "0")
 			language := *grammars.DetectLanguageByName(name).Language()
-			language.AutomaticForestEnabledByDefault = false
 			cLanguage, err := ParityCLanguage(name)
 			if err != nil {
 				t.Fatal(err)
@@ -111,7 +108,6 @@ func TestSharedSkippedGapInvalidPrefixLockedC(t *testing.T) {
 					}
 					for _, compact := range []bool{false, true} {
 						parser := gts.NewParser(&language)
-						parser.SetAdmissionCandidateRoute(compact)
 						tree, err := parser.Parse([]byte(source))
 						if err != nil || tree == nil {
 							t.Fatalf("compact=%t parse: %v", compact, err)
@@ -145,11 +141,9 @@ func testSharedSkippedGapEditSession(t *testing.T, profiled bool) {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("GOT_C_RECOVERY", "0")
 			language := *grammars.DetectLanguageByName(name).Language()
-			language.AutomaticForestEnabledByDefault = false
 			for _, input := range []string{"let a = 1;\n\t%F();\n%G();\n", "\x01%O"} {
 				for _, compact := range []bool{false, true} {
 					parser := gts.NewParser(&language)
-					parser.SetAdmissionCandidateRoute(compact)
 					source := []byte(input)
 					old, err := parser.Parse(source)
 					if err != nil {
@@ -178,7 +172,6 @@ func testSharedSkippedGapEditSession(t *testing.T, profiled bool) {
 							t.Fatal(err)
 						}
 						freshParser := gts.NewParser(&language)
-						freshParser.SetAdmissionCandidateRoute(compact)
 						fresh, err := freshParser.Parse(step.Source)
 						if err != nil {
 							t.Fatal(err)

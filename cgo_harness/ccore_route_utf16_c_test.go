@@ -67,7 +67,6 @@ func TestCcoreRouteUTF16(t *testing.T) {
 			unitAt := func(b uint32) uint32 { return uint32(len(utf16.Encode([]rune(string(src[:b]))))) }
 			for _, kind := range []string{"le", "be", "units"} {
 				p := g.NewParser(lang)
-				p.SetAdmissionCandidateRoute(true)
 				_, f0, _ := bind.RouteCounters()
 				var tree *g.Tree
 				switch kind {

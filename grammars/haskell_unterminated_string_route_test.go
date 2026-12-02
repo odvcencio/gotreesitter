@@ -47,12 +47,6 @@ func TestHaskellIncompleteLayoutCheckpointFallsBack(t *testing.T) {
 		return inspection.SHA256
 	}
 
-	legacy := gotreesitter.NewParser(lang)
-	legacy.SetAdmissionCandidateRoute(false)
-	wantTree, err := legacy.Parse(expanded)
-	want := digest(wantTree, err, len(expanded))
-	defer wantTree.Release()
-
 	parser := gotreesitter.NewParser(lang)
 	_, initialFresh, _ := bind.RouteCounters()
 	base, err := parser.Parse(baseSource)
@@ -64,10 +58,13 @@ func TestHaskellIncompleteLayoutCheckpointFallsBack(t *testing.T) {
 	}
 
 	fresh, err := parser.Parse(expanded)
-	if got := digest(fresh, err, len(expanded)); got != want {
-		t.Fatal("fresh fallback tree differs from legacy")
+	if err == nil || !strings.Contains(err.Error(), "external scanner checkpoint incomplete") {
+		t.Fatalf("fresh incomplete checkpoint err = %v, want external scanner checkpoint incomplete", err)
 	}
-	defer fresh.Release()
+	if fresh != nil {
+		fresh.Release()
+		t.Fatal("fresh incomplete checkpoint unexpectedly returned a tree")
+	}
 	after, freshAfter, incrAfter := bind.RouteCounters()
 	if after[checkpointDecline] <= before[checkpointDecline] || freshAfter != freshBefore || incrAfter != incrBefore {
 		t.Fatal("the certified route did not decline the incomplete fresh layout checkpoint")
@@ -75,11 +72,12 @@ func TestHaskellIncompleteLayoutCheckpointFallsBack(t *testing.T) {
 
 	base.Edit(edit)
 	incremental, err := parser.ParseIncremental(expanded, base)
-	if got := digest(incremental, err, len(expanded)); got != want {
-		t.Fatal("incremental fallback tree differs from fresh legacy")
+	if err == nil || !strings.Contains(err.Error(), "external scanner checkpoint incomplete") {
+		t.Fatalf("incremental incomplete checkpoint err = %v, want external scanner checkpoint incomplete", err)
 	}
-	if incremental != base {
-		defer incremental.Release()
+	if incremental != nil && incremental != base {
+		incremental.Release()
+		t.Fatal("incremental incomplete checkpoint unexpectedly returned a tree")
 	}
 	end, freshEnd, incrEnd := bind.RouteCounters()
 	if end[checkpointDecline] <= after[checkpointDecline] || freshEnd != freshAfter || incrEnd != incrAfter {

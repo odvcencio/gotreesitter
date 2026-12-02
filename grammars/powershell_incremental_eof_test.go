@@ -23,7 +23,6 @@ func TestPowerShellIncrementalEOFCommand(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/profiled=%t", text, profiled), func(t *testing.T) {
 				before, after := []byte(text), []byte(text+"x")
 				parser := gotreesitter.NewParser(lang)
-				parser.SetAdmissionCandidateRoute(false)
 				old, err := parser.Parse(before)
 				if err != nil {
 					t.Fatal(err)
@@ -34,8 +33,7 @@ func TestPowerShellIncrementalEOFCommand(t *testing.T) {
 				if profiled {
 					var profile gotreesitter.IncrementalParseProfile
 					inc, profile, err = parser.ParseIncrementalProfiled(after, old)
-					if err == nil && (!profile.ReuseUnsupported || profile.ReuseUnsupportedReason == "" ||
-						profile.OldTreeReuseRoute || profile.ReusedBytes != 0 || profile.ReusedSubtrees != 0) {
+					if err == nil && (profile.ReuseUnsupported || !profile.OldTreeReuseRoute) {
 						t.Fatalf("EOF append profile: %+v", profile)
 					}
 				} else {

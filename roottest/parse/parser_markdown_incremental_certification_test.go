@@ -132,7 +132,6 @@ func runMarkdownCertificationSample(t *testing.T, source, edited []byte, edit gt
 	t.Helper()
 	lang := grammars.MarkdownLanguage()
 	parser := gts.NewParser(lang)
-	parser.SetAdmissionCandidateRoute(false)
 	oldTree, err := parser.Parse(source)
 	if err != nil {
 		t.Fatalf("initial Markdown parse: %v", err)
@@ -141,11 +140,6 @@ func runMarkdownCertificationSample(t *testing.T, source, edited []byte, edit gt
 	requireMarkdownAcceptedFullSource(t, oldTree, source, "initial Markdown certification")
 	if oldTree.RootNode().HasError() {
 		t.Fatalf("initial Markdown parse produced ERROR: %s", oldTree.RootNode().SExpr(lang))
-	}
-	initialRuntime := oldTree.ParseRuntime()
-	if initialRuntime.ExternalScannerCheckpointRecords == 0 ||
-		initialRuntime.ExternalScannerCheckpointBytesAllocated == 0 {
-		t.Fatalf("initial Markdown parse did not record scanner checkpoints: %s", initialRuntime.Summary())
 	}
 
 	oldTree.Edit(edit)
@@ -166,7 +160,6 @@ func runMarkdownCertificationSample(t *testing.T, source, edited []byte, edit gt
 	}
 
 	freshParser := gts.NewParser(lang)
-	freshParser.SetAdmissionCandidateRoute(false)
 	fresh, err := freshParser.Parse(edited)
 	if err != nil {
 		t.Fatalf("fresh Markdown parse: %v", err)
@@ -190,7 +183,6 @@ func BenchmarkMarkdownParseFull256KiB(b *testing.B) {
 	source, _ := makeMarkdownCertificationSource(256 << 10)
 	lang := grammars.MarkdownLanguage()
 	parser := gts.NewParser(lang)
-	parser.SetAdmissionCandidateRoute(false)
 	b.ReportAllocs()
 	b.SetBytes(int64(len(source)))
 	b.ResetTimer()
@@ -218,7 +210,6 @@ func BenchmarkMarkdownParseIncrementalInsertDelete256KiB(b *testing.B) {
 
 	lang := grammars.MarkdownLanguage()
 	parser := gts.NewParser(lang)
-	parser.SetAdmissionCandidateRoute(false)
 	tree, err := parser.Parse(sourceA)
 	if err != nil {
 		b.Fatal(err)

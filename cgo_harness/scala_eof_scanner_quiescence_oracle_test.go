@@ -92,7 +92,6 @@ func TestScalaEOFScannerQuiescenceCompactAcceptIsCExact(t *testing.T) {
 			defer closeC()
 
 			production := gotreesitter.NewParser(goLang)
-			production.SetAdmissionCandidateRoute(false)
 			productionTree, err := production.Parse(source)
 			if err != nil {
 				t.Fatalf("production parse: %v", err)
@@ -109,24 +108,12 @@ func TestScalaEOFScannerQuiescenceCompactAcceptIsCExact(t *testing.T) {
 				)
 			}
 
-			gotreesitter.ResetAdmissionCandidateCounters()
-			routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
 			candidate := gotreesitter.NewParser(goLang)
-			candidate.SetAdmissionCandidateRoute(true)
 			candidateTree, err := candidate.Parse(source)
 			if err != nil {
 				t.Fatalf("compact parse: %v", err)
 			}
 			defer candidateTree.Release()
-
-			routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
-			if routedAfter != routedBefore+1 || fallbackAfter != fallbackBefore {
-				t.Fatalf(
-					"candidate route counters before=(%d,%d) after=(%d,%d), want routed+1 only; reason=%s",
-					routedBefore, fallbackBefore, routedAfter, fallbackAfter,
-					gotreesitter.AdmissionCandidateLastFallbackReason(),
-				)
-			}
 
 			var candidateMismatches []string
 			compareNodes(candidateTree.RootNode(), goLang, cRoot, "root", &candidateMismatches)

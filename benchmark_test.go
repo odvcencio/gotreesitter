@@ -3,7 +3,6 @@ package gotreesitter_test
 import (
 	"bytes"
 	"fmt"
-	"github.com/odvcencio/gotreesitter/internal/frozengo"
 	"os"
 	"strconv"
 	"strings"
@@ -13,25 +12,8 @@ import (
 
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/odvcencio/gotreesitter/internal/benchfixtures"
 )
-
-func TestExistingGoBlobRequiresProfileForReuseAuthority(t *testing.T) {
-	blob := grammars.BlobByName("go")
-	decoded, err := gotreesitter.LoadLanguage(blob)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if decoded.SmallSourceReuseAuthority != nil {
-		t.Fatal("fresh blob load unexpectedly granted authority")
-	}
-	profiled, err := grammars.LoadLanguage("go", blob)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if profiled.SmallSourceReuseAuthority == nil || !profiled.SmallSourceReuseAuthority.Matches(profiled) {
-		t.Fatal("certified Go profile did not grant authority")
-	}
-}
 
 // Run pure-Go benchmarks from this package.
 // C baseline benchmarks live in the cgo_harness module:
@@ -232,14 +214,6 @@ func BenchmarkGoParseFullDFA(b *testing.B) {
 	parser := gotreesitter.NewParser(lang)
 	src := makeGoBenchmarkSource(benchmarkFuncCount(b))
 	statsEnabled := strings.TrimSpace(os.Getenv("GOT_STATS")) != ""
-	if statsEnabled {
-		gotreesitter.ResetArenaProfile()
-		gotreesitter.ResetPerfCounters()
-		gotreesitter.EnableArenaProfile(true)
-		gotreesitter.EnableRuntimeAudit(true)
-		defer gotreesitter.EnableArenaProfile(false)
-		defer gotreesitter.EnableRuntimeAudit(false)
-	}
 
 	b.ReportAllocs()
 	b.SetBytes(int64(len(src)))
@@ -256,47 +230,9 @@ func BenchmarkGoParseFullDFA(b *testing.B) {
 		tree.Release()
 	}
 	if statsEnabled {
-		a := gotreesitter.ArenaProfileSnapshot()
-		p := gotreesitter.PerfCountersSnapshot()
 		fmt.Printf(
-			"STATS_CFG glr_max_stacks=%d default=6\n",
-			effectiveGLRMaxStacksForStats(),
-		)
-		fmt.Printf(
-			"STATS arena_full_acquire=%d arena_full_new=%d arena_inc_acquire=%d arena_inc_new=%d\n",
-			a.FullAcquire, a.FullNew, a.IncrementalAcquire, a.IncrementalNew,
-		)
-		fmt.Printf(
-			"STATS_PERF merge_calls=%d merge_dead_pruned=%d merge_perkey_overflow=%d merge_replacements=%d stackeq_calls=%d stackeq_true=%d stackeq_hash_miss_skips=%d stackcmp_calls=%d forks=%d first_conflict_token=%d max_stacks=%d lex_bytes=%d lex_tokens=%d\n",
-			p.MergeCalls, p.MergeDeadPruned, p.MergePerKeyOverflow, p.MergeReplacements, p.StackEquivalentCalls, p.StackEquivalentTrue, p.StackEqHashMissSkips, p.StackCompareCalls, p.ForkCount, p.FirstConflictToken, p.MaxConcurrentStacks, p.LexBytes, p.LexTokens,
-		)
-		fmt.Printf(
-			"STATS_PERF merge_hash_zero=%d global_cap_culls=%d global_cap_cull_dropped=%d\n",
-			p.MergeHashZero, p.GlobalCapCulls, p.GlobalCapCullDropped,
-		)
-		fmt.Printf(
-			"STATS_PERF conflicts_rr=%d conflicts_rs=%d conflicts_other=%d reduce_chain_steps=%d reduce_chain_max_len=%d reduce_chain_break_multi=%d reduce_chain_break_shift=%d reduce_chain_break_accept=%d\n",
-			p.ConflictRR, p.ConflictRS, p.ConflictOther, p.ReduceChainSteps, p.ReduceChainMaxLen, p.ReduceChainBreakMulti, p.ReduceChainBreakShift, p.ReduceChainBreakAccept,
-		)
-		fmt.Printf(
-			"STATS_PERF merge_in_hist=%s merge_alive_hist=%s merge_out_hist=%s fork_actions_hist=%s\n",
-			nonZeroBins(p.MergeStacksInHist[:]), nonZeroBins(p.MergeAliveHist[:]), nonZeroBins(p.MergeOutHist[:]), nonZeroBins(p.ForkActionsHist[:]),
-		)
-		fmt.Printf(
-			"STATS_PARSE nodes_new=%d children_ptrs=%d extras=%d errors=%d reuse_bytes=%d max_stacks=%d\n",
-			lastRuntime.NodesAllocated, p.ParentChildPointers, p.ExtraNodes, p.ErrorNodes, p.ReuseNonLeafBytes, lastRuntime.MaxStacksSeen,
-		)
-		fmt.Printf(
-			"STATS_RUNTIME single_iters=%d multi_iters=%d single_tokens=%d multi_tokens=%d gss_single=%d gss_multi=%d\n",
-			lastRuntime.SingleStackIterations, lastRuntime.MultiStackIterations, lastRuntime.SingleStackTokens, lastRuntime.MultiStackTokens, lastRuntime.SingleStackGSSNodes, lastRuntime.MultiStackGSSNodes,
-		)
-		fmt.Printf(
-			"STATS_SURVIVOR gss_alloc=%d gss_retained=%d gss_dropped=%d parent_alloc=%d parent_retained=%d parent_dropped=%d leaf_alloc=%d leaf_retained=%d leaf_dropped=%d merge_in=%d merge_out=%d merge_slots=%d cull_in=%d cull_out=%d\n",
-			lastRuntime.GSSNodesAllocated, lastRuntime.GSSNodesRetained, lastRuntime.GSSNodesDroppedSameToken,
-			lastRuntime.ParentNodesAllocated, lastRuntime.ParentNodesRetained, lastRuntime.ParentNodesDroppedSameToken,
-			lastRuntime.LeafNodesAllocated, lastRuntime.LeafNodesRetained, lastRuntime.LeafNodesDroppedSameToken,
-			lastRuntime.MergeStacksIn, lastRuntime.MergeStacksOut, lastRuntime.MergeSlotsUsed,
-			lastRuntime.GlobalCullStacksIn, lastRuntime.GlobalCullStacksOut,
+			"STATS_PARSE nodes_new=%d tokens=%d single_tokens=%d multi_tokens=%d max_stacks=%d\n",
+			lastRuntime.NodesAllocated, lastRuntime.TokensConsumed, lastRuntime.SingleStackTokens, lastRuntime.MultiStackTokens, lastRuntime.MaxStacksSeen,
 		)
 	}
 }
@@ -319,27 +255,6 @@ func BenchmarkGoParseLargeCompositeDFA(b *testing.B) {
 		if root.HasError() {
 			b.Fatal("large composite parse returned an error-bearing tree")
 		}
-		tree.Release()
-	}
-}
-
-// BenchmarkGoParseCoreDFA isolates the parser loop by suppressing result-tree
-// materialization. It is a diagnostic, not a public full-parse benchmark.
-func BenchmarkGoParseCoreDFA(b *testing.B) {
-	lang := grammars.GoLanguage()
-	parser := gotreesitter.NewParser(lang)
-	src := makeGoBenchmarkSource(benchmarkFuncCount(b))
-
-	b.ReportAllocs()
-	b.SetBytes(int64(len(src)))
-	b.ResetTimer()
-
-	for i := 0; i < b.N; i++ {
-		tree, err := parser.ParseNoTreeBenchmarkOnly(src)
-		if err != nil {
-			b.Fatalf("parse error: %v", err)
-		}
-		requireCompleteParse(b, tree, src, lang, "parser core dfa")
 		tree.Release()
 	}
 }
@@ -515,48 +430,15 @@ func BenchmarkGoParseIncrementalSingleByteEditDFA(b *testing.B) {
 	parser := gotreesitter.NewParser(lang)
 	src := makeGoBenchmarkSource(benchmarkFuncCount(b))
 	statsEnabled := strings.TrimSpace(os.Getenv("GOT_STATS")) != ""
-	if statsEnabled {
-		gotreesitter.ResetArenaProfile()
-		gotreesitter.ResetPerfCounters()
-		gotreesitter.EnableArenaProfile(true)
-		gotreesitter.EnableRuntimeAudit(true)
-		defer gotreesitter.EnableArenaProfile(false)
-		defer gotreesitter.EnableRuntimeAudit(false)
-	}
 	var editTotalNS uint64
 	var reuseTotalNS uint64
 	var parseTotalNS uint64
 	var reusedSubtrees uint64
 	var reusedBytes uint64
 	var newNodesAllocated uint64
-	var recoverSearches uint64
-	var recoverStateChecks uint64
-	var recoverStateSkips uint64
-	var recoverSymbolSkips uint64
-	var recoverLookups uint64
-	var recoverHits uint64
-	var entryScratchPeak uint64
 	maxStacksSeen := 0
-	singleStackIterations := 0
-	multiStackIterations := 0
 	var singleStackTokens uint64
 	var multiStackTokens uint64
-	var singleStackGSSNodes uint64
-	var multiStackGSSNodes uint64
-	var gssNodesAllocated uint64
-	var gssNodesRetained uint64
-	var gssNodesDropped uint64
-	var parentNodesAllocated uint64
-	var parentNodesRetained uint64
-	var parentNodesDropped uint64
-	var leafNodesAllocated uint64
-	var leafNodesRetained uint64
-	var leafNodesDropped uint64
-	var mergeStacksIn uint64
-	var mergeStacksOut uint64
-	var mergeSlotsUsed uint64
-	var globalCullStacksIn uint64
-	var globalCullStacksOut uint64
 
 	editAt := bytes.Index(src, []byte("v := 0"))
 	if editAt < 0 {
@@ -572,10 +454,6 @@ func BenchmarkGoParseIncrementalSingleByteEditDFA(b *testing.B) {
 	}
 	if tree.RootNode() == nil {
 		b.Fatal("initial parse returned nil root")
-	}
-	if statsEnabled {
-		gotreesitter.ResetPerfCounters()
-		gotreesitter.ResetArenaProfile()
 	}
 
 	edit := gotreesitter.InputEdit{
@@ -611,35 +489,8 @@ func BenchmarkGoParseIncrementalSingleByteEditDFA(b *testing.B) {
 			reusedSubtrees += prof.ReusedSubtrees
 			reusedBytes += prof.ReusedBytes
 			newNodesAllocated += prof.NewNodesAllocated
-			recoverSearches += prof.RecoverSearches
-			recoverStateChecks += prof.RecoverStateChecks
-			recoverStateSkips += prof.RecoverStateSkips
-			recoverSymbolSkips += prof.RecoverSymbolSkips
-			recoverLookups += prof.RecoverLookups
-			recoverHits += prof.RecoverHits
-			singleStackIterations += prof.SingleStackIterations
-			multiStackIterations += prof.MultiStackIterations
 			singleStackTokens += prof.SingleStackTokens
 			multiStackTokens += prof.MultiStackTokens
-			singleStackGSSNodes += prof.SingleStackGSSNodes
-			multiStackGSSNodes += prof.MultiStackGSSNodes
-			gssNodesAllocated += prof.GSSNodesAllocated
-			gssNodesRetained += prof.GSSNodesRetained
-			gssNodesDropped += prof.GSSNodesDroppedSameToken
-			parentNodesAllocated += prof.ParentNodesAllocated
-			parentNodesRetained += prof.ParentNodesRetained
-			parentNodesDropped += prof.ParentNodesDroppedSameToken
-			leafNodesAllocated += prof.LeafNodesAllocated
-			leafNodesRetained += prof.LeafNodesRetained
-			leafNodesDropped += prof.LeafNodesDroppedSameToken
-			mergeStacksIn += prof.MergeStacksIn
-			mergeStacksOut += prof.MergeStacksOut
-			mergeSlotsUsed += prof.MergeSlotsUsed
-			globalCullStacksIn += prof.GlobalCullStacksIn
-			globalCullStacksOut += prof.GlobalCullStacksOut
-			if prof.EntryScratchPeak > entryScratchPeak {
-				entryScratchPeak = prof.EntryScratchPeak
-			}
 			if prof.MaxStacksSeen > maxStacksSeen {
 				maxStacksSeen = prof.MaxStacksSeen
 			}
@@ -658,55 +509,9 @@ func BenchmarkGoParseIncrementalSingleByteEditDFA(b *testing.B) {
 		src, scratch = next, src
 	}
 	if statsEnabled {
-		a := gotreesitter.ArenaProfileSnapshot()
-		p := gotreesitter.PerfCountersSnapshot()
 		fmt.Printf(
-			"STATS_CFG glr_max_stacks=%d default=6\n",
-			effectiveGLRMaxStacksForStats(),
-		)
-		fmt.Printf(
-			"STATS edits=%d edit_ns=%d reuse_ns=%d parse_ns=%d reused_subtrees=%d reused_bytes=%d new_nodes=%d recover_searches=%d recover_state_checks=%d recover_state_skips=%d recover_lookups=%d recover_hits=%d max_stacks=%d\n",
-			b.N, editTotalNS, reuseTotalNS, parseTotalNS, reusedSubtrees, reusedBytes, newNodesAllocated, recoverSearches, recoverStateChecks, recoverStateSkips, recoverLookups, recoverHits, maxStacksSeen,
-		)
-		fmt.Printf(
-			"STATS recover_symbol_skips=%d\n",
-			recoverSymbolSkips,
-		)
-		fmt.Printf(
-			"STATS arena_full_acquire=%d arena_full_new=%d arena_inc_acquire=%d arena_inc_new=%d\n",
-			a.FullAcquire, a.FullNew, a.IncrementalAcquire, a.IncrementalNew,
-		)
-		fmt.Printf(
-			"STATS scratch_peak_entries=%d\n",
-			entryScratchPeak,
-		)
-		fmt.Printf(
-			"STATS_PERF merge_calls=%d merge_dead_pruned=%d merge_perkey_overflow=%d merge_replacements=%d stackeq_calls=%d stackeq_true=%d stackeq_hash_miss_skips=%d stackcmp_calls=%d forks=%d first_conflict_token=%d max_stacks=%d lex_bytes=%d lex_tokens=%d reuse_nodes_visited=%d reuse_nodes_pushed=%d reuse_nodes_popped=%d reuse_candidates=%d reuse_successes=%d reuse_leaf_successes=%d reuse_nonleaf_checks=%d reuse_nonleaf_successes=%d reuse_nonleaf_bytes=%d reuse_nonleaf_nogoto=%d reuse_nonleaf_nogoto_term=%d reuse_nonleaf_nogoto_nonterm=%d reuse_nonleaf_statemiss=%d reuse_nonleaf_statezero=%d\n",
-			p.MergeCalls, p.MergeDeadPruned, p.MergePerKeyOverflow, p.MergeReplacements, p.StackEquivalentCalls, p.StackEquivalentTrue, p.StackEqHashMissSkips, p.StackCompareCalls, p.ForkCount, p.FirstConflictToken, p.MaxConcurrentStacks, p.LexBytes, p.LexTokens, p.ReuseNodesVisited, p.ReuseNodesPushed, p.ReuseNodesPopped, p.ReuseCandidatesChecked, p.ReuseSuccesses, p.ReuseLeafSuccesses, p.ReuseNonLeafChecks, p.ReuseNonLeafSuccesses, p.ReuseNonLeafBytes, p.ReuseNonLeafNoGoto, p.ReuseNonLeafNoGotoTerm, p.ReuseNonLeafNoGotoNt, p.ReuseNonLeafStateMiss, p.ReuseNonLeafStateZero,
-		)
-		fmt.Printf(
-			"STATS_PERF merge_hash_zero=%d global_cap_culls=%d global_cap_cull_dropped=%d\n",
-			p.MergeHashZero, p.GlobalCapCulls, p.GlobalCapCullDropped,
-		)
-		fmt.Printf(
-			"STATS_PERF conflicts_rr=%d conflicts_rs=%d conflicts_other=%d reduce_chain_steps=%d reduce_chain_max_len=%d reduce_chain_break_multi=%d reduce_chain_break_shift=%d reduce_chain_break_accept=%d\n",
-			p.ConflictRR, p.ConflictRS, p.ConflictOther, p.ReduceChainSteps, p.ReduceChainMaxLen, p.ReduceChainBreakMulti, p.ReduceChainBreakShift, p.ReduceChainBreakAccept,
-		)
-		fmt.Printf(
-			"STATS_PERF merge_in_hist=%s merge_alive_hist=%s merge_out_hist=%s fork_actions_hist=%s\n",
-			nonZeroBins(p.MergeStacksInHist[:]), nonZeroBins(p.MergeAliveHist[:]), nonZeroBins(p.MergeOutHist[:]), nonZeroBins(p.ForkActionsHist[:]),
-		)
-		fmt.Printf(
-			"STATS_RUNTIME single_iters=%d multi_iters=%d single_tokens=%d multi_tokens=%d gss_single=%d gss_multi=%d\n",
-			singleStackIterations, multiStackIterations, singleStackTokens, multiStackTokens, singleStackGSSNodes, multiStackGSSNodes,
-		)
-		fmt.Printf(
-			"STATS_SURVIVOR gss_alloc=%d gss_retained=%d gss_dropped=%d parent_alloc=%d parent_retained=%d parent_dropped=%d leaf_alloc=%d leaf_retained=%d leaf_dropped=%d merge_in=%d merge_out=%d merge_slots=%d cull_in=%d cull_out=%d\n",
-			gssNodesAllocated, gssNodesRetained, gssNodesDropped,
-			parentNodesAllocated, parentNodesRetained, parentNodesDropped,
-			leafNodesAllocated, leafNodesRetained, leafNodesDropped,
-			mergeStacksIn, mergeStacksOut, mergeSlotsUsed,
-			globalCullStacksIn, globalCullStacksOut,
+			"STATS edits=%d edit_ns=%d reuse_ns=%d parse_ns=%d reused_subtrees=%d reused_bytes=%d new_nodes=%d single_tokens=%d multi_tokens=%d max_stacks=%d\n",
+			b.N, editTotalNS, reuseTotalNS, parseTotalNS, reusedSubtrees, reusedBytes, newNodesAllocated, singleStackTokens, multiStackTokens, maxStacksSeen,
 		)
 	}
 	tree.Release()
@@ -854,35 +659,6 @@ func BenchmarkGoParseIncrementalRandomSingleByteEdit(b *testing.B) {
 	tree.Release()
 }
 
-func TestLanguageCopyDoesNotAuthenticate(t *testing.T) {
-	gotreesitter.RunLanguageCopyDoesNotAuthenticate(t, frozengo.Language())
-}
-
-// TestGoWithoutScannerHasNoProducerKey: the go blob has no external token, so no
-// scanner is registered for it and no producer key is issued. The earlier go
-// blob's scanner was the one that carried the producer key, and this test
-// pinned that scanner adaptation revoked it. The frozen artifact keeps that
-// scanner (internal/frozengo), but adaptation by registry name needs a
-// registered scanner, so the revocation path is no longer reachable here.
-func TestGoWithoutScannerHasNoProducerKey(t *testing.T) {
-	language, err := grammars.LoadLanguage("go", grammars.BlobByName("go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if language.SmallSourceReuseAuthority == nil {
-		t.Fatal("decoded Go is missing its grant")
-	}
-	gotreesitter.AssertLanguageProducerKey(t, language, false)
-	if grammars.AdaptScannerForLanguage("go", language) {
-		t.Fatal("Go has no external scanner to adapt")
-	}
-	gotreesitter.AssertLanguageProducerKey(t, language, false)
-}
-
-func TestAuthenticatedNativeReuseWitness(t *testing.T) {
-	gotreesitter.RunAuthenticatedNativeReuseWitness(t, frozengo.Language())
-}
-
 func scratchHandOutGoSource(n int) []byte {
 	var buf bytes.Buffer
 	buf.WriteString("package p\n\n")
@@ -900,38 +676,9 @@ func scratchHandOutPythonSource(n int) []byte {
 	return buf.Bytes()
 }
 
-// TestTinyParseDoesNotReceiveOversizedScratchFullPath runs a real tiny parse
-// against a deterministic shared pool that holds an oversized object. The
-// parse must not receive that object, and the object must still be in the pool.
-func TestTinyParseDoesNotReceiveOversizedScratchFullPath(t *testing.T) {
-	const ceiling = int64(8 << 20)
-	probe, restore := gotreesitter.SwapScratchPoolsForTest()
-	defer restore()
-	oversized := probe.PutSharedWithAccountedBytes(9 << 20)
-	if oversized <= ceiling {
-		t.Fatalf("seed holds %d bytes, want more than %d", oversized, ceiling)
-	}
-	parser := gotreesitter.NewParser(grammars.JsonLanguage())
-	parser.SetAdmissionCandidateRoute(false)
-	tree, err := parser.Parse([]byte(`{"a": [1, 2, 3], "b": {"c": true, "d": null}}`))
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	held := tree.ParseRuntime().ScratchBytesAllocated
-	tree.Release()
-	if held > ceiling {
-		t.Fatalf("tiny parse held %d scratch bytes with an oversized object in the pool, ceiling %d", held, ceiling)
-	}
-	if kept := probe.KeepOnlyLargestShared(); kept < oversized {
-		t.Fatalf("the oversized object left the shared pool: largest is %d bytes, want at least %d", kept, oversized)
-	}
-}
-
 func benchmarkScratchAlternating(b *testing.B, first, second *gotreesitter.Language, firstSrc, secondSrc []byte) {
 	p1 := gotreesitter.NewParser(first)
 	p2 := gotreesitter.NewParser(second)
-	p1.SetAdmissionCandidateRoute(false)
-	p2.SetAdmissionCandidateRoute(false)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
@@ -961,4 +708,67 @@ func BenchmarkScratchAlternatingGoTinyJSON(b *testing.B) {
 func BenchmarkScratchAlternatingGoPython(b *testing.B) {
 	benchmarkScratchAlternating(b, grammars.GoLanguage(), grammars.PythonLanguage(),
 		scratchHandOutGoSource(20<<10), scratchHandOutPythonSource(20<<10))
+}
+
+func pointForOffset(src []byte, offset int) gotreesitter.Point {
+	var pt gotreesitter.Point
+	if offset > len(src) {
+		offset = len(src)
+	}
+	for _, b := range src[:offset] {
+		if b == '\n' {
+			pt.Row++
+			pt.Column = 0
+		} else {
+			pt.Column++
+		}
+	}
+	return pt
+}
+
+func requireIncrementalDeepTreeMatchesFresh(t *testing.T, incremental, fresh *gotreesitter.Tree, lang *gotreesitter.Language) {
+	t.Helper()
+	incrementalInspection, err := benchfixtures.InspectGoTree(incremental.RootNode(), lang)
+	if err != nil {
+		t.Fatal(err)
+	}
+	freshInspection, err := benchfixtures.InspectGoTree(fresh.RootNode(), lang)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if incrementalInspection.SHA256 != freshInspection.SHA256 {
+		t.Fatalf("incremental/fresh deep tree mismatch: incremental=%s fresh=%s", incrementalInspection.SHA256, freshInspection.SHA256)
+	}
+}
+
+func w1bStructuralDiff(lang *gotreesitter.Language, fresh, incr *gotreesitter.Node, path string) string {
+	if fresh == nil || incr == nil {
+		if fresh == incr {
+			return ""
+		}
+		return fmt.Sprintf("%s: nil mismatch fresh=%v incr=%v", path, fresh != nil, incr != nil)
+	}
+	ft, it := fresh.Type(lang), incr.Type(lang)
+	if ft != it {
+		return fmt.Sprintf("%s: type %s != %s", path, ft, it)
+	}
+	cur := path + ">" + ft
+	if fresh.StartByte() != incr.StartByte() || fresh.EndByte() != incr.EndByte() {
+		return fmt.Sprintf("%s: span [%d,%d) != [%d,%d)", cur, fresh.StartByte(), fresh.EndByte(), incr.StartByte(), incr.EndByte())
+	}
+	if fresh.IsNamed() != incr.IsNamed() {
+		return fmt.Sprintf("%s: named %v != %v", cur, fresh.IsNamed(), incr.IsNamed())
+	}
+	if fresh.IsMissing() != incr.IsMissing() {
+		return fmt.Sprintf("%s: missing %v != %v", cur, fresh.IsMissing(), incr.IsMissing())
+	}
+	if fresh.ChildCount() != incr.ChildCount() {
+		return fmt.Sprintf("%s: childCount %d != %d", cur, fresh.ChildCount(), incr.ChildCount())
+	}
+	for i := 0; i < fresh.ChildCount(); i++ {
+		if d := w1bStructuralDiff(lang, fresh.Child(i), incr.Child(i), cur); d != "" {
+			return d
+		}
+	}
+	return ""
 }

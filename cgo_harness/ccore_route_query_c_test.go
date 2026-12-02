@@ -119,7 +119,6 @@ func TestCcoreKnownDifferenceQueryMatcherLuaPositiveField(t *testing.T) {
 	cTree := compactT3ParseC(t, cLang, src)
 	defer cTree.Close()
 	p := g.NewParser(lang)
-	p.SetAdmissionCandidateRoute(false)
 	tree, err := p.Parse(src)
 	if err != nil || tree == nil {
 		t.Fatal(err)
@@ -174,7 +173,6 @@ func TestCcoreRouteQueryFieldConstraintsEqualC(t *testing.T) {
 		src, _ := ccoreRouteSource(t, c.lang)
 		cTree := compactT3ParseC(t, cLang, src)
 		p := g.NewParser(lang)
-		p.SetAdmissionCandidateRoute(true)
 		_, f0, _ := bind.RouteCounters()
 		tree, err := p.Parse(src)
 		if err != nil || tree == nil {
@@ -183,7 +181,6 @@ func TestCcoreRouteQueryFieldConstraintsEqualC(t *testing.T) {
 		_, f1, _ := bind.RouteCounters()
 		ccoreExpect(t, f1 > f0, "%s: the core did not serve the parse", c.lang)
 		pp := g.NewParser(lang) // the present engine, for the same input
-		pp.SetAdmissionCandidateRoute(false)
 		presentTree, err := pp.Parse(src)
 		if err != nil || presentTree == nil {
 			t.Fatal(err)

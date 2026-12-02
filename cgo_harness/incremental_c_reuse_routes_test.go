@@ -47,7 +47,6 @@ func TestIncrementalCReuseFreshRouteCorpus(t *testing.T) {
 			}
 			lang := grammars.DetectLanguageByName(name).Language()
 			p := gts.NewParser(lang)
-			p.SetAdmissionCandidateRoute(true)
 			old, err := p.Parse(source)
 			if err != nil {
 				t.Fatal(err)

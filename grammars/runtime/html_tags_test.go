@@ -6,8 +6,6 @@ import (
 	"bytes"
 	"strings"
 	"testing"
-
-	gts "github.com/odvcencio/gotreesitter"
 )
 
 func TestHTMLDeserializeTagsIntoReusesBackingArray(t *testing.T) {
@@ -123,25 +121,5 @@ func TestHTMLTagCheckpointRejectsMalformedEncodings(t *testing.T) {
 				t.Fatalf("malformed checkpoint decoded as %#v, want nil state", got)
 			}
 		})
-	}
-}
-
-func TestHTMLScannerIncrementalCapabilities(t *testing.T) {
-	var scanner gts.ExternalScanner = HTMLExternalScanner{}
-	reuse, ok := scanner.(gts.IncrementalReuseExternalScanner)
-	if !ok || !reuse.SupportsIncrementalReuse() {
-		t.Fatal("HTML scanner is not certified for incremental reuse")
-	}
-	errorTreeReuse, ok := scanner.(gts.ErrorTreeIncrementalReuseExternalScanner)
-	if !ok || errorTreeReuse.SupportsIncrementalReuseFromErrorTree() {
-		t.Fatal("HTML scanner did not retain its error-tree fail-closed boundary")
-	}
-	checkpointed, ok := scanner.(gts.CheckpointedExternalScanner)
-	if !ok || !checkpointed.UsesExternalScannerCheckpoints() {
-		t.Fatal("HTML scanner does not advertise checkpointed state")
-	}
-	failurePreserving, ok := scanner.(gts.FailurePreservingExternalScanner)
-	if !ok || !failurePreserving.PreservesStateOnScanFailure() {
-		t.Fatal("HTML scanner does not advertise failed-scan state preservation")
 	}
 }

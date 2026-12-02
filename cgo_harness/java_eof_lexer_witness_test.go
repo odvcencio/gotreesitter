@@ -61,7 +61,6 @@ func TestJavaEOFCommentLexerWitnessMatchesLockedC(t *testing.T) {
 		for _, backend := range []string{"custom", "foreign_language"} {
 			t.Run(fmt.Sprintf("candidate=%t/%s", candidate, backend), func(t *testing.T) {
 				parser := gotreesitter.NewParser(lang)
-				parser.SetAdmissionCandidateRoute(candidate)
 				var tokens gotreesitter.TokenSource = grammars.NewJavaTokenSourceOrEOF(source, &foreign)
 				if backend == "custom" {
 					base, err := grammars.NewJavaTokenSource(source, lang)

@@ -2,8 +2,6 @@ package benchfixtures
 
 import (
 	"testing"
-
-	"github.com/odvcencio/gotreesitter/internal/incr"
 )
 
 func TestW5WorkExemptions(t *testing.T) {
@@ -16,7 +14,7 @@ func TestW5WorkExemptions(t *testing.T) {
 	}
 	newGate := func(t *testing.T) *W5WorkExemptions {
 		t.Helper()
-		g, err := NewW5WorkExemptions(entries, incr.PruningCertificateVersion)
+		g, err := NewW5WorkExemptions(entries, 1)
 		if err != nil {
 			t.Fatal(err)
 		}

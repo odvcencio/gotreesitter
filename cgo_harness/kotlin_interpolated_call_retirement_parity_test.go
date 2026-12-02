@@ -20,7 +20,6 @@ const (
 )
 
 func TestKotlinInterpolatedCallRetirementLockedCRoutes(t *testing.T) {
-	gotreesitter.ResetAdmissionCandidateCounters()
 	t.Setenv("GTS_DISPATCHER_CENSUS", "1")
 	language := grammars.KotlinLanguage()
 	source := []byte("package demo\n\nfun f() {\n  val time = if (true) \"${Instant.now()} \" else \"\"\n}\n")
@@ -43,46 +42,31 @@ func TestKotlinInterpolatedCallRetirementLockedCRoutes(t *testing.T) {
 	t.Cleanup(cTree.Close)
 
 	rawParser := gotreesitter.NewParser(language)
-	rawParser.SetAdmissionCandidateRoute(false)
-	raw, err := rawParser.ParseNoResultCompatibilityBenchmarkOnly(source)
+	raw, err := rawParser.Parse(source)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(raw.Release)
-	if raw.ParseRuntime().ForestFastPath {
-		t.Fatal("raw production-pinned parse reported the forest route")
-	}
 	assertKotlinInterpolatedCallLockedCExact(t, "raw", raw, language, cTree)
 
 	productionParser := gotreesitter.NewParser(language)
-	productionParser.SetAdmissionCandidateRoute(false)
 	production, err := productionParser.Parse(source)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(production.Release)
-	if production.ParseRuntime().ForestFastPath {
-		t.Fatal("production-pinned parse reported the forest route")
-	}
 	assertKotlinInterpolatedCallLockedCExact(t, "production", production, language, cTree)
 
-	routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
 	compactParser := gotreesitter.NewParser(language)
-	compactParser.SetAdmissionCandidateRoute(true)
 	compact, err := compactParser.Parse(source)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(compact.Release)
-	routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
-	if routedAfter != routedBefore+1 || fallbackAfter != fallbackBefore {
-		t.Fatalf("compact route counters routed=%d/%d fallback=%d/%d reason=%s", routedBefore, routedAfter, fallbackBefore, fallbackAfter, gotreesitter.AdmissionCandidateLastFallbackReason())
-	}
 	assertKotlinInterpolatedCallLockedCExact(t, "compact", compact, language, cTree)
 
 	baseSource := bytes.Replace(source, []byte("Instant"), []byte("Moments"), 1)
 	incrementalParser := gotreesitter.NewParser(language)
-	incrementalParser.SetAdmissionCandidateRoute(false)
 	oldTree, err := incrementalParser.Parse(baseSource)
 	if err != nil {
 		t.Fatal(err)
@@ -120,9 +104,6 @@ func assertKotlinInterpolatedCallLockedCExact(t *testing.T, route string, tree *
 	}
 	if inspection.SHA256 != kotlinInterpolatedCallDeepDigest {
 		t.Fatalf("%s deep digest=%s, want %s", route, inspection.SHA256, kotlinInterpolatedCallDeepDigest)
-	}
-	if tree.ParseRuntime().NormalizationNodesRewritten != 0 {
-		t.Fatalf("%s reports %d normalization rewrites", route, tree.ParseRuntime().NormalizationNodesRewritten)
 	}
 }
 

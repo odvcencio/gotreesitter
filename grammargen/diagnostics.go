@@ -1454,7 +1454,6 @@ func generateWithReportCtx(bgCtx context.Context, g *Grammar, opts reportBuildOp
 		}
 	}
 	lang.Name = g.Name
-	lang.WantsForest = g.WantsForest
 
 	repairGeneratedCompatibilitySymbols(lang)
 

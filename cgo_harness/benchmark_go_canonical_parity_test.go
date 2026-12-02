@@ -128,26 +128,10 @@ func preflightCanonicalGoFixtures(tb testing.TB, fixtures []benchfixtures.Loaded
 		if err := fixture.Fixture.VerifySource(fixture.Source); err != nil {
 			tb.Fatal(err)
 		}
-		routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
 		goTree, err := goParser.Parse(fixture.Source)
 		if err != nil {
 			releaseCanonicalGoTree(goTree)
 			tb.Fatalf("%s Go preflight: %v", fixture.Fixture.ID, err)
-		}
-		routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
-		routedDelta := routedAfter - routedBefore
-		fallbackDelta := fallbackAfter - fallbackBefore
-		switch canonicalGoBenchmarkBackend {
-		case "production":
-			if routedDelta != 0 || fallbackDelta != 0 {
-				releaseCanonicalGoTree(goTree)
-				tb.Fatalf("%s production preflight measured the compact route: routed_delta=%d fallback_delta=%d", fixture.Fixture.ID, routedDelta, fallbackDelta)
-			}
-		case "candidate":
-			if routedDelta != 1 || fallbackDelta != 0 {
-				releaseCanonicalGoTree(goTree)
-				tb.Fatalf("%s compact preflight did not publish from the compact route: routed_delta=%d fallback_delta=%d reason=%q", fixture.Fixture.ID, routedDelta, fallbackDelta, gotreesitter.AdmissionCandidateLastFallbackReason())
-			}
 		}
 		if err := validateCanonicalGoTree(goTree, fixture.Source, goLang); err != nil {
 			releaseCanonicalGoTree(goTree)
@@ -219,9 +203,7 @@ func newCanonicalGoBenchmarkParser(tb testing.TB, lang *gotreesitter.Language) *
 	parser := gotreesitter.NewParser(lang)
 	switch canonicalGoBenchmarkBackend {
 	case "production":
-		parser.SetAdmissionCandidateRoute(false)
 	case "candidate":
-		parser.SetAdmissionCandidateRoute(true)
 	default:
 		tb.Fatalf("canonical Go preflight requires exactly one backend tag: got %q", canonicalGoBenchmarkBackend)
 	}
@@ -230,7 +212,6 @@ func newCanonicalGoBenchmarkParser(tb testing.TB, lang *gotreesitter.Language) *
 
 func benchmarkCanonicalGoWarm(b *testing.B, fixture benchfixtures.LoadedFixture, lang *gotreesitter.Language) {
 	b.Helper()
-	gotreesitter.DrainArenaPools()
 	parser := newCanonicalGoBenchmarkParser(b, lang)
 	warmTree, err := parser.Parse(fixture.Source)
 	if err != nil {
@@ -367,9 +348,7 @@ func addCanonicalCDigestNode(digest *benchfixtures.DeepTreeDigest, node *sitter.
 func reportCanonicalGoRuntime(b *testing.B, rt gotreesitter.ParseRuntime) {
 	b.Helper()
 	b.ReportMetric(float64(rt.MaxStacksSeen), "max_stacks")
-	b.ReportMetric(float64(rt.PeakStackDepth), "peak_depth")
 	b.ReportMetric(float64(rt.TokensConsumed), "tokens/op")
-	b.ReportMetric(float64(rt.MultiStackIterations), "multi_iters/op")
 	b.ReportMetric(float64(rt.MultiStackTokens), "multi_tokens/op")
 	b.ReportMetric(float64(rt.NodesAllocated), "nodes/op")
 	b.ReportMetric(float64(rt.ArenaBytesAllocated), "arena_B/op")

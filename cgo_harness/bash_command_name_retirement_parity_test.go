@@ -23,8 +23,7 @@ func TestBashCommandNameRetirementCOracleParity(t *testing.T) {
 	source := []byte("${0%/*}/check-unsafe-assertions.sh")
 
 	goParser := gotreesitter.NewParser(language)
-	goParser.SetAdmissionCandidateRoute(false)
-	goTree, err := goParser.ParseNoResultCompatibilityBenchmarkOnly(source)
+	goTree, err := goParser.Parse(source)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -66,7 +66,7 @@ func TestExpectedRootFallbackClassNeedsNoResultCompatibility(t *testing.T) {
 			}
 			t.Cleanup(normal.Release)
 			raw, err := gotreesitter.NewParser(language).
-				ParseNoResultCompatibilityBenchmarkOnly(source)
+				Parse(source)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -81,15 +81,6 @@ func TestExpectedRootFallbackClassNeedsNoResultCompatibility(t *testing.T) {
 				}
 				return gotreesitter.WalkContinue
 			})
-			runtime := normal.ParseRuntime()
-			if runtime.NormalizationNodesRewritten != 0 ||
-				runtime.NormalizationNodesVisited != 0 {
-				t.Fatalf(
-					"normalization rewrote %d nodes and visited %d nodes",
-					runtime.NormalizationNodesRewritten,
-					runtime.NormalizationNodesVisited,
-				)
-			}
 			if got, want := collapsedTokenTreeDigest(t, raw, language),
 				collapsedTokenTreeDigest(t, normal, language); got != want {
 				t.Fatalf("compatibility-free digest = %s, want %s", got, want)
@@ -99,7 +90,6 @@ func TestExpectedRootFallbackClassNeedsNoResultCompatibility(t *testing.T) {
 }
 
 func TestExpectedRootFallbackClassRoutesStayExactOrFailClosed(t *testing.T) {
-	gotreesitter.ResetAdmissionCandidateCounters()
 	for _, test := range expectedRootFallbackCases {
 		test := test
 		t.Run(test.name, func(t *testing.T) {
@@ -108,7 +98,6 @@ func TestExpectedRootFallbackClassRoutesStayExactOrFailClosed(t *testing.T) {
 			source := append(append([]byte(nil), baseSource...), '\n')
 
 			productionParser := gotreesitter.NewParser(language)
-			productionParser.SetAdmissionCandidateRoute(false)
 			production, err := productionParser.Parse(source)
 			if err != nil {
 				t.Fatal(err)
@@ -116,32 +105,7 @@ func TestExpectedRootFallbackClassRoutesStayExactOrFailClosed(t *testing.T) {
 			t.Cleanup(production.Release)
 			want := collapsedTokenTreeDigest(t, production, language)
 
-			routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
-			compactParser := gotreesitter.NewParser(language)
-			compactParser.SetAdmissionCandidateRoute(true)
-			compact, err := compactParser.Parse(source)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(compact.Release)
-			routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
-			direct := routedAfter == routedBefore+1 && fallbackAfter == fallbackBefore
-			fallback := routedAfter == routedBefore && fallbackAfter == fallbackBefore+1
-			if !direct && !fallback {
-				t.Fatalf(
-					"compact counters routed=%d/%d fallback=%d/%d",
-					routedBefore,
-					routedAfter,
-					fallbackBefore,
-					fallbackAfter,
-				)
-			}
-			if got := collapsedTokenTreeDigest(t, compact, language); got != want {
-				t.Fatalf("compact digest = %s, want production %s", got, want)
-			}
-
 			oldParser := gotreesitter.NewParser(language)
-			oldParser.SetAdmissionCandidateRoute(false)
 			oldTree, err := oldParser.Parse(baseSource)
 			if err != nil {
 				t.Fatal(err)

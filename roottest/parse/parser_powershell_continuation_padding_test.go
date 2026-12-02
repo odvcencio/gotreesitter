@@ -52,7 +52,6 @@ func TestPowerShellBacktickContinuationIsParserPadding(t *testing.T) {
 	} {
 		t.Run(route.name, func(t *testing.T) {
 			parser := gts.NewParser(lang)
-			parser.SetAdmissionCandidateRoute(route.force)
 			tree, err := parser.Parse(src)
 			if err != nil {
 				t.Fatalf("PowerShell parse error: %v", err)
@@ -148,7 +147,6 @@ func TestPowerShellTrailingContinuationDoesNotForceDegradedFallback(t *testing.T
 	} {
 		t.Run(route.name, func(t *testing.T) {
 			parser := gts.NewParser(lang)
-			parser.SetAdmissionCandidateRoute(route.force)
 			tree, err := parser.Parse(src)
 			if err != nil {
 				t.Fatalf("PowerShell parse error: %v", err)
@@ -166,21 +164,6 @@ func TestPowerShellTrailingContinuationDoesNotForceDegradedFallback(t *testing.T
 				t.Fatalf("root's only child = %q, want %q (degraded fallback wraps the tree in ERROR instead); tree=%s", got, want, root.SExpr(lang))
 			}
 		})
-	}
-}
-
-// TestPowerShellLineContinuationEscapeByteIsBacktick pins the declaration
-// itself: PowerShell's built-in runtime profile (grammars/runtime_profiles.go)
-// must attach exactly the backtick byte, and only for a real loaded
-// PowerShell Language (never a zero-value or caller-constructed one, which
-// keeps the conservative default of 0 -- no declared continuation escape).
-func TestPowerShellLineContinuationEscapeByteIsBacktick(t *testing.T) {
-	lang := grammars.PowershellLanguage()
-	if got, want := lang.LineContinuationEscapeByte, byte('`'); got != want {
-		t.Fatalf("PowershellLanguage().LineContinuationEscapeByte = %q, want %q", got, want)
-	}
-	if got := (&gts.Language{}).LineContinuationEscapeByte; got != 0 {
-		t.Fatalf("zero-value Language.LineContinuationEscapeByte = %q, want 0 (conservative default)", got)
 	}
 }
 
@@ -222,7 +205,6 @@ func TestPowerShellNonContinuationErrorsStillMaterialize(t *testing.T) {
 	} {
 		t.Run(route.name, func(t *testing.T) {
 			parser := gts.NewParser(lang)
-			parser.SetAdmissionCandidateRoute(*route.force)
 			tree, err := parser.Parse(src)
 			if err != nil {
 				t.Fatalf("PowerShell parse error: %v", err)

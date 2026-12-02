@@ -9,7 +9,6 @@ import (
 )
 
 func TestTypeScriptGenericLineageRegressions(t *testing.T) {
-	gotreesitter.ResetAdmissionCandidateCounters()
 	stress, err := os.ReadFile("testdata/typescript_issue_544.ts")
 	if err != nil {
 		t.Fatal(err)
@@ -43,7 +42,6 @@ func TestTypeScriptGenericLineageRegressions(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			lang := TypescriptLanguage()
 			production := gotreesitter.NewParser(lang)
-			production.SetAdmissionCandidateRoute(false)
 			productionTree, err := production.Parse(test.source)
 			if err != nil {
 				t.Fatal(err)
@@ -82,9 +80,6 @@ func assertTypeScriptGenericLineageTree(
 	}
 	if got, want := root.EndByte(), uint32(len(source)); got != want {
 		t.Fatalf("%s root end byte = %d, want %d", route, got, want)
-	}
-	if got := tree.ParseRuntime().NormalizationNanos; got != 0 {
-		t.Fatalf("%s normalization time = %d, want native parse result", route, got)
 	}
 	sexpr := root.SExpr(lang)
 	for _, shape := range wantShapes {

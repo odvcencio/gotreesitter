@@ -37,7 +37,6 @@ func TestPurescriptLayoutTransitionsLockedC(t *testing.T) {
 			for _, compact := range []bool{false, true} {
 				t.Run(fmt.Sprintf("compact=%t", compact), func(t *testing.T) {
 					parser := gotreesitter.NewParser(language)
-					parser.SetAdmissionCandidateRoute(compact)
 					tree, err := parser.Parse([]byte(source))
 					if err != nil {
 						t.Fatal(err)

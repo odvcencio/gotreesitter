@@ -299,13 +299,10 @@ func applyRecoveryGateDiff(result *guardResult, shippedPath, candidatePath strin
 		return
 	}
 
-	if shipped.CRecoveryCostCompetitionCapable != candidate.CRecoveryCostCompetitionCapable ||
-		shipped.CRecoveryCostCompetitionEnabledByDefault != candidate.CRecoveryCostCompetitionEnabledByDefault {
+	if (len(shipped.ExternalLexStates) == 0) != (len(candidate.ExternalLexStates) == 0) {
 		result.Blocked = true
 		result.Reasons = append(result.Reasons, fmt.Sprintf(
-			"recovery gate would change: capable %v->%v default %v->%v (external_lex_state_rows %d->%d)",
-			shipped.CRecoveryCostCompetitionCapable, candidate.CRecoveryCostCompetitionCapable,
-			shipped.CRecoveryCostCompetitionEnabledByDefault, candidate.CRecoveryCostCompetitionEnabledByDefault,
+			"recovery gate would change: external_lex_state_rows %d->%d",
 			len(shipped.ExternalLexStates), len(candidate.ExternalLexStates),
 		))
 	}

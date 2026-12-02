@@ -63,41 +63,6 @@ func TestLoadLanguageAttachesExternalScannerSupport(t *testing.T) {
 	if len(lang.ExternalLexStates) == 0 {
 		t.Fatal("LoadLanguage(python) did not attach external lex states")
 	}
-	if got := lang.ExternalScannerFullParseRetryPolicy; got != gotreesitter.ExternalScannerFullParseRetrySkipRepeat {
-		t.Fatalf("LoadLanguage(python) retry policy = %d, want certified skip-repeat policy", got)
-	}
-}
-
-func TestLoadLanguageAttachesCertifiedJavaRetryProfile(t *testing.T) {
-	blob := BlobByName("java")
-	if len(blob) == 0 {
-		t.Fatal("expected java blob")
-	}
-	lang, err := LoadLanguage("java", blob)
-	if err != nil {
-		t.Fatalf("LoadLanguage(java) error = %v", err)
-	}
-	want := gotreesitter.FullParseAcceptedErrorRetryProfile{
-		MinSourceBytes:      64 * 1024,
-		InitialStackCeiling: 14,
-	}
-	if got := lang.FullParseAcceptedErrorRetryProfile; got != want {
-		t.Fatalf("LoadLanguage(java) retry profile = %+v, want %+v", got, want)
-	}
-}
-
-func TestLoadLanguageAttachesCertifiedJavaScriptForestAllowance(t *testing.T) {
-	blob := BlobByName("javascript")
-	if len(blob) == 0 {
-		t.Fatal("expected javascript blob")
-	}
-	lang, err := LoadLanguage("javascript", blob)
-	if err != nil {
-		t.Fatalf("LoadLanguage(javascript) error = %v", err)
-	}
-	if got, want := lang.AutomaticForestMemoryAllowanceBytes, int64(128<<20); got != want {
-		t.Fatalf("LoadLanguage(javascript) automatic forest allowance = %d, want %d", got, want)
-	}
 }
 
 func TestLoadLanguageAcceptsAliases(t *testing.T) {

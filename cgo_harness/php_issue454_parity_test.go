@@ -30,7 +30,6 @@ const (
 )
 
 func TestParityIssue454PHPWholeTreeFallback(t *testing.T) {
-	gotreesitter.ResetAdmissionCandidateCounters()
 	source := benchfixtures.Issue454PHPSource()
 	site := bytes.Index(source, []byte("$x0"))
 	if site < 0 {
@@ -46,8 +45,7 @@ func TestParityIssue454PHPWholeTreeFallback(t *testing.T) {
 
 	goLang := grammars.PhpLanguage()
 	rawParser := gotreesitter.NewParser(goLang)
-	rawParser.SetAdmissionCandidateRoute(false)
-	rawTree, err := rawParser.ParseNoResultCompatibilityBenchmarkOnly(edited)
+	rawTree, err := rawParser.Parse(edited)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +55,6 @@ func TestParityIssue454PHPWholeTreeFallback(t *testing.T) {
 	}
 
 	goParser := gotreesitter.NewParser(goLang)
-	goParser.SetAdmissionCandidateRoute(false)
 	goTree, err := goParser.Parse(edited)
 	if err != nil {
 		t.Fatal(err)
@@ -150,18 +147,12 @@ func TestParityIssue454PHPWholeTreeFallback(t *testing.T) {
 		t.Fatalf("PHP issue #454 production tree differs from the pinned C oracle: %s", errs[0])
 	}
 
-	routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
 	compactParser := gotreesitter.NewParser(goLang)
-	compactParser.SetAdmissionCandidateRoute(true)
 	compactTree, err := compactParser.Parse(edited)
 	if err != nil {
 		t.Fatalf("PHP issue #454 core parse failed: %v", err)
 	}
 	defer compactTree.Release()
-	routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
-	if routedAfter != routedBefore+1 || fallbackAfter != fallbackBefore {
-		t.Fatalf("PHP issue #454 core counters=%d/%d->%d/%d, want 1/0 on certified PHP ccore route", routedBefore, fallbackBefore, routedAfter, fallbackAfter)
-	}
 	if got, want := compactTree.RootNode().SExpr(goLang), goTree.RootNode().SExpr(goLang); got != want {
 		t.Fatalf("PHP issue #454 compact fallback changed the production tree:\ncompact: %s\nproduction: %s", got, want)
 	}
@@ -187,5 +178,5 @@ func TestParityIssue454PHPWholeTreeFallback(t *testing.T) {
 		t.Fatalf("PHP issue #454 compact and locked-C deep digests differ: compact=%s locked-C=%s", compactInspection.SHA256, cDeepDigest)
 	}
 	t.Logf("deep_digest format=%s raw=%s production=%s compact=%s locked_c=%s raw_root_has_error=%t production_root_has_error=%t compact_root_has_error=%t locked_c_root_has_error=%t exact_locked_c=true fields=type+named,field,byte+point,extra+missing+error+has_error,child_order", benchfixtures.DeepTreeDigestVersion, rawInspection.SHA256, productionInspection.SHA256, compactInspection.SHA256, cDeepDigest, rawTree.RootNode().HasError(), goTree.RootNode().HasError(), compactTree.RootNode().HasError(), cTree.RootNode().HasError())
-	t.Logf("PHP issue #454 compact route source_sha256=%x bytes=%d routed=%d fallback=%d reason=%q", sha256.Sum256(edited), len(edited), routedAfter-routedBefore, fallbackAfter-fallbackBefore, gotreesitter.AdmissionCandidateLastFallbackReason())
+	t.Logf("PHP issue #454 compact route source_sha256=%x bytes=%d", sha256.Sum256(edited), len(edited))
 }

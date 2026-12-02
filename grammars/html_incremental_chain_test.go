@@ -8,10 +8,6 @@ import (
 )
 
 func TestHTMLIncrementalChainMatchesFresh(t *testing.T) {
-	previousDefault := gotreesitter.AdmissionCandidateRouteDefault()
-	t.Cleanup(func() { gotreesitter.SetAdmissionCandidateRouteDefault(previousDefault) })
-	gotreesitter.SetAdmissionCandidateRouteDefault(true)
-
 	entry := grammars.DetectLanguageByName("html")
 	if entry == nil || entry.Language() == nil {
 		t.Fatal("html language unavailable")

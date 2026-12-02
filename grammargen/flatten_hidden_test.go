@@ -154,7 +154,6 @@ func TestHiddenMixedPassthroughPrecedenceMatchesC(t *testing.T) {
 	for _, source := range []string{"A", "A&B", "A,B", "A&B&C"} {
 		t.Run(source, func(t *testing.T) {
 			parser := gotreesitter.NewParser(lang)
-			parser.SetAdmissionCandidateRoute(false)
 			tree, err := parser.Parse([]byte(source))
 			if err != nil {
 				t.Fatal(err)

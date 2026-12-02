@@ -181,12 +181,6 @@ func (h *Highlighter) parseInjectedTree(lang *Language, tokenSourceFactory func(
 
 func (h *Highlighter) newInjectedParser(lang *Language) *Parser {
 	childParser := NewParser(lang)
-	// Injected highlight subtrees are outside the admission scorecard's validated
-	// surface: keep the child parser on production regardless of the default.
-	childParser.pinToProductionRoute()
-	if h != nil && h.admissionRoute != nil {
-		childParser.SetAdmissionCandidateRoute(*h.admissionRoute)
-	}
 	// Injected parses must inherit the document parser's timeout and
 	// cancellation flag; otherwise a large injected block ignores the
 	// caller's configured bound and can run unbounded.

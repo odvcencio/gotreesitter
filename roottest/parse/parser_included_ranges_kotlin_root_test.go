@@ -112,51 +112,6 @@ func TestIncludedRangesKotlinRootStaysSourceFile(t *testing.T) {
 // repair. Because Kotlin's default route now serves included ranges through the
 // certified core, this test disables the candidate route explicitly to keep
 // watching the legacy production normalization pass.
-func TestIncludedRangesKotlinArmMemberNowInert(t *testing.T) {
-	lang := grammars.KotlinLanguage()
-	if lang == nil {
-		t.Skip("kotlin grammar unavailable")
-	}
-	t.Setenv("GTS_DISPATCHER_CENSUS", "1")
-	src, ranges := loadIncludedRangesKotlinFixture(t)
-
-	parser := gotreesitter.NewParser(lang)
-	parser.SetAdmissionCandidateRoute(false)
-	parser.SetIncludedRanges(ranges)
-	tree, err := parser.Parse(src)
-	if err != nil {
-		t.Fatalf("included-ranges parse: %v", err)
-	}
-	if tree == nil {
-		t.Fatal("included-ranges parse returned no tree")
-	}
-	defer tree.Release()
-
-	if got := tree.RootNode().Type(lang); got != "source_file" {
-		t.Fatalf("included-ranges root type = %q, want %q", got, "source_file")
-	}
-
-	// Census receipts are recorded on the legacy production route only.
-	passesPtr := tree.ParseRuntime().NormalizationPasses
-	if passesPtr == nil || len(*passesPtr) == 0 {
-		t.Fatal("included-ranges parse recorded no census receipts; the route no longer pins production")
-	}
-	const subpass = "dispatch.kotlin.recovered-source-file-root"
-	var found bool
-	for _, pass := range *passesPtr {
-		if pass.Name != subpass {
-			continue
-		}
-		found = true
-		if pass.NodesRewritten != 0 {
-			t.Fatalf("%s rewrote %d nodes, want 0: the root should already carry the right symbol before the member runs", subpass, pass.NodesRewritten)
-		}
-	}
-	if !found {
-		t.Fatalf("%s has no census receipt on the included-ranges route", subpass)
-	}
-}
-
 // TestIncludedRangesKotlinRootHasErrorPinned pins the root fields on the
 // included-ranges route against the C-oracle receipt in
 // cgo_harness/included_ranges_kotlin_root_parity_cgo_test.go. With Kotlin

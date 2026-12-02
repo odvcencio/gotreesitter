@@ -3,7 +3,6 @@
 package cgoharness
 
 import (
-	"fmt"
 	"testing"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
@@ -57,31 +56,6 @@ func receiptCTree(t *testing.T, language *sitter.Language, source []byte) *sitte
 		t.Fatal("C parser returned no root")
 	}
 	return tree
-}
-
-// normalizationPassesSummary lists each normalization pass as
-// name:checked/run/visited/rewritten.
-func normalizationPassesSummary(tree *gotreesitter.Tree) string {
-	runtime := tree.ParseRuntime()
-	if runtime.NormalizationPasses == nil {
-		return "none"
-	}
-	parts := make([]string, 0, len(*runtime.NormalizationPasses))
-	for _, pass := range *runtime.NormalizationPasses {
-		parts = append(parts, fmt.Sprintf("%s:%d/%d/%d/%d", pass.Name, pass.Checked, pass.Run, pass.NodesVisited, pass.NodesRewritten))
-	}
-	return fmt.Sprintf("%v", parts)
-}
-
-// admissionCompactMode names how one parse moved the admission counters.
-func admissionCompactMode(routedBefore, fallbackBefore, routedAfter, fallbackAfter uint64) string {
-	if routedAfter == routedBefore+1 && fallbackAfter == fallbackBefore {
-		return "accepted"
-	}
-	if routedAfter == routedBefore && fallbackAfter == fallbackBefore+1 {
-		return "fallback"
-	}
-	return fmt.Sprintf("counters=%d/%d->%d/%d", routedBefore, fallbackBefore, routedAfter, fallbackAfter)
 }
 
 // requireSameDivergence fails the test unless got and want describe the same divergence.

@@ -9,10 +9,8 @@ import (
 	"fmt"
 	"slices"
 	"sync"
-	"sync/atomic"
 	"unsafe"
 
-	"github.com/odvcencio/gotreesitter/internal/incr"
 	"github.com/odvcencio/gotreesitter/internal/lexrun"
 )
 
@@ -202,16 +200,6 @@ type ProductionSignature struct {
 	RHS          []Symbol
 }
 
-// UnaryWrapperFlatteningRule identifies one exact public-parent, wrapper, leaf,
-// and parser-state chain that native materialization must flatten. Runtime
-// profiles attach these rules only to certified grammar artifacts.
-type UnaryWrapperFlatteningRule struct {
-	PublicParent        Symbol
-	Wrapper             Symbol
-	Leaf                Symbol
-	WrapperPreGotoState StateID
-}
-
 // ExternalScanner is the interface for language-specific external scanners.
 // Languages like Python and JavaScript need these for indent tracking,
 // template literals, regex vs division, etc.
@@ -227,410 +215,14 @@ type ExternalScanner interface {
 	Scan(payload any, lexer *ExternalLexer, validSymbols []bool) bool
 }
 
-// IncrementalReuseExternalScanner is implemented by external scanners that can
-// safely participate in DFA subtree reuse during incremental parses. Scanners
-// with serialized mutable state, such as Python's indentation stack, should
-// leave this unimplemented so edited incremental parses fall back to the
-// conservative full-reparse path.
-type IncrementalReuseExternalScanner interface {
-	ExternalScanner
-	SupportsIncrementalReuse() bool
-}
-
-// ErrorTreeIncrementalReuseExternalScanner is an optional refinement for a
-// scanner whose checkpoints are certified on clean old trees but whose parser
-// recovery ownership has not yet been certified. Returning false makes a
-// changed edit over an error-bearing old tree take the fresh-parse fallback.
-// Independently reauthenticated token-invariant leaf edits may still return
-// before this gate.
-type ErrorTreeIncrementalReuseExternalScanner interface {
-	ExternalScanner
-	SupportsIncrementalReuseFromErrorTree() bool
-}
-
-// CheckpointedExternalScanner is implemented by stateful external scanners
-// whose non-empty serialized payload is a complete checkpoint of every value
-// that can affect a later Scan call. The runtime records that checkpoint at
-// token boundaries and restores it when fast-forwarding across a reused
-// subtree. A scanner may return a zero-length serialization for a reachable
-// state that cannot be represented exactly; that boundary is recorded as
-// checkpoint-absent and fails closed for incremental reuse.
-//
-// Implementations must encode the empty payload as a non-empty byte sequence:
-// a zero-length serialization is reserved by the checkpoint store to mean
-// "checkpoint absent". A non-empty serialization must never truncate, alias,
-// or otherwise collide with a different scanner state. Returning true is a
-// soundness claim; an incomplete non-empty checkpoint can cause silent
-// incremental corruption.
-type CheckpointedExternalScanner interface {
-	ExternalScanner
-	UsesExternalScannerCheckpoints() bool
-}
-
-// checkpointedNonLeafReusePolicy lets a checkpointed scanner decline composite
-// subtree reuse when its state transitions cannot be inferred from tree nodes.
-type checkpointedNonLeafReusePolicy interface {
-	SupportsCheckpointedNonLeafReuse() bool
-}
-
-// IncrementalPrefixFrontierExternalScanner is an optional refinement for a
-// checkpointed scanner whose state can depend on reductions before the next
-// top-level sibling. A changed-length or changed-point edit before that
-// sibling must take the fresh-parse fallback unless the parser can prove the
-// old reduction frontier. Python uses this gate for indentation ownership.
-type IncrementalPrefixFrontierExternalScanner interface {
-	ExternalScanner
-	RequiresIncrementalPrefixFrontierProof() bool
-}
-
-// CheckpointlessExternalScannerReuse is implemented by checkpointed scanners
-// that can additionally prove subtree reuse safe when a candidate node has no
-// scanner checkpoint. Most stateful scanners must not implement this: absence
-// of a checkpoint then fails closed.
-type CheckpointlessExternalScannerReuse interface {
-	ExternalScanner
-	AllowsIncrementalReuseWithoutCheckpoint() bool
-}
-
-// StatelessExternalScanner is implemented by external scanners that carry no
-// serialized state across tokens. Their Scan decision is a pure function of the
-// byte stream at the lexer position and the valid-symbol set, and the
-// valid-symbol set is itself a pure function of the LR parser state. For such a
-// scanner the state at any boundary equals the state a fresh parse holds there,
-// so the scanner-quiescence proof obligation (campaign O(edit) workstream W4)
-// is discharged at every boundary. Go's automatic-semicolon scanner is the
-// reference example; see external_scanner_quiescence.go for the proof.
-//
-// A scanner implements this only when it can meet every quiescence obligation.
-// The classifier reads the marker as a proof, so an incorrect true is silent
-// incremental corruption.
-type StatelessExternalScanner interface {
-	ExternalScanner
-	ExternalScannerIsStateless() bool
-}
-
-// ASCIIEquivalenceExternalScanner classifies interchangeable ASCII bytes.
-// Zero means unknown. Equal nonzero classes certify substitutions between bytes.
-// For every payload and valid-symbol set, each
-// Scan must preserve its outcome, cursor, marks, result symbol, and final
-// scanner state, including state omitted from serialization. The maximum
-// examined position must also remain equal. This includes failed scans and
-// substitutions outside the returned token. The guarantee applies at every
-// scan origin and in every surrounding source. It does not certify
-// statelessness or subtree reuse. The classification must be pure and immutable
-// for each scanner binding. Bytes outside ASCII must return zero.
-type ASCIIEquivalenceExternalScanner interface {
-	ExternalScanner
-	ExternalScannerASCIIEquivalenceClass(byte) uint8
-}
-
-// FailurePreservingExternalScanner is implemented by external scanners whose
-// Scan method does not mutate serialized scanner payload state before returning
-// false. The token source can defer snapshotting until retry is actually needed.
-type FailurePreservingExternalScanner interface {
-	ExternalScanner
-	PreservesStateOnScanFailure() bool
-}
-
-// FailureStateRetainingExternalScanner is implemented by scanners that can
-// change serialized state before Scan returns false. The changed state is part
-// of the scanner contract and must remain live for the next scan.
-//
-// Scanners without this capability keep the default transactional contract.
-// The token source restores their start state after a failed scan.
-// Retention takes precedence if a scanner reports both failure capabilities.
-type FailureStateRetainingExternalScanner interface {
-	ExternalScanner
-	RetainsStateOnScanFailure() bool
-}
-
-// ReduceChainTerminalAction describes the action class expected after a
-// generated reduce-chain hint finishes applying deterministic reductions.
-type ReduceChainTerminalAction uint8
-
-const (
-	ReduceChainTerminalNoAction ReduceChainTerminalAction = iota
-	ReduceChainTerminalSingleReduce
-	ReduceChainTerminalSingleShift
-	ReduceChainTerminalSingleAccept
-	ReduceChainTerminalSingleOther
-	ReduceChainTerminalMulti
-)
-
-// ReduceChainHint describes a terminal-verified parser hot path for a
-// deterministic reduce chain. The runtime still applies normal reduce
-// semantics and stops before the terminal action; this metadata only lets it
-// avoid repeated generic action dispatch for approved state/lookahead pairs.
-type ReduceChainHint struct {
-	StartState     StateID
-	Lookahead      Symbol
-	TerminalStates []StateID
-	TerminalAction ReduceChainTerminalAction
-	MaxSteps       uint16
-}
-
-// ConflictPolicyKind identifies a deterministic conflict policy class.
-type ConflictPolicyKind uint8
-
-const (
-	ConflictPolicyNone ConflictPolicyKind = iota
-	ConflictPolicyRepetitionShift
-	ConflictPolicyShift
-	// ConflictPolicyRecoveredRepetitionReduce is an exact-row certification
-	// for a recovered lineage. It chooses the single reduce from a
-	// {1 reduce, 1 repetition shift} row only after the lineage has previously
-	// entered recovery and only while no recovery action is currently active.
-	// Like other conflict policies, it is disabled during incremental reuse.
-	//
-	// Keep new kinds append-only: Language blobs encode these numeric values.
-	ConflictPolicyRecoveredRepetitionReduce
-	// ConflictPolicyRepetitionReduce is an exact-row certification for the
-	// ordinary C repetition fold: one reduce wins over one repetition shift.
-	ConflictPolicyRepetitionReduce
-	// ConflictPolicyDeclaredReduceReduceHighestSymbol resolves a row whose
-	// actions are all plain REDUCE and all reduce a symbol declared together
-	// in the grammar's own conflicts list. C's ts_stack_merge folds such rows
-	// deterministically: when the competing reductions later wrap into
-	// shape-equivalent subtrees (same symbol, span, and child count one level
-	// up), ts_stack_merge's shallow equivalence test keeps whichever subtree
-	// was established first without a deep content comparison, and arrival
-	// order is set by table-action order (the last action in a multi-action
-	// row runs immediately; earlier actions are deferred and lose). Because
-	// the generator lists same-row actions by ascending symbol id, "last
-	// processed" is "highest symbol id" for this shape. See
-	// declaredReduceReduceHighestSymbolConflictChoice.
-	ConflictPolicyDeclaredReduceReduceHighestSymbol
-	// ConflictPolicyDeclaredSelfReduceReduceLongest keeps the wider production
-	// in a certified same-symbol conflict with equal precedence and field maps.
-	ConflictPolicyDeclaredSelfReduceReduceLongest
-	// ConflictPolicyReuseSafeRepetitionReduce certifies an exact state and
-	// lookahead containing one plain reduce and one repetition-marked shift.
-	// It applies at both fresh and incremental redispatch, after reuse has
-	// declined the current subtree. Wildcards and compact-only gates are
-	// rejected. Existing kind values and the serialized policy layout stay
-	// unchanged.
-	ConflictPolicyReuseSafeRepetitionReduce
-)
-
-// ConflictPolicy describes one table row/lookahead conflict that can be
-// collapsed deterministically after validating the action shape.
-type ConflictPolicy struct {
-	State     StateID
-	Lookahead Symbol
-	Kind      ConflictPolicyKind
-	// CompactOnly prevents the production GLR parser from applying this
-	// policy. The compact scheduler can still use it after its safety gates.
-	CompactOnly bool
-	// CompactMinFrontierHeaders limits this policy to a compact scheduler
-	// frontier with at least this many live headers. Production ignores this
-	// gate when CompactOnly is false.
-	CompactMinFrontierHeaders uint16
-
-	// ReduceSymbols, when non-empty, requires every reduce in the conflict to
-	// reduce one of these symbols. The generic action-shape validator still
-	// requires at least one reduce.
-	ReduceSymbols []Symbol
-}
-
-// CompactRecoveryTerminalAliasRule certifies one terminal alias that can
-// survive compact strategy-2 recovery. ResumeState and ResumeSymbol identify
-// the exact recovery resume. AliasSymbol identifies the published leaf.
-//
-// Exact built-in profiles bind these values to one grammar blob. Languages
-// without a rule keep the accepted-root leaf audit fail-closed.
-type CompactRecoveryTerminalAliasRule struct {
-	ResumeState  StateID
-	ResumeSymbol Symbol
-	AliasSymbol  Symbol
-}
-
-// ConflictPolicyAnyState and ConflictPolicyAnyLookahead are sentinel State/
-// Lookahead values matching every state or every lookahead symbol instead of
-// one exact table row. They support policies scoped by state and/or reduce
-// symbol identity when enumerating every reachable row would add lookup cost
-// without strengthening the action-shape check. Built-in wildcard policies
-// are hand-certified and blob-SHA-pinned; callers supplying ConflictPolicies
-// directly are responsible for scoping their own wildcard policies safely.
-const (
-	ConflictPolicyAnyState     StateID = ^StateID(0)
-	ConflictPolicyAnyLookahead Symbol  = ^Symbol(0)
-)
-
-// ExternalScannerFullParseRetryPolicy controls whether a full parse with an
-// external scanner may schedule the generic second retry ladder after the
-// normal retry ladder has already selected its best tree.
-//
-// Keep new values append-only: Language blobs encode these numeric values.
-type ExternalScannerFullParseRetryPolicy uint8
-
-const (
-	// ExternalScannerFullParseRetryDefault preserves the generic behavior: an
-	// accepted error-bearing tree may schedule one more full retry ladder.
-	ExternalScannerFullParseRetryDefault ExternalScannerFullParseRetryPolicy = iota
-
-	// ExternalScannerFullParseRetrySkipRepeat certifies that the tree selected
-	// by the first retry ladder is authoritative. The parser retains that exact
-	// selected tree and does not schedule the extra external-scanner retry.
-	ExternalScannerFullParseRetrySkipRepeat
-)
-
-// LegacyMergeAdmissionPolicy selects Go-only refusals that the legacy GLR
-// merge drops for one grammar artifact. tree-sitter C's ts_stack_can_merge
-// compares only version status, head state, byte position, error cost, and
-// external scanner state. The zero value keeps every Go-only refusal.
-type LegacyMergeAdmissionPolicy uint8
-
-const (
-	// LegacyMergeAdmitDynamicPrecedence merges versions whose cumulative
-	// dynamic precedence differs, as C does. The merged version keeps the
-	// higher precedence, and reduce-time and result-time selection order the
-	// packed alternatives by precedence.
-	LegacyMergeAdmitDynamicPrecedence LegacyMergeAdmissionPolicy = 1 << iota
-
-	// LegacyMergeAdmitMixedRepresentation merges a flat version into a
-	// graph-structured version at the same head. C keeps every version in its
-	// stack graph, so it has no representation gate.
-	LegacyMergeAdmitMixedRepresentation
-)
-
-// FullParseAcceptedErrorRetryProfile certifies narrow full-parse retry
-// policies. When a fresh full parse accepts an error-bearing tree that covers
-// EOF, the parser may keep the initial GLR stack ceiling after the ordinary
-// same-stack merge retry or skip that ladder entirely. A grammar may also cap
-// retries or select a narrower widening target for a fresh, error-bearing
-// no-stacks result after proving the generic ladder does not improve the
-// selected tree. The zero value preserves the conservative generic ladder.
-//
-// Keep fields append-only: Language blobs encode this structure.
-type FullParseAcceptedErrorRetryProfile struct {
-	MinSourceBytes                 uint32
-	InitialStackCeiling            uint16
-	SkipCompleteAcceptedErrorRetry bool
-	FreshErrorNoStacksMaxPasses    uint8
-	// SkipCompleteMaxEntryScratchPeak limits complete-tree and fresh-result skips
-	// to a certified peak number of live GLR scratch entries. Zero is unbounded.
-	SkipCompleteMaxEntryScratchPeak uint32
-	// FreshErrorNoStacksRetryMaxStacks replaces the generic widened-stack
-	// target for a fresh error-bearing no-stacks parse. Zero keeps the generic
-	// target. Incremental fallbacks and explicit environment overrides ignore it.
-	FreshErrorNoStacksRetryMaxStacks uint16
-	// SkipInitialCompleteAcceptedErrorMergeRetry skips only the first
-	// same-stack merge retry for a fresh, complete accepted-error parse. Later
-	// widened-stack and merge retries remain available. Incremental fallbacks
-	// and explicit stack/merge environment overrides ignore it.
-	SkipInitialCompleteAcceptedErrorMergeRetry bool
-	// SkipCompleteMinSourceBytes limits complete-tree and fresh-result skips to
-	// sources at least this large. Zero preserves the unbounded behavior.
-	SkipCompleteMinSourceBytes uint32
-	// ReuseCleanWideForWideRetry certifies that the complete accepted-error tree
-	// from the non-recovery widened-stack pass is identical to the following
-	// recovery-enabled widened-stack pass. The parser may retain that tree and
-	// substitute it at the recovery-wide slot while preserving retry accounting.
-	ReuseCleanWideForWideRetry bool
-	// ReuseCleanWideMinSourceBytes limits clean-wide reuse to the certified
-	// large-source class. Zero disables the policy even when the boolean is set.
-	ReuseCleanWideMinSourceBytes uint32
-	// GSSConvergenceAcceptedErrorMergePerKey sets the exact merge width for an
-	// accepted-error retry after a certified cap-one full parse. Zero keeps the
-	// other retry policies. Explicit environment settings disable this policy.
-	GSSConvergenceAcceptedErrorMergePerKey uint16
-	// SkipFreshCompleteAcceptedErrorRetry keeps the initial fresh full-parse
-	// result when it is a complete accepted-error tree. It does not suppress a
-	// later merge retry after a no-stacks or node-limit result.
-	SkipFreshCompleteAcceptedErrorRetry bool
-}
-
-// ResultCompatibilityCapability records result-tree shapes that a language
-// produces natively and therefore does not need the runtime to repair after
-// parsing. Keep capability values append-only: Language blobs encode these
-// numeric bits, and a zero value deliberately preserves legacy behavior.
-type ResultCompatibilityCapability uint64
-
-const (
-	ResultCompatibilityCSharpNativeNotNull                ResultCompatibilityCapability = 1 << 0
-	ResultCompatibilityCSharpNativeUnicodeIdentifiers     ResultCompatibilityCapability = 1 << 1
-	ResultCompatibilityCSharpNativeScopedLambdaStatements ResultCompatibilityCapability = 1 << 2
-	ResultCompatibilityCSharpNativeScopedLambdaBlocks     ResultCompatibilityCapability = 1 << 3
-	ResultCompatibilityCSharpNativeQueryExpressions       ResultCompatibilityCapability = 1 << 4
-	// ResultCompatibilityNativeCollapsedChildren records the v0.46 exact-profile
-	// certification receipt for collapsed-child rows. It admits exact built-ins
-	// and true adapted clones; native retention then keys off exact registered
-	// parent/raw-child metadata identities. A matching display name or pair-level
-	// metadata alone is insufficient. Keep the bit append-only because Language
-	// blobs encode capability values.
-	ResultCompatibilityNativeCollapsedChildren ResultCompatibilityCapability = 1 << 5
-	// ResultCompatibilityNativeRecoveredStructure permits receipt checks for
-	// error-bearing native roots. Consumers must also verify the complete source
-	// span, raw top-level spans, and the isolated-error shape.
-	ResultCompatibilityNativeRecoveredStructure ResultCompatibilityCapability = 1 << 6
-)
-
-// CompactRecoverEOFArtifactReceipt is the locked-C certification data for one
-// compact recover_eof boundary. A zero BlobSHA256 disables this route. The
-// receipt binds the exact grammar artifact to the terminal, parser boundary,
-// and compact scheduler facts for the locked-C-certified witness.
-//
-// The work fields are intentionally explicit. They prevent a Boolean grant
-// from admitting a parse after an unmodeled shift, reduction, conflict, fork,
-// or recovery operation changes the pre-EOF lineage.
-type CompactRecoverEOFArtifactReceipt struct {
-	BlobSHA256        [32]byte
-	TerminalSymbol    Symbol
-	EOFState          StateID
-	EOFByteOffset     uint32
-	Passes            uint64
-	Elections         uint64
-	ActionLookups     uint64
-	Dispatches        uint64
-	OrdinaryShifts    uint64
-	OrdinaryCohorts   uint64
-	ExtraShifts       uint64
-	ExtraCohorts      uint64
-	Reductions        uint64
-	Conflicts         uint64
-	ConflictActions   uint64
-	Forks             uint64
-	RepetitionFolds   uint64
-	RecoveryWork      uint64
-	NoActionDrops     uint64
-	ReductionPauses   uint64
-	Accepts           uint64
-	Canonicalizations uint64
-	PeakHeaders       uint64
-}
-
 // Language holds all data needed to parse a specific language.
 // It mirrors tree-sitter's TSLanguage C struct, translated into
 // idiomatic Go types with slice-based tables instead of raw pointers.
 type Language struct {
 	Name string
-	// SmallSourceReuseShadowArtifact permits qualification of a fresh reuse
-	// schedule for this exact decoded artifact. It never authorizes bypassing
-	// the fresh verifier. The grammar registry owns this capability.
-	SmallSourceReuseShadowArtifact [32]byte
 	// GeneratedByGrammargen is true for languages assembled by grammargen at
 	// runtime rather than decoded from a checked-in ts2go blob.
 	GeneratedByGrammargen bool
-
-	// CRecoveryCostCompetitionCapable records parser.c/table evidence that the
-	// grammar exposes the C recovery surface: RECOVER actions plus an
-	// ERROR_STATE lex mode. It is capability metadata only, not a default-on
-	// parity certification.
-	CRecoveryCostCompetitionCapable bool
-
-	// CRecoveryCostCompetitionEnabledByDefault explicitly certifies that the
-	// faithful C recovery-cost competition gate is parity-safe as default
-	// behavior for this language. Runtime gating also requires capability
-	// metadata and conservative table validation.
-	CRecoveryCostCompetitionEnabledByDefault bool
-
-	// WantsForest opts this language into the GSS-forest GLR fast path.
-	// Consumers generating a Language via grammargen set this (directly or via
-	// grammargen.Grammar.WantsForest) to enable forest for their own grammar. This
-	// bypasses the byte-range parity certification built-ins undergo — the
-	// decline->production fallback still prevents hard failures on declined inputs,
-	// but a clean-but-different tree is the consumer's responsibility.
-	WantsForest bool
 
 	// LanguageVersion is the tree-sitter language ABI version.
 	// A value of 0 means "unknown/unspecified" and is treated as compatible.
@@ -665,14 +257,6 @@ type Language struct {
 	// it's non-empty (today, only c_sharp populates it). See
 	// large_state_gotos_trailer.go for the deterministic encode/decode path.
 	LargeStateGotos map[uint64]StateID
-
-	// ReduceChainHints are optional generated hot-path hints for deterministic
-	// reduce runs. They are only consumed when reduce-chain hints are enabled.
-	ReduceChainHints []ReduceChainHint
-
-	// ConflictPolicies are optional deterministic conflict policies derived
-	// from grammar tables.
-	ConflictPolicies []ConflictPolicy
 
 	// Lex tables
 	LexModes            []LexMode
@@ -711,9 +295,7 @@ type Language struct {
 	SupertypeMapEntries []Symbol
 
 	// HiddenChoicePassthroughSymbols marks generated hidden nonterminals whose
-	// productions are only neutral single-symbol pass-throughs. These wrappers
-	// are structural parser routes, not tree nodes; checked-in blobs leave this
-	// nil to preserve legacy behavior.
+	// productions are only neutral single-symbol pass-throughs.
 	HiddenChoicePassthroughSymbols []bool
 
 	// ABI 15: Grammar semantic version
@@ -729,8 +311,6 @@ type Language struct {
 	// ccoreCertState caches whether the blob has a certificate of the generated
 	// list: 0 not yet asked, 1 no, 2 yes. It is read and written atomically.
 	ccoreCertState uint32
-	// Runtime-only: omitted by gob and granted only to an exact loaded artifact.
-	legacyReductionContinuationsCertified bool
 	// blobInfo records the version header LoadLanguage found (or did not
 	// find) on the blob that produced this Language. See BlobInfo and
 	// LanguageBlobInfo in language_blob_version_header.go.
@@ -769,19 +349,8 @@ type Language struct {
 	publicAnonymousSymbolMap []Symbol // internal symbol -> canonical public anonymous symbol
 	fieldNameMap             map[string]FieldID
 
-	// Shape masks over the names of ANONYMOUS token symbols, built alongside
-	// tokenSymbolNameMap. anonTokenNameFirstByteMask has the bit for the first
-	// byte of each such name; anonTokenNameLenMask has bit min(len,64)-1 for
-	// each such name's byte length. anonymousTokenNameShapePossible uses them
-	// as an exact pre-filter: when either bit for a candidate text is clear,
-	// no anonymous token symbol's name can equal that text, so per-token
-	// literal-promotion probes (promoteActiveLiteralForCurrentState) can skip
-	// the string-map lookup entirely. A set bit proves nothing — callers fall
-	// through to the full lookup — so the filter can never change results.
-	anonTokenNameFirstByteMask [4]uint64
-	anonTokenNameLenMask       uint64
-	supertypeBits              []uint32          // symbol -> provenance mask bit; 0 when not a supertype
-	queryNamedSymbolMap        map[string]Symbol // query node type -> canonical named symbol (visible or supertype)
+	supertypeBits       []uint32          // symbol -> provenance mask bit; 0 when not a supertype
+	queryNamedSymbolMap map[string]Symbol // query node type -> canonical named symbol (visible or supertype)
 
 	symbolMapOnce sync.Once
 	fieldMapOnce  sync.Once
@@ -797,307 +366,25 @@ type Language struct {
 	lexModeStartOnce     sync.Once
 	keywordPrefilter     keywordLexPrefilter
 	keywordPrefilterOnce sync.Once
-	zeroWidthInfo        languageZeroWidthInfo
-	zeroWidthInfoOnce    sync.Once
-
-	// cRecoveryGateCache memoizes DiagnoseCRecoveryGate (parser_recover_c.go),
-	// which otherwise re-scans the full parse tables on every call. The entry
-	// is keyed by a fingerprint of every input the diagnosis reads, so
-	// post-load mutations (external scanner / ExternalLexStates attach)
-	// invalidate it. See cRecoveryGateCacheKeyFor.
-	cRecoveryGateCache atomic.Pointer[cRecoveryGateCacheEntry]
 
 	// ccoreTables is protected by ccoreTablesMu. The owner check prevents
 	// use of wrappers belonging to a different Language.
 	ccoreTables *ccoreLanguageTables
 
-	// parserDerivedOnce memoizes the per-language parser tables that NewParser
-	// previously rebuilt on every call. The tables come from decoded grammar
-	// tables and remain read-only after build. The cache lives on the Language
-	// rather than in a process-wide map so it never outlives the Language.
+	// parserDerivedOnce memoizes the per-language parser tables used by
+	// Parser.lookupActionIndex / lookupGoto.
 	parserDerivedOnce sync.Once
 	parserDerived     *parserDerivedTables
 
-	// SmallSourceReuseAuthority binds the certified profile to this exact language instance.
-	// Adapted copies do not inherit producer authority.
-	SmallSourceReuseAuthority *incr.ReuseAuthorityGrant
-
 	// NonTerminalAliasMap mirrors tree-sitter C's ts_non_terminal_alias_map.
 	// Rows are indexed by nonterminal symbol and contain aliases that require
-	// preserving the wrapper during alias-bearing reductions. This is cold
-	// metadata and intentionally lives in the struct's cold tail so parser hot
-	// field offsets stay stable.
+	// preserving the wrapper during alias-bearing reductions.
 	NonTerminalAliasMap [][]Symbol
-
-	// ExternalScannerFullParseRetryPolicy is a certified language-level policy
-	// for scheduling the extra external-scanner full-parse retry. Zero preserves
-	// the generic behavior for legacy blobs and caller-constructed languages.
-	ExternalScannerFullParseRetryPolicy ExternalScannerFullParseRetryPolicy
-
-	// FullParseAcceptedErrorRetryProfile is certified against an exact language
-	// blob. Zero preserves widened-stack and no-stacks retries for legacy blobs,
-	// caller-constructed languages, and language overrides.
-	FullParseAcceptedErrorRetryProfile FullParseAcceptedErrorRetryProfile
-
-	// AutomaticForestMemoryAllowanceBytes bounds only the speculative forest
-	// phase used by automatic dispatch. Zero preserves the full parse budget for
-	// legacy blobs, caller-constructed languages, language overrides, and
-	// explicit ParseForestExperimental calls. Built-in values are certified and
-	// attached only after exact blob-identity verification.
-	AutomaticForestMemoryAllowanceBytes int64
-
-	// AutomaticForestEnabledByDefault certifies the speculative forest route for
-	// this exact language artifact. Checked-in built-ins receive this bit only
-	// from an exact-blob runtime profile; legacy blobs, same-name custom grammars,
-	// adapted grammars, and overrides retain the conservative false default.
-	AutomaticForestEnabledByDefault bool
-
-	// FullParseArenaDensityCapEnabled explicitly opts this language into the ASCII
-	// structural-density arena cap. Checked-in built-ins are enabled automatically
-	// only through an exact-blob runtime profile. Callers may explicitly opt in
-	// custom or adapted languages; false preserves the baseline arena policy.
-	FullParseArenaDensityCapEnabled bool
-
-	// FullParseGSSConvergenceEnabled certifies faithful convergence for this
-	// language artifact. The parser keeps clean alternatives in the graph when
-	// one stack survives each merge group. Checked-in languages receive this
-	// setting only through an exact blob profile. Callers can enable it for
-	// custom languages after equivalent tree tests. An explicit merge limit of
-	// one also enables this behavior for a fresh full parse.
-	FullParseGSSConvergenceEnabled bool
-
-	// RecoveryStackVersionOrderEnabled opts a certified artifact into C physical
-	// version dispatch, closed ERROR link merging, pause progress, and captured
-	// subtree costs. False retains the conservative recovery representation.
-	RecoveryStackVersionOrderEnabled bool
-
-	// RecoveryMissingVersionTurnsCertified permits deferring an eagerly shifted
-	// missing-token version until C would visit its physical version. Built-in
-	// artifacts receive this only through an exact-blob profile with locked-C
-	// recovery witnesses. False retains the conservative cost competition.
-	RecoveryMissingVersionTurnsCertified bool
-
-	// NativeResultCompatibility identifies result-tree shapes produced natively
-	// by this exact language artifact. Zero keeps conservative post-parse
-	// compatibility fallbacks for legacy blobs, generated grammars, caller-built
-	// languages, and overrides whose native behavior has not been certified.
-	NativeResultCompatibility ResultCompatibilityCapability
-
-	// NativeUnaryWrapperFlattening identifies exact same-span unary wrappers
-	// that C omits below a public parent in one parser state. Exact runtime
-	// profiles populate the symbol and state identities. Custom and stale
-	// artifacts keep the wrappers.
-	NativeUnaryWrapperFlattening []UnaryWrapperFlatteningRule
-
-	// CompactConvergedReductionSplitDropsCertified permits the compact
-	// fresh-full route to accept after it drops a no-action head descended from
-	// a converged-path reduction split. Exact built-in artifact profiles set
-	// this only after C-oracle parity proves that production selects the same
-	// surviving path. Custom and adapted languages fail closed by default.
-	CompactConvergedReductionSplitDropsCertified bool
-
-	// CompactEOFAcceptNoActionSiblingsCertified permits one authenticated EOF
-	// accept head to discard siblings that have no action for that same EOF.
-	// Exact built-in profiles set this only after C-oracle parity proves the
-	// accepted head matches production. Custom and adapted languages fail closed.
-	CompactEOFAcceptNoActionSiblingsCertified bool
-
-	// CompactPrimaryAcceptanceDerivationCertified permits the compact fresh-full
-	// route to select one primary derivation over secondary conflict derivations.
-	// The primary score must be at least every secondary score. Exact built-in
-	// profiles set this only after C-oracle parity proves production selects it.
-	CompactPrimaryAcceptanceDerivationCertified bool
-
-	// CompactAcceptanceStructuralElectionCertified permits the compact route
-	// to apply C's raw subtree ordering to a clean, tied acceptance frontier.
-	// Exact built-in profiles set this only after the locked C oracle proves
-	// the compact derivation order and result for that grammar artifact.
-	// Custom, adapted, and stale artifacts retain the false default.
-	CompactAcceptanceStructuralElectionCertified bool
-
-	// CompactMixedGSSMergeCertified permits one boundary merge to join flat
-	// and graph-structured stack forms with C's physical receiver ownership.
-	// Exact built-in profiles set this only after locked C parity proves the
-	// mixed representation path for that grammar artifact. Custom, adapted,
-	// and stale artifacts retain the false default.
-	CompactMixedGSSMergeCertified bool
-
-	// LegacyMergeAdmission drops selected Go-only refusals from the legacy
-	// GLR merge for one grammar artifact. Exact built-in profiles set bits
-	// only after locked-C parity and counter receipts hold for that artifact.
-	// Custom, adapted, and stale artifacts keep the zero value, which keeps
-	// every refusal.
-	LegacyMergeAdmission LegacyMergeAdmissionPolicy
-
-	// CompactLexerSkippedPrefixTilingCertified permits an internal compact
-	// reduction gap when the next accepted terminal carries exact DFA evidence
-	// for the complete skipped prefix. Exact built-in profiles set this only
-	// after locked-C parity proves the result for that grammar artifact.
-	// Custom, adapted, and stale artifacts retain the false default.
-	CompactLexerSkippedPrefixTilingCertified bool
-
-	// ExactStackNodeEquivalenceCertified preserves deep stack-node alternatives
-	// until generic result selection. Exact built-in profiles set this only when
-	// bounded equivalence can merge parity-relevant shapes. Custom, adapted, and
-	// stale artifacts retain bounded equivalence unless callers opt in.
-	ExactStackNodeEquivalenceCertified bool
-
-	// CompactPackedGSSVersionOrderCertified permits the compact fresh-full route
-	// to use C's physical stack-version transaction order for packed graph-
-	// structured stack reductions. The transaction includes action-slot ownership,
-	// same-round scheduling, bounded wave-order pop traversal, C-equivalent link
-	// packing, boundary packing, and packed-child election. Exact built-in
-	// profiles set this only after locked-C receipts and memory-budget tests
-	// certify the complete bundle. Custom, adapted, and stale artifacts retain
-	// the false default.
-	CompactPackedGSSVersionOrderCertified bool
-
-	// ConflictActionVersionOrderCertified gives the last conflict action
-	// the source version priority while retaining every alternative. Exact grammar
-	// profiles certify this narrower order without packed deterministic reductions.
-	ConflictActionVersionOrderCertified bool
-
-	// CompactStrategy2ErrorRegionCertified permits the compact fresh-full route
-	// to attempt native strategy-2 recovery (error-region absorb and
-	// condense-resume, campaign v7 tranche B3 stage S3) for a true no-table-
-	// action point: close in-progress productions on a single deterministic
-	// path, open an ERROR region, absorb tokens the table cannot place, and
-	// resume once the pre-error state accepts the current token. Exact
-	// built-in profiles set this only after C-oracle parity proves the
-	// resulting tree matches the pinned C oracle exactly for the certified
-	// witness class. Custom and adapted languages fail closed: an
-	// uncertified grammar keeps declining to production at the same
-	// no-action point exactly as before this stage landed.
-	CompactStrategy2ErrorRegionCertified bool
-
-	// CompactS3MixedShiftReduceClosureStates permits standalone strategy-2
-	// recovery to stop its single-path closure at one certified state that has
-	// both shift and reduce actions across terminals. Other mixed states decline.
-	CompactS3MixedShiftReduceClosureStates []StateID
-
-	// CompactRecoverEOFCertified permits one exact EOF no-action lineage to
-	// publish tree-sitter's non-extra ERROR root from recover_eof. It is a
-	// compatibility marker. The compact route also requires the explicit,
-	// artifact-bound CompactRecoverEOFArtifactReceipt below.
-	CompactRecoverEOFCertified bool
-
-	// CompactRecoverEOFArtifactReceipt carries locked-C boundary and scheduler
-	// facts for the one recover_eof route certified on this language artifact.
-	// Its zero value disables the route, including when the compatibility marker
-	// above is set by an older caller.
-	CompactRecoverEOFArtifactReceipt CompactRecoverEOFArtifactReceipt
-
-	// CompactStackSummaryRecoveryCertified permits the compact fresh-full
-	// route to scan C's bounded stack summary at a no-action point. A
-	// successful scan forks the head into an ancestor-recovered lineage and
-	// an error-absorb lineage.
-	//
-	// The fork also requires CompactStrategy2ErrorRegionCertified. Both
-	// lineages continue to acceptance, where C-compatible error pricing selects
-	// the result. Exact built-in profiles must certify the complete competition.
-	// Custom and adapted languages retain the false default.
-	CompactStackSummaryRecoveryCertified bool
-
-	// CompactMissingTokenInsertionCertified permits the compact fresh-full
-	// route to scan for C's missing-token recovery candidate. A successful
-	// scan forks the head into missing and error-absorb lineages.
-	//
-	// The fork also requires CompactStrategy2ErrorRegionCertified. Both
-	// lineages continue to acceptance, where C-compatible error pricing selects
-	// the result. Exact built-in profiles must certify the complete competition.
-	// Custom and adapted languages retain the false default.
-	CompactMissingTokenInsertionCertified bool
-
-	// CompactS5EOFMissingInsertionCertified permits the compact fresh-full
-	// route to run S5 reductions and missing-token insertion when the elected
-	// token is EOF. This is distinct from CompactRecoverEOFCertified: S5
-	// publishes a grammar root with a missing leaf, not a recover_eof ERROR
-	// root. Exact built-in profiles set this only after locked-C parity proves
-	// the complete EOF competition. Custom and adapted languages retain the
-	// false default.
-	CompactS5EOFMissingInsertionCertified bool
-
-	// CompactFaithfulS5RecoveryCertified permits the complete S5 scan
-	// to merge equivalent physical recovery heads. The legacy bounded S5 path
-	// remains active without this exact artifact capability.
-	CompactFaithfulS5RecoveryCertified bool
-
-	// CompactOwnedEOFRecoveryCertified permits the bounded owned EOF route.
-	// The admission runner binds its required mechanisms as one bundle.
-	// Publication requires executed version-owned EOF recovery, without prior
-	// shared recovery or sibling drops. Other recovery grants remain separate.
-	// Custom, adapted, and stale artifacts retain the false default.
-	CompactOwnedEOFRecoveryCertified bool
-
-	// CompactRecoveryTrailingLineageRetirementCertified permits the compact
-	// scheduler to retire one trailing no-action missing lineage after the
-	// earlier error-absorb lineage consumed the same elected token. This is the
-	// exact two-version shape that C removes in its recovery condense tail.
-	// Exact built-in profiles must certify the complete transition. Custom,
-	// adapted, and stale artifacts retain the false default.
-	CompactRecoveryTrailingLineageRetirementCertified bool
-
-	// CompactRecoveryErrorModeKeywordCaptureCertified permits the compact
-	// scheduler to apply the grammar's keyword lexer after an error-mode lex
-	// returns the keyword-capture token. C performs this second lex while the
-	// recovery stack is in ERROR_STATE. Exact built-in profiles must certify
-	// the complete recovery election. Custom, adapted, and stale artifacts
-	// retain the false default.
-	CompactRecoveryErrorModeKeywordCaptureCertified bool
-
-	// CompactRecoveryTerminalAliasRules permits the accepted-root leaf audit to
-	// authenticate a materialized terminal alias after one certified recovery
-	// resume. The materializer must also prove the exact raw terminal and alias
-	// node relationship. Exact built-in profiles bind each rule to one grammar
-	// blob. Custom, adapted, and stale artifacts retain an empty rule set.
-	CompactRecoveryTerminalAliasRules []CompactRecoveryTerminalAliasRule
-
-	// CompactRecoveryPlainFirstCertified preserves the ordinary compact lexer
-	// for the first attempt. After a fail-closed decline, the route retries with
-	// C error-mode lexing and the certified S3/S5 recovery mechanisms.
-	//
-	// Exact built-in profiles set this only when C-oracle differentials prove
-	// that the retry adds recovery routes without removing clean routes. Custom,
-	// adapted, and stale artifacts keep the direct recovery attempt.
-	CompactRecoveryPlainFirstCertified bool
-
-	// LineContinuationEscapeByte declares the single byte this language's
-	// scanner treats as a line-continuation escape when immediately followed
-	// by a newline (LF, or CR+LF) — for example PowerShell's backtick. C
-	// tree-sitter's scanner consumes an escape+newline pair as ordinary
-	// skipped trivia, the same treatment bytesAreParserPadding (mid-parse gap
-	// classification) and parserTailAllowsCleanAcceptance (accepted-stack and
-	// accepted-tree tail classification) already give backslash+newline
-	// unconditionally. Backslash needs no per-language gate because no
-	// grammar this parser loads leaves a bare backslash+newline as an
-	// uncovered gap that must not be crossed: languages whose grammar assigns
-	// backslash+newline its own meaning (for example Python's line_continuation
-	// node) tokenize it as a real, accounted-for node rather than leaving a
-	// gap for these padding checks to ever see. An arbitrary escape byte
-	// cannot get that same unconditional treatment because it can collide
-	// with unrelated grammar meaning elsewhere (for example backtick opens a
-	// Markdown fence and a shell command substitution), so acceptance
-	// requires this explicit per-language declaration. Zero (the default)
-	// declares no continuation escape and leaves padding classification
-	// exactly as it was before this field existed. Exact built-in profiles
-	// set this only after C-oracle parity confirms the escape+newline pair is
-	// scanner-owned padding for the certified blob (see
-	// grammars/runtime_profiles.go). Custom, adapted, and generated languages
-	// default to zero and are unaffected.
-	LineContinuationEscapeByte byte
 }
 
 type symbolNameNamedKey struct {
 	name  string
 	named bool
-}
-
-type languageZeroWidthInfo struct {
-	hasTokens              bool
-	hasStartAccept         bool
-	sentinelSymbol         Symbol
-	hasZeroWidthSentinel   bool
-	zeroWidthSentinelKnown bool
 }
 
 type keywordLexPrefilter struct {
@@ -1321,19 +608,6 @@ func (l *Language) GrammarBlobSHA256() ([32]byte, bool) {
 	return l.grammarBlobSHA256, true
 }
 
-// CertifyLegacyReductionContinuations enables bounded packed-continuation
-// publication for a grammar artifact whose selected trees have been verified.
-// Configure it before constructing parsers. The hash must match the exact blob
-// loaded by LoadLanguage. The grant is runtime-only and does not survive blob
-// encoding; it returns true only when a new grant is installed.
-func (l *Language) CertifyLegacyReductionContinuations(blobSHA256 [32]byte) bool {
-	if l == nil || !l.grammarBlobSHA256Valid || l.grammarBlobSHA256 != blobSHA256 || l.legacyReductionContinuationsCertified {
-		return false
-	}
-	l.legacyReductionContinuationsCertified = true
-	return true
-}
-
 // BlobInfo returns the version metadata LoadLanguage recorded when it loaded
 // this Language. The zero value (HasHeader == false) means either the blob
 // predates the version header, came from a producer that does not write one,
@@ -1347,18 +621,6 @@ func (l *Language) BlobInfo() LanguageBlobInfo {
 		return LanguageBlobInfo{}
 	}
 	return l.blobInfo
-}
-
-func compactRecoverEOFArtifactConfigured(l *Language) bool {
-	if l == nil || !l.CompactRecoverEOFCertified {
-		return false
-	}
-	receipt := l.CompactRecoverEOFArtifactReceipt
-	if receipt.BlobSHA256 == ([32]byte{}) {
-		return false
-	}
-	blob, ok := l.GrammarBlobSHA256()
-	return ok && blob == receipt.BlobSHA256
 }
 
 // CompatibleWithRuntime reports whether this language can be parsed by the
@@ -1388,7 +650,6 @@ func (l *Language) Size() int64 {
 	size += languageSliceSize(l.SmallParseTableMap)
 	size += languageParseActionsSize(l.ParseActions)
 	size += languageStateIDMapSize(l.LargeStateGotos)
-	size += languageReduceChainHintsSize(l.ReduceChainHints)
 	size += languageLexStatesSize(l.LexStates)
 	size += languageSliceSize(l.lexerEndStates)
 	size += languageLexStatesSize(l.KeywordLexStates)
@@ -1473,14 +734,6 @@ func languageStateIDMapSize(m map[uint64]StateID) int64 {
 	return int64(len(m)) * int64(unsafe.Sizeof(uint64(0))+unsafe.Sizeof(StateID(0)))
 }
 
-func languageReduceChainHintsSize(hints []ReduceChainHint) int64 {
-	size := languageSliceSize(hints)
-	for _, hint := range hints {
-		size += languageSliceSize(hint.TerminalStates)
-	}
-	return size
-}
-
 func languageLexStatesSize(states []LexState) int64 {
 	size := languageSliceSize(states)
 	for _, state := range states {
@@ -1563,32 +816,6 @@ func (l *Language) symbolByNamePreferNamed(name string) (Symbol, bool) {
 func (l *Language) TokenSymbolsByName(name string) []Symbol {
 	l.buildSymbolMaps()
 	return l.tokenSymbolNameMap[name]
-}
-
-// anonymousTokenNameShapePossible reports whether some ANONYMOUS token
-// symbol's name could equal text, judged only by text's first byte and byte
-// length against the masks built in buildSymbolMaps. false is definitive (no
-// anonymous token symbol is named text); true only means "possible" and the
-// caller must still do the exact lookup. Used as an allocation-free hot-path
-// pre-filter by promoteActiveLiteralForCurrentState, where the overwhelmingly
-// common inputs are ordinary identifiers that match no literal name.
-func (l *Language) anonymousTokenNameShapePossible(text string) bool {
-	if l == nil {
-		return false
-	}
-	if len(text) == 0 {
-		return false
-	}
-	l.buildSymbolMaps()
-	lenBit := len(text) - 1
-	if lenBit > 63 {
-		lenBit = 63
-	}
-	if l.anonTokenNameLenMask&(1<<uint(lenBit)) == 0 {
-		return false
-	}
-	b := text[0]
-	return l.anonTokenNameFirstByteMask[b>>6]&(1<<(b&63)) != 0
 }
 
 // PublicSymbol maps an internal symbol to its canonical public form.
@@ -1681,14 +908,6 @@ func (l *Language) buildSymbolMaps() {
 			}
 			if i < tokenCount {
 				l.tokenSymbolNameMap[sn] = append(l.tokenSymbolNameMap[sn], sym)
-				if !named {
-					l.anonTokenNameFirstByteMask[sn[0]>>6] |= 1 << (sn[0] & 63)
-					lenBit := len(sn) - 1
-					if lenBit > 63 {
-						lenBit = 63
-					}
-					l.anonTokenNameLenMask |= 1 << uint(lenBit)
-				}
 			}
 		}
 		for i, sn := range l.SymbolNames {

@@ -37,7 +37,6 @@ func TestStandalonePythonPackageLockedCRoutes(t *testing.T) {
 			defer cTree.Close()
 
 			productionParser := gotreesitter.NewParser(language)
-			productionParser.SetAdmissionCandidateRoute(false)
 			production, err := productionParser.Parse(source)
 			if err != nil {
 				t.Fatal(err)
@@ -46,7 +45,6 @@ func TestStandalonePythonPackageLockedCRoutes(t *testing.T) {
 			assertLockedCTreeExact(t, "standalone Python production", production, language, cTree)
 
 			compactParser := gotreesitter.NewParser(language)
-			compactParser.SetAdmissionCandidateRoute(true)
 			compact, err := compactParser.Parse(source)
 			if err != nil {
 				t.Fatal(err)
@@ -55,7 +53,6 @@ func TestStandalonePythonPackageLockedCRoutes(t *testing.T) {
 			assertLockedCTreeExact(t, "standalone Python compact", compact, language, cTree)
 
 			incrementalParser := gotreesitter.NewParser(language)
-			incrementalParser.SetAdmissionCandidateRoute(false)
 			base := bytes.TrimSuffix(source, []byte{'\n'})
 			oldTree, err := incrementalParser.Parse(base)
 			if err != nil {

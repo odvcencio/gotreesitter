@@ -36,7 +36,6 @@ func testHTMLAttributeQuoteReplacement(t *testing.T, beforeText, afterText, want
 	// The candidate route exposes the fresh/incremental recovery mismatch;
 	// pin it so this regression does not depend on the process default.
 	beforeParser := gotreesitter.NewParser(lang)
-	beforeParser.SetAdmissionCandidateRoute(candidate)
 	old, err := beforeParser.Parse(before)
 	if err != nil {
 		t.Fatalf("Parse before: %v", err)
@@ -44,7 +43,6 @@ func testHTMLAttributeQuoteReplacement(t *testing.T, beforeText, afterText, want
 	defer old.Release()
 	old.Edit(spliceTestEdit(before, after))
 	incParser := gotreesitter.NewParser(lang)
-	incParser.SetAdmissionCandidateRoute(candidate)
 	var inc *gotreesitter.Tree
 	if profiled {
 		inc, _, err = incParser.ParseIncrementalProfiled(after, old)
@@ -56,7 +54,6 @@ func testHTMLAttributeQuoteReplacement(t *testing.T, beforeText, afterText, want
 	}
 	defer inc.Release()
 	freshParser := gotreesitter.NewParser(lang)
-	freshParser.SetAdmissionCandidateRoute(candidate)
 	fresh, err := freshParser.Parse(after)
 	if err != nil {
 		t.Fatalf("Parse after: %v", err)

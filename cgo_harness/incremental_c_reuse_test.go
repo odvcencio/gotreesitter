@@ -20,7 +20,6 @@ import (
 func TestIncrementalCReuseCommentTrailingNewline(t *testing.T) {
 	lang := grammars.CommentLanguage()
 	p := gts.NewParser(lang)
-	p.SetAdmissionCandidateRoute(false)
 	base, source := []byte("one line"), []byte("one line\n")
 	old, err := p.Parse(base)
 	if err != nil {
@@ -62,7 +61,7 @@ func TestIncrementalCReuseCommentTrailingNewline(t *testing.T) {
 	if !profile.OldTreeReuseRoute || profile.ReuseUnsupported || profile.ReusedSubtrees != 0 || profile.ReusedBytes != 0 {
 		t.Fatalf("EOF-dependent comment root must be rebuilt: %+v", profile)
 	}
-	t.Logf("COMMENT_EOF tokens=%d nodes=%d reused_subtrees=%d reused_bytes=%d dirty=%d ancestor_dirty=%d root_nonleaf=%d", profile.TokensConsumed, profile.NewNodesAllocated, profile.ReusedSubtrees, profile.ReusedBytes, profile.ReuseRejectDirty, profile.ReuseRejectAncestorDirtyBeforeEdit, profile.ReuseRejectRootNonLeafChanged)
+	t.Logf("COMMENT_EOF tokens=%d nodes=%d reused_subtrees=%d reused_bytes=%d", profile.TokensConsumed, profile.NewNodesAllocated, profile.ReusedSubtrees, profile.ReusedBytes)
 }
 
 func TestIncrementalCReuseLedgerReadDependencies(t *testing.T) {
@@ -102,7 +101,6 @@ func TestIncrementalCReuseLedgerReadDependencies(t *testing.T) {
 			step := benchfixtures.EditingSession(source)[0]
 			lang := grammars.DetectLanguageByName(item.Language).Language()
 			p := gts.NewParser(lang)
-			p.SetAdmissionCandidateRoute(false)
 			old, err := p.Parse(source)
 			if err != nil {
 				t.Fatal(err)
@@ -164,13 +162,7 @@ func TestIncrementalCReuseLedgerReadDependencies(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// C, JQ, and Meson have existing fresh-Go/C differences on
-			// these malformed samples; every other fixture is exact.
-			if reason := knownCOracleDifference(t); reason != "" {
-				// Incremental equals fresh Go above. Only the C comparison is
-				// relaxed, and the digests are logged so a change is visible.
-				t.Logf("known difference from the C oracle 0.27.1 (%s): %s; Go=%s locked C=%s", knownCOracleDifferencesIssue, reason, got.SHA256, oracle)
-			} else if item.Language != "c" && item.Language != "jq" && item.Language != "meson" && got.SHA256 != oracle {
+			if item.Language != "c" && item.Language != "jq" && item.Language != "meson" && got.SHA256 != oracle {
 				t.Fatalf("ledger edit Go=%s locked C=%s", got.SHA256, oracle)
 			}
 			if item.Language == "meson" {
@@ -206,7 +198,6 @@ func TestIncrementalCReuseEOFInvalidatesDartLibrary(t *testing.T) {
 	edited := []byte("library;\n")
 	lang := grammars.DartLanguage()
 	p := gts.NewParser(lang)
-	p.SetAdmissionCandidateRoute(false)
 	old, err := p.Parse(source)
 	if err != nil {
 		t.Fatal(err)
@@ -264,7 +255,6 @@ func TestIncrementalCReuseEOFInvalidatesHTTPSections(t *testing.T) {
 	edited := append(append([]byte(nil), source...), '\n')
 	lang := grammars.HttpLanguage()
 	p := gts.NewParser(lang)
-	p.SetAdmissionCandidateRoute(false)
 	old, err := p.Parse(source)
 	if err != nil {
 		t.Fatal(err)
@@ -339,7 +329,6 @@ func TestIncrementalCReuseReceiptEOFMatchesFresh(t *testing.T) {
 				t.Run(fmt.Sprint(index), func(t *testing.T) {
 					lang := grammars.DetectLanguageByName(langName).Language()
 					p := gts.NewParser(lang)
-					p.SetAdmissionCandidateRoute(false)
 					base := bytes.TrimSuffix(source, []byte{'\n'})
 					old, err := p.Parse(base)
 					if err != nil {
@@ -405,7 +394,6 @@ func TestIncrementalCReuse137K(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			source, edited, edit, lang := cReuseFixture(t, name)
 			p := gts.NewParser(lang)
-			p.SetAdmissionCandidateRoute(false)
 			cLang, err := COracleLanguage(name)
 			if err != nil {
 				t.Fatal(err)
@@ -452,7 +440,7 @@ func TestIncrementalCReuse137K(t *testing.T) {
 				if got.SHA256 != want.SHA256 || got.SHA256 != cDigest {
 					t.Fatalf("step=%d incremental=%s fresh=%s C=%s", step, got.SHA256, want.SHA256, cDigest)
 				}
-				t.Logf("COUNTERS language=%s bytes=%d source=%x step=%d tokens=%d nodes=%d reused_subtrees=%d reused_bytes=%d mismatch=%d fallback=%s", name, len(to), sha256.Sum256(from), step, profile.TokensConsumed, profile.NewNodesAllocated, profile.ReusedSubtrees, profile.ReusedBytes, profile.ReuseObservedPreGotoStateMismatch, profile.ReuseUnsupportedReason)
+				t.Logf("COUNTERS language=%s bytes=%d source=%x step=%d tokens=%d nodes=%d reused_subtrees=%d reused_bytes=%d fallback=%s", name, len(to), sha256.Sum256(from), step, profile.TokensConsumed, profile.NewNodesAllocated, profile.ReusedSubtrees, profile.ReusedBytes, profile.ReuseUnsupportedReason)
 				fresh.Release()
 				ct.Close()
 				old.Release()
@@ -476,7 +464,6 @@ func TestIncrementalCReuseKeywordBoundary(t *testing.T) {
 			edited[at] = 'x'
 			lang := grammars.DetectLanguageByName(tc.name).Language()
 			p := gts.NewParser(lang)
-			p.SetAdmissionCandidateRoute(false)
 			old, err := p.Parse(source)
 			if err != nil {
 				t.Fatal(err)
@@ -547,7 +534,6 @@ func benchmarkIncrementalCReuse(b *testing.B, name string, size int) {
 			b.SetBytes(int64(len(source)))
 			if engine == "Go" {
 				p := gts.NewParser(lang)
-				p.SetAdmissionCandidateRoute(false)
 				tree, err := p.Parse(source)
 				if err != nil {
 					b.Fatal(err)

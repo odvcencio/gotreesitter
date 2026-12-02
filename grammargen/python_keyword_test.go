@@ -184,27 +184,6 @@ func TestPythonGeneratedBooleanKeywordsAreLeafTokens(t *testing.T) {
 	}
 }
 
-func TestPythonGeneratedLanguageEnablesCRecoveryCostCompetitionByDefault(t *testing.T) {
-	gram := loadPythonGrammarJSONForTest(t)
-	lang, err := GenerateLanguage(gram)
-	if err != nil {
-		t.Fatalf("GenerateLanguage failed: %v", err)
-	}
-	if !lang.CRecoveryCostCompetitionCapable {
-		t.Fatal("generated Python language did not mark C recovery capability")
-	}
-	if lang.CRecoveryCostCompetitionEnabledByDefault {
-		t.Fatal("generated Python language default-certified before scanner lex-state attachment")
-	}
-	adaptExternalScanner(grammars.PythonLanguage(), lang)
-	if !lang.CRecoveryCostCompetitionEnabledByDefault {
-		t.Fatal("generated Python language was not default-certified after scanner lex-state attachment")
-	}
-	if !parserCRecoveryEnabledForTest(gotreesitter.NewParser(lang)) {
-		t.Fatal("generated Python language did not enable C recovery in parser")
-	}
-}
-
 func TestPythonGeneratedLanguageMarksImportedRepeatAux(t *testing.T) {
 	gram := loadPythonGrammarJSONForTest(t)
 

@@ -251,7 +251,7 @@ func TestSwiftUnsafeLargeWitnessKeepsDigestAfterPooledRecoveryControl(t *testing
 		t.Fatalf("parse for-range control after the large witness: %v", err)
 	}
 	defer controlAgain.Release()
-	if got := controlAgain.ParseRuntime().CRecoverEOFFallbacks; got != 0 {
-		t.Fatalf("EOF fallback count leaked into the next parse: %d", got)
+	if controlAgain.RootNode().HasError() {
+		t.Fatalf("for-range control had error after large witness")
 	}
 }

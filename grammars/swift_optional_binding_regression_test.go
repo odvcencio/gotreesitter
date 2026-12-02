@@ -31,7 +31,6 @@ func TestSwiftOptionalBindingActionSelection(t *testing.T) {
 			} {
 				t.Run(route.name, func(t *testing.T) {
 					parser := gotreesitter.NewParser(lang)
-					parser.SetAdmissionCandidateRoute(route.compact)
 					tree, err := parser.Parse([]byte(test.source))
 					if err != nil {
 						t.Fatalf("parse Swift source: %v", err)

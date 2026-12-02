@@ -6,7 +6,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"fmt"
-	"github.com/odvcencio/gotreesitter/internal/frozengo"
+	"github.com/odvcencio/gotreesitter/grammars"
 	"testing"
 
 	gts "github.com/odvcencio/gotreesitter"
@@ -62,9 +62,8 @@ func TestGoCognociente137KiBTopEditLockedC(t *testing.T) {
 						{name: "delete", source: deleted, oldEnd: site + 1, newEnd: site, wantHasError: true},
 					} {
 						t.Run(change.name, func(t *testing.T) {
-							language := frozengo.Language()
+							language := grammars.GoLanguage()
 							parser := gts.NewParser(language)
-							parser.SetAdmissionCandidateRoute(route.candidate)
 							old, err := parser.Parse(source)
 							if err != nil {
 								t.Fatalf("initial Go parse: %v", err)
@@ -134,7 +133,6 @@ func TestGoCognociente137KiBTopEditLockedC(t *testing.T) {
 							}
 							defer cFresh.Close()
 							freshParser := gts.NewParser(language)
-							freshParser.SetAdmissionCandidateRoute(route.candidate)
 							fresh, err := freshParser.Parse(change.source)
 							if err != nil {
 								t.Fatalf("independent fresh Go parse: %v", err)
@@ -215,7 +213,7 @@ func cognocienteGo137KiBSource() []byte {
 
 // These small witnesses pin the lexer boundary separately from the full edit.
 func TestGoMalformedDeclarationPrefixLockedC(t *testing.T) {
-	language := frozengo.Language()
+	language := grammars.GoLanguage()
 	cLanguage := loadCanonicalGoCLanguage(t)
 	for _, body := range []string{":= a + b", ":= a + b\nfmt.Println(\"f0\", x)\nreturn x", ":= 1", ": a + b", "= a + b"} {
 		t.Run(fmt.Sprintf("%q", body), func(t *testing.T) {
@@ -261,7 +259,7 @@ func TestGoAssignmentTargetEdits16SitesLockedC(t *testing.T) {
 	if len(sites) < 16 {
 		t.Fatal("assignment witness has fewer than 16 distinct sites")
 	}
-	language := frozengo.Language()
+	language := grammars.GoLanguage()
 	cLanguage := loadCanonicalGoCLanguage(t)
 	for _, kind := range []string{"insert", "replace", "delete"} {
 		for site := 0; site < 16; site++ {

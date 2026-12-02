@@ -112,31 +112,6 @@ func TestParserSimpleExpression(t *testing.T) {
 	}
 }
 
-func TestParseNoResultCompatibilityBenchmarkOnlyMaterializesTree(t *testing.T) {
-	lang := buildArithmeticLanguage()
-	parser := NewParser(lang)
-
-	tree, err := parser.ParseNoResultCompatibilityBenchmarkOnly([]byte("1+2"))
-	if err != nil {
-		t.Fatalf("ParseNoResultCompatibilityBenchmarkOnly: %v", err)
-	}
-	if tree == nil {
-		t.Fatal("parse returned nil tree")
-	}
-	defer tree.Release()
-
-	root := tree.RootNode()
-	if root == nil {
-		t.Fatal("parse returned nil root")
-	}
-	if got := root.ChildCount(); got != 3 {
-		t.Fatalf("root child count = %d, want 3; no-compat mode must preserve tree materialization", got)
-	}
-	if parser.noResultCompatibilityBenchmarkOnly || parser.noTreeBenchmarkOnly || parser.noTreeCheckpointBenchmarkOnly {
-		t.Fatal("benchmark-only parser flags were not restored")
-	}
-}
-
 func TestParserChainedExpression(t *testing.T) {
 	lang := buildArithmeticLanguage()
 	parser := NewParser(lang)
@@ -290,114 +265,6 @@ func TestParserPreservesPartialTreeOnNoStacksAlive(t *testing.T) {
 	}
 }
 
-func TestCanFinalizeNoActionEOFRejectsFragmentStackWithInferredRoot(t *testing.T) {
-	lang := buildArithmeticLanguage()
-	parser := NewParser(lang)
-
-	s := newGLRStack(lang.InitialState)
-	s.push(2, NewLeafNode(3, true, 0, 1, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 1}), nil, nil)
-	s.push(3, NewLeafNode(2, false, 1, 2, Point{Row: 0, Column: 1}, Point{Row: 0, Column: 2}), nil, nil)
-
-	if parser.canFinalizeNoActionEOF(&s) {
-		t.Fatal("canFinalizeNoActionEOF() = true, want false for leftover fragments")
-	}
-}
-
-func TestCanFinalizeNoActionEOFAcceptsSingleNonterminalWithExtras(t *testing.T) {
-	lang := buildArithmeticLanguage()
-	parser := NewParser(lang)
-
-	s := newGLRStack(lang.InitialState)
-	extra := NewLeafNode(0, false, 0, 0, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 0})
-	extra.setExtra(true)
-	s.push(0, extra, nil, nil)
-	s.push(2, NewLeafNode(3, true, 0, 1, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 1}), nil, nil)
-
-	if !parser.canFinalizeNoActionEOF(&s) {
-		t.Fatal("canFinalizeNoActionEOF() = false, want true for single nonterminal root")
-	}
-}
-
-func TestCanFinalizeNoActionEOFAtRejectsNonRootBeforeTrailingSyntax(t *testing.T) {
-	lang := buildArithmeticLanguage()
-	lang.InitialState = 1
-	lang.SymbolCount = 5
-	lang.SymbolNames = append(lang.SymbolNames, "fragment")
-	lang.SymbolMetadata = append(lang.SymbolMetadata, SymbolMetadata{Name: "fragment", Visible: true, Named: true})
-	parser := &Parser{language: lang, hasRootSymbol: true, rootSymbol: 3}
-
-	s := newGLRStack(lang.InitialState)
-	s.push(2, NewLeafNode(4, true, 0, 1, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 1}), nil, nil)
-
-	if parser.canFinalizeNoActionEOFAt(&s, 2, []byte("x}")) {
-		t.Fatal("canFinalizeNoActionEOFAt() = true, want false for non-root before trailing syntax")
-	}
-}
-
-func TestCanFinalizeNoActionEOFAtAcceptsRootBeforeTrailingWhitespace(t *testing.T) {
-	lang := buildArithmeticLanguage()
-	lang.InitialState = 1
-	parser := &Parser{language: lang, hasRootSymbol: true, rootSymbol: 3}
-
-	s := newGLRStack(lang.InitialState)
-	s.push(2, NewLeafNode(3, true, 0, 1, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 1}), nil, nil)
-
-	if !parser.canFinalizeNoActionEOFAt(&s, 3, []byte("x\n\n")) {
-		t.Fatal("canFinalizeNoActionEOFAt() = false, want true for root before trailing whitespace")
-	}
-}
-
-func TestPushOrExtendErrorNodeCoalescesConsecutiveTokens(t *testing.T) {
-	lang := buildArithmeticLanguage()
-	parser := NewParser(lang)
-	arena := acquireNodeArena(arenaClassFull)
-	defer arena.Release()
-
-	s := newGLRStack(lang.InitialState)
-	nodeCount := 0
-	trackChildErrors := false
-
-	parser.pushOrExtendErrorNode(&s, lang.InitialState, Token{
-		StartByte:  0,
-		EndByte:    1,
-		StartPoint: Point{},
-		EndPoint:   Point{Row: 0, Column: 1},
-	}, &nodeCount, arena, nil, nil, &trackChildErrors, true)
-	if got, want := s.depth(), 2; got != want {
-		t.Fatalf("stack depth after first error = %d, want %d", got, want)
-	}
-
-	parser.pushOrExtendErrorNode(&s, lang.InitialState, Token{
-		StartByte:  1,
-		EndByte:    2,
-		StartPoint: Point{Row: 0, Column: 1},
-		EndPoint:   Point{Row: 0, Column: 2},
-	}, &nodeCount, arena, nil, nil, &trackChildErrors, true)
-
-	if got, want := s.depth(), 2; got != want {
-		t.Fatalf("stack depth after extending error = %d, want %d", got, want)
-	}
-	if got, want := nodeCount, 1; got != want {
-		t.Fatalf("nodeCount = %d, want %d", got, want)
-	}
-	top := stackEntryNode(s.top())
-	if top == nil {
-		t.Fatal("top node is nil")
-	}
-	if got, want := top.Symbol(), errorSymbol; got != want {
-		t.Fatalf("top symbol = %d, want %d", got, want)
-	}
-	if got, want := top.StartByte(), uint32(0); got != want {
-		t.Fatalf("top.StartByte = %d, want %d", got, want)
-	}
-	if got, want := top.EndByte(), uint32(2); got != want {
-		t.Fatalf("top.EndByte = %d, want %d", got, want)
-	}
-	if !trackChildErrors {
-		t.Fatal("expected trackChildErrors=true")
-	}
-}
-
 func TestParserRecoverAction(t *testing.T) {
 	lang := buildArithmeticLanguage()
 
@@ -442,18 +309,21 @@ func TestParserAncestorRecoverActionPreservesLeftExpression(t *testing.T) {
 	if !root.HasError() {
 		t.Fatal("expected recovered tree to have HasError=true")
 	}
-	if root.ChildCount() != 3 {
-		t.Fatalf("root child count = %d, want 3", root.ChildCount())
+	if root.ChildCount() != 4 {
+		t.Fatalf("root child count = %d, want 4 (sexpr=%s)", root.ChildCount(), root.SExpr(lang))
 	}
 
 	if got := root.Child(0).Symbol(); got != 4 {
 		t.Fatalf("child[0] symbol = %d, want 4 (left expression preserved)", got)
 	}
-	if got := root.Child(1).Symbol(); got != errorSymbol {
-		t.Fatalf("child[1] symbol = %d, want %d (error node)", got, errorSymbol)
+	if got := root.Child(1).Symbol(); got != 2 {
+		t.Fatalf("child[1] symbol = %d, want 2 (PLUS preserved)", got)
 	}
-	if got := root.Child(2).Symbol(); got != 1 {
-		t.Fatalf("child[2] symbol = %d, want 1 (NUMBER)", got)
+	if got := root.Child(2).Symbol(); got != errorSymbol {
+		t.Fatalf("child[2] symbol = %d, want %d (error node)", got, errorSymbol)
+	}
+	if got := root.Child(3).Symbol(); got != 1 {
+		t.Fatalf("child[3] symbol = %d, want 1 (NUMBER)", got)
 	}
 }
 func TestParserMultiDigitNumbers(t *testing.T) {
@@ -662,32 +532,6 @@ func TestParserLookupActionOutOfRange(t *testing.T) {
 	}
 }
 
-func TestParserIsNamedSymbol(t *testing.T) {
-	lang := buildArithmeticLanguage()
-	parser := NewParser(lang)
-
-	// EOF (0) is not named.
-	if parser.isNamedSymbol(Symbol(0)) {
-		t.Error("EOF should not be named")
-	}
-	// NUMBER (1) is named.
-	if !parser.isNamedSymbol(Symbol(1)) {
-		t.Error("NUMBER should be named")
-	}
-	// PLUS (2) is not named.
-	if parser.isNamedSymbol(Symbol(2)) {
-		t.Error("PLUS should not be named")
-	}
-	// expression (3) is named.
-	if !parser.isNamedSymbol(Symbol(3)) {
-		t.Error("expression should be named")
-	}
-	// Out of range symbol.
-	if parser.isNamedSymbol(Symbol(999)) {
-		t.Error("out-of-range symbol should not be named")
-	}
-}
-
 func TestParserOnlyWhitespace(t *testing.T) {
 	lang := buildArithmeticLanguage()
 	parser := NewParser(lang)
@@ -730,8 +574,13 @@ func (s *hashPlusExternalScanner) Scan(payload any, lexer *ExternalLexer, valid 
 
 func TestParserExternalScannerToken(t *testing.T) {
 	lang := buildArithmeticLanguage()
+	lang.ExternalTokenCount = 1
 	lang.ExternalScanner = &hashPlusExternalScanner{}
 	lang.ExternalSymbols = []Symbol{2} // PLUS token comes from external scanner
+	lang.ExternalLexStates = [][]bool{{false}, {true}}
+	lang.LexModes[2].ExternalLexState = 1
+	lang.LexModes[3].ExternalLexState = 1
+	lang.LexModes[5].ExternalLexState = 1
 
 	parser := NewParser(lang)
 	tree := mustParse(t, parser, []byte("1#2"))

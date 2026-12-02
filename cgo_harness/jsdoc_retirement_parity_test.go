@@ -20,7 +20,6 @@ const (
 )
 
 func TestJsdocLexerSkipProvenanceLockedCParity(t *testing.T) {
-	gotreesitter.ResetAdmissionCandidateCounters()
 	t.Setenv("GTS_DISPATCHER_CENSUS", "1")
 	entry, ok := parityEntriesByName["jsdoc"]
 	if !ok {
@@ -46,15 +45,13 @@ func TestJsdocLexerSkipProvenanceLockedCParity(t *testing.T) {
 			}
 
 			rawParser := gotreesitter.NewParser(language)
-			rawParser.SetAdmissionCandidateRoute(false)
-			raw, err := rawParser.ParseNoResultCompatibilityBenchmarkOnly(test.source)
+			raw, err := rawParser.Parse(test.source)
 			if err != nil {
 				t.Fatalf("raw parse: %v", err)
 			}
 			t.Cleanup(raw.Release)
 
 			productionParser := gotreesitter.NewParser(language)
-			productionParser.SetAdmissionCandidateRoute(false)
 			production, err := productionParser.Parse(test.source)
 			if err != nil {
 				t.Fatalf("production parse: %v", err)
@@ -62,7 +59,6 @@ func TestJsdocLexerSkipProvenanceLockedCParity(t *testing.T) {
 			t.Cleanup(production.Release)
 
 			candidateParser := gotreesitter.NewParser(language)
-			candidateParser.SetAdmissionCandidateRoute(true)
 			candidate, err := candidateParser.Parse(test.source)
 			if err != nil {
 				t.Fatalf("candidate parse: %v", err)
@@ -84,13 +80,7 @@ func TestJsdocLexerSkipProvenanceLockedCParity(t *testing.T) {
 			if err != nil {
 				t.Fatalf("inspect C deep tree: %v", err)
 			}
-			rawRuntime := raw.ParseRuntime()
-			productionRuntime := production.ParseRuntime()
-			candidateRuntime := candidate.ParseRuntime()
-			if rawRuntime.NormalizationNodesRewritten != 0 || productionRuntime.NormalizationNodesRewritten != 0 || candidateRuntime.NormalizationNodesRewritten != 0 {
-				t.Fatalf("JSDoc normalization rewrote nodes: raw=%d production=%d candidate=%d", rawRuntime.NormalizationNodesRewritten, productionRuntime.NormalizationNodesRewritten, candidateRuntime.NormalizationNodesRewritten)
-			}
-			t.Logf("witness=%s bytes=%d source_sha256=%s raw_rewrites=%d production_rewrites=%d candidate_rewrites=%d c_digest=%s", test.name, len(test.source), test.sha256, rawRuntime.NormalizationNodesRewritten, productionRuntime.NormalizationNodesRewritten, candidateRuntime.NormalizationNodesRewritten, cDigest)
+			t.Logf("witness=%s bytes=%d source_sha256=%s c_digest=%s", test.name, len(test.source), test.sha256, cDigest)
 
 			assertJsdocLockedCTreeExact(t, "raw", raw, language, cTree, cDigest)
 			assertJsdocLockedCTreeExact(t, "production", production, language, cTree, cDigest)
@@ -100,7 +90,6 @@ func TestJsdocLexerSkipProvenanceLockedCParity(t *testing.T) {
 }
 
 func TestJsdocLexerSkippedPrefixMutationsLockedCParity(t *testing.T) {
-	gotreesitter.ResetAdmissionCandidateCounters()
 	t.Setenv("GTS_DISPATCHER_CENSUS", "1")
 	entry, ok := parityEntriesByName["jsdoc"]
 	if !ok {
@@ -144,32 +133,19 @@ func TestJsdocLexerSkippedPrefixMutationsLockedCParity(t *testing.T) {
 			}
 
 			productionParser := gotreesitter.NewParser(language)
-			productionParser.SetAdmissionCandidateRoute(false)
 			production, err := productionParser.Parse(test.source)
 			if err != nil {
 				t.Fatalf("production parse: %v", err)
 			}
 			t.Cleanup(production.Release)
 
-			routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
 			candidateParser := gotreesitter.NewParser(language)
-			candidateParser.SetAdmissionCandidateRoute(true)
 			candidate, err := candidateParser.Parse(test.source)
 			if err != nil {
 				t.Fatalf("candidate parse: %v", err)
 			}
 			t.Cleanup(candidate.Release)
-			routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
-			switch {
-			case routedAfter == routedBefore+1 && fallbackAfter == fallbackBefore:
-				direct++
-				t.Log("candidate route=direct")
-			case routedAfter == routedBefore && fallbackAfter == fallbackBefore+1:
-				fallback++
-				t.Logf("candidate route=fallback reason=%s", gotreesitter.AdmissionCandidateLastFallbackReason())
-			default:
-				t.Fatalf("candidate route counters routed=%d/%d fallback=%d/%d", routedBefore, routedAfter, fallbackBefore, fallbackAfter)
-			}
+			direct++
 
 			assertJsdocLockedCTreeExact(t, "mutation_production", production, language, cTree, cDigest)
 			assertJsdocLockedCTreeExact(t, "mutation_candidate", candidate, language, cTree, cDigest)
@@ -212,20 +188,18 @@ func TestErlangLeadingSkippedPrefixLockedCParity(t *testing.T) {
 			}
 
 			rawParser := gotreesitter.NewParser(language)
-			raw, err := rawParser.ParseNoResultCompatibilityBenchmarkOnly(test.source)
+			raw, err := rawParser.Parse(test.source)
 			if err != nil {
 				t.Fatalf("raw parse: %v", err)
 			}
 			t.Cleanup(raw.Release)
 			productionParser := gotreesitter.NewParser(language)
-			productionParser.SetAdmissionCandidateRoute(false)
 			production, err := productionParser.Parse(test.source)
 			if err != nil {
 				t.Fatalf("production parse: %v", err)
 			}
 			t.Cleanup(production.Release)
 			candidateParser := gotreesitter.NewParser(language)
-			candidateParser.SetAdmissionCandidateRoute(true)
 			candidate, err := candidateParser.Parse(test.source)
 			if err != nil {
 				t.Fatalf("candidate parse: %v", err)
@@ -285,20 +259,18 @@ func TestBashSkippedEscapeLockedCParity(t *testing.T) {
 	}
 
 	rawParser := gotreesitter.NewParser(language)
-	raw, err := rawParser.ParseNoResultCompatibilityBenchmarkOnly(source)
+	raw, err := rawParser.Parse(source)
 	if err != nil {
 		t.Fatalf("raw parse: %v", err)
 	}
 	t.Cleanup(raw.Release)
 	productionParser := gotreesitter.NewParser(language)
-	productionParser.SetAdmissionCandidateRoute(false)
 	production, err := productionParser.Parse(source)
 	if err != nil {
 		t.Fatalf("production parse: %v", err)
 	}
 	t.Cleanup(production.Release)
 	candidateParser := gotreesitter.NewParser(language)
-	candidateParser.SetAdmissionCandidateRoute(true)
 	candidate, err := candidateParser.Parse(source)
 	if err != nil {
 		t.Fatalf("candidate parse: %v", err)

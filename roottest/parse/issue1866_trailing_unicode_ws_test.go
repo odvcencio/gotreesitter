@@ -127,7 +127,6 @@ func TestIssue1866TrailingUnicodeWhitespaceLegacyMatchesCore(t *testing.T) {
 
 			// Measure legacy route (SetAdmissionCandidateRoute(false)).
 			legacyParser := gts.NewParser(tc.lang)
-			legacyParser.SetAdmissionCandidateRoute(false)
 			legacyTree, err := legacyParser.Parse(src)
 			if err != nil {
 				t.Fatalf("legacy parse error: %v", err)
@@ -290,7 +289,6 @@ func TestIssue1866GrammargenTrailingUnicodeWhitespaceExtras(t *testing.T) {
 			{"x;\u00a0x;\u00a0", 0, 8, "(program (expression_statement (identifier)) (expression_statement (identifier)))"},
 		} {
 			p := gts.NewParser(jsLang)
-			p.SetAdmissionCandidateRoute(false)
 			tree, err := p.Parse([]byte(tc.src))
 			if err != nil || tree == nil {
 				t.Fatalf("legacy parse failed %q: %v", tc.src, err)

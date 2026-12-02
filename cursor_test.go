@@ -37,9 +37,9 @@ func TestTreeCursorCoreInheritedFieldUnderExtra(t *testing.T) {
 	conv := &ccoreConv{fs: view, conv: tables, arena: a}
 	inherited := conv.hiddenInheritedField(1, 1, view.Extra(3), 0, 0)
 	secondField := conv.ownField(1, 1)
-	first := NewLeafNode(1, true, 0, 1, Point{}, Point{Column: 1})
-	second := NewLeafNode(1, true, 1, 2, Point{Column: 1}, Point{Column: 2})
-	root := newParentNode(a, 2, true, []*Node{first, second}, []FieldID{inherited, secondField}, 0)
+	first := newTestLeafNode(1, true, 0, 1, Point{}, Point{Column: 1})
+	second := newTestLeafNode(1, true, 1, 2, Point{Column: 1}, Point{Column: 2})
+	root := newParentNodeInArena(a, 2, true, []*Node{first, second}, []FieldID{inherited, secondField}, 0)
 	conv.fids = []FieldID{inherited, secondField}
 	conv.cfids = []FieldID{0, secondField}
 	conv.recordFieldAnswers(root, 1, 0, 2)
@@ -59,7 +59,7 @@ func TestTreeCursorCoreInheritedFieldUnderExtra(t *testing.T) {
 	viewRoot.ownerArena, viewRoot.childIndex = viewArena, compactViewChildIndex
 	backing := &inheritedFieldTestBacking{childrenList: []*Node{first, second}, lookup: root.ChildByFieldName("name", tree.language)}
 	viewArena.views = backing
-	viewTree := &Tree{root: &viewRoot, arena: viewArena, language: tree.language, resultCompatibilityApplied: true}
+	viewTree := &Tree{root: &viewRoot, arena: viewArena, language: tree.language}
 	for _, byName := range []bool{false, true} {
 		vc, ec := NewTreeCursorFromTree(viewTree), NewTreeCursorFromTree(tree)
 		var vr, er bool
@@ -647,10 +647,10 @@ func TestTreeCursorGotoFirstChildForByteExactBoundary(t *testing.T) {
 }
 
 func buildMultiRowCursorTree() *Tree {
-	c0 := NewLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
-	c1 := NewLeafNode(Symbol(2), true, 4, 8, Point{Row: 1, Column: 0}, Point{Row: 1, Column: 4})
-	c2 := NewLeafNode(Symbol(3), true, 9, 14, Point{Row: 2, Column: 0}, Point{Row: 2, Column: 5})
-	root := NewParentNode(Symbol(4), true, []*Node{c0, c1, c2}, []FieldID{0, 0, 0}, 0)
+	c0 := newTestLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
+	c1 := newTestLeafNode(Symbol(2), true, 4, 8, Point{Row: 1, Column: 0}, Point{Row: 1, Column: 4})
+	c2 := newTestLeafNode(Symbol(3), true, 9, 14, Point{Row: 2, Column: 0}, Point{Row: 2, Column: 5})
+	root := newTestParentNode(Symbol(4), true, []*Node{c0, c1, c2}, []FieldID{0, 0, 0}, 0)
 	return NewTree(root, []byte("aaa\nbbbb\nccccc"), nil)
 }
 
@@ -672,11 +672,11 @@ func TestTreeCursorGotoFirstChildForPointMultiRow(t *testing.T) {
 }
 
 func TestTreeCursorGotoParentThenGotoNextSibling(t *testing.T) {
-	leafA := NewLeafNode(Symbol(1), true, 0, 1, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 1})
-	leafB := NewLeafNode(Symbol(2), true, 1, 2, Point{Row: 0, Column: 1}, Point{Row: 0, Column: 2})
-	child0 := NewParentNode(Symbol(3), true, []*Node{leafA}, []FieldID{0}, 0)
-	child1 := NewParentNode(Symbol(4), true, []*Node{leafB}, []FieldID{0}, 0)
-	root := NewParentNode(Symbol(5), true, []*Node{child0, child1}, []FieldID{0, 0}, 0)
+	leafA := newTestLeafNode(Symbol(1), true, 0, 1, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 1})
+	leafB := newTestLeafNode(Symbol(2), true, 1, 2, Point{Row: 0, Column: 1}, Point{Row: 0, Column: 2})
+	child0 := newTestParentNode(Symbol(3), true, []*Node{leafA}, []FieldID{0}, 0)
+	child1 := newTestParentNode(Symbol(4), true, []*Node{leafB}, []FieldID{0}, 0)
+	root := newTestParentNode(Symbol(5), true, []*Node{child0, child1}, []FieldID{0, 0}, 0)
 	tree := NewTree(root, []byte("ab"), nil)
 	c := NewTreeCursorFromTree(tree)
 
@@ -945,18 +945,6 @@ func BenchmarkWalkDFS(b *testing.B) {
 func arithmeticCoreView(t *testing.T, src string) *Tree {
 	t.Helper()
 	lang := buildArithmeticLanguage()
-	lang.InitialState = 1
-	lang.StateCount++
-	lang.ParseTable = append([][]uint16{make([]uint16, lang.SymbolCount)}, lang.ParseTable...)
-	lang.LexModes = append([]LexMode{{}}, lang.LexModes...)
-	for i := range lang.ParseActions {
-		for j := range lang.ParseActions[i].Actions {
-			a := &lang.ParseActions[i].Actions[j]
-			if a.Type == ParseActionShift {
-				a.State++
-			}
-		}
-	}
 	ccoreTablesMu.Lock()
 	st := ccoreLanguageTablesForLocked(lang)
 	ccoreTablesMu.Unlock()

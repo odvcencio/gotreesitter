@@ -90,7 +90,6 @@ func BenchmarkSelfParseWarmReuse(b *testing.B) {
 				tree, _ := parser.Parse(src)
 				_ = tree
 			}
-			// Note: DrainArenaPools is from PR #25; this benchmark intentionally
 			// calls something equivalent if we've merged it. Skip-check if not.
 			// For now we rely on automatic pool churn.
 			runtime.GC()
@@ -120,8 +119,6 @@ func BenchmarkSelfParseWarmReuse(b *testing.B) {
 // and TestGSSNodeHashPooledFallbackRealPHPTransientErrorChain below are the
 // tests that actually exercise those two pooled fallback paths.
 func TestArenaGCRetentionAfterRelease(t *testing.T) {
-	gotreesitter.DrainArenaPools()
-	t.Cleanup(gotreesitter.DrainArenaPools)
 	// Earlier tests can retain decoded grammar blobs in the package cache.
 	// Those blobs do not belong to this arena test. Purge the cache before the
 	// baseline so the limit measures this parse lifecycle.

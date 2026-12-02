@@ -3,18 +3,11 @@
 package grammarruntime
 
 import (
-	"crypto/sha256"
 	"encoding/binary"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
-
-// scalaExternalScannerLocalPortSHA256 identifies the marked scanner port.
-// A focused test requires an identity update when the implementation changes.
-const scalaExternalScannerLocalPortSHA256 = "c012027bb5f43abea4d05c80192535951bbf441bcf9eb4361ad1d8edc4168b05"
-
-// SCALA_EXTERNAL_SCANNER_LOCAL_PORT_BEGIN
 
 // External token indexes for the Scala grammar. Order must mirror the
 // upstream externals array in src/grammar.json exactly: tree-sitter couples
@@ -154,21 +147,13 @@ var scalaExternalScannerSpec = ExternalScannerSpec{
 
 func init() {
 	RegisterExternalScannerSpec(scalaExternalScannerSpec)
-	// Checked against the pinned C scanner (cgo_harness scandiff); no mode. The built-in
-	// runtime profile wraps the raw scanner, so the core can see either type.
+	// Checked against the pinned C scanner (cgo_harness scandiff); no mode.
 	scanmode.RegisterScanner(ScalaExternalScanner{}, (*scalaState)(nil), false, func(v any) (any, []byte, bool) {
 		s := v.(ScalaExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scalaScannerKey(s), true
 	}, func(left, right any) bool {
 		return scalaSameConfig(left.(ScalaExternalScanner), right.(ScalaExternalScanner))
-	})
-	scanmode.RegisterScanner(scalaCertifiedExternalScanner{}, (*scalaState)(nil), false, func(v any) (any, []byte, bool) {
-		s := v.(scalaCertifiedExternalScanner)
-		s.externalToToken = append([]int(nil), s.externalToToken...)
-		return s, append([]byte{1}, scalaScannerKey(s.ScalaExternalScanner)...), true
-	}, func(left, right any) bool {
-		return scalaSameConfig(left.(scalaCertifiedExternalScanner).ScalaExternalScanner, right.(scalaCertifiedExternalScanner).ScalaExternalScanner)
 	})
 }
 
@@ -234,43 +219,17 @@ func (ScalaExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Langua
 	return scanner
 }
 
-func (s ScalaExternalScanner) externalScannerForExactRuntimeProfile() gotreesitter.ExternalScanner {
-	return scalaCertifiedExternalScanner{ScalaExternalScanner: s}
-}
-
-type scalaCertifiedExternalScanner struct {
-	ScalaExternalScanner
-}
-
 const (
 	// scalaScannerCheckpointHeader is the five int16 fields that C writes before
 	// the indent entries; scalaScannerCTargetBuffer is C's
 	// TREE_SITTER_SERIALIZATION_BUFFER_SIZE.
-	scalaScannerCheckpointHeader   = 10
-	scalaScannerCTargetBuffer      = 1024
-	scalaExternalScannerABIVersion = "gotreesitter/scala-external-scanner/v2"
-	scalaExternalScannerSemantics  = "state=indents,last-indentation-size,last-newline-count,last-column,last-char,after-colon-eol;codec=c-layout-le-v1;failure=eager-restore;error-tree=reject"
+	scalaScannerCheckpointHeader = 10
+	scalaScannerCTargetBuffer    = 1024
 )
 
-func (s scalaCertifiedExternalScanner) CheckpointIdentity() (gotreesitter.ExternalScannerCheckpointIdentity, bool) {
-	if !s.grammarIdentityPresent {
-		return gotreesitter.ExternalScannerCheckpointIdentity{}, false
-	}
-	return gotreesitter.ExternalScannerCheckpointIdentity{
-		Scanner: append([]byte(nil), scalaExternalScannerIdentity[:]...),
-		Grammar: append([]byte(nil), s.grammarBlobSHA256[:]...),
-	}, true
-}
-
-// Scala permits the checkpoint-authenticated token-invariant leaf fast path.
-// Keep general subtree reuse closed. Interpolation and layout edits can
-// invalidate reduction ownership even when every serialized scanner
-// checkpoint matches.
-func (scalaCertifiedExternalScanner) SupportsIncrementalReuse() bool { return false }
-
-func (scalaCertifiedExternalScanner) SupportsIncrementalReuseFromErrorTree() bool { return false }
-
-func (scalaCertifiedExternalScanner) UsesExternalScannerCheckpoints() bool { return true }
+// ScalaExternalScanner opts out of the legacy external-scanner certification
+// flag in docs/external-scanners.md until PR-RC-7 removes the matrix.
+func (ScalaExternalScanner) SupportsIncrementalReuse() bool { return false }
 
 func (s ScalaExternalScanner) symbolTable() *[scaTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([scaTokenCount]gotreesitter.Symbol{}) {
@@ -2070,13 +2029,3 @@ func scaScanImpl(
 
 	return false, -1
 }
-
-// SCALA_EXTERNAL_SCANNER_LOCAL_PORT_END
-
-var scalaExternalScannerIdentity = sha256.Sum256([]byte(
-	scalaExternalScannerABIVersion + "\x00" +
-		"local-port=" + scalaExternalScannerLocalPortSHA256 + "\x00" +
-		scalaExternalScannerSpec.UpstreamRepo + "\x00" +
-		scalaExternalScannerSpec.UpstreamCommit + "\x00" +
-		scalaExternalScannerSemantics,
-))

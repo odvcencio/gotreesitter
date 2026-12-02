@@ -291,7 +291,6 @@ var b7KnownSeen = map[string]bool{}
 func b7CountCell(t *testing.T, lang, size, class string, gl *g.Language, cl *sitter.Language, from, to []byte, e *bindtest.Edit) {
 	// ours, through the public API
 	p := g.NewParser(gl)
-	p.SetAdmissionCandidateRoute(true)
 	tree, err := p.Parse(from)
 	if err != nil {
 		t.Fatal(err)
@@ -316,7 +315,6 @@ func b7CountCell(t *testing.T, lang, size, class string, gl *g.Language, cl *sit
 	tokOurs := next.ParseRuntime().TokensConsumed
 	// the present engine on the same edit (route off): the counters the base has; reported, not asserted
 	po := g.NewParser(gl)
-	po.SetAdmissionCandidateRoute(false)
 	offTree, err := po.Parse(from)
 	if err != nil {
 		t.Fatal(err)
@@ -469,7 +467,6 @@ func TestCcoreB7Timing(t *testing.T) {
 func b7Cell(t *testing.T, lang, size string, gl *g.Language, cp *sitter.Parser, pr b7Pair, rounds int, budget time.Duration) {
 	present := g.NewParser(gl)
 	ours := g.NewParser(gl)
-	ours.SetAdmissionCandidateRoute(true)
 	arms := []string{"present", "tree", "c"}
 	recs := map[string]*b7Rec{}
 	key := func(class, arm, part string) *b7Rec {
@@ -676,9 +673,7 @@ func b7Session(t *testing.T, lang string) {
 		t.Fatal(err)
 	}
 	p := g.NewParser(gl)
-	p.SetAdmissionCandidateRoute(true)
 	fp := g.NewParser(gl)
-	fp.SetAdmissionCandidateRoute(true)
 	src := b7Doc(lang, 32<<10)
 	cTree := cp.Parse(src, nil)
 	tree, err := p.Parse(src)

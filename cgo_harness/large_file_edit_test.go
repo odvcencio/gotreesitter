@@ -24,7 +24,6 @@ func BenchmarkLargeFileEdit(b *testing.B) {
 					b.SetBytes(int64(len(source)))
 					if implementation == "GoFirst" || implementation == "GoSecond" {
 						p := gts.NewParser(lang)
-						p.SetAdmissionCandidateRoute(false)
 						tree, err := p.Parse(source)
 						if err != nil {
 							b.Fatal(err)
@@ -94,7 +93,6 @@ func TestLargeFileEditInvariant(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			source, edited, edit, lang := cReuseFixtureAtSize(t, name, 1024*1024)
 			p := gts.NewParser(lang)
-			p.SetAdmissionCandidateRoute(false)
 			old, err := p.Parse(source)
 			if err != nil {
 				t.Fatal(err)
@@ -168,7 +166,7 @@ func TestLargeFileEditInvariant(t *testing.T) {
 				if next.ParseStopReason() != gts.ParseStopAccepted || root.HasError() || root.EndByte() != uint32(len(to)) {
 					t.Fatalf("step=%d stop=%s error=%t end=%d bytes=%d", step, next.ParseStopReason(), root.HasError(), root.EndByte(), len(to))
 				}
-				t.Logf("LARGE_EDIT language=%s bytes=%d source=%x step=%d digest=%s tokens=%d nodes=%d reused_subtrees=%d reused_bytes=%d edit_ns=%d reuse_ns=%d reparse_ns=%d arena_bytes=%d arena_baseline=%d fallback=%s", name, len(to), sha256.Sum256(to), step, got.SHA256, profile.TokensConsumed, profile.NewNodesAllocated, profile.ReusedSubtrees, profile.ReusedBytes, editNS, profile.ReuseCursorNanos, profile.ReparseNanos, profile.ArenaBytesAllocated, profile.ArenaBaselineBytes, profile.ReuseUnsupportedReason)
+				t.Logf("LARGE_EDIT language=%s bytes=%d source=%x step=%d digest=%s tokens=%d nodes=%d reused_subtrees=%d reused_bytes=%d edit_ns=%d reuse_ns=%d reparse_ns=%d arena_bytes=%d fallback=%s", name, len(to), sha256.Sum256(to), step, got.SHA256, profile.TokensConsumed, profile.NewNodesAllocated, profile.ReusedSubtrees, profile.ReusedBytes, editNS, profile.ReuseCursorNanos, profile.ReparseNanos, profile.ArenaBytesAllocated, profile.ReuseUnsupportedReason)
 				fresh.Release()
 				old.Release()
 				old = next
@@ -190,7 +188,6 @@ func TestLargeFileEditInvariant(t *testing.T) {
 func TestLargeFileEditStopControls(t *testing.T) {
 	source, edited, edit, lang := cReuseFixtureAtSize(t, "typescript", 1024*1024)
 	initial := gts.NewParser(lang)
-	initial.SetAdmissionCandidateRoute(false)
 	old, err := initial.Parse(source)
 	if err != nil {
 		t.Fatal(err)
@@ -209,7 +206,6 @@ func TestLargeFileEditStopControls(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			p := gts.NewParser(lang)
-			p.SetAdmissionCandidateRoute(false)
 			test.configure(p)
 			next, err := p.ParseIncremental(edited, old)
 			if err != nil {

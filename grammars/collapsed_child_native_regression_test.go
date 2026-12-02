@@ -11,7 +11,6 @@ import (
 )
 
 func TestCollapsedChildLedgerRealLanguagesNeedNoSafetyNetRewrite(t *testing.T) {
-	gotreesitter.ResetAdmissionCandidateCounters()
 	tests := []struct {
 		name           string
 		lang           func() *gotreesitter.Language
@@ -102,9 +101,6 @@ public class C { public C(){ super(); } void f(Account a, User u) { insert a; de
 	seenPairs := make(map[string]struct{}, 24)
 	for _, test := range tests {
 		lang := test.lang()
-		if lang.NativeResultCompatibility&gotreesitter.ResultCompatibilityNativeCollapsedChildren == 0 {
-			t.Fatalf("%s exact artifact omitted collapsed-child capability", test.name)
-		}
 		for parentName, want := range test.want {
 			parent, parentOK := collapsedChildRegressionSymbol(lang, parentName, true)
 			child, childOK := collapsedChildRegressionSymbol(lang, want.child, want.named)
@@ -125,46 +121,17 @@ public class C { public C(){ super(); } void f(Account a, User u) { insert a; de
 		t.Run(test.name, func(t *testing.T) {
 			lang := test.lang()
 			production := gotreesitter.NewParser(lang)
-			production.SetAdmissionCandidateRoute(false)
 			tree, err := production.Parse([]byte(test.src))
 			if err != nil {
 				t.Fatal(err)
 			}
 			assertCollapsedChildRouteTree(t, "production", tree, lang, test.want, test.allowChecks)
-			if tree.ParseRuntime().ForestFastPath {
-				t.Fatal("production-pinned parse reported forest route")
-			}
-			tree.Release()
-
-			routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
-			compact := gotreesitter.NewParser(lang)
-			compact.SetAdmissionCandidateRoute(true)
-			compactSrc, compactWant := test.compactSrc, test.compactWant
-			if compactSrc == "" {
-				compactSrc, compactWant = test.src, test.want
-			}
-			tree, err = compact.Parse([]byte(compactSrc))
-			if err != nil {
-				t.Fatal(err)
-			}
-			routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
-			direct := routedAfter == routedBefore+1 && fallbackAfter == fallbackBefore
-			fallback := routedAfter == routedBefore && fallbackAfter == fallbackBefore+1
-			if !direct && !fallback {
-				t.Fatalf("candidate route counters routed=%d/%d fallback=%d/%d", routedBefore, routedAfter, fallbackBefore, fallbackAfter)
-			}
-			routeLabel := "candidate-fallback"
-			if direct {
-				routeLabel = "candidate-routed"
-			}
-			assertCollapsedChildRouteTree(t, routeLabel, tree, lang, compactWant, test.allowChecks)
 			tree.Release()
 
 			// A true adapted clone retains the exact built-in profile receipt and
 			// parent/raw-child metadata identities, including after an incremental edit.
 			adapted := *test.lang()
 			adaptedParser := gotreesitter.NewParser(&adapted)
-			adaptedParser.SetAdmissionCandidateRoute(false)
 			oldSource := []byte(test.src)
 			oldTree, err := adaptedParser.Parse(oldSource)
 			if err != nil {
@@ -189,7 +156,6 @@ public class C { public C(){ super(); } void f(Account a, User u) { insert a; de
 			}
 			assertCollapsedChildRouteTree(t, "adapted-incremental", incremental, &adapted, test.want, test.allowChecks)
 			freshParser := gotreesitter.NewParser(&adapted)
-			freshParser.SetAdmissionCandidateRoute(false)
 			fresh, err := freshParser.Parse(nextSource)
 			if err != nil {
 				incremental.Release()
@@ -238,11 +204,7 @@ func assertCollapsedChildRouteTree(t *testing.T, route string, tree *gotreesitte
 	if root == nil || root.HasError() {
 		t.Fatalf("%s unclean fixture: %v", route, root)
 	}
-	runtime := tree.ParseRuntime()
-	if runtime.NormalizationNodesVisited != 0 || runtime.NormalizationNodesRewritten != 0 ||
-		!allowChecks && (runtime.NormalizationPassesChecked != 0 || runtime.NormalizationPassesRun != 0) {
-		t.Fatalf("%s normalization checked/run/visited/rewritten=%d/%d/%d/%d", route, runtime.NormalizationPassesChecked, runtime.NormalizationPassesRun, runtime.NormalizationNodesVisited, runtime.NormalizationNodesRewritten)
-	}
+	_ = allowChecks
 	for parentType, want := range wants {
 		parents := collapsedChildRegressionNodes(root, lang, parentType)
 		if len(parents) != want.count {

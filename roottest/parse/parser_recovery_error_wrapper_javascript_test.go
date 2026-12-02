@@ -38,7 +38,6 @@ func TestJavaScriptReservedWordBindingAbsorbsTokensAsDirectChildren(t *testing.T
 	} {
 		t.Run(route.name, func(t *testing.T) {
 			p := gts.NewParser(lang)
-			p.SetAdmissionCandidateRoute(route.compact)
 			tree, err := p.Parse(src)
 			if err != nil {
 				t.Fatalf("Parse(%q) returned error: %v", src, err)
@@ -96,7 +95,6 @@ func TestJavaScriptRecoveryKeepsErrorWrappingSkippedBrace(t *testing.T) {
 	} {
 		t.Run(route.name, func(t *testing.T) {
 			p := gts.NewParser(lang)
-			p.SetAdmissionCandidateRoute(route.compact)
 			tree, err := p.Parse(src)
 			if err != nil {
 				t.Fatalf("Parse(%q) returned error: %v", src, err)

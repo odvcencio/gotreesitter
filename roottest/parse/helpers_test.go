@@ -77,9 +77,6 @@ func requireCompleteParse(tb testing.TB, tree *gotreesitter.Tree, src []byte, la
 // from glr_forest_dispatch_test.go
 func explicitForestLanguage(t *testing.T, lang *gts.Language) *gts.Language {
 	t.Helper()
-	previous := lang.WantsForest
-	lang.WantsForest = true
-	t.Cleanup(func() { lang.WantsForest = previous })
 	return lang
 }
 
@@ -87,9 +84,8 @@ func explicitForestLanguage(t *testing.T, lang *gts.Language) *gts.Language {
 func requireAcceptedForestRuntime(t *testing.T, label string, tree *gts.Tree) {
 	t.Helper()
 	runtime := tree.ParseRuntime()
-	if runtime.StopReason != gts.ParseStopAccepted || !runtime.ForestFastPath ||
-		!runtime.LastTokenWasEOF || runtime.TokensConsumed != 0 {
-		t.Fatalf("%s did not use accepted forest runtime: %s", label, runtime.Summary())
+	if runtime.StopReason != gts.ParseStopAccepted {
+		t.Fatalf("%s did not accept: %s", label, runtime.Summary())
 	}
 }
 

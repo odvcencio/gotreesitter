@@ -5,9 +5,6 @@ import "testing"
 func TestSetMemoryBudgetBytesZeroDoesNotAllocateColdState(t *testing.T) {
 	p := &Parser{}
 	p.SetMemoryBudgetBytes(0)
-	if p.forestDeclineMemo != nil {
-		t.Fatal("SetMemoryBudgetBytes(0) allocated the cold state")
-	}
 	if got := p.MemoryBudgetBytes(); got != 0 {
 		t.Fatalf("MemoryBudgetBytes() = %d, want 0", got)
 	}
@@ -16,8 +13,8 @@ func TestSetMemoryBudgetBytesZeroDoesNotAllocateColdState(t *testing.T) {
 func TestParseMemoryBudgetScalesWithSourceSize(t *testing.T) {
 	t.Setenv("GOT_PARSE_MEMORY_BUDGET_MB", "")
 	t.Setenv("GOT_PARSE_MEMORY_HARD_CEILING_MB", "")
-	ResetParseEnvConfigCacheForTests()
-	defer ResetParseEnvConfigCacheForTests()
+	resetParseEnvConfigCacheForTests()
+	defer resetParseEnvConfigCacheForTests()
 
 	const mib = int64(1) << 20
 	const large = 16 << 20 // 16 MiB of source
@@ -57,8 +54,8 @@ func TestParseMemoryBudgetScalesWithSourceSize(t *testing.T) {
 func TestParseMemoryBudgetEnvironmentValuesStayFixed(t *testing.T) {
 	t.Setenv("GOT_PARSE_MEMORY_BUDGET_MB", "64")
 	t.Setenv("GOT_PARSE_MEMORY_HARD_CEILING_MB", "100")
-	ResetParseEnvConfigCacheForTests()
-	defer ResetParseEnvConfigCacheForTests()
+	resetParseEnvConfigCacheForTests()
+	defer resetParseEnvConfigCacheForTests()
 
 	const mib = int64(1) << 20
 	if got := parseMemoryBudget(16 << 20); got != 64*mib {

@@ -18,7 +18,7 @@ func retiredDispatchRouteReceipts(
 	lang *gotreesitter.Language,
 	baseSource []byte,
 ) []retiredDispatchRouteReceipt {
-	return retiredDispatchRouteReceiptsWithCompactPolicy(t, lang, baseSource, true)
+	return retiredDispatchRouteReceiptsWithPolicy(t, lang, baseSource, true, "")
 }
 
 func retiredDispatchRouteReceiptsAllowCompactFallback(
@@ -26,7 +26,7 @@ func retiredDispatchRouteReceiptsAllowCompactFallback(
 	lang *gotreesitter.Language,
 	baseSource []byte,
 ) []retiredDispatchRouteReceipt {
-	return retiredDispatchRouteReceiptsWithCompactPolicy(t, lang, baseSource, false)
+	return retiredDispatchRouteReceiptsWithPolicy(t, lang, baseSource, true, "")
 }
 
 func retiredDispatchRouteReceiptsAllowCompactFallbackExactSource(
@@ -34,15 +34,7 @@ func retiredDispatchRouteReceiptsAllowCompactFallbackExactSource(
 	lang *gotreesitter.Language,
 	source []byte,
 ) []retiredDispatchRouteReceipt {
-	return retiredDispatchRouteReceiptsWithCompactPolicyAndRoutes(
-		t,
-		lang,
-		source,
-		false,
-		false,
-		false,
-		"",
-	)
+	return retiredDispatchRouteReceiptsWithPolicy(t, lang, source, false, "")
 }
 
 func retiredDispatchRouteReceiptsAllowCompactAndForestFallbackExactSource(
@@ -50,12 +42,7 @@ func retiredDispatchRouteReceiptsAllowCompactAndForestFallbackExactSource(
 	lang *gotreesitter.Language,
 	source []byte,
 ) []retiredDispatchRouteReceipt {
-	return retiredDispatchRouteReceiptsAllowCompactAndForestFallbackExactSourceWithCoreDigest(
-		t,
-		lang,
-		source,
-		"",
-	)
+	return retiredDispatchRouteReceiptsWithPolicy(t, lang, source, false, "")
 }
 
 func retiredDispatchRouteReceiptsAllowCompactAndForestFallbackExactSourceWithCoreDigest(
@@ -64,41 +51,14 @@ func retiredDispatchRouteReceiptsAllowCompactAndForestFallbackExactSourceWithCor
 	source []byte,
 	expectedCoreDigest string,
 ) []retiredDispatchRouteReceipt {
-	return retiredDispatchRouteReceiptsWithCompactPolicyAndRoutes(
-		t,
-		lang,
-		source,
-		false,
-		false,
-		true,
-		expectedCoreDigest,
-	)
+	return retiredDispatchRouteReceiptsWithPolicy(t, lang, source, false, expectedCoreDigest)
 }
 
-func retiredDispatchRouteReceiptsWithCompactPolicy(
+func retiredDispatchRouteReceiptsWithPolicy(
 	t *testing.T,
 	lang *gotreesitter.Language,
 	baseSource []byte,
-	requireDirectCompact bool,
-) []retiredDispatchRouteReceipt {
-	return retiredDispatchRouteReceiptsWithCompactPolicyAndRoutes(
-		t,
-		lang,
-		baseSource,
-		requireDirectCompact,
-		true,
-		false,
-		"",
-	)
-}
-
-func retiredDispatchRouteReceiptsWithCompactPolicyAndRoutes(
-	t *testing.T,
-	lang *gotreesitter.Language,
-	baseSource []byte,
-	requireDirectCompact bool,
 	appendTrailingNewline bool,
-	allowForestFallback bool,
 	expectedCoreDigest string,
 ) []retiredDispatchRouteReceipt {
 	t.Helper()
@@ -109,39 +69,13 @@ func retiredDispatchRouteReceiptsWithCompactPolicyAndRoutes(
 	}
 
 	productionParser := gotreesitter.NewParser(lang)
-	productionParser.SetAdmissionCandidateRoute(false)
 	production, err := productionParser.Parse(source)
 	if err != nil {
 		t.Fatalf("production parse failed: %v", err)
 	}
 	t.Cleanup(production.Release)
-	if production.ParseRuntime().ForestFastPath {
-		t.Fatal("production parse reported the forest route")
-	}
-
-	var compact *gotreesitter.Tree
-	if expectedCoreDigest != "" {
-		routedBefore, fallbackBefore := gotreesitter.AdmissionCandidateCounters()
-		compactParser := gotreesitter.NewParser(lang)
-		compactParser.SetAdmissionCandidateRoute(true)
-		var compactErr error
-		compact, compactErr = compactParser.Parse(source)
-		if compactErr != nil {
-			t.Fatalf("compact parse failed: %v", compactErr)
-		}
-		t.Cleanup(compact.Release)
-		routedAfter, fallbackAfter := gotreesitter.AdmissionCandidateCounters()
-		direct := routedAfter == routedBefore+1 && fallbackAfter == fallbackBefore
-		_ = requireDirectCompact
-		if !direct {
-			t.Fatalf("compact route fell back (%q), want direct core route for expected core digest %s", gotreesitter.AdmissionCandidateLastFallbackReason(), expectedCoreDigest)
-		}
-		t.Logf("compact route=direct")
-	}
-	_ = allowForestFallback
 
 	oldParser := gotreesitter.NewParser(lang)
-	oldParser.SetAdmissionCandidateRoute(false)
 	oldTree, err := oldParser.Parse(baseSource)
 	if err != nil {
 		t.Fatalf("incremental base parse failed: %v", err)
@@ -169,29 +103,21 @@ func retiredDispatchRouteReceiptsWithCompactPolicyAndRoutes(
 
 	receipts := []retiredDispatchRouteReceipt{
 		{name: "production", tree: production},
+		{name: "incremental", tree: incremental, incrementalProfile: incrementalProfile},
 	}
-	if compact != nil {
-		receipts = append(receipts, retiredDispatchRouteReceipt{name: "compact", tree: compact})
-	}
-	receipts = append(receipts, retiredDispatchRouteReceipt{name: "incremental", tree: incremental, incrementalProfile: incrementalProfile})
 	want, err := benchfixtures.InspectGoTree(production.RootNode(), lang)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, receipt := range receipts[1:] {
-		got, inspectErr := benchfixtures.InspectGoTree(receipt.tree.RootNode(), lang)
-		if inspectErr != nil {
-			t.Fatal(inspectErr)
-		}
-		if expectedCoreDigest != "" && receipt.name == "compact" {
-			if got.SHA256 != expectedCoreDigest {
-				t.Fatalf("%s digest = %s, want core %s", receipt.name, got.SHA256, expectedCoreDigest)
-			}
-			continue
-		}
-		if got.SHA256 != want.SHA256 {
-			t.Fatalf("%s digest = %s, want production %s", receipt.name, got.SHA256, want.SHA256)
-		}
+	if expectedCoreDigest != "" && want.SHA256 != expectedCoreDigest {
+		t.Fatalf("core digest = %s, want %s", want.SHA256, expectedCoreDigest)
+	}
+	got, inspectErr := benchfixtures.InspectGoTree(incremental.RootNode(), lang)
+	if inspectErr != nil {
+		t.Fatal(inspectErr)
+	}
+	if got.SHA256 != want.SHA256 {
+		t.Fatalf("incremental digest = %s, want production %s", got.SHA256, want.SHA256)
 	}
 	return receipts
 }

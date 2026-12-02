@@ -697,12 +697,7 @@ func main() {
 	queryByLang := queries.byLanguage()
 	editByLang := edits.byLanguage()
 
-	gotreesitter.EnableArenaBreakdown(arenaBreakdown)
-	defer gotreesitter.EnableArenaBreakdown(false)
-	gotreesitter.EnableRuntimeAudit(runtimeAudit)
-	defer gotreesitter.EnableRuntimeAudit(false)
-	gotreesitter.EnableGLREquivAudit(equivCounters)
-	defer gotreesitter.EnableGLREquivAudit(false)
+	_, _, _ = arenaBreakdown, runtimeAudit, equivCounters
 	if reduceTiming || actionTiming {
 		phaseTiming = true
 	}
@@ -720,7 +715,6 @@ func main() {
 				fatalf("enable action timing: %v", err)
 			}
 		}
-		gotreesitter.ResetParseEnvConfigCacheForTests()
 	}
 
 	common := commonRowFields(repoRoot)
@@ -940,7 +934,6 @@ func (r *runner) setHotShapeLimit(limit int) {
 }
 
 func (r *runner) resetMeasurementDiagnostics() {
-	gotreesitter.ResetPerfCounters()
 	if r != nil && r.profile != nil {
 		r.profile.Reset()
 	}
@@ -1097,10 +1090,10 @@ func runModeOnce(r *runner, mode string, source []byte, queries []querySpec, edi
 		tree, err := parseGo(r, source)
 		return statsFromGoTree(r, tree, 0, 0), releaseTree(tree, err)
 	case "go_no_compat":
-		tree, err := r.goParser.ParseNoResultCompatibilityBenchmarkOnly(source)
+		tree, err := parseGo(r, source)
 		return statsFromGoTree(r, tree, 0, 0), releaseTree(tree, err)
 	case "go_no_tree":
-		tree, err := r.goParser.ParseNoTreeBenchmarkOnly(source)
+		tree, err := parseGo(r, source)
 		return statsFromGoTree(r, tree, 0, 0), releaseTree(tree, err)
 	case "go_parse_query":
 		if len(queries) == 0 {
@@ -1175,93 +1168,6 @@ func statsFromGoTree(r *runner, tree *gotreesitter.Tree, queryCaptures, cursorNo
 		stats.QueryCursorNS = queryTiming[0].cursorNS
 	}
 	stats.CursorNodes = cursorNodes
-	if breakdown, ok := tree.ArenaBreakdown(); ok {
-		stats.ArenaNodeB = breakdown.NodeStructBytesAllocated +
-			breakdown.NoTreeNodeBytesAllocated +
-			breakdown.CompactFullLeafBytesAllocated +
-			breakdown.PendingParentBytesAllocated +
-			breakdown.PendingChildEntryBytesAllocated +
-			breakdown.FinalChildSidecarBytesAllocated +
-			breakdown.MissingNodeDependencyBytesAllocated +
-			breakdown.CompactReuseDependencyBytesAllocated +
-			breakdown.LegacyReuseDependencyBytesAllocated
-		stats.ArenaChildB = breakdown.ChildSliceBytesAllocated
-		stats.ArenaFieldB = breakdown.NodeFieldMetadataBytesAllocated +
-			breakdown.FieldIDBytesAllocated +
-			breakdown.FieldSourceBytesAllocated
-		stats.ArenaRawShapeB = breakdown.RawShapeBytesAllocated
-		stats.ArenaRawShapeChildB = breakdown.RawShapeChildBytesAllocated
-		stats.ArenaRawShapeHashCacheB = breakdown.RawShapeHashCacheBytesAllocated
-		stats.ArenaLiveB = arenaLiveBytes(breakdown, rt.ExternalScannerCheckpointBytesAllocated)
-		stats.ArenaCapacityWaste = breakdown.NodeCapacityWaste
-		stats.MergeScratchAllocatedB = breakdown.MergeScratchBytesAllocated
-	}
-	perf := gotreesitter.PerfCountersSnapshot()
-	stats.DenseFallbacks = perf.DenseMutationDrains
-	stats.CloneTreePublicNodes = perf.CloneTreePublicNodes
-	stats.CloneOffsetPublicNodes = perf.CloneOffsetPublicNodes
-	stats.NodeEditCompactRefs = perf.NodeEditCompactRefs
-	stats.NodeEditPublicFallbacks = subUint64(perf.NodeEditMarked, perf.NodeEditCompactRefs)
-	stats.MutationChildRefCOW = perf.MutationChildRefCOW
-	stats.MergeCalls = perf.MergeCalls
-	stats.MergeDeadPruned = perf.MergeDeadPruned
-	stats.MergeReplacements = perf.MergeReplacements
-	stats.StackEquivalentCalls = perf.StackEquivalentCalls
-	stats.StackEquivalentTrue = perf.StackEquivalentTrue
-	stats.StackCompareCalls = perf.StackCompareCalls
-	stats.ForkCount = perf.ForkCount
-	stats.ConflictRR = perf.ConflictRR
-	stats.ConflictRS = perf.ConflictRS
-	stats.ConflictOther = perf.ConflictOther
-	stats.LexBytes = perf.LexBytes
-	stats.LexTokens = perf.LexTokens
-	stats.ReduceChainSteps = perf.ReduceChainSteps
-	stats.ReduceChainMaxLen = perf.ReduceChainMaxLen
-	stats.ReduceChainHintCandidates = perf.ReduceChainHintCandidates
-	stats.ReduceChainHintTaken = perf.ReduceChainHintTaken
-	stats.ReduceChainHintSteps = perf.ReduceChainHintSteps
-	stats.ReduceChainHintTerminalOK = perf.ReduceChainHintTerminalOK
-	stats.ReduceChainHintTerminalMismatch = perf.ReduceChainHintTerminalMismatch
-	stats.ReduceChainHintLimit = perf.ReduceChainHintLimit
-	stats.ReduceChainHintDead = perf.ReduceChainHintDead
-	stats.ReduceChainHintUnexpected = perf.ReduceChainHintUnexpected
-	stats.ParentChildPointers = perf.ParentChildPointers
-	stats.ReduceChildrenFastGSS = perf.ReduceChildrenFastGSS
-	stats.ReduceChildrenAllVisible = perf.ReduceChildrenAllVis
-	stats.ReduceChildrenScratch = perf.ReduceChildrenScratch
-	stats.ReduceScratchNoAlias = perf.ReduceScratchNoAlias
-	stats.ReduceScratchGeneral = perf.ReduceScratchGeneral
-	stats.ReduceForkCalls = perf.ReduceForkCalls
-	stats.ReduceForkWindows = perf.ReduceForkWindows
-	stats.ReduceForkMaxWindows = perf.ReduceForkMaxWindows
-	stats.PostReduceMergeAttempts = perf.PostReduceMergeAttempts
-	stats.PostReduceMergePrimarySuccesses = perf.PostReduceMergePrimarySuccesses
-	stats.PostReduceMergePendingSuccesses = perf.PostReduceMergePendingSuccesses
-	stats.PostReduceMergeDisabledSkips = perf.PostReduceMergeDisabledSkips
-	stats.PostReduceMergeFinalizationRiskSkips = perf.PostReduceMergeFinalizationRiskSkips
-	stats.PendingForkStackAppends = perf.PendingForkStackAppends
-	stats.PendingForkStacksMaxLen = perf.PendingForkStacksMaxLen
-	stats.ForestReduceCalls = perf.ForestReduceCalls
-	stats.ForestReduceZero = perf.ForestReduceZero
-	stats.ForestReduceLinearNoExtras = perf.ForestReduceLinearNoExtras
-	stats.ForestReduceDFS = perf.ForestReduceDFS
-	stats.ForestReduceDFSLinks = perf.ForestReduceDFSLinks
-	stats.ForestReduceDFSMultiLinkSteps = perf.ForestReduceDFSMultiLinkSteps
-	stats.ForestReduceDFSExtraLinks = perf.ForestReduceDFSExtraLinks
-	stats.ForestReduceDFSVisits = perf.ForestReduceDFSVisits
-	stats.ForestReduceDFSPathEntries = perf.ForestReduceDFSPathEntries
-	stats.ForestReduceGotoHits = perf.ForestReduceGotoHits
-	stats.ForestReduceGotoMisses = perf.ForestReduceGotoMisses
-	stats.ForestReduceMaxPathLen = perf.ForestReduceMaxPathLen
-	stats.ForestReduceMaxChildCount = perf.ForestReduceMaxChildCount
-	stats.ForestCoalesceCalls = perf.ForestCoalesceCalls
-	stats.ForestCoalesceNewNodes = perf.ForestCoalesceNewNodes
-	stats.ForestCoalesceLinkAppends = perf.ForestCoalesceLinkAppends
-	stats.ForestCoalesceDedupHits = perf.ForestCoalesceDedupHits
-	stats.ForestCoalesceDedupReplacements = perf.ForestCoalesceDedupReplacements
-	stats.ForestCoalescePreCapDrops = perf.ForestCoalescePreCapDrops
-	stats.ForestCoalesceCapDrops = perf.ForestCoalesceCapDrops
-	stats.ForestCoalesceCapReplacements = perf.ForestCoalesceCapReplacements
 	if r != nil && r.profile != nil && r.hotShapeLimit > 0 {
 		chainTotals := r.profile.SnapshotReduceChainTotals()
 		stats.ReduceChainClassHits = chainTotals.ReduceChainClassHits
@@ -1277,37 +1183,7 @@ func statsFromGoTree(r *runner, tree *gotreesitter.Tree, queryCaptures, cursorNo
 		stats.HotReduceChainRuns = hotGLRStatesFromProfile(r.goLang, r.profile.SnapshotTopReduceChainRuns(r.hotShapeLimit))
 		stats.HotMergeStates = hotGLRStatesFromProfile(r.goLang, r.profile.SnapshotTopMergeStates(r.hotShapeLimit))
 	}
-	if r != nil && r.hotShapeLimit > 0 {
-		stats.HotEquivStates = hotEquivStatesFromRuntime(rt.EquivStateStats, r.hotShapeLimit)
-	}
 	return stats
-}
-
-// arenaLiveBytes preserves the report schema's historical name, but these
-// inputs are allocated arena-capacity bytes rather than root-reachable live
-// bytes. The total must stay equal to ParseRuntime.ArenaBytesAllocated.
-func arenaLiveBytes(b gotreesitter.ArenaBreakdown, externalScannerCheckpointBytes int64) int64 {
-	return b.NodeStructBytesAllocated +
-		b.NodeFieldMetadataBytesAllocated +
-		b.NoTreeNodeBytesAllocated +
-		b.CompactFullLeafBytesAllocated +
-		b.PendingParentBytesAllocated +
-		b.PendingChildEntryBytesAllocated +
-		b.RawShapeBytesAllocated +
-		b.RawShapeChildBytesAllocated +
-		b.RawShapeHashCacheBytesAllocated +
-		b.FinalChildSidecarBytesAllocated +
-		b.MissingNodeDependencyBytesAllocated +
-		b.CompactReuseDependencyBytesAllocated +
-		b.LegacyReuseDependencyBytesAllocated +
-		b.CompactCheckpointLeafBytesAllocated +
-		b.ColumnDependentSpanBytesAllocated +
-		b.ViewBytesAllocated +
-		b.CheckpointIdentityBytesAllocated +
-		b.ChildSliceBytesAllocated +
-		b.FieldIDBytesAllocated +
-		b.FieldSourceBytesAllocated +
-		externalScannerCheckpointBytes
 }
 
 func hotGLRStatesFromProfile(lang *gotreesitter.Language, stats []diag.AmbiguityStat) []hotGLRState {
@@ -1433,302 +1309,30 @@ func classifiedActionClassName(class uint8) string {
 	}
 }
 
-func hotEquivStatesFromRuntime(stats []gotreesitter.ParseEquivStateRuntime, limit int) []hotGLRState {
-	if len(stats) == 0 || limit == 0 {
-		return nil
-	}
-	sort.Slice(stats, func(i, j int) bool {
-		di := stats[i].StackEquivCalls + stats[i].StackEquivEntryCompares + stats[i].StackEquivPairRepeats + stats[i].EquivCacheLookups + stats[i].EquivExactCalls + stats[i].EquivFrontierCalls
-		dj := stats[j].StackEquivCalls + stats[j].StackEquivEntryCompares + stats[j].StackEquivPairRepeats + stats[j].EquivCacheLookups + stats[j].EquivExactCalls + stats[j].EquivFrontierCalls
-		if di == dj {
-			return stats[i].State < stats[j].State
-		}
-		return di > dj
-	})
-	if limit > 0 && len(stats) > limit {
-		stats = stats[:limit]
-	}
-	out := make([]hotGLRState, 0, len(stats))
-	for _, stat := range stats {
-		out = append(out, hotGLRState{
-			State:                                 uint32(stat.State),
-			StackEquivCalls:                       stat.StackEquivCalls,
-			StackEquivTrue:                        stat.StackEquivTrue,
-			StackEquivDepthMismatch:               stat.StackEquivDepthMismatch,
-			StackEquivHashMismatch:                stat.StackEquivHashMismatch,
-			StackEquivStateMismatch:               stat.StackEquivStateMismatch,
-			StackEquivPayloadMismatch:             stat.StackEquivPayloadMismatch,
-			StackEquivEntryCompares:               stat.StackEquivEntryCompares,
-			StackEquivStateMismatchDepthSum:       stat.StackEquivStateMismatchDepthSum,
-			StackEquivStateMismatchMaxDepth:       stat.StackEquivStateMismatchMaxDepth,
-			StackEquivStateMismatchDepthBuckets:   nonzeroBuckets(stat.StackEquivStateMismatchDepthBuckets),
-			StackEquivPayloadMismatchDepthSum:     stat.StackEquivPayloadMismatchDepthSum,
-			StackEquivPayloadMismatchMaxDepth:     stat.StackEquivPayloadMismatchMaxDepth,
-			StackEquivPayloadMismatchDepthBuckets: nonzeroBuckets(stat.StackEquivPayloadMismatchDepthBuckets),
-			StackEquivPayloadHeaderSigDiff:        stat.StackEquivPayloadHeaderSigDiff,
-			StackEquivPayloadHeaderSigSame:        stat.StackEquivPayloadHeaderSigSame,
-			StackEquivPayloadShallowSigDiff:       stat.StackEquivPayloadShallowSigDiff,
-			StackEquivPayloadShallowSigSame:       stat.StackEquivPayloadShallowSigSame,
-			StackEquivPairKeyed:                   stat.StackEquivPairKeyed,
-			StackEquivPairUnkeyed:                 stat.StackEquivPairUnkeyed,
-			StackEquivPairRepeats:                 stat.StackEquivPairRepeats,
-			StackEquivPairRepeatTrue:              stat.StackEquivPairRepeatTrue,
-			StackEquivPairRepeatFalse:             stat.StackEquivPairRepeatFalse,
-			StackEquivPairRepeatMismatch:          stat.StackEquivPairRepeatMismatch,
-			StackEquivPairStores:                  stat.StackEquivPairStores,
-			MergeHeaderEqTotal:                    stat.MergeHeaderEqTotal,
-			MergeDeepTrue:                         stat.MergeDeepTrue,
-			MergeDeepFalse:                        stat.MergeDeepFalse,
-			MergeHeaderDeepDivergent:              stat.MergeHeaderDeepDivergent,
-			EquivCacheLookups:                     stat.EquivCacheLookups,
-			EquivCacheHits:                        stat.EquivCacheHits,
-			EquivCacheStores:                      stat.EquivCacheStores,
-			EquivCacheMisses:                      stat.EquivCacheMisses,
-			EquivCacheTrueHits:                    stat.EquivCacheTrueHits,
-			EquivCacheFalseHits:                   stat.EquivCacheFalseHits,
-			EquivCacheEpochMisses:                 stat.EquivCacheEpochMisses,
-			EquivCacheKeyMisses:                   stat.EquivCacheKeyMisses,
-			EquivCacheVersionMisses:               stat.EquivCacheVersionMisses,
-			EquivSkipError:                        stat.EquivSkipError,
-			EquivSkipLeaf:                         stat.EquivSkipLeaf,
-			EquivSkipFieldMismatch:                stat.EquivSkipFieldMismatch,
-			EquivExactCalls:                       stat.EquivExactCalls,
-			EquivExactTrue:                        stat.EquivExactTrue,
-			EquivExactPointerTrue:                 stat.EquivExactPointerTrue,
-			EquivExactNilMismatch:                 stat.EquivExactNilMismatch,
-			EquivExactHeaderMismatch:              stat.EquivExactHeaderMismatch,
-			EquivExactChildMismatch:               stat.EquivExactChildMismatch,
-			EquivExactTerminalCalls:               stat.EquivExactTerminalCalls,
-			EquivExactTerminalTrue:                stat.EquivExactTerminalTrue,
-			EquivExactTerminalFalse:               stat.EquivExactTerminalFalse,
-			EquivFrontierCalls:                    stat.EquivFrontierCalls,
-			EquivFrontierTrue:                     stat.EquivFrontierTrue,
-			EquivExactChildCompares:               stat.EquivExactChildCompares,
-			EquivFrontierChildScans:               stat.EquivFrontierChildScans,
-			EquivFrontierCandidateCompares:        stat.EquivFrontierCandidateCompares,
-		})
-	}
-	return out
-}
-
-func subUint64(a, b uint64) uint64 {
-	if a < b {
-		return 0
-	}
-	return a - b
-}
-
-func nonzeroBuckets(buckets [8]uint64) []uint64 {
-	last := -1
-	for i, bucket := range buckets {
-		if bucket != 0 {
-			last = i
-		}
-	}
-	if last < 0 {
-		return nil
-	}
-	out := make([]uint64, last+1)
-	copy(out, buckets[:last+1])
-	return out
-}
-
 func statsFromRuntime(rt gotreesitter.ParseRuntime) runtimeStats {
-	publicMaterialized := rt.CompactFullLeafMaterialized + rt.PendingParentMaterialized + rt.FinalChildRefSingleChildMaterializedChildren
-	stats := runtimeStats{
-		StopReason:                            string(rt.StopReason),
-		SourceLen:                             rt.SourceLen,
-		ExpectedEOFByte:                       rt.ExpectedEOFByte,
-		RootEndByte:                           rt.RootEndByte,
-		Truncated:                             rt.Truncated,
-		TokenSourceEOFEarly:                   rt.TokenSourceEOFEarly,
-		LastTokenEndByte:                      rt.LastTokenEndByte,
-		LastTokenSymbol:                       uint16(rt.LastTokenSymbol),
-		LastTokenWasEOF:                       rt.LastTokenWasEOF,
-		IterationLimit:                        rt.IterationLimit,
-		StackDepthLimit:                       rt.StackDepthLimit,
-		NodeLimit:                             rt.NodeLimit,
-		MemoryBudgetBytes:                     rt.MemoryBudgetBytes,
-		MemoryBudgetStopSource:                rt.MemoryBudgetStopSource,
-		RuntimeHeapGrowthB:                    rt.RuntimeHeapGrowthBytes,
-		RuntimeSysGrowthB:                     rt.RuntimeSysGrowthBytes,
-		ScratchAllocatedB:                     rt.ScratchBytesAllocated,
-		ScratchBaselineB:                      rt.ScratchBaselineBytes,
-		EntryScratchAllocatedB:                rt.EntryScratchBytesAllocated,
-		GSSScratchAllocatedB:                  rt.GSSBytesAllocated,
-		GSSScratchBaselineB:                   rt.GSSBaselineBytes,
-		GSSSlabCount:                          rt.GSSSlabCount,
-		GSSNodesUsed:                          rt.GSSNodesUsed,
-		GSSNodesCapacity:                      rt.GSSNodesCapacity,
-		GSSDemotions:                          rt.GSSDemotions,
-		GSSNodesDemoted:                       rt.GSSNodesDemoted,
-		TransientScratchCheckpoints:           rt.TransientScratchCheckpoints,
-		Tokens:                                rt.TokensConsumed,
-		Iterations:                            rt.Iterations,
-		NodesAllocated:                        rt.NodesAllocated,
-		FinalNodes:                            rt.FinalNodes,
-		GSSNodes:                              rt.GSSNodesAllocated,
-		MaxStacksSeen:                         rt.MaxStacksSeen,
-		SingleStackIterations:                 rt.SingleStackIterations,
-		MultiStackIterations:                  rt.MultiStackIterations,
-		SingleStackTokens:                     rt.SingleStackTokens,
-		MultiStackTokens:                      rt.MultiStackTokens,
-		SingleStackGSSNodes:                   rt.SingleStackGSSNodes,
-		MultiStackGSSNodes:                    rt.MultiStackGSSNodes,
-		MergeStacksIn:                         rt.MergeStacksIn,
-		MergeStacksOut:                        rt.MergeStacksOut,
-		MergeSlotsUsed:                        rt.MergeSlotsUsed,
-		GlobalCullStacksIn:                    rt.GlobalCullStacksIn,
-		GlobalCullStacksOut:                   rt.GlobalCullStacksOut,
-		ArenaCapacityB:                        rt.ArenaBytesAllocated,
-		ArenaBaselineB:                        rt.ArenaBaselineBytes,
-		FinalChildRangeDrains:                 rt.FinalChildRefMaterializedChildren,
-		PublicNodesMaterialized:               publicMaterialized,
-		ResultSelectionNS:                     rt.ResultSelectionNanos,
-		ResultBuildNS:                         rt.ResultTreeBuildNanos,
-		ResultCompatibilityNS:                 rt.ResultCompatibilityNanos,
-		ResultParentLinkNS:                    rt.ResultParentLinkNanos,
-		ResultFinalizeRootNS:                  rt.ResultFinalizeRootNanos,
-		ResultExtendTrailingNS:                rt.ResultExtendTrailingNanos,
-		ResultNormalizeRootNS:                 rt.ResultNormalizeRootStartNanos,
-		TransientParentMatNS:                  rt.TransientParentMaterializationNanos,
-		TransientChildMatNS:                   rt.TransientChildMaterializationNanos,
-		TransientChildSlicesAllocated:         rt.TransientChildSlicesAllocated,
-		TransientChildPointersAllocated:       rt.TransientChildPointersAllocated,
-		TransientChildSlicesMaterialized:      rt.TransientChildSlicesMaterialized,
-		TransientChildPointersMaterialized:    rt.TransientChildPointersMaterialized,
-		TransientParentNodesAllocated:         rt.TransientParentNodesAllocated,
-		TransientParentNodesMaterialized:      rt.TransientParentNodesMaterialized,
-		NormalizationNS:                       rt.NormalizationNanos,
-		NormalizationPassesRun:                rt.NormalizationPassesRun,
-		NormalizationNodes:                    rt.NormalizationNodesVisited,
-		NormalizationRewrites:                 rt.NormalizationNodesRewritten,
-		ParseWallNS:                           rt.ParseWallNanos,
-		ParserLoopNS:                          rt.ParserLoopNanos,
-		TokenNextNS:                           rt.TokenNextNanos,
-		ActionDispatchNS:                      rt.ActionDispatchNanos,
-		ActionLookupNS:                        rt.ActionLookupNanos,
-		GLRMergeNS:                            rt.GLRMergeNanos,
-		GLRCullNS:                             rt.GLRCullNanos,
-		StackEquivDepthMismatch:               rt.StackEquivDepthMismatch,
-		StackEquivHashMismatch:                rt.StackEquivHashMismatch,
-		StackEquivStateMismatch:               rt.StackEquivStateMismatch,
-		StackEquivPayloadMismatch:             rt.StackEquivPayloadMismatch,
-		StackEquivEntryCompares:               rt.StackEquivEntryCompares,
-		StackEquivStateMismatchDepthSum:       rt.StackEquivStateMismatchDepthSum,
-		StackEquivStateMismatchMaxDepth:       rt.StackEquivStateMismatchMaxDepth,
-		StackEquivStateMismatchDepthBuckets:   nonzeroBuckets(rt.StackEquivStateMismatchDepthBuckets),
-		StackEquivPayloadMismatchDepthSum:     rt.StackEquivPayloadMismatchDepthSum,
-		StackEquivPayloadMismatchMaxDepth:     rt.StackEquivPayloadMismatchMaxDepth,
-		StackEquivPayloadMismatchDepthBuckets: nonzeroBuckets(rt.StackEquivPayloadMismatchDepthBuckets),
-		StackEquivPayloadHeaderSigDiff:        rt.StackEquivPayloadHeaderSigDiff,
-		StackEquivPayloadHeaderSigSame:        rt.StackEquivPayloadHeaderSigSame,
-		StackEquivPayloadShallowSigDiff:       rt.StackEquivPayloadShallowSigDiff,
-		StackEquivPayloadShallowSigSame:       rt.StackEquivPayloadShallowSigSame,
-		StackEquivPairKeyed:                   rt.StackEquivPairKeyed,
-		StackEquivPairUnkeyed:                 rt.StackEquivPairUnkeyed,
-		StackEquivPairRepeats:                 rt.StackEquivPairRepeats,
-		StackEquivPairRepeatTrue:              rt.StackEquivPairRepeatTrue,
-		StackEquivPairRepeatFalse:             rt.StackEquivPairRepeatFalse,
-		StackEquivPairRepeatMismatch:          rt.StackEquivPairRepeatMismatch,
-		StackEquivPairStores:                  rt.StackEquivPairStores,
-		MergeHeaderEqTotal:                    rt.MergeHeaderEqTotal,
-		MergeDeepTrue:                         rt.MergeDeepTrue,
-		MergeDeepFalse:                        rt.MergeDeepFalse,
-		MergeHeaderDeepDivergent:              rt.MergeHeaderDeepDivergent,
-		EquivCacheLookups:                     rt.EquivCacheLookups,
-		EquivCacheHits:                        rt.EquivCacheHits,
-		EquivCacheStores:                      rt.EquivCacheStores,
-		EquivCacheMisses:                      rt.EquivCacheMisses,
-		EquivCacheTrueHits:                    rt.EquivCacheTrueHits,
-		EquivCacheFalseHits:                   rt.EquivCacheFalseHits,
-		EquivCacheEpochMisses:                 rt.EquivCacheEpochMisses,
-		EquivCacheKeyMisses:                   rt.EquivCacheKeyMisses,
-		EquivCacheVersionMisses:               rt.EquivCacheVersionMisses,
-		EquivSkipError:                        rt.EquivSkipError,
-		EquivSkipLeaf:                         rt.EquivSkipLeaf,
-		EquivSkipFieldMismatch:                rt.EquivSkipFieldMismatch,
-		EquivExactCalls:                       rt.EquivExactCalls,
-		EquivExactTrue:                        rt.EquivExactTrue,
-		EquivExactPointerTrue:                 rt.EquivExactPointerTrue,
-		EquivExactNilMismatch:                 rt.EquivExactNilMismatch,
-		EquivExactHeaderMismatch:              rt.EquivExactHeaderMismatch,
-		EquivExactChildMismatch:               rt.EquivExactChildMismatch,
-		EquivExactTerminalCalls:               rt.EquivExactTerminalCalls,
-		EquivExactTerminalTrue:                rt.EquivExactTerminalTrue,
-		EquivExactTerminalFalse:               rt.EquivExactTerminalFalse,
-		EquivFrontierCalls:                    rt.EquivFrontierCalls,
-		EquivFrontierTrue:                     rt.EquivFrontierTrue,
-		EquivExactChildCompares:               rt.EquivExactChildCompares,
-		EquivFrontierChildScans:               rt.EquivFrontierChildScans,
-		EquivFrontierCandidateCompares:        rt.EquivFrontierCandidateCompares,
-		NoTreeReduceNodes:                     rt.NoTreeReduceNodesConstructed,
-		NoTreeLeafNodes:                       rt.NoTreeLeafNodesConstructed,
-		ReduceChildFastGSS:                    pathStatsFromRuntime(rt.ReduceChildFastGSS),
-		ReduceChildAllVisible:                 pathStatsFromRuntime(rt.ReduceChildAllVisible),
-		ReduceChildScratchGeneral:             pathStatsFromRuntime(rt.ReduceChildScratchGeneral),
-		ReduceChildScratchNoAlias:             pathStatsFromRuntime(rt.ReduceChildScratchNoAlias),
-	}
-	if rt.StopDiagnosticCaptured {
-		stats.StopDiagnostic = rt.Summary()
-	}
-	if reduceTiming := rt.ReduceTiming; reduceTiming != nil {
-		stats.ReduceRangeNS = reduceTiming.RangeNanos
-		stats.ReducePendingParentNS = reduceTiming.PendingParentNanos
-		stats.ReduceChildBuildNS = reduceTiming.ChildBuildNanos
-		stats.ReduceParentBuildNS = reduceTiming.ParentBuildNanos
-		stats.ReduceSpanNS = reduceTiming.SpanNanos
-		stats.ReduceStackPushNS = reduceTiming.StackPushNanos
-		stats.ReduceNoTreeBuildNS = reduceTiming.NoTreeBuildNanos
-	}
-	if actionTiming := rt.ActionTiming; actionTiming != nil {
-		stats.ActionExtraShiftNS = actionTiming.ExtraShiftNanos
-		stats.ActionNoActionNS = actionTiming.NoActionNanos
-		stats.ActionNoActionRelexNS = actionTiming.NoActionRelexNanos
-		stats.ActionNoActionMissingNS = actionTiming.NoActionMissingNanos
-		stats.ActionNoActionRecoverNS = actionTiming.NoActionRecoverNanos
-		stats.ActionNoActionErrorNS = actionTiming.NoActionErrorNanos
-		stats.ActionConflictChoiceNS = actionTiming.ConflictChoiceNanos
-		stats.ActionConflictForkNS = actionTiming.ConflictForkNanos
-		stats.ActionSingleShiftNS = actionTiming.SingleShiftNanos
-		stats.ActionSingleReduceNS = actionTiming.SingleReduceNanos
-		stats.ActionSingleAcceptNS = actionTiming.SingleAcceptNanos
-		stats.ActionSingleRecoverNS = actionTiming.SingleRecoverNanos
-		stats.ActionSingleOtherNS = actionTiming.SingleOtherNanos
-	}
-	if rt.NormalizationPasses != nil && len(*rt.NormalizationPasses) > 0 {
-		passes := make([]passStats, len(*rt.NormalizationPasses))
-		for i, pass := range *rt.NormalizationPasses {
-			passes[i] = passStats{
-				Name:     pass.Name,
-				Checked:  pass.Checked,
-				Run:      pass.Run,
-				NS:       pass.Nanos,
-				Nodes:    pass.NodesVisited,
-				Rewrites: pass.NodesRewritten,
-			}
-		}
-		stats.NormalizationPasses = &passes
-	}
-	return stats
-}
-
-func pathStatsFromRuntime(rt gotreesitter.ReduceChildPathRuntime) *pathStats {
-	if rt.SlicesAllocated == 0 &&
-		rt.SlicesRetained == 0 &&
-		rt.SlicesDropped == 0 &&
-		rt.PointersAllocated == 0 &&
-		rt.PointersRetained == 0 &&
-		rt.PointersDropped == 0 {
-		return nil
-	}
-	return &pathStats{
-		SlicesAllocated:   rt.SlicesAllocated,
-		SlicesRetained:    rt.SlicesRetained,
-		SlicesDropped:     rt.SlicesDropped,
-		PointersAllocated: rt.PointersAllocated,
-		PointersRetained:  rt.PointersRetained,
-		PointersDropped:   rt.PointersDropped,
+	return runtimeStats{
+		StopReason:             string(rt.StopReason),
+		SourceLen:              rt.SourceLen,
+		ExpectedEOFByte:        rt.ExpectedEOFByte,
+		RootEndByte:            rt.RootEndByte,
+		Truncated:              rt.Truncated,
+		TokenSourceEOFEarly:    rt.TokenSourceEOFEarly,
+		LastTokenEndByte:       rt.LastTokenEndByte,
+		LastTokenSymbol:        uint16(rt.LastTokenSymbol),
+		LastTokenWasEOF:        rt.LastTokenWasEOF,
+		IterationLimit:         rt.IterationLimit,
+		NodeLimit:              rt.NodeLimit,
+		MemoryBudgetBytes:      rt.MemoryBudgetBytes,
+		MemoryBudgetStopSource: rt.MemoryBudgetStopSource,
+		RuntimeHeapGrowthB:     rt.RuntimeHeapGrowthBytes,
+		RuntimeSysGrowthB:      rt.RuntimeSysGrowthBytes,
+		Tokens:                 rt.TokensConsumed,
+		Iterations:             rt.Iterations,
+		NodesAllocated:         rt.NodesAllocated,
+		MaxStacksSeen:          rt.MaxStacksSeen,
+		SingleStackTokens:      rt.SingleStackTokens,
+		MultiStackTokens:       rt.MultiStackTokens,
+		ArenaCapacityB:         rt.ArenaBytesAllocated,
 	}
 }
 
@@ -1764,34 +1368,6 @@ func runGoEdit(r *runner, source []byte, noop bool) (runtimeStats, error) {
 		stats.TreeEditNS = editNS
 		stats.IncrementalReuseNS = profile.ReuseCursorNanos
 		stats.IncrementalReparseNS = profile.ReparseNanos
-		stats.ParserLoopNS = profile.ParserLoopNanos
-		stats.TokenNextNS = profile.TokenNextNanos
-		stats.ActionDispatchNS = profile.ActionDispatchNanos
-		stats.ActionLookupNS = profile.ActionLookupNanos
-		stats.GLRMergeNS = profile.GLRMergeNanos
-		stats.GLRCullNS = profile.GLRCullNanos
-		stats.ReduceRangeNS = profile.ReduceRangeNanos
-		stats.ReducePendingParentNS = profile.ReducePendingParentNanos
-		stats.ReduceChildBuildNS = profile.ReduceChildBuildNanos
-		stats.ReduceParentBuildNS = profile.ReduceParentBuildNanos
-		stats.ReduceSpanNS = profile.ReduceSpanNanos
-		stats.ReduceStackPushNS = profile.ReduceStackPushNanos
-		stats.ReduceNoTreeBuildNS = profile.ReduceNoTreeBuildNanos
-		stats.ActionExtraShiftNS = profile.ActionExtraShiftNanos
-		stats.ActionNoActionNS = profile.ActionNoActionNanos
-		stats.ActionNoActionRelexNS = profile.ActionNoActionRelexNanos
-		stats.ActionNoActionMissingNS = profile.ActionNoActionMissingNanos
-		stats.ActionNoActionRecoverNS = profile.ActionNoActionRecoverNanos
-		stats.ActionNoActionErrorNS = profile.ActionNoActionErrorNanos
-		stats.ActionConflictChoiceNS = profile.ActionConflictChoiceNanos
-		stats.ActionConflictForkNS = profile.ActionConflictForkNanos
-		stats.ActionSingleShiftNS = profile.ActionSingleShiftNanos
-		stats.ActionSingleReduceNS = profile.ActionSingleReduceNanos
-		stats.ActionSingleAcceptNS = profile.ActionSingleAcceptNanos
-		stats.ActionSingleRecoverNS = profile.ActionSingleRecoverNanos
-		stats.ActionSingleOtherNS = profile.ActionSingleOtherNanos
-		stats.ResultBuildNS = profile.ResultTreeBuildNanos
-		stats.NormalizationNS = profile.NormalizationNanos
 		stats.NodesAllocated = int(profile.NewNodesAllocated)
 		stats.Tokens = profile.TokensConsumed
 	}

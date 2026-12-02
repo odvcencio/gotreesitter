@@ -49,12 +49,7 @@ func gradCandidateCertify(t *testing.T) func() {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prev := g.AdmissionCandidateRouteDefault()
-	g.SetAdmissionCandidateRouteDefault(true)
-	return func() {
-		g.SetAdmissionCandidateRouteDefault(prev)
-		restore()
-	}
+	return restore
 }
 
 // gradTreeDigest is a digest of the visible tree: type, range, flags and field names.

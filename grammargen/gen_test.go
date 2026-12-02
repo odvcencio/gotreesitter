@@ -86,15 +86,13 @@ func TestJSONGenerateLanguage(t *testing.T) {
 	}
 }
 
-func TestGenerateLanguageCertifiesCRecoveryCostCompetitionByGenericSurface(t *testing.T) {
+func TestGenerateLanguageExternalLexStatesValid(t *testing.T) {
 	tests := []struct {
-		name           string
-		grammar        *Grammar
-		wantDefaultOn  bool
-		wantParserGate bool
+		name    string
+		grammar *Grammar
 	}{
-		{name: "json", grammar: JSONGrammar(), wantDefaultOn: true, wantParserGate: true},
-		{name: "external", grammar: ExtScannerGrammar(), wantDefaultOn: false, wantParserGate: false},
+		{name: "json", grammar: JSONGrammar()},
+		{name: "external", grammar: ExtScannerGrammar()},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -105,18 +103,9 @@ func TestGenerateLanguageCertifiesCRecoveryCostCompetitionByGenericSurface(t *te
 			if !lang.GeneratedByGrammargen {
 				t.Fatal("GeneratedByGrammargen = false")
 			}
-			if !lang.CRecoveryCostCompetitionCapable {
-				t.Fatal("CRecoveryCostCompetitionCapable = false")
-			}
-			if got := lang.CRecoveryCostCompetitionEnabledByDefault; got != tt.wantDefaultOn {
-				t.Fatalf("CRecoveryCostCompetitionEnabledByDefault = %v, want %v", got, tt.wantDefaultOn)
-			}
-			if got := parserCRecoveryEnabledForTest(gotreesitter.NewParser(lang)); got != tt.wantParserGate {
-				t.Fatalf("parser C recovery gate = %v, want %v", got, tt.wantParserGate)
-			}
 			if len(lang.ExternalSymbols) > 0 {
 				if len(lang.ExternalLexStates) == 0 {
-					t.Fatal("external generated language was certified without ExternalLexStates")
+					t.Fatal("external generated language was built without ExternalLexStates")
 				}
 				for state := 0; state < int(lang.StateCount) && state < len(lang.LexModes); state++ {
 					if int(lang.LexModes[state].ExternalLexState) >= len(lang.ExternalLexStates) {

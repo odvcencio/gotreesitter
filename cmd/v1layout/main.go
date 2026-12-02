@@ -21,7 +21,7 @@ import (
 	"strings"
 )
 
-const rootBudget = 447
+const rootBudget = 134
 
 // adapterFiles is the named exception to "root files may only shrink" (owner
 // decision 6 of the ccore route design). Exactly these root file names may be
@@ -46,13 +46,10 @@ var adapterFiles = []string{
 	"ccore_certified_gen.go",
 }
 
-// The root has four build-tag atoms. Snapshot the default build and each
+// The root has one build-tag atom (race). Snapshot the default build and each
 // atom separately so a tag-only exported declaration cannot disappear.
 var apiTags = []string{
 	"default",
-	"gts_merge_census",
-	"gts_workcount",
-	"perf",
 	"race",
 }
 

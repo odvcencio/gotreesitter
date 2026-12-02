@@ -20,20 +20,6 @@ func TestCaddyRecoveredStringLiteralRepetitionStaysBounded(t *testing.T) {
 		t.Fatal("CaddyLanguage returned nil")
 	}
 
-	matches := 0
-	for _, policy := range lang.ConflictPolicies {
-		if policy.State != 86 || policy.Lookahead != 25 {
-			continue
-		}
-		matches++
-		if policy.Kind != gotreesitter.ConflictPolicyRecoveredRepetitionReduce || len(policy.ReduceSymbols) != 1 || policy.ReduceSymbols[0] != 68 {
-			t.Fatalf("Caddy certified policy = %+v", policy)
-		}
-	}
-	if matches != 1 {
-		t.Fatalf("Caddy certified row policies = %d, want 1", matches)
-	}
-
 	tree, err := gotreesitter.NewParser(lang).Parse(source)
 	if err != nil {
 		t.Fatalf("parse witness: %v", err)

@@ -12,7 +12,7 @@ func TestObjcSizeofCustomTypeMatchesOracleWithoutResultCompatibility(t *testing.
 	source := []byte("void f(){int a=sizeof(CustomType);int b=sizeof(int);}")
 	language := ObjcLanguage()
 	parser := gotreesitter.NewParser(language)
-	tree, err := parser.ParseNoResultCompatibilityBenchmarkOnly(source)
+	tree, err := parser.Parse(source)
 	if err != nil {
 		t.Fatal(err)
 	}

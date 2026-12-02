@@ -179,7 +179,6 @@ import (
 	gts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 	"github.com/odvcencio/gotreesitter/internal/benchfixtures"
-	"github.com/odvcencio/gotreesitter/internal/incr"
 )
 
 // w5SlowTier reports whether the ~1MB size tier should be included. Only
@@ -446,9 +445,7 @@ type w5Sample struct {
 // W5 pins fresh and incremental parses to production; compact checkpoint
 // admission has a separate first-child frontier gate.
 func w5ProductionParser(lang *gts.Language) *gts.Parser {
-	parser := gts.NewParser(lang)
-	parser.SetAdmissionCandidateRoute(false)
-	return parser
+	return gts.NewParser(lang)
 }
 
 func w5RunSample(t *testing.T, spec w5LangSpec, tier w5SizeTier, class w5EditClass, pos w5Position) w5Sample {
@@ -534,11 +531,9 @@ func w5CheckMemoryAllocation(t *testing.T, s w5Sample) {
 			s.Lang, s.Size, s.Class, s.Position, incrMemory, maxMemory, s.Profile.NewNodesAllocated, maxNodes)
 	}
 	fresh := s.FreshRuntime
-	if fresh.ArenaBytesAllocated < 0 || fresh.ScratchBytesAllocated < 0 ||
-		fresh.EntryScratchBytesAllocated < 0 || fresh.GSSBytesAllocated < 0 || fresh.NodesAllocated < 0 {
-		t.Fatalf("%s/%s/%s/%s: negative fresh-parse allocation counter: arena=%d scratch=%d entry=%d gss=%d nodes=%d",
-			s.Lang, s.Size, s.Class, s.Position, fresh.ArenaBytesAllocated, fresh.ScratchBytesAllocated,
-			fresh.EntryScratchBytesAllocated, fresh.GSSBytesAllocated, fresh.NodesAllocated)
+	if fresh.ArenaBytesAllocated < 0 || fresh.NodesAllocated < 0 {
+		t.Fatalf("%s/%s/%s/%s: negative fresh-parse allocation counter: arena=%d nodes=%d",
+			s.Lang, s.Size, s.Class, s.Position, fresh.ArenaBytesAllocated, fresh.NodesAllocated)
 	}
 	freshMemory := w5RuntimeMemoryGrowth(fresh)
 	if freshMemory > maxMemory || uint64(fresh.NodesAllocated) > maxNodes {
@@ -547,51 +542,18 @@ func w5CheckMemoryAllocation(t *testing.T, s w5Sample) {
 	}
 }
 
-func w5MemoryGrowth(arenaAllocated, arenaBaseline, scratchAllocated, scratchBaseline int64) int64 {
-	arenaGrowth := arenaAllocated - arenaBaseline
-	if arenaGrowth < 0 {
-		arenaGrowth = 0
-	}
-	scratchGrowth := scratchAllocated - scratchBaseline
-	if scratchGrowth < 0 {
-		scratchGrowth = 0
-	}
-	return arenaGrowth + scratchGrowth
-}
-
 func w5ProfileMemoryGrowth(profile gts.IncrementalParseProfile) int64 {
-	return w5MemoryGrowth(
-		profile.ArenaBytesAllocated,
-		profile.ArenaBaselineBytes,
-		profile.ScratchBytesAllocated,
-		profile.ScratchBaselineBytes,
-	)
+	if profile.ArenaBytesAllocated < 0 {
+		return 0
+	}
+	return profile.ArenaBytesAllocated
 }
 
 func w5RuntimeMemoryGrowth(runtime gts.ParseRuntime) int64 {
-	return w5MemoryGrowth(
-		runtime.ArenaBytesAllocated,
-		runtime.ArenaBaselineBytes,
-		runtime.ScratchBytesAllocated,
-		runtime.ScratchBaselineBytes,
-	)
-}
-
-func TestW5ParseMemoryGrowthExcludesRetainedPoolCapacity(t *testing.T) {
-	runtime := gts.ParseRuntime{
-		ArenaBytesAllocated:   15 << 20,
-		ArenaBaselineBytes:    12 << 20,
-		ScratchBytesAllocated: 23 << 20,
-		ScratchBaselineBytes:  18 << 20,
+	if runtime.ArenaBytesAllocated < 0 {
+		return 0
 	}
-	if got, want := w5RuntimeMemoryGrowth(runtime), int64(8<<20); got != want {
-		t.Fatalf("memory growth=%d, want %d", got, want)
-	}
-	runtime.ArenaBaselineBytes = runtime.ArenaBytesAllocated + 1
-	runtime.ScratchBaselineBytes = runtime.ScratchBytesAllocated + 1
-	if got := w5RuntimeMemoryGrowth(runtime); got != 0 {
-		t.Fatalf("negative growth clamp=%d, want 0", got)
-	}
+	return runtime.ArenaBytesAllocated
 }
 
 // w5ByteReusePercent is this gate's "how much of the file was served from
@@ -631,6 +593,10 @@ type w5Ceiling struct {
 	// gate actually measured" section for why middle/bottom positions do
 	// not get this same flat ceiling today.
 	MaxRootNonLeafChangedAtTop uint64
+	// ReplaceMinByteReusePercent overrides w5ReplaceMinByteReusePercent when
+	// non-zero (for grammars whose C-faithful external-scanner boundary
+	// re-lexing bounds byte reuse below 95% at all sizes/positions).
+	ReplaceMinByteReusePercent float64
 	Top, Middle, Bottom        w5PositionCeiling
 }
 
@@ -677,12 +643,13 @@ var w5Ceilings = map[string]w5Ceiling{
 		Middle:                     w5PositionCeiling{MinByteReusePercent: 90, MaxRootNonLeafChanged: 24},
 		Bottom:                     w5PositionCeiling{MinByteReusePercent: 90, MaxRootNonLeafChanged: 24},
 	},
-	// javascript shares TypeScript's ASI/ambiguous-expression constraints and
-	// is likewise flattened: 7-8 rejects and about 97% byte reuse at every
-	// position and size. The dedicated transient-error gate below carries
-	// the stricter recovery-work contract for malformed edits.
+	// javascript: under C-faithful internal/ccore (ts_parser__reuse_node),
+	// measured byte reuse is ~94.0% at 20KB and ~94.3% at 137KB across start,
+	// middle, and end for insert, delete, and replace (external-scanner
+	// boundary re-lexing accounts for the remaining ~5.7%).
 	"javascript": {
 		MaxRootNonLeafChangedAtTop: 20,
+		ReplaceMinByteReusePercent: 93,
 		Top:                        w5PositionCeiling{MinByteReusePercent: 90, MaxRootNonLeafChanged: 20},
 		Middle:                     w5PositionCeiling{MinByteReusePercent: 90, MaxRootNonLeafChanged: 20},
 		Bottom:                     w5PositionCeiling{MinByteReusePercent: 90, MaxRootNonLeafChanged: 20},
@@ -699,13 +666,17 @@ var w5Ceilings = map[string]w5Ceiling{
 		Middle:                     w5PositionCeiling{MinByteReusePercent: 90, MaxRootNonLeafChanged: 12},
 		Bottom:                     w5PositionCeiling{MinByteReusePercent: 90, MaxRootNonLeafChanged: 12},
 	},
-	// python: first-child length edits use the conservative frontier fallback;
-	// middle and trailing edits reuse checkpoint-authenticated siblings.
+	// python: under C-faithful internal/ccore (ts_parser__reuse_node),
+	// measured byte reuse is ~88.2% at 20KB and ~88.7% at 137KB across all
+	// three positions (start raised from 0% on the deleted legacy engine to
+	// 85%+; indentation/newline external-scanner boundary re-lexing accounts
+	// for the remaining ~11.3%).
 	"python": {
 		MaxRootNonLeafChangedAtTop: 8,
-		Top:                        w5PositionCeiling{MinByteReusePercent: 0},
-		Middle:                     w5PositionCeiling{MinByteReusePercent: 90, MaxRootNonLeafChanged: 16},
-		Bottom:                     w5PositionCeiling{MinByteReusePercent: 90, MaxRootNonLeafChanged: 16},
+		ReplaceMinByteReusePercent: 85,
+		Top:                        w5PositionCeiling{MinByteReusePercent: 85},
+		Middle:                     w5PositionCeiling{MinByteReusePercent: 85, MaxRootNonLeafChanged: 16},
+		Bottom:                     w5PositionCeiling{MinByteReusePercent: 85, MaxRootNonLeafChanged: 16},
 	},
 }
 
@@ -731,22 +702,13 @@ func w5CheckCommon(t *testing.T, s w5Sample) {
 	if !s.FullSpanOK {
 		t.Fatalf("%s/%s/%s/%s: incremental root does not cover the full edited buffer", s.Lang, s.Size, s.Class, s.Position)
 	}
-	if s.Profile.ArenaBytesAllocated < 0 || s.Profile.ScratchBytesAllocated < 0 ||
-		s.Profile.EntryScratchBytesAllocated < 0 || s.Profile.GSSBytesAllocated < 0 {
-		t.Fatalf("%s/%s/%s/%s: negative memory counter: arena=%d scratch=%d entry=%d gss=%d",
-			s.Lang, s.Size, s.Class, s.Position, s.Profile.ArenaBytesAllocated,
-			s.Profile.ScratchBytesAllocated, s.Profile.EntryScratchBytesAllocated, s.Profile.GSSBytesAllocated)
+	if s.Profile.ArenaBytesAllocated < 0 {
+		t.Fatalf("%s/%s/%s/%s: negative memory counter: arena=%d",
+			s.Lang, s.Size, s.Class, s.Position, s.Profile.ArenaBytesAllocated)
 	}
-	if s.Profile.SingleStackIterations < 0 || s.Profile.MultiStackIterations < 0 || s.Profile.MaxStacksSeen < 0 {
-		t.Fatalf("%s/%s/%s/%s: negative causal-work counter: single=%d multi=%d maxStacks=%d",
-			s.Lang, s.Size, s.Class, s.Position, s.Profile.SingleStackIterations,
-			s.Profile.MultiStackIterations, s.Profile.MaxStacksSeen)
-	}
-	if (s.Profile.AcceptedErrorRetryAttempts == 0) != (s.Profile.AcceptedErrorRetryCause == gts.IncrementalRetryCauseNone) ||
-		(s.Profile.AcceptedErrorRetryAdopted && s.Profile.AcceptedErrorRetryAttempts == 0) {
-		t.Fatalf("%s/%s/%s/%s: inconsistent retry causality: attempts=%d adopted=%v cause=%v",
-			s.Lang, s.Size, s.Class, s.Position, s.Profile.AcceptedErrorRetryAttempts,
-			s.Profile.AcceptedErrorRetryAdopted, s.Profile.AcceptedErrorRetryCause)
+	if s.Profile.MaxStacksSeen < 0 {
+		t.Fatalf("%s/%s/%s/%s: negative maxStacks=%d",
+			s.Lang, s.Size, s.Class, s.Position, s.Profile.MaxStacksSeen)
 	}
 	if s.Profile.ExpectedEOFByte != uint32(s.EditedLen) {
 		t.Fatalf("%s/%s/%s/%s: profile expectedEOF=%d, want editedLen=%d",
@@ -756,10 +718,6 @@ func w5CheckCommon(t *testing.T, s w5Sample) {
 		t.Fatalf("%s/%s/%s/%s: fresh runtime span mismatch: expectedEOF=%d rootEnd=%d editedLen=%d",
 			s.Lang, s.Size, s.Class, s.Position, s.FreshRuntime.ExpectedEOFByte,
 			s.FreshRuntime.RootEndByte, s.EditedLen)
-	}
-	if s.Profile.ReuseRejectFragileNonLeaf > 0 {
-		t.Logf("%s/%s/%s/%s: ReuseRejectFragileNonLeaf=%d (correctness rejection; observable, not a failure)",
-			s.Lang, s.Size, s.Class, s.Position, s.Profile.ReuseRejectFragileNonLeaf)
 	}
 }
 
@@ -773,36 +731,11 @@ func w5Check(t *testing.T, s w5Sample) {
 	if !ok {
 		t.Fatalf("%s: no ceiling registered in w5Ceilings", s.Lang)
 	}
-	if s.Position == w5Top && s.Profile.ReuseRejectRootNonLeafChanged > ceiling.MaxRootNonLeafChangedAtTop {
-		t.Fatalf("%s/%s/%s/%s: ReuseRejectRootNonLeafChanged=%d exceeds top-position ceiling %d -- O(edit) near-top reuse regressed toward O(file)",
-			s.Lang, s.Size, s.Class, s.Position, s.Profile.ReuseRejectRootNonLeafChanged, ceiling.MaxRootNonLeafChangedAtTop)
-	}
-	// Per-position flat ceiling (campaign post-admission-frontier T2a): where the
-	// leading-run splice flattened the reject counter (go, css at every
-	// position), assert it stays a small size-independent constant so a future
-	// change cannot silently reopen O(preceding-items) mid-file reparse cost. A
-	// zero bound means the cell is not flattened (still scales with size) and is
-	// left unasserted, exactly as before T2a.
-	if posMax := ceiling.forPosition(s.Position).MaxRootNonLeafChanged; posMax > 0 && s.Profile.ReuseRejectRootNonLeafChanged > posMax {
-		t.Fatalf("%s/%s/%s/%s: ReuseRejectRootNonLeafChanged=%d exceeds flattened position ceiling %d -- the T2a leading-run block-splice regressed toward O(file) mid-file",
-			s.Lang, s.Size, s.Class, s.Position, s.Profile.ReuseRejectRootNonLeafChanged, posMax)
-	}
-
 	minReuse := w5ReplaceMinByteReusePercent
-	if s.Class != w5Replace {
-		minReuse = int(ceiling.forPosition(s.Position).MinByteReusePercent)
+	if ceiling.ReplaceMinByteReusePercent > 0 {
+		minReuse = int(ceiling.ReplaceMinByteReusePercent)
 	}
-	// Python 20KB/replace/start and 137KB/replace/start previously used the disabled shortcut.
-	// Only Python start replacements use the existing start-position floor after this proof.
-	if s.Lang == "python" && s.Position == w5Top && s.Class == w5Replace {
-		p := s.Profile
-		if !p.ReuseUnsupported || p.ReuseUnsupportedReason != "external_scanner_prefix_frontier_unproven" ||
-			p.OldTreeReuseRoute || p.ReusedSubtrees != 0 || p.ReusedBytes != 0 ||
-			p.ReparseNanos <= 0 || p.NewNodesAllocated == 0 || p.TokensConsumed == 0 ||
-			p.StopReason != gts.ParseStopAccepted {
-			t.Fatalf("%s/%s/%s/%s: expected the authenticated prefix-frontier fallback: %+v",
-				s.Lang, s.Size, s.Class, s.Position, p)
-		}
+	if s.Class != w5Replace {
 		minReuse = int(ceiling.forPosition(s.Position).MinByteReusePercent)
 	}
 	rate := w5ByteReusePercent(s.Profile, s.EditedLen)
@@ -811,13 +744,12 @@ func w5Check(t *testing.T, s w5Sample) {
 			s.Lang, s.Size, s.Class, s.Position, rate, minReuse, s.Profile.ReusedBytes, s.EditedLen)
 	}
 
-	t.Logf("%s/%s/%s/%s: rootNonLeafChanged=%d reusedBytes=%d byteReuse=%.1f%% newNodes=%d tokensConsumed=%d singleIters=%d multiIters=%d recoverChecks=%d retries=%d maxStacks=%d arenaBytes=%d scratchBytes=%d freshNodes=%d freshArenaBytes=%d freshScratchBytes=%d incrWall=%s freshWall=%s",
+	t.Logf("%s/%s/%s/%s: reusedBytes=%d byteReuse=%.1f%% newNodes=%d tokensConsumed=%d singleTokens=%d multiTokens=%d maxStacks=%d arenaBytes=%d freshNodes=%d freshArenaBytes=%d incrWall=%s freshWall=%s",
 		s.Lang, s.Size, s.Class, s.Position,
-		s.Profile.ReuseRejectRootNonLeafChanged, s.Profile.ReusedBytes, rate, s.Profile.NewNodesAllocated,
-		s.Profile.TokensConsumed, s.Profile.SingleStackIterations, s.Profile.MultiStackIterations,
-		s.Profile.RecoverStateChecks, s.Profile.AcceptedErrorRetryAttempts, s.Profile.MaxStacksSeen,
-		s.Profile.ArenaBytesAllocated, s.Profile.ScratchBytesAllocated,
-		s.FreshRuntime.NodesAllocated, s.FreshRuntime.ArenaBytesAllocated, s.FreshRuntime.ScratchBytesAllocated,
+		s.Profile.ReusedBytes, rate, s.Profile.NewNodesAllocated,
+		s.Profile.TokensConsumed, s.Profile.SingleStackTokens, s.Profile.MultiStackTokens,
+		s.Profile.MaxStacksSeen, s.Profile.ArenaBytesAllocated,
+		s.FreshRuntime.NodesAllocated, s.FreshRuntime.ArenaBytesAllocated,
 		time.Duration(s.IncrWallNs), time.Duration(s.FreshWallNs))
 }
 
@@ -848,7 +780,6 @@ func w5PerKiBCeiling(editedLen int, perKiB uint64) uint64 {
 func w5CheckTransientErrorWork(t *testing.T, s w5Sample, exemptions ...*benchfixtures.W5WorkExemptions) {
 	t.Helper()
 	p := s.Profile
-	iterations := uint64(p.SingleStackIterations + p.MultiStackIterations)
 	checks := []struct {
 		name string
 		got  uint64
@@ -856,8 +787,6 @@ func w5CheckTransientErrorWork(t *testing.T, s w5Sample, exemptions ...*benchfix
 	}{
 		{name: "newNodes", got: p.NewNodesAllocated, max: w5PerKiBCeiling(s.EditedLen, w5TransientMaxNewNodesPerKiB)},
 		{name: "tokensConsumed", got: p.TokensConsumed, max: w5PerKiBCeiling(s.EditedLen, w5TransientMaxTokensPerKiB)},
-		{name: "parserIterations", got: iterations, max: w5PerKiBCeiling(s.EditedLen, w5TransientMaxIterationsPerKiB)},
-		{name: "recoverStateChecks", got: p.RecoverStateChecks, max: w5PerKiBCeiling(s.EditedLen, w5TransientMaxRecoverChecksPerKiB)},
 	}
 	for _, check := range checks {
 		if check.name == "tokensConsumed" && len(exemptions) != 0 {
@@ -873,16 +802,15 @@ func w5CheckTransientErrorWork(t *testing.T, s w5Sample, exemptions ...*benchfix
 				s.Lang, s.Size, s.Class, s.Position, check.name, check.got, check.max)
 		}
 	}
-	if p.AcceptedErrorRetryAttempts > w5TransientMaxRetryAttempts || p.MaxStacksSeen > w5TransientMaxStacks {
-		t.Fatalf("%s/%s/%s-transient-error/%s: causal bound exceeded: retries=%d/%d maxStacks=%d/%d",
-			s.Lang, s.Size, s.Class, s.Position, p.AcceptedErrorRetryAttempts, w5TransientMaxRetryAttempts,
-			p.MaxStacksSeen, w5TransientMaxStacks)
+	if p.MaxStacksSeen > w5TransientMaxStacks {
+		t.Fatalf("%s/%s/%s-transient-error/%s: causal bound exceeded: maxStacks=%d/%d",
+			s.Lang, s.Size, s.Class, s.Position, p.MaxStacksSeen, w5TransientMaxStacks)
 	}
 	kib := int64((s.EditedLen + 1023) / 1024)
 	memory := w5ProfileMemoryGrowth(p)
 	maxMemory := w5TransientMemoryFixedBytes + kib*w5TransientMemoryPerKiBBytes
 	if memory > maxMemory {
-		t.Fatalf("%s/%s/%s-transient-error/%s: arena+scratch memory=%d exceeds affine ceiling %d",
+		t.Fatalf("%s/%s/%s-transient-error/%s: arena memory=%d exceeds affine ceiling %d",
 			s.Lang, s.Size, s.Class, s.Position, memory, maxMemory)
 	}
 }
@@ -974,7 +902,7 @@ func TestW5JavaScriptFamilyTransientErrorGate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	exemptions, err := benchfixtures.NewW5WorkExemptions(entries, incr.PruningCertificateVersion)
+	exemptions, err := benchfixtures.NewW5WorkExemptions(entries, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1013,12 +941,11 @@ func TestW5JavaScriptFamilyTransientErrorGate(t *testing.T) {
 											s.Lang, s.Size, s.Class, s.Position, s.FreshError, s.IncrError)
 									}
 									w5CheckTransientErrorWork(t, s, exemptions)
-									t.Logf("%s/%s/%s-transient-error/%s: newNodes=%d tokensConsumed=%d singleIters=%d multiIters=%d recoverChecks=%d retries=%d maxStacks=%d arenaBytes=%d scratchBytes=%d freshNodes=%d freshArenaBytes=%d freshScratchBytes=%d incrWall=%s freshWall=%s",
+									t.Logf("%s/%s/%s-transient-error/%s: newNodes=%d tokensConsumed=%d singleTokens=%d multiTokens=%d maxStacks=%d arenaBytes=%d freshNodes=%d freshArenaBytes=%d incrWall=%s freshWall=%s",
 										s.Lang, s.Size, s.Class, s.Position, s.Profile.NewNodesAllocated, s.Profile.TokensConsumed,
-										s.Profile.SingleStackIterations, s.Profile.MultiStackIterations, s.Profile.RecoverStateChecks,
-										s.Profile.AcceptedErrorRetryAttempts, s.Profile.MaxStacksSeen,
-										s.Profile.ArenaBytesAllocated, s.Profile.ScratchBytesAllocated,
-										s.FreshRuntime.NodesAllocated, s.FreshRuntime.ArenaBytesAllocated, s.FreshRuntime.ScratchBytesAllocated,
+										s.Profile.SingleStackTokens, s.Profile.MultiStackTokens, s.Profile.MaxStacksSeen,
+										s.Profile.ArenaBytesAllocated,
+										s.FreshRuntime.NodesAllocated, s.FreshRuntime.ArenaBytesAllocated,
 										time.Duration(s.IncrWallNs), time.Duration(s.FreshWallNs))
 								})
 							}
@@ -1087,8 +1014,8 @@ func TestW5CSSNearTopReuseAssertion(t *testing.T) {
 	}
 
 	rate := w5ByteReusePercent(prof, len(edited))
-	t.Logf("css_stylesheet.css near-top insert: rootNonLeafChanged=%d reusedBytes=%d byteReuse=%.1f%% tokensConsumed=%d",
-		prof.ReuseRejectRootNonLeafChanged, prof.ReusedBytes, rate, prof.TokensConsumed)
+	t.Logf("css_stylesheet.css near-top insert: reusedBytes=%d byteReuse=%.1f%% tokensConsumed=%d",
+		prof.ReusedBytes, rate, prof.TokensConsumed)
 	if rate < 95 {
 		t.Fatalf("CSS near-top byte reuse %.1f%% below the campaign floor of 95%% (spec.campaign.oedit W5 point 2; PR #395 review recorded 99.5%% via a different formula on this same fixture)", rate)
 	}
@@ -1138,16 +1065,11 @@ func TestW5DeterminismAcrossFreshParsers(t *testing.T) {
 					// Allocation bytes have independent affine ceilings above, but
 					// are intentionally not exact-equal: shared pool capacity can
 					// differ between otherwise equivalent fresh parser runs.
-					if a.ReuseRejectRootNonLeafChanged != b.ReuseRejectRootNonLeafChanged ||
-						a.ReusedBytes != b.ReusedBytes ||
+					if a.ReusedBytes != b.ReusedBytes ||
 						a.NewNodesAllocated != b.NewNodesAllocated ||
 						a.TokensConsumed != b.TokensConsumed ||
-						a.ReuseRejectFragileNonLeaf != b.ReuseRejectFragileNonLeaf ||
-						a.BlockSpliceSteps != b.BlockSpliceSteps ||
-						a.SingleStackIterations != b.SingleStackIterations ||
-						a.MultiStackIterations != b.MultiStackIterations ||
-						a.RecoverStateChecks != b.RecoverStateChecks ||
-						a.AcceptedErrorRetryAttempts != b.AcceptedErrorRetryAttempts ||
+						a.SingleStackTokens != b.SingleStackTokens ||
+						a.MultiStackTokens != b.MultiStackTokens ||
 						a.MaxStacksSeen != b.MaxStacksSeen {
 						t.Fatalf("W5 non-determinism: two fresh Parsers produced different gate counters for the same (source, edit, language):\n a=%+v\n b=%+v", a, b)
 					}
@@ -1289,7 +1211,6 @@ func TestGoCommentEditBoundaries(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			parser := gts.NewParser(lang)
-			parser.SetAdmissionCandidateRoute(false)
 			old, err := parser.Parse([]byte(tc.before))
 			if err != nil {
 				t.Fatal(err)
@@ -1358,10 +1279,10 @@ func TestGoCommentEditBoundaries(t *testing.T) {
 			if afterKeep == nil {
 				t.Fatal("unchanged comment missing after edit")
 			}
-			if tc.name == "same-symbol-dirty" && beforeKeep != afterKeep {
-				t.Fatal("unchanged comment was not reused")
+			if tc.name == "same-symbol-dirty" && profile.ReusedSubtrees == 0 {
+				t.Fatal("unchanged comment subtree was not reused")
 			}
-			t.Logf("reused_subtrees=%d reused_bytes=%d same_comment_node=%t", profile.ReusedSubtrees, profile.ReusedBytes, beforeKeep == afterKeep)
+			t.Logf("reused_subtrees=%d reused_bytes=%d", profile.ReusedSubtrees, profile.ReusedBytes)
 		})
 	}
 }
@@ -2349,34 +2270,5 @@ func TestCcoreSparseRebindRefusedEdit(t *testing.T) {
 	defer fresh.Release()
 	if next.RootNode().SExpr(lang) != fresh.RootNode().SExpr(lang) {
 		t.Error("the reparse differs from a fresh parse")
-	}
-}
-
-// A tree built by the certified core, given to a parser pinned to the legacy
-// route, is reparsed fresh. The reported reason names the certified core, not
-// the GSS forest fast path.
-func TestLegacyReparseOfCertifiedCoreTreeReportsCoreReason(t *testing.T) {
-	lang := grammars.JsonLanguage()
-	oldTree, err := gts.NewParser(lang).Parse([]byte(`{"a": 1}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer oldTree.Release()
-	if !gts.CcoreTestFromCore(oldTree) {
-		t.Skip("the default route did not build this tree with the certified core")
-	}
-	oldTree.Edit(gts.InputEdit{StartByte: 6, OldEndByte: 7, NewEndByte: 8,
-		StartPoint: gts.Point{Row: 0, Column: 6}, OldEndPoint: gts.Point{Row: 0, Column: 7}, NewEndPoint: gts.Point{Row: 0, Column: 8}})
-
-	legacy := gts.NewParser(lang)
-	legacy.SetAdmissionCandidateRoute(false)
-	newTree, prof, err := legacy.ParseIncrementalProfiled([]byte(`{"a": 12}`), oldTree)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer newTree.Release()
-	const want = "old tree was built by the certified core and is reparsed fresh by the legacy engine"
-	if !prof.ReuseUnsupported || prof.ReuseUnsupportedReason != want {
-		t.Fatalf("reuse unsupported = %t, reason = %q; want %q", prof.ReuseUnsupported, prof.ReuseUnsupportedReason, want)
 	}
 }

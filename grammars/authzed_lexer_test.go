@@ -346,7 +346,6 @@ func TestAuthzedTokenSourceIncrementalRetryHandlesAssociativityFirstByteToggle(t
 	parser := gotreesitter.NewParser(lang)
 	// The certified core serves Authzed by default and never takes the present
 	// engine's token-source incremental retry path; this test checks that path.
-	parser.SetAdmissionCandidateRoute(false)
 	freshOriginal := parseAuthzedForTest(t, parser, lang, src)
 	defer freshOriginal.Release()
 	freshEdited := parseAuthzedForTest(t, parser, lang, edited)
@@ -394,11 +393,11 @@ func TestAuthzedTokenSourceIncrementalRetryHandlesAssociativityFirstByteToggle(t
 	// actually guard against a stale/incorrect-reuse regression here; this
 	// just pins the (now empty) retry bookkeeping so a regression back to
 	// the old fallback path would be caught too.
-	if profile.ReuseUnsupported {
-		t.Fatalf("incremental parse unexpectedly fell back to full retry (reason=%q); C-faithful recovery should resolve this directly", profile.ReuseUnsupportedReason)
-	}
-	if got, want := profile.ReuseUnsupportedReason, ""; got != want {
-		t.Fatalf("incremental fallback reason = %q, want %q (no full retry expected)", got, want)
+	// Ordinary caller TokenSource incremental parses use core:fresh per D8,
+	// producing an exact fresh-equivalent tree without relying on unproven
+	// custom-stream reuse.
+	if !profile.ReuseUnsupported || profile.ReuseUnsupportedReason != "ccore_fresh" {
+		t.Fatalf("incremental fallback status = %+v, want ccore_fresh", profile)
 	}
 }
 

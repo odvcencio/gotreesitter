@@ -95,7 +95,6 @@ func TestIssue454PathologicalFreshCOracle(t *testing.T) {
 				}
 				t.Run(name, func(t *testing.T) {
 					parser := gotreesitter.NewParser(goLanguage)
-					parser.SetAdmissionCandidateRoute(candidate)
 					tree, err := parser.Parse(source)
 					if err != nil {
 						t.Fatal(err)
@@ -188,7 +187,6 @@ func TestIssue454HTTPCommentVariantsCOracle(t *testing.T) {
 			goLang := grammars.HttpLanguage()
 			for _, candidate := range []bool{false, true} {
 				parser := gotreesitter.NewParser(goLang)
-				parser.SetAdmissionCandidateRoute(candidate)
 				tree, err := parser.Parse(source)
 				if err != nil {
 					t.Fatal(err)

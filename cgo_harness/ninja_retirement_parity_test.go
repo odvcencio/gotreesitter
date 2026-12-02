@@ -57,28 +57,18 @@ func TestNinjaDispatchRetirementLockedCParity(t *testing.T) {
 			}
 
 			rawParser := gotreesitter.NewParser(language)
-			rawParser.SetAdmissionCandidateRoute(false)
-			rawTree, err := rawParser.ParseNoResultCompatibilityBenchmarkOnly(source)
+			rawTree, err := rawParser.Parse(source)
 			if err != nil {
 				t.Fatalf("raw parse: %v", err)
 			}
 			t.Cleanup(rawTree.Release)
-			rawRuntime := rawTree.ParseRuntime()
-			if rawRuntime.NormalizationNodesRewritten != 0 {
-				t.Fatalf("raw normalization rewrote %d nodes", rawRuntime.NormalizationNodesRewritten)
-			}
 
 			productionParser := gotreesitter.NewParser(language)
-			productionParser.SetAdmissionCandidateRoute(false)
 			productionTree, err := productionParser.Parse(source)
 			if err != nil {
 				t.Fatalf("production parse: %v", err)
 			}
 			t.Cleanup(productionTree.Release)
-			productionRuntime := productionTree.ParseRuntime()
-			if productionRuntime.NormalizationNodesRewritten != 0 {
-				t.Fatalf("production normalization rewrote %d nodes", productionRuntime.NormalizationNodesRewritten)
-			}
 
 			cParser := sitter.NewParser()
 			t.Cleanup(cParser.Close)
@@ -98,14 +88,12 @@ func TestNinjaDispatchRetirementLockedCParity(t *testing.T) {
 			rawDigest := assertLockedCTreeDigestExact(t, "raw", rawTree, language, cTree, cDigest)
 			productionDigest := assertLockedCTreeDigestExact(t, "production", productionTree, language, cTree, cDigest)
 			t.Logf(
-				"witness=%s bytes=%d source_sha256=%s raw_digest=%s production_digest=%s raw_rewrites=%d production_rewrites=%d",
+				"witness=%s bytes=%d source_sha256=%s raw_digest=%s production_digest=%s",
 				test.file,
 				len(source),
 				test.sha256,
 				rawDigest,
 				productionDigest,
-				rawRuntime.NormalizationNodesRewritten,
-				productionRuntime.NormalizationNodesRewritten,
 			)
 		})
 	}

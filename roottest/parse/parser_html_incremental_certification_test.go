@@ -132,7 +132,6 @@ func runHTMLCertificationSample(t *testing.T, source, edited []byte, edit gts.In
 	t.Helper()
 	lang := grammars.HtmlLanguage()
 	parser := gts.NewParser(lang)
-	parser.SetAdmissionCandidateRoute(false)
 	oldTree, err := parser.Parse(source)
 	if err != nil {
 		t.Fatalf("initial HTML parse: %v", err)
@@ -163,7 +162,6 @@ func runHTMLCertificationSample(t *testing.T, source, edited []byte, edit gts.In
 	}
 
 	freshParser := gts.NewParser(lang)
-	freshParser.SetAdmissionCandidateRoute(false)
 	fresh, err := freshParser.Parse(edited)
 	if err != nil {
 		t.Fatalf("fresh HTML parse: %v", err)
@@ -178,42 +176,73 @@ func runHTMLCertificationSample(t *testing.T, source, edited []byte, edit gts.In
 func TestHTMLErrorTreeIncrementalReuseFailsClosed(t *testing.T) {
 	source, sites := makeHTMLCertificationSource(4<<10, true)
 	edited, edit := applyHTMLCertificationEdit(source, sites[1], htmlCertificationInsert)
-	lang := grammars.HtmlLanguage()
-	parser := gts.NewParser(lang)
-	parser.SetAdmissionCandidateRoute(false)
-	oldTree, err := parser.Parse(source)
-	if err != nil {
-		t.Fatalf("initial recovered HTML parse: %v", err)
-	}
-	defer oldTree.Release()
-	oldRoot := requireCompleteParse(t, oldTree, source, lang, "initial recovered HTML")
-	if !oldRoot.HasError() {
-		t.Fatalf("recovery witness did not produce an error tree: %s", oldRoot.SExpr(lang))
-	}
-	oldTree.Edit(edit)
 
-	incremental, profile, err := parser.ParseIncrementalProfiled(edited, oldTree)
-	if err != nil {
-		t.Fatalf("recovered HTML incremental parse: %v", err)
-	}
-	defer incremental.Release()
-	if !profile.ReuseUnsupported || profile.ReuseUnsupportedReason != "external_scanner_error_tree_unsupported" ||
-		profile.OldTreeReuseRoute || profile.ReusedSubtrees != 0 || profile.ReusedBytes != 0 {
-		t.Fatalf("HTML error tree did not fail closed: %+v", profile)
-	}
+	t.Run("certified_err_reuse", func(t *testing.T) {
+		lang := grammars.HtmlLanguage()
+		parser := gts.NewParser(lang)
+		oldTree, err := parser.Parse(source)
+		if err != nil {
+			t.Fatalf("initial recovered HTML parse: %v", err)
+		}
+		defer oldTree.Release()
+		oldRoot := requireCompleteParse(t, oldTree, source, lang, "initial recovered HTML")
+		if !oldRoot.HasError() {
+			t.Fatalf("recovery witness did not produce an error tree: %s", oldRoot.SExpr(lang))
+		}
+		oldTree.Edit(edit)
 
-	// Compare with the same engine: the default route serves HTML through the
-	// certified core, whose recovered trees follow pinned C.
-	freshParser := gts.NewParser(lang)
-	freshParser.SetAdmissionCandidateRoute(false)
-	fresh, err := freshParser.Parse(edited)
-	if err != nil {
-		t.Fatalf("fresh recovered HTML parse: %v", err)
-	}
-	defer fresh.Release()
-	requireCompleteParse(t, incremental, edited, lang, "incremental recovered HTML fallback")
-	requireCompleteParse(t, fresh, edited, lang, "fresh recovered HTML")
-	requireIncrementalDeepTreeMatchesFresh(t, incremental, fresh, lang)
+		incremental, profile, err := parser.ParseIncrementalProfiled(edited, oldTree)
+		if err != nil {
+			t.Fatalf("recovered HTML incremental parse: %v", err)
+		}
+		defer incremental.Release()
+		if profile.ReuseUnsupported || !profile.OldTreeReuseRoute || profile.ReusedSubtrees == 0 || profile.ReusedBytes == 0 {
+			t.Fatalf("certified HTML error tree should reuse subtrees: %+v", profile)
+		}
+
+		freshParser := gts.NewParser(lang)
+		fresh, err := freshParser.Parse(edited)
+		if err != nil {
+			t.Fatalf("fresh recovered HTML parse: %v", err)
+		}
+		defer fresh.Release()
+		requireCompleteParse(t, incremental, edited, lang, "incremental recovered HTML")
+		requireCompleteParse(t, fresh, edited, lang, "fresh recovered HTML")
+		requireIncrementalDeepTreeMatchesFresh(t, incremental, fresh, lang)
+	})
+
+	t.Run("uncertified_fails_closed", func(t *testing.T) {
+		lang := issue454UncertifiedLanguage(grammars.HtmlLanguage())
+		parser := gts.NewParser(lang)
+		oldTree, err := parser.Parse(source)
+		if err != nil {
+			t.Fatalf("initial recovered HTML parse: %v", err)
+		}
+		defer oldTree.Release()
+		oldRoot := requireCompleteParse(t, oldTree, source, lang, "initial recovered HTML")
+		if !oldRoot.HasError() {
+			t.Fatalf("recovery witness did not produce an error tree: %s", oldRoot.SExpr(lang))
+		}
+		oldTree.Edit(edit)
+
+		incremental, profile, err := parser.ParseIncrementalProfiled(edited, oldTree)
+		if err != nil {
+			t.Fatalf("recovered HTML incremental parse: %v", err)
+		}
+		defer incremental.Release()
+		if !profile.ReuseUnsupported || profile.OldTreeReuseRoute || profile.ReusedSubtrees != 0 || profile.ReusedBytes != 0 {
+			t.Fatalf("uncertified HTML error tree did not fail closed: %+v", profile)
+		}
+		freshParser := gts.NewParser(lang)
+		fresh, err := freshParser.Parse(edited)
+		if err != nil {
+			t.Fatalf("fresh recovered HTML parse: %v", err)
+		}
+		defer fresh.Release()
+		requireCompleteParse(t, incremental, edited, lang, "incremental recovered HTML fallback")
+		requireCompleteParse(t, fresh, edited, lang, "fresh recovered HTML")
+		requireIncrementalDeepTreeMatchesFresh(t, incremental, fresh, lang)
+	})
 }
 
 func requireHTMLAcceptedFullSource(t *testing.T, tree *gts.Tree, source []byte, phase string) {

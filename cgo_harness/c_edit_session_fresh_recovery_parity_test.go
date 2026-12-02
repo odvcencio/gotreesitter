@@ -24,7 +24,6 @@ func TestCIncrementalLongEOFReductionMatchesLockedC(t *testing.T) {
 	edited := append(append([]byte(nil), source[:site]...), source[site+1:]...)
 	lang := grammars.CLanguage()
 	parser := gotreesitter.NewParser(lang)
-	parser.SetAdmissionCandidateRoute(false)
 	old, err := parser.Parse(source)
 	if err != nil {
 		t.Fatal(err)

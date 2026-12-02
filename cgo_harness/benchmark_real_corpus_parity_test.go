@@ -1556,61 +1556,9 @@ func realCorpusCasesFromIncremental(cases []realCorpusIncrementalCase) []realCor
 
 func (t *realCorpusRuntimeTotals) add(rt gotreesitter.ParseRuntime) {
 	t.arenaBytes += rt.ArenaBytesAllocated
-	t.scratchBytes += rt.ScratchBytesAllocated
 	t.nodes += uint64(rt.NodesAllocated)
 	t.iterations += uint64(rt.Iterations)
 	t.tokens += rt.TokensConsumed
-	t.compactLeafMaterialized += rt.CompactFullLeafMaterialized
-	t.pendingParentMaterialized += rt.PendingParentMaterialized
-	t.transientParents += rt.TransientParentNodesMaterialized
-	t.transientChildPointers += rt.TransientChildPointersMaterialized
-	t.finalChildRefMaterializedChildren += rt.FinalChildRefMaterializedChildren
-	t.finalChildRefSingleAccesses += rt.FinalChildRefSingleChildAccesses
-	t.finalChildRefSingleMaterialized += rt.FinalChildRefSingleChildMaterializedChildren
-	t.normalizationRewrites += rt.NormalizationNodesRewritten
-	t.parseWallNanos += rt.ParseWallNanos
-	t.parserLoopNanos += rt.ParserLoopNanos
-	t.tokenNextNanos += rt.TokenNextNanos
-	t.actionDispatchNanos += rt.ActionDispatchNanos
-	t.actionLookupNanos += rt.ActionLookupNanos
-	t.glrMergeNanos += rt.GLRMergeNanos
-	t.glrCullNanos += rt.GLRCullNanos
-	t.resultSelectionNanos += rt.ResultSelectionNanos
-	t.transientParentMaterializeNanos += rt.TransientParentMaterializationNanos
-	t.resultTreeBuildNanos += rt.ResultTreeBuildNanos
-	t.transientChildMaterializeNanos += rt.TransientChildMaterializationNanos
-	t.resultPythonKeywordRepairNanos += rt.ResultPythonKeywordRepairNanos
-	t.resultPythonRootRepairNanos += rt.ResultPythonRootRepairNanos
-	t.resultFinalizeRootNanos += rt.ResultFinalizeRootNanos
-	t.resultExtendTrailingNanos += rt.ResultExtendTrailingNanos
-	t.resultNormalizeRootStartNanos += rt.ResultNormalizeRootStartNanos
-	t.resultCompatibilityNanos += rt.ResultCompatibilityNanos
-	t.resultParentLinkNanos += rt.ResultParentLinkNanos
-	t.normalizationNanos += rt.NormalizationNanos
-	if reduceTiming := rt.ReduceTiming; reduceTiming != nil {
-		t.reduceRangeNanos += reduceTiming.RangeNanos
-		t.reducePendingParentNanos += reduceTiming.PendingParentNanos
-		t.reduceChildBuildNanos += reduceTiming.ChildBuildNanos
-		t.reduceParentBuildNanos += reduceTiming.ParentBuildNanos
-		t.reduceSpanNanos += reduceTiming.SpanNanos
-		t.reduceStackPushNanos += reduceTiming.StackPushNanos
-		t.reduceNoTreeBuildNanos += reduceTiming.NoTreeBuildNanos
-	}
-	if actionTiming := rt.ActionTiming; actionTiming != nil {
-		t.actionExtraShiftNanos += actionTiming.ExtraShiftNanos
-		t.actionNoActionNanos += actionTiming.NoActionNanos
-		t.actionNoActionRelexNanos += actionTiming.NoActionRelexNanos
-		t.actionNoActionMissingNanos += actionTiming.NoActionMissingNanos
-		t.actionNoActionRecoverNanos += actionTiming.NoActionRecoverNanos
-		t.actionNoActionErrorNanos += actionTiming.NoActionErrorNanos
-		t.actionConflictChoiceNanos += actionTiming.ConflictChoiceNanos
-		t.actionConflictForkNanos += actionTiming.ConflictForkNanos
-		t.actionSingleShiftNanos += actionTiming.SingleShiftNanos
-		t.actionSingleReduceNanos += actionTiming.SingleReduceNanos
-		t.actionSingleAcceptNanos += actionTiming.SingleAcceptNanos
-		t.actionSingleRecoverNanos += actionTiming.SingleRecoverNanos
-		t.actionSingleOtherNanos += actionTiming.SingleOtherNanos
-	}
 }
 
 func (t *realCorpusIncrementalProfileTotals) addEdit(d time.Duration) {
@@ -1630,64 +1578,12 @@ func (t *realCorpusIncrementalProfileTotals) add(profile gotreesitter.Incrementa
 	if profile.ReuseUnsupported {
 		t.reuseUnsupported++
 	}
-	t.reuseRejectDirty += profile.ReuseRejectDirty
-	t.reuseRejectAncestorDirtyBeforeEdit += profile.ReuseRejectAncestorDirtyBeforeEdit
-	t.reuseRejectHasError += profile.ReuseRejectHasError
-	t.reuseRejectInvalidSpan += profile.ReuseRejectInvalidSpan
-	t.reuseRejectOutOfBounds += profile.ReuseRejectOutOfBounds
-	t.reuseRejectRootNonLeafChanged += profile.ReuseRejectRootNonLeafChanged
-	t.reuseRejectLargeNonLeaf += profile.ReuseRejectLargeNonLeaf
-	t.recoverSearches += profile.RecoverSearches
-	t.recoverStateChecks += profile.RecoverStateChecks
-	t.recoverStateSkips += profile.RecoverStateSkips
-	t.recoverSymbolSkips += profile.RecoverSymbolSkips
-	t.recoverLookups += profile.RecoverLookups
-	t.recoverHits += profile.RecoverHits
 	if profile.MaxStacksSeen > t.maxStacksSeen {
 		t.maxStacksSeen = profile.MaxStacksSeen
 	}
-	if profile.EntryScratchPeak > t.entryScratchPeak {
-		t.entryScratchPeak = profile.EntryScratchPeak
-	}
 	t.tokensConsumed += profile.TokensConsumed
-	t.singleStackIterations += profile.SingleStackIterations
-	t.multiStackIterations += profile.MultiStackIterations
 	t.singleStackTokens += profile.SingleStackTokens
 	t.multiStackTokens += profile.MultiStackTokens
-	t.singleStackGSSNodes += profile.SingleStackGSSNodes
-	t.multiStackGSSNodes += profile.MultiStackGSSNodes
-	t.gssNodesAllocated += profile.GSSNodesAllocated
-	t.gssNodesRetained += profile.GSSNodesRetained
-	t.gssNodesDroppedSameToken += profile.GSSNodesDroppedSameToken
-	t.parentNodesAllocated += profile.ParentNodesAllocated
-	t.parentNodesRetained += profile.ParentNodesRetained
-	t.parentNodesDroppedSameToken += profile.ParentNodesDroppedSameToken
-	t.leafNodesAllocated += profile.LeafNodesAllocated
-	t.leafNodesRetained += profile.LeafNodesRetained
-	t.leafNodesDroppedSameToken += profile.LeafNodesDroppedSameToken
-	t.mergeStacksIn += profile.MergeStacksIn
-	t.mergeStacksOut += profile.MergeStacksOut
-	t.mergeSlotsUsed += profile.MergeSlotsUsed
-	t.globalCullStacksIn += profile.GlobalCullStacksIn
-	t.globalCullStacksOut += profile.GlobalCullStacksOut
-	t.parserLoopNanos += profile.ParserLoopNanos
-	t.tokenNextNanos += profile.TokenNextNanos
-	t.actionDispatchNanos += profile.ActionDispatchNanos
-	t.actionLookupNanos += profile.ActionLookupNanos
-	t.glrMergeNanos += profile.GLRMergeNanos
-	t.glrCullNanos += profile.GLRCullNanos
-	t.resultSelectionNanos += profile.ResultSelectionNanos
-	t.transientParentMaterializeNanos += profile.TransientParentMaterializationNanos
-	t.resultTreeBuildNanos += profile.ResultTreeBuildNanos
-	t.transientChildMaterializeNanos += profile.TransientChildMaterializationNanos
-	t.resultPythonKeywordRepairNanos += profile.ResultPythonKeywordRepairNanos
-	t.resultPythonRootRepairNanos += profile.ResultPythonRootRepairNanos
-	t.resultFinalizeRootNanos += profile.ResultFinalizeRootNanos
-	t.resultExtendTrailingNanos += profile.ResultExtendTrailingNanos
-	t.resultNormalizeRootStartNanos += profile.ResultNormalizeRootStartNanos
-	t.resultCompatibilityNanos += profile.ResultCompatibilityNanos
-	t.resultParentLinkNanos += profile.ResultParentLinkNanos
-	t.normalizationNanos += profile.NormalizationNanos
 }
 
 func (t realCorpusRuntimeTotals) report(b *testing.B, cases []realCorpusBenchmarkCase, benchN int) {

@@ -273,36 +273,18 @@ func TestMultiGrammarImportRealCorpusParity(t *testing.T) {
 				"symbols=%d states=%d tokens=%d externalSymbols=%d parseActions=%d",
 				refLang.SymbolCount, refLang.StateCount, refLang.TokenCount, len(refLang.ExternalSymbols), len(refLang.ParseActions))
 			adaptExternalScanner(refLang, genLang)
-			genRecoveryDiag := gotreesitter.DiagnoseCRecoveryGate(genLang)
-			refRecoveryDiag := gotreesitter.DiagnoseCRecoveryGate(refLang)
 			logRealCorpusDiag("after_adapt_scanner", g.name,
-				"genExternalScanner=%t refExternalScanner=%t genCRecoverySupported=%t genCRecoveryDefault=%t genCRecoveryReason=%q genExternalLexRows=%d refCRecoverySupported=%t refCRecoveryDefault=%t refCRecoveryReason=%q refExternalLexRows=%d",
+				"genExternalScanner=%t refExternalScanner=%t genExternalLexRows=%d refExternalLexRows=%d",
 				genLang.ExternalScanner != nil, refLang.ExternalScanner != nil,
-				genRecoveryDiag.Supported, genLang.CRecoveryCostCompetitionEnabledByDefault, genRecoveryDiag.Reason, genRecoveryDiag.ExternalLexStateRows,
-				refRecoveryDiag.Supported, refLang.CRecoveryCostCompetitionEnabledByDefault, refRecoveryDiag.Reason, refRecoveryDiag.ExternalLexStateRows)
+				len(genLang.ExternalLexStates), len(refLang.ExternalLexStates))
 
 			genParser := gotreesitter.NewParser(genLang)
 			refParser := gotreesitter.NewParser(refLang)
-			// Compare grammar tables without compact routing changes.
-			genParser.SetAdmissionCandidateRoute(false)
-			refParser.SetAdmissionCandidateRoute(false)
 			if parseTimeoutMicros > 0 {
 				genParser.SetTimeoutMicros(parseTimeoutMicros)
 				refParser.SetTimeoutMicros(parseTimeoutMicros)
 			}
 			logRealCorpusDiag("after_parser_init", g.name, "candidates=%d parse_timeout=%s", len(candidates), parseTimeout)
-
-			// Log root symbol inference for diagnostics.
-			if genRootSym, genHasRoot := genParser.InferredRootSymbol(); genHasRoot {
-				genRootName := ""
-				if int(genRootSym) < len(genLang.SymbolNames) {
-					genRootName = genLang.SymbolNames[genRootSym]
-				}
-				t.Logf("root-diag: gen inferredRoot=sym%d(%q) hasRoot=true", genRootSym, genRootName)
-			} else {
-				t.Logf("root-diag: gen hasRoot=false symCount=%d tokenCount=%d initialState=%d",
-					genLang.SymbolCount, genLang.TokenCount, genLang.InitialState)
-			}
 
 			metrics := realCorpusMetrics{}
 			mismatchLogs := 0

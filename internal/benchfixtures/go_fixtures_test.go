@@ -61,9 +61,8 @@ func TestFixtureWorkloadIdentityFailsClosed(t *testing.T) {
 	fixture := GoFullParseFixtures()[0]
 	expect := fixture.WorkloadIdentity
 	runtime := gotreesitter.ParseRuntime{
-		MaxStacksSeen:        expect.MinMaxStacksSeen,
-		MultiStackIterations: expect.MinMultiStackIterations,
-		MultiStackTokens:     expect.MinMultiStackTokens,
+		MaxStacksSeen:    expect.MinMaxStacksSeen,
+		MultiStackTokens: expect.MinMultiStackTokens,
 	}
 	coverage := admittedFixtureNodeKindCoverage()
 	if err := fixture.VerifyWorkloadIdentity(runtime, coverage); err != nil {
@@ -75,9 +74,8 @@ func TestFixtureWorkloadIdentityFailsClosed(t *testing.T) {
 		runtime gotreesitter.ParseRuntime
 		want    string
 	}{
-		{name: "straight LR", runtime: gotreesitter.ParseRuntime{MaxStacksSeen: 1, MultiStackIterations: expect.MinMultiStackIterations, MultiStackTokens: expect.MinMultiStackTokens}, want: "max stacks"},
-		{name: "few multi iterations", runtime: gotreesitter.ParseRuntime{MaxStacksSeen: expect.MinMaxStacksSeen, MultiStackIterations: expect.MinMultiStackIterations - 1, MultiStackTokens: expect.MinMultiStackTokens}, want: "multi-stack iterations"},
-		{name: "few multi tokens", runtime: gotreesitter.ParseRuntime{MaxStacksSeen: expect.MinMaxStacksSeen, MultiStackIterations: expect.MinMultiStackIterations, MultiStackTokens: expect.MinMultiStackTokens - 1}, want: "multi-stack tokens"},
+		{name: "straight LR", runtime: gotreesitter.ParseRuntime{MaxStacksSeen: 1, MultiStackTokens: expect.MinMultiStackTokens}, want: "max stacks"},
+		{name: "few multi tokens", runtime: gotreesitter.ParseRuntime{MaxStacksSeen: expect.MinMaxStacksSeen, MultiStackTokens: expect.MinMultiStackTokens - 1}, want: "multi-stack tokens"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := fixture.VerifyRuntimeIdentity(tc.runtime); err == nil || !strings.Contains(err.Error(), tc.want) {

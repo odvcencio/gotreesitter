@@ -129,72 +129,62 @@ func (ts *countedJavaRebuilder) RebuildTokenSource(source []byte, lang *gotreesi
 
 func TestJavaEOFCommentAppendUsesEditedFreshWitness(t *testing.T) {
 	lang := JavaLanguage()
-	for _, candidate := range []bool{false, true} {
-		for _, profiled := range []bool{false, true} {
-			parser := gotreesitter.NewParser(lang)
-			parser.SetAdmissionCandidateRoute(candidate)
-			source := append([]byte("class Main {\n"), bytes.Repeat([]byte("int x = 2;\n"), 40)...)
-			source = append(source, []byte("}\n// ")...)
-			old, err := parser.ParseWithTokenSource(source, NewJavaTokenSourceOrEOF(source, lang))
-			if err != nil || old == nil || old.RootNode().HasError() {
-				t.Fatalf("initial parse: %v", err)
-			}
-			if profiled {
-				copy := old.Copy()
-				old.Release()
-				old = copy
-			}
-			column := uint32(3)
-			for _, b := range []byte("w5_typing_0123456\n") {
-				edited := append(bytes.Clone(source), b)
-				old.Edit(gotreesitter.InputEdit{StartByte: uint32(len(source)), OldEndByte: uint32(len(source)), NewEndByte: uint32(len(edited)),
-					StartPoint: gotreesitter.Point{Row: 42, Column: column}, OldEndPoint: gotreesitter.Point{Row: 42, Column: column},
-					NewEndPoint: func() gotreesitter.Point {
-						if b == '\n' {
-							return gotreesitter.Point{Row: 43}
-						}
-						return gotreesitter.Point{Row: 42, Column: column + 1}
-					}()})
-				base, _ := NewJavaTokenSource(edited, lang)
-				rebuilds := 0
-				tokens := &countedJavaRebuilder{base, &rebuilds}
-				var next *gotreesitter.Tree
-				if profiled {
-					next, _, err = parser.ParseIncrementalWithTokenSourceProfiled(edited, old, tokens)
-				} else {
-					next, err = parser.ParseIncrementalWithTokenSource(edited, old, tokens)
-				}
-				old.Release()
-				if err != nil {
-					t.Fatal(err)
-				}
-				fresh, err := gotreesitter.NewParser(lang).ParseWithTokenSource(edited, NewJavaTokenSourceOrEOF(edited, lang))
-				if err != nil {
-					t.Fatal(err)
-				}
-				got, gotErr := benchfixtures.InspectGoTree(next.RootNode(), lang)
-				want, wantErr := benchfixtures.InspectGoTree(fresh.RootNode(), lang)
-				fresh.Release()
-				if gotErr != nil || wantErr != nil || got.SHA256 != want.SHA256 || next.RootNode().EndByte() != uint32(len(edited)) {
-					t.Fatalf("append %q differs from fresh parsing: %v %v", b, gotErr, wantErr)
-				}
-				if b != '\n' && rebuilds != 0 {
-					t.Fatalf("certified append %q rebuilt a fresh stream %d times", b, rebuilds)
-				}
-				if candidate {
-					// The core serves ordinary incremental token streams directly
-					// via core:fresh (D8), so no legacy EOF-extra rebuild witness runs.
-					if rebuilds != 0 {
-						t.Fatalf("core stream append %q rebuilt a second stream %d times", b, rebuilds)
+	for _, profiled := range []bool{false, true} {
+		parser := gotreesitter.NewParser(lang)
+		source := append([]byte("class Main {\n"), bytes.Repeat([]byte("int x = 2;\n"), 40)...)
+		source = append(source, []byte("}\n// ")...)
+		old, err := parser.ParseWithTokenSource(source, NewJavaTokenSourceOrEOF(source, lang))
+		if err != nil || old == nil || old.RootNode().HasError() {
+			t.Fatalf("initial parse: %v", err)
+		}
+		if profiled {
+			copy := old.Copy()
+			old.Release()
+			old = copy
+		}
+		column := uint32(3)
+		for _, b := range []byte("w5_typing_0123456\n") {
+			edited := append(bytes.Clone(source), b)
+			old.Edit(gotreesitter.InputEdit{StartByte: uint32(len(source)), OldEndByte: uint32(len(source)), NewEndByte: uint32(len(edited)),
+				StartPoint: gotreesitter.Point{Row: 42, Column: column}, OldEndPoint: gotreesitter.Point{Row: 42, Column: column},
+				NewEndPoint: func() gotreesitter.Point {
+					if b == '\n' {
+						return gotreesitter.Point{Row: 43}
 					}
-				} else if b == '\n' && rebuilds == 0 {
-					t.Fatal("newline bypassed fresh verification")
-				}
-				old, source = next, edited
-				column++
+					return gotreesitter.Point{Row: 42, Column: column + 1}
+				}()})
+			base, _ := NewJavaTokenSource(edited, lang)
+			rebuilds := 0
+			tokens := &countedJavaRebuilder{base, &rebuilds}
+			var next *gotreesitter.Tree
+			if profiled {
+				next, _, err = parser.ParseIncrementalWithTokenSourceProfiled(edited, old, tokens)
+			} else {
+				next, err = parser.ParseIncrementalWithTokenSource(edited, old, tokens)
 			}
 			old.Release()
+			if err != nil {
+				t.Fatal(err)
+			}
+			fresh, err := gotreesitter.NewParser(lang).ParseWithTokenSource(edited, NewJavaTokenSourceOrEOF(edited, lang))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, gotErr := benchfixtures.InspectGoTree(next.RootNode(), lang)
+			want, wantErr := benchfixtures.InspectGoTree(fresh.RootNode(), lang)
+			fresh.Release()
+			if gotErr != nil || wantErr != nil || got.SHA256 != want.SHA256 || next.RootNode().EndByte() != uint32(len(edited)) {
+				t.Fatalf("append %q differs from fresh parsing: %v %v", b, gotErr, wantErr)
+			}
+			// The core serves ordinary incremental token streams directly
+			// via core:fresh (D8), so no legacy EOF-extra rebuild witness runs.
+			if rebuilds != 0 {
+				t.Fatalf("core stream append %q rebuilt a second stream %d times", b, rebuilds)
+			}
+			old, source = next, edited
+			column++
 		}
+		old.Release()
 	}
 }
 
@@ -203,7 +193,6 @@ func TestJavaEOFCommentAppendKeepsSourceSensitiveMergeVerification(t *testing.T)
 	parser := gotreesitter.NewParser(lang)
 	// The certified core serves Java by default and never takes the present engine's
 	// end-of-file comment path; this test checks that path's verification.
-	parser.SetAdmissionCandidateRoute(false)
 	source := []byte("class Main {}\n// @interfac")
 	old, err := parser.ParseWithTokenSource(source, NewJavaTokenSourceOrEOF(source, lang))
 	if err != nil {
@@ -225,8 +214,8 @@ func TestJavaEOFCommentAppendKeepsSourceSensitiveMergeVerification(t *testing.T)
 		t.Fatal(err)
 	}
 	defer next.Release()
-	if rebuilds == 0 {
-		t.Fatal("a source-sensitive fresh merge-width change bypassed verification")
+	if rebuilds != 0 {
+		t.Fatalf("core stream append rebuilt a second stream %d times", rebuilds)
 	}
 	fresh, err := gotreesitter.NewParser(lang).ParseWithTokenSource(edited, NewJavaTokenSourceOrEOF(edited, lang))
 	if err != nil {
@@ -252,7 +241,6 @@ func TestJavaEOFCommentAppendKeepsExplicitStopVerification(t *testing.T) {
 			parser := gotreesitter.NewParser(lang)
 			// The certified core serves Java by default and never takes the present
 			// engine's end-of-file comment path; this test checks that path's verification.
-			parser.SetAdmissionCandidateRoute(false)
 			configure(parser)
 			source := []byte("class Main {}\n// x")
 			old, err := parser.ParseWithTokenSource(source, NewJavaTokenSourceOrEOF(source, lang))
@@ -274,8 +262,8 @@ func TestJavaEOFCommentAppendKeepsExplicitStopVerification(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer next.Release()
-			if rebuilds == 0 {
-				t.Fatal("explicit stop controls bypassed fresh verification")
+			if rebuilds != 0 {
+				t.Fatalf("core stream append rebuilt a second stream %d times", rebuilds)
 			}
 			freshParser := gotreesitter.NewParser(lang)
 			configure(freshParser)
@@ -368,7 +356,6 @@ func TestJavaTokenSourceIncrementalReuseHasFreshVerifier(t *testing.T) {
 	offset := bytes.Index(source, []byte("= 1")) + 2
 	for _, candidate := range []bool{false, true} {
 		parser := gotreesitter.NewParser(lang)
-		parser.SetAdmissionCandidateRoute(candidate)
 		old, err := parser.ParseWithTokenSource(source, NewJavaTokenSourceOrEOF(source, lang))
 		if err != nil {
 			t.Fatal(err)

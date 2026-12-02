@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	gotreesitter "github.com/odvcencio/gotreesitter"
 	sitter "github.com/tree-sitter/go-tree-sitter"
 )
 
@@ -285,11 +284,7 @@ func TestParityRecoveryBoard(t *testing.T) {
 		total += tl.total
 		agree += tl.def
 		hasErrorAgree += tl.hasErr
-		gate := ""
-		if entry, ok := parityEntriesByName[lang]; ok {
-			diag := gotreesitter.DiagnoseCRecoveryGate(entry.Language())
-			gate = fmt.Sprintf("%+v", diag)
-		}
+		gate := "ccore"
 		lines = append(lines, fmt.Sprintf("%-11s cases=%2d default=%2d has_error=%2d compact=%2d production=%2d gate=%s", lang, tl.total, tl.def, tl.hasErr, tl.compact, tl.production, gate))
 	}
 	t.Logf("recovery board: %d of %d malformed sources build the C tree on the default route (%d of %d HasError agree; ratchet floor %d, v1 gate %d)\n%s",

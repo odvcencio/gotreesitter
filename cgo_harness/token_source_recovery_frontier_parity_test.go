@@ -30,7 +30,6 @@ func TestTokenSourceRecoveryVerificationFailure(t *testing.T) {
 	for _, mode := range []string{"factory", "rebuilder", "profiled", "options"} {
 		t.Run(mode, func(t *testing.T) {
 			p := gts.NewParser(lang)
-			p.SetAdmissionCandidateRoute(false)
 			initial, err := grammars.NewCTokenSource(before, lang)
 			if err != nil {
 				t.Fatal(err)
@@ -110,7 +109,6 @@ func TestTokenSourceRecoveryFrontierMatchesFreshC(t *testing.T) {
 		for _, mode := range []string{"factory", "token_source", "profiled", "options", "token_source_no_rebuilder", "profiled_no_rebuilder", "options_no_rebuilder"} {
 			t.Run(fmt.Sprintf("candidate=%t/%s", candidate, mode), func(t *testing.T) {
 				p := gts.NewParser(lang)
-				p.SetAdmissionCandidateRoute(candidate)
 				old, err := p.ParseWithTokenSourceFactory(before, factory)
 				if err != nil {
 					t.Fatal(err)
@@ -218,7 +216,6 @@ func BenchmarkCTokenSourceWithoutRebuilderRecovery(b *testing.B) {
 	after := append([]byte{'x'}, before...)
 	lang := grammars.DetectLanguageByName("c").Language()
 	p := gts.NewParser(lang)
-	p.SetAdmissionCandidateRoute(false)
 	edit := canonicalGoInputEdit(before, after, 0, 0, 1)
 	b.ReportAllocs()
 	b.ResetTimer()

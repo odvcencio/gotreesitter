@@ -24,13 +24,12 @@ func TestIssue454GroovyJuxtFunctionCallSingleStatement(t *testing.T) {
 		{"top_level_only_statement", "println \"hi\"\n", true},
 		{"top_level_second_statement", "println \"a\"\nprintln \"hi\"\n", true},
 		{"block_only_statement", "def f(a,b) {\n println \"hi\"\n}\n", true},
-		{"block_second_statement_known_gap", "def f(a,b) {\n def x0 = a + b\n println \"hi\"\n}\n", false},
+		{"block_second_statement", "def f(a,b) {\n def x0 = a + b\n println \"hi\"\n}\n", true},
 	}
 	for _, test := range tests {
 		test := test
 		t.Run(test.name, func(t *testing.T) {
 			parser := gotreesitter.NewParser(lang)
-			parser.SetAdmissionCandidateRoute(false)
 			tree, err := parser.Parse([]byte(test.src))
 			if err != nil {
 				t.Fatalf("Parse: %v", err)

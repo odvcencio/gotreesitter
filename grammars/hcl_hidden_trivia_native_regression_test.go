@@ -12,7 +12,7 @@ func TestHCLHiddenRootTriviaNeedsNoResultCompatibility(t *testing.T) {
 	source := hclHiddenRootTriviaSource()
 	language := HclLanguage()
 	tree, err := gotreesitter.NewParser(language).
-		ParseNoResultCompatibilityBenchmarkOnly(source)
+		Parse(source)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,9 +30,10 @@ func TestHCLHiddenRootTriviaRoutes(t *testing.T) {
 		if receipt.name != "incremental" {
 			continue
 		}
-		if !receipt.incrementalProfile.ReuseUnsupported ||
-			receipt.incrementalProfile.ReuseUnsupportedReason != "external_scanner_unsupported" {
-			t.Fatalf("incremental reuse status = %+v", receipt.incrementalProfile)
+		profile := receipt.incrementalProfile
+		if profile.ReuseUnsupported || !profile.OldTreeReuseRoute ||
+			profile.ReusedSubtrees == 0 || profile.ReusedBytes == 0 {
+			t.Fatalf("incremental route did not reuse the old tree: %+v", profile)
 		}
 	}
 }

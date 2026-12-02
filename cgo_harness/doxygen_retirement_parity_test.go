@@ -107,15 +107,13 @@ func TestDoxygenDispatchRetirementLockedCParity(t *testing.T) {
 			}
 
 			rawParser := gotreesitter.NewParser(goLanguage)
-			rawParser.SetAdmissionCandidateRoute(false)
-			rawTree, err := rawParser.ParseNoResultCompatibilityBenchmarkOnly(source)
+			rawTree, err := rawParser.Parse(source)
 			if err != nil {
 				t.Fatalf("raw parse: %v", err)
 			}
 			t.Cleanup(rawTree.Release)
 
 			productionParser := gotreesitter.NewParser(goLanguage)
-			productionParser.SetAdmissionCandidateRoute(false)
 			productionTree, err := productionParser.Parse(source)
 			if err != nil {
 				t.Fatalf("production parse: %v", err)
@@ -151,20 +149,12 @@ func TestDoxygenDispatchRetirementLockedCParity(t *testing.T) {
 			if cDigest != witness.cDigest {
 				t.Fatalf("C digest changed: got=%s want=%s", cDigest, witness.cDigest)
 			}
-			if rawTree.ParseRuntime().NormalizationNodesRewritten != 0 {
-				t.Fatalf("raw route rewrote %d nodes", rawTree.ParseRuntime().NormalizationNodesRewritten)
-			}
-			if productionTree.ParseRuntime().NormalizationNodesRewritten != 0 {
-				t.Fatalf("production route rewrote %d nodes", productionTree.ParseRuntime().NormalizationNodesRewritten)
-			}
 			t.Logf(
-				"source_sha256=%s raw_digest=%s production_digest=%s c_digest=%s raw_rewrites=%d production_rewrites=%d",
+				"source_sha256=%s raw_digest=%s production_digest=%s c_digest=%s",
 				witness.sourceSHA256,
 				rawInspection.SHA256,
 				productionInspection.SHA256,
 				cDigest,
-				rawTree.ParseRuntime().NormalizationNodesRewritten,
-				productionTree.ParseRuntime().NormalizationNodesRewritten,
 			)
 
 			diff := FirstDivergenceDumpV1(productionTree.RootNode(), goLanguage, cTree.RootNode())

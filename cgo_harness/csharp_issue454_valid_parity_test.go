@@ -45,7 +45,6 @@ func TestIssue454ValidCSharpLockedCParity(t *testing.T) {
 			}
 			for _, compact := range []bool{false, true} {
 				parser := gotreesitter.NewParser(goLang)
-				parser.SetAdmissionCandidateRoute(compact)
 				tree, err := parser.Parse(source)
 				if err != nil {
 					t.Fatal(err)

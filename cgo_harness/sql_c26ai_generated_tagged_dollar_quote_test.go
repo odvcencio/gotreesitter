@@ -3,7 +3,6 @@
 package cgoharness
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"testing"
@@ -67,16 +66,6 @@ func runSQLC26Witness(t *testing.T, w sqlC26Witness) {
 	grammarHash, ok := genLang.GrammarBlobSHA256()
 	if !ok {
 		t.Fatal("generated SQL language has no authenticated grammar identity")
-	}
-	provider, ok := genLang.ExternalScanner.(gotreesitter.ExternalScannerCheckpointIdentityProvider)
-	if !ok {
-		t.Fatal("generated SQL scanner has no checkpoint identity provider")
-	}
-	wantScanner := decodeSQLIdentity(t, "6be5f16fe226845e0bf490a42c33bcd00294b029dcc1160e676bb9fa7ae7901b")
-	wantGrammar := decodeSQLIdentity(t, "4ffb2a6d09e2000126f10101db9028d28e0752ac3e4f83e401f045c3b028ca7c")
-	identity, ok := provider.CheckpointIdentity()
-	if !ok || !bytes.Equal(identity.Scanner, wantScanner) || !bytes.Equal(identity.Grammar, wantGrammar) || !bytes.Equal(identity.Grammar, grammarHash[:]) {
-		t.Fatalf("generated SQL identity changed: ok=%t scanner=%x grammar=%x blob=%x", ok, identity.Scanner, identity.Grammar, grammarHash)
 	}
 
 	cLang, err := ParityCLanguage("sql")
@@ -143,6 +132,6 @@ func runSQLC26Witness(t *testing.T, w sqlC26Witness) {
 		t.Fatalf("checked-in SQL differs from locked C: errors=%v has_error=%t blob_digest=%s c_digest=%s", blobVsCErrs, blobTree.RootNode().HasError(), blobInspection.SHA256, cDigest)
 	}
 
-	t.Logf("scanner_identity=%x generated_blob_identity=%x source_sha256=%s bytes=%d generated_digest=%s checked_in_digest=%s locked_c_digest=%s generated_children=%d checked_in_children=%d generated_error=%t checked_in_error=%t", identity.Scanner, identity.Grammar, hex.EncodeToString(sourceHash[:]), len(source), genInspection.SHA256, blobInspection.SHA256, cDigest, genTree.RootNode().ChildCount(), blobTree.RootNode().ChildCount(), genTree.RootNode().HasError(), blobTree.RootNode().HasError())
+	t.Logf("generated_blob_identity=%x source_sha256=%s bytes=%d generated_digest=%s checked_in_digest=%s locked_c_digest=%s generated_children=%d checked_in_children=%d generated_error=%t checked_in_error=%t", grammarHash, hex.EncodeToString(sourceHash[:]), len(source), genInspection.SHA256, blobInspection.SHA256, cDigest, genTree.RootNode().ChildCount(), blobTree.RootNode().ChildCount(), genTree.RootNode().HasError(), blobTree.RootNode().HasError())
 	t.Logf("generated_vs_locked_c=%s", genVsCErrs[0])
 }

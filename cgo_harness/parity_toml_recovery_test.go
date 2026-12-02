@@ -37,7 +37,6 @@ func TestTOMLUnfinishedPairWithScannerPadding(t *testing.T) {
 							clean = append(clean, '\n')
 						}
 						p := gts.NewParser(lang)
-						p.SetAdmissionCandidateRoute(candidate)
 						cp := sitter.NewParser()
 						defer cp.Close()
 						if err := cp.SetLanguage(cl); err != nil {

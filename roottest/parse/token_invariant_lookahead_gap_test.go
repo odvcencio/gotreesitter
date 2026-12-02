@@ -18,7 +18,6 @@ func TestTokenInvariantLookaheadSkippedExtraGap(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := gts.NewParser(lang)
-	p.SetAdmissionCandidateRoute(false)
 	old, err := p.Parse([]byte("a y"))
 	if err != nil {
 		t.Fatal(err)
@@ -43,7 +42,6 @@ func TestTokenInvariantLookaheadSkippedExtraGap(t *testing.T) {
 		old.Release()
 		old = next
 		freshParser := gts.NewParser(lang)
-		freshParser.SetAdmissionCandidateRoute(false)
 		fresh, err := freshParser.Parse([]byte(source))
 		if err != nil {
 			t.Fatal(err)

@@ -18,7 +18,6 @@ func TestNorgScannerLockedCParity(t *testing.T) {
 	cTree := parseLockedC(t, name, source)
 	lang := parityEntriesByName[name].Language()
 	parser := gotreesitter.NewParser(lang)
-	parser.SetAdmissionCandidateRoute(false)
 	tree, err := parser.Parse(source)
 	if err != nil {
 		t.Fatal(err)

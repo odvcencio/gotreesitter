@@ -683,9 +683,6 @@ func (c *QueryCursor) stackEntryIntersectsRanges(e stackEntry) bool {
 		}
 	}
 	if c.hasPointRange {
-		if e.kind == stackEntryKindNoTreeNode {
-			return true
-		}
 		startPoint := stackEntryNodeStartPoint(e)
 		endPoint := stackEntryNodeEndPoint(e)
 		isEmpty := stackEntryNodeStartByte(e) == stackEntryNodeEndByte(e)

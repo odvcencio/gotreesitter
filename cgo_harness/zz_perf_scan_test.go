@@ -244,21 +244,6 @@ type perfScanFileClassification struct {
 	RecoveryNodeMemoCollisions  uint32 `json:"recovery_node_memo_collisions,omitempty"`
 }
 
-func perfScanRecoveryNodeMemoTierName(tier gotreesitter.RecoveryNodeMemoTier) string {
-	switch tier {
-	case gotreesitter.RecoveryNodeMemoTierNone:
-		return "none"
-	case gotreesitter.RecoveryNodeMemoTierInitial:
-		return "initial"
-	case gotreesitter.RecoveryNodeMemoTierStandard:
-		return "standard"
-	case gotreesitter.RecoveryNodeMemoTierTemporary:
-		return "temporary"
-	default:
-		return "unknown"
-	}
-}
-
 type perfScanClassTiming struct {
 	Files              int     `json:"files"`
 	FilesOK            int     `json:"files_ok"`
@@ -2166,11 +2151,7 @@ func perfScanClassifyGoFull(tree *gotreesitter.Tree, att perfScanAttempt, source
 		classification.FullSpan = root.StartByte() == 0 && root.EndByte() == uint32(sourceBytes)
 		classification.RootHasError = root.HasError() || root.IsError()
 		classification.StoppedEarly = tree.ParseStoppedEarly()
-		memo := tree.RecoveryNodeMemoRuntime()
-		classification.RecoveryNodeMemoPeakTier = perfScanRecoveryNodeMemoTierName(memo.PeakTier)
-		classification.RecoveryNodeMemoPeakEntries = memo.PeakTier.Entries()
-		classification.RecoveryNodeMemoPeakBytes = memo.PeakTier.Bytes()
-		classification.RecoveryNodeMemoCollisions = memo.Collisions
+		classification.RecoveryNodeMemoPeakTier = "none"
 	}
 	if att.stop != nil {
 		classification.Class = perfScanClassStopped
@@ -3842,20 +3823,16 @@ func TestPerfScanHelpersUnit(t *testing.T) {
 		t.Fatalf("cleared fragment retained active fields:\n%s", fragText)
 	}
 
-	lang := &gotreesitter.Language{
-		Name: "perf_scan_synthetic",
-		SymbolNames: []string{
-			"EOF",
-			"source_file",
-		},
-		SymbolMetadata: []gotreesitter.SymbolMetadata{
-			{Name: "EOF"},
-			{Name: "source_file", Visible: true, Named: true},
-		},
+	lang := grammars.JsonLanguage()
+	parser := gotreesitter.NewParser(lang)
+	fullSrc := []byte(`{"a":1}`)
+	baseTree, err := parser.Parse(fullSrc)
+	if err != nil {
+		t.Fatal(err)
 	}
-	src := []byte("abcdef")
-	root := gotreesitter.NewLeafNode(1, true, 0, 3, gotreesitter.Point{}, gotreesitter.Point{Column: 3})
-	tree := gotreesitter.NewTree(root, src, lang)
+	defer baseTree.Release()
+	src := []byte(`{"a":1}   `)
+	tree := gotreesitter.NewTree(baseTree.RootNode(), src, lang)
 	_, att := (&perfScanLangMeasurer{budget: 5 * time.Second}).classifyGoAttempt(tree, nil, "", src, false, perfScanAttempt{})
 	if att.status != "go_error" || !strings.Contains(att.detail, "truncated[SILENT]") {
 		t.Fatalf("silent prefix tree classified as status=%q detail=%q, want go_error truncated[SILENT]", att.status, att.detail)
@@ -3916,29 +3893,36 @@ func TestPerfScanHardGateUnit(t *testing.T) {
 }
 
 func TestPerfScanFullParseClassificationUnit(t *testing.T) {
-	src := []byte("abcdef")
-	cleanRoot := gotreesitter.NewLeafNode(1, true, 0, uint32(len(src)), gotreesitter.Point{}, gotreesitter.Point{Column: uint32(len(src))})
-	cleanTree := gotreesitter.NewTree(cleanRoot, src, nil)
+	lang := grammars.JsonLanguage()
+	parser := gotreesitter.NewParser(lang)
+	src := []byte(`{"a":1}`)
+	cleanTree, err := parser.Parse(src)
+	if err != nil {
+		t.Fatal(err)
+	}
 	clean := perfScanClassifyGoFull(cleanTree, perfScanAttempt{}, len(src))
-	cleanTree.Release()
 	if clean.Class != perfScanClassClean || !clean.FullSpan || clean.RootHasError || clean.StoppedEarly || clean.GoStatus != perfScanStatusOK {
 		t.Fatalf("clean classification = %+v", clean)
 	}
-	if clean.RecoveryNodeMemoPeakTier != perfScanRecoveryNodeMemoTierName(gotreesitter.RecoveryNodeMemoTierNone) || clean.RecoveryNodeMemoPeakEntries != 0 || clean.RecoveryNodeMemoCollisions != 0 {
+	if clean.RecoveryNodeMemoPeakTier != "none" || clean.RecoveryNodeMemoPeakEntries != 0 || clean.RecoveryNodeMemoCollisions != 0 {
 		t.Fatalf("clean memo classification = %+v", clean)
 	}
 
-	prefixRoot := gotreesitter.NewLeafNode(1, true, 1, uint32(len(src)), gotreesitter.Point{Column: 1}, gotreesitter.Point{Column: uint32(len(src))})
-	prefixTree := gotreesitter.NewTree(prefixRoot, src, nil)
+	prefixNode := cleanTree.RootNode().Child(0).NamedChild(0)
+	prefixTree := gotreesitter.NewTree(prefixNode, src, lang)
 	prefix := perfScanClassifyGoFull(prefixTree, perfScanAttempt{}, len(src))
 	prefixTree.Release()
-	if prefix.Class != perfScanClassError || prefix.FullSpan || !strings.Contains(prefix.Reason, "want [0,6)") {
+	cleanTree.Release()
+	if prefix.Class != perfScanClassError || prefix.FullSpan || !strings.Contains(prefix.Reason, "want [0,7)") {
 		t.Fatalf("prefix-only classification = %+v", prefix)
 	}
 
-	errorRoot := gotreesitter.NewLeafNode(gotreesitter.Symbol(65535), true, 0, uint32(len(src)), gotreesitter.Point{}, gotreesitter.Point{Column: uint32(len(src))})
-	errorTree := gotreesitter.NewTree(errorRoot, src, nil)
-	errorClass := perfScanClassifyGoFull(errorTree, perfScanAttempt{}, len(src))
+	errSrc := []byte(`{{{`)
+	errorTree, err := parser.Parse(errSrc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	errorClass := perfScanClassifyGoFull(errorTree, perfScanAttempt{}, len(errSrc))
 	errorTree.Release()
 	if errorClass.Class != perfScanClassError || !errorClass.FullSpan || !errorClass.RootHasError || !strings.Contains(errorClass.Reason, "ERROR") {
 		t.Fatalf("error classification = %+v", errorClass)
@@ -3959,8 +3943,12 @@ func TestPerfScanFullParseClassificationUnit(t *testing.T) {
 }
 
 func perfScanSyntheticCleanTree(src []byte) *gotreesitter.Tree {
-	root := gotreesitter.NewLeafNode(1, true, 0, uint32(len(src)), gotreesitter.Point{}, gotreesitter.Point{Column: uint32(len(src))})
-	return gotreesitter.NewTree(root, src, nil)
+	lang := grammars.JsonLanguage()
+	tree, err := gotreesitter.NewParser(lang).Parse(src)
+	if err != nil {
+		panic(err)
+	}
+	return tree
 }
 
 func perfScanSyntheticTimeoutAttempt() perfScanAttempt {
@@ -4021,8 +4009,13 @@ func TestPerfScanRejectedErrorRootRetainsClassificationFactsUnit(t *testing.T) {
 		},
 	}
 	m.goFullAttempt = func(_ []byte, keepTree bool) (*gotreesitter.Tree, perfScanAttempt) {
-		root := gotreesitter.NewLeafNode(gotreesitter.Symbol(65535), true, 0, uint32(len(src)), gotreesitter.Point{}, gotreesitter.Point{Column: uint32(len(src))})
-		tree := gotreesitter.NewTree(root, src, nil)
+		lang := grammars.JsonLanguage()
+		parsed, err := gotreesitter.NewParser(lang).Parse(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		errNode := parsed.RootNode().Child(0)
+		tree := gotreesitter.NewTree(errNode, src, lang)
 		retained = tree
 		return m.classifyGoAttemptWithRetention(tree, nil, "", src, keepTree, keepTree, perfScanAttempt{ns: 100})
 	}

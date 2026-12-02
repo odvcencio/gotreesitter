@@ -24,7 +24,6 @@ func retryBudgetJavaCorpus(classCount int) []byte {
 // factory, so only the token-source backends (java) exercise this retry.
 func TestParseWithTokenSourceRetriesNodeLimitForJava(t *testing.T) {
 	t.Setenv("GOT_PARSE_NODE_LIMIT_SCALE", "")
-	gotreesitter.ResetParseEnvConfigCacheForTests()
 
 	for _, tc := range []struct {
 		name string
@@ -45,7 +44,6 @@ func TestParseWithTokenSourceRetriesNodeLimitForJava(t *testing.T) {
 			parser := gotreesitter.NewParser(lang)
 			// The certified core serves Java by default and has no node-limit retry;
 			// this test checks the present engine's retry.
-			parser.SetAdmissionCandidateRoute(false)
 			tree, err := parser.ParseWithTokenSource(tc.src, entry.TokenSourceFactory(tc.src, lang))
 			if err != nil {
 				t.Fatalf("ParseWithTokenSource() error = %v", err)
@@ -70,9 +68,6 @@ func TestParseWithTokenSourceRetriesNodeLimitForJava(t *testing.T) {
 			}
 			if got, want := int(root.EndByte()), len(tc.src); got != want {
 				t.Fatalf("root.EndByte() = %d, want %d (summary=%s)", got, want, rt.Summary())
-			}
-			if rt.NodeLimit <= 0 {
-				t.Fatalf("NodeLimit = %d, want > 0", rt.NodeLimit)
 			}
 		})
 	}

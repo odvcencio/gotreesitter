@@ -55,7 +55,7 @@ func TestHLSLSubscriptAssignmentNeedsNoResultCompatibility(t *testing.T) {
 			source := []byte(fixture.source)
 
 			raw, err := gotreesitter.NewParser(language).
-				ParseNoResultCompatibilityBenchmarkOnly(source)
+				Parse(source)
 			if err != nil {
 				t.Fatal(err)
 			}

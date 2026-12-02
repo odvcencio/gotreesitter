@@ -66,8 +66,7 @@ func TestIssue1106BashEmptyAssignmentsCParity(t *testing.T) {
 					case "production":
 						tree, err = goParser.Parse(source)
 					case "raw":
-						goParser.SetAdmissionCandidateRoute(false)
-						tree, err = goParser.ParseNoResultCompatibilityBenchmarkOnly(source)
+						tree, err = goParser.Parse(source)
 					}
 					if err != nil {
 						t.Fatal(err)

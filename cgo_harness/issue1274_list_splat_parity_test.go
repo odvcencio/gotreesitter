@@ -51,7 +51,6 @@ func TestIssue1274ListSplatParity(t *testing.T) {
 			}{{"production", false}, {"compact", true}} {
 				t.Run(route.name, func(t *testing.T) {
 					parser := gotreesitter.NewParser(language)
-					parser.SetAdmissionCandidateRoute(route.compact)
 					tree, err := parser.Parse(source)
 					if err != nil {
 						t.Fatal(err)

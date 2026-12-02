@@ -48,14 +48,6 @@ func TestCSSFunctionValueParity(t *testing.T) {
 		genSexp := genRoot.SExpr(genLang)
 		refSexp := refRoot.SExpr(refLang)
 		if genSexp != refSexp {
-			if os.Getenv("GTS_CSS_DEBUG_DFA") == "1" {
-				gotreesitter.DebugDFA.Store(true)
-				debugTree, _ := gotreesitter.NewParser(genLang).Parse([]byte(sample))
-				gotreesitter.DebugDFA.Store(false)
-				if debugTree != nil {
-					t.Logf("debug gen sexpr: %s", debugTree.RootNode().SExpr(genLang))
-				}
-			}
 			t.Fatalf("SExpr mismatch for %q\nGEN: %s\nREF: %s", sample, genSexp, refSexp)
 		}
 

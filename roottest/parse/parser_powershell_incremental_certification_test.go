@@ -118,7 +118,6 @@ func runPowerShellCertificationSample(t *testing.T, source, edited []byte, edit 
 	t.Helper()
 	lang := grammars.PowershellLanguage()
 	parser := gts.NewParser(lang)
-	parser.SetAdmissionCandidateRoute(false)
 	oldTree, err := parser.Parse(source)
 	if err != nil {
 		t.Fatalf("initial PowerShell parse: %v", err)
@@ -147,7 +146,6 @@ func runPowerShellCertificationSample(t *testing.T, source, edited []byte, edit 
 	}
 
 	freshParser := gts.NewParser(lang)
-	freshParser.SetAdmissionCandidateRoute(false)
 	fresh, err := freshParser.Parse(edited)
 	if err != nil {
 		t.Fatalf("fresh PowerShell parse: %v", err)

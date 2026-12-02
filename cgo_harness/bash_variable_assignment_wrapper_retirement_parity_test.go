@@ -44,7 +44,6 @@ func TestBashVariableAssignmentWrapperRetirementCOracleParity(t *testing.T) {
 			source := []byte(test.source)
 
 			goParser := gotreesitter.NewParser(language)
-			goParser.SetAdmissionCandidateRoute(false)
 			goTree, err := goParser.Parse(source)
 			if err != nil {
 				t.Fatal(err)

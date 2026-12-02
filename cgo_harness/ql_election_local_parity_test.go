@@ -74,8 +74,7 @@ func TestQLSignatureExprElectionRawCOracleParity(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			goParser := gotreesitter.NewParser(goLang)
-			goParser.SetAdmissionCandidateRoute(false)
-			goTree, err := goParser.ParseNoResultCompatibilityBenchmarkOnly(test.source)
+			goTree, err := goParser.Parse(test.source)
 			if err != nil {
 				t.Fatal(err)
 			}

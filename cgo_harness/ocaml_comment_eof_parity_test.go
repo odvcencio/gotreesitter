@@ -36,7 +36,6 @@ func TestOCamlCommentEOFErrorVerdictMatchesLockedC(t *testing.T) {
 			}
 			for _, candidate := range []bool{false, true} {
 				p := gotreesitter.NewParser(lang)
-				p.SetAdmissionCandidateRoute(candidate)
 				gt, err := p.Parse([]byte(source))
 				if err != nil {
 					t.Fatal(err)

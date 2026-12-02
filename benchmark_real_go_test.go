@@ -37,8 +37,6 @@ func BenchmarkGoParseWarmRealDFA(b *testing.B) {
 	lang := grammars.GoLanguage()
 	if statsEnabled {
 		b.Log("GOT_STATS enabled: diagnostic/non-publication benchmark lane")
-		gotreesitter.EnableRuntimeAudit(true)
-		defer gotreesitter.EnableRuntimeAudit(false)
 	}
 
 	for _, fixture := range fixtures {
@@ -56,11 +54,6 @@ func BenchmarkGoParseWarmRealDFA(b *testing.B) {
 func admitRealGoBenchmarkFixture(tb testing.TB, fixture benchfixtures.LoadedFixture, lang *gotreesitter.Language) benchfixtures.NodeKindCoverage {
 	tb.Helper()
 	parser := gotreesitter.NewParser(lang)
-	// Pin to production: this admission fixture asserts production-engine GLR
-	// internals (MaxStacksSeen forking) alongside the deep-tree digest. The
-	// compact candidate route does not report those internals; its digest
-	// exactness is proven by the tagged scorecard suite.
-	parser.SetAdmissionCandidateRoute(false)
 	tree, err := parser.Parse(fixture.Source)
 	if err != nil {
 		releaseBenchmarkTree(tree)
@@ -93,27 +86,8 @@ func benchmarkWarmRealGoDFA(b *testing.B, fixture benchfixtures.LoadedFixture, l
 		b.Fatal(err)
 	}
 
-	// Deep fixture/tree admission intentionally precedes the measured warm
-	// state. Its full traversal can materialize lazy tree state and grow arena
-	// pools, so discard that state before the single shallow warm parse.
-	gotreesitter.DrainArenaPools()
 	admitRealGoBenchmarkFixture(b, fixture, lang)
-	gotreesitter.DrainArenaPools()
 	parser := gotreesitter.NewParser(lang)
-	// Pin to production, mirroring admitRealGoBenchmarkFixture's own parser
-	// above: this benchmark reports and asserts on GLR-only runtime counters
-	// (max_stacks, peak_depth, nodes/op below), which the compact candidate
-	// route never populates. Phase-3 admission defaults the candidate route
-	// on, and every one of this benchmark's fixtures is DFA-eligible, so an
-	// unpinned parser here silently measures the compact route on both sides
-	// of an A/B comparison instead of production (b4b-width-repair audit,
-	// 2026-08; oak-b's v9 decomposition first caught this reproducing
-	// unmodified on origin/main). Tranche B9 removed the source-length
-	// eligibility ceiling that used to additionally exempt the largest
-	// fixture from this risk; every fixture now needs this explicit pin. The
-	// guard assertion after the timed loop below fails loudly if this pin is
-	// ever lost again, instead of silently re-conflating the two routes.
-	parser.SetAdmissionCandidateRoute(false)
 	warmTree, err := parser.Parse(fixture.Source)
 	if err != nil {
 		releaseBenchmarkTree(warmTree)
@@ -124,8 +98,6 @@ func benchmarkWarmRealGoDFA(b *testing.B, fixture benchfixtures.LoadedFixture, l
 		b.Fatalf("%s warm parse: %v", fixture.Fixture.ID, err)
 	}
 	warmTree.Release()
-
-	routedBefore, _ := gotreesitter.AdmissionCandidateCounters()
 
 	b.ReportAllocs()
 	b.SetBytes(int64(len(fixture.Source)))
@@ -148,30 +120,10 @@ func benchmarkWarmRealGoDFA(b *testing.B, fixture benchfixtures.LoadedFixture, l
 		tree.Release()
 	}
 	b.StopTimer()
-	verifyRealGoBenchmarkMeasuredProduction(b, fixture.Fixture.ID, routedBefore, lastRuntime)
+	if lastRuntime.MaxStacksSeen == 0 {
+		b.Fatalf("%s: timed parse reported MaxStacksSeen=0", fixture.Fixture.ID)
+	}
 	reportRealGoRuntime(b, lastRuntime)
-}
-
-// verifyRealGoBenchmarkMeasuredProduction guards against silently re-
-// conflating the compact candidate route into a benchmark that pins and
-// reports on the production route (b4b-width-repair audit, 2026-08; see
-// benchmarkWarmRealGoDFA's SetAdmissionCandidateRoute comment above). It
-// fails closed on either signal alone: the process-wide candidate-route
-// counter must not have moved across the timed loop (routedBefore is
-// sampled after the pinned warm parse, so this isolates the b.N loop), and
-// the final timed parse's GLR-only runtime counters -- which the compact
-// route never populates -- must be nonzero. A genuine production route parse
-// always seeds at least one GSS stack, so MaxStacksSeen/PeakStackDepth are
-// never legitimately zero on success.
-func verifyRealGoBenchmarkMeasuredProduction(b *testing.B, fixtureID string, routedBefore uint64, rt gotreesitter.ParseRuntime) {
-	b.Helper()
-	routedAfter, _ := gotreesitter.AdmissionCandidateCounters()
-	if routedAfter != routedBefore {
-		b.Fatalf("%s: compact candidate route counter moved (%d -> %d) during the pinned timed loop: this benchmark is measuring the compact route, not production", fixtureID, routedBefore, routedAfter)
-	}
-	if rt.MaxStacksSeen == 0 && rt.PeakStackDepth == 0 {
-		b.Fatalf("%s: timed parse reported MaxStacksSeen=0 and PeakStackDepth=0 -- GLR-only counters the compact route never populates; this benchmark is not measuring production", fixtureID)
-	}
 }
 
 func verifyRealGoBenchmarkGrammarIdentity() error {
@@ -253,27 +205,13 @@ func releaseBenchmarkTree(tree *gotreesitter.Tree) {
 func reportRealGoRuntime(b *testing.B, rt gotreesitter.ParseRuntime) {
 	b.Helper()
 	b.ReportMetric(float64(rt.MaxStacksSeen), "max_stacks")
-	b.ReportMetric(float64(rt.PeakStackDepth), "peak_depth")
 	b.ReportMetric(float64(rt.TokensConsumed), "tokens/op")
-	b.ReportMetric(float64(rt.MultiStackIterations), "multi_iters/op")
 	b.ReportMetric(float64(rt.MultiStackTokens), "multi_tokens/op")
 	b.ReportMetric(float64(rt.NodesAllocated), "nodes/op")
 	b.ReportMetric(float64(rt.ArenaBytesAllocated), "arena_B/op")
-	b.ReportMetric(float64(rt.NormalizationPassesRun), "normalization_runs/op")
-	if rt.ForestFastPath {
-		b.ReportMetric(1, "forest_fast_path")
-	} else {
-		b.ReportMetric(0, "forest_fast_path")
-	}
-	constructed := rt.LeafNodesConstructed + rt.ParentNodesConstructed
-	if rt.FinalNodes > 0 && constructed > 0 {
-		b.ReportMetric(float64(constructed)/float64(rt.FinalNodes), "constructed/final")
-	}
 }
 
 func TestGoFullParseBenchmarkFixturesParseClean(t *testing.T) {
-	gotreesitter.DrainArenaPools()
-	t.Cleanup(gotreesitter.DrainArenaPools)
 	if err := verifyRealGoBenchmarkGrammarIdentity(); err != nil {
 		t.Fatal(err)
 	}

@@ -13,13 +13,14 @@ package gotreesitter
 //	2: PLUS "+" (terminal, anonymous)
 //	3: expression (nonterminal, named)
 //
-// LR States:
+// LR States (Tree-sitter C table layout: state 0 is the error state, state 1 is start):
 //
-//	State 0 (start):       NUMBER -> shift 1, expression -> goto 2
-//	State 1 (saw NUMBER):  any -> reduce expression->NUMBER (1 child)
-//	State 2 (saw expr):    PLUS -> shift 3, EOF -> accept
-//	State 3 (saw expr +):  NUMBER -> shift 4
-//	State 4 (saw e+N):     any -> reduce expression->expression PLUS NUMBER (3 children)
+//	State 0 (error):       no actions
+//	State 1 (start):       NUMBER -> shift 2, expression -> goto 3
+//	State 2 (saw NUMBER):  any -> reduce expression->NUMBER (1 child)
+//	State 3 (saw expr):    PLUS -> shift 4, EOF -> accept
+//	State 4 (saw expr +):  NUMBER -> shift 5
+//	State 5 (saw e+N):     any -> reduce expression->expression PLUS NUMBER (3 children)
 //
 // Lexer DFA:
 //
@@ -33,8 +34,9 @@ func buildArithmeticLanguage() *Language {
 		SymbolCount:        4,
 		TokenCount:         3,
 		ExternalTokenCount: 0,
-		StateCount:         5,
-		LargeStateCount:    0,
+		StateCount:         6,
+		LargeStateCount:    6,
+		InitialState:       1,
 		FieldCount:         0,
 		ProductionIDCount:  2,
 
@@ -48,51 +50,52 @@ func buildArithmeticLanguage() *Language {
 		FieldNames: []string{""},
 
 		// ParseActions indexed by the action index stored in the parse table.
+		// Nonterminal entries in ParseTable store direct target state IDs.
 		//
 		// Index 0: no-op / error (empty actions)
-		// Index 1: Shift to state 1 (NUMBER in state 0)
+		// Index 1: Shift to state 2 (NUMBER in state 1)
 		// Index 2: Reduce expression -> NUMBER (1 child, symbol 3, production 0)
-		// Index 3: Shift to state 2 (GOTO for expression from state 0)
-		// Index 4: Shift to state 3 (PLUS in state 2)
-		// Index 5: Accept (EOF in state 2)
-		// Index 6: Shift to state 4 (NUMBER in state 3)
-		// Index 7: Reduce expression -> expr PLUS NUMBER (3 children, symbol 3, production 1)
+		// Index 3: Shift to state 4 (PLUS in state 3)
+		// Index 4: Accept (EOF in state 3)
+		// Index 5: Shift to state 5 (NUMBER in state 4)
+		// Index 6: Reduce expression -> expr PLUS NUMBER (3 children, symbol 3, production 1)
 		ParseActions: []ParseActionEntry{
 			// 0: error / no action
 			{Actions: nil},
-			// 1: shift to state 1
-			{Actions: []ParseAction{{Type: ParseActionShift, State: 1}}},
+			// 1: shift to state 2
+			{Actions: []ParseAction{{Type: ParseActionShift, State: 2}}},
 			// 2: reduce expression -> NUMBER
 			{Actions: []ParseAction{{Type: ParseActionReduce, Symbol: 3, ChildCount: 1, ProductionID: 0}}},
-			// 3: shift/goto to state 2
-			{Actions: []ParseAction{{Type: ParseActionShift, State: 2}}},
-			// 4: shift to state 3
-			{Actions: []ParseAction{{Type: ParseActionShift, State: 3}}},
-			// 5: accept
-			{Actions: []ParseAction{{Type: ParseActionAccept}}},
-			// 6: shift to state 4
+			// 3: shift to state 4
 			{Actions: []ParseAction{{Type: ParseActionShift, State: 4}}},
-			// 7: reduce expression -> expression PLUS NUMBER
+			// 4: accept
+			{Actions: []ParseAction{{Type: ParseActionAccept}}},
+			// 5: shift to state 5
+			{Actions: []ParseAction{{Type: ParseActionShift, State: 5}}},
+			// 6: reduce expression -> expression PLUS NUMBER
 			{Actions: []ParseAction{{Type: ParseActionReduce, Symbol: 3, ChildCount: 3, ProductionID: 1}}},
 		},
 
-		// Dense parse table: [state][symbol] -> action index
+		// Dense parse table: [state][terminal] -> action index, [state][nonterminal] -> target state
 		// Columns: EOF(0), NUMBER(1), PLUS(2), expression(3)
 		ParseTable: [][]uint16{
-			// State 0: shift NUMBER->1, goto expression->2
+			// State 0: error state
+			{0, 0, 0, 0},
+			// State 1: shift NUMBER->2, goto expression->3
 			{0, 1, 0, 3},
-			// State 1: reduce on any terminal
+			// State 2: reduce on any terminal
 			{2, 2, 2, 0},
-			// State 2: accept on EOF, shift PLUS->3
-			{5, 0, 4, 0},
-			// State 3: shift NUMBER->4
-			{0, 6, 0, 0},
-			// State 4: reduce on any terminal
-			{7, 7, 7, 0},
+			// State 3: accept on EOF, shift PLUS->4
+			{4, 0, 3, 0},
+			// State 4: shift NUMBER->5
+			{0, 5, 0, 0},
+			// State 5: reduce on any terminal
+			{6, 6, 6, 0},
 		},
 
-		// All 5 parser states use the same lex DFA start state (0).
+		// All 6 parser states use the same lex DFA start state (0).
 		LexModes: []LexMode{
+			{LexState: 0},
 			{LexState: 0},
 			{LexState: 0},
 			{LexState: 0},
@@ -159,8 +162,9 @@ func buildArithmeticRecoverLanguage() *Language {
 		SymbolCount:        5,
 		TokenCount:         4,
 		ExternalTokenCount: 0,
-		StateCount:         5,
-		LargeStateCount:    0,
+		StateCount:         6,
+		LargeStateCount:    6,
+		InitialState:       1,
 		FieldCount:         0,
 		ProductionIDCount:  2,
 
@@ -176,26 +180,27 @@ func buildArithmeticRecoverLanguage() *Language {
 
 		ParseActions: []ParseActionEntry{
 			{Actions: nil}, // 0
-			{Actions: []ParseAction{{Type: ParseActionShift, State: 1}}},                                   // 1
+			{Actions: []ParseAction{{Type: ParseActionShift, State: 2}}},                                   // 1
 			{Actions: []ParseAction{{Type: ParseActionReduce, Symbol: 4, ChildCount: 1, ProductionID: 0}}}, // 2
-			{Actions: []ParseAction{{Type: ParseActionShift, State: 2}}},                                   // 3 (goto)
-			{Actions: []ParseAction{{Type: ParseActionShift, State: 3}}},                                   // 4
-			{Actions: []ParseAction{{Type: ParseActionAccept}}},                                            // 5
-			{Actions: []ParseAction{{Type: ParseActionShift, State: 4}}},                                   // 6
-			{Actions: []ParseAction{{Type: ParseActionReduce, Symbol: 4, ChildCount: 3, ProductionID: 1}}}, // 7
-			{Actions: []ParseAction{{Type: ParseActionRecover, State: 3}}},                                 // 8
+			{Actions: []ParseAction{{Type: ParseActionShift, State: 4}}},                                   // 3
+			{Actions: []ParseAction{{Type: ParseActionAccept}}},                                            // 4
+			{Actions: []ParseAction{{Type: ParseActionShift, State: 5}}},                                   // 5
+			{Actions: []ParseAction{{Type: ParseActionReduce, Symbol: 4, ChildCount: 3, ProductionID: 1}}}, // 6
+			{Actions: []ParseAction{{Type: ParseActionRecover, State: 4}}},                                 // 7
 		},
 
 		// Columns: EOF(0), NUMBER(1), PLUS(2), STAR(3), expression(4)
 		ParseTable: [][]uint16{
-			{0, 1, 0, 0, 3}, // state 0
-			{2, 2, 2, 2, 0}, // state 1
-			{5, 0, 4, 8, 0}, // state 2
-			{0, 6, 0, 0, 0}, // state 3
-			{7, 7, 7, 7, 0}, // state 4
+			{0, 0, 0, 0, 0}, // state 0 (error)
+			{0, 1, 0, 0, 3}, // state 1 (start)
+			{2, 2, 2, 2, 0}, // state 2
+			{4, 0, 3, 7, 0}, // state 3
+			{0, 5, 0, 0, 0}, // state 4
+			{6, 6, 6, 6, 0}, // state 5
 		},
 
 		LexModes: []LexMode{
+			{LexState: 0},
 			{LexState: 0},
 			{LexState: 0},
 			{LexState: 0},
@@ -266,8 +271,9 @@ func buildPrefixAcceptLanguage() *Language {
 		SymbolCount:        4,
 		TokenCount:         3,
 		ExternalTokenCount: 0,
-		StateCount:         4,
-		LargeStateCount:    0,
+		StateCount:         5,
+		LargeStateCount:    5,
+		InitialState:       1,
 		FieldCount:         0,
 		ProductionIDCount:  2,
 
@@ -282,27 +288,28 @@ func buildPrefixAcceptLanguage() *Language {
 
 		ParseActions: []ParseActionEntry{
 			{Actions: nil},
-			{Actions: []ParseAction{{Type: ParseActionShift, State: 1}}},
-			{Actions: []ParseAction{{Type: ParseActionReduce, Symbol: 3, ChildCount: 1, ProductionID: 0}}},
 			{Actions: []ParseAction{{Type: ParseActionShift, State: 2}}},
+			{Actions: []ParseAction{{Type: ParseActionReduce, Symbol: 3, ChildCount: 1, ProductionID: 0}}},
+			{Actions: []ParseAction{{Type: ParseActionShift, State: 3}}},
 			{Actions: []ParseAction{{Type: ParseActionAccept}}},
 			{Actions: []ParseAction{{Type: ParseActionReduce, Symbol: 3, ChildCount: 2, ProductionID: 1}}},
-			{Actions: []ParseAction{{Type: ParseActionShift, State: 3}}},
 			{Actions: []ParseAction{
 				{Type: ParseActionReduce, Symbol: 3, ChildCount: 1, ProductionID: 0},
-				{Type: ParseActionShift, State: 2},
+				{Type: ParseActionShift, State: 3},
 			}},
 		},
 
 		// Columns: EOF(0), a(1), b(2), source(3)
 		ParseTable: [][]uint16{
-			{0, 1, 0, 6}, // state 0: shift "a", goto source
-			{2, 0, 7, 0}, // state 1: source -> "a", or conflict with "b"
-			{5, 0, 0, 0}, // state 2: source -> "a" "b" at EOF
-			{4, 0, 4, 0}, // state 3: accept at EOF, and prefix-accept on "b"
+			{0, 0, 0, 0}, // state 0 (error)
+			{0, 1, 0, 4}, // state 1: shift "a"->2, goto source->4
+			{2, 0, 6, 0}, // state 2: source -> "a", or conflict with "b"
+			{5, 0, 0, 0}, // state 3: source -> "a" "b" at EOF
+			{4, 0, 4, 0}, // state 4: accept at EOF, and prefix-accept on "b"
 		},
 
 		LexModes: []LexMode{
+			{LexState: 0},
 			{LexState: 0},
 			{LexState: 0},
 			{LexState: 0},

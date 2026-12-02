@@ -19,8 +19,7 @@ func TestBashGeneratedCommandAssignmentNeedsNoResultCompatibility(t *testing.T) 
 	source := []byte(bashGeneratedCommandAssignmentSource)
 
 	rawParser := gotreesitter.NewParser(language)
-	rawParser.SetAdmissionCandidateRoute(false)
-	raw, err := rawParser.ParseNoResultCompatibilityBenchmarkOnly(source)
+	raw, err := rawParser.Parse(source)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +27,6 @@ func TestBashGeneratedCommandAssignmentNeedsNoResultCompatibility(t *testing.T) 
 	assertNoNormalizationPasses(t, raw)
 
 	productionParser := gotreesitter.NewParser(language)
-	productionParser.SetAdmissionCandidateRoute(false)
 	production, err := productionParser.Parse(source)
 	if err != nil {
 		t.Fatal(err)
@@ -45,9 +43,6 @@ func TestBashGeneratedCommandAssignmentNeedsNoResultCompatibility(t *testing.T) 
 }
 
 func TestBashGeneratedCommandAssignmentRoutes(t *testing.T) {
-	gotreesitter.SetGLRForestEnabled(false)
-	t.Cleanup(func() { gotreesitter.SetGLRForestEnabled(true) })
-
 	receipts := retiredDispatchRouteReceiptsAllowCompactFallbackExactSource(
 		t,
 		BashLanguage(),

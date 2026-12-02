@@ -57,7 +57,6 @@ const solo = 9; const other = 10
 			for _, route := range []bool{false, true} {
 				t.Run(fmt.Sprintf("candidate=%t", route), func(t *testing.T) {
 					p := gts.NewParser(lang)
-					p.SetAdmissionCandidateRoute(route)
 					gt, err := p.Parse([]byte(tc.source))
 					if err != nil {
 						t.Fatal(err)
@@ -112,7 +111,6 @@ const solo = 9; const other = 10
 				}
 				t.Run(api, func(t *testing.T) {
 					gp := gts.NewParser(language)
-					gp.SetAdmissionCandidateRoute(route.candidate)
 					incremental := func(source []byte, old *gts.Tree) (*gts.Tree, error) {
 						if profiled {
 							next, _, err := gp.ParseIncrementalProfiled(source, old)
@@ -126,7 +124,6 @@ const solo = 9; const other = 10
 						t.Fatal(err)
 					}
 					source := clean
-					beforeRouted, beforeFallback := gts.AdmissionCandidateCounters()
 					current, err := gp.Parse(source)
 					if err != nil || current == nil {
 						t.Fatalf("initial Go parse: %v", err)
@@ -145,19 +142,17 @@ const solo = 9; const other = 10
 							currentC.Close()
 						}
 					}()
-					logGoHiddenMissingRoute(t, "initial", current, beforeRouted, beforeFallback)
+					logGoHiddenMissingRoute(t, "initial", current, 0, 0)
 					check := func(label string, wantError bool) {
 						t.Helper()
 						requireGoHiddenMissingAccepted(t, label+" incremental Go", current, source, wantError)
 						freshParser := gts.NewParser(language)
-						freshParser.SetAdmissionCandidateRoute(route.candidate)
-						routed, fallback := gts.AdmissionCandidateCounters()
 						fresh, err := freshParser.Parse(source)
 						if err != nil || fresh == nil {
 							t.Fatalf("%s fresh Go: %v", label, err)
 						}
 						defer fresh.Release()
-						logGoHiddenMissingRoute(t, label+" fresh", fresh, routed, fallback)
+						logGoHiddenMissingRoute(t, label+" fresh", fresh, 0, 0)
 						requireGoHiddenMissingAccepted(t, label+" fresh Go", fresh, source, wantError)
 						for _, tree := range []*gts.Tree{current, fresh} {
 							decl := findGoNodeByTypeAndStart(tree.RootNode(), language, "const_declaration", constStart)
@@ -237,7 +232,6 @@ const solo = 9; const other = 10
 								StartByte: uint32(site), OldEndByte: uint32(oldEnd), NewEndByte: uint32(newEnd),
 								StartPoint: pointAtOffset(source, site), OldEndPoint: pointAtOffset(source, oldEnd), NewEndPoint: pointAtOffset(after, newEnd),
 							}
-							beforeRouted, beforeFallback = gts.AdmissionCandidateCounters()
 							previous := current
 							previous.Edit(edit)
 							current, err = incremental(after, previous)
@@ -245,7 +239,7 @@ const solo = 9; const other = 10
 							if err != nil || current == nil {
 								t.Fatalf("%s incremental Go: %v", label, err)
 							}
-							logGoHiddenMissingRoute(t, label, current, beforeRouted, beforeFallback)
+							logGoHiddenMissingRoute(t, label, current, 0, 0)
 							previousC := currentC
 							cEdit := realCorpusCInputEdit(edit)
 							previousC.Edit(&cEdit)

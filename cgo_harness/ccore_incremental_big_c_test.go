@@ -256,7 +256,6 @@ func BenchmarkCcoreBigEdit(b *testing.B) {
 					}
 				case "legacy":
 					p := g.NewParser(gl)
-					p.SetAdmissionCandidateRoute(false)
 					e := g.InputEdit{StartByte: edits[i].StartByte, OldEndByte: edits[i].OldEndByte, NewEndByte: edits[i].NewEndByte,
 						StartPoint:  g.Point{Row: edits[i].StartRow, Column: edits[i].StartCol},
 						OldEndPoint: g.Point{Row: edits[i].OldEndRow, Column: edits[i].OldEndCol},

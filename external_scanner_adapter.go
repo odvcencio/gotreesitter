@@ -65,83 +65,6 @@ func (a *externalScannerOrderAdapter) Deserialize(payload any, buf []byte) {
 	a.inner.Deserialize(a.innerPayload(payload), buf)
 }
 
-// Optional scanner capabilities describe the inner scanner's state model, not
-// its external-symbol numbering. Preserve them across order adaptation so a
-// generated language does not lose a valid reuse/checkpoint proof merely
-// because its external token order differs from the embedded reference.
-func (a *externalScannerOrderAdapter) SupportsIncrementalReuse() bool {
-	reusable, ok := a.optionalInner().(IncrementalReuseExternalScanner)
-	return ok && reusable.SupportsIncrementalReuse()
-}
-
-func (a *externalScannerOrderAdapter) SupportsIncrementalReuseFromErrorTree() bool {
-	reusable, ok := a.optionalInner().(ErrorTreeIncrementalReuseExternalScanner)
-	return ok && reusable.SupportsIncrementalReuseFromErrorTree()
-}
-
-func (a *externalScannerOrderAdapter) UsesExternalScannerCheckpoints() bool {
-	checkpointed, ok := a.optionalInner().(CheckpointedExternalScanner)
-	return ok && checkpointed.UsesExternalScannerCheckpoints()
-}
-
-// CheckpointIdentity preserves the inner scanner implementation identity and
-// binds it to the target language's exact grammar blob. An identity-bearing
-// source scanner cannot authenticate an adapted target without that blob.
-func (a *externalScannerOrderAdapter) CheckpointIdentity() (ExternalScannerCheckpointIdentity, bool) {
-	provider, required := externalScannerCheckpointIdentitySourceProviderForScanner(a.optionalInner())
-	if !required || !a.targetGrammarValid {
-		return ExternalScannerCheckpointIdentity{}, false
-	}
-	identity, ok := provider.CheckpointIdentity()
-	if !ok || !identity.complete() {
-		return ExternalScannerCheckpointIdentity{}, false
-	}
-	return ExternalScannerCheckpointIdentity{
-		Scanner: append([]byte(nil), identity.Scanner...),
-		Grammar: append([]byte(nil), a.targetGrammar[:]...),
-	}, true
-}
-
-func (a *externalScannerOrderAdapter) RequiresIncrementalPrefixFrontierProof() bool {
-	prefixSensitive, ok := a.optionalInner().(IncrementalPrefixFrontierExternalScanner)
-	return ok && prefixSensitive.RequiresIncrementalPrefixFrontierProof()
-}
-
-func (a *externalScannerOrderAdapter) AllowsIncrementalReuseWithoutCheckpoint() bool {
-	checkpointless, ok := a.optionalInner().(CheckpointlessExternalScannerReuse)
-	return ok && checkpointless.AllowsIncrementalReuseWithoutCheckpoint()
-}
-
-func (a *externalScannerOrderAdapter) ExternalScannerIsStateless() bool {
-	stateless, ok := a.optionalInner().(StatelessExternalScanner)
-	return ok && stateless.ExternalScannerIsStateless()
-}
-
-func (a *externalScannerOrderAdapter) ExternalScannerASCIIEquivalenceClass(b byte) uint8 {
-	invariant, ok := a.optionalInner().(ASCIIEquivalenceExternalScanner)
-	if !ok {
-		return 0
-	}
-	return invariant.ExternalScannerASCIIEquivalenceClass(b)
-}
-
-func (a *externalScannerOrderAdapter) PreservesStateOnScanFailure() bool {
-	preserving, ok := a.optionalInner().(FailurePreservingExternalScanner)
-	return ok && preserving.PreservesStateOnScanFailure()
-}
-
-func (a *externalScannerOrderAdapter) RetainsStateOnScanFailure() bool {
-	retaining, ok := a.optionalInner().(FailureStateRetainingExternalScanner)
-	return ok && retaining.RetainsStateOnScanFailure()
-}
-
-func (a *externalScannerOrderAdapter) optionalInner() ExternalScanner {
-	if a == nil {
-		return nil
-	}
-	return a.inner
-}
-
 func (a *externalScannerOrderAdapter) Scan(payload any, lexer *ExternalLexer, validSymbols []bool) bool {
 	if a == nil || a.inner == nil {
 		return false
@@ -310,7 +233,6 @@ func adaptExternalLexStatesByExternalOrder(sourceLang, targetLang *Language, tar
 		return
 	}
 	if len(targetLang.ExternalLexStates) > 0 {
-		CertifyCRecoveryCostCompetition(targetLang)
 		return
 	}
 	rows := make([][]bool, len(sourceLang.ExternalLexStates))
@@ -324,7 +246,6 @@ func adaptExternalLexStatesByExternalOrder(sourceLang, targetLang *Language, tar
 		rows[rowIdx] = targetRow
 	}
 	targetLang.ExternalLexStates = rows
-	CertifyCRecoveryCostCompetition(targetLang)
 }
 
 func newExternalTargetMap(n int) []int {

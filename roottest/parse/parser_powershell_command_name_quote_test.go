@@ -33,7 +33,6 @@ func TestPowerShellCommandNameImmediateSingleQuoteParsesCleanly(t *testing.T) {
 	} {
 		t.Run(route.name, func(t *testing.T) {
 			parser := gts.NewParser(lang)
-			parser.SetAdmissionCandidateRoute(route.force)
 			tree, err := parser.Parse(src)
 			if err != nil {
 				t.Fatalf("PowerShell parse error: %v", err)

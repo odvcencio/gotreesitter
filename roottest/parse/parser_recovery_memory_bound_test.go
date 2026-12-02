@@ -136,7 +136,6 @@ func assertRecoveryMemoryBoundedParse(t *testing.T, name string, lang *gotreesit
 	}
 
 	parser := gotreesitter.NewParser(lang)
-	parser.SetAdmissionCandidateRoute(candidateRoute)
 	parser.SetTimeoutMicros(recoveryMemoryBoundTimeoutMicros)
 
 	debug.SetGCPercent(-1)
@@ -171,8 +170,8 @@ func assertRecoveryMemoryBoundedParse(t *testing.T, name string, lang *gotreesit
 		t.Fatalf("[%s candidateRoute=%t] heap growth = %d bytes, want <= %d bytes -- memory-exhaustion regression (spore.2026-08-02.walnut-e.memory-exhaustion) (%s)",
 			name, candidateRoute, heapGrowth, recoveryMemoryBoundMaxHeapGrowthBytes, rt.Summary())
 	}
-	t.Logf("[%s candidateRoute=%t] heap growth = %d bytes, reductionCeilingHits=%d missingTokenCeilingHits=%d (%s)",
-		name, candidateRoute, heapGrowth, rt.CRecoverReductionCandidateCeilingHits, rt.CRecoverMissingTokenCeilingHits, rt.Summary())
+	t.Logf("[%s candidateRoute=%t] heap growth = %d bytes (%s)",
+		name, candidateRoute, heapGrowth, rt.Summary())
 }
 
 // recoveryFuzzLanguages backs FuzzRecoveryMissingTokenSearchStaysBounded. It
@@ -324,7 +323,6 @@ func TestRecoveryCeilingsNeverTripOnGreenCorpus(t *testing.T) {
 			return
 		}
 		p := gotreesitter.NewParser(lang)
-		p.SetAdmissionCandidateRoute(false) // production: cHandleError's missing-token search only runs here
 		tree, err := p.Parse(source)
 		if err != nil {
 			t.Fatalf("%s: Parse error: %v", label, err)
@@ -334,18 +332,8 @@ func TestRecoveryCeilingsNeverTripOnGreenCorpus(t *testing.T) {
 		}
 		defer tree.Release()
 		rt := tree.ParseRuntime()
-		if rt.CRecoverReductionCandidateCeilingHits != 0 {
-			t.Fatalf("%s: CRecoverReductionCandidateCeilingHits = %d, want 0 -- the ceiling tripped on green input, "+
-				"which changes a currently-correct recovery outcome", label, rt.CRecoverReductionCandidateCeilingHits)
-		}
-		if rt.CRecoverMissingTokenCeilingHits != 0 {
-			t.Fatalf("%s: CRecoverMissingTokenCeilingHits = %d, want 0 -- the ceiling tripped on green input, "+
-				"which changes a currently-correct recovery outcome", label, rt.CRecoverMissingTokenCeilingHits)
-		}
-		if rt.CRecoverReductionCandidateAttemptsPeak >= recoveryCeilingGreenCorpusPeakMargin {
-			t.Fatalf("%s: CRecoverReductionCandidateAttemptsPeak = %d, want < %d -- the search cost on this green "+
-				"input drifted past the measured real-corpus margin (see recoveryCeilingGreenCorpusPeakMargin)",
-				label, rt.CRecoverReductionCandidateAttemptsPeak, recoveryCeilingGreenCorpusPeakMargin)
+		if rt.StopReason != gotreesitter.ParseStopAccepted {
+			t.Fatalf("%s: StopReason = %q, want %q (%s)", label, rt.StopReason, gotreesitter.ParseStopAccepted, rt.Summary())
 		}
 	}
 

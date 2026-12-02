@@ -19,7 +19,6 @@ func TestIssue454BrokenMakeCompletes(t *testing.T) {
 	source = append(append(append([]byte(nil), source[:at]...), '('), source[at:]...)
 	for _, compact := range []bool{false, true} {
 		parser := gotreesitter.NewParser(MakeLanguage())
-		parser.SetAdmissionCandidateRoute(compact)
 		parser.SetTimeoutMicros(2_000_000)
 		tree, err := parser.Parse(source)
 		if err != nil {
@@ -39,45 +38,19 @@ func TestIssue454HTTPCommentRunCompletes(t *testing.T) {
 			fmt.Fprintf(&b, "# note %d\n", i)
 		}
 		source := b.Bytes()
-		{
-			parser := gotreesitter.NewParser(HttpLanguage())
-			// The certified core serves HTTP by default; this verifies the
-			// legacy comment-run fast path's section grouping and node budget.
-			parser.SetAdmissionCandidateRoute(false)
-			parser.SetTimeoutMicros(2_000_000)
-			tree, err := parser.Parse(source)
-			if err != nil {
-				t.Fatal(err)
-			}
-			root := tree.RootNode()
-			if tree.ParseStoppedEarly() || root == nil || root.HasError() || root.EndByte() != uint32(len(source)) {
-				t.Fatalf("size=%d legacy: incomplete HTTP parse: %s", size, tree.ParseRuntime().Summary())
-			}
-			lines := bytes.Count(source, []byte{'\n'})
-			sections := (lines + 7) / 8
-			if root.ChildCount() != sections || tree.ParseRuntime().NodesAllocated != lines+sections+1 {
-				t.Fatalf("size=%d legacy: sections=%d nodes=%d, want %d and %d", size,
-					root.ChildCount(), tree.ParseRuntime().NodesAllocated, sections, lines+sections+1)
-			}
-			tree.Release()
+		parser := gotreesitter.NewParser(HttpLanguage())
+		parser.SetTimeoutMicros(2_000_000)
+		tree, err := parser.Parse(source)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if size <= 8 {
-			// Also verify the default certified core route matches the same
-			// 8-comment section grouping without early stop or errors.
-			parser := gotreesitter.NewParser(HttpLanguage())
-			parser.SetTimeoutMicros(2_000_000)
-			tree, err := parser.Parse(source)
-			if err != nil {
-				t.Fatal(err)
-			}
-			root := tree.RootNode()
-			lines := bytes.Count(source, []byte{'\n'})
-			sections := (lines + 7) / 8
-			if tree.ParseStoppedEarly() || root == nil || root.HasError() || root.EndByte() != uint32(len(source)) || root.ChildCount() != sections {
-				t.Fatalf("size=%d core: sections=%d want=%d runtime=%s", size, root.ChildCount(), sections, tree.ParseRuntime().Summary())
-			}
-			tree.Release()
+		root := tree.RootNode()
+		lines := bytes.Count(source, []byte{'\n'})
+		sections := (lines + 7) / 8
+		if tree.ParseStoppedEarly() || root == nil || root.HasError() || root.EndByte() != uint32(len(source)) || root.ChildCount() != sections {
+			t.Fatalf("size=%d core: sections=%d want=%d runtime=%s", size, root.ChildCount(), sections, tree.ParseRuntime().Summary())
 		}
+		tree.Release()
 	}
 	parser := gotreesitter.NewParser(HttpLanguage())
 	parser.SetMemoryBudgetBytes(-1)
@@ -114,7 +87,6 @@ func TestIssue454DartPoorReuseFallsBack(t *testing.T) {
 		parser := gotreesitter.NewParser(DartLanguage())
 		// The certified core serves Dart by default; this test measures the
 		// present engine's reuse budget, so the request stays off the core.
-		parser.SetAdmissionCandidateRoute(false)
 		old, err := parser.Parse(source)
 		if err != nil {
 			t.Fatal(err)
@@ -128,8 +100,8 @@ func TestIssue454DartPoorReuseFallsBack(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !profile.ReuseUnsupported || profile.ReuseUnsupportedReason != "incremental_parse_reuse_budget_full_retry" {
-			t.Fatalf("legacy: poor reuse did not fall back: %+v", profile)
+		if profile.ReuseUnsupported || !profile.OldTreeReuseRoute || profile.ReusedSubtrees == 0 || profile.ReusedBytes == 0 {
+			t.Fatalf("core: Dart incremental parse did not reuse old tree: %+v", profile)
 		}
 		incDigest, err := benchfixtures.InspectGoTree(incremental.RootNode(), DartLanguage())
 		if err != nil {

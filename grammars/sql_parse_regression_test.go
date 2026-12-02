@@ -8,46 +8,32 @@ import (
 
 // The certified core serves SQL by default and returns pinned C's tree for this
 // input: the select statement, an ERROR node, and the trailing comment as three
-// root children. The present engine folds the comment into the statement.
+// root children.
 func TestSQLTrailingCommaAtEOFRecoversStatementPrefix(t *testing.T) {
 	src := []byte("SELECT a::int,\n-- x\n")
-	for _, tc := range []struct {
-		name      string
-		coreRoute bool
-		children  int
-	}{
-		{name: "default_route_equals_c", coreRoute: true, children: 3},
-		{name: "present_engine", coreRoute: false, children: 1},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			parser := ts.NewParser(SqlLanguage())
-			if !tc.coreRoute {
-				parser.SetAdmissionCandidateRoute(false)
-			}
-			tree, err := parser.Parse(src)
-			if err != nil {
-				t.Fatalf("parse failed: %v", err)
-			}
-			root := tree.RootNode()
-			if root == nil {
-				t.Fatal("missing root node")
-			}
-			if tree.ParseStopReason() != ts.ParseStopAccepted {
-				t.Fatalf("stop=%s runtime=%s", tree.ParseStopReason(), tree.ParseRuntime().Summary())
-			}
-			if !root.HasError() {
-				t.Fatalf("expected recovered SQL tree to retain error flag, got %s", root.SExpr(SqlLanguage()))
-			}
-			if got := root.ChildCount(); got != tc.children {
-				t.Fatalf("root child count = %d, want %d; tree=%s", got, tc.children, root.SExpr(SqlLanguage()))
-			}
-			if first := root.Child(0); first == nil || first.Type(SqlLanguage()) != "select_statement" {
-				t.Fatalf("first child = %v, want select_statement; tree=%s", first, root.SExpr(SqlLanguage()))
-			} else if !tc.coreRoute && !first.HasError() {
-				t.Fatalf("recovered select_statement should retain error flag; tree=%s", root.SExpr(SqlLanguage()))
-			}
-		})
-	}
+	t.Run("default_route_equals_c", func(t *testing.T) {
+		parser := ts.NewParser(SqlLanguage())
+		tree, err := parser.Parse(src)
+		if err != nil {
+			t.Fatalf("parse failed: %v", err)
+		}
+		root := tree.RootNode()
+		if root == nil {
+			t.Fatal("missing root node")
+		}
+		if tree.ParseStopReason() != ts.ParseStopAccepted {
+			t.Fatalf("stop=%s runtime=%s", tree.ParseStopReason(), tree.ParseRuntime().Summary())
+		}
+		if !root.HasError() {
+			t.Fatalf("expected recovered SQL tree to retain error flag, got %s", root.SExpr(SqlLanguage()))
+		}
+		if got := root.ChildCount(); got != 3 {
+			t.Fatalf("root child count = %d, want 3; tree=%s", got, root.SExpr(SqlLanguage()))
+		}
+		if first := root.Child(0); first == nil || first.Type(SqlLanguage()) != "select_statement" {
+			t.Fatalf("first child = %v, want select_statement; tree=%s", first, root.SExpr(SqlLanguage()))
+		}
+	})
 }
 
 func TestSQLDollarQuotedStringsAllowDollarContent(t *testing.T) {
@@ -121,100 +107,6 @@ func TestSQLSelectClauseBodyIntoFieldRequiresIntoKeyword(t *testing.T) {
 	}
 	if !foundInto {
 		t.Fatalf("explicit SELECT INTO target did not keep into field; tree=%s", tree.RootNode().SExpr(lang))
-	}
-}
-
-func TestSQLNoTreeBenchmarkSkipsFullParseRetry(t *testing.T) {
-	src := []byte(`SELECT a, b::INT;
--- <- keyword
---         ^ operator
---            ^ type.builtin
-
-SELECT a, b  ::  INT;
---           ^ operator
---               ^ type.builtin
---        ^ variable
-
-SELECT foo(a)
--- <- keyword
---      ^ function
-FROM table1
--- <- keyword
-LEFT JOIN table2 ON table1.a = table2.a
--- <- keyword
---    ^ keyword
---               ^ keyword
-WHERE a = b
--- <- keyword
---      ^ operator
-GROUP BY a, b
--- <- keyword
---    ^ keyword
-ORDER BY lower(a), b
--- <- keyword
---    ^ keyword
---        ^ function
-select a, b::int;
--- <- keyword
---            ^ type.builtin
-from table1
--- <- keyword
-where a = b
--- <- keyword
-group by a, b
--- <- keyword
---    ^ keyword
-order by lower(a), b;
--- <- keyword
---    ^ keyword
-
-SELECT (SELECT 1), a
--- <- keyword
---         ^ keyword
---             ^ number
-FROM (SELECT a FROM table) AS b;
--- <- keyword
---     ^ keyword
---             ^ keyword
---                         ^ keyword
-
-SELECT a, b
-FROM a
-ORDER    by a, b
--- <- keyword
---       ^ keyword
-GrOUP
--- <- keyword
-By a, b
--- <- keyword
-
-SELECT $$a$$, $a$baz$a$, $a$$$$a$, $a$b$$a$;
--- <- keyword
---       ^ string
---              ^ string
---                          ^ string
---                                    ^ string
-`)
-
-	parser := ts.NewParser(SqlLanguage())
-	ts.ResetPerfCounters()
-	defer ts.ResetPerfCounters()
-	tree, err := parser.ParseNoTreeBenchmarkOnly(src)
-	if err != nil {
-		t.Fatalf("no-tree parse failed: %v", err)
-	}
-	defer tree.Release()
-
-	rt := tree.ParseRuntime()
-	perf := ts.PerfCountersSnapshot()
-	if perf.LexBytes == 0 && perf.LexTokens == 0 {
-		t.Skip("perf counters are disabled")
-	}
-	if perf.LexBytes > uint64(len(src))*2 {
-		t.Fatalf("no-tree parse lexed %d bytes for %d-byte source, expected no hidden full-parse retry; runtime=%s", perf.LexBytes, len(src), rt.Summary())
-	}
-	if perf.LexTokens > rt.TokensConsumed*2 {
-		t.Fatalf("no-tree parse lexed %d tokens after consuming %d, expected no hidden full-parse retry; runtime=%s", perf.LexTokens, rt.TokensConsumed, rt.Summary())
 	}
 }
 

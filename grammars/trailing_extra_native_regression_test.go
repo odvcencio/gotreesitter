@@ -18,8 +18,7 @@ func TestCleanTrailingExtraOwnershipDoesNotNeedResultCompatibility(t *testing.T)
 		t.Run(test.name, func(t *testing.T) {
 			source := []byte(test.source)
 			productionParser := gotreesitter.NewParser(test.lang)
-			productionParser.SetAdmissionCandidateRoute(false)
-			production, err := productionParser.ParseNoResultCompatibilityBenchmarkOnly(source)
+			production, err := productionParser.Parse(source)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -27,8 +26,7 @@ func TestCleanTrailingExtraOwnershipDoesNotNeedResultCompatibility(t *testing.T)
 			assertCleanTrailingExtraTree(t, "production", production, test.lang, source)
 
 			compactParser := gotreesitter.NewParser(test.lang)
-			compactParser.SetAdmissionCandidateRoute(true)
-			compact, err := compactParser.ParseNoResultCompatibilityBenchmarkOnly(source)
+			compact, err := compactParser.Parse(source)
 			if err != nil {
 				t.Fatal(err)
 			}

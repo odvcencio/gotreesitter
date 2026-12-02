@@ -35,8 +35,7 @@ func TestRescriptNeedsNoResultCompatibility(t *testing.T) {
 			}{
 				{
 					name: "native",
-					run: gotreesitter.NewParser(language).
-						ParseNoResultCompatibilityBenchmarkOnly,
+					run:  gotreesitter.NewParser(language).Parse,
 				},
 				{
 					name: "production",

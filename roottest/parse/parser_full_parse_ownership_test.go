@@ -8,11 +8,8 @@ import (
 )
 
 func TestGoFullParseRepeatedParserPreservesLiveTree(t *testing.T) {
-	gotreesitter.DrainArenaPools()
-	defer gotreesitter.DrainArenaPools()
 	lang := grammars.GoLanguage()
 	p := gotreesitter.NewParser(lang)
-	p.SetAdmissionCandidateRoute(false)
 	source := makeGoBenchmarkSource(500)
 	parse := func() *gotreesitter.Tree {
 		t.Helper()

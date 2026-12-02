@@ -11,7 +11,7 @@ func TestLeadingTriviaRootOwnershipNeedsNoResultCompatibility(t *testing.T) {
 		test := test
 		t.Run(test.name, func(t *testing.T) {
 			tree, err := gotreesitter.NewParser(test.language).
-				ParseNoResultCompatibilityBenchmarkOnly(test.source)
+				Parse(test.source)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -22,9 +22,6 @@ func TestLeadingTriviaRootOwnershipNeedsNoResultCompatibility(t *testing.T) {
 }
 
 func TestLeadingTriviaRootOwnershipRoutes(t *testing.T) {
-	gotreesitter.SetGLRForestEnabled(false)
-	t.Cleanup(func() { gotreesitter.SetGLRForestEnabled(true) })
-
 	for _, test := range leadingTriviaRootOwnershipCases() {
 		test := test
 		t.Run(test.name, func(t *testing.T) {
@@ -94,10 +91,9 @@ func leadingTriviaRootOwnershipCases() []leadingTriviaRootOwnershipCase {
 			language: ForthLanguage(),
 		},
 		{
-			name:                   "kotlin",
-			source:                 []byte("\nfun main() {}"),
-			language:               KotlinLanguage(),
-			reuseUnsupportedReason: "external_scanner_unsupported",
+			name:     "kotlin",
+			source:   []byte("\nfun main() {}"),
+			language: KotlinLanguage(),
 		},
 		{
 			name:     "squirrel",

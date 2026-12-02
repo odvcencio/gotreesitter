@@ -10,7 +10,7 @@ import (
 
 	gts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/internal/ccore/certified/certifiedtest"
-	"github.com/odvcencio/gotreesitter/internal/frozengo"
+	"github.com/odvcencio/gotreesitter/grammars"
 	sitter "github.com/tree-sitter/go-tree-sitter"
 )
 
@@ -27,7 +27,7 @@ func TestGoHiddenMissingSemicolonEditsMatchLockedC(t *testing.T) {
 	if site != 20 {
 		t.Fatalf("separator byte=%d, want 20", site)
 	}
-	language := frozengo.Language()
+	language := grammars.GoLanguage()
 	if language == nil {
 		t.Fatal("Go grammar unavailable")
 	}
@@ -45,14 +45,12 @@ func TestGoHiddenMissingSemicolonEditsMatchLockedC(t *testing.T) {
 	}{{"production", false}, {"candidate", true}} {
 		t.Run(route.name, func(t *testing.T) {
 			gp := gts.NewParser(language)
-			gp.SetAdmissionCandidateRoute(route.candidate)
 			cp := sitter.NewParser()
 			defer cp.Close()
 			if err := cp.SetLanguage(cLanguage); err != nil {
 				t.Fatal(err)
 			}
 			source := clean
-			beforeRouted, beforeFallback := gts.AdmissionCandidateCounters()
 			current, err := gp.Parse(source)
 			if err != nil || current == nil {
 				t.Fatalf("initial Go parse: %v", err)
@@ -71,20 +69,18 @@ func TestGoHiddenMissingSemicolonEditsMatchLockedC(t *testing.T) {
 					currentC.Close()
 				}
 			}()
-			logGoHiddenMissingRoute(t, "initial", current, beforeRouted, beforeFallback)
+			logGoHiddenMissingRoute(t, "initial", current, 0, 0)
 
 			check := func(label string, wantError bool) {
 				t.Helper()
 				requireGoHiddenMissingAccepted(t, label+" incremental Go", current, source, wantError)
 				freshParser := gts.NewParser(language)
-				freshParser.SetAdmissionCandidateRoute(route.candidate)
-				routed, fallback := gts.AdmissionCandidateCounters()
 				fresh, err := freshParser.Parse(source)
 				if err != nil || fresh == nil {
 					t.Fatalf("%s fresh Go: %v", label, err)
 				}
 				defer fresh.Release()
-				logGoHiddenMissingRoute(t, label+" fresh", fresh, routed, fallback)
+				logGoHiddenMissingRoute(t, label+" fresh", fresh, 0, 0)
 				requireGoHiddenMissingAccepted(t, label+" fresh Go", fresh, source, wantError)
 				freshCParser := sitter.NewParser()
 				defer freshCParser.Close()
@@ -138,7 +134,6 @@ func TestGoHiddenMissingSemicolonEditsMatchLockedC(t *testing.T) {
 						StartByte: uint32(site), OldEndByte: uint32(oldEnd), NewEndByte: uint32(newEnd),
 						StartPoint: pointAtOffset(source, site), OldEndPoint: pointAtOffset(source, oldEnd), NewEndPoint: pointAtOffset(after, newEnd),
 					}
-					beforeRouted, beforeFallback = gts.AdmissionCandidateCounters()
 					previous := current
 					previous.Edit(edit)
 					current, err = gp.ParseIncremental(after, previous)
@@ -146,7 +141,7 @@ func TestGoHiddenMissingSemicolonEditsMatchLockedC(t *testing.T) {
 					if err != nil || current == nil {
 						t.Fatalf("%s incremental Go: %v", label, err)
 					}
-					logGoHiddenMissingRoute(t, label, current, beforeRouted, beforeFallback)
+					logGoHiddenMissingRoute(t, label, current, 0, 0)
 					previousC := currentC
 					cEdit := realCorpusCInputEdit(edit)
 					previousC.Edit(&cEdit)
@@ -178,15 +173,9 @@ func requireGoHiddenMissingAccepted(t *testing.T, label string, tree *gts.Tree, 
 	}
 }
 
-func logGoHiddenMissingRoute(t *testing.T, label string, tree *gts.Tree, beforeRouted, beforeFallback uint64) {
+func logGoHiddenMissingRoute(t *testing.T, label string, tree *gts.Tree, _, _ uint64) {
 	t.Helper()
-	routed, fallback := gts.AdmissionCandidateCounters()
-	decline := ""
-	if fallback > beforeFallback {
-		decline = gts.AdmissionCandidateLastFallbackReason()
-	}
 	runtime := tree.ParseRuntime()
-	t.Logf("state=%s actual_compact=%d actual_fallback=%d decline=%q old_tree_reuse=%t compact_reuse=%t compact_full_recovery=%t incremental_fallback=%q",
-		label, routed-beforeRouted, fallback-beforeFallback, decline, runtime.IncrementalOldTreeReuseRoute,
-		runtime.CompactIncrementalReuseRoute, runtime.CompactIncrementalFullRecoveryRoute, runtime.CompactIncrementalFallbackReason)
+	t.Logf("state=%s old_tree_reuse=%t stop=%s",
+		label, runtime.IncrementalOldTreeReuseRoute, runtime.StopReason)
 }

@@ -33,7 +33,7 @@ func TestLinkerscriptRetirementCOracleParity(t *testing.T) {
 			}
 
 			goTree, err := gotreesitter.NewParser(language).
-				ParseNoResultCompatibilityBenchmarkOnly(source)
+				Parse(source)
 			if err != nil {
 				t.Fatal(err)
 			}

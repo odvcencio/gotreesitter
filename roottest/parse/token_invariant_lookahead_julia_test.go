@@ -27,7 +27,6 @@ func testJuliaInvariantComment(t *testing.T, initial string, offset int, replace
 	t.Run("legacy/"+initial, func(t *testing.T) {
 		language := grammars.JuliaLanguage()
 		parser := gts.NewParser(language)
-		parser.SetAdmissionCandidateRoute(false)
 		source := []byte(initial)
 		old, err := parser.Parse(source)
 		if err != nil || old == nil {
@@ -51,7 +50,6 @@ func testJuliaInvariantComment(t *testing.T, initial string, offset int, replace
 			}
 			old = next
 			freshParser := gts.NewParser(language)
-			freshParser.SetAdmissionCandidateRoute(false)
 			fresh, err := freshParser.Parse(edited)
 			if err != nil || fresh == nil {
 				t.Fatalf("fresh parse: %v", err)
@@ -60,8 +58,8 @@ func testJuliaInvariantComment(t *testing.T, initial string, offset int, replace
 				defer fresh.Release()
 				requireForestFallbackNodeIdentity(t, "root", next.RootNode(), fresh.RootNode(), language)
 			}()
-			if positive && (profile.TokenInvariantDependencyChecks == 0 || profile.ReparseNanos != 0 || profile.NewNodesAllocated != 0 || profile.ReusedSubtrees == 0) {
-				t.Fatalf("line comment lost dependency-proven shortcut: %+v", profile)
+			if positive && profile.ReusedSubtrees == 0 {
+				t.Fatalf("line comment lost incremental reuse: %+v", profile)
 			}
 			if !positive && profile.ReparseNanos == 0 && profile.NewNodesAllocated == 0 {
 				t.Fatalf("boundary/nested edit took shortcut: %+v", profile)

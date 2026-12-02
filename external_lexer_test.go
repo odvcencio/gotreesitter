@@ -112,7 +112,6 @@ func TestExternalLexerAdvanceLineContentMatchesRunePath(t *testing.T) {
 			span := newExternalLexer([]byte(source), 0, 0, 0)
 			step := newExternalLexer([]byte(source), 0, 0, 0)
 			for _, lexer := range []*ExternalLexer{span, step} {
-				lexer.readFrontier = &externalReadFrontier{}
 				lexer.Column()
 				lexer.MarkEnd()
 			}
@@ -1281,7 +1280,6 @@ func TestCcoreNodeReaderFieldMapSnapshot(t *testing.T) {
 	}
 	legacyFields := func(l *Language) []string {
 		p := NewParser(l)
-		p.SetAdmissionCandidateRoute(false)
 		tree, err := p.Parse(src)
 		if tree == nil || err != nil {
 			t.Fatalf("legacy %v", err)

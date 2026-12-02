@@ -51,7 +51,6 @@ func TestProductionReplayErrorMatchesLockedC(t *testing.T) {
 			cTree := cParser.Parse([]byte(tc.source), nil)
 			defer cTree.Close()
 			parser := gotreesitter.NewParser(lang)
-			parser.SetAdmissionCandidateRoute(false)
 			tree, err := parser.Parse([]byte(tc.source))
 			if err != nil {
 				t.Fatal(err)

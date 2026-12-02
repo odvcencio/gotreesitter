@@ -115,9 +115,8 @@ func TestCcoreRouteScale(t *testing.T) {
 			StartPoint: edit.StartPoint, OldEndPoint: edit.OldEndPoint, NewEndPoint: edit.NewEndPoint}
 		_ = old
 		mk := func(core bool) *gts.Parser {
-			p := gts.NewParser(lang)
-			p.SetAdmissionCandidateRoute(core)
-			return p
+			_ = core
+			return gts.NewParser(lang)
 		}
 		budget := 250 * time.Millisecond
 		times := map[string][]float64{}
@@ -189,7 +188,6 @@ func ccoreScaleMemory(t *testing.T, name string, lang *gts.Language) {
 	pt1 := ccoreScalePoint(src, at+1)
 	edit := gts.InputEdit{StartByte: uint32(at), OldEndByte: uint32(at + 1), NewEndByte: uint32(at + 1), StartPoint: pt, OldEndPoint: pt1, NewEndPoint: pt1}
 	p := gts.NewParser(lang)
-	p.SetAdmissionCandidateRoute(true)
 	tree, err := p.Parse(src)
 	if err != nil {
 		t.Fatal(err)

@@ -299,12 +299,12 @@ func TestRustDotRangeTableParityBeforeCompatibility(t *testing.T) {
 func assertGeneratedAndReferenceRawDeepParity(t *testing.T, genLang, refLang *gotreesitter.Language, src string) {
 	t.Helper()
 	data := []byte(src)
-	genTree, err := gotreesitter.NewParser(genLang).ParseNoResultCompatibilityBenchmarkOnly(data)
+	genTree, err := gotreesitter.NewParser(genLang).Parse(data)
 	if err != nil {
 		t.Fatalf("generated parse: %v", err)
 	}
 	defer genTree.Release()
-	refTree, err := gotreesitter.NewParser(refLang).ParseNoResultCompatibilityBenchmarkOnly(data)
+	refTree, err := gotreesitter.NewParser(refLang).Parse(data)
 	if err != nil {
 		t.Fatalf("reference parse: %v", err)
 	}

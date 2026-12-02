@@ -23,7 +23,6 @@ func TestIssue660AnonymousCommaHasNoField(t *testing.T) {
 			}
 			t.Run(name+"/"+source, func(t *testing.T) {
 				parser := gotreesitter.NewParser(lang)
-				parser.SetAdmissionCandidateRoute(useCandidate)
 				tree, err := parser.Parse([]byte(source))
 				if err != nil {
 					t.Fatalf("parse: %v", err)

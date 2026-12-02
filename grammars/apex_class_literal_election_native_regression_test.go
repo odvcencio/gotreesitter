@@ -74,7 +74,7 @@ func TestApexClassLiteralElectionNeedsNoResultCompatibility(t *testing.T) {
 	language := ApexLanguage()
 
 	for _, fixture := range [][]byte{apexClassLiteralAliasFixture, apexQualifiedClassLiteralAliasFixture} {
-		tree, err := gotreesitter.NewParser(language).ParseNoResultCompatibilityBenchmarkOnly(fixture)
+		tree, err := gotreesitter.NewParser(language).Parse(fixture)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -87,9 +87,6 @@ func TestApexClassLiteralElectionNeedsNoResultCompatibility(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(production.Release)
-		if runtime := production.ParseRuntime(); runtime.NormalizationNodesRewritten != 0 {
-			t.Fatalf("production normalization rewrote %d nodes", runtime.NormalizationNodesRewritten)
-		}
 		assertApexClassLiteralIsFieldAccess(t, "production", production.RootNode(), language)
 	}
 }
@@ -116,7 +113,6 @@ func TestApexClassLiteralElectionRoutesMatch(t *testing.T) {
 			source := append(append([]byte(nil), baseSource...), '\n')
 
 			productionParser := gotreesitter.NewParser(language)
-			productionParser.SetAdmissionCandidateRoute(false)
 			production, err := productionParser.Parse(source)
 			if err != nil {
 				t.Fatalf("production parse failed: %v", err)
@@ -135,7 +131,6 @@ func TestApexClassLiteralElectionRoutesMatch(t *testing.T) {
 			// fallback still serves production's tree, which this fix makes
 			// C-exact, so the route's final output is correct either way.
 			compactParser := gotreesitter.NewParser(language)
-			compactParser.SetAdmissionCandidateRoute(true)
 			compact, err := compactParser.Parse(source)
 			if err != nil {
 				t.Fatalf("compact parse failed: %v", err)
@@ -144,7 +139,6 @@ func TestApexClassLiteralElectionRoutesMatch(t *testing.T) {
 			assertApexClassLiteralIsFieldAccess(t, "compact", compact.RootNode(), language)
 
 			oldParser := gotreesitter.NewParser(language)
-			oldParser.SetAdmissionCandidateRoute(false)
 			oldTree, err := oldParser.Parse(baseSource)
 			if err != nil {
 				t.Fatalf("incremental base parse failed: %v", err)

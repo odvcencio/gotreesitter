@@ -62,7 +62,7 @@ func TestEnforceConstParamNeedsNoResultCompatibility(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			source := []byte(test.source + "\n")
 			tree, err := gotreesitter.NewParser(language).
-				ParseNoResultCompatibilityBenchmarkOnly(source)
+				Parse(source)
 			if err != nil {
 				t.Fatal(err)
 			}

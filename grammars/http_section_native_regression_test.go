@@ -120,8 +120,7 @@ func assertHTTPSectionNativeOwnership(
 	t.Helper()
 	language := HttpLanguage()
 	rawParser := gotreesitter.NewParser(language)
-	rawParser.SetAdmissionCandidateRoute(false)
-	raw, err := rawParser.ParseNoResultCompatibilityBenchmarkOnly(source)
+	raw, err := rawParser.Parse(source)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +128,6 @@ func assertHTTPSectionNativeOwnership(
 	assertNoNormalizationPasses(t, raw)
 
 	productionParser := gotreesitter.NewParser(language)
-	productionParser.SetAdmissionCandidateRoute(false)
 	production, err := productionParser.Parse(source)
 	if err != nil {
 		t.Fatal(err)

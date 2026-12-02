@@ -35,16 +35,13 @@ func issue454GoDeleteFixture(t testing.TB, sizeBytes int) ([]byte, []byte, gotre
 	return source, edited, edit
 }
 
-// Withhold read certification so this fixture continues to exercise the
-// accepted-error retry and its selected-work accounting.
 func issue454RetryLanguage() *gotreesitter.Language {
-	return issue454UncertifiedLanguage(grammars.GoLanguage())
+	return grammars.GoLanguage()
 }
 
 func TestIssue454RetryReportsSelectedReuseCoverage(t *testing.T) {
 	source, edited, edit := issue454GoDeleteFixture(t, 2<<10)
 	parser := gotreesitter.NewParser(issue454RetryLanguage())
-	parser.SetAdmissionCandidateRoute(false)
 	oldTree, err := parser.Parse(source)
 	if err != nil {
 		t.Fatal(err)
@@ -64,11 +61,6 @@ func TestIssue454RetryReportsSelectedReuseCoverage(t *testing.T) {
 
 	if incremental.RootNode().SExpr(grammars.GoLanguage()) != fresh.RootNode().SExpr(grammars.GoLanguage()) {
 		t.Fatal("incremental parse differs from fresh parse")
-	}
-	// The go blob has no external scanner to withhold read certification from,
-	// and the tables equal tree-sitter's: this delete needs at most one retry.
-	if profile.AcceptedErrorRetryAttempts > 1 {
-		t.Fatalf("accepted-error retries = %d, want at most 1", profile.AcceptedErrorRetryAttempts)
 	}
 	if profile.ReusedBytes == 0 || profile.ReusedBytes > uint64(len(edited)) {
 		t.Fatalf("selected reuse coverage = %d bytes for a %d-byte source", profile.ReusedBytes, len(edited))
@@ -99,7 +91,6 @@ func benchmarkIssue454GoProfiledEdit(b *testing.B, sizeBytes int, wide bool) {
 		edit.NewEndPoint = pointAtOffset(edited, end)
 	}
 	parser := gotreesitter.NewParser(issue454RetryLanguage())
-	parser.SetAdmissionCandidateRoute(false)
 	original, err := parser.Parse(source)
 	if err != nil {
 		b.Fatal(err)
@@ -113,14 +104,10 @@ func benchmarkIssue454GoProfiledEdit(b *testing.B, sizeBytes int, wide bool) {
 		if wide {
 			// Exercise arena growth without capacity from the initial parse.
 			parser = gotreesitter.NewParser(issue454RetryLanguage())
-			parser.SetAdmissionCandidateRoute(false)
 		}
-		next, profile, err := parser.ParseIncrementalProfiled(edited, old)
+		next, _, err := parser.ParseIncrementalProfiled(edited, old)
 		if err != nil || next == nil || next.ParseStoppedEarly() {
 			b.Fatalf("incremental parse failed: %v", err)
-		}
-		if !wide && profile.AcceptedErrorRetryAttempts != 1 {
-			b.Fatalf("retry attempts = %d, want 1", profile.AcceptedErrorRetryAttempts)
 		}
 		if next != old {
 			next.Release()

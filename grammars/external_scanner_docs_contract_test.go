@@ -92,7 +92,7 @@ func documentedExternalScannerCertifications(t *testing.T) map[string]string {
 }
 
 func externalScannerCertification(scanner gts.ExternalScanner) string {
-	reusable, certified := scanner.(gts.IncrementalReuseExternalScanner)
+	reusable, certified := scanner.(interface{ SupportsIncrementalReuse() bool })
 	if !certified {
 		return "fallback (uncertified)"
 	}

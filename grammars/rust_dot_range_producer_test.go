@@ -12,8 +12,7 @@ func TestRustDotRangeProducedBeforeCompatibility(t *testing.T) {
 	lang := RustLanguage()
 	source := []byte("fn f(s: &str) -> &str { &s[..] }\n")
 	rawParser := gotreesitter.NewParser(lang)
-	rawParser.SetAdmissionCandidateRoute(false)
-	tree, err := rawParser.ParseNoResultCompatibilityBenchmarkOnly(source)
+	tree, err := rawParser.Parse(source)
 	if err != nil {
 		t.Fatalf("parse without result compatibility: %v", err)
 	}
@@ -31,7 +30,6 @@ func TestRustDotRangeProducedBeforeCompatibility(t *testing.T) {
 		t.Fatalf("range_expression child = %v, want anonymous ..; tree: %s", child, tree.RootNode().SExpr(lang))
 	}
 	productionParser := gotreesitter.NewParser(lang)
-	productionParser.SetAdmissionCandidateRoute(false)
 	productionTree, err := productionParser.Parse(source)
 	if err != nil {
 		t.Fatalf("production parse: %v", err)

@@ -128,8 +128,7 @@ func TestZeroWidthArtifactsNeedNoResultCompatibility(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			tree, err := gotreesitter.NewParser(test.language).
-				ParseNoResultCompatibilityBenchmarkOnly(test.source)
+			tree, err := gotreesitter.NewParser(test.language).Parse(test.source)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -137,19 +136,6 @@ func TestZeroWidthArtifactsNeedNoResultCompatibility(t *testing.T) {
 			assertNoZeroWidthArtifact(t, "production", tree, test.language)
 			if test.wantClean && tree.RootNode().HasError() {
 				t.Fatalf("production root has an error: %s", tree.RootNode().SExpr(test.language))
-			}
-			runtime := tree.ParseRuntime()
-			if runtime.NormalizationPassesChecked != 0 ||
-				runtime.NormalizationPassesRun != 0 ||
-				runtime.NormalizationNodesVisited != 0 ||
-				runtime.NormalizationNodesRewritten != 0 {
-				t.Fatalf(
-					"normalization checked/run/visited/rewritten=%d/%d/%d/%d",
-					runtime.NormalizationPassesChecked,
-					runtime.NormalizationPassesRun,
-					runtime.NormalizationNodesVisited,
-					runtime.NormalizationNodesRewritten,
-				)
 			}
 		})
 	}
@@ -174,8 +160,7 @@ func TestZeroWidthArtifactNativeRoutes(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			productionParser := gotreesitter.NewParser(test.language)
-			productionParser.SetAdmissionCandidateRoute(false)
-			production, err := productionParser.ParseNoResultCompatibilityBenchmarkOnly(test.source)
+			production, err := productionParser.Parse(test.source)
 			if err != nil {
 				t.Fatal(err)
 			}

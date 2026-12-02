@@ -60,7 +60,6 @@ func TestRustDotRangeProducerOverAuthenticatedCorpus(t *testing.T) {
 
 	lang := RustLanguage()
 	parser := gotreesitter.NewParser(lang)
-	parser.SetAdmissionCandidateRoute(false)
 	var clean rustDotRangeCensusTotals
 	var truncated rustDotRangeCensusTotals
 	var candidatePaths []string
@@ -113,7 +112,7 @@ func rustSourcePaths(t *testing.T, root string) []string {
 
 func censusRustDotRangeSource(t *testing.T, parser *gotreesitter.Parser, lang *gotreesitter.Language, source []byte, path string, totals *rustDotRangeCensusTotals, candidatePaths *[]string) {
 	t.Helper()
-	tree, err := parser.ParseNoResultCompatibilityBenchmarkOnly(source)
+	tree, err := parser.Parse(source)
 	if err != nil {
 		t.Fatalf("parse %s: %v", path, err)
 	}

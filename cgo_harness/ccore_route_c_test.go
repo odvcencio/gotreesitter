@@ -161,7 +161,6 @@ func ccoreRouteCheck(t *testing.T, name, kind string, src []byte, assert bool) {
 	defer cTree.Close()
 	_, f0, _ := bind.RouteCounters()
 	p := g.NewParser(lang)
-	p.SetAdmissionCandidateRoute(true)
 	tree, err := p.Parse(src)
 	if err != nil || tree == nil {
 		t.Fatalf("parse: %v", err)
@@ -329,7 +328,6 @@ func TestCcoreRouteGoUndo(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := g.NewParser(lang)
-	p.SetAdmissionCandidateRoute(true)
 	tree, err := p.Parse(source)
 	if err != nil {
 		t.Fatal(err)
@@ -363,7 +361,6 @@ func TestCcoreRouteGoUndo(t *testing.T) {
 		cTree.Close()
 		cTree = cn
 		fp := g.NewParser(lang)
-		fp.SetAdmissionCandidateRoute(true)
 		fresh, _ := fp.Parse(next)
 		dC := compactT3StructuralDivergences(inc.RootNode(), lang, cTree.RootNode())
 		dF := ccoreLegacyDigest(inc, lang) == ccoreLegacyDigest(fresh, lang)
@@ -413,11 +410,8 @@ func TestCcoreRouteSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := g.NewParser(lang)
-	p.SetAdmissionCandidateRoute(true)
 	fp := g.NewParser(lang)
-	fp.SetAdmissionCandidateRoute(true)
 	pe := g.NewParser(lang) // the present engine: the route off
-	pe.SetAdmissionCandidateRoute(false)
 	_, f0, i0 := bind.RouteCounters()
 	steps, editSteps, sameTree, eqC, eqFresh, inv := 0, 0, 0, 0, 0, 0
 	recoveryCmp, recoveryCandidates := 0, 0                 // steps whose old tree has an error, or whose new tree has one and differs from C's incremental result: compared with a FRESH C parse of the new bytes
@@ -646,7 +640,6 @@ func TestCcoreRouteStates(t *testing.T) {
 	cTree := compactT3ParseC(t, cLang, src)
 	defer cTree.Close()
 	rp := g.NewParser(lang)
-	rp.SetAdmissionCandidateRoute(true)
 	_, f0, _ := bind.RouteCounters()
 	rt, err := rp.Parse(src)
 	if err != nil {
@@ -792,7 +785,6 @@ func TestCcoreRouteLookahead(t *testing.T) {
 		src, _ := ccoreRouteSource(t, name)
 		cTree := compactT3ParseC(t, cLang, src)
 		rp := g.NewParser(lang)
-		rp.SetAdmissionCandidateRoute(true)
 		_, lf0, _ := bind.RouteCounters()
 		rt, err := rp.Parse(src)
 		if err != nil {
@@ -870,7 +862,6 @@ func TestCcoreRouteStatesMinimize(t *testing.T) {
 		cTree := compactT3ParseC(t, cLang, src)
 		defer cTree.Close()
 		rp := g.NewParser(lang)
-		rp.SetAdmissionCandidateRoute(true)
 		rt, err := rp.Parse(src)
 		if err != nil || rt == nil {
 			return false

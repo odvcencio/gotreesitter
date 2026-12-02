@@ -133,15 +133,13 @@ func TestAdaConstraintKindElectionCParity(t *testing.T) {
 			src := []byte(test.source)
 
 			rawParser := gotreesitter.NewParser(goLang)
-			rawParser.SetAdmissionCandidateRoute(false)
-			rawTree, err := rawParser.ParseNoResultCompatibilityBenchmarkOnly(src)
+			rawTree, err := rawParser.Parse(src)
 			if err != nil {
 				t.Fatalf("raw parse error: %v", err)
 			}
 			defer rawTree.Release()
 
 			prodParser := gotreesitter.NewParser(goLang)
-			prodParser.SetAdmissionCandidateRoute(false)
 			prodTree, err := prodParser.Parse(src)
 			if err != nil {
 				t.Fatalf("production parse error: %v", err)

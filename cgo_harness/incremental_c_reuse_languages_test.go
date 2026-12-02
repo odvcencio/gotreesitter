@@ -111,7 +111,6 @@ func TestIncrementalCReuseCppErrorTree(t *testing.T) {
 			at := bytes.Index(source, []byte("???"))
 			lang := grammars.CppLanguage()
 			p := gts.NewParser(lang)
-			p.SetAdmissionCandidateRoute(false)
 			old, err := p.Parse(source)
 			if err != nil {
 				t.Fatal(err)
@@ -222,8 +221,8 @@ func TestIncrementalCReuseCandidateScanners(t *testing.T) {
 }
 
 func testCReuseEditFixture(t *testing.T, name, kind string, f cReuseEditFixture, candidate ...bool) {
+	_ = candidate
 	p := gts.NewParser(f.lang)
-	p.SetAdmissionCandidateRoute(len(candidate) != 0 && candidate[0])
 	old, err := p.Parse(f.source)
 	if err != nil {
 		t.Fatal(err)
@@ -345,7 +344,6 @@ func benchmarkCReuseLanguage(b *testing.B, name string, size int, kind string) {
 			b.SetBytes(int64(len(f.source)))
 			if engine[0] == 'G' {
 				p := gts.NewParser(f.lang)
-				p.SetAdmissionCandidateRoute(false)
 				tree, err := p.Parse(f.source)
 				if err != nil {
 					b.Fatal(err)

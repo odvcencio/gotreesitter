@@ -73,7 +73,6 @@ func TestRefreshNonTerminalAliasMapPreservesOtherMetadata(t *testing.T) {
 	// These can legitimately differ in a shipped blob; refreshing aliases must
 	// not re-extract them or change their existing certification.
 	lang.LanguageVersion = 13
-	lang.CRecoveryCostCompetitionCapable = false
 	lang.ExternalLexStates = [][]bool{{true}}
 	lang.LexStates = nil
 	before := reflect.ValueOf(lang).Elem()

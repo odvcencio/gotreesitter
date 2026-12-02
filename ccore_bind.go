@@ -27,7 +27,6 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/coresource"
 	"github.com/odvcencio/gotreesitter/internal/diag"
 	"github.com/odvcencio/gotreesitter/internal/query"
-	"github.com/odvcencio/gotreesitter/internal/sched"
 )
 
 // Adapter between this package and internal/ccore. It registers its configuration
@@ -968,14 +967,9 @@ func ccoreUnset() bool {
 	return !certified.EverActive() || (len(certified.Blobs) == 0 && certified.Current() == nil)
 }
 
-// ccoreRouteEnabled keeps a per-parser opt-out while allowing every language
-// (both certified built-in blobs and custom/grammargen/hand-built languages)
-// to use the core independently of the retired compact route's switch.
+// ccoreRouteEnabled reports whether p can serve parses through internal/ccore.
 func (p *Parser) ccoreRouteEnabled() bool {
-	if p == nil || p.language == nil || p.admissionCandidateRoute == admissionRouteProductionForced {
-		return false
-	}
-	return true
+	return p != nil && p.language != nil
 }
 
 // ccoreBlobCertified reports whether the language's blob is in the generated
@@ -1013,66 +1007,16 @@ const (
 	ccoreSourceProvider                    // a qualified scan provider
 )
 
-func (p *Parser) ccoreEligible(usingProductionDFA bool) bool {
-	if usingProductionDFA {
-		return p.ccoreEligibleFor(ccoreSourceDFA)
-	}
-	return p.ccoreEligibleFor(ccoreSourceStream)
+func (p *Parser) ccoreEligible(_ bool) bool {
+	return p.ccoreRouteEnabled()
 }
 
-// ccoreEligibleFor is ccoreEligible for a kind of token producer.
-func (p *Parser) ccoreEligibleFor(kind ccoreSource) bool {
-	return p.ccoreEligibleWithGrant(kind, 0)
+func (p *Parser) ccoreEligibleFor(_ ccoreSource) bool {
+	return p.ccoreRouteEnabled()
 }
 
-// The forest binding discharges only the forest mode after checking its blob grant.
-func (p *Parser) ccoreEligibleWithGrant(kind ccoreSource, granted sched.Mode) bool {
-	if p == nil || p.admissionRouteSuppressed > 0 || !p.ccoreRouteEnabled() {
-		return false
-	}
-	var modes sched.Mode
-	if kind == ccoreSourceStream {
-		modes = sched.TokenSource
-	}
-	modes |= p.schedImpliedModes(modes, nil)
-	if kind == ccoreSourceDFA || kind == ccoreSourceProvider {
-		// Both the built-in DFA and the qualified table provider serve
-		// selected ranges, explicit work limits, and observers on the core.
-		modes &^= sched.IncludedRanges | sched.WorkLimits | sched.Observer
-		if len(p.included) != 0 {
-			// Automatic forest dispatch declines selected ranges. The ordinary
-			// core path still checks the matching range certificate.
-			modes &^= sched.ForestRoute
-		}
-	} else if kind == ccoreSourceStream {
-		// Ordinary caller TokenSource streams run on the core's TokenStream
-		// seam, which serves selected ranges, explicit work limits, observers,
-		// and languages whose DFA default is the forest route.
-		modes &^= sched.TokenSource | sched.IncludedRanges | sched.WorkLimits | sched.Observer | sched.ForestRoute
-	}
-	return sched.Supports(sched.Request{Modes: modes &^ granted})
-}
-
-// A forest grant authorizes native service for reparses of a compact-backed
-// tree. The ordinary old-tree check still decides if its records can be reused.
-func (p *Parser) ccoreEligibleForReparse(kind ccoreSource, old *Tree) bool {
-	if p.ccoreEligibleFor(kind) {
-		return true
-	}
-	return kind == ccoreSourceDFA && old != nil && old.ccoreStateOf() != nil && p.ccoreForestGrantsOrdinary()
-}
-
-// ccoreForestGrantsOrdinary reports whether the blob's certificate carries both
-// the Forest and the Incr modes, so that the forest-default route of a DFA request
-// may run on the ordinary core. Reparses use it, and so does the default fresh
-// parse: an ordinary fresh tree is one a later edit can reuse, while a forest
-// election that is not ordinary-compatible is refused for reuse.
-func (p *Parser) ccoreForestGrantsOrdinary() bool {
-	if !p.ccoreEligibleWithGrant(ccoreSourceDFA, sched.ForestRoute) {
-		return false
-	}
-	adm, _, ok := p.ccoreAdmitQuiet()
-	return ok && adm.modes&(certified.Forest|certified.Incr) == (certified.Forest|certified.Incr)
+func (p *Parser) ccoreEligibleForReparse(_ ccoreSource, _ *Tree) bool {
+	return p.ccoreRouteEnabled()
 }
 
 // Decline reasons. Each is counted in ccoreDeclines.
@@ -1237,29 +1181,28 @@ func (p *Parser) ccoreLogSink() func(string) {
 	}
 }
 
-func (p *Parser) ccoreSuppressed() bool {
-	return p.forestDeclineMemo != nil && p.forestDeclineMemo.ccoreRouteSuppressed > 0
-}
-
 // ccoreAdmitQuiet checks admission before running a DFA/provider parse and
 // returns the applicable modes or the reason the request cannot use the core.
 func (p *Parser) ccoreAdmitQuiet() (ccoreAdmission, int, bool) {
-	return p.ccoreAdmitQuietFor(false)
+	a, reason, ok, _ := p.ccoreAdmitQuietForErr(false)
+	return a, reason, ok
 }
 
 func (p *Parser) ccoreAdmitQuietFor(forStream bool) (ccoreAdmission, int, bool) {
+	a, reason, ok, _ := p.ccoreAdmitQuietForErr(forStream)
+	return a, reason, ok
+}
+
+func (p *Parser) ccoreAdmitQuietForErr(forStream bool) (ccoreAdmission, int, bool, error) {
 	var a ccoreAdmission
 	lang := p.language
 	if lang == nil {
-		return a, ccoreDeclNotCertified, false
-	}
-	if p.recoveryInitialOnly || p.admissionRouteSuppressed > 0 || p.ccoreSuppressed() {
-		return a, ccoreDeclInternalParser, false
+		return a, ccoreDeclNotCertified, false, ErrNoLanguage
 	}
 	sha, hasSHA := lang.GrammarBlobSHA256()
 	a.sha = sha
 	if len(p.included) > 0 && len(p.ccoreIncludedRanges()) < len(p.included) {
-		return a, ccoreDeclIncludedRanges, false
+		return a, ccoreDeclIncludedRanges, false, errors.New("gotreesitter: included ranges could not be normalized for core")
 	}
 	var cert certified.Cert
 	hasCert := false
@@ -1273,17 +1216,17 @@ func (p *Parser) ccoreAdmitQuietFor(forStream bool) (ccoreAdmission, int, bool) 
 		excludedByTest = true
 	}
 	if excludedByTest && !hasCert {
-		return a, ccoreDeclNotCertified, false
+		return a, ccoreDeclNotCertified, false, errors.New("gotreesitter: language excluded by test certification")
 	}
 	st := ccoreLanguageTablesFor(lang)
 	if st.err != nil {
 		if st.scannerError != "" {
-			return a, ccoreDeclScannerRefused, false // the registry refuses the scanner; st.err is its reason
+			return a, ccoreDeclScannerRefused, false, st.err
 		}
-		return a, ccoreDeclNoBinding, false
+		return a, ccoreDeclNoBinding, false, st.err
 	}
 	if err := st.checkBind(lang, forStream); err != nil {
-		return a, ccoreDeclNoBinding, false
+		return a, ccoreDeclNoBinding, false, err
 	}
 	a.st = st
 	var have uint8
@@ -1319,58 +1262,59 @@ func (p *Parser) ccoreAdmitQuietFor(forStream bool) (ccoreAdmission, int, bool) 
 			rootBad = true
 		}
 	}
-	if !hasCert && tcert == nil {
-		// Uncertified / custom / grammargen-generated / hand-built languages
-		// run on internal/ccore by default (Q1). ErrReuse remains off so
-		// error-tree reparses fall back safely to core:fresh (D8).
+	if have == 0 && tcert == nil {
+		// All languages (built-in, custom, grammargen, hand-built, and modified
+		// copies) run on internal/ccore (Q1). Uncertified/modified languages
+		// keep ErrReuse off so error-tree reparses fall back safely to core:fresh (D8),
+		// and use ordinary C incremental reuse (no uncertified token-stable shortcut).
 		have = ccoreModeFresh | ccoreModeRecover | ccoreModeScan | ccoreModeIncr | ccoreModeRanges
+		a.shortcut = certified.ShortcutOrdinary
 	}
 	if have == 0 {
 		switch {
 		case scannerBad:
-			return a, ccoreDeclScannerChanged, false
+			return a, ccoreDeclScannerChanged, false, errors.New("gotreesitter: external scanner changed from certificate")
 		case configBad:
-			return a, ccoreDeclConfigChanged, false
+			return a, ccoreDeclConfigChanged, false, errors.New("gotreesitter: language configuration changed from certificate")
 		case rootBad:
-			return a, ccoreDeclRootOnlyField, false
+			return a, ccoreDeclRootOnlyField, false, errors.New("gotreesitter: unchecked root-only language field")
 		}
-		return a, ccoreDeclNotCertified, false
+		return a, ccoreDeclNotCertified, false, errors.New("gotreesitter: language not certified")
 	}
 	need := ccoreModeFresh | ccoreModeRecover
 	if lang.ExternalScanner != nil {
 		need |= ccoreModeScan
 	}
 	if have&need != need {
-		return a, ccoreDeclModeMissing, false
+		return a, ccoreDeclModeMissing, false, errors.New("gotreesitter: required parse mode missing")
 	}
 	if len(p.included) > 0 && have&ccoreModeRanges == 0 {
-		return a, ccoreDeclIncludedRanges, false
+		return a, ccoreDeclIncludedRanges, false, errors.New("gotreesitter: included ranges mode missing")
 	}
 	a.modes = have
 	a.binding = st.token
-	return a, 0, true
+	return a, 0, true, nil
 }
 
-// ccoreAdmitProvider is ccoreAdmitQuiet that counts the decline reason. A
-// request that asks the core to use the scan provider id also needs the blob to
-// list the provider; an empty id asks for the core's own walk.
+// ccoreAdmitProvider is ccoreAdmitQuiet that counts the decline reason.
 func (p *Parser) ccoreAdmitProvider(id string) (ccoreAdmission, bool) {
-	return p.ccoreAdmitProviderFor(id, false)
+	a, ok, _ := p.ccoreAdmitProviderForErr(id, false)
+	return a, ok
 }
 
-func (p *Parser) ccoreAdmitProviderFor(id string, forStream bool) (ccoreAdmission, bool) {
-	a, reason, ok := p.ccoreAdmitQuietFor(forStream)
+func (p *Parser) ccoreAdmitProviderForErr(id string, forStream bool) (ccoreAdmission, bool, error) {
+	a, reason, ok, err := p.ccoreAdmitQuietForErr(forStream)
 	if ok && id != "" {
 		if a.grants(id) {
 			a.provider = id
 		} else {
-			ok, reason = false, ccoreDeclProviderNotGranted
+			ok, reason, err = false, ccoreDeclProviderNotGranted, nil
 		}
 	}
 	if !ok {
 		ccoreDecline(reason)
 	}
-	return a, ok
+	return a, ok, err
 }
 
 // ccoreTableProvider is the identity of the table-backed scan provider, as a
@@ -1383,28 +1327,20 @@ func (p *Parser) ccoreTableProviderQualified() bool {
 }
 
 // ccoreProviderQualified reports whether the core would serve a request that
-// carries the scan provider id: the language is certified, nothing in the
-// parser's configuration declines the route, and the certificate lists id.
+// carries the scan provider id.
 func (p *Parser) ccoreProviderQualified(id string) bool {
-	if ccoreUnset() || !p.ccoreEligibleFor(ccoreSourceProvider) {
+	if !p.ccoreRouteEnabled() {
 		return false
 	}
 	a, _, ok := p.ccoreAdmitQuiet()
 	return ok && a.grants(id)
 }
 
-// ccoreCountProviderDecline counts why the core does not serve a request whose
-// token source is marked for the table-backed provider and bound to the
-// request, in ccoreDeclines with the other declines. It returns true when the
-// language is certified and admitted for the core and only the table-backed
-// provider grant was absent, so the caller may still serve the unwrapped
-// source through the ordinary stream seam without counting a second decline.
+// ccoreCountProviderDecline counts why a marked table-backed provider source
+// fell back to the stream seam.
 func (p *Parser) ccoreCountProviderDecline() bool {
-	if ccoreUnset() || p.recoveryInitialOnly || p.ccoreSuppressed() {
+	if !p.ccoreRouteEnabled() {
 		return false
-	}
-	if !p.ccoreEligibleFor(ccoreSourceProvider) {
-		return p.ccoreEligibleFor(ccoreSourceStream)
 	}
 	a, reason, ok := p.ccoreAdmitQuiet()
 	if ok {
@@ -1452,6 +1388,7 @@ func (st *ccoreLanguageTables) checkBind(lang *Language, forStream bool) error {
 		st.streamBindErr = errCcoreBindNotReady
 		nodes := ccoreNodeTablesForBinding(lang, st)
 		cfg := ccore.Config{Tables: st.base, Nodes: nodes}
+		var realScanner ccore.ExtScanner
 		if st.scanner != nil {
 			sc, err := newCcoreExtScanner(st.scanner)
 			if err != nil {
@@ -1459,7 +1396,10 @@ func (st *ccoreLanguageTables) checkBind(lang *Language, forStream bool) error {
 				st.streamBindErr = err
 				return
 			}
-			cfg.Scanner = sc.hook()
+			realScanner = sc.hook()
+			cfg.Scanner = realScanner
+		} else if len(st.base.ExternalSymbols) > 0 {
+			cfg.Scanner = ccoreNoopScannerHook()
 		}
 		cp, err := ccore.NewParser(cfg)
 		if err == nil {
@@ -1477,7 +1417,7 @@ func (st *ccoreLanguageTables) checkBind(lang *Language, forStream bool) error {
 		if sb == nil {
 			return
 		}
-		scfg := ccore.Config{Tables: sb, Nodes: nodes, Scanner: cfg.Scanner}
+		scfg := ccore.Config{Tables: sb, Nodes: nodes, Scanner: realScanner}
 		if scp, serr := ccore.NewParser(scfg); serr == nil {
 			st.streamBase = sb
 			st.streamBindErr = nil
@@ -1504,6 +1444,8 @@ func (st *ccoreLanguageTables) get(lang *Language) (*ccore.Parser, error) {
 			return nil, err
 		}
 		cfg.Scanner = sc.hook()
+	} else if len(st.base.ExternalSymbols) > 0 {
+		cfg.Scanner = ccoreNoopScannerHook()
 	}
 	return ccore.NewParser(cfg)
 }
@@ -2122,11 +2064,6 @@ func ccoreConvertTree(ct *ccore.Tree, src []byte, lang *Language, blob [32]byte,
 	t := &Tree{
 		root: root, source: src, sourceEncoding: InputEncodingUTF8, language: lang, arena: arena,
 		parseRuntime: acquireParseRuntime(),
-		// Barred from reuse by the other engines: they read scanner checkpoints,
-		// reuse proofs and node provenance that a converted tree does not carry.
-		incrementalReuseDisabled:   true,
-		resultCompatibilityApplied: true, // the nodes are final: no legacy normalization
-		dependsOnColumnPropagated:  true,
 	}
 	rt := t.ensureParseRuntime() // the diagnostics of a served parse that apply: the public tree's nodes and arena
 	rt.NodesAllocated = c.count
@@ -2809,27 +2746,6 @@ func ccoreArenaNeed(a *nodeArena, kids, fids int) int64 {
 			fids, defaultFieldSliceCap(a.class), int64(unsafe.Sizeof(FieldID(0))))
 		need += ccoreSliceSlabNeed(len(a.fieldSourceSlabs), a.fieldSourceSlabCursor, func(i int) int { return len(a.fieldSourceSlabs[i].data) - a.fieldSourceSlabs[i].used },
 			fids, defaultFieldSliceCap(a.class), 1)
-		// one field-metadata record
-		ms := a.nodeFieldMetadataSlabs
-		msz := int64(unsafe.Sizeof(nodeFieldMetadata{}))
-		if len(ms) == 0 {
-			need += int64(defaultNodeFieldMetadataSlabCap(a.class)) * msz
-		} else {
-			cur := a.nodeFieldMetadataSlabCursor
-			if cur < 0 || cur >= len(ms) {
-				cur = 0
-			}
-			room := false
-			for i := cur; i < len(ms); i++ {
-				if ms[i].used < len(ms[i].data) {
-					room = true
-					break
-				}
-			}
-			if !room {
-				need += int64(boundedNextSlabCap(len(ms[len(ms)-1].data), minArenaNodeCap, int(msz))) * msz
-			}
-		}
 	}
 	return need
 }
@@ -2936,11 +2852,11 @@ func (a *ccoreArenaState) forTreeCopy() *ccoreArenaState {
 	return c
 }
 
-func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (tree *Tree, ok bool, redo bool) {
+func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (tree *Tree, ok bool, redo bool, runErr error) {
 	return p.ccoreRunWithStream(adm, source, old, nil)
 }
 
-func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccore.Tree, stream *ccoreStreamAdapter) (tree *Tree, ok bool, redo bool) {
+func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccore.Tree, stream *ccoreStreamAdapter) (tree *Tree, ok bool, redo bool, runErr error) {
 	st, blob := adm.st, adm.sha
 	lang := p.language
 	var cp *ccore.Parser
@@ -2952,7 +2868,7 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 	}
 	if err != nil {
 		ccoreDecline(ccoreDeclNoBinding)
-		return nil, false, false
+		return nil, false, false, err
 	}
 	keep := true // the parser may go back to the pool
 	stopped := ParseStopNone
@@ -2961,6 +2877,7 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 		if r := recover(); r != nil {
 			tree, ok, redo, keep = nil, false, false, false
 			ccoreDecline(ccoreDeclPanic)
+			runErr = fmt.Errorf("gotreesitter: parse panic: %v", r)
 		}
 		func() {
 			defer func() { _ = recover() }() // a scanner that panics again while closing
@@ -3103,22 +3020,25 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 	}()
 	if stop != "" || ct == nil || ct.Root() == 0 {
 		if stopped != ParseStopNone {
-			return p.ccoreStoppedTree(source, lang, st, stopped, lim, p.included, cp), true, false
+			return p.ccoreStoppedTree(source, lang, st, stopped, lim, p.included, cp), true, false, nil
 		} else if stop == ccore.StopIterationLimit {
-			return p.ccoreStoppedTree(source, lang, st, ParseStopIterationLimit, lim, p.included, cp), true, false
+			return p.ccoreStoppedTree(source, lang, st, ParseStopIterationLimit, lim, p.included, cp), true, false, nil
 		} else if stop == ccore.StopNodeLimit {
-			return p.ccoreStoppedTree(source, lang, st, ParseStopNodeLimit, lim, p.included, cp), true, false
+			return p.ccoreStoppedTree(source, lang, st, ParseStopNodeLimit, lim, p.included, cp), true, false, nil
 		} else if stop == ccore.StopScannerCheckpoint {
 			ccoreDecline(ccoreDeclScannerCheckpoint)
 		} else {
 			ccoreDecline(ccoreDeclCoreStop)
 		}
-		return nil, false, false
+		if stop != "" {
+			return nil, false, false, fmt.Errorf("gotreesitter: core parse stopped: %s", stop)
+		}
+		return nil, false, false, errors.New("gotreesitter: core parse did not complete")
 	}
 
 	if resultErr {
 		ccoreIncrFallback(ccoreIncrResultError)
-		return nil, false, true
+		return nil, false, true, nil
 	}
 
 	// The parser's arena and buffers stay live while the public tree is built; the
@@ -3131,10 +3051,10 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 		included, ok = ccore.Make[Range](cp.Ledger(), len(p.included))
 		if !ok {
 			if stopped != ParseStopNone {
-				return p.ccoreStoppedTree(source, lang, st, stopped, lim, p.included, cp), true, false
+				return p.ccoreStoppedTree(source, lang, st, stopped, lim, p.included, cp), true, false, nil
 			}
 			ccoreStopDecline(stopped)
-			return nil, false, false
+			return nil, false, false, errors.New("gotreesitter: core parse did not complete")
 		}
 		copy(included, p.included)
 	}
@@ -3151,13 +3071,13 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 	}
 	if built == nil {
 		if tooDeep {
-			return p.ccoreStoppedTree(source, lang, st, ParseStopStackDepthLimit, lim, p.included, cp), true, false
+			return p.ccoreStoppedTree(source, lang, st, ParseStopStackDepthLimit, lim, p.included, cp), true, false, nil
 		} else if stopped != ParseStopNone {
-			return p.ccoreStoppedTree(source, lang, st, stopped, lim, p.included, cp), true, false
+			return p.ccoreStoppedTree(source, lang, st, stopped, lim, p.included, cp), true, false, nil
 		} else {
 			ccoreStopDecline(stopped)
 		}
-		return nil, false, false
+		return nil, false, false, errors.New("gotreesitter: core parse did not complete")
 	}
 	retained = true
 	built.includedRanges = included
@@ -3198,7 +3118,7 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 			rt.StopReason = ParseStopTokenSourceEOF
 		}
 		rt.Truncated = rt.RootEndByte < rt.ExpectedEOFByte
-		if rt.Truncated && !stream.eofEarly && parserTailAllowsCleanAcceptance(source, rt.RootEndByte, rt.ExpectedEOFByte, included, languageLineContinuationEscapeByte(lang)) {
+		if rt.Truncated && !stream.eofEarly && parserTailAllowsCleanAcceptance(source, rt.RootEndByte, rt.ExpectedEOFByte, included) {
 			rt.Truncated = false
 		}
 	} else if cp.ScannedBuiltinEnd() {
@@ -3207,8 +3127,17 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 			rt.StopReason = ParseStopAcceptedPrefix
 		}
 		markTruncatedTreeHasError(*rt, built.root)
+	} else if cp.AcceptedNonEOF() {
+		rt.Truncated = rt.RootEndByte < rt.ExpectedEOFByte
+		if rt.Truncated && parserTailAllowsCleanAcceptance(source, rt.RootEndByte, rt.ExpectedEOFByte, included) {
+			rt.Truncated = false
+		}
+		if rt.Truncated && rt.StopReason == ParseStopAccepted {
+			rt.StopReason = ParseStopAcceptedPrefix
+		}
+		markTruncatedTreeHasError(*rt, built.root)
 	}
-	return built, true, false
+	return built, true, false, nil
 }
 
 // ccoreStoppedTree returns an empty ERROR tree backed by an immutable static
@@ -3241,16 +3170,13 @@ func (p *Parser) ccoreStoppedTree(source []byte, lang *Language, st *ccoreLangua
 		ranges = append([]Range(nil), included...)
 	}
 	t := &Tree{
-		root:                       root,
-		source:                     source,
-		sourceEncoding:             InputEncodingUTF8,
-		language:                   lang,
-		arena:                      arena,
-		includedRanges:             ranges,
-		parseRuntime:               acquireParseRuntime(),
-		incrementalReuseDisabled:   true,
-		resultCompatibilityApplied: true,
-		dependsOnColumnPropagated:  true,
+		root:           root,
+		source:         source,
+		sourceEncoding: InputEncodingUTF8,
+		language:       lang,
+		arena:          arena,
+		includedRanges: ranges,
+		parseRuntime:   acquireParseRuntime(),
 	}
 	rt := t.parseRuntime
 	rt.StopReason = reason
@@ -3296,71 +3222,69 @@ func (p *Parser) ccoreStoppedTree(source []byte, lang *Language, st *ccoreLangua
 	return t
 }
 
-// ccoreFullParse serves a fresh parse when the core admits the request.
-func (p *Parser) ccoreFullParse(source []byte) (tree *Tree, ok bool) {
-	return p.ccoreFullParseProvider(source, "")
+// ccoreFullParseErr serves a fresh DFA parse through internal/ccore.
+func (p *Parser) ccoreFullParseErr(source []byte) (*Tree, error) {
+	tree, _, err := p.ccoreFullParseProviderErr(source, "")
+	return tree, err
 }
 
-// ccoreFullParseProvider is ccoreFullParse for a request that asks the core to
-// use the scan provider id ("" for the core's own walk).
-func (p *Parser) ccoreFullParseProvider(source []byte, provider string) (tree *Tree, ok bool) {
-	if ccoreUnset() {
-		return nil, false
-	}
-	defer func() { // admission and parser acquisition are inside the recovery boundary
-		if r := recover(); r != nil {
-			tree, ok = nil, false
-			ccoreDecline(ccoreDeclPanic)
-		}
-	}()
-	adm, ok := p.ccoreAdmitProvider(provider)
-	if !ok {
-		return nil, false
-	}
-	tree, ok, _ = p.ccoreRun(adm, source, nil)
-	if ok {
-		ccoreServedFresh.Add(1)
-	}
-	return tree, ok
-}
-
-// ccoreFullParseStream serves a fresh parse from an ordinary caller TokenSource
-// through internal/ccore's TokenStream seam when the core admits the request.
-// Admission is checked before any token is read from ts.
-func (p *Parser) ccoreFullParseStream(source []byte, ts TokenSource) (tree *Tree, ok bool) {
-	if ccoreUnset() || ts == nil || !p.ccoreEligibleFor(ccoreSourceStream) {
-		return nil, false
-	}
+// ccoreFullParseProviderErr serves a fresh parse using an optional scan provider.
+func (p *Parser) ccoreFullParseProviderErr(source []byte, provider string) (tree *Tree, ok bool, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			tree, ok = nil, false
 			ccoreDecline(ccoreDeclPanic)
+			err = fmt.Errorf("gotreesitter: parse panic: %v", r)
 		}
 	}()
-	adm, ok := p.ccoreAdmitProviderFor("", true)
-	if !ok {
-		return nil, false
+	adm, admitted, admitErr := p.ccoreAdmitProviderForErr(provider, false)
+	if !admitted {
+		return nil, false, admitErr
 	}
-	stream := newCcoreStreamAdapter(p.wrapIncludedRanges(ts), source, p.included)
-	tree, ok, _ = p.ccoreRunWithStream(adm, source, nil, stream)
+	var runErr error
+	tree, ok, _, runErr = p.ccoreRun(adm, source, nil)
 	if ok {
 		ccoreServedFresh.Add(1)
+		return tree, true, nil
 	}
-	return tree, ok
+	if runErr != nil {
+		return nil, false, runErr
+	}
+	return nil, false, errors.New("gotreesitter: core parse did not complete")
 }
 
-// ccoreReparseStream serves an incremental TokenSource parse from an ordinary
-// caller stream on internal/ccore. Following D8, opaque caller streams parse
-// fresh (core:fresh) so incremental reuse is never assumed without proof.
-func (p *Parser) ccoreReparseStream(source []byte, _ *Tree, ts TokenSource) (tree *Tree, ok bool) {
-	return p.ccoreFullParseStream(source, ts)
-}
-
-// ccoreNeverServes is kept for unchanged-tree fast paths; because custom and
-// uncertified languages are now served by internal/ccore by default (Q1), the
-// full check in ccoreUnchangedTreeAllowedFor decides with zero allocations.
-func (p *Parser) ccoreNeverServes() bool {
-	return false
+// ccoreFullParseStreamErr serves a fresh parse from an ordinary caller TokenSource
+// through internal/ccore's TokenStream seam.
+func (p *Parser) ccoreFullParseStreamErr(source []byte, ts TokenSource) (tree *Tree, err error) {
+	if ts == nil {
+		return nil, ErrNoTokenSource
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			tree = nil
+			ccoreDecline(ccoreDeclPanic)
+			err = fmt.Errorf("gotreesitter: stream parse panic: %v", r)
+		}
+	}()
+	adm, admitted, admitErr := p.ccoreAdmitProviderForErr("", true)
+	if !admitted {
+		if admitErr != nil {
+			return nil, admitErr
+		}
+		return nil, errors.New("gotreesitter: core stream parse declined")
+	}
+	stream := newCcoreStreamAdapter(p.wrapIncludedRanges(ts), source, p.included)
+	var ok bool
+	var runErr error
+	tree, ok, _, runErr = p.ccoreRunWithStream(adm, source, nil, stream)
+	if ok {
+		ccoreServedFresh.Add(1)
+		return tree, nil
+	}
+	if runErr != nil {
+		return nil, runErr
+	}
+	return nil, errors.New("gotreesitter: core stream parse did not complete")
 }
 
 // ccoreUnchangedTreeAllowed is the full decision for a reparse without edits.
@@ -3377,20 +3301,14 @@ func (p *Parser) ccoreUnchangedTreeAllowedFor(oldTree *Tree, kind ccoreSource) b
 		return false
 	}
 	st := oldTree.ccoreStateOf()
-	if st == nil && !p.ccoreRouteEnabled() {
-		return true
-	}
-	if ccoreUnset() {
-		return st == nil
-	}
-	if !p.ccoreEligibleForReparse(kind, oldTree) {
-		return st == nil
+	if st == nil {
+		return false
 	}
 	adm, _, ok := p.ccoreAdmitQuietFor(kind == ccoreSourceStream)
 	if !ok {
-		return st == nil
+		return false
 	}
-	if st == nil || st.binding != adm.binding {
+	if st.binding != adm.binding {
 		return false
 	}
 	if kind == ccoreSourceStream && !st.fromStream {
@@ -3400,22 +3318,6 @@ func (p *Parser) ccoreUnchangedTreeAllowedFor(oldTree *Tree, kind ccoreSource) b
 		return false
 	}
 	return true
-}
-
-// ccoreFirstFresh is the first statement of a fresh parse: when the candidate
-// route would be asked and the core admits the request, the core serves it before
-// any shortcut of the present engine. A decline falls back to the existing route.
-// A certificate with the Forest and Incr modes grants the forest-default route
-// to the ordinary core here.
-func (p *Parser) ccoreFirstFresh(source []byte) (*Tree, bool) {
-	if ccoreUnset() || p.ccoreSuppressed() || p.recoveryInitialOnly || !(p.ccoreEligible(true) || p.ccoreForestGrantsOrdinary()) {
-		return nil, false
-	}
-	tree, ok := p.ccoreFullParse(source)
-	if ok && (p.forestDeclineMemo == nil || !p.forestDeclineMemo.admissionCountersSuppressed) {
-		admissionCandidateRouted.Add(1) // as attemptAdmissionCandidateFullParse counts a request the candidate route served
-	}
-	return tree, ok
 }
 
 // ccoreParseCore parses with an optional old core tree.
@@ -3679,9 +3581,7 @@ func (p *Parser) ccoreIncludedMatches(ranges []Range) bool {
 func (p *Parser) setCcoreIncludedRanges(ranges []Range) {
 	ranges = normalizeCcoreIncludedRanges(ranges)
 	if len(ranges) == 0 {
-		if cold := p.forestDeclineMemo; cold != nil {
-			cold.ccoreIncluded = nil
-		}
+		p.ccoreIncluded = nil
 		return
 	}
 	out := make([]ccore.Range, len(ranges))
@@ -3690,12 +3590,12 @@ func (p *Parser) setCcoreIncludedRanges(ranges []Range) {
 			StartRow: r.StartPoint.Row, StartCol: r.StartPoint.Column,
 			EndRow: r.EndPoint.Row, EndCol: r.EndPoint.Column}
 	}
-	p.ensureParserColdState().ccoreIncluded = out
+	p.ccoreIncluded = out
 }
 
 func (p *Parser) ccoreIncludedRanges() []ccore.Range {
-	if len(p.included) != 0 && p.forestDeclineMemo != nil {
-		return p.forestDeclineMemo.ccoreIncluded
+	if len(p.included) != 0 {
+		return p.ccoreIncluded
 	}
 	return nil
 }
@@ -3752,58 +3652,58 @@ func (t *Tree) ccoreEdit(edit InputEdit) bool {
 	return ok
 }
 
-// ccoreReparse serves a reparse request for oldTree: incrementally when the
-// old tree has a usable core tree, else as a fresh core parse. It answers
-// false, with the reason counted, when the present engine must run.
-func (p *Parser) ccoreReparse(source []byte, old *Tree) (tree *Tree, ok bool) {
-	return p.ccoreReparseProvider(source, old, "")
+// ccoreReparseErr serves a reparse request for oldTree through internal/ccore.
+func (p *Parser) ccoreReparseErr(source []byte, old *Tree) (*Tree, error) {
+	tree, _, err := p.ccoreReparseProviderErr(source, old, "")
+	return tree, err
 }
 
-// ccoreReparseProvider is ccoreReparse for a request that asks the core to use
-// the scan provider id ("" for the core's own walk).
-func (p *Parser) ccoreReparseProvider(source []byte, old *Tree, provider string) (tree *Tree, ok bool) {
-	kind := ccoreSourceDFA
-	if provider != "" {
-		kind = ccoreSourceProvider
-	}
-	if ccoreUnset() || !p.ccoreEligibleForReparse(kind, old) {
-		return nil, false
-	}
-	defer func() { // admission and old-tree tests are inside the recovery boundary
+// ccoreReparseProviderErr is ccoreReparseErr for a request that asks the core to
+// use the scan provider id ("" for the core's own walk).
+func (p *Parser) ccoreReparseProviderErr(source []byte, old *Tree, provider string) (tree *Tree, ok bool, err error) {
+	defer func() {
 		if r := recover(); r != nil {
 			tree, ok = nil, false
 			ccoreDecline(ccoreDeclPanic)
+			err = fmt.Errorf("gotreesitter: reparse panic: %v", r)
 		}
 	}()
-	adm, ok := p.ccoreAdmitProvider(provider)
-	if !ok {
-		return nil, false
+	adm, admitted, admitErr := p.ccoreAdmitProviderForErr(provider, false)
+	if !admitted {
+		return nil, false, admitErr
 	}
 	checkStart := nowNanos()
 	oldCT, reason := p.ccoreOldFor(adm, old, source)
 	ccoreCheckNanos.Add(nowNanos() - checkStart)
 	if oldCT != nil {
-		tree, ok, redo := p.ccoreRun(adm, source, oldCT)
+		tree, ok, redo, runErr := p.ccoreRun(adm, source, oldCT)
 		if ok {
 			if tree.rawParseStoppedEarly() {
 				ccoreServedFresh.Add(1)
-				return tree, true
+				return tree, true, nil
 			}
 			ccoreServedIncr.Add(1)
-			return tree, true
+			return tree, true, nil
 		}
 		if !redo {
-			return nil, false
+			if runErr != nil {
+				return nil, false, runErr
+			}
+			return nil, false, errors.New("gotreesitter: core reparse did not complete")
 		}
-		// ccoreRun counted the reason; the fresh parse below decides.
 	} else {
 		ccoreIncrFallback(reason)
 	}
-	tree, ok, _ = p.ccoreRun(adm, source, nil)
+	var runErr error
+	tree, ok, _, runErr = p.ccoreRun(adm, source, nil)
 	if ok {
 		ccoreServedFresh.Add(1)
+		return tree, true, nil
 	}
-	return tree, ok
+	if runErr != nil {
+		return nil, false, runErr
+	}
+	return nil, false, errors.New("gotreesitter: core reparse did not complete")
 }
 
 // Lazy public nodes for a tree of internal/ccore.
@@ -3935,10 +3835,7 @@ func ccoreViewTree(ct *ccore.Tree, src []byte, lang *Language, blob [32]byte, st
 	markPublishedRootError(v.root)
 	t := &Tree{
 		root: v.root, source: src, sourceEncoding: InputEncodingUTF8, language: lang, arena: arena,
-		parseRuntime:               acquireParseRuntime(),
-		incrementalReuseDisabled:   true,
-		resultCompatibilityApplied: true,
-		dependsOnColumnPropagated:  true,
+		parseRuntime: acquireParseRuntime(),
 	}
 	// These are the headers and arena volume at publication; later headers are counted by the backing.
 	t.parseRuntime.NodesAllocated = int(v.made.Load())
@@ -4365,16 +4262,7 @@ func (v *ccoreViews) copyTree(t *Tree) *Tree {
 	out := &Tree{
 		root: nv.root, source: t.source, sourceEncoding: t.sourceEncoding, sourceUTF16: t.sourceUTF16, utf16Map: t.utf16Map,
 		language: t.language, arena: arena,
-		parseRuntime:                      acquireParseRuntime(),
-		resultErrorSummary:                t.resultErrorSummary,
-		resultCompatibilityApplied:        t.resultCompatibilityApplied,
-		tokenInvariantReadSpan:            t.tokenInvariantReadSpan,
-		eofExtraTokenSourceProofID:        t.eofExtraTokenSourceProofID,
-		forestFastPath:                    t.forestFastPath,
-		incrementalReuseDisabled:          t.incrementalReuseDisabled,
-		incrementalReuseUnsupportedClause: t.incrementalReuseUnsupportedClause,
-		compactMaterialized:               t.compactMaterialized,
-		dependsOnColumnPropagated:         t.dependsOnColumnPropagated,
+		parseRuntime: acquireParseRuntime(),
 	}
 	*out.parseRuntime = *t.rawParseRuntime()
 	out.setIncludedRanges(t.includedRanges)
@@ -5175,6 +5063,8 @@ type ccoreStreamAdapter struct {
 	ts              TokenSource
 	stateful        interface{ SetParserState(StateID) }
 	glrStateful     interface{ SetGLRStates([]StateID) }
+	seekable        ByteSkippableTokenSource
+	supportsSkip    bool
 	src             []byte
 	expectedEOFByte uint32
 	led             *ccore.Ledger
@@ -5187,6 +5077,11 @@ type ccoreStreamAdapter struct {
 	eofEarly      bool
 	highWaterByte uint32
 	samePosZero   int
+
+	seekPos   uint32
+	seekDone  bool
+	seekZero  int
+	seekZByte uint32
 
 	ptByte uint32
 	pt     Point
@@ -5203,10 +5098,17 @@ func newCcoreStreamAdapter(ts TokenSource, src []byte, included []Range) *ccoreS
 	}
 	stateful, _ := ts.(interface{ SetParserState(StateID) })
 	glrStateful, _ := ts.(interface{ SetGLRStates([]StateID) })
+	seekable, _ := ts.(ByteSkippableTokenSource)
+	supportsSkip := false
+	if inc, ok := ts.(interface{ SupportsIncrementalReuse() bool }); ok && inc.SupportsIncrementalReuse() {
+		supportsSkip = true
+	}
 	return &ccoreStreamAdapter{
 		ts:              ts,
 		stateful:        stateful,
 		glrStateful:     glrStateful,
+		seekable:        seekable,
+		supportsSkip:    supportsSkip,
 		src:             src,
 		expectedEOFByte: expectedEOF,
 	}
@@ -5423,11 +5325,189 @@ func (s *ccoreStreamAdapter) pullOne(parseState uint16, glrStates []uint16) bool
 	}
 }
 
+func (s *ccoreStreamAdapter) setStreamStates(parseState uint16, glrStates []uint16) bool {
+	if s.glrStateful != nil {
+		if len(glrStates) > 1 {
+			if cap(s.glrScratch) < len(glrStates) {
+				if s.led != nil && s.led.Active() {
+					var ok bool
+					s.glrScratch, ok = ccore.Make[StateID](s.led, len(glrStates))
+					if !ok {
+						return false
+					}
+				} else {
+					s.glrScratch = make([]StateID, len(glrStates))
+				}
+			} else {
+				s.glrScratch = s.glrScratch[:len(glrStates)]
+			}
+			for i, st := range glrStates {
+				s.glrScratch[i] = StateID(st)
+			}
+			s.glrStateful.SetGLRStates(s.glrScratch)
+		} else {
+			s.glrStateful.SetGLRStates(nil)
+		}
+	}
+	if s.stateful != nil {
+		s.stateful.SetParserState(StateID(parseState))
+	}
+	return true
+}
+
+func (s *ccoreStreamAdapter) nextStatefulSeekable(parseState uint16, glrStates []uint16, start ccore.Length, out *ccore.StreamToken) bool {
+	srcLen := uint32(len(s.src))
+	startAt := start.Bytes()
+	if startAt > srcLen {
+		startAt = srcLen
+	}
+	for {
+		if s.checkStop != nil && s.checkStop() {
+			return false
+		}
+		if !s.setStreamStates(parseState, glrStates) {
+			return false
+		}
+		var tok Token
+		if startAt == s.seekPos && !s.seekDone {
+			tok = s.ts.Next()
+		} else {
+			tok = s.seekable.SkipToByte(startAt)
+		}
+		if s.checkStop != nil && s.checkStop() {
+			return false
+		}
+		if tok.NoLookahead {
+			if startAt == s.seekZByte {
+				s.seekZero++
+			} else {
+				s.seekZByte = startAt
+				s.seekZero = 1
+			}
+			if s.seekZero > ccoreMaxConsecutiveZeroWidthStreamTokens {
+				eofPt := s.pointAt(startAt)
+				*out = ccore.StreamToken{
+					Token: ccore.Token{
+						Symbol: 0, StartByte: startAt, EndByte: startAt,
+						StartRow: eofPt.Row, StartCol: eofPt.Column,
+						EndRow: eofPt.Row, EndCol: eofPt.Column,
+						LookaheadEnd: startAt + 1,
+					},
+				}
+				return true
+			}
+			continue
+		}
+		if tok.Symbol == 0 && !tok.Missing {
+			eofByte := tok.EndByte
+			if eofByte < tok.StartByte {
+				eofByte = tok.StartByte
+			}
+			if eofByte > s.expectedEOFByte {
+				eofByte = s.expectedEOFByte
+			}
+			if eofByte < startAt {
+				eofByte = startAt
+			}
+			eofPt := tok.EndPoint
+			if eofByte != tok.EndByte || (eofByte > 0 && eofPt == (Point{})) {
+				eofPt = s.pointAt(eofByte)
+			}
+			s.seekPos = eofByte
+			s.seekDone = true
+			if eofByte < s.expectedEOFByte {
+				s.eofEarly = true
+			}
+			s.lastEndByte = eofByte
+			s.lastSymbol = 0
+			s.lastWasEOF = true
+			*out = ccore.StreamToken{
+				Token: ccore.Token{
+					Symbol: 0, StartByte: eofByte, EndByte: eofByte,
+					StartRow: eofPt.Row, StartCol: eofPt.Column,
+					EndRow: eofPt.Row, EndCol: eofPt.Column,
+					LookaheadEnd: eofByte + 1,
+				},
+			}
+			return true
+		}
+		startByte, endByte := tok.StartByte, tok.EndByte
+		if startByte > srcLen {
+			startByte = srcLen
+		}
+		if endByte > srcLen {
+			endByte = srcLen
+		}
+		if endByte < startByte {
+			endByte = startByte
+		}
+		if endByte == startByte {
+			if startByte == s.seekZByte {
+				s.seekZero++
+			} else {
+				s.seekZByte = startByte
+				s.seekZero = 1
+			}
+			if s.seekZero > ccoreMaxConsecutiveZeroWidthStreamTokens {
+				eofPt := s.pointAt(startAt)
+				*out = ccore.StreamToken{
+					Token: ccore.Token{
+						Symbol: 0, StartByte: startAt, EndByte: startAt,
+						StartRow: eofPt.Row, StartCol: eofPt.Column,
+						EndRow: eofPt.Row, EndCol: eofPt.Column,
+						LookaheadEnd: startAt + 1,
+					},
+				}
+				return true
+			}
+		} else {
+			s.seekZero = 0
+		}
+		startPt, endPt := tok.StartPoint, tok.EndPoint
+		if startByte != tok.StartByte || (startByte > 0 && startPt == (Point{})) {
+			startPt = s.pointAt(startByte)
+		}
+		if endByte != tok.EndByte || (endByte > 0 && endPt == (Point{})) {
+			endPt = s.pointAt(endByte)
+		}
+		if endByte == startByte {
+			endPt = startPt
+		}
+		s.seekPos = endByte
+		s.seekDone = false
+		s.lastEndByte = endByte
+		s.lastSymbol = tok.Symbol
+		s.lastWasEOF = false
+		*out = ccore.StreamToken{
+			Token: ccore.Token{
+				Symbol:       ccore.Symbol(tok.Symbol),
+				StartByte:    startByte,
+				EndByte:      endByte,
+				StartRow:     startPt.Row,
+				StartCol:     startPt.Column,
+				EndRow:       endPt.Row,
+				EndCol:       endPt.Column,
+				LookaheadEnd: tok.lexerLookaheadEndByte,
+			},
+			Missing:         tok.Missing,
+			NoLookahead:     tok.NoLookahead,
+			External:        tok.ExternalScannerToken,
+			Keyword:         tok.isKeyword(),
+			DependsOnColumn: tok.dependsOnColumn(),
+			Error:           tok.Symbol == errorSymbol,
+		}
+		return true
+	}
+}
+
 // nextToken serves ccore.TokenStream via ccore.TokenStreamFunc so no exported
 // method lands on a root type in the v1layout API snapshots.
 func (s *ccoreStreamAdapter) nextToken(parseState uint16, glrStates []uint16, start ccore.Length, cursor uint32, out *ccore.StreamToken) bool {
 	if s.checkStop != nil && s.checkStop() {
 		return false
+	}
+	if s.stateful != nil && s.seekable != nil && s.supportsSkip {
+		return s.nextStatefulSeekable(parseState, glrStates, start, out)
 	}
 	for int(cursor) >= len(s.buf) && !s.done {
 		if !s.pullOne(parseState, glrStates) {
@@ -6056,7 +6136,7 @@ func ccoreDescendPath(rd ccore.NodeReader, cur ccore.Node, target ccore.Node, ta
 // walk the raw CST (including hidden repetition subtrees, C/query.c:3985-3996)
 // instead of the flattened visible tree.
 func ccoreStartNodeForMaterialized(n *Node, lang *Language) (ccore.NodeReader, ccore.Node, bool) {
-	if n == nil || lang == nil || n.ownerArena == nil || n.ownerArena.finalChildRefs {
+	if n == nil || lang == nil || n.ownerArena == nil {
 		return ccore.NodeReader{}, ccore.Node{}, false
 	}
 	st := n.ownerArena.ccore
@@ -6702,7 +6782,7 @@ func (q *Query) executeNodesWithCursor(
 	dst []QueryMatch,
 	nc *rootNodeQueryCursor,
 ) ([]QueryMatch, *rootNodeQueryCursor, bool) {
-	if root == nil || lang == nil || (root.ownerArena != nil && root.ownerArena.finalChildRefs) {
+	if root == nil || lang == nil {
 		return dst, nc, false
 	}
 	cq, ok := q.ensureCoreQuery(lang)
@@ -6821,7 +6901,7 @@ func (c *QueryCursor) initCoreIfEligible() bool {
 	if _, hasQView := nodeViews(c.coreStartNode).(queryNodeViewBacking); hasQView {
 		return fallback()
 	}
-	if c.coreStartNode.ownerArena != nil && c.coreStartNode.ownerArena.finalChildRefs {
+	if c.coreStartNode == nil {
 		return fallback()
 	}
 	if rd, startVal, ok := ccoreStartNodeForMaterialized(c.coreStartNode, c.lang); ok {

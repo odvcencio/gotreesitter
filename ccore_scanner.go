@@ -281,6 +281,9 @@ func ccoreEnter(payload any, reg scanmode.Registered, unregistered bool, layers 
 		payload = w.inner
 	}
 	if unregistered {
+		if m, ok := payload.(scanmode.CFaithful); ok && !isNilValue(payload) {
+			m.SetCFaithful(true)
+		}
 		return nil
 	}
 	if _, isAdapter := payload.(*externalScannerOrderAdapterPayload); isAdapter || reflect.TypeOf(payload) != reg.Payload {
@@ -314,7 +317,23 @@ func ccoreLeave(payload any, reg scanmode.Registered, unregistered bool, layers 
 		w.coreMode = false
 		payload = next
 	}
-	if unregistered || !reg.NeedsMode || reflect.TypeOf(payload) != reg.Payload || isNilValue(payload) {
+	if unregistered {
+		if isNilValue(payload) {
+			return nil
+		}
+		m, ok := payload.(scanmode.CFaithful)
+		if !ok {
+			return nil
+		}
+		defer func() {
+			if recover() != nil {
+				err = errors.New(errModeNotReset)
+			}
+		}()
+		m.SetCFaithful(false)
+		return nil
+	}
+	if !reg.NeedsMode || reflect.TypeOf(payload) != reg.Payload || isNilValue(payload) {
 		return nil
 	}
 	m, ok := payload.(scanmode.CFaithful)
@@ -458,4 +477,22 @@ func (a *ccoreExtScanner) close() {
 // hook returns the ccore.ExtScanner for this scanner.
 func (a *ccoreExtScanner) hook() ccore.ExtScanner {
 	return bind.NewRangedFuncScanner(a.scan, a.scanIncluded, a.close)
+}
+
+// ccoreNoopScannerHook returns a stateless external scanner hook that always
+// reports no match without advancing the lookahead frontier. It matches C
+// tree-sitter's behavior when a Language declares external symbols without an
+// attached external scanner (C/parser.c:653, external_scanner.scan == NULL),
+// allowing grammars generated without a Go scanner (for example via
+// grammargen.GenerateLanguage) to parse with their internal DFA lexer.
+func ccoreNoopScannerHook() ccore.ExtScanner {
+	return bind.NewRangedFuncScanner(
+		func([]byte, int, uint32, uint32, []byte, []bool, []byte, *ccore.ExtScan) bool {
+			return false
+		},
+		func([]byte, ccore.ScannerCursor, []byte, []bool, []byte, *ccore.ExtScan) bool {
+			return false
+		},
+		func() {},
+	)
 }

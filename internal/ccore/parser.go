@@ -77,6 +77,7 @@ type Parser struct {
 	kwTok             Token
 	skipTok           Token
 	scannedBuiltinEnd bool
+	acceptedNonEOF    bool
 
 	// NormNames makes digest records compare node names with backslashes
 	// removed (a test switch for grammars whose Go table spells a name with
@@ -410,7 +411,12 @@ func (p *Parser) wouldRejectReduction(version, sliceVersion int, sym Symbol, nex
 
 // C/parser.c:1054 ts_parser__accept.
 func (p *Parser) accept(version int, lookahead Handle) {
-	p.push(version, lookahead, false, 1)
+	isEOF := p.symbol(lookahead) == 0
+	if isEOF {
+		p.push(version, lookahead, false, 1)
+	} else {
+		p.acceptedNonEOF = true
+	}
 	pop := p.iter(version, popAll, 0)
 	for i := range pop {
 		trees := pop[i].subtrees
@@ -444,14 +450,21 @@ func (p *Parser) accept(version int, lookahead Handle) {
 					}
 					spliced = append(spliced, values...)
 				}
-				root = p.newNode(p.symbol(tree), spliced, p.recMeta(tree).productionID)
+				var prodID uint16
+				if tree&1 == 0 {
+					prodID = p.recMeta(tree).productionID
+				}
+				root = p.newNode(p.symbol(tree), spliced, prodID)
 				p.putBuf(spliced)
 				break
 			}
 		}
 		p.accepts++
 		if p.finished != 0 {
-			if p.selectTree(p.finished, root) {
+			finBytes, rootBytes := p.totalSize(p.finished).bytes, p.totalSize(root).bytes
+			if rootBytes > finBytes {
+				p.finished = root
+			} else if rootBytes == finBytes && p.selectTree(p.finished, root) {
 				p.finished = root
 			}
 		} else {

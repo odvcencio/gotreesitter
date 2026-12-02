@@ -35,7 +35,7 @@ func TestObjcAtStringLiteralsNeedNoResultCompatibility(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			lang := ObjcLanguage()
 			tree, err := gotreesitter.NewParser(lang).
-				ParseNoResultCompatibilityBenchmarkOnly(test.source)
+				Parse(test.source)
 			if err != nil {
 				t.Fatal(err)
 			}

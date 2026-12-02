@@ -44,13 +44,23 @@ func assertUTF16UnitsEqual(t *testing.T, got, want []uint16) {
 	}
 }
 
+type testLexerTokenSource struct {
+	lexer *Lexer
+}
+
+func (s *testLexerTokenSource) Next() Token {
+	return s.lexer.Next(0)
+}
+
 func dfaTokenSourceFactoryForTest(t *testing.T, parser *Parser) TokenSourceFactory {
 	t.Helper()
-	factory := parser.dfaReparseFactory()
-	if factory == nil {
-		t.Fatal("DFA token source factory is nil")
+	if parser == nil || parser.language == nil {
+		t.Fatal("parser language is nil")
 	}
-	return factory
+	lang := parser.language
+	return func(source []byte) (TokenSource, error) {
+		return &testLexerTokenSource{lexer: NewLexer(lang.LexStates, source)}, nil
+	}
 }
 
 func TestDecodeUTF16BytesLittleAndBigEndian(t *testing.T) {

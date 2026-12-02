@@ -3,8 +3,13 @@ package gotreesitter
 import "sort"
 
 const smallTokenDenseThreshold = 8
-const cobolSmallTokenDenseThreshold = 12
-const typeScriptSmallTokenDenseThreshold = 4
+const compactSmallTokenDenseThreshold = 12
+const compactSmallTokenMinTokens = 512
+
+type smallActionPair struct {
+	sym uint16
+	val uint16
+}
 
 func buildSmallLookup(lang *Language, smallTokenLookup [][]uint16) [][]smallActionPair {
 	out := make([][]smallActionPair, len(lang.SmallParseTableMap))
@@ -80,19 +85,15 @@ func buildSmallTokenLookup(lang *Language) [][]uint16 {
 	}
 	if !compactSmallTokenRows(lang) {
 		threshold := smallTokenDenseThreshold
-		// grammargen-compiled blobs (today only go) use dense small-token rows;
-		// keyed on the general GeneratedByGrammargen flag, not the language name.
 		if lang.GeneratedByGrammargen {
 			threshold = 0
-		} else if lang.Name == "typescript" {
-			threshold = typeScriptSmallTokenDenseThreshold
 		}
 		return buildSmallTokenLookupFullRows(lang, threshold)
 	}
 	out := make([][]uint16, len(lang.SmallParseTableMap))
 	table := lang.SmallParseTable
 	tokenCount := int(lang.TokenCount)
-	threshold := cobolSmallTokenDenseThreshold
+	threshold := compactSmallTokenDenseThreshold
 	seen := make([]int, tokenCount)
 	for smallIdx, offset := range lang.SmallParseTableMap {
 		pos := int(offset)
@@ -155,7 +156,7 @@ func buildSmallTokenLookup(lang *Language) [][]uint16 {
 }
 
 func compactSmallTokenRows(lang *Language) bool {
-	return isCobolLanguage(lang)
+	return lang != nil && int(lang.TokenCount) > compactSmallTokenMinTokens
 }
 
 func smallDenseLookupSymbolLimit(lang *Language) int {
@@ -222,23 +223,9 @@ func (p *Parser) lookupAction(state StateID, sym Symbol) *ParseActionEntry {
 	return nil
 }
 
-// lookupActionIndexFunc returns a cached bound-method closure for
-// lookupActionIndex. Token-source construction happens per parse; using this
-// instead of `p.lookupActionIndex` avoids allocating a fresh method-value
-// closure each time. The closure captures only p, and lookupActionIndex reads
-// p.denseLimit/p.language at call time, so caching is safe across language
-// changes.
-func (p *Parser) lookupActionIndexFunc() func(state StateID, sym Symbol) uint16 {
-	if p.lookupActionIndexFn == nil {
-		p.lookupActionIndexFn = p.lookupActionIndex
-	}
-	return p.lookupActionIndexFn
-}
-
 // lookupActionIndex returns the parse action index for (state, symbol).
 // Returns 0 (the error/no-action entry) if not found.
 func (p *Parser) lookupActionIndex(state StateID, sym Symbol) uint16 {
-	workCountRecordTableLookup()
 	if int(state) < p.denseLimit {
 		if int(state) >= len(p.language.ParseTable) {
 			return 0
@@ -323,12 +310,11 @@ func buildExternalValidMaskByState(rows [][]uint16, externalSymbolCount int) []u
 // table for every Parser of that Language. Naming the inputs turns that class
 // of bug into a compile error.
 type parserActionTableView struct {
-	language          *Language
-	denseLimit        int
-	smallBase         int
-	smallTokenLookup  [][]uint16
-	smallLookup       [][]smallActionPair
-	classifiedActions []classifiedParseAction
+	language         *Language
+	denseLimit       int
+	smallBase        int
+	smallTokenLookup [][]uint16
+	smallLookup      [][]smallActionPair
 }
 
 // actionTableView projects the fields a built Parser already holds.
@@ -337,12 +323,11 @@ func (p *Parser) actionTableView() parserActionTableView {
 		return parserActionTableView{}
 	}
 	return parserActionTableView{
-		language:          p.language,
-		denseLimit:        p.denseLimit,
-		smallBase:         p.smallBase,
-		smallTokenLookup:  p.smallTokenLookup,
-		smallLookup:       p.smallLookup,
-		classifiedActions: p.classifiedActions,
+		language:         p.language,
+		denseLimit:       p.denseLimit,
+		smallBase:        p.smallBase,
+		smallTokenLookup: p.smallTokenLookup,
+		smallLookup:      p.smallLookup,
 	}
 }
 
@@ -563,74 +548,15 @@ func languageDenseLimit(l *Language) int {
 }
 
 // parserDerivedTables holds the per-language derived parser tables that are
-// pure functions of the decoded grammar tables. NewParser previously rebuilt
-// them on every call; they are now built once per *Language and shared,
-// read-only, by every Parser of that Language.
+// pure functions of the decoded grammar tables. They are built once per
+// *Language and shared, read-only, by every Parser of that Language.
 type parserDerivedTables struct {
-	smallTokenLookup             [][]uint16
-	smallLookup                  [][]smallActionPair
-	externalValidByState         [][]uint16
-	externalValidMaskByState     []uint64
-	classifiedActions            []classifiedParseAction
-	eagerDefaultReduces          []eagerDefaultReduceAction
-	reduceChainHints             []reduceChainHint
-	reduceChainHintByState       []int
-	reduceAliasSeq               [][]Symbol
-	aliasTargetSymbol            []bool
-	keepSameNamedAnonChildSymbol []bool
-	sharedAnonymousTokenSymbol   []bool
-	reduceHasFields              []bool
-	reduceFieldPlans             []reduceFieldPlan
-	recoverByState               [][]recoverSymbolAction
-	hasRecoverState              []bool
-	hasRecoverSymbol             []bool
-	hasKeywordState              []bool
-	maxConflictWidth             int
-	hasExtraChainActions         bool
+	smallTokenLookup [][]uint16
+	smallLookup      [][]smallActionPair
 }
 
 // acquireParserDerivedTables builds the derived parser tables exactly once per
 // Language, even under concurrent first use, and returns the shared instance.
-//
-// The read set, traced through every builder and the helpers they call:
-//
-//	AliasSequences, ExternalLexStates, ExternalSymbols, FieldMapEntries,
-//	FieldMapSlices,
-//	GeneratedByGrammargen, LargeStateCount, LexModes, Name, ParseActions,
-//	KeywordCaptureToken, KeywordLexStates, MaxReservedWordSetSize, ParseTable,
-//	ReduceChainHints, ReservedWords,
-//	SmallParseTable, SmallParseTableMap, StateCount, SymbolCount,
-//	SymbolMetadata, SymbolNames, TokenCount
-//
-// Every write to one of those fields runs before the Language reaches a
-// caller: inside LoadLanguage, inside decodeLanguageBlobData's repair passes,
-// in grammargen assembly, or in ts2go generation. The embedded loader also
-// performs its scanner, lex-state, and runtime-profile attaching inside the
-// cache entry's own sync.Once, before it returns the Language.
-//
-// ExternalLexStates controls whether the optional external-valid fallback
-// tables are built. NewParser checks its current value before installing those
-// tables, so attaching scanner states after the first build remains correct.
-// Removing states after a first build that skipped the fallback only uses the
-// exact action-table lookup path.
-//
-// The supported POST-load mutations write none of the other fields. They write
-// ExternalScanner and the runtime-profile flags.
-//
-// TWO STALENESS HAZARDS THAT THIS MEMO INTRODUCES. Before it, NewParser
-// rebuilt these tables on every call, so a later call observed any change.
-// Now the first call freezes them.
-//
-//  1. Attach before the first NewParser. AttachLanguageSupport assigns
-//     Language.Name when it is empty, and buildSmallTokenLookup branches on
-//     that name. Build a parser first and the tables keep the pre-attach name.
-//     The embedded loader already attaches inside its own sync.Once.
-//  2. Do not mutate parser-table inputs after the first NewParser call,
-//     either in place or by replacing a slice. This includes AliasSequences,
-//     ParseTable, SmallParseTable, and ParseActionEntry.Actions. The memo has
-//     no table-version mechanism; build a fresh Language when those inputs
-//     need to change. The recovery-gate memo documents the same hazard for
-//     its own inputs (cRecoveryGateCacheKey).
 func (l *Language) acquireParserDerivedTables() *parserDerivedTables {
 	if l == nil {
 		return &parserDerivedTables{}
@@ -641,65 +567,14 @@ func (l *Language) acquireParserDerivedTables() *parserDerivedTables {
 	if derived := l.parserDerived; derived != nil {
 		return derived
 	}
-	// sync.Once records completion even when its function PANICS, so a builder
-	// that panicked on first use would otherwise leave parserDerived nil and
-	// make every later NewParser nil-dereference far from the original cause.
-	// Rebuild unmemoized instead: the caller still gets correct tables, and the
-	// only cost is that a Language whose first build panicked stops being
-	// cached.
 	return buildParserDerivedTables(l)
 }
 
-// buildParserDerivedTables computes the derived tables from a Language alone.
-// It creates a temporary lookup Parser only while building external-valid
-// rows. The eager-default-reduce builder consumes an explicit
-// parserActionTableView, so its inputs have no field-drift hazard.
-//
-// INVARIANT: nothing reachable from here may call acquireParserDerivedTables.
-// It runs inside that function's sync.Once, and Once.Do is not re-entrant, so
-// a re-entering call blocks on the in-progress build ON THE SAME GOROUTINE and
-// never returns. The failure is a silent hang with no panic and no stack, so
-// keep this function to the builders and the view above.
 func buildParserDerivedTables(l *Language) *parserDerivedTables {
 	t := &parserDerivedTables{}
 	if len(l.SmallParseTableMap) > 0 && len(l.SmallParseTable) > 0 {
 		t.smallTokenLookup = buildSmallTokenLookup(l)
 		t.smallLookup = buildSmallLookup(l, t.smallTokenLookup)
 	}
-	if len(l.ExternalLexStates) == 0 {
-		lookupParser := &Parser{
-			language:         l,
-			denseLimit:       languageDenseLimit(l),
-			smallBase:        int(l.LargeStateCount),
-			smallTokenLookup: t.smallTokenLookup,
-			smallLookup:      t.smallLookup,
-		}
-		t.externalValidByState = lookupParser.buildExternalValidByState()
-		t.externalValidMaskByState = buildExternalValidMaskByState(t.externalValidByState, len(l.ExternalSymbols))
-	}
-	t.classifiedActions = buildClassifiedParseActions(l)
-	t.keepSameNamedAnonChildSymbol = buildKeepSameNamedAnonChildSymbols(l)
-	t.sharedAnonymousTokenSymbol = buildSharedAnonymousTokenSymbols(l)
-	t.eagerDefaultReduces = buildEagerDefaultReduceActions(parserActionTableView{
-		language:          l,
-		denseLimit:        languageDenseLimit(l),
-		smallBase:         int(l.LargeStateCount),
-		smallTokenLookup:  t.smallTokenLookup,
-		smallLookup:       t.smallLookup,
-		classifiedActions: t.classifiedActions,
-	})
-	t.reduceChainHints = buildReduceChainHints(l)
-	t.reduceChainHintByState = buildReduceChainHintIndex(t.reduceChainHints)
-	t.reduceAliasSeq = buildReduceAliasSequences(l)
-	t.aliasTargetSymbol = buildAliasTargetSymbols(l)
-	t.reduceHasFields = buildReduceFieldPresence(l)
-	t.reduceFieldPlans = buildReduceFieldPlans(l)
-	t.recoverByState, t.hasRecoverState, t.hasRecoverSymbol = buildRecoverActionsByState(l)
-	t.hasKeywordState = buildKeywordStates(l)
-	// These summaries read only ParseActions, which has the same immutable
-	// lifetime as the classified actions above. Keep mutable parser overrides
-	// on the Parser; each constructor copies the cached scalar values.
-	t.maxConflictWidth = computeMaxConflictWidth(l)
-	t.hasExtraChainActions = languageHasExtraChainActions(l)
 	return t
 }

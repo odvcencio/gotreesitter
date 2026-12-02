@@ -53,7 +53,6 @@ func TestSwiftDirectiveNewlinesMatchLockedC(t *testing.T) {
 			for _, candidate := range []bool{false, true} {
 				t.Run(fmt.Sprintf("candidate=%t", candidate), func(t *testing.T) {
 					parser := gotreesitter.NewParser(lang)
-					parser.SetAdmissionCandidateRoute(candidate)
 					var oldSource []byte
 					var oldTree *gotreesitter.Tree
 					defer func() { releaseGoTree(oldTree) }()

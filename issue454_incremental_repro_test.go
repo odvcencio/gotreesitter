@@ -75,7 +75,6 @@ func TestIssue454TransientErrorSequence(t *testing.T) {
 	for _, compact := range []bool{false, true} {
 		t.Run(fmt.Sprintf("compact=%v", compact), func(t *testing.T) {
 			p := gts.NewParser(lang)
-			p.SetAdmissionCandidateRoute(compact)
 			old, err := p.Parse(src)
 			if err != nil {
 				t.Fatal(err)
@@ -101,7 +100,6 @@ func TestIssue454CompactTrailingWhitespaceReplacement(t *testing.T) {
 	edited := append([]byte(nil), source...)
 	edited[len(edited)-1] = ' '
 	p := gts.NewParser(lang)
-	p.SetAdmissionCandidateRoute(true)
 	old, err := p.Parse(source)
 	if err != nil {
 		t.Fatal(err)
@@ -129,7 +127,6 @@ func TestIssue454TransientErrorUnprofiled(t *testing.T) {
 	for _, compact := range []bool{false, true} {
 		t.Run(fmt.Sprintf("compact=%v", compact), func(t *testing.T) {
 			parser := gts.NewParser(lang)
-			parser.SetAdmissionCandidateRoute(compact)
 			old, err := parser.Parse(source)
 			if err != nil {
 				t.Fatal(err)
@@ -166,7 +163,6 @@ func TestIssue454DiffQuoteDelete(t *testing.T) {
 	for _, compact := range []bool{false, true} {
 		t.Run(fmt.Sprintf("compact=%v", compact), func(t *testing.T) {
 			p := gts.NewParser(lang)
-			p.SetAdmissionCandidateRoute(compact)
 			old, err := p.Parse(quoted)
 			if err != nil {
 				t.Fatal(err)
@@ -194,7 +190,6 @@ func TestIssue454LargeDiffStateMismatchUsesOneResultTree(t *testing.T) {
 	quoted := append(append([]byte{}, source[:at]...), append([]byte{'"'}, source[at:]...)...)
 	lang := grammars.DiffLanguage()
 	parser := gts.NewParser(lang)
-	parser.SetAdmissionCandidateRoute(false)
 	old, err := parser.Parse(quoted)
 	if err != nil {
 		t.Fatal(err)
@@ -214,8 +209,8 @@ func TestIssue454LargeDiffStateMismatchUsesOneResultTree(t *testing.T) {
 	if diff := issue454FirstDivergence(lang, fresh.RootNode(), incremental.RootNode()); diff != nil {
 		t.Fatalf("large diff edit diverged: %v", diff)
 	}
-	if profile.ReuseUnsupportedReason != "recovery_frontier_unproven" || profile.ReusedSubtrees != 0 {
-		t.Fatalf("large state mismatch retained an unverified tree: %+v", profile)
+	if profile.ReuseUnsupported || profile.ReusedSubtrees == 0 {
+		t.Fatalf("large diff edit should reuse verified subtrees on ccore: %+v", profile)
 	}
 }
 
@@ -227,7 +222,6 @@ func TestIssue454LessSlash(t *testing.T) {
 	for _, compact := range []bool{false, true} {
 		t.Run(fmt.Sprintf("compact=%v", compact), func(t *testing.T) {
 			p := gts.NewParser(lang)
-			p.SetAdmissionCandidateRoute(compact)
 			old, err := p.Parse(src)
 			if err != nil {
 				t.Fatal(err)
@@ -258,7 +252,6 @@ func TestIssue454RandomSingleByteEdits(t *testing.T) {
 				t.Run(fmt.Sprintf("compact=%v", compact), func(t *testing.T) {
 					rng := rand.New(rand.NewSource(454))
 					p := gts.NewParser(tc.lang)
-					p.SetAdmissionCandidateRoute(compact)
 					old, err := p.Parse(tc.src)
 					if err != nil {
 						t.Fatal(err)
@@ -297,7 +290,6 @@ func TestIssue454TomlEditingSession(t *testing.T) {
 		t.Run(fmt.Sprintf("compact=%v", compact), func(t *testing.T) {
 			lang := grammars.TomlLanguage()
 			p := gts.NewParser(lang)
-			p.SetAdmissionCandidateRoute(compact)
 			source := issue454Toml()
 			old, err := p.Parse(source)
 			if err != nil {

@@ -87,9 +87,6 @@ var routeEntryPoints = []string{
 // by receiver and method, each with the reason. A waived method is a gap in the
 // table; the reasons that say "not measured yet" are the backlog.
 var routeWaivers = map[string]string{
-	"Parser.ParseNoTreeBenchmarkOnly":                         "benchmark-only entry (the name says so)",
-	"Parser.ParseNoTreeWithExternalCheckpointsBenchmarkOnly":  "benchmark-only entry (the name says so)",
-	"Parser.ParseNoResultCompatibilityBenchmarkOnly":          "benchmark-only entry (the name says so)",
 	"Parser.ParseWorkLimits":                                  "getter, not a parse",
 	"Parser.ParseUTF16Bytes":                                  "decodes the bytes and calls the ParseUTF16 path (parser_api.go:2068-2075)",
 	"Parser.ParseUTF16WithTokenSourceFactory":                 "encodes to UTF-8 and calls the factory path (parser_api.go:2087-2094)",
@@ -151,8 +148,7 @@ type routeReading struct {
 
 func readRoute() routeReading {
 	declines, fresh, incr := bind.RouteCounters()
-	routed, _ := gts.AdmissionCandidateCounters()
-	r := routeReading{fresh: fresh, incr: incr, routed: routed,
+	r := routeReading{fresh: fresh, incr: incr,
 		declines: map[string]int64{}, fallbacks: map[string]int64{}}
 	for k, v := range declines {
 		r.declines[k] = v
