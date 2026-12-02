@@ -907,7 +907,7 @@ func TestW5JavaScriptFamilyTransientErrorGate(t *testing.T) {
 	}
 	if w5SlowTier() {
 		t.Cleanup(func() {
-			if err := exemptions.Complete(); err != nil {
+			if err := exemptions.Complete(benchfixtures.RequiredW5SlowTierCells()...); err != nil {
 				t.Error(err)
 			}
 		})

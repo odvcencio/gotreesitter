@@ -21,10 +21,11 @@ go get github.com/odvcencio/gotreesitter
 
 gotreesitter loads the same parse-table format that tree-sitter's C runtime uses. `ts2go` extracts grammar tables from upstream `parser.c` files, compresses them into binary blobs, and deserializes them on first use. 206 grammars ship in the registry.
 
-All **206 of 206** built-in grammars, custom `LoadLanguage` / `grammargen`
-grammars, and caller `TokenSource` streams now parse universally through
-`internal/ccore`, the pure-Go parser core matching tree-sitter's C reference
-runtime (the legacy parser engine has been removed). Every built-in grammar
+The current release is **v0.59.0**. All **206 of 206** built-in grammars, custom `LoadLanguage` / `grammargen`
+grammars, and caller `TokenSource` streams parse universally through
+`internal/ccore`, gotreesitter's pure-Go parser core (the legacy parser engine
+has been removed, and the root `gotreesitter` package is a 16-file generated
+facade over `internal/engine` and `internal/scanner`). Every built-in grammar
 passed the graduation gate: trees and subtree reuse match the C reference
 runtime.
 
@@ -122,6 +123,10 @@ Agents working with gotreesitter should use the [using-gotreesitter](https://git
 | Topic | Where |
 |---|---|
 | Parsing, queries, injections, incremental reparse, UTF-16, cursor, highlighting, tagging, outlines | [docs/api-guide.md](docs/api-guide.md) |
+| Migrating from v0.59.0 to v1.0 | [docs/v1-migration.md](docs/v1-migration.md) |
+| Semantic versioning and compatibility policy | [docs/versioning.md](docs/versioning.md) |
+| Grammar Format v1 binary specification | [docs/grammar-format-v1.md](docs/grammar-format-v1.md) |
+| Grammar status dashboard (all 206 grammars) | [docs/grammar-dashboard.md](docs/grammar-dashboard.md) |
 | Runtime architecture (parser, lexer, scanners, arena, query engine, grammar loading) | [docs/architecture.md](docs/architecture.md) |
 | Build tags and environment variables | [docs/build-tags.md](docs/build-tags.md) |
 | Supported languages, query feature matrix, adding a language | [docs/languages.md](docs/languages.md) |
@@ -129,9 +134,8 @@ Agents working with gotreesitter should use the [using-gotreesitter](https://git
 | Benchmarks and methodology | [docs/benchmarks.md](docs/benchmarks.md) |
 | Engine requirements and validation | [docs/v1-design.md](docs/v1-design.md) |
 | Docs site and playground | <https://gotreesitter.m31labs.dev>, <https://gotreesitter.m31labs.dev/playground> |
-| Root package file map and ownership | [docs/repository-map.md](docs/repository-map.md) |
-| Root-package file group map by subsystem | [docs/repository-map.md](docs/repository-map.md#root-file-name-prefixes) |
-| Result-compatibility tier (`parser_result_*.go`) | [docs/compat-tier.md](docs/compat-tier.md) |
+| Root facade and repository layout | [docs/repository-map.md](docs/repository-map.md) |
+| Retired result-compatibility tier record | [docs/compat-tier.md](docs/compat-tier.md) |
 | Adding a grammar outside this repo | [docs/authoring-languages.md](docs/authoring-languages.md) |
 | External scanner certification and fallback | [docs/external-scanners.md](docs/external-scanners.md) |
 | Release process | [docs/releasing.md](docs/releasing.md) |

@@ -35,7 +35,7 @@ The relevant functions are all public:
 |---|---|---|
 | `grammargen.ImportGrammarJSON(data []byte) (*Grammar, error)` | `grammargen/import_grammarjson.go` | Parse a resolved `grammar.json` (the output of `tree-sitter generate`) into the grammar IR. Rules, extras, conflicts, externals, inline, word, precedences, reserved sets, supertypes are all imported. |
 | `grammargen.GenerateLanguage(g *Grammar) (*gotreesitter.Language, error)` | `grammargen/encode.go` | Compile the IR into runtime parse tables. |
-| `grammargen.GenerateLanguageAndBlob(g *Grammar) (*gotreesitter.Language, []byte, error)` | `grammargen/encode.go` | Same, plus a serialized language blob in one pass. Blobs without `LargeStateGotos` retain the legacy gob+gzip format; map-bearing blobs use a deterministic versioned envelope. Load either form with `gotreesitter.LoadLanguage`. `...WithContext` variants exist for cancellation. |
+| `grammargen.GenerateLanguageAndBlob(g *Grammar) (*gotreesitter.Language, []byte, error)` | `grammargen/encode.go` | Same, plus a serialized Grammar Format v1 blob in one pass (`GTSVER1\0` header, optional `GTSLEX\x01\x00` end-state extension, optional `GTSBLOB\0` envelope + sorted `LargeStateGotos` trailer, gzipped gob payload; see [grammar-format-v1.md](grammar-format-v1.md)). Load with `gotreesitter.LoadLanguage`. `...WithContext` variants exist for cancellation. |
 | `grammargen.EmitGrammarGo(g *Grammar, pkgName, funcName string) ([]byte, error)` | `grammargen/emit_grammar_go.go` | Emit Go DSL source that reconstructs the grammar (useful for vendoring the grammar as reviewable Go code instead of JSON). |
 | `gotreesitter.LoadLanguage(data []byte) (*Language, error)` | `load_language.go` | Deserialize a blob at runtime. The only function needed to load a pre-compiled grammar — no grammargen import, no registry. |
 | `grammars.LoadLanguage(name string, data []byte)` | `grammars/embedded_loader.go` | Like the above, but also attaches any external scanner / external lex-state tables registered for `name` in the `grammars` registry. |
@@ -344,93 +344,59 @@ Semantics worth knowing (all from `grammars/registry.go`):
   `grammar_set_core` build tag applies a compile-time allow-list the same
   way.
 
-## Declarative grammar.json options
+## Runtime execution and `grammar.json` extensions
 
-gotreesitter reads one extension object from `grammar.json`, under a key
-that tree-sitter's own tooling ignores:
+Custom `LoadLanguage`, `grammargen`, and hand-constructed `*gotreesitter.Language`
+grammars — including grammars with custom unregistered `ExternalScanner`
+implementations — parse universally on `internal/ccore` with no upstream PR
+required. For incremental edits, uncertified custom languages and unregistered
+external scanners fail closed to a fresh parse on `internal/ccore` rather than
+guessing reuse (see [v1-migration.md](v1-migration.md)).
 
-```json
-{
-  "name": "pawn",
-  "rules": { "...": "..." },
-  "gotreesitter": { "wantsForest": true }
-}
-```
-
-`ImportGrammarJSON` copies `wantsForest` into
-`grammargen.Grammar.WantsForest`; generation copies it into
-`gotreesitter.Language.WantsForest`; the field is gob-serialized, so it
-survives the blob round trip. `ExportGrammarJSON` writes the object back
-only when set, so standard grammars' JSON stays unchanged. Equivalently in
-code: set `g.WantsForest = true` on the IR, or `lang.WantsForest = true` on
-a loaded Language. `ExtendGrammar` inherits the flag from its base.
-
-**What it does.** `WantsForest` opts the language into the GSS-forest GLR
-fast path (`glr_forest.go`): a graph-structured-stack parse that coalesces
-equivalent stack tops instead of forking full stacks. Built-in languages
-get this through a curated, byte-parity-certified default map
-(`builtinForestDefaults`); your language cannot join that map without a PR
-— `WantsForest` is the supported alternative.
-
-**When to enable it.** Enable it for ambiguity-heavy grammars: many
-declared `conflicts`, heavy GLR forking, and deep expression nesting where
-production GLR blows up on stack-equivalence checks (bash was the
-motivating case). For a mostly deterministic LR grammar it buys little.
-
-**Risk profile, stated honestly.** By default, the forest path declines
-(falls back to the production parser) unless it produces a clean, complete
-tree. What you can get is a *clean but different* tree on ambiguous
-inputs, because your grammar bypasses the byte-range parity certification
-built-ins undergo — that trade is explicitly yours (see the
-`Language.WantsForest` doc comment in `language.go`). Forest error
-recovery defaults are name-keyed; `GOT_GLR_FOREST_RECOVER=1` or
-`gotreesitter.SetGLRForestRecover` enables recovery globally for
-experiments and tests, so validate error-bearing trees separately when you
-use either. `GOT_GLR_FOREST=0` disables the forest globally at runtime;
-`gotreesitter.SetGLRForestEnabled` toggles it in tests.
-
-Verify before shipping: parse your corpus twice, once with `WantsForest` on
-and once off, and diff the S-expressions.
+`grammargen.ImportGrammarJSON` and `ExportGrammarJSON` still accept and
+round-trip the optional `"gotreesitter": { "wantsForest": true }` extension key
+on `grammargen.Grammar.WantsForest` for compatibility with existing
+`grammar.json` files. At runtime in `v1.0`, the legacy `Language.WantsForest`
+flag and legacy `glr_forest.go` toggles (`SetGLRForestEnabled`,
+`SetGLRForestRecover`) have been removed because `internal/ccore` handles GLR
+and ambiguity parsing directly.
 
 ## External scanners
 
 If your grammar has an `externals` array, the generated Language carries
 `ExternalSymbols` and a precise `ExternalLexStates` validity table
-automatically. Token recognition itself still needs a Go implementation of
-the `gotreesitter.ExternalScanner` interface attached to
-`Language.ExternalScanner` (both public). Without one, external tokens are
-synthesized only in a narrow automatic-semicolon-style fallback, and parse
-quality is "partial" at best. See [external-scanners.md](external-scanners.md)
-for when to write one and how.
+automatically. Token recognition itself needs a Go implementation of the
+five-method `gotreesitter.ExternalScanner` interface (`Create`, `Destroy`,
+`Serialize`, `Deserialize`, `Scan`) attached to `Language.ExternalScanner`
+(both public). Legacy hint interfaces such as `StatelessExternalScanner` or
+`CheckpointedExternalScanner` were removed in `v1.0` — implement
+`gotreesitter.ExternalScanner` directly. See
+[external-scanners.md](external-scanners.md) for how to write and test one.
 
 ## What still requires an upstream PR
 
-For the core flow — compile, load, register, parse, forest opt-in, external
-scanner attachment — **nothing**. Things that genuinely still need a PR:
+For the core flow — compile, load, register, parse, attach a custom
+`ExternalScanner`, and run queries/highlighting/tagging/outlines — **nothing**.
+Things that genuinely still need an upstream PR:
 
 - **Becoming a built-in**: embedding your blob in `grammars/grammar_blobs/`,
-  a registry entry with quality auditing, parity CI.
+  passing the graduation gate to add a certificate in
+  `testdata/ccore_certificates.json` (which unlocks incremental subtree reuse
+  and included-range reuse by blob SHA-256), and adding a registry entry.
 - **Hand-written TokenSource registered by name**: the name-keyed factory
   registry (`registerTokenSourceFactory` in
-  `grammars/runtime/token_source_factory_registry.go`) is unexported. Out of tree,
-  set `LangEntry.TokenSourceFactory` on your own `grammars.Register` entry
+  `grammars/runtime/token_source_factory_registry.go`) is unexported. Out of
+  tree, set `LangEntry.TokenSourceFactory` on your own `grammars.Register` entry
   and call
   `Parser.ParseWithTokenSource(src, entry.TokenSourceFactory(src, lang))`
-  — that is the same mechanism the repo's own tools use (for example
-  `grep/compile.go`).
+  — `internal/ccore` serves ordinary caller `TokenSource` streams directly.
 - **Import shape hints**: `applyImportGrammarShapeHints` in
-  `grammargen/import_grammarjson.go` switches on the grammar *name* to
-  apply per-language generation hints (`BinaryRepeatMode`,
-  `ExactPrefixStates`, and similar settings). The good news: every one of
-  those hints is also a public field on `grammargen.Grammar`, so you can
-  set them yourself after `ImportGrammarJSON` returns. A PR is needed only
-  to make a hint automatic for everyone importing your grammar by name.
-- **Forest error-recovery default**: `languageWantsForestRecover`
-  (`glr_forest.go`) is a name switch over byte-verified built-ins.
-- **C-recovery parity certification defaults**
-  (`Language.CRecoveryCostCompetitionEnabledByDefault`) — capability
-  metadata is computed for generated languages, but the default-on
-  certification is curated.
+  `grammargen/import_grammarjson.go` switches on the grammar *name* to apply
+  per-language generation hints (`BinaryRepeatMode`, `ExactPrefixStates`, and
+  similar settings). Every one of those hints is also a public field on
+  `grammargen.Grammar`, so you can set them yourself after `ImportGrammarJSON`
+  returns. A PR is needed only to make a hint automatic when importing your
+  grammar by name.
 
 ## Known limits: grammargen state budgets
 
@@ -470,35 +436,39 @@ become your problem.
 
 ## Blob provenance discipline
 
-This is hard-learned; treat it as policy.
+This is hard-learned; treat it as policy. See
+[grammar-format-v1.md](grammar-format-v1.md) for the complete binary wire
+specification and [versioning.md](versioning.md) for `v1.x` compatibility rules.
 
-- A blob without `LargeStateGotos` uses the legacy gob+gzip format. A blob
-  with a non-empty `LargeStateGotos` map uses a deterministic versioned
-  envelope containing the gzip payload and a sorted map trailer. Always
-  load either form with `gotreesitter.LoadLanguage` (or
-  `grammars.LoadLanguage`) instead of assuming the bytes begin with a gzip
-  header. The underlying gob data tolerates field drift silently: fields
-  added since the blob was written decode as zero values, and removed
-  fields are skipped. A stale blob usually still *loads* — and then
-  misparses or loses features (a pre-0.20.8 blob has `WantsForest ==
-  false` forever, and older blobs lack `ZeroWidthTokens`,
-  `ConflictPolicies`, and other later fields).
-  `Language.CompatibleWithRuntime()` only checks the tree-sitter ABI
-  version (`LanguageVersion`, where 0 means unknown and compatible); it
-  does **not** detect engine/blob skew.
-- Therefore: **blobs are not portable across engine vintages. Regenerate
-  the blob from `grammar.json` with the exact gotreesitter module version
-  your binary links.** Check in the `grammar.json` next to the blob, and
-  make regeneration a one-command script:
+- Newly generated blobs carry the `GTSVER1\0` outer version header
+  (`SchemaVersion = 1`, `MinRuntimeVersion`, `GeneratorVersion`), an optional
+  `GTSLEX\x01\x00` lexer end-state extension (`MinRuntimeVersion = 2`), and —
+  when `LargeStateGotos` is non-empty — a deterministic `GTSBLOB\0` envelope
+  with a sorted trailer. Older headerless blobs remain accepted by
+  `gotreesitter.LoadLanguage`. Always load blobs through
+  `gotreesitter.LoadLanguage` (or `grammars.LoadLanguage`) rather than assuming
+  a raw gzip header.
+- The inner `encoding/gob` payload ignores removed exported fields and
+  zero-fills newly added fields on older blobs. While `BlobRuntimeVersion`
+  catches unsafe incompatibilities fail-closed, checking in `grammar.json` next
+  to the blob and regenerating on `gotreesitter` upgrades keeps tables fresh and
+  reproducible:
 
   ```sh
   go run github.com/odvcencio/gotreesitter/cmd/grammargen emit \
       -json grammar.json -bin pawn.bin
   ```
 
-  Run it whenever you bump the gotreesitter dependency, and diff parse
-  output over your corpus as the acceptance test.
-- Decode paths differ slightly: `gotreesitter.LoadLanguage` and the
-  `grammars` loader both run `InferGeneratedRepeatAuxMetadata`, but only
-  the `grammars` loader applies its additional repair passes and scanner
-  attachment. Load through one door consistently.
+- Pin exact blob identity with `Language.GrammarBlobSHA256()` (SHA-256 over the
+  raw bytes passed to `LoadLanguage`). `Language.CompatibleWithRuntime()` checks
+  only the grammar ABI version (`LanguageVersion`, 13–15, where 0 is treated as
+  compatible), and `Language.BlobInfo()` reports header metadata.
+- Decode paths differ: `gotreesitter.LoadLanguage` decodes and validates the
+  blob standalone (running `InferGeneratedRepeatAuxMetadata`);
+  `grammars.LoadLanguage(name, data)` calls `gotreesitter.LoadLanguage` and then
+  `AttachLanguageSupport` to adapt and attach the registered external scanner
+  (and external lex states); and built-in embedded loaders
+  (`grammars.<Lang>Language()`, `grammars/<name>.Language()`) decode through
+  `decodeLanguageBlobData`, which additionally runs table compaction,
+  `repairNoLookaheadLexModes`, sidecar ABI 15 reserved-word attachment, and
+  built-in decode repairs. Load through one door consistently.

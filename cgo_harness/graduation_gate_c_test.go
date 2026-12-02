@@ -29,7 +29,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"math/rand"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -38,7 +37,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	g "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/cgo_harness/internal/corecords"
@@ -203,9 +201,9 @@ func (s *gradService) numbers() string {
 	return fmt.Sprintf("served_incremental=%d served_fresh=%d fresh_reasons=%s invalid_service=%d", s.incremental, s.fresh, strings.Join(parts, ","), s.invalid)
 }
 
-// gradDefault selects the present engine for the reference arm: the engine of the
-// build under test with the route off on the parser. It is not a pinned release of
-// that engine. gradServedBy verifies that this parser does not use the core.
+// gradDefault returns the default public parser for lang. Since the legacy Go
+// parser engine has been removed, the default parser always routes through
+// internal/ccore.
 func gradDefault(lang *g.Language) *g.Parser {
 	p := g.NewParser(lang)
 	return p
@@ -224,8 +222,11 @@ func gradServedBy(p *g.Parser, src []byte) (bool, error) {
 	return f1 > f0, err
 }
 
-// gradAssertDefaultArm stops a test when the present-engine arm is served by the core.
-// It prints GRADARM with the counters of both arms.
+// gradAssertDefaultArm verifies that internal/ccore serves the grammar on both
+// gradRoute and gradDefault (failing closed if the core does not serve it).
+// Since the legacy Go parser engine has been removed, legacy-comparison items
+// (TestGraduationRSSChild arm=default and TestGraduationTime) fail closed
+// explicitly instead of comparing internal/ccore against itself.
 func gradAssertDefaultArm(t *testing.T, c *gradCtx) {
 	t.Helper()
 	src, _ := gradSample(t, c.name)
@@ -237,9 +238,9 @@ func gradAssertDefaultArm(t *testing.T, c *gradCtx) {
 	if err != nil {
 		t.Fatalf("arm check: %v", err)
 	}
-	fmt.Printf("GRADARM route_served=%v default_served=%v\n", rs, ds)
-	if ds {
-		t.Fatalf("the present-engine arm was served by the core; the comparison would be the core against itself")
+	fmt.Printf("GRADARM route_served=%v default_served=%v legacy_engine_removed=true\n", rs, ds)
+	if !rs || !ds {
+		t.Fatalf("core did not serve the grammar (route_served=%v default_served=%v)", rs, ds)
 	}
 }
 
@@ -2157,12 +2158,13 @@ func TestGraduationRSSChild(t *testing.T) {
 	if work != "fresh" && work != "edits1000" {
 		t.Fatalf("item 9 arm=%q work=%q invalid workload", arm, work)
 	}
-	_, served0, incr0 := bind.RouteCounters()
-	if arm == "route" {
-		p = gradRoute(c.lang)
-	} else {
-		p = gradDefault(c.lang)
+	if arm == "default" {
+		const msg = "legacy parser engine removed; cannot compare internal/ccore against itself — compare peak RSS against a pinned legacy baseline release"
+		fmt.Printf("GRADRSS arm=%s work=%s status=na source=%q bytes=0 reason=%q\n", arm, work, "", msg)
+		t.Fatalf("item 9 arm=%s work=%s: %s", arm, work, msg)
 	}
+	_, served0, incr0 := bind.RouteCounters()
+	p = gradRoute(c.lang)
 	src, sourceName := gradCleanSource(t, c, 1<<20)
 	if src == nil {
 		fmt.Printf("GRADRSS arm=%s work=%s status=na source=%q bytes=0 reason=%q\n", arm, work, sourceName, "no clean source")
@@ -2290,231 +2292,21 @@ func TestGraduationRSSChild(t *testing.T) {
 	if work == "edits1000" {
 		expectedIncr = 1000
 	}
-	if (arm == "route" && (servedDelta != 1 || incrDelta != expectedIncr)) || (arm == "default" && (servedDelta != 0 || incrDelta != 0)) {
+	if servedDelta != 1 || incrDelta != expectedIncr {
 		t.Fatalf("item 9 arm=%s work=%s fresh=%d incremental=%d expected_incremental=%d", arm, work, servedDelta, incrDelta, expectedIncr)
 	}
 	fmt.Printf("GRADRSS arm=%s work=%s status=pass source=%q maxrss_kb=%d setup_rss_kb=%d bytes=%d core_fresh_served=%d core_incremental_served=%d\n", arm, work, sourceName, peakRSS, setupRSS, sourceBytes, servedDelta, incrDelta)
 }
 
-// Item 10: 20 paired rounds; the arm that goes first alternates with the seed.
-// gradTypedSite is an edit people type: one letter inserted inside an identifier, or one
-// character of an identifier deleted, in code that stays valid.
-type gradTypedSite struct {
-	label string
-	text  []byte
-	edit  g.InputEdit
-}
-
-func gradIsIdent(b byte) bool {
-	return b == '_' || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
-}
-
-// gradTypedSites finds, from the middle of src on, the first place where inserting the
-// letter x and the first where deleting one character leaves a text that the default
-// engine parses without error. It returns none when src itself has an error.
-func gradTypedSites(t *testing.T, c *gradCtx, src []byte) []gradTypedSite {
-	clean := func(text []byte) bool {
-		tr, err := gradDefault(c.lang).Parse(text)
-		if err != nil || tr == nil {
-			return false
-		}
-		defer tr.Release()
-		root := tr.RootNode()
-		return root != nil && !root.HasError() && root.EndByte() == uint32(len(text))
-	}
-	if !clean(src) {
-		return nil
-	}
-	var out []gradTypedSite
-	for _, kind := range []string{"typed", "deleted", "same_length"} {
-		tries := 0
-		for at := len(src) / 2; at < len(src)-1 && tries < 40; at++ {
-			if kind == "same_length" {
-				if src[at] < '0' || src[at] > '9' {
-					continue
-				}
-			} else if !gradIsIdent(src[at-1]) || !gradIsIdent(src[at]) || !gradIsIdent(src[at+1]) {
-				continue
-			}
-			var text []byte
-			e := g.InputEdit{StartByte: uint32(at), StartPoint: gradPoint(src, at)}
-			if kind == "same_length" { // one digit replaced by another: the edit the repository's benchmarks time
-				text = append([]byte(nil), src...)
-				text[at] = '0' + (src[at]-'0'+1)%10
-				e.OldEndByte, e.NewEndByte = uint32(at+1), uint32(at+1)
-			} else if kind == "typed" {
-				text = append(append(append([]byte(nil), src[:at]...), 'x'), src[at:]...)
-				e.OldEndByte, e.NewEndByte = uint32(at), uint32(at+1)
-			} else {
-				text = append(append([]byte(nil), src[:at]...), src[at+1:]...)
-				e.OldEndByte, e.NewEndByte = uint32(at+1), uint32(at)
-			}
-			tries++
-			if !clean(text) {
-				continue
-			}
-			e.OldEndPoint, e.NewEndPoint = gradPoint(src, int(e.OldEndByte)), gradPoint(text, int(e.NewEndByte))
-			out = append(out, gradTypedSite{label: kind, text: text, edit: e})
-			break
-		}
-	}
-	return out
-}
-
+// Item 10 compared internal/ccore median time against the legacy Go parser
+// engine. Since the legacy parser engine has been removed, fail closed rather
+// than comparing internal/ccore against itself; use a pinned legacy baseline
+// release or the D13 C benchmark suite for timing gates.
 func TestGraduationTime(t *testing.T) {
 	c := gradLoad(t)
-	const rounds = 20
-	status, first := "pass", ""
-	var parts, unavailable []string
-	for _, size := range []int{32 << 10, 137 << 10, 1 << 20} {
-		src, sourceName := gradCleanSource(t, c, size)
-		if src == nil {
-			unavailable = append(unavailable, fmt.Sprintf("%dKiB: no clean source (%s)", size>>10, sourceName))
-			parts = append(parts, fmt.Sprintf("fresh@%dKiB source=%q bytes=0 status=na", size>>10, sourceName))
-			continue
-		}
-		var sites []gradTypedSite
-		for _, kind := range []struct{ label, candidate string }{{"edit", "space+"}, {"typed", "type"}, {"deleted", "del"}, {"same_length", "same"}} {
-			var gen benchfixtures.CleanEditGenerator
-			candidates := gen.Candidates(src, kind.candidate, 40, 0)
-			middle := len(src) / 2
-			distance := func(at int) int {
-				if at < middle {
-					return middle - at
-				}
-				return at - middle
-			}
-			sort.SliceStable(candidates, func(i, j int) bool { return distance(candidates[i].At) < distance(candidates[j].At) })
-			found := false
-			for _, candidate := range candidates {
-				proposal, err := gen.Apply(src, candidate)
-				if err == nil && gradCleanC(c, proposal.Source) {
-					sites = append(sites, gradTypedSite{label: kind.label, text: proposal.Source, edit: proposal.Edit})
-					found = true
-					break
-				}
-			}
-			if !found {
-				unavailable = append(unavailable, fmt.Sprintf("%s@%dKiB: no C-clean edit", kind.label, size>>10))
-			}
-		}
-		arms := []struct {
-			name string
-			p    *g.Parser
-		}{{"route", gradRoute(c.lang)}, {"default", gradDefault(c.lang)}}
-		fresh := [2][]float64{}
-		totals, edits, reparses := map[string]*[2][]float64{}, map[string]*[2][]float64{}, map[string]*[2][]float64{}
-		for _, st := range sites {
-			totals[st.label], edits[st.label], reparses[st.label] = &[2][]float64{}, &[2][]float64{}, &[2][]float64{}
-		}
-		for _, arm := range arms {
-			for _, st := range sites {
-				base, err := arm.p.Parse(src)
-				if err != nil || base == nil {
-					t.Fatalf("warm-up parse: %v", err)
-				}
-				base.Edit(st.edit)
-				next, err := arm.p.ParseIncremental(st.text, base)
-				if err != nil || next == nil {
-					t.Fatalf("warm-up reparse: %v", err)
-				}
-				if base != next {
-					base.Release()
-				}
-				next.Release()
-			}
-		}
-		for seed := 1; seed <= rounds; seed++ {
-			order := []int{0, 1}
-			if rand.New(rand.NewSource(int64(seed))).Intn(2) == 1 {
-				order = []int{1, 0}
-			}
-			for _, ai := range order {
-				p := arms[ai].p
-				_, beforeFresh, beforeIncr := bind.RouteCounters()
-				runtime.GC()
-				t0 := time.Now()
-				tree, err := p.Parse(src)
-				duration := time.Since(t0)
-				if err != nil || tree == nil {
-					t.Fatalf("fresh parse: %v", err)
-				}
-				fresh[ai] = append(fresh[ai], float64(duration.Nanoseconds())/1e6)
-				tree.Release()
-				for _, st := range sites {
-					base, err := p.Parse(src)
-					if err != nil || base == nil {
-						t.Fatalf("edit base: %v", err)
-					}
-					runtime.GC()
-					start := time.Now()
-					base.Edit(st.edit)
-					editDuration := time.Since(start)
-					reparseStart := time.Now()
-					next, err := p.ParseIncremental(st.text, base)
-					reparseDuration := time.Since(reparseStart)
-					totalDuration := time.Since(start)
-					if err != nil || next == nil {
-						t.Fatalf("edit reparse: %v", err)
-					}
-					totals[st.label][ai] = append(totals[st.label][ai], float64(totalDuration.Nanoseconds())/1e6)
-					edits[st.label][ai] = append(edits[st.label][ai], float64(editDuration.Nanoseconds())/1e6)
-					reparses[st.label][ai] = append(reparses[st.label][ai], float64(reparseDuration.Nanoseconds())/1e6)
-					if base != next {
-						base.Release()
-					}
-					next.Release()
-				}
-				_, afterFresh, afterIncr := bind.RouteCounters()
-				wantFresh, wantIncr := int64(0), int64(0)
-				if ai == 0 {
-					wantFresh, wantIncr = int64(1+len(sites)), int64(len(sites))
-				}
-				if afterFresh-beforeFresh != wantFresh || afterIncr-beforeIncr != wantIncr {
-					t.Fatalf("item 10 input=%s size=%d round=%d fresh=%d want=%d incremental=%d want=%d", arms[ai].name, size, seed, afterFresh-beforeFresh, wantFresh, afterIncr-beforeIncr, wantIncr)
-				}
-			}
-		}
-		compare := func(label string, values [2][]float64) {
-			mr, ml := gradMedian(values[0]), gradMedian(values[1])
-			if gradNeg(10) {
-				mr = ml + 1
-			}
-			lo0, hi0 := gradRange(values[0])
-			lo1, hi1 := gradRange(values[1])
-			part := fmt.Sprintf("%s@%dKiB source=%q bytes=%d route=%.2fms[%.2f-%.2f] default=%.2fms[%.2f-%.2f]", label, size>>10, sourceName, len(src), mr, lo0, hi0, ml, lo1, hi1)
-			if label != "fresh" {
-				part += fmt.Sprintf(" route_edit=%.2fms route_reparse=%.2fms default_edit=%.2fms default_reparse=%.2fms", gradMedian(edits[label][0]), gradMedian(reparses[label][0]), gradMedian(edits[label][1]), gradMedian(reparses[label][1]))
-			}
-			parts = append(parts, part)
-			if mr > ml {
-				status = "fail"
-				if first == "" {
-					first = fmt.Sprintf("%s at %d KiB: route median %.2f ms, default %.2f ms", label, size>>10, mr, ml)
-				}
-			}
-		}
-		compare("fresh", fresh)
-		for _, st := range sites {
-			compare(st.label, *totals[st.label])
-		}
-	}
-	if status == "pass" && len(unavailable) > 0 {
-		status, first = "na", strings.Join(unavailable, "; ")
-	}
-	gradResult(10, status, fmt.Sprintf("rounds=%d directional=true cells: %s", rounds, strings.Join(parts, " ")), first)
-}
-
-func gradMedian(v []float64) float64 {
-	s := append([]float64(nil), v...)
-	sort.Float64s(s)
-	return s[len(s)/2]
-}
-
-func gradRange(v []float64) (float64, float64) {
-	s := append([]float64(nil), v...)
-	sort.Float64s(s)
-	return s[0], s[len(s)-1]
+	const msg = "legacy parser engine removed; cannot compare internal/ccore against itself — compare against a pinned legacy baseline release or run the D13 C benchmark"
+	gradResult(10, "na", "rounds=0 directional=true", msg)
+	t.Fatalf("item 10 lang=%s: %s", c.name, msg)
 }
 
 // gradSymDiff names the first capture that only one side has.

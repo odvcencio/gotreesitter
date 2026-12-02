@@ -20,6 +20,79 @@ func TestW5WorkExemptions(t *testing.T) {
 		}
 		return g
 	}
+	t.Run("zero observations fail closed", func(t *testing.T) {
+		g := newGate(t)
+		if err := g.Complete(); err == nil {
+			t.Fatal("Complete() accepted zero observed cells")
+		}
+		if err := g.Complete(RequiredW5SlowTierCells()...); err == nil {
+			t.Fatal("Complete(required...) accepted zero observed cells")
+		}
+	})
+	t.Run("missing required cell fails closed", func(t *testing.T) {
+		req := RequiredW5SlowTierCells()
+		if len(req) != 6 {
+			t.Fatalf("expected 6 required slow-tier cells, got %d", len(req))
+		}
+		g := newGate(t)
+		for _, cell := range req[1:] {
+			if err := g.Check(cell.FixtureSHA256, cell.Cell, cell.Class, 100, 262400); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := g.Complete(req...); err == nil {
+			t.Fatal("Complete(required...) accepted a sweep missing a required cell")
+		}
+	})
+	t.Run("all required cells observed passing", func(t *testing.T) {
+		req := RequiredW5SlowTierCells()
+		g := newGate(t)
+		for _, cell := range req {
+			if err := g.Check(cell.FixtureSHA256, cell.Cell, cell.Class, 100, 262400); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := g.Complete(req...); err != nil {
+			t.Fatal(err)
+		}
+	})
+	for _, version := range []int{2, 3} {
+		t.Run("expired", func(t *testing.T) {
+			if _, err := NewW5WorkExemptions(entries, version); err == nil && len(entries) != 0 {
+				t.Fatal("expired receipts accepted")
+			}
+		})
+	}
+	t.Run("ordinary passing cell", func(t *testing.T) {
+		g := newGate(t)
+		if err := g.Check("other", "other", "insert", 10, 20); err != nil {
+			t.Fatal(err)
+		}
+		if err := g.Complete(); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("ordinary failure", func(t *testing.T) {
+		if err := newGate(t).Check("other", "other", "insert", 21, 20); err == nil {
+			t.Fatal("unexempted failure accepted")
+		}
+	})
+	t.Run("unapproved addition rejected", func(t *testing.T) {
+		bogus := W5TokenExemption{
+			FixtureSHA256:        w5TypeScriptFixtureSHA256,
+			Cell:                 "typescript/1MB/start",
+			Class:                "delete-transient-error",
+			Value:                285159,
+			Ceiling:              262400,
+			ExpiresAtCertificate: 2,
+		}
+		if _, err := NewW5WorkExemptions([]W5TokenExemption{bogus}, 1); err == nil {
+			t.Fatal("unapproved exemption accepted")
+		}
+	})
+	if len(entries) == 0 {
+		return
+	}
 	t.Run("exact failing receipts", func(t *testing.T) {
 		g := newGate(t)
 		for _, e := range entries {
@@ -31,16 +104,6 @@ func TestW5WorkExemptions(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	for _, version := range []int{2, 3} {
-		t.Run("expired", func(t *testing.T) {
-			if _, err := NewW5WorkExemptions(entries, version); err == nil && len(entries) != 0 {
-				t.Fatal("expired receipts accepted")
-			}
-		})
-	}
-	if len(entries) == 0 {
-		return
-	}
 	e := entries[0]
 	for name, change := range map[string]func(*W5TokenExemption){
 		"changed digest":  func(e *W5TokenExemption) { e.FixtureSHA256 = "changed" },
@@ -89,16 +152,6 @@ func TestW5WorkExemptions(t *testing.T) {
 	t.Run("removal", func(t *testing.T) {
 		if _, err := NewW5WorkExemptions(entries[1:], 1); err != nil {
 			t.Fatal(err)
-		}
-	})
-	t.Run("ordinary passing cell", func(t *testing.T) {
-		if err := newGate(t).Check("other", "other", "insert", 10, 20); err != nil {
-			t.Fatal(err)
-		}
-	})
-	t.Run("ordinary failure", func(t *testing.T) {
-		if err := newGate(t).Check("other", "other", "insert", 21, 20); err == nil {
-			t.Fatal("unexempted failure accepted")
 		}
 	})
 }
