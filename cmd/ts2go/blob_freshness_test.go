@@ -53,8 +53,6 @@ const (
 //	ABI      LanguageVersion
 //	CHARSET  a lexer state's transitions send some character to another
 //	         target (for example, a character range that the converter lost)
-//	CPOL     ConflictPolicies
-//	CREC     the C-recovery capability flags
 //	ELS      ExternalLexStates
 //	EOFACC   a main lexer state's end-of-input acceptance
 //	KWEOF    a keyword lexer state's end-of-input acceptance
@@ -65,22 +63,19 @@ const (
 //	STRUCT   any other table: parse tables, counts, lex modes, symbol flags,
 //	         and the other lexer state fields
 var freshnessFieldClass = map[string]string{
-	"LanguageVersion":                          "ABI",
-	"ConflictPolicies":                         "CPOL",
-	"CRecoveryCostCompetitionCapable":          "CREC",
-	"CRecoveryCostCompetitionEnabledByDefault": "CREC",
-	"ExternalLexStates":                        "ELS",
-	"NonTerminalAliasMap":                      "NTAM",
-	"ReservedWords":                            "RW",
-	"MaxReservedWordSetSize":                   "RW",
-	"SupertypeSymbols":                         "SUPT",
-	"SupertypeMapSlices":                       "SUPT",
-	"SupertypeMapEntries":                      "SUPT",
-	"SymbolNames":                              "SYMNAME",
+	"LanguageVersion":        "ABI",
+	"ExternalLexStates":      "ELS",
+	"NonTerminalAliasMap":    "NTAM",
+	"ReservedWords":          "RW",
+	"MaxReservedWordSetSize": "RW",
+	"SupertypeSymbols":       "SUPT",
+	"SupertypeMapSlices":     "SUPT",
+	"SupertypeMapEntries":    "SUPT",
+	"SymbolNames":            "SYMNAME",
 }
 
 var freshnessClasses = map[string]bool{
-	"ABI": true, "CHARSET": true, "CPOL": true, "CREC": true, "ELS": true, "EOFACC": true,
+	"ABI": true, "CHARSET": true, "ELS": true, "EOFACC": true,
 	"KWEOF": true, "NTAM": true, "RW": true, "SUPT": true, "SYMNAME": true, "STRUCT": true,
 }
 
@@ -713,7 +708,7 @@ func TestBlobFreshnessAllowlistOnlyShrinks(t *testing.T) {
 		{Name: "a", Classes: []string{}},
 		{Name: "b", Classes: []string{"ABI", "EOFACC"}},
 		{Name: "c", Classes: []string{"EOFACC"}},
-		{Name: "d", Classes: []string{"CPOL", "EOFACC"}},
+		{Name: "d", Classes: []string{"ELS", "EOFACC"}},
 		{Name: "e", Classes: []string{}, Error: "convert: boom"},
 	}
 	allowed := map[string][]string{
@@ -726,7 +721,7 @@ func TestBlobFreshnessAllowlistOnlyShrinks(t *testing.T) {
 	want := []string{
 		"a: the shipped blob now matches a fresh conversion; remove it from " + freshnessAllowlistPath,
 		"c: the shipped blob is stale (EOFACC) and not on the allowlist; regenerate the blob",
-		"d: the difference classes changed from EOFACC to CPOL,EOFACC; a converter or decoder change altered this grammar's tables",
+		"d: the difference classes changed from EOFACC to ELS,EOFACC; a converter or decoder change altered this grammar's tables",
 		"e: convert: boom",
 		"z: listed in " + freshnessAllowlistPath + " but not a checked grammar",
 	}
@@ -737,7 +732,7 @@ func TestBlobFreshnessAllowlistOnlyShrinks(t *testing.T) {
 		t.Fatalf("a listed stale blob with the same classes passes: %v", got)
 	}
 	text := formatFreshnessAllowlist(results)
-	if !strings.HasSuffix(text, "b ABI,EOFACC\nc EOFACC\nd CPOL,EOFACC\n") {
+	if !strings.HasSuffix(text, "b ABI,EOFACC\nc EOFACC\nd ELS,EOFACC\n") {
 		t.Fatalf("allowlist text:\n%s", text)
 	}
 	path := filepath.Join(t.TempDir(), "allow.txt")
@@ -745,7 +740,7 @@ func TestBlobFreshnessAllowlistOnlyShrinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	read, err := readFreshnessAllowlist(path)
-	if err != nil || len(read) != 3 || strings.Join(read["d"], ",") != "CPOL,EOFACC" {
+	if err != nil || len(read) != 3 || strings.Join(read["d"], ",") != "ELS,EOFACC" {
 		t.Fatalf("round trip: %v, %v", read, err)
 	}
 	for _, bad := range []string{"x EOFACC,ABI\n", "x NOPE\n", "x\n", "x ABI\nx ABI\n"} {

@@ -200,12 +200,8 @@ resolve_package_for_root() {
 	if ((primary_go_suite)) || ((package_path_set == 0)); then
 		if [[ -e "$root/roottest/bench/benchmark_test.go" || -L "$root/roottest/bench/benchmark_test.go" ]]; then
 			printf '%s\n' './roottest/bench'
-		elif [[ -e "$root/benchmark_test.go" || -L "$root/benchmark_test.go" ]]; then
-			printf '%s\n' '.'
-		elif ((primary_go_suite)); then
-			printf '%s\n' '.'
 		else
-			printf '%s\n' './roottest/bench'
+			printf '%s\n' '.'
 		fi
 		return
 	fi

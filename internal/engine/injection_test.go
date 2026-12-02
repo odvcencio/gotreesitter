@@ -1,8 +1,11 @@
 package engine
 
 import (
+	"bytes"
 	"testing"
 	"time"
+
+	extscanner "github.com/odvcencio/gotreesitter/internal/scanner"
 )
 
 // buildContainerLanguage constructs a hand-built grammar for a simple container
@@ -556,31 +559,99 @@ func TestSetValuesLastDirectiveForKeyWins(t *testing.T) {
 	}
 }
 
+// slowByteScanner emits one 1-byte external token per Scan call after sleeping
+// delay, allowing injection timeout tests to deterministically time out the
+// child parse on a tiny input while the parent container parses in < 1ms.
+type slowByteScanner struct {
+	delay time.Duration
+}
+
+func (slowByteScanner) Create() any                     { return nil }
+func (slowByteScanner) Destroy(any)                     {}
+func (slowByteScanner) Serialize(any, []byte) int       { return 0 }
+func (slowByteScanner) Deserialize(any, []byte)         {}
+func (s slowByteScanner) Scan(_ any, lexer *extscanner.Lexer, valid []bool) bool {
+	if len(valid) == 0 || !valid[0] || lexer.Lookahead() == 0 {
+		return false
+	}
+	time.Sleep(s.delay)
+	lexer.Advance(false)
+	lexer.MarkEnd()
+	lexer.SetResultSymbol(1)
+	return true
+}
+
+func buildSlowChildLanguage(stepDelay time.Duration) *Language {
+	return NewLanguage(&LanguageFields{
+		LanguageName:       "slow_child",
+		SymbolCount:        3,
+		TokenCount:         2,
+		ExternalTokenCount: 1,
+		StateCount:         5,
+		LargeStateCount:    5,
+		InitialState:       1,
+		SymbolNames:        []string{"EOF", "item", "program"},
+		SymbolMetadata: []SymbolMetadata{
+			{SymbolName: "EOF", Visible: false, Named: false},
+			{SymbolName: "item", Visible: true, Named: true},
+			{SymbolName: "program", Visible: true, Named: true},
+		},
+		ExternalSymbols: []Symbol{1},
+		ExternalLexStates: [][]bool{
+			{false},
+			{true},
+		},
+		ParseActions: []ParseActionEntry{
+			{Actions: nil}, // 0: error
+			{Actions: []ParseAction{{Type: ParseActionShift, State: 2}}},                  // 1: shift first item -> 2
+			{Actions: []ParseAction{{Type: ParseActionReduce, Symbol: 2, ChildCount: 1}}}, // 2: reduce program -> item
+			{Actions: []ParseAction{{Type: ParseActionAccept}}},                           // 3: accept
+			{Actions: []ParseAction{{Type: ParseActionShift, State: 4}}},                  // 4: shift next item -> 4
+			{Actions: []ParseAction{{Type: ParseActionReduce, Symbol: 2, ChildCount: 2}}}, // 5: reduce program -> program item
+		},
+		// Columns: EOF(0), item(1), program(2)
+		ParseTable: [][]uint16{
+			{0, 0, 0}, // state 0 (error)
+			{0, 1, 3}, // state 1 (start): shift item->2, goto program->3
+			{2, 2, 0}, // state 2 (saw first item): reduce program -> item
+			{3, 4, 0}, // state 3 (saw program): EOF->accept, shift item->4
+			{5, 5, 0}, // state 4 (saw program item): reduce program -> program item
+		},
+		LexModes: []LexMode{
+			{LexState: 0, ExternalLexState: 0},
+			{LexState: 0, ExternalLexState: 1},
+			{LexState: 0, ExternalLexState: 1},
+			{LexState: 0, ExternalLexState: 1},
+			{LexState: 0, ExternalLexState: 1},
+		},
+		LexStates: []LexState{
+			{AcceptToken: 0, Skip: false, Default: -1, EOF: -1},
+		},
+		ExternalScanner: slowByteScanner{delay: stepDelay},
+	})
+}
+
 // TestInjectionParserTimeoutBoundsInjectedParse verifies that
 // InjectionParser.SetTimeoutMicros bounds every injected parse, not just the
 // root parse. Before InjectionParser had a timeout API, a large injected
 // region ignored the caller's time budget entirely and could run unbounded.
 func TestInjectionParserTimeoutBoundsInjectedParse(t *testing.T) {
 	parentLang := buildContainerLanguage()
-	childLang := buildArithmeticLanguage()
+	childLang := buildSlowChildLanguage(2 * time.Millisecond)
 
 	ip := NewInjectionParser()
 	ip.RegisterLanguage("container", parentLang)
-	ip.RegisterLanguage("arithmetic", childLang)
+	ip.RegisterLanguage("slow_child", childLang)
 	if err := ip.RegisterInjectionQuery("container",
-		`(content) @injection.content (#set! injection.language "arithmetic")`); err != nil {
+		`(content) @injection.content (#set! injection.language "slow_child")`); err != nil {
 		t.Fatal(err)
 	}
-	// 30ms comfortably bounds the trivial container (root) parse of this
-	// document (a few ms regardless of input size, since the grammar lexes
-	// the whole bracketed body as one token) while cutting off the
-	// arithmetic child parse partway through its left-recursive reduction
-	// chain (an unbounded parse of the same content takes well over 30ms),
-	// so the root succeeds and the injected parse times out.
-	ip.SetTimeoutMicros(5_000)
+	// A 66-byte container document parses in <1ms even under -race, while the
+	// 64-byte slow child (2ms/token = ~128ms) deterministically hits the 15ms
+	// timeout after ~8 tokens.
+	ip.SetTimeoutMicros(15_000)
 
-	content := bigArithmeticSource(200_000)
-	source := append(append([]byte{'['}, content...), ']')
+	source := append(append([]byte{'['}, bytes.Repeat([]byte{'a'}, 64)...), ']')
 
 	start := time.Now()
 	result, err := ip.Parse(source, "container")
@@ -590,6 +661,9 @@ func TestInjectionParserTimeoutBoundsInjectedParse(t *testing.T) {
 	}
 	if elapsed > 2*time.Second {
 		t.Fatalf("Parse took %v, want < 2s", elapsed)
+	}
+	if got := result.Tree.ParseStopReason(); got != ParseStopAccepted {
+		t.Fatalf("root ParseStopReason = %v, want %v", got, ParseStopAccepted)
 	}
 
 	if len(result.Injections) != 1 {
@@ -609,26 +683,24 @@ func TestInjectionParserTimeoutBoundsInjectedParse(t *testing.T) {
 // already cached, not just to parsers created afterward.
 func TestInjectionParserSetTimeoutMicrosAppliesToCachedParser(t *testing.T) {
 	parentLang := buildContainerLanguage()
-	childLang := buildArithmeticLanguage()
+	childLang := buildSlowChildLanguage(2 * time.Millisecond)
 
 	ip := NewInjectionParser()
 	ip.RegisterLanguage("container", parentLang)
-	ip.RegisterLanguage("arithmetic", childLang)
+	ip.RegisterLanguage("slow_child", childLang)
 	if err := ip.RegisterInjectionQuery("container",
-		`(content) @injection.content (#set! injection.language "arithmetic")`); err != nil {
+		`(content) @injection.content (#set! injection.language "slow_child")`); err != nil {
 		t.Fatal(err)
 	}
 
-	// Warm the arithmetic parser cache with a small, fast parse before the
-	// timeout is configured.
-	if _, err := ip.Parse([]byte("[1+2]"), "container"); err != nil {
+	// Warm the child parser cache with a tiny parse before configuring timeout.
+	if _, err := ip.Parse([]byte("[a]"), "container"); err != nil {
 		t.Fatalf("warm-up Parse: %v", err)
 	}
 
-	ip.SetTimeoutMicros(5_000)
+	ip.SetTimeoutMicros(15_000)
 
-	content := bigArithmeticSource(200_000)
-	source := append(append([]byte{'['}, content...), ']')
+	source := append(append([]byte{'['}, bytes.Repeat([]byte{'a'}, 64)...), ']')
 
 	start := time.Now()
 	result, err := ip.Parse(source, "container")
@@ -638,6 +710,9 @@ func TestInjectionParserSetTimeoutMicrosAppliesToCachedParser(t *testing.T) {
 	}
 	if elapsed > 2*time.Second {
 		t.Fatalf("Parse took %v, want < 2s", elapsed)
+	}
+	if got := result.Tree.ParseStopReason(); got != ParseStopAccepted {
+		t.Fatalf("root ParseStopReason = %v, want %v", got, ParseStopAccepted)
 	}
 	if len(result.Injections) != 1 || result.Injections[0].Tree == nil {
 		t.Fatalf("expected 1 injection with a tree, got %+v", result.Injections)
