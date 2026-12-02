@@ -449,7 +449,7 @@ for file in "$failed_head" "$failed_base"; do
 	assert_not_contains '# completed seed: 18;' "$file"
 	assert_not_contains '# status: complete' "$file"
 done
-assert_contains 'args=test -tags  . -run ^$' "$failed_log"
+assert_contains 'args=test -tags  ./roottest/bench -run ^$' "$failed_log"
 if ! flock -n "$test_root/failed.lock" -c ':'; then
 	fail 'a failed pair retained the host lock'
 fi

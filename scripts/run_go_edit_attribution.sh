@@ -26,7 +26,7 @@ GOT_STATS=1 GOFLAGS="${GOFLAGS:-} -v" bash scripts/run_randomized_benchmarks.sh 
   --baseline-root "$baseline_root" \
   --baseline-output "$output_dir/base-stats.txt" \
   --output "$output_dir/head-stats.txt" \
-  --runs 20 --seed-start 1 --benchtime 750ms --package . --tags '' \
+  --runs 20 --seed-start 1 --benchtime 750ms --tags '' \
   --bench-regex '^BenchmarkGoParseIncrementalSingleByteEditDFA$' \
   --require-benchmarks BenchmarkGoParseIncrementalSingleByteEditDFA
 

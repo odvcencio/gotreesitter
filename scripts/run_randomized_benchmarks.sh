@@ -24,9 +24,9 @@ Options:
   --bench-regex REGEX Benchmark selection regex. Default: combined set.
   --require-benchmarks CSV
                       Require each exact benchmark name once per process, with all three standard metrics.
-  --package PATH      Go package path. Default: .
+  --package PATH      Go package path. Default: ./roottest/bench (or . on older revisions).
   --primary-go-suite  Run the unchanged Go DFA trio through an identical seeded test overlay.
-                      Root package only; cannot combine with --bench-regex or another Go overlay.
+                      Primary benchmark package only (./roottest/bench or .); cannot combine with --bench-regex or another Go overlay.
   --help              Show this help.
 EOF
 }
@@ -41,7 +41,8 @@ runs=20
 seed_start=1
 benchtime=750ms
 build_tags=""
-package_path=.
+package_path=""
+package_path_set=0
 primary_go_suite=0
 benchmark_regex_set=0
 primary_suite_tmp=""
@@ -146,6 +147,7 @@ while (($# > 0)); do
 			exit 2
 		fi
 		package_path=$2
+		package_path_set=1
 		shift 2
 		;;
 	--help)
@@ -183,14 +185,32 @@ fi
 
 if ((primary_go_suite)); then
 	primary_required='BenchmarkGoParseFullDFA,BenchmarkGoParseIncrementalSingleByteEditDFA,BenchmarkGoParseIncrementalNoEditDFA'
-	if ((benchmark_regex_set)) || [[ "$package_path" != . && "$package_path" != ./ ]] || \
+	if ((benchmark_regex_set)) || \
+		{ ((package_path_set)) && [[ "$package_path" != . && "$package_path" != ./ && "$package_path" != ./roottest/bench && "$package_path" != ./roottest/bench/ ]]; } || \
 		[[ -n "$required_benchmarks" && "$required_benchmarks" != "$primary_required" ]]; then
-		printf '%s\n' '--primary-go-suite supplies the root-package benchmark selection and required Go trio' >&2
+		printf '%s\n' '--primary-go-suite supplies the primary Go benchmark selection and required Go trio' >&2
 		exit 2
 	fi
 	benchmark_re='^BenchmarkGTSSeededPrimary$'
 	required_benchmarks=$primary_required
 fi
+
+resolve_package_for_root() {
+	local root=$1
+	if ((primary_go_suite)) || ((package_path_set == 0)); then
+		if [[ -e "$root/roottest/bench/benchmark_test.go" || -L "$root/roottest/bench/benchmark_test.go" ]]; then
+			printf '%s\n' './roottest/bench'
+		elif [[ -e "$root/benchmark_test.go" || -L "$root/benchmark_test.go" ]]; then
+			printf '%s\n' '.'
+		elif ((primary_go_suite)); then
+			printf '%s\n' '.'
+		else
+			printf '%s\n' './roottest/bench'
+		fi
+		return
+	fi
+	printf '%s\n' "$package_path"
+}
 
 if [[ -n "$required_benchmarks" ]]; then
 	if [[ "$required_benchmarks" == ,* || "$required_benchmarks" == *, || "$required_benchmarks" == *,,* ]]; then
@@ -387,8 +407,9 @@ source_metadata() {
 }
 
 initialize_output() {
-	local root=$1 role=$2 path=$3 identity
+	local root=$1 role=$2 path=$3 identity pkg
 	identity=$(source_metadata "$root" '')
+	pkg=$(resolve_package_for_root "$root")
 	mkdir -p -- "$(dirname -- "$path")"
 	if ! (set -o noclobber; : >"$path"); then
 		printf 'cannot create output without overwriting it: %s\n' "$path" >&2
@@ -403,7 +424,7 @@ initialize_output() {
 		printf '%s\n' "$identity"
 		printf '# source metadata: informational; no source snapshot authentication\n'
 		printf '# started: %s\n' "$lock_started"
-		printf '# package: %s\n' "$package_path"
+		printf '# package: %s\n' "$pkg"
 		printf '# bench regex: %s\n' "$benchmark_re"
 		printf '# required benchmarks: %s\n' "${required_benchmarks:-none}"
 		printf '# build tags: %s\n' "$build_tags"
@@ -428,13 +449,14 @@ initialize_output() {
 }
 
 run_seed() {
-	local root=$1 role=$2 path=$3 seed=$4 position=$5 sample_start
+	local root=$1 role=$2 path=$3 seed=$4 position=$5 sample_start pkg
+	pkg=$(resolve_package_for_root "$root")
 	printf 'running %s shuffle seed %d\n' "$role" "$seed" >&2
 	printf '# seed: %d; position: %d\n' "$seed" "$position" >>"$path"
 	sample_start=$(wc -c <"$path")
 	(
 		cd -- "$root"
-		benchmark_args=(test "${primary_overlay_args[@]}" -tags "$build_tags" "$package_path"
+		benchmark_args=(test "${primary_overlay_args[@]}" -tags "$build_tags" "$pkg"
 			-run '^$' -bench "$benchmark_re" -benchmem -count=1
 			-benchtime="$benchtime" -shuffle="$seed")
 		if ((primary_go_suite)); then

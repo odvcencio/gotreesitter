@@ -1,96 +1,21 @@
 package parse_test
 
-// Copies of declarations from root test files that stay in the root package.
-// Each entry names its source file in a "// from" comment. The root package
-// keeps the originals for the tests that remain there.
+// Copies of declarations from test files outside this package.
+// Each entry names its source file in a "// from" comment.
 
 import (
+	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/odvcencio/gotreesitter/internal/ccore/certified"
 )
-
-// from parser_go_newmake_edge_test.go
-// findAllNodesOfType does a depth-first traversal collecting every node
-// (named or not) with the given Type() in source order. It's the multi-match
-// counterpart to findNamedChild (parser_go_test.go), needed here because
-// several of these regression fixtures deliberately contain more than one
-// call_expression and the tests must pin each one independently.
-func findAllNodesOfType(lang *gotreesitter.Language, node *gotreesitter.Node, typeName string) []*gotreesitter.Node {
-	var out []*gotreesitter.Node
-	var walk func(n *gotreesitter.Node)
-	walk = func(n *gotreesitter.Node) {
-		if n == nil {
-			return
-		}
-		if n.Type(lang) == typeName {
-			out = append(out, n)
-		}
-		for i := 0; i < n.ChildCount(); i++ {
-			walk(n.Child(i))
-		}
-	}
-	walk(node)
-	return out
-}
-
-// from parser_go_newmake_edge_test.go
-// assertNoErrorOrMissing walks the whole tree and fails the test if any
-// ERROR or MISSING node is found anywhere, printing the S-expression for
-// diagnosis. Modeled on the existing GoInterpretedStringFalseErrors /
-// GoWhitespaceAdjacentImmediateStringToken / GoIfElseSameLineKeywordPromotion
-// walk-assertion pattern in parser_go_test.go.
-func assertNoErrorOrMissing(t *testing.T, lang *gotreesitter.Language, root *gotreesitter.Node, label string) {
-	t.Helper()
-	if root.HasError() {
-		t.Fatalf("%s: root.HasError()==true:\n%s", label, root.SExpr(lang))
-	}
-	var walk func(n *gotreesitter.Node)
-	walk = func(n *gotreesitter.Node) {
-		if n == nil {
-			return
-		}
-		if n.IsError() || n.IsMissing() {
-			t.Fatalf("%s: found ERROR/MISSING node:\n%s", label, root.SExpr(lang))
-		}
-		for i := 0; i < n.ChildCount(); i++ {
-			walk(n.Child(i))
-		}
-	}
-	walk(root)
-}
-
-// from parser_go_test.go
-// parseGo is a test helper that creates a parser, lexes and parses Go source.
-// Uses the custom GoTokenSource when the current Go blob is ts2go-compiled
-// (detected by presence of the `source_file_token1` anonymous composite
-// symbol); otherwise falls back to the DFA baked into the grammargen blob.
-func parseGo(t *testing.T, src string) (*gotreesitter.Tree, *gotreesitter.Language) {
-	t.Helper()
-	lang := grammars.GoLanguage()
-	parser := gotreesitter.NewParser(lang)
-	srcBytes := []byte(src)
-	var (
-		tree *gotreesitter.Tree
-		err  error
-	)
-	if _, ok := lang.SymbolByName("source_file_token1"); ok {
-		ts := mustGoTokenSource(t, srcBytes, lang)
-		tree, err = parser.ParseWithTokenSource(srcBytes, ts)
-	} else {
-		tree, err = parser.Parse(srcBytes)
-	}
-	if err != nil {
-		t.Fatalf("parse failed: %v", err)
-	}
-	if tree.RootNode() == nil {
-		t.Fatal("parse returned nil root")
-	}
-	return tree, lang
-}
 
 // from parser_typescript_merge_cap_subsumption_test.go
 // ironwoodParseNoFatal parses source with the named grammar and returns the
@@ -132,6 +57,180 @@ func requireAuthenticatedTokenInvariantReuse(t *testing.T, profile gotreesitter.
 	if profile.ReuseUnsupported || profile.ReusedSubtrees == 0 {
 		t.Fatalf("edit did not use incremental reuse: %+v", profile)
 	}
+}
+
+// from incremental_invariant_gate_test.go
+type incrGateCorpusEntry struct {
+	language string
+	path     string // relative to testdata/incremental_gate
+	stride   int
+}
+
+// from incremental_invariant_gate_test.go
+var incrGateCorpus = []incrGateCorpusEntry{
+	{language: "python", path: "python_setup.py", stride: 1},
+	{language: "python", path: "python_large_indent.py", stride: 900},
+	{language: "javascript", path: "javascript_grammar.js", stride: 200},
+	{language: "json", path: "json_contract.json", stride: 15},
+	{language: "go", path: "go_print.go", stride: 600},
+	{language: "rust", path: "rust_ast.rs", stride: 600},
+	{language: "css", path: "css_stylesheet.css", stride: 300},
+	{language: "bash", path: "bash_clean_old.sh", stride: 16},
+	{language: "c", path: "c_repeated_functions.c", stride: 3999},
+}
+
+// from incremental_invariant_gate_test.go
+// incrGateErrReuseActive reports whether lang's certificate enables ErrReuse
+// (D8 error-tree split). All Parser parses route through internal/ccore.
+func incrGateErrReuseActive(lang *gotreesitter.Language, incr *gotreesitter.Tree) bool {
+	if lang == nil || incr == nil {
+		return false
+	}
+	sha, ok := lang.GrammarBlobSHA256()
+	if !ok {
+		return false
+	}
+	cert, hasCert := certified.Blobs[sha]
+	return hasCert && cert.Modes&certified.ErrReuse != 0
+}
+
+// from incremental_invariant_gate_test.go
+func incrGateAllowD8ErrorSplit(
+	errReuse bool,
+	oldErr, freshErr, incrHasErrorNode, incrHasError bool,
+	incrFullSpan, incrErrorRootWithoutHasError bool,
+) bool {
+	if !errReuse {
+		return false
+	}
+	incrErr := incrHasErrorNode || incrHasError
+	if !oldErr && !freshErr && !incrErr {
+		return false
+	}
+	if incrHasErrorNode && !incrHasError {
+		return false
+	}
+	if !incrFullSpan || incrErrorRootWithoutHasError {
+		return false
+	}
+	return true
+}
+
+// from incremental_invariant_gate_test.go
+type incrGateDivergence struct {
+	kind, nodeType, path, detail string
+}
+
+// from incremental_invariant_gate_test.go
+func incrGateFirstDivergence(lang *gotreesitter.Language, fresh, incr *gotreesitter.Node, ancestorPath []string) *incrGateDivergence {
+	if fresh == nil || incr == nil {
+		if fresh != incr {
+			nodeType := "<nil>"
+			if fresh != nil {
+				nodeType = fresh.Type(lang)
+			} else if incr != nil {
+				nodeType = incr.Type(lang)
+			}
+			return &incrGateDivergence{kind: "nil", nodeType: nodeType, path: strings.Join(ancestorPath, ">")}
+		}
+		return nil
+	}
+	ft, it := fresh.Type(lang), incr.Type(lang)
+	if ft != it {
+		return &incrGateDivergence{kind: "type", nodeType: ft, path: strings.Join(ancestorPath, ">"), detail: fmt.Sprintf("%s!=%s", ft, it)}
+	}
+	curPath := append(append([]string{}, ancestorPath...), ft)
+	if fresh.StartByte() != incr.StartByte() || fresh.EndByte() != incr.EndByte() {
+		return &incrGateDivergence{kind: "span", nodeType: ft, path: strings.Join(curPath, ">"),
+			detail: fmt.Sprintf("[%d,%d)!=[%d,%d)", fresh.StartByte(), fresh.EndByte(), incr.StartByte(), incr.EndByte())}
+	}
+	if fresh.IsNamed() != incr.IsNamed() {
+		return &incrGateDivergence{kind: "named", nodeType: ft, path: strings.Join(curPath, ">")}
+	}
+	if fresh.IsMissing() != incr.IsMissing() {
+		return &incrGateDivergence{kind: "missing", nodeType: ft, path: strings.Join(curPath, ">")}
+	}
+	fc, ic := fresh.ChildCount(), incr.ChildCount()
+	if fc != ic {
+		return &incrGateDivergence{kind: "childCount", nodeType: ft, path: strings.Join(curPath, ">"), detail: fmt.Sprintf("%+d", ic-fc)}
+	}
+	for i := 0; i < fc; i++ {
+		if d := incrGateFirstDivergence(lang, fresh.Child(i), incr.Child(i), curPath); d != nil {
+			return d
+		}
+	}
+	return nil
+}
+
+// from roottest/bench/benchmark_test.go
+type editSite struct {
+	offset int
+	start  gotreesitter.Point
+	end    gotreesitter.Point
+}
+
+// from roottest/bench/benchmark_test.go
+func makeBenchmarkEditSites(src []byte, marker string) []editSite {
+	needle := []byte(marker)
+	sites := make([]editSite, 0, 64)
+	from := 0
+	for from < len(src) {
+		idx := bytes.Index(src[from:], needle)
+		if idx < 0 {
+			break
+		}
+		offset := from + idx + len(marker)
+		if offset >= len(src) {
+			break
+		}
+		sites = append(sites, editSite{
+			offset: offset,
+			start:  pointAtOffset(src, offset),
+			end:    pointAtOffset(src, offset+1),
+		})
+		from = offset + 1
+	}
+	return sites
+}
+
+// from roottest/bench/benchmark_test.go
+func toggleDigitAt(src []byte, offset int) {
+	if offset < 0 || offset >= len(src) {
+		return
+	}
+	if src[offset] == '0' {
+		src[offset] = '1'
+		return
+	}
+	src[offset] = '0'
+}
+
+// from roottest/bench/benchmark_big3_test.go
+func makeTypeScriptBenchmarkSource(funcCount int) []byte {
+	const lineLen = len("export function f0(): number { const v = 0; return v }\n")
+	buf := make([]byte, 0, funcCount*lineLen)
+	for i := 0; i < funcCount; i++ {
+		buf = append(buf, []byte("export function f")...)
+		buf = append(buf, []byte(strconv.Itoa(i))...)
+		buf = append(buf, []byte("(): number { const v = ")...)
+		buf = append(buf, []byte(strconv.Itoa(i))...)
+		buf = append(buf, []byte("; return v }\n")...)
+	}
+	return buf
+}
+
+// from roottest/bench/benchmark_big3_test.go
+func makePythonBenchmarkSource(funcCount int) []byte {
+	const lineLen = len("def f0():\n    v = 0\n    return v\n\n")
+	buf := make([]byte, 0, funcCount*lineLen)
+	for i := 0; i < funcCount; i++ {
+		buf = append(buf, []byte("def f")...)
+		buf = append(buf, []byte(strconv.Itoa(i))...)
+		buf = append(buf, []byte("():\n    v = ")...)
+		buf = append(buf, []byte(strconv.Itoa(i))...)
+		buf = append(buf, []byte("\n    return v\n\n")...)
+	}
+	return buf
 }
 
 // repoRootPath joins elements onto the module root, found by walking up from

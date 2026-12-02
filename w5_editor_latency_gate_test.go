@@ -2272,3 +2272,51 @@ func TestCcoreSparseRebindRefusedEdit(t *testing.T) {
 		t.Error("the reparse differs from a fresh parse")
 	}
 }
+
+func pointForOffset(src []byte, offset int) gts.Point {
+	var pt gts.Point
+	if offset > len(src) {
+		offset = len(src)
+	}
+	for _, b := range src[:offset] {
+		if b == '\n' {
+			pt.Row++
+			pt.Column = 0
+		} else {
+			pt.Column++
+		}
+	}
+	return pt
+}
+
+func w1bStructuralDiff(lang *gts.Language, fresh, incr *gts.Node, path string) string {
+	if fresh == nil || incr == nil {
+		if fresh == incr {
+			return ""
+		}
+		return fmt.Sprintf("%s: nil mismatch fresh=%v incr=%v", path, fresh != nil, incr != nil)
+	}
+	ft, it := fresh.Type(lang), incr.Type(lang)
+	if ft != it {
+		return fmt.Sprintf("%s: type %s != %s", path, ft, it)
+	}
+	cur := path + ">" + ft
+	if fresh.StartByte() != incr.StartByte() || fresh.EndByte() != incr.EndByte() {
+		return fmt.Sprintf("%s: span [%d,%d) != [%d,%d)", cur, fresh.StartByte(), fresh.EndByte(), incr.StartByte(), incr.EndByte())
+	}
+	if fresh.IsNamed() != incr.IsNamed() {
+		return fmt.Sprintf("%s: named %v != %v", cur, fresh.IsNamed(), incr.IsNamed())
+	}
+	if fresh.IsMissing() != incr.IsMissing() {
+		return fmt.Sprintf("%s: missing %v != %v", cur, fresh.IsMissing(), incr.IsMissing())
+	}
+	if fresh.ChildCount() != incr.ChildCount() {
+		return fmt.Sprintf("%s: childCount %d != %d", cur, fresh.ChildCount(), incr.ChildCount())
+	}
+	for i := 0; i < fresh.ChildCount(); i++ {
+		if d := w1bStructuralDiff(lang, fresh.Child(i), incr.Child(i), cur); d != "" {
+			return d
+		}
+	}
+	return ""
+}

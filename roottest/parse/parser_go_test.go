@@ -1,4 +1,4 @@
-package gotreesitter_test
+package parse_test
 
 import (
 	"bytes"
@@ -1325,7 +1325,7 @@ func TestGoMergePerKeyCapRegressionFiles(t *testing.T) {
 		"roottest/query/query_kotlin_regression_test.go",
 	} {
 		t.Run(name, func(t *testing.T) {
-			src, err := os.ReadFile(name)
+			src, err := os.ReadFile(repoRootPath(name))
 			if err != nil {
 				t.Fatalf("read %s: %v", name, err)
 			}
@@ -1355,7 +1355,7 @@ func TestGoMergePerKeyCapRegressionFiles(t *testing.T) {
 // otherwise causing this file/shape to see a wider cap on its first pass.
 func TestGoMergePerKeyCapNormalizeGoStaysCleanAtSteadyState(t *testing.T) {
 	t.Run("grammargen/normalize.go", func(t *testing.T) {
-		src, err := os.ReadFile("grammargen/normalize.go")
+		src, err := os.ReadFile(repoRootPath("grammargen", "normalize.go"))
 		if err != nil {
 			t.Fatalf("read grammargen/normalize.go: %v", err)
 		}
@@ -1385,7 +1385,7 @@ func TestGoMergePerKeyCapNormalizeGoStaysCleanAtSteadyState(t *testing.T) {
 }
 
 func TestCcoreScannerConfigurationInvalidatesOldTree(t *testing.T) {
-	data, err := os.ReadFile("grammars/grammar_blobs/css.bin")
+	data, err := os.ReadFile(repoRootPath("grammars", "grammar_blobs", "css.bin"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1457,7 +1457,7 @@ func TestCcoreScannerConfigurationInvalidatesOldTree(t *testing.T) {
 }
 
 func TestCcoreConfigHashLoadedScanner(t *testing.T) {
-	data, err := os.ReadFile("grammars/grammar_blobs/css.bin")
+	data, err := os.ReadFile(repoRootPath("grammars", "grammar_blobs", "css.bin"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1499,7 +1499,7 @@ func TestCcoreConfigHashLoadedScanner(t *testing.T) {
 }
 
 func TestCcoreCertifiedListIsGenerated(t *testing.T) {
-	raw, err := os.ReadFile("testdata/ccore_certificates.json")
+	raw, err := os.ReadFile(repoRootPath("testdata", "ccore_certificates.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1513,7 +1513,7 @@ func TestCcoreCertifiedListIsGenerated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := os.ReadFile("internal/ccore/certified/gen.go")
+	got, err := os.ReadFile(repoRootPath("internal", "ccore", "certified", "gen.go"))
 	if err != nil {
 		t.Fatal(err)
 	}

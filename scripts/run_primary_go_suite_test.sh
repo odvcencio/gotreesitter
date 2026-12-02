@@ -133,3 +133,26 @@ done
 grep -F 'undefined: BenchmarkGoParseIncrementalNoEditDFA' "$work/missing.log" >/dev/null
 grep -F 'primary contract canary' "$work/fail-after.txt" >/dev/null
 printf '%s\n' 'ok - missing workloads and actual Go benchmark failures remain fatal and leave both outputs incomplete'
+
+# Cross-layout paired run: baseline keeps benchmark_test.go in root (package
+# gotreesitter_test) while head relocates it to roottest/bench (package bench_test).
+relocated="$work/relocated-head"
+mkdir -p -- "$relocated/roottest/bench"
+printf 'module fixture.invalid/primary\n\ngo 1.22.0\n' > "$relocated/go.mod"
+printf 'package gotreesitter\n' > "$relocated/core.go"
+sed '1s/^package gotreesitter_test$/package bench_test/' "$baseline/benchmark_test.go" > "$relocated/roottest/bench/benchmark_test.go"
+(
+ cd -- "$relocated"
+ TMPDIR="$work/suite temp \"quoted\"" bash "$runner" --primary-go-suite --package ./roottest/bench \
+  --output "$work/cross-after.txt" --baseline-root "$baseline" --baseline-output "$work/cross-before.txt" \
+  --lock-path "$work/cross.lock" --runs 2 --seed-start 1 --benchtime 1x --tags '' > "$work/cross.log" 2>&1
+)
+for role in cross-before cross-after; do
+ [[ "$(tail -n 1 "$work/$role.txt")" == '# status: complete' ]]
+ [[ "$(awk '/^Benchmark/ {n++} END {print n+0}' "$work/$role.txt")" == 6 ]]
+ awk '/^# workload order:/ {print}' "$work/$role.txt" > "$work/$role-order.txt"
+done
+cmp "$work/cross-before-order.txt" "$work/cross-after-order.txt"
+grep -F '# package: .' "$work/cross-before.txt" >/dev/null
+grep -F '# package: ./roottest/bench' "$work/cross-after.txt" >/dev/null
+printf '%s\n' 'ok - cross-layout paired run matches root baseline against roottest/bench head'

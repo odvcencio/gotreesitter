@@ -120,12 +120,12 @@ func main() {
 		groups = append(groups,
 			benchGroupConfig{
 				Name:    "editor_hot_path",
-				Package: ". ./roottest/bench",
+				Package: "./roottest/bench",
 				Regex:   "^(BenchmarkGoParseIncrementalSingleByteEdit|BenchmarkGoParseIncrementalRandomSingleByteEdit|BenchmarkGoParseIncrementalNoEdit|BenchmarkHighlightIncremental|BenchmarkTaggerTagIncremental)$",
 			},
 			benchGroupConfig{
 				Name:    "indexing_path",
-				Package: ". ./roottest/bench",
+				Package: "./roottest/bench",
 				Regex:   "^(BenchmarkGoParseFull|BenchmarkGoParseFullDFA|BenchmarkQueryExecCompiled|BenchmarkTaggerTag)$",
 			},
 		)
@@ -133,7 +133,7 @@ func main() {
 	if !noFamily {
 		groups = append(groups, benchGroupConfig{
 			Name:    "family_full_parse",
-			Package: ".",
+			Package: "./roottest/bench",
 			Regex:   "^BenchmarkFamilyParseFullDFA$",
 			ExtraEnv: map[string]string{
 				"GOT_BENCH_FUNC_COUNT": strconv.Itoa(familyUnitN),
@@ -143,7 +143,7 @@ func main() {
 	if !noStress && !onlyFamily {
 		groups = append(groups, benchGroupConfig{
 			Name:    "stress_path",
-			Package: ".",
+			Package: "./roottest/bench",
 			Regex:   "^(BenchmarkGoParseFull|BenchmarkGoParseFullDFA)$",
 			ExtraEnv: map[string]string{
 				"GOT_BENCH_FUNC_COUNT": strconv.Itoa(stressFuncN),

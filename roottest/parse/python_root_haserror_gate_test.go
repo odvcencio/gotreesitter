@@ -1,4 +1,4 @@
-package gotreesitter_test
+package parse_test
 
 // TestPythonRootHasErrorAgreementGate is the standing root-flag-agreement
 // gate identified as missing by
@@ -28,7 +28,6 @@ package gotreesitter_test
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"testing"
 
 	gts "github.com/odvcencio/gotreesitter"
@@ -102,7 +101,7 @@ func sweepPythonRootHasErrorWitnesses(t *testing.T, entry incrGateCorpusEntry) (
 		t.Fatalf("language %q has no usable full-parse backend for the gate: %s", entry.language, support.Reason)
 	}
 
-	src, err := os.ReadFile(filepath.Join("testdata", "incremental_gate", entry.path))
+	src, err := os.ReadFile(repoRootPath("testdata", "incremental_gate", entry.path))
 	if err != nil {
 		t.Fatalf("read corpus file: %v", err)
 	}
