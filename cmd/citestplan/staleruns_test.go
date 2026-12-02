@@ -548,6 +548,24 @@ jobs:
 			wantSym: "TestInRoot",
 		},
 		{
+			name:    "root_with_stderr_redirection_rejects_other_pkg",
+			yaml:    "jobs:\n  j:\n    steps:\n      - run: go test . -run '^TestInOther$' 2>&1\n",
+			wantPkg: ".",
+			wantSym: "TestInOther",
+		},
+		{
+			name:    "engine_with_file_and_fd_redirections_rejects_other_pkg",
+			yaml:    "jobs:\n  j:\n    steps:\n      - run: go test ./internal/engine -run '^TestInOther$' -v > /tmp/out.log 2>&1 | tee /tmp/copy.log\n",
+			wantPkg: "internal/engine",
+			wantSym: "TestInOther",
+		},
+		{
+			name:    "root_with_mid_command_redirection_rejects_other_pkg",
+			yaml:    "jobs:\n  j:\n    steps:\n      - run: go test &> /tmp/all.log . -run '^TestInOther$' <<< 'input'\n",
+			wantPkg: ".",
+			wantSym: "TestInOther",
+		},
+		{
 			name:    "multi_package_union_rejects_third_pkg",
 			yaml:    "jobs:\n  j:\n    steps:\n      - run: go test ./internal/engine ./grammars -run '^(TestInEngine|TestInOther)$' -count=1\n",
 			wantPkg: "grammars, internal/engine",

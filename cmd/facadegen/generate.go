@@ -1772,15 +1772,21 @@ func (g *generator) toEngineExprWithUnsafe(expr string, t types.Type, needUnsafe
 		return expr, nil
 	case *types.Signature:
 		// Progress callback: func(ParseState) bool
-		if x.Params().Len() == 1 && x.Results().Len() == 1 {
+		if !x.Variadic() && x.Params().Len() == 1 && x.Results().Len() == 1 {
 			if pn, ok := x.Params().At(0).Type().(*types.Named); ok && pn.Obj().Pkg() == g.engPkg && pn.Obj().Name() == "ParseState" {
-				return fmt.Sprintf("wrapProgressCallback(%s)", expr), nil
+				if rb, ok := x.Results().At(0).Type().(*types.Basic); ok && rb.Kind() == types.Bool {
+					return fmt.Sprintf("wrapProgressCallback(%s)", expr), nil
+				}
 			}
 		}
 		// Simple token source factory: func(source []byte) TokenSource
-		if x.Params().Len() == 1 && x.Results().Len() == 1 {
-			if rn, ok := x.Results().At(0).Type().(*types.Named); ok && rn.Obj().Pkg() == g.engPkg && rn.Obj().Name() == "TokenSource" {
-				return fmt.Sprintf("wrapSimpleTokenSourceFactory(%s)", expr), nil
+		if !x.Variadic() && x.Params().Len() == 1 && x.Results().Len() == 1 {
+			if ps, ok := x.Params().At(0).Type().(*types.Slice); ok {
+				if pe, ok := ps.Elem().(*types.Basic); ok && pe.Kind() == types.Byte {
+					if rn, ok := x.Results().At(0).Type().(*types.Named); ok && rn.Obj().Pkg() == g.engPkg && rn.Obj().Name() == "TokenSource" {
+						return fmt.Sprintf("wrapSimpleTokenSourceFactory(%s)", expr), nil
+					}
+				}
 			}
 		}
 		if bad, ok := g.nestedHostAdaptedType(x, nil); ok {

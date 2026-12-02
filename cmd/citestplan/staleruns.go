@@ -420,20 +420,77 @@ func logicalCommandSpan(script string, offset int) (int, int) {
 	return start, end
 }
 
+func isASCIIDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// skipShellWord advances past optional horizontal whitespace and one shell word
+// (such as a redirection target like `1`, `/tmp/out.log`, or `"hi"`), returning
+// the index of the last consumed byte so the caller's loop increment moves to
+// the next byte.
+func skipShellWord(cmd string, i int) int {
+	for i < len(cmd) && (cmd[i] == ' ' || cmd[i] == '\t') {
+		i++
+	}
+	var quote byte
+	for i < len(cmd) {
+		c := cmd[i]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			} else if quote == '"' && c == '\\' && i+1 < len(cmd) {
+				i++
+			}
+			i++
+			continue
+		}
+		if c == '\\' && i+1 < len(cmd) {
+			i += 2
+			continue
+		}
+		if c == '\'' || c == '"' {
+			quote = c
+			i++
+			continue
+		}
+		if c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '|' || c == ';' || c == '&' || c == '>' || c == '<' || c == ')' {
+			break
+		}
+		i++
+	}
+	return i - 1
+}
+
 // shellTokens splits a single `go test` command segment into words, honoring
-// single/double quotes and backslash line continuations, and stopping at shell
-// command/redirection separators.
+// single/double quotes, backslash line continuations, and shell redirections
+// (such as `2>&1`, `>out.log`, `>>out.log`, `<in`, `<<<str`, `&>all.log`), and
+// stopping at shell command separators (`|`, `;`, `&&`, `||`, `&`, `)`).
 func shellTokens(cmd string) []string {
 	var tokens []string
 	var cur strings.Builder
 	inToken := false
+	hasQuote := false
 	var quote byte
 	flush := func() {
 		if inToken {
 			tokens = append(tokens, cur.String())
 			cur.Reset()
 			inToken = false
+			hasQuote = false
 		}
+	}
+	discard := func() {
+		cur.Reset()
+		inToken = false
+		hasQuote = false
 	}
 	for i := 0; i < len(cmd); i++ {
 		c := cmd[i]
@@ -445,6 +502,10 @@ func shellTokens(cmd string) []string {
 			if quote == '"' && c == '\\' && i+1 < len(cmd) {
 				if cmd[i+1] == '\n' {
 					i++
+					continue
+				}
+				if cmd[i+1] == '\r' && i+2 < len(cmd) && cmd[i+2] == '\n' {
+					i += 2
 					continue
 				}
 				i++
@@ -460,6 +521,10 @@ func shellTokens(cmd string) []string {
 				i++
 				continue
 			}
+			if i+2 < len(cmd) && cmd[i+1] == '\r' && cmd[i+2] == '\n' {
+				i += 2
+				continue
+			}
 			if i+1 < len(cmd) {
 				i++
 				inToken = true
@@ -468,11 +533,50 @@ func shellTokens(cmd string) []string {
 		case '\'', '"':
 			quote = c
 			inToken = true
+			hasQuote = true
 		case ' ', '\t', '\r', '\n':
 			flush()
-		case '|', ';', '&', '>', '<', ')':
+		case '|', ';', ')':
 			flush()
 			return tokens
+		case '&':
+			if i+1 < len(cmd) && cmd[i+1] == '>' {
+				// `&>` or `&>>` stdout+stderr redirection: skip operator + target word.
+				flush()
+				i += 2
+				if i < len(cmd) && cmd[i] == '>' {
+					i++
+				}
+				i = skipShellWord(cmd, i)
+				continue
+			}
+			flush()
+			return tokens
+		case '>', '<':
+			// An unquoted all-digit token immediately before `>` or `<` is a
+			// file descriptor prefix (e.g. `2>&1`, `1>&2`, `2>err.log`), not a
+			// positional command argument.
+			if inToken && !hasQuote && isASCIIDigits(cur.String()) {
+				discard()
+			} else {
+				flush()
+			}
+			j := i + 1
+			if c == '>' {
+				if j < len(cmd) && (cmd[j] == '>' || cmd[j] == '&' || cmd[j] == '|') {
+					j++
+				}
+			} else {
+				if j < len(cmd) && (cmd[j] == '&' || cmd[j] == '>') {
+					j++
+				} else if j < len(cmd) && cmd[j] == '<' {
+					j++
+					if j < len(cmd) && (cmd[j] == '<' || cmd[j] == '-') {
+						j++
+					}
+				}
+			}
+			i = skipShellWord(cmd, j)
 		default:
 			inToken = true
 			cur.WriteByte(c)
@@ -530,10 +634,6 @@ func extractGoTestPackages(logicalLine string, relRunOffset int, baseWorkDir str
 			if goTestValueFlags[tok] && i+1 < len(tokens) {
 				i++
 			}
-			continue
-		}
-		// Skip trailing shell redirections like `2>&1` already split or fd prefixes.
-		if strings.HasPrefix(tok, "2>") || strings.HasPrefix(tok, "1>") {
 			continue
 		}
 		positional = append(positional, tok)

@@ -145,6 +145,7 @@ func TestFacadegenRejectsNestedHostAdaptedTypes(t *testing.T) {
 	sym := lookup("Symbol")
 	rng := lookup("Range")
 	nodePtr := types.NewPointer(lookup("Node"))
+	parseState := lookup("ParseState")
 	errType := types.Universe.Lookup("error").Type()
 
 	langStruct := types.NewStruct([]*types.Var{
@@ -176,6 +177,24 @@ func TestFacadegenRejectsNestedHostAdaptedTypes(t *testing.T) {
 		{"ptr_to_named_struct_with_lang_ptr", types.NewPointer(langStructNamed)},
 		{"slice_of_named_struct_with_lang_ptr", types.NewSlice(langStructNamed)},
 		{"func_taking_lang_ptr", types.NewSignatureType(nil, nil, nil, types.NewTuple(types.NewVar(token.NoPos, engPkg, "l", langPtr)), nil, false)},
+		{
+			"func_parse_state_returning_lang_ptr",
+			types.NewSignatureType(
+				nil, nil, nil,
+				types.NewTuple(types.NewVar(token.NoPos, engPkg, "st", parseState)),
+				types.NewTuple(types.NewVar(token.NoPos, engPkg, "", langPtr)),
+				false,
+			),
+		},
+		{
+			"func_lang_ptr_returning_token_source",
+			types.NewSignatureType(
+				nil, nil, nil,
+				types.NewTuple(types.NewVar(token.NoPos, engPkg, "l", langPtr)),
+				types.NewTuple(types.NewVar(token.NoPos, engPkg, "", tokSrc)),
+				false,
+			),
+		},
 	}
 	for _, tc := range rejected {
 		t.Run("reject_"+tc.name, func(t *testing.T) {

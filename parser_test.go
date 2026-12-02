@@ -547,17 +547,45 @@ func TestParserLoggerSaveRestoreIdentityAndNoChainGrowth(t *testing.T) {
 	}
 }
 
-type publicResolvedScanner struct {
-	plusSym gts.Symbol
+type publicCheckpointPayload struct {
+	checkpointCalls *int
 }
 
-func (publicResolvedScanner) Create() any               { return nil }
+func (p *publicCheckpointPayload) CheckpointIncomplete() bool {
+	if p != nil && p.checkpointCalls != nil {
+		*p.checkpointCalls++
+	}
+	return false
+}
+
+var _ scanmode.CheckpointStatus = (*publicCheckpointPayload)(nil)
+
+type publicResolvedScanner struct {
+	plusSym         gts.Symbol
+	checkpointCalls *int
+	sawRangeStart   *bool
+	sawCLookahead   *int32
+	sawNonEOF       *bool
+}
+
+func (s publicResolvedScanner) Create() any {
+	return &publicCheckpointPayload{checkpointCalls: s.checkpointCalls}
+}
 func (publicResolvedScanner) Destroy(any)               {}
 func (publicResolvedScanner) Serialize(any, []byte) int { return 0 }
 func (publicResolvedScanner) Deserialize(any, []byte)   {}
 func (s publicResolvedScanner) Scan(_ any, lexer *gts.ExternalLexer, valid []bool) bool {
 	if len(valid) == 0 || !valid[0] || lexer.EOF() || lexer.Lookahead() != '#' {
 		return false
+	}
+	if s.sawNonEOF != nil && !scanmode.AtEOF(lexer) {
+		*s.sawNonEOF = true
+	}
+	if s.sawCLookahead != nil {
+		*s.sawCLookahead = scanmode.CLookahead(lexer)
+	}
+	if s.sawRangeStart != nil && scanmode.AtRangeStart(lexer) {
+		*s.sawRangeStart = true
 	}
 	lexer.Advance(false)
 	lexer.MarkEnd()
@@ -580,7 +608,19 @@ func TestPublicExternalScannerHostBridgeConsumerAndCapabilities(t *testing.T) {
 		t.Fatalf("ExternalSymbolResolver.ByName(\"plus\") = (%d, %v), want (%d, true)", plusByName, ok, plusByIdx)
 	}
 
-	sc := publicResolvedScanner{plusSym: plusByName}
+	var (
+		checkpointCalls int
+		sawRangeStart   bool
+		sawCLookahead   int32
+		sawNonEOF       bool
+	)
+	sc := publicResolvedScanner{
+		plusSym:         plusByName,
+		checkpointCalls: &checkpointCalls,
+		sawRangeStart:   &sawRangeStart,
+		sawCLookahead:   &sawCLookahead,
+		sawNonEOF:       &sawNonEOF,
+	}
 	srcLang.ExternalScanner = sc
 
 	// Direct RunExternalScanner through the public facade must allocate 0 times.
@@ -604,6 +644,9 @@ func TestPublicExternalScannerHostBridgeConsumerAndCapabilities(t *testing.T) {
 	}
 
 	// Non-contiguous included ranges across the public hostExternalScanner bridge.
+	sawRangeStart = false
+	sawCLookahead = 0
+	sawNonEOF = false
 	p := gts.NewParser(srcLang)
 	p.SetIncludedRanges([]gts.Range{
 		{StartPoint: gts.Point{Column: 3}, EndPoint: gts.Point{Column: 4}, StartByte: 3, EndByte: 4},
@@ -629,6 +672,13 @@ func TestPublicExternalScannerHostBridgeConsumerAndCapabilities(t *testing.T) {
 		if plus := root.Child(1); plus == nil || plus.StartByte() != 8 || plus.EndByte() != 9 {
 			t.Fatalf("ranged external token = %v, want 8..9", plus)
 		}
+	}
+	if checkpointCalls == 0 {
+		t.Fatal("scanmode.CheckpointStatus.CheckpointIncomplete was not invoked across hostExternalScanner")
+	}
+	if !sawRangeStart || !sawNonEOF || sawCLookahead != '#' {
+		t.Fatalf("scanmode lexer probes across hostExternalScanner: rangeStart=%v nonEOF=%v clookahead=%d, want true/true/'#'",
+			sawRangeStart, sawNonEOF, sawCLookahead)
 	}
 
 	// AdaptExternalScannerByExternalOrder remapping an external token to a
@@ -673,6 +723,7 @@ func TestPublicExternalScannerHostBridgeConsumerAndCapabilities(t *testing.T) {
 		t.Fatalf("AdaptExternalScannerByExternalOrder = (%v, %v), want non-nil, true", adaptedScanner, ok)
 	}
 	dstLang.ExternalScanner = adaptedScanner
+	beforeAdaptedCheckpoints := checkpointCalls
 	remappedTree, err := gts.NewParser(dstLang).Parse([]byte("10#20"))
 	if err != nil {
 		t.Fatalf("Parse with remapped public ExternalScanner: %v", err)
@@ -680,6 +731,10 @@ func TestPublicExternalScannerHostBridgeConsumerAndCapabilities(t *testing.T) {
 	defer remappedTree.Release()
 	if root := remappedTree.RootNode(); root == nil || root.HasError() || root.ChildCount() != 3 || root.Child(1).Symbol() != gts.Symbol(3) {
 		t.Fatalf("remapped parse failed: root=%v hasError=%v", root, root != nil && root.HasError())
+	}
+	if checkpointCalls <= beforeAdaptedCheckpoints {
+		t.Fatalf("scanmode.CheckpointStatus.CheckpointIncomplete not invoked through AdaptExternalScannerByExternalOrder (before=%d after=%d)",
+			beforeAdaptedCheckpoints, checkpointCalls)
 	}
 
 	// Real registered external scanner (Python) end-to-end through the public
