@@ -21,38 +21,27 @@ go get github.com/odvcencio/gotreesitter
 
 gotreesitter loads the same parse-table format that tree-sitter's C runtime uses. `ts2go` extracts grammar tables from upstream `parser.c` files, compresses them into binary blobs, and deserializes them on first use. 206 grammars ship in the registry.
 
-The current release is **v0.59.0**. All **206 of 206** built-in grammars now
-parse by default through `ccore`, the certified pure-Go parser core (up from 34
-in v0.58.0, covering 50/50 top-50, 100/100 top-100, and 30/30 Tier 1 grammars).
-Each passed the graduation gate: trees and subtree reuse match the C reference
-runtime, with time and memory at or below the legacy engine. No API call
-changes, though trees for newly certified grammars now match the C runtime where
-v0.58.0's legacy engine did not (see the upgrade notes).
+All **206 of 206** built-in grammars, custom `LoadLanguage` / `grammargen`
+grammars, and caller `TokenSource` streams now parse universally through
+`internal/ccore`, the pure-Go parser core matching tree-sitter's C reference
+runtime (the legacy parser engine has been removed). Every built-in grammar
+passed the graduation gate: trees and subtree reuse match the C reference
+runtime.
 
-Shipped certificates grant **206/206** fresh parse, error recovery, and clean
-incremental reuse (`Fresh`, `Recover`, `Incr`), **118/118** bound external
-scanners (`Scanner`), **141/206** included-range parsing (`Ranges`; the other 65
-fall back to the legacy engine when `SetIncludedRanges` is used), **163/206**
+Shipped certificates grant **206/206** fresh parse, error recovery, clean
+incremental reuse, and included-range parsing (`Fresh`, `Recover`, `Incr`,
+`Ranges`), **118/118** bound external scanners (`Scanner`), **163/206**
 error-tree incremental reuse (`ErrReuse`; the other 43 reparse fresh on edits
 involving syntax errors), and **11/206** native ambiguity forest parsing
-(`Forest`).
+(`Forest`). Uncertified custom languages and modified configurations parse on
+`internal/ccore` and use fresh reparses for incremental edits until certified.
 
-The `ccore` default also holds for the registry helpers (`LangEntry.Parse`,
+The `internal/ccore` engine also serves the registry helpers (`LangEntry.Parse`,
 `ParseContext`, `ParseStrict`, `grammars.ParseFile`, `ParseFilePooled`,
 `LangEntry.NewHighlighter`, and `ParseIncrementalWithTokenSource` with
 registered factories). For `authzed`, `c`, `cpp`, and `java`, certificates carry
 the `table-v1` scan provider so these helpers lex with the grammar's own tables
 and return the same trees as `Parser.Parse`.
-
-To keep the legacy engine for one parser:
-
-```go
-parser := gotreesitter.NewParser(lang)
-parser.SetAdmissionCandidateRoute(false) // applies from the next parse
-```
-
-If you change engines between parses, the first parse on the new engine starts
-fresh. Later parses on that engine can reuse trees it produced.
 
 For editor invalidation, edit the old tree before reparsing. Use
 DiffChangedRanges(oldTree, newTree) for syntax changes. Include

@@ -491,24 +491,23 @@ func (p *Parser) checkDFALexer() error {
 	return nil
 }
 
-func manageTokenSourceLifetime(ts TokenSource) func() {
-	closer, ok := ts.(closeableTokenSource)
-	if !ok {
-		return func() {}
+func closeTokenSource(ts TokenSource) {
+	if closer, ok := ts.(closeableTokenSource); ok {
+		closer.Close()
 	}
-	return closer.Close
 }
 
-func (p *Parser) classifyCoreScanTokenSource(source []byte, ts TokenSource, factory TokenSourceFactory) (_ TokenSource, _ TokenSourceFactory, marked, qualified bool) {
+func (p *Parser) classifyCoreScanTokenSource(source []byte, ts TokenSource, factory TokenSourceFactory) (_ TokenSource, _ TokenSourceFactory, marked, qualified bool, err error) {
 	t, ok := ts.(*coreScanTokenSource)
 	if !ok || t == nil {
-		return ts, unwrapCoreScanFactory(factory), false, false
+		return ts, unwrapCoreScanFactory(factory), false, false, nil
 	}
 	factory = unwrapCoreScanFactory(factory)
 	if t.lang != p.language || !sameSourceBytes(t.src, source) {
-		return t.fallback, factory, false, false
+		return t.fallback, factory, false, false, nil
 	}
-	return t.fallback, factory, true, p.ccoreTableProviderQualified()
+	q, err := p.ccoreTableProviderQualifiedErr()
+	return t.fallback, factory, true, q, err
 }
 
 // Parse tokenizes and parses source using the built-in DFA lexer, returning
@@ -613,11 +612,13 @@ func (p *Parser) parseWithTokenSource(source []byte, ts TokenSource) (*Tree, err
 	if ts == nil {
 		return nil, ErrNoTokenSource
 	}
-	ts, _, marked, qualified := p.classifyCoreScanTokenSource(source, ts, nil)
+	defer closeTokenSource(ts)
+	ts, _, marked, qualified, err := p.classifyCoreScanTokenSource(source, ts, nil)
+	if err != nil {
+		return nil, err
+	}
 	endBudget := p.enterParseBudget()
 	defer endBudget()
-	releaseTS := manageTokenSourceLifetime(ts)
-	defer releaseTS()
 	if qualified {
 		if tree, ok, err := p.ccoreFullParseProviderErr(source, ccoreTableProvider); ok || err != nil {
 			return tree, err
@@ -677,8 +678,14 @@ func (p *Parser) ParseIncremental(source []byte, oldTree *Tree) (*Tree, error) {
 	if err := p.checkLanguageCompatible(); err != nil {
 		return nil, err
 	}
-	if canReuseUnchangedTree(source, oldTree, p.language, p.included) && p.ccoreUnchangedTreeAllowed(oldTree, true) {
-		return oldTree.retainUnchangedIncrementalResult(), nil
+	if canReuseUnchangedTree(source, oldTree, p.language, p.included) {
+		allowed, err := p.ccoreUnchangedTreeAllowed(oldTree, true)
+		if err != nil {
+			return nil, err
+		}
+		if allowed {
+			return oldTree.retainUnchangedIncrementalResult(), nil
+		}
 	}
 	return p.parseIncrementalChangedSource(source, oldTree)
 }
@@ -687,8 +694,14 @@ func (p *Parser) parseIncremental(source []byte, oldTree *Tree) (*Tree, error) {
 	if err := p.checkLanguageCompatible(); err != nil {
 		return nil, err
 	}
-	if canReuseUnchangedTree(source, oldTree, p.language, p.included) && p.ccoreUnchangedTreeAllowed(oldTree, true) {
-		return oldTree.retainUnchangedIncrementalResult(), nil
+	if canReuseUnchangedTree(source, oldTree, p.language, p.included) {
+		allowed, err := p.ccoreUnchangedTreeAllowed(oldTree, true)
+		if err != nil {
+			return nil, err
+		}
+		if allowed {
+			return oldTree.retainUnchangedIncrementalResult(), nil
+		}
 	}
 	return p.parseIncrementalChangedSource(source, oldTree)
 }
@@ -788,17 +801,21 @@ func (p *Parser) parseIncrementalWithTokenSource(source []byte, oldTree *Tree, t
 	if ts == nil {
 		return nil, ErrNoTokenSource
 	}
-	ts, _, marked, qualified := p.classifyCoreScanTokenSource(source, ts, nil)
+	defer closeTokenSource(ts)
+	ts, _, marked, qualified, err := p.classifyCoreScanTokenSource(source, ts, nil)
+	if err != nil {
+		return nil, err
+	}
 	operationBudget := p.beginParseOperationBudget()
 	defer p.endParseOperationBudget(operationBudget)
-	releaseTS := manageTokenSourceLifetime(ts)
-	defer releaseTS()
-	kind := ccoreSourceStream
-	if qualified {
-		kind = ccoreSourceProvider
-	}
-	if canReuseUnchangedTree(source, oldTree, p.language, p.included) && p.ccoreUnchangedTreeAllowedFor(oldTree, kind) {
-		return oldTree.retainUnchangedIncrementalResult(), nil
+	if qualified && canReuseUnchangedTree(source, oldTree, p.language, p.included) {
+		allowed, err := p.ccoreUnchangedTreeAllowedFor(oldTree, ccoreSourceProvider)
+		if err != nil {
+			return nil, err
+		}
+		if allowed {
+			return oldTree.retainUnchangedIncrementalResult(), nil
+		}
 	}
 	endBudget := p.enterParseBudget()
 	defer endBudget()
@@ -870,8 +887,14 @@ func (p *Parser) ParseIncrementalProfiled(source []byte, oldTree *Tree) (*Tree, 
 	if err := p.checkLanguageCompatible(); err != nil {
 		return nil, IncrementalParseProfile{}, err
 	}
-	if canReuseUnchangedTree(source, oldTree, p.language, p.included) && p.ccoreUnchangedTreeAllowed(oldTree, true) {
-		return oldTree.retainUnchangedIncrementalResult(), IncrementalParseProfile{}, nil
+	if canReuseUnchangedTree(source, oldTree, p.language, p.included) {
+		allowed, err := p.ccoreUnchangedTreeAllowed(oldTree, true)
+		if err != nil {
+			return nil, IncrementalParseProfile{}, err
+		}
+		if allowed {
+			return oldTree.retainUnchangedIncrementalResult(), IncrementalParseProfile{}, nil
+		}
 	}
 	return p.parseIncrementalProfiledChangedSource(source, oldTree)
 }
@@ -880,8 +903,14 @@ func (p *Parser) parseIncrementalProfiled(source []byte, oldTree *Tree) (*Tree, 
 	if err := p.checkLanguageCompatible(); err != nil {
 		return nil, IncrementalParseProfile{}, err
 	}
-	if canReuseUnchangedTree(source, oldTree, p.language, p.included) && p.ccoreUnchangedTreeAllowed(oldTree, true) {
-		return oldTree.retainUnchangedIncrementalResult(), IncrementalParseProfile{}, nil
+	if canReuseUnchangedTree(source, oldTree, p.language, p.included) {
+		allowed, err := p.ccoreUnchangedTreeAllowed(oldTree, true)
+		if err != nil {
+			return nil, IncrementalParseProfile{}, err
+		}
+		if allowed {
+			return oldTree.retainUnchangedIncrementalResult(), IncrementalParseProfile{}, nil
+		}
 	}
 	return p.parseIncrementalProfiledChangedSource(source, oldTree)
 }
@@ -922,17 +951,21 @@ func (p *Parser) parseIncrementalWithTokenSourceProfiled(source []byte, oldTree 
 	if ts == nil {
 		return nil, IncrementalParseProfile{}, ErrNoTokenSource
 	}
-	ts, _, marked, qualified := p.classifyCoreScanTokenSource(source, ts, nil)
+	defer closeTokenSource(ts)
+	ts, _, marked, qualified, err := p.classifyCoreScanTokenSource(source, ts, nil)
+	if err != nil {
+		return nil, IncrementalParseProfile{}, err
+	}
 	operationBudget := p.beginParseOperationBudget()
 	defer p.endParseOperationBudget(operationBudget)
-	releaseTS := manageTokenSourceLifetime(ts)
-	defer releaseTS()
-	kind := ccoreSourceStream
-	if qualified {
-		kind = ccoreSourceProvider
-	}
-	if canReuseUnchangedTree(source, oldTree, p.language, p.included) && p.ccoreUnchangedTreeAllowedFor(oldTree, kind) {
-		return oldTree.retainUnchangedIncrementalResult(), IncrementalParseProfile{}, nil
+	if qualified && canReuseUnchangedTree(source, oldTree, p.language, p.included) {
+		allowed, err := p.ccoreUnchangedTreeAllowedFor(oldTree, ccoreSourceProvider)
+		if err != nil {
+			return nil, IncrementalParseProfile{}, err
+		}
+		if allowed {
+			return oldTree.retainUnchangedIncrementalResult(), IncrementalParseProfile{}, nil
+		}
 	}
 	endBudget := p.enterParseBudget()
 	defer endBudget()

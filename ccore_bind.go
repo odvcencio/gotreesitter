@@ -42,7 +42,10 @@ var ccoreTablesMu sync.Mutex
 
 type ccoreBinding struct{ _ byte }
 
-var errCcoreBindNotReady = errors.New("ccore: parser bind did not complete")
+var (
+	errCcoreBindNotReady = errors.New("ccore: parser bind did not complete")
+	errCcoreScannerProbe = errors.New("gotreesitter: external scanner probe panic")
+)
 
 type ccoreLanguageTables struct {
 	token             *ccoreBinding
@@ -53,6 +56,7 @@ type ccoreLanguageTables struct {
 	streamBase        *ccore.Tables
 	streamPool        sync.Pool
 	streamBindErr     error
+	scannerValidated  atomic.Bool
 	rootOnly          []string
 	conv              *ccoreConvTables
 	pool              sync.Pool
@@ -558,26 +562,36 @@ func ccoreNodeTablesForLocked(lang *Language, c *ccoreLanguageTables) *ccore.Nod
 	return t
 }
 
+// ccoreBuildConfig constructs a ccore.Config with a fresh per-parser scanner
+// hook. When tables declare external symbols without an attached scanner, it
+// installs ccoreNoopScannerHook matching C tree-sitter (C/parser.c:653).
+func ccoreBuildConfig(tables *ccore.Tables, nodes *ccore.NodeTables, scanner ExternalScanner) (ccore.Config, error) {
+	cfg := ccore.Config{Tables: tables, Nodes: nodes}
+	if scanner != nil {
+		sc, err := newCcoreExtScanner(scanner)
+		if err != nil {
+			return ccore.Config{}, err
+		}
+		cfg.Scanner = sc.hook()
+	} else if tables != nil && len(tables.ExternalSymbols) > 0 {
+		cfg.Scanner = ccoreNoopScannerHook()
+	}
+	return cfg, nil
+}
+
 // ccoreConfig returns the ccore configuration of a language. Each call gets
 // its own scanner hook, so that parsers do not share scanner state.
 func ccoreConfig(lang *Language) (ccore.Config, error) {
-	cfg, scanner, reason := func() (ccore.Config, ExternalScanner, string) {
+	tables, nodes, scanner, reason := func() (*ccore.Tables, *ccore.NodeTables, ExternalScanner, string) {
 		ccoreTablesMu.Lock()
 		defer ccoreTablesMu.Unlock()
 		c := ccoreLanguageTablesForLocked(lang)
-		return ccore.Config{Tables: c.base, Nodes: ccoreNodeTablesForLocked(lang, c)}, c.scanner, c.scannerError
+		return c.base, ccoreNodeTablesForLocked(lang, c), c.scanner, c.scannerError
 	}()
 	if reason != "" {
 		return ccore.Config{}, errors.New(reason)
 	}
-	if scanner != nil {
-		a, err := newCcoreExtScanner(scanner)
-		if err != nil {
-			return ccore.Config{}, err
-		}
-		cfg.Scanner = a.hook()
-	}
-	return cfg, nil
+	return ccoreBuildConfig(tables, nodes, scanner)
 }
 
 // ccoreBindConfig is bind.Adapter.Config.
@@ -618,7 +632,7 @@ func ccoreBindCheckTables(lang any) (checked, differ int, err error) {
 
 func init() {
 	ccoreViewsOn.Store(true)
-	bind.Register(bind.Adapter{Config: ccoreBindConfig, ConfigHash: ccoreBindConfigHash, CheckTables: ccoreBindCheckTables, RouteCounters: ccoreRouteCounters, CompactRecords: ccoreCompactRecords, IncrFallbacks: ccoreRouteIncrFallbacks, RouteNanos: ccoreRouteNanos, RouteLimits: ccoreRouteLimits, RootOnlyFields: ccoreBindRootOnlyFields, ViewsOn: ccoreSetViewsOn, ViewCounters: ccoreViewCounters})
+	bind.Register(bind.Adapter{Config: ccoreBindConfig, ConfigHash: ccoreBindConfigHash, CheckTables: ccoreBindCheckTables, RouteCounters: ccoreRouteCounters, CreatedRecords: ccoreRouteCreatedRecords, CompactRecords: ccoreCompactRecords, IncrFallbacks: ccoreRouteIncrFallbacks, RouteNanos: ccoreRouteNanos, RouteLimits: ccoreRouteLimits, RootOnlyFields: ccoreBindRootOnlyFields, ViewsOn: ccoreSetViewsOn, ViewCounters: ccoreViewCounters})
 	diag.RegisterParserHook(func(parser any, profile *diag.AmbiguityProfile) {
 		if p, ok := parser.(*Parser); ok && p != nil {
 			p.ambiguityProfile = profile
@@ -1050,14 +1064,17 @@ var ccoreDeclineNames = [ccoreDeclCount]string{
 }
 
 var (
-	ccoreDeclines    [ccoreDeclCount]atomic.Int64
-	ccoreServedFresh atomic.Int64
+	ccoreDeclines       [ccoreDeclCount]atomic.Int64
+	ccoreServedFresh    atomic.Int64
+	ccoreCreatedRecords atomic.Int64
 	// Scans that a provider answered for the core, summed over the requests it served.
 	ccoreProviderScans atomic.Int64
 	// Nanoseconds spent in the core parse and in the conversion (read by the
 	// timing test through export_test.go).
 	ccoreParseNanos, ccoreConvertNanos, ccoreEditNanos, ccoreCheckNanos atomic.Int64
 )
+
+func ccoreRouteCreatedRecords() int64 { return ccoreCreatedRecords.Load() }
 
 func ccoreDecline(reason int) { ccoreDeclines[reason].Add(1) }
 
@@ -1226,6 +1243,9 @@ func (p *Parser) ccoreAdmitQuietForErr(forStream bool) (ccoreAdmission, int, boo
 		return a, ccoreDeclNoBinding, false, st.err
 	}
 	if err := st.checkBind(lang, forStream); err != nil {
+		if errors.Is(err, errCcoreScannerProbe) {
+			return a, ccoreDeclPanic, false, err
+		}
 		return a, ccoreDeclNoBinding, false, err
 	}
 	a.st = st
@@ -1233,6 +1253,8 @@ func (p *Parser) ccoreAdmitQuietForErr(forStream bool) (ccoreAdmission, int, boo
 	rootBad, scannerBad, configBad := false, false, false
 	if hasCert {
 		switch {
+		case st.scannerPresent && !st.scannerRegistered:
+			scannerBad = true
 		case ccoreScannerType(lang.ExternalScanner) != cert.Scanner:
 			scannerBad = true
 		case st.configHash != cert.Config:
@@ -1264,10 +1286,10 @@ func (p *Parser) ccoreAdmitQuietForErr(forStream bool) (ccoreAdmission, int, boo
 	}
 	if have == 0 && tcert == nil {
 		// All languages (built-in, custom, grammargen, hand-built, and modified
-		// copies) run on internal/ccore (Q1). Uncertified/modified languages
-		// keep ErrReuse off so error-tree reparses fall back safely to core:fresh (D8),
-		// and use ordinary C incremental reuse (no uncertified token-stable shortcut).
-		have = ccoreModeFresh | ccoreModeRecover | ccoreModeScan | ccoreModeIncr | ccoreModeRanges
+		// copies) run on internal/ccore (Q1). Without a certificate proving the
+		// incremental reuse invariant (D8), Incr and ErrReuse stay off so
+		// incremental edits fall back safely to core:fresh (incr_not_certified).
+		have = ccoreModeFresh | ccoreModeRecover | ccoreModeScan | ccoreModeRanges
 		a.shortcut = certified.ShortcutOrdinary
 	}
 	if have == 0 {
@@ -1321,9 +1343,22 @@ func (p *Parser) ccoreAdmitProviderForErr(id string, forStream bool) (ccoreAdmis
 // certificate lists it.
 const ccoreTableProvider = ccore.TableScanID
 
-// ccoreTableProviderQualified is ccoreProviderQualified for the table-backed provider.
-func (p *Parser) ccoreTableProviderQualified() bool {
-	return p.ccoreProviderQualified(ccoreTableProvider)
+// ccoreTableProviderQualifiedErr reports whether the core can serve a request
+// carrying ccoreTableProvider, propagating scanner probe panics and scanner
+// refusals immediately instead of swallowing them for retry.
+func (p *Parser) ccoreTableProviderQualifiedErr() (bool, error) {
+	if !p.ccoreRouteEnabled() {
+		return false, nil
+	}
+	a, reason, ok, err := p.ccoreAdmitQuietForErr(false)
+	if !ok {
+		if reason == ccoreDeclPanic || reason == ccoreDeclScannerRefused {
+			ccoreDecline(reason)
+			return false, err
+		}
+		return false, nil
+	}
+	return a.grants(ccoreTableProvider), nil
 }
 
 // ccoreProviderQualified reports whether the core would serve a request that
@@ -1378,34 +1413,26 @@ func buildCcoreStreamFallbackTables(base *ccore.Tables, dropExternal bool) *ccor
 	return &sb
 }
 
-// checkBind validates once per language binding whether ccore.NewParser accepts
-// st.base (and, when a minimal hand-built language omits DFA lex tables,
-// whether a stream-only binding succeeds). Keeping the first validated parser
-// in the pool avoids duplicate setup work on the first parse.
-func (st *ccoreLanguageTables) checkBind(lang *Language, forStream bool) error {
+// validateTables validates pure immutable language tables once per binding
+// inside bindOnce.Do without invoking any user scanner callbacks (so a
+// re-entrant or panicking scanner Create/Destroy can neither deadlock nor
+// poison bindOnce).
+func (st *ccoreLanguageTables) validateTables(lang *Language) {
 	st.bindOnce.Do(func() {
 		st.bindErr = errCcoreBindNotReady
 		st.streamBindErr = errCcoreBindNotReady
 		nodes := ccoreNodeTablesForBinding(lang, st)
 		cfg := ccore.Config{Tables: st.base, Nodes: nodes}
-		var realScanner ccore.ExtScanner
-		if st.scanner != nil {
-			sc, err := newCcoreExtScanner(st.scanner)
-			if err != nil {
-				st.bindErr = err
-				st.streamBindErr = err
-				return
-			}
-			realScanner = sc.hook()
-			cfg.Scanner = realScanner
-		} else if len(st.base.ExternalSymbols) > 0 {
+		if len(st.base.ExternalSymbols) > 0 {
 			cfg.Scanner = ccoreNoopScannerHook()
 		}
 		cp, err := ccore.NewParser(cfg)
 		if err == nil {
 			st.bindErr = nil
 			st.streamBindErr = nil
-			st.pool.Put(cp)
+			if st.scanner == nil {
+				st.pool.Put(cp)
+			}
 			return
 		}
 		st.bindErr = err
@@ -1417,17 +1444,71 @@ func (st *ccoreLanguageTables) checkBind(lang *Language, forStream bool) error {
 		if sb == nil {
 			return
 		}
-		scfg := ccore.Config{Tables: sb, Nodes: nodes, Scanner: realScanner}
+		scfg := ccore.Config{Tables: sb, Nodes: nodes}
+		if len(sb.ExternalSymbols) > 0 {
+			scfg.Scanner = ccoreNoopScannerHook()
+		}
 		if scp, serr := ccore.NewParser(scfg); serr == nil {
 			st.streamBase = sb
 			st.streamBindErr = nil
-			st.streamPool.Put(scp)
+			if st.scanner == nil {
+				st.streamPool.Put(scp)
+			}
 		}
 	})
-	if forStream {
-		return st.streamBindErr
+}
+
+// probeScanner runs the one-time user scanner probe outside bindOnce.Do with
+// panic recovery so a panicking Create/Destroy callback never escapes public
+// parse entry points (including pre-reparse unchanged checks and table-v1
+// classification) or poisons table initialization.
+func (st *ccoreLanguageTables) probeScanner(lang *Language, tables *ccore.Tables) (cp *ccore.Parser, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			cp = nil
+			err = fmt.Errorf("%w: %v", errCcoreScannerProbe, r)
+		}
+	}()
+	cfg, err := ccoreBuildConfig(tables, ccoreNodeTablesForBinding(lang, st), st.scanner)
+	if err != nil {
+		return nil, err
 	}
-	return st.bindErr
+	return ccore.NewParser(cfg)
+}
+
+// checkBind validates immutable tables once per language binding and probes
+// user external scanners outside bindOnce.Do so panics or synchronous re-entry
+// in scanner callbacks never poison or deadlock table initialization.
+func (st *ccoreLanguageTables) checkBind(lang *Language, forStream bool) error {
+	st.validateTables(lang)
+	var tables *ccore.Tables
+	if forStream {
+		if st.streamBindErr != nil {
+			return st.streamBindErr
+		}
+		tables = st.streamBase
+		if tables == nil {
+			tables = st.base
+		}
+	} else {
+		if st.bindErr != nil {
+			return st.bindErr
+		}
+		tables = st.base
+	}
+	if st.scanner != nil && !st.scannerValidated.Load() {
+		cp, err := st.probeScanner(lang, tables)
+		if err != nil {
+			return err
+		}
+		if forStream && st.streamBase != nil {
+			st.streamPool.Put(cp)
+		} else {
+			st.pool.Put(cp)
+		}
+		st.scannerValidated.Store(true)
+	}
+	return nil
 }
 
 // ccoreParser takes a core parser of the language from its pool. Each public
@@ -1437,15 +1518,9 @@ func (st *ccoreLanguageTables) get(lang *Language) (*ccore.Parser, error) {
 	if cp, ok := st.pool.Get().(*ccore.Parser); ok {
 		return cp, nil
 	}
-	cfg := ccore.Config{Tables: st.base, Nodes: ccoreNodeTablesForBinding(lang, st)}
-	if st.scanner != nil {
-		sc, err := newCcoreExtScanner(st.scanner)
-		if err != nil {
-			return nil, err
-		}
-		cfg.Scanner = sc.hook()
-	} else if len(st.base.ExternalSymbols) > 0 {
-		cfg.Scanner = ccoreNoopScannerHook()
+	cfg, err := ccoreBuildConfig(st.base, ccoreNodeTablesForBinding(lang, st), st.scanner)
+	if err != nil {
+		return nil, err
 	}
 	return ccore.NewParser(cfg)
 }
@@ -1457,13 +1532,9 @@ func (st *ccoreLanguageTables) getForStream(lang *Language) (*ccore.Parser, erro
 	if cp, ok := st.streamPool.Get().(*ccore.Parser); ok {
 		return cp, nil
 	}
-	cfg := ccore.Config{Tables: st.streamBase, Nodes: ccoreNodeTablesForBinding(lang, st)}
-	if st.scanner != nil {
-		sc, err := newCcoreExtScanner(st.scanner)
-		if err != nil {
-			return nil, err
-		}
-		cfg.Scanner = sc.hook()
+	cfg, err := ccoreBuildConfig(st.streamBase, ccoreNodeTablesForBinding(lang, st), st.scanner)
+	if err != nil {
+		return nil, err
 	}
 	return ccore.NewParser(cfg)
 }
@@ -3012,6 +3083,7 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 	}
 	t1 := nowNanos()
 	ccoreParseNanos.Add(t1 - t0)
+	ccoreCreatedRecords.Add(int64(cp.CreatedRecords()))
 	retained := false // the public tree keeps ct; every other exit releases it
 	defer func() {
 		if ct != nil && !retained {
@@ -3288,7 +3360,7 @@ func (p *Parser) ccoreFullParseStreamErr(source []byte, ts TokenSource) (tree *T
 }
 
 // ccoreUnchangedTreeAllowed is the full decision for a reparse without edits.
-func (p *Parser) ccoreUnchangedTreeAllowed(oldTree *Tree, usingProductionDFA bool) bool {
+func (p *Parser) ccoreUnchangedTreeAllowed(oldTree *Tree, usingProductionDFA bool) (bool, error) {
 	if usingProductionDFA {
 		return p.ccoreUnchangedTreeAllowedFor(oldTree, ccoreSourceDFA)
 	}
@@ -3296,28 +3368,35 @@ func (p *Parser) ccoreUnchangedTreeAllowed(oldTree *Tree, usingProductionDFA boo
 }
 
 // ccoreUnchangedTreeAllowedFor is ccoreUnchangedTreeAllowed for a kind of token producer.
-func (p *Parser) ccoreUnchangedTreeAllowedFor(oldTree *Tree, kind ccoreSource) bool {
+func (p *Parser) ccoreUnchangedTreeAllowedFor(oldTree *Tree, kind ccoreSource) (bool, error) {
+	if kind == ccoreSourceStream {
+		return false, nil
+	}
 	if oldTree != nil && oldTree.rawParseStoppedEarly() {
-		return false
+		return false, nil
 	}
 	st := oldTree.ccoreStateOf()
-	if st == nil {
-		return false
+	if st == nil || st.fromStream {
+		return false, nil
 	}
-	adm, _, ok := p.ccoreAdmitQuietFor(kind == ccoreSourceStream)
+	adm, reason, ok, err := p.ccoreAdmitQuietForErr(false)
 	if !ok {
-		return false
+		if reason == ccoreDeclPanic || reason == ccoreDeclScannerRefused {
+			ccoreDecline(reason)
+			return false, err
+		}
+		return false, nil
+	}
+	if adm.st.scannerPresent && !adm.st.scannerRegistered {
+		return false, nil
 	}
 	if st.binding != adm.binding {
-		return false
-	}
-	if kind == ccoreSourceStream && !st.fromStream {
-		return false
+		return false, nil
 	}
 	if len(p.included) > 0 && (st.ct == nil || !slices.Equal(st.ct.IncludedRanges(), p.ccoreIncludedRanges())) {
-		return false
+		return false, nil
 	}
-	return true
+	return true, nil
 }
 
 // ccoreParseCore parses with an optional old core tree.
@@ -3474,7 +3553,7 @@ func (p *Parser) ccoreOldFor(adm ccoreAdmission, old *Tree, source []byte) (*cco
 	if p.parseWorkLimits.configured() {
 		return nil, ccoreIncrWorkLimits
 	}
-	if adm.modes&certified.Incr == 0 {
+	if adm.modes&certified.Incr == 0 || (adm.st.scannerPresent && !adm.st.scannerRegistered) {
 		return nil, ccoreIncrNotCertified
 	}
 	if old == nil || old.released {

@@ -1227,3 +1227,71 @@ func TestCcoreCustomScannerEqualAndTablesMuPanicSafety(t *testing.T) {
 		t.Fatal("ccoreAdmitQuiet failed after recovered panic inside ccoreTablesMu")
 	}
 }
+
+type noopMatchScanner struct {
+	sym Symbol
+}
+
+func (noopMatchScanner) Create() any               { return nil }
+func (noopMatchScanner) Destroy(any)               {}
+func (noopMatchScanner) Serialize(any, []byte) int { return 0 }
+func (noopMatchScanner) Deserialize(any, []byte)   {}
+func (s noopMatchScanner) Scan(_ any, l *ExternalLexer, valid []bool) bool {
+	if len(valid) > 0 && valid[0] && l.Lookahead() == 'x' {
+		l.Advance(false)
+		l.MarkEnd()
+		l.SetResultSymbol(s.sym)
+		return true
+	}
+	return false
+}
+
+// TestCcoreExtScannerClearsLexerSourceOnCloseAndPanic verifies that
+// ccoreExtScanner clears its embedded ExternalLexer (dropping any reference to
+// the document backing array and included-range cursor) after every scan,
+// close, and panic path.
+func TestCcoreExtScannerClearsLexerSourceOnCloseAndPanic(t *testing.T) {
+	a, err := newCcoreExtScanner(noopMatchScanner{sym: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := []byte("x")
+	var out ccore.ExtScan
+	if !a.scan(doc, 0, 0, 0, nil, []bool{true}, make([]byte, 16), &out) {
+		t.Fatal("expected noopMatchScanner to match 'x'")
+	}
+	if a.el.source != nil || a.el.rangeCursor != nil || !reflect.ValueOf(a.rangeCursor).IsZero() {
+		t.Fatalf("after scan: el.source=%v el.rangeCursor=%v rangeCursorZero=%v, want all zero",
+			a.el.source != nil, a.el.rangeCursor != nil, reflect.ValueOf(a.rangeCursor).IsZero())
+	}
+
+	// Simulate an unreleased source directly in a.el and verify close() clears it
+	// even when !a.live.
+	a.close()
+	a.el.reset(doc, 0, 0, 0)
+	a.close()
+	if a.el.source != nil || a.el.rangeCursor != nil || !reflect.ValueOf(a.rangeCursor).IsZero() {
+		t.Fatalf("after close(!live): el.source=%v el.rangeCursor=%v, want cleared",
+			a.el.source != nil, a.el.rangeCursor != nil)
+	}
+
+	// Verify panic in Scan + panic in Destroy still clears a.el before unwinding.
+	destroyed, armed := new(int), new(bool)
+	panicHook, err := newCcoreExtScanner(destroyPanicScanner{destroyed: destroyed, armed: armed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	*destroyed, *armed = 0, true
+	var recovered any
+	func() {
+		defer func() { recovered = recover() }()
+		panicHook.scan(doc, 0, 0, 0, nil, []bool{true}, make([]byte, 16), &out)
+	}()
+	if recovered != "destroy failure" {
+		t.Fatalf("recovered %v, want %q", recovered, "destroy failure")
+	}
+	if panicHook.el.source != nil || panicHook.el.rangeCursor != nil || !reflect.ValueOf(panicHook.rangeCursor).IsZero() {
+		t.Fatalf("after panic: el.source=%v el.rangeCursor=%v, want cleared",
+			panicHook.el.source != nil, panicHook.el.rangeCursor != nil)
+	}
+}
