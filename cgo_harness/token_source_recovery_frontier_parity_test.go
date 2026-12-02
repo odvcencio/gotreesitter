@@ -181,7 +181,8 @@ func TestTokenSourceRecoveryFrontierMatchesFreshC(t *testing.T) {
 				defer fresh.Release()
 				assertLockedCTreeExactWithErrors(t, "fresh", fresh, lang, cAfter)
 				assertLockedCTreeExactWithErrors(t, "incremental", next, lang, cAfter)
-				if mode == "token_source_no_rebuilder" || mode == "profiled_no_rebuilder" || mode == "options_no_rebuilder" {
+				unmarkedStream := mode == "token_source_no_rebuilder" || mode == "profiled_no_rebuilder" || mode == "options_no_rebuilder"
+				if unmarkedStream {
 					unrebuildableFresh, err := p.ParseWithTokenSource(after, newCSourceWithoutRebuilder(t, after, lang))
 					if err != nil {
 						t.Fatal(err)
@@ -201,8 +202,24 @@ func TestTokenSourceRecoveryFrontierMatchesFreshC(t *testing.T) {
 				if root.EndByte() != uint32(len(after)) || root.IsError() && !root.HasError() {
 					t.Fatal("incremental tree violates coverage or ERROR-root reporting")
 				}
+				noEditBase := next
+				if unmarkedStream {
+					// An unmarked custom TokenSource produces a stream tree that must
+					// not satisfy a DFA no-edit request; switching to DFA reparses
+					// cleanly, and a subsequent DFA no-edit reparse allocates nothing.
+					dfaTree, err := p.ParseIncremental(after, next)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer dfaTree.Release()
+					if dfaTree == next {
+						t.Fatal("unmarked stream tree must not satisfy DFA no-edit reparse")
+					}
+					assertLockedCTreeExactWithErrors(t, "stream-to-dfa", dfaTree, lang, cAfter)
+					noEditBase = dfaTree
+				}
 				allocs := testing.AllocsPerRun(5, func() {
-					unchanged, err := p.ParseIncremental(after, next)
+					unchanged, err := p.ParseIncremental(after, noEditBase)
 					if err != nil {
 						t.Fatal(err)
 					}
