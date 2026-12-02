@@ -349,7 +349,21 @@ func TestAssemblePreservesCloseBlockWhenSoleLookahead(t *testing.T) {
 			continue
 		}
 		if lang.ExternalLexStates[extRow][closeIdx] {
-			// Check whether this state reduces _blank_line_newline on _close_block.
+			// Verify this state has _close_block as its sole terminal lookahead
+			// and reduces _blank_line_newline on _close_block.
+			soleLookahead := true
+			for tok := uint32(0); tok < lang.TokenCount; tok++ {
+				if tok == uint32(closeSym) {
+					continue
+				}
+				if lookupTestAction(lang, state, gotreesitter.Symbol(tok)) != 0 {
+					soleLookahead = false
+					break
+				}
+			}
+			if !soleLookahead {
+				continue
+			}
 			if actIdx := lookupTestAction(lang, state, closeSym); actIdx != 0 {
 				for _, act := range lang.ParseActions[actIdx].Actions {
 					if act.Type == gotreesitter.ParseActionReduce &&
