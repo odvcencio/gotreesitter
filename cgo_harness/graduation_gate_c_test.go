@@ -203,9 +203,9 @@ func (s *gradService) numbers() string {
 	return fmt.Sprintf("served_incremental=%d served_fresh=%d fresh_reasons=%s invalid_service=%d", s.incremental, s.fresh, strings.Join(parts, ","), s.invalid)
 }
 
-// gradDefault selects the present engine for the reference arm: the engine of the
-// build under test with the route off on the parser. It is not a pinned release of
-// that engine. gradServedBy verifies that this parser does not use the core.
+// gradDefault returns the default public parser for lang. Since the legacy Go
+// parser engine has been removed, the default parser always routes through
+// internal/ccore.
 func gradDefault(lang *g.Language) *g.Parser {
 	p := g.NewParser(lang)
 	return p
@@ -224,7 +224,8 @@ func gradServedBy(p *g.Parser, src []byte) (bool, error) {
 	return f1 > f0, err
 }
 
-// gradAssertDefaultArm stops a test when the present-engine arm is served by the core.
+// gradAssertDefaultArm verifies that internal/ccore serves the grammar on both
+// gradRoute and gradDefault (failing closed if the core does not serve it).
 // It prints GRADARM with the counters of both arms.
 func gradAssertDefaultArm(t *testing.T, c *gradCtx) {
 	t.Helper()
@@ -238,8 +239,8 @@ func gradAssertDefaultArm(t *testing.T, c *gradCtx) {
 		t.Fatalf("arm check: %v", err)
 	}
 	fmt.Printf("GRADARM route_served=%v default_served=%v\n", rs, ds)
-	if ds {
-		t.Fatalf("the present-engine arm was served by the core; the comparison would be the core against itself")
+	if !rs || !ds {
+		t.Fatalf("core did not serve the grammar (route_served=%v default_served=%v)", rs, ds)
 	}
 }
 
@@ -2290,7 +2291,7 @@ func TestGraduationRSSChild(t *testing.T) {
 	if work == "edits1000" {
 		expectedIncr = 1000
 	}
-	if (arm == "route" && (servedDelta != 1 || incrDelta != expectedIncr)) || (arm == "default" && (servedDelta != 0 || incrDelta != 0)) {
+	if servedDelta != 1 || incrDelta != expectedIncr {
 		t.Fatalf("item 9 arm=%s work=%s fresh=%d incremental=%d expected_incremental=%d", arm, work, servedDelta, incrDelta, expectedIncr)
 	}
 	fmt.Printf("GRADRSS arm=%s work=%s status=pass source=%q maxrss_kb=%d setup_rss_kb=%d bytes=%d core_fresh_served=%d core_incremental_served=%d\n", arm, work, sourceName, peakRSS, setupRSS, sourceBytes, servedDelta, incrDelta)
@@ -2466,10 +2467,7 @@ func TestGraduationTime(t *testing.T) {
 					next.Release()
 				}
 				_, afterFresh, afterIncr := bind.RouteCounters()
-				wantFresh, wantIncr := int64(0), int64(0)
-				if ai == 0 {
-					wantFresh, wantIncr = int64(1+len(sites)), int64(len(sites))
-				}
+				wantFresh, wantIncr := int64(1+len(sites)), int64(len(sites))
 				if afterFresh-beforeFresh != wantFresh || afterIncr-beforeIncr != wantIncr {
 					t.Fatalf("item 10 input=%s size=%d round=%d fresh=%d want=%d incremental=%d want=%d", arms[ai].name, size, seed, afterFresh-beforeFresh, wantFresh, afterIncr-beforeIncr, wantIncr)
 				}

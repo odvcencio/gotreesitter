@@ -1,7 +1,9 @@
 name: cross-platform-smoke
 
 # Nightly focused checks for all six v1 platforms. Native jobs run vet and
-# short tests for grammars, internal, and grep. WASI runs a smaller suite.
+# short tests for the root package, grammars, internal, and grep. WASI builds
+# every package and runs focused tests for the root facade, core, query,
+# scanner, and helper packages.
 
 on:
   schedule:
@@ -53,11 +55,11 @@ jobs:
 
       - name: Vet
         shell: bash
-        run: go vet ./grammars/... ./internal/... ./grep
+        run: go vet . ./grammars/... ./internal/... ./grep
 
       - name: Test
         shell: bash
-        run: go test -short -count=1 -p 2 ./grammars/... ./internal/... ./grep
+        run: go test -short -count=1 -p 2 . ./grammars/... ./internal/... ./grep
 
   wasip1:
     runs-on: ubuntu-24.04
@@ -82,7 +84,7 @@ jobs:
       - name: Install wazero
         run: go install "github.com/tetratelabs/wazero/cmd/wazero@${WAZERO_VERSION}"
 
-      - name: Test small packages under wazero
+      - name: Test focused packages under wazero
         env:
           GOOS: wasip1
           GOARCH: wasm
@@ -93,4 +95,9 @@ jobs:
           wasm_exec="$(go env GOROOT)/lib/wasm/go_wasip1_wasm_exec"
           [ -x "$wasm_exec" ] || wasm_exec="$(go env GOROOT)/misc/wasm/go_wasip1_wasm_exec"
           go test -short -count=1 -exec "$wasm_exec" \
+            . ./internal/scanner ./internal/query \
             ./internal/luapattern ./internal/syntaxfacts ./internal/benchorder
+          # TestChangedRangesInvisibleRootTerminates spawns a subprocess via
+          # os/exec, which wasip1 does not implement.
+          go test -short -count=1 -exec "$wasm_exec" \
+            -skip '^TestChangedRangesInvisibleRootTerminates$' ./internal/ccore

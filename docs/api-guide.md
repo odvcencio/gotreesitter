@@ -5,8 +5,10 @@ strict parsing, tree lookup, code-understanding helpers, the Taproot DSL
 harness, queries, typed query codegen, injection parsing, source rewriting,
 incremental reparsing, UTF-16 input, the tree cursor, highlighting, tagging,
 and file outlines. See [README.md](../README.md) for the ten-line quick
-start and [docs/repository-map.md](repository-map.md) for where each
-subsystem lives in the source tree.
+start, [docs/v1-migration.md](v1-migration.md) for upgrading from `v0.59.0`,
+[docs/versioning.md](versioning.md) for `v1.x` API stability guarantees, and
+[docs/repository-map.md](repository-map.md) for where each subsystem lives in
+the source tree.
 
 ## Strict parsing and partial trees
 
@@ -31,9 +33,8 @@ Use work limits to select parser thresholds without a wall-clock deadline:
 
 ```go
 limits := gotreesitter.ParseWorkLimits{
-    IterationLimit:  200_000,
-    StackDepthLimit: 8_192,
-    NodeLimit:       1_000_000,
+    IterationLimit: 200_000,
+    NodeLimit:      1_000_000,
 }
 parser.SetParseWorkLimits(limits)
 
@@ -43,8 +44,8 @@ pool := gotreesitter.NewParserPool(lang,
 
 Positive fields replace the corresponding source-derived threshold. Zero or negative fields keep the default.
 The thresholds apply to each production parser loop, including recovery parses. They do not count total operation work or allocated bytes.
-The parser checks node and depth thresholds between steps. A step can exceed either threshold before the next check.
-On certified grammars, `IterationLimit` and `NodeLimit` run directly on `internal/ccore`, returning an empty stopped `ERROR` tree with the stop reason when a limit fires. Clear all fields to restore the default source-derived thresholds.
+The parser checks iteration and node thresholds between steps. A step can exceed either threshold before the next check.
+`IterationLimit` and `NodeLimit` run directly on `internal/ccore`, returning an empty stopped `ERROR` tree with the stop reason when a limit fires. Clear all fields to restore the default source-derived thresholds.
 Timeouts, cancellation, and memory budgets can still stop a parse first.
 
 The per-parse memory budget grows with the input. It is the larger of 512 MiB
@@ -63,10 +64,9 @@ A budget stop returns a partial tree with `ParseStopMemoryBudget`. A negative
 budget turns the per-parse budget off. The process-heap ceiling still stops a
 runaway parse. It is the larger of 2 GiB and twice the budget.
 
-A threshold stop returns a partial tree with one of these reasons:
+A work-limit stop returns a partial tree with one of these reasons:
 
 - `ParseStopIterationLimit`
-- `ParseStopStackDepthLimit`
 - `ParseStopNodeLimit`
 
 Strict variants are available for full parse, incremental parse, token-source
@@ -88,7 +88,7 @@ after an early stop.
 
 ## Registered token sources
 
-`gotreesitter.NewParser(lang).Parse(src)` always lexes with the built-in DFA lexer. Four languages (`authzed`, `c`, `cpp`, `java`) also register a legacy hand-written token-source factory in the `grammars` package. On `internal/ccore`, `grammars.ParseFile` and the `LangEntry` helpers route these four languages through the certified core's `table-v1` provider by default (only explicit `SetAdmissionCandidateRoute(false)` or direct token-source construction uses the legacy token source):
+`gotreesitter.NewParser(lang).Parse(src)` lexes with the grammar's built-in DFA lexer on `internal/ccore`. Four languages (`authzed`, `c`, `cpp`, `java`) also register a token-source factory in the `grammars` package; `grammars.ParseFile` and the `LangEntry` helpers route them through `internal/ccore`'s certified `table-v1` provider by default so they produce the same trees as `Parser.Parse`:
 
 ```go
 entry := grammars.DetectLanguageByName("json")
@@ -96,7 +96,7 @@ tree, err := entry.ParseContext(ctx, src) // certified core (table-v1 for authze
 hl, err := entry.NewHighlighter()         // same choice for highlighting
 ```
 
-`entry.NewParser()` returns a plain parser without a custom token source. If you explicitly opt out of `internal/ccore` and compare the legacy hand-written token source against the DFA lexer, validate both on your own input.
+`entry.NewParser()` returns a plain parser without a custom token source. Callers can also pass any custom `TokenSource` implementation directly to `ParseWithTokenSource` or `ParseIncrementalWithTokenSource`; `internal/ccore` serves custom token streams directly (using a fresh parse for incremental edits).
 
 `entry.Parse(src)` remains available when no context is needed. Pass a non-nil context to `entry.ParseContext` or `entry.ParseStrict`. Use
 `context.Background()` when cancellation is not needed, and
@@ -450,19 +450,26 @@ tree.Release()
 defer tree2.Release()
 ```
 
-Release the old tree and the new tree once each. The new tree can share
-nodes with the old tree. `ParseIncremental` updates the parent links of those
-shared nodes, so do not read the old tree from another goroutine during the
-call. After the call, read the new tree.
+Release the old tree and the new tree once each. On `internal/ccore`, the new
+tree owns independent `*Node` views while sharing immutable underlying subtrees
+safely by reference. Do not mutate or release the old tree concurrently while
+`ParseIncremental` is reading it.
 
-All 206 built-in grammars are certified for clean incremental subtree reuse on `internal/ccore` (and 163 of 206 also carry `ErrReuse` for incremental reuse through syntax errors). On `internal/ccore`, the new tree owns independent view nodes while sharing immutable underlying subtrees safely; on the legacy engine, `ParseIncremental` updates parent links of shared nodes, so callers should not read the old tree concurrently during `ParseIncremental` and should read the new tree afterward.
+All 206 built-in grammars are certified for clean incremental subtree reuse and
+included-range parsing on `internal/ccore` (`206/206` `Incr` and `Ranges`), all
+118 built-in external scanners are certified for incremental reuse (`118/118`
+`Scanner`), and 163 of 206 also carry `ErrReuse` for incremental reuse through
+syntax errors. When incremental reuse is unproven — for example on an
+uncertified custom or modified grammar, an unregistered external scanner, a
+caller `TokenSource` stream, explicit `ParseWorkLimits`, or a syntax-error tree
+on the 43 grammars without `ErrReuse` — `ParseIncremental` fails closed to a
+fresh parse on `internal/ccore` and records the reason in
+`IncrementalParseProfile.ReuseUnsupportedReason`. See the
+[per-language incremental scanner matrix](external-scanners.md#incremental-reuse-certification-matrix).
 
 Parse reuse does not guarantee absolute `O(edit)` work. Length or point changes
 also require `Tree.Edit` to update coordinates in affected trailing subtrees.
 Same-length edits with unchanged points avoid that shift.
-On the legacy engine, v0.52.0 disabled the unsafe same-length token-invariant shortcut ([issue #1087](https://github.com/odvcencio/gotreesitter/issues/1087)) and [pull request #1093](https://github.com/odvcencio/gotreesitter/pull/1093) restored authenticated bounded reuse.
-All 118 built-in external scanners are certified for incremental reuse on `internal/ccore`; legacy fallback paths use a fresh parse for uncertified cases. See the
-[per-language incremental scanner matrix](external-scanners.md#incremental-reuse-certification-matrix).
 
 When no edit has occurred, `ParseIncremental` detects the nil-edit on a pointer check and returns in single-digit nanoseconds with zero allocations. It returns the old tree itself and adds a handle to it, so releasing the old tree does not invalidate the result.
 

@@ -3,7 +3,9 @@
 All notable changes to this project are documented in this file.
 
 This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
-for tags and release notes while still in `0.x`.
+for tags and release notes. See [docs/versioning.md](docs/versioning.md) for the
+`v1.x` compatibility policy, grammar update policy, and independent grammar-blob
+versioning.
 
 ## [Unreleased]
 

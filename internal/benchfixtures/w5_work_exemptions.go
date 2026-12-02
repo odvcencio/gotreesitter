@@ -26,19 +26,11 @@ func (e W5TokenExemption) key() w5ExemptionKey {
 	return w5ExemptionKey{e.FixtureSHA256, e.Cell, e.Class}
 }
 
-// The six initial receipts are the membership ratchet. Remove a receipt here
-// and in the JSON together when it no longer needs an exemption. Additions,
-// substitutions, changed values and later expiry versions are forbidden.
-var approvedW5TokenReceipts = map[w5ExemptionKey]uint64{
-	{w5TypeScriptFixtureSHA256, "typescript/1MB/start", "delete-transient-error"}:   285159,
-	{w5TypeScriptFixtureSHA256, "typescript/1MB/middle", "delete-transient-error"}:  285160,
-	{w5TypeScriptFixtureSHA256, "typescript/1MB/end", "delete-transient-error"}:     285160,
-	{w5TypeScriptFixtureSHA256, "typescript/1MB/start", "replace-transient-error"}:  285161,
-	{w5TypeScriptFixtureSHA256, "typescript/1MB/middle", "replace-transient-error"}: 285162,
-	{w5TypeScriptFixtureSHA256, "typescript/1MB/end", "replace-transient-error"}:    285162,
-}
-
-const w5TypeScriptFixtureSHA256 = "4733779015d7c5d5e4c3cdcc588e84d726a936a96a07ba2ab00fd4920c44e507"
+// The membership ratchet is empty at v1.0: all six legacy typescript/1MB
+// transient-error receipts were retired once internal/ccore brought them well
+// under ceiling. Additions, substitutions, changed values, and later expiry
+// versions are forbidden.
+var approvedW5TokenReceipts = map[w5ExemptionKey]uint64{}
 
 func W5TokenExemptions() ([]W5TokenExemption, error) {
 	var entries []W5TokenExemption
