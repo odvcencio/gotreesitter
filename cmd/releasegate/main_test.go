@@ -419,6 +419,213 @@ func TestWriteResultEmitsDeterministicPolicyFactsAndCIRun(t *testing.T) {
 	}
 }
 
+func TestReleaseCandidateAndMajorVersionFacts(t *testing.T) {
+	now := time.Date(2026, 12, 2, 21, 0, 0, 0, time.UTC)
+
+	t.Run("v0.59.0 to v1.0.0-rc.1", func(t *testing.T) {
+		input := plannedInput(t, now)
+		input.Version = "v1.0.0-rc.1"
+		input.LatestTag = "v0.59.0"
+		input.LatestRCTag = ""
+		input.ReleaseKind = "release-candidate"
+		writeReleaseFilesWithReadme(t, input.RepositoryRoot, input.Version, localDate(t, now), "v0.59.0",
+			"### Highlights\n\n- First v1.0.0 release candidate.\n",
+			"# gotreesitter\n\nThe current release is **v0.59.0**. The current prerelease is **v1.0.0-rc.1**.\n")
+
+		result := collect(t, input)
+		rel := result.PolicyFacts.Release
+		ev := result.PolicyFacts.Evidence
+		if !rel.Prerelease {
+			t.Fatalf("prerelease = false, want true")
+		}
+		if rel.VersionIncrement != "next-major-rc1" {
+			t.Fatalf("version increment = %q, want next-major-rc1", rel.VersionIncrement)
+		}
+		if !ev.ReadmeMatches || !ev.VersionLinkMatches || !ev.UnreleasedLinkMatches || !ev.ChangelogSectionPresent || !ev.ChangelogNotesPresent || !ev.ChangelogDateMatches {
+			t.Fatalf("unexpected evidence facts: %+v", ev)
+		}
+	})
+
+	t.Run("v1.0.0-rc.1 to v1.0.0-rc.2 compares against rc.1", func(t *testing.T) {
+		input := plannedInput(t, now)
+		input.Version = "v1.0.0-rc.2"
+		input.LatestTag = "v0.59.0"
+		input.LatestRCTag = "v1.0.0-rc.1"
+		input.ReleaseKind = "release-candidate"
+		writeReleaseFilesWithReadme(t, input.RepositoryRoot, input.Version, localDate(t, now), "v1.0.0-rc.1",
+			"### Fixed\n\n- RC.2 fix.\n",
+			"# gotreesitter\n\nThe current release is **v0.59.0**. The current prerelease is **v1.0.0-rc.2**.\n")
+
+		result := collect(t, input)
+		rel := result.PolicyFacts.Release
+		ev := result.PolicyFacts.Evidence
+		if !rel.Prerelease {
+			t.Fatalf("prerelease = false, want true")
+		}
+		if rel.VersionIncrement != "next-rc" {
+			t.Fatalf("version increment = %q, want next-rc", rel.VersionIncrement)
+		}
+		if !ev.ReadmeMatches || !ev.VersionLinkMatches || !ev.UnreleasedLinkMatches {
+			t.Fatalf("unexpected evidence facts: %+v", ev)
+		}
+	})
+
+	t.Run("v0.59.0 to v1.0.0 GA compares against latest stable", func(t *testing.T) {
+		input := plannedInput(t, now)
+		input.Version = "v1.0.0"
+		input.LatestTag = "v0.59.0"
+		input.LatestRCTag = "v1.0.0-rc.2"
+		input.ReleaseKind = "planned-major"
+		writeReleaseFilesWithReadme(t, input.RepositoryRoot, input.Version, localDate(t, now), "v0.59.0",
+			"### Highlights\n\n- v1.0.0 GA.\n",
+			"# gotreesitter\n\nThe current release is **v1.0.0**.\n")
+
+		result := collect(t, input)
+		rel := result.PolicyFacts.Release
+		ev := result.PolicyFacts.Evidence
+		if rel.Prerelease {
+			t.Fatalf("prerelease = true, want false")
+		}
+		if rel.VersionIncrement != "next-major" {
+			t.Fatalf("version increment = %q, want next-major", rel.VersionIncrement)
+		}
+		if !ev.ReadmeMatches || !ev.VersionLinkMatches || !ev.UnreleasedLinkMatches {
+			t.Fatalf("unexpected evidence facts: %+v", ev)
+		}
+	})
+}
+
+func TestInvalidRCVersionsAndJumps(t *testing.T) {
+	now := time.Date(2026, 12, 2, 21, 0, 0, 0, time.UTC)
+
+	t.Run("parse errors", func(t *testing.T) {
+		for _, tc := range []struct {
+			name        string
+			version     string
+			latestTag   string
+			latestRCTag string
+		}{
+			{name: "rc.0 version", version: "v1.0.0-rc.0", latestTag: "v0.59.0"},
+			{name: "leading zero rc", version: "v1.0.0-rc.01", latestTag: "v0.59.0"},
+			{name: "alpha prerelease", version: "v1.0.0-alpha.1", latestTag: "v0.59.0"},
+			{name: "latest stable is rc", version: "v1.0.0", latestTag: "v1.0.0-rc.1"},
+			{name: "latest rc is stable", version: "v1.0.0-rc.2", latestTag: "v0.59.0", latestRCTag: "v1.0.0"},
+			{name: "latest rc malformed", version: "v1.0.0-rc.2", latestTag: "v0.59.0", latestRCTag: "v1.0.0-rc.0"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				input := plannedInput(t, now)
+				input.Version = tc.version
+				input.LatestTag = tc.latestTag
+				input.LatestRCTag = tc.latestRCTag
+				if _, err := collectReleaseEvidence(input); err == nil {
+					t.Fatalf("expected error for %+v", tc)
+				}
+			})
+		}
+	})
+
+	t.Run("invalid jumps classify as other", func(t *testing.T) {
+		for _, tc := range []struct {
+			name        string
+			version     string
+			latestTag   string
+			latestRCTag string
+		}{
+			{name: "rc.2 without rc.1", version: "v1.0.0-rc.2", latestTag: "v0.59.0", latestRCTag: ""},
+			{name: "rc.1 when rc.1 exists", version: "v1.0.0-rc.1", latestTag: "v0.59.0", latestRCTag: "v1.0.0-rc.1"},
+			{name: "skipping rc.2 to rc.3", version: "v1.0.0-rc.3", latestTag: "v0.59.0", latestRCTag: "v1.0.0-rc.1"},
+			{name: "non-zero minor on rc.1", version: "v1.1.0-rc.1", latestTag: "v0.59.0", latestRCTag: ""},
+			{name: "rc base mismatch", version: "v1.0.0-rc.2", latestTag: "v0.59.0", latestRCTag: "v2.0.0-rc.1"},
+			{name: "minor bump rc.1", version: "v0.60.0-rc.1", latestTag: "v0.59.0", latestRCTag: ""},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				input := plannedInput(t, now)
+				input.Version = tc.version
+				input.LatestTag = tc.latestTag
+				input.LatestRCTag = tc.latestRCTag
+				result := collect(t, input)
+				if got := result.PolicyFacts.Release.VersionIncrement; got != "other" {
+					t.Fatalf("version increment = %q, want other", got)
+				}
+			})
+		}
+	})
+}
+
+func TestTagMatchesCandidateFailsClosedWhenTagAbsent(t *testing.T) {
+	now := time.Date(2026, 12, 2, 21, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name                string
+		tagAbsent           bool
+		tagMatchesCandidate bool
+		want                bool
+	}{
+		{name: "existing tag matches candidate", tagAbsent: false, tagMatchesCandidate: true, want: true},
+		{name: "existing tag mismatches candidate", tagAbsent: false, tagMatchesCandidate: false, want: false},
+		{name: "absent tag forces false", tagAbsent: true, tagMatchesCandidate: true, want: false},
+		{name: "absent tag and false", tagAbsent: true, tagMatchesCandidate: false, want: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			input := plannedInput(t, now)
+			input.TagAbsent = tc.tagAbsent
+			input.TagMatchesCandidate = tc.tagMatchesCandidate
+			got := collect(t, input).PolicyFacts.Evidence.TagMatchesCandidate
+			if got != tc.want {
+				t.Fatalf("tag_matches_candidate = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestReadmeMatchesDistinguishesStableAndPrerelease(t *testing.T) {
+	now := time.Date(2026, 12, 2, 21, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name    string
+		version string
+		readme  string
+		want    bool
+	}{
+		{
+			name:    "prerelease accepts prerelease line alongside stable line",
+			version: "v1.0.0-rc.1",
+			readme:  "The current release is **v0.59.0**. The current prerelease is **v1.0.0-rc.1**.\n",
+			want:    true,
+		},
+		{
+			name:    "prerelease rejects stable release line",
+			version: "v1.0.0-rc.1",
+			readme:  "The current release is **v1.0.0-rc.1**.\n",
+			want:    false,
+		},
+		{
+			name:    "stable accepts stable release line",
+			version: "v1.0.0",
+			readme:  "The current release is **v1.0.0**.\n",
+			want:    true,
+		},
+		{
+			name:    "stable rejects prerelease line",
+			version: "v1.0.0",
+			readme:  "The current prerelease is **v1.0.0**.\n",
+			want:    false,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			input := plannedInput(t, now)
+			input.Version = tc.version
+			input.LatestTag = "v0.59.0"
+			writeFile(t, filepath.Join(input.RepositoryRoot, "README.md"), tc.readme)
+			if got := collect(t, input).PolicyFacts.Evidence.ReadmeMatches; got != tc.want {
+				t.Fatalf("readme_matches = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
 func collect(t *testing.T, input validationInput) validationResult {
 	t.Helper()
 	result, err := collectReleaseEvidence(input)
@@ -484,6 +691,12 @@ func urgentInput(t *testing.T, now time.Time) validationInput {
 
 func writeReleaseFiles(t *testing.T, root, version, date, previousTag, notes string) {
 	t.Helper()
+	writeReleaseFilesWithReadme(t, root, version, date, previousTag, notes,
+		"# gotreesitter\n\nThe current release is **"+version+"**.\n")
+}
+
+func writeReleaseFilesWithReadme(t *testing.T, root, version, date, previousTag, notes, readme string) {
+	t.Helper()
 	number := strings.TrimPrefix(version, "v")
 	changelog := "# Changelog\n\n## [Unreleased]\n\n" +
 		"## [" + number + "] - " + date + "\n\n" + notes + "\n" +
@@ -491,7 +704,6 @@ func writeReleaseFiles(t *testing.T, root, version, date, previousTag, notes str
 		"[Unreleased]: https://github.com/odvcencio/gotreesitter/compare/" + version + "...HEAD\n" +
 		"[" + number + "]: https://github.com/odvcencio/gotreesitter/compare/" + previousTag + "..." + version + "\n"
 	writeFile(t, filepath.Join(root, "CHANGELOG.md"), changelog)
-	readme := "# gotreesitter\n\nThe current release is **" + version + "**.\n"
 	writeFile(t, filepath.Join(root, "README.md"), readme)
 }
 

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Exact vX.Y.Z release version
+        description: Exact vX.Y.Z or vX.Y.Z-rc.N release version
         required: true
         type: string
       candidate_sha:
@@ -18,6 +18,8 @@ on:
         options:
           - planned-minor
           - urgent-patch
+          - release-candidate
+          - planned-major
       receipt_uri:
         description: "Signed Hyphae receipt ID: hypha-receipt:YYYY-MM-DD:<short-id>"
         required: true
@@ -109,6 +111,18 @@ jobs:
             awk '$0 ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ && first == "" { first=$0 } END { print first }')"
           test -n "$latest_tag"
 
+          base="${VERSION%%-rc.*}"
+          latest_rc_tag="$(git tag --list "${base}-rc.*" |
+            awk -v prefix="${base}-rc." '
+              index($0, prefix) == 1 {
+                suffix = substr($0, length(prefix) + 1)
+                if (suffix ~ /^[1-9][0-9]*$/) {
+                  n = suffix + 0
+                  if (n > best_n) { best_n = n; best = $0 }
+                }
+              }
+              END { print best }')"
+
           response="$RUNNER_TEMP/ci-runs.json"
           url="https://api.github.com/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$CANDIDATE_SHA&status=completed&event=workflow_dispatch&per_page=100"
           if ! status="$(curl --silent --show-error --location \
@@ -158,6 +172,7 @@ jobs:
           {
             echo "main_exact_candidate=$main_exact_candidate"
             echo "latest_tag=$latest_tag"
+            echo "latest_rc_tag=$latest_rc_tag"
             echo "ci_run_id=$ci_run_id"
             echo "ci_run_url=$ci_run_url"
             echo "ci_run_name=$ci_run_name"
@@ -201,8 +216,16 @@ jobs:
           api="https://api.github.com/repos/$GITHUB_REPOSITORY"
           tag_absent="$(query_absence "tag" "$api/git/ref/tags/$VERSION")"
           release_absent="$(query_absence "release" "$api/releases/tags/$VERSION")"
+          tag_matches_candidate=false
+          if test "$tag_absent" = "false"; then
+            peeled_sha="$(git ls-remote --tags origin "refs/tags/${VERSION}^{}" | awk '{print $1}')"
+            if test -n "$peeled_sha" && test "$peeled_sha" = "$CANDIDATE_SHA"; then
+              tag_matches_candidate=true
+            fi
+          fi
           {
             echo "tag_absent=$tag_absent"
+            echo "tag_matches_candidate=$tag_matches_candidate"
             echo "release_absent=$release_absent"
           } >> "$GITHUB_OUTPUT"
 
@@ -225,6 +248,7 @@ jobs:
             -incident "$INCIDENT" \
             -why-waiting-is-worse "$WHY_WAITING_IS_WORSE" \
             -latest-tag "${{ steps.facts.outputs.latest_tag }}" \
+            -latest-rc-tag "${{ steps.facts.outputs.latest_rc_tag }}" \
             -ci-run-id "${{ steps.facts.outputs.ci_run_id }}" \
             -ci-run-url "${{ steps.facts.outputs.ci_run_url }}" \
             -ci-run-name "$CI_RUN_NAME" \
@@ -234,6 +258,7 @@ jobs:
             -ci-completed-at "${{ steps.facts.outputs.ci_completed_at }}" \
             -main-exact-candidate="${{ steps.facts.outputs.main_exact_candidate }}" \
             -tag-absent="${{ steps.presence.outputs.tag_absent }}" \
+            -tag-matches-candidate="${{ steps.presence.outputs.tag_matches_candidate }}" \
             -release-absent="${{ steps.presence.outputs.release_absent }}" \
             -output-directory "$output"
 
@@ -322,6 +347,18 @@ jobs:
             awk '$0 ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ && first == "" { first=$0 } END { print first }')"
           test -n "$latest_tag"
 
+          base="${VERSION%%-rc.*}"
+          latest_rc_tag="$(git tag --list "${base}-rc.*" |
+            awk -v prefix="${base}-rc." '
+              index($0, prefix) == 1 {
+                suffix = substr($0, length(prefix) + 1)
+                if (suffix ~ /^[1-9][0-9]*$/) {
+                  n = suffix + 0
+                  if (n > best_n) { best_n = n; best = $0 }
+                }
+              }
+              END { print best }')"
+
           response="$RUNNER_TEMP/ci-runs.json"
           url="https://api.github.com/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$CANDIDATE_SHA&status=completed&event=workflow_dispatch&per_page=100"
           if ! status="$(curl --silent --show-error --location \
@@ -371,6 +408,7 @@ jobs:
           {
             echo "main_exact_candidate=$main_exact_candidate"
             echo "latest_tag=$latest_tag"
+            echo "latest_rc_tag=$latest_rc_tag"
             echo "ci_run_id=$ci_run_id"
             echo "ci_run_url=$ci_run_url"
             echo "ci_run_name=$ci_run_name"
@@ -414,8 +452,16 @@ jobs:
           api="https://api.github.com/repos/$GITHUB_REPOSITORY"
           tag_absent="$(query_absence "tag" "$api/git/ref/tags/$VERSION")"
           release_absent="$(query_absence "release" "$api/releases/tags/$VERSION")"
+          tag_matches_candidate=false
+          if test "$tag_absent" = "false"; then
+            peeled_sha="$(git ls-remote --tags origin "refs/tags/${VERSION}^{}" | awk '{print $1}')"
+            if test -n "$peeled_sha" && test "$peeled_sha" = "$CANDIDATE_SHA"; then
+              tag_matches_candidate=true
+            fi
+          fi
           {
             echo "tag_absent=$tag_absent"
+            echo "tag_matches_candidate=$tag_matches_candidate"
             echo "release_absent=$release_absent"
           } >> "$GITHUB_OUTPUT"
 
@@ -435,6 +481,7 @@ jobs:
             -incident "$INCIDENT" \
             -why-waiting-is-worse "$WHY_WAITING_IS_WORSE" \
             -latest-tag "${{ steps.facts.outputs.latest_tag }}" \
+            -latest-rc-tag "${{ steps.facts.outputs.latest_rc_tag }}" \
             -ci-run-id "${{ steps.facts.outputs.ci_run_id }}" \
             -ci-run-url "${{ steps.facts.outputs.ci_run_url }}" \
             -ci-run-name "$CI_RUN_NAME" \
@@ -444,6 +491,7 @@ jobs:
             -ci-completed-at "${{ steps.facts.outputs.ci_completed_at }}" \
             -main-exact-candidate="${{ steps.facts.outputs.main_exact_candidate }}" \
             -tag-absent="${{ steps.presence.outputs.tag_absent }}" \
+            -tag-matches-candidate="${{ steps.presence.outputs.tag_matches_candidate }}" \
             -release-absent="${{ steps.presence.outputs.release_absent }}" \
             -output-directory "$output"
 
@@ -470,12 +518,25 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git fetch --force origin refs/heads/main:refs/remotes/origin/main
           test "$(git rev-parse refs/remotes/origin/main)" = "$CANDIDATE_SHA"
-          git tag --annotate "$VERSION" "$CANDIDATE_SHA" --message "gotreesitter $VERSION"
-          git push origin "refs/tags/$VERSION:refs/tags/$VERSION"
-          gh release create "$VERSION" \
-            --verify-tag \
-            --title "$(cat "$output/title.txt")" \
+          if test "${{ steps.presence.outputs.tag_absent }}" = "true"; then
+            git tag --annotate "$VERSION" "$CANDIDATE_SHA" --message "gotreesitter $VERSION"
+            git push origin "refs/tags/$VERSION:refs/tags/$VERSION"
+          else
+            peeled_sha="$(git ls-remote --tags origin "refs/tags/${VERSION}^{}" | awk '{print $1}')"
+            test -n "$peeled_sha"
+            test "$peeled_sha" = "$CANDIDATE_SHA"
+          fi
+          is_prerelease="$(jq -r '.release.prerelease' "$output/policy-facts.json")"
+          release_args=(
+            "$VERSION"
+            --verify-tag
+            --title "$(cat "$output/title.txt")"
             --notes-file "$output/notes.md"
+          )
+          if test "$is_prerelease" = "true"; then
+            release_args+=(--prerelease)
+          fi
+          gh release create "${release_args[@]}"
 
       - name: Verify the published release
         shell: bash
@@ -485,14 +546,15 @@ jobs:
           peeled_sha="$(git ls-remote --tags origin "refs/tags/$VERSION^{}" | awk '{print $1}')"
           test "$peeled_sha" = "$CANDIDATE_SHA"
 
+          is_prerelease="$(jq -r '.release.prerelease' "$output/policy-facts.json")"
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$VERSION" > "$RUNNER_TEMP/release.json"
-          jq -e --arg version "$VERSION" \
-            '.tag_name == $version and .draft == false and .prerelease == false' \
+          jq -e --arg version "$VERSION" --argjson prerelease "$is_prerelease" \
+            '.tag_name == $version and .draft == false and .prerelease == $prerelease' \
             "$RUNNER_TEMP/release.json" >/dev/null
           {
             echo
             echo "- Verified remote tag commit: \`$peeled_sha\`"
-            echo "- Verified GitHub release: \`$VERSION\`"
+            echo "- Verified GitHub release: \`$VERSION\` (prerelease: \`$is_prerelease\`)"
           } >> "$output/summary.md"
 
       - name: Preserve publication evidence

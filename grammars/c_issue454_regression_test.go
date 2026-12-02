@@ -280,8 +280,15 @@ func testIssue454CParseIncrementalMatchesProfiledOnBudgetFullRetry(t *testing.T,
 	// ParseIncrementalProfiled cost on the identical edit (3.56s vs 512ms).
 	// The two entry points share one GLR loop and must make the same route
 	// decision, so a >3x gap here is the divergence, not noise.
-	if plainBest > profiledBest*3 {
-		t.Fatalf("ParseIncremental (%v) took more than 3x ParseIncrementalProfiled (%v); the reuse-budget stop is not arming on the plain path", plainBest, profiledBest)
+	// Floor the budget at 5ms so coarse OS timer ticks (e.g. Windows rounding
+	// sub-millisecond parses to 0s) do not trigger false positives.
+	const minBudget = 5 * time.Millisecond
+	limit := profiledBest * 3
+	if limit < minBudget {
+		limit = minBudget
+	}
+	if plainBest > limit {
+		t.Fatalf("ParseIncremental (%v) exceeded budget %v (3x ParseIncrementalProfiled=%v, floor=%v); the reuse-budget stop is not arming on the plain path", plainBest, limit, profiledBest, minBudget)
 	}
 }
 

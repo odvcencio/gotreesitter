@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -15,7 +16,7 @@ import (
 const losAngelesZone = "America/Los_Angeles"
 
 var (
-	releaseVersionPattern       = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+	releaseVersionPattern       = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-rc\.([1-9][0-9]*))?$`)
 	shaPattern                  = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	signedSporeReceiptIDPattern = regexp.MustCompile(`^hypha-receipt:([0-9]{4}-[0-9]{2}-[0-9]{2}):([a-z0-9][a-z0-9-]*)$`)
 	// ci.yml names each run "ci [tier: light|heavy] ...". A release needs the
@@ -28,32 +29,36 @@ type releaseVersion struct {
 	major int
 	minor int
 	patch int
+	rc    int
 }
 
 type validationInput struct {
-	Version            string
-	CandidateSHA       string
-	ReleaseKind        string
-	ReceiptURI         string
-	Incident           string
-	WhyWaitingIsWorse  string
-	LatestTag          string
-	CIRunID            string
-	CIRunURL           string
-	CIRunName          string
-	CIEvent            string
-	CISHA              string
-	CIConclusion       string
-	CICompletedAt      string
-	MainExactCandidate bool
-	TagAbsent          bool
-	ReleaseAbsent      bool
-	RepositoryRoot     string
-	Now                time.Time
+	Version             string
+	CandidateSHA        string
+	ReleaseKind         string
+	ReceiptURI          string
+	Incident            string
+	WhyWaitingIsWorse   string
+	LatestTag           string
+	LatestRCTag         string
+	CIRunID             string
+	CIRunURL            string
+	CIRunName           string
+	CIEvent             string
+	CISHA               string
+	CIConclusion        string
+	CICompletedAt       string
+	MainExactCandidate  bool
+	TagAbsent           bool
+	TagMatchesCandidate bool
+	ReleaseAbsent       bool
+	RepositoryRoot      string
+	Now                 time.Time
 }
 
 type releasePolicyFacts struct {
 	Kind                  string `json:"kind"`
+	Prerelease            bool   `json:"prerelease"`
 	VersionIncrement      string `json:"version_increment"`
 	LosAngelesThursday    bool   `json:"los_angeles_thursday"`
 	SoakSeconds           int64  `json:"soak_seconds"`
@@ -69,6 +74,7 @@ type evidencePolicyFacts struct {
 	CISuccessful            bool `json:"ci_successful"`
 	CICompletionNotFuture   bool `json:"ci_completion_not_future"`
 	TagAbsent               bool `json:"tag_absent"`
+	TagMatchesCandidate     bool `json:"tag_matches_candidate"`
 	ReleaseAbsent           bool `json:"release_absent"`
 	ReceiptValid            bool `json:"receipt_valid"`
 	ChangelogSectionPresent bool `json:"changelog_section_present"`
@@ -114,6 +120,7 @@ func main() {
 	flag.StringVar(&input.Incident, "incident", "", "urgent patch incident")
 	flag.StringVar(&input.WhyWaitingIsWorse, "why-waiting-is-worse", "", "urgent patch delay rationale")
 	flag.StringVar(&input.LatestTag, "latest-tag", "", "latest stable tag")
+	flag.StringVar(&input.LatestRCTag, "latest-rc-tag", "", "latest release-candidate tag for the same major.minor.patch base")
 	flag.StringVar(&input.CIRunID, "ci-run-id", "", "hosted check run identifier")
 	flag.StringVar(&input.CIRunURL, "ci-run-url", "", "hosted check run URL")
 	flag.StringVar(&input.CIRunName, "ci-run-name", "", "hosted check run name, which carries the CI tier")
@@ -123,6 +130,7 @@ func main() {
 	flag.StringVar(&input.CICompletedAt, "ci-completed-at", "", "hosted check completion time")
 	flag.BoolVar(&input.MainExactCandidate, "main-exact-candidate", false, "current main matches the candidate")
 	flag.BoolVar(&input.TagAbsent, "tag-absent", false, "remote tag is absent")
+	flag.BoolVar(&input.TagMatchesCandidate, "tag-matches-candidate", false, "existing remote annotated tag peels to the candidate commit")
 	flag.BoolVar(&input.ReleaseAbsent, "release-absent", false, "GitHub release is absent")
 	flag.StringVar(&input.RepositoryRoot, "repository-root", ".", "repository root")
 	flag.StringVar(&outputDirectory, "output-directory", "", "artifact output directory")
@@ -153,6 +161,22 @@ func collectReleaseEvidence(input validationInput) (validationResult, error) {
 	if err != nil {
 		return validationResult{}, fmt.Errorf("latest stable tag: %w", err)
 	}
+	if latest.rc != 0 {
+		return validationResult{}, fmt.Errorf("latest stable tag %q must not be a prerelease", input.LatestTag)
+	}
+	var latestRC releaseVersion
+	hasLatestRC := false
+	if strings.TrimSpace(input.LatestRCTag) != "" {
+		parsedRC, err := parseReleaseVersion(input.LatestRCTag)
+		if err != nil {
+			return validationResult{}, fmt.Errorf("latest rc tag: %w", err)
+		}
+		if parsedRC.rc < 1 {
+			return validationResult{}, fmt.Errorf("latest rc tag %q must use vX.Y.Z-rc.N", input.LatestRCTag)
+		}
+		latestRC = parsedRC
+		hasLatestRC = true
+	}
 	if !shaPattern.MatchString(input.CandidateSHA) {
 		return validationResult{}, errors.New("candidate commit must contain 40 lowercase hexadecimal characters")
 	}
@@ -182,16 +206,26 @@ func collectReleaseEvidence(input validationInput) (validationResult, error) {
 		return validationResult{}, fmt.Errorf("read README: %w", err)
 	}
 
+	isPrerelease := version.rc > 0
+	compareBase := input.LatestTag
+	if version.rc >= 2 && hasLatestRC {
+		compareBase = input.LatestRCTag
+	}
 	notes, date, sectionPresent, notesPresent := extractVersionNotes(string(changelog), input.Version)
 	unreleasedLink := "[Unreleased]: https://github.com/odvcencio/gotreesitter/compare/" + input.Version + "...HEAD"
 	versionLink := "[" + strings.TrimPrefix(input.Version, "v") + "]: https://github.com/odvcencio/gotreesitter/compare/" +
-		input.LatestTag + "..." + input.Version
+		compareBase + "..." + input.Version
+	expectedReadmeLine := "The current release is **" + input.Version + "**."
+	if isPrerelease {
+		expectedReadmeLine = "The current prerelease is **" + input.Version + "**."
+	}
 	receiptID := strings.TrimSpace(input.ReceiptURI)
 
 	facts := policyFacts{
 		Release: releasePolicyFacts{
 			Kind:                  input.ReleaseKind,
-			VersionIncrement:      classifyVersionIncrement(version, latest),
+			Prerelease:            isPrerelease,
+			VersionIncrement:      classifyVersionIncrement(version, latest, latestRC, hasLatestRC),
 			LosAngelesThursday:    localNow.Weekday() == time.Thursday,
 			SoakSeconds:           int64(actualSoak / time.Second),
 			IncidentPresent:       strings.TrimSpace(input.Incident) != "",
@@ -205,12 +239,13 @@ func collectReleaseEvidence(input validationInput) (validationResult, error) {
 			CISuccessful:            input.CIConclusion == "success",
 			CICompletionNotFuture:   completionErr == nil && !now.Before(completedAt),
 			TagAbsent:               input.TagAbsent,
+			TagMatchesCandidate:     input.TagMatchesCandidate && !input.TagAbsent,
 			ReleaseAbsent:           input.ReleaseAbsent,
 			ReceiptValid:            validSignedSporeReceiptID(receiptID),
 			ChangelogSectionPresent: sectionPresent,
 			ChangelogNotesPresent:   notesPresent,
 			ChangelogDateMatches:    sectionPresent && date == localNow.Format("2006-01-02"),
-			ReadmeMatches:           strings.Contains(string(readme), "The current release is **"+input.Version+"**."),
+			ReadmeMatches:           strings.Contains(string(readme), expectedReadmeLine),
 			UnreleasedLinkMatches:   containsLine(string(changelog), unreleasedLink),
 			VersionLinkMatches:      containsLine(string(changelog), versionLink),
 		},
@@ -244,12 +279,28 @@ func ciRunTier(runName string) string {
 	return match[1]
 }
 
-func classifyVersionIncrement(version, latest releaseVersion) string {
-	if version.major == latest.major && version.minor == latest.minor+1 && version.patch == 0 {
-		return "next-minor"
+func classifyVersionIncrement(version, latestStable, latestRC releaseVersion, hasLatestRC bool) string {
+	if version.rc == 0 {
+		if version.major == latestStable.major && version.minor == latestStable.minor+1 && version.patch == 0 {
+			return "next-minor"
+		}
+		if version.major == latestStable.major && version.minor == latestStable.minor && version.patch == latestStable.patch+1 {
+			return "next-patch"
+		}
+		if version.major == latestStable.major+1 && version.minor == 0 && version.patch == 0 {
+			return "next-major"
+		}
+		return "other"
 	}
-	if version.major == latest.major && version.minor == latest.minor && version.patch == latest.patch+1 {
-		return "next-patch"
+	if version.rc == 1 && !hasLatestRC && version.major == latestStable.major+1 && version.minor == 0 && version.patch == 0 {
+		return "next-major-rc1"
+	}
+	if version.rc >= 2 && hasLatestRC &&
+		version.major == latestRC.major &&
+		version.minor == latestRC.minor &&
+		version.patch == latestRC.patch &&
+		version.rc == latestRC.rc+1 {
+		return "next-rc"
 	}
 	return "other"
 }
@@ -257,13 +308,33 @@ func classifyVersionIncrement(version, latest releaseVersion) string {
 func parseReleaseVersion(value string) (releaseVersion, error) {
 	match := releaseVersionPattern.FindStringSubmatch(value)
 	if match == nil {
-		return releaseVersion{}, fmt.Errorf("version %q must use vX.Y.Z", value)
+		return releaseVersion{}, fmt.Errorf("version %q must use vX.Y.Z or vX.Y.Z-rc.N", value)
 	}
-	var version releaseVersion
-	if _, err := fmt.Sscanf(value, "v%d.%d.%d", &version.major, &version.minor, &version.patch); err != nil {
+	major, err := strconv.Atoi(match[1])
+	if err != nil {
 		return releaseVersion{}, fmt.Errorf("parse version %q: %w", value, err)
 	}
-	return version, nil
+	minor, err := strconv.Atoi(match[2])
+	if err != nil {
+		return releaseVersion{}, fmt.Errorf("parse version %q: %w", value, err)
+	}
+	patch, err := strconv.Atoi(match[3])
+	if err != nil {
+		return releaseVersion{}, fmt.Errorf("parse version %q: %w", value, err)
+	}
+	var rc int
+	if match[4] != "" {
+		rc, err = strconv.Atoi(match[4])
+		if err != nil {
+			return releaseVersion{}, fmt.Errorf("parse version %q: %w", value, err)
+		}
+	}
+	return releaseVersion{
+		major: major,
+		minor: minor,
+		patch: patch,
+		rc:    rc,
+	}, nil
 }
 
 func validSignedSporeReceiptID(value string) bool {
@@ -318,6 +389,7 @@ func buildSummary(
 	fmt.Fprintf(&summary, "- Version: `%s`\n", input.Version)
 	fmt.Fprintf(&summary, "- Candidate commit: `%s`\n", input.CandidateSHA)
 	fmt.Fprintf(&summary, "- Release route: `%s`\n", input.ReleaseKind)
+	fmt.Fprintf(&summary, "- Prerelease: `%t`\n", facts.Release.Prerelease)
 	fmt.Fprintf(&summary, "- Version increment: `%s`\n", facts.Release.VersionIncrement)
 	fmt.Fprintf(&summary, "- Release receipt: `%s`\n", input.ReceiptURI)
 	fmt.Fprintf(&summary, "- Release time: `%s`\n", localNow.Format(time.RFC3339))

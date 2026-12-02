@@ -1,6 +1,7 @@
 test "planned minor passes immediately after exact hosted CI" {
     given {
         release.kind: "planned-minor"
+        release.prerelease: false
         release.version_increment: "next-minor"
         release.los_angeles_thursday: false
         release.soak_seconds: 0
@@ -13,6 +14,7 @@ test "planned minor passes immediately after exact hosted CI" {
         evidence.ci_successful: true
         evidence.ci_completion_not_future: true
         evidence.tag_absent: true
+        evidence.tag_matches_candidate: false
         evidence.release_absent: true
         evidence.receipt_valid: true
         evidence.changelog_section_present: true
@@ -28,6 +30,7 @@ test "planned minor passes immediately after exact hosted CI" {
 test "urgent patch passes outside Thursday without a minimum soak" {
     given {
         release.kind: "urgent-patch"
+        release.prerelease: false
         release.version_increment: "next-patch"
         release.los_angeles_thursday: false
         release.soak_seconds: 3600
@@ -40,6 +43,7 @@ test "urgent patch passes outside Thursday without a minimum soak" {
         evidence.ci_successful: true
         evidence.ci_completion_not_future: true
         evidence.tag_absent: true
+        evidence.tag_matches_candidate: false
         evidence.release_absent: true
         evidence.receipt_valid: true
         evidence.changelog_section_present: true
@@ -55,6 +59,7 @@ test "urgent patch passes outside Thursday without a minimum soak" {
 test "planned minor passes outside Thursday" {
     given {
         release.kind: "planned-minor"
+        release.prerelease: false
         release.version_increment: "next-minor"
         release.los_angeles_thursday: false
         release.soak_seconds: 172800
@@ -67,6 +72,7 @@ test "planned minor passes outside Thursday" {
         evidence.ci_successful: true
         evidence.ci_completion_not_future: true
         evidence.tag_absent: true
+        evidence.tag_matches_candidate: false
         evidence.release_absent: true
         evidence.receipt_valid: true
         evidence.changelog_section_present: true
@@ -82,6 +88,7 @@ test "planned minor passes outside Thursday" {
 test "planned minor passes before 48 hours" {
     given {
         release.kind: "planned-minor"
+        release.prerelease: false
         release.version_increment: "next-minor"
         release.los_angeles_thursday: true
         release.soak_seconds: 172740
@@ -94,6 +101,7 @@ test "planned minor passes before 48 hours" {
         evidence.ci_successful: true
         evidence.ci_completion_not_future: true
         evidence.tag_absent: true
+        evidence.tag_matches_candidate: false
         evidence.release_absent: true
         evidence.receipt_valid: true
         evidence.changelog_section_present: true
@@ -109,6 +117,7 @@ test "planned minor passes before 48 hours" {
 test "urgent patch fails without both exception reasons" {
     given {
         release.kind: "urgent-patch"
+        release.prerelease: false
         release.version_increment: "next-patch"
         release.los_angeles_thursday: false
         release.soak_seconds: 3600
@@ -121,6 +130,7 @@ test "urgent patch fails without both exception reasons" {
         evidence.ci_successful: true
         evidence.ci_completion_not_future: true
         evidence.tag_absent: true
+        evidence.tag_matches_candidate: false
         evidence.release_absent: true
         evidence.receipt_valid: true
         evidence.changelog_section_present: true
@@ -136,6 +146,7 @@ test "urgent patch fails without both exception reasons" {
 test "planned route fails with a patch increment" {
     given {
         release.kind: "planned-minor"
+        release.prerelease: false
         release.version_increment: "next-patch"
         release.los_angeles_thursday: true
         release.soak_seconds: 172800
@@ -148,6 +159,7 @@ test "planned route fails with a patch increment" {
         evidence.ci_successful: true
         evidence.ci_completion_not_future: true
         evidence.tag_absent: true
+        evidence.tag_matches_candidate: false
         evidence.release_absent: true
         evidence.receipt_valid: true
         evidence.changelog_section_present: true
@@ -163,6 +175,7 @@ test "planned route fails with a patch increment" {
 test "failed hosted checks select the deny fallback" {
     given {
         release.kind: "planned-minor"
+        release.prerelease: false
         release.version_increment: "next-minor"
         release.los_angeles_thursday: true
         release.soak_seconds: 172800
@@ -175,6 +188,7 @@ test "failed hosted checks select the deny fallback" {
         evidence.ci_successful: false
         evidence.ci_completion_not_future: true
         evidence.tag_absent: true
+        evidence.tag_matches_candidate: false
         evidence.release_absent: true
         evidence.receipt_valid: true
         evidence.changelog_section_present: true
@@ -190,6 +204,7 @@ test "failed hosted checks select the deny fallback" {
 test "incoherent documents select the deny fallback" {
     given {
         release.kind: "planned-minor"
+        release.prerelease: false
         release.version_increment: "next-minor"
         release.los_angeles_thursday: true
         release.soak_seconds: 172800
@@ -202,6 +217,7 @@ test "incoherent documents select the deny fallback" {
         evidence.ci_successful: true
         evidence.ci_completion_not_future: true
         evidence.tag_absent: true
+        evidence.tag_matches_candidate: false
         evidence.release_absent: true
         evidence.receipt_valid: true
         evidence.changelog_section_present: true
@@ -217,6 +233,7 @@ test "incoherent documents select the deny fallback" {
 test "mutable GitHub conflicts select the deny fallback" {
     given {
         release.kind: "planned-minor"
+        release.prerelease: false
         release.version_increment: "next-minor"
         release.los_angeles_thursday: true
         release.soak_seconds: 172800
@@ -229,6 +246,7 @@ test "mutable GitHub conflicts select the deny fallback" {
         evidence.ci_successful: true
         evidence.ci_completion_not_future: true
         evidence.tag_absent: false
+        evidence.tag_matches_candidate: false
         evidence.release_absent: false
         evidence.receipt_valid: true
         evidence.changelog_section_present: true
@@ -244,6 +262,7 @@ test "mutable GitHub conflicts select the deny fallback" {
 test "push CI event selects the deny fallback" {
     given {
         release.kind: "planned-minor"
+        release.prerelease: false
         release.version_increment: "next-minor"
         release.los_angeles_thursday: true
         release.soak_seconds: 172800
@@ -256,6 +275,7 @@ test "push CI event selects the deny fallback" {
         evidence.ci_successful: true
         evidence.ci_completion_not_future: true
         evidence.tag_absent: true
+        evidence.tag_matches_candidate: false
         evidence.release_absent: true
         evidence.receipt_valid: true
         evidence.changelog_section_present: true
@@ -271,6 +291,7 @@ test "push CI event selects the deny fallback" {
 test "light-tier manual CI run selects the deny fallback" {
     given {
         release.kind: "planned-minor"
+        release.prerelease: false
         release.version_increment: "next-minor"
         release.los_angeles_thursday: false
         release.soak_seconds: 0
@@ -283,7 +304,356 @@ test "light-tier manual CI run selects the deny fallback" {
         evidence.ci_successful: true
         evidence.ci_completion_not_future: true
         evidence.tag_absent: true
+        evidence.tag_matches_candidate: false
         evidence.release_absent: true
+        evidence.receipt_valid: true
+        evidence.changelog_section_present: true
+        evidence.changelog_notes_present: true
+        evidence.changelog_date_matches: true
+        evidence.readme_matches: true
+        evidence.unreleased_link_matches: true
+        evidence.version_link_matches: true
+    }
+    expect strategy ReleasePublication selected Deny { action: "deny" }
+}
+
+test "release candidate passes for next-major-rc1" {
+    given {
+        release.kind: "release-candidate"
+        release.prerelease: true
+        release.version_increment: "next-major-rc1"
+        release.los_angeles_thursday: false
+        release.soak_seconds: 0
+        release.incident_present: false
+        release.delay_rationale_present: false
+        evidence.main_exact_candidate: true
+        evidence.ci_exact_candidate: true
+        evidence.ci_full_dispatch: true
+        evidence.ci_heavy_tier: true
+        evidence.ci_successful: true
+        evidence.ci_completion_not_future: true
+        evidence.tag_absent: true
+        evidence.tag_matches_candidate: false
+        evidence.release_absent: true
+        evidence.receipt_valid: true
+        evidence.changelog_section_present: true
+        evidence.changelog_notes_present: true
+        evidence.changelog_date_matches: true
+        evidence.readme_matches: true
+        evidence.unreleased_link_matches: true
+        evidence.version_link_matches: true
+    }
+    expect strategy ReleasePublication selected Allow { action: "allow" }
+}
+
+test "release candidate passes for next-rc" {
+    given {
+        release.kind: "release-candidate"
+        release.prerelease: true
+        release.version_increment: "next-rc"
+        release.los_angeles_thursday: false
+        release.soak_seconds: 0
+        release.incident_present: false
+        release.delay_rationale_present: false
+        evidence.main_exact_candidate: true
+        evidence.ci_exact_candidate: true
+        evidence.ci_full_dispatch: true
+        evidence.ci_heavy_tier: true
+        evidence.ci_successful: true
+        evidence.ci_completion_not_future: true
+        evidence.tag_absent: true
+        evidence.tag_matches_candidate: false
+        evidence.release_absent: true
+        evidence.receipt_valid: true
+        evidence.changelog_section_present: true
+        evidence.changelog_notes_present: true
+        evidence.changelog_date_matches: true
+        evidence.readme_matches: true
+        evidence.unreleased_link_matches: true
+        evidence.version_link_matches: true
+    }
+    expect strategy ReleasePublication selected Allow { action: "allow" }
+}
+
+test "release candidate denied when not a prerelease" {
+    given {
+        release.kind: "release-candidate"
+        release.prerelease: false
+        release.version_increment: "next-major-rc1"
+        release.los_angeles_thursday: false
+        release.soak_seconds: 0
+        release.incident_present: false
+        release.delay_rationale_present: false
+        evidence.main_exact_candidate: true
+        evidence.ci_exact_candidate: true
+        evidence.ci_full_dispatch: true
+        evidence.ci_heavy_tier: true
+        evidence.ci_successful: true
+        evidence.ci_completion_not_future: true
+        evidence.tag_absent: true
+        evidence.tag_matches_candidate: false
+        evidence.release_absent: true
+        evidence.receipt_valid: true
+        evidence.changelog_section_present: true
+        evidence.changelog_notes_present: true
+        evidence.changelog_date_matches: true
+        evidence.readme_matches: true
+        evidence.unreleased_link_matches: true
+        evidence.version_link_matches: true
+    }
+    expect strategy ReleasePublication selected Deny { action: "deny" }
+}
+
+test "release candidate denied for next-major increment" {
+    given {
+        release.kind: "release-candidate"
+        release.prerelease: true
+        release.version_increment: "next-major"
+        release.los_angeles_thursday: false
+        release.soak_seconds: 0
+        release.incident_present: false
+        release.delay_rationale_present: false
+        evidence.main_exact_candidate: true
+        evidence.ci_exact_candidate: true
+        evidence.ci_full_dispatch: true
+        evidence.ci_heavy_tier: true
+        evidence.ci_successful: true
+        evidence.ci_completion_not_future: true
+        evidence.tag_absent: true
+        evidence.tag_matches_candidate: false
+        evidence.release_absent: true
+        evidence.receipt_valid: true
+        evidence.changelog_section_present: true
+        evidence.changelog_notes_present: true
+        evidence.changelog_date_matches: true
+        evidence.readme_matches: true
+        evidence.unreleased_link_matches: true
+        evidence.version_link_matches: true
+    }
+    expect strategy ReleasePublication selected Deny { action: "deny" }
+}
+
+test "release candidate denied for other increment" {
+    given {
+        release.kind: "release-candidate"
+        release.prerelease: true
+        release.version_increment: "other"
+        release.los_angeles_thursday: false
+        release.soak_seconds: 0
+        release.incident_present: false
+        release.delay_rationale_present: false
+        evidence.main_exact_candidate: true
+        evidence.ci_exact_candidate: true
+        evidence.ci_full_dispatch: true
+        evidence.ci_heavy_tier: true
+        evidence.ci_successful: true
+        evidence.ci_completion_not_future: true
+        evidence.tag_absent: true
+        evidence.tag_matches_candidate: false
+        evidence.release_absent: true
+        evidence.receipt_valid: true
+        evidence.changelog_section_present: true
+        evidence.changelog_notes_present: true
+        evidence.changelog_date_matches: true
+        evidence.readme_matches: true
+        evidence.unreleased_link_matches: true
+        evidence.version_link_matches: true
+    }
+    expect strategy ReleasePublication selected Deny { action: "deny" }
+}
+
+test "planned major passes for next-major stable release" {
+    given {
+        release.kind: "planned-major"
+        release.prerelease: false
+        release.version_increment: "next-major"
+        release.los_angeles_thursday: false
+        release.soak_seconds: 0
+        release.incident_present: false
+        release.delay_rationale_present: false
+        evidence.main_exact_candidate: true
+        evidence.ci_exact_candidate: true
+        evidence.ci_full_dispatch: true
+        evidence.ci_heavy_tier: true
+        evidence.ci_successful: true
+        evidence.ci_completion_not_future: true
+        evidence.tag_absent: true
+        evidence.tag_matches_candidate: false
+        evidence.release_absent: true
+        evidence.receipt_valid: true
+        evidence.changelog_section_present: true
+        evidence.changelog_notes_present: true
+        evidence.changelog_date_matches: true
+        evidence.readme_matches: true
+        evidence.unreleased_link_matches: true
+        evidence.version_link_matches: true
+    }
+    expect strategy ReleasePublication selected Allow { action: "allow" }
+}
+
+test "planned major denied when prerelease is true" {
+    given {
+        release.kind: "planned-major"
+        release.prerelease: true
+        release.version_increment: "next-major"
+        release.los_angeles_thursday: false
+        release.soak_seconds: 0
+        release.incident_present: false
+        release.delay_rationale_present: false
+        evidence.main_exact_candidate: true
+        evidence.ci_exact_candidate: true
+        evidence.ci_full_dispatch: true
+        evidence.ci_heavy_tier: true
+        evidence.ci_successful: true
+        evidence.ci_completion_not_future: true
+        evidence.tag_absent: true
+        evidence.tag_matches_candidate: false
+        evidence.release_absent: true
+        evidence.receipt_valid: true
+        evidence.changelog_section_present: true
+        evidence.changelog_notes_present: true
+        evidence.changelog_date_matches: true
+        evidence.readme_matches: true
+        evidence.unreleased_link_matches: true
+        evidence.version_link_matches: true
+    }
+    expect strategy ReleasePublication selected Deny { action: "deny" }
+}
+
+test "planned minor denied when prerelease is true" {
+    given {
+        release.kind: "planned-minor"
+        release.prerelease: true
+        release.version_increment: "next-minor"
+        release.los_angeles_thursday: false
+        release.soak_seconds: 0
+        release.incident_present: false
+        release.delay_rationale_present: false
+        evidence.main_exact_candidate: true
+        evidence.ci_exact_candidate: true
+        evidence.ci_full_dispatch: true
+        evidence.ci_heavy_tier: true
+        evidence.ci_successful: true
+        evidence.ci_completion_not_future: true
+        evidence.tag_absent: true
+        evidence.tag_matches_candidate: false
+        evidence.release_absent: true
+        evidence.receipt_valid: true
+        evidence.changelog_section_present: true
+        evidence.changelog_notes_present: true
+        evidence.changelog_date_matches: true
+        evidence.readme_matches: true
+        evidence.unreleased_link_matches: true
+        evidence.version_link_matches: true
+    }
+    expect strategy ReleasePublication selected Deny { action: "deny" }
+}
+
+test "urgent patch denied when prerelease is true" {
+    given {
+        release.kind: "urgent-patch"
+        release.prerelease: true
+        release.version_increment: "next-patch"
+        release.los_angeles_thursday: false
+        release.soak_seconds: 0
+        release.incident_present: true
+        release.delay_rationale_present: true
+        evidence.main_exact_candidate: true
+        evidence.ci_exact_candidate: true
+        evidence.ci_full_dispatch: true
+        evidence.ci_heavy_tier: true
+        evidence.ci_successful: true
+        evidence.ci_completion_not_future: true
+        evidence.tag_absent: true
+        evidence.tag_matches_candidate: false
+        evidence.release_absent: true
+        evidence.receipt_valid: true
+        evidence.changelog_section_present: true
+        evidence.changelog_notes_present: true
+        evidence.changelog_date_matches: true
+        evidence.readme_matches: true
+        evidence.unreleased_link_matches: true
+        evidence.version_link_matches: true
+    }
+    expect strategy ReleasePublication selected Deny { action: "deny" }
+}
+
+test "partial publication recovery passes when existing tag matches candidate and release is absent" {
+    given {
+        release.kind: "release-candidate"
+        release.prerelease: true
+        release.version_increment: "next-major-rc1"
+        release.los_angeles_thursday: false
+        release.soak_seconds: 0
+        release.incident_present: false
+        release.delay_rationale_present: false
+        evidence.main_exact_candidate: true
+        evidence.ci_exact_candidate: true
+        evidence.ci_full_dispatch: true
+        evidence.ci_heavy_tier: true
+        evidence.ci_successful: true
+        evidence.ci_completion_not_future: true
+        evidence.tag_absent: false
+        evidence.tag_matches_candidate: true
+        evidence.release_absent: true
+        evidence.receipt_valid: true
+        evidence.changelog_section_present: true
+        evidence.changelog_notes_present: true
+        evidence.changelog_date_matches: true
+        evidence.readme_matches: true
+        evidence.unreleased_link_matches: true
+        evidence.version_link_matches: true
+    }
+    expect strategy ReleasePublication selected Allow { action: "allow" }
+}
+
+test "existing tag pointing elsewhere is denied" {
+    given {
+        release.kind: "release-candidate"
+        release.prerelease: true
+        release.version_increment: "next-major-rc1"
+        release.los_angeles_thursday: false
+        release.soak_seconds: 0
+        release.incident_present: false
+        release.delay_rationale_present: false
+        evidence.main_exact_candidate: true
+        evidence.ci_exact_candidate: true
+        evidence.ci_full_dispatch: true
+        evidence.ci_heavy_tier: true
+        evidence.ci_successful: true
+        evidence.ci_completion_not_future: true
+        evidence.tag_absent: false
+        evidence.tag_matches_candidate: false
+        evidence.release_absent: true
+        evidence.receipt_valid: true
+        evidence.changelog_section_present: true
+        evidence.changelog_notes_present: true
+        evidence.changelog_date_matches: true
+        evidence.readme_matches: true
+        evidence.unreleased_link_matches: true
+        evidence.version_link_matches: true
+    }
+    expect strategy ReleasePublication selected Deny { action: "deny" }
+}
+
+test "existing GitHub release is denied even when tag matches candidate" {
+    given {
+        release.kind: "release-candidate"
+        release.prerelease: true
+        release.version_increment: "next-major-rc1"
+        release.los_angeles_thursday: false
+        release.soak_seconds: 0
+        release.incident_present: false
+        release.delay_rationale_present: false
+        evidence.main_exact_candidate: true
+        evidence.ci_exact_candidate: true
+        evidence.ci_full_dispatch: true
+        evidence.ci_heavy_tier: true
+        evidence.ci_successful: true
+        evidence.ci_completion_not_future: true
+        evidence.tag_absent: false
+        evidence.tag_matches_candidate: true
+        evidence.release_absent: false
         evidence.receipt_valid: true
         evidence.changelog_section_present: true
         evidence.changelog_notes_present: true

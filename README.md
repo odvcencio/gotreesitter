@@ -21,7 +21,7 @@ go get github.com/odvcencio/gotreesitter
 
 gotreesitter loads the same parse-table format that tree-sitter's C runtime uses. `ts2go` extracts grammar tables from upstream `parser.c` files, compresses them into binary blobs, and deserializes them on first use. 206 grammars ship in the registry.
 
-The current release is **v0.59.0**. All **206 of 206** built-in grammars, custom `LoadLanguage` / `grammargen`
+The current release is **v0.59.0**. The current prerelease is **v1.0.0-rc.1**. All **206 of 206** built-in grammars, custom `LoadLanguage` / `grammargen`
 grammars, and caller `TokenSource` streams parse universally through
 `internal/ccore`, gotreesitter's pure-Go parser core (the legacy parser engine
 has been removed, and the root `gotreesitter` package is a 16-file generated

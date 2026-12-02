@@ -9,6 +9,87 @@ versioning.
 
 ## [Unreleased]
 
+## [1.0.0-rc.1] - 2026-12-02
+
+### Highlights
+
+- **Universal `internal/ccore` engine and legacy engine removal**: Deleted the
+  legacy parser engine (-268k LOC, [#1929](https://github.com/odvcencio/gotreesitter/pull/1929)), unified `Node`, `Tree`,
+  `TreeCursor`, and `Query` exclusively on `internal/ccore` and `internal/query`
+  ([#1933](https://github.com/odvcencio/gotreesitter/pull/1933), [#1934](https://github.com/odvcencio/gotreesitter/pull/1934)), certified **206/206** built-in grammars for
+  included-range parsing (`Ranges`, [#1920](https://github.com/odvcencio/gotreesitter/pull/1920), [#1921](https://github.com/odvcencio/gotreesitter/pull/1921), [#1926](https://github.com/odvcencio/gotreesitter/pull/1926)), and routed
+  custom `LoadLanguage` / `grammargen` grammars and caller `TokenSource` streams
+  through `internal/ccore` by default ([#1924](https://github.com/odvcencio/gotreesitter/pull/1924), [#1927](https://github.com/odvcencio/gotreesitter/pull/1927)).
+- **Zero-`*Node`-header consumer fast paths & package layout cleanup**: Added
+  `ccore.NodeReader` fast paths for `facts`, `understanding`, `imports`,
+  `tagger`, and `outliner`, cutting geomean latency by **45%** and
+  `FactProgramGo` by **78%** ([#1936](https://github.com/odvcencio/gotreesitter/pull/1936)); extracted pure-stdlib
+  `internal/scanner` ([#1935](https://github.com/odvcencio/gotreesitter/pull/1935)) and `internal/engine` with a deterministic
+  `cmd/facadegen` root facade, shrinking the root package from **449** to **16**
+  Go files ([#1937](https://github.com/odvcencio/gotreesitter/pull/1937)).
+- **TinyGo WASM, JS/TS/TSX grammar ownership, and zero W5 exemptions**: Fixed
+  TinyGo `-scheduler=none` compatibility (819 KiB WASM build, [#1919](https://github.com/odvcencio/gotreesitter/pull/1919)), moved
+  `javascript`, `typescript`, and `tsx` to canonical `grammargen` ownership with
+  ES2018 tagged template literal support (fixing [#1669](https://github.com/odvcencio/gotreesitter/issues/1669), [#1923](https://github.com/odvcencio/gotreesitter/pull/1923)), and
+  retired all 6 W5 `typescript/1MB` editor-latency work exemptions ([#1940](https://github.com/odvcencio/gotreesitter/pull/1940)).
+
+### Upgrade notes
+
+- **Breaking API removals for v1.0**: Removing the legacy engine, legacy query
+  matchers, and pre-facade internals removed deprecated and internal root
+  declarations/fields and 3 legacy build tags. See
+  [docs/v1-migration.md](docs/v1-migration.md) for the complete `v0.59.0 -> v1.0.0-rc.1`
+  inventory, before/after migration examples, and fail-closed incremental
+  fallback behavior.
+- **v1.x compatibility and grammar format contracts**: See
+  [docs/versioning.md](docs/versioning.md) for the `v1.x` Go module SemVer and
+  grammar-update policy, and [docs/grammar-format-v1.md](docs/grammar-format-v1.md)
+  for the standalone Grammar Format v1 wire specification.
+
+### Added
+
+- Governed `release-candidate` and `planned-major` release routes in
+  `cmd/releasegate`, `.github/policy/release.arb`, and
+  `.github/workflows/release.yml`, with `--prerelease` verification and safe
+  partial-publication recovery when an existing annotated tag peels to the exact
+  candidate commit.
+- Published [docs/v1-migration.md](docs/v1-migration.md),
+  [docs/versioning.md](docs/versioning.md), and
+  [docs/grammar-format-v1.md](docs/grammar-format-v1.md) ([#1940](https://github.com/odvcencio/gotreesitter/pull/1940)).
+- Certified included-range parsing (`Ranges`) for the remaining 65 grammars to
+  reach **206/206** ([#1920](https://github.com/odvcencio/gotreesitter/pull/1920), [#1921](https://github.com/odvcencio/gotreesitter/pull/1921), [#1926](https://github.com/odvcencio/gotreesitter/pull/1926)).
+- Zero-`*Node`-header `ccore.NodeReader` fast paths across `facts`,
+  `understanding`, `imports`, `tagger`, and `outliner` ([#1936](https://github.com/odvcencio/gotreesitter/pull/1936)).
+
+### Changed
+
+- Deleted the legacy parser engine and made `internal/ccore` the universal
+  parser runtime for all built-in grammars, custom `LoadLanguage` / `grammargen`
+  grammars, unregistered scanners, and caller `TokenSource` streams ([#1924](https://github.com/odvcencio/gotreesitter/pull/1924),
+  [#1927](https://github.com/odvcencio/gotreesitter/pull/1927), [#1929](https://github.com/odvcencio/gotreesitter/pull/1929), [#1932](https://github.com/odvcencio/gotreesitter/pull/1932)).
+- Unified `Node`, `Tree`, `TreeCursor`, and `Query` exclusively on
+  `internal/ccore` and `internal/query`, removing the legacy slab converter and
+  legacy query matchers ([#1933](https://github.com/odvcencio/gotreesitter/pull/1933), [#1934](https://github.com/odvcencio/gotreesitter/pull/1934)).
+- Extracted pure-stdlib `internal/scanner` (removing scanner `go:linkname`
+  directives, [#1935](https://github.com/odvcencio/gotreesitter/pull/1935)) and `internal/engine` behind a 16-file deterministic
+  root facade generated by `cmd/facadegen` ([#1937](https://github.com/odvcencio/gotreesitter/pull/1937)).
+- Collapsed 44 dual-mode external scanners to C-faithful implementations
+  ([#1931](https://github.com/odvcencio/gotreesitter/pull/1931)), moved `AmbiguityProfile` to `internal/diag` ([#1928](https://github.com/odvcencio/gotreesitter/pull/1928)), and
+  relocated remaining black-box tests and benchmarks to `roottest` ([#1930](https://github.com/odvcencio/gotreesitter/pull/1930)).
+- Moved `javascript`, `typescript`, and `tsx` to in-repo `grammargen` ownership
+  with ES2018 tagged template literal support ([#1923](https://github.com/odvcencio/gotreesitter/pull/1923)).
+- Retired all 6 W5 `typescript/1MB` work exemptions and expanded cross-platform
+  native and `wasip1/wazero` smoke coverage ([#1940](https://github.com/odvcencio/gotreesitter/pull/1940)).
+
+### Fixed
+
+- Fixed included-range balancing, zero-keyword capture handling, and UTF-8 reset
+  in `internal/ccore` ([#1925](https://github.com/odvcencio/gotreesitter/pull/1925)).
+- Avoided goroutines and timers under TinyGo `-scheduler=none` ([#1919](https://github.com/odvcencio/gotreesitter/pull/1919)).
+- Fixed a Windows timer-granularity flake in
+  `TestIssue454CParseIncrementalMatchesProfiledOnBudgetFullRetry` when sub-millisecond
+  parses round to `0s`.
+
 ## [0.59.0] - 2026-12-01
 
 ### Highlights
@@ -2807,7 +2888,8 @@ focused on current releases:
 - [v0.24.1 – v0.44.0](docs/changelog/archive-2.md)
 - [v0.1.0 – v0.24.0](docs/changelog/archive-3.md)
 
-[Unreleased]: https://github.com/odvcencio/gotreesitter/compare/v0.59.0...HEAD
+[Unreleased]: https://github.com/odvcencio/gotreesitter/compare/v1.0.0-rc.1...HEAD
+[1.0.0-rc.1]: https://github.com/odvcencio/gotreesitter/compare/v0.59.0...v1.0.0-rc.1
 [0.59.0]: https://github.com/odvcencio/gotreesitter/compare/v0.58.0...v0.59.0
 [0.58.0]: https://github.com/odvcencio/gotreesitter/compare/v0.57.0...v0.58.0
 [0.57.0]: https://github.com/odvcencio/gotreesitter/compare/v0.56.0...v0.57.0
