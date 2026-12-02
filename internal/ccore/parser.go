@@ -110,11 +110,14 @@ type Parser struct {
 
 	// Cold work-limit and observer fields kept at the end of Parser so hot
 	// parse-loop fields retain their cache-line alignment.
-	iterLimit     int
-	nodeLimit     int
-	hasWorkLimits bool
-	ambObs        *AmbiguityObserver // read-only ambiguity observer, see SetAmbiguityObserver
-	repeatInline  [32]Handle         // inline scratch for top-level repeat roots in findMulti
+	iterLimit         int
+	nodeLimit         int
+	hasWorkLimits     bool
+	ambObs            *AmbiguityObserver // read-only ambiguity observer, see SetAmbiguityObserver
+	streamProv        TokenStream        // bound for one parse (api.go ParseWithStream); nil uses DFA/ScanProvider
+	streamTok         StreamToken        // scratch token for streamLex
+	cacheStreamCursor uint32             // streamCursor at which cacheTok was lexed
+	repeatInline      [32]Handle         // inline scratch for top-level repeat roots in findMulti
 }
 
 // NewParser returns a parser for the language described by c, or an error
@@ -143,6 +146,9 @@ func (p *Parser) shift(version int, state uint16, lookahead Handle, extra bool) 
 	}
 	p.push(version, sub, !isLeaf, state)
 	p.extShift(version, sub)
+	if p.streamProv != nil && p.symbol(lookahead) != 0 {
+		p.heads[version].streamCursor++
+	}
 }
 
 // C/parser.c:889 ts_parser__select_children.
@@ -348,7 +354,7 @@ func (p *Parser) reduce(version int, sym Symbol, count uint32, dynPrec int32, pr
 // exactly its children's bytes. Its symbol or byte extent must distinguish it
 // from every resident link. Otherwise keep the ordinary push and merge.
 func (p *Parser) wouldRejectReduction(version, sliceVersion int, sym Symbol, next uint16, children []Handle) bool {
-	if !p.fresh || p.owner != nil || p.logging || p.reuseActive || p.ext.active || p.scanner != nil ||
+	if !p.fresh || p.owner != nil || p.logging || p.reuseActive || p.ext.active || p.scanner != nil || p.streamProv != nil ||
 		len(children) == 0 || len(children) > 2 || sym == symError || sym == symErrorRepeat {
 		return false
 	}
@@ -497,12 +503,12 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 			e.diverged = true
 		}
 	}
-	didReuse := p.forestElection == nil
+	didReuse := false
 	if allowReuse && p.reuseActive {
 		lookahead = p.reuseNode(version, &state, position, lastExternal, &entry, &laSym)
+		didReuse = lookahead != 0
 	}
-	if lookahead == 0 && p.forestElection == nil {
-		didReuse = false
+	if lookahead == 0 && p.forestElection == nil && (p.streamProv == nil || p.cacheStreamCursor == p.heads[version].streamCursor) {
 		lookahead = p.cachedToken(state, position, lastExternal, &entry)
 		if lookahead != 0 {
 			laSym = p.symbol(lookahead)
@@ -1012,7 +1018,7 @@ func (p *Parser) parseWith(src []byte, old Handle) (stop string) {
 	p.linkPool = p.linkPool[:0]
 	p.linkFree = p.linkFree[:0]
 	p.heads = p.heads[:0]
-	p.finished, p.cacheTok, p.cacheAt, p.accepts, p.stop = 0, 0, 0, 0, ""
+	p.finished, p.cacheTok, p.cacheAt, p.cacheStreamCursor, p.accepts, p.stop = 0, 0, 0, 0, 0, ""
 	p.shifts, p.reductions, p.lexCalls, p.tokens, p.maxVersions, p.multiTokens = 0, 0, attemptCalls, attemptTokens, 0, 0
 	p.maxProcessed, p.selectCandidates = 0, 0
 	p.compressions = 0
@@ -1296,8 +1302,10 @@ func (p *Parser) Reset() {
 	p.finished = 0
 	p.src = nil
 	p.scanProv = nil
+	p.streamProv = nil
+	p.streamTok = StreamToken{}
 	p.iterLimit, p.nodeLimit, p.hasWorkLimits = 0, 0, false
 	p.stepSlow = p.stopAt > 0
 	p.ambObs, p.ambObsOn = nil, false
-	p.cacheTok, p.cacheAt = 0, 0
+	p.cacheTok, p.cacheAt, p.cacheStreamCursor = 0, 0, 0
 }

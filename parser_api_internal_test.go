@@ -4160,7 +4160,7 @@ func TestIncrementalWorkLimitsMatchFreshSchedule(t *testing.T) {
 					}
 					defer fresh.Release()
 					wantStop := limit.stop
-					coreServed := route.candidate && (api == "plain" || api == "profiled")
+					coreServed := route.candidate
 					if coreServed && limit.name == "depth" {
 						// StackDepthLimit is a deprecated no-op on the core.
 						wantStop = ParseStopAccepted

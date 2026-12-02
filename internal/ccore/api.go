@@ -56,6 +56,41 @@ func (p *Parser) ParseWithIncludedScan(src []byte, old *Tree, ranges []Range, pr
 	return p.ParseWithScan(src, old, provider)
 }
 
+// ParseWithStream parses src from scratch using a caller-supplied TokenStream
+// (scanprovider.go) in place of the grammar's internal DFA, external scanner,
+// keyword promotion, and error-skip lexing. A nil stream falls back to Parse.
+func (p *Parser) ParseWithStream(src []byte, stream TokenStream) (*Tree, string) {
+	return p.ParseWithIncludedStream(src, nil, stream)
+}
+
+// ParseWithIncludedStream is ParseWithStream over selected source ranges.
+// Ranges must be sorted and non-overlapping. The caller stream is responsible
+// for supplying tokens within those ranges (or filtered against them); unlike
+// ParseWithIncludedScan, no RangedExtScanner is required because the external
+// scanner is never invoked.
+func (p *Parser) ParseWithIncludedStream(src []byte, ranges []Range, stream TokenStream) (*Tree, string) {
+	if stream == nil {
+		return p.ParseWithIncluded(src, nil, ranges)
+	}
+	if len(ranges) > 0 {
+		var previousEnd uint32
+		for _, r := range ranges {
+			if r.StartByte < previousEnd || r.EndByte < r.StartByte {
+				return nil, "invalid included ranges"
+			}
+			previousEnd = r.EndByte
+		}
+		p.includedRanges = ranges
+		defer func() { p.includedRanges = nil }()
+	}
+	p.streamProv = stream
+	defer func() {
+		p.streamProv = nil
+		p.streamTok = StreamToken{}
+	}()
+	return p.ParseWithScan(src, nil, nil)
+}
+
 // ParseWith parses src, reusing the edited old tree when old is not nil (C
 // ts_parser_parse with an old tree). An incremental parse appends to the
 // store of old, so old stays valid. The parse holds the store's lease from
@@ -377,7 +412,7 @@ func (p *Parser) clearHandles() {
 	p.includedDifferenceIndex = 0
 	p.fresh, p.logging = false, false
 	p.finished = 0
-	p.cacheTok, p.cacheAt, p.ext.cacheLast = 0, 0, 0
+	p.cacheTok, p.cacheAt, p.cacheStreamCursor, p.ext.cacheLast = 0, 0, 0, 0
 	p.nodes, p.free, p.linkPool, p.linkFree, p.heads = p.nodes[:0], p.free[:0], p.linkPool[:0], p.linkFree[:0], p.heads[:0]
 	p.rnClear()
 	p.recs, p.refs, p.kids, p.large, p.state = nil, nil, nil, nil, nil

@@ -49,7 +49,109 @@ func (p *Parser) lex(version int, parseState uint16) (Handle, bool) {
 	if p.forestElection != nil {
 		return p.forestLex(version, parseState)
 	}
+	if p.streamProv != nil {
+		return p.streamLex(version, parseState)
+	}
 	return p.nativeLex(version, parseState)
+}
+
+// streamLex serves C/parser.c:505 ts_parser__lex from a caller TokenStream,
+// bypassing lexExternal, internal DFA, keyword promotion, and DFA error-skip
+// while preserving C/parser.c:510-514 non-terminal extra lookahead suppression,
+// C/parser.c:648-655 padding/size leaf construction, and C/parser.c:1798-1815
+// invalid-lookahead handling in advance.
+func (p *Parser) streamLex(version int, parseState uint16) (Handle, bool) {
+	if int(parseState) >= len(p.t.LexModes) {
+		p.stop = "needs recovery: no lex mode"
+		return 0, false
+	}
+	mode := p.t.LexModes[parseState]
+	if mode.LexState == 0xFFFF {
+		if p.logf != nil {
+			p.log("no_lookahead_after_non_terminal_extra")
+		}
+		return 0, true
+	}
+	start := p.nodes[p.heads[version].node].position
+	cursor := p.heads[version].streamCursor
+	var glrBuf [maxVersionCount + maxVersionOverflow + 4]uint16
+	glrLen := 0
+	if len(p.heads) > 1 {
+		for i := range p.heads {
+			if p.heads[i].status == headActive && glrLen < len(glrBuf) {
+				glrBuf[glrLen] = p.nodes[p.heads[i].node].state
+				glrLen++
+			}
+		}
+	}
+	st := &p.streamTok
+	const maxSkippedNoLookahead = 1024
+	for skippedNoLookahead := 0; ; skippedNoLookahead++ {
+		*st = StreamToken{}
+		if !p.streamProv.NextToken(parseState, glrBuf[:glrLen], start, cursor, st) {
+			if p.stop == "" {
+				p.stop = stopProgress
+			}
+			return 0, false
+		}
+		if !st.NoLookahead {
+			break
+		}
+		// Non-terminal extra lookahead suppression (C/parser.c:510-514,
+		// mode.LexState == 0xFFFF) is handled natively above before calling
+		// streamProv.NextToken. Any synthetic NoLookahead marker delivered by a
+		// legacy TokenSource in an ordinary lex state (mode.LexState != 0xFFFF)
+		// must be skipped rather than triggering an EOF reduction in that state.
+		cursor++
+		p.heads[version].streamCursor = cursor
+		if skippedNoLookahead >= maxSkippedNoLookahead {
+			// Bounded termination if a misbehaving stream emits NoLookahead forever.
+			*st = StreamToken{
+				Token: Token{
+					Symbol:       0,
+					StartByte:    start.bytes,
+					EndByte:      start.bytes,
+					StartRow:     start.row,
+					StartCol:     start.col,
+					EndRow:       start.row,
+					EndCol:       start.col,
+					LookaheadEnd: start.bytes + 1,
+				},
+			}
+			break
+		}
+	}
+	tokStart := Length{bytes: st.StartByte, row: st.StartRow, col: st.StartCol}
+	tokEnd := Length{bytes: st.EndByte, row: st.EndRow, col: st.EndCol}
+	if tokStart.bytes < start.bytes {
+		tokStart = start
+	}
+	if tokEnd.bytes < tokStart.bytes {
+		tokEnd = tokStart
+	}
+	padding := lenSub(tokStart, start)
+	size := lenSub(tokEnd, tokStart)
+	var lookahead uint32
+	if st.LookaheadEnd > tokEnd.bytes {
+		lookahead = st.LookaheadEnd - tokEnd.bytes
+	} else if st.Symbol == 0 {
+		lookahead = 1
+	}
+	sym := st.Symbol
+	var result Handle
+	switch {
+	case st.Error || sym == symError || (sym != 0 && uint32(sym) >= p.t.TokenCount):
+		result = p.newErrorLeaf(padding, size, lookahead, parseState)
+	case st.Missing:
+		result = p.newMissingLeaf(sym, parseState, padding, lookahead)
+	default:
+		result = p.newLeaf(sym, padding, size, lookahead, parseState, st.Keyword, st.External, st.DependsOnColumn)
+	}
+	p.cacheStreamCursor = cursor
+	if p.logf != nil {
+		p.log("lexed_lookahead sym:%s, size:%d", escape(p.symName(p.symbol(result))), p.totalSize(result).bytes)
+	}
+	return result, true
 }
 
 func (p *Parser) nativeLex(version int, parseState uint16) (Handle, bool) {
