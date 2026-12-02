@@ -173,7 +173,8 @@ func generateLexExactGo(base, name string, rec *lexexact.Tables) string {
 	b.WriteString("import (\n\t_ \"embed\"\n\n\t\"github.com/odvcencio/gotreesitter/internal/lexexact\"\n)\n\n")
 	fmt.Fprintf(&b, "// %s holds the exact-lexer record of the %s blob (internal/lexexact, version %d).\n", ident, name, rec.Version)
 	fmt.Fprintf(&b, "//\n//go:embed lex_exact/%s.lexx\nvar %s []byte\n\n", base, ident)
-	fmt.Fprintf(&b, "func init() {\n\tlexexact.Register(lexexact.MustHash(%q), %s)\n}\n", fmt.Sprintf("%x", rec.BlobSHA256), ident)
+	b.WriteString(registrationOpener(name, "LexExact"))
+	fmt.Fprintf(&b, "\tlexexact.Register(lexexact.MustHash(%q), %s)\n}\n", fmt.Sprintf("%x", rec.BlobSHA256), ident)
 	return b.String()
 }
 

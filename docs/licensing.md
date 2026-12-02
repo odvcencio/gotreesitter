@@ -147,6 +147,20 @@ GPL-3.0 code as needing to carry the same terms, while MPL-2.0 is
 file-scoped and requires only that the covered files themselves stay
 available under MPL-2.0 terms.
 
+A program that imports standalone `grammars/<name>` packages, and never the
+aggregate `grammars` package, links none of the four unless it imports that
+grammar's own package. Every standalone package imports the shared
+`grammars/runtime` package, but the caddy, disassembly, and nim scanners,
+their scanner specs and scan modes, and their generated lex tables register
+only in `grammarruntime.Register<Name>Support`, which only the aggregate
+`grammars` package and each of those grammars' own packages call, from init.
+jq has no runtime support; only its own package and the aggregate package
+link its grammar table. `TestStandaloneGrammarPackages` in
+`cmd/gen_grammar_packages` checks that a standalone binary links no copyleft
+grammar but its own. A program that loads one of these grammars' blobs itself,
+with `grammarruntime.LoadLanguage`, must call that grammar's
+`Register<Name>Support` first, before its first parse.
+
 ### The `gotreesitter_no_copyleft` build tag
 
 Build with this tag to remove all four grammars from the default build:
@@ -169,6 +183,9 @@ With the tag set:
   (`{caddy,disassembly,nim}_no_copyleft_stub.go`) keeps the small internal
   registration function each scanner file's absence would otherwise leave
   undefined, but that stub function does nothing.
+- Because the generated lex tables and external lex states of caddy,
+  disassembly, and nim register only through those stubbed functions, the
+  linker drops them as well.
 - [`grammars/copyleft_language_set_test.go`](../grammars/copyleft_language_set_test.go)
   checks the registry-exclusion half of this contract under both build
   configurations.
@@ -227,11 +244,13 @@ user's decision:
 - **The standalone per-grammar packages already exist as a partial
   answer.** `grammars/<name>` (for example `grammars/python`,
   `grammars/caddy`) is already a self-contained package: it embeds only
-  that grammar's blob and registers only that grammar's scanner, all
-  without importing the aggregate `grammars` package. A consumer that
-  imports only the specific `grammars/<name>` packages it wants, and never
-  imports the aggregate `grammars` package, already avoids compiling in any
-  grammar (including caddy, disassembly, jq, or nim) it did not ask for.
+  that grammar's blob, without importing the aggregate `grammars` package.
+  A consumer that imports only the specific `grammars/<name>` packages it
+  wants, and never imports the aggregate `grammars` package, links no other
+  grammar's blob and no caddy, disassembly, jq, or nim code it did not ask
+  for. The runtime support of the permissive grammars (scanners, lex
+  tables) still registers from `grammars/runtime` init functions, so it
+  links in unless `grammar_subset` tags drop it.
   What this does not yet give a consumer is separate go.mod boundaries or
   independent versioning; every `grammars/<name>` package still lives in
   gotreesitter's single module today.
@@ -313,9 +332,16 @@ When `grammars/languages.lock` gains a new entry:
    [grammars/copyleft_language_set_no_copyleft.go](../grammars/copyleft_language_set_no_copyleft.go),
    and to `copyleftGrammarsUnderTest` in
    [grammars/copyleft_language_set_test.go](../grammars/copyleft_language_set_test.go).
+   Add it to `registersOnRequest` in
+   [cmd/ts2go/batch_run.go](../cmd/ts2go/batch_run.go)
+   (`TestRegistersOnRequestMatchesLicenseAudit` fails until you do), so that
+   its generated `*_lex_exact_gen.go` and `*_external_lex_states_gen.go`
+   files register in its `Register<Name>Support` instead of from init.
    If it also needs a hand-ported external scanner, give that scanner file
    the same `&& !gotreesitter_no_copyleft` build-tag treatment as
-   `caddy_scanner.go`, with a matching `_no_copyleft_stub.go` companion.
+   `caddy_scanner.go`, with a matching `_no_copyleft_stub.go` companion, and
+   register its spec and scan mode from a function that its
+   `Register<Name>Support` calls once, as `support_caddy.go` does.
 
 A CI check (`go run ./cmd/gen_license_notices -check`) fails the build when
 `licenses/grammars.json` and `grammars/languages.lock` disagree, or when

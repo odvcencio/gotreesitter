@@ -80,7 +80,9 @@ var disasmExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+// registerDisassemblyScanner registers the disassembly scanner's spec and
+// scan mode. RegisterDisassemblySupport calls it; see support_disassembly.go.
+func registerDisassemblyScanner() {
 	RegisterExternalScannerSpec(disasmExternalScannerSpec)
 	// Checked against the patched pinned C scanner (cgo_harness scandiff, 600,000 calls).
 	scanmode.RegisterScanner(DisassemblyExternalScanner{}, (*disasmState)(nil), func(v any) (any, []byte, bool) {

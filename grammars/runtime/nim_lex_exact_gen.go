@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/nim.lexx
 var nimLexExact []byte
 
-func init() {
+func registerNimLexExact() {
 	lexexact.Register(lexexact.MustHash("c063cf1c26e49c2dfc8f655f4bc8a07e2874b64656463dad2f1d97047ba1ab77"), nimLexExact)
 }

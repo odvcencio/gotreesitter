@@ -70,7 +70,9 @@ var caddyExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+// registerCaddyScanner registers the caddy scanner's spec and scan mode.
+// RegisterCaddySupport calls it; see support_caddy.go.
+func registerCaddyScanner() {
 	RegisterExternalScannerSpec(caddyExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
 	scanmode.RegisterScanner(CaddyExternalScanner{}, (*caddyScannerState)(nil), func(v any) (any, []byte, bool) {
