@@ -96,7 +96,7 @@ var angularExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerAngularScanner() {
 	RegisterExternalScannerSpec(angularExternalScannerSpec)
 	scanmode.RegisterScanner(AngularExternalScanner{}, (*angularState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(AngularExternalScanner)

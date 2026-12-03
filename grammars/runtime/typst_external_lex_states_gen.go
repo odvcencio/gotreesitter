@@ -69,6 +69,6 @@ var typstExternalLexStates = [][]bool{
 	/* 59 */ {false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, true, false, false, false, false, true, true, false, false, false, false, false, false, false, false, false},
 }
 
-func init() {
+func registerTypstExternalLexStates() {
 	RegisterExternalLexStates("typst", typstExternalLexStates)
 }

@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/djot.lexx
 var djotLexExact []byte
 
-func init() {
+func registerDjotLexExact() {
 	lexexact.Register(lexexact.MustHash("fc22363456f8a2b58380b2ed980303c180939ec93fd9849e17a95c2848cdad99"), djotLexExact)
 }

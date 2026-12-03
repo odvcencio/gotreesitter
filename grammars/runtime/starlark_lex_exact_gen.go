@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/starlark.lexx
 var starlarkLexExact []byte
 
-func init() {
+func registerStarlarkLexExact() {
 	lexexact.Register(lexexact.MustHash("413bb2ad7f52a53f9238f5a7d7276596cc69784ce86980ef15e574d12f5436f8"), starlarkLexExact)
 }

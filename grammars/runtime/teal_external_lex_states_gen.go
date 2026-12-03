@@ -17,6 +17,6 @@ var tealExternalLexStates = [][]bool{
 	/* 7 */ {true, false, false, true, false, false, false},
 }
 
-func init() {
+func registerTealExternalLexStates() {
 	RegisterExternalLexStates("teal", tealExternalLexStates)
 }

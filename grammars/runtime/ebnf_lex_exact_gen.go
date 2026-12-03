@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/ebnf.lexx
 var ebnfLexExact []byte
 
-func init() {
+func registerEbnfLexExact() {
 	lexexact.Register(lexexact.MustHash("6706c12308f7e4d2547ea008ae7f134edadc7fd6e31b03a42e186df52ff7c58c"), ebnfLexExact)
 }

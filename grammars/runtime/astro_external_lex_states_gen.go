@@ -24,6 +24,6 @@ var astroExternalLexStates = [][]bool{
 	/* 14 */ {false, false, false, false, false, false, false, false, true, false, false, false, true, false, false, false},
 }
 
-func init() {
+func registerAstroExternalLexStates() {
 	RegisterExternalLexStates("astro", astroExternalLexStates)
 }

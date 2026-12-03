@@ -2,7 +2,15 @@
 
 package grammarruntime
 
-// RegisterNixSupport registers the scanner support for nix.
+import "sync"
+
+var nixRuntimeOnce sync.Once
+
+// RegisterNixSupport registers the runtime support for nix.
 func RegisterNixSupport() {
-	RegisterExternalScanner("nix", NixExternalScanner{})
+	nixRuntimeOnce.Do(func() {
+		registerNixScanner()
+		registerNixLexExact()
+		RegisterExternalScanner("nix", NixExternalScanner{})
+	})
 }

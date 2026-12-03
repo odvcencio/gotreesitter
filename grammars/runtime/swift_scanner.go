@@ -121,7 +121,7 @@ var swiftExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerSwiftScanner() {
 	RegisterExternalScannerSpec(swiftExternalScannerSpec)
 	scanmode.RegisterScanner(SwiftExternalScanner{}, (*swtScannerState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(SwiftExternalScanner)

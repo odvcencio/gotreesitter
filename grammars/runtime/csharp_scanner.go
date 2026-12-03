@@ -90,7 +90,7 @@ var cSharpExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerCSharpScanner() {
 	RegisterExternalScannerSpec(cSharpExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls) on the
 	// safe-state runs, with 0 differences. The pinned C scanner asserts on every saved

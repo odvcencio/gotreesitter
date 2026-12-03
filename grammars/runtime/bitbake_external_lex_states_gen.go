@@ -26,6 +26,6 @@ var bitbakeExternalLexStates = [][]bool{
 	/* 16 */ {false, false, false, false, false, false, false, false, true, false, false, true, true},
 }
 
-func init() {
+func registerBitbakeExternalLexStates() {
 	RegisterExternalLexStates("bitbake", bitbakeExternalLexStates)
 }

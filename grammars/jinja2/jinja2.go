@@ -13,7 +13,10 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "2c0957369dc1f027606bfa43e453d9fe0040a53595b2efcf976bc6790dfaf840"
 
-func init() { ; grammarruntime.RegisterBlob("jinja2", grammarblobs.Jinja2) }
+func init() {
+	grammarruntime.RegisterJinja2Support()
+	grammarruntime.RegisterBlob("jinja2", grammarblobs.Jinja2)
+}
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("jinja2.bin") }

@@ -2,7 +2,15 @@
 
 package grammarruntime
 
-// RegisterCommentSupport registers the scanner support for comment.
+import "sync"
+
+var commentRuntimeOnce sync.Once
+
+// RegisterCommentSupport registers the runtime support for comment.
 func RegisterCommentSupport() {
-	RegisterExternalScanner("comment", CommentExternalScanner{})
+	commentRuntimeOnce.Do(func() {
+		registerCommentScanner()
+		registerCommentLexExact()
+		RegisterExternalScanner("comment", CommentExternalScanner{})
+	})
 }

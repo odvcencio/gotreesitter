@@ -14,6 +14,6 @@ var jsonnetExternalLexStates = [][]bool{
 	/* 4 */ {false, true, false},
 }
 
-func init() {
+func registerJsonnetExternalLexStates() {
 	RegisterExternalLexStates("jsonnet", jsonnetExternalLexStates)
 }

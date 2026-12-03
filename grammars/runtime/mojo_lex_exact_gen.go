@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/mojo.lexx
 var mojoLexExact []byte
 
-func init() {
+func registerMojoLexExact() {
 	lexexact.Register(lexexact.MustHash("9b26e439590cf8e2d21f7cb725e0dde679159d4fb953becfd313e773f2424524"), mojoLexExact)
 }

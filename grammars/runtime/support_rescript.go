@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterRescriptSupport registers the scanner support for rescript.
+import "sync"
+
+var rescriptRuntimeOnce sync.Once
+
+// RegisterRescriptSupport registers the runtime support for rescript.
 func RegisterRescriptSupport() {
-	RegisterExternalScanner("rescript", RescriptExternalScanner{})
+	rescriptRuntimeOnce.Do(func() {
+		registerRescriptScanner()
+		registerRescriptLexExact()
+		registerRescriptExternalLexStates()
+		RegisterExternalScanner("rescript", RescriptExternalScanner{})
+	})
 }

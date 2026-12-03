@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/purescript.lexx
 var purescriptLexExact []byte
 
-func init() {
+func registerPurescriptLexExact() {
 	lexexact.Register(lexexact.MustHash("96cd0da0020f2187bc7a791df0d18ef9f9551b268cdb0903604a35e4580d04c2"), purescriptLexExact)
 }

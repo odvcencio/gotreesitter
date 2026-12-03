@@ -84,7 +84,7 @@ var rustExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerRustScanner() {
 	RegisterExternalScannerSpec(rustExternalScannerSpec)
 	scanmode.RegisterScanner(RustExternalScanner{}, (*rustScannerState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(RustExternalScanner)

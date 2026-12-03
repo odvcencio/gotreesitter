@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterRubySupport registers the scanner support for ruby.
+import "sync"
+
+var rubyRuntimeOnce sync.Once
+
+// RegisterRubySupport registers the runtime support for ruby.
 func RegisterRubySupport() {
-	RegisterExternalScanner("ruby", RubyExternalScanner{})
+	rubyRuntimeOnce.Do(func() {
+		registerRubyScanner()
+		registerRubyLexExact()
+		registerRubyExternalLexStates()
+		RegisterExternalScanner("ruby", RubyExternalScanner{})
+	})
 }

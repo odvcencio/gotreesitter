@@ -13,7 +13,10 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "213256b3f9a366f8434fde66348dbbc212a72dae179e7447383a478df3f79b56"
 
-func init() { ; grammarruntime.RegisterBlob("eex", grammarblobs.Eex) }
+func init() {
+	grammarruntime.RegisterEexSupport()
+	grammarruntime.RegisterBlob("eex", grammarblobs.Eex)
+}
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("eex.bin") }

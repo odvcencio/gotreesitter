@@ -13,7 +13,10 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "9101175950338d18e15200d1cf3d5576e2462e0c28e6d06e86b58ab52e70b4bc"
 
-func init() { ; grammarruntime.RegisterBlob("brightscript", grammarblobs.Brightscript) }
+func init() {
+	grammarruntime.RegisterBrightscriptSupport()
+	grammarruntime.RegisterBlob("brightscript", grammarblobs.Brightscript)
+}
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("brightscript.bin") }

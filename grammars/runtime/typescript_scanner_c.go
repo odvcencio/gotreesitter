@@ -253,7 +253,7 @@ func (s TypeScriptExternalScanner) scanC(lexer *gotreesitter.ExternalLexer, vali
 	return false
 }
 
-func init() {
+func registerTypescriptScanMode() {
 	scanmode.RegisterScanner(TypeScriptExternalScanner{}, nil, func(v any) (any, []byte, bool) {
 		s := v.(TypeScriptExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)

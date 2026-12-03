@@ -12,6 +12,6 @@ var jsdocExternalLexStates = [][]bool{
 	/* 2 */ {false, true},
 }
 
-func init() {
+func registerJsdocExternalLexStates() {
 	RegisterExternalLexStates("jsdoc", jsdocExternalLexStates)
 }

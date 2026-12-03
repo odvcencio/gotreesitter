@@ -87,7 +87,7 @@ var psExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerPurescriptScanner() {
 	RegisterExternalScannerSpec(psExternalScannerSpec)
 	scanmode.RegisterScanner(PurescriptExternalScanner{}, (*psScannerState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(PurescriptExternalScanner)

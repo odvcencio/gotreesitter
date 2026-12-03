@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/groovy.lexx
 var groovyLexExact []byte
 
-func init() {
+func registerGroovyLexExact() {
 	lexexact.Register(lexexact.MustHash("a1d1bb30d9971f1c3d645aab456521943a5f0da419b57a0986fc9b2a502a90d9"), groovyLexExact)
 }

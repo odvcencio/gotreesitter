@@ -79,7 +79,7 @@ var hclExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerHclScannerSpec() {
 	RegisterExternalScannerSpec(hclExternalScannerSpec)
 }
 
@@ -468,7 +468,7 @@ func hclIsHexDigit(ch rune) bool {
 	return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')
 }
 
-func init() {
+func registerHclScanMode() {
 	scanmode.RegisterScanner(HclExternalScanner{}, (*hclState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(HclExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)

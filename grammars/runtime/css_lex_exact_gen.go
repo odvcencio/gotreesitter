@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/css.lexx
 var cssLexExact []byte
 
-func init() {
+func registerCssLexExact() {
 	lexexact.Register(lexexact.MustHash("ac216cbb231ef051ea76e0e039e779a2a887bd94e4362f9894af901138e09426"), cssLexExact)
 }

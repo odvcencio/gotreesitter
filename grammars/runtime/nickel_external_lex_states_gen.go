@@ -21,6 +21,6 @@ var nickelExternalLexStates = [][]bool{
 	/* 11 */ {false, false, false, true, false, false, false, true},
 }
 
-func init() {
+func registerNickelExternalLexStates() {
 	RegisterExternalLexStates("nickel", nickelExternalLexStates)
 }

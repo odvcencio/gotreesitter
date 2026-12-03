@@ -2,7 +2,17 @@
 
 package grammarruntime
 
-// RegisterCppSupport registers the scanner support for cpp.
+import "sync"
+
+var cppRuntimeOnce sync.Once
+
+// RegisterCppSupport registers the runtime support for cpp.
 func RegisterCppSupport() {
-	RegisterExternalScanner("cpp", CppExternalScanner{})
+	cppRuntimeOnce.Do(func() {
+		registerCppScanner()
+		registerCppLexExact()
+		registerCppExternalLexStates()
+		registerBuiltinTokenSourceFactory("cpp", NewCTokenSourceOrEOF)
+		RegisterExternalScanner("cpp", CppExternalScanner{})
+	})
 }

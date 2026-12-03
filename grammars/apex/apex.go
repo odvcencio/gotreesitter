@@ -13,7 +13,10 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "ebae8ef63309e40166caa046d1d5710e665d797abfae97f3c38fcbe4c30bff04"
 
-func init() { ; grammarruntime.RegisterBlob("apex", grammarblobs.Apex) }
+func init() {
+	grammarruntime.RegisterApexSupport()
+	grammarruntime.RegisterBlob("apex", grammarblobs.Apex)
+}
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("apex.bin") }

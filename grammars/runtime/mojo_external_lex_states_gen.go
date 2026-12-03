@@ -24,6 +24,6 @@ var mojoExternalLexStates = [][]bool{
 	/* 14 */ {false, false, false, false, true, false, true, true, false, false, false},
 }
 
-func init() {
+func registerMojoExternalLexStates() {
 	RegisterExternalLexStates("mojo", mojoExternalLexStates)
 }

@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/haskell.lexx
 var haskellLexExact []byte
 
-func init() {
+func registerHaskellLexExact() {
 	lexexact.Register(lexexact.MustHash("fcfc8794bca4442ebf5688d88e2397c78a22c8f0b585c4e1b868986cfa52dd09"), haskellLexExact)
 }

@@ -78,6 +78,17 @@ versioning.
   relocated remaining black-box tests and benchmarks to `roottest` ([#1930](https://github.com/odvcencio/gotreesitter/pull/1930)).
 - Moved `javascript`, `typescript`, and `tsx` to in-repo `grammargen` ownership
   with ES2018 tagged template literal support ([#1923](https://github.com/odvcencio/gotreesitter/pull/1923)).
+- Moved runtime support registration for all 196 built-in grammars with
+  runtime support (out of 206 total; the remaining 10 such as `go` and `jq`
+  need only their blob) — external scanners, scanner specs, scan modes,
+  exact-lexer tables, external lex-state tables, reserved-word tables, and
+  token-source factories — out of `grammars/runtime` `init` functions into
+  `sync.Once`-guarded `grammarruntime.Register<Name>Support()` helpers called
+  by standalone `grammars/<name>` packages and the aggregate `grammars`
+  package. Standalone `grammars/go` binaries now drop from **8.71 MiB** to
+  **4.46 MiB** (-48.8%) and link zero unrelated grammars' scanners, generated
+  tables, or token-source factories without `-tags grammar_subset` (follow-up
+  to [#1939](https://github.com/odvcencio/gotreesitter/pull/1939)).
 - Retired all 6 W5 `typescript/1MB` work exemptions and expanded cross-platform
   native and `wasip1/wazero` smoke coverage ([#1940](https://github.com/odvcencio/gotreesitter/pull/1940)).
 

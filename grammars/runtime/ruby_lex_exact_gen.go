@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/ruby.lexx
 var rubyLexExact []byte
 
-func init() {
+func registerRubyLexExact() {
 	lexexact.Register(lexexact.MustHash("9f1dc301142506249e7ac340372671f1d5e9ae76b7d378fc049635259bf8fc7f"), rubyLexExact)
 }

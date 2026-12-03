@@ -13,6 +13,6 @@ var arduinoExternalLexStates = [][]bool{
 	/* 3 */ {false, true},
 }
 
-func init() {
+func registerArduinoExternalLexStates() {
 	RegisterExternalLexStates("arduino", arduinoExternalLexStates)
 }

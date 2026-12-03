@@ -54,7 +54,7 @@ var jsdocExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerJsdocScanner() {
 	RegisterExternalScannerSpec(jsdocExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
 	scanmode.RegisterScanner(JsdocExternalScanner{}, nil, func(v any) (any, []byte, bool) {

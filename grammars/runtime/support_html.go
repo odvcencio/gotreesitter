@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterHtmlSupport registers the scanner support for html.
+import "sync"
+
+var htmlRuntimeOnce sync.Once
+
+// RegisterHtmlSupport registers the runtime support for html.
 func RegisterHtmlSupport() {
-	RegisterExternalScanner("html", HTMLExternalScanner{})
+	htmlRuntimeOnce.Do(func() {
+		registerHtmlScanner()
+		registerHtmlLexExact()
+		registerHtmlExternalLexStates()
+		RegisterExternalScanner("html", HTMLExternalScanner{})
+	})
 }

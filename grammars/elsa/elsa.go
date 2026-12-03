@@ -13,7 +13,10 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "117ecf6cbed1154e38b7bbd76f9b0752e0516164e6b146865ff9aba4839fa9de"
 
-func init() { ; grammarruntime.RegisterBlob("elsa", grammarblobs.Elsa) }
+func init() {
+	grammarruntime.RegisterElsaSupport()
+	grammarruntime.RegisterBlob("elsa", grammarblobs.Elsa)
+}
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("elsa.bin") }

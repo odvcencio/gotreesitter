@@ -19,6 +19,6 @@ var htmlExternalLexStates = [][]bool{
 	/* 9 */ {false, false, false, true, false, false, false, false, true},
 }
 
-func init() {
+func registerHtmlExternalLexStates() {
 	RegisterExternalLexStates("html", htmlExternalLexStates)
 }

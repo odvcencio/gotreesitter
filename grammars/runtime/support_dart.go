@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterDartSupport registers the scanner support for dart.
+import "sync"
+
+var dartRuntimeOnce sync.Once
+
+// RegisterDartSupport registers the runtime support for dart.
 func RegisterDartSupport() {
-	RegisterExternalScanner("dart", DartExternalScanner{})
+	dartRuntimeOnce.Do(func() {
+		registerDartScanner()
+		registerDartLexExact()
+		registerDartExternalLexStates()
+		RegisterExternalScanner("dart", DartExternalScanner{})
+	})
 }

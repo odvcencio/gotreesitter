@@ -13,6 +13,6 @@ var cppExternalLexStates = [][]bool{
 	/* 3 */ {false, true},
 }
 
-func init() {
+func registerCppExternalLexStates() {
 	RegisterExternalLexStates("cpp", cppExternalLexStates)
 }

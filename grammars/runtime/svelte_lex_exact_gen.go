@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/svelte.lexx
 var svelteLexExact []byte
 
-func init() {
+func registerSvelteLexExact() {
 	lexexact.Register(lexexact.MustHash("f0b065092fb9884381cb1e04dcb3bca9fc3b04f1df1dc92addb7afabcf1b2f59"), svelteLexExact)
 }

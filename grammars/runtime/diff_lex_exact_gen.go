@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/diff.lexx
 var diffLexExact []byte
 
-func init() {
+func registerDiffLexExact() {
 	lexexact.Register(lexexact.MustHash("19ed9da13248c1fe671560f18f2b6447b635756b19a94cc8ac465763c633f5c4"), diffLexExact)
 }

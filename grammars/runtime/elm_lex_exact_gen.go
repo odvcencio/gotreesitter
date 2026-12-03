@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/elm.lexx
 var elmLexExact []byte
 
-func init() {
+func registerElmLexExact() {
 	lexexact.Register(lexexact.MustHash("482a5a7747bc0b322041670a6c2428f011e34e9ebbadd4d4c99fe5ae0c34c681"), elmLexExact)
 }

@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterKdlSupport registers the scanner support for kdl.
+import "sync"
+
+var kdlRuntimeOnce sync.Once
+
+// RegisterKdlSupport registers the runtime support for kdl.
 func RegisterKdlSupport() {
-	RegisterExternalScanner("kdl", KdlExternalScanner{})
+	kdlRuntimeOnce.Do(func() {
+		registerKdlScanner()
+		registerKdlLexExact()
+		registerKdlExternalLexStates()
+		RegisterExternalScanner("kdl", KdlExternalScanner{})
+	})
 }

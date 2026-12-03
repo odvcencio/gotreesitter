@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/julia.lexx
 var juliaLexExact []byte
 
-func init() {
+func registerJuliaLexExact() {
 	lexexact.Register(lexexact.MustHash("c716f2b9ee3852cc25a26107b7a1c78b9f76585fa77774d8f8a1b47ad590134f"), juliaLexExact)
 }

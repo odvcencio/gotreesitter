@@ -130,7 +130,7 @@ var elixirExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerElixirScanner() {
 	RegisterExternalScannerSpec(elixirExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
 	scanmode.RegisterScanner(ElixirExternalScanner{}, nil, func(v any) (any, []byte, bool) {

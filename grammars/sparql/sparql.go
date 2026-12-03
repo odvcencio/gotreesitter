@@ -13,7 +13,10 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "a384b9f988e6de46a0e5cd90a0495871a84dfee891d3f52881fc0804c20b725e"
 
-func init() { ; grammarruntime.RegisterBlob("sparql", grammarblobs.Sparql) }
+func init() {
+	grammarruntime.RegisterSparqlSupport()
+	grammarruntime.RegisterBlob("sparql", grammarblobs.Sparql)
+}
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("sparql.bin") }

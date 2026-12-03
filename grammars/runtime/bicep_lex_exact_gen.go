@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/bicep.lexx
 var bicepLexExact []byte
 
-func init() {
+func registerBicepLexExact() {
 	lexexact.Register(lexexact.MustHash("63504c97719627c7b1c6e583582aca59b1aa6f2eb19a020d16c17c30b96eb9fa"), bicepLexExact)
 }

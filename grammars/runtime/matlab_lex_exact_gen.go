@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/matlab.lexx
 var matlabLexExact []byte
 
-func init() {
+func registerMatlabLexExact() {
 	lexexact.Register(lexexact.MustHash("974b21783221605727dc974e5a0b3fff9ee475cee492c382e0066fbb1372b5c9"), matlabLexExact)
 }

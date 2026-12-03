@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/elixir.lexx
 var elixirLexExact []byte
 
-func init() {
+func registerElixirLexExact() {
 	lexexact.Register(lexexact.MustHash("9889f5f6704ea87f357c8d65ef3194d88fb5865922b45767fe4df0f2eda7e3f0"), elixirLexExact)
 }

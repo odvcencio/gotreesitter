@@ -85,7 +85,7 @@ var xmlExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerXmlScanner() {
 	RegisterExternalScannerSpec(xmlExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls) on the
 	// safe-state runs: the pinned C scanner itself fails on forged saved states.

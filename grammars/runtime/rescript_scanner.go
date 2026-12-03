@@ -77,7 +77,7 @@ var rescriptExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerRescriptScanner() {
 	RegisterExternalScannerSpec(rescriptExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls)
 	// on safe-state runs (HOSTILE=off and HOSTILE=trunc): the pinned C scanner

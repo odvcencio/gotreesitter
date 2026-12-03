@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/embedded_template.lexx
 var embeddedTemplateLexExact []byte
 
-func init() {
+func registerEmbeddedTemplateLexExact() {
 	lexexact.Register(lexexact.MustHash("afc2aea83a5609302c604c6fdf949ef6f3663564ed8f9df16f900fd8b30da955"), embeddedTemplateLexExact)
 }

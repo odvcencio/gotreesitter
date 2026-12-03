@@ -2,7 +2,15 @@
 
 package grammarruntime
 
-// RegisterDjotSupport registers the scanner support for djot.
+import "sync"
+
+var djotRuntimeOnce sync.Once
+
+// RegisterDjotSupport registers the runtime support for djot.
 func RegisterDjotSupport() {
-	RegisterExternalScanner("djot", DjotExternalScanner{})
+	djotRuntimeOnce.Do(func() {
+		registerDjotScanner()
+		registerDjotLexExact()
+		RegisterExternalScanner("djot", DjotExternalScanner{})
+	})
 }

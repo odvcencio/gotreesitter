@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/markdown_inline.lexx
 var markdownInlineLexExact []byte
 
-func init() {
+func registerMarkdownInlineLexExact() {
 	lexexact.Register(lexexact.MustHash("d879e7edc1ec18955f3c6dd54d1bd13675c0c3e6ab784da5270f1c734bd7b52c"), markdownInlineLexExact)
 }

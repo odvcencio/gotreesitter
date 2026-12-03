@@ -18,6 +18,6 @@ var cmakeExternalLexStates = [][]bool{
 	/* 8 */ {false, true, false, false, false, false, false},
 }
 
-func init() {
+func registerCmakeExternalLexStates() {
 	RegisterExternalLexStates("cmake", cmakeExternalLexStates)
 }

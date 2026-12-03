@@ -144,7 +144,7 @@ var rbyExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerRubyScanner() {
 	RegisterExternalScannerSpec(rbyExternalScannerSpec)
 	scanmode.RegisterScanner(RubyExternalScanner{}, (*rbyScannerState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(RubyExternalScanner)

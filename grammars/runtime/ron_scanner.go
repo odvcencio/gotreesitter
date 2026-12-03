@@ -53,7 +53,7 @@ var ronExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerRonScanner() {
 	RegisterExternalScannerSpec(ronExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
 	scanmode.RegisterScanner(RonExternalScanner{}, nil, func(v any) (any, []byte, bool) {

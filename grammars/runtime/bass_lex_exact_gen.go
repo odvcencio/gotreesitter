@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/bass.lexx
 var bassLexExact []byte
 
-func init() {
+func registerBassLexExact() {
 	lexexact.Register(lexexact.MustHash("79393e4d52e2e0ce24e835e4bdde707b9af676631c56d6d9c4dee1513943f9c5"), bassLexExact)
 }

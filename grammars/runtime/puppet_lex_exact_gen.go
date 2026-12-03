@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/puppet.lexx
 var puppetLexExact []byte
 
-func init() {
+func registerPuppetLexExact() {
 	lexexact.Register(lexexact.MustHash("d6da4f24af1b087906a61b3caa3ed7c62a2b8256b20628c8c465dd082b7ce79a"), puppetLexExact)
 }

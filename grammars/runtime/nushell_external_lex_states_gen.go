@@ -14,6 +14,6 @@ var nushellExternalLexStates = [][]bool{
 	/* 4 */ {false, true, false},
 }
 
-func init() {
+func registerNushellExternalLexStates() {
 	RegisterExternalLexStates("nushell", nushellExternalLexStates)
 }

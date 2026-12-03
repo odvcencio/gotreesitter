@@ -16,6 +16,6 @@ var justExternalLexStates = [][]bool{
 	/* 6 */ {false, false, false, true, false},
 }
 
-func init() {
+func registerJustExternalLexStates() {
 	RegisterExternalLexStates("just", justExternalLexStates)
 }

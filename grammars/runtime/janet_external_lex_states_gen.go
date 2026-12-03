@@ -11,6 +11,6 @@ var janetExternalLexStates = [][]bool{
 	/* 1 */ {true, true},
 }
 
-func init() {
+func registerJanetExternalLexStates() {
 	RegisterExternalLexStates("janet", janetExternalLexStates)
 }

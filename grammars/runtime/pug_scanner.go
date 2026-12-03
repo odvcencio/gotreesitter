@@ -57,7 +57,7 @@ var pugExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerPugScanner() {
 	RegisterExternalScannerSpec(pugExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
 	scanmode.RegisterScanner(PugExternalScanner{}, (*pugState)(nil), func(v any) (any, []byte, bool) {

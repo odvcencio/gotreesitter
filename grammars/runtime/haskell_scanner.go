@@ -211,7 +211,7 @@ var hsExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerHaskellScanner() {
 	RegisterExternalScannerSpec(hsExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls) on
 	// the safe-state runs, with 0 differences. The pinned C scanner reads its saved

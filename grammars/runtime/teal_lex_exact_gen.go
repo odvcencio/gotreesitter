@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/teal.lexx
 var tealLexExact []byte
 
-func init() {
+func registerTealLexExact() {
 	lexexact.Register(lexexact.MustHash("ef13a4f1d69b58459cf4e9992dc507835004c192ad156eacfcebc00cf7561132"), tealLexExact)
 }

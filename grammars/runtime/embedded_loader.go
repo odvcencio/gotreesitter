@@ -16,27 +16,31 @@ import (
 	"github.com/odvcencio/gotreesitter"
 )
 
+var runtimeSupportRegistryMu sync.RWMutex
+
 // externalScannerRegistry maps language names (e.g. "javascript") to their
-// hand-written external scanners. Populated by zzz_scanner_attachments.go
-// init() before any Language function is called.
+// hand-written external scanners. Populated on request by Register<Name>Support
+// (or by RegisterBuiltinScanners when importing the aggregate grammars package).
 var externalScannerRegistry = map[string]gotreesitter.ExternalScanner{}
 
 // externalLexStatesRegistry maps language names to their external lex states
-// tables, matching C tree-sitter's ts_external_scanner_states. Populated by
-// zzz_scanner_attachments.go init() for grammars that need precise external
-// token validity filtering.
+// tables, matching C tree-sitter's ts_external_scanner_states. Populated on
+// request by Register<Name>Support.
 var externalLexStatesRegistry = map[string][][]bool{}
 
 // RegisterExternalScanner registers an external scanner for a language name.
-// This is called during init() by zzz_scanner_attachments.go.
 func RegisterExternalScanner(name string, s gotreesitter.ExternalScanner) {
+	runtimeSupportRegistryMu.Lock()
 	externalScannerRegistry[name] = s
+	runtimeSupportRegistryMu.Unlock()
 }
 
 // RegisterExternalLexStates registers the external lex states table for a
 // language, matching C tree-sitter's ts_external_scanner_states.
 func RegisterExternalLexStates(name string, states [][]bool) {
+	runtimeSupportRegistryMu.Lock()
 	externalLexStatesRegistry[name] = states
+	runtimeSupportRegistryMu.Unlock()
 }
 
 // ReservedWordTable holds one language's ABI 15 reserved-word data
@@ -64,16 +68,19 @@ type ReservedWordTable struct {
 var reservedWordsRegistry = map[string]ReservedWordTable{}
 
 // RegisterReservedWords registers the ABI 15 reserved-word table for a
-// language name. This is called during init() by generated
-// runtime/*_reserved_words_gen.go sidecars.
+// language name. Called on request by Register<Name>Support.
 func RegisterReservedWords(name string, table ReservedWordTable) {
+	runtimeSupportRegistryMu.Lock()
 	reservedWordsRegistry[name] = table
+	runtimeSupportRegistryMu.Unlock()
 }
 
 // LookupReservedWords returns the registered ABI 15 reserved-word table for
 // the given language name, and whether one is registered.
 func LookupReservedWords(name string) (ReservedWordTable, bool) {
+	runtimeSupportRegistryMu.RLock()
 	table, ok := reservedWordsRegistry[name]
+	runtimeSupportRegistryMu.RUnlock()
 	return table, ok
 }
 
@@ -108,7 +115,7 @@ func attachRegisteredReservedWords(name string, lang *gotreesitter.Language) boo
 	if lang == nil {
 		return false
 	}
-	table, ok := reservedWordsRegistry[name]
+	table, ok := LookupReservedWords(name)
 	if !ok {
 		return false
 	}
@@ -467,13 +474,19 @@ func EmbeddedLanguageIdleConfig() (ttl time.Duration, sweepInterval time.Duratio
 // LookupExternalScanner returns the registered hand-written external scanner
 // for the given language name (e.g. "python"), or nil if none is registered.
 func LookupExternalScanner(name string) gotreesitter.ExternalScanner {
-	return externalScannerRegistry[name]
+	runtimeSupportRegistryMu.RLock()
+	s := externalScannerRegistry[name]
+	runtimeSupportRegistryMu.RUnlock()
+	return s
 }
 
 // LookupExternalLexStates returns the registered external lex states table
 // for the given language name, or nil if none is registered.
 func LookupExternalLexStates(name string) [][]bool {
-	return externalLexStatesRegistry[name]
+	runtimeSupportRegistryMu.RLock()
+	els := externalLexStatesRegistry[name]
+	runtimeSupportRegistryMu.RUnlock()
+	return els
 }
 
 type languageBoundExternalScanner interface {
@@ -481,7 +494,9 @@ type languageBoundExternalScanner interface {
 }
 
 func attachExternalScannerForLanguage(name string, lang *gotreesitter.Language) bool {
+	runtimeSupportRegistryMu.RLock()
 	s, ok := externalScannerRegistry[name]
+	runtimeSupportRegistryMu.RUnlock()
 	if !ok || lang == nil {
 		return false
 	}
@@ -507,19 +522,21 @@ func AdaptScannerForLanguage(name string, targetLang *gotreesitter.Language) boo
 	}
 
 	lookupName := name
-	if _, ok := externalScannerRegistry[lookupName]; !ok {
+	runtimeSupportRegistryMu.RLock()
+	s, ok := externalScannerRegistry[lookupName]
+	if !ok {
 		lowerName := strings.ToLower(name)
-		if _, ok := externalScannerRegistry[lowerName]; ok {
+		if ls, lok := externalScannerRegistry[lowerName]; lok {
 			lookupName = lowerName
+			s, ok = ls, true
 		}
 	}
-	if _, ok := externalScannerRegistry[lookupName]; !ok {
+	runtimeSupportRegistryMu.RUnlock()
+	if !ok {
 		return false
 	}
-	if s, ok := externalScannerRegistry[lookupName]; ok {
-		if bound, ok := s.(languageBoundExternalScanner); ok {
-			targetLang.ExternalScanner = bound.ExternalScannerForLanguage(targetLang)
-		}
+	if bound, ok := s.(languageBoundExternalScanner); ok {
+		targetLang.ExternalScanner = bound.ExternalScannerForLanguage(targetLang)
 	}
 	if targetLang.ExternalScanner != nil {
 		attachRegisteredExternalLexStates(lookupName, targetLang)
@@ -562,7 +579,7 @@ func attachRegisteredExternalLexStates(name string, targetLang *gotreesitter.Lan
 	if targetLang == nil {
 		return
 	}
-	els := externalLexStatesRegistry[name]
+	els := LookupExternalLexStates(name)
 	if len(els) > 0 && len(targetLang.ExternalLexStates) == 0 {
 		targetLang.ExternalLexStates = els
 	}

@@ -13,6 +13,6 @@ var moveExternalLexStates = [][]bool{
 	/* 3 */ {false, true, false, false},
 }
 
-func init() {
+func registerMoveExternalLexStates() {
 	RegisterExternalLexStates("move", moveExternalLexStates)
 }

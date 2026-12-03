@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/tablegen.lexx
 var tablegenLexExact []byte
 
-func init() {
+func registerTablegenLexExact() {
 	lexexact.Register(lexexact.MustHash("67444eaee648a379d9f40cc3caf69bef392ecbc215e8e8a5610a2ced1080dc67"), tablegenLexExact)
 }

@@ -167,7 +167,7 @@ var rstExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerRstScanner() {
 	RegisterExternalScannerSpec(rstExternalScannerSpec)
 	// Checked against the patched pinned C scanner (cgo_harness scandiff, 600,001 calls).
 	scanmode.RegisterScanner(RstExternalScanner{}, (*rstScannerState)(nil), func(v any) (any, []byte, bool) {

@@ -117,7 +117,7 @@ func writeReservedWordsSidecar(outDir, pkg, name, sourceComment string, grammar 
 	}
 	b.WriteString("}\n\n")
 
-	b.WriteString("func init() {\n")
+	b.WriteString(registrationOpener(name, "ReservedWords"))
 	fmt.Fprintf(&b, "\tRegisterReservedWords(%q, ReservedWordTable{\n", name)
 	fmt.Fprintf(&b, "\t\tMaxSetSize:  %d,\n", stride)
 	fmt.Fprintf(&b, "\t\tWords:       %s,\n", wordsVar)

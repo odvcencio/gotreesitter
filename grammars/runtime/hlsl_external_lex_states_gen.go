@@ -13,6 +13,6 @@ var hlslExternalLexStates = [][]bool{
 	/* 3 */ {false, true},
 }
 
-func init() {
+func registerHlslExternalLexStates() {
 	RegisterExternalLexStates("hlsl", hlslExternalLexStates)
 }

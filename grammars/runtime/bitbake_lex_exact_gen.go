@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/bitbake.lexx
 var bitbakeLexExact []byte
 
-func init() {
+func registerBitbakeLexExact() {
 	lexexact.Register(lexexact.MustHash("45bcc65536ff2b39c5180541a30e92bdbcaba77a89f3172efa52943861acfa7b"), bitbakeLexExact)
 }

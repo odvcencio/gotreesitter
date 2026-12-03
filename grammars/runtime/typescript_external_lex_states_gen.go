@@ -20,6 +20,6 @@ var typescriptExternalLexStates = [][]bool{
 	/* 10 */ {false, false, false, true, false, false, true, false, false, false},
 }
 
-func init() {
+func registerTypescriptExternalLexStates() {
 	RegisterExternalLexStates("typescript", typescriptExternalLexStates)
 }

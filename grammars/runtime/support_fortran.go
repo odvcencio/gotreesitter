@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterFortranSupport registers the scanner support for fortran.
+import "sync"
+
+var fortranRuntimeOnce sync.Once
+
+// RegisterFortranSupport registers the runtime support for fortran.
 func RegisterFortranSupport() {
-	RegisterExternalScanner("fortran", FortranExternalScanner{})
+	fortranRuntimeOnce.Do(func() {
+		registerFortranScanner()
+		registerFortranLexExact()
+		registerFortranExternalLexStates()
+		RegisterExternalScanner("fortran", FortranExternalScanner{})
+	})
 }

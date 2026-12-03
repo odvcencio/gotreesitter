@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterGdscriptSupport registers the scanner support for gdscript.
+import "sync"
+
+var gdscriptRuntimeOnce sync.Once
+
+// RegisterGdscriptSupport registers the runtime support for gdscript.
 func RegisterGdscriptSupport() {
-	RegisterExternalScanner("gdscript", GdscriptExternalScanner{})
+	gdscriptRuntimeOnce.Do(func() {
+		registerGdscriptScanner()
+		registerGdscriptLexExact()
+		registerGdscriptExternalLexStates()
+		RegisterExternalScanner("gdscript", GdscriptExternalScanner{})
+	})
 }

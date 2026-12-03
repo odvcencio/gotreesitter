@@ -59,7 +59,7 @@ var dtdExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerDtdScanner() {
 	RegisterExternalScannerSpec(dtdExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
 	scanmode.RegisterScanner(DtdExternalScanner{}, nil, func(v any) (any, []byte, bool) {

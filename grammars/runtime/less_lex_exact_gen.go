@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/less.lexx
 var lessLexExact []byte
 
-func init() {
+func registerLessLexExact() {
 	lexexact.Register(lexexact.MustHash("d6f550ff865c9229be16bacb8f7052ed19efa072725735cc8c05770c282bf12f"), lessLexExact)
 }

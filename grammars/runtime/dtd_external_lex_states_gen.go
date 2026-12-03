@@ -14,6 +14,6 @@ var dtdExternalLexStates = [][]bool{
 	/* 4 */ {false, true, false},
 }
 
-func init() {
+func registerDtdExternalLexStates() {
 	RegisterExternalLexStates("dtd", dtdExternalLexStates)
 }

@@ -44,7 +44,7 @@ var wgslExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerWgslScanner() {
 	RegisterExternalScannerSpec(wgslExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls,
 	// seeds 1 and 2 and hostile=off).

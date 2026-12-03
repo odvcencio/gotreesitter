@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/git_rebase.lexx
 var gitRebaseLexExact []byte
 
-func init() {
+func registerGitRebaseLexExact() {
 	lexexact.Register(lexexact.MustHash("34be1a9ab936bf87d07ec16b5609897671d0f71cb42aa82f3f370b919963c84e"), gitRebaseLexExact)
 }

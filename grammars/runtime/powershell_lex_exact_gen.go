@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/powershell.lexx
 var powershellLexExact []byte
 
-func init() {
+func registerPowershellLexExact() {
 	lexexact.Register(lexexact.MustHash("bdb564d9c5807338afa79955399b00cb8602bbeccb8ca69a8165bb09c557a35f"), powershellLexExact)
 }

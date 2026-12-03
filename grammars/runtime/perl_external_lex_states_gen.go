@@ -59,6 +59,6 @@ var perlExternalLexStates = [][]bool{
 	/* 49 */ {false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, true, false, false, false, false, false, false, false, true, false, false, false, false, false, false, false, false, true, false, false},
 }
 
-func init() {
+func registerPerlExternalLexStates() {
 	RegisterExternalLexStates("perl", perlExternalLexStates)
 }

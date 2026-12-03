@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/hcl.lexx
 var hclLexExact []byte
 
-func init() {
+func registerHclLexExact() {
 	lexexact.Register(lexexact.MustHash("ad180aa164b21d132b43838100b49206587f08bf7972cc19ccc9519eca9195e9"), hclLexExact)
 }

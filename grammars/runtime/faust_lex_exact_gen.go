@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/faust.lexx
 var faustLexExact []byte
 
-func init() {
+func registerFaustLexExact() {
 	lexexact.Register(lexexact.MustHash("fa626a24b05af11d22188a8d019fb878e98e6bc0e28d56e12b28ec658742b60b"), faustLexExact)
 }

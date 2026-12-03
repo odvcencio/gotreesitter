@@ -76,7 +76,7 @@ var htmlExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerHtmlScanner() {
 	RegisterExternalScannerSpec(htmlExternalScannerSpec)
 	scanmode.RegisterScanner(HTMLExternalScanner{}, (*htmlScannerState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(HTMLExternalScanner)

@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterMoveSupport registers the scanner support for move.
+import "sync"
+
+var moveRuntimeOnce sync.Once
+
+// RegisterMoveSupport registers the runtime support for move.
 func RegisterMoveSupport() {
-	RegisterExternalScanner("move", MoveExternalScanner{})
+	moveRuntimeOnce.Do(func() {
+		registerMoveScanner()
+		registerMoveLexExact()
+		registerMoveExternalLexStates()
+		RegisterExternalScanner("move", MoveExternalScanner{})
+	})
 }

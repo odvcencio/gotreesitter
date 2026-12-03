@@ -15,6 +15,6 @@ var hackExternalLexStates = [][]bool{
 	/* 5 */ {true, false, false, false, false, false},
 }
 
-func init() {
+func registerHackExternalLexStates() {
 	RegisterExternalLexStates("hack", hackExternalLexStates)
 }

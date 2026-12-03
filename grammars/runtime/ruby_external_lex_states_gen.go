@@ -51,6 +51,6 @@ var rubyExternalLexStates = [][]bool{
 	/* 41 */ {false, false, false, false, false, false, false, false, false, true, false, false, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false},
 }
 
-func init() {
+func registerRubyExternalLexStates() {
 	RegisterExternalLexStates("ruby", rubyExternalLexStates)
 }

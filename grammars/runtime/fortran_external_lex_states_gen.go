@@ -24,6 +24,6 @@ var fortranExternalLexStates = [][]bool{
 	/* 14 */ {true, false, false, false, true, false, false, false, false, false, false, false},
 }
 
-func init() {
+func registerFortranExternalLexStates() {
 	RegisterExternalLexStates("fortran", fortranExternalLexStates)
 }

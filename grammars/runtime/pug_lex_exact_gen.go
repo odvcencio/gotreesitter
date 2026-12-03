@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/pug.lexx
 var pugLexExact []byte
 
-func init() {
+func registerPugLexExact() {
 	lexexact.Register(lexexact.MustHash("ccc50bd5780772ae024d0b4bc3b4d6b8b8274445e705483d2fe582983f6a3f0a"), pugLexExact)
 }

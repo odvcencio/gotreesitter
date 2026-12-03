@@ -23,7 +23,6 @@ func registerBuiltinTokenSourceFactory(name string, factory func(src []byte, lan
 
 // TokenSourceFactory returns the registered lexer factory, or nil for the DFA lexer.
 func TokenSourceFactory(name string) func(src []byte, lang *gotreesitter.Language) gotreesitter.TokenSource {
-	ensureBuiltinTokenSourceFactories()
 	tokenSourceFactoriesMu.RLock()
 	defer tokenSourceFactoriesMu.RUnlock()
 	return tokenSourceFactories[name]

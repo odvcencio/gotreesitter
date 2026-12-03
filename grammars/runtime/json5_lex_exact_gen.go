@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/json5.lexx
 var json5LexExact []byte
 
-func init() {
+func registerJson5LexExact() {
 	lexexact.Register(lexexact.MustHash("458270c3f4a5387bddd3da871ba23b78704177d2c0e3b4ff030f20a9c65f3bb1"), json5LexExact)
 }

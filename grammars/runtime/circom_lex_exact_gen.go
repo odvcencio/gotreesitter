@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/circom.lexx
 var circomLexExact []byte
 
-func init() {
+func registerCircomLexExact() {
 	lexexact.Register(lexexact.MustHash("683df0933dacece14ac96f5babfaac6229cad11fe0bc96d2aca5a7e46cd49517"), circomLexExact)
 }

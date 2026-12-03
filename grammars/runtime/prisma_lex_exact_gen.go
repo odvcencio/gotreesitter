@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/prisma.lexx
 var prismaLexExact []byte
 
-func init() {
+func registerPrismaLexExact() {
 	lexexact.Register(lexexact.MustHash("bb7b343b147928e1fbb39c7a4be64e5e7d6f471b07b2cf14dcdfb615dc666418"), prismaLexExact)
 }

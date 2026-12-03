@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterCrystalSupport registers the scanner support for crystal.
+import "sync"
+
+var crystalRuntimeOnce sync.Once
+
+// RegisterCrystalSupport registers the runtime support for crystal.
 func RegisterCrystalSupport() {
-	RegisterExternalScanner("crystal", CrystalExternalScanner{})
+	crystalRuntimeOnce.Do(func() {
+		registerCrystalScanner()
+		registerCrystalLexExact()
+		registerCrystalExternalLexStates()
+		RegisterExternalScanner("crystal", CrystalExternalScanner{})
+	})
 }

@@ -2,7 +2,14 @@
 
 package grammarruntime
 
-// RegisterRstSupport registers the scanner support for rst.
+import "sync"
+
+var rstRuntimeOnce sync.Once
+
+// RegisterRstSupport registers the runtime support for rst.
 func RegisterRstSupport() {
-	RegisterExternalScanner("rst", RstExternalScanner{})
+	rstRuntimeOnce.Do(func() {
+		registerRstScanner()
+		RegisterExternalScanner("rst", RstExternalScanner{})
+	})
 }

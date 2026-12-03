@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/janet.lexx
 var janetLexExact []byte
 
-func init() {
+func registerJanetLexExact() {
 	lexexact.Register(lexexact.MustHash("7cd2bdbc4df581ff6716cac3ecca9d6d3b22e7ce094c19e11b430900bb81a8e1"), janetLexExact)
 }

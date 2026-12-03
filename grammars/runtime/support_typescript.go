@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterTypescriptSupport registers the scanner support for typescript.
+import "sync"
+
+var typescriptRuntimeOnce sync.Once
+
+// RegisterTypescriptSupport registers the runtime support for typescript.
 func RegisterTypescriptSupport() {
-	RegisterExternalScanner("typescript", TypeScriptExternalScanner{})
+	typescriptRuntimeOnce.Do(func() {
+		registerTypescriptScanner()
+		registerTypescriptScanMode()
+		registerTypescriptExternalLexStates()
+		RegisterExternalScanner("typescript", TypeScriptExternalScanner{})
+	})
 }

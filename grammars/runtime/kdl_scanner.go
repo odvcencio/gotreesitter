@@ -57,7 +57,7 @@ var kdlExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerKdlScanner() {
 	RegisterExternalScannerSpec(kdlExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
 	scanmode.RegisterScanner(KdlExternalScanner{}, nil, func(v any) (any, []byte, bool) {

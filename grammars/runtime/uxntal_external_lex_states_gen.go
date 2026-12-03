@@ -11,6 +11,6 @@ var uxntalExternalLexStates = [][]bool{
 	/* 1 */ {true},
 }
 
-func init() {
+func registerUxntalExternalLexStates() {
 	RegisterExternalLexStates("uxntal", uxntalExternalLexStates)
 }

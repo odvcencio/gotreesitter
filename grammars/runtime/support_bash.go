@@ -2,9 +2,16 @@
 
 package grammarruntime
 
-// RegisterBashSupport registers the scanner support for bash.
-// bash_external_lex_states_gen.go registers the lex states in its own init,
-// which is the shape cmd/ts2go emits for every other grammar.
+import "sync"
+
+var bashRuntimeOnce sync.Once
+
+// RegisterBashSupport registers the runtime support for bash.
 func RegisterBashSupport() {
-	RegisterExternalScanner("bash", BashExternalScanner{})
+	bashRuntimeOnce.Do(func() {
+		registerBashScanner()
+		registerBashLexExact()
+		registerBashExternalLexStates()
+		RegisterExternalScanner("bash", BashExternalScanner{})
+	})
 }

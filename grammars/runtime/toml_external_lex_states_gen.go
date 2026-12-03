@@ -14,6 +14,6 @@ var tomlExternalLexStates = [][]bool{
 	/* 4 */ {true, false, false, false, false},
 }
 
-func init() {
+func registerTomlExternalLexStates() {
 	RegisterExternalLexStates("toml", tomlExternalLexStates)
 }

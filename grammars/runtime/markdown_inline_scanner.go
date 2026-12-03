@@ -93,7 +93,7 @@ var mdiExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerMarkdownInlineScanner() {
 	RegisterExternalScannerSpec(mdiExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
 	scanmode.RegisterScanner(MarkdownInlineExternalScanner{}, (*mdiState)(nil), func(v any) (any, []byte, bool) {

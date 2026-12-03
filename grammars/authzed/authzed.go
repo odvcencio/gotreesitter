@@ -13,7 +13,10 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "b0a7e7c64f7b1ba7d04896cf86433f19b657ea58cbb9022886867c00f766562d"
 
-func init() { ; grammarruntime.RegisterBlob("authzed", grammarblobs.Authzed) }
+func init() {
+	grammarruntime.RegisterAuthzedSupport()
+	grammarruntime.RegisterBlob("authzed", grammarblobs.Authzed)
+}
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("authzed.bin") }

@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterAwkSupport registers the scanner support for awk.
+import "sync"
+
+var awkRuntimeOnce sync.Once
+
+// RegisterAwkSupport registers the runtime support for awk.
 func RegisterAwkSupport() {
-	RegisterExternalScanner("awk", AwkExternalScanner{})
+	awkRuntimeOnce.Do(func() {
+		registerAwkScanner()
+		registerAwkLexExact()
+		registerAwkExternalLexStates()
+		RegisterExternalScanner("awk", AwkExternalScanner{})
+	})
 }

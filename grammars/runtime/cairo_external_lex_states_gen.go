@@ -13,6 +13,6 @@ var cairoExternalLexStates = [][]bool{
 	/* 3 */ {false, true, false},
 }
 
-func init() {
+func registerCairoExternalLexStates() {
 	RegisterExternalLexStates("cairo", cairoExternalLexStates)
 }

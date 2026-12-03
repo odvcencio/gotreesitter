@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterVueSupport registers the scanner support for vue.
+import "sync"
+
+var vueRuntimeOnce sync.Once
+
+// RegisterVueSupport registers the runtime support for vue.
 func RegisterVueSupport() {
-	RegisterExternalScanner("vue", VueExternalScanner{})
+	vueRuntimeOnce.Do(func() {
+		registerVueScanner()
+		registerVueLexExact()
+		registerVueExternalLexStates()
+		RegisterExternalScanner("vue", VueExternalScanner{})
+	})
 }

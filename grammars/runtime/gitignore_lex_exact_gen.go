@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/gitignore.lexx
 var gitignoreLexExact []byte
 
-func init() {
+func registerGitignoreLexExact() {
 	lexexact.Register(lexexact.MustHash("12d3458aa3e656b6edf39d1c0203f0b3857ddc4cac78de8158fb69aec47b1408"), gitignoreLexExact)
 }

@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterAstroSupport registers the scanner support for astro.
+import "sync"
+
+var astroRuntimeOnce sync.Once
+
+// RegisterAstroSupport registers the runtime support for astro.
 func RegisterAstroSupport() {
-	RegisterExternalScanner("astro", AstroExternalScanner{})
+	astroRuntimeOnce.Do(func() {
+		registerAstroScanner()
+		registerAstroLexExact()
+		registerAstroExternalLexStates()
+		RegisterExternalScanner("astro", AstroExternalScanner{})
+	})
 }

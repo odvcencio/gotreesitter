@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterHlslSupport registers the scanner support for hlsl.
+import "sync"
+
+var hlslRuntimeOnce sync.Once
+
+// RegisterHlslSupport registers the runtime support for hlsl.
 func RegisterHlslSupport() {
-	RegisterExternalScanner("hlsl", HlslExternalScanner{})
+	hlslRuntimeOnce.Do(func() {
+		registerHlslScanner()
+		registerHlslLexExact()
+		registerHlslExternalLexStates()
+		RegisterExternalScanner("hlsl", HlslExternalScanner{})
+	})
 }

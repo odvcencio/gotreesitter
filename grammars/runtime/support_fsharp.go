@@ -2,7 +2,14 @@
 
 package grammarruntime
 
-// RegisterFsharpSupport registers the scanner support for fsharp.
+import "sync"
+
+var fsharpRuntimeOnce sync.Once
+
+// RegisterFsharpSupport registers the runtime support for fsharp.
 func RegisterFsharpSupport() {
-	RegisterExternalScanner("fsharp", FsharpExternalScanner{})
+	fsharpRuntimeOnce.Do(func() {
+		registerFsharpScanner()
+		RegisterExternalScanner("fsharp", FsharpExternalScanner{})
+	})
 }

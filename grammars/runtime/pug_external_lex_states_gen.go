@@ -16,6 +16,6 @@ var pugExternalLexStates = [][]bool{
 	/* 6 */ {false, true, false},
 }
 
-func init() {
+func registerPugExternalLexStates() {
 	RegisterExternalLexStates("pug", pugExternalLexStates)
 }

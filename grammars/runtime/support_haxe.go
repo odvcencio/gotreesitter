@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterHaxeSupport registers the scanner support for haxe.
+import "sync"
+
+var haxeRuntimeOnce sync.Once
+
+// RegisterHaxeSupport registers the runtime support for haxe.
 func RegisterHaxeSupport() {
-	RegisterExternalScanner("haxe", HaxeExternalScanner{})
+	haxeRuntimeOnce.Do(func() {
+		registerHaxeScanner()
+		registerHaxeLexExact()
+		registerHaxeExternalLexStates()
+		RegisterExternalScanner("haxe", HaxeExternalScanner{})
+	})
 }

@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterScalaSupport registers the scanner support for scala.
+import "sync"
+
+var scalaRuntimeOnce sync.Once
+
+// RegisterScalaSupport registers the runtime support for scala.
 func RegisterScalaSupport() {
-	RegisterExternalScanner("scala", ScalaExternalScanner{})
+	scalaRuntimeOnce.Do(func() {
+		registerScalaScanner()
+		registerScalaLexExact()
+		registerScalaExternalLexStates()
+		RegisterExternalScanner("scala", ScalaExternalScanner{})
+	})
 }

@@ -2,7 +2,15 @@
 
 package grammarruntime
 
-// RegisterYuckSupport registers the scanner support for yuck.
+import "sync"
+
+var yuckRuntimeOnce sync.Once
+
+// RegisterYuckSupport registers the runtime support for yuck.
 func RegisterYuckSupport() {
-	RegisterExternalScanner("yuck", YuckExternalScanner{})
+	yuckRuntimeOnce.Do(func() {
+		registerYuckScanner()
+		registerYuckLexExact()
+		RegisterExternalScanner("yuck", YuckExternalScanner{})
+	})
 }

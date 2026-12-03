@@ -210,7 +210,7 @@ var perlExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerPerlScanner() {
 	RegisterExternalScannerSpec(perlExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff).
 	scanmode.RegisterScanner(PerlExternalScanner{}, (*plState)(nil), func(v any) (any, []byte, bool) {

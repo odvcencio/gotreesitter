@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/kconfig.lexx
 var kconfigLexExact []byte
 
-func init() {
+func registerKconfigLexExact() {
 	lexexact.Register(lexexact.MustHash("e88f42452a8016745cf351ebd8972413a61e68f86060831dfa46b6e55248164b"), kconfigLexExact)
 }

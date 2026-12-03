@@ -13,7 +13,10 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "fa626a24b05af11d22188a8d019fb878e98e6bc0e28d56e12b28ec658742b60b"
 
-func init() { ; grammarruntime.RegisterBlob("faust", grammarblobs.Faust) }
+func init() {
+	grammarruntime.RegisterFaustSupport()
+	grammarruntime.RegisterBlob("faust", grammarblobs.Faust)
+}
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("faust.bin") }

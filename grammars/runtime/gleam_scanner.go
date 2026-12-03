@@ -54,7 +54,7 @@ var gleamExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerGleamScanner() {
 	RegisterExternalScannerSpec(gleamExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
 	scanmode.RegisterScanner(GleamExternalScanner{}, nil, func(v any) (any, []byte, bool) {

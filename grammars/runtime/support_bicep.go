@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterBicepSupport registers the scanner support for bicep.
+import "sync"
+
+var bicepRuntimeOnce sync.Once
+
+// RegisterBicepSupport registers the runtime support for bicep.
 func RegisterBicepSupport() {
-	RegisterExternalScanner("bicep", BicepExternalScanner{})
+	bicepRuntimeOnce.Do(func() {
+		registerBicepScanner()
+		registerBicepLexExact()
+		registerBicepExternalLexStates()
+		RegisterExternalScanner("bicep", BicepExternalScanner{})
+	})
 }

@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/objc.lexx
 var objcLexExact []byte
 
-func init() {
+func registerObjcLexExact() {
 	lexexact.Register(lexexact.MustHash("c04e841cf500f2b213d699681930a16f3c5f0e74e60f8a4488c36c38015bc09f"), objcLexExact)
 }

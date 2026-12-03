@@ -28,6 +28,6 @@ var pythonExternalLexStates = [][]bool{
 	/* 18 */ {true, true, false, false, false, false, false, true, false, false, false, false},
 }
 
-func init() {
+func registerPythonExternalLexStates() {
 	RegisterExternalLexStates("python", pythonExternalLexStates)
 }

@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/desktop.lexx
 var desktopLexExact []byte
 
-func init() {
+func registerDesktopLexExact() {
 	lexexact.Register(lexexact.MustHash("5c8a77022a571d6cf00a0ca29d16761c153cbf67a1da1a892609eb56f4d00c11"), desktopLexExact)
 }

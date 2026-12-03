@@ -2,7 +2,15 @@
 
 package grammarruntime
 
-// RegisterSquirrelSupport registers the scanner support for squirrel.
+import "sync"
+
+var squirrelRuntimeOnce sync.Once
+
+// RegisterSquirrelSupport registers the runtime support for squirrel.
 func RegisterSquirrelSupport() {
-	RegisterExternalScanner("squirrel", SquirrelExternalScanner{})
+	squirrelRuntimeOnce.Do(func() {
+		registerSquirrelScanner()
+		registerSquirrelExternalLexStates()
+		RegisterExternalScanner("squirrel", SquirrelExternalScanner{})
+	})
 }

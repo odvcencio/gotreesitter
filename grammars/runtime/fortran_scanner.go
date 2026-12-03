@@ -86,7 +86,7 @@ var ftnExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerFortranScanner() {
 	RegisterExternalScannerSpec(ftnExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls) on the
 	// safe-state runs: the pinned C scanner itself fails on forged saved states.

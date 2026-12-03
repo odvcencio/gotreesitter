@@ -2,7 +2,14 @@
 
 package grammarruntime
 
-// RegisterPropertiesSupport registers the scanner support for properties.
+import "sync"
+
+var propertiesRuntimeOnce sync.Once
+
+// RegisterPropertiesSupport registers the runtime support for properties.
 func RegisterPropertiesSupport() {
-	RegisterExternalScanner("properties", PropertiesExternalScanner{})
+	propertiesRuntimeOnce.Do(func() {
+		registerPropertiesScanner()
+		RegisterExternalScanner("properties", PropertiesExternalScanner{})
+	})
 }

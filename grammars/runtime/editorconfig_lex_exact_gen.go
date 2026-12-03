@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/editorconfig.lexx
 var editorconfigLexExact []byte
 
-func init() {
+func registerEditorconfigLexExact() {
 	lexexact.Register(lexexact.MustHash("a195c8b8fc22e578eea8aa1f2332884a62c5dc64a873d0acdace290f0211083c"), editorconfigLexExact)
 }

@@ -15,6 +15,6 @@ var dockerfileExternalLexStates = [][]bool{
 	/* 5 */ {false, true, true, false, false},
 }
 
-func init() {
+func registerDockerfileExternalLexStates() {
 	RegisterExternalLexStates("dockerfile", dockerfileExternalLexStates)
 }

@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/scala.lexx
 var scalaLexExact []byte
 
-func init() {
+func registerScalaLexExact() {
 	lexexact.Register(lexexact.MustHash("b319fb9e030c13c99c852cd0b09b76bc975fbd63c8b6d6999d711865ec9a5862"), scalaLexExact)
 }

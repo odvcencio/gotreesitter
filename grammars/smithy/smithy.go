@@ -13,7 +13,10 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "94139eb45860f99231c12c2acd20a7c451a66910a6c901d0f9f09f94503e549c"
 
-func init() { ; grammarruntime.RegisterBlob("smithy", grammarblobs.Smithy) }
+func init() {
+	grammarruntime.RegisterSmithySupport()
+	grammarruntime.RegisterBlob("smithy", grammarblobs.Smithy)
+}
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("smithy.bin") }

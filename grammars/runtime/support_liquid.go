@@ -2,7 +2,15 @@
 
 package grammarruntime
 
-// RegisterLiquidSupport registers the scanner support for liquid.
+import "sync"
+
+var liquidRuntimeOnce sync.Once
+
+// RegisterLiquidSupport registers the runtime support for liquid.
 func RegisterLiquidSupport() {
-	RegisterExternalScanner("liquid", LiquidExternalScanner{})
+	liquidRuntimeOnce.Do(func() {
+		registerLiquidScanner()
+		registerLiquidExternalLexStates()
+		RegisterExternalScanner("liquid", LiquidExternalScanner{})
+	})
 }

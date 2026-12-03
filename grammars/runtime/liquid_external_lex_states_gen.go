@@ -16,6 +16,6 @@ var liquidExternalLexStates = [][]bool{
 	/* 6 */ {false, false, false, true, false, false},
 }
 
-func init() {
+func registerLiquidExternalLexStates() {
 	RegisterExternalLexStates("liquid", liquidExternalLexStates)
 }

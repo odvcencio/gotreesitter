@@ -13,7 +13,10 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "71e336d673d867c19e3c7f5897b70696e9491cc3ef97932f4b323a98339410a7"
 
-func init() { ; grammarruntime.RegisterBlob("tmux", grammarblobs.Tmux) }
+func init() {
+	grammarruntime.RegisterTmuxSupport()
+	grammarruntime.RegisterBlob("tmux", grammarblobs.Tmux)
+}
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("tmux.bin") }

@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/chatito.lexx
 var chatitoLexExact []byte
 
-func init() {
+func registerChatitoLexExact() {
 	lexexact.Register(lexexact.MustHash("84646adf323fccb9c812bfcafb9d7a178ab5f835bd7fc0b8bf7173d0811d2afd"), chatitoLexExact)
 }

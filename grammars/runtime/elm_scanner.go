@@ -67,7 +67,7 @@ var elmExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerElmScanner() {
 	RegisterExternalScannerSpec(elmExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
 	scanmode.RegisterScanner(ElmExternalScanner{}, (*elmState)(nil), func(v any) (any, []byte, bool) {

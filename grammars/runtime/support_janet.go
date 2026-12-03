@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterJanetSupport registers the scanner support for janet.
+import "sync"
+
+var janetRuntimeOnce sync.Once
+
+// RegisterJanetSupport registers the runtime support for janet.
 func RegisterJanetSupport() {
-	RegisterExternalScanner("janet", JanetExternalScanner{})
+	janetRuntimeOnce.Do(func() {
+		registerJanetScanner()
+		registerJanetLexExact()
+		registerJanetExternalLexStates()
+		RegisterExternalScanner("janet", JanetExternalScanner{})
+	})
 }

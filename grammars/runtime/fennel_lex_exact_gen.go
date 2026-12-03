@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/fennel.lexx
 var fennelLexExact []byte
 
-func init() {
+func registerFennelLexExact() {
 	lexexact.Register(lexexact.MustHash("f2c1232551ba30a83792f9c5563e3f0dc2b6ccb24e5dd85d0a58f0871f91ecc8"), fennelLexExact)
 }

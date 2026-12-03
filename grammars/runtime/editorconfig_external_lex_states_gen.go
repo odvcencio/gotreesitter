@@ -13,6 +13,6 @@ var editorconfigExternalLexStates = [][]bool{
 	/* 3 */ {true, false},
 }
 
-func init() {
+func registerEditorconfigExternalLexStates() {
 	RegisterExternalLexStates("editorconfig", editorconfigExternalLexStates)
 }

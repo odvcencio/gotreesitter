@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterVhdlSupport registers the scanner support for vhdl.
+import "sync"
+
+var vhdlRuntimeOnce sync.Once
+
+// RegisterVhdlSupport registers the runtime support for vhdl.
 func RegisterVhdlSupport() {
-	RegisterExternalScanner("vhdl", VhdlExternalScanner{})
+	vhdlRuntimeOnce.Do(func() {
+		registerVhdlScanner()
+		registerVhdlLexExact()
+		registerVhdlExternalLexStates()
+		RegisterExternalScanner("vhdl", VhdlExternalScanner{})
+	})
 }

@@ -2,7 +2,15 @@
 
 package grammarruntime
 
-// RegisterUxntalSupport registers the scanner support for uxntal.
+import "sync"
+
+var uxntalRuntimeOnce sync.Once
+
+// RegisterUxntalSupport registers the runtime support for uxntal.
 func RegisterUxntalSupport() {
-	RegisterExternalScanner("uxntal", UxntalExternalScanner{})
+	uxntalRuntimeOnce.Do(func() {
+		registerUxntalScanner()
+		registerUxntalExternalLexStates()
+		RegisterExternalScanner("uxntal", UxntalExternalScanner{})
+	})
 }

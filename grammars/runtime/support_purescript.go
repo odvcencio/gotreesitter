@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterPurescriptSupport registers the scanner support for purescript.
+import "sync"
+
+var purescriptRuntimeOnce sync.Once
+
+// RegisterPurescriptSupport registers the runtime support for purescript.
 func RegisterPurescriptSupport() {
-	RegisterExternalScanner("purescript", PurescriptExternalScanner{})
+	purescriptRuntimeOnce.Do(func() {
+		registerPurescriptScanner()
+		registerPurescriptLexExact()
+		registerPurescriptExternalLexStates()
+		RegisterExternalScanner("purescript", PurescriptExternalScanner{})
+	})
 }

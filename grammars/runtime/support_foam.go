@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterFoamSupport registers the scanner support for foam.
+import "sync"
+
+var foamRuntimeOnce sync.Once
+
+// RegisterFoamSupport registers the runtime support for foam.
 func RegisterFoamSupport() {
-	RegisterExternalScanner("foam", FoamExternalScanner{})
+	foamRuntimeOnce.Do(func() {
+		registerFoamScanner()
+		registerFoamLexExact()
+		registerFoamExternalLexStates()
+		RegisterExternalScanner("foam", FoamExternalScanner{})
+	})
 }

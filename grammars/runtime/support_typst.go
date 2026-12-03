@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterTypstSupport registers the scanner support for typst.
+import "sync"
+
+var typstRuntimeOnce sync.Once
+
+// RegisterTypstSupport registers the runtime support for typst.
 func RegisterTypstSupport() {
-	RegisterExternalScanner("typst", TypstExternalScanner{})
+	typstRuntimeOnce.Do(func() {
+		registerTypstScanner()
+		registerTypstLexExact()
+		registerTypstExternalLexStates()
+		RegisterExternalScanner("typst", TypstExternalScanner{})
+	})
 }

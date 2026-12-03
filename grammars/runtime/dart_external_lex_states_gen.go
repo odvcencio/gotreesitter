@@ -20,6 +20,6 @@ var dartExternalLexStates = [][]bool{
 	/* 10 */ {false, false, false, true, true, true, true},
 }
 
-func init() {
+func registerDartExternalLexStates() {
 	RegisterExternalLexStates("dart", dartExternalLexStates)
 }

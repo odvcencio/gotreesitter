@@ -29,6 +29,6 @@ var pklExternalLexStates = [][]bool{
 	/* 19 */ {false, false, false, false, false, false, false, false, false, false, false, false, false, false, true, false, false},
 }
 
-func init() {
+func registerPklExternalLexStates() {
 	RegisterExternalLexStates("pkl", pklExternalLexStates)
 }

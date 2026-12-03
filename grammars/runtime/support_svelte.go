@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterSvelteSupport registers the scanner support for svelte.
+import "sync"
+
+var svelteRuntimeOnce sync.Once
+
+// RegisterSvelteSupport registers the runtime support for svelte.
 func RegisterSvelteSupport() {
-	RegisterExternalScanner("svelte", SvelteExternalScanner{})
+	svelteRuntimeOnce.Do(func() {
+		registerSvelteScanner()
+		registerSvelteLexExact()
+		registerSvelteExternalLexStates()
+		RegisterExternalScanner("svelte", SvelteExternalScanner{})
+	})
 }

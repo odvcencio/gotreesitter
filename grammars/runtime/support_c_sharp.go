@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterC_sharpSupport registers the scanner support for c_sharp.
+import "sync"
+
+var cSharpRuntimeOnce sync.Once
+
+// RegisterC_sharpSupport registers the runtime support for c_sharp.
 func RegisterC_sharpSupport() {
-	RegisterExternalScanner("c_sharp", CSharpExternalScanner{})
+	cSharpRuntimeOnce.Do(func() {
+		registerCSharpScanner()
+		registerCSharpLexExact()
+		registerCSharpExternalLexStates()
+		RegisterExternalScanner("c_sharp", CSharpExternalScanner{})
+	})
 }

@@ -13,7 +13,10 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "cbbc488c4d34eba0b795bd8a7733d8f81936dee2c8ffc22f6b1f9d092094eeba"
 
-func init() { ; grammarruntime.RegisterBlob("cpon", grammarblobs.Cpon) }
+func init() {
+	grammarruntime.RegisterCponSupport()
+	grammarruntime.RegisterBlob("cpon", grammarblobs.Cpon)
+}
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("cpon.bin") }

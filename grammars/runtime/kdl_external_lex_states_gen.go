@@ -14,6 +14,6 @@ var kdlExternalLexStates = [][]bool{
 	/* 4 */ {false, true, false},
 }
 
-func init() {
+func registerKdlExternalLexStates() {
 	RegisterExternalLexStates("kdl", kdlExternalLexStates)
 }

@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/wat.lexx
 var watLexExact []byte
 
-func init() {
+func registerWatLexExact() {
 	lexexact.Register(lexexact.MustHash("b818e9169419cbc47fbedfc9ca23c78f69675eeb38cf357ff3ae2fc01ca3e8a6"), watLexExact)
 }

@@ -2,7 +2,15 @@
 
 package grammarruntime
 
-// RegisterMarkdown_inlineSupport registers the scanner support for markdown_inline.
+import "sync"
+
+var markdownInlineRuntimeOnce sync.Once
+
+// RegisterMarkdown_inlineSupport registers the runtime support for markdown_inline.
 func RegisterMarkdown_inlineSupport() {
-	RegisterExternalScanner("markdown_inline", MarkdownInlineExternalScanner{})
+	markdownInlineRuntimeOnce.Do(func() {
+		registerMarkdownInlineScanner()
+		registerMarkdownInlineLexExact()
+		RegisterExternalScanner("markdown_inline", MarkdownInlineExternalScanner{})
+	})
 }

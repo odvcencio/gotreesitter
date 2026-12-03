@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterGitcommitSupport registers the scanner support for gitcommit.
+import "sync"
+
+var gitcommitRuntimeOnce sync.Once
+
+// RegisterGitcommitSupport registers the runtime support for gitcommit.
 func RegisterGitcommitSupport() {
-	RegisterExternalScanner("gitcommit", GitcommitExternalScanner{})
+	gitcommitRuntimeOnce.Do(func() {
+		registerGitcommitScanner()
+		registerGitcommitLexExact()
+		registerGitcommitExternalLexStates()
+		RegisterExternalScanner("gitcommit", GitcommitExternalScanner{})
+	})
 }

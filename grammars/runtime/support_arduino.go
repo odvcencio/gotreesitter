@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterArduinoSupport registers the scanner support for arduino.
+import "sync"
+
+var arduinoRuntimeOnce sync.Once
+
+// RegisterArduinoSupport registers the runtime support for arduino.
 func RegisterArduinoSupport() {
-	RegisterExternalScanner("arduino", ArduinoExternalScanner{})
+	arduinoRuntimeOnce.Do(func() {
+		registerArduinoScanner()
+		registerArduinoLexExact()
+		registerArduinoExternalLexStates()
+		RegisterExternalScanner("arduino", ArduinoExternalScanner{})
+	})
 }

@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/foam.lexx
 var foamLexExact []byte
 
-func init() {
+func registerFoamLexExact() {
 	lexexact.Register(lexexact.MustHash("1bd76f603e9f60c7fadf9de2909106df0c30a0ad0228440441572106d4694af4"), foamLexExact)
 }

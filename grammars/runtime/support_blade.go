@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterBladeSupport registers the scanner support for blade.
+import "sync"
+
+var bladeRuntimeOnce sync.Once
+
+// RegisterBladeSupport registers the runtime support for blade.
 func RegisterBladeSupport() {
-	RegisterExternalScanner("blade", BladeExternalScanner{})
+	bladeRuntimeOnce.Do(func() {
+		registerBladeScanner()
+		registerBladeLexExact()
+		registerBladeExternalLexStates()
+		RegisterExternalScanner("blade", BladeExternalScanner{})
+	})
 }

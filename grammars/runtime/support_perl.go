@@ -2,7 +2,15 @@
 
 package grammarruntime
 
-// RegisterPerlSupport registers the scanner support for perl.
+import "sync"
+
+var perlRuntimeOnce sync.Once
+
+// RegisterPerlSupport registers the runtime support for perl.
 func RegisterPerlSupport() {
-	RegisterExternalScanner("perl", PerlExternalScanner{})
+	perlRuntimeOnce.Do(func() {
+		registerPerlScanner()
+		registerPerlExternalLexStates()
+		RegisterExternalScanner("perl", PerlExternalScanner{})
+	})
 }

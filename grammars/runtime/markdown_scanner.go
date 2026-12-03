@@ -188,7 +188,7 @@ var mdExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerMarkdownScanner() {
 	RegisterExternalScannerSpec(mdExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls) on the
 	// safe-state runs: the pinned C scanner itself fails on forged saved states.

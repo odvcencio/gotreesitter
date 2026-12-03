@@ -2,7 +2,17 @@
 
 package grammarruntime
 
-// RegisterMojoSupport registers the scanner support for mojo.
+import "sync"
+
+var mojoRuntimeOnce sync.Once
+
+// RegisterMojoSupport registers the runtime support for mojo.
 func RegisterMojoSupport() {
-	RegisterExternalScanner("mojo", MojoExternalScanner{})
+	mojoRuntimeOnce.Do(func() {
+		registerMojoScannerSpec()
+		registerMojoScanMode()
+		registerMojoLexExact()
+		registerMojoExternalLexStates()
+		RegisterExternalScanner("mojo", MojoExternalScanner{})
+	})
 }

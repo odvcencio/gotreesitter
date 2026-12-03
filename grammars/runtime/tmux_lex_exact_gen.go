@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/tmux.lexx
 var tmuxLexExact []byte
 
-func init() {
+func registerTmuxLexExact() {
 	lexexact.Register(lexexact.MustHash("71e336d673d867c19e3c7f5897b70696e9491cc3ef97932f4b323a98339410a7"), tmuxLexExact)
 }

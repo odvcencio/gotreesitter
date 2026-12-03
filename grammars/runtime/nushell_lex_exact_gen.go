@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/nushell.lexx
 var nushellLexExact []byte
 
-func init() {
+func registerNushellLexExact() {
 	lexexact.Register(lexexact.MustHash("2bb6128b7becc1249c10b144f204105efd4ec4d496ce8302fa99a8923110aedf"), nushellLexExact)
 }

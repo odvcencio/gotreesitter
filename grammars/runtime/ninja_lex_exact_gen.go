@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/ninja.lexx
 var ninjaLexExact []byte
 
-func init() {
+func registerNinjaLexExact() {
 	lexexact.Register(lexexact.MustHash("7c9f4e210f89ffc38edba27f441f6a9f33cc43fbfe0da15a478cfacae5ef17f5"), ninjaLexExact)
 }

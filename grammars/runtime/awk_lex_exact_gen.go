@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/awk.lexx
 var awkLexExact []byte
 
-func init() {
+func registerAwkLexExact() {
 	lexexact.Register(lexexact.MustHash("78abf1a53159c5de348f0c6c464b3cbfeabaa88b0e58448766ddb2234abafb01"), awkLexExact)
 }

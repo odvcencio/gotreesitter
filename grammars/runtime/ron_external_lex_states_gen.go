@@ -14,6 +14,6 @@ var ronExternalLexStates = [][]bool{
 	/* 4 */ {true, false, false, true},
 }
 
-func init() {
+func registerRonExternalLexStates() {
 	RegisterExternalLexStates("ron", ronExternalLexStates)
 }

@@ -13,7 +13,10 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "3c96fe717d4a4506505d35010c641525056ec6bac8c6d0d3fca1390e3fcee56e"
 
-func init() { ; grammarruntime.RegisterBlob("ledger", grammarblobs.Ledger) }
+func init() {
+	grammarruntime.RegisterLedgerSupport()
+	grammarruntime.RegisterBlob("ledger", grammarblobs.Ledger)
+}
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("ledger.bin") }

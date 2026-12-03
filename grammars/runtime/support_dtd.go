@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterDtdSupport registers the scanner support for dtd.
+import "sync"
+
+var dtdRuntimeOnce sync.Once
+
+// RegisterDtdSupport registers the runtime support for dtd.
 func RegisterDtdSupport() {
-	RegisterExternalScanner("dtd", DtdExternalScanner{})
+	dtdRuntimeOnce.Do(func() {
+		registerDtdScanner()
+		registerDtdLexExact()
+		registerDtdExternalLexStates()
+		RegisterExternalScanner("dtd", DtdExternalScanner{})
+	})
 }

@@ -2,7 +2,15 @@
 
 package grammarruntime
 
-// RegisterEarthfileSupport registers the scanner support for earthfile.
+import "sync"
+
+var earthfileRuntimeOnce sync.Once
+
+// RegisterEarthfileSupport registers the runtime support for earthfile.
 func RegisterEarthfileSupport() {
-	RegisterExternalScanner("earthfile", EarthfileExternalScanner{})
+	earthfileRuntimeOnce.Do(func() {
+		registerEarthfileScanner()
+		registerEarthfileExternalLexStates()
+		RegisterExternalScanner("earthfile", EarthfileExternalScanner{})
+	})
 }

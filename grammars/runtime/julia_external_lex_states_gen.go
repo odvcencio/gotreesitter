@@ -24,6 +24,6 @@ var juliaExternalLexStates = [][]bool{
 	/* 14 */ {true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false},
 }
 
-func init() {
+func registerJuliaExternalLexStates() {
 	RegisterExternalLexStates("julia", juliaExternalLexStates)
 }

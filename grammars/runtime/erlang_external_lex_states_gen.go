@@ -12,6 +12,6 @@ var erlangExternalLexStates = [][]bool{
 	/* 2 */ {true, true, false},
 }
 
-func init() {
+func registerErlangExternalLexStates() {
 	RegisterExternalLexStates("erlang", erlangExternalLexStates)
 }

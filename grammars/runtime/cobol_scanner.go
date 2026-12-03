@@ -66,7 +66,7 @@ var cobolExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerCobolScanner() {
 	RegisterExternalScannerSpec(cobolExternalScannerSpec)
 	// Checked against the patched pinned C scanner (cgo_harness scandiff, 600,000 calls).
 	scanmode.RegisterScanner(CobolExternalScanner{}, nil, func(v any) (any, []byte, bool) {

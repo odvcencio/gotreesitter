@@ -2,7 +2,15 @@
 
 package grammarruntime
 
-// RegisterJsonnetSupport registers the scanner support for jsonnet.
+import "sync"
+
+var jsonnetRuntimeOnce sync.Once
+
+// RegisterJsonnetSupport registers the runtime support for jsonnet.
 func RegisterJsonnetSupport() {
-	RegisterExternalScanner("jsonnet", JsonnetExternalScanner{})
+	jsonnetRuntimeOnce.Do(func() {
+		registerJsonnetScanner()
+		registerJsonnetExternalLexStates()
+		RegisterExternalScanner("jsonnet", JsonnetExternalScanner{})
+	})
 }

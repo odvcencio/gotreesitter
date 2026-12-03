@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/hare.lexx
 var hareLexExact []byte
 
-func init() {
+func registerHareLexExact() {
 	lexexact.Register(lexexact.MustHash("173daa250c804b6d8e45031f25e69c39c4d0b6237006204a17669db44f025f50"), hareLexExact)
 }

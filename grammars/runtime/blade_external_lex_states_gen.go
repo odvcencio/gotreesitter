@@ -20,6 +20,6 @@ var bladeExternalLexStates = [][]bool{
 	/* 10 */ {true, false, false, false, false, false, false, false, true},
 }
 
-func init() {
+func registerBladeExternalLexStates() {
 	RegisterExternalLexStates("blade", bladeExternalLexStates)
 }

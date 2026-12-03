@@ -14,6 +14,6 @@ var foamExternalLexStates = [][]bool{
 	/* 4 */ {true, false, false},
 }
 
-func init() {
+func registerFoamExternalLexStates() {
 	RegisterExternalLexStates("foam", foamExternalLexStates)
 }

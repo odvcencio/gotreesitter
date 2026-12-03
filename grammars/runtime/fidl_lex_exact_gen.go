@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/fidl.lexx
 var fidlLexExact []byte
 
-func init() {
+func registerFidlLexExact() {
 	lexexact.Register(lexexact.MustHash("0e9d751814ba4ef030ca13c835c65c91e0fbaf6580bb2a9aa37f681ab2381ed9"), fidlLexExact)
 }

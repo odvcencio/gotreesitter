@@ -95,7 +95,7 @@ var mojoExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerMojoScannerSpec() {
 	RegisterExternalScannerSpec(mojoExternalScannerSpec)
 }
 
@@ -455,7 +455,7 @@ afterIndentLoop:
 	return false
 }
 
-func init() {
+func registerMojoScanMode() {
 	scanmode.RegisterScanner(MojoExternalScanner{}, (*pythonScannerState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(MojoExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)

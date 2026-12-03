@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterOdinSupport registers the scanner support for odin.
+import "sync"
+
+var odinRuntimeOnce sync.Once
+
+// RegisterOdinSupport registers the runtime support for odin.
 func RegisterOdinSupport() {
-	RegisterExternalScanner("odin", OdinExternalScanner{})
+	odinRuntimeOnce.Do(func() {
+		registerOdinScanner()
+		registerOdinLexExact()
+		registerOdinExternalLexStates()
+		RegisterExternalScanner("odin", OdinExternalScanner{})
+	})
 }

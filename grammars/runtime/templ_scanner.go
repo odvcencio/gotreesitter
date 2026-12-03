@@ -53,7 +53,7 @@ var templExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerTemplScannerSpec() {
 	RegisterExternalScannerSpec(templExternalScannerSpec)
 }
 
@@ -320,7 +320,7 @@ func templIsImportExprTerminator(ch rune) bool {
 
 func templValid(vs []bool, i int) bool { return i < len(vs) && vs[i] }
 
-func init() {
+func registerTemplScanMode() {
 	scanmode.RegisterScanner(TemplExternalScanner{}, (*templState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(TemplExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)

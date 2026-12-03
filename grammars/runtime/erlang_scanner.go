@@ -56,7 +56,7 @@ var erlangExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerErlangScanner() {
 	RegisterExternalScannerSpec(erlangExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
 	scanmode.RegisterScanner(ErlangExternalScanner{}, nil, func(v any) (any, []byte, bool) {

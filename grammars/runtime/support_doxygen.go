@@ -2,7 +2,15 @@
 
 package grammarruntime
 
-// RegisterDoxygenSupport registers the scanner support for doxygen.
+import "sync"
+
+var doxygenRuntimeOnce sync.Once
+
+// RegisterDoxygenSupport registers the runtime support for doxygen.
 func RegisterDoxygenSupport() {
-	RegisterExternalScanner("doxygen", DoxygenExternalScanner{})
+	doxygenRuntimeOnce.Do(func() {
+		registerDoxygenScanner()
+		registerDoxygenLexExact()
+		RegisterExternalScanner("doxygen", DoxygenExternalScanner{})
+	})
 }

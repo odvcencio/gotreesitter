@@ -13,7 +13,10 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "7c9f4e210f89ffc38edba27f441f6a9f33cc43fbfe0da15a478cfacae5ef17f5"
 
-func init() { ; grammarruntime.RegisterBlob("ninja", grammarblobs.Ninja) }
+func init() {
+	grammarruntime.RegisterNinjaSupport()
+	grammarruntime.RegisterBlob("ninja", grammarblobs.Ninja)
+}
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("ninja.bin") }

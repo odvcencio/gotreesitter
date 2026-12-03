@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/dockerfile.lexx
 var dockerfileLexExact []byte
 
-func init() {
+func registerDockerfileLexExact() {
 	lexexact.Register(lexexact.MustHash("82f01f923b6fdfbdaa50de9a75e4b96633040115c9741e5bccb2fefb98fb39f8"), dockerfileLexExact)
 }

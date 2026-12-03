@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/vhdl.lexx
 var vhdlLexExact []byte
 
-func init() {
+func registerVhdlLexExact() {
 	lexexact.Register(lexexact.MustHash("cfeb29c4d71df521bde9ad725f13a1edd33a61f2eaafec00bca036a45172df32"), vhdlLexExact)
 }

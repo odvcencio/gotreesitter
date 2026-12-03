@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/vue.lexx
 var vueLexExact []byte
 
-func init() {
+func registerVueLexExact() {
 	lexexact.Register(lexexact.MustHash("266c64ab69338824e5cc801e126c3830e33ec4b157d4f3a9c472085e92cd41f5"), vueLexExact)
 }

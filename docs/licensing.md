@@ -149,17 +149,22 @@ available under MPL-2.0 terms.
 
 A program that imports standalone `grammars/<name>` packages, and never the
 aggregate `grammars` package, links none of the four unless it imports that
-grammar's own package. Every standalone package imports the shared
-`grammars/runtime` package, but the caddy, disassembly, and nim scanners,
-their scanner specs and scan modes, and their generated lex tables register
-only in `grammarruntime.Register<Name>Support`, which only the aggregate
-`grammars` package and each of those grammars' own packages call, from init.
-jq has no runtime support; only its own package and the aggregate package
-link its grammar table. `TestStandaloneGrammarPackages` in
+grammar's own package—and links no other grammar's runtime support either.
+Every standalone package imports the shared `grammars/runtime` package, and
+all 196 built-in grammars that have runtime support (out of 206 total; the
+remaining 10 such as `go` and `jq` need only their blob and define no support
+helper) register their scanners, scanner specs, scan modes, generated lex
+tables, reserved-word tables, and token-source factories on request in
+`grammarruntime.Register<Name>Support` (guarded by `sync.Once`), not from
+`grammars/runtime` `init` functions. Only the aggregate `grammars` package and
+each grammar's own standalone `grammars/<name>` package call
+`Register<Name>Support` from init. `TestStandaloneGrammarPackages` in
 `cmd/gen_grammar_packages` checks that a standalone binary links no copyleft
-grammar but its own. A program that loads one of these grammars' blobs itself,
-with `grammarruntime.LoadLanguage`, must call that grammar's
-`Register<Name>Support` first, before its first parse.
+grammar and no unrelated grammar's runtime support. A program that loads a
+built-in grammar's blob itself with `grammarruntime.LoadLanguage` (without
+importing `grammars` or `grammars/<name>`) must call that grammar's
+`Register<Name>Support` (when that grammar defines one) before the program's
+first parse, since `scanmode` freezes on first bind.
 
 ### The `gotreesitter_no_copyleft` build tag
 
@@ -247,10 +252,9 @@ user's decision:
   that grammar's blob, without importing the aggregate `grammars` package.
   A consumer that imports only the specific `grammars/<name>` packages it
   wants, and never imports the aggregate `grammars` package, links no other
-  grammar's blob and no caddy, disassembly, jq, or nim code it did not ask
-  for. The runtime support of the permissive grammars (scanners, lex
-  tables) still registers from `grammars/runtime` init functions, so it
-  links in unless `grammar_subset` tags drop it.
+  grammar's blob and no other grammar's runtime support (scanners, lex tables,
+  reserved-word tables, or token-source factories), without needing
+  `-tags grammar_subset`.
   What this does not yet give a consumer is separate go.mod boundaries or
   independent versioning; every `grammars/<name>` package still lives in
   gotreesitter's single module today.
@@ -332,15 +336,13 @@ When `grammars/languages.lock` gains a new entry:
    [grammars/copyleft_language_set_no_copyleft.go](../grammars/copyleft_language_set_no_copyleft.go),
    and to `copyleftGrammarsUnderTest` in
    [grammars/copyleft_language_set_test.go](../grammars/copyleft_language_set_test.go).
-   Add it to `registersOnRequest` in
-   [cmd/ts2go/batch_run.go](../cmd/ts2go/batch_run.go)
-   (`TestRegistersOnRequestMatchesLicenseAudit` fails until you do), so that
-   its generated `*_lex_exact_gen.go` and `*_external_lex_states_gen.go`
-   files register in its `Register<Name>Support` instead of from init.
-   If it also needs a hand-ported external scanner, give that scanner file
-   the same `&& !gotreesitter_no_copyleft` build-tag treatment as
-   `caddy_scanner.go`, with a matching `_no_copyleft_stub.go` companion, and
-   register its spec and scan mode from a function that its
+   Generated `*_lex_exact_gen.go`, `*_external_lex_states_gen.go`, and
+   `*_reserved_words_gen.go` files already register on request via
+   `register<Name><Table>()` called from `Register<Name>Support` rather than
+   from `init`. If the grammar also needs a hand-ported external scanner, give
+   that scanner file the same `&& !gotreesitter_no_copyleft` build-tag
+   treatment as `caddy_scanner.go`, with a matching `_no_copyleft_stub.go`
+   companion, and register its spec and scan mode from a function that its
    `Register<Name>Support` calls once, as `support_caddy.go` does.
 
 A CI check (`go run ./cmd/gen_license_notices -check`) fails the build when

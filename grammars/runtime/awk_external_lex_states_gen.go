@@ -18,6 +18,6 @@ var awkExternalLexStates = [][]bool{
 	/* 8 */ {false, false, true, false},
 }
 
-func init() {
+func registerAwkExternalLexStates() {
 	RegisterExternalLexStates("awk", awkExternalLexStates)
 }

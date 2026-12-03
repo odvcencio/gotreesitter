@@ -24,6 +24,6 @@ var phpExternalLexStates = [][]bool{
 	/* 14 */ {false, false, false, false, false, false, false, false, false, false, true, false},
 }
 
-func init() {
+func registerPhpExternalLexStates() {
 	RegisterExternalLexStates("php", phpExternalLexStates)
 }

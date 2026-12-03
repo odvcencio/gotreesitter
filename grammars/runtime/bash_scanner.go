@@ -140,7 +140,7 @@ var bshExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerBashScanner() {
 	RegisterExternalScannerSpec(bshExternalScannerSpec)
 	scanmode.RegisterScanner(BashExternalScanner{}, (*bshState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(BashExternalScanner)

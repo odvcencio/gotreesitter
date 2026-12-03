@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterOrgSupport registers the scanner support for org.
+import "sync"
+
+var orgRuntimeOnce sync.Once
+
+// RegisterOrgSupport registers the runtime support for org.
 func RegisterOrgSupport() {
-	RegisterExternalScanner("org", OrgExternalScanner{})
+	orgRuntimeOnce.Do(func() {
+		registerOrgScanner()
+		registerOrgLexExact()
+		registerOrgExternalLexStates()
+		RegisterExternalScanner("org", OrgExternalScanner{})
+	})
 }

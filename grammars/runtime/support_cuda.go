@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterCudaSupport registers the scanner support for cuda.
+import "sync"
+
+var cudaRuntimeOnce sync.Once
+
+// RegisterCudaSupport registers the runtime support for cuda.
 func RegisterCudaSupport() {
-	RegisterExternalScanner("cuda", CudaExternalScanner{})
+	cudaRuntimeOnce.Do(func() {
+		registerCudaScanner()
+		registerCudaLexExact()
+		registerCudaExternalLexStates()
+		RegisterExternalScanner("cuda", CudaExternalScanner{})
+	})
 }

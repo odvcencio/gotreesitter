@@ -50,7 +50,7 @@ var yuckExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerYuckScanner() {
 	RegisterExternalScannerSpec(yuckExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
 	scanmode.RegisterScanner(YuckExternalScanner{}, nil, func(v any) (any, []byte, bool) {

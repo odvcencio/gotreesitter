@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/doxygen.lexx
 var doxygenLexExact []byte
 
-func init() {
+func registerDoxygenLexExact() {
 	lexexact.Register(lexexact.MustHash("240a0620a01e8959883cab3796cf241aa03d0084d100aafb4cbea8c2941f5d57"), doxygenLexExact)
 }

@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterErlangSupport registers the scanner support for erlang.
+import "sync"
+
+var erlangRuntimeOnce sync.Once
+
+// RegisterErlangSupport registers the runtime support for erlang.
 func RegisterErlangSupport() {
-	RegisterExternalScanner("erlang", ErlangExternalScanner{})
+	erlangRuntimeOnce.Do(func() {
+		registerErlangScanner()
+		registerErlangLexExact()
+		registerErlangExternalLexStates()
+		RegisterExternalScanner("erlang", ErlangExternalScanner{})
+	})
 }

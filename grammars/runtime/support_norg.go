@@ -2,7 +2,15 @@
 
 package grammarruntime
 
-// RegisterNorgSupport registers the scanner support for norg.
+import "sync"
+
+var norgRuntimeOnce sync.Once
+
+// RegisterNorgSupport registers the runtime support for norg.
 func RegisterNorgSupport() {
-	RegisterExternalScanner("norg", NorgExternalScanner{})
+	norgRuntimeOnce.Do(func() {
+		registerNorgScanner()
+		registerNorgLexExact()
+		RegisterExternalScanner("norg", NorgExternalScanner{})
+	})
 }

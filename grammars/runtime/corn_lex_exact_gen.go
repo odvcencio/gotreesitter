@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/corn.lexx
 var cornLexExact []byte
 
-func init() {
+func registerCornLexExact() {
 	lexexact.Register(lexexact.MustHash("0dce18253e17ca7b88782f2556ae3fe37e50868edad523396d0323db8756afaf"), cornLexExact)
 }

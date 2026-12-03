@@ -13,6 +13,6 @@ var powershellExternalLexStates = [][]bool{
 	/* 3 */ {false, true},
 }
 
-func init() {
+func registerPowershellExternalLexStates() {
 	RegisterExternalLexStates("powershell", powershellExternalLexStates)
 }

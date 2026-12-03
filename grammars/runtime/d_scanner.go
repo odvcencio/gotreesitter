@@ -64,7 +64,7 @@ var dExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerDScanner() {
 	RegisterExternalScannerSpec(dExternalScannerSpec)
 	// Qualified against the pinned C scanner.
 	scanmode.RegisterScanner(DExternalScanner{}, nil, func(value any) (any, []byte, bool) {
