@@ -119,6 +119,11 @@ grammarruntime.RegisterPythonSupport() // may run after other grammars were pars
 lang, err := grammarruntime.LoadLanguage("python", blob)
 ```
 
+For `sql`, the scanner also reads `sql` through the embedded blob registry during
+scanning, so a caller that imports neither `grammars` nor `grammars/sql` must
+also register the blob with `grammarruntime.RegisterBlob("sql", blob)` before
+parsing.
+
 ## Tree lookup helpers
 
 Use `NodeAtByte` or `NamedNodeAtByte` to turn an editor byte offset into a

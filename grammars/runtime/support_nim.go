@@ -12,8 +12,8 @@ var nimRuntimeOnce sync.Once
 // RegisterNimSupport registers the nim scanner, its spec and scan mode,
 // and generated lex tables. They register here, not from init, so that only a
 // program that calls this function links them: the grammars package and the
-// standalone grammars/nim package call it from init, before the first parse,
-// which scanmode requires. See nim_no_copyleft_stub.go for the
+// standalone grammars/nim package call it from init, before nim is loaded.
+// See nim_no_copyleft_stub.go for the
 // gotreesitter_no_copyleft build, which keeps this function's signature but
 // drops its MPL-2.0-derived body.
 func RegisterNimSupport() {

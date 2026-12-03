@@ -94,6 +94,16 @@ func RegisterScanner(scanner any, payload any, snapshot func(any) (any, []byte, 
 // binds a scanner.
 func Bind(scanner any) (Registered, bool) {
 	t := reflect.TypeOf(scanner)
+	if t == nil {
+		return Registered{}, false
+	}
+	mu.RLock()
+	if bound[t] {
+		r, ok := registry[t]
+		mu.RUnlock()
+		return r, ok
+	}
+	mu.RUnlock()
 	mu.Lock()
 	defer mu.Unlock()
 	bound[t] = true

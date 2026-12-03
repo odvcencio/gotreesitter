@@ -636,9 +636,14 @@ func TestRegisterScannerRejectsDuplicatesAndBoundTypes(t *testing.T) {
 	if _, err := newCcoreExtScanner(modeProbeScanner{payload: &modeProbe{}}); err != nil {
 		t.Fatal(err)
 	}
+	if _, ok := scanmode.Bind(nil); ok {
+		t.Error("Bind(nil) reported registered")
+	}
 	type laterScanner struct{ modeProbeScanner }
-	if r := panics(func() { scanmode.RegisterScanner(laterScanner{}, nil, snapshot) }); r != nil {
-		t.Errorf("registering a type no binding has used: recovered %v", r)
+	if _, already := scanmode.Lookup(laterScanner{}); !already {
+		if r := panics(func() { scanmode.RegisterScanner(laterScanner{}, nil, snapshot) }); r != nil {
+			t.Errorf("registering a type no binding has used: recovered %v", r)
+		}
 	}
 	if _, ok := scanmode.Lookup(laterScanner{}); !ok {
 		t.Error("a type no binding has used did not register")
