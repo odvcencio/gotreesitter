@@ -605,21 +605,25 @@ func TestWrappedLifecycleCallsReachTheInnerScannerOnce(t *testing.T) {
 	}
 }
 
-// TestRegisterScannerRejectsDuplicatesAndLateRegistrations: a registration never
-// changes: registering a type twice panics and leaves the first registration, and
-// so does registering after binding has started.
-func TestRegisterScannerRejectsDuplicatesAndLateRegistrations(t *testing.T) {
+// TestRegisterScannerRejectsDuplicatesAndBoundTypes: a registration never
+// changes after a binding has used it. Registering a type twice panics and
+// leaves the first registration, and so does registering a type that a binding
+// has used, even unregistered. A type no binding has used still registers after
+// other types are bound, as a grammar package's init does when Go runs it after
+// another package has parsed during its own init.
+func TestRegisterScannerRejectsDuplicatesAndBoundTypes(t *testing.T) {
 	panics := func(f func()) (r any) {
 		defer func() { r = recover() }()
 		f()
 		return nil
 	}
+	snapshot := func(v any) (any, []byte, bool) { return v, nil, true }
 	before, ok := scanmode.Lookup(modeProbeScanner{})
 	if !ok {
 		t.Fatal("the test scanner is not registered")
 	}
 	if r := panics(func() {
-		scanmode.RegisterScanner(modeProbeScanner{}, nil, func(v any) (any, []byte, bool) { return v, nil, true })
+		scanmode.RegisterScanner(modeProbeScanner{}, nil, snapshot)
 	}); r == nil || !strings.Contains(r.(string), "twice") {
 		t.Errorf("a duplicate registration: recovered %v, want the duplicate panic", r)
 	}
@@ -629,18 +633,27 @@ func TestRegisterScannerRejectsDuplicatesAndLateRegistrations(t *testing.T) {
 		reflect.ValueOf(after.Snapshot).Pointer() != reflect.ValueOf(before.Snapshot).Pointer() {
 		t.Errorf("a rejected duplicate changed the registration: payload %v, was payload %v", after.Payload, before.Payload)
 	}
-	// Binding starts: from here no registration is accepted.
 	if _, err := newCcoreExtScanner(modeProbeScanner{payload: &modeProbe{}}); err != nil {
 		t.Fatal(err)
 	}
-	type lateScanner struct{ modeProbeScanner }
-	if r := panics(func() {
-		scanmode.RegisterScanner(lateScanner{}, nil, func(v any) (any, []byte, bool) { return v, nil, true })
-	}); r == nil || !strings.Contains(r.(string), "after binding started") {
-		t.Errorf("a late registration: recovered %v, want the late panic", r)
+	type laterScanner struct{ modeProbeScanner }
+	if r := panics(func() { scanmode.RegisterScanner(laterScanner{}, nil, snapshot) }); r != nil {
+		t.Errorf("registering a type no binding has used: recovered %v", r)
 	}
-	if _, ok := scanmode.Lookup(lateScanner{}); ok {
-		t.Error("a registration after binding started took effect")
+	if _, ok := scanmode.Lookup(laterScanner{}); !ok {
+		t.Error("a type no binding has used did not register")
+	}
+	// boundScanner is bound while unregistered, so the core runs it as a custom scanner.
+	type boundScanner struct{ modeProbeScanner }
+	if _, err := newCcoreExtScanner(boundScanner{}); err != nil {
+		t.Fatal(err)
+	}
+	if r := panics(func() { scanmode.RegisterScanner(boundScanner{}, nil, snapshot) }); r == nil ||
+		!strings.Contains(r.(string), "after a binding used it") {
+		t.Errorf("registering a type a binding has used: recovered %v, want the late panic", r)
+	}
+	if _, ok := scanmode.Lookup(boundScanner{}); ok {
+		t.Error("a registration after a binding used the type took effect")
 	}
 }
 

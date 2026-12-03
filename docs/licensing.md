@@ -163,8 +163,10 @@ each grammar's own standalone `grammars/<name>` package call
 grammar and no unrelated grammar's runtime support. A program that loads a
 built-in grammar's blob itself with `grammarruntime.LoadLanguage` (without
 importing `grammars` or `grammars/<name>`) must call that grammar's
-`Register<Name>Support` (when that grammar defines one) before the program's
-first parse, since `scanmode` freezes on first bind.
+`Register<Name>Support` (when that grammar defines one) before `LoadLanguage`
+loads it: `LoadLanguage` attaches only the support registered by then. Parses
+of other grammars before that call do not matter; `scanmode` rejects a
+registration only for a scanner type that a parse has already used.
 
 ### The `gotreesitter_no_copyleft` build tag
 
