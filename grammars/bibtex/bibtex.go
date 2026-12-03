@@ -20,3 +20,8 @@ func init() {
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("bibtex.bin") }
+
+// HighlightQuery returns the tree-sitter highlight query for bibtex.
+func HighlightQuery() string { return highlightQuery }
+
+const highlightQuery = "[\n  (string_type)\n  (preamble_type)\n  (entry_type)\n] @keyword\n\n[\n  (junk)\n  (comment)\n] @comment\n\n[\n  \"=\"\n  \"#\"\n] @operator\n\n(command) @function.builtin\n\n(number) @number\n\n(field\n  name: (identifier) @variable.builtin)\n\n(token\n  (identifier) @variable.parameter)\n\n[\n  (brace_word)\n  (quote_word)\n] @string\n\n[\n  (key_brace)\n  (key_paren)\n] @attribute\n\n(string\n  name: (identifier) @constant)\n\n[\n  \"{\"\n  \"}\"\n  \"(\"\n  \")\"\n] @punctuation.bracket\n\n\",\" @punctuation.delimiter\n"

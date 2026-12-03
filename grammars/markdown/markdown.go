@@ -20,3 +20,8 @@ func init() {
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("markdown.bin") }
+
+// HighlightQuery returns the tree-sitter highlight query for markdown.
+func HighlightQuery() string { return highlightQuery }
+
+const highlightQuery = ";From nvim-treesitter/nvim-treesitter\n(atx_heading\n  (inline) @text.title)\n\n(setext_heading\n  (paragraph) @text.title)\n\n[\n  (atx_h1_marker)\n  (atx_h2_marker)\n  (atx_h3_marker)\n  (atx_h4_marker)\n  (atx_h5_marker)\n  (atx_h6_marker)\n  (setext_h1_underline)\n  (setext_h2_underline)\n] @punctuation.special\n\n[\n  (link_title)\n  (indented_code_block)\n  (fenced_code_block)\n] @text.literal\n\n(fenced_code_block_delimiter) @punctuation.delimiter\n\n(code_fence_content) @none\n\n(link_destination) @text.uri\n\n(link_label) @text.reference\n\n[\n  (list_marker_plus)\n  (list_marker_minus)\n  (list_marker_star)\n  (list_marker_dot)\n  (list_marker_parenthesis)\n  (thematic_break)\n] @punctuation.special\n\n[\n  (block_continuation)\n  (block_quote_marker)\n] @punctuation.special\n\n(backslash_escape) @string.escape\n"

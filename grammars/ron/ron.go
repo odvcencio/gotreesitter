@@ -20,3 +20,8 @@ func init() {
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("ron.bin") }
+
+// HighlightQuery returns the tree-sitter highlight query for ron.
+func HighlightQuery() string { return highlightQuery }
+
+const highlightQuery = "; Structs\n;------------\n\n(enum_variant) @constant\n(struct_entry (identifier) @property)\n(struct_entry (enum_variant (identifier) @constant))\n(struct_name (identifier)) @type\n\n(unit_struct) @type.builtin\n\n\n; Literals\n;------------\n\n(string) @string\n(boolean) @boolean\n(integer) @number\n(float) @float\n(char) @character\n\n\n; Comments\n;------------\n\n[\n  (line_comment)\n  (block_comment)\n] @comment @spell\n\n\n; Punctuation\n;------------\n\n[\"{\" \"}\"] @punctuation.bracket\n\n[\"(\" \")\"] @punctuation.bracket\n\n[\"[\" \"]\"] @punctuation.bracket\n\n[\n  \",\"\n  \":\"\n] @punctuation.delimiter\n\n[\n  \"-\"\n] @operator\n\n; Special\n;------------\n\n(escape_sequence) @string.escape\n(ERROR) @error\n"

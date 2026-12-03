@@ -20,3 +20,8 @@ func init() {
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("nginx.bin") }
+
+// HighlightQuery returns the tree-sitter highlight query for nginx.
+func HighlightQuery() string { return highlightQuery }
+
+const highlightQuery = "(comment) @comment @spell\n\n(value) @variable\n\n(attribute (keyword) @attribute)\n\n[\n  (location_modifier)\n  \"=\"\n] @operator\n\n[\n  (keyword)\n  \"location\"\n] @keyword\n\n[\n  \"if\"\n  \"map\"\n] @keyword.conditional\n\n(directive (keyword) @constant)\n\n(boolean) @boolean\n\n[\n  (auto)\n  (constant)\n  (level)\n  (connection_method)\n  (var)\n  condition: (condition)\n] @variable.builtin\n\n[\n  (string_literal)\n  (quoted_string_literal)\n  (file)\n  (mask)\n] @string\n\n(directive (variable) @variable.parameter)\n\n(directive (variable (keyword) @variable.parameter))\n\n(location_route) @string.special\n\";\" @punctuation.delimiter\n\n[\n  (numeric_literal)\n  (time)\n  (size)\n  (cpumask)\n] @number\n\n[\n  \"{\"\n  \"}\"\n] @punctuation.bracket\n"

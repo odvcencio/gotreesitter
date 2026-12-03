@@ -186,6 +186,10 @@ func generate(check bool) error {
 	if len(blobs) == 0 {
 		return fmt.Errorf("no grammar blobs found; run from the repository root")
 	}
+	highlightQueries, err := loadHighlightQueries()
+	if err != nil {
+		return err
+	}
 	for _, path := range blobs {
 		name := strings.TrimSuffix(filepath.Base(path), ".bin")
 		if !token.IsIdentifier(name) && name != "go" {
@@ -211,6 +215,10 @@ func %s() []byte { return append([]byte(nil), blob%s...) }
 		if token.Lookup(pkg).IsKeyword() {
 			pkg += "lang"
 		}
+		highlightDecl := fmt.Sprintf("// HighlightQuery returns the tree-sitter highlight query for %s, or \"\" if none is bundled.\nfunc HighlightQuery() string { return \"\" }\n", name)
+		if q := highlightQueries[name]; q != "" {
+			highlightDecl = fmt.Sprintf("// HighlightQuery returns the tree-sitter highlight query for %s.\nfunc HighlightQuery() string { return highlightQuery }\n\nconst highlightQuery = %s\n", name, strconv.Quote(q))
+		}
 		wrapper := fmt.Sprintf(`//go:build !grammar_subset || grammar_subset_%s
 
 %s// Package %s provides the standalone %s grammar.
@@ -225,7 +233,7 @@ const BlobSHA256 = "%x"
 func init() { %s; grammarruntime.RegisterBlob(%q, grammarblobs.%s) }
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language(%q) }
-`, name, marker, pkg, name, pkg, sha256.Sum256(data), setup, name, accessor, name+".bin")
+%s`, name, marker, pkg, name, pkg, sha256.Sum256(data), setup, name, accessor, name+".bin", highlightDecl)
 		for path, source := range map[string]string{
 			"grammars/grammar_blobs/" + name + ".go": blob,
 			"grammars/" + name + "/" + name + ".go":  wrapper,

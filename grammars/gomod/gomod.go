@@ -20,3 +20,8 @@ func init() {
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("gomod.bin") }
+
+// HighlightQuery returns the tree-sitter highlight query for gomod.
+func HighlightQuery() string { return highlightQuery }
+
+const highlightQuery = "[\n  \"require\"\n  \"replace\"\n  \"go\"\n  \"toolchain\"\n  \"exclude\"\n  \"retract\"\n  \"module\"\n] @keyword\n\n\"=>\" @operator\n\n(comment) @comment\n\n[\n(version)\n(go_version)\n] @string\n"

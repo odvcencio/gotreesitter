@@ -20,3 +20,8 @@ func init() {
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("move.bin") }
+
+// HighlightQuery returns the tree-sitter highlight query for move.
+func HighlightQuery() string { return highlightQuery }
+
+const highlightQuery = "\"module\" @keyword\n(num_literal) @number\n(address_literal) @number\n(line_comment) @comment\n(block_comment) @comment\n(identifier) @type\n"

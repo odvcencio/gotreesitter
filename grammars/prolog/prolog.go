@@ -20,3 +20,8 @@ func init() {
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("prolog.bin") }
+
+// HighlightQuery returns the tree-sitter highlight query for prolog.
+func HighlightQuery() string { return highlightQuery }
+
+const highlightQuery = "(atom) @function\n"

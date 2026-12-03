@@ -20,3 +20,8 @@ func init() {
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("scss.bin") }
+
+// HighlightQuery returns the tree-sitter highlight query for scss.
+func HighlightQuery() string { return highlightQuery }
+
+const highlightQuery = "[\n  \"@at-root\"\n  \"@debug\"\n  \"@error\"\n  \"@extend\"\n  \"@forward\"\n  \"@mixin\"\n  \"@use\"\n  \"@warn\"\n] @keyword\n\n\"@function\" @keyword.function\n\n\"@return\" @keyword.return\n\n\"@include\" @keyword.import\n\n[\n  \"@while\"\n  \"@each\"\n  \"@for\"\n  \"from\"\n  \"through\"\n  \"in\"\n] @keyword.repeat\n\n(js_comment) @comment @spell\n\n(function_name) @function\n\n[\n  \">=\"\n  \"<=\"\n] @operator\n\n(mixin_statement\n  name: (identifier) @function)\n\n(mixin_statement\n  (parameters\n    (parameter) @variable.parameter))\n\n(function_statement\n  name: (identifier) @function)\n\n(function_statement\n  (parameters\n    (parameter) @variable.parameter))\n\n(plain_value) @string\n\n(keyword_query) @function\n\n(identifier) @variable\n\n(variable) @variable\n\n(argument) @variable.parameter\n\n(arguments\n  (variable) @variable.parameter)\n\n[\n  \"[\"\n  \"]\"\n] @punctuation.bracket\n\n(include_statement\n  (identifier) @function)\n"

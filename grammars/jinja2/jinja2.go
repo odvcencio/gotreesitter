@@ -20,3 +20,8 @@ func init() {
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("jinja2.bin") }
+
+// HighlightQuery returns the tree-sitter highlight query for jinja2.
+func HighlightQuery() string { return highlightQuery }
+
+const highlightQuery = "(jinja_expression) @keyword\n"

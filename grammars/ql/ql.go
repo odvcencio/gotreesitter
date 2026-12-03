@@ -17,3 +17,8 @@ func init() { grammarruntime.RegisterQlSupport(); grammarruntime.RegisterBlob("q
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("ql.bin") }
+
+// HighlightQuery returns the tree-sitter highlight query for ql.
+func HighlightQuery() string { return highlightQuery }
+
+const highlightQuery = "[\n  \"and\"\n  \"any\"\n  \"as\"\n  \"asc\"\n  \"avg\"\n  \"by\"\n  \"class\"\n  \"concat\"\n  \"count\"\n  \"desc\"\n  \"else\"\n  \"exists\"\n  \"extends\"\n  \"forall\"\n  \"forex\"\n  \"from\"\n  \"if\"\n  \"implements\"\n  \"implies\"\n  \"import\"\n  \"in\"\n  \"instanceof\"\n  \"max\"\n  \"min\"\n  \"module\"\n  \"newtype\"\n  \"not\"\n  \"or\"\n  \"order\"\n  \"rank\"\n  \"select\"\n  \"strictconcat\"\n  \"strictcount\"\n  \"strictsum\"\n  \"sum\"\n  \"then\"\n  \"where\"\n\n  (false)\n  (predicate)\n  (result)\n  (specialId)\n  (super)\n  (this)\n  (true)\n] @keyword\n\n[\n  \"boolean\"\n  \"float\"\n  \"int\"\n  \"date\"\n  \"string\"\n] @type.builtin\n\n(annotName) @attribute\n\n[\n  \"<\"\n  \"<=\"\n  \"=\"\n  \">\"\n  \">=\"\n  \"-\"\n  \"!=\"\n  \"/\"\n  \"*\"\n  \"%\"\n  \"+\"\n  \"::\"\n] @operator\n\n[\n  \"(\"\n  \")\"\n  \"{\"\n  \"}\"\n  \"[\"\n  \"]\"\n] @punctuation.bracket\n\n[\n  \",\"\n  \"|\"\n] @punctuation.delimiter\n\n(className) @type\n\n(varName) @variable\n\n(integer) @number\n(float) @number\n\n(string) @string\n\n(aritylessPredicateExpr (literalId) @function)\n(predicateName) @function\n\n[\n  (line_comment)\n  (block_comment)\n  (qldoc)\n] @comment\n"

@@ -20,3 +20,8 @@ func init() {
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("git_rebase.bin") }
+
+// HighlightQuery returns the tree-sitter highlight query for git_rebase.
+func HighlightQuery() string { return highlightQuery }
+
+const highlightQuery = "; a rough translation:\n; * constant.builtin - git hash\n; * constant - a git label\n; * keyword - command that acts on commits commits\n; * function - command that acts only on labels\n; * comment - discarded commentary on a command, has no effect on the rebase\n; * string - text used in the rebase operation\n; * operator - a 'switch' (used in fixup and merge), either -c or -C at time of writing\n\n(((command) @keyword\n  (label) @constant.builtin\n  (message)? @comment)\n (#match? @keyword \"^(p|pick|r|reword|e|edit|s|squash|d|drop)$\"))\n\n(((command) @function\n  (label) @constant\n  (message)? @comment)\n (#match? @function \"^(l|label|t|reset)$\"))\n\n((command) @keyword\n (#match? @keyword \"^(x|exec|b|break)$\"))\n\n(((command) @attribute\n  (label) @constant.builtin\n  (message)? @comment)\n (#match? @attribute \"^(f|fixup)$\"))\n\n(((command) @keyword\n  (label) @constant.builtin\n  (label) @constant\n  (message) @string)\n (#match? @keyword \"^(m|merge)$\"))\n\n(option) @operator\n\n(comment) @comment\n"

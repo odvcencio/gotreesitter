@@ -20,3 +20,8 @@ func init() {
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("foam.bin") }
+
+// HighlightQuery returns the tree-sitter highlight query for foam.
+func HighlightQuery() string { return highlightQuery }
+
+const highlightQuery = ";; Comments\n(comment) @comment\n\n;; Generic Key-value pairs and dictionary keywords\n(key_value\n    keyword: (identifier) @function\n)\n(dict\n    key: (identifier) @type\n)\n\n;; Macros\n(macro\n    \"$\" @conditional\n    (prev_scope)* @conditional\n    (identifier)* @namespace\n)\n\n\n;; Directives\n\"#\" @conditional\n(preproc_call\n    directive: (identifier)* @conditional\n    argument: (identifier)* @namespace\n)\n(\n    (preproc_call\n        argument: (identifier)* @namespace\n    ) @conditional\n    (#match? @conditional \"ifeq\")\n)\n\n(\n    (preproc_call) @conditional\n    (#match? @conditional \"(else|endif)\")\n)\n\n;; Literals\n\n(number_literal) @float\n(string_literal) @string\n(escape_sequence) @escape\n(boolean) @boolean\n\n;; Treat [m^2 s^-2] the same as if it was put in numbers format\n(dimensions dimension: (identifier) @float)\n\n;; Punctuation\n[\n  \"(\"\n  \")\"\n  \"[\"\n  \"]\"\n  \"{\"\n  \"}\"\n  \"#{\"\n  \"#}\"\n  \";\"\n] @punctuation\n\n;; Special identifiers\n\n((identifier) @attribute\n  (#match? @attribute \"^(uniform|non-uniform|and|or)$\"))\n"

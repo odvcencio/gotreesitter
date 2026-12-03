@@ -20,3 +20,8 @@ func init() {
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("json.bin") }
+
+// HighlightQuery returns the tree-sitter highlight query for json.
+func HighlightQuery() string { return highlightQuery }
+
+const highlightQuery = "(string) @string\n\n(pair\n  key: (_) @string.special.key)\n\n(number) @number\n\n[\n  (null)\n  (true)\n  (false)\n] @constant.builtin\n\n(escape_sequence) @escape\n\n(comment) @comment\n"

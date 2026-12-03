@@ -17,3 +17,8 @@ func init() { ; grammarruntime.RegisterBlob("dot", grammarblobs.Dot) }
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("dot.bin") }
+
+// HighlightQuery returns the tree-sitter highlight query for dot.
+func HighlightQuery() string { return highlightQuery }
+
+const highlightQuery = "[\n  \"strict\"\n  \"graph\"\n  \"digraph\"\n  \"subgraph\"\n  \"node\"\n  \"edge\"\n] @keyword\n(string_literal) @string\n(number_literal) @number\n\n[\n  (edgeop)\n  (operator)\n] @operator\n\n[\n  \",\"\n  \";\"\n] @punctuation.delimiter\n\n[\n  \"{\"\n  \"}\"\n  \"[\"\n  \"]\"\n  \"<\"\n  \">\"\n] @punctuation.bracket\n\n(subgraph\n  id: (id\n    (identifier) @namespace)\n)\n\n(attribute\n  name: (id\n    (identifier) @type)\n)\n\n(attribute\n  value: (id\n    (identifier) @constant)\n)\n\n[\n(comment)\n(preproc)\n] @comment\n\n(ERROR) @error\n\n(identifier) @variable\n"

@@ -20,3 +20,8 @@ func init() {
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("promql.bin") }
+
+// HighlightQuery returns the tree-sitter highlight query for promql.
+func HighlightQuery() string { return highlightQuery }
+
+const highlightQuery = "(metric_name) @function\n\n(label_name) @property\n(label_value) @string\n\n\"=\" @operator\n\n\"{\" @punctuation.bracket\n\"}\" @punctuation.bracket\n"
