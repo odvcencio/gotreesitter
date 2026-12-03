@@ -105,6 +105,20 @@ even when an error accompanies it. A parse that completed before cancellation
 keeps its result. Cancellation is cooperative and cannot interrupt a blocking
 loader, scanner or token source.
 
+## Loading a built-in grammar's blob yourself
+
+Importing the `grammars` package, or a grammar's standalone `grammars/<name>`
+package, registers that grammar's runtime support from init. A program that
+loads a built-in grammar's blob with `grammarruntime.LoadLanguage` instead, and
+imports neither, must call the grammar's `Register<Name>Support` first:
+`LoadLanguage` attaches only the support registered by then. Grammars that need
+only their blob, such as `go` and `jq`, define no `Register<Name>Support`.
+
+```go
+grammarruntime.RegisterPythonSupport() // may run after other grammars were parsed
+lang, err := grammarruntime.LoadLanguage("python", blob)
+```
+
 ## Tree lookup helpers
 
 Use `NodeAtByte` or `NamedNodeAtByte` to turn an editor byte offset into a

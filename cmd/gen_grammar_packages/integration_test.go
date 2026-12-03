@@ -94,6 +94,80 @@ func TestStandaloneGrammarPackages(t *testing.T) {
 	}
 }
 
+// TestStandalonePackageRegistersAfterAnotherPackageParsedInInit builds a
+// program whose package a parses bash during init and whose package b imports
+// grammars/python. Go initializes packages in import-path order once their
+// imports are initialized, so it runs a right after grammars/bash and before
+// grammars/python: python's init registers its scan mode after bash's scanner
+// was bound. Failure prevented: that program panicking at startup.
+func TestStandalonePackageRegistersAfterAnotherPackageParsedInInit(t *testing.T) {
+	changeTestDirectory(t, filepath.Join("..", ".."))
+	root, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for name, source := range map[string]string{
+		"go.mod": "module example.com/initorder\n\ngo 1.22.0\n\nrequire github.com/odvcencio/gotreesitter v0.0.0\n\nreplace github.com/odvcencio/gotreesitter => " + root + "\n",
+		"a/a.go": `package a
+
+import (
+	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/grammars/bash"
+)
+
+var Parsed bool
+
+func init() {
+	tree, err := gotreesitter.NewParser(bash.Language()).Parse([]byte("echo hi\n"))
+	Parsed = err == nil && tree != nil
+	if tree != nil {
+		tree.Release()
+	}
+}
+`,
+		"b/b.go": `package b
+
+import "github.com/odvcencio/gotreesitter/grammars/python"
+
+func Name() string { return python.Language().Name }
+`,
+		"main.go": `package main
+
+import (
+	"fmt"
+
+	"example.com/initorder/a"
+	"example.com/initorder/b"
+)
+
+func main() { fmt.Println(a.Parsed, b.Name()) }
+`,
+	} {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(source), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	binary := filepath.Join(dir, "initorder")
+	build := exec.Command("go", "build", "-o", binary, ".")
+	build.Dir = dir
+	build.Env = append(os.Environ(), "GOWORK=off")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v\n%s", err, out)
+	}
+	out, err := exec.Command(binary).CombinedOutput()
+	if err != nil {
+		t.Fatalf("the program failed at startup: %v\n%s", err, out)
+	}
+	if got, want := strings.TrimSpace(string(out)), "true python"; got != want {
+		t.Fatalf("output %q, want %q", got, want)
+	}
+}
+
 // copyleftGrammarSymbols returns, for each grammar that licenses/grammars.json
 // marks copyleft, a pattern that matches its gotreesitter symbols: its package
 // path (grammars/jq.Language) or a Go identifier that has the name as a whole

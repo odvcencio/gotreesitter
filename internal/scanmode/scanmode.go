@@ -54,15 +54,18 @@ const (
 var (
 	mu       sync.RWMutex
 	registry = map[reflect.Type]Registered{}
-	frozen   bool
+	bound    = map[reflect.Type]bool{}
 )
 
 // RegisterScanner records scanner's concrete type as checked against its pinned
 // C scanner. payload is a value of the type Create returns: a typed nil pointer
-// such as (*State)(nil), or nil when Create returns nil. A scanner package calls
-// it from init, one line per checked port. It panics when the type is already
-// registered and when binding has started (Freeze): a registration never changes
-// after a binding has used it.
+// such as (*State)(nil), or nil when Create returns nil. A built-in port
+// registers from its grammar's Register<Name>Support in grammars/runtime. It
+// panics when the type is already registered and when a binding has used the
+// type (Bind): a registration never changes after a binding has used it.
+// Bindings of other types do not stop it, because Register<Name>Support runs from
+// the init of the grammar's package, which Go can run after another package
+// has parsed during its own init.
 func RegisterScanner(scanner any, payload any, snapshot func(any) (any, []byte, bool), sameConfig ...func(any, any) bool) {
 	if snapshot == nil {
 		panic("scanmode: nil snapshot")
@@ -73,8 +76,8 @@ func RegisterScanner(scanner any, payload any, snapshot func(any) (any, []byte, 
 	if _, dup := registry[t]; dup {
 		panic("scanmode: RegisterScanner(" + t.String() + ") twice")
 	}
-	if frozen {
-		panic("scanmode: RegisterScanner(" + t.String() + ") after binding started")
+	if bound[t] {
+		panic("scanmode: RegisterScanner(" + t.String() + ") after a binding used it")
 	}
 	if len(sameConfig) > 1 {
 		panic("scanmode: multiple configuration comparisons")
@@ -86,11 +89,16 @@ func RegisterScanner(scanner any, payload any, snapshot func(any) (any, []byte, 
 	registry[t] = Registered{Payload: reflect.TypeOf(payload), Snapshot: snapshot, SameConfig: same}
 }
 
-// Freeze ends registration. The core calls it when it starts to bind a scanner.
-func Freeze() {
+// Bind returns the registration of scanner's concrete type, as Lookup does, and
+// ends registration for that type, registered or not. The core calls it when it
+// binds a scanner.
+func Bind(scanner any) (Registered, bool) {
+	t := reflect.TypeOf(scanner)
 	mu.Lock()
-	frozen = true
-	mu.Unlock()
+	defer mu.Unlock()
+	bound[t] = true
+	r, ok := registry[t]
+	return r, ok
 }
 
 // Lookup returns the registration of scanner's concrete type.

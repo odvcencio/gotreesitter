@@ -169,9 +169,9 @@ func isNilValue(v any) bool {
 // errScannerNil before any method of it is called. For a built-in scanner
 // registered with scanmode.RegisterScanner, registered is true and reg holds
 // its registration; for any other non-nil custom ExternalScanner, registered is
-// false and the core runs it directly.
+// false and the core runs it directly. Either way the innermost scanner's type
+// can no longer register (scanmode.Bind).
 func ccoreScannerChain(sc ExternalScanner) (reg scanmode.Registered, registered bool, layers int, reason string) {
-	scanmode.Freeze()
 	for {
 		if isNilValue(sc) {
 			return scanmode.Registered{}, false, 0, errScannerNil
@@ -190,7 +190,7 @@ func ccoreScannerChain(sc ExternalScanner) (reg scanmode.Registered, registered 
 	if isNilValue(raw) {
 		return scanmode.Registered{}, false, 0, errScannerNil
 	}
-	reg, ok := scanmode.Lookup(raw)
+	reg, ok := scanmode.Bind(raw)
 	return reg, ok, layers, ""
 }
 

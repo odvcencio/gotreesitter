@@ -9,6 +9,16 @@ versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- A program no longer panics at startup with `scanmode: RegisterScanner(...)
+  after binding started` when one of its packages parses during init before Go
+  initializes another standalone grammar package, which registers its scan
+  mode from init since [#1944](https://github.com/odvcencio/gotreesitter/pull/1944).
+  `scanmode` now rejects a registration only for a scanner type that a parse
+  has already used, so `grammarruntime.Register<Name>Support` also works after
+  a program has parsed other grammars.
+
 ## [1.0.0-rc.1] - 2026-12-02
 
 ### Highlights
