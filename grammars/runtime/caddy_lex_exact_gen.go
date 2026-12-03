@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/caddy.lexx
 var caddyLexExact []byte
 
-func init() {
+func registerCaddyLexExact() {
 	lexexact.Register(lexexact.MustHash("2cd48245f473be928132a2ae3a1ea4ebd0bf0c36b44c4986cc39e98d6932177a"), caddyLexExact)
 }

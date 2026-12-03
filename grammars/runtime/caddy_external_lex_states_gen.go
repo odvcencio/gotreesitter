@@ -12,6 +12,6 @@ var caddyExternalLexStates = [][]bool{
 	/* 2 */ {true, false, false},
 }
 
-func init() {
+func registerCaddyExternalLexStates() {
 	RegisterExternalLexStates("caddy", caddyExternalLexStates)
 }

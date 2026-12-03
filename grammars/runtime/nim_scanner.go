@@ -116,7 +116,9 @@ var nimExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+// registerNimScanner registers the nim scanner's spec and scan mode.
+// RegisterNimSupport calls it; see support_nim.go.
+func registerNimScanner() {
 	RegisterExternalScannerSpec(nimExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
 	scanmode.RegisterScanner(NimExternalScanner{}, (*nimState)(nil), func(v any) (any, []byte, bool) {

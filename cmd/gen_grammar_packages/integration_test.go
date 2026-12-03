@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -49,6 +51,7 @@ func TestStandaloneGrammarPackages(t *testing.T) {
 		return binary
 	}
 	aggregate := build(t, "aggregate", `"github.com/odvcencio/gotreesitter/grammars"`, `grammars.DetectLanguageByName(os.Args[1]).Language()`)
+	copyleft := copyleftGrammarSymbols(t)
 	for _, name := range names {
 		t.Run(name, func(t *testing.T) {
 			path := "github.com/odvcencio/gotreesitter/grammars/" + name
@@ -63,6 +66,13 @@ func TestStandaloneGrammarPackages(t *testing.T) {
 			count := bytes.Count(symbols, []byte("/grammars/grammar_blobs.blob"))
 			if count != 1 {
 				t.Fatalf("binary retains %d grammar blob symbols, want 1", count)
+			}
+			for _, symbol := range strings.Split(string(symbols), "\n") {
+				for other, pattern := range copyleft {
+					if other != name && pattern.MatchString(symbol) {
+						t.Fatalf("binary links code of the %s grammar, whose license is copyleft: %s", other, symbol)
+					}
+				}
 			}
 			// Compare every serializable language field before parsing mutates caches.
 			got := run(t, binary, name)
@@ -81,6 +91,42 @@ func TestStandaloneGrammarPackages(t *testing.T) {
 			}
 		})
 	}
+}
+
+// copyleftGrammarSymbols returns, for each grammar that licenses/grammars.json
+// marks copyleft, a pattern that matches its gotreesitter symbols: its package
+// path (grammars/jq.Language) or a Go identifier that has the name as a whole
+// word (caddyLexExact, (*NimExternalScanner).Scan). A standalone binary must
+// link only its own grammar: the runtime support of the copyleft grammars
+// registers in grammarruntime.Register<Name>Support, which it never calls.
+func copyleftGrammarSymbols(t *testing.T) map[string]*regexp.Regexp {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("licenses", "grammars.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var audit struct {
+		Entries []struct {
+			Name     string `json:"name"`
+			Copyleft bool   `json:"copyleft"`
+		} `json:"entries"`
+	}
+	if err := json.Unmarshal(data, &audit); err != nil {
+		t.Fatal(err)
+	}
+	patterns := map[string]*regexp.Regexp{}
+	for _, entry := range audit.Entries {
+		if !entry.Copyleft {
+			continue
+		}
+		lower := regexp.QuoteMeta(entry.Name)
+		upper := regexp.QuoteMeta(strings.ToUpper(entry.Name[:1]) + entry.Name[1:])
+		patterns[entry.Name] = regexp.MustCompile(`odvcencio/gotreesitter.*(?:(?:^|[^A-Za-z])` + lower + `|` + upper + `)(?:[^a-z]|$)`)
+	}
+	if len(patterns) == 0 {
+		t.Fatal("licenses/grammars.json marks no grammar copyleft")
+	}
+	return patterns
 }
 
 const packageProbe = `package main

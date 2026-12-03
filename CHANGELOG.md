@@ -9,6 +9,10 @@ versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- A program that imports only standalone grammar packages (`grammars/go`, `grammars/python`, and so on) no longer links the caddy, disassembly, or nim scanner, its spec and scan mode, or their generated lex tables, all derived from GPL-3.0 or MPL-2.0 grammars. They register in `grammarruntime.Register<Name>Support`, which the aggregate `grammars` package and each of those grammars' own packages call, instead of from `grammars/runtime` init functions; programs that import the aggregate package see no change. A program that loads one of these grammars' blobs itself with `grammarruntime.LoadLanguage` must call that grammar's `Register<Name>Support` first. Under `-tags gotreesitter_no_copyleft`, their generated lex tables now drop out of the binary too.
+
 ## [1.0.0-rc.1] - 2026-12-02
 
 ### Highlights
