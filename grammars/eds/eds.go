@@ -20,3 +20,8 @@ func init() {
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("eds.bin") }
+
+// HighlightQuery returns the tree-sitter highlight query for eds.
+func HighlightQuery() string { return highlightQuery }
+
+const highlightQuery = "(section_name) @type\n(key) @property\n(value) @string\n"

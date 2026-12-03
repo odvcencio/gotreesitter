@@ -20,3 +20,8 @@ func init() {
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("ini.bin") }
+
+// HighlightQuery returns the tree-sitter highlight query for ini.
+func HighlightQuery() string { return highlightQuery }
+
+const highlightQuery = "(section_name\n  (text) @type) ; consistency with toml\n\n(comment) @comment @spell\n\n[\n  \"[\"\n  \"]\"\n] @punctuation.bracket\n\n\"=\" @operator\n\n(setting\n  (setting_name) @property)\n\n; (setting_value) @none ; grammar does not support subtypes\n"

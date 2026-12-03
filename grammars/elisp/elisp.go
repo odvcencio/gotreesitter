@@ -20,3 +20,8 @@ func init() {
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("elisp.bin") }
+
+// HighlightQuery returns the tree-sitter highlight query for elisp.
+func HighlightQuery() string { return highlightQuery }
+
+const highlightQuery = ";; Special forms\n[\n  \"and\"\n  \"catch\"\n  \"cond\"\n  \"condition-case\"\n  \"defconst\"\n  \"defvar\"\n  \"function\"\n  \"if\"\n  \"interactive\"\n  \"lambda\"\n  \"let\"\n  \"let*\"\n  \"or\"\n  \"prog1\"\n  \"prog2\"\n  \"progn\"\n  \"quote\"\n  \"save-current-buffer\"\n  \"save-excursion\"\n  \"save-restriction\"\n  \"setq\"\n  \"setq-default\"\n  \"unwind-protect\"\n  \"while\"\n] @keyword\n\n;; Function definitions\n[\n \"defun\"\n \"defsubst\"\n ] @keyword\n(function_definition name: (symbol) @function)\n(function_definition parameters: (list (symbol) @variable.parameter))\n(function_definition docstring: (string) @comment)\n\n;; Highlight macro definitions the same way as function definitions.\n\"defmacro\" @keyword\n(macro_definition name: (symbol) @function)\n(macro_definition parameters: (list (symbol) @variable.parameter))\n(macro_definition docstring: (string) @comment)\n\n(comment) @comment\n\n(integer) @number\n(float) @number\n(char) @number\n\n(string) @string\n\n[\n  \"(\"\n  \")\"\n  \"#[\"\n  \"[\"\n  \"]\"\n] @punctuation.bracket\n\n[\n  \"`\"\n  \"#'\"\n  \"'\"\n  \",\"\n  \",@\"\n] @operator\n\n;; Highlight nil and t as constants, unlike other symbols\n[\n  \"nil\"\n  \"t\"\n] @constant.builtin\n"

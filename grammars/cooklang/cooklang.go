@@ -20,3 +20,8 @@ func init() {
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("cooklang.bin") }
+
+// HighlightQuery returns the tree-sitter highlight query for cooklang.
+func HighlightQuery() string { return highlightQuery }
+
+const highlightQuery = "(metadata) @comment\n\n(comment) @comment @spell\n\n[\n  \"{\"\n  \"}\"\n] @punctuation.bracket\n\n\"%\" @punctuation.special\n\n(ingredient\n  \"@\" @punctuation.delimiter\n  (name)? @string.special.symbol\n  (amount\n    (quantity)? @number\n    (units)? @constant)?)\n\n(timer\n  \"~\" @punctuation.delimiter\n  (name)? @string.special.symbol\n  (amount\n    (quantity)? @number\n    (units)? @constant)?)\n\n(cookware\n  \"#\" @punctuation.delimiter\n  (name)? @string.special.symbol\n  (amount\n    (quantity)? @number\n    (units)? @constant)?)\n"

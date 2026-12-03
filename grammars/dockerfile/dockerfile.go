@@ -20,3 +20,8 @@ func init() {
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("dockerfile.bin") }
+
+// HighlightQuery returns the tree-sitter highlight query for dockerfile.
+func HighlightQuery() string { return highlightQuery }
+
+const highlightQuery = "[\n\t\"FROM\"\n\t\"AS\"\n\t\"RUN\"\n\t\"CMD\"\n\t\"LABEL\"\n\t\"EXPOSE\"\n\t\"ENV\"\n\t\"ADD\"\n\t\"COPY\"\n\t\"ENTRYPOINT\"\n\t\"VOLUME\"\n\t\"USER\"\n\t\"WORKDIR\"\n\t\"ARG\"\n\t\"ONBUILD\"\n\t\"STOPSIGNAL\"\n\t\"HEALTHCHECK\"\n\t\"SHELL\"\n\t\"MAINTAINER\"\n\t\"CROSS_BUILD\"\n\t(heredoc_marker)\n\t(heredoc_end)\n] @keyword\n\n[\n\t\":\"\n\t\"@\"\n] @operator\n\n(comment) @comment\n\n\n(image_spec\n\t(image_tag\n\t\t\":\" @punctuation.special)\n\t(image_digest\n\t\t\"@\" @punctuation.special))\n\n[\n\t(double_quoted_string)\n\t(single_quoted_string)\n\t(json_string)\n\t(heredoc_line)\n] @string\n\n(expansion\n  [\n\t\"$\"\n\t\"{\"\n\t\"}\"\n  ] @punctuation.special\n) @none\n\n((variable) @constant\n (#match? @constant \"^[A-Z][A-Z_0-9]*$\"))\n\n\n"

@@ -20,3 +20,8 @@ func init() {
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("pem.bin") }
+
+// HighlightQuery returns the tree-sitter highlight query for pem.
+func HighlightQuery() string { return highlightQuery }
+
+const highlightQuery = "[ \"BEGIN\" \"END\" ] @keyword\n\n(dashes) @punctuation.delimiter\n\n(label) @type\n\n(data) @markup\n\n(comment) @comment\n"

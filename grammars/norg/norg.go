@@ -20,3 +20,8 @@ func init() {
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("norg.bin") }
+
+// HighlightQuery returns the tree-sitter highlight query for norg.
+func HighlightQuery() string { return highlightQuery }
+
+const highlightQuery = "(heading1_prefix) @punctuation.special\n\n(heading1\n  (paragraph_segment) @markup.heading)\n\n(paragraph\n  (paragraph_segment) @markup)\n"

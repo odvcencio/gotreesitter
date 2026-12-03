@@ -20,3 +20,8 @@ func init() {
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("hyprlang.bin") }
+
+// HighlightQuery returns the tree-sitter highlight query for hyprlang.
+func HighlightQuery() string { return highlightQuery }
+
+const highlightQuery = "(comment) @comment @spell\n\n[\n  \"source\"\n  \"exec-once\"\n  \"execr-once\"\n  \"exec\"\n  \"execr\"\n  \"exec-shutdown\"\n] @keyword\n\n(keyword\n  (name) @keyword)\n\n(assignment\n  (name) @property)\n\n(section\n  (name) @module)\n\n(window_rule\n  (name) @function.call)\n\n(section\n  device: (device_name) @type)\n\n(variable) @variable\n\n\"$\" @punctuation.special\n\n(boolean) @boolean\n\n(mod) @constant\n\n[\n  \"rgb\"\n  \"rgba\"\n] @function.builtin\n\n[\n  (number)\n  (legacy_hex)\n  (angle)\n  (hex)\n  (display)\n  (position)\n] @number\n\n\"deg\" @type\n\n[\n  \",\"\n  \";\"\n] @punctuation.delimiter\n\n[\n  \"(\"\n  \")\"\n  \"{\"\n  \"}\"\n  \"[\"\n  \"]\"\n] @punctuation.bracket\n\n[\n  \"=\"\n  \"-\"\n  \"+\"\n] @operator\n"

@@ -20,3 +20,8 @@ func init() {
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("markdown_inline.bin") }
+
+// HighlightQuery returns the tree-sitter highlight query for markdown_inline.
+func HighlightQuery() string { return highlightQuery }
+
+const highlightQuery = "((emphasis\n  (strong_emphasis)) @markup.strong)\n\n((strong_emphasis) @markup.strong\n  (#not-has-parent? @markup.strong emphasis))\n"

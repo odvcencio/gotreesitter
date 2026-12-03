@@ -20,3 +20,8 @@ func init() {
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("proto.bin") }
+
+// HighlightQuery returns the tree-sitter highlight query for proto.
+func HighlightQuery() string { return highlightQuery }
+
+const highlightQuery = "[\n  \"syntax\"\n  \"package\"\n  \"option\"\n  \"import\"\n  \"service\"\n  \"rpc\"\n  \"returns\"\n  \"message\"\n  \"enum\"\n  \"oneof\"\n  \"repeated\"\n  \"reserved\"\n  \"to\"\n] @keyword\n\n[\n  (key_type)\n  (type)\n  (message_name)\n  (enum_name)\n  (service_name)\n  (rpc_name)\n]@type\n\n(string) @string\n\n[\n  (int_lit)\n  (float_lit)\n] @number\n\n[\n  (true)\n  (false)\n] @constant.builtin\n\n(comment) @comment\n\n[\n  \"(\"\n  \")\"\n  \"[\"\n  \"]\"\n  \"{\"\n  \"}\"\n]  @punctuation.bracket\n\n"

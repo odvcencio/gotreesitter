@@ -20,3 +20,8 @@ func init() {
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("elsa.bin") }
+
+// HighlightQuery returns the tree-sitter highlight query for elsa.
+func HighlightQuery() string { return highlightQuery }
+
+const highlightQuery = "; Keywords\n\n[\n  \"eval\"\n  \"let\"\n] @keyword\n\n; Function\n\n(function) @function\n\n; Method\n\n(method) @method\n\n; Parameter\n\n(parameter) @parameter\n\n; Variables\n\n(identifier) @variable\n\n; Operators\n\n[\n  \"\\\\\"\n  \"->\"\n  \"=\"\n  (step)\n] @operator\n\n; Punctuation\n\n[\"(\" \")\"] @punctuation.bracket\n\n\":\" @punctuation.delimiter\n\n; Comments\n\n(comment) @comment\n"

@@ -9,6 +9,10 @@ versioning.
 
 ## [Unreleased]
 
+### Added
+
+- Exported `HighlightQuery() string` from all 206 generated standalone `grammars/<name>` packages, returning the resolved built-in highlight query (including `.scm` overrides and inheritance) without importing the aggregate `grammars` catalog or adding binary size when unused.
+
 ## [1.0.0-rc.1] - 2026-12-03
 
 ### Highlights

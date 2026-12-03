@@ -20,3 +20,8 @@ func init() {
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("tmux.bin") }
+
+// HighlightQuery returns the tree-sitter highlight query for tmux.
+func HighlightQuery() string { return highlightQuery }
+
+const highlightQuery = "(command) @keyword\n(command_line_option) @attribute\n(option) @property\n(value) @string\n"

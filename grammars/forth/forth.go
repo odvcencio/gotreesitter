@@ -20,3 +20,8 @@ func init() {
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("forth.bin") }
+
+// HighlightQuery returns the tree-sitter highlight query for forth.
+func HighlightQuery() string { return highlightQuery }
+
+const highlightQuery = "; Definition keywords\n[\n  (start_definition)\n  (end_definition)\n] @keyword\n\n; Control flow - highlighted as keywords for prominence\n(control_flow) @keyword.control\n\n; I/O operations\n(io) @function.builtin\n\n; Operators - arithmetic, logic, stack manipulation\n(operator) @operator\n\n; Core builtins - defining words, memory, etc.\n(core) @type\n\n; Numbers - all subtypes\n(character_literal) @constant.character\n(hex_number) @constant.numeric\n(binary_number) @constant.numeric\n(octal_number) @constant.numeric\n(float_number) @constant.numeric\n(double_cell_number) @constant.numeric\n(decimal_number) @constant.numeric\n\n; Strings\n(string) @string\n\n; Comments - different types\n(line_comment) @comment.line\n(block_comment) @comment.block\n(stack_effect) @comment.documentation\n\n; User-defined words\n(word) @function\n"

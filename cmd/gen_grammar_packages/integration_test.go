@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -66,6 +67,9 @@ func TestStandaloneGrammarPackages(t *testing.T) {
 			count := bytes.Count(symbols, []byte("/grammars/grammar_blobs.blob"))
 			if count != 1 {
 				t.Fatalf("binary retains %d grammar blob symbols, want 1", count)
+			}
+			if bytes.Contains(symbols, []byte(".HighlightQuery")) {
+				t.Fatal("binary retains unreferenced HighlightQuery symbol")
 			}
 			for _, symbol := range strings.Split(string(symbols), "\n") {
 				for other, pattern := range copyleft {
@@ -165,6 +169,95 @@ func main() { fmt.Println(a.Parsed, b.Name()) }
 	}
 	if got, want := strings.TrimSpace(string(out)), "true python"; got != want {
 		t.Fatalf("output %q, want %q", got, want)
+	}
+}
+
+func TestStandaloneHighlightQueryMatchesAggregate(t *testing.T) {
+	changeTestDirectory(t, filepath.Join("..", ".."))
+	names := []string{"go", "python", "sql", "typescript", "tsx", "cuda", "html", "angular"}
+	dir := t.TempDir()
+	run := func(t *testing.T, args ...string) []byte {
+		t.Helper()
+		cmd := exec.Command(args[0], args[1:]...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+		return out
+	}
+	build := func(t *testing.T, name, imports, langExpr, queryExpr string) string {
+		t.Helper()
+		source := filepath.Join(dir, name+".go")
+		if err := os.WriteFile(source, []byte(fmt.Sprintf(highlightProbe, imports, langExpr, queryExpr)), 0644); err != nil {
+			t.Fatal(err)
+		}
+		binary := filepath.Join(dir, name)
+		run(t, "go", "build", "-o", binary, source)
+		return binary
+	}
+	aggregate := build(t, "aggregate_hl", `"github.com/odvcencio/gotreesitter/grammars"`, `grammars.DetectLanguageByName(os.Args[1]).Language()`, `grammars.DetectLanguageByName(os.Args[1]).HighlightQuery`)
+	copyleft := copyleftGrammarSymbols(t)
+	for _, name := range names {
+		t.Run(name, func(t *testing.T) {
+			path := "github.com/odvcencio/gotreesitter/grammars/" + name
+			binary := build(t, "hl_"+name, fmt.Sprintf("selected %q", path), "selected.Language()", "selected.HighlightQuery()")
+			symbols := run(t, "go", "tool", "nm", binary)
+			count := bytes.Count(symbols, []byte("/grammars/grammar_blobs.blob"))
+			if count != 1 {
+				t.Fatalf("binary retains %d grammar blob symbols, want 1", count)
+			}
+			for _, symbol := range strings.Split(string(symbols), "\n") {
+				for other, pattern := range copyleft {
+					if other != name && pattern.MatchString(symbol) {
+						t.Fatalf("binary links code of the %s grammar, whose license is copyleft: %s", other, symbol)
+					}
+				}
+			}
+			assertNoUnrelatedRuntimeSupport(t, name, symbols)
+			got := run(t, binary, name)
+			want := run(t, aggregate, name)
+			if !bytes.Equal(got, want) {
+				t.Fatalf("standalone HighlightQuery differs from aggregate\ngot: %s\nwant: %s", got, want)
+			}
+			if err := os.Remove(binary); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestResolvedHighlightQueriesMatchAllBuiltins(t *testing.T) {
+	changeTestDirectory(t, filepath.Join("..", ".."))
+	resolved, err := loadHighlightQueries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	source := filepath.Join(dir, "dump_queries.go")
+	if err := os.WriteFile(source, []byte(allHighlightQueriesProbe), 0644); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(dir, "dump_queries")
+	cmd := exec.Command("go", "build", "-o", binary, source)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v\n%s", err, out)
+	}
+	out, err := exec.Command(binary).CombinedOutput()
+	if err != nil {
+		t.Fatalf("dump_queries: %v\n%s", err, out)
+	}
+	var want map[string]string
+	if err := json.Unmarshal(out, &want); err != nil {
+		t.Fatalf("unmarshal: %v\n%s", err, out)
+	}
+	if len(want) == 0 {
+		t.Fatal("aggregate catalog returned zero languages")
+	}
+	for name, wantHash := range want {
+		gotHash := fmt.Sprintf("%x", sha256.Sum256([]byte(resolved[name])))
+		if gotHash != wantHash {
+			t.Errorf("%s: resolved highlight query sha256 = %s, want %s", name, gotHash, wantHash)
+		}
 	}
 }
 
@@ -272,6 +365,44 @@ fmt.Printf("error=%%v\n", err)
 if tree != nil {
 defer tree.Release()
 fmt.Printf("tree=%%x early=%%v\n", sha256.Sum256([]byte(tree.RootNode().SExpr(lang))), tree.ParseStoppedEarly())
+}
+}
+`
+
+const highlightProbe = `package main
+import (
+"crypto/sha256"
+"fmt"
+"os"
+"github.com/odvcencio/gotreesitter"
+%s
+)
+func main() {
+_ = os.Args
+lang := %s
+q := %s
+if _, err := gotreesitter.NewHighlighter(lang, q); err != nil {
+panic(err)
+}
+fmt.Printf("len=%%d sha256=%%x\n", len(q), sha256.Sum256([]byte(q)))
+}
+`
+
+const allHighlightQueriesProbe = `package main
+import (
+"crypto/sha256"
+"encoding/json"
+"fmt"
+"os"
+"github.com/odvcencio/gotreesitter/grammars"
+)
+func main() {
+out := make(map[string]string)
+for _, entry := range grammars.AllLanguages() {
+out[entry.Name] = fmt.Sprintf("%x", sha256.Sum256([]byte(entry.HighlightQuery)))
+}
+if err := json.NewEncoder(os.Stdout).Encode(out); err != nil {
+panic(err)
 }
 }
 `

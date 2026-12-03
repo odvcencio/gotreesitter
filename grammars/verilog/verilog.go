@@ -20,3 +20,8 @@ func init() {
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("verilog.bin") }
+
+// HighlightQuery returns the tree-sitter highlight query for verilog.
+func HighlightQuery() string { return highlightQuery }
+
+const highlightQuery = "(module_keyword) @keyword\n(simple_identifier) @type\n"

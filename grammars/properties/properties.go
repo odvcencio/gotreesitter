@@ -20,3 +20,8 @@ func init() {
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("properties.bin") }
+
+// HighlightQuery returns the tree-sitter highlight query for properties.
+func HighlightQuery() string { return highlightQuery }
+
+const highlightQuery = "(comment) @comment\n\n(key) @property\n\n(value) @string\n\n(value (escape) @string.escape)\n\n((index) @number\n  (#match? @number \"^[0-9]+$\"))\n\n((substitution (key) @constant)\n  (#match? @constant \"^[A-Z0-9_]+\"))\n\n(substitution\n  (key) @function\n  \"::\" @punctuation.special\n  (secret) @embedded)\n\n(property [ \"=\" \":\" ] @operator)\n\n[ \"${\" \"}\" ] @punctuation.special\n\n(substitution \":\" @punctuation.special)\n\n[ \"[\" \"]\" ] @punctuation.bracket\n\n[ \".\" \"\\\\\" ] @punctuation.delimiter\n"

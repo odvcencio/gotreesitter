@@ -20,3 +20,8 @@ func init() {
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("wolfram.bin") }
+
+// HighlightQuery returns the tree-sitter highlight query for wolfram.
+func HighlightQuery() string { return highlightQuery }
+
+const highlightQuery = "(symbol) @symbol\n"

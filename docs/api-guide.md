@@ -577,6 +577,14 @@ for _, r := range ranges {
 }
 ```
 
+Standalone grammar packages (`grammars/<name>`) export both `Language()` and `HighlightQuery()`, so callers can highlight a language without importing the aggregate `grammars` package:
+
+```go
+import golang "github.com/odvcencio/gotreesitter/grammars/go"
+
+hl, _ := gotreesitter.NewHighlighter(golang.Language(), golang.HighlightQuery())
+```
+
 `Highlight` returns a range only for a capture that names a color. It never returns query bookkeeping, but the names it does return come from each query, so keep a fallback style for names your theme does not know (for example `embedded`). It leaves out these captures, and predicates and directives still read them:
 
 - private captures, whose names start with `_`;
