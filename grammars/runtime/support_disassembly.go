@@ -13,7 +13,7 @@ var disassemblyRuntimeOnce sync.Once
 // scan mode, and generated external lex states. They register here, not from
 // init, so that only a program that calls this function links them: the
 // grammars package and the standalone grammars/disassembly package call it
-// from init, before the first parse, which scanmode requires. See
+// from init, before disassembly is loaded. See
 // disassembly_no_copyleft_stub.go for the gotreesitter_no_copyleft build,
 // which keeps this function's signature but drops its GPL-3.0-derived body.
 func RegisterDisassemblySupport() {
