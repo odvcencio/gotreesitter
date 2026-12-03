@@ -9,9 +9,22 @@ versioning.
 
 ## [Unreleased]
 
+## [1.0.0-rc.2] - 2026-12-03
+
+### Highlights
+
+- **Standalone `HighlightQuery()` across all 206 grammar packages**: Every
+  standalone `grammars/<name>` package now exports `HighlightQuery() string`
+  returning its resolved built-in highlight query (including `.scm` overrides
+  and query inheritance) without importing the aggregate `grammars` catalog,
+  with **+0 bytes** of binary-size overhead when uncalled ([#1947](https://github.com/odvcencio/gotreesitter/pull/1947)).
+
 ### Added
 
-- Exported `HighlightQuery() string` from all 206 generated standalone `grammars/<name>` packages, returning the resolved built-in highlight query (including `.scm` overrides and inheritance) without importing the aggregate `grammars` catalog or adding binary size when unused.
+- Exported `HighlightQuery() string` from all 206 generated standalone
+  `grammars/<name>` packages, returning the resolved built-in highlight query
+  (including `.scm` overrides and inheritance) without importing the aggregate
+  `grammars` catalog or adding binary size when unused ([#1947](https://github.com/odvcencio/gotreesitter/pull/1947)).
 
 ## [1.0.0-rc.1] - 2026-12-03
 
@@ -2921,7 +2934,8 @@ focused on current releases:
 - [v0.24.1 – v0.44.0](docs/changelog/archive-2.md)
 - [v0.1.0 – v0.24.0](docs/changelog/archive-3.md)
 
-[Unreleased]: https://github.com/odvcencio/gotreesitter/compare/v1.0.0-rc.1...HEAD
+[Unreleased]: https://github.com/odvcencio/gotreesitter/compare/v1.0.0-rc.2...HEAD
+[1.0.0-rc.2]: https://github.com/odvcencio/gotreesitter/compare/v1.0.0-rc.1...v1.0.0-rc.2
 [1.0.0-rc.1]: https://github.com/odvcencio/gotreesitter/compare/v0.59.0...v1.0.0-rc.1
 [0.59.0]: https://github.com/odvcencio/gotreesitter/compare/v0.58.0...v0.59.0
 [0.58.0]: https://github.com/odvcencio/gotreesitter/compare/v0.57.0...v0.58.0
