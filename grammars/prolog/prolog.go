@@ -13,7 +13,10 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "5dcd7dcb47298729bde82fade15aa15a967726a3d61741cabeb37dd072eb3245"
 
-func init() { ; grammarruntime.RegisterBlob("prolog", grammarblobs.Prolog) }
+func init() {
+	grammarruntime.RegisterPrologSupport()
+	grammarruntime.RegisterBlob("prolog", grammarblobs.Prolog)
+}
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("prolog.bin") }

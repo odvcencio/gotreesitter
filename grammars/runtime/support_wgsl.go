@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterWgslSupport registers the scanner support for wgsl.
+import "sync"
+
+var wgslRuntimeOnce sync.Once
+
+// RegisterWgslSupport registers the runtime support for wgsl.
 func RegisterWgslSupport() {
-	RegisterExternalScanner("wgsl", WgslExternalScanner{})
+	wgslRuntimeOnce.Do(func() {
+		registerWgslScanner()
+		registerWgslLexExact()
+		registerWgslExternalLexStates()
+		RegisterExternalScanner("wgsl", WgslExternalScanner{})
+	})
 }

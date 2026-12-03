@@ -99,7 +99,7 @@ var svelteExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerSvelteScanner() {
 	RegisterExternalScannerSpec(svelteExternalScannerSpec)
 	scanmode.RegisterScanner(SvelteExternalScanner{}, (*svelteState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(SvelteExternalScanner)

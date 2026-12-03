@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/cpon.lexx
 var cponLexExact []byte
 
-func init() {
+func registerCponLexExact() {
 	lexexact.Register(lexexact.MustHash("cbbc488c4d34eba0b795bd8a7733d8f81936dee2c8ffc22f6b1f9d092094eeba"), cponLexExact)
 }

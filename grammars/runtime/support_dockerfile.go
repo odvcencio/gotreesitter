@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterDockerfileSupport registers the scanner support for dockerfile.
+import "sync"
+
+var dockerfileRuntimeOnce sync.Once
+
+// RegisterDockerfileSupport registers the runtime support for dockerfile.
 func RegisterDockerfileSupport() {
-	RegisterExternalScanner("dockerfile", DockerfileExternalScanner{})
+	dockerfileRuntimeOnce.Do(func() {
+		registerDockerfileScanner()
+		registerDockerfileLexExact()
+		registerDockerfileExternalLexStates()
+		RegisterExternalScanner("dockerfile", DockerfileExternalScanner{})
+	})
 }

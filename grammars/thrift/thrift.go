@@ -13,7 +13,10 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "f3888b2364abfb8e9f50b9c4820d790801b9d80af8a2c5d2350e05a02734206e"
 
-func init() { ; grammarruntime.RegisterBlob("thrift", grammarblobs.Thrift) }
+func init() {
+	grammarruntime.RegisterThriftSupport()
+	grammarruntime.RegisterBlob("thrift", grammarblobs.Thrift)
+}
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("thrift.bin") }

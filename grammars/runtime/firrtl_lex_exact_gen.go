@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/firrtl.lexx
 var firrtlLexExact []byte
 
-func init() {
+func registerFirrtlLexExact() {
 	lexexact.Register(lexexact.MustHash("b089d6dd6e7704a1a5979be0714e4af28388162ddbd6d3cbd37a78b983c35607"), firrtlLexExact)
 }

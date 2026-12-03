@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/beancount.lexx
 var beancountLexExact []byte
 
-func init() {
+func registerBeancountLexExact() {
 	lexexact.Register(lexexact.MustHash("c7ed4f58081d049123d1223eef79c79fe9e4152bb226e3a6d41f3dafa9cc9e47"), beancountLexExact)
 }

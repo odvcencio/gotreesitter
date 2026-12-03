@@ -21,6 +21,6 @@ var odinExternalLexStates = [][]bool{
 	/* 11 */ {false, true, false, false, true, false, true},
 }
 
-func init() {
+func registerOdinExternalLexStates() {
 	RegisterExternalLexStates("odin", odinExternalLexStates)
 }

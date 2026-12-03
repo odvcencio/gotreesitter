@@ -12,6 +12,6 @@ var gitcommitExternalLexStates = [][]bool{
 	/* 2 */ {true, false},
 }
 
-func init() {
+func registerGitcommitExternalLexStates() {
 	RegisterExternalLexStates("gitcommit", gitcommitExternalLexStates)
 }

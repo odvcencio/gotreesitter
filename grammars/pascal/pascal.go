@@ -13,7 +13,10 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "f97a6096a0e330a4b1677b539f94515fb88aebf81d0d9497a1dff7e994d49e22"
 
-func init() { ; grammarruntime.RegisterBlob("pascal", grammarblobs.Pascal) }
+func init() {
+	grammarruntime.RegisterPascalSupport()
+	grammarruntime.RegisterBlob("pascal", grammarblobs.Pascal)
+}
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("pascal.bin") }

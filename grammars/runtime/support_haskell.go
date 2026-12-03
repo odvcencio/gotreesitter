@@ -2,7 +2,15 @@
 
 package grammarruntime
 
-// RegisterHaskellSupport registers the scanner support for haskell.
+import "sync"
+
+var haskellRuntimeOnce sync.Once
+
+// RegisterHaskellSupport registers the runtime support for haskell.
 func RegisterHaskellSupport() {
-	RegisterExternalScanner("haskell", HaskellExternalScanner{})
+	haskellRuntimeOnce.Do(func() {
+		registerHaskellScanner()
+		registerHaskellLexExact()
+		RegisterExternalScanner("haskell", HaskellExternalScanner{})
+	})
 }

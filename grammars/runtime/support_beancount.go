@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterBeancountSupport registers the scanner support for beancount.
+import "sync"
+
+var beancountRuntimeOnce sync.Once
+
+// RegisterBeancountSupport registers the runtime support for beancount.
 func RegisterBeancountSupport() {
-	RegisterExternalScanner("beancount", BeancountExternalScanner{})
+	beancountRuntimeOnce.Do(func() {
+		registerBeancountScanner()
+		registerBeancountLexExact()
+		registerBeancountExternalLexStates()
+		RegisterExternalScanner("beancount", BeancountExternalScanner{})
+	})
 }

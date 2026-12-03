@@ -63,7 +63,7 @@ var justExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerJustScanner() {
 	RegisterExternalScannerSpec(justExternalScannerSpec)
 	// Follows tree-sitter-just 60df3d5b src/scanner.c.
 	scanmode.RegisterScanner(JustExternalScanner{}, (*justState)(nil), func(v any) (any, []byte, bool) {

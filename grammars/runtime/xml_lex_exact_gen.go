@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/xml.lexx
 var xmlLexExact []byte
 
-func init() {
+func registerXmlLexExact() {
 	lexexact.Register(lexexact.MustHash("79ffeb5ce06cc3ac94ea25775676c16d2f2ece30c37c3c2c9b47b15425f0d068"), xmlLexExact)
 }

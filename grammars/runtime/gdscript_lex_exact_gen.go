@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/gdscript.lexx
 var gdscriptLexExact []byte
 
-func init() {
+func registerGdscriptLexExact() {
 	lexexact.Register(lexexact.MustHash("ba7a3b4834f8ddda2c1504f993626a08441e2f12c1cafc8581a26399325835ae"), gdscriptLexExact)
 }

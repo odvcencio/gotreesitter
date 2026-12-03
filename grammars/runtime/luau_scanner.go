@@ -66,7 +66,7 @@ var luauExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerLuauScanner() {
 	RegisterExternalScannerSpec(luauExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
 	scanmode.RegisterScanner(LuauExternalScanner{}, (*luauState)(nil), func(v any) (any, []byte, bool) {

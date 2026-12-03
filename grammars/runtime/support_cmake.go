@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterCmakeSupport registers the scanner support for cmake.
+import "sync"
+
+var cmakeRuntimeOnce sync.Once
+
+// RegisterCmakeSupport registers the runtime support for cmake.
 func RegisterCmakeSupport() {
-	RegisterExternalScanner("cmake", CmakeExternalScanner{})
+	cmakeRuntimeOnce.Do(func() {
+		registerCmakeScanner()
+		registerCmakeLexExact()
+		registerCmakeExternalLexStates()
+		RegisterExternalScanner("cmake", CmakeExternalScanner{})
+	})
 }

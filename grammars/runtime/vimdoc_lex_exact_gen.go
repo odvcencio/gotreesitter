@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/vimdoc.lexx
 var vimdocLexExact []byte
 
-func init() {
+func registerVimdocLexExact() {
 	lexexact.Register(lexexact.MustHash("9f21bf69af307369b06999ee9bdd592ec0344d418380d6c5a2476e2c53feb8f8"), vimdocLexExact)
 }

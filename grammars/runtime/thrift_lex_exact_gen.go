@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/thrift.lexx
 var thriftLexExact []byte
 
-func init() {
+func registerThriftLexExact() {
 	lexexact.Register(lexexact.MustHash("f3888b2364abfb8e9f50b9c4820d790801b9d80af8a2c5d2350e05a02734206e"), thriftLexExact)
 }

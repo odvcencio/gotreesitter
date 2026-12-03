@@ -51,7 +51,7 @@ var lessExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerLessScanner() {
 	RegisterExternalScannerSpec(lessExternalScannerSpec)
 	scanmode.RegisterScanner(LessExternalScanner{}, nil, func(v any) (any, []byte, bool) {
 		s := v.(LessExternalScanner)

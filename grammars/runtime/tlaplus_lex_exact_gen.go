@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/tlaplus.lexx
 var tlaplusLexExact []byte
 
-func init() {
+func registerTlaplusLexExact() {
 	lexexact.Register(lexexact.MustHash("e8276bf0e8f43e84c1339e480a77b771f61320512997310f90a63117d0eba633"), tlaplusLexExact)
 }

@@ -145,7 +145,7 @@ var scalaExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerScalaScanner() {
 	RegisterExternalScannerSpec(scalaExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff).
 	scanmode.RegisterScanner(ScalaExternalScanner{}, (*scalaState)(nil), func(v any) (any, []byte, bool) {

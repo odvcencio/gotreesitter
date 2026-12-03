@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/pascal.lexx
 var pascalLexExact []byte
 
-func init() {
+func registerPascalLexExact() {
 	lexexact.Register(lexexact.MustHash("f97a6096a0e330a4b1677b539f94515fb88aebf81d0d9497a1dff7e994d49e22"), pascalLexExact)
 }

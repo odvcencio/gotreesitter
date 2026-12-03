@@ -13,6 +13,6 @@ var cudaExternalLexStates = [][]bool{
 	/* 3 */ {false, true},
 }
 
-func init() {
+func registerCudaExternalLexStates() {
 	RegisterExternalLexStates("cuda", cudaExternalLexStates)
 }

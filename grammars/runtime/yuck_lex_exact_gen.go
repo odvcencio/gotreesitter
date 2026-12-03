@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/yuck.lexx
 var yuckLexExact []byte
 
-func init() {
+func registerYuckLexExact() {
 	lexexact.Register(lexexact.MustHash("b822cc7dbfc061cd3d34d9ed75e211836fd5a126efbd9db1531731a802fb4082"), yuckLexExact)
 }

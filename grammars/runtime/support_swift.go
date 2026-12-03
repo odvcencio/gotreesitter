@@ -2,7 +2,14 @@
 
 package grammarruntime
 
-// RegisterSwiftSupport registers the scanner support for swift.
+import "sync"
+
+var swiftRuntimeOnce sync.Once
+
+// RegisterSwiftSupport registers the runtime support for swift.
 func RegisterSwiftSupport() {
-	RegisterExternalScanner("swift", SwiftExternalScanner{})
+	swiftRuntimeOnce.Do(func() {
+		registerSwiftScanner()
+		RegisterExternalScanner("swift", SwiftExternalScanner{})
+	})
 }

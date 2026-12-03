@@ -98,7 +98,7 @@ var phpReservedWordsSymbolNames = map[gotreesitter.Symbol]string{
 	183: "require_once",
 }
 
-func init() {
+func registerPhpReservedWords() {
 	RegisterReservedWords("php", ReservedWordTable{
 		MaxSetSize:  74,
 		Words:       phpReservedWords,

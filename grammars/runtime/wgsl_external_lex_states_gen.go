@@ -11,6 +11,6 @@ var wgslExternalLexStates = [][]bool{
 	/* 1 */ {true},
 }
 
-func init() {
+func registerWgslExternalLexStates() {
 	RegisterExternalLexStates("wgsl", wgslExternalLexStates)
 }

@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/mermaid.lexx
 var mermaidLexExact []byte
 
-func init() {
+func registerMermaidLexExact() {
 	lexexact.Register(lexexact.MustHash("80a42dd9f3361b2b3c0374f8d5967ab15612f2e0a3902a657e666d30bac5f38a"), mermaidLexExact)
 }

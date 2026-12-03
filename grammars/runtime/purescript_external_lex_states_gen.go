@@ -105,6 +105,6 @@ var purescriptExternalLexStates = [][]bool{
 	/* 95 */ {false, true, false, false, false, false, true, false, false, false, false, false, true, false},
 }
 
-func init() {
+func registerPurescriptExternalLexStates() {
 	RegisterExternalLexStates("purescript", purescriptExternalLexStates)
 }

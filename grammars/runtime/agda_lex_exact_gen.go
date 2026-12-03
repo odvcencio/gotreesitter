@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/agda.lexx
 var agdaLexExact []byte
 
-func init() {
+func registerAgdaLexExact() {
 	lexexact.Register(lexexact.MustHash("16b6c6dca0b90b0cd408fe285c49c8dbd2c3f66a9ad940328216558a520ac1a5"), agdaLexExact)
 }

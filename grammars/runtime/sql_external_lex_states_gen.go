@@ -14,6 +14,6 @@ var sqlExternalLexStates = [][]bool{
 	/* 4 */ {false, true, false},
 }
 
-func init() {
+func registerSqlExternalLexStates() {
 	RegisterExternalLexStates("sql", sqlExternalLexStates)
 }

@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/bash.lexx
 var bashLexExact []byte
 
-func init() {
+func registerBashLexExact() {
 	lexexact.Register(lexexact.MustHash("a3e898c88f6ad918d4d619dff2a4e74d613bda93c90e4a3f9fb7587c1952f3fb"), bashLexExact)
 }

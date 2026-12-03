@@ -119,6 +119,6 @@ var yamlExternalLexStates = [][]bool{
 	/* 109 */ {false, false, false, false, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, true, false},
 }
 
-func init() {
+func registerYamlExternalLexStates() {
 	RegisterExternalLexStates("yaml", yamlExternalLexStates)
 }

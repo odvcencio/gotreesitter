@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterKconfigSupport registers the scanner support for kconfig.
+import "sync"
+
+var kconfigRuntimeOnce sync.Once
+
+// RegisterKconfigSupport registers the runtime support for kconfig.
 func RegisterKconfigSupport() {
-	RegisterExternalScanner("kconfig", KconfigExternalScanner{})
+	kconfigRuntimeOnce.Do(func() {
+		registerKconfigScanner()
+		registerKconfigLexExact()
+		registerKconfigExternalLexStates()
+		RegisterExternalScanner("kconfig", KconfigExternalScanner{})
+	})
 }

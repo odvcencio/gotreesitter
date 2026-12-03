@@ -54,7 +54,7 @@ var gitcommitExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerGitcommitScanner() {
 	RegisterExternalScannerSpec(gitcommitExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
 	scanmode.RegisterScanner(GitcommitExternalScanner{}, nil, func(v any) (any, []byte, bool) {

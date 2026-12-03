@@ -25,6 +25,6 @@ var matlabExternalLexStates = [][]bool{
 	/* 15 */ {true, true, false, false, false, false, false, true, true, true, true, false, false, false, false, false, false, false},
 }
 
-func init() {
+func registerMatlabExternalLexStates() {
 	RegisterExternalLexStates("matlab", matlabExternalLexStates)
 }

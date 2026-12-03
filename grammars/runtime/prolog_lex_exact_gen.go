@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/prolog.lexx
 var prologLexExact []byte
 
-func init() {
+func registerPrologLexExact() {
 	lexexact.Register(lexexact.MustHash("5dcd7dcb47298729bde82fade15aa15a967726a3d61741cabeb37dd072eb3245"), prologLexExact)
 }

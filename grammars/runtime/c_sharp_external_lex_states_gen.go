@@ -21,6 +21,6 @@ var cSharpExternalLexStates = [][]bool{
 	/* 11 */ {false, false, false, false, false, false, false, false, false, false, true, false, false},
 }
 
-func init() {
+func registerCSharpExternalLexStates() {
 	RegisterExternalLexStates("c_sharp", cSharpExternalLexStates)
 }

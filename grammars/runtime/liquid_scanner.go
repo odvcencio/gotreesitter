@@ -52,7 +52,7 @@ var liquidExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerLiquidScanner() {
 	RegisterExternalScannerSpec(liquidExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
 	scanmode.RegisterScanner(LiquidExternalScanner{}, nil, func(v any) (any, []byte, bool) {

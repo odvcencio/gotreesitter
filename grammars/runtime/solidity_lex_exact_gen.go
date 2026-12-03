@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/solidity.lexx
 var solidityLexExact []byte
 
-func init() {
+func registerSolidityLexExact() {
 	lexexact.Register(lexexact.MustHash("79a2deeff86d17d79472ce603713312135fe9dbb08760013412b6d428f351c74"), solidityLexExact)
 }

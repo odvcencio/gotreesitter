@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/fortran.lexx
 var fortranLexExact []byte
 
-func init() {
+func registerFortranLexExact() {
 	lexexact.Register(lexexact.MustHash("47b5e137e1812731d3760444cb57a7e5c49e0757929b1c8f37e4c16752e5d6c2"), fortranLexExact)
 }

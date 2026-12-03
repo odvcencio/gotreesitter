@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/comment.lexx
 var commentLexExact []byte
 
-func init() {
+func registerCommentLexExact() {
 	lexexact.Register(lexexact.MustHash("461da7771c150270fe8ec60904da655a451c2069816b639537eb5b4333f3ab64"), commentLexExact)
 }

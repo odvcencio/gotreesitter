@@ -400,7 +400,7 @@ var yamlExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerYamlScanner() {
 	RegisterExternalScannerSpec(yamlExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls
 	// per run, hostile states off and truncated).

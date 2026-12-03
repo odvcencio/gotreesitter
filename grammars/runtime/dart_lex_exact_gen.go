@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/dart.lexx
 var dartLexExact []byte
 
-func init() {
+func registerDartLexExact() {
 	lexexact.Register(lexexact.MustHash("a58e9eec2f520b8bfde15aec7a7064b25e5c8927fe9edcd87d6ec8562c554ec0"), dartLexExact)
 }

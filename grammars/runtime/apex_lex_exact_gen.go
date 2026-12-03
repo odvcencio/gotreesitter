@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/apex.lexx
 var apexLexExact []byte
 
-func init() {
+func registerApexLexExact() {
 	lexexact.Register(lexexact.MustHash("ebae8ef63309e40166caa046d1d5710e665d797abfae97f3c38fcbe4c30bff04"), apexLexExact)
 }

@@ -21,6 +21,6 @@ var elmExternalLexStates = [][]bool{
 	/* 11 */ {false, false, false, false, false, true, false},
 }
 
-func init() {
+func registerElmExternalLexStates() {
 	RegisterExternalLexStates("elm", elmExternalLexStates)
 }

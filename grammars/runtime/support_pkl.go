@@ -2,7 +2,17 @@
 
 package grammarruntime
 
-// RegisterPklSupport registers the scanner support for pkl.
+import "sync"
+
+var pklRuntimeOnce sync.Once
+
+// RegisterPklSupport registers the runtime support for pkl.
 func RegisterPklSupport() {
-	RegisterExternalScanner("pkl", PklExternalScanner{})
+	pklRuntimeOnce.Do(func() {
+		registerPklScanner()
+		registerPklLexExact()
+		registerPklExternalLexStates()
+		registerPklReservedWords()
+		RegisterExternalScanner("pkl", PklExternalScanner{})
+	})
 }

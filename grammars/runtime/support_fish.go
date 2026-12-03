@@ -2,7 +2,14 @@
 
 package grammarruntime
 
-// RegisterFishSupport registers the scanner support for fish.
+import "sync"
+
+var fishRuntimeOnce sync.Once
+
+// RegisterFishSupport registers the runtime support for fish.
 func RegisterFishSupport() {
-	RegisterExternalScanner("fish", FishExternalScanner{})
+	fishRuntimeOnce.Do(func() {
+		registerFishScanner()
+		RegisterExternalScanner("fish", FishExternalScanner{})
+	})
 }

@@ -23,6 +23,6 @@ var orgExternalLexStates = [][]bool{
 	/* 13 */ {false, false, true, false, false, false, false},
 }
 
-func init() {
+func registerOrgExternalLexStates() {
 	RegisterExternalLexStates("org", orgExternalLexStates)
 }

@@ -97,7 +97,7 @@ var juliaExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerJuliaScanner() {
 	RegisterExternalScannerSpec(juliaExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
 	scanmode.RegisterScanner(JuliaExternalScanner{}, nil, func(v any) (any, []byte, bool) {

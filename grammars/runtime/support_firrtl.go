@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterFirrtlSupport registers the scanner support for firrtl.
+import "sync"
+
+var firrtlRuntimeOnce sync.Once
+
+// RegisterFirrtlSupport registers the runtime support for firrtl.
 func RegisterFirrtlSupport() {
-	RegisterExternalScanner("firrtl", FirrtlExternalScanner{})
+	firrtlRuntimeOnce.Do(func() {
+		registerFirrtlScanner()
+		registerFirrtlLexExact()
+		registerFirrtlExternalLexStates()
+		RegisterExternalScanner("firrtl", FirrtlExternalScanner{})
+	})
 }

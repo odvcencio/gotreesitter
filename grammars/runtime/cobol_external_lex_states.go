@@ -22,6 +22,6 @@ var cobolExternalLexStates = [][]bool{
 	/* 4 */ {true, true, true, true, true, false},
 }
 
-func init() {
+func registerCobolExternalLexStates() {
 	RegisterExternalLexStates("cobol", cobolExternalLexStates)
 }

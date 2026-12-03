@@ -2,7 +2,15 @@
 
 package grammarruntime
 
-// RegisterRacketSupport registers the scanner support for racket.
+import "sync"
+
+var racketRuntimeOnce sync.Once
+
+// RegisterRacketSupport registers the runtime support for racket.
 func RegisterRacketSupport() {
-	RegisterExternalScanner("racket", RacketExternalScanner{})
+	racketRuntimeOnce.Do(func() {
+		registerRacketScanner()
+		registerRacketLexExact()
+		RegisterExternalScanner("racket", RacketExternalScanner{})
+	})
 }

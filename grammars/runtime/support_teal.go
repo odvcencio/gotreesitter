@@ -2,7 +2,17 @@
 
 package grammarruntime
 
-// RegisterTealSupport registers the scanner support for teal.
+import "sync"
+
+var tealRuntimeOnce sync.Once
+
+// RegisterTealSupport registers the runtime support for teal.
 func RegisterTealSupport() {
-	RegisterExternalScanner("teal", TealExternalScanner{})
+	tealRuntimeOnce.Do(func() {
+		registerTealScannerSpec()
+		registerTealScanMode()
+		registerTealLexExact()
+		registerTealExternalLexStates()
+		RegisterExternalScanner("teal", TealExternalScanner{})
+	})
 }

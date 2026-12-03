@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterFennelSupport registers the scanner support for fennel.
+import "sync"
+
+var fennelRuntimeOnce sync.Once
+
+// RegisterFennelSupport registers the runtime support for fennel.
 func RegisterFennelSupport() {
-	RegisterExternalScanner("fennel", FennelExternalScanner{})
+	fennelRuntimeOnce.Do(func() {
+		registerFennelScanner()
+		registerFennelLexExact()
+		registerFennelExternalLexStates()
+		RegisterExternalScanner("fennel", FennelExternalScanner{})
+	})
 }

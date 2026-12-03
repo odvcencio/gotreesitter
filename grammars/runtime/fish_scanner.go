@@ -64,7 +64,7 @@ var fishExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerFishScanner() {
 	RegisterExternalScannerSpec(fishExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
 	scanmode.RegisterScanner(FishExternalScanner{}, nil, func(v any) (any, []byte, bool) {

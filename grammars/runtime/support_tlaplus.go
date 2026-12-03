@@ -2,7 +2,15 @@
 
 package grammarruntime
 
-// RegisterTlaplusSupport registers the scanner support for tlaplus.
+import "sync"
+
+var tlaplusRuntimeOnce sync.Once
+
+// RegisterTlaplusSupport registers the runtime support for tlaplus.
 func RegisterTlaplusSupport() {
-	RegisterExternalScanner("tlaplus", TlaplusExternalScanner{})
+	tlaplusRuntimeOnce.Do(func() {
+		registerTlaplusScanner()
+		registerTlaplusLexExact()
+		RegisterExternalScanner("tlaplus", TlaplusExternalScanner{})
+	})
 }

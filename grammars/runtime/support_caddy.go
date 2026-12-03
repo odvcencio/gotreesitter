@@ -21,6 +21,6 @@ func RegisterCaddySupport() {
 		registerCaddyScanner()
 		registerCaddyLexExact()
 		registerCaddyExternalLexStates()
+		RegisterExternalScanner("caddy", CaddyExternalScanner{})
 	})
-	RegisterExternalScanner("caddy", CaddyExternalScanner{})
 }

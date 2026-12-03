@@ -100,7 +100,7 @@ var astroExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerAstroScanner() {
 	RegisterExternalScannerSpec(astroExternalScannerSpec)
 	scanmode.RegisterScanner(AstroExternalScanner{}, (*astroState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(AstroExternalScanner)

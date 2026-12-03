@@ -37,6 +37,6 @@ var gdscriptExternalLexStates = [][]bool{
 	/* 27 */ {false, false, false, false, false, false, false, false, true, false, false, false, false},
 }
 
-func init() {
+func registerGdscriptExternalLexStates() {
 	RegisterExternalLexStates("gdscript", gdscriptExternalLexStates)
 }

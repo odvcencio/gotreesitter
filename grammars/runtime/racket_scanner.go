@@ -44,7 +44,7 @@ var racketExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerRacketScanner() {
 	RegisterExternalScannerSpec(racketExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls); no saved state.
 	scanmode.RegisterScanner(RacketExternalScanner{}, nil, func(v any) (any, []byte, bool) {

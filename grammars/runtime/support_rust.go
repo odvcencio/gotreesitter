@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterRustSupport registers the scanner support for rust.
+import "sync"
+
+var rustRuntimeOnce sync.Once
+
+// RegisterRustSupport registers the runtime support for rust.
 func RegisterRustSupport() {
-	RegisterExternalScanner("rust", RustExternalScanner{})
+	rustRuntimeOnce.Do(func() {
+		registerRustScanner()
+		registerRustLexExact()
+		registerRustExternalLexStates()
+		RegisterExternalScanner("rust", RustExternalScanner{})
+	})
 }

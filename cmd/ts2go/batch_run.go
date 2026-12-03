@@ -415,23 +415,13 @@ func languageRegisterIdentifier(name string) string {
 	return strings.ToLower(id[:1]) + id[1:]
 }
 
-// registersOnRequest names the grammars that licenses/grammars.json marks
-// copyleft. Their generated runtime tables register when
-// grammarruntime.Register<Name>Support runs, not from init: grammars/runtime is
-// one package, so an init there links the tables into every program that
-// imports it, including a program that imports only a permissive grammar's
-// package. TestRegistersOnRequestMatchesLicenseAudit keeps the list equal to
-// the audit.
-var registersOnRequest = map[string]bool{"caddy": true, "disassembly": true, "jq": true, "nim": true}
-
 // registrationOpener returns the line that opens the function holding the
-// registration of name's generated table: init, or for a grammar in
-// registersOnRequest, register<Name><table>, which Register<Name>Support calls.
+// registration of name's generated table: register<Name><Table>, which
+// grammarruntime.Register<Name>Support calls. Generated tables do not register
+// from init so that standalone grammars/<name> imports link only their own
+// grammar's runtime tables.
 func registrationOpener(name, table string) string {
-	if registersOnRequest[name] {
-		return "func register" + toExportedIdentifier(name) + table + "() {\n"
-	}
-	return "func init() {\n"
+	return "func register" + toExportedIdentifier(name) + table + "() {\n"
 }
 
 func externalLexStatesSourceComment(entry ManifestEntry) string {

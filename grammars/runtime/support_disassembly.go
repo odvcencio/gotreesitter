@@ -20,6 +20,6 @@ func RegisterDisassemblySupport() {
 	disassemblyRuntimeOnce.Do(func() {
 		registerDisassemblyScanner()
 		registerDisassemblyExternalLexStates()
+		RegisterExternalScanner("disassembly", DisassemblyExternalScanner{})
 	})
-	RegisterExternalScanner("disassembly", DisassemblyExternalScanner{})
 }

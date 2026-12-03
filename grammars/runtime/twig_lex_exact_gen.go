@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/twig.lexx
 var twigLexExact []byte
 
-func init() {
+func registerTwigLexExact() {
 	lexexact.Register(lexexact.MustHash("e9f7821ba99cb57a1b3c1b3a79848143797fd6846c6009f3489c8a62a221f721"), twigLexExact)
 }

@@ -27,7 +27,7 @@ var pythonExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerPythonScanner() {
 	// Checked against the pinned C scanner (internal/scanmode).
 	scanmode.RegisterScanner(PythonExternalScanner{}, (*pythonScannerState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(PythonExternalScanner)

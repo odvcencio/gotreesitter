@@ -2,7 +2,14 @@
 
 package grammarruntime
 
-// RegisterOcamlSupport registers the scanner support for ocaml.
+import "sync"
+
+var ocamlRuntimeOnce sync.Once
+
+// RegisterOcamlSupport registers the runtime support for ocaml.
 func RegisterOcamlSupport() {
-	RegisterExternalScanner("ocaml", OcamlExternalScanner{})
+	ocamlRuntimeOnce.Do(func() {
+		registerOcamlScanner()
+		RegisterExternalScanner("ocaml", OcamlExternalScanner{})
+	})
 }

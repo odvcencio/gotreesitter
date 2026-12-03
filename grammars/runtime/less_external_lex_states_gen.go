@@ -11,6 +11,6 @@ var lessExternalLexStates = [][]bool{
 	/* 1 */ {true},
 }
 
-func init() {
+func registerLessExternalLexStates() {
 	RegisterExternalLexStates("less", lessExternalLexStates)
 }

@@ -99,7 +99,7 @@ var pklExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerPklScanner() {
 	RegisterExternalScannerSpec(pklExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
 	scanmode.RegisterScanner(PklExternalScanner{}, nil, func(v any) (any, []byte, bool) {

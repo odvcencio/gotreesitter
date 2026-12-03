@@ -234,7 +234,7 @@ var cryExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerCrystalScanner() {
 	RegisterExternalScannerSpec(cryExternalScannerSpec)
 	scanmode.RegisterScanner(CrystalExternalScanner{}, (*cryScannerState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(CrystalExternalScanner)

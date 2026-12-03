@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterJustSupport registers the scanner support for just.
+import "sync"
+
+var justRuntimeOnce sync.Once
+
+// RegisterJustSupport registers the runtime support for just.
 func RegisterJustSupport() {
-	RegisterExternalScanner("just", JustExternalScanner{})
+	justRuntimeOnce.Do(func() {
+		registerJustScanner()
+		registerJustLexExact()
+		registerJustExternalLexStates()
+		RegisterExternalScanner("just", JustExternalScanner{})
+	})
 }

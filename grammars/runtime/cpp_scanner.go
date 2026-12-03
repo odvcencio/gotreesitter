@@ -56,7 +56,7 @@ var cppExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerCppScanner() {
 	RegisterExternalScannerSpec(cppExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls) on
 	// safe-state runs: the pinned C scanner corrupts its own heap on a forged saved

@@ -13,7 +13,10 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "683df0933dacece14ac96f5babfaac6229cad11fe0bc96d2aca5a7e46cd49517"
 
-func init() { ; grammarruntime.RegisterBlob("circom", grammarblobs.Circom) }
+func init() {
+	grammarruntime.RegisterCircomSupport()
+	grammarruntime.RegisterBlob("circom", grammarblobs.Circom)
+}
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("circom.bin") }

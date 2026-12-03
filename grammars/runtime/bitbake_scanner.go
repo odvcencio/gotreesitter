@@ -95,7 +95,7 @@ var bbExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerBitbakeScanner() {
 	RegisterExternalScannerSpec(bbExternalScannerSpec)
 	scanmode.RegisterScanner(BitbakeExternalScanner{}, (*pythonScannerState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(BitbakeExternalScanner)

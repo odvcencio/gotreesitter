@@ -2,7 +2,17 @@
 
 package grammarruntime
 
-// RegisterPhpSupport registers the scanner support for php.
+import "sync"
+
+var phpRuntimeOnce sync.Once
+
+// RegisterPhpSupport registers the runtime support for php.
 func RegisterPhpSupport() {
-	RegisterExternalScanner("php", PhpExternalScanner{})
+	phpRuntimeOnce.Do(func() {
+		registerPhpScanner()
+		registerPhpLexExact()
+		registerPhpExternalLexStates()
+		registerPhpReservedWords()
+		RegisterExternalScanner("php", PhpExternalScanner{})
+	})
 }

@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/bibtex.lexx
 var bibtexLexExact []byte
 
-func init() {
+func registerBibtexLexExact() {
 	lexexact.Register(lexexact.MustHash("8a663bef74f5fc113d6fc278c056c4a4ba064e5690f50b7819c18a59f70393f6"), bibtexLexExact)
 }

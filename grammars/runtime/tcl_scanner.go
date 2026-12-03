@@ -47,7 +47,7 @@ var tclExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerTclScanner() {
 	RegisterExternalScannerSpec(tclExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
 	scanmode.RegisterScanner(TclExternalScanner{}, nil, func(v any) (any, []byte, bool) {

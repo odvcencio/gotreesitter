@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/todotxt.lexx
 var todotxtLexExact []byte
 
-func init() {
+func registerTodotxtLexExact() {
 	lexexact.Register(lexexact.MustHash("236b11229df82e3f5adf3f0247be67edd094f1395f79412de44e323acdfdaaa4"), todotxtLexExact)
 }

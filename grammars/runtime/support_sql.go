@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterSqlSupport registers the scanner support for sql.
+import "sync"
+
+var sqlRuntimeOnce sync.Once
+
+// RegisterSqlSupport registers the runtime support for sql.
 func RegisterSqlSupport() {
-	RegisterExternalScanner("sql", SqlExternalScanner{})
+	sqlRuntimeOnce.Do(func() {
+		registerSqlScanner()
+		registerSqlLexExact()
+		registerSqlExternalLexStates()
+		RegisterExternalScanner("sql", SqlExternalScanner{})
+	})
 }

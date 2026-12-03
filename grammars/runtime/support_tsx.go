@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterTsxSupport registers the scanner support for tsx.
+import "sync"
+
+var tsxRuntimeOnce sync.Once
+
+// RegisterTsxSupport registers the runtime support for tsx.
 func RegisterTsxSupport() {
-	RegisterExternalScanner("tsx", TsxExternalScanner{})
+	tsxRuntimeOnce.Do(func() {
+		registerTsxScanner()
+		registerTsxScanMode()
+		registerTsxExternalLexStates()
+		RegisterExternalScanner("tsx", TsxExternalScanner{})
+	})
 }

@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterJsdocSupport registers the scanner support for jsdoc.
+import "sync"
+
+var jsdocRuntimeOnce sync.Once
+
+// RegisterJsdocSupport registers the runtime support for jsdoc.
 func RegisterJsdocSupport() {
-	RegisterExternalScanner("jsdoc", JsdocExternalScanner{})
+	jsdocRuntimeOnce.Do(func() {
+		registerJsdocScanner()
+		registerJsdocLexExact()
+		registerJsdocExternalLexStates()
+		RegisterExternalScanner("jsdoc", JsdocExternalScanner{})
+	})
 }

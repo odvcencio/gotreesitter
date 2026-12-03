@@ -11,6 +11,6 @@ var kconfigExternalLexStates = [][]bool{
 	/* 1 */ {true},
 }
 
-func init() {
+func registerKconfigExternalLexStates() {
 	RegisterExternalLexStates("kconfig", kconfigExternalLexStates)
 }

@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/odin.lexx
 var odinLexExact []byte
 
-func init() {
+func registerOdinLexExact() {
 	lexexact.Register(lexexact.MustHash("9b376bcbbe677780b9031ae84eee4fb59eb37a14fbe169c7c17d35f2b5b776ed"), odinLexExact)
 }

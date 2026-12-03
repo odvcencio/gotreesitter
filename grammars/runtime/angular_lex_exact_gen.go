@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/angular.lexx
 var angularLexExact []byte
 
-func init() {
+func registerAngularLexExact() {
 	lexexact.Register(lexexact.MustHash("f9732e4ccf9b73c51c5564b9c54bf473a2738e4f7f1a7c9c3cc3fafba4355b08"), angularLexExact)
 }

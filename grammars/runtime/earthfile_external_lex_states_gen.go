@@ -13,6 +13,6 @@ var earthfileExternalLexStates = [][]bool{
 	/* 3 */ {true, false},
 }
 
-func init() {
+func registerEarthfileExternalLexStates() {
 	RegisterExternalLexStates("earthfile", earthfileExternalLexStates)
 }

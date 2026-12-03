@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/jsdoc.lexx
 var jsdocLexExact []byte
 
-func init() {
+func registerJsdocLexExact() {
 	lexexact.Register(lexexact.MustHash("90eeca10e455093a6c0ed434125613e7da1375b3348f5eee2700df9280d0f939"), jsdocLexExact)
 }

@@ -77,7 +77,7 @@ var vueExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerVueScanner() {
 	RegisterExternalScannerSpec(vueExternalScannerSpec)
 	scanmode.RegisterScanner(VueExternalScanner{}, (*vueState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(VueExternalScanner)

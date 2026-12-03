@@ -167,7 +167,7 @@ var fsExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerFsharpScanner() {
 	RegisterExternalScannerSpec(fsExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls,
 	// seeds 1 and 2 and hostile=off): zero differences, zero crashes.

@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterLuauSupport registers the scanner support for luau.
+import "sync"
+
+var luauRuntimeOnce sync.Once
+
+// RegisterLuauSupport registers the runtime support for luau.
 func RegisterLuauSupport() {
-	RegisterExternalScanner("luau", LuauExternalScanner{})
+	luauRuntimeOnce.Do(func() {
+		registerLuauScanner()
+		registerLuauLexExact()
+		registerLuauExternalLexStates()
+		RegisterExternalScanner("luau", LuauExternalScanner{})
+	})
 }

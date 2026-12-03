@@ -77,7 +77,7 @@ var pklReservedWordsSymbolNames = map[gotreesitter.Symbol]string{
 	120: "super",
 }
 
-func init() {
+func registerPklReservedWords() {
 	RegisterReservedWords("pkl", ReservedWordTable{
 		MaxSetSize:  39,
 		Words:       pklReservedWords,

@@ -62,7 +62,7 @@ var tealExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerTealScannerSpec() {
 	RegisterExternalScannerSpec(tealExternalScannerSpec)
 }
 
@@ -329,7 +329,7 @@ func tealIsASCIIWhitespace(ch rune) bool {
 
 func tealValid(vs []bool, i int) bool { return i < len(vs) && vs[i] }
 
-func init() {
+func registerTealScanMode() {
 	scanmode.RegisterScanner(TealExternalScanner{}, (*tealState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(TealExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)

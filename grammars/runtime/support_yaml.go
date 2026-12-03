@@ -2,9 +2,15 @@
 
 package grammarruntime
 
-// RegisterYamlSupport registers the scanner support for yaml.
-// yaml_external_lex_states_gen.go registers the lex states in its own init,
-// which is the shape cmd/ts2go emits for every other grammar.
+import "sync"
+
+var yamlRuntimeOnce sync.Once
+
+// RegisterYamlSupport registers the runtime support for yaml.
 func RegisterYamlSupport() {
-	RegisterExternalScanner("yaml", YamlExternalScanner{})
+	yamlRuntimeOnce.Do(func() {
+		registerYamlScanner()
+		registerYamlExternalLexStates()
+		RegisterExternalScanner("yaml", YamlExternalScanner{})
+	})
 }

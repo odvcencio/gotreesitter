@@ -11,6 +11,6 @@ var squirrelExternalLexStates = [][]bool{
 	/* 1 */ {true},
 }
 
-func init() {
+func registerSquirrelExternalLexStates() {
 	RegisterExternalLexStates("squirrel", squirrelExternalLexStates)
 }

@@ -78,7 +78,7 @@ var slExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerStarlarkScannerSpec() {
 	RegisterExternalScannerSpec(slExternalScannerSpec)
 }
 
@@ -453,7 +453,7 @@ slAfterIndentLoop:
 	return false
 }
 
-func init() {
+func registerStarlarkScanMode() {
 	scanmode.RegisterScanner(StarlarkExternalScanner{}, (*pythonScannerState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(StarlarkExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)

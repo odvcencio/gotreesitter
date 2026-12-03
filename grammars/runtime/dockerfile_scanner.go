@@ -65,7 +65,7 @@ var dockerfileExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerDockerfileScanner() {
 	RegisterExternalScannerSpec(dockerfileExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
 	scanmode.RegisterScanner(DockerfileExternalScanner{}, (*dockerfileScannerState)(nil), func(v any) (any, []byte, bool) {

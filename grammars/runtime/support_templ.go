@@ -2,7 +2,18 @@
 
 package grammarruntime
 
-// RegisterTemplSupport registers the scanner support for templ.
+import "sync"
+
+var templRuntimeOnce sync.Once
+
+// RegisterTemplSupport registers the runtime support for templ.
 func RegisterTemplSupport() {
-	RegisterExternalScanner("templ", TemplExternalScanner{})
+	templRuntimeOnce.Do(func() {
+		registerTemplScannerSpec()
+		registerTemplScanMode()
+		registerTemplLexExact()
+		registerTemplExternalLexStates()
+		registerTemplReservedWords()
+		RegisterExternalScanner("templ", TemplExternalScanner{})
+	})
 }

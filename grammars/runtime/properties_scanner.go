@@ -52,7 +52,7 @@ var propertiesExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerPropertiesScanner() {
 	RegisterExternalScannerSpec(propertiesExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
 	scanmode.RegisterScanner(PropertiesExternalScanner{}, (*propertiesScannerState)(nil), func(v any) (any, []byte, bool) {

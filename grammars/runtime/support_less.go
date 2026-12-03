@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterLessSupport registers the scanner support for less.
+import "sync"
+
+var lessRuntimeOnce sync.Once
+
+// RegisterLessSupport registers the runtime support for less.
 func RegisterLessSupport() {
-	RegisterExternalScanner("less", LessExternalScanner{})
+	lessRuntimeOnce.Do(func() {
+		registerLessScanner()
+		registerLessLexExact()
+		registerLessExternalLexStates()
+		RegisterExternalScanner("less", LessExternalScanner{})
+	})
 }

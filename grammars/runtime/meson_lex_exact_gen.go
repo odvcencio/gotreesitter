@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/meson.lexx
 var mesonLexExact []byte
 
-func init() {
+func registerMesonLexExact() {
 	lexexact.Register(lexexact.MustHash("b3b7e74bcd35614419f5359c31eb8a05bd58c0b97529f133f2aea2f40796789d"), mesonLexExact)
 }

@@ -54,7 +54,7 @@ var janetExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerJanetScanner() {
 	RegisterExternalScannerSpec(janetExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
 	scanmode.RegisterScanner(JanetExternalScanner{}, nil, func(v any) (any, []byte, bool) {

@@ -21,6 +21,6 @@ var tsxExternalLexStates = [][]bool{
 	/* 11 */ {false, false, false, true, false, false, true, false, false, false},
 }
 
-func init() {
+func registerTsxExternalLexStates() {
 	RegisterExternalLexStates("tsx", tsxExternalLexStates)
 }

@@ -12,6 +12,6 @@ var tclExternalLexStates = [][]bool{
 	/* 2 */ {true, false},
 }
 
-func init() {
+func registerTclExternalLexStates() {
 	RegisterExternalLexStates("tcl", tclExternalLexStates)
 }

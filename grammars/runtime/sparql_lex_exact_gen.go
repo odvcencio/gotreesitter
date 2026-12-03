@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/sparql.lexx
 var sparqlLexExact []byte
 
-func init() {
+func registerSparqlLexExact() {
 	lexexact.Register(lexexact.MustHash("a384b9f988e6de46a0e5cd90a0495871a84dfee891d3f52881fc0804c20b725e"), sparqlLexExact)
 }

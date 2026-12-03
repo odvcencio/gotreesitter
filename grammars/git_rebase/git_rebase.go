@@ -13,7 +13,10 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "34be1a9ab936bf87d07ec16b5609897671d0f71cb42aa82f3f370b919963c84e"
 
-func init() { ; grammarruntime.RegisterBlob("git_rebase", grammarblobs.Git_rebase) }
+func init() {
+	grammarruntime.RegisterGit_rebaseSupport()
+	grammarruntime.RegisterBlob("git_rebase", grammarblobs.Git_rebase)
+}
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("git_rebase.bin") }

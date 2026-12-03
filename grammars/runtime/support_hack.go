@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterHackSupport registers the scanner support for hack.
+import "sync"
+
+var hackRuntimeOnce sync.Once
+
+// RegisterHackSupport registers the runtime support for hack.
 func RegisterHackSupport() {
-	RegisterExternalScanner("hack", HackExternalScanner{})
+	hackRuntimeOnce.Do(func() {
+		registerHackScanner()
+		registerHackLexExact()
+		registerHackExternalLexStates()
+		RegisterExternalScanner("hack", HackExternalScanner{})
+	})
 }

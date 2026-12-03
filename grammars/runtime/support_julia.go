@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterJuliaSupport registers the scanner support for julia.
+import "sync"
+
+var juliaRuntimeOnce sync.Once
+
+// RegisterJuliaSupport registers the runtime support for julia.
 func RegisterJuliaSupport() {
-	RegisterExternalScanner("julia", JuliaExternalScanner{})
+	juliaRuntimeOnce.Do(func() {
+		registerJuliaScanner()
+		registerJuliaLexExact()
+		registerJuliaExternalLexStates()
+		RegisterExternalScanner("julia", JuliaExternalScanner{})
+	})
 }

@@ -68,7 +68,7 @@ var cmakeExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerCmakeScanner() {
 	RegisterExternalScannerSpec(cmakeExternalScannerSpec)
 	scanmode.RegisterScanner(CmakeExternalScanner{}, (*cmakeState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(CmakeExternalScanner)

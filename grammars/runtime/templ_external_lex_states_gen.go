@@ -15,6 +15,6 @@ var templExternalLexStates = [][]bool{
 	/* 5 */ {false, true, false, false},
 }
 
-func init() {
+func registerTemplExternalLexStates() {
 	RegisterExternalLexStates("templ", templExternalLexStates)
 }

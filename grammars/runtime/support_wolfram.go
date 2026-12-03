@@ -2,7 +2,15 @@
 
 package grammarruntime
 
-// RegisterWolframSupport registers the scanner support for wolfram.
+import "sync"
+
+var wolframRuntimeOnce sync.Once
+
+// RegisterWolframSupport registers the runtime support for wolfram.
 func RegisterWolframSupport() {
-	RegisterExternalScanner("wolfram", WolframExternalScanner{})
+	wolframRuntimeOnce.Do(func() {
+		registerWolframScanner()
+		registerWolframLexExact()
+		RegisterExternalScanner("wolfram", WolframExternalScanner{})
+	})
 }

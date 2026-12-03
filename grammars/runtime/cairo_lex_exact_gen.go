@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/cairo.lexx
 var cairoLexExact []byte
 
-func init() {
+func registerCairoLexExact() {
 	lexexact.Register(lexexact.MustHash("ed91f16a90f6e69a0e3fa09e8c6b174bef52fa6970e2e42fc76588da8d9a04bd"), cairoLexExact)
 }

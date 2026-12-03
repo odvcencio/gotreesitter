@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/linkerscript.lexx
 var linkerscriptLexExact []byte
 
-func init() {
+func registerLinkerscriptLexExact() {
 	lexexact.Register(lexexact.MustHash("cfed1f5dd2b4ca880e09fbf994331459c24562cf78453af2e7792a911becb4cf"), linkerscriptLexExact)
 }

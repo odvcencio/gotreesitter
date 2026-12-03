@@ -1,3 +1,5 @@
+//go:build !grammar_subset || grammar_subset_javascript
+
 // Verbatim ts_external_scanner_states[10][8] from the pinned
 // tree-sitter-javascript parser.c. Ordinary scanner arbitration needs these
 // rows to distinguish ASI-valid states from expression-continuation states;
@@ -51,6 +53,6 @@ var javascriptExternalLexStates = [][]bool{
 	/* 9 */ {false, false, false, true, false, false, true, false},
 }
 
-func init() {
+func registerJavascriptExternalLexStates() {
 	RegisterExternalLexStates("javascript", javascriptExternalLexStates)
 }

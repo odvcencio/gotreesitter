@@ -84,7 +84,7 @@ var jsExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerJavascriptScanner() {
 	scanmode.RegisterScanner(JavaScriptExternalScanner{}, nil, func(v any) (any, []byte, bool) {
 		s := v.(JavaScriptExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)

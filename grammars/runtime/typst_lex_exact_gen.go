@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/typst.lexx
 var typstLexExact []byte
 
-func init() {
+func registerTypstLexExact() {
 	lexexact.Register(lexexact.MustHash("33cbc3f6d312f5edbfdebcbba24c99108fb9f0dd37ab910a827dbd75021f396d"), typstLexExact)
 }

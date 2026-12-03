@@ -298,7 +298,7 @@ var djotExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerDjotScanner() {
 	RegisterExternalScannerSpec(djotExternalScannerSpec)
 	// Follows tree-sitter-djot 74fac1f5 src/scanner.c.
 	scanmode.RegisterScanner(DjotExternalScanner{}, (*djotScannerState)(nil), func(v any) (any, []byte, bool) {

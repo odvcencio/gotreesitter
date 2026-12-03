@@ -72,7 +72,7 @@ var nickelExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerNickelScanner() {
 	RegisterExternalScannerSpec(nickelExternalScannerSpec)
 	// Checked against the patched pinned C scanner (cgo_harness scandiff, 600,000 calls).
 	scanmode.RegisterScanner(NickelExternalScanner{}, (*nickelState)(nil), func(v any) (any, []byte, bool) {

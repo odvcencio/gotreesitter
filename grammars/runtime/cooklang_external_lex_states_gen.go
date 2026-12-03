@@ -11,6 +11,6 @@ var cooklangExternalLexStates = [][]bool{
 	/* 1 */ {true},
 }
 
-func init() {
+func registerCooklangExternalLexStates() {
 	RegisterExternalLexStates("cooklang", cooklangExternalLexStates)
 }

@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/wgsl.lexx
 var wgslLexExact []byte
 
-func init() {
+func registerWgslLexExact() {
 	lexexact.Register(lexexact.MustHash("83e129501417760dbe666f96169eb1edecc0671b3ac23e0142ef466748613a22"), wgslLexExact)
 }

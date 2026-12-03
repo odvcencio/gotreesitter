@@ -51,7 +51,7 @@ var templReservedWordsSymbolNames = map[gotreesitter.Symbol]string{
 	59: "select",
 }
 
-func init() {
+func registerTemplReservedWords() {
 	RegisterReservedWords("templ", ReservedWordTable{
 		MaxSetSize:  25,
 		Words:       templReservedWords,

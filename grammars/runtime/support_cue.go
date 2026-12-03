@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterCueSupport registers the scanner support for cue.
+import "sync"
+
+var cueRuntimeOnce sync.Once
+
+// RegisterCueSupport registers the runtime support for cue.
 func RegisterCueSupport() {
-	RegisterExternalScanner("cue", CueExternalScanner{})
+	cueRuntimeOnce.Do(func() {
+		registerCueScanner()
+		registerCueLexExact()
+		registerCueExternalLexStates()
+		RegisterExternalScanner("cue", CueExternalScanner{})
+	})
 }

@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/clojure.lexx
 var clojureLexExact []byte
 
-func init() {
+func registerClojureLexExact() {
 	lexexact.Register(lexexact.MustHash("9e97c4185fc120df97c8155070693c05440eb76d202128ba3d07fbdcc11f18b1"), clojureLexExact)
 }

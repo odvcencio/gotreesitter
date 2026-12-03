@@ -57,7 +57,7 @@ var agdaExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerAgdaScanner() {
 	RegisterExternalScannerSpec(agdaExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls,
 	// seeds 1 & 2, SCANDIFF_HOSTILE=off): the pinned C scanner aborts on forged

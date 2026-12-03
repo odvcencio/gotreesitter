@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/arduino.lexx
 var arduinoLexExact []byte
 
-func init() {
+func registerArduinoLexExact() {
 	lexexact.Register(lexexact.MustHash("e035894e0df6d87c0bc2826fee1b29142ad3950ef65c90a8415d3783c9cfa06d"), arduinoLexExact)
 }

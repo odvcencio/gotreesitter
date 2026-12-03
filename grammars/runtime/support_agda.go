@@ -2,7 +2,15 @@
 
 package grammarruntime
 
-// RegisterAgdaSupport registers the scanner support for agda.
+import "sync"
+
+var agdaRuntimeOnce sync.Once
+
+// RegisterAgdaSupport registers the runtime support for agda.
 func RegisterAgdaSupport() {
-	RegisterExternalScanner("agda", AgdaExternalScanner{})
+	agdaRuntimeOnce.Do(func() {
+		registerAgdaScanner()
+		registerAgdaLexExact()
+		RegisterExternalScanner("agda", AgdaExternalScanner{})
+	})
 }

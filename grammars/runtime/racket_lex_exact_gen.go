@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/racket.lexx
 var racketLexExact []byte
 
-func init() {
+func registerRacketLexExact() {
 	lexexact.Register(lexexact.MustHash("cfabc837ec12b01dcb4c0208e0051ee36207f90a65188cfbb4927a9a60545974"), racketLexExact)
 }

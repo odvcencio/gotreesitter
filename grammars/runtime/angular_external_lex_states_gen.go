@@ -23,6 +23,6 @@ var angularExternalLexStates = [][]bool{
 	/* 13 */ {false, false, false, true, false, false, false, false, true, false, false, false, false},
 }
 
-func init() {
+func registerAngularExternalLexStates() {
 	RegisterExternalLexStates("angular", angularExternalLexStates)
 }

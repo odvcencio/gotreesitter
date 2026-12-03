@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/capnp.lexx
 var capnpLexExact []byte
 
-func init() {
+func registerCapnpLexExact() {
 	lexexact.Register(lexexact.MustHash("b404ad7eb675db06f1f293729b277547830a08e3320b17e2bd05b4ae179f869b"), capnpLexExact)
 }

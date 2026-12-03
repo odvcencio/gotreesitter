@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterTclSupport registers the scanner support for tcl.
+import "sync"
+
+var tclRuntimeOnce sync.Once
+
+// RegisterTclSupport registers the runtime support for tcl.
 func RegisterTclSupport() {
-	RegisterExternalScanner("tcl", TclExternalScanner{})
+	tclRuntimeOnce.Do(func() {
+		registerTclScanner()
+		registerTclLexExact()
+		registerTclExternalLexStates()
+		RegisterExternalScanner("tcl", TclExternalScanner{})
+	})
 }

@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/nix.lexx
 var nixLexExact []byte
 
-func init() {
+func registerNixLexExact() {
 	lexexact.Register(lexexact.MustHash("3a1bbb14512fb4fdf8464707a233848a0a3a7e0c3201249fb6c329dc60df965a"), nixLexExact)
 }

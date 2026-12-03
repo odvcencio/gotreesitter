@@ -23,6 +23,6 @@ var kotlinExternalLexStates = [][]bool{
 	/* 13 */ {true, true, false, false, false, false, true, false, false, false},
 }
 
-func init() {
+func registerKotlinExternalLexStates() {
 	RegisterExternalLexStates("kotlin", kotlinExternalLexStates)
 }

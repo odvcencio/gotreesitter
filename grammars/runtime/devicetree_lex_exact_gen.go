@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/devicetree.lexx
 var devicetreeLexExact []byte
 
-func init() {
+func registerDevicetreeLexExact() {
 	lexexact.Register(lexexact.MustHash("e473840a6daeb76fcf85e02cbf4e199b28336d1087aa455f10d5fafa7000236c"), devicetreeLexExact)
 }

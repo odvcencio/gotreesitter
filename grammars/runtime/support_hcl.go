@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterHclSupport registers the scanner support for hcl.
+import "sync"
+
+var hclRuntimeOnce sync.Once
+
+// RegisterHclSupport registers the runtime support for hcl.
 func RegisterHclSupport() {
-	RegisterExternalScanner("hcl", HclExternalScanner{})
+	hclRuntimeOnce.Do(func() {
+		registerHclScannerSpec()
+		registerHclScanMode()
+		registerHclLexExact()
+		RegisterExternalScanner("hcl", HclExternalScanner{})
+	})
 }

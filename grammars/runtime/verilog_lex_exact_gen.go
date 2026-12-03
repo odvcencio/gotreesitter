@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/verilog.lexx
 var verilogLexExact []byte
 
-func init() {
+func registerVerilogLexExact() {
 	lexexact.Register(lexexact.MustHash("7922ae72cf986543dd5d782d6971652cc3821804d899f699e9a9fbd71a271fb9"), verilogLexExact)
 }

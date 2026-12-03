@@ -11,6 +11,6 @@ var gnExternalLexStates = [][]bool{
 	/* 1 */ {true},
 }
 
-func init() {
+func registerGnExternalLexStates() {
 	RegisterExternalLexStates("gn", gnExternalLexStates)
 }

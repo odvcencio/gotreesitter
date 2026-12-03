@@ -19,6 +19,6 @@ var rustExternalLexStates = [][]bool{
 	/* 9 */ {false, false, false, true, false, false, false, false, false, false, false},
 }
 
-func init() {
+func registerRustExternalLexStates() {
 	RegisterExternalLexStates("rust", rustExternalLexStates)
 }

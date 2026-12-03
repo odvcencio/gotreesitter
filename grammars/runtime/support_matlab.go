@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterMatlabSupport registers the scanner support for matlab.
+import "sync"
+
+var matlabRuntimeOnce sync.Once
+
+// RegisterMatlabSupport registers the runtime support for matlab.
 func RegisterMatlabSupport() {
-	RegisterExternalScanner("matlab", MatlabExternalScanner{})
+	matlabRuntimeOnce.Do(func() {
+		registerMatlabScanner()
+		registerMatlabLexExact()
+		registerMatlabExternalLexStates()
+		RegisterExternalScanner("matlab", MatlabExternalScanner{})
+	})
 }

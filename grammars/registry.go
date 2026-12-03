@@ -105,6 +105,11 @@ func ensureReady() {
 		resolveHighlightInheritance()
 	}
 	if extIndex == nil {
+		for i := range registry {
+			if registry[i].TokenSourceFactory == nil {
+				registry[i].TokenSourceFactory = defaultTokenSourceFactory(registry[i].Name)
+			}
+		}
 		buildExtIndex()
 	}
 }

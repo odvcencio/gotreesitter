@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/crystal.lexx
 var crystalLexExact []byte
 
-func init() {
+func registerCrystalLexExact() {
 	lexexact.Register(lexexact.MustHash("99bd37f5d612beeb0e80f4b9f4ff2139007f62f0262969887613a70056bf3b45"), crystalLexExact)
 }

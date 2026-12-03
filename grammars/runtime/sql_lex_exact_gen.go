@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/sql.lexx
 var sqlLexExact []byte
 
-func init() {
+func registerSqlLexExact() {
 	lexexact.Register(lexexact.MustHash("e21421cbab52b54cf5ba15c8f78a2bb4729bf4e8c0da14368069e897de451268"), sqlLexExact)
 }

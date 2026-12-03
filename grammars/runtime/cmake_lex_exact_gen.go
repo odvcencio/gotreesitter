@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/cmake.lexx
 var cmakeLexExact []byte
 
-func init() {
+func registerCmakeLexExact() {
 	lexexact.Register(lexexact.MustHash("fecb0554e32fe85034cbd09730203c0061182a26182a3feb11a2cc0123edf794"), cmakeLexExact)
 }

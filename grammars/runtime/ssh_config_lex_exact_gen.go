@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/ssh_config.lexx
 var sshConfigLexExact []byte
 
-func init() {
+func registerSshConfigLexExact() {
 	lexexact.Register(lexexact.MustHash("ed2aabd2cdfd6fa95713bc0e608c5df6955d52dc8ab3f25bf4e7a944a0d59599"), sshConfigLexExact)
 }

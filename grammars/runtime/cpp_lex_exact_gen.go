@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/cpp.lexx
 var cppLexExact []byte
 
-func init() {
+func registerCppLexExact() {
 	lexexact.Register(lexexact.MustHash("d351f902c8f2ca85257a9296d3c9991862d57701ac6e9006e386ae173fd35178"), cppLexExact)
 }

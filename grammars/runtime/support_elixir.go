@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterElixirSupport registers the scanner support for elixir.
+import "sync"
+
+var elixirRuntimeOnce sync.Once
+
+// RegisterElixirSupport registers the runtime support for elixir.
 func RegisterElixirSupport() {
-	RegisterExternalScanner("elixir", ElixirExternalScanner{})
+	elixirRuntimeOnce.Do(func() {
+		registerElixirScanner()
+		registerElixirLexExact()
+		registerElixirExternalLexStates()
+		RegisterExternalScanner("elixir", ElixirExternalScanner{})
+	})
 }

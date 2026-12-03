@@ -2,7 +2,15 @@
 
 package grammarruntime
 
-// RegisterGodot_resourceSupport registers the scanner support for godot_resource.
+import "sync"
+
+var godotResourceRuntimeOnce sync.Once
+
+// RegisterGodot_resourceSupport registers the runtime support for godot_resource.
 func RegisterGodot_resourceSupport() {
-	RegisterExternalScanner("godot_resource", GodotResourceExternalScanner{})
+	godotResourceRuntimeOnce.Do(func() {
+		registerGodotResourceScanner()
+		registerGodotResourceLexExact()
+		RegisterExternalScanner("godot_resource", GodotResourceExternalScanner{})
+	})
 }

@@ -14,6 +14,6 @@ var haxeExternalLexStates = [][]bool{
 	/* 4 */ {true, false, true},
 }
 
-func init() {
+func registerHaxeExternalLexStates() {
 	RegisterExternalLexStates("haxe", haxeExternalLexStates)
 }

@@ -48,7 +48,7 @@ var powershellExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerPowershellScanner() {
 	RegisterExternalScannerSpec(powershellExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
 	scanmode.RegisterScanner(PowershellExternalScanner{}, nil, func(v any) (any, []byte, bool) {

@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterPugSupport registers the scanner support for pug.
+import "sync"
+
+var pugRuntimeOnce sync.Once
+
+// RegisterPugSupport registers the runtime support for pug.
 func RegisterPugSupport() {
-	RegisterExternalScanner("pug", PugExternalScanner{})
+	pugRuntimeOnce.Do(func() {
+		registerPugScanner()
+		registerPugLexExact()
+		registerPugExternalLexStates()
+		RegisterExternalScanner("pug", PugExternalScanner{})
+	})
 }

@@ -140,6 +140,6 @@ var bashExternalLexStates = [][]bool{
 	/* 130 */ {true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false},
 }
 
-func init() {
+func registerBashExternalLexStates() {
 	RegisterExternalLexStates("bash", bashExternalLexStates)
 }

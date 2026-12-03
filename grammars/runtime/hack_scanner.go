@@ -66,7 +66,7 @@ var hackExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerHackScanner() {
 	RegisterExternalScannerSpec(hackExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
 	scanmode.RegisterScanner(HackExternalScanner{}, (*hackState)(nil), func(v any) (any, []byte, bool) {

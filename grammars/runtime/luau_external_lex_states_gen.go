@@ -17,6 +17,6 @@ var luauExternalLexStates = [][]bool{
 	/* 7 */ {true, true, false, false, false, false},
 }
 
-func init() {
+func registerLuauExternalLexStates() {
 	RegisterExternalLexStates("luau", luauExternalLexStates)
 }

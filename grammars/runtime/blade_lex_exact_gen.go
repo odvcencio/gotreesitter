@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/blade.lexx
 var bladeLexExact []byte
 
-func init() {
+func registerBladeLexExact() {
 	lexexact.Register(lexexact.MustHash("e964986521f0246d8ede64a956b6e0d31a136e29eba9e7190dec3a0d33ecf989"), bladeLexExact)
 }

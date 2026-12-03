@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterCairoSupport registers the scanner support for cairo.
+import "sync"
+
+var cairoRuntimeOnce sync.Once
+
+// RegisterCairoSupport registers the runtime support for cairo.
 func RegisterCairoSupport() {
-	RegisterExternalScanner("cairo", CairoExternalScanner{})
+	cairoRuntimeOnce.Do(func() {
+		registerCairoScanner()
+		registerCairoLexExact()
+		registerCairoExternalLexStates()
+		RegisterExternalScanner("cairo", CairoExternalScanner{})
+	})
 }

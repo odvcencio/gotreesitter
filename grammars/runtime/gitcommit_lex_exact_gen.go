@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/gitcommit.lexx
 var gitcommitLexExact []byte
 
-func init() {
+func registerGitcommitLexExact() {
 	lexexact.Register(lexexact.MustHash("739548172c738dfa86c6f4c3177009ba20e5d3c48f5669d5fab478de1db5cca4"), gitcommitLexExact)
 }

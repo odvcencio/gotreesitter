@@ -58,7 +58,7 @@ var beancountExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerBeancountScanner() {
 	RegisterExternalScannerSpec(beancountExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
 	scanmode.RegisterScanner(BeancountExternalScanner{}, (*beancountState)(nil), func(v any) (any, []byte, bool) {

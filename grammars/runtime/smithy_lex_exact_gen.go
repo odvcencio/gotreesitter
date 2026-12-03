@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/smithy.lexx
 var smithyLexExact []byte
 
-func init() {
+func registerSmithyLexExact() {
 	lexexact.Register(lexexact.MustHash("94139eb45860f99231c12c2acd20a7c451a66910a6c901d0f9f09f94503e549c"), smithyLexExact)
 }

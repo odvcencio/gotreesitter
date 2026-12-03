@@ -57,7 +57,7 @@ var nushellExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerNushellScanner() {
 	RegisterExternalScannerSpec(nushellExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
 	scanmode.RegisterScanner(NushellExternalScanner{}, (*nushellScannerState)(nil), func(v any) (any, []byte, bool) {

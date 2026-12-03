@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterKotlinSupport registers the scanner support for kotlin.
+import "sync"
+
+var kotlinRuntimeOnce sync.Once
+
+// RegisterKotlinSupport registers the runtime support for kotlin.
 func RegisterKotlinSupport() {
-	RegisterExternalScanner("kotlin", KotlinExternalScanner{})
+	kotlinRuntimeOnce.Do(func() {
+		registerKotlinScanner()
+		registerKotlinLexExact()
+		registerKotlinExternalLexStates()
+		RegisterExternalScanner("kotlin", KotlinExternalScanner{})
+	})
 }

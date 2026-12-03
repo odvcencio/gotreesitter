@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterBitbakeSupport registers the scanner support for bitbake.
+import "sync"
+
+var bitbakeRuntimeOnce sync.Once
+
+// RegisterBitbakeSupport registers the runtime support for bitbake.
 func RegisterBitbakeSupport() {
-	RegisterExternalScanner("bitbake", BitbakeExternalScanner{})
+	bitbakeRuntimeOnce.Do(func() {
+		registerBitbakeScanner()
+		registerBitbakeLexExact()
+		registerBitbakeExternalLexStates()
+		RegisterExternalScanner("bitbake", BitbakeExternalScanner{})
+	})
 }

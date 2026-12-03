@@ -2,7 +2,15 @@
 
 package grammarruntime
 
-// RegisterCooklangSupport registers the scanner support for cooklang.
+import "sync"
+
+var cooklangRuntimeOnce sync.Once
+
+// RegisterCooklangSupport registers the runtime support for cooklang.
 func RegisterCooklangSupport() {
-	RegisterExternalScanner("cooklang", CooklangExternalScanner{})
+	cooklangRuntimeOnce.Do(func() {
+		registerCooklangScanner()
+		registerCooklangExternalLexStates()
+		RegisterExternalScanner("cooklang", CooklangExternalScanner{})
+	})
 }

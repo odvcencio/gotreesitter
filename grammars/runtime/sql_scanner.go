@@ -47,7 +47,7 @@ var sqlExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerSqlScanner() {
 	RegisterExternalScannerSpec(sqlExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls):
 	// C reads tag names of ASCII letters only (scanner.cc:81).

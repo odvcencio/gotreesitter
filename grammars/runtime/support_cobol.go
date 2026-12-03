@@ -2,7 +2,15 @@
 
 package grammarruntime
 
-// RegisterCobolSupport registers the scanner support for cobol.
+import "sync"
+
+var cobolRuntimeOnce sync.Once
+
+// RegisterCobolSupport registers the runtime support for cobol.
 func RegisterCobolSupport() {
-	RegisterExternalScanner("cobol", CobolExternalScanner{})
+	cobolRuntimeOnce.Do(func() {
+		registerCobolScanner()
+		registerCobolExternalLexStates()
+		RegisterExternalScanner("cobol", CobolExternalScanner{})
+	})
 }

@@ -13,7 +13,10 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "b818e9169419cbc47fbedfc9ca23c78f69675eeb38cf357ff3ae2fc01ca3e8a6"
 
-func init() { ; grammarruntime.RegisterBlob("wat", grammarblobs.Wat) }
+func init() {
+	grammarruntime.RegisterWatSupport()
+	grammarruntime.RegisterBlob("wat", grammarblobs.Wat)
+}
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("wat.bin") }

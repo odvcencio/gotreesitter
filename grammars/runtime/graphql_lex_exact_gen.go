@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/graphql.lexx
 var graphqlLexExact []byte
 
-func init() {
+func registerGraphqlLexExact() {
 	lexexact.Register(lexexact.MustHash("86f4e6c7297f74d0790994af8f0065d1242026483864e2e11d23cd7961895fe9"), graphqlLexExact)
 }

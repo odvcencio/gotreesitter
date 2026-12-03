@@ -15,6 +15,6 @@ var firrtlExternalLexStates = [][]bool{
 	/* 5 */ {true, false, false},
 }
 
-func init() {
+func registerFirrtlExternalLexStates() {
 	RegisterExternalLexStates("firrtl", firrtlExternalLexStates)
 }

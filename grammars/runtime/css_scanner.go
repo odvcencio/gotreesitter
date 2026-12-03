@@ -55,7 +55,7 @@ var cssExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerCssScanner() {
 	RegisterExternalScannerSpec(cssExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls); no saved state.
 	scanmode.RegisterScanner(CssExternalScanner{}, nil, func(v any) (any, []byte, bool) {

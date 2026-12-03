@@ -54,7 +54,7 @@ var dhallExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerDhallScanner() {
 	RegisterExternalScannerSpec(dhallExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
 	scanmode.RegisterScanner(DhallExternalScanner{}, nil, func(v any) (any, []byte, bool) {

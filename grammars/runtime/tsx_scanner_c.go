@@ -272,7 +272,7 @@ func (s TsxExternalScanner) scanC(lexer *gotreesitter.ExternalLexer, validSymbol
 	return false
 }
 
-func init() {
+func registerTsxScanMode() {
 	scanmode.RegisterScanner(TsxExternalScanner{}, nil, func(v any) (any, []byte, bool) {
 		s := v.(TsxExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)

@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/norg.lexx
 var norgLexExact []byte
 
-func init() {
+func registerNorgLexExact() {
 	lexexact.Register(lexexact.MustHash("ca19e8fa30d4a1a4873708311fd830e45bb1be4eb9af94eaa35468943dc91eec"), norgLexExact)
 }

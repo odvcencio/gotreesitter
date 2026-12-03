@@ -2,7 +2,15 @@
 
 package grammarruntime
 
-// RegisterDhallSupport registers the scanner support for dhall.
+import "sync"
+
+var dhallRuntimeOnce sync.Once
+
+// RegisterDhallSupport registers the runtime support for dhall.
 func RegisterDhallSupport() {
-	RegisterExternalScanner("dhall", DhallExternalScanner{})
+	dhallRuntimeOnce.Do(func() {
+		registerDhallScanner()
+		registerDhallLexExact()
+		RegisterExternalScanner("dhall", DhallExternalScanner{})
+	})
 }

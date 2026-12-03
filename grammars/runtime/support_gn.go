@@ -2,7 +2,15 @@
 
 package grammarruntime
 
-// RegisterGnSupport registers the scanner support for gn.
+import "sync"
+
+var gnRuntimeOnce sync.Once
+
+// RegisterGnSupport registers the runtime support for gn.
 func RegisterGnSupport() {
-	RegisterExternalScanner("gn", GnExternalScanner{})
+	gnRuntimeOnce.Do(func() {
+		registerGnScanner()
+		registerGnExternalLexStates()
+		RegisterExternalScanner("gn", GnExternalScanner{})
+	})
 }

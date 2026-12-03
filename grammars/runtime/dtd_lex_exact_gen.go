@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/dtd.lexx
 var dtdLexExact []byte
 
-func init() {
+func registerDtdLexExact() {
 	lexexact.Register(lexexact.MustHash("b5b8bea4e06199e1f64c4600287aabe9dc583178ce3ae0d7f138eab8630ee57d"), dtdLexExact)
 }

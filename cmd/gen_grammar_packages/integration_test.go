@@ -74,6 +74,7 @@ func TestStandaloneGrammarPackages(t *testing.T) {
 					}
 				}
 			}
+			assertNoUnrelatedRuntimeSupport(t, name, symbols)
 			// Compare every serializable language field before parsing mutates caches.
 			got := run(t, binary, name)
 			want := run(t, aggregate, name)
@@ -127,6 +128,40 @@ func copyleftGrammarSymbols(t *testing.T) map[string]*regexp.Regexp {
 		t.Fatal("licenses/grammars.json marks no grammar copyleft")
 	}
 	return patterns
+}
+
+var runtimePerGrammarSymbolRe = regexp.MustCompile(`grammars/runtime\.(?:register([A-Z][A-Za-z0-9]*)(?:Scanner|ScannerSpec|ScanMode|LexExact|ExternalLexStates|ReservedWords)|([a-z][A-Za-z0-9]*)(?:LexExact|ExternalLexStates|ReservedWords)|Register([A-Z][A-Za-z0-9_]*)Support|\(\*?([A-Z][A-Za-z0-9]*)ExternalScanner\)|New([A-Z][A-Za-z0-9]*)TokenSource)(?:\b|\.|$)`)
+
+// assertNoUnrelatedRuntimeSupport checks that a standalone binary does not link
+// another grammar's scanner, lex-exact, external-lex-states, reserved-words,
+// token-source factory, or Register<Name>Support symbols from grammars/runtime.
+func assertNoUnrelatedRuntimeSupport(t *testing.T, name string, symbols []byte) {
+	t.Helper()
+	wantNorm := strings.ToLower(strings.ReplaceAll(name, "_", ""))
+	for _, line := range strings.Split(string(symbols), "\n") {
+		if strings.Contains(line, ".attach") || strings.Contains(line, ".RegisterExternal") || strings.Contains(line, ".Lookup") {
+			continue
+		}
+		m := runtimePerGrammarSymbolRe.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		got := ""
+		for _, sub := range m[1:] {
+			if sub != "" {
+				got = sub
+				break
+			}
+		}
+		gotNorm := strings.ToLower(strings.ReplaceAll(got, "_", ""))
+		// cpp shares C's token source (NewCTokenSourceOrEOF).
+		if wantNorm == "cpp" && gotNorm == "c" && strings.Contains(line, "TokenSource") {
+			continue
+		}
+		if gotNorm != wantNorm {
+			t.Fatalf("standalone %s binary links unrelated runtime support symbol (%s): %s", name, got, line)
+		}
+	}
 }
 
 const packageProbe = `package main

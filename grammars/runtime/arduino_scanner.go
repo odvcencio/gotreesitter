@@ -54,7 +54,7 @@ var arduinoExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerArduinoScanner() {
 	RegisterExternalScannerSpec(arduinoExternalScannerSpec)
 	// Checked against the pinned C scanner (tree-sitter-arduino 11dd46c9, src/scanner.c,
 	// identical to tree-sitter-cpp src/scanner.c) on safe-state runs: the pinned C

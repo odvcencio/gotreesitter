@@ -17,6 +17,6 @@ var cueExternalLexStates = [][]bool{
 	/* 7 */ {false, false, false, false, true, false},
 }
 
-func init() {
+func registerCueExternalLexStates() {
 	RegisterExternalLexStates("cue", cueExternalLexStates)
 }

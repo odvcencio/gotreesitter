@@ -77,7 +77,7 @@ var bladeExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerBladeScanner() {
 	RegisterExternalScannerSpec(bladeExternalScannerSpec)
 	scanmode.RegisterScanner(BladeExternalScanner{}, (*bladeState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(BladeExternalScanner)

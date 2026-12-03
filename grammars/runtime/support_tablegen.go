@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterTablegenSupport registers the scanner support for tablegen.
+import "sync"
+
+var tablegenRuntimeOnce sync.Once
+
+// RegisterTablegenSupport registers the runtime support for tablegen.
 func RegisterTablegenSupport() {
-	RegisterExternalScanner("tablegen", TablegenExternalScanner{})
+	tablegenRuntimeOnce.Do(func() {
+		registerTablegenScanner()
+		registerTablegenLexExact()
+		registerTablegenExternalLexStates()
+		RegisterExternalScanner("tablegen", TablegenExternalScanner{})
+	})
 }

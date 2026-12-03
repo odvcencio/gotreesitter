@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/zig.lexx
 var zigLexExact []byte
 
-func init() {
+func registerZigLexExact() {
 	lexexact.Register(lexexact.MustHash("11e45b784b2056d8a3d60e4f184b1f519146f6a97fd4909cf024f702c38fa21a"), zigLexExact)
 }

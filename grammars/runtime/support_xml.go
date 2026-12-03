@@ -2,7 +2,15 @@
 
 package grammarruntime
 
-// RegisterXmlSupport registers the scanner support for xml.
+import "sync"
+
+var xmlRuntimeOnce sync.Once
+
+// RegisterXmlSupport registers the runtime support for xml.
 func RegisterXmlSupport() {
-	RegisterExternalScanner("xml", XMLExternalScanner{})
+	xmlRuntimeOnce.Do(func() {
+		registerXmlScanner()
+		registerXmlLexExact()
+		RegisterExternalScanner("xml", XMLExternalScanner{})
+	})
 }

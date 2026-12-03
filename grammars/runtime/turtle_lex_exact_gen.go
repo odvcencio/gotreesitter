@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/turtle.lexx
 var turtleLexExact []byte
 
-func init() {
+func registerTurtleLexExact() {
 	lexexact.Register(lexexact.MustHash("6ffdba25e6220d82764e69f34f661e8fa2ae817ecaaa94be46d1ebdd19adbe8c"), turtleLexExact)
 }

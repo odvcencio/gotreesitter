@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/proto.lexx
 var protoLexExact []byte
 
-func init() {
+func registerProtoLexExact() {
 	lexexact.Register(lexexact.MustHash("53d45fea8e98faa2ca6c3a7e7c029191ac509c637be9b7c05dfa29f8070bde43"), protoLexExact)
 }

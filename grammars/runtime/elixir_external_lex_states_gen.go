@@ -36,6 +36,6 @@ var elixirExternalLexStates = [][]bool{
 	/* 26 */ {false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, true, false, true, true, false, false, false},
 }
 
-func init() {
+func registerElixirExternalLexStates() {
 	RegisterExternalLexStates("elixir", elixirExternalLexStates)
 }

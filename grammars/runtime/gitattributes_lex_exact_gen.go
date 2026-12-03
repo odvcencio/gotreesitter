@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/gitattributes.lexx
 var gitattributesLexExact []byte
 
-func init() {
+func registerGitattributesLexExact() {
 	lexexact.Register(lexexact.MustHash("169923697684dfb82c23c479a944eff1891f415d7b1ff0e5ccc25567cc753ca9"), gitattributesLexExact)
 }

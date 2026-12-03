@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterNushellSupport registers the scanner support for nushell.
+import "sync"
+
+var nushellRuntimeOnce sync.Once
+
+// RegisterNushellSupport registers the runtime support for nushell.
 func RegisterNushellSupport() {
-	RegisterExternalScanner("nushell", NushellExternalScanner{})
+	nushellRuntimeOnce.Do(func() {
+		registerNushellScanner()
+		registerNushellLexExact()
+		registerNushellExternalLexStates()
+		RegisterExternalScanner("nushell", NushellExternalScanner{})
+	})
 }

@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterCssSupport registers the scanner support for css.
+import "sync"
+
+var cssRuntimeOnce sync.Once
+
+// RegisterCssSupport registers the runtime support for css.
 func RegisterCssSupport() {
-	RegisterExternalScanner("css", CssExternalScanner{})
+	cssRuntimeOnce.Do(func() {
+		registerCssScanner()
+		registerCssLexExact()
+		registerCssExternalLexStates()
+		RegisterExternalScanner("css", CssExternalScanner{})
+	})
 }

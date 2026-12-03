@@ -13,6 +13,6 @@ var beancountExternalLexStates = [][]bool{
 	/* 3 */ {true, true, false},
 }
 
-func init() {
+func registerBeancountExternalLexStates() {
 	RegisterExternalLexStates("beancount", beancountExternalLexStates)
 }

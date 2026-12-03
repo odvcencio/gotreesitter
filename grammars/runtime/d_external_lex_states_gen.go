@@ -17,6 +17,6 @@ var dExternalLexStates = [][]bool{
 	/* 7 */ {true, false, false, false, false, false, true, false},
 }
 
-func init() {
+func registerDExternalLexStates() {
 	RegisterExternalLexStates("d", dExternalLexStates)
 }

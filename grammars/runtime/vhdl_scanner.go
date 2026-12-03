@@ -578,7 +578,7 @@ var vhdlExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerVhdlScanner() {
 	RegisterExternalScannerSpec(vhdlExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls)
 	// on safe-state runs: the pinned C scanner copies length bytes unconditionally

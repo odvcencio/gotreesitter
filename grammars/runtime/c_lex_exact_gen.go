@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/c.lexx
 var cLexExact []byte
 
-func init() {
+func registerCLexExact() {
 	lexexact.Register(lexexact.MustHash("db0123b46b06dbfdb139e834dff30ceca3b8df123aac39865813a596eb819ef9"), cLexExact)
 }

@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/cuda.lexx
 var cudaLexExact []byte
 
-func init() {
+func registerCudaLexExact() {
 	lexexact.Register(lexexact.MustHash("cb0b32a7d19d8b02c644b112d1aa0faea00b85d34f268dfadb906cadb665bfc0"), cudaLexExact)
 }

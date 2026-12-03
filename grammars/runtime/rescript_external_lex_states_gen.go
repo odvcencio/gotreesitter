@@ -20,6 +20,6 @@ var rescriptExternalLexStates = [][]bool{
 	/* 10 */ {false, true, false, false, true, false, false, false, false, false, true, true},
 }
 
-func init() {
+func registerRescriptExternalLexStates() {
 	RegisterExternalLexStates("rescript", rescriptExternalLexStates)
 }

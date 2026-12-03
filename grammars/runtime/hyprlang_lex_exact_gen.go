@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/hyprlang.lexx
 var hyprlangLexExact []byte
 
-func init() {
+func registerHyprlangLexExact() {
 	lexexact.Register(lexexact.MustHash("7611588bc134c28dbd1c29411bb44628ce864c21b4c4d77891f5bd5c80d646c9"), hyprlangLexExact)
 }

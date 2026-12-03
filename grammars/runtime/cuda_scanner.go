@@ -54,7 +54,7 @@ var cudaExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerCudaScanner() {
 	RegisterExternalScannerSpec(cudaExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls)
 	// on safe-state runs: the pinned C scanner asserts on non-multiple-of-4 lengths

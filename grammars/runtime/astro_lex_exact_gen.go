@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/astro.lexx
 var astroLexExact []byte
 
-func init() {
+func registerAstroLexExact() {
 	lexexact.Register(lexexact.MustHash("c19af0aa1dc3a41de06802c3e653735e333970bd1c91716514ea2dc622261d6d"), astroLexExact)
 }

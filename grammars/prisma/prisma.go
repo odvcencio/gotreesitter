@@ -13,7 +13,10 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "bb7b343b147928e1fbb39c7a4be64e5e7d6f471b07b2cf14dcdfb615dc666418"
 
-func init() { ; grammarruntime.RegisterBlob("prisma", grammarblobs.Prisma) }
+func init() {
+	grammarruntime.RegisterPrismaSupport()
+	grammarruntime.RegisterBlob("prisma", grammarblobs.Prisma)
+}
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("prisma.bin") }

@@ -61,7 +61,7 @@ var moveExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerMoveScanner() {
 	RegisterExternalScannerSpec(moveExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
 	scanmode.RegisterScanner(MoveExternalScanner{}, nil, func(v any) (any, []byte, bool) {

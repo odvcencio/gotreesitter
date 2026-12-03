@@ -61,7 +61,7 @@ var cairoExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerCairoScanner() {
 	RegisterExternalScannerSpec(cairoExternalScannerSpec)
 	scanmode.RegisterScanner(CairoExternalScanner{}, (*cairoState)(nil), func(v any) (any, []byte, bool) {
 		s := v.(CairoExternalScanner)

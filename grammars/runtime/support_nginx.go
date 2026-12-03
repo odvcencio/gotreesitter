@@ -2,7 +2,15 @@
 
 package grammarruntime
 
-// RegisterNginxSupport registers the scanner support for nginx.
+import "sync"
+
+var nginxRuntimeOnce sync.Once
+
+// RegisterNginxSupport registers the runtime support for nginx.
 func RegisterNginxSupport() {
-	RegisterExternalScanner("nginx", NginxExternalScanner{})
+	nginxRuntimeOnce.Do(func() {
+		registerNginxScanner()
+		registerNginxLexExact()
+		RegisterExternalScanner("nginx", NginxExternalScanner{})
+	})
 }

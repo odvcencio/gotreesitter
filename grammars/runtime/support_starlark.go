@@ -2,7 +2,17 @@
 
 package grammarruntime
 
-// RegisterStarlarkSupport registers the scanner support for starlark.
+import "sync"
+
+var starlarkRuntimeOnce sync.Once
+
+// RegisterStarlarkSupport registers the runtime support for starlark.
 func RegisterStarlarkSupport() {
-	RegisterExternalScanner("starlark", StarlarkExternalScanner{})
+	starlarkRuntimeOnce.Do(func() {
+		registerStarlarkScannerSpec()
+		registerStarlarkScanMode()
+		registerStarlarkLexExact()
+		registerStarlarkExternalLexStates()
+		RegisterExternalScanner("starlark", StarlarkExternalScanner{})
+	})
 }

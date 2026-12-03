@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/wolfram.lexx
 var wolframLexExact []byte
 
-func init() {
+func registerWolframLexExact() {
 	lexexact.Register(lexexact.MustHash("eee8477edd7851ddb6e0deaf21372a030623feb720238f73b73870d3174bf671"), wolframLexExact)
 }

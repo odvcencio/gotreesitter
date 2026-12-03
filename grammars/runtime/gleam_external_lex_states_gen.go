@@ -13,6 +13,6 @@ var gleamExternalLexStates = [][]bool{
 	/* 3 */ {false, true},
 }
 
-func init() {
+func registerGleamExternalLexStates() {
 	RegisterExternalLexStates("gleam", gleamExternalLexStates)
 }

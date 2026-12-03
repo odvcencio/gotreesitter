@@ -2,7 +2,15 @@
 
 package grammarruntime
 
-// RegisterJavascriptSupport registers the scanner support for javascript.
+import "sync"
+
+var javascriptRuntimeOnce sync.Once
+
+// RegisterJavascriptSupport registers the runtime support for javascript.
 func RegisterJavascriptSupport() {
-	RegisterExternalScanner("javascript", JavaScriptExternalScanner{})
+	javascriptRuntimeOnce.Do(func() {
+		registerJavascriptScanner()
+		registerJavascriptExternalLexStates()
+		RegisterExternalScanner("javascript", JavaScriptExternalScanner{})
+	})
 }

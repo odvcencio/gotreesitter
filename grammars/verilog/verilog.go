@@ -13,7 +13,10 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "7922ae72cf986543dd5d782d6971652cc3821804d899f699e9a9fbd71a271fb9"
 
-func init() { ; grammarruntime.RegisterBlob("verilog", grammarblobs.Verilog) }
+func init() {
+	grammarruntime.RegisterVerilogSupport()
+	grammarruntime.RegisterBlob("verilog", grammarblobs.Verilog)
+}
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("verilog.bin") }

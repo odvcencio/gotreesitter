@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/tcl.lexx
 var tclLexExact []byte
 
-func init() {
+func registerTclLexExact() {
 	lexexact.Register(lexexact.MustHash("069f3a69ab7be6e205fddb949e8cfd17eb6a2d776d29121dd73b8869067fad4e"), tclLexExact)
 }

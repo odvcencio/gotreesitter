@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/kotlin.lexx
 var kotlinLexExact []byte
 
-func init() {
+func registerKotlinLexExact() {
 	lexexact.Register(lexexact.MustHash("8c618126dbd4ed6cdda93b922e574cef500a8d5c9a250d3fc1a345c15b4c7f89"), kotlinLexExact)
 }

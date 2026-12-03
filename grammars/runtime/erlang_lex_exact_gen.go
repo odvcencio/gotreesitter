@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/erlang.lexx
 var erlangLexExact []byte
 
-func init() {
+func registerErlangLexExact() {
 	lexexact.Register(lexexact.MustHash("aa63243bd946d324bfb335d84c162cbaf8cc9922feef71de17296a18186ecedf"), erlangLexExact)
 }

@@ -91,7 +91,7 @@ var tsExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerTypescriptScanner() {
 	RegisterExternalScannerSpec(tsExternalScannerSpec)
 }
 

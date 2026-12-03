@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterGleamSupport registers the scanner support for gleam.
+import "sync"
+
+var gleamRuntimeOnce sync.Once
+
+// RegisterGleamSupport registers the runtime support for gleam.
 func RegisterGleamSupport() {
-	RegisterExternalScanner("gleam", GleamExternalScanner{})
+	gleamRuntimeOnce.Do(func() {
+		registerGleamScanner()
+		registerGleamLexExact()
+		registerGleamExternalLexStates()
+		RegisterExternalScanner("gleam", GleamExternalScanner{})
+	})
 }

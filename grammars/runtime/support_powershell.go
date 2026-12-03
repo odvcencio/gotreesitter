@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterPowershellSupport registers the scanner support for powershell.
+import "sync"
+
+var powershellRuntimeOnce sync.Once
+
+// RegisterPowershellSupport registers the runtime support for powershell.
 func RegisterPowershellSupport() {
-	RegisterExternalScanner("powershell", PowershellExternalScanner{})
+	powershellRuntimeOnce.Do(func() {
+		registerPowershellScanner()
+		registerPowershellLexExact()
+		registerPowershellExternalLexStates()
+		RegisterExternalScanner("powershell", PowershellExternalScanner{})
+	})
 }

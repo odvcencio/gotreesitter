@@ -13,7 +13,7 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "db0123b46b06dbfdb139e834dff30ceca3b8df123aac39865813a596eb819ef9"
 
-func init() { ; grammarruntime.RegisterBlob("c", grammarblobs.C) }
+func init() { grammarruntime.RegisterCSupport(); grammarruntime.RegisterBlob("c", grammarblobs.C) }
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("c.bin") }

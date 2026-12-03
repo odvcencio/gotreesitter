@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/java.lexx
 var javaLexExact []byte
 
-func init() {
+func registerJavaLexExact() {
 	lexexact.Register(lexexact.MustHash("530c7257b13e1ce356edd251cac347b5e41f04f74343473c72f43bf1177ffa9c"), javaLexExact)
 }

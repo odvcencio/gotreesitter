@@ -57,7 +57,7 @@ var foamExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerFoamScanner() {
 	RegisterExternalScannerSpec(foamExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
 	scanmode.RegisterScanner(FoamExternalScanner{}, nil, func(v any) (any, []byte, bool) {

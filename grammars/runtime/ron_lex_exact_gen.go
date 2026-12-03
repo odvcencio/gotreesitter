@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/ron.lexx
 var ronLexExact []byte
 
-func init() {
+func registerRonLexExact() {
 	lexexact.Register(lexexact.MustHash("5854023c6d90c85630eb86508718433d9bea12932e25a7b1edc12bbe9c2f598a"), ronLexExact)
 }

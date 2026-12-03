@@ -213,6 +213,6 @@ var scalaExternalLexStates = [][]bool{
 	/* 203 */ {false, false, false, false, false, false, false, false, false, false, false, false, false, false, true, false, false, false, false, false, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false},
 }
 
-func init() {
+func registerScalaExternalLexStates() {
 	RegisterExternalLexStates("scala", scalaExternalLexStates)
 }

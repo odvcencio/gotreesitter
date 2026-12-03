@@ -2,7 +2,15 @@
 
 package grammarruntime
 
-// RegisterNickelSupport registers the scanner support for nickel.
+import "sync"
+
+var nickelRuntimeOnce sync.Once
+
+// RegisterNickelSupport registers the runtime support for nickel.
 func RegisterNickelSupport() {
-	RegisterExternalScanner("nickel", NickelExternalScanner{})
+	nickelRuntimeOnce.Do(func() {
+		registerNickelScanner()
+		registerNickelExternalLexStates()
+		RegisterExternalScanner("nickel", NickelExternalScanner{})
+	})
 }

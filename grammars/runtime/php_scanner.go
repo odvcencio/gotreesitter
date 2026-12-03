@@ -87,7 +87,7 @@ var phpExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerPhpScanner() {
 	RegisterExternalScannerSpec(phpExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls):
 	// 0 differences on real saved states. The pinned C scanner asserts on every

@@ -21,6 +21,6 @@ func RegisterNimSupport() {
 		registerNimScanner()
 		registerNimLexExact()
 		registerNimExternalLexStates()
+		RegisterExternalScanner("nim", NimExternalScanner{})
 	})
-	RegisterExternalScanner("nim", NimExternalScanner{})
 }

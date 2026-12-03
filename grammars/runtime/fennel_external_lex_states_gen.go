@@ -17,6 +17,6 @@ var fennelExternalLexStates = [][]bool{
 	/* 7 */ {false, false, false, false, false, false, true, false, false},
 }
 
-func init() {
+func registerFennelExternalLexStates() {
 	RegisterExternalLexStates("fennel", fennelExternalLexStates)
 }

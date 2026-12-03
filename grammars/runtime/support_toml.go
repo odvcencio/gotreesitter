@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterTomlSupport registers the scanner support for toml.
+import "sync"
+
+var tomlRuntimeOnce sync.Once
+
+// RegisterTomlSupport registers the runtime support for toml.
 func RegisterTomlSupport() {
-	RegisterExternalScanner("toml", TomlExternalScanner{})
+	tomlRuntimeOnce.Do(func() {
+		registerTomlScanner()
+		registerTomlLexExact()
+		registerTomlExternalLexStates()
+		RegisterExternalScanner("toml", TomlExternalScanner{})
+	})
 }

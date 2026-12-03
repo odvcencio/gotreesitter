@@ -21,6 +21,6 @@ var vueExternalLexStates = [][]bool{
 	/* 11 */ {false, false, false, true, false, false, false, false, true, false, false, false},
 }
 
-func init() {
+func registerVueExternalLexStates() {
 	RegisterExternalLexStates("vue", vueExternalLexStates)
 }

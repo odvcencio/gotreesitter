@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/brightscript.lexx
 var brightscriptLexExact []byte
 
-func init() {
+func registerBrightscriptLexExact() {
 	lexexact.Register(lexexact.MustHash("9101175950338d18e15200d1cf3d5576e2462e0c28e6d06e86b58ab52e70b4bc"), brightscriptLexExact)
 }

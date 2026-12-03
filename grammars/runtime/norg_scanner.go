@@ -416,7 +416,7 @@ var norgExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerNorgScanner() {
 	RegisterExternalScannerSpec(norgExternalScannerSpec)
 	// C-faithful port of tree-sitter-norg d89d95af src/scanner.cc.
 	scanmode.RegisterScanner(NorgExternalScanner{}, (*norgState)(nil), func(v any) (any, []byte, bool) {

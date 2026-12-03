@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/csv.lexx
 var csvLexExact []byte
 
-func init() {
+func registerCsvLexExact() {
 	lexexact.Register(lexexact.MustHash("53912a51bae53b1470e19e8f8e9401e0b0dbde58cd0e83baf2d0105a2ba50bbd"), csvLexExact)
 }

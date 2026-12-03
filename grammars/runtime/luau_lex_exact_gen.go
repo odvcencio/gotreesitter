@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/luau.lexx
 var luauLexExact []byte
 
-func init() {
+func registerLuauLexExact() {
 	lexexact.Register(lexexact.MustHash("98e202c73620023150042172a81b90c40a27811a8af9ba83e376f1ce3440f24a"), luauLexExact)
 }

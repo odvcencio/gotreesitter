@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/cue.lexx
 var cueLexExact []byte
 
-func init() {
+func registerCueLexExact() {
 	lexexact.Register(lexexact.MustHash("3ff52c09bc788d87116ec56070c4733829513c3d3beadc9028ea4ef7b1d3609a"), cueLexExact)
 }

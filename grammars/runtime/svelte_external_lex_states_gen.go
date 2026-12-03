@@ -28,6 +28,6 @@ var svelteExternalLexStates = [][]bool{
 	/* 18 */ {false, false, false, false, true, false, false, false, true, false, false, false, false, false, false, false},
 }
 
-func init() {
+func registerSvelteExternalLexStates() {
 	RegisterExternalLexStates("svelte", svelteExternalLexStates)
 }

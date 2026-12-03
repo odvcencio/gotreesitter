@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterAngularSupport registers the scanner support for angular.
+import "sync"
+
+var angularRuntimeOnce sync.Once
+
+// RegisterAngularSupport registers the runtime support for angular.
 func RegisterAngularSupport() {
-	RegisterExternalScanner("angular", AngularExternalScanner{})
+	angularRuntimeOnce.Do(func() {
+		registerAngularScanner()
+		registerAngularLexExact()
+		registerAngularExternalLexStates()
+		RegisterExternalScanner("angular", AngularExternalScanner{})
+	})
 }

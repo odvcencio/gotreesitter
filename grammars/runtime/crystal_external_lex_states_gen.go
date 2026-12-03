@@ -133,6 +133,6 @@ var crystalExternalLexStates = [][]bool{
 	/* 123 */ {false, true, false, false, false, false, false, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, true, false, false, false, false, false, false},
 }
 
-func init() {
+func registerCrystalExternalLexStates() {
 	RegisterExternalLexStates("crystal", crystalExternalLexStates)
 }

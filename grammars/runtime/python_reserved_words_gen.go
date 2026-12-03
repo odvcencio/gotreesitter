@@ -69,7 +69,7 @@ var pythonReservedWordsSymbolNames = map[gotreesitter.Symbol]string{
 	98: "none",
 }
 
-func init() {
+func registerPythonReservedWords() {
 	RegisterReservedWords("python", ReservedWordTable{
 		MaxSetSize:  35,
 		Words:       pythonReservedWords,

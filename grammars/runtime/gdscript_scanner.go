@@ -93,7 +93,7 @@ var gdsExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerGdscriptScanner() {
 	RegisterExternalScannerSpec(gdsExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
 	scanmode.RegisterScanner(GdscriptExternalScanner{}, (*gdscriptState)(nil), func(v any) (any, []byte, bool) {

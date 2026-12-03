@@ -13,6 +13,6 @@ var bicepExternalLexStates = [][]bool{
 	/* 3 */ {false, true},
 }
 
-func init() {
+func registerBicepExternalLexStates() {
 	RegisterExternalLexStates("bicep", bicepExternalLexStates)
 }

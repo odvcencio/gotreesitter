@@ -2,9 +2,17 @@
 
 package grammarruntime
 
-// RegisterPythonSupport registers the scanner support for python.
-// python_external_lex_states_gen.go registers the lex states in its own
-// init, which is the shape cmd/ts2go emits for every other grammar.
+import "sync"
+
+var pythonRuntimeOnce sync.Once
+
+// RegisterPythonSupport registers the runtime support for python.
 func RegisterPythonSupport() {
-	RegisterExternalScanner("python", PythonExternalScanner{})
+	pythonRuntimeOnce.Do(func() {
+		registerPythonScanner()
+		registerPythonLexExact()
+		registerPythonExternalLexStates()
+		registerPythonReservedWords()
+		RegisterExternalScanner("python", PythonExternalScanner{})
+	})
 }

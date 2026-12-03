@@ -73,7 +73,7 @@ var tomlExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerTomlScanner() {
 	RegisterExternalScannerSpec(tomlExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
 	scanmode.RegisterScanner(TomlExternalScanner{}, nil, func(v any) (any, []byte, bool) {

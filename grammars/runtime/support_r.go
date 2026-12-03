@@ -2,7 +2,16 @@
 
 package grammarruntime
 
-// RegisterRSupport registers the scanner support for r.
+import "sync"
+
+var rRuntimeOnce sync.Once
+
+// RegisterRSupport registers the runtime support for r.
 func RegisterRSupport() {
-	RegisterExternalScanner("r", RExternalScanner{})
+	rRuntimeOnce.Do(func() {
+		registerRScanner()
+		registerRLexExact()
+		registerRExternalLexStates()
+		RegisterExternalScanner("r", RExternalScanner{})
+	})
 }

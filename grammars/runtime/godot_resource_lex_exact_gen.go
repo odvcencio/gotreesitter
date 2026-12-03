@@ -16,6 +16,6 @@ import (
 //go:embed lex_exact/godot_resource.lexx
 var godotResourceLexExact []byte
 
-func init() {
+func registerGodotResourceLexExact() {
 	lexexact.Register(lexexact.MustHash("3bb94b65533fc283b797a0eebea7f6918d89526b997c95247826b14ff7ddb01d"), godotResourceLexExact)
 }

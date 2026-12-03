@@ -13,6 +13,6 @@ var cssExternalLexStates = [][]bool{
 	/* 3 */ {true, true, false},
 }
 
-func init() {
+func registerCssExternalLexStates() {
 	RegisterExternalLexStates("css", cssExternalLexStates)
 }

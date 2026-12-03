@@ -81,7 +81,7 @@ var kotlinExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerKotlinScanner() {
 	RegisterExternalScannerSpec(kotlinExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
 	scanmode.RegisterScanner(KotlinExternalScanner{}, (*kotlinScannerState)(nil), func(v any) (any, []byte, bool) {

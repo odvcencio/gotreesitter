@@ -44,7 +44,7 @@ var wolframExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerWolframScanner() {
 	RegisterExternalScannerSpec(wolframExternalScannerSpec)
 	// Checked against the pinned C++ scanner (cgo_harness scandiff); stateless, no mode.
 	scanmode.RegisterScanner(WolframExternalScanner{}, nil, func(v any) (any, []byte, bool) {

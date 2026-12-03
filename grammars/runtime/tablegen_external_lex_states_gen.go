@@ -11,6 +11,6 @@ var tablegenExternalLexStates = [][]bool{
 	/* 1 */ {true},
 }
 
-func init() {
+func registerTablegenExternalLexStates() {
 	RegisterExternalLexStates("tablegen", tablegenExternalLexStates)
 }

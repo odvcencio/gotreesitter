@@ -57,7 +57,7 @@ var nginxExternalScannerSpec = ExternalScannerSpec{
 	},
 }
 
-func init() {
+func registerNginxScanner() {
 	RegisterExternalScannerSpec(nginxExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
 	scanmode.RegisterScanner(NginxExternalScanner{}, (*nginxScannerState)(nil), func(v any) (any, []byte, bool) {
