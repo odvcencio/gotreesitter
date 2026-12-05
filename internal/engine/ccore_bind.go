@@ -1,12 +1,12 @@
 package engine
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"hash"
 	"io"
 	"math"
 	"math/bits"
@@ -634,13 +634,13 @@ func init() {
 }
 
 type cfgW struct {
-	h   hash.Hash
+	out *bufio.Writer
 	buf [8]byte
 }
 
 func (w *cfgW) u(v uint64) {
 	binary.LittleEndian.PutUint64(w.buf[:], v)
-	w.h.Write(w.buf[:])
+	w.out.Write(w.buf[:])
 }
 func (w *cfgW) b(v bool) {
 	if v {
@@ -649,7 +649,10 @@ func (w *cfgW) b(v bool) {
 		w.u(0)
 	}
 }
-func (w *cfgW) s(v string)   { w.u(uint64(len(v))); w.h.Write([]byte(v)) }
+func (w *cfgW) s(v string) {
+	w.u(uint64(len(v)))
+	w.out.WriteString(v)
+}
 func (w *cfgW) tag(v string) { w.s(v) }
 
 // ccoreConfigHash hashes the language tables and the registered scanner chain.
@@ -659,7 +662,9 @@ func ccoreConfigHash(l *Language) ([32]byte, error) {
 }
 
 func ccoreConfigHashWithTables(l *Language, t *ccore.Tables) ([32]byte, error) {
-	w := &cfgW{h: sha256.New()}
+	digest := sha256.New()
+	// Batch writes to SHA-256 while preserving the certificate byte stream.
+	w := &cfgW{out: bufio.NewWriter(digest)}
 	w.tag("counts")
 	layoutFallback, hasLayoutFallback := l.layoutFallbackLexState()
 	for _, v := range []uint32{l.symbolCount(), l.tokenCount(), l.externalTokenCount(), l.stateCount(), l.largeStateCount(), l.fieldCount(), l.productionIDCount(), uint32(l.initialState()), uint32(l.keywordCaptureToken()), uint32(l.maxReservedWordSetSize()), uint32(layoutFallback)} {
@@ -853,9 +858,10 @@ func ccoreConfigHashWithTables(l *Language, t *ccore.Tables) ([32]byte, error) {
 	}
 	w.s(scannerType)
 	w.u(uint64(len(key)))
-	w.h.Write(key)
+	w.out.Write(key)
+	w.out.Flush()
 	var sum [32]byte
-	copy(sum[:], w.h.Sum(nil))
+	copy(sum[:], digest.Sum(nil))
 	return sum, nil
 }
 

@@ -1,7 +1,8 @@
 package query
 
 import (
-	"hash/fnv"
+	"encoding/binary"
+	"hash/maphash"
 	"slices"
 	"sort"
 	"sync"
@@ -548,42 +549,34 @@ func derivePrimaryStateIDs(l *Language, stateCount uint32) []uint32 {
 		reds[st] = rlist
 	}
 
+	seed := maphash.MakeSeed()
+	var signature []byte
+	// Link colliding representatives by state ID to reuse storage across rounds.
+	byHash := make(map[uint64]int)
+	nextRepresentative := make([]int, n)
 	prevGroups := 1
 	for iter := 0; iter < 64; iter++ {
-		byHash := make(map[uint64][]int, prevGroups*2)
+		clear(byHash)
 		numGroups := 0
 		for st := 1; st < n; st++ {
-			h := fnv.New64a()
-			var buf [8]byte
+			// The reduce count separates the two lists of packed records.
+			signature = binary.LittleEndian.AppendUint64(signature[:0], uint64(len(reds[st])))
 			for _, r := range reds[st] {
-				buf[0] = byte(r)
-				buf[1] = byte(r >> 8)
-				buf[2] = byte(r >> 16)
-				buf[3] = byte(r >> 24)
-				buf[4] = byte(r >> 32)
-				buf[5] = byte(r >> 40)
-				buf[6] = byte(r >> 48)
-				buf[7] = byte(r >> 56)
-				h.Write(buf[:])
+				signature = binary.LittleEndian.AppendUint64(signature, r)
 			}
-			h.Write([]byte{0xFF})
 			for _, e := range edges[st] {
 				v := e.val
 				if (e.kind == 0 || e.kind == 2) && int(v) < n {
 					v = class[v]
 				}
-				buf[0] = byte(e.sym)
-				buf[1] = byte(e.sym >> 8)
-				buf[2] = e.kind
-				buf[3] = byte(v)
-				buf[4] = byte(v >> 8)
-				buf[5] = byte(v >> 16)
-				buf[6] = byte(v >> 24)
-				h.Write(buf[:7])
+				packed := uint64(e.sym) | uint64(e.kind)<<16 | uint64(v)<<24
+				signature = binary.LittleEndian.AppendUint64(signature, packed)
 			}
-			hv := h.Sum64()
-			matched := -1
-			for _, rep := range byHash[hv] {
+			// A hash match only selects representatives to compare exactly.
+			hv := maphash.Bytes(seed, signature)
+			head := byHash[hv]
+			matched := 0
+			for rep := head; rep != 0; rep = nextRepresentative[rep] {
 				if len(reds[rep]) != len(reds[st]) || len(edges[rep]) != len(edges[st]) {
 					continue
 				}
@@ -616,15 +609,16 @@ func derivePrimaryStateIDs(l *Language, stateCount uint32) []uint32 {
 					break
 				}
 			}
-			if matched >= 0 {
+			if matched != 0 {
 				nextClass[st] = nextClass[matched]
 			} else {
 				numGroups++
 				nextClass[st] = uint32(st)
-				byHash[hv] = append(byHash[hv], st)
+				nextRepresentative[st] = head
+				byHash[hv] = st
 			}
 		}
-		copy(class, nextClass)
+		class, nextClass = nextClass, class
 		if numGroups == prevGroups {
 			break
 		}
