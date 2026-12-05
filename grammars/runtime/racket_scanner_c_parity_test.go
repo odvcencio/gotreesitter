@@ -25,6 +25,9 @@ func TestRacketHereStringEndMatchesC(t *testing.T) {
 		{"first character differs", "END\nbody\nX", false, 0},
 		{"empty terminator, empty line", "\nbody\n\n", true, 6},
 		{"line with a zero low byte equals the empty line", "\nbody\nĀ", true, 8},
+		{"empty input", "", false, 0},
+		{"terminator without newline", "END", false, 0},
+		{"different third byte", "\U0001f601\n\U0002f601", false, 0},
 	}
 	for _, c := range cases {
 		got := portScan(scanner, scanner.Create(), c.src, valid)
@@ -47,4 +50,6 @@ func TestRacketHereStringRawBytesLikeC(t *testing.T) {
 	portWantScan(t, "NUL is a character", portScan(scanner, scanner.Create(), "A\x00B\nA", valid), true, sym, 5)
 	// A literal U+FFFD is not a decode error: its bytes hold zero, so the lines match.
 	portWantScan(t, "literal U+FFFD", portScan(scanner, scanner.Create(), "\xef\xbf\xbdA\n\xef\xbf\xbdB", valid), true, sym, 9)
+	portWantScan(t, "different number of decode errors", portScan(scanner, scanner.Create(), "\xff\xffA\n\xffA", valid), false, sym, 0)
+	portWantScan(t, "identical malformed prefix and zero low byte", portScan(scanner, scanner.Create(), "\xff\xffĀ\n\xff\xff\x00", valid), true, sym, 8)
 }
