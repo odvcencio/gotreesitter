@@ -3,13 +3,13 @@ package engine
 import "strings"
 
 // appendInjectedRanges adds the highlights of every injected tree to tiers.
-func (h *Highlighter) appendInjectedRanges(tree *Tree, source []byte, tiers *highlightTiers) {
+func (h *Highlighter) appendInjectedRanges(tree *Tree, source []byte, tiers *highlightTiers, strict bool) error {
 	if h == nil || tree == nil || h.injectionQuery == nil || h.injectionResolver == nil || len(source) == 0 {
-		return
+		return nil
 	}
 	root := tree.RootNode()
 	if root == nil {
-		return
+		return nil
 	}
 
 	cursor := h.injectionQuery.Exec(root, h.lang, source)
@@ -23,9 +23,13 @@ func (h *Highlighter) appendInjectedRanges(tree *Tree, source []byte, tiers *hig
 		if !ok {
 			continue
 		}
-		layer := h.collectInjectedHighlightRanges(ctx)
+		layer, err := h.collectInjectedHighlightRanges(ctx, strict)
+		if err != nil {
+			return err
+		}
 		tiers.merge(&layer, ctx.start, h.query.PatternCount())
 	}
+	return nil
 }
 
 type injectionMatchCaptures struct {
@@ -109,27 +113,24 @@ func injectedHighlightCacheKey(lang *Language, fallback string) string {
 	return fallback
 }
 
-func (h *Highlighter) collectInjectedHighlightRanges(ctx injectedHighlightContext) highlightTiers {
-	childTree, err := h.parseInjectedTree(ctx.lang, ctx.tokenSourceFactory, ctx.source)
-	if err != nil || childTree == nil || childTree.RootNode() == nil {
-		if childTree != nil {
-			childTree.Release()
-		}
-		return highlightTiers{}
+func (h *Highlighter) collectInjectedHighlightRanges(ctx injectedHighlightContext, strict bool) (highlightTiers, error) {
+	childTree, err := h.parseHighlightInjection(ctx, ctx.source, strict)
+	if childTree == nil {
+		return highlightTiers{}, err
 	}
 	defer childTree.Release()
 
 	childQuery, ok := h.childHighlightQuery(ctx.cacheKey, ctx.querySource, ctx.lang)
 	if !ok {
-		return highlightTiers{}
+		return highlightTiers{}, nil
 	}
 	layer := collectHighlightTiers(childQuery, childTree)
 	if layer.empty() {
 		if wrap, ok := lookupHighlightFragmentWrapper(ctx.cacheKey); ok {
-			layer = h.collectWrappedHighlightRanges(ctx, childQuery, wrap.prefix, wrap.suffix)
+			return h.collectWrappedHighlightRanges(ctx, childQuery, wrap.prefix, wrap.suffix, strict)
 		}
 	}
-	return layer
+	return layer, nil
 }
 
 func (h *Highlighter) childHighlightQuery(cacheKey string, querySource string, lang *Language) (*Query, bool) {
@@ -149,25 +150,37 @@ func (h *Highlighter) childHighlightQuery(cacheKey string, querySource string, l
 	return childQuery, true
 }
 
-func (h *Highlighter) collectWrappedHighlightRanges(ctx injectedHighlightContext, childQuery *Query, prefix, suffix string) highlightTiers {
+func (h *Highlighter) collectWrappedHighlightRanges(ctx injectedHighlightContext, childQuery *Query, prefix, suffix string, strict bool) (highlightTiers, error) {
 	wrapped := make([]byte, 0, len(prefix)+len(ctx.source)+len(suffix))
 	wrapped = append(wrapped, []byte(prefix)...)
 	wrapped = append(wrapped, ctx.source...)
 	wrapped = append(wrapped, []byte(suffix)...)
 
-	wrappedTree, wrappedErr := h.parseInjectedTree(ctx.lang, ctx.tokenSourceFactory, wrapped)
-	if wrappedErr != nil || wrappedTree == nil || wrappedTree.RootNode() == nil {
-		if wrappedTree != nil {
-			wrappedTree.Release()
-		}
-		return highlightTiers{}
+	wrappedTree, err := h.parseHighlightInjection(ctx, wrapped, strict)
+	if wrappedTree == nil {
+		return highlightTiers{}, err
 	}
 	defer wrappedTree.Release()
 
 	offset := uint32(len(prefix))
 	layer := collectHighlightTiers(childQuery, wrappedTree)
 	layer.clip(offset, offset+uint32(len(ctx.source)))
-	return layer
+	return layer, nil
+}
+
+func (h *Highlighter) parseHighlightInjection(ctx injectedHighlightContext, source []byte, strict bool) (*Tree, error) {
+	tree, err := h.parseInjectedTree(ctx.lang, ctx.tokenSourceFactory, source)
+	if strict && err == nil {
+		err = parseStoppedEarlyError(tree)
+	}
+	if err != nil || tree.RootNode() == nil {
+		tree.Release()
+		if strict {
+			return nil, err
+		}
+		return nil, nil
+	}
+	return tree, nil
 }
 
 func (h *Highlighter) parseInjectedTree(lang *Language, tokenSourceFactory func(source []byte) TokenSource, source []byte) (*Tree, error) {

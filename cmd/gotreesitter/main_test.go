@@ -91,6 +91,158 @@ func TestQuery(t *testing.T) {
 	}
 }
 
+func TestQueryEarlyParseStop(t *testing.T) {
+	t.Setenv("GOT_PARSE_MEMORY_BUDGET_MB", "1")
+	source := strings.Repeat("value = 1\n", 1024)
+	code, stdout, stderr := runCLI(t, source, "query", "-json", "-l", "python", "-q", "(identifier) @name", "-")
+	if code != 1 || stdout != "" || !strings.Contains(stderr, "parse stopped early (memory_budget)") {
+		t.Fatalf("query with 1 MiB budget = %d, stdout %q, stderr %q; want exit 1 and a memory-budget diagnostic", code, stdout, stderr)
+	}
+}
+
+func TestQueryBatchMatchesSingleDocuments(t *testing.T) {
+	pattern := "(function_declaration name: (identifier) @name)"
+	sources := []string{goSrc, "package main\n// café\nfunc later() {}\n", "package main\n"}
+	var input strings.Builder
+	for _, source := range sources {
+		encoded, err := json.Marshal(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		input.Write(encoded)
+		input.WriteByte('\n')
+	}
+	code, out, errOut := runCLI(t, input.String(), "query", "-batch", "-l", "go", "-q", pattern)
+	if code != 0 || errOut != "" {
+		t.Fatalf("batch = %d, stderr %q", code, errOut)
+	}
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	if len(lines) != len(sources) {
+		t.Fatalf("batch returned %d results for %d documents", len(lines), len(sources))
+	}
+	for i, source := range sources {
+		code, single, errOut := runCLI(t, source, "query", "-json", "-l", "go", "-q", pattern, "-")
+		var compact bytes.Buffer
+		if err := json.Compact(&compact, []byte(single)); err != nil || code != 0 || compact.String() != lines[i] {
+			t.Fatalf("document %d differs from single query: %s (exit %d, stderr %q, compact error %v)", i+1, lines[i], code, errOut, err)
+		}
+	}
+}
+
+func TestQueryBatchStopsOnIncompleteDocument(t *testing.T) {
+	t.Setenv("GOT_PARSE_MEMORY_BUDGET_MB", "1")
+	first, _ := json.Marshal("first = 1\n")
+	large, _ := json.Marshal(strings.Repeat("value = 1\n", 1024))
+	input := string(first) + "\n" + string(large) + "\n" + string(first) + "\n"
+	code, out, errOut := runCLI(t, input, "query", "-batch", "-l", "python", "-q", "(identifier) @name")
+	if code != 1 || strings.Count(out, "\n") != 1 || !strings.Contains(out, "first") ||
+		!strings.Contains(errOut, "document 2: parse stopped early (memory_budget)") {
+		t.Fatalf("batch = %d, stdout %q, stderr %q; want only the first document's results", code, out, errOut)
+	}
+}
+
+func TestQueryBatchProtocolV1(t *testing.T) {
+	args := []string{"query", "-batch", "-batch-version", "1", "-l", "kotlin", "-q",
+		"(function_declaration (simple_identifier) @name)"}
+	first := `"// café\nfun answer() = 42\n"`
+	firstResult := `[{"pattern":0,"captures":[{"name":"name","type":"simple_identifier","start":"2:5","end":"2:11","start_byte":13,"end_byte":19,"text":"answer"}]}]` + "\n"
+	lastResult := `[{"pattern":0,"captures":[{"name":"name","type":"simple_identifier","start":"1:5","end":"1:10","start_byte":4,"end_byte":9,"text":"omega"}]}]` + "\n"
+	input := first + "\n" + `""` + "\n" + `"fun omega() = 42"`
+	code, out, errOut := runCLI(t, input, args...)
+	if code != 0 || errOut != "" || out != firstResult+"null\n"+lastResult {
+		t.Fatalf("batch v1 = %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if code, out, errOut := runCLI(t, "", args...); code != 0 || out != "" || errOut != "" {
+		t.Fatalf("empty batch = %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	for _, request := range []string{`null`, `{"source":"value"}`, `"unterminated`} {
+		code, out, errOut := runCLI(t, first+"\n"+request, args...)
+		if code != 2 || out != firstResult || !strings.Contains(errOut, "document 2:") {
+			t.Fatalf("malformed request %q = %d, stdout %q, stderr %q", request, code, out, errOut)
+		}
+	}
+	args[3] = "2"
+	if code, out, errOut := runCLI(t, first, args...); code != 2 || out != "" ||
+		!strings.Contains(errOut, "unsupported batch protocol version 2") {
+		t.Fatalf("unsupported version = %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
+
+func TestCommandsRejectEarlyParseStop(t *testing.T) {
+	t.Setenv("GOT_PARSE_MEMORY_BUDGET_MB", "1")
+	source := strings.Repeat("value = 1\n", 1024)
+	file := writeFile(t, "subject.py", source)
+	for _, args := range [][]string{
+		{"highlight", "-json", file},
+		{"tags", "-json", file},
+		{"outline", "-json", file},
+		{"grep", "value = 1", file},
+		{"grep", "-r", "value = 2", "value = 1", file},
+		{"grep", "-w", "-r", "value = 2", "value = 1", file},
+	} {
+		code, out, errOut := runCLI(t, "", args...)
+		if code != 1 || out != "" || !strings.Contains(errOut, "parse stopped") ||
+			!strings.Contains(errOut, "memory_budget") {
+			t.Errorf("%v = exit %d, %d stdout bytes, stderr %q; want exit 1 and a memory-budget diagnostic", args, code, len(out), errOut)
+		}
+	}
+	if data, err := os.ReadFile(file); err != nil || string(data) != source {
+		t.Fatalf("grep -w changed stopped input: %v", err)
+	}
+	code, out, errOut := runCLI(t, "", "parse", "-json", file)
+	if code != 1 || !strings.Contains(out, `"stopped_early": true`) ||
+		!strings.Contains(errOut, "parse stopped early (memory_budget)") {
+		t.Fatalf("parse = exit %d, stdout %q, stderr %q; want an early-stop report", code, out, errOut)
+	}
+}
+
+func TestHighlightRejectsEarlyInjectionStop(t *testing.T) {
+	t.Setenv("GOT_PARSE_MEMORY_BUDGET_MB", "1")
+	source := "```python\n" + strings.Repeat("value = 1; ", 1023) + "value = 1\n```\n"
+	file := writeFile(t, "fenced.md", source)
+	if code, out, errOut := runCLI(t, "", "parse", "-json", file); code != 0 ||
+		!strings.Contains(out, `"stopped_early": false`) {
+		t.Fatalf("parent parse = exit %d, stderr %q; want a completed Markdown parse", code, errOut)
+	}
+	code, out, errOut := runCLI(t, "", "highlight", "-json", file)
+	if code != 1 || out != "" || !strings.Contains(errOut, "memory_budget") {
+		t.Fatalf("injected highlight = exit %d, %d stdout bytes, stderr %q; want exit 1", code, len(out), errOut)
+	}
+}
+
+func TestGrepRejectsEarlyRewriteValidationStop(t *testing.T) {
+	t.Setenv("GOT_PARSE_MEMORY_BUDGET_MB", "1")
+	const source = "value = 1\n"
+	file := writeFile(t, "grow.py", source)
+	replacement := strings.TrimSuffix(strings.Repeat(source, 1024), "\n")
+	code, out, errOut := runCLI(t, "", "grep", "-w", "-r", replacement, "value = 1", file)
+	if code != 1 || out != "" || !strings.Contains(errOut, "validate rewrite:") ||
+		!strings.Contains(errOut, "memory_budget") {
+		t.Errorf("grep -w = exit %d, %d stdout bytes, stderr %q; want a rewrite validation error", code, len(out), errOut)
+	}
+	if data, err := os.ReadFile(file); err != nil || string(data) != source {
+		t.Fatalf("grep -w changed input after validation stopped: %v", err)
+	}
+}
+
+func TestCorpusRejectsEarlyStopInErrorCase(t *testing.T) {
+	t.Setenv("GOT_PARSE_MEMORY_BUDGET_MB", "1")
+	root := t.TempDir()
+	dir := filepath.Join(root, "python", "test", "corpus")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fixture := "==================\nEarly stop with :error\n:error\n==================\n\n" +
+		strings.Repeat("value = 1\n", 1024) + "\n------------------\n\n"
+	if err := os.WriteFile(filepath.Join(dir, "memory.txt"), []byte(fixture), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := runCLI(t, "", "test", "--root", root, "--langs", "python", "-v")
+	if code != 1 || !strings.Contains(out, "FAIL [go_parse_error]") || !strings.Contains(out, "memory_budget") {
+		t.Fatalf("corpus = exit %d, stdout %q, stderr %q; want a failed case with the stop reason", code, out, errOut)
+	}
+}
+
 func TestHighlight(t *testing.T) {
 	code, out, _ := runCLI(t, "", "highlight", writeFile(t, "a.go", goSrc))
 	if code != 0 || !strings.Contains(out, "@keyword") {

@@ -188,7 +188,10 @@ func Replace(lang *gotreesitter.Language, pattern string, replacement string, so
 
 	// Validate output: apply edits and re-parse to check for new ERROR nodes.
 	newSource := ApplyEdits(source, rr.Edits)
-	newErrors := countSourceErrors(lang, newSource)
+	newErrors, err := countSourceErrors(lang, newSource)
+	if err != nil {
+		return nil, fmt.Errorf("replace: validate rewrite: %w", err)
+	}
 	if newErrors > origErrors {
 		rr.Diagnostics = append(rr.Diagnostics, Diagnostic{
 			Message: fmt.Sprintf(
@@ -339,19 +342,19 @@ func findMatchRoot(root *gotreesitter.Node, start, end uint32) *gotreesitter.Nod
 
 // countSourceErrors parses source with the given language and returns the
 // number of ERROR nodes in the resulting tree. Returns 0 if parsing fails.
-func countSourceErrors(lang *gotreesitter.Language, source []byte) int {
+func countSourceErrors(lang *gotreesitter.Language, source []byte) (int, error) {
 	tree, err := parseSnippet(lang, source)
 	if err != nil {
-		return 0
+		return 0, err
 	}
 	bt := gotreesitter.Bind(tree)
 	defer bt.Release()
 
 	root := bt.RootNode()
 	if root == nil {
-		return 0
+		return 0, nil
 	}
-	return countErrorNodes(root)
+	return countErrorNodes(root), nil
 }
 
 // countErrorNodes counts the number of ERROR nodes in the tree.

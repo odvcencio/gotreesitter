@@ -135,8 +135,8 @@ func CompilePatternForLang(langName, pattern string) (*CompiledPattern, error) {
 	return CompilePattern(entry.Language(), pattern)
 }
 
-// parseSnippet parses a code snippet using the correct method for the
-// language, including token source factories where needed.
+// parseSnippet parses all of source using the language's token source when
+// one is registered. It releases partial trees on failure.
 func parseSnippet(lang *gotreesitter.Language, source []byte) (*gotreesitter.Tree, error) {
 	// Find the LangEntry to check for a TokenSourceFactory.
 	var entry *grammars.LangEntry
@@ -149,11 +149,19 @@ func parseSnippet(lang *gotreesitter.Language, source []byte) (*gotreesitter.Tre
 
 	parser := gotreesitter.NewParser(lang)
 
+	var tree *gotreesitter.Tree
+	var err error
 	if entry != nil && entry.TokenSourceFactory != nil {
 		ts := entry.TokenSourceFactory(source, lang)
-		return parser.ParseWithTokenSource(source, ts)
+		tree, err = parser.ParseWithTokenSourceStrict(source, ts)
+	} else {
+		tree, err = parser.ParseStrict(source)
 	}
-	return parser.Parse(source)
+	if err != nil {
+		tree.Release()
+		return nil, err
+	}
+	return tree, nil
 }
 
 // findInterestingNode skips the top-level source_file (or equivalent) wrapper

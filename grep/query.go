@@ -244,7 +244,10 @@ func computeEdits(results []Result, replacement string, source []byte, lang *got
 
 	// Validate output.
 	newSource := ApplyEdits(source, rr.Edits)
-	newErrors := countSourceErrors(lang, newSource)
+	newErrors, err := countSourceErrors(lang, newSource)
+	if err != nil {
+		return nil, fmt.Errorf("validate rewrite: %w", err)
+	}
 	if newErrors > origErrors {
 		rr.Diagnostics = append(rr.Diagnostics, Diagnostic{
 			Message: fmt.Sprintf(
