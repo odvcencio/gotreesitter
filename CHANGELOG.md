@@ -9,6 +9,37 @@ versioning.
 
 ## [Unreleased]
 
+## [1.0.0-rc.3] - 2026-12-04
+
+### Highlights
+
+- Batch queries share one parser and query across documents. The Node and
+  Python clients use the same versioned CLI protocol.
+- The Racket scanner stays within the allocation budget on the nightly
+  regression input.
+
+### Added
+
+- `gotreesitter query -batch` reuses a parser and query across documents.
+  It reads JSON strings from stdin and writes one JSON result per document
+  in input order. The Node and Python batch clients use
+  [batch query protocol v1](npm/batch-protocol.md).
+
+### Changed
+
+- Reduce first-query setup work by batching grammar hashing and reusing
+  storage for equivalent parser states.
+
+### Fixed
+
+- The Racket scanner compares here-string terminators without allocating
+  storage for whole lines, keeping the nightly witness within its parser
+  allocation budget.
+- CLI commands report early parse stops as failures. The query, highlight,
+  tags, outline, and grep commands reject partial results. Grep rewrites
+  validate the rewritten input before writing it, and corpus checks report
+  early parse stops as failures.
+
 ## [1.0.0-rc.2] - 2026-12-03
 
 ### Highlights
@@ -2934,7 +2965,8 @@ focused on current releases:
 - [v0.24.1 – v0.44.0](docs/changelog/archive-2.md)
 - [v0.1.0 – v0.24.0](docs/changelog/archive-3.md)
 
-[Unreleased]: https://github.com/odvcencio/gotreesitter/compare/v1.0.0-rc.2...HEAD
+[Unreleased]: https://github.com/odvcencio/gotreesitter/compare/v1.0.0-rc.3...HEAD
+[1.0.0-rc.3]: https://github.com/odvcencio/gotreesitter/compare/v1.0.0-rc.2...v1.0.0-rc.3
 [1.0.0-rc.2]: https://github.com/odvcencio/gotreesitter/compare/v1.0.0-rc.1...v1.0.0-rc.2
 [1.0.0-rc.1]: https://github.com/odvcencio/gotreesitter/compare/v0.59.0...v1.0.0-rc.1
 [0.59.0]: https://github.com/odvcencio/gotreesitter/compare/v0.58.0...v0.59.0
