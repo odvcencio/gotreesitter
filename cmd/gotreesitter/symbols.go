@@ -28,7 +28,11 @@ func (c *cli) highlight(args []string) int {
 	if err != nil {
 		return c.fail("%s: highlight query: %v", in.entry.Name, err)
 	}
-	ranges := h.Highlight(in.text)
+	ranges, tree, err := h.HighlightIncrementalStrict(in.text, nil)
+	defer tree.Release()
+	if err != nil {
+		return c.parseFailure(in.name, err)
+	}
 	if *asJSON {
 		c.emitJSON(ranges)
 		return 0
@@ -63,7 +67,10 @@ func (c *cli) tags(args []string) int {
 	if err != nil {
 		return c.fail("%s: tags query: %v", in.entry.Name, err)
 	}
-	tags := tg.Tag(in.text)
+	tags, err := tg.TagStrict(in.text)
+	if err != nil {
+		return c.parseFailure(in.name, err)
+	}
 	if *asJSON {
 		c.emitJSON(tags)
 		return 0
@@ -99,6 +106,9 @@ func (c *cli) outline(args []string) int {
 		return c.fail("%v", err)
 	}
 	defer bt.Release()
+	if bt.ParseStoppedEarly() {
+		return c.parseStoppedEarly(in.name, bt.ParseStopReason())
+	}
 	symbols, report := o.OutlineBound(bt)
 	if *asJSON {
 		c.emitJSON(map[string]any{"symbols": symbols, "report": report})

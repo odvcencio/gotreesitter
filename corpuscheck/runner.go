@@ -209,9 +209,9 @@ func (lp *languageParser) parse(src []byte) (*gotreesitter.Tree, error) {
 		if lp.entry.TokenSourceFactory == nil {
 			return nil, fmt.Errorf("token_source backend without TokenSourceFactory")
 		}
-		return lp.parser.ParseWithTokenSource(src, lp.entry.TokenSourceFactory(src, lp.lang))
+		return lp.parser.ParseWithTokenSourceStrict(src, lp.entry.TokenSourceFactory(src, lp.lang))
 	case grammars.ParseBackendDFA, grammars.ParseBackendDFAPartial:
-		return lp.parser.Parse(src)
+		return lp.parser.ParseStrict(src)
 	default:
 		return nil, fmt.Errorf("unsupported backend %q", lp.support.Backend)
 	}
@@ -390,6 +390,7 @@ func runCase(lp *languageParser, path string, tc TestCase) caseOutcome {
 	}
 
 	tree, err := lp.parse(tc.Input)
+	defer tree.Release()
 	if err != nil {
 		base.Reason = "go_parse_error"
 		base.Detail = err.Error()
@@ -400,7 +401,6 @@ func runCase(lp *languageParser, path string, tc TestCase) caseOutcome {
 		base.Detail = "parser returned a nil tree"
 		return caseOutcome{kind: caseFail, result: base}
 	}
-	defer tree.Release()
 	root := tree.RootNode()
 
 	if strings.TrimSpace(tc.Expected) == "" {

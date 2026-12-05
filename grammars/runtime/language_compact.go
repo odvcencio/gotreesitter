@@ -1,7 +1,8 @@
 package grammarruntime
 
 import (
-	"hash/fnv"
+	"encoding/binary"
+	"hash/maphash"
 	"os"
 	"strconv"
 	"sync"
@@ -19,6 +20,7 @@ var (
 	transitionInternLimit = 20000
 	transitionInternMu    sync.Mutex
 	transitionInternPool  = map[uint64][][]gotreesitter.LexTransition{}
+	transitionInternSeed  = maphash.MakeSeed()
 )
 
 func init() {
@@ -54,11 +56,12 @@ func compactDecodedLanguage(lang *gotreesitter.Language) {
 		lang.SymbolMetadata[i].Name = internGrammarString(lang.SymbolMetadata[i].Name)
 	}
 
+	var signature []byte
 	for i := range lang.LexStates {
-		lang.LexStates[i].Transitions = compactAndInternTransitions(lang.LexStates[i].Transitions)
+		lang.LexStates[i].Transitions = compactAndInternTransitions(lang.LexStates[i].Transitions, &signature)
 	}
 	for i := range lang.KeywordLexStates {
-		lang.KeywordLexStates[i].Transitions = compactAndInternTransitions(lang.KeywordLexStates[i].Transitions)
+		lang.KeywordLexStates[i].Transitions = compactAndInternTransitions(lang.KeywordLexStates[i].Transitions, &signature)
 	}
 }
 
@@ -80,7 +83,7 @@ func internGrammarString(s string) string {
 	return s
 }
 
-func compactAndInternTransitions(ts []gotreesitter.LexTransition) []gotreesitter.LexTransition {
+func compactAndInternTransitions(ts []gotreesitter.LexTransition, signature *[]byte) []gotreesitter.LexTransition {
 	if len(ts) == 0 {
 		return ts
 	}
@@ -109,7 +112,7 @@ func compactAndInternTransitions(ts []gotreesitter.LexTransition) []gotreesitter
 		return merged
 	}
 
-	hash := hashTransitions(merged)
+	hash := hashTransitions(merged, signature)
 
 	transitionInternMu.Lock()
 	defer transitionInternMu.Unlock()
@@ -143,37 +146,17 @@ func lexTransitionsEqual(a []gotreesitter.LexTransition, b []gotreesitter.LexTra
 	return true
 }
 
-func hashTransitions(ts []gotreesitter.LexTransition) uint64 {
-	h := fnv.New64a()
-	var buf [24]byte
+func hashTransitions(ts []gotreesitter.LexTransition, signature *[]byte) uint64 {
+	buf := (*signature)[:0]
 	for _, tr := range ts {
-		putUint64(buf[0:8], uint64(tr.Lo))
-		putUint64(buf[8:16], uint64(tr.Hi))
-		putUint32(buf[16:20], uint32(tr.NextState))
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(tr.Lo))
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(tr.Hi))
+		target := uint64(uint32(tr.NextState))
 		if tr.Skip {
-			buf[20] = 1
-		} else {
-			buf[20] = 0
+			target |= 1 << 32
 		}
-		_, _ = h.Write(buf[:21])
+		buf = binary.LittleEndian.AppendUint64(buf, target)
 	}
-	return h.Sum64()
-}
-
-func putUint64(dst []byte, v uint64) {
-	dst[0] = byte(v)
-	dst[1] = byte(v >> 8)
-	dst[2] = byte(v >> 16)
-	dst[3] = byte(v >> 24)
-	dst[4] = byte(v >> 32)
-	dst[5] = byte(v >> 40)
-	dst[6] = byte(v >> 48)
-	dst[7] = byte(v >> 56)
-}
-
-func putUint32(dst []byte, v uint32) {
-	dst[0] = byte(v)
-	dst[1] = byte(v >> 8)
-	dst[2] = byte(v >> 16)
-	dst[3] = byte(v >> 24)
+	*signature = buf
+	return maphash.Bytes(transitionInternSeed, buf)
 }

@@ -37,7 +37,7 @@ func (c *cli) grep(args []string) int {
 		if !rewrite {
 			results, err := grep.Match(tl, pattern, in.text)
 			if err != nil {
-				return c.fail("%s: %v", file, err)
+				return c.parseFailure(file, err)
 			}
 			for _, r := range results {
 				line, col := lineCol(in.text, r.StartByte)
@@ -47,7 +47,7 @@ func (c *cli) grep(args []string) int {
 		}
 		res, err := grep.Replace(tl, pattern, *repl, in.text)
 		if err != nil {
-			return c.fail("%s: %v", file, err)
+			return c.parseFailure(file, err)
 		}
 		for _, d := range res.Diagnostics {
 			fmt.Fprintf(c.stderr, "%s: %s\n", file, d.Message)

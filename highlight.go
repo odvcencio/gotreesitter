@@ -78,8 +78,9 @@ func (h *Highlighter) HighlightIncremental(source []byte, oldTree *Tree) ([]High
 
 // HighlightIncrementalStrict is like HighlightIncremental, but reports
 // ErrParseStoppedEarly and skips query execution when parsing is stopped by a
-// timeout, cancellation, token-source EOF, or parser safety limit. The partial
-// tree is returned so callers can release it or use it for diagnostics.
+// timeout, cancellation, token-source EOF, or parser safety limit. A stop in
+// an injected language also returns an error. Callers must release the returned
+// document tree.
 func (h *Highlighter) HighlightIncrementalStrict(source []byte, oldTree *Tree) ([]HighlightRange, *Tree, error) {
 	r0, r1, r2 := (*engine.Highlighter)(unsafe.Pointer(h)).HighlightIncrementalStrict(source, (*engine.Tree)(unsafe.Pointer(oldTree)))
 	return sliceCast[engine.HighlightRange, HighlightRange](r0), (*Tree)(unsafe.Pointer(r1)), wrapEngineError(r2)

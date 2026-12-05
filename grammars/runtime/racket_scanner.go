@@ -59,8 +59,8 @@ func registerRacketScanner() {
 
 // RacketExternalScanner handles #<<DELIM here-strings for Racket.
 // The scanner reads the terminator from the first line, then consumes
-// subsequent lines until it finds one that matches the terminator the way C compares them
-// (strcmp over 4-byte integers, so only the first character counts; see racketRunesEqual).
+// subsequent lines until it finds one with the same prefix under the pinned
+// C scanner's strcmp comparison.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -125,15 +125,9 @@ func (sc RacketExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLe
 		return false
 	}
 
-	// Read the terminator (rest of the current line), the way C does
-	// (tree-sitter-racket src/scanner.c:73-79, :95-122): a NUL byte is a
-	// character, only the real end of the input stops the line, and an
-	// invalid UTF-8 byte reads as the decode error -1.
-	var terminator []int32
-	for !racketNewline(lexer) && !scanmode.AtEOF(lexer) {
-		terminator = append(terminator, scanmode.CLookahead(lexer))
-		lexer.Advance(false)
-	}
+	// The pinned C scanner reads the terminator, requires a newline, then
+	// compares each body line before checking EOF (src/scanner.c:98-127).
+	terminator := readRacketLine(lexer)
 	if scanmode.AtEOF(lexer) {
 		return false
 	}
@@ -142,12 +136,7 @@ func (sc RacketExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLe
 
 	// Read lines until we find one matching terminator
 	for {
-		var line []int32
-		for !racketNewline(lexer) && !scanmode.AtEOF(lexer) {
-			line = append(line, scanmode.CLookahead(lexer))
-			lexer.Advance(false)
-		}
-		if racketRunesEqual(terminator, line) {
+		if readRacketLine(lexer) == terminator {
 			lexer.SetResultSymbol(syms[racketTokHereStringBody])
 			return true
 		}
@@ -159,36 +148,41 @@ func (sc RacketExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLe
 	}
 }
 
-func racketNewline(lexer *gotreesitter.ExternalLexer) bool { return scanmode.CLookahead(lexer) == '\n' }
-
-// racketRunesEqual compares two lines the way the pinned C scanner does
-// (tree-sitter-racket src/scanner.c:44-52, :55-56, :117). C stores each
-// character as a 4-byte int in a char buffer and compares the buffers with
-// strcmp, which stops at the first zero byte. For an ASCII character the byte
-// after the first one is zero, so only the first character counts: "ab" equals
-// "ac" and "a". A character whose low byte is zero (U+0100, for example) ends
-// the string at once, so that line equals the empty line. The decode error -1
-// (an invalid UTF-8 byte) is four 0xff bytes and so never ends the string.
-// The bytes are little endian on every target: the reference of the mode is the C scanner
-// for a little-endian target (internal/scanmode).
-func racketRunesEqual(a, b []int32) bool {
-	return string(racketCString(a)) == string(racketCString(b))
+type racketLinePrefix struct {
+	decodeErrors int
+	firstBytes   uint32
 }
 
-// racketCString returns the bytes strcmp would read from the buffer that
-// string_push builds: each character as four little-endian bytes, up to the
-// first zero byte.
-func racketCString(rs []int32) []byte {
-	out := make([]byte, 0, 4*len(rs))
-	for _, r := range rs {
-		for _, b := range [4]byte{byte(r), byte(r >> 8), byte(r >> 16), byte(r >> 24)} {
-			if b == 0 {
-				return out
+// readRacketLine consumes a line and retains exactly the bytes strcmp would
+// compare on the pinned little-endian C reference (src/scanner.c:46-56, :88-92,
+// :117). Each leading decode error contributes an entire 0xffffffff word.
+// The first Unicode code point contains a zero byte, so its nonzero prefix
+// has at most three bytes. The two values identify the comparison bytes
+// without storing the line.
+func readRacketLine(lexer *gotreesitter.ExternalLexer) racketLinePrefix {
+	var prefix racketLinePrefix
+	for !scanmode.AtEOF(lexer) {
+		switch ch := scanmode.CLookahead(lexer); ch {
+		case '\n':
+			return prefix
+		case -1:
+			prefix.decodeErrors++
+			lexer.Advance(false)
+		default:
+			switch {
+			case ch&0xff == 0:
+				ch = 0
+			case ch&0xff00 == 0:
+				ch &= 0xff
+			case ch&0xff0000 == 0:
+				ch &= 0xffff
 			}
-			out = append(out, b)
+			prefix.firstBytes = uint32(ch)
+			lexer.AdvanceUntilNewline(false)
+			return prefix
 		}
 	}
-	return out
+	return prefix
 }
 
 func racketValid(vs []bool, i int) bool { return i < len(vs) && vs[i] }

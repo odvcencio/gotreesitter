@@ -311,7 +311,10 @@ func TestReplace_OverlapDetection(t *testing.T) {
 func TestCountSourceErrors_ValidSource(t *testing.T) {
 	lang := testLang(t, "javascript")
 
-	count := countSourceErrors(lang, []byte(`let x = 42;`))
+	count, err := countSourceErrors(lang, []byte(`let x = 42;`))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if count != 0 {
 		t.Errorf("expected 0 error nodes in valid source, got %d", count)
 	}
@@ -320,7 +323,10 @@ func TestCountSourceErrors_ValidSource(t *testing.T) {
 func TestCountSourceErrors_InvalidSource(t *testing.T) {
 	lang := testLang(t, "javascript")
 
-	count := countSourceErrors(lang, []byte(`let = = = ;`))
+	count, err := countSourceErrors(lang, []byte(`let = = = ;`))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if count == 0 {
 		t.Error("expected error nodes in invalid source, got 0")
 	}

@@ -141,8 +141,9 @@ func (h *Highlighter) HighlightIncremental(source []byte, oldTree *Tree) ([]High
 
 // HighlightIncrementalStrict is like HighlightIncremental, but reports
 // ErrParseStoppedEarly and skips query execution when parsing is stopped by a
-// timeout, cancellation, token-source EOF, or parser safety limit. The partial
-// tree is returned so callers can release it or use it for diagnostics.
+// timeout, cancellation, token-source EOF, or parser safety limit. A stop in
+// an injected language also returns an error. Callers must release the returned
+// document tree.
 func (h *Highlighter) HighlightIncrementalStrict(source []byte, oldTree *Tree) ([]HighlightRange, *Tree, error) {
 	if len(source) == 0 {
 		return nil, NewTree(nil, source, h.lang), nil
@@ -156,7 +157,8 @@ func (h *Highlighter) HighlightIncrementalStrict(source []byte, oldTree *Tree) (
 		return nil, tree, nil
 	}
 
-	return h.highlightTree(tree, source), tree, nil
+	ranges, err := h.highlightTreeRanges(tree, source, true)
+	return ranges, tree, err
 }
 
 // HighlightIncrementalUTF16 re-highlights UTF-16 source after edits were
@@ -282,20 +284,25 @@ func highlightRangesToUTF16(tree *Tree, ranges []HighlightRange) []UTF16Highligh
 }
 
 func (h *Highlighter) highlightTree(tree *Tree, source []byte) []HighlightRange {
+	ranges, _ := h.highlightTreeRanges(tree, source, false)
+	return ranges
+}
+
+func (h *Highlighter) highlightTreeRanges(tree *Tree, source []byte, strict bool) ([]HighlightRange, error) {
 	tiers := highlightTiers{base: h.rangeBuffer[:0]}
 	usedCore := false
 	if o := ccoreDirectOwnerOf(tree.RootNode()); o != nil {
 		if h.execBuffer.coreCursor, usedCore = o.highlightMatches(h.query, tree.RootNode(), tree.Language(), source, h.execBuffer.coreCursor, &tiers, 0); usedCore {
 			if tiers.empty() && h.injectionQuery == nil {
 				h.rangeBuffer = tiers.base[:0]
-				return nil
+				return nil, nil
 			}
 		}
 	}
 	if !usedCore {
 		matches := h.query.executeNodeIntoBuffer(tree.RootNode(), tree.Language(), source, &h.execBuffer)
 		if len(matches) == 0 && h.injectionQuery == nil {
-			return nil
+			return nil, nil
 		}
 		// Most highlight patterns have exactly one capture per match, so pre-sizing
 		// to len(matches) avoids early growth when reusing a smaller prior buffer.
@@ -304,16 +311,16 @@ func (h *Highlighter) highlightTree(tree *Tree, source []byte) []HighlightRange 
 		}
 		tiers.addMatches(h.query, matches, 0)
 	}
-	h.appendInjectedRanges(tree, source, &tiers)
+	err := h.appendInjectedRanges(tree, source, &tiers, strict)
 	h.rangeBuffer = tiers.base[:0]
 
-	if tiers.empty() {
-		return nil
+	if err != nil || tiers.empty() {
+		return nil, err
 	}
 	resolved := tiers.resolve(h.resolvedBuffer[:0])
 	h.resolvedBuffer = resolved[:0]
 
-	return withoutHighlightResets(resolved)
+	return withoutHighlightResets(resolved), nil
 }
 
 // withoutHighlightResets copies ranges and leaves out the reset captures, which

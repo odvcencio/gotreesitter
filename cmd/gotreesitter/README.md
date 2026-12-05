@@ -31,6 +31,23 @@ gotreesitter languages
 - `tags` and `outline` need a tags query. About 84 of the 206 languages have one. Other languages exit with code 2 and say so.
 - `test` runs upstream tree-sitter corpus files and compares each tree. It replaces the old `corpuscheck` command. It exits 2 if no language ran or a language named in `--langs` was skipped.
 
+### Query multiple documents
+
+Use `query -batch -l <language> -q <query>` to reuse one parser and query
+across multiple documents. Pass each source as a JSON string on stdin.
+The command writes one compact JSON result per line in input order, using
+the same result format as `query -json`. Close stdin to finish the batch.
+
+```sh
+printf '%s\n' '"fun first() = 1\n"' '"fun second() = 2\n"' |
+  gotreesitter query -batch -l kotlin -q '(function_declaration (simple_identifier) @name)'
+```
+
+If a parse stops early, the command exits 1 and names the failing document.
+Results already written for earlier documents are complete.
+Clients can select `-batch-version 1` explicitly.
+See the [batch query protocol](../../npm/batch-protocol.md) for the wire format.
+
 ## Exit codes
 
 | Code | Meaning |

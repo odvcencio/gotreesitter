@@ -2,11 +2,12 @@
 // files with the pure-Go gotreesitter runtime. It needs no cgo.
 //
 // Run "gotreesitter help" for the subcommands. Exit codes: 0 success,
-// 1 syntax errors found (parse, test), 2 usage or input error.
+// 1 parse or corpus check failed, 2 usage or input error.
 package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -31,7 +32,7 @@ commands:
 
 file is a path, or "-" for standard input (then pass -l). Flags go before file.
 Positions are 1-based line:column. Add -json for machine-readable output.
-Exit codes: 0 ok, 1 syntax errors found, 2 usage or input error.
+Exit codes: 0 ok, 1 parse or corpus check failed, 2 usage or input error.
 `
 
 type cli struct {
@@ -88,6 +89,14 @@ func parseFlags(fs *flag.FlagSet, args []string) (int, bool) {
 func (c *cli) fail(format string, args ...any) int {
 	fmt.Fprintf(c.stderr, "gotreesitter: "+format+"\n", args...)
 	return 2
+}
+
+func (c *cli) parseFailure(name string, err error) int {
+	if errors.Is(err, gotreesitter.ErrParseStoppedEarly) {
+		fmt.Fprintf(c.stderr, "%s: %v\n", name, err)
+		return 1
+	}
+	return c.fail("%s: %v", name, err)
 }
 
 func (c *cli) emitJSON(v any) {
@@ -153,7 +162,10 @@ func (in *input) parse() (*gotreesitter.BoundTree, error) {
 		return grammars.ParseFile(in.name, in.text)
 	}
 	lang := in.entry.Language()
-	parser := gotreesitter.NewParser(lang)
+	return in.parseWith(gotreesitter.NewParser(lang), lang)
+}
+
+func (in *input) parseWith(parser *gotreesitter.Parser, lang *gotreesitter.Language) (*gotreesitter.BoundTree, error) {
 	var tree *gotreesitter.Tree
 	var err error
 	if f := in.entry.TokenSourceFactory; f != nil {
