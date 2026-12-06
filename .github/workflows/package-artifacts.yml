@@ -1,0 +1,68 @@
+name: package-artifacts
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (e.g. v1.0.0 or v1.0.0-rc.3)
+        required: true
+        type: string
+      upload_release:
+        description: Attach built archives and checksums to the GitHub release
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build-packages:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+
+      - name: Build 6-platform CLI archives, WASI binary, Homebrew formula, and Scoop manifest
+        run: node scripts/pack_release_assets.mjs "$TAG" "$RUNNER_TEMP/release-assets"
+
+      - name: Build 6-platform npm tarballs
+        run: node npm/pack.mjs "${TAG#v}" "$RUNNER_TEMP/npm-dist" --local
+
+      - name: Build 8-platform Python wheels
+        run: python3 python/pack_wheels.py "${TAG#v}" "$RUNNER_TEMP/python-dist" --local
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: gotreesitter-packages-${{ env.TAG }}
+          path: |
+            ${{ runner.temp }}/release-assets
+            ${{ runner.temp }}/npm-dist
+            ${{ runner.temp }}/python-dist
+
+      - name: Attach CLI archives and manifests to GitHub Release
+        if: github.event_name == 'release' || inputs.upload_release == true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$TAG" \
+            "$RUNNER_TEMP"/release-assets/*.tar.gz \
+            "$RUNNER_TEMP"/release-assets/*.zip \
+            "$RUNNER_TEMP"/release-assets/SHA256SUMS \
+            "$RUNNER_TEMP"/release-assets/gotreesitter.rb \
+            "$RUNNER_TEMP"/release-assets/gotreesitter.json \
+            --clobber
