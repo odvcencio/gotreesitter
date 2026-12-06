@@ -9,45 +9,100 @@ versioning.
 
 ## [Unreleased]
 
+## [1.0.0-rc.3] - 2026-12-06
+
+### Highlights
+
+- **Persistent `gotreesitter serve` worker & cross-platform packaging**: A
+  long-lived NDJSON stdio worker (`serve` protocol v1) keeps incremental parse
+  trees across edits and powers 6-platform npm (`@m31labs/gotreesitter`),
+  8-target PyPI wheels (`gotreesitter`), the Rust `gotreesitter-cli` crate,
+  prebuilt browser WASM (`@m31labs/gotreesitter-wasm`), WASI, Homebrew, Scoop,
+  Nix, Docker (`FROM scratch`), shell/PowerShell installers, and a reusable
+  GitHub Action ([#1953](https://github.com/odvcencio/gotreesitter/pull/1953),
+  [#1955](https://github.com/odvcencio/gotreesitter/pull/1955),
+  [#1958](https://github.com/odvcencio/gotreesitter/pull/1958),
+  [#1959](https://github.com/odvcencio/gotreesitter/pull/1959),
+  [#1960](https://github.com/odvcencio/gotreesitter/pull/1960)).
+- **Standalone `TagsQuery()` across all 206 grammar packages & custom-blob CLI
+  tooling**: Every `grammars/<name>` package now exports `TagsQuery() string`
+  with **+0 bytes** of binary overhead when uncalled; `cmd/tsquery` and
+  `cmd/gotreesitter` (`parse`, `query`, `grep`) accept `-blob <path>` for
+  external `.bin` grammars ([#1952](https://github.com/odvcencio/gotreesitter/pull/1952),
+  [#1953](https://github.com/odvcencio/gotreesitter/pull/1953),
+  [#1956](https://github.com/odvcencio/gotreesitter/pull/1956)).
+- **Batch queries & allocation hardening**: `gotreesitter query -batch` shares
+  one parser and query across documents, first-query setup hashes grammars in
+  batches, and the Racket scanner stays within its allocation budget on the
+  nightly regression witness ([#1949](https://github.com/odvcencio/gotreesitter/pull/1949)).
+
 ### Added
 
+- `gotreesitter serve`: persistent NDJSON stdio worker implementing
+  [serve protocol v1](cmd/gotreesitter/serve-protocol.md) (`ping`, `languages`,
+  `open`, `edit`, `close`, `parse`, `query`, `grep`, `highlight`, `tags`,
+  `outline`, `shutdown`) with cached incremental trees per document ID and
+  `-blob <path>` support ([#1953](https://github.com/odvcencio/gotreesitter/pull/1953)).
+- `gotreesitter parse`, `query`, and `grep` accept `-blob <path>` for custom
+  compiled `.bin` grammar blobs; `gotreesitter grep` supports recursive
+  directory traversal (skipping `.git`, `node_modules`, `vendor`, and binary
+  files) and `-json` NDJSON match output
+  ([#1953](https://github.com/odvcencio/gotreesitter/pull/1953)).
+- `gotreesitter query -batch` reuses a parser and query across documents.
+  It reads JSON strings from stdin and writes one JSON result per document
+  in input order. The Node and Python batch clients use
+  [batch query protocol v1](npm/batch-protocol.md)
+  ([#1949](https://github.com/odvcencio/gotreesitter/pull/1949)).
 - `cmd/tsquery` now supports custom grammars outside the built-in registry via
   `-blob <path>` (validating queries against a compiled `.bin` grammar blob
   loaded with `gotreesitter.LoadLanguage`) and `-no-validate` (explicitly
   skipping grammar validation when no blob is on disk). Pass exactly one of
   `-lang`, `-blob`, or `-no-validate`
-  ([#1951](https://github.com/odvcencio/gotreesitter/issues/1951)).
-
-## [1.0.0-rc.3] - 2026-12-05
-
-### Highlights
-
-- Batch queries share one parser and query across documents. The Node and
-  Python clients use the same versioned CLI protocol.
-- The Racket scanner stays within the allocation budget on the nightly
-  regression input.
-
-### Added
-
-- `gotreesitter query -batch` reuses a parser and query across documents.
-  It reads JSON strings from stdin and writes one JSON result per document
-  in input order. The Node and Python batch clients use
-  [batch query protocol v1](npm/batch-protocol.md).
+  ([#1951](https://github.com/odvcencio/gotreesitter/issues/1951),
+  [#1952](https://github.com/odvcencio/gotreesitter/pull/1952)).
+- Standalone `TagsQuery() string` exported from all 206 `grammars/<name>`
+  packages via `cmd/gen_grammar_packages`, matching
+  `grammars.ResolveTagsQuery` 206/206 without importing the full `grammars`
+  catalog ([#1956](https://github.com/odvcencio/gotreesitter/pull/1956)).
+- Prebuilt browser WebAssembly npm packaging (`@m31labs/gotreesitter-wasm`,
+  plus optional `@m31labs/gotreesitter-grammars`) under `wasm/npm/` with typed
+  ESM/TypeScript helpers (`init`, `loadLanguage`, `parse`, `query`, `highlight`,
+  `tags`) ([#1955](https://github.com/odvcencio/gotreesitter/pull/1955)).
+- Multi-platform packaging and distribution infrastructure:
+  - 6-platform npm package (`@m31labs/gotreesitter` with persistent `Client`,
+    ESM/CJS entrypoints, and TypeScript declarations) under `npm/`,
+  - 8-target PyPI platform wheel builder (`python/pack_wheels.py`) and updated
+    `gotreesitter` Python client (`Client` persistent worker + one-shot helpers)
+    under `python/`,
+  - Rust `gotreesitter-cli` crate under `rust/` with persistent `Client::serve()`
+    / `Session`, `Client::from_env()`, and full `serve` v1 method coverage,
+  - Release asset packager (`scripts/pack_release_assets.mjs`) emitting 6 native
+    CLI bundles, `wasip1/wasm`, `SHA256SUMS`, Homebrew formula (`gotreesitter.rb`),
+    and Scoop manifest (`gotreesitter.json`), wired into
+    `.github/workflows/package-artifacts.yml`,
+  - Shell installer (`scripts/install.sh`), PowerShell installer
+    (`scripts/install.ps1`), offline `FROM scratch` `Dockerfile`, offline
+    `flake.nix`, reusable `.github/actions/setup-gotreesitter/action.yml`, and
+    [docs/distribution.md](docs/distribution.md)
+    ([#1958](https://github.com/odvcencio/gotreesitter/pull/1958),
+    [#1959](https://github.com/odvcencio/gotreesitter/pull/1959),
+    [#1960](https://github.com/odvcencio/gotreesitter/pull/1960)).
 
 ### Changed
 
 - Reduce first-query setup work by batching grammar hashing and reusing
-  storage for equivalent parser states.
+  storage for equivalent parser states
+  ([#1949](https://github.com/odvcencio/gotreesitter/pull/1949)).
 
 ### Fixed
 
 - The Racket scanner compares here-string terminators without allocating
   storage for whole lines, keeping the nightly witness within its parser
-  allocation budget.
+  allocation budget ([#1949](https://github.com/odvcencio/gotreesitter/pull/1949)).
 - CLI commands report early parse stops as failures. The query, highlight,
   tags, outline, and grep commands reject partial results. Grep rewrites
   validate the rewritten input before writing it, and corpus checks report
-  early parse stops as failures.
+  early parse stops as failures ([#1949](https://github.com/odvcencio/gotreesitter/pull/1949)).
 
 ## [1.0.0-rc.2] - 2026-12-03
 
