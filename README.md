@@ -92,7 +92,8 @@ if err != nil {
 defer bt.Release()
 ```
 
-Each grammar is also a standalone package, so a binary that needs one language
+Each grammar is also a standalone package exporting `Language()`,
+`HighlightQuery()`, and `TagsQuery()`, so a binary that needs one language
 does not import the whole catalog:
 
 ```go
@@ -106,12 +107,12 @@ lang := typescript.Language()
 - **206 grammars**, all producing error-free trees on smoke samples and certified on `ccore`; 118 ship a hand-written Go external scanner.
 - **Incremental reparsing** that reuses unchanged tree content by reference, plus a no-edit fast path with zero allocations.
 - **Queries** with the full S-expression pattern language and all standard tree-sitter predicates and directives.
-- **Typed query codegen** (`cmd/tsquery`) that generates Go structs and match helpers from `.scm` files.
+- **Typed query codegen** (`cmd/tsquery`) that generates Go structs and match helpers from `.scm` files, including custom `.bin` grammars via `-blob` or `-no-validate`.
 - **Injection parsing** for multi-language documents (HTML+JS+CSS, Markdown+code fences, Vue/Svelte).
-- **Highlighting, tagging, and file outlines** built on the same tags-query captures.
+- **Highlighting, tagging, and file outlines** built on standalone `HighlightQuery()` / `TagsQuery()` and `grammars` registry helpers.
 - **UTF-16 input and editor coordinates**, so editor integrations do not hand-convert offsets.
-- **Source rewriting** that produces `InputEdit` records ready for incremental reparse.
-- **WebAssembly/browser runtime** with both a blob-loading target and an in-browser grammargen target. See the [WebAssembly guide](wasm/README.md).
+- **Source rewriting & recursive structural grep** (`gotreesitter grep`, `Edit`/`InputEdit` records ready for incremental reparse).
+- **Persistent CLI worker (`gotreesitter serve`) and cross-platform bindings** for Node/TypeScript (`@m31labs/gotreesitter`), Python (`gotreesitter`), Rust (`gotreesitter-cli`), browser WebAssembly (`@m31labs/gotreesitter-wasm`), WASI, Homebrew, Scoop, Nix, Docker, and GitHub Actions. See the [distribution guide](docs/distribution.md) and [WebAssembly guide](wasm/README.md).
 - **Build-tag-selected grammar embedding** (external blobs, a curated core set, or a hand-picked subset) for smaller binaries.
 
 ## Agent skill
