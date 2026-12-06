@@ -25,3 +25,6 @@ func Language() *gotreesitter.Language { return grammarruntime.Language("diff.bi
 func HighlightQuery() string { return highlightQuery }
 
 const highlightQuery = "(comment) @comment @spell\n\n[\n  (addition)\n  (new_file)\n] @diff.plus\n\n[\n  (deletion)\n  (old_file)\n] @diff.minus\n\n(commit) @constant\n\n(location) @attribute\n\n(command\n  \"diff\" @function\n  (argument) @variable.parameter)\n\n(filename) @string.special.path\n\n(mode) @number\n\n([\n  \"..\"\n  \"+\"\n  \"++\"\n  \"+++\"\n  \"++++\"\n  \"-\"\n  \"--\"\n  \"---\"\n  \"----\"\n] @punctuation.special\n  (#set! priority 95))\n\n[\n  (binary_change)\n  (similarity)\n  (file_change)\n] @label\n\n(index\n  \"index\" @keyword)\n\n(similarity\n  (score) @number\n  \"%\" @number)\n"
+
+// TagsQuery returns the tree-sitter tags query for diff, or "" if none is available.
+func TagsQuery() string { return "" }

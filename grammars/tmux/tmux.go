@@ -25,3 +25,6 @@ func Language() *gotreesitter.Language { return grammarruntime.Language("tmux.bi
 func HighlightQuery() string { return highlightQuery }
 
 const highlightQuery = "(command) @keyword\n(command_line_option) @attribute\n(option) @property\n(value) @string\n"
+
+// TagsQuery returns the tree-sitter tags query for tmux, or "" if none is available.
+func TagsQuery() string { return "" }

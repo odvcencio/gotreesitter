@@ -25,3 +25,8 @@ func Language() *gotreesitter.Language { return grammarruntime.Language("gdscrip
 func HighlightQuery() string { return highlightQuery }
 
 const highlightQuery = "(comment) @comment\n(identifier) @variable\n(name) @variable\n(string) @string\n(integer) @number\n(float) @number.float\n[\n  (true)\n  (false)\n] @boolean\n(class_definition\n  (name) @type)\n(function_definition\n  (name) @function)\n(call\n  (identifier) @function.call)\n[\n  \"func\"\n  \"class_name\"\n  \"extends\"\n  \"if\"\n  \"elif\"\n  \"else\"\n  \"for\"\n  \"while\"\n  \"return\"\n  \"var\"\n  \"const\"\n  \"signal\"\n] @keyword\n"
+
+// TagsQuery returns the tree-sitter tags query for gdscript.
+func TagsQuery() string { return tagsQuery }
+
+const tagsQuery = "(function_definition name: (name) @name) @definition.function\n(class_definition name: (name) @name) @definition.class\n(call (identifier) @name) @reference.call\n(attribute_call (identifier) @name) @reference.call"

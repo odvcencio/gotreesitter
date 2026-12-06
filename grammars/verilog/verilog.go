@@ -25,3 +25,6 @@ func Language() *gotreesitter.Language { return grammarruntime.Language("verilog
 func HighlightQuery() string { return highlightQuery }
 
 const highlightQuery = "(module_keyword) @keyword\n(simple_identifier) @type\n"
+
+// TagsQuery returns the tree-sitter tags query for verilog, or "" if none is available.
+func TagsQuery() string { return "" }

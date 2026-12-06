@@ -25,3 +25,8 @@ func Language() *gotreesitter.Language { return grammarruntime.Language("fish.bi
 func HighlightQuery() string { return highlightQuery }
 
 const highlightQuery = "[(double_quote_string) (single_quote_string)] @string\n(escape_sequence) @string.escape\n\n(comment) @comment\n\n[(integer) (float)] @number\n\n[\n  \"&&\"\n  \"||\"\n  \"|\"\n  \"&|\"\n  \"2>|\"\n  \"&\"\n  \"..\"\n  (direction)\n  (stream_redirect)\n] @operator\n\n; match operators of test command\n(command\n  name: (word) @function (#match? @function \"^test$\")\n  argument: (word) @operator (#match? @operator \"^(!?=|-[a-zA-Z]+)$\"))\n\n; match operators of [ command\n(command\n  name: (word) @punctuation.bracket (#match? @punctuation.bracket \"^\\\\[$\")\n  argument: (word) @operator (#match? @operator \"^(!?=|-[a-zA-Z]+)$\"))\n\n(variable_expansion) @constant\n\n[\n \"[\"\n \"]\"\n \"{\"\n \"}\"\n \"(\"\n \")\"\n] @punctuation.bracket\n\n\",\" @punctuation.delimiter\n\n(function_definition name: [(word) (concatenation)] @function)\n(command name: (word) @function)\n\n[\n \"switch\"\n \"case\"\n \"in\"\n \"begin\"\n \"function\"\n \"if\"\n \"else\"\n \"end\"\n \"while\"\n \"for\"\n \"not\"\n \"!\"\n \"and\"\n \"or\"\n \"return\"\n (break)\n (continue)\n] @keyword\n"
+
+// TagsQuery returns the tree-sitter tags query for fish.
+func TagsQuery() string { return tagsQuery }
+
+const tagsQuery = "(function_definition name: (word) @name) @definition.function"

@@ -25,3 +25,6 @@ func Language() *gotreesitter.Language { return grammarruntime.Language("asm.bin
 func HighlightQuery() string { return highlightQuery }
 
 const highlightQuery = "; General\n(label\n  [(ident) (word)] @label)\n\n(reg) @variable.builtin\n\n(meta\n  kind: (_) @function.builtin)\n\n(instruction\n  kind: (_) @function.builtin)\n\n(const\n  name: (word) @constant)\n\n; Comments\n[\n  (line_comment)\n  (block_comment)\n] @comment @spell\n\n; Literals\n(int) @number\n\n(float) @number.float\n\n(string) @string\n\n; Keywords\n[\n  \"byte\"\n  \"word\"\n  \"dword\"\n  \"qword\"\n  \"ptr\"\n  \"rel\"\n  \"label\"\n  \"const\"\n] @keyword\n\n; Operators & Punctuation\n[\n  \"+\"\n  \"-\"\n  \"*\"\n  \"/\"\n  \"%\"\n  \"|\"\n  \"^\"\n  \"&\"\n] @operator\n\n[\n  \"(\"\n  \")\"\n  \"[\"\n  \"]\"\n] @punctuation.bracket\n\n[\n  \",\"\n  \":\"\n] @punctuation.delimiter\n"
+
+// TagsQuery returns the tree-sitter tags query for asm, or "" if none is available.
+func TagsQuery() string { return "" }

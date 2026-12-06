@@ -25,3 +25,6 @@ func Language() *gotreesitter.Language { return grammarruntime.Language("csv.bin
 func HighlightQuery() string { return highlightQuery }
 
 const highlightQuery = "(text) @string\n(number) @number\n(float) @float\n(boolean) @boolean\n\",\" @punctuation.delimiter\n"
+
+// TagsQuery returns the tree-sitter tags query for csv, or "" if none is available.
+func TagsQuery() string { return "" }

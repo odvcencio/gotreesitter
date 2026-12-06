@@ -25,3 +25,6 @@ func Language() *gotreesitter.Language { return grammarruntime.Language("pem.bin
 func HighlightQuery() string { return highlightQuery }
 
 const highlightQuery = "[ \"BEGIN\" \"END\" ] @keyword\n\n(dashes) @punctuation.delimiter\n\n(label) @type\n\n(data) @markup\n\n(comment) @comment\n"
+
+// TagsQuery returns the tree-sitter tags query for pem, or "" if none is available.
+func TagsQuery() string { return "" }

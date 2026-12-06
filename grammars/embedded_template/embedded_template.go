@@ -25,3 +25,6 @@ func Language() *gotreesitter.Language { return grammarruntime.Language("embedde
 func HighlightQuery() string { return highlightQuery }
 
 const highlightQuery = "(comment_directive) @comment\n\n[\n  \"<%#\"\n  \"<%\"\n  \"<%=\"\n  \"<%_\"\n  \"<%-\"\n  \"%>\"\n  \"-%>\"\n  \"_%>\"\n] @keyword\n"
+
+// TagsQuery returns the tree-sitter tags query for embedded_template, or "" if none is available.
+func TagsQuery() string { return "" }

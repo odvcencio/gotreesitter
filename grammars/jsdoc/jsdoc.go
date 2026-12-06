@@ -25,3 +25,6 @@ func Language() *gotreesitter.Language { return grammarruntime.Language("jsdoc.b
 func HighlightQuery() string { return highlightQuery }
 
 const highlightQuery = "; Source: nvim-treesitter/nvim-treesitter runtime/queries/jsdoc/highlights.scm at a2f694478be07f89c2d03cc17858a8745a400c4b (Apache-2.0)\n; Change: none.\n\n(tag_name) @keyword @nospell\n\n(type) @type @nospell\n\n[\n  \"{\"\n  \"}\"\n  \"[\"\n  \"]\"\n] @punctuation.bracket\n\n[\n  \":\"\n  \".\"\n  \"#\"\n  \"~\"\n] @punctuation.delimiter\n\n(path_expression\n  \"/\" @punctuation.delimiter)\n\n(identifier) @variable @nospell\n\n(tag\n  (tag_name) @_name\n  (identifier) @function\n  (#any-of? @_name \"@callback\" \"@function\" \"@func\" \"@method\"))\n\n(tag\n  (tag_name) @_name\n  (identifier) @variable.parameter\n  (#any-of? @_name \"@param\" \"@arg\" \"@argument\"))\n\n(tag\n  (tag_name) @_name\n  (identifier) @property\n  (#any-of? @_name \"@prop\" \"@property\"))\n\n(tag\n  (tag_name) @_name\n  (identifier) @type\n  (#eq? @_name \"@typedef\"))\n"
+
+// TagsQuery returns the tree-sitter tags query for jsdoc, or "" if none is available.
+func TagsQuery() string { return "" }

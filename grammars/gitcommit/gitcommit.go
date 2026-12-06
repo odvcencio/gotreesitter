@@ -25,3 +25,6 @@ func Language() *gotreesitter.Language { return grammarruntime.Language("gitcomm
 func HighlightQuery() string { return highlightQuery }
 
 const highlightQuery = "(comment) @comment\n\n(generated_comment) @comment\n\n(title) @markup.heading\n\n; (text) @none\n(branch) @markup.link\n\n(change) @keyword\n\n(filepath) @string.special.url\n\n(arrow) @punctuation.delimiter\n\n(subject) @markup.heading @spell\n\n(subject\n  (subject_prefix) @function @nospell)\n\n(prefix\n  (type) @keyword @nospell)\n\n(prefix\n  (scope) @variable.parameter @nospell)\n\n(prefix\n  [\n   \"(\"\n   \")\"\n   \":\"\n   ] @punctuation.delimiter)\n\n(prefix\n  \"!\" @punctuation.special)\n\n(message) @spell\n\n(trailer\n  (token) @label)\n\n; (trailer (value) @none)\n(breaking_change\n  (token) @comment.error)\n\n(breaking_change\n  (value) @none @spell)\n\n(scissor) @comment\n"
+
+// TagsQuery returns the tree-sitter tags query for gitcommit, or "" if none is available.
+func TagsQuery() string { return "" }

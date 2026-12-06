@@ -25,3 +25,6 @@ func Language() *gotreesitter.Language { return grammarruntime.Language("corn.bi
 func HighlightQuery() string { return highlightQuery }
 
 const highlightQuery = "\"let\" @keyword\n\"in\" @keyword\n\n[\n  \"{\"\n  \"}\"\n  \"[\"\n  \"]\"\n] @punctuation.bracket\n\n(path_seg) @string.special.key\n\".\" @punctuation.delimiter\n\n(input) @constant\n(comment) @comment\n\n(string) @string\n(char) @string\n(integer) @number\n(float) @float\n(boolean) @boolean\n(null) @keyword\n\n(ERROR) @error\n"
+
+// TagsQuery returns the tree-sitter tags query for corn, or "" if none is available.
+func TagsQuery() string { return "" }

@@ -25,3 +25,6 @@ func Language() *gotreesitter.Language { return grammarruntime.Language("gomod.b
 func HighlightQuery() string { return highlightQuery }
 
 const highlightQuery = "[\n  \"require\"\n  \"replace\"\n  \"go\"\n  \"toolchain\"\n  \"exclude\"\n  \"retract\"\n  \"module\"\n] @keyword\n\n\"=>\" @operator\n\n(comment) @comment\n\n[\n(version)\n(go_version)\n] @string\n"
+
+// TagsQuery returns the tree-sitter tags query for gomod, or "" if none is available.
+func TagsQuery() string { return "" }

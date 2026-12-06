@@ -25,3 +25,8 @@ func Language() *gotreesitter.Language { return grammarruntime.Language("clojure
 func HighlightQuery() string { return highlightQuery }
 
 const highlightQuery = ";; Literals\n\n(num_lit) @number\n\n[\n  (char_lit)\n  (str_lit)\n] @string\n\n[\n (bool_lit)\n (nil_lit)\n] @constant.builtin\n\n(kwd_lit) @constant\n\n;; Comments\n\n(comment) @comment\n\n;; Treat quasiquotation as operators for the purpose of highlighting.\n\n[\n \"'\"\n \"`\"\n \"~\"\n \"@\"\n \"~@\"\n] @operator\n"
+
+// TagsQuery returns the tree-sitter tags query for clojure.
+func TagsQuery() string { return tagsQuery }
+
+const tagsQuery = "(list_lit . (sym_lit (sym_name) @_head) . (sym_lit (sym_name) @name) (#any-of? @_head \"defn\" \"defn-\")) @definition.function\n(list_lit . (sym_lit (sym_name) @_head) . (sym_lit (sym_name) @name) (#eq? @_head \"def\")) @definition.variable\n(list_lit . (sym_lit (sym_name) @_head) . (sym_lit (sym_name) @name) (#eq? @_head \"defmacro\")) @definition.macro"

@@ -22,3 +22,8 @@ func Language() *gotreesitter.Language { return grammarruntime.Language("jq.bin"
 func HighlightQuery() string { return highlightQuery }
 
 const highlightQuery = "[\n \"and\"\n \"as\"\n \"break\"\n \"catch\"\n \"def\"\n \"elif\"\n \"else\"\n \"end\"\n \"foreach\"\n \"if\"\n \"import\"\n \"include\"\n \"label\"\n \"module\"\n \"or\"\n \"reduce\"\n \"then\"\n \"try\"\n ] @keyword\n"
+
+// TagsQuery returns the tree-sitter tags query for jq.
+func TagsQuery() string { return tagsQuery }
+
+const tagsQuery = "(function_definition (identifier) @name) @definition.function\n(call_expression (identifier) @name) @reference.call"

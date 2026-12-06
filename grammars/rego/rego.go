@@ -25,3 +25,6 @@ func Language() *gotreesitter.Language { return grammarruntime.Language("rego.bi
 func HighlightQuery() string { return highlightQuery }
 
 const highlightQuery = "; highlights.scm\n[\n  (import) \n  (package)\n] @module\n\n[\n  (with)\n  (as)\n  (every)\n  (some)\n  (in)\n  (not)\n  (if)\n  (contains)\n  (else)\n  (default)\n  \"null\"\n] @keyword\n\n[\n  \"true\"\n  \"false\"\n] @boolean\n\n[\n  (assignment_operator)\n  (bool_operator)\n  (arith_operator)\n  (bin_operator)\n] @operator\n\n[\n  (string)\n  (raw_string)\n] @string\n\n(term (ref (var))) @variable\n\n(comment) @comment\n\n(number) @number\n\n(expr_call func_name: (fn_name (var) @function .))\n\n(expr_call func_arguments: (fn_args (expr) @variable.parameter))\n\n(rule_args (term) @variable.parameter)\n\n[\n  (open_paren)\n  (close_paren)\n  (open_bracket)\n  (close_bracket)\n  (open_curly)\n  (close_curly)\n] @punctuation.bracket\n\n(rule (rule_head (var) @attribute))\n\n(rule \n  (rule_head (term (ref (var) @head-var)))\n  (rule_body (query (literal (expr (expr_infix (expr (term (ref (var)) @output-var)))))) (#eq? @output-var @head-var))\n)"
+
+// TagsQuery returns the tree-sitter tags query for rego, or "" if none is available.
+func TagsQuery() string { return "" }

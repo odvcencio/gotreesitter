@@ -25,3 +25,6 @@ func Language() *gotreesitter.Language { return grammarruntime.Language("wolfram
 func HighlightQuery() string { return highlightQuery }
 
 const highlightQuery = "(symbol) @symbol\n"
+
+// TagsQuery returns the tree-sitter tags query for wolfram, or "" if none is available.
+func TagsQuery() string { return "" }

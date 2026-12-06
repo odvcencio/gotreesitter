@@ -25,3 +25,6 @@ func Language() *gotreesitter.Language { return grammarruntime.Language("disasse
 func HighlightQuery() string { return highlightQuery }
 
 const highlightQuery = "(byte) @constant\n\n[\n  (address)\n  (hexadecimal)\n  (integer)\n] @number\n\n(identifier) @variable\n\n(bad_instruction) @text.warning\n(code_location (identifier) @function.call)\n(comment) @comment\n(instruction) @function\n(memory_dump) @string\n\n[\"<\" \">\"] @punctuation.special\n[\"+\" \":\"] @punctuation.delimiter\n"
+
+// TagsQuery returns the tree-sitter tags query for disassembly, or "" if none is available.
+func TagsQuery() string { return "" }

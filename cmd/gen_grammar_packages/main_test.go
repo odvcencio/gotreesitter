@@ -29,7 +29,7 @@ func TestGeneratedPackagesAndCompatibility(t *testing.T) {
 	write("grammars/grammar_blobs/python.bin", "second fixture")
 	write("grammars/registry_builtin_gen.go", `package grammars
 func registerBuiltinLanguages() {
-	Register(LangEntry{Name: "go", HighlightQuery: "(comment) @comment\n"})
+	Register(LangEntry{Name: "go", HighlightQuery: "(comment) @comment\n", TagsQuery: "(function_declaration name: (identifier) @name) @definition.function\n"})
 	Register(LangEntry{Name: "python"})
 }
 `)
@@ -44,7 +44,11 @@ func registerBuiltinLanguages() {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"package golang", "grammarblobs.Go", `grammarruntime.Language("go.bin")`, "func HighlightQuery() string { return highlightQuery }", `const highlightQuery = "(comment) @comment\n"`} {
+	for _, want := range []string{
+		"package golang", "grammarblobs.Go", `grammarruntime.Language("go.bin")`,
+		"func HighlightQuery() string { return highlightQuery }", `const highlightQuery = "(comment) @comment\n"`,
+		"func TagsQuery() string { return tagsQuery }", `const tagsQuery = "(function_declaration name: (identifier) @name) @definition.function\n"`,
+	} {
 		if !strings.Contains(string(data), want) {
 			t.Fatalf("Go wrapper lacks %q", want)
 		}
@@ -55,6 +59,9 @@ func registerBuiltinLanguages() {
 	}
 	if !strings.Contains(string(pyData), `func HighlightQuery() string { return "" }`) {
 		t.Fatalf("Python wrapper without query lacks empty HighlightQuery(): %s", pyData)
+	}
+	if !strings.Contains(string(pyData), `func TagsQuery() string { return "" }`) {
+		t.Fatalf("Python wrapper without tags query lacks empty TagsQuery(): %s", pyData)
 	}
 	data, err = os.ReadFile("grammars/scanner.go")
 	if err != nil {

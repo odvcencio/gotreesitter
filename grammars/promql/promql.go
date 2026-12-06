@@ -25,3 +25,6 @@ func Language() *gotreesitter.Language { return grammarruntime.Language("promql.
 func HighlightQuery() string { return highlightQuery }
 
 const highlightQuery = "(metric_name) @function\n\n(label_name) @property\n(label_value) @string\n\n\"=\" @operator\n\n\"{\" @punctuation.bracket\n\"}\" @punctuation.bracket\n"
+
+// TagsQuery returns the tree-sitter tags query for promql, or "" if none is available.
+func TagsQuery() string { return "" }

@@ -25,3 +25,6 @@ func Language() *gotreesitter.Language { return grammarruntime.Language("cobol.b
 func HighlightQuery() string { return highlightQuery }
 
 const highlightQuery = "(program_name) @type\n"
+
+// TagsQuery returns the tree-sitter tags query for cobol, or "" if none is available.
+func TagsQuery() string { return "" }

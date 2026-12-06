@@ -25,3 +25,6 @@ func Language() *gotreesitter.Language { return grammarruntime.Language("prolog.
 func HighlightQuery() string { return highlightQuery }
 
 const highlightQuery = "(atom) @function\n"
+
+// TagsQuery returns the tree-sitter tags query for prolog, or "" if none is available.
+func TagsQuery() string { return "" }
