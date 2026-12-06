@@ -425,7 +425,13 @@ jobs:
             package_filter: '/grammargen/'
             test_filter: ''
           - name: support
-            package_filter: '/grep$|/taproot($|/)|/internal/(luapattern|benchfixtures|benchorder|grammarpatch|declarationfacts|syntaxfacts|lexrun|lexexact|lexexact/recordscheck|lexbuild|tablebuild|tablebuild/ref|diag)$|/corpuscheck$|/roottest/bench$'
+            package_filter: '/grep$|/taproot($|/)|/internal/(luapattern|benchfixtures|benchorder|grammarpatch|declarationfacts|syntaxfacts|lexrun|lexexact|lexexact/recordscheck|diag)$|/corpuscheck$|/roottest/bench$'
+            test_filter: ''
+          - name: lexbuild
+            package_filter: '/internal/lexbuild$'
+            test_filter: ''
+          - name: tablebuild
+            package_filter: '/internal/tablebuild($|/ref$)'
             test_filter: ''
           - name: grammar-support
             package_filter: '/grammars/(grammar_blobs|internal/[^/]+|lean|python|swift)$'
@@ -1513,7 +1519,7 @@ jobs:
       matrix:
         include:
           - shard: 1
-            lanes: support grammarreceipt grammargen-support
+            lanes: support lexbuild tablebuild grammarreceipt grammargen-support
             go_version_file: go.mod
           - shard: 2
             lanes: cmd scanner ccore ccore-bind ccore-bindtest ccore-bindall ccore-certgen
