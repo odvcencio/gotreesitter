@@ -3,6 +3,7 @@ package grammargen
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 	"unicode"
 )
@@ -366,6 +367,7 @@ func extractKeyOrder(data json.RawMessage) []string {
 	}
 
 	var keys []string
+	seen := make(map[string]bool)
 	for dec.More() {
 		t, err := dec.Token()
 		if err != nil {
@@ -375,7 +377,10 @@ func extractKeyOrder(data json.RawMessage) []string {
 		if !ok {
 			break
 		}
-		keys = append(keys, key)
+		if !seen[key] {
+			seen[key] = true
+			keys = append(keys, key)
+		}
 		// Skip the value.
 		var skip json.RawMessage
 		if err := dec.Decode(&skip); err != nil {
@@ -397,7 +402,7 @@ func jsonReader(data []byte) *jsonReaderImpl {
 
 func (r *jsonReaderImpl) Read(p []byte) (int, error) {
 	if r.pos >= len(r.data) {
-		return 0, fmt.Errorf("EOF")
+		return 0, io.EOF
 	}
 	n := copy(p, r.data[r.pos:])
 	r.pos += n

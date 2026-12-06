@@ -32,6 +32,7 @@ func TestNormalizeSubcommandArgsHandlesAuthoringValueFlags(t *testing.T) {
 		"-write-expect", "got.sexpr",
 		"-json-out", "grammar.json",
 		"-js-cli", "grammar.js",
+		"-table-builder", "tree-sitter",
 		"-conflicts", "2",
 	})
 	want := []string{
@@ -40,6 +41,7 @@ func TestNormalizeSubcommandArgsHandlesAuthoringValueFlags(t *testing.T) {
 		"-write-expect", "got.sexpr",
 		"-json-out", "grammar.json",
 		"-js-cli", "grammar.js",
+		"-table-builder", "tree-sitter",
 		"-conflicts", "2",
 		"calc",
 	}
