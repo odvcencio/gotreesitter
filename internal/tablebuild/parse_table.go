@@ -2,6 +2,7 @@ package tablebuild
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 
@@ -635,9 +636,13 @@ func (b *parseTableBuilder) addActions(precedingSymbols []Symbol, precedingAuxil
 		if item.isAugmented() {
 			action = ParseAction{Kind: ActionAccept}
 		} else {
-			// The generator narrows these values to u16 (a debug assertion
-			// checks the range; the release binary truncates).
 			productionID := b.getProductionID(item)
+			if item.StepIndex > math.MaxUint16 {
+				return fmt.Errorf("tablebuild: reduce of symbol %d has child count %d exceeding uint16 limit", symbol.Index, item.StepIndex)
+			}
+			if productionID > math.MaxUint16 {
+				return fmt.Errorf("tablebuild: production id %d exceeds uint16 limit", productionID)
+			}
 			action = ParseAction{
 				Kind:              ActionReduce,
 				Symbol:            symbol,

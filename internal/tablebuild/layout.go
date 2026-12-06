@@ -2,6 +2,7 @@ package tablebuild
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -240,7 +241,9 @@ func (g *generator) generate() (*Layout, error) {
 
 	if len(g.fieldNames) > 0 {
 		g.addFieldNameNamesList()
-		g.addFieldSequences()
+		if err := g.addFieldSequences(); err != nil {
+			return nil, err
+		}
 	}
 
 	if len(g.parseTable.ProductionInfos) > 0 {
@@ -251,7 +254,9 @@ func (g *generator) generate() (*Layout, error) {
 	g.addPrimaryStateIDList()
 
 	if g.abiVersion >= abiVersionWithReservedWords && len(g.supertypeMap) > 0 {
-		g.addSupertypeMap()
+		if err := g.addSupertypeMap(); err != nil {
+			return nil, err
+		}
 	}
 
 	if err := g.addLexFunctions(); err != nil {
@@ -482,6 +487,9 @@ func (g *generator) addSymbolEnum() error {
 		if _, dup := g.enumValues[identifier]; dup {
 			return &IdentifierError{identifier}
 		}
+		if i > math.MaxUint16 {
+			return fmt.Errorf("tablebuild: symbol and alias count %d exceeds uint16 limit", i)
+		}
 		g.enumValues[identifier] = i
 		ids = append(ids, identifier)
 		i++
@@ -681,7 +689,7 @@ type flatFieldMap struct {
 }
 
 // addFieldSequences is render.rs: fn Generator::add_field_sequences.
-func (g *generator) addFieldSequences() {
+func (g *generator) addFieldSequences() error {
 	var flatFieldMaps []flatFieldMap
 	nextFlatFieldMapIndex := 0
 	getFieldMapID(nil, &flatFieldMaps, &nextFlatFieldMapIndex)
@@ -701,7 +709,11 @@ func (g *generator) addFieldSequences() {
 				flat = append(flat, flatFieldEntry{name, location})
 			}
 		}
-		slices[i] = [2]uint16{uint16(getFieldMapID(flat, &flatFieldMaps, &nextFlatFieldMapIndex)), uint16(len(flat))}
+		offset := getFieldMapID(flat, &flatFieldMaps, &nextFlatFieldMapIndex)
+		if offset > math.MaxUint16 || len(flat) > math.MaxUint16 {
+			return fmt.Errorf("tablebuild: production %d field map (offset=%d, len=%d) exceeds uint16 limit", i, offset, len(flat))
+		}
+		slices[i] = [2]uint16{uint16(offset), uint16(len(flat))}
 	}
 	g.out.FieldMapSlices = slices
 	for _, row := range flatFieldMaps[1:] {
@@ -713,12 +725,13 @@ func (g *generator) addFieldSequences() {
 			})
 		}
 	}
+	return nil
 }
 
 // addSupertypeMap is render.rs: fn Generator::add_supertype_map. The
 // supertypes are ordered by their C identifiers, and each supertype's
 // subtypes are a sorted set of C identifiers.
-func (g *generator) addSupertypeMap() {
+func (g *generator) addSupertypeMap() error {
 	maxSymbol := 0
 	rowID := 0
 	type row struct {
@@ -757,12 +770,16 @@ func (g *generator) addSupertypeMap() {
 	}
 	g.out.SupertypeMapSlices = make([][2]uint16, maxSymbol+1)
 	for _, r := range rows {
+		if rowID > math.MaxUint16 || len(r.subtypes) > math.MaxUint16 {
+			return fmt.Errorf("tablebuild: supertype %d map (offset=%d, len=%d) exceeds uint16 limit", r.supertype, rowID, len(r.subtypes))
+		}
 		g.out.SupertypeMapSlices[r.supertype] = [2]uint16{uint16(rowID), uint16(len(r.subtypes))}
 		rowID += len(r.subtypes)
 		for _, id := range r.subtypes {
 			g.out.SupertypeMapEntries = append(g.out.SupertypeMapEntries, g.value(id))
 		}
 	}
+	return nil
 }
 
 // addReservedWordSets is render.rs: fn Generator::add_reserved_word_sets.
