@@ -64,6 +64,7 @@ type Production struct {
 type FieldAssign struct {
 	ChildIndex int
 	FieldName  string
+	Inherited  bool
 }
 
 // AliasInfo stores alias information for a child position.
@@ -2183,6 +2184,38 @@ func ruleReachesAlias(r *Rule, gRules map[string]*Rule, seen map[string]bool, de
 	return false
 }
 
+// repeatBodyHasInlineAliasOrField reports whether a Repeat/Repeat1 body places
+// an Alias or Field directly onto the repeat helper's productions (without
+// crossing a RuleSymbol or nested Repeat/Repeat1 boundary, which keep their
+// own productions).
+//
+// Linear repeat helpers (`aux -> aux inner | inner inner`) place inner's
+// aliases and fields onto the recursive production itself. Under C tree-sitter
+// and internal/ccore, ts_subtree_compress rotates `child` into `grand[last]`
+// and `grand[last]` into `child[0]`, which strips aliases/fields from rotated
+// elements, aliases hidden repeat subtrees into visible nodes, and leaves
+// stale parent visibleChildCount/namedChildCount values (producing nil
+// Child(i) lookups). Binary repeat helpers (`aux -> aux aux | inner`) keep
+// the recursive production alias- and field-free (except symmetric inherited
+// fields on both children), avoiding that rotation corruption.
+func repeatBodyHasInlineAliasOrField(r *Rule) bool {
+	if r == nil {
+		return false
+	}
+	switch r.Kind {
+	case RuleAlias, RuleField:
+		return true
+	case RuleSymbol, RuleToken, RuleImmToken, RuleString, RulePattern, RuleBlank, RuleRepeat, RuleRepeat1:
+		return false
+	}
+	for _, c := range r.Children {
+		if repeatBodyHasInlineAliasOrField(c) {
+			return true
+		}
+	}
+	return false
+}
+
 // prepareRule normalizes a rule tree for production extraction:
 //   - Expands Optional(x) → Choice(x, Blank())
 //   - Replaces Repeat(x) and Repeat1(x) with auxiliary nonterminal symbols
@@ -2207,7 +2240,7 @@ func prepareRule(r *Rule, parentName string, st *symbolTable, auxRules map[strin
 		// extract it into an auxiliary nonterminal to prevent the repeat
 		// helper from creating N² productions (where N = choice width).
 		preparedInner = maybeExtractWideChoice(preparedInner, parentName, st, auxRules, auxOrigins, counter)
-		if st.binaryRepeatFor(parentName) {
+		if st.binaryRepeatFor(parentName) || repeatBodyHasInlineAliasOrField(preparedInner) {
 			auxName := ensureRepeatAuxBinary(parentName, preparedInner, st, auxRules, counter)
 			recordAuxOrigin(auxOrigins, auxName, parentName)
 			return Choice(Sym(auxName), Blank())
@@ -2219,7 +2252,7 @@ func prepareRule(r *Rule, parentName string, st *symbolTable, auxRules map[strin
 	case RuleRepeat1:
 		preparedInner := prepareRule(cloneRule(r.Children[0]), parentName, st, auxRules, auxOrigins, counter)
 		preparedInner = maybeExtractWideChoice(preparedInner, parentName, st, auxRules, auxOrigins, counter)
-		if st.binaryRepeatFor(parentName) {
+		if st.binaryRepeatFor(parentName) || repeatBodyHasInlineAliasOrField(preparedInner) {
 			auxName := ensureRepeatAuxBinary(parentName, preparedInner, st, auxRules, counter)
 			recordAuxOrigin(auxOrigins, auxName, parentName)
 			return Sym(auxName)
@@ -2601,7 +2634,7 @@ func expandTopLevelRepeat(r *Rule, ruleName string, binaryMode bool) *Rule {
 	}
 	x := inner.Children[0]
 	var expanded *Rule
-	if binaryMode {
+	if binaryMode || repeatBodyHasInlineAliasOrField(x) {
 		expanded = Choice(
 			Seq(Sym(ruleName), Sym(ruleName)),
 			cloneRule(x),
