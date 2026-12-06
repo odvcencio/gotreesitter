@@ -215,6 +215,7 @@ func assemble(
 	if ng.effectiveMetadata {
 		ng.internEffectiveProductionMetadata()
 	} else {
+		propagateInheritedFields(ng)
 		compactProductionIDs(ng)
 	}
 
@@ -1095,7 +1096,21 @@ func buildFieldMaps(lang *gotreesitter.Language, ng *NormalizedGrammar) error {
 		}
 		seen[prod.ProductionID] = true
 		start := len(entries)
-		for _, fa := range prod.Fields {
+		sortedFields := make([]FieldAssign, len(prod.Fields))
+		copy(sortedFields, prod.Fields)
+		sort.Slice(sortedFields, func(a, b int) bool {
+			fa, fb := sortedFields[a], sortedFields[b]
+			ida, _ := ng.fieldID(fa.FieldName)
+			idb, _ := ng.fieldID(fb.FieldName)
+			if ida != idb {
+				return ida < idb
+			}
+			if fa.ChildIndex != fb.ChildIndex {
+				return fa.ChildIndex < fb.ChildIndex
+			}
+			return !fa.Inherited && fb.Inherited
+		})
+		for _, fa := range sortedFields {
 			fid, ok := ng.fieldID(fa.FieldName)
 			if !ok {
 				continue
@@ -1103,6 +1118,7 @@ func buildFieldMaps(lang *gotreesitter.Language, ng *NormalizedGrammar) error {
 			entries = append(entries, gotreesitter.FieldMapEntry{
 				FieldID:    gotreesitter.FieldID(fid),
 				ChildIndex: uint8(fa.ChildIndex),
+				Inherited:  fa.Inherited,
 			})
 		}
 		count := len(entries) - start
@@ -1617,6 +1633,112 @@ func (ng *NormalizedGrammar) fieldID(name string) (int, bool) {
 	return 0, false
 }
 
+// propagateInheritedFields attaches Inherited=true FieldAssign entries for
+// fields exposed through hidden nonterminal children (including binary repeat
+// helpers like `aux -> aux aux | field("x", item)`), matching tree-sitter's
+// field map semantics so both C and Go query cursors descend into hidden
+// subtrees when matching field-constrained patterns.
+func propagateInheritedFields(ng *NormalizedGrammar) {
+	if len(ng.FieldNames) <= 1 || len(ng.Symbols) == 0 {
+		return
+	}
+	symFields := make([]map[string]bool, len(ng.Symbols))
+	for i := range symFields {
+		symFields[i] = make(map[string]bool)
+	}
+	isAliasedAt := func(prod *Production, idx int) bool {
+		for _, a := range prod.Aliases {
+			if a.ChildIndex == idx {
+				return true
+			}
+		}
+		return false
+	}
+	isHiddenNonterm := func(sym int) bool {
+		if sym < 0 || sym >= len(ng.Symbols) {
+			return false
+		}
+		s := ng.Symbols[sym]
+		return s.Kind == SymbolNonterminal && !s.Visible
+	}
+	for changed := true; changed; {
+		changed = false
+		for i := range ng.Productions {
+			prod := &ng.Productions[i]
+			if prod.LHS < 0 || prod.LHS >= len(ng.Symbols) {
+				continue
+			}
+			out := symFields[prod.LHS]
+			for _, fa := range prod.Fields {
+				if !out[fa.FieldName] {
+					out[fa.FieldName] = true
+					changed = true
+				}
+			}
+			for childIdx, sym := range prod.RHS {
+				if !isHiddenNonterm(sym) || isAliasedAt(prod, childIdx) {
+					continue
+				}
+				for f := range symFields[sym] {
+					if !out[f] {
+						out[f] = true
+						changed = true
+					}
+				}
+			}
+		}
+	}
+	for i := range ng.Productions {
+		prod := &ng.Productions[i]
+		type fieldSlot struct {
+			child int
+			name  string
+		}
+		existing := make(map[fieldSlot]bool, len(prod.Fields))
+		for _, fa := range prod.Fields {
+			existing[fieldSlot{fa.ChildIndex, fa.FieldName}] = true
+		}
+		added := false
+		for childIdx, sym := range prod.RHS {
+			if !isHiddenNonterm(sym) || isAliasedAt(prod, childIdx) || len(symFields[sym]) == 0 {
+				continue
+			}
+			names := make([]string, 0, len(symFields[sym]))
+			for f := range symFields[sym] {
+				names = append(names, f)
+			}
+			sort.Strings(names)
+			for _, f := range names {
+				k := fieldSlot{childIdx, f}
+				if existing[k] {
+					continue
+				}
+				existing[k] = true
+				prod.Fields = append(prod.Fields, FieldAssign{
+					ChildIndex: childIdx,
+					FieldName:  f,
+					Inherited:  true,
+				})
+				added = true
+			}
+		}
+		if added || len(prod.Fields) > 1 {
+			sort.Slice(prod.Fields, func(a, b int) bool {
+				fa, fb := prod.Fields[a], prod.Fields[b]
+				ida, _ := ng.fieldID(fa.FieldName)
+				idb, _ := ng.fieldID(fb.FieldName)
+				if ida != idb {
+					return ida < idb
+				}
+				if fa.ChildIndex != fb.ChildIndex {
+					return fa.ChildIndex < fb.ChildIndex
+				}
+				return !fa.Inherited && fb.Inherited
+			})
+		}
+	}
+}
+
 // compactProductionIDs reassigns ProductionID on every production so that only
 // distinct alias patterns get distinct IDs, with ID=0 meaning "no aliases".
 // This is a prerequisite for keeping the parse action group count within
@@ -1653,18 +1775,28 @@ func compactProductionIDs(ng *NormalizedGrammar) {
 			buf = append(buf, []byte(ai.Name)...)
 			buf = append(buf, 0) // null separator
 		}
-		// Fields section: sorted by child index.
+		// Fields section: sorted by (FieldName, ChildIndex, Inherited).
 		sortedFields := make([]FieldAssign, len(prod.Fields))
 		copy(sortedFields, prod.Fields)
-		for i := 1; i < len(sortedFields); i++ {
-			for j := i; j > 0 && sortedFields[j].ChildIndex < sortedFields[j-1].ChildIndex; j-- {
-				sortedFields[j], sortedFields[j-1] = sortedFields[j-1], sortedFields[j]
+		sort.Slice(sortedFields, func(i, j int) bool {
+			a, b := sortedFields[i], sortedFields[j]
+			if a.FieldName != b.FieldName {
+				return a.FieldName < b.FieldName
 			}
-		}
+			if a.ChildIndex != b.ChildIndex {
+				return a.ChildIndex < b.ChildIndex
+			}
+			return !a.Inherited && b.Inherited
+		})
 		if len(sortedFields) > 0 {
 			buf = append(buf, 'F') // section marker
 			for _, fa := range sortedFields {
 				buf = append(buf, byte(fa.ChildIndex>>8), byte(fa.ChildIndex))
+				if fa.Inherited {
+					buf = append(buf, 1)
+				} else {
+					buf = append(buf, 0)
+				}
 				buf = append(buf, []byte(fa.FieldName)...)
 				buf = append(buf, 0) // null separator
 			}
