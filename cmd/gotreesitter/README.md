@@ -15,17 +15,19 @@ This works from the first release that contains `cmd/gotreesitter`. The binary i
 ```
 gotreesitter parse main.go                      # syntax tree as an S-expression
 gotreesitter parse -json config.json            # same, as JSON
+gotreesitter parse -blob custom.bin app.conf    # parse with a custom .bin grammar blob
 gotreesitter query -q '(function_declaration name: (identifier) @name)' main.go
 gotreesitter highlight main.go                  # byte range, capture, text
 gotreesitter tags main.go                       # symbol definitions and references
 gotreesitter outline main.go                    # nested symbol outline
-gotreesitter grep 'fmt.Println($X)' main.go     # match a code pattern
+gotreesitter grep 'fmt.Println($X)' ./pkg       # match across files or directories (-json supported)
 gotreesitter grep -r 'log.Print($X)' 'fmt.Println($X)' main.go   # rewrite (add -w to write)
+gotreesitter serve                              # persistent NDJSON stdio worker (protocol v1)
 gotreesitter test --root ~/gts-corpora/grammar_parity --langs json,go
 gotreesitter languages
 ```
 
-- The language comes from the file name or shebang. Pass `-l <name>` to choose one. Use `-` as the file to read standard input (then `-l` is required).
+- The language comes from the file name or shebang. Pass `-l <name>` to choose a built-in language, or `-blob <file.bin>` on `parse`, `query`, and `grep` to load a custom compiled grammar blob. Use `-` as the file to read standard input (then `-l` or `-blob` is required).
 - Put flags before the file name.
 - Positions are 1-based `line:column`.
 - `tags` and `outline` need a tags query. About 84 of the 206 languages have one. Other languages exit with code 2 and say so.

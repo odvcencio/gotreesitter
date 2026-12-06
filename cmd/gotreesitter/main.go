@@ -27,10 +27,11 @@ commands:
   tags       print symbol definitions and references
   outline    print a nested symbol outline
   grep       match a code pattern, optionally rewrite (-r)
+  serve      run a persistent NDJSON stdio worker for SDKs and tools
   test       run an upstream tree-sitter corpus (--root, --langs)
   languages  list supported languages
 
-file is a path, or "-" for standard input (then pass -l). Flags go before file.
+file is a path, or "-" for standard input (then pass -l or -blob). Flags go before file.
 Positions are 1-based line:column. Add -json for machine-readable output.
 Exit codes: 0 ok, 1 parse or corpus check failed, 2 usage or input error.
 `
@@ -52,8 +53,8 @@ func (c *cli) run(args []string) int {
 	}
 	cmds := map[string]func([]string) int{
 		"parse": c.parse, "query": c.query, "highlight": c.highlight,
-		"tags": c.tags, "outline": c.outline, "grep": c.grep, "test": c.test,
-		"languages": c.languages,
+		"tags": c.tags, "outline": c.outline, "grep": c.grep, "serve": c.serve,
+		"test": c.test, "languages": c.languages,
 	}
 	switch args[0] {
 	case "help", "-h", "-help", "--help":
@@ -107,14 +108,39 @@ func (c *cli) emitJSON(v any) {
 
 // input is one source file with its resolved language.
 type input struct {
-	name  string
-	text  []byte
-	entry *grammars.LangEntry
+	name     string
+	text     []byte
+	entry    *grammars.LangEntry
+	blobLang *gotreesitter.Language
+	langName string
+}
+
+func loadLanguageFromBlob(blobPath string) (*gotreesitter.Language, string, error) {
+	data, err := os.ReadFile(blobPath)
+	if err != nil {
+		return nil, "", fmt.Errorf("read grammar blob %s: %w", blobPath, err)
+	}
+	lang, err := gotreesitter.LoadLanguage(data)
+	if err != nil {
+		return nil, "", fmt.Errorf("load grammar blob %s: %w", blobPath, err)
+	}
+	name := lang.Name
+	if name == "" {
+		name = blobPath
+	}
+	return lang, name, nil
 }
 
 // load reads file ("-" is stdin) and resolves its language from langName,
 // then the file name, then a shebang line.
 func (c *cli) load(file, langName string) (*input, error) {
+	return c.loadWithBlob(file, langName, "")
+}
+
+func (c *cli) loadWithBlob(file, langName, blobPath string) (*input, error) {
+	if langName != "" && blobPath != "" {
+		return nil, fmt.Errorf("specify only one of -l or -blob")
+	}
 	var text []byte
 	var err error
 	if file == "-" {
@@ -126,6 +152,15 @@ func (c *cli) load(file, langName string) (*input, error) {
 		return nil, err
 	}
 	in := &input{name: file, text: text}
+	if blobPath != "" {
+		lang, name, err := loadLanguageFromBlob(blobPath)
+		if err != nil {
+			return nil, err
+		}
+		in.blobLang = lang
+		in.langName = name
+		return in, nil
+	}
 	switch {
 	case langName != "":
 		if in.entry = grammars.DetectLanguageByName(langName); in.entry == nil {
@@ -139,25 +174,50 @@ func (c *cli) load(file, langName string) (*input, error) {
 		in.entry = grammars.DetectLanguageByShebang(first)
 	}
 	if in.entry == nil {
-		return nil, fmt.Errorf("cannot detect the language of %s; pass -l <language>", file)
+		return nil, fmt.Errorf("cannot detect the language of %s; pass -l <language> or -blob <file.bin>", file)
 	}
+	in.langName = in.entry.Name
 	return in, nil
 }
 
 // loadArg loads the single file argument that remains after flag parsing.
 func (c *cli) loadArg(fs *flag.FlagSet, langName string) (*input, int) {
+	return c.loadArgWithBlob(fs, langName, "")
+}
+
+func (c *cli) loadArgWithBlob(fs *flag.FlagSet, langName, blobPath string) (*input, int) {
 	if fs.NArg() != 1 {
 		return nil, c.fail("%s needs exactly one file (or -)", fs.Name())
 	}
-	in, err := c.load(fs.Arg(0), langName)
+	in, err := c.loadWithBlob(fs.Arg(0), langName, blobPath)
 	if err != nil {
 		return nil, c.fail("%v", err)
 	}
 	return in, 0
 }
 
+func (in *input) language() *gotreesitter.Language {
+	if in.blobLang != nil {
+		return in.blobLang
+	}
+	return in.entry.Language()
+}
+
+func (in *input) languageName() string {
+	if in.langName != "" {
+		return in.langName
+	}
+	if in.entry != nil {
+		return in.entry.Name
+	}
+	return ""
+}
+
 // parse parses the input. The caller must Release the tree.
 func (in *input) parse() (*gotreesitter.BoundTree, error) {
+	if in.blobLang != nil {
+		return in.parseWith(gotreesitter.NewParser(in.blobLang), in.blobLang)
+	}
 	if d := grammars.DetectLanguage(in.name); d != nil && d.Name == in.entry.Name {
 		return grammars.ParseFile(in.name, in.text)
 	}
@@ -168,8 +228,8 @@ func (in *input) parse() (*gotreesitter.BoundTree, error) {
 func (in *input) parseWith(parser *gotreesitter.Parser, lang *gotreesitter.Language) (*gotreesitter.BoundTree, error) {
 	var tree *gotreesitter.Tree
 	var err error
-	if f := in.entry.TokenSourceFactory; f != nil {
-		tree, err = parser.ParseWithTokenSource(in.text, f(in.text, lang))
+	if in.entry != nil && in.entry.TokenSourceFactory != nil {
+		tree, err = parser.ParseWithTokenSource(in.text, in.entry.TokenSourceFactory(in.text, lang))
 	} else {
 		tree, err = parser.Parse(in.text)
 	}

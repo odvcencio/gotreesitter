@@ -30,11 +30,12 @@ func firstError(n *gotreesitter.Node, lang *gotreesitter.Language) *gotreesitter
 func (c *cli) parse(args []string) int {
 	fs := c.flags("parse")
 	lang := fs.String("l", "", "language name (default: detect from the file)")
+	blob := fs.String("blob", "", "path to a compiled .bin grammar blob")
 	asJSON := fs.Bool("json", false, "print JSON")
 	if code, stop := parseFlags(fs, args); stop {
 		return code
 	}
-	in, code := c.loadArg(fs, *lang)
+	in, code := c.loadArgWithBlob(fs, *lang, *blob)
 	if in == nil {
 		return code
 	}
@@ -50,7 +51,7 @@ func (c *cli) parse(args []string) int {
 	sexp := root.SExpr(tl)
 	if *asJSON {
 		c.emitJSON(map[string]any{
-			"file": in.name, "language": in.entry.Name, "has_error": bad,
+			"file": in.name, "language": in.languageName(), "has_error": bad,
 			"stopped_early": stopped, "sexp": sexp,
 		})
 	} else {
@@ -78,13 +79,17 @@ const queryBatchProtocolVersion = 1
 func (c *cli) query(args []string) int {
 	fs := c.flags("query")
 	lang := fs.String("l", "", "language name (default: detect from the file)")
+	blob := fs.String("blob", "", "path to a compiled .bin grammar blob")
 	text := fs.String("q", "", "query source")
 	qfile := fs.String("f", "", "file holding the query")
 	asJSON := fs.Bool("json", false, "print JSON")
-	batch := fs.Bool("batch", false, "read JSON strings from stdin and write one JSON result per document (requires -l)")
+	batch := fs.Bool("batch", false, "read JSON strings from stdin and write one JSON result per document (requires -l or -blob)")
 	batchVersion := fs.Int("batch-version", queryBatchProtocolVersion, "batch protocol version")
 	if code, stop := parseFlags(fs, args); stop {
 		return code
+	}
+	if *lang != "" && *blob != "" {
+		return c.fail("specify only one of -l or -blob")
 	}
 	if (*text == "") == (*qfile == "") {
 		return c.fail("query needs exactly one of -q or -f")
@@ -100,12 +105,12 @@ func (c *cli) query(args []string) int {
 		if *batchVersion != queryBatchProtocolVersion {
 			return c.fail("unsupported batch protocol version %d", *batchVersion)
 		}
-		if fs.NArg() != 0 || *lang == "" {
-			return c.fail("query -batch requires -l and reads documents from stdin")
+		if fs.NArg() != 0 || (*lang == "" && *blob == "") {
+			return c.fail("query -batch requires -l or -blob and reads documents from stdin")
 		}
-		return c.queryBatch(*lang, *text)
+		return c.queryBatch(*lang, *blob, *text)
 	}
-	in, code := c.loadArg(fs, *lang)
+	in, code := c.loadArgWithBlob(fs, *lang, *blob)
 	if in == nil {
 		return code
 	}
@@ -136,12 +141,24 @@ func (c *cli) query(args []string) int {
 	return 0
 }
 
-func (c *cli) queryBatch(language, pattern string) int {
-	entry := grammars.DetectLanguageByName(language)
-	if entry == nil {
-		return c.fail("unknown language %q (see: gotreesitter languages)", language)
+func (c *cli) queryBatch(language, blobPath, pattern string) int {
+	var (
+		entry *grammars.LangEntry
+		lang  *gotreesitter.Language
+		err   error
+	)
+	if blobPath != "" {
+		lang, _, err = loadLanguageFromBlob(blobPath)
+		if err != nil {
+			return c.fail("%v", err)
+		}
+	} else {
+		entry = grammars.DetectLanguageByName(language)
+		if entry == nil {
+			return c.fail("unknown language %q (see: gotreesitter languages)", language)
+		}
+		lang = entry.Language()
 	}
-	lang := entry.Language()
 	query, err := gotreesitter.NewQuery(pattern, lang)
 	if err != nil {
 		return c.fail("query: %v", err)
@@ -160,7 +177,7 @@ func (c *cli) queryBatch(language, pattern string) int {
 		if source == nil {
 			return c.fail("document %d: expected a JSON string", document)
 		}
-		in := input{name: fmt.Sprintf("document %d", document), text: []byte(*source), entry: entry}
+		in := input{name: fmt.Sprintf("document %d", document), text: []byte(*source), entry: entry, blobLang: lang}
 		tree, err := in.parseWith(parser, lang)
 		if err != nil {
 			return c.parseFailure(in.name, err)

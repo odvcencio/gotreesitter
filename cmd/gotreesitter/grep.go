@@ -3,56 +3,187 @@ package main
 import (
 	"flag"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
+	"path/filepath"
 
+	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/grammars"
 	"github.com/odvcencio/gotreesitter/grep"
 )
 
+type grepJSONMatch struct {
+	File      string `json:"file,omitempty"`
+	Start     string `json:"start"`
+	End       string `json:"end"`
+	StartByte uint32 `json:"start_byte"`
+	EndByte   uint32 `json:"end_byte"`
+	Text      string `json:"text"`
+}
+
+var skipWalkDirs = map[string]bool{
+	".git":         true,
+	".hg":          true,
+	".svn":         true,
+	"node_modules": true,
+	"vendor":       true,
+}
+
+func expandGrepFiles(paths []string, langName, blobPath string) ([]string, error) {
+	var targetLang string
+	if langName != "" {
+		entry := grammars.DetectLanguageByName(langName)
+		if entry == nil {
+			return nil, fmt.Errorf("unknown language %q (see: gotreesitter languages)", langName)
+		}
+		targetLang = entry.Name
+	}
+
+	var out []string
+	for _, root := range paths {
+		if root == "-" {
+			out = append(out, root)
+			continue
+		}
+		info, err := os.Stat(root)
+		if err != nil {
+			return nil, err
+		}
+		if !info.IsDir() {
+			out = append(out, root)
+			continue
+		}
+		err = filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if d.IsDir() {
+				if path != root && skipWalkDirs[d.Name()] {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if !d.Type().IsRegular() {
+				return nil
+			}
+			if blobPath != "" {
+				out = append(out, path)
+				return nil
+			}
+			detected := grammars.DetectLanguage(path)
+			if detected == nil {
+				return nil
+			}
+			if targetLang != "" && detected.Name != targetLang {
+				return nil
+			}
+			out = append(out, path)
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
 // grep matches a code pattern ($NAME, $$$ARGS, $_ are metavariables) in each
-// file. With -r it rewrites matches: -w writes files in place, otherwise it
-// prints the rewritten text of the one file.
+// file or directory. With -r it rewrites matches: -w writes files in place,
+// otherwise it prints the rewritten text of the one file.
 func (c *cli) grep(args []string) int {
-	fs := c.flags("grep")
-	lang := fs.String("l", "", "language name (default: detect from each file)")
-	repl := fs.String("r", "", "replacement template; may use the pattern's metavariables")
-	write := fs.Bool("w", false, "with -r, write changes to the files")
-	if code, stop := parseFlags(fs, args); stop {
+	fsFlags := c.flags("grep")
+	lang := fsFlags.String("l", "", "language name (default: detect from each file)")
+	blob := fsFlags.String("blob", "", "path to a compiled .bin grammar blob")
+	repl := fsFlags.String("r", "", "replacement template; may use the pattern's metavariables")
+	write := fsFlags.Bool("w", false, "with -r, write changes to the files")
+	asJSON := fsFlags.Bool("json", false, "print matches as JSON")
+	if code, stop := parseFlags(fsFlags, args); stop {
 		return code
 	}
-	if fs.NArg() < 2 {
-		return c.fail("grep needs a pattern and at least one file")
+	if *lang != "" && *blob != "" {
+		return c.fail("specify only one of -l or -blob")
 	}
-	pattern, files := fs.Arg(0), fs.Args()[1:]
+	if fsFlags.NArg() < 2 {
+		return c.fail("grep needs a pattern and at least one file or directory")
+	}
+	pattern, rawPaths := fsFlags.Arg(0), fsFlags.Args()[1:]
 	rewrite := false
-	fs.Visit(func(f *flag.Flag) { rewrite = rewrite || f.Name == "r" })
-	if rewrite && !*write && len(files) != 1 {
-		return c.fail("grep -r without -w takes exactly one file")
-	}
-	for _, file := range files {
-		in, err := c.load(file, *lang)
+	fsFlags.Visit(func(f *flag.Flag) { rewrite = rewrite || f.Name == "r" })
+
+	var blobLang *gotreesitter.Language
+	if *blob != "" {
+		var err error
+		blobLang, _, err = loadLanguageFromBlob(*blob)
 		if err != nil {
 			return c.fail("%v", err)
 		}
-		tl := in.entry.Language()
+	}
+
+	files, err := expandGrepFiles(rawPaths, *lang, *blob)
+	if err != nil {
+		return c.fail("%v", err)
+	}
+	if rewrite && !*write && len(files) != 1 {
+		return c.fail("grep -r without -w takes exactly one file")
+	}
+
+	var jsonMatches []grepJSONMatch
+	for _, file := range files {
+		var (
+			text []byte
+			tl   *gotreesitter.Language
+		)
+		if blobLang != nil {
+			var err error
+			if file == "-" {
+				text, err = io.ReadAll(c.stdin)
+			} else {
+				text, err = os.ReadFile(file)
+			}
+			if err != nil {
+				return c.fail("%v", err)
+			}
+			tl = blobLang
+		} else {
+			in, err := c.load(file, *lang)
+			if err != nil {
+				return c.fail("%v", err)
+			}
+			text = in.text
+			tl = in.language()
+		}
 		if !rewrite {
-			results, err := grep.Match(tl, pattern, in.text)
+			results, err := grep.Match(tl, pattern, text)
 			if err != nil {
 				return c.parseFailure(file, err)
 			}
 			for _, r := range results {
-				line, col := lineCol(in.text, r.StartByte)
-				fmt.Fprintf(c.stdout, "%s:%d:%d: %s\n", file, line, col, snippet(string(in.text[r.StartByte:r.EndByte])))
+				startLine, startCol := lineCol(text, r.StartByte)
+				if *asJSON {
+					endLine, endCol := lineCol(text, r.EndByte)
+					jsonMatches = append(jsonMatches, grepJSONMatch{
+						File:      file,
+						Start:     fmt.Sprintf("%d:%d", startLine, startCol),
+						End:       fmt.Sprintf("%d:%d", endLine, endCol),
+						StartByte: r.StartByte,
+						EndByte:   r.EndByte,
+						Text:      string(text[r.StartByte:r.EndByte]),
+					})
+				} else {
+					fmt.Fprintf(c.stdout, "%s:%d:%d: %s\n", file, startLine, startCol, snippet(string(text[r.StartByte:r.EndByte])))
+				}
 			}
 			continue
 		}
-		res, err := grep.Replace(tl, pattern, *repl, in.text)
+		res, err := grep.Replace(tl, pattern, *repl, text)
 		if err != nil {
 			return c.parseFailure(file, err)
 		}
 		for _, d := range res.Diagnostics {
 			fmt.Fprintf(c.stderr, "%s: %s\n", file, d.Message)
 		}
-		out := grep.ApplyEdits(in.text, res.Edits)
+		out := grep.ApplyEdits(text, res.Edits)
 		if !*write {
 			c.stdout.Write(out)
 		} else if err := os.WriteFile(file, out, 0o644); err != nil {
@@ -60,6 +191,12 @@ func (c *cli) grep(args []string) int {
 		} else {
 			fmt.Fprintf(c.stdout, "%s: %d replacement(s)\n", file, len(res.Edits))
 		}
+	}
+	if !rewrite && *asJSON {
+		if jsonMatches == nil {
+			jsonMatches = []grepJSONMatch{}
+		}
+		c.emitJSON(jsonMatches)
 	}
 	return 0
 }
