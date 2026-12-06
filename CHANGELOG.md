@@ -35,6 +35,14 @@ versioning.
   one parser and query across documents, first-query setup hashes grammars in
   batches, and the Racket scanner stays within its allocation budget on the
   nightly regression witness ([#1949](https://github.com/odvcencio/gotreesitter/pull/1949)).
+- **`grammargen` & `internal/tablebuild` correctness hardening**: Balanced
+  binary repeats with inherited, sorted field maps eliminate `ts_subtree_compress`
+  CST corruption on aliased/fielded repeats; `EmitC` now works cleanly for
+  `TableBuilderTreeSitter` outputs with re-sorted C field maps; `tablebuild`
+  guards against `uint16` table overflows; and JSON/Go/CLI/regex/assembler
+  edge cases are fixed ([#1963](https://github.com/odvcencio/gotreesitter/pull/1963),
+  [#1964](https://github.com/odvcencio/gotreesitter/pull/1964),
+  [#1965](https://github.com/odvcencio/gotreesitter/pull/1965)).
 
 ### Added
 
@@ -103,6 +111,32 @@ versioning.
   tags, outline, and grep commands reject partial results. Grep rewrites
   validate the rewritten input before writing it, and corpus checks report
   early parse stops as failures ([#1949](https://github.com/odvcencio/gotreesitter/pull/1949)).
+- `grammargen` now uses balanced binary repeat helpers when a repeat body
+  directly contains `RuleAlias` or `RuleField`, propagates `Inherited: true`
+  field-map entries across repeat helpers and enclosing parents, and sorts
+  every production's `FieldMapEntries` by `(FieldID, ChildIndex, Inherited)` so
+  `internal/ccore` field lookup accepts generated tables without `ts_subtree_compress`
+  CST corruption; regenerated `grammars/lean/lean.bin` to match
+  ([#1963](https://github.com/odvcencio/gotreesitter/pull/1963)).
+- `grammargen.EmitC` now handles `TableBuilderTreeSitter` outputs cleanly
+  (`ALIAS_COUNT`, sparse `ParseActions` slots, per-supertype map slice bounds,
+  `PrimaryStateIDs` preservation in `GenerateLanguageForC`, explicit-EOF and
+  `NoLexState` filtering, safe C string escaping for `?`/octal, and re-sorting
+  C `ts_field_map_entries` after `cFieldIDs` remapping); `ExtendGrammar` copies
+  `TableBuilderExactEOF`; and `internal/tablebuild` returns errors instead of
+  silently wrapping on `uint16` table overflows
+  ([#1964](https://github.com/odvcencio/gotreesitter/pull/1964)).
+- Hardened `grammargen` frontend, regex, CLI, and assembler edge cases:
+  `ImportGrammarJSON` returns `io.EOF` and deduplicates repeated keys,
+  `EmitGrammarGo` quotes `\r` patterns safely and preserves
+  `TableBuilderExactEOF`, `RunTests` checks tree error/missing/truncation state
+  instead of substring-matching `"ERROR"` in S-expressions,
+  `generateWithTableBuilder` propagates `Validate(g)` warnings and context
+  cancellation, `cmd/grammargen` parses `-table-builder <value>` as a value
+  flag, `regex.go` rejects negative or inverted `{min,max}` bounds and
+  complements `\P{...}` inside `[...]`, and `assemble.go` clears solo
+  `SHIFT_REPEAT` flags when no `REDUCE` action is present
+  ([#1965](https://github.com/odvcencio/gotreesitter/pull/1965)).
 
 ## [1.0.0-rc.2] - 2026-12-03
 
