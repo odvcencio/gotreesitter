@@ -136,20 +136,21 @@ if (typeof Symbol.asyncDispose === 'symbol') {
 }
 
 async function withOneShot(options, fn) {
-  const client = new Client({ executable: options?.executable });
+  const { executable, ...rest } = options || {};
+  const client = new Client({ executable });
   try {
-    return await fn(client);
+    return await fn(client, rest);
   } finally {
     await client.close();
   }
 }
 
-const parse = (params) => withOneShot(params, (c) => c.parse(params));
-const query = (params) => withOneShot(params, (c) => c.query(params));
-const highlight = (params) => withOneShot(params, (c) => c.highlight(params));
-const tags = (params) => withOneShot(params, (c) => c.tags(params));
-const outline = (params) => withOneShot(params, (c) => c.outline(params));
-const grep = (params) => withOneShot(params, (c) => c.grep(params));
+const parse = (params) => withOneShot(params, (c, rest) => c.parse(rest));
+const query = (params) => withOneShot(params, (c, rest) => c.query(rest));
+const highlight = (params) => withOneShot(params, (c, rest) => c.highlight(rest));
+const tags = (params) => withOneShot(params, (c, rest) => c.tags(rest));
+const outline = (params) => withOneShot(params, (c, rest) => c.outline(rest));
+const grep = (params) => withOneShot(params, (c, rest) => c.grep(rest));
 const languages = (options) => withOneShot(options, (c) => c.languages());
 
 module.exports = {

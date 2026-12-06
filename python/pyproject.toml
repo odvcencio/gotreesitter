@@ -1,5 +1,5 @@
 [build-system]
-requires = []
+requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -24,3 +24,6 @@ Repository = "https://github.com/odvcencio/gotreesitter"
 
 [project.scripts]
 gotreesitter = "gotreesitter.cli:main"
+
+[tool.setuptools]
+packages = ["gotreesitter"]
