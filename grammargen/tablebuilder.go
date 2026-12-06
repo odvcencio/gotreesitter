@@ -41,7 +41,12 @@ func generateWithTableBuilder(g *Grammar, opts reportBuildOptions) (*GenerateRep
 		return nil, fmt.Errorf("tablebuild: %w", err)
 	}
 	lang.Metadata = gotreesitter.LanguageMetadata{MajorVersion: g.Version[0], MinorVersion: g.Version[1], PatchVersion: g.Version[2]}
-	finishBlobLanguage(lang)
+	// Preserve PrimaryStateIDs when building a Language specifically for EmitC
+	// (GenerateLanguageForC sets disableLexStateMinimize && !includeBlob), so
+	// ts_primary_state_ids carries the real canonical state map instead of
+	// falling back to identity.
+	keepPrimaryStateIDs := opts.disableLexStateMinimize && !opts.includeBlob
+	finishBlobLanguage(lang, keepPrimaryStateIDs)
 	report := &GenerateReport{
 		Language:    lang,
 		SymbolCount: int(lang.SymbolCount),
@@ -67,10 +72,11 @@ func generateWithTableBuilder(g *Grammar, opts reportBuildOptions) (*GenerateRep
 //     changes no step);
 //   - generated repeat helpers are marked (InferGeneratedRepeatAuxMetadata,
 //     which the loader also runs);
-//   - the primary state ids are left out: no runtime code reads them (the C
-//     emitter reads them from a Language that holds them, and the layout
-//     check of internal/tablebuild compares them before this step).
-func finishBlobLanguage(lang *gotreesitter.Language) {
+//   - the primary state ids are left out for blob builds: no runtime code
+//     reads them (the C emitter reads them when keepPrimaryStateIDs is true,
+//     and the layout check of internal/tablebuild compares them before this
+//     step).
+func finishBlobLanguage(lang *gotreesitter.Language, keepPrimaryStateIDs bool) {
 	for i := range lang.LexStates {
 		lang.LexStates[i].Transitions = mergeLexRanges(lang.LexStates[i].Transitions)
 	}
@@ -78,7 +84,9 @@ func finishBlobLanguage(lang *gotreesitter.Language) {
 		lang.KeywordLexStates[i].Transitions = mergeLexRanges(lang.KeywordLexStates[i].Transitions)
 	}
 	gotreesitter.InferGeneratedRepeatAuxMetadata(lang)
-	lang.PrimaryStateIDs = nil
+	if !keepPrimaryStateIDs {
+		lang.PrimaryStateIDs = nil
+	}
 }
 
 func mergeLexRanges(ts []gotreesitter.LexTransition) []gotreesitter.LexTransition {

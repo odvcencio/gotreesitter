@@ -380,6 +380,7 @@ func ExtendGrammar(name string, base *Grammar, customize func(g *Grammar)) *Gram
 		BinaryRepeatMode:                   base.BinaryRepeatMode,
 		BinaryRepeatForParents:             append([]string(nil), base.BinaryRepeatForParents...),
 		TableBuilder:                       base.TableBuilder,
+		TableBuilderExactEOF:               base.TableBuilderExactEOF,
 		Version:                            base.Version,
 		FlattenGeneratedRepeatAux:          base.FlattenGeneratedRepeatAux,
 		ReuseRepeatAuxForParents:           make([]string, len(base.ReuseRepeatAuxForParents)),

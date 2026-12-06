@@ -184,6 +184,9 @@ func (l *Layout) languageLex(lang *gotreesitter.Language, exactEOF bool) error {
 	// set besides the empty one); cmd/ts2go reads the set size from its
 	// dimensions.
 	if len(l.ReservedWords) > 0 {
+		if l.MaxReservedWordSetSize > math.MaxUint16 {
+			return fmt.Errorf("tablebuild: max reserved word set size %d exceeds uint16 limit", l.MaxReservedWordSetSize)
+		}
 		lang.MaxReservedWordSetSize = uint16(l.MaxReservedWordSetSize)
 		lang.ReservedWords = make([]gotreesitter.Symbol, 0, len(l.ReservedWords)*l.MaxReservedWordSetSize)
 		for _, row := range l.ReservedWords {
