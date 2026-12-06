@@ -106,7 +106,10 @@ export async function init(wasmSource = new URL('./gotreesitter-runtime.wasm', i
         throw new Error('gotreesitter WASM module did not register globalThis.gotreesitter');
       }
       return wrapApi(globalThis.gotreesitter);
-    })();
+    })().catch((err) => {
+      cachedRuntimePromise = null;
+      throw err;
+    });
   }
   return cachedRuntimePromise;
 }
