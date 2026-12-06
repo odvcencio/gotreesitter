@@ -6,13 +6,11 @@ ARG TARGETOS=linux
 ARG TARGETARCH=amd64
 
 WORKDIR /src
-COPY go.mod go.sum ./
-RUN go mod download
-
 COPY . .
 
 ENV GOWORK=off \
     CGO_ENABLED=0 \
+    GOPROXY=off \
     GOOS=$TARGETOS \
     GOARCH=$TARGETARCH
 

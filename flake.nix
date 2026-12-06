@@ -12,20 +12,39 @@
     in
     {
       packages = forAllSystems (pkgs: rec {
-        gotreesitter = pkgs.buildGoModule {
+        gotreesitter = pkgs.stdenv.mkDerivation {
           pname = "gotreesitter";
           version = "1.0.0-rc.3";
           src = self;
-          vendorHash = null;
-          env.CGO_ENABLED = "0";
-          tags = [ "gotreesitter_no_copyleft" ];
-          subPackages = [
-            "cmd/gotreesitter"
-            "cmd/grammargen"
-            "cmd/tsquery"
-          ];
-          ldflags = [ "-s" "-w" ];
-          doCheck = false;
+
+          nativeBuildInputs = [ pkgs.go ];
+
+          buildPhase = ''
+            runHook preBuild
+            export HOME="$TMPDIR"
+            export GOCACHE="$TMPDIR/gocache"
+            export GOMODCACHE="$TMPDIR/gomodcache"
+            export GOWORK=off
+            export CGO_ENABLED=0
+            export GOPROXY=off
+            mkdir -p "$TMPDIR/out"
+            go build -mod=readonly -trimpath -ldflags="-s -w" -tags=gotreesitter_no_copyleft \
+              -o "$TMPDIR/out/gotreesitter" ./cmd/gotreesitter
+            go build -mod=readonly -trimpath -ldflags="-s -w" -tags=gotreesitter_no_copyleft \
+              -o "$TMPDIR/out/grammargen" ./cmd/grammargen
+            go build -mod=readonly -trimpath -ldflags="-s -w" -tags=gotreesitter_no_copyleft \
+              -o "$TMPDIR/out/tsquery" ./cmd/tsquery
+            runHook postBuild
+          '';
+
+          installPhase = ''
+            runHook preInstall
+            mkdir -p "$out/bin"
+            install -m 0755 "$TMPDIR/out/gotreesitter" "$out/bin/gotreesitter"
+            install -m 0755 "$TMPDIR/out/grammargen" "$out/bin/grammargen"
+            install -m 0755 "$TMPDIR/out/tsquery" "$out/bin/tsquery"
+            runHook postInstall
+          '';
 
           meta = with pkgs.lib; {
             description = "Pure-Go tree-sitter CLI, grammar generator, and typed query codegen";
