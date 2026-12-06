@@ -1047,8 +1047,9 @@ func RunTests(g *Grammar) error {
 			continue
 		}
 
-		sexp := tree.RootNode().SExpr(lang)
-		hasError := strings.Contains(sexp, "ERROR")
+		root := tree.RootNode()
+		sexp := root.SExpr(lang)
+		hasError := root == nil || root.HasErrorOrMissing() || tree.ParseStoppedEarly()
 
 		if tc.ExpectError {
 			if !hasError {
@@ -1107,7 +1108,7 @@ func generateWithReportCtx(bgCtx context.Context, g *Grammar, opts reportBuildOp
 		bgCtx = withLexMinimizeDisabled(bgCtx)
 	}
 	if g.TableBuilder != "" {
-		return generateWithTableBuilder(g, opts)
+		return generateWithTableBuilder(bgCtx, g, opts)
 	}
 	report := &GenerateReport{}
 	trace := newPhaseTrace(g)

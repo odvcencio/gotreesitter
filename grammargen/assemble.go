@@ -577,6 +577,13 @@ func serializeReservedWordSet(set []gotreesitter.Symbol) string {
 // action group for both and the parser jumps to the wrong state or reduces
 // the wrong production. ng supplies production lookups for reduce actions.
 func serializeActionGroupKey(acts []lrAction, ng *NormalizedGrammar) string {
+	hasReduce := false
+	for _, a := range acts {
+		if a.kind == lrReduce {
+			hasReduce = true
+			break
+		}
+	}
 	buf := make([]byte, 0, len(acts)*11)
 	for _, a := range acts {
 		switch a.kind {
@@ -598,7 +605,7 @@ func serializeActionGroupKey(acts []lrAction, ng *NormalizedGrammar) string {
 			} else {
 				buf = append(buf, 0)
 			}
-			if a.repeat {
+			if a.repeat && hasReduce {
 				buf = append(buf, 1)
 			} else {
 				buf = append(buf, 0)
@@ -695,6 +702,13 @@ func buildParseTables(
 		}
 		actionGroupMap[key] = idx
 
+		hasReduce := false
+		for _, a := range acts {
+			if a.kind == lrReduce {
+				hasReduce = true
+				break
+			}
+		}
 		entry := gotreesitter.ParseActionEntry{}
 		for _, a := range acts {
 			pa := gotreesitter.ParseAction{}
@@ -702,7 +716,11 @@ func buildParseTables(
 			case lrShift:
 				pa.Type = gotreesitter.ParseActionShift
 				pa.State = gotreesitter.StateID(a.state)
-				pa.Repetition = a.repeat
+				// SHIFT_REPEAT is only valid alongside a REDUCE of a repeat
+				// helper; internal/ccore and C tree-sitter skip Repetition
+				// shifts, so emitting Repetition=true as a solo shift turns
+				// valid input into a syntax error.
+				pa.Repetition = a.repeat && hasReduce
 				if a.isExtra {
 					if a.state == 0 {
 						pa.Extra = true

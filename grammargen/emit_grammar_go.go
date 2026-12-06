@@ -145,6 +145,9 @@ func EmitGrammarGo(g *Grammar, pkgName, funcName string) ([]byte, error) {
 	if g.TableBuilder != "" {
 		fmt.Fprintf(&buf, "\tg.TableBuilder = %s\n\n", goString(g.TableBuilder))
 	}
+	if g.TableBuilderExactEOF {
+		fmt.Fprint(&buf, "\tg.TableBuilderExactEOF = true\n\n")
+	}
 	if g.ExplicitLexerEOF {
 		fmt.Fprint(&buf, "\tg.ExplicitLexerEOF = true\n\n")
 	}
@@ -443,9 +446,10 @@ func goString(s string) string {
 }
 
 // goPattern returns a Go string literal for a regex pattern.
-// Uses backtick quoting when the pattern contains no backticks or newlines.
+// Uses backtick quoting only when the pattern contains no backticks, newlines,
+// or carriage returns (Go strips '\r' from raw string literals).
 func goPattern(s string) string {
-	if !strings.Contains(s, "`") && !strings.Contains(s, "\n") {
+	if !strings.Contains(s, "`") && !strings.Contains(s, "\n") && !strings.Contains(s, "\r") {
 		return "`" + s + "`"
 	}
 	return strconv.Quote(s)

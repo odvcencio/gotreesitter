@@ -1,6 +1,7 @@
 package grammargen
 
 import (
+	"context"
 	"fmt"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
@@ -20,13 +21,19 @@ const tableBuilderABI = tablebuild.ABIVersionMax
 
 // generateWithTableBuilder is generateWithReportCtx for a grammar whose
 // TableBuilder is set. It fails on a builder that it does not know.
-func generateWithTableBuilder(g *Grammar, opts reportBuildOptions) (*GenerateReport, error) {
+func generateWithTableBuilder(bgCtx context.Context, g *Grammar, opts reportBuildOptions) (*GenerateReport, error) {
+	if bgCtx != nil {
+		if err := bgCtx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	if g.TableBuilder != TableBuilderTreeSitter {
 		return nil, fmt.Errorf("unknown table builder %q", g.TableBuilder)
 	}
 	if g.EnableLRSplitting {
 		return nil, fmt.Errorf("the tree-sitter table builder has no LR split option; drop -lr-split")
 	}
+	warnings := Validate(g)
 	text, err := ExportGrammarJSON(g)
 	if err != nil {
 		return nil, fmt.Errorf("export grammar.json: %w", err)
@@ -40,6 +47,11 @@ func generateWithTableBuilder(g *Grammar, opts reportBuildOptions) (*GenerateRep
 	if err != nil {
 		return nil, fmt.Errorf("tablebuild: %w", err)
 	}
+	if bgCtx != nil {
+		if err := bgCtx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	lang.Metadata = gotreesitter.LanguageMetadata{MajorVersion: g.Version[0], MinorVersion: g.Version[1], PatchVersion: g.Version[2]}
 	// Preserve PrimaryStateIDs when building a Language specifically for EmitC
 	// (GenerateLanguageForC sets disableLexStateMinimize && !includeBlob), so
@@ -52,6 +64,7 @@ func generateWithTableBuilder(g *Grammar, opts reportBuildOptions) (*GenerateRep
 		SymbolCount: int(lang.SymbolCount),
 		StateCount:  int(lang.StateCount),
 		TokenCount:  int(lang.TokenCount),
+		Warnings:    warnings,
 	}
 	if opts.includeBlob {
 		blob, err := encodeLanguageBlob(lang)
