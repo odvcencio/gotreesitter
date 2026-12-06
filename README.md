@@ -122,6 +122,7 @@ Agents working with gotreesitter should use the [using-gotreesitter](https://git
 
 | Topic | Where |
 |---|---|
+| Installing and embedding (Go, CLI, Homebrew, Scoop, Nix, Docker, npm, Python, Rust, WASM, WASI) | [docs/distribution.md](docs/distribution.md) |
 | Parsing, queries, injections, incremental reparse, UTF-16, cursor, highlighting, tagging, outlines | [docs/api-guide.md](docs/api-guide.md) |
 | Migrating from v0.59.0 to v1.0 | [docs/v1-migration.md](docs/v1-migration.md) |
 | Semantic versioning and compatibility policy | [docs/versioning.md](docs/versioning.md) |
