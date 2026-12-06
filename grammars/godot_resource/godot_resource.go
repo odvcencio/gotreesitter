@@ -25,3 +25,6 @@ func Language() *gotreesitter.Language { return grammarruntime.Language("godot_r
 func HighlightQuery() string { return highlightQuery }
 
 const highlightQuery = "; Source: nvim-treesitter/nvim-treesitter runtime/queries/godot_resource/highlights.scm at a2f694478be07f89c2d03cc17858a8745a400c4b (Apache-2.0)\n; Change: none.\n\n(identifier) @variable\n\n(section\n  (identifier) @tag)\n\n(section\n  [\n    \"[\"\n    \"]\"\n  ] @tag.delimiter)\n\n(attribute\n  (identifier) @tag.attribute)\n\n(property\n  (path) @property)\n\n(constructor\n  (identifier) @constructor)\n\n(string) @string\n\n(integer) @number\n\n(float) @number.float\n\n[\n  (true)\n  (false)\n] @boolean\n\n(null) @constant.builtin\n\n(array\n  [\n    \"[\"\n    \"]\"\n  ] @punctuation.bracket)\n\n[\n  \"(\"\n  \")\"\n  \"{\"\n  \"}\"\n] @punctuation.bracket\n\n\"=\" @operator\n\n(comment) @comment @spell\n"
+
+// TagsQuery returns the tree-sitter tags query for godot_resource, or "" if none is available.
+func TagsQuery() string { return "" }

@@ -25,3 +25,8 @@ func Language() *gotreesitter.Language { return grammarruntime.Language("crystal
 func HighlightQuery() string { return highlightQuery }
 
 const highlightQuery = "(identifier) @variable\n(integer) @number\n"
+
+// TagsQuery returns the tree-sitter tags query for crystal.
+func TagsQuery() string { return tagsQuery }
+
+const tagsQuery = "(module_def (constant) @name) @definition.module\n(class_def (constant) @name) @definition.class\n(struct_def (constant) @name) @definition.struct\n(enum_def . (constant) @name) @definition.enum\n(method_def (identifier) @name) @definition.method\n(const_assign (constant) @name) @definition.constant"

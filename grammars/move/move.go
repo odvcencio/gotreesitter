@@ -25,3 +25,8 @@ func Language() *gotreesitter.Language { return grammarruntime.Language("move.bi
 func HighlightQuery() string { return highlightQuery }
 
 const highlightQuery = "\"module\" @keyword\n(num_literal) @number\n(address_literal) @number\n(line_comment) @comment\n(block_comment) @comment\n(identifier) @type\n"
+
+// TagsQuery returns the tree-sitter tags query for move.
+func TagsQuery() string { return tagsQuery }
+
+const tagsQuery = "(function_declaration (identifier) @name) @definition.function\n(enum_declaration (identifier) @name) @definition.type"

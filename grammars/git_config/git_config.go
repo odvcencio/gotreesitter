@@ -25,3 +25,6 @@ func Language() *gotreesitter.Language { return grammarruntime.Language("git_con
 func HighlightQuery() string { return highlightQuery }
 
 const highlightQuery = "(section_name) @tag\n\n((section_name) @function.builtin\n (#eq? @function.builtin \"include\"))\n\n((section_header\n   (section_name) @function.builtin\n   (subsection_name))\n (#eq? @function.builtin \"includeIf\"))\n\n(variable (name) @property)\n[(true) (false)] @constant.builtin\n(integer) @number\n\n[(string) (subsection_name)] @string\n\n((string) @string.special.path\n (#match? @string.special.path \"^(~|./|/)\"))\n\n[\n  \"[\"\n  \"]\"\n  \"\\\"\"\n] @punctuation.bracket\n\n\"=\" @punctuation.delimiter\n\n(comment) @comment\n"
+
+// TagsQuery returns the tree-sitter tags query for git_config, or "" if none is available.
+func TagsQuery() string { return "" }

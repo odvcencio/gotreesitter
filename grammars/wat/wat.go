@@ -25,3 +25,6 @@ func Language() *gotreesitter.Language { return grammarruntime.Language("wat.bin
 func HighlightQuery() string { return highlightQuery }
 
 const highlightQuery = "(identifier) @variable\n(op_nullary) @function\n"
+
+// TagsQuery returns the tree-sitter tags query for wat, or "" if none is available.
+func TagsQuery() string { return "" }

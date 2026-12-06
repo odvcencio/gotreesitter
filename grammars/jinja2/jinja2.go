@@ -25,3 +25,6 @@ func Language() *gotreesitter.Language { return grammarruntime.Language("jinja2.
 func HighlightQuery() string { return highlightQuery }
 
 const highlightQuery = "(jinja_expression) @keyword\n"
+
+// TagsQuery returns the tree-sitter tags query for jinja2, or "" if none is available.
+func TagsQuery() string { return "" }

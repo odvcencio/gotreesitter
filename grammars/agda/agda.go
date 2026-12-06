@@ -25,3 +25,6 @@ func Language() *gotreesitter.Language { return grammarruntime.Language("agda.bi
 func HighlightQuery() string { return highlightQuery }
 
 const highlightQuery = "\n\n;; Constants\n(integer) @constant\n\n;; Variables and Symbols\n\n(typed_binding (atom (qid) @variable))\n(untyped_binding) @variable\n(typed_binding (expr) @type)\n\n(id) @function\n(bid) @function\n\n(function_name (atom (qid) @function))\n(field_name) @function\n\n\n[(data_name) (record_name)] @constructor\n\n; Set\n(SetN) @type.builtin\n\n\n;; Imports and Module Declarations\n\n\"import\"  @include\n\n(module_name) @namespace\n\n;; Pragmas and comments\n\n(pragma) @constant.macro\n\n(comment) @comment\n\n;; Keywords\n[\n  \"where\"\n  \"data\"\n  \"rewrite\"\n  \"postulate\"\n  \"public\"\n  \"private\"\n  \"tactic\"\n  \"Prop\"\n  \"quote\"\n  \"renaming\"\n  \"open\"\n  \"in\"\n  \"hiding\"\n  \"constructor\"\n  \"abstract\"\n  \"let\"\n  \"field\"\n  \"mutual\"\n  \"module\"\n  \"infix\"\n  \"infixl\"\n  \"infixr\"\n  \"record\"\n  \"forall\"\n  \"∀\"\n  \"->\"\n  \"→\"\n  \"\\\\\"\n  \"λ\"\n  \"...\"\n  \"…\"\n] @keyword\n\n;; Brackets\n\n[\n  \"(\"\n  \")\"\n  \"{\"\n  \"}\"]\n@punctuation.bracket\n\n\n"
+
+// TagsQuery returns the tree-sitter tags query for agda, or "" if none is available.
+func TagsQuery() string { return "" }

@@ -25,3 +25,6 @@ func Language() *gotreesitter.Language { return grammarruntime.Language("twig.bi
 func HighlightQuery() string { return highlightQuery }
 
 const highlightQuery = "(comment) @comment\n\n(filter_identifier) @function.call\n(function_identifier) @function.call\n(test) @function.builtin\n(variable) @variable\n(string) @string\n(interpolated_string) @string\n(operator) @operator\n(number) @number\n(boolean) @constant.builtin\n(null) @constant.builtin\n(keyword) @keyword\n(attribute) @attribute\n(tag) @tag\n(conditional) @conditional\n(repeat) @repeat\n(method) @method\n(parameter) @parameter\n\n[\n    \"{{\"\n    \"}}\"\n    \"{{-\"\n    \"-}}\"\n    \"{{~\"\n    \"~}}\"\n    \"{%\"\n    \"%}\"\n    \"{%-\"\n    \"-%}\"\n    \"{%~\"\n    \"~%}\"\n] @tag.delimiter\n\n[\n    \",\"\n    \".\"\n    \"?\"\n    \":\"\n    \"=\"\n] @punctuation.delimiter\n\n(interpolated_string [\n    \"#{\" \n    \"}\"\n] @punctuation.delimiter)\n\n[\n    \"(\"\n    \")\"\n    \"[\"\n    \"]\"\n    \"{\"\n] @punctuation.bracket\n\n(hash [\n    \"}\"\n] @punctuation.bracket)\n"
+
+// TagsQuery returns the tree-sitter tags query for twig, or "" if none is available.
+func TagsQuery() string { return "" }

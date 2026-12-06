@@ -25,3 +25,6 @@ func Language() *gotreesitter.Language { return grammarruntime.Language("eds.bin
 func HighlightQuery() string { return highlightQuery }
 
 const highlightQuery = "(section_name) @type\n(key) @property\n(value) @string\n"
+
+// TagsQuery returns the tree-sitter tags query for eds, or "" if none is available.
+func TagsQuery() string { return "" }

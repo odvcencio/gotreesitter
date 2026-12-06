@@ -25,3 +25,6 @@ func Language() *gotreesitter.Language { return grammarruntime.Language("cooklan
 func HighlightQuery() string { return highlightQuery }
 
 const highlightQuery = "(metadata) @comment\n\n(comment) @comment @spell\n\n[\n  \"{\"\n  \"}\"\n] @punctuation.bracket\n\n\"%\" @punctuation.special\n\n(ingredient\n  \"@\" @punctuation.delimiter\n  (name)? @string.special.symbol\n  (amount\n    (quantity)? @number\n    (units)? @constant)?)\n\n(timer\n  \"~\" @punctuation.delimiter\n  (name)? @string.special.symbol\n  (amount\n    (quantity)? @number\n    (units)? @constant)?)\n\n(cookware\n  \"#\" @punctuation.delimiter\n  (name)? @string.special.symbol\n  (amount\n    (quantity)? @number\n    (units)? @constant)?)\n"
+
+// TagsQuery returns the tree-sitter tags query for cooklang, or "" if none is available.
+func TagsQuery() string { return "" }

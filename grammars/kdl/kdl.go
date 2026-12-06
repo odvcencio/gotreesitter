@@ -25,3 +25,6 @@ func Language() *gotreesitter.Language { return grammarruntime.Language("kdl.bin
 func HighlightQuery() string { return highlightQuery }
 
 const highlightQuery = "; Types\n\n(node (identifier) @type)\n\n(type) @type\n\n(annotation_type) @type.builtin\n\n; Properties\n\n(prop (identifier) @property)\n\n; Variables\n\n(identifier) @variable\n\n; Operators\n[\n \"=\"\n \"+\"\n \"-\"\n] @operator\n\n; Literals\n\n(string) @string\n\n(escape) @string.escape\n\n(number) @number\n\n(number (decimal) @float)\n(number (exponent) @float)\n\n(boolean) @boolean\n\n\"null\" @constant.builtin\n\n; Punctuation\n\n[\"{\" \"}\"] @punctuation.bracket\n\n[\"(\" \")\"] @punctuation.bracket\n\n[\n  \";\"\n] @punctuation.delimiter\n\n; Comments\n\n[\n  (single_line_comment)\n  (multi_line_comment)\n] @comment @spell\n\n(node (node_comment) (#set! \"priority\" 105)) @comment\n(node (node_field (node_field_comment) (#set! \"priority\" 105)) @comment)\n(node_children (node_children_comment) (#set! \"priority\" 105)) @comment\n"
+
+// TagsQuery returns the tree-sitter tags query for kdl, or "" if none is available.
+func TagsQuery() string { return "" }

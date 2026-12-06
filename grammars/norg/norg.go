@@ -25,3 +25,6 @@ func Language() *gotreesitter.Language { return grammarruntime.Language("norg.bi
 func HighlightQuery() string { return highlightQuery }
 
 const highlightQuery = "(heading1_prefix) @punctuation.special\n\n(heading1\n  (paragraph_segment) @markup.heading)\n\n(paragraph\n  (paragraph_segment) @markup)\n"
+
+// TagsQuery returns the tree-sitter tags query for norg, or "" if none is available.
+func TagsQuery() string { return "" }

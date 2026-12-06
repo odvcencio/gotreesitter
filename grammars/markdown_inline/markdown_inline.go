@@ -25,3 +25,6 @@ func Language() *gotreesitter.Language { return grammarruntime.Language("markdow
 func HighlightQuery() string { return highlightQuery }
 
 const highlightQuery = "((emphasis\n  (strong_emphasis)) @markup.strong)\n\n((strong_emphasis) @markup.strong\n  (#not-has-parent? @markup.strong emphasis))\n"
+
+// TagsQuery returns the tree-sitter tags query for markdown_inline, or "" if none is available.
+func TagsQuery() string { return "" }

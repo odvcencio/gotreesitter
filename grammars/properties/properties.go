@@ -25,3 +25,6 @@ func Language() *gotreesitter.Language { return grammarruntime.Language("propert
 func HighlightQuery() string { return highlightQuery }
 
 const highlightQuery = "(comment) @comment\n\n(key) @property\n\n(value) @string\n\n(value (escape) @string.escape)\n\n((index) @number\n  (#match? @number \"^[0-9]+$\"))\n\n((substitution (key) @constant)\n  (#match? @constant \"^[A-Z0-9_]+\"))\n\n(substitution\n  (key) @function\n  \"::\" @punctuation.special\n  (secret) @embedded)\n\n(property [ \"=\" \":\" ] @operator)\n\n[ \"${\" \"}\" ] @punctuation.special\n\n(substitution \":\" @punctuation.special)\n\n[ \"[\" \"]\" ] @punctuation.bracket\n\n[ \".\" \"\\\\\" ] @punctuation.delimiter\n"
+
+// TagsQuery returns the tree-sitter tags query for properties, or "" if none is available.
+func TagsQuery() string { return "" }

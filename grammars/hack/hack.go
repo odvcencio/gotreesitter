@@ -25,3 +25,8 @@ func Language() *gotreesitter.Language { return grammarruntime.Language("hack.bi
 func HighlightQuery() string { return highlightQuery }
 
 const highlightQuery = "(comment) @comment\n\n(string) @string\n(heredoc) @string\n(prefixed_string) @string\n\n[\n  \"class\"\n  \"interface\"\n  \"trait\"\n  \"public\"\n  \"protected\"\n  \"private\"\n  \"static\"\n  \"async\"\n  \"function\"\n  \"return\"\n  \"if\"\n  \"else\"\n  \"elseif\"\n  \"while\"\n  \"for\"\n  \"foreach\"\n  \"break\"\n  \"continue\"\n  \"type\"\n  \"new\"\n  \"throw\"\n] @keyword\n\n(type_specifier) @type\n"
+
+// TagsQuery returns the tree-sitter tags query for hack.
+func TagsQuery() string { return tagsQuery }
+
+const tagsQuery = "(function_declaration (identifier) @name) @definition.function\n(method_declaration (identifier) @name) @definition.method\n(class_declaration (identifier) @name) @definition.class\n(interface_declaration (identifier) @name) @definition.interface\n(enum_declaration (identifier) @name) @definition.type\n(call_expression (qualified_identifier (identifier) @name)) @reference.call\n(call_expression (scoped_identifier (identifier) @name)) @reference.call"

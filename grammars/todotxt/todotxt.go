@@ -25,3 +25,6 @@ func Language() *gotreesitter.Language { return grammarruntime.Language("todotxt
 func HighlightQuery() string { return highlightQuery }
 
 const highlightQuery = "(done_task) @comment\n(task (priority) @keyword)\n(task (date) @comment)\n(task (kv) @comment)\n(task (project) @string)\n(task (context) @type)\n"
+
+// TagsQuery returns the tree-sitter tags query for todotxt, or "" if none is available.
+func TagsQuery() string { return "" }
