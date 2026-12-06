@@ -9,6 +9,15 @@ versioning.
 
 ## [Unreleased]
 
+### Added
+
+- `cmd/tsquery` now supports custom grammars outside the built-in registry via
+  `-blob <path>` (validating queries against a compiled `.bin` grammar blob
+  loaded with `gotreesitter.LoadLanguage`) and `-no-validate` (explicitly
+  skipping grammar validation when no blob is on disk). Pass exactly one of
+  `-lang`, `-blob`, or `-no-validate`
+  ([#1951](https://github.com/odvcencio/gotreesitter/issues/1951)).
+
 ## [1.0.0-rc.3] - 2026-12-05
 
 ### Highlights

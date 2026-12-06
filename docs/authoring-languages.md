@@ -240,6 +240,17 @@ instead of `gotreesitter.LoadLanguage(blob)` when the language has an
 external scanner or lex-state table registered under `name` — it calls
 `grammars.AttachLanguageSupport` for you (see `docs/external-scanners.md`).
 
+**Typed query wrappers.** Generate typed Go match structs for `.scm` queries
+against your custom grammar using `cmd/tsquery -blob` (which validates the
+query against your compiled `.bin` blob) or `-no-validate` (when building
+the grammar only in Go without a `.bin` file on disk):
+
+```sh
+go run github.com/odvcencio/gotreesitter/cmd/tsquery \
+    -input queries/entries.scm -blob kvconf.bin \
+    -output entries_query.go -package kvconf
+```
+
 ## Distributing a language as its own Go module
 
 This is the pawnkit counterfactual: what the fork should have been — a

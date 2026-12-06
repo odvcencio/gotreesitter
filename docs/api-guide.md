@@ -385,8 +385,17 @@ The query engine supports the full S-expression pattern language: structural qua
 Generate type-safe Go wrappers from `.scm` query files:
 
 ```sh
+# Validate against a built-in grammar from the registry:
 go run ./cmd/tsquery -input queries/go_functions.scm -lang go -output go_functions_query.go -package queries
+
+# Validate against a custom compiled .bin grammar blob:
+go run ./cmd/tsquery -input queries/config.scm -blob config.bin -output config_query.go -package queries
+
+# Skip grammar validation when no .bin blob is on disk:
+go run ./cmd/tsquery -input queries/config.scm -no-validate -output config_query.go -package queries
 ```
+
+Pass exactly one of `-lang`, `-blob`, or `-no-validate`. With `-lang` or `-blob`, `tsquery` compiles the query before emitting code so unknown node types, fields, or invalid patterns fail at generation time.
 
 Given a query like `(function_declaration name: (identifier) @name body: (block) @body)`, `tsquery` generates:
 
