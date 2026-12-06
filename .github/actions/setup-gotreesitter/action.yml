@@ -1,0 +1,32 @@
+name: "Setup gotreesitter"
+description: "Install prebuilt gotreesitter, grammargen, and tsquery binaries from GitHub Releases with SHA-256 verification"
+
+inputs:
+  version:
+    description: "Release tag to install (e.g. v1.0.0 or v1.0.0-rc.3). Defaults to latest release."
+    required: false
+    default: ""
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install gotreesitter (Linux / macOS)
+      if: runner.os != 'Windows'
+      shell: bash
+      env:
+        GOTREESITTER_VERSION: ${{ inputs.version }}
+        GOTREESITTER_INSTALL_DIR: ${{ runner.temp }}/gotreesitter-bin
+      run: |
+        set -euo pipefail
+        sh "${{ github.action_path }}/../../../scripts/install.sh"
+        echo "$GOTREESITTER_INSTALL_DIR" >> "$GITHUB_PATH"
+
+    - name: Install gotreesitter (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        GOTREESITTER_VERSION: ${{ inputs.version }}
+        GOTREESITTER_INSTALL_DIR: ${{ runner.temp }}\gotreesitter-bin
+      run: |
+        & "${{ github.action_path }}\..\..\..\scripts\install.ps1"
+        "$env:GOTREESITTER_INSTALL_DIR" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
