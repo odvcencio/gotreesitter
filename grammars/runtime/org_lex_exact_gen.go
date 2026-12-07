@@ -17,5 +17,5 @@ import (
 var orgLexExact []byte
 
 func registerOrgLexExact() {
-	lexexact.Register(lexexact.MustHash("67e67265d2b5a5531e9f984dbb220ab5322fd77501eaf616d18571a334f77dad"), orgLexExact)
+	lexexact.Register(lexexact.MustHash("e64a467b12083f0acbaf5eb55b69d8bb57c752438f9ef7f7cbf22cc4f3b66b57"), orgLexExact)
 }

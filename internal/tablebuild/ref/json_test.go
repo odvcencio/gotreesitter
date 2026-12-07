@@ -92,16 +92,15 @@ func TestGrammarJSONEqualsDigests(t *testing.T) {
 	}
 }
 
-// jsonBlobEndState is the main lex state of the shipped json.bin that lacks
-// the end-token accept of the pinned parser.c: the blob was last written on
-// 19 Sep 2026, before ts2go kept that accept (see RestoreEndAccept).
+// jsonBlobEndState is the main lex state of JSON that carries the end-token
+// accept of the pinned parser.c.
 const jsonBlobEndState = 21
 
 // TestJSONBlobEqualsPinnedDigests is the comparer's self-test in the pure-Go
-// tier. The shipped json.bin differs from JSON's pinned parser.c in exactly
-// one record, the known missing end accept; with that field restored it gives
-// the digests of the pinned parser.c in every section a blob can hold, and one
-// changed cell makes the comparison fail on that cell.
+// tier. The shipped json.bin now matches the pinned parser.c digests in every
+// section a blob can hold; clearing AcceptEOF on state 21 exercises both
+// difference detection and RestoreEndAccept, and changing one table cell makes
+// the comparison fail on that cell.
 func TestJSONBlobEqualsPinnedDigests(t *testing.T) {
 	f := jsonDigests(t)
 	want := pinnedSections(f)
@@ -110,9 +109,18 @@ func TestJSONBlobEqualsPinnedDigests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if d := CompareDigests(port, want); d != nil {
+		t.Fatalf("json.bin differs from the pinned parser.c:\n%s", d)
+	}
+	t.Logf("%d records in %d sections equal; not compared: %v", len(port), len(want), BlobOmits)
+
+	lang.LexStates[jsonBlobEndState].AcceptEOF = false
+	if port, err = LanguageRecords(lang, NoExtra, "L4"); err != nil {
+		t.Fatal(err)
+	}
 	d := CompareDigests(port, want)
 	if d == nil || d.Section != "L5 lex" || d.Index != jsonBlobEndState || !strings.Contains(d.Port, "\tend=false\t") {
-		t.Fatalf("json.bin: want the known difference at L5 lex %d first, got:\n%v", jsonBlobEndState, d)
+		t.Fatalf("clearing AcceptEOF: want difference at L5 lex %d first, got:\n%v", jsonBlobEndState, d)
 	}
 	if err := RestoreEndAccept(lang, jsonBlobEndState); err != nil {
 		t.Fatal(err)
@@ -121,9 +129,8 @@ func TestJSONBlobEqualsPinnedDigests(t *testing.T) {
 		t.Fatal(err)
 	}
 	if d := CompareDigests(port, want); d != nil {
-		t.Fatalf("json.bin differs from the pinned parser.c beyond the known end accept:\n%s", d)
+		t.Fatalf("json.bin differs from the pinned parser.c after RestoreEndAccept:\n%s", d)
 	}
-	t.Logf("%d records in %d sections equal; not compared: %v", len(port), len(want), BlobOmits)
 
 	state, field, before, after, err := ChangeOneCell(lang)
 	if err != nil {

@@ -829,22 +829,22 @@ func ccoreCopyLanguage(l *gts.Language) *gts.Language {
 func TestCcoreJSONEndOfInputFlagCannotBeToldApart(t *testing.T) {
 	lang := ccoreRouteLang(t, "json")
 	sha, ok := lang.GrammarBlobSHA256()
-	if !ok || fmt.Sprintf("%x", sha) != "ad656555b6909bc8efbf40eceb2ac98121f7abdf707c829c9dc03ebe6d83bfbf" {
+	if !ok || fmt.Sprintf("%x", sha) != "eedc306970bfc5ef804869886aefa2e69b913fe0ab9d2b1e04c4ea86e11927df" {
 		t.Fatalf("unexpected JSON blob: %x, present=%t", sha, ok)
 	}
-	flagged := ccoreCopyLanguage(lang)
-	flagged.LexStates = append([]gts.LexState(nil), lang.LexStates...)
+	unflagged := ccoreCopyLanguage(lang)
+	unflagged.LexStates = append([]gts.LexState(nil), lang.LexStates...)
 	seen := make(map[int]bool)
 	for _, state := range lang.LexStates {
 		if state.EOF >= 0 && !seen[state.EOF] {
 			seen[state.EOF] = true
-			target := &flagged.LexStates[state.EOF]
-			if target.AcceptToken == 0 && !target.Skip && !target.AcceptEOF {
-				target.AcceptEOF = true
+			target := &unflagged.LexStates[state.EOF]
+			if target.AcceptToken == 0 && !target.Skip && target.AcceptEOF {
+				target.AcceptEOF = false
 			}
 		}
 	}
-	if !flagged.LexStates[21].AcceptEOF || lang.LexStates[21].AcceptEOF {
+	if !lang.LexStates[21].AcceptEOF || unflagged.LexStates[21].AcceptEOF {
 		t.Fatal("JSON end-of-input state changed")
 	}
 	defer ccoreCertifyAll()()
@@ -862,7 +862,7 @@ func TestCcoreJSONEndOfInputFlagCannotBeToldApart(t *testing.T) {
 			}
 			return ccoreWalkDigest(tree, l)
 		}
-		if got, want := parse(lang), parse(flagged); got != want {
+		if got, want := parse(lang), parse(unflagged); got != want {
 			t.Fatalf("%q: end-of-input flag changed the tree: %s != %s", input, got, want)
 		}
 	}

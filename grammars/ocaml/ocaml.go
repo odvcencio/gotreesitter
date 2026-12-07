@@ -11,7 +11,7 @@ import (
 )
 
 // BlobSHA256 identifies the packaged grammar artifact.
-const BlobSHA256 = "b4419fe4c29bb56001426c17c8775133b553ca9db62e4d101c16ca61f8a157ca"
+const BlobSHA256 = "85f20bf431f2c569602ae874811b6f8851eb7ed500cf3dec39fdebe6a1299b77"
 
 func init() {
 	grammarruntime.RegisterOcamlSupport()
