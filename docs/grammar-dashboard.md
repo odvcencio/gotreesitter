@@ -31,7 +31,7 @@ Verify freshness with `go run ./cmd/grammardashboard -check`, regenerate with
 | Mode `Scanner` | 118 | 57.3% |
 | Mode `Ranges` | 206 | 100.0% |
 | Mode `Forest` | 11 | 5.3% |
-| Mode `ErrReuse` | 205 | 99.5% |
+| Mode `ErrReuse` | 206 | 100.0% |
 | Shortcut `default` | 38 | 18.4% |
 | Shortcut `ordinary` | 149 | 72.3% |
 | Shortcut `token-stable` | 18 | 8.7% |
@@ -251,6 +251,6 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `wgsl` | top-100 (#65) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/0/6 | fresh | `83e129501417` |
 | `wolfram` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/0/6 | fresh | `eee8477edd78` |
 | `xml` | top-50 (#23) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `3e21d6e3ccaf` |
-| `yaml` | top-50 (#22) | T1 own | ccore | Fresh, Recover, Incr, Scanner, Ranges | ordinary | - | 23/0/0 | own | `785ee1373a6b` |
+| `yaml` | top-50 (#22) | T1 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | own | `aeab81e8a852` |
 | `yuck` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `b822cc7dbfc0` |
 | `zig` | top-50 (#45) | T1 mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `a6f10e44f56c` |

@@ -871,7 +871,33 @@ func buildParseTables(
 
 	// Rebuild rawTable with remapped states.
 	newRawTable := make([][]uint32, newStateCount)
-	newRawTable[0] = make([]uint32, symbolCount) // state 0 = error recovery (empty)
+	newRawTable[0] = make([]uint32, symbolCount) // state 0 = error recovery
+	if ng.AllExternalTokensInRecovery {
+		// Mirror tree-sitter's populate_error_state (build_tables.rs):
+		// terminal extras keep SHIFT_EXTRA; builtin EOF and every remaining
+		// external token receive RECOVER so error-recovery state 0 has a
+		// non-empty action entry for first-leaf reuse checks.
+		for _, extraSym := range ng.ExtraSymbols {
+			if extraSym >= 0 && extraSym < tokenCount {
+				newRawTable[0][extraSym] = uint32(extraShiftIdx)
+			}
+		}
+		if err := checkUint16Index(ng.GrammarName, "recover action", len(parseActions)); err != nil {
+			return err
+		}
+		recoverIdx := uint32(len(parseActions))
+		parseActions = append(parseActions, gotreesitter.ParseActionEntry{
+			Actions: []gotreesitter.ParseAction{{Type: gotreesitter.ParseActionRecover}},
+		})
+		if newRawTable[0][0] == 0 {
+			newRawTable[0][0] = recoverIdx
+		}
+		for _, extSym := range ng.ExternalSymbols {
+			if extSym >= 0 && extSym < tokenCount && newRawTable[0][extSym] == 0 {
+				newRawTable[0][extSym] = recoverIdx
+			}
+		}
+	}
 	for oldState, newState := range stateRemap {
 		row := make([]uint32, symbolCount)
 		for sym, val := range rawTable[oldState] {
