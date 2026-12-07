@@ -411,7 +411,7 @@ func scanDFA(states []LexDFAState, ascii [][128]int32, src []byte, startState ui
 
 		if st.AcceptToken > 0 || st.Skip || st.AcceptEnd || (st.AcceptEOF && scanPos >= len(src)) {
 			newPrio := st.AcceptPriority
-			if acceptPos < 0 || newPrio < acceptPriorityBest || (newPrio == acceptPriorityBest && scanPos >= acceptPos) {
+			if acceptPos < 0 || (acceptPos == acceptStartPos && scanPos > tokenStartPos) || newPrio < acceptPriorityBest || (newPrio == acceptPriorityBest && scanPos >= acceptPos) {
 				acceptPos = scanPos
 				acceptRow = scanRow
 				acceptCol = scanCol
@@ -710,7 +710,7 @@ func scanDFA16(states []lexState, trans []LexTrans, ascii [][128]int16, src []by
 		if st.acceptToken > 0 || st.flags != 0 {
 			if st.acceptToken > 0 || st.flags&(lexFlagSkip|lexFlagAcceptEnd) != 0 || (st.flags&lexFlagAcceptEOF != 0 && scanPos >= len(src)) {
 				newPrio := st.acceptPriority
-				if acceptPos < 0 || newPrio < acceptPriorityBest || (newPrio == acceptPriorityBest && scanPos >= acceptPos) {
+				if acceptPos < 0 || (out.EndByte == out.StartByte && scanPos > tokenStartPos) || newPrio < acceptPriorityBest || (newPrio == acceptPriorityBest && scanPos >= acceptPos) {
 					acceptPos = scanPos
 					acceptSkip = st.flags&lexFlagSkip != 0
 					acceptPriorityBest = newPrio

@@ -174,7 +174,7 @@ func scanIncludedDFA(states []LexDFAState, ascii [][128]int32, ascii16 [][128]in
 		st := &states[state]
 		atEOF := c.eof()
 		if forceEnd || st.AcceptToken != 0 || st.Skip || st.AcceptEnd || st.AcceptEOF && atEOF {
-			if !accepted || forceEnd || st.AcceptPriority < priority || st.AcceptPriority == priority && c.pos.bytes >= acceptAt {
+			if !accepted || forceEnd || (acceptAt <= start.bytes && c.pos.bytes > start.bytes) || st.AcceptPriority < priority || st.AcceptPriority == priority && c.pos.bytes >= acceptAt {
 				end, symbol, priority = c.markEnd(), st.AcceptToken, st.AcceptPriority
 				accepted, skip, acceptEnd, acceptAt = true, st.Skip, st.AcceptEnd, c.pos.bytes
 			}

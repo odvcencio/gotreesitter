@@ -117,6 +117,8 @@ type Tables struct {
 
 	// Precomputed compact views built by Prepare/BuildAscii (json:"-").
 	extraNonterminals  []bool      `json:"-"` // nonterminal symbols reduced with Action.Extra (grammargen extra chains)
+	prodHasAlias       []bool      `json:"-"` // productionID has at least one non-zero symbol in Alias[productionID]
+	aliasedRepeat      []bool      `json:"-"` // hidden symbols with >=2-child reductions carrying a non-zero AliasSequence
 	versionCap         int         `json:"-"` // max live GLR versions in condense (C maxVersionCount=6; wider only for grammargen multi-shift entries)
 	flatTable          []uint16    `json:"-"` // flat [state*flatCols+sym] when StateCount*cols <= flatTableMaxEntries
 	flatStates         uint32      `json:"-"`
@@ -176,9 +178,53 @@ func (t *Tables) Prepare() {
 
 func (t *Tables) prepareActions() {
 	var extraNT []bool
+	var prodHasAlias []bool
+	for pid := 1; pid < len(t.Alias); pid++ {
+		for _, sym := range t.Alias[pid] {
+			if sym != 0 {
+				if len(prodHasAlias) == 0 {
+					prodHasAlias = make([]bool, len(t.Alias))
+				}
+				prodHasAlias[pid] = true
+				break
+			}
+		}
+	}
+	t.prodHasAlias = prodHasAlias
+	var aliasedRepeat []bool
 	maxEntryShifts := 0
 	for i := range t.Actions {
 		e := &t.Actions[i]
+		// C's action loop executes reductions before shifts so the shift
+		// keeps the earlier GLR version and wins select_earlier ties.
+		// grammargen blobs without CCompatibleParseActions can emit shifts
+		// before reductions; stably move shifts to the end of multi-action
+		// entries (a no-op for all C-imported tables).
+		if len(e.Actions) > 1 {
+			seenShift := false
+			needsOrder := false
+			for j := range e.Actions {
+				if e.Actions[j].Type == ActionShift {
+					seenShift = true
+				} else if seenShift {
+					needsOrder = true
+					break
+				}
+			}
+			if needsOrder {
+				for j := 1; j < len(e.Actions); j++ {
+					if e.Actions[j].Type != ActionShift {
+						a := e.Actions[j]
+						k := j
+						for k > 0 && e.Actions[k-1].Type == ActionShift {
+							e.Actions[k] = e.Actions[k-1]
+							k--
+						}
+						e.Actions[k] = a
+					}
+				}
+			}
+		}
 		e.first = Action{}
 		shifts := 0
 		for j := range e.Actions {
@@ -193,6 +239,15 @@ func (t *Tables) prepareActions() {
 					extraNT = grown
 				}
 				extraNT[a.Symbol] = true
+			}
+			if a.Type == ActionReduce && a.ChildCount >= 2 && t.hasNonZeroAlias(a.ProductionID) &&
+				int(a.Symbol) < len(t.Meta) && !t.Meta[a.Symbol].Visible && !t.Meta[a.Symbol].Named {
+				if len(aliasedRepeat) <= int(a.Symbol) {
+					grown := make([]bool, int(a.Symbol)+1)
+					copy(grown, aliasedRepeat)
+					aliasedRepeat = grown
+				}
+				aliasedRepeat[a.Symbol] = true
 			}
 		}
 		if shifts > maxEntryShifts {
@@ -228,6 +283,7 @@ func (t *Tables) prepareActions() {
 		}
 	}
 	t.extraNonterminals = extraNT
+	t.aliasedRepeat = aliasedRepeat
 	if maxEntryShifts > 1 {
 		vcap := maxEntryShifts * maxEntryShifts
 		if vcap < maxVersionCount {
@@ -247,6 +303,14 @@ func (t *Tables) maxVersions() int {
 		return t.versionCap
 	}
 	return maxVersionCount
+}
+
+func (t *Tables) hasNonZeroAlias(productionID uint16) bool {
+	return t != nil && int(productionID) < len(t.prodHasAlias) && t.prodHasAlias[productionID]
+}
+
+func (t *Tables) aliasedRepeatSymbol(sym Symbol) bool {
+	return t != nil && int(sym) < len(t.aliasedRepeat) && t.aliasedRepeat[sym]
 }
 
 const flatTableMaxEntries = 393216 // 768 KiB cap per language

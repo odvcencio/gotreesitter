@@ -1587,6 +1587,26 @@ func (p *Store) cloneState(r *rec, cur *arenaCur) {
 	r.visibleDescendantCount = off
 }
 
+// repeatSpineHasAlias reports whether any recursive (repeatDepth > 0) node
+// along tree's left spine for sym carries a non-zero AliasSequence. C-generated
+// binary repeats always use productionID 0 on recursive nodes (any alias lives
+// on repeatDepth == 0 base arms), so this returns false for C tables and true
+// only for grammargen left-recursive aliased repeats that cannot safely be
+// rotated by compress.
+func (p *Parser) repeatSpineHasAlias(tree Handle, sym Symbol) bool {
+	for cur := tree; cur&1 == 0; {
+		r := p.rec(cur)
+		if r.symbol != sym || r.repeatDepth == 0 || r.childCount < 2 {
+			return false
+		}
+		if p.t.hasNonZeroAlias(p.recMeta(cur).productionID) {
+			return true
+		}
+		cur = p.kidSpan(r.childrenStart, r.childCount)[0]
+	}
+	return false
+}
+
 // C/parser.c:1915 ts_parser__balance_subtree. The work stack and the temporary
 // stack of compress grow through the ledger (push), so that every array they make is
 // counted when it is made; the deferred function keeps them for the next balance.
@@ -1664,7 +1684,7 @@ func (p *Parser) balance() bool {
 				k := p.kidSpan(r.childrenStart, r.childCount)
 				var r1, r2 *rec
 				compressed := false
-				if r.repeatDepth > 0 {
+				if r.repeatDepth > 0 && (!p.t.aliasedRepeatSymbol(r.symbol) || !p.repeatSpineHasAlias(tree, r.symbol)) {
 					c1, c2 := k[0], k[len(k)-1]
 					var d1, d2 uint32
 					if c1&1 == 0 {
@@ -1760,7 +1780,7 @@ func (p *Parser) balance() bool {
 		tree := stack[len(stack)-1]
 		r := p.rec(tree)
 		k := p.kidSpan(r.childrenStart, r.childCount)
-		if r.repeatDepth > 0 {
+		if r.repeatDepth > 0 && (!p.t.aliasedRepeatSymbol(r.symbol) || !p.repeatSpineHasAlias(tree, r.symbol)) {
 			c1, c2 := k[0], k[len(k)-1]
 			delta := int64(p.repeatDepth(c1)) - int64(p.repeatDepth(c2))
 			if delta > 0 {
