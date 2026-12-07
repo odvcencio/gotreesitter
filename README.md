@@ -30,12 +30,13 @@ passed the graduation gate: trees and subtree reuse match the C reference
 runtime.
 
 Shipped certificates grant **206/206** fresh parse, error recovery, clean
-incremental reuse, and included-range parsing (`Fresh`, `Recover`, `Incr`,
-`Ranges`), **118/118** bound external scanners (`Scanner`), **194/206**
-error-tree incremental reuse (`ErrReuse`; the other 12 reparse fresh on edits
-involving syntax errors), and **11/206** native ambiguity forest parsing
-(`Forest`). Uncertified custom languages and modified configurations parse on
-`internal/ccore` and use fresh reparses for incremental edits until certified.
+incremental reuse, included-range parsing, and error-tree incremental reuse
+(`Fresh`, `Recover`, `Incr`, `Ranges`, `ErrReuse`), **118/118** bound external
+scanners (`Scanner`), and **11/206** native ambiguity forest parsing
+(`Forest`). All 206 shipped grammar blobs are fresh (`179` fresh `ts2go`, `27`
+`grammargen`-owned, `0` stale). Uncertified custom languages and modified
+configurations parse on `internal/ccore` and use fresh reparses for incremental
+edits until certified.
 
 The `internal/ccore` engine also serves the registry helpers (`LangEntry.Parse`,
 `ParseContext`, `ParseStrict`, `grammars.ParseFile`, `ParseFilePooled`,
