@@ -31,8 +31,8 @@ runtime.
 
 Shipped certificates grant **206/206** fresh parse, error recovery, clean
 incremental reuse, and included-range parsing (`Fresh`, `Recover`, `Incr`,
-`Ranges`), **118/118** bound external scanners (`Scanner`), **163/206**
-error-tree incremental reuse (`ErrReuse`; the other 43 reparse fresh on edits
+`Ranges`), **118/118** bound external scanners (`Scanner`), **194/206**
+error-tree incremental reuse (`ErrReuse`; the other 12 reparse fresh on edits
 involving syntax errors), and **11/206** native ambiguity forest parsing
 (`Forest`). Uncertified custom languages and modified configurations parse on
 `internal/ccore` and use fresh reparses for incremental edits until certified.
