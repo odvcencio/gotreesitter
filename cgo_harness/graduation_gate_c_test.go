@@ -1251,14 +1251,17 @@ func TestGraduationIncremental(t *testing.T) {
 // events in C after the same history of edits and shortcuts. An independent C
 // chain reparses every edit and checks the shortcut's public result.
 // gradReuseStepRule checks a compared step after shortcut validation.
-func gradReuseStepRule(shortcut, validShortcut bool, route, c uint64) string {
+// Clean steps must reuse at least one subtree and match C's count; error steps
+// (when ErrReuse is enabled) must match C's reuse count, which may legitimately
+// be zero when C itself cannot reuse any subtree on the edited error tree.
+func gradReuseStepRule(shortcut, validShortcut, cleanStep bool, route, c uint64) string {
 	if shortcut {
 		if !validShortcut {
 			return "invalid shortcut"
 		}
 		return ""
 	}
-	if route == 0 {
+	if cleanStep && route == 0 {
 		return "no subtree reused on a clean step"
 	}
 	if route != c {
@@ -1270,19 +1273,22 @@ func gradReuseStepRule(shortcut, validShortcut bool, route, c uint64) string {
 func TestGraduationReuseStepRule(t *testing.T) {
 	gradRun(t)
 	for _, tc := range []struct {
-		name            string
-		shortcut, valid bool
-		route, c        uint64
-		want            string
+		name                   string
+		shortcut, valid, clean bool
+		route, c               uint64
+		want                   string
 	}{
-		{"equal positive", false, false, 2, 2, ""},
-		{"unequal", false, false, 2, 1, "route reused 2 subtrees, C 1"},
-		{"zero", false, false, 0, 0, "no subtree reused on a clean step"},
-		{"valid shortcut", true, true, 0, 0, ""},
-		{"invalid shortcut", true, false, 0, 0, "invalid shortcut"},
+		{"clean equal positive", false, false, true, 2, 2, ""},
+		{"clean unequal", false, false, true, 2, 1, "route reused 2 subtrees, C 1"},
+		{"clean zero", false, false, true, 0, 0, "no subtree reused on a clean step"},
+		{"error equal zero", false, false, false, 0, 0, ""},
+		{"error zero vs C positive", false, false, false, 0, 1, "route reused 0 subtrees, C 1"},
+		{"error unequal", false, false, false, 2, 1, "route reused 2 subtrees, C 1"},
+		{"valid shortcut", true, true, true, 0, 0, ""},
+		{"invalid shortcut", true, false, true, 0, 0, "invalid shortcut"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := gradReuseStepRule(tc.shortcut, tc.valid, tc.route, tc.c); got != tc.want {
+			if got := gradReuseStepRule(tc.shortcut, tc.valid, tc.clean, tc.route, tc.c); got != tc.want {
 				t.Fatalf("got %q, want %q", got, tc.want)
 			}
 		})
@@ -1390,7 +1396,7 @@ func TestGraduationReuse(t *testing.T) {
 					}
 					validShortcut := shortcutDelta == 1 && incr && ccoreViewsEnabled() && (sameLenEdit || singleLineLenEdit)
 					switch {
-					case gradReuseStepRule(true, validShortcut, rprof.ReusedSubtrees, uint64(cReused)) != "":
+					case gradReuseStepRule(true, validShortcut, true, rprof.ReusedSubtrees, uint64(cReused)) != "":
 						problem = fmt.Sprintf("invalid shortcut: delta=%d incremental=%t views=%t edit=%+v", shortcutDelta, incr, ccoreViewsEnabled(), *st.edit)
 					case sameLenEdit && (rprof.ReusedSubtrees != 1 || rprof.ReusedBytes != wantBytes):
 						problem = fmt.Sprintf("shortcut reused %d subtrees and %d bytes, want 1 subtree and %d bytes", rprof.ReusedSubtrees, rprof.ReusedBytes, wantBytes)
@@ -1404,14 +1410,15 @@ func TestGraduationReuse(t *testing.T) {
 				} else {
 					rNodes += rprof.ReusedSubtrees
 					cNodes += uint64(cReused)
-					if rprof.ReusedSubtrees == 0 {
+					cleanStep := !oldError && (rn == nil || !rn.RootNode().HasError())
+					if cleanStep && rprof.ReusedSubtrees == 0 {
 						noReuse++
 					}
 					wantSubtrees := uint64(cReused)
 					if gradNeg(5) {
 						wantSubtrees = rprof.ReusedSubtrees + 1
 					}
-					problem = gradReuseStepRule(false, false, rprof.ReusedSubtrees, wantSubtrees)
+					problem = gradReuseStepRule(false, false, cleanStep, rprof.ReusedSubtrees, wantSubtrees)
 				}
 				if problem != "" {
 					differ++
