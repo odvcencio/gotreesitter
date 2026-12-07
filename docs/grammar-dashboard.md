@@ -31,7 +31,7 @@ Verify freshness with `go run ./cmd/grammardashboard -check`, regenerate with
 | Mode `Scanner` | 118 | 57.3% |
 | Mode `Ranges` | 206 | 100.0% |
 | Mode `Forest` | 11 | 5.3% |
-| Mode `ErrReuse` | 203 | 98.5% |
+| Mode `ErrReuse` | 205 | 99.5% |
 | Shortcut `default` | 38 | 18.4% |
 | Shortcut `ordinary` | 149 | 72.3% |
 | Shortcut `token-stable` | 18 | 8.7% |
@@ -73,7 +73,7 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `chatito` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 17/0/6 | fresh | `60ab6f5ab1f2` |
 | `circom` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `683df0933dac` |
 | `clojure` | top-50 (#37) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 23/0/0 | fresh | `6de9f936e725` |
-| `cmake` | top-50 (#47) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges | ordinary | - | 23/0/0 | fresh | `c4d42fd827cd` |
+| `cmake` | top-50 (#47) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `c4d42fd827cd` |
 | `cobol` | top-100 (#70) | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/0/6 | own | `6a077d808585` |
 | `comment` | top-100 (#60) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 21/0/2 | fresh | `461da7771c15` |
 | `commonlisp` | top-100 (#71) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 23/0/0 | fresh | `8c154f577c03` |
@@ -231,7 +231,7 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `teal` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `ef13a4f1d69b` |
 | `templ` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `b13742919bee` |
 | `textproto` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 23/0/0 | fresh | `b97a3cdb5a12` |
-| `thrift` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges | ordinary | - | 23/0/0 | fresh | `f3888b2364ab` |
+| `thrift` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `f3888b2364ab` |
 | `tlaplus` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `e8276bf0e8f4` |
 | `tmux` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 17/0/6 | fresh | `71e336d673d8` |
 | `todotxt` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `0e02dd060426` |
