@@ -6,17 +6,3 @@
 # line when its blob is regenerated. Rewrite the whole list with:
 #   go run ./cmd/ts2go -manifest grammars/languages.lock -fetch-sources <dir>
 #   GTS_TS2GO_SOURCES=<dir> GTS_TS2GO_FRESHNESS_WRITE=1 go test ./cmd/ts2go -run '^TestTS2GoBlobFreshness$' -count=1
-c EOFACC,SUPT
-clojure ABI,EOFACC,STRUCT
-cylc ABI,EOFACC,NTAM
-dart EOFACC,SUPT
-haskell ABI,ELS,EOFACC,NTAM,SYMNAME
-json EOFACC
-kotlin EOFACC
-ocaml CHARSET,EOFACC,SUPT
-org ABI,ELS,EOFACC,STRUCT
-php ABI,EOFACC,NTAM,RW,SUPT
-python ABI,ELS,EOFACC,NTAM,RW,STRUCT,SUPT
-scss ABI,ELS,EOFACC,NTAM,STRUCT
-sql ABI,ELS,EOFACC,NTAM
-tablegen ABI,ELS,EOFACC

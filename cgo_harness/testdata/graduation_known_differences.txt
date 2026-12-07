@@ -10,7 +10,7 @@
 # incremental tree equals C's fresh tree. Reproducer: the step's input below (sha256), parsed by C incrementally from the
 # previous step's tree and fresh; the two deep digests differ.
 # dart step18 input=8032fcb61bf74b01e7df50bbb9ea709530946ce105a695264dc6d69c66c2ef76 C incremental=a2985ed9e231fb249bc409123e91c782e0da145fe5f4513a6460941d39baa584 C fresh=e58598e8f599093f0a8c3439acdfdbd4c3f3999ce6c7764b4d8bc9a4b4c0acfd
-c_incremental_vs_fresh	dart	a58e9eec2f520b8bfde15aec7a7064b25e5c8927fe9edcd87d6ec8562c554ec0	aff5dbac01ffd57320bc1ec5d7f935558ef824efee7466adeba86a136a6de019	owner 2026-11-21 (hypha://m31labs/gotreesitter decision.2026-11-21-graduation-sweep-owner-decisions)
+c_incremental_vs_fresh	dart	be52e3751203c8163833bce7a59d1fa9c8119c8997bc10f418394e2914f0a3da	aff5dbac01ffd57320bc1ec5d7f935558ef824efee7466adeba86a136a6de019	owner 2026-11-21 (hypha://m31labs/gotreesitter decision.2026-11-21-graduation-sweep-owner-decisions)
 
 # powershell: pinned C's incremental tree differs from its fresh tree on 66 step(s) of the graduation edit session; Go's
 # incremental tree equals C's fresh tree. Reproducer: the step's input below (sha256), parsed by C incrementally from the
@@ -300,9 +300,9 @@ c_incremental_vs_fresh	prolog	630f53b7b6515a66f7e4141d71c90be010c99a8a32757675b2
 # incremental tree equals C's fresh tree. Reproducer: the step's input below (sha256), parsed by C incrementally from the
 # previous step's tree and fresh; the two deep digests differ.
 # tablegen step66 input=b5a4418bc3dc5f23092b5e89982a0795023475147b9fc0cdb6bd63271e352b47 C incremental=96563bf2553e03a2b1256cf486c281f8fd73365e4c3bfdb3d0dc4df4996cc9b8 C fresh=49ceb25cf8557a7e105c9f0cd33db2706bc876b3cb81e0064f22a6abdaa8cc80
-c_incremental_vs_fresh	tablegen	67444eaee648a379d9f40cc3caf69bef392ecbc215e8e8a5610a2ced1080dc67	579d3d8d24b559473a098e0e286d8f639841e9766f871a4a2d78fd3177acd9f4	owner 2026-11-21 (hypha://m31labs/gotreesitter decision.2026-11-21-graduation-sweep-owner-decisions)
+c_incremental_vs_fresh	tablegen	96a9358ab630949c523da9392938cafc24ae147eb1ac525aab1fea9540ae72a4	579d3d8d24b559473a098e0e286d8f639841e9766f871a4a2d78fd3177acd9f4	owner 2026-11-21 (hypha://m31labs/gotreesitter decision.2026-11-21-graduation-sweep-owner-decisions)
 # tablegen step67 input=68fa8717a36a65abab7cba1151a152902eb0d7966dd53a0b6de06526313dca1d C incremental=c2eaaf6aa398dc7a04b17ebb9a37a54334cb95cb5841ee9d2455a4e07cff5e11 C fresh=6cfd3ee0fdca889b604d903bfc2fabec313f485f43b41829519c871ecde2187a
-c_incremental_vs_fresh	tablegen	67444eaee648a379d9f40cc3caf69bef392ecbc215e8e8a5610a2ced1080dc67	ac408d310bd761d6be7969865db8ea862963867e79707903acecd09d830e6d60	owner 2026-11-21 (hypha://m31labs/gotreesitter decision.2026-11-21-graduation-sweep-owner-decisions)
+c_incremental_vs_fresh	tablegen	96a9358ab630949c523da9392938cafc24ae147eb1ac525aab1fea9540ae72a4	ac408d310bd761d6be7969865db8ea862963867e79707903acecd09d830e6d60	owner 2026-11-21 (hypha://m31labs/gotreesitter decision.2026-11-21-graduation-sweep-owner-decisions)
 
 # twig: pinned C's incremental tree differs from its fresh tree on 7 step(s) of the graduation edit session; Go's
 # incremental tree equals C's fresh tree. Reproducer: the step's input below (sha256), parsed by C incrementally from the

@@ -18,7 +18,7 @@ import (
 
 const issue454PHPSourceSHA256 = "cbf52f81ea212353a3bf04d7c9b37668b5cdfb6cd428c2d0cb3799a8e13ae82f"
 const issue454PHPGrammarCommit = "3fda2fb9577166c6399834917f9844f30370beea"
-const issue454PHPGrammarBlobSHA256 = "15724627db479c27304b43fa3b5ef7d8d81f85e3b9ce6d8575a847b2dbaa5cd5"
+const issue454PHPGrammarBlobSHA256 = "169a4f2400f4ec39a834c977518c1fc69aab383fa209e92d6bda2be9f2002b15"
 const issue454PHPCArtifactSHA256 = "52a5cde88233788e26442931731494cd0ceb23c180b830085a6b1b54d442a473"
 
 const (

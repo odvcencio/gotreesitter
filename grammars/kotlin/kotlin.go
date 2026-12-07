@@ -11,7 +11,7 @@ import (
 )
 
 // BlobSHA256 identifies the packaged grammar artifact.
-const BlobSHA256 = "8c618126dbd4ed6cdda93b922e574cef500a8d5c9a250d3fc1a345c15b4c7f89"
+const BlobSHA256 = "5c747a3a3f5bd0c5bc7ed0b9bd75438f3105dd15a6002d9d3498eb54795b66cf"
 
 func init() {
 	grammarruntime.RegisterKotlinSupport()

@@ -17,5 +17,5 @@ import (
 var tablegenLexExact []byte
 
 func registerTablegenLexExact() {
-	lexexact.Register(lexexact.MustHash("67444eaee648a379d9f40cc3caf69bef392ecbc215e8e8a5610a2ced1080dc67"), tablegenLexExact)
+	lexexact.Register(lexexact.MustHash("96a9358ab630949c523da9392938cafc24ae147eb1ac525aab1fea9540ae72a4"), tablegenLexExact)
 }
