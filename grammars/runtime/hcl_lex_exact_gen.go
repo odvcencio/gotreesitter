@@ -17,5 +17,5 @@ import (
 var hclLexExact []byte
 
 func registerHclLexExact() {
-	lexexact.Register(lexexact.MustHash("ad180aa164b21d132b43838100b49206587f08bf7972cc19ccc9519eca9195e9"), hclLexExact)
+	lexexact.Register(lexexact.MustHash("e752267cacc7f1d42ffe8a707ed4041e7eda35868eef1e33b58e3815f7140436"), hclLexExact)
 }

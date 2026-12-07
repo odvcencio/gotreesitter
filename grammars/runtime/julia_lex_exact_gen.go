@@ -17,5 +17,5 @@ import (
 var juliaLexExact []byte
 
 func registerJuliaLexExact() {
-	lexexact.Register(lexexact.MustHash("c716f2b9ee3852cc25a26107b7a1c78b9f76585fa77774d8f8a1b47ad590134f"), juliaLexExact)
+	lexexact.Register(lexexact.MustHash("e2ba518d5874dcc8bc9d6fc5be5460301cbeda56b539f26d00e9629f5eb6a608"), juliaLexExact)
 }

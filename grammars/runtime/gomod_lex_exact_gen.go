@@ -17,5 +17,5 @@ import (
 var gomodLexExact []byte
 
 func registerGomodLexExact() {
-	lexexact.Register(lexexact.MustHash("e7dca79c1b4655caeee59c9bea3befdd199dd568e2e17640e2ff93832839d2c2"), gomodLexExact)
+	lexexact.Register(lexexact.MustHash("47f56870f420822c81ecaa381bc13fabfb509bcdf697343396557590ea7365ae"), gomodLexExact)
 }

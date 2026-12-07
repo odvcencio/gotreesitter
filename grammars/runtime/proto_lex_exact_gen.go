@@ -17,5 +17,5 @@ import (
 var protoLexExact []byte
 
 func registerProtoLexExact() {
-	lexexact.Register(lexexact.MustHash("53d45fea8e98faa2ca6c3a7e7c029191ac509c637be9b7c05dfa29f8070bde43"), protoLexExact)
+	lexexact.Register(lexexact.MustHash("20c53f550621d5b42e1972b93f67c884a5d725326ff927c5ba01920accc33d16"), protoLexExact)
 }

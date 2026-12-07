@@ -17,5 +17,5 @@ import (
 var cmakeLexExact []byte
 
 func registerCmakeLexExact() {
-	lexexact.Register(lexexact.MustHash("fecb0554e32fe85034cbd09730203c0061182a26182a3feb11a2cc0123edf794"), cmakeLexExact)
+	lexexact.Register(lexexact.MustHash("c4d42fd827cd4b1b9711d18018bdd90b10f680bbc5e4623281944a3c0148102a"), cmakeLexExact)
 }

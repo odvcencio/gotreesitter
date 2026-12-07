@@ -17,5 +17,5 @@ import (
 var gitcommitLexExact []byte
 
 func registerGitcommitLexExact() {
-	lexexact.Register(lexexact.MustHash("739548172c738dfa86c6f4c3177009ba20e5d3c48f5669d5fab478de1db5cca4"), gitcommitLexExact)
+	lexexact.Register(lexexact.MustHash("f3ddc1ae99136cbc3262b351c48c9ea01e4254b6f41fc6b5d92d3f5a5df2afd7"), gitcommitLexExact)
 }

@@ -17,5 +17,5 @@ import (
 var bassLexExact []byte
 
 func registerBassLexExact() {
-	lexexact.Register(lexexact.MustHash("79393e4d52e2e0ce24e835e4bdde707b9af676631c56d6d9c4dee1513943f9c5"), bassLexExact)
+	lexexact.Register(lexexact.MustHash("9cc7175f11d627fae2720676f2c216123d16d9a9290795b2ea1255d945c6ab71"), bassLexExact)
 }

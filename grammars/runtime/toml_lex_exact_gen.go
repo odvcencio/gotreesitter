@@ -17,5 +17,5 @@ import (
 var tomlLexExact []byte
 
 func registerTomlLexExact() {
-	lexexact.Register(lexexact.MustHash("119bfe03294fe87f8b36d5ae7906f1dc919432f5949652b2be35ac48c456c076"), tomlLexExact)
+	lexexact.Register(lexexact.MustHash("116dbe48c53a76a9feb06ee7b08a174ed76b03997bcc9049f9541bded44489ea"), tomlLexExact)
 }

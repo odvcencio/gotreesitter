@@ -11,7 +11,7 @@ import (
 )
 
 // BlobSHA256 identifies the packaged grammar artifact.
-const BlobSHA256 = "84646adf323fccb9c812bfcafb9d7a178ab5f835bd7fc0b8bf7173d0811d2afd"
+const BlobSHA256 = "60ab6f5ab1f2ebc4152ad0a06ae18580d3c336ca6773bf77822e33e4f815142e"
 
 func init() {
 	grammarruntime.RegisterChatitoSupport()

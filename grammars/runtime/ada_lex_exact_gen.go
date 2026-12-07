@@ -17,5 +17,5 @@ import (
 var adaLexExact []byte
 
 func registerAdaLexExact() {
-	lexexact.Register(lexexact.MustHash("fbb1e5cf6239a98d57d79ec7dfe59f76df1b6acb6f1a7375364c3b7631268491"), adaLexExact)
+	lexexact.Register(lexexact.MustHash("f53a8022adb4b724b5b83c90b60ad58605b61c59f08b3a105973dc5bd901d757"), adaLexExact)
 }
