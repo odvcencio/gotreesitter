@@ -112,11 +112,10 @@ func fieldProjectionRetirementCases() []fieldProjectionRetirementCase {
 			assert:   assertLuaLocalDeclarationFields,
 		},
 		{
-			name:                   "make_conditional_consequence",
-			source:                 []byte("ifneq (a,b)\n\t@echo x\nelse\n\t@echo y\nendif"),
-			language:               MakeLanguage(),
-			assert:                 assertMakeConsequenceFields,
-			reuseUnsupportedReason: "ccore_fresh",
+			name:     "make_conditional_consequence",
+			source:   []byte("ifneq (a,b)\n\t@echo x\nelse\n\t@echo y\nendif"),
+			language: MakeLanguage(),
+			assert:   assertMakeConsequenceFields,
 		},
 		{
 			name:     "zig_initializer_list",
