@@ -393,11 +393,12 @@ func TestAuthzedTokenSourceIncrementalRetryHandlesAssociativityFirstByteToggle(t
 	// actually guard against a stale/incorrect-reuse regression here; this
 	// just pins the (now empty) retry bookkeeping so a regression back to
 	// the old fallback path would be caught too.
-	// Ordinary caller TokenSource incremental parses use core:fresh per D8,
-	// producing an exact fresh-equivalent tree without relying on unproven
-	// custom-stream reuse.
-	if !profile.ReuseUnsupported || profile.ReuseUnsupportedReason != "ccore_fresh" {
-		t.Fatalf("incremental fallback status = %+v, want ccore_fresh", profile)
+	// Authzed is certified with ErrReuse and the table-v1 scan provider, so
+	// incremental error-tree reparses through ParseIncrementalWithTokenSourceProfiled
+	// now reuse clean subtrees directly on internal/ccore rather than falling
+	// back to ccore_fresh.
+	if profile.ReuseUnsupported || profile.ReuseUnsupportedReason != "" || !profile.OldTreeReuseRoute || profile.ReusedSubtrees == 0 {
+		t.Fatalf("incremental reuse status = %+v, want active OldTreeReuseRoute with ReusedSubtrees > 0 and no fallback", profile)
 	}
 }
 
