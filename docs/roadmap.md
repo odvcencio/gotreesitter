@@ -21,7 +21,7 @@ the [grammar status dashboard](grammar-dashboard.md).
 | Certified included ranges (`Ranges`) | 206 of 206 | 206 | [Grammar status dashboard](grammar-dashboard.md#certified-modes-shortcuts-and-providers) |
 | Legacy route reachability cells | 0 (4,430 core, 0 legacy, 308 skip across 23 entry points) | 0 | [Route reachability table](../roottest/admission/testdata/route_reachability.golden) |
 | Root Go files | 16 (budget 16) | at most 25 | [`cmd/v1layout/root_files.txt`](../cmd/v1layout/root_files.txt); `rootBudget` in [`cmd/v1layout/main.go`](../cmd/v1layout/main.go) |
-| Stale grammar blobs | 75 (104 fresh `ts2go`, 27 own, 75 stale) | 0 | [`cmd/ts2go/testdata/blob_freshness_allowlist.txt`](../cmd/ts2go/testdata/blob_freshness_allowlist.txt) |
+| Stale grammar blobs | 14 (165 fresh `ts2go`, 27 own, 14 stale) | 0 | [`cmd/ts2go/testdata/blob_freshness_allowlist.txt`](../cmd/ts2go/testdata/blob_freshness_allowlist.txt) |
 | Graduation known differences | 0 fresh-tree differences; 148 owner-approved `c_incremental_vs_fresh` witnesses across 5 grammars | 0 unexplained | [`cgo_harness/testdata/graduation_known_differences.txt`](../cgo_harness/testdata/graduation_known_differences.txt) |
 | Language-name comparisons in engine files (D6) | 0 rows (0 uses, 1 through parameters; 43 env reads) | 0 | [`cmd/v1guard/language_allowlist.txt`](../cmd/v1guard/language_allowlist.txt) and `go run ./cmd/v1guard` |
 | W5 transient-error work exemptions | 0 | 0 at v1.0 | [`internal/benchfixtures/w5_work_exemptions.json`](../internal/benchfixtures/w5_work_exemptions.json) |
@@ -30,7 +30,7 @@ the [grammar status dashboard](grammar-dashboard.md).
 A certificate grants a grammar's exact blob the modes it passed at the
 [graduation gate](v1-design.md#graduation-gate-one-language). All 206 bundled
 grammars carry `Fresh`, `Recover`, `Incr`, and `Ranges`, and all 118 grammars
-with external scanners carry `Scanner`. In addition, 163 of 206 carry `ErrReuse`
+with external scanners carry `Scanner`. In addition, 194 of 206 carry `ErrReuse`
 for incremental parsing through syntax errors, 11 carry `Forest` for fresh
 native forest epochs (`arduino`, `awk`, `gitattributes`, `gitignore`,
 `javascript`, `json5`, `kdl`, `nix`, `prisma`, `squirrel`, and `uxntal`), and 4
@@ -72,10 +72,10 @@ in the [grammar status dashboard](grammar-dashboard.md#uncertified-cohort-backlo
 
 ### Ongoing grammar hygiene
 
-All 206 bundled grammars are certified. Ongoing hygiene tracks shrinking the 75
+All 206 bundled grammars are certified. Ongoing hygiene tracks shrinking the 14
 stale entries in the
 [blob freshness allowlist](../cmd/ts2go/testdata/blob_freshness_allowlist.txt)
-and expanding `ErrReuse` to the remaining 43 grammars.
+and expanding `ErrReuse` to the remaining 12 grammars.
 
 Lean 4 is opt-in and needs an admission census run before it joins the
 206-grammar catalog.

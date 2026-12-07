@@ -43,6 +43,14 @@ versioning.
   edge cases are fixed ([#1963](https://github.com/odvcencio/gotreesitter/pull/1963),
   [#1964](https://github.com/odvcencio/gotreesitter/pull/1964),
   [#1965](https://github.com/odvcencio/gotreesitter/pull/1965)).
+- **`ErrReuse` expanded to 194/206 & 61 stale blobs refreshed (`75 -> 14`)**:
+  Certified error-tree incremental reuse on 31 additional grammars (`elixir`,
+  `erlang`, `objc`, `comment`, `ini`, `meson`, and 25 long-tail grammars, cutting
+  `authzed` edit tokens `78 -> 41` and `circom` `387 -> 2`) and refreshed 61
+  stale `ts2go` blobs with Grammar Format v1 headers, ABI versions, and exact
+  EOF-acceptance tables (`192/206` blobs now fresh;
+  [#1968](https://github.com/odvcencio/gotreesitter/pull/1968),
+  [#1969](https://github.com/odvcencio/gotreesitter/pull/1969)).
 
 ### Added
 
@@ -101,6 +109,15 @@ versioning.
 - Reduce first-query setup work by batching grammar hashing and reusing
   storage for equivalent parser states
   ([#1949](https://github.com/odvcencio/gotreesitter/pull/1949)).
+- Certified `ErrReuse` (mode bit `64`) on 31 additional grammars (`163/206 ->
+  194/206`, including top-50 `elixir`, `erlang`, `objc` and top-100 `comment`,
+  `ini`, `meson`) against pinned C tree-sitter 0.27.1 with zero counter-ledger
+  regressions ([#1968](https://github.com/odvcencio/gotreesitter/pull/1968)).
+- Refreshed 61 stale `ts2go`-owned grammar blobs from their pinned
+  `grammars/languages.lock` commits (`75 -> 14` stale blobs; `165` fresh
+  `ts2go` + `27` `grammargen`-owned = `192/206` fresh), regenerating their
+  `.lexx` exact-lexer records and recertifying all 61 against pinned C
+  ([#1969](https://github.com/odvcencio/gotreesitter/pull/1969)).
 
 ### Fixed
 
