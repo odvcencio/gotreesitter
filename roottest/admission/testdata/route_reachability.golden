@@ -159,7 +159,7 @@ asm	parser_incremental_token_source	skip:base_has_error
 asm	parser_incremental_edit_to_error	skip:base_has_error
 asm	parser_incremental_edit_from_error	skip:base_has_error
 asm	parser_included_ranges_parse	core:fresh
-asm	parser_included_ranges_incremental	core:fresh<old_has_error
+asm	parser_included_ranges_incremental	core:incr
 asm	lang_entry_parse	core:fresh
 asm	lang_entry_parse_context	core:fresh
 asm	highlighter_highlight	core:fresh
@@ -294,8 +294,8 @@ beancount	parser_parse_cancelled_before_start	core:fresh
 beancount	parser_incremental_clean_edit	core:incr
 beancount	parser_incremental_with_old_tree_option	core:incr
 beancount	parser_incremental_token_source	core:fresh
-beancount	parser_incremental_edit_to_error	core:fresh<result_has_error
-beancount	parser_incremental_edit_from_error	core:fresh<old_has_error
+beancount	parser_incremental_edit_to_error	core:incr
+beancount	parser_incremental_edit_from_error	core:incr
 beancount	parser_included_ranges_parse	core:fresh
 beancount	parser_included_ranges_incremental	core:incr
 beancount	lang_entry_parse	core:fresh
@@ -757,7 +757,7 @@ cpon	parser_incremental_token_source	skip:base_has_error
 cpon	parser_incremental_edit_to_error	skip:base_has_error
 cpon	parser_incremental_edit_from_error	skip:base_has_error
 cpon	parser_included_ranges_parse	core:fresh
-cpon	parser_included_ranges_incremental	core:fresh<old_has_error
+cpon	parser_included_ranges_incremental	core:incr
 cpon	lang_entry_parse	core:fresh
 cpon	lang_entry_parse_context	core:fresh
 cpon	highlighter_highlight	core:fresh
@@ -1240,7 +1240,7 @@ ebnf	parser_incremental_token_source	skip:base_has_error
 ebnf	parser_incremental_edit_to_error	skip:base_has_error
 ebnf	parser_incremental_edit_from_error	skip:base_has_error
 ebnf	parser_included_ranges_parse	core:fresh
-ebnf	parser_included_ranges_incremental	core:fresh<old_has_error
+ebnf	parser_included_ranges_incremental	core:incr
 ebnf	lang_entry_parse	core:fresh
 ebnf	lang_entry_parse_context	core:fresh
 ebnf	highlighter_highlight	core:fresh
@@ -1286,7 +1286,7 @@ eds	parser_incremental_token_source	skip:base_has_error
 eds	parser_incremental_edit_to_error	skip:base_has_error
 eds	parser_incremental_edit_from_error	skip:base_has_error
 eds	parser_included_ranges_parse	core:fresh
-eds	parser_included_ranges_incremental	core:fresh<old_has_error
+eds	parser_included_ranges_incremental	core:incr
 eds	lang_entry_parse	core:fresh
 eds	lang_entry_parse_context	core:fresh
 eds	highlighter_highlight	core:fresh
@@ -2045,7 +2045,7 @@ hack	parser_incremental_token_source	skip:base_has_error
 hack	parser_incremental_edit_to_error	skip:base_has_error
 hack	parser_incremental_edit_from_error	skip:base_has_error
 hack	parser_included_ranges_parse	core:fresh
-hack	parser_included_ranges_incremental	core:fresh<old_has_error
+hack	parser_included_ranges_incremental	core:incr
 hack	lang_entry_parse	core:fresh
 hack	lang_entry_parse_context	core:fresh
 hack	highlighter_highlight	core:fresh
@@ -2597,7 +2597,7 @@ kdl	parser_incremental_token_source	skip:base_has_error
 kdl	parser_incremental_edit_to_error	skip:base_has_error
 kdl	parser_incremental_edit_from_error	skip:base_has_error
 kdl	parser_included_ranges_parse	core:fresh
-kdl	parser_included_ranges_incremental	core:fresh<old_has_error
+kdl	parser_included_ranges_incremental	core:incr
 kdl	lang_entry_parse	core:fresh
 kdl	lang_entry_parse_context	core:fresh
 kdl	highlighter_highlight	core:fresh
@@ -2804,7 +2804,7 @@ make	parser_incremental_token_source	skip:base_has_error
 make	parser_incremental_edit_to_error	skip:base_has_error
 make	parser_incremental_edit_from_error	skip:base_has_error
 make	parser_included_ranges_parse	core:fresh
-make	parser_included_ranges_incremental	core:fresh<old_has_error
+make	parser_included_ranges_incremental	core:incr
 make	lang_entry_parse	core:fresh
 make	lang_entry_parse_context	core:fresh
 make	highlighter_highlight	core:fresh
@@ -3767,10 +3767,10 @@ ron	parser_parse_cancelled_before_start	core:fresh
 ron	parser_incremental_clean_edit	core:incr
 ron	parser_incremental_with_old_tree_option	core:incr
 ron	parser_incremental_token_source	core:fresh
-ron	parser_incremental_edit_to_error	core:fresh<result_has_error
-ron	parser_incremental_edit_from_error	core:fresh<old_has_error
+ron	parser_incremental_edit_to_error	core:incr
+ron	parser_incremental_edit_from_error	core:incr
 ron	parser_included_ranges_parse	core:fresh
-ron	parser_included_ranges_incremental	core:fresh<old_has_error
+ron	parser_included_ranges_incremental	core:incr
 ron	lang_entry_parse	core:fresh
 ron	lang_entry_parse_context	core:fresh
 ron	highlighter_highlight	core:fresh
