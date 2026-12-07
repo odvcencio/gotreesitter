@@ -616,10 +616,10 @@ cmake	parser_parse_cancelled_before_start	core:fresh
 cmake	parser_incremental_clean_edit	core:incr
 cmake	parser_incremental_with_old_tree_option	core:incr
 cmake	parser_incremental_token_source	core:fresh
-cmake	parser_incremental_edit_to_error	core:fresh<result_has_error
-cmake	parser_incremental_edit_from_error	core:fresh<old_has_error
+cmake	parser_incremental_edit_to_error	core:incr
+cmake	parser_incremental_edit_from_error	core:incr
 cmake	parser_included_ranges_parse	core:fresh
-cmake	parser_included_ranges_incremental	core:fresh<old_has_error
+cmake	parser_included_ranges_incremental	core:incr
 cmake	lang_entry_parse	core:fresh
 cmake	lang_entry_parse_context	core:fresh
 cmake	highlighter_highlight	core:fresh
@@ -4250,10 +4250,10 @@ thrift	parser_parse_cancelled_before_start	core:fresh
 thrift	parser_incremental_clean_edit	core:incr
 thrift	parser_incremental_with_old_tree_option	core:incr
 thrift	parser_incremental_token_source	core:fresh
-thrift	parser_incremental_edit_to_error	core:fresh<result_has_error
-thrift	parser_incremental_edit_from_error	core:fresh<old_has_error
+thrift	parser_incremental_edit_to_error	core:incr
+thrift	parser_incremental_edit_from_error	core:incr
 thrift	parser_included_ranges_parse	core:fresh
-thrift	parser_included_ranges_incremental	core:fresh<old_has_error
+thrift	parser_included_ranges_incremental	core:incr
 thrift	lang_entry_parse	core:fresh
 thrift	lang_entry_parse_context	core:fresh
 thrift	highlighter_highlight	core:fresh
