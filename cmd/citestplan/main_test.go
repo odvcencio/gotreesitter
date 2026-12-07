@@ -18,13 +18,20 @@ func TestRepositoryWorkflowAssignsSupportRaceLane(t *testing.T) {
 		t.Fatal(err)
 	}
 	const module = "github.com/odvcencio/gotreesitter"
-	for _, path := range []string{"/internal/benchorder", "/internal/tablebuild", "/internal/diag"} {
+	wantLanes := map[string]string{
+		"/internal/benchorder":     "support",
+		"/internal/diag":           "support",
+		"/internal/lexbuild":       "lexbuild",
+		"/internal/tablebuild":     "tablebuild",
+		"/internal/tablebuild/ref": "tablebuild",
+	}
+	for path, wantLane := range wantLanes {
 		plan, err := buildPlan(module, []packageInfo{{ImportPath: module + path}}, wf)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := strings.Join(plan["support"], " "); got != module+path {
-			t.Fatalf("%s support race lane=%q", path, got)
+		if got := strings.Join(plan[wantLane], " "); got != module+path {
+			t.Fatalf("%s %s race lane=%q", path, wantLane, got)
 		}
 	}
 }
