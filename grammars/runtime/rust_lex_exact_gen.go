@@ -17,5 +17,5 @@ import (
 var rustLexExact []byte
 
 func registerRustLexExact() {
-	lexexact.Register(lexexact.MustHash("1f00617f5a6cb9106bb3739d6ab8c592772b87b20d232adff9faf1552fa396fd"), rustLexExact)
+	lexexact.Register(lexexact.MustHash("e0007f00c04e62332bbedad4da24b0b3262112ee56c71d3214f2f23e36c44ddb"), rustLexExact)
 }

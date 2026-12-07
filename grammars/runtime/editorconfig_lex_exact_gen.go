@@ -17,5 +17,5 @@ import (
 var editorconfigLexExact []byte
 
 func registerEditorconfigLexExact() {
-	lexexact.Register(lexexact.MustHash("a195c8b8fc22e578eea8aa1f2332884a62c5dc64a873d0acdace290f0211083c"), editorconfigLexExact)
+	lexexact.Register(lexexact.MustHash("5dd43666eefec480b8e6df1579d5bbc27258d93cfb12e4d2becba0b7578021ec"), editorconfigLexExact)
 }

@@ -17,5 +17,5 @@ import (
 var diffLexExact []byte
 
 func registerDiffLexExact() {
-	lexexact.Register(lexexact.MustHash("19ed9da13248c1fe671560f18f2b6447b635756b19a94cc8ac465763c633f5c4"), diffLexExact)
+	lexexact.Register(lexexact.MustHash("f8583196691ca88e9b07a1ab38c1e7b92a9e7879ee45b073523b3d08374fc631"), diffLexExact)
 }

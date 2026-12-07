@@ -17,5 +17,5 @@ import (
 var desktopLexExact []byte
 
 func registerDesktopLexExact() {
-	lexexact.Register(lexexact.MustHash("5c8a77022a571d6cf00a0ca29d16761c153cbf67a1da1a892609eb56f4d00c11"), desktopLexExact)
+	lexexact.Register(lexexact.MustHash("7754e832895835489624e884cf5b129e6c16db7812b9d4c1b0bbeb46d3929637"), desktopLexExact)
 }

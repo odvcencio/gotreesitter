@@ -17,5 +17,5 @@ import (
 var rubyLexExact []byte
 
 func registerRubyLexExact() {
-	lexexact.Register(lexexact.MustHash("9f1dc301142506249e7ac340372671f1d5e9ae76b7d378fc049635259bf8fc7f"), rubyLexExact)
+	lexexact.Register(lexexact.MustHash("c79127d199637574417326577cf22e2f14f6cb50bf6077517870a44469d752ec"), rubyLexExact)
 }

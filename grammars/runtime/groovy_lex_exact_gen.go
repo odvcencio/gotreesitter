@@ -17,5 +17,5 @@ import (
 var groovyLexExact []byte
 
 func registerGroovyLexExact() {
-	lexexact.Register(lexexact.MustHash("a1d1bb30d9971f1c3d645aab456521943a5f0da419b57a0986fc9b2a502a90d9"), groovyLexExact)
+	lexexact.Register(lexexact.MustHash("c0565e65c0a84eda680fb8fdd1c229203606de17f1cdfb1415ca065c5ed4624c"), groovyLexExact)
 }

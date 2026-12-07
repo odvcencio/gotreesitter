@@ -17,5 +17,5 @@ import (
 var cueLexExact []byte
 
 func registerCueLexExact() {
-	lexexact.Register(lexexact.MustHash("3ff52c09bc788d87116ec56070c4733829513c3d3beadc9028ea4ef7b1d3609a"), cueLexExact)
+	lexexact.Register(lexexact.MustHash("2628334a079cfeca17c4aa853f4f18a95ed82424cb4d01ed7a8f4fd5988356a4"), cueLexExact)
 }
