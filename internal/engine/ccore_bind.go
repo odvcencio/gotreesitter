@@ -2216,12 +2216,20 @@ func (p *Parser) ccoreUnchangedTreeAllowed(oldTree *Tree, usingProductionDFA boo
 	return p.ccoreUnchangedTreeAllowedFor(oldTree, ccoreSourceStream)
 }
 
+// ccoreTreeAbortedEarly reports whether t stopped early due to an abort
+// (timeout, cancellation, progress callback, memory/reuse budget, or work
+// limit) rather than completing a deterministic C-parity parse whose root ends
+// before EOF (ParseStopAcceptedPrefix).
+func ccoreTreeAbortedEarly(t *Tree) bool {
+	return t != nil && t.rawParseStoppedEarly() && t.rawParseStopReason() != ParseStopAcceptedPrefix
+}
+
 // ccoreUnchangedTreeAllowedFor is ccoreUnchangedTreeAllowed for a kind of token producer.
 func (p *Parser) ccoreUnchangedTreeAllowedFor(oldTree *Tree, kind ccoreSource) (bool, error) {
 	if kind == ccoreSourceStream {
 		return false, nil
 	}
-	if oldTree != nil && oldTree.rawParseStoppedEarly() {
+	if ccoreTreeAbortedEarly(oldTree) {
 		return false, nil
 	}
 	st := oldTree.ccoreOwnerOf()
@@ -2620,7 +2628,7 @@ func (p *Parser) ccoreReparseProviderErr(source []byte, old *Tree, provider stri
 	if oldCT != nil {
 		tree, ok, redo, runErr := p.ccoreRun(adm, source, oldCT)
 		if ok {
-			if tree.rawParseStoppedEarly() {
+			if ccoreTreeAbortedEarly(tree) {
 				ccoreServedFresh.Add(1)
 				return tree, true, nil
 			}

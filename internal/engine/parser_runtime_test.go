@@ -132,6 +132,75 @@ func TestAcceptedPrefixOnlyBeforeRealTailDemotesToError(t *testing.T) {
 	}
 }
 
+func TestAcceptedPrefixIncrementalServesAndReusesUnchanged(t *testing.T) {
+	lang := buildPrefixAcceptLanguage()
+	defer CcoreTestCertify(ccoreModeFresh|ccoreModeRecover|ccoreModeIncr|ccoreModeErrReuse)()
+
+	parser := NewParser(lang)
+	oldTree := mustParse(t, parser, []byte("ab"))
+	defer oldTree.Release()
+
+	// Edit "ab" -> "abb": incremental parse completes with a truncated accepted
+	// prefix matching a fresh parse (StopReason == ParseStopAcceptedPrefix).
+	oldTree.Edit(InputEdit{
+		StartByte:   2,
+		OldEndByte:  2,
+		NewEndByte:  3,
+		StartPoint:  Point{Row: 0, Column: 2},
+		OldEndPoint: Point{Row: 0, Column: 2},
+		NewEndPoint: Point{Row: 0, Column: 3},
+	})
+	CcoreTestReset()
+	incrTree, err := parser.ParseIncremental([]byte("abb"), oldTree)
+	if err != nil {
+		t.Fatalf("ParseIncremental failed: %v", err)
+	}
+	defer incrTree.Release()
+
+	if got, want := incrTree.ParseStopReason(), ParseStopAcceptedPrefix; got != want {
+		t.Fatalf("StopReason = %q, want %q", got, want)
+	}
+	if !incrTree.ParseStoppedEarly() || !incrTree.RootNode().HasError() {
+		t.Fatalf("accepted prefix lost early-stop or error marker: stopped=%v hasErr=%v",
+			incrTree.ParseStoppedEarly(), incrTree.RootNode().HasError())
+	}
+	freshCount := ccoreServedFresh.Load()
+	incrCount := ccoreServedIncr.Load()
+	if incrCount != 1 || freshCount != 0 {
+		t.Fatalf("accepted_prefix incremental counts: incr=%d fresh=%d, want incr=1 fresh=0", incrCount, freshCount)
+	}
+
+	// Reparsing the unchanged accepted_prefix tree without edits must return
+	// the unchanged tree with zero allocations.
+	noEdit, err := parser.ParseIncremental([]byte("abb"), incrTree)
+	if err != nil {
+		t.Fatalf("no-edit ParseIncremental failed: %v", err)
+	}
+	if noEdit != incrTree {
+		noEdit.Release()
+		t.Fatalf("no-edit reparse of accepted_prefix tree did not reuse unchanged tree")
+	}
+
+	// Contrast: an actual limit abort (ParseStopIterationLimit) must NOT be
+	// returned as an unchanged tree on a later reparse without limits.
+	limParser := NewParser(buildArithmeticLanguage())
+	limParser.SetParseWorkLimits(ParseWorkLimits{IterationLimit: 1})
+	stoppedTree := mustParse(t, limParser, []byte("1+2+3+4"))
+	defer stoppedTree.Release()
+	if got := stoppedTree.ParseStopReason(); got != ParseStopIterationLimit {
+		t.Fatalf("limit StopReason = %q, want %q", got, ParseStopIterationLimit)
+	}
+	limParser.SetParseWorkLimits(ParseWorkLimits{})
+	recovered, err := limParser.ParseIncremental([]byte("1+2+3+4"), stoppedTree)
+	if err != nil {
+		t.Fatalf("reparse after limit stop failed: %v", err)
+	}
+	defer recovered.Release()
+	if recovered == stoppedTree {
+		t.Fatal("reparse after iteration-limit abort unexpectedly returned the aborted tree")
+	}
+}
+
 func TestAcceptedPrefixWithPaddingTailRemainsClean(t *testing.T) {
 	lang := buildPrefixAcceptLanguage()
 	parser := NewParser(lang)
