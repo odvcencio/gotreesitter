@@ -86,6 +86,33 @@ func TestMakeEscapedCommaStaysInWord(t *testing.T) {
 	}
 }
 
+// +spec=`The rule separator selects a literal export target while directive forms retain their syntax.`
+func TestMakeExportTargetAndDirective(t *testing.T) {
+	lang := grammars.MakeLanguage()
+	for _, tc := range []struct{ name, source, want string }{
+		{"recipe", "export:\n\t@echo ok\n", "(rule (targets (word)) (recipe (recipe_line (shell_text))))"},
+		{"spaced", "export : dep\n", "(rule (targets (word)) (prerequisites (word)))"},
+		{"double_colon", "export:: dep\n", "(rule (targets (word)) (prerequisites (word)))"},
+		{"multiple_targets", "other export: dep\n", "(rule (targets (word) (word)) (prerequisites (word)))"},
+		{"bare_directive", "export\n", "(export_directive)"},
+		{"variables", "export A B\n", "(export_directive (list (word) (word)))"},
+		{"assignment", "export NAME := value\n", "(export_directive (variable_assignment (word) (text)))"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tree, err := gotreesitter.NewParser(lang).ParseStrict([]byte(tc.source))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tree.Release()
+			root := tree.RootNode()
+			want := "(makefile " + tc.want + ")"
+			if got := root.SExpr(lang); root.HasError() || got != want || root.EndByte() != uint32(len(tc.source)) {
+				t.Fatalf("tree = %s (end %d), want %s (end %d)", got, root.EndByte(), want, len(tc.source))
+			}
+		})
+	}
+}
+
 func TestMakeFunctionVariableEditsMatchFresh(t *testing.T) {
 	lang := grammars.MakeLanguage()
 	parser := gotreesitter.NewParser(lang)

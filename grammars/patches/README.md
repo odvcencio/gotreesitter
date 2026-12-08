@@ -71,14 +71,17 @@ the correction.
 whose names also name builtin functions, such as `$(file)`, `${dir}` and
 `$(foreach file,files,$(file))`. It aliases the existing function-name tokens
 to `word` only inside a delimited variable reference, keeping function calls
-and their argument boundaries intact. The pinned C grammar has the same gap;
+and their argument boundaries intact. It also accepts `export` as a literal
+target before a rule separator, so `export:` has a `targets (word)` node
+while `export NAME := value` remains an export directive.
+The pinned C grammar has the same gaps;
 this is a grammar overlay, not a Go runtime recovery exception.
 
 The Make repository has no npm lockfile. Regeneration requires
 `tree-sitter 0.24.7`, the version pinned by `cgo_harness/docker/Dockerfile`,
 and rejects a different version. Both blob extraction and C-oracle loading apply the same
 patch and generator. Remove the overlay after the pinned Make grammar includes
-equivalent variable-reference support, then refresh the blob and run the Make
+both corrections, then refresh the blob and run the Make
 regression, corpus and Go/C parity tests.
 
 `tree-sitter-fish-no-word-token.patch` drops `word: ($) => $.word` from the
