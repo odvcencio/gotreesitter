@@ -260,6 +260,9 @@ func goGrammar(core bool) *Grammar {
 				Field("name",
 					Sym("_field_identifier"),
 				),
+				Field("type_parameters",
+					Optional(Sym("type_parameter_list")),
+				),
 				Field("parameters",
 					Sym("parameter_list"),
 				),
@@ -2642,6 +2645,8 @@ func goGrammar(core bool) *Grammar {
 		[]string{"type_parameter_declaration", "_simple_type", "_expression"},
 		[]string{"type_parameter_declaration", "_expression"},
 		[]string{"type_parameter_declaration", "_simple_type", "generic_type", "_expression"},
+		[]string{"method_declaration", "type_parameter_list", "parameter_list"},
+		[]string{"type_parameter_declaration", "_simple_type"},
 	)
 
 	if !core {
