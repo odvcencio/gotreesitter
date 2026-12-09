@@ -2539,7 +2539,7 @@ func liftLargeSeqChoices(seq *Rule, parentName string, st *symbolTable, auxRules
 func ensureRepeatAuxLinear(parentName string, inner *Rule, st *symbolTable, auxRules map[string]*Rule, counter *int) string {
 	key := ""
 	if shouldReuseRepeatAux(st, parentName) {
-		key = "linear:" + canonicalRuleKey(inner)
+		key = "linear:" + repeatAuxReuseKey(inner)
 		if auxName, ok := st.repeatAuxByKey[key]; ok {
 			st.markGeneratedRepeatAux(auxName)
 			return auxName
@@ -2566,7 +2566,7 @@ func ensureRepeatAuxLinear(parentName string, inner *Rule, st *symbolTable, auxR
 func ensureRepeatAuxBinary(parentName string, inner *Rule, st *symbolTable, auxRules map[string]*Rule, counter *int) string {
 	key := ""
 	if shouldReuseRepeatAux(st, parentName) {
-		key = "binary:" + canonicalRuleKey(inner)
+		key = "binary:" + repeatAuxReuseKey(inner)
 		if auxName, ok := st.repeatAuxByKey[key]; ok {
 			st.markGeneratedRepeatAux(auxName)
 			return auxName
@@ -2620,6 +2620,44 @@ func canonicalRuleKey(r *Rule) string {
 	var sb strings.Builder
 	writeRuleKey(r, &sb)
 	return sb.String()
+}
+
+// repeatAuxReuseKey is the key under which two repeat bodies share one
+// helper: canonicalRuleKey, and for a body with spliced nodes also the way
+// the splices divide it. Two bodies with the same symbols can differ in
+// their splice gaps (an explicit body and one that an inline rule gave), and
+// their helpers then have items with different precedences. The splices are
+// numbered in the order of their first node, so two copies of one inlined
+// body still share a helper.
+func repeatAuxReuseKey(r *Rule) string {
+	key := canonicalRuleKey(r)
+	numbers := make(map[inlineSpliceRef]int)
+	var sb strings.Builder
+	var walk func(n *Rule)
+	walk = func(n *Rule) {
+		if n == nil {
+			return
+		}
+		number := 0
+		if n.inlineSplice != 0 {
+			ref := inlineSpliceRef{id: n.inlineSplice, copy: n.inlineCopy}
+			var ok bool
+			if number, ok = numbers[ref]; !ok {
+				number = len(numbers) + 1
+				numbers[ref] = number
+			}
+		}
+		sb.WriteString(strconv.Itoa(number))
+		sb.WriteByte(',')
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(r)
+	if len(numbers) == 0 {
+		return key
+	}
+	return key + "|splices:" + sb.String()
 }
 
 func writeRuleKey(r *Rule, sb *strings.Builder) {
@@ -4679,6 +4717,20 @@ func (p *Production) precedenceAtDot(dot int) (prec int, hasPrec, precIsNamed bo
 // (precedenceAtDot), and one that has the precedence of p (spliceGapMixed).
 func (p *Production) inlineSpliceGapMixedAt(dot int) bool {
 	return !p.PrecInline && p.inlineSpliceGapAt(dot) && dot < len(p.spliceGapMixed) && p.spliceGapMixed[dot]
+}
+
+// mergedShiftPrecedenceAtDot returns the precedence of one shift that stands
+// for every item of p with the dot at position dot. It is precedenceAtDot,
+// except where p stands for two items (inlineSpliceGapMixedAt): there it is
+// what LRTables.addAction keeps when it merges the shift of the item at the
+// gap with the shift of the item that has the precedence of p, which is the
+// higher of the two, and the explicit one when they are equal.
+func (p *Production) mergedShiftPrecedenceAtDot(dot int) (prec int, hasPrec, precIsNamed bool, assoc Assoc) {
+	prec, hasPrec, precIsNamed, assoc = p.precedenceAtDot(dot)
+	if p.inlineSpliceGapMixedAt(dot) && (p.Prec > prec || (p.Prec == prec && p.HasExplicitPrec)) {
+		return p.Prec, p.HasExplicitPrec, p.PrecIsNamed, p.Assoc
+	}
+	return prec, hasPrec, precIsNamed, assoc
 }
 
 // mergeSpliceGaps records in kept that it now also stands for dup, a

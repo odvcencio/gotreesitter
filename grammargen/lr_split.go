@@ -238,8 +238,11 @@ func localLR1Rebuild(
 					if nextSym < tokenCount {
 						if target, ok := ctx.transitionTarget(stateIdx, nextSym); ok {
 							// The item has the precedence at its dot, which
-							// is none at an inline splice gap.
-							prec, hasPrec, precIsNamed, assoc := prod.precedenceAtDot(int(ce.dot))
+							// is none at an inline splice gap. This row keeps
+							// one shift per item and does not merge them, so
+							// a production that stands for two items gives
+							// the one precedence that addAction would keep.
+							prec, hasPrec, precIsNamed, assoc := prod.mergedShiftPrecedenceAtDot(int(ce.dot))
 							actions[nextSym] = append(actions[nextSym], lrAction{
 								kind:        lrShift,
 								state:       target,
@@ -250,9 +253,6 @@ func localLR1Rebuild(
 								lhsSym:      prod.LHS,
 								isExtra:     prod.IsExtra,
 							})
-							if twin, ok := unsplicedTwinShift(prod, int(ce.dot), target); ok {
-								actions[nextSym] = append(actions[nextSym], twin)
-							}
 						}
 					}
 				}

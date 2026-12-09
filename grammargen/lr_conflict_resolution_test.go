@@ -4154,6 +4154,112 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 		}
 	})
 
+	t.Run("merged_shift_precedence_is_what_add_action_keeps", func(t *testing.T) {
+		// The state splitter keeps one shift per item and does not merge
+		// them, so at a mixed gap it takes the one precedence that the table
+		// builder keeps when it merges the shifts of the two items.
+		for _, tc := range []struct {
+			name  string
+			prec  int
+			named bool
+		}{
+			{name: "positive", prec: 5},
+			{name: "negative", prec: -1},
+			{name: "named_zero", prec: 0, named: true},
+			{name: "named_positive", prec: 3, named: true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				prod := Production{
+					LHS: 2, RHS: []int{0, 0, 0}, Prec: tc.prec, HasExplicitPrec: true, PrecIsNamed: tc.named, Assoc: AssocLeft,
+					spliceGaps: []bool{false, false, true}, spliceGapMixed: []bool{false, false, true},
+				}
+				tables := &LRTables{ActionTable: map[int]map[int][]lrAction{0: {}}}
+				prec, hasPrec, precIsNamed, assoc := prod.precedenceAtDot(2)
+				if prec != 0 || hasPrec || precIsNamed || assoc != AssocNone {
+					t.Fatalf("precedenceAtDot(2) = %d %v %v %v, want none", prec, hasPrec, precIsNamed, assoc)
+				}
+				tables.addAction(0, 1, lrAction{kind: lrShift, state: 7, prec: prec, hasPrec: hasPrec, precIsNamed: precIsNamed, assoc: assoc, lhsSym: prod.LHS})
+				twin, ok := unsplicedTwinShift(&prod, 2, 7)
+				if !ok {
+					t.Fatal("no twin shift at the mixed gap")
+				}
+				tables.addAction(0, 1, twin)
+				acts := tables.ActionTable[0][1]
+				if len(acts) != 1 {
+					t.Fatalf("actions = %d, want the two shifts merged into one", len(acts))
+				}
+				prec, hasPrec, precIsNamed, assoc = prod.mergedShiftPrecedenceAtDot(2)
+				if acts[0].prec != prec || acts[0].hasPrec != hasPrec || acts[0].precIsNamed != precIsNamed || acts[0].assoc != assoc {
+					t.Fatalf("addAction kept %d %v %v %v, mergedShiftPrecedenceAtDot = %d %v %v %v", acts[0].prec, acts[0].hasPrec, acts[0].precIsNamed, acts[0].assoc, prec, hasPrec, precIsNamed, assoc)
+				}
+
+				// Away from the mixed gap it is the precedence at the dot.
+				prec, hasPrec, precIsNamed, assoc = prod.mergedShiftPrecedenceAtDot(1)
+				if prec != tc.prec || !hasPrec || precIsNamed != tc.named || assoc != AssocLeft {
+					t.Fatalf("mergedShiftPrecedenceAtDot(1) = %d %v %v %v, want the production's", prec, hasPrec, precIsNamed, assoc)
+				}
+				unmixed := prod
+				unmixed.spliceGapMixed = nil
+				prec, hasPrec, precIsNamed, assoc = unmixed.mergedShiftPrecedenceAtDot(2)
+				if prec != 0 || hasPrec || precIsNamed || assoc != AssocNone {
+					t.Fatalf("mergedShiftPrecedenceAtDot(2) without a mixed gap = %d %v %v %v, want none", prec, hasPrec, precIsNamed, assoc)
+				}
+			})
+		}
+	})
+
+	t.Run("repeat_helper_reuse_keeps_spliced_bodies_apart", func(t *testing.T) {
+		// one repeats an explicit body and two repeats the same symbols from
+		// an inline rule. The item q . e has 5 in the helper of one and no
+		// precedence in the helper of two, so the two must not share a
+		// helper, whichever is defined first. three repeats the inline rule
+		// like two and shares its helper.
+		for _, order := range [][]string{{"one", "two", "three"}, {"three", "two", "one"}, {"two", "one", "three"}} {
+			t.Run(strings.Join(order, "_"), func(t *testing.T) {
+				g := NewGrammar("repeat_helper_reuse")
+				g.Define("source_file", Choice(Sym("one"), Sym("two"), Sym("three")))
+				for _, name := range order {
+					switch name {
+					case "one":
+						g.Define("one", Seq(Str("x"), Repeat1(Prec(5, Seq(Str("q"), Str("e"))))))
+					case "two":
+						g.Define("two", Seq(Str("y"), Repeat1(Prec(5, Sym("_tail")))))
+					case "three":
+						g.Define("three", Seq(Str("z"), Repeat1(Prec(5, Sym("_tail")))))
+					}
+				}
+				g.Define("_tail", Seq(Str("q"), Str("e")))
+				g.SetInline("_tail")
+				g.BinaryRepeatMode = true
+				g.ReuseRepeatAuxForParents = []string{"one", "two", "three"}
+				ng, err := Normalize(g)
+				if err != nil {
+					t.Fatalf("Normalize: %v", err)
+				}
+				var plain, spliced int
+				for _, prod := range ng.Productions {
+					if len(prod.RHS) != 2 || ng.Symbols[prod.RHS[0]].Name != "q" || ng.Symbols[prod.RHS[1]].Name != "e" {
+						continue
+					}
+					if prod.Prec != 5 || prod.PrecInline {
+						t.Fatalf("%s -> q e = %+v, want Prec 5 and not PrecInline", ng.Symbols[prod.LHS].Name, prod)
+					}
+					switch {
+					case prod.spliceGaps == nil:
+						plain++
+					case reflect.DeepEqual(prod.spliceGaps, []bool{false, true}) && prod.spliceGapMixed == nil:
+						spliced++
+					default:
+						t.Fatalf("%s -> q e: spliceGaps = %v, spliceGapMixed = %v", ng.Symbols[prod.LHS].Name, prod.spliceGaps, prod.spliceGapMixed)
+					}
+				}
+				if plain != 1 || spliced != 1 {
+					t.Fatalf("helpers with q e: %d without a gap and %d with one, want 1 and 1", plain, spliced)
+				}
+			})
+		}
+	})
+
 	t.Run("inline_prec_contributor_does_not_prefer_reduce", func(t *testing.T) {
 		// The conflict of the first subtest, where the advanced contributor's
 		// -1 comes from a whole-rule wrapper and the reduce wins. With the
