@@ -3693,6 +3693,122 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 		}
 	})
 
+	t.Run("copies_of_a_spliced_step_are_separate_splices", func(t *testing.T) {
+		// A pass that copies a rule body copies its splice ids with it. Two
+		// copies side by side are two splices, so there is no gap between
+		// them: not for a hidden-rule alternative that is copied to two
+		// adjacent references, and not for a repeat body that is written out
+		// twice.
+		noGaps := func(t *testing.T, g *Grammar, wantProductions ...string) {
+			t.Helper()
+			ng, err := Normalize(g)
+			if err != nil {
+				t.Fatalf("Normalize: %v", err)
+			}
+			seen := map[string]bool{}
+			for _, prod := range ng.Productions {
+				var names []string
+				for _, sym := range prod.RHS {
+					names = append(names, ng.Symbols[sym].Name)
+				}
+				text := ng.Symbols[prod.LHS].Name + " -> " + strings.Join(names, " ")
+				seen[text] = true
+				if prod.spliceGaps != nil {
+					t.Fatalf("%s: spliceGaps = %v, want none", text, prod.spliceGaps)
+				}
+			}
+			for _, want := range wantProductions {
+				if !seen[want] {
+					t.Fatalf("no production %q", want)
+				}
+			}
+		}
+
+		t.Run("hidden_rule_alternative_at_adjacent_references", func(t *testing.T) {
+			// _one is inline and has one step, so atom takes the place of
+			// _one in _wrap without a gap. Hidden-rule flattening then copies
+			// that atom to both references of _wrap in long. The item
+			// long -> p atom . atom entry keeps the wrapper's -1, and the
+			// reduce of short (0) wins on "a".
+			build := func() *Grammar {
+				g := NewGrammar("hidden_rule_copies")
+				g.Define("source_file", Choice(Seq(Sym("short"), Sym("atom")), Sym("long")))
+				g.Define("short", PrecRight(0, Seq(Str("p"), Sym("atom"))))
+				g.Define("long", Prec(-1, Seq(Str("p"), Sym("_wrap"), Sym("_wrap"), Sym("entry"))))
+				g.Define("_wrap", Choice(Sym("_one"), Seq(Str("z"), Str("z"))))
+				g.Define("_one", Sym("atom"))
+				g.Define("atom", Str("a"))
+				g.Define("entry", Choice(Str("e"), Seq(Sym("entry"), Str("x"))))
+				g.SetInline("_one")
+				return g
+			}
+			noGaps(t, build(), "long -> p atom atom entry")
+
+			lang, err := GenerateLanguage(build())
+			if err != nil {
+				t.Fatalf("GenerateLanguage: %v", err)
+			}
+			tree, err := gotreesitter.NewParser(lang).Parse([]byte("paa"))
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			defer tree.Release()
+			const want = "(source_file (short (atom)) (atom))"
+			if got := tree.RootNode().SExpr(lang); got != want || tree.RootNode().HasError() {
+				t.Fatalf("Parse(\"paa\") = %s, want %s", got, want)
+			}
+		})
+
+		t.Run("top_level_repeat_body", func(t *testing.T) {
+			// _xs -> x | x x | _xs x, and each x is one step of its own
+			// splice of _x.
+			g := NewGrammar("top_level_repeat_copies")
+			g.Define("source_file", Sym("_xs"))
+			g.Define("_xs", Prec(-1, Repeat1(Sym("_x"))))
+			g.Define("_x", Choice(Str("a"), Str("b")))
+			g.SetInline("_x")
+			noGaps(t, g, "_xs -> a b", "_xs -> a a", "_xs -> b a")
+		})
+
+		t.Run("repeat_helper_body", func(t *testing.T) {
+			// The helper of the repeat is list_repeat1 -> list_repeat1 x | x x.
+			g := NewGrammar("repeat_helper_copies")
+			g.Define("source_file", Sym("list"))
+			g.Define("list", Prec(-1, Seq(Str("p"), Repeat(Sym("_x")), Str("e"))))
+			g.Define("_x", Choice(Str("a"), Str("b")))
+			g.SetInline("_x")
+			noGaps(t, g, "list_repeat1 -> a b", "list_repeat1 -> a a", "list -> p a e")
+		})
+
+		t.Run("copy_of_a_two_step_splice_keeps_its_gap", func(t *testing.T) {
+			// The gap inside each copy stays: q and r are two steps of one
+			// splice in both copies, and r of the first copy is not followed
+			// by a step of its own splice.
+			g := NewGrammar("two_step_copies")
+			g.Define("source_file", Sym("_ys"))
+			g.Define("_ys", Prec(-1, Repeat1(Sym("_y"))))
+			g.Define("_y", Seq(Str("q"), Str("r")))
+			g.SetInline("_y")
+			ng, err := Normalize(g)
+			if err != nil {
+				t.Fatalf("Normalize: %v", err)
+			}
+			found := false
+			for _, prod := range ng.Productions {
+				if ng.Symbols[prod.LHS].Name != "_ys" || len(prod.RHS) != 4 {
+					continue
+				}
+				found = true
+				if want := []bool{false, true, false, true}; !reflect.DeepEqual(prod.spliceGaps, want) {
+					t.Fatalf("_ys -> q r q r: spliceGaps = %v, want %v", prod.spliceGaps, want)
+				}
+			}
+			if !found {
+				t.Fatal("no production _ys -> q r q r")
+			}
+		})
+	})
+
 	t.Run("splice_gap_marks_only_its_dot", func(t *testing.T) {
 		// A gap counts only where it is and only when the production has a
 		// precedence to lose: no precedence compares as integer 0.

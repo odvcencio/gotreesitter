@@ -38,7 +38,9 @@ type Rule struct {
 	// inlineSplice is non-zero on every node of a rule body that SetInline
 	// expansion put in place of a reference. The nodes of one substitution
 	// share one id, and a nested substitution takes the id of the outermost
-	// one. Production.spliceGaps is computed from it.
+	// one. A pass that copies such a body must keep the copies apart (see
+	// reinstanceInlineSplices and inlinePassthroughRefsCtxSeen).
+	// Production.spliceGaps is computed from it.
 	inlineSplice int
 }
 

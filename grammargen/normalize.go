@@ -178,6 +178,7 @@ type symbolTable struct {
 	choiceLiftThreshold int // if >0, lift inline CHOICE nodes exceeding this width
 	stringTokenPrecs    map[string]int
 	gRules              map[string]*Rule // raw grammar rules — used by prepareRule for transitive analysis
+	inlineSpliceCopies  int              // last id that reinstanceInlineSplices gave; counts down from zero
 }
 
 func (st *symbolTable) binaryRepeatFor(parentName string) bool {
@@ -585,7 +586,7 @@ func Normalize(g *Grammar) (*NormalizedGrammar, error) {
 		// When a hidden rule's entire body is repeat1, tree-sitter converts
 		// the rule itself into the repetition binary tree instead of
 		// introducing another auxiliary rule.
-		rule = expandTopLevelRepeat(cloneRule(rule), name, st.binaryRepeatFor(name))
+		rule = expandTopLevelRepeat(cloneRule(rule), name, st.binaryRepeatFor(name), &st.inlineSpliceCopies)
 		processed := prepareRule(rule, name, st, auxRules, auxOrigins, &auxCounter)
 		processedRules[name] = processed
 	}
@@ -2540,7 +2541,7 @@ func ensureRepeatAuxLinear(parentName string, inner *Rule, st *symbolTable, auxR
 		})
 		auxRules[auxName] = Choice(
 			Seq(Sym(auxName), cloneRule(inner)),
-			Seq(cloneRule(inner), cloneRule(inner)),
+			Seq(cloneRule(inner), reinstanceInlineSplices(cloneRule(inner), &st.inlineSpliceCopies)),
 		)
 	}
 	st.markGeneratedRepeatAux(auxName)
@@ -2638,7 +2639,7 @@ func writeRuleKey(r *Rule, sb *strings.Builder) {
 // precedence). Zero-or-more is handled as choice(repeat1, blank), matching
 // tree-sitter's grammar.json lowering. Nested repeats inside seq/choice are handled
 // normally by prepareRule (which creates aux rules).
-func expandTopLevelRepeat(r *Rule, ruleName string, binaryMode bool) *Rule {
+func expandTopLevelRepeat(r *Rule, ruleName string, binaryMode bool, spliceCopies *int) *Rule {
 	if r == nil {
 		return r
 	}
@@ -2673,7 +2674,7 @@ func expandTopLevelRepeat(r *Rule, ruleName string, binaryMode bool) *Rule {
 	} else {
 		expanded = Choice(
 			cloneRule(x),
-			Seq(cloneRule(x), cloneRule(x)),
+			Seq(cloneRule(x), reinstanceInlineSplices(cloneRule(x), spliceCopies)),
 			Seq(Sym(ruleName), cloneRule(x)),
 		)
 	}
@@ -5560,6 +5561,11 @@ func inlinePassthroughRefsCtxSeen(r *Rule, flattenMap map[string]*flattenInfo, i
 		alts = append(alts, r) // keep original ref for compound alts
 		for _, pt := range fi.passThrough {
 			c := cloneRule(pt)
+			// The copy stands where the reference stood, as one step, so it
+			// takes the reference's splice id (zero included). With the id
+			// from the hidden rule's own expansion, copies at two adjacent
+			// references would look like two steps of one splice.
+			stampInlineSplice(c, r.inlineSplice)
 			// When expanding inside an outer ALIAS context, strip inner
 			// ALIAS wrappers so the outer alias can tag the result. Without
 			// this, the inner alias shadows the outer in enumerateAlternatives
@@ -5570,7 +5576,9 @@ func inlinePassthroughRefsCtxSeen(r *Rule, flattenMap map[string]*flattenInfo, i
 			c = inlinePassthroughRefsCtxSeen(c, flattenMap, insideAlias, expanding)
 			alts = append(alts, c)
 		}
-		return Choice(alts...)
+		expanded := Choice(alts...)
+		expanded.inlineSplice = r.inlineSplice
+		return expanded
 	}
 
 	// Track ALIAS context for children.
@@ -5901,6 +5909,36 @@ func stampInlineSplice(r *Rule, id int) {
 	for _, c := range r.Children {
 		stampInlineSplice(c, id)
 	}
+}
+
+// reinstanceInlineSplices gives each spliced body in r a new id, in place,
+// and returns r. A second copy of a rule body in one right-hand side is
+// another instance of every splice in it. With the ids of the first copy,
+// the last step of one copy and the first step of the next would look like
+// two steps of one splice. last counts down, so the new ids are negative and
+// differ from every id that expandInlineRules gives.
+func reinstanceInlineSplices(r *Rule, last *int) *Rule {
+	renamed := make(map[int]int)
+	var walk func(n *Rule)
+	walk = func(n *Rule) {
+		if n == nil {
+			return
+		}
+		if n.inlineSplice != 0 {
+			id, ok := renamed[n.inlineSplice]
+			if !ok {
+				*last--
+				id = *last
+				renamed[n.inlineSplice] = id
+			}
+			n.inlineSplice = id
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(r)
+	return r
 }
 
 // stripAliases recursively removes ALIAS wrapping from r, keeping the
