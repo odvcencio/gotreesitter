@@ -75,13 +75,21 @@ type Production struct {
 	// steps' own precedence and leaves no gap, unless a top-level repeat
 	// lies between the wrapper and the steps (expandTopLevelRepeat). Nil
 	// when the production has no such position.
-	spliceGaps   []bool
-	Assoc        Assoc
-	DynPrec      int
-	ProductionID int
-	Fields       []FieldAssign // per-RHS-position field assignments
-	Aliases      []AliasInfo   // per-RHS-position alias info
-	IsExtra      bool          // true if this production belongs to a nonterminal extra
+	spliceGaps []bool
+	// spliceGapMixed is indexed like spliceGaps. An entry is true when the
+	// productions that deduplicateProductions merged into this one disagree
+	// about the gap at that dot: an explicit alternative and an inlined one
+	// with the same symbols. The tree-sitter builder keeps both productions
+	// (flatten_grammar.rs, flatten_variable compares every step, precedence
+	// included), so the item at such a dot stands for two items: one with
+	// Prec and one without a precedence (inlineSpliceGapMixedAt).
+	spliceGapMixed []bool
+	Assoc          Assoc
+	DynPrec        int
+	ProductionID   int
+	Fields         []FieldAssign // per-RHS-position field assignments
+	Aliases        []AliasInfo   // per-RHS-position alias info
+	IsExtra        bool          // true if this production belongs to a nonterminal extra
 }
 
 // FieldAssign maps a child position in a production to a field name.
@@ -4666,25 +4674,40 @@ func (p *Production) precedenceAtDot(dot int) (prec int, hasPrec, precIsNamed bo
 	return p.Prec, p.HasExplicitPrec, p.PrecIsNamed, p.Assoc
 }
 
-// mergeSpliceGaps returns the positions that are a gap in a or in b, in a new
-// slice: a production that stands for several duplicates has a gap wherever
-// one of them does.
-func mergeSpliceGaps(a, b []bool) []bool {
-	if len(b) == 0 {
-		return a
+// inlineSpliceGapMixedAt reports whether p stands, with the dot at position
+// dot, for two items: one at a splice gap, which has no precedence
+// (precedenceAtDot), and one that has the precedence of p (spliceGapMixed).
+func (p *Production) inlineSpliceGapMixedAt(dot int) bool {
+	return !p.PrecInline && p.inlineSpliceGapAt(dot) && dot < len(p.spliceGapMixed) && p.spliceGapMixed[dot]
+}
+
+// mergeSpliceGaps records in kept that it now also stands for dup, a
+// production with the same symbols and the same precedence. kept has a gap
+// wherever one of the two has one, and the gap is mixed wherever the two
+// disagree or one of them was mixed already. The slices of kept are replaced,
+// not written to: another production may share them.
+func mergeSpliceGaps(kept, dup *Production) {
+	n := len(kept.spliceGaps)
+	if len(dup.spliceGaps) > n {
+		n = len(dup.spliceGaps)
 	}
-	n := len(a)
-	if len(b) > n {
-		n = len(b)
+	if n == 0 {
+		return
 	}
-	out := make([]bool, n)
-	copy(out, a)
-	for i, gap := range b {
-		if gap {
-			out[i] = true
+	at := func(s []bool, i int) bool { return i < len(s) && s[i] }
+	gaps := make([]bool, n)
+	var mixed []bool
+	for i := range gaps {
+		a, b := at(kept.spliceGaps, i), at(dup.spliceGaps, i)
+		gaps[i] = a || b
+		if a != b || at(kept.spliceGapMixed, i) || at(dup.spliceGapMixed, i) {
+			if mixed == nil {
+				mixed = make([]bool, n)
+			}
+			mixed[i] = true
 		}
 	}
-	return out
+	kept.spliceGaps, kept.spliceGapMixed = gaps, mixed
 }
 
 func collectLinearRHS(elems []*rhsElement, st *symbolTable, rhs *[]int, fields *[]FieldAssign, aliases *[]AliasInfo) {
@@ -4774,7 +4797,7 @@ func deduplicateProductions(prods []Production) []Production {
 			if p.PrecInline {
 				result[kept].PrecInline = true
 			}
-			result[kept].spliceGaps = mergeSpliceGaps(result[kept].spliceGaps, p.spliceGaps)
+			mergeSpliceGaps(&result[kept], &p)
 			continue
 		}
 		seen[k] = len(result)

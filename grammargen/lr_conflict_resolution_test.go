@@ -3812,6 +3812,118 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 		}
 	})
 
+	t.Run("explicit_and_inlined_alternative_with_one_right_hand_side", func(t *testing.T) {
+		// long = prec(N, choice(seq("p", "q", X), seq("p", _tail))) with
+		// _tail = seq("q", X) inline: both alternatives flatten to p q X.
+		// The item of the first one has N after "q", and the item of the
+		// second one has none. The tree-sitter builder keeps both items and
+		// compares the reduce of short with both. When one ties and the
+		// other is lower, a right-associative reduce still loses to the
+		// shift (internal/tablebuild/conflict.go, shiftIsEqual && pureRight),
+		// and a left-associative one wins.
+		right := func(n int) *Rule { return PrecRight(n, Seq(Str("p"), Str("q"))) }
+		terminalTrees := map[string]string{"pqex": "(source_file (long))"}
+		entryTrees := map[string]string{
+			"pqe":  "(source_file (long (entry)))",
+			"pqex": "(source_file (long (entry (entry))))",
+		}
+		shortTree := map[string]string{"pqe": "(source_file (short))"}
+		for _, tc := range []struct {
+			name    string
+			short   *Rule
+			wrapper int
+			// entry makes X the rule entry; otherwise X is "e" "x".
+			entry bool
+			trees map[string]string
+		}{
+			{name: "wrapper_ties_right_assoc_reduce", short: right(5), wrapper: 5, trees: terminalTrees},
+			{name: "gap_ties_right_assoc_reduce", short: right(0), wrapper: -1, trees: terminalTrees},
+			{name: "wrapper_ties_right_assoc_reduce_before_rule", short: right(5), wrapper: 5, entry: true, trees: entryTrees},
+			{name: "gap_ties_right_assoc_reduce_before_rule", short: right(0), wrapper: -1, entry: true, trees: entryTrees},
+			{name: "wrapper_ties_left_assoc_reduce", short: PrecLeft(5, Seq(Str("p"), Str("q"))), wrapper: 5, trees: shortTree},
+			{name: "reduce_above_both", short: right(7), wrapper: 5, trees: shortTree},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				build := func() *Grammar {
+					g := NewGrammar("explicit_and_inlined_alternative")
+					g.Define("source_file", Choice(Seq(Sym("short"), Str("e")), Sym("long")))
+					g.Define("short", cloneRule(tc.short))
+					if tc.entry {
+						g.Define("long", Prec(tc.wrapper, Choice(Seq(Str("p"), Str("q"), Sym("entry")), Seq(Str("p"), Sym("_tail")))))
+						g.Define("_tail", Seq(Str("q"), Sym("entry")))
+						g.Define("entry", Choice(Str("e"), Seq(Sym("entry"), Str("x"))))
+					} else {
+						g.Define("long", Prec(tc.wrapper, Choice(Seq(Str("p"), Str("q"), Str("e"), Str("x")), Seq(Str("p"), Sym("_tail")))))
+						g.Define("_tail", Seq(Str("q"), Str("e"), Str("x")))
+					}
+					g.SetInline("_tail")
+					return g
+				}
+
+				ng, err := Normalize(build())
+				if err != nil {
+					t.Fatalf("Normalize: %v", err)
+				}
+				// One production stands for both alternatives, and its gaps
+				// are mixed.
+				wantGaps := []bool{false, false, true, true}
+				if tc.entry {
+					wantGaps = []bool{false, false, true}
+				}
+				productions := 0
+				for _, prod := range ng.Productions {
+					if ng.Symbols[prod.LHS].Name != "long" {
+						continue
+					}
+					productions++
+					if prod.Prec != tc.wrapper || prod.PrecInline {
+						t.Fatalf("production of long = %+v, want Prec %d and not PrecInline", prod, tc.wrapper)
+					}
+					if !reflect.DeepEqual(prod.spliceGaps, wantGaps) || !reflect.DeepEqual(prod.spliceGapMixed, wantGaps) {
+						t.Fatalf("production of long: spliceGaps = %v, spliceGapMixed = %v, want both %v", prod.spliceGaps, prod.spliceGapMixed, wantGaps)
+					}
+				}
+				if productions != 1 {
+					t.Fatalf("productions of long = %d, want 1", productions)
+				}
+
+				legacyLang, err := GenerateLanguage(build())
+				if err != nil {
+					t.Fatalf("GenerateLanguage(legacy): %v", err)
+				}
+				tsGrammar := build()
+				tsGrammar.TableBuilder = TableBuilderTreeSitter
+				tsLang, err := GenerateLanguage(tsGrammar)
+				if err != nil {
+					t.Fatalf("GenerateLanguage(tree-sitter): %v", err)
+				}
+				if len(tc.trees) == 0 {
+					t.Fatal("no inputs")
+				}
+				for src, want := range tc.trees {
+					legacyTree, err := gotreesitter.NewParser(legacyLang).Parse([]byte(src))
+					if err != nil {
+						t.Fatalf("legacy Parse(%q): %v", src, err)
+					}
+					tsTree, err := gotreesitter.NewParser(tsLang).Parse([]byte(src))
+					if err != nil {
+						t.Fatalf("ts Parse(%q): %v", src, err)
+					}
+					got := legacyTree.RootNode().SExpr(legacyLang)
+					ref := tsTree.RootNode().SExpr(tsLang)
+					if ref != want || tsTree.RootNode().HasError() {
+						t.Fatalf("Parse(%q) tree-sitter builder = %s, want %s", src, ref, want)
+					}
+					if got != want || legacyTree.RootNode().HasError() {
+						t.Fatalf("Parse(%q) default builder = %s, want %s", src, got, want)
+					}
+					legacyTree.Release()
+					tsTree.Release()
+				}
+			})
+		}
+	})
+
 	t.Run("copies_of_a_spliced_step_are_separate_splices", func(t *testing.T) {
 		// A pass that copies a rule body copies its splice ids with it. Two
 		// copies side by side are two splices, so there is no gap between
@@ -3992,24 +4104,53 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 		}
 	})
 
-	t.Run("deduplicate_merges_splice_gaps", func(t *testing.T) {
-		plain := Production{LHS: 2, RHS: []int{0, 0, 0}, Prec: -1, HasExplicitPrec: true}
+	t.Run("deduplicate_records_where_merged_productions_disagree", func(t *testing.T) {
+		// A production that stands for several duplicates has a gap wherever
+		// one of them has one. Where they disagree the gap is mixed: the
+		// production stands for an item with its precedence and for one
+		// without.
+		plain := Production{LHS: 2, RHS: []int{0, 0, 0}, Prec: -1, HasExplicitPrec: true, Assoc: AssocLeft}
 		spliced := plain
 		spliced.spliceGaps = []bool{false, false, true}
 		for _, order := range [][]Production{{plain, spliced}, {spliced, plain}} {
 			got := deduplicateProductions(order)
-			if len(got) != 1 || !reflect.DeepEqual(got[0].spliceGaps, []bool{false, false, true}) {
-				t.Fatalf("deduplicateProductions = %+v, want one production with the gap at dot 2", got)
+			if len(got) != 1 || !reflect.DeepEqual(got[0].spliceGaps, []bool{false, false, true}) || !reflect.DeepEqual(got[0].spliceGapMixed, []bool{false, false, true}) {
+				t.Fatalf("deduplicateProductions = %+v, want one production with a mixed gap at dot 2", got)
 			}
+			if got[0].inlineSpliceGapMixedAt(1) || !got[0].inlineSpliceGapMixedAt(2) {
+				t.Fatalf("inlineSpliceGapMixedAt = %v, %v, want false, true", got[0].inlineSpliceGapMixedAt(1), got[0].inlineSpliceGapMixedAt(2))
+			}
+			var act lrAction
+			act.kind = lrShift
+			act.addConflictContributorFromProduction(&got[0], 2)
+			want := []lrShiftContributor{{lhsSym: 2}, {lhsSym: 2, prec: -1, hasPrec: true, assoc: AssocLeft}}
+			if !reflect.DeepEqual(act.conflictContributors, want) {
+				t.Fatalf("contributors at the mixed gap = %+v, want %+v", act.conflictContributors, want)
+			}
+			twin, ok := unsplicedTwinShift(&got[0], 2, 7)
+			if !ok || twin.kind != lrShift || twin.state != 7 || twin.prec != -1 || !twin.hasPrec || twin.assoc != AssocLeft || twin.lhsSym != 2 {
+				t.Fatalf("unsplicedTwinShift = %+v, %v, want a shift to state 7 with the production's -1", twin, ok)
+			}
+			if _, ok := unsplicedTwinShift(&got[0], 1, 7); ok {
+				t.Fatal("unsplicedTwinShift at dot 1: there is no gap there")
+			}
+		}
+		same := spliced
+		same.spliceGaps = []bool{false, false, true}
+		if got := deduplicateProductions([]Production{spliced, same}); len(got) != 1 || !reflect.DeepEqual(got[0].spliceGaps, []bool{false, false, true}) || got[0].spliceGapMixed != nil {
+			t.Fatalf("deduplicateProductions = %+v, want one production with a gap at dot 2 that is not mixed", got)
 		}
 		other := plain
 		other.spliceGaps = []bool{false, true, false}
-		got := deduplicateProductions([]Production{spliced, other})
-		if len(got) != 1 || !reflect.DeepEqual(got[0].spliceGaps, []bool{false, true, true}) {
-			t.Fatalf("deduplicateProductions = %+v, want gaps at dots 1 and 2", got)
+		got := deduplicateProductions([]Production{spliced, other, plain})
+		if len(got) != 1 || !reflect.DeepEqual(got[0].spliceGaps, []bool{false, true, true}) || !reflect.DeepEqual(got[0].spliceGapMixed, []bool{false, true, true}) {
+			t.Fatalf("deduplicateProductions = %+v, want mixed gaps at dots 1 and 2", got)
 		}
-		if !reflect.DeepEqual(spliced.spliceGaps, []bool{false, false, true}) {
-			t.Fatalf("merge changed the input: %v", spliced.spliceGaps)
+		if !reflect.DeepEqual(spliced.spliceGaps, []bool{false, false, true}) || spliced.spliceGapMixed != nil {
+			t.Fatalf("merge changed the input: %v %v", spliced.spliceGaps, spliced.spliceGapMixed)
+		}
+		if _, ok := unsplicedTwinShift(&spliced, 2, 7); ok {
+			t.Fatal("unsplicedTwinShift for a gap that is not mixed")
 		}
 	})
 

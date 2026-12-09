@@ -308,7 +308,8 @@ func (a *lrAction) addConflictContributorWithNamed(lhs, prec int, hasPrec, precI
 
 // addConflictContributorFromProduction records the advanced item of prod with
 // the dot at position dot (dot > 0) as a conflict contributor, with the
-// precedence of that item (Production.precedenceAtDot).
+// precedence of that item (Production.precedenceAtDot). Where prod stands for
+// two items (Production.inlineSpliceGapMixedAt), both are recorded.
 func (a *lrAction) addConflictContributorFromProduction(prod *Production, dot int) {
 	prec, hasPrec, precIsNamed, assoc := prod.precedenceAtDot(dot)
 	a.addConflictContributorEntry(lrShiftContributor{
@@ -319,6 +320,36 @@ func (a *lrAction) addConflictContributorFromProduction(prod *Production, dot in
 		precInline:  prod.PrecInline,
 		assoc:       assoc,
 	})
+	if prod.inlineSpliceGapMixedAt(dot) {
+		a.addConflictContributorEntry(lrShiftContributor{
+			lhsSym:      prod.LHS,
+			prec:        prod.Prec,
+			hasPrec:     prod.HasExplicitPrec,
+			precIsNamed: prod.PrecIsNamed,
+			assoc:       prod.Assoc,
+		})
+	}
+}
+
+// unsplicedTwinShift returns the shift to state for the second item that prod
+// stands for with the dot at position dot, the one that kept the precedence
+// of prod, and whether there is one (Production.inlineSpliceGapMixedAt).
+// addAction merges it with the shift of the item at the gap, as it merges the
+// shifts of any two items.
+func unsplicedTwinShift(prod *Production, dot, state int) (lrAction, bool) {
+	if !prod.inlineSpliceGapMixedAt(dot) {
+		return lrAction{}, false
+	}
+	return lrAction{
+		kind:        lrShift,
+		state:       state,
+		prec:        prod.Prec,
+		hasPrec:     prod.HasExplicitPrec,
+		precIsNamed: prod.PrecIsNamed,
+		assoc:       prod.Assoc,
+		lhsSym:      prod.LHS,
+		isExtra:     prod.IsExtra,
+	}, true
 }
 
 func (a *lrAction) addConflictContributorEntry(entry lrShiftContributor) {
@@ -760,6 +791,9 @@ func buildLRTablesInternal(bgCtx context.Context, ng *NormalizedGrammar, trackPr
 						action.addRepeatLHS(lhs)
 					}
 					tables.addAction(stateIdx, nextSym, action)
+					if twin, ok := unsplicedTwinShift(prod, int(ce.dot), targetState); ok {
+						tables.addAction(stateIdx, nextSym, twin)
+					}
 				} else {
 					// Nonterminal → goto
 					tables.GotoTable[stateIdx][nextSym] = targetState
@@ -856,6 +890,9 @@ func propagateEntryShiftMetadata(tables *LRTables, itemSets []lrItemSet, ctx *lr
 						action.addConflictContributorFromProduction(prod, int(ce.dot))
 					}
 					tables.addAction(stateIdx, la, action)
+					if twin, ok := unsplicedTwinShift(prod, int(ce.dot), act.state); ok {
+						tables.addAction(stateIdx, la, twin)
+					}
 				}
 			})
 		}

@@ -237,16 +237,22 @@ func localLR1Rebuild(
 					nextSym := prod.RHS[ce.dot]
 					if nextSym < tokenCount {
 						if target, ok := ctx.transitionTarget(stateIdx, nextSym); ok {
+							// The item has the precedence at its dot, which
+							// is none at an inline splice gap.
+							prec, hasPrec, precIsNamed, assoc := prod.precedenceAtDot(int(ce.dot))
 							actions[nextSym] = append(actions[nextSym], lrAction{
 								kind:        lrShift,
 								state:       target,
-								prec:        prod.Prec,
-								hasPrec:     prod.HasExplicitPrec,
-								precIsNamed: prod.PrecIsNamed,
-								assoc:       prod.Assoc,
+								prec:        prec,
+								hasPrec:     hasPrec,
+								precIsNamed: precIsNamed,
+								assoc:       assoc,
 								lhsSym:      prod.LHS,
 								isExtra:     prod.IsExtra,
 							})
+							if twin, ok := unsplicedTwinShift(prod, int(ce.dot), target); ok {
+								actions[nextSym] = append(actions[nextSym], twin)
+							}
 						}
 					}
 				}
