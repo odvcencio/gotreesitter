@@ -86,6 +86,66 @@ func TestMakeEscapedCommaStaysInWord(t *testing.T) {
 	}
 }
 
+// +spec=`A rule separator that touches a statement-initial export selects a literal export target; a whitespace-delimited export and the directive forms stay directives, as in GNU Make.`
+func TestMakeExportTargetAndDirective(t *testing.T) {
+	lang := grammars.MakeLanguage()
+	for _, tc := range []struct{ name, source, want string }{
+		{"recipe", "export:\n\t@echo ok\n", "(rule (targets (word)) (recipe (recipe_line (shell_text))))"},
+		{"prerequisite", "export: dep\n", "(rule (targets (word)) (prerequisites (word)))"},
+		{"double_colon", "export:: dep\n", "(rule (targets (word)) (prerequisites (word)))"},
+		{"grouped", "export&: dep\n", "(rule (targets (word)) (prerequisites (word)))"},
+		{"static_pattern", "export: %.o: %.c\n", "(rule (targets (word)) (pattern_list (word)) (pattern_list (word)))"},
+		{"multiple_targets", "other export: dep\n", "(rule (targets (word) (word)) (prerequisites (word)))"},
+		{"ordinary_spaced_target", "a : b\n", "(rule (targets (word)) (prerequisites (word)))"},
+		{"bare_directive", "export\n", "(export_directive)"},
+		{"variables", "export A B\n", "(export_directive (list (word) (word)))"},
+		{"assignment", "export NAME := value\n", "(export_directive (variable_assignment (word) (text)))"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tree, err := gotreesitter.NewParser(lang).ParseStrict([]byte(tc.source))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tree.Release()
+			root := tree.RootNode()
+			want := "(makefile " + tc.want + ")"
+			if got := root.SExpr(lang); root.HasError() || got != want || root.EndByte() != uint32(len(tc.source)) {
+				t.Fatalf("tree = %s (end %d), want %s (end %d)", got, root.EndByte(), want, len(tc.source))
+			}
+		})
+	}
+
+	// GNU Make 4.3 reads a whitespace-delimited export as a directive:
+	// `export : dep` exports the variables ":" and "dep" and creates no
+	// target ("No rule to make target 'export'"). The grammar has no word for
+	// ":", so the tree carries an error. It must not report a rule.
+	for _, tc := range []struct{ name, source string }{
+		{"spaced", "export : dep\n"},
+		{"tab_spaced", "export\t: dep\n"},
+		{"spaced_no_prerequisite", "export :\n"},
+		{"spaced_double_colon", "export :: dep\n"},
+	} {
+		t.Run("directive_"+tc.name, func(t *testing.T) {
+			tree, err := gotreesitter.NewParser(lang).Parse([]byte(tc.source))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tree.Release()
+			root := tree.RootNode()
+			got := root.SExpr(lang)
+			if strings.Contains(got, "(rule") || strings.Contains(got, "(targets") {
+				t.Fatalf("tree = %s, want no rule: GNU Make reads this line as an export directive", got)
+			}
+			if !root.HasError() {
+				t.Fatalf("tree = %s, want an error: the grammar has no word for \":\"", got)
+			}
+			if root.EndByte() != uint32(len(tc.source)) {
+				t.Fatalf("root ends at %d, want %d (tree = %s)", root.EndByte(), len(tc.source), got)
+			}
+		})
+	}
+}
+
 func TestMakeFunctionVariableEditsMatchFresh(t *testing.T) {
 	lang := grammars.MakeLanguage()
 	parser := gotreesitter.NewParser(lang)

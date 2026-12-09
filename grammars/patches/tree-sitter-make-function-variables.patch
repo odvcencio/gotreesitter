@@ -1,7 +1,47 @@
 diff --git a/grammar.js b/grammar.js
 --- a/grammar.js
 +++ b/grammar.js
-@@ -398,7 +398,10 @@
+@@ -103,8 +103,13 @@
+     ),
+ 
+     _ordinary_rule: $ => prec.right(seq(
+-      $._targets,
+-      choice(':', '&:', '::'),
++      choice(
++        seq($._targets, choice(':', '&:', '::')),
++        seq(
++          alias($._export_target, $.targets),
++          choice(token.immediate(':'), token.immediate('&:'), token.immediate('::')),
++        ),
++      ),
+       optional(WS),
+       optional($._prerequisites),
+       choice(
+@@ -115,8 +120,10 @@
+ 
+     // 4.12.1
+     _static_pattern_rule: $ => prec.right(seq(
+-      $._targets,
+-      ':',
++      choice(
++        seq($._targets, ':'),
++        seq(alias($._export_target, $.targets), token.immediate(':')),
++      ),
+       optional(WS),
+       $._target_pattern,
+       ':',
+@@ -130,6 +137,10 @@
+ 
+     _targets: $ => alias($.list, $.targets),
+ 
++    // GNU Make reads `export:` as a rule only when the separator touches the
++    // word; `export : dep` is an export directive.
++    _export_target: $ => alias('export', $.word),
++
+     // LINT: List shall have length one
+     _target_pattern: $ => field(
+       'target',
+@@ -398,7 +409,10 @@
      variable_reference: $ => seq(
        choice('$', '$$'),
        choice(
