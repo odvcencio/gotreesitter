@@ -3554,6 +3554,20 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 		if advancedPrecedenceAppliesAtConflict([]lrAction{whole}, []lrAction{reduce}, inlineReduceGrammar) {
 			t.Fatalf("inline reduce precedence: want the comparison not to apply")
 		}
+		// An empty production has no step: a precedence on it is copied from
+		// a wrapper or a sibling alternative, and tree-sitter gives the
+		// reduce none.
+		emptyReduceGrammar := &NormalizedGrammar{
+			Symbols:     ng.Symbols,
+			Productions: []Production{{LHS: 1, Prec: 1, HasExplicitPrec: true}},
+		}
+		if advancedPrecedenceAppliesAtConflict([]lrAction{whole}, []lrAction{reduce}, emptyReduceGrammar) {
+			t.Fatalf("empty reduce with a copied precedence: want the comparison not to apply")
+		}
+		emptyReduceGrammar.Productions[0] = Production{LHS: 1}
+		if !advancedPrecedenceAppliesAtConflict([]lrAction{whole}, []lrAction{reduce}, emptyReduceGrammar) {
+			t.Fatalf("empty reduce without precedence: want the comparison to apply")
+		}
 
 		got, err := resolveActionConflict(0, []lrAction{whole, reduce}, ng)
 		if err != nil {

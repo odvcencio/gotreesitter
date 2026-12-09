@@ -5678,7 +5678,10 @@ func preferredAdvancedShiftPrecedence(shifts, reduces []lrAction, ng *Normalized
 // (internal/tablebuild/conflict.go:328, item.go precedence). A production
 // whose precedence comes from an inline wrapper (Production.PrecInline) has
 // one scalar for all of its steps, so neither value is known for it. A
-// wrapper to the right of the dot must not lower the advanced item.
+// wrapper to the right of the dot must not lower the advanced item. An empty
+// production has no step, so tree-sitter gives its reduce no precedence; a
+// non-zero scalar on one is copied from a wrapper or from a sibling
+// alternative (flattenRule2) and is not compared here either.
 func advancedPrecedenceAppliesAtConflict(shifts, reduces []lrAction, ng *NormalizedGrammar) bool {
 	if len(shifts) != 1 || len(reduces) != 1 || ng == nil {
 		return false
@@ -5687,7 +5690,8 @@ func advancedPrecedenceAppliesAtConflict(shifts, reduces []lrAction, ng *Normali
 	if reduce.prodIdx < 0 || reduce.prodIdx >= len(ng.Productions) {
 		return false
 	}
-	if ng.Productions[reduce.prodIdx].PrecInline {
+	reduceProd := &ng.Productions[reduce.prodIdx]
+	if reduceProd.PrecInline || (len(reduceProd.RHS) == 0 && reduceProd.Prec != 0) {
 		return false
 	}
 	for _, contributor := range shifts[0].conflictContributors {
