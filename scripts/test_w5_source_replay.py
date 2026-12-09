@@ -146,3 +146,90 @@ class ReplayTests(unittest.TestCase):
                 workspace.mkdir()
                 with self.assertRaisesRegex(ValueError, "role patch identity mismatch"):
                     replay.observe_scanner_only(upstream, "root", "b" * 40, "javascript", cold, "image", 0, workspace)
+
+    def test_pinned_generator_recipe_identity_matches_go_spec(self):
+        repo = b"https://github.com/tree-sitter/tree-sitter-go"
+        lock = b"go " + repo + b" " + b"a" * 40 + b" src .go\n"
+        spec = (
+            b'"go": {\n'
+            b'\t\tFile:             "one.patch",\n'
+            b'\t\tRegenerateParser: true,\n'
+            b'\t\tGeneratorVersion: "0.27.1",\n'
+            b'\t},\n'
+        )
+        with mock.patch.object(replay, "git", side_effect=[lock, spec, b"one"]):
+            got_lock, patches, identity = replay.role_recipe("root", "role", "go")
+        self.assertEqual(replay.pinned_generator(got_lock), "0.27.1")
+        self.assertEqual([p[0] for p in patches], ["one.patch"])
+        fields = b'{"File":"one.patch","RegenerateParser":true,"GeneratorVersion":"0.27.1"}'
+        self.assertEqual(identity, replay.sha(b"\0".join([fields, replay.sha(b"one").encode()])))
+        for bad in (
+            spec.replace(b'"0.27.1"', b'"0.24.7"'),
+            spec.replace(b'RegenerateParser: true,\n', b''),
+        ):
+            with self.subTest(spec=bad), mock.patch.object(replay, "git", side_effect=[lock, bad, b"one"]):
+                with self.assertRaisesRegex(ValueError, "unsupported pinned generator recipe"):
+                    replay.role_recipe("root", "role", "go")
+
+    def test_pinned_generator_replay_runs_pinned_cli_without_scanner(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            upstream = Path(tmp) / "upstream"
+            (upstream / "src").mkdir(parents=True)
+            (upstream / "grammar.js").write_text("module.exports = {};\n")
+            (upstream / "package.json").write_text('{"name":"tree-sitter-go"}\n')
+            (upstream / "tree-sitter.json").write_text('{"metadata":{"version":"0.25.0"}}\n')
+            (upstream / "src" / "parser.c").write_text("/* committed */\n")
+            run = lambda *args: subprocess.run(["git", "-C", str(upstream), *args], check=True, capture_output=True)
+            run("init", "--quiet")
+            run("add", ".")
+            run("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--quiet", "-m", "pin")
+            commit = subprocess.check_output(["git", "-C", str(upstream), "rev-parse", "HEAD"], text=True).strip()
+            grammar_patch = (b"--- a/grammar.js\n+++ b/grammar.js\n@@ -1 +1 @@\n"
+                             b"-module.exports = {};\n+module.exports = { patched: true };\n")
+            src_patch = (b"--- a/src/parser.c\n+++ b/src/parser.c\n@@ -1 +1 @@\n"
+                         b"-/* committed */\n+/* tampered */\n")
+            lock = dict(language="go", repo="https://github.com/tree-sitter/tree-sitter-go", commit=commit, subdir="src")
+            cold = dict(language="go", grammar_repo=lock["repo"], grammar_commit=commit,
+                        grammar_subdir="src", grammar_patch_identity="0" * 64)
+            seen = {}
+
+            def run_isolated(image, cpu, mounts, working, command):
+                seen["working"] = working
+                seen["command"] = command
+                src = mounts[0][0]
+                seen["grammar_js"] = (src / "grammar.js").read_text()
+                seen["tree_sitter_json"] = (src / "tree-sitter.json").read_text()
+
+            def compiled(src, subdir, cold_arg, image, cpu, workspace, stems=("parser", "scanner")):
+                seen["stems"] = stems
+                return dict(compiler=["/usr/bin/cc", "1" * 64], abi=15, sources={}, artifact="2" * 64)
+
+            with mock.patch.object(replay, "role_recipe", return_value=(lock, [("one.patch", grammar_patch)], "0" * 64)), \
+                    mock.patch.object(replay, "isolated", side_effect=run_isolated), \
+                    mock.patch.object(replay, "compile_bound", side_effect=compiled):
+                workspace = Path(tmp) / "ok"
+                workspace.mkdir()
+                got = replay.observe_pinned_generator(upstream, "root", "b" * 40, "go", cold, "image", 0, workspace)
+            self.assertEqual(seen["working"], "/grammar")
+            self.assertEqual(seen["command"], ["/opt/tree-sitter-cli/0.27.1/bin/tree-sitter", "generate"])
+            self.assertEqual(seen["grammar_js"], "module.exports = { patched: true };\n")
+            self.assertEqual(seen["tree_sitter_json"], '{"metadata":{"version":"0.25.0"}}\n')
+            self.assertEqual(seen["stems"], ("parser",))
+            self.assertEqual((got["recipe"], got["generator_version"], got["artifact"]), ("pinned-generator", "0.27.1", "2" * 64))
+            with mock.patch.object(replay, "role_recipe", return_value=(lock, [("one.patch", src_patch)], "0" * 64)):
+                workspace = Path(tmp) / "bad"
+                workspace.mkdir()
+                with self.assertRaisesRegex(ValueError, "patch exceeds supported source recipe"):
+                    replay.observe_pinned_generator(upstream, "root", "b" * 40, "go", cold, "image", 0, workspace)
+            # Missing tree-sitter.json fails closed rather than silently generating without ABI metadata.
+            run("rm", "tree-sitter.json")
+            run("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--quiet", "-m", "drop metadata")
+            no_meta_commit = subprocess.check_output(["git", "-C", str(upstream), "rev-parse", "HEAD"], text=True).strip()
+            no_meta_lock = dict(lock, commit=no_meta_commit)
+            no_meta_cold = dict(cold, grammar_commit=no_meta_commit)
+            with mock.patch.object(replay, "role_recipe", return_value=(no_meta_lock, [("one.patch", grammar_patch)], "0" * 64)):
+                workspace = Path(tmp) / "no_meta"
+                workspace.mkdir()
+                with self.assertRaises(subprocess.CalledProcessError):
+                    replay.observe_pinned_generator(upstream, "root", "b" * 40, "go", no_meta_cold, "image", 0, workspace)
