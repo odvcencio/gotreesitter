@@ -210,11 +210,13 @@ type lrShiftContributor struct {
 	// item's dot: Production.PrecInline of the contributing item.
 	precInline bool
 	assoc      Assoc
-	// gapTwin marks the two items of a production that stands for two
-	// items (Production.inlineSpliceGapMixedAt): the one without a precedence
-	// and the one with the precedence of the production. See
+	// spliceGap marks an item at an inline splice gap of its production
+	// (Production.inlineSpliceGapAt): its precedence is that of the spliced
+	// step before the dot, which is none. Where the production stands for
+	// two items (Production.inlineSpliceGapMixedAt), the mark is also on the
+	// other one, which has the precedence of the production. See
 	// preferredAdvancedShiftPrecedence.
-	gapTwin bool
+	spliceGap bool
 }
 
 func (a *lrAction) addRepeatLHS(lhs int) {
@@ -317,7 +319,6 @@ func (a *lrAction) addConflictContributorWithNamed(lhs, prec int, hasPrec, precI
 // two items (Production.inlineSpliceGapMixedAt), both are recorded.
 func (a *lrAction) addConflictContributorFromProduction(prod *Production, dot int) {
 	prec, hasPrec, precIsNamed, assoc := prod.precedenceAtDot(dot)
-	mixed := prod.inlineSpliceGapMixedAt(dot)
 	a.addConflictContributorEntry(lrShiftContributor{
 		lhsSym:      prod.LHS,
 		prec:        prec,
@@ -325,16 +326,16 @@ func (a *lrAction) addConflictContributorFromProduction(prod *Production, dot in
 		precIsNamed: precIsNamed,
 		precInline:  prod.PrecInline,
 		assoc:       assoc,
-		gapTwin:     mixed,
+		spliceGap:   !prod.PrecInline && prod.inlineSpliceGapAt(dot),
 	})
-	if mixed {
+	if prod.inlineSpliceGapMixedAt(dot) {
 		a.addConflictContributorEntry(lrShiftContributor{
 			lhsSym:      prod.LHS,
 			prec:        prod.Prec,
 			hasPrec:     prod.HasExplicitPrec,
 			precIsNamed: prod.PrecIsNamed,
 			assoc:       prod.Assoc,
-			gapTwin:     true,
+			spliceGap:   true,
 		})
 	}
 }
@@ -5678,15 +5679,24 @@ func shiftMetadataForReduce(shift lrAction, reduceLHS int, ng *NormalizedGrammar
 // preferredAdvancedShiftPrecedence compares only items whose production prefix
 // has consumed input. Tree-sitter excludes closure items at dot zero.
 //
-// An item that ties the reduce gives no answer here, with one exception. A
-// production that stands for two items adds both (lrShiftContributor.gapTwin):
-// one without a precedence and one with the precedence of the production.
-// When one of the two ties the reduce and the reduce has no associativity,
-// the tie does not count and the other item decides: tree-sitter removes the
-// shift when one item is lower, none is higher, and the reduce is not purely
-// right-associative (internal/tablebuild/conflict.go, shiftIsLess &&
-// !shiftIsMore). A reduce with an associativity takes the usual way: the tie
-// goes to the associativity, which gives the same answer.
+// An item that ties the reduce gives no answer here, and the comparison of
+// one number per shift decides. That number can come from an item with the
+// dot at zero, which tree-sitter does not compare. An item at an inline
+// splice gap (lrShiftContributor.spliceGap) had the precedence of its
+// production before it had a gap, and can tie a reduce that it was strictly
+// below or above. For such an item the tie is decided here, as tree-sitter
+// decides it (internal/tablebuild/conflict.go):
+//
+//   - The tie does not count when another item is lower or higher: the shift
+//     goes when one item is lower and none is higher, and stays when one is
+//     higher and none is lower.
+//   - When every item ties, a left-associative reduce wins. A reduce without
+//     associativity is an unresolved conflict in tree-sitter and gets no
+//     answer here.
+//   - A right-associative reduce gets no answer here. The shift wins such a
+//     tie in tree-sitter, also when another item is lower (shiftIsEqual &&
+//     pureRight), and the comparison of one number per shift gives the
+//     shift: that number is not below the item that ties.
 func preferredAdvancedShiftPrecedence(shifts, reduces []lrAction, ng *NormalizedGrammar) ([]lrAction, bool) {
 	if len(shifts) != 1 || len(reduces) != 1 || ng == nil {
 		return nil, false
@@ -5705,6 +5715,7 @@ func preferredAdvancedShiftPrecedence(shifts, reduces []lrAction, ng *Normalized
 	}
 	reducePrec := reduceProd.Prec
 	direction := 0
+	gapTie := false
 	for _, contributor := range contributors {
 		if contributor.precIsNamed {
 			return nil, false
@@ -5716,7 +5727,8 @@ func preferredAdvancedShiftPrecedence(shifts, reduces []lrAction, ng *Normalized
 			cmp = 1
 		}
 		if cmp == 0 {
-			if contributor.gapTwin && reduceProd.Assoc == AssocNone {
+			if contributor.spliceGap && reduceProd.Assoc != AssocRight {
+				gapTie = true
 				continue
 			}
 			return nil, false
@@ -5731,6 +5743,9 @@ func preferredAdvancedShiftPrecedence(shifts, reduces []lrAction, ng *Normalized
 	}
 	if direction > 0 {
 		return []lrAction{shifts[0]}, true
+	}
+	if gapTie && reduceProd.Assoc == AssocLeft {
+		return []lrAction{reduce}, true
 	}
 	return nil, false
 }

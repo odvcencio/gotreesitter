@@ -3682,6 +3682,33 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 				trees:   shortTree,
 			},
 			{
+				// The reduce ties the item at the gap and is
+				// left-associative, so it wins. The 2 of the closure item
+				// entry -> . entry "x" does not take part.
+				name:  "left_assoc_reduce_ties_gap_despite_closure_precedence",
+				short: func() *Rule { return PrecLeft(0, Seq(Str("p"), Str("q"))) },
+				long:  func() *Rule { return Prec(-1, Seq(Str("p"), Sym("_tail"))) },
+				entry: func() *Rule {
+					return Choice(Str("e"), Prec(2, Seq(Sym("entry"), Str("x"))))
+				},
+				inlines: []inlineRule{tail},
+				gaps:    map[string][]bool{"p q entry": {false, false, true}},
+				trees:   shortTree,
+			},
+			{
+				// The same tie against a positive wrapper.
+				name:    "left_assoc_reduce_ties_gap_under_positive_wrapper",
+				short:   func() *Rule { return PrecLeft(0, Seq(Str("p"), Str("q"))) },
+				long:    func() *Rule { return Prec(5, Seq(Str("p"), Sym("_tail"))) },
+				wrapper: 5,
+				entry: func() *Rule {
+					return Choice(Str("e"), Prec(2, Seq(Sym("entry"), Str("x"))))
+				},
+				inlines: []inlineRule{tail},
+				gaps:    map[string][]bool{"p q entry": {false, false, true}},
+				trees:   shortTree,
+			},
+			{
 				// The step after the gap is a terminal, so no closure item
 				// takes part: the shift has the precedence of the gap alone.
 				name:    "terminal_after_gap",
@@ -3834,7 +3861,10 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 			wrapper int
 			// entry makes X the rule entry; otherwise X is "e" "x".
 			entry bool
-			trees map[string]string
+			// entryPrec, when not 0, gives the recursive alternative of
+			// entry that precedence: an item with the dot at zero has it.
+			entryPrec int
+			trees     map[string]string
 		}{
 			{name: "wrapper_ties_right_assoc_reduce", short: right(5), wrapper: 5, trees: terminalTrees},
 			{name: "gap_ties_right_assoc_reduce", short: right(0), wrapper: -1, trees: terminalTrees},
@@ -3852,6 +3882,12 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 			// The wrapper is above a reduce without a precedence and the gap
 			// ties it, so the shift wins.
 			{name: "wrapper_above_reduce_without_precedence", short: Seq(Str("p"), Str("q")), wrapper: 5, trees: terminalTrees},
+			// A precedence of an item with the dot at zero does not take
+			// part: the tie and the lower item decide.
+			{name: "gap_ties_left_assoc_reduce_despite_closure_precedence", short: PrecLeft(0, Seq(Str("p"), Str("q"))), wrapper: -1, entry: true, entryPrec: 2, trees: shortTree},
+			{name: "wrapper_ties_left_assoc_reduce_despite_closure_precedence", short: PrecLeft(5, Seq(Str("p"), Str("q"))), wrapper: 5, entry: true, entryPrec: 7, trees: shortTree},
+			{name: "gap_ties_reduce_without_assoc_despite_closure_precedence", short: Prec(0, Seq(Str("p"), Str("q"))), wrapper: -1, entry: true, entryPrec: 2, trees: shortTree},
+			{name: "gap_ties_right_assoc_reduce_despite_closure_precedence", short: right(0), wrapper: -1, entry: true, entryPrec: 2, trees: entryTrees},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				build := func() *Grammar {
@@ -3861,7 +3897,11 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 					if tc.entry {
 						g.Define("long", Prec(tc.wrapper, Choice(Seq(Str("p"), Str("q"), Sym("entry")), Seq(Str("p"), Sym("_tail")))))
 						g.Define("_tail", Seq(Str("q"), Sym("entry")))
-						g.Define("entry", Choice(Str("e"), Seq(Sym("entry"), Str("x"))))
+						if tc.entryPrec != 0 {
+							g.Define("entry", Choice(Str("e"), Prec(tc.entryPrec, Seq(Sym("entry"), Str("x")))))
+						} else {
+							g.Define("entry", Choice(Str("e"), Seq(Sym("entry"), Str("x"))))
+						}
 					} else {
 						g.Define("long", Prec(tc.wrapper, Choice(Seq(Str("p"), Str("q"), Str("e"), Str("x")), Seq(Str("p"), Sym("_tail")))))
 						g.Define("_tail", Seq(Str("q"), Str("e"), Str("x")))
@@ -4102,7 +4142,7 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 		if got, want := contributorAt(&left, 1), (lrShiftContributor{lhsSym: 2, prec: -1, hasPrec: true, assoc: AssocLeft}); got != want {
 			t.Fatalf("contributor at dot 1 = %+v, want %+v: the step before it is not spliced", got, want)
 		}
-		if got, want := contributorAt(&left, 2), (lrShiftContributor{lhsSym: 2}); got != want {
+		if got, want := contributorAt(&left, 2), (lrShiftContributor{lhsSym: 2, spliceGap: true}); got != want {
 			t.Fatalf("contributor at dot 2 = %+v, want %+v: the spliced step before it has no precedence", got, want)
 		}
 		// One step of a PrecInline production has a precedence of its own,
@@ -4133,7 +4173,7 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 			var act lrAction
 			act.kind = lrShift
 			act.addConflictContributorFromProduction(&got[0], 2)
-			want := []lrShiftContributor{{lhsSym: 2, gapTwin: true}, {lhsSym: 2, prec: -1, hasPrec: true, assoc: AssocLeft, gapTwin: true}}
+			want := []lrShiftContributor{{lhsSym: 2, spliceGap: true}, {lhsSym: 2, prec: -1, hasPrec: true, assoc: AssocLeft, spliceGap: true}}
 			if !reflect.DeepEqual(act.conflictContributors, want) {
 				t.Fatalf("contributors at the mixed gap = %+v, want %+v", act.conflictContributors, want)
 			}
@@ -4164,11 +4204,13 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 		}
 	})
 
-	t.Run("tie_of_a_gap_twin_does_not_block_a_reduce_without_assoc", func(t *testing.T) {
-		// A production that stands for two items adds one contributor without
-		// a precedence and one with its own. With a reduce that has no
-		// associativity, the one that ties the reduce does not count, and
-		// the other decides. Any other tie gives no answer.
+	t.Run("tie_of_an_item_at_a_splice_gap", func(t *testing.T) {
+		// An item at a splice gap had the precedence of its production
+		// before it had a gap, and can tie a reduce that it was strictly
+		// below or above. The preference decides such a tie as the
+		// tree-sitter builder does, before the comparison of one number per
+		// shift, which can hold a precedence from an item with the dot at
+		// zero. A tie of any other item gives no answer, as before.
 		ngFor := func(reducePrec int, assoc Assoc) *NormalizedGrammar {
 			return &NormalizedGrammar{
 				Symbols: []SymbolInfo{
@@ -4193,8 +4235,14 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 			}
 			return "other"
 		}
+		// gap is the item at a gap alone; twins adds the item with the
+		// precedence of the production.
+		gap := []lrShiftContributor{{lhsSym: 2, spliceGap: true}}
 		twins := func(prec int) []lrShiftContributor {
-			return []lrShiftContributor{{lhsSym: 2, gapTwin: true}, {lhsSym: 2, prec: prec, hasPrec: true, gapTwin: true}}
+			return []lrShiftContributor{{lhsSym: 2, spliceGap: true}, {lhsSym: 2, prec: prec, hasPrec: true, spliceGap: true}}
+		}
+		other := func(prec int) lrShiftContributor {
+			return lrShiftContributor{lhsSym: 3, prec: prec, hasPrec: prec != 0}
 		}
 		for _, tc := range []struct {
 			name         string
@@ -4203,18 +4251,43 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 			contributors []lrShiftContributor
 			want         string
 		}{
+			// Every item ties.
+			{"gap_ties_left_assoc_reduce", 0, AssocLeft, gap, "reduce"},
+			{"gap_ties_right_assoc_reduce", 0, AssocRight, gap, "none"},
+			{"gap_ties_reduce_without_assoc", 0, AssocNone, gap, "none"},
+			// One item ties and the other is lower.
 			{"gap_ties_and_twin_is_lower", 0, AssocNone, twins(-1), "reduce"},
+			{"gap_ties_and_twin_is_lower_left_assoc", 0, AssocLeft, twins(-1), "reduce"},
+			{"gap_ties_and_twin_is_lower_right_assoc", 0, AssocRight, twins(-1), "none"},
 			{"twin_ties_and_gap_is_lower", 5, AssocNone, twins(5), "reduce"},
+			{"twin_ties_and_gap_is_lower_left_assoc", 5, AssocLeft, twins(5), "reduce"},
+			{"twin_ties_and_gap_is_lower_right_assoc", 5, AssocRight, twins(5), "none"},
+			// One item ties and the other is higher.
 			{"gap_ties_and_twin_is_higher", 0, AssocNone, twins(5), "shift"},
+			{"gap_ties_and_twin_is_higher_left_assoc", 0, AssocLeft, twins(5), "shift"},
 			{"twin_ties_and_gap_is_higher", -1, AssocNone, twins(-1), "shift"},
-			{"right_assoc_reduce_keeps_the_tie", 0, AssocRight, twins(-1), "none"},
-			{"left_assoc_reduce_keeps_the_tie", 0, AssocLeft, twins(-1), "none"},
-			{"tie_of_another_item_gives_no_answer", 0, AssocNone, []lrShiftContributor{{lhsSym: 2}, {lhsSym: 2, prec: -1, hasPrec: true}}, "none"},
+			{"twin_ties_and_gap_is_higher_left_assoc", -1, AssocLeft, twins(-1), "shift"},
+			// No tie.
 			{"both_lower", 7, AssocNone, twins(5), "reduce"},
+			{"both_higher", -2, AssocNone, twins(-1), "shift"},
 			{"one_lower_one_higher", 3, AssocNone, twins(5), "none"},
+			// An item that is not at a gap.
+			{"tie_of_another_item_gives_no_answer", 0, AssocNone, []lrShiftContributor{{lhsSym: 2}, {lhsSym: 2, prec: -1, hasPrec: true}}, "none"},
+			{"tie_of_another_item_gives_no_answer_left_assoc", 0, AssocLeft, []lrShiftContributor{{lhsSym: 2}}, "none"},
+			{"gap_ties_and_another_item_ties", 0, AssocLeft, append(append([]lrShiftContributor{}, gap...), other(0)), "none"},
+			{"gap_ties_and_another_item_is_lower", 0, AssocLeft, append(append([]lrShiftContributor{}, gap...), other(-3)), "reduce"},
+			{"gap_ties_and_another_item_is_higher", 0, AssocLeft, append(append([]lrShiftContributor{}, gap...), other(4)), "shift"},
 		} {
 			if got := decide(tc.reducePrec, tc.assoc, tc.contributors...); got != tc.want {
-				t.Fatalf("%s: preferredAdvancedShiftPrecedence = %s, want %s", tc.name, got, tc.want)
+				t.Errorf("%s: preferredAdvancedShiftPrecedence = %s, want %s", tc.name, got, tc.want)
+			}
+			// The answer does not depend on the order of the items.
+			reversed := make([]lrShiftContributor, 0, len(tc.contributors))
+			for i := len(tc.contributors) - 1; i >= 0; i-- {
+				reversed = append(reversed, tc.contributors[i])
+			}
+			if got := decide(tc.reducePrec, tc.assoc, reversed...); got != tc.want {
+				t.Errorf("%s, items reversed: preferredAdvancedShiftPrecedence = %s, want %s", tc.name, got, tc.want)
 			}
 		}
 	})
@@ -4270,7 +4343,7 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 			if len(got) != 1 || got[0].kind != tc.want {
 				t.Errorf("%s: resolved to %d actions, the first a %s, want one %s", tc.name, len(got), first, kindName[tc.want])
 			}
-			wantContributors := []lrShiftContributor{{lhsSym: 2, gapTwin: true}, {lhsSym: 2, prec: -1, hasPrec: true, gapTwin: true}}
+			wantContributors := []lrShiftContributor{{lhsSym: 2, spliceGap: true}, {lhsSym: 2, prec: -1, hasPrec: true, spliceGap: true}}
 			if shift.prec != 0 || shift.hasPrec || !reflect.DeepEqual(shift.conflictContributors, wantContributors) {
 				t.Fatalf("%s: splitRowShift = prec %d hasPrec %v contributors %+v, want prec 0 and %+v", tc.name, shift.prec, shift.hasPrec, shift.conflictContributors, wantContributors)
 			}
