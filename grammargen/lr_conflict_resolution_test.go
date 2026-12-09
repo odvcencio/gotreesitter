@@ -3842,6 +3842,16 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 			{name: "gap_ties_right_assoc_reduce_before_rule", short: right(0), wrapper: -1, entry: true, trees: entryTrees},
 			{name: "wrapper_ties_left_assoc_reduce", short: PrecLeft(5, Seq(Str("p"), Str("q"))), wrapper: 5, trees: shortTree},
 			{name: "reduce_above_both", short: right(7), wrapper: 5, trees: shortTree},
+			// A reduce without associativity: one item ties it and the other
+			// is lower, so the reduce wins.
+			{name: "gap_ties_reduce_without_assoc", short: Prec(0, Seq(Str("p"), Str("q"))), wrapper: -1, trees: shortTree},
+			{name: "gap_ties_reduce_without_precedence", short: Seq(Str("p"), Str("q")), wrapper: -1, trees: shortTree},
+			{name: "gap_ties_reduce_without_assoc_before_rule", short: Prec(0, Seq(Str("p"), Str("q"))), wrapper: -1, entry: true, trees: shortTree},
+			{name: "gap_ties_reduce_without_precedence_before_rule", short: Seq(Str("p"), Str("q")), wrapper: -1, entry: true, trees: shortTree},
+			{name: "wrapper_ties_reduce_without_assoc", short: Prec(5, Seq(Str("p"), Str("q"))), wrapper: 5, trees: shortTree},
+			// The wrapper is above a reduce without a precedence and the gap
+			// ties it, so the shift wins.
+			{name: "wrapper_above_reduce_without_precedence", short: Seq(Str("p"), Str("q")), wrapper: 5, trees: terminalTrees},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				build := func() *Grammar {
@@ -4123,7 +4133,7 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 			var act lrAction
 			act.kind = lrShift
 			act.addConflictContributorFromProduction(&got[0], 2)
-			want := []lrShiftContributor{{lhsSym: 2}, {lhsSym: 2, prec: -1, hasPrec: true, assoc: AssocLeft}}
+			want := []lrShiftContributor{{lhsSym: 2, gapTwin: true}, {lhsSym: 2, prec: -1, hasPrec: true, assoc: AssocLeft, gapTwin: true}}
 			if !reflect.DeepEqual(act.conflictContributors, want) {
 				t.Fatalf("contributors at the mixed gap = %+v, want %+v", act.conflictContributors, want)
 			}
@@ -4151,6 +4161,131 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 		}
 		if _, ok := unsplicedTwinShift(&spliced, 2, 7); ok {
 			t.Fatal("unsplicedTwinShift for a gap that is not mixed")
+		}
+	})
+
+	t.Run("tie_of_a_gap_twin_does_not_block_a_reduce_without_assoc", func(t *testing.T) {
+		// A production that stands for two items adds one contributor without
+		// a precedence and one with its own. With a reduce that has no
+		// associativity, the one that ties the reduce does not count, and
+		// the other decides. Any other tie gives no answer.
+		ngFor := func(reducePrec int, assoc Assoc) *NormalizedGrammar {
+			return &NormalizedGrammar{
+				Symbols: []SymbolInfo{
+					{Name: "e", Kind: SymbolTerminal},
+					{Name: "short", Kind: SymbolNonterminal, Visible: true, Named: true},
+					{Name: "long", Kind: SymbolNonterminal, Visible: true, Named: true},
+				},
+				Productions: []Production{{LHS: 1, RHS: []int{0, 0}, Prec: reducePrec, Assoc: assoc}},
+			}
+		}
+		decide := func(reducePrec int, assoc Assoc, contributors ...lrShiftContributor) string {
+			shift := lrAction{kind: lrShift, state: 7, lhsSym: 2, conflictContributors: contributors}
+			reduce := lrAction{kind: lrReduce, prodIdx: 0, lhsSym: 1}
+			preferred, ok := preferredAdvancedShiftPrecedence([]lrAction{shift}, []lrAction{reduce}, ngFor(reducePrec, assoc))
+			switch {
+			case !ok:
+				return "none"
+			case len(preferred) == 1 && preferred[0].kind == lrReduce:
+				return "reduce"
+			case len(preferred) == 1 && preferred[0].kind == lrShift:
+				return "shift"
+			}
+			return "other"
+		}
+		twins := func(prec int) []lrShiftContributor {
+			return []lrShiftContributor{{lhsSym: 2, gapTwin: true}, {lhsSym: 2, prec: prec, hasPrec: true, gapTwin: true}}
+		}
+		for _, tc := range []struct {
+			name         string
+			reducePrec   int
+			assoc        Assoc
+			contributors []lrShiftContributor
+			want         string
+		}{
+			{"gap_ties_and_twin_is_lower", 0, AssocNone, twins(-1), "reduce"},
+			{"twin_ties_and_gap_is_lower", 5, AssocNone, twins(5), "reduce"},
+			{"gap_ties_and_twin_is_higher", 0, AssocNone, twins(5), "shift"},
+			{"twin_ties_and_gap_is_higher", -1, AssocNone, twins(-1), "shift"},
+			{"right_assoc_reduce_keeps_the_tie", 0, AssocRight, twins(-1), "none"},
+			{"left_assoc_reduce_keeps_the_tie", 0, AssocLeft, twins(-1), "none"},
+			{"tie_of_another_item_gives_no_answer", 0, AssocNone, []lrShiftContributor{{lhsSym: 2}, {lhsSym: 2, prec: -1, hasPrec: true}}, "none"},
+			{"both_lower", 7, AssocNone, twins(5), "reduce"},
+			{"one_lower_one_higher", 3, AssocNone, twins(5), "none"},
+		} {
+			if got := decide(tc.reducePrec, tc.assoc, tc.contributors...); got != tc.want {
+				t.Fatalf("%s: preferredAdvancedShiftPrecedence = %s, want %s", tc.name, got, tc.want)
+			}
+		}
+	})
+
+	t.Run("split_row_shift_at_a_mixed_gap_resolves_as_the_two_items", func(t *testing.T) {
+		// The state splitter builds its rows without the table builder. Its
+		// shift for a production that stands for two items must resolve
+		// against a reduce as the two items do in a state that is not split.
+		// long -> e e . e has -1 from its wrapper and no precedence from the
+		// inlined alternative.
+		ngFor := func(reducePrec int, hasPrec bool, assoc Assoc) *NormalizedGrammar {
+			return &NormalizedGrammar{
+				Symbols: []SymbolInfo{
+					{Name: "e", Kind: SymbolTerminal},
+					{Name: "short", Kind: SymbolNonterminal, Visible: true, Named: true},
+					{Name: "long", Kind: SymbolNonterminal, Visible: true, Named: true},
+				},
+				Productions: []Production{
+					{LHS: 1, RHS: []int{0, 0}, Prec: reducePrec, HasExplicitPrec: hasPrec, Assoc: assoc},
+					{
+						LHS: 2, RHS: []int{0, 0, 0}, Prec: -1, HasExplicitPrec: true,
+						spliceGaps: []bool{false, false, true}, spliceGapMixed: []bool{false, false, true},
+					},
+				},
+			}
+		}
+		for _, tc := range []struct {
+			name       string
+			reducePrec int
+			hasPrec    bool
+			assoc      Assoc
+			want       lrActionKind
+		}{
+			{"reduce_without_precedence", 0, false, AssocNone, lrReduce},
+			{"reduce_at_0_without_assoc", 0, true, AssocNone, lrReduce},
+			{"reduce_at_0_left_assoc", 0, true, AssocLeft, lrReduce},
+			{"reduce_at_0_right_assoc", 0, true, AssocRight, lrShift},
+			{"reduce_above_both", 1, true, AssocNone, lrReduce},
+			{"reduce_at_the_wrapper", -1, true, AssocNone, lrShift},
+			{"reduce_below_both", -2, true, AssocNone, lrShift},
+		} {
+			ng := ngFor(tc.reducePrec, tc.hasPrec, tc.assoc)
+			shift := splitRowShift(&ng.Productions[1], 2, 7)
+			got, err := resolveActionConflict(0, []lrAction{shift, {kind: lrReduce, prodIdx: 0, lhsSym: 1}}, ng)
+			if err != nil {
+				t.Fatalf("%s: resolveActionConflict: %v", tc.name, err)
+			}
+			kindName := map[lrActionKind]string{lrShift: "shift", lrReduce: "reduce"}
+			first := "none"
+			if len(got) > 0 {
+				first = kindName[got[0].kind]
+			}
+			if len(got) != 1 || got[0].kind != tc.want {
+				t.Errorf("%s: resolved to %d actions, the first a %s, want one %s", tc.name, len(got), first, kindName[tc.want])
+			}
+			wantContributors := []lrShiftContributor{{lhsSym: 2, gapTwin: true}, {lhsSym: 2, prec: -1, hasPrec: true, gapTwin: true}}
+			if shift.prec != 0 || shift.hasPrec || !reflect.DeepEqual(shift.conflictContributors, wantContributors) {
+				t.Fatalf("%s: splitRowShift = prec %d hasPrec %v contributors %+v, want prec 0 and %+v", tc.name, shift.prec, shift.hasPrec, shift.conflictContributors, wantContributors)
+			}
+		}
+
+		// Away from the mixed gap the shift has the precedence at its dot and
+		// no contributors, as before.
+		ng := ngFor(0, true, AssocNone)
+		if shift := splitRowShift(&ng.Productions[1], 1, 7); shift.prec != -1 || !shift.hasPrec || shift.conflictContributors != nil {
+			t.Fatalf("splitRowShift at dot 1 = %+v, want prec -1 and no contributors", shift)
+		}
+		unmixed := ng.Productions[1]
+		unmixed.spliceGapMixed = nil
+		if shift := splitRowShift(&unmixed, 2, 7); shift.prec != 0 || shift.hasPrec || shift.conflictContributors != nil {
+			t.Fatalf("splitRowShift at a gap that is not mixed = %+v, want no precedence and no contributors", shift)
 		}
 	})
 

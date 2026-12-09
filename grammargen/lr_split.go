@@ -64,6 +64,32 @@ func (ctx *lrContext) perPredecessorReduceLookaheads(reduceState, predState int)
 	return result
 }
 
+// splitRowShift returns the shift that a split state's row gets for the item
+// of prod with the dot at dot. The item has the precedence at its dot, which
+// is none at an inline splice gap. A row keeps one shift per item and does
+// not merge them. A production that stands for two items
+// (Production.inlineSpliceGapMixedAt) therefore gives one shift, with the
+// precedence that LRTables.addAction keeps when it merges the shifts of the
+// two items and with both items as conflict contributors, as in a state that
+// is not split.
+func splitRowShift(prod *Production, dot, target int) lrAction {
+	prec, hasPrec, precIsNamed, assoc := prod.mergedShiftPrecedenceAtDot(dot)
+	action := lrAction{
+		kind:        lrShift,
+		state:       target,
+		prec:        prec,
+		hasPrec:     hasPrec,
+		precIsNamed: precIsNamed,
+		assoc:       assoc,
+		lhsSym:      prod.LHS,
+		isExtra:     prod.IsExtra,
+	}
+	if prod.inlineSpliceGapMixedAt(dot) {
+		action.addConflictContributorFromProduction(prod, dot)
+	}
+	return action
+}
+
 func splitActionSignature(actions []lrAction) string {
 	if len(actions) == 0 {
 		return ""
@@ -237,22 +263,7 @@ func localLR1Rebuild(
 					nextSym := prod.RHS[ce.dot]
 					if nextSym < tokenCount {
 						if target, ok := ctx.transitionTarget(stateIdx, nextSym); ok {
-							// The item has the precedence at its dot, which
-							// is none at an inline splice gap. This row keeps
-							// one shift per item and does not merge them, so
-							// a production that stands for two items gives
-							// the one precedence that addAction would keep.
-							prec, hasPrec, precIsNamed, assoc := prod.mergedShiftPrecedenceAtDot(int(ce.dot))
-							actions[nextSym] = append(actions[nextSym], lrAction{
-								kind:        lrShift,
-								state:       target,
-								prec:        prec,
-								hasPrec:     hasPrec,
-								precIsNamed: precIsNamed,
-								assoc:       assoc,
-								lhsSym:      prod.LHS,
-								isExtra:     prod.IsExtra,
-							})
+							actions[nextSym] = append(actions[nextSym], splitRowShift(prod, int(ce.dot), target))
 						}
 					}
 				}
