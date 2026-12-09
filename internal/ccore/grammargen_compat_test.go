@@ -165,8 +165,8 @@ func TestBalanceSkipsAliasedRepeatRotation(t *testing.T) {
 		},
 	}
 	tables.Prepare()
-	if !tables.aliasedRepeatSymbol(hiddenRep) {
-		t.Fatal("expected Prepare() to mark hiddenRep as aliasedRepeat")
+	if !tables.hasNonZeroAlias(1) {
+		t.Fatal("expected Prepare() to record non-zero alias for prodID 1")
 	}
 
 	p := &Parser{t: tables}
@@ -261,5 +261,128 @@ func TestBalanceSkipsAliasedRepeatRotation(t *testing.T) {
 	}
 	if postDepth := pBin.rec(cur).repeatDepth; postDepth >= preDepth {
 		t.Fatalf("binary repeat was not balanced: postDepth=%d, preDepth=%d", postDepth, preDepth)
+	}
+}
+
+func TestBalanceAliasedRepeatProgressLinearWork(t *testing.T) {
+	const (
+		tokContent Symbol = 1
+		tokEscape  Symbol = 2
+		hiddenRep  Symbol = 3
+		visString  Symbol = 4
+		visContent Symbol = 5
+		chainLen          = 2000
+	)
+	meta := make([]SymbolMeta, 6)
+	meta[tokContent] = SymbolMeta{Visible: false, Named: false}
+	meta[tokEscape] = SymbolMeta{Visible: true, Named: true}
+	meta[hiddenRep] = SymbolMeta{Visible: false, Named: false}
+	meta[visString] = SymbolMeta{Visible: true, Named: true}
+	meta[visContent] = SymbolMeta{Visible: true, Named: true}
+
+	tables := &Tables{
+		TokenCount: 3,
+		StateCount: 2,
+		Meta:       meta,
+		Alias:      [][]Symbol{nil, {0, visContent}, {visContent}},
+		Actions: []ActionEntry{
+			{Actions: []Action{
+				{Type: ActionReduce, Symbol: hiddenRep, ChildCount: 1, ProductionID: 2},
+				{Type: ActionReduce, Symbol: hiddenRep, ChildCount: 2, ProductionID: 1},
+				{Type: ActionReduce, Symbol: hiddenRep, ChildCount: 2, ProductionID: 0},
+			}},
+		},
+	}
+	tables.Prepare()
+
+	buildChain := func(p *Parser) (Handle, Handle) {
+		leaf := func(sym Symbol, width uint32) Handle {
+			return p.newLeaf(sym, Length{}, Length{bytes: width, col: width}, 0, 1, false, false, false)
+		}
+		// Base arm followed by one aliased repeat node at the bottom, then
+		// chainLen unaliased left-recursive nodes above it so a linear per-node
+		// spine walk would do O(chainLen^2) work.
+		cur := p.newNode(hiddenRep, []Handle{leaf(tokContent, 1)}, 2)
+		cur = p.newNode(hiddenRep, []Handle{cur, leaf(tokContent, 1)}, 1)
+		for i := 0; i < chainLen; i++ {
+			cur = p.newNode(hiddenRep, []Handle{cur, leaf(tokEscape, 1)}, 0)
+		}
+		return p.newNode(visString, []Handle{cur}, 0), cur
+	}
+
+	// 1. Progress-callback path completes in linear ticks without rotating the aliased spine.
+	var progressTicks int
+	pProg := &Parser{
+		t: tables,
+		progress: func(uint32, bool) bool {
+			progressTicks++
+			return false
+		},
+	}
+	pProg.Store = newStoreCore().view()
+	pProg.beginParse(true)
+	root, cur := buildChain(pProg)
+	if pProg.rec(cur).flags&heapRepeatSpineAlias == 0 {
+		t.Fatal("expected top repeat node to carry heapRepeatSpineAlias")
+	}
+	preVis := pProg.rec(root).visibleChildCount
+	if preVis != chainLen+2 {
+		t.Fatalf("pre-balance visibleChildCount = %d, want %d", preVis, chainLen+2)
+	}
+	pProg.finished = root
+	if !pProg.balance() {
+		t.Fatal("balance() with progress callback returned false")
+	}
+	if pProg.compressions != 0 {
+		t.Fatalf("expected 0 compressions on aliased left spine, got %d", pProg.compressions)
+	}
+	if got := pProg.rec(root).visibleChildCount; got != preVis {
+		t.Fatalf("post-balance visibleChildCount = %d, want %d", got, preVis)
+	}
+	if progressTicks == 0 {
+		t.Fatal("expected progress callback to be polled at least once")
+	}
+	// checkProgress triggers once every 100 operations.
+	if maxTicks := (chainLen + 100) / 10; progressTicks > maxTicks {
+		t.Fatalf("progress ticks = %d, expected <= %d for linear O(%d) walk", progressTicks, maxTicks, chainLen)
+	}
+
+	// 2. Fast path without progress callback also skips rotation in O(n) and preserves children.
+	pFast := &Parser{t: tables}
+	pFast.Store = newStoreCore().view()
+	pFast.beginParse(true)
+	rootFast, curFast := buildChain(pFast)
+	if pFast.rec(curFast).flags&heapRepeatSpineAlias == 0 {
+		t.Fatal("expected fast-path top repeat node to carry heapRepeatSpineAlias")
+	}
+	pFast.finished = rootFast
+	if !pFast.balance() {
+		t.Fatal("fast-path balance() returned false")
+	}
+	if pFast.compressions != 0 {
+		t.Fatalf("expected 0 compressions in fast path, got %d", pFast.compressions)
+	}
+	if got := pFast.rec(rootFast).visibleChildCount; got != chainLen+2 {
+		t.Fatalf("fast-path post-balance visibleChildCount = %d, want %d", got, chainLen+2)
+	}
+
+	// 3. Cancellation from progress callback during balance() stops cleanly.
+	cancelAfter := progressTicks / 2
+	if cancelAfter < 1 {
+		cancelAfter = 1
+	}
+	ticks := 0
+	pCancel := &Parser{
+		t: tables,
+		progress: func(uint32, bool) bool {
+			ticks++
+			return ticks >= cancelAfter
+		},
+	}
+	pCancel.Store = newStoreCore().view()
+	pCancel.beginParse(true)
+	pCancel.finished, _ = buildChain(pCancel)
+	if pCancel.balance() {
+		t.Fatal("expected balance() to cancel when progress callback returns true")
 	}
 }

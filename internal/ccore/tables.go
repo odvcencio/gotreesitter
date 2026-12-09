@@ -118,7 +118,6 @@ type Tables struct {
 	// Precomputed compact views built by Prepare/BuildAscii (json:"-").
 	extraNonterminals  []bool      `json:"-"` // nonterminal symbols reduced with Action.Extra (grammargen extra chains)
 	prodHasAlias       []bool      `json:"-"` // productionID has at least one non-zero symbol in Alias[productionID]
-	aliasedRepeat      []bool      `json:"-"` // hidden symbols with >=2-child reductions carrying a non-zero AliasSequence
 	versionCap         int         `json:"-"` // max live GLR versions in condense (C maxVersionCount=6; wider only for grammargen multi-shift entries)
 	flatTable          []uint16    `json:"-"` // flat [state*flatCols+sym] when StateCount*cols <= flatTableMaxEntries
 	flatStates         uint32      `json:"-"`
@@ -191,7 +190,6 @@ func (t *Tables) prepareActions() {
 		}
 	}
 	t.prodHasAlias = prodHasAlias
-	var aliasedRepeat []bool
 	maxEntryShifts := 0
 	for i := range t.Actions {
 		e := &t.Actions[i]
@@ -240,15 +238,6 @@ func (t *Tables) prepareActions() {
 				}
 				extraNT[a.Symbol] = true
 			}
-			if a.Type == ActionReduce && a.ChildCount >= 2 && t.hasNonZeroAlias(a.ProductionID) &&
-				int(a.Symbol) < len(t.Meta) && !t.Meta[a.Symbol].Visible && !t.Meta[a.Symbol].Named {
-				if len(aliasedRepeat) <= int(a.Symbol) {
-					grown := make([]bool, int(a.Symbol)+1)
-					copy(grown, aliasedRepeat)
-					aliasedRepeat = grown
-				}
-				aliasedRepeat[a.Symbol] = true
-			}
 		}
 		if shifts > maxEntryShifts {
 			maxEntryShifts = shifts
@@ -283,7 +272,6 @@ func (t *Tables) prepareActions() {
 		}
 	}
 	t.extraNonterminals = extraNT
-	t.aliasedRepeat = aliasedRepeat
 	if maxEntryShifts > 1 {
 		vcap := maxEntryShifts * maxEntryShifts
 		if vcap < maxVersionCount {
@@ -307,10 +295,6 @@ func (t *Tables) maxVersions() int {
 
 func (t *Tables) hasNonZeroAlias(productionID uint16) bool {
 	return t != nil && int(productionID) < len(t.prodHasAlias) && t.prodHasAlias[productionID]
-}
-
-func (t *Tables) aliasedRepeatSymbol(sym Symbol) bool {
-	return t != nil && int(sym) < len(t.aliasedRepeat) && t.aliasedRepeat[sym]
 }
 
 const flatTableMaxEntries = 393216 // 768 KiB cap per language

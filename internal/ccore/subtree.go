@@ -774,7 +774,7 @@ func (p *Parser) summarizeKids(self *rec, meta *recMeta, kids []Handle) {
 		c0, c1 := kids[0], kids[1]
 		if c0&1 == 0 && c1&1 == 0 {
 			r0, r1 := p.rec(c0), p.rec(c1)
-			self.flags &^= heapHasExternalTokens | heapDependsOnColumn | heapExternalStateChange
+			self.flags &^= heapHasExternalTokens | heapDependsOnColumn | heapExternalStateChange | heapRepeatSpineAlias
 			if p.ext.active {
 				if r0.flags&heapDependsOnColumn != 0 || (r0.size.row == 0 && r1.flags&heapDependsOnColumn != 0) {
 					self.flags |= heapDependsOnColumn
@@ -855,6 +855,9 @@ func (p *Parser) summarizeKids(self *rec, meta *recMeta, kids []Handle) {
 			self.flags |= (r0.flags & heapFragileLeft) | (r1.flags & heapFragileRight)
 			self.repeatDepth = 0
 			if self.flags&(heapVisible|heapNamed) == 0 && r0.symbol == self.symbol {
+				if r0.repeatDepth > 0 && r0.flags&heapRepeatSpineAlias != 0 {
+					self.flags |= heapRepeatSpineAlias
+				}
 				d1, d2 := uint32(r0.repeatDepth), uint32(r1.repeatDepth)
 				if p.ext.active {
 					if r0.childCount == 0 && r0.flags&heapHasExternalTokens != 0 {
@@ -875,7 +878,7 @@ func (p *Parser) summarizeKids(self *rec, meta *recMeta, kids []Handle) {
 	}
 	self.namedChildCount, self.visibleChildCount, self.errorCost = 0, 0, 0
 	self.repeatDepth, self.visibleDescendantCount, self.dynamicPrecedence = 0, 0, 0
-	self.flags &^= heapHasExternalTokens | heapDependsOnColumn | heapExternalStateChange
+	self.flags &^= heapHasExternalTokens | heapDependsOnColumn | heapExternalStateChange | heapRepeatSpineAlias
 	structural := 0
 	var lookaheadEnd uint32
 	var firstRec, lastRec *rec
@@ -997,6 +1000,9 @@ func (p *Parser) summarizeKids(self *rec, meta *recMeta, kids []Handle) {
 			self.flags |= lastRec.flags & heapFragileRight
 		}
 		if len(kids) >= 2 && self.flags&(heapVisible|heapNamed) == 0 && firstSym == self.symbol {
+			if (len(alias) > 0 && p.t.hasNonZeroAlias(meta.productionID)) || (firstRec != nil && firstRec.repeatDepth > 0 && firstRec.flags&heapRepeatSpineAlias != 0) {
+				self.flags |= heapRepeatSpineAlias
+			}
 			var d1, d2 uint32
 			if firstRec != nil {
 				if p.ext.active && firstRec.childCount == 0 && firstRec.flags&heapHasExternalTokens != 0 {
@@ -1587,26 +1593,6 @@ func (p *Store) cloneState(r *rec, cur *arenaCur) {
 	r.visibleDescendantCount = off
 }
 
-// repeatSpineHasAlias reports whether any recursive (repeatDepth > 0) node
-// along tree's left spine for sym carries a non-zero AliasSequence. C-generated
-// binary repeats always use productionID 0 on recursive nodes (any alias lives
-// on repeatDepth == 0 base arms), so this returns false for C tables and true
-// only for grammargen left-recursive aliased repeats that cannot safely be
-// rotated by compress.
-func (p *Parser) repeatSpineHasAlias(tree Handle, sym Symbol) bool {
-	for cur := tree; cur&1 == 0; {
-		r := p.rec(cur)
-		if r.symbol != sym || r.repeatDepth == 0 || r.childCount < 2 {
-			return false
-		}
-		if p.t.hasNonZeroAlias(p.recMeta(cur).productionID) {
-			return true
-		}
-		cur = p.kidSpan(r.childrenStart, r.childCount)[0]
-	}
-	return false
-}
-
 // C/parser.c:1915 ts_parser__balance_subtree. The work stack and the temporary
 // stack of compress grow through the ledger (push), so that every array they make is
 // counted when it is made; the deferred function keeps them for the next balance.
@@ -1684,7 +1670,7 @@ func (p *Parser) balance() bool {
 				k := p.kidSpan(r.childrenStart, r.childCount)
 				var r1, r2 *rec
 				compressed := false
-				if r.repeatDepth > 0 && (!p.t.aliasedRepeatSymbol(r.symbol) || !p.repeatSpineHasAlias(tree, r.symbol)) {
+				if r.repeatDepth > 0 && r.flags&heapRepeatSpineAlias == 0 {
 					c1, c2 := k[0], k[len(k)-1]
 					var d1, d2 uint32
 					if c1&1 == 0 {
@@ -1780,7 +1766,7 @@ func (p *Parser) balance() bool {
 		tree := stack[len(stack)-1]
 		r := p.rec(tree)
 		k := p.kidSpan(r.childrenStart, r.childCount)
-		if r.repeatDepth > 0 && (!p.t.aliasedRepeatSymbol(r.symbol) || !p.repeatSpineHasAlias(tree, r.symbol)) {
+		if r.repeatDepth > 0 && r.flags&heapRepeatSpineAlias == 0 {
 			c1, c2 := k[0], k[len(k)-1]
 			delta := int64(p.repeatDepth(c1)) - int64(p.repeatDepth(c2))
 			if delta > 0 {
