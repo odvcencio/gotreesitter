@@ -56,8 +56,9 @@ type Production struct {
 	// Grammar.Precedences from an explicit integer precedence wrapper.
 	PrecIsNamed bool
 	// PrecInline reports that Prec and Assoc come from a wrapper around part
-	// of the right-hand side, or from one found deeper in the rule
-	// (scanInnerPrec). Prec is then the precedence of the completed
+	// of the right-hand side, from one found deeper in the rule
+	// (scanInnerPrec), or from a wrapper that covers steps spliced in by
+	// SetInline expansion. Prec is then the precedence of the completed
 	// production only. Tree-sitter keeps one precedence per step, and an item
 	// with the dot before the end takes the precedence of the step before the
 	// dot (internal/tablebuild/item.go precedence), which this record does
@@ -3953,12 +3954,14 @@ func flattenRule2(r *Rule, lhsID int, st *symbolTable, prodIDCounter *int) []Pro
 
 	// Unwrap precedence/assoc wrappers at the top level.
 	prec, assoc, dynPrec, hasPrec, precIsNamed, inner := unwrapPrec(r)
+	wrapperInlined := precWrapperCoversInlinedSteps(r)
 
 	switch inner.Kind {
 	case RuleChoice:
 		var prods []Production
 		for _, alt := range inner.Children {
 			altPrec, altAssoc, altDyn, altHasPrec, altPrecIsNamed, altInner := unwrapPrec(alt)
+			altWrapperInlined := wrapperInlined || precWrapperCoversInlinedSteps(alt)
 			// Direct blank alternatives should not inherit an outer explicit
 			// zero-precedence wrapper here. Otherwise constructs like
 			// prec.right(0, choice(statement_block, blank)) manufacture an
@@ -4018,6 +4021,9 @@ func flattenRule2(r *Rule, lhsID int, st *symbolTable, prodIDCounter *int) []Pro
 				} else if altProds[i].DynPrec == 0 {
 					altProds[i].DynPrec = altDyn
 				}
+				if altWrapperInlined {
+					altProds[i].PrecInline = true
+				}
 			}
 			prods = append(prods, altProds...)
 		}
@@ -4061,6 +4067,7 @@ func flattenRule2(r *Rule, lhsID int, st *symbolTable, prodIDCounter *int) []Pro
 			Prec:            prec,
 			HasExplicitPrec: hasPrec,
 			PrecIsNamed:     precIsNamed,
+			PrecInline:      wrapperInlined,
 			Assoc:           assoc,
 			DynPrec:         dynPrec,
 			ProductionID:    *prodIDCounter,
@@ -4082,7 +4089,9 @@ func flattenRule2(r *Rule, lhsID int, st *symbolTable, prodIDCounter *int) []Pro
 			altPrec, altAssoc, altDyn, altHasPrec, altPrecIsNamed := prec, assoc, dynPrec, hasPrec, precIsNamed
 			altIncludesBlankChoice := false
 			altHasInnerPrec := false
-			altPrecInline := false
+			// A whole-rule wrapper over steps that SetInline spliced in does
+			// not give the precedence at every dot either.
+			altPrecInline := wrapperInlined
 			for _, elem := range alt {
 				if elem.blank {
 					altIncludesBlankChoice = true
@@ -5727,8 +5736,21 @@ const maxInlineSubstDepth = 2
 // SetInline-introduced structure stays fully transparent to the enclosing
 // alias, exactly as an un-inlined symbol reference would have been.
 func substituteInlineRefsDepth(r *Rule, inlineBodies map[string]*Rule, depth int, insideAlias bool) *Rule {
+	out, _ := substituteInlineRefsTracked(r, inlineBodies, depth, insideAlias)
+	return out
+}
+
+// substituteInlineRefsTracked is substituteInlineRefsDepth, and also reports
+// whether it replaced a reference in r. A precedence wrapper above a replaced
+// reference is marked inlinedSteps. The tree-sitter builder inlines after it
+// flattens a rule, so the spliced steps keep their own precedence and only
+// the last of them takes the precedence of the step it replaces
+// (internal/tablebuild/inlines.go, the "last" step of the inserted steps).
+// The wrapper's precedence is then not known to hold at a dot inside the
+// production.
+func substituteInlineRefsTracked(r *Rule, inlineBodies map[string]*Rule, depth int, insideAlias bool) (*Rule, bool) {
 	if r == nil {
-		return nil
+		return nil, false
 	}
 	if r.Kind == RuleSymbol {
 		if body, ok := inlineBodies[r.Value]; ok {
@@ -5736,25 +5758,34 @@ func substituteInlineRefsDepth(r *Rule, inlineBodies map[string]*Rule, depth int
 			// Recursively substitute nested inline refs up to a bounded
 			// depth to avoid exponential production explosion.
 			if depth < maxInlineSubstDepth {
-				clone = substituteInlineRefsDepth(clone, inlineBodies, depth+1, insideAlias)
+				clone, _ = substituteInlineRefsTracked(clone, inlineBodies, depth+1, insideAlias)
 			}
 			if insideAlias {
 				clone = stripAliases(clone)
 			}
-			return clone
+			return clone, true
 		}
-		return r
+		return r, false
 	}
 	if len(r.Children) == 0 {
-		return r
+		return r, false
 	}
 	out := *r
 	out.Children = make([]*Rule, len(r.Children))
 	childInsideAlias := insideAlias || r.Kind == RuleAlias
+	substituted := false
 	for i, c := range r.Children {
-		out.Children[i] = substituteInlineRefsDepth(c, inlineBodies, depth, childInsideAlias)
+		child, childSubstituted := substituteInlineRefsTracked(c, inlineBodies, depth, childInsideAlias)
+		out.Children[i] = child
+		substituted = substituted || childSubstituted
 	}
-	return &out
+	if substituted {
+		switch r.Kind {
+		case RulePrec, RulePrecLeft, RulePrecRight:
+			out.inlinedSteps = true
+		}
+	}
+	return &out, substituted
 }
 
 // stripAliases recursively removes ALIAS wrapping from r, keeping the
@@ -5874,6 +5905,28 @@ func scanInnerPrec(r *Rule) (prec int, assoc Assoc, dynPrec int, hasPrec bool, p
 }
 
 // unwrapPrec strips precedence/associativity wrappers from a rule.
+// precWrapperCoversInlinedSteps reports whether a precedence wrapper that
+// unwrapPrec removes from the top of r covers steps spliced in by SetInline
+// expansion (Rule.inlinedSteps).
+func precWrapperCoversInlinedSteps(r *Rule) bool {
+	for r != nil {
+		switch r.Kind {
+		case RulePrec, RulePrecLeft, RulePrecRight:
+			if r.inlinedSteps {
+				return true
+			}
+		case RulePrecDynamic:
+		default:
+			return false
+		}
+		if len(r.Children) == 0 {
+			return false
+		}
+		r = r.Children[0]
+	}
+	return false
+}
+
 func unwrapPrec(r *Rule) (prec int, assoc Assoc, dynPrec int, hasPrec bool, precIsNamed bool, inner *Rule) {
 	for r != nil {
 		switch r.Kind {

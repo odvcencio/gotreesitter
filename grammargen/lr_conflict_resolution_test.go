@@ -3506,6 +3506,123 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 		}
 	})
 
+	t.Run("inlined_rule_under_whole_rule_prec_keeps_shift", func(t *testing.T) {
+		// Prec(-1, ...) wraps all of long, but SetInline splices the body of
+		// _tail into it. The tree-sitter builder inlines after it flattens
+		// long, so "q" keeps its own precedence (none) and only the last
+		// spliced step takes the -1. At the conflict after "p q" the advanced
+		// item long -> p q . entry therefore has no precedence, the 0/0 tie
+		// goes to the right associativity of short, and the parser shifts.
+		// The wrapper's -1 must not make the reduce of short win here.
+		for _, tc := range []struct {
+			name string
+			long *Rule
+			tail *Rule
+		}{
+			{"prec", Prec(-1, Seq(Str("p"), Sym("_tail"))), Seq(Str("q"), Sym("entry"))},
+			{"prec_left", PrecLeft(-1, Seq(Str("p"), Sym("_tail"))), Seq(Str("q"), Sym("entry"))},
+			{"wrapper_on_choice_arm", Choice(Prec(-1, Seq(Str("p"), Sym("_tail"))), Seq(Str("z"), Str("z"))), Seq(Str("q"), Sym("entry"))},
+			{"nested_inline", Prec(-1, Seq(Str("p"), Sym("_tail"))), Seq(Str("q"), Sym("_inner"))},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				build := func() *Grammar {
+					g := NewGrammar("inlined_rule_under_whole_rule_prec")
+					g.Define("source_file", Choice(Seq(Sym("short"), Str("e")), Sym("long")))
+					g.Define("short", PrecRight(0, Seq(Str("p"), Str("q"))))
+					g.Define("long", tc.long)
+					g.Define("_tail", tc.tail)
+					g.Define("_inner", Sym("entry"))
+					g.Define("entry", Choice(Str("e"), Seq(Sym("entry"), Str("x"))))
+					if tc.name == "nested_inline" {
+						g.SetInline("_tail", "_inner")
+					} else {
+						g.SetInline("_tail")
+					}
+					return g
+				}
+
+				ng, err := Normalize(build())
+				if err != nil {
+					t.Fatalf("Normalize: %v", err)
+				}
+				sawLong := false
+				for _, prod := range ng.Productions {
+					if ng.Symbols[prod.LHS].Name != "long" || prod.Prec != -1 {
+						continue
+					}
+					sawLong = true
+					if !prod.PrecInline {
+						t.Fatalf("long production = %+v, want PrecInline: its wrapper covers inlined steps", prod)
+					}
+				}
+				if !sawLong {
+					t.Fatal("no long production with precedence -1")
+				}
+
+				legacyLang, err := GenerateLanguage(build())
+				if err != nil {
+					t.Fatalf("GenerateLanguage(legacy): %v", err)
+				}
+				tsGrammar := build()
+				tsGrammar.TableBuilder = TableBuilderTreeSitter
+				tsLang, err := GenerateLanguage(tsGrammar)
+				if err != nil {
+					t.Fatalf("GenerateLanguage(tree-sitter): %v", err)
+				}
+				for _, src := range []string{"pqe", "pqex", "pqexx"} {
+					legacyTree, err := gotreesitter.NewParser(legacyLang).Parse([]byte(src))
+					if err != nil {
+						t.Fatalf("legacy Parse(%q): %v", src, err)
+					}
+					tsTree, err := gotreesitter.NewParser(tsLang).Parse([]byte(src))
+					if err != nil {
+						t.Fatalf("ts Parse(%q): %v", src, err)
+					}
+					got := legacyTree.RootNode().SExpr(legacyLang)
+					want := tsTree.RootNode().SExpr(tsLang)
+					if legacyTree.RootNode().HasError() || got != want {
+						t.Fatalf("Parse(%q) legacy=%s want=%s", src, got, want)
+					}
+					if !strings.Contains(got, "(long ") {
+						t.Fatalf("Parse(%q) = %s, want conflict resolved to (long ...)", src, got)
+					}
+					legacyTree.Release()
+					tsTree.Release()
+				}
+			})
+		}
+	})
+
+	t.Run("whole_rule_prec_without_inlined_steps_stays_unmarked", func(t *testing.T) {
+		// The mark is for wrappers above a spliced reference only. A wrapper
+		// in a grammar that inlines some other rule keeps PrecInline false,
+		// so the reduce preference still applies to it.
+		g := NewGrammar("whole_rule_prec_without_inlined_steps")
+		g.Define("source_file", Choice(Sym("wrapped"), Sym("other")))
+		g.Define("wrapped", Prec(-1, Seq(Str("p"), Str("q"), Sym("entry"))))
+		g.Define("other", Seq(Str("a"), Sym("_tail")))
+		g.Define("_tail", Seq(Str("b"), Sym("entry")))
+		g.Define("entry", Str("e"))
+		g.SetInline("_tail")
+		ng, err := Normalize(g)
+		if err != nil {
+			t.Fatalf("Normalize: %v", err)
+		}
+		sawWrapped := false
+		for _, prod := range ng.Productions {
+			if ng.Symbols[prod.LHS].Name != "wrapped" {
+				continue
+			}
+			sawWrapped = true
+			if prod.PrecInline || prod.Prec != -1 {
+				t.Fatalf("wrapped production = %+v, want Prec -1 and not PrecInline", prod)
+			}
+		}
+		if !sawWrapped {
+			t.Fatal("no wrapped production")
+		}
+	})
+
 	t.Run("inline_prec_contributor_does_not_prefer_reduce", func(t *testing.T) {
 		// The conflict of the first subtest, where the advanced contributor's
 		// -1 comes from a whole-rule wrapper and the reduce wins. With the

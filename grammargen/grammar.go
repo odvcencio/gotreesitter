@@ -34,6 +34,13 @@ type Rule struct {
 	Children []*Rule // sub-rules
 	Prec     int     // precedence value (used when Value == "" on prec rules)
 	Named    bool    // for alias: whether the alias is a named node
+
+	// inlinedSteps marks a precedence wrapper that covers steps spliced in
+	// by SetInline expansion. The tree-sitter builder inlines after it
+	// flattens a rule: the spliced steps keep their own precedence and only
+	// the last one takes the wrapper's, so the wrapper does not give the
+	// precedence at every dot of the production (see Production.PrecInline).
+	inlinedSteps bool
 }
 
 // TestCase is an embedded grammar test case.
