@@ -386,3 +386,177 @@ func TestBalanceAliasedRepeatProgressLinearWork(t *testing.T) {
 		t.Fatal("expected balance() to cancel when progress callback returns true")
 	}
 }
+
+func TestBalancePreservesMixedDepthBinaryBaseArmAlias(t *testing.T) {
+	// Guard against rotating an aliased repeatDepth==0 base arm B0 when
+	// forming R(R(B0, R(B1, B2)), B3): rotating B0 would replace B0's aliased
+	// second slot with R(B1, B2) and mis-alias the entire subtree.
+	const (
+		tokEscape  Symbol = 1
+		tokContent Symbol = 2
+		hiddenRep  Symbol = 3
+		visString  Symbol = 4
+		visContent Symbol = 5
+	)
+	meta := make([]SymbolMeta, 6)
+	meta[tokEscape] = SymbolMeta{Visible: true, Named: true}
+	meta[tokContent] = SymbolMeta{Visible: false, Named: false}
+	meta[hiddenRep] = SymbolMeta{Visible: false, Named: false}
+	meta[visString] = SymbolMeta{Visible: true, Named: true}
+	meta[visContent] = SymbolMeta{Visible: true, Named: true}
+
+	tables := &Tables{
+		TokenCount: 3,
+		StateCount: 2,
+		Meta:       meta,
+		Alias:      [][]Symbol{nil, {0, visContent}},
+		Actions: []ActionEntry{
+			{Actions: []Action{
+				{Type: ActionReduce, Symbol: hiddenRep, ChildCount: 2, ProductionID: 1},
+				{Type: ActionReduce, Symbol: hiddenRep, ChildCount: 2, ProductionID: 0},
+			}},
+		},
+	}
+	tables.Prepare()
+
+	type symSpan struct {
+		sym        Symbol
+		start, end uint32
+	}
+	collectVisible := func(p *Parser, root Handle) []symSpan {
+		var out []symSpan
+		var walk func(h Handle, offset uint32, alias Symbol)
+		walk = func(h Handle, offset uint32, alias Symbol) {
+			pad := p.padding(h).bytes
+			sz := p.size(h).bytes
+			if alias != 0 || p.visible(h) {
+				sym := p.symbol(h)
+				if alias != 0 {
+					sym = alias
+				}
+				out = append(out, symSpan{sym: sym, start: offset + pad, end: offset + pad + sz})
+				return
+			}
+			seq := p.aliasSeq(p.recMeta(h).productionID)
+			structIdx := 0
+			pos := offset + pad
+			for _, ch := range p.children(h) {
+				var a Symbol
+				if !p.extra(ch) && structIdx < len(seq) {
+					a = seq[structIdx]
+				}
+				walk(ch, pos, a)
+				pos += p.padding(ch).bytes + p.size(ch).bytes
+				if !p.extra(ch) {
+					structIdx++
+				}
+			}
+		}
+		walk(root, 0, 0)
+		return out
+	}
+
+	p := &Parser{t: tables}
+	p.Store = newStoreCore().view()
+	p.beginParse(true)
+	baseArm := func() Handle {
+		return p.newNode(hiddenRep, []Handle{
+			p.newLeaf(tokEscape, Length{}, Length{bytes: 1, col: 1}, 0, 1, false, false, false),
+			p.newLeaf(tokContent, Length{}, Length{bytes: 1, col: 1}, 0, 1, false, false, false),
+		}, 1)
+	}
+	b0, b1, b2, b3 := baseArm(), baseArm(), baseArm(), baseArm()
+	innerR := p.newNode(hiddenRep, []Handle{b1, b2}, 0)
+	midR := p.newNode(hiddenRep, []Handle{b0, innerR}, 0)
+	topR := p.newNode(hiddenRep, []Handle{midR, b3}, 0)
+	root := p.newNode(visString, []Handle{topR}, 0)
+
+	want := collectVisible(p, root)
+	p.finished = root
+	if !p.balance() {
+		t.Fatal("balance() returned false")
+	}
+	got := collectVisible(p, root)
+	if len(got) != len(want) {
+		t.Fatalf("visible spans = %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("visible span[%d] = %+v, want %+v (all=%+v)", i, got[i], want[i], got)
+		}
+	}
+}
+
+func TestBalanceFastWalkMatchesProgressWalkBelowAliasedRoot(t *testing.T) {
+	// Put an aliased repeat root above an unaliased left-recursive chain and
+	// confirm the fast path still visits and balances the unaliased child
+	// subtree, matching the progress-callback walk.
+	const (
+		tokEscape  Symbol = 1
+		tokContent Symbol = 2
+		hiddenRep  Symbol = 3
+		visString  Symbol = 4
+		visContent Symbol = 5
+	)
+	meta := make([]SymbolMeta, 6)
+	meta[tokEscape] = SymbolMeta{Visible: true, Named: true}
+	meta[tokContent] = SymbolMeta{Visible: false, Named: false}
+	meta[hiddenRep] = SymbolMeta{Visible: false, Named: false}
+	meta[visString] = SymbolMeta{Visible: true, Named: true}
+	meta[visContent] = SymbolMeta{Visible: true, Named: true}
+
+	tables := &Tables{
+		TokenCount: 3,
+		StateCount: 2,
+		Meta:       meta,
+		Alias:      [][]Symbol{nil, {0, visContent}},
+		Actions: []ActionEntry{
+			{Actions: []Action{
+				{Type: ActionReduce, Symbol: hiddenRep, ChildCount: 2, ProductionID: 1},
+				{Type: ActionReduce, Symbol: hiddenRep, ChildCount: 2, ProductionID: 0},
+			}},
+		},
+	}
+	tables.Prepare()
+
+	buildTree := func(p *Parser) (Handle, Handle) {
+		leaf := func(sym Symbol) Handle {
+			return p.newLeaf(sym, Length{}, Length{bytes: 1, col: 1}, 0, 1, false, false, false)
+		}
+		cur := p.newNode(hiddenRep, []Handle{leaf(tokEscape), leaf(tokEscape)}, 0)
+		for i := 0; i < 6; i++ {
+			cur = p.newNode(hiddenRep, []Handle{cur, leaf(tokEscape)}, 0)
+		}
+		top := p.newNode(hiddenRep, []Handle{cur, leaf(tokContent)}, 1)
+		return p.newNode(visString, []Handle{top}, 0), cur
+	}
+
+	pFast := &Parser{t: tables}
+	pFast.Store = newStoreCore().view()
+	pFast.beginParse(true)
+	fastRoot, fastChain := buildTree(pFast)
+	preDepth := pFast.rec(fastChain).repeatDepth
+	pFast.finished = fastRoot
+	if !pFast.balance() {
+		t.Fatal("fast-path balance() returned false")
+	}
+
+	pFull := &Parser{
+		t:        tables,
+		progress: func(uint32, bool) bool { return false },
+	}
+	pFull.Store = newStoreCore().view()
+	pFull.beginParse(true)
+	fullRoot, fullChain := buildTree(pFull)
+	pFull.finished = fullRoot
+	if !pFull.balance() {
+		t.Fatal("progress-path balance() returned false")
+	}
+
+	if gotFast, gotFull := pFast.rec(fastChain).repeatDepth, pFull.rec(fullChain).repeatDepth; gotFast != gotFull || gotFast >= preDepth {
+		t.Fatalf("post-balance unaliased child repeatDepth: fast=%d full=%d (pre=%d)", gotFast, gotFull, preDepth)
+	}
+	if got, want := pFast.compressions, pFull.compressions; got == 0 || got != want {
+		t.Fatalf("compressions fast=%d full=%d, want equal non-zero compressions", got, want)
+	}
+}

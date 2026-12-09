@@ -1116,7 +1116,7 @@ func (p *Parser) compress(tree Handle, count uint32, stack *[]Handle) bool {
 		return false
 	}
 	tr := p.rec(tree)
-	if !p.fresh && tr.flags&heapNew == 0 {
+	if (!p.fresh && tr.flags&heapNew == 0) || p.t.hasNonZeroAlias(p.recMeta(tree).productionID) {
 		return false
 	}
 	hasMulti := p.multi != nil
@@ -1138,7 +1138,7 @@ func (p *Parser) compress(tree Handle, count uint32, stack *[]Handle) bool {
 			break
 		}
 		cr := p.rec(child)
-		if cr.childCount < 2 || (!p.fresh && cr.flags&heapNew == 0) {
+		if cr.childCount < 2 || (!p.fresh && cr.flags&heapNew == 0) || p.t.hasNonZeroAlias(p.recMeta(child).productionID) {
 			break
 		}
 		if hasMulti {
@@ -1156,7 +1156,7 @@ func (p *Parser) compress(tree Handle, count uint32, stack *[]Handle) bool {
 			break
 		}
 		gr := p.rec(grand)
-		if gr.childCount < 2 || (!p.fresh && gr.flags&heapNew == 0) {
+		if gr.childCount < 2 || (!p.fresh && gr.flags&heapNew == 0) || p.t.hasNonZeroAlias(p.recMeta(grand).productionID) {
 			break
 		}
 		if hasMulti {
@@ -1709,7 +1709,7 @@ func (p *Parser) balance() bool {
 						}
 					}
 				}
-				if !compressed && r.repeatDepth > 0 && len(k) == 2 {
+				if !compressed && r.repeatDepth > 0 && len(k) == 2 && r.flags&heapRepeatSpineAlias == 0 {
 					if r1 != nil && (zeroHasSymChild || r1.repeatDepth > 0) && r1.symbol == sym && r1.childCount >= 2 && (p.fresh || r1.flags&heapNew != 0) {
 						if len(stack) == cap(stack) {
 							stack = grow(&p.led, stack, 1)
