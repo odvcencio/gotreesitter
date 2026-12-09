@@ -80,12 +80,12 @@ func (s *TableScan) scanWithImmediate(lexState uint32, pos int, row, col uint32,
 
 // ScanIncluded implements RangedScanProvider.
 func (s *TableScan) ScanIncluded(lexState uint32, cursor ScannerCursor, out *Token, fail *[2]Length) (bool, bool) {
-	return s.scanIncludedWithImmediate(lexState, cursor, false, out, fail)
+	return s.scanIncludedWithImmediate(lexState, cursor, cursor.pos.bytes, false, out, fail)
 }
 
-func (s *TableScan) scanIncludedWithImmediate(lexState uint32, cursor ScannerCursor, disallowImmediate bool, out *Token, fail *[2]Length) (bool, bool) {
+func (s *TableScan) scanIncludedWithImmediate(lexState uint32, cursor ScannerCursor, origStartBytes uint32, disallowImmediate bool, out *Token, fail *[2]Length) (bool, bool) {
 	s.calls++
-	return scanIncludedDFAWithImmediate(s.states, s.ascii, s.ascii16, &cursor.includedCursor, lexState, s.immediate, disallowImmediate, out, fail)
+	return scanIncludedDFAWithImmediate(s.states, s.ascii, s.ascii16, &cursor.includedCursor, lexState, origStartBytes, s.immediate, disallowImmediate, out, fail)
 }
 
 // StreamToken is one pre-tokenized token supplied by a caller TokenStream.

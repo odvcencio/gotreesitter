@@ -53,7 +53,7 @@ func (p *Parser) scanIncludedWithImmediate(lexState uint32, pos int, row, col ui
 	if p.scanProv != nil {
 		var ok, atEnd bool
 		if ts, isTS := p.scanProv.(*TableScan); isTS {
-			ok, atEnd = ts.scanIncludedWithImmediate(lexState, ScannerCursor{cursor}, disallowImmediate, out, &p.fail)
+			ok, atEnd = ts.scanIncludedWithImmediate(lexState, ScannerCursor{cursor}, uint32(pos), disallowImmediate, out, &p.fail)
 		} else {
 			ok, atEnd = p.scanProv.(RangedScanProvider).ScanIncluded(lexState, ScannerCursor{cursor}, out, &p.fail)
 		}
@@ -70,7 +70,7 @@ func (p *Parser) scanIncludedWithImmediate(lexState uint32, pos int, row, col ui
 		}
 		return ok, atEnd
 	}
-	ok, atEnd := scanIncludedDFAWithImmediate(p.t.LexStates, p.t.LexAscii, p.t.LexAscii16, &cursor, lexState, p.t.ImmediateTokens, disallowImmediate, out, &p.fail)
+	ok, atEnd := scanIncludedDFAWithImmediate(p.t.LexStates, p.t.LexAscii, p.t.LexAscii16, &cursor, lexState, uint32(pos), p.t.ImmediateTokens, disallowImmediate, out, &p.fail)
 	p.setIncludedCursor(cursor)
 	return ok, atEnd
 }

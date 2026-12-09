@@ -157,11 +157,10 @@ func (p *Parser) setIncludedCursor(c includedCursor) {
 // Dispatch stays outside scanDFA so ordinary scanning keeps its ASCII run
 // loop. The second result distinguishes the end token from a skipped run.
 func scanIncludedDFA(states []LexDFAState, ascii [][128]int32, ascii16 [][128]int16, c *includedCursor, startState uint32, out *Token, fail *[2]Length) (bool, bool) {
-	return scanIncludedDFAWithImmediate(states, ascii, ascii16, c, startState, nil, false, out, fail)
+	return scanIncludedDFAWithImmediate(states, ascii, ascii16, c, startState, c.pos.bytes, nil, false, out, fail)
 }
 
-func scanIncludedDFAWithImmediate(states []LexDFAState, ascii [][128]int32, ascii16 [][128]int16, c *includedCursor, startState uint32, immediate []bool, disallowImmediate bool, out *Token, fail *[2]Length) (bool, bool) {
-	origStartBytes := c.pos.bytes
+func scanIncludedDFAWithImmediate(states []LexDFAState, ascii [][128]int32, ascii16 [][128]int16, c *includedCursor, startState uint32, origStartBytes uint32, immediate []bool, disallowImmediate bool, out *Token, fail *[2]Length) (bool, bool) {
 	if c.pos.bytes == 0 {
 		if r, width := c.lookahead(); r == '\ufeff' {
 			c.advance(r, width)

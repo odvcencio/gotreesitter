@@ -899,7 +899,7 @@ func TestImmediateTokenAfterSkipDoesNotDisplaceZeroWidthFallback(t *testing.T) {
 			t.Fatalf("scanDFA16WithImmediate(disallowImmediate=true) = %+v, want tokFallback [0,0)", out16)
 		}
 		cur := newIncludedCursor([]byte("a"), []Range{{StartByte: 0, EndByte: 1, EndCol: 1}}, Length{})
-		if ok, _ := scanIncludedDFAWithImmediate(tbl.LexStates, ascii32, ascii16, &cur, 0, tbl.ImmediateTokens, true, &outInc, &fail); !ok || outInc.Symbol != tokFallback || outInc.StartByte != 0 || outInc.EndByte != 0 {
+		if ok, _ := scanIncludedDFAWithImmediate(tbl.LexStates, ascii32, ascii16, &cur, 0, 0, tbl.ImmediateTokens, true, &outInc, &fail); !ok || outInc.Symbol != tokFallback || outInc.StartByte != 0 || outInc.EndByte != 0 {
 			t.Fatalf("scanIncludedDFAWithImmediate(disallowImmediate=true) = (%t, %+v), want (true, tokFallback [0,0))", ok, outInc)
 		}
 		// Without followedWS and without skip, "a" still matches the immediate token.
@@ -908,6 +908,126 @@ func TestImmediateTokenAfterSkipDoesNotDisplaceZeroWidthFallback(t *testing.T) {
 		}
 		_ = tokWS
 	})
+}
+
+func TestImmediateTokenAfterIncludedRangeGapDoesNotDisplaceZeroWidthFallback(t *testing.T) {
+	// Parse "x.a" with disjoint ranges [0,1) and [2,3). After shifting 'x' at
+	// byte 1, newIncludedCursor advances to byte 2. A lower-priority immediate
+	// 'a' at byte 2 must not displace the 0-width fallback at [1,1).
+	const (
+		symEnd      Symbol = 0
+		tokX        Symbol = 1
+		tokFallback Symbol = 2
+		tokImmA     Symbol = 3
+		tokA        Symbol = 4
+		ntS         Symbol = 5
+	)
+	tbl := &Tables{
+		TokenCount:      5,
+		StateCount:      6,
+		InitialState:    1,
+		DenseLimit:      6,
+		ImmediateTokens: []bool{false, false, false, true, false},
+		Meta: []SymbolMeta{
+			{},
+			{Visible: true, Named: true},
+			{Visible: true, Named: true},
+			{Visible: true, Named: true},
+			{Visible: true, Named: true},
+			{Visible: true, Named: true},
+		},
+		Names: []string{"end", "x", "fallback", "imm_a", "a", "S"},
+		LexStates: []LexDFAState{
+			// 0: initial 'x' mode
+			{
+				AcceptEOF: true, Default: -1, EOF: -1,
+				Trans: []LexTrans{{Lo: 'x', Hi: 'x', Next: 1}},
+			},
+			// 1: accepts 'x'
+			{AcceptToken: tokX, Default: -1, EOF: -1},
+			// 2: post-'x' mode: accepts 0-width fallback (prio 0) and immediate 'a' (prio 1000)
+			{
+				AcceptToken: tokFallback, AcceptPriority: 0, Default: -1, EOF: -1,
+				Trans: []LexTrans{{Lo: 'a', Hi: 'a', Next: 3}},
+			},
+			// 3: immediate 'a'
+			{AcceptToken: tokImmA, AcceptPriority: 1000, Default: -1, EOF: -1},
+			// 4: post-fallback mode: accepts ordinary 'a' and EOF
+			{
+				AcceptEOF: true, Default: -1, EOF: -1,
+				Trans: []LexTrans{{Lo: 'a', Hi: 'a', Next: 5}},
+			},
+			// 5: ordinary 'a'
+			{AcceptToken: tokA, Default: -1, EOF: -1},
+		},
+		Actions: []ActionEntry{
+			{}, // 0
+			{Actions: []Action{{Type: ActionShift, State: 2}}},                    // 1: x -> 2
+			{Actions: []Action{{Type: ActionShift, State: 3}}},                    // 2: fallback -> 3
+			{Actions: []Action{{Type: ActionShift, State: 4}}},                    // 3: a -> 4
+			{Actions: []Action{{Type: ActionReduce, Symbol: ntS, ChildCount: 3}}}, // 4: S -> x fallback a
+			{Actions: []Action{{Type: ActionAccept}}},                             // 5: accept
+			{Actions: []Action{{Type: ActionRecover}}},                            // 6: recover
+		},
+		Dense: [][]uint16{
+			{6, 6, 6, 6, 6, 0}, // state 0 (error)
+			{0, 1, 0, 0, 0, 5}, // state 1: x -> 2, S -> goto 5
+			{0, 0, 2, 0, 0, 0}, // state 2: fallback -> 3 (imm_a invalid here)
+			{0, 0, 0, 0, 3, 0}, // state 3: a -> 4
+			{4, 0, 0, 0, 0, 0}, // state 4: EOF -> S
+			{5, 0, 0, 0, 0, 0}, // state 5: EOF -> accept
+		},
+		LexModes: []LexMode{
+			{Index: 0},
+			{Index: 0},
+			{Index: 2},
+			{Index: 4},
+			{Index: 4},
+			{Index: 4},
+		},
+	}
+	tbl.Prepare()
+
+	src := []byte("x.a")
+	ranges := []Range{
+		{StartByte: 0, EndByte: 1, EndCol: 1},
+		{StartByte: 2, EndByte: 3, StartCol: 2, EndCol: 3},
+	}
+	for _, useTableScan := range []bool{false, true} {
+		name := "native_included"
+		if useTableScan {
+			name = "tablescan_included"
+		}
+		t.Run(name, func(t *testing.T) {
+			p, err := NewParser(Config{Tables: tbl})
+			if err != nil {
+				t.Fatalf("NewParser: %v", err)
+			}
+			var (
+				tree *Tree
+				stop string
+			)
+			if useTableScan {
+				tree, stop = p.ParseWithIncludedScan(src, nil, ranges, NewTableScan(tbl, src))
+			} else {
+				tree, stop = p.ParseIncluded(src, ranges)
+			}
+			if stop != "" || tree == nil {
+				t.Fatalf("ParseIncluded failed: stop=%q", stop)
+			}
+			defer tree.Release()
+			r := tree.Reader()
+			if got := r.errorCost(tree.Root()); got != 0 {
+				t.Fatalf("ParseIncluded errorCost = %d, want 0", got)
+			}
+			if got := p.RootEnd(tree); got != 3 {
+				t.Fatalf("ParseIncluded root end = %d, want 3", got)
+			}
+			if got := r.VisibleChildCount(tree.Root()); got != 3 {
+				t.Fatalf("ParseIncluded VisibleChildCount = %d, want 3", got)
+			}
+		})
+	}
 }
 
 func TestPrepareActionsPreservesTerminalGotoParity(t *testing.T) {
