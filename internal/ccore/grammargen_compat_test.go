@@ -1030,6 +1030,150 @@ func TestImmediateTokenAfterIncludedRangeGapDoesNotDisplaceZeroWidthFallback(t *
 	}
 }
 
+func TestImmediateTokenAfterIncludedRangeGapUsesAfterWhitespaceMode(t *testing.T) {
+	// Parse "x.a" and "x.b" with disjoint ranges [0,1) and [2,3) when the
+	// post-'x' lex mode has an AfterWhitespaceLexState. On "x.a", the range
+	// gap triggers the alternate mode, selecting ordinary 'a' instead of the
+	// 0-width fallback. On "x.b", the alternate mode finds no consuming token,
+	// so the original 0-width fallback survives and allows 'b'.
+	const (
+		symEnd      Symbol = 0
+		tokX        Symbol = 1
+		tokFallback Symbol = 2
+		tokImmA     Symbol = 3
+		tokA        Symbol = 4
+		tokB        Symbol = 5
+		ntS         Symbol = 6
+	)
+	tbl := &Tables{
+		TokenCount:      6,
+		StateCount:      7,
+		InitialState:    1,
+		DenseLimit:      7,
+		ImmediateTokens: []bool{false, false, false, true, false, false},
+		Meta: []SymbolMeta{
+			{},
+			{Visible: true, Named: true},
+			{Visible: true, Named: true},
+			{Visible: true, Named: true},
+			{Visible: true, Named: true},
+			{Visible: true, Named: true},
+			{Visible: true, Named: true},
+		},
+		Names: []string{"end", "x", "fallback", "imm_a", "a", "b", "S"},
+		LexStates: []LexDFAState{
+			// 0: initial 'x' mode
+			{
+				AcceptEOF: true, Default: -1, EOF: -1,
+				Trans: []LexTrans{{Lo: 'x', Hi: 'x', Next: 1}},
+			},
+			// 1: accepts 'x'
+			{AcceptToken: tokX, Default: -1, EOF: -1},
+			// 2: before-whitespace post-'x' mode: accepts fallback (prio 0) and immediate 'a' (prio 0)
+			{
+				AcceptToken: tokFallback, AcceptPriority: 0, Default: -1, EOF: -1,
+				Trans: []LexTrans{{Lo: 'a', Hi: 'a', Next: 3}},
+			},
+			// 3: immediate 'a'
+			{AcceptToken: tokImmA, AcceptPriority: 0, Default: -1, EOF: -1},
+			// 4: after-whitespace mode: matches ordinary 'a' (and EOF)
+			{
+				AcceptEOF: true, Default: -1, EOF: -1,
+				Trans: []LexTrans{{Lo: 'a', Hi: 'a', Next: 5}},
+			},
+			// 5: ordinary 'a'
+			{AcceptToken: tokA, Default: -1, EOF: -1},
+			// 6: post-fallback mode: matches ordinary 'b' (and EOF)
+			{
+				AcceptEOF: true, Default: -1, EOF: -1,
+				Trans: []LexTrans{{Lo: 'b', Hi: 'b', Next: 7}},
+			},
+			// 7: ordinary 'b'
+			{AcceptToken: tokB, Default: -1, EOF: -1},
+		},
+		Actions: []ActionEntry{
+			{}, // 0
+			{Actions: []Action{{Type: ActionShift, State: 2}}},                    // 1: x -> 2
+			{Actions: []Action{{Type: ActionShift, State: 3}}},                    // 2: fallback -> 3
+			{Actions: []Action{{Type: ActionShift, State: 4}}},                    // 3: a -> 4
+			{Actions: []Action{{Type: ActionShift, State: 5}}},                    // 4: b -> 5
+			{Actions: []Action{{Type: ActionReduce, Symbol: ntS, ChildCount: 2}}}, // 5: S -> x a
+			{Actions: []Action{{Type: ActionReduce, Symbol: ntS, ChildCount: 3}}}, // 6: S -> x fallback b
+			{Actions: []Action{{Type: ActionAccept}}},                             // 7: accept
+			{Actions: []Action{{Type: ActionRecover}}},                            // 8: recover
+		},
+		Dense: [][]uint16{
+			{8, 8, 8, 8, 8, 8, 0}, // state 0 (error)
+			{0, 1, 0, 0, 0, 0, 6}, // state 1: x -> 2, S -> goto 6
+			{0, 0, 2, 0, 3, 0, 0}, // state 2: fallback -> 3, a -> 4
+			{0, 0, 0, 0, 0, 4, 0}, // state 3: b -> 5
+			{5, 0, 0, 0, 0, 0, 0}, // state 4: EOF -> S (2 children: x, a)
+			{6, 0, 0, 0, 0, 0, 0}, // state 5: EOF -> S (3 children: x, fallback, b)
+			{7, 0, 0, 0, 0, 0, 0}, // state 6: EOF -> accept
+		},
+		LexModes: []LexMode{
+			{Index: 0},
+			{Index: 0},
+			{Index: 2, AfterWhitespaceLexState: 4},
+			{Index: 6},
+			{Index: 4},
+			{Index: 4},
+			{Index: 4},
+		},
+	}
+	tbl.Prepare()
+
+	ranges := []Range{
+		{StartByte: 0, EndByte: 1, EndCol: 1},
+		{StartByte: 2, EndByte: 3, StartCol: 2, EndCol: 3},
+	}
+	cases := []struct {
+		name    string
+		src     []byte
+		wantVis uint32
+	}{
+		{name: "alternate_mode_consumes_a", src: []byte("x.a"), wantVis: 2},
+		{name: "fallback_survives_when_alternate_misses", src: []byte("x.b"), wantVis: 3},
+	}
+	for _, tc := range cases {
+		for _, useTableScan := range []bool{false, true} {
+			route := "native_included"
+			if useTableScan {
+				route = "tablescan_included"
+			}
+			t.Run(tc.name+"/"+route, func(t *testing.T) {
+				p, err := NewParser(Config{Tables: tbl})
+				if err != nil {
+					t.Fatalf("NewParser: %v", err)
+				}
+				var (
+					tree *Tree
+					stop string
+				)
+				if useTableScan {
+					tree, stop = p.ParseWithIncludedScan(tc.src, nil, ranges, NewTableScan(tbl, tc.src))
+				} else {
+					tree, stop = p.ParseIncluded(tc.src, ranges)
+				}
+				if stop != "" || tree == nil {
+					t.Fatalf("ParseIncluded(%q) failed: stop=%q", tc.src, stop)
+				}
+				defer tree.Release()
+				r := tree.Reader()
+				if got := r.errorCost(tree.Root()); got != 0 {
+					t.Fatalf("ParseIncluded(%q) errorCost = %d, want 0", tc.src, got)
+				}
+				if got := p.RootEnd(tree); got != 3 {
+					t.Fatalf("ParseIncluded(%q) root end = %d, want 3", tc.src, got)
+				}
+				if got := r.VisibleChildCount(tree.Root()); got != tc.wantVis {
+					t.Fatalf("ParseIncluded(%q) VisibleChildCount = %d, want %d", tc.src, got, tc.wantVis)
+				}
+			})
+		}
+	}
+}
+
 func TestPrepareActionsPreservesTerminalGotoParity(t *testing.T) {
 	newTables := func() *Tables {
 		return &Tables{

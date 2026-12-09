@@ -45,11 +45,13 @@ func (p *Parser) scanWithImmediate(lexState uint32, pos int, row, col uint32, di
 }
 
 func (p *Parser) scanIncluded(lexState uint32, pos int, row, col uint32, out *Token) (bool, bool) {
-	return p.scanIncludedWithImmediate(lexState, pos, row, col, false, out)
+	ok, atEnd, _ := p.scanIncludedWithImmediate(lexState, pos, row, col, false, out)
+	return ok, atEnd
 }
 
-func (p *Parser) scanIncludedWithImmediate(lexState uint32, pos int, row, col uint32, disallowImmediate bool, out *Token) (bool, bool) {
+func (p *Parser) scanIncludedWithImmediate(lexState uint32, pos int, row, col uint32, disallowImmediate bool, out *Token) (bool, bool, bool) {
 	cursor := p.resetIncludedCursor(NewLength(uint32(pos), row, col))
+	gapDisplaced := cursor.pos.bytes > uint32(pos)
 	if p.scanProv != nil {
 		var ok, atEnd bool
 		if ts, isTS := p.scanProv.(*TableScan); isTS {
@@ -68,11 +70,11 @@ func (p *Parser) scanIncludedWithImmediate(lexState uint32, pos int, row, col ui
 		} else {
 			p.includedLexValid = false
 		}
-		return ok, atEnd
+		return ok, atEnd, gapDisplaced
 	}
 	ok, atEnd := scanIncludedDFAWithImmediate(p.t.LexStates, p.t.LexAscii, p.t.LexAscii16, &cursor, lexState, uint32(pos), p.t.ImmediateTokens, disallowImmediate, out, &p.fail)
 	p.setIncludedCursor(cursor)
-	return ok, atEnd
+	return ok, atEnd, gapDisplaced
 }
 
 // keywordAcceptsEndOnly reports whether a keyword DFA is the single-state
@@ -275,24 +277,25 @@ retry:
 		if afterWS != 0 && followedWS {
 			lexIdx = afterWS
 		}
+		var gapDisplaced bool
 		if p.includedRanges == nil {
 			lexed = p.scanWithImmediate(lexIdx, pos, row, col, followedWS, tok)
 		} else {
 			var includedEnd bool
-			lexed, includedEnd = p.scanIncludedWithImmediate(lexIdx, pos, row, col, followedWS, tok)
+			lexed, includedEnd, gapDisplaced = p.scanIncludedWithImmediate(lexIdx, pos, row, col, followedWS, tok)
 			if includedEnd {
 				break
 			}
 		}
 		if afterWS != 0 && !followedWS {
-			if lexed && tok.StartByte > uint32(pos) {
+			if lexed && (tok.StartByte > uint32(pos) || gapDisplaced) {
 				var afterTok Token
 				var afterOK bool
 				if p.includedRanges == nil {
 					afterOK = p.scanWithImmediate(afterWS, pos, row, col, followedWS, &afterTok)
 				} else {
 					var afterEnd bool
-					afterOK, afterEnd = p.scanIncludedWithImmediate(afterWS, pos, row, col, followedWS, &afterTok)
+					afterOK, afterEnd, _ = p.scanIncludedWithImmediate(afterWS, pos, row, col, followedWS, &afterTok)
 					if afterEnd {
 						afterOK = false
 					}
@@ -300,11 +303,17 @@ retry:
 				if tok.LookaheadEnd > afterTok.LookaheadEnd {
 					afterTok.LookaheadEnd = tok.LookaheadEnd
 				}
-				if afterOK {
+				if tok.StartByte > uint32(pos) {
+					if afterOK {
+						*tok = afterTok
+					} else {
+						tok.LookaheadEnd = afterTok.LookaheadEnd
+						lexed = false
+					}
+				} else if afterOK && (afterTok.EndByte > afterTok.StartByte || afterTok.BuiltinEnd) {
 					*tok = afterTok
-				} else {
+				} else if afterTok.LookaheadEnd > tok.LookaheadEnd {
 					tok.LookaheadEnd = afterTok.LookaheadEnd
-					lexed = false
 				}
 			} else if !lexed {
 				var afterTok Token
@@ -313,7 +322,7 @@ retry:
 					afterOK = p.scanWithImmediate(afterWS, pos, row, col, followedWS, &afterTok)
 				} else {
 					var afterEnd bool
-					afterOK, afterEnd = p.scanIncludedWithImmediate(afterWS, pos, row, col, followedWS, &afterTok)
+					afterOK, afterEnd, _ = p.scanIncludedWithImmediate(afterWS, pos, row, col, followedWS, &afterTok)
 					if afterEnd {
 						afterOK = false
 					}
