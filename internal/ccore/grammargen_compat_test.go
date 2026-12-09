@@ -108,6 +108,11 @@ func TestPrepareActionsOrdersShiftsAfterReduces(t *testing.T) {
 			{Actions: []Action{
 				{Type: ActionShift, State: 10},
 				{Type: ActionReduce, Symbol: 5, ChildCount: 1},
+				{Type: ActionReduce, Symbol: 6, ChildCount: 2},
+			}},
+			{Actions: []Action{
+				{Type: ActionShift, State: 10},
+				{Type: ActionReduce, Symbol: 5, ChildCount: 1},
 				{Type: ActionShift, State: 20},
 				{Type: ActionReduce, Symbol: 6, ChildCount: 2},
 			}},
@@ -116,20 +121,40 @@ func TestPrepareActionsOrdersShiftsAfterReduces(t *testing.T) {
 	tables.Prepare()
 
 	got := tables.Actions[0].Actions
-	wantShift := []uint8{ActionReduce, ActionReduce, ActionShift, ActionShift}
-	wantIDs := []uint32{5, 6, 10, 20}
-	if len(got) != len(wantShift) {
-		t.Fatalf("len(actions) = %d, want %d", len(got), len(wantShift))
+	wantTypes := []uint8{ActionReduce, ActionReduce, ActionShift}
+	wantIDs := []uint32{5, 6, 10}
+	if len(got) != len(wantTypes) {
+		t.Fatalf("len(actions[0]) = %d, want %d", len(got), len(wantTypes))
 	}
-	for i := range wantShift {
-		if got[i].Type != wantShift[i] {
-			t.Fatalf("action[%d].Type = %d, want %d", i, got[i].Type, wantShift[i])
+	for i := range wantTypes {
+		if got[i].Type != wantTypes[i] {
+			t.Fatalf("actions[0][%d].Type = %d, want %d", i, got[i].Type, wantTypes[i])
 		}
 		if got[i].Type == ActionReduce && uint32(got[i].Symbol) != wantIDs[i] {
-			t.Fatalf("action[%d].Symbol = %d, want %d (relative reduce order lost)", i, got[i].Symbol, wantIDs[i])
+			t.Fatalf("actions[0][%d].Symbol = %d, want %d (relative reduce order lost)", i, got[i].Symbol, wantIDs[i])
 		}
 		if got[i].Type == ActionShift && got[i].State != wantIDs[i] {
-			t.Fatalf("action[%d].State = %d, want %d (relative shift order lost)", i, got[i].State, wantIDs[i])
+			t.Fatalf("actions[0][%d].State = %d, want %d", i, got[i].State, wantIDs[i])
+		}
+	}
+
+	// Entries with multiple consuming shifts preserve their original order so
+	// earlier shifts are not starved behind competing reductions.
+	multi := tables.Actions[1].Actions
+	wantMultiTypes := []uint8{ActionShift, ActionReduce, ActionShift, ActionReduce}
+	wantMultiIDs := []uint32{10, 5, 20, 6}
+	if len(multi) != len(wantMultiTypes) {
+		t.Fatalf("len(actions[1]) = %d, want %d", len(multi), len(wantMultiTypes))
+	}
+	for i := range wantMultiTypes {
+		if multi[i].Type != wantMultiTypes[i] {
+			t.Fatalf("actions[1][%d].Type = %d, want %d", i, multi[i].Type, wantMultiTypes[i])
+		}
+		if multi[i].Type == ActionReduce && uint32(multi[i].Symbol) != wantMultiIDs[i] {
+			t.Fatalf("actions[1][%d].Symbol = %d, want %d", i, multi[i].Symbol, wantMultiIDs[i])
+		}
+		if multi[i].Type == ActionShift && multi[i].State != wantMultiIDs[i] {
+			t.Fatalf("actions[1][%d].State = %d, want %d", i, multi[i].State, wantMultiIDs[i])
 		}
 	}
 }
@@ -924,11 +949,125 @@ func TestPrepareActionsPreservesTerminalGotoParity(t *testing.T) {
 	if prepared.Actions[1].Actions[0].Type != ActionReduce || prepared.Actions[1].Actions[1].Type != ActionShift {
 		t.Fatalf("Actions[1] not reordered to [Reduce, Shift]: %+v", prepared.Actions[1].Actions)
 	}
-	if prepared.Actions[2].Actions[0].Type != ActionReduce || prepared.Actions[2].Actions[1].State != 11 {
-		t.Fatalf("Actions[2] not reordered stably: %+v", prepared.Actions[2].Actions)
+	if prepared.Actions[2].Actions[0].Type != ActionShift || prepared.Actions[2].Actions[0].State != 11 {
+		t.Fatalf("multi-shift Actions[2] order changed unexpectedly: %+v", prepared.Actions[2].Actions)
 	}
 
 	// Second Prepare must be idempotent and preserve origFirstShiftState.
 	prepared.Prepare()
 	check("after second Prepare")
+}
+
+func TestPrepareActionsPreservesMultiShiftFirstBranchBudget(t *testing.T) {
+	// Entry has two consuming shifts followed by ten empty reductions whose
+	// distinct goto states prevent stack merging and exhaust versionCap (6) +
+	// maxVersionOverflow (4). The first shift is the only valid path and must
+	// not be moved behind the reductions where the fork check drops it.
+	const (
+		symEnd Symbol = 0
+		tokA   Symbol = 1
+		ntRoot Symbol = 2
+		ntBase Symbol = 3 // ntBase + 0..9 map to states 5..14
+		numRed        = 10
+		stateGood     = 2
+		stateDone     = 3
+		stateDead     = 4
+		firstRedState = 5
+		totalStates   = firstRedState + numRed // 15
+		symCount      = int(ntBase) + numRed // 13
+	)
+
+	meta := make([]SymbolMeta, symCount)
+	names := make([]string, symCount)
+	meta[tokA] = SymbolMeta{Visible: true, Named: true}
+	meta[ntRoot] = SymbolMeta{Visible: true, Named: true}
+	names[0], names[tokA], names[ntRoot] = "end", "a", "root"
+	for i := 0; i < numRed; i++ {
+		names[int(ntBase)+i] = "empty_nt"
+	}
+
+	// Action indices:
+	// 0: empty
+	// 1: multi-shift + 10 empty reductions
+	// 2: accept on EOF
+	// 3: reduce ntRoot(1) -> a
+	// 4..13: goto indices -> nonterminal goto target states 5..14
+	multiActs := []Action{
+		{Type: ActionShift, State: stateGood},
+		{Type: ActionShift, State: stateDead},
+	}
+	for i := 0; i < numRed; i++ {
+		multiActs = append(multiActs, Action{Type: ActionReduce, Symbol: ntBase + Symbol(i), ChildCount: 0})
+	}
+	actions := []ActionEntry{
+		{},
+		{Actions: multiActs},
+		{Actions: []Action{{Type: ActionAccept}}},
+		{Actions: []Action{{Type: ActionReduce, Symbol: ntRoot, ChildCount: 1}}},
+		{Actions: []Action{{Type: ActionRecover}}},
+	}
+
+	dense := make([][]uint16, totalStates)
+	for s := range dense {
+		dense[s] = make([]uint16, symCount)
+	}
+	dense[0][symEnd] = 4
+	dense[0][tokA] = 4
+
+	// state 1 (start): on tokA -> multi-action 1; on ntRoot -> goto stateDone (3);
+	// on ntBase+i -> goto firstRedState+i (5..14).
+	dense[1][tokA] = 1
+	dense[1][ntRoot] = stateDone
+	for i := 0; i < numRed; i++ {
+		dense[1][int(ntBase)+i] = uint16(firstRedState + i)
+	}
+	// stateGood (2): on EOF -> reduce ntRoot (action 3)
+	dense[stateGood][symEnd] = 3
+	// stateDone (3): on EOF -> accept (action 2)
+	dense[stateDone][symEnd] = 2
+	// stateDead (4) and firstRedState..totalStates-1: empty rows -> halt on lookahead
+
+	lexModes := make([]LexMode, totalStates)
+
+	tbl := &Tables{
+		TokenCount:   2,
+		StateCount:   totalStates,
+		InitialState: 1,
+		DenseLimit:   totalStates,
+		Meta:         meta,
+		Names:        names,
+		LexStates: []LexDFAState{
+			{
+				AcceptEOF: true, Default: -1, EOF: -1,
+				Trans: []LexTrans{{Lo: 'a', Hi: 'a', Next: 1}},
+			},
+			{
+				Default: -1, EOF: -1, AcceptToken: tokA,
+			},
+		},
+		Actions:  actions,
+		Dense:    dense,
+		LexModes: lexModes,
+	}
+	tbl.Prepare()
+
+	if tbl.Actions[1].Actions[0].Type != ActionShift || tbl.Actions[1].Actions[0].State != stateGood {
+		t.Fatalf("multi-shift action entry was reordered: first=%+v", tbl.Actions[1].Actions[0])
+	}
+
+	p, err := NewParser(Config{Tables: tbl})
+	if err != nil {
+		t.Fatalf("NewParser: %v", err)
+	}
+	tree, stop := p.Parse([]byte("a"))
+	if stop != "" || tree == nil {
+		t.Fatalf("Parse(\"a\") failed: stop=%q", stop)
+	}
+	defer tree.Release()
+	if got := tree.Reader().errorCost(tree.Root()); got != 0 {
+		t.Fatalf("Parse(\"a\") errorCost = %d, want 0 (first shift branch dropped)", got)
+	}
+	if got := p.RootEnd(tree); got != 1 {
+		t.Fatalf("Parse(\"a\") root end = %d, want 1", got)
+	}
 }

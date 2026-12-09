@@ -202,22 +202,26 @@ func (t *Tables) prepareActions() {
 		// shift/reduce entries without touching entries that contain Accept or
 		// Recover (a no-op for all C-imported tables).
 		if len(e.Actions) > 1 {
-			seenShift := false
+			shiftCount := 0
 			needsOrder := false
 			onlyShiftReduce := true
 			for j := range e.Actions {
 				switch e.Actions[j].Type {
 				case ActionShift:
-					seenShift = true
+					shiftCount++
 				case ActionReduce:
-					if seenShift {
+					if shiftCount > 0 {
 						needsOrder = true
 					}
 				default:
 					onlyShiftReduce = false
 				}
 			}
-			if onlyShiftReduce && needsOrder {
+			// Only move a single shift after reductions. Moving multiple
+			// shifts to the end puts earlier shifts behind competing GLR
+			// reductions where they can be dropped if reductions exhaust the
+			// parser's fork budget.
+			if onlyShiftReduce && needsOrder && shiftCount == 1 {
 				if e.Actions[0].Type == ActionShift {
 					e.origFirstIsShift = true
 					e.origFirstShiftState = e.Actions[0].State
