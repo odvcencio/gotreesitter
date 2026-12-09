@@ -35,25 +35,27 @@ const TableScanID = "table-v1"
 // the lex tables, so its answers equal the walk's by construction. It counts
 // its calls, so a test can show that the core asked it.
 type TableScan struct {
-	states  []LexDFAState
-	ascii   [][128]int32
-	flat    []lexState
-	trans   []LexTrans
-	ascii16 [][128]int16
-	src     []byte
-	calls   int
+	states    []LexDFAState
+	ascii     [][128]int32
+	flat      []lexState
+	trans     []LexTrans
+	ascii16   [][128]int16
+	immediate []bool
+	src       []byte
+	calls     int
 }
 
 // NewTableScan returns a table-backed provider over the main lex tables of t
 // and the bytes src.
 func NewTableScan(t *Tables, src []byte) *TableScan {
 	return &TableScan{
-		states:  t.LexStates,
-		ascii:   t.LexAscii,
-		flat:    t.lexStates,
-		trans:   t.lexTrans,
-		ascii16: t.LexAscii16,
-		src:     src,
+		states:    t.LexStates,
+		ascii:     t.LexAscii,
+		flat:      t.lexStates,
+		trans:     t.lexTrans,
+		ascii16:   t.LexAscii16,
+		immediate: t.ImmediateTokens,
+		src:       src,
 	}
 }
 
@@ -65,17 +67,25 @@ func (s *TableScan) Calls() int { return s.calls }
 
 // Scan implements ScanProvider.
 func (s *TableScan) Scan(lexState uint32, pos int, row, col uint32, out *Token, fail *[2]Length) bool {
+	return s.scanWithImmediate(lexState, pos, row, col, false, out, fail)
+}
+
+func (s *TableScan) scanWithImmediate(lexState uint32, pos int, row, col uint32, disallowImmediate bool, out *Token, fail *[2]Length) bool {
 	s.calls++
 	if len(s.flat) != 0 && len(s.ascii16) == len(s.flat) {
-		return scanDFA16(s.flat, s.trans, s.ascii16, s.src, lexState, pos, row, col, out, fail)
+		return scanDFA16WithImmediate(s.flat, s.trans, s.ascii16, s.src, lexState, pos, row, col, s.immediate, disallowImmediate, out, fail)
 	}
-	return scanDFA(s.states, s.ascii, s.src, lexState, pos, row, col, out, fail)
+	return scanDFAWithImmediate(s.states, s.ascii, s.src, lexState, pos, row, col, s.immediate, disallowImmediate, out, fail)
 }
 
 // ScanIncluded implements RangedScanProvider.
 func (s *TableScan) ScanIncluded(lexState uint32, cursor ScannerCursor, out *Token, fail *[2]Length) (bool, bool) {
+	return s.scanIncludedWithImmediate(lexState, cursor, cursor.pos.bytes, false, out, fail)
+}
+
+func (s *TableScan) scanIncludedWithImmediate(lexState uint32, cursor ScannerCursor, origStartBytes uint32, disallowImmediate bool, out *Token, fail *[2]Length) (bool, bool) {
 	s.calls++
-	return scanIncludedDFA(s.states, s.ascii, s.ascii16, &cursor.includedCursor, lexState, out, fail)
+	return scanIncludedDFAWithImmediate(s.states, s.ascii, s.ascii16, &cursor.includedCursor, lexState, origStartBytes, s.immediate, disallowImmediate, out, fail)
 }
 
 // StreamToken is one pre-tokenized token supplied by a caller TokenStream.

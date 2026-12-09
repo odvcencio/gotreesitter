@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
+
+	"github.com/odvcencio/gotreesitter"
 )
 
 func TestResolveConflictsHonorsCanceledContext(t *testing.T) {
@@ -3289,5 +3292,421 @@ func TestResolveShiftReduceKeepsLabeledStatementPropertyNameDeclaredConflict(t *
 	}
 	if len(got) != 2 {
 		t.Fatalf("resolved actions = %+v, want both the labeled_statement shift and the _property_name reduce kept (declared conflict, GLR fork)", got)
+	}
+}
+
+func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAssoc(t *testing.T) {
+	t.Run("zero_prec_right_assoc_reduce_beats_negative_advanced_shift", func(t *testing.T) {
+		ng := &NormalizedGrammar{
+			Symbols: []SymbolInfo{
+				{Name: "integer", Kind: SymbolTerminal},
+				{Name: "init_class", Kind: SymbolNonterminal, Visible: true, Named: true},
+				{Name: "expr", Kind: SymbolNonterminal, Visible: true, Named: true},
+				{Name: "constant", Kind: SymbolNonterminal, Visible: true, Named: true},
+			},
+			Productions: []Production{
+				{LHS: 1, RHS: []int{0}, Prec: 0, HasExplicitPrec: true, Assoc: AssocRight},
+			},
+		}
+		tables := &LRTables{ActionTable: map[int]map[int][]lrAction{0: {}}}
+		// Closure item at dot=0 clamps merged shift.prec up to 0 while the only
+		// advanced (dot>0) shift contributor carries prec=-1.
+		tables.addAction(0, 0, lrAction{kind: lrShift, state: 9, lhsSym: 3})
+		adv := lrAction{kind: lrShift, state: 9, lhsSym: 2, prec: -1, hasPrec: true, assoc: AssocRight}
+		adv.addConflictContributor(2, -1, true, AssocRight)
+		tables.addAction(0, 0, adv)
+
+		got, err := resolveActionConflict(0, []lrAction{
+			tables.ActionTable[0][0][0],
+			{kind: lrReduce, prodIdx: 0, prec: 0, hasPrec: true, assoc: AssocRight, lhsSym: 1},
+		}, ng)
+		if err != nil {
+			t.Fatalf("resolveActionConflict: %v", err)
+		}
+		if len(got) != 1 || got[0].kind != lrReduce || got[0].prodIdx != 0 {
+			t.Fatalf("resolved actions = %+v, want init_class reduce", got)
+		}
+	})
+
+	t.Run("negative_prec_reduce_beats_more_negative_advanced_shift", func(t *testing.T) {
+		ng := &NormalizedGrammar{
+			Symbols: []SymbolInfo{
+				{Name: "integer", Kind: SymbolTerminal},
+				{Name: "stmt_rule", Kind: SymbolNonterminal, Visible: true, Named: true},
+				{Name: "expr", Kind: SymbolNonterminal, Visible: true, Named: true},
+				{Name: "constant", Kind: SymbolNonterminal, Visible: true, Named: true},
+			},
+			Productions: []Production{
+				{LHS: 1, RHS: []int{0}, Prec: -1, HasExplicitPrec: true, Assoc: AssocRight},
+			},
+		}
+		tables := &LRTables{ActionTable: map[int]map[int][]lrAction{0: {}}}
+		tables.addAction(0, 0, lrAction{kind: lrShift, state: 9, lhsSym: 3})
+		adv := lrAction{kind: lrShift, state: 9, lhsSym: 2, prec: -2, hasPrec: true, assoc: AssocRight}
+		adv.addConflictContributor(2, -2, true, AssocRight)
+		tables.addAction(0, 0, adv)
+
+		got, err := resolveActionConflict(0, []lrAction{
+			tables.ActionTable[0][0][0],
+			{kind: lrReduce, prodIdx: 0, prec: -1, hasPrec: true, assoc: AssocRight, lhsSym: 1},
+		}, ng)
+		if err != nil {
+			t.Fatalf("resolveActionConflict: %v", err)
+		}
+		if len(got) != 1 || got[0].kind != lrReduce || got[0].prodIdx != 0 {
+			t.Fatalf("resolved actions = %+v, want stmt_rule reduce", got)
+		}
+	})
+
+	t.Run("named_prec_reduce_vs_negative_advanced_shift_uses_assoc", func(t *testing.T) {
+		g := NewGrammar("named_vs_negative_advanced_shift")
+		g.Precedences = [][]PrecEntry{{{IsSymbol: false, Name: "pick"}}}
+		g.Define("source_file", Repeat(Choice(Sym("item"), Str("e"))))
+		g.Define("item", Choice(Sym("short"), Sym("long")))
+		g.Define("short", PrecRightNamed("pick", Seq(Str("p"), Str("q"))))
+		g.Define("long", Prec(-1, Seq(Str("p"), Str("q"), Sym("entry"))))
+		g.Define("entry", Choice(Str("e"), Seq(Sym("entry"), Str("x"))))
+
+		legacyLang, err := GenerateLanguage(g)
+		if err != nil {
+			t.Fatalf("GenerateLanguage(legacy): %v", err)
+		}
+		g.TableBuilder = TableBuilderTreeSitter
+		tsLang, err := GenerateLanguage(g)
+		if err != nil {
+			t.Fatalf("GenerateLanguage(tree-sitter): %v", err)
+		}
+
+		for _, src := range []string{"pqe", "pqex"} {
+			legacyTree, err := gotreesitter.NewParser(legacyLang).Parse([]byte(src))
+			if err != nil {
+				t.Fatalf("legacy Parse(%q): %v", src, err)
+			}
+			tsTree, err := gotreesitter.NewParser(tsLang).Parse([]byte(src))
+			if err != nil {
+				t.Fatalf("ts Parse(%q): %v", src, err)
+			}
+			got := legacyTree.RootNode().SExpr(legacyLang)
+			want := tsTree.RootNode().SExpr(tsLang)
+			if legacyTree.RootNode().HasError() || got != want {
+				t.Fatalf("Parse(%q) legacy=%s want=%s", src, got, want)
+			}
+			if !strings.Contains(got, "(long ") {
+				t.Fatalf("Parse(%q) = %s, want conflict resolved to (long ...)", src, got)
+			}
+			legacyTree.Release()
+			tsTree.Release()
+		}
+	})
+
+	t.Run("deduplicate_preserves_mixed_named_and_integer_prec_shift_alternatives", func(t *testing.T) {
+		g := NewGrammar("dedup_mixed_prec_kind")
+		g.Precedences = [][]PrecEntry{{{IsSymbol: false, Name: "pick"}}}
+		g.Define("source_file", Choice(Seq(Sym("short"), Str("e")), Sym("long")))
+		g.Define("short", PrecRight(1, Seq(Str("p"), Str("q"))))
+		g.Define("long", Choice(
+			Prec(0, Seq(Str("p"), Str("q"), Sym("entry"))),
+			PrecNamed("pick", Seq(Str("p"), Str("q"), Sym("entry"))),
+		))
+		g.Define("entry", Choice(Str("e"), Prec(2, Seq(Sym("entry"), Str("x")))))
+
+		legacyLang, err := GenerateLanguage(g)
+		if err != nil {
+			t.Fatalf("GenerateLanguage(legacy): %v", err)
+		}
+		g.TableBuilder = TableBuilderTreeSitter
+		tsLang, err := GenerateLanguage(g)
+		if err != nil {
+			t.Fatalf("GenerateLanguage(tree-sitter): %v", err)
+		}
+
+		for _, src := range []string{"pqe", "pqex"} {
+			legacyTree, err := gotreesitter.NewParser(legacyLang).Parse([]byte(src))
+			if err != nil {
+				t.Fatalf("legacy Parse(%q): %v", src, err)
+			}
+			tsTree, err := gotreesitter.NewParser(tsLang).Parse([]byte(src))
+			if err != nil {
+				t.Fatalf("ts Parse(%q): %v", src, err)
+			}
+			got := legacyTree.RootNode().SExpr(legacyLang)
+			want := tsTree.RootNode().SExpr(tsLang)
+			if legacyTree.RootNode().HasError() || got != want {
+				t.Fatalf("Parse(%q) legacy=%s want=%s", src, got, want)
+			}
+			legacyTree.Release()
+			tsTree.Release()
+		}
+	})
+
+	t.Run("inline_prec_right_of_dot_keeps_shift", func(t *testing.T) {
+		// Prec(-1, entry) wraps only the last step of long. At the conflict
+		// after "p q" the advanced item long -> p q . entry has no precedence
+		// (tree-sitter takes the step before the dot), so the 0/0 tie goes to
+		// the right associativity of short and the parser shifts. The -1 of
+		// the completed long must not make the reduce of short win here.
+		g := NewGrammar("inline_prec_right_of_dot")
+		g.Define("source_file", Choice(Seq(Sym("short"), Str("e")), Sym("long")))
+		g.Define("short", PrecRight(0, Seq(Str("p"), Str("q"))))
+		g.Define("long", Seq(Str("p"), Str("q"), Prec(-1, Sym("entry"))))
+		g.Define("entry", Choice(Str("e"), Seq(Sym("entry"), Str("x"))))
+
+		ng, err := Normalize(g)
+		if err != nil {
+			t.Fatalf("Normalize: %v", err)
+		}
+		var sawLong, sawShort bool
+		for _, prod := range ng.Productions {
+			switch ng.Symbols[prod.LHS].Name {
+			case "long":
+				sawLong = true
+				if !prod.PrecInline || prod.Prec != -1 {
+					t.Fatalf("long production = %+v, want Prec -1 marked PrecInline", prod)
+				}
+			case "short":
+				sawShort = true
+				if prod.PrecInline || prod.Assoc != AssocRight {
+					t.Fatalf("short production = %+v, want a whole-rule right associativity, not PrecInline", prod)
+				}
+			}
+		}
+		if !sawLong || !sawShort {
+			t.Fatalf("productions for long=%v short=%v, want both", sawLong, sawShort)
+		}
+
+		legacyLang, err := GenerateLanguage(g)
+		if err != nil {
+			t.Fatalf("GenerateLanguage(legacy): %v", err)
+		}
+		g.TableBuilder = TableBuilderTreeSitter
+		tsLang, err := GenerateLanguage(g)
+		if err != nil {
+			t.Fatalf("GenerateLanguage(tree-sitter): %v", err)
+		}
+
+		for _, src := range []string{"pqe", "pqex", "pqexx"} {
+			legacyTree, err := gotreesitter.NewParser(legacyLang).Parse([]byte(src))
+			if err != nil {
+				t.Fatalf("legacy Parse(%q): %v", src, err)
+			}
+			tsTree, err := gotreesitter.NewParser(tsLang).Parse([]byte(src))
+			if err != nil {
+				t.Fatalf("ts Parse(%q): %v", src, err)
+			}
+			got := legacyTree.RootNode().SExpr(legacyLang)
+			want := tsTree.RootNode().SExpr(tsLang)
+			if legacyTree.RootNode().HasError() || got != want {
+				t.Fatalf("Parse(%q) legacy=%s want=%s", src, got, want)
+			}
+			if !strings.Contains(got, "(long ") {
+				t.Fatalf("Parse(%q) = %s, want conflict resolved to (long ...)", src, got)
+			}
+			legacyTree.Release()
+			tsTree.Release()
+		}
+	})
+
+	t.Run("inline_prec_contributor_does_not_prefer_reduce", func(t *testing.T) {
+		// The conflict of the first subtest, where the advanced contributor's
+		// -1 comes from a whole-rule wrapper and the reduce wins. With the
+		// same -1 from an inline wrapper the precedence at the dot is not
+		// known, so the 0/0 tie goes to the reduce's right associativity and
+		// the parser shifts, as before the reduce preference was added.
+		ng := &NormalizedGrammar{
+			Symbols: []SymbolInfo{
+				{Name: "integer", Kind: SymbolTerminal},
+				{Name: "init_class", Kind: SymbolNonterminal, Visible: true, Named: true},
+				{Name: "expr", Kind: SymbolNonterminal, Visible: true, Named: true},
+				{Name: "constant", Kind: SymbolNonterminal, Visible: true, Named: true},
+			},
+			Productions: []Production{
+				{LHS: 1, RHS: []int{0}, Prec: 0, HasExplicitPrec: true, Assoc: AssocRight},
+			},
+		}
+		// The advanced expr items stay out of ng.Productions, as in the first
+		// subtest: the resolver reads them only through the contributor.
+		wholeProd := Production{LHS: 2, RHS: []int{0, 0}, Prec: -1, HasExplicitPrec: true, Assoc: AssocRight}
+		inlineProd := wholeProd
+		inlineProd.PrecInline = true
+		mergedShift := func(advanced *Production) lrAction {
+			tables := &LRTables{ActionTable: map[int]map[int][]lrAction{0: {}}}
+			tables.addAction(0, 0, lrAction{kind: lrShift, state: 9, lhsSym: 3})
+			adv := lrAction{kind: lrShift, state: 9, lhsSym: 2, prec: -1, hasPrec: true, assoc: AssocRight}
+			adv.addConflictContributorFromProduction(advanced)
+			tables.addAction(0, 0, adv)
+			return tables.ActionTable[0][0][0]
+		}
+		reduce := lrAction{kind: lrReduce, prodIdx: 0, prec: 0, hasPrec: true, assoc: AssocRight, lhsSym: 1}
+		whole, inline := mergedShift(&wholeProd), mergedShift(&inlineProd)
+
+		if !advancedPrecedenceAppliesAtConflict([]lrAction{whole}, []lrAction{reduce}, ng) {
+			t.Fatalf("whole-rule precedences on both sides: want the comparison to apply")
+		}
+		if advancedPrecedenceAppliesAtConflict([]lrAction{inline}, []lrAction{reduce}, ng) {
+			t.Fatalf("inline contributor precedence: want the comparison not to apply")
+		}
+		inlineReduceGrammar := &NormalizedGrammar{
+			Symbols: ng.Symbols,
+			Productions: []Production{
+				{LHS: 1, RHS: []int{0}, Prec: 0, HasExplicitPrec: true, PrecInline: true, Assoc: AssocRight},
+			},
+		}
+		if advancedPrecedenceAppliesAtConflict([]lrAction{whole}, []lrAction{reduce}, inlineReduceGrammar) {
+			t.Fatalf("inline reduce precedence: want the comparison not to apply")
+		}
+		// An empty production has no step: a precedence on it is copied from
+		// a wrapper or a sibling alternative, and tree-sitter gives the
+		// reduce none.
+		emptyReduceGrammar := &NormalizedGrammar{
+			Symbols:     ng.Symbols,
+			Productions: []Production{{LHS: 1, Prec: 1, HasExplicitPrec: true}},
+		}
+		if advancedPrecedenceAppliesAtConflict([]lrAction{whole}, []lrAction{reduce}, emptyReduceGrammar) {
+			t.Fatalf("empty reduce with a copied precedence: want the comparison not to apply")
+		}
+		emptyReduceGrammar.Productions[0] = Production{LHS: 1}
+		if !advancedPrecedenceAppliesAtConflict([]lrAction{whole}, []lrAction{reduce}, emptyReduceGrammar) {
+			t.Fatalf("empty reduce without precedence: want the comparison to apply")
+		}
+
+		got, err := resolveActionConflict(0, []lrAction{whole, reduce}, ng)
+		if err != nil {
+			t.Fatalf("resolveActionConflict(whole): %v", err)
+		}
+		if len(got) != 1 || got[0].kind != lrReduce {
+			t.Fatalf("whole-rule -1: resolved actions = %+v, want the reduce", got)
+		}
+		got, err = resolveActionConflict(0, []lrAction{inline, reduce}, ng)
+		if err != nil {
+			t.Fatalf("resolveActionConflict(inline): %v", err)
+		}
+		if len(got) != 1 || got[0].kind != lrShift {
+			t.Fatalf("inline -1: resolved actions = %+v, want the shift", got)
+		}
+	})
+
+	t.Run("deduplicate_keeps_inline_mark_of_any_duplicate", func(t *testing.T) {
+		prods := deduplicateProductions([]Production{
+			{LHS: 1, RHS: []int{2, 3}, Prec: 1, HasExplicitPrec: true},
+			{LHS: 1, RHS: []int{2, 3}, Prec: 1, HasExplicitPrec: true, PrecInline: true},
+			{LHS: 1, RHS: []int{2}, Prec: 1, HasExplicitPrec: true},
+		})
+		if len(prods) != 2 {
+			t.Fatalf("deduplicateProductions kept %d productions, want 2", len(prods))
+		}
+		if !prods[0].PrecInline || prods[1].PrecInline {
+			t.Fatalf("PrecInline = %v, %v; want true, false", prods[0].PrecInline, prods[1].PrecInline)
+		}
+	})
+
+	t.Run("negative_prec_reduce_vs_named_advanced_shift_skipped", func(t *testing.T) {
+		ng := &NormalizedGrammar{
+			Symbols: []SymbolInfo{
+				{Name: "p", Kind: SymbolTerminal},
+				{Name: "short", Kind: SymbolNonterminal, Visible: true, Named: true},
+				{Name: "long", Kind: SymbolNonterminal, Visible: true, Named: true},
+			},
+			Productions: []Production{
+				{LHS: 1, RHS: []int{0}, Prec: -1, HasExplicitPrec: true, Assoc: AssocLeft},
+			},
+		}
+		shift := lrAction{kind: lrShift, state: 9, lhsSym: 2, prec: 0, hasPrec: true, precIsNamed: true, assoc: AssocRight}
+		shift.addConflictContributorWithNamed(2, 0, true, true, AssocRight)
+		if preferred, ok := preferredAdvancedShiftPrecedence([]lrAction{shift}, []lrAction{{kind: lrReduce, prodIdx: 0}}, ng); ok || preferred != nil {
+			t.Fatalf("preferredAdvancedShiftPrecedence = (%+v, %v), want (nil, false) for named shift prec", preferred, ok)
+		}
+	})
+}
+
+func TestZeekLocalDeclarationKeepsInitializerNode(t *testing.T) {
+	// Models Zeek's local declaration vs local assignment expression (#1984):
+	// init_class uses prec.right(choice("=", "+=", "-=")) (prec 0, right assoc),
+	// while expr's local assignment uses prec.right(-1, seq("local", id, "=", expr)).
+	g := NewGrammar("zeek_local_initializer")
+	g.Define("source_file", Repeat(Sym("stmt")))
+	g.Define("stmt", Choice(
+		Seq(Str("local"), Sym("id"), Optional(Seq(Str(":"), Sym("type"))), Optional(Sym("initializer")), Str(";")),
+		Seq(Sym("expr"), Str(";")),
+	))
+	g.Define("type", Str("int"))
+	g.Define("initializer", Seq(Optional(Sym("init_class")), Sym("expr")))
+	g.Define("init_class", PrecRight(0, Choice(Str("="), Str("+="), Str("-="))))
+	g.Define("expr", Choice(
+		Sym("id"),
+		Sym("constant"),
+		PrecLeft(19, Seq(Sym("expr"), Str("+"), Sym("expr"))),
+		PrecRight(17, Seq(Str("-"), Sym("expr"))),
+		Seq(Str("("), Sym("expr"), Str(")")),
+		PrecRight(-1, Seq(Str("local"), Sym("id"), Str("="), Sym("expr"))),
+	))
+	g.Define("constant", Choice(Sym("integer"), Sym("string")))
+	g.Define("id", Pat(`[A-Za-z_][A-Za-z_0-9]*`))
+	g.Define("integer", Pat(`[0-9]+`))
+	g.Define("string", Pat(`"[^"\r\n]*"`))
+	g.SetExtras(Pat(`[ \t\r\n]+`))
+
+	lang, err := GenerateLanguage(g)
+	if err != nil {
+		t.Fatalf("GenerateLanguage: %v", err)
+	}
+	parser := gotreesitter.NewParser(lang)
+
+	cases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			name: "local_eq_integer",
+			src:  "local a = 5;\n",
+			want: "(source_file (stmt (id) (initializer (init_class) (expr (constant (integer))))))",
+		},
+		{
+			name: "local_eq_neg_integer",
+			src:  "local a = -5;\n",
+			want: "(source_file (stmt (id) (initializer (init_class) (expr (expr (constant (integer)))))))",
+		},
+		{
+			name: "local_eq_string",
+			src:  "local a = \"hi\";\n",
+			want: "(source_file (stmt (id) (initializer (init_class) (expr (constant (string))))))",
+		},
+		{
+			name: "local_typed_eq_integer",
+			src:  "local a: int = 5;\n",
+			want: "(source_file (stmt (id) (type) (initializer (init_class) (expr (constant (integer))))))",
+		},
+		{
+			name: "local_plus_eq_integer",
+			src:  "local a += 5;\n",
+			want: "(source_file (stmt (id) (initializer (init_class) (expr (constant (integer))))))",
+		},
+		{
+			name: "local_eq_id",
+			src:  "local a = b;\n",
+			want: "(source_file (stmt (id) (initializer (init_class) (expr (id)))))",
+		},
+		{
+			name: "parenthesized_local_expr",
+			src:  "(local a = 5);\n",
+			want: "(source_file (stmt (expr (expr (id) (expr (constant (integer)))))))",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tree, err := parser.Parse([]byte(tc.src))
+			if err != nil {
+				t.Fatalf("Parse(%q): %v", tc.src, err)
+			}
+			defer tree.Release()
+			root := tree.RootNode()
+			if root.HasError() {
+				t.Fatalf("Parse(%q) returned error tree: %s", tc.src, root.SExpr(lang))
+			}
+			if got := root.SExpr(lang); got != tc.want {
+				t.Fatalf("Parse(%q) = %s, want %s", tc.src, got, tc.want)
+			}
+		})
 	}
 }

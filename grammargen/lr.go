@@ -188,6 +188,7 @@ type lrAction struct {
 	prodIdx                   int   // reduce production index
 	prec                      int   // for shift: precedence of the item's production
 	hasPrec                   bool  // production had an explicit compile-time precedence wrapper
+	precIsNamed               bool  // production precedence came from a named STRING entry
 	assoc                     Assoc // for shift: associativity of the item's production
 	lhsSym                    int   // LHS nonterminal of the production (for conflict detection)
 	lhsSyms                   []int // additional LHS symbols (when shifts from multiple rules merge)
@@ -201,10 +202,14 @@ type lrAction struct {
 }
 
 type lrShiftContributor struct {
-	lhsSym  int
-	prec    int
-	hasPrec bool
-	assoc   Assoc
+	lhsSym      int
+	prec        int
+	hasPrec     bool
+	precIsNamed bool
+	// precInline is Production.PrecInline of the contributing item: prec is
+	// not known to be the precedence at the item's dot.
+	precInline bool
+	assoc      Assoc
 }
 
 func (a *lrAction) addRepeatLHS(lhs int) {
@@ -259,44 +264,71 @@ func (a *lrAction) ensureShiftContributors() {
 	if len(a.shiftContributors) > 0 {
 		return
 	}
-	a.addShiftContributor(a.lhsSym, a.prec, a.hasPrec, a.assoc)
+	a.addShiftContributorWithNamed(a.lhsSym, a.prec, a.hasPrec, a.precIsNamed, a.assoc)
 	for _, lhs := range a.lhsSyms {
-		a.addShiftContributor(lhs, a.prec, a.hasPrec, a.assoc)
+		a.addShiftContributorWithNamed(lhs, a.prec, a.hasPrec, a.precIsNamed, a.assoc)
 	}
 }
 
 func (a *lrAction) addShiftContributor(lhs, prec int, hasPrec bool, assoc Assoc) {
+	a.addShiftContributorWithNamed(lhs, prec, hasPrec, false, assoc)
+}
+
+func (a *lrAction) addShiftContributorWithNamed(lhs, prec int, hasPrec, precIsNamed bool, assoc Assoc) {
 	if a == nil || lhs <= 0 {
 		return
 	}
 	for _, existing := range a.shiftContributors {
-		if existing.lhsSym == lhs && existing.prec == prec && existing.hasPrec == hasPrec && existing.assoc == assoc {
+		if existing.lhsSym == lhs && existing.prec == prec && existing.hasPrec == hasPrec && existing.precIsNamed == precIsNamed && existing.assoc == assoc {
 			return
 		}
 	}
 	a.shiftContributors = append(a.shiftContributors, lrShiftContributor{
-		lhsSym:  lhs,
-		prec:    prec,
-		hasPrec: hasPrec,
-		assoc:   assoc,
+		lhsSym:      lhs,
+		prec:        prec,
+		hasPrec:     hasPrec,
+		precIsNamed: precIsNamed,
+		assoc:       assoc,
 	})
 }
 
 func (a *lrAction) addConflictContributor(lhs, prec int, hasPrec bool, assoc Assoc) {
-	if a == nil || lhs <= 0 {
+	a.addConflictContributorWithNamed(lhs, prec, hasPrec, false, assoc)
+}
+
+func (a *lrAction) addConflictContributorWithNamed(lhs, prec int, hasPrec, precIsNamed bool, assoc Assoc) {
+	a.addConflictContributorEntry(lrShiftContributor{
+		lhsSym:      lhs,
+		prec:        prec,
+		hasPrec:     hasPrec,
+		precIsNamed: precIsNamed,
+		assoc:       assoc,
+	})
+}
+
+// addConflictContributorFromProduction records an advanced item (dot > 0) of
+// prod as a conflict contributor.
+func (a *lrAction) addConflictContributorFromProduction(prod *Production) {
+	a.addConflictContributorEntry(lrShiftContributor{
+		lhsSym:      prod.LHS,
+		prec:        prod.Prec,
+		hasPrec:     prod.HasExplicitPrec,
+		precIsNamed: prod.PrecIsNamed,
+		precInline:  prod.PrecInline,
+		assoc:       prod.Assoc,
+	})
+}
+
+func (a *lrAction) addConflictContributorEntry(entry lrShiftContributor) {
+	if a == nil || entry.lhsSym <= 0 {
 		return
 	}
 	for _, existing := range a.conflictContributors {
-		if existing.lhsSym == lhs && existing.prec == prec && existing.hasPrec == hasPrec && existing.assoc == assoc {
+		if existing == entry {
 			return
 		}
 	}
-	a.conflictContributors = append(a.conflictContributors, lrShiftContributor{
-		lhsSym:  lhs,
-		prec:    prec,
-		hasPrec: hasPrec,
-		assoc:   assoc,
-	})
+	a.conflictContributors = append(a.conflictContributors, entry)
 }
 
 func (a *lrAction) mergeShiftContributors(other lrAction) {
@@ -306,10 +338,10 @@ func (a *lrAction) mergeShiftContributors(other lrAction) {
 	a.ensureShiftContributors()
 	other.ensureShiftContributors()
 	for _, contributor := range other.shiftContributors {
-		a.addShiftContributor(contributor.lhsSym, contributor.prec, contributor.hasPrec, contributor.assoc)
+		a.addShiftContributorWithNamed(contributor.lhsSym, contributor.prec, contributor.hasPrec, contributor.precIsNamed, contributor.assoc)
 	}
 	for _, contributor := range other.conflictContributors {
-		a.addConflictContributor(contributor.lhsSym, contributor.prec, contributor.hasPrec, contributor.assoc)
+		a.addConflictContributorEntry(contributor)
 	}
 	a.templateAnnotationContext = a.templateAnnotationContext || other.templateAnnotationContext
 }
@@ -700,8 +732,10 @@ func buildLRTablesInternal(bgCtx context.Context, ng *NormalizedGrammar, trackPr
 					// by propagateEntryShiftMetadata.
 					shiftPrec := prod.Prec
 					shiftAssoc := prod.Assoc
+					shiftPrecIsNamed := prod.PrecIsNamed
 					if ce.dot == 0 {
 						shiftPrec = 0
+						shiftPrecIsNamed = false
 						shiftAssoc = AssocNone
 					}
 					repeatLHSs := ctx.repetitionShiftHelperLHSSyms(stateIdx, nextSym, targetState)
@@ -710,13 +744,14 @@ func buildLRTablesInternal(bgCtx context.Context, ng *NormalizedGrammar, trackPr
 						state:                     targetState,
 						prec:                      shiftPrec,
 						hasPrec:                   prod.HasExplicitPrec,
+						precIsNamed:               shiftPrecIsNamed,
 						assoc:                     shiftAssoc,
 						lhsSym:                    prod.LHS,
 						isExtra:                   prod.IsExtra,
 						templateAnnotationContext: itemSet.annotationArgTag&templateContextPendingTag != 0,
 					}
 					if ce.dot > 0 {
-						action.addConflictContributor(prod.LHS, prod.Prec, prod.HasExplicitPrec, prod.Assoc)
+						action.addConflictContributorFromProduction(prod)
 					}
 					for _, lhs := range repeatLHSs {
 						action.addRepeatLHS(lhs)
@@ -735,13 +770,14 @@ func buildLRTablesInternal(bgCtx context.Context, ng *NormalizedGrammar, trackPr
 					// Regular reduce — one action per lookahead terminal.
 					ce.lookaheads.forEach(func(la int) {
 						tables.addAction(stateIdx, la, lrAction{
-							kind:    lrReduce,
-							prodIdx: int(ce.prodIdx),
-							prec:    prod.Prec,
-							hasPrec: prod.HasExplicitPrec,
-							assoc:   prod.Assoc,
-							lhsSym:  prod.LHS,
-							isExtra: prod.IsExtra,
+							kind:        lrReduce,
+							prodIdx:     int(ce.prodIdx),
+							prec:        prod.Prec,
+							hasPrec:     prod.HasExplicitPrec,
+							precIsNamed: prod.PrecIsNamed,
+							assoc:       prod.Assoc,
+							lhsSym:      prod.LHS,
+							isExtra:     prod.IsExtra,
 						})
 					})
 				}
@@ -780,8 +816,21 @@ func propagateEntryShiftMetadata(tables *LRTables, itemSets []lrItemSet, ctx *lr
 			ctx.firstSets[nextSym].forEach(func(la int) {
 				acts := tables.ActionTable[stateIdx][la]
 				leading := leadingNonterminalsFrom(nextSym, tokenCount, ng, ctx, leadingCache, ce.dot > 0)
-				for _, act := range acts {
-					if act.kind != lrShift || !shiftMatchesEntrySymbol(act, nextSym, leading) {
+				for idx := range acts {
+					act := acts[idx]
+					if act.kind != lrShift {
+						continue
+					}
+					if !shiftMatchesEntrySymbol(act, nextSym, leading) {
+						// Mirror tree-sitter's StepIndex > 0 shift-precedence
+						// collection (internal/tablebuild/conflict.go): every
+						// advanced item whose FIRST(nextSym) contains la
+						// contributes to conflictContributors even when
+						// sub-nonterminal wrappers block full metadata
+						// propagation.
+						if ce.dot > 0 {
+							tables.ActionTable[stateIdx][la][idx].addConflictContributorFromProduction(prod)
+						}
 						continue
 					}
 					action := lrAction{
@@ -789,6 +838,7 @@ func propagateEntryShiftMetadata(tables *LRTables, itemSets []lrItemSet, ctx *lr
 						state:         act.state,
 						prec:          prod.Prec,
 						hasPrec:       prod.HasExplicitPrec,
+						precIsNamed:   prod.PrecIsNamed,
 						assoc:         prod.Assoc,
 						lhsSym:        prod.LHS,
 						isExtra:       prod.IsExtra,
@@ -797,7 +847,7 @@ func propagateEntryShiftMetadata(tables *LRTables, itemSets []lrItemSet, ctx *lr
 						repeatLHSSyms: append([]int(nil), act.repeatLHSSyms...),
 					}
 					if ce.dot > 0 {
-						action.addConflictContributor(prod.LHS, prod.Prec, prod.HasExplicitPrec, prod.Assoc)
+						action.addConflictContributorFromProduction(prod)
 					}
 					tables.addAction(stateIdx, la, action)
 				}
@@ -970,12 +1020,16 @@ func (t *LRTables) addAction(state, sym int, action lrAction) {
 				if action.prec > a.prec {
 					existing[i].prec = action.prec
 					existing[i].hasPrec = action.hasPrec
+					existing[i].precIsNamed = action.precIsNamed
 					existing[i].assoc = action.assoc
 				} else if action.prec == a.prec && action.hasPrec && !existing[i].hasPrec {
 					existing[i].hasPrec = true
+					existing[i].precIsNamed = action.precIsNamed
 					if existing[i].assoc == AssocNone {
 						existing[i].assoc = action.assoc
 					}
+				} else if action.prec == a.prec && action.precIsNamed && !existing[i].precIsNamed {
+					existing[i].precIsNamed = true
 				}
 				// Accumulate all contributing LHS symbols for conflict detection.
 				if action.lhsSym != a.lhsSym && action.lhsSym != 0 {
@@ -3960,6 +4014,21 @@ func resolveActionConflict(lookaheadSym int, actions []lrAction, ng *NormalizedG
 			if preferred, ok := preferredLoweredRepeatContinuationShift(lookaheadSym, shifts, reduces, ng, cache); ok {
 				return []lrAction{preferred}, nil
 			}
+			// Closure items at dot==0 can inflate shiftPrec (either clamping a
+			// negative advanced precedence up to 0, or propagating a high
+			// left-recursive closure precedence over an advanced negative-prec
+			// item). When every advanced (dot>0) item unanimously has lower
+			// numeric precedence than the reduce and no symbol-level
+			// PrecedenceOrder entry outranks the reduce, prefer the reduce
+			// (matching internal/tablebuild/conflict.go StepIndex > 0). This
+			// holds only for precedences that apply at the conflict point
+			// (advancedPrecedenceAppliesAtConflict).
+			if preferred, ok := preferredAdvancedShiftPrecedence(shifts, reduces, ng); ok &&
+				len(preferred) == 1 && preferred[0].kind == lrReduce &&
+				advancedPrecedenceAppliesAtConflict(shifts, reduces, ng) &&
+				!advancedShiftOutranksReduceInPrecedenceOrder(shift, prod.LHS, reducePrec, ng) {
+				return preferred, nil
+			}
 			if reducePrec > shiftPrec {
 				return []lrAction{reduce}, nil
 			}
@@ -5565,13 +5634,20 @@ func preferredAdvancedShiftPrecedence(shifts, reduces []lrAction, ng *Normalized
 	if reduce.prodIdx < 0 || reduce.prodIdx >= len(ng.Productions) {
 		return nil, false
 	}
+	reduceProd := ng.Productions[reduce.prodIdx]
+	if reduceProd.PrecIsNamed {
+		return nil, false
+	}
 	contributors := shifts[0].conflictContributors
 	if len(contributors) == 0 {
 		return nil, false
 	}
-	reducePrec := ng.Productions[reduce.prodIdx].Prec
+	reducePrec := reduceProd.Prec
 	direction := 0
 	for _, contributor := range contributors {
+		if contributor.precIsNamed {
+			return nil, false
+		}
 		cmp := 0
 		if contributor.prec < reducePrec {
 			cmp = -1
@@ -5593,6 +5669,61 @@ func preferredAdvancedShiftPrecedence(shifts, reduces []lrAction, ng *Normalized
 		return []lrAction{shifts[0]}, true
 	}
 	return nil, false
+}
+
+// advancedPrecedenceAppliesAtConflict reports whether the precedences that
+// preferredAdvancedShiftPrecedence compares are the ones tree-sitter compares
+// for this conflict: the precedence of each advanced item at its dot and the
+// precedence of the completed reduce production
+// (internal/tablebuild/conflict.go:328, item.go precedence). A production
+// whose precedence comes from an inline wrapper (Production.PrecInline) has
+// one scalar for all of its steps, so neither value is known for it. A
+// wrapper to the right of the dot must not lower the advanced item. An empty
+// production has no step, so tree-sitter gives its reduce no precedence; a
+// non-zero scalar on one is copied from a wrapper or from a sibling
+// alternative (flattenRule2) and is not compared here either.
+func advancedPrecedenceAppliesAtConflict(shifts, reduces []lrAction, ng *NormalizedGrammar) bool {
+	if len(shifts) != 1 || len(reduces) != 1 || ng == nil {
+		return false
+	}
+	reduce := reduces[0]
+	if reduce.prodIdx < 0 || reduce.prodIdx >= len(ng.Productions) {
+		return false
+	}
+	reduceProd := &ng.Productions[reduce.prodIdx]
+	if reduceProd.PrecInline || (len(reduceProd.RHS) == 0 && reduceProd.Prec != 0) {
+		return false
+	}
+	for _, contributor := range shifts[0].conflictContributors {
+		if contributor.precInline {
+			return false
+		}
+	}
+	return true
+}
+
+func advancedShiftOutranksReduceInPrecedenceOrder(shift lrAction, reduceLHS, reducePrec int, ng *NormalizedGrammar) bool {
+	if ng == nil || ng.PrecedenceOrder == nil {
+		return false
+	}
+	if reducePrec > 0 {
+		for _, contributor := range shift.conflictContributors {
+			if contributor.prec == 0 && contributor.lhsSym >= 0 && contributor.lhsSym < len(ng.Symbols) {
+				if ng.PrecedenceOrder.resolveSymbolVsNamedPrec(ng.Symbols[contributor.lhsSym].Name, reducePrec) > 0 {
+					return true
+				}
+			}
+		}
+		if resolveShiftLHSVsNamedPrec(shift, reducePrec, ng) > 0 {
+			return true
+		}
+	}
+	if reducePrec == 0 && reduceLHS >= 0 && reduceLHS < len(ng.Symbols) {
+		if resolveShiftLHSVsReduceLHSPrecedence(shift, reduceLHS, ng) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func reduceMetadataForShiftConflict(reduce lrAction, shift lrAction, ng *NormalizedGrammar, cache *conflictResolutionCache) lrConflictMetadata {

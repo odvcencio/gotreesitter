@@ -11,15 +11,22 @@ import (
 
 // Token is one lexed token.
 type Token struct {
-	Symbol       Symbol
-	BuiltinEnd   bool // an explicit builtin end acceptance, even with source left
-	StartByte    uint32
-	EndByte      uint32
-	StartRow     uint32
-	StartCol     uint32
-	EndRow       uint32
-	EndCol       uint32
-	LookaheadEnd uint32 // the farthest byte inspected while selecting the token
+	Symbol     Symbol
+	BuiltinEnd bool // an explicit builtin end acceptance, even with source left
+	// DroppedImmediate reports that the scan matched an immediate token after
+	// a skipped prefix or an included-range gap and dropped it, although the
+	// token would have replaced the returned one. The returned token then
+	// predates the skip; nativeLex uses the flag to try the after-whitespace
+	// mode. It is a rule for tables from the grammar generator (C tables have
+	// no immediate-token list).
+	DroppedImmediate bool
+	StartByte        uint32
+	EndByte          uint32
+	StartRow         uint32
+	StartCol         uint32
+	EndRow           uint32
+	EndCol           uint32
+	LookaheadEnd     uint32 // the farthest byte inspected while selecting the token
 }
 
 // scan runs the main lex automaton (the generated ts_lex of the grammar) and
@@ -28,19 +35,37 @@ type Token struct {
 // automaton, the external scanner, the error-mode retry and the leaf
 // construction stay here.
 func (p *Parser) scan(lexState uint32, pos int, row, col uint32, out *Token) bool {
+	return p.scanWithImmediate(lexState, pos, row, col, false, out)
+}
+
+func (p *Parser) scanWithImmediate(lexState uint32, pos int, row, col uint32, disallowImmediate bool, out *Token) bool {
 	if p.scanProv != nil {
+		if ts, ok := p.scanProv.(*TableScan); ok {
+			return ts.scanWithImmediate(lexState, pos, row, col, disallowImmediate, out, &p.fail)
+		}
 		return p.scanProv.Scan(lexState, pos, row, col, out, &p.fail)
 	}
 	if len(p.t.lexStates) != 0 && len(p.t.LexAscii16) == len(p.t.lexStates) {
-		return scanDFA16(p.t.lexStates, p.t.lexTrans, p.t.LexAscii16, p.src, lexState, pos, row, col, out, &p.fail)
+		return scanDFA16WithImmediate(p.t.lexStates, p.t.lexTrans, p.t.LexAscii16, p.src, lexState, pos, row, col, p.t.ImmediateTokens, disallowImmediate, out, &p.fail)
 	}
-	return scanDFA(p.t.LexStates, p.t.LexAscii, p.src, lexState, pos, row, col, out, &p.fail)
+	return scanDFAWithImmediate(p.t.LexStates, p.t.LexAscii, p.src, lexState, pos, row, col, p.t.ImmediateTokens, disallowImmediate, out, &p.fail)
 }
 
 func (p *Parser) scanIncluded(lexState uint32, pos int, row, col uint32, out *Token) (bool, bool) {
+	ok, atEnd, _ := p.scanIncludedWithImmediate(lexState, pos, row, col, false, out)
+	return ok, atEnd
+}
+
+func (p *Parser) scanIncludedWithImmediate(lexState uint32, pos int, row, col uint32, disallowImmediate bool, out *Token) (bool, bool, bool) {
 	cursor := p.resetIncludedCursor(NewLength(uint32(pos), row, col))
+	gapDisplaced := cursor.pos.bytes > uint32(pos)
 	if p.scanProv != nil {
-		ok, atEnd := p.scanProv.(RangedScanProvider).ScanIncluded(lexState, ScannerCursor{cursor}, out, &p.fail)
+		var ok, atEnd bool
+		if ts, isTS := p.scanProv.(*TableScan); isTS {
+			ok, atEnd = ts.scanIncludedWithImmediate(lexState, ScannerCursor{cursor}, uint32(pos), disallowImmediate, out, &p.fail)
+		} else {
+			ok, atEnd = p.scanProv.(RangedScanProvider).ScanIncluded(lexState, ScannerCursor{cursor}, out, &p.fail)
+		}
 		lastEnd := p.includedRanges[len(p.includedRanges)-1].EndByte
 		if ok && out.EndByte > lastEnd {
 			p.setIncludedCursor(includedCursor{
@@ -52,11 +77,11 @@ func (p *Parser) scanIncluded(lexState uint32, pos int, row, col uint32, out *To
 		} else {
 			p.includedLexValid = false
 		}
-		return ok, atEnd
+		return ok, atEnd, gapDisplaced
 	}
-	ok, atEnd := scanIncludedDFA(p.t.LexStates, p.t.LexAscii, p.t.LexAscii16, &cursor, lexState, out, &p.fail)
+	ok, atEnd := scanIncludedDFAWithImmediate(p.t.LexStates, p.t.LexAscii, p.t.LexAscii16, &cursor, lexState, uint32(pos), p.t.ImmediateTokens, disallowImmediate, out, &p.fail)
 	p.setIncludedCursor(cursor)
-	return ok, atEnd
+	return ok, atEnd, gapDisplaced
 }
 
 // keywordAcceptsEndOnly reports whether a keyword DFA is the single-state
@@ -259,24 +284,27 @@ retry:
 		if afterWS != 0 && followedWS {
 			lexIdx = afterWS
 		}
+		var gapDisplaced bool
 		if p.includedRanges == nil {
-			lexed = p.scan(lexIdx, pos, row, col, tok)
+			lexed = p.scanWithImmediate(lexIdx, pos, row, col, followedWS, tok)
 		} else {
 			var includedEnd bool
-			lexed, includedEnd = p.scanIncluded(lexIdx, pos, row, col, tok)
+			lexed, includedEnd, gapDisplaced = p.scanIncludedWithImmediate(lexIdx, pos, row, col, followedWS, tok)
 			if includedEnd {
 				break
 			}
 		}
 		if afterWS != 0 && !followedWS {
-			if lexed && tok.StartByte > uint32(pos) {
+			// The scan can also drop an immediate token after a skipped prefix
+			// and return a token that predates the skip, whose start is pos.
+			if lexed && (tok.StartByte > uint32(pos) || gapDisplaced || tok.DroppedImmediate) {
 				var afterTok Token
 				var afterOK bool
 				if p.includedRanges == nil {
-					afterOK = p.scan(afterWS, pos, row, col, &afterTok)
+					afterOK = p.scanWithImmediate(afterWS, pos, row, col, followedWS, &afterTok)
 				} else {
 					var afterEnd bool
-					afterOK, afterEnd = p.scanIncluded(afterWS, pos, row, col, &afterTok)
+					afterOK, afterEnd, _ = p.scanIncludedWithImmediate(afterWS, pos, row, col, followedWS, &afterTok)
 					if afterEnd {
 						afterOK = false
 					}
@@ -284,20 +312,26 @@ retry:
 				if tok.LookaheadEnd > afterTok.LookaheadEnd {
 					afterTok.LookaheadEnd = tok.LookaheadEnd
 				}
-				if afterOK {
+				if tok.StartByte > uint32(pos) {
+					if afterOK {
+						*tok = afterTok
+					} else {
+						tok.LookaheadEnd = afterTok.LookaheadEnd
+						lexed = false
+					}
+				} else if afterOK && (afterTok.EndByte > afterTok.StartByte || afterTok.BuiltinEnd) {
 					*tok = afterTok
-				} else {
+				} else if afterTok.LookaheadEnd > tok.LookaheadEnd {
 					tok.LookaheadEnd = afterTok.LookaheadEnd
-					lexed = false
 				}
 			} else if !lexed {
 				var afterTok Token
 				var afterOK bool
 				if p.includedRanges == nil {
-					afterOK = p.scan(afterWS, pos, row, col, &afterTok)
+					afterOK = p.scanWithImmediate(afterWS, pos, row, col, followedWS, &afterTok)
 				} else {
 					var afterEnd bool
-					afterOK, afterEnd = p.scanIncluded(afterWS, pos, row, col, &afterTok)
+					afterOK, afterEnd, _ = p.scanIncludedWithImmediate(afterWS, pos, row, col, followedWS, &afterTok)
 					if afterEnd {
 						afterOK = false
 					}
