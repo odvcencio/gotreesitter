@@ -405,6 +405,7 @@ func scanDFAWithImmediate(states []LexDFAState, ascii [][128]int32, src []byte, 
 	var acceptSymbol Symbol
 	var acceptSkip, acceptEnd bool
 	acceptPriorityBest := int16(32767)
+	droppedImmediate := false // Token.DroppedImmediate
 
 	eofHops := 0
 	for {
@@ -415,19 +416,25 @@ func scanDFAWithImmediate(states []LexDFAState, ascii [][128]int32, src []byte, 
 
 		if st.AcceptToken > 0 || st.Skip || st.AcceptEnd || (st.AcceptEOF && scanPos >= len(src)) {
 			isImmediate := st.AcceptToken > 0 && int(st.AcceptToken) < len(immediate) && immediate[st.AcceptToken]
-			if !(isImmediate && (disallowImmediate || tokenStartPos > startPos)) {
-				newPrio := st.AcceptPriority
-				if acceptPos < 0 || (acceptPos == acceptStartPos && scanPos > tokenStartPos) || newPrio < acceptPriorityBest || (newPrio == acceptPriorityBest && scanPos >= acceptPos) {
-					acceptPos = scanPos
-					acceptRow = scanRow
-					acceptCol = scanCol
-					acceptStartPos = tokenStartPos
-					acceptStartRow = tokenStartRow
-					acceptStartCol = tokenStartCol
-					acceptSymbol = st.AcceptToken
-					acceptSkip, acceptEnd = st.Skip, st.AcceptEnd
-					acceptPriorityBest = newPrio
+			newPrio := st.AcceptPriority
+			wins := acceptPos < 0 || (acceptPos == acceptStartPos && scanPos > tokenStartPos) || newPrio < acceptPriorityBest || (newPrio == acceptPriorityBest && scanPos >= acceptPos)
+			if isImmediate && (disallowImmediate || tokenStartPos > startPos) {
+				// An immediate token must start at the scan position. One that
+				// would have won after a skipped prefix is recorded, so the
+				// caller can try the after-whitespace mode.
+				if wins && tokenStartPos > startPos {
+					droppedImmediate = true
 				}
+			} else if wins {
+				acceptPos = scanPos
+				acceptRow = scanRow
+				acceptCol = scanCol
+				acceptStartPos = tokenStartPos
+				acceptStartRow = tokenStartRow
+				acceptStartCol = tokenStartCol
+				acceptSymbol = st.AcceptToken
+				acceptSkip, acceptEnd = st.Skip, st.AcceptEnd
+				acceptPriorityBest = newPrio
 			}
 		}
 
@@ -623,6 +630,8 @@ func scanDFAWithImmediate(states []LexDFAState, ascii [][128]int32, src []byte, 
 		EndRow:       acceptRow,
 		EndCol:       acceptCol,
 		LookaheadEnd: lookaheadEnd,
+
+		DroppedImmediate: droppedImmediate,
 	}
 	if acceptSkip {
 		out.Symbol = 0
@@ -713,6 +722,7 @@ func scanDFA16WithImmediate(states []lexState, trans []LexTrans, ascii [][128]in
 	acceptPos := -1
 	var acceptSkip bool
 	acceptPriorityBest := int16(32767)
+	droppedImmediate := false // Token.DroppedImmediate, as in scanDFAWithImmediate
 
 	eofHops := 0
 	for uint(curState) < uint(len(states)) {
@@ -721,21 +731,24 @@ func scanDFA16WithImmediate(states []lexState, trans []LexTrans, ascii [][128]in
 		if st.acceptToken > 0 || st.flags != 0 {
 			if st.acceptToken > 0 || st.flags&(lexFlagSkip|lexFlagAcceptEnd) != 0 || (st.flags&lexFlagAcceptEOF != 0 && scanPos >= len(src)) {
 				isImmediate := st.acceptToken > 0 && int(st.acceptToken) < len(immediate) && immediate[st.acceptToken]
-				if !(isImmediate && (disallowImmediate || tokenStartPos > startPos)) {
-					newPrio := st.acceptPriority
-					if acceptPos < 0 || (out.EndByte == out.StartByte && scanPos > tokenStartPos) || newPrio < acceptPriorityBest || (newPrio == acceptPriorityBest && scanPos >= acceptPos) {
-						acceptPos = scanPos
-						acceptSkip = st.flags&lexFlagSkip != 0
-						acceptPriorityBest = newPrio
-						out.Symbol = st.acceptToken
-						out.BuiltinEnd = st.flags&lexFlagAcceptEnd != 0
-						out.StartByte = uint32(tokenStartPos)
-						out.EndByte = uint32(scanPos)
-						out.StartRow = tokenStartRow
-						out.StartCol = tokenStartCol
-						out.EndRow = scanRow
-						out.EndCol = scanCol
+				newPrio := st.acceptPriority
+				wins := acceptPos < 0 || (out.EndByte == out.StartByte && scanPos > tokenStartPos) || newPrio < acceptPriorityBest || (newPrio == acceptPriorityBest && scanPos >= acceptPos)
+				if isImmediate && (disallowImmediate || tokenStartPos > startPos) {
+					if wins && tokenStartPos > startPos {
+						droppedImmediate = true
 					}
+				} else if wins {
+					acceptPos = scanPos
+					acceptSkip = st.flags&lexFlagSkip != 0
+					acceptPriorityBest = newPrio
+					out.Symbol = st.acceptToken
+					out.BuiltinEnd = st.flags&lexFlagAcceptEnd != 0
+					out.StartByte = uint32(tokenStartPos)
+					out.EndByte = uint32(scanPos)
+					out.StartRow = tokenStartRow
+					out.StartCol = tokenStartCol
+					out.EndRow = scanRow
+					out.EndCol = scanCol
 				}
 			}
 		}
@@ -926,6 +939,7 @@ func scanDFA16WithImmediate(states []lexState, trans []LexTrans, ascii [][128]in
 	}
 
 	out.LookaheadEnd = lookaheadEnd
+	out.DroppedImmediate = droppedImmediate
 	if acceptSkip {
 		out.Symbol = 0
 	}

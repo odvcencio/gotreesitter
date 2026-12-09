@@ -172,6 +172,7 @@ func scanIncludedDFAWithImmediate(states []LexDFAState, ascii [][128]int32, asci
 	var priority int16
 	var acceptAt uint32
 	var accepted, skip, acceptEnd, forceEnd bool
+	droppedImmediate := false // Token.DroppedImmediate, as in scanDFAWithImmediate
 	eofHops := 0
 	state := int32(startState)
 	for state >= 0 && int(state) < len(states) {
@@ -179,11 +180,14 @@ func scanIncludedDFAWithImmediate(states []LexDFAState, ascii [][128]int32, asci
 		atEOF := c.eof()
 		if forceEnd || st.AcceptToken != 0 || st.Skip || st.AcceptEnd || st.AcceptEOF && atEOF {
 			isImmediate := !forceEnd && st.AcceptToken != 0 && int(st.AcceptToken) < len(immediate) && immediate[st.AcceptToken]
-			if !(isImmediate && (disallowImmediate || start.bytes > origStartBytes)) {
-				if !accepted || forceEnd || (acceptAt <= start.bytes && c.pos.bytes > start.bytes) || st.AcceptPriority < priority || st.AcceptPriority == priority && c.pos.bytes >= acceptAt {
-					end, symbol, priority = c.markEnd(), st.AcceptToken, st.AcceptPriority
-					accepted, skip, acceptEnd, acceptAt = true, st.Skip, st.AcceptEnd, c.pos.bytes
+			wins := !accepted || forceEnd || (acceptAt <= start.bytes && c.pos.bytes > start.bytes) || st.AcceptPriority < priority || st.AcceptPriority == priority && c.pos.bytes >= acceptAt
+			if isImmediate && (disallowImmediate || start.bytes > origStartBytes) {
+				if wins && start.bytes > origStartBytes {
+					droppedImmediate = true
 				}
+			} else if wins {
+				end, symbol, priority = c.markEnd(), st.AcceptToken, st.AcceptPriority
+				accepted, skip, acceptEnd, acceptAt = true, st.Skip, st.AcceptEnd, c.pos.bytes
 			}
 		}
 		forceEnd = false
@@ -250,7 +254,8 @@ func scanIncludedDFAWithImmediate(states []LexDFAState, ascii [][128]int32, asci
 		Symbol: symbol, BuiltinEnd: acceptEnd,
 		StartByte: start.bytes, EndByte: end.bytes,
 		StartRow: start.row, StartCol: start.col, EndRow: end.row, EndCol: end.col,
-		LookaheadEnd: max(frontier, end.bytes),
+		LookaheadEnd:     max(frontier, end.bytes),
+		DroppedImmediate: droppedImmediate,
 	}
 	return true, symbol == 0 && !skip
 }

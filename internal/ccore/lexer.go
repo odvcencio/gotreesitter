@@ -11,15 +11,22 @@ import (
 
 // Token is one lexed token.
 type Token struct {
-	Symbol       Symbol
-	BuiltinEnd   bool // an explicit builtin end acceptance, even with source left
-	StartByte    uint32
-	EndByte      uint32
-	StartRow     uint32
-	StartCol     uint32
-	EndRow       uint32
-	EndCol       uint32
-	LookaheadEnd uint32 // the farthest byte inspected while selecting the token
+	Symbol     Symbol
+	BuiltinEnd bool // an explicit builtin end acceptance, even with source left
+	// DroppedImmediate reports that the scan matched an immediate token after
+	// a skipped prefix or an included-range gap and dropped it, although the
+	// token would have replaced the returned one. The returned token then
+	// predates the skip; nativeLex uses the flag to try the after-whitespace
+	// mode. It is a rule for tables from the grammar generator (C tables have
+	// no immediate-token list).
+	DroppedImmediate bool
+	StartByte        uint32
+	EndByte          uint32
+	StartRow         uint32
+	StartCol         uint32
+	EndRow           uint32
+	EndCol           uint32
+	LookaheadEnd     uint32 // the farthest byte inspected while selecting the token
 }
 
 // scan runs the main lex automaton (the generated ts_lex of the grammar) and
@@ -288,7 +295,9 @@ retry:
 			}
 		}
 		if afterWS != 0 && !followedWS {
-			if lexed && (tok.StartByte > uint32(pos) || gapDisplaced) {
+			// The scan can also drop an immediate token after a skipped prefix
+			// and return a token that predates the skip, whose start is pos.
+			if lexed && (tok.StartByte > uint32(pos) || gapDisplaced || tok.DroppedImmediate) {
 				var afterTok Token
 				var afterOK bool
 				if p.includedRanges == nil {

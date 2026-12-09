@@ -48,10 +48,14 @@ const (
 
 // ActionEntry is the group of actions for one (state, symbol) pair.
 type ActionEntry struct {
-	Reusable            bool
-	fastKind            uint8
-	origFirstIsShift    bool
-	origFirstShiftState uint32
+	Reusable bool
+	fastKind uint8
+	// OrigFirstIsShift and OrigFirstShiftState keep the first action of an
+	// entry that prepareActions reordered, for Goto. They are exported so a
+	// prepared table keeps them through a JSON round trip; a table that was
+	// not reordered (every C table) leaves them out of the JSON.
+	OrigFirstIsShift    bool   `json:",omitempty"`
+	OrigFirstShiftState uint32 `json:",omitempty"`
 	Actions             []Action
 	first               Action
 }
@@ -223,8 +227,8 @@ func (t *Tables) prepareActions() {
 			// parser's fork budget.
 			if onlyShiftReduce && needsOrder && shiftCount == 1 {
 				if e.Actions[0].Type == ActionShift {
-					e.origFirstIsShift = true
-					e.origFirstShiftState = e.Actions[0].State
+					e.OrigFirstIsShift = true
+					e.OrigFirstShiftState = e.Actions[0].State
 				}
 				for j := 1; j < len(e.Actions); j++ {
 					if e.Actions[j].Type != ActionShift {
@@ -752,8 +756,8 @@ func (t *Tables) Goto(state uint32, sym Symbol) uint32 {
 	}
 	if int(raw) < len(t.Actions) {
 		entry := &t.Actions[raw]
-		if entry.origFirstIsShift {
-			return entry.origFirstShiftState
+		if entry.OrigFirstIsShift {
+			return entry.OrigFirstShiftState
 		}
 		if len(entry.Actions) > 0 && entry.Actions[0].Type == ActionShift {
 			return entry.Actions[0].State

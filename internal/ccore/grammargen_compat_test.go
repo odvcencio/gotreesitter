@@ -1,8 +1,11 @@
 package ccore
 
 import (
+	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestScanNonEmptyBeatsZeroWidthLowerPriority(t *testing.T) {
@@ -1208,6 +1211,9 @@ func TestPrepareActionsPreservesTerminalGotoParity(t *testing.T) {
 			}
 		}
 	}
+	if got := unprepared.Goto(1, 1); got != 10 {
+		t.Fatalf("unprepared Goto(1, 1) = %d, want 10", got)
+	}
 
 	check("after first Prepare")
 	if prepared.Actions[1].Actions[0].Type != ActionReduce || prepared.Actions[1].Actions[1].Type != ActionShift {
@@ -1217,9 +1223,34 @@ func TestPrepareActionsPreservesTerminalGotoParity(t *testing.T) {
 		t.Fatalf("multi-shift Actions[2] order changed unexpectedly: %+v", prepared.Actions[2].Actions)
 	}
 
-	// Second Prepare must be idempotent and preserve origFirstShiftState.
+	// Second Prepare must be idempotent and preserve OrigFirstShiftState.
 	prepared.Prepare()
 	check("after second Prepare")
+
+	// A prepared table that is written as JSON and read back (the golden
+	// fixtures of cgo_harness, ccoretest.Read) must keep the same targets.
+	raw, err := json.Marshal(prepared)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	prepared = new(Tables)
+	if err := json.Unmarshal(raw, prepared); err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	check("after JSON round trip")
+	prepared.Prepare()
+	check("after JSON round trip and Prepare")
+
+	// A table that prepareActions does not reorder writes no extra field.
+	plain := &Tables{Actions: []ActionEntry{{Actions: []Action{{Type: ActionShift, State: 10}}}}}
+	plain.Prepare()
+	plainRaw, err := json.Marshal(plain.Actions)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	if strings.Contains(string(plainRaw), "OrigFirst") {
+		t.Fatalf("an entry that was not reordered wrote first-shift fields: %s", plainRaw)
+	}
 }
 
 func TestPrepareActionsPreservesMultiShiftFirstBranchBudget(t *testing.T) {
@@ -1333,5 +1364,199 @@ func TestPrepareActionsPreservesMultiShiftFirstBranchBudget(t *testing.T) {
 	}
 	if got := p.RootEnd(tree); got != 1 {
 		t.Fatalf("Parse(\"a\") root end = %d, want 1", got)
+	}
+}
+
+// TestImmediateTokenAfterSkipUsesAfterWhitespaceMode covers a main lex mode
+// whose start state accepts a 0-width fallback and whose skip transition
+// leaves that state, so the fallback keeps its start at the scan position.
+// On " a" the scan drops the immediate 'a' matched after the skipped space;
+// that drop must still send the lexer to the configured
+// AfterWhitespaceLexState, which matches the ordinary 'a'. On " b" the main
+// scan drops no token, so the 0-width fallback survives and allows 'b'.
+func TestImmediateTokenAfterSkipUsesAfterWhitespaceMode(t *testing.T) {
+	const (
+		symEnd      Symbol = 0
+		tokFallback Symbol = 1
+		tokImmA     Symbol = 2
+		tokA        Symbol = 3
+		tokB        Symbol = 4
+		ntS         Symbol = 5
+	)
+	_ = symEnd
+	makeTables := func(prepare bool) *Tables {
+		tbl := &Tables{
+			TokenCount:      5,
+			StateCount:      7,
+			InitialState:    1,
+			DenseLimit:      7,
+			ImmediateTokens: []bool{false, false, true, false, false},
+			Meta: []SymbolMeta{
+				{},
+				{Visible: true, Named: true},
+				{Visible: true, Named: true},
+				{Visible: true, Named: true},
+				{Visible: true, Named: true},
+				{Visible: true, Named: true},
+			},
+			Names: []string{"end", "fallback", "imm_a", "a", "b", "S"},
+			LexStates: []LexDFAState{
+				// 0: main mode: accepts the 0-width fallback, skips ' ' to the
+				// non-accepting state 1, matches immediate 'a' -> 2
+				{
+					AcceptToken: tokFallback, AcceptPriority: 0, Default: -1, EOF: -1,
+					Trans: []LexTrans{
+						{Lo: ' ', Hi: ' ', Next: 1, Skip: true},
+						{Lo: 'a', Hi: 'a', Next: 2},
+					},
+				},
+				// 1: after a skipped ' ': accepts nothing, matches immediate 'a' -> 2
+				{
+					Default: -1, EOF: -1,
+					Trans: []LexTrans{
+						{Lo: ' ', Hi: ' ', Next: 1, Skip: true},
+						{Lo: 'a', Hi: 'a', Next: 2},
+					},
+				},
+				// 2: immediate 'a', same priority as the fallback
+				{AcceptToken: tokImmA, AcceptPriority: 0, Default: -1, EOF: -1},
+				// 3: after-whitespace mode: skips ' ', matches ordinary 'a' -> 4 (and EOF)
+				{
+					AcceptEOF: true, Default: -1, EOF: -1,
+					Trans: []LexTrans{
+						{Lo: ' ', Hi: ' ', Next: 3, Skip: true},
+						{Lo: 'a', Hi: 'a', Next: 4},
+					},
+				},
+				// 4: ordinary 'a'
+				{AcceptToken: tokA, Default: -1, EOF: -1},
+				// 5: post-fallback mode: skips ' ', matches ordinary 'b' -> 6 (and EOF)
+				{
+					AcceptEOF: true, Default: -1, EOF: -1,
+					Trans: []LexTrans{
+						{Lo: ' ', Hi: ' ', Next: 5, Skip: true},
+						{Lo: 'b', Hi: 'b', Next: 6},
+					},
+				},
+				// 6: ordinary 'b'
+				{AcceptToken: tokB, Default: -1, EOF: -1},
+			},
+			Actions: []ActionEntry{
+				{}, // 0
+				{Actions: []Action{{Type: ActionShift, State: 2}}},                    // 1: fallback -> 2
+				{Actions: []Action{{Type: ActionShift, State: 3}}},                    // 2: a / imm_a -> 3
+				{Actions: []Action{{Type: ActionShift, State: 4}}},                    // 3: b -> 4
+				{Actions: []Action{{Type: ActionReduce, Symbol: ntS, ChildCount: 1}}}, // 4: S -> a
+				{Actions: []Action{{Type: ActionReduce, Symbol: ntS, ChildCount: 2}}}, // 5: S -> fallback b
+				{Actions: []Action{{Type: ActionAccept}}},                             // 6: accept
+				{Actions: []Action{{Type: ActionRecover}}},                            // 7: recover
+			},
+			Dense: [][]uint16{
+				{7, 7, 7, 7, 7, 0}, // state 0 (error)
+				{0, 1, 2, 2, 0, 5}, // state 1: fallback -> 2, imm_a / a -> 3, S -> goto 5
+				{0, 0, 0, 0, 3, 0}, // state 2: b -> 4
+				{4, 0, 0, 0, 0, 0}, // state 3: EOF -> S (1 child: a)
+				{5, 0, 0, 0, 0, 0}, // state 4: EOF -> S (2 children: fallback, b)
+				{6, 0, 0, 0, 0, 0}, // state 5: EOF -> accept
+				{0, 0, 0, 0, 0, 0}, // state 6 (unused)
+			},
+			// State 0 (error recovery) lexes with mode 3, which accepts no
+			// 0-width token, so a failing parse still ends.
+			LexModes: []LexMode{
+				{Index: 3},
+				{Index: 0, AfterWhitespaceLexState: 3},
+				{Index: 5},
+				{Index: 3},
+				{Index: 3},
+				{Index: 3},
+				{Index: 3},
+			},
+		}
+		if prepare {
+			tbl.Prepare()
+		}
+		return tbl
+	}
+
+	cases := []struct {
+		name    string
+		src     string
+		wantVis uint32
+		errorOK bool
+	}{
+		{name: "empty_input_ends", src: "", errorOK: true},
+		{name: "alternate_mode_consumes_a", src: " a", wantVis: 1},
+		{name: "alternate_mode_consumes_a_after_two_spaces", src: "  a", wantVis: 1},
+		{name: "fallback_survives_when_alternate_misses", src: " b", wantVis: 2},
+		{name: "immediate_a_without_skip", src: "a", wantVis: 1},
+	}
+	routes := []struct {
+		name     string
+		prepare  bool
+		provider bool
+		ranged   bool
+	}{
+		{name: "prepared_dfa16", prepare: true},
+		{name: "unprepared_dfa32"},
+		{name: "prepared_tablescan", prepare: true, provider: true},
+		{name: "native_included", prepare: true, ranged: true},
+		{name: "tablescan_included", prepare: true, provider: true, ranged: true},
+	}
+	for _, tc := range cases {
+		for _, route := range routes {
+			t.Run(tc.name+"/"+route.name, func(t *testing.T) {
+				tbl := makeTables(route.prepare)
+				p, err := NewParser(Config{Tables: tbl})
+				if err != nil {
+					t.Fatalf("NewParser: %v", err)
+				}
+				src := []byte(tc.src)
+				whole := []Range{{StartByte: 0, EndByte: uint32(len(src)), EndCol: uint32(len(src))}}
+				var (
+					tree *Tree
+					stop string
+				)
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					switch {
+					case route.ranged && route.provider:
+						tree, stop = p.ParseWithIncludedScan(src, nil, whole, NewTableScan(tbl, src))
+					case route.ranged:
+						tree, stop = p.ParseIncluded(src, whole)
+					case route.provider:
+						tree, stop = p.ParseWithScan(src, nil, NewTableScan(tbl, src))
+					default:
+						tree, stop = p.Parse(src)
+					}
+				}()
+				select {
+				case <-done:
+				case <-time.After(5 * time.Second):
+					t.Fatalf("parse(%q) did not end within 5s", tc.src)
+				}
+				if tc.errorOK {
+					// Empty input is not in the language. The parse must end.
+					if tree != nil {
+						tree.Release()
+					}
+					return
+				}
+				if stop != "" || tree == nil {
+					t.Fatalf("parse(%q) failed: stop=%q", tc.src, stop)
+				}
+				defer tree.Release()
+				r := tree.Reader()
+				if got := r.errorCost(tree.Root()); got != 0 {
+					t.Fatalf("parse(%q) errorCost = %d, want 0", tc.src, got)
+				}
+				if got := p.RootEnd(tree); got != uint32(len(src)) {
+					t.Fatalf("parse(%q) root end = %d, want %d", tc.src, got, len(src))
+				}
+				if got := r.VisibleChildCount(tree.Root()); got != tc.wantVis {
+					t.Fatalf("parse(%q) VisibleChildCount = %d, want %d", tc.src, got, tc.wantVis)
+				}
+			})
+		}
 	}
 }
