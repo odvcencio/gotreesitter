@@ -200,3 +200,54 @@ func TestBuildExternalValidByStateUsesCompactExternalIndexes(t *testing.T) {
 		t.Fatalf("buildExternalValidByState() with external lex states = %#v, want nil", got)
 	}
 }
+
+func TestCcoreBindCheckTablesPreservesShiftFirstGoto(t *testing.T) {
+	lang := NewLanguage(&LanguageFields{
+		LanguageName: "shift_first_goto",
+		TokenCount:   2,
+		SymbolCount:  3,
+		StateCount:      2,
+		InitialState:    1,
+		LargeStateCount: 2,
+		SymbolNames:  []string{"end", "tok", "S"},
+		SymbolMetadata: []SymbolMetadata{
+			{},
+			{Visible: true, Named: true},
+			{Visible: true, Named: true},
+		},
+		ParseTable: [][]uint16{
+			{0, 0, 0},
+			{0, 1, 0},
+		},
+		ParseActions: []ParseActionEntry{
+			{},
+			{Actions: []ParseAction{
+				{Type: ParseActionShift, State: 10},
+				{Type: ParseActionReduce, Symbol: 2, ChildCount: 1},
+			}},
+		},
+		LexModes: []LexMode{{}, {}},
+	})
+
+	checked, differ, err := ccoreBindCheckTables(lang)
+	if err != nil {
+		t.Fatalf("ccoreBindCheckTables: %v", err)
+	}
+	if checked == 0 {
+		t.Fatal("ccoreBindCheckTables checked = 0, want > 0")
+	}
+	if differ != 0 {
+		t.Fatalf("ccoreBindCheckTables differ = %d, want 0", differ)
+	}
+	p := NewParser(lang)
+	if got := p.lookupGoto(1, 1); got != 10 {
+		t.Fatalf("lookupGoto(1, 1) = %d, want 10", got)
+	}
+	tbl := ccoreTablesFor(lang)
+	if got := tbl.Goto(1, 1); got != 10 {
+		t.Fatalf("ccore Tables.Goto(1, 1) = %d, want 10", got)
+	}
+	if got := tbl.Actions[1].Actions; len(got) != 2 || got[0].Type != 1 || got[1].Type != 0 {
+		t.Fatalf("ccore Actions[1] order = %+v, want [Reduce, Shift]", got)
+	}
+}

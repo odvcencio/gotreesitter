@@ -1,8 +1,10 @@
 """Independent campaign-side observer for patched grammar sources.
 
-Two recipes: the npm TypeScript grammar family, whose patches change grammar
-inputs and regenerate parser.c, and scanner-only patches, which change the
-external scanner and compile the parser.c committed at the pinned commit.
+Three recipes: the npm TypeScript grammar family, whose patches change grammar
+inputs and regenerate parser.c; pinned-CLI recipes, whose patches change
+grammar inputs and regenerate parser.c with a preinstalled tree-sitter CLI; and
+scanner-only patches, which change the external scanner and compile the
+parser.c committed at the pinned commit.
 """
 
 import base64
@@ -24,10 +26,21 @@ PIN = "scripts/w5_tree_sitter_cli_linux_amd64.json"
 # Scanner-only recipes: repository -> grammar subdir. A patch may change only
 # <subdir>/scanner.c, and the replay compiles the committed <subdir>/parser.c.
 SCANNER_ONLY_RECIPES = {"https://github.com/tree-sitter/tree-sitter-javascript": "src"}
+# Pinned-CLI recipes: repository -> (grammar subdir, tree-sitter CLI version).
+# Patches may change grammar inputs (e.g. grammar.js) and regenerate parser.c
+# via the pinned preinstalled CLI in the harness image.
+PINNED_GENERATOR_RECIPES = {"https://github.com/tree-sitter/tree-sitter-go": ("src", "0.27.1")}
 
 
 def scanner_only(lock):
     return SCANNER_ONLY_RECIPES.get(lock["repo"]) == lock["subdir"]
+
+
+def pinned_generator(lock):
+    entry = PINNED_GENERATOR_RECIPES.get(lock["repo"])
+    if entry and entry[0] == lock["subdir"]:
+        return entry[1]
+    return ""
 
 
 def check(ok, reason):
@@ -53,8 +66,9 @@ def role_recipe(root, revision, name):
     check(len(rows) == 1 and len(rows[0]) >= 4, "missing role lock")
     lang, repo, commit, subdir = rows[0][:4]
     generated = repo == RECIPE_REPO and subdir in ("tsx/src", "typescript/src")
+    pinned_version = pinned_generator(dict(repo=repo, subdir=subdir))
     check(
-        (generated or SCANNER_ONLY_RECIPES.get(repo) == subdir)
+        (generated or bool(pinned_version) or SCANNER_ONLY_RECIPES.get(repo) == subdir)
         and re.fullmatch("[0-9a-f]{40}", commit),
         "unsupported upstream generation recipe",
     )
@@ -63,12 +77,22 @@ def role_recipe(root, revision, name):
     check(len(blocks) == 1, "ambiguous role patch declaration")
     fields = {}
     for line in blocks[0].strip().splitlines():
-        match = re.fullmatch(r'\s*(File|RegenerateParser|ExtraFile):\s*(true|"[\w.-]+"),', line)
+        match = re.fullmatch(r'\s*(File|RegenerateParser|ExtraFile|GeneratorVersion):\s*(true|"[\w.-]+"),', line)
         check(match and match[1] not in fields, "unsupported role patch expression")
         fields[match[1]] = json.loads(match[2])
     if generated:
         check(fields.get("RegenerateParser") is True and "File" in fields, "unsupported generator recipe")
         config = dict(File=fields["File"], RegenerateParser=True, GeneratorVersion="")
+        if "ExtraFile" in fields:
+            config["ExtraFile"] = fields["ExtraFile"]
+    elif pinned_version:
+        check(
+            fields.get("RegenerateParser") is True
+            and "File" in fields
+            and fields.get("GeneratorVersion") == pinned_version,
+            "unsupported pinned generator recipe",
+        )
+        config = dict(File=fields["File"], RegenerateParser=True, GeneratorVersion=pinned_version)
         if "ExtraFile" in fields:
             config["ExtraFile"] = fields["ExtraFile"]
     else:
@@ -219,18 +243,21 @@ def observe(upstream, root, role_revision, name, cold, pin, cli_archive, js_arch
     )
 
 
-def compile_bound(src, subdir, cold, image, cpu, workspace):
-    """Compile parser.c and scanner.c the way the private oracle does, with no
-    network and a read-only source tree, and bind the result to the oracle."""
+def compile_bound(src, subdir, cold, image, cpu, workspace, stems=("parser", "scanner")):
+    """Compile parser.c (and scanner.c when present) the way the private oracle
+    does, with no network and a read-only source tree, and bind the result to
+    the oracle."""
     output = workspace / "compiled"
     output.mkdir()
-    cmd = """set -eu
+    stems_sh = " ".join(stems)
+    objs_sh = " ".join(f"/out/{stem}.o" for stem in stems)
+    cmd = f"""set -eu
 cc_path=$(command -v cc)
 sha256sum "$cc_path" > /out/cc-before
-for stem in parser scanner; do
+for stem in {stems_sh}; do
  cc -std=c11 -fPIC -O2 -fno-strict-aliasing -fsigned-char -I . -MMD -MF /out/$stem.d -c $stem.c -o /out/$stem.o
 done
-cc -shared -fPIC -o /out/parser.so /out/parser.o /out/scanner.o
+cc -shared -fPIC -o /out/parser.so {objs_sh}
 sha256sum "$cc_path" > /out/cc-after
 cmp /out/cc-before /out/cc-after
 """
@@ -244,7 +271,7 @@ cmp /out/cc-before /out/cc-after
     cc_hash, cc_path = regular(output, output / "cc-before").decode().split()
     check(cc_path == cold["compiler_path"], "independent compiler path mismatch")
     sources = {}
-    for stem in ("parser", "scanner"):
+    for stem in stems:
         deps = regular(output, output / (stem + ".d")).decode().replace("\\\n", " ").split(":", 1)[1]
         for rel in deps.split():
             check(not Path(rel).is_absolute(), "absolute compiler dependency")
@@ -315,6 +342,79 @@ def observe_scanner_only(upstream, root, role_revision, name, cold, image, cpu, 
     )
 
 
+def observe_pinned_generator(upstream, root, role_revision, name, cold, image, cpu, workspace):
+    lock, patches, identity = role_recipe(root, role_revision, name)
+    version = pinned_generator(lock)
+    check(bool(version), "not a pinned-generator recipe")
+    for key, value in lock.items():
+        check(cold["language" if key == "language" else "grammar_" + key] == value, "role lock mismatch")
+    check(cold["grammar_patch_identity"] == identity, "role patch identity mismatch")
+    commit, subdir = lock["commit"], lock["subdir"]
+    tree = git(upstream, "rev-parse", commit + "^{tree}").decode().strip()
+    src = workspace / "source"
+    src.mkdir()
+    parent = Path(subdir).parent
+    prefix = "" if str(parent) == "." else str(parent) + "/"
+    for rel in (prefix + "grammar.js", prefix + "package.json", prefix + "tree-sitter.json"):
+        file = src / rel
+        file.parent.mkdir(exist_ok=True, parents=True)
+        file.write_bytes(git(upstream, "show", commit + ":" + rel))
+    # Copy existing regular files under subdir (e.g. headers or scanner.c).
+    for row in git(upstream, "ls-tree", "-r", "-z", commit, "--", subdir).split(b"\0"):
+        if not row:
+            continue
+        meta, rel = row.split(b"\t", 1)
+        mode, kind, _ = meta.split()
+        rel = rel.decode()
+        check(kind == b"blob" and mode in (b"100644", b"100755"), "grammar source is not an ordinary file")
+        check(not Path(rel).is_absolute() and ".." not in Path(rel).parts, "invalid grammar source path")
+        file = src / rel
+        file.parent.mkdir(exist_ok=True, parents=True)
+        file.write_bytes(git(upstream, "show", commit + ":" + rel))
+    for _, blob in patches:
+        files = subprocess.check_output(["git", "apply", "--numstat", "-z", "-"], input=blob, cwd=src)
+        allowed = {prefix + "grammar.js", subdir + "/scanner.c"}
+        changed = [row.split(b"\t", 2)[-1].decode() for row in files.split(b"\0") if row]
+        check(
+            changed
+            and set(changed) <= allowed
+            and not re.search(
+                rb"^(old mode|new mode|new file mode|deleted file mode|rename |copy )", blob, re.M
+            ),
+            "patch exceeds supported source recipe",
+        )
+        subprocess.run(
+            ["git", "apply", "--whitespace=nowarn", "-"],
+            cwd=src,
+            input=blob,
+            check=True,
+            env={**os.environ, "GIT_CEILING_DIRECTORIES": str(workspace)},
+        )
+    cli = f"/opt/tree-sitter-cli/{version}/bin/tree-sitter"
+    workdir = "/grammar" if str(parent) == "." else "/grammar/" + str(parent)
+    isolated(
+        image,
+        cpu,
+        [(src, "/grammar", False)],
+        workdir,
+        [cli, "generate"],
+    )
+    stems = ("parser", "scanner") if (src / subdir / "scanner.c").is_file() else ("parser",)
+    compiled = compile_bound(src, subdir, cold, image, cpu, workspace, stems=stems)
+    return dict(
+        schema="w5-parent-source-replay-v1",
+        recipe="pinned-generator",
+        role_revision=role_revision,
+        locked=lock,
+        patch_identity=identity,
+        patches=[dict(file=n, sha256=sha(b)) for n, b in patches],
+        tree=tree,
+        generator_version=version,
+        image=image,
+        **compiled,
+    )
+
+
 def prepare(root, revision, base, trusted_revision, name, cold, image, cpu):
     pin = json.loads(git(base, "show", trusted_revision + ":" + PIN))
     for name_on_disk in ("w5_source_replay.py", "editor_latency_gate.py", "w5_private_oracle.py"):
@@ -331,6 +431,8 @@ def prepare(root, revision, base, trusted_revision, name, cold, image, cpu):
         git(upstream, "fetch", "--quiet", "--depth=1", lock["repo"], lock["commit"])
         if scanner_only(lock):
             return observe_scanner_only(upstream, root, revision, name, cold, image, cpu, directory)
+        if pinned_generator(lock):
+            return observe_pinned_generator(upstream, root, revision, name, cold, image, cpu, directory)
         package_lock = json.loads(git(upstream, "show", lock["commit"] + ":package-lock.json"))
         js_url = package_lock["packages"]["node_modules/tree-sitter-javascript"]["resolved"]
         check(

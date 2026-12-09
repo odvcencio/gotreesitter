@@ -774,7 +774,7 @@ func (p *Parser) summarizeKids(self *rec, meta *recMeta, kids []Handle) {
 		c0, c1 := kids[0], kids[1]
 		if c0&1 == 0 && c1&1 == 0 {
 			r0, r1 := p.rec(c0), p.rec(c1)
-			self.flags &^= heapHasExternalTokens | heapDependsOnColumn | heapExternalStateChange
+			self.flags &^= heapHasExternalTokens | heapDependsOnColumn | heapExternalStateChange | heapRepeatSpineAlias
 			if p.ext.active {
 				if r0.flags&heapDependsOnColumn != 0 || (r0.size.row == 0 && r1.flags&heapDependsOnColumn != 0) {
 					self.flags |= heapDependsOnColumn
@@ -855,6 +855,9 @@ func (p *Parser) summarizeKids(self *rec, meta *recMeta, kids []Handle) {
 			self.flags |= (r0.flags & heapFragileLeft) | (r1.flags & heapFragileRight)
 			self.repeatDepth = 0
 			if self.flags&(heapVisible|heapNamed) == 0 && r0.symbol == self.symbol {
+				if r0.repeatDepth > 0 && r0.flags&heapRepeatSpineAlias != 0 {
+					self.flags |= heapRepeatSpineAlias
+				}
 				d1, d2 := uint32(r0.repeatDepth), uint32(r1.repeatDepth)
 				if p.ext.active {
 					if r0.childCount == 0 && r0.flags&heapHasExternalTokens != 0 {
@@ -875,7 +878,7 @@ func (p *Parser) summarizeKids(self *rec, meta *recMeta, kids []Handle) {
 	}
 	self.namedChildCount, self.visibleChildCount, self.errorCost = 0, 0, 0
 	self.repeatDepth, self.visibleDescendantCount, self.dynamicPrecedence = 0, 0, 0
-	self.flags &^= heapHasExternalTokens | heapDependsOnColumn | heapExternalStateChange
+	self.flags &^= heapHasExternalTokens | heapDependsOnColumn | heapExternalStateChange | heapRepeatSpineAlias
 	structural := 0
 	var lookaheadEnd uint32
 	var firstRec, lastRec *rec
@@ -997,6 +1000,9 @@ func (p *Parser) summarizeKids(self *rec, meta *recMeta, kids []Handle) {
 			self.flags |= lastRec.flags & heapFragileRight
 		}
 		if len(kids) >= 2 && self.flags&(heapVisible|heapNamed) == 0 && firstSym == self.symbol {
+			if (len(alias) > 0 && p.t.hasNonZeroAlias(meta.productionID)) || (firstRec != nil && firstRec.repeatDepth > 0 && firstRec.flags&heapRepeatSpineAlias != 0) {
+				self.flags |= heapRepeatSpineAlias
+			}
 			var d1, d2 uint32
 			if firstRec != nil {
 				if p.ext.active && firstRec.childCount == 0 && firstRec.flags&heapHasExternalTokens != 0 {
@@ -1106,22 +1112,30 @@ func (p *Parser) removeTrailingExtras(self []Handle, dest []Handle) ([]Handle, [
 
 // C/subtree.c:293 ts_subtree_compress (ref counts taken as 1).
 func (p *Parser) compress(tree Handle, count uint32, stack *[]Handle) bool {
+	zeroHasSymChild, _, _ := p.compressCount(tree, count, stack)
+	return zeroHasSymChild
+}
+
+func (p *Parser) compressCount(tree Handle, count uint32, stack *[]Handle) (zeroHasSymChild bool, rotated uint32, aliasBlocked bool) {
 	if tree&1 != 0 || count == 0 {
-		return false
+		return false, 0, false
 	}
 	tr := p.rec(tree)
 	if !p.fresh && tr.flags&heapNew == 0 {
-		return false
+		return false, 0, false
+	}
+	if p.t.hasNonZeroAlias(p.recMeta(tree).productionID) {
+		return false, 0, true
 	}
 	hasMulti := p.multi != nil
 	if hasMulti {
 		if _, twice := p.multi[tree]; twice {
 			p.balanceRefusals++
-			return false
+			return false, 0, false
 		}
 	}
 	if tr.childCount < 2 {
-		return false
+		return false, 0, false
 	}
 	initial := len(*stack)
 	sym := tr.symbol
@@ -1133,6 +1147,10 @@ func (p *Parser) compress(tree Handle, count uint32, stack *[]Handle) bool {
 		}
 		cr := p.rec(child)
 		if cr.childCount < 2 || (!p.fresh && cr.flags&heapNew == 0) {
+			break
+		}
+		if p.t.hasNonZeroAlias(p.recMeta(child).productionID) {
+			aliasBlocked = true
 			break
 		}
 		if hasMulti {
@@ -1153,6 +1171,10 @@ func (p *Parser) compress(tree Handle, count uint32, stack *[]Handle) bool {
 		if gr.childCount < 2 || (!p.fresh && gr.flags&heapNew == 0) {
 			break
 		}
+		if p.t.hasNonZeroAlias(p.recMeta(grand).productionID) {
+			aliasBlocked = true
+			break
+		}
 		if hasMulti {
 			if _, twice := p.multi[grand]; twice {
 				p.balanceRefusals++
@@ -1171,8 +1193,8 @@ func (p *Parser) compress(tree Handle, count uint32, stack *[]Handle) bool {
 		}
 		*stack = append(*stack, tree)
 		tree, tr, tk = grand, gr, gk
+		rotated++
 	}
-	zeroHasSymChild := false
 	child, cr, ck := tree, tr, tk
 	for len(*stack) > initial {
 		top := (*stack)[len(*stack)-1]
@@ -1222,7 +1244,7 @@ func (p *Parser) compress(tree Handle, count uint32, stack *[]Handle) bool {
 			child, cr, ck = top, trTop, tkTop
 		}
 	}
-	return zeroHasSymChild
+	return zeroHasSymChild, rotated, aliasBlocked
 }
 
 // shared is C's ref_count > 1 for the balance: a record that this parse did
@@ -1664,7 +1686,7 @@ func (p *Parser) balance() bool {
 				k := p.kidSpan(r.childrenStart, r.childCount)
 				var r1, r2 *rec
 				compressed := false
-				if r.repeatDepth > 0 {
+				if r.repeatDepth > 0 && r.flags&heapRepeatSpineAlias == 0 {
 					c1, c2 := k[0], k[len(k)-1]
 					var d1, d2 uint32
 					if c1&1 == 0 {
@@ -1686,13 +1708,14 @@ func (p *Parser) balance() bool {
 					if d1 > d2 {
 						compressed = true
 						for i := (d1 - d2) / 2; i > 0; i /= 2 {
-							if p.compress(tree, i, &tmp) {
+							zero, rotated, aliasBlocked := p.compressCount(tree, i, &tmp)
+							if zero {
 								zeroHasSymChild = true
 								anyZero = true
 							}
 							p.compressions++
-							if ledActive { // C/parser.c:1952, scaled by the compression size
-								ops := int(i >> 4)
+							if ledActive { // C/parser.c:1952, scaled by the compression work performed
+								ops := int(rotated >> 4)
 								if ops == 0 {
 									ops = 1
 								}
@@ -1700,10 +1723,13 @@ func (p *Parser) balance() bool {
 									return false
 								}
 							}
+							if rotated == 0 || aliasBlocked {
+								break
+							}
 						}
 					}
 				}
-				if !compressed && r.repeatDepth > 0 && len(k) == 2 {
+				if !compressed && r.repeatDepth > 0 && len(k) == 2 && r.flags&heapRepeatSpineAlias == 0 {
 					if r1 != nil && (zeroHasSymChild || r1.repeatDepth > 0) && r1.symbol == sym && r1.childCount >= 2 && (p.fresh || r1.flags&heapNew != 0) {
 						if len(stack) == cap(stack) {
 							stack = grow(&p.led, stack, 1)
@@ -1760,21 +1786,24 @@ func (p *Parser) balance() bool {
 		tree := stack[len(stack)-1]
 		r := p.rec(tree)
 		k := p.kidSpan(r.childrenStart, r.childCount)
-		if r.repeatDepth > 0 {
+		if r.repeatDepth > 0 && r.flags&heapRepeatSpineAlias == 0 {
 			c1, c2 := k[0], k[len(k)-1]
 			delta := int64(p.repeatDepth(c1)) - int64(p.repeatDepth(c2))
 			if delta > 0 {
 				for i := uint32(delta) / 2; i > 0; i /= 2 {
-					p.compress(tree, i, &tmp)
+					_, rotated, aliasBlocked := p.compressCount(tree, i, &tmp)
 					p.compressions++
-					if p.led.Active() || p.progress != nil { // C/parser.c:1952, scaled by the compression size
-						ops := int(i >> 4)
+					if p.led.Active() || p.progress != nil { // C/parser.c:1952, scaled by the compression work performed
+						ops := int(rotated >> 4)
 						if ops == 0 {
 							ops = 1
 						}
 						if !p.checkProgress(ops) {
 							return false
 						}
+					}
+					if rotated == 0 || aliasBlocked {
+						break
 					}
 				}
 			}

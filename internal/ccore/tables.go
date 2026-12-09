@@ -50,8 +50,14 @@ const (
 type ActionEntry struct {
 	Reusable bool
 	fastKind uint8
-	Actions  []Action
-	first    Action
+	// OrigFirstIsShift and OrigFirstShiftState keep the first action of an
+	// entry that prepareActions reordered, for Goto. They are exported so a
+	// prepared table keeps them through a JSON round trip; a table that was
+	// not reordered (every C table) leaves them out of the JSON.
+	OrigFirstIsShift    bool   `json:",omitempty"`
+	OrigFirstShiftState uint32 `json:",omitempty"`
+	Actions             []Action
+	first               Action
 }
 
 // LexMode is C's TSLexerMode. Index is the DFA start state the lex walk
@@ -117,6 +123,7 @@ type Tables struct {
 
 	// Precomputed compact views built by Prepare/BuildAscii (json:"-").
 	extraNonterminals  []bool      `json:"-"` // nonterminal symbols reduced with Action.Extra (grammargen extra chains)
+	prodHasAlias       []bool      `json:"-"` // productionID has at least one non-zero symbol in Alias[productionID]
 	versionCap         int         `json:"-"` // max live GLR versions in condense (C maxVersionCount=6; wider only for grammargen multi-shift entries)
 	flatTable          []uint16    `json:"-"` // flat [state*flatCols+sym] when StateCount*cols <= flatTableMaxEntries
 	flatStates         uint32      `json:"-"`
@@ -176,9 +183,66 @@ func (t *Tables) Prepare() {
 
 func (t *Tables) prepareActions() {
 	var extraNT []bool
+	var prodHasAlias []bool
+	for pid := 1; pid < len(t.Alias); pid++ {
+		for _, sym := range t.Alias[pid] {
+			if sym != 0 {
+				if len(prodHasAlias) == 0 {
+					prodHasAlias = make([]bool, len(t.Alias))
+				}
+				prodHasAlias[pid] = true
+				break
+			}
+		}
+	}
+	t.prodHasAlias = prodHasAlias
 	maxEntryShifts := 0
 	for i := range t.Actions {
 		e := &t.Actions[i]
+		// C's action loop executes reductions before shifts so the shift
+		// keeps the earlier GLR version and wins select_earlier ties.
+		// grammargen blobs without CCompatibleParseActions can emit shifts
+		// before reductions; stably move shifts to the end of multi-action
+		// shift/reduce entries without touching entries that contain Accept or
+		// Recover (a no-op for all C-imported tables).
+		if len(e.Actions) > 1 {
+			shiftCount := 0
+			needsOrder := false
+			onlyShiftReduce := true
+			for j := range e.Actions {
+				switch e.Actions[j].Type {
+				case ActionShift:
+					shiftCount++
+				case ActionReduce:
+					if shiftCount > 0 {
+						needsOrder = true
+					}
+				default:
+					onlyShiftReduce = false
+				}
+			}
+			// Only move a single shift after reductions. Moving multiple
+			// shifts to the end puts earlier shifts behind competing GLR
+			// reductions where they can be dropped if reductions exhaust the
+			// parser's fork budget.
+			if onlyShiftReduce && needsOrder && shiftCount == 1 {
+				if e.Actions[0].Type == ActionShift {
+					e.OrigFirstIsShift = true
+					e.OrigFirstShiftState = e.Actions[0].State
+				}
+				for j := 1; j < len(e.Actions); j++ {
+					if e.Actions[j].Type != ActionShift {
+						a := e.Actions[j]
+						k := j
+						for k > 0 && e.Actions[k-1].Type == ActionShift {
+							e.Actions[k] = e.Actions[k-1]
+							k--
+						}
+						e.Actions[k] = a
+					}
+				}
+			}
+		}
 		e.first = Action{}
 		shifts := 0
 		for j := range e.Actions {
@@ -247,6 +311,10 @@ func (t *Tables) maxVersions() int {
 		return t.versionCap
 	}
 	return maxVersionCount
+}
+
+func (t *Tables) hasNonZeroAlias(productionID uint16) bool {
+	return t != nil && int(productionID) < len(t.prodHasAlias) && t.prodHasAlias[productionID]
 }
 
 const flatTableMaxEntries = 393216 // 768 KiB cap per language
@@ -688,6 +756,9 @@ func (t *Tables) Goto(state uint32, sym Symbol) uint32 {
 	}
 	if int(raw) < len(t.Actions) {
 		entry := &t.Actions[raw]
+		if entry.OrigFirstIsShift {
+			return entry.OrigFirstShiftState
+		}
 		if len(entry.Actions) > 0 && entry.Actions[0].Type == ActionShift {
 			return entry.Actions[0].State
 		}

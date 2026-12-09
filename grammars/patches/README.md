@@ -67,6 +67,16 @@ pinned in `../languages.lock`. The YAML Go DSL and Go scanner contain the same
 behavior. Keep the C oracle patch until the pinned upstream revision includes
 the correction.
 
+`tree-sitter-go-method-type-parameters.patch` adds an optional
+`type_parameters` field (`$.type_parameter_list`) and the
+`[$.type_parameter_declaration, $._simple_type]` conflict entry to
+`method_declaration`, matching `tree-sitter/tree-sitter-go#198` on top of the
+Go commit pinned in `../languages.lock`. The owned Go DSL
+(`grammargen/go_grammar.go`, `applyGoMethodTypeParameters`) contains the same
+overlay, and the C oracle regenerates `src/parser.c` with `tree-sitter 0.27.1`
+so both sides match `TableBuilderTreeSitter`. Keep the C oracle patch until the
+pinned upstream Go commit includes `type_parameters` on `method_declaration`.
+
 `tree-sitter-make-function-variables.patch` accepts bare variable references
 whose names also name builtin functions, such as `$(file)`, `${dir}` and
 `$(foreach file,files,$(file))`. It aliases the existing function-name tokens
