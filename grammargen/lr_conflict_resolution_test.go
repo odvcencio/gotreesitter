@@ -3520,6 +3520,11 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 		// splice is affected. Every other dot keeps the wrapper's -1, and
 		// there the reduce of short still wins, as the tree-sitter builder
 		// decides.
+		//
+		// The item at such a dot has no precedence, whatever the wrapper
+		// says: a reduce with a positive precedence wins against it, and
+		// neither a positive wrapper nor a precedence in the closure of
+		// entry makes the parser shift.
 		type inlineRule struct {
 			name string
 			body func() *Rule
@@ -3531,9 +3536,19 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 			"pqexx": "(source_file (long (entry (entry (entry)))))",
 		}
 		shortTree := map[string]string{"pqe": "(source_file (short))"}
+		tailTerminal := inlineRule{"_tail", func() *Rule { return Seq(Str("q"), Str("e")) }}
+		shortPrec1 := func() *Rule { return PrecRight(1, Seq(Str("p"), Str("q"))) }
 		for _, tc := range []struct {
-			name    string
-			long    func() *Rule
+			name string
+			// short replaces the default short = prec.right(0, seq("p", "q")).
+			short func() *Rule
+			long  func() *Rule
+			// wrapper is the precedence of the wrapper of long; 0 means -1.
+			wrapper int
+			// entry replaces the default entry = choice("e", seq(entry, "x")).
+			entry func() *Rule
+			// noEntry leaves entry out: no rule refers to it.
+			noEntry bool
 			inlines []inlineRule
 			// gaps gives the wanted spliceGaps of each production of long,
 			// keyed by the names of its right-hand side.
@@ -3651,19 +3666,79 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 				gaps:  map[string][]bool{"p q entry": {false, false, true}},
 				trees: longTrees,
 			},
+			{
+				// The reduce of short has 1 and the item long -> p q . entry
+				// has none, so the reduce wins. The 2 of entry -> entry "x"
+				// belongs to an item with the dot at zero, which the
+				// tree-sitter builder does not compare.
+				name:  "reduce_outranks_gap_despite_closure_precedence",
+				short: shortPrec1,
+				long:  func() *Rule { return Prec(-1, Seq(Str("p"), Sym("_tail"))) },
+				entry: func() *Rule {
+					return Choice(Str("e"), Prec(2, Seq(Sym("entry"), Str("x"))))
+				},
+				inlines: []inlineRule{tail},
+				gaps:    map[string][]bool{"p q entry": {false, false, true}},
+				trees:   shortTree,
+			},
+			{
+				// The step after the gap is a terminal, so no closure item
+				// takes part: the shift has the precedence of the gap alone.
+				name:    "terminal_after_gap",
+				long:    func() *Rule { return Prec(-1, Seq(Str("p"), Sym("_tail"))) },
+				noEntry: true,
+				inlines: []inlineRule{tailTerminal},
+				gaps:    map[string][]bool{"p q e": {false, false, true}},
+				trees:   map[string]string{"pqe": "(source_file (long))"},
+			},
+			{
+				// A positive wrapper does not reach the gap either: the
+				// reduce of short (1) wins against none.
+				name:    "positive_wrapper",
+				short:   shortPrec1,
+				long:    func() *Rule { return Prec(5, Seq(Str("p"), Sym("_tail"))) },
+				wrapper: 5,
+				inlines: []inlineRule{tail},
+				gaps:    map[string][]bool{"p q entry": {false, false, true}},
+				trees:   shortTree,
+			},
+			{
+				name:    "positive_wrapper_terminal_after_gap",
+				short:   shortPrec1,
+				long:    func() *Rule { return Prec(5, Seq(Str("p"), Sym("_tail"))) },
+				wrapper: 5,
+				noEntry: true,
+				inlines: []inlineRule{tailTerminal},
+				gaps:    map[string][]bool{"p q e": {false, false, true}},
+				trees:   shortTree,
+			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
+				wrapper := tc.wrapper
+				if wrapper == 0 {
+					wrapper = -1
+				}
 				build := func() *Grammar {
 					g := NewGrammar("inlined_rule_under_whole_rule_prec")
 					g.Define("source_file", Choice(Seq(Sym("short"), Str("e")), Sym("long")))
-					g.Define("short", PrecRight(0, Seq(Str("p"), Str("q"))))
+					if tc.short != nil {
+						g.Define("short", tc.short())
+					} else {
+						g.Define("short", PrecRight(0, Seq(Str("p"), Str("q"))))
+					}
 					g.Define("long", tc.long())
 					var names []string
 					for _, in := range tc.inlines {
 						g.Define(in.name, in.body())
 						names = append(names, in.name)
 					}
-					g.Define("entry", Choice(Str("e"), Seq(Sym("entry"), Str("x"))))
+					switch {
+					case tc.noEntry:
+					case tc.entry != nil:
+						g.Define("entry", tc.entry())
+					default:
+						g.Define("entry", Choice(Str("e"), Seq(Sym("entry"), Str("x"))))
+					}
 					g.SetInline(names...)
 					return g
 				}
@@ -3690,9 +3765,9 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 					if !reflect.DeepEqual(prod.spliceGaps, want) {
 						t.Fatalf("long -> %s: spliceGaps = %v, want %v", rhs, prod.spliceGaps, want)
 					}
-					if prod.Prec != -1 || prod.PrecInline {
+					if prod.Prec != wrapper || prod.PrecInline {
 						if rhs != "z z" {
-							t.Fatalf("long -> %s = %+v, want Prec -1 from the whole-rule wrapper and not PrecInline", rhs, prod)
+							t.Fatalf("long -> %s = %+v, want Prec %d from the whole-rule wrapper and not PrecInline", rhs, prod, wrapper)
 						}
 					}
 				}
@@ -3871,7 +3946,7 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 		})
 	})
 
-	t.Run("splice_gap_marks_only_its_dot", func(t *testing.T) {
+	t.Run("item_at_a_splice_gap_has_no_precedence", func(t *testing.T) {
 		// A gap counts only where it is and only when the production has a
 		// precedence to lose: no precedence compares as integer 0.
 		prod := Production{LHS: 2, RHS: []int{0, 0, 0}, Prec: -1, HasExplicitPrec: true, spliceGaps: []bool{false, false, true}}
@@ -3891,20 +3966,29 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 			t.Fatal("a production without a precedence has no gap")
 		}
 
-		contributorAt := func(dot int) lrShiftContributor {
+		contributorAt := func(prod *Production, dot int) lrShiftContributor {
 			var act lrAction
 			act.kind = lrShift
-			act.addConflictContributorFromProduction(&prod, dot)
+			act.addConflictContributorFromProduction(prod, dot)
 			if len(act.conflictContributors) != 1 {
 				t.Fatalf("contributors = %d, want 1", len(act.conflictContributors))
 			}
 			return act.conflictContributors[0]
 		}
-		if contributorAt(1).precInline {
-			t.Fatal("contributor at dot 1 is marked; the step before it is not spliced")
+		left := prod
+		left.Assoc = AssocLeft
+		if got, want := contributorAt(&left, 1), (lrShiftContributor{lhsSym: 2, prec: -1, hasPrec: true, assoc: AssocLeft}); got != want {
+			t.Fatalf("contributor at dot 1 = %+v, want %+v: the step before it is not spliced", got, want)
 		}
-		if !contributorAt(2).precInline {
-			t.Fatal("contributor at dot 2 is not marked; the step before it kept its own precedence")
+		if got, want := contributorAt(&left, 2), (lrShiftContributor{lhsSym: 2}); got != want {
+			t.Fatalf("contributor at dot 2 = %+v, want %+v: the spliced step before it has no precedence", got, want)
+		}
+		// One step of a PrecInline production has a precedence of its own,
+		// and it may be the spliced one: the scalar stays, marked as unknown.
+		inline := left
+		inline.PrecInline = true
+		if got, want := contributorAt(&inline, 2), (lrShiftContributor{lhsSym: 2, prec: -1, hasPrec: true, precInline: true, assoc: AssocLeft}); got != want {
+			t.Fatalf("contributor of a PrecInline production at dot 2 = %+v, want %+v", got, want)
 		}
 	})
 

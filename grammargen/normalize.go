@@ -4650,6 +4650,22 @@ func (p *Production) inlineSpliceGapAt(dot int) bool {
 	return dot > 0 && dot < len(p.spliceGaps) && p.spliceGaps[dot]
 }
 
+// precedenceAtDot returns the precedence and the associativity of the item of
+// p with the dot at position dot: what the tree-sitter builder reads from the
+// step before the dot (internal/tablebuild/item.go, precedence). They are
+// those of p, except at a splice gap. There the step before the dot is a
+// spliced step that is not the last of its splice, and it has no precedence
+// of its own, so the item has none (internal/tablebuild/inlines.go:135-158).
+// A production with PrecInline keeps its scalar: one of its steps has a
+// precedence of its own, which may be the spliced one, and
+// advancedPrecedenceAppliesAtConflict already treats that scalar as unknown.
+func (p *Production) precedenceAtDot(dot int) (prec int, hasPrec, precIsNamed bool, assoc Assoc) {
+	if !p.PrecInline && p.inlineSpliceGapAt(dot) {
+		return 0, false, false, AssocNone
+	}
+	return p.Prec, p.HasExplicitPrec, p.PrecIsNamed, p.Assoc
+}
+
 // mergeSpliceGaps returns the positions that are a gap in a or in b, in a new
 // slice: a production that stands for several duplicates has a gap wherever
 // one of them does.

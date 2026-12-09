@@ -207,8 +207,7 @@ type lrShiftContributor struct {
 	hasPrec     bool
 	precIsNamed bool
 	// precInline reports that prec is not known to be the precedence at the
-	// item's dot: Production.PrecInline of the contributing item, or an
-	// inline splice gap at the dot (Production.inlineSpliceGapAt).
+	// item's dot: Production.PrecInline of the contributing item.
 	precInline bool
 	assoc      Assoc
 }
@@ -308,15 +307,17 @@ func (a *lrAction) addConflictContributorWithNamed(lhs, prec int, hasPrec, precI
 }
 
 // addConflictContributorFromProduction records the advanced item of prod with
-// the dot at position dot (dot > 0) as a conflict contributor.
+// the dot at position dot (dot > 0) as a conflict contributor, with the
+// precedence of that item (Production.precedenceAtDot).
 func (a *lrAction) addConflictContributorFromProduction(prod *Production, dot int) {
+	prec, hasPrec, precIsNamed, assoc := prod.precedenceAtDot(dot)
 	a.addConflictContributorEntry(lrShiftContributor{
 		lhsSym:      prod.LHS,
-		prec:        prod.Prec,
-		hasPrec:     prod.HasExplicitPrec,
-		precIsNamed: prod.PrecIsNamed,
-		precInline:  prod.PrecInline || prod.inlineSpliceGapAt(dot),
-		assoc:       prod.Assoc,
+		prec:        prec,
+		hasPrec:     hasPrec,
+		precIsNamed: precIsNamed,
+		precInline:  prod.PrecInline,
+		assoc:       assoc,
 	})
 }
 
@@ -731,11 +732,12 @@ func buildLRTablesInternal(bgCtx context.Context, ng *NormalizedGrammar, trackPr
 					// against the enclosing reduce (e.g. sizeof_expression prec=13).
 					// The enclosing kernel item's precedence is propagated afterward
 					// by propagateEntryShiftMetadata.
-					shiftPrec := prod.Prec
-					shiftAssoc := prod.Assoc
-					shiftPrecIsNamed := prod.PrecIsNamed
+					// An advanced item takes the precedence at its dot, which
+					// is none at an inline splice gap.
+					shiftPrec, shiftHasPrec, shiftPrecIsNamed, shiftAssoc := prod.precedenceAtDot(int(ce.dot))
 					if ce.dot == 0 {
 						shiftPrec = 0
+						shiftHasPrec = prod.HasExplicitPrec
 						shiftPrecIsNamed = false
 						shiftAssoc = AssocNone
 					}
@@ -744,7 +746,7 @@ func buildLRTablesInternal(bgCtx context.Context, ng *NormalizedGrammar, trackPr
 						kind:                      lrShift,
 						state:                     targetState,
 						prec:                      shiftPrec,
-						hasPrec:                   prod.HasExplicitPrec,
+						hasPrec:                   shiftHasPrec,
 						precIsNamed:               shiftPrecIsNamed,
 						assoc:                     shiftAssoc,
 						lhsSym:                    prod.LHS,
@@ -834,13 +836,16 @@ func propagateEntryShiftMetadata(tables *LRTables, itemSets []lrItemSet, ctx *lr
 						}
 						continue
 					}
+					// The enclosing item gives the precedence at its dot,
+					// which is none at an inline splice gap.
+					entryPrec, entryHasPrec, entryPrecIsNamed, entryAssoc := prod.precedenceAtDot(int(ce.dot))
 					action := lrAction{
 						kind:          lrShift,
 						state:         act.state,
-						prec:          prod.Prec,
-						hasPrec:       prod.HasExplicitPrec,
-						precIsNamed:   prod.PrecIsNamed,
-						assoc:         prod.Assoc,
+						prec:          entryPrec,
+						hasPrec:       entryHasPrec,
+						precIsNamed:   entryPrecIsNamed,
+						assoc:         entryAssoc,
 						lhsSym:        prod.LHS,
 						isExtra:       prod.IsExtra,
 						repeat:        act.repeat,
