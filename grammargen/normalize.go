@@ -4491,13 +4491,14 @@ func addRuleSymbol(r *Rule, st *symbolTable, rhs *[]int) {
 // ID). Reassigns production IDs to be contiguous.
 func deduplicateProductions(prods []Production) []Production {
 	type prodKey struct {
-		lhs    int
-		rhs    string // fmt.Sprint of RHS slice
-		prec   int
-		assoc  Assoc
-		dynP   int
-		fields string
-		alias  string
+		lhs         int
+		rhs         string // fmt.Sprint of RHS slice
+		prec        int
+		precIsNamed bool
+		assoc       Assoc
+		dynP        int
+		fields      string
+		alias       string
 	}
 
 	seen := make(map[prodKey]bool, len(prods))
@@ -4505,13 +4506,14 @@ func deduplicateProductions(prods []Production) []Production {
 
 	for _, p := range prods {
 		k := prodKey{
-			lhs:    p.LHS,
-			rhs:    fmt.Sprint(p.RHS),
-			prec:   p.Prec,
-			assoc:  p.Assoc,
-			dynP:   p.DynPrec,
-			fields: fmt.Sprint(p.Fields),
-			alias:  fmt.Sprint(p.Aliases),
+			lhs:         p.LHS,
+			rhs:         fmt.Sprint(p.RHS),
+			prec:        p.Prec,
+			precIsNamed: p.PrecIsNamed,
+			assoc:       p.Assoc,
+			dynP:        p.DynPrec,
+			fields:      fmt.Sprint(p.Fields),
+			alias:       fmt.Sprint(p.Aliases),
 		}
 		if seen[k] {
 			continue

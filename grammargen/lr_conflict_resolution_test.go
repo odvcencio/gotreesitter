@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/odvcencio/gotreesitter"
@@ -3360,11 +3361,54 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 	t.Run("named_prec_reduce_vs_negative_advanced_shift_uses_assoc", func(t *testing.T) {
 		g := NewGrammar("named_vs_negative_advanced_shift")
 		g.Precedences = [][]PrecEntry{{{IsSymbol: false, Name: "pick"}}}
-		g.Define("source_file", Repeat(Sym("item")))
+		g.Define("source_file", Repeat(Choice(Sym("item"), Str("e"))))
 		g.Define("item", Choice(Sym("short"), Sym("long")))
 		g.Define("short", PrecRightNamed("pick", Seq(Str("p"), Str("q"))))
 		g.Define("long", Prec(-1, Seq(Str("p"), Str("q"), Sym("entry"))))
 		g.Define("entry", Choice(Str("e"), Seq(Sym("entry"), Str("x"))))
+
+		legacyLang, err := GenerateLanguage(g)
+		if err != nil {
+			t.Fatalf("GenerateLanguage(legacy): %v", err)
+		}
+		g.TableBuilder = TableBuilderTreeSitter
+		tsLang, err := GenerateLanguage(g)
+		if err != nil {
+			t.Fatalf("GenerateLanguage(tree-sitter): %v", err)
+		}
+
+		for _, src := range []string{"pqe", "pqex"} {
+			legacyTree, err := gotreesitter.NewParser(legacyLang).Parse([]byte(src))
+			if err != nil {
+				t.Fatalf("legacy Parse(%q): %v", src, err)
+			}
+			tsTree, err := gotreesitter.NewParser(tsLang).Parse([]byte(src))
+			if err != nil {
+				t.Fatalf("ts Parse(%q): %v", src, err)
+			}
+			got := legacyTree.RootNode().SExpr(legacyLang)
+			want := tsTree.RootNode().SExpr(tsLang)
+			if legacyTree.RootNode().HasError() || got != want {
+				t.Fatalf("Parse(%q) legacy=%s want=%s", src, got, want)
+			}
+			if !strings.Contains(got, "(long ") {
+				t.Fatalf("Parse(%q) = %s, want conflict resolved to (long ...)", src, got)
+			}
+			legacyTree.Release()
+			tsTree.Release()
+		}
+	})
+
+	t.Run("deduplicate_preserves_mixed_named_and_integer_prec_shift_alternatives", func(t *testing.T) {
+		g := NewGrammar("dedup_mixed_prec_kind")
+		g.Precedences = [][]PrecEntry{{{IsSymbol: false, Name: "pick"}}}
+		g.Define("source_file", Choice(Seq(Sym("short"), Str("e")), Sym("long")))
+		g.Define("short", PrecRight(1, Seq(Str("p"), Str("q"))))
+		g.Define("long", Choice(
+			Prec(0, Seq(Str("p"), Str("q"), Sym("entry"))),
+			PrecNamed("pick", Seq(Str("p"), Str("q"), Sym("entry"))),
+		))
+		g.Define("entry", Choice(Str("e"), Prec(2, Seq(Sym("entry"), Str("x")))))
 
 		legacyLang, err := GenerateLanguage(g)
 		if err != nil {
