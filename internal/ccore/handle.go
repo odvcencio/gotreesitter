@@ -72,11 +72,15 @@ const (
 	heapDependsOnColumn
 	heapMissing
 	heapKeyword
+	// heapExternalStateChange is 1<<10 (scanner.go).
+	// heapRepeatSpineAlias marks a repeatDepth > 0 subtree whose same-symbol
+	// recursive left spine carries a non-zero AliasSequence (grammargen
+	// left-recursive aliased repeats; always 0 for C tables).
+	heapRepeatSpineAlias uint16 = 1 << 11
 )
 
 // Flags of the store, in the same word (see store.go): the record was
 // allocated by the parse that is running; the publication walk has seen it.
-// heapExternalStateChange is 1<<10 (scanner.go).
 const (
 	heapNew  uint16 = 1 << 14
 	heapMark uint16 = 1 << 15
