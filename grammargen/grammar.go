@@ -36,12 +36,14 @@ type Rule struct {
 	Named    bool    // for alias: whether the alias is a named node
 
 	// inlineSplice is non-zero on every node of a rule body that SetInline
-	// expansion put in place of a reference. The nodes of one substitution
-	// share one id, and a nested substitution takes the id of the outermost
-	// one. A pass that copies such a body must keep the copies apart (see
-	// reinstanceInlineSplices and inlinePassthroughRefsCtxSeen).
-	// Production.spliceGaps is computed from it.
+	// expansion put in place of a reference: the id of that substitution. A
+	// node of a nested substitution keeps the id of its own, innermost,
+	// substitution. inlineCopy tells apart the copies that a later pass
+	// makes of one spliced body (reinstanceInlineSplices,
+	// inlinePassthroughRefsCtxSeen). Production.spliceGaps is computed from
+	// both.
 	inlineSplice int
+	inlineCopy   int
 }
 
 // TestCase is an embedded grammar test case.

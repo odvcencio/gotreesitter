@@ -3607,6 +3607,50 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 				gaps:    map[string][]bool{"p q entry": nil},
 				trees:   shortTree,
 			},
+			{
+				// The wrapper is part of the inlined body. It is the own
+				// precedence of every step of that body, so no dot loses it.
+				name: "wrapper_inside_inline_body",
+				long: func() *Rule { return Sym("_body") },
+				inlines: []inlineRule{
+					{"_body", func() *Rule { return Prec(-1, Seq(Str("p"), Str("q"), Sym("entry"))) }},
+				},
+				gaps:  map[string][]bool{"p q entry": nil},
+				trees: shortTree,
+			},
+			{
+				name: "wrapper_inside_inline_body_on_choice_arm",
+				long: func() *Rule { return Choice(Sym("_body"), Seq(Str("z"), Str("z"))) },
+				inlines: []inlineRule{
+					{"_body", func() *Rule { return Prec(-1, Seq(Str("p"), Str("q"), Sym("entry"))) }},
+				},
+				gaps:  map[string][]bool{"p q entry": nil, "z z": nil},
+				trees: shortTree,
+			},
+			{
+				// The inner wrapper gives the precedence, and it is part of
+				// the inlined body.
+				name: "outer_wrapper_above_inline_wrapper",
+				long: func() *Rule { return Prec(3, Sym("_body")) },
+				inlines: []inlineRule{
+					{"_body", func() *Rule { return Prec(-1, Seq(Str("p"), Str("q"), Sym("entry"))) }},
+				},
+				gaps:  map[string][]bool{"p q entry": nil},
+				trees: shortTree,
+			},
+			{
+				// _t is spliced into the body that holds the wrapper. "p" is
+				// a step of that body and keeps -1; "q" is a step of _t that
+				// is not its last, so the dot after it has no precedence.
+				name: "splice_nested_in_inline_body_with_wrapper",
+				long: func() *Rule { return Sym("_body") },
+				inlines: []inlineRule{
+					{"_body", func() *Rule { return Prec(-1, Seq(Str("p"), Sym("_t"))) }},
+					{"_t", func() *Rule { return Seq(Str("q"), Sym("entry")) }},
+				},
+				gaps:  map[string][]bool{"p q entry": {false, false, true}},
+				trees: longTrees,
+			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				build := func() *Grammar {
@@ -3778,6 +3822,17 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 			g.Define("_x", Choice(Str("a"), Str("b")))
 			g.SetInline("_x")
 			noGaps(t, g, "list_repeat1 -> a b", "list_repeat1 -> a a", "list -> p a e")
+		})
+
+		t.Run("copies_of_an_inline_body_with_its_own_wrapper", func(t *testing.T) {
+			// The wrapper is written in the inlined body, next to the
+			// repeat. Its precedence is the steps' own in every copy.
+			g := NewGrammar("wrapped_body_copies")
+			g.Define("source_file", Sym("_zs"))
+			g.Define("_zs", Sym("_body"))
+			g.Define("_body", Prec(-1, Repeat1(Seq(Str("q"), Str("r")))))
+			g.SetInline("_body")
+			noGaps(t, g, "_zs -> q r q r")
 		})
 
 		t.Run("copy_of_a_two_step_splice_keeps_its_gap", func(t *testing.T) {
