@@ -82,8 +82,9 @@ whose names also name builtin functions, such as `$(file)`, `${dir}` and
 `$(foreach file,files,$(file))`. It aliases the existing function-name tokens
 to `word` only inside a delimited variable reference, keeping function calls
 and their argument boundaries intact. It also accepts `export` as a literal
-target before a rule separator, so `export:` has a `targets (word)` node
-while `export NAME := value` remains an export directive.
+target when a rule separator touches it, so `export:` has a `targets (word)`
+node. GNU Make reads a whitespace-delimited `export` as a directive, so
+`export : dep` and `export NAME := value` remain export directives.
 The pinned C grammar has the same gaps;
 this is a grammar overlay, not a Go runtime recovery exception.
 
