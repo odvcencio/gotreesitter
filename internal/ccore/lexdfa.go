@@ -377,6 +377,10 @@ type LexDFAState struct {
 // skipped characters) and where it ended, and out.LookaheadEnd is the farthest
 // byte inspected.
 func scanDFA(states []LexDFAState, ascii [][128]int32, src []byte, startState uint32, startPos int, startRow, startCol uint32, out *Token, fail *[2]Length) bool {
+	return scanDFAWithImmediate(states, ascii, src, startState, startPos, startRow, startCol, nil, false, out, fail)
+}
+
+func scanDFAWithImmediate(states []LexDFAState, ascii [][128]int32, src []byte, startState uint32, startPos int, startRow, startCol uint32, immediate []bool, disallowImmediate bool, out *Token, fail *[2]Length) bool {
 	curState := int32(startState)
 	if curState < 0 || int(curState) >= len(states) {
 		*out = Token{}
@@ -401,6 +405,7 @@ func scanDFA(states []LexDFAState, ascii [][128]int32, src []byte, startState ui
 	var acceptSymbol Symbol
 	var acceptSkip, acceptEnd bool
 	acceptPriorityBest := int16(32767)
+	droppedImmediate := false // Token.DroppedImmediate
 
 	eofHops := 0
 	for {
@@ -410,8 +415,17 @@ func scanDFA(states []LexDFAState, ascii [][128]int32, src []byte, startState ui
 		st := &states[int(curState)]
 
 		if st.AcceptToken > 0 || st.Skip || st.AcceptEnd || (st.AcceptEOF && scanPos >= len(src)) {
+			isImmediate := st.AcceptToken > 0 && int(st.AcceptToken) < len(immediate) && immediate[st.AcceptToken]
 			newPrio := st.AcceptPriority
-			if acceptPos < 0 || newPrio < acceptPriorityBest || (newPrio == acceptPriorityBest && scanPos >= acceptPos) {
+			wins := acceptPos < 0 || (acceptPos == acceptStartPos && scanPos > tokenStartPos) || newPrio < acceptPriorityBest || (newPrio == acceptPriorityBest && scanPos >= acceptPos)
+			if isImmediate && (disallowImmediate || tokenStartPos > startPos) {
+				// An immediate token must start at the scan position. One that
+				// would have won after a skipped prefix is recorded, so the
+				// caller can try the after-whitespace mode.
+				if wins && tokenStartPos > startPos {
+					droppedImmediate = true
+				}
+			} else if wins {
 				acceptPos = scanPos
 				acceptRow = scanRow
 				acceptCol = scanCol
@@ -616,6 +630,8 @@ func scanDFA(states []LexDFAState, ascii [][128]int32, src []byte, startState ui
 		EndRow:       acceptRow,
 		EndCol:       acceptCol,
 		LookaheadEnd: lookaheadEnd,
+
+		DroppedImmediate: droppedImmediate,
 	}
 	if acceptSkip {
 		out.Symbol = 0
@@ -684,6 +700,10 @@ func scanKeywordAscii16(states []lexState, ascii [][128]int16, src []byte, start
 // and the compact 16-bit ASCII fast-path table (256 bytes/state instead of 512).
 // Precondition: len(ascii) == len(states) and len(states) <= lexAscii16MaxStates.
 func scanDFA16(states []lexState, trans []LexTrans, ascii [][128]int16, src []byte, startState uint32, startPos int, startRow, startCol uint32, out *Token, fail *[2]Length) bool {
+	return scanDFA16WithImmediate(states, trans, ascii, src, startState, startPos, startRow, startCol, nil, false, out, fail)
+}
+
+func scanDFA16WithImmediate(states []lexState, trans []LexTrans, ascii [][128]int16, src []byte, startState uint32, startPos int, startRow, startCol uint32, immediate []bool, disallowImmediate bool, out *Token, fail *[2]Length) bool {
 	curState := int32(startState)
 	if len(states) == 0 || len(ascii) < len(states) || uint(curState) >= uint(len(states)) {
 		*out = Token{}
@@ -702,6 +722,7 @@ func scanDFA16(states []lexState, trans []LexTrans, ascii [][128]int16, src []by
 	acceptPos := -1
 	var acceptSkip bool
 	acceptPriorityBest := int16(32767)
+	droppedImmediate := false // Token.DroppedImmediate, as in scanDFAWithImmediate
 
 	eofHops := 0
 	for uint(curState) < uint(len(states)) {
@@ -709,8 +730,14 @@ func scanDFA16(states []lexState, trans []LexTrans, ascii [][128]int16, src []by
 
 		if st.acceptToken > 0 || st.flags != 0 {
 			if st.acceptToken > 0 || st.flags&(lexFlagSkip|lexFlagAcceptEnd) != 0 || (st.flags&lexFlagAcceptEOF != 0 && scanPos >= len(src)) {
+				isImmediate := st.acceptToken > 0 && int(st.acceptToken) < len(immediate) && immediate[st.acceptToken]
 				newPrio := st.acceptPriority
-				if acceptPos < 0 || newPrio < acceptPriorityBest || (newPrio == acceptPriorityBest && scanPos >= acceptPos) {
+				wins := acceptPos < 0 || (out.EndByte == out.StartByte && scanPos > tokenStartPos) || newPrio < acceptPriorityBest || (newPrio == acceptPriorityBest && scanPos >= acceptPos)
+				if isImmediate && (disallowImmediate || tokenStartPos > startPos) {
+					if wins && tokenStartPos > startPos {
+						droppedImmediate = true
+					}
+				} else if wins {
 					acceptPos = scanPos
 					acceptSkip = st.flags&lexFlagSkip != 0
 					acceptPriorityBest = newPrio
@@ -912,6 +939,7 @@ func scanDFA16(states []lexState, trans []LexTrans, ascii [][128]int16, src []by
 	}
 
 	out.LookaheadEnd = lookaheadEnd
+	out.DroppedImmediate = droppedImmediate
 	if acceptSkip {
 		out.Symbol = 0
 	}

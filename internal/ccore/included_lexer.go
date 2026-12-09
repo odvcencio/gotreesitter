@@ -157,6 +157,10 @@ func (p *Parser) setIncludedCursor(c includedCursor) {
 // Dispatch stays outside scanDFA so ordinary scanning keeps its ASCII run
 // loop. The second result distinguishes the end token from a skipped run.
 func scanIncludedDFA(states []LexDFAState, ascii [][128]int32, ascii16 [][128]int16, c *includedCursor, startState uint32, out *Token, fail *[2]Length) (bool, bool) {
+	return scanIncludedDFAWithImmediate(states, ascii, ascii16, c, startState, c.pos.bytes, nil, false, out, fail)
+}
+
+func scanIncludedDFAWithImmediate(states []LexDFAState, ascii [][128]int32, ascii16 [][128]int16, c *includedCursor, startState uint32, origStartBytes uint32, immediate []bool, disallowImmediate bool, out *Token, fail *[2]Length) (bool, bool) {
 	if c.pos.bytes == 0 {
 		if r, width := c.lookahead(); r == '\ufeff' {
 			c.advance(r, width)
@@ -168,13 +172,20 @@ func scanIncludedDFA(states []LexDFAState, ascii [][128]int32, ascii16 [][128]in
 	var priority int16
 	var acceptAt uint32
 	var accepted, skip, acceptEnd, forceEnd bool
+	droppedImmediate := false // Token.DroppedImmediate, as in scanDFAWithImmediate
 	eofHops := 0
 	state := int32(startState)
 	for state >= 0 && int(state) < len(states) {
 		st := &states[state]
 		atEOF := c.eof()
 		if forceEnd || st.AcceptToken != 0 || st.Skip || st.AcceptEnd || st.AcceptEOF && atEOF {
-			if !accepted || forceEnd || st.AcceptPriority < priority || st.AcceptPriority == priority && c.pos.bytes >= acceptAt {
+			isImmediate := !forceEnd && st.AcceptToken != 0 && int(st.AcceptToken) < len(immediate) && immediate[st.AcceptToken]
+			wins := !accepted || forceEnd || (acceptAt <= start.bytes && c.pos.bytes > start.bytes) || st.AcceptPriority < priority || st.AcceptPriority == priority && c.pos.bytes >= acceptAt
+			if isImmediate && (disallowImmediate || start.bytes > origStartBytes) {
+				if wins && start.bytes > origStartBytes {
+					droppedImmediate = true
+				}
+			} else if wins {
 				end, symbol, priority = c.markEnd(), st.AcceptToken, st.AcceptPriority
 				accepted, skip, acceptEnd, acceptAt = true, st.Skip, st.AcceptEnd, c.pos.bytes
 			}
@@ -243,7 +254,8 @@ func scanIncludedDFA(states []LexDFAState, ascii [][128]int32, ascii16 [][128]in
 		Symbol: symbol, BuiltinEnd: acceptEnd,
 		StartByte: start.bytes, EndByte: end.bytes,
 		StartRow: start.row, StartCol: start.col, EndRow: end.row, EndCol: end.col,
-		LookaheadEnd: max(frontier, end.bytes),
+		LookaheadEnd:     max(frontier, end.bytes),
+		DroppedImmediate: droppedImmediate,
 	}
 	return true, symbol == 0 && !skip
 }
