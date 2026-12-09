@@ -3824,26 +3824,11 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 			noGaps(t, g, "list_repeat1 -> a b", "list_repeat1 -> a a", "list -> p a e")
 		})
 
-		t.Run("copies_of_an_inline_body_with_its_own_wrapper", func(t *testing.T) {
-			// The wrapper is written in the inlined body, next to the
-			// repeat. Its precedence is the steps' own in every copy.
-			g := NewGrammar("wrapped_body_copies")
-			g.Define("source_file", Sym("_zs"))
-			g.Define("_zs", Sym("_body"))
-			g.Define("_body", Prec(-1, Repeat1(Seq(Str("q"), Str("r")))))
-			g.SetInline("_body")
-			noGaps(t, g, "_zs -> q r q r")
-		})
-
-		t.Run("copy_of_a_two_step_splice_keeps_its_gap", func(t *testing.T) {
-			// The gap inside each copy stays: q and r are two steps of one
-			// splice in both copies, and r of the first copy is not followed
-			// by a step of its own splice.
-			g := NewGrammar("two_step_copies")
-			g.Define("source_file", Sym("_ys"))
-			g.Define("_ys", Prec(-1, Repeat1(Sym("_y"))))
-			g.Define("_y", Seq(Str("q"), Str("r")))
-			g.SetInline("_y")
+		// The gap inside each copy stays: q and r are two steps of one
+		// splice in both copies, and r of the first copy is not followed by
+		// a step of its own splice.
+		twoStepCopies := func(t *testing.T, g *Grammar) {
+			t.Helper()
 			ng, err := Normalize(g)
 			if err != nil {
 				t.Fatalf("Normalize: %v", err)
@@ -3861,6 +3846,28 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 			if !found {
 				t.Fatal("no production _ys -> q r q r")
 			}
+		}
+
+		t.Run("copy_of_a_two_step_splice_keeps_its_gap", func(t *testing.T) {
+			g := NewGrammar("two_step_copies")
+			g.Define("source_file", Sym("_ys"))
+			g.Define("_ys", Prec(-1, Repeat1(Sym("_y"))))
+			g.Define("_y", Seq(Str("q"), Str("r")))
+			g.SetInline("_y")
+			twoStepCopies(t, g)
+		})
+
+		t.Run("wrapper_above_a_repeat_in_the_inline_body_keeps_the_gap", func(t *testing.T) {
+			// The wrapper is written in the inlined body, above the repeat.
+			// The tree-sitter builder moves the repeated steps to an
+			// auxiliary rule that the wrapper does not reach, so the wrapper
+			// is not the precedence of the dot between q and r.
+			g := NewGrammar("wrapped_repeat_body")
+			g.Define("source_file", Sym("_ys"))
+			g.Define("_ys", Sym("_body"))
+			g.Define("_body", Prec(-1, Repeat1(Seq(Str("q"), Str("r")))))
+			g.SetInline("_body")
+			twoStepCopies(t, g)
 		})
 	})
 

@@ -72,8 +72,9 @@ type Production struct {
 	// (internal/tablebuild/inlines.go). The wrapper therefore does not give
 	// the precedence of an item with the dot at such a position; see
 	// inlineSpliceGapAt. A wrapper written inside the spliced body is the
-	// steps' own precedence and leaves no gap. Nil when the production has
-	// no such position.
+	// steps' own precedence and leaves no gap, unless a top-level repeat
+	// lies between the wrapper and the steps (expandTopLevelRepeat). Nil
+	// when the production has no such position.
 	spliceGaps   []bool
 	Assoc        Assoc
 	DynPrec      int
@@ -2682,10 +2683,15 @@ func expandTopLevelRepeat(r *Rule, ruleName string, binaryMode bool, spliceCopie
 		)
 	}
 
-	// Re-wrap with precedence if there were any wrappers.
+	// Re-wrap with precedence if there were any wrappers. The new wrappers
+	// carry no inlineSplice, also when the old ones were part of a spliced
+	// body: the tree-sitter builder moves the repeated steps to an auxiliary
+	// rule that the wrapper does not reach (internal/lexbuild/prepare.go,
+	// expandRoot), so the wrapper is not their own precedence. The steps of
+	// a splice in the repeat body then keep their gaps (inlineSpliceGaps).
 	for i := len(precWrappers) - 1; i >= 0; i-- {
 		w := precWrappers[i]
-		expanded = &Rule{Kind: w.Kind, Prec: w.Prec, Children: []*Rule{expanded}, inlineSplice: w.inlineSplice, inlineCopy: w.inlineCopy}
+		expanded = &Rule{Kind: w.Kind, Prec: w.Prec, Children: []*Rule{expanded}}
 	}
 	return expanded
 }
