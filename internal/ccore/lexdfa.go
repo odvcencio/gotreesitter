@@ -377,6 +377,10 @@ type LexDFAState struct {
 // skipped characters) and where it ended, and out.LookaheadEnd is the farthest
 // byte inspected.
 func scanDFA(states []LexDFAState, ascii [][128]int32, src []byte, startState uint32, startPos int, startRow, startCol uint32, out *Token, fail *[2]Length) bool {
+	return scanDFAWithImmediate(states, ascii, src, startState, startPos, startRow, startCol, nil, false, out, fail)
+}
+
+func scanDFAWithImmediate(states []LexDFAState, ascii [][128]int32, src []byte, startState uint32, startPos int, startRow, startCol uint32, immediate []bool, disallowImmediate bool, out *Token, fail *[2]Length) bool {
 	curState := int32(startState)
 	if curState < 0 || int(curState) >= len(states) {
 		*out = Token{}
@@ -410,17 +414,20 @@ func scanDFA(states []LexDFAState, ascii [][128]int32, src []byte, startState ui
 		st := &states[int(curState)]
 
 		if st.AcceptToken > 0 || st.Skip || st.AcceptEnd || (st.AcceptEOF && scanPos >= len(src)) {
-			newPrio := st.AcceptPriority
-			if acceptPos < 0 || (acceptPos == acceptStartPos && scanPos > tokenStartPos) || newPrio < acceptPriorityBest || (newPrio == acceptPriorityBest && scanPos >= acceptPos) {
-				acceptPos = scanPos
-				acceptRow = scanRow
-				acceptCol = scanCol
-				acceptStartPos = tokenStartPos
-				acceptStartRow = tokenStartRow
-				acceptStartCol = tokenStartCol
-				acceptSymbol = st.AcceptToken
-				acceptSkip, acceptEnd = st.Skip, st.AcceptEnd
-				acceptPriorityBest = newPrio
+			isImmediate := st.AcceptToken > 0 && int(st.AcceptToken) < len(immediate) && immediate[st.AcceptToken]
+			if !(isImmediate && (disallowImmediate || tokenStartPos > startPos)) {
+				newPrio := st.AcceptPriority
+				if acceptPos < 0 || (acceptPos == acceptStartPos && scanPos > tokenStartPos) || newPrio < acceptPriorityBest || (newPrio == acceptPriorityBest && scanPos >= acceptPos) {
+					acceptPos = scanPos
+					acceptRow = scanRow
+					acceptCol = scanCol
+					acceptStartPos = tokenStartPos
+					acceptStartRow = tokenStartRow
+					acceptStartCol = tokenStartCol
+					acceptSymbol = st.AcceptToken
+					acceptSkip, acceptEnd = st.Skip, st.AcceptEnd
+					acceptPriorityBest = newPrio
+				}
 			}
 		}
 
@@ -684,6 +691,10 @@ func scanKeywordAscii16(states []lexState, ascii [][128]int16, src []byte, start
 // and the compact 16-bit ASCII fast-path table (256 bytes/state instead of 512).
 // Precondition: len(ascii) == len(states) and len(states) <= lexAscii16MaxStates.
 func scanDFA16(states []lexState, trans []LexTrans, ascii [][128]int16, src []byte, startState uint32, startPos int, startRow, startCol uint32, out *Token, fail *[2]Length) bool {
+	return scanDFA16WithImmediate(states, trans, ascii, src, startState, startPos, startRow, startCol, nil, false, out, fail)
+}
+
+func scanDFA16WithImmediate(states []lexState, trans []LexTrans, ascii [][128]int16, src []byte, startState uint32, startPos int, startRow, startCol uint32, immediate []bool, disallowImmediate bool, out *Token, fail *[2]Length) bool {
 	curState := int32(startState)
 	if len(states) == 0 || len(ascii) < len(states) || uint(curState) >= uint(len(states)) {
 		*out = Token{}
@@ -709,19 +720,22 @@ func scanDFA16(states []lexState, trans []LexTrans, ascii [][128]int16, src []by
 
 		if st.acceptToken > 0 || st.flags != 0 {
 			if st.acceptToken > 0 || st.flags&(lexFlagSkip|lexFlagAcceptEnd) != 0 || (st.flags&lexFlagAcceptEOF != 0 && scanPos >= len(src)) {
-				newPrio := st.acceptPriority
-				if acceptPos < 0 || (out.EndByte == out.StartByte && scanPos > tokenStartPos) || newPrio < acceptPriorityBest || (newPrio == acceptPriorityBest && scanPos >= acceptPos) {
-					acceptPos = scanPos
-					acceptSkip = st.flags&lexFlagSkip != 0
-					acceptPriorityBest = newPrio
-					out.Symbol = st.acceptToken
-					out.BuiltinEnd = st.flags&lexFlagAcceptEnd != 0
-					out.StartByte = uint32(tokenStartPos)
-					out.EndByte = uint32(scanPos)
-					out.StartRow = tokenStartRow
-					out.StartCol = tokenStartCol
-					out.EndRow = scanRow
-					out.EndCol = scanCol
+				isImmediate := st.acceptToken > 0 && int(st.acceptToken) < len(immediate) && immediate[st.acceptToken]
+				if !(isImmediate && (disallowImmediate || tokenStartPos > startPos)) {
+					newPrio := st.acceptPriority
+					if acceptPos < 0 || (out.EndByte == out.StartByte && scanPos > tokenStartPos) || newPrio < acceptPriorityBest || (newPrio == acceptPriorityBest && scanPos >= acceptPos) {
+						acceptPos = scanPos
+						acceptSkip = st.flags&lexFlagSkip != 0
+						acceptPriorityBest = newPrio
+						out.Symbol = st.acceptToken
+						out.BuiltinEnd = st.flags&lexFlagAcceptEnd != 0
+						out.StartByte = uint32(tokenStartPos)
+						out.EndByte = uint32(scanPos)
+						out.StartRow = tokenStartRow
+						out.StartCol = tokenStartCol
+						out.EndRow = scanRow
+						out.EndCol = scanCol
+					}
 				}
 			}
 		}

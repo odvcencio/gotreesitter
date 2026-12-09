@@ -48,10 +48,12 @@ const (
 
 // ActionEntry is the group of actions for one (state, symbol) pair.
 type ActionEntry struct {
-	Reusable bool
-	fastKind uint8
-	Actions  []Action
-	first    Action
+	Reusable            bool
+	fastKind            uint8
+	origFirstIsShift    bool
+	origFirstShiftState uint32
+	Actions             []Action
+	first               Action
 }
 
 // LexMode is C's TSLexerMode. Index is the DFA start state the lex walk
@@ -216,6 +218,10 @@ func (t *Tables) prepareActions() {
 				}
 			}
 			if onlyShiftReduce && needsOrder {
+				if e.Actions[0].Type == ActionShift {
+					e.origFirstIsShift = true
+					e.origFirstShiftState = e.Actions[0].State
+				}
 				for j := 1; j < len(e.Actions); j++ {
 					if e.Actions[j].Type != ActionShift {
 						a := e.Actions[j]
@@ -742,6 +748,9 @@ func (t *Tables) Goto(state uint32, sym Symbol) uint32 {
 	}
 	if int(raw) < len(t.Actions) {
 		entry := &t.Actions[raw]
+		if entry.origFirstIsShift {
+			return entry.origFirstShiftState
+		}
 		if len(entry.Actions) > 0 && entry.Actions[0].Type == ActionShift {
 			return entry.Actions[0].State
 		}

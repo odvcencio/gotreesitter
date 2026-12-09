@@ -28,19 +28,35 @@ type Token struct {
 // automaton, the external scanner, the error-mode retry and the leaf
 // construction stay here.
 func (p *Parser) scan(lexState uint32, pos int, row, col uint32, out *Token) bool {
+	return p.scanWithImmediate(lexState, pos, row, col, false, out)
+}
+
+func (p *Parser) scanWithImmediate(lexState uint32, pos int, row, col uint32, disallowImmediate bool, out *Token) bool {
 	if p.scanProv != nil {
+		if ts, ok := p.scanProv.(*TableScan); ok {
+			return ts.scanWithImmediate(lexState, pos, row, col, disallowImmediate, out, &p.fail)
+		}
 		return p.scanProv.Scan(lexState, pos, row, col, out, &p.fail)
 	}
 	if len(p.t.lexStates) != 0 && len(p.t.LexAscii16) == len(p.t.lexStates) {
-		return scanDFA16(p.t.lexStates, p.t.lexTrans, p.t.LexAscii16, p.src, lexState, pos, row, col, out, &p.fail)
+		return scanDFA16WithImmediate(p.t.lexStates, p.t.lexTrans, p.t.LexAscii16, p.src, lexState, pos, row, col, p.t.ImmediateTokens, disallowImmediate, out, &p.fail)
 	}
-	return scanDFA(p.t.LexStates, p.t.LexAscii, p.src, lexState, pos, row, col, out, &p.fail)
+	return scanDFAWithImmediate(p.t.LexStates, p.t.LexAscii, p.src, lexState, pos, row, col, p.t.ImmediateTokens, disallowImmediate, out, &p.fail)
 }
 
 func (p *Parser) scanIncluded(lexState uint32, pos int, row, col uint32, out *Token) (bool, bool) {
+	return p.scanIncludedWithImmediate(lexState, pos, row, col, false, out)
+}
+
+func (p *Parser) scanIncludedWithImmediate(lexState uint32, pos int, row, col uint32, disallowImmediate bool, out *Token) (bool, bool) {
 	cursor := p.resetIncludedCursor(NewLength(uint32(pos), row, col))
 	if p.scanProv != nil {
-		ok, atEnd := p.scanProv.(RangedScanProvider).ScanIncluded(lexState, ScannerCursor{cursor}, out, &p.fail)
+		var ok, atEnd bool
+		if ts, isTS := p.scanProv.(*TableScan); isTS {
+			ok, atEnd = ts.scanIncludedWithImmediate(lexState, ScannerCursor{cursor}, disallowImmediate, out, &p.fail)
+		} else {
+			ok, atEnd = p.scanProv.(RangedScanProvider).ScanIncluded(lexState, ScannerCursor{cursor}, out, &p.fail)
+		}
 		lastEnd := p.includedRanges[len(p.includedRanges)-1].EndByte
 		if ok && out.EndByte > lastEnd {
 			p.setIncludedCursor(includedCursor{
@@ -54,7 +70,7 @@ func (p *Parser) scanIncluded(lexState uint32, pos int, row, col uint32, out *To
 		}
 		return ok, atEnd
 	}
-	ok, atEnd := scanIncludedDFA(p.t.LexStates, p.t.LexAscii, p.t.LexAscii16, &cursor, lexState, out, &p.fail)
+	ok, atEnd := scanIncludedDFAWithImmediate(p.t.LexStates, p.t.LexAscii, p.t.LexAscii16, &cursor, lexState, p.t.ImmediateTokens, disallowImmediate, out, &p.fail)
 	p.setIncludedCursor(cursor)
 	return ok, atEnd
 }
@@ -260,10 +276,10 @@ retry:
 			lexIdx = afterWS
 		}
 		if p.includedRanges == nil {
-			lexed = p.scan(lexIdx, pos, row, col, tok)
+			lexed = p.scanWithImmediate(lexIdx, pos, row, col, followedWS, tok)
 		} else {
 			var includedEnd bool
-			lexed, includedEnd = p.scanIncluded(lexIdx, pos, row, col, tok)
+			lexed, includedEnd = p.scanIncludedWithImmediate(lexIdx, pos, row, col, followedWS, tok)
 			if includedEnd {
 				break
 			}
@@ -273,10 +289,10 @@ retry:
 				var afterTok Token
 				var afterOK bool
 				if p.includedRanges == nil {
-					afterOK = p.scan(afterWS, pos, row, col, &afterTok)
+					afterOK = p.scanWithImmediate(afterWS, pos, row, col, followedWS, &afterTok)
 				} else {
 					var afterEnd bool
-					afterOK, afterEnd = p.scanIncluded(afterWS, pos, row, col, &afterTok)
+					afterOK, afterEnd = p.scanIncludedWithImmediate(afterWS, pos, row, col, followedWS, &afterTok)
 					if afterEnd {
 						afterOK = false
 					}
@@ -294,10 +310,10 @@ retry:
 				var afterTok Token
 				var afterOK bool
 				if p.includedRanges == nil {
-					afterOK = p.scan(afterWS, pos, row, col, &afterTok)
+					afterOK = p.scanWithImmediate(afterWS, pos, row, col, followedWS, &afterTok)
 				} else {
 					var afterEnd bool
-					afterOK, afterEnd = p.scanIncluded(afterWS, pos, row, col, &afterTok)
+					afterOK, afterEnd = p.scanIncludedWithImmediate(afterWS, pos, row, col, followedWS, &afterTok)
 					if afterEnd {
 						afterOK = false
 					}

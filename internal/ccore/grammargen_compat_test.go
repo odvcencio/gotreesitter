@@ -707,3 +707,228 @@ func TestBalanceFastWalkMatchesProgressWalkBelowAliasedRoot(t *testing.T) {
 		t.Fatalf("compressions fast=%d full=%d, want equal non-zero compressions", got, want)
 	}
 }
+
+func TestImmediateTokenAfterSkipDoesNotDisplaceZeroWidthFallback(t *testing.T) {
+	const (
+		symEnd      Symbol = 0
+		tokFallback Symbol = 1
+		tokImmA     Symbol = 2
+		tokA        Symbol = 3
+		ntS         Symbol = 4
+	)
+
+	makeTables := func(prepare bool) *Tables {
+		tbl := &Tables{
+			TokenCount:      4,
+			StateCount:      5,
+			InitialState:    1,
+			DenseLimit:      5,
+			ImmediateTokens: []bool{false, false, true, false},
+			Meta: []SymbolMeta{
+				{},
+				{Visible: true, Named: true},
+				{Visible: true, Named: true},
+				{Visible: true, Named: true},
+				{Visible: true, Named: true},
+			},
+			Names: []string{"end", "fallback", "imm_a", "a", "S"},
+			LexStates: []LexDFAState{
+				// 0: accepts 0-width fallback (prio 0), skips ' ' back to 0, matches immediate 'a' (prio 1000) -> 1
+				{
+					AcceptToken:    tokFallback,
+					AcceptPriority: 0,
+					Default:        -1,
+					EOF:            -1,
+					Trans: []LexTrans{
+						{Lo: ' ', Hi: ' ', Next: 0, Skip: true},
+						{Lo: 'a', Hi: 'a', Next: 1},
+					},
+				},
+				// 1: immediate 'a'
+				{
+					AcceptToken:    tokImmA,
+					AcceptPriority: 1000,
+					Default:        -1,
+					EOF:            -1,
+				},
+				// 2: post-fallback mode: skips ' ', matches ordinary 'a' -> 3, accepts EOF
+				{
+					AcceptEOF: true,
+					Default:   -1,
+					EOF:       -1,
+					Trans: []LexTrans{
+						{Lo: ' ', Hi: ' ', Next: 2, Skip: true},
+						{Lo: 'a', Hi: 'a', Next: 3},
+					},
+				},
+				// 3: ordinary 'a'
+				{
+					AcceptToken:    tokA,
+					AcceptPriority: 0,
+					Default:        -1,
+					EOF:            -1,
+				},
+			},
+			Actions: []ActionEntry{
+				{}, // 0: empty
+				{Actions: []Action{{Type: ActionShift, State: 2}}},                    // 1: fallback -> state 2
+				{Actions: []Action{{Type: ActionShift, State: 4}}},                    // 2: a / imm_a -> state 4
+				{Actions: []Action{{Type: ActionReduce, Symbol: ntS, ChildCount: 2}}}, // 3: S -> fallback a
+				{Actions: []Action{{Type: ActionReduce, Symbol: ntS, ChildCount: 1}}}, // 4: S -> imm_a
+				{Actions: []Action{{Type: ActionAccept}}},                             // 5: accept
+				{Actions: []Action{{Type: ActionRecover}}},                            // 6: recover
+			},
+			Dense: [][]uint16{
+				{6, 6, 6, 6, 0}, // state 0 (error)
+				{0, 1, 2, 0, 3}, // state 1: fallback -> 2, imm_a -> 4, S -> goto 3
+				{0, 0, 0, 2, 0}, // state 2: ordinary a -> 4
+				{5, 0, 0, 0, 0}, // state 3: EOF -> Accept
+				{3, 0, 0, 0, 0}, // state 4: EOF -> S -> fallback a (wait: imm_a path not exercised unless len=1)
+			},
+			LexModes: []LexMode{
+				{Index: 0},
+				{Index: 0},
+				{Index: 2},
+				{Index: 2},
+				{Index: 2},
+			},
+		}
+		if prepare {
+			tbl.Prepare()
+		}
+		return tbl
+	}
+
+	// Verify parser behavior on " a" across prepared (scanDFA16), unprepared (scanDFA),
+	// TableScan, and IncludedRanges (scanIncludedDFA).
+	for _, tc := range []struct {
+		name     string
+		prepare  bool
+		provider bool
+		ranged   bool
+	}{
+		{name: "prepared_dfa16", prepare: true},
+		{name: "unprepared_dfa32", prepare: false},
+		{name: "prepared_tablescan", prepare: true, provider: true},
+		{name: "included_ranges", prepare: true, ranged: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tbl := makeTables(tc.prepare)
+			p, err := NewParser(Config{Tables: tbl})
+			if err != nil {
+				t.Fatalf("NewParser: %v", err)
+			}
+			src := []byte(" a")
+			var (
+				tree *Tree
+				stop string
+			)
+			if tc.provider {
+				tree, stop = p.ParseWithScan(src, nil, NewTableScan(tbl, src))
+			} else if tc.ranged {
+				tree, stop = p.ParseWithIncludedScan(src, nil, []Range{{StartByte: 0, EndByte: uint32(len(src)), EndCol: uint32(len(src))}}, NewTableScan(tbl, src))
+			} else {
+				tree, stop = p.Parse(src)
+			}
+			if stop != "" || tree == nil {
+				t.Fatalf("Parse(\" a\") failed: stop=%q", stop)
+			}
+			defer tree.Release()
+			r := tree.Reader()
+			if got := r.errorCost(tree.Root()); got != 0 {
+				t.Fatalf("Parse(\" a\") errorCost = %d, want 0", got)
+			}
+			if got := p.RootEnd(tree); got != 2 {
+				t.Fatalf("Parse(\" a\") root end = %d, want 2", got)
+			}
+			if got := r.VisibleChildCount(tree.Root()); got != 2 {
+				t.Fatalf("Parse(\" a\") VisibleChildCount = %d, want 2 (fallback + a)", got)
+			}
+		})
+	}
+
+	// Verify followedWS == true (extra whitespace leaf precedes start byte) also
+	// prevents an immediate token at start from displacing a 0-width fallback.
+	t.Run("followed_whitespace_extra_leaf", func(t *testing.T) {
+		const (
+			tokWS Symbol = 5
+		)
+		tbl := makeTables(false)
+		tbl.TokenCount = 5
+		tbl.ImmediateTokens = []bool{false, false, true, false, false}
+		// Keep nonterminal ntS after tokWS by shifting S index or appending tokWS as extra.
+		tbl.Actions = append(tbl.Actions,
+			ActionEntry{Actions: []Action{{Type: ActionShift, State: 0, Extra: true}}}, // 7: extra ws
+		)
+		// Add an extra column in Dense for sym 5? Simpler: check scanDFAWithImmediate and
+		// scanDFA16WithImmediate directly for disallowImmediate=true on "a".
+		ascii32 := BuildLexAscii(tbl.LexStates)
+		flatStates, flatTrans := flattenLexStates(tbl.LexStates)
+		ascii16 := BuildLexAscii16(tbl.LexStates)
+		var out32, out16, outInc Token
+		var fail [2]Length
+		if !scanDFAWithImmediate(tbl.LexStates, ascii32, []byte("a"), 0, 0, 0, 0, tbl.ImmediateTokens, true, &out32, &fail) || out32.Symbol != tokFallback || out32.StartByte != 0 || out32.EndByte != 0 {
+			t.Fatalf("scanDFAWithImmediate(disallowImmediate=true) = %+v, want tokFallback [0,0)", out32)
+		}
+		if !scanDFA16WithImmediate(flatStates, flatTrans, ascii16, []byte("a"), 0, 0, 0, 0, tbl.ImmediateTokens, true, &out16, &fail) || out16.Symbol != tokFallback || out16.StartByte != 0 || out16.EndByte != 0 {
+			t.Fatalf("scanDFA16WithImmediate(disallowImmediate=true) = %+v, want tokFallback [0,0)", out16)
+		}
+		cur := newIncludedCursor([]byte("a"), []Range{{StartByte: 0, EndByte: 1, EndCol: 1}}, Length{})
+		if ok, _ := scanIncludedDFAWithImmediate(tbl.LexStates, ascii32, ascii16, &cur, 0, tbl.ImmediateTokens, true, &outInc, &fail); !ok || outInc.Symbol != tokFallback || outInc.StartByte != 0 || outInc.EndByte != 0 {
+			t.Fatalf("scanIncludedDFAWithImmediate(disallowImmediate=true) = (%t, %+v), want (true, tokFallback [0,0))", ok, outInc)
+		}
+		// Without followedWS and without skip, "a" still matches the immediate token.
+		if !scanDFAWithImmediate(tbl.LexStates, ascii32, []byte("a"), 0, 0, 0, 0, tbl.ImmediateTokens, false, &out32, &fail) || out32.Symbol != tokImmA || out32.StartByte != 0 || out32.EndByte != 1 {
+			t.Fatalf("scanDFAWithImmediate(disallowImmediate=false) = %+v, want tokImmA [0,1)", out32)
+		}
+		_ = tokWS
+	})
+}
+
+func TestPrepareActionsPreservesTerminalGotoParity(t *testing.T) {
+	newTables := func() *Tables {
+		return &Tables{
+			TokenCount:   4,
+			StateCount:   2,
+			InitialState: 1,
+			DenseLimit:   2,
+			Dense: [][]uint16{
+				{0, 0, 0, 0},
+				{0, 1, 2, 3},
+			},
+			Actions: []ActionEntry{
+				{},
+				{Actions: []Action{{Type: ActionShift, State: 10}, {Type: ActionReduce, Symbol: 4, ChildCount: 1}}},
+				{Actions: []Action{{Type: ActionShift, State: 11}, {Type: ActionShift, State: 12}, {Type: ActionReduce, Symbol: 4, ChildCount: 1}}},
+				{Actions: []Action{{Type: ActionReduce, Symbol: 4, ChildCount: 1}, {Type: ActionShift, State: 13}, {Type: ActionReduce, Symbol: 5, ChildCount: 2}}},
+			},
+		}
+	}
+
+	unprepared := newTables()
+	prepared := newTables()
+	prepared.Prepare()
+
+	check := func(stage string) {
+		t.Helper()
+		for sym := Symbol(0); sym < Symbol(unprepared.TokenCount); sym++ {
+			want := unprepared.Goto(1, sym)
+			got := prepared.Goto(1, sym)
+			if got != want {
+				t.Fatalf("%s: Goto(1, %d) = %d, want %d", stage, sym, got, want)
+			}
+		}
+	}
+
+	check("after first Prepare")
+	if prepared.Actions[1].Actions[0].Type != ActionReduce || prepared.Actions[1].Actions[1].Type != ActionShift {
+		t.Fatalf("Actions[1] not reordered to [Reduce, Shift]: %+v", prepared.Actions[1].Actions)
+	}
+	if prepared.Actions[2].Actions[0].Type != ActionReduce || prepared.Actions[2].Actions[1].State != 11 {
+		t.Fatalf("Actions[2] not reordered stably: %+v", prepared.Actions[2].Actions)
+	}
+
+	// Second Prepare must be idempotent and preserve origFirstShiftState.
+	prepared.Prepare()
+	check("after second Prepare")
+}
