@@ -197,19 +197,25 @@ func (t *Tables) prepareActions() {
 		// keeps the earlier GLR version and wins select_earlier ties.
 		// grammargen blobs without CCompatibleParseActions can emit shifts
 		// before reductions; stably move shifts to the end of multi-action
-		// entries (a no-op for all C-imported tables).
+		// shift/reduce entries without touching entries that contain Accept or
+		// Recover (a no-op for all C-imported tables).
 		if len(e.Actions) > 1 {
 			seenShift := false
 			needsOrder := false
+			onlyShiftReduce := true
 			for j := range e.Actions {
-				if e.Actions[j].Type == ActionShift {
+				switch e.Actions[j].Type {
+				case ActionShift:
 					seenShift = true
-				} else if seenShift {
-					needsOrder = true
-					break
+				case ActionReduce:
+					if seenShift {
+						needsOrder = true
+					}
+				default:
+					onlyShiftReduce = false
 				}
 			}
-			if needsOrder {
+			if onlyShiftReduce && needsOrder {
 				for j := 1; j < len(e.Actions); j++ {
 					if e.Actions[j].Type != ActionShift {
 						a := e.Actions[j]

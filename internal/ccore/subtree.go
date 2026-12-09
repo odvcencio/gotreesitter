@@ -1112,22 +1112,30 @@ func (p *Parser) removeTrailingExtras(self []Handle, dest []Handle) ([]Handle, [
 
 // C/subtree.c:293 ts_subtree_compress (ref counts taken as 1).
 func (p *Parser) compress(tree Handle, count uint32, stack *[]Handle) bool {
+	zeroHasSymChild, _, _ := p.compressCount(tree, count, stack)
+	return zeroHasSymChild
+}
+
+func (p *Parser) compressCount(tree Handle, count uint32, stack *[]Handle) (zeroHasSymChild bool, rotated uint32, aliasBlocked bool) {
 	if tree&1 != 0 || count == 0 {
-		return false
+		return false, 0, false
 	}
 	tr := p.rec(tree)
-	if (!p.fresh && tr.flags&heapNew == 0) || p.t.hasNonZeroAlias(p.recMeta(tree).productionID) {
-		return false
+	if !p.fresh && tr.flags&heapNew == 0 {
+		return false, 0, false
+	}
+	if p.t.hasNonZeroAlias(p.recMeta(tree).productionID) {
+		return false, 0, true
 	}
 	hasMulti := p.multi != nil
 	if hasMulti {
 		if _, twice := p.multi[tree]; twice {
 			p.balanceRefusals++
-			return false
+			return false, 0, false
 		}
 	}
 	if tr.childCount < 2 {
-		return false
+		return false, 0, false
 	}
 	initial := len(*stack)
 	sym := tr.symbol
@@ -1138,7 +1146,11 @@ func (p *Parser) compress(tree Handle, count uint32, stack *[]Handle) bool {
 			break
 		}
 		cr := p.rec(child)
-		if cr.childCount < 2 || (!p.fresh && cr.flags&heapNew == 0) || p.t.hasNonZeroAlias(p.recMeta(child).productionID) {
+		if cr.childCount < 2 || (!p.fresh && cr.flags&heapNew == 0) {
+			break
+		}
+		if p.t.hasNonZeroAlias(p.recMeta(child).productionID) {
+			aliasBlocked = true
 			break
 		}
 		if hasMulti {
@@ -1156,7 +1168,11 @@ func (p *Parser) compress(tree Handle, count uint32, stack *[]Handle) bool {
 			break
 		}
 		gr := p.rec(grand)
-		if gr.childCount < 2 || (!p.fresh && gr.flags&heapNew == 0) || p.t.hasNonZeroAlias(p.recMeta(grand).productionID) {
+		if gr.childCount < 2 || (!p.fresh && gr.flags&heapNew == 0) {
+			break
+		}
+		if p.t.hasNonZeroAlias(p.recMeta(grand).productionID) {
+			aliasBlocked = true
 			break
 		}
 		if hasMulti {
@@ -1177,8 +1193,8 @@ func (p *Parser) compress(tree Handle, count uint32, stack *[]Handle) bool {
 		}
 		*stack = append(*stack, tree)
 		tree, tr, tk = grand, gr, gk
+		rotated++
 	}
-	zeroHasSymChild := false
 	child, cr, ck := tree, tr, tk
 	for len(*stack) > initial {
 		top := (*stack)[len(*stack)-1]
@@ -1228,7 +1244,7 @@ func (p *Parser) compress(tree Handle, count uint32, stack *[]Handle) bool {
 			child, cr, ck = top, trTop, tkTop
 		}
 	}
-	return zeroHasSymChild
+	return zeroHasSymChild, rotated, aliasBlocked
 }
 
 // shared is C's ref_count > 1 for the balance: a record that this parse did
@@ -1692,19 +1708,23 @@ func (p *Parser) balance() bool {
 					if d1 > d2 {
 						compressed = true
 						for i := (d1 - d2) / 2; i > 0; i /= 2 {
-							if p.compress(tree, i, &tmp) {
+							zero, rotated, aliasBlocked := p.compressCount(tree, i, &tmp)
+							if zero {
 								zeroHasSymChild = true
 								anyZero = true
 							}
 							p.compressions++
-							if ledActive { // C/parser.c:1952, scaled by the compression size
-								ops := int(i >> 4)
+							if ledActive { // C/parser.c:1952, scaled by the compression work performed
+								ops := int(rotated >> 4)
 								if ops == 0 {
 									ops = 1
 								}
 								if !p.checkProgress(ops) {
 									return false
 								}
+							}
+							if rotated == 0 || aliasBlocked {
+								break
 							}
 						}
 					}
@@ -1771,16 +1791,19 @@ func (p *Parser) balance() bool {
 			delta := int64(p.repeatDepth(c1)) - int64(p.repeatDepth(c2))
 			if delta > 0 {
 				for i := uint32(delta) / 2; i > 0; i /= 2 {
-					p.compress(tree, i, &tmp)
+					_, rotated, aliasBlocked := p.compressCount(tree, i, &tmp)
 					p.compressions++
-					if p.led.Active() || p.progress != nil { // C/parser.c:1952, scaled by the compression size
-						ops := int(i >> 4)
+					if p.led.Active() || p.progress != nil { // C/parser.c:1952, scaled by the compression work performed
+						ops := int(rotated >> 4)
 						if ops == 0 {
 							ops = 1
 						}
 						if !p.checkProgress(ops) {
 							return false
 						}
+					}
+					if rotated == 0 || aliasBlocked {
+						break
 					}
 				}
 			}

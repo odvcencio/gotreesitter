@@ -116,14 +116,14 @@ func TestPrepareActionsOrdersShiftsAfterReduces(t *testing.T) {
 	tables.Prepare()
 
 	got := tables.Actions[0].Actions
-	wantTypes := []uint8{ActionReduce, ActionReduce, ActionShift, ActionShift}
+	wantShift := []uint8{ActionReduce, ActionReduce, ActionShift, ActionShift}
 	wantIDs := []uint32{5, 6, 10, 20}
-	if len(got) != len(wantTypes) {
-		t.Fatalf("len(actions) = %d, want %d", len(got), len(wantTypes))
+	if len(got) != len(wantShift) {
+		t.Fatalf("len(actions) = %d, want %d", len(got), len(wantShift))
 	}
-	for i := range wantTypes {
-		if got[i].Type != wantTypes[i] {
-			t.Fatalf("action[%d].Type = %d, want %d", i, got[i].Type, wantTypes[i])
+	for i := range wantShift {
+		if got[i].Type != wantShift[i] {
+			t.Fatalf("action[%d].Type = %d, want %d", i, got[i].Type, wantShift[i])
 		}
 		if got[i].Type == ActionReduce && uint32(got[i].Symbol) != wantIDs[i] {
 			t.Fatalf("action[%d].Symbol = %d, want %d (relative reduce order lost)", i, got[i].Symbol, wantIDs[i])
@@ -131,6 +131,81 @@ func TestPrepareActionsOrdersShiftsAfterReduces(t *testing.T) {
 		if got[i].Type == ActionShift && got[i].State != wantIDs[i] {
 			t.Fatalf("action[%d].State = %d, want %d (relative shift order lost)", i, got[i].State, wantIDs[i])
 		}
+	}
+}
+
+func TestPrepareActionsPreservesMixedShiftAcceptBranch(t *testing.T) {
+	// A caller-supplied [ActionShift, ActionAccept] entry must keep ActionShift
+	// first so the parser forks the consuming branch instead of returning early
+	// on ActionAccept and truncating the input.
+	const (
+		tokA Symbol = 1
+		ntS  Symbol = 2
+	)
+	tables := &Tables{
+		TokenCount:   2,
+		StateCount:   5,
+		InitialState: 1,
+		DenseLimit:   5,
+		Meta: []SymbolMeta{
+			{},
+			{Visible: true, Named: true},
+			{Visible: true, Named: true},
+		},
+		Names: []string{"end", "a", "S"},
+		LexStates: []LexDFAState{
+			{
+				Default: -1, EOF: -1, AcceptEOF: true,
+				Trans: []LexTrans{{Lo: 'a', Hi: 'a', Next: 1}},
+			},
+			{
+				Default: -1, EOF: -1, AcceptToken: tokA,
+			},
+		},
+		Actions: []ActionEntry{
+			{}, // 0: empty
+			{Actions: []Action{{Type: ActionShift, State: 2}}},                       // 1: shift first 'a' -> 2
+			{Actions: []Action{{Type: ActionReduce, Symbol: ntS, ChildCount: 1}}},    // 2: reduce S -> a
+			{Actions: []Action{{Type: ActionShift, State: 4}, {Type: ActionAccept}}}, // 3: mixed [Shift(4), Accept] on 'a'
+			{Actions: []Action{{Type: ActionAccept}}},                                // 4: accept on EOF
+			{Actions: []Action{{Type: ActionRecover}}},                               // 5: recover
+			{Actions: []Action{{Type: ActionReduce, Symbol: ntS, ChildCount: 2}}},    // 6: reduce S -> S a
+		},
+		Dense: [][]uint16{
+			{5, 5, 0}, // state 0 (error)
+			{0, 1, 3}, // state 1 (start): 'a' -> Shift(2), S -> goto 3
+			{2, 2, 0}, // state 2: EOF/'a' -> Reduce(S -> a)
+			{4, 3, 0}, // state 3: EOF -> Accept, 'a' -> [Shift(4), Accept]
+			{6, 0, 0}, // state 4: EOF -> Reduce(S -> S a)
+		},
+		LexModes: []LexMode{{Index: 0}, {Index: 0}, {Index: 0}, {Index: 0}, {Index: 0}},
+	}
+	tables.Prepare()
+	if got := tables.Actions[3].Actions; len(got) != 2 || got[0].Type != ActionShift || got[1].Type != ActionAccept {
+		t.Fatalf("mixed [Shift, Accept] entry was reordered: %+v", got)
+	}
+
+	p, err := NewParser(Config{Tables: tables})
+	if err != nil {
+		t.Fatalf("NewParser: %v", err)
+	}
+	tree, stop := p.Parse([]byte("aa"))
+	if stop != "" || tree == nil {
+		t.Fatalf("Parse(\"aa\") failed: stop=%q", stop)
+	}
+	defer tree.Release()
+	r := tree.Reader()
+	if r.errorCost(tree.Root()) != 0 {
+		t.Fatalf("Parse(\"aa\") produced error cost %d", r.errorCost(tree.Root()))
+	}
+	if gotEnd := p.RootEnd(tree); gotEnd != 2 {
+		t.Fatalf("Parse(\"aa\") root end byte = %d, want 2 (consuming shift branch dropped)", gotEnd)
+	}
+	if got := p.Tokens(); got != 3 {
+		t.Fatalf("Parse(\"aa\") tokens = %d, want 3 ('a', 'a', end)", got)
+	}
+	if got := r.VisibleChildCount(tree.Root()); got != 2 {
+		t.Fatalf("Parse(\"aa\") VisibleChildCount = %d, want 2", got)
 	}
 }
 
@@ -499,6 +574,64 @@ func TestBalancePreservesMixedDepthBinaryBaseArmAlias(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Fatalf("post-balance visible spans = %+v, want %+v", got, want)
 	}
+
+	// Build a long nested mixed-depth chain T_k = R(R(B, T_{k-1}), B) so
+	// balancing encounters the blocked aliased grandchild B at every outer level
+	// and verify both walks stop retrying blocked rotations in O(n) attempts
+	// while keeping all aliased spans intact.
+	const chainPairs = 200
+	runLongMixed := func(withProgress bool) {
+		var ticks int
+		q := &Parser{t: tables}
+		if withProgress {
+			q.progress = func(uint32, bool) bool {
+				ticks++
+				return false
+			}
+		}
+		q.Store = newStoreCore().view()
+		q.beginParse(true)
+		arm := func() Handle {
+			return q.newNode(hiddenRep, []Handle{
+				q.newLeaf(tokEscape, Length{}, Length{bytes: 1, col: 1}, 0, 1, false, false, false),
+				q.newLeaf(tokContent, Length{}, Length{bytes: 1, col: 1}, 0, 1, false, false, false),
+			}, 1)
+		}
+		cur := arm()
+		for i := 0; i < chainPairs; i++ {
+			cur = q.newNode(hiddenRep, []Handle{arm(), cur}, 0)
+			cur = q.newNode(hiddenRep, []Handle{cur, arm()}, 0)
+		}
+		r := q.newNode(visString, []Handle{cur}, 0)
+		q.finished = r
+		if !q.balance() {
+			t.Fatalf("long mixed-depth balance(progress=%v) returned false", withProgress)
+		}
+		// Each outer R wrapper tries compressCount at most once (<= chainPairs+1,
+		// not Theta(chainPairs log chainPairs) retries).
+		if q.compressions > chainPairs+1 {
+			t.Fatalf("progress=%v: compressions = %d, want <= %d (retried alias-blocked rotation)", withProgress, q.compressions, chainPairs+1)
+		}
+		if withProgress && ticks > (chainPairs*6+100)/10 {
+			t.Fatalf("progress ticks = %d, expected bounded O(n) progress checks", ticks)
+		}
+		vis := collectVisible(q, r)
+		wantCount := (2*chainPairs + 1) * 2
+		if len(vis) != wantCount {
+			t.Fatalf("progress=%v: visible leaf count = %d, want %d", withProgress, len(vis), wantCount)
+		}
+		for i := 0; i < len(vis); i++ {
+			wantSym := tokEscape
+			if i%2 == 1 {
+				wantSym = visContent
+			}
+			if vis[i].sym != wantSym || vis[i].start != uint32(i) || vis[i].end != uint32(i+1) {
+				t.Fatalf("progress=%v: vis[%d] = %+v, want sym=%d [%d,%d)", withProgress, i, vis[i], wantSym, i, i+1)
+			}
+		}
+	}
+	runLongMixed(false)
+	runLongMixed(true)
 }
 
 func TestBalanceFastWalkMatchesProgressWalkBelowAliasedRoot(t *testing.T) {
