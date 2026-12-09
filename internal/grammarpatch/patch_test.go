@@ -26,7 +26,8 @@ func TestLookup(t *testing.T) {
 		{name: "typescript", wantFile: "tree-sitter-typescript-import-type.patch", wantRegenerate: true, wantGenerator: "0.27.1", wantOK: true},
 		{name: "TSX", wantFile: "tree-sitter-typescript-import-type.patch", wantExtra: "tree-sitter-tsx-jsx-text-ampersand.patch", wantRegenerate: true, wantGenerator: "0.27.1", wantOK: true},
 		{name: " yaml ", wantFile: "tree-sitter-yaml-multiline-quoted-scalars.patch", wantOK: true},
-		{name: "go"},
+		{name: "go", wantFile: "tree-sitter-go-method-type-parameters.patch", wantRegenerate: true, wantGenerator: "0.27.1", wantOK: true},
+		{name: "json"},
 	}
 
 	for _, test := range tests {

@@ -12,9 +12,11 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/tablebuild/ref"
 )
 
-// The Go grammar is built by internal/tablebuild from GoCoreGrammar. These
-// tests check its two ends against tree-sitter-go's pinned files, whose
-// records internal/tablebuild/testdata/go holds:
+// The Go grammar is built by internal/tablebuild from goUpstreamCoreGrammar
+// (the unmodified pinned upstream baseline) before GoCoreGrammar applies the
+// local method_declaration type_parameters overlay. These tests check its two
+// ends against tree-sitter-go's pinned files, whose records
+// internal/tablebuild/testdata/go holds:
 //
 //	L0: the exported grammar.json equals the pinned grammar.json, rule for
 //	    rule and member for member, and in the same order.
@@ -61,7 +63,7 @@ func goCoreDigests(t *testing.T) map[string][]string {
 
 func goCoreExport(t *testing.T) []byte {
 	t.Helper()
-	text, err := ExportGrammarJSON(GoCoreGrammar())
+	text, err := ExportGrammarJSON(goUpstreamCoreGrammar())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,11 +117,12 @@ func TestGoCoreGrammarEqualsPinnedGrammarJSON(t *testing.T) {
 	}
 }
 
-// TestGoCoreBlobEqualsPinnedTables is layer L6 for Go, through the blob.
+// TestGoCoreBlobEqualsPinnedTables is layer L6 for the pinned upstream Go
+// baseline, through the blob.
 func TestGoCoreBlobEqualsPinnedTables(t *testing.T) {
-	g := GoCoreGrammar()
+	g := goUpstreamCoreGrammar()
 	if g.TableBuilder != TableBuilderTreeSitter {
-		t.Fatalf("GoCoreGrammar().TableBuilder = %q, want %q", g.TableBuilder, TableBuilderTreeSitter)
+		t.Fatalf("goUpstreamCoreGrammar().TableBuilder = %q, want %q", g.TableBuilder, TableBuilderTreeSitter)
 	}
 	_, blob, err := GenerateLanguageAndBlob(g)
 	if err != nil {

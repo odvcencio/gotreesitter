@@ -32,9 +32,6 @@ func F[T Number](value T) {
 		}
 		if receipt.name == "incremental" {
 			profile := receipt.incrementalProfile
-			if profile.ReuseUnsupported && profile.ReuseUnsupportedReason == "ccore_fresh" {
-				continue // parse table renumbering prevents state matching
-			}
 			if !profile.OldTreeReuseRoute || profile.ReusedSubtrees == 0 || profile.ReusedBytes == 0 {
 				t.Fatalf("incremental route did not reuse the old tree: %+v", profile)
 			}
