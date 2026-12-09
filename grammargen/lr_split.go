@@ -238,13 +238,14 @@ func localLR1Rebuild(
 					if nextSym < tokenCount {
 						if target, ok := ctx.transitionTarget(stateIdx, nextSym); ok {
 							actions[nextSym] = append(actions[nextSym], lrAction{
-								kind:    lrShift,
-								state:   target,
-								prec:    prod.Prec,
-								hasPrec: prod.HasExplicitPrec,
-								assoc:   prod.Assoc,
-								lhsSym:  prod.LHS,
-								isExtra: prod.IsExtra,
+								kind:        lrShift,
+								state:       target,
+								prec:        prod.Prec,
+								hasPrec:     prod.HasExplicitPrec,
+								precIsNamed: prod.PrecIsNamed,
+								assoc:       prod.Assoc,
+								lhsSym:      prod.LHS,
+								isExtra:     prod.IsExtra,
 							})
 						}
 					}
