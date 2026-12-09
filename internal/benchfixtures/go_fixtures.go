@@ -22,10 +22,10 @@ const (
 	// GoGrammarCommit is the tree-sitter-go revision pinned by languages.lock.
 	GoGrammarCommit = "2346a3ab1bb3857b48b29d779a1ef9799a248cd7"
 	// GoGrammarBlobSHA256 identifies the exact gotreesitter Go grammar blob.
-	// Regenerated 2026-11-28 with cmd/grammargen from the upstream grammar
-	// text through internal/tablebuild (see grammargen/README.md and
-	// docs/grammar-ownership.md).
-	GoGrammarBlobSHA256 = "4b9d107c2e4e3ddb34ec6b7dc0434efa04440904f5b5c652c2e8ab37d9fd7bb2"
+	// Regenerated 2026-12-08 with cmd/grammargen from the owned Go grammar
+	// (pinned upstream + method_declaration type_parameters overlay) through
+	// internal/tablebuild (see grammargen/README.md and docs/grammar-ownership.md).
+	GoGrammarBlobSHA256 = "068e7201ac513da196008ef8c5e771d71ea791f75198dcdbbf4b284d771c09fd"
 )
 
 var goFixtureRequiredNodeKinds = [...]string{

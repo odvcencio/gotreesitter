@@ -3,12 +3,17 @@
 package grammargen
 
 // GoGrammar returns the go grammar.
-func GoGrammar() *Grammar { return goGrammar(false) }
+func GoGrammar() *Grammar {
+	g := goUpstreamGrammar(false)
+	applyGoMethodTypeParameters(g)
+	return g
+}
 
-// goGrammar builds the go grammar. With core false, statements end at the
-// external _automatic_semicolon token (the shipped recipe). With core true,
-// they end at the terminator of the upstream grammar text.
-func goGrammar(core bool) *Grammar {
+// goUpstreamGrammar builds the pinned upstream go grammar. With core false,
+// statements end at the external _automatic_semicolon token (the shipped
+// recipe). With core true, they end at the terminator of the upstream grammar
+// text.
+func goUpstreamGrammar(core bool) *Grammar {
 	g := NewGrammar("go")
 
 	g.Define("source_file",
@@ -2710,13 +2715,64 @@ func goTerminator(core bool) *Rule {
 	return Choice(Sym("_automatic_semicolon"), Str(";"))
 }
 
-// GoCoreGrammar builds Go's grammar as the upstream grammar text states it:
-// no external token, and the terminator choice("\n", ";", "\0") at each use.
-// internal/tablebuild builds its tables.
-func GoCoreGrammar() *Grammar {
-	g := goGrammar(true)
+// goUpstreamCoreGrammar builds the unmodified pinned upstream Go grammar with
+// no external token and internal/tablebuild enabled.
+func goUpstreamCoreGrammar() *Grammar {
+	g := goUpstreamGrammar(true)
 	g.TableBuilder = TableBuilderTreeSitter
 	// tree-sitter-go's tree-sitter.json, version 0.25.0.
 	g.Version = [3]uint8{0, 25, 0}
 	return g
+}
+
+// GoCoreGrammar builds Go's canonical owned grammar: the pinned upstream grammar
+// text plus the method_declaration type_parameters overlay, with no external
+// token and internal/tablebuild enabled.
+func GoCoreGrammar() *Grammar {
+	g := goUpstreamCoreGrammar()
+	applyGoMethodTypeParameters(g)
+	return g
+}
+
+// applyGoMethodTypeParameters adds optional type_parameters to
+// method_declaration and its matching [type_parameter_declaration, _simple_type]
+// conflict (tree-sitter/tree-sitter-go#198), matching
+// grammars/patches/tree-sitter-go-method-type-parameters.patch.
+func applyGoMethodTypeParameters(g *Grammar) {
+	methodDecl, ok := g.Rules["method_declaration"]
+	if !ok || methodDecl == nil || methodDecl.Kind != RulePrecRight || len(methodDecl.Children) != 1 || methodDecl.Children[0].Kind != RuleSeq {
+		panic("go: unexpected method_declaration rule shape")
+	}
+	seq := methodDecl.Children[0]
+	insertedField := false
+	for i, child := range seq.Children {
+		if child.Kind == RuleField && child.Value == "name" {
+			updated := make([]*Rule, 0, len(seq.Children)+1)
+			updated = append(updated, seq.Children[:i+1]...)
+			updated = append(updated, Field("type_parameters", Choice(Sym("type_parameter_list"), Blank())))
+			updated = append(updated, seq.Children[i+1:]...)
+			seq.Children = updated
+			insertedField = true
+			break
+		}
+	}
+	if !insertedField {
+		panic("go: method_declaration has no name field")
+	}
+
+	insertedConflict := false
+	for i, group := range g.Conflicts {
+		if len(group) == 2 && group[0] == "parameter_declaration" && group[1] == "_simple_type" {
+			updated := make([][]string, 0, len(g.Conflicts)+1)
+			updated = append(updated, g.Conflicts[:i+1]...)
+			updated = append(updated, []string{"type_parameter_declaration", "_simple_type"})
+			updated = append(updated, g.Conflicts[i+1:]...)
+			g.Conflicts = updated
+			insertedConflict = true
+			break
+		}
+	}
+	if !insertedConflict {
+		panic("go: missing [parameter_declaration, _simple_type] conflict group")
+	}
 }

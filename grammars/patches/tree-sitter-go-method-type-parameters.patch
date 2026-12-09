@@ -1,0 +1,20 @@
+diff --git a/grammar.js b/grammar.js
+index 6a8f147..90e7e5c 100644
+--- a/grammar.js
++++ b/grammar.js
+@@ -90,6 +90,7 @@ module.exports = grammar({
+     [$.qualified_type, $._expression],
+     [$.generic_type, $._simple_type],
+     [$.parameter_declaration, $._simple_type],
++    [$.type_parameter_declaration, $._simple_type],
+     [$.type_parameter_declaration, $._simple_type, $._expression],
+     [$.type_parameter_declaration, $._expression],
+     [$.type_parameter_declaration, $._simple_type, $.generic_type, $._expression],
+@@ -231,6 +232,7 @@ module.exports = grammar({
+       'func',
+       field('receiver', $.parameter_list),
+       field('name', $._field_identifier),
++      field('type_parameters', optional($.type_parameter_list)),
+       field('parameters', $.parameter_list),
+       field('result', optional(choice($.parameter_list, $._simple_type))),
+       field('body', optional($.block)),

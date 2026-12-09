@@ -129,11 +129,16 @@ fields, and node names.
 
 Go is Tier 1 and Own. Its canonical grammar source is
 [go_grammar.go](../grammargen/go_grammar.go), `GoCoreGrammar()`: the text of
-tree-sitter-go's `grammar.json`, with no external token. The shipped blob is
-built from that text by `internal/tablebuild`, the port of the tree-sitter
-generator's table builder (release v0.27.1), through the recipe field
-`Grammar.TableBuilder`. The tables equal the generator's `parser.c` for the
-pinned grammar commit. The scanner for the earlier recipe's
+tree-sitter-go's `grammar.json`, with no external token, plus the
+`applyGoMethodTypeParameters` overlay (`type_parameters` on
+`method_declaration` from `tree-sitter/tree-sitter-go#198`, mirrored for
+differential C testing by
+[tree-sitter-go-method-type-parameters.patch](../grammars/patches/tree-sitter-go-method-type-parameters.patch)).
+The shipped blob is built from that text by `internal/tablebuild`, the port of
+the tree-sitter generator's table builder (release v0.27.1), through the recipe
+field `Grammar.TableBuilder`. The tables for the unmodified pinned baseline
+(`goUpstreamCoreGrammar()`) equal the generator's `parser.c` for the pinned
+grammar commit. The scanner for the earlier recipe's
 `_automatic_semicolon` token, [go_scanner.go](../grammars/runtime/go_scanner.go),
 is no longer registered for the default Go grammar; it stays for the frozen test
 artifact (`internal/frozengo/go.bin`).
