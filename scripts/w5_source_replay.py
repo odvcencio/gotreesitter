@@ -355,7 +355,7 @@ def observe_pinned_generator(upstream, root, role_revision, name, cold, image, c
     src.mkdir()
     parent = Path(subdir).parent
     prefix = "" if str(parent) == "." else str(parent) + "/"
-    for rel in (prefix + "grammar.js", prefix + "package.json"):
+    for rel in (prefix + "grammar.js", prefix + "package.json", prefix + "tree-sitter.json"):
         file = src / rel
         file.parent.mkdir(exist_ok=True, parents=True)
         file.write_bytes(git(upstream, "show", commit + ":" + rel))

@@ -178,6 +178,7 @@ class ReplayTests(unittest.TestCase):
             (upstream / "src").mkdir(parents=True)
             (upstream / "grammar.js").write_text("module.exports = {};\n")
             (upstream / "package.json").write_text('{"name":"tree-sitter-go"}\n')
+            (upstream / "tree-sitter.json").write_text('{"metadata":{"version":"0.25.0"}}\n')
             (upstream / "src" / "parser.c").write_text("/* committed */\n")
             run = lambda *args: subprocess.run(["git", "-C", str(upstream), *args], check=True, capture_output=True)
             run("init", "--quiet")
@@ -198,6 +199,7 @@ class ReplayTests(unittest.TestCase):
                 seen["command"] = command
                 src = mounts[0][0]
                 seen["grammar_js"] = (src / "grammar.js").read_text()
+                seen["tree_sitter_json"] = (src / "tree-sitter.json").read_text()
 
             def compiled(src, subdir, cold_arg, image, cpu, workspace, stems=("parser", "scanner")):
                 seen["stems"] = stems
@@ -212,6 +214,7 @@ class ReplayTests(unittest.TestCase):
             self.assertEqual(seen["working"], "/grammar")
             self.assertEqual(seen["command"], ["/opt/tree-sitter-cli/0.27.1/bin/tree-sitter", "generate"])
             self.assertEqual(seen["grammar_js"], "module.exports = { patched: true };\n")
+            self.assertEqual(seen["tree_sitter_json"], '{"metadata":{"version":"0.25.0"}}\n')
             self.assertEqual(seen["stems"], ("parser",))
             self.assertEqual((got["recipe"], got["generator_version"], got["artifact"]), ("pinned-generator", "0.27.1", "2" * 64))
             with mock.patch.object(replay, "role_recipe", return_value=(lock, [("one.patch", src_patch)], "0" * 64)):
@@ -219,3 +222,14 @@ class ReplayTests(unittest.TestCase):
                 workspace.mkdir()
                 with self.assertRaisesRegex(ValueError, "patch exceeds supported source recipe"):
                     replay.observe_pinned_generator(upstream, "root", "b" * 40, "go", cold, "image", 0, workspace)
+            # Missing tree-sitter.json fails closed rather than silently generating without ABI metadata.
+            run("rm", "tree-sitter.json")
+            run("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--quiet", "-m", "drop metadata")
+            no_meta_commit = subprocess.check_output(["git", "-C", str(upstream), "rev-parse", "HEAD"], text=True).strip()
+            no_meta_lock = dict(lock, commit=no_meta_commit)
+            no_meta_cold = dict(cold, grammar_commit=no_meta_commit)
+            with mock.patch.object(replay, "role_recipe", return_value=(no_meta_lock, [("one.patch", grammar_patch)], "0" * 64)):
+                workspace = Path(tmp) / "no_meta"
+                workspace.mkdir()
+                with self.assertRaises(subprocess.CalledProcessError):
+                    replay.observe_pinned_generator(upstream, "root", "b" * 40, "go", no_meta_cold, "image", 0, workspace)
