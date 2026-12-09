@@ -55,12 +55,20 @@ type Production struct {
 	// PrecIsNamed distinguishes a named STRING precedence resolved via
 	// Grammar.Precedences from an explicit integer precedence wrapper.
 	PrecIsNamed bool
-	Assoc           Assoc
-	DynPrec         int
-	ProductionID    int
-	Fields          []FieldAssign // per-RHS-position field assignments
-	Aliases         []AliasInfo   // per-RHS-position alias info
-	IsExtra         bool          // true if this production belongs to a nonterminal extra
+	// PrecInline reports that Prec and Assoc come from a wrapper around part
+	// of the right-hand side, or from one found deeper in the rule
+	// (scanInnerPrec). Prec is then the precedence of the completed
+	// production only. Tree-sitter keeps one precedence per step, and an item
+	// with the dot before the end takes the precedence of the step before the
+	// dot (internal/tablebuild/item.go precedence), which this record does
+	// not hold.
+	PrecInline   bool
+	Assoc        Assoc
+	DynPrec      int
+	ProductionID int
+	Fields       []FieldAssign // per-RHS-position field assignments
+	Aliases      []AliasInfo   // per-RHS-position alias info
+	IsExtra      bool          // true if this production belongs to a nonterminal extra
 }
 
 // FieldAssign maps a child position in a production to a field name.
@@ -4074,10 +4082,16 @@ func flattenRule2(r *Rule, lhsID int, st *symbolTable, prodIDCounter *int) []Pro
 			altPrec, altAssoc, altDyn, altHasPrec, altPrecIsNamed := prec, assoc, dynPrec, hasPrec, precIsNamed
 			altIncludesBlankChoice := false
 			altHasInnerPrec := false
+			altPrecInline := false
 			for _, elem := range alt {
 				if elem.blank {
 					altIncludesBlankChoice = true
 					continue
+				}
+				if elem.hasPrec || elem.assoc != AssocNone {
+					// The wrapper covers this element, not the whole
+					// right-hand side (unwrapPrec took a whole-rule wrapper).
+					altPrecInline = true
 				}
 				if elem.hasPrec && !hasPrec {
 					altPrec = elem.prec
@@ -4108,6 +4122,9 @@ func flattenRule2(r *Rule, lhsID int, st *symbolTable, prodIDCounter *int) []Pro
 			}
 			if !altHasPrec && altPrec == 0 && altAssoc == AssocNone && altDyn == 0 {
 				altPrec, altAssoc, altDyn, altHasPrec, altPrecIsNamed = scanInnerPrec(inner)
+				if altHasPrec || altAssoc != AssocNone {
+					altPrecInline = true
+				}
 			}
 
 			prod := Production{
@@ -4115,6 +4132,7 @@ func flattenRule2(r *Rule, lhsID int, st *symbolTable, prodIDCounter *int) []Pro
 				Prec:            altPrec,
 				HasExplicitPrec: altHasPrec,
 				PrecIsNamed:     altPrecIsNamed,
+				PrecInline:      altPrecInline,
 				Assoc:           altAssoc,
 				DynPrec:         altDyn,
 				ProductionID:    *prodIDCounter,
@@ -4200,16 +4218,16 @@ unwrapped:
 
 // rhsElement is a single element in a flattened RHS.
 type rhsElement struct {
-	rule       *Rule
-	blank      bool   // marker for an expanded blank choice arm; not emitted into RHS
-	fieldName  string // non-empty if wrapped in a Field
-	aliasName  string // non-empty if wrapped in an Alias
-	aliasNamed bool   // true if alias is a named symbol ($.name form)
+	rule        *Rule
+	blank       bool   // marker for an expanded blank choice arm; not emitted into RHS
+	fieldName   string // non-empty if wrapped in a Field
+	aliasName   string // non-empty if wrapped in an Alias
+	aliasNamed  bool   // true if alias is a named symbol ($.name form)
 	prec        int    // precedence from enclosing prec wrapper (0 = none)
 	hasPrec     bool   // true if an explicit compile-time precedence wrapper was present
 	precIsNamed bool   // true if the compile-time precedence wrapper named a STRING entry
 	assoc       Assoc  // associativity from enclosing prec wrapper
-	dynPrec    int    // dynamic precedence from enclosing prec_dynamic wrapper
+	dynPrec     int    // dynamic precedence from enclosing prec_dynamic wrapper
 }
 
 // enumerateAlternatives expands a rule containing inline Choice nodes
@@ -4488,7 +4506,9 @@ func addRuleSymbol(r *Rule, st *symbolTable, rhs *[]int) {
 
 // deduplicateProductions removes duplicate productions that have the same
 // LHS, RHS, fields, and aliases. Keeps the first occurrence (lowest production
-// ID). Reassigns production IDs to be contiguous.
+// ID). Reassigns production IDs to be contiguous. The kept production is
+// marked PrecInline when any of its duplicates is, so the mark never claims
+// more than every duplicate supports.
 func deduplicateProductions(prods []Production) []Production {
 	type prodKey struct {
 		lhs         int
@@ -4501,7 +4521,7 @@ func deduplicateProductions(prods []Production) []Production {
 		alias       string
 	}
 
-	seen := make(map[prodKey]bool, len(prods))
+	seen := make(map[prodKey]int, len(prods))
 	result := make([]Production, 0, len(prods))
 
 	for _, p := range prods {
@@ -4515,10 +4535,13 @@ func deduplicateProductions(prods []Production) []Production {
 			fields:      fmt.Sprint(p.Fields),
 			alias:       fmt.Sprint(p.Aliases),
 		}
-		if seen[k] {
+		if kept, ok := seen[k]; ok {
+			if p.PrecInline {
+				result[kept].PrecInline = true
+			}
 			continue
 		}
-		seen[k] = true
+		seen[k] = len(result)
 		result = append(result, p)
 	}
 

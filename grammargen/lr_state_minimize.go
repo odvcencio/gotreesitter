@@ -363,7 +363,7 @@ func parserActionSignature(action lrAction, groups []int) string {
 	appendContributors := func(values []lrShiftContributor) {
 		parts := make([]string, 0, len(values))
 		for _, value := range values {
-			parts = append(parts, strconv.Itoa(value.lhsSym)+":"+strconv.Itoa(value.prec)+":"+strconv.FormatBool(value.hasPrec)+":"+strconv.FormatBool(value.precIsNamed)+":"+strconv.Itoa(int(value.assoc)))
+			parts = append(parts, strconv.Itoa(value.lhsSym)+":"+strconv.Itoa(value.prec)+":"+strconv.FormatBool(value.hasPrec)+":"+strconv.FormatBool(value.precIsNamed)+":"+strconv.FormatBool(value.precInline)+":"+strconv.Itoa(int(value.assoc)))
 		}
 		sort.Strings(parts)
 		appendInt(len(parts))
