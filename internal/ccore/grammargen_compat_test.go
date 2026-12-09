@@ -1,6 +1,9 @@
 package ccore
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestScanNonEmptyBeatsZeroWidthLowerPriority(t *testing.T) {
 	// Start state accepts a 0-byte sentinel token at priority 0 (e.g. grammargen
@@ -452,7 +455,11 @@ func TestBalancePreservesMixedDepthBinaryBaseArmAlias(t *testing.T) {
 				}
 			}
 		}
-		walk(root, 0, 0)
+		pos := uint32(0)
+		for _, ch := range p.children(root) {
+			walk(ch, pos, 0)
+			pos += p.padding(ch).bytes + p.size(ch).bytes
+		}
 		return out
 	}
 
@@ -471,19 +478,26 @@ func TestBalancePreservesMixedDepthBinaryBaseArmAlias(t *testing.T) {
 	topR := p.newNode(hiddenRep, []Handle{midR, b3}, 0)
 	root := p.newNode(visString, []Handle{topR}, 0)
 
-	want := collectVisible(p, root)
+	want := []symSpan{
+		{sym: tokEscape, start: 0, end: 1},
+		{sym: visContent, start: 1, end: 2},
+		{sym: tokEscape, start: 2, end: 3},
+		{sym: visContent, start: 3, end: 4},
+		{sym: tokEscape, start: 4, end: 5},
+		{sym: visContent, start: 5, end: 6},
+		{sym: tokEscape, start: 6, end: 7},
+		{sym: visContent, start: 7, end: 8},
+	}
+	if pre := collectVisible(p, root); !slices.Equal(pre, want) {
+		t.Fatalf("pre-balance visible spans = %+v, want %+v", pre, want)
+	}
 	p.finished = root
 	if !p.balance() {
 		t.Fatal("balance() returned false")
 	}
 	got := collectVisible(p, root)
-	if len(got) != len(want) {
-		t.Fatalf("visible spans = %+v, want %+v", got, want)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("visible span[%d] = %+v, want %+v (all=%+v)", i, got[i], want[i], got)
-		}
+	if !slices.Equal(got, want) {
+		t.Fatalf("post-balance visible spans = %+v, want %+v", got, want)
 	}
 }
 
