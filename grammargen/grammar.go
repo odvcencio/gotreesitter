@@ -35,12 +35,11 @@ type Rule struct {
 	Prec     int     // precedence value (used when Value == "" on prec rules)
 	Named    bool    // for alias: whether the alias is a named node
 
-	// inlinedSteps marks a precedence wrapper that covers steps spliced in
-	// by SetInline expansion. The tree-sitter builder inlines after it
-	// flattens a rule: the spliced steps keep their own precedence and only
-	// the last one takes the wrapper's, so the wrapper does not give the
-	// precedence at every dot of the production (see Production.PrecInline).
-	inlinedSteps bool
+	// inlineSplice is non-zero on every node of a rule body that SetInline
+	// expansion put in place of a reference. The nodes of one substitution
+	// share one id, and a nested substitution takes the id of the outermost
+	// one. Production.spliceGaps is computed from it.
+	inlineSplice int
 }
 
 // TestCase is an embedded grammar test case.

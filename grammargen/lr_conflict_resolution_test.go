@@ -3506,38 +3506,121 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 		}
 	})
 
-	t.Run("inlined_rule_under_whole_rule_prec_keeps_shift", func(t *testing.T) {
-		// Prec(-1, ...) wraps all of long, but SetInline splices the body of
-		// _tail into it. The tree-sitter builder inlines after it flattens
-		// long, so "q" keeps its own precedence (none) and only the last
-		// spliced step takes the -1. At the conflict after "p q" the advanced
-		// item long -> p q . entry therefore has no precedence, the 0/0 tie
-		// goes to the right associativity of short, and the parser shifts.
-		// The wrapper's -1 must not make the reduce of short win here.
-		for _, tc := range []struct {
+	t.Run("inlined_rule_under_whole_rule_prec", func(t *testing.T) {
+		// SetInline splices the body of an inline rule into the rule that
+		// references it. The tree-sitter builder inlines after it flattens
+		// the rule: the spliced steps keep their own precedence, and only
+		// the last of them takes the precedence of the step it replaces.
+		// With long = prec(-1, seq("p", _tail)) and _tail = seq("q", entry),
+		// the item long -> p q . entry has the precedence of "q", which is
+		// none. The conflict with the reduce of short (0, right) is then a
+		// tie, and the parser shifts.
+		//
+		// Only a dot that follows a spliced step that is not the last of its
+		// splice is affected. Every other dot keeps the wrapper's -1, and
+		// there the reduce of short still wins, as the tree-sitter builder
+		// decides.
+		type inlineRule struct {
 			name string
-			long *Rule
-			tail *Rule
+			body func() *Rule
+		}
+		tail := inlineRule{"_tail", func() *Rule { return Seq(Str("q"), Sym("entry")) }}
+		longTrees := map[string]string{
+			"pqe":   "(source_file (long (entry)))",
+			"pqex":  "(source_file (long (entry (entry))))",
+			"pqexx": "(source_file (long (entry (entry (entry)))))",
+		}
+		shortTree := map[string]string{"pqe": "(source_file (short))"}
+		for _, tc := range []struct {
+			name    string
+			long    func() *Rule
+			inlines []inlineRule
+			// gaps gives the wanted spliceGaps of each production of long,
+			// keyed by the names of its right-hand side.
+			gaps  map[string][]bool
+			trees map[string]string
 		}{
-			{"prec", Prec(-1, Seq(Str("p"), Sym("_tail"))), Seq(Str("q"), Sym("entry"))},
-			{"prec_left", PrecLeft(-1, Seq(Str("p"), Sym("_tail"))), Seq(Str("q"), Sym("entry"))},
-			{"wrapper_on_choice_arm", Choice(Prec(-1, Seq(Str("p"), Sym("_tail"))), Seq(Str("z"), Str("z"))), Seq(Str("q"), Sym("entry"))},
-			{"nested_inline", Prec(-1, Seq(Str("p"), Sym("_tail"))), Seq(Str("q"), Sym("_inner"))},
+			{
+				name:    "prec",
+				long:    func() *Rule { return Prec(-1, Seq(Str("p"), Sym("_tail"))) },
+				inlines: []inlineRule{tail},
+				gaps:    map[string][]bool{"p q entry": {false, false, true}},
+				trees:   longTrees,
+			},
+			{
+				name:    "prec_left",
+				long:    func() *Rule { return PrecLeft(-1, Seq(Str("p"), Sym("_tail"))) },
+				inlines: []inlineRule{tail},
+				gaps:    map[string][]bool{"p q entry": {false, false, true}},
+				trees:   longTrees,
+			},
+			{
+				name: "wrapper_on_choice_arm",
+				long: func() *Rule {
+					return Choice(Prec(-1, Seq(Str("p"), Sym("_tail"))), Seq(Str("z"), Str("z")))
+				},
+				inlines: []inlineRule{tail},
+				gaps:    map[string][]bool{"p q entry": {false, false, true}, "z z": nil},
+				trees:   longTrees,
+			},
+			{
+				name: "nested_inline",
+				long: func() *Rule { return Prec(-1, Seq(Str("p"), Sym("_tail"))) },
+				inlines: []inlineRule{
+					{"_tail", func() *Rule { return Seq(Str("q"), Sym("_inner")) }},
+					{"_inner", func() *Rule { return Sym("entry") }},
+				},
+				gaps:  map[string][]bool{"p q entry": {false, false, true}},
+				trees: longTrees,
+			},
+			{
+				// The splice is in the other alternative under the same
+				// wrapper. long -> p q entry has no spliced step, so its
+				// item p q . entry keeps -1 and the reduce of short wins.
+				name: "splice_in_sibling_alternative",
+				long: func() *Rule {
+					return Prec(-1, Choice(Seq(Str("p"), Str("q"), Sym("entry")), Seq(Str("z"), Sym("_tail"))))
+				},
+				inlines: []inlineRule{tail},
+				gaps:    map[string][]bool{"p q entry": nil, "z q entry": {false, false, true}},
+				trees:   shortTree,
+			},
+			{
+				// The splice is later in the same production. The dot after
+				// "q" follows a step of long itself, so it keeps -1.
+				name: "splice_later_in_production",
+				long: func() *Rule {
+					return Prec(-1, Seq(Str("p"), Str("q"), Sym("entry"), Sym("_tail2")))
+				},
+				inlines: []inlineRule{{"_tail2", func() *Rule { return Seq(Str("y"), Str("w")) }}},
+				gaps:    map[string][]bool{"p q entry y w": {false, false, false, false, true}},
+				trees:   shortTree,
+			},
+			{
+				// A body of one step takes the precedence of the step it
+				// replaces, so nothing changes.
+				name: "one_step_inline_body",
+				long: func() *Rule {
+					return Prec(-1, Seq(Str("p"), Str("q"), Sym("_one")))
+				},
+				inlines: []inlineRule{{"_one", func() *Rule { return Sym("entry") }}},
+				gaps:    map[string][]bool{"p q entry": nil},
+				trees:   shortTree,
+			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				build := func() *Grammar {
 					g := NewGrammar("inlined_rule_under_whole_rule_prec")
 					g.Define("source_file", Choice(Seq(Sym("short"), Str("e")), Sym("long")))
 					g.Define("short", PrecRight(0, Seq(Str("p"), Str("q"))))
-					g.Define("long", tc.long)
-					g.Define("_tail", tc.tail)
-					g.Define("_inner", Sym("entry"))
-					g.Define("entry", Choice(Str("e"), Seq(Sym("entry"), Str("x"))))
-					if tc.name == "nested_inline" {
-						g.SetInline("_tail", "_inner")
-					} else {
-						g.SetInline("_tail")
+					g.Define("long", tc.long())
+					var names []string
+					for _, in := range tc.inlines {
+						g.Define(in.name, in.body())
+						names = append(names, in.name)
 					}
+					g.Define("entry", Choice(Str("e"), Seq(Sym("entry"), Str("x"))))
+					g.SetInline(names...)
 					return g
 				}
 
@@ -3545,18 +3628,32 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 				if err != nil {
 					t.Fatalf("Normalize: %v", err)
 				}
-				sawLong := false
+				seen := map[string]bool{}
 				for _, prod := range ng.Productions {
-					if ng.Symbols[prod.LHS].Name != "long" || prod.Prec != -1 {
+					if ng.Symbols[prod.LHS].Name != "long" {
 						continue
 					}
-					sawLong = true
-					if !prod.PrecInline {
-						t.Fatalf("long production = %+v, want PrecInline: its wrapper covers inlined steps", prod)
+					var names []string
+					for _, sym := range prod.RHS {
+						names = append(names, ng.Symbols[sym].Name)
+					}
+					rhs := strings.Join(names, " ")
+					want, ok := tc.gaps[rhs]
+					if !ok {
+						t.Fatalf("unexpected production long -> %s", rhs)
+					}
+					seen[rhs] = true
+					if !reflect.DeepEqual(prod.spliceGaps, want) {
+						t.Fatalf("long -> %s: spliceGaps = %v, want %v", rhs, prod.spliceGaps, want)
+					}
+					if prod.Prec != -1 || prod.PrecInline {
+						if rhs != "z z" {
+							t.Fatalf("long -> %s = %+v, want Prec -1 from the whole-rule wrapper and not PrecInline", rhs, prod)
+						}
 					}
 				}
-				if !sawLong {
-					t.Fatal("no long production with precedence -1")
+				if len(seen) != len(tc.gaps) {
+					t.Fatalf("productions of long = %v, want %d", seen, len(tc.gaps))
 				}
 
 				legacyLang, err := GenerateLanguage(build())
@@ -3569,7 +3666,10 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 				if err != nil {
 					t.Fatalf("GenerateLanguage(tree-sitter): %v", err)
 				}
-				for _, src := range []string{"pqe", "pqex", "pqexx"} {
+				if len(tc.trees) == 0 {
+					t.Fatal("no inputs")
+				}
+				for src, want := range tc.trees {
 					legacyTree, err := gotreesitter.NewParser(legacyLang).Parse([]byte(src))
 					if err != nil {
 						t.Fatalf("legacy Parse(%q): %v", src, err)
@@ -3579,12 +3679,12 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 						t.Fatalf("ts Parse(%q): %v", src, err)
 					}
 					got := legacyTree.RootNode().SExpr(legacyLang)
-					want := tsTree.RootNode().SExpr(tsLang)
-					if legacyTree.RootNode().HasError() || got != want {
-						t.Fatalf("Parse(%q) legacy=%s want=%s", src, got, want)
+					ref := tsTree.RootNode().SExpr(tsLang)
+					if ref != want || tsTree.RootNode().HasError() {
+						t.Fatalf("Parse(%q) tree-sitter builder = %s, want %s", src, ref, want)
 					}
-					if !strings.Contains(got, "(long ") {
-						t.Fatalf("Parse(%q) = %s, want conflict resolved to (long ...)", src, got)
+					if got != want || legacyTree.RootNode().HasError() {
+						t.Fatalf("Parse(%q) default builder = %s, want %s", src, got, want)
 					}
 					legacyTree.Release()
 					tsTree.Release()
@@ -3593,33 +3693,61 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 		}
 	})
 
-	t.Run("whole_rule_prec_without_inlined_steps_stays_unmarked", func(t *testing.T) {
-		// The mark is for wrappers above a spliced reference only. A wrapper
-		// in a grammar that inlines some other rule keeps PrecInline false,
-		// so the reduce preference still applies to it.
-		g := NewGrammar("whole_rule_prec_without_inlined_steps")
-		g.Define("source_file", Choice(Sym("wrapped"), Sym("other")))
-		g.Define("wrapped", Prec(-1, Seq(Str("p"), Str("q"), Sym("entry"))))
-		g.Define("other", Seq(Str("a"), Sym("_tail")))
-		g.Define("_tail", Seq(Str("b"), Sym("entry")))
-		g.Define("entry", Str("e"))
-		g.SetInline("_tail")
-		ng, err := Normalize(g)
-		if err != nil {
-			t.Fatalf("Normalize: %v", err)
-		}
-		sawWrapped := false
-		for _, prod := range ng.Productions {
-			if ng.Symbols[prod.LHS].Name != "wrapped" {
-				continue
-			}
-			sawWrapped = true
-			if prod.PrecInline || prod.Prec != -1 {
-				t.Fatalf("wrapped production = %+v, want Prec -1 and not PrecInline", prod)
+	t.Run("splice_gap_marks_only_its_dot", func(t *testing.T) {
+		// A gap counts only where it is and only when the production has a
+		// precedence to lose: no precedence compares as integer 0.
+		prod := Production{LHS: 2, RHS: []int{0, 0, 0}, Prec: -1, HasExplicitPrec: true, spliceGaps: []bool{false, false, true}}
+		for dot, want := range []bool{false, false, true, false, false} {
+			if got := prod.inlineSpliceGapAt(dot); got != want {
+				t.Fatalf("inlineSpliceGapAt(%d) = %v, want %v", dot, got, want)
 			}
 		}
-		if !sawWrapped {
-			t.Fatal("no wrapped production")
+		named := prod
+		named.Prec, named.PrecIsNamed = 0, true
+		if !named.inlineSpliceGapAt(2) {
+			t.Fatal("a named precedence has a gap at the spliced dot")
+		}
+		none := prod
+		none.Prec, none.HasExplicitPrec = 0, false
+		if none.inlineSpliceGapAt(2) {
+			t.Fatal("a production without a precedence has no gap")
+		}
+
+		contributorAt := func(dot int) lrShiftContributor {
+			var act lrAction
+			act.kind = lrShift
+			act.addConflictContributorFromProduction(&prod, dot)
+			if len(act.conflictContributors) != 1 {
+				t.Fatalf("contributors = %d, want 1", len(act.conflictContributors))
+			}
+			return act.conflictContributors[0]
+		}
+		if contributorAt(1).precInline {
+			t.Fatal("contributor at dot 1 is marked; the step before it is not spliced")
+		}
+		if !contributorAt(2).precInline {
+			t.Fatal("contributor at dot 2 is not marked; the step before it kept its own precedence")
+		}
+	})
+
+	t.Run("deduplicate_merges_splice_gaps", func(t *testing.T) {
+		plain := Production{LHS: 2, RHS: []int{0, 0, 0}, Prec: -1, HasExplicitPrec: true}
+		spliced := plain
+		spliced.spliceGaps = []bool{false, false, true}
+		for _, order := range [][]Production{{plain, spliced}, {spliced, plain}} {
+			got := deduplicateProductions(order)
+			if len(got) != 1 || !reflect.DeepEqual(got[0].spliceGaps, []bool{false, false, true}) {
+				t.Fatalf("deduplicateProductions = %+v, want one production with the gap at dot 2", got)
+			}
+		}
+		other := plain
+		other.spliceGaps = []bool{false, true, false}
+		got := deduplicateProductions([]Production{spliced, other})
+		if len(got) != 1 || !reflect.DeepEqual(got[0].spliceGaps, []bool{false, true, true}) {
+			t.Fatalf("deduplicateProductions = %+v, want gaps at dots 1 and 2", got)
+		}
+		if !reflect.DeepEqual(spliced.spliceGaps, []bool{false, false, true}) {
+			t.Fatalf("merge changed the input: %v", spliced.spliceGaps)
 		}
 	})
 
@@ -3649,7 +3777,7 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 			tables := &LRTables{ActionTable: map[int]map[int][]lrAction{0: {}}}
 			tables.addAction(0, 0, lrAction{kind: lrShift, state: 9, lhsSym: 3})
 			adv := lrAction{kind: lrShift, state: 9, lhsSym: 2, prec: -1, hasPrec: true, assoc: AssocRight}
-			adv.addConflictContributorFromProduction(advanced)
+			adv.addConflictContributorFromProduction(advanced, 1)
 			tables.addAction(0, 0, adv)
 			return tables.ActionTable[0][0][0]
 		}

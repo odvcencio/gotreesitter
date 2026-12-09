@@ -56,14 +56,22 @@ type Production struct {
 	// Grammar.Precedences from an explicit integer precedence wrapper.
 	PrecIsNamed bool
 	// PrecInline reports that Prec and Assoc come from a wrapper around part
-	// of the right-hand side, from one found deeper in the rule
-	// (scanInnerPrec), or from a wrapper that covers steps spliced in by
-	// SetInline expansion. Prec is then the precedence of the completed
+	// of the right-hand side, or from one found deeper in the rule
+	// (scanInnerPrec). Prec is then the precedence of the completed
 	// production only. Tree-sitter keeps one precedence per step, and an item
 	// with the dot before the end takes the precedence of the step before the
 	// dot (internal/tablebuild/item.go precedence), which this record does
 	// not hold.
-	PrecInline   bool
+	PrecInline bool
+	// spliceGaps is indexed by dot position. An entry is true when the step
+	// before that dot was spliced in by SetInline expansion and is not the
+	// last step of its splice. The tree-sitter builder inlines after it
+	// flattens a rule: the spliced steps keep their own precedence, and only
+	// the last of them takes the precedence of the step it replaces
+	// (internal/tablebuild/inlines.go). A whole-rule wrapper therefore does
+	// not give the precedence of an item with the dot at such a position;
+	// see inlineSpliceGapAt. Nil when the production has no such position.
+	spliceGaps   []bool
 	Assoc        Assoc
 	DynPrec      int
 	ProductionID int
@@ -2236,6 +2244,17 @@ func repeatBodyHasInlineAliasOrField(r *Rule) bool {
 //
 // This handles repeat/repeat1 at ALL levels including the root.
 func prepareRule(r *Rule, parentName string, st *symbolTable, auxRules map[string]*Rule, auxOrigins map[string]map[string]bool, counter *int) *Rule {
+	out := prepareRuleNode(r, parentName, st, auxRules, auxOrigins, counter)
+	if r != nil && out != nil && r.inlineSplice != 0 && out.inlineSplice == 0 {
+		// prepareRuleNode built a new node (a choice or an auxiliary symbol)
+		// in place of a spliced one. Every node of a spliced body carries
+		// the id, so a node without it is new and takes the id here.
+		out.inlineSplice = r.inlineSplice
+	}
+	return out
+}
+
+func prepareRuleNode(r *Rule, parentName string, st *symbolTable, auxRules map[string]*Rule, auxOrigins map[string]map[string]bool, counter *int) *Rule {
 	if r == nil {
 		return r
 	}
@@ -3954,14 +3973,12 @@ func flattenRule2(r *Rule, lhsID int, st *symbolTable, prodIDCounter *int) []Pro
 
 	// Unwrap precedence/assoc wrappers at the top level.
 	prec, assoc, dynPrec, hasPrec, precIsNamed, inner := unwrapPrec(r)
-	wrapperInlined := precWrapperCoversInlinedSteps(r)
 
 	switch inner.Kind {
 	case RuleChoice:
 		var prods []Production
 		for _, alt := range inner.Children {
 			altPrec, altAssoc, altDyn, altHasPrec, altPrecIsNamed, altInner := unwrapPrec(alt)
-			altWrapperInlined := wrapperInlined || precWrapperCoversInlinedSteps(alt)
 			// Direct blank alternatives should not inherit an outer explicit
 			// zero-precedence wrapper here. Otherwise constructs like
 			// prec.right(0, choice(statement_block, blank)) manufacture an
@@ -4021,9 +4038,6 @@ func flattenRule2(r *Rule, lhsID int, st *symbolTable, prodIDCounter *int) []Pro
 				} else if altProds[i].DynPrec == 0 {
 					altProds[i].DynPrec = altDyn
 				}
-				if altWrapperInlined {
-					altProds[i].PrecInline = true
-				}
 			}
 			prods = append(prods, altProds...)
 		}
@@ -4067,7 +4081,6 @@ func flattenRule2(r *Rule, lhsID int, st *symbolTable, prodIDCounter *int) []Pro
 			Prec:            prec,
 			HasExplicitPrec: hasPrec,
 			PrecIsNamed:     precIsNamed,
-			PrecInline:      wrapperInlined,
 			Assoc:           assoc,
 			DynPrec:         dynPrec,
 			ProductionID:    *prodIDCounter,
@@ -4089,9 +4102,7 @@ func flattenRule2(r *Rule, lhsID int, st *symbolTable, prodIDCounter *int) []Pro
 			altPrec, altAssoc, altDyn, altHasPrec, altPrecIsNamed := prec, assoc, dynPrec, hasPrec, precIsNamed
 			altIncludesBlankChoice := false
 			altHasInnerPrec := false
-			// A whole-rule wrapper over steps that SetInline spliced in does
-			// not give the precedence at every dot either.
-			altPrecInline := wrapperInlined
+			altPrecInline := false
 			for _, elem := range alt {
 				if elem.blank {
 					altIncludesBlankChoice = true
@@ -4155,6 +4166,7 @@ func flattenRule2(r *Rule, lhsID int, st *symbolTable, prodIDCounter *int) []Pro
 			prod.RHS = rhs
 			prod.Fields = fields
 			prod.Aliases = aliases
+			prod.spliceGaps = inlineSpliceGaps(alt, st)
 			prods = append(prods, prod)
 		}
 		return prods
@@ -4237,11 +4249,46 @@ type rhsElement struct {
 	precIsNamed bool   // true if the compile-time precedence wrapper named a STRING entry
 	assoc       Assoc  // associativity from enclosing prec wrapper
 	dynPrec     int    // dynamic precedence from enclosing prec_dynamic wrapper
+	splice      int    // Rule.inlineSplice of the outermost spliced body that holds this element (0 = none)
 }
 
 // enumerateAlternatives expands a rule containing inline Choice nodes
 // into multiple flat sequences (one per alternative combination).
 func enumerateAlternatives(r *Rule) [][]*rhsElement {
+	alts := enumerateAlternativesUntagged(r)
+	if r == nil || r.inlineSplice == 0 {
+		return alts
+	}
+	// Every node of a spliced body carries the id of its outermost
+	// substitution, and an enclosing spliced node is visited after the nodes
+	// below it, so the outermost id wins. A seq or choice whose children all
+	// carry the id has nothing left to tag: its children did it.
+	if (r.Kind == RuleSeq || r.Kind == RuleChoice) && childrenShareInlineSplice(r) {
+		return alts
+	}
+	for _, alt := range alts {
+		for _, elem := range alt {
+			elem.splice = r.inlineSplice
+		}
+	}
+	return alts
+}
+
+// childrenShareInlineSplice reports whether r has children and each of them
+// carries the inlineSplice id of r.
+func childrenShareInlineSplice(r *Rule) bool {
+	if len(r.Children) == 0 {
+		return false
+	}
+	for _, c := range r.Children {
+		if c == nil || c.inlineSplice != r.inlineSplice {
+			return false
+		}
+	}
+	return true
+}
+
+func enumerateAlternativesUntagged(r *Rule) [][]*rhsElement {
 	if r == nil {
 		return [][]*rhsElement{{}}
 	}
@@ -4461,6 +4508,76 @@ func rewriteAliasChainTarget(r *Rule, value string, named bool) *Rule {
 }
 
 // collectLinearRHS converts a flat list of rhsElements into symbol IDs, field assignments, and alias info.
+// inlineSpliceGaps computes Production.spliceGaps for the right-hand side
+// that collectLinearRHS builds from elems. The steps of one splice are
+// adjacent, so a spliced step is not the last of its splice exactly when the
+// next step carries the same id.
+func inlineSpliceGaps(elems []*rhsElement, st *symbolTable) []bool {
+	spliced := false
+	for _, elem := range elems {
+		if !elem.blank && elem.splice != 0 {
+			spliced = true
+			break
+		}
+	}
+	if !spliced {
+		return nil
+	}
+	var rhs, splices []int
+	for _, elem := range elems {
+		if elem.blank {
+			continue
+		}
+		addRuleSymbol(elem.rule, st, &rhs)
+		for len(splices) < len(rhs) {
+			splices = append(splices, elem.splice)
+		}
+	}
+	var gaps []bool
+	for dot := 1; dot < len(splices); dot++ {
+		if splices[dot-1] == 0 || splices[dot-1] != splices[dot] {
+			continue
+		}
+		if gaps == nil {
+			gaps = make([]bool, len(splices))
+		}
+		gaps[dot] = true
+	}
+	return gaps
+}
+
+// inlineSpliceGapAt reports whether Prec is not the precedence of the item
+// with the dot at position dot, because the step before the dot is a spliced
+// step that kept its own precedence (spliceGaps). A production without a
+// precedence has nothing to lose: no precedence compares as integer 0.
+func (p *Production) inlineSpliceGapAt(dot int) bool {
+	if p.Prec == 0 && !p.PrecIsNamed {
+		return false
+	}
+	return dot > 0 && dot < len(p.spliceGaps) && p.spliceGaps[dot]
+}
+
+// mergeSpliceGaps returns the positions that are a gap in a or in b, in a new
+// slice: a production that stands for several duplicates has a gap wherever
+// one of them does.
+func mergeSpliceGaps(a, b []bool) []bool {
+	if len(b) == 0 {
+		return a
+	}
+	n := len(a)
+	if len(b) > n {
+		n = len(b)
+	}
+	out := make([]bool, n)
+	copy(out, a)
+	for i, gap := range b {
+		if gap {
+			out[i] = true
+		}
+	}
+	return out
+}
+
 func collectLinearRHS(elems []*rhsElement, st *symbolTable, rhs *[]int, fields *[]FieldAssign, aliases *[]AliasInfo) {
 	for _, elem := range elems {
 		if elem.blank {
@@ -4548,6 +4665,7 @@ func deduplicateProductions(prods []Production) []Production {
 			if p.PrecInline {
 				result[kept].PrecInline = true
 			}
+			result[kept].spliceGaps = mergeSpliceGaps(result[kept].spliceGaps, p.spliceGaps)
 			continue
 		}
 		seen[k] = len(result)
@@ -5560,20 +5678,21 @@ func expandInlineRules(g *Grammar) *Grammar {
 	}
 
 	// First pass: expand inline refs in all rules.
+	splices := new(int)
 	expandedRules := make(map[string]*Rule)
 	for _, name := range g.RuleOrder {
 		if inlineSet[name] && inlineBodies[name] != nil {
 			continue // will be dropped
 		}
-		expandedRules[name] = substituteInlineRefs(g.Rules[name], inlineBodies)
+		expandedRules[name] = substituteInlineRefs(g.Rules[name], inlineBodies, splices)
 	}
 	var expandedExtras []*Rule
 	for _, extra := range g.Extras {
-		expandedExtras = append(expandedExtras, substituteInlineRefs(extra, inlineBodies))
+		expandedExtras = append(expandedExtras, substituteInlineRefs(extra, inlineBodies, splices))
 	}
 	var expandedExternals []*Rule
 	for _, ext := range g.Externals {
-		expandedExternals = append(expandedExternals, substituteInlineRefs(ext, inlineBodies))
+		expandedExternals = append(expandedExternals, substituteInlineRefs(ext, inlineBodies, splices))
 	}
 
 	// Scan expanded rules for remaining references to inline rules that
@@ -5615,7 +5734,7 @@ func expandInlineRules(g *Grammar) *Grammar {
 		if rule == nil {
 			// This is an inline rule still referenced — use its original body
 			// with inline refs substituted (and handle its own nested refs).
-			rule = substituteInlineRefs(g.Rules[name], inlineBodies)
+			rule = substituteInlineRefs(g.Rules[name], inlineBodies, splices)
 		}
 		rule = applyHiddenRenames(rule, hiddenRenames)
 		out.Define(outName, rule)
@@ -5704,8 +5823,11 @@ func choiceWidth(r *Rule) int {
 // cloned copies of the inline rule body. Recursion depth is bounded to
 // prevent Cartesian product explosion in grammars with deep inline chains
 // (e.g. Haskell with 17 nested chains across 51 inline rules).
-func substituteInlineRefs(r *Rule, inlineBodies map[string]*Rule) *Rule {
-	return substituteInlineRefsDepth(r, inlineBodies, 0, false)
+//
+// splices counts the substitutions of one expandInlineRules call, so that each
+// spliced body gets an inlineSplice id that no other body of the grammar has.
+func substituteInlineRefs(r *Rule, inlineBodies map[string]*Rule, splices *int) *Rule {
+	return substituteInlineRefsDepth(r, inlineBodies, 0, false, splices)
 }
 
 const maxInlineSubstDepth = 2
@@ -5735,22 +5857,9 @@ const maxInlineSubstDepth = 2
 // nested alias() syntax collapses per tree-sitter's own rule, while
 // SetInline-introduced structure stays fully transparent to the enclosing
 // alias, exactly as an un-inlined symbol reference would have been.
-func substituteInlineRefsDepth(r *Rule, inlineBodies map[string]*Rule, depth int, insideAlias bool) *Rule {
-	out, _ := substituteInlineRefsTracked(r, inlineBodies, depth, insideAlias)
-	return out
-}
-
-// substituteInlineRefsTracked is substituteInlineRefsDepth, and also reports
-// whether it replaced a reference in r. A precedence wrapper above a replaced
-// reference is marked inlinedSteps. The tree-sitter builder inlines after it
-// flattens a rule, so the spliced steps keep their own precedence and only
-// the last of them takes the precedence of the step it replaces
-// (internal/tablebuild/inlines.go, the "last" step of the inserted steps).
-// The wrapper's precedence is then not known to hold at a dot inside the
-// production.
-func substituteInlineRefsTracked(r *Rule, inlineBodies map[string]*Rule, depth int, insideAlias bool) (*Rule, bool) {
+func substituteInlineRefsDepth(r *Rule, inlineBodies map[string]*Rule, depth int, insideAlias bool, splices *int) *Rule {
 	if r == nil {
-		return nil, false
+		return nil
 	}
 	if r.Kind == RuleSymbol {
 		if body, ok := inlineBodies[r.Value]; ok {
@@ -5758,34 +5867,40 @@ func substituteInlineRefsTracked(r *Rule, inlineBodies map[string]*Rule, depth i
 			// Recursively substitute nested inline refs up to a bounded
 			// depth to avoid exponential production explosion.
 			if depth < maxInlineSubstDepth {
-				clone, _ = substituteInlineRefsTracked(clone, inlineBodies, depth+1, insideAlias)
+				clone = substituteInlineRefsDepth(clone, inlineBodies, depth+1, insideAlias, splices)
 			}
 			if insideAlias {
 				clone = stripAliases(clone)
 			}
-			return clone, true
+			// Mark the spliced body. It is a private copy, and marking it
+			// after the nested substitutions gives their nodes this id too.
+			*splices++
+			stampInlineSplice(clone, *splices)
+			return clone
 		}
-		return r, false
+		return r
 	}
 	if len(r.Children) == 0 {
-		return r, false
+		return r
 	}
 	out := *r
 	out.Children = make([]*Rule, len(r.Children))
 	childInsideAlias := insideAlias || r.Kind == RuleAlias
-	substituted := false
 	for i, c := range r.Children {
-		child, childSubstituted := substituteInlineRefsTracked(c, inlineBodies, depth, childInsideAlias)
-		out.Children[i] = child
-		substituted = substituted || childSubstituted
+		out.Children[i] = substituteInlineRefsDepth(c, inlineBodies, depth, childInsideAlias, splices)
 	}
-	if substituted {
-		switch r.Kind {
-		case RulePrec, RulePrecLeft, RulePrecRight:
-			out.inlinedSteps = true
-		}
+	return &out
+}
+
+// stampInlineSplice sets Rule.inlineSplice on every node of r.
+func stampInlineSplice(r *Rule, id int) {
+	if r == nil {
+		return
 	}
-	return &out, substituted
+	r.inlineSplice = id
+	for _, c := range r.Children {
+		stampInlineSplice(c, id)
+	}
 }
 
 // stripAliases recursively removes ALIAS wrapping from r, keeping the
@@ -5905,28 +6020,6 @@ func scanInnerPrec(r *Rule) (prec int, assoc Assoc, dynPrec int, hasPrec bool, p
 }
 
 // unwrapPrec strips precedence/associativity wrappers from a rule.
-// precWrapperCoversInlinedSteps reports whether a precedence wrapper that
-// unwrapPrec removes from the top of r covers steps spliced in by SetInline
-// expansion (Rule.inlinedSteps).
-func precWrapperCoversInlinedSteps(r *Rule) bool {
-	for r != nil {
-		switch r.Kind {
-		case RulePrec, RulePrecLeft, RulePrecRight:
-			if r.inlinedSteps {
-				return true
-			}
-		case RulePrecDynamic:
-		default:
-			return false
-		}
-		if len(r.Children) == 0 {
-			return false
-		}
-		r = r.Children[0]
-	}
-	return false
-}
-
 func unwrapPrec(r *Rule) (prec int, assoc Assoc, dynPrec int, hasPrec bool, precIsNamed bool, inner *Rule) {
 	for r != nil {
 		switch r.Kind {

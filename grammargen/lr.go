@@ -206,8 +206,9 @@ type lrShiftContributor struct {
 	prec        int
 	hasPrec     bool
 	precIsNamed bool
-	// precInline is Production.PrecInline of the contributing item: prec is
-	// not known to be the precedence at the item's dot.
+	// precInline reports that prec is not known to be the precedence at the
+	// item's dot: Production.PrecInline of the contributing item, or an
+	// inline splice gap at the dot (Production.inlineSpliceGapAt).
 	precInline bool
 	assoc      Assoc
 }
@@ -306,15 +307,15 @@ func (a *lrAction) addConflictContributorWithNamed(lhs, prec int, hasPrec, precI
 	})
 }
 
-// addConflictContributorFromProduction records an advanced item (dot > 0) of
-// prod as a conflict contributor.
-func (a *lrAction) addConflictContributorFromProduction(prod *Production) {
+// addConflictContributorFromProduction records the advanced item of prod with
+// the dot at position dot (dot > 0) as a conflict contributor.
+func (a *lrAction) addConflictContributorFromProduction(prod *Production, dot int) {
 	a.addConflictContributorEntry(lrShiftContributor{
 		lhsSym:      prod.LHS,
 		prec:        prod.Prec,
 		hasPrec:     prod.HasExplicitPrec,
 		precIsNamed: prod.PrecIsNamed,
-		precInline:  prod.PrecInline,
+		precInline:  prod.PrecInline || prod.inlineSpliceGapAt(dot),
 		assoc:       prod.Assoc,
 	})
 }
@@ -751,7 +752,7 @@ func buildLRTablesInternal(bgCtx context.Context, ng *NormalizedGrammar, trackPr
 						templateAnnotationContext: itemSet.annotationArgTag&templateContextPendingTag != 0,
 					}
 					if ce.dot > 0 {
-						action.addConflictContributorFromProduction(prod)
+						action.addConflictContributorFromProduction(prod, int(ce.dot))
 					}
 					for _, lhs := range repeatLHSs {
 						action.addRepeatLHS(lhs)
@@ -829,7 +830,7 @@ func propagateEntryShiftMetadata(tables *LRTables, itemSets []lrItemSet, ctx *lr
 						// sub-nonterminal wrappers block full metadata
 						// propagation.
 						if ce.dot > 0 {
-							tables.ActionTable[stateIdx][la][idx].addConflictContributorFromProduction(prod)
+							tables.ActionTable[stateIdx][la][idx].addConflictContributorFromProduction(prod, int(ce.dot))
 						}
 						continue
 					}
@@ -847,7 +848,7 @@ func propagateEntryShiftMetadata(tables *LRTables, itemSets []lrItemSet, ctx *lr
 						repeatLHSSyms: append([]int(nil), act.repeatLHSSyms...),
 					}
 					if ce.dot > 0 {
-						action.addConflictContributorFromProduction(prod)
+						action.addConflictContributorFromProduction(prod, int(ce.dot))
 					}
 					tables.addAction(stateIdx, la, action)
 				}
