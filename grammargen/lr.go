@@ -780,8 +780,21 @@ func propagateEntryShiftMetadata(tables *LRTables, itemSets []lrItemSet, ctx *lr
 			ctx.firstSets[nextSym].forEach(func(la int) {
 				acts := tables.ActionTable[stateIdx][la]
 				leading := leadingNonterminalsFrom(nextSym, tokenCount, ng, ctx, leadingCache, ce.dot > 0)
-				for _, act := range acts {
-					if act.kind != lrShift || !shiftMatchesEntrySymbol(act, nextSym, leading) {
+				for idx := range acts {
+					act := acts[idx]
+					if act.kind != lrShift {
+						continue
+					}
+					if !shiftMatchesEntrySymbol(act, nextSym, leading) {
+						// Mirror tree-sitter's StepIndex > 0 shift-precedence
+						// collection (internal/tablebuild/conflict.go): every
+						// advanced item whose FIRST(nextSym) contains la
+						// contributes to conflictContributors even when
+						// sub-nonterminal wrappers block full metadata
+						// propagation.
+						if ce.dot > 0 {
+							tables.ActionTable[stateIdx][la][idx].addConflictContributor(prod.LHS, prod.Prec, prod.HasExplicitPrec, prod.Assoc)
+						}
 						continue
 					}
 					action := lrAction{
@@ -3960,6 +3973,18 @@ func resolveActionConflict(lookaheadSym int, actions []lrAction, ng *NormalizedG
 			if preferred, ok := preferredLoweredRepeatContinuationShift(lookaheadSym, shifts, reduces, ng, cache); ok {
 				return []lrAction{preferred}, nil
 			}
+			// Closure items at dot==0 can inflate shiftPrec (either clamping a
+			// negative advanced precedence up to 0, or propagating a high
+			// left-recursive closure precedence over an advanced negative-prec
+			// item). When every advanced (dot>0) item unanimously has lower
+			// numeric precedence than the reduce and no symbol-level
+			// PrecedenceOrder entry outranks the reduce, prefer the reduce
+			// (matching internal/tablebuild/conflict.go StepIndex > 0).
+			if preferred, ok := preferredAdvancedShiftPrecedence(shifts, reduces, ng); ok &&
+				len(preferred) == 1 && preferred[0].kind == lrReduce &&
+				!advancedShiftOutranksReduceInPrecedenceOrder(shift, prod.LHS, reducePrec, ng) {
+				return preferred, nil
+			}
 			if reducePrec > shiftPrec {
 				return []lrAction{reduce}, nil
 			}
@@ -5593,6 +5618,30 @@ func preferredAdvancedShiftPrecedence(shifts, reduces []lrAction, ng *Normalized
 		return []lrAction{shifts[0]}, true
 	}
 	return nil, false
+}
+
+func advancedShiftOutranksReduceInPrecedenceOrder(shift lrAction, reduceLHS, reducePrec int, ng *NormalizedGrammar) bool {
+	if ng == nil || ng.PrecedenceOrder == nil {
+		return false
+	}
+	if reducePrec > 0 {
+		for _, contributor := range shift.conflictContributors {
+			if contributor.prec == 0 && contributor.lhsSym >= 0 && contributor.lhsSym < len(ng.Symbols) {
+				if ng.PrecedenceOrder.resolveSymbolVsNamedPrec(ng.Symbols[contributor.lhsSym].Name, reducePrec) > 0 {
+					return true
+				}
+			}
+		}
+		if resolveShiftLHSVsNamedPrec(shift, reducePrec, ng) > 0 {
+			return true
+		}
+	}
+	if reducePrec == 0 && reduceLHS >= 0 && reduceLHS < len(ng.Symbols) {
+		if resolveShiftLHSVsReduceLHSPrecedence(shift, reduceLHS, ng) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func reduceMetadataForShiftConflict(reduce lrAction, shift lrAction, ng *NormalizedGrammar, cache *conflictResolutionCache) lrConflictMetadata {

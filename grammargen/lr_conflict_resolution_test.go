@@ -5,6 +5,8 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+
+	"github.com/odvcencio/gotreesitter"
 )
 
 func TestResolveConflictsHonorsCanceledContext(t *testing.T) {
@@ -3289,5 +3291,162 @@ func TestResolveShiftReduceKeepsLabeledStatementPropertyNameDeclaredConflict(t *
 	}
 	if len(got) != 2 {
 		t.Fatalf("resolved actions = %+v, want both the labeled_statement shift and the _property_name reduce kept (declared conflict, GLR fork)", got)
+	}
+}
+
+func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAssoc(t *testing.T) {
+	t.Run("zero_prec_right_assoc_reduce_beats_negative_advanced_shift", func(t *testing.T) {
+		ng := &NormalizedGrammar{
+			Symbols: []SymbolInfo{
+				{Name: "integer", Kind: SymbolTerminal},
+				{Name: "init_class", Kind: SymbolNonterminal, Visible: true, Named: true},
+				{Name: "expr", Kind: SymbolNonterminal, Visible: true, Named: true},
+				{Name: "constant", Kind: SymbolNonterminal, Visible: true, Named: true},
+			},
+			Productions: []Production{
+				{LHS: 1, RHS: []int{0}, Prec: 0, HasExplicitPrec: true, Assoc: AssocRight},
+			},
+		}
+		tables := &LRTables{ActionTable: map[int]map[int][]lrAction{0: {}}}
+		// Closure item at dot=0 clamps merged shift.prec up to 0 while the only
+		// advanced (dot>0) shift contributor carries prec=-1.
+		tables.addAction(0, 0, lrAction{kind: lrShift, state: 9, lhsSym: 3})
+		adv := lrAction{kind: lrShift, state: 9, lhsSym: 2, prec: -1, hasPrec: true, assoc: AssocRight}
+		adv.addConflictContributor(2, -1, true, AssocRight)
+		tables.addAction(0, 0, adv)
+
+		got, err := resolveActionConflict(0, []lrAction{
+			tables.ActionTable[0][0][0],
+			{kind: lrReduce, prodIdx: 0, prec: 0, hasPrec: true, assoc: AssocRight, lhsSym: 1},
+		}, ng)
+		if err != nil {
+			t.Fatalf("resolveActionConflict: %v", err)
+		}
+		if len(got) != 1 || got[0].kind != lrReduce || got[0].prodIdx != 0 {
+			t.Fatalf("resolved actions = %+v, want init_class reduce", got)
+		}
+	})
+
+	t.Run("negative_prec_reduce_beats_more_negative_advanced_shift", func(t *testing.T) {
+		ng := &NormalizedGrammar{
+			Symbols: []SymbolInfo{
+				{Name: "integer", Kind: SymbolTerminal},
+				{Name: "stmt_rule", Kind: SymbolNonterminal, Visible: true, Named: true},
+				{Name: "expr", Kind: SymbolNonterminal, Visible: true, Named: true},
+				{Name: "constant", Kind: SymbolNonterminal, Visible: true, Named: true},
+			},
+			Productions: []Production{
+				{LHS: 1, RHS: []int{0}, Prec: -1, HasExplicitPrec: true, Assoc: AssocRight},
+			},
+		}
+		tables := &LRTables{ActionTable: map[int]map[int][]lrAction{0: {}}}
+		tables.addAction(0, 0, lrAction{kind: lrShift, state: 9, lhsSym: 3})
+		adv := lrAction{kind: lrShift, state: 9, lhsSym: 2, prec: -2, hasPrec: true, assoc: AssocRight}
+		adv.addConflictContributor(2, -2, true, AssocRight)
+		tables.addAction(0, 0, adv)
+
+		got, err := resolveActionConflict(0, []lrAction{
+			tables.ActionTable[0][0][0],
+			{kind: lrReduce, prodIdx: 0, prec: -1, hasPrec: true, assoc: AssocRight, lhsSym: 1},
+		}, ng)
+		if err != nil {
+			t.Fatalf("resolveActionConflict: %v", err)
+		}
+		if len(got) != 1 || got[0].kind != lrReduce || got[0].prodIdx != 0 {
+			t.Fatalf("resolved actions = %+v, want stmt_rule reduce", got)
+		}
+	})
+}
+
+func TestZeekLocalDeclarationKeepsInitializerNode(t *testing.T) {
+	// Models Zeek's local declaration vs local assignment expression (#1984):
+	// init_class uses prec.right(choice("=", "+=", "-=")) (prec 0, right assoc),
+	// while expr's local assignment uses prec.right(-1, seq("local", id, "=", expr)).
+	g := NewGrammar("zeek_local_initializer")
+	g.Define("source_file", Repeat(Sym("stmt")))
+	g.Define("stmt", Choice(
+		Seq(Str("local"), Sym("id"), Optional(Seq(Str(":"), Sym("type"))), Optional(Sym("initializer")), Str(";")),
+		Seq(Sym("expr"), Str(";")),
+	))
+	g.Define("type", Str("int"))
+	g.Define("initializer", Seq(Optional(Sym("init_class")), Sym("expr")))
+	g.Define("init_class", PrecRight(0, Choice(Str("="), Str("+="), Str("-="))))
+	g.Define("expr", Choice(
+		Sym("id"),
+		Sym("constant"),
+		PrecLeft(19, Seq(Sym("expr"), Str("+"), Sym("expr"))),
+		PrecRight(17, Seq(Str("-"), Sym("expr"))),
+		Seq(Str("("), Sym("expr"), Str(")")),
+		PrecRight(-1, Seq(Str("local"), Sym("id"), Str("="), Sym("expr"))),
+	))
+	g.Define("constant", Choice(Sym("integer"), Sym("string")))
+	g.Define("id", Pat(`[A-Za-z_][A-Za-z_0-9]*`))
+	g.Define("integer", Pat(`[0-9]+`))
+	g.Define("string", Pat(`"[^"\r\n]*"`))
+	g.SetExtras(Pat(`[ \t\r\n]+`))
+
+	lang, err := GenerateLanguage(g)
+	if err != nil {
+		t.Fatalf("GenerateLanguage: %v", err)
+	}
+	parser := gotreesitter.NewParser(lang)
+
+	cases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			name: "local_eq_integer",
+			src:  "local a = 5;\n",
+			want: "(source_file (stmt (id) (initializer (init_class) (expr (constant (integer))))))",
+		},
+		{
+			name: "local_eq_neg_integer",
+			src:  "local a = -5;\n",
+			want: "(source_file (stmt (id) (initializer (init_class) (expr (expr (constant (integer)))))))",
+		},
+		{
+			name: "local_eq_string",
+			src:  "local a = \"hi\";\n",
+			want: "(source_file (stmt (id) (initializer (init_class) (expr (constant (string))))))",
+		},
+		{
+			name: "local_typed_eq_integer",
+			src:  "local a: int = 5;\n",
+			want: "(source_file (stmt (id) (type) (initializer (init_class) (expr (constant (integer))))))",
+		},
+		{
+			name: "local_plus_eq_integer",
+			src:  "local a += 5;\n",
+			want: "(source_file (stmt (id) (initializer (init_class) (expr (constant (integer))))))",
+		},
+		{
+			name: "local_eq_id",
+			src:  "local a = b;\n",
+			want: "(source_file (stmt (id) (initializer (init_class) (expr (id)))))",
+		},
+		{
+			name: "parenthesized_local_expr",
+			src:  "(local a = 5);\n",
+			want: "(source_file (stmt (expr (expr (id) (expr (constant (integer)))))))",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tree, err := parser.Parse([]byte(tc.src))
+			if err != nil {
+				t.Fatalf("Parse(%q): %v", tc.src, err)
+			}
+			defer tree.Release()
+			root := tree.RootNode()
+			if root.HasError() {
+				t.Fatalf("Parse(%q) returned error tree: %s", tc.src, root.SExpr(lang))
+			}
+			if got := root.SExpr(lang); got != tc.want {
+				t.Fatalf("Parse(%q) = %s, want %s", tc.src, got, tc.want)
+			}
+		})
 	}
 }
