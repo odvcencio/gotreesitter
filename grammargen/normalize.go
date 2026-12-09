@@ -52,6 +52,9 @@ type Production struct {
 	// HasExplicitPrec distinguishes an explicit compile-time precedence wrapper
 	// (including prec(0, ...)) from the default implicit zero precedence.
 	HasExplicitPrec bool
+	// PrecIsNamed distinguishes a named STRING precedence resolved via
+	// Grammar.Precedences from an explicit integer precedence wrapper.
+	PrecIsNamed bool
 	Assoc           Assoc
 	DynPrec         int
 	ProductionID    int
@@ -3941,13 +3944,13 @@ func flattenRule2(r *Rule, lhsID int, st *symbolTable, prodIDCounter *int) []Pro
 	}
 
 	// Unwrap precedence/assoc wrappers at the top level.
-	prec, assoc, dynPrec, hasPrec, inner := unwrapPrec(r)
+	prec, assoc, dynPrec, hasPrec, precIsNamed, inner := unwrapPrec(r)
 
 	switch inner.Kind {
 	case RuleChoice:
 		var prods []Production
 		for _, alt := range inner.Children {
-			altPrec, altAssoc, altDyn, altHasPrec, altInner := unwrapPrec(alt)
+			altPrec, altAssoc, altDyn, altHasPrec, altPrecIsNamed, altInner := unwrapPrec(alt)
 			// Direct blank alternatives should not inherit an outer explicit
 			// zero-precedence wrapper here. Otherwise constructs like
 			// prec.right(0, choice(statement_block, blank)) manufacture an
@@ -3961,6 +3964,7 @@ func flattenRule2(r *Rule, lhsID int, st *symbolTable, prodIDCounter *int) []Pro
 			}
 			if !altHasPrec && inheritOuterToBlank {
 				altHasPrec = hasPrec
+				altPrecIsNamed = precIsNamed
 			}
 			if altAssoc == AssocNone && inheritOuterToBlank {
 				altAssoc = assoc
@@ -3972,7 +3976,7 @@ func flattenRule2(r *Rule, lhsID int, st *symbolTable, prodIDCounter *int) []Pro
 			altProds := flattenRule2(altInner, lhsID, st, prodIDCounter)
 			for i := range altProds {
 				suppressExplicitZeroWrapperAssoc := false
-				if altPrec == 0 && altHasPrec && altAssoc != AssocNone && altDyn == 0 &&
+				if altPrec == 0 && altHasPrec && !altPrecIsNamed && altAssoc != AssocNone && altDyn == 0 &&
 					len(altProds[i].RHS) == 1 && len(altProds[i].Fields) == 0 && len(altProds[i].Aliases) == 0 {
 					rhsSym := altProds[i].RHS[0]
 					if rhsSym >= 0 && rhsSym < len(st.symbols) && st.symbols[rhsSym].Kind == SymbolNonterminal {
@@ -3988,8 +3992,12 @@ func flattenRule2(r *Rule, lhsID int, st *symbolTable, prodIDCounter *int) []Pro
 				}
 				if altHasPrec && altPrec != 0 {
 					altProds[i].Prec = altPrec
+					altProds[i].PrecIsNamed = altPrecIsNamed
 				} else if altProds[i].Prec == 0 {
 					altProds[i].Prec = altPrec
+					if altHasPrec && !altProds[i].HasExplicitPrec {
+						altProds[i].PrecIsNamed = altPrecIsNamed
+					}
 				}
 				if !suppressExplicitZeroWrapperAssoc && altHasPrec && (altPrec != 0 || !altProds[i].HasExplicitPrec) {
 					altProds[i].HasExplicitPrec = true
@@ -4013,10 +4021,12 @@ func flattenRule2(r *Rule, lhsID int, st *symbolTable, prodIDCounter *int) []Pro
 		// from inner nonterminals (e.g., array's comma vs sequence_expression).
 		var maxPrec int
 		var maxAssoc Assoc
+		var maxPrecIsNamed bool
 		for _, p := range prods {
 			if p.Prec > maxPrec {
 				maxPrec = p.Prec
 				maxAssoc = p.Assoc
+				maxPrecIsNamed = p.PrecIsNamed
 			}
 		}
 		lhsName := ""
@@ -4028,6 +4038,7 @@ func flattenRule2(r *Rule, lhsID int, st *symbolTable, prodIDCounter *int) []Pro
 				if prods[i].Prec == 0 && len(prods[i].RHS) == 0 {
 					prods[i].Prec = maxPrec
 					prods[i].HasExplicitPrec = true
+					prods[i].PrecIsNamed = maxPrecIsNamed
 					if prods[i].Assoc == AssocNone {
 						prods[i].Assoc = maxAssoc
 					}
@@ -4041,6 +4052,7 @@ func flattenRule2(r *Rule, lhsID int, st *symbolTable, prodIDCounter *int) []Pro
 			LHS:             lhsID,
 			Prec:            prec,
 			HasExplicitPrec: hasPrec,
+			PrecIsNamed:     precIsNamed,
 			Assoc:           assoc,
 			DynPrec:         dynPrec,
 			ProductionID:    *prodIDCounter,
@@ -4059,7 +4071,7 @@ func flattenRule2(r *Rule, lhsID int, st *symbolTable, prodIDCounter *int) []Pro
 			// production wins. Otherwise use the rightmost element's prec,
 			// matching tree-sitter's behavior where an inline prec wrapper in a
 			// production contributes that production's precedence.
-			altPrec, altAssoc, altDyn, altHasPrec := prec, assoc, dynPrec, hasPrec
+			altPrec, altAssoc, altDyn, altHasPrec, altPrecIsNamed := prec, assoc, dynPrec, hasPrec, precIsNamed
 			altIncludesBlankChoice := false
 			altHasInnerPrec := false
 			for _, elem := range alt {
@@ -4070,6 +4082,7 @@ func flattenRule2(r *Rule, lhsID int, st *symbolTable, prodIDCounter *int) []Pro
 				if elem.hasPrec && !hasPrec {
 					altPrec = elem.prec
 					altHasPrec = true
+					altPrecIsNamed = elem.precIsNamed
 					altHasInnerPrec = true
 				}
 				if elem.assoc != AssocNone && !hasPrec {
@@ -4090,16 +4103,18 @@ func flattenRule2(r *Rule, lhsID int, st *symbolTable, prodIDCounter *int) []Pro
 				// the concrete branch too early (TypeScript internal_module).
 				altPrec = 0
 				altHasPrec = false
+				altPrecIsNamed = false
 				altAssoc = AssocNone
 			}
 			if !altHasPrec && altPrec == 0 && altAssoc == AssocNone && altDyn == 0 {
-				altPrec, altAssoc, altDyn, altHasPrec = scanInnerPrec(inner)
+				altPrec, altAssoc, altDyn, altHasPrec, altPrecIsNamed = scanInnerPrec(inner)
 			}
 
 			prod := Production{
 				LHS:             lhsID,
 				Prec:            altPrec,
 				HasExplicitPrec: altHasPrec,
+				PrecIsNamed:     altPrecIsNamed,
 				Assoc:           altAssoc,
 				DynPrec:         altDyn,
 				ProductionID:    *prodIDCounter,
@@ -4190,9 +4205,10 @@ type rhsElement struct {
 	fieldName  string // non-empty if wrapped in a Field
 	aliasName  string // non-empty if wrapped in an Alias
 	aliasNamed bool   // true if alias is a named symbol ($.name form)
-	prec       int    // precedence from enclosing prec wrapper (0 = none)
-	hasPrec    bool   // true if an explicit compile-time precedence wrapper was present
-	assoc      Assoc  // associativity from enclosing prec wrapper
+	prec        int    // precedence from enclosing prec wrapper (0 = none)
+	hasPrec     bool   // true if an explicit compile-time precedence wrapper was present
+	precIsNamed bool   // true if the compile-time precedence wrapper named a STRING entry
+	assoc       Assoc  // associativity from enclosing prec wrapper
 	dynPrec    int    // dynamic precedence from enclosing prec_dynamic wrapper
 }
 
@@ -4339,16 +4355,19 @@ func enumerateAlternatives(r *Rule) [][]*rhsElement {
 					case RulePrecLeft:
 						elem.prec = r.Prec
 						elem.hasPrec = true
+						elem.precIsNamed = r.Value != ""
 						elem.assoc = AssocLeft
 					case RulePrecRight:
 						elem.prec = r.Prec
 						elem.hasPrec = true
+						elem.precIsNamed = r.Value != ""
 						elem.assoc = AssocRight
 					case RulePrecDynamic:
 						elem.dynPrec = r.Prec
 					default: // RulePrec
 						elem.prec = r.Prec
 						elem.hasPrec = true
+						elem.precIsNamed = r.Value != ""
 						elem.assoc = AssocNone
 					}
 				}
@@ -5791,31 +5810,35 @@ func applyHiddenRenames(r *Rule, renames map[string]string) *Rule {
 // scanInnerPrec walks a rule tree looking for prec wrappers inside seq elements.
 // In tree-sitter, prec.left(N, $.symbol) inside a seq propagates the precedence
 // to the containing production. Returns the last (rightmost) prec/assoc/dynPrec found.
-func scanInnerPrec(r *Rule) (prec int, assoc Assoc, dynPrec int, hasPrec bool) {
+func scanInnerPrec(r *Rule) (prec int, assoc Assoc, dynPrec int, hasPrec bool, precIsNamed bool) {
 	if r == nil {
-		return 0, AssocNone, 0, false
+		return 0, AssocNone, 0, false, false
 	}
 	switch r.Kind {
 	case RulePrec:
 		prec = r.Prec
 		hasPrec = true
+		precIsNamed = r.Value != ""
 		assoc = AssocNone
 	case RulePrecLeft:
 		prec = r.Prec
 		hasPrec = true
+		precIsNamed = r.Value != ""
 		assoc = AssocLeft
 	case RulePrecRight:
 		prec = r.Prec
 		hasPrec = true
+		precIsNamed = r.Value != ""
 		assoc = AssocRight
 	case RulePrecDynamic:
 		dynPrec = r.Prec
 	}
 	for _, child := range r.Children {
-		cp, ca, cd, childHasPrec := scanInnerPrec(child)
+		cp, ca, cd, childHasPrec, childPrecIsNamed := scanInnerPrec(child)
 		if childHasPrec {
 			prec = cp
 			hasPrec = true
+			precIsNamed = childPrecIsNamed
 			assoc = ca
 		}
 		if cd != 0 {
@@ -5826,12 +5849,13 @@ func scanInnerPrec(r *Rule) (prec int, assoc Assoc, dynPrec int, hasPrec bool) {
 }
 
 // unwrapPrec strips precedence/associativity wrappers from a rule.
-func unwrapPrec(r *Rule) (prec int, assoc Assoc, dynPrec int, hasPrec bool, inner *Rule) {
+func unwrapPrec(r *Rule) (prec int, assoc Assoc, dynPrec int, hasPrec bool, precIsNamed bool, inner *Rule) {
 	for r != nil {
 		switch r.Kind {
 		case RulePrec:
 			prec = r.Prec
 			hasPrec = true
+			precIsNamed = r.Value != ""
 			assoc = AssocNone
 			if len(r.Children) > 0 {
 				r = r.Children[0]
@@ -5840,6 +5864,7 @@ func unwrapPrec(r *Rule) (prec int, assoc Assoc, dynPrec int, hasPrec bool, inne
 		case RulePrecLeft:
 			prec = r.Prec
 			hasPrec = true
+			precIsNamed = r.Value != ""
 			assoc = AssocLeft
 			if len(r.Children) > 0 {
 				r = r.Children[0]
@@ -5848,6 +5873,7 @@ func unwrapPrec(r *Rule) (prec int, assoc Assoc, dynPrec int, hasPrec bool, inne
 		case RulePrecRight:
 			prec = r.Prec
 			hasPrec = true
+			precIsNamed = r.Value != ""
 			assoc = AssocRight
 			if len(r.Children) > 0 {
 				r = r.Children[0]
@@ -5862,7 +5888,7 @@ func unwrapPrec(r *Rule) (prec int, assoc Assoc, dynPrec int, hasPrec bool, inne
 		}
 		break
 	}
-	return prec, assoc, dynPrec, hasPrec, r
+	return prec, assoc, dynPrec, hasPrec, precIsNamed, r
 }
 
 // rulesEqual recursively compares two rule trees.

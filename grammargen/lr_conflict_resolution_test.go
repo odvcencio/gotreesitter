@@ -3356,6 +3356,62 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 			t.Fatalf("resolved actions = %+v, want stmt_rule reduce", got)
 		}
 	})
+
+	t.Run("named_prec_reduce_vs_negative_advanced_shift_uses_assoc", func(t *testing.T) {
+		g := NewGrammar("named_vs_negative_advanced_shift")
+		g.Precedences = [][]PrecEntry{{{IsSymbol: false, Name: "pick"}}}
+		g.Define("source_file", Repeat(Sym("item")))
+		g.Define("item", Choice(Sym("short"), Sym("long")))
+		g.Define("short", PrecRightNamed("pick", Seq(Str("p"), Str("q"))))
+		g.Define("long", Prec(-1, Seq(Str("p"), Str("q"), Sym("entry"))))
+		g.Define("entry", Choice(Str("e"), Seq(Sym("entry"), Str("x"))))
+
+		legacyLang, err := GenerateLanguage(g)
+		if err != nil {
+			t.Fatalf("GenerateLanguage(legacy): %v", err)
+		}
+		g.TableBuilder = TableBuilderTreeSitter
+		tsLang, err := GenerateLanguage(g)
+		if err != nil {
+			t.Fatalf("GenerateLanguage(tree-sitter): %v", err)
+		}
+
+		for _, src := range []string{"pqe", "pqex"} {
+			legacyTree, err := gotreesitter.NewParser(legacyLang).Parse([]byte(src))
+			if err != nil {
+				t.Fatalf("legacy Parse(%q): %v", src, err)
+			}
+			tsTree, err := gotreesitter.NewParser(tsLang).Parse([]byte(src))
+			if err != nil {
+				t.Fatalf("ts Parse(%q): %v", src, err)
+			}
+			got := legacyTree.RootNode().SExpr(legacyLang)
+			want := tsTree.RootNode().SExpr(tsLang)
+			if legacyTree.RootNode().HasError() || got != want {
+				t.Fatalf("Parse(%q) legacy=%s want=%s", src, got, want)
+			}
+			legacyTree.Release()
+			tsTree.Release()
+		}
+	})
+
+	t.Run("negative_prec_reduce_vs_named_advanced_shift_skipped", func(t *testing.T) {
+		ng := &NormalizedGrammar{
+			Symbols: []SymbolInfo{
+				{Name: "p", Kind: SymbolTerminal},
+				{Name: "short", Kind: SymbolNonterminal, Visible: true, Named: true},
+				{Name: "long", Kind: SymbolNonterminal, Visible: true, Named: true},
+			},
+			Productions: []Production{
+				{LHS: 1, RHS: []int{0}, Prec: -1, HasExplicitPrec: true, Assoc: AssocLeft},
+			},
+		}
+		shift := lrAction{kind: lrShift, state: 9, lhsSym: 2, prec: 0, hasPrec: true, precIsNamed: true, assoc: AssocRight}
+		shift.addConflictContributorWithNamed(2, 0, true, true, AssocRight)
+		if preferred, ok := preferredAdvancedShiftPrecedence([]lrAction{shift}, []lrAction{{kind: lrReduce, prodIdx: 0}}, ng); ok || preferred != nil {
+			t.Fatalf("preferredAdvancedShiftPrecedence = (%+v, %v), want (nil, false) for named shift prec", preferred, ok)
+		}
+	})
 }
 
 func TestZeekLocalDeclarationKeepsInitializerNode(t *testing.T) {
