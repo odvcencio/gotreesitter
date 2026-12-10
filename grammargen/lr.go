@@ -3776,8 +3776,14 @@ func resolveActionConflict(lookaheadSym int, actions []lrAction, ng *NormalizedG
 		// precedence lists and can remove one that tree-sitter keeps. The
 		// rule would then judge the shift against the survivor alone, where
 		// tree-sitter judges it against both and can keep all three actions.
+		//
+		// It is not asked on an external token either. This builder adds
+		// and removes reduce lookaheads on external tokens by its own rules
+		// (pruneConditionalTypeQmarkLookaheads, the external reduce
+		// lookahead options of the grammar), so the reduces of such a
+		// lookahead need not be the ones that tree-sitter has.
 		gapPreference := func() ([]lrAction, bool) { return nil, false }
-		if len(reduces) == 1 {
+		if len(reduces) == 1 && !ng.isExternalSymbol(lookaheadSym) {
 			gapPreference = func() ([]lrAction, bool) { return spliceGapConflictPreference(shifts, reduces, ng) }
 		}
 		if filtered, ok := highestStaticReducePrecedenceTie(reduces, ng, cache); ok {
@@ -5926,6 +5932,19 @@ func spliceGapConflictPreference(shifts, reduces []lrAction, ng *NormalizedGramm
 		return nil, false
 	}
 	return preferred, true
+}
+
+// isExternalSymbol reports whether sym is a token of the external scanner.
+func (ng *NormalizedGrammar) isExternalSymbol(sym int) bool {
+	if ng == nil {
+		return false
+	}
+	for _, external := range ng.ExternalSymbols {
+		if external == sym {
+			return true
+		}
+	}
+	return false
 }
 
 func shiftHasSpliceGapContributor(shift lrAction) bool {

@@ -4674,6 +4674,26 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 		if got, want := marked(build(false)), (map[string][]bool{"short": {false, false}, "long": {false}}); !reflect.DeepEqual(got, want) {
 			t.Fatalf("precPlain without an inline rule = %v, want %v", got, want)
 		}
+
+		// The whole list is off for a grammar that lifts wide choices into
+		// helper rules, and for one with an extra that is not written as a
+		// string, a pattern or a symbol.
+		none := map[string][]bool{"short": {false, false}, "long": {false}}
+		lifted := build(true)
+		lifted.ChoiceLiftThreshold = 8
+		if got := marked(lifted); !reflect.DeepEqual(got, none) {
+			t.Fatalf("precPlain with ChoiceLiftThreshold = %v, want %v", got, none)
+		}
+		wrappedExtra := build(true)
+		wrappedExtra.SetExtras(Pat(`\s`), Token(Str("#")))
+		if got := marked(wrappedExtra); !reflect.DeepEqual(got, none) {
+			t.Fatalf("precPlain with a token() extra = %v, want %v", got, none)
+		}
+		plainExtras := build(true)
+		plainExtras.SetExtras(Pat(`\s`), Str("#"))
+		if got, want := marked(plainExtras), (map[string][]bool{"short": {true, false}, "long": {true}}); !reflect.DeepEqual(got, want) {
+			t.Fatalf("precPlain with string and pattern extras = %v, want %v", got, want)
+		}
 	})
 
 	t.Run("reduce_answers_are_left_to_the_older_resolution", func(t *testing.T) {
@@ -4942,6 +4962,57 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 			}
 			legacyTree.Release()
 			tsTree.Release()
+		}
+	})
+
+	t.Run("an_external_lookahead_leaves_the_conflict_to_the_older_resolution", func(t *testing.T) {
+		// The reduce short -> p q is right-associative at 0. The shift is
+		// of long -> p q . e x at a gap, in a production with -1. The rule
+		// for conflicts at a gap ties the two and keeps the shift; the older
+		// comparison reads the -1 of the production and reduces. On a token
+		// of the external scanner the rule is not asked: this builder adds
+		// and removes reduce lookaheads on such tokens by its own rules, so
+		// the reduces of that lookahead need not be the ones that
+		// tree-sitter has.
+		build := func(external bool) *NormalizedGrammar {
+			ng := &NormalizedGrammar{
+				Symbols: []SymbolInfo{
+					{Name: "e", Kind: SymbolTerminal},
+					{Name: "short", Kind: SymbolNonterminal, Visible: true, Named: true},
+					{Name: "long", Kind: SymbolNonterminal, Visible: true, Named: true},
+				},
+				Productions: []Production{
+					{LHS: 1, RHS: []int{0, 0}, HasExplicitPrec: true, Assoc: AssocRight, precPlain: true},
+					{LHS: 2, RHS: []int{0, 0, 0, 0}, Prec: -1, HasExplicitPrec: true, spliceGaps: []bool{false, false, true, true}, precPlain: true},
+				},
+			}
+			if external {
+				ng.ExternalSymbols = []int{0}
+			}
+			return ng
+		}
+		for _, tc := range []struct {
+			name     string
+			external bool
+			want     lrActionKind
+		}{
+			{"ordinary_token_keeps_the_shift", false, lrShift},
+			{"external_token_resolves_as_before", true, lrReduce},
+		} {
+			ng := build(tc.external)
+			shift := lrAction{kind: lrShift, state: 7, lhsSym: 2, prec: -1, hasPrec: true}
+			shift.addConflictContributorFromProduction(&ng.Productions[1], 2)
+			if len(shift.conflictContributors) != 1 || !shift.conflictContributors[0].spliceGap || !shift.conflictContributors[0].precPlain {
+				t.Fatalf("%s: contributors = %+v, want one at a gap with precPlain", tc.name, shift.conflictContributors)
+			}
+			reduce := lrAction{kind: lrReduce, prodIdx: 0, hasPrec: true, assoc: AssocRight, lhsSym: 1}
+			got, err := resolveActionConflict(0, []lrAction{shift, reduce}, ng)
+			if err != nil {
+				t.Fatalf("%s: resolveActionConflict: %v", tc.name, err)
+			}
+			if len(got) != 1 || got[0].kind != tc.want {
+				t.Fatalf("%s: resolved to %+v, want one action of kind %d", tc.name, got, tc.want)
+			}
 		}
 	})
 

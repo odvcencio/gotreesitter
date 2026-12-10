@@ -96,7 +96,9 @@ type Production struct {
 	// inline splice gap compares only productions with this mark
 	// (spliceGapConflictPreference). The mark is set only in a grammar
 	// with inline rules, which is where a gap can arise, and no production
-	// has it in a grammar with a nonterminal extra (Normalize).
+	// has it in a grammar with a nonterminal extra (Normalize), with an
+	// extra that is not a string, a pattern or a symbol, or with
+	// ChoiceLiftThreshold (precedencePlainRulesApply).
 	precPlain    bool
 	Assoc        Assoc
 	DynPrec      int
@@ -437,7 +439,9 @@ func Normalize(g *Grammar) (*NormalizedGrammar, error) {
 	var precPlainRules map[string]bool
 	if len(g.Inline) > 0 {
 		g = expandInlineRules(g)
-		precPlainRules = precedencePlainRules(g)
+		if precedencePlainRulesApply(g) {
+			precPlainRules = precedencePlainRules(g)
+		}
 	}
 
 	st := newSymbolTable()
@@ -4754,6 +4758,31 @@ func precedencePlainRules(g *Grammar) map[string]bool {
 		}
 	}
 	return plain
+}
+
+// precedencePlainRulesApply reports whether g as a whole is a grammar in
+// which the allow-list of precedencePlainRules holds. It does not when the
+// grammar lifts wide choices into helper rules (ChoiceLiftThreshold), which
+// moves alternatives out from under their wrapper, or when an extra is
+// written as anything but a string, a pattern or a symbol: resolveExtras
+// reads only those three, so this builder would not treat such an extra as
+// one. A symbol that names a nonterminal is handled where the extras are
+// resolved (Normalize clears the marks).
+func precedencePlainRulesApply(g *Grammar) bool {
+	if g.ChoiceLiftThreshold > 0 {
+		return false
+	}
+	for _, extra := range g.Extras {
+		if extra == nil {
+			continue
+		}
+		switch extra.Kind {
+		case RuleString, RulePattern, RuleSymbol:
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func precedencePlainRule(r *Rule, g *Grammar) bool {
