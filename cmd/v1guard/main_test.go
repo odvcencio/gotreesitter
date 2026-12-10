@@ -411,6 +411,7 @@ func TestR6NamesPassedThroughParametersAreTracked(t *testing.T) {
 		// parser.go passes a name directly, through a local, and through the
 		// languageName helper. Its helper g is in another file.
 		"parser.go": `package gotreesitter
+import otherpkg "example.com/otherpkg"
 type language struct { Name string }
 func languageName(l *language) string { return l.Name }
 func f(l *language) {
@@ -419,10 +420,16 @@ func f(l *language) {
   _ = h(1, "x", n)
   _ = k(languageName(l))
   _ = notEngine(l.Name)
+  var s scanner
+  _ = s.match(l.Name)
+  _ = otherpkg.only(l.Name)
 }
 func k(first string) bool { return first == "ruby" }
 `,
 		"glr_helpers.go": `package gotreesitter
+type scanner struct{}
+func (scanner) match(name string) bool { return name == "method" }
+func (scanner) only(name string) bool { return name == "package-call" }
 func g(name string) bool { return name == "go" }
 func h(depth int, a, b string) bool { switch b { case "c": return true }; return a == "unrelated" }
 func chain(name string) bool { return deep(name) }
@@ -461,6 +468,7 @@ func g(name string) bool { return name == "other-package" }
 		"glr_helpers.go|switch|c":        1, // second string parameter, through a local
 		"parser.go|compare|ruby":         1, // languageName result
 		"glr_helpers.go|compare|chained": 1, // two calls deep
+		"glr_helpers.go|compare|method":  1, // passed to a method
 	}
 	for key, n := range want {
 		if got[key] != n {
