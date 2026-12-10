@@ -141,6 +141,9 @@ func buildCaptureMap(mvars map[string]*MetaVar) map[string]string {
 }
 
 // convertMatch converts a single tree-sitter QueryMatch into a Result.
+// When the same metavariable name is captured more than once, Captures[name]
+// keeps the last occurrence, while the result's StartByte/EndByte span still
+// covers every capture (the span is expanded from each capture above).
 func convertMatch(qm gotreesitter.QueryMatch, source []byte, capToMeta map[string]string) Result {
 	r := Result{
 		StartByte: ^uint32(0), // max value, will be narrowed

@@ -54,13 +54,15 @@ func Certify(lang *gts.Language, corpus *Corpus) (*Report, error) {
 			stoppedEarly++
 		}
 	}
+	stoppedEarlyMismatch := countStoppedEarlyMismatches(want, got)
 
 	a := rec.analyze(inner, symbolNames{lang: lang})
 	verdict := a.verdict()
-	if divergent > 0 {
-		// The recorder changed the parse, so the calls it saw are not the
-		// production parser's. Whatever the checks found describes the
-		// recorded parse, not the scanner's use in production.
+	if divergent > 0 || stoppedEarlyMismatch > 0 {
+		// The recorder changed the parse (its trees, or whether it stopped
+		// early), so the calls it saw are not the production parser's.
+		// Whatever the checks found describes the recorded parse, not the
+		// scanner's use in production.
 		verdict = VerdictNotTransparent
 	}
 	name := corpus.Language
@@ -89,6 +91,18 @@ func Certify(lang *gts.Language, corpus *Corpus) (*Report, error) {
 		Verdict:       verdict,
 		Witnesses:     a.witnesses,
 	}, nil
+}
+
+// countStoppedEarlyMismatches counts the sources whose baseline and
+// recorded parses disagreed about stopping early.
+func countStoppedEarlyMismatches(want, got []parsed) int {
+	n := 0
+	for i := range got {
+		if i < len(want) && want[i].stoppedEarly != got[i].stoppedEarly {
+			n++
+		}
+	}
+	return n
 }
 
 // fetchedInfo copies the corpus's fetched inputs, adding how each one's parse

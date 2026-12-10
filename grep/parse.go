@@ -59,9 +59,9 @@ func (q Query) String() string {
 //
 // Accepted forms:
 //
-//	find go::func $NAME($$$) error           — full form
-//	go::func $NAME($$$) error                — shorthand (no find keyword)
-//	func $NAME($$$) error                    — bare pattern (no language prefix)
+//	find go::func $NAME($$$PARAMS) error     — full form
+//	go::func $NAME($$$PARAMS) error          — shorthand (no find keyword)
+//	func $NAME($$$PARAMS) error              — bare pattern (no language prefix)
 //	find sexp::(function_definition)         — S-expression mode
 //
 // The where { ... } and replace { ... } blocks are optional and support
@@ -221,25 +221,8 @@ func findKeyword(s, keyword string) int {
 	depth := 0
 	for i := 0; i < len(s); i++ {
 		switch c := s[i]; c {
-		case '"':
-			for i++; i < len(s) && s[i] != '"'; i++ {
-				if s[i] == '\\' {
-					i++
-				}
-			}
-			continue
-		case '`':
-			for i++; i < len(s) && s[i] != '`'; i++ {
-			}
-			continue
-		case '\'':
-			// Skip a character literal only: 'c' or '\x'. Anything else
-			// (Rust lifetimes, apostrophes in comments) is left alone.
-			if i+2 < len(s) && s[i+1] != '\'' && s[i+1] != '\\' && s[i+2] == '\'' {
-				i += 2
-			} else if i+3 < len(s) && s[i+1] == '\\' && s[i+3] == '\'' {
-				i += 3
-			}
+		case '"', '`', '\'':
+			i = skipQuoted(s, i)
 			continue
 		case '(', '[', '{':
 			depth++
@@ -280,6 +263,35 @@ func findKeywordAtStart(s, keyword string) int {
 	return -1
 }
 
+// skipQuoted returns the index of the closing quote of the quoted literal
+// starting at s[i] (a double quote, backtick, or single quote), or the index
+// where scanning stops if the literal is unterminated. For single quotes it
+// only skips a character literal ('c' or '\x'); anything else (Rust
+// lifetimes, apostrophes in comments) is left alone by returning i.
+func skipQuoted(s string, i int) int {
+	switch s[i] {
+	case '"':
+		for i++; i < len(s) && s[i] != '"'; i++ {
+			if s[i] == '\\' {
+				i++
+			}
+		}
+		return i
+	case '`':
+		for i++; i < len(s) && s[i] != '`'; i++ {
+		}
+		return i
+	case '\'':
+		if i+2 < len(s) && s[i+1] != '\'' && s[i+1] != '\\' && s[i+2] == '\'' {
+			return i + 2
+		}
+		if i+3 < len(s) && s[i+1] == '\\' && s[i+3] == '\'' {
+			return i + 3
+		}
+	}
+	return i
+}
+
 func isSpace(b byte) bool {
 	return b == ' ' || b == '\t' || b == '\n' || b == '\r'
 }
@@ -302,6 +314,9 @@ func extractBraceBlock(s string) (content string, consumed int, err error) {
 	start := leading // position of '{' in original s
 	for i := start; i < len(s); i++ {
 		switch s[i] {
+		case '"', '`', '\'':
+			i = skipQuoted(s, i)
+			continue
 		case '{':
 			depth++
 		case '}':

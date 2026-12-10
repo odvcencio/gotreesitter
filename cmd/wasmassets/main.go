@@ -45,6 +45,11 @@ func generate(languageName, output, compiler, goBinary, tinygo string) error {
 	if entry == nil {
 		return fmt.Errorf("unknown language %q", languageName)
 	}
+	// Check the highlight query before writing anything, so a language
+	// without one leaves the output directory unchanged.
+	if err := validateHighlightQuery(entry.Name, entry.HighlightQuery); err != nil {
+		return err
+	}
 	root, err := moduleRoot()
 	if err != nil {
 		return err
@@ -85,9 +90,6 @@ func generate(languageName, output, compiler, goBinary, tinygo string) error {
 	if err := copyAsset(filepath.Join(root, "grammars", "grammar_blobs", blobName), filepath.Join(output, blobName), assets); err != nil {
 		return err
 	}
-	if strings.TrimSpace(entry.HighlightQuery) == "" {
-		return fmt.Errorf("language %q has no highlight query", entry.Name)
-	}
 	if err := write(entry.Name+"-highlights.scm", []byte(entry.HighlightQuery), 0o644); err != nil {
 		return err
 	}
@@ -103,6 +105,15 @@ func generate(languageName, output, compiler, goBinary, tinygo string) error {
 	}
 	encoded = append(encoded, '\n')
 	return os.WriteFile(filepath.Join(output, "manifest.json"), encoded, 0o644)
+}
+
+// validateHighlightQuery reports whether a language has a highlight query
+// to emit. generate runs it before writing any asset.
+func validateHighlightQuery(name, query string) error {
+	if strings.TrimSpace(query) == "" {
+		return fmt.Errorf("language %q has no highlight query", name)
+	}
+	return nil
 }
 
 func buildRuntime(root, output, languageName, compiler, goBinary, tinygo string) ([]byte, error) {

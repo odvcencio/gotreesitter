@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"sort"
 	"strings"
 
@@ -366,7 +367,7 @@ func runCaseRecovered(lp *languageParser, path string, tc TestCase) (out caseOut
 					Name:   tc.Name,
 					Line:   tc.Line,
 					Reason: "panic",
-					Detail: fmt.Sprintf("%v", r),
+					Detail: fmt.Sprintf("%v\n%s", r, debug.Stack()),
 				},
 			}
 		}

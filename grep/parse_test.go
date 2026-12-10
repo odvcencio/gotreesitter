@@ -466,3 +466,36 @@ func TestFindKeywordSkipsCharLiterals(t *testing.T) {
 		t.Fatalf("lifetime: %+v, %v", q, err)
 	}
 }
+
+func TestParseQuery_BraceInStringLiteral(t *testing.T) {
+	tests := []struct {
+		name        string
+		query       string
+		wantWhere   string
+		wantReplace string
+	}{
+		{"close brace in double quotes", `find go::$A where { contains($A, "}") }`, `contains($A, "}")`, ""},
+		{"open brace in double quotes", `find go::$A where { contains($A, "{") }`, `contains($A, "{")`, ""},
+		{"escaped quote before brace", `find go::$A where { contains($A, "\"}") }`, `contains($A, "\"}")`, ""},
+		{"close brace in backticks", "find go::$A where { contains($A, `}`) }", "contains($A, `}`)", ""},
+		{"close brace in char literal", `find go::$A where { $A == '}' }`, `$A == '}'`, ""},
+		{"escape char literal", `find go::$A where { $A == '\n' }`, `$A == '\n'`, ""},
+		{"close brace in replace string", `find go::$A replace { fmt.Println("}") }`, "", `fmt.Println("}")`},
+		{"brace in string with nested braces", `find go::$A where { if x { contains($A, "}") } }`, `if x { contains($A, "}") }`, ""},
+		{"where then replace with brace in string", `find go::$A where { contains($A, "}") } replace { fmt.Println("}") }`, `contains($A, "}")`, `fmt.Println("}")`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			q, err := ParseQuery(tc.query)
+			if err != nil {
+				t.Fatalf("ParseQuery: %v", err)
+			}
+			if q.Where != tc.wantWhere {
+				t.Errorf("Where = %q, want %q", q.Where, tc.wantWhere)
+			}
+			if q.Replace != tc.wantReplace {
+				t.Errorf("Replace = %q, want %q", q.Replace, tc.wantReplace)
+			}
+		})
+	}
+}

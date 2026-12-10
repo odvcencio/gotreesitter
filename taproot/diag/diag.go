@@ -63,9 +63,18 @@ func Render(src []byte, d Diagnostic) string {
 			if col < 1 {
 				col = 1
 			}
-			// col is 1-based; build padding of (col-1) spaces then ^.
-			pad := strings.Repeat(" ", col-1)
-			fmt.Fprintf(&b, "  %s^\n", pad)
+			// col is 1-based and counts bytes: pad with a tab for each tab
+			// byte before the column and a space for each other byte, so
+			// the caret stays under its character on tabbed lines.
+			var pad strings.Builder
+			for i := 0; i < col-1; i++ {
+				if i < len(lineText) && lineText[i] == '\t' {
+					pad.WriteByte('\t')
+				} else {
+					pad.WriteByte(' ')
+				}
+			}
+			fmt.Fprintf(&b, "  %s^\n", pad.String())
 		}
 	}
 
@@ -80,9 +89,21 @@ func Render(src []byte, d Diagnostic) string {
 // extractLine returns the text of the n-th line in src (1-based).
 // Returns "" if n is out of range.
 func extractLine(src []byte, n int) string {
-	lines := bytes.Split(src, []byte("\n"))
-	if n < 1 || n > len(lines) {
+	if n < 1 {
 		return ""
 	}
-	return string(bytes.TrimRight(lines[n-1], "\r"))
+	start := 0
+	for line := 1; ; line++ {
+		end := len(src)
+		if idx := bytes.IndexByte(src[start:], '\n'); idx >= 0 {
+			end = start + idx
+		}
+		if line == n {
+			return string(bytes.TrimRight(src[start:end], "\r"))
+		}
+		if end == len(src) {
+			return ""
+		}
+		start = end + 1
+	}
 }
