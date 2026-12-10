@@ -4444,8 +4444,8 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 		// (internal/lexbuild/prepare.go, flatten). The rule for conflicts at
 		// a gap would compare the reduce at -1 with the item at the gap and
 		// shift; the reference ties them at 0 and reduces by the left
-		// associativity. Such a production is marked
-		// (Production.precStacked), the rule gives no answer, and the
+		// associativity. Such a rule is not in the allow-list of the rule
+		// (Production.precPlain is false), the rule gives no answer, and the
 		// conflict resolves as it did before gaps were recorded: -1 against
 		// the -1 of long's wrapper is a tie, and the left associativity
 		// reduces.
@@ -4502,12 +4502,12 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 					name := ng.Symbols[prod.LHS].Name
 					if name == tc.gap && prod.inlineSpliceGapAt(2) {
 						gap = true
-						if prod.precStacked {
-							t.Fatalf("%s -> … with the gap is marked precStacked: it has one wrapper", name)
+						if !prod.precPlain && name != tc.stacked {
+							t.Fatalf("%s -> … with the gap is not precPlain: its rule has one wrapper", name)
 						}
 					}
 					if name == tc.stacked && len(prod.RHS) == 2 {
-						stacked = stacked || prod.precStacked
+						stacked = stacked || !prod.precPlain
 					}
 				}
 				if !gap || !stacked {
@@ -4547,49 +4547,215 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 			})
 		}
 
-		// One wrapper is not a stack: a wrapper on an alternative of a
-		// choice without a wrapper, and a wrapper around a choice of plain
-		// alternatives.
-		g := NewGrammar("one_wrapper")
+	})
+
+	t.Run("rule_shapes_outside_the_allow_list_resolve_as_before", func(t *testing.T) {
+		// The rule for conflicts at a gap compares the precedence and the
+		// associativity that this builder gives a production. For a rule
+		// that is not a plain sequence or a choice of plain sequences this
+		// builder rewrites the rule first, and what it computes can differ
+		// from the tree-sitter builder: a zero-precedence wrapper loses its
+		// associativity on a production from an optional's blank arm or on
+		// a single-symbol alternative; an alternative of a hidden rule or
+		// the first copy of a repeat body moves into the parent and takes
+		// the parent's precedence. In each grammar below that wrong value
+		// would make the rule drop a parse that the tree-sitter builder
+		// keeps. Such productions are not precPlain, the rule gives no
+		// answer, and the conflict resolves as it did before gaps were
+		// recorded.
+		for _, tc := range []struct {
+			name     string
+			build    func() *Grammar
+			gap      string // the rule with a gap at dot 2
+			notPlain string // the rule of the reduce
+			reduce   int    // the length of the reduce, which is not precPlain
+			trees    map[string]string
+		}{
+			{name: "optional_under_right_assoc_zero_wrapper", gap: "long", notPlain: "short", reduce: 2,
+				build: func() *Grammar {
+					g := NewGrammar("outside_allow_list")
+					g.Define("source_file", Choice(Seq(Sym("short"), Str("e")), Sym("long"), Sym("other")))
+					g.Define("short", PrecRight(0, Seq(Str("p"), Str("q"), Optional(Str("k")))))
+					g.Define("long", Prec(1, Seq(Str("p"), Sym("_tail"))))
+					g.Define("_tail", Seq(Str("q"), Str("e"), Str("x")))
+					g.Define("other", Prec(-1, Seq(Str("p"), Str("q"), Str("e"), Str("w"))))
+					g.SetInline("_tail")
+					return g
+				},
+				trees: map[string]string{"pqex": "(source_file (long))", "pqew": "(source_file (other))", "pqke": "(source_file (short))"}},
+			{name: "single_symbol_alternative_under_right_assoc_zero_wrapper", gap: "long", notPlain: "short", reduce: 1,
+				build: func() *Grammar {
+					g := NewGrammar("outside_allow_list")
+					g.Define("source_file", Choice(Seq(Sym("short"), Str("e")), Sym("long"), Sym("other")))
+					g.Define("short", PrecRight(0, Choice(Sym("pq"), Seq(Sym("pq"), Str("k")))))
+					g.Define("pq", Seq(Str("p"), Str("q")))
+					g.Define("long", Prec(1, Sym("_tail")))
+					g.Define("_tail", Seq(Sym("pq"), Str("e"), Str("x")))
+					g.Define("other", Prec(-1, Seq(Sym("pq"), Str("e"), Str("w"))))
+					g.SetInline("_tail")
+					return g
+				},
+				trees: map[string]string{"pqex": "(source_file (long (pq)))", "pqew": "(source_file (other (pq)))", "pqke": "(source_file (short (pq)))"}},
+			{name: "alternative_of_a_hidden_rule_copied_into_the_parent", gap: "parent", notPlain: "parent", reduce: 2,
+				build: func() *Grammar {
+					g := NewGrammar("outside_allow_list")
+					g.Define("source_file", Choice(Seq(Sym("parent"), Str("e")), Sym("other")))
+					g.Define("parent", PrecLeft(-2, Choice(Seq(Str("x"), Sym("_h")), Seq(Str("x"), Sym("_tail")))))
+					g.Define("_h", Choice(Str("a"), Seq(Str("b"), Str("c"))))
+					g.Define("_tail", Seq(Str("a"), Str("e"), Str("y")))
+					g.Define("other", Prec(-1, Seq(Str("x"), Str("a"), Str("e"), Str("w"))))
+					g.SetInline("_tail")
+					return g
+				},
+				trees: map[string]string{"xae": "(source_file (parent))", "xbce": "(source_file (parent))"}},
+			{name: "first_copy_of_a_repeat_body_in_the_parent", gap: "parent", notPlain: "parent", reduce: 2,
+				build: func() *Grammar {
+					g := NewGrammar("outside_allow_list")
+					g.Define("source_file", Choice(Seq(Sym("parent"), Str("e")), Sym("other")))
+					g.Define("parent", PrecLeft(-2, Choice(Seq(Str("x"), Repeat1(Str("a"))), Seq(Str("x"), Sym("_tail")))))
+					g.Define("_tail", Seq(Str("a"), Str("e"), Str("y")))
+					g.Define("other", Prec(-1, Seq(Str("x"), Str("a"), Str("e"), Str("w"))))
+					g.SetInline("_tail")
+					return g
+				},
+				trees: map[string]string{"xae": "(source_file (parent))", "xaae": "(source_file (parent))"}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				ng, err := Normalize(tc.build())
+				if err != nil {
+					t.Fatalf("Normalize: %v", err)
+				}
+				gap, notPlain := false, 0
+				for i := range ng.Productions {
+					prod := &ng.Productions[i]
+					name := ng.Symbols[prod.LHS].Name
+					gap = gap || (name == tc.gap && prod.inlineSpliceGapAt(2))
+					if name == tc.notPlain && len(prod.RHS) == tc.reduce {
+						if prod.precPlain {
+							t.Fatalf("%s -> %v is precPlain", name, prod.RHS)
+						}
+						notPlain++
+					}
+				}
+				if !gap || notPlain == 0 {
+					t.Fatalf("gap in %s = %v, productions of %s with %d symbols = %d, want a gap and such a production", tc.gap, gap, tc.notPlain, tc.reduce, notPlain)
+				}
+
+				legacyLang, err := GenerateLanguage(tc.build())
+				if err != nil {
+					t.Fatalf("GenerateLanguage(legacy): %v", err)
+				}
+				tsGrammar := tc.build()
+				tsGrammar.TableBuilder = TableBuilderTreeSitter
+				tsLang, err := GenerateLanguage(tsGrammar)
+				if err != nil {
+					t.Fatalf("GenerateLanguage(tree-sitter): %v", err)
+				}
+				for src, want := range tc.trees {
+					legacyTree, err := gotreesitter.NewParser(legacyLang).Parse([]byte(src))
+					if err != nil {
+						t.Fatalf("legacy Parse(%q): %v", src, err)
+					}
+					tsTree, err := gotreesitter.NewParser(tsLang).Parse([]byte(src))
+					if err != nil {
+						t.Fatalf("ts Parse(%q): %v", src, err)
+					}
+					got := legacyTree.RootNode().SExpr(legacyLang)
+					ref := tsTree.RootNode().SExpr(tsLang)
+					if ref != want || tsTree.RootNode().HasError() {
+						t.Fatalf("Parse(%q) tree-sitter builder = %s, want %s", src, ref, want)
+					}
+					if got != want || legacyTree.RootNode().HasError() {
+						t.Fatalf("Parse(%q) default builder = %s, want %s", src, got, want)
+					}
+					legacyTree.Release()
+					tsTree.Release()
+				}
+			})
+		}
+	})
+
+	t.Run("allow_list_of_rule_shapes", func(t *testing.T) {
+		// precedencePlainRules reads the rules as written, after inline
+		// expansion. A rule is in the list when it is visible and is a
+		// plain sequence, or a choice of plain sequences, with at most one
+		// precedence wrapper above each sequence.
+		pq := func() *Rule { return Seq(Str("p"), Str("q")) }
+		g := NewGrammar("allow_list")
 		g.Define("source_file", Choice(Sym("a"), Sym("b")))
-		g.Define("a", Choice(PrecRight(5, pq()), Prec(7, Seq(Str("p"), Str("x")))))
-		g.Define("b", Prec(-1, Choice(Seq(Str("q"), Str("x")), Seq(Str("q"), Str("y")))))
-		ng, err := Normalize(g)
-		if err != nil {
-			t.Fatalf("Normalize: %v", err)
+		for name, rule := range map[string]*Rule{
+			// In the list.
+			"a":                    Seq(Str("p"), Sym("_tail")),
+			"b":                    Prec(-1, Seq(Str("p"), Sym("_tail"))),
+			"wrapped_choice":       PrecLeft(5, Choice(pq(), Seq(Str("p"), Sym("_tail")))),
+			"wrapped_alternatives": Choice(PrecRight(5, pq()), Prec(7, Seq(Str("p"), Sym("_tail"))), Str("z")),
+			"with_field":           Seq(Field("name", Str("p")), Sym("a")),
+			"with_token_rule":      Seq(Sym("tok"), Sym("_hidden_tok")),
+			"nested_seq":           Seq(Str("p"), Seq(Str("q"), Str("e"))),
+			// Not in the list.
+			"stacked_choice":        Prec(-1, Choice(PrecLeft(0, pq()), Str("z"))),
+			"stacked_direct":        Prec(-1, PrecLeft(0, pq())),
+			"wrapper_inside":        Seq(Str("p"), Prec(3, Str("q"))),
+			"with_optional":         PrecRight(0, Seq(Str("p"), Str("q"), Optional(Str("k")))),
+			"with_repeat":           Seq(Str("p"), Repeat1(Str("q"))),
+			"with_repeat0":          Seq(Str("p"), Repeat(Str("q"))),
+			"with_inner_choice":     Seq(Str("p"), Choice(Str("q"), Str("k"))),
+			"with_blank":            Choice(pq(), Blank()),
+			"with_hidden_rule":      Seq(Str("p"), Sym("_hidden")),
+			"with_alias":            Seq(Str("p"), Alias(Str("q"), "qq", true)),
+			"with_dynamic":          PrecDynamic(1, pq()),
+			"with_undefined_symbol": Seq(Str("p"), Sym("nowhere")),
+			"_hidden":               Choice(Str("a"), Seq(Str("b"), Str("c"))),
+		} {
+			g.Define(name, rule)
 		}
-		seen := 0
-		for i := range ng.Productions {
-			prod := &ng.Productions[i]
-			if name := ng.Symbols[prod.LHS].Name; name == "a" || name == "b" {
-				seen++
-				if prod.precStacked {
-					t.Fatalf("%s -> %v is marked precStacked with one wrapper", name, prod.RHS)
+		g.Define("tok", Str("t"))
+		g.Define("_hidden_tok", Str("h"))
+		g.Define("_tail", Seq(Str("q"), Str("e")))
+		g.SetInline("_tail")
+		want := map[string]bool{"source_file": true, "a": true, "b": true, "wrapped_choice": true, "wrapped_alternatives": true,
+			"with_field": true, "with_token_rule": true, "nested_seq": true}
+		got := precedencePlainRules(expandInlineRules(g))
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("precedencePlainRules = %v, want %v", got, want)
+		}
+
+		// A production gets the mark when its rule is in the list and it has
+		// two or more symbols. A grammar without an inline rule has no gap,
+		// and nothing is marked.
+		marked := func(g *Grammar) map[string][]bool {
+			ng, err := Normalize(g)
+			if err != nil {
+				t.Fatalf("Normalize: %v", err)
+			}
+			out := map[string][]bool{}
+			for i := range ng.Productions {
+				prod := &ng.Productions[i]
+				name := ng.Symbols[prod.LHS].Name
+				if name == "long" || name == "short" {
+					out[name] = append(out[name], prod.precPlain)
 				}
 			}
+			return out
 		}
-		if seen != 4 {
-			t.Fatalf("productions of a and b = %d, want 4", seen)
-		}
-		// Two wrappers directly inside each other are a stack.
-		g = NewGrammar("nested_wrappers")
-		g.Define("source_file", Prec(-1, PrecLeft(0, pq())))
-		ng, err = Normalize(g)
-		if err != nil {
-			t.Fatalf("Normalize: %v", err)
-		}
-		found := false
-		for i := range ng.Productions {
-			prod := &ng.Productions[i]
-			if ng.Symbols[prod.LHS].Name == "source_file" && len(prod.RHS) == 2 {
-				found = true
-				if !prod.precStacked {
-					t.Fatal("prec(-1, prec.left(0, …)) is not marked precStacked")
-				}
+		build := func(inline bool) *Grammar {
+			g := NewGrammar("marks")
+			g.Define("source_file", Choice(Seq(Sym("short"), Str("e")), Sym("long")))
+			g.Define("short", Choice(PrecRight(0, pq()), Str("z")))
+			if inline {
+				g.Define("long", Prec(-1, Seq(Str("p"), Sym("_tail"))))
+				g.Define("_tail", Seq(Str("q"), Str("e"), Str("x")))
+				g.SetInline("_tail")
+			} else {
+				g.Define("long", Prec(-1, Seq(Str("p"), Str("q"), Str("e"), Str("x"))))
 			}
+			return g
 		}
-		if !found {
-			t.Fatal("no production source_file -> p q")
+		if got, want := marked(build(true)), (map[string][]bool{"short": {true, false}, "long": {true}}); !reflect.DeepEqual(got, want) {
+			t.Fatalf("precPlain with an inline rule = %v, want %v", got, want)
+		}
+		if got, want := marked(build(false)), (map[string][]bool{"short": {false, false}, "long": {false}}); !reflect.DeepEqual(got, want) {
+			t.Fatalf("precPlain without an inline rule = %v, want %v", got, want)
 		}
 	})
 
@@ -4840,7 +5006,7 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 					{Name: "short", Kind: SymbolNonterminal, Visible: true, Named: true},
 					{Name: "long", Kind: SymbolNonterminal, Visible: true, Named: true},
 				},
-				Productions: []Production{{LHS: 1, RHS: []int{0, 0}, Prec: reducePrec, Assoc: assoc}},
+				Productions: []Production{{LHS: 1, RHS: []int{0, 0}, Prec: reducePrec, Assoc: assoc, precPlain: true}},
 			}
 		}
 		decide := func(reducePrec int, assoc Assoc, contributors ...lrShiftContributor) string {
@@ -4860,12 +5026,12 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 		// gap is the item at a gap alone, in a production with the
 		// precedence 9, which the item does not have; twins is a production
 		// that also stands for an item with its precedence.
-		gap := []lrShiftContributor{{lhsSym: 2, prec: 9, hasPrec: true, spliceGap: true}}
+		gap := []lrShiftContributor{{lhsSym: 2, prec: 9, hasPrec: true, spliceGap: true, precPlain: true}}
 		twins := func(prec int) []lrShiftContributor {
-			return []lrShiftContributor{{lhsSym: 2, prec: prec, hasPrec: true, spliceGap: true, spliceGapMixed: true}}
+			return []lrShiftContributor{{lhsSym: 2, prec: prec, hasPrec: true, spliceGap: true, spliceGapMixed: true, precPlain: true}}
 		}
 		other := func(prec int) lrShiftContributor {
-			return lrShiftContributor{lhsSym: 3, prec: prec, hasPrec: prec != 0}
+			return lrShiftContributor{lhsSym: 3, prec: prec, hasPrec: prec != 0, precPlain: true}
 		}
 		with := func(items []lrShiftContributor, more ...lrShiftContributor) []lrShiftContributor {
 			return append(append([]lrShiftContributor{}, items...), more...)
@@ -4917,12 +5083,12 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 			// An item of a production with a step-level precedence has a
 			// number that is not known to be the one at its dot: the rule
 			// gives no answer, with the items in either order.
-			{"step_level_precedence_gives_no_answer", 0, AssocNone, with(gap, lrShiftContributor{lhsSym: 3, prec: -2, hasPrec: true, precInline: true}), "none"},
-			{"step_level_precedence_gives_no_answer_left_assoc", 0, AssocLeft, with(gap, lrShiftContributor{lhsSym: 3, prec: -2, hasPrec: true, precInline: true}), "none"},
-			// The same for an item whose precedence comes from stacked
-			// wrappers.
-			{"stacked_wrappers_give_no_answer", 0, AssocLeft, with(gap, lrShiftContributor{lhsSym: 3, prec: -2, hasPrec: true, precStacked: true}), "none"},
-			{"stacked_wrappers_give_no_answer_right_assoc", 5, AssocRight, with(gap, lrShiftContributor{lhsSym: 3, prec: 7, hasPrec: true, precStacked: true}), "none"},
+			{"step_level_precedence_gives_no_answer", 0, AssocNone, with(gap, lrShiftContributor{lhsSym: 3, prec: -2, hasPrec: true, precInline: true, precPlain: true}), "none"},
+			{"step_level_precedence_gives_no_answer_left_assoc", 0, AssocLeft, with(gap, lrShiftContributor{lhsSym: 3, prec: -2, hasPrec: true, precInline: true, precPlain: true}), "none"},
+			// The same for an item of a rule outside the allow-list.
+			{"item_outside_the_allow_list_gives_no_answer", 0, AssocLeft, with(gap, lrShiftContributor{lhsSym: 3, prec: -2, hasPrec: true}), "none"},
+			{"item_outside_the_allow_list_gives_no_answer_right_assoc", 5, AssocRight, with(gap, lrShiftContributor{lhsSym: 3, prec: 7, hasPrec: true}), "none"},
+			{"gap_item_outside_the_allow_list_gives_no_answer", 0, AssocLeft, []lrShiftContributor{{lhsSym: 2, prec: 9, hasPrec: true, spliceGap: true}}, "none"},
 		} {
 			if got := decide(tc.reducePrec, tc.assoc, tc.contributors...); got != tc.want {
 				t.Errorf("%s: spliceGapConflictPreference = %s, want %s", tc.name, got, tc.want)
@@ -4962,16 +5128,16 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 			t.Errorf("older preference with the production's -1 against a reduce at 0 = %s, want reduce", got)
 		}
 
-		// A reduce whose precedence comes from stacked wrappers gets no
-		// answer either; without the mark the same conflict gets one.
-		for _, stacked := range []bool{false, true} {
+		// A reduce of a rule outside the allow-list gets no answer either;
+		// with the mark the same conflict gets one.
+		for _, plain := range []bool{false, true} {
 			ng := ngFor(-1, AssocLeft)
-			ng.Productions[0].precStacked = stacked
+			ng.Productions[0].precPlain = plain
 			shift := lrAction{kind: lrShift, state: 7, lhsSym: 2, conflictContributors: gap}
 			reduce := lrAction{kind: lrReduce, prodIdx: 0, lhsSym: 1}
 			_, ok := spliceGapConflictPreference([]lrAction{shift}, []lrAction{reduce}, ng)
-			if ok == stacked {
-				t.Errorf("reduce with precStacked = %v: answer = %v, want %v", stacked, ok, !stacked)
+			if ok != plain {
+				t.Errorf("reduce with precPlain = %v: answer = %v, want %v", plain, ok, plain)
 			}
 		}
 	})
@@ -5099,8 +5265,8 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 			{"tie_without_a_gap_does_not_read_the_lists", AssocRight, false, "none"},
 		} {
 			ng := ngWith(lists)
-			ng.Productions = []Production{{LHS: short, RHS: []int{0, 0}, Assoc: tc.assoc}}
-			shift := lrAction{kind: lrShift, state: 7, lhsSym: long, conflictContributors: []lrShiftContributor{{lhsSym: long, spliceGap: tc.spliceGap}}}
+			ng.Productions = []Production{{LHS: short, RHS: []int{0, 0}, Assoc: tc.assoc, precPlain: true}}
+			shift := lrAction{kind: lrShift, state: 7, lhsSym: long, conflictContributors: []lrShiftContributor{{lhsSym: long, spliceGap: tc.spliceGap, precPlain: true}}}
 			reduce := lrAction{kind: lrReduce, prodIdx: 0, lhsSym: short}
 			got := "none"
 			if preferred, ok := spliceGapConflictPreference([]lrAction{shift}, []lrAction{reduce}, ng); ok && len(preferred) == 1 {

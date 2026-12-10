@@ -84,16 +84,18 @@ type Production struct {
 	// included), so the item at such a dot stands for two items: one with
 	// Prec and one without a precedence (inlineSpliceGapMixedAt).
 	spliceGapMixed []bool
-	// precStacked reports that two or more static precedence wrappers
-	// enclose this production: a wrapper around a choice and a wrapper on
-	// the alternative, or one wrapper directly inside another. Prec and
-	// Assoc are then what this builder picks from the stack (an explicit
-	// zero on the alternative takes the outer number, and of two nested
-	// wrappers the inner one wins), which is not what tree-sitter computes
-	// (internal/lexbuild/prepare.go, flatten). The rule for conflicts at
-	// an inline splice gap does not compare such a production
+	// precPlain reports that Prec and Assoc of this production are what
+	// tree-sitter computes for it, by construction: its rule is written as
+	// a sequence of symbols, or a choice of such sequences, with at most
+	// one precedence wrapper above each sequence (precedencePlainRules),
+	// and the production has two or more symbols. This builder rewrites
+	// other shapes before or while it flattens them (optional and repeat
+	// arms, alternatives of hidden rules copied into the parent, stacked
+	// wrappers, a wrapper around a single symbol), and its precedence for
+	// them can differ from tree-sitter's. The rule for conflicts at an
+	// inline splice gap compares only productions with this mark
 	// (spliceGapConflictPreference).
-	precStacked  bool
+	precPlain    bool
 	Assoc        Assoc
 	DynPrec      int
 	ProductionID int
@@ -428,8 +430,12 @@ func Normalize(g *Grammar) (*NormalizedGrammar, error) {
 	// Phase 0: Expand inline rules. Rules listed in Grammar.Inline are replaced
 	// at all usage sites with their rule body, then removed as nonterminals.
 	// This must happen before symbol assignment since inline rules don't get IDs.
+	// A conflict at an inline splice gap can only arise with inline rules,
+	// so the rules that its resolution may compare are collected only then.
+	var precPlainRules map[string]bool
 	if len(g.Inline) > 0 {
 		g = expandInlineRules(g)
+		precPlainRules = precedencePlainRules(g)
 	}
 
 	st := newSymbolTable()
@@ -689,6 +695,11 @@ func Normalize(g *Grammar) (*NormalizedGrammar, error) {
 		}
 		symID, _ := st.lookupNonterm(name)
 		prods := flattenRule2(rule, symID, st, &prodIDCounter)
+		if precPlainRules[name] {
+			for i := range prods {
+				prods[i].precPlain = !prods[i].PrecInline && len(prods[i].RHS) >= 2
+			}
+		}
 		productions = append(productions, prods...)
 	}
 
@@ -4049,18 +4060,16 @@ func flattenTokenInner(r *Rule) (*Rule, error) {
 // flattenRule2 extracts all productions from a prepared rule tree.
 // It properly handles Choice at any level by enumerating all alternatives.
 func flattenRule2(r *Rule, lhsID int, st *symbolTable, prodIDCounter *int) []Production {
-	return flattenRule2Under(r, lhsID, st, prodIDCounter, 0, 0)
+	return flattenRule2Under(r, lhsID, st, prodIDCounter, 0)
 }
 
 // flattenRule2Under is flattenRule2 for a rule that the caller took out of a
 // precedence wrapper. outerWrapperSplice is Rule.inlineSplice of that
-// wrapper, or 0 (see inlineSpliceGaps). outerWrappers is the number of static
-// precedence wrappers that the callers took off (Production.precStacked).
-func flattenRule2Under(r *Rule, lhsID int, st *symbolTable, prodIDCounter *int, outerWrapperSplice, outerWrappers int) []Production {
+// wrapper, or 0 (see inlineSpliceGaps).
+func flattenRule2Under(r *Rule, lhsID int, st *symbolTable, prodIDCounter *int, outerWrapperSplice int) []Production {
 	if r == nil {
 		return nil
 	}
-	wrappers := outerWrappers + staticPrecWrapperCount(r)
 
 	// Unwrap precedence/assoc wrappers at the top level.
 	prec, assoc, dynPrec, hasPrec, precIsNamed, inner := unwrapPrec(r)
@@ -4102,7 +4111,7 @@ func flattenRule2Under(r *Rule, lhsID int, st *symbolTable, prodIDCounter *int, 
 				altDyn = dynPrec
 			}
 			// Recursively flatten — alternatives may contain more choices.
-			altProds := flattenRule2Under(altInner, lhsID, st, prodIDCounter, altWrapperSplice, wrappers+staticPrecWrapperCount(alt))
+			altProds := flattenRule2Under(altInner, lhsID, st, prodIDCounter, altWrapperSplice)
 			for i := range altProds {
 				suppressExplicitZeroWrapperAssoc := false
 				if altPrec == 0 && altHasPrec && !altPrecIsNamed && altAssoc != AssocNone && altDyn == 0 &&
@@ -4182,7 +4191,6 @@ func flattenRule2Under(r *Rule, lhsID int, st *symbolTable, prodIDCounter *int, 
 			Prec:            prec,
 			HasExplicitPrec: hasPrec,
 			PrecIsNamed:     precIsNamed,
-			precStacked:     wrappers > 1,
 			Assoc:           assoc,
 			DynPrec:         dynPrec,
 			ProductionID:    *prodIDCounter,
@@ -4255,7 +4263,6 @@ func flattenRule2Under(r *Rule, lhsID int, st *symbolTable, prodIDCounter *int, 
 				HasExplicitPrec: altHasPrec,
 				PrecIsNamed:     altPrecIsNamed,
 				PrecInline:      altPrecInline,
-				precStacked:     wrappers > 1,
 				Assoc:           altAssoc,
 				DynPrec:         altDyn,
 				ProductionID:    *prodIDCounter,
@@ -4715,22 +4722,91 @@ func staticPrecWrapperSplice(r *Rule) int {
 	return splice
 }
 
-// staticPrecWrapperCount returns the number of static precedence wrappers
-// (prec, prec.left, prec.right, with any value) that unwrapPrec takes off the
-// top of r.
-func staticPrecWrapperCount(r *Rule) int {
-	n := 0
-	for r != nil && len(r.Children) > 0 {
-		switch r.Kind {
-		case RulePrec, RulePrecLeft, RulePrecRight:
-			n++
-		case RulePrecDynamic:
-		default:
-			return n
+// precedencePlainRules returns the rules of g whose productions get the
+// precedence and associativity that tree-sitter computes for them
+// (Production.precPlain). It reads the rules as written, after inline
+// expansion and before any other pass rewrites them. A rule qualifies when
+// it is visible and its body, under at most one precedence wrapper, is a
+// plain sequence or a choice of plain sequences, each alternative under at
+// most one wrapper of its own and none when the choice has one. A plain
+// sequence holds only strings, patterns, fields around those, and symbols
+// that name a token or a visible rule: no optional, repeat, blank, inner
+// choice, alias, dynamic precedence, nested wrapper or hidden rule.
+func precedencePlainRules(g *Grammar) map[string]bool {
+	plain := make(map[string]bool)
+	for name, rule := range g.Rules {
+		if strings.HasPrefix(name, "_") || rule == nil || isTerminalRule(rule) {
+			continue
 		}
-		r = r.Children[0]
+		if precedencePlainRule(rule, g) {
+			plain[name] = true
+		}
 	}
-	return n
+	return plain
+}
+
+func precedencePlainRule(r *Rule, g *Grammar) bool {
+	body, wrapped := unwrapOneStaticPrec(r)
+	if body == nil {
+		return false
+	}
+	if body.Kind != RuleChoice {
+		return precedencePlainSeq(body, g)
+	}
+	if len(body.Children) == 0 {
+		return false
+	}
+	for _, alt := range body.Children {
+		altBody, altWrapped := unwrapOneStaticPrec(alt)
+		if altBody == nil || (wrapped && altWrapped) || !precedencePlainSeq(altBody, g) {
+			return false
+		}
+	}
+	return true
+}
+
+// unwrapOneStaticPrec takes one prec, prec.left or prec.right wrapper off r.
+func unwrapOneStaticPrec(r *Rule) (*Rule, bool) {
+	if r == nil {
+		return nil, false
+	}
+	switch r.Kind {
+	case RulePrec, RulePrecLeft, RulePrecRight:
+		if len(r.Children) != 1 {
+			return nil, false
+		}
+		return r.Children[0], true
+	}
+	return r, false
+}
+
+func precedencePlainSeq(r *Rule, g *Grammar) bool {
+	if r == nil {
+		return false
+	}
+	switch r.Kind {
+	case RuleSeq:
+		if len(r.Children) == 0 {
+			return false
+		}
+		for _, child := range r.Children {
+			if !precedencePlainSeq(child, g) {
+				return false
+			}
+		}
+		return true
+	case RuleField:
+		return len(r.Children) == 1 && r.Children[0] != nil && r.Children[0].Kind != RuleField && r.Children[0].Kind != RuleSeq && precedencePlainSeq(r.Children[0], g)
+	case RuleString, RulePattern:
+		return true
+	case RuleSymbol:
+		target, ok := g.Rules[r.Value]
+		if !ok || target == nil {
+			return false
+		}
+		return isTerminalRule(target) || !strings.HasPrefix(r.Value, "_")
+	}
+	return false
 }
 
 // inlineSpliceGapAt reports whether Prec is not the precedence that
@@ -4873,8 +4949,8 @@ func deduplicateProductions(prods []Production) []Production {
 			if p.PrecInline {
 				result[kept].PrecInline = true
 			}
-			if p.precStacked {
-				result[kept].precStacked = true
+			if !p.precPlain {
+				result[kept].precPlain = false
 			}
 			mergeSpliceGaps(&result[kept], &p)
 			continue

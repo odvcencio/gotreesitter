@@ -221,10 +221,10 @@ type lrShiftContributor struct {
 	// (Production.inlineSpliceGapMixedAt): the one at the gap, without a
 	// precedence, and one that has the precedence of the production.
 	spliceGapMixed bool
-	// precStacked is Production.precStacked of the contributing item: prec
-	// and assoc are not known to be what tree-sitter computes. Only
+	// precPlain is Production.precPlain of the contributing item: prec and
+	// assoc are what tree-sitter computes for its production. Only
 	// spliceGapConflictPreference reads it.
-	precStacked bool
+	precPlain bool
 }
 
 func (a *lrAction) addRepeatLHS(lhs int) {
@@ -334,7 +334,7 @@ func (a *lrAction) addConflictContributorFromProduction(prod *Production, dot in
 		assoc:          prod.Assoc,
 		spliceGap:      !prod.PrecInline && prod.inlineSpliceGapAt(dot),
 		spliceGapMixed: prod.inlineSpliceGapMixedAt(dot),
-		precStacked:    prod.precStacked,
+		precPlain:      prod.precPlain,
 	})
 }
 
@@ -5860,7 +5860,8 @@ func compareAdvancedItemWithReduce(ng *NormalizedGrammar, item lrShiftContributo
 // spliceGapAdvancedPrecedence for a conflict of one shift and one reduce in
 // which an item at an inline splice gap takes part, when the precedences it
 // compares are the ones at the conflict (advancedPrecedenceAppliesAtConflict)
-// and none of them comes from stacked wrappers (Production.precStacked).
+// and every production in the conflict is one whose precedence this builder
+// and tree-sitter compute alike (Production.precPlain).
 // The resolver asks it before each place where it would compare one number
 // per shift, with another number or with an entry of the precedence lists.
 // For every other conflict, and where the rule has no answer, it gives none,
@@ -5884,11 +5885,11 @@ func spliceGapConflictPreference(shifts, reduces []lrAction, ng *NormalizedGramm
 		return nil, false
 	}
 	reduceProd := &ng.Productions[reduce.prodIdx]
-	if reduceProd.precStacked {
+	if !reduceProd.precPlain {
 		return nil, false
 	}
 	for _, contributor := range shifts[0].conflictContributors {
-		if contributor.precStacked {
+		if !contributor.precPlain {
 			return nil, false
 		}
 	}
