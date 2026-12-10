@@ -4778,6 +4778,99 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 		}
 	})
 
+	t.Run("a_filtered_reduce_leaves_the_conflict_to_the_older_resolution", func(t *testing.T) {
+		// After "p" "q" the lookahead "e" has two reduces, long -> p q and
+		// other -> p q, and the shift of long -> p q . e z at a gap. This
+		// builder ranks the named precedence x of the first reduce above
+		// the rule other of the second, because it compares positions
+		// across all precedence lists, and removes the second reduce
+		// (highestStaticReducePrecedenceTie). The tree-sitter builder
+		// compares only within one list, finds the reduces equal, keeps
+		// both, and with them the shift: the declared conflict keeps all
+		// three actions. Judged against the surviving reduce alone, the
+		// item at the gap ties a right-associative reduce and the rule
+		// says "shift", which drops the parse of "pqe". The rule is
+		// therefore not asked when the lookahead had more than one reduce,
+		// and the conflict resolves as it did before gaps were recorded.
+		//
+		// "pqez" and "pqek" are valid for the tree-sitter builder. This
+		// builder rejects them, before and after this change: it has
+		// removed the second reduce and resolves the rest to one action.
+		build := func() *Grammar {
+			g := NewGrammar("filtered_reduce")
+			g.Define("source_file", Choice(
+				Seq(Sym("long"), Str("e")),
+				Seq(Sym("other"), Str("e"), Str("k")),
+				Sym("long"),
+			))
+			g.Define("long", Choice(
+				PrecRightNamed("x", Seq(Str("p"), Str("q"))),
+				Prec(-1, Seq(Str("p"), Sym("_tail"))),
+			))
+			g.Define("_tail", Seq(Str("q"), Str("e"), Str("z")))
+			g.Define("other", Seq(Str("p"), Str("q")))
+			g.SetInline("_tail")
+			g.SetConflicts([]string{"long", "other"})
+			g.Precedences = [][]PrecEntry{
+				{{Name: "x"}, {Name: "w"}},
+				{{IsSymbol: true, Name: "other"}},
+			}
+			return g
+		}
+		ng, err := Normalize(build())
+		if err != nil {
+			t.Fatalf("Normalize: %v", err)
+		}
+		gap, plain := false, 0
+		for i := range ng.Productions {
+			prod := &ng.Productions[i]
+			switch ng.Symbols[prod.LHS].Name {
+			case "long":
+				gap = gap || prod.inlineSpliceGapAt(2)
+				if prod.precPlain {
+					plain++
+				}
+			case "other":
+				if prod.precPlain {
+					plain++
+				}
+			}
+		}
+		if !gap || plain != 3 {
+			t.Fatalf("gap in long = %v, precPlain productions of long and other = %d, want a gap and 3", gap, plain)
+		}
+		legacyLang, err := GenerateLanguage(build())
+		if err != nil {
+			t.Fatalf("GenerateLanguage(legacy): %v", err)
+		}
+		tsGrammar := build()
+		tsGrammar.TableBuilder = TableBuilderTreeSitter
+		tsLang, err := GenerateLanguage(tsGrammar)
+		if err != nil {
+			t.Fatalf("GenerateLanguage(tree-sitter): %v", err)
+		}
+		for src, want := range map[string]string{"pqe": "(source_file (long))", "pq": "(source_file (long))"} {
+			legacyTree, err := gotreesitter.NewParser(legacyLang).Parse([]byte(src))
+			if err != nil {
+				t.Fatalf("legacy Parse(%q): %v", src, err)
+			}
+			tsTree, err := gotreesitter.NewParser(tsLang).Parse([]byte(src))
+			if err != nil {
+				t.Fatalf("ts Parse(%q): %v", src, err)
+			}
+			got := legacyTree.RootNode().SExpr(legacyLang)
+			ref := tsTree.RootNode().SExpr(tsLang)
+			if ref != want || tsTree.RootNode().HasError() {
+				t.Fatalf("Parse(%q) tree-sitter builder = %s, want %s", src, ref, want)
+			}
+			if got != want || legacyTree.RootNode().HasError() {
+				t.Fatalf("Parse(%q) default builder = %s, want %s", src, got, want)
+			}
+			legacyTree.Release()
+			tsTree.Release()
+		}
+	})
+
 	t.Run("copies_of_a_spliced_step_are_separate_splices", func(t *testing.T) {
 		// A pass that copies a rule body copies its splice ids with it. Two
 		// copies side by side are two splices, so there is no gap between

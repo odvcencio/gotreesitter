@@ -3766,6 +3766,16 @@ func resolveActionConflict(lookaheadSym int, actions []lrAction, ng *NormalizedG
 
 	// Shift/reduce conflict.
 	if len(shifts) > 0 && len(reduces) > 0 {
+		// The rule for conflicts at an inline splice gap is asked only when
+		// the lookahead has one reduce before any reduce is filtered out.
+		// The filter below ranks reduces with this builder's reading of the
+		// precedence lists and can remove one that tree-sitter keeps. The
+		// rule would then judge the shift against the survivor alone, where
+		// tree-sitter judges it against both and can keep all three actions.
+		gapPreference := func() ([]lrAction, bool) { return nil, false }
+		if len(reduces) == 1 {
+			gapPreference = func() ([]lrAction, bool) { return spliceGapConflictPreference(shifts, reduces, ng) }
+		}
 		if filtered, ok := highestStaticReducePrecedenceTie(reduces, ng, cache); ok {
 			reduces = filtered
 			filteredActions := make([]lrAction, 0, len(actions))
@@ -3888,7 +3898,7 @@ func resolveActionConflict(lookaheadSym int, actions []lrAction, ng *NormalizedG
 			// represent genuine ambiguities declared by the grammar author.
 			sameLHS := shiftActionMatchesReduceLHSFamily(shift, prod.LHS, ng, cache)
 			if sameLHS {
-				if preferred, ok := spliceGapConflictPreference(shifts, reduces, ng); ok {
+				if preferred, ok := gapPreference(); ok {
 					return preferred, nil
 				}
 				shiftP := shiftMeta.prec
@@ -3932,7 +3942,7 @@ func resolveActionConflict(lookaheadSym int, actions []lrAction, ng *NormalizedG
 			// advanced items and after the precedences table.
 			if shiftHasSpliceGapContributor(shift) {
 				if _, repeatContinues := preferredLoweredRepeatContinuationShift(lookaheadSym, shifts, reduces, ng, cache); !repeatContinues {
-					if preferred, ok := spliceGapConflictPreference(shifts, reduces, ng); ok {
+					if preferred, ok := gapPreference(); ok {
 						return preferred, nil
 					}
 				}
@@ -4031,7 +4041,7 @@ func resolveActionConflict(lookaheadSym int, actions []lrAction, ng *NormalizedG
 				_, repeatContinues = preferredLoweredRepeatContinuationShift(lookaheadSym, shifts, reduces, ng, cache)
 			}
 			if !repeatContinues {
-				if preferred, ok := spliceGapConflictPreference(shifts, reduces, ng); ok {
+				if preferred, ok := gapPreference(); ok {
 					return preferred, nil
 				}
 			}
