@@ -30,6 +30,8 @@ type CompileError struct {
 	Offset uint32
 }
 
+// Error formats the error as "query compile error (<kind>) at byte <offset>".
+// The offset is a byte offset into the query source.
 func (e *CompileError) Error() string {
 	return fmt.Sprintf("query compile error (%s) at byte %d", e.Kind, e.Offset)
 }
