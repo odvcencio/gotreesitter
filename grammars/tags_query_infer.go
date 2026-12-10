@@ -946,13 +946,12 @@ func inferredTagsQuery(entry LangEntry) string {
 		return query
 	}
 
+	// Do not cache a missing language: a later Register may supply one.
 	if entry.Language == nil {
-		inferredTagsQueryCache.Store(name, "")
 		return ""
 	}
 	lang := entry.Language()
 	if lang == nil {
-		inferredTagsQueryCache.Store(name, "")
 		return ""
 	}
 

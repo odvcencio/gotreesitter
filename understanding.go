@@ -652,36 +652,94 @@ func appendHeritageExpression(span DefinitionSpan, kind string, base, end *Node,
 }
 
 func appendDelimitedHeritage(span DefinitionSpan, header, keyword, kind string, stopKeywords []string, baseByte uint32, refs *[]HeritageRef) {
-	keywordAt := keywordIndex(header, keyword)
+	keywordAt := headerKeywordIndex(header, keyword)
 	if keywordAt < 0 {
 		return
 	}
 	start := keywordAt + len(keyword)
 	end := len(header)
 	for _, stop := range stopKeywords {
-		if stopAt := keywordIndex(header[start:], stop); stopAt >= 0 {
+		if stopAt := headerKeywordIndex(header[start:], stop); stopAt >= 0 {
 			end = start + stopAt
 			break
 		}
 	}
-	for _, parent := range splitImportList(header[start:end]) {
-		parent = strings.TrimSpace(parent)
-		if parent == "" {
-			continue
-		}
-		appendHeritageRef(span, kind, parent, header, baseByte, refs)
+	// Each parent is located by its offset in the list, so a parent whose text
+	// also occurs earlier in the header (the class name) keeps its own span.
+	for _, part := range splitHeritageList(header[start:end]) {
+		appendHeritageRef(span, kind, part.text, start+part.offset, baseByte, refs)
 	}
 }
 
-func appendHeritageRef(span DefinitionSpan, kind, parent, header string, baseByte uint32, refs *[]HeritageRef) {
+type heritagePart struct {
+	text   string
+	offset int
+}
+
+// splitHeritageList splits a heritage list at commas outside angle brackets,
+// parentheses and brackets, and reports each part's byte offset in s.
+func splitHeritageList(s string) []heritagePart {
+	var out []heritagePart
+	depth := 0
+	from := 0
+	flush := func(to int) {
+		raw := s[from:to]
+		lead := len(raw) - len(strings.TrimLeft(raw, " \t\r\n"))
+		if text := strings.TrimSpace(raw); text != "" {
+			out = append(out, heritagePart{text: text, offset: from + lead})
+		}
+	}
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '<', '(', '[':
+			depth++
+		case '>', ')', ']':
+			if depth > 0 {
+				depth--
+			}
+		case ',':
+			if depth == 0 {
+				flush(i)
+				from = i + 1
+			}
+		}
+	}
+	flush(len(s))
+	return out
+}
+
+// headerKeywordIndex is keywordIndex limited to angle-bracket depth 0, so the
+// "extends" of a type-parameter bound (class A<T extends B>) is not the clause.
+func headerKeywordIndex(text, keyword string) int {
+	depth := 0
+	for i := 0; i < len(text); i++ {
+		switch text[i] {
+		case '<':
+			depth++
+			continue
+		case '>':
+			if depth > 0 {
+				depth--
+			}
+			continue
+		}
+		if depth != 0 || !strings.HasPrefix(text[i:], keyword) {
+			continue
+		}
+		after := i + len(keyword)
+		if (i == 0 || !isIdentByte(text[i-1])) && (after == len(text) || !isIdentByte(text[after])) {
+			return i
+		}
+	}
+	return -1
+}
+
+func appendHeritageRef(span DefinitionSpan, kind, parent string, parentOffset int, baseByte uint32, refs *[]HeritageRef) {
 	parent = cleanHeritageParent(parent)
 	if parent == "" {
 		return
 	}
-	parentStart := baseByte
-	if idx := strings.Index(header, parent); idx >= 0 {
-		parentStart = baseByte + uint32(idx)
-	}
+	parentStart := baseByte + uint32(parentOffset)
 	*refs = append(*refs, HeritageRef{
 		Lang:            span.Lang,
 		Kind:            kind,
@@ -705,6 +763,9 @@ func declarationHeader(text string) string {
 	return strings.TrimSpace(text)
 }
 
+// cleanHeritageParent trims a parent to its type expression. It keeps generic
+// arguments ("Map<K, V>") and leading annotations whole, and cuts at the first
+// whitespace outside brackets that follows the type.
 func cleanHeritageParent(parent string) string {
 	parent = strings.TrimSpace(parent)
 	parent = strings.TrimSuffix(parent, ":")
@@ -712,28 +773,33 @@ func cleanHeritageParent(parent string) string {
 	if parent == "" {
 		return ""
 	}
-	if idx := strings.Index(parent, " "); idx >= 0 {
-		parent = parent[:idx]
+	depth := 0
+	tokenStart := 0
+	for i := 0; i < len(parent); i++ {
+		switch parent[i] {
+		case '<', '(', '[':
+			depth++
+		case '>', ')', ']':
+			if depth > 0 {
+				depth--
+			}
+		case ' ', '\t', '\r', '\n':
+			if depth != 0 {
+				continue
+			}
+			if parent[tokenStart] == '@' {
+				// An annotation precedes the type: keep scanning.
+				tokenStart = i + 1
+				for tokenStart < len(parent) && strings.IndexByte(" \t\r\n", parent[tokenStart]) >= 0 {
+					tokenStart++
+				}
+				i = tokenStart - 1
+				continue
+			}
+			return strings.TrimSpace(parent[:i])
+		}
 	}
 	return strings.TrimSpace(parent)
-}
-
-func keywordIndex(text, keyword string) int {
-	for searchFrom := 0; searchFrom < len(text); {
-		idx := strings.Index(text[searchFrom:], keyword)
-		if idx < 0 {
-			return -1
-		}
-		idx += searchFrom
-		beforeOK := idx == 0 || !isIdentByte(text[idx-1])
-		after := idx + len(keyword)
-		afterOK := after == len(text) || !isIdentByte(text[after])
-		if beforeOK && afterOK {
-			return idx
-		}
-		searchFrom = after
-	}
-	return -1
 }
 
 func lastDescendantByType(n *Node, lang *Language, types ...string) *Node {
