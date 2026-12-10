@@ -158,7 +158,8 @@ func endOfQueryElement(query string, i int) int {
 				}
 				i++
 			}
-			i++
+			// An unterminated string ends at the end of the query.
+			i = min(i+1, len(query))
 		case ';':
 			for i < len(query) && query[i] != '\n' {
 				i++
