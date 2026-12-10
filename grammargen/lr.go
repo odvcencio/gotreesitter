@@ -1669,6 +1669,9 @@ type ExtraChainSyntheticStateBudgetError struct {
 	MainStateCount int    // main (non-extra) state count the budget was derived from
 }
 
+// Error describes the exceeded budget: the grammar and symbol (or <unknown>),
+// the synthetic state count, the cap, the main state count it came from, and
+// the environment variable that overrides the cap.
 func (e *ExtraChainSyntheticStateBudgetError) Error() string {
 	grammar := e.Grammar
 	if grammar == "" {

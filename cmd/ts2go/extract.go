@@ -2005,8 +2005,10 @@ func extractedCRecoveryCostCompetitionSurface(source string, g *ExtractedGrammar
 	return false
 }
 
-// extractLexStates normalizes the ts_lex and ts_lex_keywords function bodies.
-// TODO: implement full DFA lowering from generated control-flow to tables.
+// extractLexStates lowers the ts_lex and ts_lex_keywords function bodies to
+// lex state tables with ExtractLexDFA, and records the keyword capture token.
+// If the source has no ts_lex function, it records a gap and leaves the lex
+// states empty; any other extraction error is returned.
 func extractLexStates(source string, g *ExtractedGrammar) error {
 	dfa, err := ExtractLexDFA(source)
 	if err != nil {

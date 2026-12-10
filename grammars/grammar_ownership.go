@@ -25,7 +25,10 @@ type GrammarOwnership struct {
 // ownership.md) plus a small number of Own grammars outside Tier 1, such as
 // regex. Each Own entry must match the effective GrammarSource that
 // grammars/registry_builtin_gen.go's Register call resolves for that
-// grammar: TestGrammarOwnershipConsistency enforces the agreement.
+// grammar: TestGrammarOwnershipConsistency enforces the agreement. Register
+// also upgrades the source of an Own entry: a GrammarSourceTS2GoBlob or
+// GrammarSourceUnknown source becomes GrammarSourceGrammargenBlob
+// (applyGrammarOwnership).
 var grammarOwnershipManifest = map[string]GrammarOwnership{
 	"bash":         {Tier: 1, MaintenanceClass: GrammarMaintenanceMirror},
 	"c":            {Tier: 1, MaintenanceClass: GrammarMaintenanceMirror},

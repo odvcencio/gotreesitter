@@ -139,6 +139,7 @@ var (
 	_ [unsafe.Alignof(InputEncoding(0))]struct{} = [unsafe.Alignof(engine.InputEncoding(0))]struct{}{}
 )
 
+// String returns "utf8" or "utf16", or "unknown" for any other value.
 func (e InputEncoding) String() string {
 	r0 := engine.InputEncoding(e).String()
 	return r0

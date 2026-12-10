@@ -64,7 +64,11 @@ func sourceFiles(root string) ([]string, error) {
 			return err
 		}
 		if d.IsDir() {
-			if path != root && (d.Name() == ".git" || d.Name() == "vendor" || d.Name() == "testdata" || d.Name() == "cgo_harness" || d.Name() == "examples") {
+			// Like the go tool's ./... pattern, skip directories whose names
+			// begin with "." (.git, local worktrees, tool caches). harness_out
+			// holds local, gitignored harness output (logs and scratch Go
+			// files). Neither is part of the repository.
+			if path != root && (strings.HasPrefix(d.Name(), ".") || d.Name() == "vendor" || d.Name() == "testdata" || d.Name() == "cgo_harness" || d.Name() == "examples" || d.Name() == "harness_out") {
 				return filepath.SkipDir
 			}
 			return nil
@@ -243,6 +247,7 @@ type project struct {
 	sources  []source
 	grammars map[string]bool
 	funcs    map[string]bool // "directory|name" of every package-level function
+	methods  map[string]bool // methodKey of every method
 }
 
 func loadProject(root string) (*project, error) {
@@ -254,7 +259,7 @@ func loadProject(root string) (*project, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &project{grammars: grammars, funcs: map[string]bool{}}
+	p := &project{grammars: grammars, funcs: map[string]bool{}, methods: map[string]bool{}}
 	for _, path := range paths {
 		fset := token.NewFileSet()
 		file, err := parser.ParseFile(fset, filepath.Join(root, path), nil, 0)
@@ -263,8 +268,12 @@ func loadProject(root string) (*project, error) {
 		}
 		p.sources = append(p.sources, source{path, fset, file})
 		for _, decl := range file.Decls {
-			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil {
-				p.funcs[pkgDir(path)+"|"+fn.Name.Name] = true
+			if fn, ok := decl.(*ast.FuncDecl); ok {
+				if fn.Recv == nil {
+					p.funcs[pkgDir(path)+"|"+fn.Name.Name] = true
+				} else {
+					p.methods[methodKey(pkgDir(path), fn.Name.Name)] = true
+				}
 			}
 		}
 	}
@@ -286,11 +295,30 @@ func (t paramTaints) add(key string, position int) bool {
 	return true
 }
 
+// methodKey names a method by its package directory and method name. The
+// guard has no type information, so it treats every method of that name in the
+// package as the callee: a method call that passes a language name taints the
+// matching parameter of each such method. Two types with a method of the same
+// name can therefore both be reported; the result stays an upper bound for
+// methods and never misses one in the package.
+func methodKey(dir, name string) string {
+	return dir + "|." + name
+}
+
 func pkgDir(path string) string {
 	if i := strings.LastIndex(path, "/"); i >= 0 {
 		return path[:i]
 	}
 	return "."
+}
+
+// selectorBase returns the identifier at the base of a selector such as
+// pkg.Func or recv.method, or "" when the base is not an identifier.
+func selectorBase(sel *ast.SelectorExpr) string {
+	if id, ok := sel.X.(*ast.Ident); ok {
+		return id.Name
+	}
+	return ""
 }
 
 // seedParams marks the string parameters of fn that receive a language name.
@@ -314,11 +342,12 @@ func seedParams(names map[string]bool, fn *ast.FuncDecl, positions map[int]bool)
 
 // scan finds language-name branches and environment reads. With flow == nil it
 // tracks .Name selectors and their local copies. With flow set it also follows
-// a name into same-package functions that receive it, unchanged, as an
-// argument from an engine file (and treats languageName(...) as a name), and
-// it returns the calls that pass a name, for the caller to merge into flow.
-// Method calls, wrapped names, and chains through non-engine callers are not
-// followed, so the result is a lower bound.
+// a name into same-package functions and methods that receive it, unchanged,
+// as an argument from an engine file (and treats languageName(...) as a name),
+// and it returns the calls that pass a name, for the caller to merge into flow.
+// A method call is matched by method name (see methodKey). Wrapped names and
+// chains through non-engine callers are not followed, so for those the result
+// is a lower bound.
 func (p *project) scan(flow paramTaints) (language, env []finding, calls paramTaints) {
 	grammars := p.grammars
 	calls = paramTaints{}
@@ -326,8 +355,16 @@ func (p *project) scan(flow paramTaints) (language, env []finding, calls paramTa
 		path, fset, file := src.path, src.fset, src.file
 		dir := pkgDir(path)
 		osImports := map[string]bool{}
+		importNames := map[string]bool{}
 		dotOS := false
 		for _, imp := range file.Imports {
+			if importPath, err := strconv.Unquote(imp.Path.Value); err == nil {
+				local := importPath[strings.LastIndex(importPath, "/")+1:]
+				if imp.Name != nil {
+					local = imp.Name.Name
+				}
+				importNames[local] = true
+			}
 			importPath, err := strconv.Unquote(imp.Path.Value)
 			if err != nil || importPath != "os" {
 				continue
@@ -387,8 +424,12 @@ func (p *project) scan(flow paramTaints) (language, env []finding, calls paramTa
 				for name := range globalCompareFuncs {
 					compareFuncs[name] = true
 				}
-				if flow != nil && fn.Recv == nil {
-					seedParams(names, fn, flow[dir+"|"+fn.Name.Name])
+				if flow != nil {
+					if fn.Recv == nil {
+						seedParams(names, fn, flow[dir+"|"+fn.Name.Name])
+					} else {
+						seedParams(names, fn, flow[methodKey(dir, fn.Name.Name)])
+					}
 				}
 				collectAliases(fn.Body, names, containsTrackedName)
 				collectAliases(fn.Body, envFuncs, envSource)
@@ -431,6 +472,13 @@ func (p *project) scan(flow paramTaints) (language, env []finding, calls paramTa
 						for i, arg := range x.Args {
 							if isTrackedName(arg, aliases.names) {
 								calls.add(dir+"|"+id.Name, i)
+							}
+						}
+					}
+					if sel, ok := x.Fun.(*ast.SelectorExpr); ok && flow != nil && p.methods[methodKey(dir, sel.Sel.Name)] && !importNames[selectorBase(sel)] {
+						for i, arg := range x.Args {
+							if isTrackedName(arg, aliases.names) {
+								calls.add(methodKey(dir, sel.Sel.Name), i)
 							}
 						}
 					}
@@ -639,8 +687,10 @@ func checkBaseRegistry(root, base, registry string, scoped bool, current map[str
 	}
 	object := base + ":cmd/v1guard/" + registry
 	if err := exec.Command("git", "-C", root, "cat-file", "-e", object).Run(); err != nil {
-		// R6 introduces the registries; all later PRs compare with main.
-		return nil
+		// Every base since R6 carries the registries, so a missing one means
+		// a wrong base or a broken checkout. Failing here keeps a PR from
+		// passing without the growth check.
+		return fmt.Errorf("base %s has no %s: %w", base, "cmd/v1guard/"+registry, err)
 	}
 	data, err := exec.Command("git", "-C", root, "show", object).Output()
 	if err != nil {

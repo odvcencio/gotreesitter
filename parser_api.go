@@ -160,6 +160,12 @@ var (
 	_ [unsafe.Offsetof(ParseRuntime{}.MultiStackTokens)]struct{}             = [unsafe.Offsetof(engine.ParseRuntime{}.MultiStackTokens)]struct{}{}
 )
 
+// Summary returns the runtime counters as one line of space-separated
+// key=value fields: truncated, stopReason, tokenEOFEarly, tokens, lastTokenEnd,
+// expectedEOF, lastTokenSymbol, lastTokenEOF, iterations (used/limit), nodes
+// (allocated/limit), arena (allocated bytes/memory budget) and maxStacks. When
+// MemoryBudgetStopSource is set, it appends memoryBudgetStop={source=...
+// heapGrowth=... sysGrowth=...}. An empty StopReason prints as ParseStopNone.
 func (rt ParseRuntime) Summary() string {
 	r0 := valueCast[ParseRuntime, engine.ParseRuntime](rt).Summary()
 	return r0
@@ -202,11 +208,17 @@ var (
 	_ [unsafe.Offsetof(ParseStoppedEarlyError{}.Runtime)]struct{} = [unsafe.Offsetof(engine.ParseStoppedEarlyError{}.Runtime)]struct{}{}
 )
 
+// Error returns "parse stopped before accepting input: <reason>", where the
+// reason is Reason, or ParseStopNone when Reason is empty. A nil receiver
+// returns the text of ErrParseStoppedEarly alone.
 func (e *ParseStoppedEarlyError) Error() string {
 	r0 := (*engine.ParseStoppedEarlyError)(unsafe.Pointer(e)).Error()
 	return r0
 }
 
+// Is reports whether target is ErrParseStoppedEarly, so errors.Is matches any
+// ParseStoppedEarlyError against that sentinel. It does not match a particular
+// stop reason; read Reason (for example through errors.As) to tell them apart.
 func (e *ParseStoppedEarlyError) Is(target error) bool {
 	r0 := (*engine.ParseStoppedEarlyError)(unsafe.Pointer(e)).Is(target)
 	return r0

@@ -490,11 +490,14 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 	if p.ops++; p.stepSlow && !p.checkStepSlow() {
 		return false
 	}
-	// C calls ts_parser__check_progress at C/parser.c:1650, inside
-	// ts_parser__advance after the lookahead is chosen and before the actions
-	// run; here it is the first statement. The stop decisions are the same:
-	// operation_count rises by one per advance and by nothing in between, the
-	// hook receives only byte counts, and a stopped parse returns no tree.
+	// C calls ts_parser__check_progress inside ts_parser__advance, after the
+	// lookahead is chosen (C/parser.c:1654). The call sits in a loop that
+	// repeats after a reduce, a keyword switch and a breakdown (the `continue`
+	// statements at C/parser.c:1748, :1785 and :1804), so C calls it on every
+	// pass. Here it is called once, as the first statement, before the loop.
+	// The difference changes only how often the progress callback and the
+	// cancellation flag are polled. It does not change the tree. The hook
+	// receives only byte counts, and a stopped parse returns no tree.
 	if p.progress != nil {
 		p.curByte = p.nodes[p.heads[version].node].position.bytes // C/parser.c:1585-1589 reads the position the call passes
 	}

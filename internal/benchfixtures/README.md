@@ -16,7 +16,7 @@ GOWORK=off go run ./cmd/benchfixturehash
 Fetch and verify a larger corpus file when a measurement needs it:
 
 ```sh
-python3 scripts/benchfixture_corpus.py fetch --language go --output /tmp/gts-bench-corpus
+python3 scripts/benchfixture_corpus.py fetch --language go --output "${TMPDIR:-/tmp}/gts-bench-corpus"
 ```
 
 The fetch command verifies the source commit, license evidence digest, file length, and SHA-256 digest. Regenerate the corpus manifest from the locked local checkouts with `generate`. Then run `GOWORK=off go run ./cmd/benchfixturehash --write --external-root <checkout-root>`. Review the manifest and digest changes before committing them.

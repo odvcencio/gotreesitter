@@ -410,7 +410,6 @@ cgo_build_enabled="$BUILD_IMAGE"
 real_ok=0
 real_fail=0
 real_oom=0
-real_skip=0
 
 cgo_ok=0
 cgo_fail=0
@@ -802,12 +801,25 @@ fi
 
 echo "=== Summary ==="
 if [[ "$MODE" == "all" || "$MODE" == "real-corpus" ]]; then
-  echo "real-corpus: ok=$real_ok fail=$real_fail oom=$real_oom skip=$real_skip report_dir=$REAL_REPORT_DIR"
+  echo "real-corpus: ok=$real_ok fail=$real_fail oom=$real_oom report_dir=$REAL_REPORT_DIR"
 fi
 if [[ "$MODE" == "all" || "$MODE" == "cgo" ]]; then
   echo "cgo: ok=$cgo_ok fail=$cgo_fail oom=$cgo_oom skip=$cgo_skip"
 fi
 
 if [[ "$real_fail" -gt 0 || "$real_oom" -gt 0 || "$cgo_fail" -gt 0 || "$cgo_oom" -gt 0 ]]; then
+  exit 1
+fi
+
+# A phase that ran must have compared at least one language. Otherwise the
+# run proved nothing (for example `--mode cgo --langs fortran`, where every
+# requested language lacks a direct C harness and is skipped), and it must
+# not report success.
+if [[ "$MODE" == "all" || "$MODE" == "real-corpus" ]] && (( real_ok + real_fail + real_oom == 0 )); then
+  echo "error: the real-corpus phase compared no language" >&2
+  exit 1
+fi
+if [[ "$MODE" == "all" || "$MODE" == "cgo" ]] && (( cgo_ok + cgo_fail + cgo_oom == 0 )); then
+  echo "error: the cgo phase compared no language (skipped: $cgo_skip)" >&2
   exit 1
 fi

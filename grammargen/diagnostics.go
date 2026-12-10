@@ -688,6 +688,12 @@ type ConflictDiag struct {
 	MergeCount    int        // how many merge origins this state has
 }
 
+// String formats the conflict as multi-line text for a report. It gives the
+// kind, the state and the lookahead symbol, then one line per conflicting
+// action (a shift target, or a reduced production with its precedence and, for
+// shift/reduce conflicts, its associativity), then the Resolution. Symbol names
+// come from ng; a symbol id outside ng.Symbols prints as sym_N. Every reduce
+// action's production index must be valid in ng.Productions.
 func (d *ConflictDiag) String(ng *NormalizedGrammar) string {
 	var b strings.Builder
 	symName := func(id int) string {
