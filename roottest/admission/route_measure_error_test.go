@@ -23,11 +23,15 @@ func TestMeasureRecordedFailsOnCallError(t *testing.T) {
 
 func TestMeasureRecordedPassesCleanCall(t *testing.T) {
 	rec := &callRecorder{}
-	rec.err = errors.New("stale error from an earlier cell")
+	stale := errors.New("stale error from an earlier cell")
+	rec.err = stale
 	_, err := measureRecorded(rec, func() func() (*gts.Tree, bool) {
 		return func() (*gts.Tree, bool) { return nil, false }
 	})
-	if errors.Is(err, rec.err) && rec.err != nil {
-		t.Fatalf("stale error leaked: %v", err)
+	if errors.Is(err, stale) {
+		t.Fatalf("stale error from an earlier cell leaked into a clean call: %v", err)
+	}
+	if err != nil {
+		t.Fatalf("measureRecorded returned %v for a clean call, want nil", err)
 	}
 }
