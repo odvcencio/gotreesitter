@@ -3550,6 +3550,9 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 			// noEntry leaves entry out: no rule refers to it.
 			noEntry bool
 			inlines []inlineRule
+			// conflicts declares conflict groups. The tree-sitter builder
+			// accepts a group that no conflict needs.
+			conflicts [][]string
 			// gaps gives the wanted spliceGaps of each production of long,
 			// keyed by the names of its right-hand side.
 			gaps  map[string][]bool
@@ -3696,6 +3699,33 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 				trees:   shortTree,
 			},
 			{
+				// A declared conflict group that holds short and no rule
+				// of the shift sends the resolver through another branch;
+				// the answer is the same.
+				name:  "left_assoc_reduce_ties_gap_with_declared_conflict_of_the_reduced_rule",
+				short: func() *Rule { return PrecLeft(0, Seq(Str("p"), Str("q"))) },
+				long:  func() *Rule { return Prec(-1, Seq(Str("p"), Sym("_tail"))) },
+				entry: func() *Rule {
+					return Choice(Str("e"), Prec(2, Seq(Sym("entry"), Str("x"))))
+				},
+				inlines:   []inlineRule{tail},
+				conflicts: [][]string{{"short", "source_file"}},
+				gaps:      map[string][]bool{"p q entry": {false, false, true}},
+				trees:     shortTree,
+			},
+			{
+				name:  "reduce_outranks_gap_with_declared_conflict_of_the_reduced_rule",
+				short: shortPrec1,
+				long:  func() *Rule { return Prec(-1, Seq(Str("p"), Sym("_tail"))) },
+				entry: func() *Rule {
+					return Choice(Str("e"), Prec(2, Seq(Sym("entry"), Str("x"))))
+				},
+				inlines:   []inlineRule{tail},
+				conflicts: [][]string{{"short", "source_file"}},
+				gaps:      map[string][]bool{"p q entry": {false, false, true}},
+				trees:     shortTree,
+			},
+			{
 				// The same tie against a positive wrapper.
 				name:    "left_assoc_reduce_ties_gap_under_positive_wrapper",
 				short:   func() *Rule { return PrecLeft(0, Seq(Str("p"), Str("q"))) },
@@ -3767,6 +3797,9 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 						g.Define("entry", Choice(Str("e"), Seq(Sym("entry"), Str("x"))))
 					}
 					g.SetInline(names...)
+					if len(tc.conflicts) > 0 {
+						g.SetConflicts(tc.conflicts...)
+					}
 					return g
 				}
 
@@ -3935,6 +3968,135 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 				}
 				if productions != 1 {
 					t.Fatalf("productions of long = %d, want 1", productions)
+				}
+
+				legacyLang, err := GenerateLanguage(build())
+				if err != nil {
+					t.Fatalf("GenerateLanguage(legacy): %v", err)
+				}
+				tsGrammar := build()
+				tsGrammar.TableBuilder = TableBuilderTreeSitter
+				tsLang, err := GenerateLanguage(tsGrammar)
+				if err != nil {
+					t.Fatalf("GenerateLanguage(tree-sitter): %v", err)
+				}
+				if len(tc.trees) == 0 {
+					t.Fatal("no inputs")
+				}
+				for src, want := range tc.trees {
+					legacyTree, err := gotreesitter.NewParser(legacyLang).Parse([]byte(src))
+					if err != nil {
+						t.Fatalf("legacy Parse(%q): %v", src, err)
+					}
+					tsTree, err := gotreesitter.NewParser(tsLang).Parse([]byte(src))
+					if err != nil {
+						t.Fatalf("ts Parse(%q): %v", src, err)
+					}
+					got := legacyTree.RootNode().SExpr(legacyLang)
+					ref := tsTree.RootNode().SExpr(tsLang)
+					if ref != want || tsTree.RootNode().HasError() {
+						t.Fatalf("Parse(%q) tree-sitter builder = %s, want %s", src, ref, want)
+					}
+					if got != want || legacyTree.RootNode().HasError() {
+						t.Fatalf("Parse(%q) default builder = %s, want %s", src, got, want)
+					}
+					legacyTree.Release()
+					tsTree.Release()
+				}
+			})
+		}
+	})
+
+	t.Run("reduced_rule_has_an_item_at_a_splice_gap", func(t *testing.T) {
+		// short has the reduce short -> p q . and, from its second
+		// alternative prec(N, seq("p", _tail)) with _tail = seq("q", "e",
+		// "y") inline, the item short -> p q . e y at a splice gap. The
+		// resolver's one number for the shift is that of the item with the
+		// left-hand side of the reduce, which the gap left without a
+		// precedence. The item long -> p q . e x ties the reduce or is on
+		// one side of it. The tree-sitter builder decides from both items:
+		// when one ties a right-associative reduce and the other is lower,
+		// it shifts (internal/tablebuild/conflict.go, shiftIsEqual &&
+		// pureRight).
+		pq := func() *Rule { return Seq(Str("p"), Str("q")) }
+		longAt := func(n int) *Rule {
+			body := Seq(Str("p"), Str("q"), Str("e"), Str("x"))
+			if n == 0 {
+				return body
+			}
+			return Prec(n, body)
+		}
+		inlined := func(reduce *Rule, wrapper int) *Rule {
+			return Choice(reduce, Prec(wrapper, Seq(Str("p"), Sym("_tail"))))
+		}
+		// With the shift, p q e x is a long and p q e y is a short.
+		shiftTrees := map[string]string{"pqex": "(source_file (long))", "pqeyez": "(source_file (short))"}
+		// With the reduce, p q is a short before "e" "z".
+		reduceTrees := map[string]string{"pqez": "(source_file (short))"}
+		for _, tc := range []struct {
+			name  string
+			short *Rule
+			long  *Rule
+			// explicit writes the second alternative of short without the
+			// inline rule, so it has no gap.
+			explicit  bool
+			conflicts [][]string
+			trees     map[string]string
+		}{
+			{name: "right_assoc_reduce_ties_the_other_rule", short: inlined(PrecRight(5, pq()), 7), long: longAt(5), trees: shiftTrees},
+			{name: "right_assoc_reduce_ties_the_other_rule_under_negative_wrapper", short: inlined(PrecRight(5, pq()), -1), long: longAt(5), trees: shiftTrees},
+			{name: "right_assoc_reduce_ties_every_item", short: inlined(PrecRight(0, pq()), 7), long: longAt(0), trees: shiftTrees},
+			{name: "left_assoc_reduce_ties_the_other_rule", short: inlined(PrecLeft(5, pq()), 7), long: longAt(5), trees: reduceTrees},
+			{name: "left_assoc_reduce_ties_every_item", short: inlined(PrecLeft(0, pq()), 7), long: longAt(0), trees: reduceTrees},
+			{name: "reduce_without_assoc_ties_the_other_rule", short: inlined(Prec(5, pq()), 7), long: longAt(5), trees: reduceTrees},
+			{name: "reduce_above_both_items", short: inlined(PrecRight(5, pq()), 7), long: longAt(3), trees: reduceTrees},
+			{name: "reduce_without_precedence_above_the_other_rule", short: inlined(pq(), 7), long: longAt(-2), trees: reduceTrees},
+			// A declared conflict does not change the answer: precedence
+			// resolves the conflict first.
+			{name: "declared_conflict_of_both_rules", short: inlined(PrecRight(5, pq()), 7), long: longAt(5), conflicts: [][]string{{"short", "long"}}, trees: shiftTrees},
+			{name: "declared_conflict_of_the_reduced_rule", short: inlined(PrecRight(5, pq()), 7), long: longAt(5), conflicts: [][]string{{"short"}}, trees: shiftTrees},
+			{name: "declared_conflict_of_the_other_rule", short: inlined(PrecRight(5, pq()), 7), long: longAt(5), conflicts: [][]string{{"long"}}, trees: shiftTrees},
+			{name: "left_assoc_reduce_with_declared_conflict_of_the_reduced_rule", short: inlined(PrecLeft(5, pq()), 7), long: longAt(5), conflicts: [][]string{{"short"}}, trees: reduceTrees},
+			// Without the inline rule the item keeps 7 and is above the
+			// reduce.
+			{name: "explicit_alternative", short: Choice(PrecRight(5, pq()), Prec(7, Seq(Str("p"), Str("q"), Str("e"), Str("y")))), long: longAt(5), explicit: true, trees: shiftTrees},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				build := func() *Grammar {
+					g := NewGrammar("reduced_rule_has_gap_item")
+					g.Define("source_file", Choice(Seq(Sym("short"), Str("e"), Str("z")), Sym("long")))
+					g.Define("short", cloneRule(tc.short))
+					g.Define("long", cloneRule(tc.long))
+					if !tc.explicit {
+						g.Define("_tail", Seq(Str("q"), Str("e"), Str("y")))
+						g.SetInline("_tail")
+					}
+					if len(tc.conflicts) > 0 {
+						g.SetConflicts(tc.conflicts...)
+					}
+					return g
+				}
+
+				ng, err := Normalize(build())
+				if err != nil {
+					t.Fatalf("Normalize: %v", err)
+				}
+				wantGaps := []bool{false, false, true, true}
+				if tc.explicit {
+					wantGaps = nil
+				}
+				found := false
+				for _, prod := range ng.Productions {
+					if ng.Symbols[prod.LHS].Name != "short" || len(prod.RHS) != 4 {
+						continue
+					}
+					found = true
+					if prod.PrecInline || !reflect.DeepEqual(prod.spliceGaps, wantGaps) || prod.spliceGapMixed != nil {
+						t.Fatalf("short -> p q e y = %+v, want spliceGaps %v, no mixed gap and not PrecInline", prod, wantGaps)
+					}
+				}
+				if !found {
+					t.Fatal("no production short -> p q e y")
 				}
 
 				legacyLang, err := GenerateLanguage(build())
@@ -4204,13 +4366,14 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 		}
 	})
 
-	t.Run("tie_of_an_item_at_a_splice_gap", func(t *testing.T) {
+	t.Run("conflict_with_an_item_at_a_splice_gap", func(t *testing.T) {
 		// An item at a splice gap had the precedence of its production
-		// before it had a gap, and can tie a reduce that it was strictly
-		// below or above. The preference decides such a tie as the
-		// tree-sitter builder does, before the comparison of one number per
-		// shift, which can hold a precedence from an item with the dot at
-		// zero. A tie of any other item gives no answer, as before.
+		// before it had a gap. When such an item takes part in a conflict,
+		// the preference gives the whole answer of the tree-sitter builder
+		// for the advanced items, ties included, before the resolver
+		// compares one number per shift: that number can come from an item
+		// with the dot at zero or from the one item of the reduced rule.
+		// Without such an item a tie gives no answer, as before.
 		ngFor := func(reducePrec int, assoc Assoc) *NormalizedGrammar {
 			return &NormalizedGrammar{
 				Symbols: []SymbolInfo{
@@ -4244,6 +4407,9 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 		other := func(prec int) lrShiftContributor {
 			return lrShiftContributor{lhsSym: 3, prec: prec, hasPrec: prec != 0}
 		}
+		with := func(items []lrShiftContributor, more ...lrShiftContributor) []lrShiftContributor {
+			return append(append([]lrShiftContributor{}, items...), more...)
+		}
 		for _, tc := range []struct {
 			name         string
 			reducePrec   int
@@ -4253,30 +4419,41 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 		}{
 			// Every item ties.
 			{"gap_ties_left_assoc_reduce", 0, AssocLeft, gap, "reduce"},
-			{"gap_ties_right_assoc_reduce", 0, AssocRight, gap, "none"},
+			{"gap_ties_right_assoc_reduce", 0, AssocRight, gap, "shift"},
 			{"gap_ties_reduce_without_assoc", 0, AssocNone, gap, "none"},
+			{"gap_and_another_item_tie_left_assoc", 0, AssocLeft, with(gap, other(0)), "reduce"},
+			{"gap_and_another_item_tie_right_assoc", 0, AssocRight, with(gap, other(0)), "shift"},
+			{"gap_and_another_item_tie_without_assoc", 0, AssocNone, with(gap, other(0)), "none"},
 			// One item ties and the other is lower.
 			{"gap_ties_and_twin_is_lower", 0, AssocNone, twins(-1), "reduce"},
 			{"gap_ties_and_twin_is_lower_left_assoc", 0, AssocLeft, twins(-1), "reduce"},
-			{"gap_ties_and_twin_is_lower_right_assoc", 0, AssocRight, twins(-1), "none"},
+			{"gap_ties_and_twin_is_lower_right_assoc", 0, AssocRight, twins(-1), "shift"},
 			{"twin_ties_and_gap_is_lower", 5, AssocNone, twins(5), "reduce"},
 			{"twin_ties_and_gap_is_lower_left_assoc", 5, AssocLeft, twins(5), "reduce"},
-			{"twin_ties_and_gap_is_lower_right_assoc", 5, AssocRight, twins(5), "none"},
+			{"twin_ties_and_gap_is_lower_right_assoc", 5, AssocRight, twins(5), "shift"},
+			{"another_item_ties_and_gap_is_lower", 5, AssocNone, with(gap, other(5)), "reduce"},
+			{"another_item_ties_and_gap_is_lower_left_assoc", 5, AssocLeft, with(gap, other(5)), "reduce"},
+			{"another_item_ties_and_gap_is_lower_right_assoc", 5, AssocRight, with(gap, other(5)), "shift"},
+			{"gap_ties_and_another_item_is_lower", 0, AssocLeft, with(gap, other(-3)), "reduce"},
+			{"gap_ties_and_another_item_is_lower_right_assoc", 0, AssocRight, with(gap, other(-3)), "shift"},
 			// One item ties and the other is higher.
 			{"gap_ties_and_twin_is_higher", 0, AssocNone, twins(5), "shift"},
 			{"gap_ties_and_twin_is_higher_left_assoc", 0, AssocLeft, twins(5), "shift"},
 			{"twin_ties_and_gap_is_higher", -1, AssocNone, twins(-1), "shift"},
 			{"twin_ties_and_gap_is_higher_left_assoc", -1, AssocLeft, twins(-1), "shift"},
+			{"gap_ties_and_another_item_is_higher", 0, AssocLeft, with(gap, other(4)), "shift"},
 			// No tie.
 			{"both_lower", 7, AssocNone, twins(5), "reduce"},
+			{"both_lower_right_assoc", 7, AssocRight, twins(5), "reduce"},
 			{"both_higher", -2, AssocNone, twins(-1), "shift"},
 			{"one_lower_one_higher", 3, AssocNone, twins(5), "none"},
-			// An item that is not at a gap.
-			{"tie_of_another_item_gives_no_answer", 0, AssocNone, []lrShiftContributor{{lhsSym: 2}, {lhsSym: 2, prec: -1, hasPrec: true}}, "none"},
-			{"tie_of_another_item_gives_no_answer_left_assoc", 0, AssocLeft, []lrShiftContributor{{lhsSym: 2}}, "none"},
-			{"gap_ties_and_another_item_ties", 0, AssocLeft, append(append([]lrShiftContributor{}, gap...), other(0)), "none"},
-			{"gap_ties_and_another_item_is_lower", 0, AssocLeft, append(append([]lrShiftContributor{}, gap...), other(-3)), "reduce"},
-			{"gap_ties_and_another_item_is_higher", 0, AssocLeft, append(append([]lrShiftContributor{}, gap...), other(4)), "shift"},
+			{"gap_is_lower_and_another_item_is_higher", 5, AssocRight, with(gap, other(9)), "none"},
+			// No item at a gap: a tie gives no answer.
+			{"tie_without_a_gap_gives_no_answer", 0, AssocNone, []lrShiftContributor{{lhsSym: 2}, {lhsSym: 2, prec: -1, hasPrec: true}}, "none"},
+			{"tie_without_a_gap_gives_no_answer_left_assoc", 0, AssocLeft, []lrShiftContributor{{lhsSym: 2}}, "none"},
+			{"tie_without_a_gap_gives_no_answer_right_assoc", 5, AssocRight, []lrShiftContributor{{lhsSym: 2}, other(5)}, "none"},
+			{"lower_without_a_gap", 5, AssocRight, []lrShiftContributor{{lhsSym: 2}, other(3)}, "reduce"},
+			{"higher_without_a_gap", -1, AssocLeft, []lrShiftContributor{{lhsSym: 2}, other(3)}, "shift"},
 		} {
 			if got := decide(tc.reducePrec, tc.assoc, tc.contributors...); got != tc.want {
 				t.Errorf("%s: preferredAdvancedShiftPrecedence = %s, want %s", tc.name, got, tc.want)
