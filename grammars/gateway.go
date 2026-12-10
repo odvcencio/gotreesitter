@@ -236,6 +236,12 @@ func WalkAndParse(ctx context.Context, root string, policy ParsePolicy) (<-chan 
 	// send delivers pf unless ctx is cancelled first. An abandoned result is
 	// closed here because no consumer will ever own it.
 	send := func(pf ParsedFile) bool {
+		// A select with both cases ready picks one at random, so check for
+		// cancellation first rather than queue a result nobody will read.
+		if ctx.Err() != nil {
+			pf.Close()
+			return false
+		}
 		select {
 		case ch <- pf:
 			return true

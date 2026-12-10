@@ -78,6 +78,8 @@ func TestCompileLuaSemantics(t *testing.T) {
 		{"class Z", `^[%Z]$`, []string{"a", "é"}, []string{"\x00"}},
 		{"class lower and digit", `^[%l%d_]+$`, []string{"ab_1"}, []string{"aB"}},
 		{"class escaped dash", `^[a%-]+$`, []string{"a-a"}, []string{"b"}},
+		{"class escaped dash between characters", `^[a%-z]$`, []string{"a", "-", "z"}, []string{"b", "y"}},
+		{"class escaped dash before a lower character", `^[z%-a]$`, []string{"z", "-", "a"}, []string{"b"}},
 		// Bug (b): regex operators that are literals in Lua.
 		{"literal pipe", `^a|b$`, []string{"a|b"}, []string{"a", "b"}},
 		{"literal braces", `^a{2}$`, []string{"a{2}"}, []string{"aa"}},

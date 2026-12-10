@@ -74,6 +74,12 @@ func writeEscape(out *strings.Builder, pattern string, i int, inClass bool) (int
 		return 1, nil
 	}
 	r, size := utf8.DecodeRuneInString(pattern[i:])
+	if inClass && r == '-' {
+		// QuoteMeta leaves '-' alone, but inside a class an unescaped '-'
+		// between two characters forms a range.
+		out.WriteString(`\-`)
+		return size, nil
+	}
 	out.WriteString(regexp.QuoteMeta(string(r)))
 	return size, nil
 }
