@@ -3961,14 +3961,14 @@ func resolveActionConflict(lookaheadSym int, actions []lrAction, ng *NormalizedG
 			// With an item at an inline splice gap in the conflict, the
 			// advanced items decide before any comparison of the shift's
 			// one number, the comparisons with the precedences table
-			// below included. The repeat continuation keeps its place
-			// before that answer.
+			// below included. Where the repeat continuation applies, the
+			// order below stays as it is: that heuristic comes before the
+			// advanced items and after the precedences table.
 			if shiftHasSpliceGapContributor(shift) {
-				if preferred, ok := preferredLoweredRepeatContinuationShift(lookaheadSym, shifts, reduces, ng, cache); ok {
-					return []lrAction{preferred}, nil
-				}
-				if preferred, ok := spliceGapConflictPreference(shifts, reduces, ng); ok {
-					return preferred, nil
+				if _, repeatContinues := preferredLoweredRepeatContinuationShift(lookaheadSym, shifts, reduces, ng, cache); !repeatContinues {
+					if preferred, ok := spliceGapConflictPreference(shifts, reduces, ng); ok {
+						return preferred, nil
+					}
 				}
 			}
 			// Consult precedences table for SYMBOL-level ordering before
@@ -4055,16 +4055,19 @@ func resolveActionConflict(lookaheadSym int, actions []lrAction, ng *NormalizedG
 		// the left-hand side of the reduce, which the gap left without a
 		// precedence while an item of another rule ties or outranks the
 		// reduce. There the advanced items decide, before any comparison
-		// of shiftPrec with a number or with the precedences table. The
-		// repeat continuation keeps its place before that answer.
+		// of shiftPrec with a number or with the precedences table. Where
+		// the repeat continuation applies, the order below stays as it
+		// is: that heuristic comes before the advanced items and after
+		// the precedences table.
 		if shiftHasSpliceGapContributor(shift) {
+			repeatContinues := false
 			if reducePrec != 0 || shiftPrec != 0 || reduceMeta.assoc != AssocNone {
-				if preferred, ok := preferredLoweredRepeatContinuationShift(lookaheadSym, shifts, reduces, ng, cache); ok {
-					return []lrAction{preferred}, nil
-				}
+				_, repeatContinues = preferredLoweredRepeatContinuationShift(lookaheadSym, shifts, reduces, ng, cache)
 			}
-			if preferred, ok := spliceGapConflictPreference(shifts, reduces, ng); ok {
-				return preferred, nil
+			if !repeatContinues {
+				if preferred, ok := spliceGapConflictPreference(shifts, reduces, ng); ok {
+					return preferred, nil
+				}
 			}
 		}
 		// Consult the precedences table for SYMBOL-level ordering.
