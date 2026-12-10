@@ -2,6 +2,7 @@ package grammargen
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -329,7 +330,13 @@ func parseCallExpr(fnName, argsStr string) (*Rule, error) {
 			return nil, fmt.Errorf("field expects 2 args")
 		}
 		name := strings.TrimSpace(args[0])
-		name = strings.Trim(name, `"`)
+		if len(name) < 2 || name[0] != '"' || name[len(name)-1] != '"' || strings.ContainsRune(name[1:len(name)-1], '"') {
+			return nil, fmt.Errorf("field name must be a quoted string, got %q", name)
+		}
+		name = name[1 : len(name)-1]
+		if name == "" {
+			return nil, fmt.Errorf("field name must not be empty")
+		}
 		child, err := parseRuleExpr(args[1])
 		if err != nil {
 			return nil, err
@@ -349,7 +356,7 @@ func parseCallExpr(fnName, argsStr string) (*Rule, error) {
 		return parsePrecArgs(args, PrecDynamic)
 
 	case "alias":
-		if len(args) < 2 {
+		if len(args) != 2 {
 			return nil, fmt.Errorf("alias expects 2 args")
 		}
 		child, err := parseRuleExpr(args[0])
@@ -374,8 +381,10 @@ func parsePrecArgs(args []string, make_ func(int, *Rule) *Rule) (*Rule, error) {
 		return nil, fmt.Errorf("prec expects 2 args (precedence, rule)")
 	}
 	precStr := strings.TrimSpace(args[0])
-	prec := 0
-	fmt.Sscanf(precStr, "%d", &prec)
+	prec, err := strconv.Atoi(precStr)
+	if err != nil {
+		return nil, fmt.Errorf("prec expects an integer precedence, got %q", precStr)
+	}
 	child, err := parseRuleExpr(args[1])
 	if err != nil {
 		return nil, err

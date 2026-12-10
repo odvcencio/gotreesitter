@@ -780,37 +780,90 @@ func (ts *JavaTokenSource) numberToken() gotreesitter.Token {
 		next := ts.src[ts.cur.offset+1]
 		switch next {
 		case 'x', 'X':
+			// A prefix with no digit is not a literal (the grammar's regexes
+			// do not match it): emit the leading 0 and leave x/b to the
+			// identifier rule.
+			afterZero := ts.cur
+			afterZero.advanceByte()
 			isHex = true
 			ts.cur.advanceByte()
 			ts.cur.advanceByte()
+			hexDigits := 0
 			for !ts.cur.eof() && (isASCIIHex(ts.cur.peekByte()) || ts.cur.peekByte() == '_') {
+				if ts.cur.peekByte() != '_' {
+					hexDigits++
+				}
 				ts.cur.advanceByte()
 			}
+			intDigits := hexDigits
+			beforeFraction := ts.cur
 			if !ts.cur.eof() && ts.cur.peekByte() == '.' {
 				isFloat = true
 				isHexFloat = true
 				ts.cur.advanceByte()
 				for !ts.cur.eof() && (isASCIIHex(ts.cur.peekByte()) || ts.cur.peekByte() == '_') {
+					if ts.cur.peekByte() != '_' {
+						hexDigits++
+					}
 					ts.cur.advanceByte()
 				}
 			}
+			if hexDigits == 0 {
+				ts.cur = afterZero
+				isHex, isFloat, isHexFloat = false, false, false
+				break
+			}
+			sawExponent := false
 			if !ts.cur.eof() && (ts.cur.peekByte() == 'p' || ts.cur.peekByte() == 'P') {
-				isFloat = true
-				isHexFloat = true
+				beforeExponent := ts.cur
 				ts.cur.advanceByte()
 				if !ts.cur.eof() && (ts.cur.peekByte() == '+' || ts.cur.peekByte() == '-') {
 					ts.cur.advanceByte()
 				}
+				expDigits := 0
 				for !ts.cur.eof() && (isASCIIDigit(ts.cur.peekByte()) || ts.cur.peekByte() == '_') {
+					if ts.cur.peekByte() != '_' {
+						expDigits++
+					}
 					ts.cur.advanceByte()
 				}
+				if expDigits > 0 {
+					sawExponent = true
+					isFloat = true
+					isHexFloat = true
+				} else {
+					ts.cur = beforeExponent
+				}
+			}
+			if !sawExponent {
+				// A hexadecimal float needs its p exponent; without one
+				// only the integer part is a literal. With no integer
+				// digits there is none, so emit just the leading 0.
+				if intDigits == 0 {
+					ts.cur = afterZero
+					isHex = false
+				} else if isHexFloat {
+					ts.cur = beforeFraction
+				}
+				isFloat = false
+				isHexFloat = false
 			}
 		case 'b', 'B':
+			afterZero := ts.cur
+			afterZero.advanceByte()
 			isBinary = true
 			ts.cur.advanceByte()
 			ts.cur.advanceByte()
+			binDigits := 0
 			for !ts.cur.eof() && (ts.cur.peekByte() == '0' || ts.cur.peekByte() == '1' || ts.cur.peekByte() == '_') {
+				if ts.cur.peekByte() != '_' {
+					binDigits++
+				}
 				ts.cur.advanceByte()
+			}
+			if binDigits == 0 {
+				ts.cur = afterZero
+				isBinary = false
 			}
 		default:
 			isOctal = true
@@ -840,14 +893,24 @@ func (ts *JavaTokenSource) numberToken() gotreesitter.Token {
 			}
 		}
 		if !ts.cur.eof() && (ts.cur.peekByte() == 'e' || ts.cur.peekByte() == 'E') {
-			isFloat = true
-			isOctal = false
+			beforeExponent := ts.cur
 			ts.cur.advanceByte()
 			if !ts.cur.eof() && (ts.cur.peekByte() == '+' || ts.cur.peekByte() == '-') {
 				ts.cur.advanceByte()
 			}
+			expDigits := 0
 			for !ts.cur.eof() && (isASCIIDigit(ts.cur.peekByte()) || ts.cur.peekByte() == '_') {
+				if ts.cur.peekByte() != '_' {
+					expDigits++
+				}
 				ts.cur.advanceByte()
+			}
+			if expDigits > 0 {
+				isFloat = true
+				isOctal = false
+			} else {
+				// An exponent needs a digit: leave the e for the next token.
+				ts.cur = beforeExponent
 			}
 		}
 	}
@@ -857,10 +920,17 @@ func (ts *JavaTokenSource) numberToken() gotreesitter.Token {
 		suffix := ts.cur.peekByte()
 		switch suffix {
 		case 'f', 'F', 'd', 'D':
-			isFloat = true
-			ts.cur.advanceByte()
+			// A float suffix is valid on decimal and hex floating literals
+			// only. Hex integers consume f and d as digits, and a binary
+			// literal takes no float suffix.
+			if !isBinary && !isHex || isHexFloat {
+				isFloat = true
+				ts.cur.advanceByte()
+			}
 		case 'l', 'L':
-			ts.cur.advanceByte()
+			if !isHexFloat {
+				ts.cur.advanceByte()
+			}
 		}
 	}
 

@@ -492,7 +492,9 @@ func expandedRuleStartsWithPrefixAndCanContinue(r *Rule, prefix string) bool {
 			if value, ok := stringRuleValue(child); ok {
 				runes := []rune(value)
 				for j, ch := range runes {
-					if consumed >= len(prefix) || byte(ch) != prefix[consumed] {
+					// prefix is ASCII (a line-comment opener); a rune above 0x7f
+					// must not match by truncating to its low byte.
+					if consumed >= len(prefix) || ch > 0x7f || byte(ch) != prefix[consumed] {
 						return false
 					}
 					consumed++

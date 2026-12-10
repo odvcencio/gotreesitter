@@ -71,10 +71,10 @@ func (o *splitOracle) candidates() []splitCandidate {
 			continue
 		}
 		reason := ""
-		switch c.Resolution {
-		case "GLR (multiple actions kept)":
+		switch {
+		case c.Resolution == "GLR (multiple actions kept)":
 			reason = "unresolved GLR conflict in merged LALR state"
-		case "shift wins (default yacc behavior)":
+		case c.noPrecShift || c.Resolution == "shift wins (default yacc behavior)":
 			reason = "default shift resolution in merged LALR state"
 		default:
 			continue
