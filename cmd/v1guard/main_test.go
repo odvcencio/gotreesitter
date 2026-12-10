@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -411,6 +412,7 @@ func TestR6NamesPassedThroughParametersAreTracked(t *testing.T) {
 		// parser.go passes a name directly, through a local, and through the
 		// languageName helper. Its helper g is in another file.
 		"parser.go": `package gotreesitter
+import otherpkg "example.com/otherpkg"
 type language struct { Name string }
 func languageName(l *language) string { return l.Name }
 func f(l *language) {
@@ -419,10 +421,16 @@ func f(l *language) {
   _ = h(1, "x", n)
   _ = k(languageName(l))
   _ = notEngine(l.Name)
+  var s scanner
+  _ = s.match(l.Name)
+  _ = otherpkg.only(l.Name)
 }
 func k(first string) bool { return first == "ruby" }
 `,
 		"glr_helpers.go": `package gotreesitter
+type scanner struct{}
+func (scanner) match(name string) bool { return name == "method" }
+func (scanner) only(name string) bool { return name == "package-call" }
 func g(name string) bool { return name == "go" }
 func h(depth int, a, b string) bool { switch b { case "c": return true }; return a == "unrelated" }
 func chain(name string) bool { return deep(name) }
@@ -461,6 +469,7 @@ func g(name string) bool { return name == "other-package" }
 		"glr_helpers.go|switch|c":        1, // second string parameter, through a local
 		"parser.go|compare|ruby":         1, // languageName result
 		"glr_helpers.go|compare|chained": 1, // two calls deep
+		"glr_helpers.go|compare|method":  1, // passed to a method
 	}
 	for key, n := range want {
 		if got[key] != n {
@@ -471,5 +480,71 @@ func g(name string) bool { return name == "other-package" }
 		if _, ok := want[key]; !ok {
 			t.Errorf("unexpected finding %s", key)
 		}
+	}
+}
+
+// gitRun runs git in dir with a fixed identity and no signing or hooks, so the
+// test does not depend on the host's git configuration.
+func gitRun(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	base := []string{"-C", dir, "-c", "user.name=v1guard-test", "-c", "user.email=v1guard-test@example.invalid",
+		"-c", "commit.gpgsign=false", "-c", "core.hooksPath=" + os.DevNull}
+	if out, err := exec.Command("git", append(base, args...)...).CombinedOutput(); err != nil {
+		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+}
+
+// TestCheckBaseRegistryFailsClosed checks both sides of the base comparison: a
+// base without the registry, or a base that does not exist, is an error rather
+// than a silent pass, and a base with the registry passes until a count grows.
+func TestCheckBaseRegistryFailsClosed(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Fatalf("git is required: %v", err)
+	}
+	root := t.TempDir()
+	gitRun(t, root, "init", "-q")
+	if err := os.WriteFile(filepath.Join(root, "README"), []byte("base\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, root, "add", "README")
+	gitRun(t, root, "commit", "-q", "-m", "base without registry")
+	gitRun(t, root, "tag", "no-registry")
+
+	const registry = "env_registry.txt"
+	current := map[string]int{"tool.go|env|GOT_EXAMPLE": 1}
+
+	err := checkBaseRegistry(root, "no-registry", registry, false, current)
+	if err == nil || !strings.Contains(err.Error(), "has no cmd/v1guard/"+registry) {
+		t.Fatalf("base without the registry: err = %v, want a missing-registry error", err)
+	}
+	if err := checkBaseRegistry(root, "no-such-ref", registry, false, current); err == nil {
+		t.Fatal("unknown base: err = nil, want an error")
+	}
+
+	if err := os.MkdirAll(filepath.Join(root, "cmd/v1guard"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := "# R6 baseline. Counts may only shrink.\n1\ttool.go|env|GOT_EXAMPLE\n"
+	if err := os.WriteFile(filepath.Join(root, "cmd/v1guard", registry), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, root, "add", "cmd/v1guard/"+registry)
+	gitRun(t, root, "commit", "-q", "-m", "add registry")
+	gitRun(t, root, "tag", "with-registry")
+
+	if err := checkBaseRegistry(root, "with-registry", registry, false, current); err != nil {
+		t.Fatalf("equal counts: err = %v, want nil", err)
+	}
+	if err := checkBaseRegistry(root, "with-registry", registry, false, map[string]int{}); err != nil {
+		t.Fatalf("shrunk counts: err = %v, want nil", err)
+	}
+	grown := map[string]int{"tool.go|env|GOT_EXAMPLE": 2}
+	err = checkBaseRegistry(root, "with-registry", registry, false, grown)
+	if err == nil || !strings.Contains(err.Error(), "grew") {
+		t.Fatalf("grown count: err = %v, want a growth error", err)
+	}
+	added := map[string]int{"tool.go|env|GOT_EXAMPLE": 1, "tool.go|env|GOT_NEW": 1}
+	if err := checkBaseRegistry(root, "with-registry", registry, false, added); err == nil {
+		t.Fatal("new key: err = nil, want a growth error")
 	}
 }
