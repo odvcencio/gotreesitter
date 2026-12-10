@@ -652,7 +652,7 @@ func TestCcoreRouteStates(t *testing.T) {
 		fmt.Printf("CCSTATES lang=%s input=%s compared=false served=%t route_differs_from_c=true\n", name, kind, f1 > f0)
 		fmt.Printf("CCSTATESLINE @states %s unavailable=tree\n", name)
 		t.Errorf("%s input=%s: tree differs from C: %s", name, kind, compactT3FormatDivergence(divs[0]))
-		ccoreCount("TestCcoreRouteStates", name, 1)
+		ccoreCount("TestCcoreRouteStates", name, 0)
 		return
 	}
 	// The blob may number the states differently from the pinned C table; then the numbers
@@ -679,7 +679,7 @@ func TestCcoreRouteStates(t *testing.T) {
 		fmt.Printf("CCSTATES lang=%s numbering_differs_from_c=true (state numbers cannot be compared; blob states %d, C states %d)\n", name, states, cstates)
 		fmt.Printf("CCSTATESLINE @states %s unavailable=numbering\n", name)
 		t.Errorf("%s: state numbering differs from C", name)
-		ccoreCount("TestCcoreRouteStates", name, 1)
+		ccoreCount("TestCcoreRouteStates", name, 0)
 		return
 	}
 	// C's "none" state (65535) against the package's "no state" (0): counted, not hidden.

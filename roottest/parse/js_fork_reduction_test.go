@@ -19,9 +19,11 @@ import (
 // structural expectations.
 func TestJSForkReductionParity(t *testing.T) {
 	cases := []string{
-		"cgo_harness/corpus_real/javascript/large__text-editor-component.js",
-		"cgo_harness/corpus_real/javascript/large__jquery.js",
-		"cgo_harness/corpus_real/javascript/small__functions.js",
+		// go test runs from roottest/parse; the corpus is gitignored and
+		// present only in checkouts that fetched it.
+		"../../cgo_harness/corpus_real/javascript/large__text-editor-component.js",
+		"../../cgo_harness/corpus_real/javascript/large__jquery.js",
+		"../../cgo_harness/corpus_real/javascript/small__functions.js",
 	}
 	lang := grammars.JavascriptLanguage()
 	for _, path := range cases {
