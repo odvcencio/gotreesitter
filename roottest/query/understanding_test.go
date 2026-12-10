@@ -36,6 +36,49 @@ func helper() {}
 	}
 }
 
+func TestGoGenericCallRefs(t *testing.T) {
+	for _, tc := range []struct {
+		stmt, site, receiver, name string
+	}{
+		{"pkg.M[int](1)", "pkg.M[int](1)", "pkg", "M"},
+		{"defer /* comment */ F[T](x)", "F[T](x)", "", "F"},
+		{"go pkg.M[T](x)", "pkg.M[T](x)", "pkg", "M"},
+		{"_ = pkg.M[string](x, y)", "pkg.M[string](x, y)", "pkg", "M"},
+		{"F[T]()", "F[T]()", "", "F"},
+		{"F[T, U](x)", "F[T, U](x)", "", "F"},
+		{"pkg.M(x)", "pkg.M(x)", "pkg", "M"},
+		{"_ = pkg.Box[T](x)", "", "", ""},
+		{"_ = Box[T](x)", "", "", ""},
+		{"_ = pkg.Box[T](helper())", "helper()", "", "helper"},
+	} {
+		t.Run(tc.stmt, func(t *testing.T) {
+			src := []byte("package p\nfunc use() { " + tc.stmt + " }")
+			tree := parseUnderstandingTree(t, "main.go", src)
+			defer tree.Release()
+			program, err := gotreesitter.NewFactProgram(tree.Language(), gotreesitter.FactCalls)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, calls := range [][]gotreesitter.CallRef{gotreesitter.ExtractCalls(tree), program.Extract(tree).Calls} {
+				if tc.site == "" {
+					if len(calls) != 0 {
+						t.Errorf("unexpected calls: %+v", calls)
+					}
+					continue
+				}
+				if len(calls) != 1 {
+					t.Errorf("calls = %+v, want one call to %s", calls, tc.name)
+					continue
+				}
+				c := calls[0]
+				if c.Name != tc.name || c.Receiver != tc.receiver || string(src[c.NameStartByte:c.NameEndByte]) != tc.name || string(src[c.StartByte:c.EndByte]) != tc.site {
+					t.Errorf("call = %+v, want %q in %q with receiver %q", c, tc.name, tc.site, tc.receiver)
+				}
+			}
+		})
+	}
+}
+
 func TestExtractDefinitionSpansCallsAndHeritageJavaScript(t *testing.T) {
 	source := []byte(`class Child extends Base {
   method() {

@@ -366,10 +366,22 @@ func callRefForNode(n *Node, lang *Language, source []byte) (CallRef, bool) {
 		return CallRef{}, false
 	}
 	nodeType := n.Type(lang)
-	if !isCallNode(lang.Name, nodeType) {
+	if !isCallCandidate(lang.Name, nodeType) {
 		return CallRef{}, false
 	}
-	target := callTargetNode(n, lang)
+	var target *Node
+	if lang.Name == "go" {
+		n, target = goCallNodes(n, nodeType,
+			func(k *Node) string { return k.Type(lang) },
+			func(k *Node, field string) *Node { return k.ChildByFieldName(field, lang) },
+			(*Node).NamedChild)
+		if target == nil {
+			return CallRef{}, false
+		}
+		nodeType = n.Type(lang)
+	} else {
+		target = callTargetNode(n, lang)
+	}
 	name, receiver, nameStart, nameEnd := expressionName(target, lang, source)
 	if name == "" {
 		return CallRef{}, false
@@ -421,6 +433,47 @@ func constructorRef(n *Node, lang *Language, source []byte) CallRef {
 	}
 	ref.Name, ref.NameStartByte, ref.NameEndByte = name.Text(source), name.StartByte(), name.EndByte()
 	return ref
+}
+
+func isCallCandidate(langName, nodeType string) bool {
+	if langName == "go" {
+		switch nodeType {
+		case "expression_statement", "go_statement", "defer_statement":
+			return true
+		}
+	}
+	return isCallNode(langName, nodeType)
+}
+
+// goCallNodes returns the call site and the expression that supplies its name.
+// The Go grammar can parse F[T](x) as a conversion. Go permits calls but
+// forbids conversions as expression statements and as go/defer operands.
+// In value position the distinction requires name resolution.
+func goCallNodes[N comparable](n N, nodeType string, kind func(N) string, field func(N, string) N, namedChild func(N, int) N) (N, N) {
+	var zero N
+	if nodeType == "call_expression" {
+		target := field(n, "function")
+		if target != zero && kind(target) == "index_expression" {
+			target = field(target, "operand")
+		}
+		return n, target
+	}
+	for i := 0; ; i++ {
+		expr := namedChild(n, i)
+		if expr == zero {
+			return zero, zero
+		}
+		switch kind(expr) {
+		case "comment":
+			continue
+		case "type_conversion_expression":
+			typ := field(expr, "type")
+			if typ != zero && kind(typ) == "generic_type" {
+				return expr, field(typ, "type")
+			}
+		}
+		return zero, zero
+	}
 }
 
 func isCallNode(langName, nodeType string) bool {
@@ -848,10 +901,25 @@ func callRefForCoreNode(rd ccore.NodeReader, n ccore.Node, lang *Language, sourc
 		return CallRef{}, false
 	}
 	nodeType := lang.SymbolNames[sym]
-	if !isCallNode(lang.Name, nodeType) {
+	if !isCallCandidate(lang.Name, nodeType) {
 		return CallRef{}, false
 	}
-	target, _ := callTargetCoreNode(rd, n, lang)
+	var target ccore.Node
+	if lang.Name == "go" {
+		n, target = goCallNodes(n, nodeType,
+			func(k ccore.Node) string { return coreNodeType(rd, k, lang) },
+			func(k ccore.Node, field string) ccore.Node {
+				v, _ := coreChildByFieldName(rd, k, field, lang)
+				return v
+			},
+			func(k ccore.Node, i int) ccore.Node { v, _ := rd.NamedChild(k, uint32(i)); return v })
+		if target.Null() {
+			return CallRef{}, false
+		}
+		nodeType = coreNodeType(rd, n, lang)
+	} else {
+		target, _ = callTargetCoreNode(rd, n, lang)
+	}
 	name, receiver, nameStart, nameEnd := expressionNameCore(rd, target, lang, source)
 	if name == "" {
 		return CallRef{}, false

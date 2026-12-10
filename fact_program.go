@@ -370,7 +370,7 @@ func (p *FactProgram) compileInstruction(nodeType string) factInstruction {
 		}
 	}
 	if p.kinds&(FactCalls|FactCallArguments) != 0 {
-		if p.kinds&FactCalls != 0 && isCallNode(p.language.Name, nodeType) {
+		if p.kinds&FactCalls != 0 && isCallCandidate(p.language.Name, nodeType) {
 			instruction |= factOpCall
 		}
 		if factCallNameNodeType(nodeType) {
@@ -586,6 +586,9 @@ func (p *FactProgram) definitionSpan(n *Node, kind factDefinitionKind, source []
 }
 
 func (p *FactProgram) callRef(n *Node, source []byte) (CallRef, bool) {
+	if p.language.Name == "go" && n.Type(p.language) != "call_expression" {
+		return callRefForNode(n, p.language, source)
+	}
 	target := factChildByAnyField(n, p.fields.callTarget[:])
 	if target == nil {
 		childCount := nodeChildCountNoMaterialize(n)
@@ -597,6 +600,9 @@ func (p *FactProgram) callRef(n *Node, source []byte) (CallRef, bool) {
 			target = child
 			break
 		}
+	}
+	if p.language.Name == "go" && target != nil && target.Type(p.language) == "index_expression" {
+		target = target.ChildByFieldName("operand", p.language)
 	}
 	name, receiver, nameStart, nameEnd := p.expressionName(target, source)
 	if name == "" {
@@ -1124,6 +1130,9 @@ func (p *FactProgram) definitionSpanCore(rd ccore.NodeReader, n ccore.Node, kind
 }
 
 func (p *FactProgram) callRefCore(rd ccore.NodeReader, n ccore.Node, source []byte) (CallRef, bool) {
+	if p.language.Name == "go" && coreNodeType(rd, n, p.language) != "call_expression" {
+		return callRefForCoreNode(rd, n, p.language, source)
+	}
 	target, ok := factChildByAnyFieldCore(rd, n, p.fields.callTarget[:])
 	if !ok && rd.ChildCount(n) > 0 {
 		var kidBuf [16]ccore.Node
@@ -1138,6 +1147,9 @@ func (p *FactProgram) callRefCore(rd ccore.NodeReader, n ccore.Node, source []by
 	}
 	if !ok {
 		target = ccore.Node{}
+	}
+	if p.language.Name == "go" && !target.Null() && coreNodeType(rd, target, p.language) == "index_expression" {
+		target, _ = coreChildByFieldName(rd, target, "operand", p.language)
 	}
 	name, receiver, nameStart, nameEnd := p.expressionNameCore(rd, target, source)
 	if name == "" {
