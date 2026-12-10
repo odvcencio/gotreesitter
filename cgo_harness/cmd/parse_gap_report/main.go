@@ -740,7 +740,9 @@ func main() {
 			unsupportedSamples++
 			row := errorRow(common, s, "setup", countFlag, err)
 			rows = append(rows, row)
-			_ = enc.Encode(row)
+			if err := enc.Encode(row); err != nil {
+				fatalf("write results: %v", err)
+			}
 			continue
 		}
 		parity := computeParity(r, s.Source, queryByLang[s.Language], parseOnlyGate)
