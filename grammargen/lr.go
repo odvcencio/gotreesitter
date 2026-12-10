@@ -221,6 +221,10 @@ type lrShiftContributor struct {
 	// (Production.inlineSpliceGapMixedAt): the one at the gap, without a
 	// precedence, and one that has the precedence of the production.
 	spliceGapMixed bool
+	// precStacked is Production.precStacked of the contributing item: prec
+	// and assoc are not known to be what tree-sitter computes. Only
+	// spliceGapConflictPreference reads it.
+	precStacked bool
 }
 
 func (a *lrAction) addRepeatLHS(lhs int) {
@@ -330,6 +334,7 @@ func (a *lrAction) addConflictContributorFromProduction(prod *Production, dot in
 		assoc:          prod.Assoc,
 		spliceGap:      !prod.PrecInline && prod.inlineSpliceGapAt(dot),
 		spliceGapMixed: prod.inlineSpliceGapMixedAt(dot),
+		precStacked:    prod.precStacked,
 	})
 }
 
@@ -5854,7 +5859,8 @@ func compareAdvancedItemWithReduce(ng *NormalizedGrammar, item lrShiftContributo
 // spliceGapConflictPreference returns the answer of
 // spliceGapAdvancedPrecedence for a conflict of one shift and one reduce in
 // which an item at an inline splice gap takes part, when the precedences it
-// compares are the ones at the conflict (advancedPrecedenceAppliesAtConflict).
+// compares are the ones at the conflict (advancedPrecedenceAppliesAtConflict)
+// and none of them comes from stacked wrappers (Production.precStacked).
 // The resolver asks it before each place where it would compare one number
 // per shift, with another number or with an entry of the precedence lists.
 // For every other conflict, and where the rule has no answer, it gives none,
@@ -5877,7 +5883,16 @@ func spliceGapConflictPreference(shifts, reduces []lrAction, ng *NormalizedGramm
 	if !advancedPrecedenceAppliesAtConflict(shifts, reduces, ng) {
 		return nil, false
 	}
-	return spliceGapAdvancedPrecedence(shifts[0], reduce, &ng.Productions[reduce.prodIdx], ng)
+	reduceProd := &ng.Productions[reduce.prodIdx]
+	if reduceProd.precStacked {
+		return nil, false
+	}
+	for _, contributor := range shifts[0].conflictContributors {
+		if contributor.precStacked {
+			return nil, false
+		}
+	}
+	return spliceGapAdvancedPrecedence(shifts[0], reduce, reduceProd, ng)
 }
 
 func shiftHasSpliceGapContributor(shift lrAction) bool {

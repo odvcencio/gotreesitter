@@ -4436,6 +4436,163 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 		}
 	})
 
+	t.Run("stacked_precedence_wrappers_beside_a_splice_gap_resolve_as_before", func(t *testing.T) {
+		// short = prec(-1, choice(prec.left(0, seq("p", "q")), "z")) has two
+		// wrappers above its first alternative. This builder gives the
+		// production the outer -1 and the inner associativity. The
+		// tree-sitter builder keeps the explicit 0 of the inner wrapper
+		// (internal/lexbuild/prepare.go, flatten). The rule for conflicts at
+		// a gap would compare the reduce at -1 with the item at the gap and
+		// shift; the reference ties them at 0 and reduces by the left
+		// associativity. Such a production is marked
+		// (Production.precStacked), the rule gives no answer, and the
+		// conflict resolves as it did before gaps were recorded: -1 against
+		// the -1 of long's wrapper is a tie, and the left associativity
+		// reduces.
+		pq := func() *Rule { return Seq(Str("p"), Str("q")) }
+		for _, tc := range []struct {
+			name    string
+			build   func() *Grammar
+			stacked string // the rule with the stacked production
+			gap     string // the rule with the gap at dot 2
+			trees   map[string]string
+		}{
+			{name: "left_assoc_alternative_under_negative_wrapper", stacked: "short", gap: "long",
+				build: func() *Grammar {
+					g := NewGrammar("stacked_wrappers_beside_gap")
+					g.Define("source_file", Choice(Seq(Sym("short"), Str("e")), Sym("long")))
+					g.Define("short", Prec(-1, Choice(PrecLeft(0, pq()), Str("z"))))
+					g.Define("long", Prec(-1, Seq(Str("p"), Sym("_tail"))))
+					g.Define("_tail", Seq(Str("q"), Str("e"), Str("x")))
+					g.SetInline("_tail")
+					return g
+				},
+				trees: map[string]string{"pqe": "(source_file (short))"}},
+			{name: "left_assoc_alternative_under_right_assoc_wrapper", stacked: "short", gap: "long",
+				build: func() *Grammar {
+					g := NewGrammar("stacked_wrappers_beside_gap")
+					g.Define("source_file", Choice(Seq(Sym("short"), Str("e")), Sym("long")))
+					g.Define("short", PrecRight(-1, Choice(PrecLeft(0, pq()), Str("z"))))
+					g.Define("long", Prec(-1, Seq(Str("p"), Sym("_tail"))))
+					g.Define("_tail", Seq(Str("q"), Str("e"), Str("x")))
+					g.SetInline("_tail")
+					return g
+				},
+				trees: map[string]string{"pqe": "(source_file (short))"}},
+			{name: "stacked_alternative_and_gap_in_one_rule", stacked: "long", gap: "long",
+				build: func() *Grammar {
+					g := NewGrammar("stacked_wrappers_beside_gap")
+					g.Define("source_file", Seq(Sym("long"), Optional(Sym("after"))))
+					g.Define("long", Prec(-1, Choice(PrecLeft(0, Seq(Str("q"), Str("e"))), Seq(Str("q"), Sym("_ef")))))
+					g.Define("_ef", Seq(Str("e"), Str("f")))
+					g.Define("after", Seq(Str("f"), Str("g")))
+					g.SetInline("_ef")
+					return g
+				},
+				trees: map[string]string{"qefg": "(source_file (long) (after))", "qe": "(source_file (long))"}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				ng, err := Normalize(tc.build())
+				if err != nil {
+					t.Fatalf("Normalize: %v", err)
+				}
+				gap, stacked := false, false
+				for i := range ng.Productions {
+					prod := &ng.Productions[i]
+					name := ng.Symbols[prod.LHS].Name
+					if name == tc.gap && prod.inlineSpliceGapAt(2) {
+						gap = true
+						if prod.precStacked {
+							t.Fatalf("%s -> … with the gap is marked precStacked: it has one wrapper", name)
+						}
+					}
+					if name == tc.stacked && len(prod.RHS) == 2 {
+						stacked = stacked || prod.precStacked
+					}
+				}
+				if !gap || !stacked {
+					t.Fatalf("gap in %s = %v, stacked wrappers in %s = %v, want both", tc.gap, gap, tc.stacked, stacked)
+				}
+
+				legacyLang, err := GenerateLanguage(tc.build())
+				if err != nil {
+					t.Fatalf("GenerateLanguage(legacy): %v", err)
+				}
+				tsGrammar := tc.build()
+				tsGrammar.TableBuilder = TableBuilderTreeSitter
+				tsLang, err := GenerateLanguage(tsGrammar)
+				if err != nil {
+					t.Fatalf("GenerateLanguage(tree-sitter): %v", err)
+				}
+				for src, want := range tc.trees {
+					legacyTree, err := gotreesitter.NewParser(legacyLang).Parse([]byte(src))
+					if err != nil {
+						t.Fatalf("legacy Parse(%q): %v", src, err)
+					}
+					tsTree, err := gotreesitter.NewParser(tsLang).Parse([]byte(src))
+					if err != nil {
+						t.Fatalf("ts Parse(%q): %v", src, err)
+					}
+					got := legacyTree.RootNode().SExpr(legacyLang)
+					ref := tsTree.RootNode().SExpr(tsLang)
+					if ref != want || tsTree.RootNode().HasError() {
+						t.Fatalf("Parse(%q) tree-sitter builder = %s, want %s", src, ref, want)
+					}
+					if got != want || legacyTree.RootNode().HasError() {
+						t.Fatalf("Parse(%q) default builder = %s, want %s", src, got, want)
+					}
+					legacyTree.Release()
+					tsTree.Release()
+				}
+			})
+		}
+
+		// One wrapper is not a stack: a wrapper on an alternative of a
+		// choice without a wrapper, and a wrapper around a choice of plain
+		// alternatives.
+		g := NewGrammar("one_wrapper")
+		g.Define("source_file", Choice(Sym("a"), Sym("b")))
+		g.Define("a", Choice(PrecRight(5, pq()), Prec(7, Seq(Str("p"), Str("x")))))
+		g.Define("b", Prec(-1, Choice(Seq(Str("q"), Str("x")), Seq(Str("q"), Str("y")))))
+		ng, err := Normalize(g)
+		if err != nil {
+			t.Fatalf("Normalize: %v", err)
+		}
+		seen := 0
+		for i := range ng.Productions {
+			prod := &ng.Productions[i]
+			if name := ng.Symbols[prod.LHS].Name; name == "a" || name == "b" {
+				seen++
+				if prod.precStacked {
+					t.Fatalf("%s -> %v is marked precStacked with one wrapper", name, prod.RHS)
+				}
+			}
+		}
+		if seen != 4 {
+			t.Fatalf("productions of a and b = %d, want 4", seen)
+		}
+		// Two wrappers directly inside each other are a stack.
+		g = NewGrammar("nested_wrappers")
+		g.Define("source_file", Prec(-1, PrecLeft(0, pq())))
+		ng, err = Normalize(g)
+		if err != nil {
+			t.Fatalf("Normalize: %v", err)
+		}
+		found := false
+		for i := range ng.Productions {
+			prod := &ng.Productions[i]
+			if ng.Symbols[prod.LHS].Name == "source_file" && len(prod.RHS) == 2 {
+				found = true
+				if !prod.precStacked {
+					t.Fatal("prec(-1, prec.left(0, …)) is not marked precStacked")
+				}
+			}
+		}
+		if !found {
+			t.Fatal("no production source_file -> p q")
+		}
+	})
+
 	t.Run("copies_of_a_spliced_step_are_separate_splices", func(t *testing.T) {
 		// A pass that copies a rule body copies its splice ids with it. Two
 		// copies side by side are two splices, so there is no gap between
@@ -4762,6 +4919,10 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 			// gives no answer, with the items in either order.
 			{"step_level_precedence_gives_no_answer", 0, AssocNone, with(gap, lrShiftContributor{lhsSym: 3, prec: -2, hasPrec: true, precInline: true}), "none"},
 			{"step_level_precedence_gives_no_answer_left_assoc", 0, AssocLeft, with(gap, lrShiftContributor{lhsSym: 3, prec: -2, hasPrec: true, precInline: true}), "none"},
+			// The same for an item whose precedence comes from stacked
+			// wrappers.
+			{"stacked_wrappers_give_no_answer", 0, AssocLeft, with(gap, lrShiftContributor{lhsSym: 3, prec: -2, hasPrec: true, precStacked: true}), "none"},
+			{"stacked_wrappers_give_no_answer_right_assoc", 5, AssocRight, with(gap, lrShiftContributor{lhsSym: 3, prec: 7, hasPrec: true, precStacked: true}), "none"},
 		} {
 			if got := decide(tc.reducePrec, tc.assoc, tc.contributors...); got != tc.want {
 				t.Errorf("%s: spliceGapConflictPreference = %s, want %s", tc.name, got, tc.want)
@@ -4799,6 +4960,19 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 		}
 		if got := older(0, twins(-1)...); got != "reduce" {
 			t.Errorf("older preference with the production's -1 against a reduce at 0 = %s, want reduce", got)
+		}
+
+		// A reduce whose precedence comes from stacked wrappers gets no
+		// answer either; without the mark the same conflict gets one.
+		for _, stacked := range []bool{false, true} {
+			ng := ngFor(-1, AssocLeft)
+			ng.Productions[0].precStacked = stacked
+			shift := lrAction{kind: lrShift, state: 7, lhsSym: 2, conflictContributors: gap}
+			reduce := lrAction{kind: lrReduce, prodIdx: 0, lhsSym: 1}
+			_, ok := spliceGapConflictPreference([]lrAction{shift}, []lrAction{reduce}, ng)
+			if ok == stacked {
+				t.Errorf("reduce with precStacked = %v: answer = %v, want %v", stacked, ok, !stacked)
+			}
 		}
 	})
 
@@ -4885,6 +5059,29 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 			}
 			if got := compareAdvancedItemWithReduce(ng, item, &reduceProd); got != tc.want {
 				t.Errorf("%s: compareAdvancedItemWithReduce = %d, want %d", tc.name, got, tc.want)
+			}
+		}
+
+		// Normalization gives every declared name its own number, also
+		// across lists, so the way back from a number to its name does not
+		// depend on map order (namedPrecedenceNames).
+		{
+			g := NewGrammar("names_in_two_lists")
+			g.Define("source_file", Choice(PrecNamed("a", Str("x")), PrecNamed("d", Str("y"))))
+			g.Precedences = [][]PrecEntry{{named("a"), named("b"), rule("source_file")}, {named("c"), named("d"), named("a")}}
+			ng, err := Normalize(g)
+			if err != nil {
+				t.Fatalf("Normalize: %v", err)
+			}
+			want := map[string]bool{"a": true, "b": true, "c": true, "d": true}
+			if len(ng.namedPrecedenceNames) != len(want) {
+				t.Fatalf("namedPrecedenceNames = %v, want one number for each of 4 names", ng.namedPrecedenceNames)
+			}
+			for number, name := range ng.namedPrecedenceNames {
+				if !want[name] {
+					t.Fatalf("namedPrecedenceNames[%d] = %q", number, name)
+				}
+				delete(want, name)
 			}
 		}
 
