@@ -480,7 +480,8 @@ func (t *Tables) flattenParseTables() {
 				}
 				offset := t.SmallMap[smallIdx]
 				table := t.Small
-				if int(offset) >= len(table) {
+				// Go-only guard: compare unsigned so a large offset cannot wrap negative on 32-bit builds.
+				if uint64(offset) >= uint64(len(table)) {
 					continue
 				}
 				groupCount := table[offset]
