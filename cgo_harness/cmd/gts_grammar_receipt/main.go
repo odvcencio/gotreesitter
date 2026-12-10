@@ -3,6 +3,13 @@
 // Command gts_grammar_receipt emits one gts-grammar-receipt/v1 JSON file for
 // one grammar. It is built and run in the cgo harness Docker image so the
 // recorded C identity and parity evidence use the locked oracle toolchain.
+//
+// Relative paths: run changes the working directory to -repo-root before it
+// reads or writes anything, so a relative -out, -corpus-root, or -corpus-lock
+// resolves against the repository root, not against the directory where the
+// command started. -repo-root itself resolves against the starting directory.
+// Use absolute paths to avoid the difference. The Lean receipt also sets the
+// GTS_PARITY_EXTRA_LOCK environment variable for the whole process.
 package main
 
 import (
@@ -59,10 +66,10 @@ func main() {
 	var recordTimeout bool
 	var timeoutLimit string
 	flag.StringVar(&grammarName, "grammar", "", "one grammar name (required)")
-	flag.StringVar(&outputPath, "out", "", "receipt JSON output path (required)")
-	flag.StringVar(&repoRoot, "repo-root", "..", "gotreesitter repository root")
-	flag.StringVar(&corpusRoot, "corpus-root", defaultCorpusRoot, "pinned corpus source checkout root")
-	flag.StringVar(&corpusLock, "corpus-lock", "", "corpus_sources.lock path")
+	flag.StringVar(&outputPath, "out", "", "receipt JSON output path (required); a relative path resolves against -repo-root")
+	flag.StringVar(&repoRoot, "repo-root", "..", "gotreesitter repository root (resolved against the starting directory; the command then changes into it)")
+	flag.StringVar(&corpusRoot, "corpus-root", defaultCorpusRoot, "pinned corpus source checkout root; a relative path resolves against -repo-root")
+	flag.StringVar(&corpusLock, "corpus-lock", "", "corpus_sources.lock path (required); a relative path resolves against -repo-root")
 	flag.StringVar(&expectedLockSHA, "corpus-lock-sha256", "", "expected SHA-256 for the complete corpus lock")
 	flag.StringVar(&leanOracleLock, "lean-c-oracle-lock", "", "extra C grammar lock for Lean 4")
 	flag.StringVar(&gotreesitterCommit, "gotreesitter-commit", "", "host-verified gotreesitter Git commit")

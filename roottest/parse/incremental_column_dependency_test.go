@@ -62,6 +62,23 @@ func findLastNodeWithType(t *testing.T, lang *gotreesitter.Language, n *gotreesi
 	return last
 }
 
+// editByteDelta returns NewEndByte-OldEndByte as a signed number. The byte
+// offsets are uint32, so subtracting them directly wraps on a deletion.
+func editByteDelta(edit gotreesitter.InputEdit) int {
+	return int(edit.NewEndByte) - int(edit.OldEndByte)
+}
+
+func TestEditByteDeltaSignedOnDeletion(t *testing.T) {
+	del := gotreesitter.InputEdit{StartByte: 4, OldEndByte: 9, NewEndByte: 4}
+	if got := editByteDelta(del); got != -5 {
+		t.Fatalf("deletion delta = %d, want -5", got)
+	}
+	ins := gotreesitter.InputEdit{StartByte: 4, OldEndByte: 4, NewEndByte: 7}
+	if got := editByteDelta(ins); got != 3 {
+		t.Fatalf("insertion delta = %d, want 3", got)
+	}
+}
+
 // runCobolColumnDependencyCase parses origLine and editedLine as the fourth
 // line of a COBOL program, applies edit to the original tree, and checks both
 // the edit invalidation bit and the incremental result against a fresh parse.
@@ -80,7 +97,7 @@ func runCobolColumnDependencyCase(t *testing.T, origLine, editedLine string, edi
 	lang := grammars.CobolLanguage()
 	original := []byte(cobolColumnDependencyPrefix + origLine + "\n")
 	edited := []byte(cobolColumnDependencyPrefix + editedLine + "\n")
-	if len(origLine) != len(editedLine)-int(edit.NewEndByte-edit.OldEndByte) {
+	if len(origLine) != len(editedLine)-editByteDelta(edit) {
 		t.Fatalf("edit delta does not match the edited line length")
 	}
 
@@ -439,6 +456,16 @@ func TestIncrementalRoundsDoNotAccumulateColumnDependency(t *testing.T) {
 		chained, err = parser.ParseIncremental(source, chained)
 		if err != nil {
 			t.Fatalf("round %d incremental parse: %v", round, err)
+		}
+		freshNext, err := parser.Parse(source)
+		if err != nil {
+			t.Fatalf("round %d fresh parse of the edited text: %v", round, err)
+		}
+		if gotS, wantS := chained.RootNode().SExpr(lang), freshNext.RootNode().SExpr(lang); gotS != wantS {
+			t.Fatalf("round %d: incremental tree differs from a fresh parse of the edited text\n incremental: %s\n fresh:       %s", round, gotS, wantS)
+		}
+		if chained.RootNode().EndByte() != freshNext.RootNode().EndByte() {
+			t.Fatalf("round %d: incremental root ends at %d, fresh root at %d", round, chained.RootNode().EndByte(), freshNext.RootNode().EndByte())
 		}
 	}
 }
