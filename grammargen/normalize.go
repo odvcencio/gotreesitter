@@ -4719,20 +4719,6 @@ func (p *Production) inlineSpliceGapMixedAt(dot int) bool {
 	return !p.PrecInline && p.inlineSpliceGapAt(dot) && dot < len(p.spliceGapMixed) && p.spliceGapMixed[dot]
 }
 
-// mergedShiftPrecedenceAtDot returns the precedence of one shift that stands
-// for every item of p with the dot at position dot. It is precedenceAtDot,
-// except where p stands for two items (inlineSpliceGapMixedAt): there it is
-// what LRTables.addAction keeps when it merges the shift of the item at the
-// gap with the shift of the item that has the precedence of p, which is the
-// higher of the two, and the explicit one when they are equal.
-func (p *Production) mergedShiftPrecedenceAtDot(dot int) (prec int, hasPrec, precIsNamed bool, assoc Assoc) {
-	prec, hasPrec, precIsNamed, assoc = p.precedenceAtDot(dot)
-	if p.inlineSpliceGapMixedAt(dot) && (p.Prec > prec || (p.Prec == prec && p.HasExplicitPrec)) {
-		return p.Prec, p.HasExplicitPrec, p.PrecIsNamed, p.Assoc
-	}
-	return prec, hasPrec, precIsNamed, assoc
-}
-
 // mergeSpliceGaps records in kept that it now also stands for dup, a
 // production with the same symbols and the same precedence. kept has a gap
 // wherever one of the two has one, and the gap is mixed wherever the two
