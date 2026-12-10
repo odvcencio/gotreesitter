@@ -419,3 +419,30 @@ func TestQuery_String(t *testing.T) {
 		})
 	}
 }
+
+func TestParseQuery_KeywordInsideStringOrBraces(t *testing.T) {
+	for _, kw := range []string{"where", "replace"} {
+		q, err := ParseQuery(`find go::Println("a ` + kw + ` b")`)
+		if err != nil {
+			t.Fatalf("%s in string: %v", kw, err)
+		}
+		if q.Pattern != `Println("a `+kw+` b")` || q.Where != "" || q.Replace != "" {
+			t.Errorf("%s in string: %+v", kw, q)
+		}
+	}
+	q, err := ParseQuery("find go::f(`x where y`, \"q\\\" replace z\")")
+	if err != nil || q.Where != "" || q.Replace != "" {
+		t.Errorf("raw/escaped strings: %+v, %v", q, err)
+	}
+	q, err = ParseQuery(`find go::f({ a where b }) where { $A } replace { x }`)
+	if err != nil {
+		t.Fatalf("braces: %v", err)
+	}
+	if q.Pattern != `f({ a where b })` || q.Where != "$A" || q.Replace != "x" {
+		t.Errorf("braces: %+v", q)
+	}
+	q, err = ParseQuery(`find go::Println("a where b") where { $A }`)
+	if err != nil || q.Pattern != `Println("a where b")` || q.Where != "$A" {
+		t.Errorf("real where after string: %+v, %v", q, err)
+	}
+}

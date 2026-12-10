@@ -182,8 +182,8 @@ func splitBlocks(s string) (pattern, where, replace string, err error) {
 		if afterWhere != "" {
 			rpIdx := findKeywordAtStart(afterWhere, "replace")
 			if rpIdx < 0 {
-				// Trailing garbage — include it in pattern? No, treat as error.
-				// Actually, be lenient: this shouldn't happen if the query is well-formed.
+				// Anything after the where block other than a replace block
+				// is rejected as an error.
 				return "", "", "", fmt.Errorf("unexpected content after where block: %q", afterWhere)
 			}
 			rpRest := strings.TrimSpace(afterWhere[len("replace"):])
@@ -214,35 +214,48 @@ func splitBlocks(s string) (pattern, where, replace string, err error) {
 
 // findKeyword returns the index of a top-level keyword in s.
 // A keyword must be preceded by whitespace and followed by whitespace or '{'.
+// Occurrences inside double-quoted or backtick string literals (with
+// backslash escapes in double quotes) or inside (), [] or {} are skipped.
 // Returns -1 if not found.
 func findKeyword(s, keyword string) int {
-	search := s
-	offset := 0
-	for {
-		idx := strings.Index(search, keyword)
-		if idx < 0 {
-			return -1
-		}
-		absIdx := offset + idx
-
-		// Must be preceded by whitespace (or start of string, but keywords
-		// come after a pattern so require whitespace).
-		if absIdx == 0 || !isSpace(s[absIdx-1]) {
-			search = search[idx+len(keyword):]
-			offset = absIdx + len(keyword)
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; c {
+		case '"':
+			for i++; i < len(s) && s[i] != '"'; i++ {
+				if s[i] == '\\' {
+					i++
+				}
+			}
+			continue
+		case '`':
+			for i++; i < len(s) && s[i] != '`'; i++ {
+			}
+			continue
+		case '(', '[', '{':
+			depth++
+			continue
+		case ')', ']', '}':
+			if depth > 0 {
+				depth--
+			}
 			continue
 		}
-
+		if depth != 0 || !strings.HasPrefix(s[i:], keyword) {
+			continue
+		}
+		// Must be preceded by whitespace (keywords come after a pattern).
+		if i == 0 || !isSpace(s[i-1]) {
+			continue
+		}
 		// Must be followed by whitespace or '{' or end.
-		afterIdx := absIdx + len(keyword)
-		if afterIdx < len(s) && !isSpace(s[afterIdx]) && s[afterIdx] != '{' {
-			search = search[idx+len(keyword):]
-			offset = absIdx + len(keyword)
+		after := i + len(keyword)
+		if after < len(s) && !isSpace(s[after]) && s[after] != '{' {
 			continue
 		}
-
-		return absIdx
+		return i
 	}
+	return -1
 }
 
 // findKeywordAtStart checks if the string starts with the given keyword,

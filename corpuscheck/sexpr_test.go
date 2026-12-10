@@ -146,3 +146,36 @@ func TestParseExpected_MalformedInput(t *testing.T) {
 		t.Fatalf("expected error for missing opening paren")
 	}
 }
+
+func TestParseExpected_MissingStringWithParensAndEscapes(t *testing.T) {
+	cases := []struct {
+		in, want string
+	}{
+		{`(a (MISSING ")"))`, `)`},
+		{`(a (MISSING "("))`, `(`},
+		{`(a (MISSING "\""))`, `"`},
+		{`(a (MISSING "\"))`, `\`},
+		{`(a (MISSING ";"))`, `;`},
+		{`(a (MISSING ")") (MISSING "(") (b))`, `)`},
+	}
+	for _, tc := range cases {
+		n, err := ParseExpected(tc.in)
+		if err != nil {
+			t.Fatalf("ParseExpected(%s): %v", tc.in, err)
+		}
+		m := n.Children[0]
+		if !m.Missing || !m.MissingIsAnon || m.Type != tc.want {
+			t.Errorf("ParseExpected(%s): missing node = %+v, want type %q", tc.in, m, tc.want)
+		}
+	}
+	n, err := ParseExpected(`(a (MISSING ")") (MISSING "(") (b))`)
+	if err != nil || len(n.Children) != 3 || n.Children[1].Type != "(" || n.Children[2].Type != "b" {
+		t.Fatalf("sibling parse = %+v, %v", n, err)
+	}
+	if _, err := ParseExpected(`(a (MISSING ")`); err == nil {
+		t.Fatal("unterminated MISSING string parsed without error")
+	}
+	if _, err := ParseExpected(``); err == nil {
+		t.Fatal("empty input parsed without error")
+	}
+}
