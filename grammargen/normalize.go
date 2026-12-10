@@ -4730,8 +4730,9 @@ func staticPrecWrapperSplice(r *Rule) int {
 // plain sequence or a choice of plain sequences, each alternative under at
 // most one wrapper of its own and none when the choice has one. A plain
 // sequence holds only strings, patterns, fields around those, and symbols
-// that name a token or a visible rule: no optional, repeat, blank, inner
-// choice, alias, dynamic precedence, nested wrapper or hidden rule.
+// that name a visible rule or a hidden rule that is one token: no optional,
+// repeat, blank, inner choice, alias, dynamic precedence, nested wrapper or
+// other hidden rule.
 func precedencePlainRules(g *Grammar) map[string]bool {
 	plain := make(map[string]bool)
 	for name, rule := range g.Rules {
@@ -4804,7 +4805,18 @@ func precedencePlainSeq(r *Rule, g *Grammar) bool {
 		if !ok || target == nil {
 			return false
 		}
-		return isTerminalRule(target) || !strings.HasPrefix(r.Value, "_")
+		if !strings.HasPrefix(r.Value, "_") {
+			return true
+		}
+		// A hidden rule counts only when it is one token as written. A
+		// hidden choice of strings is a terminal rule for isTerminalRule,
+		// and the hidden-choice pass can still copy its alternatives into
+		// the parent (flattenHiddenChoiceAlts).
+		switch target.Kind {
+		case RuleString, RulePattern, RuleToken, RuleImmToken:
+			return true
+		}
+		return false
 	}
 	return false
 }

@@ -3925,9 +3925,9 @@ func resolveActionConflict(lookaheadSym int, actions []lrAction, ng *NormalizedG
 			shiftP := shiftMeta.prec
 			reduceP := reduceMeta.prec
 			// With an item at an inline splice gap in the conflict, the
-			// advanced items decide before any comparison of the shift's
-			// one number, the comparisons with the precedences table
-			// below included. Where the repeat continuation applies, the
+			// advanced items can keep the shift before any comparison of
+			// the shift's one number, the comparisons with the precedences
+			// table below included. Where the repeat continuation applies, the
 			// order below stays as it is: that heuristic comes before the
 			// advanced items and after the precedences table.
 			if shiftHasSpliceGapContributor(shift) {
@@ -4020,8 +4020,8 @@ func resolveActionConflict(lookaheadSym int, actions []lrAction, ng *NormalizedG
 		// precedence of the production for the item at the gap, which
 		// has none, and it can be that of an item with the dot at zero or
 		// that of the one item with the left-hand side of the reduce.
-		// There the advanced items decide, before any comparison of
-		// shiftPrec with a number or with the precedences table. Where
+		// There the advanced items can keep the shift, before any comparison
+		// of shiftPrec with a number or with the precedences table. Where
 		// the repeat continuation applies, the order below stays as it
 		// is: that heuristic comes before the advanced items and after
 		// the precedences table.
@@ -5746,9 +5746,8 @@ func preferredAdvancedShiftPrecedence(shifts, reduces []lrAction, ng *Normalized
 //
 // The numbers that the rest of resolveActionConflict compares do not know
 // the gap: the item has the precedence of its production there, as it had
-// before gaps were recorded. That is why this rule is asked first
-// (spliceGapConflictPreference), and why a conflict that it does not decide
-// resolves as it did before.
+// before gaps were recorded. That is why this rule is asked first, through
+// spliceGapConflictPreference, which passes on only a shift answer.
 func spliceGapAdvancedPrecedence(shift, reduce lrAction, reduceProd *Production, ng *NormalizedGrammar) ([]lrAction, bool) {
 	lower, higher, equal := false, false, false
 	compare := func(item lrShiftContributor) {
@@ -5856,16 +5855,30 @@ func compareAdvancedItemWithReduce(ng *NormalizedGrammar, item lrShiftContributo
 	return 0
 }
 
-// spliceGapConflictPreference returns the answer of
-// spliceGapAdvancedPrecedence for a conflict of one shift and one reduce in
-// which an item at an inline splice gap takes part, when the precedences it
-// compares are the ones at the conflict (advancedPrecedenceAppliesAtConflict)
-// and every production in the conflict is one whose precedence this builder
-// and tree-sitter compute alike (Production.precPlain).
-// The resolver asks it before each place where it would compare one number
-// per shift, with another number or with an entry of the precedence lists.
-// For every other conflict, and where the rule has no answer, it gives none,
-// and the conflict resolves as it did before gaps were recorded.
+// spliceGapConflictPreference keeps the shift of a conflict of one shift and
+// one reduce in which an item at an inline splice gap takes part, when
+// spliceGapAdvancedPrecedence says that tree-sitter keeps it. The resolver
+// asks it before each place where it would compare one number per shift,
+// with another number or with an entry of the precedence lists: there the
+// item at the gap still has the precedence of its production, and a reduce
+// can win that tree-sitter does not choose.
+//
+// It gives no answer, and the conflict resolves as it did before gaps were
+// recorded, in every other case:
+//
+//   - The rule says reduce, or has no answer. A reduce answer is not passed
+//     on because this builder merges states that tree-sitter keeps apart
+//     (buildItemSets, completionFrontierItem): the reduce of a merged state
+//     carries the lookaheads of every context, so a reduce that is right
+//     where tree-sitter has the conflict drops a valid parse in a context
+//     where tree-sitter has none. Keeping the shift is right in every
+//     context: where the reduce is real, tree-sitter's rule keeps the
+//     shift, and where it is not, the shift is the only action.
+//   - A production in the conflict is not one whose precedence this builder
+//     and tree-sitter compute alike (Production.precPlain), or its number is
+//     not the one at the conflict (advancedPrecedenceAppliesAtConflict).
+//   - No item at a gap takes part, or the lookahead has more than one shift
+//     or reduce.
 //
 // The reduce preference for conflicts without such an item also requires that
 // no rule of the shift outranks the reduce in the precedence lists
@@ -5893,7 +5906,11 @@ func spliceGapConflictPreference(shifts, reduces []lrAction, ng *NormalizedGramm
 			return nil, false
 		}
 	}
-	return spliceGapAdvancedPrecedence(shifts[0], reduce, reduceProd, ng)
+	preferred, ok := spliceGapAdvancedPrecedence(shifts[0], reduce, reduceProd, ng)
+	if !ok || len(preferred) != 1 || preferred[0].kind != lrShift {
+		return nil, false
+	}
+	return preferred, true
 }
 
 func shiftHasSpliceGapContributor(shift lrAction) bool {
