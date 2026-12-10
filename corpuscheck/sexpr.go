@@ -175,13 +175,9 @@ func (p *sexprParser) parseMissing() (*SNode, error) {
 		// Anonymous token text. The string ends at a '"' followed (after
 		// optional spaces) by the node's closing ')', so a ')' or '(' inside
 		// the text is fine. Tree-sitter does not escape '"' or '\'
-		// here: a closing '"' token renders as `(MISSING """)` and a backslash
-		// token as `(MISSING "\")`. So scan raw bytes first, and use the
-		// escape-aware scan only when no end is found.
-		text, end, ok := scanMissingString(p.s, p.pos, false)
-		if !ok {
-			text, end, ok = scanMissingString(p.s, p.pos, true)
-		}
+		// here (C/subtree.c writes "\"%s\""): a closing '"' token renders as
+		// `(MISSING """)` and a backslash token as `(MISSING "\")`.
+		text, end, ok := scanMissingString(p.s, p.pos)
 		if !ok {
 			return nil, fmt.Errorf("offset %d: malformed or unterminated MISSING string", p.pos)
 		}
@@ -204,18 +200,13 @@ func (p *sexprParser) parseMissing() (*SNode, error) {
 }
 
 // scanMissingString scans the quoted text that starts at s[start] (a '"')
-// and returns its content and the offset just after the closing quote. The
-// closing quote is the first '"' that is followed, after optional spaces, by
-// ')'. With escapes, `\"` and `\\` stand for '"' and '\'.
-func scanMissingString(s string, start int, escapes bool) (text string, end int, ok bool) {
+// and returns its raw content and the offset just after the closing quote.
+// The closing quote is the first '"' that is followed, after optional spaces,
+// by ')'.
+func scanMissingString(s string, start int) (text string, end int, ok bool) {
 	var b strings.Builder
 	for i := start + 1; i < len(s); i++ {
 		c := s[i]
-		if escapes && c == '\\' && i+1 < len(s) && (s[i+1] == '"' || s[i+1] == '\\') {
-			b.WriteByte(s[i+1])
-			i++
-			continue
-		}
 		if c == '"' {
 			j := i + 1
 			for j < len(s) && (s[j] == ' ' || s[j] == '\t' || s[j] == '\n' || s[j] == '\r') {
