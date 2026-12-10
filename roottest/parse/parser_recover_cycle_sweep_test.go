@@ -236,8 +236,7 @@ func TestCRecoveryCorpusTruncationSweepAcyclic(t *testing.T) {
 	if _, err := os.Stat(corporaRoot); err != nil {
 		t.Skipf("corpora not found (set GOT_CORPUS_SOURCES_ROOT to a corpus_sources checkout): %v", err)
 	}
-	os.Setenv("GOT_C_RECOVERY", "all")
-	defer os.Unsetenv("GOT_C_RECOVERY")
+	t.Setenv("GOT_C_RECOVERY", "all")
 
 	const truncateBytes = 48 * 1024
 	shortSet := map[string]bool{"go": true, "bash": true, "java": true}
@@ -251,6 +250,7 @@ func TestCRecoveryCorpusTruncationSweepAcyclic(t *testing.T) {
 			if lang == nil {
 				t.Skipf("grammar %s unavailable", tc.lang)
 			}
+			parsed := 0
 			for _, rel := range tc.files {
 				path := filepath.Join(corporaRoot, tc.lang, rel)
 				src, err := os.ReadFile(path)
@@ -266,8 +266,12 @@ func TestCRecoveryCorpusTruncationSweepAcyclic(t *testing.T) {
 				tree := parseRecoveryWithGuard(t, lang, src, 120*time.Second, label)
 				root := tree.RootNode()
 				nodes := assertPublicTreeAcyclic(t, lang, root, label)
+				parsed++
 				t.Logf("%s: %d bytes, %v, %d nodes, hasError=%v",
 					label, len(src), time.Since(start), nodes, root.HasError())
+			}
+			if parsed == 0 {
+				t.Skipf("no corpus file of %s was readable under %s; nothing was checked", tc.lang, corporaRoot)
 			}
 		})
 	}

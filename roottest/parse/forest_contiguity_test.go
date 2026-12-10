@@ -26,12 +26,14 @@ func TestForestNoNonTriviaRootGap(t *testing.T) {
 		{"scss_large", "../../cgo_harness/corpus_real/scss/large__github.com.scss", grammars.ScssLanguage},
 		{"go_large", "../../cgo_harness/corpus_real/go/large__proc.go", grammars.GoLanguage},
 	}
+	checked := 0
 	for _, c := range cases {
 		src, err := os.ReadFile(c.path)
 		if err != nil {
 			t.Logf("%s: corpus absent, skipping (%v)", c.name, err)
 			continue
 		}
+		checked++
 		lang := c.lang()
 		tr, err := gts.NewParser(lang).Parse(src)
 		if err != nil || tr == nil {
@@ -52,6 +54,9 @@ func TestForestNoNonTriviaRootGap(t *testing.T) {
 			}
 		}
 		tr.Release()
+	}
+	if checked == 0 {
+		t.Skip("no corpus file of this test is present (cgo_harness/corpus_real is gitignored); nothing was checked")
 	}
 }
 

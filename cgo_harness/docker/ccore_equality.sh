@@ -17,6 +17,10 @@
 # set that was asked for. A wrong -test.run pattern, a skipped test or a test
 # that compared nothing therefore fails the script.
 #
+# TestCcoreNodes counts only the inputs whose tree equals C's: it skips an input
+# whose tree differs and reports the number as tree_differs= on its CCNODE line.
+# Tree equality itself is enforced by the route and session tests below.
+#
 #   bash cgo_harness/docker/ccore_equality.sh --self-test
 # runs check_output on fake outputs and proves that each of those cases fails.
 set -euo pipefail
