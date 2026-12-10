@@ -140,8 +140,8 @@ field `Grammar.TableBuilder`. The tables for the unmodified pinned baseline
 (`goUpstreamCoreGrammar()`) equal the generator's `parser.c` for the pinned
 grammar commit. The scanner for the earlier recipe's
 `_automatic_semicolon` token, [go_scanner.go](../grammars/runtime/go_scanner.go),
-is no longer registered for the default Go grammar; it stays for the frozen test
-artifact (`internal/frozengo/go.bin`).
+is no longer registered for the default Go grammar, and no language binds it. The
+type `GoExternalScanner` remains in the package.
 
 Regenerate the blob with:
 

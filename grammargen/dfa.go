@@ -76,9 +76,9 @@ func buildLexDFA(ctx context.Context, patterns []TerminalPattern, extraSymbols [
 			}
 		}
 
-		// Convert NFA to DFA via subset construction. Pass immediateSyms
-		// so the accept logic prefers non-immediate tokens over immediate
-		// ones when both accept in the same DFA state.
+		// Convert NFA to DFA via subset construction. subsetConstruction
+		// ignores its trailing argument (immediateSyms); immediate tokens are
+		// handled by pruneImmediateTransitions below.
 		dfa, err := subsetConstruction(ctx, combined, immediateSyms)
 		if err != nil {
 			return nil, nil, fmt.Errorf(

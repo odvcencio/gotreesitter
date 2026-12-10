@@ -100,6 +100,10 @@ type Signatures struct {
 	rules map[uint16][]compiledSignature
 }
 
+// compileSignature resolves the node types and field names of rule in g. It
+// returns false when the rule has no Kind, no ListNodeTypes or no Parameters,
+// or when any node type or field it names does not resolve. The caller drops
+// such a rule without an error.
 func compileSignature(g declarationfacts.Grammar, rule SignatureRule) (compiledSignature, bool) {
 	var c compiledSignature
 	var ok bool
@@ -218,7 +222,8 @@ func ValidSignatureRule(g declarationfacts.Grammar, rule SignatureRule) bool {
 	return ok
 }
 
-// CompileSignatures resolves and owns rows. An empty valid set returns nil.
+// CompileSignatures resolves and owns rows. It drops a row that does not
+// compile (see compileSignature) without an error. An empty valid set returns nil.
 func CompileSignatures(g declarationfacts.Grammar, rules []SignatureRule) *Signatures {
 	var p *Signatures
 	for _, rule := range rules {

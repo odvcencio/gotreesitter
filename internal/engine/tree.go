@@ -1095,6 +1095,12 @@ func releaseParseRuntime(rt *ParseRuntime) {
 	parseRuntimePool.Put(rt)
 }
 
+// Summary returns the runtime counters as one line of space-separated
+// key=value fields: truncated, stopReason, tokenEOFEarly, tokens, lastTokenEnd,
+// expectedEOF, lastTokenSymbol, lastTokenEOF, iterations (used/limit), nodes
+// (allocated/limit), arena (allocated bytes/memory budget) and maxStacks. When
+// MemoryBudgetStopSource is set, it appends memoryBudgetStop={source=...
+// heapGrowth=... sysGrowth=...}. An empty StopReason prints as ParseStopNone.
 func (rt ParseRuntime) Summary() string {
 	stopReason := rt.StopReason
 	if stopReason == "" {

@@ -38,10 +38,38 @@ export interface WasmQueryResult {
   truncated: boolean;
 }
 
+/**
+ * A highlight range returned by the stateless `highlight` call.
+ * `startByte` and `endByte` are UTF-8 byte offsets into the source string.
+ */
 export interface WasmHighlightRange {
+  /** UTF-8 byte offset where the range starts. */
   startByte: number;
+  /** UTF-8 byte offset where the range ends. */
   endByte: number;
   capture: string;
+}
+
+/** A row and column. In document mode the column counts UTF-16 code units. */
+export interface WasmPoint {
+  row: number;
+  column: number;
+}
+
+/**
+ * A highlight range in the `highlights` array that `open` and `update` return.
+ * `start16` and `end16` are UTF-16 code-unit offsets, so they index a
+ * JavaScript string directly.
+ */
+export interface WasmDocumentHighlightRange {
+  /** UTF-16 code-unit offset where the range starts. */
+  start16: number;
+  /** UTF-16 code-unit offset where the range ends. */
+  end16: number;
+  startPoint: WasmPoint;
+  endPoint: WasmPoint;
+  capture: string;
+  patternIndex: number;
 }
 
 export interface GotreesitterWasm {

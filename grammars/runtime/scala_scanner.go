@@ -264,8 +264,10 @@ func (ScalaExternalScanner) Destroy(payload any) {}
 // (C/src/scanner.c:163-188). The bytes equal the C layout: five little-endian
 // int16 fields (last_indentation_size, last_newline_count, last_column,
 // last_char, after_colon_eol), then one int16 per indent entry. A state
-// that C cannot save in its 1024-byte buffer serializes as zero bytes, which
-// the runtime reads as an absent checkpoint (fail closed).
+// that does not fit in the 1024-byte buffer serializes as zero bytes. The Scala
+// scanner does not declare UsesExternalScannerCheckpoints, so the core
+// (internal/ccore/scanner.go) stores zero bytes as an ordinary empty scanner
+// state, not as an absent checkpoint.
 func (ScalaExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*scalaState)
 	needed := scalaScannerCheckpointHeader + len(s.indents)*2

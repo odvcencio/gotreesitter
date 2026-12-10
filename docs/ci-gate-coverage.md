@@ -1,5 +1,7 @@
 # CI gate coverage map
 
+Note: sections after the tier summary are dated audit records. They name some checks that were later retired (`internal/parsercorephase0`, the `merge-event-census-cgo` job, the derivation-set differential, and the compat-tail elision gate). Entries for those checks are marked as retired where this page lists them. Check `.github/workflows/ci.yml` for the jobs that run now.
+
 ## CI tiers, November 24, 2026
 
 A green ready pull request started 92 ci jobs (469 job-minutes) on 24 November
@@ -92,7 +94,6 @@ when `build` does not bind a job's result.
 | `v1_edit_sessions` | heavy | manual run | yes |  |
 | `wasm_cross_build` | heavy | PR with `ci:full`, manual run, nightly | yes |  |
 | `wasm_tinygo_build` | heavy | PR with `ci:full`, manual run, nightly | yes |  |
-| `merge-event-census-cgo` | heavy | PR with `ci:full`, manual run, nightly | yes |  |
 | `grammar-lock-stamp-receipts-cgo` | heavy | PR with `ci:full`, manual run, nightly | yes |  |
 | `ts2go_blob_freshness` | heavy | PR with `ci:full`, manual run, nightly | yes | a source cache miss fetches about 200 pinned grammars |
 | `perf-regression` | heavy | PR with `ci:full` | no |  |
@@ -611,7 +612,7 @@ run locally against this branch):
 | `internal/benchfixtures` | 2 (`deep_digest_test.go`, `go_fixtures_test.go`) | **No.** Notable: this package's `InspectGoTree` digest function is what dozens of *other* tests (including the ones fixed in Part 1) trust as their oracle; its own test suite is compile-checked only. |
 | `cmd/grammargen` | 2 (`commands_test.go`, `grammar_js_cli_test.go`) | **No — and this one is an accident.** `race_packages`'s `cmd` lane filter is `/cmd/`, which should match, but the same job's exclusion rule `$0 ~ /\/grammargen$/ { next }` — intended to keep the advisory top-level `grammargen` package out of the blocking suite — also matches `cmd/grammargen` on the same string suffix and drops it too. |
 | `parser_result_test` | — | Already fixed (prior PR): matched by the `parser-result` lane (`/parser_result_test$`). Confirmed present and passing below. |
-| `internal/parsercorephase0` | many | Reached — explicit `go test -race ./internal/parsercorephase0` in `selected_store_admission` (both tag variants). |
+| `internal/parsercorephase0` | — | Retired: the package no longer exists, and no workflow in `.github/` names it. |
 | `taproot`, `taproot/diag`, `taproot/walk`, `grep` | — | Reached — `support` lane (`/grep$\|/taproot($\|/)`), confirmed via the exact awk match. |
 
 `cmd/grammargen`'s exclusion is a one-line, low-risk wiring fix (change the
@@ -634,7 +635,9 @@ quantified test-by-test; a dedicated audit pass is filed in the backlog.
 
 ## Part 3: later additions
 
-### 3a. `merge-event-census-cgo` — wired with the census it runs (2026-08-02)
+### 3a. `merge-event-census-cgo` — wired with the census it runs (2026-08-02) — RETIRED
+
+**Retired.** The job `merge-event-census-cgo`, the tag `gts_merge_census` and `cgo_harness/merge_event_census_test.go` no longer exist. The text below records what the audit found at the time.
 
 Stage M0 of `spec.merge-time-election.v1` added two cgo tests,
 `TestMergeEventCensusBaseline` and `TestMergeEventCensusFooIntWitness`
@@ -650,7 +653,9 @@ job uses the docker runner's custom-command form to pass
 the required `build` gate's `needs` and in its `require_success` checks. The
 census therefore blocks a merge when it fails.
 
-### 3b. The stage-D0 derivation-set differential is a DARK GATE and its pin has drifted
+### 3b. The stage-D0 derivation-set differential is a DARK GATE and its pin has drifted — RETIRED
+
+**Retired.** `cgo_harness/derivation_set_differential_test.go` and the tag `gts_derivation_set_census` no longer exist, so this gate is gone, not dark. The text below records what the audit found at the time.
 
 `TestDerivationSetDifferentialBaselineCensus` and
 `TestDerivationSetDifferentialWitnessReproduction`
@@ -692,7 +697,7 @@ Naming the whole test in the regex is safe.
 | Hardcoded developer-home absolute paths in 5 test files (since fixed with env-var roots), including two named historical-regression tests (`TestGoZerrorsNormalizerByteIdentity`, `TestCRecoveryZerrorsTruncationAcyclic`) | High | Not just uncovered — unreachable by CI or any engineer without that exact local layout. Now reachable through an env var, but no CI job provisions the corpus yet. |
 | `gts_parsercorephase0`-tagged surface: 277 top-level test functions across 57 root-package files, only on the order of a dozen actually executed by CI's narrow `-run` allow-lists | High (scale) | Same defect class as the two fixed items, much larger; needs a lane redesign, not a one-line change. |
 | `gts_workcount` build tag never passed by any CI job | Medium | Entire work-count differential harness (9+ files) compiled nowhere, run nowhere. |
-| `gts_derivation_set_census` build tag never passed by any CI job; its pinned baseline has already drifted from 32 to 24 on `main` | High | See 3b. The gate exists, fails on `main`, and nothing reports it. |
+| `gts_derivation_set_census` build tag never passed by any CI job; its pinned baseline has already drifted from 32 to 24 on `main` | High | Retired: the gate and its tag no longer exist (see 3b). |
 | `gts_no_parsercorephase0` (emergency stub) build never compiled by CI | Medium | The fail-closed emergency route itself is untested; would only be discovered broken during an actual incident. |
 | `GTS_ADMISSION_REAL_CORPUS` in `admission_real_corpus_matrix_test.go` has the same silent-by-default shape as the gate loudened in 1b, not yet loudened itself | Low–Medium | Same fixture problem (`cgo_harness/corpus_real`), same fix shape as 1b; not touched here to keep this branch's diff minimal. |
 | `cgo_harness` module's own `gts_parsercorephase0`-style narrow-`-run`-vs-broad-tag-surface pattern (94 `treesitter_c_parity`-tagged files) | Unquantified | Flagged, not measured; separate module, separate audit warranted. |

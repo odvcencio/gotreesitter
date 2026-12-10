@@ -66,14 +66,36 @@ GOTREESITTER_GRAMMAR_STRING_INTERN_LIMIT=200000
 GOTREESITTER_GRAMMAR_TRANSITION_INTERN_LIMIT=20000
 ```
 
-## GLR stack cap override
+## Parse memory limits
+
+Two environment variables set the memory limits of a parse. The root package
+reads them each time a parse starts.
 
 ```sh
-GOT_GLR_MAX_STACKS=8  # overrides default GLR stack cap (default: 8)
+GOT_PARSE_MEMORY_BUDGET_MB=512         # per-parse memory budget, in MiB
+GOT_PARSE_MEMORY_HARD_CEILING_MB=2048  # process-heap hard ceiling, in MiB
 ```
 
-The default is tuned for correctness. Increase it only if a grammar or
-workload needs more GLR alternatives to preserve parity.
+- `GOT_PARSE_MEMORY_BUDGET_MB`: default 512 MiB. When unset, the budget grows
+  with the input: it is the larger of 512 MiB and 512 bytes per input byte.
+  A set value is a fixed budget and does not grow. `0` turns the budget off.
+  A value that is not a non-negative integer is ignored. A parser's
+  `SetMemoryBudgetBytes` takes precedence over this variable.
+- `GOT_PARSE_MEMORY_HARD_CEILING_MB`: default 2048 MiB. When unset, the ceiling
+  is the larger of 2048 MiB and twice the budget. A set value is a fixed
+  ceiling. `0` turns the ceiling off. A value that is not a non-negative
+  integer is ignored.
+
+A stop on either limit returns a partial tree with `ParseStopMemoryBudget`.
+See [api-guide.md](api-guide.md) for the Go API.
+
+## GLR stack cap in tests and scripts
+
+`GOT_GLR_MAX_STACKS` is not a library setting. No non-test Go code in the
+library reads it. Only test and tooling code uses it: `roottest/bench`
+(`effectiveGLRMaxStacksForStats`), several `cgo_harness` tests, and the
+`cgo_harness/docker` scripts that pass it into their containers. Setting it
+does not change what `Parser.Parse` does.
 
 ## Legacy benchmark compatibility only
 
@@ -86,10 +108,9 @@ truncation-prone benchmark baselines. Keep it unset on current branches.
 
 ## Diagnostic build tags
 
-- `gts_workcount` enables the optional GLR/GSS work-count instrumentation.
-  It is not part of the default build.
-- `gts_merge_census` enables the GLR stack-merge event census used by
-  `merge-event-census-cgo`.
+- `gts_workcount` enables test files that count parser work. Only
+  `cgo_harness` tests and `roottest/parse/reference_atlas_trace_external_test.go`
+  use it. No library code uses it, and it is not part of the default build.
 
 See [.github/workflows/ci.yml](../.github/workflows/ci.yml) for the exact
 tag combinations CI builds and tests on every PR.

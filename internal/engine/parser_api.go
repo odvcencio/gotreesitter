@@ -96,6 +96,9 @@ type ParseStoppedEarlyError struct {
 	Runtime ParseRuntime
 }
 
+// Error returns "parse stopped before accepting input: <reason>", where the
+// reason is Reason, or ParseStopNone when Reason is empty. A nil receiver
+// returns the text of ErrParseStoppedEarly alone.
 func (e *ParseStoppedEarlyError) Error() string {
 	if e == nil {
 		return ErrParseStoppedEarly.Error()
@@ -107,6 +110,9 @@ func (e *ParseStoppedEarlyError) Error() string {
 	return fmt.Sprintf("%s: %s", ErrParseStoppedEarly, reason)
 }
 
+// Is reports whether target is ErrParseStoppedEarly, so errors.Is matches any
+// ParseStoppedEarlyError against that sentinel. It does not match a particular
+// stop reason; read Reason (for example through errors.As) to tell them apart.
 func (e *ParseStoppedEarlyError) Is(target error) bool {
 	return target == ErrParseStoppedEarly
 }

@@ -13,6 +13,8 @@ type Divergence struct {
 	Actual   string
 }
 
+// String formats the divergence as path, category, and the quoted expected
+// and actual values. A nil Divergence formats as "<match>".
 func (d *Divergence) String() string {
 	if d == nil {
 		return "<match>"

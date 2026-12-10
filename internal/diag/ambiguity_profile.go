@@ -423,6 +423,11 @@ func (p *AmbiguityProfile) Record(state uint32, lookahead uint16, actions []ccor
 }
 
 // RecordActionTiming accumulates action-dispatch nanoseconds for a bucket.
+// The bucket is keyed by state, lookahead and the number of actions, shifts
+// and reduces; each of those three counts saturates at 255. A call with
+// nanos <= 0 is ignored and creates no bucket. When a call creates the bucket,
+// it keeps a copy of that call's actions slice; later calls for the same bucket
+// do not replace it.
 func (p *AmbiguityProfile) RecordActionTiming(state uint32, lookahead uint16, actions []ccore.Action, kind ActionTimingKind, nanos int64) {
 	if p == nil || nanos <= 0 {
 		return

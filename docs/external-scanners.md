@@ -141,7 +141,7 @@ space — unlike C, where `result_symbol` takes the same enum used to index
   ID** — that is, `lang.ExternalSymbols[i]`, not `i`.
 
 Every scanner in this repo therefore keeps two constant sets (see
-`grammars/svelte_scanner.go` for the pattern): token indexes for gating,
+`grammars/runtime/svelte_scanner.go` and `grammars/runtime/svelte_scanner_c.go` for the pattern): token indexes for gating,
 and symbol IDs for results. Resolve the symbols from the Language at
 construction time, rather than hard-coding them.
 

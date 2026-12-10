@@ -129,6 +129,9 @@ type Program struct {
 }
 
 // Compile resolves grammar data once and owns all retained ancestor storage.
+// A rule whose node type, field name or other node type does not resolve in
+// grammar is dropped without an error, so a grammar that lacks a name gets no
+// facts from that rule. Compile returns nil when no rule resolves.
 func Compile(grammar Grammar, rules []Rule) *Program {
 	var program *Program
 	for _, rule := range rules {
