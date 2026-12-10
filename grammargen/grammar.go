@@ -34,6 +34,16 @@ type Rule struct {
 	Children []*Rule // sub-rules
 	Prec     int     // precedence value (used when Value == "" on prec rules)
 	Named    bool    // for alias: whether the alias is a named node
+
+	// inlineSplice is non-zero on every node of a rule body that SetInline
+	// expansion put in place of a reference: the id of that substitution. A
+	// node of a nested substitution keeps the id of its own, innermost,
+	// substitution. inlineCopy tells apart the copies that a later pass
+	// makes of one spliced body (reinstanceInlineSplices,
+	// inlinePassthroughRefsCtxSeen). Production.spliceGaps is computed from
+	// both.
+	inlineSplice int
+	inlineCopy   int
 }
 
 // TestCase is an embedded grammar test case.
