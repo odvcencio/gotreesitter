@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"math"
 	"sort"
 )
 
@@ -77,6 +78,13 @@ func (r *Rewriter) Delete(node *Node) {
 // Returns an error if edits overlap, use reversed ranges, or extend beyond
 // the source.
 func (r *Rewriter) Apply() (newSource []byte, edits []InputEdit, err error) {
+	offsets := make([]uint64, 0, len(r.edits)*2)
+	for _, e := range r.edits {
+		offsets = append(offsets, uint64(e.startByte), uint64(e.endByte))
+	}
+	if err := checkRewriteBounds(uint64(len(r.source)), offsets...); err != nil {
+		return nil, nil, err
+	}
 	if len(r.edits) == 0 {
 		out := make([]byte, len(r.source))
 		copy(out, r.source)
@@ -100,8 +108,8 @@ func (r *Rewriter) Apply() (newSource []byte, edits []InputEdit, err error) {
 	}
 
 	// Validate no overlaps: edit N's endByte <= edit N+1's startByte.
-	// Zero-width insertions at the same point are allowed only if they don't
-	// also overlap with a ranged edit.
+	// A zero-width insertion may share its point with a ranged edit, but
+	// two zero-width insertions at the same point are rejected below.
 	for i := 1; i < len(sorted); i++ {
 		prev := sorted[i-1]
 		cur := sorted[i]
@@ -189,4 +197,18 @@ func computeNewEndPoint(startPoint Point, newText []byte) Point {
 		}
 	}
 	return Point{Row: row, Column: col}
+}
+
+// checkRewriteBounds reports whether sourceLen and every edit offset fit in
+// a uint32, so Apply never narrows a larger value and drops the source tail.
+func checkRewriteBounds(sourceLen uint64, editOffsets ...uint64) error {
+	if sourceLen > math.MaxUint32 {
+		return fmt.Errorf("rewrite: source length %d exceeds maximum %d", sourceLen, uint64(math.MaxUint32))
+	}
+	for _, off := range editOffsets {
+		if off > math.MaxUint32 {
+			return fmt.Errorf("rewrite: edit offset %d exceeds maximum %d", off, uint64(math.MaxUint32))
+		}
+	}
+	return nil
 }

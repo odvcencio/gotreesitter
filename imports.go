@@ -493,9 +493,11 @@ func javaImportRefFromText(lang *Language, text string, startByte, endByte uint3
 		ref.Static = true
 		text = strings.TrimSpace(rest)
 	}
-	if strings.HasSuffix(text, ".*") {
-		ref.Wildcard = true
-		text = strings.TrimSuffix(text, ".*")
+	if idx := strings.LastIndex(text, "."); idx >= 0 {
+		if strings.Trim(text[idx+1:], " \t") == "*" {
+			ref.Wildcard = true
+			text = strings.TrimSpace(text[:idx])
+		}
 	}
 	ref.Path = text
 	ref.Name = lastDottedName(text)
@@ -1102,7 +1104,7 @@ func cutPythonFromImport(body string) (from, names string, ok bool) {
 		}
 		end := i + len("import")
 		beforeOK := i > 0 && (body[i-1] == '.' || body[i-1] == ' ' || body[i-1] == '\t' || body[i-1] == '\n' || body[i-1] == '\r' || body[i-1] == '\\')
-		afterOK := end < len(body) && (body[end] == '(' || body[end] == ' ' || body[end] == '\t' || body[end] == '\n' || body[end] == '\r' || body[end] == '\\')
+		afterOK := end < len(body) && (body[end] == '(' || body[end] == '*' || body[end] == ' ' || body[end] == '\t' || body[end] == '\n' || body[end] == '\r' || body[end] == '\\')
 		if beforeOK && afterOK {
 			return strings.TrimSpace(body[:i]), body[end:], true
 		}

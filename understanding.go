@@ -2,6 +2,7 @@ package gotreesitter
 
 import (
 	"strings"
+	"unicode"
 	"unsafe"
 
 	"github.com/odvcencio/gotreesitter/internal/ccore"
@@ -680,25 +681,37 @@ type heritagePart struct {
 // parentheses and brackets, and reports each part's byte offset in s.
 func splitHeritageList(s string) []heritagePart {
 	var out []heritagePart
-	depth := 0
+	angleDepth := 0
+	bracketDepth := 0
 	from := 0
 	flush := func(to int) {
 		raw := s[from:to]
-		lead := len(raw) - len(strings.TrimLeft(raw, " \t\r\n"))
+		lead := len(raw) - len(strings.TrimLeftFunc(raw, unicode.IsSpace))
 		if text := strings.TrimSpace(raw); text != "" {
 			out = append(out, heritagePart{text: text, offset: from + lead})
 		}
 	}
 	for i := 0; i < len(s); i++ {
 		switch s[i] {
-		case '<', '(', '[':
-			depth++
-		case '>', ')', ']':
-			if depth > 0 {
-				depth--
+		case '<':
+			// Generic arguments never sit inside parentheses or brackets
+			// here, so a '<' there (for example in an annotation
+			// argument) is an operator.
+			if bracketDepth == 0 {
+				angleDepth++
+			}
+		case '(', '[':
+			bracketDepth++
+		case '>':
+			if bracketDepth == 0 && angleDepth > 0 {
+				angleDepth--
+			}
+		case ')', ']':
+			if bracketDepth > 0 {
+				bracketDepth--
 			}
 		case ',':
-			if depth == 0 {
+			if angleDepth == 0 && bracketDepth == 0 {
 				flush(i)
 				from = i + 1
 			}
@@ -753,6 +766,8 @@ func appendHeritageRef(span DefinitionSpan, kind, parent string, parentOffset in
 	})
 }
 
+// declarationHeader cuts text at the first '{', keeps text through the
+// first ':' if present, and trims surrounding space.
 func declarationHeader(text string) string {
 	if idx := strings.IndexByte(text, '{'); idx >= 0 {
 		text = text[:idx]
@@ -773,18 +788,30 @@ func cleanHeritageParent(parent string) string {
 	if parent == "" {
 		return ""
 	}
-	depth := 0
+	angleDepth := 0
+	bracketDepth := 0
 	tokenStart := 0
 	for i := 0; i < len(parent); i++ {
 		switch parent[i] {
-		case '<', '(', '[':
-			depth++
-		case '>', ')', ']':
-			if depth > 0 {
-				depth--
+		case '<':
+			// Generic arguments never sit inside parentheses or brackets
+			// here, so a '<' there (for example in an annotation
+			// argument) is an operator.
+			if bracketDepth == 0 {
+				angleDepth++
+			}
+		case '(', '[':
+			bracketDepth++
+		case '>':
+			if bracketDepth == 0 && angleDepth > 0 {
+				angleDepth--
+			}
+		case ')', ']':
+			if bracketDepth > 0 {
+				bracketDepth--
 			}
 		case ' ', '\t', '\r', '\n':
-			if depth != 0 {
+			if angleDepth != 0 || bracketDepth != 0 {
 				continue
 			}
 			if parent[tokenStart] == '@' {

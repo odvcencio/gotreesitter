@@ -213,7 +213,10 @@ func (ip *InjectionParser) Parse(source []byte, parentLang string) (*InjectionRe
 // ParseUTF16 parses UTF-16 source as parentLang, then recursively parses
 // injected regions. The returned injection ranges are in UTF-16 code units.
 func (ip *InjectionParser) ParseUTF16(source []uint16, parentLang string) (*UTF16InjectionResult, error) {
-	utf8Source, sourceMap := encodeUTF16ToUTF8WithMap(source)
+	utf8Source, sourceMap, err := encodeUTF16ToUTF8WithMapChecked(source)
+	if err != nil {
+		return nil, err
+	}
 	result, err := ip.Parse(utf8Source, parentLang)
 	if err != nil {
 		return nil, err
@@ -290,7 +293,10 @@ func (ip *InjectionParser) ParseIncrementalUTF16(source []uint16, parentLang str
 	if oldResult == nil {
 		return ip.ParseUTF16(source, parentLang)
 	}
-	utf8Source, sourceMap := encodeUTF16ToUTF8WithMap(source)
+	utf8Source, sourceMap, err := encodeUTF16ToUTF8WithMapChecked(source)
+	if err != nil {
+		return nil, err
+	}
 	byteResult := oldResult.byteResult
 	if byteResult == nil {
 		byteResult = oldResult.toByteResult()
