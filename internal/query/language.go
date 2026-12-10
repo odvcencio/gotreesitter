@@ -346,7 +346,10 @@ func (l *Language) aliasesForSymbol(orig uint16, fallback *[1]uint16) []uint16 {
 // forEachLookahead is C ts_language_lookaheads + ts_lookahead_iterator__next
 // (C/language.h:118-198). For each valid symbol in state (in C's exact table
 // order), it calls visit with either terminal actions (nextState == 0) or a
-// non-terminal goto state (actions == nil).
+// non-terminal goto state (actions == nil). For a non-terminal, a wide goto
+// entry in LargeStateGotos is used first when present. When there is no wide
+// table and InitialState == 0, the value is decoded as a shift target from
+// the first action. Otherwise the value is used as is.
 func (l *Language) forEachLookahead(state uint32, visit func(sym uint16, actions []ccore.Action, nextState uint32)) {
 	t := l.Tables
 	if t == nil {

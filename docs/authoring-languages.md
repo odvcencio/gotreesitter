@@ -263,6 +263,7 @@ github.com/pawnkit/gotreesitter-pawn/
 ├── pawn.bin                // generated blob, checked in
 ├── grammar.json            // the source of truth the blob was generated from
 ├── queries/highlights.scm
+├── queries/tags.scm
 ├── scanner.go              // Go port of scanner.c (see docs/external-scanners.md)
 └── pawn.go                 // the code below
 ```
@@ -441,9 +442,11 @@ Verified against `grammargen/lr.go` and `grammargen/assemble.go` at v0.56.0 (com
   `grammargen.GenerateLanguageAndBlobWithContext(ctx, g)` and a deadline.
 
 Scale reality check: pawnkit's real tree-sitter-pawn parser has 6,818
-states, 333 symbols, 128 tokens, and 5 external tokens — comfortably inside
-every budget above. You need a COBOL-class grammar before state budgets
-become your problem.
+states, 333 symbols, 128 tokens, and 5 external tokens. The state count
+and the external-token count are inside the state and external-token
+budgets above. Production and action-group counts are not shown here, so
+this does not establish those budgets. You need a COBOL-class grammar
+before state budgets become your problem.
 
 ## Blob provenance discipline
 

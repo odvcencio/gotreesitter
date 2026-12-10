@@ -20,6 +20,28 @@ and imports before it imports the generated `grammar.json`.
 > **Warning:** `-js-cli` evaluates the grammar as JavaScript. Use it only with
 > code that you trust. The `-js` and `-json` flags do not execute JavaScript.
 
+## Limits and switches
+
+Lex-state minimization runs by default on the blob and runtime path. Two
+switches turn it off:
+
+- `GenerateLanguageForC` turns lex-state minimization off for that call,
+  because the C emitter needs each lex mode's states in one contiguous
+  block (`grammargen/encode.go`, `grammargen/dfa_minimize.go`).
+- Set `GTS_GRAMMARGEN_DISABLE_LEX_MINIMIZE=1` to turn minimization off for
+  the process. Only the exact value `1` is honoured
+  (`grammargen/dfa_minimize.go`).
+
+Representation limits fail generation instead of wrapping silently:
+
+- Symbol and state values in the uint16 fields go up to 65,535
+  (`maxUint16Index`, `grammargen/assemble.go`). Nonterminal goto states
+  above that spill to `LargeStateGotos` rather than the uint16 table.
+- A production has at most 255 children on its right-hand side
+  (`maxProductionChildCount`, `grammargen/assemble.go`).
+- A field child index fits in 8 bits, so it is at most 255
+  (`checkFieldChildIndex`, `grammargen/assemble.go`).
+
 ## Authoring Commands
 
 Use `doctor` when changing a grammar. It validates, generates parser tables,

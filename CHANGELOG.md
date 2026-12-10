@@ -13,6 +13,9 @@ versioning.
 
 - Documentation: retired pages for removed code, fixed stale paths, and added
   doc comments for undocumented API ([#1991](https://github.com/odvcencio/gotreesitter/pull/1991)).
+- Documentation: correct ErrReuse and ownership counts, replace dead code
+  references, and record the recent fixes
+  ([#1995](https://github.com/odvcencio/gotreesitter/pull/1995)).
 
 ### Fixed
 
@@ -30,6 +33,15 @@ versioning.
   registry. The `grammargen` regex parser rejects reversed character class
   ranges. A zero-width token stream bailout reports an early stop instead of an
   accepted parse ([#1992](https://github.com/odvcencio/gotreesitter/pull/1992)).
+- Test gates that passed without checking, and harness tool defects, are
+  fixed ([#1993](https://github.com/odvcencio/gotreesitter/pull/1993)).
+- `grep` and `corpuscheck` parse quoted text correctly and stop rewriting
+  unchanged files ([#1994](https://github.com/odvcencio/gotreesitter/pull/1994)).
+- Java heritage spans, compact import forms, and registry glue defects
+  are fixed ([#1996](https://github.com/odvcencio/gotreesitter/pull/1996)).
+- `grammargen` and Java: range checks, a rune-safe prefix test, DSL arity,
+  accurate conflict messages, and Java number literals
+  ([#1997](https://github.com/odvcencio/gotreesitter/pull/1997)).
 
 ## [1.0.0-rc.3] - 2026-12-06
 

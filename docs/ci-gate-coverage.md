@@ -40,8 +40,10 @@ has two tiers. The scope job `exhaustive_parity_scope` decides the tier once
 - **Releases** require a successful heavy-tier manual run on the candidate
   commit: `release.yml` selects it by its run name, and `cmd/releasegate`
   reports the fact `ci_heavy_tier` that `.github/policy/release.arb` requires. The
-  nightly run does not count, because `v1_edit_sessions` and `editor_latency`
-  run on manual runs only.
+  nightly run does not count, because `v1_edit_sessions` runs on manual
+  runs only, and `editor_latency` runs on manual runs and on pull requests
+  in the heavy tier (a pull request labelled `ci:full`) — neither job runs
+  on the nightly run.
 - **Nightly failures** open or update one issue, `ci-nightly: heavy tier failed
   on main` (job `nightly_failure_issue`, script
   `.github/scripts/ci_nightly_issue.py`). The next nightly run whose `build`
