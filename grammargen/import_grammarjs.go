@@ -305,6 +305,7 @@ func (imp *jsImporter) extractRules(rulesObj *gotreesitter.Node, g *Grammar) err
 				continue
 			}
 			rule, err := imp.convertRuleExpr(body)
+			imp.localConsts = nil // clear per-rule local consts
 			if err != nil {
 				return fmt.Errorf("rule %q: %w", name, err)
 			}
@@ -350,6 +351,7 @@ func (imp *jsImporter) getMethodBody(n *gotreesitter.Node) *gotreesitter.Node {
 		return nil
 	}
 	if imp.nodeType(body) == "statement_block" {
+		imp.collectLocalConsts(body)
 		for _, child := range imp.namedChildrenWithoutComments(body) {
 			if imp.nodeType(child) == "return_statement" {
 				return imp.firstNamedChildWithoutComments(child)
@@ -427,7 +429,10 @@ func (imp *jsImporter) convertRuleExpr(n *gotreesitter.Node) (*Rule, error) {
 		if len(inner) >= 2 {
 			inner = inner[1 : len(inner)-1]
 		}
-		return Pat(inner), nil
+		if strings.Contains(inner, "${") {
+			return nil, fmt.Errorf("template string with substitution is not supported: %s", truncate(text, 80))
+		}
+		return Str(inner), nil
 
 	case "parenthesized_expression":
 		if child := imp.firstNamedChildWithoutComments(n); child != nil {

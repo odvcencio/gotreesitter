@@ -193,7 +193,10 @@ func (n *NormalizedGrammar) emitEffectiveFields(l *gts.Language) error {
 			if !ok {
 				return fmt.Errorf("unknown inherited field %q", f.Name)
 			}
-			if f.Child < 0 || f.Child > 255 || off > 65535 || len(v.Fields) > 65535 {
+			if err := checkFieldChildIndex(n.GrammarName, f.Name, f.Child); err != nil {
+				return err
+			}
+			if off > 65535 || len(v.Fields) > 65535 {
 				return fmt.Errorf("effective field map exceeds encoding at row %d", i)
 			}
 			l.FieldMapEntries = append(l.FieldMapEntries, gts.FieldMapEntry{FieldID: gts.FieldID(id), ChildIndex: uint8(f.Child), Inherited: f.Inherited})

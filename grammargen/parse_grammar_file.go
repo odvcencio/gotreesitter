@@ -77,14 +77,18 @@ func (p *grammarParser) parse() (*Grammar, error) {
 			continue
 		}
 
-		if strings.HasPrefix(line, "word") {
+		if line == "word" || strings.HasPrefix(line, "word ") || strings.HasPrefix(line, "word\t") || strings.HasPrefix(line, "word=") {
 			g.Word = p.parseAssignedString(line, "word")
 			p.pos++
 			continue
 		}
 
 		if strings.HasPrefix(line, "supertypes") {
-			g.Supertypes = p.parseAssignedStringArray(line, "supertypes")
+			supertypes, err := p.parseAssignedStringArray(line, "supertypes")
+			if err != nil {
+				return nil, fmt.Errorf("line %d: %w", p.pos+1, err)
+			}
+			g.Supertypes = supertypes
 			p.pos++
 			continue
 		}
@@ -124,15 +128,18 @@ func (p *grammarParser) parseAssignedString(line, key string) string {
 }
 
 // parseAssignedStringArray parses: key = [ name1, name2 ]
-func (p *grammarParser) parseAssignedStringArray(line, key string) []string {
+func (p *grammarParser) parseAssignedStringArray(line, key string) ([]string, error) {
 	rest := strings.TrimPrefix(line, key)
 	rest = strings.TrimSpace(rest)
 	rest = strings.TrimPrefix(rest, "=")
 	rest = strings.TrimSpace(rest)
-	rest = strings.Trim(rest, "[]")
+	if len(rest) < 2 || rest[0] != '[' || rest[len(rest)-1] != ']' {
+		return nil, fmt.Errorf("%s value must be a bracketed list, got %q", key, rest)
+	}
+	rest = rest[1 : len(rest)-1]
 	rest = strings.TrimSpace(rest)
 	if rest == "" {
-		return nil
+		return nil, nil
 	}
 	parts := strings.Split(rest, ",")
 	var result []string
@@ -142,7 +149,7 @@ func (p *grammarParser) parseAssignedStringArray(line, key string) []string {
 			result = append(result, s)
 		}
 	}
-	return result
+	return result, nil
 }
 
 // parseAssignedRuleArray parses: key = [ rule1, rule2 ]
@@ -151,7 +158,10 @@ func (p *grammarParser) parseAssignedRuleArray(line, key string) ([]*Rule, error
 	rest = strings.TrimSpace(rest)
 	rest = strings.TrimPrefix(rest, "=")
 	rest = strings.TrimSpace(rest)
-	rest = strings.Trim(rest, "[]")
+	if len(rest) < 2 || rest[0] != '[' || rest[len(rest)-1] != ']' {
+		return nil, fmt.Errorf("%s value must be a bracketed list, got %q", key, rest)
+	}
+	rest = rest[1 : len(rest)-1]
 	rest = strings.TrimSpace(rest)
 	if rest == "" {
 		return nil, nil

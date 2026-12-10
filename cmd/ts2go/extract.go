@@ -798,7 +798,13 @@ func extractParseTable(source string, g *ExtractedGrammar) error {
 		} else if g.enumValues != nil {
 			if v, ok := g.enumValues[name]; ok {
 				stateIdx = v
+			} else {
+				g.gap("ts_parse_table: unresolved state %s", name)
+				continue
 			}
+		} else {
+			g.gap("ts_parse_table: unresolved state %s", name)
+			continue
 		}
 
 		if stateIdx >= denseStateCount {
