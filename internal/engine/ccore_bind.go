@@ -3638,6 +3638,30 @@ func (s *ccoreStreamAdapter) finishAtHighWater() bool {
 	return true
 }
 
+// zeroWidthBailoutEOF ends a stream of zero-width tokens with a synthetic EOF
+// at startAt. It records the same state as the EOF path in nextStatefulSeekable
+// so that a bailout before expectedEOFByte sets eofEarly and is not reported
+// as an accepted parse.
+func (s *ccoreStreamAdapter) zeroWidthBailoutEOF(startAt uint32, out *ccore.StreamToken) {
+	eofPt := s.pointAt(startAt)
+	s.seekPos = startAt
+	s.seekDone = true
+	if startAt < s.expectedEOFByte {
+		s.eofEarly = true
+	}
+	s.lastEndByte = startAt
+	s.lastSymbol = 0
+	s.lastWasEOF = true
+	*out = ccore.StreamToken{
+		Token: ccore.Token{
+			Symbol: 0, StartByte: startAt, EndByte: startAt,
+			StartRow: eofPt.Row, StartCol: eofPt.Column,
+			EndRow: eofPt.Row, EndCol: eofPt.Column,
+			LookaheadEnd: startAt + 1,
+		},
+	}
+}
+
 func (s *ccoreStreamAdapter) pullOne(parseState uint16, glrStates []uint16) bool {
 	dropped := 0
 	srcLen := uint32(len(s.src))
@@ -3861,15 +3885,7 @@ func (s *ccoreStreamAdapter) nextStatefulSeekable(parseState uint16, glrStates [
 				s.seekZero = 1
 			}
 			if s.seekZero > ccoreMaxConsecutiveZeroWidthStreamTokens {
-				eofPt := s.pointAt(startAt)
-				*out = ccore.StreamToken{
-					Token: ccore.Token{
-						Symbol: 0, StartByte: startAt, EndByte: startAt,
-						StartRow: eofPt.Row, StartCol: eofPt.Column,
-						EndRow: eofPt.Row, EndCol: eofPt.Column,
-						LookaheadEnd: startAt + 1,
-					},
-				}
+				s.zeroWidthBailoutEOF(startAt, out)
 				return true
 			}
 			continue
@@ -3925,15 +3941,7 @@ func (s *ccoreStreamAdapter) nextStatefulSeekable(parseState uint16, glrStates [
 				s.seekZero = 1
 			}
 			if s.seekZero > ccoreMaxConsecutiveZeroWidthStreamTokens {
-				eofPt := s.pointAt(startAt)
-				*out = ccore.StreamToken{
-					Token: ccore.Token{
-						Symbol: 0, StartByte: startAt, EndByte: startAt,
-						StartRow: eofPt.Row, StartCol: eofPt.Column,
-						EndRow: eofPt.Row, EndCol: eofPt.Column,
-						LookaheadEnd: startAt + 1,
-					},
-				}
+				s.zeroWidthBailoutEOF(startAt, out)
 				return true
 			}
 		} else {

@@ -878,3 +878,111 @@ func writeFile(t *testing.T, path, content string) {
 		t.Fatal(err)
 	}
 }
+
+// ---------------------------------------------------------------------------
+// Zero-value policy and cancellation without a reader
+// ---------------------------------------------------------------------------
+
+// gatewayTestTimeout bounds the tests below so a hang fails the test instead
+// of blocking the whole package run.
+const gatewayTestTimeout = 10 * time.Second
+
+func writeGoFiles(t *testing.T, n int) string {
+	t.Helper()
+	dir := t.TempDir()
+	for i := 0; i < n; i++ {
+		writeFile(t, filepath.Join(dir, fmt.Sprintf("f%02d.go", i)), "package main\n")
+	}
+	return dir
+}
+
+// collectWithTimeout drains ch and returns the paths and stats, failing the
+// test if the walk does not finish in time.
+func collectWithTimeout(t *testing.T, ch <-chan ParsedFile, statsFn func() WalkStats) ([]string, WalkStats) {
+	t.Helper()
+	type result struct {
+		paths []string
+		stats WalkStats
+	}
+	resCh := make(chan result, 1)
+	go func() {
+		var r result
+		for pf := range ch {
+			r.paths = append(r.paths, filepath.Base(pf.Path))
+			pf.Close()
+		}
+		r.stats = statsFn()
+		resCh <- r
+	}()
+	select {
+	case r := <-resCh:
+		return r.paths, r.stats
+	case <-time.After(gatewayTestTimeout):
+		t.Fatal("WalkAndParse did not finish: likely deadlock")
+		return nil, WalkStats{}
+	}
+}
+
+func TestWalkAndParseZeroValuePolicy(t *testing.T) {
+	const n = 4
+	dir := writeGoFiles(t, n)
+
+	cases := []struct {
+		name   string
+		policy ParsePolicy
+	}{
+		// Threshold 0 sends every file down the large-file path.
+		{"all zero", ParsePolicy{}},
+		// A high threshold exercises the normal path with MaxConcurrent 0.
+		{"normal path", ParsePolicy{LargeFileThreshold: 1 << 20}},
+		{"negative values", ParsePolicy{LargeFileThreshold: 1 << 20, MaxConcurrent: -3, ChannelBuffer: -1}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ch, statsFn := WalkAndParse(context.Background(), dir, tc.policy)
+			paths, stats := collectWithTimeout(t, ch, statsFn)
+			if len(paths) != n || stats.FilesFound != n || stats.FilesParsed != n {
+				t.Fatalf("got %d results (%v), stats %+v; want %d files parsed", len(paths), paths, stats, n)
+			}
+		})
+	}
+}
+
+func TestWalkAndParseCancelWithoutReader(t *testing.T) {
+	cases := []struct {
+		name   string
+		policy ParsePolicy
+	}{
+		{"normal files", ParsePolicy{LargeFileThreshold: 1 << 20, MaxConcurrent: 2, ChannelBuffer: 0}},
+		{"large files", ParsePolicy{LargeFileThreshold: 1, MaxConcurrent: 2, ChannelBuffer: 0}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := writeGoFiles(t, 12)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			ch, statsFn := WalkAndParse(ctx, dir, tc.policy)
+
+			// Read one result, cancel, then stop reading.
+			select {
+			case pf := <-ch:
+				pf.Close()
+			case <-time.After(gatewayTestTimeout):
+				t.Fatal("no first result")
+			}
+			cancel()
+
+			done := make(chan struct{})
+			go func() {
+				statsFn()
+				close(done)
+			}()
+			select {
+			case <-done:
+			case <-time.After(gatewayTestTimeout):
+				t.Fatal("statsFn did not return after cancel with no reader: goroutines leaked")
+			}
+		})
+	}
+}

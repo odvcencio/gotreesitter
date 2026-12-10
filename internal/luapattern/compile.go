@@ -2,158 +2,153 @@
 package luapattern
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
-// Compile translates a Lua pattern into a Go regular expression.
-func Compile(pattern string) (*regexp.Regexp, error) {
-	var out strings.Builder
-	inClass := false
-	classContentStart := false
+// posixNames maps a Lua class letter (lower case) to its POSIX class name.
+// Lua's classes are the C <ctype.h> classes, which Go's [[:name:]] classes
+// match for ASCII input ([[:space:]] includes \v, unlike Go's \s).
+var posixNames = map[byte]string{
+	'a': "alpha",
+	'c': "cntrl",
+	'd': "digit",
+	'l': "lower",
+	'p': "punct",
+	's': "space",
+	'u': "upper",
+	'w': "alnum",
+	'x': "xdigit",
+}
 
-	writeLuaClass := func(ch byte, inClass bool, classContentStart bool) bool {
-		inClassText := ""
-		outsideText := ""
+// writeClassEscape writes the translation of "%<ch>" for a Lua class letter.
+// It reports false when ch is not a class letter.
+func writeClassEscape(out *strings.Builder, ch byte, inClass bool) bool {
+	lower := ch | 0x20
+	negated := ch >= 'A' && ch <= 'Z'
+	if name, ok := posixNames[lower]; ok {
+		neg := ""
+		if negated {
+			neg = "^"
+		}
 		if inClass {
-			switch ch {
-			case 'a':
-				inClassText = "A-Za-z"
-			case 'A':
-				inClassText = "^A-Za-z"
-			case 'c':
-				inClassText = "[:cntrl:]"
-			case 'C':
-				inClassText = "^[:cntrl:]"
-			case 'd':
-				inClassText = "0-9"
-			case 'D':
-				inClassText = "^0-9"
-			case 'l':
-				inClassText = "a-z"
-			case 'L':
-				inClassText = "^a-z"
-			case 'p':
-				inClassText = "[:punct:]"
-			case 'P':
-				inClassText = "^[:punct:]"
-			case 's':
-				inClassText = "\\s"
-			case 'S':
-				inClassText = "^\\s"
-			case 'u':
-				inClassText = "A-Z"
-			case 'U':
-				inClassText = "^A-Z"
-			case 'w':
-				inClassText = "A-Za-z0-9"
-			case 'W':
-				inClassText = "^A-Za-z0-9"
-			case 'x':
-				inClassText = "A-Fa-f0-9"
-			case 'X':
-				inClassText = "^A-Fa-f0-9"
-			case 'z':
-				inClassText = "\\x00"
-			case 'Z':
-				inClassText = "^\\x00"
-			default:
-				return false
-			}
-			if strings.HasPrefix(inClassText, "^") && !classContentStart {
-				return false
-			}
-			out.WriteString(inClassText)
-			return true
+			out.WriteString("[:" + neg + name + ":]")
+		} else {
+			out.WriteString("[[:" + neg + name + ":]]")
 		}
-		switch ch {
-		case 'a':
-			outsideText = "[A-Za-z]"
-		case 'A':
-			outsideText = "[^A-Za-z]"
-		case 'c':
-			outsideText = "[[:cntrl:]]"
-		case 'C':
-			outsideText = "[^[:cntrl:]]"
-		case 'd':
-			outsideText = "[0-9]"
-		case 'D':
-			outsideText = "[^0-9]"
-		case 'l':
-			outsideText = "[a-z]"
-		case 'L':
-			outsideText = "[^a-z]"
-		case 'p':
-			outsideText = "[[:punct:]]"
-		case 'P':
-			outsideText = "[^[:punct:]]"
-		case 's':
-			outsideText = "\\s"
-		case 'S':
-			outsideText = "\\S"
-		case 'u':
-			outsideText = "[A-Z]"
-		case 'U':
-			outsideText = "[^A-Z]"
-		case 'w':
-			outsideText = "[A-Za-z0-9]"
-		case 'W':
-			outsideText = "[^A-Za-z0-9]"
-		case 'x':
-			outsideText = "[A-Fa-f0-9]"
-		case 'X':
-			outsideText = "[^A-Fa-f0-9]"
-		case 'z':
-			outsideText = "\\x00"
-		case 'Z':
-			outsideText = "[^\\x00]"
-		default:
-			return false
-		}
-		out.WriteString(outsideText)
 		return true
 	}
+	switch ch {
+	case 'z':
+		out.WriteString(`\x00`)
+	case 'Z':
+		if inClass {
+			// A negated single byte cannot be nested in a class, so list the
+			// complement of NUL as a range.
+			out.WriteString(`\x01-\x{10FFFF}`)
+		} else {
+			out.WriteString(`[^\x00]`)
+		}
+	default:
+		return false
+	}
+	return true
+}
+
+// writeEscape handles the byte or rune after a '%'. It returns the number of
+// bytes consumed after the '%'.
+func writeEscape(out *strings.Builder, pattern string, i int, inClass bool) (int, error) {
+	if i >= len(pattern) {
+		return 0, fmt.Errorf("luapattern: malformed pattern %q (ends with '%%')", pattern)
+	}
+	ch := pattern[i]
+	switch {
+	case ch == 'b' || ch == 'f':
+		return 0, fmt.Errorf("luapattern: %%%c is not supported in pattern %q", ch, pattern)
+	case ch >= '1' && ch <= '9':
+		return 0, fmt.Errorf("luapattern: back-reference %%%c is not supported in pattern %q", ch, pattern)
+	}
+	if writeClassEscape(out, ch, inClass) {
+		return 1, nil
+	}
+	r, size := utf8.DecodeRuneInString(pattern[i:])
+	out.WriteString(regexp.QuoteMeta(string(r)))
+	return size, nil
+}
+
+// Compile translates a Lua pattern into a Go regular expression.
+//
+// Unsupported features (%b, %f, back-references) return an error because Go
+// regular expressions cannot express them.
+func Compile(pattern string) (*regexp.Regexp, error) {
+	var out strings.Builder
+	// Lua's '.' matches every character, including newline.
+	out.WriteString("(?s)")
 
 	for i := 0; i < len(pattern); i++ {
 		ch := pattern[i]
 		switch ch {
 		case '[':
-			inClass = true
-			classContentStart = true
-			out.WriteByte(ch)
-		case ']':
-			inClass = false
-			classContentStart = false
-			out.WriteByte(ch)
-		case '%':
-			if i+1 >= len(pattern) {
-				out.WriteString("%")
-				continue
-			}
+			out.WriteByte('[')
 			i++
-			next := pattern[i]
-			if writeLuaClass(next, inClass, classContentStart) {
-				if inClass {
-					classContentStart = false
+			if i < len(pattern) && pattern[i] == '^' {
+				out.WriteByte('^')
+				i++
+			}
+			// Lua treats a ']' that opens the class as a literal.
+			if i < len(pattern) && pattern[i] == ']' {
+				out.WriteString(`\]`)
+				i++
+			}
+			for ; i < len(pattern) && pattern[i] != ']'; i++ {
+				c := pattern[i]
+				switch c {
+				case '%':
+					n, err := writeEscape(&out, pattern, i+1, true)
+					if err != nil {
+						return nil, err
+					}
+					i += n
+				case '\\', '[':
+					out.WriteByte('\\')
+					out.WriteByte(c)
+				default:
+					out.WriteByte(c)
 				}
-				continue
 			}
-			out.WriteString(regexp.QuoteMeta(string(next)))
-			if inClass {
-				classContentStart = false
+			// An unterminated class is left for regexp.Compile to reject.
+			if i < len(pattern) {
+				out.WriteByte(']')
 			}
+		case '%':
+			n, err := writeEscape(&out, pattern, i+1, false)
+			if err != nil {
+				return nil, err
+			}
+			i += n
 		case '-':
-			if inClass {
-				out.WriteByte(ch)
-				classContentStart = false
-				continue
-			}
 			out.WriteString("*?")
+		case '^':
+			// Only an anchor at the start of the pattern.
+			if i == 0 {
+				out.WriteByte('^')
+			} else {
+				out.WriteString(`\^`)
+			}
+		case '$':
+			// Only an anchor at the end of the pattern.
+			if i == len(pattern)-1 {
+				out.WriteByte('$')
+			} else {
+				out.WriteString(`\$`)
+			}
+		case '|', '{', '}', '\\':
+			out.WriteByte('\\')
+			out.WriteByte(ch)
 		default:
 			out.WriteByte(ch)
-			if inClass {
-				classContentStart = false
-			}
 		}
 	}
 
