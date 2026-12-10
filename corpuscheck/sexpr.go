@@ -172,24 +172,18 @@ func (p *sexprParser) parseMissing() (*SNode, error) {
 	}
 	node := &SNode{Missing: true}
 	if p.s[p.pos] == '"' {
-		// Anonymous token text. The fixture format doesn't escape
-		// embedded quote characters (a MISSING closing '"' token renders
-		// literally as `(MISSING """)`), so take everything between the
-		// opening quote and the LAST quote before this node's closing
-		// paren -- MISSING has no nested parens, so that paren is
-		// unambiguous.
-		closeParen := strings.IndexByte(p.s[p.pos:], ')')
-		if closeParen < 0 {
-			return nil, fmt.Errorf("offset %d: unterminated MISSING string", p.pos)
+		// Anonymous token text. The string ends at a '"' followed (after
+		// optional spaces) by the node's closing ')', so a ')' or '(' inside
+		// the text is fine. Tree-sitter does not escape '"' or '\'
+		// here (C/subtree.c writes "\"%s\""): a closing '"' token renders as
+		// `(MISSING """)` and a backslash token as `(MISSING "\")`.
+		text, end, ok := scanMissingString(p.s, p.pos)
+		if !ok {
+			return nil, fmt.Errorf("offset %d: malformed or unterminated MISSING string", p.pos)
 		}
-		window := p.s[p.pos : p.pos+closeParen]
-		lastQuote := strings.LastIndexByte(window, '"')
-		if lastQuote <= 0 {
-			return nil, fmt.Errorf("offset %d: malformed MISSING string %q", p.pos, window)
-		}
-		node.Type = window[1:lastQuote]
+		node.Type = text
+		p.pos = end
 		node.MissingIsAnon = true
-		p.pos += lastQuote + 1
 	} else {
 		ident, err := p.readIdent()
 		if err != nil {
@@ -203,6 +197,28 @@ func (p *sexprParser) parseMissing() (*SNode, error) {
 	}
 	p.pos++
 	return node, nil
+}
+
+// scanMissingString scans the quoted text that starts at s[start] (a '"')
+// and returns its raw content and the offset just after the closing quote.
+// The closing quote is the first '"' that is followed, after optional spaces,
+// by ')'.
+func scanMissingString(s string, start int) (text string, end int, ok bool) {
+	var b strings.Builder
+	for i := start + 1; i < len(s); i++ {
+		c := s[i]
+		if c == '"' {
+			j := i + 1
+			for j < len(s) && (s[j] == ' ' || s[j] == '\t' || s[j] == '\n' || s[j] == '\r') {
+				j++
+			}
+			if j < len(s) && s[j] == ')' {
+				return b.String(), i + 1, true
+			}
+		}
+		b.WriteByte(c)
+	}
+	return "", 0, false
 }
 
 // parseUnexpected parses the contents of a "(UNEXPECTED '...')" node.

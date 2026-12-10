@@ -446,7 +446,7 @@ func resolveIncludedFiles(root, entryRel string) []string {
 		seen[rel] = true
 		order = append(order, rel)
 
-		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		data, err := readFileWithinRoot(root, rel)
 		if err != nil {
 			return
 		}
@@ -461,6 +461,30 @@ func resolveIncludedFiles(root, entryRel string) []string {
 	}
 	visit(entryRel)
 	return order
+}
+
+// errSymlinkEscape reports a path that resolves, through symlinks, to a
+// location outside the checkout root.
+var errSymlinkEscape = errors.New("path resolves outside the checkout root")
+
+// readFileWithinRoot reads root/rel after resolving symlinks in both, and
+// fails closed with errSymlinkEscape when the resolved file is not inside
+// the resolved root. A missing file returns an error wrapping os.ErrNotExist.
+func readFileWithinRoot(root, rel string) ([]byte, error) {
+	full := filepath.Join(root, filepath.FromSlash(rel))
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, err
+	}
+	realFull, err := filepath.EvalSymlinks(full)
+	if err != nil {
+		return nil, err
+	}
+	relToRoot, err := filepath.Rel(realRoot, realFull)
+	if err != nil || !pathWithinRoot(filepath.ToSlash(relToRoot)) || filepath.IsAbs(relToRoot) {
+		return nil, fmt.Errorf("%s: %w", rel, errSymlinkEscape)
+	}
+	return os.ReadFile(realFull)
 }
 
 // pathWithinRoot reports whether a checkout-root-relative, cleaned, slash-
@@ -510,7 +534,7 @@ func diffIncludedScannerFiles(oldDir, newDir, entryRel string, entryResult *sour
 // when the file does not exist; err reports any other read failure, which
 // the caller treats as a change since the file's true content is unknown.
 func hashFileIfExists(dir, rel string) (sum string, exists bool, err error) {
-	data, readErr := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
+	data, readErr := readFileWithinRoot(dir, rel)
 	if errors.Is(readErr, os.ErrNotExist) {
 		return "", false, nil
 	}

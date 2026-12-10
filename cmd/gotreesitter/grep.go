@@ -128,6 +128,14 @@ func (c *cli) grep(args []string) int {
 		return c.fail("grep -r without -w takes exactly one file")
 	}
 
+	if rewrite && *write {
+		for _, f := range files {
+			if f == "-" {
+				return c.fail("grep -w cannot be combined with - (stdin): there is no file to write")
+			}
+		}
+	}
+
 	var jsonMatches []grepJSONMatch
 	for _, file := range files {
 		var (
@@ -186,6 +194,9 @@ func (c *cli) grep(args []string) int {
 		out := grep.ApplyEdits(text, res.Edits)
 		if !*write {
 			c.stdout.Write(out)
+		} else if len(res.Edits) == 0 {
+			// Nothing to rewrite: leave the file untouched.
+			continue
 		} else if err := os.WriteFile(file, out, 0o644); err != nil {
 			return c.fail("%v", err)
 		} else {
