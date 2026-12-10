@@ -232,6 +232,15 @@ func findKeyword(s, keyword string) int {
 			for i++; i < len(s) && s[i] != '`'; i++ {
 			}
 			continue
+		case '\'':
+			// Skip a character literal only: 'c' or '\x'. Anything else
+			// (Rust lifetimes, apostrophes in comments) is left alone.
+			if i+2 < len(s) && s[i+1] != '\'' && s[i+1] != '\\' && s[i+2] == '\'' {
+				i += 2
+			} else if i+3 < len(s) && s[i+1] == '\\' && s[i+3] == '\'' {
+				i += 3
+			}
+			continue
 		case '(', '[', '{':
 			depth++
 			continue

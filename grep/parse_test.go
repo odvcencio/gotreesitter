@@ -446,3 +446,23 @@ func TestParseQuery_KeywordInsideStringOrBraces(t *testing.T) {
 		t.Errorf("real where after string: %+v, %v", q, err)
 	}
 }
+
+func TestFindKeywordSkipsCharLiterals(t *testing.T) {
+	for _, lit := range []string{`'"'`, "'`'", `'('`, `'['`, `'{'`, `')'`, `']'`, `'}'`, `'\''`, `'\\'`} {
+		q, err := ParseQuery("find go::c == " + lit + " where { $A }")
+		if err != nil {
+			t.Fatalf("%s: %v", lit, err)
+		}
+		if q.Pattern != "c == "+lit || q.Where == "" {
+			t.Errorf("%s: pattern=%q where=%q", lit, q.Pattern, q.Where)
+		}
+	}
+	q, err := ParseQuery(`find go::strings.IndexByte(s, '"') replace { strings.IndexByte(s, '"') }`)
+	if err != nil || q.Replace == "" {
+		t.Fatalf("replace after '\"': %+v, %v", q, err)
+	}
+	q, err = ParseQuery(`find rust::fn f<'a>(x: &'a str) where { $A }`)
+	if err != nil || q.Where == "" {
+		t.Fatalf("lifetime: %+v, %v", q, err)
+	}
+}

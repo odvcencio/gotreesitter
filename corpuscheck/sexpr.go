@@ -174,14 +174,13 @@ func (p *sexprParser) parseMissing() (*SNode, error) {
 	if p.s[p.pos] == '"' {
 		// Anonymous token text. The string ends at a '"' followed (after
 		// optional spaces) by the node's closing ')', so a ')' or '(' inside
-		// the text is fine. A backslash escapes the next '"' or '\'. The
-		// format does not always escape: a MISSING closing '"' token renders
-		// literally as `(MISSING """)`, and a backslash token as
-		// `(MISSING "\")`, so when the escape-aware scan finds no end, scan
-		// again without escapes.
-		text, end, ok := scanMissingString(p.s, p.pos, true)
+		// the text is fine. Tree-sitter does not escape '"' or '\'
+		// here: a closing '"' token renders as `(MISSING """)` and a backslash
+		// token as `(MISSING "\")`. So scan raw bytes first, and use the
+		// escape-aware scan only when no end is found.
+		text, end, ok := scanMissingString(p.s, p.pos, false)
 		if !ok {
-			text, end, ok = scanMissingString(p.s, p.pos, false)
+			text, end, ok = scanMissingString(p.s, p.pos, true)
 		}
 		if !ok {
 			return nil, fmt.Errorf("offset %d: malformed or unterminated MISSING string", p.pos)

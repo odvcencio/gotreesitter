@@ -153,7 +153,9 @@ func TestParseExpected_MissingStringWithParensAndEscapes(t *testing.T) {
 	}{
 		{`(a (MISSING ")"))`, `)`},
 		{`(a (MISSING "("))`, `(`},
-		{`(a (MISSING "\""))`, `"`},
+		// Tree-sitter does not escape: the text here is the two bytes \" .
+		{`(a (MISSING "\""))`, `\"`},
+		{`(a (MISSING """))`, `"`},
 		{`(a (MISSING "\"))`, `\`},
 		{`(a (MISSING ";"))`, `;`},
 		{`(a (MISSING ")") (MISSING "(") (b))`, `)`},
@@ -171,6 +173,13 @@ func TestParseExpected_MissingStringWithParensAndEscapes(t *testing.T) {
 	n, err := ParseExpected(`(a (MISSING ")") (MISSING "(") (b))`)
 	if err != nil || len(n.Children) != 3 || n.Children[1].Type != "(" || n.Children[2].Type != "b" {
 		t.Fatalf("sibling parse = %+v, %v", n, err)
+	}
+	for _, in := range []string{`(a (MISSING "\") (MISSING ";"))`, `(a (MISSING "\") (MISSING ")"))`} {
+		n, err := ParseExpected(in)
+		if err != nil || len(n.Children) != 2 || n.Children[0].Type != `\` ||
+			(n.Children[1].Type != ";" && n.Children[1].Type != ")") {
+			t.Fatalf("ParseExpected(%s) = %+v, %v", in, n, err)
+		}
 	}
 	if _, err := ParseExpected(`(a (MISSING ")`); err == nil {
 		t.Fatal("unterminated MISSING string parsed without error")
