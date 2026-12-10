@@ -9,6 +9,28 @@ versioning.
 
 ## [Unreleased]
 
+### Changed
+
+- Documentation: retired pages for removed code, fixed stale paths, and added
+  doc comments for undocumented API ([#1991](https://github.com/odvcencio/gotreesitter/pull/1991)).
+
+### Fixed
+
+- Go call references now resolve through explicit type arguments
+  ([#1988](https://github.com/odvcencio/gotreesitter/pull/1988)).
+- Test and harness gates that compared nothing now fail. CI and sweep scripts
+  fail when grep, build, or xargs report no result, and parity phases must
+  compare at least one language ([#1989](https://github.com/odvcencio/gotreesitter/pull/1989)).
+- `v1guard` follows language names into same-package method calls, and fails
+  when the base has no registry instead of skipping the growth check
+  ([#1990](https://github.com/odvcencio/gotreesitter/pull/1990)).
+- Lua pattern translation handles classes, literals, anchors, and errors
+  correctly. `WalkAndParse` no longer hangs or leaks abandoned results on
+  cancellation. A concurrent reset of the extension index no longer races the
+  registry. The `grammargen` regex parser rejects reversed character class
+  ranges. A zero-width token stream bailout reports an early stop instead of an
+  accepted parse ([#1992](https://github.com/odvcencio/gotreesitter/pull/1992)).
+
 ## [1.0.0-rc.3] - 2026-12-06
 
 ### Highlights

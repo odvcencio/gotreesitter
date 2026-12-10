@@ -487,12 +487,11 @@ safely by reference. Do not mutate or release the old tree concurrently while
 All 206 built-in grammars are certified for clean incremental subtree reuse and
 included-range parsing on `internal/ccore` (`206/206` `Incr` and `Ranges`), all
 118 built-in external scanners are certified for incremental reuse (`118/118`
-`Scanner`), and 163 of 206 also carry `ErrReuse` for incremental reuse through
-syntax errors. When incremental reuse is unproven — for example on an
-uncertified custom or modified grammar, an unregistered external scanner, a
-caller `TokenSource` stream, explicit `ParseWorkLimits`, or a syntax-error tree
-on the 43 grammars without `ErrReuse` — `ParseIncremental` fails closed to a
-fresh parse on `internal/ccore` and records the reason in
+`Scanner`), and all 206 also carry `ErrReuse`, so an old tree that contains
+syntax errors is still reused. When incremental reuse is unproven — for example
+on an uncertified custom or modified grammar, an unregistered external scanner,
+a caller `TokenSource` stream, or explicit `ParseWorkLimits` —
+`ParseIncremental` fails closed to a fresh parse on `internal/ccore` and records the reason in
 `IncrementalParseProfile.ReuseUnsupportedReason`. See
 [external-scanners.md#incremental-reuse](external-scanners.md#incremental-reuse)
 and the [grammar status dashboard](grammar-dashboard.md).
