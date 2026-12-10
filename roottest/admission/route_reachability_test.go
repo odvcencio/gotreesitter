@@ -637,14 +637,37 @@ func measure(prepare func() func() (*gts.Tree, bool)) (string, error) {
 	return classifyRoute(after.since(before), haveTree && tree != nil, core)
 }
 
+// callRecorder keeps the first error that a measured call returned.
+type callRecorder struct{ err error }
+
+func (r *callRecorder) note(err error) {
+	if err != nil && r.err == nil {
+		r.err = err
+	}
+}
+
+// measureRecorded runs measure and fails if a measured call recorded an error.
+func measureRecorded(rec *callRecorder, prepare func() func() (*gts.Tree, bool)) (string, error) {
+	rec.err = nil
+	res, err := measure(prepare)
+	if err == nil && rec.err != nil {
+		err = fmt.Errorf("measured call returned an error: %w", rec.err)
+	}
+	return res, err
+}
+
 func routeCells(t *testing.T, g routeGrammar, s routeSession) map[string]string {
 	cells := map[string]string{}
 	var setPrep func(name string, prepare func() func() (*gts.Tree, bool))
 	set := func(name string, call func() (*gts.Tree, bool)) {
 		setPrep(name, func() func() (*gts.Tree, bool) { return call })
 	}
+	// A failed parse is classified by counters as if it had succeeded, so the
+	// first error that a measured call returns makes the cell an error.
+	rec := &callRecorder{}
+	note := rec.note
 	setPrep = func(name string, prepare func() func() (*gts.Tree, bool)) {
-		res, err := measure(prepare)
+		res, err := measureRecorded(rec, prepare)
 		if err != nil {
 			t.Errorf("%s %s: %v", g.name, name, err)
 			res = "error"
@@ -665,29 +688,45 @@ func routeCells(t *testing.T, g routeGrammar, s routeSession) map[string]string 
 
 	base := s.base
 
-	set("parser_parse", func() (*gts.Tree, bool) { tree, _ := gts.NewParser(g.lang).Parse(base); return tree, true })
-	set("parser_parse_strict", func() (*gts.Tree, bool) { tree, _ := gts.NewParser(g.lang).ParseStrict(base); return tree, true })
+	set("parser_parse", func() (*gts.Tree, bool) {
+		tree, perr := gts.NewParser(g.lang).Parse(base)
+		note(perr)
+		return tree, true
+	})
+	set("parser_parse_strict", func() (*gts.Tree, bool) {
+		tree, perr := gts.NewParser(g.lang).ParseStrict(base)
+		note(perr)
+		return tree, true
+	})
 	set("parser_parse_utf16", func() (*gts.Tree, bool) {
-		tree, _ := gts.NewParser(g.lang).ParseUTF16(utf16Units(base))
+		tree, perr := gts.NewParser(g.lang).ParseUTF16(utf16Units(base))
+		note(perr)
 		return tree, true
 	})
 	set("parser_parse_token_source", func() (*gts.Tree, bool) {
 		ts, _ := routeTokenSource(g, base)
-		tree, _ := gts.NewParser(g.lang).ParseWithTokenSource(base, ts)
+		tree, perr := gts.NewParser(g.lang).ParseWithTokenSource(base, ts)
+		note(perr)
 		return tree, true
 	})
 	set("parser_parse_token_source_factory", func() (*gts.Tree, bool) {
-		tree, _ := gts.NewParser(g.lang).ParseWithTokenSourceFactory(base, routeFactory(g))
+		tree, perr := gts.NewParser(g.lang).ParseWithTokenSourceFactory(base, routeFactory(g))
+		note(perr)
 		return tree, true
 	})
 
 	// Parser configuration. The limits are set far above what the sample needs, so
 	// they measure which engine a configured parser reaches, not a stop.
+	// These two configurations stop the parse on purpose, so an error is expected.
+	stopsOnPurpose := map[string]bool{"parser_parse_progress_callback_set": true, "parser_parse_cancelled_before_start": true}
 	configured := func(name string, configure func(p *gts.Parser)) {
 		set(name, func() (*gts.Tree, bool) {
 			p := gts.NewParser(g.lang)
 			configure(p)
-			tree, _ := p.Parse(base)
+			tree, perr := p.Parse(base)
+			if !stopsOnPurpose[name] {
+				note(perr)
+			}
 			return tree, true
 		})
 	}
@@ -713,7 +752,11 @@ func routeCells(t *testing.T, g routeGrammar, s routeSession) map[string]string 
 			if old == nil {
 				return nil
 			}
-			return func() (*gts.Tree, bool) { return incrementalAfter(p, s.cleanNew, old), true }
+			return func() (*gts.Tree, bool) {
+				tree, perr := incrementalAfter(p, s.cleanNew, old)
+				note(perr)
+				return tree, true
+			}
 		})
 		setPrep("parser_incremental_with_old_tree_option", func() func() (*gts.Tree, bool) {
 			p := gts.NewParser(g.lang)
@@ -722,7 +765,8 @@ func routeCells(t *testing.T, g routeGrammar, s routeSession) map[string]string 
 				return nil
 			}
 			return func() (*gts.Tree, bool) {
-				res, _ := p.ParseWith(s.cleanNew, gts.WithOldTree(old))
+				res, perr := p.ParseWith(s.cleanNew, gts.WithOldTree(old))
+				note(perr)
 				old.Release()
 				return res.Tree, true
 			}
@@ -735,7 +779,8 @@ func routeCells(t *testing.T, g routeGrammar, s routeSession) map[string]string 
 			}
 			return func() (*gts.Tree, bool) {
 				ts, _ := routeTokenSource(g, s.cleanNew)
-				tree, _ := p.ParseIncrementalWithTokenSource(s.cleanNew, old, ts)
+				tree, perr := p.ParseIncrementalWithTokenSource(s.cleanNew, old, ts)
+				note(perr)
 				old.Release()
 				return tree, true
 			}
@@ -752,7 +797,11 @@ func routeCells(t *testing.T, g routeGrammar, s routeSession) map[string]string 
 			if old == nil {
 				return nil
 			}
-			return func() (*gts.Tree, bool) { return incrementalAfter(p, s.errNew, old), true }
+			return func() (*gts.Tree, bool) {
+				tree, perr := incrementalAfter(p, s.errNew, old)
+				note(perr)
+				return tree, true
+			}
 		})
 		setPrep("parser_incremental_edit_from_error", func() func() (*gts.Tree, bool) {
 			p := gts.NewParser(g.lang)
@@ -760,7 +809,11 @@ func routeCells(t *testing.T, g routeGrammar, s routeSession) map[string]string 
 			if old == nil {
 				return nil
 			}
-			return func() (*gts.Tree, bool) { return incrementalAfter(p, base, old), true }
+			return func() (*gts.Tree, bool) {
+				tree, perr := incrementalAfter(p, base, old)
+				note(perr)
+				return tree, true
+			}
 		})
 	}
 
@@ -772,20 +825,23 @@ func routeCells(t *testing.T, g routeGrammar, s routeSession) map[string]string 
 		set("parser_included_ranges_parse", func() (*gts.Tree, bool) {
 			p := gts.NewParser(g.lang)
 			p.SetIncludedRanges(s.ranges)
-			tree, _ := p.Parse(base)
+			tree, perr := p.Parse(base)
+			note(perr)
 			return tree, true
 		})
 		setPrep("parser_included_ranges_incremental", func() func() (*gts.Tree, bool) {
 			p := gts.NewParser(g.lang)
 			p.SetIncludedRanges(s.ranges)
-			old, _ := p.Parse(base)
+			old, oldErr := p.Parse(base)
+			note(oldErr)
 			if old == nil {
 				return nil
 			}
 			old.Edit(s.rangesEdit)
 			p.SetIncludedRanges(s.rangesNew)
 			return func() (*gts.Tree, bool) {
-				tree, _ := p.ParseIncremental(s.rangesSrc, old)
+				tree, perr := p.ParseIncremental(s.rangesSrc, old)
+				note(perr)
 				old.Release()
 				return tree, true
 			}
@@ -794,11 +850,12 @@ func routeCells(t *testing.T, g routeGrammar, s routeSession) map[string]string 
 
 	// The entry and the highlighter.
 	e := g.entry
-	set("lang_entry_parse", func() (*gts.Tree, bool) { tree, _ := e.Parse(base); return tree, true })
+	set("lang_entry_parse", func() (*gts.Tree, bool) { tree, perr := e.Parse(base); note(perr); return tree, true })
 	set("lang_entry_parse_context", func() (*gts.Tree, bool) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		tree, _ := e.ParseContext(ctx, base)
+		tree, perr := e.ParseContext(ctx, base)
+		note(perr)
 		return tree, true
 	})
 	h, herr := e.NewHighlighter()
@@ -817,13 +874,13 @@ func routeCells(t *testing.T, g routeGrammar, s routeSession) map[string]string 
 
 // incrementalAfter parses next incrementally against old inside a measured
 // window that the caller opened before the call. It releases old.
-func incrementalAfter(p *gts.Parser, next []byte, old *gts.Tree) *gts.Tree {
+func incrementalAfter(p *gts.Parser, next []byte, old *gts.Tree) (*gts.Tree, error) {
 	if old == nil {
-		return nil
+		return nil, nil
 	}
-	tree, _ := p.ParseIncremental(next, old)
+	tree, err := p.ParseIncremental(next, old)
 	old.Release()
-	return tree
+	return tree, err
 }
 
 func highlighterIncrementalCell(t *testing.T, g routeGrammar, h *gts.Highlighter, s routeSession) string {

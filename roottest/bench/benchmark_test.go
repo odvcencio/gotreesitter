@@ -678,6 +678,23 @@ func scratchHandOutPythonSource(n int) []byte {
 func benchmarkScratchAlternating(b *testing.B, first, second *gotreesitter.Language, firstSrc, secondSrc []byte) {
 	p1 := gotreesitter.NewParser(first)
 	p2 := gotreesitter.NewParser(second)
+	// Time only parses that cover the input without errors.
+	for _, c := range []struct {
+		p    *gotreesitter.Parser
+		lang *gotreesitter.Language
+		src  []byte
+		name string
+	}{{p1, first, firstSrc, "first"}, {p2, second, secondSrc, "second"}} {
+		tree, err := c.p.Parse(c.src)
+		if err != nil {
+			b.Fatalf("%s pre-loop parse: %v", c.name, err)
+		}
+		root := requireCompleteParse(b, tree, c.src, c.lang, c.name+" pre-loop")
+		if root.HasError() {
+			b.Fatalf("%s pre-loop parse has errors", c.name)
+		}
+		tree.Release()
+	}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {

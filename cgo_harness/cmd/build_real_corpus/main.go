@@ -812,6 +812,18 @@ func collectCandidatesWithMatchersFromRoot(sourceRoot, walkRoot string, exts, na
 		pathSet[path] = struct{}{}
 	}
 
+	// Broken symlinks and unreadable entries are normal in upstream checkouts,
+	// so they are skipped, counted, and summarized on stderr. Only an
+	// unreadable walk root fails the call.
+	skipped := 0
+	var skipNotes []string
+	noteSkip := func(path string, err error) {
+		skipped++
+		if len(skipNotes) < 5 {
+			skipNotes = append(skipNotes, fmt.Sprintf("  %s: %v", path, err))
+		}
+	}
+
 	addFile := func(absPath string, d fs.DirEntry, requireKnownExt bool) {
 		if d.IsDir() {
 			return
@@ -843,6 +855,7 @@ func collectCandidatesWithMatchersFromRoot(sourceRoot, walkRoot string, exts, na
 		}
 		info, err := d.Info()
 		if err != nil {
+			noteSkip(absPath, err)
 			return
 		}
 		size := info.Size()
@@ -891,6 +904,7 @@ func collectCandidatesWithMatchersFromRoot(sourceRoot, walkRoot string, exts, na
 		}
 		_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
+				noteSkip(path, err)
 				return nil
 			}
 			if d.IsDir() {
@@ -900,8 +914,14 @@ func collectCandidatesWithMatchersFromRoot(sourceRoot, walkRoot string, exts, na
 			return nil
 		})
 	}
+	var rootErr error
 	_ = filepath.WalkDir(walkRoot, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
+			if path == walkRoot {
+				rootErr = err
+				return err
+			}
+			noteSkip(path, err)
 			return nil
 		}
 		if d.IsDir() {
@@ -938,6 +958,13 @@ func collectCandidatesWithMatchersFromRoot(sourceRoot, walkRoot string, exts, na
 		addFile(path, d, false)
 		return nil
 	})
+	if rootErr != nil {
+		return nil, fmt.Errorf("walk %s: %w", walkRoot, rootErr)
+	}
+	if skipped > 0 {
+		fmt.Fprintf(os.Stderr, "build_real_corpus: skipped %d unreadable entries under %s (first %d):\n%s\n",
+			skipped, walkRoot, len(skipNotes), strings.Join(skipNotes, "\n"))
+	}
 
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Size != out[j].Size {
@@ -1471,7 +1498,7 @@ func selectFilesByBucket(candidates []corpusFile, maxPerBucket, minSmall, minMed
 				if pool[i].Size != pool[j].Size {
 					return pool[i].Size < pool[j].Size
 				}
-				return pool[i].AbsPath < pool[j].AbsPath
+				return pool[i].RelPath < pool[j].RelPath
 			})
 		case "medium":
 			target := int64((minMedium + minLarge) / 2)
@@ -1481,14 +1508,14 @@ func selectFilesByBucket(candidates []corpusFile, maxPerBucket, minSmall, minMed
 				if di != dj {
 					return di < dj
 				}
-				return pool[i].AbsPath < pool[j].AbsPath
+				return pool[i].RelPath < pool[j].RelPath
 			})
 		case "large":
 			sort.Slice(pool, func(i, j int) bool {
 				if pool[i].Size != pool[j].Size {
 					return pool[i].Size > pool[j].Size
 				}
-				return pool[i].AbsPath < pool[j].AbsPath
+				return pool[i].RelPath < pool[j].RelPath
 			})
 		}
 		for i := 0; i < len(pool) && len(result) < maxPerBucket; i++ {

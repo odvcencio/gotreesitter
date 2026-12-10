@@ -583,3 +583,19 @@ func writeFile(t *testing.T, path, contents string) {
 func intPtr(n int) *int {
 	return &n
 }
+
+func TestCompareScoreboardRejectsDuplicateLanguageRow(t *testing.T) {
+	b := testBudget()
+	s := testScoreboard(2.5, 0, 0)
+	if len(s.Languages) == 0 {
+		t.Fatal("test scoreboard has no languages")
+	}
+	s.Languages = append(s.Languages, s.Languages[0])
+
+	findings := compareScoreboard(b, s, compareOptions{StrictConfig: true})
+	got := renderFindingKeys(findings)
+	want := s.Languages[0].Language + "::scoreboard.duplicate_language"
+	if !strings.Contains(got, want) {
+		t.Fatalf("findings %q missing %q", got, want)
+	}
+}

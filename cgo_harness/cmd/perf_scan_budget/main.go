@@ -337,6 +337,10 @@ func compareScoreboard(b *budgetFile, s *scoreboardFile, opts compareOptions) []
 		if len(filter) > 0 && !filter[row.Language] {
 			continue
 		}
+		if _, dup := scoreboardLangs[row.Language]; dup {
+			out = append(out, evalFinding{Language: row.Language, Metric: "scoreboard.duplicate_language", Got: "duplicate row", Want: "one row per language"})
+			continue
+		}
 		scoreboardLangs[row.Language] = row
 		if s.Config.HardGate || opts.HardGateOnly {
 			out = append(out, compareHardGate(row)...)

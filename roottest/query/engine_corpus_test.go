@@ -251,8 +251,10 @@ func normalizeDuplicateSymbolIDs(records []string, lang *gotreesitter.Language) 
 	return out
 }
 
+const expectedQueryCorpusCases = 254
+
 // TestQueryEngineCorpusL1ToL4 checks internal/query against pinned C's L1, L2,
-// L3, and L4 records across all 254 cases of corpus 1, executing directly over
+// L3, and L4 records across every case of corpus 1 (expectedQueryCorpusCases), executing directly over
 // ccore.NodeReader value nodes.
 func TestQueryEngineCorpusL1ToL4(t *testing.T) {
 	cases, err := query.ReadCorpus(queryCorpusPath)
@@ -261,6 +263,9 @@ func TestQueryEngineCorpusL1ToL4(t *testing.T) {
 	}
 	if err := query.Validate(cases); err != nil {
 		t.Fatal(err)
+	}
+	if len(cases) != expectedQueryCorpusCases {
+		t.Fatalf("corpus has %d cases, want %d; update expectedQueryCorpusCases with the corpus", len(cases), expectedQueryCorpusCases)
 	}
 
 	type layerScore struct {
@@ -360,8 +365,10 @@ func TestQueryEngineCorpusL1ToL4(t *testing.T) {
 		src := []byte(c.Input)
 		tree, reader, err := parseCcoreTree(b, src)
 		if err != nil {
-			// Squirrel scanner is not yet registered for ccore; its L1/L2 still ran above.
+			// No case may skip L3/L4: a skipped case would pass without
+			// being compared. Measured 2026-12: 0 of 254 cases fail to parse.
 			ccoreSkipped++
+			t.Errorf("%s (%s): ccore parse failed, L3/L4 not compared: %v", c.ID(), c.Language, err)
 			continue
 		}
 		root := reader.RootNode(tree.Root())
