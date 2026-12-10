@@ -145,6 +145,10 @@ func (m LexMode) AfterWhitespaceLexStateIndex() uint32 {
 	return uint32(m.AfterWhitespaceLexState)
 }
 
+// SetLexStateIndex sets the DFA start state of this lex mode. It stores idx in
+// LexStateID and stores the low 16 bits of idx in LexState; the value
+// ^uint32(0) (no state) stores ^uint16(0) in LexState. It does nothing on a
+// nil receiver.
 func (m *LexMode) SetLexStateIndex(idx uint32) {
 	if m == nil {
 		return
@@ -157,6 +161,11 @@ func (m *LexMode) SetLexStateIndex(idx uint32) {
 	m.LexState = uint16(idx)
 }
 
+// SetAfterWhitespaceLexStateIndex sets the DFA start state that this lex mode
+// uses after whitespace. It stores idx in AfterWhitespaceLexStateID and stores
+// the low 16 bits of idx in AfterWhitespaceLexState; the value ^uint32(0)
+// stores ^uint16(0) in AfterWhitespaceLexState. It does nothing on a nil
+// receiver.
 func (m *LexMode) SetAfterWhitespaceLexStateIndex(idx uint32) {
 	if m == nil {
 		return
@@ -394,6 +403,10 @@ func (l *Language) buildKeywordLexPrefilter() keywordLexPrefilter {
 	return filter
 }
 
+// LexModeStarts returns the DFA start states of every lex mode, indexed like
+// the lex-mode table. The slice is built on the first call and then shared, so
+// callers must not modify it. It returns nil for a nil language or one with no
+// lex modes.
 func (l *Language) LexModeStarts() []LexModeStart {
 	if l == nil || len(l.lexModes()) == 0 {
 		return nil

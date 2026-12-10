@@ -16,6 +16,7 @@ const (
 	InputEncodingUTF16
 )
 
+// String returns "utf8" or "utf16", or "unknown" for any other value.
 func (e InputEncoding) String() string {
 	switch e {
 	case InputEncodingUTF8:

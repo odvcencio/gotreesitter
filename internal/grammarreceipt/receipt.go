@@ -182,7 +182,17 @@ type InvariantResult struct {
 }
 
 // Validate rejects receipts that omit identities or use values outside v1's
-// route and result vocabularies.
+// route and result vocabularies. It also enforces these cross-field rules:
+//   - a declined route needs a decline_reason, and every route needs a probe
+//     and a probe source SHA-256;
+//   - the identity commits and SHA-256 values (grammar blob, grammar artifact,
+//     corpus lock and corpus manifest) must have the right form, and the C
+//     oracle needs a runtime version and a grammar repository;
+//   - an Execution with status timeout needs a time_limit, and the fresh
+//     parity, incremental parity and invariant gate results must all be
+//     timeout too.
+//
+// A nil Execution skips the execution checks.
 func (r Receipt) Validate() error {
 	if r.Schema != SchemaV1 {
 		return fmt.Errorf("schema %q, want %q", r.Schema, SchemaV1)

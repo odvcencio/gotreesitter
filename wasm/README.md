@@ -74,9 +74,10 @@ highlighting. Unknown out-of-tree names fall back to the blob's DFA tables.
   `errorOffset` when the compiler reports one.
 - `highlight(name, source)` returns `{ok, ranges}` for the highlight query
   supplied to `loadBlob`. Each range contains `startByte`, `endByte`, and
-  `capture`.
+  `capture`. `startByte` and `endByte` are UTF-8 byte offsets into `source`.
 - `open(name, documentID, source)` retains a UTF-16 document tree and returns
-  its initial highlights and tags.
+  its initial highlights and tags. Each entry in `highlights` contains
+  `start16`, `end16`, `startPoint`, `endPoint`, `capture`, and `patternIndex`.
 - `update(documentID, source)` computes a surrogate-safe minimal edit,
   incrementally reparses the document, and returns its new revision,
   highlights, tags, and edit span.
@@ -89,8 +90,11 @@ Tree nodes contain `type`, `named`, optional `missing`, `error`, and `field`
 properties, plus nested `children`. Their `start`/`end` positions are canonical
 UTF-8 byte offsets. `start16`/`end16` are UTF-16 code-unit offsets suitable for
 indexing JavaScript strings. Query captures provide the same two coordinate
-systems along with `name`, `type`, and `text`. Highlight ranges are UTF-8 byte
-offsets.
+systems along with `name`, `type`, and `text`. The units of highlight ranges
+depend on the call. The stateless `highlight` returns `startByte`/`endByte` as
+UTF-8 byte offsets. The `highlights` that `open` and `update` return use
+`start16`/`end16` as UTF-16 code-unit offsets, with `startPoint`/`endPoint` as
+`{row, column}` objects whose columns count UTF-16 code units.
 
 Structured trees retain at most 20,000 nodes. The root has `truncated: true`
 only when additional nodes were omitted. Queries retain at most 500 matches

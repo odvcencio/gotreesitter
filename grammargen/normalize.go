@@ -407,6 +407,12 @@ func lowerRuleForLegacyNormalize(r *Rule, namedPrecs map[string]int) *Rule {
 	return &cp
 }
 
+// Normalize converts a Grammar into a NormalizedGrammar. It returns an error
+// if the grammar has no rules. It works on a shallow copy, so it does not change
+// the rules of g. In order, it expands inline rules, registers terminal,
+// external and nonterminal symbols, extracts the lexer patterns and the
+// productions, resolves the declared conflicts and supertypes, and fills in
+// the keyword (word token) data when g.Word is set.
 func Normalize(g *Grammar) (*NormalizedGrammar, error) {
 	if len(g.RuleOrder) == 0 {
 		return nil, fmt.Errorf("grammar has no rules")

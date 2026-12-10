@@ -836,7 +836,8 @@ func buildParseTables(
 		infos = append(infos, stateInfo{i, nz})
 	}
 
-	// Sort states by non-zero count descending. Dense states first.
+	// Sort a copy of the state info by non-zero count descending. Only the
+	// median is read from it; the state order itself does not change.
 	sort.Slice(infos, func(i, j int) bool {
 		return infos[i].nonZero > infos[j].nonZero
 	})
@@ -856,7 +857,9 @@ func buildParseTables(
 	// We need a remapping from old state IDs to new state IDs.
 	// State 0 must remain state 0 (error recovery state).
 	// State with initial items should be state 1 (InitialState).
-	// For simplicity, keep original ordering — dense states first.
+	// For simplicity, keep the original state order, shifted up by one. The
+	// sort above only feeds the median that sets the threshold; the dense
+	// states are the leading run of states at or above the threshold.
 	// The initial state (which contains the augmented start item) should be
 	// early. In our construction, state 0 IS the initial state.
 	// tree-sitter reserves state 0 for error recovery and uses state 1 as initial.

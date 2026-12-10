@@ -15,6 +15,8 @@ type LanguageCompactor struct {
 	rows        map[uint64][][]uint16
 }
 
+// NewLanguageCompactor returns a compactor with empty string, row and
+// transition pools.
 func NewLanguageCompactor() *LanguageCompactor {
 	return &LanguageCompactor{
 		strings:     map[string]string{},
@@ -23,6 +25,12 @@ func NewLanguageCompactor() *LanguageCompactor {
 	}
 }
 
+// CompactLanguage rewrites lang in place so that equal data shares storage. It
+// interns the symbol names, field names and symbol metadata names, shares equal
+// parse table rows, and merges adjacent lex transitions that have the same next
+// state and skip flag before it shares equal transition slices. The pools
+// persist in c, so later calls share storage with earlier languages. It does
+// nothing when c or lang is nil.
 func (c *LanguageCompactor) CompactLanguage(lang *gotreesitter.Language) {
 	if c == nil || lang == nil {
 		return

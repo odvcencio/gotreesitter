@@ -530,8 +530,14 @@ func normalizeLinguistKey(name string) string {
 // alias, or gotreesitter grammar name. Returns nil if unknown.
 //
 // Accepts: "C++", "cpp", "Go", "golang", "Shell", "bash", "F#", "fsharp", etc.
-// Direct grammar names always take priority over linguist aliases to prevent
-// shadowing (e.g., "eex" resolves to the eex grammar, not heex via alias).
+// The name is trimmed and lowercased, then looked up in this order, and the
+// first match wins:
+//  1. a registered grammar name;
+//  2. a linguist name or alias, which maps to a grammar name;
+//  3. an extension alias (e.g., "dmj" for danmuji).
+//
+// A direct grammar name therefore takes priority over a linguist alias, so
+// "eex" resolves to the eex grammar, not to heex via an alias.
 func DetectLanguageByName(name string) *LangEntry {
 	ensureReady()
 	key := normalizeLinguistKey(name)

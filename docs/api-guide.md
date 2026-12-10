@@ -61,6 +61,10 @@ A budget stop returns a partial tree with `ParseStopMemoryBudget`. A negative
 budget turns the per-parse budget off. The process-heap ceiling still stops a
 runaway parse. It is the larger of 2 GiB and twice the budget.
 
+The environment variables `GOT_PARSE_MEMORY_BUDGET_MB` and
+`GOT_PARSE_MEMORY_HARD_CEILING_MB` set a fixed budget and a fixed ceiling in MiB;
+see [build-tags.md](build-tags.md#parse-memory-limits).
+
 A work-limit stop returns a partial tree with one of these reasons:
 
 - `ParseStopIterationLimit`
