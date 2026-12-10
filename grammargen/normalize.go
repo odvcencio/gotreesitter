@@ -4701,10 +4701,16 @@ func staticPrecWrapperSplice(r *Rule) int {
 	return splice
 }
 
-// inlineSpliceGapAt reports whether Prec is not the precedence of the item
-// with the dot at position dot, because the step before the dot is a spliced
-// step that kept its own precedence (spliceGaps). A production without a
-// precedence has nothing to lose: no precedence compares as integer 0.
+// inlineSpliceGapAt reports whether Prec is not the precedence that
+// tree-sitter gives the item with the dot at position dot: it reads the step
+// before the dot (internal/tablebuild/item.go, precedence), and that step is
+// a spliced step that is not the last of its splice and has no precedence of
+// its own (spliceGaps; internal/tablebuild/inlines.go:135-158). The item has
+// none there. A production without a precedence has nothing to lose: no
+// precedence compares as integer 0. A production with PrecInline is not
+// asked: one of its steps has a precedence of its own, which may be the
+// spliced one, and advancedPrecedenceAppliesAtConflict already treats its
+// scalar as unknown.
 func (p *Production) inlineSpliceGapAt(dot int) bool {
 	if p.Prec == 0 && !p.PrecIsNamed {
 		return false
@@ -4712,25 +4718,9 @@ func (p *Production) inlineSpliceGapAt(dot int) bool {
 	return dot > 0 && dot < len(p.spliceGaps) && p.spliceGaps[dot]
 }
 
-// precedenceAtDot returns the precedence and the associativity of the item of
-// p with the dot at position dot: what the tree-sitter builder reads from the
-// step before the dot (internal/tablebuild/item.go, precedence). They are
-// those of p, except at a splice gap. There the step before the dot is a
-// spliced step that is not the last of its splice, and it has no precedence
-// of its own, so the item has none (internal/tablebuild/inlines.go:135-158).
-// A production with PrecInline keeps its scalar: one of its steps has a
-// precedence of its own, which may be the spliced one, and
-// advancedPrecedenceAppliesAtConflict already treats that scalar as unknown.
-func (p *Production) precedenceAtDot(dot int) (prec int, hasPrec, precIsNamed bool, assoc Assoc) {
-	if !p.PrecInline && p.inlineSpliceGapAt(dot) {
-		return 0, false, false, AssocNone
-	}
-	return p.Prec, p.HasExplicitPrec, p.PrecIsNamed, p.Assoc
-}
-
 // inlineSpliceGapMixedAt reports whether p stands, with the dot at position
-// dot, for two items: one at a splice gap, which has no precedence
-// (precedenceAtDot), and one that has the precedence of p (spliceGapMixed).
+// dot, for two items: one at a splice gap, which has no precedence for
+// tree-sitter, and one that has the precedence of p (spliceGapMixed).
 func (p *Production) inlineSpliceGapMixedAt(dot int) bool {
 	return !p.PrecInline && p.inlineSpliceGapAt(dot) && dot < len(p.spliceGapMixed) && p.spliceGapMixed[dot]
 }

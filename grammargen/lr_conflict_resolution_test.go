@@ -4347,6 +4347,95 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 		}
 	})
 
+	t.Run("step_level_precedence_beside_a_splice_gap_resolves_as_before", func(t *testing.T) {
+		// other = seq(prec(F, seq("p", "q", "e")), prec(S, "y")) has a
+		// step-level precedence: its production keeps one number, S, for
+		// every dot, and that is not the precedence of the item
+		// other -> p q . e y, which is F (Production.PrecInline). The rule
+		// for conflicts at a gap cannot compare that item, so it gives no
+		// answer (advancedPrecedenceAppliesAtConflict), and the conflict
+		// resolves as it did before gaps were recorded: the shift keeps the
+		// 5 of long's wrapper as its one number. In these grammars that is
+		// also the answer of the tree-sitter builder, where the item of
+		// other is above the reduce or ties a right-associative one.
+		pq := func() *Rule { return Seq(Str("p"), Str("q")) }
+		other := func(first, second int) *Rule {
+			return Seq(Prec(first, Seq(Str("p"), Str("q"), Str("e"))), Prec(second, Str("y")))
+		}
+		trees := map[string]string{"pqex": "(source_file (long))", "pqey": "(source_file (other))"}
+		for _, tc := range []struct {
+			name  string
+			short *Rule
+			other *Rule
+		}{
+			{name: "reduce_without_precedence", short: pq(), other: other(2, -2)},
+			{name: "left_assoc_reduce", short: PrecLeft(0, pq()), other: other(2, -2)},
+			{name: "right_assoc_reduce_ties_the_step", short: PrecRight(3, pq()), other: other(3, -2)},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				build := func() *Grammar {
+					g := NewGrammar("step_level_precedence_beside_gap")
+					g.Define("source_file", Choice(Seq(Sym("short"), Str("e"), Str("z")), Sym("long"), Sym("other")))
+					g.Define("short", cloneRule(tc.short))
+					g.Define("long", Prec(5, Seq(Str("p"), Sym("_tail"))))
+					g.Define("other", cloneRule(tc.other))
+					g.Define("_tail", Seq(Str("q"), Str("e"), Str("x")))
+					g.SetInline("_tail")
+					return g
+				}
+
+				ng, err := Normalize(build())
+				if err != nil {
+					t.Fatalf("Normalize: %v", err)
+				}
+				gap, stepLevel := false, false
+				for i := range ng.Productions {
+					prod := &ng.Productions[i]
+					switch ng.Symbols[prod.LHS].Name {
+					case "long":
+						gap = gap || prod.inlineSpliceGapAt(2)
+					case "other":
+						stepLevel = stepLevel || prod.PrecInline
+					}
+				}
+				if !gap || !stepLevel {
+					t.Fatalf("gap in long = %v, step-level precedence in other = %v, want both", gap, stepLevel)
+				}
+
+				legacyLang, err := GenerateLanguage(build())
+				if err != nil {
+					t.Fatalf("GenerateLanguage(legacy): %v", err)
+				}
+				tsGrammar := build()
+				tsGrammar.TableBuilder = TableBuilderTreeSitter
+				tsLang, err := GenerateLanguage(tsGrammar)
+				if err != nil {
+					t.Fatalf("GenerateLanguage(tree-sitter): %v", err)
+				}
+				for src, want := range trees {
+					legacyTree, err := gotreesitter.NewParser(legacyLang).Parse([]byte(src))
+					if err != nil {
+						t.Fatalf("legacy Parse(%q): %v", src, err)
+					}
+					tsTree, err := gotreesitter.NewParser(tsLang).Parse([]byte(src))
+					if err != nil {
+						t.Fatalf("ts Parse(%q): %v", src, err)
+					}
+					got := legacyTree.RootNode().SExpr(legacyLang)
+					ref := tsTree.RootNode().SExpr(tsLang)
+					if ref != want || tsTree.RootNode().HasError() {
+						t.Fatalf("Parse(%q) tree-sitter builder = %s, want %s", src, ref, want)
+					}
+					if got != want || legacyTree.RootNode().HasError() {
+						t.Fatalf("Parse(%q) default builder = %s, want %s", src, got, want)
+					}
+					legacyTree.Release()
+					tsTree.Release()
+				}
+			})
+		}
+	})
+
 	t.Run("copies_of_a_spliced_step_are_separate_splices", func(t *testing.T) {
 		// A pass that copies a rule body copies its splice ids with it. Two
 		// copies side by side are two splices, so there is no gap between
@@ -4481,7 +4570,7 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 		})
 	})
 
-	t.Run("item_at_a_splice_gap_has_no_precedence", func(t *testing.T) {
+	t.Run("item_at_a_splice_gap_is_marked", func(t *testing.T) {
 		// A gap counts only where it is and only when the production has a
 		// precedence to lose: no precedence compares as integer 0.
 		prod := Production{LHS: 2, RHS: []int{0, 0, 0}, Prec: -1, HasExplicitPrec: true, spliceGaps: []bool{false, false, true}}
@@ -4515,8 +4604,11 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 		if got, want := contributorAt(&left, 1), (lrShiftContributor{lhsSym: 2, prec: -1, hasPrec: true, assoc: AssocLeft}); got != want {
 			t.Fatalf("contributor at dot 1 = %+v, want %+v: the step before it is not spliced", got, want)
 		}
-		if got, want := contributorAt(&left, 2), (lrShiftContributor{lhsSym: 2, spliceGap: true}); got != want {
-			t.Fatalf("contributor at dot 2 = %+v, want %+v: the spliced step before it has no precedence", got, want)
+		// The contributor keeps the precedence of the production, which
+		// every comparison of one number per shift reads as before. The
+		// mark tells the rule for conflicts at a gap that the item has none.
+		if got, want := contributorAt(&left, 2), (lrShiftContributor{lhsSym: 2, prec: -1, hasPrec: true, assoc: AssocLeft, spliceGap: true}); got != want {
+			t.Fatalf("contributor at dot 2 = %+v, want %+v: the production's precedence and the gap mark", got, want)
 		}
 		// One step of a PrecInline production has a precedence of its own,
 		// and it may be the spliced one: the scalar stays, marked as unknown.
@@ -4546,16 +4638,9 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 			var act lrAction
 			act.kind = lrShift
 			act.addConflictContributorFromProduction(&got[0], 2)
-			want := []lrShiftContributor{{lhsSym: 2, spliceGap: true}, {lhsSym: 2, prec: -1, hasPrec: true, assoc: AssocLeft, spliceGap: true}}
+			want := []lrShiftContributor{{lhsSym: 2, prec: -1, hasPrec: true, assoc: AssocLeft, spliceGap: true, spliceGapMixed: true}}
 			if !reflect.DeepEqual(act.conflictContributors, want) {
 				t.Fatalf("contributors at the mixed gap = %+v, want %+v", act.conflictContributors, want)
-			}
-			twin, ok := unsplicedTwinShift(&got[0], 2, 7)
-			if !ok || twin.kind != lrShift || twin.state != 7 || twin.prec != -1 || !twin.hasPrec || twin.assoc != AssocLeft || twin.lhsSym != 2 {
-				t.Fatalf("unsplicedTwinShift = %+v, %v, want a shift to state 7 with the production's -1", twin, ok)
-			}
-			if _, ok := unsplicedTwinShift(&got[0], 1, 7); ok {
-				t.Fatal("unsplicedTwinShift at dot 1: there is no gap there")
 			}
 		}
 		same := spliced
@@ -4572,19 +4657,25 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 		if !reflect.DeepEqual(spliced.spliceGaps, []bool{false, false, true}) || spliced.spliceGapMixed != nil {
 			t.Fatalf("merge changed the input: %v %v", spliced.spliceGaps, spliced.spliceGapMixed)
 		}
-		if _, ok := unsplicedTwinShift(&spliced, 2, 7); ok {
-			t.Fatal("unsplicedTwinShift for a gap that is not mixed")
+		var act lrAction
+		act.kind = lrShift
+		act.addConflictContributorFromProduction(&spliced, 2)
+		if want := []lrShiftContributor{{lhsSym: 2, prec: -1, hasPrec: true, assoc: AssocLeft, spliceGap: true}}; !reflect.DeepEqual(act.conflictContributors, want) {
+			t.Fatalf("contributors at a gap that is not mixed = %+v, want %+v", act.conflictContributors, want)
 		}
 	})
 
 	t.Run("conflict_with_an_item_at_a_splice_gap", func(t *testing.T) {
-		// An item at a splice gap had the precedence of its production
-		// before it had a gap. When such an item takes part in a conflict,
-		// the preference gives the whole answer of the tree-sitter builder
-		// for the advanced items, ties included, before the resolver
-		// compares one number per shift: that number can come from an item
-		// with the dot at zero or from the one item of the reduced rule.
-		// Without such an item a tie gives no answer, as before.
+		// When an item at a splice gap takes part in a conflict,
+		// spliceGapConflictPreference gives the whole answer of the
+		// tree-sitter builder for the advanced items, ties included, before
+		// the resolver compares one number per shift: that number holds the
+		// production's precedence for the item at the gap, and it can come
+		// from an item with the dot at zero or from the one item of the
+		// reduced rule. The item at the gap is compared without a
+		// precedence, whatever the production has (wrapper below). Without
+		// such an item the rule gives no answer, and the older preference
+		// answers only for a strict difference, as before.
 		ngFor := func(reducePrec int, assoc Assoc) *NormalizedGrammar {
 			return &NormalizedGrammar{
 				Symbols: []SymbolInfo{
@@ -4598,7 +4689,7 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 		decide := func(reducePrec int, assoc Assoc, contributors ...lrShiftContributor) string {
 			shift := lrAction{kind: lrShift, state: 7, lhsSym: 2, conflictContributors: contributors}
 			reduce := lrAction{kind: lrReduce, prodIdx: 0, lhsSym: 1}
-			preferred, ok := preferredAdvancedShiftPrecedence([]lrAction{shift}, []lrAction{reduce}, ngFor(reducePrec, assoc))
+			preferred, ok := spliceGapConflictPreference([]lrAction{shift}, []lrAction{reduce}, ngFor(reducePrec, assoc))
 			switch {
 			case !ok:
 				return "none"
@@ -4609,11 +4700,12 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 			}
 			return "other"
 		}
-		// gap is the item at a gap alone; twins adds the item with the
-		// precedence of the production.
-		gap := []lrShiftContributor{{lhsSym: 2, spliceGap: true}}
+		// gap is the item at a gap alone, in a production with the
+		// precedence 9, which the item does not have; twins is a production
+		// that also stands for an item with its precedence.
+		gap := []lrShiftContributor{{lhsSym: 2, prec: 9, hasPrec: true, spliceGap: true}}
 		twins := func(prec int) []lrShiftContributor {
-			return []lrShiftContributor{{lhsSym: 2, spliceGap: true}, {lhsSym: 2, prec: prec, hasPrec: true, spliceGap: true}}
+			return []lrShiftContributor{{lhsSym: 2, prec: prec, hasPrec: true, spliceGap: true, spliceGapMixed: true}}
 		}
 		other := func(prec int) lrShiftContributor {
 			return lrShiftContributor{lhsSym: 3, prec: prec, hasPrec: prec != 0}
@@ -4659,15 +4751,20 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 			{"both_higher", -2, AssocNone, twins(-1), "shift"},
 			{"one_lower_one_higher", 3, AssocNone, twins(5), "none"},
 			{"gap_is_lower_and_another_item_is_higher", 5, AssocRight, with(gap, other(9)), "none"},
-			// No item at a gap: a tie gives no answer.
+			// No item at a gap: the rule gives no answer.
 			{"tie_without_a_gap_gives_no_answer", 0, AssocNone, []lrShiftContributor{{lhsSym: 2}, {lhsSym: 2, prec: -1, hasPrec: true}}, "none"},
 			{"tie_without_a_gap_gives_no_answer_left_assoc", 0, AssocLeft, []lrShiftContributor{{lhsSym: 2}}, "none"},
 			{"tie_without_a_gap_gives_no_answer_right_assoc", 5, AssocRight, []lrShiftContributor{{lhsSym: 2}, other(5)}, "none"},
-			{"lower_without_a_gap", 5, AssocRight, []lrShiftContributor{{lhsSym: 2}, other(3)}, "reduce"},
-			{"higher_without_a_gap", -1, AssocLeft, []lrShiftContributor{{lhsSym: 2}, other(3)}, "shift"},
+			{"lower_without_a_gap_gives_no_answer", 5, AssocRight, []lrShiftContributor{{lhsSym: 2}, other(3)}, "none"},
+			{"higher_without_a_gap_gives_no_answer", -1, AssocLeft, []lrShiftContributor{{lhsSym: 2}, other(3)}, "none"},
+			// An item of a production with a step-level precedence has a
+			// number that is not known to be the one at its dot: the rule
+			// gives no answer, with the items in either order.
+			{"step_level_precedence_gives_no_answer", 0, AssocNone, with(gap, lrShiftContributor{lhsSym: 3, prec: -2, hasPrec: true, precInline: true}), "none"},
+			{"step_level_precedence_gives_no_answer_left_assoc", 0, AssocLeft, with(gap, lrShiftContributor{lhsSym: 3, prec: -2, hasPrec: true, precInline: true}), "none"},
 		} {
 			if got := decide(tc.reducePrec, tc.assoc, tc.contributors...); got != tc.want {
-				t.Errorf("%s: preferredAdvancedShiftPrecedence = %s, want %s", tc.name, got, tc.want)
+				t.Errorf("%s: spliceGapConflictPreference = %s, want %s", tc.name, got, tc.want)
 			}
 			// The answer does not depend on the order of the items.
 			reversed := make([]lrShiftContributor, 0, len(tc.contributors))
@@ -4675,8 +4772,33 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 				reversed = append(reversed, tc.contributors[i])
 			}
 			if got := decide(tc.reducePrec, tc.assoc, reversed...); got != tc.want {
-				t.Errorf("%s, items reversed: preferredAdvancedShiftPrecedence = %s, want %s", tc.name, got, tc.want)
+				t.Errorf("%s, items reversed: spliceGapConflictPreference = %s, want %s", tc.name, got, tc.want)
 			}
+		}
+
+		// The older preference does not read the marks: it compares the
+		// production's precedence, as it did before gaps were recorded, and
+		// answers only for a strict difference.
+		older := func(reducePrec int, contributors ...lrShiftContributor) string {
+			shift := lrAction{kind: lrShift, state: 7, lhsSym: 2, conflictContributors: contributors}
+			reduce := lrAction{kind: lrReduce, prodIdx: 0, lhsSym: 1}
+			preferred, ok := preferredAdvancedShiftPrecedence([]lrAction{shift}, []lrAction{reduce}, ngFor(reducePrec, AssocNone))
+			switch {
+			case !ok:
+				return "none"
+			case len(preferred) == 1 && preferred[0].kind == lrReduce:
+				return "reduce"
+			}
+			return "shift"
+		}
+		if got := older(0, gap...); got != "shift" {
+			t.Errorf("older preference with the production's 9 against a reduce at 0 = %s, want shift", got)
+		}
+		if got := older(9, gap...); got != "none" {
+			t.Errorf("older preference at a tie of the production's 9 = %s, want none", got)
+		}
+		if got := older(0, twins(-1)...); got != "reduce" {
+			t.Errorf("older preference with the production's -1 against a reduce at 0 = %s, want reduce", got)
 		}
 	})
 
@@ -4766,8 +4888,8 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 			}
 		}
 
-		// The preference uses the comparison for a conflict with an item at
-		// a gap, and not for one without.
+		// The rule uses the comparison for a conflict with an item at a
+		// gap, and gives no answer for one without.
 		lists := [][]PrecEntry{{rule("short"), rule("long")}}
 		for _, tc := range []struct {
 			name      string
@@ -4784,11 +4906,11 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 			shift := lrAction{kind: lrShift, state: 7, lhsSym: long, conflictContributors: []lrShiftContributor{{lhsSym: long, spliceGap: tc.spliceGap}}}
 			reduce := lrAction{kind: lrReduce, prodIdx: 0, lhsSym: short}
 			got := "none"
-			if preferred, ok := preferredAdvancedShiftPrecedence([]lrAction{shift}, []lrAction{reduce}, ng); ok && len(preferred) == 1 {
+			if preferred, ok := spliceGapConflictPreference([]lrAction{shift}, []lrAction{reduce}, ng); ok && len(preferred) == 1 {
 				got = map[lrActionKind]string{lrReduce: "reduce", lrShift: "shift"}[preferred[0].kind]
 			}
 			if got != tc.want {
-				t.Errorf("%s: preferredAdvancedShiftPrecedence = %s, want %s", tc.name, got, tc.want)
+				t.Errorf("%s: spliceGapConflictPreference = %s, want %s", tc.name, got, tc.want)
 			}
 		}
 	})
