@@ -1104,6 +1104,19 @@ func productionSignatureKey(prod Production) string {
 	return string(buf)
 }
 
+// checkFieldChildIndex rejects a field child index that does not fit the
+// uint8 child_index of a field map entry (C: TSFieldMapEntry.child_index is
+// uint8_t). Without it the index wraps and the field names the wrong child.
+func checkFieldChildIndex(grammarName, field string, index int) error {
+	if index < 0 || index > math.MaxUint8 {
+		return fmt.Errorf(
+			"grammar %q: field %q child index %d does not fit the uint8 field map limit of %d; "+
+				"split the production so that fields sit within its first %d children",
+			grammarName, field, index, math.MaxUint8, math.MaxUint8+1)
+	}
+	return nil
+}
+
 // buildFieldMaps constructs FieldMapSlices and FieldMapEntries.
 func buildFieldMaps(lang *gotreesitter.Language, ng *NormalizedGrammar) error {
 	if ng.effectiveMetadata {
@@ -1161,6 +1174,9 @@ func buildFieldMaps(lang *gotreesitter.Language, ng *NormalizedGrammar) error {
 			fid, ok := ng.fieldID(fa.FieldName)
 			if !ok {
 				continue
+			}
+			if err := checkFieldChildIndex(ng.GrammarName, fa.FieldName, fa.ChildIndex); err != nil {
+				return err
 			}
 			entries = append(entries, gotreesitter.FieldMapEntry{
 				FieldID:    gotreesitter.FieldID(fid),

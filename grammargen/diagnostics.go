@@ -686,6 +686,12 @@ type ConflictDiag struct {
 	Resolution    string     // how it was resolved (or "GLR" if kept)
 	IsMergedState bool       // was this state produced by LALR merging?
 	MergeCount    int        // how many merge origins this state has
+
+	// noPrecShift records that a shift won with neither precedence above
+	// zero and no right associativity: the condition the LR-split oracle
+	// uses to pick candidates. It is kept apart from Resolution so that a
+	// more precise message does not change which states are split.
+	noPrecShift bool
 }
 
 // String formats the conflict as multi-line text for a report. It gives the
@@ -883,24 +889,15 @@ func resolveConflictsWithDiagAndTrace(ctx context.Context, tables *LRTables, ng 
 					for _, a := range acts {
 						if a.kind == lrReduce {
 							p := &ng.Productions[a.prodIdx]
-							if p.Prec > 0 || resolved[0].prec > 0 {
-								diag.Resolution = fmt.Sprintf("shift wins (prec %d > %d)", resolved[0].prec, p.Prec)
-							} else if p.Assoc == AssocRight {
-								diag.Resolution = "shift wins (right-associative)"
-							} else {
-								diag.Resolution = "shift wins (default yacc behavior)"
-							}
+							diag.Resolution = shiftWinsResolution(resolved[0].prec, p)
+							diag.noPrecShift = p.Prec <= 0 && resolved[0].prec <= 0 && p.Assoc != AssocRight
 							break
 						}
 					}
 				}
 			case len(resolved) == 1 && resolved[0].kind == lrReduce:
 				prod := &ng.Productions[resolved[0].prodIdx]
-				if prod.Assoc == AssocLeft {
-					diag.Resolution = "reduce wins (left-associative)"
-				} else {
-					diag.Resolution = fmt.Sprintf("reduce wins (prec %d)", prod.Prec)
-				}
+				diag.Resolution = reduceWinsResolution(prod, acts, hasShift)
 			case len(resolved) == 0:
 				diag.Resolution = "error (non-associative)"
 			}
@@ -1506,4 +1503,44 @@ func generateWithReportCtx(bgCtx context.Context, g *Grammar, opts reportBuildOp
 // conflicts, split metadata, warnings, and final table counts.
 func generateDiagnosticsReport(g *Grammar) (*GenerateReport, error) {
 	return generateWithReport(g, reportBuildOptions{includeDiagnostics: true})
+}
+
+// shiftWinsResolution names the rule that let a shift win against the
+// reduce of production p. A shift with higher precedence wins on precedence,
+// including a shift at precedence 0 against a negative-precedence reduce.
+// Equal precedence with a right-associative production wins on associativity.
+// Equal zero precedence is the default yacc rule. Any other outcome came from
+// a conflict heuristic in resolveActionConflict.
+func shiftWinsResolution(shiftPrec int, p *Production) string {
+	switch {
+	case shiftPrec > p.Prec:
+		return fmt.Sprintf("shift wins (prec %d > %d)", shiftPrec, p.Prec)
+	case shiftPrec == p.Prec && p.Assoc == AssocRight:
+		return "shift wins (right-associative)"
+	case shiftPrec == 0 && p.Prec == 0:
+		return "shift wins (default yacc behavior)"
+	default:
+		return fmt.Sprintf("shift wins (conflict heuristic; prec %d vs %d)", shiftPrec, p.Prec)
+	}
+}
+
+// reduceWinsResolution names the rule that let the reduce of prod win. Left
+// associativity decides only when the shift has the same precedence; a
+// reduce with higher precedence wins on precedence.
+func reduceWinsResolution(prod *Production, acts []lrAction, hasShift bool) string {
+	if hasShift {
+		for _, a := range acts {
+			if a.kind != lrShift {
+				continue
+			}
+			switch {
+			case prod.Prec > a.prec:
+				return fmt.Sprintf("reduce wins (prec %d > %d)", prod.Prec, a.prec)
+			case prod.Prec == a.prec && prod.Assoc == AssocLeft:
+				return "reduce wins (left-associative)"
+			}
+			break
+		}
+	}
+	return fmt.Sprintf("reduce wins (prec %d)", prod.Prec)
 }
