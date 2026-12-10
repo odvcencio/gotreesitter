@@ -717,8 +717,9 @@ func routeCells(t *testing.T, g routeGrammar, s routeSession) map[string]string 
 
 	// Parser configuration. The limits are set far above what the sample needs, so
 	// they measure which engine a configured parser reaches, not a stop.
-	// These two configurations stop the parse on purpose, so an error is expected.
-	stopsOnPurpose := map[string]bool{"parser_parse_progress_callback_set": true, "parser_parse_cancelled_before_start": true}
+	// This configuration stops the parse on purpose, so an error is expected. A progress
+	// callback returning false continues the parse, so that cell is not a stop cell.
+	stopsOnPurpose := map[string]bool{"parser_parse_cancelled_before_start": true}
 	configured := func(name string, configure func(p *gts.Parser)) {
 		set(name, func() (*gts.Tree, bool) {
 			p := gts.NewParser(g.lang)
@@ -726,6 +727,8 @@ func routeCells(t *testing.T, g routeGrammar, s routeSession) map[string]string 
 			tree, perr := p.Parse(base)
 			if !stopsOnPurpose[name] {
 				note(perr)
+			} else if tree != nil && tree.ParseStopReason() != gts.ParseStopCancelled {
+				rec.note(fmt.Errorf("deliberate stop did not happen for %s: ParseStopReason=%q", name, tree.ParseStopReason()))
 			}
 			return tree, true
 		})

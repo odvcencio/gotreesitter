@@ -288,7 +288,14 @@ func TestOutlineTreeIsSafeForConcurrentUse(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build outliner: %v", err)
 	}
-	wantSymbols, wantReport := outliner.OutlineTree(tree)
+	// Compute the expected result on a separate tree and outliner so the
+	// workers below start on a tree and outliner nobody has used yet.
+	expectedTree, _, _ := loadOutlineFixture(t, "python", "python/app.py")
+	expectedOutliner, err := gts.NewOutliner(lang, query)
+	if err != nil {
+		t.Fatalf("build expected outliner: %v", err)
+	}
+	wantSymbols, wantReport := expectedOutliner.OutlineTree(expectedTree)
 	if wantReport.Symbols == 0 {
 		t.Fatal("the fixture produced no symbols")
 	}
