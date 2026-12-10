@@ -4871,6 +4871,80 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 		}
 	})
 
+	t.Run("a_nonterminal_extra_leaves_conflicts_to_the_older_resolution", func(t *testing.T) {
+		// ext is a nonterminal extra and is also used as an ordinary rule.
+		// This builder builds the shift of ext -> p q . e w as an extra
+		// shift and, where it meets the shift of long -> p q . e x at the
+		// gap, drops its conflict contributor (LRTables.addAction). The
+		// tree-sitter builder compares both items: the one at the gap is
+		// above the reduce of long -> p q at -1, the one of ext at -5 is
+		// below, and the declared conflict keeps the shift and the reduce.
+		// With the item of ext missing, the rule for conflicts at a gap
+		// would say "shift" and drop the parse of "pqe". It is therefore
+		// not asked in a grammar with a nonterminal extra.
+		build := func() *Grammar {
+			g := NewGrammar("nonterminal_extra")
+			g.Define("source_file", Choice(Seq(Sym("long"), Str("e")), Sym("long"), Sym("ext")))
+			g.Define("long", Choice(
+				Prec(-1, Seq(Str("p"), Str("q"))),
+				Prec(-1, Seq(Str("p"), Sym("_tail"))),
+			))
+			g.Define("_tail", Seq(Str("q"), Str("e"), Str("x")))
+			g.Define("ext", Prec(-5, Seq(Str("p"), Str("q"), Str("e"), Str("w"))))
+			g.SetInline("_tail")
+			g.SetExtras(Pat(`\s`), Sym("ext"))
+			g.SetConflicts([]string{"ext", "long"})
+			return g
+		}
+		ng, err := Normalize(build())
+		if err != nil {
+			t.Fatalf("Normalize: %v", err)
+		}
+		gap, extra := false, false
+		for i := range ng.Productions {
+			prod := &ng.Productions[i]
+			name := ng.Symbols[prod.LHS].Name
+			gap = gap || (name == "long" && prod.inlineSpliceGapAt(2))
+			extra = extra || (name == "ext" && prod.IsExtra)
+			if prod.precPlain {
+				t.Fatalf("%s -> %v is precPlain in a grammar with a nonterminal extra", name, prod.RHS)
+			}
+		}
+		if !gap || !extra {
+			t.Fatalf("gap in long = %v, ext is an extra = %v, want both", gap, extra)
+		}
+		legacyLang, err := GenerateLanguage(build())
+		if err != nil {
+			t.Fatalf("GenerateLanguage(legacy): %v", err)
+		}
+		tsGrammar := build()
+		tsGrammar.TableBuilder = TableBuilderTreeSitter
+		tsLang, err := GenerateLanguage(tsGrammar)
+		if err != nil {
+			t.Fatalf("GenerateLanguage(tree-sitter): %v", err)
+		}
+		for src, want := range map[string]string{"pqe": "(source_file (long))", "pqex": "(source_file (long))", "pq": "(source_file (long))"} {
+			legacyTree, err := gotreesitter.NewParser(legacyLang).Parse([]byte(src))
+			if err != nil {
+				t.Fatalf("legacy Parse(%q): %v", src, err)
+			}
+			tsTree, err := gotreesitter.NewParser(tsLang).Parse([]byte(src))
+			if err != nil {
+				t.Fatalf("ts Parse(%q): %v", src, err)
+			}
+			got := legacyTree.RootNode().SExpr(legacyLang)
+			ref := tsTree.RootNode().SExpr(tsLang)
+			if ref != want || tsTree.RootNode().HasError() {
+				t.Fatalf("Parse(%q) tree-sitter builder = %s, want %s", src, ref, want)
+			}
+			if got != want || legacyTree.RootNode().HasError() {
+				t.Fatalf("Parse(%q) default builder = %s, want %s", src, got, want)
+			}
+			legacyTree.Release()
+			tsTree.Release()
+		}
+	})
+
 	t.Run("copies_of_a_spliced_step_are_separate_splices", func(t *testing.T) {
 		// A pass that copies a rule body copies its splice ids with it. Two
 		// copies side by side are two splices, so there is no gap between

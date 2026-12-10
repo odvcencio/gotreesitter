@@ -803,6 +803,14 @@ func Normalize(g *Grammar) (*NormalizedGrammar, error) {
 			if extraNTSet[productions[i].LHS] {
 				productions[i].IsExtra = true
 			}
+			// The rule for conflicts at an inline splice gap is not asked
+			// in a grammar with a nonterminal extra. The shift of an item
+			// of such a rule is an extra shift, and where it meets a
+			// shift of an ordinary item its conflict contributor is
+			// dropped (LRTables.addAction); a reduce of such a rule is
+			// filtered out before the conflict is resolved
+			// (resolveActionConflict). Tree-sitter compares both.
+			productions[i].precPlain = false
 		}
 	}
 
