@@ -51,6 +51,10 @@ func TestJavaNumberLiteralTokens(t *testing.T) {
 			{"1e", "decimal_integer_literal:1 identifier:e"},
 			{"1e+", "decimal_integer_literal:1 identifier:e +:+"},
 			{"0x1p", "hex_integer_literal:0x1 identifier:p"},
+			{"0x.8", "decimal_integer_literal:0 identifier:x .:. decimal_integer_literal:8"},
+			{"0x.8p", "decimal_integer_literal:0 identifier:x .:. decimal_integer_literal:8 identifier:p"},
+			{"0x_.8", "decimal_integer_literal:0 identifier:x_ .:. decimal_integer_literal:8"},
+			{"0x.8p1", "hex_floating_point_literal:0x.8p1"},
 			{"0x1.8", "hex_integer_literal:0x1 .:. decimal_integer_literal:8"},
 		}
 		for _, c := range cases {

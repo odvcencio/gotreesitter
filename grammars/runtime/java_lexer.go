@@ -795,6 +795,7 @@ func (ts *JavaTokenSource) numberToken() gotreesitter.Token {
 				}
 				ts.cur.advanceByte()
 			}
+			intDigits := hexDigits
 			beforeFraction := ts.cur
 			if !ts.cur.eof() && ts.cur.peekByte() == '.' {
 				isFloat = true
@@ -836,8 +837,12 @@ func (ts *JavaTokenSource) numberToken() gotreesitter.Token {
 			}
 			if !sawExponent {
 				// A hexadecimal float needs its p exponent; without one
-				// only the integer part is a literal.
-				if isHexFloat {
+				// only the integer part is a literal. With no integer
+				// digits there is none, so emit just the leading 0.
+				if intDigits == 0 {
+					ts.cur = afterZero
+					isHex = false
+				} else if isHexFloat {
 					ts.cur = beforeFraction
 				}
 				isFloat = false
