@@ -26,11 +26,13 @@ type ParsePolicy struct {
 	LargeFileThreshold int64
 
 	// MaxConcurrent limits the number of files parsed simultaneously.
+	// WalkAndParse treats a value below 1 as 1.
 	MaxConcurrent int
 
-	// ChannelBuffer is the buffer size for the output channel. Must be at
-	// least MaxConcurrent+1 to prevent deadlock when workers hold semaphore
-	// slots while sending on the channel.
+	// ChannelBuffer is the buffer size for the output channel. WalkAndParse
+	// treats a negative value as 0 (unbuffered). A consumer that keeps
+	// reading never deadlocks, whatever the buffer size; a larger buffer
+	// only lets workers finish ahead of a slow consumer.
 	ChannelBuffer int
 
 	// SkipDirs lists directory base names to skip entirely during the walk.
@@ -183,13 +185,17 @@ func DefaultPolicy() ParsePolicy {
 //     send result, release ALL slots.
 //
 // Backpressure: workers release the semaphore AFTER sending on the channel,
-// not before. ChannelBuffer must be at least MaxConcurrent+1 to prevent
-// deadlock. A slow consumer naturally throttles the producer because workers
+// not before. A slow consumer naturally throttles the producer because workers
 // block on the channel send while holding their semaphore slot.
 //
+// Policy limits: a MaxConcurrent below 1 is treated as 1 and a negative
+// ChannelBuffer as 0, so a zero-value ParsePolicy still makes progress.
+//
 // Cancellation: pass a cancellable context to stop the walk early. In-flight
-// parses may complete, but no new files will be dispatched. The channel will
-// close promptly after cancellation.
+// parses may complete, but no new files will be dispatched. Every channel send
+// and semaphore wait also watches ctx, so a consumer that cancels and stops
+// reading does not leak goroutines; results that cannot be delivered are
+// closed. The channel will close promptly after cancellation.
 //
 // Usage:
 //
@@ -210,14 +216,40 @@ func DefaultPolicy() ParsePolicy {
 //	stats := statsFn() // blocks until fully done; safe to call after draining
 //	fmt.Printf("parsed %d files (%d bytes)\n", stats.FilesParsed, stats.BytesParsed)
 func WalkAndParse(ctx context.Context, root string, policy ParsePolicy) (<-chan ParsedFile, func() WalkStats) {
-	ch := make(chan ParsedFile, policy.ChannelBuffer)
+	maxConc := policy.MaxConcurrent
+	if maxConc < 1 {
+		maxConc = 1
+	}
+	chanBuf := policy.ChannelBuffer
+	if chanBuf < 0 {
+		chanBuf = 0
+	}
+	ch := make(chan ParsedFile, chanBuf)
 
 	var stats WalkStats
 	var mu sync.Mutex
 	var bytesTotal int64
 
-	sem := make(chan struct{}, policy.MaxConcurrent)
+	sem := make(chan struct{}, maxConc)
 	var wg sync.WaitGroup
+
+	// send delivers pf unless ctx is cancelled first. An abandoned result is
+	// closed here because no consumer will ever own it.
+	send := func(pf ParsedFile) bool {
+		// A select with both cases ready picks one at random, so check for
+		// cancellation first rather than queue a result nobody will read.
+		if ctx.Err() != nil {
+			pf.Close()
+			return false
+		}
+		select {
+		case ch <- pf:
+			return true
+		case <-ctx.Done():
+			pf.Close()
+			return false
+		}
+	}
 
 	skipDirSet := make(map[string]struct{}, len(policy.SkipDirs))
 	for _, d := range policy.SkipDirs {
@@ -333,9 +365,19 @@ func WalkAndParse(ctx context.Context, root string, policy ParsePolicy) (<-chan 
 					Message: "acquiring exclusive access",
 				})
 
-				// Acquire ALL semaphore slots.
-				for i := 0; i < policy.MaxConcurrent; i++ {
-					sem <- struct{}{}
+				// Acquire ALL semaphore slots. On cancellation, give back
+				// the slots already held and stop the walk.
+				held := 0
+				for held < maxConc {
+					select {
+					case sem <- struct{}{}:
+						held++
+					case <-ctx.Done():
+						for ; held > 0; held-- {
+							<-sem
+						}
+						return ctx.Err()
+					}
 				}
 
 				// Wait for in-flight workers to finish before parsing inline.
@@ -365,15 +407,22 @@ func WalkAndParse(ctx context.Context, root string, policy ParsePolicy) (<-chan 
 					FileNum: num,
 				})
 
-				ch <- pf
+				delivered := send(pf)
 
 				// Release ALL slots.
-				for i := 0; i < policy.MaxConcurrent; i++ {
+				for i := 0; i < maxConc; i++ {
 					<-sem
+				}
+				if !delivered {
+					return ctx.Err()
 				}
 			} else {
 				// Normal file: acquire 1 slot.
-				sem <- struct{}{}
+				select {
+				case sem <- struct{}{}:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
 				wg.Add(1)
 
 				go func(filePath string, entry *LangEntry, size int64, fileNum int, readOnlyMode bool) {
@@ -410,7 +459,7 @@ func WalkAndParse(ctx context.Context, root string, policy ParsePolicy) (<-chan 
 					}
 
 					// Send BEFORE releasing semaphore (critical for backpressure).
-					ch <- pf
+					send(pf)
 					<-sem
 				}(p, lang, fileSize, num, skipTree)
 			}

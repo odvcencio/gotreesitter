@@ -352,6 +352,11 @@ func (p *regexParser) parseCharClass() (*regexNode, error) {
 				if err != nil {
 					return nil, err
 				}
+				// A reversed range would corrupt mergeRanges and
+				// complementRanges, so reject it as Go's regexp does.
+				if hi < ch {
+					return nil, fmt.Errorf("invalid character class range: %s-%s", string(ch), string(hi))
+				}
 				ranges = append(ranges, runeRange{ch, hi})
 				continue
 			}

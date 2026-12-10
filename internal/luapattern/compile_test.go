@@ -61,3 +61,90 @@ func TestCompileUppercaseClassesAndNonGreedy(t *testing.T) {
 		})
 	}
 }
+
+func TestCompileLuaSemantics(t *testing.T) {
+	tests := []struct {
+		name     string
+		pattern  string
+		matches  []string
+		nonMatch []string
+	}{
+		// Bug (a): complement classes inside a bracket class.
+		{"class complement not first", `^[a%D]$`, []string{"a", "x", "-"}, []string{"1", "5"}},
+		{"class complement first", `^[%Ax]$`, []string{"1", "x", "-"}, []string{"a", "Z"}},
+		{"class complement S", `^[%S]+$`, []string{"ab"}, []string{"a b"}},
+		{"class complement negated", `^[^%A]$`, []string{"a", "Q"}, []string{"1", "-"}},
+		{"class z", `^[%z]$`, []string{"\x00"}, []string{"a"}},
+		{"class Z", `^[%Z]$`, []string{"a", "é"}, []string{"\x00"}},
+		{"class lower and digit", `^[%l%d_]+$`, []string{"ab_1"}, []string{"aB"}},
+		{"class escaped dash", `^[a%-]+$`, []string{"a-a"}, []string{"b"}},
+		{"class escaped dash between characters", `^[a%-z]$`, []string{"a", "-", "z"}, []string{"b", "y"}},
+		{"class escaped dash before a lower character", `^[z%-a]$`, []string{"z", "-", "a"}, []string{"b"}},
+		// Bug (b): regex operators that are literals in Lua.
+		{"literal pipe", `^a|b$`, []string{"a|b"}, []string{"a", "b"}},
+		{"literal braces", `^a{2}$`, []string{"a{2}"}, []string{"aa"}},
+		{"literal backslash", `^a\d$`, []string{`a\d`}, []string{"a1"}},
+		{"caret mid pattern", `a^b`, []string{"a^b"}, []string{"ab"}},
+		{"dollar mid pattern", `a$b`, []string{"a$b"}, []string{"ab"}},
+		{"anchors still work", `^ab$`, []string{"ab"}, []string{"xab", "abx"}},
+		{"class backslash", `^[\]+$`, []string{`\\`}, []string{"n"}},
+		{"class open bracket", `^[[]+$`, []string{"[["}, []string{"]"}},
+		{"class leading close bracket", `^[]a]+$`, []string{"]a]"}, []string{"b"}},
+		{"negated class leading close bracket", `^[^]]+$`, []string{"abc"}, []string{"a]"}},
+		// Bug (c): '.' matches newline.
+		{"dot matches newline", `^a.b$`, []string{"a\nb", "axb"}, []string{"ab"}},
+		// Bug (d): %s includes \v.
+		{"space includes vertical tab", `^%s$`, []string{"\v", " ", "\t", "\n", "\f", "\r"}, []string{"a"}},
+		{"class space includes vertical tab", `^[%s]$`, []string{"\v"}, []string{"a"}},
+		{"non-space excludes vertical tab", `^%S$`, []string{"a"}, []string{"\v"}},
+		// Outside-class classes.
+		{"alpha", `^%a+$`, []string{"abC"}, []string{"a1"}},
+		{"cntrl", `^%c$`, []string{"\x01"}, []string{"a"}},
+		{"punct", `^%p$`, []string{"!"}, []string{"a"}},
+		{"upper lower", `^%u%l$`, []string{"Ab"}, []string{"ab", "AB"}},
+		{"xdigit", `^%x+$`, []string{"fF09"}, []string{"g"}},
+		{"alnum complement", `^%W$`, []string{"-"}, []string{"a"}},
+		{"z outside", `^%z$`, []string{"\x00"}, []string{"a"}},
+		{"Z outside", `^%Z$`, []string{"a"}, []string{"\x00"}},
+		{"escaped dot", `^%.$`, []string{"."}, []string{"a"}},
+		{"escaped percent", `^%%$`, []string{"%"}, []string{"a"}},
+		{"escaped multibyte", `^%é$`, []string{"é"}, []string{"e"}},
+		// Shipped patterns.
+		{"shipped constant", `^[%u_][%u%d_]+$`, []string{"FOO_1", "_A1"}, []string{"foo", "Foo"}},
+		{"shipped constant at", `^[%u@][%u%d_]+$`, []string{"@AB"}, []string{"ab"}},
+		{"shipped parameter", `^%$[1-9]?$`, []string{"$", "$3"}, []string{"$0", "3"}},
+		{"shipped macro", `^[a-z]?[0-9]*[A-Z-_]+$`, []string{"A_B", "x1A"}, []string{"abc"}},
+		{"shipped doc comment", `^/[*][*][^*].*[*]/$`, []string{"/** hi */", "/** a\nb */"}, []string{"/* hi */"}},
+		{"shipped comment dashes", `^[-][-](%s?)`, []string{"-- x", "--x"}, []string{"-x"}},
+		{"shipped field", `^[%l_].*$`, []string{"foo", "_x\ny"}, []string{"Foo"}},
+		{"shipped label", `^%.`, []string{".x"}, []string{"x."}},
+		{"shipped hash bang", `^#!/`, []string{"#!/bin/sh"}, []string{" #!/"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rx, err := Compile(tt.pattern)
+			if err != nil {
+				t.Fatalf("Compile(%q): %v", tt.pattern, err)
+			}
+			for _, input := range tt.matches {
+				if !rx.MatchString(input) {
+					t.Errorf("Compile(%q).MatchString(%q) = false, want true (regexp %s)", tt.pattern, input, rx)
+				}
+			}
+			for _, input := range tt.nonMatch {
+				if rx.MatchString(input) {
+					t.Errorf("Compile(%q).MatchString(%q) = true, want false (regexp %s)", tt.pattern, input, rx)
+				}
+			}
+		})
+	}
+}
+
+func TestCompileUnsupportedPatterns(t *testing.T) {
+	for _, pattern := range []string{`%bxy`, `%f[%w]`, `(a)%1`, `a%9`, `[%b]`, `abc%`, `[%f]`} {
+		if rx, err := Compile(pattern); err == nil {
+			t.Errorf("Compile(%q) = %s, want error", pattern, rx)
+		}
+	}
+}

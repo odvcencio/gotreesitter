@@ -825,3 +825,46 @@ func TestHighlightInheritanceCycleTerminates(t *testing.T) {
 		t.Errorf("self-cycle query count = %d, want 1", strings.Count(self.HighlightQuery, "(self) @z"))
 	}
 }
+
+// TestDetectLanguageWithoutExtIndex checks the fallback used when a concurrent
+// Register resets extIndex between ensureReady and DetectLanguage's read lock.
+func TestDetectLanguageWithoutExtIndex(t *testing.T) {
+	if DetectLanguage("x.go") == nil {
+		t.Fatal("DetectLanguage(x.go) = nil with index")
+	}
+
+	registryMu.Lock()
+	defer registryMu.Unlock()
+	if extIndex == nil {
+		t.Fatal("extIndex is nil after DetectLanguage; cannot compare")
+	}
+	saved := extIndex
+	defer func() { extIndex = saved }()
+
+	names := []string{"x.go", "main.go", "a.blade.php", "x.py", "noext"}
+	for i := range registry {
+		for _, ext := range registry[i].Extensions {
+			names = append(names, "x"+ext)
+		}
+	}
+	want := make([]*LangEntry, len(names))
+	for i, n := range names {
+		want[i] = detectLanguageLocked(n)
+	}
+	extIndex = nil
+	for i, n := range names {
+		if got := detectLanguageLocked(n); got != want[i] {
+			t.Fatalf("detectLanguageLocked(%q) without index = %v, with index = %v", n, entryName(got), entryName(want[i]))
+		}
+	}
+	if got := detectLanguageLocked("x.go"); got == nil || got.Name != "go" {
+		t.Fatalf("x.go without index = %v, want go", entryName(got))
+	}
+}
+
+func entryName(e *LangEntry) string {
+	if e == nil {
+		return "<nil>"
+	}
+	return e.Name
+}

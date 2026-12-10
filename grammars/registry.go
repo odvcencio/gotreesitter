@@ -385,7 +385,31 @@ func DetectLanguage(filename string) *LangEntry {
 	ensureReady()
 	registryMu.RLock()
 	defer registryMu.RUnlock()
+	return detectLanguageLocked(filename)
+}
 
+// lookupExtLocked resolves a dot-suffix to a registry entry. It uses extIndex
+// when present. A concurrent Register can reset extIndex to nil between
+// ensureReady and the read lock in DetectLanguage, so it falls back to a scan
+// in registry order with first registration winning, exactly like
+// buildExtIndex. MUST be called with registryMu held (read or write).
+func lookupExtLocked(suffix string) *LangEntry {
+	if extIndex != nil {
+		return extIndex[suffix]
+	}
+	for i := range registry {
+		for _, ext := range registry[i].Extensions {
+			if ext == suffix {
+				return &registry[i]
+			}
+		}
+	}
+	return nil
+}
+
+// detectLanguageLocked is the body of DetectLanguage.
+// MUST be called with registryMu held (read or write).
+func detectLanguageLocked(filename string) *LangEntry {
 	// 1. Exact filename match (e.g., "Makefile", "Dockerfile", ".bashrc",
 	//    "nginx.conf"). Most specific, so checked first.
 	base := path.Base(filename)
@@ -406,7 +430,7 @@ func DetectLanguage(filename string) *LangEntry {
 	}
 	// suffixes[0] is shortest; check longest (highest index) first.
 	for i := nsuf - 1; i >= 0; i-- {
-		if entry, ok := extIndex[suffixes[i]]; ok {
+		if entry := lookupExtLocked(suffixes[i]); entry != nil {
 			return entry
 		}
 	}
