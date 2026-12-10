@@ -3922,7 +3922,7 @@ func resolveActionConflict(lookaheadSym int, actions []lrAction, ng *NormalizedG
 			// represent genuine ambiguities declared by the grammar author.
 			sameLHS := shiftActionMatchesReduceLHSFamily(shift, prod.LHS, ng, cache)
 			if sameLHS {
-				if preferred, ok := spliceGapConflictPreference(shifts, reduces, prod.LHS, reduceMeta.prec, ng); ok {
+				if preferred, ok := spliceGapConflictPreference(shifts, reduces, ng); ok {
 					return preferred, nil
 				}
 				shiftP := shiftMeta.prec
@@ -3958,6 +3958,19 @@ func resolveActionConflict(lookaheadSym int, actions []lrAction, ng *NormalizedG
 		if reduceLHSInAnyConflictGroup(reduces, ng, cache) {
 			shiftP := shiftMeta.prec
 			reduceP := reduceMeta.prec
+			// With an item at an inline splice gap in the conflict, the
+			// advanced items decide before any comparison of the shift's
+			// one number, the comparisons with the precedences table
+			// below included. The repeat continuation keeps its place
+			// before that answer.
+			if shiftHasSpliceGapContributor(shift) {
+				if preferred, ok := preferredLoweredRepeatContinuationShift(lookaheadSym, shifts, reduces, ng, cache); ok {
+					return []lrAction{preferred}, nil
+				}
+				if preferred, ok := spliceGapConflictPreference(shifts, reduces, ng); ok {
+					return preferred, nil
+				}
+			}
 			// Consult precedences table for SYMBOL-level ordering before
 			// falling through to numeric prec comparison. This ensures
 			// that SYMBOL entries like update_expression can resolve
@@ -3988,9 +4001,6 @@ func resolveActionConflict(lookaheadSym int, actions []lrAction, ng *NormalizedG
 			// Check if precedence can resolve this definitively.
 			if preferred, ok := preferredLoweredRepeatContinuationShift(lookaheadSym, shifts, reduces, ng, cache); ok {
 				return []lrAction{preferred}, nil
-			}
-			if preferred, ok := spliceGapConflictPreference(shifts, reduces, prod.LHS, reduceP, ng); ok {
-				return preferred, nil
 			}
 			if (shiftP != 0 || reduceP != 0) && shiftP != reduceP {
 				// Clear precedence difference — resolve deterministically.
@@ -4039,6 +4049,24 @@ func resolveActionConflict(lookaheadSym int, actions []lrAction, ng *NormalizedG
 
 		shiftPrec := shiftMeta.prec
 		reducePrec := reduceMeta.prec
+		// With an item at an inline splice gap in the conflict, shiftPrec
+		// is not the precedence that tree-sitter compares: it can be that
+		// of an item with the dot at zero, or that of the one item with
+		// the left-hand side of the reduce, which the gap left without a
+		// precedence while an item of another rule ties or outranks the
+		// reduce. There the advanced items decide, before any comparison
+		// of shiftPrec with a number or with the precedences table. The
+		// repeat continuation keeps its place before that answer.
+		if shiftHasSpliceGapContributor(shift) {
+			if reducePrec != 0 || shiftPrec != 0 || reduceMeta.assoc != AssocNone {
+				if preferred, ok := preferredLoweredRepeatContinuationShift(lookaheadSym, shifts, reduces, ng, cache); ok {
+					return []lrAction{preferred}, nil
+				}
+			}
+			if preferred, ok := spliceGapConflictPreference(shifts, reduces, ng); ok {
+				return preferred, nil
+			}
+		}
 		// Consult the precedences table for SYMBOL-level ordering.
 		// Only apply when:
 		// 1. The reduce production's LHS is a SYMBOL entry in the table
@@ -4082,15 +4110,6 @@ func resolveActionConflict(lookaheadSym int, actions []lrAction, ng *NormalizedG
 			// (matching internal/tablebuild/conflict.go StepIndex > 0). This
 			// holds only for precedences that apply at the conflict point
 			// (advancedPrecedenceAppliesAtConflict).
-			//
-			// With an item at an inline splice gap, shiftPrec can also be
-			// too low: it is that of the item with the left-hand side of
-			// the reduce, which the gap left without a precedence, while an
-			// item of another rule ties or outranks the reduce. There the
-			// advanced items decide both ways.
-			if preferred, ok := spliceGapConflictPreference(shifts, reduces, prod.LHS, reducePrec, ng); ok {
-				return preferred, nil
-			}
 			if preferred, ok := preferredAdvancedShiftPrecedence(shifts, reduces, ng); ok &&
 				len(preferred) == 1 && preferred[0].kind == lrReduce &&
 				advancedPrecedenceAppliesAtConflict(shifts, reduces, ng) &&
@@ -5696,18 +5715,70 @@ func shiftMetadataForReduce(shift lrAction, reduceLHS int, ng *NormalizedGrammar
 // has consumed input. Tree-sitter excludes closure items at dot zero.
 //
 // Without an item at an inline splice gap it answers only when every item is
-// strictly below the reduce or every item is strictly above it. An item that
-// ties the reduce gives no answer, and the comparison of one number per shift
-// decides (shiftMetadataForReduce).
+// strictly below the reduce or every item is strictly above it, by number. An
+// item that ties the reduce, or a named precedence, gives no answer, and the
+// comparison of one number per shift decides (shiftMetadataForReduce).
 //
-// An item at an inline splice gap (lrShiftContributor.spliceGap) had the
-// precedence of its production before it had a gap. The one number per shift
-// was right for that precedence in many grammars, and is not for the
-// precedence at the gap: it can come from an item with the dot at zero, or
-// from the one item with the left-hand side of the reduce. When such an item
-// takes part, the answer is therefore the whole of the rule that tree-sitter
-// applies to these items (internal/tablebuild/conflict.go, shiftIsLess,
-// shiftIsEqual, shiftIsMore):
+// With an item at an inline splice gap the answer is that of
+// spliceGapAdvancedPrecedence.
+func preferredAdvancedShiftPrecedence(shifts, reduces []lrAction, ng *NormalizedGrammar) ([]lrAction, bool) {
+	if len(shifts) != 1 || len(reduces) != 1 || ng == nil {
+		return nil, false
+	}
+	reduce := reduces[0]
+	if reduce.prodIdx < 0 || reduce.prodIdx >= len(ng.Productions) {
+		return nil, false
+	}
+	reduceProd := &ng.Productions[reduce.prodIdx]
+	contributors := shifts[0].conflictContributors
+	if len(contributors) == 0 {
+		return nil, false
+	}
+	if shiftHasSpliceGapContributor(shifts[0]) {
+		return spliceGapAdvancedPrecedence(shifts[0], reduce, reduceProd, ng)
+	}
+	if reduceProd.PrecIsNamed {
+		return nil, false
+	}
+	reducePrec := reduceProd.Prec
+	direction := 0
+	for _, contributor := range contributors {
+		if contributor.precIsNamed {
+			return nil, false
+		}
+		cmp := 0
+		if contributor.prec < reducePrec {
+			cmp = -1
+		} else if contributor.prec > reducePrec {
+			cmp = 1
+		}
+		if cmp == 0 {
+			return nil, false
+		}
+		if direction != 0 && direction != cmp {
+			return nil, false
+		}
+		direction = cmp
+	}
+	if direction < 0 {
+		return []lrAction{reduce}, true
+	}
+	if direction > 0 {
+		return []lrAction{shifts[0]}, true
+	}
+	return nil, false
+}
+
+// spliceGapAdvancedPrecedence decides a conflict of one shift and one reduce
+// in which an item at an inline splice gap takes part
+// (lrShiftContributor.spliceGap). Such an item had the precedence of its
+// production before it had a gap. The one number per shift was right for that
+// precedence in many grammars, and is not for the precedence at the gap: it
+// can come from an item with the dot at zero, or from the one item with the
+// left-hand side of the reduce. The answer is therefore the whole of the rule
+// that tree-sitter applies to the advanced items
+// (internal/tablebuild/conflict.go, shiftIsLess, shiftIsEqual, shiftIsMore),
+// with each item compared by compareAdvancedItemWithReduce:
 //
 //   - An item above the reduce and none below: shift.
 //   - An item below the reduce and none above: reduce. If another item ties
@@ -5717,78 +5788,123 @@ func shiftMetadataForReduce(shift lrAction, reduceLHS int, ng *NormalizedGrammar
 //   - An item above and an item below: no answer.
 //
 // Tree-sitter reports an unresolved conflict where this gives no answer.
-func preferredAdvancedShiftPrecedence(shifts, reduces []lrAction, ng *NormalizedGrammar) ([]lrAction, bool) {
-	if len(shifts) != 1 || len(reduces) != 1 || ng == nil {
-		return nil, false
-	}
-	reduce := reduces[0]
-	if reduce.prodIdx < 0 || reduce.prodIdx >= len(ng.Productions) {
-		return nil, false
-	}
-	reduceProd := ng.Productions[reduce.prodIdx]
-	if reduceProd.PrecIsNamed {
-		return nil, false
-	}
-	contributors := shifts[0].conflictContributors
-	if len(contributors) == 0 {
-		return nil, false
-	}
-	reducePrec := reduceProd.Prec
-	lower, higher, equal, gap := false, false, false, false
-	for _, contributor := range contributors {
-		if contributor.precIsNamed {
-			return nil, false
-		}
-		switch {
-		case contributor.prec < reducePrec:
+func spliceGapAdvancedPrecedence(shift, reduce lrAction, reduceProd *Production, ng *NormalizedGrammar) ([]lrAction, bool) {
+	lower, higher, equal := false, false, false
+	for _, contributor := range shift.conflictContributors {
+		switch compareAdvancedItemWithReduce(ng, contributor, reduceProd) {
+		case -1:
 			lower = true
-		case contributor.prec > reducePrec:
+		case 1:
 			higher = true
 		default:
 			equal = true
 		}
-		gap = gap || contributor.spliceGap
-	}
-	if lower && higher {
-		return nil, false
-	}
-	if !gap && equal {
-		return nil, false
 	}
 	switch {
+	case lower && higher:
+		return nil, false
 	case higher:
-		return []lrAction{shifts[0]}, true
+		return []lrAction{shift}, true
 	case lower:
 		if equal && reduceProd.Assoc == AssocRight {
-			return []lrAction{shifts[0]}, true
+			return []lrAction{shift}, true
 		}
 		return []lrAction{reduce}, true
 	}
-	// Every item ties the reduce, and one of them is at a gap.
 	switch reduceProd.Assoc {
 	case AssocLeft:
 		return []lrAction{reduce}, true
 	case AssocRight:
-		return []lrAction{shifts[0]}, true
+		return []lrAction{shift}, true
 	}
 	return nil, false
 }
 
+// compareAdvancedItemWithReduce is tree-sitter's comparison of the precedence
+// of an advanced item with that of a reduce
+// (internal/tablebuild/conflict.go comparePrecedence; build_parse_table.rs
+// compare_precedence), on the default builder's data. It returns -1, 0 or 1
+// when the item is below, level with or above the reduce.
+//
+// Two precedences that are not named compare as numbers when one of them is
+// not zero. Every other pair is ordered only by the grammar's precedence
+// lists: an entry that is a name stands for the side with that named
+// precedence, an entry that is a rule stands for the side whose production
+// belongs to that rule, and in the first list that holds an entry of each
+// side the earlier entry is the higher one. An entry that stands for both
+// sides counts for the item, as in tree-sitter.
+//
+// Normalization turns a named precedence into a number
+// (lowerRuleForLegacyNormalize); namedPrecedenceNames gives the name back. A
+// name that no list declares keeps the number 0 there, which is also the
+// number of the last declared name, so it compares as that name.
+// Tree-sitter rejects a grammar that uses an undeclared name.
+func compareAdvancedItemWithReduce(ng *NormalizedGrammar, item lrShiftContributor, reduceProd *Production) int {
+	if !item.precIsNamed && !reduceProd.PrecIsNamed && (item.prec != 0 || reduceProd.Prec != 0) {
+		switch {
+		case item.prec < reduceProd.Prec:
+			return -1
+		case item.prec > reduceProd.Prec:
+			return 1
+		}
+		return 0
+	}
+	if ng == nil || len(ng.precedenceOrderings) == 0 {
+		return 0
+	}
+	sideName := func(named bool, prec int) string {
+		if !named {
+			return ""
+		}
+		return ng.namedPrecedenceNames[prec]
+	}
+	itemName := sideName(item.precIsNamed, item.prec)
+	reduceName := sideName(reduceProd.PrecIsNamed, reduceProd.Prec)
+	entryMatches := func(entry PrecEntry, precName string, lhs int) bool {
+		if !entry.IsSymbol {
+			return precName != "" && precName == entry.Name
+		}
+		return lhs >= 0 && lhs < len(ng.Symbols) && ng.Symbols[lhs].Name == entry.Name
+	}
+	for _, list := range ng.precedenceOrderings {
+		sawItem, sawReduce := false, false
+		for _, entry := range list {
+			if entryMatches(entry, itemName, item.lhsSym) {
+				sawItem = true
+				if sawReduce {
+					return -1
+				}
+			} else if entryMatches(entry, reduceName, reduceProd.LHS) {
+				sawReduce = true
+				if sawItem {
+					return 1
+				}
+			}
+		}
+	}
+	return 0
+}
+
 // spliceGapConflictPreference returns the answer of
-// preferredAdvancedShiftPrecedence for a conflict in which an item at an
-// inline splice gap takes part, under the guards that the reduce preference
-// of that function has in resolveActionConflict. The resolver asks it at
-// each place where it would compare one number per shift. It gives no answer
-// for a conflict without such an item, which resolves as before.
-func spliceGapConflictPreference(shifts, reduces []lrAction, reduceLHS, reducePrec int, ng *NormalizedGrammar) ([]lrAction, bool) {
+// spliceGapAdvancedPrecedence for a conflict in which an item at an inline
+// splice gap takes part, when the precedences it compares are the ones at the
+// conflict (advancedPrecedenceAppliesAtConflict). The resolver asks it before
+// each place where it would compare one number per shift, with another number
+// or with an entry of the precedence lists. It gives no answer for a conflict
+// without such an item, which resolves as before.
+//
+// The reduce preference for conflicts without such an item also requires that
+// no rule of the shift outranks the reduce in the precedence lists
+// (advancedShiftOutranksReduceInPrecedenceOrder). That check is not made
+// here: compareAdvancedItemWithReduce already reads the lists for each item,
+// and the check also reads the rules of items with the dot at zero, which
+// tree-sitter does not compare.
+func spliceGapConflictPreference(shifts, reduces []lrAction, ng *NormalizedGrammar) ([]lrAction, bool) {
 	if len(shifts) != 1 || !shiftHasSpliceGapContributor(shifts[0]) {
 		return nil, false
 	}
 	preferred, ok := preferredAdvancedShiftPrecedence(shifts, reduces, ng)
 	if !ok || len(preferred) != 1 || !advancedPrecedenceAppliesAtConflict(shifts, reduces, ng) {
-		return nil, false
-	}
-	if preferred[0].kind == lrReduce && advancedShiftOutranksReduceInPrecedenceOrder(shifts[0], reduceLHS, reducePrec, ng) {
 		return nil, false
 	}
 	return preferred, true

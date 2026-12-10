@@ -4136,6 +4136,217 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 		}
 	})
 
+	t.Run("precedence_lists_order_an_item_at_a_splice_gap", func(t *testing.T) {
+		// The tree-sitter builder compares an advanced item with the reduce
+		// by number only when one of the two precedences is a number that
+		// is not zero. Every other pair is ordered by the grammar's
+		// precedence lists: by the rule of each side, and by the name of a
+		// named precedence (internal/tablebuild/conflict.go
+		// comparePrecedence). Associativity decides only when the lists say
+		// nothing. An item at a splice gap has no precedence, so the lists
+		// decide for it where the number or the name of the wrapper decided
+		// before. The resolver's comparisons of one number per shift with
+		// the lists also read the rule and the name of an item with the dot
+		// at zero, which does not take part.
+		pq := func() *Rule { return Seq(Str("p"), Str("q")) }
+		inlined := func() *Rule { return Seq(Str("p"), Sym("_tail")) }
+		// both is an explicit alternative and an inlined one with the same
+		// symbols: one production that stands for two items.
+		both := func() *Rule { return Choice(Seq(Str("p"), Str("q"), Str("e"), Str("x")), inlined()) }
+		rule := func(name string) PrecEntry { return PrecEntry{IsSymbol: true, Name: name} }
+		named := func(name string) PrecEntry { return PrecEntry{Name: name} }
+		names := []PrecEntry{named("top"), named("mid"), named("low")}
+		// entryNamed gives the item entry -> . entry "x" the named
+		// precedence top; entryPlain gives it none.
+		entryNamed := func() *Rule {
+			return Choice(Str("e"), PrecNamed("top", Seq(Sym("entry"), Str("x"))))
+		}
+		entryPlain := func() *Rule { return Choice(Str("e"), Seq(Sym("entry"), Str("x"))) }
+		// The second alternative of short is inlined, so the reduced rule
+		// has the item at the gap.
+		shortWithGap := func(reduce *Rule) *Rule {
+			return Choice(reduce, Prec(7, Seq(Str("p"), Sym("_tail"))))
+		}
+		plainLong := func() *Rule { return Seq(Str("p"), Str("q"), Str("e"), Str("x")) }
+
+		shiftTrees := map[string]string{"pqex": "(source_file (long))"}
+		reduceTrees := map[string]string{"pqe": "(source_file (short))"}
+		entryShiftTrees := map[string]string{"pqe": "(source_file (long (entry)))", "pqex": "(source_file (long (entry (entry))))"}
+		sameRuleShiftTrees := map[string]string{"pqex": "(source_file (long))", "pqeyez": "(source_file (short))"}
+		sameRuleReduceTrees := map[string]string{"pqez": "(source_file (short))"}
+		for _, tc := range []struct {
+			name  string
+			short *Rule
+			long  *Rule
+			// entry, when set, makes _tail = seq("q", entry).
+			entry *Rule
+			// sameRule puts the item at the gap into short:
+			// source_file = choice(seq(short, "e", "z"), long) and
+			// _tail = seq("q", "e", "y").
+			sameRule    bool
+			precedences [][]PrecEntry
+			conflicts   [][]string
+			trees       map[string]string
+		}{
+			// The lists order the rule of the item and the rule of the
+			// reduce.
+			{name: "rule_order_puts_right_assoc_reduce_above_the_gap", short: PrecRight(0, pq()), long: Prec(-1, inlined()),
+				precedences: [][]PrecEntry{{rule("short"), rule("long")}}, trees: reduceTrees},
+			{name: "rule_order_puts_reduce_without_precedence_above_the_gap", short: pq(), long: Prec(-1, inlined()),
+				precedences: [][]PrecEntry{{rule("short"), rule("long")}}, trees: reduceTrees},
+			{name: "rule_order_puts_right_assoc_reduce_above_the_gap_under_positive_wrapper", short: PrecRight(0, pq()), long: Prec(5, inlined()),
+				precedences: [][]PrecEntry{{rule("short"), rule("long")}}, trees: reduceTrees},
+			{name: "rule_order_puts_left_assoc_reduce_below_the_gap", short: PrecLeft(0, pq()), long: Prec(-1, inlined()),
+				precedences: [][]PrecEntry{{rule("long"), rule("short")}}, trees: shiftTrees},
+			{name: "number_of_the_reduce_decides_before_the_rule_order", short: PrecRight(5, pq()), long: Prec(5, inlined()),
+				precedences: [][]PrecEntry{{rule("long"), rule("short")}}, trees: reduceTrees},
+			{name: "order_of_other_rules_leaves_the_tie_to_associativity", short: PrecRight(0, pq()), long: Prec(-1, inlined()),
+				precedences: [][]PrecEntry{{rule("short"), rule("source_file")}}, trees: shiftTrees},
+			{name: "second_list_orders_the_rules", short: PrecRight(0, pq()), long: Prec(-1, inlined()),
+				precedences: [][]PrecEntry{{rule("short"), rule("source_file")}, {rule("long"), rule("short")}}, trees: shiftTrees},
+			{name: "rule_order_above_the_gap_with_declared_conflict_of_the_reduced_rule", short: PrecRight(0, pq()), long: Prec(-1, inlined()),
+				precedences: [][]PrecEntry{{rule("short"), rule("long")}}, conflicts: [][]string{{"short", "source_file"}}, trees: reduceTrees},
+			{name: "rule_order_below_the_gap_with_declared_conflict_of_the_reduced_rule", short: PrecLeft(0, pq()), long: Prec(-1, inlined()),
+				precedences: [][]PrecEntry{{rule("long"), rule("short")}}, conflicts: [][]string{{"short", "source_file"}}, trees: shiftTrees},
+			{name: "rule_order_puts_reduce_above_both_items", short: PrecRight(0, pq()), long: Prec(-1, both()),
+				precedences: [][]PrecEntry{{rule("short"), rule("long")}}, trees: reduceTrees},
+			{name: "rule_order_puts_reduce_below_both_items", short: PrecLeft(0, pq()), long: Prec(5, both()),
+				precedences: [][]PrecEntry{{rule("long"), rule("short")}}, trees: shiftTrees},
+			// The item of the reduced rule ties the reduce, and the lists
+			// place the item of the other rule.
+			{name: "rule_order_puts_the_other_rule_above_a_left_assoc_reduce", short: shortWithGap(PrecLeft(0, pq())), long: plainLong(), sameRule: true,
+				precedences: [][]PrecEntry{{rule("long"), rule("short")}}, trees: sameRuleShiftTrees},
+			{name: "rule_order_puts_the_other_rule_below_a_right_assoc_reduce", short: shortWithGap(PrecRight(0, pq())), long: plainLong(), sameRule: true,
+				precedences: [][]PrecEntry{{rule("short"), rule("long")}}, trees: sameRuleShiftTrees},
+			{name: "rule_order_puts_the_other_rule_below_a_left_assoc_reduce", short: shortWithGap(PrecLeft(0, pq())), long: plainLong(), sameRule: true,
+				precedences: [][]PrecEntry{{rule("short"), rule("long")}}, trees: sameRuleReduceTrees},
+			// The reduce has a named precedence. The item at the gap has
+			// none, whatever the name on its wrapper, so the two tie
+			// unless a list holds the rule of the item.
+			{name: "named_right_assoc_reduce_ties_the_gap_under_higher_name", short: PrecRightNamed("mid", pq()), long: PrecNamed("top", inlined()),
+				precedences: [][]PrecEntry{names}, trees: shiftTrees},
+			{name: "named_left_assoc_reduce_ties_the_gap_under_higher_name", short: PrecLeftNamed("mid", pq()), long: PrecNamed("top", inlined()),
+				precedences: [][]PrecEntry{names}, trees: reduceTrees},
+			{name: "named_right_assoc_reduce_ties_the_gap_under_lower_name", short: PrecRightNamed("mid", pq()), long: PrecNamed("low", inlined()),
+				precedences: [][]PrecEntry{names}, trees: shiftTrees},
+			{name: "named_right_assoc_reduce_ties_the_gap_and_is_above_the_twin", short: PrecRightNamed("mid", pq()), long: PrecNamed("low", both()),
+				precedences: [][]PrecEntry{names}, trees: shiftTrees},
+			{name: "named_left_assoc_reduce_ties_the_gap_and_is_above_the_twin", short: PrecLeftNamed("mid", pq()), long: PrecNamed("low", both()),
+				precedences: [][]PrecEntry{names}, trees: reduceTrees},
+			{name: "named_left_assoc_reduce_ties_the_gap_and_is_below_the_twin", short: PrecLeftNamed("mid", pq()), long: PrecNamed("top", both()),
+				precedences: [][]PrecEntry{names}, trees: shiftTrees},
+			{name: "rule_of_the_gap_below_the_name_of_the_reduce", short: PrecRightNamed("mid", pq()), long: PrecNamed("top", inlined()),
+				precedences: [][]PrecEntry{{named("top"), named("mid"), rule("long"), named("low")}}, trees: reduceTrees},
+			{name: "rule_of_the_gap_above_the_name_of_the_reduce", short: PrecLeftNamed("mid", pq()), long: PrecNamed("low", inlined()),
+				precedences: [][]PrecEntry{{rule("long"), named("top"), named("mid"), named("low")}}, trees: shiftTrees},
+			// Normalization numbers the names top, mid and low 2, 1 and 0.
+			// A reduce with the number 1 or 2 is not a reduce with the
+			// name mid or top: the rule entry above the names does not
+			// outrank it, and the number decides.
+			{name: "number_of_the_reduce_is_not_a_name", short: PrecLeft(1, pq()), long: PrecNamed("top", inlined()),
+				precedences: [][]PrecEntry{{rule("long"), named("top"), named("mid"), named("low")}}, trees: reduceTrees},
+			{name: "number_of_a_right_assoc_reduce_is_not_a_name", short: PrecRight(2, pq()), long: Prec(-1, inlined()),
+				precedences: [][]PrecEntry{{rule("long"), named("top"), named("mid"), named("low")}}, trees: reduceTrees},
+			// The name or the rule of an item with the dot at zero is
+			// ordered against the reduced rule. That item does not take
+			// part: the item at the gap ties the reduce.
+			{name: "name_of_an_item_with_the_dot_at_zero_above_the_reduced_rule", short: PrecLeft(0, pq()), long: Prec(-1, inlined()), entry: entryNamed(),
+				precedences: [][]PrecEntry{{named("top"), named("bot"), rule("short")}}, trees: reduceTrees},
+			{name: "name_of_an_item_with_the_dot_at_zero_below_the_reduced_rule", short: PrecRight(0, pq()), long: Prec(-1, inlined()), entry: entryNamed(),
+				precedences: [][]PrecEntry{{rule("short"), named("top"), named("bot")}}, trees: entryShiftTrees},
+			{name: "name_of_an_item_with_the_dot_at_zero_above_the_reduced_rule_with_declared_conflict", short: PrecLeft(0, pq()), long: Prec(-1, inlined()), entry: entryNamed(),
+				precedences: [][]PrecEntry{{named("top"), named("bot"), rule("short")}}, conflicts: [][]string{{"short", "source_file"}}, trees: reduceTrees},
+			{name: "name_of_an_item_with_the_dot_at_zero_below_the_reduced_rule_with_declared_conflict", short: PrecRight(0, pq()), long: Prec(-1, inlined()), entry: entryNamed(),
+				precedences: [][]PrecEntry{{rule("short"), named("top"), named("bot")}}, conflicts: [][]string{{"short", "source_file"}}, trees: entryShiftTrees},
+			{name: "rule_of_an_item_with_the_dot_at_zero_above_the_reduced_rule", short: PrecLeft(0, pq()), long: Prec(-1, inlined()), entry: entryPlain(),
+				precedences: [][]PrecEntry{{rule("entry"), rule("short")}}, trees: reduceTrees},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				build := func() *Grammar {
+					g := NewGrammar("precedence_lists_at_gap")
+					if tc.sameRule {
+						g.Define("source_file", Choice(Seq(Sym("short"), Str("e"), Str("z")), Sym("long")))
+					} else {
+						g.Define("source_file", Choice(Seq(Sym("short"), Str("e")), Sym("long")))
+					}
+					g.Define("short", cloneRule(tc.short))
+					g.Define("long", cloneRule(tc.long))
+					switch {
+					case tc.entry != nil:
+						g.Define("_tail", Seq(Str("q"), Sym("entry")))
+						g.Define("entry", cloneRule(tc.entry))
+					case tc.sameRule:
+						g.Define("_tail", Seq(Str("q"), Str("e"), Str("y")))
+					default:
+						g.Define("_tail", Seq(Str("q"), Str("e"), Str("x")))
+					}
+					g.SetInline("_tail")
+					g.Precedences = tc.precedences
+					if len(tc.conflicts) > 0 {
+						g.SetConflicts(tc.conflicts...)
+					}
+					return g
+				}
+
+				// The conflict after "p" "q" has an item at a gap: a
+				// production of long, or of short for sameRule, with a
+				// gap at dot 2.
+				ng, err := Normalize(build())
+				if err != nil {
+					t.Fatalf("Normalize: %v", err)
+				}
+				gapRule := "long"
+				if tc.sameRule {
+					gapRule = "short"
+				}
+				found := false
+				for i := range ng.Productions {
+					prod := &ng.Productions[i]
+					if ng.Symbols[prod.LHS].Name == gapRule && prod.inlineSpliceGapAt(2) {
+						found = true
+					}
+				}
+				if !found {
+					t.Fatalf("no production of %s with a splice gap at dot 2", gapRule)
+				}
+
+				legacyLang, err := GenerateLanguage(build())
+				if err != nil {
+					t.Fatalf("GenerateLanguage(legacy): %v", err)
+				}
+				tsGrammar := build()
+				tsGrammar.TableBuilder = TableBuilderTreeSitter
+				tsLang, err := GenerateLanguage(tsGrammar)
+				if err != nil {
+					t.Fatalf("GenerateLanguage(tree-sitter): %v", err)
+				}
+				if len(tc.trees) == 0 {
+					t.Fatal("no inputs")
+				}
+				for src, want := range tc.trees {
+					legacyTree, err := gotreesitter.NewParser(legacyLang).Parse([]byte(src))
+					if err != nil {
+						t.Fatalf("legacy Parse(%q): %v", src, err)
+					}
+					tsTree, err := gotreesitter.NewParser(tsLang).Parse([]byte(src))
+					if err != nil {
+						t.Fatalf("ts Parse(%q): %v", src, err)
+					}
+					got := legacyTree.RootNode().SExpr(legacyLang)
+					ref := tsTree.RootNode().SExpr(tsLang)
+					if ref != want || tsTree.RootNode().HasError() {
+						t.Fatalf("Parse(%q) tree-sitter builder = %s, want %s", src, ref, want)
+					}
+					if got != want || legacyTree.RootNode().HasError() {
+						t.Fatalf("Parse(%q) default builder = %s, want %s", src, got, want)
+					}
+					legacyTree.Release()
+					tsTree.Release()
+				}
+			})
+		}
+	})
+
 	t.Run("copies_of_a_spliced_step_are_separate_splices", func(t *testing.T) {
 		// A pass that copies a rule body copies its splice ids with it. Two
 		// copies side by side are two splices, so there is no gap between
@@ -4465,6 +4676,119 @@ func TestResolveShiftReducePrefersReduceOverNegativeAdvancedShiftDespiteRightAss
 			}
 			if got := decide(tc.reducePrec, tc.assoc, reversed...); got != tc.want {
 				t.Errorf("%s, items reversed: preferredAdvancedShiftPrecedence = %s, want %s", tc.name, got, tc.want)
+			}
+		}
+	})
+
+	t.Run("item_and_reduce_compare_as_in_tree_sitter", func(t *testing.T) {
+		// compareAdvancedItemWithReduce is the comparison that the
+		// tree-sitter builder makes between an advanced item and a reduce
+		// (internal/tablebuild/conflict.go comparePrecedence). Numbers
+		// compare when neither side is named and one number is not zero.
+		// Every other pair is ordered only by the precedence lists.
+		rule := func(name string) PrecEntry { return PrecEntry{IsSymbol: true, Name: name} }
+		named := func(name string) PrecEntry { return PrecEntry{Name: name} }
+		// Normalization would number the names top, mid and low 2, 1, 0.
+		numbers := map[string]int{"top": 2, "mid": 1, "low": 0}
+		ngWith := func(lists [][]PrecEntry) *NormalizedGrammar {
+			return &NormalizedGrammar{
+				Symbols: []SymbolInfo{
+					{Name: "e", Kind: SymbolTerminal},
+					{Name: "short", Kind: SymbolNonterminal, Visible: true, Named: true},
+					{Name: "long", Kind: SymbolNonterminal, Visible: true, Named: true},
+					{Name: "other", Kind: SymbolNonterminal, Visible: true, Named: true},
+				},
+				precedenceOrderings:  lists,
+				namedPrecedenceNames: map[int]string{2: "top", 1: "mid", 0: "low"},
+			}
+		}
+		// side is a precedence: a number, or a name when name is set.
+		type side struct {
+			number int
+			name   string
+		}
+		num := func(n int) side { return side{number: n} }
+		nam := func(name string) side { return side{name: name} }
+		const short, long = 1, 2
+		for _, tc := range []struct {
+			name    string
+			item    side
+			itemLHS int
+			reduce  side
+			lists   [][]PrecEntry
+			want    int
+		}{
+			// Numbers.
+			{"lower_number", num(-1), long, num(0), nil, -1},
+			{"higher_number", num(5), long, num(0), nil, 1},
+			{"no_precedence_below_a_number", num(0), long, num(5), nil, -1},
+			{"equal_numbers", num(5), long, num(5), nil, 0},
+			{"equal_numbers_do_not_read_the_lists", num(5), long, num(5), [][]PrecEntry{{rule("long"), rule("short")}}, 0},
+			{"number_decides_before_the_rule_order", num(0), long, num(5), [][]PrecEntry{{rule("long"), rule("short")}}, -1},
+			// Neither side has a number that is not zero: the rules.
+			{"no_lists", num(0), long, num(0), nil, 0},
+			{"rule_of_the_item_below", num(0), long, num(0), [][]PrecEntry{{rule("short"), rule("long")}}, -1},
+			{"rule_of_the_item_above", num(0), long, num(0), [][]PrecEntry{{rule("long"), rule("short")}}, 1},
+			{"item_of_the_reduced_rule", num(0), short, num(0), [][]PrecEntry{{rule("long"), rule("short")}}, 0},
+			{"order_of_other_rules", num(0), long, num(0), [][]PrecEntry{{rule("short"), rule("other")}}, 0},
+			{"second_list_orders_the_rules", num(0), long, num(0), [][]PrecEntry{{rule("short"), rule("other")}, {rule("long"), rule("short")}}, 1},
+			// Names.
+			{"higher_name", nam("top"), long, nam("mid"), [][]PrecEntry{{named("top"), named("mid"), named("low")}}, 1},
+			{"lower_name", nam("low"), long, nam("mid"), [][]PrecEntry{{named("top"), named("mid"), named("low")}}, -1},
+			{"same_name", nam("mid"), long, nam("mid"), [][]PrecEntry{{named("top"), named("mid"), named("low")}}, 0},
+			{"names_of_different_lists", nam("top"), long, nam("mid"), [][]PrecEntry{{named("top")}, {named("mid"), named("low")}}, 0},
+			// A name and no precedence: only a rule entry orders them.
+			{"no_precedence_and_a_name", num(0), long, nam("mid"), [][]PrecEntry{{named("top"), named("mid"), named("low")}}, 0},
+			{"rule_of_the_item_above_the_name", num(0), long, nam("mid"), [][]PrecEntry{{rule("long"), named("top"), named("mid")}}, 1},
+			{"rule_of_the_item_below_the_name", num(0), long, nam("mid"), [][]PrecEntry{{named("mid"), rule("long")}}, -1},
+			{"name_of_the_item_above_the_reduced_rule", nam("top"), long, num(0), [][]PrecEntry{{named("top"), rule("short")}}, 1},
+			{"name_of_the_item_below_the_reduced_rule", nam("top"), long, num(0), [][]PrecEntry{{rule("short"), named("top")}}, -1},
+			// A name and a number that is not zero do not compare as
+			// numbers, although normalization gave the name a number.
+			{"name_and_a_number", nam("top"), long, num(1), [][]PrecEntry{{named("top"), named("mid"), named("low")}}, 0},
+			{"number_and_a_name", num(5), long, nam("mid"), [][]PrecEntry{{named("top"), named("mid"), named("low")}}, 0},
+			{"name_and_a_number_with_rule_order", nam("top"), long, num(1), [][]PrecEntry{{rule("short"), named("top")}}, -1},
+			// An entry that stands for both sides counts for the item.
+			{"shared_name_then_the_reduced_rule", nam("mid"), long, nam("mid"), [][]PrecEntry{{named("mid"), rule("short")}}, 1},
+			{"reduced_rule_then_the_shared_name", nam("mid"), long, nam("mid"), [][]PrecEntry{{rule("short"), named("mid")}}, -1},
+		} {
+			ng := ngWith(tc.lists)
+			item := lrShiftContributor{lhsSym: tc.itemLHS, prec: tc.item.number, hasPrec: tc.item.number != 0}
+			if tc.item.name != "" {
+				item.prec, item.hasPrec, item.precIsNamed = numbers[tc.item.name], true, true
+			}
+			reduceProd := Production{LHS: short, RHS: []int{0, 0}, Prec: tc.reduce.number}
+			if tc.reduce.name != "" {
+				reduceProd.Prec, reduceProd.HasExplicitPrec, reduceProd.PrecIsNamed = numbers[tc.reduce.name], true, true
+			}
+			if got := compareAdvancedItemWithReduce(ng, item, &reduceProd); got != tc.want {
+				t.Errorf("%s: compareAdvancedItemWithReduce = %d, want %d", tc.name, got, tc.want)
+			}
+		}
+
+		// The preference uses the comparison for a conflict with an item at
+		// a gap, and not for one without.
+		lists := [][]PrecEntry{{rule("short"), rule("long")}}
+		for _, tc := range []struct {
+			name      string
+			assoc     Assoc
+			spliceGap bool
+			want      string
+		}{
+			{"right_assoc_reduce_above_the_gap_by_rule_order", AssocRight, true, "reduce"},
+			{"reduce_without_assoc_above_the_gap_by_rule_order", AssocNone, true, "reduce"},
+			{"tie_without_a_gap_does_not_read_the_lists", AssocRight, false, "none"},
+		} {
+			ng := ngWith(lists)
+			ng.Productions = []Production{{LHS: short, RHS: []int{0, 0}, Assoc: tc.assoc}}
+			shift := lrAction{kind: lrShift, state: 7, lhsSym: long, conflictContributors: []lrShiftContributor{{lhsSym: long, spliceGap: tc.spliceGap}}}
+			reduce := lrAction{kind: lrReduce, prodIdx: 0, lhsSym: short}
+			got := "none"
+			if preferred, ok := preferredAdvancedShiftPrecedence([]lrAction{shift}, []lrAction{reduce}, ng); ok && len(preferred) == 1 {
+				got = map[lrActionKind]string{lrReduce: "reduce", lrShift: "shift"}[preferred[0].kind]
+			}
+			if got != tc.want {
+				t.Errorf("%s: preferredAdvancedShiftPrecedence = %s, want %s", tc.name, got, tc.want)
 			}
 		}
 	})

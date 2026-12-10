@@ -156,6 +156,14 @@ type NormalizedGrammar struct {
 	// against the named precedence of a competing shift action.
 	PrecedenceOrder *precOrderTable
 
+	// precedenceOrderings is Grammar.Precedences with rule names as Symbols
+	// has them, and namedPrecedenceNames maps the number that normalization
+	// gives a named precedence back to its name. The comparison for a
+	// conflict with an item at an inline splice gap reads both
+	// (compareAdvancedItemWithReduce).
+	precedenceOrderings  [][]PrecEntry
+	namedPrecedenceNames map[int]string
+
 	PreserveKeywordIdentifierConflicts         bool
 	DerivedKeywordIdentifierConflicts          bool
 	cCompatibleParseActions                    bool
@@ -858,7 +866,15 @@ func Normalize(g *Grammar) (*NormalizedGrammar, error) {
 	// Rewrite Precedences in lockstep so symbol-level precedence ordering
 	// survives the rename.
 	effectivePrecedences := applyAliasRenamesToPrecedences(g.Precedences, aliasRenames)
-	ng.PrecedenceOrder = buildPrecOrderTable(effectivePrecedences, buildNamedPrecMapFromLevels(effectivePrecedences))
+	effectiveNamedPrecs := buildNamedPrecMapFromLevels(effectivePrecedences)
+	ng.PrecedenceOrder = buildPrecOrderTable(effectivePrecedences, effectiveNamedPrecs)
+	ng.precedenceOrderings = effectivePrecedences
+	if len(effectiveNamedPrecs) > 0 {
+		ng.namedPrecedenceNames = make(map[int]string, len(effectiveNamedPrecs))
+		for name, number := range effectiveNamedPrecs {
+			ng.namedPrecedenceNames[number] = name
+		}
+	}
 	derivedKeywordIdentifierConflicts := hasKeywordIdentifierAliasProductions(ng)
 	ng.PreserveKeywordIdentifierConflicts = g.PreserveKeywordIdentifierConflicts || derivedKeywordIdentifierConflicts
 	ng.DerivedKeywordIdentifierConflicts = !g.PreserveKeywordIdentifierConflicts && derivedKeywordIdentifierConflicts
