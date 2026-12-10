@@ -23,7 +23,7 @@ const outlineCensusBaselinePath = "testdata/outline_census/baseline.json"
 // Reproduce with:
 //
 //	GTS_OUTLINE_CENSUS_OUT=harness_out/outline/tier_census.json \
-//	GOFLAGS=-buildvcs=false go test ./grammars -run TestOutlineTierCensus -count=1
+//	go test ./grammars -run TestOutlineTierCensus -count=1
 func TestOutlineTierCensus(t *testing.T) {
 	// The census loads every registered grammar (like the existing
 	// TestInferredTagsQueryCoverage in registry_test.go). Purge afterward so

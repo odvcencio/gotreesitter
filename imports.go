@@ -482,16 +482,16 @@ func extractJavaImportsFromSource(lang *Language, source []byte) []ImportRef {
 func javaImportRefFromText(lang *Language, text string, startByte, endByte uint32) ImportRef {
 	text = strings.TrimSpace(text)
 	text = strings.TrimPrefix(text, "import")
-	text = strings.TrimSuffix(strings.TrimSpace(text), ";")
+	text = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(text), ";"))
 	ref := ImportRef{
 		Lang:      lang.Name,
 		Kind:      "import",
 		StartByte: startByte,
 		EndByte:   endByte,
 	}
-	if strings.HasPrefix(text, "static ") {
+	if rest := strings.TrimPrefix(text, "static"); rest != text && rest != "" && strings.IndexByte(" \t\r\n", rest[0]) >= 0 {
 		ref.Static = true
-		text = strings.TrimSpace(strings.TrimPrefix(text, "static"))
+		text = strings.TrimSpace(rest)
 	}
 	if strings.HasSuffix(text, ".*") {
 		ref.Wildcard = true
@@ -589,7 +589,7 @@ func extractPythonImportsFromSourceWithReport(lang *Language, source []byte) Imp
 
 func appendPythonFromImportRefs(lang *Language, text string, startByte, endByte uint32, refs *[]ImportRef) {
 	body := strings.TrimSpace(strings.TrimPrefix(text, "from"))
-	fromPart, importPart, ok := strings.Cut(body, " import ")
+	fromPart, importPart, ok := cutPythonFromImport(body)
 	if !ok {
 		return
 	}
@@ -1090,4 +1090,22 @@ func findClosingParen(text string, open int) int {
 
 func isIdentByte(c byte) bool {
 	return c == '_' || c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z'
+}
+
+// cutPythonFromImport splits "<module> import <names>" at the import keyword.
+// The keyword may touch a dot before it ("from .import x") or a parenthesis
+// after it ("from pkg import(x)"), so it is not matched as " import ".
+func cutPythonFromImport(body string) (from, names string, ok bool) {
+	for i := 0; i+len("import") <= len(body); i++ {
+		if !strings.HasPrefix(body[i:], "import") {
+			continue
+		}
+		end := i + len("import")
+		beforeOK := i > 0 && (body[i-1] == '.' || body[i-1] == ' ' || body[i-1] == '\t' || body[i-1] == '\n' || body[i-1] == '\r' || body[i-1] == '\\')
+		afterOK := end < len(body) && (body[end] == '(' || body[end] == ' ' || body[end] == '\t' || body[end] == '\n' || body[end] == '\r' || body[end] == '\\')
+		if beforeOK && afterOK {
+			return strings.TrimSpace(body[:i]), body[end:], true
+		}
+	}
+	return "", "", false
 }

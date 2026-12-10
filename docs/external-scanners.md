@@ -147,7 +147,7 @@ construction time, rather than hard-coding them.
 
 ### The lexer API
 
-From `external_lexer.go`, with C equivalents:
+From `internal/scanner/external_lexer.go`, with C equivalents:
 
 | Go | C | Semantics |
 |---|---|---|
@@ -161,7 +161,7 @@ From `external_lexer.go`, with C equivalents:
 | `AdvanceSpaces(skip bool) int`, `AdvanceUntilNewline(skip bool) int` | (helpers) | Bulk equivalents of repeated `Advance` for ASCII-space runs / to-end-of-line runs. |
 
 You must not reinvent these span rules — they mirror C `ts_lexer` exactly,
-and the comments in `external_lexer.go` document why:
+and the comments in `internal/scanner/external_lexer.go` document why:
 
 - If `Scan` returns true and you never called `MarkEnd`, the end defaults
   to the current cursor, including cursor movement from `Advance(true)`.
@@ -421,21 +421,18 @@ true there is correct only for genuine zero-width EOF-terminator tokens
 frontier with the most permissive lex mode — `LexModes[0]`, the
 ERROR_STATE mode — and the faithful C recovery port expects the same:
 after `SetParserState(0)`, tokens should carry error-mode identity. The
-built-in DFA token source honors this. The runtime discovers the
-capability through the `errorModeLexingTokenSource` interface in
-`parser_api.go` (`lexesErrorModeAtErrorState() bool`), but state this
-honestly: that method name is unexported, so **an out-of-tree token source
-cannot currently declare the capability**, even if it implements the
-behavior (Go's unexported interface methods are package-scoped). Here is
-what happens instead (`parser_recover_c.go`,
-`cRecoverCustomSourceEligibleFor`): if your source supports `SkipToByte`,
-the grammar has usable lex tables, **and it has no external
-scanner/symbols**, the engine substitutes its own DFA in error mode and
-resyncs your source afterward. Otherwise recovery decisions can diverge
-from C on error-bearing inputs. Until the marker is exported, implement
-`SetParserState(0)` to mean most-permissive lexing anyway (it is the
-correct behavior), support `SkipToByte`, and test error inputs against
-the C oracle rather than assuming they behave correctly.
+built-in DFA token source honors this.
+
+A caller `TokenSource` is handled by `ccoreStreamAdapter` in
+`internal/engine/ccore_bind.go`. The core does not lex for a stream: it skips
+its own DFA, external scanner, keyword promotion, and error skip
+(`streamLex` in `internal/ccore/lexer.go`). In error recovery the core asks
+the stream for a token at parse state 0, and the adapter forwards that state
+through `SetParserState(0)` before it calls `Next`. The engine does not
+substitute its own DFA, so your source alone decides what error-mode lexing
+returns. Implement `SetParserState(0)` to mean most-permissive lexing, support
+`SkipToByte`, and test error inputs against the C oracle. Recovery can diverge
+from C on error-bearing inputs if your source lexes state 0 differently.
 
 **(d) Parser-state plumbing for TokenSource implementers.** The parser
 feeds context through optional, structurally matched methods (all
@@ -458,8 +455,10 @@ exported names, so out-of-tree types satisfy them):
   offset N and then calling `Next` repeatedly must yield the same stream
   as `Next`-ing from the start past N.
 - If the parse uses `Parser.SetIncludedRanges`, an included-range filter
-  wraps your source and forwards `SetParserState`/`SetGLRStates`/
-  `SkipToByte`/error-mode queries to you (`included_ranges.go`).
+  wraps your source (`includedRangeTokenSource` in
+  `internal/engine/parser_api.go`) and forwards `SetParserState`,
+  `SetGLRStates`, `Reset`, `Close`, `SkipToByte`, and `SkipToByteWithPoint`
+  to you. `Next` and the skip methods filter out tokens outside the ranges.
   Implement the methods on the base source, and the wrapper composes for
   free.
 

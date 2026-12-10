@@ -50,12 +50,11 @@ when triggered.
 unchanged immutable subtrees by reference while building independent lazy
 `*Node` views for the new tree. All 206 bundled grammars are certified for clean
 incremental reuse and included ranges (`Fresh`, `Recover`, `Incr`, `Ranges`),
-118/118 external scanners are certified (`Scanner`), and 163/206 also carry
+118/118 external scanners are certified (`Scanner`), and all 206 also carry
 `ErrReuse` for incremental reuse through syntax errors. Whenever reuse is
 unproven — such as uncertified custom or modified grammars, unregistered
 external scanners, caller `TokenSource` streams, explicit `ParseWorkLimits`,
-UTF-16 old trees, or syntax-error trees without `ErrReuse` — the parser fails
-closed to a fresh parse on `internal/ccore`. When no edit occurred,
+or UTF-16 old trees — the parser fails closed to a fresh parse on `internal/ccore`. When no edit occurred,
 `ParseIncremental` returns the existing tree handle with zero allocations.
 Length or point changes still require `Tree.Edit` to update coordinates in
 affected trailing subtrees, so incremental parsing is not an absolute `O(edit)`

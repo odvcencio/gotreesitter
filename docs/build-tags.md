@@ -80,7 +80,9 @@ GOT_PARSE_MEMORY_HARD_CEILING_MB=2048  # process-heap hard ceiling, in MiB
   with the input: it is the larger of 512 MiB and 512 bytes per input byte.
   A set value is a fixed budget and does not grow. `0` turns the budget off.
   A value that is not a non-negative integer is ignored. A parser's
-  `SetMemoryBudgetBytes` takes precedence over this variable.
+  `SetMemoryBudgetBytes` takes precedence over this variable: a value above 0
+  sets the budget, 0 means unset (this variable or the default applies), and a
+  negative value turns the budget off for that parser.
 - `GOT_PARSE_MEMORY_HARD_CEILING_MB`: default 2048 MiB. When unset, the ceiling
   is the larger of 2048 MiB and twice the budget. A set value is a fixed
   ceiling. `0` turns the ceiling off. A value that is not a non-negative

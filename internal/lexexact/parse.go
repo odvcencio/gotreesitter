@@ -403,10 +403,14 @@ func (s *Source) readState(p *exprParser, enum map[string]int64) (lexState, erro
 					return st, fmt.Errorf("ADVANCE_MAP value above uint16_t")
 				}
 				pairs = append(pairs, mapPair{k, tg})
+				// The generated form separates pairs with a comma and may end
+				// with one; a pair followed by another pair needs it.
 				if p.tok.kind == tokPunct && p.tok.text == "," {
 					if err := p.advance(); err != nil {
 						return st, err
 					}
+				} else if !(p.tok.kind == tokPunct && p.tok.text == ")") {
+					return st, fmt.Errorf("ADVANCE_MAP: missing comma between pairs before %v", p.tok)
 				}
 			}
 			if err := p.want(")"); err != nil {
