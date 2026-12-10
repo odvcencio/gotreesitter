@@ -1947,8 +1947,10 @@ jobs:
 
           unexpected="${RUNNER_TEMP}/apidiff-unexpected.txt"
           stale="${RUNNER_TEMP}/apidiff-stale.txt"
-          grep -Fxv -f "${accepted}" "${incompatible}" > "${unexpected}" || true
-          grep -Fxv -f "${incompatible}" "${accepted}" > "${stale}" || true
+          # grep exits 1 when it selects no line (the expected outcome here)
+          # and 2 on an error, which must fail the step.
+          grep -Fxv -f "${accepted}" "${incompatible}" > "${unexpected}" || [ $? -eq 1 ]
+          grep -Fxv -f "${incompatible}" "${accepted}" > "${stale}" || [ $? -eq 1 ]
           if [ -s "${stale}" ]; then
             while IFS= read -r line; do
               echo "::warning file=.github/apidiff-accepted-breaks.txt::stale accepted break (no longer reported by apidiff): ${line}"

@@ -18,7 +18,9 @@ import (
 // reporting Child(0) as the body's closing `}` instead of the `while` keyword,
 // which broke the JS leg of the real-corpus parity bench matrix.
 func TestArenaSliceAliasJSWhileStatement(t *testing.T) {
-	const path = "cgo_harness/corpus_real/javascript/large__text-editor-component.js"
+	// go test runs from roottest/parse; the corpus is gitignored and present
+	// only in checkouts that fetched it.
+	const path = "../../cgo_harness/corpus_real/javascript/large__text-editor-component.js"
 	src, err := os.ReadFile(path)
 	if err != nil {
 		t.Skipf("corpus not present: %v", err)
@@ -49,7 +51,9 @@ func TestArenaSliceAliasJSWhileStatement(t *testing.T) {
 // byte order. A single corrupted parent (caused by slab aliasing) would show
 // up here even if the specific while_statement above weren't affected.
 func TestArenaSliceAliasNoChildOrderAnomalies(t *testing.T) {
-	const path = "cgo_harness/corpus_real/javascript/large__text-editor-component.js"
+	// go test runs from roottest/parse; the corpus is gitignored and present
+	// only in checkouts that fetched it.
+	const path = "../../cgo_harness/corpus_real/javascript/large__text-editor-component.js"
 	src, err := os.ReadFile(path)
 	if err != nil {
 		t.Skipf("corpus not present: %v", err)

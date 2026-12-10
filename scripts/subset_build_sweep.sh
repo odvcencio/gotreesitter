@@ -41,9 +41,12 @@ trap 'rm -f "$report"' EXIT
 build_one() {
   local lang="$1"
   local out
-  out="$(go build -tags "grammar_subset,grammar_subset_${lang}" ./grammars/ 2>&1)"
-  if [[ -n "$out" ]]; then
-    printf 'BROKEN\t%s\t%s\n' "$lang" "$(printf '%s' "$out" | grep -v '^#' | head -1)"
+  local rc=0
+  out="$(go build -tags "grammar_subset,grammar_subset_${lang}" ./grammars/ 2>&1)" || rc=$?
+  if [[ "$rc" -ne 0 ]]; then
+    local reason
+    reason="$(printf '%s' "$out" | grep -v '^#' | head -1 || true)"
+    printf 'BROKEN\t%s\t%s\n' "$lang" "${reason:-go build exited with status ${rc}}"
   else
     printf 'OK\t%s\t\n' "$lang"
   fi
@@ -75,12 +78,20 @@ verify_python_derivative_metadata() {
 	done
 }
 
-printf '%s\n' "${langs[@]}" | xargs -P "$JOBS" -I{} bash -c 'build_one "$@"' _ {} >"$report"
+if ! printf '%s\n' "${langs[@]}" | xargs -P "$JOBS" -I{} bash -c 'build_one "$@"' _ {} >"$report"; then
+  echo "error: the build sweep did not run to completion" >&2
+  exit 1
+fi
 
 ok_count="$(grep -c '^OK' "$report" || true)"
 broken_count="$(grep -c '^BROKEN' "$report" || true)"
 
 echo "grammar subset build sweep: ${ok_count} ok, ${broken_count} broken (of ${#langs[@]})"
+
+if (( ok_count + broken_count != ${#langs[@]} )); then
+  echo "error: ${#langs[@]} languages were requested but $((ok_count + broken_count)) reported a result" >&2
+  exit 1
+fi
 
 if [[ "$broken_count" -gt 0 ]]; then
   echo
