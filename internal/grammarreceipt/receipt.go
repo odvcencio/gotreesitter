@@ -9,8 +9,11 @@ import (
 	"time"
 )
 
+// SchemaV1 is the value of Receipt.Schema for version 1 of the receipt format.
 const SchemaV1 = "gts-grammar-receipt/v1"
 
+// RouteStatus says which parse route a grammar took in the compact-route probe:
+// accepted, declined, or forest_route.
 type RouteStatus string
 
 const (
@@ -19,6 +22,8 @@ const (
 	RouteForest   RouteStatus = "forest_route"
 )
 
+// ResultStatus is the outcome of one check: pass, fail, unavailable, not_run,
+// or timeout.
 type ResultStatus string
 
 const (
@@ -47,17 +52,24 @@ type Receipt struct {
 	InvariantGate      InvariantResult  `json:"invariant_gate"`
 }
 
+// ExecutionResult records how the evidence run ended. Status is timeout when
+// the run hit TimeLimit; Details holds free-form text.
 type ExecutionResult struct {
 	Status    ResultStatus `json:"status"`
 	TimeLimit string       `json:"time_limit,omitempty"`
 	Details   string       `json:"details,omitempty"`
 }
 
+// GrammarIdentity names the grammar and holds the SHA-256 of its shipped blob.
 type GrammarIdentity struct {
 	Name       string `json:"name"`
 	BlobSHA256 string `json:"blob_sha256"`
 }
 
+// COracleIdentity identifies the pinned C tree-sitter runtime, the C grammar
+// artifact, and the binding and toolchain used to build the comparison oracle.
+// Validate requires the runtime version and commit and the grammar artifact;
+// the binding and toolchain fields are optional.
 type COracleIdentity struct {
 	RuntimeVersion  string           `json:"runtime_version"`
 	RuntimeCommit   string           `json:"runtime_commit"`
@@ -73,12 +85,18 @@ type COracleIdentity struct {
 	GrammarLinkage  string           `json:"grammar_linkage,omitempty"`
 }
 
+// CGrammarArtifact is the upstream C grammar that the oracle was built from:
+// its repository, commit, and SHA-256.
 type CGrammarArtifact struct {
 	Repository string `json:"repository"`
 	Commit     string `json:"commit"`
 	SHA256     string `json:"sha256"`
 }
 
+// CompactRoute reports the route probe over sampled files: how many files the
+// compact route accepted, declined, or sent to the forest route. Probe names
+// the probe and ProbeSHA256 is the SHA-256 of its source. A declined route
+// needs a decline reason.
 type CompactRoute struct {
 	Status         RouteStatus `json:"status"`
 	DeclineReason  string      `json:"decline_reason,omitempty"`
@@ -91,6 +109,8 @@ type CompactRoute struct {
 	ProbeSHA256    string      `json:"probe_source_sha256"`
 }
 
+// CorpusIdentity pins the corpus a receipt was measured on: the lock file and
+// manifest hashes, how files were selected, and each file used.
 type CorpusIdentity struct {
 	LockPath       string          `json:"lock_path"`
 	LockSHA256     string          `json:"lock_sha256"`
@@ -99,12 +119,16 @@ type CorpusIdentity struct {
 	Files          []CorpusFile    `json:"files"`
 }
 
+// CorpusSelection records how corpus files were chosen: the ordering, the
+// maximum file count, and the maximum size of one file in bytes.
 type CorpusSelection struct {
 	Order        string `json:"order"`
 	MaxFiles     int    `json:"max_files"`
 	MaxFileBytes int64  `json:"max_file_bytes"`
 }
 
+// CorpusFile identifies one corpus file by repository, revision, path, size in
+// bytes, and SHA-256.
 type CorpusFile struct {
 	Repository string `json:"repository"`
 	Revision   string `json:"revision"`
@@ -113,6 +137,9 @@ type CorpusFile struct {
 	SHA256     string `json:"sha256"`
 }
 
+// ParityResult counts the cases that a parity check compared with the C
+// oracle (matched, mismatched, or errored) and keeps the first failure and the
+// per-file or per-step detail.
 type ParityResult struct {
 	Status       ResultStatus `json:"status"`
 	Cases        int          `json:"cases"`
@@ -124,6 +151,9 @@ type ParityResult struct {
 	Steps        []StepResult `json:"steps,omitempty"`
 }
 
+// FileResult is the fresh-parse outcome for one corpus file: the hashes of the
+// Go and C trees, the route taken, any parse error or stop reason, whether the
+// root covers the input, and the first divergence if any.
 type FileResult struct {
 	Path              string      `json:"path"`
 	SourceSHA256      string      `json:"source_sha256"`
@@ -141,6 +171,9 @@ type FileResult struct {
 	Divergence        *Failure    `json:"first_divergence,omitempty"`
 }
 
+// StepResult is the outcome of one step in an incremental edit session. It
+// compares the Go and C incremental trees with their fresh parses and with
+// each other, and records the invariant check for the step.
 type StepResult struct {
 	Step                     int      `json:"step"`
 	EditClass                string   `json:"edit_class"`
@@ -160,6 +193,8 @@ type StepResult struct {
 	CIncrementalFailure      *Failure `json:"c_incremental_failure,omitempty"`
 }
 
+// Failure describes one mismatch or error: a category, the path in the tree
+// where it appeared, the Go and C values, and any error text.
 type Failure struct {
 	Category string `json:"category"`
 	Path     string `json:"path,omitempty"`
@@ -168,6 +203,10 @@ type Failure struct {
 	Error    string `json:"error,omitempty"`
 }
 
+// InvariantResult summarizes the invariant gate over all edit-session steps:
+// steps run and passed, unique edit sites per edit class, counts of root
+// coverage, error-root, and incremental-versus-fresh failures, and the
+// allocations of a reparse with no edit.
 type InvariantResult struct {
 	Status                    ResultStatus   `json:"status"`
 	SessionSteps              int            `json:"session_steps"`

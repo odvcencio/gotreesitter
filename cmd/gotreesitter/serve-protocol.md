@@ -57,7 +57,9 @@ Per-request errors do not terminate the worker. Standard error codes:
   rewrite when `replacement` is provided.
 - `open` / `edit` / `query_document` / `close` — stateful incremental document
   lifecycle keyed by `id`. `edit` computes a minimal byte edit and incrementally
-  reparses the retained tree; `query_document` queries the retained tree without
-  reparsing.
+  reparses the retained tree. If the reparse fails, `edit` releases the tree and
+  removes the document `id`, so a later request on that `id` fails with
+  `document_not_found` and the client must `open` it again.
+  `query_document` queries the retained tree without reparsing.
 - `shutdown` — releases all retained trees, replies `{"shutdown": true}`, and
   exits `0`. Closing `stdin` (EOF) also exits `0`.

@@ -213,3 +213,32 @@ func TestGenerateReportIncludesSplitCandidates(t *testing.T) {
 	// since conflicts are declared and thus intentional).
 	_ = report.SplitCandidates
 }
+
+// TestSplitOracleKeepsNegativePrecedenceShiftCandidates pins that a shift
+// winning against a negative-precedence reduce stays a split candidate after
+// its message became "shift wins (prec 0 > -1)": candidate selection follows
+// noPrecShift, not the wording of Resolution.
+func TestSplitOracleKeepsNegativePrecedenceShiftCandidates(t *testing.T) {
+	prov := newMergeProvenance()
+	prov.recordFresh(0)
+	prov.recordMerge(0, mergeOrigin{kernelHash: 0x1111})
+
+	reduce := &Production{Prec: -1}
+	diags := []ConflictDiag{{
+		Kind:         ShiftReduce,
+		State:        0,
+		LookaheadSym: 5,
+		Actions: []lrAction{
+			{kind: lrShift, state: 1},
+			{kind: lrReduce, prodIdx: 2},
+		},
+		Resolution:  shiftWinsResolution(0, reduce),
+		noPrecShift: true,
+	}}
+	if got := diags[0].Resolution; got != "shift wins (prec 0 > -1)" {
+		t.Fatalf("Resolution = %q, want the precedence message", got)
+	}
+	if got := newSplitOracle(diags, prov).candidates(); len(got) != 1 {
+		t.Fatalf("expected the negative-precedence shift to stay a split candidate, got %d candidates", len(got))
+	}
+}

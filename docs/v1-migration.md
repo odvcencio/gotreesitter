@@ -24,7 +24,7 @@ For the binary grammar blob contract, see [grammar-format-v1.md](grammar-format-
 - **Included ranges across all 206 grammars**: Shipped certificates now grant
   **206/206** fresh parse, error recovery, clean incremental reuse, and
   included-range parsing (`Fresh`, `Recover`, `Incr`, `Ranges`), **118/118**
-  bound external scanners (`Scanner`), **163/206** error-tree incremental reuse
+  bound external scanners (`Scanner`), **206/206** error-tree incremental reuse
   (`ErrReuse`), and **11/206** native ambiguity forest parsing (`Forest`).
   `authzed`, `c`, `cpp`, and `java` carry the `table-v1` scan provider on
   registry helpers (`LangEntry.Parse`, `grammars.ParseFile`, `NewHighlighter`).
@@ -33,8 +33,7 @@ For the binary grammar blob contract, see [grammar-format-v1.md](grammar-format-
   tree cannot be proven reuse-safe — including uncertified custom or modified
   grammars, unregistered custom external scanners, changed scanner/table
   bindings, caller `TokenSource` streams, explicit `ParseWorkLimits`, UTF-16 old
-  trees, released or cross-language trees, mismatched edits, or syntax-error
-  trees on the 43 grammars without `ErrReuse` — the parser falls back cleanly to
+  trees, or released or cross-language trees, or mismatched edits — the parser falls back cleanly to
   a fresh parse on `internal/ccore` and reports the reason on
   `IncrementalParseProfile.ReuseUnsupportedReason`.
 - **Minimal root facade**: The root `gotreesitter` package now consists of 16 Go

@@ -400,6 +400,8 @@ func jsonReader(data []byte) *jsonReaderImpl {
 	return &jsonReaderImpl{data: data}
 }
 
+// Read copies the next unread bytes of the data into p and advances the read
+// position. It returns io.EOF once all bytes are read.
 func (r *jsonReaderImpl) Read(p []byte) (int, error) {
 	if r.pos >= len(r.data) {
 		return 0, io.EOF

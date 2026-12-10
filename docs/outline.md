@@ -381,7 +381,7 @@ truth for coverage. Regenerate it with:
 
 ```sh
 GTS_OUTLINE_CENSUS_OUT=harness_out/outline/tier_census.json \
-GOFLAGS=-buildvcs=false go test ./grammars -run TestOutlineTierCensus -count=1
+go test ./grammars -run TestOutlineTierCensus -count=1
 ```
 
 The census sorts every language into exactly one tier:
