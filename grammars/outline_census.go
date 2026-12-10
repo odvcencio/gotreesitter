@@ -205,6 +205,7 @@ func outlineSmokeCaptures(entry LangEntry, query string) (count int, names []str
 	if tree == nil || tree.RootNode() == nil {
 		return 0, nil, "parse smoke sample: nil tree"
 	}
+	defer tree.Release()
 	matches := q.Execute(tree)
 	nameSet := make(map[string]struct{})
 	total := 0
@@ -291,7 +292,7 @@ func computeOutlineTierCensus(entries []LangEntry) OutlineCensusResult {
 
 	return OutlineCensusResult{
 		ReproductionCommand: "GTS_OUTLINE_CENSUS_OUT=harness_out/outline/tier_census.json " +
-			"GOFLAGS=-buildvcs=false go test ./grammars -run TestOutlineTierCensus -count=1",
+			"go test ./grammars -run TestOutlineTierCensus -count=1",
 		LanguageCount:        len(entries),
 		RealCorpusRoot:       corpusRoot,
 		RealCorpusRootExists: corpusRootExists,

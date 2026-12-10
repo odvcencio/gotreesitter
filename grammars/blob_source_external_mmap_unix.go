@@ -3,6 +3,8 @@
 package grammars
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"strconv"
 	"syscall"
@@ -39,7 +41,7 @@ func readGrammarBlobFromPath(path string) (grammarBlob, error) {
 		// Fallback to regular reads if mmap is not available in this runtime.
 		fallback, rerr := os.ReadFile(path)
 		if rerr != nil {
-			return grammarBlob{}, err
+			return grammarBlob{}, errors.Join(fmt.Errorf("mmap %s: %w", path, err), rerr)
 		}
 		return grammarBlob{data: fallback}, nil
 	}
