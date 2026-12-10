@@ -215,15 +215,19 @@ type lrShiftContributor struct {
 	// such an item is that of the spliced step before the dot, which is
 	// none. prec, hasPrec, precIsNamed and assoc stay those of the
 	// production, and every comparison of one number per shift reads them
-	// as before. Only spliceGapAdvancedPrecedence reads the mark.
+	// as before. The mark decides whether the rule for conflicts at a gap
+	// is asked (spliceGapConflictPreference) and how that rule compares
+	// the item (spliceGapAdvancedPrecedence). It is also part of the
+	// state-minimization signature of the shift. Nothing else reads it.
 	spliceGap bool
 	// spliceGapMixed adds that the production stands for two items there
 	// (Production.inlineSpliceGapMixedAt): the one at the gap, without a
 	// precedence, and one that has the precedence of the production.
 	spliceGapMixed bool
 	// precPlain is Production.precPlain of the contributing item: prec and
-	// assoc are what tree-sitter computes for its production. Only
-	// spliceGapConflictPreference reads it.
+	// assoc are what tree-sitter computes for its production.
+	// spliceGapConflictPreference reads it, and it is part of the
+	// state-minimization signature of the shift.
 	precPlain bool
 }
 
@@ -5888,7 +5892,8 @@ func compareAdvancedItemWithReduce(ng *NormalizedGrammar, item lrShiftContributo
 //     and tree-sitter compute alike (Production.precPlain), or its number is
 //     not the one at the conflict (advancedPrecedenceAppliesAtConflict).
 //   - No item at a gap takes part, or the lookahead has more than one shift
-//     or reduce.
+//     or reduce. resolveActionConflict also does not ask when the lookahead
+//     had more than one reduce before it filtered reduces (gapPreference).
 //
 // The reduce preference for conflicts without such an item also requires that
 // no rule of the shift outranks the reduce in the precedence lists

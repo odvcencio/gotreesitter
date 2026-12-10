@@ -94,7 +94,9 @@ type Production struct {
 	// wrappers, a wrapper around a single symbol), and its precedence for
 	// them can differ from tree-sitter's. The rule for conflicts at an
 	// inline splice gap compares only productions with this mark
-	// (spliceGapConflictPreference).
+	// (spliceGapConflictPreference). The mark is set only in a grammar
+	// with inline rules, which is where a gap can arise, and no production
+	// has it in a grammar with a nonterminal extra (Normalize).
 	precPlain    bool
 	Assoc        Assoc
 	DynPrec      int
