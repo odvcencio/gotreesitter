@@ -20,23 +20,88 @@ set -euo pipefail
 # each run. Run it inside the parity container:
 #
 #   bash cgo_harness/docker/run_parity_in_docker.sh --wall-timeout 12h -- "cd /workspace && bash cgo_harness/docker/tablebuild_census.sh"
+# With --strict the run fails unless every row is equal or both-reject and a
+# row was written for every grammar; --self-test checks that logic offline.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 LOCK_FILE="$REPO_ROOT/grammars/languages.lock"
 OUT="$REPO_ROOT/harness_out/tablebuild_census"
 TIMEOUT=1800
+STRICT=0
+SELF_TEST=0
 GRAMMARS=()
 
 usage() {
   cat <<'EOF'
-Usage: tablebuild_census.sh [--out DIR] [--timeout SECONDS] [grammar...]
+Usage: tablebuild_census.sh [--out DIR] [--timeout SECONDS] [--strict] [--self-test] [grammar...]
 
   --out DIR        output folder (default: <repo>/harness_out/tablebuild_census)
   --timeout SECS   per-grammar, per-step timeout in seconds (default: 1800)
+  --strict         exit 1 unless every row is equal or both-reject and a row
+                   was written for every grammar requested
+  --self-test      check the --strict logic on synthetic census files
   grammar...       grammars to census, in order (default: every name in
                    grammars/languages.lock)
 EOF
+}
+
+# strict_check <census.tsv> <expected rows>: succeed only when the census
+# holds at least that many rows and every row is equal or both-reject.
+# Offending rows are printed.
+strict_check() {
+  local tsv="$1" expected="$2"
+  if [[ ! -f "$tsv" ]]; then
+    echo "strict census: no census file at $tsv" >&2
+    return 1
+  fi
+  local total bad
+  total="$(awk 'END { print NR+0 }' "$tsv")"
+  bad="$(awk -F '\t' '$2 != "equal" && $2 != "both-reject"' "$tsv")"
+  if [[ -n "$bad" ]]; then
+    echo "strict census: rows that are neither equal nor both-reject:" >&2
+    printf '%s\n' "$bad"
+  fi
+  if [[ "$total" -lt "$expected" ]]; then
+    echo "strict census: $total row(s) written for $expected grammar(s)" >&2
+  fi
+  [[ -z "$bad" && "$total" -ge "$expected" && "$total" -gt 0 ]]
+}
+
+# run_self_test: exercise strict_check on synthetic census files in a temp
+# folder (no Docker, no network). Print one ok/FAIL line per case and return
+# non-zero if any case has the wrong outcome.
+run_self_test() {
+  local d fails=0
+  d="$(mktemp -d)"
+  expect() { # description, expected exit, census.tsv, expected rows
+    local desc="$1" want="$2" tsv="$3" expected="$4" got
+    if strict_check "$tsv" "$expected" >/dev/null 2>&1; then got=0; else got=1; fi
+    if [[ "$got" -eq "$want" ]]; then
+      echo "ok   self-test: $desc"
+    else
+      echo "FAIL self-test: $desc (exit $got, want $want)"
+      fails=1
+    fi
+  }
+  printf 'json\tequal\t3\t3\t\n' >"$d/all-equal.tsv"
+  printf 'go\tequal\t3\t3\t\n' >>"$d/all-equal.tsv"
+  printf 'json\tequal\t3\t3\t\n' >"$d/differs.tsv"
+  printf 'go\tdiffers\t3\t4\t\n' >>"$d/differs.tsv"
+  printf 'json\tequal\t3\t3\t\n' >"$d/crashed.tsv"
+  printf 'go\tcensus-crashed\t0\t0\texit=1\n' >>"$d/crashed.tsv"
+  printf 'json\tequal\t3\t3\t\n' >"$d/missing.tsv"
+  printf 'json\tequal\t3\t3\t\n' >"$d/both-reject.tsv"
+  printf 'wat\tboth-reject\t0\t0\t\n' >>"$d/both-reject.tsv"
+  : >"$d/empty.tsv"
+  expect "all equal passes" 0 "$d/all-equal.tsv" 2
+  expect "one differs fails" 1 "$d/differs.tsv" 2
+  expect "one census-crashed fails" 1 "$d/crashed.tsv" 2
+  expect "a missing row fails" 1 "$d/missing.tsv" 2
+  expect "both-reject passes" 0 "$d/both-reject.tsv" 2
+  expect "empty file fails" 1 "$d/empty.tsv" 1
+  rm -rf "$d"
+  [[ "$fails" -eq 0 ]]
 }
 
 while [[ $# -gt 0 ]]; do
@@ -45,6 +110,8 @@ while [[ $# -gt 0 ]]; do
     --out=*) OUT="${1#--out=}"; shift ;;
     --timeout) TIMEOUT="$2"; shift 2 ;;
     --timeout=*) TIMEOUT="${1#--timeout=}"; shift ;;
+    --strict) STRICT=1; shift ;;
+    --self-test) SELF_TEST=1; shift ;;
     -h|--help) usage; exit 0 ;;
     --) shift; while [[ $# -gt 0 ]]; do GRAMMARS+=("$1"); shift; done ;;
     -*) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -56,6 +123,13 @@ case "$TIMEOUT" in
 esac
 if [[ "$OUT" != /* ]]; then
   OUT="$PWD/$OUT"
+fi
+
+if [[ "$SELF_TEST" -eq 1 ]]; then
+  if run_self_test; then
+    exit 0
+  fi
+  exit 1
 fi
 
 if [[ ${#GRAMMARS[@]} -eq 0 ]]; then
@@ -129,7 +203,11 @@ for result in equal differs lex-differs build-error reference-error census-crash
 done
 echo "census.tsv: $CENSUS_TSV"
 
-if [[ "$total" -eq 0 ]]; then
+if [[ "$STRICT" -eq 1 ]]; then
+  if ! strict_check "$CENSUS_TSV" "${#GRAMMARS[@]}"; then
+    exit 1
+  fi
+elif [[ "$total" -eq 0 ]]; then
   exit 1
 fi
 exit 0
