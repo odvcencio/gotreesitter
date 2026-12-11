@@ -8,21 +8,23 @@ import (
 // Refusals of NewParser. Each has its own text; errors.Is tells them apart and
 // the message adds the numbers that caused it.
 var (
-	ErrNoTables       = errors.New("ccore: no tables")
-	ErrInitialState   = errors.New("ccore: initial state is not 1")
-	ErrNoStates       = errors.New("ccore: tables have no states")
-	ErrTooManyStates  = errors.New("ccore: more than 65,535 states")
-	ErrTooManyTokens  = errors.New("ccore: more than 65,535 tokens")
-	ErrTooManySymbols = errors.New("ccore: more than 65,534 symbols (65,534 and 65,535 are C's error and error-repeat symbols)")
-	ErrLexModesShort  = errors.New("ccore: fewer lex modes than states")
-	ErrNoLexAutomaton = errors.New("ccore: tables have no lex automaton")
-	ErrKeywordCapture = errors.New("ccore: keyword capture symbol not below 255")
-	ErrShiftState     = errors.New("ccore: shift action to a state above 65,535")
-	ErrShiftTarget    = errors.New("ccore: shift action to a state at or above len(LexModes)")
-	ErrGotoTarget     = errors.New("ccore: goto target at or above len(LexModes)")
-	ErrGotoTooLarge   = errors.New("ccore: large-table goto target above 65,535")
-	ErrScannerMissing = errors.New("ccore: tables have external symbols but the config has no scanner")
-	ErrExternalRow    = errors.New("ccore: an external valid-symbol row is shorter than the external symbols")
+	ErrNoTables               = errors.New("ccore: no tables")
+	ErrInitialState           = errors.New("ccore: initial state is not 1")
+	ErrNoStates               = errors.New("ccore: tables have no states")
+	ErrTooManyStates          = errors.New("ccore: more than 65,535 states")
+	ErrTooManyTokens          = errors.New("ccore: more than 65,535 tokens")
+	ErrTooManySymbols         = errors.New("ccore: more than 65,534 symbols (65,534 and 65,535 are C's error and error-repeat symbols)")
+	ErrLexModesShort          = errors.New("ccore: fewer lex modes than states")
+	ErrNoLexAutomaton         = errors.New("ccore: tables have no lex automaton")
+	ErrKeywordCapture         = errors.New("ccore: keyword capture symbol not below 255")
+	ErrShiftState             = errors.New("ccore: shift action to a state above 65,535")
+	ErrShiftTarget            = errors.New("ccore: shift action to a state at or above len(LexModes)")
+	ErrGotoTarget             = errors.New("ccore: goto target at or above len(LexModes)")
+	ErrGotoTooLarge           = errors.New("ccore: large-table goto target above 65,535")
+	ErrScannerMissing         = errors.New("ccore: tables have external symbols but the config has no scanner")
+	ErrExternalRow            = errors.New("ccore: an external valid-symbol row is shorter than the external symbols")
+	ErrInitialStateOutOfRange = errors.New("ccore: initial state at or above the state count")
+	ErrSmallBase              = errors.New("ccore: small-table base out of range")
 )
 
 // maxIndex is the largest state, token or symbol count the core's 16-bit
@@ -58,6 +60,21 @@ func (c Config) validate() error {
 	}
 	if t.StateCount > maxIndex {
 		return fmt.Errorf("%w (got %d)", ErrTooManyStates, t.StateCount)
+	}
+	// Go-only guard: C trusts generated tables (no C counterpart).
+	if t.InitialState >= t.StateCount {
+		return fmt.Errorf("%w (got %d, %d states)", ErrInitialStateOutOfRange, t.InitialState, t.StateCount)
+	}
+	// Go-only guard: C trusts generated tables (no C counterpart).
+	smallRows := len(t.SmallTokenLookup)
+	if len(t.SmallMap) < smallRows {
+		smallRows = len(t.SmallMap)
+	}
+	if t.SmallBase < 0 || int64(t.SmallBase) > int64(t.StateCount) {
+		return fmt.Errorf("%w (got %d, %d states)", ErrSmallBase, t.SmallBase, t.StateCount)
+	}
+	if int64(t.SmallBase)+int64(smallRows) > int64(t.StateCount) {
+		return fmt.Errorf("%w (base %d + %d small rows, %d states)", ErrSmallBase, t.SmallBase, smallRows, t.StateCount)
 	}
 	if t.TokenCount > maxIndex {
 		return fmt.Errorf("%w (got %d)", ErrTooManyTokens, t.TokenCount)
@@ -149,7 +166,9 @@ func (t *Tables) validateGotos() error {
 	}
 	for i, offset := range t.SmallMap {
 		table := t.Small
-		if int(offset) >= len(table) {
+		// Compare unsigned so a large offset cannot wrap negative on 32-bit
+		// builds; an out-of-range offset is skipped, as before.
+		if uint64(offset) >= uint64(len(table)) {
 			continue
 		}
 		groups := table[offset]

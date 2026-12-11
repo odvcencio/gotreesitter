@@ -235,10 +235,11 @@ func buildCcoreSmallTokenLookup(lang *Language) [][]uint16 {
 		threshold := ccoreCompactSmallTokenThreshold
 		seen := make([]int, tokenCount)
 		for smallIdx, offset := range lang.smallParseTableMap() {
-			pos := int(offset)
-			if pos >= len(table) {
+			// Go-only guard: compare before narrowing; int(offset) wraps on 32-bit.
+			if uint64(offset) >= uint64(len(table)) {
 				continue
 			}
+			pos := int(offset)
 			groupCount := table[pos]
 			pos++
 			used := 0
@@ -304,10 +305,11 @@ func buildCcoreSmallTokenLookup(lang *Language) [][]uint16 {
 	}
 	scratch := make([]uint16, symbolLimit)
 	for smallIdx, offset := range lang.smallParseTableMap() {
-		pos := int(offset)
-		if pos >= len(table) {
+		// Go-only guard: compare before narrowing; int(offset) wraps on 32-bit.
+		if uint64(offset) >= uint64(len(table)) {
 			continue
 		}
+		pos := int(offset)
 		groupCount := table[pos]
 		pos++
 		used := 0
@@ -348,10 +350,11 @@ func buildCcoreSmallLookup(lang *Language, smallTokenLookup [][]uint16) [][]ccor
 	counts := make([]int, len(lang.smallParseTableMap()))
 	totalPairs := 0
 	for smallIdx, offset := range lang.smallParseTableMap() {
-		pos := int(offset)
-		if pos >= len(table) {
+		// Go-only guard: compare before narrowing; int(offset) wraps on 32-bit.
+		if uint64(offset) >= uint64(len(table)) {
 			continue
 		}
+		pos := int(offset)
 		groupCount := table[pos]
 		pos++
 		total := 0
@@ -394,10 +397,11 @@ func buildCcoreSmallLookup(lang *Language, smallTokenLookup [][]uint16) [][]ccor
 		if counts[smallIdx] == 0 {
 			continue
 		}
-		pos := int(offset)
-		if pos >= len(table) {
+		// Go-only guard: compare before narrowing; int(offset) wraps on 32-bit.
+		if uint64(offset) >= uint64(len(table)) {
 			continue
 		}
+		pos := int(offset)
 		groupCount := table[pos]
 		pos++
 		denseLookupLimit := 0
@@ -4958,7 +4962,7 @@ func (o *treeOwner) materializeCaptures(
 	for _, c := range srcCaps {
 		dst = append(dst, QueryCapture{
 			CaptureName: cq.CaptureNameForID(uint32(c.Index)),
-			Node: o.resolveNode(cur, startNode, startVal, c.Node, cache),
+			Node:        o.resolveNode(cur, startNode, startVal, c.Node, cache),
 		})
 	}
 	return dst
@@ -4995,7 +4999,7 @@ func installOwnerArmPredFilter(
 			for _, capItem := range caps {
 				armCaps = append(armCaps, QueryCapture{
 					CaptureName: cq.CaptureNameForID(uint32(capItem.Index)),
-					Node: o.resolveNode(cur, startNode, startVal, capItem.Node, &armCache),
+					Node:        o.resolveNode(cur, startNode, startVal, capItem.Node, &armCache),
 				})
 			}
 			return q.matchesPredicates(grp.preds, armCaps, lang, source)
@@ -5026,7 +5030,7 @@ func installNodeArmPredFilter(
 		for _, capItem := range caps {
 			armCaps = append(armCaps, QueryCapture{
 				CaptureName: cq.CaptureNameForID(uint32(capItem.Index)),
-				Node: capItem.Node,
+				Node:        capItem.Node,
 			})
 		}
 		return q.matchesPredicates(grp.preds, armCaps, lang, source)
@@ -5522,7 +5526,7 @@ func (q *Query) executeNodesWithCursor(
 			for _, c := range nm.Captures {
 				capSlab = append(capSlab, QueryCapture{
 					CaptureName: cq.CaptureNameForID(uint32(c.Index)),
-					Node: c.Node,
+					Node:        c.Node,
 				})
 			}
 			caps = capSlab[start:len(capSlab):len(capSlab)]
@@ -5733,7 +5737,7 @@ func (c *QueryCursor) nextMatchCoreNode() (QueryMatch, bool) {
 			for _, capItem := range nm.Captures {
 				c.coreCapSlab = append(c.coreCapSlab, QueryCapture{
 					CaptureName: cq.CaptureNameForID(uint32(capItem.Index)),
-					Node: capItem.Node,
+					Node:        capItem.Node,
 				})
 			}
 			caps = c.coreCapSlab[start:len(c.coreCapSlab):len(c.coreCapSlab)]

@@ -137,6 +137,8 @@ type orderedReserved struct {
 	sets []ReservedWordSet
 }
 
+// MarshalJSON encodes the reserved word sets as a JSON object in set order,
+// mapping each set name to its rules, each exported with exportRule.
 func (o *orderedReserved) MarshalJSON() ([]byte, error) {
 	buf := []byte{'{'}
 	for i, set := range o.sets {
@@ -169,6 +171,8 @@ type orderedRules struct {
 	rules map[string]interface{}
 }
 
+// MarshalJSON encodes the rules as a JSON object in o.order, mapping each
+// name in that order to o.rules[name].
 func (o *orderedRules) MarshalJSON() ([]byte, error) {
 	// Build an ordered JSON object manually.
 	buf := []byte{'{'}
@@ -203,6 +207,8 @@ var jsonKeyOrder = []string{"type", "name", "value", "content", "members", "name
 var jsonAliasKeyOrder = []string{"type", "content", "named", "value"}
 var jsonReservedKeyOrder = []string{"type", "content", "context_name"}
 
+// MarshalJSON encodes o as a JSON object with its known keys in tree-sitter
+// order for its "type", then any remaining keys in sorted order.
 func (o jsonObject) MarshalJSON() ([]byte, error) {
 	order := jsonKeyOrder
 	switch o["type"] {

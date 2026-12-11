@@ -370,17 +370,31 @@ func repoName(repo string) string {
 // namedBy reports whether a "; Source:" header line names the upstream
 // repository, file, full commit and license that the audit records for u.
 func (u queryUse) namedBy(line string) bool {
-	for _, want := range []string{
-		repoName(u.source.Repo),
-		u.file.Upstream,
-		u.source.Ref,
-		"(" + u.source.SPDX + ")",
-	} {
-		if !strings.Contains(line, want) {
-			return false
-		}
+	line = strings.TrimSpace(line)
+	if !strings.HasPrefix(line, "; Source:") {
+		return false
 	}
-	return true
+	rest := strings.TrimSpace(strings.TrimPrefix(line, "; Source:"))
+	at := strings.Index(rest, " at ")
+	if at < 0 {
+		return false
+	}
+	head := strings.Fields(rest[:at])
+	if len(head) != 2 {
+		return false
+	}
+	tail := strings.Fields(strings.TrimSpace(rest[at+len(" at "):]))
+	if len(tail) < 2 {
+		return false
+	}
+	// The license is the remainder after the ref, so an SPDX expression
+	// with spaces still compares as one field. A trailing sentence period
+	// after the closing paren is not part of it.
+	spdx := strings.TrimSuffix(strings.Join(tail[1:], " "), ".")
+	return strings.TrimSpace(head[0]) == strings.TrimSpace(repoName(u.source.Repo)) &&
+		strings.TrimSpace(head[1]) == strings.TrimSpace(u.file.Upstream) &&
+		strings.TrimSpace(tail[0]) == strings.TrimSpace(u.source.Ref) &&
+		strings.TrimSpace(spdx) == "("+strings.TrimSpace(u.source.SPDX)+")"
 }
 
 // checkQueryHeader compares one query file's header with the sources that

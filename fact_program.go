@@ -415,6 +415,7 @@ func factDefinitionKindForName(kind string) factDefinitionKind {
 	}
 }
 
+// String returns the definition kind name, or "" for factDefinitionNone and unknown kinds.
 func (k factDefinitionKind) String() string {
 	switch k {
 	case factDefinitionFunction:

@@ -22,7 +22,7 @@ type memoKey struct {
 
 // eval computes the C value of e with the integer rules of C: every test is an
 // int, a true test is 1 and a false test is 0.
-func (s *Source) eval(e *expr, look int64, eof bool, depth int, m *memo) int64 {
+func (s *Source) eval(e *expr, look int64, eof bool, m *memo) int64 {
 	b2i := func(b bool) int64 {
 		if b {
 			return 1
@@ -37,48 +37,48 @@ func (s *Source) eval(e *expr, look int64, eof bool, depth int, m *memo) int64 {
 	case opEOF:
 		return b2i(eof)
 	case opNot:
-		return b2i(s.eval(e.a, look, eof, depth, m) == 0)
+		return b2i(s.eval(e.a, look, eof, m) == 0)
 	case opOr:
 		for _, t := range e.list {
-			if s.eval(t, look, eof, depth, m) != 0 {
+			if s.eval(t, look, eof, m) != 0 {
 				return 1
 			}
 		}
 		return 0
 	case opAnd:
 		for _, t := range e.list {
-			if s.eval(t, look, eof, depth, m) == 0 {
+			if s.eval(t, look, eof, m) == 0 {
 				return 0
 			}
 		}
 		return 1
 	case opEq:
-		return b2i(s.eval(e.a, look, eof, depth, m) == s.eval(e.b, look, eof, depth, m))
+		return b2i(s.eval(e.a, look, eof, m) == s.eval(e.b, look, eof, m))
 	case opNe:
-		return b2i(s.eval(e.a, look, eof, depth, m) != s.eval(e.b, look, eof, depth, m))
+		return b2i(s.eval(e.a, look, eof, m) != s.eval(e.b, look, eof, m))
 	case opLt:
-		return b2i(s.eval(e.a, look, eof, depth, m) < s.eval(e.b, look, eof, depth, m))
+		return b2i(s.eval(e.a, look, eof, m) < s.eval(e.b, look, eof, m))
 	case opLe:
-		return b2i(s.eval(e.a, look, eof, depth, m) <= s.eval(e.b, look, eof, depth, m))
+		return b2i(s.eval(e.a, look, eof, m) <= s.eval(e.b, look, eof, m))
 	case opGt:
-		return b2i(s.eval(e.a, look, eof, depth, m) > s.eval(e.b, look, eof, depth, m))
+		return b2i(s.eval(e.a, look, eof, m) > s.eval(e.b, look, eof, m))
 	case opGe:
-		return b2i(s.eval(e.a, look, eof, depth, m) >= s.eval(e.b, look, eof, depth, m))
+		return b2i(s.eval(e.a, look, eof, m) >= s.eval(e.b, look, eof, m))
 	case opTern:
-		if s.eval(e.a, look, eof, depth, m) != 0 {
-			return s.eval(e.b, look, eof, depth, m)
+		if s.eval(e.a, look, eof, m) != 0 {
+			return s.eval(e.b, look, eof, m)
 		}
-		return s.eval(e.c, look, eof, depth, m)
+		return s.eval(e.c, look, eof, m)
 	case opSet:
 		return b2i(setContains(s.sets[e.name], int(e.val), look))
 	case opCall:
-		// Parse rejects recursion and chains deeper than maxCallDepth, so depth stays small.
-		arg := s.eval(e.a, look, eof, depth, m)
+		// Parse rejects recursion and chains deeper than maxCallDepth.
+		arg := s.eval(e.a, look, eof, m)
 		k := memoKey{e.name, arg}
 		if v, ok := m.cache[k]; ok {
 			return v
 		}
-		v := s.eval(s.funcs[e.name].body, arg, eof, depth+1, m)
+		v := s.eval(s.funcs[e.name].body, arg, eof, m)
 		if m.cache == nil {
 			m.cache = map[memoKey]int64{}
 		}
@@ -130,7 +130,7 @@ func (l *Lexer) Step(state int, eof bool, lookahead int32) (st Step, ok bool) {
 			}
 			continue
 		}
-		if s.cond == nil || l.src.eval(s.cond, look, eof, 0, m) != 0 {
+		if s.cond == nil || l.src.eval(s.cond, look, eof, m) != 0 {
 			return Step{Target: int(s.target), Skip: s.kind == stmtSkip}, true
 		}
 	}

@@ -494,9 +494,18 @@ func extractInterpreter(line string) string {
 
 	// If it's "env", the interpreter is the next non-flag, non-VAR=val argument.
 	if binary == "env" {
-		for _, arg := range parts[1:] {
+		for i := 1; i < len(parts); i++ {
+			arg := parts[i]
 			if strings.HasPrefix(arg, "-") {
-				continue // skip flags like -S, -u
+				// Skip flags like -S; a flag that takes a separate
+				// value (-u, --unset, -C, --chdir) also skips its value.
+				if name, _, hasEq := strings.Cut(arg, "="); !hasEq {
+					switch name {
+					case "-u", "--unset", "-C", "--chdir":
+						i++
+					}
+				}
+				continue
 			}
 			if strings.Contains(arg, "=") {
 				continue // skip VAR=value env assignments
