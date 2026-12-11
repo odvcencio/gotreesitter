@@ -7,9 +7,10 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/odvcencio/gotreesitter/internal/highlightquery"
 )
 
 type rawHighlightEntry struct {
@@ -203,42 +204,6 @@ func unquoteStringLit(expr ast.Expr) (string, error) {
 	return strconv.Unquote(lit.Value)
 }
 
-var highlightInheritsDirective = regexp.MustCompile(`^;+\s*inherits:?\s*([A-Za-z0-9_,()\- ]+?)\s*$`)
-
-func highlightInheritsFromQuery(query string) []string {
-	for _, line := range strings.Split(query, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		m := highlightInheritsDirective.FindStringSubmatch(line)
-		if m == nil {
-			return nil
-		}
-		var parents []string
-		for _, p := range strings.Split(m[1], ",") {
-			if p = strings.Trim(strings.TrimSpace(p), "()"); p != "" {
-				parents = append(parents, p)
-			}
-		}
-		return parents
-	}
-	return nil
-}
-
-func highlightParents(name, explicit, raw string, defaultInherits map[string]string) []string {
-	if explicit != "" {
-		return []string{explicit}
-	}
-	if parents := highlightInheritsFromQuery(raw); len(parents) > 0 {
-		return parents
-	}
-	if parent := defaultInherits[name]; parent != "" {
-		return []string{parent}
-	}
-	return nil
-}
-
 func resolveHighlightQueries(entries []rawHighlightEntry, defaultInherits map[string]string, dropNodes map[string][]string) map[string]string {
 	index := make(map[string]int, len(entries))
 	for i := range entries {
@@ -267,14 +232,14 @@ func resolveHighlightQueries(entries []rawHighlightEntry, defaultInherits map[st
 		state[name] = resolveVisiting
 		query := entries[i].rawQuery
 		var layers []string
-		for _, parent := range highlightParents(name, entries[i].inheritHighlights, query, defaultInherits) {
+		for _, parent := range highlightquery.Parents(name, entries[i].inheritHighlights, query, defaultInherits) {
 			parentQuery, parentCyclic := resolve(parent)
 			if parentCyclic {
 				cyclic[name] = true
 				layers = nil
 				break
 			}
-			parentQuery = dropQueryPatterns(parentQuery, dropNodes[name])
+			parentQuery = highlightquery.DropQueryPatterns(parentQuery, dropNodes[name])
 			if strings.TrimSpace(parentQuery) != "" {
 				layers = append(layers, parentQuery)
 			}
@@ -295,104 +260,4 @@ func resolveHighlightQueries(entries []rawHighlightEntry, defaultInherits map[st
 		resolved[entries[i].name], _ = resolve(entries[i].name)
 	}
 	return resolved
-}
-
-func dropQueryPatterns(query string, nodes []string) string {
-	var names []string
-	for _, n := range nodes {
-		if strings.HasPrefix(n, `"`) {
-			query = regexp.MustCompile(`(?m)^[ \t]*`+regexp.QuoteMeta(n)+`[ \t]*\r?\n`).ReplaceAllString(query, "")
-		} else {
-			names = append(names, regexp.QuoteMeta(n))
-		}
-	}
-	if len(names) == 0 {
-		return query
-	}
-	uses := regexp.MustCompile(`\b(?:` + strings.Join(names, "|") + `)\b`)
-
-	var out strings.Builder
-	for i := 0; i < len(query); {
-		start := i
-		switch c := query[i]; {
-		case c == ';':
-			for i < len(query) && query[i] != '\n' {
-				i++
-			}
-			out.WriteString(query[start:i])
-			continue
-		case c == ' ' || c == '\t' || c == '\r' || c == '\n':
-			i++
-			out.WriteString(query[start:i])
-			continue
-		}
-		if i = endOfQueryPattern(query, i); i == start {
-			i++
-		}
-		if text := query[start:i]; !uses.MatchString(text) {
-			out.WriteString(text)
-		}
-	}
-	return out.String()
-}
-
-func endOfQueryPattern(query string, i int) int {
-	i = endOfQueryElement(query, i)
-	for {
-		j := i
-		for j < len(query) && (query[j] == ' ' || query[j] == '\t' || query[j] == '\r' || query[j] == '\n') {
-			j++
-		}
-		if j >= len(query) || (query[j] != '@' && query[j] != '*' && query[j] != '+' && query[j] != '?') {
-			return i
-		}
-		j++
-		for j < len(query) && isQueryNameByte(query[j]) {
-			j++
-		}
-		i = j
-	}
-}
-
-func endOfQueryElement(query string, i int) int {
-	depth := 0
-	for i < len(query) {
-		switch query[i] {
-		case '"':
-			i++
-			for i < len(query) && query[i] != '"' {
-				if query[i] == '\\' {
-					i++
-				}
-				i++
-			}
-			i++
-		case ';':
-			for i < len(query) && query[i] != '\n' {
-				i++
-			}
-		case '(', '[':
-			depth++
-			i++
-		case ')', ']':
-			depth--
-			i++
-		default:
-			if depth == 0 {
-				if !isQueryNameByte(query[i]) && query[i] != ':' {
-					return i
-				}
-			}
-			i++
-			continue
-		}
-		if depth <= 0 {
-			return i
-		}
-	}
-	return len(query)
-}
-
-func isQueryNameByte(c byte) bool {
-	return c == '_' || c == '.' || c == '-' || c == '$' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }

@@ -23,6 +23,9 @@ the A0 census manifest (`testdata/dispatcher_census_a0_manifest_v1.json`). Pass
 `--tracked` to also verify the tracked census manifest exists. Pass `--check`
 to report drift without an edit; CI runs that mode.
 
+`issue454_scan_comparable.sh` builds `cmd/issue454bench` and times full
+parses at 32 and 64 KiB for the 48 languages compared in issue 454.
+
 `run_randomized_benchmarks.sh` runs the production, incremental, recovery,
 replay, compact-core, and corridor benchmarks once per explicit shuffle seed.
 Pass each output file to `benchstat` for a before-and-after comparison.

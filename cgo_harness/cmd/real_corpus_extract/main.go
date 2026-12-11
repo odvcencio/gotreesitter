@@ -96,7 +96,7 @@ func parseLangs(raw string) []string {
 func resolveCorpusSourceRoot(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		raw = os.Getenv("GTS_CORPUS_SOURCES_ROOT")
+		raw = os.Getenv("GOT_CORPUS_SOURCES_ROOT")
 	}
 	if raw == "" {
 		for _, candidate := range []string{
