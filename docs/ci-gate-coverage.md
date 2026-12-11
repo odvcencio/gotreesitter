@@ -99,6 +99,7 @@ when `build` does not bind a job's result.
 | `ts2go_blob_freshness` | heavy | PR with `ci:full`, manual run, nightly | yes | a source cache miss fetches about 200 pinned grammars |
 | `perf-regression` | heavy | PR with `ci:full` | no |  |
 | `nightly_failure_issue` | reporting | nightly, after `build` | no | never changes the verdict |
+| `census` (`tablebuild-census.yml`) | scheduled | weekly (Monday 06:00 UTC), manual dispatch | no | runs `cgo_harness/docker/tablebuild_census.sh --strict` in the parity container |
 
 The sections below are dated records. Where one says that a job blocks every
 pull request, the table above now decides.
