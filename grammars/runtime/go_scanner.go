@@ -87,7 +87,7 @@ var goExternalScannerSpec = ExternalScannerSpec{
 // "was the previous token an identifier/literal/keyword" — the grammar
 // itself already gates that), and it makes an unambiguous decision from the
 // raw byte stream with no shared-state tie-break involved. This mirrors how
-// JavaScriptExternalScanner (grammars/javascript_scanner.go) resolves
+// JavaScriptExternalScanner (grammars/runtime/javascript_scanner.go) resolves
 // `_automatic_semicolon` for the JS/TS grammars in this package.
 //
 // symbols holds the concrete gotreesitter.Symbol the sole external maps to

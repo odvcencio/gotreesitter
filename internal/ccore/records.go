@@ -3,8 +3,9 @@ package ccore
 // Record equality with C, Go side: a pre-order walk over every subtree of the
 // finished tree (hidden nodes included) that writes one canonical line per
 // subtree and hashes the lines with FNV-1a 64. The C side is
-// cgo_harness/internal/coracle/records_c.go (C/subtree.h accessors). The line
-// format must stay identical on both sides.
+// cgo_harness/internal/corecords/records.go, which uses the C/subtree.h
+// accessors from the vendored coracle sources. The line format must stay
+// identical on both sides.
 //
 // Field C keeps that this core does not keep, so it is left out of the line on
 // both sides: lookahead_char of error leaves (rec has no such field).
