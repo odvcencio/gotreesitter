@@ -4,12 +4,14 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -646,7 +648,36 @@ func writeLockFile(path string, lf *lockFile) error {
 		}
 		b.WriteString(renderEntry(line.entry))
 	}
-	return os.WriteFile(path, []byte(b.String()), 0o644)
+	// Renaming over a symlink would replace the link, so write to its target.
+	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return err
+		}
+		path = resolved
+	}
+	mode := os.FileMode(0o644)
+	if info, err := os.Stat(path); err == nil {
+		mode = info.Mode().Perm()
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".lock-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if err := tmp.Chmod(mode); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write([]byte(b.String())); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, path)
 }
 
 func renderEntry(entry lockEntry) string {
@@ -808,10 +839,10 @@ func verifyRemoteCommit(repoURL, commit string) error {
 	}
 	defer os.RemoveAll(tmp)
 
-	if out, err := exec.Command("git", "-C", tmp, "init", "-q").CombinedOutput(); err != nil {
+	if out, err := gitCombinedOutput("-C", tmp, "init", "-q"); err != nil {
 		return fmt.Errorf("git init: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
-	out, err := exec.Command("git", "-C", tmp, "fetch", "--depth=1", "--quiet", repoURL, commit).CombinedOutput()
+	out, err := gitCombinedOutput("-C", tmp, "fetch", "--depth=1", "--quiet", repoURL, commit)
 	if err != nil {
 		return fmt.Errorf("git fetch %s %s: %w (%s)", repoURL, commit, err, strings.TrimSpace(string(out)))
 	}
@@ -819,7 +850,7 @@ func verifyRemoteCommit(repoURL, commit string) error {
 }
 
 func resolveRemoteHead(repoURL string) (string, error) {
-	out, err := exec.Command("git", "ls-remote", "--quiet", repoURL, "HEAD").CombinedOutput()
+	out, err := gitCombinedOutput("ls-remote", "--quiet", repoURL, "HEAD")
 	if err != nil {
 		return "", fmt.Errorf("git ls-remote %s HEAD: %w (%s)", repoURL, err, strings.TrimSpace(string(out)))
 	}
@@ -836,6 +867,37 @@ func resolveRemoteHead(repoURL string) (string, error) {
 		return "", fmt.Errorf("invalid remote ref %q", ref)
 	}
 	return ref, nil
+}
+
+// gitNetworkTimeout bounds each git invocation so a hung remote cannot
+// block an update sweep indefinitely. It is a var so tests can shorten it.
+var gitNetworkTimeout = 2 * time.Minute
+
+// commandWaitDelay bounds how long output collection may continue after a
+// timed-out command is killed: a child helper that inherited the output pipe
+// would otherwise keep CombinedOutput waiting. It is a var so tests can
+// shorten it.
+var commandWaitDelay = 10 * time.Second
+
+// gitCombinedOutput runs git with args under gitNetworkTimeout and reports
+// a timeout in the returned error when the deadline fires.
+func gitCombinedOutput(args ...string) ([]byte, error) {
+	return combinedOutputWithTimeout(gitNetworkTimeout, "git", args...)
+}
+
+// combinedOutputWithTimeout runs name with args, killing it after timeout
+// and abandoning its output pipes commandWaitDelay after that. A timeout is
+// reported in the returned error.
+func combinedOutputWithTimeout(timeout time.Duration, name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = commandWaitDelay
+	out, err := cmd.CombinedOutput()
+	if err != nil && ctx.Err() == context.DeadlineExceeded {
+		return out, fmt.Errorf("%s %s: timed out after %s: %w", name, strings.Join(args, " "), timeout, err)
+	}
+	return out, err
 }
 
 func writeJSONReport(path string, report updateReport) error {

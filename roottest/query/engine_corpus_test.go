@@ -3,6 +3,7 @@ package query_test
 import (
 	"fmt"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -434,6 +435,38 @@ func TestQueryEngineCorpusL1ToL4(t *testing.T) {
 	}
 }
 
+// totalMallocs warms f up once, then returns the number of mallocs during
+// runs further calls to f. Unlike testing.AllocsPerRun, whose average rounds
+// a single allocation in runs calls away to zero, this counts every malloc.
+func totalMallocs(runs int, f func()) uint64 {
+	f()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	for i := 0; i < runs; i++ {
+		f()
+	}
+	runtime.ReadMemStats(&after)
+	return after.Mallocs - before.Mallocs
+}
+
+var totalMallocsSink []byte
+
+func TestTotalMallocsCountsSingleAllocation(t *testing.T) {
+	calls := 0
+	f := func() {
+		calls++
+		if calls%20 == 0 {
+			totalMallocsSink = make([]byte, 64)
+		}
+	}
+	if n := totalMallocs(20, f); n == 0 {
+		t.Fatalf("totalMallocs reported 0 allocations for a function allocating once every 20 calls")
+	}
+	if allocs := testing.AllocsPerRun(20, f); allocs >= 1 {
+		t.Fatalf("AllocsPerRun = %v, want < 1 (it rounds one allocation in 20 runs away)", allocs)
+	}
+}
+
 // TestQueryCursorZeroAllocsSteadyState proves that a warm query.Cursor running
 // directly over ccore.NodeReader performs ZERO heap allocations per full tree
 // traversal for both NextMatch and NextCapture, including predicate evaluation.
@@ -484,7 +517,7 @@ func TestQueryCursorZeroAllocsSteadyState(t *testing.T) {
 		t.Fatalf("warm matches = %d, want 400", warmMatches)
 	}
 
-	allocsMatch := testing.AllocsPerRun(20, func() {
+	allocsMatch := totalMallocs(20, func() {
 		cur.Exec(q, reader, root)
 		n := 0
 		for {
@@ -498,7 +531,7 @@ func TestQueryCursorZeroAllocsSteadyState(t *testing.T) {
 		}
 	})
 	if allocsMatch != 0 {
-		t.Errorf("NextMatchWithText steady-state allocs = %.1f, want 0", allocsMatch)
+		t.Fatalf("NextMatchWithText steady-state allocs = %d allocations in 20 runs, want 0", allocsMatch)
 	}
 
 	// Warm up capture heap.
@@ -514,7 +547,7 @@ func TestQueryCursorZeroAllocsSteadyState(t *testing.T) {
 		t.Fatalf("warm captures = %d, want 800", warmCaps)
 	}
 
-	allocsCap := testing.AllocsPerRun(20, func() {
+	allocsCap := totalMallocs(20, func() {
 		cur.Exec(q, reader, root)
 		n := 0
 		for {
@@ -528,9 +561,9 @@ func TestQueryCursorZeroAllocsSteadyState(t *testing.T) {
 		}
 	})
 	if allocsCap != 0 {
-		t.Errorf("NextCaptureWithText steady-state allocs = %.1f, want 0", allocsCap)
+		t.Fatalf("NextCaptureWithText steady-state allocs = %d allocations in 20 runs, want 0", allocsCap)
 	}
-	t.Logf("steady-state allocs/run: NextMatchWithText=%.0f NextCaptureWithText=%.0f (400 matches / 800 captures, nodes_entered=%d)",
+	t.Logf("steady-state allocs in 20 runs: NextMatchWithText=%d NextCaptureWithText=%d (400 matches / 800 captures, nodes_entered=%d)",
 		allocsMatch, allocsCap, cur.Counters().NodesEntered)
 }
 

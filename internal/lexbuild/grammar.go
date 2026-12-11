@@ -345,8 +345,9 @@ func parseGrammar(input []byte) (*InputGrammar, error) {
 }
 
 // normalize is parse_grammar.rs: fn InputGrammar::normalize. It drops the
-// variables that the start rule, the word token, the extras and the externals
-// do not reach. (The empty-match diagnostic is not produced.)
+// variables that the start rule, the word token, the extras, the externals
+// and the reserved-word sets do not reach. (The empty-match diagnostic is not
+// produced.)
 func (g *InputGrammar) normalize() {
 	pool := g.Pool
 	byName := map[string]RuleID{}

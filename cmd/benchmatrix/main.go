@@ -26,7 +26,14 @@ type benchSample struct {
 }
 
 type benchStats struct {
+	// Samples counts every run. The per-metric counts below count only
+	// the runs whose (non-zero) value went into that metric's mean, so a
+	// metric's mean is never divided by runs that contributed nothing.
 	Samples            int     `json:"samples"`
+	NsPerOpSamples     int     `json:"ns_per_op_samples,omitempty"`
+	BytesPerOpSamples  int     `json:"bytes_per_op_samples,omitempty"`
+	AllocsPerOpSamples int     `json:"allocs_per_op_samples,omitempty"`
+	MBPerSecSamples    int     `json:"mb_per_sec_samples,omitempty"`
 	MeanNsPerOp        float64 `json:"mean_ns_per_op,omitempty"`
 	P95RunToRunNsPerOp float64 `json:"p95_run_to_run_nsop,omitempty"`
 	MeanBytesPerOp     float64 `json:"mean_bytes_per_op,omitempty"`
@@ -326,6 +333,10 @@ func aggregateBenchSamples(raw map[string][]benchSample) map[string]benchStats {
 		}
 		out[name] = benchStats{
 			Samples:            len(runs),
+			NsPerOpSamples:     len(ns),
+			BytesPerOpSamples:  len(bytesOp),
+			AllocsPerOpSamples: len(allocs),
+			MBPerSecSamples:    len(mbs),
 			MeanNsPerOp:        mean(ns),
 			P95RunToRunNsPerOp: percentile(ns, 95),
 			MeanBytesPerOp:     mean(bytesOp),

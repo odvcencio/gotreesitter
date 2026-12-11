@@ -954,7 +954,7 @@ func (r NodeReader) FieldPath(n Node, f uint16) ([]int32, bool) {
 			cur.vbase += cur.contrib
 			ok = true
 		}
-		found, finished := false, true
+		finished := true
 		for cur.ci < len(cur.children) {
 			child := cur.children[cur.ci]
 			cur.ci++
@@ -1010,7 +1010,6 @@ func (r NodeReader) FieldPath(n Node, f uint16) ([]int32, bool) {
 			}
 			break
 		}
-		_ = found
 		if finished {
 			ok = false
 		}

@@ -87,6 +87,7 @@ the same language produces.
 ```go
 func NewOutliner(lang *Language, tagsQuery string, opts ...OutlinerOption) (*Outliner, error)
 func (o *Outliner) OutlineTree(tree *Tree) ([]OutlineSymbol, OutlineReport)
+func (o *Outliner) OutlineBound(tree *BoundTree) ([]OutlineSymbol, OutlineReport)
 func (o *Outliner) DefinitionKinds() []string
 func (o *Outliner) QueryEmpty() bool
 func (o *Outliner) Language() *Language
@@ -96,6 +97,8 @@ func (o *Outliner) Language() *Language
 query. `OutlineTree` opens its own query cursor on each call and writes no
 field on the outliner, so a single `*Outliner` is safe to call from several
 goroutines at once.
+Use `OutlineBound` when the tree you hold is a `*BoundTree`: it runs the
+same validation, query, and receipt path as `OutlineTree`.
 
 `NewOutliner` returns an error when:
 

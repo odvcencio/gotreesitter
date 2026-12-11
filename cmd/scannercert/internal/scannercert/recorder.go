@@ -119,7 +119,16 @@ func (r *recorder) Scan(payload any, lexer *gts.ExternalLexer, valid []bool) boo
 // whether the two results differ and whether the scanner claimed more bytes
 // than the buffer holds.
 func snapshot(scanner gts.ExternalScanner, payload any, buf, check []byte) (state []byte, unstable, overflow bool) {
+	// Poison both buffers with different bytes before each Serialize call,
+	// so bytes a serializer claims but does not write differ between the
+	// two snapshots instead of reading as the same stale zeroes.
+	for i := range buf {
+		buf[i] = 0xA5
+	}
 	n, over := clampLength(scanner.Serialize(payload, buf), len(buf))
+	for i := range check {
+		check[i] = 0x5A
+	}
 	m, overCheck := clampLength(scanner.Serialize(payload, check), len(check))
 	return bytes.Clone(buf[:n]), !bytes.Equal(buf[:n], check[:m]), over || overCheck
 }

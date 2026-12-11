@@ -216,6 +216,9 @@ func PublishForestAuditResult(resultsRoot, stagedPath string) (string, error) {
 	return target, nil
 }
 
+// ReduceForestAuditResults reduces the forest audit results under
+// resultsRoot against manifestPath, with no confirmations: it calls
+// ReduceForestAuditResultsWithConfirmations with an empty confirmation path.
 func ReduceForestAuditResults(manifestPath, resultsRoot string) (ForestAuditReport, error) {
 	return ReduceForestAuditResultsWithConfirmations(manifestPath, resultsRoot, "")
 }
