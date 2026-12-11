@@ -79,6 +79,47 @@ var (
 var allBudgets = []*budget{bInputBytes, bRules, bExternals, bPrecOrderings, bPrecNames, bNameLen, bStringLen, bPatternLen, bRepeatCount, bRuleDepth, bListLen, bPrecPairs, bCoincidentWork, bNormalizeWork, bTreeEqWork, bRepeatWork, bCycleWork, bFlattenKeyBytes, bKeywordWork, bGroupingWork, bClosureWork, bGroupWork, bSortWork, bRenderWork, bRangesWork, bFollowChars, bPatternRanges, bInlineCalls, bInlineSymbols, bNFAStates, bNFARanges, bFlattenPaths, bFlattenSteps, bFlattenPath1, bSymbolCells,
 	bConflictSets, bConflictIDs, bLexStates, bLexIDs, bLexAdvances, bLexRanges, bTransIDs, bMinCompares, bLargeStates}
 
+// BudgetSnapshot is a snapshot of one budget: what it counts, its current
+// limit and the largest value it has counted. It lets measurement tests in
+// other packages (the tablebuild budget probe) read this package's peaks
+// without reaching into the package.
+type BudgetSnapshot struct {
+	What  string
+	Limit int64
+	Peak  int64
+}
+
+// BudgetSnapshots returns a snapshot of every budget, in allBudgets order.
+func BudgetSnapshots() []BudgetSnapshot {
+	out := make([]BudgetSnapshot, len(allBudgets))
+	for i, b := range allBudgets {
+		out[i] = BudgetSnapshot{What: b.what, Limit: b.limit, Peak: b.peak.Load()}
+	}
+	return out
+}
+
+// ResetBudgetPeaksForTest sets the peak of every budget to zero, so a
+// measurement test can attribute the peaks it reads to one build.
+func ResetBudgetPeaksForTest() {
+	for _, b := range allBudgets {
+		b.peak.Store(0)
+	}
+}
+
+// RaiseAllBudgetLimitsForTest sets the limit of every budget to limit and
+// returns a function that restores the previous limits.
+func RaiseAllBudgetLimitsForTest(limit int64) (restore func()) {
+	olds := make([]int64, len(allBudgets))
+	for i, b := range allBudgets {
+		olds[i], b.limit = b.limit, limit
+	}
+	return func() {
+		for i, b := range allBudgets {
+			b.limit = olds[i]
+		}
+	}
+}
+
 // SizeError reports that a construction passed a size limit of this package.
 type SizeError struct {
 	What  string // what was counted
