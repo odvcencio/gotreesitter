@@ -97,14 +97,12 @@ Require all of these results on the candidate commit:
 Add the language to the allowlist in the PR that publishes its receipt.
 
 Comparison baselines. Every comparison with C uses the C commit pinned at M1.
-Every comparison with the legacy engine uses the default route of the M1 release tag.
+Every comparison with the legacy engine uses the default engine of gotreesitter v0.59.0, the last release that shipped it (the legacy engine was deleted in #1929), with the core route off, built from the module proxy by cgo_harness/legacybaseline.
 M1 (Slim core) is the milestone that releases the Q1 to Q6 legacy fixes, completes E-A0 to E-A8 and E-C, passes the E-A exit gate, pins C 0.27.x by commit, and generates receipts for all 206 grammars.
 Keep that baseline fixed when later fixes improve the legacy engine.
 The engine exit gate (E-A) uses the same two baselines.
 
-Before the M1 tag exists, the graduation gate compares with the present engine
-of the same build, with the core route disabled. Record the build commit in the
-receipt. Rerun the legacy comparisons against the fixed baseline once M1 is tagged.
+The graduation gate builds the v0.59.0 baseline once per run and records baseline=v0.59.0 with items 9 and 10, so the legacy comparisons rerun against the fixed baseline rather than the present engine of the same build.
 
 Graduation prerequisites:
 
