@@ -948,7 +948,7 @@ func (c *GenericCursor[N, TC]) prepareToCapture(state *queryState, stateIndexToP
 }
 
 // captureNode is C ts_query_cursor__capture (C/query.c:3895-3920).
-func (c *GenericCursor[N, TC]) captureNode(stateIdx int, stepIdx uint16, step *queryStep, node N) {
+func (c *GenericCursor[N, TC]) captureNode(stateIdx int, step *queryStep, node N) {
 	state := &c.states[stateIdx]
 	if state.dead {
 		return
@@ -965,13 +965,6 @@ func (c *GenericCursor[N, TC]) captureNode(stateIdx int, stepIdx uint16, step *q
 			break
 		}
 		list = append(list, GenericCapture[N]{Node: node, Index: capID})
-	}
-	if c.query.overflowCaptures != nil {
-		if extra := c.query.overflowCaptures[stepIdx]; len(extra) > 0 {
-			for _, capID := range extra {
-				list = append(list, GenericCapture[N]{Node: node, Index: capID})
-			}
-		}
 	}
 	c.pool.lists[listID] = list
 }
@@ -1158,7 +1151,7 @@ func (c *GenericCursor[N, TC]) advance(stopOnDefiniteStep bool) bool {
 
 				// Wildcard-root patterns (C/query.c:4206-4225).
 				if !nodeIsError {
-					for i := uint16(0); i < q.wildcardRootPatternCount; i++ {
+					for i := uint32(0); i < uint32(q.wildcardRootPatternCount); i++ {
 						pat := &q.patternMap[i]
 						step := &q.steps[pat.stepIndex]
 						startDepth := c.depth - uint32(step.depth)
@@ -1331,14 +1324,14 @@ func (c *GenericCursor[N, TC]) advance(stopOnDefiniteStep bool) bool {
 							}
 							skippedStep := &q.steps[skippedIdx]
 							if skippedStep.captureIDs[0] != NoStep {
-								c.captureNode(j, uint16(skippedIdx), skippedStep, parentNode)
+								c.captureNode(j, skippedStep, parentNode)
 							}
 						}
 					}
 
 					// Capture current node (C/query.c:4390-4392).
 					if step.captureIDs[0] != NoStep {
-						c.captureNode(j, c.states[j].stepIndex, step, node)
+						c.captureNode(j, step, node)
 					}
 
 					if c.states[j].dead {
@@ -1425,7 +1418,7 @@ func (c *GenericCursor[N, TC]) advance(stopOnDefiniteStep bool) bool {
 
 				// Longest-match dedup + pattern finish pass (C/query.c:4516-4630).
 				var dedupChecks uint32
-				lastDedupPat := uint16(math.MaxUint16)
+				lastDedupPat := uint32(math.MaxUint32)
 				for j := 0; j < len(c.states); j++ {
 					if c.states[j].dead {
 						c.eraseState(j)
@@ -1433,8 +1426,8 @@ func (c *GenericCursor[N, TC]) advance(stopOnDefiniteStep bool) bool {
 						j--
 						continue
 					}
-					if c.states[j].patternIndex != lastDedupPat {
-						lastDedupPat = c.states[j].patternIndex
+					if uint32(c.states[j].patternIndex) != lastDedupPat {
+						lastDedupPat = uint32(c.states[j].patternIndex)
 						dedupChecks = 0
 					}
 

@@ -52,8 +52,10 @@ type LowerPattern struct {
 
 // BuildFromAST lowers a resolved public query AST directly into an executable
 // *Query without re-parsing query source. It preserves public capture IDs,
-// pattern indices, field fallbacks, unknown anonymous literals, overflow step
-// captures (>3), overflow negated fields (>8), and arm-local predicate checks,
+// pattern indices, field fallbacks, unknown anonymous literals, step captures
+// up to C's MAX_STEP_CAPTURE_COUNT (3; further captures are dropped as in C)
+// and negated fields up to C's MAX_NEGATED_FIELD_COUNT (8; further fields
+// are dropped as in C, after validation), and arm-local predicate checks,
 // while running C's pattern-map construction, wildcard-root skip, loop-back
 // fixup, and parse-table analysis (with AllowImpossiblePatterns).
 func BuildFromAST(lang *Language, captures []string, patterns []LowerPattern) *Query {
@@ -71,7 +73,7 @@ func BuildFromAST(lang *Language, captures []string, patterns []LowerPattern) *Q
 	}
 
 	for pi, pat := range patterns {
-		patternIndex := uint16(pi)
+		patternIndex := uint32(pi)
 		startStepIndex := uint32(len(q.steps))
 		startPredIndex := uint32(len(q.predicateSteps))
 
@@ -135,7 +137,7 @@ func BuildFromAST(lang *Language, captures []string, patterns []LowerPattern) *Q
 
 			q.patternMapInsert(step.symbol, patternEntry{
 				stepIndex:    uint16(curStart),
-				patternIndex: patternIndex,
+				patternIndex: uint16(patternIndex),
 				isRooted:     isRooted,
 			})
 			if step.symbol == wildcardSymbol {
@@ -167,24 +169,17 @@ func BuildFromAST(lang *Language, captures []string, patterns []LowerPattern) *Q
 				continue
 			}
 
-			copyIdx := uint16(len(q.steps))
+			copyIdx := uint32(len(q.steps))
 			copied := target
 			copied.alternativeIndex = NoStep
 			q.steps = append(q.steps, copied)
-			if q.overflowCaptures != nil {
-				if extra := q.overflowCaptures[uint16(targetIdx)]; len(extra) > 0 {
-					dup := make([]uint16, len(extra))
-					copy(dup, extra)
-					q.overflowCaptures[copyIdx] = dup
-				}
-			}
 
 			redirect := newQueryStep(0, target.depth, false)
 			redirect.isDeadEnd = true
 			redirect.alternativeIndex = uint16(targetIdx + 1)
 			q.steps = append(q.steps, redirect)
 
-			q.steps[i].alternativeIndex = copyIdx
+			q.steps[i].alternativeIndex = uint16(copyIdx)
 		}
 	}
 
@@ -194,27 +189,14 @@ func BuildFromAST(lang *Language, captures []string, patterns []LowerPattern) *Q
 	return q
 }
 
-func (q *Query) addStepCaptures(stepIdx uint16, capIDs []uint16) {
+func (q *Query) addStepCaptures(stepIdx uint32, capIDs []uint16) {
 	step := &q.steps[stepIdx]
 	for _, capID := range capIDs {
-		placed := false
-		for i := 0; i < maxStepCaptureCount; i++ {
-			if step.captureIDs[i] == NoStep {
-				step.captureIDs[i] = capID
-				placed = true
-				break
-			}
-		}
-		if !placed {
-			if q.overflowCaptures == nil {
-				q.overflowCaptures = make(map[uint16][]uint16)
-			}
-			q.overflowCaptures[stepIdx] = append(q.overflowCaptures[stepIdx], capID)
-		}
+		step.addCapture(capID)
 	}
 }
 
-func (q *Query) prependStepCaptures(stepIdx uint16, capIDs []uint16) {
+func (q *Query) prependStepCaptures(stepIdx uint32, capIDs []uint16) {
 	if len(capIDs) == 0 {
 		return
 	}
@@ -226,12 +208,6 @@ func (q *Query) prependStepCaptures(stepIdx uint16, capIDs []uint16) {
 		}
 		existing = append(existing, step.captureIDs[i])
 		step.captureIDs[i] = NoStep
-	}
-	if q.overflowCaptures != nil {
-		if extra := q.overflowCaptures[stepIdx]; len(extra) > 0 {
-			existing = append(existing, extra...)
-			delete(q.overflowCaptures, stepIdx)
-		}
 	}
 	q.addStepCaptures(stepIdx, capIDs)
 	q.addStepCaptures(stepIdx, existing)
@@ -245,7 +221,7 @@ func (q *Query) prependCapturesToChain(startIdx, limit int, capIDs []uint16) {
 	for cur < limit {
 		step := &q.steps[cur]
 		if !step.isDeadEnd && !step.isPassThrough && step.armPredID == 0 {
-			q.prependStepCaptures(uint16(cur), capIDs)
+			q.prependStepCaptures(uint32(cur), capIDs)
 		}
 		next := step.alternativeIndex
 		if next == NoStep || int(next) <= cur || int(next) >= limit {
@@ -263,7 +239,7 @@ func (q *Query) addCapturesToChain(startIdx, limit int, capIDs []uint16) {
 	for cur < limit {
 		step := &q.steps[cur]
 		if !step.isDeadEnd && !step.isPassThrough && step.armPredID == 0 {
-			q.addStepCaptures(uint16(cur), capIDs)
+			q.addStepCaptures(uint32(cur), capIDs)
 		}
 		next := step.alternativeIndex
 		if next == NoStep || int(next) <= cur || int(next) >= limit {
@@ -473,7 +449,7 @@ func (q *Query) lowerStepTree(steps []LowerStep, idx int, depth uint16, isImmedi
 				s.isInsideAlternation = true
 				q.steps = append(q.steps, s)
 				if len(alt.CaptureIDs) > 0 {
-					q.addStepCaptures(uint16(branchStart), alt.CaptureIDs)
+					q.addStepCaptures(uint32(branchStart), alt.CaptureIDs)
 				}
 			}
 			if alt.ArmPredID != 0 {
@@ -553,13 +529,20 @@ func (q *Query) lowerStepTree(steps []LowerStep, idx int, depth uint16, isImmedi
 		q.steps = append(q.steps, s)
 
 		if len(root.CaptureIDs) > 0 {
-			q.addStepCaptures(uint16(startIdx), root.CaptureIDs)
+			q.addStepCaptures(uint32(startIdx), root.CaptureIDs)
 		}
 		if len(root.GroupCaptureIDs) > 0 {
-			q.addStepCaptures(uint16(startIdx), root.GroupCaptureIDs)
+			q.addStepCaptures(uint32(startIdx), root.GroupCaptureIDs)
 		}
 		if len(root.AbsentFields) > 0 && absentValid {
-			q.addNegatedFields(uint16(startIdx), root.AbsentFields)
+			// C keeps only the first MAX_NEGATED_FIELD_COUNT negated
+			// fields per step (C/query.c:2732-2735); later fields were
+			// still validated above, but are not stored or checked.
+			absent := root.AbsentFields
+			if len(absent) > maxNegatedFieldCount {
+				absent = absent[:maxNegatedFieldCount]
+			}
+			q.addNegatedFields(uint16(startIdx), absent)
 		}
 
 		for c := idx + 1; c < endIdx; {

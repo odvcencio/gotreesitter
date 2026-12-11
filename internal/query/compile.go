@@ -187,11 +187,6 @@ type Query struct {
 	wildcardRootPatternCount          uint16
 	hasSkippedWildcardRoot            bool
 
-	// overflowCaptures holds the 4th+ capture IDs for lowered steps that bind
-	// more than maxStepCaptureCount (3) captures. Nil for C-compiled queries and
-	// for all lowered queries with <= 3 captures per step.
-	overflowCaptures map[uint16][]uint16
-
 	// Compiled standard text predicates per pattern (lazily built on first use).
 	textPredicates [][]textPredicate
 }
@@ -1159,7 +1154,7 @@ func CompileWithOptions(lang *Language, source string, opts CompileOptions) (*Qu
 	st := newStream(source)
 	st.skipWhitespace()
 	for st.pos < len(st.source) {
-		patternIndex := uint16(len(q.patterns))
+		patternIndex := uint32(len(q.patterns))
 		startStepIndex := uint32(len(q.steps))
 		startPredicateStepIndex := uint32(len(q.predicateSteps))
 		q.patterns = append(q.patterns, queryPattern{
@@ -1211,7 +1206,7 @@ func CompileWithOptions(lang *Language, source string, opts CompileOptions) (*Qu
 
 			q.patternMapInsert(step.symbol, patternEntry{
 				stepIndex:    uint16(curStart),
-				patternIndex: patternIndex,
+				patternIndex: uint16(patternIndex),
 				isRooted:     isRooted,
 			})
 			if step.symbol == wildcardSymbol {
@@ -1243,7 +1238,7 @@ func CompileWithOptions(lang *Language, source string, opts CompileOptions) (*Qu
 				continue
 			}
 
-			copyIdx := uint16(len(q.steps))
+			copyIdx := uint32(len(q.steps))
 			copied := target
 			copied.alternativeIndex = NoStep
 			q.steps = append(q.steps, copied)
@@ -1253,7 +1248,7 @@ func CompileWithOptions(lang *Language, source string, opts CompileOptions) (*Qu
 			redirect.alternativeIndex = uint16(targetIdx + 1)
 			q.steps = append(q.steps, redirect)
 
-			q.steps[i].alternativeIndex = copyIdx
+			q.steps[i].alternativeIndex = uint16(copyIdx)
 		}
 	}
 
@@ -1371,22 +1366,6 @@ func (q *Query) DisableCapture(name string) {
 		target := uint16(id)
 		for i := range q.steps {
 			q.steps[i].removeCapture(target)
-		}
-		if q.overflowCaptures != nil {
-			for stepIdx, caps := range q.overflowCaptures {
-				w := 0
-				for _, c := range caps {
-					if c != target {
-						caps[w] = c
-						w++
-					}
-				}
-				if w == 0 {
-					delete(q.overflowCaptures, stepIdx)
-				} else {
-					q.overflowCaptures[stepIdx] = caps[:w]
-				}
-			}
 		}
 	}
 }

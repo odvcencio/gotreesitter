@@ -1090,9 +1090,9 @@ func (q *Query) analyzePatterns(allowImpossible bool) (uint32, bool) {
 				markParentFallible(parentStepIdx, parentDepth)
 				continue
 			}
-			firstChildStepIndex := uint16(parentStepIdx + 1)
+			firstChildStepIndex := uint32(parentStepIdx) + 1
 			idx := sort.Search(len(q.stepOffsets), func(i int) bool {
-				return q.stepOffsets[i].stepIndex >= firstChildStepIndex
+				return uint32(q.stepOffsets[i].stepIndex) >= firstChildStepIndex
 			})
 			if idx < len(q.stepOffsets) {
 				return q.stepOffsets[idx].byteOffset, false
@@ -1229,14 +1229,6 @@ func (q *Query) propagateFallibility() {
 				if containsSortedUint16(predCaptureIDs, capID) {
 					step.rootPatternGuaranteed = false
 					break
-				}
-			}
-			if q.overflowCaptures != nil && step.rootPatternGuaranteed {
-				for _, capID := range q.overflowCaptures[uint16(j)] {
-					if containsSortedUint16(predCaptureIDs, capID) {
-						step.rootPatternGuaranteed = false
-						break
-					}
 				}
 			}
 		}

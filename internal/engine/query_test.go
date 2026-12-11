@@ -4637,7 +4637,7 @@ func TestQueryCapturedStepAfterOptionalEndsHold(t *testing.T) {
 	})
 }
 
-func TestQueryOverflowCapturesAndNegatedFields(t *testing.T) {
+func TestQueryPerStepLimitsMatchC(t *testing.T) {
 	lang := NewLanguage(&LanguageFields{
 		LanguageName: "test_overflow",
 		SymbolNames: []string{
@@ -4662,43 +4662,79 @@ func TestQueryOverflowCapturesAndNegatedFields(t *testing.T) {
 	prog := parent(3, true, []*Node{itemOK, itemBad9, itemBad10}, []FieldID{0, 0, 0})
 	tree := NewTree(prog, src, lang)
 
-	// 5 captures on one step (> C's 3-capture cap) + 10 negated fields (> C's 8-field cap)
-	// + predicate referencing the 5th capture.
+	// 5 captures on one step + 10 negated fields + a predicate on the 5th
+	// capture. C drops captures past the third on a step
+	// (MAX_STEP_CAPTURE_COUNT 3, C/query.c:27; query_step__add_capture
+	// :987-994 silently does nothing when all three slots are taken), so
+	// only @c1..@c3 are kept. C likewise keeps only the first eight
+	// negated fields (MAX_NEGATED_FIELD_COUNT 8, :28; the parse loop
+	// :2732-2735 stores a field id only while count < 8, and the cursor
+	// :4306-4319 checks only the stored list), so !f9/!f10 are not
+	// checked and both bad9 and bad10 items match. With @c5 dropped,
+	// (#eq? @c5 "ok") has no @c5 nodes and passes vacuously, as in
+	// go-tree-sitter's EqString fallthrough.
 	q, err := NewQuery(`((item !f1 !f2 !f3 !f4 !f5 !f6 !f7 !f8 !f9 !f10) @c1 @c2 @c3 @c4 @c5 (#eq? @c5 "ok"))`, lang)
 	if err != nil {
 		t.Fatalf("NewQuery: %v", err)
 	}
 	matches := q.Execute(tree)
-	if len(matches) != 1 {
-		t.Fatalf("matches: got %d, want 1", len(matches))
+	if len(matches) != 3 {
+		t.Fatalf("matches: got %d, want 3", len(matches))
 	}
-	gotNames := make([]string, len(matches[0].Captures))
-	for i, c := range matches[0].Captures {
-		gotNames[i] = c.CaptureName + "=" + c.Node.Text(src)
+	wantNames := [][]string{
+		{"c1=ok", "c2=ok", "c3=ok"},
+		{"c1=bad9", "c2=bad9", "c3=bad9"},
+		{"c1=bad10", "c2=bad10", "c3=bad10"},
 	}
-	wantNames := []string{"c1=ok", "c2=ok", "c3=ok", "c4=ok", "c5=ok"}
-	if !slices.Equal(gotNames, wantNames) {
-		t.Fatalf("captures: got %v, want %v", gotNames, wantNames)
+	for i, m := range matches {
+		gotNames := make([]string, len(m.Captures))
+		for j, c := range m.Captures {
+			gotNames[j] = c.CaptureName + "=" + c.Node.Text(src)
+		}
+		if !slices.Equal(gotNames, wantNames[i]) {
+			t.Fatalf("match %d captures: got %v, want %v", i, gotNames, wantNames[i])
+		}
 	}
 
-	// DisableCapture on the 5th capture still allows #eq? @c5 "ok" to match, while omitting @c5 from output.
+	// DisableCapture("c5") removes @c5 from every step
+	// (ts_query_disable_capture, C/query.c:3391-3405); @c5 was already
+	// dropped by the capture cap, so this changes nothing: the same
+	// three matches with @c1..@c3, and (#eq? @c5 ...) still passes
+	// vacuously on zero @c5 nodes.
 	q.DisableCapture("c5")
 	afterDisable := q.Execute(tree)
-	if len(afterDisable) != 1 || len(afterDisable[0].Captures) != 4 {
-		t.Fatalf("after DisableCapture(c5): got %+v, want 1 match with 4 captures", afterDisable)
+	if len(afterDisable) != 3 {
+		t.Fatalf("after DisableCapture(c5): got %d matches, want 3", len(afterDisable))
+	}
+	for i, m := range afterDisable {
+		if len(m.Captures) != 3 {
+			t.Fatalf("after DisableCapture(c5) match %d: got %d captures, want 3", i, len(m.Captures))
+		}
+		for _, c := range m.Captures {
+			if c.CaptureName == "c5" {
+				t.Fatalf("after DisableCapture(c5) match %d: got unexpected @c5 capture", i)
+			}
+		}
 	}
 
-	// >3 captures on a skipped wildcard root step.
+	// Four captures on a wildcard root step: C keeps @p1..@p3 only
+	// (same :987-994 cap applying to the root step's capture_ids), so
+	// @p4 is dropped and the match carries @p1..@p3 plus the child @id.
 	qWild, err := NewQuery(`(_ (identifier) @id) @p1 @p2 @p3 @p4`, lang)
 	if err != nil {
 		t.Fatalf("NewQuery wildcard overflow: %v", err)
 	}
 	wMatches := qWild.Execute(NewTree(itemOK, src, lang))
-	if len(wMatches) != 1 || len(wMatches[0].Captures) != 5 {
-		t.Fatalf("wildcard overflow matches: got %+v, want 1 match with 5 captures", wMatches)
+	if len(wMatches) != 1 || len(wMatches[0].Captures) != 4 {
+		t.Fatalf("wildcard overflow matches: got %+v, want 1 match with 4 captures", wMatches)
 	}
-	if wMatches[0].Captures[3].CaptureName != "p4" || wMatches[0].Captures[3].Node != itemOK || wMatches[0].Captures[4].CaptureName != "id" {
-		t.Fatalf("wildcard overflow captures: got %+v", wMatches[0].Captures)
+	for i, name := range []string{"p1", "p2", "p3"} {
+		if wMatches[0].Captures[i].CaptureName != name || wMatches[0].Captures[i].Node != itemOK {
+			t.Fatalf("wildcard overflow captures[%d]: got %+v, want %s on itemOK", i, wMatches[0].Captures[i], name)
+		}
+	}
+	if wMatches[0].Captures[3].CaptureName != "id" || wMatches[0].Captures[3].Node != idOK {
+		t.Fatalf("wildcard overflow captures[3]: got %+v, want id on idOK", wMatches[0].Captures[3])
 	}
 }
 
