@@ -10,6 +10,24 @@ GOTREESITTER_GRAMMAR_BLOB_DIR=/path/to/blobs  # required
 GOTREESITTER_GRAMMAR_BLOB_MMAP=false           # disable mmap (Unix only)
 ```
 
+**Grammargen-built blob overrides** (development only):
+
+```sh
+GOTREESITTER_GRAMMARGEN_BLOB_DIR=/path/to/blobs
+```
+
+When set, loading a built-in language first looks for `<name>.bin` in that
+directory and, if it loads, uses that grammargen-built blob instead of the
+embedded one. If the file is missing, the embedded blob is used. If the file
+is present but bad — unreadable, corrupt, an incompatible ABI version, or
+without the scanner adaptation it needs — the embedded blob is used as a
+fallback, silently at load time; the failure is read and decoded once per
+process and recorded. Call
+`grammarruntime.GrammargenBlobOverrideError(name)` (package
+`grammars/runtime`) to see that recorded error: it returns nil when no
+override directory is set, when there is no file for the language, or when
+the override loaded.
+
 **Curated language set** (smaller binary):
 
 ```sh

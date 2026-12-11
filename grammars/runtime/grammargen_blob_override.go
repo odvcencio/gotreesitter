@@ -1,7 +1,9 @@
 package grammarruntime
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -63,12 +65,41 @@ func loadPreferredLanguageOverride(name string) *gotreesitter.Language {
 		}
 	})
 	if entry.err != nil {
-		preferredLanguageOverrideCacheMu.Lock()
-		delete(preferredLanguageOverrideCache, path)
-		preferredLanguageOverrideCacheMu.Unlock()
+		// Keep failed entries so a bad override file is read and decoded
+		// once per process instead of on every load. A missing file is
+		// not a failed override, so drop its entry and let a file created
+		// later in the same process still be picked up.
+		if errors.Is(entry.err, fs.ErrNotExist) {
+			preferredLanguageOverrideCacheMu.Lock()
+			if current, ok := preferredLanguageOverrideCache[path]; ok && current == entry {
+				delete(preferredLanguageOverrideCache, path)
+			}
+			preferredLanguageOverrideCacheMu.Unlock()
+		}
 		return nil
 	}
 	return entry.lang
+}
+
+// GrammargenBlobOverrideError returns the error recorded for the
+// GOTREESITTER_GRAMMARGEN_BLOB_DIR override of the named language, loading
+// the override first if no load has recorded one yet. It returns nil when
+// no override directory is set, when the directory has no file for the
+// language, or when the override loaded successfully. A non-nil error means
+// that language fell back to its embedded blob.
+func GrammargenBlobOverrideError(name string) error {
+	path := preferredLanguageOverridePath(name)
+	if path == "" {
+		return nil
+	}
+	_ = loadPreferredLanguageOverride(name)
+	preferredLanguageOverrideCacheMu.Lock()
+	entry := preferredLanguageOverrideCache[path]
+	preferredLanguageOverrideCacheMu.Unlock()
+	if entry == nil || entry.err == nil || errors.Is(entry.err, fs.ErrNotExist) {
+		return nil
+	}
+	return entry.err
 }
 
 func preferredLanguageOverridePath(name string) string {
