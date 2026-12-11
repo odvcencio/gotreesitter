@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,9 +10,6 @@ import (
 )
 
 func TestPublishDir_BackupRemovalFailureWarns(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("running as root: root ignores directory permissions, so the backup removal would not fail")
-	}
 	parent := t.TempDir()
 	outDir := filepath.Join(parent, "comment")
 	staged := filepath.Join(parent, ".extract-staged")
@@ -23,26 +21,11 @@ func TestPublishDir_BackupRemovalFailureWarns(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(staged, "new.txt"), []byte("new\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	locked := filepath.Join(outDir, "locked")
-	if err := os.MkdirAll(locked, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(locked, "old.txt"), []byte("old\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	// Removing old.txt needs write permission on locked; without it
-	// os.RemoveAll(backup) fails.
-	if err := os.Chmod(locked, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		_ = filepath.Walk(parent, func(path string, info os.FileInfo, err error) error {
-			if err == nil && info.IsDir() {
-				_ = os.Chmod(path, 0o755)
-			}
-			return nil
-		})
-	})
+
+	injected := errors.New("injected backup removal failure")
+	origRemoveAll := publishRemoveAll
+	t.Cleanup(func() { publishRemoveAll = origRemoveAll })
+	publishRemoveAll = func(string) error { return injected }
 
 	var warnings bytes.Buffer
 	orig := publishWarn
@@ -68,6 +51,9 @@ func TestPublishDir_BackupRemovalFailureWarns(t *testing.T) {
 	}
 	if !strings.Contains(warnings.String(), backups[0]) {
 		t.Fatalf("warning %q does not name the backup folder %q", warnings.String(), backups[0])
+	}
+	if !strings.Contains(warnings.String(), injected.Error()) {
+		t.Fatalf("warning %q does not name the removal error %q", warnings.String(), injected.Error())
 	}
 	if !strings.Contains(warnings.String(), "warning") {
 		t.Fatalf("warning %q does not say it is a warning", warnings.String())
