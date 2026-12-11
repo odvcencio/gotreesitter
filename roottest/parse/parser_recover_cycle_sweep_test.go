@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -63,8 +64,11 @@ func parseRecoveryWithGuard(t *testing.T, lang *gotreesitter.Language, src []byt
 		err  error
 	}
 	done := make(chan res, 1)
+	parser := gotreesitter.NewParser(lang)
+	var flag uint32
+	parser.SetCancellationFlag(&flag)
 	go func() {
-		tree, err := gotreesitter.NewParser(lang).Parse(src)
+		tree, err := parser.Parse(src)
 		done <- res{tree, err}
 	}()
 	select {
@@ -74,6 +78,7 @@ func parseRecoveryWithGuard(t *testing.T, lang *gotreesitter.Language, src []byt
 		}
 		return r.tree
 	case <-time.After(d):
+		atomic.StoreUint32(&flag, 1)
 		t.Fatalf("%s: parse did not complete within %v (cyclic-transient-tree hang regressed)", label, d)
 	}
 	return nil

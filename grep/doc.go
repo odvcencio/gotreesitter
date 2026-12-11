@@ -9,7 +9,7 @@
 // Basic usage:
 //
 //	lang := grammars.DetectLanguageByName("go").Language()
-//	results, err := grep.Match(lang, `func $NAME($$$) error`, source)
+//	results, err := grep.Match(lang, `func $NAME($$$PARAMS) error`, source)
 //	for _, r := range results {
 //	    fmt.Printf("found: %s\n", r.Captures["NAME"].Text)
 //	}

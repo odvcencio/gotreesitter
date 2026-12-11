@@ -336,11 +336,19 @@ func (t *Tables) flattenParseTables() {
 	if len(t.SmallMap) < smallRows {
 		smallRows = len(t.SmallMap)
 	}
+	complete := true
+	// Go-only guard: a small base out of range would size the cache from it;
+	// leave the small rows out and let validation return ErrSmallBase.
+	if t.SmallBase < 0 || int64(t.SmallBase)+int64(smallRows) > int64(t.StateCount) {
+		if smallRows > 0 {
+			complete = false
+		}
+		smallRows = 0
+	}
 	rowCount := denseRows
 	if smallRows > 0 && t.SmallBase+smallRows > rowCount {
 		rowCount = t.SmallBase + smallRows
 	}
-	complete := true
 	if rowCount > 0 {
 		rows := make([][]uint16, rowCount)
 		for s := 0; s < denseRows; s++ {
@@ -480,7 +488,8 @@ func (t *Tables) flattenParseTables() {
 				}
 				offset := t.SmallMap[smallIdx]
 				table := t.Small
-				if int(offset) >= len(table) {
+				// Go-only guard: compare unsigned so a large offset cannot wrap negative on 32-bit builds.
+				if uint64(offset) >= uint64(len(table)) {
 					continue
 				}
 				groupCount := table[offset]
@@ -693,7 +702,8 @@ func (t *Tables) actionIndexSlow(state uint32, sym Symbol) uint16 {
 	}
 	offset := t.SmallMap[smallIdx]
 	table := t.Small
-	if int(offset) >= len(table) {
+	// Go-only guard: compare before narrowing; int(offset) wraps on 32-bit.
+	if uint64(offset) >= uint64(len(table)) {
 		return 0
 	}
 	groupCount := table[offset]
@@ -918,10 +928,11 @@ func (p *Parser) forEachLookahead(state uint16, visit func(sym Symbol, value uin
 		return
 	}
 	table := t.Small
-	pos := int(t.SmallMap[idx])
-	if pos >= len(table) {
+	// Go-only guard: compare before narrowing; int(offset) wraps on 32-bit.
+	if uint64(t.SmallMap[idx]) >= uint64(len(table)) {
 		return
 	}
+	pos := int(t.SmallMap[idx])
 	groups := int(table[pos])
 	pos++
 	for g := 0; g < groups && pos+1 < len(table); g++ {
