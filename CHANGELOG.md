@@ -47,6 +47,23 @@ versioning.
   `#any-match?`, `#any-not-match?`) never rejects a match, and a text
   predicate on a capture with zero nodes passes
   ([#2009](https://github.com/odvcencio/gotreesitter/pull/2009)).
+- The faithful table builder always writes C's end-of-input lexer step
+  (`ADVANCE_MAP(0, ...)`); the `go` and `http` blobs are regenerated, so a
+  Go file truncated mid-selector (for example `var _ = fmt.P` at end of
+  input) now parses as C does instead of as an ERROR
+  ([#2008](https://github.com/odvcencio/gotreesitter/pull/2008)).
+- Queries now match the pinned C runtime above 65,535 steps (C's 16-bit
+  wrap included), keep at most 3 captures and 8 negated fields per step as
+  C does (extra ones are dropped), and a text predicate on a dropped
+  capture passes as in the CLI
+  ([#2010](https://github.com/odvcencio/gotreesitter/pull/2010)).
+- The faithful builder's size limits now admit every grammar the generator
+  builds (ada, nim); the census tool compares all 206 grammars (205 equal
+  to tree-sitter generate 0.27.1, wat rejected by both)
+  ([#2007](https://github.com/odvcencio/gotreesitter/pull/2007)).
+- Case-insensitive pattern flags are kept through grammar.json import and
+  export; Java number literals split at underscores as the pinned grammar
+  does ([#2004](https://github.com/odvcencio/gotreesitter/pull/2004)).
 
 ## [1.0.0-rc.3] - 2026-12-06
 
