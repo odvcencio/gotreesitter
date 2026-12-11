@@ -42,23 +42,12 @@ func Certify(lang *gts.Language, corpus *Corpus) (*Report, error) {
 	if err != nil {
 		return nil, fmt.Errorf("scannercert: %s: %w", corpus.Language, err)
 	}
-	divergent, errorTrees, stoppedEarly := 0, 0, 0
-	for i := range got {
-		if want[i].digest != got[i].digest {
-			divergent++
-		}
-		if got[i].hasError {
-			errorTrees++
-		}
-		if got[i].stoppedEarly {
-			stoppedEarly++
-		}
-	}
-	stoppedEarlyMismatch := countStoppedEarlyMismatches(want, got)
+	parses := compareParses(want, got)
+	parses.Sources = len(corpus.Sources)
 
 	a := rec.analyze(inner, symbolNames{lang: lang})
 	verdict := a.verdict()
-	if divergent > 0 || stoppedEarlyMismatch > 0 {
+	if parses.Divergent > 0 {
 		// The recorder changed the parse (its trees, or whether it stopped
 		// early), so the calls it saw are not the production parser's.
 		// Whatever the checks found describes the recorded parse, not the
@@ -81,16 +70,38 @@ func Certify(lang *gts.Language, corpus *Corpus) (*Report, error) {
 			SessionSHA256: corpus.SessionSHA256, ManifestSHA256: corpus.ManifestSHA256,
 			Sources: len(corpus.Sources), Fetched: fetchedInfo(corpus, got),
 		},
-		Parses: ParseInfo{
-			Sources: len(corpus.Sources), SampleHasError: len(got) > 0 && got[0].hasError,
-			ErrorTrees: errorTrees, StoppedEarly: stoppedEarly, Transparent: divergent == 0, Divergent: divergent,
-		},
+		Parses:        parses,
 		Calls:         a.calls,
 		Checks:        a.checks,
 		Informational: a.info,
 		Verdict:       verdict,
 		Witnesses:     a.witnesses,
 	}, nil
+}
+
+// compareParses summarizes the recorded parses got against the baseline
+// parses want. A source is divergent when its tree or whether it stopped early
+// differs, counted once even if both do; Transparent compares trees only.
+// Sources is set to len(got).
+func compareParses(want, got []parsed) ParseInfo {
+	info := ParseInfo{Sources: len(got), SampleHasError: len(got) > 0 && got[0].hasError, Transparent: true}
+	for i := range got {
+		treeDiffers := i < len(want) && want[i].digest != got[i].digest
+		stopDiffers := i < len(want) && want[i].stoppedEarly != got[i].stoppedEarly
+		if treeDiffers {
+			info.Transparent = false
+		}
+		if treeDiffers || stopDiffers {
+			info.Divergent++
+		}
+		if got[i].hasError {
+			info.ErrorTrees++
+		}
+		if got[i].stoppedEarly {
+			info.StoppedEarly++
+		}
+	}
+	return info
 }
 
 // countStoppedEarlyMismatches counts the sources whose baseline and

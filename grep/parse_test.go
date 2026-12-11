@@ -499,3 +499,57 @@ func TestParseQuery_BraceInStringLiteral(t *testing.T) {
 		})
 	}
 }
+
+func TestParseQuery_CommentsInReplaceTemplate(t *testing.T) {
+	tests := []struct {
+		name    string
+		input   string
+		pattern string
+		replace string
+	}{
+		{
+			name:    "apostrophe in block comment",
+			input:   `find go::f($X) replace { f(/* don't */ $X) }`,
+			pattern: "f($X)",
+			replace: "f(/* don't */ $X)",
+		},
+		{
+			name:    "apostrophe in line comment",
+			input:   "find go::f($X) replace {\n// it's\nf($X)\n}",
+			pattern: "f($X)",
+			replace: "// it's\nf($X)",
+		},
+		{
+			name:    "double quote in block comment",
+			input:   `find go::f($X) replace { f(/* say " */ $X) }`,
+			pattern: "f($X)",
+			replace: `f(/* say " */ $X)`,
+		},
+		{
+			name:    "double quote and brace in line comment",
+			input:   "find go::f($X) replace {\n// \"} odd\nf($X)\n}",
+			pattern: "f($X)",
+			replace: "// \"} odd\nf($X)",
+		},
+		{
+			name:    "double quote in pattern block comment",
+			input:   `find go::f(/* " */ $X) replace { g($X) }`,
+			pattern: `f(/* " */ $X)`,
+			replace: "g($X)",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			q, err := ParseQuery(tt.input)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if q.Pattern != tt.pattern {
+				t.Errorf("Pattern = %q, want %q", q.Pattern, tt.pattern)
+			}
+			if q.Replace != tt.replace {
+				t.Errorf("Replace = %q, want %q", q.Replace, tt.replace)
+			}
+		})
+	}
+}

@@ -648,6 +648,14 @@ func writeLockFile(path string, lf *lockFile) error {
 		}
 		b.WriteString(renderEntry(line.entry))
 	}
+	// Renaming over a symlink would replace the link, so write to its target.
+	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return err
+		}
+		path = resolved
+	}
 	mode := os.FileMode(0o644)
 	if info, err := os.Stat(path); err == nil {
 		mode = info.Mode().Perm()
@@ -865,14 +873,29 @@ func resolveRemoteHead(repoURL string) (string, error) {
 // block an update sweep indefinitely. It is a var so tests can shorten it.
 var gitNetworkTimeout = 2 * time.Minute
 
+// commandWaitDelay bounds how long output collection may continue after a
+// timed-out command is killed: a child helper that inherited the output pipe
+// would otherwise keep CombinedOutput waiting. It is a var so tests can
+// shorten it.
+var commandWaitDelay = 10 * time.Second
+
 // gitCombinedOutput runs git with args under gitNetworkTimeout and reports
 // a timeout in the returned error when the deadline fires.
 func gitCombinedOutput(args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), gitNetworkTimeout)
+	return combinedOutputWithTimeout(gitNetworkTimeout, "git", args...)
+}
+
+// combinedOutputWithTimeout runs name with args, killing it after timeout
+// and abandoning its output pipes commandWaitDelay after that. A timeout is
+// reported in the returned error.
+func combinedOutputWithTimeout(timeout time.Duration, name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "git", args...).CombinedOutput()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = commandWaitDelay
+	out, err := cmd.CombinedOutput()
 	if err != nil && ctx.Err() == context.DeadlineExceeded {
-		return out, fmt.Errorf("git %s: timed out after %s: %w", strings.Join(args, " "), gitNetworkTimeout, err)
+		return out, fmt.Errorf("%s %s: timed out after %s: %w", name, strings.Join(args, " "), timeout, err)
 	}
 	return out, err
 }
