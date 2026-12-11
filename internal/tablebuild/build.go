@@ -20,15 +20,10 @@ func BuildLanguage(grammarJSON []byte, name string, abiVersion int) (*gotreesitt
 	return layout.Language(name)
 }
 
-// BuildLanguageExactEOF runs the same table build as BuildLanguage, but sets
-// each lex state's EOF edge from Layout's exact OnEOF step (matching C's
-// ts_lex at EOF including ADVANCE_MAP(0, ...) transitions).
+// BuildLanguageExactEOF is an alias for BuildLanguage: BuildLanguage now
+// always writes C's exact end-of-input step. Kept so no caller breaks.
 func BuildLanguageExactEOF(grammarJSON []byte, name string, abiVersion int) (*gotreesitter.Language, error) {
-	layout, err := buildLayout(grammarJSON, abiVersion)
-	if err != nil {
-		return nil, err
-	}
-	return layout.LanguageExactEOF(name)
+	return BuildLanguage(grammarJSON, name, abiVersion)
 }
 
 func buildLayout(grammarJSON []byte, abiVersion int) (*Layout, error) {

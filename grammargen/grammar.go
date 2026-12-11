@@ -114,7 +114,7 @@ type Grammar struct {
 	PreserveHiddenChoicePassthrough            []string      // hidden choice rules whose single-symbol reductions must not be flattened away
 	Version                                    [3]uint8      // the grammar's semantic version (major, minor, patch; tree-sitter.json); the tree-sitter table builder writes it into the Language
 	TableBuilder                               string        // "" builds tables with the legacy passes; TableBuilderTreeSitter builds them with internal/tablebuild
-	TableBuilderExactEOF                       bool          // with TableBuilderTreeSitter, set each lex state's EOF edge from exact C OnEOF (including ADVANCE_MAP(0, ...))
+	TableBuilderExactEOF                       bool          // no effect: the tree-sitter builder now always writes C's end-of-input step (including ADVANCE_MAP(0, ...)); kept as exported API
 	WantsForest                                bool          // opt this grammar's assembled Language into the GSS-forest GLR fast path (see gotreesitter.Language.WantsForest)
 }
 
