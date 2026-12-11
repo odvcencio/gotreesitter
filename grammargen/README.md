@@ -32,11 +32,12 @@ switches turn it off:
   the process. Only the exact value `1` is honoured
   (`grammargen/dfa_minimize.go`).
 
-Representation limits fail generation instead of wrapping silently:
+Generation rejects oversized parse-action group indexes, production child
+counts, and field child indices. Nonterminal goto targets above 65,535 use
+`LargeStateGotos`.
 
-- Symbol and state values in the uint16 fields go up to 65,535
-  (`maxUint16Index`, `grammargen/assemble.go`). Nonterminal goto states
-  above that spill to `LargeStateGotos` rather than the uint16 table.
+- Parse-action group indexes go up to 65,535
+  (`maxUint16Index`, `grammargen/assemble.go`).
 - A production has at most 255 children on its right-hand side
   (`maxProductionChildCount`, `grammargen/assemble.go`).
 - A field child index fits in 8 bits, so it is at most 255

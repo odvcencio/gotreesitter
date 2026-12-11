@@ -442,11 +442,11 @@ Verified against `grammargen/lr.go` and `grammargen/assemble.go` at v0.56.0 (com
   `grammargen.GenerateLanguageAndBlobWithContext(ctx, g)` and a deadline.
 
 Scale reality check: pawnkit's real tree-sitter-pawn parser has 6,818
-states, 333 symbols, 128 tokens, and 5 external tokens. The state count
-and the external-token count are inside the state and external-token
-budgets above. Production and action-group counts are not shown here, so
-this does not establish those budgets. You need a COBOL-class grammar
-before state budgets become your problem.
+states, 333 symbols, 128 tokens, and 5 external tokens. Five is below the
+default 24-token cutoff for selecting the precise builder. Checking the build
+budgets requires the generation-time item-set, production, and action-group
+counts, which these published numbers do not include. You need a COBOL-class
+grammar before state budgets become your problem.
 
 ## Blob provenance discipline
 
