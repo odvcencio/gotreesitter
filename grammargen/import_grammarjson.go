@@ -684,6 +684,14 @@ func makeCaseInsensitivePattern(pattern string) string {
 					}
 				}
 				i += 3
+				// A folded member can end in a single letter, so a literal
+				// '-' right after the range would join it into a new range
+				// ([Z-a-0] would become [Z-azA-0], with the reversed range
+				// A-0). Escape that '-' so it stays a literal.
+				if i < n && runes[i] == '-' {
+					b.WriteString(`\-`)
+					i++
+				}
 				continue
 			}
 			// A letter range x-y: keep the original range and add its

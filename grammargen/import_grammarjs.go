@@ -302,6 +302,9 @@ func (imp *jsImporter) extractRules(rulesObj *gotreesitter.Node, g *Grammar) err
 			name := imp.getMethodName(child)
 			body := imp.getMethodBody(child)
 			if body == nil {
+				// getMethodBody may have collected the skipped method's
+				// local consts; they must not leak into later rules.
+				imp.localConsts = nil
 				continue
 			}
 			rule, err := imp.convertRuleExpr(body)
@@ -425,14 +428,18 @@ func (imp *jsImporter) convertRuleExpr(n *gotreesitter.Node) (*Rule, error) {
 		return Sym(text), nil
 
 	case "template_string":
+		// Look for a substitution in the tree, not the text: `a\${x}` is a
+		// literal "${x}", not a substitution.
+		for i := 0; i < int(n.NamedChildCount()); i++ {
+			if imp.nodeType(n.NamedChild(i)) == "template_substitution" {
+				return nil, fmt.Errorf("template string with substitution is not supported: %s", truncate(text, 80))
+			}
+		}
 		inner := text
 		if len(inner) >= 2 {
 			inner = inner[1 : len(inner)-1]
 		}
-		if strings.Contains(inner, "${") {
-			return nil, fmt.Errorf("template string with substitution is not supported: %s", truncate(text, 80))
-		}
-		return Str(inner), nil
+		return Str(decodeJSStringEscapes(inner)), nil
 
 	case "parenthesized_expression":
 		if child := imp.firstNamedChildWithoutComments(n); child != nil {
@@ -1320,4 +1327,64 @@ func (imp *jsImporter) collectLocalConsts(block *gotreesitter.Node) {
 			}
 		}
 	}
+}
+
+// decodeJSStringEscapes decodes the JavaScript escape sequences in the body
+// of a string or template literal: \n, \r, \t, \\, \`, \$, \', \", \0,
+// \xHH, \uHHHH and \u{H...}. Any other escape, or a malformed hex escape,
+// keeps the character after the backslash.
+func decodeJSStringEscapes(s string) string {
+	if !strings.Contains(s, `\`) {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] != '\\' || i+1 >= len(s) {
+			b.WriteByte(s[i])
+			continue
+		}
+		i++
+		switch c := s[i]; c {
+		case 'n':
+			b.WriteByte('\n')
+		case 'r':
+			b.WriteByte('\r')
+		case 't':
+			b.WriteByte('\t')
+		case '0':
+			b.WriteByte(0)
+		case 'x':
+			if i+2 < len(s) {
+				if v, err := strconv.ParseUint(s[i+1:i+3], 16, 8); err == nil {
+					b.WriteRune(rune(v))
+					i += 2
+					continue
+				}
+			}
+			b.WriteByte(c)
+		case 'u':
+			if i+1 < len(s) && s[i+1] == '{' {
+				if end := strings.IndexByte(s[i+2:], '}'); end > 0 {
+					if v, err := strconv.ParseUint(s[i+2:i+2+end], 16, 32); err == nil && v <= 0x10FFFF {
+						b.WriteRune(rune(v))
+						i += 2 + end
+						continue
+					}
+				}
+			} else if i+4 < len(s) {
+				if v, err := strconv.ParseUint(s[i+1:i+5], 16, 16); err == nil {
+					b.WriteRune(rune(v))
+					i += 4
+					continue
+				}
+			}
+			b.WriteByte(c)
+		default:
+			// \\, \`, \$, \', \" and any unknown escape keep the
+			// character after the backslash.
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
 }

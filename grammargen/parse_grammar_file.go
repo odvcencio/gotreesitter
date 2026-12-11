@@ -145,6 +145,9 @@ func (p *grammarParser) parseAssignedStringArray(line, key string) ([]string, er
 	var result []string
 	for _, part := range parts {
 		s := strings.TrimSpace(part)
+		if strings.ContainsAny(s, "[]") {
+			return nil, fmt.Errorf("%s list item %q has an unmatched bracket", key, s)
+		}
 		if s != "" {
 			result = append(result, s)
 		}
@@ -173,6 +176,9 @@ func (p *grammarParser) parseAssignedRuleArray(line, key string) ([]*Rule, error
 		expr = strings.TrimSpace(expr)
 		if expr == "" {
 			continue
+		}
+		if hasBareBracket(expr) {
+			return nil, fmt.Errorf("%s list item %q has an unmatched bracket", key, expr)
 		}
 		r, err := parseRuleExpr(expr)
 		if err != nil {
@@ -462,6 +468,40 @@ func splitTopLevel(s string, sep byte) []string {
 		result = append(result, s[start:])
 	}
 	return result
+}
+
+// hasBareBracket reports whether s contains '[' or ']' outside a string or
+// regex literal. Rule expressions never use brackets there, so one is left
+// over from an unmatched list bracket such as `[[node]`.
+func hasBareBracket(s string) bool {
+	inStr := false
+	strChar := byte(0)
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if inStr {
+			if c == strChar {
+				inStr = false
+			} else if c == '\\' {
+				i++
+			}
+			continue
+		}
+		if c == '"' || c == '\'' {
+			inStr = true
+			strChar = c
+			continue
+		}
+		if c == '/' && i+1 < len(s) {
+			if end := strings.IndexByte(s[i+1:], '/'); end >= 0 {
+				i += end + 1
+				continue
+			}
+		}
+		if c == '[' || c == ']' {
+			return true
+		}
+	}
+	return false
 }
 
 // findTopLevelParen finds the first top-level '(' not inside strings/regex.
