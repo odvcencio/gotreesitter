@@ -52,8 +52,9 @@ type LowerPattern struct {
 
 // BuildFromAST lowers a resolved public query AST directly into an executable
 // *Query without re-parsing query source. It preserves public capture IDs,
-// pattern indices, field fallbacks, unknown anonymous literals, overflow step
-// captures (>3), overflow negated fields (>8), and arm-local predicate checks,
+// pattern indices, field fallbacks, unknown anonymous literals, step captures
+// up to C's MAX_STEP_CAPTURE_COUNT (3; further captures are dropped as in C),
+// overflow negated fields (>8), and arm-local predicate checks,
 // while running C's pattern-map construction, wildcard-root skip, loop-back
 // fixup, and parse-table analysis (with AllowImpossiblePatterns).
 func BuildFromAST(lang *Language, captures []string, patterns []LowerPattern) *Query {
@@ -171,13 +172,6 @@ func BuildFromAST(lang *Language, captures []string, patterns []LowerPattern) *Q
 			copied := target
 			copied.alternativeIndex = NoStep
 			q.steps = append(q.steps, copied)
-			if q.overflowCaptures != nil {
-				if extra := q.overflowCaptures[targetIdx]; len(extra) > 0 {
-					dup := make([]uint16, len(extra))
-					copy(dup, extra)
-					q.overflowCaptures[copyIdx] = dup
-				}
-			}
 
 			redirect := newQueryStep(0, target.depth, false)
 			redirect.isDeadEnd = true
@@ -197,20 +191,7 @@ func BuildFromAST(lang *Language, captures []string, patterns []LowerPattern) *Q
 func (q *Query) addStepCaptures(stepIdx uint32, capIDs []uint16) {
 	step := &q.steps[stepIdx]
 	for _, capID := range capIDs {
-		placed := false
-		for i := 0; i < maxStepCaptureCount; i++ {
-			if step.captureIDs[i] == NoStep {
-				step.captureIDs[i] = capID
-				placed = true
-				break
-			}
-		}
-		if !placed {
-			if q.overflowCaptures == nil {
-				q.overflowCaptures = make(map[uint32][]uint16)
-			}
-			q.overflowCaptures[stepIdx] = append(q.overflowCaptures[stepIdx], capID)
-		}
+		step.addCapture(capID)
 	}
 }
 
@@ -226,12 +207,6 @@ func (q *Query) prependStepCaptures(stepIdx uint32, capIDs []uint16) {
 		}
 		existing = append(existing, step.captureIDs[i])
 		step.captureIDs[i] = NoStep
-	}
-	if q.overflowCaptures != nil {
-		if extra := q.overflowCaptures[stepIdx]; len(extra) > 0 {
-			existing = append(existing, extra...)
-			delete(q.overflowCaptures, stepIdx)
-		}
 	}
 	q.addStepCaptures(stepIdx, capIDs)
 	q.addStepCaptures(stepIdx, existing)

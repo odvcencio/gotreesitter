@@ -79,7 +79,7 @@ func (tc *synthCursor) ParentNode() *synthNode {
 	}
 	return tc.stack[len(tc.stack)-2].node
 }
-func (tc *synthCursor) IsNull(n *synthNode) bool                  { return n == nil }
+func (tc *synthCursor) IsNull(n *synthNode) bool                   { return n == nil }
 func (tc *synthCursor) CurrentSubtreeIsRepetition() (uint16, bool) { return 0, false }
 func (tc *synthCursor) CurrentStatus() NodeStatus {
 	var st NodeStatus
@@ -105,14 +105,14 @@ func (tc *synthCursor) CurrentStatus() NodeStatus {
 	}
 	return st
 }
-func (tc *synthCursor) NodeSymbol(n *synthNode) uint16     { return tc.lang.PublicSymbol(n.sym) }
-func (tc *synthCursor) NodeType(n *synthNode) string       { return tc.lang.symbolName(n.sym) }
-func (tc *synthCursor) NodeIsNamed(n *synthNode) bool      { return n.named }
-func (tc *synthCursor) NodeIsMissing(n *synthNode) bool    { return n.missing }
-func (tc *synthCursor) NodeStartByte(n *synthNode) uint32  { return n.startByte }
-func (tc *synthCursor) NodeEndByte(n *synthNode) uint32    { return n.endByte }
-func (tc *synthCursor) NodeStartPoint(n *synthNode) Point  { return Point{Column: n.startByte} }
-func (tc *synthCursor) NodeEndPoint(n *synthNode) Point    { return Point{Column: n.endByte} }
+func (tc *synthCursor) NodeSymbol(n *synthNode) uint16    { return tc.lang.PublicSymbol(n.sym) }
+func (tc *synthCursor) NodeType(n *synthNode) string      { return tc.lang.symbolName(n.sym) }
+func (tc *synthCursor) NodeIsNamed(n *synthNode) bool     { return n.named }
+func (tc *synthCursor) NodeIsMissing(n *synthNode) bool   { return n.missing }
+func (tc *synthCursor) NodeStartByte(n *synthNode) uint32 { return n.startByte }
+func (tc *synthCursor) NodeEndByte(n *synthNode) uint32   { return n.endByte }
+func (tc *synthCursor) NodeStartPoint(n *synthNode) Point { return Point{Column: n.startByte} }
+func (tc *synthCursor) NodeEndPoint(n *synthNode) Point   { return Point{Column: n.endByte} }
 func (tc *synthCursor) HasChildWithField(n *synthNode, fid uint16) bool {
 	for _, ch := range n.children {
 		if ch.field == fid {
@@ -123,7 +123,7 @@ func (tc *synthCursor) HasChildWithField(n *synthNode, fid uint16) bool {
 }
 func (tc *synthCursor) SameNode(a, b *synthNode) bool { return a == b }
 
-func TestBuildFromASTOverflowCapturesAndNegatedFields(t *testing.T) {
+func TestBuildFromASTStepCaptureLimitAndNegatedFields(t *testing.T) {
 	lang := &Language{
 		SymbolCount: 4,
 		TokenCount:  2,
@@ -187,8 +187,8 @@ func TestBuildFromASTOverflowCapturesAndNegatedFields(t *testing.T) {
 	if len(matches) != 1 {
 		t.Fatalf("matches: got %d, want 1", len(matches))
 	}
-	if !slices.Equal(matches[0], captures) {
-		t.Fatalf("captures: got %v, want %v", matches[0], captures)
+	if !slices.Equal(matches[0], captures[:3]) {
+		t.Fatalf("captures: got %v, want %v (C keeps at most MAX_STEP_CAPTURE_COUNT=3 captures per step)", matches[0], captures[:3])
 	}
 }
 
@@ -377,7 +377,7 @@ func TestBuildFromASTWildcardRootSkipWithMaxStartDepthZero(t *testing.T) {
 
 func TestNodeStatusMoreThanEightSupertypes(t *testing.T) {
 	lang := &Language{
-		SymbolNames: make([]string, 20),
+		SymbolNames:    make([]string, 20),
 		SymbolMetadata: make([]SymbolMetadata, 20),
 	}
 	lang.SymbolNames[1] = "leaf"

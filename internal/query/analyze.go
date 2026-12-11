@@ -1231,14 +1231,6 @@ func (q *Query) propagateFallibility() {
 					break
 				}
 			}
-			if q.overflowCaptures != nil && step.rootPatternGuaranteed {
-				for _, capID := range q.overflowCaptures[j] {
-					if containsSortedUint16(predCaptureIDs, capID) {
-						step.rootPatternGuaranteed = false
-						break
-					}
-				}
-			}
 		}
 	}
 

@@ -225,7 +225,7 @@ func TestQueryStepLimitLockedC(t *testing.T) {
 		t.Fatalf("Go captures disagree with C for cycling capture names >65535 steps (33000 patterns, 66000 steps); see logs above")
 	}
 
-	// Case B was tried during exploration: one pattern with 66000 sequential
+	// An exploratory single-pattern query: one pattern with 66000 sequential
 	// (identifier) steps under (source_file ...). C rejects it as an
 	// impossible pattern at the first identifier step (1:14) because
 	// source_file has no identifier children, while the public Go API

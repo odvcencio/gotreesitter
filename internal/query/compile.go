@@ -187,11 +187,6 @@ type Query struct {
 	wildcardRootPatternCount          uint16
 	hasSkippedWildcardRoot            bool
 
-	// overflowCaptures holds the 4th+ capture IDs for lowered steps that bind
-	// more than maxStepCaptureCount (3) captures. Nil for C-compiled queries and
-	// for all lowered queries with <= 3 captures per step.
-	overflowCaptures map[uint32][]uint16
-
 	// Compiled standard text predicates per pattern (lazily built on first use).
 	textPredicates [][]textPredicate
 }
@@ -1371,22 +1366,6 @@ func (q *Query) DisableCapture(name string) {
 		target := uint16(id)
 		for i := range q.steps {
 			q.steps[i].removeCapture(target)
-		}
-		if q.overflowCaptures != nil {
-			for stepIdx, caps := range q.overflowCaptures {
-				w := 0
-				for _, c := range caps {
-					if c != target {
-						caps[w] = c
-						w++
-					}
-				}
-				if w == 0 {
-					delete(q.overflowCaptures, stepIdx)
-				} else {
-					q.overflowCaptures[stepIdx] = caps[:w]
-				}
-			}
 		}
 	}
 }
