@@ -15,6 +15,7 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/ccore"
 	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
 	"github.com/odvcencio/gotreesitter/internal/query"
+	"github.com/odvcencio/gotreesitter/internal/querylangtest"
 )
 
 type queryLangBundle struct {
@@ -96,7 +97,7 @@ func loadQueryLangBundle(name string) (*queryLangBundle, error) {
 	if err != nil {
 		tables = buildTablesFromGoLang(goLang)
 	}
-	qLang := queryLanguageFromGo(goLang, tables)
+	qLang := querylangtest.ForLanguage(goLang, tables)
 	b := &queryLangBundle{
 		goLang: goLang,
 		qLang:  qLang,
@@ -105,91 +106,6 @@ func loadQueryLangBundle(name string) (*queryLangBundle, error) {
 	}
 	langBundleCache[name] = b
 	return b, nil
-}
-
-func queryLanguageFromGo(lang *gotreesitter.Language, tables *ccore.Tables) *query.Language {
-	meta := make([]query.SymbolMetadata, len(lang.SymbolMetadata))
-	for i, m := range lang.SymbolMetadata {
-		meta[i] = query.SymbolMetadata{
-			Visible:   m.Visible,
-			Named:     m.Named,
-			Supertype: m.Supertype,
-		}
-	}
-	var ntAlias [][]uint16
-	if len(lang.NonTerminalAliasMap) > 0 {
-		ntAlias = make([][]uint16, len(lang.NonTerminalAliasMap))
-		for i, row := range lang.NonTerminalAliasMap {
-			if len(row) == 0 {
-				continue
-			}
-			r := make([]uint16, len(row))
-			for j, s := range row {
-				r[j] = uint16(s)
-			}
-			ntAlias[i] = r
-		}
-	}
-	var aliasSeq [][]uint16
-	if len(lang.AliasSequences) > 0 {
-		aliasSeq = make([][]uint16, len(lang.AliasSequences))
-		for i, row := range lang.AliasSequences {
-			if len(row) == 0 {
-				continue
-			}
-			r := make([]uint16, len(row))
-			for j, s := range row {
-				r[j] = uint16(s)
-			}
-			aliasSeq[i] = r
-		}
-	}
-	fieldEntries := make([]query.FieldEntry, len(lang.FieldMapEntries))
-	for i, e := range lang.FieldMapEntries {
-		fieldEntries[i] = query.FieldEntry{
-			FieldID:    uint16(e.FieldID),
-			ChildIndex: e.ChildIndex,
-			Inherited:  e.Inherited,
-		}
-	}
-	primary := make([]uint32, len(lang.PrimaryStateIDs))
-	for i, s := range lang.PrimaryStateIDs {
-		primary[i] = uint32(s)
-	}
-	superEntries := make([]uint16, len(lang.SupertypeMapEntries))
-	for i, s := range lang.SupertypeMapEntries {
-		superEntries[i] = uint16(s)
-	}
-	symNames := lang.SymbolNames
-	for i, name := range symNames {
-		if strings.Contains(name, `\?`) {
-			out := make([]string, len(symNames))
-			copy(out, symNames[:i])
-			for j := i; j < len(symNames); j++ {
-				out[j] = strings.ReplaceAll(symNames[j], `\?`, `?`)
-			}
-			symNames = out
-			break
-		}
-	}
-	return &query.Language{
-		ABIVersion:          lang.LanguageVersion,
-		SymbolCount:         lang.SymbolCount,
-		TokenCount:          lang.TokenCount,
-		StateCount:          lang.StateCount,
-		FieldCount:          lang.FieldCount,
-		SymbolNames:         symNames,
-		SymbolMetadata:      meta,
-		FieldNames:          lang.FieldNames,
-		NonTerminalAliasMap: ntAlias,
-		AliasSequences:      aliasSeq,
-		FieldMapSlices:      lang.FieldMapSlices,
-		FieldMapEntries:     fieldEntries,
-		PrimaryStateIDs:     primary,
-		SupertypeMapSlices:  lang.SupertypeMapSlices,
-		SupertypeMapEntries: superEntries,
-		Tables:              tables,
-	}
 }
 
 func parseCcoreTree(b *queryLangBundle, src []byte) (*ccore.Tree, ccore.NodeReader, error) {
@@ -906,7 +822,7 @@ func TestFsharpHighlightQueryCoreUnescapeAndAnchoredRepeat(t *testing.T) {
 	// The full F# highlight query uses "?" and ":?>" anonymous tokens, which
 	// grammar blobs store as `\?` and `:\?>`. internal/query must compile it
 	// directly without falling back to the legacy matcher.
-	ql := queryLanguageFromGo(lang, buildTablesFromGoLang(lang))
+	ql := querylangtest.ForLanguage(lang, buildTablesFromGoLang(lang))
 	if _, err := query.CompileWithOptions(ql, fsharpEntry.HighlightQuery, query.CompileOptions{AllowImpossiblePatterns: true}); err != nil {
 		t.Fatalf("internal/query rejected fsharp highlights query: %v", err)
 	}
