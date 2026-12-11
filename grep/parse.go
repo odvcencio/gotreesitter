@@ -59,9 +59,9 @@ func (q Query) String() string {
 //
 // Accepted forms:
 //
-//	find go::func $NAME($$$) error           — full form
-//	go::func $NAME($$$) error                — shorthand (no find keyword)
-//	func $NAME($$$) error                    — bare pattern (no language prefix)
+//	find go::func $NAME($$$PARAMS) error     — full form
+//	go::func $NAME($$$PARAMS) error          — shorthand (no find keyword)
+//	func $NAME($$$PARAMS) error              — bare pattern (no language prefix)
 //	find sexp::(function_definition)         — S-expression mode
 //
 // The where { ... } and replace { ... } blocks are optional and support
@@ -215,31 +215,19 @@ func splitBlocks(s string) (pattern, where, replace string, err error) {
 // findKeyword returns the index of a top-level keyword in s.
 // A keyword must be preceded by whitespace and followed by whitespace or '{'.
 // Occurrences inside double-quoted or backtick string literals (with
-// backslash escapes in double quotes) or inside (), [] or {} are skipped.
+// backslash escapes in double quotes), inside // or /* */ comments, or inside
+// (), [] or {} are skipped.
 // Returns -1 if not found.
 func findKeyword(s, keyword string) int {
 	depth := 0
 	for i := 0; i < len(s); i++ {
+		if j, ok := skipComment(s, i); ok {
+			i = j
+			continue
+		}
 		switch c := s[i]; c {
-		case '"':
-			for i++; i < len(s) && s[i] != '"'; i++ {
-				if s[i] == '\\' {
-					i++
-				}
-			}
-			continue
-		case '`':
-			for i++; i < len(s) && s[i] != '`'; i++ {
-			}
-			continue
-		case '\'':
-			// Skip a character literal only: 'c' or '\x'. Anything else
-			// (Rust lifetimes, apostrophes in comments) is left alone.
-			if i+2 < len(s) && s[i+1] != '\'' && s[i+1] != '\\' && s[i+2] == '\'' {
-				i += 2
-			} else if i+3 < len(s) && s[i+1] == '\\' && s[i+3] == '\'' {
-				i += 3
-			}
+		case '"', '`', '\'':
+			i = skipQuoted(s, i)
 			continue
 		case '(', '[', '{':
 			depth++
@@ -280,6 +268,59 @@ func findKeywordAtStart(s, keyword string) int {
 	return -1
 }
 
+// skipQuoted returns the index of the closing quote of the quoted literal
+// starting at s[i] (a double quote, backtick, or single quote), or the index
+// where scanning stops if the literal is unterminated. For single quotes it
+// only skips a character literal ('c' or '\x'); anything else (Rust
+// lifetimes, apostrophes in comments) is left alone by returning i.
+func skipQuoted(s string, i int) int {
+	switch s[i] {
+	case '"':
+		for i++; i < len(s) && s[i] != '"'; i++ {
+			if s[i] == '\\' {
+				i++
+			}
+		}
+		return i
+	case '`':
+		for i++; i < len(s) && s[i] != '`'; i++ {
+		}
+		return i
+	case '\'':
+		if i+2 < len(s) && s[i+1] != '\'' && s[i+1] != '\\' && s[i+2] == '\'' {
+			return i + 2
+		}
+		if i+3 < len(s) && s[i+1] == '\\' && s[i+3] == '\'' {
+			return i + 3
+		}
+	}
+	return i
+}
+
+// skipComment reports whether a // line comment or /* */ block comment
+// starts at s[i]. If so, it returns the index of the comment's last byte (the
+// byte before the newline for a line comment, the '/' of "*/" for a block
+// comment), or len(s)-1 if the comment is unterminated. Quotes and brackets
+// inside comments must not affect scanning.
+func skipComment(s string, i int) (int, bool) {
+	if s[i] != '/' || i+1 >= len(s) {
+		return i, false
+	}
+	switch s[i+1] {
+	case '/':
+		if nl := strings.IndexByte(s[i+2:], '\n'); nl >= 0 {
+			return i + 2 + nl - 1, true
+		}
+		return len(s) - 1, true
+	case '*':
+		if end := strings.Index(s[i+2:], "*/"); end >= 0 {
+			return i + 2 + end + 1, true
+		}
+		return len(s) - 1, true
+	}
+	return i, false
+}
+
 func isSpace(b byte) bool {
 	return b == ' ' || b == '\t' || b == '\n' || b == '\r'
 }
@@ -301,7 +342,14 @@ func extractBraceBlock(s string) (content string, consumed int, err error) {
 	depth := 0
 	start := leading // position of '{' in original s
 	for i := start; i < len(s); i++ {
+		if j, ok := skipComment(s, i); ok {
+			i = j
+			continue
+		}
 		switch s[i] {
+		case '"', '`', '\'':
+			i = skipQuoted(s, i)
+			continue
 		case '{':
 			depth++
 		case '}':

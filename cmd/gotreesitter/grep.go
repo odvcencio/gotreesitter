@@ -137,6 +137,7 @@ func (c *cli) grep(args []string) int {
 	}
 
 	var jsonMatches []grepJSONMatch
+	writeFailed := false
 	for _, file := range files {
 		var (
 			text []byte
@@ -198,7 +199,8 @@ func (c *cli) grep(args []string) int {
 			// Nothing to rewrite: leave the file untouched.
 			continue
 		} else if err := os.WriteFile(file, out, 0o644); err != nil {
-			return c.fail("%v", err)
+			fmt.Fprintf(c.stderr, "gotreesitter grep: write %s: %v\n", file, err)
+			writeFailed = true
 		} else {
 			fmt.Fprintf(c.stdout, "%s: %d replacement(s)\n", file, len(res.Edits))
 		}
@@ -208,6 +210,9 @@ func (c *cli) grep(args []string) int {
 			jsonMatches = []grepJSONMatch{}
 		}
 		c.emitJSON(jsonMatches)
+	}
+	if writeFailed {
+		return 1
 	}
 	return 0
 }

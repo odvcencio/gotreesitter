@@ -823,7 +823,10 @@ func normalizeSubcommandArgs(args []string) []string {
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "--" {
-			positionals = append(positionals, args[i+1:]...)
+			// Keep the terminator itself: the flag parser stops at "--"
+			// and treats everything after it as positional, even an
+			// argument like "-example".
+			positionals = append(positionals, args[i:]...)
 			break
 		}
 		if !strings.HasPrefix(arg, "-") || arg == "-" {

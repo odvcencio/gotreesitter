@@ -19,7 +19,8 @@ type QueryResult struct {
 	Matches []Result
 
 	// ReplaceResult holds the computed edits if a replace clause was present
-	// in the query. It is nil when no replace clause was specified.
+	// in the query. It is nil unless the query has a replace clause and at
+	// least one match (see executeQuery).
 	ReplaceResult *ReplaceResult
 }
 
