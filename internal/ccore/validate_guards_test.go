@@ -99,3 +99,20 @@ func TestValidateGuardSmallOffsetMaxUint32(t *testing.T) {
 	}
 	flat.Prepare()
 }
+
+// TestValidateGuardSmallOffsetMaxUint32ActionIndex: the action lookup treats
+// an out-of-range small-table offset as no entry instead of narrowing it to a
+// negative int and indexing with it (the 32-bit case).
+func TestValidateGuardSmallOffsetMaxUint32ActionIndex(t *testing.T) {
+	tbl := validateGuardTables(2)
+	tbl.SmallMap = []uint32{math.MaxUint32}
+	tbl.Small = []uint16{0}
+	if _, err := ccore.NewParser(ccore.Config{Tables: tbl}); err != nil {
+		t.Fatalf("MaxUint32 small offset refused, want it skipped: %v", err)
+	}
+	for sym := ccore.Symbol(0); sym < 2; sym++ {
+		if got := tbl.ActionIndex(0, sym); got != 0 {
+			t.Errorf("ActionIndex(0, %d) = %d, want 0", sym, got)
+		}
+	}
+}
