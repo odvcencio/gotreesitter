@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -231,6 +232,13 @@ func extractLanguage(root, lang string) (extractionSummary, error) {
 // renameDir is replaced in tests to simulate a failed publish.
 var renameDir = os.Rename
 
+// publishRemoveAll removes the backup directory after a successful publish;
+// replaced in tests to simulate a failed removal.
+var publishRemoveAll = os.RemoveAll
+
+// publishWarn receives publish warnings; replaced in tests.
+var publishWarn io.Writer = os.Stderr
+
 // publishDir moves stagedDir to outDir. An existing outDir is first moved to
 // a sibling backup and restored if the final rename fails, so a failed
 // publish never loses the previous output.
@@ -257,8 +265,8 @@ func publishDir(stagedDir, outDir string) error {
 		return err
 	}
 	if backup != "" {
-		if err := os.RemoveAll(backup); err != nil {
-			return err
+		if err := publishRemoveAll(backup); err != nil {
+			fmt.Fprintf(publishWarn, "warning: published %s but could not remove backup %s: %v\n", outDir, backup, err)
 		}
 	}
 	return nil

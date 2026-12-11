@@ -3,6 +3,7 @@ package parse_test
 import (
 	"bytes"
 	"fmt"
+	"go/build"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -42,17 +43,19 @@ func recoveryCycleCorporaRoot() string {
 	return filepath.Join(home, "work", "gotreesitter-corpora", "corpus_sources")
 }
 
-// zerrorsCandidatePaths lists where zerrors_windows.go can live inside the
-// external corpus checkout. It is empty when no corpus root can be resolved.
+// zerrorsCandidatePaths lists where zerrors_windows.go can live: inside the
+// external corpus checkout when one is configured, and in the Go toolchain
+// copy that ships with every Go toolchain.
 func zerrorsCandidatePaths() []string {
-	root := recoveryCycleCorporaRoot()
-	if root == "" {
-		return nil
+	var paths []string
+	if root := recoveryCycleCorporaRoot(); root != "" {
+		paths = append(paths,
+			filepath.Join(root, "go", "src", "cmd", "vendor", "golang.org", "x", "sys", "windows", "zerrors_windows.go"),
+			filepath.Join(root, "fidl", "third_party", "golibs", "vendor", "golang.org", "x", "sys", "windows", "zerrors_windows.go"),
+		)
 	}
-	return []string{
-		filepath.Join(root, "go", "src", "cmd", "vendor", "golang.org", "x", "sys", "windows", "zerrors_windows.go"),
-		filepath.Join(root, "fidl", "third_party", "golibs", "vendor", "golang.org", "x", "sys", "windows", "zerrors_windows.go"),
-	}
+	paths = append(paths, filepath.Join(build.Default.GOROOT, "src", "cmd", "vendor", "golang.org", "x", "sys", "windows", "zerrors_windows.go"))
+	return paths
 }
 
 // parseRecoveryWithGuard parses src and converts a hang regression into a
@@ -148,7 +151,7 @@ func TestCRecoveryZerrorsTruncationAcyclic(t *testing.T) {
 		}
 	}
 	if src == nil {
-		t.Skipf("zerrors_windows.go corpus not found (set GOT_CORPUS_SOURCES_ROOT to a corpus_sources checkout): %v", err)
+		t.Skipf("zerrors_windows.go not found in a corpus_sources checkout (set GOT_CORPUS_SOURCES_ROOT to one) nor in the Go toolchain copy at $(go env GOROOT)/src/cmd/vendor/golang.org/x/sys/windows/zerrors_windows.go: %v", err)
 	}
 	t.Setenv("GOT_C_RECOVERY", "all")
 	lang := grammars.GoLanguage()
@@ -180,7 +183,7 @@ func TestCRecoveryZerrorsFullFileAcyclic(t *testing.T) {
 		}
 	}
 	if src == nil {
-		t.Skipf("zerrors_windows.go corpus not found (set GOT_CORPUS_SOURCES_ROOT to a corpus_sources checkout): %v", err)
+		t.Skipf("zerrors_windows.go not found in a corpus_sources checkout (set GOT_CORPUS_SOURCES_ROOT to one) nor in the Go toolchain copy at $(go env GOROOT)/src/cmd/vendor/golang.org/x/sys/windows/zerrors_windows.go: %v", err)
 	}
 	lang := grammars.GoLanguage()
 	for _, env := range []string{"", "all"} {
