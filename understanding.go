@@ -677,12 +677,59 @@ type heritagePart struct {
 	offset int
 }
 
-// splitHeritageList splits a heritage list at commas outside angle brackets,
-// parentheses and brackets, and reports each part's byte offset in s.
+// heritageScanner tracks nesting while walking a declaration header so that
+// headerKeywordIndex, splitHeritageList and cleanHeritageParent agree on
+// which bytes are top-level code.
+type heritageScanner struct {
+	angleDepth   int
+	bracketDepth int
+}
+
+// topLevel reports whether the scan is outside generic arguments,
+// parentheses and brackets.
+func (sc *heritageScanner) topLevel() bool {
+	return sc.angleDepth == 0 && sc.bracketDepth == 0
+}
+
+// step consumes the token at text[i] and returns the index after it. String
+// and character literals are skipped whole. Generic arguments never sit
+// inside parentheses or brackets here, so '<' and '>' there (for example in
+// an annotation argument) are operators and do not change the depth.
+func (sc *heritageScanner) step(text string, i int) int {
+	switch c := text[i]; c {
+	case '"', '\'':
+		for j := i + 1; j < len(text); j++ {
+			switch text[j] {
+			case '\\':
+				j++
+			case c:
+				return j + 1
+			}
+		}
+		return len(text)
+	case '<':
+		if sc.bracketDepth == 0 {
+			sc.angleDepth++
+		}
+	case '>':
+		if sc.bracketDepth == 0 && sc.angleDepth > 0 {
+			sc.angleDepth--
+		}
+	case '(', '[':
+		sc.bracketDepth++
+	case ')', ']':
+		if sc.bracketDepth > 0 {
+			sc.bracketDepth--
+		}
+	}
+	return i + 1
+}
+
+// splitHeritageList splits a heritage list at top-level commas and reports
+// each part's byte offset in s.
 func splitHeritageList(s string) []heritagePart {
 	var out []heritagePart
-	angleDepth := 0
-	bracketDepth := 0
+	var sc heritageScanner
 	from := 0
 	flush := func(to int) {
 		raw := s[from:to]
@@ -691,58 +738,29 @@ func splitHeritageList(s string) []heritagePart {
 			out = append(out, heritagePart{text: text, offset: from + lead})
 		}
 	}
-	for i := 0; i < len(s); i++ {
-		switch s[i] {
-		case '<':
-			// Generic arguments never sit inside parentheses or brackets
-			// here, so a '<' there (for example in an annotation
-			// argument) is an operator.
-			if bracketDepth == 0 {
-				angleDepth++
-			}
-		case '(', '[':
-			bracketDepth++
-		case '>':
-			if bracketDepth == 0 && angleDepth > 0 {
-				angleDepth--
-			}
-		case ')', ']':
-			if bracketDepth > 0 {
-				bracketDepth--
-			}
-		case ',':
-			if angleDepth == 0 && bracketDepth == 0 {
-				flush(i)
-				from = i + 1
-			}
+	for i := 0; i < len(s); {
+		if s[i] == ',' && sc.topLevel() {
+			flush(i)
+			from = i + 1
 		}
+		i = sc.step(s, i)
 	}
 	flush(len(s))
 	return out
 }
 
-// headerKeywordIndex is keywordIndex limited to angle-bracket depth 0, so the
+// headerKeywordIndex is keywordIndex limited to top-level code, so the
 // "extends" of a type-parameter bound (class A<T extends B>) is not the clause.
 func headerKeywordIndex(text, keyword string) int {
-	depth := 0
-	for i := 0; i < len(text); i++ {
-		switch text[i] {
-		case '<':
-			depth++
-			continue
-		case '>':
-			if depth > 0 {
-				depth--
+	var sc heritageScanner
+	for i := 0; i < len(text); {
+		if sc.topLevel() && strings.HasPrefix(text[i:], keyword) {
+			after := i + len(keyword)
+			if (i == 0 || !isIdentByte(text[i-1])) && (after == len(text) || !isIdentByte(text[after])) {
+				return i
 			}
-			continue
 		}
-		if depth != 0 || !strings.HasPrefix(text[i:], keyword) {
-			continue
-		}
-		after := i + len(keyword)
-		if (i == 0 || !isIdentByte(text[i-1])) && (after == len(text) || !isIdentByte(text[after])) {
-			return i
-		}
+		i = sc.step(text, i)
 	}
 	return -1
 }
@@ -788,31 +806,13 @@ func cleanHeritageParent(parent string) string {
 	if parent == "" {
 		return ""
 	}
-	angleDepth := 0
-	bracketDepth := 0
+	var sc heritageScanner
 	tokenStart := 0
-	for i := 0; i < len(parent); i++ {
+	for i := 0; i < len(parent); {
 		switch parent[i] {
-		case '<':
-			// Generic arguments never sit inside parentheses or brackets
-			// here, so a '<' there (for example in an annotation
-			// argument) is an operator.
-			if bracketDepth == 0 {
-				angleDepth++
-			}
-		case '(', '[':
-			bracketDepth++
-		case '>':
-			if bracketDepth == 0 && angleDepth > 0 {
-				angleDepth--
-			}
-		case ')', ']':
-			if bracketDepth > 0 {
-				bracketDepth--
-			}
 		case ' ', '\t', '\r', '\n':
-			if angleDepth != 0 || bracketDepth != 0 {
-				continue
+			if !sc.topLevel() {
+				break
 			}
 			if parent[tokenStart] == '@' {
 				// An annotation precedes the type: keep scanning.
@@ -820,11 +820,12 @@ func cleanHeritageParent(parent string) string {
 				for tokenStart < len(parent) && strings.IndexByte(" \t\r\n", parent[tokenStart]) >= 0 {
 					tokenStart++
 				}
-				i = tokenStart - 1
+				i = tokenStart
 				continue
 			}
 			return strings.TrimSpace(parent[:i])
 		}
+		i = sc.step(parent, i)
 	}
 	return strings.TrimSpace(parent)
 }

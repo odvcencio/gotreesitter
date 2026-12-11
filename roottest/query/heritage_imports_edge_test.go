@@ -110,3 +110,76 @@ func TestJavaHeritageAnnotationLessThanNotGeneric(t *testing.T) {
 		t.Fatalf("parents = %#v, want %#v", parents, want)
 	}
 }
+
+// TestJavaHeritageLiteralsAndAnnotationOperators pins that keyword detection,
+// list splitting and parent trimming skip literals and ignore '<' and '>'
+// inside annotation arguments, and that FactProgram agrees with
+// ExtractHeritage.
+func TestJavaHeritageLiteralsAndAnnotationOperators(t *testing.T) {
+	type parent struct{ kind, parent string }
+	for _, tc := range []struct {
+		src  string
+		want []parent
+	}{
+		{
+			src:  "class C extends @A(1 < 2) Base implements One, Two {}\n",
+			want: []parent{{"extends", "@A(1 < 2) Base"}, {"implements", "One"}, {"implements", "Two"}},
+		},
+		{
+			src:  "interface I extends @A(\"[>\") Base, Other {}\n",
+			want: []parent{{"extends", "@A(\"[>\") Base"}, {"extends", "Other"}},
+		},
+		{
+			src:  "interface I extends @A('[') Base, Other {}\n",
+			want: []parent{{"extends", "@A('[') Base"}, {"extends", "Other"}},
+		},
+	} {
+		tree := parseUnderstandingTree(t, "C.java", []byte(tc.src))
+		refs := gotreesitter.ExtractHeritage(tree)
+		var got []parent
+		for _, r := range refs {
+			got = append(got, parent{r.Kind, r.Parent})
+			if s := tc.src[r.ParentStartByte:r.ParentEndByte]; s != r.Parent {
+				t.Errorf("%q: parent %q: span text %q != parent", tc.src, r.Parent, s)
+			}
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%q: parents = %#v, want %#v", tc.src, got, tc.want)
+		}
+		program, err := gotreesitter.NewFactProgram(tree.Language(), gotreesitter.FactHeritage)
+		if err != nil {
+			t.Fatalf("NewFactProgram failed: %v", err)
+		}
+		if facts := program.Extract(tree); !slices.Equal(facts.Heritage, refs) {
+			t.Errorf("%q: FactProgram heritage = %#v, want %#v", tc.src, facts.Heritage, refs)
+		}
+		tree.Release()
+	}
+}
+
+// TestJavaImportWildcardSpacingAllRoutes pins that the tree routes and the
+// source route agree on wildcard imports with spaces around ".*".
+func TestJavaImportWildcardSpacingAllRoutes(t *testing.T) {
+	for _, src := range []string{"import java.util. *;\n", "import java.util .*;\n", "import java.util.*;\n"} {
+		tree := parseUnderstandingTree(t, "A.java", []byte(src))
+		program, err := gotreesitter.NewFactProgram(tree.Language(), gotreesitter.FactImports)
+		if err != nil {
+			t.Fatalf("NewFactProgram failed: %v", err)
+		}
+		routes := map[string][]gotreesitter.ImportRef{
+			"ExtractImports": gotreesitter.ExtractImports(tree),
+			"FactProgram":    program.Extract(tree).Imports,
+			"source":         gotreesitter.ExtractImportsFromSourceWithReport(tree.Language(), []byte(src)).Imports,
+		}
+		for name, refs := range routes {
+			if len(refs) != 1 {
+				t.Errorf("%q %s: imports = %#v, want one", src, name, refs)
+				continue
+			}
+			if r := refs[0]; r.Path != "java.util" || !r.Wildcard {
+				t.Errorf("%q %s: got Path=%q Wildcard=%v, want java.util true", src, name, r.Path, r.Wildcard)
+			}
+		}
+		tree.Release()
+	}
+}

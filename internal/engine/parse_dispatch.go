@@ -1,5 +1,7 @@
 package engine
 
+import "errors"
+
 // dispatchParse is a best-effort parse helper for highlighter/tagger flows.
 // On parser error it intentionally returns an empty tree so editor features
 // degrade gracefully instead of failing hard.
@@ -57,10 +59,20 @@ func dispatchParseUTF16(p *Parser, source []uint16, oldTree *Tree, tsFactory fun
 		tree, err = p.ParseUTF16(source)
 	}
 	if err != nil {
-		utf8Source, sourceMap := encodeUTF16ToUTF8WithMap(source)
-		tree = NewTree(nil, utf8Source, lang)
-		attachUTF16Source(tree, source, sourceMap)
-		return tree
+		return utf16DispatchFallback(source, err, lang)
 	}
+	return tree
+}
+
+// utf16DispatchFallback builds the empty tree dispatchParseUTF16 returns on a
+// parser error. When the source cannot be encoded (ErrInvalidUTF16Range) the
+// encoding is not retried: it would fail again and leave a nil source map.
+func utf16DispatchFallback(source []uint16, err error, lang *Language) *Tree {
+	if errors.Is(err, ErrInvalidUTF16Range) {
+		return NewTree(nil, nil, lang)
+	}
+	utf8Source, sourceMap := encodeUTF16ToUTF8WithMap(source)
+	tree := NewTree(nil, utf8Source, lang)
+	attachUTF16Source(tree, source, sourceMap)
 	return tree
 }

@@ -304,10 +304,7 @@ func extractJavaImportCoreNode(rd ccore.NodeReader, n ccore.Node, lang *Language
 			ref.Static = true
 			text = strings.TrimSpace(strings.TrimPrefix(text, "static"))
 		}
-		if strings.HasSuffix(text, ".*") {
-			ref.Wildcard = true
-			text = strings.TrimSuffix(text, ".*")
-		}
+		text, ref.Wildcard = javaWildcardPath(text)
 		ref.Path = text
 		ref.Name = lastDottedName(text)
 		*refs = append(*refs, ref)
@@ -431,10 +428,7 @@ func extractJavaImportNode(n *Node, lang *Language, source []byte, refs *[]Impor
 			ref.Static = true
 			text = strings.TrimSpace(strings.TrimPrefix(text, "static"))
 		}
-		if strings.HasSuffix(text, ".*") {
-			ref.Wildcard = true
-			text = strings.TrimSuffix(text, ".*")
-		}
+		text, ref.Wildcard = javaWildcardPath(text)
 		ref.Path = text
 		ref.Name = lastDottedName(text)
 		*refs = append(*refs, ref)
@@ -493,15 +487,20 @@ func javaImportRefFromText(lang *Language, text string, startByte, endByte uint3
 		ref.Static = true
 		text = strings.TrimSpace(rest)
 	}
-	if idx := strings.LastIndex(text, "."); idx >= 0 {
-		if strings.Trim(text[idx+1:], " \t") == "*" {
-			ref.Wildcard = true
-			text = strings.TrimSpace(text[:idx])
-		}
-	}
+	text, ref.Wildcard = javaWildcardPath(text)
 	ref.Path = text
 	ref.Name = lastDottedName(text)
 	return ref
+}
+
+// javaWildcardPath strips a trailing ".*" from a Java import path, allowing
+// whitespace around the dot and star ("java.util. *", "java.util .*").
+func javaWildcardPath(text string) (path string, wildcard bool) {
+	text = strings.TrimSpace(text)
+	if idx := strings.LastIndex(text, "."); idx >= 0 && strings.TrimSpace(text[idx+1:]) == "*" {
+		return strings.TrimSpace(text[:idx]), true
+	}
+	return text, false
 }
 
 func extractPythonImportNode(n *Node, lang *Language, source []byte, refs *[]ImportRef) bool {

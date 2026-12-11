@@ -124,6 +124,14 @@ func (r *Rewriter) Apply() (newSource []byte, edits []InputEdit, err error) {
 		}
 	}
 
+	spans := make([]rewriteSpan, len(sorted))
+	for i, e := range sorted {
+		spans[i] = rewriteSpan{start: uint64(e.startByte), end: uint64(e.endByte), newLen: uint64(len(e.newText))}
+	}
+	if err := checkRewriteOutputBounds(uint64(len(r.source)), spans); err != nil {
+		return nil, nil, err
+	}
+
 	// Build new source and InputEdit records.
 	edits = make([]InputEdit, 0, len(sorted))
 	var buf []byte
@@ -209,6 +217,34 @@ func checkRewriteBounds(sourceLen uint64, editOffsets ...uint64) error {
 		if off > math.MaxUint32 {
 			return fmt.Errorf("rewrite: edit offset %d exceeds maximum %d", off, uint64(math.MaxUint32))
 		}
+	}
+	return nil
+}
+
+// rewriteSpan is an edit's source range and replacement length.
+type rewriteSpan struct {
+	start, end, newLen uint64
+}
+
+// checkRewriteOutputBounds reports whether every edit's new end offset and the
+// total output length fit in a uint32. spans must be sorted and must not
+// overlap. The offsets are computed in uint64 so they cannot wrap.
+func checkRewriteOutputBounds(sourceLen uint64, spans []rewriteSpan) error {
+	var out, pos uint64
+	for _, s := range spans {
+		if s.start < pos || s.end < s.start || s.end > sourceLen {
+			return fmt.Errorf("rewrite: invalid edit range [%d,%d) for source length %d", s.start, s.end, sourceLen)
+		}
+		out += s.start - pos
+		out += s.newLen
+		if out > math.MaxUint32 {
+			return fmt.Errorf("rewrite: edit new end offset %d exceeds maximum %d", out, uint64(math.MaxUint32))
+		}
+		pos = s.end
+	}
+	out += sourceLen - pos
+	if out > math.MaxUint32 {
+		return fmt.Errorf("rewrite: output length %d exceeds maximum %d", out, uint64(math.MaxUint32))
 	}
 	return nil
 }

@@ -24,6 +24,9 @@ func StageWritableCopy(srcDir, dstDir string) error {
 	if isPathWithin(dstResolved, srcResolved) || isPathWithin(srcResolved, dstResolved) {
 		return fmt.Errorf("stage dir %s overlaps source dir %s", dstDir, srcDir)
 	}
+	// Operate on the resolved paths so the filesystem operations act on the
+	// same directories the overlap guard checked.
+	srcDir, dstDir = srcResolved, dstResolved
 	if err := os.RemoveAll(dstDir); err != nil {
 		return fmt.Errorf("clean stage dir %s: %w", dstDir, err)
 	}
@@ -81,30 +84,41 @@ func copyWritableFile(src, dst string, mode fs.FileMode) error {
 
 // resolveStagePath returns the absolute form of p with symlinks evaluated
 // for the parts that exist, so overlapping-resource checks compare real paths.
+// The path is not cleaned before symlinks are evaluated: "link/.." must
+// resolve in filesystem order (the parent of the link target), not lexically.
 func resolveStagePath(p string) (string, error) {
-	abs, err := filepath.Abs(p)
-	if err != nil {
-		return "", err
+	raw := p
+	if !filepath.IsAbs(raw) {
+		wd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		raw = wd + string(filepath.Separator) + raw
 	}
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+	if resolved, err := filepath.EvalSymlinks(raw); err == nil {
 		return resolved, nil
 	}
-	// Evaluate the longest existing ancestor and re-join the rest.
-	rest := []string{}
-	cur := abs
-	for {
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			break
+	// Evaluate the longest existing prefix and re-join the rest, which names
+	// components that do not exist yet.
+	parts := strings.Split(raw, string(filepath.Separator))
+	for i := len(parts) - 1; i > 0; i-- {
+		prefix := strings.Join(parts[:i], string(filepath.Separator))
+		if prefix == "" {
+			prefix = string(filepath.Separator)
 		}
-		rest = append([]string{filepath.Base(cur)}, rest...)
-		if resolved, err := filepath.EvalSymlinks(parent); err == nil {
-			parts := append([]string{resolved}, rest...)
-			return filepath.Join(parts...), nil
+		resolved, err := filepath.EvalSymlinks(prefix)
+		if err != nil {
+			continue
 		}
-		cur = parent
+		rest := parts[i:]
+		for _, part := range rest {
+			if part == ".." {
+				return "", fmt.Errorf("path %s has \"..\" after a missing component", p)
+			}
+		}
+		return filepath.Join(append([]string{resolved}, rest...)...), nil
 	}
-	return abs, nil
+	return filepath.Clean(raw), nil
 }
 
 // isPathWithin reports whether path is dir itself or inside dir.
