@@ -35,6 +35,14 @@ func loadPreferredLanguage(name string) *gotreesitter.Language {
 }
 
 func loadPreferredLanguageOverride(name string) *gotreesitter.Language {
+	entry := loadPreferredLanguageOverrideEntry(name)
+	if entry == nil || entry.err != nil {
+		return nil
+	}
+	return entry.lang
+}
+
+func loadPreferredLanguageOverrideEntry(name string) *preferredLanguageOverrideCacheEntry {
 	path := preferredLanguageOverridePath(name)
 	if path == "" {
 		return nil
@@ -47,22 +55,24 @@ func loadPreferredLanguageOverride(name string) *gotreesitter.Language {
 			entry.err = fmt.Errorf("read grammar blob %q: %w", path, err)
 			return
 		}
-		entry.lang, entry.err = decodeLanguageBlobData(path, data)
-		if entry.err != nil {
+		lang, err := decodeLanguageBlobData(path, data)
+		if err != nil {
+			entry.err = err
 			return
 		}
-		if entry.lang == nil {
+		if lang == nil {
 			entry.err = fmt.Errorf("decoded nil language")
 			return
 		}
-		if !entry.lang.CompatibleWithRuntime() {
-			entry.err = fmt.Errorf("override blob %q uses incompatible ABI version %d", path, entry.lang.Version())
+		if !lang.CompatibleWithRuntime() {
+			entry.err = fmt.Errorf("override blob %q uses incompatible ABI version %d", path, lang.Version())
 			return
 		}
-		if len(entry.lang.ExternalSymbols) > 0 && !AdaptScannerForLanguage(name, entry.lang) {
+		if len(lang.ExternalSymbols) > 0 && !AdaptScannerForLanguage(name, lang) {
 			entry.err = fmt.Errorf("override blob %q requires scanner adaptation for %q", path, name)
 			return
 		}
+		entry.lang = lang
 	})
 	if entry.err != nil {
 		// Keep failed entries so a bad override file is read and decoded
@@ -76,26 +86,19 @@ func loadPreferredLanguageOverride(name string) *gotreesitter.Language {
 			}
 			preferredLanguageOverrideCacheMu.Unlock()
 		}
-		return nil
 	}
-	return entry.lang
+	return entry
 }
 
 // GrammargenBlobOverrideError returns the error recorded for the
 // GOTREESITTER_GRAMMARGEN_BLOB_DIR override of the named language, loading
 // the override first if no load has recorded one yet. It returns nil when
-// no override directory is set, when the directory has no file for the
-// language, or when the override loaded successfully. A non-nil error means
-// that language fell back to its embedded blob.
+// no override directory is set, when the name is not a bare language name,
+// when the directory has no file for the language, or when the override
+// loaded successfully. A non-nil error means that language fell back to its
+// embedded blob.
 func GrammargenBlobOverrideError(name string) error {
-	path := preferredLanguageOverridePath(name)
-	if path == "" {
-		return nil
-	}
-	_ = loadPreferredLanguageOverride(name)
-	preferredLanguageOverrideCacheMu.Lock()
-	entry := preferredLanguageOverrideCache[path]
-	preferredLanguageOverrideCacheMu.Unlock()
+	entry := loadPreferredLanguageOverrideEntry(name)
 	if entry == nil || entry.err == nil || errors.Is(entry.err, fs.ErrNotExist) {
 		return nil
 	}
@@ -103,6 +106,9 @@ func GrammargenBlobOverrideError(name string) error {
 }
 
 func preferredLanguageOverridePath(name string) string {
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
+		return ""
+	}
 	root := strings.TrimSpace(os.Getenv(grammargenBlobDirEnv))
 	if root == "" {
 		return ""

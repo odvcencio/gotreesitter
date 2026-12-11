@@ -21,11 +21,14 @@ directory and, if it loads, uses that grammargen-built blob instead of the
 embedded one. If the file is missing, the embedded blob is used. If the file
 is present but bad — unreadable, corrupt, an incompatible ABI version, or
 without the scanner adaptation it needs — the embedded blob is used as a
-fallback, silently at load time; the failure is read and decoded once per
-process and recorded. Call `grammars.GrammargenBlobOverrideError(name)` to
-see that recorded error: it returns nil when no
-override directory is set, when there is no file for the language, or when
-the override loaded.
+fallback, silently at load time. A failed override is cached by path until
+`grammars.PurgeEmbeddedLanguageCache()` clears the cache or the process
+exits; replacing or deleting the file does not clear a recorded error. A
+file that is missing is checked again on each load. Call
+`grammars.GrammargenBlobOverrideError(name)` to read the recorded error: it
+returns nil when no override directory is set, when there is no file for the
+language, when the name is not a bare language name, or when the override
+loaded.
 
 **Curated language set** (smaller binary):
 
