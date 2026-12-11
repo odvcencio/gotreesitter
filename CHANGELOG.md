@@ -42,6 +42,11 @@ versioning.
 - `grammargen` and Java: range checks, a rune-safe prefix test, DSL arity,
   accurate conflict messages, and Java number literals
   ([#1997](https://github.com/odvcencio/gotreesitter/pull/1997)).
+- Query text predicates now return what tree-sitter CLI 0.27.1 returns on
+  every route: an `#any-*` string predicate (`#any-eq?`, `#any-not-eq?`,
+  `#any-match?`, `#any-not-match?`) never rejects a match, and a text
+  predicate on a capture with zero nodes passes
+  ([#2009](https://github.com/odvcencio/gotreesitter/pull/2009)).
 
 ## [1.0.0-rc.3] - 2026-12-06
 

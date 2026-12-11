@@ -325,7 +325,7 @@ when not building with `-tags gotreesitter_no_copyleft`).
 Except for `yaml` (`yaml-core` DSL recipe) and `regex` (pinned
 `grammar.json` via `ImportGrammarJSON`), all owned grammars build tables with
 `internal/tablebuild` (`TableBuilderTreeSitter`); `earthfile` additionally sets
-`TableBuilderExactEOF = true`. None of these recipes take `-lr-split`.
+`TableBuilderExactEOF` (now a no-op: the table builder always writes C's end-of-input step, including `ADVANCE_MAP(0, ...)` transitions). None of these recipes take `-lr-split`.
 
 | Grammar | Tier | License | Pinned upstream commit | Table builder / recipe | Regenerate command |
 | --- | --- | --- | --- | --- | --- |
