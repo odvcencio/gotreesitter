@@ -232,7 +232,7 @@ func TestUnifiedQueryArmLocalPredicatesAndDirectives(t *testing.T) {
 // TestUnifiedQueryPublicDialectAndShortSource verifies public dialect features
 // that internal/query.Compile rejects (standalone trailing predicates, bare
 // child identifiers, skipped dots in alternations, unknown anonymous literals,
-// empty queries), public #any-eq? rejection on zero matches, and short
+// empty queries), public #any-eq? CLI fallthrough on no satisfying node, and short
 // caller-supplied source matching Node.Text semantics.
 func TestUnifiedQueryPublicDialectAndShortSource(t *testing.T) {
 	lang := grammars.JavascriptLanguage()
@@ -287,7 +287,10 @@ func TestUnifiedQueryPublicDialectAndShortSource(t *testing.T) {
 		}
 	})
 
-	t.Run("any_eq_rejects_when_no_item_matches", func(t *testing.T) {
+	// CLI v0.27.1 (lib/binding_rust/lib.rs, satisfies_text_predicates):
+	// #any-eq? falls through to true when no node satisfies it, so the
+	// pattern matches even though no @doc equals "// missing".
+	t.Run("any_eq_accepts_when_no_item_matches_cli_fallthrough", func(t *testing.T) {
 		src2 := []byte("// a\n// b\nlet x = 1;\n")
 		t2, err := gotreesitter.NewParser(lang).Parse(src2)
 		if err != nil {
@@ -300,8 +303,8 @@ func TestUnifiedQueryPublicDialectAndShortSource(t *testing.T) {
 			t.Fatalf("NewQuery: %v", err)
 		}
 		got, _, _ := collectAllRoutes(t, q, t2, t2.RootNode(), lang, src2)
-		if len(got) != 0 {
-			t.Fatalf("got %v, want 0 matches when no @doc equals \"// missing\"", got)
+		if len(got) != 1 {
+			t.Fatalf("got %v, want 1 match when no @doc equals \"// missing\" (CLI v0.27.1 #any-eq? fallthrough)", got)
 		}
 	})
 

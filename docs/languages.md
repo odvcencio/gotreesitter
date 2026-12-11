@@ -55,6 +55,12 @@ node count cap). These limits scale with input size. Check
 
 All shipped highlight and tags queries compile (`206/206` highlight, `84/84` tags; tags queries are inferred from grammar symbols).
 
+Text predicates follow the tree-sitter CLI 0.27.1 on purpose, matching
+`tree-sitter query`: the `#any-*` string forms (`#any-eq?`, `#any-not-eq?`,
+`#any-match?`, `#any-not-match?`) never reject a match, because they pass both
+when one node satisfies the predicate and when none does, and every text
+predicate passes on a capture with zero nodes.
+
 ## Adding a language
 
 ### Optional native Lean grammar

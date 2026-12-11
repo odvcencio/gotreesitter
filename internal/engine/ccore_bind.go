@@ -4557,7 +4557,11 @@ func ccoreNodeSlice(rd ccore.NodeReader, n ccore.Node, source []byte) []byte {
 
 // coreMatchesNonNodePredicatesList evaluates every non-ancestor predicate in
 // preds directly over ccore.Node captures and source bytes with zero *Node or
-// string allocations, matching query_predicates.go exactly.
+// string allocations, matching query_predicates.go exactly. Text-predicate
+// semantics match tree-sitter CLI v0.27.1 (lib/binding_rust/lib.rs,
+// satisfies_text_predicates): every-node predicates pass vacuously on zero
+// bound nodes, and #any-* string predicates fall through to true when no
+// node satisfies them.
 func (q *Query) coreMatchesNonNodePredicatesList(preds []QueryPredicate, ids [][2]uint16, caps []query.NodeCapture, rd ccore.NodeReader, source []byte) bool {
 	for idx := range preds {
 		pred := &preds[idx]
@@ -4576,13 +4580,13 @@ func (q *Query) coreMatchesNonNodePredicatesList(preds []QueryPredicate, ids [][
 				continue
 			}
 			if pred.rightCapture != "" {
-				if !ccorePairEqPredicate(caps, leftID, rightID, positive, matchAll, pred.allowMissing, rd, source) {
+				if !ccorePairEqPredicate(caps, leftID, rightID, positive, matchAll, rd, source) {
 					return false
 				}
 				continue
 			}
 			found := false
-			ok := matchAll
+			ok := true // CLI v0.27.1: #any-* fall through to true; every-node scanned below may clear it
 			for _, c := range caps {
 				if c.Index != leftID || c.Node.Null() {
 					continue
@@ -4595,7 +4599,7 @@ func (q *Query) coreMatchesNonNodePredicatesList(preds []QueryPredicate, ids [][
 				}
 			}
 			if !found {
-				ok = pred.allowMissing
+				ok = true // zero bound nodes satisfy text predicates (CLI v0.27.1)
 			}
 			if !ok {
 				return false
@@ -4610,7 +4614,7 @@ func (q *Query) coreMatchesNonNodePredicatesList(preds []QueryPredicate, ids [][
 				continue
 			}
 			found := false
-			ok := matchAll
+			ok := true // CLI v0.27.1: #any-* fall through to true; every-node scanned below may clear it
 			for _, c := range caps {
 				if c.Index != leftID || c.Node.Null() {
 					continue
@@ -4623,7 +4627,7 @@ func (q *Query) coreMatchesNonNodePredicatesList(preds []QueryPredicate, ids [][
 				}
 			}
 			if !found {
-				ok = pred.allowMissing
+				ok = true // zero bound nodes satisfy text predicates (CLI v0.27.1)
 			}
 			if !ok {
 				return false
@@ -4657,7 +4661,7 @@ func (q *Query) coreMatchesNonNodePredicatesList(preds []QueryPredicate, ids [][
 				}
 			}
 			if !found {
-				ok = pred.allowMissing
+				ok = true // zero bound nodes satisfy text predicates (CLI v0.27.1)
 			}
 			if !ok {
 				return false
@@ -4713,9 +4717,8 @@ func (q *Query) coreMatchesNonNodePredicatesList(preds []QueryPredicate, ids [][
 	return true
 }
 
-func ccorePairEqPredicate(caps []query.NodeCapture, leftID, rightID uint16, positive, matchAll, allowMissing bool, rd ccore.NodeReader, source []byte) bool {
+func ccorePairEqPredicate(caps []query.NodeCapture, leftID, rightID uint16, positive, matchAll bool, rd ccore.NodeReader, source []byte) bool {
 	i, j := 0, 0
-	seenLeft, seenRight := false, false
 	for {
 		for i < len(caps) && (caps[i].Index != leftID || caps[i].Node.Null()) {
 			i++
@@ -4723,18 +4726,8 @@ func ccorePairEqPredicate(caps []query.NodeCapture, leftID, rightID uint16, posi
 		for j < len(caps) && (caps[j].Index != rightID || caps[j].Node.Null()) {
 			j++
 		}
-		if !seenLeft {
-			if i >= len(caps) {
-				return allowMissing
-			}
-			seenLeft = true
-		}
-		if !seenRight {
-			if j >= len(caps) {
-				return false
-			}
-			seenRight = true
-		}
+		// CLI v0.27.1: pairwise scan succeeds when both lists end
+		// together, including both empty ([[],[]]); one-sided empty fails.
 		if i >= len(caps) || j >= len(caps) {
 			return i >= len(caps) && j >= len(caps)
 		}

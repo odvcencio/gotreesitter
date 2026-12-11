@@ -3133,15 +3133,19 @@ func TestAnyEqMatchesPredicates(t *testing.T) {
 		t.Fatal("any-eq? should match when one node equals 'bar'")
 	}
 
-	// Should not match: "xyz" is not among the captured nodes.
+	// CLI v0.27.1 (lib/binding_rust/lib.rs, satisfies_text_predicates):
+	// #any-eq? returns true as soon as one node satisfies, and falls
+	// through to true when none does, so it matches even though "xyz" is
+	// not among the captured nodes.
 	preds[0].literal = "xyz"
-	if q.matchesPredicates(preds, captures, nil, source) {
-		t.Fatal("any-eq? should not match when no node equals 'xyz'")
+	if !q.matchesPredicates(preds, captures, nil, source) {
+		t.Fatal("any-eq? should match (CLI fallthrough) when no node equals 'xyz'")
 	}
 }
 
-// TestAnyEqCaptureVsCapture locks in the go-tree-sitter / Rust query binding
-// semantics for a capture-vs-capture #any-eq?: the two captures' nodes are
+// TestAnyEqCaptureVsCapture locks in the tree-sitter CLI v0.27.1 Rust
+// binding semantics (lib/binding_rust/lib.rs, satisfies_text_predicates)
+// for a capture-vs-capture #any-eq?: the two captures' nodes are
 // compared pairwise, in declaration order, not "any node on the left against
 // the first node on the right". A satisfying pair anywhere in the compared
 // prefix matches immediately. Otherwise the two sides must exhaust at the
@@ -3210,14 +3214,17 @@ func TestAnyNotEqMatchesPredicates(t *testing.T) {
 
 	q := &Query{}
 
-	// All nodes are "bar", so any-not-eq? "bar" should NOT match (no node != "bar").
+	// All nodes are "bar", so no node satisfies any-not-eq? "bar" under the
+	// documented reading. CLI v0.27.1 (lib/binding_rust/lib.rs,
+	// satisfies_text_predicates) falls through to true when none does, so
+	// #any-not-eq? matches anyway (the #any-* string forms always pass).
 	preds := []QueryPredicate{{
 		kind:        predicateAnyNotEq,
 		leftCapture: "items",
 		literal:     "bar",
 	}}
-	if q.matchesPredicates(preds, captures, nil, source) {
-		t.Fatal("any-not-eq? should not match when all nodes equal 'bar'")
+	if !q.matchesPredicates(preds, captures, nil, source) {
+		t.Fatal("any-not-eq? should match (CLI fallthrough) when all nodes equal 'bar'")
 	}
 
 	// any-not-eq? "xyz" should match (all nodes != "xyz").
@@ -3252,11 +3259,13 @@ func TestAnyMatchMatchesPredicates(t *testing.T) {
 		t.Fatal("any-match? should match when at least one node matches ^ba")
 	}
 
-	// Should not match: nothing matches ^xyz.
+	// Nothing matches ^xyz. CLI v0.27.1 (lib/binding_rust/lib.rs,
+	// satisfies_text_predicates) falls through to true for #any-match?
+	// when no node satisfies it, so it matches anyway.
 	rx2 := mustCompileTestRegex(t, "^xyz")
 	preds[0].regex = rx2
-	if q.matchesPredicates(preds, captures, nil, source) {
-		t.Fatal("any-match? should not match when no node matches ^xyz")
+	if !q.matchesPredicates(preds, captures, nil, source) {
+		t.Fatal("any-match? should match (CLI fallthrough) when no node matches ^xyz")
 	}
 }
 
@@ -3272,15 +3281,18 @@ func TestAnyNotMatchMatchesPredicates(t *testing.T) {
 
 	q := &Query{}
 
-	// ^ba matches both "bar" and "baz", so any-not-match? ^ba should NOT match.
+	// ^ba matches both "bar" and "baz", so no node satisfies
+	// any-not-match? ^ba under the documented reading. CLI v0.27.1
+	// (lib/binding_rust/lib.rs, satisfies_text_predicates) falls through
+	// to true when none does, so #any-not-match? matches anyway.
 	rx := mustCompileTestRegex(t, "^ba")
 	preds := []QueryPredicate{{
 		kind:        predicateAnyNotMatch,
 		leftCapture: "items",
 		regex:       rx,
 	}}
-	if q.matchesPredicates(preds, captures, nil, source) {
-		t.Fatal("any-not-match? should not match when all nodes match ^ba")
+	if !q.matchesPredicates(preds, captures, nil, source) {
+		t.Fatal("any-not-match? should match (CLI fallthrough) when all nodes match ^ba")
 	}
 
 	// ^bar matches "bar" but not "baz", so any-not-match? ^bar should match.
@@ -3300,8 +3312,10 @@ func TestAnyEqEmptyCaptures(t *testing.T) {
 		leftCapture: "missing",
 		literal:     "foo",
 	}}
-	if q.matchesPredicates(preds, nil, nil, source) {
-		t.Fatal("any-eq? should return false for empty captures")
+	// CLI v0.27.1 (lib/binding_rust/lib.rs, satisfies_text_predicates):
+	// zero bound nodes satisfy #any-eq? (and every other text predicate).
+	if !q.matchesPredicates(preds, nil, nil, source) {
+		t.Fatal("any-eq? should return true for empty captures (CLI v0.27.1)")
 	}
 }
 
@@ -3316,8 +3330,11 @@ func TestAnyMatchNilRegex(t *testing.T) {
 		leftCapture: "x",
 		regex:       nil,
 	}}
-	if q.matchesPredicates(preds, captures, nil, source) {
-		t.Fatal("any-match? with nil regex should return false")
+	// A nil regex never matches, so no node satisfies #any-match?. CLI
+	// v0.27.1 (lib/binding_rust/lib.rs, satisfies_text_predicates) falls
+	// through to true for #any-* string predicates in that case.
+	if !q.matchesPredicates(preds, captures, nil, source) {
+		t.Fatal("any-match? with nil regex should return true (CLI fallthrough)")
 	}
 }
 
