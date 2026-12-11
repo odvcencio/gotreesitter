@@ -7,7 +7,7 @@ import (
 	"github.com/odvcencio/gotreesitter"
 )
 
-// Languages with a registered token source (grammars/runtime/token_source_factory_builtin.go).
+// Languages with a registered token source (grammars/runtime/token_source_factory_registry.go).
 var entryTokenSourceLanguages = []string{"authzed", "c", "cpp", "java"}
 
 func entryForTest(t *testing.T, name string) *LangEntry {

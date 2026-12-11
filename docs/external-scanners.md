@@ -300,60 +300,51 @@ need to move a scanner between two Languages with different symbol
 numbering, use the public remapper:
 `gotreesitter.AdaptExternalScannerByExternalOrder(sourceLang, targetLang)`.
 
-### Optional capability interfaces
+### Optional capability methods
 
-- `IncrementalReuseExternalScanner` (`SupportsIncrementalReuse() bool`):
-  declare true only if reusing subtrees across edits is safe for your
-  state. Stateless scanners: yes. Returning false is an explicit opt-out;
-  not implementing the interface is also treated as uncertified and fails
-  closed. Python returns true after complete checkpoint restoration; Mojo and
-  Starlark still return false.
-- `CheckpointedExternalScanner` (`UsesExternalScannerCheckpoints() bool`):
-  declare true only when every non-empty `Serialize` result is a complete,
-  collision-free encoding of the payload values that can affect a later scan.
-  A reachable state may return zero when it cannot be represented exactly;
-  zero means "checkpoint absent" and reuse fails closed at that boundary. The
-  empty payload itself must have a non-empty encoding so it is distinguishable
-  from absence. Reuse compares the live start state and restores the recorded
-  end state. SQL, CMake, HTML, Vue, Svelte, and Python use this route; Mojo and
-  Starlark record checkpoints but still opt out of reuse. The shared HTML-family
-  tag encoding is exact and fails closed when depth, custom-name length, or
-  buffer capacity cannot represent the complete state. Vue and Svelte were
-  compared with their pinned C scanners call by call (`cmd/scannercert`, the
-  scandiff harness) before they opted in, including Svelte's raw-text and
-  expression-block scans.
-  Python counts indentation with the `uint16` counter used by the locked
-  `tree-sitter-python` commit `26855eabccb19c6abf499fbc5b8dc7cc9ab8bc64`.
-  Its checkpoint bytes are ephemeral snapshots; compact materialization copies
-  them into tree sidecars before the parser-core store is released. Do not
-  retain checkpoint IDs or buffer pointers across that boundary.
-- `IncrementalPrefixFrontierExternalScanner`
-  (`RequiresIncrementalPrefixFrontierProof() bool`): require a fresh parse
-  after a changed-length or changed-point edit before the second top-level
-  sibling. Use this only when scanner state depends on the old reduction
-  frontier. Python enables it for indentation ownership. Other certified
-  checkpoint scanners keep their existing reuse contracts.
-- `ErrorTreeIncrementalReuseExternalScanner`
-  (`SupportsIncrementalReuseFromErrorTree() bool`): an optional narrower gate
-  for a scanner whose clean-tree checkpoints are certified but whose recovery
-  ownership is not. HTML currently returns false, so changed edits over an
-  error-bearing old HTML tree take a fresh-parse fallback.
-- `CheckpointlessExternalScannerReuse`
-  (`AllowsIncrementalReuseWithoutCheckpoint() bool`): an exceptional second
-  proof that a checkpoint-enabled scanner can safely reuse a node whose
-  checkpoint is absent. Most stateful scanners must not implement it; absence
-  then fails closed. CMake is the current built-in consumer.
-- `FailurePreservingExternalScanner` (`PreservesStateOnScanFailure() bool`):
-  declare true if `Scan` returning false never mutated the payload — this
-  lets the runtime skip defensive state snapshots on the hot path.
-- `FailureStateRetainingExternalScanner` (`RetainsStateOnScanFailure() bool`):
-  declare true only when a failed scan changes serialized state that the next
-  scan must read. The runtime records that actual end state at an internal
-  token boundary. No built-in scanner uses this route now (Swift's earlier port
-  did, for a carried trivia rune that the pinned C scanner does not have).
-  Retention takes precedence if a scanner reports both failure capabilities. Each
-  alternate retry starts from the original snapshot. If all retries fail, only
-  the terminal failed attempt remains live.
+Some built-in scanners define optional capability methods:
+
+- `SupportsIncrementalReuse() bool`
+- `UsesExternalScannerCheckpoints() bool`
+- `PreservesStateOnScanFailure() bool`
+- `SupportsIncrementalReuseFromErrorTree() bool`
+- `AllowsIncrementalReuseWithoutCheckpoint() bool`
+- `RetainsStateOnScanFailure() bool`
+- `RequiresIncrementalPrefixFrontierProof() bool`
+
+There are no named interface types declaring these methods for external
+scanners today. (The `SupportsIncrementalReuse` interfaces in
+`internal/engine/parser_api.go` and `internal/engine/token_source_host.go`
+are for token sources, not external scanners; see
+[Token-source behavior](#token-source-behavior) below.) The parse runtime
+does not read any of these methods on an external scanner, so defining or
+not defining one neither enables nor disables incremental reuse,
+checkpointing, or failure-state handling at parse time.
+
+`cmd/scannercert` is the consumer that checks them. Its certification code
+(`cmd/scannercert/internal/scannercert/certify.go`) reads three of the
+declarations — `SupportsIncrementalReuse`, `UsesExternalScannerCheckpoints`,
+and `PreservesStateOnScanFailure` — and compares each scanner's declarations
+with its observed behaviour; its analysis code (`analyze.go`) also reads
+`PreservesStateOnScanFailure` and `RetainsStateOnScanFailure` when it
+classifies a scanner's failure contract. `SupportsIncrementalReuseFromErrorTree`
+and `AllowsIncrementalReuseWithoutCheckpoint` are read by nothing outside
+method definitions and tests, and neither is `RequiresIncrementalPrefixFrontierProof`.
+
+The method definitions that remain are still true as declarations. For
+example, Python defines `SupportsIncrementalReuse`, `UsesExternalScannerCheckpoints`,
+and `PreservesStateOnScanFailure` as true, and also defines
+`RequiresIncrementalPrefixFrontierProof`; Mojo and Starlark define
+`SupportsIncrementalReuse` as false while defining
+`UsesExternalScannerCheckpoints` as true; HTML defines
+`SupportsIncrementalReuseFromErrorTree` as false; CMake defines
+`AllowsIncrementalReuseWithoutCheckpoint` as true.
+
+Whether the core may reuse a tree incrementally is decided by the grammar's
+certificate instead: `testdata/ccore_certificates.json` records the mode
+bits each grammar blob is certified for, including the incremental and
+error-tree reuse bits (`internal/ccore/certified`), and `cmd/ccorecert`
+renders those records into `internal/ccore/certified/gen.go`.
 
 ### Incremental reuse
 

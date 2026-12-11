@@ -21,7 +21,7 @@ Run focused tests with an anchored `-run` regex. These two commands are safe on
 a developer machine:
 
 ```sh
-go test -count=1 ./internal/sched ./internal/incr ./internal/lexrun
+go test -count=1 ./internal/lexrun ./internal/luapattern
 go test ./grammars -run '^(TestAllHighlightQueriesCompile|TestAllTagsQueriesCompile)$' -count=1
 ```
 
