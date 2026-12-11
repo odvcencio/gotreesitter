@@ -23,11 +23,11 @@ var (
 	bAliasWork     = &budget{what: "steps compared while removing redundant default aliases", limit: 1 << 30}
 
 	bParseStates   = &budget{what: "parse states before merging", limit: 1 << 19}
-	bTableEntries  = &budget{what: "entries of the parse table before merging", limit: 1 << 23}
+	bTableEntries  = &budget{what: "entries of the parse table before merging", limit: 1 << 25}
 	bClosureWork   = &budget{what: "item insertions by the closures of the parse states", limit: 1 << 28}
 	bLookaheadSets = &budget{what: "distinct lookahead sets", limit: 1 << 18}
 
-	bMergeWork = &budget{what: "state pairs compared and states visited while merging parse states", limit: 1 << 28}
+	bMergeWork = &budget{what: "state pairs compared and states visited while merging parse states", limit: 1 << 30}
 
 	bFragileWork = &budget{what: "terminal pairs compared while marking fragile tokens", limit: 1 << 30}
 )

@@ -11,7 +11,11 @@ set -euo pipefail
 #   <name>  <result>  <port records>  <reference records>  <detail>
 #
 # with result one of equal, differs, lex-differs, build-error,
-# reference-error or census-crashed. The reference set of a grammar is
+# reference-error, census-crashed, both-reject or port-accepts (the last
+# two when the pinned generator rejects the grammar and TestCensusPortOnly
+# runs the port alone on the pinned grammar.json). References are built
+# with --min-abi 14, so an ABI 13 (or lower) pinned parser.c is regenerated
+# at ABI 14 on both sides. The reference set of a grammar is
 # deleted after its row, unless CENSUS_KEEP=1. census.tsv is rewritten by
 # each run. Run it inside the parity container:
 #
@@ -89,7 +93,19 @@ cleanup_ref() {
 if [[ ${#GRAMMARS[@]} -gt 0 ]]; then
   for name in "${GRAMMARS[@]}"; do
     ref_log="$OUT/logs/$name.reference.log"
-    if ! timeout "$TIMEOUT" bash "$REPO_ROOT/cgo_harness/docker/tablebuild_reference.sh" "$name" --out "$OUT/ref" >"$ref_log" 2>&1; then
+    ref_status=0
+    timeout "$TIMEOUT" bash "$REPO_ROOT/cgo_harness/docker/tablebuild_reference.sh" "$name" --out "$OUT/ref" --min-abi 14 >"$ref_log" 2>&1 || ref_status=$?
+    if [[ -f "$OUT/ref/$name/generator-error.txt" ]]; then
+      before="$(count_rows "$name")"
+      status=0
+      (cd "$REPO_ROOT" && timeout "$TIMEOUT" env TABLEBUILD_REF="$OUT/ref" TABLEBUILD_CENSUS_GRAMMARS="$name" TABLEBUILD_CENSUS_OUT="$CENSUS_TSV" go test ./internal/tablebuild -run '^TestCensusPortOnly$' -count=1 -timeout "${TIMEOUT}s") >"$OUT/logs/$name.portonly.log" 2>&1 || status=$?
+      if [[ "$(count_rows "$name")" -le "$before" ]]; then
+        append_row "$name" census-crashed 0 0 "exit=$status"
+      fi
+      cleanup_ref "$name"
+      continue
+    fi
+    if [[ "$ref_status" -ne 0 ]]; then
       last="$(tail -n 1 "$ref_log" 2>/dev/null | tr '\t\r' '  ' || true)"
       append_row "$name" reference-error 0 0 "$last"
       cleanup_ref "$name"
@@ -107,7 +123,7 @@ if [[ ${#GRAMMARS[@]} -gt 0 ]]; then
 fi
 
 total="$(awk 'END { print NR+0 }' "$CENSUS_TSV")"
-for result in equal differs lex-differs build-error reference-error census-crashed; do
+for result in equal differs lex-differs build-error reference-error census-crashed both-reject port-accepts; do
   count="$(awk -F '\t' -v r="$result" '$2 == r { c++ } END { print c+0 }' "$CENSUS_TSV")"
   printf '%s\t%s\n' "$result" "$count"
 done
