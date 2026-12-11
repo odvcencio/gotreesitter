@@ -882,6 +882,7 @@ type StepReport struct {
 	GoIncEqualsC      bool   `json:"go_inc_equals_c"`
 	CIncEqualsFresh   bool   `json:"c_inc_equals_fresh"`
 	CHasError         bool   `json:"c_has_error"`
+	CDigestError      string `json:"c_digest_error,omitempty"`
 	GoFreshHasError   bool   `json:"go_fresh_has_error"`
 	OneStepReproduces *bool  `json:"one_step_reproduces,omitempty"`
 	Dumped            string `json:"dumped,omitempty"`
@@ -964,9 +965,15 @@ func (h *harness) replaySession(seed []byte, route, dumpDir string, maxDumps int
 				if cTree != nil {
 					cTree.Close()
 				}
+				if cFresh != nil && cFresh.tree != nil {
+					cFresh.tree.Close()
+				}
 				return reports
 			}
-			cIncDigest, _ := cgoharness.COracleDeepDigest(cTree)
+			cIncDigest, cDigestErr := cgoharness.COracleDeepDigest(cTree)
+			if cDigestErr != nil {
+				report.CDigestError = cDigestErr.Error()
+			}
 			report.CIncEqualsFresh = cIncDigest == cFresh.digest
 			report.GoFreshEqualsC = freshDigest == cFresh.digest
 			report.GoIncEqualsC = incDigest == cFresh.digest

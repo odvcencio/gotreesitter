@@ -533,6 +533,9 @@ func summarizeScoreboards(paths []string, budgetSet map[string]bool, heldOutSet 
 			if heldOutSet[lang.Language] {
 				heldOut = append(heldOut, lang.Language)
 			}
+			if existing, ok := measured[lang.Language]; ok {
+				return nil, nil, nil, nil, nil, fmt.Errorf("language %q measured in multiple scoreboards %s and %s", lang.Language, existing.SourcePath, path)
+			}
 			measured[lang.Language] = measuredLanguage{
 				Language:        lang.Language,
 				Budgeted:        budgetSet[lang.Language],
