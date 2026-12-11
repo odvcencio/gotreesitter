@@ -649,10 +649,6 @@ func intSliceKey(values []int) string {
 	return b.String()
 }
 
-func useForcedBroadLexFallback() bool {
-	return os.Getenv("GTS_GRAMMARGEN_FORCE_BROAD_LEX") == "1"
-}
-
 func suppressAfterWhitespaceSymbols(g *Grammar, ng *NormalizedGrammar) map[int]bool {
 	if g == nil || g.Name != "elixir" || ng == nil {
 		return nil
@@ -1444,52 +1440,35 @@ func generateWithReportCtx(bgCtx context.Context, g *Grammar, opts reportBuildOp
 	var stateToMode []int
 	var afterWSModes []afterWSModeEntry
 	endPhase = trace.start("compute_lex_modes", map[string]any{"states": tables.StateCount, "tokens": tokenCount})
-	if useForcedBroadLexFallback() {
-		// Escape hatch only. The broad DFA is much faster to build for huge
-		// grammars, but it is not parser-correct for languages that rely on
-		// stateful contextual lexing such as C# and COBOL.
-		allSyms := make(map[int]bool)
-		for _, t := range ng.Terminals {
-			allSyms[t.SymbolID] = true
-		}
-		for _, e := range ng.ExtraSymbols {
-			if e > 0 && e < tokenCount {
-				allSyms[e] = true
-			}
-		}
-		lexModes = []lexModeSpec{{validSymbols: allSyms, skipWhitespace: true, explicitEOF: g.ExplicitLexerEOF, acceptEnd: g.ExplicitLexerEOF}}
-		stateToMode = make([]int, tables.StateCount)
-	} else {
-		lexModes, stateToMode, afterWSModes, err = computeLexModesWithContext(bgCtx,
-			tables.StateCount,
-			tokenCount,
-			func(state, sym int) bool {
-				if acts, ok := tables.ActionTable[state]; ok {
-					if entry, ok := acts[sym]; ok && len(entry) > 0 {
-						return true
-					}
+	lexModes, stateToMode, afterWSModes, err = computeLexModesWithContext(bgCtx,
+		tables.StateCount,
+		tokenCount,
+		func(state, sym int) bool {
+			if acts, ok := tables.ActionTable[state]; ok {
+				if entry, ok := acts[sym]; ok && len(entry) > 0 {
+					return true
 				}
-				return false
-			},
-			stringPrefixExtensions,
-			ng.ExtraSymbols,
-			tables.ExtraChainStateStart,
-			immediateTokens,
-			ng.ExternalSymbols,
-			ng.WordSymbolID,
-			keywordSet,
-			termPatSyms,
-			buildLexModeFollowTokensFunc(tables, tokenCount, ng, keywordSet, g.RecoveryLookaheadTokens...),
-			buildLexModeMissingRecoveryTokensFunc(bgCtx, tables, tokenCount, ng.Terminals, skipExtras, ng, keywordSet, g.RecoveryLookaheadTokens...),
-			suppressAfterWhitespaceSymbols(g, ng),
-			patternSyms,
-			zeroWidthSyms,
-			g.ExplicitLexerEOF,
-		)
-		if err != nil {
-			endPhase(map[string]any{"error": true})
-			return nil, fmt.Errorf("compute lex modes: %w", err)
-		}
+			}
+			return false
+		},
+		stringPrefixExtensions,
+		ng.ExtraSymbols,
+		tables.ExtraChainStateStart,
+		immediateTokens,
+		ng.ExternalSymbols,
+		ng.WordSymbolID,
+		keywordSet,
+		termPatSyms,
+		buildLexModeFollowTokensFunc(tables, tokenCount, ng, keywordSet, g.RecoveryLookaheadTokens...),
+		buildLexModeMissingRecoveryTokensFunc(bgCtx, tables, tokenCount, ng.Terminals, skipExtras, ng, keywordSet, g.RecoveryLookaheadTokens...),
+		suppressAfterWhitespaceSymbols(g, ng),
+		patternSyms,
+		zeroWidthSyms,
+		g.ExplicitLexerEOF,
+	)
+	if err != nil {
+		endPhase(map[string]any{"error": true})
+		return nil, fmt.Errorf("compute lex modes: %w", err)
 	}
 	// Recovery has no valid parser context. Keep its fixed terminals separate
 	// from ordinary modes: making '=' available in a block-start mode, for
@@ -1500,10 +1479,9 @@ func generateWithReportCtx(bgCtx context.Context, g *Grammar, opts reportBuildOp
 		lexModes = append(lexModes, errorRecoveryLexMode(lexModes[stateToMode[0]], ng.Terminals))
 	}
 	endPhase(map[string]any{
-		"lex_modes":       len(lexModes),
-		"state_modes":     len(stateToMode),
-		"after_ws_modes":  len(afterWSModes),
-		"forced_fallback": useForcedBroadLexFallback(),
+		"lex_modes":      len(lexModes),
+		"state_modes":    len(stateToMode),
+		"after_ws_modes": len(afterWSModes),
 	})
 
 	endPhase = trace.start("build_lex_dfa", map[string]any{"lex_modes": len(lexModes), "terminals": len(ng.Terminals), "extras": len(ng.ExtraSymbols)})
