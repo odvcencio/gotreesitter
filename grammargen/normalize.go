@@ -417,6 +417,9 @@ func Normalize(g *Grammar) (*NormalizedGrammar, error) {
 	if len(g.RuleOrder) == 0 {
 		return nil, fmt.Errorf("grammar has no rules")
 	}
+	// The legacy passes read a case-insensitive pattern as its pre-folded
+	// value; a grammar without flagged patterns is returned unchanged.
+	g = grammarWithLegacyFoldedPatterns(g)
 
 	ng := &NormalizedGrammar{
 		GrammarName:             g.Name,

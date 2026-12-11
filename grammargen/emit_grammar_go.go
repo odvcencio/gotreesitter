@@ -308,7 +308,11 @@ func emitRule(buf *bytes.Buffer, r *Rule, indent int) {
 		fmt.Fprintf(buf, "%sStr(%s)", tabs, goString(r.Value))
 
 	case RulePattern:
-		fmt.Fprintf(buf, "%sPat(%s)", tabs, goPattern(r.Value))
+		if r.Flags != "" {
+			fmt.Fprintf(buf, "%sPatFlags(%s, %s)", tabs, goPattern(r.Value), goString(r.Flags))
+		} else {
+			fmt.Fprintf(buf, "%sPat(%s)", tabs, goPattern(r.Value))
+		}
 
 	case RuleSymbol:
 		fmt.Fprintf(buf, "%sSym(%s)", tabs, goString(r.Value))

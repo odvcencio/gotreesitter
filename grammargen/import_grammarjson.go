@@ -448,10 +448,7 @@ func (c *jsonConverter) convertRule(data json.RawMessage) (*Rule, error) {
 		if !ok {
 			return nil, fmt.Errorf("PATTERN value not a string: %v", node.Value)
 		}
-		if strings.Contains(node.Flags, "i") {
-			val = makeCaseInsensitivePattern(val)
-		}
-		return Pat(val), nil
+		return PatFlags(val, node.Flags), nil
 
 	case "SYMBOL":
 		return Sym(node.Name), nil

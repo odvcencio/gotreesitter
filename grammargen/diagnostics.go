@@ -1111,6 +1111,111 @@ func GenerateWithReport(g *Grammar) (*GenerateReport, error) {
 	})
 }
 
+// grammarWithLegacyFoldedPatterns returns a copy of g in which every
+// RulePattern whose Flags contain "i" is replaced by
+// Pat(makeCaseInsensitivePattern(Value)), with the flags cleared. The
+// legacy passes (Normalize and the builders downstream of it) read pattern
+// Values as pre-folded patterns and use the Value itself as the terminal
+// identity, so they must see exactly the rules the old import produced.
+// The copy is made copy-on-write: subtrees with no flagged pattern keep
+// their original nodes, and the caller's grammar is never changed. A
+// grammar with no flagged pattern is returned unchanged.
+func grammarWithLegacyFoldedPatterns(g *Grammar) *Grammar {
+	if g == nil {
+		return nil
+	}
+	out := *g
+	changed := false
+	if len(g.Rules) > 0 {
+		rules := make(map[string]*Rule, len(g.Rules))
+		for name, rule := range g.Rules {
+			folded := foldPatternFlagsForLegacy(rule)
+			if folded != rule {
+				changed = true
+			}
+			rules[name] = folded
+		}
+		out.Rules = rules
+	}
+	if len(g.Extras) > 0 {
+		extras := make([]*Rule, len(g.Extras))
+		for i, rule := range g.Extras {
+			folded := foldPatternFlagsForLegacy(rule)
+			if folded != rule {
+				changed = true
+			}
+			extras[i] = folded
+		}
+		out.Extras = extras
+	}
+	if len(g.Externals) > 0 {
+		externals := make([]*Rule, len(g.Externals))
+		for i, rule := range g.Externals {
+			folded := foldPatternFlagsForLegacy(rule)
+			if folded != rule {
+				changed = true
+			}
+			externals[i] = folded
+		}
+		out.Externals = externals
+	}
+	if len(g.ReservedWordSets) > 0 {
+		sets := make([]ReservedWordSet, len(g.ReservedWordSets))
+		for i, set := range g.ReservedWordSets {
+			sets[i].Name = set.Name
+			if len(set.Rules) > 0 {
+				rules := make([]*Rule, len(set.Rules))
+				for j, rule := range set.Rules {
+					folded := foldPatternFlagsForLegacy(rule)
+					if folded != rule {
+						changed = true
+					}
+					rules[j] = folded
+				}
+				sets[i].Rules = rules
+			}
+		}
+		out.ReservedWordSets = sets
+	}
+	if !changed {
+		return g
+	}
+	return &out
+}
+
+// foldPatternFlagsForLegacy folds one rule tree for the legacy passes,
+// copying only the nodes on a path to a flagged pattern.
+func foldPatternFlagsForLegacy(r *Rule) *Rule {
+	if r == nil {
+		return nil
+	}
+	if r.Kind == RulePattern {
+		if strings.Contains(r.Flags, "i") {
+			return Pat(makeCaseInsensitivePattern(r.Value))
+		}
+		return r
+	}
+	var newChildren []*Rule
+	for i, c := range r.Children {
+		fc := foldPatternFlagsForLegacy(c)
+		if fc != c {
+			if newChildren == nil {
+				newChildren = make([]*Rule, len(r.Children))
+				copy(newChildren, r.Children[:i])
+			}
+		}
+		if newChildren != nil {
+			newChildren[i] = fc
+		}
+	}
+	if newChildren == nil {
+		return r
+	}
+	cp := *r
+	cp.Children = newChildren
+	return &cp
+}
+
 // generateWithReportCtx is like generateWithReport but threads a context
 // through LR table construction for cancellation support. When the context
 // is cancelled, the LR builder aborts promptly and returns an error.
@@ -1121,6 +1226,10 @@ func generateWithReportCtx(bgCtx context.Context, g *Grammar, opts reportBuildOp
 	if g.TableBuilder != "" {
 		return generateWithTableBuilder(bgCtx, g, opts)
 	}
+	// The legacy passes expect the pre-folded pattern that import used to
+	// produce; fold a copy so the caller's grammar keeps its flags.
+	g = grammarWithLegacyFoldedPatterns(g)
+
 	report := &GenerateReport{}
 	trace := newPhaseTrace(g)
 
