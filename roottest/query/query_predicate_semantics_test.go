@@ -116,8 +116,11 @@ func TestQuantifiedPredicateEqAcceptsWhenEveryNodeSatisfies(t *testing.T) {
 }
 
 // TestQuantifiedPredicateAnyEqAcceptsWhenOneNodeSatisfies covers the
-// "at least one" bucket (#any-eq?, #any-not-eq?, #any-match?,
-// #any-not-match?): only one of the two @doc nodes needs to equal "// b".
+// #any-* string bucket (#any-eq?, #any-not-eq?, #any-match?,
+// #any-not-match?) under tree-sitter CLI v0.27.1 semantics
+// (lib/binding_rust/lib.rs, satisfies_text_predicates): one of the two
+// @doc nodes equals "// b", so #any-eq? passes (it also falls through
+// to true when no node satisfies it).
 func TestQuantifiedPredicateAnyEqAcceptsWhenOneNodeSatisfies(t *testing.T) {
 	source := "// a\n// b\nlet x = 1;\n"
 	tree, lang := parseJSForPredicateTest(t, source)
