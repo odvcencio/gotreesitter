@@ -111,9 +111,7 @@ func TestOutlineTierCensus(t *testing.T) {
 // committed baseline. These facts derive only from the compiled grammar,
 // the shared inference pattern table, and the fixed smoke samples, so they
 // reproduce identically on every host; drift is a real coverage change and
-// is hard-failed, mirroring how the derivation-set differential's baseline
-// is pinned (cgo_harness/derivation_set_differential_test.go,
-// TestDerivationSetDifferentialBaselineCensus).
+// is hard-failed.
 //
 // The corpus-dependent T1/T2/T1_unmeasured split depends on an external,
 // non-repo-tracked real-corpus checkout (GOT_CORPUS_SOURCES_ROOT) that

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	cgoharness "github.com/odvcencio/gotreesitter/cgo_harness"
+	"github.com/odvcencio/gotreesitter/cgo_harness/internal/editsession"
 )
 
 func TestAdjustEditOffsetsForRemoval(t *testing.T) {
@@ -93,29 +94,10 @@ func TestDiffEdit(t *testing.T) {
 		}
 		b := []byte(tc.before)
 		a := []byte(tc.after)
-		rebuilt := applyEdit(b, s, oe, a[s:ne])
+		rebuilt := editsession.ApplyEdit(b, s, oe, a[s:ne])
 		if !bytes.Equal(rebuilt, a) {
-			t.Errorf("applyEdit(diffEdit(%q, %q)) = %q", tc.before, tc.after, rebuilt)
+			t.Errorf("editsession.ApplyEdit(diffEdit(%q, %q)) = %q", tc.before, tc.after, rebuilt)
 		}
-	}
-}
-
-func TestSelectEditMatchesReceiptSites(t *testing.T) {
-	src := []byte("0123456789abcdef")
-	if s, oe, r := selectEdit(src, "insert", 0); s != 0 || oe != 0 || string(r) != "x" {
-		t.Fatalf("insert site 0 = %d,%d,%q", s, oe, r)
-	}
-	if s, oe, r := selectEdit(src, "insert", 15); s != 16 || oe != 16 || string(r) != "x" {
-		t.Fatalf("insert site 15 = %d,%d,%q", s, oe, r)
-	}
-	if s, oe, r := selectEdit(src, "replace", 4); s != 4 || oe != 5 || string(r) != "x" {
-		t.Fatalf("replace site 4 = %d,%d,%q", s, oe, r)
-	}
-	if s, oe, r := selectEdit([]byte("xx"), "replace", 0); s != 0 || oe != 1 || string(r) != "y" {
-		t.Fatalf("replace of x = %d,%d,%q", s, oe, r)
-	}
-	if s, oe, r := selectEdit(src, "delete", 8); s != 8 || oe != 9 || r != nil {
-		t.Fatalf("delete site 8 = %d,%d,%q", s, oe, r)
 	}
 }
 

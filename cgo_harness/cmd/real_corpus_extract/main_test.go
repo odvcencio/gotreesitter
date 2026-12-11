@@ -134,7 +134,7 @@ func TestResolveCorpusSourceRootFindsSiblingWorkspaceFromHarness(t *testing.T) {
 			t.Fatalf("restore cwd: %v", err)
 		}
 	})
-	t.Setenv("GTS_CORPUS_SOURCES_ROOT", "")
+	t.Setenv("GOT_CORPUS_SOURCES_ROOT", "")
 	if err := os.Chdir(harnessDir); err != nil {
 		t.Fatal(err)
 	}
@@ -143,6 +143,22 @@ func TestResolveCorpusSourceRootFindsSiblingWorkspaceFromHarness(t *testing.T) {
 		t.Fatal(err)
 	}
 	want, err := filepath.Abs(corpusRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("root=%q want %q", got, want)
+	}
+}
+
+func TestResolveCorpusSourceRootUsesGotEnv(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("GOT_CORPUS_SOURCES_ROOT", root)
+	got, err := resolveCorpusSourceRoot("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := filepath.Abs(root)
 	if err != nil {
 		t.Fatal(err)
 	}

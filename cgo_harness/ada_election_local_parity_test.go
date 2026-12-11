@@ -61,12 +61,9 @@ func TestAdaElectionRawCOracleParity(t *testing.T) {
 			// conflicts: [[$.component_choice_list, $.discrete_choice]]: a
 			// bare "others" choice reduces as either component_choice_list
 			// (record reading) or discrete_choice (array reading), both
-			// plain REDUCE with no dynamic precedence. The declared-conflict
-			// election policy (grammars/runtime_profiles.go "ada",
-			// ConflictPolicyDeclaredReduceReduceHighestSymbol in
-			// conflict_policy.go) folds the row to the discrete_choice
-			// reading before the GLR engine ever forks, which in turn
-			// determines the outer named_array_aggregate reading (no
+			// plain REDUCE with no dynamic precedence. The row resolves to
+			// the discrete_choice reading, which in turn determines the
+			// outer named_array_aggregate reading (no
 			// separate outer-shape ambiguity remains once the inner choice
 			// is settled), so the raw production tree now matches C
 			// natively.

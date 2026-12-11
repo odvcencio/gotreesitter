@@ -15,11 +15,8 @@ import (
 // alternatives of signatureExpr's choice(typeExpr, moduleExpr,
 // predicateExpr) with no grammar-authored dynamic precedence on either
 // production. The locked C oracle always keeps the className/typeExpr
-// reading. The declared-conflict election policy
-// (ConflictPolicyDeclaredReduceReduceHighestSymbol, wired for ql in
-// runtime_profiles.go) folds this row before the GLR engine ever forks, so
-// every route materializes the C shape natively; no post-parse rewrite
-// remains.
+// reading. The row resolves to that reading, so every route materializes
+// the C shape natively; no post-parse rewrite remains.
 var (
 	qlBareSignatureFixture = []byte(
 		"module Supply11 implements SupplyInt {\n" +

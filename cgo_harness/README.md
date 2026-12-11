@@ -262,62 +262,24 @@ go run ./cmd/real_corpus_bench_report \
   -out-md ../harness_out/real_corpus_bench_matrix/<run>/REAL_CORPUS_BENCH_REPORT.md
 ```
 
-### Certify a retry profile
+## Other Harness Tools
 
-Run the opt-in certifier before you add an exact-blob retry profile. The test
-parses each selected file with the generic and candidate policies. Each result
-must preserve its stop reason, root span, error state, and deep tree digest.
-An unchanged file must preserve its parse attempt sequence. An activated file
-must remove retry attempts. The candidate must improve total wall time by 2%.
-The locked C oracle checks each file. Both Go policies must preserve the same
-oracle relation. The certifier counterbalances the Go policy order. The receipt
-records mismatches, crashes, and timeouts. An attempt-only trace records retry
-boundaries. It does not enable work counters or convergence graph walks. Each
-policy pair runs in an authenticated pure-Go child process.
+These tools have no section above. Each one prints its flags with `-h`.
 
-```sh
-cd cgo_harness
-GOWORK=off GOMAXPROCS=1 \
-GTS_PARITY_ALLOW_HOST=1 \
-GTS_RETRY_PROFILE_CERT=1 \
-GTS_RETRY_PROFILE_CERT_LANG=crystal \
-GTS_RETRY_PROFILE_CERT_MODE=skip_external_scanner_repeat \
-GTS_RETRY_PROFILE_CERT_CANDIDATE_REVISION="$(git rev-parse HEAD)" \
-GTS_RETRY_PROFILE_CERT_OUT=../harness_out/retry-profile-crystal.json \
-GTS_REAL_CORPUS_BENCH_ROOT=/path/to/corpus_sources \
-GTS_REAL_CORPUS_BENCH_LOCK=/path/to/corpus_sources.lock \
-go test -tags 'treesitter_c_parity treesitter_c_perfscan gts_workcount' . \
-  -run '^TestRetryProfileCorpusCertification$' -v -count=1 -timeout 2h
-```
-
-Use `GTS_RETRY_PROFILE_CERT_MODE=skip_complete_accepted_error` to certify a
-complete accepted-error retry skip. The loaded exact-blob profile supplies its
-minimum source size and scratch limit.
-
-Use `GTS_RETRY_PROFILE_CERT_MODE=skip_fresh_complete_accepted_error` to certify
-a fresh-result skip that preserves later retry merges.
-
-Use `GTS_RETRY_PROFILE_CERT_MODE=short_complete_accepted_error_ladder` to
-certify an initial-merge skip with clean-wide reuse.
-
-Use `GTS_RETRY_PROFILE_CERT_MODE=reuse_clean_wide_for_wide_retry` to certify
-clean-wide reuse without an initial-merge skip.
-
-Use `GTS_REAL_CORPUS_BENCH_ORDER`, `GTS_REAL_CORPUS_BENCH_MAX_FILES`, and
-`GTS_REAL_CORPUS_BENCH_MAX_FILE_BYTES` for bounded pilots. A passing pilot is
-not a certification; the profile should be banked only after the locked full
-activation domain passes. Each completed file is also appended to
-`$GTS_RETRY_PROFILE_CERT_OUT.files.jsonl`. Set
-`GTS_RETRY_PROFILE_CERT_RESUME=1` to reuse schema-v6 rows. All authenticated
-inputs must still match. These inputs include the revision, worktree, child,
-blob, corpus, environment, and static C oracle. The certifier revalidates each
-row before accumulation. It rejects unselected rows and counterexamples. Give
-an explicit revision when Go build metadata has none. The revision must resolve
-to the clean checkout's exact `HEAD`. The receipt records C-oracle crashes and
-watchdog stops as explicit row states.
-
-The child pair has a two-minute watchdog. Set
-`GTS_RETRY_PROFILE_CERT_CHILD_TIMEOUT` to change this limit.
+- `docker/run_parse_gap_report.sh` runs `cmd/parse_gap_report` in the
+  parity Docker image. It times C and several Go modes (full parse, no tree,
+  query, cursor walk, edit, no-op incremental) over `corpus_manifest.json`,
+  `query_manifest.json`, and `edit_fixtures.json`, and writes `results.jsonl`
+  and `summary.md` under `harness_out/parse_gap/`. Pass `--langs` and
+  `--modes` to narrow a run.
+- `cmd/go_c_timing_collect` runs one sealed benchmark executable on one
+  sealed fixture for the locked Go/C timing board (`go_c_timing/`). It checks
+  both SHA-256 hashes, starts the executable with `fexecve`, and writes an
+  execution receipt and a raw sample frame (`-receipt`, `-sample`).
+- `cmd/go_c_timing_verify` checks a sealed timing board without running it:
+  `go run ./cmd/go_c_timing_verify -manifest BOARD.json -out RECEIPT.json
+  -authority-public-key KEY`. It fails when the schema, identities, or ledger
+  do not match.
 
 ## Run Parity Tests In Docker Sandbox
 
@@ -834,59 +796,4 @@ Tunable inputs:
 
 ```sh
 RUNS=7 SIZES="500 2000 10000" CFLAGS_EXTRA="-march=native -flto" ./pure_c/run_claim_suite.sh
-```
-
-## Run the Derivation-Set Differential (Opt-In)
-
-The derivation-set differential compares, at every accept, the compact core's
-live derivation set against the reference runtime's live version set.
-
-The compact side records the set behind the `gts_derivation_set_census` build
-tag. The default build carries no census code at all, so the shipped parse
-path is unchanged. The C side reconstructs the version set from
-`ts_parser_set_logger` output alone; the vendored C source stays unpatched.
-
-```sh
-cd cgo_harness
-GOFLAGS=-buildvcs=false \
-GTS_PARITY_ALLOW_HOST=1 \
-GTS_PARITY_C_REF_BUILD_CACHE="$PWD/../harness_out/parity_c_ref_cache" \
-CGO_ENABLED=1 \
-go test -tags "cgo treesitter_c_parity gts_derivation_set_census" \
-  -run '^TestDerivationSetDifferential' -count=1 -v -timeout 40m .
-```
-
-Two receipts run:
-
-- `TestDerivationSetDifferentialWitnessReproduction` pins the classification
-  of eight known witnesses.
-- `TestDerivationSetDifferentialBaselineCensus` publishes the per-language
-  baseline: EXTRA, MISSING, DIFFERENT and ORDER counts, plus the mechanism
-  attribution. The constructed-source totals are pinned and reproduce on any
-  host. The real-corpus totals are reported separately, because
-  `cgo_harness/corpus_real` is a generated, gitignored fixture.
-
-Two more receipts run under the same build tag and record why a condense-time
-arrival-order collapse does not repair the condense-class differences:
-
-- `TestCondenseTieArrivalOrderCounterexample` pins two witnesses that reach
-  the identical tie shape with the identical fork provenance, and whose
-  reference-runtime trees sit on opposite sides of the pair. A collapse rule
-  reads only that provenance, so it must answer the same for both, and one of
-  the two is then always wrong.
-- `TestCondenseTieArrivalOrderVersionSetIsSingleton` records the reason: the
-  reference runtime folds exactly one root at each of these accepts, so
-  `stack_node_add_link`'s equivalence branch never runs there. The surplus
-  compact candidate has no counterpart to arrive before or after it.
-
-Run them with:
-
-```sh
-cd cgo_harness
-GOFLAGS=-buildvcs=false \
-GTS_PARITY_ALLOW_HOST=1 \
-GTS_PARITY_C_REF_BUILD_CACHE="$PWD/../harness_out/parity_c_ref_cache" \
-CGO_ENABLED=1 \
-go test -tags "cgo treesitter_c_parity gts_derivation_set_census" \
-  -run '^TestCondenseTieArrivalOrder' -count=1 -v .
 ```
