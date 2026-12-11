@@ -504,9 +504,6 @@ func expandedRuleStartsWithPrefixAndCanContinue(r *Rule, prefix string) bool {
 				}
 				continue
 			}
-			if consumed == len(prefix) {
-				return ruleCanMatchNonEmpty(child) || rulesCanMatchNonEmpty(r.Children[i+1:])
-			}
 			return false
 		}
 		return false

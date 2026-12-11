@@ -638,12 +638,60 @@ func makeCaseInsensitivePattern(pattern string) string {
 		if inClass && isASCIILetter(ch) && i+2 < n && runes[i+1] == '-' && isASCIILetter(runes[i+2]) {
 			lo, hi := ch, runes[i+2]
 			if (lo <= 'Z') != (hi <= 'Z') {
-				// A mixed-case range such as A-z already spans both cases.
-				// Its swapped form would run backward, so keep it as is.
+				// A mixed-case range such as A-z or Z-a: keep the original
+				// range (so punctuation between 'Z' and 'a' still matches)
+				// and add the case-folded counterparts of the letters it
+				// covers, unless a counterpart is already inside the range.
 				b.WriteRune(lo)
 				b.WriteRune('-')
 				b.WriteRune(hi)
+				// Uppercase part lo..'Z' folded to lowercase.
+				if lo >= 'A' && lo <= 'Z' {
+					upHi := hi
+					if upHi > 'Z' {
+						upHi = 'Z'
+					}
+					if lo <= upHi {
+						cLo, cHi := swapASCIILetterCase(lo), swapASCIILetterCase(upHi)
+						if cLo < lo || cHi > hi {
+							if cLo == cHi {
+								b.WriteRune(cLo)
+							} else {
+								b.WriteRune(cLo)
+								b.WriteRune('-')
+								b.WriteRune(cHi)
+							}
+						}
+					}
+				}
+				// Lowercase part 'a'..hi folded to uppercase.
+				if hi >= 'a' && hi <= 'z' {
+					loLo := lo
+					if loLo < 'a' {
+						loLo = 'a'
+					}
+					if loLo <= hi {
+						cLo, cHi := swapASCIILetterCase(loLo), swapASCIILetterCase(hi)
+						if cLo < lo || cHi > hi {
+							if cLo == cHi {
+								b.WriteRune(cLo)
+							} else {
+								b.WriteRune(cLo)
+								b.WriteRune('-')
+								b.WriteRune(cHi)
+							}
+						}
+					}
+				}
 				i += 3
+				// A folded member can end in a single letter, so a literal
+				// '-' right after the range would join it into a new range
+				// ([Z-a-0] would become [Z-azA-0], with the reversed range
+				// A-0). Escape that '-' so it stays a literal.
+				if i < n && runes[i] == '-' {
+					b.WriteString(`\-`)
+					i++
+				}
 				continue
 			}
 			// A letter range x-y: keep the original range and add its

@@ -909,7 +909,7 @@ func (s *flattenState) apply(pool *RulePool, id RuleID, ctx flattenCtx, atEnd bo
 }
 
 // productionKeyBytes is the length of the key of a production with n steps.
-func productionKeyBytes(n int) int { return 5 + 31*n }
+func productionKeyBytes(n int) int { return 5 + 30*n }
 
 // productionKey encodes the fields that emit_ready compares, so that two
 // productions have the same key exactly when they are equal. A string is

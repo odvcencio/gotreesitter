@@ -941,6 +941,14 @@ func Validate(g *Grammar) []string {
 			}
 		}
 	}
+	// Check extras references.
+	for _, extra := range g.Extras {
+		for _, ref := range collectSymbolRefs(extra) {
+			if !defined[ref] {
+				warnings = append(warnings, fmt.Sprintf("extras references undefined symbol %q", ref))
+			}
+		}
+	}
 
 	// Check for unreachable rules (not reachable from start symbol).
 	reachable := make(map[string]bool)
@@ -1207,7 +1215,11 @@ func generateWithReportCtx(bgCtx context.Context, g *Grammar, opts reportBuildOp
 					splitCount, sr.NewStatesAdded, splitErr)
 			}
 
-			diagsAfter, _, _ := resolveConflictsWithDiag(bgCtx, tables, ng, prov)
+			diagsAfter, _, resolveErr := resolveConflictsWithDiag(bgCtx, tables, ng, prov)
+			if resolveErr != nil {
+				endPhase(map[string]any{"enabled": g.EnableLRSplitting, "error": true})
+				return nil, fmt.Errorf("resolve conflicts after LR split: %w", resolveErr)
+			}
 			sr.ConflictsAfter = len(diagsAfter)
 
 			glrAfter := 0
@@ -1223,7 +1235,7 @@ func generateWithReportCtx(bgCtx context.Context, g *Grammar, opts reportBuildOp
 				(extTokenCandidates > 0 && splitCount > 0)
 
 			if !keepSplit {
-				tables, err = buildLRTables(ng)
+				tables, _, err = buildLRTablesInternal(bgCtx, ng, false)
 				if err != nil {
 					endPhase(map[string]any{"enabled": g.EnableLRSplitting, "error": true})
 					return nil, fmt.Errorf("rebuild LR tables after split rollback: %w", err)
@@ -1235,6 +1247,7 @@ func generateWithReportCtx(bgCtx context.Context, g *Grammar, opts reportBuildOp
 				sr.StatesSplit = 0
 				sr.NewStatesAdded = 0
 				sr.ConflictsAfter = sr.ConflictsBefore
+				sr.GLRAfter = sr.GLRBefore
 				sr.Error = fmt.Errorf("rollback: conflicts %d -> %d, GLR conflicts %d -> %d (not reduced)",
 					len(diags), len(diagsAfter), glrBefore, glrAfter)
 			} else if opts.includeDiagnostics {
