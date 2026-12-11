@@ -1,13 +1,17 @@
 package tablebuild
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/odvcencio/gotreesitter/internal/tablebuild/ref"
 )
@@ -34,9 +38,22 @@ import (
 //
 // TABLEBUILD_CENSUS_GRAMMARS names the grammars, comma-separated; empty
 // means every subfolder of TABLEBUILD_REF that holds src/grammar.json.
+//
+// When tree-sitter generate itself rejects a grammar, the reference script
+// keeps the pinned src/grammar.json, the ABI in MANIFEST and the
+// generator's message in generator-error.txt. TestCensusPortOnly then runs
+// only the port build on that grammar.json and rows both-reject (the port
+// errors too; both messages are in the detail, port first) or port-accepts
+// (the port builds what the generator rejects; the detail is the
+// generator's message). The generator's message may instead be supplied
+// with TABLEBUILD_CENSUS_GENERATOR_ERROR.
 const (
-	censusGrammarsEnv = "TABLEBUILD_CENSUS_GRAMMARS"
-	censusOutEnv      = "TABLEBUILD_CENSUS_OUT"
+	censusGrammarsEnv       = "TABLEBUILD_CENSUS_GRAMMARS"
+	censusOutEnv            = "TABLEBUILD_CENSUS_OUT"
+	censusGeneratorErrorEnv = "TABLEBUILD_CENSUS_GENERATOR_ERROR"
+	// censusGeneratorErrorFile is the file tablebuild_reference.sh writes
+	// into a reference set whose main generator run failed.
+	censusGeneratorErrorFile = "generator-error.txt"
 )
 
 func isL4OrL5(section string) bool { return isL4(section) || isL5(section) }
@@ -107,6 +124,126 @@ func censusGrammarNames(root string) ([]string, error) {
 	return names, nil
 }
 
+// censusWriteRow appends one formatted row to out, or logs it when out is
+// empty.
+func censusWriteRow(t testing.TB, out, row string) {
+	t.Helper()
+	if out == "" {
+		t.Logf("%s", row)
+		return
+	}
+	f, err := os.OpenFile(out, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Logf("census row: %v", err)
+		return
+	}
+	fmt.Fprintln(f, row)
+	f.Close()
+}
+
+// censusPortBuild is newL5Build with its steps returning errors instead of
+// calling t.Fatalf, so a census row can carry the failure text (for example
+// a size-limit error from buildRawTables or finishTables) instead of an
+// empty detail. A panic from a build step is likewise turned into an error.
+func censusPortBuild(name string, grammarJSON []byte, abi int) (b *l5Build, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			b = nil
+			err = fmt.Errorf("panic: %v", r)
+		}
+	}()
+	start := time.Now()
+	g, err := Prepare(grammarJSON)
+	if err != nil {
+		return nil, fmt.Errorf("prepare: %v", err)
+	}
+	info, err := GetVariableInfo(g.Syntax, g.Lex, g.DefaultAliases)
+	if err != nil {
+		return nil, fmt.Errorf("variable info: %v", err)
+	}
+	raw, err := buildRawTables(g, info, ascendingVariables)
+	if err != nil {
+		return nil, fmt.Errorf("build: %v", err)
+	}
+	search := time.Since(start)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	passStart := time.Now()
+	tables, err := finishTables(g, raw, OptMergeStates)
+	if err != nil {
+		return nil, fmt.Errorf("tables: %v", err)
+	}
+	layout, err := RenderTables(tables, g, GetSupertypeSymbolMap(g.Syntax, g.DefaultAliases, info), abi)
+	if err != nil {
+		return nil, fmt.Errorf("render: %v", err)
+	}
+	lang, err := layout.Language(name)
+	if err != nil {
+		return nil, fmt.Errorf("language: %v", err)
+	}
+	passes := time.Since(passStart)
+	runtime.ReadMemStats(&after)
+	return &l5Build{tables: tables, layout: layout, lang: lang, search: search, passes: passes, allocated: after.TotalAlloc - before.TotalAlloc}, nil
+}
+
+// censusLayerReference is layerReference with its steps returning errors
+// instead of calling t.Fatal, for the same reason as censusPortBuild.
+func censusLayerReference(t *testing.T, root, name string, grammarJSON []byte, file, tables string) ([]string, error) {
+	t.Helper()
+	dir := filepath.Join(root, name)
+	refJSON, err := os.ReadFile(filepath.Join(dir, "src", "grammar.json"))
+	if err != nil {
+		return nil, err
+	}
+	if string(refJSON) != string(grammarJSON) {
+		return nil, fmt.Errorf("grammar.json differs from %s", filepath.Join(dir, "src", "grammar.json"))
+	}
+	out := filepath.Join(t.TempDir(), "records.txt")
+	args := []string{"-input", filepath.Join(dir, file), "-name", name, "-tablebuild-records", out, "-tablebuild-tables", tables}
+	var cmd *exec.Cmd
+	if bin := os.Getenv(l2TS2GoEnv); bin != "" {
+		cmd = exec.Command(bin, args...)
+	} else {
+		cmd = exec.Command("go", append([]string{"run", "./cmd/ts2go"}, args...)...)
+		cmd.Dir = filepath.Join("..", "..")
+	}
+	if b, err := cmd.CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("ts2go: %v\n%s", err, b)
+	}
+	b, err := os.ReadFile(out)
+	if err != nil {
+		return nil, err
+	}
+	return strings.Split(strings.TrimSuffix(string(b), "\n"), "\n"), nil
+}
+
+// censusGeneratorError returns the pinned generator's rejection message for
+// a grammar: its generator-error.txt, or TABLEBUILD_CENSUS_GENERATOR_ERROR
+// when that file is absent or empty.
+func censusGeneratorError(root, name string) string {
+	if b, err := os.ReadFile(filepath.Join(root, name, censusGeneratorErrorFile)); err == nil {
+		if msg := strings.TrimSpace(string(b)); msg != "" {
+			return msg
+		}
+	}
+	return strings.TrimSpace(os.Getenv(censusGeneratorErrorEnv))
+}
+
+// censusPortOnlyResult classifies a port-only run against a generator
+// rejection: both-reject carries the port's message first, then the
+// generator's; port-accepts carries only the generator's.
+func censusPortOnlyResult(generatorError string, portErr error) (string, string) {
+	generatorError = strings.TrimSpace(generatorError)
+	if portErr != nil {
+		detail := strings.TrimSpace(censusFirstLine(portErr.Error()))
+		if generatorError != "" {
+			detail += " | " + generatorError
+		}
+		return "both-reject", detail
+	}
+	return "port-accepts", generatorError
+}
+
 func TestCensus(t *testing.T) {
 	root := os.Getenv(l2RefEnv)
 	if root == "" {
@@ -138,18 +275,7 @@ func TestCensus(t *testing.T) {
 				if result == "" {
 					result = "build-error"
 				}
-				row := censusRow(name, result, portCount, refCount, detail)
-				if out == "" {
-					t.Logf("%s", row)
-					return
-				}
-				f, err := os.OpenFile(out, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-				if err != nil {
-					t.Logf("census %s: %v", name, err)
-					return
-				}
-				fmt.Fprintln(f, row)
-				f.Close()
+				censusWriteRow(t, out, censusRow(name, result, portCount, refCount, detail))
 			}()
 
 			grammarJSON, err := os.ReadFile(filepath.Join(root, name, "src", "grammar.json"))
@@ -168,29 +294,21 @@ func TestCensus(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			b := newL5Build(t, name, grammarJSON, abi)
+			b, err := censusPortBuild(name, grammarJSON, abi)
+			if err != nil {
+				detail = censusFirstLine(err.Error())
+				t.Fatalf("%v", err)
+			}
 			symbolMap := make([]int, len(b.layout.SymbolMap))
 			for i, s := range b.layout.SymbolMap {
 				symbolMap[i] = int(s)
 			}
 			// parser.c steps at the end of input through "if (eof)" and also
 			// through an ADVANCE_MAP entry for 0; cmd/ts2go reads both into
-			// LexState.EOF. LanguageExactEOF writes the same, so the census
-			// compares it. plainGaps counts the lex states where the plain
-			// Language (BuildLanguage) leaves EOF unset or different.
-			exact, err := b.layout.LanguageExactEOF(name)
-			if err != nil {
-				detail = censusFirstLine(err.Error())
-				t.Fatalf("exact EOF language: %v", err)
-			}
-			plainGaps := 0
-			for i := range exact.LexStates {
-				if i >= len(b.lang.LexStates) || b.lang.LexStates[i].EOF != exact.LexStates[i].EOF {
-					plainGaps++
-				}
-			}
-			exact.LexModes = b.lang.LexModes
-			lines, err := ref.LanguageRecords(exact, ref.Extra{SymbolMap: symbolMap, MaxAliasSequenceLength: -1}, "L4")
+			// LexState.EOF. Language now writes the same exact EOF step, so
+			// the census compares b.lang directly. The row detail keeps
+			// plain-eof-gaps=0 for format compatibility.
+			lines, err := ref.LanguageRecords(b.lang, ref.Extra{SymbolMap: symbolMap, MaxAliasSequenceLength: -1}, "L4")
 			if err != nil {
 				detail = censusFirstLine(err.Error())
 				t.Fatalf("records: %v", err)
@@ -198,13 +316,18 @@ func TestCensus(t *testing.T) {
 			port := ref.Without(lines, func(s string) bool { return !isL4OrL5(s) })
 			portCount = len(port)
 
-			refLines := ref.Without(layerReference(t, root, name, grammarJSON, "parser.c", "L4"), func(s string) bool { return !isL4OrL5(s) })
+			allRefLines, err := censusLayerReference(t, root, name, grammarJSON, "parser.c", "L4")
+			if err != nil {
+				detail = censusFirstLine(err.Error())
+				t.Fatalf("%v", err)
+			}
+			refLines := ref.Without(allRefLines, func(s string) bool { return !isL4OrL5(s) })
 			refCount = len(refLines)
 
 			d := ref.Compare(port, refLines)
 			if d != nil {
 				result = "differs"
-				detail = fmt.Sprintf("differing records %d | plain-eof-gaps=%d | %s | %d | %d | %s | %s", censusDifferingRecords(port, refLines), plainGaps, d.Section, d.Index, d.Field, d.PortField, d.RefField)
+				detail = fmt.Sprintf("differing records %d | plain-eof-gaps=%d | %s | %d | %d | %s | %s", censusDifferingRecords(port, refLines), 0, d.Section, d.Index, d.Field, d.PortField, d.RefField)
 				return
 			}
 
@@ -215,7 +338,67 @@ func TestCensus(t *testing.T) {
 				return
 			}
 			result = "equal"
-			detail = fmt.Sprintf("plain-eof-gaps=%d", plainGaps)
+			detail = "plain-eof-gaps=0"
+		})
+	}
+}
+
+// TestCensusPortOnly runs only the port build (the censusPortBuild path,
+// as newL5Build) on the pinned grammar.json of each named grammar and rows
+// both-reject or port-accepts against the generator's recorded rejection
+// (generator-error.txt, see censusGeneratorError). It is the census driver's
+// fallback for a grammar the pinned generator itself rejects; it needs no
+// parser.c. Missing grammar.json, MANIFEST or ABI lines stay build-error
+// rows, as in TestCensus.
+func TestCensusPortOnly(t *testing.T) {
+	root := os.Getenv(l2RefEnv)
+	if root == "" {
+		t.Skip("TABLEBUILD_REF is not set: no reference set to census against")
+	}
+	names, err := censusGrammarNames(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(names) == 0 {
+		t.Fatalf("no grammars to census: TABLEBUILD_CENSUS_GRAMMARS is empty and no subfolder of %s holds src/grammar.json", root)
+	}
+	out := os.Getenv(censusOutEnv)
+	for _, name := range names {
+		t.Run(name, func(t *testing.T) {
+			result := "build-error"
+			detail := ""
+			defer func() {
+				if r := recover(); r != nil {
+					t.Logf("census %s: panic: %v", name, r)
+					detail = censusFirstLine(fmt.Sprint(r))
+					if result == "" {
+						result = "build-error"
+					}
+				}
+				if result == "" {
+					result = "build-error"
+				}
+				censusWriteRow(t, out, censusRow(name, result, 0, 0, detail))
+			}()
+
+			grammarJSON, err := os.ReadFile(filepath.Join(root, name, "src", "grammar.json"))
+			if err != nil {
+				detail = censusFirstLine(err.Error())
+				t.Fatal(err)
+			}
+			manifest, err := os.ReadFile(filepath.Join(root, name, "MANIFEST"))
+			if err != nil {
+				detail = censusFirstLine(err.Error())
+				t.Fatal(err)
+			}
+			abi, err := censusABI(manifest)
+			if err != nil {
+				detail = censusFirstLine(err.Error())
+				t.Fatal(err)
+			}
+
+			_, portErr := censusPortBuild(name, grammarJSON, abi)
+			result, detail = censusPortOnlyResult(censusGeneratorError(root, name), portErr)
 		})
 	}
 }
@@ -282,5 +465,78 @@ func TestCensusRowFormat(t *testing.T) {
 	}
 	if strings.ContainsAny(fields[4], "\t\n\r") {
 		t.Errorf("long detail: still holds a tab or newline: %q", fields[4][:20])
+	}
+}
+
+func TestCensusPortOnlyResult_BothRejectPortFirst(t *testing.T) {
+	result, detail := censusPortOnlyResult("generator boom", errors.New("prepare: bad grammar"))
+	if result != "both-reject" {
+		t.Errorf("result: got %q, want both-reject", result)
+	}
+	if want := "prepare: bad grammar | generator boom"; detail != want {
+		t.Errorf("detail: got %q, want %q", detail, want)
+	}
+	result, detail = censusPortOnlyResult("", errors.New("build: too large"))
+	if result != "both-reject" || detail != "build: too large" {
+		t.Errorf("no generator message: got %q %q, want both-reject %q", result, detail, "build: too large")
+	}
+}
+
+func TestCensusPortOnlyResult_PortAcceptsUsesGeneratorMessage(t *testing.T) {
+	result, detail := censusPortOnlyResult("generator boom\nsecond line", nil)
+	if result != "port-accepts" {
+		t.Errorf("result: got %q, want port-accepts", result)
+	}
+	if detail == "" || !strings.HasPrefix(detail, "generator boom") {
+		t.Errorf("detail: got %q, want the generator message", detail)
+	}
+}
+
+func TestCensusPortBuild_InvalidGrammarReturnsError(t *testing.T) {
+	b, err := censusPortBuild("bad", []byte("{"), 14)
+	if err == nil {
+		t.Fatalf("censusPortBuild on invalid grammar.json: got build %v, want an error", b)
+	}
+	if !strings.HasPrefix(err.Error(), "prepare:") {
+		t.Errorf("error: got %q, want a prepare: failure (the text a build-error row carries)", err)
+	}
+	if b != nil {
+		t.Errorf("build: got %v, want nil on error", b)
+	}
+}
+
+func TestCensusLayerReference_MissingParserReturnsError(t *testing.T) {
+	root := t.TempDir()
+	srcDir := filepath.Join(root, "badgrammar", "src")
+	if err := os.MkdirAll(srcDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	grammarJSON := []byte("{}")
+	if err := os.WriteFile(filepath.Join(srcDir, "grammar.json"), grammarJSON, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// A nonexistent ts2go fails at exec instead of doing any real work.
+	t.Setenv(l2TS2GoEnv, filepath.Join(t.TempDir(), "no-ts2go"))
+	lines, err := censusLayerReference(t, root, "badgrammar", grammarJSON, "parser.c", "L4")
+	if err == nil {
+		t.Fatalf("censusLayerReference without parser.c: got %d lines, want an error", len(lines))
+	}
+	if !strings.Contains(err.Error(), "ts2go:") {
+		t.Errorf("error: got %q, want the ts2go failure text a build-error row carries", err)
+	}
+}
+
+func TestCensusABI_AbiPinnedLine(t *testing.T) {
+	// --min-abi rewrites the ABI a grammar is generated and built at; the
+	// abi-pinned line only records the pinned parser.c's own ABI.
+	abi, err := censusABI([]byte("grammar sql\nabi 14\nabi-pinned 13\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if abi != 14 {
+		t.Errorf("abi: got %d, want 14", abi)
+	}
+	if _, err := censusABI([]byte("abi-pinned 13\n")); err == nil {
+		t.Errorf("abi-pinned alone: got no error, want a missing abi line")
 	}
 }
