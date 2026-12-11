@@ -16,7 +16,9 @@ type Result struct {
 	EndByte uint32
 
 	// Captures maps user-facing metavariable names (e.g., "NAME", "PARAMS")
-	// to the captured node information.
+	// to the captured node information. If a metavariable occurs more than
+	// once in a pattern, only the last occurrence's capture is kept, while
+	// the overall match span covers all occurrences.
 	Captures map[string]Capture
 }
 

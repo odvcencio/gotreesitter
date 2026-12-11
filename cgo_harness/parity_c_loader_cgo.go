@@ -174,6 +174,48 @@ var parityCRefState = struct {
 	err      error
 }{}
 
+// parityRemoveCRefRoot removes the parity C temp root created by
+// COracleLanguage. The loaded .so files must stay until the process ends,
+// so this runs from TestMain after m.Run() finishes.
+func parityRemoveCRefRoot() {
+	parityCRefState.mu.Lock()
+	rootDir := parityCRefState.rootDir
+	parityCRefState.rootDir = ""
+	parityCRefState.mu.Unlock()
+	parityRemoveCRefRootPath(rootDir)
+}
+
+// parityRemoveCRefRootPath removes rootDir only when it is under
+// os.TempDir(). It reports whether the removal happened; a missing
+// folder under os.TempDir() counts as removed.
+func parityRemoveCRefRootPath(rootDir string) bool {
+	if rootDir == "" {
+		return false
+	}
+	tempDir, err := filepath.Abs(os.TempDir())
+	if err != nil {
+		return false
+	}
+	root, err := filepath.Abs(rootDir)
+	if err != nil {
+		return false
+	}
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		root = resolved
+	}
+	if resolved, err := filepath.EvalSymlinks(tempDir); err == nil {
+		tempDir = resolved
+	}
+	rel, err := filepath.Rel(tempDir, root)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return false
+	}
+	if err := os.RemoveAll(root); err != nil {
+		return false
+	}
+	return true
+}
+
 // COracleLanguage loads a C reference language compiled from the pinned
 // grammars/languages.lock commit. An optional extra lock can add opt-in
 // grammars without changing the default grammar lock. It is the single

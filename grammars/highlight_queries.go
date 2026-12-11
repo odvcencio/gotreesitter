@@ -12,10 +12,11 @@ import (
 // pinned grammar repository. That file is empty or a stub for some grammars and
 // misses the parent layers (html_tags) that editors resolve at run time. A file
 // here wins over the generated text, so a ts2go run does not undo it. Every
-// file opens with a header comment: one "; Source:" line per upstream file
+// file that inherits starts with the `; inherits:` line, and the
+// `; Source:` and `; Change:` header follows it; every other file starts
+// with the header. The header is one "; Source:" line per upstream file
 // (repository, path, commit, license) and a "; Change:" line that says what
-// differs from upstream, or "none". An `; inherits:` line, when a file has
-// one, must come first, before the `; Source:` header: it is read only on
+// differs from upstream, or "none". An `; inherits:` line is read only on
 // the first non-blank line. Record each file in
 // licenses/highlight_queries.json too. `go run ./cmd/gen_license_notices -check`
 // fails when a header and that audit disagree, and THIRD_PARTY_NOTICES takes its
