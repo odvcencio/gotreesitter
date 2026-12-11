@@ -981,6 +981,38 @@ func medianSorted(values []float64) float64 {
 	return median
 }
 
+// benchmarkSampleCounts returns the total ns/op sample counts for the Go
+// (gotreesitter) and C (tree-sitter-c) backends for one language.
+func benchmarkSampleCounts(byKey map[key]benchmarkSummary, language string) (goSamples, cSamples int) {
+	for _, suite := range []string{"Full", "IncrementalSingleByteEdit", "IncrementalNoEdit"} {
+		if summary, ok := byKey[key{suite: suite, language: language, backend: "gotreesitter"}]; ok {
+			if metric, ok := summary.Metrics["ns/op"]; ok {
+				goSamples += metric.Samples
+			}
+		}
+		if summary, ok := byKey[key{suite: suite, language: language, backend: "tree-sitter-c"}]; ok {
+			if metric, ok := summary.Metrics["ns/op"]; ok {
+				cSamples += metric.Samples
+			}
+		}
+	}
+	return goSamples, cSamples
+}
+
+// suitesWithSamples lists the suites that have ns/op samples for one
+// language and backend.
+func suitesWithSamples(byKey map[key]benchmarkSummary, language, backend string) []string {
+	var suites []string
+	for _, suite := range []string{"Full", "IncrementalSingleByteEdit", "IncrementalNoEdit"} {
+		if summary, ok := byKey[key{suite: suite, language: language, backend: backend}]; ok {
+			if metric, ok := summary.Metrics["ns/op"]; ok && metric.Samples > 0 {
+				suites = append(suites, suite)
+			}
+		}
+	}
+	return suites
+}
+
 func buildLanguageReports(summaries []benchmarkSummary, resources []runResource, failures []failureSummary, attemptedLanguages []string) []languageReport {
 	byKey := make(map[key]benchmarkSummary, len(summaries))
 	languages := map[string]bool{}
@@ -1055,13 +1087,48 @@ func buildLanguageReports(summaries []benchmarkSummary, resources []runResource,
 			lr.QualityNotes = appendUnique(lr.QualityNotes, "container OOM-killed")
 		}
 		lr.Readiness, lr.Expectation = classifyReadiness(lr)
-		if attemptedLanguageSet[name] && lr.FullRatio <= 0 && lr.EditRatio <= 0 && lr.NoEditRatio <= 0 {
-			lr.Expectation = "Benchmark command selected this language but emitted no full, single-byte edit, or no-edit benchmark samples and no parity failure; treat this as a harness coverage gap until benchmark registration or filtering is fixed."
-			lr.Failure = "benchmark command selected language but emitted no BenchmarkParityRealCorpusParse samples or parity failure"
+		if attemptedLanguageSet[name] {
+			goSamples, cSamples := benchmarkSampleCounts(byKey, name)
+			switch {
+			case goSamples > 0 && cSamples == 0:
+				lr.Expectation = "Benchmark command selected this language but emitted gotreesitter benchmark samples and no tree-sitter-c benchmark samples (Go samples but no C samples); treat this as a harness coverage gap until benchmark registration or filtering is fixed."
+				lr.Failure = "benchmark command selected language but emitted gotreesitter BenchmarkParityRealCorpusParse samples and no tree-sitter-c samples (Go samples but no C samples)"
+			case cSamples > 0 && goSamples == 0:
+				lr.Expectation = "Benchmark command selected this language but emitted tree-sitter-c benchmark samples and no gotreesitter benchmark samples (C samples but no Go samples); treat this as a harness coverage gap until benchmark registration or filtering is fixed."
+				lr.Failure = "benchmark command selected language but emitted tree-sitter-c BenchmarkParityRealCorpusParse samples and no gotreesitter samples (C samples but no Go samples)"
+			case goSamples > 0 && cSamples > 0 && lr.FullRatio == 0 && lr.EditRatio == 0 && lr.NoEditRatio == 0:
+				goSuites := strings.Join(suitesWithSamples(byKey, name, "gotreesitter"), ", ")
+				cSuites := strings.Join(suitesWithSamples(byKey, name, "tree-sitter-c"), ", ")
+				lr.Expectation = "Benchmark command selected this language and emitted gotreesitter and tree-sitter-c benchmark samples, but no suite has both; treat this as a harness coverage gap until benchmark registration or filtering is fixed."
+				lr.Failure = fmt.Sprintf("no suite has both Go and C samples: Go has %s, C has %s", goSuites, cSuites)
+			case goSamples == 0 && cSamples == 0:
+				failure, hasFailure := firstFailureByLanguage[name]
+				switch {
+				case !hasFailure:
+					lr.Expectation = "Benchmark command selected this language but emitted no full, single-byte edit, or no-edit benchmark samples and no parity failure; treat this as a harness coverage gap until benchmark registration or filtering is fixed."
+					lr.Failure = "benchmark command selected language but emitted no BenchmarkParityRealCorpusParse samples or parity failure"
+				case failure.Kind == readinessParityBlocked:
+					lr.Expectation = "The selected language produced no benchmark samples because strict parity failed. See the failure detail and source."
+					lr.Failure = "benchmark command selected language but emitted no BenchmarkParityRealCorpusParse samples because strict parity failed"
+				}
+				// Any other recorded failure replaces the report below.
+			}
 		}
 		if failure, ok := firstFailureByLanguage[name]; ok && failureShouldOverrideLanguageReport(failure, lr) {
-			lr.Readiness, lr.Expectation = classifyFailure(failure)
-			lr.Failure = formatFailureSummary(failure)
+			var failureExpectation string
+			lr.Readiness, failureExpectation = classifyFailure(failure)
+			failureSummary := formatFailureSummary(failure)
+			if lr.Failure != "" {
+				// A coverage-gap message is already recorded; append the
+				// failure instead of overwriting it.
+				lr.Failure += "; " + failureSummary
+				if failureExpectation != "" && !strings.Contains(lr.Expectation, failureExpectation) {
+					lr.Expectation += " " + failureExpectation
+				}
+			} else {
+				lr.Expectation = failureExpectation
+				lr.Failure = failureSummary
+			}
 			lr.FailureSource = failure.Source
 		}
 		for _, suite := range []string{"Full", "IncrementalSingleByteEdit", "IncrementalNoEdit"} {

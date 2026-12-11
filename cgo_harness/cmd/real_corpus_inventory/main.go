@@ -824,6 +824,12 @@ func selectLanguageNames(statuses []languageStatus, selector string) ([]string, 
 		}
 	}
 
+	// Validate once before the loop so an unknown selector is an error
+	// even when there are no statuses to match against.
+	if _, err := match(languageStatus{}); err != nil {
+		return nil, err
+	}
+
 	out := make([]string, 0, len(statuses))
 	for _, status := range statuses {
 		ok, err := match(status)

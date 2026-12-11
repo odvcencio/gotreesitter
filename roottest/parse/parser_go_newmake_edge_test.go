@@ -2,6 +2,7 @@ package parse_test
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
 	"github.com/odvcencio/gotreesitter"
@@ -602,7 +603,7 @@ func TestParseGoNewMakeSoleArgumentIsTypeIdentifierIncrementalPlain(t *testing.T
 			name:       "unrelated-edit-far-from-call-still-retagged-on-rewalk",
 			before:     "package p\n\ntype dirInfo struct{}\n\nfunc f() {\n\tx := 0\n\td := new(dirInfo)\n\t_ = d\n\t_ = x\n}\n",
 			after:      "package p\n\ntype dirInfo struct{}\n\nfunc f() {\n\tx := 1\n\td := new(dirInfo)\n\t_ = d\n\t_ = x\n}\n",
-			editMarker: "x := 0",
+			editMarker: "x := ",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -610,19 +611,33 @@ func TestParseGoNewMakeSoleArgumentIsTypeIdentifierIncrementalPlain(t *testing.T
 			before := []byte(tc.before)
 			after := []byte(tc.after)
 
-			editAt := bytes.Index(before, []byte(tc.editMarker)) + len(tc.editMarker) - 1
-			if editAt < 0 {
+			idx := strings.Index(string(before), tc.editMarker)
+			if idx < 0 {
 				t.Fatalf("could not find edit marker %q in before source", tc.editMarker)
 			}
+			editAt := idx + len(tc.editMarker)
+			suffix := 0
+			for suffix < len(before)-editAt && suffix < len(after)-editAt && before[len(before)-1-suffix] == after[len(after)-1-suffix] {
+				suffix++
+			}
+			oldEndByte := len(before) - suffix
+			newEndByte := len(after) - suffix
+			if !bytes.Equal(before[:editAt], after[:editAt]) {
+				t.Fatalf("edit start %d does not match prefix of before/after sources", editAt)
+			}
+			if !bytes.Equal(before[oldEndByte:], after[newEndByte:]) {
+				t.Fatalf("edit tails differ after oldEnd=%d newEnd=%d", oldEndByte, newEndByte)
+			}
 			start := pointAtOffset(before, editAt)
-			end := pointAtOffset(before, editAt+1)
+			end := pointAtOffset(before, oldEndByte)
+			newEnd := pointAtOffset(after, newEndByte)
 			edit := gotreesitter.InputEdit{
 				StartByte:   uint32(editAt),
-				OldEndByte:  uint32(editAt + 1),
-				NewEndByte:  uint32(editAt + 1),
+				OldEndByte:  uint32(oldEndByte),
+				NewEndByte:  uint32(newEndByte),
 				StartPoint:  start,
 				OldEndPoint: end,
-				NewEndPoint: end,
+				NewEndPoint: newEnd,
 			}
 
 			oldTree, err := parser.Parse(before)

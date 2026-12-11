@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -131,16 +132,27 @@ func extractLanguage(root, lang string) (extractionSummary, error) {
 		return extractionSummary{}, fmt.Errorf("missing checkout %s", repo)
 	}
 	outDir := filepath.Join(repo, ".gts-extracted", lang)
-	if err := os.RemoveAll(outDir); err != nil {
+	parentDir := filepath.Dir(outDir)
+	if err := os.MkdirAll(parentDir, 0o755); err != nil {
 		return extractionSummary{}, err
 	}
-	if err := os.MkdirAll(outDir, 0o755); err != nil {
+	tmpDir, err := os.MkdirTemp(parentDir, ".extract-*")
+	if err != nil {
 		return extractionSummary{}, err
 	}
+	if err := os.Chmod(tmpDir, 0o755); err != nil {
+		os.RemoveAll(tmpDir)
+		return extractionSummary{}, err
+	}
+	succeeded := false
+	defer func() {
+		if !succeeded {
+			os.RemoveAll(tmpDir)
+		}
+	}()
 
 	var snippets []snippet
 	var sourceFiles int
-	var err error
 	recipe := lang
 	switch lang {
 	case "comment":
@@ -171,23 +183,31 @@ func extractLanguage(root, lang string) (extractionSummary, error) {
 		return snippets[i].sourceID < snippets[j].sourceID
 	})
 
+	commit, err := gitOutput(repo, "rev-parse", "HEAD")
+	if err != nil {
+		return extractionSummary{}, err
+	}
 	summary := extractionSummary{
 		Language:    lang,
 		Recipe:      recipe,
 		RepoPath:    repo,
 		OutputDir:   outDir,
 		SourceFiles: sourceFiles,
-		Commit:      gitOutput(repo, "rev-parse", "HEAD"),
+		Commit:      commit,
 	}
 	for i, snip := range snippets {
 		ext := extractedExtension(lang)
 		name := fmt.Sprintf("%05d-%s%s", i+1, shortHash(snip.content), ext)
-		outPath := filepath.Join(outDir, name)
+		finalPath := filepath.Join(outDir, name)
+		outPath := filepath.Join(tmpDir, name)
 		content := normalizeSnippetBytes(snip.content)
 		if err := os.WriteFile(outPath, content, 0o644); err != nil {
 			return extractionSummary{}, err
 		}
-		relOut, _ := filepath.Rel(repo, outPath)
+		relOut, err := filepath.Rel(repo, finalPath)
+		if err != nil {
+			return extractionSummary{}, err
+		}
 		sum := sha256.Sum256(content)
 		summary.ExtractedFiles++
 		summary.ExtractedBytes += int64(len(content))
@@ -198,10 +218,50 @@ func extractLanguage(root, lang string) (extractionSummary, error) {
 			Bytes:      len(content),
 		})
 	}
-	if err := writeExtractionManifest(outDir, summary); err != nil {
+	if err := writeExtractionManifest(tmpDir, summary); err != nil {
 		return extractionSummary{}, err
 	}
+	if err := publishDir(tmpDir, outDir); err != nil {
+		return extractionSummary{}, err
+	}
+	succeeded = true
 	return summary, nil
+}
+
+// renameDir is replaced in tests to simulate a failed publish.
+var renameDir = os.Rename
+
+// publishDir moves stagedDir to outDir. An existing outDir is first moved to
+// a sibling backup and restored if the final rename fails, so a failed
+// publish never loses the previous output.
+func publishDir(stagedDir, outDir string) error {
+	backup := ""
+	if _, err := os.Lstat(outDir); err == nil {
+		var suffix [8]byte
+		if _, err := rand.Read(suffix[:]); err != nil {
+			return err
+		}
+		backup = outDir + ".prev-" + hex.EncodeToString(suffix[:])
+		if err := renameDir(outDir, backup); err != nil {
+			return err
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if err := renameDir(stagedDir, outDir); err != nil {
+		if backup != "" {
+			if rerr := renameDir(backup, outDir); rerr != nil {
+				return fmt.Errorf("publish %s: %w (restore from %s failed: %v)", outDir, err, backup, rerr)
+			}
+		}
+		return err
+	}
+	if backup != "" {
+		if err := os.RemoveAll(backup); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func extractedExtension(lang string) string {
@@ -490,7 +550,11 @@ func stripMarkdownBlockPrefix(line string) string {
 }
 
 func extractGitCommitCorpus(repo string) (int, []snippet, error) {
-	if gitOutput(repo, "rev-parse", "--is-shallow-repository") == "true" {
+	isShallow, err := gitOutput(repo, "rev-parse", "--is-shallow-repository")
+	if err != nil {
+		return 0, nil, err
+	}
+	if isShallow == "true" {
 		cmd := exec.Command("git", "-C", repo, "fetch", "--unshallow", "--filter=blob:none", "origin")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			return 0, nil, fmt.Errorf("fetch git history: %w: %s", err, strings.TrimSpace(string(out)))
@@ -691,13 +755,13 @@ func walkFiles(root string, exts []string) ([]string, error) {
 	return out, err
 }
 
-func gitOutput(repo string, args ...string) string {
+func gitOutput(repo string, args ...string) (string, error) {
 	cmdArgs := append([]string{"-C", repo}, args...)
 	out, err := exec.Command("git", cmdArgs...).Output()
 	if err != nil {
-		return ""
+		return "", fmt.Errorf("git %s in %s: %w", strings.Join(args, " "), repo, err)
 	}
-	return strings.TrimSpace(string(out))
+	return strings.TrimSpace(string(out)), nil
 }
 
 func fatalf(format string, args ...interface{}) {
