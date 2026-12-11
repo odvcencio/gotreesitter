@@ -25,7 +25,7 @@ const (
 	// Regenerated 2026-12-08 with cmd/grammargen from the owned Go grammar
 	// (pinned upstream + method_declaration type_parameters overlay) through
 	// internal/tablebuild (see grammargen/README.md and docs/grammar-ownership.md).
-	GoGrammarBlobSHA256 = "068e7201ac513da196008ef8c5e771d71ea791f75198dcdbbf4b284d771c09fd"
+	GoGrammarBlobSHA256 = "ffe71aaa80615ccd1ba892fe3226907568b3c01a111299072e99d39bd8f680bb"
 )
 
 var goFixtureRequiredNodeKinds = [...]string{
