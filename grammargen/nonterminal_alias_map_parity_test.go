@@ -658,8 +658,52 @@ func TestCueNonTerminalAliasMapParity(t *testing.T) {
 	nonTerminalAliasMapParityCheck(t, "cue", path, 60*time.Second)
 }
 
+// nonTerminalAliasMapBothSides generates both sides of a parity comparison
+// (shipped ts2go blob vs grammargen-derived Language) and returns the
+// name-keyed maps and their diff, without requiring the maps to be equal or
+// either side to be non-empty. Pinned-divergence tests use it to assert the
+// exact divergence that remains instead of skipping.
+func nonTerminalAliasMapBothSides(t *testing.T, lang string, jsonPath string, genTimeout time.Duration) (map[string]nonTerminalAliasMapRow, map[string]nonTerminalAliasMapRow, []string) {
+	t.Helper()
+
+	refLang := loadShippedBlob(t, lang)
+	refEntries := nonTerminalAliasMapByName(refLang)
+	if len(refEntries) == 0 {
+		t.Fatalf("shipped %s blob unexpectedly has an empty NonTerminalAliasMap; nothing to compare against (has %s.bin regressed?)", lang, lang)
+	}
+
+	source, err := os.ReadFile(jsonPath)
+	if err != nil {
+		t.Skipf("%s grammar.json not available: %v", lang, err)
+	}
+	gram, err := ImportGrammarJSON(source)
+	if err != nil {
+		t.Fatalf("import %s grammar.json: %v", lang, err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), genTimeout)
+	defer cancel()
+	genLang, err := GenerateLanguageWithContext(ctx, gram)
+	if err != nil {
+		t.Fatalf("generate %s language via grammargen: %v", lang, err)
+	}
+	genEntries := nonTerminalAliasMapByName(genLang)
+	return refEntries, genEntries, diffNonTerminalAliasMapEntries(refEntries, genEntries)
+}
+
 func TestDhallNonTerminalAliasMapParity(t *testing.T) {
-	t.Skip("known divergence: grammargen promotes the aliased wrapper and emits no alias map")
+	path := aliasMapGrammarJSONPathForTest(t, "dhall", "dhall", "src")
+	refEntries, genEntries, diffs := nonTerminalAliasMapBothSides(t, "dhall", path, 150*time.Second)
+	if len(genEntries) != 0 {
+		t.Fatalf("pinned Dhall divergence changed: grammargen now emits %d alias row(s), want 0 (it promotes the aliased wrapper and emits no alias map); diffs:\n%s\nUpdate this pin, or convert to an equality test if parity is reached.", len(genEntries), strings.Join(diffs, "\n"))
+	}
+	wantDiffs := []string{
+		`MISSING in grammargen: "record_literal_entry_repeat1" -> [record_literal_entry_repeat1(anon,hidden) selector(named,visible)] (ts2go has this row, grammargen has none)`,
+		`MISSING in grammargen: "with_expression_repeat1" -> [with_expression_repeat1(anon,hidden) selector(named,visible)] (ts2go has this row, grammargen has none)`,
+	}
+	if !reflect.DeepEqual(diffs, wantDiffs) {
+		t.Fatalf("pinned Dhall divergence changed (shipped rows=%d):\ngot:\n%s\nwant:\n%s\nUpdate this pin, or convert to an equality test if parity is reached.", len(refEntries), strings.Join(diffs, "\n"), strings.Join(wantDiffs, "\n"))
+	}
 }
 
 func TestGitcommitNonTerminalAliasMapParity(t *testing.T) {
@@ -722,11 +766,25 @@ func TestRNonTerminalAliasMapParity(t *testing.T) {
 }
 
 func TestTSXNonTerminalAliasMapParity(t *testing.T) {
-	t.Skip("known divergence: grammargen emits one extra property_identifier alias row")
+	path := aliasMapGrammarJSONPathForTest(t, "tsx", "typescript", "tsx/src")
+	_, _, diffs := nonTerminalAliasMapBothSides(t, "tsx", path, 150*time.Second)
+	wantDiffs := []string{
+		`EXTRA in grammargen: "property_identifier" -> [property_identifier(named,visible) identifier(named,visible) statement_identifier(named,visible) shorthand_property_identifier(named,visible) shorthand_property_identifier_pattern(named,visible)] (grammargen has this row, ts2go has none)`,
+	}
+	if !reflect.DeepEqual(diffs, wantDiffs) {
+		t.Fatalf("pinned TSX divergence changed:\ngot:\n%s\nwant exactly one extra property_identifier alias row in grammargen:\n%s\nUpdate this pin, or convert to an equality test if parity is reached.", strings.Join(diffs, "\n"), strings.Join(wantDiffs, "\n"))
+	}
 }
 
 func TestTypeScriptNonTerminalAliasMapParity(t *testing.T) {
-	t.Skip("known divergence: grammargen emits one extra property_identifier alias row")
+	path := aliasMapGrammarJSONPathForTest(t, "typescript", "typescript", "typescript/src")
+	_, _, diffs := nonTerminalAliasMapBothSides(t, "typescript", path, 150*time.Second)
+	wantDiffs := []string{
+		`EXTRA in grammargen: "property_identifier" -> [property_identifier(named,visible) identifier(named,visible) statement_identifier(named,visible) shorthand_property_identifier(named,visible) shorthand_property_identifier_pattern(named,visible)] (grammargen has this row, ts2go has none)`,
+	}
+	if !reflect.DeepEqual(diffs, wantDiffs) {
+		t.Fatalf("pinned TypeScript divergence changed:\ngot:\n%s\nwant exactly one extra property_identifier alias row in grammargen:\n%s\nUpdate this pin, or convert to an equality test if parity is reached.", strings.Join(diffs, "\n"), strings.Join(wantDiffs, "\n"))
+	}
 }
 
 // TestNonTerminalAliasMapSyntheticSelfAndAlias is a fast, offline (no

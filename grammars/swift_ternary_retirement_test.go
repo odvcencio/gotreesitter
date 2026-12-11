@@ -68,7 +68,6 @@ func TestSwiftTernaryRetirementRoutes(t *testing.T) {
 			if got := requireSwiftTernaryRetirementTree(t, "incremental", incremental, language, source); got != wantDigest {
 				t.Fatalf("incremental digest = %s, want raw %s", got, wantDigest)
 			}
-			requireSwiftTernaryRetiredCensus(t, "incremental", incremental, true)
 		})
 	}
 }
@@ -136,21 +135,6 @@ func requireSwiftTernaryRetirementTree(
 		t.Fatal(err)
 	}
 	return inspection.SHA256
-}
-
-func requireSwiftTernaryRetiredCensus(
-	t *testing.T,
-	route string,
-	tree *gotreesitter.Tree,
-	required bool,
-) {
-	t.Helper()
-	_, _, _ = route, tree, required
-}
-
-func requireSwiftTernaryConditionsRewrite(t *testing.T, tree *gotreesitter.Tree) {
-	t.Helper()
-	_ = tree
 }
 
 func swiftTernaryIncrementalBase(source []byte) ([]byte, gotreesitter.InputEdit) {

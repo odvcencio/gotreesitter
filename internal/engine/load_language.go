@@ -99,7 +99,7 @@ func LoadLanguage(data []byte) (*Language, error) {
 // blob's decompressed size (Swift, ~16.1 MiB as of v0.43.1, after
 // grammargen's lex-state minimization brought its LexStates table down from
 // 63,150 to 2,067 entries — see grammars/language_memory_ceiling_test.go for
-// the retained-heap figure and grammars/dfa_minimize.go for the fix). That
+// the retained-heap figure and grammargen/dfa_minimize.go for the fix). That
 // leaves headroom for grammar growth while still catching a bogus or
 // adversarial stream long before it could exhaust available memory.
 //

@@ -425,7 +425,7 @@ jobs:
             package_filter: '/grammargen/'
             test_filter: ''
           - name: support
-            package_filter: '/grep$|/taproot($|/)|/internal/(luapattern|benchfixtures|benchorder|grammarpatch|declarationfacts|syntaxfacts|lexrun|lexexact|lexexact/recordscheck|diag)$|/corpuscheck$|/roottest/bench$'
+            package_filter: '/grep$|/taproot($|/)|/internal/(luapattern|benchfixtures|benchorder|grammarpatch|declarationfacts|syntaxfacts|lexrun|lexexact|lexexact/recordscheck|diag|highlightquery)$|/corpuscheck$|/roottest/bench$'
             test_filter: ''
           - name: lexbuild
             package_filter: '/internal/lexbuild$'
@@ -437,7 +437,7 @@ jobs:
             package_filter: '/grammars/(grammar_blobs|internal/[^/]+|lean|python|swift)$'
             test_filter: ''
           - name: query
-            package_filter: '/roottest/query$|/internal/query$'
+            package_filter: '/roottest/query$|/internal/(query|querylangtest)$'
             test_filter: ''
           - name: highlight
             package_filter: '/roottest/highlight$'

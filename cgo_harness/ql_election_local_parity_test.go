@@ -20,11 +20,8 @@ import (
 // className (building typeExpr), both live GLR alternatives of
 // signatureExpr's choice(typeExpr, moduleExpr, predicateExpr) with no
 // grammar-authored dynamic precedence on either production. The locked C
-// oracle always keeps the className/typeExpr reading; the declared-conflict
-// election policy (grammars/runtime_profiles.go "ql",
-// ConflictPolicyDeclaredReduceReduceHighestSymbol in conflict_policy.go)
-// folds the row to that same reading before the GLR engine ever forks, so
-// the raw (pre-result-compatibility) production tree already matches C
+// oracle always keeps the className/typeExpr reading; the row resolves to
+// that same reading, so the raw production tree already matches C
 // natively.
 func TestQLSignatureExprElectionRawCOracleParity(t *testing.T) {
 	goLang := grammars.QlLanguage()
