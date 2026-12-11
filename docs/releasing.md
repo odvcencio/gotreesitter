@@ -72,9 +72,13 @@ Use the candidate and the previous release tag to prepare the documentation.
 6. For an urgent patch, also supply the incident and explain why waiting is
    worse. Do not use this route for ordinary maintenance.
 7. Review the verification evidence. Approve the protected `release`
-   environment only when Arbiter selects `Allow`.
+   environment only when Arbiter selects `Allow` and, while the tag-rule
+   gap below remains, only with a per-version owner authorization for this
+   exact version (see "Tag-creation rule gap").
 8. Let the workflow repeat the mutable checks. Arbiter reevaluates the
    resulting facts before the workflow creates the tag and GitHub release.
+   That authorization covers this version only; it grants no authority for
+   another version.
 9. Verify that the module proxy can fetch the new version.
 10. Checkpoint the version, commit hash, gate results, and any intentionally
    deferred work in Hyphae. Close campaign issues only when the release
