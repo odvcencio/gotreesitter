@@ -30,6 +30,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
@@ -37,6 +38,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	g "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/cgo_harness/internal/corecords"
@@ -2166,7 +2168,7 @@ func TestGraduationRSSChild(t *testing.T) {
 		t.Fatalf("item 9 arm=%q work=%q invalid workload", arm, work)
 	}
 	if arm == "default" {
-		const msg = "legacy parser engine removed; cannot compare internal/ccore against itself — compare peak RSS against a pinned legacy baseline release"
+		const msg = "item 9 arm=default is run by scripts/graduation_gate.sh with the pinned legacy baseline binary (gotreesitter v0.59.0, cgo_harness/legacybaseline); this child measures only arm=route"
 		fmt.Printf("GRADRSS arm=%s work=%s status=na source=%q bytes=0 reason=%q\n", arm, work, "", msg)
 		t.Fatalf("item 9 arm=%s work=%s: %s", arm, work, msg)
 	}
@@ -2246,6 +2248,13 @@ func TestGraduationRSSChild(t *testing.T) {
 			if err := gradWriteRSSEdits(editsFile, src, prepared); err != nil {
 				t.Fatalf("item 9 prepared edits: %v", err)
 			}
+			// The legacy baseline arm (run by the script) measures the same
+			// source and edits; export the source it was prepared from.
+			if sourceFile := os.Getenv("GRAD_RSS_SOURCE_FILE"); sourceFile != "" {
+				if err := os.WriteFile(sourceFile, src, 0o644); err != nil {
+					t.Fatalf("item 9 source file: %v", err)
+				}
+			}
 			fmt.Printf("GRADRSSPREP status=pass source=%q bytes=%d edits=%d\n", sourceName, len(src), len(prepared))
 			return
 		}
@@ -2305,15 +2314,280 @@ func TestGraduationRSSChild(t *testing.T) {
 	fmt.Printf("GRADRSS arm=%s work=%s status=pass source=%q maxrss_kb=%d setup_rss_kb=%d bytes=%d core_fresh_served=%d core_incremental_served=%d\n", arm, work, sourceName, peakRSS, setupRSS, sourceBytes, servedDelta, incrDelta)
 }
 
-// Item 10 compared internal/ccore median time against the legacy Go parser
-// engine. Since the legacy parser engine has been removed, fail closed rather
-// than comparing internal/ccore against itself; use a pinned legacy baseline
-// release or the D13 C benchmark suite for timing gates.
+// Item 10: 20 rounds per size; the route side is timed here and the legacy
+// side by the pinned baseline binary (gotreesitter v0.59.0,
+// cgo_harness/legacybaseline, path in GRAD_LEGACY_BASELINE_BIN) on the same
+// source and sites, in its own process. A cell passes when the route's
+// median is at or below the baseline's median.
+type gradTypedSite struct {
+	label string
+	text  []byte
+	edit  g.InputEdit
+}
+
+func gradMedian(v []float64) float64 {
+	s := append([]float64(nil), v...)
+	sort.Float64s(s)
+	return s[len(s)/2]
+}
+func gradRange(v []float64) (float64, float64) {
+	s := append([]float64(nil), v...)
+	sort.Float64s(s)
+	return s[0], s[len(s)-1]
+}
+
+// gradTimeCell resolves one comparison cell. GRAD_NEGATIVE=10 corrupts the
+// expectation by making the baseline instant (0 ms), faster than any route
+// median, so the cell must fail however fast the route is.
+func gradTimeCell(routeMedian, baselineMedian float64, negative bool) (effectiveBaseline float64, pass bool) {
+	effectiveBaseline = baselineMedian
+	if negative {
+		effectiveBaseline = 0
+	}
+	return effectiveBaseline, routeMedian <= effectiveBaseline
+}
+
+type gradBaselineTiming struct {
+	ms        float64
+	editMS    float64
+	reparseMS float64
+}
+
+// gradParseBaselineTimes parses GRADTIME lines printed by the legacy
+// baseline binary (key=value fields) into per-label timings in print order.
+func gradParseBaselineTimes(out string) map[string][]gradBaselineTiming {
+	times := map[string][]gradBaselineTiming{}
+	for _, line := range strings.Split(out, "\n") {
+		if !strings.HasPrefix(line, "GRADTIME ") {
+			continue
+		}
+		fields := map[string]string{}
+		for _, f := range strings.Fields(line) {
+			if k, v, ok := strings.Cut(f, "="); ok {
+				fields[k] = v
+			}
+		}
+		label := fields["label"]
+		ms, err := strconv.ParseFloat(fields["ms"], 64)
+		if label == "" || err != nil {
+			continue
+		}
+		timing := gradBaselineTiming{ms: ms}
+		if v, err := strconv.ParseFloat(fields["edit_ms"], 64); err == nil {
+			timing.editMS = v
+		}
+		if v, err := strconv.ParseFloat(fields["reparse_ms"], 64); err == nil {
+			timing.reparseMS = v
+		}
+		times[label] = append(times[label], timing)
+	}
+	return times
+}
+
+type gradBaselineSite struct {
+	Label string
+	Text  []byte
+	Edit  g.InputEdit
+}
+
+// gradLegacyBaselineTimes writes src and sites to a temporary folder and
+// runs the baseline binary's time mode on them for one size.
+func gradLegacyBaselineTimes(bin string, lang string, size int, src []byte, sites []gradTypedSite, rounds int) (map[string][]gradBaselineTiming, error) {
+	dir, err := os.MkdirTemp("", "grad-baseline-time-*")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	srcPath := filepath.Join(dir, "source")
+	sitesPath := filepath.Join(dir, "sites.json")
+	if err := os.WriteFile(srcPath, src, 0o644); err != nil {
+		return nil, err
+	}
+	file := struct{ Sites []gradBaselineSite }{Sites: make([]gradBaselineSite, 0, len(sites))}
+	for _, st := range sites {
+		file.Sites = append(file.Sites, gradBaselineSite{Label: st.label, Text: st.text, Edit: st.edit})
+	}
+	siteBytes, err := json.Marshal(file)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(sitesPath, siteBytes, 0o644); err != nil {
+		return nil, err
+	}
+	cmd := exec.Command(bin, "time", "-lang", lang, "-source", srcPath, "-sites", sitesPath, "-rounds", strconv.Itoa(rounds), "-size-kib", strconv.Itoa(size>>10))
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = io.MultiWriter(os.Stdout, &stdout)
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		detail := strings.TrimSpace(stderr.String())
+		if len(detail) > 200 {
+			detail = detail[len(detail)-200:]
+		}
+		return nil, fmt.Errorf("legacy baseline time run failed: %v: %s", err, detail)
+	}
+	times := gradParseBaselineTimes(stdout.String())
+	labels := []string{"fresh"}
+	for _, st := range sites {
+		labels = append(labels, st.label)
+	}
+	for _, label := range labels {
+		if len(times[label]) != rounds {
+			return nil, fmt.Errorf("legacy baseline printed %d %s timings, want %d", len(times[label]), label, rounds)
+		}
+	}
+	return times, nil
+}
 func TestGraduationTime(t *testing.T) {
 	c := gradLoad(t)
-	const msg = "legacy parser engine removed; cannot compare internal/ccore against itself — compare against a pinned legacy baseline release or run the D13 C benchmark"
-	gradResult(10, "na", "rounds=0 directional=true", msg)
-	t.Fatalf("item 10 lang=%s: %s", c.name, msg)
+	const rounds = 20
+	bin := os.Getenv("GRAD_LEGACY_BASELINE_BIN")
+	if bin == "" {
+		gradResult(10, "fail", "rounds=0 baseline=v0.59.0 baseline_build=failed", "legacy baseline binary not supplied (GRAD_LEGACY_BASELINE_BIN unset); scripts/graduation_gate.sh builds cgo_harness/legacybaseline (gotreesitter v0.59.0)")
+		return
+	}
+	if info, err := os.Stat(bin); err != nil || info.IsDir() || info.Mode()&0o111 == 0 {
+		gradResult(10, "fail", "rounds=0 baseline=v0.59.0 baseline_build=failed", fmt.Sprintf("legacy baseline binary %s is not executable: %v", bin, err))
+		return
+	}
+	status, first := "pass", ""
+	var parts, unavailable []string
+	for _, size := range []int{32 << 10, 137 << 10, 1 << 20} {
+		src, sourceName := gradCleanSource(t, c, size)
+		if src == nil {
+			unavailable = append(unavailable, fmt.Sprintf("%dKiB: no clean source (%s)", size>>10, sourceName))
+			parts = append(parts, fmt.Sprintf("fresh@%dKiB source=%q bytes=0 status=na", size>>10, sourceName))
+			continue
+		}
+		var sites []gradTypedSite
+		for _, kind := range []struct{ label, candidate string }{{"edit", "space+"}, {"typed", "type"}, {"deleted", "del"}, {"same_length", "same"}} {
+			var gen benchfixtures.CleanEditGenerator
+			candidates := gen.Candidates(src, kind.candidate, 40, 0)
+			middle := len(src) / 2
+			distance := func(at int) int {
+				if at < middle {
+					return middle - at
+				}
+				return at - middle
+			}
+			sort.SliceStable(candidates, func(i, j int) bool { return distance(candidates[i].At) < distance(candidates[j].At) })
+			found := false
+			for _, candidate := range candidates {
+				proposal, err := gen.Apply(src, candidate)
+				if err == nil && gradCleanC(c, proposal.Source) {
+					sites = append(sites, gradTypedSite{label: kind.label, text: proposal.Source, edit: proposal.Edit})
+					found = true
+					break
+				}
+			}
+			if !found {
+				unavailable = append(unavailable, fmt.Sprintf("%s@%dKiB: no C-clean edit", kind.label, size>>10))
+			}
+		}
+		rp := gradRoute(c.lang)
+		for _, st := range sites {
+			base, err := rp.Parse(src)
+			if err != nil || base == nil {
+				t.Fatalf("warm-up parse: %v", err)
+			}
+			base.Edit(st.edit)
+			next, err := rp.ParseIncremental(st.text, base)
+			if err != nil || next == nil {
+				t.Fatalf("warm-up reparse: %v", err)
+			}
+			if base != next {
+				base.Release()
+			}
+			next.Release()
+		}
+		fresh := []float64{}
+		totals, edits, reparses := map[string][]float64{}, map[string][]float64{}, map[string][]float64{}
+		for _, st := range sites {
+			totals[st.label], edits[st.label], reparses[st.label] = []float64{}, []float64{}, []float64{}
+		}
+		for seed := 1; seed <= rounds; seed++ {
+			_, beforeFresh, beforeIncr := bind.RouteCounters()
+			runtime.GC()
+			t0 := time.Now()
+			tree, err := rp.Parse(src)
+			duration := time.Since(t0)
+			if err != nil || tree == nil {
+				t.Fatalf("fresh parse: %v", err)
+			}
+			fresh = append(fresh, float64(duration.Nanoseconds())/1e6)
+			tree.Release()
+			for _, st := range sites {
+				base, err := rp.Parse(src)
+				if err != nil || base == nil {
+					t.Fatalf("edit base: %v", err)
+				}
+				runtime.GC()
+				start := time.Now()
+				base.Edit(st.edit)
+				editDuration := time.Since(start)
+				reparseStart := time.Now()
+				next, err := rp.ParseIncremental(st.text, base)
+				reparseDuration := time.Since(reparseStart)
+				totalDuration := time.Since(start)
+				if err != nil || next == nil {
+					t.Fatalf("edit reparse: %v", err)
+				}
+				totals[st.label] = append(totals[st.label], float64(totalDuration.Nanoseconds())/1e6)
+				edits[st.label] = append(edits[st.label], float64(editDuration.Nanoseconds())/1e6)
+				reparses[st.label] = append(reparses[st.label], float64(reparseDuration.Nanoseconds())/1e6)
+				if base != next {
+					base.Release()
+				}
+				next.Release()
+			}
+			_, afterFresh, afterIncr := bind.RouteCounters()
+			if afterFresh-beforeFresh != int64(1+len(sites)) || afterIncr-beforeIncr != int64(len(sites)) {
+				t.Fatalf("item 10 input=%s size=%d round=%d fresh=%d want=%d incremental=%d want=%d", "route", size, seed, afterFresh-beforeFresh, 1+len(sites), afterIncr-beforeIncr, len(sites))
+			}
+		}
+		baseTimes, err := gradLegacyBaselineTimes(bin, c.name, size, src, sites, rounds)
+		if err != nil {
+			status = "fail"
+			if first == "" {
+				first = err.Error()
+			}
+			break
+		}
+		compare := func(label string, routeValues []float64) {
+			mr := gradMedian(routeValues)
+			timings := baseTimes[label]
+			baseValues := make([]float64, 0, len(timings))
+			baseEdits := make([]float64, 0, len(timings))
+			baseReparses := make([]float64, 0, len(timings))
+			for _, timing := range timings {
+				baseValues = append(baseValues, timing.ms)
+				baseEdits = append(baseEdits, timing.editMS)
+				baseReparses = append(baseReparses, timing.reparseMS)
+			}
+			ml := gradMedian(baseValues)
+			effectiveBaseline, pass := gradTimeCell(mr, ml, gradNeg(10))
+			lo0, hi0 := gradRange(routeValues)
+			lo1, hi1 := gradRange(baseValues)
+			part := fmt.Sprintf("%s@%dKiB source=%q bytes=%d route=%.2fms[%.2f-%.2f] baseline=%.2fms[%.2f-%.2f]", label, size>>10, sourceName, len(src), mr, lo0, hi0, effectiveBaseline, lo1, hi1)
+			if label != "fresh" {
+				part += fmt.Sprintf(" route_edit=%.2fms route_reparse=%.2fms baseline_edit=%.2fms baseline_reparse=%.2fms", gradMedian(edits[label]), gradMedian(reparses[label]), gradMedian(baseEdits), gradMedian(baseReparses))
+			}
+			parts = append(parts, part)
+			if !pass {
+				status = "fail"
+				if first == "" {
+					first = fmt.Sprintf("%s at %d KiB: route median %.2f ms, baseline %.2f ms", label, size>>10, mr, effectiveBaseline)
+				}
+			}
+		}
+		compare("fresh", fresh)
+		for _, st := range sites {
+			compare(st.label, totals[st.label])
+		}
+	}
+	if status == "pass" && len(unavailable) > 0 {
+		status, first = "na", strings.Join(unavailable, "; ")
+	}
+	gradResult(10, status, fmt.Sprintf("rounds=%d baseline=v0.59.0 cells: %s", rounds, strings.Join(parts, " ")), first)
 }
 
 // gradSymDiff names the first capture that only one side has.
