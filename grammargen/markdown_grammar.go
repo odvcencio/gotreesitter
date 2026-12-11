@@ -1002,7 +1002,7 @@ func MarkdownGrammar() *Grammar {
 	// position, so the symptom from audit Gap 4 (a spurious extra
 	// `block_quote_marker` between siblings) is not fully resolved by this
 	// grammar change alone — it requires scanner-state coordination in
-	// `grammars/markdown_scanner.go`. This change is forward-compatible:
+	// `grammars/runtime/markdown_scanner.go`. This change is forward-compatible:
 	// the slot exists, so once the scanner is updated to emit
 	// `block_continuation` here, the CST will start matching the bundled
 	// shape without further grammar changes.

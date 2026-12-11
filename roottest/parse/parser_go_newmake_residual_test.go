@@ -13,7 +13,7 @@ import (
 // leading argument that normalizeGoNewMakeTypeArgument must produce. matchesC
 // records whether that shape byte-matches the pinned tree-sitter-go C oracle;
 // every entry with matchesC=true was verified node-for-node against the C
-// reference in cgo_harness/zz_go_newmake_residual_parity_test.go
+// reference in cgo_harness/go_newmake_residual_parity_test.go
 // (TestGoNewMakeResidualParity).
 type newMakeCorpusEntry struct {
 	form          string // the expression spliced into `_ = <form>`

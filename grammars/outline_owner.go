@@ -26,8 +26,8 @@ var outlineOwnerRuleCache sync.Map // map[string][]gotreesitter.OutlineOwnerRule
 //
 // See spec.outline-api.v1 section 2 for the resolution contract this table
 // feeds, and section 3's gating argument for why this table is gated by
-// symbol/field presence rather than by the blob-SHA mechanism
-// runtime_profiles.go uses: an owner rule cannot alter a parse result, so its
+// symbol/field presence rather than by blob SHA: an owner rule cannot
+// alter a parse result, so its
 // worst failure is an omission or a caught divergence, never corrupted
 // output.
 var outlineOwnerRuleTable = map[string][]gotreesitter.OutlineOwnerRule{

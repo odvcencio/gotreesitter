@@ -14,93 +14,9 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/ccore"
 	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
 	"github.com/odvcencio/gotreesitter/internal/query"
+	"github.com/odvcencio/gotreesitter/internal/querylangtest"
 	sitter "github.com/tree-sitter/go-tree-sitter"
 )
-
-func queryLanguageForParity(lang *gotreesitter.Language, tables *ccore.Tables) *query.Language {
-	meta := make([]query.SymbolMetadata, len(lang.SymbolMetadata))
-	for i, m := range lang.SymbolMetadata {
-		meta[i] = query.SymbolMetadata{
-			Visible:   m.Visible,
-			Named:     m.Named,
-			Supertype: m.Supertype,
-		}
-	}
-	var ntAlias [][]uint16
-	if len(lang.NonTerminalAliasMap) > 0 {
-		ntAlias = make([][]uint16, len(lang.NonTerminalAliasMap))
-		for i, row := range lang.NonTerminalAliasMap {
-			if len(row) == 0 {
-				continue
-			}
-			r := make([]uint16, len(row))
-			for j, s := range row {
-				r[j] = uint16(s)
-			}
-			ntAlias[i] = r
-		}
-	}
-	var aliasSeq [][]uint16
-	if len(lang.AliasSequences) > 0 {
-		aliasSeq = make([][]uint16, len(lang.AliasSequences))
-		for i, row := range lang.AliasSequences {
-			if len(row) == 0 {
-				continue
-			}
-			r := make([]uint16, len(row))
-			for j, s := range row {
-				r[j] = uint16(s)
-			}
-			aliasSeq[i] = r
-		}
-	}
-	fieldEntries := make([]query.FieldEntry, len(lang.FieldMapEntries))
-	for i, e := range lang.FieldMapEntries {
-		fieldEntries[i] = query.FieldEntry{
-			FieldID:    uint16(e.FieldID),
-			ChildIndex: e.ChildIndex,
-			Inherited:  e.Inherited,
-		}
-	}
-	primary := make([]uint32, len(lang.PrimaryStateIDs))
-	for i, s := range lang.PrimaryStateIDs {
-		primary[i] = uint32(s)
-	}
-	superEntries := make([]uint16, len(lang.SupertypeMapEntries))
-	for i, s := range lang.SupertypeMapEntries {
-		superEntries[i] = uint16(s)
-	}
-	symNames := lang.SymbolNames
-	for i, name := range symNames {
-		if strings.Contains(name, `\?`) {
-			out := make([]string, len(symNames))
-			copy(out, symNames[:i])
-			for j := i; j < len(symNames); j++ {
-				out[j] = strings.ReplaceAll(symNames[j], `\?`, `?`)
-			}
-			symNames = out
-			break
-		}
-	}
-	return &query.Language{
-		ABIVersion:          lang.LanguageVersion,
-		SymbolCount:         lang.SymbolCount,
-		TokenCount:          lang.TokenCount,
-		StateCount:          lang.StateCount,
-		FieldCount:          lang.FieldCount,
-		SymbolNames:         symNames,
-		SymbolMetadata:      meta,
-		FieldNames:          lang.FieldNames,
-		NonTerminalAliasMap: ntAlias,
-		AliasSequences:      aliasSeq,
-		FieldMapSlices:      lang.FieldMapSlices,
-		FieldMapEntries:     fieldEntries,
-		PrimaryStateIDs:     primary,
-		SupertypeMapSlices:  lang.SupertypeMapSlices,
-		SupertypeMapEntries: superEntries,
-		Tables:              tables,
-	}
-}
 
 func runInternalQueryOverCcore(
 	t *testing.T,
@@ -120,7 +36,7 @@ func runInternalQueryOverCcore(
 	if err != nil {
 		return nil, nil, nil, false, nil, fmt.Sprintf("ccore does not serve %s: %v", langName, err)
 	}
-	qLang := queryLanguageForParity(goLang, cfg.Tables)
+	qLang := querylangtest.ForLanguage(goLang, cfg.Tables)
 	q, compileErr = query.CompileWithOptions(qLang, querySrc, opts)
 	if compileErr != nil {
 		return nil, nil, nil, false, compileErr, ""
@@ -400,8 +316,9 @@ func TestQueryEngineParityCorpus1(t *testing.T) {
 }
 
 // TestQueryEngineParityKnownDifferences verifies internal/query over
-// ccore.NodeReader against live pinned C 0.27.1 on all 11 query entries
-// currently listed in cgo_harness/c_oracle_known_differences_test.go.
+// ccore.NodeReader against live pinned C 0.27.1 on all 11 known-difference
+// query entries defined in this test: the three JavaScript cases below and
+// the adjacent-sibling-run cases generated for sql, haskell, objc and json5.
 func TestQueryEngineParityKnownDifferences(t *testing.T) {
 	jsCases := []exactQueryCase{
 		{
@@ -519,7 +436,7 @@ call();
 					if err != nil {
 						t.Fatalf("bind.Config(%s): %v", tc.lang, err)
 					}
-					qLang13 := queryLanguageForParity(goLang, cfg.Tables)
+					qLang13 := querylangtest.ForLanguage(goLang, cfg.Tables)
 					qLang13.ABIVersion = cABI
 					q13, err13 := query.Compile(qLang13, tc.query)
 					if err13 != nil {
@@ -612,14 +529,14 @@ func TestQueryEngineParitySchemeHighlight(t *testing.T) {
 // range, max start depth, match limit + DidExceedMatchLimit) against pinned C.
 func TestQueryEngineParityLimits(t *testing.T) {
 	type limitCase struct {
-		name        string
-		lang        string
-		source      string
-		query       string
-		byteRange   *[2]uint32
-		pointRange  *[2]query.Point
-		maxDepth    *uint32
-		matchLimit  uint32
+		name       string
+		lang       string
+		source     string
+		query      string
+		byteRange  *[2]uint32
+		pointRange *[2]query.Point
+		maxDepth   *uint32
+		matchLimit uint32
 	}
 	u32 := func(v uint32) *uint32 { return &v }
 
@@ -653,11 +570,11 @@ func TestQueryEngineParityLimits(t *testing.T) {
 			matchLimit: 3,
 		},
 		{
-			name:       "go_rootless_byte_range",
-			lang:       "go",
-			source:     "package p\n\nfunc f() {\n\ta()\n\tb()\n\tc()\n\td()\n}\n",
-			query:      `(expression_statement) @a (expression_statement) @b`,
-			byteRange:  &[2]uint32{25, 36},
+			name:      "go_rootless_byte_range",
+			lang:      "go",
+			source:    "package p\n\nfunc f() {\n\ta()\n\tb()\n\tc()\n\td()\n}\n",
+			query:     `(expression_statement) @a (expression_statement) @b`,
+			byteRange: &[2]uint32{25, 36},
 		},
 	}
 
