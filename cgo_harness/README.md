@@ -262,62 +262,24 @@ go run ./cmd/real_corpus_bench_report \
   -out-md ../harness_out/real_corpus_bench_matrix/<run>/REAL_CORPUS_BENCH_REPORT.md
 ```
 
-### Certify a retry profile
+## Other Harness Tools
 
-Run the opt-in certifier before you add an exact-blob retry profile. The test
-parses each selected file with the generic and candidate policies. Each result
-must preserve its stop reason, root span, error state, and deep tree digest.
-An unchanged file must preserve its parse attempt sequence. An activated file
-must remove retry attempts. The candidate must improve total wall time by 2%.
-The locked C oracle checks each file. Both Go policies must preserve the same
-oracle relation. The certifier counterbalances the Go policy order. The receipt
-records mismatches, crashes, and timeouts. An attempt-only trace records retry
-boundaries. It does not enable work counters or convergence graph walks. Each
-policy pair runs in an authenticated pure-Go child process.
+These tools have no section above. Each one prints its flags with `-h`.
 
-```sh
-cd cgo_harness
-GOWORK=off GOMAXPROCS=1 \
-GTS_PARITY_ALLOW_HOST=1 \
-GTS_RETRY_PROFILE_CERT=1 \
-GTS_RETRY_PROFILE_CERT_LANG=crystal \
-GTS_RETRY_PROFILE_CERT_MODE=skip_external_scanner_repeat \
-GTS_RETRY_PROFILE_CERT_CANDIDATE_REVISION="$(git rev-parse HEAD)" \
-GTS_RETRY_PROFILE_CERT_OUT=../harness_out/retry-profile-crystal.json \
-GTS_REAL_CORPUS_BENCH_ROOT=/path/to/corpus_sources \
-GTS_REAL_CORPUS_BENCH_LOCK=/path/to/corpus_sources.lock \
-go test -tags 'treesitter_c_parity treesitter_c_perfscan gts_workcount' . \
-  -run '^TestRetryProfileCorpusCertification$' -v -count=1 -timeout 2h
-```
-
-Use `GTS_RETRY_PROFILE_CERT_MODE=skip_complete_accepted_error` to certify a
-complete accepted-error retry skip. The loaded exact-blob profile supplies its
-minimum source size and scratch limit.
-
-Use `GTS_RETRY_PROFILE_CERT_MODE=skip_fresh_complete_accepted_error` to certify
-a fresh-result skip that preserves later retry merges.
-
-Use `GTS_RETRY_PROFILE_CERT_MODE=short_complete_accepted_error_ladder` to
-certify an initial-merge skip with clean-wide reuse.
-
-Use `GTS_RETRY_PROFILE_CERT_MODE=reuse_clean_wide_for_wide_retry` to certify
-clean-wide reuse without an initial-merge skip.
-
-Use `GTS_REAL_CORPUS_BENCH_ORDER`, `GTS_REAL_CORPUS_BENCH_MAX_FILES`, and
-`GTS_REAL_CORPUS_BENCH_MAX_FILE_BYTES` for bounded pilots. A passing pilot is
-not a certification; the profile should be banked only after the locked full
-activation domain passes. Each completed file is also appended to
-`$GTS_RETRY_PROFILE_CERT_OUT.files.jsonl`. Set
-`GTS_RETRY_PROFILE_CERT_RESUME=1` to reuse schema-v6 rows. All authenticated
-inputs must still match. These inputs include the revision, worktree, child,
-blob, corpus, environment, and static C oracle. The certifier revalidates each
-row before accumulation. It rejects unselected rows and counterexamples. Give
-an explicit revision when Go build metadata has none. The revision must resolve
-to the clean checkout's exact `HEAD`. The receipt records C-oracle crashes and
-watchdog stops as explicit row states.
-
-The child pair has a two-minute watchdog. Set
-`GTS_RETRY_PROFILE_CERT_CHILD_TIMEOUT` to change this limit.
+- `docker/run_parse_gap_report.sh` runs `cmd/parse_gap_report` in the
+  parity Docker image. It times C and several Go modes (full parse, no tree,
+  query, cursor walk, edit, no-op incremental) over `corpus_manifest.json`,
+  `query_manifest.json`, and `edit_fixtures.json`, and writes `results.jsonl`
+  and `summary.md` under `harness_out/parse_gap/`. Pass `--langs` and
+  `--modes` to narrow a run.
+- `cmd/go_c_timing_collect` runs one sealed benchmark executable on one
+  sealed fixture for the locked Go/C timing board (`go_c_timing/`). It checks
+  both SHA-256 hashes, starts the executable with `fexecve`, and writes an
+  execution receipt and a raw sample frame (`-receipt`, `-sample`).
+- `cmd/go_c_timing_verify` checks a sealed timing board without running it:
+  `go run ./cmd/go_c_timing_verify -manifest BOARD.json -out RECEIPT.json
+  -authority-public-key KEY`. It fails when the schema, identities, or ledger
+  do not match.
 
 ## Run Parity Tests In Docker Sandbox
 
