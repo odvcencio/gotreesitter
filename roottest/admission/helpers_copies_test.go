@@ -1,6 +1,6 @@
 package admission_test
 
-// Copies of declarations from root test files that stay in the root package.
+// Copies of declarations from test files outside this package.
 // Each entry names its source file in a "// from" comment.
 
 import (
@@ -13,7 +13,7 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/benchfixtures"
 )
 
-// from parser_external_scanner_incremental_test.go
+// from parser_external_scanner_incremental_test.go; the original file was removed in #1929
 func requireIncrementalDeepTreeMatchesFresh(t *testing.T, incremental, fresh *gts.Tree, lang *gts.Language) {
 	t.Helper()
 	incrementalInspection, err := benchfixtures.InspectGoTree(incremental.RootNode(), lang)
@@ -29,7 +29,7 @@ func requireIncrementalDeepTreeMatchesFresh(t *testing.T, incremental, fresh *gt
 	}
 }
 
-// from benchmark_test.go
+// from roottest/bench/benchmark_test.go
 func pointAtOffset(src []byte, offset int) gts.Point {
 	var row uint32
 	var col uint32

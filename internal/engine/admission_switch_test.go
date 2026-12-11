@@ -754,9 +754,6 @@ type heapScanner struct {
 
 func ccoreKeepFn(f func(n int)) unsafe.Pointer { return unsafe.Pointer(&f) }
 func ccoreCallKeep(p unsafe.Pointer, n int)    { (*(*func(int))(p))(n) }
-func ccoreCountFn(f func() int) unsafe.Pointer { return unsafe.Pointer(&f) }
-func ccoreCallCount(p unsafe.Pointer) int      { return (*(*func() int)(p))() }
-
 func (h heapScanner) Scan(payload any, lex *gts.ExternalLexer, valid []bool) bool {
 	ccoreCallKeep(h.keep, 1<<20)
 	return h.ExternalScanner.Scan(payload, lex, valid)
@@ -3835,13 +3832,6 @@ func gradManifest(t *testing.T) []gradManifestEntry {
 		out = append(out, gradManifestEntry{e.Language, e.Role, e.Path})
 	}
 	return out
-}
-
-func gradWSEdit(src []byte, at int) ([]byte, gts.InputEdit) {
-	for at < len(src)-1 && src[at] != ' ' && src[at] != '\n' {
-		at++
-	}
-	return ccoreInsert(src, at, ' ')
 }
 
 type gradSafetyEdit struct {

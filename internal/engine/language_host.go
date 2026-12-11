@@ -175,10 +175,6 @@ func RegisterLanguageHost(h LanguageHost) {
 	langHost = &copyHost
 }
 
-func currentLanguageHost() *LanguageHost {
-	return langHost
-}
-
 // NewLanguage constructs a standalone *Language backed directly by fields.
 // Primarily used by internal/engine tests and standalone LoadLanguage.
 func NewLanguage(fields *LanguageFields) *Language {
@@ -763,15 +759,4 @@ func (l *Language) nonTerminalAliasMap() [][]Symbol {
 		return l.standalone.NonTerminalAliasMap
 	}
 	return nil
-}
-
-func (l *Language) sameLanguage(other *Language) bool {
-	if l == other {
-		return true
-	}
-	if l == nil || other == nil {
-		return false
-	}
-	a, b := l.langName(), other.langName()
-	return a != "" && a == b
 }

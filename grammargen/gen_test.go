@@ -2,7 +2,6 @@ package grammargen
 
 import (
 	"os"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -115,14 +114,6 @@ func TestGenerateLanguageExternalLexStatesValid(t *testing.T) {
 			}
 		})
 	}
-}
-
-func parserCRecoveryEnabledForTest(parser *gotreesitter.Parser) bool {
-	if parser == nil {
-		return false
-	}
-	v := reflect.ValueOf(parser).Elem().FieldByName("errorCostCompetition")
-	return v.IsValid() && v.Kind() == reflect.Bool && v.Bool()
 }
 
 func TestJSONParseRoundTrip(t *testing.T) {

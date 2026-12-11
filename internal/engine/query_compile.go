@@ -412,7 +412,6 @@ func canInlineSyntheticGroupedChildRoot(step *QueryStep) bool {
 		len(step.absentFields) == 0 &&
 		len(step.captureIDs) == 0 &&
 		len(step.alternatives) == 0 &&
-		step.altIndex == nil &&
 		step.textMatch == ""
 }
 

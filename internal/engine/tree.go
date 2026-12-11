@@ -908,7 +908,6 @@ func (n *Node) setSyntheticFlag(flag nodeFlags, enabled bool) {
 	}
 }
 
-func (n *Node) setNamed(v bool)   { n.setSyntheticFlag(nodeFlagNamed, v) }
 func (n *Node) setExtra(v bool)   { n.setSyntheticFlag(nodeFlagExtra, v) }
 func (n *Node) setMissing(v bool) { n.setSyntheticFlag(nodeFlagMissing, v) }
 func (n *Node) setHasError(v bool) {
@@ -921,16 +920,6 @@ func (n *Node) setHasError(v bool) {
 	n.setSyntheticFlag(nodeFlagHasError, v)
 }
 func (n *Node) setDirty(v bool) { n.setSyntheticFlag(nodeFlagDirty, v) }
-
-func nodeHasCoreFields(n *Node) bool {
-	if n == nil || n.owner == nil {
-		return false
-	}
-	if s := n.owner.synthetic; s != nil {
-		return len(s.cursorFields) > 0 || len(s.queryStops) > 0
-	}
-	return n.owner.isLiveCore()
-}
 
 func nodeParentLink(n *Node) (*Node, int, bool) {
 	if n == nil || n.parent == nil {
@@ -972,26 +961,12 @@ type stackEntry struct {
 	node *Node
 }
 
-func stackEntryHasNode(entry stackEntry) bool         { return entry.node != nil }
-func stackEntryNode(entry stackEntry) *Node           { return entry.node }
-func stackEntryNodeSymbol(entry stackEntry) Symbol    { return entry.node.Symbol() }
-func stackEntryNodeIsNamed(entry stackEntry) bool     { return entry.node.IsNamed() }
-func stackEntryNodeIsMissing(entry stackEntry) bool   { return entry.node.IsMissing() }
-func stackEntryNodeStartByte(entry stackEntry) uint32 { return entry.node.StartByte() }
-func stackEntryNodeEndByte(entry stackEntry) uint32   { return entry.node.EndByte() }
-func stackEntryNodeStartPoint(entry stackEntry) Point { return entry.node.StartPoint() }
-func stackEntryNodeEndPoint(entry stackEntry) Point   { return entry.node.EndPoint() }
-func stackEntryNodeChildCount(entry stackEntry) int   { return entry.node.ChildCount() }
-
-func nodeChildCount(n *Node) int            { return n.ChildCount() }
-func nodeChildCountNoMaterialize(n *Node) int { return n.ChildCount() }
+func stackEntryNode(entry stackEntry) *Node       { return entry.node }
+func stackEntryNodeIsNamed(entry stackEntry) bool { return entry.node.IsNamed() }
+func nodeChildCountNoMaterialize(n *Node) int     { return n.ChildCount() }
 
 func nodeChildAtForReason(n *Node, i int, _ materializeReason) *Node {
 	return n.Child(i)
-}
-
-func nodeChildrenForReason(n *Node, _ materializeReason) []*Node {
-	return n.Children()
 }
 
 func nodeChildEntryAtNoMaterialize(n *Node, i int) (stackEntry, bool) {

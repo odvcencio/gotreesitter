@@ -57,17 +57,14 @@ type QueryStep struct {
 	captureIDs      []int           // all captures in declaration order
 	groupCaptureIDs []int           // outer captures attached to a synthetic grouped-sibling root
 	isNamed         bool            // whether we expect a named node
-	depth        int             // nesting depth (0 = top-level node in pattern)
-	quantifier   queryQuantifier // ?, *, + (default: exactly one)
-	anchorBefore bool            // '.' before this step (first child / immediate sibling)
-	anchorAfter  bool            // '.' after this step (last child)
-	synthetic    bool            // true for grouping roots that do not correspond to a query node
+	depth           int             // nesting depth (0 = top-level node in pattern)
+	quantifier      queryQuantifier // ?, *, + (default: exactly one)
+	anchorBefore    bool            // '.' before this step (first child / immediate sibling)
+	anchorAfter     bool            // '.' after this step (last child)
+	synthetic       bool            // true for grouping roots that do not correspond to a query node
 	// For alternation steps, alternatives lists the alternative symbols
 	// that can match at this position. If non-nil, symbol is ignored.
 	alternatives []alternativeSymbol
-	// altIndex accelerates alternation branch selection while preserving
-	// declaration order. It is built once at query compile time.
-	altIndex *queryAlternationIndex
 	// textMatch is for string literal matching ("func", "return", etc.).
 	// When non-empty, we match anonymous nodes whose symbol name equals this.
 	textMatch string
@@ -334,16 +331,16 @@ type QueryCursor struct {
 	hasMaxStartDepth bool
 	maxStartDepth    uint32
 
-	coreOwner              *treeOwner
-	coreStartNode          *Node
-	coreStartVal           ccore.Node
-	coreQuery              *query.Query
-	coreMeta               []corePatternMeta
-	coreArmPreds           []coreArmPredGroup
-	coreCursor             *query.Cursor
-	coreNodeCursor         *rootNodeQueryCursor
-	coreCache              ccoreNodeResolveCache
-	coreCapSlab            []QueryCapture
+	coreOwner      *treeOwner
+	coreStartNode  *Node
+	coreStartVal   ccore.Node
+	coreQuery      *query.Query
+	coreMeta       []corePatternMeta
+	coreArmPreds   []coreArmPredGroup
+	coreCursor     *query.Cursor
+	coreNodeCursor *rootNodeQueryCursor
+	coreCache      ccoreNodeResolveCache
+	coreCapSlab    []QueryCapture
 	coreInitDone   bool
 	coreActive     bool
 
