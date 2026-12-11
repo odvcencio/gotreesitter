@@ -731,10 +731,6 @@ func findUnescapedDoubleQuote(s string) int {
 	return -1
 }
 
-func findRunPatternRefs(script string) []runPatternRef {
-	return findRunPatternRefsWithWorkDir(script, ".")
-}
-
 func findRunPatternRefsWithWorkDir(script, stepWorkDir string) []runPatternRef {
 	var refs []runPatternRef
 	for _, re := range []*regexp.Regexp{runSingleQuotedRe, runDoubleQuotedRe} {
@@ -1047,14 +1043,3 @@ func runStaleRunNamesCheck(workflowGlob, repoRoot string, out io.Writer) error {
 }
 
 var errNoJobs = errors.New("workflow has no jobs")
-
-func parseWorkflow(data []byte) (workflow, error) {
-	var wf workflow
-	if err := yaml.Unmarshal(data, &wf); err != nil {
-		return workflow{}, err
-	}
-	if wf.Jobs == nil {
-		return workflow{}, errNoJobs
-	}
-	return wf, nil
-}

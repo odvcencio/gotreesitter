@@ -1,9 +1,8 @@
 package parse_test
 
-// Declarations that the tests in this package share with test files that stay
-// in the root package. Entries marked "// from <file>" are copies: the root
-// package still uses the originals. Entries marked "// moved from <file>" left
-// the root package with the tests that used them.
+// Declarations that the tests in this package share with test files outside
+// this package. Entries marked "// from <file>" are copies. Entries marked
+// "// moved from <file>" left the root package with the tests that used them.
 
 import (
 	"fmt"
@@ -18,7 +17,7 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/benchfixtures"
 )
 
-// from benchmark_test.go
+// from roottest/bench/benchmark_test.go
 func makeGoBenchmarkSource(funcCount int) []byte {
 	var sb strings.Builder
 	sb.Grow(funcCount * 48)
@@ -29,7 +28,7 @@ func makeGoBenchmarkSource(funcCount int) []byte {
 	return []byte(sb.String())
 }
 
-// from benchmark_test.go
+// from roottest/bench/benchmark_test.go
 func pointAtOffset(src []byte, offset int) gotreesitter.Point {
 	var row uint32
 	var col uint32
@@ -46,7 +45,7 @@ func pointAtOffset(src []byte, offset int) gotreesitter.Point {
 	return gotreesitter.Point{Row: row, Column: col}
 }
 
-// from benchmark_test.go
+// from roottest/bench/benchmark_test.go
 func mustGoTokenSource(tb testing.TB, src []byte, lang *gotreesitter.Language) *grammars.GoTokenSource {
 	tb.Helper()
 	ts, err := grammars.NewGoTokenSource(src, lang)
@@ -56,7 +55,7 @@ func mustGoTokenSource(tb testing.TB, src []byte, lang *gotreesitter.Language) *
 	return ts
 }
 
-// from benchmark_test.go
+// from roottest/bench/benchmark_test.go
 func requireCompleteParse(tb testing.TB, tree *gotreesitter.Tree, src []byte, lang *gotreesitter.Language, phase string) *gotreesitter.Node {
 	tb.Helper()
 	if tree == nil {
@@ -74,13 +73,13 @@ func requireCompleteParse(tb testing.TB, tree *gotreesitter.Tree, src []byte, la
 	return root
 }
 
-// from glr_forest_dispatch_test.go
+// from glr_forest_dispatch_test.go; the original file was removed in #1929
 func explicitForestLanguage(t *testing.T, lang *gts.Language) *gts.Language {
 	t.Helper()
 	return lang
 }
 
-// from glr_forest_dispatch_test.go
+// from glr_forest_dispatch_test.go; the original file was removed in #1929
 func requireAcceptedForestRuntime(t *testing.T, label string, tree *gts.Tree) {
 	t.Helper()
 	runtime := tree.ParseRuntime()
@@ -89,7 +88,7 @@ func requireAcceptedForestRuntime(t *testing.T, label string, tree *gts.Tree) {
 	}
 }
 
-// from glr_forest_dispatch_test.go
+// from glr_forest_dispatch_test.go; the original file was removed in #1929
 func requireForestFallbackNodeIdentity(t *testing.T, path string, got, want *gts.Node, lang *gts.Language) {
 	t.Helper()
 	if got == nil || want == nil {
@@ -123,7 +122,7 @@ func requireForestFallbackNodeIdentity(t *testing.T, path string, got, want *gts
 	}
 }
 
-// from glr_forest_dispatch_test.go
+// from internal/engine/w5_editor_latency_gate_test.go
 // pointForOffset returns the row and byte column of offset in src. An offset
 // past the end of src clamps to the end.
 func pointForOffset(src []byte, offset int) gts.Point {
@@ -142,7 +141,7 @@ func pointForOffset(src []byte, offset int) gts.Point {
 	return pt
 }
 
-// from incremental_invariant_gate_test.go
+// from internal/engine/incremental_invariant_gate_test.go
 // incrGateBuildEdit constructs the edited buffer and the corresponding
 // InputEdit for one of the three edit classes swept by the gate:
 //   - delete:  remove the byte at i
@@ -186,7 +185,7 @@ func incrGateBuildEdit(src []byte, i int, class string) ([]byte, gts.InputEdit) 
 	}
 }
 
-// from incremental_invariant_gate_test.go
+// from internal/engine/incremental_invariant_gate_test.go
 func incrGatePointAt(src []byte, off int) gts.Point {
 	row, col := 0, 0
 	for idx := 0; idx < off && idx < len(src); idx++ {
@@ -200,7 +199,7 @@ func incrGatePointAt(src []byte, off int) gts.Point {
 	return gts.Point{Row: uint32(row), Column: uint32(col)}
 }
 
-// from incremental_invariant_gate_test.go
+// from internal/engine/incremental_invariant_gate_test.go
 // incrGateTreeStats walks the tree counting IsError()/IsMissing() nodes.
 // Deliberately does NOT use Node.HasError(): the root-cause investigation
 // behind this gate found HasError() unreliable as a cleanliness signal.
@@ -222,15 +221,15 @@ func incrGateTreeStats(n *gts.Node) (errN, missN int) {
 	return
 }
 
-// moved from issue454_incremental_repro_test.go
+// moved from roottest/parse/issue454_incremental_repro_test.go
 // This scanner retains the ordinary reuse contract while withholding read
 // certificates, so matching results must still include a fresh verifier.
 type issue454UncertifiedReadScanner struct{ gts.ExternalScanner }
 
-// moved from issue454_incremental_repro_test.go
+// moved from roottest/parse/issue454_incremental_repro_test.go
 func (issue454UncertifiedReadScanner) SupportsIncrementalReuse() bool { return true }
 
-// moved from issue454_incremental_repro_test.go
+// moved from roottest/parse/issue454_incremental_repro_test.go
 func (s issue454UncertifiedReadScanner) ExternalScannerForLanguage(lang *gts.Language) gts.ExternalScanner {
 	if provider, ok := s.ExternalScanner.(interface {
 		ExternalScannerForLanguage(*gts.Language) gts.ExternalScanner
@@ -240,7 +239,7 @@ func (s issue454UncertifiedReadScanner) ExternalScannerForLanguage(lang *gts.Lan
 	return s
 }
 
-// moved from issue454_incremental_repro_test.go
+// moved from roottest/parse/issue454_incremental_repro_test.go
 func issue454UncertifiedLanguage(original *gts.Language) *gts.Language {
 	source := reflect.ValueOf(original).Elem()
 	clone := reflect.New(source.Type()).Elem()
@@ -256,7 +255,7 @@ func issue454UncertifiedLanguage(original *gts.Language) *gts.Language {
 	return language
 }
 
-// from parser_external_scanner_incremental_test.go
+// from parser_external_scanner_incremental_test.go; the original file was removed in #1929
 // The release disables the unsafe whole-root shortcut, not ordinary reuse.
 func requireReleaseSameWidthReparse(t *testing.T, profile gotreesitter.IncrementalParseProfile) {
 	t.Helper()
@@ -268,7 +267,7 @@ func requireReleaseSameWidthReparse(t *testing.T, profile gotreesitter.Increment
 	}
 }
 
-// from parser_external_scanner_incremental_test.go
+// from parser_external_scanner_incremental_test.go; the original file was removed in #1929
 func requireIncrementalDeepTreeMatchesFresh(t *testing.T, incremental, fresh *gotreesitter.Tree, lang *gotreesitter.Language) {
 	t.Helper()
 	incrementalInspection, err := benchfixtures.InspectGoTree(incremental.RootNode(), lang)
@@ -284,20 +283,7 @@ func requireIncrementalDeepTreeMatchesFresh(t *testing.T, incremental, fresh *go
 	}
 }
 
-// from parser_sql_incremental_certification_test.go
-func requireSQLAcceptedEOF(t *testing.T, tree *gts.Tree, source []byte, phase string) {
-	t.Helper()
-	if tree == nil {
-		t.Fatalf("%s: nil tree", phase)
-	}
-	rt := tree.ParseRuntime()
-	if tree.ParseStoppedEarly() || rt.StopReason != gts.ParseStopAccepted || rt.Truncated ||
-		!rt.LastTokenWasEOF || rt.LastTokenEndByte != uint32(len(source)) || rt.ExpectedEOFByte != uint32(len(source)) {
-		t.Fatalf("%s: parse was not accepted, non-truncated, and EOF-complete: %s", phase, rt.Summary())
-	}
-}
-
-// from w1b_reduce_settle_test.go
+// from internal/engine/w5_editor_latency_gate_test.go
 // w1bStructuralDiff walks fresh and incr in lockstep and returns the first
 // structural difference (type, span, named, missing, childCount), or "" when
 // the two subtrees are identical. This is the same oracle contract the
@@ -334,7 +320,7 @@ func w1bStructuralDiff(lang *gts.Language, fresh, incr *gts.Node, path string) s
 	return ""
 }
 
-// from w1b_reduce_settle_test.go
+// from w1b_reduce_settle_test.go; the original file was removed in #1929
 // w1bInsertByte builds the edited buffer and InputEdit for a single-byte insert
 // (duplicating the byte at off), the same near-top keystroke the #380 repro
 // uses.
@@ -348,37 +334,4 @@ func w1bInsertByte(src []byte, off int) ([]byte, gts.InputEdit) {
 		StartByte: uint32(off), OldEndByte: uint32(off), NewEndByte: uint32(off + 1),
 		StartPoint: p, OldEndPoint: p, NewEndPoint: pointForOffset(edited, off+1),
 	}
-}
-
-// from w1b_reduce_settle_test.go
-func w1bParseProfiledWithParser(t *testing.T, lang *gts.Language, src []byte, off int, newParser func(*gts.Language) *gts.Parser) (fresh, incr *gts.Node, profile gts.IncrementalParseProfile, edited []byte) {
-	t.Helper()
-	parser := newParser(lang)
-	oldTree, err := parser.Parse(src)
-	if err != nil {
-		t.Fatalf("base parse: %v", err)
-	}
-	if oldTree.RootNode().HasError() {
-		t.Fatal("fixture invariant: base parse must be clean")
-	}
-
-	edited, edit := w1bInsertByte(src, off)
-
-	freshParser := newParser(lang)
-	freshTree, err := freshParser.Parse(edited)
-	if err != nil {
-		t.Fatalf("fresh parse of edited: %v", err)
-	}
-
-	oldTree.Edit(edit)
-	incrTree, prof, err := parser.ParseIncrementalProfiled(edited, oldTree)
-	if err != nil {
-		t.Fatalf("incremental parse: %v", err)
-	}
-	t.Cleanup(func() {
-		freshTree.Release()
-		incrTree.Release()
-		oldTree.Release()
-	})
-	return freshTree.RootNode(), incrTree.RootNode(), prof, edited
 }

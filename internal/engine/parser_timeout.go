@@ -93,22 +93,3 @@ func (p *Parser) markActiveParseStopped(reason ParseStopReason) ParseStopReason 
 	}
 	return p.parseStoppedReason
 }
-
-func (p *Parser) remainingTimeoutMicros() uint64 {
-	if p == nil || p.timeoutMicros == 0 {
-		return 0
-	}
-	if p.parseBudgetDepth == 0 || p.parseDeadline.IsZero() {
-		return p.timeoutMicros
-	}
-	remaining := time.Until(p.parseDeadline)
-	if remaining <= 0 {
-		p.markActiveParseStopped(ParseStopTimeout)
-		return 1
-	}
-	micros := remaining / time.Microsecond
-	if micros <= 0 {
-		return 1
-	}
-	return uint64(micros)
-}

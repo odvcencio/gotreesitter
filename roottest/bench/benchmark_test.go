@@ -73,38 +73,6 @@ func benchmarkFuncCount(b *testing.B) int {
 	return 500
 }
 
-func effectiveGLRMaxStacksForStats() int {
-	const defaultGLRMaxStacks = 6
-	raw := strings.TrimSpace(os.Getenv("GOT_GLR_MAX_STACKS"))
-	if raw == "" {
-		return defaultGLRMaxStacks
-	}
-	n, err := strconv.Atoi(raw)
-	if err != nil || n <= 0 {
-		return defaultGLRMaxStacks
-	}
-	return n
-}
-
-func nonZeroBins(hist []uint64) string {
-	var sb strings.Builder
-	first := true
-	for i, v := range hist {
-		if v == 0 {
-			continue
-		}
-		if !first {
-			sb.WriteByte(',')
-		}
-		first = false
-		fmt.Fprintf(&sb, "%d:%d", i, v)
-	}
-	if first {
-		return "-"
-	}
-	return sb.String()
-}
-
 type editSite struct {
 	offset int
 	start  gotreesitter.Point

@@ -37,23 +37,6 @@ func retiredDispatchRouteReceiptsAllowCompactFallbackExactSource(
 	return retiredDispatchRouteReceiptsWithPolicy(t, lang, source, false, "")
 }
 
-func retiredDispatchRouteReceiptsAllowCompactAndForestFallbackExactSource(
-	t *testing.T,
-	lang *gotreesitter.Language,
-	source []byte,
-) []retiredDispatchRouteReceipt {
-	return retiredDispatchRouteReceiptsWithPolicy(t, lang, source, false, "")
-}
-
-func retiredDispatchRouteReceiptsAllowCompactAndForestFallbackExactSourceWithCoreDigest(
-	t *testing.T,
-	lang *gotreesitter.Language,
-	source []byte,
-	expectedCoreDigest string,
-) []retiredDispatchRouteReceipt {
-	return retiredDispatchRouteReceiptsWithPolicy(t, lang, source, false, expectedCoreDigest)
-}
-
 func retiredDispatchRouteReceiptsWithPolicy(
 	t *testing.T,
 	lang *gotreesitter.Language,
