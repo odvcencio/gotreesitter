@@ -51,7 +51,7 @@ func TestJavaNumberUnderscoreLockedC(t *testing.T) {
 	if err := cParser.SetLanguage(cLang); err != nil {
 		t.Fatal(err)
 	}
-	literals := []string{"0x1_", "0x_1", "0b_1", "0b1_", "0x1_2", "0b1_0", "0_7", "1_"}
+	literals := []string{"0x1_", "0x_1", "0b_1", "0b1_", "0x1_2", "0b1_0", "0_7", "1_", "0x1__2", "0b1__0", "0x1___2", "1__2", "0_1__2"}
 	for _, lit := range literals {
 		src := []byte("class A { void f() { long x = " + lit + "; } }")
 		cTree := cParser.Parse(src, nil)

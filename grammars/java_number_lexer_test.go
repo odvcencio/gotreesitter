@@ -62,6 +62,11 @@ func TestJavaNumberLiteralTokens(t *testing.T) {
 			{"0x_.8", "decimal_integer_literal:0 identifier:x_ .:. decimal_integer_literal:8"},
 			{"0x.8p1", "hex_floating_point_literal:0x.8p1"},
 			{"0x1.8", "hex_integer_literal:0x1 .:. decimal_integer_literal:8"},
+			{"0x1__2", "hex_integer_literal:0x1 identifier:__2"},
+			{"0b1__0", "binary_integer_literal:0b1 identifier:__0"},
+			{"0x1___2", "hex_integer_literal:0x1 identifier:___2"},
+			{"1__2", "decimal_integer_literal:1 identifier:__2"},
+			{"0_1__2", "decimal_integer_literal:0 identifier:_1__2"},
 		}
 		for _, c := range cases {
 			got := strings.Join(javaTokenKinds(t, c.src), " ")
