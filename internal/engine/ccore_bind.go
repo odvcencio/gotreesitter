@@ -138,16 +138,6 @@ func ccoreNodeTablesForBinding(lang *Language, st *ccoreLanguageTables) *ccore.N
 	return ccoreNodeTablesForLocked(lang, st)
 }
 
-func ccoreNodeTablesIfBaseMatches(lang *Language, base *ccore.Tables) *ccore.NodeTables {
-	ccoreTablesMu.Lock()
-	defer ccoreTablesMu.Unlock()
-	lt := ccoreLanguageTablesForLocked(lang)
-	if lt.base != base {
-		return nil
-	}
-	return ccoreNodeTablesForLocked(lang, lt)
-}
-
 // The ASCII table markers of internal/ccore must equal the root's.
 var (
 	_ [lexAsciiNoMatch - ccore.LexAsciiNoMatch]struct{}
@@ -973,18 +963,6 @@ const (
 	ccoreSourceProvider                    // a qualified scan provider
 )
 
-func (p *Parser) ccoreEligible(_ bool) bool {
-	return p.ccoreRouteEnabled()
-}
-
-func (p *Parser) ccoreEligibleFor(_ ccoreSource) bool {
-	return p.ccoreRouteEnabled()
-}
-
-func (p *Parser) ccoreEligibleForReparse(_ ccoreSource, _ *Tree) bool {
-	return p.ccoreRouteEnabled()
-}
-
 // Decline reasons. Each is counted in ccoreDeclines.
 const (
 	ccoreDeclNotCertified = iota
@@ -1105,8 +1083,9 @@ func (a *ccoreAdmission) grants(id string) bool {
 // ccoreScannerIdentity names the scanner a certificate was checked with. The
 // identity is the concrete type name of the scanner value: a certificate holds
 // for that type, and the configuration hash binds the same name. The hash also
-// covers the scanner's receiver configuration (internal/ccore/scannerid: every
-// field of the struct the scanner value points to, by value). It does not cover
+// covers the scanner's receiver configuration (ccore_scanner.go's
+// ccoreScannerSnapshot: the registered snapshot callback's key, encoding the
+// receiver's configuration fields). It does not cover
 // what a closure captured, a channel, or the state of a lock or of a Language the
 // scanner refers to: a scanner that depends on those is outside what a certificate
 // authenticates. The route reaches the scanner only through this function.
@@ -1158,11 +1137,6 @@ func (p *Parser) ccoreLogSink() func(string) {
 // returns the applicable modes or the reason the request cannot use the core.
 func (p *Parser) ccoreAdmitQuiet() (ccoreAdmission, int, bool) {
 	a, reason, ok, _ := p.ccoreAdmitQuietForErr(false)
-	return a, reason, ok
-}
-
-func (p *Parser) ccoreAdmitQuietFor(forStream bool) (ccoreAdmission, int, bool) {
-	a, reason, ok, _ := p.ccoreAdmitQuietForErr(forStream)
 	return a, reason, ok
 }
 

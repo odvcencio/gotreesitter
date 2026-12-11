@@ -17,7 +17,7 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/ccore/certified"
 )
 
-// from parser_typescript_merge_cap_subsumption_test.go
+// from parser_typescript_merge_cap_subsumption_test.go; the original file was removed in #1929
 // ironwoodParseNoFatal parses source with the named grammar and returns the
 // tree and language without failing on a parse-level ERROR, so the caller can
 // assert the error state itself.
@@ -51,22 +51,14 @@ func ironwoodParseNoFatal(t *testing.T, name, src string) (*gotreesitter.Tree, *
 	return tree, lang
 }
 
-// from parser_external_scanner_incremental_test.go
-func requireAuthenticatedTokenInvariantReuse(t *testing.T, profile gotreesitter.IncrementalParseProfile) {
-	t.Helper()
-	if profile.ReuseUnsupported || profile.ReusedSubtrees == 0 {
-		t.Fatalf("edit did not use incremental reuse: %+v", profile)
-	}
-}
-
-// from incremental_invariant_gate_test.go
+// from internal/engine/incremental_invariant_gate_test.go
 type incrGateCorpusEntry struct {
 	language string
 	path     string // relative to testdata/incremental_gate
 	stride   int
 }
 
-// from incremental_invariant_gate_test.go
+// from internal/engine/incremental_invariant_gate_test.go
 var incrGateCorpus = []incrGateCorpusEntry{
 	{language: "python", path: "python_setup.py", stride: 1},
 	{language: "python", path: "python_large_indent.py", stride: 900},
@@ -79,7 +71,7 @@ var incrGateCorpus = []incrGateCorpusEntry{
 	{language: "c", path: "c_repeated_functions.c", stride: 3999},
 }
 
-// from incremental_invariant_gate_test.go
+// from internal/engine/incremental_invariant_gate_test.go
 // incrGateErrReuseActive reports whether lang's certificate enables ErrReuse
 // (D8 error-tree split). All Parser parses route through internal/ccore.
 func incrGateErrReuseActive(lang *gotreesitter.Language, incr *gotreesitter.Tree) bool {
@@ -94,7 +86,7 @@ func incrGateErrReuseActive(lang *gotreesitter.Language, incr *gotreesitter.Tree
 	return hasCert && cert.Modes&certified.ErrReuse != 0
 }
 
-// from incremental_invariant_gate_test.go
+// from internal/engine/incremental_invariant_gate_test.go
 func incrGateAllowD8ErrorSplit(
 	errReuse bool,
 	oldErr, freshErr, incrHasErrorNode, incrHasError bool,
@@ -116,12 +108,12 @@ func incrGateAllowD8ErrorSplit(
 	return true
 }
 
-// from incremental_invariant_gate_test.go
+// from internal/engine/incremental_invariant_gate_test.go
 type incrGateDivergence struct {
 	kind, nodeType, path, detail string
 }
 
-// from incremental_invariant_gate_test.go
+// from internal/engine/incremental_invariant_gate_test.go
 func incrGateFirstDivergence(lang *gotreesitter.Language, fresh, incr *gotreesitter.Node, ancestorPath []string) *incrGateDivergence {
 	if fresh == nil || incr == nil {
 		if fresh != incr {

@@ -86,7 +86,7 @@ func (ctx *lrContext) buildLR0() {
 	ctx.ensureLR0SymbolSeenCapacity(len(ng.Symbols))
 	ctx.ensureLR0SymbolBucketCapacity(len(ng.Symbols))
 	ctx.ensureLR0Dot0ClosureSeeds()
-	contextTagsEnabled := os.Getenv("GOT_LR_DISABLE_CONTEXT_TAGS") != "1" && len(ng.Productions) >= 2000
+	contextTagsEnabled := len(ng.Productions) >= 2000
 	if contextTagsEnabled {
 		ctx.ensureRepeatWrapperLHS()
 		ctx.ensureLR0RepeatSourceCapacity(len(ng.Symbols))

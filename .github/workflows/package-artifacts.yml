@@ -21,6 +21,9 @@ permissions:
 jobs:
   build-packages:
     runs-on: ubuntu-latest
+    # No successful run history for this workflow yet; generous limit for
+    # the sequential multi-platform packaging steps below.
+    timeout-minutes: 60
     env:
       TAG: ${{ inputs.tag || github.event.release.tag_name }}
     steps:

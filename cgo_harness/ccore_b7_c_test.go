@@ -431,8 +431,6 @@ func b7Median(v []int64) int64 {
 	return s[len(s)/2]
 }
 
-func b7Dockerps() string { return "" }
-
 // TestCcoreB7Timing measures the three arms alternating inside this process.
 func TestCcoreB7Timing(t *testing.T) {
 	if os.Getenv("CCORE_B7_LANG") == "" {

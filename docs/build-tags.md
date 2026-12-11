@@ -10,6 +10,26 @@ GOTREESITTER_GRAMMAR_BLOB_DIR=/path/to/blobs  # required
 GOTREESITTER_GRAMMAR_BLOB_MMAP=false           # disable mmap (Unix only)
 ```
 
+**Grammargen-built blob overrides** (development only):
+
+```sh
+GOTREESITTER_GRAMMARGEN_BLOB_DIR=/path/to/blobs
+```
+
+When set, loading a built-in language first looks for `<name>.bin` in that
+directory and, if it loads, uses that grammargen-built blob instead of the
+embedded one. If the file is missing, the embedded blob is used. If the file
+is present but bad — unreadable, corrupt, an incompatible ABI version, or
+without the scanner adaptation it needs — the embedded blob is used as a
+fallback, silently at load time. A failed override is cached by path until
+`grammars.PurgeEmbeddedLanguageCache()` clears the cache or the process
+exits; replacing or deleting the file does not clear a recorded error. A
+file that is missing is checked again on each load. Call
+`grammars.GrammargenBlobOverrideError(name)` to read the recorded error: it
+returns nil when no override directory is set, when there is no file for the
+language, when the name is not a bare language name, or when the override
+loaded.
+
 **Curated language set** (smaller binary):
 
 ```sh
@@ -94,10 +114,9 @@ See [api-guide.md](api-guide.md) for the Go API.
 ## GLR stack cap in tests and scripts
 
 `GOT_GLR_MAX_STACKS` is not a library setting. No non-test Go code in the
-library reads it. Only test and tooling code uses it: `roottest/bench`
-(`effectiveGLRMaxStacksForStats`), several `cgo_harness` tests, and the
-`cgo_harness/docker` scripts that pass it into their containers. Setting it
-does not change what `Parser.Parse` does.
+library reads it. Only test and tooling code uses it: several `cgo_harness`
+tests, and the `cgo_harness/docker` scripts that pass it into their
+containers. Setting it does not change what `Parser.Parse` does.
 
 ## Legacy benchmark compatibility only
 

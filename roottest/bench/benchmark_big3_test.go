@@ -56,15 +56,6 @@ func makePythonFStringCompatibilityBenchmarkSource(lineCount int) []byte {
 	return buf
 }
 
-func makePythonFStringSplatBenchmarkSource(lineCount int) []byte {
-	const line = "f\"{*values,}\"\n"
-	buf := make([]byte, 0, lineCount*len(line))
-	for i := 0; i < lineCount; i++ {
-		buf = append(buf, line...)
-	}
-	return buf
-}
-
 func benchmarkParseFullDFA(b *testing.B, spec dfaBenchmarkSpec) {
 	lang := spec.lang()
 	parser := gotreesitter.NewParser(lang)

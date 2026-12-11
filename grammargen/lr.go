@@ -289,10 +289,6 @@ func (a *lrAction) ensureShiftContributors() {
 	}
 }
 
-func (a *lrAction) addShiftContributor(lhs, prec int, hasPrec bool, assoc Assoc) {
-	a.addShiftContributorWithNamed(lhs, prec, hasPrec, false, assoc)
-}
-
 func (a *lrAction) addShiftContributorWithNamed(lhs, prec int, hasPrec, precIsNamed bool, assoc Assoc) {
 	if a == nil || lhs <= 0 {
 		return
@@ -674,12 +670,6 @@ func buildLRTablesInternal(bgCtx context.Context, ng *NormalizedGrammar, trackPr
 	// budget limit takes minutes. Route them directly to LALR.
 	if len(ng.Productions) > 5000 {
 		usePreciseExternalBuilder = false
-	}
-	if os.Getenv("GOT_LR_FORCE_EXTERNAL_LALR") == "1" {
-		usePreciseExternalBuilder = false
-	}
-	if os.Getenv("GOT_LR_FORCE_PRECISE_EXTERNAL") == "1" {
-		usePreciseExternalBuilder = len(ng.ExternalSymbols) > 0
 	}
 	if len(ng.Productions) > 400 && !usePreciseExternalBuilder {
 		itemSets = ctx.buildItemSetsLALR()
@@ -2561,9 +2551,6 @@ func (ctx *lrContext) isAnnotationArgumentCarrierSet(set *lrItemSet) bool {
 }
 
 func (ctx *lrContext) annotationArgTagForTransition(sourceState int, closedSet *lrItemSet) uint32 {
-	if os.Getenv("GOT_LR_DISABLE_CONTEXT_TAGS") == "1" {
-		return 0
-	}
 	if len(ctx.ng.Productions) < 2000 || sourceState < 0 || sourceState >= len(ctx.itemSets) {
 		return 0
 	}
@@ -2735,9 +2722,6 @@ func (ctx *lrContext) stateHasRecursiveRepeatSource(set *lrItemSet, lhs int) boo
 }
 
 func (ctx *lrContext) repeatWrapperSourceTagForTransition(sourceState, sym int, closedSet *lrItemSet) uint32 {
-	if os.Getenv("GOT_LR_DISABLE_CONTEXT_TAGS") == "1" {
-		return 0
-	}
 	if len(ctx.ng.Productions) < 2000 || sourceState < 0 || sourceState >= len(ctx.itemSets) {
 		return 0
 	}
@@ -2790,9 +2774,6 @@ func (ctx *lrContext) stateEntersConditionalTypeRHS(state, sym int) bool {
 }
 
 func (ctx *lrContext) conditionalTypeContextTagForTransition(sourceState, sym int, closedSet *lrItemSet) uint32 {
-	if os.Getenv("GOT_LR_DISABLE_CONTEXT_TAGS") == "1" {
-		return 0
-	}
 	if len(ctx.ng.Productions) < 2000 || sourceState < 0 || sourceState >= len(ctx.itemSets) {
 		return 0
 	}
@@ -2838,9 +2819,6 @@ func (ctx *lrContext) entersTemplateAnnotationTypeContinuation(sourceState, sym 
 }
 
 func (ctx *lrContext) templateContextTagForTransition(sourceState, sym int, closedSet *lrItemSet) uint32 {
-	if os.Getenv("GOT_LR_DISABLE_CONTEXT_TAGS") == "1" {
-		return 0
-	}
 	if len(ctx.ng.Productions) < 2000 || sourceState < 0 || sourceState >= len(ctx.itemSets) {
 		return 0
 	}
@@ -2873,9 +2851,6 @@ func (ctx *lrContext) templateContextTagForTransition(sourceState, sym int, clos
 }
 
 func (ctx *lrContext) operatorLiteralMergeTag(set *lrItemSet) uint32 {
-	if os.Getenv("GOT_LR_DISABLE_CONTEXT_TAGS") == "1" {
-		return 0
-	}
 	if len(ctx.ng.Productions) < 2000 || ctx.operatorIdentSym < 0 || ctx.operatorStarSym < 0 || ctx.nonNullLiteralSym < 0 {
 		return 0
 	}
@@ -3024,7 +2999,6 @@ func (ctx *lrContext) buildItemSets() []lrItemSet {
 	ctx.ensureProvenance()
 
 	tokenCount := ctx.tokenCount
-	disableStateMerging := os.Getenv("GOT_LR_DISABLE_STATE_MERGE") == "1"
 
 	// Hash tables for state lookup.
 	// fullMap: fullHash → chain of states with that hash (exact LR(1) match)
@@ -3050,11 +3024,6 @@ func (ctx *lrContext) buildItemSets() []lrItemSet {
 	} else if len(ctx.ng.ExternalSymbols) > 0 {
 		exactPrefixStates = 1024
 	}
-	if v := os.Getenv("GOT_LR_EXACT_PREFIX_STATES"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
-			exactPrefixStates = n
-		}
-	}
 	preciseStateBudget := 0
 	if len(ctx.ng.ExternalSymbols) > 0 {
 		// Preserve the precise external path where it converges quickly, but
@@ -3069,7 +3038,7 @@ func (ctx *lrContext) buildItemSets() []lrItemSet {
 		}
 	}
 	activateMergeMaps := func() {
-		if disableStateMerging || len(ctx.itemSets) < exactPrefixStates {
+		if len(ctx.itemSets) < exactPrefixStates {
 			return
 		}
 		// Intentionally do not backfill the canonical prefix into the merge maps.
@@ -3091,9 +3060,7 @@ func (ctx *lrContext) buildItemSets() []lrItemSet {
 			coreMap = make(map[uint64]*stateHashEntry)
 		}
 	}
-	if !disableStateMerging {
-		activateMergeMaps()
-	}
+	activateMergeMaps()
 	ctx.needCompletionLAHash = useExtendedMerging
 
 	// Initial item set: closure of [S' → .S, $end]

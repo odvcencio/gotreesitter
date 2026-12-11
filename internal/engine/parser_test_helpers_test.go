@@ -30,7 +30,7 @@ package engine
 //	State 3: whitespace (skip)
 func buildArithmeticLanguage() *Language {
 	return NewLanguage(&LanguageFields{
-		LanguageName:               "arithmetic",
+		LanguageName:       "arithmetic",
 		SymbolCount:        4,
 		TokenCount:         3,
 		ExternalTokenCount: 0,
@@ -158,7 +158,7 @@ func buildArithmeticLanguage() *Language {
 // recovery can pop to an ancestor state and apply ParseActionRecover there.
 func buildArithmeticRecoverLanguage() *Language {
 	return NewLanguage(&LanguageFields{
-		LanguageName:               "arithmetic_recover",
+		LanguageName:       "arithmetic_recover",
 		SymbolCount:        5,
 		TokenCount:         4,
 		ExternalTokenCount: 0,
@@ -267,7 +267,7 @@ func buildArithmeticRecoverLanguage() *Language {
 // the shifted branch can still reduce source -> "a" "b" and accept at EOF.
 func buildPrefixAcceptLanguage() *Language {
 	return NewLanguage(&LanguageFields{
-		LanguageName:               "prefix_accept",
+		LanguageName:       "prefix_accept",
 		SymbolCount:        4,
 		TokenCount:         3,
 		ExternalTokenCount: 0,
@@ -353,55 +353,6 @@ func buildPrefixAcceptLanguage() *Language {
 					{Lo: '\n', Hi: '\n', NextState: 3},
 				},
 			},
-		},
-	})
-}
-
-func buildKeywordStateLanguageDense() *Language {
-	return NewLanguage(&LanguageFields{
-		LanguageName:                "keyword_state_dense",
-		SymbolCount:         4,
-		TokenCount:          3,
-		StateCount:          3,
-		LargeStateCount:     3,
-		KeywordCaptureToken: 1, // identifier
-		KeywordLexStates: []LexState{
-			{AcceptToken: 0},
-			{AcceptToken: 1}, // capture token
-			{AcceptToken: 2}, // keyword token
-		},
-		// columns: EOF(0), IDENT(1), KW_IF(2), stmt(3)
-		ParseTable: [][]uint16{
-			{0, 3, 4, 0}, // state 0: keyword allowed
-			{0, 3, 0, 0}, // state 1: identifier-only
-			{0, 0, 4, 0}, // state 2: keyword-only
-		},
-	})
-}
-
-func buildKeywordStateLanguageSmall() *Language {
-	return NewLanguage(&LanguageFields{
-		LanguageName:                "keyword_state_small",
-		SymbolCount:         4,
-		TokenCount:          3,
-		StateCount:          2,
-		LargeStateCount:     1,
-		KeywordCaptureToken: 1, // identifier
-		KeywordLexStates: []LexState{
-			{AcceptToken: 0},
-			{AcceptToken: 2}, // keyword token
-		},
-		// state 0 dense row: no keyword actions
-		ParseTable: [][]uint16{
-			{0, 3, 0, 0},
-		},
-		// state 1 uses small table and allows KW_IF (symbol 2).
-		SmallParseTableMap: []uint32{0},
-		SmallParseTable: []uint16{
-			1, // group count
-			4, // section action index
-			1, // symbol count
-			2, // KW_IF symbol
 		},
 	})
 }

@@ -431,6 +431,15 @@ Verified against `grammargen/lr.go` and `grammargen/assemble.go` at v0.56.0 (com
   with `build LR tables: LALR LR0 state budget exceeded (...)`. Use them in
   CI to catch a grammar change that explodes the automaton, rather than
   discovering it as a multi-minute build.
+- **The nonterminal-extra chain budget fails hard.**
+  `GOT_LR_EXTRA_CHAIN_STATE_BUDGET` (a positive integer) replaces the
+  computed synthetic-state cap for nonterminal-extra chains
+  (`max(24 × mainStateCount, 50000)` when unset). It only changes whether
+  generation stops: exceeding the cap aborts generation with an
+  `ExtraChainSyntheticStateBudgetError`, and a grammar that builds within
+  the cap produces the same tables whatever the cap is. Raising it for
+  diagnosis lets a pathological extra chain keep minting states, so it can
+  trade a fast error for a long, memory-hungry build.
 - **Parse-action group indexes are uint16.** Table cells index into
   `ParseActions`, so a grammar needs to stay under 65,535 *distinct* action
   groups. Semantic deduplication in `buildParseTables`

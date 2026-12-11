@@ -12,7 +12,6 @@ package cgoharness
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
 	"testing"
 
@@ -201,107 +200,8 @@ func fddFirst(g *gts.Node, lang *gts.Language, c *sitter.Node, path string) *fdd
 	return nil
 }
 
-func fddBuildSignature(file string, goRoot *gts.Node, lang *gts.Language, cRoot *sitter.Node, src []byte, stopReason, goRuntime string) *fddSignature {
-	sig := fddFirst(goRoot, lang, cRoot, "root")
-	if sig == nil {
-		return nil
-	}
-	sig.File = file
-	sig.GoRootType = goRoot.Type(lang)
-	sig.GoRootStart = goRoot.StartByte()
-	sig.GoRootEnd = goRoot.EndByte()
-	sig.GoRootChildren = goRoot.ChildCount()
-	sig.GoRootHasError = goRoot.HasError()
-	sig.CRootKind = cRoot.Kind()
-	sig.CRootStart = uint32(cRoot.StartByte())
-	sig.CRootEnd = uint32(cRoot.EndByte())
-	sig.CRootChildren = int(cRoot.ChildCount())
-	sig.CRootHasError = cRoot.HasError()
-	sig.GoErrorCount, sig.GoMissingCount = fddCountGoIntegrity(goRoot, lang)
-	sig.CErrorCount, sig.CMissingCount = fddCountCIntegrity(cRoot)
-	sig.OracleRelation = fddOracleRelation(sig.GoErrorCount, sig.GoMissingCount, sig.CErrorCount, sig.CMissingCount)
-	sig.GoStopReason = stopReason
-	sig.GoRuntime = goRuntime
-	sig.GoText = fddExcerpt(src, sig.GoStart, sig.GoEnd)
-	sig.CText = fddExcerpt(src, sig.CStart, sig.CEnd)
-	return sig
-}
-
 func fddQuote(s string) string {
 	return strconv.Quote(s)
-}
-
-func fddPrintSignature(lang string, sig *fddSignature) {
-	fmt.Printf("DIVERGE-SIG lang=%s file=%s base=%s goRoot=%s goRootSpan=%d:%d goRootCC=%d goRootErr=%v cRoot=%s cRootSpan=%d:%d cRootCC=%d cRootErr=%v oracle=%s goStop=%s goRuntime=%s path=%s diff=%s goType=%s cType=%s goSpan=%d:%d cSpan=%d:%d goCC=%d cCC=%d goText=%s cText=%s\n",
-		fddQuote(lang),
-		fddQuote(sig.File),
-		fddQuote(filepath.Base(sig.File)),
-		fddQuote(sig.GoRootType),
-		sig.GoRootStart,
-		sig.GoRootEnd,
-		sig.GoRootChildren,
-		sig.GoRootHasError,
-		fddQuote(sig.CRootKind),
-		sig.CRootStart,
-		sig.CRootEnd,
-		sig.CRootChildren,
-		sig.CRootHasError,
-		fddQuote(sig.OracleRelation),
-		fddQuote(sig.GoStopReason),
-		fddQuote(sig.GoRuntime),
-		fddQuote(sig.Path),
-		fddQuote(sig.DiffKind),
-		fddQuote(sig.GoType),
-		fddQuote(sig.CType),
-		sig.GoStart,
-		sig.GoEnd,
-		sig.CStart,
-		sig.CEnd,
-		sig.GoChildren,
-		sig.CChildren,
-		fddQuote(sig.GoText),
-		fddQuote(sig.CText),
-	)
-}
-
-func fddPrintProgress(lang string, sig *fddSignature, fileIndex, fileTotal, bytes int, elapsedMS int64) {
-	fmt.Printf("MEASURE-PROGRESS lang=%s file=%d/%d base=%s path=%s bytes=%d phase=comparison_diag result=diverge diff=%s firstDiffPath=%s goType=%s cType=%s goSpan=%d:%d cSpan=%d:%d goCC=%d cCC=%d goRoot=%s goRootSpan=%d:%d goRootCC=%d goRootErr=%v cRoot=%s cRootSpan=%d:%d cRootCC=%d cRootErr=%v goErrors=%d cErrors=%d goMissing=%d cMissing=%d oracle=%s goStop=%s runtime=%s goRuntime=%s elapsed_ms=%d\n",
-		fddQuote(lang),
-		fileIndex,
-		fileTotal,
-		fddQuote(filepath.Base(sig.File)),
-		fddQuote(sig.File),
-		bytes,
-		fddQuote(sig.DiffKind),
-		fddQuote(sig.Path),
-		fddQuote(sig.GoType),
-		fddQuote(sig.CType),
-		sig.GoStart,
-		sig.GoEnd,
-		sig.CStart,
-		sig.CEnd,
-		sig.GoChildren,
-		sig.CChildren,
-		fddQuote(sig.GoRootType),
-		sig.GoRootStart,
-		sig.GoRootEnd,
-		sig.GoRootChildren,
-		sig.GoRootHasError,
-		fddQuote(sig.CRootKind),
-		sig.CRootStart,
-		sig.CRootEnd,
-		sig.CRootChildren,
-		sig.CRootHasError,
-		sig.GoErrorCount,
-		sig.CErrorCount,
-		sig.GoMissingCount,
-		sig.CMissingCount,
-		fddQuote(sig.OracleRelation),
-		fddQuote(sig.GoStopReason),
-		fddQuote(sig.GoRuntime),
-		fddQuote(sig.GoRuntime),
-		elapsedMS,
-	)
 }
 
 func fddDumpBoth(g *gts.Node, lang *gts.Language, c *sitter.Node, src []byte, path string, t *testing.T) {

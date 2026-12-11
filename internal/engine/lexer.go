@@ -102,11 +102,6 @@ func (t *Token) setLexFlag(flag tokenLexFlags, on bool) {
 	}
 }
 
-func (t Token) missingDependencyExact() bool { return t.lexFlags&tokenFlagMissingDependencyExact != 0 }
-func (t Token) lexerSkippedPrefix() bool     { return t.lexFlags&tokenFlagSkippedPrefix != 0 }
-func (t Token) lexerErrorModeLexed() bool    { return t.lexFlags&tokenFlagErrorModeLexed != 0 }
-func (t Token) lexerDroppedInput() bool      { return !t.Missing && t.missingStackRef == ^uint32(0) }
-
 func (t Token) lexerInternalDFALexed() bool { return t.lexFlags&tokenFlagInternalDFALexed != 0 }
 func (t Token) isKeyword() bool             { return t.lexFlags&tokenFlagKeyword != 0 }
 

@@ -161,12 +161,6 @@ func issue728INISource(target int) []byte {
 	})
 }
 
-func issue728PythonSource(target int) []byte {
-	return issue728FillSource(target, func(i int) string {
-		return fmt.Sprintf("def f%d():\n    value = %d\n    return value\n\n", i, i)
-	})
-}
-
 func issue728GoSource(target int) []byte {
 	var builder strings.Builder
 	builder.WriteString("package main\n\n")

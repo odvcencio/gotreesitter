@@ -611,7 +611,7 @@ func decodeEmbeddedLanguage(blobName string) (*gotreesitter.Language, [32]byte, 
 // same grammar.
 //
 // A tool that measures a shipped or candidate grammars/grammar_blobs/*.bin
-// file directly (cmd/crecoverygatefleet, cmd/grammar_update_guard) should
+// file directly (cmd/grammar_update_guard) should
 // decode through this function instead of assembling the steps itself, so a
 // future decode-time repair cannot silently drift its measurement away from
 // the language a parser actually uses.
@@ -830,14 +830,6 @@ func embeddedLanguageHasSymbolName(lang *gotreesitter.Language, name string) boo
 		}
 	}
 	return false
-}
-
-func decodeLanguageBlobFromPath(path string) (*gotreesitter.Language, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("read grammar blob %q: %w", path, err)
-	}
-	return decodeLanguageBlobData(path, data)
 }
 
 // repairNoLookaheadLexModes reconstructs C's END_OF_NON_TERMINAL_EXTRA

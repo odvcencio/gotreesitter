@@ -756,13 +756,6 @@ func TestCcoreRouteStates(t *testing.T) {
 	}
 }
 
-func boolInt(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
-}
-
 // TestCcoreRouteLookahead: NewLookaheadIterator(lang, node.ParseState()) on a
 // core tree lists the symbols that C's lookahead iterator lists for
 // ts_node_next_parse_state (CCORE_ROUTE_LOOKAHEAD=1).

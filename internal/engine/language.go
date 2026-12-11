@@ -304,31 +304,6 @@ func (l *Language) KeywordLexAsciiTable() [][128]int32 {
 	return l.keywordLexAsciiTable
 }
 
-func (l *Language) keywordLexCouldMatch(source []byte, start, end int) bool {
-	if l == nil || len(l.keywordLexStates()) == 0 {
-		return true
-	}
-	l.keywordPrefilterOnce.Do(func() {
-		l.keywordPrefilter = l.buildKeywordLexPrefilter()
-	})
-	filter := l.keywordPrefilter
-	if filter.allowAll {
-		return true
-	}
-	if !filter.hasAny || start < 0 || end <= start || end > len(source) {
-		return false
-	}
-	n := end - start
-	if n >= 256 {
-		return false
-	}
-	if filter.lengths[n/64]&(uint64(1)<<uint(n%64)) == 0 {
-		return false
-	}
-	first := source[start]
-	return filter.first[first/64]&(uint64(1)<<uint(first%64)) != 0
-}
-
 func (l *Language) buildKeywordLexPrefilter() keywordLexPrefilter {
 	if l == nil || len(l.keywordLexStates()) == 0 {
 		return keywordLexPrefilter{allowAll: true}
@@ -614,10 +589,6 @@ func languageParseActionsSize(actions []ParseActionEntry) int64 {
 	return size
 }
 
-func languageStateIDMapSize(m map[uint64]StateID) int64 {
-	return int64(len(m)) * int64(unsafe.Sizeof(uint64(0))+unsafe.Sizeof(StateID(0)))
-}
-
 func languageLexStatesSize(states []LexState) int64 {
 	size := languageSliceSize(states)
 	for _, state := range states {
@@ -677,22 +648,6 @@ func (l *Language) symbolByNameAndNamed(name string, named bool) (Symbol, bool) 
 	l.buildSymbolMaps()
 	sym, ok := l.symbolNameNamedMap[symbolNameNamedKey{name: name, named: named}]
 	return sym, ok
-}
-
-func (l *Language) visibleSymbolByNameAndNamed(name string, named bool) (Symbol, bool) {
-	if name == "_" {
-		return 0, true
-	}
-	l.buildSymbolMaps()
-	sym, ok := l.visibleSymbolNameMap[symbolNameNamedKey{name: name, named: named}]
-	return sym, ok
-}
-
-func (l *Language) symbolByNamePreferNamed(name string) (Symbol, bool) {
-	if sym, ok := l.symbolByNameAndNamed(name, true); ok {
-		return sym, true
-	}
-	return l.SymbolByName(name)
 }
 
 // TokenSymbolsByName returns all terminal token symbols whose display name
