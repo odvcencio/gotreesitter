@@ -407,14 +407,17 @@ func (s *Source) readItem(item []token, enum map[string]int64, defined map[strin
 			return "", err
 		}
 		var vs []uint32
+		prevNumber := false
 		for _, t := range body {
 			if t.text == "," {
+				prevNumber = false
 				continue
 			}
-			if t.kind != tokNumber || t.num > maxState {
+			if t.kind != tokNumber || t.num > maxState || prevNumber {
 				return "", fmt.Errorf("%s: unexpected %v", name, t)
 			}
 			vs = append(vs, uint32(t.num))
+			prevNumber = true
 		}
 		if len(vs) == 0 {
 			return "", fmt.Errorf("%s is empty", name)

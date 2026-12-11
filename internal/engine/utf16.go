@@ -3,6 +3,8 @@ package engine
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
+	"math"
 	"sort"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -87,7 +89,10 @@ func DecodeUTF16Bytes(source []byte, order UTF16ByteOrder) ([]uint16, error) {
 // IncludedRangesForUTF16 converts UTF-16 included ranges into the parser's
 // internal UTF-8 byte ranges. The returned Range points use UTF-8 columns.
 func IncludedRangesForUTF16(source []uint16, ranges []UTF16Range) ([]Range, bool) {
-	_, sourceMap := encodeUTF16ToUTF8WithMap(source)
+	_, sourceMap, err := encodeUTF16ToUTF8WithMapChecked(source)
+	if err != nil {
+		return nil, false
+	}
 	out, ok := sourceMap.includedRangesForUTF16(ranges)
 	if !ok {
 		return nil, false
@@ -150,6 +155,11 @@ type utf16SourceMap struct {
 }
 
 func encodeUTF16ToUTF8WithMap(source []uint16) ([]byte, *utf16SourceMap) {
+	out, m, _ := encodeUTF16ToUTF8WithMapChecked(source)
+	return out, m
+}
+
+func encodeUTF16ToUTF8WithMapChecked(source []uint16) ([]byte, *utf16SourceMap, error) {
 	lineStartCap := min(len(source)+1, 128)
 	m := &utf16SourceMap{
 		source:         source,
@@ -163,7 +173,7 @@ func encodeUTF16ToUTF8WithMap(source []uint16) ([]byte, *utf16SourceMap) {
 	m.byteBoundary[0] = true
 	m.unitBoundary[0] = true
 	if len(source) == 0 {
-		return nil, m
+		return nil, m, nil
 	}
 
 	// ASCII source is common for editor buffers even when represented as UTF-16.
@@ -181,6 +191,9 @@ func encodeUTF16ToUTF8WithMap(source []uint16) ([]byte, *utf16SourceMap) {
 
 		unitEnd := unitStart + unitSize
 		byteEnd := byteStart + byteSize
+		if err := checkUTF16ByteOffsets(uint64(byteStart), uint64(byteEnd)); err != nil {
+			return nil, nil, err
+		}
 		m.unitToByte[unitStart] = uint32(byteStart)
 		for u := unitStart + 1; u < unitEnd; u++ {
 			m.unitToByte[u] = uint32(byteStart)
@@ -203,7 +216,7 @@ func encodeUTF16ToUTF8WithMap(source []uint16) ([]byte, *utf16SourceMap) {
 		}
 	}
 	m.utf8 = out
-	return out, m
+	return out, m, nil
 }
 
 func decodeUTF16Rune(source []uint16, pos int) (rune, int) {
@@ -395,4 +408,16 @@ func isUTF16LeadSurrogate(u uint16) bool {
 
 func isUTF16TrailSurrogate(u uint16) bool {
 	return 0xDC00 <= u && u <= 0xDFFF
+}
+
+// checkUTF16ByteOffsets reports whether byteStart and byteEnd fit in a
+// uint32, so the source map never narrows a larger offset.
+func checkUTF16ByteOffsets(byteStart, byteEnd uint64) error {
+	if byteStart > math.MaxUint32 {
+		return fmt.Errorf("utf16: byte offset %d exceeds maximum %d: %w", byteStart, uint64(math.MaxUint32), ErrInvalidUTF16Range)
+	}
+	if byteEnd > math.MaxUint32 {
+		return fmt.Errorf("utf16: byte offset %d exceeds maximum %d: %w", byteEnd, uint64(math.MaxUint32), ErrInvalidUTF16Range)
+	}
+	return nil
 }

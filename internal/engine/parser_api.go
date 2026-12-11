@@ -573,7 +573,10 @@ func (p *Parser) ParseUTF16(source []uint16) (*Tree, error) {
 }
 
 func (p *Parser) parseUTF16(source []uint16) (*Tree, error) {
-	utf8Source, sourceMap := encodeUTF16ToUTF8WithMap(source)
+	utf8Source, sourceMap, err := encodeUTF16ToUTF8WithMapChecked(source)
+	if err != nil {
+		return nil, err
+	}
 	tree, err := p.parse(utf8Source)
 	if err != nil {
 		return nil, err
@@ -603,7 +606,10 @@ func (p *Parser) ParseUTF16WithTokenSourceFactory(source []uint16, factory Token
 }
 
 func (p *Parser) parseUTF16WithTokenSourceFactory(source []uint16, factory TokenSourceFactory) (*Tree, error) {
-	utf8Source, sourceMap := encodeUTF16ToUTF8WithMap(source)
+	utf8Source, sourceMap, err := encodeUTF16ToUTF8WithMapChecked(source)
+	if err != nil {
+		return nil, err
+	}
 	tree, err := p.parseWithTokenSourceFactory(utf8Source, factory)
 	if err != nil {
 		return nil, err
@@ -761,7 +767,10 @@ func (p *Parser) ParseIncrementalUTF16(source []uint16, oldTree *Tree) (*Tree, e
 }
 
 func (p *Parser) parseIncrementalUTF16(source []uint16, oldTree *Tree) (*Tree, error) {
-	utf8Source, sourceMap := encodeUTF16ToUTF8WithMap(source)
+	utf8Source, sourceMap, err := encodeUTF16ToUTF8WithMapChecked(source)
+	if err != nil {
+		return nil, err
+	}
 	tree, err := p.parseIncremental(utf8Source, oldTree)
 	if err != nil {
 		return nil, err
@@ -791,7 +800,10 @@ func (p *Parser) ParseIncrementalUTF16WithTokenSourceFactory(source []uint16, ol
 }
 
 func (p *Parser) parseIncrementalUTF16WithTokenSourceFactory(source []uint16, oldTree *Tree, factory TokenSourceFactory) (*Tree, error) {
-	utf8Source, sourceMap := encodeUTF16ToUTF8WithMap(source)
+	utf8Source, sourceMap, err := encodeUTF16ToUTF8WithMapChecked(source)
+	if err != nil {
+		return nil, err
+	}
 	tree, err := p.parseIncrementalWithTokenSourceFactory(utf8Source, oldTree, factory)
 	if err != nil {
 		return nil, err
@@ -1198,17 +1210,20 @@ func markTruncatedTreeHasError(rt ParseRuntime, root *Node) {
 }
 
 func bytesAreParserPadding(source []byte, start, end uint32) bool {
-	for i := int(start); i < int(end); i++ {
+	if uint64(end) > uint64(len(source)) {
+		return false
+	}
+	for i := start; i < end; i++ {
 		switch source[i] {
 		case ' ', '\t', '\r', '\n', '\f', '\v':
 			continue
 		case '\\':
 			next := i + 1
-			if next < int(end) && source[next] == '\n' {
+			if next < end && source[next] == '\n' {
 				i = next
 				continue
 			}
-			if next+1 < int(end) && source[next] == '\r' && source[next+1] == '\n' {
+			if next < end && next+1 < end && source[next] == '\r' && source[next+1] == '\n' {
 				i = next + 1
 				continue
 			}
@@ -1224,7 +1239,7 @@ func parserTailAllowsCleanAcceptance(source []byte, start, end uint32, included 
 	if start >= end {
 		return true
 	}
-	if start > end || int(end) > len(source) {
+	if uint64(end) > uint64(len(source)) {
 		return false
 	}
 	if len(included) == 0 {

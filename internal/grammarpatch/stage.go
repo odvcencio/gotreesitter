@@ -6,12 +6,27 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // StageWritableCopy copies srcDir into dstDir with owner-writable permissions
 // so patches and parser regeneration never mutate a read-only checkout mount
 // and temporary copies can always be cleaned up.
 func StageWritableCopy(srcDir, dstDir string) error {
+	srcResolved, err := resolveStagePath(srcDir)
+	if err != nil {
+		return fmt.Errorf("resolve source dir %s: %w", srcDir, err)
+	}
+	dstResolved, err := resolveStagePath(dstDir)
+	if err != nil {
+		return fmt.Errorf("resolve stage dir %s: %w", dstDir, err)
+	}
+	if isPathWithin(dstResolved, srcResolved) || isPathWithin(srcResolved, dstResolved) {
+		return fmt.Errorf("stage dir %s overlaps source dir %s", dstDir, srcDir)
+	}
+	// Operate on the resolved paths so the filesystem operations act on the
+	// same directories the overlap guard checked.
+	srcDir, dstDir = srcResolved, dstResolved
 	if err := os.RemoveAll(dstDir); err != nil {
 		return fmt.Errorf("clean stage dir %s: %w", dstDir, err)
 	}
@@ -65,4 +80,55 @@ func copyWritableFile(src, dst string, mode fs.FileMode) error {
 		return err
 	}
 	return out.Close()
+}
+
+// resolveStagePath returns the absolute form of p with symlinks evaluated
+// for the parts that exist, so overlapping-resource checks compare real paths.
+// The path is not cleaned before symlinks are evaluated: "link/.." must
+// resolve in filesystem order (the parent of the link target), not lexically.
+func resolveStagePath(p string) (string, error) {
+	raw := p
+	if !filepath.IsAbs(raw) {
+		wd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		raw = wd + string(filepath.Separator) + raw
+	}
+	if resolved, err := filepath.EvalSymlinks(raw); err == nil {
+		return resolved, nil
+	}
+	// Evaluate the longest existing prefix and re-join the rest, which names
+	// components that do not exist yet.
+	parts := strings.Split(raw, string(filepath.Separator))
+	for i := len(parts) - 1; i > 0; i-- {
+		prefix := strings.Join(parts[:i], string(filepath.Separator))
+		if prefix == "" {
+			prefix = string(filepath.Separator)
+		}
+		resolved, err := filepath.EvalSymlinks(prefix)
+		if err != nil {
+			continue
+		}
+		rest := parts[i:]
+		for _, part := range rest {
+			if part == ".." {
+				return "", fmt.Errorf("path %s has \"..\" after a missing component", p)
+			}
+		}
+		return filepath.Join(append([]string{resolved}, rest...)...), nil
+	}
+	return filepath.Clean(raw), nil
+}
+
+// isPathWithin reports whether path is dir itself or inside dir.
+func isPathWithin(path, dir string) bool {
+	if path == dir {
+		return true
+	}
+	rel, err := filepath.Rel(dir, path)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

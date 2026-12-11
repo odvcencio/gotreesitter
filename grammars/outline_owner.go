@@ -75,7 +75,9 @@ func OutlineOwnerRules(entry LangEntry) []gotreesitter.OutlineOwnerRule {
 	}
 
 	gated := gateOutlineOwnerRules(entry, outlineOwnerRuleTable[name])
-	outlineOwnerRuleCache.Store(name, gated)
+	if entry.Language != nil {
+		outlineOwnerRuleCache.Store(name, gated)
+	}
 	return gated
 }
 
