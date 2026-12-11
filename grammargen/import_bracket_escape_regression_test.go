@@ -24,18 +24,24 @@ func TestImportGrammarJSON_CaseInsensitiveMixedRangeBeforeHyphen(t *testing.T) {
 			if rule == nil || rule.Kind != RulePattern {
 				t.Fatalf("source_file = %#v, want a pattern", rule)
 			}
-			node, err := parseRegex(rule.Value)
+			// Import keeps the pattern and its flags; the legacy fold is
+			// applied explicitly here (the legacy builder does it on a copy).
+			if rule.Value != tc.pattern || rule.Flags != "i" {
+				t.Fatalf("source_file = %#v, want PatFlags(%q, \"i\")", rule, tc.pattern)
+			}
+			folded := makeCaseInsensitivePattern(rule.Value)
+			node, err := parseRegex(folded)
 			if err != nil {
-				t.Fatalf("parseRegex(%q): %v", rule.Value, err)
+				t.Fatalf("parseRegex(%q): %v", folded, err)
 			}
 			for _, r := range tc.match {
 				if !classContainsRune(t, node, r) {
-					t.Errorf("pattern %q must match %q, but it did not", rule.Value, string(r))
+					t.Errorf("pattern %q must match %q, but it did not", folded, string(r))
 				}
 			}
 			for _, r := range []rune{'B', 'b', '1'} {
 				if classContainsRune(t, node, r) {
-					t.Errorf("pattern %q must not match %q, but it did", rule.Value, string(r))
+					t.Errorf("pattern %q must not match %q, but it did", folded, string(r))
 				}
 			}
 			if _, err := GenerateLanguage(g); err != nil {

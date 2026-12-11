@@ -789,11 +789,21 @@ func (ts *JavaTokenSource) numberToken() gotreesitter.Token {
 			ts.cur.advanceByte()
 			ts.cur.advanceByte()
 			hexDigits := 0
-			for !ts.cur.eof() && (isASCIIHex(ts.cur.peekByte()) || ts.cur.peekByte() == '_') {
-				if ts.cur.peekByte() != '_' {
+			// HEX_DIGITS is sep1(hex+, '_') in the pinned grammar: an
+			// underscore joins the literal only between two hex digits,
+			// so 0x1_ ends at the 1 and 0x_1 has no hex digits at all.
+			for !ts.cur.eof() {
+				c := ts.cur.peekByte()
+				if isASCIIHex(c) {
 					hexDigits++
+					ts.cur.advanceByte()
+					continue
 				}
-				ts.cur.advanceByte()
+				if c == '_' && hexDigits > 0 && ts.cur.offset+1 < len(ts.src) && isASCIIHex(ts.src[ts.cur.offset+1]) {
+					ts.cur.advanceByte()
+					continue
+				}
+				break
 			}
 			intDigits := hexDigits
 			beforeFraction := ts.cur
@@ -855,11 +865,21 @@ func (ts *JavaTokenSource) numberToken() gotreesitter.Token {
 			ts.cur.advanceByte()
 			ts.cur.advanceByte()
 			binDigits := 0
-			for !ts.cur.eof() && (ts.cur.peekByte() == '0' || ts.cur.peekByte() == '1' || ts.cur.peekByte() == '_') {
-				if ts.cur.peekByte() != '_' {
+			// Binary digits are sep1([01]+, '_') in the pinned grammar:
+			// an underscore joins the literal only between two binary
+			// digits, so 0b1_ ends at the 1 and 0b_1 has no digits.
+			for !ts.cur.eof() {
+				c := ts.cur.peekByte()
+				if c == '0' || c == '1' {
 					binDigits++
+					ts.cur.advanceByte()
+					continue
 				}
-				ts.cur.advanceByte()
+				if c == '_' && binDigits > 0 && ts.cur.offset+1 < len(ts.src) && (ts.src[ts.cur.offset+1] == '0' || ts.src[ts.cur.offset+1] == '1') {
+					ts.cur.advanceByte()
+					continue
+				}
+				break
 			}
 			if binDigits == 0 {
 				ts.cur = afterZero
