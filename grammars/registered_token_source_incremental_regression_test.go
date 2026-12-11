@@ -12,7 +12,7 @@ import (
 
 // TestIssue454RegisteredTokenSourcesIncrementalMatchesFresh is the issue #454
 // follow-up report's §6 finding, generalized to every registered TokenSource
-// (grammars/runtime/token_source_factory_builtin.go), not just C: a
+// (grammars/runtime/token_source_factory_registry.go), not just C: a
 // Highlighter built with WithTokenSourceFactory drives ParseIncremental
 // through the hand-written grammar-runtime lexer, not the DFA lexer the rest
 // of this package's differential tests exercise. That lexer can diverge from
@@ -150,7 +150,7 @@ type registeredTokenSourceFixture struct {
 }
 
 // registeredTokenSourceDiffFixtures covers every language with a registered
-// TokenSource (grammars/runtime/token_source_factory_builtin.go). Each
+// TokenSource (grammars/runtime/token_source_factory_registry.go). Each
 // fixture repeats a small unit containing the marker until it reaches the
 // requested size, mirroring cmd/issue454bench's generator so the edit
 // happens at a representative "near-top" site inside a real declaration.
