@@ -31,6 +31,7 @@ const (
 type Rule struct {
 	Kind     RuleKind
 	Value    string  // literal/pattern/symbol/field/alias/reserved context/named prec
+	Flags    string  // the `flags` of a `PATTERN` in `grammar.json` (tree-sitter keeps only `i`); empty for every other kind
 	Children []*Rule // sub-rules
 	Prec     int     // precedence value (used when Value == "" on prec rules)
 	Named    bool    // for alias: whether the alias is a named node
@@ -192,6 +193,11 @@ func Str(s string) *Rule {
 // Pat creates a regex pattern rule.
 func Pat(pattern string) *Rule {
 	return &Rule{Kind: RulePattern, Value: pattern}
+}
+
+// PatFlags creates a regex pattern rule with `grammar.json` pattern flags.
+func PatFlags(pattern, flags string) *Rule {
+	return &Rule{Kind: RulePattern, Value: pattern, Flags: flags}
 }
 
 // Sym creates a symbol reference rule.

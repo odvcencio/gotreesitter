@@ -775,6 +775,7 @@ func (ts *JavaTokenSource) numberToken() gotreesitter.Token {
 	isFloat := false
 	isHexFloat := false
 	sawEightOrNine := false
+	var intEndRollback *sourceCursor
 
 	if ts.cur.peekByte() == '0' && ts.cur.offset+1 < len(ts.src) {
 		next := ts.src[ts.cur.offset+1]
@@ -789,11 +790,21 @@ func (ts *JavaTokenSource) numberToken() gotreesitter.Token {
 			ts.cur.advanceByte()
 			ts.cur.advanceByte()
 			hexDigits := 0
-			for !ts.cur.eof() && (isASCIIHex(ts.cur.peekByte()) || ts.cur.peekByte() == '_') {
-				if ts.cur.peekByte() != '_' {
+			// HEX_DIGITS is sep1(hex+, '_') in the pinned grammar: an
+			// underscore joins the literal only between two hex digits,
+			// so 0x1_ ends at the 1 and 0x_1 has no hex digits at all.
+			for !ts.cur.eof() {
+				c := ts.cur.peekByte()
+				if isASCIIHex(c) {
 					hexDigits++
+					ts.cur.advanceByte()
+					continue
 				}
-				ts.cur.advanceByte()
+				if c == '_' && hexDigits > 0 && ts.cur.offset+1 < len(ts.src) && isASCIIHex(ts.src[ts.cur.offset+1]) {
+					ts.cur.advanceByte()
+					continue
+				}
+				break
 			}
 			intDigits := hexDigits
 			beforeFraction := ts.cur
@@ -855,11 +866,21 @@ func (ts *JavaTokenSource) numberToken() gotreesitter.Token {
 			ts.cur.advanceByte()
 			ts.cur.advanceByte()
 			binDigits := 0
-			for !ts.cur.eof() && (ts.cur.peekByte() == '0' || ts.cur.peekByte() == '1' || ts.cur.peekByte() == '_') {
-				if ts.cur.peekByte() != '_' {
+			// Binary digits are sep1([01]+, '_') in the pinned grammar:
+			// an underscore joins the literal only between two binary
+			// digits, so 0b1_ ends at the 1 and 0b_1 has no digits.
+			for !ts.cur.eof() {
+				c := ts.cur.peekByte()
+				if c == '0' || c == '1' {
 					binDigits++
+					ts.cur.advanceByte()
+					continue
 				}
-				ts.cur.advanceByte()
+				if c == '_' && binDigits > 0 && ts.cur.offset+1 < len(ts.src) && (ts.src[ts.cur.offset+1] == '0' || ts.src[ts.cur.offset+1] == '1') {
+					ts.cur.advanceByte()
+					continue
+				}
+				break
 			}
 			if binDigits == 0 {
 				ts.cur = afterZero
@@ -867,16 +888,92 @@ func (ts *JavaTokenSource) numberToken() gotreesitter.Token {
 			}
 		default:
 			isOctal = true
-			for !ts.cur.eof() && (isASCIIDigit(ts.cur.peekByte()) || ts.cur.peekByte() == '_') {
-				if ts.cur.peekByte() == '8' || ts.cur.peekByte() == '9' {
-					sawEightOrNine = true
+			// Octal is '0' sep1([0-7]+, '_') and decimal DIGITS is just
+			// '0', so an underscore right after the leading zero (0_7,
+			// 0_1__2) ends the integer token at the zero. The float
+			// int part DECIMAL_DIGITS (sep1(digits, '_')) can be longer
+			// (0_7.5), so scan that first and roll back to the integer
+			// end when no float follows.
+			afterZero := ts.cur
+			afterZero.advanceByte()
+			digits := 0
+			for !ts.cur.eof() {
+				c := ts.cur.peekByte()
+				if isASCIIDigit(c) {
+					if c == '8' || c == '9' {
+						sawEightOrNine = true
+					}
+					digits++
+					ts.cur.advanceByte()
+					continue
 				}
-				ts.cur.advanceByte()
+				if c == '_' && digits > 0 && ts.cur.offset+1 < len(ts.src) && isASCIIDigit(ts.src[ts.cur.offset+1]) {
+					ts.cur.advanceByte()
+					continue
+				}
+				break
 			}
+			// Integer end: digit groups after the leading zero joined
+			// by a single '_'. Digit groups keep the existing 8/9
+			// whole-token decimal fallback via sawEightOrNine.
+			intEnd := start + 1
+			j := start + 1
+			for j < len(ts.src) && isASCIIDigit(ts.src[j]) {
+				j++
+			}
+			if j > start+1 {
+				intEnd = j
+				for j < len(ts.src) && ts.src[j] == '_' && j+1 < len(ts.src) && isASCIIDigit(ts.src[j+1]) {
+					j++
+					for j < len(ts.src) && isASCIIDigit(ts.src[j]) {
+						j++
+					}
+					intEnd = j
+				}
+			}
+			rollback := afterZero
+			rollback.advanceBytes(intEnd - (start + 1))
+			intEndRollback = &rollback
 		}
 	} else {
-		for !ts.cur.eof() && (isASCIIDigit(ts.cur.peekByte()) || ts.cur.peekByte() == '_') {
+		// DIGITS is [1-9] optional(seq(optional('_'),
+		// sep1(digits, /_+/))) in the pinned grammar, so 1__2 ends
+		// at the 1 while 12__3 and 1_2__3 are single literals.
+		// A lone '0' here is the whole DIGITS.
+		if ts.cur.peekByte() == '0' {
 			ts.cur.advanceByte()
+		} else {
+			ts.cur.advanceByte()
+			i := ts.cur.offset
+			j := i
+			if j < len(ts.src) && ts.src[j] == '_' {
+				j++
+			}
+			k := j
+			for k < len(ts.src) && isASCIIDigit(ts.src[k]) {
+				k++
+			}
+			if k > j {
+				end := k
+				for {
+					m := end
+					for m < len(ts.src) && ts.src[m] == '_' {
+						m++
+					}
+					if m == end {
+						break
+					}
+					n := m
+					for n < len(ts.src) && isASCIIDigit(ts.src[n]) {
+						n++
+					}
+					if n == m {
+						break
+					}
+					end = n
+				}
+				ts.cur.advanceBytes(end - i)
+			}
 		}
 	}
 
@@ -913,6 +1010,10 @@ func (ts *JavaTokenSource) numberToken() gotreesitter.Token {
 				ts.cur = beforeExponent
 			}
 		}
+	}
+
+	if intEndRollback != nil && !isFloat {
+		ts.cur = *intEndRollback
 	}
 
 	digitsEnd := ts.cur.offset
