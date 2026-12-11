@@ -727,8 +727,10 @@ func routeCells(t *testing.T, g routeGrammar, s routeSession) map[string]string 
 			tree, perr := p.Parse(base)
 			if !stopsOnPurpose[name] {
 				note(perr)
-			} else if tree != nil && tree.ParseStopReason() != gts.ParseStopCancelled {
-				rec.note(fmt.Errorf("deliberate stop did not happen for %s: ParseStopReason=%q", name, tree.ParseStopReason()))
+			} else if tree == nil {
+				rec.note(fmt.Errorf("deliberate stop did not happen for %s: nil tree, ParseStopReason unavailable, err=%v", name, perr))
+			} else if tree.ParseStopReason() != gts.ParseStopCancelled {
+				rec.note(fmt.Errorf("deliberate stop did not happen for %s: ParseStopReason=%q, err=%v", name, tree.ParseStopReason(), perr))
 			}
 			return tree, true
 		})

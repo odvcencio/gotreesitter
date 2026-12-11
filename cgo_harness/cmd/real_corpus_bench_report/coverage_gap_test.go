@@ -85,3 +85,44 @@ func TestBuildReportCoverageGapPreservedWhenFailureAlsoPresent(t *testing.T) {
 		t.Fatalf("FailureSource = %q, want container.log:5", lr.FailureSource)
 	}
 }
+
+func TestBuildReportCoverageGapSamplesInDifferentSuites(t *testing.T) {
+	samples := []sample{
+		{Suite: "Full", Language: "go", Backend: "gotreesitter", Metrics: map[string]float64{"ns/op": 100}},
+		{Suite: "IncrementalNoEdit", Language: "go", Backend: "tree-sitter-c", Metrics: map[string]float64{"ns/op": 100}},
+	}
+	r := buildReport(nil, samples, nil, nil, []string{"go"})
+	lr := coverageGapLanguage(t, r, "go")
+	want := "no suite has both Go and C samples: Go has Full, C has IncrementalNoEdit"
+	if lr.Failure != want {
+		t.Fatalf("Failure = %q, want %q", lr.Failure, want)
+	}
+	if lr.Expectation == "" {
+		t.Fatalf("Expectation is empty, want coverage gap explanation")
+	}
+}
+
+func TestBuildReportNoSamplesWithParityFailure(t *testing.T) {
+	failures := []failureSummary{{
+		Language: "go",
+		Kind:     readinessParityBlocked,
+		File:     "large.go",
+		Detail:   "strict parity failed",
+		Source:   "container.log:5",
+	}}
+	r := buildReport(nil, nil, nil, failures, []string{"go"})
+	lr := coverageGapLanguage(t, r, "go")
+	if strings.Contains(lr.Failure, "or parity failure") || strings.Contains(lr.Expectation, "and no parity failure") {
+		t.Fatalf("Failure = %q, Expectation = %q; must not claim no parity failure", lr.Failure, lr.Expectation)
+	}
+	wantExpectation := "The selected language produced no benchmark samples because strict parity failed. See the failure detail and source."
+	if !strings.Contains(lr.Expectation, wantExpectation) {
+		t.Fatalf("Expectation = %q, want it to contain %q", lr.Expectation, wantExpectation)
+	}
+	if !strings.Contains(lr.Failure, "large.go: strict parity failed") {
+		t.Fatalf("Failure = %q, want failure detail kept", lr.Failure)
+	}
+	if lr.FailureSource != "container.log:5" {
+		t.Fatalf("FailureSource = %q, want container.log:5", lr.FailureSource)
+	}
+}

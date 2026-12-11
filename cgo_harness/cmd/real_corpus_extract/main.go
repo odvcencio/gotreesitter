@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -220,14 +221,47 @@ func extractLanguage(root, lang string) (extractionSummary, error) {
 	if err := writeExtractionManifest(tmpDir, summary); err != nil {
 		return extractionSummary{}, err
 	}
-	if err := os.RemoveAll(outDir); err != nil {
-		return extractionSummary{}, err
-	}
-	if err := os.Rename(tmpDir, outDir); err != nil {
+	if err := publishDir(tmpDir, outDir); err != nil {
 		return extractionSummary{}, err
 	}
 	succeeded = true
 	return summary, nil
+}
+
+// renameDir is replaced in tests to simulate a failed publish.
+var renameDir = os.Rename
+
+// publishDir moves stagedDir to outDir. An existing outDir is first moved to
+// a sibling backup and restored if the final rename fails, so a failed
+// publish never loses the previous output.
+func publishDir(stagedDir, outDir string) error {
+	backup := ""
+	if _, err := os.Lstat(outDir); err == nil {
+		var suffix [8]byte
+		if _, err := rand.Read(suffix[:]); err != nil {
+			return err
+		}
+		backup = outDir + ".prev-" + hex.EncodeToString(suffix[:])
+		if err := renameDir(outDir, backup); err != nil {
+			return err
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if err := renameDir(stagedDir, outDir); err != nil {
+		if backup != "" {
+			if rerr := renameDir(backup, outDir); rerr != nil {
+				return fmt.Errorf("publish %s: %w (restore from %s failed: %v)", outDir, err, backup, rerr)
+			}
+		}
+		return err
+	}
+	if backup != "" {
+		if err := os.RemoveAll(backup); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func extractedExtension(lang string) string {
