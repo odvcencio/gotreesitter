@@ -187,18 +187,20 @@ func applyStripWithReader[N comparable, C any, R queryNodeReader[N, C]](pred Que
 	return captures
 }
 
-// foldQuantifiedPredicate implements the go-tree-sitter / Rust query
-// binding fold used to evaluate a text predicate over every node bound to a
-// (possibly quantified) capture.
+// foldQuantifiedPredicate implements the tree-sitter CLI v0.27.1 Rust
+// binding fold (lib/binding_rust/lib.rs, satisfies_text_predicates) used
+// to evaluate a text predicate over every node bound to a (possibly
+// quantified) capture.
 //
 // matchAll selects "every node must satisfy" semantics (#eq?, #not-eq?,
-// #match?, #not-match?, #lua-match?, #any-of?, #not-any-of?). A false
-// matchAll selects "at least one node must satisfy" semantics (#any-eq?,
-// #any-not-eq?, #any-match?, #any-not-match?). A quantified capture with
-// zero bound nodes is vacuously true under "every" semantics and false
-// under "at least one" semantics.
+// #match?, #not-match?, #lua-match?, #any-of?, #not-any-of?): a violating
+// node fails the predicate, and zero bound nodes satisfy it vacuously.
+// A false matchAll selects the #any-* string forms (#any-eq?,
+// #any-not-eq?, #any-match?, #any-not-match?): the CLI returns true as
+// soon as one node satisfies, but also falls through to true when no
+// node does (including zero nodes), so these predicates always pass.
 func foldQuantifiedPredicate(texts []string, positive, matchAll bool, satisfies func(string) bool) bool {
-	result := matchAll
+	result := true
 	for _, text := range texts {
 		isMatch := satisfies(text) == positive
 		if !isMatch && matchAll {
@@ -219,9 +221,13 @@ func equalityPredicateMatchesWithReader[N comparable, C any, R queryNodeReader[N
 	if pred.rightCapture != "" {
 		return capturePairPredicateMatchesWithReader(pred, captures, source, positive, matchAll, reader)
 	}
+	if source == nil {
+		return pred.allowMissing
+	}
 	texts, ok := captureAllTextsWithReader(pred.leftCapture, captures, source, reader)
 	if !ok {
-		return pred.allowMissing
+		// CLI v0.27.1: zero bound nodes satisfy every text predicate.
+		return true
 	}
 	return foldQuantifiedPredicate(texts, positive, matchAll, func(text string) bool {
 		return text == pred.literal
@@ -235,14 +241,14 @@ func equalityPredicateMatchesWithReader[N comparable, C any, R queryNodeReader[N
 // (for matchAll=false) or exhausts without a violation (for matchAll=true)
 // still needs both sides to run out at the same time to succeed.
 func capturePairPredicateMatchesWithReader[N comparable, C any, R queryNodeReader[N, C]](pred QueryPredicate, captures []C, source []byte, positive, matchAll bool, reader R) bool {
-	left, leftOK := captureAllTextsWithReader(pred.leftCapture, captures, source, reader)
-	if !leftOK {
+	if source == nil {
 		return pred.allowMissing
 	}
-	right, rightOK := captureAllTextsWithReader(pred.rightCapture, captures, source, reader)
-	if !rightOK {
-		return false
-	}
+	// CLI v0.27.1: a missing capture is an empty node list; the pairwise
+	// scan below then succeeds only when both lists end together, so
+	// [[],[]] passes and [[],[1]] / [[1],[]] fail.
+	left, _ := captureAllTextsWithReader(pred.leftCapture, captures, source, reader)
+	right, _ := captureAllTextsWithReader(pred.rightCapture, captures, source, reader)
 	for len(left) > 0 && len(right) > 0 {
 		isMatch := (left[0] == right[0]) == positive
 		if !isMatch && matchAll {
@@ -264,9 +270,12 @@ func capturePairPredicateMatchesWithReader[N comparable, C any, R queryNodeReade
 // foldQuantifiedPredicate. A nil regex (an invalid pattern) never matches
 // any node.
 func regexPredicateMatchesWithReader[N comparable, C any, R queryNodeReader[N, C]](pred QueryPredicate, captures []C, source []byte, positive, matchAll bool, reader R) bool {
+	if source == nil {
+		return pred.allowMissing
+	}
 	texts, ok := captureAllTextsWithReader(pred.leftCapture, captures, source, reader)
 	if !ok {
-		return pred.allowMissing
+		return true
 	}
 	return foldQuantifiedPredicate(texts, positive, matchAll, func(text string) bool {
 		return pred.regex != nil && pred.regex.MatchString(text)
@@ -278,9 +287,12 @@ func regexPredicateMatchesWithReader[N comparable, C any, R queryNodeReader[N, C
 // node bound to the capture must be in pred.values (#any-of?) or every node
 // must be absent from it (#not-any-of?), matching the Rust query binding.
 func anyOfPredicateMatchesWithReader[N comparable, C any, R queryNodeReader[N, C]](pred QueryPredicate, captures []C, source []byte, positive bool, reader R) bool {
+	if source == nil {
+		return pred.allowMissing
+	}
 	texts, ok := captureAllTextsWithReader(pred.leftCapture, captures, source, reader)
 	if !ok {
-		return pred.allowMissing
+		return true
 	}
 	return foldQuantifiedPredicate(texts, positive, true, func(text string) bool {
 		return stringInList(text, pred.values)
