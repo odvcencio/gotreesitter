@@ -22,9 +22,8 @@ embedded one. If the file is missing, the embedded blob is used. If the file
 is present but bad — unreadable, corrupt, an incompatible ABI version, or
 without the scanner adaptation it needs — the embedded blob is used as a
 fallback, silently at load time; the failure is read and decoded once per
-process and recorded. Call
-`grammarruntime.GrammargenBlobOverrideError(name)` (package
-`grammars/runtime`) to see that recorded error: it returns nil when no
+process and recorded. Call `grammars.GrammargenBlobOverrideError(name)` to
+see that recorded error: it returns nil when no
 override directory is set, when there is no file for the language, or when
 the override loaded.
 
