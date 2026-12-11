@@ -397,11 +397,6 @@ func buildLRTablesWithProvenance(ng *NormalizedGrammar) (*LRTables, *lrContext, 
 	return buildLRTablesInternal(context.Background(), ng, true)
 }
 
-// forceExternalBuilderForTest overrides the external-scanner builder choice
-// for tests in this package: 0 keeps the default, 1 forces LALR, and 2 forces
-// the precise external builder. It is not reachable from outside the package.
-var forceExternalBuilderForTest int
-
 func buildLRTablesInternal(bgCtx context.Context, ng *NormalizedGrammar, trackProvenance bool) (*LRTables, *lrContext, error) {
 	newCtx := func() *lrContext {
 		ctx := &lrContext{
@@ -675,12 +670,6 @@ func buildLRTablesInternal(bgCtx context.Context, ng *NormalizedGrammar, trackPr
 	// budget limit takes minutes. Route them directly to LALR.
 	if len(ng.Productions) > 5000 {
 		usePreciseExternalBuilder = false
-	}
-	if forceExternalBuilderForTest == 1 {
-		usePreciseExternalBuilder = false
-	}
-	if forceExternalBuilderForTest == 2 {
-		usePreciseExternalBuilder = len(ng.ExternalSymbols) > 0
 	}
 	if len(ng.Productions) > 400 && !usePreciseExternalBuilder {
 		itemSets = ctx.buildItemSetsLALR()

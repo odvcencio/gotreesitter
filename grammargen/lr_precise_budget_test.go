@@ -27,9 +27,6 @@ func preciseBudgetGrammar(externalCount int) *Grammar {
 
 func setPreciseBudgetTestEnvironment(t *testing.T) {
 	t.Helper()
-	previous := forceExternalBuilderForTest
-	forceExternalBuilderForTest = 0
-	t.Cleanup(func() { forceExternalBuilderForTest = previous })
 	t.Setenv("GOT_LALR_LR0_STATE_BUDGET", "0")
 	t.Setenv("GOT_LALR_LR0_CORE_BUDGET", "0")
 }
