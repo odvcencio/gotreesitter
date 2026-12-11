@@ -286,10 +286,14 @@ func exportRuleMap(r *Rule) map[string]interface{} {
 		}
 
 	case RulePattern:
-		return map[string]interface{}{
+		m := map[string]interface{}{
 			"type":  "PATTERN",
 			"value": r.Value,
 		}
+		if r.Flags != "" {
+			m["flags"] = r.Flags
+		}
+		return m
 
 	case RuleSymbol:
 		return map[string]interface{}{

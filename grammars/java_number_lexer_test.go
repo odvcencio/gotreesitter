@@ -53,9 +53,20 @@ func TestJavaNumberLiteralTokens(t *testing.T) {
 			{"0x1p", "hex_integer_literal:0x1 identifier:p"},
 			{"0x.8", "decimal_integer_literal:0 identifier:x .:. decimal_integer_literal:8"},
 			{"0x.8p", "decimal_integer_literal:0 identifier:x .:. decimal_integer_literal:8 identifier:p"},
+			{"0x1_", "hex_integer_literal:0x1 underscore_pattern:_"},
+			{"0x_1", "decimal_integer_literal:0 identifier:x_1"},
+			{"0x1_2", "hex_integer_literal:0x1_2"},
+			{"0b_1", "decimal_integer_literal:0 identifier:b_1"},
+			{"0b1_", "binary_integer_literal:0b1 underscore_pattern:_"},
+			{"0b1_0", "binary_integer_literal:0b1_0"},
 			{"0x_.8", "decimal_integer_literal:0 identifier:x_ .:. decimal_integer_literal:8"},
 			{"0x.8p1", "hex_floating_point_literal:0x.8p1"},
 			{"0x1.8", "hex_integer_literal:0x1 .:. decimal_integer_literal:8"},
+			{"0x1__2", "hex_integer_literal:0x1 identifier:__2"},
+			{"0b1__0", "binary_integer_literal:0b1 identifier:__0"},
+			{"0x1___2", "hex_integer_literal:0x1 identifier:___2"},
+			{"1__2", "decimal_integer_literal:1 identifier:__2"},
+			{"0_1__2", "decimal_integer_literal:0 identifier:_1__2"},
 		}
 		for _, c := range cases {
 			got := strings.Join(javaTokenKinds(t, c.src), " ")
