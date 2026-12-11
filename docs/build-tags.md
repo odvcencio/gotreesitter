@@ -94,10 +94,9 @@ See [api-guide.md](api-guide.md) for the Go API.
 ## GLR stack cap in tests and scripts
 
 `GOT_GLR_MAX_STACKS` is not a library setting. No non-test Go code in the
-library reads it. Only test and tooling code uses it: `roottest/bench`
-(`effectiveGLRMaxStacksForStats`), several `cgo_harness` tests, and the
-`cgo_harness/docker` scripts that pass it into their containers. Setting it
-does not change what `Parser.Parse` does.
+library reads it. Only test and tooling code uses it: several `cgo_harness`
+tests, and the `cgo_harness/docker` scripts that pass it into their
+containers. Setting it does not change what `Parser.Parse` does.
 
 ## Legacy benchmark compatibility only
 
