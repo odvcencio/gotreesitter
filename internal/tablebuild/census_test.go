@@ -145,6 +145,8 @@ func censusWriteRow(t testing.TB, out, row string) {
 // calling t.Fatalf, so a census row can carry the failure text (for example
 // a size-limit error from buildRawTables or finishTables) instead of an
 // empty detail. A panic from a build step is likewise turned into an error.
+// The port's Language writes C's end-of-input step (since #2008), which is
+// what cmd/ts2go reads from parser.c.
 func censusPortBuild(name string, grammarJSON []byte, abi int) (b *l5Build, err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -303,11 +305,9 @@ func TestCensus(t *testing.T) {
 			for i, s := range b.layout.SymbolMap {
 				symbolMap[i] = int(s)
 			}
-			// parser.c steps at the end of input through "if (eof)" and also
-			// through an ADVANCE_MAP entry for 0; cmd/ts2go reads both into
-			// LexState.EOF. Language now writes the same exact EOF step, so
-			// the census compares b.lang directly. The row detail keeps
-			// plain-eof-gaps=0 for format compatibility.
+			// The port's Language writes C's end-of-input step (since #2008),
+			// which is what cmd/ts2go reads from parser.c, so the census
+			// compares b.lang directly.
 			lines, err := ref.LanguageRecords(b.lang, ref.Extra{SymbolMap: symbolMap, MaxAliasSequenceLength: -1}, "L4")
 			if err != nil {
 				detail = censusFirstLine(err.Error())
@@ -327,7 +327,7 @@ func TestCensus(t *testing.T) {
 			d := ref.Compare(port, refLines)
 			if d != nil {
 				result = "differs"
-				detail = fmt.Sprintf("differing records %d | plain-eof-gaps=%d | %s | %d | %d | %s | %s", censusDifferingRecords(port, refLines), 0, d.Section, d.Index, d.Field, d.PortField, d.RefField)
+				detail = fmt.Sprintf("differing records %d | %s | %d | %d | %s | %s", censusDifferingRecords(port, refLines), d.Section, d.Index, d.Field, d.PortField, d.RefField)
 				return
 			}
 
@@ -338,7 +338,7 @@ func TestCensus(t *testing.T) {
 				return
 			}
 			result = "equal"
-			detail = "plain-eof-gaps=0"
+			detail = ""
 		})
 	}
 }
