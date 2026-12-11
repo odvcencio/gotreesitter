@@ -52,16 +52,10 @@ import (
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	cgoharness "github.com/odvcencio/gotreesitter/cgo_harness"
+	"github.com/odvcencio/gotreesitter/cgo_harness/internal/editsession"
 	"github.com/odvcencio/gotreesitter/grammars"
 	"github.com/odvcencio/gotreesitter/internal/benchfixtures"
 	sitter "github.com/tree-sitter/go-tree-sitter"
-)
-
-// The receipt edit session constants. They must match
-// cmd/gts_grammar_receipt so a replayed step has the same text.
-const (
-	sessionStepsPerEditClass = 24
-	sessionSitesPerEditClass = 16
 )
 
 type config struct {
@@ -399,8 +393,8 @@ func (h *harness) incShow(w io.Writer, before, after []byte, route string) error
 	fmt.Fprintf(w, "go fresh(before):  %s\n", oldTree.RootNode().SExpr(h.lang))
 	oldTree.Edit(gotreesitter.InputEdit{
 		StartByte: uint32(start), OldEndByte: uint32(oldEnd), NewEndByte: uint32(newEnd),
-		StartPoint: pointAt(before, start), OldEndPoint: pointAt(before, oldEnd),
-		NewEndPoint: pointAt(after, newEnd),
+		StartPoint: editsession.PointAt(before, start), OldEndPoint: editsession.PointAt(before, oldEnd),
+		NewEndPoint: editsession.PointAt(after, newEnd),
 	})
 	incTree, err := h.parseGo(parser, after, oldTree)
 	if err != nil || incTree == nil {
@@ -909,14 +903,14 @@ func (h *harness) replaySession(seed []byte, route, dumpDir string, maxDumps int
 	dumpedParity := false
 	step := 0
 	for _, editClass := range []string{"insert", "replace", "delete"} {
-		for classStep := 0; classStep < sessionStepsPerEditClass; classStep++ {
-			site := classStep % sessionSitesPerEditClass
-			start, oldEnd, replacement := selectEdit(current, editClass, site)
-			next := applyEdit(current, start, oldEnd, replacement)
+		for classStep := 0; classStep < editsession.StepsPerEditClass; classStep++ {
+			site := classStep % editsession.SitesPerEditClass
+			start, oldEnd, replacement := editsession.SelectEdit(current, editClass, site)
+			next := editsession.ApplyEdit(current, start, oldEnd, replacement)
 			edit := gotreesitter.InputEdit{
 				StartByte: uint32(start), OldEndByte: uint32(oldEnd), NewEndByte: uint32(start + len(replacement)),
-				StartPoint: pointAt(current, start), OldEndPoint: pointAt(current, oldEnd),
-				NewEndPoint: pointAt(next, start+len(replacement)),
+				StartPoint: editsession.PointAt(current, start), OldEndPoint: editsession.PointAt(current, oldEnd),
+				NewEndPoint: editsession.PointAt(next, start+len(replacement)),
 			}
 			step++
 			report := StepReport{
@@ -1046,8 +1040,8 @@ func (h *harness) incrementalDigests(before, after []byte, route string) (incDig
 	}
 	oldTree.Edit(gotreesitter.InputEdit{
 		StartByte: uint32(start), OldEndByte: uint32(oldEnd), NewEndByte: uint32(newEnd),
-		StartPoint: pointAt(before, start), OldEndPoint: pointAt(before, oldEnd),
-		NewEndPoint: pointAt(after, newEnd),
+		StartPoint: editsession.PointAt(before, start), OldEndPoint: editsession.PointAt(before, oldEnd),
+		NewEndPoint: editsession.PointAt(after, newEnd),
 	})
 	incTree, err := h.parseGo(parser, after, oldTree)
 	if incTree != oldTree {
@@ -1119,8 +1113,8 @@ type ChainMinResult struct {
 // minimizeChain captures the receipt edits through step and minimizes the
 // shortest failing suffix, then its starting text and edit sequence.
 func (h *harness) minimizeChain(seed []byte, step int, route string, maxTests int, timeout time.Duration) (ChainMinResult, error) {
-	if step < 1 || step > 3*sessionStepsPerEditClass {
-		return ChainMinResult{}, fmt.Errorf("-step must be between 1 and %d", 3*sessionStepsPerEditClass)
+	if step < 1 || step > 3*editsession.StepsPerEditClass {
+		return ChainMinResult{}, fmt.Errorf("-step must be between 1 and %d", 3*editsession.StepsPerEditClass)
 	}
 	if len(seed) == 0 {
 		seed = []byte("\n")
@@ -1244,14 +1238,14 @@ func recordSessionEdits(seed []byte, through int) []recordedChainEdit {
 	recorded := make([]recordedChainEdit, 0, through)
 	step := 0
 	for _, class := range []string{"insert", "replace", "delete"} {
-		for classStep := 0; classStep < sessionStepsPerEditClass && step < through; classStep++ {
-			site := classStep % sessionSitesPerEditClass
-			start, oldEnd, replacement := selectEdit(current, class, site)
+		for classStep := 0; classStep < editsession.StepsPerEditClass && step < through; classStep++ {
+			site := classStep % editsession.SitesPerEditClass
+			start, oldEnd, replacement := editsession.SelectEdit(current, class, site)
 			recorded = append(recorded, recordedChainEdit{
 				ChainEdit: ChainEdit{Start: start, OldEnd: oldEnd, Replacement: string(replacement)},
 				Before:    append([]byte(nil), current...),
 			})
-			current = applyEdit(current, start, oldEnd, replacement)
+			current = editsession.ApplyEdit(current, start, oldEnd, replacement)
 			step++
 		}
 	}
@@ -1286,11 +1280,11 @@ func (h *harness) chainDiffers(start []byte, edits []ChainEdit, route string) (d
 			return false, false
 		}
 		replacement := []byte(edit.Replacement)
-		next := applyEdit(current, edit.Start, edit.OldEnd, replacement)
+		next := editsession.ApplyEdit(current, edit.Start, edit.OldEnd, replacement)
 		tree.Edit(gotreesitter.InputEdit{
 			StartByte: uint32(edit.Start), OldEndByte: uint32(edit.OldEnd), NewEndByte: uint32(edit.Start + len(replacement)),
-			StartPoint: pointAt(current, edit.Start), OldEndPoint: pointAt(current, edit.OldEnd),
-			NewEndPoint: pointAt(next, edit.Start+len(replacement)),
+			StartPoint: editsession.PointAt(current, edit.Start), OldEndPoint: editsession.PointAt(current, edit.OldEnd),
+			NewEndPoint: editsession.PointAt(next, edit.Start+len(replacement)),
 		})
 		incTree, parseErr := h.parseGo(parser, next, tree)
 		if incTree != tree {
@@ -1331,7 +1325,7 @@ func applyChain(start []byte, edits []ChainEdit) []byte {
 		if edit.Start < 0 || edit.OldEnd < edit.Start || edit.OldEnd > len(current) {
 			return nil
 		}
-		current = applyEdit(current, edit.Start, edit.OldEnd, []byte(edit.Replacement))
+		current = editsession.ApplyEdit(current, edit.Start, edit.OldEnd, []byte(edit.Replacement))
 	}
 	return current
 }
@@ -2081,70 +2075,6 @@ func (h *harness) triageFresh(src []byte, cfg config, minPath string) TriageRow 
 		}
 	}
 	return row
-}
-
-// ---------------------------------------------------------------------------
-// Helpers shared with cmd/gts_grammar_receipt.
-
-func selectEdit(source []byte, editClass string, site int) (start, oldEnd int, replacement []byte) {
-	length := len(source)
-	if editClass == "insert" {
-		start = site * (length + 1) / (sessionSitesPerEditClass - 1)
-		if start > length {
-			start = length
-		}
-		for start < length && !utf8.RuneStart(source[start]) {
-			start++
-		}
-		return start, start, []byte{'x'}
-	}
-	if length == 0 {
-		return 0, 0, []byte{'x'}
-	}
-	start = site * length / sessionSitesPerEditClass
-	if start >= length {
-		start = length - 1
-	}
-	for start > 0 && !utf8.RuneStart(source[start]) {
-		start--
-	}
-	_, runeSize := utf8.DecodeRune(source[start:])
-	if runeSize <= 0 {
-		runeSize = 1
-	}
-	oldEnd = start + runeSize
-	if editClass == "replace" {
-		value := byte('x')
-		if runeSize == 1 && source[start] == value {
-			value = 'y'
-		}
-		return start, oldEnd, []byte{value}
-	}
-	return start, oldEnd, nil
-}
-
-func applyEdit(source []byte, start, oldEnd int, replacement []byte) []byte {
-	out := make([]byte, 0, len(source)-(oldEnd-start)+len(replacement))
-	out = append(out, source[:start]...)
-	out = append(out, replacement...)
-	out = append(out, source[oldEnd:]...)
-	return out
-}
-
-func pointAt(source []byte, offset int) gotreesitter.Point {
-	var point gotreesitter.Point
-	if offset > len(source) {
-		offset = len(source)
-	}
-	for _, value := range source[:offset] {
-		if value == '\n' {
-			point.Row++
-			point.Column = 0
-		} else {
-			point.Column++
-		}
-	}
-	return point
 }
 
 func cPoint(point gotreesitter.Point) sitter.Point {

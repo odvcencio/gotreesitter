@@ -28,10 +28,10 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	cgo_harness "github.com/odvcencio/gotreesitter/cgo_harness"
+	"github.com/odvcencio/gotreesitter/cgo_harness/internal/editsession"
 	"github.com/odvcencio/gotreesitter/grammars"
 	leanpkg "github.com/odvcencio/gotreesitter/grammars/lean"
 	"github.com/odvcencio/gotreesitter/internal/benchfixtures"
@@ -43,9 +43,6 @@ const (
 	defaultCorpusRoot = "/corpus_sources"
 	maxCorpusFiles    = 4
 	maxCorpusFileSize = 1 << 10
-	invariantSteps    = 72
-	stepsPerEditClass = 24
-	sitesPerEditClass = 16
 )
 
 var cohortOne = map[string]bool{
@@ -423,8 +420,8 @@ func writeTimeoutReceipt(name, outputPath, repoRoot, corpusRoot, corpusLock, exp
 		Cohort: cohort, Route: route, Corpus: corpus,
 		Execution:         &grammarreceipt.ExecutionResult{Status: grammarreceipt.ResultTimeout, TimeLimit: timeLimit, Details: failure.Error},
 		FreshParity:       grammarreceipt.ParityResult{Status: grammarreceipt.ResultTimeout, Cases: len(manifest.Files), FirstFailure: failure},
-		IncrementalParity: grammarreceipt.ParityResult{Status: grammarreceipt.ResultTimeout, Cases: invariantSteps, FirstFailure: failure},
-		InvariantGate:     grammarreceipt.InvariantResult{Status: grammarreceipt.ResultTimeout, SessionSteps: invariantSteps, NoEditReparsePass: false, Failures: []grammarreceipt.Failure{*failure}},
+		IncrementalParity: grammarreceipt.ParityResult{Status: grammarreceipt.ResultTimeout, Cases: editsession.InvariantSteps, FirstFailure: failure},
+		InvariantGate:     grammarreceipt.InvariantResult{Status: grammarreceipt.ResultTimeout, SessionSteps: editsession.InvariantSteps, NoEditReparsePass: false, Failures: []grammarreceipt.Failure{*failure}},
 	}
 	if err := receipt.Validate(); err != nil {
 		return fmt.Errorf("generated invalid timeout receipt: %w", err)
@@ -755,9 +752,9 @@ func freshDivergence(goRoot *gotreesitter.Node, lang *gotreesitter.Language, cRo
 }
 
 func incrementalGate(entry grammars.LangEntry, lang *gotreesitter.Language, files []selectedFile, parser *gotreesitter.Parser, cParser *sitter.Parser) (grammarreceipt.ParityResult, grammarreceipt.InvariantResult) {
-	result := grammarreceipt.ParityResult{Cases: invariantSteps, Steps: make([]grammarreceipt.StepResult, 0, invariantSteps)}
+	result := grammarreceipt.ParityResult{Cases: editsession.InvariantSteps, Steps: make([]grammarreceipt.StepResult, 0, editsession.InvariantSteps)}
 	invariant := grammarreceipt.InvariantResult{
-		SessionSteps: invariantSteps,
+		SessionSteps: editsession.InvariantSteps,
 		UniqueSitesByEditClass: map[string]int{
 			"insert": 0, "delete": 0, "replace": 0,
 		},
@@ -802,16 +799,13 @@ func incrementalGate(entry grammars.LangEntry, lang *gotreesitter.Language, file
 		"insert": {}, "delete": {}, "replace": {},
 	}
 	for _, editClass := range []string{"insert", "replace", "delete"} {
-		for classStep := 0; classStep < stepsPerEditClass; classStep++ {
-			start, oldEnd, replacement := selectEdit(currentSource, editClass, classStep%sitesPerEditClass)
-			newSource := make([]byte, 0, len(currentSource)-(oldEnd-start)+len(replacement))
-			newSource = append(newSource, currentSource[:start]...)
-			newSource = append(newSource, replacement...)
-			newSource = append(newSource, currentSource[oldEnd:]...)
+		for classStep := 0; classStep < editsession.StepsPerEditClass; classStep++ {
+			start, oldEnd, replacement := editsession.SelectEdit(currentSource, editClass, classStep%editsession.SitesPerEditClass)
+			newSource := editsession.ApplyEdit(currentSource, start, oldEnd, replacement)
 			edit := gotreesitter.InputEdit{
 				StartByte: uint32(start), OldEndByte: uint32(oldEnd), NewEndByte: uint32(start + len(replacement)),
-				StartPoint: pointAt(currentSource, start), OldEndPoint: pointAt(currentSource, oldEnd),
-				NewEndPoint: pointAt(newSource, start+len(replacement)),
+				StartPoint: editsession.PointAt(currentSource, start), OldEndPoint: editsession.PointAt(currentSource, oldEnd),
+				NewEndPoint: editsession.PointAt(newSource, start+len(replacement)),
 			}
 			currentTree.Edit(edit)
 			incrementalTree, incErr := parseIncremental(entry, lang, parser, newSource, currentTree)
@@ -819,11 +813,11 @@ func incrementalGate(entry grammars.LangEntry, lang *gotreesitter.Language, file
 				currentTree.Release()
 			}
 			stepIndex++
-			siteSets[editClass][classStep%sitesPerEditClass] = struct{}{}
+			siteSets[editClass][classStep%editsession.SitesPerEditClass] = struct{}{}
 			invariant.UniqueSitesByEditClass[editClass] = len(siteSets[editClass])
 			step := grammarreceipt.StepResult{
 				Step: stepIndex, EditClass: editClass,
-				Site:         fmt.Sprintf("%s:site-%02d", files[0].identity.Path, classStep%sitesPerEditClass),
+				Site:         fmt.Sprintf("%s:site-%02d", files[0].identity.Path, classStep%editsession.SitesPerEditClass),
 				SourceSHA256: sha256String(newSource),
 			}
 			if incErr != nil || incrementalTree == nil || incrementalTree.RootNode() == nil {
@@ -1010,14 +1004,14 @@ func incrementalGate(entry grammars.LangEntry, lang *gotreesitter.Language, file
 		appendInvariantFailure(&invariant, grammarreceipt.Failure{Category: "no-edit-reparse-unavailable", Error: "edit session did not complete"})
 	}
 	result.Status = grammarreceipt.ResultPass
-	if len(result.Steps) != invariantSteps || result.Matched != invariantSteps {
+	if len(result.Steps) != editsession.InvariantSteps || result.Matched != editsession.InvariantSteps {
 		result.Status = grammarreceipt.ResultFail
 	}
 	if result.Status == grammarreceipt.ResultFail && result.FirstFailure == nil && len(invariant.Failures) > 0 {
 		failure := invariant.Failures[0]
 		result.FirstFailure = &failure
 	}
-	if invariant.StepsPassed != invariantSteps || invariant.RootCoverageFailures != 0 || invariant.ErrorRootFailures != 0 || invariant.IncrementalFreshFailures != 0 || !invariant.NoEditReparsePass {
+	if invariant.StepsPassed != editsession.InvariantSteps || invariant.RootCoverageFailures != 0 || invariant.ErrorRootFailures != 0 || invariant.IncrementalFreshFailures != 0 || !invariant.NoEditReparsePass {
 		invariant.Status = grammarreceipt.ResultFail
 	} else {
 		invariant.Status = grammarreceipt.ResultPass
@@ -1049,59 +1043,6 @@ func appendInvariantFailure(result *grammarreceipt.InvariantResult, failure gram
 	if len(result.Failures) < 64 {
 		result.Failures = append(result.Failures, failure)
 	}
-}
-
-func selectEdit(source []byte, editClass string, site int) (start, oldEnd int, replacement []byte) {
-	length := len(source)
-	if editClass == "insert" {
-		start = site * (length + 1) / (sitesPerEditClass - 1)
-		if start > length {
-			start = length
-		}
-		for start < length && !utf8.RuneStart(source[start]) {
-			start++
-		}
-		return start, start, []byte{'x'}
-	}
-	if length == 0 {
-		return 0, 0, []byte{'x'}
-	}
-	start = site * length / sitesPerEditClass
-	if start >= length {
-		start = length - 1
-	}
-	for start > 0 && !utf8.RuneStart(source[start]) {
-		start--
-	}
-	_, runeSize := utf8.DecodeRune(source[start:])
-	if runeSize <= 0 {
-		runeSize = 1
-	}
-	oldEnd = start + runeSize
-	if editClass == "replace" {
-		value := byte('x')
-		if runeSize == 1 && source[start] == value {
-			value = 'y'
-		}
-		return start, oldEnd, []byte{value}
-	}
-	return start, oldEnd, nil
-}
-
-func pointAt(source []byte, offset int) gotreesitter.Point {
-	var point gotreesitter.Point
-	if offset > len(source) {
-		offset = len(source)
-	}
-	for _, value := range source[:offset] {
-		if value == '\n' {
-			point.Row++
-			point.Column = 0
-		} else {
-			point.Column++
-		}
-	}
-	return point
 }
 
 func cPoint(point gotreesitter.Point) sitter.Point {
