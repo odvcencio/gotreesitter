@@ -53,8 +53,9 @@ type LowerPattern struct {
 // BuildFromAST lowers a resolved public query AST directly into an executable
 // *Query without re-parsing query source. It preserves public capture IDs,
 // pattern indices, field fallbacks, unknown anonymous literals, step captures
-// up to C's MAX_STEP_CAPTURE_COUNT (3; further captures are dropped as in C),
-// overflow negated fields (>8), and arm-local predicate checks,
+// up to C's MAX_STEP_CAPTURE_COUNT (3; further captures are dropped as in C)
+// and negated fields up to C's MAX_NEGATED_FIELD_COUNT (8; further fields
+// are dropped as in C, after validation), and arm-local predicate checks,
 // while running C's pattern-map construction, wildcard-root skip, loop-back
 // fixup, and parse-table analysis (with AllowImpossiblePatterns).
 func BuildFromAST(lang *Language, captures []string, patterns []LowerPattern) *Query {
@@ -534,7 +535,14 @@ func (q *Query) lowerStepTree(steps []LowerStep, idx int, depth uint16, isImmedi
 			q.addStepCaptures(uint32(startIdx), root.GroupCaptureIDs)
 		}
 		if len(root.AbsentFields) > 0 && absentValid {
-			q.addNegatedFields(uint16(startIdx), root.AbsentFields)
+			// C keeps only the first MAX_NEGATED_FIELD_COUNT negated
+			// fields per step (C/query.c:2732-2735); later fields were
+			// still validated above, but are not stored or checked.
+			absent := root.AbsentFields
+			if len(absent) > maxNegatedFieldCount {
+				absent = absent[:maxNegatedFieldCount]
+			}
+			q.addNegatedFields(uint16(startIdx), absent)
 		}
 
 		for c := idx + 1; c < endIdx; {

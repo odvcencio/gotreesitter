@@ -170,25 +170,33 @@ func TestBuildFromASTStepCaptureLimitAndNegatedFields(t *testing.T) {
 	cur.Exec(q, newSynthCursor(lang, root), false)
 
 	var matches [][]string
+	var matchedIDs []int
 	for {
 		m, ok := cur.NextMatch()
 		if !ok {
 			break
 		}
 		var names []string
-		for _, capItem := range m.Captures {
+		for i, capItem := range m.Captures {
 			names = append(names, q.CaptureNameForID(uint32(capItem.Index)))
-			if capItem.Node != pairPass {
-				t.Fatalf("matched wrong node id=%d, want pairPass (id=1)", capItem.Node.id)
+			if i == 0 {
+				matchedIDs = append(matchedIDs, capItem.Node.id)
 			}
 		}
 		matches = append(matches, names)
 	}
-	if len(matches) != 1 {
-		t.Fatalf("matches: got %d, want 1", len(matches))
+	// C keeps only the first 8 negated fields (C/query.c:2732), so the
+	// 9th (f9) and 10th (f10) fields are not checked: all three pairs match.
+	if len(matches) != 3 {
+		t.Fatalf("matches: got %d, want 3", len(matches))
 	}
-	if !slices.Equal(matches[0], captures[:3]) {
-		t.Fatalf("captures: got %v, want %v (C keeps at most MAX_STEP_CAPTURE_COUNT=3 captures per step)", matches[0], captures[:3])
+	if !slices.Equal(matchedIDs, []int{1, 2, 4}) {
+		t.Fatalf("matched nodes: got %v, want [1 2 4]", matchedIDs)
+	}
+	for _, names := range matches {
+		if !slices.Equal(names, captures[:3]) {
+			t.Fatalf("captures: got %v, want %v (C keeps at most MAX_STEP_CAPTURE_COUNT=3 captures per step)", names, captures[:3])
+		}
 	}
 }
 
