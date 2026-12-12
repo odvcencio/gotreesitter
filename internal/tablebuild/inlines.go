@@ -130,6 +130,11 @@ func (b *inlineBuilder) inlineProductionAtStep(prodID, stepIndex uint32) []uint3
 				continue
 			}
 			n := len(removedProd.steps) - 1 + len(p.Steps)
+			// A completed production of this width would reduce with a
+			// uint16 child count, which cannot hold it: refuse it before
+			// allocating its step array (the parse table keeps the same
+			// check as defense in depth).
+			bProductionWidth.check(n)
 			held += n
 			bInlineScratch.check(held)
 			steps := make([]lexbuild.ProductionStep, 0, n)

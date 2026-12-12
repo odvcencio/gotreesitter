@@ -234,3 +234,49 @@ func TestInlineBudget(t *testing.T) {
 		t.Fatalf("got %v, want a size error on %q", err, bInlineSteps.what)
 	}
 }
+
+// TestInlineWidthRejectedBeforeItemKeys: repeated inlining of a variable
+// whose production has 3 steps into a production holding 2 references makes
+// a production of 6 steps. A lowered width limit of 6 accepts it exactly;
+// a limit of 5 (so 6 is limit-plus-one) refuses it inside processInlines,
+// before NewItemKeyMap ever sees the production, and no production wider
+// than the limit is stored.
+func TestInlineWidthRejectedBeforeItemKeys(t *testing.T) {
+	makeGrammar := func() *lexbuild.SyntaxGrammar {
+		sg := &lexbuild.SyntaxGrammar{}
+		addVariable(sg, "v0", prod(plainStep(nonTerm(1)), plainStep(nonTerm(1))))
+		addVariable(sg, "v1", prod(plainStep(term(0)), plainStep(term(0)), plainStep(term(0))))
+		sg.VariablesToInline = []Symbol{nonTerm(1)}
+		return sg
+	}
+	saved := bProductionWidth.limit
+	defer func() { bProductionWidth.limit = saved }()
+
+	bProductionWidth.limit = 6
+	sg := makeGrammar()
+	if _, err := processInlines(sg, emptyLex()); err != nil {
+		t.Fatalf("width 6 at limit 6: %v", err)
+	}
+	maxWidth := 0
+	for _, p := range sg.Productions {
+		if len(p.Steps) > maxWidth {
+			maxWidth = len(p.Steps)
+		}
+	}
+	if maxWidth != 6 {
+		t.Fatalf("widest built production = %d steps, want 6", maxWidth)
+	}
+
+	bProductionWidth.limit = 5
+	sg = makeGrammar()
+	_, err := processInlines(sg, emptyLex())
+	var se *lexbuild.SizeError
+	if !errors.As(err, &se) || se.What != bProductionWidth.what {
+		t.Fatalf("got %v, want a size error on %q", err, bProductionWidth.what)
+	}
+	for _, p := range sg.Productions {
+		if len(p.Steps) > 5 {
+			t.Fatalf("production of %d steps stored before the width refusal", len(p.Steps))
+		}
+	}
+}
