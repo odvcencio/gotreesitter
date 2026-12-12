@@ -816,8 +816,12 @@ func injectionTreeReusableWithEdits(tree *Tree, ranges []Range, newSource []byte
 // the earlier edits, so ranges are mapped through each edit in order
 // before testing the next one. A pure insertion touches a range only
 // when it lands strictly inside it; insertions at its boundaries leave
-// the covered bytes unchanged (the range itself shifts, which the
-// caller compares separately).
+// the covered bytes unchanged. An edit entirely before a range shifts
+// the range without touching its bytes, so the mapped ranges are
+// compared with the originals at the end: a shift means the bytes now
+// at the original range came from a different old range, and
+// findOldInjection only pairs old and new injections by exact range
+// equality in the respective documents.
 func injectionRangesTouchedByEdits(ranges []Range, edits []InputEdit) bool {
 	if len(edits) == 0 || len(ranges) == 0 {
 		return false
@@ -844,14 +848,22 @@ func injectionRangesTouchedByEdits(ranges []Range, edits []InputEdit) bool {
 			}
 		}
 	}
+	for i := range mapped {
+		if mapped[i].StartByte != ranges[i].StartByte || mapped[i].EndByte != ranges[i].EndByte {
+			return true
+		}
+	}
 	return false
 }
 
 // utf16MapDiffersForRanges reports whether tree's effective UTF-16 map
-// disagrees with newMap on the UTF-16 offsets of any range boundary.
-// Only the boundaries matter for ranges inside the child: bytes after
-// the child cannot move its nodes, and a changed boundary mapping
-// means the reused tree needs a copy carrying newMap.
+// disagrees with newMap on any range. The full UTF-16 range matters,
+// not only the code-unit offsets at its boundaries: an edit before the
+// range can keep both boundary offsets while moving a newline across
+// a multi-unit character, changing the range's points. Within a range
+// the bytes are equal, so equal start points imply equal interior
+// columns. Bytes after the child cannot move its nodes, and a changed
+// mapping means the reused tree needs a copy carrying newMap.
 func utf16MapDiffersForRanges(tree *Tree, ranges []Range, newMap *utf16SourceMap) bool {
 	if tree == nil || newMap == nil {
 		return false
@@ -861,11 +873,15 @@ func utf16MapDiffersForRanges(tree *Tree, ranges []Range, newMap *utf16SourceMap
 		return true
 	}
 	for _, r := range ranges {
-		if uint64(r.StartByte) >= uint64(len(eff.byteToUnit)) || uint64(r.EndByte) >= uint64(len(eff.byteToUnit)) ||
-			uint64(r.StartByte) >= uint64(len(newMap.byteToUnit)) || uint64(r.EndByte) >= uint64(len(newMap.byteToUnit)) {
+		oldRange, ok := eff.rangeForByteRange(r.StartByte, r.EndByte)
+		if !ok {
 			return true
 		}
-		if eff.byteToUnit[r.StartByte] != newMap.byteToUnit[r.StartByte] || eff.byteToUnit[r.EndByte] != newMap.byteToUnit[r.EndByte] {
+		newRange, ok := newMap.rangeForByteRange(r.StartByte, r.EndByte)
+		if !ok {
+			return true
+		}
+		if oldRange != newRange {
 			return true
 		}
 	}
