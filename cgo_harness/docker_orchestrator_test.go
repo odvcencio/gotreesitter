@@ -213,10 +213,13 @@ func parityRunRegex(parent string) string {
 }
 
 // parityRunRegexForChild returns a selector anchored at both the parent
-// and the child segment. Each segment is quoted separately, so a
-// language name containing regex metacharacters is matched literally.
+// and the child segment. Each segment is quoted and anchored separately,
+// so a language name containing regex metacharacters is matched literally.
+// Both anchors are needed because go test splits -run at "/" and matches
+// each component against its test-name segment: in "^Parent/child$" the
+// child component "child$" would also match "objc" for child "c".
 func parityRunRegexForChild(parent, child string) string {
-	return "^" + regexp.QuoteMeta(parent) + "/" + regexp.QuoteMeta(child) + "$"
+	return "^" + regexp.QuoteMeta(parent) + "$/^" + regexp.QuoteMeta(child) + "$"
 }
 
 // normalizeParityMode mirrors parityMode in parity_cgo_test.go for the
@@ -784,31 +787,43 @@ func TestDockerParityRequiredLeafEvidence(t *testing.T) {
 
 	// Selector construction quotes each segment and anchors parent and
 	// child separately, so regex metacharacters in a language name are
-	// matched literally and cannot widen the selection.
+	// matched literally and cannot widen the selection. Components are
+	// evaluated independently, as go test splits -run at "/".
 	if got, want := parityRunRegex("TestParityFreshParse"), "^TestParityFreshParse$"; got != want {
 		t.Fatalf("parityRunRegex = %q, want %q", got, want)
 	}
-	if got, want := parityRunRegexForChild("TestParityFreshParse", "go"), "^TestParityFreshParse/go$"; got != want {
+	if got, want := parityRunRegexForChild("TestParityFreshParse", "go"), "^TestParityFreshParse$/^go$"; got != want {
 		t.Fatalf("parityRunRegexForChild(go) = %q, want %q", got, want)
 	}
 	meta := "a.b(c)"
 	selector := parityRunRegexForChild("TestParityFreshParse", meta)
-	if want := "^TestParityFreshParse/" + regexp.QuoteMeta(meta) + "$"; selector != want {
+	if want := "^TestParityFreshParse$/^" + regexp.QuoteMeta(meta) + "$"; selector != want {
 		t.Fatalf("parityRunRegexForChild(%q) = %q, want %q", meta, selector, want)
 	}
-	re := regexp.MustCompile(selector)
-	if !re.MatchString("TestParityFreshParse/a.b(c)") {
+	selectorMatches := func(sel, parent, child string) bool {
+		parts := strings.Split(sel, "/")
+		if len(parts) != 2 {
+			return false
+		}
+		return regexp.MustCompile(parts[0]).MatchString(parent) && regexp.MustCompile(parts[1]).MatchString(child)
+	}
+	if !selectorMatches(selector, "TestParityFreshParse", "a.b(c)") {
 		t.Errorf("selector %q does not match literal metacharacter child", selector)
 	}
-	for _, notMatch := range []string{
-		"TestParityFreshParse/aXb(c)",
-		"TestParityFreshParse/a.b(c)/extra",
-		"xTestParityFreshParse/a.b(c)",
-		"TestParityFreshParse/a.b(c)x",
+	for _, notMatch := range []struct{ parent, child string }{
+		{"TestParityFreshParse", "aXb(c)"},
+		{"TestParityFreshParse", "a.b(c)/extra"},
+		{"xTestParityFreshParse", "a.b(c)"},
+		{"TestParityFreshParse", "a.b(c)x"},
 	} {
-		if re.MatchString(notMatch) {
-			t.Errorf("selector %q unexpectedly matches %q", selector, notMatch)
+		if selectorMatches(selector, notMatch.parent, notMatch.child) {
+			t.Errorf("selector %q unexpectedly matches %q/%q", selector, notMatch.parent, notMatch.child)
 		}
+	}
+	// Selecting "c" must not also select "objc": go test matches the child
+	// component alone, so an unanchored start would match both.
+	if selC := parityRunRegexForChild("TestParityFreshParse", "c"); !selectorMatches(selC, "TestParityFreshParse", "c") || selectorMatches(selC, "TestParityFreshParse", "objc") {
+		t.Errorf("selector %q should match c but not objc", selC)
 	}
 
 	// Language names are validated against the selectable inventory for
@@ -876,6 +891,59 @@ func TestDockerParityRequiredLeafEvidence(t *testing.T) {
 	}
 	if err := validateParityLanguage("aXb(c)", metaInventory); err == nil {
 		t.Errorf("validateParityLanguage(aXb(c), meta inventory) = nil, want error")
+	}
+}
+
+// TestParityRunRegexForChildAnchorsEachComponent pins the per-language
+// selector: Go splits -run at "/" and matches each component separately,
+// so both components must be anchored independently. "^TestParityFreshParse/c$"
+// would leave child "c$" matching "objc" as well as "c".
+func TestParityRunRegexForChildAnchorsEachComponent(t *testing.T) {
+	matches := func(selector, parent, child string) bool {
+		parts := strings.Split(selector, "/")
+		if len(parts) != 2 {
+			t.Fatalf("selector %q splits into %d components, want 2", selector, len(parts))
+		}
+		return regexp.MustCompile(parts[0]).MatchString(parent) && regexp.MustCompile(parts[1]).MatchString(child)
+	}
+	if got, want := parityRunRegexForChild("TestParityFreshParse", "c"), "^TestParityFreshParse$/^c$"; got != want {
+		t.Errorf("parityRunRegexForChild(c) = %q, want %q", got, want)
+	}
+	selC := parityRunRegexForChild("TestParityFreshParse", "c")
+	if !matches(selC, "TestParityFreshParse", "c") {
+		t.Errorf("selector %q does not match c", selC)
+	}
+	for _, notChild := range []string{"objc", "xc", "cc", "c_sharp", ""} {
+		if matches(selC, "TestParityFreshParse", notChild) {
+			t.Errorf("selector %q unexpectedly matches child %q", selC, notChild)
+		}
+	}
+	for _, notParent := range []string{"xTestParityFreshParse", "TestParityFreshParseX", ""} {
+		if matches(selC, notParent, "c") {
+			t.Errorf("selector %q unexpectedly matches parent %q", selC, notParent)
+		}
+	}
+	selGo := parityRunRegexForChild("TestParityFreshParse", "go")
+	if !matches(selGo, "TestParityFreshParse", "go") {
+		t.Errorf("selector %q does not match go", selGo)
+	}
+	for _, notChild := range []string{"goo", "xgo", "g", ""} {
+		if matches(selGo, "TestParityFreshParse", notChild) {
+			t.Errorf("selector %q unexpectedly matches child %q", selGo, notChild)
+		}
+	}
+	meta := "a.b(c)"
+	selMeta := parityRunRegexForChild("TestParityFreshParse", meta)
+	if want := "^TestParityFreshParse$/^" + regexp.QuoteMeta(meta) + "$"; selMeta != want {
+		t.Errorf("parityRunRegexForChild(%q) = %q, want %q", meta, selMeta, want)
+	}
+	if !matches(selMeta, "TestParityFreshParse", meta) {
+		t.Errorf("selector %q does not match literal metacharacter child", selMeta)
+	}
+	for _, notChild := range []string{"aXb(c)", "a.b(c)x", "xa.b(c)"} {
+		if matches(selMeta, "TestParityFreshParse", notChild) {
+			t.Errorf("selector %q unexpectedly matches child %q", selMeta, notChild)
+		}
 	}
 }
 

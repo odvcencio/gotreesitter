@@ -82,6 +82,9 @@ var gradRangeGeometryNames = []string{
 // a set (valid(spans) fails, or grow cannot make a distinct after), a
 // deterministic raw-offset alternate cut from the same source is tried, so a
 // short sample such as the 18-byte Corn input still supplies every geometry.
+// three_ranges additionally requires strictly positive gaps between successive
+// spans; when alignment collapses a gap the alternate cuts are tried, and if
+// they too lack gaps the geometry is omitted rather than credited contiguous.
 // A geometry whose preferred and alternate cuts are both infeasible is left
 // out; the coverage matrix then reports it as missing instead of the verdict
 // silently passing on the remaining sets.
@@ -104,6 +107,16 @@ func gradRangeSets(src []byte) []gradRangeSet {
 			prev = s[1]
 		}
 		return len(spans) > 0
+	}
+	// gapped reports whether successive spans are separated by a strictly
+	// positive gap (next start > previous end). Contiguous spans have no gap.
+	gapped := func(spans [][2]int) bool {
+		for i := 1; i < len(spans); i++ {
+			if spans[i][0] <= spans[i-1][1] {
+				return false
+			}
+		}
+		return len(spans) > 1
 	}
 	grow := func(spans [][2]int) [][2]int {
 		out := append([][2]int(nil), spans...)
@@ -133,13 +146,13 @@ func gradRangeSets(src []byte) []gradRangeSet {
 		return out
 	}
 	var out []gradRangeSet
-	add := func(name string, preferred, alternate [][2]int) {
+	add := func(name string, preferred, alternate [][2]int, requireGaps bool) {
 		for _, spans := range [][][2]int{preferred, alternate} {
-			if spans == nil || !valid(spans) {
+			if spans == nil || !valid(spans) || (requireGaps && !gapped(spans)) {
 				continue
 			}
 			after := grow(spans)
-			if valid(after) && !slices.Equal(spans, after) {
+			if valid(after) && !slices.Equal(spans, after) && (!requireGaps || len(after) < 2 || gapped(after)) {
 				out = append(out, gradRangeSet{name: name, before: spans, after: after})
 				return
 			}
@@ -168,33 +181,33 @@ func gradRangeSets(src []byte) []gradRangeSet {
 	}
 	add("injection_two_ranges",
 		[][2]int{{align(n / 4), align(n / 2)}, {align(5 * n / 8), align(7 * n / 8)}},
-		[][2]int{{injStart, n / 2}, {5 * n / 8, 7 * n / 8}})
+		[][2]int{{injStart, n / 2}, {5 * n / 8, 7 * n / 8}}, false)
 	add("single_interior",
 		[][2]int{{align(n / 4), align(3 * n / 4)}},
-		[][2]int{{n / 4, 3 * n / 4}})
+		[][2]int{{n / 4, 3 * n / 4}}, false)
 	add("prefix",
 		[][2]int{{0, align(n / 2)}},
-		[][2]int{{0, n / 2}})
+		[][2]int{{0, n / 2}}, false)
 	add("suffix_to_eof",
 		[][2]int{{align(n / 2), n}},
-		[][2]int{{n / 2, n}})
+		[][2]int{{n / 2, n}}, false)
 	add("three_ranges",
 		[][2]int{{align(n / 8), align(2 * n / 8)}, {align(3 * n / 8), align(4 * n / 8)}, {align(5 * n / 8), align(6 * n / 8)}},
-		[][2]int{{n / 8, 2 * n / 8}, {3 * n / 8, 4 * n / 8}, {5 * n / 8, 6 * n / 8}})
+		[][2]int{{n / 8, 2 * n / 8}, {3 * n / 8, 4 * n / 8}, {5 * n / 8, 6 * n / 8}}, true)
 	// Two ranges that cover the whole text between them: the tree is the
 	// document's, so it is clean when the sample is.
 	add("contiguous_two_ranges",
 		[][2]int{{0, align(n / 2)}, {align(n / 2), n}},
-		[][2]int{{0, n / 2}, {n / 2, n}})
+		[][2]int{{0, n / 2}, {n / 2, n}}, false)
 	// Two ranges around a gap of blanks: the omitted bytes are whitespace only.
 	var gapPreferred [][2]int
 	if i := gradBlankRun(src); i > 0 {
 		gapPreferred = [][2]int{{0, i}, {i + gradBlankLen(src, i), n}}
 	}
-	add("gap_of_blanks", gapPreferred, gapAlternate())
+	add("gap_of_blanks", gapPreferred, gapAlternate(), false)
 	add("mid_line_boundaries",
 		[][2]int{{n / 5, 2 * n / 5}, {3 * n / 5, 4 * n / 5}},
-		[][2]int{{n / 5, 2 * n / 5}, {3 * n / 5, 4 * n / 5}})
+		[][2]int{{n / 5, 2 * n / 5}, {3 * n / 5, 4 * n / 5}}, false)
 	return out
 }
 
@@ -1091,8 +1104,68 @@ func TestGradRangeSetsGrowDistinct(t *testing.T) {
 				t.Errorf("%s: injection_two_ranges starts not both positive: %v", tc.name, inj.before)
 			}
 		}
+		if three, ok := present["three_ranges"]; ok {
+			if len(three.before) != 3 || three.before[1][0] <= three.before[0][1] || three.before[2][0] <= three.before[1][1] {
+				t.Errorf("%s: three_ranges gaps not both positive: %v", tc.name, three.before)
+			}
+		}
 	}
 
+}
+
+// TestGradRangeSetsThreeRangesHaveGaps pins the three_ranges contract:
+// three ranges with gaps. The 16-byte fixture's line-aligned preferred
+// cuts are contiguous ([4,8),[8,12),[12,16) -- no gap), so the alternate
+// raw cuts must be used instead of crediting the contiguous preferred
+// set. A source too small for any gapped cut must not be credited
+// three_ranges at all.
+func TestGradRangeSetsThreeRangesHaveGaps(t *testing.T) {
+	findThree := func(src []byte) (gradRangeSet, bool) {
+		for _, set := range gradRangeSets(src) {
+			if set.name == "three_ranges" {
+				return set, true
+			}
+		}
+		return gradRangeSet{}, false
+	}
+	assertGaps := func(label string, set gradRangeSet) {
+		t.Helper()
+		if len(set.before) != 3 {
+			t.Errorf("%s: three_ranges before = %v, want 3 spans", label, set.before)
+			return
+		}
+		if gap := set.before[1][0] - set.before[0][1]; gap <= 0 {
+			t.Errorf("%s: three_ranges gap1 = %d (before %v), want > 0", label, gap, set.before)
+		}
+		if gap := set.before[2][0] - set.before[1][1]; gap <= 0 {
+			t.Errorf("%s: three_ranges gap2 = %d (before %v), want > 0", label, gap, set.before)
+		}
+		if len(set.after) == 3 {
+			if gap := set.after[1][0] - set.after[0][1]; gap <= 0 {
+				t.Errorf("%s: three_ranges after gap1 = %d (after %v), want > 0", label, gap, set.after)
+			}
+			if gap := set.after[2][0] - set.after[1][1]; gap <= 0 {
+				t.Errorf("%s: three_ranges after gap2 = %d (after %v), want > 0", label, gap, set.after)
+			}
+		}
+	}
+	src16 := []byte("aaa\naaa\naaa\naaa\n")
+	if len(src16) != 16 {
+		t.Fatalf("16-byte fixture is %d bytes", len(src16))
+	}
+	if set, ok := findThree(src16); !ok {
+		t.Errorf("16-byte fixture: three_ranges missing, want gapped alternate cut")
+	} else {
+		assertGaps("16-byte fixture", set)
+	}
+	if set, ok := findThree(bytes.Repeat([]byte("foo = \"a\"\n  \n"), 40)); !ok {
+		t.Errorf("ordinary long: three_ranges missing, want gapped set")
+	} else {
+		assertGaps("ordinary long", set)
+	}
+	if set, ok := findThree([]byte("a\nb\n")); ok {
+		t.Errorf("tiny 4-byte source: three_ranges credited without gaps %v (after %v), want absent", set.before, set.after)
+	}
 }
 
 func TestGradShiftIncludesInsertedByte(t *testing.T) {
