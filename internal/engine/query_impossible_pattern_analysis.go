@@ -103,6 +103,13 @@ type languageChildAnalysis struct {
 
 	mu    sync.Mutex
 	cache map[Symbol]childSetResult
+
+	// expansions counts the full passes over reducesByState made by
+	// legalNamedChildrenLocked, one per symbol expansion, over the
+	// analysis's lifetime. It is guarded by mu. Production code never
+	// reads it; the bounded-work regression tests assert on it, because a
+	// pass count is deterministic and a wall-clock limit is not.
+	expansions int
 }
 
 // languageChildAnalysisFor returns the memoized analysis for lang, building
@@ -243,82 +250,110 @@ func recordTerminalActions(lang *Language, predecessors [][]childEdge, reducesBy
 	}
 }
 
-// childSetStatus distinguishes why a legalNamedChildrenLocked result may
-// or may not be trusted as a complete child set for its symbol:
-//
-//   - childSetComplete: the set is exact for this symbol and cacheable.
-//   - childSetStackDependent: the set is usable by ancestors in the
-//     current recursion stack (a back-edge to an ancestor was ignored,
-//     but every hidden symbol reachable from the stack root is still
-//     explored exactly once, so the root's set is the exact reachable
-//     closure), yet it is not necessarily the exact set for this symbol
-//     in isolation, so it must not be cached for this symbol. A later
-//     top-level lookup for the same symbol gets a fresh chance to
-//     resolve it as a root.
-//   - childSetIncomplete: no confident answer (depth bound exceeded, a
-//     nonterminal hidden symbol with no reductions, or unclassifiable
-//     metadata). Such a result must never be treated as a proof.
-type childSetStatus uint8
+// childSetClosed is the low-link value legalNamedChildrenLocked returns
+// together with a child set that is exact for its symbol. It is larger than
+// every discovery number, so callers fold low-links with a plain minimum.
+const childSetClosed = int(^uint(0) >> 1)
 
-const (
-	childSetComplete childSetStatus = iota
-	childSetStackDependent
-	childSetIncomplete
-)
+// childSetWalk is the state of one top-level legalNamedChildren call: one
+// depth-first walk over the hidden symbols reachable from the queried
+// parent, run as Tarjan's strongly-connected-components algorithm.
+//
+// Hidden symbols can refer to each other in cycles; every generated repeat
+// helper refers to itself. The symbols of one cycle group (one strongly
+// connected component) all reach the same symbols, so they share one exact
+// child set: the union of the direct children of every symbol the group
+// reaches. A symbol's own collected set is exact only once its whole
+// component has been walked, so results are published per component:
+//
+//   - A symbol whose expansion has started stays in order until its
+//     component closes. Reaching it again within the depth bound (from
+//     itself, from a descendant, or along another path) returns at once
+//     with its discovery number and expands nothing, so one walk expands
+//     each symbol at most once. Reaching it past the depth bound fails the
+//     walk, as for any symbol that is not cached: the depth check runs
+//     before the open check.
+//   - When the first-discovered symbol of a component finishes, and nothing
+//     below it reached an earlier-discovered open symbol, its set is the
+//     component's exact set. The walk stores that set in a.cache for every
+//     member, so later top-level calls expand none of them again.
+//   - An incomplete result (see legalNamedChildrenLocked) abandons the whole
+//     walk. Components that closed before that point stay cached, because
+//     their sets are exact; open symbols are dropped with the walk.
+type childSetWalk struct {
+	// order maps each open symbol to its discovery number in this walk.
+	order map[Symbol]int
+	// open lists the open symbols by ascending discovery number.
+	open []Symbol
+	// next is the discovery number the next expanded symbol receives.
+	next int
+}
 
 // legalNamedChildren returns the set of named symbols this analysis can
 // confirm are reachable as an immediate child of `parent` somewhere in the
 // grammar, and whether the analysis reached a confident answer at all. Only
 // call with a symbol already canonicalized via
-// Language.PublicSymbolForNamedness(sym, true).
+// Language.PublicSymbolForNamedness(sym, true). The returned map is shared
+// with the cache and must not be modified.
 func (a *languageChildAnalysis) legalNamedChildren(parent Symbol) (map[Symbol]bool, bool) {
 	if a == nil || !a.ok {
 		return nil, false
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	children, status := a.legalNamedChildrenLocked(parent, 0, make(map[Symbol]bool))
-	if status == childSetIncomplete {
+	walk := &childSetWalk{order: make(map[Symbol]int)}
+	children, low, ok := a.legalNamedChildrenLocked(parent, 0, walk)
+	if !ok || low != childSetClosed {
+		// The walk's root is discovered first, so nothing can keep its
+		// component open and low is always childSetClosed here. Fail
+		// closed regardless: a set that is not known to be exact must
+		// never be published as a proof.
 		return nil, false
-	}
-	if status == childSetStackDependent {
-		// As the stack root, this result is the exact reachable
-		// closure for parent (every reachable hidden symbol was
-		// explored), so it may be cached for parent even though
-		// intermediate stack-dependent results were not cached.
-		a.cache[parent] = childSetResult{children: children, ok: true}
 	}
 	return children, true
 }
 
 // legalNamedChildrenLocked does the real work. It must be called with a.mu
-// held; visiting tracks symbols on the current recursion path (not every
-// symbol ever seen) so a self-referential hidden wrapper (e.g. a generated
-// repeat helper) terminates instead of looping. Depth-bound and other
-// incomplete bailouts deliberately do not write to a.cache: that outcome is
-// an artifact of this particular call stack, not a fact about the symbol, so
-// a later, differently-nested lookup for the same symbol must get a fresh
-// chance to resolve it.
-func (a *languageChildAnalysis) legalNamedChildrenLocked(parent Symbol, depth int, visiting map[Symbol]bool) (map[Symbol]bool, childSetStatus) {
+// held. It returns the child set collected for parent, a low-link, and
+// whether the result can be trusted at all:
+//
+//   - (set, childSetClosed, true): set is exact for parent and is in
+//     a.cache.
+//   - (set, n, true) with n < childSetClosed: parent's component is still
+//     open. If parent was already open when it was reached, set is nil and
+//     n is parent's own discovery number. Otherwise this call expanded
+//     parent, set holds only what this expansion collected, and n is
+//     parent's Tarjan low-link: the discovery number of an open symbol,
+//     discovered before parent, that parent reaches. It is not always the
+//     smallest such number, because an edge to an open symbol contributes
+//     that symbol's own discovery number and not its low-link. The caller
+//     merges set and keeps the minimum n; the component's first-discovered
+//     symbol publishes the exact set for all members when it finishes.
+//   - (nil, childSetClosed, false): no confident answer (depth bound
+//     exceeded, a hidden nonterminal with no reductions, or an edge label
+//     without metadata). The caller must return the same at once: going on
+//     cannot make the result trustworthy. Only "no reductions" is cached,
+//     because the depth bound depends on this walk's path, not on the
+//     symbol, so a later, differently nested lookup must get a fresh chance.
+func (a *languageChildAnalysis) legalNamedChildrenLocked(parent Symbol, depth int, walk *childSetWalk) (map[Symbol]bool, int, bool) {
 	if cached, found := a.cache[parent]; found {
 		if cached.ok {
-			return cached.children, childSetComplete
+			return cached.children, childSetClosed, true
 		}
-		return nil, childSetIncomplete
+		return nil, childSetClosed, false
 	}
 	if depth > maxHiddenChildRecursionDepth {
-		return nil, childSetIncomplete
+		return nil, childSetClosed, false
 	}
-	if visiting[parent] {
-		// Back-edge to an ancestor currently being computed. Its
-		// reachable closure is explored at that ancestor's level;
-		// ignoring the edge here loses nothing for the stack root,
-		// but makes this node's own set stack-dependent.
-		return nil, childSetStackDependent
+	if order, isOpen := walk.order[parent]; isOpen {
+		// parent was already expanded, or is being expanded, in this
+		// walk. Its direct children reach the component's
+		// first-discovered symbol along the path that expanded it, so
+		// there is nothing to merge here and nothing to expand again.
+		return nil, order, true
 	}
-	visiting[parent] = true
-	defer delete(visiting, parent)
 
+	a.expansions++
 	var seeds []stateReduce
 	var seedStates []int
 	for s, reduces := range a.reducesByState {
@@ -331,11 +366,16 @@ func (a *languageChildAnalysis) legalNamedChildrenLocked(parent Symbol, depth in
 	}
 	if len(seeds) == 0 {
 		a.cache[parent] = childSetResult{ok: false}
-		return nil, childSetIncomplete
+		return nil, childSetClosed, false
 	}
 
+	order := walk.next
+	walk.next++
+	walk.order[parent] = order
+	walk.open = append(walk.open, parent)
+	low := order
+
 	children := make(map[Symbol]bool)
-	status := childSetComplete
 
 	// Alias signal: a production's AliasSequences row forces a specific
 	// display symbol for one of its children regardless of that child's
@@ -382,11 +422,9 @@ func (a *languageChildAnalysis) legalNamedChildrenLocked(parent Symbol, depth in
 		seenSeed[key] = true
 		if !walkBackwardBounded(a, seedStates[i], int(r.childCount), r.productionID, children, &hiddenChildren, seenHidden) {
 			// An incomplete walk means this parent has no confident
-			// child set. Stop immediately instead of expanding the
-			// remaining seeds: continuing cannot make the result
-			// trustworthy, and shared hidden subgraphs reached via
-			// later seeds would be re-expanded without being cached.
-			return nil, childSetIncomplete
+			// child set. Stop at once: continuing cannot make the
+			// result trustworthy.
+			return nil, childSetClosed, false
 		}
 	}
 
@@ -399,35 +437,42 @@ func (a *languageChildAnalysis) legalNamedChildrenLocked(parent Symbol, depth in
 			// no named descendants to splice into the parent.
 			continue
 		}
-		grandChildren, hStatus := a.legalNamedChildrenLocked(h, depth+1, visiting)
-		if hStatus == childSetIncomplete {
-			// An unresolved (depth-bounded or otherwise
-			// incomplete) hidden expansion means this parent's
-			// child set is only partial. Propagate the
-			// incompleteness instead of publishing the partial
-			// set as a proof, and do not cache this
-			// call-stack-dependent outcome. Independent paths
-			// that did resolve may already have cached their
-			// own complete results.
-			// Stop immediately rather than expanding the remaining
-			// hidden children: shared subgraphs below this point are
-			// not cached while incomplete, so continuing could
-			// re-expand them exponentially often along every path.
-			return nil, childSetIncomplete
+		grandChildren, hLow, ok := a.legalNamedChildrenLocked(h, depth+1, walk)
+		if !ok {
+			// An unresolved hidden expansion makes this parent's
+			// set partial. Propagate it at once and publish
+			// nothing for the symbols that are still open.
+			return nil, childSetClosed, false
 		}
 		for c := range grandChildren {
 			children[c] = true
 		}
-		if hStatus == childSetStackDependent && status == childSetComplete {
-			status = childSetStackDependent
+		if hLow < low {
+			low = hLow
 		}
 	}
 
-	if status != childSetComplete {
-		return children, status
+	if low < order {
+		// parent can reach an open symbol discovered before it, so its
+		// component is not finished. Hand the collected set up the
+		// recursion path; parent stays open.
+		return children, low, true
 	}
-	a.cache[parent] = childSetResult{children: children, ok: true}
-	return children, childSetComplete
+
+	// parent is the first-discovered symbol of its component and the walk
+	// below it is finished, so children is the exact set for every member.
+	// The members are parent and every symbol opened after it.
+	for {
+		last := len(walk.open) - 1
+		member := walk.open[last]
+		walk.open = walk.open[:last]
+		delete(walk.order, member)
+		a.cache[member] = childSetResult{children: children, ok: true}
+		if member == parent {
+			break
+		}
+	}
+	return children, childSetClosed, true
 }
 
 // walkBackwardBounded explores predecessor edges backward from seedState for

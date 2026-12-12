@@ -273,6 +273,27 @@ func TestQueryChildAnalysisRequiresCompleteProof(t *testing.T) {
 	})
 }
 
+// Symbols shared by every branchingDepthNineAnalysis graph.
+const (
+	branchingLeafSymbol        = Symbol(1)
+	branchingHiddenStartSymbol = Symbol(4)
+)
+
+// branchingGraphShape selects the variants of branchingDepthNineAnalysis.
+type branchingGraphShape struct {
+	// incompleteEdgeFirst gives parent an earlier seed whose only
+	// predecessor edge carries a symbol with no metadata, so parent's
+	// backward walk is incomplete before the branching seed is reached.
+	incompleteEdgeFirst bool
+	// selfLoopLastLayer gives every last-layer symbol the predecessor
+	// edges {leaf, itself}: the shape of a generated repeat helper.
+	selfLoopLastLayer bool
+	// unresolvedSiblingLast appends, after parent's layer-0 children, one
+	// hidden nonterminal that no state reduces to, so parent's analysis
+	// becomes incomplete only after the whole layered graph was expanded.
+	unresolvedSiblingLast bool
+}
+
 // branchingDepthNineAnalysis builds a shared layered hidden graph:
 // parent's hidden children are the width symbols of layer 0, every symbol
 // in layer i has all width symbols of layer i+1 as hidden children, and
@@ -284,14 +305,15 @@ func TestQueryChildAnalysisRequiresCompleteProof(t *testing.T) {
 // set, parent has an earlier seed whose only predecessor edge carries a
 // symbol with no metadata, making its backward walk incomplete before the
 // branching seed is reached.
-func branchingDepthNineAnalysis(width, layers, dummyStates int, incompleteEdgeFirst bool) (*languageChildAnalysis, Symbol) {
+func branchingDepthNineAnalysis(width, layers, dummyStates int, shape branchingGraphShape) (*languageChildAnalysis, Symbol) {
 	const (
-		leaf        = Symbol(1)
 		parent      = Symbol(2)
 		dummyTarget = Symbol(3)
-		hiddenStart = Symbol(4)
 	)
-	totalSymbols := int(hiddenStart) + layers*width
+	leaf := branchingLeafSymbol
+	hiddenStart := branchingHiddenStartSymbol
+	totalSymbols := int(hiddenStart) + layers*width + 1
+	unresolved := Symbol(totalSymbols - 1)
 	names := make([]string, totalSymbols)
 	metas := make([]SymbolMetadata, totalSymbols)
 	names[0], metas[0] = "end", SymbolMetadata{SymbolName: "end", Visible: true}
@@ -329,18 +351,25 @@ func branchingDepthNineAnalysis(width, layers, dummyStates int, incompleteEdgeFi
 		}
 		return syms
 	}
-	if incompleteEdgeFirst {
+	if shape.incompleteEdgeFirst {
 		// Symbol(totalSymbols) has no metadata entry.
 		addState(parent, []Symbol{Symbol(totalSymbols)})
 	}
-	addState(parent, layerSymbols(0))
+	rootChildren := layerSymbols(0)
+	if shape.unresolvedSiblingLast {
+		rootChildren = append(rootChildren, unresolved)
+	}
+	addState(parent, rootChildren)
 	for layer := 0; layer < layers; layer++ {
 		for j := 0; j < width; j++ {
+			sym := hiddenSymbol(layer, j)
 			next := []Symbol{leaf}
 			if layer+1 < layers {
 				next = layerSymbols(layer + 1)
+			} else if shape.selfLoopLastLayer {
+				next = []Symbol{leaf, sym}
 			}
-			addState(hiddenSymbol(layer, j), next)
+			addState(sym, next)
 		}
 	}
 	for i := 0; i < dummyStates; i++ {
@@ -366,7 +395,7 @@ func TestQueryChildAnalysisSharedBranchingDepthNineBoundedWork(t *testing.T) {
 		{name: "edge walk incomplete", incompleteEdgeFirst: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			a, parent := branchingDepthNineAnalysis(4, 9, 100_000, tc.incompleteEdgeFirst)
+			a, parent := branchingDepthNineAnalysis(4, 9, 100_000, branchingGraphShape{incompleteEdgeFirst: tc.incompleteEdgeFirst})
 			start := time.Now()
 			children, ok := callLegalNamedChildren(t, a, parent)
 			t.Logf("legalNamedChildren returned ok=%v after %s", ok, time.Since(start))
@@ -467,4 +496,508 @@ func syntheticChainLanguage(chain int, leafDirect bool) *Language {
 		ParseActions:    actions,
 		AliasSequences:  aliases,
 	})
+}
+
+func TestQueryChildAnalysisSharedCyclicSubgraphBoundedWork(t *testing.T) {
+	const layers = 7
+	for _, tc := range []struct {
+		name        string
+		width       int
+		dummyStates int
+	}{
+		// No dummy states: every expansion is cheap, so this case always
+		// reaches the expansion-count assertion and fails there, not on
+		// the timeout, when a shared cyclic subgraph is expanded per path.
+		{name: "expansion count", width: 4, dummyStates: 0},
+		// 100,000 dummy states make each expansion scan 100,000 reduce
+		// entries. Per-path expansion then needs about 1e10 loop
+		// iterations. The helper's 5 s timeout is a backstop that catches
+		// that on most hosts; on a host fast enough to finish, the
+		// expansion-count assertion below catches it.
+		{name: "bounded time", width: 5, dummyStates: 100_000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, parent := branchingDepthNineAnalysis(tc.width, layers, tc.dummyStates, branchingGraphShape{selfLoopLastLayer: true})
+			// parent plus every hidden symbol, each expanded exactly once.
+			wantExpansions := 1 + tc.width*layers
+			children, ok := callLegalNamedChildren(t, a, parent)
+			if !ok {
+				t.Fatal("shared cyclic subgraph: ok=false, want a complete proof")
+			}
+			if len(children) != 1 || !children[branchingLeafSymbol] {
+				t.Fatalf("shared cyclic subgraph: children = %v, want exactly leaf %d", children, branchingLeafSymbol)
+			}
+			if a.expansions != wantExpansions {
+				t.Fatalf("shared cyclic subgraph: expansions = %d, want %d (each reachable symbol expanded once)", a.expansions, wantExpansions)
+			}
+			// Every hidden symbol's exact set is now cached: later lookups
+			// return it and expand nothing.
+			for i := 0; i < tc.width*layers; i++ {
+				sym := branchingHiddenStartSymbol + Symbol(i)
+				got, ok := callLegalNamedChildren(t, a, sym)
+				if !ok || len(got) != 1 || !got[branchingLeafSymbol] {
+					t.Fatalf("hidden symbol %d: children=%v ok=%v, want exactly leaf with ok=true", sym, got, ok)
+				}
+			}
+			if a.expansions != wantExpansions {
+				t.Fatalf("later lookups expanded again: expansions = %d, want %d", a.expansions, wantExpansions)
+			}
+		})
+	}
+}
+
+func TestQueryChildAnalysisIncompleteAfterSharedCyclicSubgraphBoundedWork(t *testing.T) {
+	const layers = 7
+	for _, tc := range []struct {
+		name        string
+		width       int
+		dummyStates int
+	}{
+		{name: "expansion count", width: 4, dummyStates: 0},
+		{name: "bounded time", width: 5, dummyStates: 100_000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, parent := branchingDepthNineAnalysis(tc.width, layers, tc.dummyStates, branchingGraphShape{selfLoopLastLayer: true, unresolvedSiblingLast: true})
+			// parent, every layered hidden symbol once, and the unresolved
+			// sibling (its seed scan finds nothing).
+			wantExpansions := 1 + tc.width*layers + 1
+			assertNothingPartial := func(stage string) {
+				t.Helper()
+				if cached, found := a.cache[parent]; found && cached.ok {
+					t.Fatalf("%s: incomplete parent cached as complete", stage)
+				}
+				// Every hidden symbol's exact set in this graph is {leaf}.
+				for sym, cached := range a.cache {
+					if cached.ok && (len(cached.children) != 1 || !cached.children[branchingLeafSymbol]) {
+						t.Fatalf("%s: symbol %d cached with a set that is not exact: %v", stage, sym, cached.children)
+					}
+				}
+			}
+			children, ok := callLegalNamedChildren(t, a, parent)
+			if ok {
+				t.Fatal("unresolved sibling: ok=true, want incomplete")
+			}
+			if len(children) != 0 {
+				t.Fatalf("unresolved sibling: partial children published: %v", children)
+			}
+			if a.expansions != wantExpansions {
+				t.Fatalf("first call: expansions = %d, want %d (each symbol expanded once before the incomplete result)", a.expansions, wantExpansions)
+			}
+			assertNothingPartial("first call")
+			if _, ok := callLegalNamedChildren(t, a, parent); ok {
+				t.Fatal("unresolved sibling: second call returned ok=true")
+			}
+			// Only parent is expanded again: the layered symbols are
+			// cached as exact and the unresolved sibling as unresolved.
+			if a.expansions != wantExpansions+1 {
+				t.Fatalf("second call: expansions = %d, want %d", a.expansions, wantExpansions+1)
+			}
+			assertNothingPartial("second call")
+		})
+	}
+}
+
+func TestQueryChildAnalysisCyclicComponentSetsAreExact(t *testing.T) {
+	const (
+		y      = Symbol(1)
+		z      = Symbol(2)
+		w      = Symbol(3)
+		parent = Symbol(4)
+		hidA   = Symbol(5)
+		hidB   = Symbol(6)
+		hidC   = Symbol(7)
+	)
+	build := func() *languageChildAnalysis {
+		lang := NewLanguage(&LanguageFields{
+			SymbolCount: 8,
+			TokenCount:  1,
+			SymbolNames: []string{"end", "y", "z", "w", "parent", "a", "b", "c"},
+			SymbolMetadata: []SymbolMetadata{
+				{SymbolName: "end", Visible: true},
+				{SymbolName: "y", Visible: true, Named: true},
+				{SymbolName: "z", Visible: true, Named: true},
+				{SymbolName: "w", Visible: true, Named: true},
+				{SymbolName: "parent", Visible: true, Named: true},
+				{SymbolName: "a", Named: true},
+				{SymbolName: "b", Named: true},
+				{SymbolName: "c", Named: true},
+			},
+			AliasSequences: [][]Symbol{{}},
+		})
+		return &languageChildAnalysis{
+			lang: lang,
+			predecessors: [][]childEdge{
+				{{from: 0, sym: hidA}},                       // parent -> a
+				{{from: 0, sym: hidB}, {from: 0, sym: hidC}}, // a -> b | c
+				{{from: 0, sym: hidA}, {from: 0, sym: y}},    // b -> a | y
+				{{from: 0, sym: hidB}, {from: 0, sym: z}},    // c -> b | z
+			},
+			reducesByState: [][]stateReduce{
+				{{target: parent, childCount: 1}},
+				{{target: hidA, childCount: 1}},
+				{{target: hidB, childCount: 1}},
+				{{target: hidC, childCount: 1}},
+			},
+			ok:    true,
+			cache: make(map[Symbol]childSetResult),
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		order []Symbol
+	}{
+		{name: "parent first", order: []Symbol{parent, hidA, hidB, hidC}},
+		{name: "cycle member first", order: []Symbol{hidB, parent, hidA, hidC}},
+		{name: "last member first", order: []Symbol{hidC, hidA, parent, hidB}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := build()
+			for _, sym := range tc.order {
+				children, ok := callLegalNamedChildren(t, a, sym)
+				if !ok {
+					t.Fatalf("symbol %d: ok=false, want a complete proof", sym)
+				}
+				// y and z are legal (accepted); w is impossible (flagged).
+				if len(children) != 2 || !children[y] || !children[z] || children[w] {
+					t.Fatalf("symbol %d: children = %v, want exactly {y, z}", sym, children)
+				}
+			}
+			// Four symbols, each expanded once in the analysis's lifetime.
+			if a.expansions != 4 {
+				t.Fatalf("expansions = %d, want 4 (each symbol expanded once across all lookups)", a.expansions)
+			}
+		})
+	}
+}
+
+// syntheticSelfLoopLanguage builds parse tables realizing parent -> rec and
+// rec -> leaf | rec (the shape of a generated repeat helper). State 1 is
+// parent's reduce state and state 2 is rec's reduce state.
+func syntheticSelfLoopLanguage() *Language {
+	const (
+		leaf   = Symbol(1)
+		parent = Symbol(3)
+		rec    = Symbol(4)
+	)
+	names := []string{"end", "leaf", "other", "parent", "rec"}
+	metas := []SymbolMetadata{
+		{SymbolName: "end", Visible: true},
+		{SymbolName: "leaf", Visible: true, Named: true},
+		{SymbolName: "other", Visible: true, Named: true},
+		{SymbolName: "parent", Visible: true, Named: true},
+		{SymbolName: "rec", Named: true},
+	}
+	actions := []ParseActionEntry{
+		{},
+		{Actions: []ParseAction{{Type: ParseActionReduce, Symbol: parent, ChildCount: 1, ProductionID: 0}}},
+		{Actions: []ParseAction{{Type: ParseActionReduce, Symbol: rec, ChildCount: 1, ProductionID: 1}}},
+	}
+	table := make([][]uint16, 3)
+	for i := range table {
+		table[i] = make([]uint16, len(names))
+	}
+	table[0][rec] = 1  // parent -> rec
+	table[0][leaf] = 2 // rec -> leaf
+	table[1][rec] = 2  // rec -> rec
+	table[1][0] = 1    // state 1 reduces to parent
+	table[2][0] = 2    // state 2 reduces to rec
+	return NewLanguage(&LanguageFields{
+		SymbolCount:     uint32(len(names)),
+		TokenCount:      1,
+		StateCount:      3,
+		LargeStateCount: 3,
+		InitialState:    1,
+		SymbolNames:     names,
+		SymbolMetadata:  metas,
+		ParseTable:      table,
+		ParseActions:    actions,
+		AliasSequences:  [][]Symbol{{}, {}},
+	})
+}
+
+func TestQueryChildAnalysisSelfLoopWrapperThroughQueryValidation(t *testing.T) {
+	lang := syntheticSelfLoopLanguage()
+	legal, err := NewQuery("(parent (leaf) @c)", lang)
+	if err != nil {
+		t.Fatalf("NewQuery legal: %v", err)
+	}
+	if issues := ValidateQueryPatterns(lang, legal); len(issues) != 0 {
+		t.Fatalf("legal child through a self-referential wrapper was flagged: %v", issues)
+	}
+	if _, err := NewQueryWithOptions("(parent (leaf) @c)", lang, WithStrictPatternValidation()); err != nil {
+		t.Fatalf("strict NewQuery rejected a legal child: %v", err)
+	}
+	impossible, err := NewQuery("(parent (other) @c)", lang)
+	if err != nil {
+		t.Fatalf("NewQuery impossible: %v", err)
+	}
+	issues := ValidateQueryPatterns(lang, impossible)
+	if len(issues) != 1 || issues[0].Kind != PatternIssueImpossibleChild {
+		t.Fatalf("ValidateQueryPatterns = %v, want one PatternIssueImpossibleChild", issues)
+	}
+	if _, err := NewQueryWithOptions("(parent (other) @c)", lang, WithStrictPatternValidation()); err == nil {
+		t.Fatal("strict NewQuery accepted an impossible child")
+	}
+}
+
+// Symbols of the deep-loop graph: parent -> x | c1, x -> leaf | x (the shape
+// of a repeat helper), and the chain c1 -> c2 -> ... -> c7 -> x. The chain
+// reaches x at recursion depth 8, the last depth inside the bound, so the
+// self-edge of an x first expanded there is at depth 9.
+// c(i) is deepLoopChainStart + i - 1.
+const (
+	deepLoopLeaf       = Symbol(1)
+	deepLoopOther      = Symbol(2)
+	deepLoopParent     = Symbol(3)
+	deepLoopX          = Symbol(4)
+	deepLoopChainStart = Symbol(5)
+	deepLoopChain      = maxHiddenChildRecursionDepth - 1
+)
+
+func deepLoopSymbols() ([]string, []SymbolMetadata) {
+	names := []string{"end", "leaf", "other", "parent", "x"}
+	metas := []SymbolMetadata{
+		{SymbolName: "end", Visible: true},
+		{SymbolName: "leaf", Visible: true, Named: true},
+		{SymbolName: "other", Visible: true, Named: true},
+		{SymbolName: "parent", Visible: true, Named: true},
+		{SymbolName: "x", Named: true},
+	}
+	for i := 1; i <= deepLoopChain; i++ {
+		name := fmt.Sprintf("c%d", i)
+		names = append(names, name)
+		metas = append(metas, SymbolMetadata{SymbolName: name, Named: true})
+	}
+	return names, metas
+}
+
+// deepLoopAnalysis builds the deep-loop graph as a hand-built analysis.
+// xFirst puts x before c1 in parent's hidden children.
+func deepLoopAnalysis(xFirst bool) *languageChildAnalysis {
+	names, metas := deepLoopSymbols()
+	lang := NewLanguage(&LanguageFields{
+		SymbolCount:    uint32(len(names)),
+		TokenCount:     1,
+		SymbolNames:    names,
+		SymbolMetadata: metas,
+		AliasSequences: [][]Symbol{{}},
+	})
+	var predecessors [][]childEdge
+	var reduces [][]stateReduce
+	addState := func(target Symbol, childSyms ...Symbol) {
+		reduces = append(reduces, []stateReduce{{target: target, childCount: 1}})
+		var preds []childEdge
+		for _, c := range childSyms {
+			preds = append(preds, childEdge{from: 0, sym: c})
+		}
+		predecessors = append(predecessors, preds)
+	}
+	if xFirst {
+		addState(deepLoopParent, deepLoopX, deepLoopChainStart)
+	} else {
+		addState(deepLoopParent, deepLoopChainStart, deepLoopX)
+	}
+	addState(deepLoopX, deepLoopLeaf, deepLoopX)
+	for i := 0; i < deepLoopChain; i++ {
+		next := deepLoopX
+		if i+1 < deepLoopChain {
+			next = deepLoopChainStart + Symbol(i+1)
+		}
+		addState(deepLoopChainStart+Symbol(i), next)
+	}
+	return &languageChildAnalysis{
+		lang:           lang,
+		predecessors:   predecessors,
+		reducesByState: reduces,
+		ok:             true,
+		cache:          make(map[Symbol]childSetResult),
+	}
+}
+
+func TestQueryChildAnalysisReusesClosedSelfLoopBelowDeepChain(t *testing.T) {
+	// parent, x and c1..c7.
+	const symbols = 2 + deepLoopChain
+	wantExactlyLeaf := func(t *testing.T, what string, children map[Symbol]bool, ok bool) {
+		t.Helper()
+		if !ok {
+			t.Fatalf("%s: ok=false, want a complete proof", what)
+		}
+		if len(children) != 1 || !children[deepLoopLeaf] || children[deepLoopOther] {
+			t.Fatalf("%s: children = %v, want exactly leaf %d", what, children, deepLoopLeaf)
+		}
+	}
+
+	t.Run("self-loop symbol first", func(t *testing.T) {
+		// x closes at depth 1 with {leaf}. The chain then reaches it at
+		// depth 8 and must reuse that set, not expand x again: a second
+		// expansion puts x's self-edge at depth 9, past the bound.
+		a := deepLoopAnalysis(true)
+		children, ok := callLegalNamedChildren(t, a, deepLoopParent)
+		wantExactlyLeaf(t, "parent", children, ok)
+		if a.expansions != symbols {
+			t.Fatalf("expansions = %d, want %d (each symbol expanded once)", a.expansions, symbols)
+		}
+	})
+
+	t.Run("chain first", func(t *testing.T) {
+		// The chain reaches x first, at depth 8, so x's self-edge is at
+		// depth 9. The depth check runs before the open check, so this
+		// walk has no confident answer and must publish nothing.
+		a := deepLoopAnalysis(false)
+		children, ok := callLegalNamedChildren(t, a, deepLoopParent)
+		if ok {
+			t.Fatal("parent: ok=true from a walk that passed the depth bound")
+		}
+		if len(children) != 0 {
+			t.Fatalf("parent: partial children published: %v", children)
+		}
+		for sym, cached := range a.cache {
+			if cached.ok {
+				t.Fatalf("symbol %d cached as complete by a depth-bounded walk: %v", sym, cached.children)
+			}
+		}
+		if a.expansions != symbols {
+			t.Fatalf("first call: expansions = %d, want %d", a.expansions, symbols)
+		}
+		// The bound belongs to that walk's path, not to the symbols: a
+		// top-level lookup of x resolves it, and parent then resolves
+		// through the cached x.
+		children, ok = callLegalNamedChildren(t, a, deepLoopX)
+		wantExactlyLeaf(t, "x", children, ok)
+		children, ok = callLegalNamedChildren(t, a, deepLoopParent)
+		wantExactlyLeaf(t, "parent after x", children, ok)
+		// 9 for the failed walk, 1 for x, 8 for parent and c1..c7.
+		if a.expansions != 2*symbols {
+			t.Fatalf("expansions = %d, want %d", a.expansions, 2*symbols)
+		}
+	})
+}
+
+// syntheticDeepLoopLanguage builds parse tables realizing the deep-loop
+// graph. State 0 is a source state, state 1 reduces to parent, state 2 to x
+// and states 3..9 to c1..c7. A goto cell holds the state it leads to and
+// each (state, symbol) cell holds one target, so the three edges labelled x
+// leave three different states. buildLanguageChildAnalysis records
+// predecessor edges in (source state, symbol) order, which fixes the order
+// of parent's hidden children.
+func syntheticDeepLoopLanguage(xFirst bool) *Language {
+	const (
+		parentState = 1
+		xState      = 2
+		chainState  = 3 // c1's reduce state; c(i) reduces in chainState+i-1
+	)
+	names, metas := deepLoopSymbols()
+	wrappers := []Symbol{deepLoopParent, deepLoopX}
+	for i := 0; i < deepLoopChain; i++ {
+		wrappers = append(wrappers, deepLoopChainStart+Symbol(i))
+	}
+	totalStates := 1 + len(wrappers)
+	table := make([][]uint16, totalStates)
+	for i := range table {
+		table[i] = make([]uint16, len(names))
+	}
+	actions := []ParseActionEntry{{}}
+	aliases := make([][]Symbol, len(wrappers))
+	for i, w := range wrappers {
+		// Wrapper i reduces in state 1+i through action 1+i.
+		actions = append(actions, ParseActionEntry{Actions: []ParseAction{{
+			Type:         ParseActionReduce,
+			Symbol:       w,
+			ChildCount:   1,
+			ProductionID: uint16(i),
+		}}})
+		aliases[i] = []Symbol{}
+		table[1+i][0] = uint16(1 + i)
+	}
+	table[0][deepLoopLeaf] = xState        // x -> leaf
+	table[parentState][deepLoopX] = xState // x -> x
+	for i := 0; i+1 < deepLoopChain; i++ {
+		// c(i+1) -> c(i+2)
+		table[0][deepLoopChainStart+Symbol(i+1)] = uint16(chainState + i)
+	}
+	table[xState][deepLoopX] = uint16(chainState + deepLoopChain - 1) // c7 -> x
+	table[0][deepLoopChainStart] = parentState                        // parent -> c1
+	if xFirst {
+		// parent -> x from state 0: recorded before c1 (lower symbol).
+		table[0][deepLoopX] = parentState
+	} else {
+		// parent -> x from a later state: recorded after c1.
+		table[chainState][deepLoopX] = parentState
+	}
+	return NewLanguage(&LanguageFields{
+		SymbolCount:     uint32(len(names)),
+		TokenCount:      1,
+		StateCount:      uint32(totalStates),
+		LargeStateCount: uint32(totalStates),
+		InitialState:    1,
+		SymbolNames:     names,
+		SymbolMetadata:  metas,
+		ParseTable:      table,
+		ParseActions:    actions,
+		AliasSequences:  aliases,
+	})
+}
+
+func TestQueryChildAnalysisDeepLoopThroughQueryValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		xFirst      bool
+		wantFlagged bool
+	}{
+		{name: "self-loop symbol first proves the child set", xFirst: true, wantFlagged: true},
+		{name: "chain first stays unproven", xFirst: false, wantFlagged: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lang := syntheticDeepLoopLanguage(tc.xFirst)
+
+			// Fixture precondition: the tables decode to the intended
+			// order of parent's hidden children.
+			a := languageChildAnalysisFor(lang)
+			if !a.ok || len(a.predecessors) != 3+deepLoopChain {
+				t.Fatalf("fixture: analysis ok=%v with %d states, want ok with %d", a.ok, len(a.predecessors), 3+deepLoopChain)
+			}
+			first, second := deepLoopX, deepLoopChainStart
+			if !tc.xFirst {
+				first, second = second, first
+			}
+			if preds := a.predecessors[1]; len(preds) != 2 || preds[0].sym != first || preds[1].sym != second {
+				t.Fatalf("fixture: parent's predecessor edges = %v, want symbols [%d %d]", preds, first, second)
+			}
+
+			// Passing case: a legal child is accepted either way.
+			legal, err := NewQuery("(parent (leaf) @c)", lang)
+			if err != nil {
+				t.Fatalf("NewQuery legal: %v", err)
+			}
+			if issues := ValidateQueryPatterns(lang, legal); len(issues) != 0 {
+				t.Fatalf("legal child was flagged: %v", issues)
+			}
+			if _, err := NewQueryWithOptions("(parent (leaf) @c)", lang, WithStrictPatternValidation()); err != nil {
+				t.Fatalf("strict NewQuery rejected a legal child: %v", err)
+			}
+
+			impossible, err := NewQuery("(parent (other) @c)", lang)
+			if err != nil {
+				t.Fatalf("NewQuery impossible: %v", err)
+			}
+			issues := ValidateQueryPatterns(lang, impossible)
+			_, strictErr := NewQueryWithOptions("(parent (other) @c)", lang, WithStrictPatternValidation())
+			if !tc.wantFlagged {
+				// No complete proof: the analysis must report nothing.
+				if len(issues) != 0 || strictErr != nil {
+					t.Fatalf("unproven child set was used as a proof: issues=%v strict err=%v", issues, strictErr)
+				}
+				return
+			}
+			// Failing case: the child set is proven, so the impossible
+			// child is flagged and strict compilation rejects it.
+			if len(issues) != 1 || issues[0].Kind != PatternIssueImpossibleChild ||
+				issues[0].ParentType != "parent" || issues[0].ChildType != "other" {
+				t.Fatalf("ValidateQueryPatterns = %v, want one PatternIssueImpossibleChild for other under parent", issues)
+			}
+			if strictErr == nil {
+				t.Fatal("strict NewQuery accepted an impossible child")
+			}
+		})
+	}
 }
