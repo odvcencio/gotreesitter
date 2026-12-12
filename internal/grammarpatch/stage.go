@@ -94,7 +94,12 @@ func StageWritableCopy(srcDir, dstDir string) error {
 // established). Symlinked ancestors that resolve to a real directory are
 // fine; the overlap check already compared the resolved path.
 func checkStageDestination(dstDir, dstResolved string) error {
-	trimmed := strings.TrimRight(dstDir, string(filepath.Separator))
+	// Trim every platform separator: on Windows both '/' and '\' are
+	// separators, and Lstat follows a final symlink whose name ends in
+	// either, which would bypass the final-component check below.
+	trimmed := strings.TrimRightFunc(dstDir, func(r rune) bool {
+		return r <= 0xff && os.IsPathSeparator(byte(r))
+	})
 	if trimmed == "" {
 		return fmt.Errorf("stage dir %s is unsafe to remove", dstDir)
 	}
@@ -112,14 +117,17 @@ func checkStageDestination(dstDir, dstResolved string) error {
 	} else if info.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("stage dir %s is a symlink; refusing to remove its target", dstDir)
 	}
-	if dstResolved == string(filepath.Separator) {
+	if filepath.Dir(dstResolved) == dstResolved {
 		return fmt.Errorf("stage dir %s is unsafe to remove", dstDir)
 	}
 	// dstResolved has every existing ancestor evaluated, so any symlink
 	// still present names a dangling target. Components after the first
 	// nonexistent one cannot exist, so stop there.
-	cur := string(filepath.Separator)
-	for _, part := range strings.Split(dstResolved, string(filepath.Separator)) {
+	// Start from the volume root (e.g. `C:\` or a UNC share on Windows);
+	// splitting the whole path would make the volume a child of `\`.
+	dstVol := filepath.VolumeName(dstResolved)
+	cur := dstVol + string(filepath.Separator)
+	for _, part := range strings.Split(dstResolved[len(dstVol):], string(filepath.Separator)) {
 		if part == "" {
 			continue
 		}
@@ -176,8 +184,11 @@ func validateSourceLinks(srcResolved, dstResolved string) error {
 // an intermediary link that points into dir (even one that later resolves
 // back into the source) is detected, unlike a final-target-only check.
 func resolutionTraversesDir(path, dir string) (bool, error) {
-	resolved := string(filepath.Separator)
-	queue := strings.Split(path, string(filepath.Separator))
+	// Start from the volume root, as in checkStageDestination, so a
+	// Windows path's volume is not joined under the bare separator.
+	pathVol := filepath.VolumeName(path)
+	resolved := pathVol + string(filepath.Separator)
+	queue := strings.Split(path[len(pathVol):], string(filepath.Separator))
 	expansions := 0
 	for len(queue) > 0 {
 		comp := queue[0]
@@ -212,14 +223,25 @@ func resolutionTraversesDir(path, dir string) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if filepath.IsAbs(target) {
-			resolved = string(filepath.Separator)
+		targetVol := filepath.VolumeName(target)
+		targetRest := target[len(targetVol):]
+		switch {
+		case filepath.IsAbs(target):
+			resolved = targetVol + string(filepath.Separator)
+		case len(targetRest) > 0 && os.IsPathSeparator(targetRest[0]):
+			// Rooted target without a volume (`\foo` on Windows):
+			// it names a path on the link's own volume.
+			resolved = filepath.VolumeName(resolved) + string(filepath.Separator)
+		case targetVol != "":
+			// Drive-relative target (`C:foo` on Windows): the base
+			// directory on that drive is unknown here, so fail closed.
+			return false, fmt.Errorf("drive-relative symlink target %q resolving %s", target, path)
 		}
 		// A relative target is read from the directory containing the
 		// link; resolved is that directory with its own symlinks
 		// already expanded, so only the target components (spliced
 		// ahead of the remaining queue) still need processing.
-		queue = append(strings.Split(target, string(filepath.Separator)), queue...)
+		queue = append(strings.Split(targetRest, string(filepath.Separator)), queue...)
 	}
 	return false, nil
 }
