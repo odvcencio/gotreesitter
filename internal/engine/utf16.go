@@ -152,6 +152,20 @@ type utf16SourceMap struct {
 
 	// lineStartBytes stores the UTF-8 byte offset at each line start.
 	lineStartBytes []uint32
+
+	// current maps the document produced by the latest EditUTF16 on the
+	// tree holding this map (nil before any such edit, meaning this map
+	// itself applies). It is only meaningful on the original-document
+	// map stored in Tree.utf16Map; maps it points to are plain read-only
+	// coordinate maps. currentStale rejects UTF-16 conversion after a
+	// raw byte edit.
+	current      *utf16SourceMap
+	currentStale bool
+	// currentPrivate reports that this holder is owned by a single Tree,
+	// so current/currentStale may be updated in place. Shared holders
+	// (for example one map attached to several injection trees) are
+	// cloned before mutation; see Tree.privatizeUTF16Map.
+	currentPrivate bool
 }
 
 func encodeUTF16ToUTF8WithMap(source []uint16) ([]byte, *utf16SourceMap) {

@@ -2251,19 +2251,14 @@ func newSyntheticParentNode(sym Symbol, named bool, children []*Node, fieldIDs [
 // Tree is safe for concurrent reads after construction. Edit and Release are
 // not safe for concurrent use.
 type Tree struct {
-	root         *Node
-	owner        *treeOwner
-	language     *Language
-	parseRuntime *ParseRuntime
-	utf16Map     *utf16SourceMap
-	// utf16CurrentMap maps the document produced by the latest
-	// EditUTF16 (nil before any such edit, meaning utf16Map applies).
-	// utf16CurrentStale rejects UTF-16 conversion after a raw byte edit.
-	utf16CurrentMap   *utf16SourceMap
-	utf16CurrentStale bool
-	source            []byte
-	edits             []InputEdit
-	includedRanges    []Range
+	root           *Node
+	owner          *treeOwner
+	language       *Language
+	parseRuntime   *ParseRuntime
+	utf16Map       *utf16SourceMap
+	source         []byte
+	edits          []InputEdit
+	includedRanges []Range
 	// extraHandles counts logical handles from unchanged incremental
 	// results sharing this tree; accessed atomically (see
 	// retainUnchangedIncrementalResult). Saturation is 65535.
@@ -2340,9 +2335,9 @@ func (t *Tree) Release() {
 	t.root = nil
 	t.source = nil
 	t.sourceEncoding = InputEncodingUTF8
+	// Drop only this tree's pointer: the map's current-document state
+	// belongs to other trees sharing the map and must not be cleared.
 	t.utf16Map = nil
-	t.utf16CurrentMap = nil
-	t.utf16CurrentStale = false
 	t.language = nil
 	t.edits = edits
 	if rt := t.parseRuntime; rt != nil {
@@ -2790,11 +2785,14 @@ func (t *Tree) Copy() *Tree {
 			out.root = cloneSyntheticSubtree(t.root, nil)
 		}
 	}
-	if out != nil {
-		// Propagate pending UTF-16 edit coordinates through every copy
-		// route (core, borrowed and synthetic) at this common exit.
-		out.utf16CurrentMap = t.utf16CurrentMap
-		out.utf16CurrentStale = t.utf16CurrentStale
+	if out != nil && t.utf16Map != nil {
+		// Give the copy its own UTF-16 holder through every copy route
+		// (core, borrowed and synthetic) at this common exit: the shallow
+		// clone snapshots current/currentStale while sharing the read-only
+		// coordinate slices, so later edits on either tree stay independent.
+		holder := *t.utf16Map
+		holder.currentPrivate = true
+		out.utf16Map = &holder
 	}
 	return out
 }
@@ -2934,19 +2932,31 @@ type InputEdit struct {
 // document: the map published by the latest EditUTF16, or the
 // original-source map before any such edit.
 func (t *Tree) utf16EditSourceMap() *utf16SourceMap {
-	if t == nil {
+	if t == nil || t.utf16Map == nil {
 		return nil
 	}
-	if t.utf16CurrentMap != nil {
-		return t.utf16CurrentMap
+	if t.utf16Map.current != nil {
+		return t.utf16Map.current
 	}
 	return t.utf16Map
+}
+
+// privatizeUTF16Map clones the holder before a mutation when other
+// trees may share this tree's map, so updating current/currentStale
+// affects only this tree.
+func (t *Tree) privatizeUTF16Map() {
+	if t == nil || t.utf16Map == nil || t.utf16Map.currentPrivate {
+		return
+	}
+	holder := *t.utf16Map
+	holder.currentPrivate = true
+	t.utf16Map = &holder
 }
 
 // InputEditForUTF16 converts a UTF-16 code-unit edit into the parser's internal
 // UTF-8 byte-coordinate edit.
 func (t *Tree) InputEditForUTF16(edit UTF16Edit, newSource []uint16) (InputEdit, bool) {
-	if t == nil || t.utf16Map == nil || t.utf16CurrentStale {
+	if t == nil || t.utf16Map == nil || t.utf16Map.currentStale {
 		return InputEdit{}, false
 	}
 	if edit.OldEndCodeUnit < edit.StartCodeUnit || edit.NewEndCodeUnit < edit.StartCodeUnit {
@@ -3008,8 +3018,8 @@ func (t *Tree) EditUTF16(edit UTF16Edit, newSource []uint16) bool {
 	// Edit marks the UTF-16 map stale; publish the map for newSource
 	// only after the edit is recorded, so a failed conversion above
 	// leaves every tree field and edit record unchanged.
-	t.utf16CurrentMap = nextMap
-	t.utf16CurrentStale = false
+	t.utf16Map.current = nextMap
+	t.utf16Map.currentStale = false
 	return true
 }
 
@@ -3111,8 +3121,9 @@ func (t *Tree) Edit(edit InputEdit) {
 		// map; reject later UTF-16 conversions until EditUTF16 (which
 		// publishes a fresh map after calling Edit) or a new parse
 		// supplies current coordinates.
-		t.utf16CurrentStale = true
-		t.utf16CurrentMap = nil
+		t.privatizeUTF16Map()
+		t.utf16Map.currentStale = true
+		t.utf16Map.current = nil
 	}
 	if o := t.owner; o != nil && o.synthetic == nil {
 		if o.isLiveCore() {

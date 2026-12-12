@@ -1094,3 +1094,96 @@ func TestUTF16IncludedRangesPreserveAdjacency(t *testing.T) {
 		t.Fatalf("overlapping conversion = %+v, want %+v", overlap, wantOverlap)
 	}
 }
+
+// TestUTF16CopyKeepsIndependentCurrentCoordinates checks that a copied
+// tree keeps the current-document coordinates it had at copy time: edits
+// (including raw byte edits) and Release on either tree must not change
+// the other tree's UTF-16 conversions, even when the two trees diverge
+// to documents with different byte widths.
+func TestUTF16CopyKeepsIndependentCurrentCoordinates(t *testing.T) {
+	parser := NewParser(buildArithmeticLanguage())
+	tree, err := parser.ParseUTF16(utf16Units("1+2"))
+	if err != nil || tree == nil {
+		t.Fatalf("ParseUTF16: tree=%v err=%v", tree, err)
+	}
+	defer tree.Release()
+	if !tree.EditUTF16(UTF16Edit{StartCodeUnit: 1, OldEndCodeUnit: 1, NewEndCodeUnit: 2}, utf16Units("11+2")) {
+		t.Fatal("first EditUTF16 returned false")
+	}
+	cp := tree.Copy()
+	if cp == nil {
+		t.Fatal("Copy returned nil")
+	}
+	defer cp.Release()
+
+	// Diverge: tree replaces '2' with 'é' (1 unit, 2 bytes) while the copy
+	// replaces it with 'xyz' (3 units, 3 bytes). Both edits are expressed
+	// in the shared intermediate document "11+2".
+	if !tree.EditUTF16(UTF16Edit{StartCodeUnit: 3, OldEndCodeUnit: 4, NewEndCodeUnit: 4}, utf16Units("11+é")) {
+		t.Fatal("tree second EditUTF16 returned false")
+	}
+	if !cp.EditUTF16(UTF16Edit{StartCodeUnit: 3, OldEndCodeUnit: 4, NewEndCodeUnit: 6}, utf16Units("11+xyz")) {
+		t.Fatal("copy second EditUTF16 returned false")
+	}
+	wantTreeSecond := InputEdit{StartByte: 3, OldEndByte: 4, NewEndByte: 5,
+		StartPoint: Point{Column: 3}, OldEndPoint: Point{Column: 4}, NewEndPoint: Point{Column: 5}}
+	if got := tree.Edits()[1]; got != wantTreeSecond {
+		t.Fatalf("tree second edit = %+v, want %+v", got, wantTreeSecond)
+	}
+	wantCopySecond := InputEdit{StartByte: 3, OldEndByte: 4, NewEndByte: 6,
+		StartPoint: Point{Column: 3}, OldEndPoint: Point{Column: 4}, NewEndPoint: Point{Column: 6}}
+	if got := cp.Edits()[1]; got != wantCopySecond {
+		t.Fatalf("copy second edit = %+v, want %+v", got, wantCopySecond)
+	}
+
+	// Each tree now converts against its own divergent document.
+	treeEdit, ok := tree.InputEditForUTF16(UTF16Edit{StartCodeUnit: 3, OldEndCodeUnit: 4, NewEndCodeUnit: 4}, utf16Units("11+z"))
+	if !ok {
+		t.Fatal("tree InputEditForUTF16 against its own document returned !ok")
+	}
+	wantTreeThird := InputEdit{StartByte: 3, OldEndByte: 5, NewEndByte: 4,
+		StartPoint: Point{Column: 3}, OldEndPoint: Point{Column: 5}, NewEndPoint: Point{Column: 4}}
+	if treeEdit != wantTreeThird {
+		t.Fatalf("tree third edit = %+v, want %+v", treeEdit, wantTreeThird)
+	}
+	copyEdit, ok := cp.InputEditForUTF16(UTF16Edit{StartCodeUnit: 5, OldEndCodeUnit: 6, NewEndCodeUnit: 6}, utf16Units("11+xyw"))
+	if !ok {
+		t.Fatal("copy InputEditForUTF16 against its own document returned !ok")
+	}
+	wantCopyThird := InputEdit{StartByte: 5, OldEndByte: 6, NewEndByte: 6,
+		StartPoint: Point{Column: 5}, OldEndPoint: Point{Column: 6}, NewEndPoint: Point{Column: 6}}
+	if copyEdit != wantCopyThird {
+		t.Fatalf("copy third edit = %+v, want %+v", copyEdit, wantCopyThird)
+	}
+
+	// Releasing the copy must not disturb the original's conversions.
+	cp.Release()
+	if _, ok := tree.InputEditForUTF16(UTF16Edit{StartCodeUnit: 3, OldEndCodeUnit: 4, NewEndCodeUnit: 4}, utf16Units("11+z")); !ok {
+		t.Fatal("tree InputEditForUTF16 after copy Release returned !ok")
+	}
+
+	// A raw byte edit on a copy marks only the copy stale.
+	staleTree, err := parser.ParseUTF16(utf16Units("1+2"))
+	if err != nil || staleTree == nil {
+		t.Fatalf("ParseUTF16: tree=%v err=%v", staleTree, err)
+	}
+	defer staleTree.Release()
+	staleCopy := staleTree.Copy()
+	if staleCopy == nil {
+		t.Fatal("Copy returned nil")
+	}
+	defer staleCopy.Release()
+	staleCopy.Edit(InputEdit{StartByte: 1, OldEndByte: 1, NewEndByte: 2,
+		StartPoint: Point{Column: 1}, OldEndPoint: Point{Column: 1}, NewEndPoint: Point{Column: 2}})
+	if _, ok := staleCopy.InputEditForUTF16(UTF16Edit{StartCodeUnit: 2, OldEndCodeUnit: 3, NewEndCodeUnit: 3}, utf16Units("11-2")); ok {
+		t.Fatal("copy InputEditForUTF16 after its raw byte edit returned ok")
+	}
+	if _, ok := staleTree.InputEditForUTF16(UTF16Edit{StartCodeUnit: 2, OldEndCodeUnit: 3, NewEndCodeUnit: 3}, utf16Units("1-2")); !ok {
+		t.Fatal("original InputEditForUTF16 was rejected by copy's raw byte edit")
+	}
+	// Releasing the original must not disturb the copy either.
+	staleTree.Release()
+	if _, ok := staleCopy.InputEditForUTF16(UTF16Edit{StartCodeUnit: 2, OldEndCodeUnit: 3, NewEndCodeUnit: 3}, utf16Units("11-2")); ok {
+		t.Fatal("copy InputEditForUTF16 after original Release returned ok, want stale")
+	}
+}
