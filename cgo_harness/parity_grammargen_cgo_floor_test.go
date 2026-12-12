@@ -643,16 +643,27 @@ func TestGrammargenCorpusDiscoveryRejectsPartialInput(t *testing.T) {
 	if dirs, err := existingSubdirs(repoWithFile, []string{"no/such/dir"}); err != nil || len(dirs) != 0 {
 		t.Fatalf("existingSubdirs absent = %v err=%v, want empty/nil", dirs, err)
 	}
+	// 2032-2: the cap check needs more files than the cap, otherwise it
+	// passes whether or not the cap is enforced.
+	capRoot := t.TempDir()
+	capDir := filepath.Join(capRoot, "examples")
+	if err := os.MkdirAll(capDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a.txt", "b.txt", "c.txt"} {
+		if err := os.WriteFile(filepath.Join(capDir, name), []byte(name+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	oldCap := grammargenCGOMaxWalkFiles
 	grammargenCGOMaxWalkFiles = 2
 	defer func() { grammargenCGOMaxWalkFiles = oldCap }()
-	capDir := filepath.Join(root, "c/examples")
 	files, err := walkFiles(capDir)
 	if err != nil {
 		t.Fatalf("walkFiles with cap: %v", err)
 	}
-	if len(files) > 2 {
-		t.Fatalf("walkFiles cap ignored: got %d files %v", len(files), files)
+	if len(files) != 2 {
+		t.Fatalf("walkFiles cap ignored: got %d files %v, want exactly 2 from a 3-file dir", len(files), files)
 	}
 }
 

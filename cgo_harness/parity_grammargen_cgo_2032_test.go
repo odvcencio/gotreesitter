@@ -1,0 +1,244 @@
+//go:build cgo && treesitter_c_parity
+
+package cgoharness
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// parseFocusSupportsCGOParity extracts the language list from the
+// supports_cgo_parity() case pattern in the focus-targets runner script.
+func parseFocusSupportsCGOParity(t *testing.T) []string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("docker", "run_grammargen_focus_targets.sh"))
+	if err != nil {
+		t.Fatalf("read focus runner: %v", err)
+	}
+	lines := strings.Split(string(data), "\n")
+	inFunc := false
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "supports_cgo_parity()") {
+			inFunc = true
+			continue
+		}
+		if inFunc && strings.Contains(trimmed, "return 0") && strings.Contains(trimmed, "|") {
+			pattern := strings.TrimSpace(strings.TrimSuffix(trimmed, "return 0 ;;"))
+			pattern = strings.TrimSpace(strings.TrimSuffix(pattern, ")"))
+			var out []string
+			for _, name := range strings.Split(pattern, "|") {
+				name = strings.TrimSpace(name)
+				if name != "" {
+					out = append(out, name)
+				}
+			}
+			if len(out) == 0 {
+				t.Fatal("supports_cgo_parity pattern parsed empty")
+			}
+			return out
+		}
+	}
+	t.Fatal("supports_cgo_parity case pattern not found in focus runner")
+	return nil
+}
+
+func parseFocusDefaultLangs(t *testing.T) []string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("docker", "run_grammargen_focus_targets.sh"))
+	if err != nil {
+		t.Fatalf("read focus runner: %v", err)
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "LANGS_CSV=") {
+			val := strings.Trim(strings.TrimSpace(strings.TrimPrefix(trimmed, "LANGS_CSV=")), "\"")
+			var out []string
+			for _, name := range strings.Split(val, ",") {
+				name = strings.TrimSpace(name)
+				if name != "" {
+					out = append(out, name)
+				}
+			}
+			return out
+		}
+	}
+	t.Fatal("LANGS_CSV default not found in focus runner")
+	return nil
+}
+
+// TestGrammargenFocusSupportsCgoParityHasFloors is the 2032-1 regression
+// test: every language the focus runner wires for direct C parity (explicit
+// --langs runs) and every such language in the default lane must have an
+// approved floor entry, otherwise the run fails by construction.
+func TestGrammargenFocusSupportsCgoParityHasFloors(t *testing.T) {
+	floors, found, err := loadGrammargenCGOFloors(defaultGrammargenCGOFloorsPath())
+	if err != nil {
+		t.Fatalf("load floors: %v", err)
+	}
+	if !found {
+		t.Fatal("checked-in floors file not found")
+	}
+	supports := parseFocusSupportsCGOParity(t)
+	supportSet := map[string]bool{}
+	for _, name := range supports {
+		supportSet[name] = true
+		if _, err := requireGrammargenCGOFloor(floors, found, name); err != nil {
+			t.Errorf("supports_cgo_parity language %q has no valid floor: %v", name, err)
+		}
+	}
+	for _, name := range parseFocusDefaultLangs(t) {
+		if supportSet[name] {
+			if _, err := requireGrammargenCGOFloor(floors, found, name); err != nil {
+				t.Errorf("default focus language %q (cgo-wired) has no valid floor: %v", name, err)
+			}
+		}
+	}
+}
+
+// TestGrammargenImportConcretePathOutsideConfiguredRoot is the 2032-3
+// regression test: callers that resolved and verified a concrete repo dir
+// pass its absolute (or ../-relative) grammar.json path to
+// importGrammargenSource. It must read that file directly even when
+// GTS_GRAMMARGEN_CGO_ROOT points at a different root.
+func TestGrammargenImportConcretePathOutsideConfiguredRoot(t *testing.T) {
+	rootA := t.TempDir()
+	rootB := t.TempDir()
+	grammarJSON := `{"name":"concrete_css","rules":{"source_file":{"type":"BLANK"},"concrete_marker":{"type":"STRING","value":"CONCRETE"}}}` + "\n"
+	dirB := filepath.Join(rootB, "css", "src")
+	if err := os.MkdirAll(dirB, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dirB, "grammar.json"), []byte(grammarJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(grammargenCGORootEnv, rootA)
+	absPath := filepath.Join(rootB, "css", "src", "grammar.json")
+	gram, err := importGrammargenSource(grammargenCGOGrammar{name: "css", jsonPath: absPath})
+	if err != nil {
+		t.Fatalf("import absolute concrete path outside configured root: %v", err)
+	}
+	if gram.Name != "concrete_css" {
+		t.Fatalf("grammar name = %q, want concrete_css", gram.Name)
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	relPath, err := filepath.Rel(cwd, absPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.IsAbs(relPath) {
+		t.Skipf("environment cannot express concrete path relatively: %q", relPath)
+	}
+	gram2, err := importGrammargenSource(grammargenCGOGrammar{name: "css", jsonPath: relPath})
+	if err != nil {
+		t.Fatalf("import relative concrete path %q outside configured root: %v", relPath, err)
+	}
+	if gram2.Name != "concrete_css" {
+		t.Fatalf("relative grammar name = %q, want concrete_css", gram2.Name)
+	}
+}
+
+// TestGrammargenCGODefaultAndUpdateTargetPlanning is the 2032-1 planner
+// regression test: a default gate run plans only floored grammars, an
+// explicit run keeps its targets, and a ratchet update without explicit
+// langs errors before generation.
+func TestGrammargenCGODefaultAndUpdateTargetPlanning(t *testing.T) {
+	valid := grammargenCGOFloorEntry{Eligible: 20, NoError: 20, TreeParity: 20}
+	floors := grammargenCGOFloorFile{Metrics: map[string]grammargenCGOFloorEntry{"c": valid}}
+
+	selected, requested, explicit, skipped, err := planGrammargenCGOTargets(nil, floors, true, false)
+	if err != nil {
+		t.Fatalf("default gate planning: %v", err)
+	}
+	if explicit {
+		t.Fatal("default planning marked explicit")
+	}
+	if len(selected) != 1 || selected[0].name != "c" || len(requested) != 1 || requested[0] != "c" {
+		t.Fatalf("default gate with floors {c} planned selected=%v requested=%v, want only c", selected, requested)
+	}
+	skippedSet := map[string]bool{}
+	for _, name := range skipped {
+		skippedSet[name] = true
+	}
+	if skippedSet["c"] {
+		t.Fatal("floored c reported as skipped in default planning")
+	}
+	// css has no floor: it must be skipped in a default run, never planned.
+	if !skippedSet["css"] {
+		t.Fatal("css without floor not reported skipped in default planning")
+	}
+
+	// Explicit selection keeps even an unfloored target (the gate then
+	// fails on the missing floor instead of silently dropping it).
+	selected, requested, explicit, skipped, err = planGrammargenCGOTargets(parseLangFilter("css"), floors, true, false)
+	if err != nil || !explicit || len(selected) != 1 || selected[0].name != "css" || len(requested) != 1 || requested[0] != "css" || len(skipped) != 0 {
+		t.Fatalf("explicit css planning: selected=%v requested=%v explicit=%v skipped=%v err=%v", selected, requested, explicit, skipped, err)
+	}
+
+	// Ratchet update without explicit langs must error before generation.
+	if _, _, _, _, err := planGrammargenCGOTargets(nil, floors, true, true); err == nil {
+		t.Fatal("ratchet update without explicit langs accepted, want error")
+	} else if !strings.Contains(err.Error(), grammargenCGOLangsEnv) {
+		t.Fatalf("ratchet-update error %q does not name %s", err, grammargenCGOLangsEnv)
+	}
+	// Ratchet update with explicit langs is planned.
+	selected, _, explicit, _, err = planGrammargenCGOTargets(parseLangFilter("css"), floors, true, true)
+	if err != nil || !explicit || len(selected) != 1 || selected[0].name != "css" {
+		t.Fatalf("explicit ratchet planning: selected=%v explicit=%v err=%v", selected, explicit, err)
+	}
+
+	// A default run with an invalid (zero-eligible) floor entry skips it.
+	invalid := grammargenCGOFloorFile{Metrics: map[string]grammargenCGOFloorEntry{"c": {Eligible: 0}}}
+	_, requested, _, skipped, err = planGrammargenCGOTargets(nil, invalid, true, false)
+	if err != nil {
+		t.Fatalf("invalid-floor default planning: %v", err)
+	}
+	for _, name := range requested {
+		if name == "c" {
+			t.Fatal("c with invalid floor planned in default run")
+		}
+	}
+	foundInvalidSkip := false
+	for _, name := range skipped {
+		if name == "c" {
+			foundInvalidSkip = true
+		}
+	}
+	if !foundInvalidSkip {
+		t.Fatal("c with invalid floor not reported skipped")
+	}
+}
+
+// TestGrammargenImportSourceFileDirect is the 2032-3 direct-file helper
+// regression: a verified concrete path is read with no root check, while
+// the at-root import keeps rejecting absolute paths outside its root.
+func TestGrammargenImportSourceFileDirect(t *testing.T) {
+	rootA := t.TempDir()
+	rootB := t.TempDir()
+	dirB := filepath.Join(rootB, "css", "src")
+	if err := os.MkdirAll(dirB, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	absPath := filepath.Join(dirB, "grammar.json")
+	body := `{"name":"direct_css","rules":{"source_file":{"type":"BLANK"}}}` + "\n"
+	if err := os.WriteFile(absPath, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(grammargenCGORootEnv, rootA)
+	gram, err := importGrammargenSourceFile(absPath)
+	if err != nil {
+		t.Fatalf("importGrammargenSourceFile outside configured root: %v", err)
+	}
+	if gram.Name != "direct_css" {
+		t.Fatalf("direct grammar name = %q, want direct_css", gram.Name)
+	}
+	// The at-root table import must still reject the same absolute path.
+	if _, err := importGrammargenSourceAtRoot(grammargenCGOGrammar{name: "css", jsonPath: absPath}, rootA); err == nil {
+		t.Fatal("importGrammargenSourceAtRoot accepted absolute path outside root, want error")
+	}
+}

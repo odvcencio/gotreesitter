@@ -17,13 +17,11 @@ import (
 // divergence from C must be classified as a shared blob divergence. The
 // two Go sources differ only in where the newline sits inside the same
 // whitespace run, so every byte span and structural property matches C
-// while start/end points after the whitespace differ. The three-way
-// comparison here mirrors the production snippet in
-// TestGrammargenCGOParity: generated-vs-C and generated-vs-blob use the
-// snapshot comparators, and blob-vs-C uses
-// grammargenCGOBlobVsCStrings, the same snapshot-based Go-versus-C
-// comparator production now uses (not compareNodes, which ignores
-// points and IsExtra).
+// while start/end points after the whitespace differ. The comparison here
+// calls classifyGrammargenSample, the production per-sample function
+// TestGrammargenCGOParity calls (2032-2), so reverting its blob-vs-C leg
+// to compareNodes (which ignores points) breaks this test. A missing C
+// oracle is a failure here, not a skip.
 func TestGrammargenCGOSharedPointOnlyAttributionThroughProductionComparators(t *testing.T) {
 	const goSrc = "let\n  x = 1;\n"
 	const cSrc = "let  \nx = 1;\n"
@@ -48,12 +46,12 @@ func TestGrammargenCGOSharedPointOnlyAttributionThroughProductionComparators(t *
 
 	cLang, err := ParityCLanguage("javascript")
 	if err != nil {
-		t.Skipf("C javascript unavailable: %v", err)
+		t.Fatalf("C javascript unavailable: %v", err)
 	}
 	cParser := sitter.NewParser()
 	defer cParser.Close()
 	if err := cParser.SetLanguage(cLang); err != nil {
-		t.Skipf("C SetLanguage: %v", err)
+		t.Fatalf("C SetLanguage: %v", err)
 	}
 	cTree := cParser.Parse([]byte(cSrc), nil)
 	if cTree == nil {
@@ -65,13 +63,12 @@ func TestGrammargenCGOSharedPointOnlyAttributionThroughProductionComparators(t *
 		t.Fatal("C parse has ERROR")
 	}
 
-	// Production comparison path (see TestGrammargenCGOParity).
-	var genErrs []grammargenCGODivergence
-	compareGrammargenVsC(genRoot, refLang, cRoot, "root", &genErrs)
-	genVsC := grammargenDivergenceStrings(genErrs)
-	var genVsBlob []string
-	compareGoTreesForLangs(genRoot, refLang, blobRoot, refLang, "root", &genVsBlob)
-	blobVsC := grammargenCGOBlobVsCStrings(blobRoot, refLang, cRoot)
+	// Production comparison path: classifyGrammargenSample is the function
+	// TestGrammargenCGOParity calls per sample.
+	result := classifyGrammargenSample(genRoot, refLang, blobRoot, refLang, cRoot)
+	genVsC := result.GenVsC
+	genVsBlob := result.GenVsBlob
+	blobVsC := result.BlobVsC
 
 	if len(genVsBlob) != 0 {
 		t.Fatalf("genVsBlob = %v, want empty (identical Go parses)", genVsBlob)
@@ -87,9 +84,8 @@ func TestGrammargenCGOSharedPointOnlyAttributionThroughProductionComparators(t *
 	if len(blobVsC) == 0 {
 		t.Fatalf("blobVsC empty while genVsC=%v; shared point-only divergence missed by blob comparator", genVsC)
 	}
-	parity, div, attribution := grammargenCGOClassifyThreeWay(genVsC, genVsBlob, blobVsC)
-	if parity != 0 || div != len(genVsC) || attribution != grammargenCGOAttributionSharedBlobDivergence {
-		t.Fatalf("classify(genVsC=%v genVsBlob=%v blobVsC=%v) = parity %d div %d attribution %q, want 0/%d/%q",
-			genVsC, genVsBlob, blobVsC, parity, div, attribution, len(genVsC), grammargenCGOAttributionSharedBlobDivergence)
+	if result.Parity != 0 || result.Divergences != len(genVsC) || result.Attribution != grammargenCGOAttributionSharedBlobDivergence {
+		t.Fatalf("classifyGrammargenSample(genVsC=%v genVsBlob=%v blobVsC=%v) = parity %d div %d attribution %q, want 0/%d/%q",
+			genVsC, genVsBlob, blobVsC, result.Parity, result.Divergences, result.Attribution, len(genVsC), grammargenCGOAttributionSharedBlobDivergence)
 	}
 }

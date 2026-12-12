@@ -247,6 +247,14 @@ if [[ "$SELF_TEST" == "1" ]]; then
     exit $?
 fi
 
+# 2032-1: a ratchet update must name its targets explicitly. Without
+# --langs the Go test would default to the whole grammar table, including
+# grammars this runner never clones, and could publish nothing.
+if [[ -n "$RATCHET_UPDATE" && -z "$LANGS" ]]; then
+    echo "--ratchet-update requires an explicit --langs <lang>[,<lang>...] list" >&2
+    exit 2
+fi
+
 IMAGE_TAG="gotreesitter-grammargen-cparity:latest"
 TIMESTAMP="$(date +%Y%m%d_%H%M%S)"
 OUT_DIR="$REPO_ROOT/harness_out/grammargen_cparity/${TIMESTAMP}"

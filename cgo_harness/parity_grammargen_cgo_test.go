@@ -190,12 +190,33 @@ func TestGrammargenCGOParity(t *testing.T) {
 		t.Skipf("set %s=1 to enable grammargen direct C parity", grammargenCGOEnableEnv)
 	}
 
+	// Resolve ratchet mode and floors before any generation. A ratchet
+	// update without an explicit target list fails here (2032-1): the
+	// default table includes grammars the Docker runner never clones.
+	updateRatchet := envBool(grammargenCGORatchetEnv, false)
+	langFilter := parseLangFilter(os.Getenv(grammargenCGOLangsEnv))
+	if updateRatchet && len(langFilter) == 0 {
+		t.Fatalf("%s requires an explicit target list: set %s (for example --langs <lang> via the runner) before generation", grammargenCGORatchetEnv, grammargenCGOLangsEnv)
+	}
+	floorsPath := strings.TrimSpace(os.Getenv(grammargenCGOFloorsPathEnv))
+	if floorsPath == "" {
+		floorsPath = defaultGrammargenCGOFloorsPath()
+	}
+	floors, foundFloors, err := loadGrammargenCGOFloors(floorsPath)
+	if err != nil {
+		t.Fatalf("load floor file %s: %v", floorsPath, err)
+	}
 	// Resolve and validate the requested language set before checking the
 	// grammar root, so unknown explicit targets fail rather than skip.
-	langFilter := parseLangFilter(os.Getenv(grammargenCGOLangsEnv))
-	selectedGrammars, requestedNames, explicitSelection, err := selectGrammargenCGOTargets(langFilter)
+	// A default (non-explicit) gate run plans only grammars that have a
+	// valid floor entry; grammars without one are logged as skipped, never
+	// counted as completed or passing (2032-1, fix 2a).
+	selectedGrammars, requestedNames, explicitSelection, skippedNoFloor, err := planGrammargenCGOTargets(langFilter, floors, foundFloors, updateRatchet)
 	if err != nil {
 		t.Fatalf("explicit grammargen target selection: %v", err)
+	}
+	if len(skippedNoFloor) > 0 {
+		t.Logf("GRAMMARGEN-CGO default selection: skipping grammars without an approved parity floor: %s", strings.Join(skippedNoFloor, ","))
 	}
 
 	root := grammargenCGOConfiguredRoot()
@@ -216,19 +237,9 @@ func TestGrammargenCGOParity(t *testing.T) {
 		globalMaxCases = explicitMaxCases
 	}
 	maxBytes := envInt(grammargenCGOMaxBytesEnv, 256*1024)
-	updateRatchet := envBool(grammargenCGORatchetEnv, false)
 	generateTimeoutOverride, hasGenerateTimeoutOverride, err := grammargenCGOGenerateTimeoutOverride()
 	if err != nil {
 		t.Fatalf("%s: %v", grammargenCGOGenerateTimeoutEnv, err)
-	}
-
-	floorsPath := strings.TrimSpace(os.Getenv(grammargenCGOFloorsPathEnv))
-	if floorsPath == "" {
-		floorsPath = defaultGrammargenCGOFloorsPath()
-	}
-	floors, foundFloors, err := loadGrammargenCGOFloors(floorsPath)
-	if err != nil {
-		t.Fatalf("load floor file %s: %v", floorsPath, err)
 	}
 
 	testedGrammars := 0
@@ -390,35 +401,25 @@ func TestGrammargenCGOParity(t *testing.T) {
 					metrics.TreeParity += parityAdd
 					metrics.Divergences += divAdd
 				} else {
-					genVsC := grammargenDivergenceStrings(errs)
-					genVsBlob := []string{"blob comparison unavailable"}
-					blobVsC := []string{"blob comparison unavailable"}
+					var blobRoot *gotreesitter.Node
 					blobTree, blobErr := blobParser.Parse(src)
 					if blobErr == nil && blobTree != nil {
-						blobRoot := blobTree.RootNode()
-						if blobRoot != nil && !blobRoot.HasError() {
-							var genVsBlobErrs []string
-							compareGoTreesForLangs(genRoot, genLang, blobRoot, refLang, "root", &genVsBlobErrs)
-							genVsBlob = genVsBlobErrs
-							blobVsC = grammargenCGOBlobVsCStrings(blobRoot, refLang, cRoot)
-						} else {
-							genVsBlob = []string{"blob root unavailable or has error"}
-							blobVsC = []string{"blob root unavailable or has error"}
-						}
-					} else if blobErr != nil {
-						genVsBlob = []string{fmt.Sprintf("blob parse failed: %v", blobErr)}
-						blobVsC = genVsBlob
+						blobRoot = blobTree.RootNode()
 					}
-					parityAdd, divAdd, attribution := grammargenCGOClassifyThreeWay(genVsC, genVsBlob, blobVsC)
-					metrics.TreeParity += parityAdd
-					metrics.Divergences += divAdd
+					result := classifyGrammargenSample(genRoot, genLang, blobRoot, refLang, cRoot)
+					if blobErr != nil {
+						result.GenVsBlob = []string{fmt.Sprintf("blob parse failed: %v", blobErr)}
+						result.BlobVsC = result.GenVsBlob
+					}
+					metrics.TreeParity += result.Parity
+					metrics.Divergences += result.Divergences
 					if mismatchLogs < 3 {
 						mismatchLogs++
-						if attribution == grammargenCGOAttributionSharedBlobDivergence {
+						if result.Attribution == grammargenCGOAttributionSharedBlobDivergence {
 							t.Logf("sample %d (%s:%s): generated matches blob but both diverge from C; counting as direct C divergence\nblob-vs-C divergences:\n%s",
-								i, sample.Source, sample.Path, joinTopErrors(blobVsC))
+								i, sample.Source, sample.Path, joinTopErrors(result.BlobVsC))
 						} else {
-							logGrammargenCGOStructuralMismatch(t, i, sample, errs, genRoot, genLang, cRoot, refLang)
+							logGrammargenCGOStructuralMismatch(t, i, sample, result.Errs, genRoot, genLang, cRoot, refLang)
 						}
 					}
 					if blobTree != nil {
@@ -655,6 +656,48 @@ func grammargenCGOBlobVsCStrings(blobRoot *gotreesitter.Node, blobLang *gotreesi
 	var errs []grammargenCGODivergence
 	compareGrammargenVsC(blobRoot, blobLang, cRoot, "root", &errs)
 	return grammargenDivergenceStrings(errs)
+}
+
+// grammargenCGOSampleClassification is the result of the per-sample
+// three-way comparison TestGrammargenCGOParity performs in production.
+type grammargenCGOSampleClassification struct {
+	Errs        []grammargenCGODivergence
+	GenVsC      []string
+	GenVsBlob   []string
+	BlobVsC     []string
+	Parity      int
+	Divergences int
+	Attribution string
+}
+
+// classifyGrammargenSample is the production per-sample three-way
+// comparison (2032-2): generated-vs-C, generated-vs-blob, and blob-vs-C via
+// grammargenCGOBlobVsCStrings, classified by grammargenCGOClassifyThreeWay.
+// blobRoot may be nil when the blob parse was unavailable.
+func classifyGrammargenSample(genRoot *gotreesitter.Node, genLang *gotreesitter.Language, blobRoot *gotreesitter.Node, refLang *gotreesitter.Language, cRoot *sitter.Node) grammargenCGOSampleClassification {
+	var errs []grammargenCGODivergence
+	compareGrammargenVsC(genRoot, genLang, cRoot, "root", &errs)
+	if len(errs) == 0 {
+		parity, div, attribution := grammargenCGOClassifyThreeWay(nil, nil, nil)
+		return grammargenCGOSampleClassification{Errs: errs, Parity: parity, Divergences: div, Attribution: attribution}
+	}
+	genVsC := grammargenDivergenceStrings(errs)
+	genVsBlob := []string{"blob comparison unavailable"}
+	blobVsC := []string{"blob comparison unavailable"}
+	if blobRoot != nil && !blobRoot.HasError() {
+		var genVsBlobErrs []string
+		compareGoTreesForLangs(genRoot, genLang, blobRoot, refLang, "root", &genVsBlobErrs)
+		genVsBlob = genVsBlobErrs
+		blobVsC = grammargenCGOBlobVsCStrings(blobRoot, refLang, cRoot)
+	} else if blobRoot != nil {
+		genVsBlob = []string{"blob root unavailable or has error"}
+		blobVsC = genVsBlob
+	}
+	parity, div, attribution := grammargenCGOClassifyThreeWay(genVsC, genVsBlob, blobVsC)
+	return grammargenCGOSampleClassification{
+		Errs: errs, GenVsC: genVsC, GenVsBlob: genVsBlob, BlobVsC: blobVsC,
+		Parity: parity, Divergences: div, Attribution: attribution,
+	}
 }
 
 // compareGrammargenVsC walks a grammargen Go tree and a C sitter tree in
@@ -971,7 +1014,52 @@ func grammargenGrammarFilePath(g grammargenCGOGrammar, root string) (string, boo
 	return resolved, isJSON, nil
 }
 
+// importGrammargenSourceFile reads a grammar file a caller has already
+// resolved and verified (for example a locked-C test that pinned its repo
+// dir) directly, with no configured-root check (2032-3). The kind is
+// inferred from the .json/.js suffix.
+func importGrammargenSourceFile(path string) (*grammargen.Grammar, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read grammar %s: %w", path, err)
+	}
+	lower := strings.ToLower(path)
+	switch {
+	case strings.HasSuffix(lower, ".json"):
+		return grammargen.ImportGrammarJSON(data)
+	case strings.HasSuffix(lower, ".js"):
+		return grammargen.ImportGrammarJS(data)
+	default:
+		return nil, fmt.Errorf("grammar path %q has no .json or .js suffix", path)
+	}
+}
+
+// isConcreteGrammargenPath reports whether raw names a concrete file path
+// handed to importGrammargenSource by a caller that already resolved it
+// (absolute, or starting with . or ..), as opposed to a root-relative table
+// entry such as "css/src/grammar.json".
+func isConcreteGrammargenPath(raw string) bool {
+	if filepath.IsAbs(raw) {
+		return true
+	}
+	clean := filepath.Clean(raw)
+	first := clean
+	if idx := strings.IndexRune(clean, filepath.Separator); idx >= 0 {
+		first = clean[:idx]
+	}
+	return first == "." || first == ".."
+}
+
 func importGrammargenSource(g grammargenCGOGrammar) (*grammargen.Grammar, error) {
+	if g.grammar == nil {
+		raw := g.jsonPath
+		if raw == "" {
+			raw = g.jsPath
+		}
+		if raw != "" && isConcreteGrammargenPath(raw) {
+			return importGrammargenSourceFile(raw)
+		}
+	}
 	return importGrammargenSourceAtRoot(g, grammargenCGOConfiguredRoot())
 }
 
@@ -1403,6 +1491,37 @@ func selectGrammargenCGOTargets(filter map[string]bool) ([]grammargenCGOGrammar,
 		}
 	}
 	return selected, requested, true, nil
+}
+
+// planGrammargenCGOTargets resolves the grammars TestGrammargenCGOParity
+// will run. Explicit selections are kept whole (a missing floor then fails
+// in gate mode). A default gate run plans only grammars with a valid floor
+// entry and reports the rest as skippedNoFloor: they are never completed or
+// passing (2032-1). A ratchet update without an explicit list is an error
+// before any generation.
+func planGrammargenCGOTargets(filter map[string]bool, floors grammargenCGOFloorFile, foundFloors bool, updateRatchet bool) ([]grammargenCGOGrammar, []string, bool, []string, error) {
+	selected, requested, explicit, err := selectGrammargenCGOTargets(filter)
+	if err != nil {
+		return nil, nil, explicit, nil, err
+	}
+	if updateRatchet && !explicit {
+		return nil, nil, explicit, nil, fmt.Errorf("%s requires an explicit target list: set %s (for example --langs <lang> via the runner) before generation", grammargenCGORatchetEnv, grammargenCGOLangsEnv)
+	}
+	if explicit || updateRatchet {
+		return selected, requested, explicit, nil, nil
+	}
+	var planned []grammargenCGOGrammar
+	var plannedNames []string
+	var skipped []string
+	for _, g := range selected {
+		if _, err := requireGrammargenCGOFloor(floors, foundFloors, g.name); err != nil {
+			skipped = append(skipped, g.name)
+			continue
+		}
+		planned = append(planned, g)
+		plannedNames = append(plannedNames, g.name)
+	}
+	return planned, plannedNames, false, skipped, nil
 }
 
 // validateGrammagenCGOCompletion rejects duplicate or unrequested

@@ -46,6 +46,7 @@ package cgoharness
 // TestGrammargenCGOParity.
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -89,106 +90,152 @@ func TestGrammargenLadderRealCorpusParity(t *testing.T) {
 	for _, g := range grammargenLadderGrammars {
 		g := g
 		t.Run(g.name, func(t *testing.T) {
-			files := grammargenLadderCorpusFiles(g)
-			if len(files) == 0 {
+			floor, metrics, err := grammargenLadderRunTarget(g, floors, foundFloors, grammargenLadderRunDeps{
+				listFiles: grammargenLadderCorpusFiles,
+				loadC:     ParityCLanguage,
+				generate:  grammargen.GenerateLanguage,
+				logf:      t.Logf,
+			})
+			if errors.Is(err, errGrammargenLadderNoCorpus) {
 				t.Skipf("no real corpus for %s under %s (set %s or run scripts/seed_real_corpus_from_lock.sh)",
 					g.name, grammargenLadderCorpusRoot(), grammargenLadderCorpusRootEnv)
 				return
 			}
-
-			// FINDING-003: a corpus-present target requires a valid floor
-			// before an unavailable oracle or zero eligible samples can mask it.
-			floor, _, err := grammargenLadderRequireFloorForCorpus(files, floors, foundFloors, g.name)
 			if err != nil {
-				t.Fatalf("unverified grammargen ladder target %s: %v", g.name, err)
-			}
-
-			genLang, err := grammargen.GenerateLanguage(g.gram())
-			if err != nil {
-				t.Fatalf("GenerateLanguage(%s): %v", g.name, err)
-			}
-			refLang := g.refLang()
-			adaptGrammargenCGOExternalScanner(g.name, refLang, genLang)
-
-			cLang, err := ParityCLanguage(g.name)
-			if err != nil {
-				// FINDING-003: corpus is present (floor already required above),
-				// so an unavailable C oracle fails instead of skipping.
-				t.Fatalf("%v", grammargenLadderCReferenceError(err))
-			}
-			cParser := sitter.NewParser()
-			defer cParser.Close()
-			if err := cParser.SetLanguage(cLang); err != nil {
-				t.Fatalf("C parser SetLanguage: %v", err)
-			}
-			genParser := gotreesitter.NewParser(genLang)
-
-			metrics := grammargenCGOFloorEntry{}
-			for _, path := range files {
-				src, err := os.ReadFile(path)
-				if err != nil {
-					t.Fatalf("read %s: %v", path, err)
-				}
-
-				cTree := cParser.Parse(src, nil)
-				if cTree == nil || cTree.RootNode() == nil {
-					if cTree != nil {
-						cTree.Close()
-					}
-					t.Fatalf("C parser returned nil tree for %s sample %s", g.name, path)
-				}
-				cRoot := cTree.RootNode()
-				if cRoot.HasError() {
-					// Not usable as a reference; does not count toward
-					// eligible samples either direction.
-					cTree.Close()
-					continue
-				}
-				metrics.Eligible++
-
-				genTree, err := genParser.Parse(src)
-				if err != nil {
-					t.Fatalf("gen parse %s: %v", path, err)
-				}
-				genRoot := genTree.RootNode()
-				if genRoot.HasError() {
-					metrics.Divergences++
-					t.Logf("%s: grammargen tree has an ERROR, C reference is clean", path)
-					cTree.Close()
-					genTree.Release()
-					continue
-				}
-				metrics.NoError++
-
-				var errs []grammargenCGODivergence
-				compareGrammargenVsC(genRoot, genLang, cRoot, "root", &errs)
-				if len(errs) == 0 {
-					metrics.TreeParity++
-				} else {
-					metrics.Divergences += len(errs)
-					shown := errs
-					if len(shown) > 5 {
-						shown = shown[:5]
-					}
-					for _, e := range shown {
-						t.Logf("%s: DIVERGENCE %s", path, e.String())
-					}
-				}
-				cTree.Close()
-				genTree.Release()
-			}
-
-			// FINDING-003: the floor was required right after corpus
-			// discovery; zero eligible samples in a populated corpus fails.
-			if err := grammargenLadderEligibleError(metrics.Eligible); err != nil {
 				t.Fatalf("%v", err)
 			}
 			enforceGrammargenCGORatchet(t, g.name, floor, metrics)
-
 			t.Logf("grammargen-ladder real-corpus vs C: eligible=%d no_error=%d tree_parity=%d divergences=%d",
 				metrics.Eligible, metrics.NoError, metrics.TreeParity, metrics.Divergences)
 		})
 	}
+}
+
+// errGrammargenLadderNoCorpus marks the bare-checkout case: no corpus files
+// and no explicit corpus root, so the subtest skips. An explicit root that
+// yields no usable files is an error from the lister instead (2032-4).
+var errGrammargenLadderNoCorpus = errors.New("no ladder corpus files")
+
+type grammargenLadderRunDeps struct {
+	listFiles func(grammargenLadderGrammar) ([]string, error)
+	loadC     func(name string) (*sitter.Language, error)
+	generate  func(*grammargen.Grammar) (*gotreesitter.Language, error)
+	logf      func(format string, args ...any)
+}
+
+// grammargenLadderRunTarget is the production per-target ladder flow
+// (2032-2): corpus discovery, then the FINDING-003 floor requirement, then
+// the C oracle load, then generation and the per-file comparison. Ordering
+// lives here so tests can inject the lister and oracle loader and prove a
+// missing floor fails before the oracle is consulted, and that a corpus
+// whose files all have C errors is not a pass. It returns the required
+// floor and the observed metrics; the caller enforces the ratchet.
+func grammargenLadderRunTarget(g grammargenLadderGrammar, floors grammargenCGOFloorFile, foundFloors bool, deps grammargenLadderRunDeps) (grammargenCGOFloorEntry, grammargenCGOFloorEntry, error) {
+	if deps.listFiles == nil {
+		deps.listFiles = grammargenLadderCorpusFiles
+	}
+	if deps.loadC == nil {
+		deps.loadC = ParityCLanguage
+	}
+	if deps.generate == nil {
+		deps.generate = grammargen.GenerateLanguage
+	}
+	logf := deps.logf
+	if logf == nil {
+		logf = func(string, ...any) {}
+	}
+	files, err := deps.listFiles(g)
+	if err != nil {
+		return grammargenCGOFloorEntry{}, grammargenCGOFloorEntry{}, err
+	}
+	if len(files) == 0 {
+		return grammargenCGOFloorEntry{}, grammargenCGOFloorEntry{}, errGrammargenLadderNoCorpus
+	}
+	// FINDING-003: a corpus-present target requires a valid floor before
+	// an unavailable oracle or zero eligible samples can mask it.
+	floor, _, err := grammargenLadderRequireFloorForCorpus(files, floors, foundFloors, g.name)
+	if err != nil {
+		return grammargenCGOFloorEntry{}, grammargenCGOFloorEntry{}, fmt.Errorf("unverified grammargen ladder target %s: %w", g.name, err)
+	}
+	cLang, err := deps.loadC(g.name)
+	if err != nil {
+		// FINDING-003: corpus is present (floor already required above),
+		// so an unavailable C oracle fails instead of skipping.
+		return floor, grammargenCGOFloorEntry{}, grammargenLadderCReferenceError(err)
+	}
+	cParser := sitter.NewParser()
+	defer cParser.Close()
+	if err := cParser.SetLanguage(cLang); err != nil {
+		return floor, grammargenCGOFloorEntry{}, fmt.Errorf("C parser SetLanguage: %w", err)
+	}
+	genLang, err := deps.generate(g.gram())
+	if err != nil {
+		return floor, grammargenCGOFloorEntry{}, fmt.Errorf("GenerateLanguage(%s): %w", g.name, err)
+	}
+	refLang := g.refLang()
+	adaptGrammargenCGOExternalScanner(g.name, refLang, genLang)
+	genParser := gotreesitter.NewParser(genLang)
+
+	metrics := grammargenCGOFloorEntry{}
+	for _, path := range files {
+		src, err := os.ReadFile(path)
+		if err != nil {
+			return floor, metrics, fmt.Errorf("read %s: %w", path, err)
+		}
+		cTree := cParser.Parse(src, nil)
+		if cTree == nil || cTree.RootNode() == nil {
+			if cTree != nil {
+				cTree.Close()
+			}
+			return floor, metrics, fmt.Errorf("C parser returned nil tree for %s sample %s", g.name, path)
+		}
+		cRoot := cTree.RootNode()
+		if cRoot.HasError() {
+			// Not usable as a reference; does not count toward
+			// eligible samples either direction.
+			cTree.Close()
+			continue
+		}
+		metrics.Eligible++
+		genTree, err := genParser.Parse(src)
+		if err != nil {
+			cTree.Close()
+			if genTree != nil {
+				genTree.Release()
+			}
+			return floor, metrics, fmt.Errorf("gen parse %s: %w", path, err)
+		}
+		genRoot := genTree.RootNode()
+		if genRoot.HasError() {
+			metrics.Divergences++
+			logf("%s: grammargen tree has an ERROR, C reference is clean", path)
+			cTree.Close()
+			genTree.Release()
+			continue
+		}
+		metrics.NoError++
+		var errs []grammargenCGODivergence
+		compareGrammargenVsC(genRoot, genLang, cRoot, "root", &errs)
+		if len(errs) == 0 {
+			metrics.TreeParity++
+		} else {
+			metrics.Divergences += len(errs)
+			shown := errs
+			if len(shown) > 5 {
+				shown = shown[:5]
+			}
+			for _, e := range shown {
+				logf("%s: DIVERGENCE %s", path, e.String())
+			}
+		}
+		cTree.Close()
+		genTree.Release()
+	}
+	// FINDING-003: zero eligible samples in a populated corpus fails.
+	if err := grammargenLadderEligibleError(metrics.Eligible); err != nil {
+		return floor, metrics, err
+	}
+	return floor, metrics, nil
 }
 
 // grammargenLadderRequireFloorForCorpus enforces the mandatory floor
@@ -232,22 +279,40 @@ func grammargenLadderCorpusRoot() string {
 	return "corpus_real"
 }
 
+// grammargenLadderCorpusRootExplicit reports whether the corpus root was
+// set explicitly via the environment (2032-4).
+func grammargenLadderCorpusRootExplicit() bool {
+	return strings.TrimSpace(os.Getenv(grammargenLadderCorpusRootEnv)) != ""
+}
+
 // grammargenLadderCorpusFiles returns up to grammargenLadderMaxFiles files
-// for the language, largest first (largest real-world files carry the most
-// operator/precedence ambiguity and are most likely to expose a ladder
-// regression), skipping anything above grammargenLadderMaxFileBytes to keep
-// the gate fast.
-func grammargenLadderCorpusFiles(g grammargenLadderGrammar) []string {
-	dir := filepath.Join(grammargenLadderCorpusRoot(), g.name)
+// for the language under the configured corpus root. Read/import errors
+// other than a missing default folder are returned, not swallowed into a
+// bare-checkout skip (2032-4); an explicit root that is missing or yields
+// zero usable candidates is an error naming how many files the size filter
+// removed.
+func grammargenLadderCorpusFiles(g grammargenLadderGrammar) ([]string, error) {
+	return grammargenLadderCorpusFilesAt(grammargenLadderCorpusRoot(), grammargenLadderCorpusRootExplicit(), g)
+}
+
+func grammargenLadderCorpusFilesAt(root string, explicit bool, g grammargenLadderGrammar) ([]string, error) {
+	dir := filepath.Join(root, g.name)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil
+		if errors.Is(err, os.ErrNotExist) {
+			if explicit {
+				return nil, fmt.Errorf("explicit ladder corpus root %s: language folder %s is missing (0 files removed by size filter): %w", root, dir, err)
+			}
+			return nil, nil
+		}
+		return nil, fmt.Errorf("read ladder corpus dir %s: %w", dir, err)
 	}
 	type sized struct {
 		path string
 		size int64
 	}
 	var candidates []sized
+	filtered := 0
 	for _, entry := range entries {
 		if entry.IsDir() {
 			continue
@@ -256,7 +321,15 @@ func grammargenLadderCorpusFiles(g grammargenLadderGrammar) []string {
 			continue
 		}
 		info, err := entry.Info()
-		if err != nil || info.Size() == 0 || info.Size() > grammargenLadderMaxFileBytes {
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				filtered++
+				continue
+			}
+			return nil, fmt.Errorf("stat ladder corpus file %s: %w", filepath.Join(dir, entry.Name()), err)
+		}
+		if info.Size() == 0 || info.Size() > grammargenLadderMaxFileBytes {
+			filtered++
 			continue
 		}
 		candidates = append(candidates, sized{path: filepath.Join(dir, entry.Name()), size: info.Size()})
@@ -269,7 +342,10 @@ func grammargenLadderCorpusFiles(g grammargenLadderGrammar) []string {
 	for _, c := range candidates {
 		out = append(out, c.path)
 	}
-	return out
+	if explicit && len(out) == 0 {
+		return nil, fmt.Errorf("explicit ladder corpus root %s: language folder %s yielded zero usable %s files (%d removed by size filter: empty or over %d bytes)", root, dir, strings.Join(g.exts, "/"), filtered, grammargenLadderMaxFileBytes)
+	}
+	return out, nil
 }
 
 func grammargenLadderHasExt(name string, exts []string) bool {
@@ -327,5 +403,141 @@ func TestGrammargenLadderCorpusPresentGate(t *testing.T) {
 	}
 	if err := grammargenLadderEligibleError(3); err != nil {
 		t.Errorf("positive eligible = %v, want nil", err)
+	}
+}
+
+// TestGrammargenLadderRunTargetOrdering is the 2032-2 production-flow
+// regression test: it exercises grammargenLadderRunTarget (the function
+// TestGrammargenLadderRealCorpusParity runs) with injected lister/oracle,
+// proving the floor lookup happens before the oracle load and that an
+// all-C-error corpus fails instead of passing with zero comparisons.
+func TestGrammargenLadderRunTargetOrdering(t *testing.T) {
+	g := grammargenLadderGrammars[0] // javascript
+	valid := grammargenCGOFloorEntry{Eligible: 5, NoError: 5, TreeParity: 5}
+	floorsWith := grammargenCGOFloorFile{Metrics: map[string]grammargenCGOFloorEntry{"javascript": valid}}
+	floorsEmpty := grammargenCGOFloorFile{Metrics: map[string]grammargenCGOFloorEntry{}}
+	oneFile := func(grammargenLadderGrammar) ([]string, error) { return []string{"a.js"}, nil }
+
+	// Missing floor must fail before the C oracle is consulted.
+	oracleCalled := false
+	_, _, err := grammargenLadderRunTarget(g, floorsEmpty, true, grammargenLadderRunDeps{
+		listFiles: oneFile,
+		loadC: func(string) (*sitter.Language, error) {
+			oracleCalled = true
+			return nil, errors.New("oracle boom")
+		},
+		generate: func(*grammargen.Grammar) (*gotreesitter.Language, error) { return grammars.JavascriptLanguage(), nil },
+	})
+	if err == nil {
+		t.Fatal("missing floor with corpus present accepted, want error")
+	}
+	if oracleCalled {
+		t.Fatal("C oracle consulted before floor requirement (FINDING-003 ordering lost)")
+	}
+	if !strings.Contains(err.Error(), "unverified") {
+		t.Fatalf("missing-floor error %q does not mention unverified", err)
+	}
+
+	// With a valid floor, an oracle error fails (never skips).
+	_, _, err = grammargenLadderRunTarget(g, floorsWith, true, grammargenLadderRunDeps{
+		listFiles: oneFile,
+		loadC:     func(string) (*sitter.Language, error) { return nil, errors.New("oracle boom") },
+		generate:  func(*grammargen.Grammar) (*gotreesitter.Language, error) { return grammars.JavascriptLanguage(), nil },
+	})
+	if err == nil || !strings.Contains(err.Error(), "C reference unavailable") {
+		t.Fatalf("oracle error with corpus present = %v, want C reference unavailable failure", err)
+	}
+
+	// No corpus at all is the bare-checkout sentinel, oracle untouched.
+	oracleCalled = false
+	_, _, err = grammargenLadderRunTarget(g, floorsEmpty, false, grammargenLadderRunDeps{
+		listFiles: func(grammargenLadderGrammar) ([]string, error) { return nil, nil },
+		loadC: func(string) (*sitter.Language, error) {
+			oracleCalled = true
+			return nil, errors.New("oracle boom")
+		},
+	})
+	if !errors.Is(err, errGrammargenLadderNoCorpus) || oracleCalled {
+		t.Fatalf("no corpus: err=%v oracleCalled=%v, want no-corpus sentinel and no oracle call", err, oracleCalled)
+	}
+
+	// A corpus whose only file has C errors yields zero eligible samples
+	// and must fail, not pass with zero comparisons.
+	cLang, err := ParityCLanguage("javascript")
+	if err != nil {
+		t.Fatalf("C javascript unavailable for all-C-error case: %v", err)
+	}
+	badFile := filepath.Join(t.TempDir(), "bad.js")
+	if err := os.WriteFile(badFile, []byte("??? not javascript !!!\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	floor, metrics, err := grammargenLadderRunTarget(g, floorsWith, true, grammargenLadderRunDeps{
+		listFiles: func(grammargenLadderGrammar) ([]string, error) { return []string{badFile}, nil },
+		loadC:     func(string) (*sitter.Language, error) { return cLang, nil },
+		generate:  func(*grammargen.Grammar) (*gotreesitter.Language, error) { return grammars.JavascriptLanguage(), nil },
+	})
+	if err == nil || !strings.Contains(err.Error(), "no clean C-reference") {
+		t.Fatalf("all-C-error corpus = %v (metrics %+v), want no-clean-C-reference failure", err, metrics)
+	}
+	if metrics.Eligible != 0 {
+		t.Fatalf("all-C-error corpus eligible = %d, want 0", metrics.Eligible)
+	}
+	if floor != valid {
+		t.Fatalf("floor = %+v, want %+v", floor, valid)
+	}
+}
+
+// TestGrammargenLadderCorpusFilesExplicitRoot is the 2032-4 regression
+// test: an explicit corpus root that is missing or yields only oversized
+// files is an error, while a missing default root stays a bare-checkout
+// skip (nil files, nil error).
+func TestGrammargenLadderCorpusFilesExplicitRoot(t *testing.T) {
+	g := grammargenLadderGrammars[0] // javascript, .js
+
+	// Explicit root, folder missing: error, not a skip.
+	missingRoot := filepath.Join(t.TempDir(), "missing")
+	if _, err := grammargenLadderCorpusFilesAt(missingRoot, true, g); err == nil {
+		t.Fatal("explicit missing corpus root accepted, want error")
+	} else if !strings.Contains(err.Error(), "explicit") {
+		t.Fatalf("explicit missing error %q does not say explicit", err)
+	}
+
+	// Explicit root via env var, folder missing: error through the
+	// configured-root entry point the production test uses.
+	t.Setenv(grammargenLadderCorpusRootEnv, missingRoot)
+	if _, err := grammargenLadderCorpusFiles(g); err == nil {
+		t.Fatal("env-explicit missing corpus root accepted, want error")
+	}
+
+	// Explicit root whose only .js file exceeds the size filter: error
+	// naming how many files the filter removed.
+	bigRoot := t.TempDir()
+	jsDir := filepath.Join(bigRoot, "javascript")
+	if err := os.MkdirAll(jsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	big := bytes.Repeat([]byte("a"), grammargenLadderMaxFileBytes+1)
+	if err := os.WriteFile(filepath.Join(jsDir, "big.js"), big, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := grammargenLadderCorpusFilesAt(bigRoot, true, g); err == nil {
+		t.Fatal("explicit oversize-only corpus accepted, want error")
+	} else if !strings.Contains(err.Error(), "1 removed by size filter") {
+		t.Fatalf("oversize-only error %q does not report 1 removed by size filter", err)
+	}
+
+	// Explicit root with one usable file: listed.
+	if err := os.WriteFile(filepath.Join(jsDir, "ok.js"), []byte("let x = 1;\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	files, err := grammargenLadderCorpusFilesAt(bigRoot, true, g)
+	if err != nil || len(files) != 1 || !strings.HasSuffix(files[0], "ok.js") {
+		t.Fatalf("explicit usable corpus = %v err=%v, want only ok.js", files, err)
+	}
+
+	// Default (non-explicit) root absent: bare-checkout skip shape.
+	files, err = grammargenLadderCorpusFilesAt(missingRoot, false, g)
+	if err != nil || len(files) != 0 {
+		t.Fatalf("default missing corpus = %v err=%v, want empty/nil (skip)", files, err)
 	}
 }
