@@ -2,6 +2,8 @@ package parse_test
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"testing"
 
 	gts "github.com/odvcencio/gotreesitter"
@@ -33,7 +35,7 @@ object Third:
 		StartPoint:  pointForOffset(source, offset),
 		OldEndPoint: pointForOffset(source, offset+1),
 		NewEndPoint: pointForOffset(edited, offset+1),
-	})
+	}, true)
 }
 
 func TestScalaChangedWidthEditMatchesFresh(t *testing.T) {
@@ -50,7 +52,7 @@ func TestScalaChangedWidthEditMatchesFresh(t *testing.T) {
 		StartPoint:  pointForOffset(source, offset),
 		OldEndPoint: pointForOffset(source, offset+1),
 		NewEndPoint: pointForOffset(edited, offset+2),
-	})
+	}, true)
 }
 
 func TestScalaIncrementalScannerCleanAndRecoveryEdits(t *testing.T) {
@@ -76,7 +78,7 @@ func TestScalaIncrementalScannerCleanAndRecoveryEdits(t *testing.T) {
 				StartPoint:  pointForOffset(before, test.start),
 				OldEndPoint: pointForOffset(before, test.oldEnd),
 				NewEndPoint: pointForOffset(after, test.newEnd),
-			})
+			}, false)
 		})
 	}
 }
@@ -127,6 +129,7 @@ func runScalaIncrementalCertification(
 	source []byte,
 	edited []byte,
 	edit gts.InputEdit,
+	requireReusedBytes bool,
 ) gts.IncrementalParseProfile {
 	t.Helper()
 	lang := grammars.ScalaLanguage()
@@ -153,5 +156,69 @@ func runScalaIncrementalCertification(
 			incremental.RootNode().SExpr(lang), fresh.RootNode().SExpr(lang))
 	}
 	requireIncrementalDeepTreeMatchesFresh(t, incremental, fresh, lang)
+	// The actual route is always reported separately from tree equality;
+	// the short malformed-parenthesis witnesses stop here. Clean
+	// multi-object witnesses must additionally prove incremental service.
+	t.Logf("scala incremental profile: oldTreeReuseRoute=%v reuseUnsupported=%v reason=%q reusedSubtrees=%d reusedBytes=%d", profile.OldTreeReuseRoute, profile.ReuseUnsupported, profile.ReuseUnsupportedReason, profile.ReusedSubtrees, profile.ReusedBytes)
+	if requireReusedBytes {
+		if err := validateCleanScalaProfile(profile, true); err != nil {
+			t.Fatalf("clean Scala witness did not prove incremental service: %v (profile %+v)", err, profile)
+		}
+	}
 	return profile
+}
+
+// validateCleanScalaProfile reports why a profile fails to prove actual
+// incremental service for a clean witness: reuse must be supported, the
+// old-tree route must have served the parse, and some subtree or byte
+// reuse must be recorded. When requireReusedBytes is set (witnesses with
+// unaffected declarations), reused bytes must be positive.
+func validateCleanScalaProfile(profile gts.IncrementalParseProfile, requireReusedBytes bool) error {
+	if profile.ReuseUnsupported {
+		return fmt.Errorf("reuse unsupported: %s", profile.ReuseUnsupportedReason)
+	}
+	if !profile.OldTreeReuseRoute {
+		return errors.New("fresh route served the edited parse, not the old-tree route")
+	}
+	if profile.ReusedSubtrees == 0 && profile.ReusedBytes == 0 {
+		return errors.New("old-tree route recorded no reused subtrees or bytes")
+	}
+	if requireReusedBytes && profile.ReusedBytes == 0 {
+		return errors.New("no reused bytes from unaffected declarations")
+	}
+	return nil
+}
+
+// TestScalaCertificationRejectsFreshProfile feeds fabricated profiles to
+// the verdict helper: a fresh-only profile (and other non-service
+// profiles) must be rejected, while a genuine incremental profile passes.
+func TestScalaCertificationRejectsFreshProfile(t *testing.T) {
+	rejected := []struct {
+		name          string
+		profile       gts.IncrementalParseProfile
+		requireReused bool
+	}{
+		{name: "fresh only", profile: gts.IncrementalParseProfile{ReuseUnsupported: true, ReuseUnsupportedReason: "ccore_fresh"}},
+		{name: "fresh only requiring bytes", profile: gts.IncrementalParseProfile{ReuseUnsupported: true, ReuseUnsupportedReason: "ccore_fresh"}, requireReused: true},
+		{name: "zero profile", profile: gts.IncrementalParseProfile{}},
+		{name: "route without reuse", profile: gts.IncrementalParseProfile{OldTreeReuseRoute: true}},
+		{name: "subtrees without bytes requiring bytes", profile: gts.IncrementalParseProfile{OldTreeReuseRoute: true, ReusedSubtrees: 2}, requireReused: true},
+	}
+	for _, test := range rejected {
+		if err := validateCleanScalaProfile(test.profile, test.requireReused); err == nil {
+			t.Errorf("%s: fresh/non-service profile accepted, want rejection", test.name)
+		}
+	}
+
+	valid := gts.IncrementalParseProfile{OldTreeReuseRoute: true, ReusedSubtrees: 3, ReusedBytes: 42}
+	if err := validateCleanScalaProfile(valid, true); err != nil {
+		t.Errorf("valid incremental profile rejected: %v", err)
+	}
+	if err := validateCleanScalaProfile(valid, false); err != nil {
+		t.Errorf("valid incremental profile (bytes not required) rejected: %v", err)
+	}
+	subtreesOnly := gts.IncrementalParseProfile{OldTreeReuseRoute: true, ReusedSubtrees: 2}
+	if err := validateCleanScalaProfile(subtreesOnly, false); err != nil {
+		t.Errorf("subtree-only incremental profile rejected: %v", err)
+	}
 }

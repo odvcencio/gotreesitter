@@ -64,7 +64,12 @@ highlighting. Unknown out-of-tree names fall back to the blob's DFA tables.
 ### API
 
 - `loadBlob(name, blobUint8Array, highlightQuery, tagsQuery?)` loads one grammar
-  blob. Pass an empty string for either unavailable query.
+  blob. Pass an empty string for either unavailable query. At the raw
+  JavaScript boundary the blob must be a `Uint8Array` or `Uint8ClampedArray`
+  (a Node `Buffer` qualifies); plain arrays, other typed arrays, and empty
+  values are rejected with `{ok: false}` and leave any existing registration
+  untouched. The encoded blob is capped at 16 MiB at this boundary; the
+  separate decompressed-size limit still applies while loading.
 - `parse(name, source)` returns `{ok, sexp, hasError, tree}`. `tree` is a JSON
   string containing the structured syntax tree; parse it once with
   `JSON.parse`. Empty source returns an empty S-expression, `hasError: false`,
