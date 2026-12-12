@@ -405,8 +405,8 @@ func readFreshnessAllowlist(path string) (map[string][]string, error) {
 		if !sort.StringsAreSorted(classes) {
 			return nil, fmt.Errorf("%s:%d: classes of %s are not sorted", path, i+1, fields[0])
 		}
-		for i, class := range classes {
-			if i > 0 && class == classes[i-1] {
+		for j, class := range classes {
+			if j > 0 && class == classes[j-1] {
 				return nil, fmt.Errorf("%s:%d: class %q of %s is repeated", path, i+1, class, fields[0])
 			}
 			if !freshnessClasses[class] {
@@ -955,5 +955,25 @@ func TestBlobFreshnessClassifiesTableDifferences(t *testing.T) {
 	shipped.SupertypeMapEntries, fresh.SupertypeMapEntries = nil, []gotreesitter.Symbol{}
 	if diffs := compareDecodedTables(shipped, fresh); len(diffs) != 0 {
 		t.Fatalf("nil and empty slices differ: %+v", diffs)
+	}
+}
+
+// TestReadFreshnessAllowlistReportsLineNumbers checks that class errors name
+// the allowlist line, not the position of the class within its line.
+func TestReadFreshnessAllowlistReportsLineNumbers(t *testing.T) {
+	for _, tc := range []struct{ name, data, want string }{
+		{"unknown class", "# header\n\nalpha ABI,BOGUS\n", ":3: unknown class \"BOGUS\""},
+		{"repeated class", "# header\n\nbeta RW,RW\n", ":3: class \"RW\" of beta is repeated"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "allowlist.txt")
+			if err := os.WriteFile(path, []byte(tc.data), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			_, err := readFreshnessAllowlist(path)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("readFreshnessAllowlist error = %v, want it to contain %q", err, tc.want)
+			}
+		})
 	}
 }
