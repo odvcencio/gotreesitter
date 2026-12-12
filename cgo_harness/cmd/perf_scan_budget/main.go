@@ -176,6 +176,7 @@ func main() {
 	flag.BoolVar(&hardGateOnly, "hard-gate-only", false, "check fail-closed fleet coverage and per-file hard limits without applying historical aggregate ratchets")
 	flag.StringVar(&outMD, "out-md", "", "optional markdown summary output path")
 	flag.Parse()
+	requireScoreboardPath(scoreboardPath, hardGateOnly, requireAllBudgetLangs)
 
 	budget, err := loadBudget(budgetPath)
 	if err != nil {
@@ -332,6 +333,10 @@ func compareScoreboard(b *budgetFile, s *scoreboardFile, opts compareOptions) []
 	for _, lang := range opts.Languages {
 		filter[lang] = true
 	}
+	rowCounts := map[string]int{}
+	for _, row := range s.Languages {
+		rowCounts[row.Language]++
+	}
 	scoreboardLangs := map[string]scoreboardLang{}
 	for _, row := range s.Languages {
 		if len(filter) > 0 && !filter[row.Language] {
@@ -350,6 +355,40 @@ func compareScoreboard(b *budgetFile, s *scoreboardFile, opts compareOptions) []
 		}
 	}
 	if opts.HardGateOnly {
+		var requested []string
+		if len(filter) > 0 {
+			for lang := range filter {
+				requested = append(requested, lang)
+			}
+			sort.Strings(requested)
+		} else if opts.RequireAllBudgetLangs {
+			requested = sortedBudgetLanguages(b)
+		}
+		for _, lang := range requested {
+			if rowCounts[lang] == 0 {
+				out = append(out, evalFinding{Language: lang, Metric: "scoreboard", Got: "missing", Want: "measured language"})
+			}
+		}
+		if len(scoreboardLangs) == 0 {
+			hasEvaluatedFinding := false
+			for _, f := range out {
+				if f.Language == "" && f.Axis == axisFull && f.Metric == "hard_gate.full_files_evaluated" {
+					hasEvaluatedFinding = true
+					break
+				}
+			}
+			if !hasEvaluatedFinding {
+				out = append(out, evalFinding{Axis: axisFull, Metric: "hard_gate.full_files_evaluated", Got: "0", Want: ">0 valid full evaluations for requested language(s)"})
+			}
+		}
+		if len(filter) > 0 {
+			for _, row := range s.Languages {
+				if filter[row.Language] {
+					continue
+				}
+				out = append(out, compareHardGate(row)...)
+			}
+		}
 		return out
 	}
 
@@ -388,6 +427,26 @@ func compareHardCoverage(s *scoreboardFile) []evalFinding {
 	if s.Gate.FastFullParseRatio != fastFullParseRatio {
 		out = append(out, evalFinding{Axis: axisFull, Metric: "hard_gate.fast_full_parse_ratio", Got: fmt.Sprintf("%.6g", s.Gate.FastFullParseRatio), Want: fmt.Sprintf("%.2f", fastFullParseRatio)})
 	}
+	if s.Gate.Status == "pass" && len(s.Gate.Failures) > 0 {
+		out = append(out, evalFinding{Metric: "hard_gate_report", Got: fmt.Sprintf("pass with %d failure(s)", len(s.Gate.Failures)), Want: "pass with no failures"})
+	}
+	filesExpected, filesMeasured, fullFilesEvaluated := 0, 0, 0
+	for _, row := range s.Languages {
+		filesExpected += row.FilesSelected
+		filesMeasured += row.FilesMeasured
+		fullFilesEvaluated += countValidFullEvaluations(row)
+	}
+	if s.Gate.FilesExpected != filesExpected {
+		out = append(out, evalFinding{Axis: axisFull, Metric: "hard_gate.files_expected", Got: fmt.Sprint(s.Gate.FilesExpected), Want: fmt.Sprint(filesExpected)})
+	}
+	if s.Gate.FilesMeasured != filesMeasured {
+		out = append(out, evalFinding{Axis: axisFull, Metric: "hard_gate.files_measured", Got: fmt.Sprint(s.Gate.FilesMeasured), Want: fmt.Sprint(filesMeasured)})
+	}
+	if fullFilesEvaluated == 0 {
+		out = append(out, evalFinding{Axis: axisFull, Metric: "hard_gate.full_files_evaluated", Got: "0", Want: ">0"})
+	} else if s.Gate.FullFilesEvaluated != fullFilesEvaluated {
+		out = append(out, evalFinding{Axis: axisFull, Metric: "hard_gate.full_files_evaluated", Got: fmt.Sprint(s.Gate.FullFilesEvaluated), Want: fmt.Sprint(fullFilesEvaluated)})
+	}
 	if s.Corpus.LockSHA256 != s.Config.CorpusLockSHA256 {
 		out = append(out, evalFinding{Metric: "hard_fleet_coverage", Got: "coverage lock=" + s.Corpus.LockSHA256, Want: "config lock=" + s.Config.CorpusLockSHA256})
 	}
@@ -417,7 +476,14 @@ func compareHardGate(row scoreboardLang) []evalFinding {
 	if row.Status != statusOK {
 		out = append(out, evalFinding{Language: row.Language, Path: row.ActiveFile, Axis: row.ActiveAxis, Metric: "hard_coverage", Got: row.Status, Want: statusOK})
 	}
-	if row.FilesMeasured != row.FilesSelected || len(row.Files) != row.FilesSelected {
+	if row.FilesSelected <= 0 || row.FilesMeasured <= 0 || len(row.Files) <= 0 {
+		out = append(out, evalFinding{
+			Language: row.Language,
+			Metric:   "hard_coverage",
+			Got:      fmt.Sprintf("selected=%d measured=%d rows=%d", row.FilesSelected, row.FilesMeasured, len(row.Files)),
+			Want:     "positive selected and measured file evidence",
+		})
+	} else if row.FilesMeasured != row.FilesSelected || len(row.Files) != row.FilesSelected {
 		out = append(out, evalFinding{
 			Language: row.Language,
 			Metric:   "hard_coverage",
@@ -475,7 +541,24 @@ func compareHardGate(row scoreboardLang) []evalFinding {
 			})
 		}
 	}
+	if countValidFullEvaluations(row) == 0 {
+		out = append(out, evalFinding{Language: row.Language, Axis: axisFull, Metric: "hard_full_evaluated", Got: "0", Want: ">0 valid full evaluations"})
+	}
 	return out
+}
+
+func countValidFullEvaluations(row scoreboardLang) int {
+	n := 0
+	for _, file := range row.Files {
+		full, ok := file.Axes[axisFull]
+		if !ok {
+			continue
+		}
+		if full.Status == statusOK && full.GoMedianNs > 0 && full.CMedianNs > 0 {
+			n++
+		}
+	}
+	return n
 }
 
 func scoreboardStopIsGo(stop *scoreboardStop) bool {
@@ -738,6 +821,25 @@ func titleWord(s string) string {
 		return s
 	}
 	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+func missingScoreboardFlagError(scoreboardPath string, hardGateOnly, requireAllBudgetLangs bool) string {
+	if strings.TrimSpace(scoreboardPath) != "" {
+		return ""
+	}
+	if hardGateOnly {
+		return "-hard-gate-only requires -scoreboard"
+	}
+	if requireAllBudgetLangs {
+		return "-require-all-budget-langs requires -scoreboard"
+	}
+	return ""
+}
+
+func requireScoreboardPath(scoreboardPath string, hardGateOnly, requireAllBudgetLangs bool) {
+	if msg := missingScoreboardFlagError(scoreboardPath, hardGateOnly, requireAllBudgetLangs); msg != "" {
+		fatalf("%s", msg)
+	}
 }
 
 func fatalf(format string, args ...any) {
