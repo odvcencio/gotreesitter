@@ -124,6 +124,35 @@ func TestIncrementalReceiptPreservesCIncrementalError(t *testing.T) {
 	}
 }
 
+// TestD8InvariantTerm pins the D8 term of the invariant gate: on an
+// ErrReuse error step Go incremental need not equal Go fresh, but the
+// verdict (Go incremental = C incremental and Go fresh = C fresh) must
+// pass; on a clean step Go incremental must equal Go fresh.
+func TestD8InvariantTerm(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		verdict          editsession.D8Verdict
+		goIncEqualsFresh bool
+		wantVerdictPass  bool
+		want             bool
+	}{
+		{name: "err_reuse Go incremental differs from C incremental", verdict: d8Verdict(true, true, "X", "B", "B", "B", true), wantVerdictPass: false, want: false},
+		{name: "err_reuse permitted split passes", verdict: d8Verdict(true, true, "A", "B", "A", "B", true), goIncEqualsFresh: false, wantVerdictPass: true, want: true},
+		{name: "clean all match passes", verdict: d8Verdict(false, false, "A", "A", "A", "A", true), goIncEqualsFresh: true, wantVerdictPass: true, want: true},
+		{name: "clean Go incremental diverges fails", verdict: d8Verdict(false, false, "B", "A", "A", "A", true), goIncEqualsFresh: false, wantVerdictPass: false, want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.verdict.Pass != tc.wantVerdictPass {
+				t.Fatalf("verdict.Pass = %v, want %v: %+v", tc.verdict.Pass, tc.wantVerdictPass, tc.verdict)
+			}
+			step := grammarreceipt.StepResult{GoIncrementalEqualsFresh: tc.goIncEqualsFresh}
+			if got := d8InvariantTerm(&step, tc.verdict); got != tc.want {
+				t.Fatalf("d8InvariantTerm = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestGraduationTop50MatchesDesign(t *testing.T) {
 	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
 	if err != nil {

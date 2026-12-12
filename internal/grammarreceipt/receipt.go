@@ -211,8 +211,8 @@ type Failure struct {
 
 // InvariantResult summarizes the invariant gate over all edit-session steps:
 // steps run and passed, unique edit sites per edit class, counts of root
-// coverage, error-root, and incremental-versus-fresh failures, and the
-// allocations of a reparse with no edit.
+// coverage, error-root, incremental-versus-fresh, and D8 ErrReuse
+// failures, and the allocations of a reparse with no edit.
 type InvariantResult struct {
 	Status                    ResultStatus   `json:"status"`
 	SessionSteps              int            `json:"session_steps"`
@@ -221,6 +221,7 @@ type InvariantResult struct {
 	RootCoverageFailures      int            `json:"root_coverage_failures"`
 	ErrorRootFailures         int            `json:"error_root_failures"`
 	IncrementalFreshFailures  int            `json:"incremental_fresh_failures"`
+	D8ErrReuseFailures        int            `json:"d8_err_reuse_failures"`
 	NoEditReparseAllocsPerRun float64        `json:"no_edit_reparse_allocs_per_run"`
 	NoEditReparsePass         bool           `json:"no_edit_reparse_pass"`
 	Failures                  []Failure      `json:"failures,omitempty"`

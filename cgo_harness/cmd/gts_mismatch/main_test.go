@@ -546,3 +546,108 @@ func TestReceiptModesRequireOriginalSource(t *testing.T) {
 		t.Fatal("missing recovery source silently skipped")
 	}
 }
+
+// TestDumpKindSequences pins dump selection for a step that fails on both
+// sides followed by a fresh-only failure. With no invariant dumps allowed
+// the both-sides step must not take the parity slot, so the fresh-only
+// step is dumped as parity; with one invariant dump the first step is
+// dumped as inv and the second still gets the parity slot.
+func TestDumpKindSequences(t *testing.T) {
+	steps := []struct {
+		incFails   bool
+		freshFails bool
+	}{
+		{incFails: true, freshFails: true},
+		{incFails: false, freshFails: true},
+	}
+	for _, tc := range []struct {
+		maxDumps int
+		want     []string
+	}{
+		{maxDumps: 0, want: []string{"", "parity"}},
+		{maxDumps: 1, want: []string{"inv", "parity"}},
+	} {
+		dumps := 0
+		dumpedParity := false
+		var got []string
+		for _, step := range steps {
+			kind := dumpKind(step.incFails, step.freshFails, dumps, tc.maxDumps, dumpedParity)
+			got = append(got, kind)
+			switch kind {
+			case "inv":
+				dumps++
+			case "parity":
+				dumpedParity = true
+			}
+		}
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Fatalf("maxDumps=%d: dumpKind sequence = %q, want %q", tc.maxDumps, got, tc.want)
+		}
+	}
+}
+
+// TestErrReuseIncrementalInteresting pins the D8-aware shrink predicate
+// for ErrReuse rows: a permitted split (Go A/B, C A/B) differs Go
+// incremental from Go fresh but D8 accepts it, so it is not interesting;
+// only an incremental-side D8 failure is interesting.
+func TestErrReuseIncrementalInteresting(t *testing.T) {
+	decide := func(in editsession.D8Input) editsession.D8Verdict {
+		return editsession.DecideD8(in)
+	}
+	base := editsession.D8Input{
+		ErrReuse:               true,
+		OldTreeHasError:        true,
+		GoIncrementalAvailable: true,
+		GoFreshAvailable:       true,
+		CIncrementalAvailable:  true,
+		CFreshAvailable:        true,
+	}
+	permitted := base
+	permitted.GoIncrementalDigest, permitted.GoFreshDigest = "A", "B"
+	permitted.CIncrementalDigest, permitted.CFreshDigest = "A", "B"
+	permitted.GoFreshHasError, permitted.CFreshHasError = true, true
+	verdict := decide(permitted)
+	if !verdict.Pass || verdict.GoIncrementalEqualsFresh {
+		t.Fatalf("permitted split verdict = %+v, want pass with Go incremental != Go fresh", verdict)
+	}
+	if errReuseIncrementalInteresting(verdict) {
+		t.Fatalf("permitted split must not be interesting to the ErrReuse shrink: %+v", verdict)
+	}
+
+	incMismatch := base
+	incMismatch.GoIncrementalDigest, incMismatch.GoFreshDigest = "X", "B"
+	incMismatch.CIncrementalDigest, incMismatch.CFreshDigest = "A", "B"
+	incMismatch.GoIncrementalHasError, incMismatch.GoFreshHasError = true, true
+	incMismatch.CFreshHasError = true
+	verdict = decide(incMismatch)
+	if verdict.Pass {
+		t.Fatalf("Go incremental != C incremental must fail D8: %+v", verdict)
+	}
+	if !errReuseIncrementalInteresting(verdict) {
+		t.Fatalf("incremental-side ErrReuse failure must be interesting: %+v", verdict)
+	}
+
+	freshOnly := base
+	freshOnly.GoIncrementalDigest, freshOnly.GoFreshDigest = "A", "X"
+	freshOnly.CIncrementalDigest, freshOnly.CFreshDigest = "A", "B"
+	freshOnly.GoFreshHasError, freshOnly.CFreshHasError = true, true
+	verdict = decide(freshOnly)
+	if verdict.Pass {
+		t.Fatalf("fresh-only mismatch must fail D8: %+v", verdict)
+	}
+	if errReuseIncrementalInteresting(verdict) {
+		t.Fatalf("fresh-only failure must not be an incremental shrink witness: %+v", verdict)
+	}
+
+	clean := base
+	clean.ErrReuse, clean.OldTreeHasError = false, false
+	clean.GoIncrementalDigest, clean.GoFreshDigest = "B", "A"
+	clean.CIncrementalDigest, clean.CFreshDigest = "A", "A"
+	verdict = decide(clean)
+	if verdict.Comparison != editsession.D8ComparisonClean || verdict.Pass {
+		t.Fatalf("clean mismatch verdict = %+v", verdict)
+	}
+	if errReuseIncrementalInteresting(verdict) {
+		t.Fatalf("clean comparison must not be interesting to the ErrReuse shrink: %+v", verdict)
+	}
+}
