@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"runtime"
 	"sync"
 	"testing"
@@ -64,8 +65,8 @@ func TestLanguageSizeReportsDecodedTables(t *testing.T) {
 
 	base := (NewLanguage(&LanguageFields{LanguageName: "tiny"})).Size()
 	lang := NewLanguage(&LanguageFields{
-		LanguageName:        "larger",
-		SymbolNames: []string{"end", "identifier", "expression"},
+		LanguageName: "larger",
+		SymbolNames:  []string{"end", "identifier", "expression"},
 		ParseTable: [][]uint16{
 			{0, 1, 2},
 			{3, 4, 5},
@@ -668,4 +669,170 @@ func TestCcoreTablesDoNotRetainLanguage(t *testing.T) {
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
+}
+
+func sizeRaceLanguage() *Language {
+	names := make([]string, 512)
+	metas := make([]SymbolMetadata, 512)
+	for i := range names {
+		names[i] = fmt.Sprintf("s%d", i)
+		metas[i] = SymbolMetadata{SymbolName: names[i], Visible: true, Named: true}
+	}
+	fields := make([]string, 129)
+	fields[0] = ""
+	for i := 1; i < len(fields); i++ {
+		fields[i] = fmt.Sprintf("f%d", i)
+	}
+	lexStates := make([]LexState, 64)
+	for i := range lexStates {
+		lexStates[i] = LexState{Transitions: []LexTransition{{Lo: 'a', Hi: 'z', NextState: 0}, {Lo: '0', Hi: '9', NextState: 1}}}
+	}
+	keywordStates := make([]LexState, 64)
+	for i := range keywordStates {
+		keywordStates[i] = LexState{Transitions: []LexTransition{{Lo: 'a', Hi: 'z', NextState: 0}}}
+	}
+	modes := make([]LexMode, 64)
+	for i := range modes {
+		modes[i] = LexMode{LexState: uint16(i)}
+	}
+	return NewLanguage(&LanguageFields{
+		SymbolNames:      names,
+		SymbolMetadata:   metas,
+		FieldNames:       fields,
+		LexStates:        lexStates,
+		KeywordLexStates: keywordStates,
+		LexModes:         modes,
+	})
+}
+
+func TestLanguageSizeConcurrentFirstLookup(t *testing.T) {
+	for iter := 0; iter < 10; iter++ {
+		lang := sizeRaceLanguage()
+		before := lang.Size()
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		var symOK, fieldOK atomicBool
+		run := func(fn func()) {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				fn()
+			}()
+		}
+		for g := 0; g < 4; g++ {
+			run(func() {
+				for i := 0; i < 50; i++ {
+					_ = lang.Size()
+				}
+			})
+		}
+		run(func() {
+			if _, ok := lang.SymbolByName("s10"); ok {
+				symOK.set()
+			}
+		})
+		run(func() {
+			if _, ok := lang.QuerySymbolByName("s20"); ok {
+				symOK.set()
+			}
+		})
+		run(func() {
+			if _, ok := lang.FieldByName("f10"); ok {
+				fieldOK.set()
+			}
+		})
+		close(start)
+		wg.Wait()
+		if !symOK.get() || !fieldOK.get() {
+			t.Fatalf("iter %d: lookup results missing (symbol=%v field=%v)", iter, symOK.get(), fieldOK.get())
+		}
+		if got := lang.Size(); got <= before {
+			t.Fatalf("iter %d: Size after lazy maps = %d, want > %d", iter, got, before)
+		}
+	}
+}
+
+// atomicBool is a tiny test synchronization helper (avoids importing
+// sync/atomic under a colliding name in this file).
+type atomicBool struct {
+	mu sync.Mutex
+	v  bool
+}
+
+func (b *atomicBool) set() {
+	b.mu.Lock()
+	b.v = true
+	b.mu.Unlock()
+}
+
+func (b *atomicBool) get() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.v
+}
+
+func TestLanguageSizeConcurrentLexerCaches(t *testing.T) {
+	cases := []struct {
+		name    string
+		access  func(*Language) int
+		wantLen int
+	}{
+		{"main lex ascii", func(l *Language) int { return len(l.LexAsciiTable()) }, 64},
+		{"keyword lex ascii", func(l *Language) int { return len(l.KeywordLexAsciiTable()) }, 64},
+		{"lex mode starts", func(l *Language) int { return len(l.LexModeStarts()) }, 64},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			for iter := 0; iter < 10; iter++ {
+				lang := sizeRaceLanguage()
+				before := lang.Size()
+				start := make(chan struct{})
+				var wg sync.WaitGroup
+				var gotLen atomicInt
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					<-start
+					gotLen.set(tc.access(lang))
+				}()
+				for g := 0; g < 3; g++ {
+					wg.Add(1)
+					go func() {
+						defer wg.Done()
+						<-start
+						for i := 0; i < 100; i++ {
+							_ = lang.Size()
+						}
+					}()
+				}
+				close(start)
+				wg.Wait()
+				if gotLen.get() != tc.wantLen {
+					t.Fatalf("iter %d: accessor length = %d, want %d", iter, gotLen.get(), tc.wantLen)
+				}
+				if got := lang.Size(); got <= before {
+					t.Fatalf("iter %d: Size after lexer cache = %d, want > %d", iter, got, before)
+				}
+			}
+		})
+	}
+}
+
+type atomicInt struct {
+	mu sync.Mutex
+	v  int
+}
+
+func (b *atomicInt) set(v int) {
+	b.mu.Lock()
+	b.v = v
+	b.mu.Unlock()
+}
+
+func (b *atomicInt) get() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.v
 }

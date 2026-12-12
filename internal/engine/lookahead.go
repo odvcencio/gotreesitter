@@ -48,7 +48,10 @@ func (it *LookaheadIterator) CurrentSymbol() Symbol {
 // CurrentSymbolName returns the name of the symbol at the current iterator
 // position. Returns "" if the position is invalid or the symbol has no name.
 func (it *LookaheadIterator) CurrentSymbolName() string {
-	sym := it.CurrentSymbol()
+	if it == nil || it.pos < 0 || it.pos >= len(it.symbols) || it.language == nil {
+		return ""
+	}
+	sym := it.symbols[it.pos]
 	if int(sym) < len(it.language.symbolNames()) {
 		return it.language.symbolNames()[sym]
 	}
