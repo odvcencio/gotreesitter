@@ -12,6 +12,7 @@ import (
 func TestGoConstGroupLockedCParity(t *testing.T) {
 	lang, oracle := ccoreLanguages(t, "go")
 	parser := gts.NewParser(lang)
+	parser.SetTimeoutMicros(5_000_000)
 	cp := sitter.NewParser()
 	defer cp.Close()
 	if err := cp.SetLanguage(oracle); err != nil {
@@ -61,6 +62,28 @@ func TestGoConstGroupLockedCParity(t *testing.T) {
 			}
 			defer cNext.Close()
 			assertLockedCTreeExact(t, "incremental", next, lang, cNext)
+		})
+	}
+
+	// Sources that end without a newline, and empty input, compared fresh
+	// with locked C.
+	for _, tc := range []struct{ name, src string }{
+		{"no_final_newline_single", "package main\n\nconst ( F = 1 )"},
+		{"no_final_newline_multiple", "package main\n\nconst ( G = 1; H = 2 )"},
+		{"empty_input", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := []byte(tc.src)
+			tree, err := parser.Parse(src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tree.Release()
+			cTree := compactT3ParseC(t, oracle, src)
+			defer cTree.Close()
+			// The raw parsers report a missing terminator at EOF without a
+			// newline; Go must match C exactly, errors included.
+			assertLockedCTreeExactWithErrors(t, tc.name, tree, lang, cTree)
 		})
 	}
 

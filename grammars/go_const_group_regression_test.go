@@ -1,9 +1,11 @@
-//go:build !grammar_subset
+//go:build !grammar_subset || grammar_subset_go
 
 package grammars
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	gts "github.com/odvcencio/gotreesitter"
 )
@@ -11,6 +13,7 @@ import (
 func TestGoConstGroupTerminators(t *testing.T) {
 	lang := GoLanguage()
 	parser := gts.NewParser(lang)
+	parser.SetTimeoutMicros(2_000_000)
 	for _, tc := range []struct {
 		name  string
 		group string
@@ -45,6 +48,38 @@ func TestGoConstGroupTerminators(t *testing.T) {
 			}
 		})
 	}
+
+	// The raw parser, like pinned C, reports a missing terminator after a final
+	// declaration without a newline; the Go language entry handles that case
+	// (see go_final_declaration_test.go), so parse through it here.
+	t.Run("no_final_newline", func(t *testing.T) {
+		src := []byte("package main\n\nconst ( G = 1; H = 2 )")
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		tree, err := DetectLanguage("input.go").ParseStrict(ctx, src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tree.Release()
+		root := tree.RootNode()
+		if root.HasErrorOrMissing() || root.EndByte() != uint32(len(src)) || root.NamedChildCount() != 2 {
+			t.Fatalf("expected a clean tree covering the input: %s", root.SExpr(lang))
+		}
+		if decl := root.NamedChild(1); decl.Type(lang) != "const_declaration" || decl.NamedChildCount() != 2 {
+			t.Fatalf("expected two const specs: %s", root.SExpr(lang))
+		}
+	})
+
+	t.Run("empty_input", func(t *testing.T) {
+		tree, err := parser.Parse(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tree.Release()
+		if root := tree.RootNode(); root == nil || root.HasError() || root.Type(lang) != "source_file" {
+			t.Fatalf("expected an empty clean source_file, got %v", root)
+		}
+	})
 
 	t.Run("missing_inner_separator", func(t *testing.T) {
 		tree, err := parser.Parse([]byte("package main\n\nconst ( G = 1 H = 2 )\n"))
