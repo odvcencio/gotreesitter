@@ -434,3 +434,78 @@ func TestCompileManyRepeatsAllocationGrowth(t *testing.T) {
 		t.Fatalf("allocations grew quadratically: 500 patterns = %d bytes, 2000 patterns = %d bytes (ratio %.2f, want < 8)", allocN, alloc4N, float64(alloc4N)/float64(allocN))
 	}
 }
+
+// TestCompileNestedAlternationAllocationGrowth covers FINDING-001: a
+// sequence containing an optional step wrapped in many single-arm
+// alternations must not re-traverse (and re-allocate over) the whole
+// enclosed range at every nesting level. Scaling both the nesting depth
+// and the enclosed sequence length by 4x (4x input) must not allocate
+// quadratically. Both a consuming arm (optional step plus required
+// siblings) and a nullable arm (every step optional) are measured, and
+// the enclosing '+' gate must still reject only the nullable form.
+func TestCompileNestedAlternationAllocationGrowth(t *testing.T) {
+	lang := minimalTestLanguage()
+	build := func(depth, seq int, nullable bool) string {
+		var b strings.Builder
+		b.WriteString(strings.Repeat("[", depth))
+		b.WriteString("((number)?")
+		for i := 1; i < seq; i++ {
+			name := " (number)"
+			if i%2 == 1 {
+				name = " (string)"
+			}
+			if nullable {
+				name += "?"
+			}
+			b.WriteString(name)
+		}
+		b.WriteString(")")
+		b.WriteString(strings.Repeat("]", depth))
+		return b.String()
+	}
+	measure := func(depth, seq int, nullable bool) uint64 {
+		t.Helper()
+		source := build(depth, seq, nullable)
+		if _, err := Compile(lang, source); err != nil {
+			t.Fatalf("warmup Compile(depth=%d, seq=%d, nullable=%v) error = %v", depth, seq, nullable, err)
+		}
+		runtime.GC()
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		if _, err := Compile(lang, source); err != nil {
+			t.Fatalf("Compile(depth=%d, seq=%d, nullable=%v) error = %v", depth, seq, nullable, err)
+		}
+		runtime.ReadMemStats(&after)
+		return after.TotalAlloc - before.TotalAlloc
+	}
+	for _, tc := range []struct {
+		name     string
+		nullable bool
+	}{
+		{name: "consuming arm with optional step", nullable: false},
+		{name: "nullable arm", nullable: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			allocSmall := measure(200, 200, tc.nullable)
+			allocLarge := measure(800, 800, tc.nullable)
+			if allocSmall == 0 {
+				t.Fatalf("allocations for depth=200 seq=200 = 0, want positive")
+			}
+			if allocLarge >= 8*allocSmall {
+				t.Fatalf("allocations grew quadratically: depth=200 seq=200 = %d bytes, depth=800 seq=800 = %d bytes (ratio %.2f, want < 8)", allocSmall, allocLarge, float64(allocLarge)/float64(allocSmall))
+			}
+		})
+	}
+	t.Run("nullable nested repeat rejected", func(t *testing.T) {
+		source := build(3, 4, true) + "+"
+		if _, err := Compile(lang, source); err == nil || err.Kind != ErrorStructure {
+			t.Fatalf("Compile(nullable nested +) error = %v, want structure error", err)
+		}
+	})
+	t.Run("consuming nested repeat accepted", func(t *testing.T) {
+		source := build(3, 4, false) + "+"
+		if _, err := Compile(lang, source); err != nil {
+			t.Fatalf("Compile(consuming nested +) error = %v, want success", err)
+		}
+	})
+}

@@ -192,6 +192,19 @@ type Query struct {
 	// the compiled plan and keeps queryStep at C's 32-byte width.
 	nullableArmEnds map[int]int
 
+	// zeroPathCache memoizes stepRangeHasZeroConsumptionPath results by
+	// step range. It is cleared whenever a step field the traversal
+	// reads, or nullableArmEnds, changes, so a cached result is only
+	// reused for unchanged ranges (for example the identical ranges
+	// produced by nested single-arm alternations).
+	zeroPathCache map[zeroPathRange]bool
+	// zeroPathVisited holds generation stamps indexed by absolute step
+	// index and zeroPathStack is the traversal stack; both are reused
+	// across checks and grow only to the largest range seen.
+	zeroPathVisited []uint32
+	zeroPathGen     uint32
+	zeroPathStack   []int
+
 	// Compiled standard text predicates per pattern (lazily built on first use).
 	textPredicates [][]textPredicate
 }
@@ -701,6 +714,19 @@ func (q *Query) parsePredicate(st *stream, strBuf *[]byte) parseErr {
 	return parseErrNone
 }
 
+type zeroPathRange struct {
+	start int
+	end   int
+}
+
+// invalidateZeroPathCache drops memoized zero-consumption results.
+// Callers must invoke it whenever a step field the traversal reads
+// (alternativeIndex, alternativeIsSkip, isPassThrough, armPredID) or
+// nullableArmEnds changes.
+func (q *Query) invalidateZeroPathCache() {
+	q.zeroPathCache = nil
+}
+
 // stepRangeHasZeroConsumptionPath reports whether steps[start:end] can be
 // traversed from start to end without consuming a node. It follows only
 // forward alternative links (skip links and alternation choices, stored
@@ -718,38 +744,65 @@ func (q *Query) stepRangeHasZeroConsumptionPath(start, end int) bool {
 	if start < 0 || end > len(q.steps) {
 		return false
 	}
-	visited := make([]bool, end-start+1)
-	stack := []int{start}
-	visited[0] = true
+	key := zeroPathRange{start: start, end: end}
+	if result, ok := q.zeroPathCache[key]; ok {
+		return result
+	}
+	if end >= len(q.zeroPathVisited) {
+		size := len(q.zeroPathVisited) * 2
+		if size < end+1 {
+			size = end + 1
+		}
+		visited := make([]uint32, size)
+		copy(visited, q.zeroPathVisited)
+		q.zeroPathVisited = visited
+	}
+	q.zeroPathGen++
+	if q.zeroPathGen == 0 {
+		clear(q.zeroPathVisited)
+		q.zeroPathGen = 1
+	}
+	gen := q.zeroPathGen
+	visited := q.zeroPathVisited
+	stack := q.zeroPathStack[:0]
+	visited[start] = gen
+	stack = append(stack, start)
+	result := false
 	for len(stack) > 0 {
 		cur := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		if cur == end {
-			return true
+			result = true
+			break
 		}
 		step := &q.steps[cur]
 		if step.alternativeIndex != NoStep {
 			alt := int(step.alternativeIndex)
-			if alt > cur && alt <= end && !visited[alt-start] {
-				visited[alt-start] = true
+			if alt > cur && alt <= end && visited[alt] != gen {
+				visited[alt] = gen
 				stack = append(stack, alt)
 			}
 		}
 		if alt, ok := q.nullableArmEnds[cur]; ok {
-			if alt > cur && alt <= end && !visited[alt-start] {
-				visited[alt-start] = true
+			if alt > cur && alt <= end && visited[alt] != gen {
+				visited[alt] = gen
 				stack = append(stack, alt)
 			}
 		}
 		if step.alternativeIsSkip || step.isPassThrough || step.armPredID != 0 {
 			next := cur + 1
-			if next <= end && !visited[next-start] {
-				visited[next-start] = true
+			if next <= end && visited[next] != gen {
+				visited[next] = gen
 				stack = append(stack, next)
 			}
 		}
 	}
-	return visited[end-start]
+	q.zeroPathStack = stack
+	if q.zeroPathCache == nil {
+		q.zeroPathCache = make(map[zeroPathRange]bool)
+	}
+	q.zeroPathCache[key] = result
+	return result
 }
 
 // parsePattern is C ts_query__parse_pattern (C/query.c:2399-3021).
@@ -832,6 +885,11 @@ func (q *Query) parsePattern(
 			if i+1 < len(branchStepIndices) {
 				armEnd = branchStepIndices[i+1] - 1
 			}
+			// An identical range already recorded by an enclosed
+			// single-arm alternation needs no new traversal.
+			if recordedEnd, ok := q.nullableArmEnds[armStart]; ok && recordedEnd == armEnd {
+				continue
+			}
 			armCanMatchEmpty := false
 			for si := armStart; si < armEnd; si++ {
 				astep := &q.steps[si]
@@ -849,6 +907,7 @@ func (q *Query) parsePattern(
 					q.nullableArmEnds = make(map[int]int)
 				}
 				q.nullableArmEnds[armStart] = armEnd
+				q.invalidateZeroPathCache()
 			}
 		}
 
@@ -859,6 +918,7 @@ func (q *Query) parsePattern(
 			endStep := &q.steps[nextStepIdx-1]
 			endStep.alternativeIndex = uint16(len(q.steps))
 			endStep.isDeadEnd = true
+			q.invalidateZeroPathCache()
 		}
 
 	// Open parenthesis: grouped sequence, predicate, or named node (C/query.c:2487-2812)
@@ -1255,6 +1315,7 @@ doneSuffixes:
 		}
 		q.steps[tailIdx].alternativeIndex = uint16(len(q.steps))
 		q.steps[tailIdx].alternativeIsSkip = true
+		q.invalidateZeroPathCache()
 	case rawQuantifierZeroOrOne:
 		tailIdx := startingStepIndex
 		for {
@@ -1266,6 +1327,7 @@ doneSuffixes:
 		}
 		q.steps[tailIdx].alternativeIndex = uint16(len(q.steps))
 		q.steps[tailIdx].alternativeIsSkip = true
+		q.invalidateZeroPathCache()
 	}
 
 	cq.mul(quantifier)
@@ -1420,11 +1482,16 @@ func CompileWithOptions(lang *Language, source string, opts CompileOptions) (*Qu
 			q.steps = append(q.steps, redirect)
 
 			q.steps[i].alternativeIndex = uint16(copyIdx)
+			q.invalidateZeroPathCache()
 		}
 	}
 
 	q.nullableArmEnds = nil
 
+	q.zeroPathCache = nil
+	q.zeroPathVisited = nil
+	q.zeroPathStack = nil
+	q.zeroPathGen = 0
 	if errOffset, ok := q.analyzePatterns(opts.AllowImpossiblePatterns); !ok {
 		return nil, &CompileError{Kind: ErrorStructure, Offset: errOffset}
 	}
