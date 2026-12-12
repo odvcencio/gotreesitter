@@ -54,17 +54,19 @@ func newSdRand(n int64) *rand.Rand { return rand.New(rand.NewSource(n)) }
 // fakeC and fakeScan scan the same way: a token at every offset whose state byte counts the calls made on
 // the payload. A difference appears where fakeScan diverges.
 type fakeC struct {
-	count     int
-	resets    int
-	parses    int
-	calls     []int
-	outs      []byte
-	crashAt   int // crash when the call number on this payload is crashAt (0: never)
-	dbg       byte
-	rgs       [][4]int // included ranges seen: start, end, source length, byte at start
-	rgNow     *[2]int
-	src       []byte
-	lastState int
+	count        int
+	resets       int
+	parses       int
+	calls        []int
+	outs         []byte
+	crashAt      int // crash when the call number on this payload is crashAt (0: never)
+	dbg          byte
+	rgs          [][4]int // included ranges seen: start, end, source length, byte at start
+	rgNow        *[2]int
+	src          []byte
+	lastState    int
+	guardFail    bool   // return a record with GuardFailed set (the scanner did not run)
+	invalidInput string // when non-empty, return a record with InvalidInput set to it
 }
 
 func (f *fakeC) SetSource(src []byte) { f.src = src }
@@ -85,6 +87,12 @@ func (f *fakeC) Call(off int, row, col uint32, mask []bool, state []byte) scandi
 			b = int(f.src[f.rgNow[0]])
 		}
 		f.rgs = append(f.rgs, [4]int{f.rgNow[0], f.rgNow[1], len(f.src), b})
+	}
+	if f.guardFail {
+		return scandiff.Record{GuardFailed: true}
+	}
+	if f.invalidInput != "" {
+		return scandiff.Record{InvalidInput: f.invalidInput}
 	}
 	if f.crashAt != 0 && f.count == f.crashAt {
 		return scandiff.Record{Crash: 11, CrashPhase: 3}
@@ -793,6 +801,86 @@ func TestScandiffSelfResetFails(t *testing.T) {
 	}
 	if r.more() || r.stop != "reset failure" {
 		t.Fatalf("a run with a failed reset must stop (stop=%q)", r.stop)
+	}
+}
+
+// ---- 2b. a rejected native call is a harness error, never a comparison ------
+
+// TestScandiffSelfNativeRejection: a C record with GuardFailed or InvalidInput set came from a call the
+// native scanner never ran. The Go scanner must not run for it, the call must not count as compared, and
+// the run and any replay must fail explicitly, report mode included. A call from a working fake still
+// compares and passes the gate.
+func TestScandiffSelfNativeRejection(t *testing.T) {
+	// Passing control: an ordinary call is compared and the gate is clean.
+	{
+		r, _, gs := newFakeRunner(t, "", false)
+		src := newSdSource(1, "s", []byte("abc"))
+		_, ok := r.doCall(&sdCase{src: src, off: 0, mask: r.rows[0]})
+		if !ok || r.compared != 1 || len(gs.calls) != 1 {
+			t.Fatalf("control call: ok=%v compared=%d goCalls=%v, want one comparison", ok, r.compared, gs.calls)
+		}
+		if errs := sdGate(r, false); len(errs) != 0 {
+			t.Fatalf("control call: gate errors %v, want none", errs)
+		}
+	}
+	for name, reject := range map[string]func(f *fakeC){
+		"guard failed": func(f *fakeC) { f.guardFail = true },
+		"invalid input": func(f *fakeC) {
+			f.invalidInput = "scanner state length 2049 exceeds the 1024-byte serialization contract"
+		},
+		"guard and input": func(f *fakeC) {
+			f.guardFail = true
+			f.invalidInput = "crash guard installation failed; the scanner did not run"
+		},
+	} {
+		r, fc, gs := newFakeRunner(t, "", false)
+		reject(fc)
+		src := newSdSource(1, "s", []byte("abc"))
+		_, ok := r.doCall(&sdCase{src: src, off: 0, mask: r.rows[0]})
+		if ok {
+			t.Fatalf("%s: doCall reported a comparison for a rejected native call", name)
+		}
+		if r.compared != 0 {
+			t.Fatalf("%s: rejected native call counted as compared=%d, want 0", name, r.compared)
+		}
+		if len(gs.calls) != 0 {
+			t.Fatalf("%s: Go scanner ran %v times for a rejected native call, want never", name, gs.calls)
+		}
+		for _, report := range []bool{false, true} {
+			found := false
+			for _, e := range sdGate(r, report) {
+				if strings.Contains(e, "rejected") {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("%s: gate(report=%v) has no rejection error: %v", name, report, sdGate(r, report))
+			}
+		}
+		if r.more() || r.stop == "" {
+			t.Fatalf("%s: a run with a rejected native call must stop (stop=%q)", name, r.stop)
+		}
+		// A replay aborts on the same record instead of returning it for comparison.
+		r2, _, _ := newFakeRunner(t, "", false)
+		reject(r2.vp.c.(*fakeC))
+		vpGo := r2.vp.g.sc.(*fakeScan)
+		_, err := r2.replayAll(r2.vp, []byte("abcdef"), 0, 0, []bool{true, false, false}, nil, []sdHist{{Off: 0, Mask: "100"}})
+		if err == nil || !strings.Contains(err.Error(), "rejected") {
+			t.Fatalf("%s: replay of a rejected native call: err=%v, want an explicit rejection error", name, err)
+		}
+		if len(vpGo.calls) != 0 {
+			t.Fatalf("%s: replay ran the Go scanner %v times for a rejected native call, want never", name, vpGo.calls)
+		}
+		// The replay verdict itself refuses a rejected record, report mode included.
+		fc2 := &fakeC{}
+		reject(fc2)
+		rej := fc2.Call(0, 0, 0, nil, nil)
+		if err := sdReplayVerdict(rej, scandiff.Record{}, "", true); err == nil {
+			t.Fatalf("%s: replay verdict excused a rejected native call in report mode", name)
+		}
+		if err := sdReplayVerdict(rej, scandiff.Record{}, "", false); err == nil {
+			t.Fatalf("%s: replay verdict accepted a rejected native call", name)
+		}
 	}
 }
 

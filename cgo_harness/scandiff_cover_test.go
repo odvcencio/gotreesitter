@@ -96,6 +96,25 @@ func sdPickScanner(dir string) (string, bool) {
 	return "", false
 }
 
+// sdCoverObjDir creates the coverage build directory for lang. The directory
+// belongs to t: it stays available for the whole test (coverage drivers loaded
+// from it close by deferred calls) and is removed when t completes.
+func sdCoverObjDir(t *testing.T, lang string) (string, error) {
+	dir, err := os.MkdirTemp("", "sdcov-"+lang+"-")
+	if err != nil {
+		return "", err
+	}
+	if abs, absErr := filepath.Abs(dir); absErr == nil {
+		dir = abs
+	}
+	// Registered immediately after creation, before any staging or compile
+	// step that can fail: those error paths return without a cover, and the
+	// directory (with the staged grammar tree under it) must not outlive t.
+	// Cleanups run after the test body's deferred driver Close calls.
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir, nil
+}
+
 func newSdCover(t *testing.T, lang, out string) (*sdCover, error) {
 	repo, entry, ok := sdRepoOf(lang)
 	if !ok {
@@ -108,12 +127,9 @@ func newSdCover(t *testing.T, lang, out string) (*sdCover, error) {
 	}
 	var err error
 	c := &sdCover{t: t, lang: lang, out: out, repoRoot: repo}
-	c.objDir, err = os.MkdirTemp(os.Getenv("TMPDIR"), "sdcov-"+lang+"-")
+	c.objDir, err = sdCoverObjDir(t, lang)
 	if err != nil {
 		return nil, err
-	}
-	if abs, absErr := filepath.Abs(c.objDir); absErr == nil {
-		c.objDir = abs
 	}
 	// Compile the same effective scanner source the ordinary parity loader
 	// uses: private staging plus repository-approved patches (and any
@@ -205,6 +221,42 @@ func newSdCover(t *testing.T, lang, out string) (*sdCover, error) {
 		return nil, err
 	}
 	return c, nil
+}
+
+// TestScandiffCoverObjDirCleaned: the private coverage directory, with the
+// staged checkout and coverage objects under it, is removed when the owning
+// test ends, including the error paths of newSdCover that return after the
+// directory is created.
+func TestScandiffCoverObjDirCleaned(t *testing.T) {
+	var dir string
+	// Safety net for this test itself, registered on the parent so a failure
+	// here does not leave the directory behind either; the assertion below
+	// runs before it.
+	defer func() {
+		if dir != "" {
+			os.RemoveAll(dir)
+		}
+	}()
+	t.Run("alloc", func(t *testing.T) {
+		d, err := sdCoverObjDir(t, "yaml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir = d
+		stage := filepath.Join(dir, "stage")
+		if err := os.MkdirAll(stage, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(stage, "scanner.c"), []byte("int x;"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(stage, "scanner.c")); err != nil {
+			t.Fatalf("staged file must exist while the test runs: %v", err)
+		}
+	})
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("coverage objDir %s still exists after the owning test completed (stat err=%v), want it removed", dir, err)
+	}
 }
 
 // A10-14: coverage must compile the same effective (patched) scanner source
