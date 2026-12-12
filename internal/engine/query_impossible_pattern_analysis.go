@@ -39,12 +39,12 @@ const maxLanguageChildAnalysisStates = 200_000
 // termination independent of the cycle guard in legalNamedChildrenLocked.
 const maxHiddenChildRecursionDepth = 8
 
-// languageChildAnalysisCache memoizes buildLanguageChildAnalysis per
-// *Language, mirroring the snippetParserPools cache in parser.go (parser.go
-// line ~467): languages are long-lived, process-wide singletons in every
-// real caller, so keying by pointer is safe and avoids rebuilding the
-// automaton edge graph on every ValidateQueryPatterns call.
-var languageChildAnalysisCache sync.Map // map[*Language]*languageChildAnalysis
+// The child analysis is memoized on the Language itself (see
+// Language.childAnalysisOnce), so its lifetime is the language's lifetime:
+// a caller-owned Language and its analysis (which references the language
+// back) remain collectable together once no caller retains them, and no
+// process-global container retains every analyzed language for the life of
+// the process.
 
 // childEdge is one shift/goto transition in the compiled parser automaton,
 // recorded on the state it lands in (so languageChildAnalysis.predecessors
@@ -65,13 +65,17 @@ type stateReduce struct {
 	childCount   uint8
 }
 
-// stateChildCountKey dedupes seed (state, childCount) pairs before walking:
-// ParseActions stores one reduce entry per (state, lookahead terminal), so
-// the same production is typically recorded dozens of times per state (once
-// per terminal that can trigger it).
+// stateChildCountKey dedupes seed (state, productionID, childCount) triples
+// before walking: ParseActions stores one reduce entry per (state,
+// lookahead terminal), so the same production is typically recorded dozens
+// of times per state (once per terminal that can trigger it). Two distinct
+// productions at the same state with the same arity must not collapse: they
+// can carry different AliasSequences rows, and walkBackwardBounded selects
+// alias overrides by productionID.
 type stateChildCountKey struct {
-	state      int
-	childCount uint8
+	state        int
+	productionID uint16
+	childCount   uint8
 }
 
 // childSetResult is the memoized outcome for one parent symbol: ok is false
@@ -107,12 +111,13 @@ func languageChildAnalysisFor(lang *Language) *languageChildAnalysis {
 	if lang == nil {
 		return &languageChildAnalysis{}
 	}
-	if cached, found := languageChildAnalysisCache.Load(lang); found {
-		return cached.(*languageChildAnalysis)
+	lang.childAnalysisOnce.Do(func() {
+		lang.childAnalysis = buildLanguageChildAnalysis(lang)
+	})
+	if lang.childAnalysis == nil {
+		return &languageChildAnalysis{}
 	}
-	built := buildLanguageChildAnalysis(lang)
-	actual, _ := languageChildAnalysisCache.LoadOrStore(lang, built)
-	return actual.(*languageChildAnalysis)
+	return lang.childAnalysis
 }
 
 // buildLanguageChildAnalysis walks every reachable parser state once,
@@ -127,6 +132,10 @@ func languageChildAnalysisFor(lang *Language) *languageChildAnalysis {
 func buildLanguageChildAnalysis(lang *Language) *languageChildAnalysis {
 	a := &languageChildAnalysis{lang: lang, cache: make(map[Symbol]childSetResult)}
 	if lang == nil || lang.tokenCount() == 0 || len(lang.parseActions()) == 0 {
+		return a
+	}
+	if lang.tokenCount() > maxOrdinarySymbolCount || lang.symbolCount() > maxOrdinarySymbolCount ||
+		len(lang.symbolNames()) > maxOrdinarySymbolCount || len(lang.symbolMetadata()) > maxOrdinarySymbolCount {
 		return a
 	}
 	if len(lang.parseTable()) == 0 && len(lang.smallParseTableMap()) == 0 {
@@ -177,14 +186,16 @@ func buildLanguageChildAnalysis(lang *Language) *languageChildAnalysis {
 	// shared enumeration helper, which is out of scope for this analysis.
 	for s := 0; s < totalStates; s++ {
 		state := StateID(s)
-		for sym := Symbol(0); uint32(sym) < lang.tokenCount(); sym++ {
+		for sym32 := uint32(0); sym32 < lang.tokenCount(); sym32++ {
+			sym := Symbol(sym32)
 			idx := p.lookupActionIndex(state, sym)
 			if idx == 0 {
 				continue
 			}
 			recordTerminalActions(lang, predecessors, reducesByState, state, sym, idx, totalStates)
 		}
-		for sym := Symbol(lang.tokenCount()); int(sym) < symbolCount; sym++ {
+		for sym32 := lang.tokenCount(); sym32 < uint32(symbolCount); sym32++ {
+			sym := Symbol(sym32)
 			target := p.lookupGoto(state, sym)
 			if target != 0 && int(target) < totalStates {
 				predecessors[target] = append(predecessors[target], childEdge{from: state, sym: sym})
@@ -198,6 +209,9 @@ func buildLanguageChildAnalysis(lang *Language) *languageChildAnalysis {
 	// separately to avoid silently missing those edges.
 	lang.iterLargeStateGotos(func(key uint64, target StateID) bool {
 		state := StateID(key >> 32)
+		if uint32(key) > maxOrdinarySymbolCount {
+			return true
+		}
 		sym := Symbol(uint32(key))
 		if target == 0 || int(state) >= totalStates || int(target) >= totalStates {
 			return true
@@ -229,6 +243,29 @@ func recordTerminalActions(lang *Language, predecessors [][]childEdge, reducesBy
 	}
 }
 
+// childSetStatus distinguishes why a legalNamedChildrenLocked result may
+// or may not be trusted as a complete child set for its symbol:
+//
+//   - childSetComplete: the set is exact for this symbol and cacheable.
+//   - childSetStackDependent: the set is usable by ancestors in the
+//     current recursion stack (a back-edge to an ancestor was ignored,
+//     but every hidden symbol reachable from the stack root is still
+//     explored exactly once, so the root's set is the exact reachable
+//     closure), yet it is not necessarily the exact set for this symbol
+//     in isolation, so it must not be cached for this symbol. A later
+//     top-level lookup for the same symbol gets a fresh chance to
+//     resolve it as a root.
+//   - childSetIncomplete: no confident answer (depth bound exceeded, a
+//     nonterminal hidden symbol with no reductions, or unclassifiable
+//     metadata). Such a result must never be treated as a proof.
+type childSetStatus uint8
+
+const (
+	childSetComplete childSetStatus = iota
+	childSetStackDependent
+	childSetIncomplete
+)
+
 // legalNamedChildren returns the set of named symbols this analysis can
 // confirm are reachable as an immediate child of `parent` somewhere in the
 // grammar, and whether the analysis reached a confident answer at all. Only
@@ -240,23 +277,44 @@ func (a *languageChildAnalysis) legalNamedChildren(parent Symbol) (map[Symbol]bo
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.legalNamedChildrenLocked(parent, 0, make(map[Symbol]bool))
+	children, status := a.legalNamedChildrenLocked(parent, 0, make(map[Symbol]bool))
+	if status == childSetIncomplete {
+		return nil, false
+	}
+	if status == childSetStackDependent {
+		// As the stack root, this result is the exact reachable
+		// closure for parent (every reachable hidden symbol was
+		// explored), so it may be cached for parent even though
+		// intermediate stack-dependent results were not cached.
+		a.cache[parent] = childSetResult{children: children, ok: true}
+	}
+	return children, true
 }
 
 // legalNamedChildrenLocked does the real work. It must be called with a.mu
 // held; visiting tracks symbols on the current recursion path (not every
 // symbol ever seen) so a self-referential hidden wrapper (e.g. a generated
-// repeat helper) terminates instead of looping. Cycle- or
-// depth-bound bailouts deliberately do not write to a.cache: that outcome is
+// repeat helper) terminates instead of looping. Depth-bound and other
+// incomplete bailouts deliberately do not write to a.cache: that outcome is
 // an artifact of this particular call stack, not a fact about the symbol, so
 // a later, differently-nested lookup for the same symbol must get a fresh
 // chance to resolve it.
-func (a *languageChildAnalysis) legalNamedChildrenLocked(parent Symbol, depth int, visiting map[Symbol]bool) (map[Symbol]bool, bool) {
+func (a *languageChildAnalysis) legalNamedChildrenLocked(parent Symbol, depth int, visiting map[Symbol]bool) (map[Symbol]bool, childSetStatus) {
 	if cached, found := a.cache[parent]; found {
-		return cached.children, cached.ok
+		if cached.ok {
+			return cached.children, childSetComplete
+		}
+		return nil, childSetIncomplete
 	}
-	if depth > maxHiddenChildRecursionDepth || visiting[parent] {
-		return nil, false
+	if depth > maxHiddenChildRecursionDepth {
+		return nil, childSetIncomplete
+	}
+	if visiting[parent] {
+		// Back-edge to an ancestor currently being computed. Its
+		// reachable closure is explored at that ancestor's level;
+		// ignoring the edge here loses nothing for the stack root,
+		// but makes this node's own set stack-dependent.
+		return nil, childSetStackDependent
 	}
 	visiting[parent] = true
 	defer delete(visiting, parent)
@@ -273,10 +331,11 @@ func (a *languageChildAnalysis) legalNamedChildrenLocked(parent Symbol, depth in
 	}
 	if len(seeds) == 0 {
 		a.cache[parent] = childSetResult{ok: false}
-		return nil, false
+		return nil, childSetIncomplete
 	}
 
 	children := make(map[Symbol]bool)
+	status := childSetComplete
 
 	// Alias signal: a production's AliasSequences row forces a specific
 	// display symbol for one of its children regardless of that child's
@@ -316,27 +375,51 @@ func (a *languageChildAnalysis) legalNamedChildrenLocked(parent Symbol, depth in
 	var hiddenChildren []Symbol
 	seenHidden := make(map[Symbol]bool)
 	for i, r := range seeds {
-		key := stateChildCountKey{state: seedStates[i], childCount: r.childCount}
+		key := stateChildCountKey{state: seedStates[i], productionID: r.productionID, childCount: r.childCount}
 		if seenSeed[key] {
 			continue
 		}
 		seenSeed[key] = true
-		walkBackwardBounded(a, seedStates[i], int(r.childCount), r.productionID, children, &hiddenChildren, seenHidden)
+		if !walkBackwardBounded(a, seedStates[i], int(r.childCount), r.productionID, children, &hiddenChildren, seenHidden) {
+			status = childSetIncomplete
+		}
 	}
 
 	// Hidden wrapper symbols are invisible in the real tree -- their own
 	// children are spliced directly into the parent -- so a pattern
 	// targeting the flattened descendant must still resolve as legal.
 	for _, h := range hiddenChildren {
-		if grandChildren, ok := a.legalNamedChildrenLocked(h, depth+1, visiting); ok {
-			for c := range grandChildren {
-				children[c] = true
-			}
+		if uint32(h) < a.lang.tokenCount() {
+			// A hidden terminal token (an extra/trivia leaf) has
+			// no named descendants to splice into the parent.
+			continue
+		}
+		grandChildren, hStatus := a.legalNamedChildrenLocked(h, depth+1, visiting)
+		if hStatus == childSetIncomplete {
+			// An unresolved (depth-bounded or otherwise
+			// incomplete) hidden expansion means this parent's
+			// child set is only partial. Propagate the
+			// incompleteness instead of publishing the partial
+			// set as a proof, and do not cache this
+			// call-stack-dependent outcome. Independent paths
+			// that did resolve may already have cached their
+			// own complete results.
+			status = childSetIncomplete
+			continue
+		}
+		for c := range grandChildren {
+			children[c] = true
+		}
+		if hStatus == childSetStackDependent && status == childSetComplete {
+			status = childSetStackDependent
 		}
 	}
 
+	if status != childSetComplete {
+		return children, status
+	}
 	a.cache[parent] = childSetResult{children: children, ok: true}
-	return children, true
+	return children, childSetComplete
 }
 
 // walkBackwardBounded explores predecessor edges backward from seedState for
@@ -363,10 +446,15 @@ func (a *languageChildAnalysis) legalNamedChildrenLocked(parent Symbol, depth in
 // which is exactly what made this analysis unable to prove
 // "identifier can never be a property name" the way tree-sitter's C
 // query compiler can, before this override lookup was added.
-func walkBackwardBounded(a *languageChildAnalysis, seedState, maxHops int, productionID uint16, children map[Symbol]bool, hiddenChildren *[]Symbol, seenHidden map[Symbol]bool) {
+// walkBackwardBounded returns false when an edge label could not be
+// classified (its symbol metadata is missing): such a walk cannot support
+// a confident impossibility proof for the parent, so the caller must treat
+// the parent's child set as incomplete.
+func walkBackwardBounded(a *languageChildAnalysis, seedState, maxHops int, productionID uint16, children map[Symbol]bool, hiddenChildren *[]Symbol, seenHidden map[Symbol]bool) bool {
 	if maxHops <= 0 {
-		return
+		return true
 	}
+	complete := true
 	var aliasRow []Symbol
 	if int(productionID) < len(a.lang.aliasSequences()) {
 		aliasRow = a.lang.aliasSequences()[productionID]
@@ -391,8 +479,15 @@ func walkBackwardBounded(a *languageChildAnalysis, seedState, maxHops int, produ
 				meta, known := symbolMetaFor(a.lang, effective)
 				switch {
 				case !known:
-					// Cannot classify; the predecessor state is still worth
-					// walking further back for earlier positions.
+					// Cannot classify this edge label; the predecessor state
+					// is still worth walking further back for earlier
+					// positions. For a raw edge the parent's set is then
+					// incomplete; for an aliased edge the alias signal
+					// already classified the display symbol, so missing
+					// metadata for it loses nothing.
+					if aliasSym == 0 {
+						complete = false
+					}
 				case meta.Visible && meta.Named:
 					children[a.lang.PublicSymbolForNamedness(effective, true)] = true
 				case !meta.Visible:
@@ -405,10 +500,11 @@ func walkBackwardBounded(a *languageChildAnalysis, seedState, maxHops int, produ
 			}
 		}
 		if len(next) == 0 {
-			return
+			return complete
 		}
 		frontier = next
 	}
+	return complete
 }
 
 func symbolMetaFor(lang *Language, sym Symbol) (SymbolMetadata, bool) {

@@ -8,6 +8,12 @@ import "fmt"
 // rejects a corrupted or adversarial count, never a legitimate large grammar.
 const maxSaneLanguageTableCount = 4_000_000
 
+// maxOrdinarySymbolCount is the largest number of ordinary (zero-based)
+// grammar symbols representable in the Symbol domain. Symbol 65535 is the
+// built-in error symbol and 65534 is reserved for error repetition
+// (C/language.h:11), so an ordinary table has at most 65534 entries.
+const maxOrdinarySymbolCount = 65534
+
 // validateDecodedLanguage performs structural sanity checks on a Language
 // freshly gob-decoded from an untrusted grammar blob. LoadLanguage calls it
 // before returning, so a malformed or adversarial blob fails to load with a
@@ -52,6 +58,18 @@ func validateLanguageCountFields(lang *Language) error {
 		{"FieldCount", lang.fieldCount()},
 		{"ProductionIDCount", lang.productionIDCount()},
 	}
+	if lang.symbolCount() > maxOrdinarySymbolCount {
+		return fmt.Errorf("validate language: SymbolCount = %d exceeds the maximum ordinary symbol count of %d", lang.symbolCount(), maxOrdinarySymbolCount)
+	}
+	if lang.tokenCount() > maxOrdinarySymbolCount {
+		return fmt.Errorf("validate language: TokenCount = %d exceeds the maximum ordinary symbol count of %d", lang.tokenCount(), maxOrdinarySymbolCount)
+	}
+	if len(lang.symbolNames()) > maxOrdinarySymbolCount {
+		return fmt.Errorf("validate language: SymbolNames has %d entries, exceeding the maximum ordinary symbol count of %d", len(lang.symbolNames()), maxOrdinarySymbolCount)
+	}
+	if len(lang.symbolMetadata()) > maxOrdinarySymbolCount {
+		return fmt.Errorf("validate language: SymbolMetadata has %d entries, exceeding the maximum ordinary symbol count of %d", len(lang.symbolMetadata()), maxOrdinarySymbolCount)
+	}
 	for _, c := range counts {
 		if c.value > maxSaneLanguageTableCount {
 			return fmt.Errorf("validate language: %s = %d exceeds the sane limit of %d", c.name, c.value, maxSaneLanguageTableCount)
@@ -68,9 +86,6 @@ func validateLanguageCountFields(lang *Language) error {
 
 func validateLanguageSymbolTables(lang *Language) error {
 	symbolCount := int(lang.symbolCount())
-	if symbolCount == 0 {
-		return nil
-	}
 	if len(lang.symbolNames()) > 0 && len(lang.symbolNames()) < symbolCount {
 		return fmt.Errorf("validate language: SymbolNames has %d entries, shorter than SymbolCount %d", len(lang.symbolNames()), symbolCount)
 	}
@@ -78,17 +93,17 @@ func validateLanguageSymbolTables(lang *Language) error {
 		return fmt.Errorf("validate language: SymbolMetadata has %d entries, shorter than SymbolCount %d", len(lang.symbolMetadata()), symbolCount)
 	}
 	for i, sym := range lang.externalSymbols() {
-		if int(sym) >= symbolCount {
+		if symbolCount > 0 && int(sym) >= symbolCount {
 			return fmt.Errorf("validate language: ExternalSymbols[%d] = %d is outside SymbolCount %d", i, sym, symbolCount)
 		}
 	}
 	for i, sym := range lang.supertypeSymbols() {
-		if int(sym) >= symbolCount {
+		if symbolCount > 0 && int(sym) >= symbolCount {
 			return fmt.Errorf("validate language: SupertypeSymbols[%d] = %d is outside SymbolCount %d", i, sym, symbolCount)
 		}
 	}
 	for i, sym := range lang.reservedWords() {
-		if sym != 0 && int(sym) >= symbolCount {
+		if symbolCount > 0 && sym != 0 && int(sym) >= symbolCount {
 			return fmt.Errorf("validate language: ReservedWords[%d] = %d is outside SymbolCount %d", i, sym, symbolCount)
 		}
 	}
@@ -104,6 +119,9 @@ func validateLanguageSymbolTables(lang *Language) error {
 	}
 	if n := len(lang.symbolMetadata()); n > aliasCeiling {
 		aliasCeiling = n
+	}
+	if aliasCeiling > maxOrdinarySymbolCount {
+		return fmt.Errorf("validate language: symbol+alias range %d exceeds the maximum ordinary symbol count of %d", aliasCeiling, maxOrdinarySymbolCount)
 	}
 	for i, row := range lang.aliasSequences() {
 		for j, sym := range row {

@@ -1,6 +1,9 @@
 package engine
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestRepairNoLookaheadLexModesIgnoresExternalAndExtraTokens(t *testing.T) {
 	lang := NewLanguage(&LanguageFields{
@@ -33,5 +36,33 @@ func TestRepairNoLookaheadLexModesIgnoresExternalAndExtraTokens(t *testing.T) {
 	}
 	if got := lang.lexModes()[2].LexStateIndex(); got != 9 {
 		t.Fatalf("LexModes[2].LexState = %d, want 9", got)
+	}
+}
+
+func TestRepairNoLookaheadOversizedTokenCount(t *testing.T) {
+	lang := NewLanguage(&LanguageFields{
+		TokenCount:  65536,
+		SymbolCount: 65536,
+		StateCount:  1,
+		LexModes:    []LexMode{{LexState: 7}},
+		ParseActions: []ParseActionEntry{
+			{},
+			{Actions: []ParseAction{{Type: ParseActionReduce, Extra: true}}},
+		},
+		ParseTable: [][]uint16{{1}},
+	})
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		RepairNoLookaheadLexModes(lang)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("RepairNoLookaheadLexModes did not terminate for TokenCount=65536")
+	}
+	if got := lang.lexModes()[0].LexStateIndex(); got != 7 {
+		t.Fatalf("LexModes[0].LexState = %d, want unchanged 7 for an unrepresentable token domain", got)
 	}
 }

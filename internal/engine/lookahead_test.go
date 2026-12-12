@@ -34,7 +34,7 @@ func makeLookaheadLang() *Language {
 	smallMap := []uint32{0} // state 2 -> offset 0
 
 	return NewLanguage(&LanguageFields{
-		LanguageName:            "lookahead_test",
+		LanguageName:    "lookahead_test",
 		SymbolCount:     5,
 		TokenCount:      5,
 		StateCount:      3,
@@ -139,7 +139,7 @@ func TestLookaheadSmallStateZeroAction(t *testing.T) {
 		3, // sym 3
 	}
 	lang := NewLanguage(&LanguageFields{
-		LanguageName:               "zero_action_test",
+		LanguageName:       "zero_action_test",
 		SymbolCount:        5,
 		StateCount:         2,
 		LargeStateCount:    1,
@@ -244,7 +244,7 @@ func TestLookaheadNilLanguage(t *testing.T) {
 func TestLookaheadEmptyState(t *testing.T) {
 	// Test a state with no valid symbols.
 	lang2 := NewLanguage(&LanguageFields{
-		LanguageName:            "empty_test",
+		LanguageName:    "empty_test",
 		SymbolCount:     3,
 		StateCount:      1,
 		LargeStateCount: 1,
@@ -271,5 +271,37 @@ func TestLookaheadCurrentSymbolBeforeNext(t *testing.T) {
 	// so CurrentSymbol returns 0 (the zero value).
 	if sym := it.CurrentSymbol(); sym != 0 {
 		t.Errorf("CurrentSymbol before Next: got %d, want 0", sym)
+	}
+}
+
+func TestLookaheadCurrentNameValidity(t *testing.T) {
+	lang := makeLookaheadLang()
+	it, err := NewLookaheadIterator(lang, 2)
+	if err != nil {
+		t.Fatalf("NewLookaheadIterator state 2: %v", err)
+	}
+	if got := it.CurrentSymbolName(); got != "" {
+		t.Fatalf("before Next: CurrentSymbolName = %q, want %q", got, "")
+	}
+	foundZero := false
+	for it.Next() {
+		if it.CurrentSymbol() == 0 {
+			foundZero = true
+			if got := it.CurrentSymbolName(); got != "end" {
+				t.Fatalf("valid symbol zero: CurrentSymbolName = %q, want %q", got, "end")
+			}
+		}
+	}
+	if !foundZero {
+		t.Fatal("state 2 did not enumerate symbol zero")
+	}
+	if got := it.CurrentSymbolName(); got != "" {
+		t.Fatalf("after exhaustion: CurrentSymbolName = %q, want %q", got, "")
+	}
+	if err := it.ResetState(2); err != nil {
+		t.Fatalf("ResetState: %v", err)
+	}
+	if got := it.CurrentSymbolName(); got != "" {
+		t.Fatalf("after reset before Next: CurrentSymbolName = %q, want %q", got, "")
 	}
 }
