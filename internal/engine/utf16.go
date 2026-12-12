@@ -362,7 +362,11 @@ func (m *utf16SourceMap) includedRangesForUTF16(ranges []UTF16Range) ([]Range, b
 			EndPoint:   endPoint,
 		})
 	}
-	return normalizeIncludedRanges(out), true
+	// Keep contiguous ranges separate so the boundary stays
+	// scanner-visible: C/lexer.c:491-492 accepts a range starting
+	// exactly at the previous range's end, and C/lexer.c:360 reports
+	// being at a range start.
+	return normalizeCcoreIncludedRanges(out), true
 }
 
 func utf16Boundary(source []uint16, offset uint32) bool {
@@ -377,14 +381,32 @@ func utf16Boundary(source []uint16, offset uint32) bool {
 	return !isUTF16LeadSurrogate(prev) || !isUTF16TrailSurrogate(next)
 }
 
-func measureUTF16AsUTF8(source []uint16) (uint32, Point) {
-	var byteLen uint32
+// addUTF16MeasuredWidth adds one rune's UTF-8 width to a running
+// total kept in uint64, reporting false when the total no longer
+// fits in a uint32 parser offset.
+func addUTF16MeasuredWidth(total uint64, delta uint32) (uint64, bool) {
+	total += uint64(delta)
+	if total > math.MaxUint32 {
+		return total, false
+	}
+	return total, true
+}
+
+// measureUTF16AsUTF8 returns the UTF-8 byte length and end point of a
+// UTF-16 segment. The bool is false when the measured width exceeds
+// math.MaxUint32, so callers reject the edit instead of wrapping.
+func measureUTF16AsUTF8(source []uint16) (uint32, Point, bool) {
+	var total uint64
 	point := Point{}
 	for unitPos := 0; unitPos < len(source); {
 		r, unitSize := decodeUTF16Rune(source, unitPos)
 		unitPos += unitSize
 		byteSize := uint32(utf8.RuneLen(r))
-		byteLen += byteSize
+		var ok bool
+		total, ok = addUTF16MeasuredWidth(total, byteSize)
+		if !ok {
+			return 0, Point{}, false
+		}
 		if r == '\n' {
 			point.Row++
 			point.Column = 0
@@ -392,7 +414,24 @@ func measureUTF16AsUTF8(source []uint16) (uint32, Point) {
 		}
 		point.Column += byteSize
 	}
-	return byteLen, point
+	return uint32(total), point, true
+}
+
+// addPointDeltaChecked is addPointDelta with uint32 overflow
+// reporting for the resulting row and column.
+func addPointDeltaChecked(start, delta Point) (Point, bool) {
+	if delta.Row == 0 {
+		column := uint64(start.Column) + uint64(delta.Column)
+		if column > math.MaxUint32 {
+			return Point{}, false
+		}
+		return Point{Row: start.Row, Column: uint32(column)}, true
+	}
+	row := uint64(start.Row) + uint64(delta.Row)
+	if row > math.MaxUint32 {
+		return Point{}, false
+	}
+	return Point{Row: uint32(row), Column: delta.Column}, true
 }
 
 func addPointDelta(start, delta Point) Point {

@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"io"
+	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -482,11 +483,14 @@ func applyOverlayOpToRoot(st *overlayNodeState, op overlayOp, extendAtEndBoundar
 }
 
 func applyOverlayEditOverlap(st *overlayNodeState, edit InputEdit, byteDelta, rowDelta int64, hasTailShift, extendAtEndBoundary, includePadding bool) {
+	// C/subtree.c:707,732-735,817-828: only a pure insertion may resize
+	// a node ending exactly at the edit start.
+	isPureInsertion := edit.OldEndByte == edit.StartByte
 	if st.endByte < edit.StartByte && !st.hasError && !st.isMissing {
 		st.recordStep(overlayEditNone)
 		return
 	}
-	if st.endByte <= edit.StartByte && !(hasTailShift && st.endByte == edit.StartByte && extendAtEndBoundary) {
+	if st.endByte <= edit.StartByte && !(hasTailShift && extendAtEndBoundary && isPureInsertion && st.endByte == edit.StartByte) {
 		st.recordStep(overlayEditNone)
 		return
 	}
@@ -627,6 +631,9 @@ func applyOverlayOpToChildren(pState *overlayNodeState, kids []*overlayNodeState
 		byteDelta := int64(edit.NewEndByte) - int64(edit.OldEndByte)
 		rowDelta := int64(edit.NewEndPoint.Row) - int64(edit.OldEndPoint.Row)
 		hasTailShift := byteDelta != 0 || edit.NewEndPoint != edit.OldEndPoint
+		// C/subtree.c:707,732-735,817-828: only a pure insertion may
+		// resize a child ending exactly at the edit start.
+		isPureInsertion := edit.OldEndByte == edit.StartByte
 		rule := editColumnRule{
 			parentDependsOnColumn: pState.dependsOnCol,
 			columnShifted:         hasTailShift,
@@ -642,7 +649,7 @@ func applyOverlayOpToChildren(pState *overlayNodeState, kids []*overlayNodeState
 			}
 			childLeftRow := prevEndRow
 			prevEndRow = c.endPoint.Row
-			if c.endByte <= edit.StartByte && !(hasTailShift && c.endByte == edit.StartByte && extendAtEndBoundary) {
+			if c.endByte <= edit.StartByte && !(hasTailShift && extendAtEndBoundary && isPureInsertion && c.endByte == edit.StartByte) {
 				c.recordStep(overlayEditNone)
 				continue
 			}
@@ -1791,12 +1798,11 @@ func (n *Node) Text(source []byte) string {
 	if n == nil {
 		return ""
 	}
-	start := int(n.StartByte())
-	end := int(n.EndByte())
-	if end < start || start > len(source) || end > len(source) {
+	startByte, endByte := n.StartByte(), n.EndByte()
+	if endByte < startByte || uint64(endByte) > uint64(len(source)) {
 		return ""
 	}
-	return string(source[start:end])
+	return string(source[int(startByte):int(endByte)])
 }
 
 // Type returns the node's type name from the language.
@@ -2245,21 +2251,29 @@ func newSyntheticParentNode(sym Symbol, named bool, children []*Node, fieldIDs [
 // Tree is safe for concurrent reads after construction. Edit and Release are
 // not safe for concurrent use.
 type Tree struct {
-	root           *Node
-	owner          *treeOwner
-	language       *Language
-	parseRuntime   *ParseRuntime
-	utf16Map       *utf16SourceMap
-	source         []byte
-	edits          []InputEdit
-	includedRanges []Range
-	extraHandles   uint16
+	root         *Node
+	owner        *treeOwner
+	language     *Language
+	parseRuntime *ParseRuntime
+	utf16Map     *utf16SourceMap
+	// utf16CurrentMap maps the document produced by the latest
+	// EditUTF16 (nil before any such edit, meaning utf16Map applies).
+	// utf16CurrentStale rejects UTF-16 conversion after a raw byte edit.
+	utf16CurrentMap   *utf16SourceMap
+	utf16CurrentStale bool
+	source            []byte
+	edits             []InputEdit
+	includedRanges    []Range
+	// extraHandles counts logical handles from unchanged incremental
+	// results sharing this tree; accessed atomically (see
+	// retainUnchangedIncrementalResult). Saturation is 65535.
+	extraHandles   uint32
 	sourceEncoding InputEncoding
 	released       bool
 }
 
 const maxRetainedTreeEditCap = 8
-const maxTreeExtraHandles = ^uint16(0)
+const maxTreeExtraHandles = 65535
 
 func markPublishedRootError(root *Node) {
 	if root == nil || !root.IsError() {
@@ -2303,11 +2317,19 @@ func (t *Tree) Release() {
 	if t == nil || t.released {
 		return
 	}
-	if t.extraHandles != 0 {
-		if t.extraHandles != maxTreeExtraHandles {
-			t.extraHandles--
+	// Drop one logical handle at a time without racing concurrent
+	// retains; a saturated count is never decremented.
+	for {
+		handles := atomic.LoadUint32(&t.extraHandles)
+		if handles == 0 {
+			break
 		}
-		return
+		if handles >= maxTreeExtraHandles {
+			return
+		}
+		if atomic.CompareAndSwapUint32(&t.extraHandles, handles, handles-1) {
+			return
+		}
 	}
 	t.released = true
 	edits := reusableTreeEditScratch(t.edits)
@@ -2319,6 +2341,8 @@ func (t *Tree) Release() {
 	t.source = nil
 	t.sourceEncoding = InputEncodingUTF8
 	t.utf16Map = nil
+	t.utf16CurrentMap = nil
+	t.utf16CurrentStale = false
 	t.language = nil
 	t.edits = edits
 	if rt := t.parseRuntime; rt != nil {
@@ -2329,8 +2353,20 @@ func (t *Tree) Release() {
 }
 
 func (t *Tree) retainUnchangedIncrementalResult() *Tree {
-	if t != nil && !t.released && t.extraHandles != maxTreeExtraHandles {
-		t.extraHandles++
+	if t == nil {
+		return t
+	}
+	// Concurrent unchanged results retain the same tree; CAS so no
+	// increment is lost, stopping at saturation. Release is not called
+	// concurrently with retain (see the Tree contract).
+	for !t.released {
+		handles := atomic.LoadUint32(&t.extraHandles)
+		if handles >= maxTreeExtraHandles {
+			break
+		}
+		if atomic.CompareAndSwapUint32(&t.extraHandles, handles, handles+1) {
+			break
+		}
 	}
 	return t
 }
@@ -2649,12 +2685,10 @@ func (t *Tree) UTF16SourceForNode(n *Node) ([]uint16, bool) {
 		return nil, false
 	}
 	source := t.SourceUTF16()
-	start := int(rng.StartCodeUnit)
-	end := int(rng.EndCodeUnit)
-	if start > len(source) || end > len(source) {
+	if uint64(rng.EndCodeUnit) > uint64(len(source)) {
 		return nil, false
 	}
-	return source[start:end], true
+	return source[int(rng.StartCodeUnit):int(rng.EndCodeUnit)], true
 }
 
 // Language returns the language used to parse this tree.
@@ -2731,32 +2765,37 @@ func (t *Tree) Copy() *Tree {
 	if t == nil {
 		return nil
 	}
+	var out *Tree
 	if t.owner != nil && t.owner.synthetic == nil {
-		return t.owner.copyForTree(t)
-	}
-	if t.root != nil && t.root.owner != nil && t.root.owner.synthetic == nil {
+		out = t.owner.copyForTree(t)
+	} else if t.root != nil && t.root.owner != nil && t.root.owner.synthetic == nil {
 		// Borrowed wrapper created via NewTree(parsedNode, source, lang).
 		// Copy from the root's core owner so the copy is independent and owns its cell.
-		return t.root.owner.copyForBorrowedTree(t)
+		out = t.root.owner.copyForBorrowedTree(t)
+	} else {
+		out = &Tree{
+			source:         t.source,
+			sourceEncoding: t.sourceEncoding,
+			utf16Map:       t.utf16Map,
+			language:       t.language,
+			parseRuntime:   acquireParseRuntime(),
+		}
+		*out.parseRuntime = *t.rawParseRuntime()
+		out.setIncludedRanges(t.includedRanges)
+		if len(t.edits) > 0 {
+			out.edits = make([]InputEdit, len(t.edits))
+			copy(out.edits, t.edits)
+		}
+		if t.root != nil {
+			out.root = cloneSyntheticSubtree(t.root, nil)
+		}
 	}
-
-	out := &Tree{
-		source:         t.source,
-		sourceEncoding: t.sourceEncoding,
-		utf16Map:       t.utf16Map,
-		language:       t.language,
-		parseRuntime:   acquireParseRuntime(),
+	if out != nil {
+		// Propagate pending UTF-16 edit coordinates through every copy
+		// route (core, borrowed and synthetic) at this common exit.
+		out.utf16CurrentMap = t.utf16CurrentMap
+		out.utf16CurrentStale = t.utf16CurrentStale
 	}
-	*out.parseRuntime = *t.rawParseRuntime()
-	out.setIncludedRanges(t.includedRanges)
-	if len(t.edits) > 0 {
-		out.edits = make([]InputEdit, len(t.edits))
-		copy(out.edits, t.edits)
-	}
-	if t.root == nil {
-		return out
-	}
-	out.root = cloneSyntheticSubtree(t.root, nil)
 	return out
 }
 
@@ -2891,10 +2930,23 @@ type InputEdit struct {
 	NewEndPoint Point
 }
 
+// utf16EditSourceMap returns the map for the current (post-edit)
+// document: the map published by the latest EditUTF16, or the
+// original-source map before any such edit.
+func (t *Tree) utf16EditSourceMap() *utf16SourceMap {
+	if t == nil {
+		return nil
+	}
+	if t.utf16CurrentMap != nil {
+		return t.utf16CurrentMap
+	}
+	return t.utf16Map
+}
+
 // InputEditForUTF16 converts a UTF-16 code-unit edit into the parser's internal
 // UTF-8 byte-coordinate edit.
 func (t *Tree) InputEditForUTF16(edit UTF16Edit, newSource []uint16) (InputEdit, bool) {
-	if t == nil || t.utf16Map == nil {
+	if t == nil || t.utf16Map == nil || t.utf16CurrentStale {
 		return InputEdit{}, false
 	}
 	if edit.OldEndCodeUnit < edit.StartCodeUnit || edit.NewEndCodeUnit < edit.StartCodeUnit {
@@ -2903,28 +2955,35 @@ func (t *Tree) InputEditForUTF16(edit UTF16Edit, newSource []uint16) (InputEdit,
 	if !utf16Boundary(newSource, edit.StartCodeUnit) || !utf16Boundary(newSource, edit.NewEndCodeUnit) {
 		return InputEdit{}, false
 	}
-	startByte, ok := t.utf16Map.utf16UnitToByte(edit.StartCodeUnit)
+	sourceMap := t.utf16EditSourceMap()
+	startByte, ok := sourceMap.utf16UnitToByte(edit.StartCodeUnit)
 	if !ok {
 		return InputEdit{}, false
 	}
-	oldEndByte, ok := t.utf16Map.utf16UnitToByte(edit.OldEndCodeUnit)
+	oldEndByte, ok := sourceMap.utf16UnitToByte(edit.OldEndCodeUnit)
 	if !ok {
 		return InputEdit{}, false
 	}
-	replacementByteLen, replacementPoint := measureUTF16AsUTF8(newSource[edit.StartCodeUnit:edit.NewEndCodeUnit])
-	if replacementByteLen > ^uint32(0)-startByte {
+	replacementByteLen, replacementPoint, ok := measureUTF16AsUTF8(newSource[edit.StartCodeUnit:edit.NewEndCodeUnit])
+	if !ok {
+		return InputEdit{}, false
+	}
+	if uint64(startByte)+uint64(replacementByteLen) > math.MaxUint32 {
 		return InputEdit{}, false
 	}
 	newEndByte := startByte + replacementByteLen
-	startPoint, ok := t.utf16Map.pointForUTF8Byte(startByte)
+	startPoint, ok := sourceMap.pointForUTF8Byte(startByte)
 	if !ok {
 		return InputEdit{}, false
 	}
-	oldEndPoint, ok := t.utf16Map.pointForUTF8Byte(oldEndByte)
+	oldEndPoint, ok := sourceMap.pointForUTF8Byte(oldEndByte)
 	if !ok {
 		return InputEdit{}, false
 	}
-	newEndPoint := addPointDelta(startPoint, replacementPoint)
+	newEndPoint, ok := addPointDeltaChecked(startPoint, replacementPoint)
+	if !ok {
+		return InputEdit{}, false
+	}
 	return InputEdit{
 		StartByte:   startByte,
 		OldEndByte:  oldEndByte,
@@ -2941,7 +3000,16 @@ func (t *Tree) EditUTF16(edit UTF16Edit, newSource []uint16) bool {
 	if !ok {
 		return false
 	}
+	_, nextMap, err := encodeUTF16ToUTF8WithMapChecked(newSource)
+	if err != nil {
+		return false
+	}
 	t.Edit(inputEdit)
+	// Edit marks the UTF-16 map stale; publish the map for newSource
+	// only after the edit is recorded, so a failed conversion above
+	// leaves every tree field and edit record unchanged.
+	t.utf16CurrentMap = nextMap
+	t.utf16CurrentStale = false
 	return true
 }
 
@@ -3037,6 +3105,14 @@ func inputEditIsSingleByteReplacement(edit InputEdit) bool {
 func (t *Tree) Edit(edit InputEdit) {
 	if t == nil {
 		return
+	}
+	if t.utf16Map != nil {
+		// A raw byte edit is not reflected in the UTF-16 coordinate
+		// map; reject later UTF-16 conversions until EditUTF16 (which
+		// publishes a fresh map after calling Edit) or a new parse
+		// supplies current coordinates.
+		t.utf16CurrentStale = true
+		t.utf16CurrentMap = nil
 	}
 	if o := t.owner; o != nil && o.synthetic == nil {
 		if o.isLiveCore() {
@@ -3425,23 +3501,42 @@ func DiffChangedRanges(oldTree, newTree *Tree) []Range {
 }
 
 func diffNodes(oldNode, newNode *Node, ranges *[]Range) {
-	if nodesStructurallyEqual(oldNode, newNode) {
-		return
-	}
-	if oldNode.Symbol() != newNode.Symbol() {
-		addChangedRange(oldNode, newNode, ranges)
-		return
-	}
-	if oldNode.ChildCount() != newNode.ChildCount() {
-		diffChildLists(oldNode, newNode, ranges)
-		return
-	}
-	if oldNode.ChildCount() == 0 {
-		addChangedRange(oldNode, newNode, ranges)
-		return
-	}
-	for i := 0; i < oldNode.ChildCount(); i++ {
-		diffNodes(oldNode.Child(i), newNode.Child(i), ranges)
+	// Walk pairs iteratively in a single pass. Independent clean trees
+	// share no history, so a shallow match (or two clear HasChanges
+	// flags) never proves a subtree unchanged: nonleaves always descend
+	// to their children, and only identical pointers short-circuit.
+	// Cf. C/get_changed_ranges.c:471-484, which descends by history.
+	type nodePair struct{ oldNode, newNode *Node }
+	stack := []nodePair{{oldNode, newNode}}
+	for len(stack) > 0 {
+		pair := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		oldNode, newNode := pair.oldNode, pair.newNode
+		if oldNode == newNode {
+			continue
+		}
+		if oldNode == nil || newNode == nil {
+			addChangedRange(oldNode, newNode, ranges)
+			continue
+		}
+		if oldNode.Symbol() != newNode.Symbol() {
+			addChangedRange(oldNode, newNode, ranges)
+			continue
+		}
+		if oldNode.ChildCount() != newNode.ChildCount() {
+			diffChildLists(oldNode, newNode, ranges)
+			continue
+		}
+		if oldNode.ChildCount() == 0 {
+			if oldNode.StartByte() != newNode.StartByte() || oldNode.EndByte() != newNode.EndByte() ||
+				oldNode.HasChanges() || newNode.HasChanges() {
+				addChangedRange(oldNode, newNode, ranges)
+			}
+			continue
+		}
+		for i := oldNode.ChildCount() - 1; i >= 0; i-- {
+			stack = append(stack, nodePair{oldNode.Child(i), newNode.Child(i)})
+		}
 	}
 }
 
@@ -3485,17 +3580,43 @@ func diffChildLists(oldNode, newNode *Node, ranges *[]Range) {
 	}
 }
 
+func nodesShallowlyEqual(a, b *Node) bool {
+	return a.Symbol() == b.Symbol() &&
+		a.StartByte() == b.StartByte() && a.EndByte() == b.EndByte() &&
+		a.ChildCount() == b.ChildCount()
+}
+
+// nodesStructurallyEqual reports genuine subtree equality for use in
+// diffChildLists trimming: identical pointers match immediately,
+// matching leaves must also be clean on both sides, and matching
+// nonleaves must have structurally equal children. Two clear
+// HasChanges flags on nonleaves alone never prove equality.
 func nodesStructurallyEqual(a, b *Node) bool {
-	if a.Symbol() != b.Symbol() {
-		return false
+	type nodePair struct{ a, b *Node }
+	stack := []nodePair{{a, b}}
+	for len(stack) > 0 {
+		pair := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if pair.a == pair.b {
+			continue
+		}
+		if pair.a == nil || pair.b == nil {
+			return false
+		}
+		if !nodesShallowlyEqual(pair.a, pair.b) {
+			return false
+		}
+		if pair.a.ChildCount() == 0 {
+			if pair.a.HasChanges() || pair.b.HasChanges() {
+				return false
+			}
+			continue
+		}
+		for i := pair.a.ChildCount() - 1; i >= 0; i-- {
+			stack = append(stack, nodePair{pair.a.Child(i), pair.b.Child(i)})
+		}
 	}
-	if a.StartByte() != b.StartByte() || a.EndByte() != b.EndByte() {
-		return false
-	}
-	if a.ChildCount() != b.ChildCount() {
-		return false
-	}
-	return !a.HasChanges() && !b.HasChanges()
+	return true
 }
 
 func addChangedRange(oldNode, newNode *Node, ranges *[]Range) {

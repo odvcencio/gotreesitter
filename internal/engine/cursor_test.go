@@ -1340,3 +1340,106 @@ func TestSnapshotAndClonePreserveFieldLookup(t *testing.T) {
 		t.Fatalf("cloneSyntheticSubtree dropped/mis-remapped fieldLookup: got %v", gotCloned)
 	}
 }
+
+// TestOverlayEditAtChildBoundary checks that a non-insertion edit at a
+// child boundary does not resize the preceding child through the overlay
+// route (Node.Edit and borrowed-root Tree.Edit), matching the ordinary
+// core edit route. Pure insertions keep extending the first touched
+// child, per C/subtree.c:707,732-735,817-828.
+func TestOverlayEditAtChildBoundary(t *testing.T) {
+	cases := []struct {
+		name             string
+		edit             InputEdit
+		wantFirstEnd     uint32
+		wantFirstEndCol  uint32
+		wantRootEnd      uint32
+		wantRootEndCol   uint32
+		wantFirstChanged bool
+	}{
+		{
+			name: "replacement",
+			edit: InputEdit{StartByte: 1, OldEndByte: 2, NewEndByte: 3,
+				StartPoint: Point{Column: 1}, OldEndPoint: Point{Column: 2}, NewEndPoint: Point{Column: 3}},
+			wantFirstEnd: 1, wantFirstEndCol: 1, wantRootEnd: 4, wantRootEndCol: 4,
+		},
+		{
+			name: "deletion",
+			edit: InputEdit{StartByte: 1, OldEndByte: 2, NewEndByte: 1,
+				StartPoint: Point{Column: 1}, OldEndPoint: Point{Column: 2}, NewEndPoint: Point{Column: 1}},
+			wantFirstEnd: 1, wantFirstEndCol: 1, wantRootEnd: 2, wantRootEndCol: 2,
+		},
+		{
+			name:             "insertion",
+			edit:             InputEdit{StartByte: 1, OldEndByte: 1, NewEndByte: 2, StartPoint: Point{Column: 1}, OldEndPoint: Point{Column: 1}, NewEndPoint: Point{Column: 2}},
+			wantFirstEnd:     2,
+			wantFirstEndCol:  2,
+			wantRootEnd:      4,
+			wantRootEndCol:   4,
+			wantFirstChanged: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			routes := []struct {
+				name string
+				edit func(tree *Tree, edit InputEdit)
+			}{
+				{"ordinary", func(tree *Tree, edit InputEdit) { tree.Edit(edit) }},
+				{"node", func(tree *Tree, edit InputEdit) { tree.RootNode().Edit(edit) }},
+				{"borrowed", func(tree *Tree, edit InputEdit) {
+					borrowed := NewTree(tree.RootNode(), []byte("1+2"), tree.Language())
+					borrowed.Edit(edit)
+				}},
+			}
+			for _, route := range routes {
+				t.Run(route.name, func(t *testing.T) {
+					tree := arithmeticCoreView(t, "1+2")
+					defer tree.Release()
+					root := tree.RootNode()
+					heldFirst := root.Child(0)
+					if heldFirst == nil {
+						t.Fatal("setup: missing first child")
+					}
+					heldLeaf := heldFirst.Child(0)
+					if heldLeaf == nil {
+						t.Fatal("setup: missing leaf under first child")
+					}
+					route.edit(tree, tc.edit)
+					// For the borrowed route the edited tree is a NewTree
+					// wrapper; root still points at the shared core root,
+					// whose spans now go through the overlay.
+					fetchedFirst := root.Child(0)
+					if fetchedFirst == nil {
+						t.Fatal("missing first child after edit")
+					}
+					fetchedLeaf := fetchedFirst.Child(0)
+					if fetchedLeaf == nil {
+						t.Fatal("missing leaf after edit")
+					}
+					check := func(label string, n *Node) {
+						t.Helper()
+						if n.StartByte() != 0 || n.EndByte() != tc.wantFirstEnd ||
+							n.StartPoint() != (Point{}) || n.EndPoint() != (Point{Column: tc.wantFirstEndCol}) {
+							t.Errorf("%s span = %d-%d %d,%d-%d,%d, want 0-%d col %d",
+								label, n.StartByte(), n.EndByte(), n.StartPoint().Row, n.StartPoint().Column,
+								n.EndPoint().Row, n.EndPoint().Column, tc.wantFirstEnd, tc.wantFirstEndCol)
+						}
+						// Span expansion is the defect under test; only the
+						// pure-insertion case also requires the touched child
+						// to be marked changed on every route.
+						if tc.wantFirstChanged && !n.HasChanges() {
+							t.Errorf("%s HasChanges = %t, want %t", label, n.HasChanges(), tc.wantFirstChanged)
+						}
+					}
+					check("heldFirst", heldFirst)
+					check("fetchedFirst", fetchedFirst)
+					check("heldLeaf", heldLeaf)
+					check("fetchedLeaf", fetchedLeaf)
+					if root.EndByte() != tc.wantRootEnd || root.EndPoint() != (Point{Column: tc.wantRootEndCol}) {
+						t.Errorf("root end = %d %+v, want %d col %d", root.EndByte(), root.EndPoint(), tc.wantRootEnd, tc.wantRootEndCol)
+					}
+				})
+			}
+		})
+	}
+}

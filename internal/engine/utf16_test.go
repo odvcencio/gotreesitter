@@ -227,9 +227,12 @@ func TestIncludedRangesForUTF16ConvertsAndNormalizes(t *testing.T) {
 	if !ok {
 		t.Fatal("IncludedRangesForUTF16 returned !ok")
 	}
+	// Adjacent ranges [6,7) and [7,8) stay separate so the byte-7
+	// boundary remains scanner-visible.
 	want := []Range{
 		{StartByte: 0, EndByte: 1, StartPoint: Point{Row: 0, Column: 0}, EndPoint: Point{Row: 0, Column: 1}},
-		{StartByte: 6, EndByte: 8, StartPoint: Point{Row: 1, Column: 0}, EndPoint: Point{Row: 1, Column: 2}},
+		{StartByte: 6, EndByte: 7, StartPoint: Point{Row: 1, Column: 0}, EndPoint: Point{Row: 1, Column: 1}},
+		{StartByte: 7, EndByte: 8, StartPoint: Point{Row: 1, Column: 1}, EndPoint: Point{Row: 1, Column: 2}},
 	}
 	if len(ranges) != len(want) {
 		t.Fatalf("range len = %d, want %d: got %+v", len(ranges), len(want), ranges)
@@ -830,5 +833,264 @@ func TestParseWithTokenSourceRejectsNilTokenSource(t *testing.T) {
 		return nil, nil
 	}); !errors.Is(err, ErrNoTokenSource) {
 		t.Fatalf("nil factory token source error = %v, want ErrNoTokenSource", err)
+	}
+}
+
+// TestUTF16SuccessiveEditsUseCurrentCoordinates checks that each
+// EditUTF16 is interpreted in the coordinates of the document produced
+// by the previous edit, while SourceUTF16 keeps referring to the
+// original source.
+func TestUTF16SuccessiveEditsUseCurrentCoordinates(t *testing.T) {
+	parse := func(t *testing.T, src string) (*Parser, *Tree) {
+		t.Helper()
+		parser := NewParser(buildArithmeticLanguage())
+		tree, err := parser.ParseUTF16(utf16Units(src))
+		if err != nil || tree == nil {
+			t.Fatalf("ParseUTF16(%q): tree=%v err=%v", src, tree, err)
+		}
+		t.Cleanup(tree.Release)
+		return parser, tree
+	}
+	assertEdits := func(t *testing.T, tree *Tree, want []InputEdit) {
+		t.Helper()
+		got := tree.Edits()
+		if len(got) != len(want) {
+			t.Fatalf("Edits() len = %d, want %d: %+v", len(got), len(want), got)
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Errorf("Edits()[%d] = %+v, want %+v", i, got[i], want[i])
+			}
+		}
+	}
+
+	t.Run("arithmetic successive replacements", func(t *testing.T) {
+		parser, tree := parse(t, "1+2")
+		if !tree.EditUTF16(UTF16Edit{StartCodeUnit: 1, OldEndCodeUnit: 1, NewEndCodeUnit: 2}, utf16Units("11+2")) {
+			t.Fatal("first EditUTF16 (insert 1) returned false")
+		}
+		second := UTF16Edit{StartCodeUnit: 3, OldEndCodeUnit: 4, NewEndCodeUnit: 4}
+		inputEdit, ok := tree.InputEditForUTF16(second, utf16Units("11+3"))
+		if !ok {
+			t.Fatal("second InputEditForUTF16 returned !ok against intermediate coordinates")
+		}
+		wantSecond := InputEdit{StartByte: 3, OldEndByte: 4, NewEndByte: 4,
+			StartPoint: Point{Column: 3}, OldEndPoint: Point{Column: 4}, NewEndPoint: Point{Column: 4}}
+		if inputEdit != wantSecond {
+			t.Fatalf("second InputEditForUTF16 = %+v, want %+v", inputEdit, wantSecond)
+		}
+		if !tree.EditUTF16(second, utf16Units("11+3")) {
+			t.Fatal("second EditUTF16 returned false")
+		}
+		assertEdits(t, tree, []InputEdit{
+			{StartByte: 1, OldEndByte: 1, NewEndByte: 2,
+				StartPoint: Point{Column: 1}, OldEndPoint: Point{Column: 1}, NewEndPoint: Point{Column: 2}},
+			wantSecond,
+		})
+		assertUTF16UnitsEqual(t, tree.SourceUTF16(), utf16Units("1+2"))
+
+		lang := buildArithmeticLanguage()
+		incrTree, err := parser.ParseIncrementalUTF16(utf16Units("11+3"), tree)
+		if err != nil {
+			t.Fatalf("ParseIncrementalUTF16: %v", err)
+		}
+		defer incrTree.Release()
+		freshTree, err := parser.ParseUTF16(utf16Units("11+3"))
+		if err != nil {
+			t.Fatalf("fresh ParseUTF16: %v", err)
+		}
+		defer freshTree.Release()
+		if got, want := incrTree.RootNode().SExpr(lang), freshTree.RootNode().SExpr(lang); got != want {
+			t.Fatalf("incremental SExpr = %q, want fresh %q", got, want)
+		}
+		if got := incrTree.RootNode().Text(incrTree.Source()); got != "11+3" {
+			t.Fatalf("incremental root text = %q, want %q", got, "11+3")
+		}
+	})
+
+	t.Run("multibyte first character", func(t *testing.T) {
+		_, tree := parse(t, "éab")
+		if !tree.EditUTF16(UTF16Edit{StartCodeUnit: 0, OldEndCodeUnit: 1, NewEndCodeUnit: 1}, utf16Units("xab")) {
+			t.Fatal("first EditUTF16 (é -> x) returned false")
+		}
+		second := UTF16Edit{StartCodeUnit: 1, OldEndCodeUnit: 2, NewEndCodeUnit: 2}
+		inputEdit, ok := tree.InputEditForUTF16(second, utf16Units("xab"))
+		if !ok {
+			t.Fatal("second InputEditForUTF16 returned !ok")
+		}
+		if inputEdit.StartByte != 1 || inputEdit.OldEndByte != 2 || inputEdit.NewEndByte != 2 {
+			t.Fatalf("second edit byte span = %d-%d->%d, want 1-2->2 (byte start must be 1)", inputEdit.StartByte, inputEdit.OldEndByte, inputEdit.NewEndByte)
+		}
+		if !tree.EditUTF16(second, utf16Units("xab")) {
+			t.Fatal("second EditUTF16 returned false")
+		}
+		assertEdits(t, tree, []InputEdit{
+			{StartByte: 0, OldEndByte: 2, NewEndByte: 1,
+				StartPoint: Point{}, OldEndPoint: Point{Column: 2}, NewEndPoint: Point{Column: 1}},
+			{StartByte: 1, OldEndByte: 2, NewEndByte: 2,
+				StartPoint: Point{Column: 1}, OldEndPoint: Point{Column: 2}, NewEndPoint: Point{Column: 2}},
+		})
+		assertUTF16UnitsEqual(t, tree.SourceUTF16(), utf16Units("éab"))
+	})
+
+	t.Run("surrogate pair insertion then edit after it", func(t *testing.T) {
+		_, tree := parse(t, "ab")
+		if !tree.EditUTF16(UTF16Edit{StartCodeUnit: 1, OldEndCodeUnit: 1, NewEndCodeUnit: 3}, utf16Units("a😀b")) {
+			t.Fatal("insert surrogate pair returned false")
+		}
+		if !tree.EditUTF16(UTF16Edit{StartCodeUnit: 3, OldEndCodeUnit: 4, NewEndCodeUnit: 4}, utf16Units("a😀c")) {
+			t.Fatal("edit after surrogate pair returned false")
+		}
+		assertEdits(t, tree, []InputEdit{
+			{StartByte: 1, OldEndByte: 1, NewEndByte: 5,
+				StartPoint: Point{Column: 1}, OldEndPoint: Point{Column: 1}, NewEndPoint: Point{Column: 5}},
+			{StartByte: 5, OldEndByte: 6, NewEndByte: 6,
+				StartPoint: Point{Column: 5}, OldEndPoint: Point{Column: 6}, NewEndPoint: Point{Column: 6}},
+		})
+		assertUTF16UnitsEqual(t, tree.SourceUTF16(), utf16Units("ab"))
+	})
+
+	t.Run("newline insertion and removal", func(t *testing.T) {
+		_, tree := parse(t, "1+2")
+		if !tree.EditUTF16(UTF16Edit{StartCodeUnit: 1, OldEndCodeUnit: 1, NewEndCodeUnit: 2}, utf16Units("1\n+2")) {
+			t.Fatal("insert newline returned false")
+		}
+		if !tree.EditUTF16(UTF16Edit{StartCodeUnit: 1, OldEndCodeUnit: 2, NewEndCodeUnit: 1}, utf16Units("1+2")) {
+			t.Fatal("remove newline returned false")
+		}
+		assertEdits(t, tree, []InputEdit{
+			{StartByte: 1, OldEndByte: 1, NewEndByte: 2,
+				StartPoint: Point{Column: 1}, OldEndPoint: Point{Column: 1}, NewEndPoint: Point{Row: 1}},
+			{StartByte: 1, OldEndByte: 2, NewEndByte: 1,
+				StartPoint: Point{Column: 1}, OldEndPoint: Point{Row: 1}, NewEndPoint: Point{Column: 1}},
+		})
+	})
+
+	t.Run("independent edits after Copy", func(t *testing.T) {
+		_, tree := parse(t, "1+2")
+		if !tree.EditUTF16(UTF16Edit{StartCodeUnit: 1, OldEndCodeUnit: 1, NewEndCodeUnit: 2}, utf16Units("11+2")) {
+			t.Fatal("first EditUTF16 returned false")
+		}
+		cp := tree.Copy()
+		if cp == nil {
+			t.Fatal("Copy returned nil")
+		}
+		defer cp.Release()
+		second := UTF16Edit{StartCodeUnit: 3, OldEndCodeUnit: 4, NewEndCodeUnit: 4}
+		if !tree.EditUTF16(second, utf16Units("11+3")) {
+			t.Fatal("original second EditUTF16 returned false")
+		}
+		if !cp.EditUTF16(second, utf16Units("11+4")) {
+			t.Fatal("copy second EditUTF16 returned false")
+		}
+		if len(tree.Edits()) != 2 || len(cp.Edits()) != 2 {
+			t.Fatalf("Edits lens tree=%d copy=%d, want 2 and 2", len(tree.Edits()), len(cp.Edits()))
+		}
+		if tree.Edits()[1].StartByte != 3 || cp.Edits()[1].StartByte != 3 {
+			t.Fatalf("second edit starts tree=%d copy=%d, want 3 and 3", tree.Edits()[1].StartByte, cp.Edits()[1].StartByte)
+		}
+		assertUTF16UnitsEqual(t, tree.SourceUTF16(), utf16Units("1+2"))
+		assertUTF16UnitsEqual(t, cp.SourceUTF16(), utf16Units("1+2"))
+	})
+
+	t.Run("rejected split-surrogate edit leaves tree unchanged", func(t *testing.T) {
+		_, tree := parse(t, "ab")
+		if !tree.EditUTF16(UTF16Edit{StartCodeUnit: 1, OldEndCodeUnit: 1, NewEndCodeUnit: 3}, utf16Units("a😀b")) {
+			t.Fatal("insert surrogate pair returned false")
+		}
+		before := append([]InputEdit(nil), tree.Edits()...)
+		if tree.EditUTF16(UTF16Edit{StartCodeUnit: 2, OldEndCodeUnit: 3, NewEndCodeUnit: 3}, utf16Units("a😀b")) {
+			t.Fatal("split-surrogate EditUTF16 returned true")
+		}
+		if got := tree.Edits(); len(got) != len(before) {
+			t.Fatalf("rejected edit changed Edits() len to %d, want %d", len(got), len(before))
+		} else {
+			for i := range before {
+				if got[i] != before[i] {
+					t.Errorf("rejected edit changed Edits()[%d] to %+v, want %+v", i, got[i], before[i])
+				}
+			}
+		}
+		// The current-coordinate map must be unchanged by the rejection.
+		if !tree.EditUTF16(UTF16Edit{StartCodeUnit: 3, OldEndCodeUnit: 4, NewEndCodeUnit: 4}, utf16Units("a😀c")) {
+			t.Fatal("valid edit after rejection returned false")
+		}
+		if got := tree.Edits()[1].StartByte; got != 5 {
+			t.Fatalf("edit after rejection StartByte = %d, want 5", got)
+		}
+	})
+
+	t.Run("raw byte edit rejects later UTF-16 conversion", func(t *testing.T) {
+		_, tree := parse(t, "1+2")
+		tree.Edit(InputEdit{StartByte: 1, OldEndByte: 1, NewEndByte: 2,
+			StartPoint: Point{Column: 1}, OldEndPoint: Point{Column: 1}, NewEndPoint: Point{Column: 2}})
+		// Unit 2-3 exists in the original map too, so only the stale
+		// marking (not a range failure) can reject this conversion.
+		if _, ok := tree.InputEditForUTF16(UTF16Edit{StartCodeUnit: 2, OldEndCodeUnit: 3, NewEndCodeUnit: 3}, utf16Units("11-2")); ok {
+			t.Fatal("InputEditForUTF16 after a raw byte edit returned ok")
+		}
+		if tree.EditUTF16(UTF16Edit{StartCodeUnit: 2, OldEndCodeUnit: 3, NewEndCodeUnit: 3}, utf16Units("11-2")) {
+			t.Fatal("EditUTF16 after a raw byte edit returned true")
+		}
+		if len(tree.Edits()) != 1 {
+			t.Fatalf("Edits() len = %d, want 1 raw edit only", len(tree.Edits()))
+		}
+	})
+}
+
+// TestUTF16IncludedRangesPreserveAdjacency checks that contiguous
+// UTF-16 ranges stay separate after conversion (byte 4 remains a
+// scanner-visible boundary), like the direct byte-range route.
+func TestUTF16IncludedRangesPreserveAdjacency(t *testing.T) {
+	// "é123456": 7 UTF-16 units, 8 UTF-8 bytes (é is 2 bytes).
+	source := utf16Units("é123456")
+	ranges := []UTF16Range{
+		{StartCodeUnit: 3, EndCodeUnit: 7},
+		{StartCodeUnit: 0, EndCodeUnit: 3},
+	}
+	want := []Range{
+		{StartByte: 0, EndByte: 4, StartPoint: Point{Row: 0, Column: 0}, EndPoint: Point{Row: 0, Column: 4}},
+		{StartByte: 4, EndByte: 8, StartPoint: Point{Row: 0, Column: 4}, EndPoint: Point{Row: 0, Column: 8}},
+	}
+	assertRanges := func(label string, got []Range, ok bool) {
+		t.Helper()
+		if !ok {
+			t.Fatalf("%s: conversion returned !ok", label)
+		}
+		if len(got) != len(want) {
+			t.Fatalf("%s: len = %d, want %d adjacent ranges: %+v", label, len(got), len(want), got)
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Errorf("%s range[%d] = %+v, want %+v", label, i, got[i], want[i])
+			}
+		}
+	}
+
+	converted, ok := IncludedRangesForUTF16(source, ranges)
+	assertRanges("units", converted, ok)
+
+	for _, order := range []UTF16ByteOrder{UTF16LittleEndian, UTF16BigEndian} {
+		converted, err := IncludedRangesForUTF16Bytes(utf16BytesForTest(t, "é123456", order), order, ranges)
+		if err != nil {
+			t.Fatalf("bytes order %v: %v", order, err)
+		}
+		assertRanges("bytes", converted, true)
+	}
+
+	// A strict overlap still merges, and an empty range is dropped.
+	overlap, ok := IncludedRangesForUTF16(source, []UTF16Range{
+		{StartCodeUnit: 0, EndCodeUnit: 3},
+		{StartCodeUnit: 3, EndCodeUnit: 3},
+		{StartCodeUnit: 2, EndCodeUnit: 5},
+	})
+	if !ok {
+		t.Fatal("overlapping conversion returned !ok")
+	}
+	wantOverlap := []Range{
+		{StartByte: 0, EndByte: 6, StartPoint: Point{Row: 0, Column: 0}, EndPoint: Point{Row: 0, Column: 6}},
+	}
+	if len(overlap) != len(wantOverlap) || overlap[0] != wantOverlap[0] {
+		t.Fatalf("overlapping conversion = %+v, want %+v", overlap, wantOverlap)
 	}
 }
