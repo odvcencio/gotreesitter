@@ -29,7 +29,9 @@ func TestMakeFunctionVariables(t *testing.T) {
 	lang := grammars.MakeLanguage()
 	for _, tc := range cases {
 		t.Run(tc.Name, func(t *testing.T) {
-			tree, err := gotreesitter.NewParser(lang).Parse([]byte(tc.Source))
+			parser := gotreesitter.NewParser(lang)
+			parser.SetTimeoutMicros(2_000_000)
+			tree, err := parser.ParseStrict([]byte(tc.Source))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -52,6 +54,28 @@ func TestMakeFunctionVariables(t *testing.T) {
 				if got := strings.Count(sexpr, "("+kind+" ") + strings.Count(sexpr, "("+kind+")"); got != want {
 					t.Errorf("%s count = %d, want %d: %s", kind, got, want, sexpr)
 				}
+			}
+		})
+	}
+}
+
+func TestMakeShellEscapeBoundaries(t *testing.T) {
+	lang := grammars.MakeLanguage()
+	for _, tc := range []struct{ name, source, want string }{
+		{"empty", "", "(makefile)"},
+		{"no_final_newline", "fmt:\n\t@echo $$(date | head -1)", "(shell_text (escape))"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parser := gotreesitter.NewParser(lang)
+			parser.SetTimeoutMicros(2_000_000)
+			tree, err := parser.ParseStrict([]byte(tc.source))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tree.Release()
+			root := tree.RootNode()
+			if !strings.Contains(root.SExpr(lang), tc.want) || root.EndByte() != uint32(len(tc.source)) {
+				t.Fatalf("unexpected tree: %s", root.SExpr(lang))
 			}
 		})
 	}
@@ -155,7 +179,7 @@ func TestMakeFunctionVariableEditsMatchFresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { tree.Release() }()
-	for _, expression := range []string{"$(dir)", "$(dir src/a.go)", "${file}", "$(foreach file,a b,$(file))", "$(file", "$(file)"} {
+	for _, expression := range []string{"$(dir)", "$(dir src/a.go)", "${file}", "$(foreach file,a b,$(file))", "$(if $(V),yes,)", "$(file", "$(file)"} {
 		after := []byte("X := " + expression + "\nfmt:\n\t@echo ok\n")
 		tree.Edit(spliceTestEdit(before, after))
 		incremental, err := parser.ParseIncremental(after, tree)

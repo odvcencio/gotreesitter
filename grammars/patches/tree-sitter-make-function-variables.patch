@@ -53,3 +53,21 @@ diff --git a/grammar.js b/grammar.js
          // TODO are those legal? $) $$$
          alias(token.immediate(/./), $.word), // match any single digit
          // alias(token.immediate('\\\n'), $.word)
+@@ -461,6 +475,8 @@
+         ',',
+         field('argument', $.text),
+       )),
++      // An explicit empty final argument, as in $(if $(V),yes,).
++      optional(','),
+     ),
+
+     // 8.13
+@@ -547,6 +563,8 @@
+     ),
+
+     _line_text: $ => makeText($, {
++      // Prefer a literal dollar over a Make variable in recipes and != assignments.
++      extraFenced: [alias(token(prec(1, '$$')), $.escape)],
+       disallow: ['\\$', '\\n', '\\r', '\\'],
+       allowSplit: true,
+     }),
