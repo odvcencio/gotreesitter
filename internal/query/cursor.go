@@ -952,6 +952,21 @@ func (c *GenericCursor[N, TC]) prepareToCapture(state *queryState, stateIndexToP
 
 // captureNode is C ts_query_cursor__capture (C/query.c:3895-3920).
 func (c *GenericCursor[N, TC]) captureNode(stateIdx int, step *queryStep, node N) {
+	c.captureNodeWithMaxCaptures(stateIdx, step, node, math.MaxUint32)
+}
+
+// captureListWouldOverflow reports whether appending one step's captures
+// (at most maxStepCaptureCount) to a list of length entries could exceed
+// maxCaptures.
+func captureListWouldOverflow(length, maxCaptures uint64) bool {
+	return length+uint64(maxStepCaptureCount) > maxCaptures
+}
+
+// captureNodeWithMaxCaptures is captureNode with an explicit capture-list
+// length bound. Production passes math.MaxUint32 (via captureNode); tests
+// pass a small bound so the overflow path runs without a multi-billion-entry
+// list.
+func (c *GenericCursor[N, TC]) captureNodeWithMaxCaptures(stateIdx int, step *queryStep, node N, maxCaptures uint64) {
 	state := &c.states[stateIdx]
 	if state.dead {
 		return
@@ -962,8 +977,10 @@ func (c *GenericCursor[N, TC]) captureNode(stateIdx int, step *queryStep, node N
 		return
 	}
 	list := c.pool.lists[listID]
-	if uint64(len(list)) > uint64(math.MaxUint32)-uint64(maxStepCaptureCount) {
+	if captureListWouldOverflow(uint64(len(list)), maxCaptures) {
 		c.didExceedMatchLimit = true
+		c.pool.release(listID)
+		state.captureListID = captureListNone
 		c.states[stateIdx].dead = true
 		return
 	}

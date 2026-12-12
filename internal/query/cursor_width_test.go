@@ -1,6 +1,7 @@
 package query
 
 import (
+	"math"
 	"testing"
 	"time"
 )
@@ -243,6 +244,104 @@ func TestCaptureConsumptionDoesNotWrap(t *testing.T) {
 		}
 		if cur.pool.active[id] || countFreeID(cur, id) != 1 {
 			t.Fatalf("range-excluded unfinished: pool list %d not released exactly once", id)
+		}
+	}
+}
+
+// TestCaptureNodeOverflowReleasesPoolSlot covers FINDING-001: when the
+// capture-length guard rejects a capture, the state's pool slot must be
+// released (and ownership cleared) before the state is marked dead, so
+// the slot can be reused instead of leaking until the pool resets. The
+// production bound (math.MaxUint32) is exercised through
+// captureListWouldOverflow; the slot path uses
+// captureNodeWithMaxCaptures with a small bound so no
+// multi-billion-entry list is needed.
+func TestCaptureNodeOverflowReleasesPoolSlot(t *testing.T) {
+	for _, tc := range []struct {
+		length, maxCaptures uint64
+		want                bool
+	}{
+		{length: uint64(math.MaxUint32) - uint64(maxStepCaptureCount), maxCaptures: math.MaxUint32, want: false},
+		{length: uint64(math.MaxUint32) - uint64(maxStepCaptureCount) + 1, maxCaptures: math.MaxUint32, want: true},
+		{length: 2, maxCaptures: 5, want: false},
+		{length: 3, maxCaptures: 5, want: true},
+		{length: 0, maxCaptures: uint64(maxStepCaptureCount), want: false},
+		{length: 1, maxCaptures: uint64(maxStepCaptureCount), want: true},
+	} {
+		if got := captureListWouldOverflow(tc.length, tc.maxCaptures); got != tc.want {
+			t.Fatalf("captureListWouldOverflow(%d, %d) = %v, want %v", tc.length, tc.maxCaptures, got, tc.want)
+		}
+	}
+
+	step := &queryStep{captureIDs: [maxStepCaptureCount]uint16{7, NoStep, NoStep}}
+
+	makeCursor := func(n int) (*GenericCursor[*synthNode, *synthCursor], uint32, *synthNode) {
+		lang := minimalTestLanguage()
+		node := &synthNode{id: 1, sym: 1, named: true, startByte: 0, endByte: 1}
+		root := &synthNode{id: 0, sym: 6, named: true, startByte: 0, endByte: 1, children: []*synthNode{node}}
+		cur := NewGenericCursor[*synthNode, *synthCursor]()
+		cur.treeCursor = newSynthCursor(lang, root)
+		var alloc uint64
+		id := cur.pool.acquire(&alloc)
+		caps := make([]GenericCapture[*synthNode], n)
+		for i := range caps {
+			caps[i] = GenericCapture[*synthNode]{Node: node, Index: 0}
+		}
+		cur.pool.lists[id] = caps
+		cur.states = []queryState{{id: 0, captureListID: id}}
+		return cur, id, node
+	}
+
+	// At the bound: the capture is accepted and the list is retained.
+	{
+		cur, id, node := makeCursor(2)
+		cur.captureNodeWithMaxCaptures(0, step, node, 5)
+		if cur.states[0].dead || cur.didExceedMatchLimit {
+			t.Fatalf("at-bound: dead=%v didExceedMatchLimit=%v, want false/false", cur.states[0].dead, cur.didExceedMatchLimit)
+		}
+		if cur.states[0].captureListID != id || !cur.pool.active[id] {
+			t.Fatalf("at-bound: captureListID=%d active=%v, want %d/true", cur.states[0].captureListID, cur.pool.active[id], id)
+		}
+		if got := cur.pool.lists[id]; len(got) != 3 || got[2].Node != node || got[2].Index != 7 {
+			t.Fatalf("at-bound: list=%v, want 3 captures ending with index 7 on node %p", got, node)
+		}
+	}
+
+	// Over the bound: rejected, the slot is released, then reused.
+	{
+		cur, id, node := makeCursor(3)
+		cur.captureNodeWithMaxCaptures(0, step, node, 5)
+		if !cur.didExceedMatchLimit {
+			t.Fatal("overflow: didExceedMatchLimit = false, want true")
+		}
+		if !cur.states[0].dead {
+			t.Fatal("overflow: state not marked dead")
+		}
+		if cur.states[0].captureListID != captureListNone {
+			t.Fatalf("overflow: captureListID = %d, want captureListNone (%d); pool slot %d leaked", cur.states[0].captureListID, captureListNone, id)
+		}
+		if cur.pool.active[id] || countFreeID(cur, id) != 1 {
+			t.Fatalf("overflow: pool slot %d not released exactly once (active=%v free=%v)", id, cur.pool.active[id], cur.pool.freeIDStack)
+		}
+		if got := len(cur.pool.lists[id]); got != 3 {
+			t.Fatalf("overflow: rejected capture appended anyway, len=%d, want 3", got)
+		}
+
+		// Subsequent slot reuse: a fresh state acquires the released slot.
+		cur.states = append(cur.states, queryState{id: 1, captureListID: captureListNone})
+		cur.didExceedMatchLimit = false
+		cur.captureNodeWithMaxCaptures(1, step, node, math.MaxUint32)
+		if cur.states[1].dead || cur.states[1].captureListID != id {
+			t.Fatalf("reuse: new state dead=%v captureListID=%d, want false/%d", cur.states[1].dead, cur.states[1].captureListID, id)
+		}
+		if !cur.pool.active[id] || countFreeID(cur, id) != 0 {
+			t.Fatalf("reuse: pool slot %d active=%v free=%v, want active with empty free stack for it", id, cur.pool.active[id], cur.pool.freeIDStack)
+		}
+		if got := cur.pool.lists[id]; len(got) != 1 || got[0].Node != node || got[0].Index != 7 {
+			t.Fatalf("reuse: list=%v, want single capture index 7 on node %p", got, node)
+		}
+		if cur.states[0].captureListID != captureListNone {
+			t.Fatalf("reuse: overflowed state captureListID = %d, want captureListNone (%d)", cur.states[0].captureListID, captureListNone)
 		}
 	}
 }
