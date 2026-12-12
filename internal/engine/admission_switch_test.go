@@ -345,16 +345,22 @@ func TestCcoreRouteBudgetsMatchThePresentEngineInFreshProcesses(t *testing.T) {
 	if _, err := ccoreBudgetReferenceTree(ref); err != nil {
 		t.Fatalf("reference transcript: %v (reasons=%v trees=%v core=%q mask=%q)", err, ref.reasons, ref.trees, ref.coreLine, ref.servedMask)
 	}
-	// Test both tight budgets (that must trigger memory_budget stops in a fresh
-	// process) and normal budgets (3, 4, 8 MiB) on the unified core route.
+	// Tight budgets (that must trigger memory_budget stops in a fresh process)
+	// and one normal budget on the unified core route. The 3000-object JSON
+	// source's footprint is above 5 MiB and at most 6 MiB: at 5 MiB the child
+	// still stops 6/6 requests on memory_budget, at 6 MiB it accepts 6/6.
+	// So 64 KiB, 3 MiB and 4 MiB are tight rows and only 8 MiB is normal.
+	// Core counters and the served mask say the core handled each request,
+	// including returning a stopped tree; reasons/trees say the outcome, so
+	// served=6 does not imply accepted.
 	for _, tc := range []struct {
 		label        string
 		kib          int
 		wantMemStops bool
 	}{
 		{"64KiB", 64, true},
-		{"3MiB", 3 * 1024, false},
-		{"4MiB", 4 * 1024, false},
+		{"3MiB", 3 * 1024, true},
+		{"4MiB", 4 * 1024, true},
 		{"8MiB", 8 * 1024, false},
 	} {
 		got := transcript(run("certified", tc.kib))
