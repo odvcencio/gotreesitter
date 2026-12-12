@@ -197,6 +197,11 @@ type Query struct {
 	// repeatLoop is set when a construction walk met a repeat step's own
 	// loop-back, on which pinned C does not return.
 	repeatLoop bool
+	// zeroStepEndOffset/zeroStepEndSet record the start of the most
+	// recent parsePattern invocation that emitted no step and reached
+	// the suffix check; compile-time scratch for error offsets.
+	zeroStepEndOffset uint32
+	zeroStepEndSet    bool
 	// structureOnly and isSupertypeName serve FindSourceRepeatLoop.
 	structureOnly   bool
 	isSupertypeName func(name string) bool
@@ -1131,7 +1136,6 @@ func (q *Query) parsePattern(
 			// Child patterns (C/query.c:2700-2810)
 			childIsImmediate := false
 			var lastChildStepIndex uint16
-			hasLastChild := false
 			var negatedFieldIDs [maxNegatedFieldCount]uint16
 			negatedFieldCount := 0
 			var childCQ captureQuantifiers
@@ -1169,14 +1173,13 @@ func (q *Query) parsePattern(
 
 				stepIndex := len(q.steps)
 				e := q.parsePattern(st, depth+1, childIsImmediate, isInsideAlternation, &childCQ, strBuf)
-				emittedChild := len(q.steps) > stepIndex
 				if stepIndex == len(q.steps) {
 					stepIndex--
 				}
 				if e == parseErrParentDone {
 					if st.next == ')' {
 						if childIsImmediate {
-							if !hasLastChild || lastChildStepIndex == 0 {
+							if lastChildStepIndex == 0 {
 								return parseErrSyntax
 							}
 							if int(lastChildStepIndex) >= len(q.steps) {
@@ -1214,10 +1217,9 @@ func (q *Query) parsePattern(
 				}
 
 				cq.addAll(childCQ)
-				if emittedChild {
-					lastChildStepIndex = uint16(stepIndex)
-					hasLastChild = true
-				}
+				// C/query.c:2757-2808 sets this unconditionally, including
+				// after stepIndex-- for a child that emitted no step.
+				lastChildStepIndex = uint16(stepIndex)
 				childIsImmediate = false
 				childCQ = childCQ[:0]
 			}
@@ -1256,6 +1258,7 @@ func (q *Query) parsePattern(
 		st.skipWhitespace()
 
 		var fieldCQ captureQuantifiers
+		q.zeroStepEndSet = false
 		if e := q.parsePattern(st, depth, isImmediate, isInsideAlternation, &fieldCQ, strBuf); e != parseErrNone {
 			if e == parseErrParentDone {
 				e = parseErrSyntax
@@ -1269,7 +1272,16 @@ func (q *Query) parsePattern(
 			return parseErrField
 		}
 		if len(q.steps) == startingStepIndex {
-			st.reset(fieldStart)
+			// C/query.c:2888-2900 indexes steps[startingStepIndex]
+			// unconditionally here; with no inner step that is out of
+			// bounds in C, so Go reports the inner pattern's start
+			// (or the field name for direct predicate syntax, which
+			// returns early and never reaches the suffix check).
+			if q.zeroStepEndSet {
+				st.reset(int(q.zeroStepEndOffset))
+			} else {
+				st.reset(fieldStart)
+			}
 			return parseErrSyntax
 		}
 
@@ -1293,6 +1305,8 @@ func (q *Query) parsePattern(
 	st.skipWhitespace()
 
 	if len(q.steps) == startingStepIndex {
+		q.zeroStepEndOffset = patternStartOffset
+		q.zeroStepEndSet = true
 		// This invocation emitted no matching step (for example a group
 		// containing only predicates). Predicate syntax itself returns
 		// early above and remains valid inside a real pattern. A bare
@@ -1617,6 +1631,7 @@ func compileSource(lang *Language, source string, opts CompileOptions, structure
 	}
 
 	q.repeatSteps = nil
+	q.zeroStepEndSet = false
 	q.cycleColor = nil
 	q.cycleStack = nil
 	q.isSupertypeName = nil

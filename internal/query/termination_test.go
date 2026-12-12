@@ -175,7 +175,8 @@ func TestNullableSiblingRepeatTerminates(t *testing.T) {
 // would be indexed (capture/quantifier suffix or field prefix) and cyclic
 // repetition must be rejected with a bounded, source-located error instead
 // of indexing a missing step, hanging, or growing the pattern map forever.
-// A bare predicate-only pattern is accepted (FU-017), as in C.
+// A bare predicate-only pattern is accepted (FU-017), as in C;
+// TestZeroStepPatternCursorMatchesPerNode pins its execution result.
 func TestCompileRejectsZeroStepAndNullableCycles(t *testing.T) {
 	lang := minimalTestLanguage()
 
@@ -187,7 +188,7 @@ func TestCompileRejectsZeroStepAndNullableCycles(t *testing.T) {
 		{name: "predicate_only_capture", source: `((#x?)) @c`, wantOffset: 0},
 		{name: "predicate_only_plus", source: `((#x?))+`, wantOffset: 0},
 		{name: "predicate_only_question", source: `((#x?))?`, wantOffset: 0},
-		{name: "predicate_only_field", source: `key: ((#x?))`, wantOffset: 0},
+		{name: "predicate_only_field", source: `key: ((#x?))`, wantOffset: uint32(strings.Index(`key: ((#x?))`, "(("))},
 		{name: "predicate_only_field_direct", source: `key: (#x?)`, wantOffset: 0},
 		{name: "nullable_single_plus", source: `((number)?)+`, wantOffset: uint32(strings.Index(`((number)?)+`, "+"))},
 		{name: "nullable_siblings_plus", source: `((number)? (string)?)+`, wantOffset: uint32(strings.Index(`((number)? (string)?)+`, "+"))},
@@ -237,6 +238,108 @@ func TestCompileRejectsZeroStepAndNullableCycles(t *testing.T) {
 				t.Fatalf("Compile(%q) returned nil query", source)
 			}
 		})
+	}
+}
+
+// TestLastChildAnchorAfterPredicateOnlyChild covers RF-2056a-1: pinned C
+// sets last_child_step_index unconditionally after step_index-- for a
+// child that emitted no step (C/query.c:2757-2808), so a trailing anchor
+// marks the last emitted step, not the previous child's first step.
+func TestLastChildAnchorAfterPredicateOnlyChild(t *testing.T) {
+	lang := minimalTestLanguage()
+	q, err := Compile(lang, `(document (array (pair)) (#x?) .)`)
+	if err != nil {
+		t.Fatalf("Compile trailing anchor after predicate-only child error = %v, want success", err)
+	}
+	var pairStep, arrayStep *queryStep
+	for i := range q.steps {
+		switch q.steps[i].symbol {
+		case 8: // pair, the innermost (c) analogue
+			pairStep = &q.steps[i]
+		case 7: // array, the (b) analogue
+			arrayStep = &q.steps[i]
+		}
+	}
+	if pairStep == nil || arrayStep == nil {
+		t.Fatalf("steps = %+v, want pair and array steps", q.steps)
+	}
+	if !pairStep.isLastChild {
+		t.Fatalf("pair step isLastChild = false, want true (C marks the last emitted step)")
+	}
+	if arrayStep.isLastChild {
+		t.Fatalf("array step isLastChild = true, want false (only the last child is marked)")
+	}
+
+	if _, err := Compile(lang, "(number)\n(document (#x?) .)"); err != nil {
+		t.Fatalf("Compile((number) then (document (#x?) .)) error = %v, want success", err)
+	}
+}
+
+// TestFindEpsilonCycleReportsCycleDirectly covers RF-2056a-5: the
+// nullable-cycle compile tests can also be rejected by the loop-back
+// guard with the same kind and offset, so findEpsilonCycle itself is
+// asserted here. Stubbing it to report no cycle must fail this test.
+func TestFindEpsilonCycleReportsCycleDirectly(t *testing.T) {
+	q := &Query{steps: []queryStep{
+		{alternativeIndex: 1},
+		{isPassThrough: true, alternativeIndex: 0},
+		{alternativeIndex: NoStep},
+	}}
+	closing, cyclic := q.findEpsilonCycle(0, len(q.steps))
+	if !cyclic {
+		t.Fatalf("findEpsilonCycle cyclic = false, want true for step0 -> step1 -> step0")
+	}
+	if closing != 1 {
+		t.Fatalf("findEpsilonCycle closing = %d, want 1 (the pass-through step whose edge loops back)", closing)
+	}
+
+	acyclic := &Query{steps: []queryStep{
+		{alternativeIndex: 1},
+		{alternativeIndex: NoStep},
+	}}
+	if _, cyclic := acyclic.findEpsilonCycle(0, len(acyclic.steps)); cyclic {
+		t.Fatalf("findEpsilonCycle cyclic = true for a forward-only graph, want false")
+	}
+}
+
+// TestZeroStepPatternCursorMatchesPerNode covers RF-2056a-4 (FU-017):
+// a bare predicate-only pattern has only the DONE step (symbol 0 =
+// wildcard, depth PATTERN_DONE_MARKER). Pinned C inserts it in the
+// pattern map and counts it as a wildcard root (C/query.c:3126-3133);
+// its cursor adds a state per node (C/query.c:4207-4222, default
+// max_start_depth UINT32_MAX at C/query.c:3447), stored start_depth
+// truncates to depth+1 (uint16_t at C/query.c:210, assigned at
+// C/query.c:3835), the depth check then skips consuming the node
+// (C/query.c:4263), and leaving the node finishes the pattern
+// (C/query.c:4085-4090). C therefore yields one capture-less match
+// per visible node; Go's cursor mirrors the same arithmetic.
+func TestZeroStepPatternCursorMatchesPerNode(t *testing.T) {
+	lang := minimalTestLanguage()
+	for _, source := range []string{`(#x?)`, `((#x?))`} {
+		q, err := Compile(lang, source)
+		if err != nil {
+			t.Fatalf("Compile(%q) error = %v, want success", source, err)
+		}
+		root := terminationTree(6, 1, 2)
+		cur := NewGenericCursor[*synthNode, *synthCursor]()
+		cur.Exec(q, newSynthCursor(lang, root), false)
+		matches := 0
+		for {
+			m, ok := cur.NextMatch()
+			if !ok {
+				break
+			}
+			matches++
+			if m.PatternIndex != 0 {
+				t.Fatalf("Compile(%q) match pattern index = %d, want 0", source, m.PatternIndex)
+			}
+			if len(m.Captures) != 0 {
+				t.Fatalf("Compile(%q) match captures = %d, want 0", source, len(m.Captures))
+			}
+		}
+		if matches != 3 {
+			t.Fatalf("Compile(%q) cursor matches = %d, want 3 (one per node: root + 2 children)", source, matches)
+		}
 	}
 }
 

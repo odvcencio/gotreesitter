@@ -525,6 +525,10 @@ func TestInjectionErrorPathReleasesTrees(t *testing.T) {
 		}
 		sentinel := ParseRuntime{StopReason: ParseStopNone, TokensConsumed: 987654321}
 		for _, rt := range drained {
+			// Every drained runtime can be handed to the failed
+			// Parse (the pool's private slot first), so the
+			// post-release check below must inspect them all.
+			known[rt] = struct{}{}
 			*rt = sentinel
 			parseRuntimePool.Put(rt)
 		}
