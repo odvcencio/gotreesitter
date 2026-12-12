@@ -3,6 +3,11 @@
 package grammarruntime
 
 import (
+	"context"
+	"os"
+	"os/exec"
+	"runtime/debug"
+	"strings"
 	"testing"
 	"time"
 
@@ -114,5 +119,62 @@ func TestAwkScannerParityNULAndEOF(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestAwkCommentChainBoundedStack pins C/src/scanner.c:94-132: a chain of
+// consecutive comments before else must not grow the Go stack with the
+// number of comments. The deep case runs in a child process capped at a
+// 256 KiB stack so a fatal stack overflow cannot take down this process.
+func TestAwkCommentChainBoundedStack(t *testing.T) {
+	if os.Getenv("GOTREESITTER_AWK_BOUNDED_STACK_CHILD") != "1" {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestAwkCommentChainBoundedStack$", "-test.count=1", "-test.timeout=60s", "-test.v")
+		cmd.Env = append(os.Environ(), "GOTREESITTER_AWK_BOUNDED_STACK_CHILD=1")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("bounded-stack child: %v\n%s", err, out)
+		}
+		if !strings.Contains(string(out), "--- PASS: TestAwkCommentChainBoundedStack") {
+			t.Fatalf("bounded-stack child did not pass:\n%s", out)
+		}
+		return
+	}
+	debug.SetMaxStack(256 << 10)
+
+	sc := AwkExternalScanner{}
+	valid := make([]bool, awkTokenCount)
+	valid[awkTokIfElseSeparator] = true
+	wantSym := awkDefaultSymTable[awkTokIfElseSeparator]
+	cases := []struct {
+		name      string
+		input     string
+		wantOK    bool
+		wantStart uint32
+		wantEnd   uint32
+		wantPos   int
+	}{
+		{"empty_input", "", false, 0, 0, 0},
+		{"comment_without_final_newline", "# tail", false, 0, 0, len("# tail")},
+		{"single_comment_then_else", "#\nelse", true, 0, 0, len("#\nelse")},
+		{"two_comments_then_else", "#a\n#b\nelse", true, 0, 0, len("#a\n#b\nelse")},
+		{"else_without_comment", "else", true, 0, 0, len("else")},
+		{"malformed_partial_else", "#\nels", false, 0, 0, len("#\nels")},
+	}
+	for _, tc := range cases {
+		got := portScan(sc, nil, tc.input, valid)
+		if got.ok != tc.wantOK || got.pos != tc.wantPos {
+			t.Fatalf("%s: got ok=%v pos=%d, want ok=%v pos=%d", tc.name, got.ok, got.pos, tc.wantOK, tc.wantPos)
+		}
+		if tc.wantOK && (!got.hasTok || got.sym != wantSym || got.start != tc.wantStart || got.end != tc.wantEnd) {
+			t.Fatalf("%s: got hasTok=%v sym=%d [%d,%d), want sym=%d [%d,%d)", tc.name, got.hasTok, got.sym, got.start, got.end, wantSym, tc.wantStart, tc.wantEnd)
+		}
+	}
+
+	deep := strings.Repeat("#\n", 32768) + "else"
+	got := portScan(sc, nil, deep, valid)
+	if !got.ok || !got.hasTok || got.sym != wantSym || got.start != 0 || got.end != 0 || got.pos != len(deep) {
+		t.Fatalf("deep comment chain: got ok=%v hasTok=%v sym=%d [%d,%d) pos=%d, want ok=true sym=%d [0,0) pos=%d", got.ok, got.hasTok, got.sym, got.start, got.end, got.pos, wantSym, len(deep))
 	}
 }
