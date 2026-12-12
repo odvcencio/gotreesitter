@@ -1259,17 +1259,17 @@ func TestPrepareActionsPreservesMultiShiftFirstBranchBudget(t *testing.T) {
 	// maxVersionOverflow (4). The first shift is the only valid path and must
 	// not be moved behind the reductions where the fork check drops it.
 	const (
-		symEnd Symbol = 0
-		tokA   Symbol = 1
-		ntRoot Symbol = 2
-		ntBase Symbol = 3 // ntBase + 0..9 map to states 5..14
-		numRed        = 10
-		stateGood     = 2
-		stateDone     = 3
-		stateDead     = 4
-		firstRedState = 5
-		totalStates   = firstRedState + numRed // 15
-		symCount      = int(ntBase) + numRed // 13
+		symEnd        Symbol = 0
+		tokA          Symbol = 1
+		ntRoot        Symbol = 2
+		ntBase        Symbol = 3 // ntBase + 0..9 map to states 5..14
+		numRed               = 10
+		stateGood            = 2
+		stateDone            = 3
+		stateDead            = 4
+		firstRedState        = 5
+		totalStates          = firstRedState + numRed // 15
+		symCount             = int(ntBase) + numRed   // 13
 	)
 
 	meta := make([]SymbolMeta, symCount)
@@ -1559,4 +1559,164 @@ func TestImmediateTokenAfterSkipUsesAfterWhitespaceMode(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A1-01: an edit that changes a preceding extra from "." to " " (or back)
+// changes whether the following token follows whitespace, so a fresh parse
+// lexes it with a different automaton (immediate I versus ordinary A). The
+// unchanged following leaf must not be reused across such an edit.
+func TestIncrementalWhitespaceExtraChangesFollowingLexMode(t *testing.T) {
+	const (
+		symX    Symbol = 1
+		symImm  Symbol = 2
+		symOrd  Symbol = 3
+		symRoot Symbol = 4
+	)
+	makeTables := func(layout bool) *Tables {
+		tbl := &Tables{
+			TokenCount:   4,
+			StateCount:   4,
+			InitialState: 1,
+			DenseLimit:   4,
+			Meta: []SymbolMeta{
+				{},
+				{Visible: true, Named: true},
+				{Visible: true, Named: true},
+				{Visible: true, Named: true},
+				{Visible: true, Named: true},
+			},
+			Names: []string{"end", "x", "imm_a", "a", "root"},
+			Actions: []ActionEntry{
+				{},
+				{Actions: []Action{{Type: ActionShift, State: 1, Extra: true}}},           // 1: shift X as extra
+				{Actions: []Action{{Type: ActionShift, State: 2}}},                        // 2: shift I/A -> 2
+				{Actions: []Action{{Type: ActionReduce, Symbol: symRoot, ChildCount: 1}}}, // 3: root -> token
+				{Actions: []Action{{Type: ActionAccept}}},                                 // 4: accept
+				{Actions: []Action{{Type: ActionRecover}}},                                // 5: recover
+			},
+			Dense: [][]uint16{
+				{5, 5, 5, 5, 0}, // state 0 (error)
+				{0, 1, 2, 2, 3}, // state 1: X extra, I/A -> 2, root -> 3
+				{3, 0, 0, 0, 0}, // state 2: EOF -> reduce root
+				{4, 0, 0, 0, 0}, // state 3: EOF -> accept
+			},
+			LexModes: []LexMode{
+				{Index: 0},
+				{Index: 0, AfterWhitespaceLexState: 3},
+				{Index: 0},
+				{Index: 0},
+			},
+			LexStates: []LexDFAState{
+				// 0: ordinary: '.' and ' ' are the one-byte extra X, 'a' is immediate I.
+				{AcceptEOF: true, Default: -1, EOF: -1, Trans: []LexTrans{
+					{Lo: '.', Hi: '.', Next: 1},
+					{Lo: ' ', Hi: ' ', Next: 1},
+					{Lo: 'a', Hi: 'a', Next: 2},
+				}},
+				{AcceptToken: symX, Default: -1, EOF: -1},
+				{AcceptToken: symImm, Default: -1, EOF: -1},
+				// 3: after-whitespace: 'a' is ordinary A.
+				{AcceptEOF: true, Default: -1, EOF: -1, Trans: []LexTrans{
+					{Lo: 'a', Hi: 'a', Next: 4},
+				}},
+				{AcceptToken: symOrd, Default: -1, EOF: -1},
+			},
+		}
+		if layout {
+			tbl.ImmediateTokens = []bool{false, false, true, false}
+		} else {
+			tbl.LexModes[1].AfterWhitespaceLexState = 0
+		}
+		tbl.Prepare()
+		return tbl
+	}
+
+	contains := func(tree *Tree, tbl *Tables, want Symbol) bool {
+		r := NewNodeReader(tree.Reader(), &NodeTables{Base: tbl})
+		found := false
+		var walk func(n Node)
+		walk = func(n Node) {
+			if r.Symbol(n) == want {
+				found = true
+			}
+			for _, ch := range r.Children(n, nil) {
+				walk(ch)
+			}
+		}
+		walk(r.RootNode(tree.Root()))
+		return found
+	}
+
+	runTestWithTimeout(t, 5*time.Second, func() {
+		for _, layout := range []bool{true, false} {
+			tbl := makeTables(layout)
+			for _, tc := range []struct {
+				from, to string
+				wantSym  Symbol
+			}{
+				{".a", " a", symOrd},
+				{" a", ".a", symImm},
+			} {
+				want := tc.wantSym
+				if !layout {
+					want = symImm
+				}
+				for _, shortcut := range []bool{false, true} {
+					p, err := NewParser(Config{Tables: tbl})
+					if err != nil {
+						t.Fatalf("NewParser: %v", err)
+					}
+					p.SetShortcut(shortcut)
+					old, stop := p.Parse([]byte(tc.from))
+					if stop != "" || old == nil {
+						t.Fatalf("layout=%v %q shortcut=%v: original parse stop=%q tree=%v", layout, tc.from, shortcut, stop, old)
+					}
+					if got := old.Reader().errorCost(old.Root()); got != 0 {
+						t.Fatalf("layout=%v %q: original errorCost=%d, want 0", layout, tc.from, got)
+					}
+					old.Edit(Edit{StartByte: 0, OldEndByte: 1, NewEndByte: 1, OldEndCol: 1, NewEndCol: 1})
+					incr, stop := p.ParseWith([]byte(tc.to), old)
+					if stop != "" || incr == nil {
+						t.Fatalf("layout=%v %q->%q shortcut=%v: incremental stop=%q tree=%v", layout, tc.from, tc.to, shortcut, stop, incr)
+					}
+					fp, err := NewParser(Config{Tables: tbl})
+					if err != nil {
+						t.Fatalf("NewParser(fresh): %v", err)
+					}
+					fresh, stop := fp.Parse([]byte(tc.to))
+					if stop != "" || fresh == nil {
+						t.Fatalf("layout=%v %q shortcut=%v: fresh stop=%q tree=%v", layout, tc.to, shortcut, stop, fresh)
+					}
+					if got := incr.Reader().errorCost(incr.Root()); got != 0 {
+						t.Fatalf("layout=%v %q->%q shortcut=%v: incremental errorCost=%d, want 0", layout, tc.from, tc.to, shortcut, got)
+					}
+					if !contains(incr, tbl, want) {
+						t.Fatalf("layout=%v %q->%q shortcut=%v: incremental tree lacks expected token sym=%d (digest %s vs fresh %s)", layout, tc.from, tc.to, shortcut, want, p.Digest(incr), fp.Digest(fresh))
+					}
+					if d1, d2 := p.Digest(incr), fp.Digest(fresh); d1 != d2 {
+						t.Fatalf("layout=%v %q->%q shortcut=%v: incremental digest %s != fresh %s", layout, tc.from, tc.to, shortcut, d1, d2)
+					}
+					h1, n1 := p.Records(incr, nil)
+					h2, n2 := fp.Records(fresh, nil)
+					if n1 == 0 || h1 == 0 || h1 != h2 || n1 != n2 {
+						t.Fatalf("layout=%v %q->%q shortcut=%v: incremental Records=(%x,%d) fresh=(%x,%d)", layout, tc.from, tc.to, shortcut, h1, n1, h2, n2)
+					}
+					incr.Release()
+					fresh.Release()
+					old.Release()
+				}
+			}
+		}
+		// Empty-input termination control.
+		tbl := makeTables(true)
+		p, err := NewParser(Config{Tables: tbl})
+		if err != nil {
+			t.Fatalf("NewParser(empty): %v", err)
+		}
+		tree, stop := p.Parse(nil)
+		if tree != nil {
+			tree.Release()
+		}
+		_ = stop // termination within the timeout is the control; recovery may report a stop
+	})
 }

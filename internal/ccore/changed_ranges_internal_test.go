@@ -3,6 +3,7 @@ package ccore
 import (
 	"fmt"
 	"testing"
+	"time"
 )
 
 func rg(s, e uint32) Range { return Range{StartByte: s, EndByte: e, StartCol: s, EndCol: e} }
@@ -107,4 +108,36 @@ func TestChangedRangesScratchRetentionBound(t *testing.T) {
 	if len(sc.newIt.stack) != 0 || cap(sc.newIt.stack) != 4 || len(sc.results) != 0 || cap(sc.results) != 4 {
 		t.Fatal("small scratch was not reset and retained")
 	}
+}
+
+// A1-05: an exhausted list contributes lengthMax (C/get_changed_ranges.c:67,76),
+// which collides with a real empty range at the maximum coordinate. The
+// exhausted side must never take part in a tie.
+func TestRangeArrayChangedMaxUint32EmptyRange(t *testing.T) {
+	runTestWithTimeout(t, 5*time.Second, func() {
+		const m = ^uint32(0)
+		cases := []struct {
+			name     string
+			old, new []Range
+			want     string
+			effect   bool
+		}{
+			{"old range versus max empty", []Range{rg(0, 2)}, []Range{rg(m, m)}, "[0-2]", false},
+			{"old range versus two max empty", []Range{rg(0, 2)}, []Range{rg(m, m), rg(m, m)}, "[0-2]", false},
+			{"max-2 range versus max empty", []Range{rg(m-2, m)}, []Range{rg(m, m)}, fmt.Sprintf("[%d-%d]", m-2, m), false},
+			{"max empty versus max empty", []Range{rg(m, m)}, []Range{rg(m, m)}, "", false},
+			{"implicit full versus range", nil, []Range{rg(0, 2)}, fmt.Sprintf("[2-%d]", m), true},
+		}
+		for _, c := range cases {
+			var d rangeArray
+			if c.effect {
+				rangeArrayChangedEffective(c.old, c.new, &d)
+			} else {
+				rangeArrayChanged(c.old, c.new, &d)
+			}
+			if got := showR(d); got != c.want {
+				t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+			}
+		}
+	})
 }
