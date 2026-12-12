@@ -453,6 +453,8 @@ func dMatchNotInIs(lexer *gotreesitter.ExternalLexer, valid []bool, symbols *[dT
 
 // tree-sitter-d src/scanner.c:545-566 dispatches on the opener after q",
 // and :45-56 (match_string_suffix) consumes at most one c, d or w suffix.
+// The opener is the C-decoded lookahead (C/src/scanner.c:551,565): a
+// malformed byte is -1, distinct from a genuine U+FFFD.
 func dMatchQString(lexer *gotreesitter.ExternalLexer, symbols *[dTokenCount]gotreesitter.Symbol) bool {
 	// Consume 'q'
 	lexer.Advance(false)
@@ -460,7 +462,7 @@ func dMatchQString(lexer *gotreesitter.ExternalLexer, symbols *[dTokenCount]gotr
 		return false
 	}
 	lexer.Advance(false)
-	switch opener := lexer.Lookahead(); opener {
+	switch opener := rune(scanmode.CLookahead(lexer)); opener {
 	case '(':
 		return dMatchDelimitedString(lexer, '(', ')', symbols)
 	case '[':
@@ -492,11 +494,13 @@ func dMatchStringSuffix(lexer *gotreesitter.ExternalLexer) {
 // nest counts nested paired openers. first defers termination until after
 // the first content character, so an empty paired string is rejected. A
 // closing candidate not followed by a quote retries without advancing again.
+// Delimiter comparisons use the C-decoded lookahead
+// (C/src/scanner.c:65,70,75): a malformed byte is -1, not U+FFFD.
 func dMatchDelimitedString(lexer *gotreesitter.ExternalLexer, start, end rune, symbols *[dTokenCount]gotreesitter.Symbol) bool {
 	nest := 0
 	first := true
 	lexer.Advance(false) // skip opener
-	for c := lexer.Lookahead(); c != 0; c = lexer.Lookahead() {
+	for c := rune(scanmode.CLookahead(lexer)); c != 0; c = rune(scanmode.CLookahead(lexer)) {
 		if c == start && start != 0 {
 			nest++
 		}
@@ -505,7 +509,7 @@ func dMatchDelimitedString(lexer *gotreesitter.ExternalLexer, start, end rune, s
 				nest--
 			} else if !first {
 				lexer.Advance(false)
-				if lexer.Lookahead() != '"' {
+				if rune(scanmode.CLookahead(lexer)) != '"' {
 					continue
 				}
 				lexer.Advance(false)

@@ -277,3 +277,36 @@ func TestDExternalScannerNumberDecoderError(t *testing.T) {
 	portWantScan(t, "replacement character", portScan(scanner, payload, "1.\ufffd", valid),
 		true, dDefaultSymTable[dTokIntLiteral], 1)
 }
+
+// tree-sitter-d src/scanner.c:551,565 reads the opener into the C
+// lookahead and :65,70 compares it against lexer->lookahead in
+// match_delimited_string. A malformed byte decodes to -1
+// (TS_DECODE_ERROR) in C, distinct from a genuine U+FFFD (0xFFFD), so
+// neither can close a string delimited by the other.
+func TestDScannerDelimitedStringDecoderError(t *testing.T) {
+	valid := dStringMask()
+	sym := dDefaultSymTable[dTokString]
+	for _, tc := range []struct {
+		name string
+		src  string
+		ok   bool
+		end  uint32
+	}{
+		// Genuine U+FFFD opener: the malformed 0xff candidate is
+		// content, and the string ends at the later genuine closer.
+		{"genuine-opener-malformed-candidate", "q\"\ufffdx\xff\"\ufffd\"", true, uint32(len("q\"\ufffdx\xff\"\ufffd\""))},
+		{"genuine-opener-malformed-candidate-only", "q\"\ufffdx\xff\"", false, 0},
+		// Malformed 0xff opener: the genuine U+FFFD candidate is
+		// content, and the string ends at the later 0xff closer.
+		{"malformed-opener-genuine-candidate", "q\"\xffx\ufffd\"\xff\"", true, uint32(len("q\"\xffx\ufffd\"\xff\""))},
+		{"malformed-opener-genuine-candidate-only", "q\"\xffx\ufffd\"", false, 0},
+		{"empty-input", ``, false, 0},
+		{"no-final-newline-genuine-opener", "q\"\ufffdx\xff", false, 0},
+		{"no-final-newline-malformed-opener", "q\"\xffx\ufffd", false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := dPortScanWithTimeout(t, tc.src, valid)
+			portWantScan(t, tc.name, got, tc.ok, sym, tc.end)
+		})
+	}
+}
