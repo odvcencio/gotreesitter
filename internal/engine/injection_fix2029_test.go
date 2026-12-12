@@ -1,0 +1,525 @@
+package engine
+
+import (
+	"runtime"
+	"strings"
+	"testing"
+)
+
+// buildPrefixContainerLanguage builds a container grammar that accepts one
+// TEXT prefix token before '[', e.g. "é[1+2]" or "ab[1+2]". The prefix is
+// outside the injected content range, so edits there can change UTF-16
+// lengths without changing any byte ranges.
+//
+//	document -> prefix LBRACKET content RBRACKET
+//	prefix   -> TEXT
+//	content  -> TEXT
+//
+// Symbols: 0 EOF, 1 "[", 2 "]", 3 TEXT, 4 document, 5 content, 6 prefix.
+func buildPrefixContainerLanguage() *Language {
+	return NewLanguage(&LanguageFields{
+		LanguageName:       "prefixcontainer",
+		SymbolCount:        7,
+		TokenCount:         4,
+		ExternalTokenCount: 0,
+		StateCount:         9,
+		LargeStateCount:    9,
+		InitialState:       1,
+		FieldCount:         0,
+		ProductionIDCount:  3,
+
+		SymbolNames: []string{"EOF", "[", "]", "TEXT", "document", "content", "prefix"},
+		SymbolMetadata: []SymbolMetadata{
+			{SymbolName: "EOF", Visible: false, Named: false},
+			{SymbolName: "[", Visible: true, Named: false},
+			{SymbolName: "]", Visible: true, Named: false},
+			{SymbolName: "TEXT", Visible: true, Named: true},
+			{SymbolName: "document", Visible: true, Named: true},
+			{SymbolName: "content", Visible: true, Named: true},
+			{SymbolName: "prefix", Visible: true, Named: true},
+		},
+		FieldNames: []string{""},
+
+		FieldMapSlices:  [][2]uint16{{0, 0}, {0, 0}, {0, 0}},
+		FieldMapEntries: []FieldMapEntry{},
+
+		ParseActions: []ParseActionEntry{
+			{Actions: nil}, // 0 error
+			{Actions: []ParseAction{{Type: ParseActionShift, State: 2}}},                                   // 1 shift TEXT (prefix)
+			{Actions: []ParseAction{{Type: ParseActionReduce, Symbol: 6, ChildCount: 1, ProductionID: 1}}}, // 2 prefix -> TEXT
+			{Actions: []ParseAction{{Type: ParseActionShift, State: 4}}},                                   // 3 shift '['
+			{Actions: []ParseAction{{Type: ParseActionShift, State: 5}}},                                   // 4 shift TEXT (content)
+			{Actions: []ParseAction{{Type: ParseActionReduce, Symbol: 5, ChildCount: 1, ProductionID: 0}}}, // 5 content -> TEXT
+			{Actions: []ParseAction{{Type: ParseActionShift, State: 7}}},                                   // 6 shift ']'
+			{Actions: []ParseAction{{Type: ParseActionReduce, Symbol: 4, ChildCount: 4, ProductionID: 2}}}, // 7 document
+			{Actions: []ParseAction{{Type: ParseActionAccept}}},                                            // 8 accept
+		},
+
+		// Columns: EOF(0), [(1), ](2), TEXT(3), document(4), content(5), prefix(6)
+		ParseTable: [][]uint16{
+			{0, 0, 0, 0, 0, 0, 0}, // 0 error
+			{0, 0, 0, 1, 8, 0, 3}, // 1 start: TEXT shift, prefix goto 3, document goto 8
+			{2, 2, 2, 2, 0, 0, 0}, // 2 saw prefix TEXT: reduce prefix
+			{0, 3, 0, 0, 0, 0, 0}, // 3 saw prefix: shift '['
+			{0, 0, 0, 4, 0, 6, 0}, // 4 saw '[': TEXT shift, content goto 6
+			{5, 5, 5, 5, 0, 0, 0}, // 5 saw content TEXT: reduce content
+			{0, 0, 6, 0, 0, 0, 0}, // 6 saw content: shift ']'
+			{7, 7, 7, 7, 0, 0, 0}, // 7 saw ']': reduce document
+			{8, 0, 0, 0, 0, 0, 0}, // 8 saw document: accept on EOF
+		},
+
+		LexModes: []LexMode{
+			{LexState: 0}, {LexState: 0}, {LexState: 0},
+			{LexState: 0}, {LexState: 0}, {LexState: 0},
+			{LexState: 0}, {LexState: 0}, {LexState: 0},
+		},
+
+		LexStates: []LexState{
+			{
+				AcceptToken: 0, Skip: false, Default: -1, EOF: -1,
+				Transitions: []LexTransition{
+					{Lo: '[', Hi: '[', NextState: 1},
+					{Lo: ']', Hi: ']', NextState: 2},
+					{Lo: '!', Hi: 'Z', NextState: 3},
+					{Lo: '^', Hi: '~', NextState: 3},
+					{Lo: 0x80, Hi: 0xFF, NextState: 3},
+					{Lo: ' ', Hi: ' ', NextState: 4},
+					{Lo: '\t', Hi: '\t', NextState: 4},
+					{Lo: '\n', Hi: '\n', NextState: 4},
+				},
+			},
+			{AcceptToken: 1, Skip: false, Default: -1, EOF: -1},
+			{AcceptToken: 2, Skip: false, Default: -1, EOF: -1},
+			{
+				AcceptToken: 3, Skip: false, Default: -1, EOF: -1,
+				Transitions: []LexTransition{
+					{Lo: '!', Hi: 'Z', NextState: 3},
+					{Lo: '^', Hi: '~', NextState: 3},
+					{Lo: 0x80, Hi: 0xFF, NextState: 3},
+				},
+			},
+			{
+				AcceptToken: 0, Skip: true, Default: -1, EOF: -1,
+				Transitions: []LexTransition{
+					{Lo: ' ', Hi: ' ', NextState: 4},
+					{Lo: '\t', Hi: '\t', NextState: 4},
+					{Lo: '\n', Hi: '\n', NextState: 4},
+				},
+			},
+		},
+	})
+}
+
+func prefixInjectionParser(t *testing.T, parentLang, childLang *Language) *InjectionParser {
+	t.Helper()
+	ip := NewInjectionParser()
+	ip.RegisterLanguage("prefixcontainer", parentLang)
+	ip.RegisterLanguage("arithmetic", childLang)
+	if err := ip.RegisterInjectionQuery("prefixcontainer", `(content) @injection.content (#set! injection.language "arithmetic")`); err != nil {
+		t.Fatal(err)
+	}
+	return ip
+}
+
+// 2029-1: a same-size in-place edit inside the child range must invalidate
+// the old child even though the retained source aliases the edited buffer.
+func TestInjectionInPlaceSameSizeEditInvalidatesChild(t *testing.T) {
+	t.Run("edit inside child", func(t *testing.T) {
+		parentLang := buildContainerLanguage()
+		childLang := buildArithmeticLanguage()
+		ip := a2InjectionParser(t, parentLang, childLang)
+		src := []byte("[1+2]")
+		oldResult, err := ip.Parse(src, "container")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(oldResult.Injections) != 1 {
+			t.Fatalf("injections = %d, want 1", len(oldResult.Injections))
+		}
+		oldChild := oldResult.Injections[0].Tree
+		// In-place same-length replacement via the documented idiom: this
+		// writes "[112]" into the very array the old parse retained.
+		src = append(src[:2], append([]byte("1"), src[3:]...)...)
+		if string(src) != "[112]" {
+			t.Fatalf("setup src = %q, want %q", src, "[112]")
+		}
+		oldResult.Tree.Edit(InputEdit{StartByte: 2, OldEndByte: 3, NewEndByte: 3, StartPoint: Point{0, 2}, OldEndPoint: Point{0, 3}, NewEndPoint: Point{0, 3}})
+		newResult, err := ip.ParseIncremental(src, "container", oldResult)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(newResult.Injections) != 1 {
+			t.Fatalf("injections = %d, want 1", len(newResult.Injections))
+		}
+		inj := newResult.Injections[0]
+		if inj.Tree == oldChild {
+			t.Fatalf("stale child tree reused for in-place edited input; SExpr = %s", inj.Tree.RootNode().SExpr(childLang))
+		}
+		srcCopy := append([]byte(nil), src...)
+		a2AssertChildMatchesFresh(t, parentLang, childLang, srcCopy, inj)
+	})
+
+	t.Run("in-place edit outside child still reuses", func(t *testing.T) {
+		parentLang := buildContainerLanguage()
+		childLang := buildArithmeticLanguage()
+		ip := a2InjectionParser(t, parentLang, childLang)
+		src := []byte("[1+2] ")
+		oldResult, err := ip.Parse(src, "container")
+		if err != nil {
+			t.Fatal(err)
+		}
+		oldChild := oldResult.Injections[0].Tree
+		// Replace the trailing space with a tab, in place, outside [1,4).
+		src = append(src[:5], append([]byte("\t"), src[6:]...)...)
+		oldResult.Tree.Edit(InputEdit{StartByte: 5, OldEndByte: 6, NewEndByte: 6, StartPoint: Point{0, 5}, OldEndPoint: Point{0, 6}, NewEndPoint: Point{0, 6}})
+		newResult, err := ip.ParseIncremental(src, "container", oldResult)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if newResult.Injections[0].Tree != oldChild {
+			t.Fatal("child was reparsed for an in-place edit outside its ranges")
+		}
+	})
+}
+
+// 2029-2: a child whose range starts with padding has a root starting after
+// the range start; that alone must not reject reuse. Incomplete coverage at
+// the end must still reject.
+func TestInjectionChildRootStartingAfterRangeStartReusable(t *testing.T) {
+	t.Run("unit", func(t *testing.T) {
+		childLang := buildArithmeticLanguage()
+		doc := []byte("[ 1+2]")
+		p := NewParser(childLang)
+		tree, err := p.ParseIncremental(doc[1:5], nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		victim := Range{StartByte: 1, EndByte: 5, StartPoint: Point{0, 1}, EndPoint: Point{0, 5}}
+		rebaseInjectionTree(tree, doc, victim)
+		if root := tree.RootNode(); root.StartByte() <= victim.StartByte {
+			t.Fatalf("setup: root start = %d, want > %d (padding)", root.StartByte(), victim.StartByte)
+		}
+		if !injectionTreeReusable(tree, []Range{victim}, doc, childLang, InputEncodingUTF8) {
+			t.Fatal("child with padding at range start was rejected")
+		}
+		// End-side incompleteness must still reject: range extends past root.
+		tooFar := Range{StartByte: 1, EndByte: 6, StartPoint: Point{0, 1}, EndPoint: Point{0, 6}}
+		if injectionTreeReusable(tree, []Range{tooFar}, doc, childLang, InputEncodingUTF8) {
+			t.Fatal("child was reusable for a range extending past its root end")
+		}
+		tooFarPoint := Range{StartByte: 1, EndByte: 5, StartPoint: Point{0, 1}, EndPoint: Point{0, 6}}
+		if injectionTreeReusable(tree, []Range{tooFarPoint}, doc, childLang, InputEncodingUTF8) {
+			t.Fatal("child was reusable for a range ending after its root end point")
+		}
+	})
+
+	t.Run("end to end", func(t *testing.T) {
+		parentLang := buildContainerLanguage()
+		childLang := buildArithmeticLanguage()
+		ip := NewInjectionParser()
+		ip.RegisterLanguage("container", parentLang)
+		ip.RegisterLanguage("arithmetic", childLang)
+		q := `((content) @injection.content (#offset! @injection.content 0 -1 0 0) (#set! injection.language "arithmetic"))`
+		if err := ip.RegisterInjectionQuery("container", q); err != nil {
+			t.Fatal(err)
+		}
+		source := []byte("[ 1+2]")
+		oldResult, err := ip.Parse(source, "container")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(oldResult.Injections) != 1 {
+			t.Fatalf("injections = %d, want 1", len(oldResult.Injections))
+		}
+		oldChild := oldResult.Injections[0].Tree
+		if got := oldResult.Injections[0].Ranges[0].StartByte; got != 1 {
+			t.Fatalf("setup: child range start = %d, want 1", got)
+		}
+		newResult, err := ip.ParseIncremental(source, "container", oldResult)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if newResult.Injections[0].Tree != oldChild {
+			t.Fatal("child with padding at range start was reparsed on unchanged input")
+		}
+	})
+}
+
+// 2029-3: UTF-16 incremental parses reuse children after edits outside the
+// child range, and a reused child's UTF-16 map follows the new document.
+func TestInjectionUTF16ChildReuseAfterOutsideEdit(t *testing.T) {
+	t.Run("append after child reuses pointer", func(t *testing.T) {
+		parentLang := buildContainerLanguage()
+		childLang := buildArithmeticLanguage()
+		ip := a2InjectionParser(t, parentLang, childLang)
+		oldResult, err := ip.ParseUTF16(utf16Units("[1+2]"), "container")
+		if err != nil {
+			t.Fatal(err)
+		}
+		oldChild := oldResult.Injections[0].Tree
+		newUnits := utf16Units("[1+2] ")
+		if !oldResult.Tree.EditUTF16(UTF16Edit{StartCodeUnit: 5, OldEndCodeUnit: 5, NewEndCodeUnit: 6}, newUnits) {
+			t.Fatal("EditUTF16 returned false")
+		}
+		newResult, err := ip.ParseIncrementalUTF16(newUnits, "container", oldResult)
+		if err != nil {
+			t.Fatal(err)
+		}
+		inj := newResult.Injections[0]
+		if inj.Tree != oldChild {
+			t.Fatal("utf16 child was reparsed for an edit after its range")
+		}
+		got, ok := inj.Tree.UTF16RangeForNode(inj.Tree.RootNode())
+		if !ok {
+			t.Fatal("UTF16RangeForNode failed")
+		}
+		if got != inj.Ranges[0] {
+			t.Fatalf("child utf16 range = %+v, want %+v", got, inj.Ranges[0])
+		}
+	})
+
+	t.Run("same byte length edit before child changes utf16 length", func(t *testing.T) {
+		parentLang := buildPrefixContainerLanguage()
+		childLang := buildArithmeticLanguage()
+		ip := prefixInjectionParser(t, parentLang, childLang)
+		oldUnits := utf16Units("é[1+2]")
+		oldResult, err := ip.ParseUTF16(oldUnits, "prefixcontainer")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(oldResult.Injections) != 1 {
+			t.Fatalf("injections = %d, want 1 (%+v)", len(oldResult.Injections), oldResult.Injections)
+		}
+		oldChild := oldResult.Injections[0].Tree
+		if got, want := oldResult.Injections[0].Ranges[0].StartCodeUnit, uint32(2); got != want {
+			t.Fatalf("setup: old child utf16 start = %d, want %d", got, want)
+		}
+		// Sentinel in the parse runtime: Tree.Copy preserves it, a reparse
+		// does not. This distinguishes reuse-by-copy from reparsing.
+		rt := oldChild.ParseRuntime()
+		rt.TokensConsumed = 424242
+		oldChild.setParseRuntime(rt)
+
+		newUnits := utf16Units("ab[1+2]")
+		if !oldResult.Tree.EditUTF16(UTF16Edit{StartCodeUnit: 0, OldEndCodeUnit: 1, NewEndCodeUnit: 2}, newUnits) {
+			t.Fatal("EditUTF16 returned false")
+		}
+		newResult, err := ip.ParseIncrementalUTF16(newUnits, "prefixcontainer", oldResult)
+		if err != nil {
+			t.Fatal(err)
+		}
+		inj := newResult.Injections[0]
+		if inj.Tree == nil {
+			t.Fatal("new child tree is nil")
+		}
+		if inj.Tree.ParseRuntime().TokensConsumed != 424242 {
+			t.Fatalf("child was reparsed instead of reused: tokens = %d, want sentinel 424242", inj.Tree.ParseRuntime().TokensConsumed)
+		}
+		if got := inj.Ranges[0]; got.StartCodeUnit != 3 || got.EndCodeUnit != 6 {
+			t.Fatalf("new child utf16 range = %+v, want units 3-6", got)
+		}
+		gotRange, ok := inj.Tree.UTF16RangeForNode(inj.Tree.RootNode())
+		if !ok {
+			t.Fatal("UTF16RangeForNode failed")
+		}
+		if gotRange != inj.Ranges[0] {
+			t.Fatalf("child utf16 range = %+v, want %+v (stale utf16 map)", gotRange, inj.Ranges[0])
+		}
+		if got := inj.Tree.RootNode().Text(inj.Tree.Source()); got != "1+2" {
+			t.Fatalf("child text = %q, want %q", got, "1+2")
+		}
+		if inj.Tree.SourceEncoding() != InputEncodingUTF16 {
+			t.Fatalf("child encoding = %v, want UTF16", inj.Tree.SourceEncoding())
+		}
+	})
+}
+
+// 2029-4: findAndReuseInjections must not rebuild the transferred-tree set
+// on every nested call. Allocations per no-edit ParseIncremental should
+// grow roughly linearly with nesting depth, not quadratically.
+func TestInjectionFindAndReuseAllocationsGrowLinearly(t *testing.T) {
+	measure := func(depth int) uint64 {
+		t.Helper()
+		arith := buildArithmeticLanguage()
+		ip := NewInjectionParser()
+		ip.RegisterLanguage("arithmetic", arith)
+		ip.SetMaxDepth(depth)
+		if err := ip.RegisterInjectionQuery("arithmetic", `(NUMBER) @injection.content (#set! injection.language "arithmetic")`); err != nil {
+			t.Fatal(err)
+		}
+		source := []byte("1+2")
+		result, err := ip.Parse(source, "arithmetic")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Warm up parser/query caches.
+		result, err = ip.ParseIncremental(source, "arithmetic", result)
+		if err != nil {
+			t.Fatal(err)
+		}
+		runtime.GC()
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		if _, err := ip.ParseIncremental(source, "arithmetic", result); err != nil {
+			t.Fatal(err)
+		}
+		runtime.ReadMemStats(&after)
+		return after.TotalAlloc - before.TotalAlloc
+	}
+	alloc100 := measure(100)
+	alloc200 := measure(200)
+	t.Logf("no-edit ParseIncremental allocations: depth100=%d depth200=%d", alloc100, alloc200)
+	if alloc100 == 0 {
+		t.Fatalf("measured zero allocations at depth 100")
+	}
+	// Linear growth would be a ratio of 2; rebuilding the transferred
+	// set per call measured 2.89 on this setup. 2.7 separates the two.
+	if alloc200*10 >= alloc100*27 {
+		t.Fatalf("allocations grow super-linearly: depth100=%d depth200=%d ratio=%.2f, want < 2.7", alloc100, alloc200, float64(alloc200)/float64(alloc100))
+	}
+}
+
+// 2029-5: replacing a child language must invalidate reusable children even
+// when the source bytes are unchanged.
+func TestInjectionLanguageReplacementWithoutEdit(t *testing.T) {
+	parentLang := buildContainerLanguage()
+	arith1 := buildArithmeticLanguage()
+	ip := a2InjectionParser(t, parentLang, arith1)
+	source := []byte("[1+2]")
+	oldResult, err := ip.Parse(source, "container")
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldChild := oldResult.Injections[0].Tree
+
+	replacement := buildArithmeticLanguage()
+	ip.RegisterLanguage("arithmetic", replacement)
+	newResult, err := ip.ParseIncremental(source, "container", oldResult)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(newResult.Injections) != 1 {
+		t.Fatalf("injections = %d, want 1", len(newResult.Injections))
+	}
+	inj := newResult.Injections[0]
+	if inj.Tree == oldChild {
+		t.Fatal("child parsed with obsolete language was reused after replacement")
+	}
+	if got := inj.Tree.Language(); got != replacement {
+		t.Fatalf("child language = %p, want replacement %p", got, replacement)
+	}
+}
+
+// 2029-6: error paths release parent and child trees exactly once.
+func TestInjectionErrorPathReleasesTrees(t *testing.T) {
+	t.Run("incremental no-edit bad child", func(t *testing.T) {
+		parentLang := buildContainerLanguage()
+		good := buildArithmeticLanguage()
+		ip := a2InjectionParser(t, parentLang, good)
+		source := []byte("[1+2]")
+		oldResult, err := ip.Parse(source, "container")
+		if err != nil {
+			t.Fatal(err)
+		}
+		oldParent := oldResult.Tree
+		oldChild := oldResult.Injections[0].Tree
+		ip.RegisterLanguage("arithmetic", a2BadChildNoDFA())
+		result, err := ip.ParseIncremental(source, "container", oldResult)
+		if err == nil {
+			t.Fatalf("ParseIncremental succeeded with %+v, want registered-child error", result)
+		}
+		if result != nil {
+			t.Fatalf("result = %+v, want nil on error", result)
+		}
+		if !strings.Contains(err.Error(), "arithmetic") || !strings.Contains(err.Error(), "no DFA") {
+			t.Fatalf("error %q does not identify language and cause", err)
+		}
+		if ip.prevResult != nil {
+			t.Fatal("prevResult retained after failed incremental parse")
+		}
+		if !oldParent.released {
+			t.Fatal("parent tree was not released after failed no-edit incremental parse")
+		}
+		if !oldChild.released {
+			t.Fatal("child tree was not released after failed no-edit incremental parse")
+		}
+	})
+
+	t.Run("parse bad child releases previous result", func(t *testing.T) {
+		parentLang := buildContainerLanguage()
+		good := buildArithmeticLanguage()
+		ip := a2InjectionParser(t, parentLang, good)
+		source := []byte("[1+2]")
+		oldResult, err := ip.Parse(source, "container")
+		if err != nil {
+			t.Fatal(err)
+		}
+		oldParent := oldResult.Tree
+		oldChild := oldResult.Injections[0].Tree
+		ip.RegisterLanguage("arithmetic", a2BadChildNoDFA())
+		result, err := ip.Parse(source, "container")
+		if err == nil {
+			t.Fatalf("Parse succeeded with %+v, want registered-child error", result)
+		}
+		if result != nil {
+			t.Fatalf("result = %+v, want nil on error", result)
+		}
+		if ip.prevResult != nil {
+			t.Fatal("prevResult retained after failed parse")
+		}
+		if !oldParent.released {
+			t.Fatal("previous parent tree was not released after failed parse")
+		}
+		if !oldChild.released {
+			t.Fatal("previous child tree was not released after failed parse")
+		}
+	})
+}
+
+func TestReleaseAcquiredInjectionsExactlyOnce(t *testing.T) {
+	p := NewParser(buildArithmeticLanguage())
+	mk := func(src string) *Tree {
+		tree, err := p.Parse([]byte(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tree
+	}
+	tSkip := mk("1")
+	tDup := mk("2")
+	tOther := mk("3")
+	// One extra handle: a second Release would only drop the count to 0
+	// and keep the tree live; freeing it proves a double release.
+	tDup.retainUnchangedIncrementalResult()
+	if tDup.extraHandles != 1 {
+		t.Fatalf("setup: extraHandles = %d, want 1", tDup.extraHandles)
+	}
+	skip := map[*Tree]struct{}{tSkip: {}}
+	injections := []Injection{
+		{Tree: tSkip},
+		{Tree: tDup},
+		{Tree: tDup},
+		{Tree: tOther},
+	}
+	releaseAcquiredInjections(injections, tDup, skip)
+	if tSkip.released || tSkip.RootNode() == nil {
+		t.Fatal("skipped tree was released")
+	}
+	if tOther.released == false {
+		t.Fatal("acquired tree was not released")
+	}
+	if tDup.released {
+		t.Fatal("duplicate tree was released more than once (freed despite extra handle)")
+	}
+	if tDup.extraHandles != 0 {
+		t.Fatalf("duplicate tree extraHandles = %d, want 0 after exactly one release", tDup.extraHandles)
+	}
+	if tDup.RootNode() == nil {
+		t.Fatal("duplicate tree root is nil after exactly one release")
+	}
+	tSkip.Release()
+	tDup.Release()
+	if !tSkip.released || !tDup.released {
+		t.Fatal("cleanup releases did not free trees")
+	}
+}

@@ -324,6 +324,17 @@ func (ip *InjectionParser) ParseUTF16Bytes(source []byte, parentLang string, ord
 // instead of reparsing it.
 func (ip *InjectionParser) ParseIncremental(source []byte, parentLang string,
 	oldResult *InjectionResult) (*InjectionResult, error) {
+	return ip.parseIncremental(source, parentLang, oldResult, InputEncodingUTF8, nil)
+}
+
+// parseIncremental is ParseIncremental with an explicit session encoding.
+// The parent tree built during the reparse always carries UTF-8 encoding
+// (UTF-16 metadata is attached only after the byte parse returns), so a
+// UTF-16 session must pass its encoding in rather than reading it back
+// from the new parent tree. utf16Map is the new document's map for a
+// UTF-16 session, nil for UTF-8.
+func (ip *InjectionParser) parseIncremental(source []byte, parentLang string,
+	oldResult *InjectionResult, sessionEncoding InputEncoding, utf16Map *utf16SourceMap) (*InjectionResult, error) {
 
 	if oldResult == nil {
 		return ip.Parse(source, parentLang)
@@ -336,6 +347,16 @@ func (ip *InjectionParser) ParseIncremental(source []byte, parentLang string,
 	defer func() {
 		releasePrevResult(prev, ip.prevResult)
 	}()
+
+	// Capture the parent's recorded edits before the reparse. A child
+	// tree's retained source may alias the caller's buffer, so after an
+	// in-place edit the byte comparison in injectionTreeReusable can
+	// compare the new bytes with themselves; the recorded edits are the
+	// authoritative record of which old ranges changed.
+	var parentEdits []InputEdit
+	if oldResult.Tree != nil && len(oldResult.Tree.edits) > 0 {
+		parentEdits = append(parentEdits, oldResult.Tree.edits...)
+	}
 
 	lang, ok := ip.languages[parentLang]
 	if !ok {
@@ -351,7 +372,7 @@ func (ip *InjectionParser) ParseIncremental(source []byte, parentLang string,
 	// Determine which ranges changed between old and new parent trees.
 	changedRanges := DiffChangedRanges(oldResult.Tree, newTree)
 
-	injections, err := ip.findAndReuseInjections(source, parentLang, newTree, 0, oldResult, changedRanges)
+	injections, err := ip.findAndReuseInjections(source, parentLang, newTree, 0, oldResult, changedRanges, parentEdits, sessionEncoding, utf16Map)
 	if err != nil {
 		newTree.Release()
 		return nil, err
@@ -381,7 +402,7 @@ func (ip *InjectionParser) ParseIncrementalUTF16(source []uint16, parentLang str
 	if byteResult == nil {
 		byteResult = oldResult.toByteResult()
 	}
-	result, err := ip.ParseIncremental(utf8Source, parentLang, byteResult)
+	result, err := ip.parseIncremental(utf8Source, parentLang, byteResult, InputEncodingUTF16, sourceMap)
 	if err != nil {
 		return nil, err
 	}
@@ -533,7 +554,7 @@ func injectionRangesOverlapChanged(ranges, changedRanges []Range) bool {
 // injection tree the same shape as a fresh Parse of the same edited source,
 // while still avoiding redundant reparses of untouched regions.
 func (ip *InjectionParser) findAndReuseInjections(source []byte, parentLang string,
-	tree *Tree, depth int, oldResult *InjectionResult, changedRanges []Range) ([]Injection, error) {
+	tree *Tree, depth int, oldResult *InjectionResult, changedRanges []Range, parentEdits []InputEdit, sessionEncoding InputEncoding, utf16Map *utf16SourceMap) ([]Injection, error) {
 
 	if depth >= ip.effectiveMaxDepth() {
 		return nil, nil
@@ -544,7 +565,6 @@ func (ip *InjectionParser) findAndReuseInjections(source []byte, parentLang stri
 		return nil, err
 	}
 
-	transferred := injectionTransferredTrees(oldResult)
 	result := make([]Injection, 0, len(detected))
 	for _, det := range detected {
 		if det.Language == "" {
@@ -561,14 +581,27 @@ func (ip *InjectionParser) findAndReuseInjections(source []byte, parentLang stri
 
 		var childTree *Tree
 		if oldResult != nil && !injectionRangesOverlapChanged(det.Ranges, changedRanges) {
-			childTree = ip.findOldInjection(oldResult, det.Language, det.Ranges, source, childLang, tree.SourceEncoding())
+			childTree = ip.findOldInjection(oldResult, det.Language, det.Ranges, source, childLang, sessionEncoding, parentEdits)
+		}
+
+		if childTree != nil && sessionEncoding == InputEncodingUTF16 && utf16Map != nil && utf16MapDiffersForRanges(childTree, det.Ranges, utf16Map) {
+			// Give the reused child the new document's map on a copy, so
+			// the previous result's tree keeps its own map. If the copy
+			// fails, fall through to a reparse with the new map attached.
+			copied := childTree.Copy()
+			if copied == nil {
+				childTree = nil
+			} else {
+				attachUTF16Source(copied, nil, utf16Map)
+				childTree = copied
+			}
 		}
 
 		if childTree == nil {
 			childParser := ip.getParser(det.Language, childLang)
 			childTree, err = ip.parseInjectionRegion(source, childParser, det.Ranges)
 			if err != nil {
-				releaseAcquiredInjections(result, childTree, transferred)
+				releaseAcquiredInjections(result, childTree, injectionTransferredTrees(oldResult))
 				return nil, injectionChildParseError(det.Language, det.Ranges, err)
 			}
 		}
@@ -576,9 +609,9 @@ func (ip *InjectionParser) findAndReuseInjections(source []byte, parentLang stri
 
 		// Recurse: check if this child language has injection queries too.
 		if _, hasQuery := ip.injectionQueries[det.Language]; hasQuery {
-			nested, err := ip.findAndReuseInjections(source, det.Language, childTree, depth+1, oldResult, changedRanges)
+			nested, err := ip.findAndReuseInjections(source, det.Language, childTree, depth+1, oldResult, changedRanges, parentEdits, sessionEncoding, utf16Map)
 			if err != nil {
-				releaseAcquiredInjections(result, childTree, transferred)
+				releaseAcquiredInjections(result, childTree, injectionTransferredTrees(oldResult))
 				return nil, err
 			}
 			result = append(result, det)
@@ -689,13 +722,16 @@ func (ip *InjectionParser) detectInjections(source []byte, parentLang string,
 // replacement (for example editing "+" to "1" inside a TEXT token) can
 // therefore produce no changed range while the child bytes differ.
 // Byte identity of every covered range, plus encoding agreement, is
-// required in addition. Bytes outside the covered ranges may differ: a
+// required in addition, as is freedom from any recorded parent edit
+// touching the child's old ranges (the retained source may alias the
+// caller's edited buffer, making the byte check compare new with new).
+// Bytes outside the covered ranges may differ: a
 // child whose ranges lie outside the edit has the same input as before,
 // so its tree is reused unchanged (never rebound to the new document,
 // which would corrupt the previous result still referencing it). The
 // same checks apply recursively to nested injections, which route
 // through this function.
-func (ip *InjectionParser) findOldInjection(oldResult *InjectionResult, langName string, ranges []Range, newSource []byte, lang *Language, wantEncoding InputEncoding) *Tree {
+func (ip *InjectionParser) findOldInjection(oldResult *InjectionResult, langName string, ranges []Range, newSource []byte, lang *Language, wantEncoding InputEncoding, parentEdits []InputEdit) *Tree {
 	if oldResult == nil || lang == nil {
 		return nil
 	}
@@ -710,7 +746,7 @@ func (ip *InjectionParser) findOldInjection(oldResult *InjectionResult, langName
 				break
 			}
 		}
-		if match && injectionTreeReusable(old.Tree, ranges, newSource, lang, wantEncoding) {
+		if match && injectionTreeReusableWithEdits(old.Tree, ranges, newSource, lang, wantEncoding, parentEdits) {
 			return old.Tree
 		}
 	}
@@ -720,15 +756,26 @@ func (ip *InjectionParser) findOldInjection(oldResult *InjectionResult, langName
 // injectionTreeReusable reports whether tree may be reused as the child for
 // ranges in newSource. It rejects a different language, a released or
 // rootless tree, pending edits, an early-stopped or truncated parse,
-// incomplete coverage of ranges, an internally inconsistent source
+// incomplete end coverage of ranges (a root may start after a range
+// start by padding), an internally inconsistent source
 // length, ranges outside either document or with different bytes, and
 // any source-encoding difference. Bytes outside ranges may differ; the
 // reused tree is returned unchanged, never rebound to newSource.
 func injectionTreeReusable(tree *Tree, ranges []Range, newSource []byte, lang *Language, wantEncoding InputEncoding) bool {
+	return injectionTreeReusableWithEdits(tree, ranges, newSource, lang, wantEncoding, nil)
+}
+
+// injectionTreeReusableWithEdits is injectionTreeReusable plus the
+// parent's recorded edits: ranges are the child's old ranges (equal
+// to the new ranges when findOldInjection matched them).
+func injectionTreeReusableWithEdits(tree *Tree, ranges []Range, newSource []byte, lang *Language, wantEncoding InputEncoding, parentEdits []InputEdit) bool {
 	if tree == nil || tree.released || tree.root == nil || tree.language != lang {
 		return false
 	}
 	if len(tree.edits) > 0 || tree.ParseStoppedEarly() {
+		return false
+	}
+	if injectionRangesTouchedByEdits(ranges, parentEdits) {
 		return false
 	}
 	if tree.SourceEncoding() != wantEncoding {
@@ -747,10 +794,10 @@ func injectionTreeReusable(tree *Tree, ranges []Range, newSource []byte, lang *L
 		if r.StartByte > r.EndByte || uint64(r.EndByte) > uint64(len(oldSource)) || uint64(r.EndByte) > uint64(len(newSource)) {
 			return false
 		}
-		if root.StartByte() > r.StartByte || root.EndByte() < r.EndByte {
+		if root.EndByte() < r.EndByte {
 			return false
 		}
-		if pointLessThan(r.StartPoint, root.StartPoint()) || pointLessThan(root.EndPoint(), r.EndPoint) {
+		if pointLessThan(root.EndPoint(), r.EndPoint) {
 			return false
 		}
 		if !bytes.Equal(oldSource[r.StartByte:r.EndByte], newSource[r.StartByte:r.EndByte]) {
@@ -761,6 +808,68 @@ func injectionTreeReusable(tree *Tree, ranges []Range, newSource []byte, lang *L
 		return false
 	}
 	return true
+}
+
+// injectionRangesTouchedByEdits reports whether any recorded parent edit
+// touches any of ranges, which are in the coordinates of the document
+// before the first edit. Each InputEdit is in the coordinates left by
+// the earlier edits, so ranges are mapped through each edit in order
+// before testing the next one. A pure insertion touches a range only
+// when it lands strictly inside it; insertions at its boundaries leave
+// the covered bytes unchanged (the range itself shifts, which the
+// caller compares separately).
+func injectionRangesTouchedByEdits(ranges []Range, edits []InputEdit) bool {
+	if len(edits) == 0 || len(ranges) == 0 {
+		return false
+	}
+	mapped := append([]Range(nil), ranges...)
+	for _, e := range edits {
+		delta := int64(e.NewEndByte) - int64(e.OldEndByte)
+		for i := range mapped {
+			r := mapped[i]
+			if e.StartByte < e.OldEndByte {
+				if r.StartByte < e.OldEndByte && r.EndByte > e.StartByte {
+					return true
+				}
+			} else if e.StartByte == e.OldEndByte {
+				if e.StartByte > r.StartByte && e.StartByte < r.EndByte {
+					return true
+				}
+			}
+			if r.StartByte >= e.OldEndByte {
+				mapped[i].StartByte = uint32(int64(r.StartByte) + delta)
+				mapped[i].EndByte = uint32(int64(r.EndByte) + delta)
+			} else if r.EndByte > e.StartByte {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// utf16MapDiffersForRanges reports whether tree's effective UTF-16 map
+// disagrees with newMap on the UTF-16 offsets of any range boundary.
+// Only the boundaries matter for ranges inside the child: bytes after
+// the child cannot move its nodes, and a changed boundary mapping
+// means the reused tree needs a copy carrying newMap.
+func utf16MapDiffersForRanges(tree *Tree, ranges []Range, newMap *utf16SourceMap) bool {
+	if tree == nil || newMap == nil {
+		return false
+	}
+	eff := tree.utf16EditSourceMap()
+	if eff == nil {
+		return true
+	}
+	for _, r := range ranges {
+		if uint64(r.StartByte) >= uint64(len(eff.byteToUnit)) || uint64(r.EndByte) >= uint64(len(eff.byteToUnit)) ||
+			uint64(r.StartByte) >= uint64(len(newMap.byteToUnit)) || uint64(r.EndByte) >= uint64(len(newMap.byteToUnit)) {
+			return true
+		}
+		if eff.byteToUnit[r.StartByte] != newMap.byteToUnit[r.StartByte] || eff.byteToUnit[r.EndByte] != newMap.byteToUnit[r.EndByte] {
+			return true
+		}
+	}
+	return false
 }
 
 func (ip *InjectionParser) utf16InjectionResult(result *InjectionResult) (*UTF16InjectionResult, error) {
