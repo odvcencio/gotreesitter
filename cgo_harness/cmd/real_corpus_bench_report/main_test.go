@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -215,6 +216,10 @@ func TestBuildReportIncludesCorpusUnavailableLanguage(t *testing.T) {
 	}
 }
 
+// This input has no run metadata. A real run that hit this failure exits 1
+// (tb.Fatalf at benchmark_real_corpus_parity_test.go:401 and :421), so its
+// run folder is an explicit abort and blocks the language; see
+// TestAbortedRunBlocksCompletedSibling/"stale corpus-unavailable run exits 1".
 func TestBuildReportCompleteMeasurementsOverrideStaleCorpusUnavailableFailure(t *testing.T) {
 	samples := []sample{
 		{Suite: "Full", Language: "gomod", Backend: "gotreesitter", Metrics: map[string]float64{"ns/op": 300}},
@@ -437,12 +442,20 @@ func TestParseBenchmarkFilesAllowsLargeCorpusLogLines(t *testing.T) {
 	path := filepath.Join(dir, "container.log")
 	data := strings.Join([]string{
 		"    benchmark_real_corpus_parity_test.go:167: real corpus glsl: files=583 cases=" + strings.Repeat("shader.glsl:1024B,", 5000),
+		"Maximum resident set size (kbytes): 1234567",
 		"--- FAIL: BenchmarkParityRealCorpusParseFull/glsl",
 		"    benchmark_real_corpus_parity_test.go:169: structural parity mismatch before benchmark for glsl/shader.glsl: first=/ERROR type go=ERROR c=translation_unit",
 		"BenchmarkParityRealCorpusParseFull/groovy/gotreesitter-16 10 1000 ns/op 1 files/op",
 		"",
 	}, "\n")
 	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	metadataPath := filepath.Join(dir, "metadata.txt")
+	metadata := "exit_code=0\n" +
+		"oom_killed=false\n" +
+		"command=env " + strings.Repeat("PAD=xxxxxxxxxx ", 20000) + "GTS_REAL_CORPUS_BENCH_ALLOW_MISMATCH=1 go test . -count=3\n"
+	if err := os.WriteFile(metadataPath, []byte(metadata), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -466,6 +479,25 @@ func TestParseBenchmarkFilesAllowsLargeCorpusLogLines(t *testing.T) {
 	}
 	if failures[0].Language != "glsl" || failures[0].Kind != readinessParityBlocked {
 		t.Fatalf("unexpected failure: %#v", failures[0])
+	}
+	resources, err := parseRunResources(files)
+	if err != nil {
+		t.Fatalf("parseRunResources error on long lines: %v", err)
+	}
+	if len(resources) != 1 {
+		t.Fatalf("resources=%d, want 1", len(resources))
+	}
+	if resources[0].MaxRSSKB != 1234567 {
+		t.Fatalf("max rss=%d, want 1234567", resources[0].MaxRSSKB)
+	}
+	if resources[0].ExitCode == nil || *resources[0].ExitCode != 0 {
+		t.Fatalf("exit code=%v, want 0", resources[0].ExitCode)
+	}
+	if resources[0].AllowMismatch == nil || !*resources[0].AllowMismatch {
+		t.Fatalf("allow mismatch=%v, want true from long command", resources[0].AllowMismatch)
+	}
+	if resources[0].ExpectedRepetitions != 3 {
+		t.Fatalf("expected repetitions=%d, want 3 from long command -count=3", resources[0].ExpectedRepetitions)
 	}
 }
 
@@ -971,4 +1003,384 @@ func TestClassifyReadiness(t *testing.T) {
 			}
 		})
 	}
+}
+
+func boolPtrForBenchRunTest(v bool) *bool { return &v }
+
+func intPtrForBenchRunTest(v int) *int { return &v }
+
+func completeSamplesForBenchRun(language, runDir string) []sample {
+	var samples []sample
+	for _, suite := range []string{"Full", "IncrementalSingleByteEdit", "IncrementalNoEdit"} {
+		samples = append(samples,
+			sample{Suite: suite, Language: language, Backend: "gotreesitter", Iterations: 1, Metrics: map[string]float64{"ns/op": 50}, Source: runDir + "/container.log"},
+			sample{Suite: suite, Language: language, Backend: "tree-sitter-c", Iterations: 1, Metrics: map[string]float64{"ns/op": 100}, Source: runDir + "/container.log"},
+		)
+	}
+	return samples
+}
+
+func benchRunSamplesWithGoValues(language, runDir string, fullGo, editGo, noEditGo float64) []sample {
+	goBySuite := map[string]float64{
+		"Full":                      fullGo,
+		"IncrementalSingleByteEdit": editGo,
+		"IncrementalNoEdit":         noEditGo,
+	}
+	var samples []sample
+	for _, suite := range []string{"Full", "IncrementalSingleByteEdit", "IncrementalNoEdit"} {
+		samples = append(samples,
+			sample{Suite: suite, Language: language, Backend: "gotreesitter", Iterations: 1, Metrics: map[string]float64{"ns/op": goBySuite[suite]}, Source: runDir + "/container.log"},
+			sample{Suite: suite, Language: language, Backend: "tree-sitter-c", Iterations: 1, Metrics: map[string]float64{"ns/op": 100}, Source: runDir + "/container.log"},
+		)
+	}
+	return samples
+}
+
+func benchLanguageForRunTest(t *testing.T, r report, language string) languageReport {
+	t.Helper()
+	for _, lr := range r.Languages {
+		if lr.Language == language {
+			return lr
+		}
+	}
+	t.Fatalf("language %q not in report languages %#v", language, r.Languages)
+	return languageReport{}
+}
+
+func benchLinesForRunTest(language string, goCount, cCount int) []string {
+	var lines []string
+	for _, suite := range []string{"Full", "IncrementalSingleByteEdit", "IncrementalNoEdit"} {
+		for i := 0; i < goCount; i++ {
+			lines = append(lines, fmt.Sprintf("BenchmarkParityRealCorpusParse%s/%s/gotreesitter-16 1 50 ns/op 1 files/op", suite, language))
+		}
+		for i := 0; i < cCount; i++ {
+			lines = append(lines, fmt.Sprintf("BenchmarkParityRealCorpusParse%s/%s/tree-sitter-c-16 1 100 ns/op 1 files/op", suite, language))
+		}
+	}
+	return lines
+}
+
+func buildParsedBenchRunReport(t *testing.T, containerLog, metadata string) report {
+	t.Helper()
+	root := t.TempDir()
+	runDir := filepath.Join(root, "20260601T000000Z-real-corpus-bench-go")
+	if err := os.Mkdir(runDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if containerLog != "" {
+		if err := os.WriteFile(filepath.Join(runDir, "container.log"), []byte(containerLog), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if metadata != "" {
+		if err := os.WriteFile(filepath.Join(runDir, "metadata.txt"), []byte(metadata), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := expandInputs([]string{root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	samples, err := parseBenchmarkFiles(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sample := range samples {
+		if sample.RunDir != runDir {
+			t.Fatalf("sample run dir=%q, want %q (sample=%#v)", sample.RunDir, runDir, sample)
+		}
+	}
+	failures, err := parseFailureFiles(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resources, err := parseRunResources(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempted, err := parseAttemptedLanguagesFiles(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return buildReport(files, samples, resources, failures, attempted)
+}
+
+func TestAbortedRunCannotMeetTargets(t *testing.T) {
+	runDir := "/runs/20260601T000000Z-real-corpus-bench-go"
+	abortedFailure := func(detail string) []failureSummary {
+		return []failureSummary{{
+			Language: "go",
+			Kind:     readinessBenchmarkRunAborted,
+			Detail:   detail,
+			Source:   runDir + "/metadata.txt",
+		}}
+	}
+	tests := []struct {
+		name     string
+		resource *runResource
+		failures []failureSummary
+		want     string
+	}{
+		{
+			name:     "completed exit zero",
+			resource: &runResource{SourceDir: runDir, Language: "go", ExitCode: intPtrForBenchRunTest(0), OOMKilled: boolPtrForBenchRunTest(false)},
+			want:     readinessMeetsTargets,
+		},
+		{
+			name:     "exit 137",
+			resource: &runResource{SourceDir: runDir, Language: "go", ExitCode: intPtrForBenchRunTest(137), OOMKilled: boolPtrForBenchRunTest(false)},
+			failures: abortedFailure("benchmark container exited with code 137 (oom_killed=false)"),
+			want:     readinessBenchmarkRunAborted,
+		},
+		{
+			name:     "exit 124 timeout",
+			resource: &runResource{SourceDir: runDir, Language: "go", ExitCode: intPtrForBenchRunTest(124), OOMKilled: boolPtrForBenchRunTest(false)},
+			failures: abortedFailure("benchmark command timed out with exit code 124"),
+			want:     readinessBenchmarkRunAborted,
+		},
+		{
+			name:     "exit 1",
+			resource: &runResource{SourceDir: runDir, Language: "go", ExitCode: intPtrForBenchRunTest(1), OOMKilled: boolPtrForBenchRunTest(false)},
+			failures: abortedFailure("benchmark container exited with code 1 (oom_killed=false)"),
+			want:     readinessBenchmarkRunAborted,
+		},
+		{
+			name:     "oom killed",
+			resource: &runResource{SourceDir: runDir, Language: "go", ExitCode: intPtrForBenchRunTest(0), OOMKilled: boolPtrForBenchRunTest(true)},
+			want:     readinessBenchmarkRunAborted,
+		},
+		{
+			name:     "missing completion evidence in resource",
+			resource: &runResource{SourceDir: runDir, Language: "go"},
+			want:     readinessBenchmarkRunAborted,
+		},
+		{
+			name: "missing completion evidence without resource",
+			want: readinessBenchmarkRunAborted,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			samples := completeSamplesForBenchRun("go", runDir)
+			var resources []runResource
+			if tc.resource != nil {
+				resources = append(resources, *tc.resource)
+			}
+			r := buildReport([]string{runDir + "/container.log"}, samples, resources, tc.failures, nil)
+			lang := benchLanguageForRunTest(t, r, "go")
+			if lang.Readiness != tc.want {
+				t.Fatalf("readiness=%q, want %q (lang=%#v)", lang.Readiness, tc.want, lang)
+			}
+			if lang.FullRatio != 0.5 || lang.EditRatio != 0.5 || lang.NoEditRatio != 0.5 {
+				t.Fatalf("diagnostic ratios not preserved: full=%v edit=%v noedit=%v", lang.FullRatio, lang.EditRatio, lang.NoEditRatio)
+			}
+			if len(r.Benchmarks) != 6 {
+				t.Fatalf("benchmark summaries=%d, want 6 diagnostic rows", len(r.Benchmarks))
+			}
+		})
+	}
+
+	completedMetadata := "label=real-corpus-bench-go\nexit_code=0\noom_killed=false\nstate_error=\ncommand=env GTS_REAL_CORPUS_BENCH_LANGS=go go test . -count=1\n"
+	containerLog := strings.Join(benchLinesForRunTest("go", 1, 1), "\n") + "\n"
+	parsedTests := []struct {
+		name      string
+		container string
+		metadata  string
+		want      string
+	}{
+		{"parsed completed run", containerLog, completedMetadata, readinessMeetsTargets},
+		{"parsed exit 137 run", containerLog, strings.Replace(completedMetadata, "exit_code=0", "exit_code=137", 1), readinessBenchmarkRunAborted},
+		{"parsed state error run", containerLog, strings.Replace(completedMetadata, "state_error=\n", "state_error=docker exploded\n", 1), readinessBenchmarkRunAborted},
+		{"parsed wall timed out run", containerLog, "label=real-corpus-bench-go\nexit_code=0\noom_killed=false\nstate_error=\nwall_timed_out=true\ncommand=timeout --foreground --kill-after=30s 2m env GTS_REAL_CORPUS_BENCH_LANGS=go go test . -count=1\n", readinessBenchmarkRunAborted},
+		{"parsed missing completion run", containerLog, "", readinessBenchmarkRunAborted},
+		{"parsed incomplete backend repetitions", strings.Join(benchLinesForRunTest("go", 3, 2), "\n") + "\n", strings.Replace(completedMetadata, "-count=1", "-count=3", 1), readinessIncompleteMeasurement},
+	}
+	for _, tc := range parsedTests {
+		t.Run(tc.name, func(t *testing.T) {
+			r := buildParsedBenchRunReport(t, tc.container, tc.metadata)
+			lang := benchLanguageForRunTest(t, r, "go")
+			if lang.Readiness != tc.want {
+				t.Fatalf("readiness=%q, want %q (lang=%#v failures=%#v runs=%#v)", lang.Readiness, tc.want, lang, r.Failures, r.Runs)
+			}
+			if lang.FullRatio != 0.5 || lang.EditRatio != 0.5 || lang.NoEditRatio != 0.5 {
+				t.Fatalf("diagnostic ratios not preserved: full=%v edit=%v noedit=%v", lang.FullRatio, lang.EditRatio, lang.NoEditRatio)
+			}
+		})
+	}
+}
+
+func TestIncompleteRunPairing(t *testing.T) {
+	t.Run("split across completed runs", func(t *testing.T) {
+		runA := "/runs/a-real-corpus-bench-go"
+		runB := "/runs/b-real-corpus-bench-go"
+		var samples []sample
+		for _, suite := range []string{"Full", "IncrementalSingleByteEdit", "IncrementalNoEdit"} {
+			samples = append(samples,
+				sample{Suite: suite, Language: "go", Backend: "gotreesitter", Iterations: 1, Metrics: map[string]float64{"ns/op": 50}, Source: runA + "/container.log"},
+				sample{Suite: suite, Language: "go", Backend: "tree-sitter-c", Iterations: 1, Metrics: map[string]float64{"ns/op": 100}, Source: runB + "/container.log"},
+			)
+		}
+		resources := []runResource{
+			{SourceDir: runA, Language: "go", ExitCode: intPtrForBenchRunTest(0), OOMKilled: boolPtrForBenchRunTest(false)},
+			{SourceDir: runB, Language: "go", ExitCode: intPtrForBenchRunTest(0), OOMKilled: boolPtrForBenchRunTest(false)},
+		}
+		r := buildReport(nil, samples, resources, nil, nil)
+		lang := benchLanguageForRunTest(t, r, "go")
+		if lang.Readiness == readinessMeetsTargets {
+			t.Fatalf("split runs combined into apparent completeness: %#v", lang)
+		}
+		if lang.Readiness != readinessIncompleteMeasurement {
+			t.Fatalf("readiness=%q, want %q (lang=%#v)", lang.Readiness, readinessIncompleteMeasurement, lang)
+		}
+		if lang.FullRatio != 0.5 || lang.EditRatio != 0.5 || lang.NoEditRatio != 0.5 {
+			t.Fatalf("diagnostic ratios not preserved: full=%v edit=%v noedit=%v", lang.FullRatio, lang.EditRatio, lang.NoEditRatio)
+		}
+	})
+
+	t.Run("aborted sibling blocks completed run", func(t *testing.T) {
+		runA := "/runs/a-real-corpus-bench-go"
+		runB := "/runs/b-real-corpus-bench-go"
+		samples := completeSamplesForBenchRun("go", runA)
+		samples = append(samples, sample{Suite: "Full", Language: "go", Backend: "gotreesitter", Iterations: 1, Metrics: map[string]float64{"ns/op": 1000}, Source: runB + "/container.log"})
+		resources := []runResource{
+			{SourceDir: runA, Language: "go", ExitCode: intPtrForBenchRunTest(0), OOMKilled: boolPtrForBenchRunTest(false)},
+			{SourceDir: runB, Language: "go", ExitCode: intPtrForBenchRunTest(137), OOMKilled: boolPtrForBenchRunTest(false)},
+		}
+		failures := []failureSummary{{
+			Language: "go",
+			Kind:     readinessBenchmarkRunAborted,
+			Detail:   "benchmark container exited with code 137 (oom_killed=false)",
+			Source:   runB + "/metadata.txt",
+		}}
+		r := buildReport(nil, samples, resources, failures, nil)
+		lang := benchLanguageForRunTest(t, r, "go")
+		if lang.Readiness != readinessBenchmarkRunAborted {
+			t.Fatalf("readiness=%q, want %q (lang=%#v)", lang.Readiness, readinessBenchmarkRunAborted, lang)
+		}
+		if lang.FullRatio != 0.5 {
+			t.Fatalf("full ratio=%v, want qualifying-run ratio 0.5", lang.FullRatio)
+		}
+		if !strings.Contains(lang.Failure, "137") {
+			t.Fatalf("failure=%q, want it to mention exit 137", lang.Failure)
+		}
+	})
+
+	t.Run("incomplete backend repetitions", func(t *testing.T) {
+		containerLog := strings.Join(benchLinesForRunTest("go", 3, 2), "\n") + "\n"
+		metadata := "label=real-corpus-bench-go\nexit_code=0\noom_killed=false\nstate_error=\ncommand=env GTS_REAL_CORPUS_BENCH_LANGS=go go test . -count=3\n"
+		r := buildParsedBenchRunReport(t, containerLog, metadata)
+		lang := benchLanguageForRunTest(t, r, "go")
+		if lang.Readiness != readinessIncompleteMeasurement {
+			t.Fatalf("readiness=%q, want %q (lang=%#v runs=%#v)", lang.Readiness, readinessIncompleteMeasurement, lang, r.Runs)
+		}
+	})
+
+	t.Run("two qualifying runs do not pool", func(t *testing.T) {
+		older := "/runs/20260601T000000Z-real-corpus-bench-go"
+		newer := "/runs/20260608T000000Z-real-corpus-bench-go"
+		samples := benchRunSamplesWithGoValues("go", older, 50, 50, 50)
+		samples = append(samples, benchRunSamplesWithGoValues("go", newer, 120, 50, 50)...)
+		resources := []runResource{
+			{SourceDir: older, Language: "go", ExitCode: intPtrForBenchRunTest(0), OOMKilled: boolPtrForBenchRunTest(false)},
+			{SourceDir: newer, Language: "go", ExitCode: intPtrForBenchRunTest(0), OOMKilled: boolPtrForBenchRunTest(false)},
+		}
+		r := buildReport(nil, samples, resources, nil, nil)
+		lang := benchLanguageForRunTest(t, r, "go")
+		if lang.Readiness == readinessMeetsTargets {
+			t.Fatalf("two qualifying runs pooled into a pass: %#v", lang)
+		}
+		if lang.Readiness != readinessNeedsFullParseWork {
+			t.Fatalf("readiness=%q, want %q (lang=%#v)", lang.Readiness, readinessNeedsFullParseWork, lang)
+		}
+		if lang.FullRatio != 1.2 {
+			t.Fatalf("full ratio=%v, want 1.2 from the worst qualifying run", lang.FullRatio)
+		}
+		if lang.FullGoNanos != 120 || lang.FullCNanos != 100 {
+			t.Fatalf("full nanos go=%v c=%v, want 120/100 from the run that set the full ratio", lang.FullGoNanos, lang.FullCNanos)
+		}
+		if lang.EditRatio != 0.5 || lang.NoEditRatio != 0.5 {
+			t.Fatalf("edit=%v noedit=%v, want 0.5/0.5", lang.EditRatio, lang.NoEditRatio)
+		}
+		if got := lang.GoSuiteMetrics["Full"]["ns/op"]; got != 85 {
+			t.Fatalf("pooled diagnostic Full go ns/op=%v, want 85", got)
+		}
+		foundNote := false
+		for _, note := range lang.QualityNotes {
+			if note == "2 qualifying runs; verdict uses the worst run" {
+				foundNote = true
+			}
+		}
+		if !foundNote {
+			t.Fatalf("quality notes=%#v, want worst-run note for 2 qualifying runs", lang.QualityNotes)
+		}
+	})
+
+	t.Run("two qualifying runs worst per lane", func(t *testing.T) {
+		runA := "/runs/20260601T000000Z-real-corpus-bench-go"
+		runB := "/runs/20260608T000000Z-real-corpus-bench-go"
+		samples := benchRunSamplesWithGoValues("go", runA, 90, 105, 50)
+		samples = append(samples, benchRunSamplesWithGoValues("go", runB, 105, 90, 50)...)
+		resources := []runResource{
+			{SourceDir: runA, Language: "go", ExitCode: intPtrForBenchRunTest(0), OOMKilled: boolPtrForBenchRunTest(false)},
+			{SourceDir: runB, Language: "go", ExitCode: intPtrForBenchRunTest(0), OOMKilled: boolPtrForBenchRunTest(false)},
+		}
+		r := buildReport(nil, samples, resources, nil, nil)
+		lang := benchLanguageForRunTest(t, r, "go")
+		if lang.Readiness != readinessNeedsFullAndIncrWork {
+			t.Fatalf("readiness=%q, want %q (lang=%#v)", lang.Readiness, readinessNeedsFullAndIncrWork, lang)
+		}
+		if lang.FullRatio != 1.05 || lang.EditRatio != 1.05 || lang.NoEditRatio != 0.5 {
+			t.Fatalf("ratios full=%v edit=%v noedit=%v, want 1.05/1.05/0.5", lang.FullRatio, lang.EditRatio, lang.NoEditRatio)
+		}
+		if lang.FullGoNanos != 105 || lang.FullCNanos != 100 || lang.EditGoNanos != 105 || lang.EditCNanos != 100 {
+			t.Fatalf("nanos full=%v/%v edit=%v/%v, want 105/100 for both worst lanes", lang.FullGoNanos, lang.FullCNanos, lang.EditGoNanos, lang.EditCNanos)
+		}
+	})
+}
+
+func TestLogScannerRejectsOversizedRecord(t *testing.T) {
+	t.Run("container log", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "container.log")
+		data := strings.Repeat("x", logScannerMaxTokenSize+1) + "\nMaximum resident set size (kbytes): 1234\n"
+		if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		files, err := expandInputs([]string{dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := parseRunResources(files); err == nil {
+			t.Fatal("parseRunResources accepted oversized record")
+		} else {
+			if !strings.Contains(err.Error(), path) {
+				t.Fatalf("error %q does not retain input path %q", err, path)
+			}
+			if !strings.Contains(err.Error(), "token too long") {
+				t.Fatalf("error %q does not report token too long", err)
+			}
+		}
+	})
+	t.Run("metadata", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "metadata.txt")
+		data := "command=" + strings.Repeat("y", logScannerMaxTokenSize+1) + "\n"
+		if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		files, err := expandInputs([]string{dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := parseRunResources(files); err == nil {
+			t.Fatal("parseRunResources accepted oversized metadata record")
+		} else {
+			if !strings.Contains(err.Error(), path) {
+				t.Fatalf("error %q does not retain input path %q", err, path)
+			}
+			if !strings.Contains(err.Error(), "token too long") {
+				t.Fatalf("error %q does not report token too long", err)
+			}
+		}
+	})
 }
