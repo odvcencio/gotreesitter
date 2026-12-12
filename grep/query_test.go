@@ -462,3 +462,110 @@ func helperFunc() error {
 		t.Error("expected processData in filtered results")
 	}
 }
+
+// TestRunQueryReplace_ExactTargetPreservesFunctionBody is a regression
+// test for RF-2024-1: query replacement must use the validated exact
+// target span and not widen it to the enclosing declaration, so the
+// function body survives.
+func TestRunQueryReplace_ExactTargetPreservesFunctionBody(t *testing.T) {
+	if grammars.DetectLanguageByName("go") == nil {
+		t.Skip("go grammar not available")
+	}
+	source := []byte("package p\n\nfunc TestAdd() { verifyAddition() }\n")
+	want := "package p\n\nfunc TestAdd(t *testing.T) { verifyAddition() }\n"
+
+	qr, err := RunQuery(`find go::func $NAME() replace { func $NAME(t *testing.T) }`, source, defaultResolver)
+	if err != nil {
+		t.Fatalf("RunQuery error: %v", err)
+	}
+	defer qr.Release()
+
+	if qr.ReplaceResult == nil {
+		t.Fatal("expected non-nil ReplaceResult")
+	}
+	if got := string(ApplyEdits(source, qr.ReplaceResult.Edits)); got != want {
+		t.Errorf("rewritten source = %q, want %q", got, want)
+	}
+}
+
+// TestFinishQueryReleasesOwnerOnDiscard is a regression test for
+// RF-2024-2: when finishQuery discards matches (filter compile error,
+// filtering to empty, or replacement error) it must release the shared
+// tree owner exactly once, since no QueryResult survives to Release.
+func TestFinishQueryReleasesOwnerOnDiscard(t *testing.T) {
+	lang := testLang(t, "javascript")
+	source := []byte(`console.log("hi")`)
+
+	matchResults := func(t *testing.T) []Result {
+		t.Helper()
+		results, err := Match(lang, `console.log($X)`, source)
+		if err != nil {
+			t.Fatalf("Match error: %v", err)
+		}
+		if len(results) != 1 {
+			t.Fatalf("expected 1 result, got %d", len(results))
+		}
+		return results
+	}
+
+	t.Run("filter error", func(t *testing.T) {
+		results := matchResults(t)
+		defer ReleaseResults(results)
+		qr, err := finishQuery(Query{
+			Lang:    "javascript",
+			Pattern: `console.log($X)`,
+			Where:   `matches($X, "[invalid")`,
+		}, results, source, lang)
+		if err == nil {
+			t.Fatal("expected filter compile error, got nil")
+		}
+		if qr != nil {
+			t.Errorf("expected nil QueryResult on filter error, got %+v", qr)
+		}
+		if got := ownerReleaseCount(results); got != 1 {
+			t.Errorf("owner releases after filter error = %d, want exactly 1", got)
+		}
+	})
+
+	t.Run("filtered to empty", func(t *testing.T) {
+		results := matchResults(t)
+		defer ReleaseResults(results)
+		qr, err := finishQuery(Query{
+			Lang:    "javascript",
+			Pattern: `console.log($X)`,
+			Where:   `matches($X, "^nomatch$")`,
+		}, results, source, lang)
+		if err != nil {
+			t.Fatalf("finishQuery error: %v", err)
+		}
+		if qr == nil || len(qr.Matches) != 0 {
+			t.Fatalf("expected empty QueryResult, got %+v", qr)
+		}
+		if got := ownerReleaseCount(results); got != 1 {
+			t.Errorf("owner releases after filtering to empty = %d, want exactly 1", got)
+		}
+		qr.Release()
+		if got := ownerReleaseCount(results); got != 1 {
+			t.Errorf("owner releases after QueryResult.Release = %d, want exactly 1", got)
+		}
+	})
+
+	t.Run("replacement error", func(t *testing.T) {
+		results := matchResults(t)
+		defer ReleaseResults(results)
+		qr, err := finishQuery(Query{
+			Lang:    "javascript",
+			Pattern: `console.log($X)`,
+			Replace: `console.info$X`,
+		}, results, source, nil)
+		if err == nil {
+			t.Fatal("expected replacement error, got nil")
+		}
+		if qr != nil {
+			t.Errorf("expected nil QueryResult on replacement error, got %+v", qr)
+		}
+		if got := ownerReleaseCount(results); got != 1 {
+			t.Errorf("owner releases after replacement error = %d, want exactly 1", got)
+		}
+	})
+}

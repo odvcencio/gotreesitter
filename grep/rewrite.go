@@ -42,25 +42,23 @@ func Replace(lang *gotreesitter.Language, pattern string, replacement string, so
 		return nil, fmt.Errorf("replace: %w", err)
 	}
 
-	// Parse the source.
-	tree, err := parseSnippet(lang, source)
+	// Count ERROR nodes in the original source for validation after rewriting.
+	origErrors, err := countSourceErrors(lang, source)
 	if err != nil {
 		return nil, fmt.Errorf("replace: parse source: %w", err)
 	}
-	bt := gotreesitter.Bind(tree)
-	defer bt.Release()
 
-	root := bt.RootNode()
-	if root == nil {
-		return &ReplaceResult{}, nil
+	// Convert matches through the same conversion logic as query results
+	// (executeMatch/convertMatch) so each result carries its validated
+	// exact target bounds. The compiler's private boundary captures are
+	// consumed during conversion and never widen an edit here.
+	results, err := executeMatch(cp, source)
+	if err != nil {
+		return nil, fmt.Errorf("replace: %w", err)
 	}
+	defer ReleaseResults(results)
 
-	// Count ERROR nodes in the original source for validation after rewriting.
-	origErrors := countErrorNodes(root)
-
-	// Execute the query to find all matches.
-	matches := cp.Query.ExecuteNode(root, lang, source)
-	if len(matches) == 0 {
+	if len(results) == 0 {
 		return &ReplaceResult{}, nil
 	}
 
@@ -68,10 +66,7 @@ func Replace(lang *gotreesitter.Language, pattern string, replacement string, so
 	// S-expression mode.
 	hasMeta := len(cp.MetaVars) > 0
 
-	// Build the capture name mapping (reuses logic from match.go).
-	capToMeta := buildCaptureMap(cp.MetaVars)
-
-	// Convert each query match into a candidate edit.
+	// Convert each result into a candidate edit.
 	type candidate struct {
 		startByte uint32
 		endByte   uint32
@@ -79,67 +74,19 @@ func Replace(lang *gotreesitter.Language, pattern string, replacement string, so
 	}
 	var candidates []candidate
 
-	for _, m := range matches {
-		if len(m.Captures) == 0 {
+	for _, r := range results {
+		matchStart, matchEnd, ok := r.targetBounds()
+		if !ok {
+			// Skip code-pattern results with no validated target instead
+			// of expanding to an arbitrary enclosing node.
 			continue
 		}
 
-		// Compute the union span of all captures (including internal _lit_ ones)
-		// so we can find the enclosing AST node.
-		var spanStart, spanEnd uint32
-		first := true
-
-		// Also collect user-facing capture texts for template substitution.
-		capTexts := make(map[string]string)
-
-		for _, c := range m.Captures {
-			if c.Node == nil {
-				continue
-			}
-			sb, eb := c.ByteRange()
-
-			if first {
-				spanStart = sb
-				spanEnd = eb
-				first = false
-			} else {
-				if sb < spanStart {
-					spanStart = sb
-				}
-				if eb > spanEnd {
-					spanEnd = eb
-				}
-			}
-
-			// Collect user-facing captures for template substitution.
-			name := c.Name
-			if capToMeta != nil {
-				if metaName, ok := capToMeta[name]; ok {
-					name = metaName
-				}
-			}
-			if !strings.HasPrefix(name, "_lit_") {
-				capTexts[name] = c.Text(source)
-			}
+		capTexts := make(map[string]string, len(r.Captures))
+		for name, capture := range r.Captures {
+			capTexts[name] = string(capture.Text)
 		}
 
-		if first {
-			// No captures with valid nodes.
-			continue
-		}
-
-		// Find the smallest AST node that fully encloses all captures.
-		// This gives us the true match root — e.g., the function_declaration
-		// node rather than just the captured identifier and parameter list.
-		matchRoot := findMatchRoot(root, spanStart, spanEnd)
-		matchStart := spanStart
-		matchEnd := spanEnd
-		if matchRoot != nil {
-			matchStart = matchRoot.StartByte()
-			matchEnd = matchRoot.EndByte()
-		}
-
-		// Apply template substitution.
 		replaced := substituteTemplate(replacement, capTexts, hasMeta)
 
 		candidates = append(candidates, candidate{

@@ -120,10 +120,23 @@ func executeQuery(stmt Query, source []byte, lang *gotreesitter.Language) (*Quer
 		return nil, fmt.Errorf("query match: %w", err)
 	}
 
+	return finishQuery(stmt, results, source, lang)
+}
+
+// finishQuery applies the where-clause filter and replacement clause to
+// match results produced by Match or MatchSexp, taking ownership of their
+// shared backing tree. Ownership passes to the returned QueryResult only
+// on success with at least one match; on every error path and when
+// filtering removes all matches, the pre-filter results are released
+// exactly once, since no surviving result remains for Release to reach.
+func finishQuery(stmt Query, results []Result, source []byte, lang *gotreesitter.Language) (*QueryResult, error) {
+	original := results
+
 	// Step 2: Apply where-clause filter.
 	if stmt.Where != "" {
 		filter, err := CompileWhere(stmt.Where)
 		if err != nil {
+			ReleaseResults(original)
 			return nil, fmt.Errorf("query where: %w", err)
 		}
 		var filtered []Result
@@ -135,14 +148,20 @@ func executeQuery(stmt Query, source []byte, lang *gotreesitter.Language) (*Quer
 		results = filtered
 	}
 
+	if len(results) == 0 {
+		ReleaseResults(original)
+		return &QueryResult{Matches: results}, nil
+	}
+
 	qr := &QueryResult{
 		Matches: results,
 	}
 
 	// Step 3: Compute replacement edits if a replace clause is present.
-	if stmt.Replace != "" && len(results) > 0 {
-		rr, err := computeEdits(results, stmt.Replace, source, lang)
+	if stmt.Replace != "" {
+		rr, err := computeEdits(results, stmt.Replace, source, lang, stmt.Lang != "sexp")
 		if err != nil {
+			ReleaseResults(original)
 			return nil, fmt.Errorf("query replace: %w", err)
 		}
 		qr.ReplaceResult = rr
@@ -154,7 +173,11 @@ func executeQuery(stmt Query, source []byte, lang *gotreesitter.Language) (*Quer
 // computeEdits builds replacement edits from a set of match results and a
 // replacement template. This is used when where-clause filtering has been
 // applied, so we cannot delegate to Replace (which re-does its own matching).
-func computeEdits(results []Result, replacement string, source []byte, lang *gotreesitter.Language) (*ReplaceResult, error) {
+func computeEdits(results []Result, replacement string, source []byte, lang *gotreesitter.Language, codePattern bool) (*ReplaceResult, error) {
+	if lang == nil {
+		return nil, fmt.Errorf("parse source: nil language")
+	}
+
 	// Parse the source to get the AST for match root finding.
 	tree, err := parseSnippet(lang, source)
 	if err != nil {
@@ -178,23 +201,34 @@ func computeEdits(results []Result, replacement string, source []byte, lang *got
 	var candidates []candidate
 
 	for _, r := range results {
-		if len(r.Captures) == 0 {
-			continue
+		// Use the validated exact target bounds as the edit span; never
+		// widen them to an enclosing node (that would delete trailing
+		// components such as a function body the pattern did not cover).
+		matchStart, matchEnd, hasTarget := r.targetBounds()
+		if !hasTarget {
+			if codePattern {
+				// Skip code-pattern results with no validated target
+				// instead of expanding to an arbitrary enclosing node.
+				continue
+			}
+			if len(r.Captures) == 0 {
+				continue
+			}
+			// Raw S-expression results have no validated target; fall
+			// back to the smallest AST node enclosing all captures.
+			matchRoot := findMatchRoot(root, r.StartByte, r.EndByte)
+			matchStart = r.StartByte
+			matchEnd = r.EndByte
+			if matchRoot != nil {
+				matchStart = matchRoot.StartByte()
+				matchEnd = matchRoot.EndByte()
+			}
 		}
 
 		// Build capture text map for template substitution.
 		capTexts := make(map[string]string, len(r.Captures))
 		for name, cap := range r.Captures {
 			capTexts[name] = string(cap.Text)
-		}
-
-		// Find the match root — smallest AST node enclosing all captures.
-		matchRoot := findMatchRoot(root, r.StartByte, r.EndByte)
-		matchStart := r.StartByte
-		matchEnd := r.EndByte
-		if matchRoot != nil {
-			matchStart = matchRoot.StartByte()
-			matchEnd = matchRoot.EndByte()
 		}
 
 		// Apply template substitution.

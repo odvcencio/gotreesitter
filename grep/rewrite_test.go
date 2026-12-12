@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+
+	"github.com/odvcencio/gotreesitter/grammars"
 )
 
 // --------------------------------------------------------------------------
@@ -263,6 +265,32 @@ func bar() {}
 	}
 	if !strings.Contains(resultStr, "func bar(ctx context.Context)") {
 		t.Error("expected func bar(ctx context.Context) in result")
+	}
+}
+
+// TestReplace_ExactTargetPreservesFunctionBody is a regression test for
+// RF-2024-1: replacing a signature pattern must use the validated exact
+// target span, not the whole matched declaration, so the body survives.
+func TestReplace_ExactTargetPreservesFunctionBody(t *testing.T) {
+	entry := grammars.DetectLanguageByName("go")
+	if entry == nil {
+		t.Skip("go grammar not available")
+	}
+	lang := entry.Language()
+
+	source := []byte("package p\n\nfunc TestAdd() { verifyAddition() }\n")
+	want := "package p\n\nfunc TestAdd(t *testing.T) { verifyAddition() }\n"
+
+	rr, err := Replace(lang, `func $NAME()`, `func $NAME(t *testing.T)`, source)
+	if err != nil {
+		t.Fatalf("Replace error: %v", err)
+	}
+	if len(rr.Edits) != 1 {
+		t.Fatalf("expected 1 edit, got %d", len(rr.Edits))
+	}
+
+	if got := string(ApplyEdits(source, rr.Edits)); got != want {
+		t.Errorf("rewritten source = %q, want %q", got, want)
 	}
 }
 
