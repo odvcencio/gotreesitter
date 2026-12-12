@@ -110,43 +110,150 @@ func runPublicNullableSiblingRepeatWitness(t *testing.T) {
 	}
 }
 
-// TestPublicNullableAlternationArmRepeatRejected covers RF-2022b-1 on the
-// public query path: a multi-step optional alternation arm repeated with
-// '+' or '*' must be rejected with a source-located error, matching the
-// internal compiler. The same alternation without '?' must still compile.
-func TestPublicNullableAlternationArmRepeatRejected(t *testing.T) {
-	lang := grammars.JsonLanguage()
+// publicTerminationWitnessChild runs the calling top-level test again in a child
+// process under a hard timeout and reports whether the caller is that
+// child. A cursor that never returns then kills the child instead of
+// leaving a goroutine spinning in the test process. The parent fails when
+// the child times out, fails, or does not report the test as passed.
+func publicTerminationWitnessChild(t *testing.T) bool {
+	t.Helper()
+	if os.Getenv(queryTerminationHelperEnv) == "1" {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+t.Name()+"$", "-test.count=1", "-test.v", "-test.timeout=40s")
+	cmd.Env = append(os.Environ(), queryTerminationHelperEnv+"=1")
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() == context.DeadlineExceeded {
+		t.Fatalf("%s: child process timed out after 30s\n%s", t.Name(), out)
+	}
+	if err != nil {
+		t.Fatalf("%s: child process failed: %v\n%s", t.Name(), err, out)
+	}
+	if !strings.Contains(string(out), "--- PASS: "+t.Name()+" ") {
+		t.Fatalf("%s: child process did not pass the test\n%s", t.Name(), out)
+	}
+	return false
+}
 
-	for _, suffix := range []string{"+", "*"} {
-		source := `[((number) (string))? (pair)]` + suffix
-		quantPos := strings.Index(source, suffix)
-		q, err := gotreesitter.NewQuery(source, lang)
-		if err == nil {
-			_ = q
-			t.Fatalf("NewQuery(%q) unexpectedly succeeded, want nullable repetition rejection", source)
-		}
-		wantPosition := fmt.Sprintf("position %d", quantPos)
-		if !strings.Contains(err.Error(), wantPosition) {
-			t.Fatalf("NewQuery(%q) error = %q, want it to contain %q", source, err.Error(), wantPosition)
+func drainPublicQuery(t *testing.T, q *gotreesitter.Query, lang *gotreesitter.Language, input string) {
+	t.Helper()
+	src := []byte(input)
+	tree, err := gotreesitter.NewParser(lang).Parse(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tree.Release()
+	cur := q.Exec(tree.RootNode(), lang, src)
+	for {
+		if _, ok := cur.NextMatch(); !ok {
+			return
 		}
 	}
+}
 
-	control := `[((number) (string)) (pair)]+`
-	cq, err := gotreesitter.NewQuery(control, lang)
+func checkPublicRepeats(t *testing.T, valid, invalid []string) {
+	t.Helper()
+	lang := grammars.JsonLanguage()
+	for _, source := range valid {
+		q, err := gotreesitter.NewQuery(source, lang)
+		if err != nil {
+			t.Errorf("NewQuery(%q): %v", source, err)
+			continue
+		}
+		for _, input := range []string{"", "1", `[1,"a",{"k":2}]`} {
+			drainPublicQuery(t, q, lang, input)
+		}
+	}
+	for _, source := range invalid {
+		_, err := gotreesitter.NewQuery(source, lang)
+		want := fmt.Sprintf("position %d", strings.Index(source, "+"))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("NewQuery(%q): %v, want %s", source, err, want)
+		}
+	}
+}
+
+func TestPublicRepeatTerminationFollowsCAndLoweredPlan(t *testing.T) {
+	if !publicTerminationWitnessChild(t) {
+		return
+	}
+	// These rows check termination only. For [((number)? (string)?)+ (pair)]
+	// lowering rewires the repeat step to the next arm, losing the repetition
+	// and gaining pattern-map entries. This existing behavior differs from C.
+	checkPublicRepeats(t, []string{
+		`((number)? (string)?)*`,
+		`[(number) (string)?]*`,
+		`[((number)? (string)?)+ (pair)]`,
+		`[((number)?)+ (pair)]`,
+	}, []string{
+		`((number)? (string)?)+`,
+		`[(pair) ((number) (string))?]+`,
+		`(document ((number)? (string)?)+)`,
+		`(((number)? (string)?)+ (pair))?`,
+		`[(pair) ((number)? (string)?)+]`,
+		`((number)?)+`,
+		`(((number)? (string)?)+)?`,
+		`[(document ((number)? (string)?)+ .) (pair)]`,
+		`[(document (((number)? (string)?)+ (pair)) .) (string)]`,
+		`(((number)?)+)?`,
+	})
+	// Stricter than the old public parser. C loops in the wildcard root walk.
+	checkPublicRepeats(t, nil, []string{"(_ (number)?)+"})
+}
+
+func TestPublicAlternationArmRepeatFollowsCAndLoweredPlan(t *testing.T) {
+	if !publicTerminationWitnessChild(t) {
+		return
+	}
+	checkPublicRepeats(t, []string{
+		`[(number)? (string)]+`,
+		`[(number)? (string)]*`,
+		`[((number) (string))? (pair)]+`,
+		`[((number) (string))? (pair)]*`,
+	}, []string{
+		`[(pair) ((number) (string))?]+`,
+	})
+	lang := grammars.JsonLanguage()
+	q, err := gotreesitter.NewQuery("[((number) (string)) (pair)]+", lang)
 	if err != nil {
-		t.Fatalf("NewQuery(%q) error = %v, want success", control, err)
+		t.Fatal(err)
 	}
 	for _, input := range []string{"", "1", `[1,"a"]`} {
-		tree, perr := gotreesitter.NewParser(lang).Parse([]byte(input))
-		if perr != nil {
-			t.Fatalf("parse %q for %q: %v", input, control, perr)
+		drainPublicQuery(t, q, lang, input)
+	}
+}
+
+func TestPublicWildcardRootAlternationArmCaptured(t *testing.T) {
+	if !publicTerminationWitnessChild(t) {
+		return
+	}
+	lang := grammars.JsonLanguage()
+	q, err := gotreesitter.NewQuery("[(_ (number)?) (string) @s]", lang)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := []byte(`"a"`)
+	tree, err := gotreesitter.NewParser(lang).Parse(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tree.Release()
+	cur := q.Exec(tree.RootNode(), lang, src)
+	found := false
+	for {
+		m, ok := cur.NextMatch()
+		if !ok {
+			break
 		}
-		cur := cq.Exec(tree.RootNode(), lang, []byte(input))
-		for {
-			if _, ok := cur.NextMatch(); !ok {
-				break
+		for _, c := range m.Captures {
+			if c.Name == "s" && c.Node.Type(lang) == "string" {
+				found = true
 			}
 		}
-		tree.Release()
+	}
+	if !found {
+		t.Error("string arm did not capture @s")
 	}
 }

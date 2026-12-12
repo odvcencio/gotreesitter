@@ -3,13 +3,16 @@ package engine
 import (
 	"fmt"
 	"unicode"
+
+	"github.com/odvcencio/gotreesitter/internal/query"
 )
 
 type queryParser struct {
-	input string
-	pos   int
-	lang  *Language
-	q     *Query
+	repeatQuantPositions []int // Byte positions of + and * in the current top-level pattern.
+	input                string
+	pos                  int
+	lang                 *Language
+	q                    *Query
 }
 
 func (p *queryParser) parse() error {
@@ -19,6 +22,7 @@ func (p *queryParser) parse() error {
 			break
 		}
 
+		p.repeatQuantPositions = p.repeatQuantPositions[:0]
 		ch := p.input[p.pos]
 
 		if ch == '(' && p.pos+1 < len(p.input) && p.input[p.pos+1] == '#' {
@@ -49,6 +53,9 @@ func (p *queryParser) parse() error {
 			applyWildcardRootSkip(pat)
 			pat.startByte = startByte
 			pat.endByte = uint32(p.pos)
+			if err := p.checkPatternTermination(pat); err != nil {
+				return err
+			}
 			if err := p.validatePatternPredicates(pat); err != nil {
 				return err
 			}
@@ -63,6 +70,9 @@ func (p *queryParser) parse() error {
 			}
 			pat.startByte = startByte
 			pat.endByte = uint32(p.pos)
+			if err := p.checkPatternTermination(pat); err != nil {
+				return err
+			}
 			if err := p.validatePatternPredicates(pat); err != nil {
 				return err
 			}
@@ -77,6 +87,9 @@ func (p *queryParser) parse() error {
 			}
 			pat.startByte = startByte
 			pat.endByte = uint32(p.pos)
+			if err := p.checkPatternTermination(pat); err != nil {
+				return err
+			}
 			if err := p.validatePatternPredicates(pat); err != nil {
 				return err
 			}
@@ -93,6 +106,9 @@ func (p *queryParser) parse() error {
 			}
 			pat.startByte = startByte
 			pat.endByte = uint32(p.pos)
+			if err := p.checkPatternTermination(pat); err != nil {
+				return err
+			}
 			if err := p.validatePatternPredicates(pat); err != nil {
 				return err
 			}
@@ -107,6 +123,9 @@ func (p *queryParser) parse() error {
 			}
 			pat.startByte = startByte
 			pat.endByte = uint32(p.pos)
+			if err := p.checkPatternTermination(pat); err != nil {
+				return err
+			}
 			if err := p.validatePatternPredicates(pat); err != nil {
 				return err
 			}
@@ -137,10 +156,6 @@ func (p *queryParser) parsePattern(depth int, parentSymbolHint Symbol) (*Pattern
 		return nil, err
 	}
 	if err := p.parsePatternBody(pat, depth, parentSymbolHint, rootIdx); err != nil {
-		return nil, err
-	}
-	bodyNullable, _ := engineQueryStepSubtreeNullable(pat.steps, rootIdx)
-	if err := p.rejectNullableRepeat(bodyNullable); err != nil {
 		return nil, err
 	}
 	if err := p.parseStepSuffix(pat, rootIdx); err != nil {
@@ -530,88 +545,40 @@ func (b *patternBodyParser) parseFieldChild(fieldName string) error {
 	return nil
 }
 
-// engineQueryStepSubtreeNullable reports whether the preorder step subtree
-// at idx can match without consuming a node, including its own quantifier.
-// A synthetic sequence is nullable when every direct sibling is nullable,
-// an alternation is nullable when an arm is nullable, a concrete step
-// consumes its node, and '?' or '*' permit zero consumption.
-func engineQueryStepSubtreeNullable(steps []QueryStep, idx int) (bool, int) {
-	if idx < 0 || idx >= len(steps) {
-		return true, idx
-	}
-	root := &steps[idx]
-	endIdx := idx + 1
-	for endIdx < len(steps) && steps[endIdx].depth > root.depth {
-		endIdx++
-	}
-	if root.quantifier == queryQuantifierZeroOrOne || root.quantifier == queryQuantifierZeroOrMore {
-		return true, endIdx
-	}
-	bodyNullable := false
-	switch {
-	case root.synthetic:
-		bodyNullable = engineQueryStepsSequenceNullable(steps, idx+1, endIdx)
-	case len(root.alternatives) > 0:
-		for i := range root.alternatives {
-			if engineAlternativeNullable(&root.alternatives[i]) {
-				bodyNullable = true
-				break
-			}
-		}
-	default:
-		bodyNullable = false
-	}
-	return bodyNullable, endIdx
-}
-
-func engineQueryStepsSequenceNullable(steps []QueryStep, start, end int) bool {
-	for i := start; i < end; {
-		nullable, next := engineQueryStepSubtreeNullable(steps, i)
-		if !nullable {
-			return false
-		}
-		if next <= i {
-			return false
-		}
-		i = next
-	}
-	return true
-}
-
-func engineAlternativeNullable(alt *alternativeSymbol) bool {
-	if len(alt.steps) == 0 {
-		return false
-	}
-	return engineQueryStepsSequenceNullable(alt.steps, 0, len(alt.steps))
-}
-
-// rejectNullableRepeat rejects a '+' or '*' suffix whose body can match
-// without consuming a node. Such a repetition would lower to a
-// pass-through back edge forming a zero-consumption cycle
-// (C/query.c:2980-3015 contains the analogous links with no guard; this
-// Go rejection claims no C rejection). Consuming repetition is unchanged.
-func (p *queryParser) rejectNullableRepeat(bodyNullable bool) error {
-	if !bodyNullable {
+// checkPatternTermination rejects a top-level pattern that has a '+' or
+// '*' when either (1) pinned C would not return from ts_query_new on the
+// pattern's source, or would build a step graph on which its cursor loops
+// (query.FindSourceRepeatLoop, which reads the source the way C does), or
+// (2) the plan the cursor will run (query.BuildFromAST) has a
+// zero-consumption cycle. Check 1 is needed because the AST is not the
+// structure C builds: a single-element group keeps only its last
+// quantifier and an unquantified group is inlined. A source that C rejects
+// for another reason gets check 2 only. Go guards; pinned C has no such
+// check.
+func (p *queryParser) checkPatternTermination(pat *Pattern) error {
+	if pat == nil || len(p.repeatQuantPositions) == 0 {
 		return nil
 	}
-	savedPos := p.pos
-	p.skipWhitespaceAndComments()
-	quantPos := p.pos
-	var quantifier queryQuantifier
-	ok := false
-	if p.pos < len(p.input) {
-		switch p.input[p.pos] {
-		case '+':
-			quantifier, ok = queryQuantifierOneOrMore, true
-		case '*':
-			quantifier, ok = queryQuantifierZeroOrMore, true
-		}
+	if off, loops := query.FindSourceRepeatLoop(p.input[pat.startByte:pat.endByte], p.nameIsSupertype); loops {
+		return fmt.Errorf("query: repetition of nullable pattern at position %d", int(pat.startByte)+int(off))
 	}
-	p.pos = savedPos
-	if !ok || (quantifier != queryQuantifierOneOrMore && quantifier != queryQuantifierZeroOrMore) {
+	var armPreds []coreArmPredGroup
+	noCapture := func(string) uint16 { return query.NoStep }
+	lowered := lowerQuerySteps(pat.steps, nil, nil, noCapture, &armPreds)
+	cycle, cyclic := query.FindLowerRepeatCycle([]query.LowerPattern{{Steps: lowered}})
+	if !cyclic {
 		return nil
 	}
-	return fmt.Errorf("query: repetition of nullable pattern at position %d", quantPos)
+	pos := int(pat.startByte)
+	if cycle.RepeatOrdinal >= 0 && cycle.RepeatCount == len(p.repeatQuantPositions) {
+		pos = p.repeatQuantPositions[cycle.RepeatOrdinal]
+	}
+	return fmt.Errorf("query: repetition of nullable pattern at position %d", pos)
+}
+
+func (p *queryParser) nameIsSupertype(name string) bool {
+	sym, ok := p.lang.querySymbolByName(name)
+	return ok && p.lang.symbolIsSupertype(sym)
 }
 
 func (p *queryParser) parseStepSuffix(pat *Pattern, rootIdx int) error {
@@ -620,7 +587,11 @@ func (p *queryParser) parseStepSuffix(pat *Pattern, rootIdx int) error {
 
 func (p *queryParser) parseStepSuffixInto(step *QueryStep) error {
 	p.skipWhitespaceAndComments()
+	quantPos := p.pos
 	if quantifier, ok := p.readStepQuantifier(); ok {
+		if quantifier == queryQuantifierOneOrMore || quantifier == queryQuantifierZeroOrMore {
+			p.repeatQuantPositions = append(p.repeatQuantPositions, quantPos)
+		}
 		if step != nil {
 			step.quantifier = quantifier
 		}
@@ -670,16 +641,6 @@ func (p *queryParser) parseAlternationPattern(depth int, parentSymbolHint Symbol
 	step := QueryStep{
 		depth:        depth,
 		alternatives: alts,
-	}
-	alternationNullable := false
-	for i := range step.alternatives {
-		if engineAlternativeNullable(&step.alternatives[i]) {
-			alternationNullable = true
-			break
-		}
-	}
-	if err := p.rejectNullableRepeat(alternationNullable); err != nil {
-		return nil, err
 	}
 	if err := p.parseStepSuffixInto(&step); err != nil {
 		return nil, err

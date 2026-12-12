@@ -186,24 +186,23 @@ type Query struct {
 	language                          *Language
 	wildcardRootPatternCount          uint16
 	hasSkippedWildcardRoot            bool
-	// nullableArmEnds is compile-time scratch recording, for each
-	// alternation arm start step that can match empty, its arm-end
-	// step index. It is cleared before analysis; it is not part of
-	// the compiled plan and keeps queryStep at C's 32-byte width.
-	nullableArmEnds map[int]int
-
-	// zeroPathCache memoizes stepRangeHasZeroConsumptionPath results by
-	// step range. It is cleared whenever a step field the traversal
-	// reads, or nullableArmEnds, changes, so a cached result is only
-	// reused for unchanged ranges (for example the identical ranges
-	// produced by nested single-arm alternations).
-	zeroPathCache map[zeroPathRange]bool
-	// zeroPathVisited holds generation stamps indexed by absolute step
-	// index and zeroPathStack is the traversal stack; both are reused
-	// across checks and grow only to the largest range seen.
-	zeroPathVisited []uint32
-	zeroPathGen     uint32
-	zeroPathStack   []int
+	// Compile-time scratch, cleared when compilation ends; none of it is
+	// part of the compiled plan, and queryStep keeps C's 32-byte width.
+	// repeatSteps lists the repeat pass-through steps of the pattern being
+	// built, in creation order: ascending step index, which is the source
+	// order of their '+' and '*'.
+	repeatSteps []repeatStepInfo
+	cycleColor  []uint8
+	cycleStack  []cycleFrame
+	// repeatLoop is set when a construction walk met a repeat step's own
+	// loop-back, on which pinned C does not return.
+	repeatLoop bool
+	// structureOnly and isSupertypeName serve FindSourceRepeatLoop.
+	structureOnly   bool
+	isSupertypeName func(name string) bool
+	// cycleCheckWork counts the steps findEpsilonCycle has examined. It is
+	// kept after compilation so tests can prove the check is linear.
+	cycleCheckWork uint64
 
 	// Compiled standard text predicates per pattern (lazily built on first use).
 	textPredicates [][]textPredicate
@@ -682,8 +681,13 @@ func (q *Query) parsePredicate(st *stream, strBuf *[]byte) parseErr {
 			capName := st.source[capStart:st.pos]
 			capID := q.captures.idForName(capName)
 			if capID == -1 {
-				st.reset(capStart)
-				return parseErrCapture
+				if !q.structureOnly {
+					st.reset(capStart)
+					return parseErrCapture
+				}
+				// The source holds one pattern. C interns capture names in
+				// query order, so an earlier pattern may bind this name.
+				capID = int(q.captures.insertName(capName))
 			}
 			q.predicateSteps = append(q.predicateSteps, PredicateStep{
 				Type:    PredicateStepCapture,
@@ -714,95 +718,202 @@ func (q *Query) parsePredicate(st *stream, strBuf *[]byte) parseErr {
 	return parseErrNone
 }
 
-type zeroPathRange struct {
-	start int
-	end   int
+// repeatStepInfo describes one repeat pass-through step.
+type repeatStepInfo struct {
+	stepIndex  int    // index of the repeat step, not truncated to uint16
+	startIndex int    // index its loop-back targets, not truncated
+	byteOffset uint32 // source offset of its '+' or '*'; 0 when lowering an AST
 }
 
-// invalidateZeroPathCache drops memoized zero-consumption results.
-// Callers must invoke it whenever a step field the traversal reads
-// (alternativeIndex, alternativeIsSkip, isPassThrough, armPredID) or
-// nullableArmEnds changes.
-func (q *Query) invalidateZeroPathCache() {
-	q.zeroPathCache = nil
+// cycleFrame is one frame of findEpsilonCycle's depth-first search.
+type cycleFrame struct {
+	step int32
+	edge uint8
 }
 
-// stepRangeHasZeroConsumptionPath reports whether steps[start:end] can be
-// traversed from start to end without consuming a node. It follows only
-// forward alternative links (skip links and alternation choices, stored
-// as alternative_index by C/query.c:2980-3015), the sequential exit from a
-// pass-through repeat step, the sequential bypass of a step whose
-// alternative is a skip link, and recorded nullable alternation arm
-// exits (nullableArmEnds). A concrete matching step consumes its node
-// and blocks the path. This Go guard rejects nullable repetition that
-// would form an executable epsilon cycle; the pinned C code contains the
-// analogous links with no such guard, so it claims no C rejection.
-func (q *Query) stepRangeHasZeroConsumptionPath(start, end int) bool {
-	if start >= end {
-		return true
-	}
-	if start < 0 || end > len(q.steps) {
-		return false
-	}
-	key := zeroPathRange{start: start, end: end}
-	if result, ok := q.zeroPathCache[key]; ok {
-		return result
-	}
-	if end >= len(q.zeroPathVisited) {
-		size := len(q.zeroPathVisited) * 2
-		if size < end+1 {
-			size = end + 1
+// Symbols that names resolve to in structure-only mode.
+const (
+	structureOnlySymbol    uint16 = 1
+	structureOnlySupertype uint16 = 2
+)
+
+// lookupSymbol is Language.symbolForName. In structure-only mode
+// (FindSourceRepeatLoop) every name resolves: the step graph depends on a
+// name only through whether it is a supertype.
+func (q *Query) lookupSymbol(name string, named bool) uint16 {
+	if q.structureOnly {
+		if named && q.isSupertypeName != nil && q.isSupertypeName(name) {
+			return structureOnlySupertype
 		}
-		visited := make([]uint32, size)
-		copy(visited, q.zeroPathVisited)
-		q.zeroPathVisited = visited
+		return structureOnlySymbol
 	}
-	q.zeroPathGen++
-	if q.zeroPathGen == 0 {
-		clear(q.zeroPathVisited)
-		q.zeroPathGen = 1
+	return q.language.symbolForName(name, named)
+}
+
+func (q *Query) symbolIsSupertype(symbol uint16) bool {
+	if q.structureOnly {
+		return symbol == structureOnlySupertype
 	}
-	gen := q.zeroPathGen
-	visited := q.zeroPathVisited
-	stack := q.zeroPathStack[:0]
-	visited[start] = gen
-	stack = append(stack, start)
-	result := false
-	for len(stack) > 0 {
-		cur := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		if cur == end {
-			result = true
+	return q.language.symbolMetadata(symbol).Supertype
+}
+
+func (q *Query) lookupField(name string) uint16 {
+	if q.structureOnly {
+		return 1
+	}
+	return q.language.fieldIDForName(name)
+}
+
+// repeatOrdinal returns the position in q.repeatSteps of the repeat step
+// at stepIndex, or -1.
+func (q *Query) repeatOrdinal(stepIndex int) int {
+	lo, hi := 0, len(q.repeatSteps)
+	for lo < hi {
+		mid := lo + (hi-lo)/2
+		if q.repeatSteps[mid].stepIndex < stepIndex {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	if lo < len(q.repeatSteps) && q.repeatSteps[lo].stepIndex == stepIndex {
+		return lo
+	}
+	return -1
+}
+
+// loopBackRepeat returns the position in q.repeatSteps of the repeat step
+// at stepIndex when target, its stored alternative, is still its own
+// loop-back, or -1. A C walk that follows that link returns to a step it
+// has already visited and never ends. Any other equal-or-lower alternative
+// is an index that wrapped above 65535 steps (stored indexes are uint16,
+// as in C), not a loop.
+func (q *Query) loopBackRepeat(stepIndex int, target uint16) int {
+	if !q.steps[stepIndex].isPassThrough {
+		return -1
+	}
+	ord := q.repeatOrdinal(stepIndex)
+	if ord < 0 || q.repeatSteps[ord].startIndex != int(target) {
+		return -1
+	}
+	return ord
+}
+
+// epsilonSuccessors returns the steps that a cursor state at step cur
+// moves or forks to without consuming a node, or -1 for none. It mirrors
+// the cursor (cursor.go, "Expand alternatives, dead ends, arm-predicate
+// checks, and pass-throughs"; C/query.c:4436-4478): an arm-predicate step
+// advances to cur+1; a dead-end step jumps to its alternative; a
+// pass-through step forks to its alternative and advances to cur+1; any
+// other step that has an alternative forks to it. alternativeIsSkip adds
+// no edge: the cursor uses it only for anchors.
+func (q *Query) epsilonSuccessors(cur int) (int, int) {
+	step := &q.steps[cur]
+	if step.armPredID != 0 {
+		return cur + 1, -1
+	}
+	if step.alternativeIndex == NoStep {
+		return -1, -1
+	}
+	alt := int(step.alternativeIndex)
+	if step.isDeadEnd {
+		return alt, -1
+	}
+	if step.isPassThrough {
+		return alt, cur + 1
+	}
+	return alt, -1
+}
+
+// findEpsilonCycle reports whether steps[lo:hi] contain a cycle made only
+// of epsilonSuccessors edges. A cursor state that enters such a cycle
+// forks forever without consuming a node. It returns the lowest step on
+// the found cycle whose edge goes to an equal or lower index: the repeat
+// step whose loop-back closes the cycle. Edges that leave [lo, hi) are
+// ignored. Each step is examined at most twice (one scan, one visit).
+// This is a Go guard; pinned C has no such check.
+func (q *Query) findEpsilonCycle(lo, hi int) (int, bool) {
+	if lo < 0 {
+		lo = 0
+	}
+	if hi > len(q.steps) {
+		hi = len(q.steps)
+	}
+	if lo >= hi {
+		return 0, false
+	}
+	// A cycle needs an edge to an equal or lower index.
+	hasBackEdge := false
+	for i := lo; i < hi; i++ {
+		q.cycleCheckWork++
+		a, b := q.epsilonSuccessors(i)
+		if (a >= lo && a <= i) || (b >= lo && b <= i) {
+			hasBackEdge = true
 			break
 		}
-		step := &q.steps[cur]
-		if step.alternativeIndex != NoStep {
-			alt := int(step.alternativeIndex)
-			if alt > cur && alt <= end && visited[alt] != gen {
-				visited[alt] = gen
-				stack = append(stack, alt)
-			}
+	}
+	if !hasBackEdge {
+		return 0, false
+	}
+	n := hi - lo
+	if cap(q.cycleColor) < n {
+		q.cycleColor = make([]uint8, n)
+	}
+	color := q.cycleColor[:n] // 0 unvisited, 1 on the stack, 2 finished
+	clear(color)
+	stack := q.cycleStack[:0]
+	closing, found := -1, false
+search:
+	for root := lo; root < hi; root++ {
+		if color[root-lo] != 0 {
+			continue
 		}
-		if alt, ok := q.nullableArmEnds[cur]; ok {
-			if alt > cur && alt <= end && visited[alt] != gen {
-				visited[alt] = gen
-				stack = append(stack, alt)
+		color[root-lo] = 1
+		q.cycleCheckWork++
+		stack = append(stack, cycleFrame{step: int32(root)})
+		for len(stack) > 0 {
+			top := &stack[len(stack)-1]
+			cur := int(top.step)
+			if top.edge >= 2 {
+				color[cur-lo] = 2
+				stack = stack[:len(stack)-1]
+				continue
 			}
-		}
-		if step.alternativeIsSkip || step.isPassThrough || step.armPredID != 0 {
-			next := cur + 1
-			if next <= end && visited[next] != gen {
-				visited[next] = gen
-				stack = append(stack, next)
+			a, b := q.epsilonSuccessors(cur)
+			next := a
+			if top.edge == 1 {
+				next = b
+			}
+			top.edge++
+			if next < lo || next >= hi {
+				continue
+			}
+			switch color[next-lo] {
+			case 0:
+				color[next-lo] = 1
+				q.cycleCheckWork++
+				stack = append(stack, cycleFrame{step: int32(next)})
+			case 1:
+				// The cycle is the stack from next's frame to the top,
+				// closed by the edge cur -> next.
+				succ := next
+				for i := len(stack) - 1; i >= 0; i-- {
+					x := int(stack[i].step)
+					if succ <= x && (closing < 0 || x < closing) {
+						closing = x
+					}
+					if x == next {
+						break
+					}
+					succ = x
+				}
+				found = true
+				break search
 			}
 		}
 	}
-	q.zeroPathStack = stack
-	if q.zeroPathCache == nil {
-		q.zeroPathCache = make(map[zeroPathRange]bool)
-	}
-	q.zeroPathCache[key] = result
-	return result
+	q.cycleStack = stack[:0]
+	return closing, found
 }
 
 // parsePattern is C ts_query__parse_pattern (C/query.c:2399-3021).
@@ -870,47 +981,6 @@ func (q *Query) parsePattern(
 		}
 		q.steps = q.steps[:len(q.steps)-1]
 
-		// Record each arm's nullability before the linking below
-		// replaces its alternative_index: a multi-step optional arm
-		// (for example ((number) (string))?) otherwise loses its
-		// skip destination, and the zero-consumption check for an
-		// enclosing '+'/'*' would miss the empty match (C/query.c:
-		// 2424-2481 contains the analogous linking with no guard).
-		// The recorded exit is the arm-end placeholder step, whose
-		// own alternative link leads past the alternation, so the
-		// check carries the arm through enclosing sequences and
-		// repetitions.
-		for i, armStart := range branchStepIndices {
-			armEnd := len(q.steps)
-			if i+1 < len(branchStepIndices) {
-				armEnd = branchStepIndices[i+1] - 1
-			}
-			// An identical range already recorded by an enclosed
-			// single-arm alternation needs no new traversal.
-			if recordedEnd, ok := q.nullableArmEnds[armStart]; ok && recordedEnd == armEnd {
-				continue
-			}
-			armCanMatchEmpty := false
-			for si := armStart; si < armEnd; si++ {
-				astep := &q.steps[si]
-				if astep.alternativeIsSkip || astep.isPassThrough || astep.armPredID != 0 {
-					armCanMatchEmpty = true
-					break
-				}
-				if _, ok := q.nullableArmEnds[si]; ok {
-					armCanMatchEmpty = true
-					break
-				}
-			}
-			if armCanMatchEmpty && q.stepRangeHasZeroConsumptionPath(armStart, armEnd) {
-				if q.nullableArmEnds == nil {
-					q.nullableArmEnds = make(map[int]int)
-				}
-				q.nullableArmEnds[armStart] = armEnd
-				q.invalidateZeroPathCache()
-			}
-		}
-
 		for i := 0; i < len(branchStepIndices)-1; i++ {
 			stepIdx := branchStepIndices[i]
 			nextStepIdx := branchStepIndices[i+1]
@@ -918,7 +988,6 @@ func (q *Query) parsePattern(
 			endStep := &q.steps[nextStepIdx-1]
 			endStep.alternativeIndex = uint16(len(q.steps))
 			endStep.isDeadEnd = true
-			q.invalidateZeroPathCache()
 		}
 
 	// Open parenthesis: grouped sequence, predicate, or named node (C/query.c:2487-2812)
@@ -979,7 +1048,7 @@ func (q *Query) parsePattern(
 						missingStart := st.pos
 						st.scanIdentifier()
 						missingName := st.source[missingStart:st.pos]
-						symbol = q.language.symbolForName(missingName, true)
+						symbol = q.lookupSymbol(missingName, true)
 						if symbol == 0 {
 							st.reset(missingStart)
 							return parseErrNodeType
@@ -989,7 +1058,7 @@ func (q *Query) parsePattern(
 						if e := parseStringLiteral(st, strBuf); e != parseErrNone {
 							return e
 						}
-						symbol = q.language.symbolForName(string(*strBuf), false)
+						symbol = q.lookupSymbol(string(*strBuf), false)
 						if symbol == 0 {
 							st.reset(strStart + 1)
 							return parseErrNodeType
@@ -1001,7 +1070,7 @@ func (q *Query) parsePattern(
 						return parseErrSyntax
 					}
 				default:
-					symbol = q.language.symbolForName(nodeName, true)
+					symbol = q.lookupSymbol(nodeName, true)
 					if symbol == 0 {
 						st.reset(nodeNameStart)
 						return parseErrNodeType
@@ -1013,7 +1082,7 @@ func (q *Query) parsePattern(
 
 			q.steps = append(q.steps, newQueryStep(symbol, depth, isImmediate))
 			step := &q.steps[len(q.steps)-1]
-			if q.language.symbolMetadata(symbol).Supertype {
+			if q.symbolIsSupertype(symbol) {
 				step.supertypeSymbol = step.symbol
 				step.symbol = wildcardSymbol
 			}
@@ -1034,12 +1103,12 @@ func (q *Query) parsePattern(
 				subtypeStart := st.pos
 				if st.isIdentStart() {
 					st.scanIdentifier()
-					step.symbol = q.language.symbolForName(st.source[subtypeStart:st.pos], true)
+					step.symbol = q.lookupSymbol(st.source[subtypeStart:st.pos], true)
 				} else if st.next == '"' {
 					if e := parseStringLiteral(st, strBuf); e != parseErrNone {
 						return e
 					}
-					step.symbol = q.language.symbolForName(string(*strBuf), false)
+					step.symbol = q.lookupSymbol(string(*strBuf), false)
 				} else {
 					return parseErrSyntax
 				}
@@ -1047,7 +1116,7 @@ func (q *Query) parsePattern(
 					st.reset(subtypeStart)
 					return parseErrNodeType
 				}
-				if q.language.hasSupertypeMap() {
+				if !q.structureOnly && q.language.hasSupertypeMap() {
 					subtypes := q.language.subtypes(step.supertypeSymbol)
 					valid := false
 					for _, sub := range subtypes {
@@ -1084,7 +1153,7 @@ func (q *Query) parsePattern(
 					fieldName := st.source[fieldStart:st.pos]
 					st.skipWhitespace()
 
-					fieldID := q.language.fieldIDForName(fieldName)
+					fieldID := q.lookupField(fieldName)
 					if fieldID == 0 {
 						st.pos = fieldStart
 						return parseErrField
@@ -1121,7 +1190,16 @@ func (q *Query) parsePattern(
 							for {
 								q.steps[anchorIdx].isLastChild = true
 								nextAlt := q.steps[anchorIdx].alternativeIndex
-								if nextAlt == NoStep || int(nextAlt) <= anchorIdx || int(nextAlt) >= len(q.steps) {
+								if nextAlt == NoStep || int(nextAlt) >= len(q.steps) {
+									break
+								}
+								if int(nextAlt) <= anchorIdx {
+									if ord := q.loopBackRepeat(anchorIdx, nextAlt); ord >= 0 {
+										// C/query.c:2775-2781 follows this loop-back forever.
+										q.repeatLoop = true
+										st.reset(int(q.repeatSteps[ord].byteOffset))
+										return parseErrStructure
+									}
 									break
 								}
 								anchorIdx = int(nextAlt)
@@ -1158,7 +1236,7 @@ func (q *Query) parsePattern(
 		if e := parseStringLiteral(st, strBuf); e != parseErrNone {
 			return e
 		}
-		symbol := q.language.symbolForName(string(*strBuf), false)
+		symbol := q.lookupSymbol(string(*strBuf), false)
 		if symbol == 0 {
 			st.reset(strStart + 1)
 			return parseErrNodeType
@@ -1186,7 +1264,7 @@ func (q *Query) parsePattern(
 			return e
 		}
 
-		fieldID := q.language.fieldIDForName(fieldName)
+		fieldID := q.lookupField(fieldName)
 		if fieldID == 0 {
 			st.pos = fieldStart
 			return parseErrField
@@ -1280,16 +1358,6 @@ func (q *Query) parsePattern(
 	}
 doneSuffixes:
 
-	// Reject '+'/'*' around a nullable body before creating the repeat
-	// pass-through step: its back edge to startingStepIndex would form a
-	// zero-consumption cycle. Construction positions stay in wide int
-	// locals; stored alternative_index keeps C's uint16 width.
-	if (quantifier == rawQuantifierOneOrMore || quantifier == rawQuantifierZeroOrMore) &&
-		q.stepRangeHasZeroConsumptionPath(startingStepIndex, len(q.steps)) {
-		st.reset(int(repeatOffset))
-		return parseErrStructure
-	}
-
 	// Emit quantifier pass-through / skip links (C/query.c:2979-3018)
 	switch quantifier {
 	case rawQuantifierOneOrMore:
@@ -1298,36 +1366,56 @@ doneSuffixes:
 		repeatStep.alternativeIndex = uint16(startingStepIndex)
 		repeatStep.isPassThrough = true
 		q.steps = append(q.steps, repeatStep)
+		q.repeatSteps = append(q.repeatSteps, repeatStepInfo{stepIndex: len(q.steps) - 1, startIndex: startingStepIndex, byteOffset: repeatOffset})
 	case rawQuantifierZeroOrMore:
 		repeatStep := newQueryStep(wildcardSymbol, depth, false)
 		repeatStep.isInsideAlternation = isInsideAlternation
 		repeatStep.alternativeIndex = uint16(startingStepIndex)
 		repeatStep.isPassThrough = true
 		q.steps = append(q.steps, repeatStep)
+		q.repeatSteps = append(q.repeatSteps, repeatStepInfo{stepIndex: len(q.steps) - 1, startIndex: startingStepIndex, byteOffset: repeatOffset})
 
 		tailIdx := startingStepIndex
 		for {
 			nextAlt := q.steps[tailIdx].alternativeIndex
-			if nextAlt == NoStep || int(nextAlt) <= tailIdx || int(nextAlt) >= len(q.steps)-1 {
+			if nextAlt == NoStep || int(nextAlt) >= len(q.steps)-1 {
 				break
+			}
+			if int(nextAlt) <= tailIdx {
+				if ord := q.loopBackRepeat(tailIdx, nextAlt); ord >= 0 {
+					// C/query.c:3000-3002 follows this repeat step's
+					// loop-back forever. Go guard: reject at its quantifier.
+					q.repeatLoop = true
+					st.reset(int(q.repeatSteps[ord].byteOffset))
+					return parseErrStructure
+				}
+				break // an index that wrapped above 65535 steps: stop here
 			}
 			tailIdx = int(nextAlt)
 		}
 		q.steps[tailIdx].alternativeIndex = uint16(len(q.steps))
 		q.steps[tailIdx].alternativeIsSkip = true
-		q.invalidateZeroPathCache()
 	case rawQuantifierZeroOrOne:
 		tailIdx := startingStepIndex
 		for {
 			nextAlt := q.steps[tailIdx].alternativeIndex
-			if nextAlt == NoStep || int(nextAlt) <= tailIdx || int(nextAlt) >= len(q.steps) {
+			if nextAlt == NoStep || int(nextAlt) >= len(q.steps) {
 				break
+			}
+			if int(nextAlt) <= tailIdx {
+				if ord := q.loopBackRepeat(tailIdx, nextAlt); ord >= 0 {
+					// C/query.c:3008-3010 follows this repeat step's
+					// loop-back forever. Go guard: reject at its quantifier.
+					q.repeatLoop = true
+					st.reset(int(q.repeatSteps[ord].byteOffset))
+					return parseErrStructure
+				}
+				break // an index that wrapped above 65535 steps: stop here
 			}
 			tailIdx = int(nextAlt)
 		}
 		q.steps[tailIdx].alternativeIndex = uint16(len(q.steps))
 		q.steps[tailIdx].alternativeIsSkip = true
-		q.invalidateZeroPathCache()
 	}
 
 	cq.mul(quantifier)
@@ -1343,16 +1431,42 @@ func Compile(lang *Language, source string) (*Query, *CompileError) {
 // CompileWithOptions compiles source against lang with optional behavior flags
 // (C ts_query_new, C/query.c:3023-3211).
 func CompileWithOptions(lang *Language, source string, opts CompileOptions) (*Query, *CompileError) {
-	if !lang.compatibleVersion() {
-		return nil, &CompileError{Kind: ErrorLanguage, Offset: 0}
+	q, cerr, _ := compileSource(lang, source, opts, false, nil)
+	return q, cerr
+}
+
+// FindSourceRepeatLoop reports whether a '+' or '*' in source makes pinned
+// C's ts_query_new not return (C/query.c:2775-2781, 3000-3002, 3008-3010,
+// 3136-3141) or build a step graph on which its cursor loops
+// (C/query.c:4436-4478), and the byte offset of that quantifier. It runs
+// this package's port of ts_query_new in structure-only mode: names resolve
+// without a language, isSupertype says which node names are supertypes
+// (nil: none), and the parse-table analysis is skipped. Any other compile
+// error, for example syntax that C rejects, returns false. Go guard; pinned
+// C has no such check.
+func FindSourceRepeatLoop(source string, isSupertype func(name string) bool) (uint32, bool) {
+	_, cerr, loop := compileSource(nil, source, CompileOptions{}, true, isSupertype)
+	if cerr == nil || !loop {
+		return 0, false
 	}
-	lang.ensureInit()
+	return cerr.Offset, true
+}
+
+func compileSource(lang *Language, source string, opts CompileOptions, structureOnly bool, isSupertype func(string) bool) (*Query, *CompileError, bool) {
+	if !structureOnly {
+		if !lang.compatibleVersion() {
+			return nil, &CompileError{Kind: ErrorLanguage}, false
+		}
+		lang.ensureInit()
+	}
 
 	q := &Query{
 		captures:        newSymbolTable(),
 		predicateValues: newSymbolTable(),
 		negatedFields:   []uint16{0},
 		language:        lang,
+		structureOnly:   structureOnly,
+		isSupertypeName: isSupertype,
 	}
 
 	var strBuf []byte
@@ -1368,6 +1482,7 @@ func CompileWithOptions(lang *Language, source string, opts CompileOptions) (*Qu
 			startByte:            st.offset(),
 		})
 		var cq captureQuantifiers
+		q.repeatSteps = q.repeatSteps[:0]
 		e := q.parsePattern(&st, 0, false, false, &cq, &strBuf)
 		q.steps = append(q.steps, newQueryStep(0, DoneDepth, false))
 
@@ -1377,28 +1492,35 @@ func CompileWithOptions(lang *Language, source string, opts CompileOptions) (*Qu
 		pat.endByte = st.offset()
 
 		if e != parseErrNone {
-			return nil, &CompileError{Kind: e.errorKind(), Offset: st.offset()}
+			return nil, &CompileError{Kind: e.errorKind(), Offset: st.offset()}, q.repeatLoop
 		}
 		if pat.stepsLength == 1 {
 			// Only the DONE step was appended: a predicate-only top-level
 			// pattern emitted no matching step.
-			return nil, &CompileError{Kind: ErrorSyntax, Offset: pat.startByte}
+			return nil, &CompileError{Kind: ErrorSyntax, Offset: pat.startByte}, false
 		}
 
 		q.captureQuantifiers = append(q.captureQuantifiers, cq)
 
 		// Pattern map population + wildcard-root skip (C/query.c:3094-3145).
-		// C/query.c:3137-3143 follows the root alternative unconditionally;
-		// this Go guard bounds the walk by the pattern's wide step count
-		// and requires forward progress (other than the uint16 wrap above
-		// 65535 steps, where stored indexes already wrap as in C).
+		// C/query.c:3136-3143 follows the root alternative unconditionally.
+		// Go guards, which claim no C rejection:
+		// (1) A step's own alternative must move forward. An equal or lower
+		//     index is either a repeat step's loop-back, which C follows
+		//     forever (rejected at its quantifier), or an index that wrapped
+		//     above 65535 steps (the walk stops).
+		// (2) The jump to a saved wildcard-root alternative may go backward
+		//     (C/query.c:3139-3141), but each jump target must be greater
+		//     than the previous one; otherwise the walk stops. Below 65536
+		//     steps the walk moves forward between jumps and a wildcard
+		//     root's alternative lies after the root, so every walk that
+		//     ends in C satisfies this rule and loses no entry.
 		wildcardRootAlt := NoStep
 		curStart := startStepIndex
-		patternMapIterations := 0
+		lastWildcardJump := int64(-1)
 		for {
-			patternMapIterations++
-			if patternMapIterations > int(pat.stepsLength)+2 || int(curStart) >= len(q.steps) {
-				return nil, &CompileError{Kind: ErrorStructure, Offset: pat.startByte}
+			if int(curStart) >= len(q.steps) {
+				return nil, &CompileError{Kind: ErrorStructure, Offset: pat.startByte}, false
 			}
 			step := &q.steps[curStart]
 			if step.symbol == wildcardSymbol && step.depth == 0 && step.field == 0 && int(curStart+1) < len(q.steps) {
@@ -1435,20 +1557,19 @@ func CompileWithOptions(lang *Language, source string, opts CompileOptions) (*Qu
 			if step.alternativeIndex != NoStep {
 				nextStart := uint32(step.alternativeIndex)
 				if nextStart <= curStart {
-					if curStart >= 65536 {
-						break
+					if ord := q.loopBackRepeat(int(curStart), step.alternativeIndex); ord >= 0 {
+						// C/query.c:3137-3138 follows this loop-back forever.
+						return nil, &CompileError{Kind: ErrorStructure, Offset: q.repeatSteps[ord].byteOffset}, true
 					}
-					return nil, &CompileError{Kind: ErrorStructure, Offset: pat.startByte}
+					break
 				}
 				curStart = nextStart
 			} else if wildcardRootAlt != NoStep {
 				nextStart := uint32(wildcardRootAlt)
-				if nextStart <= curStart {
-					if curStart >= 65536 {
-						break
-					}
-					return nil, &CompileError{Kind: ErrorStructure, Offset: pat.startByte}
+				if int64(nextStart) <= lastWildcardJump {
+					break
 				}
+				lastWildcardJump = int64(nextStart)
 				curStart = nextStart
 				wildcardRootAlt = NoStep
 			} else {
@@ -1482,22 +1603,32 @@ func CompileWithOptions(lang *Language, source string, opts CompileOptions) (*Qu
 			q.steps = append(q.steps, redirect)
 
 			q.steps[i].alternativeIndex = uint16(copyIdx)
-			q.invalidateZeroPathCache()
+		}
+		// Reject a pattern whose final step graph lets a cursor state loop
+		// without consuming a node. This runs after alternation linking,
+		// the '*' tail walk and the fixup above, which remove the cycles
+		// C's construction removes. Go guard; pinned C has no such check.
+		if closing, cyclic := q.findEpsilonCycle(int(pat.stepsOffset), len(q.steps)); cyclic {
+			offset := pat.startByte
+			if ord := q.repeatOrdinal(closing); ord >= 0 {
+				offset = q.repeatSteps[ord].byteOffset
+			}
+			return nil, &CompileError{Kind: ErrorStructure, Offset: offset}, true
 		}
 	}
 
-	q.nullableArmEnds = nil
-
-	q.zeroPathCache = nil
-	q.zeroPathVisited = nil
-	q.zeroPathStack = nil
-	q.zeroPathGen = 0
-	if errOffset, ok := q.analyzePatterns(opts.AllowImpossiblePatterns); !ok {
-		return nil, &CompileError{Kind: ErrorStructure, Offset: errOffset}
+	q.repeatSteps = nil
+	q.cycleColor = nil
+	q.cycleStack = nil
+	q.isSupertypeName = nil
+	if structureOnly {
+		return q, nil, false
 	}
-
+	if errOffset, ok := q.analyzePatterns(opts.AllowImpossiblePatterns); !ok {
+		return nil, &CompileError{Kind: ErrorStructure, Offset: errOffset}, false
+	}
 	q.compileTextPredicates()
-	return q, nil
+	return q, nil, false
 }
 
 /*******************

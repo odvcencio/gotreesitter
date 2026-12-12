@@ -50,6 +50,17 @@ type LowerPattern struct {
 	PredCaptureIDs []uint16 // capture IDs referenced by pattern-level predicates
 }
 
+// LowerRepeatCycle identifies a repetition whose lowered plan lets the
+// cursor loop without consuming a node.
+type LowerRepeatCycle struct {
+	PatternIndex int // index into the patterns that were lowered
+	// RepeatOrdinal is the 0-based position of the closing '+' or '*'
+	// among the pattern's repeat steps, which are created in the source
+	// order of their quantifiers; -1 when the closing step is not one.
+	RepeatOrdinal int
+	RepeatCount   int // number of repeat steps in the pattern's plan
+}
+
 // BuildFromAST lowers a resolved public query AST directly into an executable
 // *Query without re-parsing query source. It preserves public capture IDs,
 // pattern indices, field fallbacks, unknown anonymous literals, step captures
@@ -58,7 +69,25 @@ type LowerPattern struct {
 // are dropped as in C, after validation), and arm-local predicate checks,
 // while running C's pattern-map construction, wildcard-root skip, loop-back
 // fixup, and parse-table analysis (with AllowImpossiblePatterns).
+// It disables patterns with a zero-consumption cycle. See FindLowerRepeatCycle.
 func BuildFromAST(lang *Language, captures []string, patterns []LowerPattern) *Query {
+	q, _ := buildFromAST(lang, captures, patterns, false)
+	return q
+}
+
+// FindLowerRepeatCycle lowers patterns without a language (the cycle check
+// reads only the links between steps) and reports the first pattern whose
+// final plan has a zero-consumption cycle. It stops at that pattern.
+func FindLowerRepeatCycle(patterns []LowerPattern) (LowerRepeatCycle, bool) {
+	_, cycles := buildFromAST(nil, nil, patterns, true)
+	if len(cycles) == 0 {
+		return LowerRepeatCycle{}, false
+	}
+	return cycles[0], true
+}
+
+func buildFromAST(lang *Language, captures []string, patterns []LowerPattern, firstCycleOnly bool) (*Query, []LowerRepeatCycle) {
+	var cycles []LowerRepeatCycle
 	if lang != nil {
 		lang.ensureInit()
 	}
@@ -73,6 +102,7 @@ func BuildFromAST(lang *Language, captures []string, patterns []LowerPattern) *Q
 	}
 
 	for pi, pat := range patterns {
+		q.repeatSteps = q.repeatSteps[:0]
 		patternIndex := uint32(pi)
 		startStepIndex := uint32(len(q.steps))
 		startPredIndex := uint32(len(q.predicateSteps))
@@ -107,10 +137,13 @@ func BuildFromAST(lang *Language, captures []string, patterns []LowerPattern) *Q
 		// Pattern map population + wildcard-root skip (C/query.c:3094-3145).
 		wildcardRootAlt := NoStep
 		curStart := startStepIndex
-		patternMapIterations := 0
+		// Each jump to a saved wildcard-root alternative may go backward
+		// (C/query.c:3139-3141) but must target a later step than the
+		// previous jump; with the forward-only alternative branch below
+		// this bounds the walk without dropping an entry of a walk that ends.
+		lastWildcardJump := int64(-1)
 		for {
-			patternMapIterations++
-			if patternMapIterations > int(qp.stepsLength)+2 || int(curStart) >= len(q.steps) {
+			if int(curStart) >= len(q.steps) {
 				break
 			}
 			step := &q.steps[curStart]
@@ -151,7 +184,8 @@ func BuildFromAST(lang *Language, captures []string, patterns []LowerPattern) *Q
 
 			if step.alternativeIndex != NoStep && uint32(step.alternativeIndex) > curStart {
 				curStart = uint32(step.alternativeIndex)
-			} else if wildcardRootAlt != NoStep && uint32(wildcardRootAlt) > curStart {
+			} else if wildcardRootAlt != NoStep && int64(wildcardRootAlt) > lastWildcardJump {
+				lastWildcardJump = int64(wildcardRootAlt)
 				curStart = uint32(wildcardRootAlt)
 				wildcardRootAlt = NoStep
 			} else {
@@ -186,12 +220,35 @@ func BuildFromAST(lang *Language, captures []string, patterns []LowerPattern) *Q
 
 			q.steps[i].alternativeIndex = uint16(copyIdx)
 		}
+		// Zero-consumption cycle check on the final plan, once per pattern.
+		// BuildFromAST has no error return, so a cyclic pattern is made
+		// safe instead: every repeat loop-back in it is cut in one pass and
+		// the pattern is disabled, so no state ever starts in it. The
+		// public parser rejects such a pattern first, through
+		// FindLowerRepeatCycle. Go guard; pinned C has no such check.
+		if closing, cyclic := q.findEpsilonCycle(int(patStart), len(q.steps)); cyclic {
+			cycles = append(cycles, LowerRepeatCycle{
+				PatternIndex:  pi,
+				RepeatOrdinal: q.repeatOrdinal(closing),
+				RepeatCount:   len(q.repeatSteps),
+			})
+			if firstCycleOnly {
+				return q, cycles
+			}
+			for si := int(patStart); si < len(q.steps); si++ {
+				s := &q.steps[si]
+				if s.isPassThrough && s.alternativeIndex != NoStep && int(s.alternativeIndex) <= si {
+					s.alternativeIndex = NoStep
+				}
+			}
+			q.DisablePattern(patternIndex)
+		}
 	}
-
+	q.repeatSteps, q.cycleColor, q.cycleStack = nil, nil, nil
 	if lang != nil {
 		q.analyzePatterns(true)
 	}
-	return q
+	return q, cycles
 }
 
 func (q *Query) addStepCaptures(stepIdx uint32, capIDs []uint16) {
@@ -287,82 +344,9 @@ func (q *Query) setLastChildOnChain(startIdx, limit int) {
 	}
 }
 
-// lowerAlternativeNullable reports whether an alternation arm can match
-// without consuming a node: a steps arm is nullable when every element in
-// its sequence is nullable, and a scalar arm consumes its node.
-func lowerAlternativeNullable(alt *LowerAlternative) bool {
-	if len(alt.Steps) == 0 {
-		return false
-	}
-	return lowerStepsSequenceNullable(alt.Steps, 0, len(alt.Steps))
-}
-
-// lowerStepsSequenceNullable reports whether the sibling sequence in
-// steps[start:end] (preorder LowerSteps) can match without consuming a
-// node. A synthetic sequence is nullable when every direct sibling is
-// nullable; an alternation is nullable when an arm is nullable; a
-// concrete step consumes its node. '?' and '*' permit zero consumption.
-func lowerStepsSequenceNullable(steps []LowerStep, start, end int) bool {
-	for i := start; i < end; {
-		nullable, next := lowerStepSubtreeNullable(steps, i)
-		if !nullable {
-			return false
-		}
-		if next <= i {
-			return false
-		}
-		i = next
-	}
-	return true
-}
-
-func lowerStepSubtreeNullable(steps []LowerStep, idx int) (bool, int) {
-	if idx < 0 || idx >= len(steps) {
-		return true, idx
-	}
-	root := &steps[idx]
-	endIdx := idx + 1
-	for endIdx < len(steps) && steps[endIdx].Depth > root.Depth {
-		endIdx++
-	}
-	if root.Quantifier == LowerQuantifierZeroOrOne || root.Quantifier == LowerQuantifierZeroOrMore {
-		return true, endIdx
-	}
-	bodyNullable := false
-	switch {
-	case root.Synthetic:
-		bodyNullable = lowerStepsSequenceNullable(steps, idx+1, endIdx)
-	case len(root.Alternatives) > 0:
-		for i := range root.Alternatives {
-			if lowerAlternativeNullable(&root.Alternatives[i]) {
-				bodyNullable = true
-				break
-			}
-		}
-	default:
-		bodyNullable = false
-	}
-	return bodyNullable, endIdx
-}
-
-func (q *Query) applyLowerQuantifier(startIdx int, depth uint16, quant LowerQuantifier, isInsideAlt bool, bodyNullable bool) {
+func (q *Query) applyLowerQuantifier(startIdx int, depth uint16, quant LowerQuantifier, isInsideAlt bool) {
 	if startIdx < 0 || startIdx >= len(q.steps) {
 		return
-	}
-	// A repetition around a nullable body would create a pass-through
-	// back edge forming an executable epsilon cycle (C/query.c:2980-3015
-	// contains the analogous links with no guard). Normalize it away
-	// for direct BuildFromAST callers, which have no error return:
-	// '+' becomes exactly one iteration (whose own '?'/'*' skip links
-	// still permit zero) and '*' becomes '?'. Consuming repetition is
-	// unchanged. This Go guard claims no C rejection.
-	if bodyNullable {
-		switch quant {
-		case LowerQuantifierOneOrMore:
-			return
-		case LowerQuantifierZeroOrMore:
-			quant = LowerQuantifierZeroOrOne
-		}
 	}
 	switch quant {
 	case LowerQuantifierOneOrMore:
@@ -371,6 +355,7 @@ func (q *Query) applyLowerQuantifier(startIdx int, depth uint16, quant LowerQuan
 		repeatStep.alternativeIndex = uint16(startIdx)
 		repeatStep.isPassThrough = true
 		q.steps = append(q.steps, repeatStep)
+		q.repeatSteps = append(q.repeatSteps, repeatStepInfo{stepIndex: len(q.steps) - 1, startIndex: startIdx})
 
 	case LowerQuantifierZeroOrMore:
 		repeatStep := newQueryStep(wildcardSymbol, depth, false)
@@ -378,6 +363,7 @@ func (q *Query) applyLowerQuantifier(startIdx int, depth uint16, quant LowerQuan
 		repeatStep.alternativeIndex = uint16(startIdx)
 		repeatStep.isPassThrough = true
 		q.steps = append(q.steps, repeatStep)
+		q.repeatSteps = append(q.repeatSteps, repeatStepInfo{stepIndex: len(q.steps) - 1, startIndex: startIdx})
 
 		tail := startIdx
 		for {
@@ -500,7 +486,7 @@ func (q *Query) lowerStepTree(steps []LowerStep, idx int, depth uint16, isImmedi
 		if len(root.GroupCaptureIDs) > 0 {
 			q.addCapturesToChain(startIdx, limit, root.GroupCaptureIDs)
 		}
-		q.applyLowerQuantifier(startIdx, depth, root.Quantifier, isInsideAlt, lowerStepsSequenceNullable(steps, idx+1, endIdx))
+		q.applyLowerQuantifier(startIdx, depth, root.Quantifier, isInsideAlt)
 
 	case len(root.Alternatives) > 0:
 		var branchStarts []int
@@ -579,31 +565,11 @@ func (q *Query) lowerStepTree(steps []LowerStep, idx int, depth uint16, isImmedi
 		if root.AnchorAfter {
 			q.setLastChildOnChain(startIdx, limit)
 		}
-		alternationNullable := false
-		for i := range root.Alternatives {
-			if lowerAlternativeNullable(&root.Alternatives[i]) {
-				alternationNullable = true
-				break
-			}
+		if hasHoistedSkip && root.Quantifier == LowerQuantifierOne {
+			q.applyLowerQuantifier(startIdx, depth, LowerQuantifierZeroOrOne, isInsideAlt)
+		} else {
+			q.applyLowerQuantifier(startIdx, depth, root.Quantifier, isInsideAlt)
 		}
-		// Normalize a nullable repetition before deciding whether to
-		// restore the hoisted skip: '+' over a nullable alternation
-		// becomes exactly one iteration (applyLowerQuantifier), and
-		// that one iteration must keep the skip so it can match
-		// empty; '*' over a nullable alternation becomes '?'.
-		effectiveQuantifier := root.Quantifier
-		if alternationNullable {
-			switch effectiveQuantifier {
-			case LowerQuantifierOneOrMore:
-				effectiveQuantifier = LowerQuantifierOne
-			case LowerQuantifierZeroOrMore:
-				effectiveQuantifier = LowerQuantifierZeroOrOne
-			}
-		}
-		if hasHoistedSkip && effectiveQuantifier == LowerQuantifierOne {
-			effectiveQuantifier = LowerQuantifierZeroOrOne
-		}
-		q.applyLowerQuantifier(startIdx, depth, effectiveQuantifier, isInsideAlt, alternationNullable)
 
 	default:
 		sym, superSym, named, missing := q.resolveLowerScalar(root.Symbol, root.Supertype, root.IsNamed, root.IsMissing, root.TextMatch)
@@ -649,8 +615,7 @@ func (q *Query) lowerStepTree(steps []LowerStep, idx int, depth uint16, isImmedi
 		for c := idx + 1; c < endIdx; {
 			c = q.lowerStepTree(steps, c, depth+1, false, isInsideAlt)
 		}
-		// A concrete scalar consumes its node, so its body is not nullable.
-		q.applyLowerQuantifier(startIdx, depth, root.Quantifier, isInsideAlt, false)
+		q.applyLowerQuantifier(startIdx, depth, root.Quantifier, isInsideAlt)
 	}
 
 	return endIdx

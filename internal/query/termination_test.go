@@ -1,6 +1,9 @@
 package query
 
 import (
+	"context"
+	"os"
+	"os/exec"
 	"runtime"
 	"strings"
 	"testing"
@@ -66,6 +69,9 @@ func buildFromASTWithTerminationTimeout(lang *Language, captures []string, patte
 // path: a synthetic sibling sequence whose every child is optional must not
 // produce an executable zero-consumption cycle when repeated with '+'.
 func TestNullableSiblingRepeatTerminates(t *testing.T) {
+	if !terminationWitnessChild(t) {
+		return
+	}
 	lang := minimalTestLanguage()
 
 	nullableRepeat := []LowerPattern{
@@ -85,7 +91,7 @@ func TestNullableSiblingRepeatTerminates(t *testing.T) {
 	if q == nil {
 		t.Fatal("BuildFromAST(nullable sibling +) returned nil query")
 	}
-	// The normalized plan must carry no pass-through back edge anywhere:
+	// The disabled pattern must carry no pass-through back edge anywhere:
 	// a back edge from a repeat step to the start of a nullable body is
 	// the zero-consumption cycle that hung propagateFallibility.
 	for i, step := range q.steps {
@@ -94,6 +100,12 @@ func TestNullableSiblingRepeatTerminates(t *testing.T) {
 		}
 	}
 
+	for _, entry := range q.patternMap {
+		if entry.patternIndex == 1 {
+			t.Error("cyclic pattern still enabled")
+		}
+	}
+	drainSynthCursor(lang, q, terminationTree(6, 1))
 	controls := []struct {
 		name       string
 		patterns   []LowerPattern
@@ -128,14 +140,14 @@ func TestNullableSiblingRepeatTerminates(t *testing.T) {
 			wantRepeat: true,
 		},
 		{
-			name: "nullable alternation repeat normalized",
+			name: "alternation with optional non-last arm keeps repeat",
 			patterns: []LowerPattern{{Steps: []LowerStep{
 				{Depth: 0, Quantifier: LowerQuantifierZeroOrMore, Alternatives: []LowerAlternative{
 					{Steps: []LowerStep{{Symbol: 1, IsNamed: true, Depth: 0, Quantifier: LowerQuantifierZeroOrOne}}},
 					{Symbol: 2, IsNamed: true},
 				}},
 			}}},
-			wantRepeat: false,
+			wantRepeat: true,
 		},
 	}
 	for _, tc := range controls {
@@ -158,7 +170,7 @@ func TestNullableSiblingRepeatTerminates(t *testing.T) {
 }
 
 // TestCompileRejectsZeroStepAndNullableCycles covers A3-04 (and the direct
-// Compile side of A3-01): predicate-only matching expressions and nullable
+// Compile side of A3-01): predicate-only matching expressions and cyclic
 // repetition must be rejected with a bounded, source-located error instead
 // of indexing a missing step, hanging, or growing the pattern map forever.
 func TestCompileRejectsZeroStepAndNullableCycles(t *testing.T) {
@@ -177,7 +189,6 @@ func TestCompileRejectsZeroStepAndNullableCycles(t *testing.T) {
 		{name: "predicate_only_top_level", source: `(#x?)`, wantOffset: 0},
 		{name: "nullable_single_plus", source: `((number)?)+`, wantOffset: uint32(strings.Index(`((number)?)+`, "+"))},
 		{name: "nullable_siblings_plus", source: `((number)? (string)?)+`, wantOffset: uint32(strings.Index(`((number)? (string)?)+`, "+"))},
-		{name: "nullable_siblings_star", source: `((number)? (string)?)*`, wantOffset: uint32(strings.Index(`((number)? (string)?)*`, "*"))},
 		{name: "predicate_only_alternation_arm_first", source: `[(#x?) (number)]`, wantOffset: 1},
 		{name: "predicate_only_alternation_arm_last", source: `[(number) (#x?)]`, wantOffset: uint32(strings.Index(`[(number) (#x?)]`, "(#"))},
 		{name: "anchor_after_nullable_cycle", source: `(document ((number)? (string)?)+ .)`, wantOffset: uint32(strings.Index(`(document ((number)? (string)?)+ .)`, "+"))},
@@ -201,6 +212,7 @@ func TestCompileRejectsZeroStepAndNullableCycles(t *testing.T) {
 	}
 
 	valid := []string{
+		`((number)? (string)?)*`,
 		`((number) @n (#eq? @n "1"))`,
 		`((number) (string)?)+`,
 		`[(number) (string)] @v`,
@@ -223,84 +235,121 @@ func TestCompileRejectsZeroStepAndNullableCycles(t *testing.T) {
 	}
 }
 
-// TestNullableAlternationArmRepeatRejected covers RF-2022b-1: a multi-step
-// optional alternation arm repeated with '+' or '*' is nullable even though
-// alternation linking overwrites the arm's original skip destination, so
-// the zero-consumption check must see through the replaced links. The same
-// alternation without '?' consumes a node and must still compile and match.
-func TestNullableAlternationArmRepeatRejected(t *testing.T) {
-	lang := minimalTestLanguage()
+const terminationChildEnv = "GOTREESITTER_QUERY_TERMINATION_CHILD_RF2022P"
 
-	for _, tc := range []struct {
-		name   string
-		suffix string
-	}{
-		{name: "plus", suffix: "+"},
-		{name: "star", suffix: "*"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			source := `[((number) (string))? (pair)]` + tc.suffix
-			wantOffset := uint32(strings.Index(source, tc.suffix))
-			res := compileWithTerminationTimeout(lang, source)
-			if res.panicVal != nil {
-				t.Fatalf("Compile(%q) panicked or timed out: %v", source, res.panicVal)
-			}
-			if res.err == nil {
-				t.Fatalf("Compile(%q) unexpectedly succeeded with %d steps, want nullable repetition rejection", source, len(res.q.steps))
-			}
-			if res.err.Kind != ErrorStructure {
-				t.Fatalf("Compile(%q) error kind = %s, want %s (offset %d)", source, res.err.Kind, ErrorStructure, res.err.Offset)
-			}
-			if res.err.Offset != wantOffset {
-				t.Fatalf("Compile(%q) error offset = %d, want %d (kind %s)", source, res.err.Offset, wantOffset, res.err.Kind)
-			}
-		})
+// terminationWitnessChild runs the calling top-level test again in a child
+// process under a hard timeout and reports whether the caller is that
+// child. A cursor that never returns then kills the child instead of
+// leaving a goroutine spinning in the test process. The parent fails when
+// the child times out, fails, or does not report the test as passed.
+func terminationWitnessChild(t *testing.T) bool {
+	t.Helper()
+	if os.Getenv(terminationChildEnv) == "1" {
+		return true
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+t.Name()+"$", "-test.count=1", "-test.v", "-test.timeout=40s")
+	cmd.Env = append(os.Environ(), terminationChildEnv+"=1")
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() == context.DeadlineExceeded {
+		t.Fatalf("%s: child process timed out after 30s\n%s", t.Name(), out)
+	}
+	if err != nil {
+		t.Fatalf("%s: child process failed: %v\n%s", t.Name(), err, out)
+	}
+	if !strings.Contains(string(out), "--- PASS: "+t.Name()+" ") {
+		t.Fatalf("%s: child process did not pass the test\n%s", t.Name(), out)
+	}
+	return false
+}
 
-	t.Run("enclosing_sequence_plus", func(t *testing.T) {
-		source := `([((number) (string))? (pair)] (document)?)+`
-		wantOffset := uint32(strings.LastIndex(source, "+"))
-		res := compileWithTerminationTimeout(lang, source)
-		if res.panicVal != nil {
-			t.Fatalf("Compile(%q) panicked or timed out: %v", source, res.panicVal)
+func drainSynthCursor(lang *Language, q *Query, root *synthNode) int {
+	cur := NewGenericCursor[*synthNode, *synthCursor]()
+	cur.Exec(q, newSynthCursor(lang, root), false)
+	n := 0
+	for {
+		if _, ok := cur.NextMatch(); !ok {
+			return n
 		}
-		if res.err == nil {
-			t.Fatalf("Compile(%q) unexpectedly succeeded with %d steps, want nullable repetition rejection", source, len(res.q.steps))
-		}
-		if res.err.Offset != wantOffset {
-			t.Fatalf("Compile(%q) error offset = %d, want %d (kind %s)", source, res.err.Offset, wantOffset, res.err.Kind)
-		}
-	})
+		n++
+	}
+}
 
-	t.Run("control_consuming_alternation_repeat_matches", func(t *testing.T) {
-		source := `[((number) (string)) (pair)]+`
+func terminationTree(parent uint16, children ...uint16) *synthNode {
+	root := &synthNode{sym: parent, named: true, endByte: uint32(len(children))}
+	for i, sym := range children {
+		root.children = append(root.children, &synthNode{id: i + 1, sym: sym, named: true, startByte: uint32(i), endByte: uint32(i + 1)})
+	}
+	return root
+}
+
+func checkRepeatCases(t *testing.T, valid, invalid []string) {
+	t.Helper()
+	lang := minimalTestLanguage()
+	for _, source := range valid {
 		res := compileWithTerminationTimeout(lang, source)
-		if res.panicVal != nil {
-			t.Fatalf("Compile(%q) panicked or timed out: %v", source, res.panicVal)
+		if res.panicVal != nil || res.err != nil || res.q == nil {
+			t.Errorf("Compile(%q): panic/timeout %v, error %v", source, res.panicVal, res.err)
+			continue
 		}
-		if res.err != nil {
-			t.Fatalf("Compile(%q) error = %v, want success", source, res.err)
+		if n := drainSynthCursor(lang, res.q, terminationTree(6, 1, 2, 8)); n == 0 && (source == "[(number)? (string)]+" || source == "[((number) (string)) (pair)]+") {
+			t.Errorf("%q produced no matches", source)
 		}
-		if res.q == nil {
-			t.Fatalf("Compile(%q) returned nil query", source)
+	}
+	checkLoopOffsets(t, lang, invalid)
+}
+
+func checkLoopOffsets(t *testing.T, lang *Language, invalid []string) {
+	t.Helper()
+	for _, source := range invalid {
+		res := compileWithTerminationTimeout(lang, source)
+		want := uint32(strings.LastIndex(source, "+"))
+		if res.panicVal != nil || res.err == nil || res.err.Kind != ErrorStructure || res.err.Offset != want {
+			t.Errorf("Compile(%q): panic/timeout %v, error %v, want structure error at %d", source, res.panicVal, res.err, want)
 		}
-		number := &synthNode{id: 1, sym: 1, named: true, startByte: 0, endByte: 1}
-		str := &synthNode{id: 2, sym: 2, named: true, startByte: 1, endByte: 2}
-		pair := &synthNode{id: 3, sym: 8, named: true, startByte: 2, endByte: 3}
-		root := &synthNode{id: 0, sym: 6, named: true, startByte: 0, endByte: 3, children: []*synthNode{number, str, pair}}
-		cur := NewGenericCursor[*synthNode, *synthCursor]()
-		cur.Exec(res.q, newSynthCursor(lang, root), false)
-		matches := 0
-		for {
-			if _, ok := cur.NextMatch(); !ok {
-				break
-			}
-			matches++
-		}
-		if matches == 0 {
-			t.Fatalf("Compile(%q) produced no match on a number/string/pair tree, steps=%+v", source, res.q.steps)
-		}
+	}
+}
+
+func TestRepeatTerminationFollowsFinalStepGraph(t *testing.T) {
+	if !terminationWitnessChild(t) {
+		return
+	}
+	checkRepeatCases(t, []string{
+		`((number)? (string)?)*`,
+		`[(number) (string)?]*`,
+		`[((number)? (string)?)+ (pair)]`,
+		`[((number)?)+ (pair)]`,
+	}, []string{
+		`((number)? (string)?)+`,
+		`[(pair) ((number) (string))?]+`,
+		`(document ((number)? (string)?)+)`,
+		`(((number)? (string)?)+ (pair))?`,
+		`[(pair) ((number)? (string)?)+]`,
+		`((number)?)+`,
+		`(((number)? (string)?)+)?`,
+		`[(document ((number)? (string)?)+ .) (pair)]`,
+		`[(document (((number)? (string)?)+ (pair)) .) (string)]`,
+		`(((number)?)+)?`,
+		`(_ (number)?)+`,
 	})
+}
+
+func TestAlternationArmRepeatFollowsCursorEdges(t *testing.T) {
+	if !terminationWitnessChild(t) {
+		return
+	}
+	checkRepeatCases(t, []string{
+		`[(number)? (string)]+`,
+		`[(number)? (string)]*`,
+		`[((number) (string))? (pair)]+`,
+		`[((number) (string))? (pair)]*`,
+		`([((number) (string))? (pair)] (document)?)+`,
+	}, []string{
+		`[(pair) ((number) (string))?]+`,
+		`([(pair) ((number) (string))?] (document)?)+`,
+	})
+	t.Run("control_consuming_alternation_repeat_matches", func(t *testing.T) { checkRepeatCases(t, []string{"[((number) (string)) (pair)]+"}, nil) })
 }
 
 // TestPropagateFallibilityFollowsForwardAlternative covers RF-2022-1: the
@@ -354,11 +403,11 @@ func TestPropagateFallibilityFollowsForwardAlternative(t *testing.T) {
 	})
 }
 
-// TestNullableAlternationPlusKeepsEmptyMatch covers RF-2022-2: a nullable
-// alternation under '+' normalized to one iteration must keep the hoisted
-// skip so the alternation can match empty and a following required sibling
-// still matches through BuildFromAST.
-func TestNullableAlternationPlusKeepsEmptyMatch(t *testing.T) {
+// C/query.c:2469-2477 replaces the optional first arm's skip link.
+func TestLowerAlternationPlusKeepsBaseLowering(t *testing.T) {
+	if !terminationWitnessChild(t) {
+		return
+	}
 	lang := minimalTestLanguage()
 	patterns := []LowerPattern{{
 		Steps: []LowerStep{
@@ -382,25 +431,28 @@ func TestNullableAlternationPlusKeepsEmptyMatch(t *testing.T) {
 		t.Fatal("BuildFromAST(nullable alternation +) returned nil query")
 	}
 
-	pair := &synthNode{id: 1, sym: 8, named: true, startByte: 0, endByte: 1}
-	root := &synthNode{id: 0, sym: 7, named: true, startByte: 0, endByte: 1, children: []*synthNode{pair}}
-
-	cur := NewGenericCursor[*synthNode, *synthCursor]()
-	cur.Exec(q, newSynthCursor(lang, root), false)
-	var matchedIDs []int
-	for {
-		m, ok := cur.NextMatch()
-		if !ok {
-			break
-		}
-		for _, capItem := range m.Captures {
-			if q.CaptureNameForID(uint32(capItem.Index)) == "sibling" {
-				matchedIDs = append(matchedIDs, capItem.Node.id)
+	for _, children := range [][]uint16{{8}, {1, 8}} {
+		root := terminationTree(7, children...)
+		cur := NewGenericCursor[*synthNode, *synthCursor]()
+		cur.Exec(q, newSynthCursor(lang, root), false)
+		found := false
+		for {
+			m, ok := cur.NextMatch()
+			if !ok {
+				break
+			}
+			for _, capItem := range m.Captures {
+				if q.CaptureNameForID(uint32(capItem.Index)) == "sibling" {
+					found = true
+					if capItem.Node != root.children[len(children)-1] {
+						t.Error("sibling capture is not the pair")
+					}
+				}
 			}
 		}
-	}
-	if len(matchedIDs) == 0 || matchedIDs[0] != 1 {
-		t.Fatalf("sibling matches = %v, want [1] (nullable alternation must match empty before the required sibling)", matchedIDs)
+		if found != (len(children) == 2) {
+			t.Errorf("array%v: sibling capture = %v", children, found)
+		}
 	}
 }
 
@@ -508,4 +560,201 @@ func TestCompileNestedAlternationAllocationGrowth(t *testing.T) {
 			t.Fatalf("Compile(consuming nested +) error = %v, want success", err)
 		}
 	})
+}
+
+// Comparing with the old compiler requires instrumenting its arm scan and stack walk.
+func TestCompileTerminationCheckWorkIsLinear(t *testing.T) {
+	lang := minimalTestLanguage()
+	build := func(depth, seq int) string {
+		var b strings.Builder
+		b.WriteString(strings.Repeat("[", depth))
+		b.WriteString("(")
+		for i := 0; i < seq; i++ {
+			if i%2 == 0 {
+				b.WriteString("(number) ")
+			} else {
+				b.WriteString("(string) ")
+			}
+		}
+		b.WriteString(")")
+		b.WriteString(strings.Repeat("]", depth))
+		b.WriteString("+")
+		return b.String()
+	}
+	for _, size := range []int{200, 800} {
+		q, err := Compile(lang, build(size, size))
+		if err != nil {
+			t.Fatalf("Compile(depth=%d, seq=%d) error = %v", size, size, err)
+		}
+		t.Logf("size=%d work=%d steps=%d", size, q.cycleCheckWork, len(q.steps))
+		if q.cycleCheckWork == 0 {
+			t.Fatalf("depth=%d seq=%d: termination work = 0, want positive", size, size)
+		}
+		if limit := 4 * uint64(len(q.steps)); q.cycleCheckWork > limit {
+			t.Errorf("depth=%d seq=%d: termination work = %d for %d steps, want <= %d (work must not scale with nesting depth)", size, size, q.cycleCheckWork, len(q.steps), limit)
+		}
+	}
+}
+
+func entrySteps(q *Query) map[uint16]bool {
+	entries := map[uint16]bool{}
+	for _, entry := range q.patternMap {
+		entries[entry.stepIndex] = true
+	}
+	return entries
+}
+
+func TestWildcardRootAlternationPatternMap(t *testing.T) {
+	lang := minimalTestLanguage()
+	for _, tc := range []struct {
+		source string
+		steps  []uint16
+	}{
+		{"[(_ (number)?) (string)]", []uint16{3}},
+		{"[(_ (number)?) (_ (string)?) (pair)]", []uint16{1, 4, 6}},
+		{"(_ (number)?)?", nil},
+	} {
+		q, err := Compile(lang, tc.source)
+		if err != nil {
+			t.Errorf("Compile(%q): %v", tc.source, err)
+			continue
+		}
+		entries := entrySteps(q)
+		for _, i := range tc.steps {
+			if !entries[i] || i == 3 && q.steps[i].symbol != lang.symbolForName("string", true) {
+				t.Errorf("%q: missing or incorrect step %d in %v", tc.source, i, entries)
+			}
+		}
+	}
+	checkLoopOffsets(t, lang, []string{"((number)? (string)?)+", "(_ (number)?)+"})
+}
+
+func TestLowerWildcardRootAlternationPatternMap(t *testing.T) {
+	q := BuildFromAST(minimalTestLanguage(), nil, []LowerPattern{{Steps: []LowerStep{{Alternatives: []LowerAlternative{
+		{Steps: []LowerStep{{IsNamed: true}, {Symbol: 1, IsNamed: true, Depth: 1, Quantifier: LowerQuantifierZeroOrOne}}},
+		{Symbol: 2, IsNamed: true},
+	}}}}})
+	if !entrySteps(q)[3] || q.steps[3].symbol != 2 {
+		t.Errorf("missing string at step 3: %v", q.patternMap)
+	}
+}
+
+func TestWrappedForwardLinkIsNotARepeatLoop(t *testing.T) {
+	if _, err := Compile(minimalTestLanguage(), strings.Repeat("(number)\n", 32767)+"(array ((document (number))? (string)?)?)"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFindSourceRepeatLoop(t *testing.T) {
+	check := func(source string, super func(string) bool, want bool) {
+		t.Helper()
+		off, loop := FindSourceRepeatLoop(source, super)
+		if loop != want || loop && int(off) != strings.Index(source, "+") {
+			t.Errorf("%q: offset=%d loop=%t, want loop=%t at +", source, off, loop, want)
+		}
+	}
+	for _, source := range []string{
+		`((number)? (string)?)+`,
+		`[(pair) ((number) (string))?]+`,
+		`(document ((number)? (string)?)+)`,
+		`(((number)? (string)?)+ (pair))?`,
+		`[(pair) ((number)? (string)?)+]`,
+		`((number)?)+`,
+		`(((number)? (string)?)+)?`,
+		`[(document ((number)? (string)?)+ .) (pair)]`,
+		`[(document (((number)? (string)?)+ (pair)) .) (string)]`,
+		`(((number)?)+)?`,
+		`(_ (number)?)+`,
+		`((number)? @n (string)? (#eq? @elsewhere "1"))+`,
+	} {
+		check(source, nil, true)
+	}
+	for _, source := range []string{
+		`((number)? (string)?)*`,
+		`[(number) (string)?]*`,
+		`[((number)? (string)?)+ (pair)]`,
+		`[((number)?)+ (pair)]`,
+		`((number)?)*`,
+		`[(number)? (string)]+`,
+		`(document [(pair) ((number)?)+])`,
+		`[(document ((number)? (string)?)+ (pair) .) (string)]`,
+		`((number)? (string)?`,
+	} {
+		check(source, nil, false)
+	}
+	source := "[(expr ((number)? (string)?)+) (pair)]"
+	check(source, nil, false)
+	check(source, func(n string) bool { return n == "expr" }, true)
+	for _, source := range []string{
+		`(MISSING number)+`,
+		`(MISSING "x")*`,
+		`(a/b (c)?)+`,
+		`key: (number)+`,
+		`(document !key (number)*)`,
+		`"x"+`,
+		`_+`,
+		`((number) @n (#match? @n "x"))+`,
+	} {
+		check(source, nil, false)
+		check(source, func(string) bool { return true }, false)
+	}
+}
+
+func optionalSiblingGroup(depth int, quant LowerQuantifier) []LowerStep {
+	return []LowerStep{
+		{Synthetic: true, Depth: depth, Quantifier: quant},
+		{Symbol: 1, IsNamed: true, Depth: depth + 1, Quantifier: LowerQuantifierZeroOrOne},
+		{Symbol: 2, IsNamed: true, Depth: depth + 1, Quantifier: LowerQuantifierZeroOrOne},
+	}
+}
+
+func TestFindLowerRepeatCycle(t *testing.T) {
+	first := LowerPattern{Steps: []LowerStep{{Symbol: 1, IsNamed: true}}}
+	second := LowerPattern{Steps: append([]LowerStep{{Symbol: 6, IsNamed: true}, {Symbol: 1, IsNamed: true, Depth: 1, Quantifier: LowerQuantifierOneOrMore}}, optionalSiblingGroup(1, LowerQuantifierOneOrMore)...)}
+	alt := LowerStep{Quantifier: LowerQuantifierOneOrMore, Alternatives: []LowerAlternative{
+		{Steps: []LowerStep{{Symbol: 1, IsNamed: true, Quantifier: LowerQuantifierZeroOrOne}}},
+		{Symbol: 2, IsNamed: true},
+	}}
+	for _, tc := range []struct {
+		patterns []LowerPattern
+		want     LowerRepeatCycle
+		cyclic   bool
+	}{
+		{[]LowerPattern{{Steps: optionalSiblingGroup(0, LowerQuantifierOneOrMore)}}, LowerRepeatCycle{RepeatCount: 1}, true},
+		{[]LowerPattern{{Steps: optionalSiblingGroup(0, LowerQuantifierZeroOrMore)}}, LowerRepeatCycle{}, false},
+		{[]LowerPattern{{Steps: []LowerStep{alt}}}, LowerRepeatCycle{}, false},
+		{[]LowerPattern{first, second}, LowerRepeatCycle{PatternIndex: 1, RepeatOrdinal: 1, RepeatCount: 2}, true},
+	} {
+		if got, ok := FindLowerRepeatCycle(tc.patterns); ok != tc.cyclic || got != tc.want {
+			t.Errorf("got %+v,%t want %+v,%t", got, ok, tc.want, tc.cyclic)
+		}
+	}
+}
+
+func TestLowerTerminationCheckWorkIsLinear(t *testing.T) {
+	for _, k := range []int{200, 800} {
+		steps := []LowerStep{{Symbol: 6, IsNamed: true}}
+		for i := 0; i < k; i++ {
+			steps = append(steps, optionalSiblingGroup(1, LowerQuantifierOneOrMore)...)
+		}
+		patterns := []LowerPattern{{Steps: steps}}
+		checked, cycles := buildFromAST(nil, nil, patterns, true)
+		if len(cycles) != 1 || cycles[0] != (LowerRepeatCycle{RepeatCount: k}) {
+			t.Fatalf("k=%d cycles=%v", k, cycles)
+		}
+		direct := BuildFromAST(minimalTestLanguage(), nil, patterns)
+		for _, q := range []*Query{checked, direct} {
+			if q.cycleCheckWork == 0 || q.cycleCheckWork > 4*uint64(len(q.steps)) {
+				t.Errorf("k=%d work=%d steps=%d", k, q.cycleCheckWork, len(q.steps))
+			}
+		}
+		if len(direct.patternMap) != 0 {
+			t.Error("cyclic pattern still enabled")
+		}
+		for i, step := range direct.steps {
+			if step.isPassThrough && step.alternativeIndex != NoStep && int(step.alternativeIndex) <= i {
+				t.Errorf("repeat back edge at %d", i)
+			}
+		}
+	}
 }

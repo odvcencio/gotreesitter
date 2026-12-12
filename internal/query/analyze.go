@@ -1252,8 +1252,8 @@ func (q *Query) propagateFallibility() {
 			// len(q.steps) iterations, treating a cycle as not
 			// guaranteed; it cannot change the result of any walk
 			// that terminates in C, and should never fire on a
-			// compiled query because nullable repetitions are
-			// rejected at compile time. Keep it as a safety net.
+			// compiled query because Compile rejects patterns with a
+			// zero-consumption cycle and BuildFromAST disables them.
 			for visited := 0; visited < len(q.steps); visited++ {
 				if cur.rootPatternGuaranteed {
 					guaranteed = true
