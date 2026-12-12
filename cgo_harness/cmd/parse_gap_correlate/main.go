@@ -284,21 +284,29 @@ type langScore struct {
 	// alongside fullRatio (the existing combined ratio) rather than
 	// replacing it. cleanFileCount/errorFileCount/errorFileShare report the
 	// underlying per-language file split driving that distinction.
-	cleanRatio          float64
-	errorRatio          float64
-	fullMatchedPairs    int
-	fullMissingPairs    int
-	cleanFileCount      int
-	errorFileCount      int
-	errorFileShare      float64
-	attrs               map[string]float64
-	hotAmbiguities      []hotGLRState
-	hotReduceChains     []hotGLRState
-	hotReduceChainRuns  []hotGLRState
-	hintReduceChainRuns []hotGLRState
-	hotMergeStates      []hotGLRState
-	hotEquivStates      []hotGLRState
-	bucket              string
+	cleanRatio                float64
+	errorRatio                float64
+	fullMatchedPairs          int
+	fullMissingPairs          int
+	cleanMatchedPairs         int
+	cleanMissingPairs         int
+	errorMatchedPairs         int
+	errorMissingPairs         int
+	queryMatchedPairs         int
+	queryMissingPairs         int
+	queryOverFullMatchedPairs int
+	queryOverFullMissingPairs int
+	cleanFileCount            int
+	errorFileCount            int
+	errorFileShare            float64
+	attrs                     map[string]float64
+	hotAmbiguities            []hotGLRState
+	hotReduceChains           []hotGLRState
+	hotReduceChainRuns        []hotGLRState
+	hintReduceChainRuns       []hotGLRState
+	hotMergeStates            []hotGLRState
+	hotEquivStates            []hotGLRState
+	bucket                    string
 }
 
 func main() {
@@ -473,17 +481,29 @@ func scoreRows(rows []reportRow) []langScore {
 		s.goNoTree = 0
 		s.noTreeRatio = 0
 		s.fullOverNoTree = 0
-		if res := parsegap.PairedRatio(prows, "go_parse_query", "cgo_full"); res.OK {
-			s.queryRatio = res.Ratio
+		queryRes := parsegap.PairedRatio(prows, "go_parse_query", "cgo_full")
+		s.queryMatchedPairs = queryRes.Matched
+		s.queryMissingPairs = queryRes.Missing
+		if queryRes.OK {
+			s.queryRatio = queryRes.Ratio
 		}
-		if res := parsegap.PairedRatio(prows, "go_parse_query", "go_full"); res.OK {
-			s.queryOverFull = res.Ratio
+		queryOverFullRes := parsegap.PairedRatio(prows, "go_parse_query", "go_full")
+		s.queryOverFullMatchedPairs = queryOverFullRes.Matched
+		s.queryOverFullMissingPairs = queryOverFullRes.Missing
+		if queryOverFullRes.OK {
+			s.queryOverFull = queryOverFullRes.Ratio
 		}
-		if res := parsegap.PairedRatio(parsegap.FilterClean(prows, true), "go_full", "cgo_full"); res.OK {
-			s.cleanRatio = res.Ratio
+		cleanRes := parsegap.PairedRatio(parsegap.FilterClean(prows, true), "go_full", "cgo_full")
+		s.cleanMatchedPairs = cleanRes.Matched
+		s.cleanMissingPairs = cleanRes.Missing
+		if cleanRes.OK {
+			s.cleanRatio = cleanRes.Ratio
 		}
-		if res := parsegap.PairedRatio(parsegap.FilterClean(prows, false), "go_full", "cgo_full"); res.OK {
-			s.errorRatio = res.Ratio
+		errorRes := parsegap.PairedRatio(parsegap.FilterClean(prows, false), "go_full", "cgo_full")
+		s.errorMatchedPairs = errorRes.Matched
+		s.errorMissingPairs = errorRes.Missing
+		if errorRes.OK {
+			s.errorRatio = errorRes.Ratio
 		}
 		s.cleanFileCount = len(agg.cleanSamples)
 		s.errorFileCount = len(agg.errorSamples)
@@ -715,6 +735,22 @@ func render(scores []langScore) {
 			fileShareText(s.errorFileCount, s.cleanFileCount+s.errorFileCount),
 			s.bytes,
 			s.bucket,
+		)
+	}
+
+	fmt.Println()
+	fmt.Println("## Paired-sample counts")
+	fmt.Println()
+	fmt.Println("| lang | full/cgo | clean/cgo | error/cgo | query/full | query/cgo |")
+	fmt.Println("| --- | --- | --- | --- | --- | --- |")
+	for _, s := range scores {
+		fmt.Printf("| %s | matched=%d missing=%d | matched=%d missing=%d | matched=%d missing=%d | matched=%d missing=%d | matched=%d missing=%d |\n",
+			s.lang,
+			s.fullMatchedPairs, s.fullMissingPairs,
+			s.cleanMatchedPairs, s.cleanMissingPairs,
+			s.errorMatchedPairs, s.errorMissingPairs,
+			s.queryOverFullMatchedPairs, s.queryOverFullMissingPairs,
+			s.queryMatchedPairs, s.queryMissingPairs,
 		)
 	}
 

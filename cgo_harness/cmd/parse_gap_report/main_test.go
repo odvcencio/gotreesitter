@@ -443,15 +443,18 @@ func TestParseGapInstrumentationAdmission(t *testing.T) {
 	cases := []struct {
 		name                           string
 		arena, equiv, runtime, wantErr bool
+		reduce, action                 bool
 		errWant                        string
 	}{
 		{name: "arena", arena: true, errWant: "--arena-breakdown"},
 		{name: "equiv", equiv: true, errWant: "--equiv-counters"},
 		{name: "runtime", runtime: true, errWant: "--runtime-audit"},
+		{name: "reduce", reduce: true, errWant: "--reduce-timing"},
+		{name: "action", action: true, errWant: "--action-timing"},
 		{name: "none"},
 	}
 	for _, tc := range cases {
-		err := validateInstrumentationAdmission(tc.arena, tc.equiv, tc.runtime)
+		err := validateInstrumentationAdmission(tc.arena, tc.equiv, tc.runtime, tc.reduce, tc.action)
 		if tc.errWant != "" {
 			if err == nil || !strings.Contains(err.Error(), "unsupported") || !strings.Contains(err.Error(), tc.errWant) {
 				t.Fatalf("case %s err = %v, want unsupported naming %s", tc.name, err, tc.errWant)
@@ -462,6 +465,27 @@ func TestParseGapInstrumentationAdmission(t *testing.T) {
 			t.Fatalf("case %s err = %v, want nil for working/no instrumentation", tc.name, err)
 		}
 	}
+	t.Run("env reduce timing", func(t *testing.T) {
+		t.Setenv("GOT_PARSE_REDUCE_TIMING", "1")
+		err := validateTimingEnvAdmission(false, false)
+		if err == nil || !strings.Contains(err.Error(), "unsupported") || !strings.Contains(err.Error(), "--reduce-timing") {
+			t.Fatalf("validateTimingEnvAdmission with GOT_PARSE_REDUCE_TIMING=1 err = %v, want unsupported naming --reduce-timing", err)
+		}
+	})
+	t.Run("env action timing", func(t *testing.T) {
+		t.Setenv("GOT_PARSE_ACTION_TIMING", "1")
+		err := validateTimingEnvAdmission(false, false)
+		if err == nil || !strings.Contains(err.Error(), "unsupported") || !strings.Contains(err.Error(), "--action-timing") {
+			t.Fatalf("validateTimingEnvAdmission with GOT_PARSE_ACTION_TIMING=1 err = %v, want unsupported naming --action-timing", err)
+		}
+	})
+	t.Run("env timing disabled", func(t *testing.T) {
+		t.Setenv("GOT_PARSE_REDUCE_TIMING", "0")
+		t.Setenv("GOT_PARSE_ACTION_TIMING", "false")
+		if err := validateTimingEnvAdmission(false, false); err != nil {
+			t.Fatalf("validateTimingEnvAdmission with timing env disabled err = %v, want nil", err)
+		}
+	})
 }
 
 func TestEditModeUsesDeclaredFixture(t *testing.T) {

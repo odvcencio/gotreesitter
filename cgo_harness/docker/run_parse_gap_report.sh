@@ -65,12 +65,12 @@ Options:
   --gate-only               Run parse/highlight/query correctness gates only
   --parse-only-gate         Run only parse tree parity in correctness gates; skip highlight/query parity
   --arena-breakdown         Unsupported (rejected): no effect in this harness
-  --phase-timing            Enable parser phase/subphase timing in report rows
+  --phase-timing            Enable query phase timing in report rows (times query phases only)
   --hot-shapes <n>          Include top-N GLR fork/reduce/merge hot-shape rows in runtime JSON
   --equiv-counters          Unsupported (rejected): no effect in this harness
   --runtime-audit           Unsupported (rejected): no effect in this harness
-  --reduce-timing           Enable reduce subphase timing in report rows
-  --action-timing           Enable action-dispatch subphase timing in report rows
+  --reduce-timing           Unsupported (rejected): no effect in this harness
+  --action-timing           Unsupported (rejected): no effect in this harness
   --no-build                Skip Docker image build in underlying runner
   -h, --help                Show this help
 
@@ -109,8 +109,8 @@ while [[ $# -gt 0 ]]; do
     --hot-shapes) HOT_SHAPES="$2"; shift 2 ;;
     --equiv-counters) EQUIV_COUNTERS=1; shift ;;
     --runtime-audit) RUNTIME_AUDIT=1; shift ;;
-    --reduce-timing) REDUCE_TIMING=1; PHASE_TIMING=1; shift ;;
-    --action-timing) ACTION_TIMING=1; PHASE_TIMING=1; shift ;;
+    --reduce-timing) REDUCE_TIMING=1; shift ;;
+    --action-timing) ACTION_TIMING=1; shift ;;
     --no-build) BUILD_IMAGE=0; shift ;;
     -h|--help)
       usage
@@ -136,8 +136,8 @@ if [[ ",$MODES_CSV," == *",go_no_tree,"* || ",$MODES_CSV," == *",go_no_compat,"*
   exit 2
 fi
 
-if [[ "$ARENA_BREAKDOWN" == "1" || "$EQUIV_COUNTERS" == "1" || "$RUNTIME_AUDIT" == "1" ]]; then
-  echo "unsupported instrumentation: --arena-breakdown, --equiv-counters, and --runtime-audit have no effect in this harness; supported instrumentation: --hot-shapes, --phase-timing, --reduce-timing, --action-timing" >&2
+if [[ "$ARENA_BREAKDOWN" == "1" || "$EQUIV_COUNTERS" == "1" || "$RUNTIME_AUDIT" == "1" || "$REDUCE_TIMING" == "1" || "$ACTION_TIMING" == "1" ]]; then
+  echo "unsupported instrumentation: --arena-breakdown, --equiv-counters, --runtime-audit, --reduce-timing, and --action-timing have no effect in this harness; supported instrumentation: --hot-shapes, --phase-timing" >&2
   exit 2
 fi
 
@@ -266,18 +266,6 @@ runtime_audit_arg_text=""
 if [[ "$RUNTIME_AUDIT" == "1" ]]; then
   runtime_audit_arg_text="--runtime-audit"
 fi
-reduce_timing_arg_text=""
-reduce_timing_env_text=""
-if [[ "$REDUCE_TIMING" == "1" ]]; then
-  reduce_timing_arg_text="--reduce-timing"
-  reduce_timing_env_text="GOT_PARSE_REDUCE_TIMING='1'"
-fi
-action_timing_arg_text=""
-action_timing_env_text=""
-if [[ "$ACTION_TIMING" == "1" ]]; then
-  action_timing_arg_text="--action-timing"
-  action_timing_env_text="GOT_PARSE_ACTION_TIMING='1'"
-fi
 timeout_cmd_text=""
 timeout_check_text=":"
 case "$REPORT_TIMEOUT" in
@@ -297,8 +285,6 @@ env \
   GOMAXPROCS='$GOMAXPROCS_VALUE' \
   GOMEMLIMIT='$GOMEMLIMIT_VALUE' \
   $phase_timing_env_text \
-  $reduce_timing_env_text \
-  $action_timing_env_text \
   GOT_GLR_REDUCE_CHAIN_HINTS='$REDUCE_CHAIN_HINTS' \
   GOT_GLR_MAX_STACKS='$GLR_MAX_STACKS' \
   GOT_GLR_MAX_MERGE_PER_KEY='$GLR_MAX_MERGE_PER_KEY' \
@@ -311,8 +297,6 @@ env \
   GOMAXPROCS='$GOMAXPROCS_VALUE' \
   GOMEMLIMIT='$GOMEMLIMIT_VALUE' \
   $phase_timing_env_text \
-  $reduce_timing_env_text \
-  $action_timing_env_text \
   GOT_GLR_REDUCE_CHAIN_HINTS='$REDUCE_CHAIN_HINTS' \
   GOT_GLR_MAX_STACKS='$GLR_MAX_STACKS' \
   GOT_GLR_MAX_MERGE_PER_KEY='$GLR_MAX_MERGE_PER_KEY' \
@@ -338,9 +322,7 @@ env \
     $phase_timing_arg_text \
     $hot_shapes_arg_text \
     $equiv_counters_arg_text \
-    $runtime_audit_arg_text \
-    $reduce_timing_arg_text \
-    $action_timing_arg_text
+    $runtime_audit_arg_text
 EOF
 )
 

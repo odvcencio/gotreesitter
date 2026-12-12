@@ -190,6 +190,36 @@ else
   fail "instrumentation: wrapper log missing unsupported diagnostic: $(cat "$TMP/wrapper-instrumentation.log")"
 fi
 
+# Case 7: --reduce-timing and --action-timing are rejected before running.
+invoke_wrapper reduce-timing --reduce-timing
+status=$?
+if [[ $status -ne 2 ]]; then
+  fail "reduce-timing: wrapper exited $status, want 2; log: $(cat "$TMP/wrapper-reduce-timing.log")"
+elif grep -q "unsupported instrumentation" "$TMP/wrapper-reduce-timing.log"; then
+  pass "reduce-timing: wrapper rejected --reduce-timing as unsupported"
+else
+  fail "reduce-timing: wrapper log missing unsupported diagnostic: $(cat "$TMP/wrapper-reduce-timing.log")"
+fi
+if [[ "$(count_cmd "$TMP/go-reduce-timing.log" run)" == "0" ]]; then
+  pass "reduce-timing: inner go invocations did not run"
+else
+  fail "reduce-timing: inner go command ran despite rejection"
+fi
+invoke_wrapper action-timing --action-timing
+status=$?
+if [[ $status -ne 2 ]]; then
+  fail "action-timing: wrapper exited $status, want 2; log: $(cat "$TMP/wrapper-action-timing.log")"
+elif grep -q "unsupported instrumentation" "$TMP/wrapper-action-timing.log"; then
+  pass "action-timing: wrapper rejected --action-timing as unsupported"
+else
+  fail "action-timing: wrapper log missing unsupported diagnostic: $(cat "$TMP/wrapper-action-timing.log")"
+fi
+if [[ "$(count_cmd "$TMP/go-action-timing.log" run)" == "0" ]]; then
+  pass "action-timing: inner go invocations did not run"
+else
+  fail "action-timing: inner go command ran despite rejection"
+fi
+
 if [[ $FAILURES -gt 0 ]]; then
   echo "run_parse_gap_report_test: $FAILURES failure(s)" >&2
   exit 1

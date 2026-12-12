@@ -25,6 +25,7 @@ import (
 	cgoharness "github.com/odvcencio/gotreesitter/cgo_harness"
 	"github.com/odvcencio/gotreesitter/cgo_harness/internal/parsegap"
 	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/odvcencio/gotreesitter/internal/ccore/certified"
 	"github.com/odvcencio/gotreesitter/internal/diag"
 	"github.com/odvcencio/gotreesitter/internal/luapattern"
 	sitter "github.com/tree-sitter/go-tree-sitter"
@@ -650,7 +651,7 @@ func validateModes(modes []string) error {
 	return nil
 }
 
-func validateInstrumentationAdmission(arenaBreakdown, equivCounters, runtimeAudit bool) error {
+func validateInstrumentationAdmission(arenaBreakdown, equivCounters, runtimeAudit, reduceTiming, actionTiming bool) error {
 	var unsupported []string
 	if arenaBreakdown {
 		unsupported = append(unsupported, "--arena-breakdown")
@@ -661,10 +662,32 @@ func validateInstrumentationAdmission(arenaBreakdown, equivCounters, runtimeAudi
 	if runtimeAudit {
 		unsupported = append(unsupported, "--runtime-audit")
 	}
+	if reduceTiming {
+		unsupported = append(unsupported, "--reduce-timing")
+	}
+	if actionTiming {
+		unsupported = append(unsupported, "--action-timing")
+	}
 	if len(unsupported) > 0 {
-		return fmt.Errorf("unsupported instrumentation %s: these flags have no effect in this harness; supported instrumentation: --hot-shapes, --phase-timing, --reduce-timing, --action-timing", strings.Join(unsupported, ","))
+		return fmt.Errorf("unsupported instrumentation %s: these flags have no effect in this harness; supported instrumentation: --hot-shapes, --phase-timing", strings.Join(unsupported, ","))
 	}
 	return nil
+}
+
+// validateTimingEnvAdmission rejects --reduce-timing/--action-timing when
+// they are enabled through GOT_PARSE_REDUCE_TIMING/GOT_PARSE_ACTION_TIMING,
+// which resolveTimingBool would otherwise OR into the flag values after the
+// early flag admission check.
+func validateTimingEnvAdmission(reduceTiming, actionTiming bool) error {
+	resolvedReduce, err := resolveTimingBool(reduceTiming, "GOT_PARSE_REDUCE_TIMING")
+	if err != nil {
+		return err
+	}
+	resolvedAction, err := resolveTimingBool(actionTiming, "GOT_PARSE_ACTION_TIMING")
+	if err != nil {
+		return err
+	}
+	return validateInstrumentationAdmission(false, false, false, resolvedReduce, resolvedAction)
 }
 
 func parseTimingBoolValue(raw string) (bool, error) {
@@ -897,12 +920,12 @@ func main() {
 	flag.BoolVar(&gateOnly, "gate-only", false, "run only parse/highlight/query correctness gates and skip timing modes")
 	flag.BoolVar(&parseOnlyGate, "parse-only-gate", false, "run only parse tree parity in correctness gates; skip highlight/query parity")
 	flag.BoolVar(&arenaBreakdown, "arena-breakdown", false, "enable detailed gotreesitter arena breakdown while measuring")
-	flag.BoolVar(&phaseTiming, "phase-timing", false, "enable gotreesitter parser phase timing while measuring")
+	flag.BoolVar(&phaseTiming, "phase-timing", false, "enable query phase timing while measuring; times query phases only")
 	flag.IntVar(&hotShapeLimit, "hot-shapes", 0, "include top-N GLR fork/reduce/merge hot-shape rows in runtime JSON")
 	flag.BoolVar(&equivCounters, "equiv-counters", false, "enable lightweight GLR equivalence attribution counters")
 	flag.BoolVar(&runtimeAudit, "runtime-audit", false, "enable heavyweight survivor/runtime audit counters while measuring")
-	flag.BoolVar(&reduceTiming, "reduce-timing", false, "enable reduce subphase timing while measuring; implies --phase-timing")
-	flag.BoolVar(&actionTiming, "action-timing", false, "enable action-dispatch subphase timing while measuring; implies --phase-timing")
+	flag.BoolVar(&reduceTiming, "reduce-timing", false, "unsupported (rejected): enable reduce subphase timing while measuring")
+	flag.BoolVar(&actionTiming, "action-timing", false, "unsupported (rejected): enable action-dispatch subphase timing while measuring")
 	flag.Parse()
 
 	if countFlag <= 0 {
@@ -928,7 +951,7 @@ func main() {
 	if err := validateModes(modes); err != nil {
 		fatalf("%v", err)
 	}
-	if err := validateInstrumentationAdmission(arenaBreakdown, equivCounters, runtimeAudit); err != nil {
+	if err := validateInstrumentationAdmission(arenaBreakdown, equivCounters, runtimeAudit, reduceTiming, actionTiming); err != nil {
 		fatalf("%v", err)
 	}
 	outDir := resolvePath(repoRoot, outFlag)
@@ -1007,19 +1030,9 @@ func main() {
 			fatalf("%v", rerr)
 		}
 		phaseTiming = resolved
-		resolved, rerr = resolveTimingBool(reduceTiming, "GOT_PARSE_REDUCE_TIMING")
-		if rerr != nil {
-			fatalf("%v", rerr)
+		if err := validateTimingEnvAdmission(reduceTiming, actionTiming); err != nil {
+			fatalf("%v", err)
 		}
-		reduceTiming = resolved
-		resolved, rerr = resolveTimingBool(actionTiming, "GOT_PARSE_ACTION_TIMING")
-		if rerr != nil {
-			fatalf("%v", rerr)
-		}
-		actionTiming = resolved
-	}
-	if reduceTiming || actionTiming {
-		phaseTiming = true
 	}
 	resolvedPhaseTiming = phaseTiming
 	if phaseTiming {
@@ -1028,20 +1041,6 @@ func main() {
 		}
 	} else {
 		_ = os.Unsetenv("GOT_PARSE_PHASE_TIMING")
-	}
-	if reduceTiming {
-		if err := os.Setenv("GOT_PARSE_REDUCE_TIMING", "1"); err != nil {
-			fatalf("enable reduce timing: %v", err)
-		}
-	} else {
-		_ = os.Unsetenv("GOT_PARSE_REDUCE_TIMING")
-	}
-	if actionTiming {
-		if err := os.Setenv("GOT_PARSE_ACTION_TIMING", "1"); err != nil {
-			fatalf("enable action timing: %v", err)
-		}
-	} else {
-		_ = os.Unsetenv("GOT_PARSE_ACTION_TIMING")
 	}
 
 	common := commonRowFields(repoRoot)
@@ -1437,6 +1436,8 @@ func measureMode(r *runner, mode string, source []byte, count int, queries []que
 			if err != nil {
 				return runMeasurement{durations: durations, bytes: editBytes, allocs: editAllocs, runtime: last, err: err}
 			}
+			// The setup parse is untimed; do not attribute its hot shapes to this row.
+			r.resetMeasurementDiagnostics()
 			var iterBefore, iterAfter runtime.MemStats
 			runtime.ReadMemStats(&iterBefore)
 			start := time.Now()
@@ -1759,6 +1760,7 @@ func runGoEdit(r *runner, source []byte, edits []editSpec, noop bool) (runtimeSt
 		if err != nil {
 			return runtimeStats{}, err
 		}
+		r.resetMeasurementDiagnostics()
 		return executeEditIteration(r, prep, source, nil, true)
 	}
 	resolved, err := resolveEdit(r, source, edits)
@@ -1772,6 +1774,7 @@ func runGoEdit(r *runner, source []byte, edits []editSpec, noop bool) (runtimeSt
 	if err != nil {
 		return runtimeStats{}, err
 	}
+	r.resetMeasurementDiagnostics()
 	return executeEditIteration(r, prep, source, &resolved, false)
 }
 
@@ -1838,6 +1841,18 @@ func executeEditIteration(r *runner, prep preparedEditIteration, source []byte, 
 		stats.IncrementalReparseNS = profile.ReparseNanos
 		stats.NodesAllocated = int(profile.NewNodesAllocated)
 		stats.Tokens = profile.TokensConsumed
+	}
+	if noop && (tree == prep.oldTree || (ok && profile.TokensConsumed == 0 && profile.NewNodesAllocated == 0)) {
+		// The no-edit shortcut returns the retained setup tree; its
+		// ParseRuntime describes the setup parse, not this row's work.
+		stats.Iterations = 0
+		stats.MaxStacksSeen = 0
+		stats.SingleStackTokens = 0
+		stats.MultiStackTokens = 0
+		stats.StopReason = ""
+		stats.Tokens = 0
+		stats.NodesAllocated = 0
+		stats.ArenaCapacityB = 0
 	}
 	if !noop && resolved != nil {
 		stats.EditFixture = resolved.FixtureName
@@ -1991,6 +2006,72 @@ func bodyChild(n *gotreesitter.Node, lang *gotreesitter.Language) *gotreesitter.
 	return nil
 }
 
+// errReuseCertified reports whether the language's certificate carries the
+// ErrReuse mode, looked up by grammar blob SHA (as in gradErrReuse).
+func errReuseCertified(lang *gotreesitter.Language) bool {
+	if lang == nil {
+		return false
+	}
+	sha, ok := lang.GrammarBlobSHA256()
+	return ok && certified.Blobs[sha].Modes&certified.ErrReuse != 0
+}
+
+func cInputEdit(e gotreesitter.InputEdit) sitter.InputEdit {
+	return sitter.InputEdit{
+		StartByte: uint(e.StartByte), OldEndByte: uint(e.OldEndByte), NewEndByte: uint(e.NewEndByte),
+		StartPosition:  sitter.Point{Row: uint(e.StartPoint.Row), Column: uint(e.StartPoint.Column)},
+		OldEndPosition: sitter.Point{Row: uint(e.OldEndPoint.Row), Column: uint(e.OldEndPoint.Column)},
+		NewEndPosition: sitter.Point{Row: uint(e.NewEndPoint.Row), Column: uint(e.NewEndPoint.Column)},
+	}
+}
+
+// validateCleanIncrementalEqualsFresh is the clean half of D8: the
+// incremental tree must equal the fresh Go tree including byte ranges and
+// fields, which SExpr omits.
+func validateCleanIncrementalEqualsFresh(incRoot, freshRoot *gotreesitter.Node, lang *gotreesitter.Language) error {
+	if incRoot == nil || freshRoot == nil {
+		return fmt.Errorf("go_edit validation (D8 clean): nil root")
+	}
+	if lang == nil {
+		return fmt.Errorf("go_edit validation (D8 clean): nil language")
+	}
+	incDump := cgoharness.DumpV1FromGo(incRoot, lang)
+	freshDump := cgoharness.DumpV1FromGo(freshRoot, lang)
+	if len(incDump.Nodes) != len(freshDump.Nodes) {
+		return fmt.Errorf("go_edit validation (D8 clean): incremental tree differs from fresh parse of edited source: node count incremental=%d fresh=%d", len(incDump.Nodes), len(freshDump.Nodes))
+	}
+	for i := range incDump.Nodes {
+		if incDump.Nodes[i] != freshDump.Nodes[i] {
+			return fmt.Errorf("go_edit validation (D8 clean): incremental tree differs from fresh parse of edited source at %s: incremental=%+v fresh=%+v", incDump.Nodes[i].Path, incDump.Nodes[i], freshDump.Nodes[i])
+		}
+	}
+	return nil
+}
+
+// validateD8ErrorHalf is the error half of D8 for ErrReuse grammars: Go's
+// incremental tree must equal C's incremental tree and Go's fresh tree must
+// equal C's fresh tree; C's two results can differ. It fails closed when
+// the incremental root does not cover the edited input or is an ERROR root
+// without HasError(), as in incrGateAllowD8ErrorSplit.
+func validateD8ErrorHalf(incRoot, freshRoot *gotreesitter.Node, lang *gotreesitter.Language, cIncRoot, cFreshRoot *sitter.Node, editedLen int) error {
+	if incRoot == nil || freshRoot == nil || cIncRoot == nil || cFreshRoot == nil {
+		return fmt.Errorf("go_edit validation (D8 error): nil root")
+	}
+	if incRoot.StartByte() != 0 || int(incRoot.EndByte()) != editedLen {
+		return fmt.Errorf("go_edit validation (D8 error): incremental root [%d:%d] does not cover edited input of %d bytes", incRoot.StartByte(), incRoot.EndByte(), editedLen)
+	}
+	if (incRoot.IsError() || incRoot.Type(lang) == "ERROR") && !incRoot.HasError() {
+		return fmt.Errorf("go_edit validation (D8 error): incremental ERROR root without HasError()")
+	}
+	if diff := cgoharness.FirstDivergenceDumpV1(incRoot, lang, cIncRoot); diff != nil {
+		return fmt.Errorf("go_edit validation (D8 error): incremental tree differs from C incremental tree at %s (%s): go=%s c=%s", diff.Path, diff.Category, diff.GoValue, diff.CValue)
+	}
+	if diff := cgoharness.FirstDivergenceDumpV1(freshRoot, lang, cFreshRoot); diff != nil {
+		return fmt.Errorf("go_edit validation (D8 error): fresh tree differs from C fresh tree at %s (%s): go=%s c=%s", diff.Path, diff.Category, diff.GoValue, diff.CValue)
+	}
+	return nil
+}
+
 func validateResolvedEdit(r *runner, source []byte, resolved resolvedEdit) error {
 	notifyEditStage("validate")
 	oldTree, err := parseGo(r, source)
@@ -1998,7 +2079,12 @@ func validateResolvedEdit(r *runner, source []byte, resolved resolvedEdit) error
 		return err
 	}
 	defer oldTree.Release()
-	oldTree.Edit(resolved.Candidate.inputEdit(source, resolved.EditedSource))
+	if oldTree == nil || oldTree.RootNode() == nil {
+		return fmt.Errorf("go_edit validation: nil old root")
+	}
+	oldErr := oldTree.RootNode().HasError()
+	edit := resolved.Candidate.inputEdit(source, resolved.EditedSource)
+	oldTree.Edit(edit)
 	incTree, _, ok, err := parseGoIncremental(r, resolved.EditedSource, oldTree)
 	if err != nil {
 		return err
@@ -2018,10 +2104,34 @@ func validateResolvedEdit(r *runner, source []byte, resolved resolvedEdit) error
 	if incTree.RootNode() == nil || freshTree.RootNode() == nil {
 		return fmt.Errorf("go_edit validation: nil root")
 	}
-	if incTree.RootNode().SExpr(r.goLang) != freshTree.RootNode().SExpr(r.goLang) {
-		return fmt.Errorf("go_edit validation: incremental tree differs from fresh parse of edited source (D8)")
+	// D8 error half, only for ErrReuse grammars and only when the old Go
+	// tree, Go's incremental tree, or C's incremental tree has an error
+	// (the graduation gate trigger). The fresh tree's error alone does not
+	// trigger it. Without ErrReuse the core parses error trees fresh, so
+	// the clean half below keeps requiring incremental == fresh.
+	if r != nil && r.c != nil && r.cLang != nil && errReuseCertified(r.goLang) {
+		cOld := r.c.Parse(source, nil)
+		if cOld == nil {
+			return fmt.Errorf("go_edit validation (D8 error): C old parse returned nil tree")
+		}
+		cEdit := cInputEdit(edit)
+		cOld.Edit(&cEdit)
+		cIncTree := r.c.Parse(resolved.EditedSource, cOld)
+		cOld.Close()
+		if cIncTree == nil || cIncTree.RootNode() == nil {
+			return fmt.Errorf("go_edit validation (D8 error): C incremental parse returned nil tree")
+		}
+		defer cIncTree.Close()
+		if oldErr || incTree.RootNode().HasError() || cIncTree.RootNode().HasError() {
+			cFreshTree := r.c.Parse(resolved.EditedSource, nil)
+			if cFreshTree == nil || cFreshTree.RootNode() == nil {
+				return fmt.Errorf("go_edit validation (D8 error): C fresh parse returned nil tree")
+			}
+			defer cFreshTree.Close()
+			return validateD8ErrorHalf(incTree.RootNode(), freshTree.RootNode(), r.goLang, cIncTree.RootNode(), cFreshTree.RootNode(), len(resolved.EditedSource))
+		}
 	}
-	return nil
+	return validateCleanIncrementalEqualsFresh(incTree.RootNode(), freshTree.RootNode(), r.goLang)
 }
 
 type editCandidate struct {
@@ -2302,16 +2412,20 @@ func cQueryMatchSatisfiesGeneralPredicates(m *sitter.QueryMatch, query *sitter.Q
 			if len(pred.Args) != 2 || pred.Args[0].CaptureId == nil || pred.Args[1].String == nil {
 				return false, fmt.Errorf("malformed lua-match? predicate: want capture and pattern arguments, got %d args", len(pred.Args))
 			}
-			text, ok := cFirstCaptureTextForID(m, *pred.Args[0].CaptureId, source)
-			if !ok {
-				return false, fmt.Errorf("lua-match? capture %d not present in match", *pred.Args[0].CaptureId)
-			}
 			rx, err := luapattern.Compile(*pred.Args[1].String)
 			if err != nil {
 				return false, fmt.Errorf("lua-match? pattern %q: %w", *pred.Args[1].String, err)
 			}
-			if !rx.MatchString(text) {
-				return false, nil
+			texts, err := cCaptureTextsForID(m, *pred.Args[0].CaptureId, source)
+			if err != nil {
+				return false, err
+			}
+			// Production semantics: an absent capture satisfies the
+			// predicate, and every bound node must match.
+			for _, text := range texts {
+				if !rx.MatchString(text) {
+					return false, nil
+				}
 			}
 		case "set!", "offset!", "strip!":
 			// Known non-filtering directives: they do not decide whether
@@ -2324,19 +2438,23 @@ func cQueryMatchSatisfiesGeneralPredicates(m *sitter.QueryMatch, query *sitter.Q
 	return true, nil
 }
 
-func cFirstCaptureTextForID(m *sitter.QueryMatch, captureID uint, source []byte) (string, bool) {
+func cCaptureTextsForID(m *sitter.QueryMatch, captureID uint, source []byte) ([]string, error) {
+	var texts []string
 	for _, capture := range m.Captures {
 		if uint(capture.Index) != captureID {
 			continue
 		}
+		if capture.Node.Id() == 0 {
+			return nil, fmt.Errorf("lua-match? capture %d has no node in match", captureID)
+		}
 		start := uint32(capture.Node.StartByte())
 		end := uint32(capture.Node.EndByte())
 		if start > end || end > uint32(len(source)) {
-			return "", false
+			return nil, fmt.Errorf("lua-match? capture %d bytes [%d:%d] out of range for %d-byte source", captureID, start, end, len(source))
 		}
-		return string(source[start:end]), true
+		texts = append(texts, string(source[start:end]))
 	}
-	return "", false
+	return texts, nil
 }
 
 func collectGoQueryMatches(r *runner, tree *gotreesitter.Tree, source []byte, queryText string) ([]queryMatch, error) {
@@ -3143,8 +3261,6 @@ func captureEnvironment() map[string]string {
 		"GOMAXPROCS",
 		"GOMEMLIMIT",
 		"GOT_PARSE_PHASE_TIMING",
-		"GOT_PARSE_REDUCE_TIMING",
-		"GOT_PARSE_ACTION_TIMING",
 		"GTS_PARSE_GAP_DOCKER_IMAGE",
 		"GTS_PARSE_GAP_CPUS",
 		"GTS_PARSE_GAP_MEMORY",
