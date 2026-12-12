@@ -275,10 +275,13 @@ func TestApplyIncrementalInvariantUsesCIncrementalRootOnErrReuse(t *testing.T) {
 	}
 }
 
-// FU-073: the per-step helper used by incrementalGate lands every field
-// in its own slot. Distinct sentinel digests, errors, and flags make a
-// swapped slot observable; distinct bicep roots make a swapped C root
-// observable by identity.
+// FU-073: the per-step helper used by incrementalGate decides every
+// field from the raw results it is handed: ErrReuse from the language
+// certificate, each root and has-error flag from its own tree, and each
+// digest and availability from its own digest error. Distinct sentinel
+// digests and errors make a swapped slot observable; distinct bicep
+// roots with distinct error states make swapped roots or flags
+// observable by identity and value.
 func TestBuildD8StepInputsLandsFieldsInSlots(t *testing.T) {
 	t.Chdir("../..")
 	entry := grammars.DetectLanguageByName("bicep")
@@ -311,9 +314,9 @@ func TestBuildD8StepInputsLandsFieldsInSlots(t *testing.T) {
 	}
 	incTree := parseGo("\na")
 	defer incTree.Release()
-	freshTree := parseGo("aa")
+	freshTree := parseGo("param x string")
 	defer freshTree.Release()
-	cIncTree := parseC("\na")
+	cIncTree := parseC("param x string")
 	defer cIncTree.Close()
 	cFreshTree := parseC("a")
 	defer cFreshTree.Close()
@@ -322,36 +325,37 @@ func TestBuildD8StepInputsLandsFieldsInSlots(t *testing.T) {
 	if incRoot == freshRoot || cIncRoot == cFreshRoot {
 		t.Fatal("sentinel roots are not distinct")
 	}
+	if !incRoot.HasError() || freshRoot.HasError() || cIncRoot.HasError() || !cFreshRoot.HasError() {
+		t.Fatalf("sentinel roots HasError = goInc=%v goFresh=%v cInc=%v cFresh=%v, want true/false/false/true",
+			incRoot.HasError(), freshRoot.HasError(), cIncRoot.HasError(), cFreshRoot.HasError())
+	}
+	if !errReuseCertified(lang) {
+		t.Fatal("precondition: bicep is not ErrReuse-certified, so the ErrReuse slot cannot be pinned to true")
+	}
 
 	errInc := errors.New("inc sentinel")
 	errCFresh := errors.New("c fresh sentinel")
 	d8in, inv := buildD8StepInputs(d8StepConstruction{
-		errReuse:              true,
-		oldHasError:           false,
-		goIncrementalHasError: true,
-		goFreshHasError:       false,
-		cIncrementalHasError:  true,
-		cFreshHasError:        false,
-		incDigest:             "go-inc-sentinel",
-		freshDigest:           "go-fresh-sentinel",
-		cIncrementalDigest:    "c-inc-sentinel",
-		cFreshDigest:          "c-fresh-sentinel",
-		incDigestErr:          errInc,
-		cFreshErr:             errCFresh,
-		sourceLen:             99,
-		incrementalRoot:       incRoot,
-		incrementalTree:       incTree,
-		freshRoot:             freshRoot,
-		freshTree:             freshTree,
-		cIncrementalRoot:      cIncRoot,
-		cFreshRoot:            cFreshRoot,
+		lang:               lang,
+		oldHasError:        false,
+		incDigest:          "go-inc-sentinel",
+		freshDigest:        "go-fresh-sentinel",
+		cIncrementalDigest: "c-inc-sentinel",
+		cFreshDigest:       "c-fresh-sentinel",
+		incDigestErr:       errInc,
+		cFreshErr:          errCFresh,
+		sourceLen:          99,
+		incrementalTree:    incTree,
+		freshTree:          freshTree,
+		cIncrementalTree:   cIncTree,
+		cFreshTree:         cFreshTree,
 	})
 
 	if !d8in.ErrReuse || d8in.OldTreeHasError {
 		t.Fatalf("ErrReuse/OldTreeHasError = %v/%v, want true/false", d8in.ErrReuse, d8in.OldTreeHasError)
 	}
-	if !d8in.GoIncrementalHasError || d8in.GoFreshHasError || !d8in.CIncrementalHasError || d8in.CFreshHasError {
-		t.Fatalf("has-error flags = goInc=%v goFresh=%v cInc=%v cFresh=%v, want true/false/true/false",
+	if !d8in.GoIncrementalHasError || d8in.GoFreshHasError || d8in.CIncrementalHasError || !d8in.CFreshHasError {
+		t.Fatalf("has-error flags = goInc=%v goFresh=%v cInc=%v cFresh=%v, want true/false/false/true",
 			d8in.GoIncrementalHasError, d8in.GoFreshHasError, d8in.CIncrementalHasError, d8in.CFreshHasError)
 	}
 	if d8in.GoIncrementalDigest != "go-inc-sentinel" || d8in.GoFreshDigest != "go-fresh-sentinel" ||
@@ -373,10 +377,17 @@ func TestBuildD8StepInputsLandsFieldsInSlots(t *testing.T) {
 	if inv.sourceLen != 99 {
 		t.Fatalf("sourceLen = %d, want 99", inv.sourceLen)
 	}
-	if inv.incrementalRoot != incRoot || inv.incrementalTree != incTree ||
-		inv.freshRoot != freshRoot || inv.freshTree != freshTree ||
-		inv.cIncrementalRoot != cIncRoot || inv.cFreshRoot != cFreshRoot {
-		t.Fatal("roots/trees landed in wrong slots (cIncrementalRoot vs cFreshRoot swapped?)")
+	// RootNode returns a fresh wrapper on each call, so roots are
+	// compared by span (the sentinel span pairs are distinct);
+	// trees are compared by identity.
+	if inv.incrementalTree != incTree || inv.freshTree != freshTree {
+		t.Fatal("trees landed in wrong slots")
+	}
+	if inv.incrementalRoot.StartByte() != incRoot.StartByte() || inv.incrementalRoot.EndByte() != incRoot.EndByte() ||
+		inv.freshRoot.StartByte() != freshRoot.StartByte() || inv.freshRoot.EndByte() != freshRoot.EndByte() ||
+		inv.cIncrementalRoot.StartByte() != cIncRoot.StartByte() || inv.cIncrementalRoot.EndByte() != cIncRoot.EndByte() ||
+		inv.cFreshRoot.StartByte() != cFreshRoot.StartByte() || inv.cFreshRoot.EndByte() != cFreshRoot.EndByte() {
+		t.Fatal("roots landed in wrong slots (cIncrementalRoot vs cFreshRoot swapped?)")
 	}
 	if want := editsession.DecideD8(d8in); !reflect.DeepEqual(inv.verdict, want) {
 		t.Fatalf("verdict in invariant input = %+v, want DecideD8(d8in) = %+v", inv.verdict, want)

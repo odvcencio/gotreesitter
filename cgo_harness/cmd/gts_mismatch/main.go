@@ -1234,10 +1234,7 @@ func (h *harness) replaySession(seed []byte, route, dumpDir string, maxDumps int
 			}
 			cFresh.tree.Close()
 
-			if needsOneStepProbe(verdict, report.GoIncEqualsFresh) {
-				oneStep, _ := h.oneStepCompare(verdict.Comparison)(current, next, route)
-				report.OneStepReproduces = &oneStep
-			}
+			report.OneStepReproduces = h.replayOneStepProbe(verdict, report.GoIncEqualsFresh, current, next, route)
 			incFails, freshFails := d8FailureSides(verdict)
 			if dumpDir != "" {
 				switch dumpKind(incFails, freshFails, dumps, maxDumps, dumpedParity) {
@@ -1323,6 +1320,34 @@ func (h *harness) oneStepCompare(comparison editsession.D8Comparison) func(befor
 		return h.errReuseIncrementalCompare
 	}
 	return h.incrementalCompare
+}
+
+// replayOneStepProbe is replaySession's one-step probe: when the
+// verdict requires a probe it runs the predicate oneStepCompare
+// selects for the verdict's comparison; nil when no probe is required.
+func (h *harness) replayOneStepProbe(verdict editsession.D8Verdict, goIncEqualsFresh bool, before, after []byte, route string) *bool {
+	if !needsOneStepProbe(verdict, goIncEqualsFresh) {
+		return nil
+	}
+	oneStep, _ := h.oneStepCompare(verdict.Comparison)(before, after, route)
+	return &oneStep
+}
+
+// triageComparison returns the D8 comparison a triage step is shrunk
+// under: err_reuse when the step recorded it, clean otherwise.
+func triageComparison(step StepReport) editsession.D8Comparison {
+	if step.D8Comparison == string(editsession.D8ComparisonErrReuse) {
+		return editsession.D8ComparisonErrReuse
+	}
+	return editsession.D8ComparisonClean
+}
+
+// triageIncMin is triage's incremental shrink for a dumped invariant
+// step: it shrinks under the step's comparison with the predicate
+// oneStepCompare selects for that comparison.
+func (h *harness) triageIncMin(step StepReport, before, after []byte, route string, maxTests int, timeout time.Duration) IncMinResult {
+	comparison := triageComparison(step)
+	return h.minimizeIncrementalWith(before, after, route, maxTests, timeout, comparison, h.oneStepCompare(comparison))
 }
 
 // sessionTriageClass maps a replayed step to its triage finding using the
@@ -2084,17 +2109,16 @@ type incMinFinalReport struct {
 }
 
 // incMinFinalReportFor applies DecideD8 to the four digests and error
-// flags of a minimized pair under the given comparison. The comparison
-// is caller-selected (clean: counterpart is fresh C; err_reuse:
-// counterpart is incremental C), so an err_reuse report pins
-// OldTreeHasError to keep DecideD8 on that comparison. An empty digest
-// counts as unavailable, which DecideD8 records in Missing for the
-// required sides.
-func incMinFinalReportFor(comparison editsession.D8Comparison, goInc, goFresh, cInc, cFresh string, goIncHasError, goFreshHasError, cIncHasError, cFreshHasError bool) incMinFinalReport {
+// flags of a minimized pair under the given comparison, with the real
+// old tree's error state: an err_reuse report for a pair whose old tree
+// is clean (and whose results are all clean) is decided under clean.
+// An empty or "error:" digest counts as unavailable, matching replay,
+// which DecideD8 records in Missing for the required sides.
+func incMinFinalReportFor(comparison editsession.D8Comparison, oldHasError bool, goInc, goFresh, cInc, cFresh string, goIncHasError, goFreshHasError, cIncHasError, cFreshHasError bool) incMinFinalReport {
 	errReuse := comparison == editsession.D8ComparisonErrReuse
 	verdict := editsession.DecideD8(editsession.D8Input{
 		ErrReuse:               errReuse,
-		OldTreeHasError:        errReuse,
+		OldTreeHasError:        oldHasError,
 		GoIncrementalHasError:  goIncHasError,
 		GoFreshHasError:        goFreshHasError,
 		CIncrementalHasError:   cIncHasError,
@@ -2103,17 +2127,17 @@ func incMinFinalReportFor(comparison editsession.D8Comparison, goInc, goFresh, c
 		GoFreshDigest:          goFresh,
 		CIncrementalDigest:     cInc,
 		CFreshDigest:           cFresh,
-		GoIncrementalAvailable: goInc != "",
-		GoFreshAvailable:       goFresh != "",
-		CIncrementalAvailable:  cInc != "",
-		CFreshAvailable:        cFresh != "",
+		GoIncrementalAvailable: goInc != "" && !strings.HasPrefix(goInc, "error:"),
+		GoFreshAvailable:       goFresh != "" && !strings.HasPrefix(goFresh, "error:"),
+		CIncrementalAvailable:  cInc != "" && !strings.HasPrefix(cInc, "error:"),
+		CFreshAvailable:        cFresh != "" && !strings.HasPrefix(cFresh, "error:"),
 	})
 	rep := incMinFinalReport{
 		GoFreshMatch:      verdict.GoFreshEqualsCFresh,
 		FailedComparisons: verdict.FailedComparisons,
 		Missing:           verdict.Missing,
 	}
-	if errReuse {
+	if verdict.Comparison == editsession.D8ComparisonErrReuse {
 		rep.GoIncAfterMatchesCIncremental = verdict.GoIncrementalEqualsCIncremental
 		rep.GoIncMatch = rep.GoIncAfterMatchesCIncremental
 	} else {
@@ -2179,27 +2203,39 @@ func (h *harness) minimizeIncrementalWith(before, after []byte, route string, ma
 	res.BeforeText, res.AfterText = string(b), string(a)
 	res.MinBytes = len(b)
 	res.BudgetExceed = budget.exhausted()
-	if c, err := h.parseC(a); err == nil {
+	// The final report is built whenever the pair reproduced, with an
+	// empty digest for each side whose parse failed, so Missing names
+	// every unavailable side instead of silently dropping the report.
+	cDigest, cFreshHasError := "", false
+	if c, err := h.parseC(a); err == nil && c != nil {
 		budget.account()
+		cDigest, cFreshHasError = c.digest, c.hasError
 		res.CHasError = c.hasError
-		if digests, ok := h.incrementalDigestsAndErrors(b, a, route); ok {
-			budget.account()
-			cIncDigest, cIncHasError := "", false
-			if comparison == editsession.D8ComparisonErrReuse {
-				if d, hasError, okInc := h.cIncrementalDigest(b, a); okInc {
-					budget.account()
-					cIncDigest, cIncHasError = d, hasError
-				}
-			}
-			rep := incMinFinalReportFor(comparison, digests.incDigest, digests.freshDigest, cIncDigest, c.digest, digests.incHasError, digests.freshHasError, cIncHasError, c.hasError)
-			res.GoIncMatch = rep.GoIncMatch
-			res.GoFreshMatch = rep.GoFreshMatch
-			res.GoIncAfterMatchesCIncremental = rep.GoIncAfterMatchesCIncremental
-			res.FailedComparisons = rep.FailedComparisons
-			res.Missing = rep.Missing
+		if c.tree != nil {
+			c.tree.Close()
 		}
-		c.tree.Close()
 	}
+	digests, digestsOK := h.incrementalDigestsAndErrors(b, a, route)
+	goIncDigest, goFreshDigest := "", ""
+	goIncHasError, goFreshHasError := false, false
+	if digestsOK {
+		budget.account()
+		goIncDigest, goFreshDigest = digests.incDigest, digests.freshDigest
+		goIncHasError, goFreshHasError = digests.incHasError, digests.freshHasError
+	}
+	cIncDigest, cIncHasError := "", false
+	if comparison == editsession.D8ComparisonErrReuse {
+		if d, hasError, okInc := h.cIncrementalDigest(b, a); okInc {
+			budget.account()
+			cIncDigest, cIncHasError = d, hasError
+		}
+	}
+	rep := incMinFinalReportFor(comparison, digests.oldHasError, goIncDigest, goFreshDigest, cIncDigest, cDigest, goIncHasError, goFreshHasError, cIncHasError, cFreshHasError)
+	res.GoIncMatch = rep.GoIncMatch
+	res.GoFreshMatch = rep.GoFreshMatch
+	res.GoIncAfterMatchesCIncremental = rep.GoIncAfterMatchesCIncremental
+	res.FailedComparisons = rep.FailedComparisons
+	res.Missing = rep.Missing
 	res.Tests = budget.tests
 	res.Elapsed = time.Since(start).String()
 	return res
@@ -2432,11 +2468,7 @@ func (h *harness) triage(cfg config, enc *json.Encoder) error {
 		if sessionTriageClass(step) == "invariant" {
 			row := TriageRow{Grammar: h.name, Kind: "invariant", File: seedPath, Step: step.Step, OneStep: step.OneStepReproduces, CHasError: step.CHasError, OrigBytes: len(before)}
 			if step.OneStepReproduces != nil && *step.OneStepReproduces {
-				comparison := editsession.D8Comparison(step.D8Comparison)
-				if comparison != editsession.D8ComparisonErrReuse {
-					comparison = editsession.D8ComparisonClean
-				}
-				inc := h.minimizeIncrementalWith(before, after, route, cfg.maxTests, cfg.timeout, comparison, h.oneStepCompare(comparison))
+				inc := h.triageIncMin(step, before, after, route, cfg.maxTests, cfg.timeout)
 				row.IncMin = &inc
 				row.MinBytes = inc.MinBytes
 				row.Class = "invariant:one-step"

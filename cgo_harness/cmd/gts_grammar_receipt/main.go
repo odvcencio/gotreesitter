@@ -945,7 +945,6 @@ func incrementalGate(entry grammars.LangEntry, lang *gotreesitter.Language, file
 		return result, invariant
 	}
 
-	errReuse := errReuseCertified(lang)
 	stepIndex := 0
 	siteSets := map[string]map[int]struct{}{
 		"insert": {}, "delete": {}, "replace": {},
@@ -1013,12 +1012,7 @@ func incrementalGate(entry grammars.LangEntry, lang *gotreesitter.Language, file
 			// Literal Go-versus-Go observation. Whether it is a required
 			// invariant is decided by D8 after both C results exist.
 			step.GoIncrementalEqualsFresh = incDigestErr == nil && freshDigestErr == nil && incDigest == freshDigest
-			incrementalRoot, freshRoot := incrementalTree.RootNode(), freshTree.RootNode()
 			cFreshTree := cParser.Parse(newSource, nil)
-			var cFreshRoot *sitter.Node
-			if cFreshTree != nil {
-				cFreshRoot = cFreshTree.RootNode()
-			}
 			cEdit := sitter.InputEdit{
 				StartByte: uint(start), OldEndByte: uint(oldEnd), NewEndByte: uint(start + len(replacement)),
 				StartPosition: cPoint(edit.StartPoint), OldEndPosition: cPoint(edit.OldEndPoint),
@@ -1046,18 +1040,10 @@ func incrementalGate(entry grammars.LangEntry, lang *gotreesitter.Language, file
 			}
 			var cIncrementalDigest string
 			var cIncrementalErr error
-			var cIncrementalRoot *sitter.Node
-			if currentCTree != nil {
-				cIncrementalRoot = currentCTree.RootNode()
-			}
+			cIncrementalFailed := false
 			if currentCTree == nil || currentCTree.RootNode() == nil {
 				cIncrementalErr = errors.New("locked C incremental parse returned no tree")
-				if currentCTree != nil {
-					currentCTree.Close()
-				}
-				// Continue the diagnostic C session from the canonical fresh
-				// result. A failed C incremental parse is separate evidence.
-				currentCTree = cFreshTree.Clone()
+				cIncrementalFailed = true
 			} else {
 				cIncrementalDigest, cIncrementalErr = cgo_harness.COracleDeepDigest(currentCTree)
 			}
@@ -1071,27 +1057,21 @@ func incrementalGate(entry grammars.LangEntry, lang *gotreesitter.Language, file
 				step.CIncrementalFailure = &grammarreceipt.Failure{Category: "locked-c-incremental-error", Path: step.Site, Error: cIncrementalErr.Error()}
 			}
 			d8in, invariantInput := buildD8StepInputs(d8StepConstruction{
-				errReuse:              errReuse,
-				oldHasError:           oldHasError,
-				goIncrementalHasError: incrementalRoot.HasError(),
-				goFreshHasError:       freshRoot.HasError(),
-				cIncrementalHasError:  cIncrementalRoot != nil && cIncrementalRoot.HasError(),
-				cFreshHasError:        cFreshRoot != nil && cFreshRoot.HasError(),
-				incDigest:             incDigest,
-				freshDigest:           freshDigest,
-				cIncrementalDigest:    cIncrementalDigest,
-				cFreshDigest:          cFreshDigest,
-				incDigestErr:          incDigestErr,
-				freshDigestErr:        freshDigestErr,
-				cIncrementalErr:       cIncrementalErr,
-				cFreshErr:             cFreshErr,
-				sourceLen:             len(newSource),
-				incrementalRoot:       incrementalRoot,
-				incrementalTree:       incrementalTree,
-				freshRoot:             freshRoot,
-				freshTree:             freshTree,
-				cIncrementalRoot:      cIncrementalRoot,
-				cFreshRoot:            cFreshRoot,
+				lang:               lang,
+				oldHasError:        oldHasError,
+				incDigest:          incDigest,
+				freshDigest:        freshDigest,
+				cIncrementalDigest: cIncrementalDigest,
+				cFreshDigest:       cFreshDigest,
+				incDigestErr:       incDigestErr,
+				freshDigestErr:     freshDigestErr,
+				cIncrementalErr:    cIncrementalErr,
+				cFreshErr:          cFreshErr,
+				sourceLen:          len(newSource),
+				incrementalTree:    incrementalTree,
+				freshTree:          freshTree,
+				cIncrementalTree:   cIncrementalTree,
+				cFreshTree:         cFreshTree,
 			})
 			verdict := editsession.DecideD8(d8in)
 			applyIncrementalInvariant(&step, &invariant, invariantInput)
@@ -1103,9 +1083,17 @@ func incrementalGate(entry grammars.LangEntry, lang *gotreesitter.Language, file
 				// to continue the C session cannot satisfy it.
 				step.Failure = &grammarreceipt.Failure{Category: "d8-missing-required-digest", Path: step.Site, Error: strings.Join(verdict.Missing, ","), GoValue: incDigest, CValue: cIncrementalDigest}
 			} else if step.Failure == nil && !verdict.Pass {
-				step.Failure = d8DivergenceFailure(step.Site, verdict, incrementalRoot, freshRoot, cIncrementalRoot, cFreshRoot, lang, incDigest, freshDigest, cIncrementalDigest, cFreshDigest)
+				step.Failure = d8DivergenceFailure(step.Site, verdict, invariantInput.incrementalRoot, invariantInput.freshRoot, invariantInput.cIncrementalRoot, invariantInput.cFreshRoot, lang, incDigest, freshDigest, cIncrementalDigest, cFreshDigest)
 			}
 			finishIncrementalStep(&step, verdict)
+			if cIncrementalFailed {
+				if cIncrementalTree != nil {
+					cIncrementalTree.Close()
+				}
+				// Continue the diagnostic C session from the canonical fresh
+				// result. A failed C incremental parse is separate evidence.
+				currentCTree = cFreshTree.Clone()
+			}
 			cFreshTree.Close()
 			if step.Pass {
 				result.Matched++
@@ -1206,46 +1194,45 @@ func d8DivergenceFailure(site string, verdict editsession.D8Verdict, goIncRoot, 
 }
 
 // d8StepConstruction carries every fact one edit-session step needs to
-// build its D8Input and its incrementalInvariantInput: the ErrReuse
-// certificate and old-tree error state, the four has-error flags, the
-// four digests and their errors, the source length, and the four roots
-// with their Go trees.
+// build its D8Input and its incrementalInvariantInput: the language
+// (whose certificate decides ErrReuse), the old-tree error state, the
+// four digests and their errors, the source length, and the four trees.
+// The helper derives every root and has-error flag from those trees.
 type d8StepConstruction struct {
-	errReuse              bool
-	oldHasError           bool
-	goIncrementalHasError bool
-	goFreshHasError       bool
-	cIncrementalHasError  bool
-	cFreshHasError        bool
-	incDigest             string
-	freshDigest           string
-	cIncrementalDigest    string
-	cFreshDigest          string
-	incDigestErr          error
-	freshDigestErr        error
-	cIncrementalErr       error
-	cFreshErr             error
-	sourceLen             int
-	incrementalRoot       *gotreesitter.Node
-	incrementalTree       *gotreesitter.Tree
-	freshRoot             *gotreesitter.Node
-	freshTree             *gotreesitter.Tree
-	cIncrementalRoot      *sitter.Node
-	cFreshRoot            *sitter.Node
+	lang               *gotreesitter.Language
+	oldHasError        bool
+	incDigest          string
+	freshDigest        string
+	cIncrementalDigest string
+	cFreshDigest       string
+	incDigestErr       error
+	freshDigestErr     error
+	cIncrementalErr    error
+	cFreshErr          error
+	sourceLen          int
+	incrementalTree    *gotreesitter.Tree
+	freshTree          *gotreesitter.Tree
+	cIncrementalTree   *sitter.Tree
+	cFreshTree         *sitter.Tree
 }
 
 // buildD8StepInputs is the pure per-step construction extracted from
-// incrementalGate: it lands each digest, error, flag, and root in its
-// own slot and returns the D8Input together with the invariant input
-// carrying the verdict DecideD8 computes from that D8Input.
+// incrementalGate: it decides every D8Input and invariant-input field
+// from the raw results in in — ErrReuse from the language certificate,
+// each root and has-error flag from its own tree, and each digest and
+// availability from its own digest error.
 func buildD8StepInputs(in d8StepConstruction) (editsession.D8Input, incrementalInvariantInput) {
+	incrementalRoot := goTreeRoot(in.incrementalTree)
+	freshRoot := goTreeRoot(in.freshTree)
+	cIncrementalRoot := cTreeRoot(in.cIncrementalTree)
+	cFreshRoot := cTreeRoot(in.cFreshTree)
 	d8in := editsession.D8Input{
-		ErrReuse:               in.errReuse,
+		ErrReuse:               errReuseCertified(in.lang),
 		OldTreeHasError:        in.oldHasError,
-		GoIncrementalHasError:  in.goIncrementalHasError,
-		GoFreshHasError:        in.goFreshHasError,
-		CIncrementalHasError:   in.cIncrementalHasError,
-		CFreshHasError:         in.cFreshHasError,
+		GoIncrementalHasError:  goRootHasError(incrementalRoot),
+		GoFreshHasError:        goRootHasError(freshRoot),
+		CIncrementalHasError:   cRootHasError(cIncrementalRoot),
+		CFreshHasError:         cRootHasError(cFreshRoot),
 		GoIncrementalDigest:    in.incDigest,
 		GoFreshDigest:          in.freshDigest,
 		CIncrementalDigest:     in.cIncrementalDigest,
@@ -1264,14 +1251,38 @@ func buildD8StepInputs(in d8StepConstruction) (editsession.D8Input, incrementalI
 		cFreshDigest:       in.cFreshDigest,
 		incDigestErr:       in.incDigestErr,
 		freshDigestErr:     in.freshDigestErr,
-		incrementalRoot:    in.incrementalRoot,
+		incrementalRoot:    incrementalRoot,
 		incrementalTree:    in.incrementalTree,
-		freshRoot:          in.freshRoot,
+		freshRoot:          freshRoot,
 		freshTree:          in.freshTree,
-		cIncrementalRoot:   in.cIncrementalRoot,
-		cFreshRoot:         in.cFreshRoot,
+		cIncrementalRoot:   cIncrementalRoot,
+		cFreshRoot:         cFreshRoot,
 	}
 	return d8in, inv
+}
+
+// goTreeRoot returns a Go tree's root, or nil for a nil tree.
+func goTreeRoot(tree *gotreesitter.Tree) *gotreesitter.Node {
+	if tree == nil {
+		return nil
+	}
+	return tree.RootNode()
+}
+
+// cTreeRoot returns a C tree's root, or nil for a nil tree.
+func cTreeRoot(tree *sitter.Tree) *sitter.Node {
+	if tree == nil {
+		return nil
+	}
+	return tree.RootNode()
+}
+
+func goRootHasError(root *gotreesitter.Node) bool {
+	return root != nil && root.HasError()
+}
+
+func cRootHasError(root *sitter.Node) bool {
+	return root != nil && root.HasError()
 }
 
 // d8FailureSides reports which counterpart side of a D8 verdict failed:

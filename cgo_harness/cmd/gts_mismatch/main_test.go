@@ -14,6 +14,7 @@ import (
 
 	cgoharness "github.com/odvcencio/gotreesitter/cgo_harness"
 	"github.com/odvcencio/gotreesitter/cgo_harness/internal/editsession"
+	"github.com/odvcencio/gotreesitter/grammars"
 	sitter "github.com/tree-sitter/go-tree-sitter"
 )
 
@@ -826,7 +827,7 @@ func TestNeedsOneStepProbe(t *testing.T) {
 // FU-070: the ErrReuse final report compares Go incremental with C
 // incremental, not with fresh C.
 func TestIncMinFinalReportErrReuseUsesCIncremental(t *testing.T) {
-	rep := incMinFinalReportFor(editsession.D8ComparisonErrReuse, "B", "B", "A", "B", true, true, true, true)
+	rep := incMinFinalReportFor(editsession.D8ComparisonErrReuse, true, "B", "B", "A", "B", true, true, true, true)
 	if rep.GoIncAfterMatchesCIncremental {
 		t.Fatal("goInc=goFresh=cFresh=B with cInc=A must not match C incremental")
 	}
@@ -843,8 +844,134 @@ func TestIncMinFinalReportErrReuseUsesCIncremental(t *testing.T) {
 		t.Fatal("goFresh=B and cFresh=B must match on the fresh side")
 	}
 
-	cleanRep := incMinFinalReportFor(editsession.D8ComparisonClean, "A", "A", "", "A", false, false, false, false)
+	cleanRep := incMinFinalReportFor(editsession.D8ComparisonClean, false, "A", "A", "", "A", false, false, false, false)
 	if !cleanRep.GoIncMatch || !cleanRep.GoFreshMatch || len(cleanRep.FailedComparisons) != 0 || len(cleanRep.Missing) != 0 {
 		t.Fatalf("clean report must keep the existing fields: %+v", cleanRep)
+	}
+}
+
+// 2054a-4(a): a Go digest of the form "error:..." is unavailable, so the
+// final report must list both Go sides in Missing (matching replay).
+func TestIncMinFinalReportErrorDigestListsMissingGoSides(t *testing.T) {
+	rep := incMinFinalReportFor(editsession.D8ComparisonClean, false, "error:x", "error:x", "", "cdigest", false, false, false, false)
+	for _, want := range []string{"go_incremental_digest", "go_fresh_digest"} {
+		found := false
+		for _, missing := range rep.Missing {
+			if missing == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("Missing = %v, want containing %q", rep.Missing, want)
+		}
+	}
+}
+
+// 2054a-3: a final report built for a clean old tree must use the clean
+// comparison, not a hard-coded ErrReuse one. With every resulting tree
+// clean and Go incremental = Go fresh = C fresh = B, the clean report
+// matches even though C incremental differs.
+func TestIncMinFinalReportCleanOldTreeUsesCleanComparison(t *testing.T) {
+	rep := incMinFinalReportFor(editsession.D8ComparisonErrReuse, false, "B", "B", "A", "B", false, false, false, false)
+	if !rep.GoIncMatch || !rep.GoFreshMatch || len(rep.FailedComparisons) != 0 {
+		t.Fatalf("clean-old-tree report = %+v, want clean match with no failed comparisons", rep)
+	}
+}
+
+// errReuseStageBAAA returns a D8Input in which Go incremental, Go fresh
+// and C fresh all digest to B while C incremental digests to A, on an
+// ErrReuse error step.
+func errReuseStageBAAA() editsession.D8Input {
+	return editsession.D8Input{
+		ErrReuse: true, OldTreeHasError: true,
+		GoIncrementalHasError: true, GoFreshHasError: true,
+		CIncrementalHasError: true, CFreshHasError: true,
+		GoIncrementalDigest: "B", GoFreshDigest: "B",
+		CIncrementalDigest: "A", CFreshDigest: "B",
+		GoIncrementalAvailable: true, GoFreshAvailable: true,
+		CIncrementalAvailable: true, CFreshAvailable: true,
+	}
+}
+
+// 2054a-4(b): once Reproduced is true, a final C parse that fails must
+// still leave a report whose Missing names C fresh, instead of skipping
+// the report entirely.
+func TestIncMinFinalReportBuiltWhenFinalCParseFails(t *testing.T) {
+	entry := grammars.DetectLanguageByName("bash")
+	if entry == nil || entry.Language() == nil {
+		t.Fatal("bash grammar unavailable")
+	}
+	h := &harness{name: "bash", lang: entry.Language(), cParser: sitter.NewParser()}
+	defer h.close()
+	h.errReuseParseStage = func(before, after []byte, route string) (editsession.D8Input, bool) {
+		return errReuseStageBAAA(), true
+	}
+	res := h.minimizeIncrementalWith([]byte("a"), []byte("b"), "default", 100, time.Minute, editsession.D8ComparisonErrReuse, h.oneStepCompare(editsession.D8ComparisonErrReuse))
+	if !res.Reproduced {
+		t.Fatalf("Reproduced = false, want true with the injected ErrReuse stage: %+v", res)
+	}
+	found := false
+	for _, missing := range res.Missing {
+		if missing == "c_fresh_digest" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("Missing = %v, want naming c_fresh_digest after the final C parse fails", res.Missing)
+	}
+}
+
+// 2054a-2: the replay path must select the D8-aware predicate. With
+// Go inc = Go fresh = C fresh = B and C inc = A on an err_reuse step
+// (errReuseStageBAAA), the D8-aware predicate reports the mismatch;
+// the clean predicate (Go inc vs Go fresh) would not.
+func TestReplayOneStepProbeSelectsErrReusePredicate(t *testing.T) {
+	entry := grammars.DetectLanguageByName("bash")
+	if entry == nil || entry.Language() == nil {
+		t.Fatal("bash grammar unavailable")
+	}
+	h := &harness{name: "bash", lang: entry.Language(), cParser: sitter.NewParser()}
+	defer h.close()
+	calls := 0
+	h.errReuseParseStage = func(before, after []byte, route string) (editsession.D8Input, bool) {
+		calls++
+		return errReuseStageBAAA(), true
+	}
+	verdict := editsession.DecideD8(errReuseStageBAAA())
+	if verdict.Comparison != editsession.D8ComparisonErrReuse || verdict.Pass {
+		t.Fatalf("verdict = %+v, want failing err_reuse", verdict)
+	}
+	got := h.replayOneStepProbe(verdict, true, []byte("a"), []byte("b"), "default")
+	if got == nil || !*got {
+		t.Fatalf("replayOneStepProbe = %v, want true for the ErrReuse incremental mismatch", got)
+	}
+	if calls == 0 {
+		t.Fatal("injected ErrReuse parse stage was not consulted by the replay path")
+	}
+}
+
+// 2054a-2: the triage path must select the D8-aware predicate. For an
+// err_reuse step, triageIncMin must shrink with the predicate
+// oneStepCompare selects for err_reuse and report the incremental
+// mismatch; the clean predicate would not reproduce.
+func TestTriageIncMinSelectsErrReusePredicate(t *testing.T) {
+	entry := grammars.DetectLanguageByName("bash")
+	if entry == nil || entry.Language() == nil {
+		t.Fatal("bash grammar unavailable")
+	}
+	h := &harness{name: "bash", lang: entry.Language(), cParser: sitter.NewParser()}
+	defer h.close()
+	calls := 0
+	h.errReuseParseStage = func(before, after []byte, route string) (editsession.D8Input, bool) {
+		calls++
+		return errReuseStageBAAA(), true
+	}
+	step := StepReport{D8Comparison: string(editsession.D8ComparisonErrReuse)}
+	res := h.triageIncMin(step, []byte("a"), []byte("b"), "default", 100, time.Minute)
+	if !res.Reproduced {
+		t.Fatalf("triageIncMin Reproduced = false, want true for the ErrReuse incremental mismatch: %+v", res)
+	}
+	if calls == 0 {
+		t.Fatal("injected ErrReuse parse stage was not consulted by the triage path")
 	}
 }
