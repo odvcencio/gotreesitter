@@ -664,3 +664,61 @@ test "existing GitHub release is denied even when tag matches candidate" {
     }
     expect strategy ReleasePublication selected Deny { action: "deny" }
 }
+
+test "planned minor denied without a verified receipt" {
+    given {
+        release.kind: "planned-minor"
+        release.prerelease: false
+        release.version_increment: "next-minor"
+        release.los_angeles_thursday: false
+        release.soak_seconds: 172800
+        release.incident_present: false
+        release.delay_rationale_present: false
+        evidence.main_exact_candidate: true
+        evidence.ci_exact_candidate: true
+        evidence.ci_full_dispatch: true
+        evidence.ci_heavy_tier: true
+        evidence.ci_successful: true
+        evidence.ci_completion_not_future: true
+        evidence.tag_absent: true
+        evidence.tag_matches_candidate: false
+        evidence.release_absent: true
+        evidence.receipt_valid: false
+        evidence.changelog_section_present: true
+        evidence.changelog_notes_present: true
+        evidence.changelog_date_matches: true
+        evidence.readme_matches: true
+        evidence.unreleased_link_matches: true
+        evidence.version_link_matches: true
+    }
+    expect strategy ReleasePublication selected Deny { action: "deny" }
+}
+
+test "urgent patch denied without a verified receipt" {
+    given {
+        release.kind: "urgent-patch"
+        release.prerelease: false
+        release.version_increment: "next-patch"
+        release.los_angeles_thursday: false
+        release.soak_seconds: 3600
+        release.incident_present: true
+        release.delay_rationale_present: true
+        evidence.main_exact_candidate: true
+        evidence.ci_exact_candidate: true
+        evidence.ci_full_dispatch: true
+        evidence.ci_heavy_tier: true
+        evidence.ci_successful: true
+        evidence.ci_completion_not_future: true
+        evidence.tag_absent: true
+        evidence.tag_matches_candidate: false
+        evidence.release_absent: true
+        evidence.receipt_valid: false
+        evidence.changelog_section_present: true
+        evidence.changelog_notes_present: true
+        evidence.changelog_date_matches: true
+        evidence.readme_matches: true
+        evidence.unreleased_link_matches: true
+        evidence.version_link_matches: true
+    }
+    expect strategy ReleasePublication selected Deny { action: "deny" }
+}

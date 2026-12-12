@@ -254,49 +254,6 @@ func TestMutableGitHubFactsReachThePolicy(t *testing.T) {
 	}
 }
 
-func TestReceiptFactRequiresASignedSporeReceiptID(t *testing.T) {
-	tests := []struct {
-		name    string
-		receipt string
-		want    bool
-	}{
-		{
-			name:    "signed spore receipt",
-			receipt: "hypha-receipt:2026-08-01:v048-release",
-			want:    true,
-		},
-		{
-			name:    "legacy Hyphae URI",
-			receipt: "hypha://m31labs/gotreesitter/release/v0.48.0",
-			want:    false,
-		},
-		{
-			name:    "invalid receipt date",
-			receipt: "hypha-receipt:2026-02-30:v048-release",
-			want:    false,
-		},
-		{
-			name:    "missing short ID",
-			receipt: "hypha-receipt:2026-08-01:",
-			want:    false,
-		},
-		{
-			name:    "non-spore receipt",
-			receipt: "hypha-receipt:graft:2026-08-01:7f3a",
-			want:    false,
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			input := plannedInput(t, time.Date(2026, 7, 31, 2, 0, 0, 0, time.UTC))
-			input.ReceiptURI = test.receipt
-			if got := collect(t, input).PolicyFacts.Evidence.ReceiptValid; got != test.want {
-				t.Fatalf("receipt valid = %t, want %t", got, test.want)
-			}
-		})
-	}
-}
-
 func TestReleaseDocumentFacts(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -364,7 +321,7 @@ func TestMalformedEvidenceStopsFactCollection(t *testing.T) {
 	t.Run("invalid version", func(t *testing.T) {
 		input := plannedInput(t, time.Date(2026, 7, 31, 2, 0, 0, 0, time.UTC))
 		input.Version = "0.48.0"
-		if _, err := collectReleaseEvidence(input); err == nil {
+		if _, err := collectReleaseEvidenceWithVerifier(input, acceptingReceiptVerifier{}); err == nil {
 			t.Fatal("fact collection succeeded with an invalid version")
 		}
 	})
@@ -386,7 +343,7 @@ func TestWriteResultEmitsDeterministicPolicyFactsAndCIRun(t *testing.T) {
 	if err := writeResult(directory, result); err != nil {
 		t.Fatalf("write result: %v", err)
 	}
-	for _, name := range []string{"title.txt", "notes.md", "summary.md", "policy-facts.json", "ci-run.json"} {
+	for _, name := range []string{"title.txt", "notes.md", "summary.md", "policy-facts.json", "ci-run.json", "receipt.json"} {
 		content, err := os.ReadFile(filepath.Join(directory, name))
 		if err != nil {
 			t.Fatalf("read %s: %v", name, err)
@@ -416,6 +373,17 @@ func TestWriteResultEmitsDeterministicPolicyFactsAndCIRun(t *testing.T) {
 	}
 	if ciRun != result.CIRun {
 		t.Fatalf("decoded CI run evidence = %+v", ciRun)
+	}
+	content, err = os.ReadFile(filepath.Join(directory, "receipt.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var receipt receiptEvidence
+	if err := json.Unmarshal(content, &receipt); err != nil {
+		t.Fatalf("decode receipt evidence: %v", err)
+	}
+	if receipt != result.Receipt || !receipt.Valid {
+		t.Fatalf("decoded receipt evidence = %+v, result = %+v", receipt, result.Receipt)
 	}
 }
 
@@ -565,7 +533,7 @@ func TestInvalidRCVersionsAndJumps(t *testing.T) {
 				input.Version = tc.version
 				input.LatestTag = tc.latestTag
 				input.LatestRCTag = tc.latestRCTag
-				if _, err := collectReleaseEvidence(input); err == nil {
+				if _, err := collectReleaseEvidenceWithVerifier(input, acceptingReceiptVerifier{}); err == nil {
 					t.Fatalf("expected error for %+v", tc)
 				}
 			})
@@ -689,7 +657,7 @@ func TestReadmeMatchesDistinguishesStableAndPrerelease(t *testing.T) {
 
 func collect(t *testing.T, input validationInput) validationResult {
 	t.Helper()
-	result, err := collectReleaseEvidence(input)
+	result, err := collectReleaseEvidenceWithVerifier(input, acceptingReceiptVerifier{})
 	if err != nil {
 		t.Fatalf("collect release evidence: %v", err)
 	}
