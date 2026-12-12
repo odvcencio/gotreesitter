@@ -145,12 +145,12 @@ has no `-lr-split` option.
 go run ./cmd/grammargen emit go -bin grammars/grammar_blobs/go.bin
 ```
 
-`GoCoreGrammar()` writes the upstream grammar text rule for rule, with no
-external token. `TestGoCoreGrammarEqualsPinnedGrammarJSON` compares it with
-tree-sitter-go's pinned `grammar.json`, and `TestGoCoreBlobEqualsPinnedTables`
-compares the built tables with the pinned `parser.c`. `GoGrammar()` is the
-older recipe with the external `_automatic_semicolon` token (see
-grammars/go_scanner.go); it stays for grammars that extend it.
+`GoCoreGrammar()` applies the [Go overlays](../docs/grammar-ownership.md#go-ownership)
+to the pinned grammar with no external token. `TestGoCoreGrammarEqualsPinnedGrammarJSON`
+and `TestGoCoreBlobEqualsPinnedTables` compare the unmodified baseline
+(`goUpstreamCoreGrammar()`) with the pinned `grammar.json` and `parser.c`.
+`GoGrammar()` applies the same overlays to the older recipe with the external
+`_automatic_semicolon` token for grammars that extend it.
 
 Generate the YAML ccore candidate from the owned DSL:
 

@@ -130,7 +130,7 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `gleam` | top-100 (#77) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `6b3a36461707` |
 | `glsl` | top-100 (#63) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `b07bca99d518` |
 | `gn` | tail | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | token-stable | - | 23/0/0 | own | `11a3d4196371` |
-| `go` | top-50 (#10) | T1 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | own | `ffe71aaa8061` |
+| `go` | top-50 (#10) | T1 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | own | `86b8d1fc9124` |
 | `godot_resource` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `3bb94b65533f` |
 | `gomod` | top-100 (#52) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 17/0/6 | fresh | `47f56870f420` |
 | `graphql` | top-50 (#32) | T1 mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 23/0/0 | fresh | `6a85faf09f28` |

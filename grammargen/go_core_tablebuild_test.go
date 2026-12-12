@@ -14,7 +14,7 @@ import (
 
 // The Go grammar is built by internal/tablebuild from goUpstreamCoreGrammar
 // (the unmodified pinned upstream baseline) before GoCoreGrammar applies the
-// local method_declaration type_parameters overlay. These tests check its two
+// local method and const group overlays. These tests check its two
 // ends against tree-sitter-go's pinned files, whose records
 // internal/tablebuild/testdata/go holds:
 //

@@ -19,6 +19,7 @@ func TestGoFinalDeclaration(t *testing.T) {
 		{"type T struct { X int }", false},
 		{"type T = int", false},
 		{"var a = 1", false},
+		{"const (x = 1)", false},
 		{"const (a = 1\n)", false},
 		{"var a = 1 // last declaration", false},
 		{"/* λ */ var a = 1  ", false},
@@ -68,7 +69,7 @@ func TestGoFinalDeclarationFileAPIs(t *testing.T) {
 
 func TestGoEOFPreservesOtherRecovery(t *testing.T) {
 	entry := DetectLanguage("p.go")
-	for _, sample := range []string{"fmt.Println(x)", "var x = 1", "package p\nconst (x = 1)", "package p\nvar = 1\nvar last = 2"} {
+	for _, sample := range []string{"fmt.Println(x)", "var x = 1", "package p\nconst (x = 1 y = 2)", "package p\nvar = 1\nvar last = 2"} {
 		t.Run(sample, func(t *testing.T) {
 			src := []byte(sample)
 			want, err := entry.NewParser().ParseStrict(src)
