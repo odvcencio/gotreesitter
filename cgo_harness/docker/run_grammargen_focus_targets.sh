@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 REAL_RUNNER="$SCRIPT_DIR/run_single_grammar_parity.sh"
-CGO_RUNNER="$SCRIPT_DIR/run_grammargen_c_parity.sh"
+CGO_RUNNER="${CGO_RUNNER:-$SCRIPT_DIR/run_grammargen_c_parity.sh}"
 
 DEFAULT_MEMORY_LIMIT="8g"
 DEFAULT_CPUS_LIMIT="1"
@@ -25,7 +25,8 @@ FORTRAN_SAFE_LR0_CORE_BUDGET="160000000"
 FORTRAN_SAFE_GENERATE_TIMEOUT="15m"
 
 MODE="all"
-LANGS_CSV="javascript,typescript,tsx,c,c_sharp,cobol,fortran"
+LANGS_SET=0
+LANGS_CSV="css,javascript,typescript,tsx,c,c_sharp,cobol,fortran"
 MEMORY_LIMIT="$DEFAULT_MEMORY_LIMIT"
 CPUS_LIMIT="$DEFAULT_CPUS_LIMIT"
 PIDS_LIMIT="$DEFAULT_PIDS_LIMIT"
@@ -62,9 +63,10 @@ usage() {
 Usage: run_grammargen_focus_targets.sh [options]
 
 Run the high-value grammargen targets only, with safe isolation by default:
-  javascript, typescript, tsx, c, c_sharp, cobol, fortran
-  (css, cpp and cuda stay real-corpus-only via --langs until they have
-  approved grammargen_cgo_parity_floors.json entries; see 2032-1.)
+  css, javascript, typescript, tsx, c, c_sharp, cobol, fortran
+  (css, cpp and cuda stay real-corpus-only until they have approved
+  grammargen_cgo_parity_floors.json entries; css is in the default lane
+  for its real-corpus run, cpp and cuda via --langs; see 2032-1, FU-043.)
 
 Modes:
   all          Run real-corpus parity and direct grammargen-vs-C parity
@@ -160,10 +162,28 @@ supports_cgo_parity() {
   esac
 }
 
+# FU-090: in cgo-only mode with explicit --langs, every requested language
+# must be supported by direct C parity; otherwise the run would silently
+# skip it (125) and could still exit 0 via another language. Mode all and
+# default runs keep the skip (e.g. fortran/css real-corpus-only).
+validate_explicit_cgo_langs() {
+  if [[ "$MODE" != "cgo" || "$LANGS_SET" != "1" ]]; then
+    return 0
+  fi
+  local lang
+  for lang in "${TARGET_LANGS[@]}"; do
+    if ! supports_cgo_parity "$lang"; then
+      echo "error: --mode cgo --langs $lang: $lang is not supported by direct grammargen-vs-C parity" >&2
+      return 2
+    fi
+  done
+  return 0
+}
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --mode) MODE="$2"; shift 2 ;;
-    --langs) LANGS_CSV="$2"; shift 2 ;;
+    --langs) LANGS_CSV="$2"; LANGS_SET=1; shift 2 ;;
     --memory) MEMORY_LIMIT="$2"; MEMORY_SET=1; shift 2 ;;
     --cpus) CPUS_LIMIT="$2"; CPUS_SET=1; shift 2 ;;
     --pids) PIDS_LIMIT="$2"; PIDS_SET=1; shift 2 ;;
@@ -613,6 +633,35 @@ run_focus_self_test() {
     failed=1
   fi
   CGO_MAX_CASES="$saved"
+  # FU-043: css is real-corpus-only; run_cgo_lang must skip it with 125.
+  local css_rc=0
+  set +e
+  run_cgo_lang css >/dev/null 2>&1
+  css_rc=$?
+  set -e
+  if [[ "$css_rc" != "125" ]]; then
+    echo "self-test FAIL: run_cgo_lang css returned $css_rc, want 125" >&2
+    failed=1
+  fi
+  # FU-090: --mode cgo with explicit --langs css,cobol and a stub CGO
+  # runner (cobol passes) must exit non-zero naming css, before the phase.
+  local stub_dir stub_runner fixture_out fixture_rc=0
+  stub_dir="$(mktemp -d "${TMPDIR:-/tmp}/gts-focus-selftest.XXXXXX")"
+  stub_runner="$stub_dir/stub_cgo_runner.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$stub_runner"
+  chmod +x "$stub_runner"
+  set +e
+  fixture_out="$(CGO_RUNNER="$stub_runner" bash "$SCRIPT_DIR/run_grammargen_focus_targets.sh" --mode cgo --langs css,cobol 2>&1)"
+  fixture_rc=$?
+  set -e
+  rm -rf "$stub_dir"
+  if [[ "$fixture_rc" == "0" ]]; then
+    echo "self-test FAIL: explicit --mode cgo --langs css,cobol exited 0 (css silently skipped): $fixture_out" >&2
+    failed=1
+  elif [[ "$fixture_out" != *"css"* ]]; then
+    echo "self-test FAIL: explicit --mode cgo --langs css,cobol exit $fixture_rc does not name css: $fixture_out" >&2
+    failed=1
+  fi
   if [[ "$failed" == "0" ]]; then
     echo "focus-targets self-test: PASS"
   fi
@@ -835,6 +884,10 @@ run_cgo_phase() {
 if [[ "$SELF_TEST" == "1" ]]; then
   run_focus_self_test
   exit $?
+fi
+
+if ! validate_explicit_cgo_langs; then
+  exit 2
 fi
 
 if [[ "$JOBS" -gt 1 && "$BUILD_IMAGE" == "1" ]]; then

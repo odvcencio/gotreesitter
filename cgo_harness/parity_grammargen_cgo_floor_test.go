@@ -254,6 +254,53 @@ func TestGrammargenRequiredFloorCoverage(t *testing.T) {
 	}
 }
 
+// TestGrammargenCGOGateFloor is the FU-042 regression: the direct gate's
+// mandatory-floor check is exercised through grammargenCGOGateFloor, so
+// reverting to enforce-only-if-present (no error on a missing floor)
+// fails here.
+func TestGrammargenCGOGateFloor(t *testing.T) {
+	valid := grammargenCGOFloorEntry{Eligible: 20, NoError: 20, TreeParity: 20}
+	withValid := grammargenCGOFloorFile{Metrics: map[string]grammargenCGOFloorEntry{"c": valid}}
+	empty := grammargenCGOFloorFile{Metrics: map[string]grammargenCGOFloorEntry{}}
+	invalid := grammargenCGOFloorFile{Metrics: map[string]grammargenCGOFloorEntry{"c": {Eligible: 0}}}
+
+	// Gate mode: missing file, missing entry, invalid entry each error.
+	for name, tc := range map[string]struct {
+		floors grammargenCGOFloorFile
+		found  bool
+	}{
+		"missing file":  {floors: withValid, found: false},
+		"missing entry": {floors: empty, found: true},
+		"invalid entry": {floors: invalid, found: true},
+	} {
+		floor, enforce, err := grammargenCGOGateFloor(false, tc.floors, tc.found, "c")
+		if err == nil {
+			t.Errorf("%s: gate err=nil floor=%+v enforce=%v, want error", name, floor, enforce)
+		}
+		if enforce {
+			t.Errorf("%s: gate enforce=true on error, want false", name)
+		}
+	}
+	// Gate mode: valid entry enforces with that entry.
+	floor, enforce, err := grammargenCGOGateFloor(false, withValid, true, "c")
+	if err != nil || !enforce || floor != valid {
+		t.Fatalf("gate valid: floor=%+v enforce=%v err=%v, want %+v/true/nil", floor, enforce, err, valid)
+	}
+	// Update mode: never enforces, never errors on a missing floor.
+	for name, tc := range map[string]struct {
+		floors grammargenCGOFloorFile
+		found  bool
+	}{
+		"missing file":  {floors: empty, found: false},
+		"missing entry": {floors: empty, found: true},
+		"valid entry":   {floors: withValid, found: true},
+	} {
+		if _, enforce, err := grammargenCGOGateFloor(true, tc.floors, tc.found, "c"); err != nil || enforce {
+			t.Errorf("update %s: enforce=%v err=%v, want false/nil", name, enforce, err)
+		}
+	}
+}
+
 func sortedGrammargenKeys[V any](m map[string]V) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {
