@@ -438,8 +438,11 @@ func dMatchNotInIs(lexer *gotreesitter.ExternalLexer, valid []bool, symbols *[dT
 		return false
 	}
 	lexer.Advance(false)
-	// Must not be followed by alphanumeric
-	c := lexer.Lookahead()
+	// Must not be followed by alphanumeric. Use the C-decoded lookahead:
+	// a malformed byte is -1 (TS_DECODE_ERROR), not U+FFFD, so it fails
+	// both conditions below, while a valid U+FFFD is > 0x7f and rejected.
+	// C/src/scanner.c:466-470; see also dNumberLookahead.
+	c := rune(scanmode.CLookahead(lexer))
 	if dIsAlphaNum(c) || (c > 0x7f && !dIsEOL(c)) {
 		return false
 	}
@@ -448,6 +451,10 @@ func dMatchNotInIs(lexer *gotreesitter.ExternalLexer, valid []bool, symbols *[dT
 	return true
 }
 
+// tree-sitter-d src/scanner.c:545-566 dispatches on the opener after q",
+// and :45-56 (match_string_suffix) consumes at most one c, d or w suffix.
+// The opener is the C-decoded lookahead (C/src/scanner.c:551,565): a
+// malformed byte is -1, distinct from a genuine U+FFFD.
 func dMatchQString(lexer *gotreesitter.ExternalLexer, symbols *[dTokenCount]gotreesitter.Symbol) bool {
 	// Consume 'q'
 	lexer.Advance(false)
@@ -455,91 +462,124 @@ func dMatchQString(lexer *gotreesitter.ExternalLexer, symbols *[dTokenCount]gotr
 		return false
 	}
 	lexer.Advance(false)
-	lexer.SetResultSymbol(symbols[dTokString])
-
-	opener := lexer.Lookahead()
-	var closer rune
-	switch opener {
+	switch opener := rune(scanmode.CLookahead(lexer)); opener {
 	case '(':
-		closer = ')'
+		return dMatchDelimitedString(lexer, '(', ')', symbols)
 	case '[':
-		closer = ']'
+		return dMatchDelimitedString(lexer, '[', ']', symbols)
 	case '{':
-		closer = '}'
+		return dMatchDelimitedString(lexer, '{', '}', symbols)
 	case '<':
-		closer = '>'
+		return dMatchDelimitedString(lexer, '<', '>', symbols)
 	default:
-		// Identifier-delimited string (heredoc).
-		//
-		// tree-sitter-d@7c8c31c fixed a stack buffer overflow in the C
-		// scanner's delimiter buffer (CWE-787): the collection loop bound
-		// was computed from sizeof(identifier) in bytes, not element
-		// count, so a long enough delimiter wrote past the fixed-size C
-		// array. Go's delim slice grows dynamically and cannot overflow,
-		// so that half of the fix needs no Go equivalent.
-		//
-		// The fix also caps the delimiter at 256 characters and rejects a
-		// still-unterminated delimiter at that length outright, instead
-		// of silently truncating (and later mismatching) it. The loop and
-		// guard below port that observable behavior change.
-		const dHeredocDelimMax = 256
-		var delim []rune
-		delim = append(delim, '\n')
-		n := 0
-		for n < dHeredocDelimMax && lexer.Lookahead() != '\n' {
-			ch := lexer.Lookahead()
-			if !dIsIdentChar(ch) {
-				return false
-			}
-			delim = append(delim, ch)
-			lexer.Advance(false)
-			n++
+		if dIsAlphaNum(opener) || opener == '_' {
+			return dMatchHeredocString(lexer, symbols)
 		}
-		if n == dHeredocDelimMax {
-			ch := lexer.Lookahead()
-			if !dIsEOL(ch) && dIsIdentChar(ch) {
-				return false
-			}
-		}
-		delim = append(delim, '"')
+		// Non-nesting delimited string: zero nesting opener, actual closer.
+		return dMatchDelimitedString(lexer, 0, opener, symbols)
+	}
+}
 
-		delimPos := 0
-		for {
-			if lexer.Lookahead() == 0 {
-				return false
-			}
-			if delimPos == len(delim) {
+// dMatchStringSuffix ports tree-sitter-d src/scanner.c:45-56: consume at
+// most one c, d or w suffix, then mark the end regardless.
+func dMatchStringSuffix(lexer *gotreesitter.ExternalLexer) {
+	c := lexer.Lookahead()
+	if c == 'c' || c == 'd' || c == 'w' {
+		lexer.Advance(false)
+	}
+	lexer.MarkEnd()
+}
+
+// dMatchDelimitedString ports tree-sitter-d src/scanner.c:58-90.
+// nest counts nested paired openers. first defers termination until after
+// the first content character, so an empty paired string is rejected. A
+// closing candidate not followed by a quote retries without advancing again.
+// Delimiter comparisons use the C-decoded lookahead
+// (C/src/scanner.c:65,70,75): a malformed byte is -1, not U+FFFD.
+func dMatchDelimitedString(lexer *gotreesitter.ExternalLexer, start, end rune, symbols *[dTokenCount]gotreesitter.Symbol) bool {
+	nest := 0
+	first := true
+	lexer.Advance(false) // skip opener
+	for c := rune(scanmode.CLookahead(lexer)); c != 0; c = rune(scanmode.CLookahead(lexer)) {
+		if c == start && start != 0 {
+			nest++
+		}
+		if c == end {
+			if nest > 0 {
+				nest--
+			} else if !first {
+				lexer.Advance(false)
+				if rune(scanmode.CLookahead(lexer)) != '"' {
+					continue
+				}
+				lexer.Advance(false)
+				lexer.SetResultSymbol(symbols[dTokString])
+				dMatchStringSuffix(lexer)
 				return true
 			}
-			if lexer.Lookahead() == delim[delimPos] {
-				delimPos++
-			} else if lexer.Lookahead() == delim[0] {
-				delimPos = 1
-			} else {
-				delimPos = 0
-			}
-			lexer.Advance(false)
 		}
-	}
-
-	// Punctuation-delimited string
-	depth := 1
-	for depth > 0 {
+		first = false
 		lexer.Advance(false)
-		if lexer.Lookahead() == opener {
-			depth++
-		} else if lexer.Lookahead() == closer {
-			depth--
-		} else if lexer.Lookahead() == 0 {
-			return false
-		}
 	}
-	lexer.Advance(false)
-	if lexer.Lookahead() != '"' {
+	return false
+}
+
+// dMatchHeredocString ports tree-sitter-d src/scanner.c:93-157.
+// The fixed-size array mirrors C's identifier buffer: the collection loop
+// is bounded by element count (256), not by a byte size, so a long
+// delimiter cannot overflow it (CWE-787, C/src/scanner.c:98-102). A
+// delimiter still continuing at 256 characters is rejected outright.
+func dMatchHeredocString(lexer *gotreesitter.ExternalLexer, symbols *[dTokenCount]gotreesitter.Symbol) bool {
+	const dHeredocDelimMax = 256
+	var identifier [dHeredocDelimMax + 1]rune // plus the closing quote
+	i := 0
+	// Get the delimiter. Collection stops at a line ending or at any
+	// non-identifier character; C does not require an immediate newline.
+	for i < dHeredocDelimMax {
+		c := lexer.Lookahead()
+		if dIsEOL(c) || !dIsIdentChar(c) {
+			break
+		}
+		identifier[i] = c
+		i++
+		lexer.Advance(false)
+	}
+	if i == 0 {
 		return false
 	}
-	lexer.Advance(false)
-	return true
+	c := lexer.Lookahead()
+	if i == dHeredocDelimMax && !dIsEOL(c) && dIsIdentChar(c) {
+		return false
+	}
+	identifier[i] = '"'
+	i++
+
+	for lexer.Lookahead() != 0 {
+		c := lexer.Lookahead()
+		for !dIsEOL(c) && c != 0 {
+			lexer.Advance(false)
+			c = lexer.Lookahead()
+		}
+		lexer.Advance(false) // advance past the newline
+
+		j := 0
+		for j < i {
+			c = lexer.Lookahead()
+			if c == 0 || c != identifier[j] {
+				break
+			}
+			lexer.Advance(false)
+			j++
+		}
+		// Test the completed match immediately, even when the current
+		// lookahead is 0 at EOF (C/src/scanner.c:149-154).
+		if j == i {
+			dMatchStringSuffix(lexer)
+			lexer.SetResultSymbol(symbols[dTokString])
+			return true
+		}
+	}
+	return false
 }
 
 func dIsIdentChar(c rune) bool {
