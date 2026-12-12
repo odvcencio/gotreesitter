@@ -59,42 +59,38 @@ func TestIssue454ReconstructedSessionMatrix(t *testing.T) {
 	}
 	for _, fixture := range fixtures {
 		t.Run(fixture.name, func(t *testing.T) {
-			for _, compact := range []bool{false, true} {
-				t.Run(fmt.Sprintf("compact=%t", compact), func(t *testing.T) {
-					parser := gts.NewParser(fixture.lang)
-					old, err := parser.Parse(fixture.source)
-					if err != nil {
-						t.Fatal(err)
-					}
-					defer func() { old.Release() }()
-					seed := uint32(4242)
-					steps := 0
-					mismatches := 0
-					for cycle := 0; cycle < 36; cycle++ {
-						seed = seed*1664525 + 1013904223
-						at := int(seed % uint32(len(fixture.source)))
-						character := []byte{'"', '/', '}'}[cycle%3]
-						broken := append(append([]byte{}, fixture.source[:at]...), append([]byte{character}, fixture.source[at:]...)...)
-						for step, after := range [][]byte{broken, fixture.source} {
-							steps++
-							before := fixture.source
-							if step == 1 {
-								before = broken
-							}
-							next, mismatch := invariantLedgerStep(t, parser, fixture.lang, old, before, after)
-							if mismatch {
-								mismatches++
-							}
-							old.Release()
-							old = next
-						}
-					}
-					if steps != 72 {
-						t.Fatalf("session steps = %d, want 72", steps)
-					}
-					checkInvariantLedger(t, ledger.Sessions, fixture.name, compact, steps, mismatches)
-				})
+			parser := gts.NewParser(fixture.lang)
+			old, err := parser.Parse(fixture.source)
+			if err != nil {
+				t.Fatal(err)
 			}
+			defer func() { old.Release() }()
+			seed := uint32(4242)
+			steps := 0
+			mismatches := 0
+			for cycle := 0; cycle < 36; cycle++ {
+				seed = seed*1664525 + 1013904223
+				at := int(seed % uint32(len(fixture.source)))
+				character := []byte{'"', '/', '}'}[cycle%3]
+				broken := append(append([]byte{}, fixture.source[:at]...), append([]byte{character}, fixture.source[at:]...)...)
+				for step, after := range [][]byte{broken, fixture.source} {
+					steps++
+					before := fixture.source
+					if step == 1 {
+						before = broken
+					}
+					next, mismatch := invariantLedgerStep(t, parser, fixture.lang, old, before, after)
+					if mismatch {
+						mismatches++
+					}
+					old.Release()
+					old = next
+				}
+			}
+			if steps != 72 {
+				t.Fatalf("session steps = %d, want 72", steps)
+			}
+			checkInvariantLedger(t, ledger.Sessions, fixture.name, steps, mismatches)
 		})
 	}
 }

@@ -1,11 +1,13 @@
 package admission_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 
 	gts "github.com/odvcencio/gotreesitter"
@@ -80,7 +82,11 @@ const routeEqualityFuzzMaxInputBytes = 4096
 // When the certified core serves a parse (read from bind.RouteCounters), it
 // enforces the full v1 invariant gate: no panic, root covers input or stop
 // reason explains the gap, an ERROR root implies HasError(), and an
-// incremental reparse after one deterministic edit equals a fresh parse (D8).
+// incremental reparse after one deterministic edit equals a fresh parse.
+// D8 (docs/v1-design.md) lets the two differ on an error tree only where
+// pinned C's incremental and fresh results differ, so a difference is
+// accepted only for an input listed in admissionCSplitWitnesses, which a
+// cgo_harness replay against pinned C backs.
 // For grammars not yet served by the certified core (or when the core
 // declines), it enforces the no-panic, ERROR=>HasError, and root-coverage
 // invariants on the default route.
@@ -160,6 +166,13 @@ func FuzzJavaScriptAdmissionRouteEquality(f *testing.F) {
 	// Nightly input of 27 Nov 2026 (#1800): the core follows pinned C.
 	f.Add([]byte("function A!0{A"))
 
+	requireAdmissionCSplitWitnessList(f)
+	for _, w := range admissionCSplitWitnesses {
+		if w.language == lp.name {
+			f.Add([]byte(w.source))
+		}
+	}
+
 	f.Fuzz(func(t *testing.T, src []byte) {
 		if len(src) >= routeEqualityFuzzMaxInputBytes {
 			t.Skip("input at or above the fuzz latency safety cap")
@@ -192,6 +205,9 @@ func exerciseAdmissionRouteEquality(t *testing.T, lp admissionRouteEqualityLangu
 		return
 	}
 
+	if _, listed := admissionCSplitWitnessFor(admissionCSplitWitnesses, lp.name, src); listed {
+		t.Fatalf("lang=%s listed pinned-C split witness was not served by the certified core, so its edit step did not run (input=%s)", lp.name, previewRouteEqualityInput(src))
+	}
 	assertBasicTreeInvariants(t, lp, src, tree)
 }
 
@@ -204,6 +220,11 @@ func assertBasicTreeInvariants(t *testing.T, lp admissionRouteEqualityLanguage, 
 		}
 		return
 	}
+	// No StartByte()==0 check: C's root starts at its padding
+	// (C/tree.c:55, ts_tree_root_node), so leading skipped bytes
+	// legitimately shift the root start. Incremental/fresh start
+	// equality is enforced by routeEqualityFirstDivergence's span
+	// comparison on edited steps.
 	if root.IsError() && !root.HasError() {
 		t.Fatalf("lang=%s bytes=%d ERROR root without HasError (input=%s)", lp.name, len(src), previewRouteEqualityInput(src))
 	}
@@ -213,13 +234,409 @@ func assertBasicTreeInvariants(t *testing.T, lp admissionRouteEqualityLanguage, 
 	}
 }
 
+// admissionCSplitWitness names one committed input for which a pinned-C
+// replay records that C's incremental result and C's fresh result differ
+// after routeEqualityDeterministicEdit. D8 (docs/v1-design.md) lets the
+// core's two results differ only then.
+type admissionCSplitWitness struct {
+	language string // an entry of routeEqualityFuzzLanguages
+	source   string // the input before the deterministic edit
+	// cgoReplay is the top-level cgo_harness test function that backs this
+	// entry and no other entry. The replay must parse through the default
+	// public route with the committed certificate (NewParser, Parse,
+	// ParseIncremental), as this lane does, and must not install a test
+	// certificate (bindtest.CertifyForTests). It replays
+	// routeEqualityDeterministicEdit on source against pinned C and requires
+	// Go fresh == C fresh and Go incremental == C incremental (compareNodes
+	// reports no difference and the record hashes match).
+	//
+	// It must also show a split that this lane's comparison can see:
+	// compareNodes of the Go incremental root against the C fresh root
+	// reports at least one difference. compareNodes takes a Go node and a C
+	// node, so with Go equal to C on both sides this compares C's two
+	// results. A record-hash difference alone is not enough: it can leave
+	// routeEqualityFirstDivergence empty, and the entry then fails here as
+	// stale.
+	//
+	// TestCcoreD8BashCleanOldPos2113MatchesPinnedC
+	// (cgo_harness/ccore_d8_error_split_c_test.go) is the nearest model, but
+	// it installs a test certificate and detects the split by record hash
+	// and root HasError, so a replay for this list differs on both points.
+	// CI must run the replay from the "label|test|tags" witness list in
+	// .github/workflows/ci.yml (step "Witnesses of superseded issues against
+	// locked C"), which fails unless the test prints its own PASS line. A
+	// -run alternation or a subtest of another test does not count.
+	cgoReplay string
+}
+
+// admissionCSplitWitnesses lists the inputs whose edit step may differ from a
+// fresh parse. Every other input needs exact incremental/fresh equality, as
+// on main. Add an entry only together with its cgo_harness replay test and
+// that test's line in the CI witness list (see cgoReplay). Each entry is also
+// a seed of the fuzz targets, and the seed fails when the entry stops
+// diverging.
+var admissionCSplitWitnesses = []admissionCSplitWitness{}
+
+// admissionCSplitWitnessFor returns the entry of list for language and src.
+func admissionCSplitWitnessFor(list []admissionCSplitWitness, language string, src []byte) (admissionCSplitWitness, bool) {
+	for _, w := range list {
+		if w.language == language && w.source == string(src) {
+			return w, true
+		}
+	}
+	return admissionCSplitWitness{}, false
+}
+
+// admissionCgoHarnessDeclaresTest reports whether a _test.go file directly in
+// dir declares the top-level test function name. It reads text only and does
+// not check build tags; admissionCIWitnessStepRuns covers that.
+func admissionCgoHarnessDeclaresTest(dir, name string) (bool, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false, err
+	}
+	needle := []byte("\nfunc " + name + "(t *testing.T)")
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), "_test.go") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			return false, err
+		}
+		if bytes.Contains(raw, needle) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// admissionCIWitnessStepRuns reports whether the workflow file at path lists
+// name in a "label|test|tags" witness list. The CI step that reads such a
+// list runs each test alone and fails unless the output has the test's own
+// PASS line, so a replay that its tags do not compile, or that skips, fails
+// CI. A name inside a -run alternation ("...|TestA|TestB|...") does not
+// match, because no tag list follows it.
+func admissionCIWitnessStepRuns(path, name string) (bool, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false, err
+	}
+	return bytes.Contains(raw, []byte("|"+name+"|cgo treesitter_c_parity")), nil
+}
+
+// admissionCSplitWitnessListProblems returns one line for each defect in
+// list; an empty result means every entry is usable. cgoHarnessDir is the
+// directory whose _test.go files must declare each entry's replay test, and
+// ciWorkflowPath is the workflow file whose witness list must run it.
+func admissionCSplitWitnessListProblems(list []admissionCSplitWitness, cgoHarnessDir, ciWorkflowPath string) []string {
+	var problems []string
+	seen := make(map[string]bool, len(list))
+	replayOwner := make(map[string]int, len(list))
+	for i, w := range list {
+		id := fmt.Sprintf("entry %d (language=%q source=%q)", i, w.language, w.source)
+		curated := false
+		for _, name := range routeEqualityFuzzLanguages {
+			if name == w.language {
+				curated = true
+			}
+		}
+		if !curated {
+			problems = append(problems, id+": language is not in routeEqualityFuzzLanguages")
+		}
+		if w.source == "" || len(w.source) >= routeEqualityFuzzMaxInputBytes {
+			problems = append(problems, id+": source is empty or at or above the fuzz size cap, so its edit step never runs")
+		}
+		key := w.language + "\x00" + w.source
+		if seen[key] {
+			problems = append(problems, id+": duplicate entry")
+		}
+		seen[key] = true
+		if w.cgoReplay == "" {
+			problems = append(problems, id+": no cgo_harness replay test is named")
+			continue
+		}
+		if prev, used := replayOwner[w.cgoReplay]; used {
+			problems = append(problems, fmt.Sprintf("%s: replay test %s is already used by entry %d; each entry needs its own top-level replay test", id, w.cgoReplay, prev))
+		} else {
+			replayOwner[w.cgoReplay] = i
+		}
+		declared, err := admissionCgoHarnessDeclaresTest(cgoHarnessDir, w.cgoReplay)
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("%s: cannot read %s: %v", id, cgoHarnessDir, err))
+		} else if !declared {
+			problems = append(problems, fmt.Sprintf("%s: no _test.go file in %s declares func %s(t *testing.T)", id, cgoHarnessDir, w.cgoReplay))
+		}
+		inCI, err := admissionCIWitnessStepRuns(ciWorkflowPath, w.cgoReplay)
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("%s: cannot read %s: %v", id, ciWorkflowPath, err))
+		} else if !inCI {
+			problems = append(problems, fmt.Sprintf("%s: %s does not list %s in a PASS-checked witness list (an entry of the form \"label|%s|cgo treesitter_c_parity\")", id, ciWorkflowPath, w.cgoReplay, w.cgoReplay))
+		}
+	}
+	return problems
+}
+
+// requireAdmissionCSplitWitnessList fails when the committed list has an
+// entry that no cgo_harness replay backs or that CI does not run.
+func requireAdmissionCSplitWitnessList(tb testing.TB) {
+	tb.Helper()
+	problems := admissionCSplitWitnessListProblems(admissionCSplitWitnesses, repoRootPath("cgo_harness"), repoRootPath(".github", "workflows", "ci.yml"))
+	if len(problems) > 0 {
+		tb.Fatalf("admissionCSplitWitnesses is invalid:\n%s", strings.Join(problems, "\n"))
+	}
+}
+
+// admissionEditedFacts captures the independently checked validity facts
+// about the two edited trees (incremental and fresh), their structural
+// divergence, and whether the input is a listed pinned-C split witness
+// (cSplitWitness, from admissionCSplitWitnesses), so the D8 verdict can be
+// exercised synthetically.
+type admissionEditedFacts struct {
+	incrNilRoot                   bool
+	freshNilRoot                  bool
+	incrErrorRootWithoutHasError  bool
+	freshErrorRootWithoutHasError bool
+	incrCoversOrStopExplains      bool
+	freshCoversOrStopExplains     bool
+	incrHasError                  bool
+	freshHasError                 bool
+	divergence                    string
+	errReuse                      bool
+	incrHasErrorNode              bool
+	incrFullSpan                  bool
+	cSplitWitness                 bool
+}
+
+// admissionEditedTreeVerdict judges one edited step. The deterministic edit
+// inserts a byte, so the edited source is never empty and a nil root on
+// either side is invalid, never a success. Both edited trees must be
+// independently valid, and the incremental tree must equal the fresh tree.
+// D8 (docs/v1-design.md) lets the two differ on an error tree only where
+// pinned C's incremental and fresh results differ, and this lane does not
+// run C. So a divergence is a problem unless the input is listed in
+// admissionCSplitWitnesses (f.cSplitWitness), whose cgo_harness replay
+// proves the split, and incrGateAllowD8ErrorSplit also allows it (ErrReuse
+// certified, an error in the old tree or either result, no hidden
+// incremental error node, full incremental span). An error in the
+// incremental result alone never excuses a divergence without a witness. A
+// listed input that no longer diverges is a problem too: this lane and the
+// entry's replay then disagree, and the message says what to check before
+// the list changes. Root starts are not required to be 0: C's root starts
+// at its padding (C/tree.c:55), so a shared nonzero start is accepted and a
+// differing start surfaces as a divergence from the span comparison.
+//
+// It returns invariantOnly=true only for an accepted witnessed split, and
+// problem="" exactly when the step is accepted.
+func admissionEditedTreeVerdict(oldErr bool, f admissionEditedFacts) (invariantOnly bool, problem string) {
+	if f.incrNilRoot || f.freshNilRoot {
+		return false, fmt.Sprintf("nil edited root (incremental nil=%t fresh nil=%t)", f.incrNilRoot, f.freshNilRoot)
+	}
+	if f.incrErrorRootWithoutHasError || f.freshErrorRootWithoutHasError {
+		return false, fmt.Sprintf("ERROR root without HasError (incremental=%t fresh=%t)", f.incrErrorRootWithoutHasError, f.freshErrorRootWithoutHasError)
+	}
+	if !f.incrCoversOrStopExplains || !f.freshCoversOrStopExplains {
+		return false, fmt.Sprintf("edited root does not cover the input and its stop reason does not explain the gap (incremental ok=%t fresh ok=%t)", f.incrCoversOrStopExplains, f.freshCoversOrStopExplains)
+	}
+	if f.divergence == "" {
+		if f.cSplitWitness {
+			return false, "stale pinned-C split witness: the listed input no longer diverges. Run its cgo_harness replay before changing admissionCSplitWitnesses. If the replay still passes, pinned C still splits and this lane's incremental or fresh result no longer matches the replay's: investigate, and do not remove the entry. Remove the entry, together with its replay and its CI line, only when the replay shows that pinned C no longer splits."
+		}
+		return false, ""
+	}
+	if f.cSplitWitness && incrGateAllowD8ErrorSplit(f.errReuse, oldErr, f.freshHasError, f.incrHasErrorNode, f.incrHasError, f.incrFullSpan, f.incrErrorRootWithoutHasError) {
+		return true, ""
+	}
+	return false, f.divergence
+}
+
+// TestAdmissionEditedTreeVerdict pins the verdict for edited trees: a
+// deterministic one-byte insertion always yields a non-empty edited source,
+// so absent or partial edited roots are invalid; every divergence is a
+// problem unless the input has a pinned-C split witness and the D8 split
+// helper allows the split; a witnessed split is invariant-only coverage and
+// must never be reported as verified equality; a listed witness that no
+// longer diverges is a problem. A shared root start after leading padding
+// is accepted (C/tree.c:55); differing starts diverge.
+func TestAdmissionEditedTreeVerdict(t *testing.T) {
+	valid := admissionEditedFacts{
+		errReuse: true, incrFullSpan: true,
+		incrCoversOrStopExplains: true, freshCoversOrStopExplains: true,
+	}
+	mut := func(f func(*admissionEditedFacts)) admissionEditedFacts { c := valid; f(&c); return c }
+	cases := []struct {
+		name           string
+		oldErr         bool
+		facts          admissionEditedFacts
+		wantProblem    bool
+		wantInvariant  bool
+		wantProblemSub string
+	}{
+		{name: "clean equal", facts: valid},
+		{name: "paired nil roots", facts: mut(func(f *admissionEditedFacts) { f.incrNilRoot, f.freshNilRoot = true, true }), wantProblem: true, wantProblemSub: "nil"},
+		{name: "partial nil fresh root", facts: mut(func(f *admissionEditedFacts) { f.freshNilRoot = true }), wantProblem: true, wantProblemSub: "nil"},
+		{name: "partial nil incremental root", facts: mut(func(f *admissionEditedFacts) { f.incrNilRoot = true }), wantProblem: true, wantProblemSub: "nil"},
+		{name: "missing error flag incremental", facts: mut(func(f *admissionEditedFacts) { f.incrErrorRootWithoutHasError = true }), wantProblem: true, wantProblemSub: "HasError"},
+		{name: "missing error flag fresh", facts: mut(func(f *admissionEditedFacts) { f.freshErrorRootWithoutHasError = true }), wantProblem: true, wantProblemSub: "HasError"},
+		{name: "partial accepted root fresh", facts: mut(func(f *admissionEditedFacts) { f.freshCoversOrStopExplains = false }), wantProblem: true},
+		{name: "partial accepted root incremental", facts: mut(func(f *admissionEditedFacts) { f.incrCoversOrStopExplains = false }), wantProblem: true},
+		{name: "shared nonzero root start from leading padding is accepted", facts: valid},
+		{name: "differing root starts diverge", facts: mut(func(f *admissionEditedFacts) { f.divergence = "root [0:4]!=[3:4]" }), wantProblem: true, wantProblemSub: "root"},
+		{name: "clean structural difference", facts: mut(func(f *admissionEditedFacts) { f.divergence = "root type differs" }), wantProblem: true, wantProblemSub: "root type differs"},
+		{name: "incremental-only error without C witness is a problem", facts: mut(func(f *admissionEditedFacts) {
+			f.incrHasError = true
+			f.incrHasErrorNode = true
+			f.divergence = "root has_error left=true right=false"
+		}), wantProblem: true, wantProblemSub: "has_error"},
+		{name: "old error history difference without C witness is a problem", oldErr: true, facts: mut(func(f *admissionEditedFacts) { f.divergence = "root type differs" }), wantProblem: true, wantProblemSub: "root type differs"},
+		{name: "result error history difference without C witness is a problem", facts: mut(func(f *admissionEditedFacts) { f.freshHasError = true; f.divergence = "root type differs" }), wantProblem: true, wantProblemSub: "root type differs"},
+		{name: "old error history difference with C witness is invariant only", oldErr: true, facts: mut(func(f *admissionEditedFacts) { f.cSplitWitness = true; f.divergence = "root type differs" }), wantInvariant: true},
+		{name: "result error history difference with C witness is invariant only", facts: mut(func(f *admissionEditedFacts) {
+			f.cSplitWitness = true
+			f.freshHasError = true
+			f.divergence = "root type differs"
+		}), wantInvariant: true},
+		{name: "incremental-only error with C witness is invariant only", facts: mut(func(f *admissionEditedFacts) {
+			f.cSplitWitness = true
+			f.incrHasError = true
+			f.incrHasErrorNode = true
+			f.divergence = "root has_error left=true right=false"
+		}), wantInvariant: true},
+		{name: "clean structural difference with C witness is still a problem", facts: mut(func(f *admissionEditedFacts) { f.cSplitWitness = true; f.divergence = "root type differs" }), wantProblem: true, wantProblemSub: "root type differs"},
+		{name: "listed C witness that no longer diverges is a problem", oldErr: true, facts: mut(func(f *admissionEditedFacts) { f.cSplitWitness = true }), wantProblem: true, wantProblemSub: "stale"},
+		{name: "hidden incremental error node is a problem", facts: mut(func(f *admissionEditedFacts) {
+			f.cSplitWitness = true
+			f.freshHasError = true
+			f.incrHasErrorNode = true
+			f.incrHasError = false
+			f.divergence = "root type differs"
+		}), wantProblem: true},
+		{name: "errreuse off error history difference is a problem", oldErr: true, facts: mut(func(f *admissionEditedFacts) {
+			f.cSplitWitness = true
+			f.errReuse = false
+			f.divergence = "root type differs"
+		}), wantProblem: true},
+		{name: "error step without full incremental span is a problem", oldErr: true, facts: mut(func(f *admissionEditedFacts) {
+			f.cSplitWitness = true
+			f.incrFullSpan = false
+			f.divergence = "root type differs"
+		}), wantProblem: true},
+		{name: "paired nil roots on error history still invalid", oldErr: true, facts: mut(func(f *admissionEditedFacts) { f.incrNilRoot, f.freshNilRoot = true, true }), wantProblem: true, wantProblemSub: "nil"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			invariantOnly, problem := admissionEditedTreeVerdict(tc.oldErr, tc.facts)
+			if tc.wantProblem {
+				if problem == "" {
+					t.Fatalf("verdict accepted, want problem (invariantOnly=%t)", invariantOnly)
+				}
+				if tc.wantProblemSub != "" && !strings.Contains(problem, tc.wantProblemSub) {
+					t.Fatalf("problem %q does not contain %q", problem, tc.wantProblemSub)
+				}
+				if invariantOnly {
+					t.Fatalf("invalid verdict also marked invariant-only")
+				}
+				return
+			}
+			if problem != "" {
+				t.Fatalf("problem=%q, want accepted", problem)
+			}
+			if invariantOnly != tc.wantInvariant {
+				t.Fatalf("invariantOnly=%t, want %t", invariantOnly, tc.wantInvariant)
+			}
+		})
+	}
+}
+
+// TestAdmissionCSplitWitnessList checks the committed list and pins the
+// rules for an entry: a declared top-level cgo_harness replay test of its
+// own, and a line for that test in a PASS-checked CI witness list.
+func TestAdmissionCSplitWitnessList(t *testing.T) {
+	requireAdmissionCSplitWitnessList(t)
+
+	dir := t.TempDir()
+	replay := "package cgoharness\n\nimport \"testing\"\n\nfunc TestAdmissionSplitReplay(t *testing.T) {}\n\nfunc TestAdmissionSplitReplayRunListOnly(t *testing.T) {}\n"
+	if err := os.WriteFile(filepath.Join(dir, "admission_split_replay_test.go"), []byte(replay), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ciPath := filepath.Join(dir, "ci.yml")
+	ci := "          witnesses=(\n" +
+		"            \"admission-split|TestAdmissionSplitReplay|cgo treesitter_c_parity\"\n" +
+		"          )\n" +
+		"          go test . -tags 'cgo treesitter_c_parity' -run '^(TestOther|TestAdmissionSplitReplayRunListOnly|TestLast)$'\n"
+	if err := os.WriteFile(ciPath, []byte(ci), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	good := admissionCSplitWitness{language: "javascript", source: "a; # ; b", cgoReplay: "TestAdmissionSplitReplay"}
+	edit := func(f func(*admissionCSplitWitness)) admissionCSplitWitness { c := good; f(&c); return c }
+	cases := []struct {
+		name    string
+		list    []admissionCSplitWitness
+		dir     string // "" means dir
+		ci      string // "" means ciPath
+		wantSub string // "" means no problem
+	}{
+		{name: "empty list"},
+		{name: "backed entry", list: []admissionCSplitWitness{good}},
+		{name: "no replay named", list: []admissionCSplitWitness{edit(func(w *admissionCSplitWitness) { w.cgoReplay = "" })}, wantSub: "no cgo_harness replay test is named"},
+		{name: "replay not declared", list: []admissionCSplitWitness{edit(func(w *admissionCSplitWitness) { w.cgoReplay = "TestAdmissionSplitReplayMissing" })}, wantSub: "declares func TestAdmissionSplitReplayMissing"},
+		{name: "subtest name is not a top-level test", list: []admissionCSplitWitness{edit(func(w *admissionCSplitWitness) { w.cgoReplay = "TestAdmissionSplitReplay/sub" })}, wantSub: "declares func TestAdmissionSplitReplay/sub"},
+		{name: "replay named only in a -run alternation", list: []admissionCSplitWitness{edit(func(w *admissionCSplitWitness) { w.cgoReplay = "TestAdmissionSplitReplayRunListOnly" })}, wantSub: "PASS-checked witness list"},
+		{name: "unreadable workflow file", list: []admissionCSplitWitness{good}, ci: filepath.Join(dir, "absent-ci.yml"), wantSub: "absent-ci.yml"},
+		{name: "language outside the curated set", list: []admissionCSplitWitness{edit(func(w *admissionCSplitWitness) { w.language = "cobol" })}, wantSub: "routeEqualityFuzzLanguages"},
+		{name: "empty source", list: []admissionCSplitWitness{edit(func(w *admissionCSplitWitness) { w.source = "" })}, wantSub: "source is empty"},
+		{name: "duplicate entry", list: []admissionCSplitWitness{good, good}, wantSub: "duplicate entry"},
+		{name: "two entries share one replay", list: []admissionCSplitWitness{good, edit(func(w *admissionCSplitWitness) { w.source = "b; # ; c" })}, wantSub: "is already used by entry 0"},
+		{name: "unreadable harness directory", list: []admissionCSplitWitness{good}, dir: filepath.Join(dir, "absent-harness"), wantSub: "absent-harness"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			harnessDir, workflow := tc.dir, tc.ci
+			if harnessDir == "" {
+				harnessDir = dir
+			}
+			if workflow == "" {
+				workflow = ciPath
+			}
+			problems := strings.Join(admissionCSplitWitnessListProblems(tc.list, harnessDir, workflow), "\n")
+			if tc.wantSub == "" {
+				if problems != "" {
+					t.Fatalf("problems=%q, want none", problems)
+				}
+				return
+			}
+			if !strings.Contains(problems, tc.wantSub) {
+				t.Fatalf("problems=%q, want one containing %q", problems, tc.wantSub)
+			}
+		})
+	}
+
+	list := []admissionCSplitWitness{good}
+	if w, ok := admissionCSplitWitnessFor(list, "javascript", []byte("a; # ; b")); !ok || w.cgoReplay != good.cgoReplay {
+		t.Fatalf("lookup of a listed input: ok=%t entry=%+v", ok, w)
+	}
+	if _, ok := admissionCSplitWitnessFor(list, "bash", []byte("a; # ; b")); ok {
+		t.Fatal("lookup matched the same source under another language")
+	}
+	if _, ok := admissionCSplitWitnessFor(list, "javascript", []byte("a; # ; b ")); ok {
+		t.Fatal("lookup matched a different source")
+	}
+	if _, ok := admissionCSplitWitnessFor(nil, "javascript", []byte("a; # ; b")); ok {
+		t.Fatal("lookup matched in an empty list")
+	}
+}
+
 // assertCoreServedInvariants checks the v1 invariants (docs/v1-design.md,
 // invariant gate) on a parse that the certified core served:
 //
 //  1. the root covers the input, or the stop reason explains the gap;
 //  2. an ERROR root implies HasError();
 //  3. an incremental reparse after one deterministic edit equals a fresh
-//     parse of the edited source (D8).
+//     parse of the edited source. A difference is accepted only for an
+//     input listed in admissionCSplitWitnesses, where a pinned-C replay
+//     proves that C's incremental and fresh results differ (D8).
 //
 // The caller has already established that Parse returned without a panic.
 func assertCoreServedInvariants(t *testing.T, lp admissionRouteEqualityLanguage, src []byte, tree *gts.Tree) {
@@ -227,6 +644,15 @@ func assertCoreServedInvariants(t *testing.T, lp admissionRouteEqualityLanguage,
 	assertBasicTreeInvariants(t, lp, src, tree)
 	if tree.RootNode() == nil {
 		return
+	}
+
+	// Snapshot the old error state before Edit mutates the old tree: it
+	// selects which half of D8 applies to this step.
+	oldRoot := tree.RootNode()
+	oldErr := false
+	if oldRoot != nil {
+		oe, om := incrGateTreeStats(oldRoot)
+		oldErr = oldRoot.HasError() || oe > 0 || om > 0
 	}
 
 	edited, edit := routeEqualityDeterministicEdit(src)
@@ -241,19 +667,48 @@ func assertCoreServedInvariants(t *testing.T, lp admissionRouteEqualityLanguage,
 		t.Fatalf("lang=%s fresh parse of edited source: tree=%v err=%v (input=%s)", lp.name, fresh != nil, err, previewRouteEqualityInput(src))
 	}
 	defer fresh.Release()
+
+	// Each edited tree must pass the basic invariants on its own; neither
+	// may borrow validity from the other.
+	assertBasicTreeInvariants(t, lp, edited, incremental)
+	assertBasicTreeInvariants(t, lp, edited, fresh)
+
 	ir, fr := incremental.RootNode(), fresh.RootNode()
-	if (ir == nil) != (fr == nil) {
-		t.Fatalf("lang=%s incremental root nilness differs from fresh after edit %+v (input=%s)", lp.name, edit, previewRouteEqualityInput(src))
+	facts := admissionEditedFacts{
+		incrNilRoot:   ir == nil,
+		freshNilRoot:  fr == nil,
+		incrHasError:  ir != nil && ir.HasError(),
+		freshHasError: fr != nil && fr.HasError(),
+		divergence:    routeEqualityFirstDivergence(ir, fr, lp.lang, "root"),
 	}
-	if ir == nil {
-		return
+	facts.errReuse = incrGateErrReuseActive(lp.lang, incremental)
+	witness, listed := admissionCSplitWitnessFor(admissionCSplitWitnesses, lp.name, src)
+	facts.cSplitWitness = listed
+	if ir != nil {
+		facts.incrErrorRootWithoutHasError = ir.IsError() && !ir.HasError()
+		ie, im := incrGateTreeStats(ir)
+		facts.incrHasErrorNode = ie > 0 || im > 0
+		facts.incrCoversOrStopExplains = int(ir.EndByte()) == len(edited) || coreStopExplainsGap(incremental)
+		// Full span is judged against the edited length and the fresh
+		// root's start (its padding), never StartByte()==0: C's root
+		// starts at its padding (C/tree.c:55).
+		if fr != nil {
+			facts.incrFullSpan = int(ir.EndByte()) == len(edited) && ir.StartByte() == fr.StartByte()
+		}
 	}
-	if ir.HasError() != fr.HasError() {
-		t.Fatalf("lang=%s HasError incremental=%t fresh=%t after edit %+v (input=%s)",
-			lp.name, ir.HasError(), fr.HasError(), edit, previewRouteEqualityInput(src))
+	if fr != nil {
+		facts.freshErrorRootWithoutHasError = fr.IsError() && !fr.HasError()
+		facts.freshCoversOrStopExplains = int(fr.EndByte()) == len(edited) || coreStopExplainsGap(fresh)
 	}
-	if diff := routeEqualityFirstDivergence(ir, fr, lp.lang, "root"); diff != "" {
-		t.Fatalf("lang=%s incremental differs from fresh after edit %+v: %s (input=%s)", lp.name, edit, diff, previewRouteEqualityInput(src))
+	invariantOnly, problem := admissionEditedTreeVerdict(oldErr, facts)
+	if problem != "" {
+		t.Fatalf("lang=%s edited-tree verdict after edit %+v: %s (input=%s)", lp.name, edit, problem, previewRouteEqualityInput(src))
+	}
+	if invariantOnly {
+		// Witnessed D8 split: pinned C's incremental and fresh results differ
+		// for this input, and the named cgo_harness replay holds the core to
+		// both. This lane does not count the step as verified equality.
+		t.Logf("lang=%s edit step differs from fresh as pinned C does (replay %s): %s (input=%s)", lp.name, witness.cgoReplay, facts.divergence, previewRouteEqualityInput(src))
 	}
 }
 
@@ -362,11 +817,20 @@ func seedAdmissionRouteEqualityCorpus(f *testing.F, languages []admissionRouteEq
 	f.Add([]byte("e \\ cho hi"), langIndex["bash"])
 	f.Add([]byte(" 0%0>>"), langIndex["swift"])
 	f.Add([]byte("0>>"), langIndex["swift"])
+	f.Add([]byte("\na"), langIndex["javascript"])
+	f.Add([]byte(" x; "), langIndex["javascript"])
 	f.Add([]byte("000\"0A!A \"A\"=0:A0!)A\"0%0000"), langIndex["erlang"])
 	f.Add([]byte("000\"0A!A \"A\"=0:A0!)A\"0%0000\n"), langIndex["erlang"])
 	f.Add([]byte("0A"), langIndex["python"])
 	f.Add([]byte("function A!0{A"), langIndex["javascript"])
 	f.Add([]byte("0)0A"), langIndex["bash"])
+
+	// Every listed pinned-C split witness is a seed, so the required seed
+	// step runs it and fails when it stops diverging.
+	requireAdmissionCSplitWitnessList(f)
+	for _, w := range admissionCSplitWitnesses {
+		f.Add([]byte(w.source), langIndex[w.language])
+	}
 }
 
 // routeEqualityFirstDivergence walks two trees together in preorder and

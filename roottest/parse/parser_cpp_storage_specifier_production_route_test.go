@@ -1,6 +1,7 @@
 package parse_test
 
 import (
+	"strings"
 	"testing"
 
 	gts "github.com/odvcencio/gotreesitter"
@@ -46,8 +47,11 @@ func TestCppDefaultRouteParsesWholeInputLikeC(t *testing.T) {
 // fork of `static inline void f(...) {}` read `void` as an identifier, and the
 // previous-shift recovery then kept that fork alive next to an error-free
 // sibling. The recovered fork won result selection with an ERROR node.
-// Tree-sitter C halts a version when a better one exists, so the production
-// route must return the error-free tree and match the compact route.
+// Tree-sitter C halts a version when a better one exists, so the default
+// parse must return the error-free tree. The expectation is the explicit
+// storage-specifier structure itself (two storage_class_specifier nodes,
+// the first reading the source's leading static/extern and the second
+// inline), not a second parse built the same way.
 func TestCppConsecutiveStorageClassSpecifiersProductionRouteMatchesCompact(t *testing.T) {
 	lang := grammars.CppLanguage()
 	if lang == nil {
@@ -60,23 +64,42 @@ func TestCppConsecutiveStorageClassSpecifiersProductionRouteMatchesCompact(t *te
 		"static inline int g(std::vector<Rule> *v) { return 0; }\n",
 		"#include <vector>\nstruct Rule {};\nstatic inline void f(std::vector<Rule> *v) {}\n",
 	} {
-		production := gts.NewParser(lang)
-		productionTree, err := production.Parse([]byte(src))
+		tree, err := gts.NewParser(lang).Parse([]byte(src))
 		if err != nil {
-			t.Fatalf("production parse %q: %v", src, err)
+			t.Fatalf("parse %q: %v", src, err)
 		}
-		compact := gts.NewParser(lang)
-		compactTree, err := compact.Parse([]byte(src))
-		if err != nil {
-			t.Fatalf("compact parse %q: %v", src, err)
+		root := tree.RootNode()
+		if root.HasError() {
+			t.Errorf("parse reported an error for %q:\n  %s", src, root.SExpr(lang))
 		}
-		got := productionTree.RootNode().SExpr(lang)
-		want := compactTree.RootNode().SExpr(lang)
-		if productionTree.RootNode().HasError() {
-			t.Errorf("production route reported an error for %q:\n  %s", src, got)
+		if int(root.EndByte()) != len(src) {
+			t.Errorf("root ends at byte %d of %d for %q", root.EndByte(), len(src), src)
 		}
-		if got != want {
-			t.Errorf("production route diverges from compact route for %q:\n  production: %s\n  compact:    %s", src, got, want)
+		wantFirst := "static"
+		if strings.Contains(src, "extern inline") {
+			wantFirst = "extern"
 		}
+		want := []string{wantFirst, "inline"}
+		var got []string
+		var visit func(*gts.Node)
+		visit = func(n *gts.Node) {
+			if n.Type(lang) == "storage_class_specifier" && n.ChildCount() == 1 {
+				got = append(got, n.Child(0).Text([]byte(src)))
+			}
+			for i := 0; i < n.ChildCount(); i++ {
+				visit(n.Child(i))
+			}
+		}
+		visit(root)
+		if len(got) != len(want) {
+			t.Errorf("storage_class_specifier texts for %q = %v, want %v: %s", src, got, want, root.SExpr(lang))
+		} else {
+			for i := range want {
+				if got[i] != want[i] {
+					t.Errorf("storage_class_specifier[%d] for %q = %q, want %q: %s", i, src, got[i], want[i], root.SExpr(lang))
+				}
+			}
+		}
+		tree.Release()
 	}
 }
