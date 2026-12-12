@@ -1521,8 +1521,48 @@ func buildLanguageReports(summaries []benchmarkSummary, allSamples []sample, res
 		lr.FullRatio = ratio(lr.FullGoNanos, lr.FullCNanos)
 		lr.EditRatio = ratio(lr.EditGoNanos, lr.EditCNanos)
 		lr.NoEditRatio = ratio(lr.NoEditGoNanos, lr.NoEditCNanos)
+		// Readiness must hold in every qualifying run on its own: pooled
+		// medians across runs can mask a failing run. Keep the pooled
+		// medians for diagnostics, but take each lane from the worst
+		// qualifying run (or the pooled value when it is larger), so
+		// each reported ratio still equals its Go/C ns/op values.
+		if analysis.hasIdentifiedRuns && len(analysis.qualifyingRuns) > 0 {
+			for _, runDir := range analysis.qualifyingRuns {
+				var runSamples []sample
+				for _, s := range samplesForLanguage {
+					if sampleRunDir(s) == runDir {
+						runSamples = append(runSamples, s)
+					}
+				}
+				runByKey := summarizeSamplesByKey(runSamples)
+				fullGo := medianMetric(runByKey, "Full", name, "gotreesitter", "ns/op")
+				fullC := medianMetric(runByKey, "Full", name, "tree-sitter-c", "ns/op")
+				if r := ratio(fullGo, fullC); r > lr.FullRatio {
+					lr.FullRatio = r
+					lr.FullGoNanos = fullGo
+					lr.FullCNanos = fullC
+				}
+				editGo := medianMetric(runByKey, "IncrementalSingleByteEdit", name, "gotreesitter", "ns/op")
+				editC := medianMetric(runByKey, "IncrementalSingleByteEdit", name, "tree-sitter-c", "ns/op")
+				if r := ratio(editGo, editC); r > lr.EditRatio {
+					lr.EditRatio = r
+					lr.EditGoNanos = editGo
+					lr.EditCNanos = editC
+				}
+				noEditGo := medianMetric(runByKey, "IncrementalNoEdit", name, "gotreesitter", "ns/op")
+				noEditC := medianMetric(runByKey, "IncrementalNoEdit", name, "tree-sitter-c", "ns/op")
+				if r := ratio(noEditGo, noEditC); r > lr.NoEditRatio {
+					lr.NoEditRatio = r
+					lr.NoEditGoNanos = noEditGo
+					lr.NoEditCNanos = noEditC
+				}
+			}
+		}
 		lr.WorstRatio = maxFloat(lr.FullRatio, lr.EditRatio, lr.NoEditRatio)
 		lr.MinNSOpSamples, lr.MaxNSOpRelStdDev, lr.MaxNSOpRelMedianAbsDev, lr.QualityNotes = languageQuality(effectiveByKey, name)
+		if analysis.hasIdentifiedRuns && len(analysis.qualifyingRuns) > 1 {
+			lr.QualityNotes = appendUnique(lr.QualityNotes, fmt.Sprintf("%d qualifying runs; verdict uses the worst run", len(analysis.qualifyingRuns)))
+		}
 		for _, resource := range resourcesByLanguage[name] {
 			if resource.MaxRSSKB > lr.MaxRSSKB {
 				lr.MaxRSSKB = resource.MaxRSSKB
@@ -1779,16 +1819,16 @@ func classifyReadiness(lr languageReport) (string, string) {
 	switch {
 	case fullOK && incrementalOK:
 		return readinessMeetsTargets,
-			"Full parse is at or faster than C and both incremental lanes are at or faster than C on this real-corpus run."
+			"Full parse is at or faster than C and both incremental lanes are at or faster than C in the real-corpus measurement(s)."
 	case !fullOK && !incrementalOK:
 		return readinessNeedsFullAndIncrWork,
-			"Full parse is slower than C and at least one incremental lane is slower than C on this real-corpus run."
+			"Full parse is slower than C and at least one incremental lane is slower than C in the real-corpus measurement(s)."
 	case !fullOK:
 		return readinessNeedsFullParseWork,
-			"Incremental lanes meet target, but full parse is slower than C on this real-corpus run."
+			"Incremental lanes meet target, but full parse is slower than C in the real-corpus measurement(s)."
 	default:
 		return readinessNeedsIncrementalWork,
-			"Full parse meets target, but at least one incremental lane is slower than C on this real-corpus run."
+			"Full parse meets target, but at least one incremental lane is slower than C in the real-corpus measurement(s)."
 	}
 }
 

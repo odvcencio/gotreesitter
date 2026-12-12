@@ -1016,6 +1016,22 @@ func completeSamplesForBenchRun(language, runDir string) []sample {
 	return samples
 }
 
+func benchRunSamplesWithGoValues(language, runDir string, fullGo, editGo, noEditGo float64) []sample {
+	goBySuite := map[string]float64{
+		"Full":                      fullGo,
+		"IncrementalSingleByteEdit": editGo,
+		"IncrementalNoEdit":         noEditGo,
+	}
+	var samples []sample
+	for _, suite := range []string{"Full", "IncrementalSingleByteEdit", "IncrementalNoEdit"} {
+		samples = append(samples,
+			sample{Suite: suite, Language: language, Backend: "gotreesitter", Iterations: 1, Metrics: map[string]float64{"ns/op": goBySuite[suite]}, Source: runDir + "/container.log"},
+			sample{Suite: suite, Language: language, Backend: "tree-sitter-c", Iterations: 1, Metrics: map[string]float64{"ns/op": 100}, Source: runDir + "/container.log"},
+		)
+	}
+	return samples
+}
+
 func benchLanguageForRunTest(t *testing.T, r report, language string) languageReport {
 	t.Helper()
 	for _, lr := range r.Languages {
@@ -1249,6 +1265,68 @@ func TestIncompleteRunPairing(t *testing.T) {
 		lang := benchLanguageForRunTest(t, r, "go")
 		if lang.Readiness != readinessIncompleteMeasurement {
 			t.Fatalf("readiness=%q, want %q (lang=%#v runs=%#v)", lang.Readiness, readinessIncompleteMeasurement, lang, r.Runs)
+		}
+	})
+
+	t.Run("two qualifying runs do not pool", func(t *testing.T) {
+		older := "/runs/20260601T000000Z-real-corpus-bench-go"
+		newer := "/runs/20260608T000000Z-real-corpus-bench-go"
+		samples := benchRunSamplesWithGoValues("go", older, 50, 50, 50)
+		samples = append(samples, benchRunSamplesWithGoValues("go", newer, 120, 50, 50)...)
+		resources := []runResource{
+			{SourceDir: older, Language: "go", ExitCode: intPtrForBenchRunTest(0), OOMKilled: boolPtrForBenchRunTest(false)},
+			{SourceDir: newer, Language: "go", ExitCode: intPtrForBenchRunTest(0), OOMKilled: boolPtrForBenchRunTest(false)},
+		}
+		r := buildReport(nil, samples, resources, nil, nil)
+		lang := benchLanguageForRunTest(t, r, "go")
+		if lang.Readiness == readinessMeetsTargets {
+			t.Fatalf("two qualifying runs pooled into a pass: %#v", lang)
+		}
+		if lang.Readiness != readinessNeedsFullParseWork {
+			t.Fatalf("readiness=%q, want %q (lang=%#v)", lang.Readiness, readinessNeedsFullParseWork, lang)
+		}
+		if lang.FullRatio != 1.2 {
+			t.Fatalf("full ratio=%v, want 1.2 from the worst qualifying run", lang.FullRatio)
+		}
+		if lang.FullGoNanos != 120 || lang.FullCNanos != 100 {
+			t.Fatalf("full nanos go=%v c=%v, want 120/100 from the run that set the full ratio", lang.FullGoNanos, lang.FullCNanos)
+		}
+		if lang.EditRatio != 0.5 || lang.NoEditRatio != 0.5 {
+			t.Fatalf("edit=%v noedit=%v, want 0.5/0.5", lang.EditRatio, lang.NoEditRatio)
+		}
+		if got := lang.GoSuiteMetrics["Full"]["ns/op"]; got != 85 {
+			t.Fatalf("pooled diagnostic Full go ns/op=%v, want 85", got)
+		}
+		foundNote := false
+		for _, note := range lang.QualityNotes {
+			if note == "2 qualifying runs; verdict uses the worst run" {
+				foundNote = true
+			}
+		}
+		if !foundNote {
+			t.Fatalf("quality notes=%#v, want worst-run note for 2 qualifying runs", lang.QualityNotes)
+		}
+	})
+
+	t.Run("two qualifying runs worst per lane", func(t *testing.T) {
+		runA := "/runs/20260601T000000Z-real-corpus-bench-go"
+		runB := "/runs/20260608T000000Z-real-corpus-bench-go"
+		samples := benchRunSamplesWithGoValues("go", runA, 90, 105, 50)
+		samples = append(samples, benchRunSamplesWithGoValues("go", runB, 105, 90, 50)...)
+		resources := []runResource{
+			{SourceDir: runA, Language: "go", ExitCode: intPtrForBenchRunTest(0), OOMKilled: boolPtrForBenchRunTest(false)},
+			{SourceDir: runB, Language: "go", ExitCode: intPtrForBenchRunTest(0), OOMKilled: boolPtrForBenchRunTest(false)},
+		}
+		r := buildReport(nil, samples, resources, nil, nil)
+		lang := benchLanguageForRunTest(t, r, "go")
+		if lang.Readiness != readinessNeedsFullAndIncrWork {
+			t.Fatalf("readiness=%q, want %q (lang=%#v)", lang.Readiness, readinessNeedsFullAndIncrWork, lang)
+		}
+		if lang.FullRatio != 1.05 || lang.EditRatio != 1.05 || lang.NoEditRatio != 0.5 {
+			t.Fatalf("ratios full=%v edit=%v noedit=%v, want 1.05/1.05/0.5", lang.FullRatio, lang.EditRatio, lang.NoEditRatio)
+		}
+		if lang.FullGoNanos != 105 || lang.FullCNanos != 100 || lang.EditGoNanos != 105 || lang.EditCNanos != 100 {
+			t.Fatalf("nanos full=%v/%v edit=%v/%v, want 105/100 for both worst lanes", lang.FullGoNanos, lang.FullCNanos, lang.EditGoNanos, lang.EditCNanos)
 		}
 	})
 }
