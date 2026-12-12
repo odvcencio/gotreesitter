@@ -262,6 +262,9 @@ func perfScanReduceScoreboardsForMode(paths []string, lockPath, lockSHA string, 
 		if !shard.Config.HardGate {
 			return nil, fmt.Errorf("shard %s did not run with the hard gate enabled", shardPath)
 		}
+		if shard.Config.ExecutionMode != perfScanExecutionSubprocess {
+			return nil, fmt.Errorf("shard %s execution_mode=%q, authoritative reduction requires %q execution evidence", shardPath, shard.Config.ExecutionMode, perfScanExecutionSubprocess)
+		}
 		if shard.Config.CgoAdmissionRSSMB <= 0 {
 			return nil, fmt.Errorf("shard %s did not bound cgo oracle admission RSS", shardPath)
 		}
@@ -303,6 +306,9 @@ func perfScanReduceScoreboardsForMode(paths []string, lockPath, lockSHA string, 
 			if err := perfScanValidateClassification(file.Classification); err != nil {
 				return nil, fmt.Errorf("shard %s language %q file %q classification: %w", shardPath, lang, file.Path, err)
 			}
+			if err := perfScanValidateFileAxes(lang, file); err != nil {
+				return nil, fmt.Errorf("shard %s %w", shardPath, err)
+			}
 		}
 		if perfScanReportClosureStatus(row.Status) && row.Oracle != nil &&
 			(row.Status == "no_static_c_oracle" || shard.Oracle == nil) {
@@ -328,6 +334,9 @@ func perfScanReduceScoreboardsForMode(paths []string, lockPath, lockSHA string, 
 			}
 		}
 
+		if err := perfScanValidateSubprocessRowIdentity(shardPath, shard, row); err != nil {
+			return nil, err
+		}
 		comparable := perfScanComparableShardConfig(shard.Config)
 		if baseConfig == nil {
 			copyConfig := comparable
@@ -477,6 +486,28 @@ func perfScanValidateReportClosureRow(row *perfScanLanguage) error {
 	return nil
 }
 
+// perfScanValidateSubprocessRowIdentity authenticates one subprocess shard
+// row against its own shard config before configs are normalized or merged
+// across shards. Cross-shard equality alone cannot bind a row to the config
+// it measured under: a lone shard with altered repetitions and the original
+// digest would otherwise agree with itself.
+func perfScanValidateSubprocessRowIdentity(shardPath string, shard *perfScanScoreboard, row *perfScanLanguage) error {
+	if shard == nil || row == nil {
+		return fmt.Errorf("shard %s has no subprocess language row to authenticate", shardPath)
+	}
+	if shard.Config.ExecutionMode != perfScanExecutionSubprocess {
+		return nil // the reducer's execution_mode gate above rejects such shards
+	}
+	if strings.TrimSpace(row.ChildRunID) == "" {
+		return fmt.Errorf("shard %s language %q is missing child_run_id; authoritative subprocess reduction requires child invocation identity", shardPath, row.Language)
+	}
+	want := perfScanConfigDigest(shard.Config)
+	if got := strings.TrimSpace(row.ConfigDigest); got != want {
+		return fmt.Errorf("shard %s language %q config_digest %q does not match shard config digest %q", shardPath, row.Language, got, want)
+	}
+	return nil
+}
+
 func perfScanComparableShardConfig(cfg perfScanConfig) perfScanConfig {
 	cfg.Languages = nil
 	cfg.RequireFleet = false
@@ -550,6 +581,26 @@ func perfScanValidateClassification(classification *perfScanFileClassification) 
 
 func perfScanClassificationStatusIsStopped(status string) bool {
 	return status == "go_timeout" || status == "go_budget_stop" || status == "go_stopped"
+}
+
+// perfScanValidateFileAxes rejects null per-file axis values before any
+// aggregate refresh. A present-but-null axis is malformed evidence, unlike a
+// structured optional-axis failure, which is preserved for the hard gate.
+func perfScanValidateFileAxes(lang string, file *perfScanFile) error {
+	if file == nil {
+		return fmt.Errorf("language %q has a nil file row", lang)
+	}
+	axes := make([]string, 0, len(file.Axes))
+	for axis := range file.Axes {
+		axes = append(axes, axis)
+	}
+	sort.Strings(axes)
+	for _, axis := range axes {
+		if file.Axes[axis] == nil {
+			return fmt.Errorf("language %q file %q axis %q is null", lang, file.Path, axis)
+		}
+	}
+	return nil
 }
 
 func perfScanRefreshLanguageAggregates(row *perfScanLanguage, cfg perfScanConfig) {
@@ -753,7 +804,10 @@ func TestPerfScanReduceScoreboards(t *testing.T) {
 		{
 			name: "ratio cliff remains authenticated evidence",
 			mutate: func(shard *perfScanScoreboard) {
-				shard.Languages[0].Files[0].Axes[perfScanAxisFull].GoMedianNs = 11_001
+				full := shard.Languages[0].Files[0].Axes[perfScanAxisFull]
+				full.GoMedianNs = 11_001
+				full.GoMinNs = 10_001
+				full.GoMaxNs = 12_001
 			},
 			wantKind: "ratio",
 		},
@@ -784,7 +838,12 @@ func TestPerfScanReduceScoreboards(t *testing.T) {
 		{
 			name: "missing ratio remains authenticated evidence",
 			mutate: func(shard *perfScanScoreboard) {
-				shard.Languages[0].Files[0].Axes[perfScanAxisFull].GoMedianNs = 0
+				full := shard.Languages[0].Files[0].Axes[perfScanAxisFull]
+				full.Status = "go_error"
+				full.Detail = "missing Go ratio samples"
+				full.GoMedianNs = 0
+				full.GoMinNs = 0
+				full.GoMaxNs = 0
 			},
 			wantKind: "coverage",
 		},
@@ -1076,7 +1135,11 @@ func TestPerfScanReduceScoreboards(t *testing.T) {
 				full.Status = staticCStatusParserTimeout
 				full.Detail = admission.Detail
 				full.GoMedianNs = 0
+				full.GoMinNs = 0
+				full.GoMaxNs = 0
 				full.CMedianNs = 0
+				full.CMinNs = 0
+				full.CMaxNs = 0
 				full.Ratio = 0
 				full.Verdict = perfScanBucketNoData
 			},
@@ -1189,6 +1252,7 @@ func TestPerfScanReduceScoreboards(t *testing.T) {
 			name: "config mismatch",
 			mutate: func(_, pythonShard *perfScanScoreboard) {
 				pythonShard.Config.Reps++
+				pythonShard.Languages[0].ConfigDigest = perfScanConfigDigest(pythonShard.Config)
 			},
 			want: "measurement config differs",
 		},
@@ -1320,7 +1384,10 @@ func TestPerfScanReduceScoreboards(t *testing.T) {
 		{
 			name: "stale stored pass for failing evidence",
 			mutate: func(_, pythonShard *perfScanScoreboard) {
-				pythonShard.Languages[0].Files[0].Axes[perfScanAxisFull].GoMedianNs = 11_001
+				full := pythonShard.Languages[0].Files[0].Axes[perfScanAxisFull]
+				full.GoMedianNs = 11_001
+				full.GoMinNs = 10_001
+				full.GoMaxNs = 12_001
 			},
 			want: "stale or contradicts",
 		},
@@ -1329,9 +1396,13 @@ func TestPerfScanReduceScoreboards(t *testing.T) {
 			mutate: func(_, pythonShard *perfScanScoreboard) {
 				full := pythonShard.Languages[0].Files[0].Axes[perfScanAxisFull]
 				full.GoMedianNs = 11_001
+				full.GoMinNs = 10_001
+				full.GoMaxNs = 12_001
 				gate := perfScanEvaluateHardGate(pythonShard)
 				pythonShard.Gate = &gate
 				full.GoMedianNs = 1_000
+				full.GoMinNs = 900
+				full.GoMaxNs = 1_100
 			},
 			want: "stale or contradicts",
 		},
@@ -1672,7 +1743,10 @@ func TestPerfScanReduceModes(t *testing.T) {
 	revision := strings.Repeat("a", 40)
 	passBoard := perfScanTestShard("go", "/corpus.lock", strings.Repeat("b", 64), 1, revision)
 	failBoard := perfScanTestShard("go", "/corpus.lock", strings.Repeat("b", 64), 1, revision)
-	failBoard.Languages[0].Files[0].Axes[perfScanAxisFull].GoMedianNs = 11_001
+	failFull := failBoard.Languages[0].Files[0].Axes[perfScanAxisFull]
+	failFull.GoMedianNs = 11_001
+	failFull.GoMinNs = 10_001
+	failFull.GoMaxNs = 12_001
 	perfScanRefreshLanguageAggregates(failBoard.Languages[0], failBoard.Config)
 	failBoard.Summary = map[string]int{failBoard.Languages[0].Verdict: 1}
 	failBoard.FullParseSplit = perfScanAggregateFleetCleanErrorSplit(failBoard.Languages)
@@ -1867,6 +1941,83 @@ func TestPerfScanScoreboardAtomicWrite(t *testing.T) {
 	assertNoTemps(rollbackDir)
 }
 
+func TestPerfScanReducerRejectsNullAxis(t *testing.T) {
+	const (
+		lockPath = "/corpus/corpus_sources.lock"
+		lockSHA  = "cf108b005fe41c4513bae14eafd4f4ec72e64454ca2eb6bbf4d18d25caab24f2"
+		revision = "7b797554397b814f981e9a3fb462b84a3d0f1837"
+	)
+	reduceOne := func(t *testing.T, shard *perfScanScoreboard) (*perfScanScoreboard, error) {
+		t.Helper()
+		dir := t.TempDir()
+		path := perfScanWriteTestScoreboard(t, dir, "go.json", shard)
+		return perfScanReduceScoreboards([]string{path}, lockPath, lockSHA, []string{"go"}, time.Unix(1_752_400_000, 0))
+	}
+
+	for _, axis := range []string{perfScanAxisNoEdit, perfScanAxisEdit} {
+		t.Run("null_"+axis, func(t *testing.T) {
+			shard := perfScanTestShard("go", lockPath, lockSHA, 1, revision)
+			shard.Languages[0].Files[0].Axes[axis] = nil
+			_, err := reduceOne(t, shard)
+			if err == nil {
+				t.Fatalf("reducer accepted null %s axis", axis)
+			}
+			for _, want := range []string{"null", axis, "fixture.go", "go"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("null-axis error %q does not mention %q", err, want)
+				}
+			}
+		})
+	}
+
+	t.Run("renderer_tolerates_null_axis", func(t *testing.T) {
+		shard := perfScanTestShard("go", lockPath, lockSHA, 1, revision)
+		shard.Languages[0].Files[0].Axes[perfScanAxisNoEdit] = nil
+		shard.Languages[0].Files[0].Axes[perfScanAxisEdit] = nil
+		rendered := perfScanRenderMarkdown(shard)
+		if !strings.Contains(rendered, "Per-language scoreboard") {
+			t.Fatalf("renderer output missing scoreboard section:\n%s", rendered)
+		}
+	})
+
+	t.Run("structured_stopped_optional_axis_retained", func(t *testing.T) {
+		shard := perfScanTestShard("go", lockPath, lockSHA, 1, revision)
+		file := shard.Languages[0].Files[0]
+		file.Axes[perfScanAxisNoEdit] = &perfScanFileAxis{
+			Status: "go_timeout",
+			Detail: "structured optional-axis Go stop",
+			Stop: &perfScanStop{
+				Class:          perfScanStopParserTimeout,
+				Reason:         perfScanStopParserTimeout,
+				Implementation: "go",
+				Phase:          "rep",
+				Attempt:        1,
+				Detail:         "structured optional-axis Go stop",
+			},
+		}
+		shard.Gate = func() *perfScanGateReport {
+			gate := perfScanEvaluateHardGate(shard)
+			return &gate
+		}()
+		board, err := reduceOne(t, shard)
+		if err != nil {
+			t.Fatalf("reducer rejected structured optional-axis stop evidence: %v", err)
+		}
+		if board.Gate == nil {
+			t.Fatal("reduced board has no gate")
+		}
+		found := false
+		for _, finding := range board.Gate.Failures {
+			if finding.Kind == "go_stop" && finding.Axis == perfScanAxisNoEdit {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("optional-axis Go stop was discarded before the gate: %+v", board.Gate.Failures)
+		}
+	})
+}
+
 func TestPerfScanHardGateRequiresEvidence(t *testing.T) {
 	if report := perfScanEvaluateHardGate(&perfScanScoreboard{}); report.Status != perfScanGateFail || len(report.Failures) == 0 {
 		t.Fatalf("empty scoreboard passed hard gate: %+v", report)
@@ -1886,7 +2037,11 @@ func perfScanTestShard(lang, lockPath, lockSHA string, lockLanguages int, revisi
 	full := &perfScanFileAxis{
 		Status:     perfScanStatusOK,
 		GoMedianNs: 1_000,
+		GoMinNs:    900,
+		GoMaxNs:    1_100,
 		CMedianNs:  1_000,
+		CMinNs:     900,
+		CMaxNs:     1_100,
 		Ratio:      1,
 		Verdict:    perfScanBucketLe12,
 	}
@@ -1907,6 +2062,7 @@ func perfScanTestShard(lang, lockPath, lockSHA string, lockLanguages int, revisi
 				SourceSHA256:     strings.Repeat("1", 64),
 				StaticDeepSHA256: strings.Repeat("2", 64),
 				ParityDeepSHA256: strings.Repeat("2", 64),
+				CgoGrammarSHA256: strings.Repeat("c", 64),
 				Admitted:         true,
 			},
 			Classification: &perfScanFileClassification{
@@ -1929,6 +2085,8 @@ func perfScanTestShard(lang, lockPath, lockSHA string, lockLanguages int, revisi
 		Order:               "largest",
 		Axes:                []string{perfScanAxisFull},
 		CgoAdmissionRSSMB:   perfScanDefaultCgoAdmissionRSSMB,
+		StaticCTimingMode:   staticCTimingModeParseWithOptions,
+		ExecutionMode:       perfScanExecutionSubprocess,
 		HardGate:            true,
 		RequireFleet:        false,
 		CorpusLock:          lockPath,
@@ -1936,6 +2094,8 @@ func perfScanTestShard(lang, lockPath, lockSHA string, lockLanguages int, revisi
 		CorpusLockLanguages: lockLanguages,
 		Languages:           []string{lang},
 	}
+	row.ChildRunID = "test-child-" + lang
+	row.ConfigDigest = perfScanConfigDigest(cfg)
 	perfScanAggregateLanguage(row, cfg)
 	board := &perfScanScoreboard{
 		Schema:      perfScanSchema,

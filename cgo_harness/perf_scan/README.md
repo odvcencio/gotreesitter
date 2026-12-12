@@ -14,13 +14,26 @@ builds or the parity suites. Outputs land under `cgo_harness/perf_scan/out/`
 
 | axis | Go side | C side | authoritative |
 |---|---|---|---|
-| `full` | `Parser.Parse` / `ParseWithTokenSource` (fresh) | locked upstream `ts_parser_parse_string(NULL, src)` in a fully static sidecar | yes |
+| `full` | `Parser.Parse` / `ParseWithTokenSource` (fresh) | locked upstream parse wrapper in a fully static sidecar (`ts_parser_parse_with_options` for a positive budget, `ts_parser_parse_string` for a zero budget) | yes |
 
 Protocol per file: `warmup` untimed attempts, then `reps` timed attempts on
 each implementation; the reported number is the median, with min/max recorded.
 The C timing process loads the immutable source snapshot and constructs its
-parser before sampling. Its timer covers only `ts_parser_parse_string`; process
-startup, source loading, parser setup, and tree deletion are excluded. Go
+parser before sampling. Its timer surrounds the driver's `parse_with_timeout`
+wrapper: for a positive per-file budget the wrapper constructs the `TSInput`,
+timeout payload, and progress callback and calls
+`ts_parser_parse_with_options` (all inside the timer, upstream
+`ts_parser_parse_with_options` at `C/parser.c:2258` installs those options,
+parses, and resets them); for a zero budget it calls
+`ts_parser_parse_string`. The selected mode is derived from the actual
+microsecond timeout passed to the driver and recorded as
+`static_c_timing_mode` in the measurement config, alongside the versioned
+wrapper protocol in the oracle timing region. Process startup, source
+loading, parser setup, and tree deletion are excluded. The corrected timing
+identity is a new protocol version: older shards carrying the legacy
+`ts_parser_parse_string_only` region (or no recorded timing mode) are not
+reducer-compatible, and content-keyed artifacts rebuild under the new build
+key. Go
 sampling retains the existing parser and parse-call timing path. To avoid a
 systematic implementation-order bias while keeping C process setup outside the
 timer, each selected file contains one whole Go measurement block and one whole
@@ -143,6 +156,16 @@ binding uses the existing parity machinery (`ParityCLanguage`). The timing
 sidecar independently builds the same locked runtime and grammar from
 `grammars/languages.lock`, cached under `harness_out/c_oracle/fleet_static/` by
 default.
+
+The unit tests in the same tagged file (for example
+`TestPerfScanIncrementalHandleReplacement` and
+`TestPerfScanMeasureNoEditReleasesRetainedTree`) also build only under
+`treesitter_c_parity treesitter_c_perfscan`. No CI lane runs them: the only
+workflow that sets the perfscan tag is manual (`workflow_dispatch`) and runs
+only `^TestPerfScanSweep$`. Run the unit tests explicitly, for example with
+`go test -tags "treesitter_c_parity treesitter_c_perfscan" -run '^TestPerfScanMeasureNoEditReleasesRetainedTree$' -count=1 -v .`
+from `cgo_harness/` in the parity container (or with
+`GTS_PARITY_ALLOW_HOST=1` on the host).
 
 Exploratory smoke (explicit languages, default corpus `corpus_real/`). This
 opts out of the hard gate because it does not use the authenticated fleet lock:
@@ -316,7 +339,7 @@ the corpus builder deliberately supplies nested dependency checkouts and
 | `GTS_PERF_SCAN_ORDER` | `largest` | `largest` / `smallest` / `path` selection order |
 | `GTS_PERF_SCAN_AXES` | `full` | publication accepts only `full`; legacy `noedit`/`edit` requests are diagnostic and reducer-inadmissible |
 | `GTS_PERF_SCAN_CONTENDED` | auto (loadavg) | mark run as contended (smoke-only numbers) |
-| `GTS_PERF_SCAN_INPROCESS` | 0 | debug: run languages in-process (no crash isolation) |
+| `GTS_PERF_SCAN_INPROCESS` | 0 | diagnostic only: run languages in-process (no crash isolation); recorded as `execution_mode=in_process`, rejected before corpus preparation when the hard gate is on, and never reducer-certifiable |
 | `GTS_PERF_SCAN_EDIT_CANDIDATES` | 16 | edit-site candidates tried per file |
 | `GTS_PERF_SCAN_CHILD_RSS_LIMIT_MB` | 0 | optional parent-side RSS watchdog for the per-language child process group; when set, kills and reaps the child and its descendants before a container cgroup OOM can kill the sweep parent |
 | `GTS_PERF_SCAN_CGO_ADMISSION_RSS_LIMIT_MB` | 4096 | RSS watchdog for each exact-source cgo admission child; hard-gate scans require a positive value |
@@ -332,9 +355,18 @@ Also honored: `GTS_PARITY_ALLOW_HOST`, `GTS_PARITY_SKIP_LANGS`,
 ```
 <out>/scoreboard.json   machine-readable (schema gts-perf-scan/v2)
 <out>/scoreboard.md     human scoreboard + cliff appendix
-<out>/langs/<lang>.json per-language fragments (partial results survive kills)
+<out>/langs/<lang>[.<child-run-id>].json per-language fragments bound to the child invocation that produced them (partial results survive kills)
 <out>/logs/<lang>.log   child stdout/stderr per language
 ```
+
+The serialized config records `execution_mode` (`subprocess` for isolated
+per-language children, `in_process` for diagnostic runs) and
+`static_c_timing_mode`. Authoritative reduction requires
+`execution_mode=subprocess`; shards without that evidence — including shards
+produced before the field existed — are rejected rather than assumed isolated.
+Authoritative reduction also requires each subprocess row to carry a
+nonempty `child_run_id` and a `config_digest` matching that shard's own
+serialized config, checked before shard configs are normalized or merged.
 
 `scoreboard.json` carries the repository revision, host metadata (loadavg at
 start/end), the full config, authenticated corpus coverage, a `contended` flag,
@@ -347,6 +379,8 @@ The report lists failures and separately lists full-parse files at `<=0.10x`.
 Both files are staged and synced before publication; Markdown is published
 first and `scoreboard.json` is the final commit marker. A failed JSON publish
 rolls Markdown back, and temporary checkpoint files are removed on failure.
+If restoration also fails, the previous Markdown is retained at a reported
+`.scoreboard.md.backup-*` path instead of being deleted.
 
 If a language child process is killed while measuring a file, the latest
 partial fragment includes `active_file`, 1-based `active_file_index`, and
