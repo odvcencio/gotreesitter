@@ -58,4 +58,29 @@ func TestTreeUnsignedBounds(t *testing.T) {
 	if got := plainCursor.CurrentNodeText(); got != "1" {
 		t.Fatalf("unshifted cursor CurrentNodeText = %q, want %q", got, "1")
 	}
+
+	// UTF16SourceForNode with an inconsistent map whose byte offsets map
+	// past the end of its one-unit source: the range lookup must decline
+	// (nil, false) instead of slicing beyond the source. A consistent
+	// map over the same leaf still returns its unit.
+	utf16Tree := &Tree{
+		sourceEncoding: InputEncodingUTF16,
+		utf16Map: &utf16SourceMap{
+			source:         []uint16{'1'},
+			utf8:           []byte("1"),
+			byteToUnit:     []uint32{0, 2},
+			byteBoundary:   []bool{true, true},
+			unitToByte:     []uint32{0, 1},
+			unitBoundary:   []bool{true, true},
+			lineStartUnits: []uint32{0},
+			lineStartBytes: []uint32{0},
+		},
+	}
+	if got, ok := utf16Tree.UTF16SourceForNode(small); ok || got != nil {
+		t.Fatalf("inconsistent UTF16SourceForNode = %v, %t; want nil, false", got, ok)
+	}
+	utf16Tree.utf16Map.byteToUnit = []uint32{0, 1}
+	if got, ok := utf16Tree.UTF16SourceForNode(small); !ok || len(got) != 1 || got[0] != '1' {
+		t.Fatalf("consistent UTF16SourceForNode = %v, %t; want ['1'], true", got, ok)
+	}
 }

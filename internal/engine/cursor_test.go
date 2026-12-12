@@ -1369,6 +1369,12 @@ func TestOverlayEditAtChildBoundary(t *testing.T) {
 			wantFirstEnd: 1, wantFirstEndCol: 1, wantRootEnd: 2, wantRootEndCol: 2,
 		},
 		{
+			name: "single-byte replacement",
+			edit: InputEdit{StartByte: 1, OldEndByte: 2, NewEndByte: 2,
+				StartPoint: Point{Column: 1}, OldEndPoint: Point{Column: 2}, NewEndPoint: Point{Column: 2}},
+			wantFirstEnd: 1, wantFirstEndCol: 1, wantRootEnd: 3, wantRootEndCol: 3,
+		},
+		{
 			name:             "insertion",
 			edit:             InputEdit{StartByte: 1, OldEndByte: 1, NewEndByte: 2, StartPoint: Point{Column: 1}, OldEndPoint: Point{Column: 1}, NewEndPoint: Point{Column: 2}},
 			wantFirstEnd:     2,
@@ -1380,6 +1386,36 @@ func TestOverlayEditAtChildBoundary(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			// Capture HasChanges from the ordinary (sparse core) route,
+			// which runs the C subtree-edit port (C/subtree.c:716,788,
+			// 826-827), and require every route to agree with it.
+			ordinaryChanged := make(map[string]bool, 4)
+			{
+				tree := arithmeticCoreView(t, "1+2")
+				root := tree.RootNode()
+				heldFirst := root.Child(0)
+				if heldFirst == nil {
+					t.Fatal("setup: missing first child")
+				}
+				heldLeaf := heldFirst.Child(0)
+				if heldLeaf == nil {
+					t.Fatal("setup: missing leaf under first child")
+				}
+				tree.Edit(tc.edit)
+				fetchedFirst := root.Child(0)
+				if fetchedFirst == nil {
+					t.Fatal("setup: missing first child after ordinary edit")
+				}
+				fetchedLeaf := fetchedFirst.Child(0)
+				if fetchedLeaf == nil {
+					t.Fatal("setup: missing leaf after ordinary edit")
+				}
+				ordinaryChanged["heldFirst"] = heldFirst.HasChanges()
+				ordinaryChanged["fetchedFirst"] = fetchedFirst.HasChanges()
+				ordinaryChanged["heldLeaf"] = heldLeaf.HasChanges()
+				ordinaryChanged["fetchedLeaf"] = fetchedLeaf.HasChanges()
+				tree.Release()
+			}
 			routes := []struct {
 				name string
 				edit func(tree *Tree, edit InputEdit)
@@ -1424,11 +1460,8 @@ func TestOverlayEditAtChildBoundary(t *testing.T) {
 								label, n.StartByte(), n.EndByte(), n.StartPoint().Row, n.StartPoint().Column,
 								n.EndPoint().Row, n.EndPoint().Column, tc.wantFirstEnd, tc.wantFirstEndCol)
 						}
-						// Span expansion is the defect under test; only the
-						// pure-insertion case also requires the touched child
-						// to be marked changed on every route.
-						if tc.wantFirstChanged && !n.HasChanges() {
-							t.Errorf("%s HasChanges = %t, want %t", label, n.HasChanges(), tc.wantFirstChanged)
+						if got, want := n.HasChanges(), ordinaryChanged[label]; got != want {
+							t.Errorf("%s HasChanges = %t, want %t (ordinary route)", label, got, want)
 						}
 					}
 					check("heldFirst", heldFirst)
