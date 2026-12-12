@@ -23,7 +23,9 @@ import (
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	cgoharness "github.com/odvcencio/gotreesitter/cgo_harness"
+	"github.com/odvcencio/gotreesitter/cgo_harness/internal/parsegap"
 	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/odvcencio/gotreesitter/internal/ccore/certified"
 	"github.com/odvcencio/gotreesitter/internal/diag"
 	"github.com/odvcencio/gotreesitter/internal/luapattern"
 	sitter "github.com/tree-sitter/go-tree-sitter"
@@ -91,33 +93,37 @@ type runner struct {
 	c             *sitter.Parser
 	profile       *diag.AmbiguityProfile
 	hotShapeLimit int
+	phaseTiming   bool
 }
 
 type reportRow struct {
-	Schema      string        `json:"schema"`
-	Repo        string        `json:"repo,omitempty"`
-	Commit      string        `json:"commit,omitempty"`
-	Branch      string        `json:"branch,omitempty"`
-	GoVersion   string        `json:"go_version,omitempty"`
-	DockerImage string        `json:"docker_image,omitempty"`
-	CPULimit    string        `json:"cpu_limit,omitempty"`
-	MemoryLimit string        `json:"memory_limit,omitempty"`
-	Language    string        `json:"language"`
-	Corpus      string        `json:"corpus"`
-	Sample      string        `json:"sample"`
-	Mode        string        `json:"mode"`
-	Bytes       int           `json:"bytes"`
-	Iterations  int           `json:"iterations"`
-	MedianNS    int64         `json:"median_ns"`
-	MeanNS      int64         `json:"mean_ns"`
-	P95NS       int64         `json:"p95_ns"`
-	BOp         int64         `json:"b_op"`
-	AllocsOp    float64       `json:"allocs_op"`
-	RSSKB       int64         `json:"rss_kb"`
-	Parity      paritySummary `json:"parity"`
-	Runtime     runtimeStats  `json:"runtime,omitempty"`
-	Error       string        `json:"error,omitempty"`
-	Blocker     string        `json:"blocker,omitempty"`
+	Schema              string        `json:"schema"`
+	Repo                string        `json:"repo,omitempty"`
+	Commit              string        `json:"commit,omitempty"`
+	Branch              string        `json:"branch,omitempty"`
+	GoVersion           string        `json:"go_version,omitempty"`
+	DockerImage         string        `json:"docker_image,omitempty"`
+	CPULimit            string        `json:"cpu_limit,omitempty"`
+	MemoryLimit         string        `json:"memory_limit,omitempty"`
+	Language            string        `json:"language"`
+	Corpus              string        `json:"corpus"`
+	Sample              string        `json:"sample"`
+	Mode                string        `json:"mode"`
+	RunID               string        `json:"run_id,omitempty"`
+	SourceSHA256        string        `json:"source_sha256,omitempty"`
+	Bytes               int           `json:"bytes"`
+	Iterations          int           `json:"iterations"`
+	RequestedIterations int           `json:"requested_iterations,omitempty"`
+	MedianNS            int64         `json:"median_ns"`
+	MeanNS              int64         `json:"mean_ns"`
+	P95NS               int64         `json:"p95_ns"`
+	BOp                 int64         `json:"b_op"`
+	AllocsOp            float64       `json:"allocs_op"`
+	RSSKB               int64         `json:"rss_kb"`
+	Parity              paritySummary `json:"parity"`
+	Runtime             runtimeStats  `json:"runtime,omitempty"`
+	Error               string        `json:"error,omitempty"`
+	Blocker             string        `json:"blocker,omitempty"`
 }
 
 type paritySummary struct {
@@ -225,6 +231,15 @@ type runtimeStats struct {
 	TreeEditNS                            int64         `json:"tree_edit_ns,omitempty"`
 	IncrementalReuseNS                    int64         `json:"incremental_reuse_ns,omitempty"`
 	IncrementalReparseNS                  int64         `json:"incremental_reparse_ns,omitempty"`
+	EditFixture                           string        `json:"edit_fixture,omitempty"`
+	EditSelector                          string        `json:"edit_selector,omitempty"`
+	EditKind                              string        `json:"edit_kind,omitempty"`
+	EditReplacement                       string        `json:"edit_replacement,omitempty"`
+	EditStartByte                         int           `json:"edit_start_byte,omitempty"`
+	EditOldEndByte                        int           `json:"edit_old_end_byte,omitempty"`
+	EditNewEndByte                        int           `json:"edit_new_end_byte,omitempty"`
+	EditOriginalSHA256                    string        `json:"edit_original_sha256,omitempty"`
+	EditedSHA256                          string        `json:"edited_sha256,omitempty"`
 	ParserLoopNS                          int64         `json:"parser_loop_ns,omitempty"`
 	TokenNextNS                           int64         `json:"token_next_ns,omitempty"`
 	ActionDispatchNS                      int64         `json:"action_dispatch_ns,omitempty"`
@@ -252,6 +267,8 @@ type runtimeStats struct {
 	ActionSingleRecoverNS                 int64         `json:"action_single_recover_ns,omitempty"`
 	ActionSingleOtherNS                   int64         `json:"action_single_other_ns,omitempty"`
 	QueryCaptures                         uint64        `json:"query_captures,omitempty"`
+	QueryCount                            int           `json:"query_count,omitempty"`
+	QueryNames                            []string      `json:"query_names,omitempty"`
 	QueryCompileNS                        int64         `json:"query_compile_ns,omitempty"`
 	QueryExecNS                           int64         `json:"query_exec_ns,omitempty"`
 	QueryRootNS                           int64         `json:"query_root_ns,omitempty"`
@@ -552,41 +569,318 @@ type queryMatch struct {
 }
 
 type metadata struct {
-	Schema              string            `json:"schema"`
-	Repo                string            `json:"repo,omitempty"`
-	Commit              string            `json:"commit,omitempty"`
-	Branch              string            `json:"branch,omitempty"`
-	Dirty               string            `json:"dirty,omitempty"`
-	GoVersion           string            `json:"go_version"`
-	DockerImage         string            `json:"docker_image,omitempty"`
-	CPULimit            string            `json:"cpu_limit,omitempty"`
-	MemoryLimit         string            `json:"memory_limit,omitempty"`
-	Modes               []string          `json:"modes"`
-	Languages           []string          `json:"languages"`
-	Count               int               `json:"count"`
-	GateOnly            bool              `json:"gate_only"`
-	ArenaBreakdown      bool              `json:"arena_breakdown,omitempty"`
-	HotShapeLimit       int               `json:"hot_shape_limit,omitempty"`
-	EquivCounters       bool              `json:"equiv_counters,omitempty"`
-	RuntimeAudit        bool              `json:"runtime_audit,omitempty"`
-	ReduceTiming        bool              `json:"reduce_timing,omitempty"`
-	ActionTiming        bool              `json:"action_timing,omitempty"`
-	CorpusManifest      string            `json:"corpus_manifest,omitempty"`
-	CorpusManifestSHA   string            `json:"corpus_manifest_sha256,omitempty"`
-	QueryManifest       string            `json:"query_manifest,omitempty"`
-	QueryManifestSHA    string            `json:"query_manifest_sha256,omitempty"`
-	EditManifest        string            `json:"edit_manifest,omitempty"`
-	EditManifestSHA     string            `json:"edit_manifest_sha256,omitempty"`
-	Environment         map[string]string `json:"environment,omitempty"`
-	GeneratedAtUTC      string            `json:"generated_at_utc"`
-	TotalSamples        int               `json:"total_samples"`
-	TotalRows           int               `json:"total_rows"`
-	ParityFailures      int               `json:"parity_failures"`
-	RequiredParityLangs []string          `json:"required_parity_languages,omitempty"`
-	RequiredParityFails int               `json:"required_parity_failures,omitempty"`
-	ModeFailures        int               `json:"mode_failures"`
-	UnsupportedSamples  int               `json:"unsupported_samples"`
-	ParseOnlyGate       bool              `json:"parse_only_gate,omitempty"`
+	Schema              string                          `json:"schema"`
+	Repo                string                          `json:"repo,omitempty"`
+	Commit              string                          `json:"commit,omitempty"`
+	Branch              string                          `json:"branch,omitempty"`
+	Dirty               string                          `json:"dirty,omitempty"`
+	GoVersion           string                          `json:"go_version"`
+	DockerImage         string                          `json:"docker_image,omitempty"`
+	CPULimit            string                          `json:"cpu_limit,omitempty"`
+	MemoryLimit         string                          `json:"memory_limit,omitempty"`
+	Modes               []string                        `json:"modes"`
+	Languages           []string                        `json:"languages"`
+	Count               int                             `json:"count"`
+	GateOnly            bool                            `json:"gate_only"`
+	ArenaBreakdown      bool                            `json:"arena_breakdown,omitempty"`
+	HotShapeLimit       int                             `json:"hot_shape_limit,omitempty"`
+	EquivCounters       bool                            `json:"equiv_counters,omitempty"`
+	RuntimeAudit        bool                            `json:"runtime_audit,omitempty"`
+	ReduceTiming        bool                            `json:"reduce_timing,omitempty"`
+	ActionTiming        bool                            `json:"action_timing,omitempty"`
+	CorpusManifest      string                          `json:"corpus_manifest,omitempty"`
+	CorpusManifestSHA   string                          `json:"corpus_manifest_sha256,omitempty"`
+	QueryManifest       string                          `json:"query_manifest,omitempty"`
+	QueryManifestSHA    string                          `json:"query_manifest_sha256,omitempty"`
+	EditManifest        string                          `json:"edit_manifest,omitempty"`
+	EditManifestSHA     string                          `json:"edit_manifest_sha256,omitempty"`
+	Environment         map[string]string               `json:"environment,omitempty"`
+	GeneratedAtUTC      string                          `json:"generated_at_utc"`
+	TotalSamples        int                             `json:"total_samples"`
+	TotalRows           int                             `json:"total_rows"`
+	ParityFailures      int                             `json:"parity_failures"`
+	RequiredParityLangs []string                        `json:"required_parity_languages,omitempty"`
+	RequiredParityFails int                             `json:"required_parity_failures,omitempty"`
+	ModeFailures        int                             `json:"mode_failures"`
+	UnsupportedSamples  int                             `json:"unsupported_samples"`
+	ParseOnlyGate       bool                            `json:"parse_only_gate,omitempty"`
+	PhaseTiming         bool                            `json:"phase_timing,omitempty"`
+	ParityCoverage      map[string]parityCoverageCounts `json:"parity_coverage,omitempty"`
+}
+
+type parityCoverageCounts struct {
+	Expected    int `json:"expected"`
+	Available   int `json:"available"`
+	Attempted   int `json:"attempted"`
+	Compared    int `json:"compared"`
+	Failed      int `json:"failed"`
+	SetupFailed int `json:"setup_failed"`
+}
+
+const defaultModesFlag = "cgo_full,go_full"
+
+var supportedModes = []string{"cgo_full", "go_full", "go_parse_query", "go_cursor_walk", "go_sexpr", "go_parent_sibling", "go_edit", "go_noop_incremental"}
+
+var retiredModes = map[string]bool{"go_no_tree": true, "go_no_compat": true}
+
+var resolvedPhaseTiming bool
+
+var queryPhaseNow = time.Now
+
+var editMeasureStageHook func(stage string)
+
+func notifyEditStage(stage string) {
+	if editMeasureStageHook != nil {
+		editMeasureStageHook(stage)
+	}
+}
+
+func validateModes(modes []string) error {
+	supported := make(map[string]bool, len(supportedModes))
+	for _, m := range supportedModes {
+		supported[m] = true
+	}
+	for _, mode := range modes {
+		if retiredModes[mode] {
+			return fmt.Errorf("mode %q is unavailable: it has no distinct implementation; supported modes: %s", mode, strings.Join(supportedModes, ","))
+		}
+		if !supported[mode] {
+			return fmt.Errorf("unsupported mode %q; supported modes: %s", mode, strings.Join(supportedModes, ","))
+		}
+	}
+	return nil
+}
+
+func validateInstrumentationAdmission(arenaBreakdown, equivCounters, runtimeAudit, reduceTiming, actionTiming bool) error {
+	var unsupported []string
+	if arenaBreakdown {
+		unsupported = append(unsupported, "--arena-breakdown")
+	}
+	if equivCounters {
+		unsupported = append(unsupported, "--equiv-counters")
+	}
+	if runtimeAudit {
+		unsupported = append(unsupported, "--runtime-audit")
+	}
+	if reduceTiming {
+		unsupported = append(unsupported, "--reduce-timing")
+	}
+	if actionTiming {
+		unsupported = append(unsupported, "--action-timing")
+	}
+	if len(unsupported) > 0 {
+		return fmt.Errorf("unsupported instrumentation %s: these flags have no effect in this harness; supported instrumentation: --hot-shapes, --phase-timing", strings.Join(unsupported, ","))
+	}
+	return nil
+}
+
+// validateTimingEnvAdmission rejects --reduce-timing/--action-timing when
+// they are enabled through GOT_PARSE_REDUCE_TIMING/GOT_PARSE_ACTION_TIMING,
+// which resolveTimingBool would otherwise OR into the flag values after the
+// early flag admission check.
+func validateTimingEnvAdmission(reduceTiming, actionTiming bool) error {
+	resolvedReduce, err := resolveTimingBool(reduceTiming, "GOT_PARSE_REDUCE_TIMING")
+	if err != nil {
+		return err
+	}
+	resolvedAction, err := resolveTimingBool(actionTiming, "GOT_PARSE_ACTION_TIMING")
+	if err != nil {
+		return err
+	}
+	return validateInstrumentationAdmission(false, false, false, resolvedReduce, resolvedAction)
+}
+
+func parseTimingBoolValue(raw string) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "0", "false":
+		return false, nil
+	case "1", "true":
+		return true, nil
+	default:
+		return false, fmt.Errorf("unsupported boolean value %q: want 0, 1, true, or false", raw)
+	}
+}
+
+func resolveTimingBool(flagEnabled bool, envName string) (bool, error) {
+	raw, ok := os.LookupEnv(envName)
+	if !ok {
+		return flagEnabled, nil
+	}
+	v, err := parseTimingBoolValue(raw)
+	if err != nil {
+		return false, fmt.Errorf("%s: %w", envName, err)
+	}
+	return flagEnabled || v, nil
+}
+
+func missingRequiredLangs(required, selected []string) []string {
+	sel := make(map[string]struct{}, len(selected))
+	for _, l := range selected {
+		sel[l] = struct{}{}
+	}
+	seen := map[string]struct{}{}
+	var missing []string
+	for _, l := range required {
+		if _, dup := seen[l]; dup {
+			continue
+		}
+		seen[l] = struct{}{}
+		if _, ok := sel[l]; !ok {
+			missing = append(missing, l)
+		}
+	}
+	return missing
+}
+
+func validateRequiredLangs(required, selected []string) error {
+	missing := missingRequiredLangs(required, selected)
+	if len(missing) > 0 {
+		return fmt.Errorf("required parity language(s) %s not selected (selected: %s)", strings.Join(missing, ","), strings.Join(selected, ","))
+	}
+	return nil
+}
+
+type parityCoverage struct {
+	required      map[string]struct{}
+	requiredOrder []string
+	counts        map[string]*parityCoverageCounts
+	lastError     map[string]string
+}
+
+func newParityCoverage(required []string, samples []sample) *parityCoverage {
+	c := &parityCoverage{
+		required:  map[string]struct{}{},
+		counts:    map[string]*parityCoverageCounts{},
+		lastError: map[string]string{},
+	}
+	for _, l := range required {
+		if _, dup := c.required[l]; dup {
+			continue
+		}
+		c.required[l] = struct{}{}
+		c.requiredOrder = append(c.requiredOrder, l)
+		c.ensure(l)
+	}
+	for _, s := range samples {
+		cnt := c.ensure(s.Language)
+		cnt.Expected++
+		cnt.Available++
+	}
+	return c
+}
+
+func (c *parityCoverage) ensure(lang string) *parityCoverageCounts {
+	if c.counts[lang] == nil {
+		c.counts[lang] = &parityCoverageCounts{}
+	}
+	return c.counts[lang]
+}
+
+func (c *parityCoverage) recordSetupFailure(lang string, err error) {
+	cnt := c.ensure(lang)
+	cnt.Attempted++
+	cnt.SetupFailed++
+	cnt.Failed++
+	if err != nil {
+		c.lastError[lang] = err.Error()
+	}
+}
+
+func (c *parityCoverage) recordParity(lang string, parityErr string) {
+	cnt := c.ensure(lang)
+	cnt.Attempted++
+	cnt.Compared++
+	if parityErr != "" {
+		cnt.Failed++
+		c.lastError[lang] = parityErr
+	}
+}
+
+func (c *parityCoverage) totalCompared() int {
+	total := 0
+	for _, cnt := range c.counts {
+		total += cnt.Compared
+	}
+	return total
+}
+
+func (c *parityCoverage) snapshot() map[string]parityCoverageCounts {
+	out := make(map[string]parityCoverageCounts, len(c.counts))
+	for lang, cnt := range c.counts {
+		out[lang] = *cnt
+	}
+	return out
+}
+
+func (c *parityCoverage) validate(gateOnly bool) error {
+	var problems []string
+	for _, lang := range c.requiredOrder {
+		cnt := c.counts[lang]
+		if cnt == nil {
+			cnt = &parityCoverageCounts{}
+		}
+		detail := ""
+		if c.lastError[lang] != "" {
+			detail = fmt.Sprintf(" last_error=%q", c.lastError[lang])
+		}
+		switch {
+		case cnt.Expected == 0:
+			problems = append(problems, fmt.Sprintf("required language %q: no corpus samples collected (expected=0 available=%d attempted=%d compared=%d)%s", lang, cnt.Available, cnt.Attempted, cnt.Compared, detail))
+		case cnt.Available == 0:
+			problems = append(problems, fmt.Sprintf("required language %q: no available corpus samples (expected=%d attempted=%d compared=%d)%s", lang, cnt.Expected, cnt.Attempted, cnt.Compared, detail))
+		case cnt.Attempted == 0:
+			problems = append(problems, fmt.Sprintf("required language %q: parity never attempted (expected=%d available=%d compared=0)%s", lang, cnt.Expected, cnt.Available, detail))
+		case cnt.Compared == 0:
+			problems = append(problems, fmt.Sprintf("required language %q: zero completed parity comparisons (expected=%d available=%d attempted=%d setup_failed=%d)%s", lang, cnt.Expected, cnt.Available, cnt.Attempted, cnt.SetupFailed, detail))
+		case cnt.Failed > 0:
+			problems = append(problems, fmt.Sprintf("required language %q: %d parity failure(s) (expected=%d available=%d attempted=%d compared=%d setup_failed=%d)%s", lang, cnt.Failed, cnt.Expected, cnt.Available, cnt.Attempted, cnt.Compared, cnt.SetupFailed, detail))
+		}
+	}
+	if gateOnly && c.totalCompared() == 0 && len(problems) == 0 {
+		problems = append(problems, "gate operation completed zero parity comparisons")
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("%s", strings.Join(problems, "; "))
+	}
+	return nil
+}
+
+func (c *parityCoverage) requirementError() error {
+	return c.validate(false)
+}
+
+func validateDeclaredQueries(queries []querySpec) error {
+	seen := map[string]struct{}{}
+	for _, q := range queries {
+		if _, dup := seen[q.Name]; dup {
+			return fmt.Errorf("duplicate query name %q for language %q", q.Name, q.Language)
+		}
+		seen[q.Name] = struct{}{}
+	}
+	return nil
+}
+
+func queryNames(queries []querySpec) []string {
+	names := make([]string, 0, len(queries))
+	for _, q := range queries {
+		names = append(names, q.Name)
+	}
+	return names
+}
+
+func writeDiagnosticOutputs(outDir string, rows []reportRow, langs []string) {
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		return
+	}
+	if f, err := os.Create(filepath.Join(outDir, "results.jsonl")); err == nil {
+		enc := json.NewEncoder(f)
+		enc.SetEscapeHTML(false)
+		for _, row := range rows {
+			_ = enc.Encode(row)
+		}
+		_ = f.Close()
+	}
+	_ = os.WriteFile(filepath.Join(outDir, "summary.md"), []byte(renderSummary(rows, langs)), 0o644)
 }
 
 func main() {
@@ -613,7 +907,7 @@ func main() {
 		actionTiming      bool
 	)
 	flag.StringVar(&langsFlag, "langs", "go,python,rust,java,c", "comma-separated languages to include")
-	flag.StringVar(&modesFlag, "modes", "cgo_full,go_full,go_no_tree", "comma-separated modes")
+	flag.StringVar(&modesFlag, "modes", defaultModesFlag, "comma-separated modes")
 	flag.StringVar(&corpusFlag, "corpus", "cgo_harness/corpus_manifest.json", "corpus manifest path")
 	flag.StringVar(&queryFlag, "queries", "cgo_harness/query_manifest.json", "query manifest path")
 	flag.StringVar(&editFlag, "edits", "cgo_harness/edit_fixtures.json", "edit fixture manifest path")
@@ -626,12 +920,12 @@ func main() {
 	flag.BoolVar(&gateOnly, "gate-only", false, "run only parse/highlight/query correctness gates and skip timing modes")
 	flag.BoolVar(&parseOnlyGate, "parse-only-gate", false, "run only parse tree parity in correctness gates; skip highlight/query parity")
 	flag.BoolVar(&arenaBreakdown, "arena-breakdown", false, "enable detailed gotreesitter arena breakdown while measuring")
-	flag.BoolVar(&phaseTiming, "phase-timing", false, "enable gotreesitter parser phase timing while measuring")
+	flag.BoolVar(&phaseTiming, "phase-timing", false, "enable query phase timing while measuring; times query phases only")
 	flag.IntVar(&hotShapeLimit, "hot-shapes", 0, "include top-N GLR fork/reduce/merge hot-shape rows in runtime JSON")
 	flag.BoolVar(&equivCounters, "equiv-counters", false, "enable lightweight GLR equivalence attribution counters")
 	flag.BoolVar(&runtimeAudit, "runtime-audit", false, "enable heavyweight survivor/runtime audit counters while measuring")
-	flag.BoolVar(&reduceTiming, "reduce-timing", false, "enable reduce subphase timing while measuring; implies --phase-timing")
-	flag.BoolVar(&actionTiming, "action-timing", false, "enable action-dispatch subphase timing while measuring; implies --phase-timing")
+	flag.BoolVar(&reduceTiming, "reduce-timing", false, "unsupported (rejected): enable reduce subphase timing while measuring")
+	flag.BoolVar(&actionTiming, "action-timing", false, "unsupported (rejected): enable action-dispatch subphase timing while measuring")
 	flag.Parse()
 
 	if countFlag <= 0 {
@@ -654,9 +948,24 @@ func main() {
 	if len(modes) == 0 && !gateOnly {
 		fatalf("no modes selected")
 	}
+	if err := validateModes(modes); err != nil {
+		fatalf("%v", err)
+	}
+	if err := validateInstrumentationAdmission(arenaBreakdown, equivCounters, runtimeAudit, reduceTiming, actionTiming); err != nil {
+		fatalf("%v", err)
+	}
 	outDir := resolvePath(repoRoot, outFlag)
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		fatalf("create output dir: %v", err)
+	}
+	if err := validateRequiredLangs(requiredParityLangs, langs); err != nil {
+		commonEarly := commonRowFields(repoRoot)
+		var diagRows []reportRow
+		for _, lang := range missingRequiredLangs(requiredParityLangs, langs) {
+			diagRows = append(diagRows, errorRow(commonEarly, sample{Language: lang, Set: "required_coverage", RelPath: "<missing required language>"}, "required_coverage", countFlag, err))
+		}
+		writeDiagnosticOutputs(outDir, diagRows, langs)
+		fatalf("%v", err)
 	}
 
 	corpusPath := resolvePath(repoRoot, corpusFlag)
@@ -681,11 +990,29 @@ func main() {
 	}
 	samples, err := collectSamples(repoRoot, corpus, selected, langs)
 	if err != nil {
+		commonEarly := commonRowFields(repoRoot)
+		diagLangs := requiredParityLangs
+		if len(diagLangs) == 0 {
+			diagLangs = langs
+		}
+		var diagRows []reportRow
+		for _, lang := range diagLangs {
+			diagRows = append(diagRows, errorRow(commonEarly, sample{Language: lang, Set: "required_coverage", RelPath: "<unavailable corpus>"}, "collect_corpus", countFlag, err))
+		}
+		writeDiagnosticOutputs(outDir, diagRows, langs)
 		fatalf("collect corpus: %v", err)
 	}
 	if len(samples) == 0 {
-		fatalf("zero corpus samples for languages %s", strings.Join(langs, ","))
+		commonEarly := commonRowFields(repoRoot)
+		zeroErr := fmt.Errorf("zero corpus samples for languages %s", strings.Join(langs, ","))
+		var diagRows []reportRow
+		for _, lang := range langs {
+			diagRows = append(diagRows, errorRow(commonEarly, sample{Language: lang, Set: "required_coverage", RelPath: "<empty corpus>"}, "collect_corpus", countFlag, zeroErr))
+		}
+		writeDiagnosticOutputs(outDir, diagRows, langs)
+		fatalf("%v", zeroErr)
 	}
+	coverage := newParityCoverage(requiredParityLangs, samples)
 
 	entries := registryEntries()
 	runners := make(map[string]*runner)
@@ -697,24 +1024,23 @@ func main() {
 	queryByLang := queries.byLanguage()
 	editByLang := edits.byLanguage()
 
-	_, _, _ = arenaBreakdown, runtimeAudit, equivCounters
-	if reduceTiming || actionTiming {
-		phaseTiming = true
+	{
+		resolved, rerr := resolveTimingBool(phaseTiming, "GOT_PARSE_PHASE_TIMING")
+		if rerr != nil {
+			fatalf("%v", rerr)
+		}
+		phaseTiming = resolved
+		if err := validateTimingEnvAdmission(reduceTiming, actionTiming); err != nil {
+			fatalf("%v", err)
+		}
 	}
+	resolvedPhaseTiming = phaseTiming
 	if phaseTiming {
 		if err := os.Setenv("GOT_PARSE_PHASE_TIMING", "1"); err != nil {
 			fatalf("enable phase timing: %v", err)
 		}
-		if reduceTiming {
-			if err := os.Setenv("GOT_PARSE_REDUCE_TIMING", "1"); err != nil {
-				fatalf("enable reduce timing: %v", err)
-			}
-		}
-		if actionTiming {
-			if err := os.Setenv("GOT_PARSE_ACTION_TIMING", "1"); err != nil {
-				fatalf("enable action timing: %v", err)
-			}
-		}
+	} else {
+		_ = os.Unsetenv("GOT_PARSE_PHASE_TIMING")
 	}
 
 	common := commonRowFields(repoRoot)
@@ -738,6 +1064,10 @@ func main() {
 		r, err := runnerForLanguage(s.Language, entries, runners, hotShapeLimit)
 		if err != nil {
 			unsupportedSamples++
+			coverage.recordSetupFailure(s.Language, err)
+			if _, ok := requiredParity[s.Language]; ok {
+				requiredParityFailures++
+			}
 			row := errorRow(common, s, "setup", countFlag, err)
 			rows = append(rows, row)
 			if err := enc.Encode(row); err != nil {
@@ -746,6 +1076,7 @@ func main() {
 			continue
 		}
 		parity := computeParity(r, s.Source, queryByLang[s.Language], parseOnlyGate)
+		coverage.recordParity(s.Language, parity.Error)
 		if gateOnly {
 			if parity.Error != "" {
 				parityFailures++
@@ -830,6 +1161,8 @@ func main() {
 		ModeFailures:        modeFailures,
 		UnsupportedSamples:  unsupportedSamples,
 		ParseOnlyGate:       parseOnlyGate,
+		PhaseTiming:         phaseTiming,
+		ParityCoverage:      coverage.snapshot(),
 	}
 	if err := writeJSON(filepath.Join(outDir, "metadata.json"), meta); err != nil {
 		fatalf("write metadata: %v", err)
@@ -841,6 +1174,9 @@ func main() {
 	fmt.Print(summary)
 	fmt.Printf("\nresults: %s\n", resultsPath)
 
+	if covErr := coverage.validate(gateOnly); covErr != nil {
+		fatalf("required parity coverage: %v", covErr)
+	}
 	if requiredParityFailures > 0 {
 		fatalf("%d required parity failure(s) for language(s): %s", requiredParityFailures, strings.Join(requiredParityLangs, ","))
 	}
@@ -860,6 +1196,7 @@ type commonFields struct {
 	DockerImage string
 	CPULimit    string
 	MemoryLimit string
+	RunID       string
 }
 
 func commonRowFields(repoRoot string) commonFields {
@@ -871,6 +1208,7 @@ func commonRowFields(repoRoot string) commonFields {
 		DockerImage: getenvDefault("GTS_PARSE_GAP_DOCKER_IMAGE", ""),
 		CPULimit:    firstNonEmpty(os.Getenv("GTS_PARSE_GAP_CPUS"), os.Getenv("CPUS")),
 		MemoryLimit: firstNonEmpty(os.Getenv("GTS_PARSE_GAP_MEMORY"), os.Getenv("MEMORY")),
+		RunID:       fmt.Sprintf("%s-%d", time.Now().UTC().Format("20060102T150405Z"), os.Getpid()),
 	}
 }
 
@@ -906,13 +1244,14 @@ func runnerForLanguage(name string, entries map[string]grammars.LangEntry, cache
 		return nil, fmt.Errorf("set C language: %w", err)
 	}
 	r := &runner{
-		name:     name,
-		entry:    entry,
-		support:  report,
-		goLang:   goLang,
-		goParser: gotreesitter.NewParser(goLang),
-		cLang:    cLang,
-		c:        cParser,
+		name:        name,
+		entry:       entry,
+		support:     report,
+		goLang:      goLang,
+		goParser:    gotreesitter.NewParser(goLang),
+		cLang:       cLang,
+		c:           cParser,
+		phaseTiming: resolvedPhaseTiming,
 	}
 	r.setHotShapeLimit(hotShapeLimit)
 	cache[name] = r
@@ -1003,13 +1342,38 @@ func computeParity(r *runner, source []byte, queries []querySpec, parseOnlyGate 
 		}
 	}
 	if len(queries) > 0 {
-		ok, err := queryParity(r, goTree, cTree, source, queries[0].Query)
-		summary.Query = &ok
-		if err != nil {
-			summary.Error = "query: " + err.Error()
-		} else if !ok && summary.Error == "" {
-			summary.Error = "query: capture mismatch"
+		if err := validateDeclaredQueries(queries); err != nil {
+			ok := false
+			summary.Query = &ok
+			if summary.Error != "" {
+				summary.Error += "; " + err.Error()
+			} else {
+				summary.Error = err.Error()
+			}
+			return summary
 		}
+		ok := true
+		var failures []string
+		for _, q := range queries {
+			qok, err := queryParity(r, goTree, cTree, source, q.Query)
+			if err != nil {
+				failures = append(failures, fmt.Sprintf("query %q: %v", q.Name, err))
+				continue
+			}
+			if !qok {
+				failures = append(failures, fmt.Sprintf("query %q: capture mismatch", q.Name))
+			}
+		}
+		if len(failures) > 0 {
+			ok = false
+			msg := strings.Join(failures, "; ")
+			if summary.Error != "" {
+				summary.Error += "; " + msg
+			} else {
+				summary.Error = msg
+			}
+		}
+		summary.Query = &ok
 	}
 	return summary
 }
@@ -1045,14 +1409,50 @@ func parseGoIncremental(r *runner, source []byte, oldTree *gotreesitter.Tree) (*
 }
 
 func measureMode(r *runner, mode string, source []byte, count int, queries []querySpec, edits []editSpec) runMeasurement {
+	var resolved *resolvedEdit
+	if mode == "go_edit" {
+		res, err := resolveEdit(r, source, edits)
+		if err != nil {
+			return runMeasurement{err: err}
+		}
+		if err := validateResolvedEdit(r, source, res); err != nil {
+			return runMeasurement{err: err}
+		}
+		resolved = &res
+	}
+	editMode := mode == "go_edit" || mode == "go_noop_incremental"
 	runtime.GC()
 	var before, after runtime.MemStats
-	runtime.ReadMemStats(&before)
-
+	if !editMode {
+		runtime.ReadMemStats(&before)
+	}
 	var last runtimeStats
 	durations := make([]int64, 0, count)
+	var editBytes, editAllocs uint64
 	for i := 0; i < count; i++ {
 		r.resetMeasurementDiagnostics()
+		if editMode {
+			prep, err := prepareEditIteration(r, source)
+			if err != nil {
+				return runMeasurement{durations: durations, bytes: editBytes, allocs: editAllocs, runtime: last, err: err}
+			}
+			// The setup parse is untimed; do not attribute its hot shapes to this row.
+			r.resetMeasurementDiagnostics()
+			var iterBefore, iterAfter runtime.MemStats
+			runtime.ReadMemStats(&iterBefore)
+			start := time.Now()
+			stats, err := executeEditIteration(r, prep, source, resolved, mode == "go_noop_incremental")
+			elapsed := time.Since(start).Nanoseconds()
+			runtime.ReadMemStats(&iterAfter)
+			editBytes += iterAfter.TotalAlloc - iterBefore.TotalAlloc
+			editAllocs += iterAfter.Mallocs - iterBefore.Mallocs
+			if err != nil {
+				return runMeasurement{durations: durations, bytes: editBytes, allocs: editAllocs, runtime: last, err: err}
+			}
+			durations = append(durations, elapsed)
+			last = stats
+			continue
+		}
 		start := time.Now()
 		stats, err := runModeOnce(r, mode, source, queries, edits)
 		elapsed := time.Since(start).Nanoseconds()
@@ -1069,6 +1469,9 @@ func measureMode(r *runner, mode string, source []byte, count int, queries []que
 		durations = append(durations, elapsed)
 		last = stats
 	}
+	if editMode {
+		return runMeasurement{durations: durations, bytes: editBytes, allocs: editAllocs, runtime: last}
+	}
 	runtime.ReadMemStats(&after)
 	return runMeasurement{
 		durations: durations,
@@ -1079,7 +1482,6 @@ func measureMode(r *runner, mode string, source []byte, count int, queries []que
 }
 
 func runModeOnce(r *runner, mode string, source []byte, queries []querySpec, edits []editSpec) (runtimeStats, error) {
-	_ = edits
 	switch mode {
 	case "cgo_full":
 		tree := r.c.Parse(source, nil)
@@ -1091,24 +1493,38 @@ func runModeOnce(r *runner, mode string, source []byte, queries []querySpec, edi
 	case "go_full":
 		tree, err := parseGo(r, source)
 		return statsFromGoTree(r, tree, 0, 0), releaseTree(tree, err)
-	case "go_no_compat":
-		tree, err := parseGo(r, source)
-		return statsFromGoTree(r, tree, 0, 0), releaseTree(tree, err)
-	case "go_no_tree":
-		tree, err := parseGo(r, source)
-		return statsFromGoTree(r, tree, 0, 0), releaseTree(tree, err)
+	case "go_no_tree", "go_no_compat":
+		return runtimeStats{}, fmt.Errorf("mode %q is unavailable: it has no distinct implementation; supported modes: %s", mode, strings.Join(supportedModes, ","))
 	case "go_parse_query":
 		if len(queries) == 0 {
 			return runtimeStats{}, fmt.Errorf("no query manifest entry for %s", r.name)
+		}
+		if err := validateDeclaredQueries(queries); err != nil {
+			return runtimeStats{}, err
 		}
 		tree, err := parseGo(r, source)
 		if err != nil {
 			releaseTree(tree, nil)
 			return runtimeStats{}, err
 		}
-		captures, qTiming, qErr := runGoQuery(r, tree, source, queries[0].Query)
-		stats := statsFromGoTree(r, tree, captures, 0, qTiming)
-		return stats, releaseTree(tree, qErr)
+		var totalCaptures uint64
+		var agg queryTimingStats
+		for _, q := range queries {
+			captures, qTiming, qErr := runGoQuery(r, tree, source, q.Query)
+			if qErr != nil {
+				stats := statsFromGoTree(r, tree, totalCaptures, 0, agg)
+				return stats, releaseTree(tree, fmt.Errorf("query %q: %w", q.Name, qErr))
+			}
+			totalCaptures += captures
+			agg.compileNS += qTiming.compileNS
+			agg.execNS += qTiming.execNS
+			agg.rootNS += qTiming.rootNS
+			agg.cursorNS += qTiming.cursorNS
+		}
+		stats := statsFromGoTree(r, tree, totalCaptures, 0, agg)
+		stats.QueryCount = len(queries)
+		stats.QueryNames = queryNames(queries)
+		return stats, releaseTree(tree, nil)
 	case "go_cursor_walk":
 		tree, err := parseGo(r, source)
 		if err != nil {
@@ -1132,10 +1548,10 @@ func runModeOnce(r *runner, mode string, source []byte, queries []querySpec, edi
 		touchParentSibling(tree.RootNode())
 		return statsFromGoTree(r, tree, 0, 0), releaseTree(tree, nil)
 	case "go_edit":
-		stats, err := runGoEdit(r, source, false)
+		stats, err := runGoEdit(r, source, edits, false)
 		return stats, err
 	case "go_noop_incremental":
-		stats, err := runGoEdit(r, source, true)
+		stats, err := runGoEdit(r, source, edits, true)
 		return stats, err
 	default:
 		return runtimeStats{}, fmt.Errorf("unsupported mode %q", mode)
@@ -1338,27 +1754,80 @@ func statsFromRuntime(rt gotreesitter.ParseRuntime) runtimeStats {
 	}
 }
 
-func runGoEdit(r *runner, source []byte, noop bool) (runtimeStats, error) {
+func runGoEdit(r *runner, source []byte, edits []editSpec, noop bool) (runtimeStats, error) {
+	if noop {
+		prep, err := prepareEditIteration(r, source)
+		if err != nil {
+			return runtimeStats{}, err
+		}
+		r.resetMeasurementDiagnostics()
+		return executeEditIteration(r, prep, source, nil, true)
+	}
+	resolved, err := resolveEdit(r, source, edits)
+	if err != nil {
+		return runtimeStats{}, err
+	}
+	if err := validateResolvedEdit(r, source, resolved); err != nil {
+		return runtimeStats{}, err
+	}
+	prep, err := prepareEditIteration(r, source)
+	if err != nil {
+		return runtimeStats{}, err
+	}
+	r.resetMeasurementDiagnostics()
+	return executeEditIteration(r, prep, source, &resolved, false)
+}
+
+type resolvedEdit struct {
+	FixtureName  string
+	Selector     string
+	Kind         string
+	Replacement  string
+	Start        int
+	OldEnd       int
+	NewEnd       int
+	BodyStart    int
+	BodyEnd      int
+	EditedSource []byte
+	OriginalSHA  string
+	EditedSHA    string
+	Candidate    editCandidate
+}
+
+type preparedEditIteration struct {
+	oldTree *gotreesitter.Tree
+	setupNS int64
+}
+
+func prepareEditIteration(r *runner, source []byte) (preparedEditIteration, error) {
+	notifyEditStage("prepare")
 	setupStart := time.Now()
 	oldTree, err := parseGo(r, source)
 	setupNS := time.Since(setupStart).Nanoseconds()
 	if err != nil {
-		return runtimeStats{}, err
+		return preparedEditIteration{}, err
 	}
-	defer oldTree.Release()
+	return preparedEditIteration{oldTree: oldTree, setupNS: setupNS}, nil
+}
+
+// executeEditIteration takes ownership of prep.oldTree and releases it.
+func executeEditIteration(r *runner, prep preparedEditIteration, source []byte, resolved *resolvedEdit, noop bool) (runtimeStats, error) {
+	notifyEditStage("execute")
+	if prep.oldTree != nil {
+		defer prep.oldTree.Release()
+	}
 	edited := source
 	var editNS int64
 	if !noop {
-		candidate, ok := chooseEdit(source)
-		if !ok {
-			return runtimeStats{}, fmt.Errorf("no safe edit candidate")
+		if resolved == nil {
+			return runtimeStats{}, fmt.Errorf("go_edit: resolved edit fixture is unavailable")
 		}
-		edited = applyEdit(source, candidate)
+		edited = resolved.EditedSource
 		editStart := time.Now()
-		oldTree.Edit(candidate.inputEdit(source, edited))
+		prep.oldTree.Edit(resolved.Candidate.inputEdit(source, edited))
 		editNS = time.Since(editStart).Nanoseconds()
 	}
-	tree, profile, ok, err := parseGoIncremental(r, edited, oldTree)
+	tree, profile, ok, err := parseGoIncremental(r, edited, prep.oldTree)
 	if err != nil {
 		return runtimeStats{}, err
 	}
@@ -1366,52 +1835,317 @@ func runGoEdit(r *runner, source []byte, noop bool) (runtimeStats, error) {
 	stats := statsFromGoTree(r, tree, 0, 0)
 	if ok {
 		stats.ParseWallNS = profile.ReparseNanos + profile.ReuseCursorNanos
-		stats.SetupParseNS = setupNS
+		stats.SetupParseNS = prep.setupNS
 		stats.TreeEditNS = editNS
 		stats.IncrementalReuseNS = profile.ReuseCursorNanos
 		stats.IncrementalReparseNS = profile.ReparseNanos
 		stats.NodesAllocated = int(profile.NewNodesAllocated)
 		stats.Tokens = profile.TokensConsumed
 	}
+	if noop && (tree == prep.oldTree || (ok && profile.TokensConsumed == 0 && profile.NewNodesAllocated == 0)) {
+		// The no-edit shortcut returns the retained setup tree; its
+		// ParseRuntime describes the setup parse, not this row's work.
+		stats.Iterations = 0
+		stats.MaxStacksSeen = 0
+		stats.SingleStackTokens = 0
+		stats.MultiStackTokens = 0
+		stats.StopReason = ""
+		stats.Tokens = 0
+		stats.NodesAllocated = 0
+		stats.ArenaCapacityB = 0
+	}
+	if !noop && resolved != nil {
+		stats.EditFixture = resolved.FixtureName
+		stats.EditSelector = resolved.Selector
+		stats.EditKind = resolved.Kind
+		stats.EditReplacement = resolved.Replacement
+		stats.EditStartByte = resolved.Start
+		stats.EditOldEndByte = resolved.OldEnd
+		stats.EditNewEndByte = resolved.NewEnd
+		stats.EditOriginalSHA256 = resolved.OriginalSHA
+		stats.EditedSHA256 = resolved.EditedSHA
+	}
 	return stats, nil
+}
+
+func resolveEdit(r *runner, source []byte, edits []editSpec) (resolvedEdit, error) {
+	langName := ""
+	if r != nil {
+		langName = r.name
+	}
+	if len(edits) == 0 {
+		return resolvedEdit{}, fmt.Errorf("go_edit: no edit fixture declared for language %q", langName)
+	}
+	if len(edits) > 1 {
+		return resolvedEdit{}, fmt.Errorf("go_edit: ambiguous edit fixtures for language %q: %d entries, want exactly one", langName, len(edits))
+	}
+	spec := edits[0]
+	kind := spec.Edit["kind"]
+	text := spec.Edit["text"]
+	if kind != "replace_middle_byte" {
+		return resolvedEdit{}, fmt.Errorf("go_edit: unsupported edit kind %q for fixture %q", kind, spec.Name)
+	}
+	if len(text) != 1 {
+		return resolvedEdit{}, fmt.Errorf("go_edit: replace_middle_byte requires single-byte replacement text, got %q for fixture %q", text, spec.Name)
+	}
+	tree, err := parseGo(r, source)
+	if err != nil {
+		return resolvedEdit{}, err
+	}
+	defer tree.Release()
+	_, body, err := findFirstFunctionBody(tree.RootNode(), r.goLang, spec.Selector)
+	if err != nil {
+		return resolvedEdit{}, fmt.Errorf("go_edit fixture %q: %w", spec.Name, err)
+	}
+	bodyStart := int(body.StartByte())
+	bodyEnd := int(body.EndByte())
+	if bodyStart < 0 || bodyEnd > len(source) || bodyStart >= bodyEnd {
+		return resolvedEdit{}, fmt.Errorf("go_edit fixture %q: invalid body interval [%d,%d)", spec.Name, bodyStart, bodyEnd)
+	}
+	repl := text[0]
+	mid := bodyStart + (bodyEnd-bodyStart)/2
+	pos := -1
+	for d := 0; d < bodyEnd-bodyStart && pos < 0; d++ {
+		candidates := [2]int{mid - d, mid + d}
+		if d == 0 {
+			candidates = [2]int{mid, -1}
+		}
+		for _, cand := range candidates {
+			if cand < bodyStart || cand >= bodyEnd || cand < 0 || cand >= len(source) {
+				continue
+			}
+			if source[cand] != repl {
+				pos = cand
+				break
+			}
+		}
+	}
+	if pos < 0 {
+		return resolvedEdit{}, fmt.Errorf("go_edit fixture %q: no byte in body [%d,%d) differs from replacement %q", spec.Name, bodyStart, bodyEnd, text)
+	}
+	candidate := editCandidate{start: pos, oldEnd: pos + 1, replacement: []byte(text)}
+	edited := applyEdit(source, candidate)
+	origSum := sha256.Sum256(source)
+	editSum := sha256.Sum256(edited)
+	return resolvedEdit{
+		FixtureName:  spec.Name,
+		Selector:     spec.Selector,
+		Kind:         kind,
+		Replacement:  text,
+		Start:        pos,
+		OldEnd:       pos + 1,
+		NewEnd:       pos + len(text),
+		BodyStart:    bodyStart,
+		BodyEnd:      bodyEnd,
+		EditedSource: edited,
+		OriginalSHA:  hex.EncodeToString(origSum[:]),
+		EditedSHA:    hex.EncodeToString(editSum[:]),
+		Candidate:    candidate,
+	}, nil
+}
+
+// findFirstFunctionBody returns the first function/method node (in
+// document order) matching selector together with its body child. The
+// body is the node's "body" field when present, otherwise a child whose
+// type names a block. Function selectors match function_declaration /
+// function_definition / function_item; method selectors match
+// method_declaration / method_definition / method_item.
+func findFirstFunctionBody(root *gotreesitter.Node, lang *gotreesitter.Language, selector string) (*gotreesitter.Node, *gotreesitter.Node, error) {
+	var match map[string]bool
+	switch selector {
+	case "first_function_body":
+		match = map[string]bool{"function_declaration": true, "function_definition": true, "function_item": true}
+	case "first_method_body":
+		match = map[string]bool{"method_declaration": true, "method_definition": true, "method_item": true}
+	default:
+		return nil, nil, fmt.Errorf("unsupported edit selector %q (supported: first_function_body, first_method_body)", selector)
+	}
+	var foundFn, foundBody *gotreesitter.Node
+	sawBodyless := false
+	var walk func(n *gotreesitter.Node) bool
+	walk = func(n *gotreesitter.Node) bool {
+		if n == nil {
+			return false
+		}
+		if match[n.Type(lang)] {
+			if body := bodyChild(n, lang); body != nil {
+				foundFn = n
+				foundBody = body
+				return true
+			}
+			sawBodyless = true
+		}
+		for i := 0; i < n.ChildCount(); i++ {
+			if walk(n.Child(i)) {
+				return true
+			}
+		}
+		return false
+	}
+	walk(root)
+	if foundFn != nil {
+		return foundFn, foundBody, nil
+	}
+	if sawBodyless {
+		return nil, nil, fmt.Errorf("selector %q matched a node without a body", selector)
+	}
+	return nil, nil, fmt.Errorf("selector %q matched no function/method node", selector)
+}
+
+func bodyChild(n *gotreesitter.Node, lang *gotreesitter.Language) *gotreesitter.Node {
+	if body := n.ChildByFieldName("body", lang); body != nil {
+		return body
+	}
+	for i := 0; i < n.ChildCount(); i++ {
+		child := n.Child(i)
+		switch child.Type(lang) {
+		case "block", "block_statement", "statement_block", "compound_statement", "function_body", "suite":
+			return child
+		}
+	}
+	return nil
+}
+
+// errReuseCertified reports whether the language's certificate carries the
+// ErrReuse mode, looked up by grammar blob SHA (as in gradErrReuse).
+func errReuseCertified(lang *gotreesitter.Language) bool {
+	if lang == nil {
+		return false
+	}
+	sha, ok := lang.GrammarBlobSHA256()
+	return ok && certified.Blobs[sha].Modes&certified.ErrReuse != 0
+}
+
+func cInputEdit(e gotreesitter.InputEdit) sitter.InputEdit {
+	return sitter.InputEdit{
+		StartByte: uint(e.StartByte), OldEndByte: uint(e.OldEndByte), NewEndByte: uint(e.NewEndByte),
+		StartPosition:  sitter.Point{Row: uint(e.StartPoint.Row), Column: uint(e.StartPoint.Column)},
+		OldEndPosition: sitter.Point{Row: uint(e.OldEndPoint.Row), Column: uint(e.OldEndPoint.Column)},
+		NewEndPosition: sitter.Point{Row: uint(e.NewEndPoint.Row), Column: uint(e.NewEndPoint.Column)},
+	}
+}
+
+// validateCleanIncrementalEqualsFresh is the clean half of D8: the
+// incremental tree must equal the fresh Go tree including byte ranges and
+// fields, which SExpr omits.
+func validateCleanIncrementalEqualsFresh(incRoot, freshRoot *gotreesitter.Node, lang *gotreesitter.Language) error {
+	if incRoot == nil || freshRoot == nil {
+		return fmt.Errorf("go_edit validation (D8 clean): nil root")
+	}
+	if lang == nil {
+		return fmt.Errorf("go_edit validation (D8 clean): nil language")
+	}
+	incDump := cgoharness.DumpV1FromGo(incRoot, lang)
+	freshDump := cgoharness.DumpV1FromGo(freshRoot, lang)
+	if len(incDump.Nodes) != len(freshDump.Nodes) {
+		return fmt.Errorf("go_edit validation (D8 clean): incremental tree differs from fresh parse of edited source: node count incremental=%d fresh=%d", len(incDump.Nodes), len(freshDump.Nodes))
+	}
+	for i := range incDump.Nodes {
+		if incDump.Nodes[i] != freshDump.Nodes[i] {
+			return fmt.Errorf("go_edit validation (D8 clean): incremental tree differs from fresh parse of edited source at %s: incremental=%+v fresh=%+v", incDump.Nodes[i].Path, incDump.Nodes[i], freshDump.Nodes[i])
+		}
+	}
+	return nil
+}
+
+// validateD8ErrorHalf is the error half of D8 for ErrReuse grammars: Go's
+// incremental tree must equal C's incremental tree and Go's fresh tree must
+// equal C's fresh tree; C's two results can differ. It fails closed when the
+// incremental root does not span the edited input the way pinned C's
+// incremental root does, or is an ERROR root without HasError().
+//
+// Pinned C starts the root after its leading padding: ts_tree_root_node
+// passes ts_subtree_padding(self->root) as the start (C/tree.c:55-56).
+// Leading whitespace is padding, and so is a UTF-8 byte order mark at byte 0
+// (C/lexer.c:438-441, ts_lexer_start). The root's start is therefore compared
+// with C's root start, not with byte 0. The root's end must be the end of the
+// edited input, because C's root includes the end-of-input token
+// (C/parser.c:1063-1086, ts_parser__accept).
+func validateD8ErrorHalf(incRoot, freshRoot *gotreesitter.Node, lang *gotreesitter.Language, cIncRoot, cFreshRoot *sitter.Node, editedLen int) error {
+	if incRoot == nil || freshRoot == nil || cIncRoot == nil || cFreshRoot == nil {
+		return fmt.Errorf("go_edit validation (D8 error): nil root")
+	}
+	if incRoot.StartByte() != uint32(cIncRoot.StartByte()) || int(incRoot.EndByte()) != editedLen {
+		return fmt.Errorf("go_edit validation (D8 error): incremental root [%d:%d] does not cover edited input of %d bytes (pinned C root [%d:%d])", incRoot.StartByte(), incRoot.EndByte(), editedLen, cIncRoot.StartByte(), cIncRoot.EndByte())
+	}
+	if (incRoot.IsError() || incRoot.Type(lang) == "ERROR") && !incRoot.HasError() {
+		return fmt.Errorf("go_edit validation (D8 error): incremental ERROR root without HasError()")
+	}
+	if diff := cgoharness.FirstDivergenceDumpV1(incRoot, lang, cIncRoot); diff != nil {
+		return fmt.Errorf("go_edit validation (D8 error): incremental tree differs from C incremental tree at %s (%s): go=%s c=%s", diff.Path, diff.Category, diff.GoValue, diff.CValue)
+	}
+	if diff := cgoharness.FirstDivergenceDumpV1(freshRoot, lang, cFreshRoot); diff != nil {
+		return fmt.Errorf("go_edit validation (D8 error): fresh tree differs from C fresh tree at %s (%s): go=%s c=%s", diff.Path, diff.Category, diff.GoValue, diff.CValue)
+	}
+	return nil
+}
+
+func validateResolvedEdit(r *runner, source []byte, resolved resolvedEdit) error {
+	notifyEditStage("validate")
+	oldTree, err := parseGo(r, source)
+	if err != nil {
+		return err
+	}
+	defer oldTree.Release()
+	if oldTree == nil || oldTree.RootNode() == nil {
+		return fmt.Errorf("go_edit validation: nil old root")
+	}
+	oldErr := oldTree.RootNode().HasError()
+	edit := resolved.Candidate.inputEdit(source, resolved.EditedSource)
+	oldTree.Edit(edit)
+	incTree, _, ok, err := parseGoIncremental(r, resolved.EditedSource, oldTree)
+	if err != nil {
+		return err
+	}
+	if incTree == nil {
+		return fmt.Errorf("go_edit validation: incremental parse returned nil tree")
+	}
+	defer incTree.Release()
+	if !ok {
+		return fmt.Errorf("go_edit validation: incremental profile unavailable")
+	}
+	freshTree, err := parseGo(r, resolved.EditedSource)
+	if err != nil {
+		return err
+	}
+	defer freshTree.Release()
+	if incTree.RootNode() == nil || freshTree.RootNode() == nil {
+		return fmt.Errorf("go_edit validation: nil root")
+	}
+	// D8 error half, only for ErrReuse grammars and only when the old Go
+	// tree, Go's incremental tree, or C's incremental tree has an error
+	// (the graduation gate trigger). The fresh tree's error alone does not
+	// trigger it. Without ErrReuse the core parses error trees fresh, so
+	// the clean half below keeps requiring incremental == fresh.
+	if r != nil && r.c != nil && r.cLang != nil && errReuseCertified(r.goLang) {
+		cOld := r.c.Parse(source, nil)
+		if cOld == nil {
+			return fmt.Errorf("go_edit validation (D8 error): C old parse returned nil tree")
+		}
+		cEdit := cInputEdit(edit)
+		cOld.Edit(&cEdit)
+		cIncTree := r.c.Parse(resolved.EditedSource, cOld)
+		cOld.Close()
+		if cIncTree == nil || cIncTree.RootNode() == nil {
+			return fmt.Errorf("go_edit validation (D8 error): C incremental parse returned nil tree")
+		}
+		defer cIncTree.Close()
+		if oldErr || incTree.RootNode().HasError() || cIncTree.RootNode().HasError() {
+			cFreshTree := r.c.Parse(resolved.EditedSource, nil)
+			if cFreshTree == nil || cFreshTree.RootNode() == nil {
+				return fmt.Errorf("go_edit validation (D8 error): C fresh parse returned nil tree")
+			}
+			defer cFreshTree.Close()
+			return validateD8ErrorHalf(incTree.RootNode(), freshTree.RootNode(), r.goLang, cIncTree.RootNode(), cFreshTree.RootNode(), len(resolved.EditedSource))
+		}
+	}
+	return validateCleanIncrementalEqualsFresh(incTree.RootNode(), freshTree.RootNode(), r.goLang)
 }
 
 type editCandidate struct {
 	start       int
 	oldEnd      int
 	replacement []byte
-}
-
-func chooseEdit(source []byte) (editCandidate, bool) {
-	for i, b := range source {
-		repl, ok := replacementByte(b)
-		if ok {
-			return editCandidate{start: i, oldEnd: i + 1, replacement: []byte{repl}}, true
-		}
-	}
-	if len(source) > 0 {
-		return editCandidate{start: len(source) / 2, oldEnd: len(source) / 2, replacement: []byte(" ")}, true
-	}
-	return editCandidate{}, false
-}
-
-func replacementByte(b byte) (byte, bool) {
-	switch {
-	case b >= '0' && b <= '8':
-		return b + 1, true
-	case b == '9':
-		return '0', true
-	case b >= 'a' && b <= 'y':
-		return b + 1, true
-	case b == 'z':
-		return 'a', true
-	case b >= 'A' && b <= 'Y':
-		return b + 1, true
-	case b == 'Z':
-		return 'A', true
-	default:
-		return 0, false
-	}
 }
 
 func applyEdit(source []byte, edit editCandidate) []byte {
@@ -1456,34 +2190,38 @@ func pointAtByte(source []byte, offset int) gotreesitter.Point {
 }
 
 func runGoQuery(r *runner, tree *gotreesitter.Tree, source []byte, queryText string) (uint64, queryTimingStats, error) {
-	timingEnabled := strings.TrimSpace(os.Getenv("GOT_PARSE_PHASE_TIMING")) != ""
+	// Main resolves GOT_PARSE_PHASE_TIMING once (canonical "1" or unset)
+	// into runner.phaseTiming; direct callers that only set the env var
+	// get the same boolean parse here instead of a nonempty check.
+	timingEnabled := r != nil && r.phaseTiming
+	if !timingEnabled {
+		if v, err := parseTimingBoolValue(os.Getenv("GOT_PARSE_PHASE_TIMING")); err == nil && v {
+			timingEnabled = true
+		}
+	}
 	timing := queryTimingStats{}
 	compileStart := time.Time{}
 	if timingEnabled {
-		compileStart = time.Now()
+		compileStart = queryPhaseNow()
 	}
 	q, err := gotreesitter.NewQuery(queryText, r.goLang)
 	if err != nil {
 		return 0, timing, err
 	}
 	if timingEnabled {
-		timing.compileNS = time.Since(compileStart).Nanoseconds()
+		timing.compileNS = queryPhaseNow().Sub(compileStart).Nanoseconds()
 	}
 	execStart := time.Time{}
-	if timingEnabled {
-		execStart = time.Now()
-	}
 	rootStart := time.Time{}
+	cursorStart := time.Time{}
 	if timingEnabled {
-		rootStart = time.Now()
+		execStart = queryPhaseNow()
+		rootStart = queryPhaseNow()
 	}
 	root := tree.RootNode()
 	if timingEnabled {
-		timing.rootNS = time.Since(rootStart).Nanoseconds()
-	}
-	cursorStart := time.Time{}
-	if timingEnabled {
-		cursorStart = time.Now()
+		timing.rootNS = queryPhaseNow().Sub(rootStart).Nanoseconds()
+		cursorStart = queryPhaseNow()
 	}
 	cursor := q.Exec(root, r.goLang, source)
 	var captures uint64
@@ -1495,8 +2233,8 @@ func runGoQuery(r *runner, tree *gotreesitter.Tree, source []byte, queryText str
 		captures += uint64(len(match.Captures))
 	}
 	if timingEnabled {
-		timing.cursorNS = time.Since(cursorStart).Nanoseconds()
-		timing.execNS = time.Since(execStart).Nanoseconds()
+		timing.cursorNS = queryPhaseNow().Sub(cursorStart).Nanoseconds()
+		timing.execNS = queryPhaseNow().Sub(execStart).Nanoseconds()
 	}
 	return captures, timing, nil
 }
@@ -1577,7 +2315,11 @@ func collectCHighlightCaptures(r *runner, tree *sitter.Tree, source []byte, quer
 		if m == nil {
 			break
 		}
-		if !cQueryMatchSatisfiesGeneralPredicates(m, query, source) {
+		ok, predErr := cQueryMatchSatisfiesGeneralPredicates(m, query, source)
+		if predErr != nil {
+			return nil, predErr
+		}
+		if !ok {
 			continue
 		}
 		for _, capture := range m.Captures {
@@ -1668,42 +2410,59 @@ func formatHighlightCapture(c highlightCapture) string {
 	return fmt.Sprintf("@%s[%d:%d]", c.Name, c.StartByte, c.EndByte)
 }
 
-func cQueryMatchSatisfiesGeneralPredicates(m *sitter.QueryMatch, query *sitter.Query, source []byte) bool {
+func cQueryMatchSatisfiesGeneralPredicates(m *sitter.QueryMatch, query *sitter.Query, source []byte) (bool, error) {
 	if m == nil || query == nil {
-		return true
+		return true, nil
 	}
 	for _, pred := range query.GeneralPredicates(m.PatternIndex) {
 		switch pred.Operator {
 		case "lua-match?":
 			if len(pred.Args) != 2 || pred.Args[0].CaptureId == nil || pred.Args[1].String == nil {
-				return false
-			}
-			text, ok := cFirstCaptureTextForID(m, *pred.Args[0].CaptureId, source)
-			if !ok {
-				return false
+				return false, fmt.Errorf("malformed lua-match? predicate: want capture and pattern arguments, got %d args", len(pred.Args))
 			}
 			rx, err := luapattern.Compile(*pred.Args[1].String)
-			if err != nil || !rx.MatchString(text) {
-				return false
+			if err != nil {
+				return false, fmt.Errorf("lua-match? pattern %q: %w", *pred.Args[1].String, err)
 			}
+			texts, err := cCaptureTextsForID(m, *pred.Args[0].CaptureId, source)
+			if err != nil {
+				return false, err
+			}
+			// Production semantics: an absent capture satisfies the
+			// predicate, and every bound node must match.
+			for _, text := range texts {
+				if !rx.MatchString(text) {
+					return false, nil
+				}
+			}
+		case "set!", "offset!", "strip!":
+			// Known non-filtering directives: they do not decide whether
+			// a match is included, so they never filter ordinary matches.
+			continue
+		default:
+			return false, fmt.Errorf("unsupported filtering predicate #%s: general predicates other than #lua-match? are not evaluated by this harness", pred.Operator)
 		}
 	}
-	return true
+	return true, nil
 }
 
-func cFirstCaptureTextForID(m *sitter.QueryMatch, captureID uint, source []byte) (string, bool) {
+func cCaptureTextsForID(m *sitter.QueryMatch, captureID uint, source []byte) ([]string, error) {
+	var texts []string
 	for _, capture := range m.Captures {
 		if uint(capture.Index) != captureID {
 			continue
 		}
+		if capture.Node.Id() == 0 {
+			return nil, fmt.Errorf("lua-match? capture %d has no node in match", captureID)
+		}
 		start := uint32(capture.Node.StartByte())
 		end := uint32(capture.Node.EndByte())
 		if start > end || end > uint32(len(source)) {
-			return "", false
+			return nil, fmt.Errorf("lua-match? capture %d bytes [%d:%d] out of range for %d-byte source", captureID, start, end, len(source))
 		}
-		return string(source[start:end]), true
+		texts = append(texts, string(source[start:end]))
 	}
-	return "", false
+	return texts, nil
 }
 
 func collectGoQueryMatches(r *runner, tree *gotreesitter.Tree, source []byte, queryText string) ([]queryMatch, error) {
@@ -1753,6 +2512,13 @@ func collectCQueryMatches(r *runner, tree *sitter.Tree, source []byte, queryText
 		if m == nil {
 			break
 		}
+		ok, predErr := cQueryMatchSatisfiesGeneralPredicates(m, query, source)
+		if predErr != nil {
+			return nil, predErr
+		}
+		if !ok {
+			continue
+		}
 		snap := queryMatch{PatternIndex: int(m.PatternIndex)}
 		for _, capture := range m.Captures {
 			name := ""
@@ -1761,6 +2527,9 @@ func collectCQueryMatches(r *runner, tree *sitter.Tree, source []byte, queryText
 			}
 			start := uint32(capture.Node.StartByte())
 			end := uint32(capture.Node.EndByte())
+			if start > end || end > uint32(len(source)) {
+				return nil, fmt.Errorf("C query capture %q has out-of-range bytes [%d,%d) for %d-byte source", name, start, end, len(source))
+			}
 			snap.Captures = append(snap.Captures, queryCapture{
 				Name:      name,
 				Type:      capture.Node.Kind(),
@@ -1816,25 +2585,28 @@ func touchParentSibling(root *gotreesitter.Node) {
 
 func buildRow(common commonFields, s sample, mode string, count int, parity paritySummary, measurement runMeasurement) reportRow {
 	row := reportRow{
-		Schema:      resultSchema,
-		Repo:        common.Repo,
-		Commit:      common.Commit,
-		Branch:      common.Branch,
-		GoVersion:   common.GoVersion,
-		DockerImage: common.DockerImage,
-		CPULimit:    common.CPULimit,
-		MemoryLimit: common.MemoryLimit,
-		Language:    s.Language,
-		Corpus:      s.Set,
-		Sample:      s.RelPath,
-		Mode:        mode,
-		Bytes:       s.Bytes,
-		Iterations:  len(measurement.durations),
-		BOp:         0,
-		AllocsOp:    0,
-		RSSKB:       maxRSSKB(),
-		Parity:      parity,
-		Runtime:     measurement.runtime,
+		Schema:              resultSchema,
+		Repo:                common.Repo,
+		Commit:              common.Commit,
+		Branch:              common.Branch,
+		GoVersion:           common.GoVersion,
+		DockerImage:         common.DockerImage,
+		CPULimit:            common.CPULimit,
+		MemoryLimit:         common.MemoryLimit,
+		Language:            s.Language,
+		Corpus:              s.Set,
+		Sample:              s.RelPath,
+		Mode:                mode,
+		RunID:               common.RunID,
+		SourceSHA256:        s.SHA256,
+		Bytes:               s.Bytes,
+		Iterations:          len(measurement.durations),
+		RequestedIterations: count,
+		BOp:                 0,
+		AllocsOp:            0,
+		RSSKB:               maxRSSKB(),
+		Parity:              parity,
+		Runtime:             measurement.runtime,
 	}
 	if len(measurement.durations) > 0 {
 		row.MedianNS = median(measurement.durations)
@@ -1846,32 +2618,32 @@ func buildRow(common commonFields, s sample, mode string, count int, parity pari
 	if measurement.err != nil {
 		row.Error = measurement.err.Error()
 	}
-	if count > 0 && row.Iterations == 0 {
-		row.Iterations = count
-	}
 	return row
 }
 
 func errorRow(common commonFields, s sample, mode string, count int, err error) reportRow {
 	return reportRow{
-		Schema:      resultSchema,
-		Repo:        common.Repo,
-		Commit:      common.Commit,
-		Branch:      common.Branch,
-		GoVersion:   common.GoVersion,
-		DockerImage: common.DockerImage,
-		CPULimit:    common.CPULimit,
-		MemoryLimit: common.MemoryLimit,
-		Language:    s.Language,
-		Corpus:      s.Set,
-		Sample:      s.RelPath,
-		Mode:        mode,
-		Bytes:       s.Bytes,
-		Iterations:  count,
-		RSSKB:       maxRSSKB(),
-		Parity:      paritySummary{Error: err.Error()},
-		Error:       err.Error(),
-		Blocker:     "parity_blocked",
+		Schema:              resultSchema,
+		Repo:                common.Repo,
+		Commit:              common.Commit,
+		Branch:              common.Branch,
+		GoVersion:           common.GoVersion,
+		DockerImage:         common.DockerImage,
+		CPULimit:            common.CPULimit,
+		MemoryLimit:         common.MemoryLimit,
+		Language:            s.Language,
+		Corpus:              s.Set,
+		Sample:              s.RelPath,
+		Mode:                mode,
+		RunID:               common.RunID,
+		SourceSHA256:        s.SHA256,
+		Bytes:               s.Bytes,
+		Iterations:          0,
+		RequestedIterations: count,
+		RSSKB:               maxRSSKB(),
+		Parity:              paritySummary{Error: err.Error()},
+		Error:               err.Error(),
+		Blocker:             "parity_blocked",
 	}
 }
 
@@ -1881,24 +2653,27 @@ func gateRow(common commonFields, s sample, count int, parity paritySummary) rep
 		blocker = "parity_blocked"
 	}
 	return reportRow{
-		Schema:      resultSchema,
-		Repo:        common.Repo,
-		Commit:      common.Commit,
-		Branch:      common.Branch,
-		GoVersion:   common.GoVersion,
-		DockerImage: common.DockerImage,
-		CPULimit:    common.CPULimit,
-		MemoryLimit: common.MemoryLimit,
-		Language:    s.Language,
-		Corpus:      s.Set,
-		Sample:      s.RelPath,
-		Mode:        "correctness_gate",
-		Bytes:       s.Bytes,
-		Iterations:  count,
-		RSSKB:       maxRSSKB(),
-		Parity:      parity,
-		Error:       parity.Error,
-		Blocker:     blocker,
+		Schema:              resultSchema,
+		Repo:                common.Repo,
+		Commit:              common.Commit,
+		Branch:              common.Branch,
+		GoVersion:           common.GoVersion,
+		DockerImage:         common.DockerImage,
+		CPULimit:            common.CPULimit,
+		MemoryLimit:         common.MemoryLimit,
+		Language:            s.Language,
+		Corpus:              s.Set,
+		Sample:              s.RelPath,
+		Mode:                "correctness_gate",
+		RunID:               common.RunID,
+		SourceSHA256:        s.SHA256,
+		Bytes:               s.Bytes,
+		Iterations:          0,
+		RequestedIterations: count,
+		RSSKB:               maxRSSKB(),
+		Parity:              parity,
+		Error:               parity.Error,
+		Blocker:             blocker,
 	}
 }
 
@@ -1921,21 +2696,39 @@ func classify(row reportRow) string {
 	return "unclassified"
 }
 
+func pairedParseGapRows(rows []reportRow, lang string) []parsegap.Row {
+	var out []parsegap.Row
+	for _, row := range rows {
+		if row.Language != lang {
+			continue
+		}
+		out = append(out, parsegap.Row{
+			Key:      parsegap.SampleKey{RunID: row.RunID, Language: row.Language, Corpus: row.Corpus, Sample: row.Sample, SourceSHA256: row.SourceSHA256},
+			Mode:     row.Mode,
+			MedianNS: row.MedianNS,
+			Error:    row.Error,
+			Clean:    row.Parity.Clean,
+		})
+	}
+	return out
+}
+
+func pairedRatioText(rows []parsegap.Row, numerator, denominator string) (string, parsegap.Result) {
+	res := parsegap.PairedRatio(rows, numerator, denominator)
+	if !res.OK {
+		return "n/a", res
+	}
+	return fmt.Sprintf("%.2fx", res.Ratio), res
+}
+
 func renderSummary(rows []reportRow, languageOrder []string) string {
 	type key struct {
 		lang string
 		mode string
 	}
-	type cleanKey struct {
-		lang  string
-		mode  string
-		clean bool
-	}
 	by := make(map[key][]reportRow)
-	byClean := make(map[cleanKey][]reportRow)
 	for _, row := range rows {
 		by[key{row.Language, row.Mode}] = append(by[key{row.Language, row.Mode}], row)
-		byClean[cleanKey{row.Language, row.Mode, row.Parity.Clean}] = append(byClean[cleanKey{row.Language, row.Mode, row.Parity.Clean}], row)
 	}
 	langs := make([]string, 0)
 	seenLang := map[string]struct{}{}
@@ -1956,6 +2749,7 @@ func renderSummary(rows []reportRow, languageOrder []string) string {
 	fmt.Fprintf(&b, "Corpus-policy split: `clean_ratio`/`error_ratio` score the same go_full/cgo_full ratio as `go_full/cgo` but restricted to samples whose Go parse produced an accepted full-span tree (root spans [0,len(source)), no ERROR nodes, no early stop) versus samples that did not; `clean_files`/`error_files`/`error_share` report the underlying per-language file counts so a language cannot look artificially slow (or fast) from an error-dense corpus without that being visible.\n\n")
 	fmt.Fprintf(&b, "| lang | samples | parse | highlight | query | go_full/cgo | go_no_tree/cgo | go_query/cgo | go_edit | noop | clean_ratio | error_ratio | clean_files | error_files | error_share | blocker |\n")
 	fmt.Fprintf(&b, "| --- | ---: | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |\n")
+	var pairedNotes []string
 	for _, lang := range langs {
 		sampleCount := uniqueSamples(rows, lang)
 		blockers := map[string]struct{}{}
@@ -1967,16 +2761,14 @@ func renderSummary(rows []reportRow, languageOrder []string) string {
 				blockers[row.Blocker] = struct{}{}
 			}
 		}
-		cgoFull := averageMedian(by[key{lang, "cgo_full"}])
-		goFull := averageMedian(by[key{lang, "go_full"}])
-		goNoTree := averageMedian(by[key{lang, "go_no_tree"}])
-		goQuery := averageMedian(by[key{lang, "go_parse_query"}])
 		goEdit := averageMedian(by[key{lang, "go_edit"}])
 		goNoop := averageMedian(by[key{lang, "go_noop_incremental"}])
-		cleanCgoFull := averageMedian(byClean[cleanKey{lang, "cgo_full", true}])
-		cleanGoFull := averageMedian(byClean[cleanKey{lang, "go_full", true}])
-		errorCgoFull := averageMedian(byClean[cleanKey{lang, "cgo_full", false}])
-		errorGoFull := averageMedian(byClean[cleanKey{lang, "go_full", false}])
+		prows := pairedParseGapRows(rows, lang)
+		fullText, fullRes := pairedRatioText(prows, "go_full", "cgo_full")
+		queryText, queryRes := pairedRatioText(prows, "go_parse_query", "cgo_full")
+		cleanText, cleanRes := pairedRatioText(parsegap.FilterClean(prows, true), "go_full", "cgo_full")
+		errorText, errorRes := pairedRatioText(parsegap.FilterClean(prows, false), "go_full", "cgo_full")
+		pairedNotes = append(pairedNotes, fmt.Sprintf("- %s paired ratios: go_full/cgo_full matched=%d missing=%d; go_parse_query/cgo_full matched=%d missing=%d; clean matched=%d missing=%d; error matched=%d missing=%d; go_no_tree unavailable", lang, fullRes.Matched, fullRes.Missing, queryRes.Matched, queryRes.Missing, cleanRes.Matched, cleanRes.Missing, errorRes.Matched, errorRes.Missing))
 		cleanFileCount, errorFileCount := cleanErrorFileCounts(rows, lang)
 		fmt.Fprintf(&b, "| %s | %d | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %d | %d | %s | %s |\n",
 			lang,
@@ -1984,18 +2776,24 @@ func renderSummary(rows []reportRow, languageOrder []string) string {
 			parseGateString(rows, lang),
 			boolGateString(rows, lang, func(p paritySummary) *bool { return p.Highlight }),
 			boolGateString(rows, lang, func(p paritySummary) *bool { return p.Query }),
-			ratioString(goFull, cgoFull),
-			ratioString(goNoTree, cgoFull),
-			ratioString(goQuery, cgoFull),
+			fullText,
+			"n/a",
+			queryText,
 			nsString(goEdit),
 			nsString(goNoop),
-			ratioString(cleanGoFull, cleanCgoFull),
-			ratioString(errorGoFull, errorCgoFull),
+			cleanText,
+			errorText,
 			cleanFileCount,
 			errorFileCount,
 			fileShareString(errorFileCount, cleanFileCount+errorFileCount),
 			joinSet(blockers),
 		)
+	}
+	if len(pairedNotes) > 0 {
+		fmt.Fprintf(&b, "\nPaired-sample counts:\n\n")
+		for _, note := range pairedNotes {
+			fmt.Fprintf(&b, "%s\n", note)
+		}
 	}
 	return b.String()
 }
@@ -2204,10 +3002,15 @@ func filesForSet(repoRoot string, set corpusSetSpec) ([]string, error) {
 	var files []string
 	for _, file := range set.Files {
 		path := resolvePath(repoRoot, file)
-		if info, err := os.Stat(path); err == nil && !info.IsDir() {
-			if includeFile(path, set) {
-				files = append(files, path)
-			}
+		info, err := os.Stat(path)
+		if err != nil {
+			return nil, fmt.Errorf("declared file %q unavailable: %w", file, err)
+		}
+		if info.IsDir() {
+			return nil, fmt.Errorf("declared file %q is a directory", file)
+		}
+		if includeFile(path, set) {
+			files = append(files, path)
 		}
 	}
 	roots := set.Roots
@@ -2217,7 +3020,7 @@ func filesForSet(repoRoot string, set corpusSetSpec) ([]string, error) {
 	for _, root := range roots {
 		rootPath := resolvePath(repoRoot, root)
 		if _, err := os.Stat(rootPath); err != nil {
-			continue
+			return nil, fmt.Errorf("declared root %q unavailable: %w", root, err)
 		}
 		err := filepath.WalkDir(rootPath, func(path string, d fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
@@ -2465,6 +3268,7 @@ func captureEnvironment() map[string]string {
 	keys := []string{
 		"GOMAXPROCS",
 		"GOMEMLIMIT",
+		"GOT_PARSE_PHASE_TIMING",
 		"GTS_PARSE_GAP_DOCKER_IMAGE",
 		"GTS_PARSE_GAP_CPUS",
 		"GTS_PARSE_GAP_MEMORY",
