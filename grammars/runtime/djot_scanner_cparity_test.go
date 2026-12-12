@@ -3,6 +3,7 @@
 package grammarruntime
 
 import (
+	"bytes"
 	"testing"
 	"time"
 )
@@ -64,4 +65,216 @@ func TestDjotScannerCParityReproducers(t *testing.T) {
 			t.Fatalf("serialize len after short deserialize = %d, want 5", n)
 		}
 	})
+}
+
+func djotL7ValidMask(toks ...int) []bool {
+	v := make([]bool, djotTokenCount)
+	for _, tok := range toks {
+		v[tok] = true
+	}
+	return v
+}
+
+func djotL7ScanAt(t *testing.T, sc DjotExternalScanner, payload any, src string, pos int, valid []bool) portScanResult {
+	t.Helper()
+	done := make(chan portScanResult, 1)
+	go func() { done <- portScanAt(sc, payload, src, pos, valid) }()
+	select {
+	case got := <-done:
+		return got
+	case <-time.After(10 * time.Second):
+		t.Fatalf("djot scan of %q at %d did not finish within 10s", src, pos)
+		return portScanResult{}
+	}
+}
+
+func djotL7State(t *testing.T, payload any) *djotScannerState {
+	t.Helper()
+	st, ok := payload.(*djotScannerState)
+	if !ok {
+		t.Fatalf("payload is %T, want *djotScannerState", payload)
+	}
+	return st
+}
+
+func djotL7Serialize(t *testing.T, sc DjotExternalScanner, payload any) []byte {
+	t.Helper()
+	buf := make([]byte, 64)
+	n := sc.Serialize(payload, buf)
+	return append([]byte(nil), buf[:n]...)
+}
+
+// TestDjotDefinitionMarkerSpan: C/src/scanner.c:1734-1745 marks the
+// definition marker at the colon, leaving the following space unconsumed.
+func TestDjotDefinitionMarkerSpan(t *testing.T) {
+	sc := DjotExternalScanner{}
+	valid := djotL7ValidMask(djotTokListMarkerDefinition)
+
+	if got := djotL7ScanAt(t, sc, sc.Create(), "", 0, valid); got.ok {
+		t.Errorf("empty input: Scan returned true, want false")
+	}
+
+	for _, src := range []string{": x", ": ", ":  x"} {
+		payload := sc.Create()
+		got := djotL7ScanAt(t, sc, payload, src, 0, valid)
+		portWantScan(t, src, got, true, djotDefaultSymTable[djotTokListMarkerDefinition], 1)
+		if got.start != 0 || got.end != 1 || got.pos != 1 {
+			t.Errorf("%q span start/end/cursor = %d/%d/%d, want 0/1/1", src, got.start, got.end, got.pos)
+		}
+		st := djotL7State(t, payload)
+		if len(st.openBlocks) != 1 || st.openBlocks[0].blockType != djotListDefinition || st.openBlocks[0].data != 1 {
+			t.Errorf("%q openBlocks = %+v, want one djotListDefinition with data 1", src, st.openBlocks)
+		}
+	}
+
+	payload := sc.Create()
+	if got := djotL7ScanAt(t, sc, payload, ":x", 0, valid); got.ok {
+		t.Errorf("%q: Scan returned %v (%+v), want false", ":x", got.ok, got)
+	}
+}
+
+// TestDjotTableCellStateUnderflow: C/src/scanner.c:2055,2076-2094,3184
+// decrements the uint8 table-row data unconditionally, wrapping 0 to 255.
+func TestDjotTableCellStateUnderflow(t *testing.T) {
+	sc := DjotExternalScanner{}
+	src := "|x|y|\n"
+
+	if got := djotL7ScanAt(t, sc, sc.Create(), "", 0, djotL7ValidMask(djotTokTableRowBegin)); got.ok {
+		t.Errorf("empty input: Scan returned true, want false")
+	}
+
+	payload := sc.Create()
+	got := djotL7ScanAt(t, sc, payload, src, 0, djotL7ValidMask(djotTokTableRowBegin))
+	portWantScan(t, "row-begin", got, true, djotDefaultSymTable[djotTokTableRowBegin], 1)
+
+	cases := []struct {
+		name string
+		pos  int
+		end  uint32
+		data byte
+	}{
+		{"first-cell-end", 2, 3, 0xff},
+		{"second-cell-end", 4, 5, 0xfe},
+	}
+	for _, tc := range cases {
+		got := djotL7ScanAt(t, sc, payload, src, tc.pos, djotL7ValidMask(djotTokTableCellEnd))
+		portWantScan(t, tc.name, got, true, djotDefaultSymTable[djotTokTableCellEnd], tc.end)
+		if got.pos != int(tc.end) {
+			t.Errorf("%s: cursor = %d, want %d", tc.name, got.pos, tc.end)
+		}
+		want := []byte{0, 0, 0, 0, 1, byte(djotTableRow), tc.data}
+		if state := djotL7Serialize(t, sc, payload); !bytes.Equal(state, want) {
+			t.Errorf("%s: serialized state = %v, want %v", tc.name, state, want)
+		}
+	}
+
+	got = djotL7ScanAt(t, sc, payload, src, 5, djotL7ValidMask(djotTokTableRowEndNewline))
+	portWantScan(t, "row-end-newline", got, true, djotDefaultSymTable[djotTokTableRowEndNewline], 6)
+	if st := djotL7State(t, payload); len(st.openBlocks) != 0 {
+		t.Errorf("after row-end-newline: openBlocks = %+v, want none", st.openBlocks)
+	}
+	if state := djotL7Serialize(t, sc, payload); !bytes.Equal(state, []byte{0, 0, 0, 0, 0}) {
+		t.Errorf("after row-end-newline: serialized state = %v, want [0 0 0 0 0]", state)
+	}
+}
+
+// TestDjotMissingQuoteLevelCloseState: C/src/scanner.c:445-453,490-515,
+// 903-917,2951-2956. With no block at the requested level, close_blocks
+// still does blocks_to_close += count-1, i.e. 0+0-1 wraps to 255.
+func TestDjotMissingQuoteLevelCloseState(t *testing.T) {
+	sc := DjotExternalScanner{}
+	valid := djotL7ValidMask(djotTokBlockClose)
+
+	if got := djotL7ScanAt(t, sc, sc.Create(), "", 0, valid); got.ok {
+		t.Errorf("empty input: Scan returned true, want false")
+	}
+
+	payload := sc.Create()
+	sc.Deserialize(payload, []byte{0, 0, 0, 0, 1, 0, 2})
+	st := djotL7State(t, payload)
+	if len(st.openBlocks) != 1 || st.openBlocks[0].blockType != djotBlockQuote || st.openBlocks[0].data != 2 {
+		t.Fatalf("restored openBlocks = %+v, want one djotBlockQuote with data 2", st.openBlocks)
+	}
+
+	got := djotL7ScanAt(t, sc, payload, "x", 0, valid)
+	portWantScan(t, "missing-level-close", got, true, djotDefaultSymTable[djotTokBlockClose], 0)
+	if got.start != 0 || got.pos != 0 {
+		t.Errorf("missing-level-close span start/cursor = %d/%d, want 0/0", got.start, got.pos)
+	}
+	if state := djotL7Serialize(t, sc, payload); !bytes.Equal(state, []byte{0xff, 0, 0, 0, 0}) {
+		t.Errorf("after missing-level-close: serialized state = %v, want [255 0 0 0 0]", state)
+	}
+
+	// The next scan sees a nonzero pending count with an empty block stack
+	// and returns the ignored token, matching the C fallback branch.
+	got = djotL7ScanAt(t, sc, payload, "x", 0, valid)
+	portWantScan(t, "following-scan", got, true, djotDefaultSymTable[djotTokIgnored], 0)
+
+	// Matching one-block control: count 1 leaves the pending count at 0.
+	onePayload := sc.Create()
+	sc.Deserialize(onePayload, []byte{0, 0, 0, 0, 1, byte(djotBlockQuote), 1})
+	got = djotL7ScanAt(t, sc, onePayload, "x", 0, valid)
+	portWantScan(t, "one-block-close", got, true, djotDefaultSymTable[djotTokBlockClose], 0)
+	if state := djotL7Serialize(t, sc, onePayload); !bytes.Equal(state, []byte{0, 0, 0, 0, 0}) {
+		t.Errorf("one-block-close: serialized state = %v, want [0 0 0 0 0]", state)
+	}
+	if got := djotL7ScanAt(t, sc, onePayload, "x", 0, valid); got.ok {
+		t.Errorf("one-block-close following scan: Scan returned true, want false")
+	}
+
+	// Multiple-block control: count 2 sets the pending count to 1.
+	multiPayload := sc.Create()
+	sc.Deserialize(multiPayload, []byte{0, 0, 0, 0, 2, byte(djotBlockQuote), 1, byte(djotBlockQuote), 2})
+	got = djotL7ScanAt(t, sc, multiPayload, "x", 0, valid)
+	portWantScan(t, "multi-block-close", got, true, djotDefaultSymTable[djotTokBlockClose], 0)
+	want := []byte{1, 0, 0, 0, 1, byte(djotBlockQuote), 1}
+	if state := djotL7Serialize(t, sc, multiPayload); !bytes.Equal(state, want) {
+		t.Errorf("multi-block-close: serialized state = %v, want %v", state, want)
+	}
+}
+
+// TestDjotOrderedListCharacterWidth: C/src/scanner.c:946-984,1018-1025,
+// 1181-1192. The candidate char is narrowed to C char before classification,
+// while the punctuation and space checks use the full lookahead.
+func TestDjotOrderedListCharacterWidth(t *testing.T) {
+	sc := DjotExternalScanner{}
+
+	if got := djotL7ScanAt(t, sc, sc.Create(), "", 0, djotL7ValidMask(djotTokListMarkerDecimalPeriod)); got.ok {
+		t.Errorf("empty input: Scan returned true, want false")
+	}
+
+	cases := []struct {
+		name      string
+		src       string
+		tok       int
+		accept    bool
+		end       uint32
+		wantBlock djotBlockType
+	}{
+		{"dotless-i-decimal-period", "\u0131. x", djotTokListMarkerDecimalPeriod, true, 4, djotListDecimalPeriod},
+		{"s-caron-lower-alpha-period", "\u0161. x", djotTokListMarkerLowerAlphaPeriod, true, 4, djotListLowerAlphaPeriod},
+		{"u-tilde-lower-roman-period", "\u0169. x", djotTokListMarkerLowerRomanPeriod, true, 4, djotListLowerRomanPeriod},
+		{"ascii-decimal-period", "1. x", djotTokListMarkerDecimalPeriod, true, 3, djotListDecimalPeriod},
+		{"multibyte-period-punctuation-rejected", "1\u012e x", djotTokListMarkerDecimalPeriod, false, 0, 0},
+		{"nonmatching-char", "\u00e9. x", djotTokListMarkerDecimalPeriod, false, 0, 0},
+		{"unterminated-marker", "1.", djotTokListMarkerDecimalPeriod, false, 0, 0},
+	}
+	for _, tc := range cases {
+		payload := sc.Create()
+		got := djotL7ScanAt(t, sc, payload, tc.src, 0, djotL7ValidMask(tc.tok))
+		if !tc.accept {
+			if got.ok {
+				t.Errorf("%s (%q): Scan returned true (%+v), want false", tc.name, tc.src, got)
+			}
+			continue
+		}
+		portWantScan(t, tc.name, got, true, djotDefaultSymTable[tc.tok], tc.end)
+		if got.start != 0 || got.pos != int(tc.end) {
+			t.Errorf("%s: start/cursor = %d/%d, want 0/%d", tc.name, got.start, got.pos, tc.end)
+		}
+		st := djotL7State(t, payload)
+		if len(st.openBlocks) != 1 || st.openBlocks[0].blockType != tc.wantBlock || st.openBlocks[0].data != 1 {
+			t.Errorf("%s: openBlocks = %+v, want one block of type %d with data 1", tc.name, st.openBlocks, tc.wantBlock)
+		}
+	}
 }

@@ -731,9 +731,7 @@ func djotCountBlocks(s *djotScannerState, bt djotBlockType) uint8 {
 func djotCloseBlocks(s *djotScannerState, lexer *gotreesitter.ExternalLexer, count int) {
 	if len(s.openBlocks) > 0 {
 		djotRemoveBlock(s)
-		if count > 1 {
-			s.blocksToClose = s.blocksToClose + uint8(count) - 1
-		}
+		s.blocksToClose = s.blocksToClose + uint8(count) - 1 // C/src/scanner.c:490-515
 	}
 	djotSetResult(s, lexer, djotTokBlockClose)
 }
@@ -1239,7 +1237,8 @@ func djotScanOrderedListType(s *djotScannerState, lexer *gotreesitter.ExternalLe
 	var scannedUpperAlpha uint8
 
 	for !scanmode.AtEOF(lexer) {
-		c := lexer.Lookahead()
+		// C/src/scanner.c:1018-1025: char c = lexer->lookahead narrows to signed char.
+		c := rune(int8(scanmode.CLookahead(lexer)))
 
 		if canBeDecimal {
 			if djotMatchesOrderedList(djotDecimal, c) {
@@ -1837,7 +1836,6 @@ func djotParseColon(s *djotScannerState, lexer *gotreesitter.ExternalLexer, vs [
 
 	if lexer.Lookahead() == ' ' {
 		if djotValid(vs, djotTokListMarkerDefinition) {
-			djotAdvance(s, lexer) // consume ' '
 			djotEnsureListOpen(s, djotListDefinition, s.indent+1)
 			djotSetResult(s, lexer, djotTokListMarkerDefinition)
 			lexer.MarkEnd()
@@ -2138,9 +2136,7 @@ func djotParseTableCellEnd(s *djotScannerState, lexer *gotreesitter.ExternalLexe
 	if top == nil || top.blockType != djotTableRow {
 		return false
 	}
-	if top.data > 0 {
-		top.data--
-	}
+	top.data-- // uint8 wraps 0 -> 255, as in C/src/scanner.c:2076-2094
 	djotAdvance(s, lexer)
 	djotSetResult(s, lexer, djotTokTableCellEnd)
 	lexer.MarkEnd()
