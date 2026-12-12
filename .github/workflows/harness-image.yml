@@ -75,10 +75,14 @@ jobs:
         run: |
           set -uo pipefail
           saved_key="cgo-harness-image-${{ steps.recipe.outputs.digest }}-${{ steps.recipe.outputs.stamp }}-${{ github.run_id }}"
-          entries=$(gh cache list --key cgo-harness-image- --limit 100 --json id,key) || {
+          entries=$(gh cache list --key cgo-harness-image- --ref "$GITHUB_REF" --limit 100 --json id,key) || {
             echo "::warning::failed to list harness image caches; stale entries were not deleted"
             exit 0
           }
+          if ! printf '%s\n' "$entries" | jq -e --arg saved_key "$saved_key" 'any(.[]; .key == $saved_key)' > /dev/null; then
+            echo "::warning::the new harness image cache entry was not found; stale entries were kept"
+            exit 0
+          fi
           printf '%s\n' "$entries" | jq -r '.[] | "\(.id) \(.key)"' | while read -r id key; do
             [[ -n "${id:-}" ]] || continue
             [[ "$key" == "$saved_key" ]] && continue
