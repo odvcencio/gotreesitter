@@ -325,10 +325,18 @@ func readTimeSites(path string) ([]timeSite, error) {
 	if err := json.Unmarshal(b, &f); err != nil {
 		return nil, err
 	}
+	seen := map[string]bool{}
 	for i, st := range f.Sites {
 		if st.Label == "" {
 			return nil, fmt.Errorf("site %d has no label", i)
 		}
+		if st.Label == "fresh" {
+			return nil, fmt.Errorf("site %d label %q is reserved for the fresh-parse workload", i, st.Label)
+		}
+		if seen[st.Label] {
+			return nil, fmt.Errorf("duplicate site label %q", st.Label)
+		}
+		seen[st.Label] = true
 		if len(st.Text) == 0 {
 			return nil, fmt.Errorf("site %s has no edited text", st.Label)
 		}

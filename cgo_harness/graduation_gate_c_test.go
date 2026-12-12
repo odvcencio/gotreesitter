@@ -1072,10 +1072,17 @@ func gradMapStateIn(goToC, cToGo map[uint32]uint32, gs, cs uint32) bool {
 	return true
 }
 
-// gradBeginChain marks the start of a new incremental chain. The Go-to-C
-// state bijection is a property of the two parse tables, so committed
-// pairs deliberately carry across chains (2033-2).
-func gradBeginChain(_ *gradRecordMatcher) {}
+// gradRunChains builds the record and core matchers once and runs each
+// chain with them. The Go-to-C state bijection is a property of the two
+// parse tables, so committed pairs deliberately carry across chains
+// (2033-2): a per-chain reset or rebuild would discard them.
+func gradRunChains(newMatcher func() *gradRecordMatcher, chains ...func(rec, core *gradRecordMatcher)) {
+	rec := newMatcher()
+	core := newMatcher()
+	for _, chain := range chains {
+		chain(rec, core)
+	}
+}
 
 func gradCloneStateMap(m map[uint32]uint32) map[uint32]uint32 {
 	if m == nil {
@@ -1274,23 +1281,35 @@ func TestGradRecordMatcher(t *testing.T) {
 }
 
 // TestGradRecordMatcherChainStartKeepsBijection is the 2033-2 regression:
-// starting a new chain must not discard committed state pairs.
+// starting a new chain must not discard committed state pairs. Both chains
+// run through gradRunChains, which builds the matchers once, so a per-chain
+// reset or rebuild in run would let chain 2 accept 68->78 and fail here.
 func TestGradRecordMatcherChainStartKeepsBijection(t *testing.T) {
 	gradRun(t)
-	m := newGradRecordMatcherMode(t.TempDir(), true)
-	if d := m.compareDumps("st=70 flst=68", "st=76 flst=77"); d != "" {
-		t.Fatalf("session chain first mapping rejected: %s", d)
+	newMatcher := func() *gradRecordMatcher {
+		return newGradRecordMatcherMode(t.TempDir(), true)
 	}
-	if d := m.compareDumps("st=68", "st=77"); d != "" {
-		t.Fatalf("session chain second mapping rejected: %s", d)
+	chain1 := func(rec, core *gradRecordMatcher) {
+		for i, m := range []*gradRecordMatcher{rec, core} {
+			if d := m.compareDumps("st=70 flst=68", "st=76 flst=77"); d != "" {
+				t.Fatalf("chain 1 matcher %d: first mapping rejected: %s", i, d)
+			}
+			if d := m.compareDumps("st=68", "st=77"); d != "" {
+				t.Fatalf("chain 1 matcher %d: second mapping rejected: %s", i, d)
+			}
+		}
 	}
-	gradBeginChain(m)
-	if d := m.compareDumps("st=68", "st=78"); d == "" {
-		t.Fatal("contradictory mapping 68->78 accepted after chain start")
+	chain2 := func(rec, core *gradRecordMatcher) {
+		for i, m := range []*gradRecordMatcher{rec, core} {
+			if d := m.compareDumps("st=68", "st=78"); d == "" {
+				t.Fatalf("chain 2 matcher %d: contradictory mapping 68->78 accepted after chain start", i)
+			}
+			if d := m.compareDumps("st=68", "st=77"); d != "" {
+				t.Fatalf("chain 2 matcher %d: consistent mapping rejected after chain start: %s", i, d)
+			}
+		}
 	}
-	if d := m.compareDumps("st=68", "st=77"); d != "" {
-		t.Fatalf("consistent mapping rejected after chain start: %s", d)
-	}
+	gradRunChains(newMatcher, chain1, chain2)
 }
 
 func TestGraduationIncremental(t *testing.T) {
@@ -1320,8 +1339,6 @@ func TestGraduationIncremental(t *testing.T) {
 	var service gradService
 	lastIncr := 0
 	recordSteps, recordEqual := 0, 0
-	recMatcher := newGradRecordMatcher(t, c)
-	coreMatcher := newGradRecordMatcher(t, c)
 	var coreTally gradCoreRecordTally
 	core := ccoreNew(c.lang)
 	var coreTree bindtest.Tree
@@ -1331,9 +1348,7 @@ func TestGraduationIncremental(t *testing.T) {
 			first = id + ": " + what
 		}
 	}
-	run := func(chain []gradStep) {
-		gradBeginChain(recMatcher)
-		gradBeginChain(coreMatcher)
+	run := func(chain []gradStep, recMatcher, coreMatcher *gradRecordMatcher) {
 		for _, st := range chain {
 			var next *g.Tree
 			var err error
@@ -1485,17 +1500,27 @@ func TestGraduationIncremental(t *testing.T) {
 		core.Release(coreTree)
 		tree, cTree, cStale = nil, nil, nil
 	}
-	run(chain)
-	oldSteps, oldEq, oldRecords, oldRecordEqual, oldCDiff, oldCUnapproved := steps, eqC, recordSteps, recordEqual, cDiff, cUnapproved
-	oldCoreTally := coreTally
-	oldService := service
-	oldService.reasons = gradCopyMap(service.reasons)
-	cleanSource, cleanName := gradCleanSource(t, c, 4<<10)
+	var oldSteps, oldEq, oldRecords, oldRecordEqual, oldCDiff, oldCUnapproved int
+	var oldCoreTally gradCoreRecordTally
+	var oldService gradService
+	var cleanSource []byte
+	var cleanName string
 	var cleanChain []gradStep
-	if cleanSource != nil {
-		cleanChain = gradCleanEdits(t, c, cleanSource, 48, 4242)
-		run(append([]gradStep{{id: "clean-base", src: cleanSource}}, cleanChain...))
+	sessionChain := func(rec, core *gradRecordMatcher) {
+		run(chain, rec, core)
+		oldSteps, oldEq, oldRecords, oldRecordEqual, oldCDiff, oldCUnapproved = steps, eqC, recordSteps, recordEqual, cDiff, cUnapproved
+		oldCoreTally = coreTally
+		oldService = service
+		oldService.reasons = gradCopyMap(service.reasons)
 	}
+	cleanChainRun := func(rec, core *gradRecordMatcher) {
+		cleanSource, cleanName = gradCleanSource(t, c, 4<<10)
+		if cleanSource != nil {
+			cleanChain = gradCleanEdits(t, c, cleanSource, 48, 4242)
+			run(append([]gradStep{{id: "clean-base", src: cleanSource}}, cleanChain...), rec, core)
+		}
+	}
+	gradRunChains(func() *gradRecordMatcher { return newGradRecordMatcher(t, c) }, sessionChain, cleanChainRun)
 	cleanIncremental := service.incremental - oldService.incremental
 	status, reason := gradIncrementalVerdict(gradIncrementalCounts{steps: steps, edits: edits, recordSteps: recordSteps, equalTrees: eqC, equalRecords: recordEqual, invalidService: service.invalid, cDifferences: cDiff, unapproved: cUnapproved, coreEdits: coreTally.edits, coreRecordSteps: coreTally.compared, coreEqualRecords: coreTally.equal})
 	if service.invalid != 0 {
@@ -2728,6 +2753,256 @@ func gradLegacyBaselineTimes(bin string, lang string, size int, src []byte, site
 	}
 	return times, nil
 }
+
+// gradCandidateTimeRequest is one seed's candidate timing job: the source,
+// the edit sites, the seed and the label order the child process times.
+type gradCandidateTimeRequest struct {
+	Lang  string
+	Size  int
+	Src   []byte
+	Sites []gradTypedSite
+	Seed  int64
+	Order []string
+}
+
+// gradCandidateTimeLauncher runs one candidate timing job and returns the
+// child's stdout (its GRADTIME lines). It is injected so tests can count
+// dispatches without launching processes.
+type gradCandidateTimeLauncher func(gradCandidateTimeRequest) (string, error)
+
+// gradMeasureRoute times one seed on the candidate route in its own
+// process (via launch) and validates the child's complete observations:
+// exactly one GRADTIME per label for this seed, as for the baseline.
+func gradMeasureRoute(req gradCandidateTimeRequest, launch gradCandidateTimeLauncher) (map[string][]gradBaselineTiming, error) {
+	if launch == nil {
+		return nil, fmt.Errorf("candidate seed %d: no launcher", req.Seed)
+	}
+	out, err := launch(req)
+	if err != nil {
+		return nil, fmt.Errorf("candidate seed %d: %w", req.Seed, err)
+	}
+	times := gradParseBaselineTimes(out)
+	labels := []string{"fresh"}
+	for _, st := range req.Sites {
+		labels = append(labels, st.label)
+	}
+	if problem := gradBaselineTimingSetComplete(times, labels, []int64{req.Seed}); problem != "" {
+		return nil, fmt.Errorf("candidate seed %d timings incomplete: %s", req.Seed, problem)
+	}
+	return times, nil
+}
+
+// gradLaunchCandidateTimeChild writes the source and sites to a temporary
+// folder and re-executes this test binary for the dedicated child test,
+// one process per seed, mirroring gradLegacyBaselineTimes for the baseline.
+func gradLaunchCandidateTimeChild(req gradCandidateTimeRequest) (string, error) {
+	dir, err := os.MkdirTemp("", "grad-candidate-time-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+	srcPath := filepath.Join(dir, "source")
+	sitesPath := filepath.Join(dir, "sites.json")
+	if err := os.WriteFile(srcPath, req.Src, 0o644); err != nil {
+		return "", err
+	}
+	file := struct{ Sites []gradBaselineSite }{Sites: make([]gradBaselineSite, 0, len(req.Sites))}
+	for _, st := range req.Sites {
+		file.Sites = append(file.Sites, gradBaselineSite{Label: st.label, Text: st.text, Edit: st.edit})
+	}
+	siteBytes, err := json.Marshal(file)
+	if err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(sitesPath, siteBytes, 0o644); err != nil {
+		return "", err
+	}
+	cmd := exec.Command(os.Args[0],
+		"-test.run=^TestGraduationTimeCandidateChild$",
+		"-test.v", "-test.timeout=600s")
+	cmd.Env = append(os.Environ(),
+		"GRAD_TIME_CHILD=1",
+		"GRAD_LANG="+req.Lang,
+		"GRAD_TIME_SOURCE="+srcPath,
+		"GRAD_TIME_SITES="+sitesPath,
+		"GRAD_TIME_SEED="+strconv.FormatInt(req.Seed, 10),
+		"GRAD_TIME_ORDER="+strings.Join(req.Order, ","),
+		"GRAD_TIME_SIZE_KIB="+strconv.Itoa(req.Size>>10),
+	)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		detail := strings.TrimSpace(stderr.String())
+		if len(detail) > 200 {
+			detail = detail[len(detail)-200:]
+		}
+		return "", fmt.Errorf("candidate time child failed: %v: %s", err, detail)
+	}
+	return stdout.String(), nil
+}
+
+// TestGraduationTimeCandidateChild is the per-seed candidate child process
+// for item 10, re-executed by gradLaunchCandidateTimeChild with
+// GRAD_TIME_CHILD=1. It does the same warm-up as the legacy baseline (one
+// fresh parse plus an edit+reparse per site), times one seeded round in
+// the supplied order printing GRADTIME lines, and verifies the route
+// counters for the round. Without the env marker it skips.
+func TestGraduationTimeCandidateChild(t *testing.T) {
+	if os.Getenv("GRAD_TIME_CHILD") != "1" {
+		t.Skip("candidate time child only (GRAD_TIME_CHILD=1)")
+	}
+	c := gradLoad(t)
+	src, err := os.ReadFile(os.Getenv("GRAD_TIME_SOURCE"))
+	if err != nil {
+		t.Fatalf("candidate child source: %v", err)
+	}
+	siteBytes, err := os.ReadFile(os.Getenv("GRAD_TIME_SITES"))
+	if err != nil {
+		t.Fatalf("candidate child sites: %v", err)
+	}
+	var file struct{ Sites []gradBaselineSite }
+	if err := json.Unmarshal(siteBytes, &file); err != nil {
+		t.Fatalf("candidate child sites json: %v", err)
+	}
+	seed, err := strconv.ParseInt(os.Getenv("GRAD_TIME_SEED"), 10, 64)
+	if err != nil || seed == 0 {
+		t.Fatalf("candidate child seed=%q err=%v", os.Getenv("GRAD_TIME_SEED"), err)
+	}
+	order := strings.Split(os.Getenv("GRAD_TIME_ORDER"), ",")
+	kib, err := strconv.Atoi(os.Getenv("GRAD_TIME_SIZE_KIB"))
+	if err != nil || kib == 0 {
+		kib = len(src) >> 10
+	}
+	rp := gradRoute(c.lang)
+	siteByLabel := map[string]gradBaselineSite{}
+	for _, st := range file.Sites {
+		siteByLabel[st.Label] = st
+		base, err := rp.Parse(src)
+		if err != nil || base == nil {
+			t.Fatalf("warm-up parse: %v", err)
+		}
+		base.Edit(st.Edit)
+		next, err := rp.ParseIncremental(st.Text, base)
+		if err != nil || next == nil {
+			base.Release()
+			t.Fatalf("warm-up reparse: %v", err)
+		}
+		if base != next {
+			base.Release()
+		}
+		next.Release()
+	}
+	_, beforeFresh, beforeIncr := bind.RouteCounters()
+	for _, label := range order {
+		if label == "fresh" {
+			runtime.GC()
+			t0 := time.Now()
+			tree, err := rp.Parse(src)
+			duration := time.Since(t0)
+			if err != nil || tree == nil {
+				t.Fatalf("fresh parse: %v", err)
+			}
+			fmt.Printf("GRADTIME label=fresh size_kib=%d seed=%d ms=%.6f\n", kib, seed, float64(duration.Nanoseconds())/1e6)
+			tree.Release()
+			continue
+		}
+		st, ok := siteByLabel[label]
+		if !ok {
+			t.Fatalf("candidate child unknown label %q", label)
+		}
+		base, err := rp.Parse(src)
+		if err != nil || base == nil {
+			t.Fatalf("edit base: %v", err)
+		}
+		runtime.GC()
+		start := time.Now()
+		base.Edit(st.Edit)
+		editDuration := time.Since(start)
+		reparseStart := time.Now()
+		next, err := rp.ParseIncremental(st.Text, base)
+		reparseDuration := time.Since(reparseStart)
+		totalDuration := time.Since(start)
+		if err != nil || next == nil {
+			t.Fatalf("edit reparse: %v", err)
+		}
+		fmt.Printf("GRADTIME label=%s size_kib=%d seed=%d ms=%.6f edit_ms=%.6f reparse_ms=%.6f\n",
+			st.Label, kib, seed,
+			float64(totalDuration.Nanoseconds())/1e6,
+			float64(editDuration.Nanoseconds())/1e6,
+			float64(reparseDuration.Nanoseconds())/1e6)
+		if base != next {
+			base.Release()
+		}
+		next.Release()
+	}
+	_, afterFresh, afterIncr := bind.RouteCounters()
+	if afterFresh-beforeFresh != int64(1+len(file.Sites)) || afterIncr-beforeIncr != int64(len(file.Sites)) {
+		t.Fatalf("item 10 seed=%d fresh=%d want=%d incremental=%d want=%d", seed, afterFresh-beforeFresh, 1+len(file.Sites), afterIncr-beforeIncr, len(file.Sites))
+	}
+}
+
+// TestGradMeasureRouteDispatchesOneChildPerSeed is the item 10 regression
+// for process sharing: the candidate must be timed in a fresh child
+// process per seed (as the baseline already is), not in this long-lived
+// test process across all seeds. The injected launcher counts dispatches;
+// a child whose GRADTIME lines omit a label must fail the round.
+func TestGradMeasureRouteDispatchesOneChildPerSeed(t *testing.T) {
+	gradRun(t)
+	sites := []gradTypedSite{
+		{label: "edit", text: []byte("package p //x\n")},
+		{label: "typed", text: []byte("package p //y\n")},
+	}
+	labels := []string{"fresh", "edit", "typed"}
+	seeds := make([]int64, 20)
+	for i := range seeds {
+		seeds[i] = int64(i + 1)
+	}
+	schedules := gradSeedSchedules(seeds, labels)
+	calls := 0
+	var gotSeeds []int64
+	fake := gradCandidateTimeLauncher(func(req gradCandidateTimeRequest) (string, error) {
+		calls++
+		gotSeeds = append(gotSeeds, req.Seed)
+		var b strings.Builder
+		for _, label := range req.Order {
+			if label == "fresh" {
+				fmt.Fprintf(&b, "GRADTIME label=fresh size_kib=%d seed=%d ms=1.000000\n", req.Size>>10, req.Seed)
+			} else {
+				fmt.Fprintf(&b, "GRADTIME label=%s size_kib=%d seed=%d ms=2.000000 edit_ms=0.500000 reparse_ms=1.500000\n", label, req.Size>>10, req.Seed)
+			}
+		}
+		return b.String(), nil
+	})
+	for _, sch := range schedules {
+		req := gradCandidateTimeRequest{Lang: "go", Size: 32 << 10, Src: []byte("package p\n"), Sites: sites, Seed: sch.Seed, Order: sch.Labels}
+		times, err := gradMeasureRoute(req, fake)
+		if err != nil {
+			t.Fatalf("seed %d: %v", sch.Seed, err)
+		}
+		for _, label := range labels {
+			if len(times[label]) != 1 {
+				t.Fatalf("seed %d label %s: %d observations, want 1", sch.Seed, label, len(times[label]))
+			}
+		}
+	}
+	if calls != 20 {
+		t.Fatalf("candidate launcher called %d times for 20 seeds, want one child process per seed", calls)
+	}
+	for i, seed := range seeds {
+		if gotSeeds[i] != seed {
+			t.Fatalf("dispatch %d seed=%d, want %d", i, gotSeeds[i], seed)
+		}
+	}
+	omit := gradCandidateTimeLauncher(func(req gradCandidateTimeRequest) (string, error) {
+		return fmt.Sprintf("GRADTIME label=fresh size_kib=%d seed=%d ms=1.000000\n", req.Size>>10, req.Seed), nil
+	})
+	req := gradCandidateTimeRequest{Lang: "go", Size: 32 << 10, Src: []byte("package p\n"), Sites: sites, Seed: 99, Order: labels}
+	if _, err := gradMeasureRoute(req, omit); err == nil {
+		t.Fatal("a child omitting the edit/typed labels was accepted")
+	}
+}
+
 func TestGraduationTime(t *testing.T) {
 	c := gradLoad(t)
 	const rounds = 20
@@ -2828,49 +3103,18 @@ func TestGraduationTime(t *testing.T) {
 			routeVals[label], routeEdits[label], routeReparses[label] = []float64{}, []float64{}, []float64{}
 			baseVals[label], baseEdits[label], baseReparses[label] = []float64{}, []float64{}, []float64{}
 		}
-		measureRoute := func(sch gradSeedSchedule) {
-			_, beforeFresh, beforeIncr := bind.RouteCounters()
-			for _, label := range sch.Labels {
-				if label == "fresh" {
-					runtime.GC()
-					t0 := time.Now()
-					tree, err := rp.Parse(src)
-					duration := time.Since(t0)
-					if err != nil || tree == nil {
-						t.Fatalf("fresh parse: %v", err)
-					}
-					routeVals["fresh"] = append(routeVals["fresh"], float64(duration.Nanoseconds())/1e6)
-					tree.Release()
-					continue
-				}
-				st := siteByLabel[label]
-				base, err := rp.Parse(src)
-				if err != nil || base == nil {
-					t.Fatalf("edit base: %v", err)
-				}
-				runtime.GC()
-				start := time.Now()
-				base.Edit(st.edit)
-				editDuration := time.Since(start)
-				reparseStart := time.Now()
-				next, err := rp.ParseIncremental(st.text, base)
-				reparseDuration := time.Since(reparseStart)
-				totalDuration := time.Since(start)
-				if err != nil || next == nil {
-					t.Fatalf("edit reparse: %v", err)
-				}
-				routeVals[st.label] = append(routeVals[st.label], float64(totalDuration.Nanoseconds())/1e6)
-				routeEdits[st.label] = append(routeEdits[st.label], float64(editDuration.Nanoseconds())/1e6)
-				routeReparses[st.label] = append(routeReparses[st.label], float64(reparseDuration.Nanoseconds())/1e6)
-				if base != next {
-					base.Release()
-				}
-				next.Release()
+		measureCandidate := func(sch gradSeedSchedule) error {
+			times, err := gradMeasureRoute(gradCandidateTimeRequest{Lang: c.name, Size: size, Src: src, Sites: sites, Seed: sch.Seed, Order: sch.Labels}, gradLaunchCandidateTimeChild)
+			if err != nil {
+				return err
 			}
-			_, afterFresh, afterIncr := bind.RouteCounters()
-			if afterFresh-beforeFresh != int64(1+len(sites)) || afterIncr-beforeIncr != int64(len(sites)) {
-				t.Fatalf("item 10 input=%s size=%d seed=%d fresh=%d want=%d incremental=%d want=%d", "route", size, sch.Seed, afterFresh-beforeFresh, 1+len(sites), afterIncr-beforeIncr, len(sites))
+			for _, label := range labels {
+				timing := times[label][0]
+				routeVals[label] = append(routeVals[label], timing.ms)
+				routeEdits[label] = append(routeEdits[label], timing.editMS)
+				routeReparses[label] = append(routeReparses[label], timing.reparseMS)
 			}
+			return nil
 		}
 		measureBaseline := func(sch gradSeedSchedule) error {
 			times, err := gradLegacyBaselineTimes(bin, c.name, size, src, sites, sch.Seed, sch.Labels)
@@ -2888,12 +3132,16 @@ func TestGraduationTime(t *testing.T) {
 		failed := false
 		for _, sch := range schedules {
 			var berr error
+			var rerr error
 			if sch.CandidateFirst {
-				measureRoute(sch)
+				rerr = measureCandidate(sch)
 				berr = measureBaseline(sch)
 			} else {
 				berr = measureBaseline(sch)
-				measureRoute(sch)
+				rerr = measureCandidate(sch)
+			}
+			if rerr != nil && berr == nil {
+				berr = rerr
 			}
 			if berr != nil {
 				status = "fail"

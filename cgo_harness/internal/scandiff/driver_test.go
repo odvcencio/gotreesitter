@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -111,16 +112,36 @@ func TestDriverRejectsOversizedState(t *testing.T) {
 	}
 }
 
+// sdTestSignals names the signals the driver guards (driver.go:
+// sd_signals), built from this platform's syscall constants so the
+// restore check inspects the same signals on every platform (on darwin
+// SIGBUS is 10, not Linux's 7).
 var sdTestSignals = []struct {
 	sig  int
 	name string
 }{
-	{11, "SIGSEGV"},
-	{7, "SIGBUS"},
-	{6, "SIGABRT"},
-	{8, "SIGFPE"},
-	{4, "SIGILL"},
-	{5, "SIGTRAP"},
+	{int(syscall.SIGSEGV), "SIGSEGV"},
+	{int(syscall.SIGBUS), "SIGBUS"},
+	{int(syscall.SIGABRT), "SIGABRT"},
+	{int(syscall.SIGFPE), "SIGFPE"},
+	{int(syscall.SIGILL), "SIGILL"},
+	{int(syscall.SIGTRAP), "SIGTRAP"},
+}
+
+// TestScannerSignalTableMatchesDriverSignals: the test signal table must
+// name exactly the signals the driver guards (its C sd_signals array), in
+// order, on this platform. A hardcoded table from another platform (for
+// example Linux SIGBUS=7 on darwin, where SIGBUS is 10) fails here.
+func TestScannerSignalTableMatchesDriverSignals(t *testing.T) {
+	want := fakeSignalCountForTest()
+	if len(sdTestSignals) != want {
+		t.Fatalf("sdTestSignals has %d entries, driver sd_signals has %d", len(sdTestSignals), want)
+	}
+	for i, s := range sdTestSignals {
+		if got := fakeSignalForTest(i); got != s.sig {
+			t.Fatalf("sdTestSignals[%d] %s = %d, driver sd_signals[%d] = %d", i, s.name, s.sig, i, got)
+		}
+	}
 }
 
 // TestScannerGuardsRestoreProcessHandlers runs in a subprocess (see the file
@@ -150,8 +171,8 @@ func TestScannerGuardsRestoreProcessHandlers(t *testing.T) {
 func sdTestGuardChild(t *testing.T) {
 	// Establish a known, non-default original disposition for SIGSEGV: the
 	// guard must preserve it, not replace it permanently with the default.
-	fakeInstallDummyForTest(11)
-	if got, want := fakeHandlerAddrForTest(11), fakeDummyAddrForTest(); got != want {
+	fakeInstallDummyForTest(int(syscall.SIGSEGV))
+	if got, want := fakeHandlerAddrForTest(int(syscall.SIGSEGV)), fakeDummyAddrForTest(); got != want {
 		t.Fatalf("setup: SIGSEGV disposition %x, want the dummy handler %x", got, want)
 	}
 	baseline := map[int]uintptr{}
@@ -216,8 +237,8 @@ func sdTestGuardChild(t *testing.T) {
 	d1.Reset()
 	fakeResetCountersForTest()
 	rec := d1.Call(0, 0, 0, mask, nil)
-	if rec.Crash != 11 || rec.CrashPhase != 3 {
-		t.Fatalf("controlled crash: crash=%d phase=%d, want signal 11 in scan (phase 3)", rec.Crash, rec.CrashPhase)
+	if rec.Crash != int(syscall.SIGSEGV) || rec.CrashPhase != 3 {
+		t.Fatalf("controlled crash: crash=%d phase=%d, want signal %d in scan (phase 3)", rec.Crash, rec.CrashPhase, int(syscall.SIGSEGV))
 	}
 	checkRestored("after controlled crash recovery")
 
