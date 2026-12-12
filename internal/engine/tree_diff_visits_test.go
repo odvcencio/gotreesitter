@@ -17,6 +17,14 @@ func TestCoreDiffSiblingVisits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Not parallel: this installs the package-level coreDiffVisitHook and
+	// other tests that diff must not run concurrently with it. The core
+	// diff reads children only through (*coreDiffChildren).read, which
+	// reports every visible child it materializes to the hook (there are
+	// no rd.Child(i) calls left in the core diff path to count).
+	var diffVisits uint64
+	coreDiffVisitHook = func(n int) { diffVisits += uint64(n) }
+	t.Cleanup(func() { coreDiffVisitHook = nil })
 	ccoreTablesMu.Lock()
 	st := ccoreLanguageTablesForLocked(lang)
 	ccoreTablesMu.Unlock()
@@ -45,17 +53,18 @@ func TestCoreDiffSiblingVisits(t *testing.T) {
 		defer oldTree.Release()
 		newTree := parse(prefix + "[]" + suffix)
 		defer newTree.Release()
-		coreDiffChildVisits.Store(0)
+		diffVisits = 0
 		ranges, ok := coreDiffChangedRanges(oldTree, newTree)
-		count := coreDiffChildVisits.Load()
+		count := diffVisits
 		if !ok || len(ranges) != 1 || ranges[0].StartByte != uint32(len(prefix)) || ranges[0].EndByte != uint32(len(prefix)+2) || count < uint64(4*n) {
 			t.Fatalf("n=%d direct=%t ranges=%v visits=%d", n, ok, ranges, count)
 		}
 		return count
 	}
 	small, large := visits(1250), visits(5000)
-	if large >= 8*small || large > 16*5000 {
-		t.Fatalf("sibling visits for 1250 and 5000 elements: %d and %d", small, large)
+	t.Logf("core diff child visits: 1250 elements %d, 5000 elements %d", small, large)
+	if 2*large > 9*small {
+		t.Fatalf("sibling visits grew super-linearly for 1250 and 5000 elements: %d and %d", small, large)
 	}
 }
 

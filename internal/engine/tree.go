@@ -3585,8 +3585,12 @@ func coreDiffRoot(t *Tree) (coreDiffNode, bool) {
 
 func (n coreDiffNode) range_() Range { return n.owner.valueRange(n.val) }
 
-// coreDiffChildVisits counts visible children read by the core diff, for tests.
-var coreDiffChildVisits atomic.Uint64
+// coreDiffVisitHook, when non-nil, is called by (*coreDiffChildren).read
+// with the number of visible children read. It is nil in production (one
+// predictable branch) and installed only by tests in this package that
+// measure core-diff sibling visits; such tests must not run in parallel
+// with other tests that diff.
+var coreDiffVisitHook func(n int)
 
 // coreDiffChildren reuses the two visible child lists across parent pairs.
 // Stack entries copy node values, so later reads can overwrite the buffers.
@@ -3597,7 +3601,9 @@ type coreDiffChildren struct {
 func (c *coreDiffChildren) read(a, b coreDiffNode) bool {
 	c.left = a.owner.rd.Children(a.val, c.left[:0])
 	c.right = b.owner.rd.Children(b.val, c.right[:0])
-	coreDiffChildVisits.Add(uint64(len(c.left) + len(c.right)))
+	if coreDiffVisitHook != nil {
+		coreDiffVisitHook(len(c.left) + len(c.right))
+	}
 	return uint32(len(c.left)) == a.childCount() && uint32(len(c.right)) == b.childCount()
 }
 
