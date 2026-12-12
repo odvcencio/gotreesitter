@@ -1,6 +1,7 @@
 package realcorpus
 
 import (
+	"bytes"
 	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/hex"
@@ -21,6 +22,9 @@ type CommittedFile struct {
 	Mode string
 	SHA  string
 	Size int64
+	// Commit is the commit the entry was enumerated from. The worktree
+	// check needs it to reproduce Git's checkout of that commit.
+	Commit string
 }
 
 // CheckoutIdentity is the observed identity of a corpus source checkout.
@@ -150,7 +154,7 @@ func CommittedRegularFiles(root, commit string) ([]CommittedFile, error) {
 				size = parsed
 			}
 		}
-		files = append(files, CommittedFile{Path: filepath.ToSlash(path), Mode: mode, SHA: sha, Size: size})
+		files = append(files, CommittedFile{Path: filepath.ToSlash(path), Mode: mode, SHA: sha, Size: size, Commit: commit})
 	}
 	return files, nil
 }
@@ -341,6 +345,14 @@ func ReadCommittedFile(root, commit, relSlash string, maxBytes int64) ([]byte, e
 	return data, nil
 }
 
+// verifyCommittedWorktreeFile checks that the worktree file for cf holds the
+// bytes of a pristine checkout of cf.Commit. Two byte sequences qualify:
+// the committed blob itself (the raw bytes hash to cf.SHA), or exactly the
+// bytes Git's checkout writes for that blob under the attributes committed
+// at cf.Commit and this repository's configuration (eol, core.autocrlf,
+// ident, working-tree-encoding, filter drivers). The second comparison runs
+// only when the first fails, so a checkout without conversions starts no
+// process. Neither comparison trusts git status.
 func verifyCommittedWorktreeFile(root string, cf CommittedFile) error {
 	f, err := OpenRegularSource(root, cf.Path)
 	if err != nil {
@@ -351,8 +363,24 @@ func verifyCommittedWorktreeFile(root string, cf CommittedFile) error {
 	if err != nil {
 		return err
 	}
-	if cf.Size >= 0 && info.Size() != cf.Size {
-		return fmt.Errorf("worktree file %q size %d does not match committed blob size %d", cf.Path, info.Size(), cf.Size)
+	rawErr := worktreeMatchesBlob(f, info.Size(), cf)
+	if rawErr == nil {
+		return nil
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return fmt.Errorf("%w (cannot rewind for the checkout-conversion check: %v)", rawErr, err)
+	}
+	if convErr := worktreeMatchesCheckoutConversion(root, cf, f, info.Size()); convErr != nil {
+		return fmt.Errorf("%w; checkout-conversion check: %v", rawErr, convErr)
+	}
+	return nil
+}
+
+// worktreeMatchesBlob returns nil when the size bytes read from worktree
+// are the committed blob cf.SHA.
+func worktreeMatchesBlob(worktree io.Reader, size int64, cf CommittedFile) error {
+	if cf.Size >= 0 && size != cf.Size {
+		return fmt.Errorf("worktree file %q size %d does not match committed blob size %d", cf.Path, size, cf.Size)
 	}
 	var hasher hash.Hash
 	if len(cf.SHA) == 64 {
@@ -360,10 +388,10 @@ func verifyCommittedWorktreeFile(root string, cf CommittedFile) error {
 	} else {
 		hasher = sha1.New()
 	}
-	if _, err := fmt.Fprintf(hasher, "blob %d\x00", info.Size()); err != nil {
+	if _, err := fmt.Fprintf(hasher, "blob %d\x00", size); err != nil {
 		return err
 	}
-	if _, err := io.Copy(hasher, f); err != nil {
+	if _, err := io.Copy(hasher, worktree); err != nil {
 		return err
 	}
 	if got := hex.EncodeToString(hasher.Sum(nil)); !strings.EqualFold(got, cf.SHA) {
@@ -372,8 +400,173 @@ func verifyCommittedWorktreeFile(root string, cf CommittedFile) error {
 	return nil
 }
 
+// checkoutAttributePaths lists the .gitattributes paths Git consults for the
+// repo-relative slash path rel: the root file, then one per parent directory.
+func checkoutAttributePaths(rel string) []string {
+	paths := []string{".gitattributes"}
+	parts := strings.Split(rel, "/")
+	dir := ""
+	for _, part := range parts[:len(parts)-1] {
+		dir += part + "/"
+		paths = append(paths, dir+".gitattributes")
+	}
+	return paths
+}
+
+// writeCheckoutConversion writes, below a new temporary directory, the bytes
+// Git's checkout produces for blob cf.SHA at cf.Path under the attributes
+// committed at cf.Commit, and returns that file's path and a cleanup
+// function. It builds a temporary index that holds only cf and the
+// .gitattributes blobs of cf's parent directories at cf.Commit, then runs
+// checkout-index against an empty work tree. Git reads attributes from the
+// work tree first and from the index when the work tree has no file, so the
+// empty work tree makes the commit the only in-tree attribute source;
+// .gitattributes files in the real worktree are never read. The cost depends
+// on the path depth, not on the size of the commit's tree. The checkout's own
+// index and worktree are not touched. Every command predates Git 2.39.
+func writeCheckoutConversion(root string, cf CommittedFile) (string, func(), error) {
+	commit := strings.TrimSpace(cf.Commit)
+	if commit == "" || strings.HasPrefix(commit, "-") {
+		return "", nil, fmt.Errorf("committed file %q records no commit", cf.Path)
+	}
+	rel, ok := cleanRelativeFilePath(cf.Path)
+	if !ok || rel != cf.Path || strings.Contains(rel, "\x00") {
+		return "", nil, fmt.Errorf("committed path %q is not a clean relative path", cf.Path)
+	}
+	if (cf.Mode != "100644" && cf.Mode != "100755") || !isHexCommit(cf.SHA) {
+		return "", nil, fmt.Errorf("committed file %q is not a regular blob entry (mode %q, id %q)", cf.Path, cf.Mode, cf.SHA)
+	}
+	tmp, err := os.MkdirTemp("", "gts-checkout-conversion-")
+	if err != nil {
+		return "", nil, err
+	}
+	cleanup := func() { _ = os.RemoveAll(tmp) }
+	fail := func(err error) (string, func(), error) {
+		cleanup()
+		return "", nil, err
+	}
+	abs, err := filepath.Abs(tmp)
+	if err != nil {
+		return fail(err)
+	}
+	emptyWorktree := filepath.Join(abs, "worktree")
+	outDir := filepath.Join(abs, "out")
+	for _, dir := range []string{emptyWorktree, outDir} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			return fail(err)
+		}
+	}
+	// GIT_INDEX_FILE keeps every command below away from the checkout's own
+	// index. GIT_LITERAL_PATHSPECS stops ls-tree from reading a directory
+	// name such as ":(glob)x" as pathspec magic.
+	env := append(os.Environ(), "GIT_INDEX_FILE="+filepath.Join(abs, "index"), "GIT_LITERAL_PATHSPECS=1")
+	git := func(stdin []byte, args ...string) ([]byte, error) {
+		argv := append([]string{"-C", root, "-c", "core.splitIndex=false", "-c", "core.fsmonitor=false"}, args...)
+		cmd := exec.Command("git", argv...)
+		cmd.Env = env
+		if stdin != nil {
+			cmd.Stdin = bytes.NewReader(stdin)
+		}
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		if err != nil {
+			return nil, fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+		}
+		return out, nil
+	}
+	lsArgs := append([]string{"ls-tree", "-z", "--full-tree", commit, "--"}, checkoutAttributePaths(rel)...)
+	listing, err := git(nil, lsArgs...)
+	if err != nil {
+		return fail(err)
+	}
+	var indexInfo bytes.Buffer
+	for _, entry := range strings.Split(string(listing), "\x00") {
+		if entry == "" {
+			continue
+		}
+		meta, path, found := strings.Cut(entry, "\t")
+		fields := strings.Fields(meta)
+		if !found || len(fields) != 3 {
+			return fail(fmt.Errorf("unexpected ls-tree entry %q", entry))
+		}
+		// A tree or gitlink named .gitattributes carries no attributes. The
+		// target's own entry is written below from cf.
+		if fields[1] != "blob" || path == rel {
+			continue
+		}
+		fmt.Fprintf(&indexInfo, "%s %s\t%s\x00", fields[0], fields[2], path)
+	}
+	fmt.Fprintf(&indexInfo, "%s %s\t%s\x00", cf.Mode, cf.SHA, rel)
+	if _, err := git(indexInfo.Bytes(), "update-index", "-z", "--index-info"); err != nil {
+		return fail(err)
+	}
+	if _, err := git(nil, "--work-tree="+emptyWorktree, "checkout-index", "--prefix="+outDir+"/", "--", rel); err != nil {
+		return fail(err)
+	}
+	return filepath.Join(outDir, filepath.FromSlash(rel)), cleanup, nil
+}
+
+// worktreeMatchesCheckoutConversion returns nil when the worktreeSize bytes
+// read from worktree equal, byte for byte, what Git's checkout writes for cf.
+func worktreeMatchesCheckoutConversion(root string, cf CommittedFile, worktree io.Reader, worktreeSize int64) error {
+	path, cleanup, err := writeCheckoutConversion(root, cf)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("checkout output for %q is not a regular file", cf.Path)
+	}
+	if info.Size() != worktreeSize {
+		return fmt.Errorf("worktree file %q size %d does not match checkout output size %d for blob %s", cf.Path, worktreeSize, info.Size(), cf.SHA)
+	}
+	converted, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer converted.Close()
+	equal, err := readersEqual(worktree, converted)
+	if err != nil {
+		return err
+	}
+	if !equal {
+		return fmt.Errorf("worktree file %q does not match checkout output for blob %s", cf.Path, cf.SHA)
+	}
+	return nil
+}
+
+// readersEqual reports whether a and b yield the same bytes.
+func readersEqual(a, b io.Reader) (bool, error) {
+	bufA := make([]byte, 64<<10)
+	bufB := make([]byte, 64<<10)
+	for {
+		nA, errA := io.ReadFull(a, bufA)
+		nB, errB := io.ReadFull(b, bufB)
+		endA := errA == io.EOF || errA == io.ErrUnexpectedEOF
+		endB := errB == io.EOF || errB == io.ErrUnexpectedEOF
+		if errA != nil && !endA {
+			return false, errA
+		}
+		if errB != nil && !endB {
+			return false, errB
+		}
+		if nA != nB || !bytes.Equal(bufA[:nA], bufB[:nB]) {
+			return false, nil
+		}
+		if endA || endB {
+			return endA && endB, nil
+		}
+	}
+}
+
 // VerifyWorktreeFile reports whether the worktree regular file for a
-// committed entry still has exactly the committed bytes.
+// committed entry holds the committed bytes, or exactly the bytes Git's
+// checkout writes for them at the entry's commit.
 func (id CheckoutIdentity) VerifyWorktreeFile(cf CommittedFile) error {
 	return verifyCommittedWorktreeFile(id.Root, cf)
 }
@@ -468,6 +661,9 @@ func ValidateExtractedWitnesses(root, language, expectedCommit, actualCommit str
 	var committedErr error
 	committedLoaded := false
 	ancestorCache := map[string]bool{}
+	// fileProvenance caches the worktree check per clean source path for
+	// this call, so a source with many snippets is verified once.
+	fileProvenance := map[string]bool{}
 	sourceProvenanceOK := func(sourcePath string) bool {
 		if manifest.Recipe == "gitcommit" {
 			hash, ok := strings.CutPrefix(sourcePath, "git-log:")
@@ -485,6 +681,9 @@ func ValidateExtractedWitnesses(root, language, expectedCommit, actualCommit str
 		if !ok {
 			return false
 		}
+		if cached, seen := fileProvenance[clean]; seen {
+			return cached
+		}
 		if !committedLoaded {
 			committedLoaded = true
 			files, err := CommittedRegularFiles(root, manifest.Commit)
@@ -500,10 +699,9 @@ func ValidateExtractedWitnesses(root, language, expectedCommit, actualCommit str
 			return false
 		}
 		cf, ok := committedByPath[clean]
-		if !ok {
-			return false
-		}
-		return verifyCommittedWorktreeFile(root, cf) == nil
+		verified := ok && verifyCommittedWorktreeFile(root, cf) == nil
+		fileProvenance[clean] = verified
+		return verified
 	}
 	seen := map[string]struct{}{}
 	for _, snip := range manifest.Snippets {
