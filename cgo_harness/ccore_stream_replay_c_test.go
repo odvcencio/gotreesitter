@@ -11,7 +11,6 @@ package cgoharness
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -606,8 +605,8 @@ func (tr *streamReplayCompletionTracker) scoped(lang string) bool {
 // re-executes this test binary with a private child-mode environment; the
 // child creates, configures, parses with and closes its own C parser and
 // trees, and every assertion runs in the child's own test goroutine. The
-// parent waits for process termination (exec.CommandContext), so a blocked
-// child is killed and joined before the parent proceeds.
+// parent kills and joins the child when the setup limit (before the ready
+// marker) or the operation limit (after it) expires (2033-7).
 
 const (
 	streamReplayChildEnv     = "GOTREESITTER_STREAM_REPLAY_CHILD"
@@ -620,13 +619,21 @@ const (
 	streamReplayModeFail            = "synthetic-fail"
 	streamReplayModeBlock           = "synthetic-block"
 	streamReplayModeNoMarker        = "synthetic-no-marker"
+	streamReplayModeSlowReady       = "synthetic-slow-ready"
 	streamReplayReadyPrefix         = "STREAMREPLAYCHILD_READY"
 	streamReplayChildTestName       = "TestStreamReplayChildProcess"
 	streamReplayTimedOperationLimit = 15 * time.Second
+	streamReplaySetupLimit          = 3 * time.Minute
 )
 
 func streamReplaySyntheticMarker(caseID string) string {
 	return "STREAMREPLAYCHILD_COMPLETE case=" + caseID
+}
+
+// streamReplayMarkReady prints the ready marker after child setup
+// (grammar load and parser configuration), starting the operation limit.
+func streamReplayMarkReady(caseID string) {
+	fmt.Println(streamReplayReadyPrefix + " case=" + caseID)
 }
 
 func streamReplayReplayMarker(lang, caseName string) string {
@@ -665,9 +672,7 @@ func runStreamReplaySubprocess(timeout time.Duration, mode, caseID string) strea
 	if err != nil {
 		return streamReplayRunResult{err: fmt.Errorf("stream replay test binary: %w", err)}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, exe,
+	cmd := exec.Command(exe,
 		"-test.run=^"+streamReplayChildTestName+"$",
 		"-test.count=1")
 	cmd.Env = append(os.Environ(),
@@ -701,6 +706,13 @@ func runStreamReplaySubprocess(timeout time.Duration, mode, caseID string) strea
 	ready := false
 	var waitErr error
 	haveWait := false
+	timedOut := false
+	// Setup (grammar load/build in the child) gets its own longer limit;
+	// the operation limit starts only at the ready marker (2033-7).
+	setupTimer := time.NewTimer(streamReplaySetupLimit)
+	defer setupTimer.Stop()
+	var opTimer *time.Timer
+	var opC <-chan time.Time
 	drainCh := linesCh
 	openCh := linesCh
 	for !haveWait {
@@ -710,13 +722,29 @@ func runStreamReplaySubprocess(timeout time.Duration, mode, caseID string) strea
 				openCh = nil
 				continue
 			}
-			if strings.HasPrefix(line, streamReplayReadyPrefix) {
+			if strings.HasPrefix(line, streamReplayReadyPrefix) && !ready {
 				ready = true
+				setupTimer.Stop()
+				opTimer = time.NewTimer(timeout)
+				opC = opTimer.C
 			}
 			lines = append(lines, line)
 		case err := <-waitCh:
 			waitErr, haveWait = err, true
+		case <-setupTimer.C:
+			timedOut = true
+			if cmd.Process != nil {
+				cmd.Process.Kill()
+			}
+		case <-opC:
+			timedOut = true
+			if cmd.Process != nil {
+				cmd.Process.Kill()
+			}
 		}
+	}
+	if opTimer != nil {
+		opTimer.Stop()
 	}
 	for line := range drainCh {
 		if strings.HasPrefix(line, streamReplayReadyPrefix) {
@@ -729,7 +757,7 @@ func runStreamReplaySubprocess(timeout time.Duration, mode, caseID string) strea
 		output:   strings.Join(lines, "\n") + "\n",
 		err:      waitErr,
 		ready:    ready,
-		timedOut: ctx.Err() == context.DeadlineExceeded,
+		timedOut: timedOut,
 	}
 }
 
@@ -782,6 +810,10 @@ func TestStreamReplayChildProcess(t *testing.T) {
 	case streamReplayModeBlock:
 		fmt.Fprintf(os.Stdout, "%s case=%s\n", streamReplayReadyPrefix, caseID)
 		<-make(chan struct{})
+	case streamReplayModeSlowReady:
+		time.Sleep(3 * time.Second)
+		fmt.Println(streamReplayReadyPrefix + " case=" + caseID)
+		fmt.Println(streamReplaySyntheticMarker(caseID))
 	case streamReplayModeReplay:
 		langName, caseName, ok := strings.Cut(caseID, "/")
 		if !ok || langName == "" || caseName == "" {
@@ -825,6 +857,7 @@ func runStreamReplayCaseChild(t *testing.T, langName, caseName string) {
 	if err := cp.SetLanguage(cl); err != nil {
 		t.Fatal(err)
 	}
+	streamReplayMarkReady(langName + "/" + caseName)
 
 	src := streamReplayCaseSource(t, langName, caseName)
 	cTree := cp.Parse(src, nil)
@@ -899,6 +932,7 @@ func runStreamReplayCorruptionChild(t *testing.T, langName string) {
 	if err := cp.SetLanguage(cl); err != nil {
 		t.Fatal(err)
 	}
+	streamReplayMarkReady(langName)
 
 	src := ccoreManifestSample(t, langName)
 	cTree := cp.Parse(src, nil)
@@ -976,6 +1010,9 @@ func TestCcoreStreamReplayMatchesPinnedC(t *testing.T) {
 	tracker := newStreamReplayCompletionTracker()
 	for _, langName := range langs {
 		t.Run(langName, func(t *testing.T) {
+			// Warm the grammar in the parent so the cache-on path stays
+			// fast; cache-off children still build under the setup limit.
+			ccoreLanguages(t, langName)
 			for _, caseName := range streamReplayRequiredCases {
 				t.Run(caseName, func(t *testing.T) {
 					tracker.recordAttempt(langName, caseName)
@@ -1017,6 +1054,8 @@ func TestCcoreStreamReplayFailsClosedOnCorruptedToken(t *testing.T) {
 	tracker := newStreamReplayCompletionTracker()
 	for _, langName := range langs {
 		t.Run(langName, func(t *testing.T) {
+			// Warm the grammar in the parent (see the replay test).
+			ccoreLanguages(t, langName)
 			output := runStreamReplayTimed(t, streamReplayTimedOperationLimit, streamReplayModeCorruption, langName, streamReplayCorruptionMarker(langName))
 			echoStreamReplayChildLines(output)
 			// The child's marker is printed only after both required
@@ -1076,6 +1115,13 @@ func TestStreamReplayTimeoutOwnsParser(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > 15*time.Second {
 		t.Fatalf("blocked child was not joined promptly after termination: %v", elapsed)
+	}
+	// Slow-ready child (2033-7): setup takes longer than the 2s operation
+	// limit, but the operation limit starts only at the ready marker, so
+	// the child completes and is not timed out.
+	res = runStreamReplaySubprocess(2*time.Second, streamReplayModeSlowReady, "synthetic/slow-ready")
+	if res.err != nil || res.timedOut || !res.ready {
+		t.Fatalf("slow-ready child: err=%v timedOut=%t ready=%t\noutput:\n%s", res.err, res.timedOut, res.ready, res.output)
 	}
 	// Parent proceeds cleanly afterwards: a fresh child completes normally.
 	res = runStreamReplaySubprocess(10*time.Second, streamReplayModeOK, "synthetic/ok-after-block")

@@ -133,6 +133,36 @@ func TestGraduationNoEditProbeOwnership(t *testing.T) {
 	if releases != 0 {
 		t.Fatalf("(nil, nil) released %d handles, want 0", releases)
 	}
+	// A typed nil *g.Tree from the real adapter shape must also fail
+	// (2033-3): gradNoEditOp checks the concrete tree before boxing, so
+	// (nil, nil) becomes a missing result and releases nothing.
+	releases = 0
+	_, err = gradNoEditProbe(gradNoEditOp(func() (*g.Tree, error) { return nil, nil }), rel)
+	if err == nil {
+		t.Fatal("typed nil tree passed the no-edit probe")
+	}
+	if releases != 0 {
+		t.Fatalf("typed nil tree released %d handles, want 0", releases)
+	}
+	// A typed nil tree with an error surfaces that error, releasing nothing.
+	releases = 0
+	typedBoom := errors.New("typed boom")
+	_, err = gradNoEditProbe(gradNoEditOp(func() (*g.Tree, error) { return nil, typedBoom }), rel)
+	if !errors.Is(err, typedBoom) {
+		t.Fatalf("typed nil tree with error: err=%v, want typed boom", err)
+	}
+	if releases != 0 {
+		t.Fatalf("typed nil tree with error released %d handles, want 0", releases)
+	}
+	// A non-nil tree through the adapter is released normally.
+	releases = 0
+	_, err = gradNoEditProbe(gradNoEditOp(func() (*g.Tree, error) { return &g.Tree{}, nil }), rel)
+	if err != nil {
+		t.Fatalf("non-nil tree through adapter failed: %v", err)
+	}
+	if releases == 0 {
+		t.Fatal("non-nil tree through adapter was not released")
+	}
 	// A non-nil error with a handle must fail and still release the handle.
 	releases = 0
 	boom := errors.New("boom")
@@ -410,5 +440,47 @@ func TestCcoreBenchmarkArms(t *testing.T) {
 		if labels[gone] {
 			t.Fatalf("removed benchmark arm %q still defined", gone)
 		}
+	}
+}
+
+// TestCcoreBenchmarkDispatchUsesDefinitions is the 2033-6 regression:
+// every definition label must dispatch in exactly one benchmark, and a
+// duplicated configuration/operation must be rejected.
+func TestCcoreBenchmarkDispatchUsesDefinitions(t *testing.T) {
+	defs := ccoreBenchmarkArmDefinitions()
+	table, err := ccoreBenchmarkDispatch(defs)
+	if err != nil {
+		t.Fatalf("definitions do not dispatch: %v", err)
+	}
+	for _, arm := range defs {
+		n := 0
+		if table.fresh[arm.Label] != nil {
+			n++
+		}
+		if table.set[arm.Label] != nil {
+			n++
+		}
+		if table.bigEdit[arm.Label] != nil {
+			n++
+		}
+		if n != 1 {
+			t.Fatalf("label %q dispatched in %d benchmarks, want exactly 1", arm.Label, n)
+		}
+	}
+	for _, label := range []string{"spike", "spikewalk", "paired", "public", "c"} {
+		if table.fresh[label] == nil {
+			t.Fatalf("BenchmarkCcore arm %q has no fresh runner", label)
+		}
+	}
+	if table.fresh["core"] != nil {
+		t.Fatal("core is a BigEdit arm, must not also dispatch as fresh")
+	}
+	dup := append(append([]ccoreBenchmarkArm(nil), defs...), ccoreBenchmarkArm{Label: "public-again", Configuration: "public", Operation: "fresh"})
+	if _, err := ccoreBenchmarkDispatch(dup); err == nil {
+		t.Fatal("duplicate public/fresh entry accepted")
+	}
+	phantom := append(append([]ccoreBenchmarkArm(nil), defs...), ccoreBenchmarkArm{Label: "public-tree", Configuration: "public", Operation: "incremental-traversal"})
+	if _, err := ccoreBenchmarkDispatch(phantom); err == nil {
+		t.Fatal("definition without a runner accepted")
 	}
 }

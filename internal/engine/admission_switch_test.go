@@ -346,25 +346,28 @@ func TestCcoreRouteBudgetsMatchThePresentEngineInFreshProcesses(t *testing.T) {
 		t.Fatalf("reference transcript: %v (reasons=%v trees=%v core=%q mask=%q)", err, ref.reasons, ref.trees, ref.coreLine, ref.servedMask)
 	}
 	// Tight budgets (that must trigger memory_budget stops in a fresh process)
-	// and one normal budget on the unified core route. The 3000-object JSON
-	// source's footprint is above 5 MiB and at most 6 MiB: at 5 MiB the child
-	// still stops 6/6 requests on memory_budget, at 6 MiB it accepts 6/6.
-	// So 64 KiB, 3 MiB and 4 MiB are tight rows and only 8 MiB is normal.
+	// Tight and middle budgets on the unified core route, plus one normal
+	// budget. The 3000-object JSON source's footprint is above 5 MiB and at
+	// most 6 MiB, so 64 KiB and 2 MiB are tight rows that must stop every
+	// request: they catch the route admitting more than the budget allows
+	// well below the footprint. The 4 MiB row accepts either outcome, so a
+	// memory improvement that brings the footprint to 4 MiB or less passes
+	// instead of failing this lane. The 8 MiB row must accept every request.
 	// Core counters and the served mask say the core handled each request,
 	// including returning a stopped tree; reasons/trees say the outcome, so
 	// served=6 does not imply accepted.
 	for _, tc := range []struct {
-		label        string
-		kib          int
-		wantMemStops bool
+		label string
+		kib   int
+		want  ccoreBudgetExpectation
 	}{
-		{"64KiB", 64, true},
-		{"3MiB", 3 * 1024, true},
-		{"4MiB", 4 * 1024, true},
-		{"8MiB", 8 * 1024, false},
+		{"64KiB", 64, ccoreBudgetExpectStop},
+		{"2MiB", 2 * 1024, ccoreBudgetExpectStop},
+		{"4MiB", 4 * 1024, ccoreBudgetExpectEither},
+		{"8MiB", 8 * 1024, ccoreBudgetExpectAccept},
 	} {
 		got := transcript(run("certified", tc.kib))
-		accepted, err := ccoreBudgetTranscriptVerdict(ref, got, tc.wantMemStops)
+		accepted, err := ccoreBudgetTranscriptVerdict(ref, got, tc.want)
 		if err != nil {
 			t.Errorf("%s: %v (core %q mask %q reasons=%v trees=%v)", tc.label, err, got.coreLine, got.servedMask, got.reasons, got.trees)
 		}
@@ -378,7 +381,9 @@ func TestCcoreRouteBudgetsMatchThePresentEngineInFreshProcesses(t *testing.T) {
 		t.Fatal("no accepted request was compared against the 256 MiB reference")
 	}
 	t.Logf("unified core served %d of 24 requests as accepted under these budgets", viewsServed)
-	fmt.Printf("CCCOUNT test=TestCcoreRouteBudgetsMatchThePresentEngineInFreshProcesses set=budget checked=%d accepted=%d\n", compared, viewsServed)
+	countLine, acceptedLine := ccoreBudgetCountLines(compared, viewsServed)
+	fmt.Println(countLine)
+	fmt.Println(acceptedLine)
 }
 
 type gradStoreObservation struct {
@@ -523,6 +528,14 @@ func gradReaderVerdict(calls int, before, after gradIncrSnapshot, bad int32, rea
 	return bad == 0 && reads > 0 && calls == 60 && gradIncrDeltaOK(before, after, 60)
 }
 
+// ccoreBudgetCountLines formats the budget count line exactly as the
+// ccore_equality.sh parser reads it: the line must end right after
+// checked=<n>, so the accepted count goes on its own line (2033-1).
+func ccoreBudgetCountLines(checked, accepted int) (string, string) {
+	count := fmt.Sprintf("CCCOUNT test=TestCcoreRouteBudgetsMatchThePresentEngineInFreshProcesses set=budget checked=%d", checked)
+	return count, fmt.Sprintf("CCBUDGETACCEPTED accepted=%d", accepted)
+}
+
 type ccoreBudgetTranscript struct {
 	reasons    []string
 	trees      []string
@@ -603,7 +616,18 @@ func ccoreBudgetReferenceTree(ref ccoreBudgetTranscript) (string, error) {
 	return refTree, nil
 }
 
-func ccoreBudgetTranscriptVerdict(ref, got ccoreBudgetTranscript, wantMemStops bool) (int, error) {
+// ccoreBudgetExpectation states what a budget row must do: stop every
+// request (tight), accept every request (normal), or either (middle rows,
+// where a memory improvement may legitimately move the outcome).
+type ccoreBudgetExpectation int
+
+const (
+	ccoreBudgetExpectStop ccoreBudgetExpectation = iota
+	ccoreBudgetExpectEither
+	ccoreBudgetExpectAccept
+)
+
+func ccoreBudgetTranscriptVerdict(ref, got ccoreBudgetTranscript, want ccoreBudgetExpectation) (int, error) {
 	refTree, err := ccoreBudgetReferenceTree(ref)
 	if err != nil {
 		return 0, err
@@ -636,11 +660,20 @@ func ccoreBudgetTranscriptVerdict(ref, got ccoreBudgetTranscript, wantMemStops b
 			return 0, fmt.Errorf("request %d: unexpected stop reason %q", i, got.reasons[i])
 		}
 	}
-	if wantMemStops && memStops == 0 {
-		return 0, fmt.Errorf("tight budget: expected at least one memory_budget stop, got none")
-	}
-	if !wantMemStops && accepted == 0 {
-		return 0, fmt.Errorf("normal budget: no accepted request was compared against the reference")
+	switch want {
+	case ccoreBudgetExpectStop:
+		if memStops != len(got.reasons) {
+			return 0, fmt.Errorf("tight budget: expected all memory_budget stops, got %d stops and %d accepted", memStops, accepted)
+		}
+	case ccoreBudgetExpectAccept:
+		if accepted != len(got.reasons) {
+			return 0, fmt.Errorf("normal budget: expected all accepted, got %d accepted and %d memory_budget stops", accepted, memStops)
+		}
+	case ccoreBudgetExpectEither:
+		// Per-request checks above already required accepted trees to
+		// match the reference and stops to match the empty ERROR tree.
+	default:
+		return 0, fmt.Errorf("unknown budget expectation %d", want)
 	}
 	return accepted, nil
 }
@@ -814,32 +847,85 @@ func TestCcoreBudgetTranscriptVerdict(t *testing.T) {
 		coreLine:   "served=6 stop_memory_budget=0 other=0",
 		servedMask: "111111",
 	}
-	if n, err := ccoreBudgetTranscriptVerdict(ref, mixed, true); err != nil || n != 4 {
+	if n, err := ccoreBudgetTranscriptVerdict(ref, mixed, ccoreBudgetExpectEither); err != nil || n != 4 {
 		t.Fatalf("valid mixed transcript: n=%d err=%v, want 4 nil", n, err)
 	}
 	allStop := ccoreBudgetTranscript{reasons: rep(string(gts.ParseStopMemoryBudget), 6), trees: rep(emptyErrTree, 6), coreLine: "served=6 stop_memory_budget=0 other=0", servedMask: "111111"}
-	if n, err := ccoreBudgetTranscriptVerdict(ref, allStop, true); err != nil || n != 0 {
+	if n, err := ccoreBudgetTranscriptVerdict(ref, allStop, ccoreBudgetExpectStop); err != nil || n != 0 {
 		t.Fatalf("deliberate memory-stop transcript: n=%d err=%v, want 0 nil", n, err)
 	}
 	for _, tc := range []struct {
-		name        string
-		ref, got    ccoreBudgetTranscript
-		wantMemStop bool
+		name     string
+		ref, got ccoreBudgetTranscript
+		want     ccoreBudgetExpectation
 	}{
-		{"all memory stops at a normal budget", ref, allStop, false},
-		{"missing reference", ccoreBudgetTranscript{}, mixed, true},
-		{"incomplete reference tree list", ccoreBudgetTranscript{reasons: ref.reasons, trees: rep(acceptedTree, 5), coreLine: ref.coreLine, servedMask: "111111"}, mixed, true},
-		{"inconsistent reference trees", ccoreBudgetTranscript{reasons: ref.reasons, trees: []string{acceptedTree, acceptedTree, fmt.Sprintf("%d/3/false/%08x", srcLen, 0x11111111), acceptedTree, acceptedTree, acceptedTree}, coreLine: ref.coreLine, servedMask: "111111"}, mixed, true},
-		{"reference tree wrong endpoint", ccoreBudgetTranscript{reasons: ref.reasons, trees: rep(fmt.Sprintf("%d/3/false/%08x", srcLen-1, 0x00abcdef), 6), coreLine: ref.coreLine, servedMask: "111111"}, mixed, true},
-		{"reference tree has error", ccoreBudgetTranscript{reasons: ref.reasons, trees: rep(fmt.Sprintf("%d/3/true/%08x", srcLen, 0x00abcdef), 6), coreLine: ref.coreLine, servedMask: "111111"}, mixed, true},
-		{"accepted mismatch", ref, ccoreBudgetTranscript{reasons: mixed.reasons, trees: []string{fmt.Sprintf("%d/3/false/%08x", srcLen, 0x22222222), emptyErrTree, acceptedTree, acceptedTree, emptyErrTree, acceptedTree}, coreLine: mixed.coreLine, servedMask: "111111"}, true},
-		{"incomplete measured reasons", ref, ccoreBudgetTranscript{reasons: mixed.reasons[:5], trees: mixed.trees, coreLine: mixed.coreLine, servedMask: "111111"}, true},
-		{"wrong core mask", ref, ccoreBudgetTranscript{reasons: mixed.reasons, trees: mixed.trees, coreLine: mixed.coreLine, servedMask: "011111"}, true},
-		{"no memory stop at the tight budget", ref, ccoreBudgetTranscript{reasons: rep(string(gts.ParseStopAccepted), 6), trees: rep(acceptedTree, 6), coreLine: mixed.coreLine, servedMask: "111111"}, true},
+		{"all memory stops at a normal budget", ref, allStop, ccoreBudgetExpectAccept},
+		{"missing reference", ccoreBudgetTranscript{}, mixed, ccoreBudgetExpectStop},
+		{"incomplete reference tree list", ccoreBudgetTranscript{reasons: ref.reasons, trees: rep(acceptedTree, 5), coreLine: ref.coreLine, servedMask: "111111"}, mixed, ccoreBudgetExpectStop},
+		{"inconsistent reference trees", ccoreBudgetTranscript{reasons: ref.reasons, trees: []string{acceptedTree, acceptedTree, fmt.Sprintf("%d/3/false/%08x", srcLen, 0x11111111), acceptedTree, acceptedTree, acceptedTree}, coreLine: ref.coreLine, servedMask: "111111"}, mixed, ccoreBudgetExpectStop},
+		{"reference tree wrong endpoint", ccoreBudgetTranscript{reasons: ref.reasons, trees: rep(fmt.Sprintf("%d/3/false/%08x", srcLen-1, 0x00abcdef), 6), coreLine: ref.coreLine, servedMask: "111111"}, mixed, ccoreBudgetExpectStop},
+		{"reference tree has error", ccoreBudgetTranscript{reasons: ref.reasons, trees: rep(fmt.Sprintf("%d/3/true/%08x", srcLen, 0x00abcdef), 6), coreLine: ref.coreLine, servedMask: "111111"}, mixed, ccoreBudgetExpectStop},
+		{"accepted mismatch", ref, ccoreBudgetTranscript{reasons: mixed.reasons, trees: []string{fmt.Sprintf("%d/3/false/%08x", srcLen, 0x22222222), emptyErrTree, acceptedTree, acceptedTree, emptyErrTree, acceptedTree}, coreLine: mixed.coreLine, servedMask: "111111"}, ccoreBudgetExpectStop},
+		{"incomplete measured reasons", ref, ccoreBudgetTranscript{reasons: mixed.reasons[:5], trees: mixed.trees, coreLine: mixed.coreLine, servedMask: "111111"}, ccoreBudgetExpectStop},
+		{"wrong core mask", ref, ccoreBudgetTranscript{reasons: mixed.reasons, trees: mixed.trees, coreLine: mixed.coreLine, servedMask: "011111"}, ccoreBudgetExpectStop},
+		{"no memory stop at the tight budget", ref, ccoreBudgetTranscript{reasons: rep(string(gts.ParseStopAccepted), 6), trees: rep(acceptedTree, 6), coreLine: mixed.coreLine, servedMask: "111111"}, ccoreBudgetExpectStop},
+		{"partial stops at the tight budget", ref, mixed, ccoreBudgetExpectStop},
+		{"partial acceptance at the normal budget", ref, mixed, ccoreBudgetExpectAccept},
 	} {
-		if n, err := ccoreBudgetTranscriptVerdict(tc.ref, tc.got, tc.wantMemStop); err == nil {
+		if n, err := ccoreBudgetTranscriptVerdict(tc.ref, tc.got, tc.want); err == nil {
 			t.Errorf("%s: verdict n=%d err=nil, want descriptive error", tc.name, n)
 		}
+	}
+}
+
+// TestCcoreBudgetMiddleRowAcceptsEitherOutcome is the 2033-5 regression: a
+// middle budget below the 8 MiB normal row must accept either outcome (all
+// accepted matching the reference, as after a memory improvement, or memory
+// stops), while the tight row below it still rejects over-admission.
+func TestCcoreBudgetMiddleRowAcceptsEitherOutcome(t *testing.T) {
+	srcLen := len(ccoreJSONSource(3000))
+	acceptedTree := fmt.Sprintf("%d/3/false/%08x", srcLen, 0x00abcdef)
+	rep := func(s string, n int) []string {
+		out := make([]string, n)
+		for i := range out {
+			out[i] = s
+		}
+		return out
+	}
+	ref := ccoreBudgetTranscript{reasons: rep(string(gts.ParseStopAccepted), 6), trees: rep(acceptedTree, 6), coreLine: "served=6 stop_memory_budget=0 other=0", servedMask: "111111"}
+	allAccepted := ccoreBudgetTranscript{reasons: rep(string(gts.ParseStopAccepted), 6), trees: rep(acceptedTree, 6), coreLine: ref.coreLine, servedMask: "111111"}
+	h := sha256.Sum256([]byte("(ERROR)"))
+	emptyErrTree := fmt.Sprintf("0/0/true/%x", h[:4])
+	allStop := ccoreBudgetTranscript{reasons: rep(string(gts.ParseStopMemoryBudget), 6), trees: rep(emptyErrTree, 6), coreLine: ref.coreLine, servedMask: "111111"}
+	mixed := ccoreBudgetTranscript{reasons: []string{string(gts.ParseStopAccepted), string(gts.ParseStopMemoryBudget), string(gts.ParseStopAccepted), string(gts.ParseStopAccepted), string(gts.ParseStopMemoryBudget), string(gts.ParseStopAccepted)}, trees: []string{acceptedTree, emptyErrTree, acceptedTree, acceptedTree, emptyErrTree, acceptedTree}, coreLine: ref.coreLine, servedMask: "111111"}
+	if n, err := ccoreBudgetTranscriptVerdict(ref, allAccepted, ccoreBudgetExpectEither); err != nil || n != 6 {
+		t.Fatalf("all-accepted middle-budget transcript: n=%d err=%v, want 6 nil", n, err)
+	}
+	if n, err := ccoreBudgetTranscriptVerdict(ref, allStop, ccoreBudgetExpectEither); err != nil || n != 0 {
+		t.Fatalf("all-stop middle-budget transcript: n=%d err=%v, want 0 nil", n, err)
+	}
+	if n, err := ccoreBudgetTranscriptVerdict(ref, mixed, ccoreBudgetExpectEither); err != nil || n != 4 {
+		t.Fatalf("mixed middle-budget transcript: n=%d err=%v, want 4 nil", n, err)
+	}
+	if _, err := ccoreBudgetTranscriptVerdict(ref, allAccepted, ccoreBudgetExpectStop); err == nil {
+		t.Fatal("all-accepted transcript passed at a tight budget (over-admission not caught)")
+	}
+	if _, err := ccoreBudgetTranscriptVerdict(ref, allStop, ccoreBudgetExpectAccept); err == nil {
+		t.Fatal("all-stop transcript passed at the normal budget")
+	}
+}
+
+// TestCcoreBudgetCountLineFormat is the 2033-1 regression: the CCCOUNT
+// line must end right after checked=<n> for the ccore_equality.sh parser,
+// and the accepted count must be on its own line.
+func TestCcoreBudgetCountLineFormat(t *testing.T) {
+	count, accepted := ccoreBudgetCountLines(4, 6)
+	want := "CCCOUNT test=TestCcoreRouteBudgetsMatchThePresentEngineInFreshProcesses set=budget checked=4"
+	if count != want {
+		t.Fatalf("count line = %q, want %q (parser requires the line to end at checked)", count, want)
+	}
+	if accepted != "CCBUDGETACCEPTED accepted=6" {
+		t.Fatalf("accepted line = %q, want separate CCBUDGETACCEPTED line", accepted)
 	}
 }
 

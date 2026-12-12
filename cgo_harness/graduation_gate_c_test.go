@@ -683,13 +683,26 @@ func gradNoEditProbe(op func() (any, error), release func(any)) (float64, error)
 	return allocs, fail
 }
 
+// gradNoEditOp adapts a (*g.Tree, error) operation to gradNoEditProbe's
+// (any, error) form, checking the concrete tree before boxing it so a
+// typed nil tree cannot slip past the probe's missing-result check (2033-3).
+func gradNoEditOp(op func() (*g.Tree, error)) func() (any, error) {
+	return func() (any, error) {
+		tree, err := op()
+		if tree == nil {
+			return nil, err
+		}
+		return tree, err
+	}
+}
+
 // gradNoEditAllocs is the allocation probe for a public no-edit reparse. The
 // public API may return the same tree with an extra retained handle; that
 // handle is released unconditionally so the caller's ownership is preserved.
 func gradNoEditAllocs(p *g.Parser, src []byte, next *g.Tree) (float64, error) {
-	return gradNoEditProbe(func() (any, error) {
+	return gradNoEditProbe(gradNoEditOp(func() (*g.Tree, error) {
 		return p.ParseIncremental(src, next)
-	}, func(h any) {
+	}), func(h any) {
 		h.(*g.Tree).Release()
 	})
 }
@@ -1059,15 +1072,10 @@ func gradMapStateIn(goToC, cToGo map[uint32]uint32, gs, cs uint32) bool {
 	return true
 }
 
-// reset clears the session bijection, restoring only the fixed sentinels.
-func (m *gradRecordMatcher) reset() {
-	m.goToC = nil
-	m.cToGo = nil
-	if m.allowStateBijection {
-		m.goToC = map[uint32]uint32{0: 0, 65535: 65535}
-		m.cToGo = map[uint32]uint32{0: 0, 65535: 65535}
-	}
-}
+// gradBeginChain marks the start of a new incremental chain. The Go-to-C
+// state bijection is a property of the two parse tables, so committed
+// pairs deliberately carry across chains (2033-2).
+func gradBeginChain(_ *gradRecordMatcher) {}
 
 func gradCloneStateMap(m map[uint32]uint32) map[uint32]uint32 {
 	if m == nil {
@@ -1265,6 +1273,26 @@ func TestGradRecordMatcher(t *testing.T) {
 	}
 }
 
+// TestGradRecordMatcherChainStartKeepsBijection is the 2033-2 regression:
+// starting a new chain must not discard committed state pairs.
+func TestGradRecordMatcherChainStartKeepsBijection(t *testing.T) {
+	gradRun(t)
+	m := newGradRecordMatcherMode(t.TempDir(), true)
+	if d := m.compareDumps("st=70 flst=68", "st=76 flst=77"); d != "" {
+		t.Fatalf("session chain first mapping rejected: %s", d)
+	}
+	if d := m.compareDumps("st=68", "st=77"); d != "" {
+		t.Fatalf("session chain second mapping rejected: %s", d)
+	}
+	gradBeginChain(m)
+	if d := m.compareDumps("st=68", "st=78"); d == "" {
+		t.Fatal("contradictory mapping 68->78 accepted after chain start")
+	}
+	if d := m.compareDumps("st=68", "st=77"); d != "" {
+		t.Fatalf("consistent mapping rejected after chain start: %s", d)
+	}
+}
+
 func TestGraduationIncremental(t *testing.T) {
 	c := gradLoad(t)
 	base, f0, i0 := bind.RouteCounters()
@@ -1304,8 +1332,8 @@ func TestGraduationIncremental(t *testing.T) {
 		}
 	}
 	run := func(chain []gradStep) {
-		recMatcher.reset()
-		coreMatcher.reset()
+		gradBeginChain(recMatcher)
+		gradBeginChain(coreMatcher)
 		for _, st := range chain {
 			var next *g.Tree
 			var err error

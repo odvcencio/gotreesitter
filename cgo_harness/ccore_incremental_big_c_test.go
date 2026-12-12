@@ -9,18 +9,15 @@ package cgoharness
 
 import (
 	"fmt"
+	"github.com/odvcencio/gotreesitter/internal/benchfixtures"
+	"github.com/odvcencio/gotreesitter/internal/benchorder"
+	"github.com/odvcencio/gotreesitter/internal/ccore/bind/bindtest"
+	sitter "github.com/tree-sitter/go-tree-sitter"
 	"math/rand"
 	"os"
 	"strconv"
 	"strings"
 	"testing"
-	"time"
-
-	g "github.com/odvcencio/gotreesitter"
-	"github.com/odvcencio/gotreesitter/internal/benchfixtures"
-	"github.com/odvcencio/gotreesitter/internal/benchorder"
-	"github.com/odvcencio/gotreesitter/internal/ccore/bind/bindtest"
-	sitter "github.com/tree-sitter/go-tree-sitter"
 )
 
 func ccoreIsIdentInterior(src []byte, at int) bool {
@@ -228,85 +225,17 @@ func TestCcoreBigChain(t *testing.T) {
 func BenchmarkCcoreBigEdit(b *testing.B) {
 	gl, cl := ccoreLanguages(b, "go")
 	src, names, srcs, edits := ccoreBigEdits(b)
+	table := ccoreBenchmarkTable(b)
 	var cases []benchorder.Case
 	for i := range edits {
-		for _, arm := range []string{"core", "public", "c"} {
-			i, arm := i, arm
-			cases = append(cases, benchorder.Case{Label: names[i] + "_" + arm, Run: func(b *testing.B) {
-				var editNs, parseNs, relNs int64
-				switch arm {
-				case "core":
-					core := ccoreNew(gl)
-					core.Parse(src, nil)
-					base := core.Tree()
-					b.ResetTimer()
-					for n := 0; n < b.N; n++ {
-						t0 := time.Now()
-						edited := core.Edit(base, edits[i])
-						t1 := time.Now()
-						nt, _ := core.ParseIncremental(srcs[i], edited, nil)
-						editNs += t1.Sub(t0).Nanoseconds()
-						parseNs += time.Since(t1).Nanoseconds()
-						b.StopTimer()
-						r0 := time.Now()
-						core.Release(nt)
-						core.Release(edited)
-						relNs += time.Since(r0).Nanoseconds()
-						b.StartTimer()
-					}
-				case "public":
-					p := g.NewParser(gl)
-					e := g.InputEdit{StartByte: edits[i].StartByte, OldEndByte: edits[i].OldEndByte, NewEndByte: edits[i].NewEndByte,
-						StartPoint:  g.Point{Row: edits[i].StartRow, Column: edits[i].StartCol},
-						OldEndPoint: g.Point{Row: edits[i].OldEndRow, Column: edits[i].OldEndCol},
-						NewEndPoint: g.Point{Row: edits[i].NewEndRow, Column: edits[i].NewEndCol}}
-					b.ResetTimer()
-					for n := 0; n < b.N; n++ {
-						b.StopTimer()
-						tree, err := p.Parse(src)
-						if err != nil {
-							b.Fatal(err)
-						}
-						b.StartTimer()
-						t0 := time.Now()
-						tree.Edit(e)
-						t1 := time.Now()
-						nt, err := p.ParseIncremental(srcs[i], tree)
-						if err != nil {
-							b.Fatal(err)
-						}
-						editNs += t1.Sub(t0).Nanoseconds()
-						parseNs += time.Since(t1).Nanoseconds()
-						b.StopTimer()
-						nt.Release()
-						tree.Release()
-						b.StartTimer()
-					}
-				case "c":
-					cp := sitter.NewParser()
-					defer cp.Close()
-					if err := cp.SetLanguage(cl); err != nil {
-						b.Fatal(err)
-					}
-					base := cp.Parse(src, nil)
-					defer base.Close()
-					b.ResetTimer()
-					for n := 0; n < b.N; n++ {
-						b.StopTimer()
-						ce := base.Clone()
-						b.StartTimer()
-						t0 := time.Now()
-						ce.Edit(ccoreSitterEdit(&edits[i]))
-						t1 := time.Now()
-						nt := cp.Parse(srcs[i], ce)
-						editNs += t1.Sub(t0).Nanoseconds()
-						parseNs += time.Since(t1).Nanoseconds()
-						b.StopTimer()
-						nt.Close()
-						ce.Close()
-						b.StartTimer()
-					}
-				}
+		for _, label := range []string{"core", "public-incr", "c-incr"} {
+			i, label := i, label
+			runner, ok := table.bigEdit[label]
+			if !ok {
+				b.Fatalf("unknown benchmark arm %q", label)
+			}
+			cases = append(cases, benchorder.Case{Label: names[i] + "_" + label, Run: func(b *testing.B) {
+				editNs, parseNs, relNs := runner(b, gl, cl, src, srcs[i], edits[i])
 				b.ReportMetric(float64(editNs)/float64(b.N), "edit-ns/op")
 				b.ReportMetric(float64(parseNs)/float64(b.N), "reparse-ns/op")
 				if relNs > 0 {

@@ -507,8 +507,6 @@ func ccoreBenchmarkArmDefinitions() []ccoreBenchmarkArm {
 		{Label: "core", Configuration: "direct-core", Operation: "incremental"},
 		{Label: "public-incr", Configuration: "public", Operation: "incremental"},
 		{Label: "c-incr", Configuration: "c", Operation: "incremental"},
-		{Label: "public-tree", Configuration: "public", Operation: "incremental-traversal"},
-		{Label: "c-tree", Configuration: "c", Operation: "incremental-traversal"},
 	}
 }
 
@@ -530,69 +528,18 @@ func BenchmarkCcore(b *testing.B) {
 		}
 	}
 	arms := strings.Split(os.Getenv("CCORE_ARMS"), ",")
+	table := ccoreBenchmarkTable(b)
 	var cases []benchorder.Case
 	for _, in := range inputs {
 		for _, arm := range arms {
 			in, arm := in, arm
+			runner, ok := table.fresh[arm]
+			if !ok {
+				b.Fatalf("unknown benchmark arm %q (genuine legacy evidence uses the pinned legacybaseline build)", arm)
+			}
 			cases = append(cases, benchorder.Case{Label: strings.ReplaceAll(in.ID, "/", "_") + "_" + arm, Run: func(b *testing.B) {
 				b.SetBytes(int64(len(in.Src)))
-				switch arm {
-				case "spike", "spikewalk":
-					sp := ccoreNew(gl)
-					if stop := sp.Parse(in.Src, nil); stop != "" {
-						b.Skipf("spike stop %q", stop)
-					}
-					sp.ReleaseLast()
-					b.ReportAllocs()
-					b.ResetTimer()
-					for i := 0; i < b.N; i++ {
-						sp.Parse(in.Src, nil)
-						if arm == "spikewalk" {
-							sp.Walk()
-						}
-						sp.ReleaseLast()
-					}
-				case "paired": // Go-C-C-Go cycles (ccore_bench_seed_c_test.go)
-					sp := ccoreNew(gl)
-					if stop := sp.Parse(in.Src, nil); stop != "" {
-						b.Skipf("spike stop %q", stop)
-					}
-					ccoreReleaseLast(sp)
-					cp := sitter.NewParser()
-					defer cp.Close()
-					if err := cp.SetLanguage(cl); err != nil {
-						b.Fatal(err)
-					}
-					ccorePairedFresh(b, sp, cp, in.Src)
-				case "public":
-					p := g.NewParser(gl)
-					if tree, err := p.Parse(in.Src); err == nil {
-						tree.Release()
-					}
-					b.ReportAllocs()
-					b.ResetTimer()
-					for i := 0; i < b.N; i++ {
-						tree, err := p.Parse(in.Src)
-						if err != nil {
-							b.Fatal(err)
-						}
-						tree.Release()
-					}
-				case "c":
-					cp := sitter.NewParser()
-					defer cp.Close()
-					if err := cp.SetLanguage(cl); err != nil {
-						b.Fatal(err)
-					}
-					b.ReportAllocs()
-					b.ResetTimer()
-					for i := 0; i < b.N; i++ {
-						tree := cp.Parse(in.Src, nil)
-						tree.Close()
-					}
-				default:
-					b.Fatalf("unknown benchmark arm %q (genuine legacy evidence uses the pinned legacybaseline build)", arm)
-				}
+				runner(b, gl, cl, in.Src)
 			}})
 		}
 	}
@@ -614,38 +561,19 @@ func BenchmarkCcoreSet(b *testing.B) {
 		cleanLang = "json"
 	}
 	clean := []ccoreInput{{"clean", ccoreManifestSample(b, cleanLang)}}
-	for _, arm := range []string{"spike", "public", "c"} {
+	table := ccoreBenchmarkTable(b)
+	for _, label := range []string{"spike-set", "public-set", "c-set"} {
+		runner, ok := table.set[label]
+		if !ok {
+			b.Fatalf("unknown benchmark arm %q", label)
+		}
 		for _, set := range []struct {
 			id  string
 			ins []ccoreInput
 		}{{"broken", inputs}, {"clean", clean}} {
-			arm, set := arm, set
-			b.Run(set.id+"/"+arm, func(b *testing.B) {
-				sp := ccoreNew(gl)
-				pp := g.NewParser(gl)
-				cp := sitter.NewParser()
-				defer cp.Close()
-				if err := cp.SetLanguage(cl); err != nil {
-					b.Fatal(err)
-				}
-				b.ReportAllocs()
-				b.ResetTimer()
-				for i := 0; i < b.N; i++ {
-					for _, in := range set.ins {
-						switch arm {
-						case "spike":
-							sp.Parse(in.Src, nil)
-							sp.ReleaseLast()
-						case "public":
-							if tree, err := pp.Parse(in.Src); err == nil {
-								tree.Release()
-							}
-						case "c":
-							cp.Parse(in.Src, nil).Close()
-						}
-					}
-				}
-				b.ReportMetric(float64(len(set.ins)), "parses/op")
+			label, set := label, set
+			b.Run(set.id+"/"+label, func(b *testing.B) {
+				runner(b, gl, cl, set.ins)
 			})
 		}
 	}
