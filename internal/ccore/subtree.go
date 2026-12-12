@@ -1347,6 +1347,9 @@ func (p *Parser) findMultiWalkInto() ([]Handle, bool, bool) {
 		// building a per-record seen slice.
 		collectRepeats := p.progress == nil
 		ledActive := p.led.Active()
+		// discoveryWork bounds this Go-only walk's ledger polls; it is not
+		// parser progress (C/parser.c:1932 counts the balance visit once).
+		discoveryWork := 0
 		nInline := 0
 		spilled := false
 		if ledActive {
@@ -1371,8 +1374,15 @@ func (p *Parser) findMultiWalkInto() ([]Handle, bool, bool) {
 				continue
 			}
 			r.flags |= heapMark
-			if ledActive && r.childCount > 0 && !p.checkProgress(1) {
-				return nil, false, false
+			if ledActive && r.childCount > 0 {
+				discoveryWork++
+				if discoveryWork >= operationsPerCheck {
+					discoveryWork = 0
+					if !p.led.Check(false) {
+						p.stop = stopProgress
+						return nil, false, false
+					}
+				}
 			}
 			var tag Handle
 			if collectRepeats && r.repeatDepth > 0 {
@@ -1420,11 +1430,15 @@ func (p *Parser) findMultiWalkInto() ([]Handle, bool, bool) {
 		return p.repeatInline[:nInline], collectRepeats, true
 	}
 	seen := p.seen[:0]
-	if p.led.Active() {
+	ledActive := p.led.Active()
+	// discoveryWork: ledger-only polls, as in the logging walk above.
+	discoveryWork := 0
+	if ledActive {
 		defer func() {
 			for _, h := range seen {
 				p.rec(h).flags &^= heapMark
 			}
+			p.scratch, p.seen = stack[:0], seen[:0]
 		}()
 	}
 	for len(stack) > 0 {
@@ -1443,6 +1457,16 @@ func (p *Parser) findMultiWalkInto() ([]Handle, bool, bool) {
 		}
 		seen = append(seen, h)
 		r.flags |= heapMark
+		if ledActive && r.childCount > 0 {
+			discoveryWork++
+			if discoveryWork >= operationsPerCheck {
+				discoveryWork = 0
+				if !p.led.Check(false) {
+					p.stop = stopProgress
+					return nil, false, false
+				}
+			}
+		}
 		if r.childCount > 0 {
 			for _, k := range p.kidSpan(r.childrenStart, r.childCount) {
 				if k&1 == 0 && k != 0 {
@@ -1501,6 +1525,9 @@ func (p *Parser) findMultiBitsInto() ([]Handle, bool, bool) {
 	}
 	collectRepeats := p.progress == nil
 	ledActive := p.led.Active()
+	// discoveryWork bounds this Go-only walk's ledger polls; it is not
+	// parser progress (C/parser.c:1932 counts the balance visit once).
+	discoveryWork := 0
 	words := int(wm>>6) + 1
 	if cap(p.reachBits) < words {
 		p.reachBits = mk[uint64](&p.led, words) // reserved before it is made; bufferBytes counts it from then on
@@ -1533,8 +1560,15 @@ func (p *Parser) findMultiBitsInto() ([]Handle, bool, bool) {
 		}
 		marks[idx>>6] |= bit
 		r := p.rec(h)
-		if ledActive && r.childCount > 0 && !p.checkProgress(1) {
-			return nil, true, false
+		if ledActive && r.childCount > 0 {
+			discoveryWork++
+			if discoveryWork >= operationsPerCheck {
+				discoveryWork = 0
+				if !p.led.Check(false) {
+					p.stop = stopProgress
+					return nil, true, false
+				}
+			}
 		}
 		var tag Handle
 		if collectRepeats && r.repeatDepth > 0 {
@@ -1609,6 +1643,19 @@ func (p *Store) cloneState(r *rec, cur *arenaCur) {
 	r.visibleDescendantCount = off
 }
 
+// compressionProgressOperations is the public progress contribution of one
+// requested compression: C/parser.c:1955 adds the requested size i (not the
+// rotations C/subtree.c:333 actually completed), shifted by 4 and raised to
+// at least 1, narrowed to uint8_t. The minimum applies before narrowing, so
+// i=4096 contributes 0.
+func compressionProgressOperations(i uint32) int {
+	n := i >> 4
+	if n == 0 {
+		n = 1
+	}
+	return int(uint8(n))
+}
+
 // C/parser.c:1915 ts_parser__balance_subtree. The work stack and the temporary
 // stack of compress grow through the ledger (push), so that every array they make is
 // counted when it is made; the deferred function keeps them for the next balance.
@@ -1632,6 +1679,10 @@ func (p *Parser) balance() bool {
 		stack := p.scratch[:0]
 		tmp := p.compressTmp[:0]
 		ledActive := p.led.Active()
+		// ledgerWork is the ledger-only counterpart of the public counter
+		// on this no-callback path: actual compression work polls the
+		// ledger here, never p.opCount (see compressionProgressOperations).
+		ledgerWork := 0
 		anyZero := false
 		trackVisited := len(repeats) > 1
 		if ledActive {
@@ -1669,8 +1720,15 @@ func (p *Parser) balance() bool {
 			}
 			stack = append(stack, root)
 			for len(stack) > 0 {
-				if ledActive && !p.checkProgress(1) { // C/parser.c:1929
-					return false
+				if ledActive {
+					ledgerWork++
+					if ledgerWork >= operationsPerCheck {
+						ledgerWork = 0
+						if !p.led.Check(false) {
+							p.stop = stopProgress
+							return false
+						}
+					}
 				}
 				tree := stack[len(stack)-1]
 				stack = stack[:len(stack)-1]
@@ -1714,13 +1772,18 @@ func (p *Parser) balance() bool {
 								anyZero = true
 							}
 							p.compressions++
-							if ledActive { // C/parser.c:1952, scaled by the compression work performed
+							if ledActive { // scaled by the compression work performed
 								ops := int(rotated >> 4)
 								if ops == 0 {
 									ops = 1
 								}
-								if !p.checkProgress(ops) {
-									return false
+								ledgerWork += ops
+								if ledgerWork >= operationsPerCheck {
+									ledgerWork = 0
+									if !p.led.Check(false) {
+										p.stop = stopProgress
+										return false
+									}
 								}
 							}
 							if rotated == 0 || aliasBlocked {
@@ -1777,6 +1840,9 @@ func (p *Parser) balance() bool {
 	if p.led.Active() {
 		defer func() { p.scratch, p.compressTmp = stack[:0], tmp[:0] }()
 	}
+	// ledgerWork accumulates actual compression work for ledger polls only;
+	// the public counter uses compressionProgressOperations' requested size.
+	ledgerWork := 0
 	for len(stack) > 0 {
 		if p.led.Active() || p.progress != nil {
 			if !p.checkProgress(1) { // C/parser.c:1929
@@ -1793,13 +1859,27 @@ func (p *Parser) balance() bool {
 				for i := uint32(delta) / 2; i > 0; i /= 2 {
 					_, rotated, aliasBlocked := p.compressCount(tree, i, &tmp)
 					p.compressions++
-					if p.led.Active() || p.progress != nil { // C/parser.c:1952, scaled by the compression work performed
+					if p.led.Active() {
 						ops := int(rotated >> 4)
 						if ops == 0 {
 							ops = 1
 						}
+						ledgerWork += ops
+					}
+					if p.led.Active() || p.progress != nil { // C/parser.c:1955
+						ops := compressionProgressOperations(i)
+						before := p.opCount
 						if !p.checkProgress(ops) {
 							return false
+						}
+						if before+ops >= operationsPerCheck {
+							ledgerWork = 0
+						} else if p.led.Active() && ledgerWork >= operationsPerCheck {
+							ledgerWork = 0
+							if !p.led.Check(false) {
+								p.stop = stopProgress
+								return false
+							}
 						}
 					}
 					if rotated == 0 || aliasBlocked {
