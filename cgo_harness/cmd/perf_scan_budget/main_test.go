@@ -818,3 +818,93 @@ func TestHardGateRequiresScoreboardHelper(t *testing.T) {
 		t.Fatalf("unknown helper mode %q", os.Getenv("GTS_PERF_SCAN_BUDGET_HELPER"))
 	}
 }
+
+func TestHardGateRequireAllWithLanguageFilter(t *testing.T) {
+	t.Run("require all still applies with langs filter", func(t *testing.T) {
+		b := testBudget()
+		b.Languages["python"] = b.Languages["go"]
+		s := testScoreboard(1.5, 0, 0)
+		makeV2FullBoard(s)
+		findings := compareScoreboard(b, s, compareOptions{
+			Languages:             []string{"go"},
+			RequireAllBudgetLangs: true,
+			StrictConfig:          true,
+			HardGateOnly:          true,
+		})
+		if got := renderFindingKeys(findings); !strings.Contains(got, "python::scoreboard") {
+			t.Fatalf("findings %q missing missing-python failure (%#v)", got, findings)
+		}
+	})
+
+	t.Run("require all passes when every budgeted language present", func(t *testing.T) {
+		b := testBudget()
+		b.Languages["python"] = b.Languages["go"]
+		s := testScoreboard(1.5, 0, 0)
+		makeV2FullBoard(s)
+		s.Languages = append(s.Languages, scoreboardLang{
+			Language:      "python",
+			Status:        statusOK,
+			FilesSelected: 1,
+			FilesMeasured: 1,
+			Files: []scoreboardFileRow{{Path: "x.py", Axes: map[string]scoreboardFileAxis{
+				axisFull: {Status: statusOK, GoMedianNs: 1000, CMedianNs: 1000, Ratio: 1},
+			}}},
+		})
+		s.Gate.FilesExpected = 2
+		s.Gate.FilesMeasured = 2
+		s.Gate.FullFilesEvaluated = 2
+		findings := compareScoreboard(b, s, compareOptions{
+			Languages:             []string{"go"},
+			RequireAllBudgetLangs: true,
+			StrictConfig:          true,
+			HardGateOnly:          true,
+		})
+		if len(findings) != 0 {
+			t.Fatalf("complete board must pass, findings: %#v", findings)
+		}
+	})
+}
+
+func TestHardGateDuplicateUnrequestedRowsCannotSatisfyFleetCoverage(t *testing.T) {
+	validRow := func(lang, path string) scoreboardLang {
+		return scoreboardLang{
+			Language:      lang,
+			Status:        statusOK,
+			FilesSelected: 1,
+			FilesMeasured: 1,
+			Files: []scoreboardFileRow{{Path: path, Axes: map[string]scoreboardFileAxis{
+				axisFull: {Status: statusOK, GoMedianNs: 1000, CMedianNs: 1000, Ratio: 1},
+			}}},
+		}
+	}
+	fleetBoard := func(rows []scoreboardLang) *scoreboardFile {
+		s := testScoreboard(1.5, 0, 0)
+		makeV2FullBoard(s)
+		s.Config.RequireFleet = true
+		s.Corpus.LockLanguages = 3
+		s.Corpus.SelectedLanguages = 3
+		s.Languages = append([]scoreboardLang{s.Languages[0]}, rows...)
+		s.Gate.FilesExpected = len(s.Languages)
+		s.Gate.FilesMeasured = len(s.Languages)
+		s.Gate.FullFilesEvaluated = len(s.Languages)
+		return s
+	}
+	opts := compareOptions{Languages: []string{"go"}, StrictConfig: true, HardGateOnly: true}
+
+	t.Run("duplicate unrequested rows fail", func(t *testing.T) {
+		python := validRow("python", "x.py")
+		s := fleetBoard([]scoreboardLang{python, python})
+		findings := compareScoreboard(testBudget(), s, opts)
+		if got := renderFindingKeys(findings); !strings.Contains(got, "python::scoreboard.duplicate_language") {
+			t.Fatalf("findings %q missing duplicate-python failure (%#v)", got, findings)
+		}
+	})
+
+	t.Run("distinct fleet rows pass", func(t *testing.T) {
+		s := fleetBoard([]scoreboardLang{validRow("python", "x.py"), validRow("rust", "x.rs")})
+		findings := compareScoreboard(testBudget(), s, opts)
+		if len(findings) != 0 {
+			t.Fatalf("distinct fleet board must pass, findings: %#v", findings)
+		}
+	})
+}

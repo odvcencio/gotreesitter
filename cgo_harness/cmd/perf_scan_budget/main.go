@@ -337,13 +337,32 @@ func compareScoreboard(b *budgetFile, s *scoreboardFile, opts compareOptions) []
 	for _, row := range s.Languages {
 		rowCounts[row.Language]++
 	}
+	// Reject duplicate rows across the whole hard-gate scoreboard before
+	// filtering, so duplicate unrequested rows cannot satisfy fleet
+	// row-count coverage while a distinct language is missing.
+	duplicateReported := map[string]bool{}
+	if opts.HardGateOnly || s.Config.HardGate {
+		duplicateLangs := make([]string, 0, len(rowCounts))
+		for lang := range rowCounts {
+			duplicateLangs = append(duplicateLangs, lang)
+		}
+		sort.Strings(duplicateLangs)
+		for _, lang := range duplicateLangs {
+			if rowCounts[lang] > 1 {
+				duplicateReported[lang] = true
+				out = append(out, evalFinding{Language: lang, Metric: "scoreboard.duplicate_language", Got: "duplicate row", Want: "one row per language"})
+			}
+		}
+	}
 	scoreboardLangs := map[string]scoreboardLang{}
 	for _, row := range s.Languages {
 		if len(filter) > 0 && !filter[row.Language] {
 			continue
 		}
 		if _, dup := scoreboardLangs[row.Language]; dup {
-			out = append(out, evalFinding{Language: row.Language, Metric: "scoreboard.duplicate_language", Got: "duplicate row", Want: "one row per language"})
+			if !duplicateReported[row.Language] {
+				out = append(out, evalFinding{Language: row.Language, Metric: "scoreboard.duplicate_language", Got: "duplicate row", Want: "one row per language"})
+			}
 			continue
 		}
 		scoreboardLangs[row.Language] = row
@@ -355,15 +374,22 @@ func compareScoreboard(b *budgetFile, s *scoreboardFile, opts compareOptions) []
 		}
 	}
 	if opts.HardGateOnly {
-		var requested []string
-		if len(filter) > 0 {
-			for lang := range filter {
-				requested = append(requested, lang)
-			}
-			sort.Strings(requested)
-		} else if opts.RequireAllBudgetLangs {
-			requested = sortedBudgetLanguages(b)
+		// Require-all expands the requested set to every budgeted
+		// language; a -langs filter must not disable that guarantee.
+		requestedSet := map[string]bool{}
+		for lang := range filter {
+			requestedSet[lang] = true
 		}
+		if opts.RequireAllBudgetLangs {
+			for _, lang := range sortedBudgetLanguages(b) {
+				requestedSet[lang] = true
+			}
+		}
+		requested := make([]string, 0, len(requestedSet))
+		for lang := range requestedSet {
+			requested = append(requested, lang)
+		}
+		sort.Strings(requested)
 		for _, lang := range requested {
 			if rowCounts[lang] == 0 {
 				out = append(out, evalFinding{Language: lang, Metric: "scoreboard", Got: "missing", Want: "measured language"})
@@ -394,6 +420,9 @@ func compareScoreboard(b *budgetFile, s *scoreboardFile, opts compareOptions) []
 
 	for _, lang := range sortedBudgetLanguages(b) {
 		if len(filter) > 0 && !filter[lang] {
+			if opts.RequireAllBudgetLangs && rowCounts[lang] == 0 {
+				out = append(out, evalFinding{Language: lang, Metric: "scoreboard", Got: "missing", Want: "measured language"})
+			}
 			continue
 		}
 		row, ok := scoreboardLangs[lang]
