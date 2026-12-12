@@ -68,7 +68,10 @@ Use the candidate and the previous release tag to prepare the documentation.
 4. Complete the selected performance validation. Record its environment and
    randomized evidence with the release receipt.
 5. Dispatch the manual `release.yml` workflow from `main`. Supply the version,
-   candidate commit hash, release route, and signed Hyphae receipt ID.
+   candidate commit hash, release route, and signed Hyphae receipt ID. The ID
+   alone never authorizes the release: `releasegate` must authenticate the
+   resolved receipt for that exact version and candidate before the
+   `receipt_valid` fact is set (see "Release receipt authentication" below).
 6. For an urgent patch, also supply the incident and explain why waiting is
    worse. Do not use this route for ordinary maintenance.
 7. Review the verification evidence. Approve the protected `release`
@@ -104,6 +107,45 @@ Keep the `receipt_uri` input name for workflow dispatch compatibility. Supply a
 signed Hyphae receipt ID, not a `hypha://` URI. Use
 `hypha-receipt:YYYY-MM-DD:<short-id>`.
 
+#### Release receipt authentication
+
+The receipt ID's shape and calendar date are input validation only. A
+well-formed but absent or unrelated ID does not make `receipt_valid` true.
+Before `cmd/releasegate` sets `evidence.receipt_valid`, a receipt verifier
+adapter resolves the receipt by ID only and returns its cryptographically
+authenticated fields; `cmd/releasegate` itself then binds those fields to
+this release: the immutable receipt ID, a signer authorized by the list
+checked into `cmd/releasegate` code (never a dispatch input or workflow
+environment variable), the `hypha://m31labs/gotreesitter` project, the exact
+release version, and the full candidate SHA. An adjacent unsigned metadata
+file does not count, and there is no dispatch-controlled receipt-valid flag
+or unchecked JSON boolean shortcut.
+
+An invalid signature, an unauthorized signer, a missing receipt, a malformed
+receipt ID, or an ID, project, version, or candidate mismatch sets
+`receipt_valid` to `false`, so the release policy denies the release. The
+rejection is recorded as a releasegate-defined reason code (`malformed-id`,
+`not-found`, `invalid-signature`, `unauthorized-signer`, `id-mismatch`,
+`project-mismatch`, `version-mismatch`, `candidate-mismatch`, or
+`verification-failed`) in `receipt.json` and the summary, and
+`releasegate` prints it to stderr; adapter error text is never recorded.
+An unavailable verification service, unreadable evidence, a missing verifier
+configuration, or an empty authorized-signer list stops fact collection with
+an error instead (for a well-formed ID). Both the verify and publish stages
+run the collector on the current dispatch inputs, so a receipt that changes
+between those stages is denied at publication. `receipt.json` records the
+expected ID, project, version, and candidate SHA that were required, the
+signer only when the receipt verified, its validity, and any reason code;
+it carries no secret material.
+
+No supported Hyphae receipt-export or verification mechanism and no trusted
+signer configuration are established in this repository or its workflows yet.
+Until the project establishes that mechanism from its actual deployment and
+wires a pinned adapter into the production verifier, `releasegate` fails
+closed and releases are blocked. That is the intended failure mode for
+missing mandatory evidence; do not dispatch a publication expecting it to
+succeed, and do not treat the ID syntax check as authentication.
+
 The workflow has no schedule. The Go evidence collector writes deterministic
 facts to `policy-facts.json`. It does not choose the release route.
 
@@ -115,13 +157,15 @@ The strategy denies a release when a fact does not satisfy the release receipt.
 These facts include:
 
 - the current `main` commit;
+- the authenticated release receipt for this exact version and candidate;
 - the exact manual CI run and result;
 - the document state;
 - the tag and release state;
 - the GitHub service result.
 
 The evidence artifacts record the CI run ID, URL, run name, tier, event,
-commit, conclusion, and completion time.
+commit, conclusion, and completion time, plus the receipt evidence described
+above.
 
 ## Release section template
 
@@ -151,6 +195,9 @@ heading.
 Keep the release workflow inactive until repository owners confirm these
 controls:
 
+- Establish the supported Hyphae receipt verifier and its trusted signer
+  configuration, and pin the verifier adapter used by `releasegate`. Until
+  then the collector fails closed and no release can pass.
 - Create the protected `release` environment.
 - Require one owner reviewer for that environment.
 - Restrict that environment to `main`.

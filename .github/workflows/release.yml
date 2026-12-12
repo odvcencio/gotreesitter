@@ -248,6 +248,11 @@ jobs:
       - name: Test the release validator
         run: go test ./cmd/releasegate -count=1
 
+      # releasegate authenticates the signed receipt against this exact
+      # version and candidate before it sets receipt_valid; the dispatch
+      # receipt_uri is only an identifier and there is no receipt-valid
+      # override. Without a trusted verifier configured in releasegate,
+      # this step fails closed.
       - name: Validate release evidence
         shell: bash
         env:
@@ -291,6 +296,7 @@ jobs:
             > "$output/policy-decision.json"
           jq -r '"- Arbiter decision: `\(.selected)`\n- Arbiter reason: \(.params.reason)"' \
             "$output/policy-decision.json" >> "$output/summary.md"
+          cat "$output/summary.md" >> "$GITHUB_STEP_SUMMARY"
           jq -e '.selected == "Allow" and .params.action == "allow"' \
             "$output/policy-decision.json" >/dev/null
 
@@ -499,6 +505,10 @@ jobs:
             echo "ci_completed_at=$ci_completed_at"
           } >> "$GITHUB_OUTPUT"
 
+      # Publication re-runs the collector instead of reusing verify-stage
+      # facts, so the receipt is authenticated again against the current
+      # dispatch inputs here. A receipt changed or invalidated since the
+      # verify stage is denied at publication.
       - name: Revalidate release evidence
         shell: bash
         env:
@@ -542,6 +552,7 @@ jobs:
             > "$output/policy-decision.json"
           jq -r '"- Arbiter decision: `\(.selected)`\n- Arbiter reason: \(.params.reason)"' \
             "$output/policy-decision.json" >> "$output/summary.md"
+          cat "$output/summary.md" >> "$GITHUB_STEP_SUMMARY"
           jq -e '.selected == "Allow" and .params.action == "allow"' \
             "$output/policy-decision.json" >/dev/null
 
