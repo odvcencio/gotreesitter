@@ -98,6 +98,302 @@ func TestShortcutMergePatchesAndOverlay(t *testing.T) {
 	if got := shortcutEditReasonOverlay(base, nlPatches, cand, e); got != "newline" {
 		t.Fatalf("overlay newline: got %q, want newline", got)
 	}
+
+	// Large-patch fragments must be independently owned, exactly sized, and
+	// accounted at their retained capacity (A1-04).
+	{
+		largeLen := LedgerGranularity + 8192
+		largeBase := make([]byte, largeLen+64)
+		for i := range largeBase {
+			largeBase[i] = byte('a' + i%26)
+		}
+		patchLen := LedgerGranularity + 4096
+		oldData := bytes.Repeat([]byte("ABCDEFGHIJ"), patchLen/10)
+		if len(oldData) != patchLen {
+			t.Fatalf("oldData len=%d want %d", len(oldData), patchLen)
+		}
+		var zeroLed Ledger
+		reconstructLarge := func(patches []shortcutPatch) []byte {
+			out := append([]byte(nil), largeBase...)
+			for _, patch := range patches {
+				copy(out[patch.start:], patch.data)
+			}
+			return out
+		}
+		checkLarge := func(name string, patches []shortcutPatch, patchBytes int64, want []byte) {
+			t.Helper()
+			if got := reconstructLarge(patches); !bytes.Equal(got, want) {
+				t.Fatalf("%s: reconstructed overlay does not match want", name)
+			}
+			var sumLen, sumCap int64
+			for _, patch := range patches {
+				sumLen += int64(len(patch.data))
+				sumCap += int64(cap(patch.data))
+				if cap(patch.data) != len(patch.data) {
+					t.Fatalf("%s: patch at %d cap=%d len=%d, want exact-sized fragment", name, patch.start, cap(patch.data), len(patch.data))
+				}
+			}
+			if patchBytes != sumLen {
+				t.Fatalf("%s: patchBytes=%d want %d", name, patchBytes, sumLen)
+			}
+			memo := &shortcutMemo{src: largeBase, patches: patches, patchBytes: patchBytes}
+			wantRetained := int64(len(largeBase)) + sumCap + int64(cap(patches))*sizeOf[shortcutPatch]() + sizeOf[shortcutMemo]()
+			if got := memo.retainedBytes(); got != wantRetained {
+				t.Fatalf("%s: retainedBytes=%d want %d (patches len=%d cap=%d)", name, got, wantRetained, len(patches), cap(patches))
+			}
+		}
+		applyLarge := func(name string, prev []shortcutPatch, start uint32, repl []byte) ([]shortcutPatch, int64) {
+			t.Helper()
+			prevBefore := reconstructLarge(prev)
+			want := append([]byte(nil), prevBefore...)
+			copy(want[start:], repl)
+			next, total, ok := shortcutMergePatches(&zeroLed, prev, start, repl)
+			if !ok {
+				t.Fatalf("%s: shortcutMergePatches refused", name)
+			}
+			if got := reconstructLarge(prev); !bytes.Equal(got, prevBefore) {
+				t.Fatalf("%s: previous patches mutated", name)
+			}
+			checkLarge(name, next, total, want)
+			return next, total
+		}
+		initialData := make([]byte, len(oldData))
+		copy(initialData, oldData)
+		initial, initialBytes, ok := shortcutMergePatches(&zeroLed, nil, 100, initialData)
+		if !ok || len(initial) != 1 {
+			t.Fatalf("initial large patch: ok=%v len=%d", ok, len(initial))
+		}
+		initialWant := reconstructLarge(initial)
+		checkLarge("initial large patch", initial, initialBytes, initialWant)
+		prefixPatches, _ := applyLarge("one-byte surviving prefix", initial, 101, bytes.Repeat([]byte("z"), patchLen-1))
+		if len(prefixPatches) != 2 {
+			t.Fatalf("prefix patches len=%d want 2", len(prefixPatches))
+		}
+		if &prefixPatches[0].data[0] == &initialData[0] {
+			t.Fatalf("prefix fragment aliases old backing array")
+		}
+		suffixPatches, _ := applyLarge("one-byte surviving suffix", initial, 100, bytes.Repeat([]byte("z"), patchLen-1))
+		if len(suffixPatches) != 2 {
+			t.Fatalf("suffix patches len=%d want 2", len(suffixPatches))
+		}
+		if &suffixPatches[1].data[0] == &initialData[patchLen-1] {
+			t.Fatalf("suffix fragment aliases old backing array")
+		}
+		interiorPatches, interiorBytes := applyLarge("interior replacement", initial, 100+5000, bytes.Repeat([]byte("q"), 10))
+		if len(interiorPatches) != 3 {
+			t.Fatalf("interior patches len=%d want 3", len(interiorPatches))
+		}
+		if &interiorPatches[0].data[0] == &initialData[0] {
+			t.Fatalf("interior left fragment aliases old backing array")
+		}
+		if &interiorPatches[2].data[0] == &initialData[5010] {
+			t.Fatalf("interior right fragment aliases old backing array")
+		}
+		gen2Patches, _ := applyLarge("generation 2 spanning fragments", interiorPatches, 4100, bytes.Repeat([]byte("R"), 2010))
+		if len(gen2Patches) != 3 {
+			t.Fatalf("generation 2 patches len=%d want 3", len(gen2Patches))
+		}
+		if &gen2Patches[0].data[0] == &interiorPatches[0].data[0] {
+			t.Fatalf("generation 2 left fragment aliases previous fragment")
+		}
+		if &gen2Patches[2].data[0] == &interiorPatches[2].data[1000] {
+			t.Fatalf("generation 2 right fragment aliases previous fragment")
+		}
+		gen3Patches, _ := applyLarge("generation 3 splitting right fragment", gen2Patches, 20000, []byte("...."))
+		if len(gen3Patches) != 5 {
+			t.Fatalf("generation 3 patches len=%d want 5", len(gen3Patches))
+		}
+		if &gen3Patches[2].data[0] == &gen2Patches[2].data[0] {
+			t.Fatalf("generation 3 left fragment aliases previous fragment")
+		}
+		if &gen3Patches[4].data[0] == &gen2Patches[2].data[13894] {
+			t.Fatalf("generation 3 right fragment aliases previous fragment")
+		}
+		disjointPatches, _ := applyLarge("disjoint patch", gen3Patches, uint32(largeLen), []byte("XYZ"))
+		if len(disjointPatches) != len(gen3Patches)+1 {
+			t.Fatalf("disjoint patches len=%d want %d", len(disjointPatches), len(gen3Patches)+1)
+		}
+		if &disjointPatches[0].data[0] != &gen3Patches[0].data[0] {
+			t.Fatalf("whole untouched patch should be shared after disjoint merge")
+		}
+		exactPatches, _ := applyLarge("exact replacement", disjointPatches, 100, bytes.Repeat([]byte("e"), 4000))
+		if len(exactPatches) != len(disjointPatches) {
+			t.Fatalf("exact replacement patches len=%d want %d", len(exactPatches), len(disjointPatches))
+		}
+		if &exactPatches[1].data[0] != &disjointPatches[1].data[0] {
+			t.Fatalf("whole untouched patch should be shared after exact replacement")
+		}
+		descPatches, _ := applyLarge("descriptor first", nil, 1000, []byte("aaa"))
+		descPatches, _ = applyLarge("descriptor second", descPatches, 2000, []byte("bbb"))
+		descPatches, _ = applyLarge("descriptor third", descPatches, 3000, []byte("ccc"))
+		coveredPatches, _ := applyLarge("covering patches", descPatches, 1000, bytes.Repeat([]byte("w"), 2003))
+		if len(coveredPatches) != 1 || cap(coveredPatches) != 5 {
+			t.Fatalf("covered patches len=%d cap=%d want len 1 cap 5", len(coveredPatches), cap(coveredPatches))
+		}
+		var sumCap int64
+		for _, patch := range interiorPatches {
+			sumCap += int64(cap(patch.data))
+		}
+		interiorMemo := &shortcutMemo{src: largeBase, patches: interiorPatches, patchBytes: interiorBytes}
+		wantRetained := int64(len(largeBase)) + sumCap + int64(cap(interiorPatches))*sizeOf[shortcutPatch]() + sizeOf[shortcutMemo]()
+		if got := interiorMemo.retainedBytes(); got != wantRetained {
+			t.Fatalf("interior retainedBytes=%d want %d", got, wantRetained)
+		}
+		var underLed Ledger
+		underLed.SetPoll(func(total int64, _ bool) bool { return total <= wantRetained-1 })
+		if !underLed.Begin(0) {
+			t.Fatal("under-budget ledger Begin refused")
+		}
+		if underLed.Reserve(wantRetained) {
+			t.Fatalf("reservation of %d succeeded with budget %d", wantRetained, wantRetained-1)
+		}
+		var exactLed Ledger
+		exactLed.SetPoll(func(total int64, _ bool) bool { return total <= wantRetained })
+		if !exactLed.Begin(0) {
+			t.Fatal("exact-budget ledger Begin refused")
+		}
+		if !exactLed.Reserve(wantRetained) {
+			t.Fatalf("reservation of retained %d refused at exact budget", wantRetained)
+		}
+		refuseData := make([]byte, len(oldData))
+		copy(refuseData, oldData)
+		refusePrev, _, ok := shortcutMergePatches(&zeroLed, nil, 100, refuseData)
+		if !ok || len(refusePrev) != 1 {
+			t.Fatalf("refusal setup: ok=%v len=%d", ok, len(refusePrev))
+		}
+		refuseWant := reconstructLarge(refusePrev)
+		var refuseLed Ledger
+		refuseLed.SetPoll(func(total int64, _ bool) bool { return total < LedgerGranularity })
+		if !refuseLed.Begin(0) {
+			t.Fatal("refusal ledger Begin refused")
+		}
+		refuseStart := 100 + uint32(patchLen) - 1
+		gotPatches, gotBytes, ok := shortcutMergePatches(&refuseLed, refusePrev, refuseStart, []byte("z"))
+		if ok || gotPatches != nil || gotBytes != 0 {
+			t.Fatalf("fragment merge under refusal: ok=%v len=%d bytes=%d want refusal", ok, len(gotPatches), gotBytes)
+		}
+		if len(refusePrev) != 1 || &refusePrev[0].data[0] != &refuseData[0] || !bytes.Equal(refusePrev[0].data, oldData) {
+			t.Fatalf("previous memo mutated by refused fragment merge")
+		}
+		if got := reconstructLarge(refusePrev); !bytes.Equal(got, refuseWant) {
+			t.Fatalf("previous overlay mutated by refused fragment merge")
+		}
+		refuseLed.SetPoll(nil)
+		retryPatches, retryBytes, ok := shortcutMergePatches(&refuseLed, refusePrev, refuseStart, []byte("z"))
+		if !ok {
+			t.Fatalf("unrestricted retry after refusal refused")
+		}
+		if len(retryPatches) != 2 {
+			t.Fatalf("retry patches len=%d want 2", len(retryPatches))
+		}
+		if &retryPatches[0].data[0] == &refuseData[0] {
+			t.Fatalf("retry fragment aliases old backing array")
+		}
+		retryWant := append([]byte(nil), refuseWant...)
+		copy(retryWant[refuseStart:], []byte("z"))
+		checkLarge("refusal retry", retryPatches, retryBytes, retryWant)
+	}
+}
+
+func TestShortcutSplitRespectsPatchLimit(t *testing.T) {
+	makeMemo := func(oneByte int, baseLen int) ([]byte, []shortcutPatch, int64, []byte) {
+		base := make([]byte, baseLen)
+		for i := range base {
+			base[i] = byte('a' + i%26)
+		}
+		prev := []shortcutPatch{{start: 0, data: []byte("ABC")}}
+		patchBytes := int64(3)
+		for i := 0; i < oneByte; i++ {
+			pos := uint32(10 + 2*i)
+			prev = append(prev, shortcutPatch{start: pos, data: []byte{byte('0' + i%10)}})
+			patchBytes++
+		}
+		expected := append([]byte(nil), base...)
+		for _, patch := range prev {
+			copy(expected[patch.start:], patch.data)
+		}
+		expected[1] = 'Z'
+		return base, prev, patchBytes, expected
+	}
+	reconstruct := func(base []byte, patches []shortcutPatch) []byte {
+		out := append([]byte(nil), base...)
+		for _, patch := range patches {
+			copy(out[patch.start:], patch.data)
+		}
+		return out
+	}
+	assertUnchanged := func(name string, prev, before []shortcutPatch) {
+		t.Helper()
+		if len(prev) != len(before) {
+			t.Fatalf("%s: prev len=%d want %d", name, len(prev), len(before))
+		}
+		for i := range prev {
+			if prev[i].start != before[i].start || len(prev[i].data) != len(before[i].data) || cap(prev[i].data) != cap(before[i].data) || &prev[i].data[0] != &before[i].data[0] || !bytes.Equal(prev[i].data, before[i].data) {
+				t.Fatalf("%s: prev patch %d mutated (start %d want %d)", name, i, prev[i].start, before[i].start)
+			}
+		}
+	}
+	base, prev, patchBytes, expected := makeMemo(62, 512)
+	before := append([]shortcutPatch(nil), prev...)
+	var p Parser
+	p.shortcutTaken = true
+	p.shortcutMemo = shortcutMemo{src: base, patches: prev, patchBytes: patchBytes, edit: editRange{start: Length{bytes: 1, col: 1}, newEnd: Length{bytes: 2, col: 2}}}
+	memo, ok := p.buildNextShortcutMemo(expected)
+	if !ok || memo == nil {
+		t.Fatalf("63-patch split build: ok=%v memo=%v", ok, memo != nil)
+	}
+	if len(memo.patches) > shortcutMaxPatches {
+		t.Fatalf("63-patch split patches len=%d want at most %d", len(memo.patches), shortcutMaxPatches)
+	}
+	if len(memo.patches) != 0 {
+		t.Fatalf("63-patch split patches len=%d want 0 (full snapshot)", len(memo.patches))
+	}
+	if got := reconstruct(memo.src, memo.patches); !bytes.Equal(got, expected) {
+		t.Fatalf("63-patch split reconstructed mismatch")
+	}
+	if &memo.src[0] == &expected[0] {
+		t.Fatalf("63-patch split snapshot aliases caller source")
+	}
+	assertUnchanged("63-patch split", prev, before)
+	base, prev, patchBytes, expected = makeMemo(61, 512)
+	before = append([]shortcutPatch(nil), prev...)
+	p.shortcutMemo = shortcutMemo{src: base, patches: prev, patchBytes: patchBytes, edit: editRange{start: Length{bytes: 1, col: 1}, newEnd: Length{bytes: 2, col: 2}}}
+	memo, ok = p.buildNextShortcutMemo(expected)
+	if !ok || memo == nil {
+		t.Fatalf("62-patch control build: ok=%v memo=%v", ok, memo != nil)
+	}
+	if len(memo.patches) != shortcutMaxPatches {
+		t.Fatalf("62-patch control patches len=%d want %d", len(memo.patches), shortcutMaxPatches)
+	}
+	if got := reconstruct(memo.src, memo.patches); !bytes.Equal(got, expected) {
+		t.Fatalf("62-patch control reconstructed mismatch")
+	}
+	if &memo.src[0] != &base[0] {
+		t.Fatalf("62-patch control should share base overlay")
+	}
+	assertUnchanged("62-patch control", prev, before)
+	base, prev, patchBytes, expected = makeMemo(62, LedgerGranularity+1024)
+	before = append([]shortcutPatch(nil), prev...)
+	p.shortcutTaken = true
+	p.shortcutMemo = shortcutMemo{src: base, patches: prev, patchBytes: patchBytes, edit: editRange{start: Length{bytes: 1, col: 1}, newEnd: Length{bytes: 2, col: 2}}}
+	p.led.SetPoll(func(total int64, _ bool) bool { return total < LedgerGranularity })
+	memo, ok = p.buildNextShortcutMemo(expected)
+	if ok || memo != nil {
+		t.Fatalf("full-snapshot refusal: ok=%v memo=%v want refusal", ok, memo != nil)
+	}
+	assertUnchanged("full-snapshot refusal", prev, before)
+	p.led.SetPoll(nil)
+	memo, ok = p.buildNextShortcutMemo(expected)
+	if !ok || memo == nil {
+		t.Fatalf("build after snapshot refusal: ok=%v memo=%v", ok, memo != nil)
+	}
+	if len(memo.patches) != 0 {
+		t.Fatalf("after refusal patches len=%d want 0 (full snapshot)", len(memo.patches))
+	}
+	if got := reconstruct(memo.src, memo.patches); !bytes.Equal(got, expected) {
+		t.Fatalf("after refusal reconstructed mismatch")
+	}
+	assertUnchanged("after snapshot refusal", prev, before)
 }
 
 func TestShortcutPatchAvoidsFullSourceCopyAndPreservesIsolation(t *testing.T) {
@@ -487,4 +783,3 @@ func TestLengthChangingLeafShortcutSoundnessAndRefcounts(t *testing.T) {
 		}
 	})
 }
-

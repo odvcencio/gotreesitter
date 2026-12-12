@@ -104,14 +104,17 @@ type CursorOptions struct {
 }
 
 // queryState is C QueryState (C/query.c:206-219).
+// consumedCaptureCount is deliberately uint32 rather than C's 12-bit
+// bitfield (C/query.c:213): Go capture lists grow dynamically, so a uint16
+// counter would wrap at 65536 captures. Field order keeps the 28-byte size.
 type queryState struct {
 	id                        uint32
 	captureListID             uint32
 	heapInsertOrder           uint32
+	consumedCaptureCount      uint32
 	startDepth                uint16
 	stepIndex                 uint16
 	patternIndex              uint16
-	consumedCaptureCount      uint16
 	seekingImmediateMatch     bool
 	hasInProgressAlternatives bool
 	dead                      bool
@@ -180,7 +183,7 @@ func (p *captureListPool[N]) trim(maxLists, maxListCap int, clearEntries bool) {
 
 // get is C capture_list_pool_get (C/query.c:472-475).
 func (p *captureListPool[N]) get(id uint32) []GenericCapture[N] {
-	if int(id) >= len(p.lists) {
+	if uint64(id) >= uint64(len(p.lists)) {
 		return nil
 	}
 	return p.lists[id]
@@ -215,7 +218,7 @@ func (p *captureListPool[N]) acquire(allocated *uint64) uint32 {
 // or reset clears it, so a returned match's Captures remains valid until the
 // next cursor call, matching C's pointer lifetime without copying.
 func (p *captureListPool[N]) release(id uint32) {
-	if int(id) >= len(p.lists) {
+	if uint64(id) >= uint64(len(p.lists)) {
 		return
 	}
 	if !p.active[id] {
@@ -635,10 +638,10 @@ func (c *GenericCursor[N, TC]) ExecWithOptions(q *Query, tc TC, empty bool, opts
 func (c *GenericCursor[N, TC]) finishedStatePrecedes(a, b *queryState) bool {
 	aCaps := c.pool.get(a.captureListID)
 	bCaps := c.pool.get(b.captureListID)
-	if int(a.consumedCaptureCount) >= len(aCaps) {
+	if uint64(a.consumedCaptureCount) >= uint64(len(aCaps)) {
 		return false
 	}
-	if int(b.consumedCaptureCount) >= len(bCaps) {
+	if uint64(b.consumedCaptureCount) >= uint64(len(bCaps)) {
 		return true
 	}
 	aByte := c.treeCursor.NodeStartByte(aCaps[a.consumedCaptureCount].Node)
@@ -746,7 +749,7 @@ func (c *GenericCursor[N, TC]) firstInProgressCapture(wantDefinite bool) (stateI
 			continue
 		}
 		captures := c.pool.get(state.captureListID)
-		if int(state.consumedCaptureCount) >= len(captures) {
+		if uint64(state.consumedCaptureCount) >= uint64(len(captures)) {
 			continue
 		}
 		node := captures[state.consumedCaptureCount].Node
@@ -949,6 +952,21 @@ func (c *GenericCursor[N, TC]) prepareToCapture(state *queryState, stateIndexToP
 
 // captureNode is C ts_query_cursor__capture (C/query.c:3895-3920).
 func (c *GenericCursor[N, TC]) captureNode(stateIdx int, step *queryStep, node N) {
+	c.captureNodeWithMaxCaptures(stateIdx, step, node, math.MaxUint32)
+}
+
+// captureListWouldOverflow reports whether appending one step's captures
+// (at most maxStepCaptureCount) to a list of length entries could exceed
+// maxCaptures.
+func captureListWouldOverflow(length, maxCaptures uint64) bool {
+	return length+uint64(maxStepCaptureCount) > maxCaptures
+}
+
+// captureNodeWithMaxCaptures is captureNode with an explicit capture-list
+// length bound. Production passes math.MaxUint32 (via captureNode); tests
+// pass a small bound so the overflow path runs without a multi-billion-entry
+// list.
+func (c *GenericCursor[N, TC]) captureNodeWithMaxCaptures(stateIdx int, step *queryStep, node N, maxCaptures uint64) {
 	state := &c.states[stateIdx]
 	if state.dead {
 		return
@@ -959,6 +977,13 @@ func (c *GenericCursor[N, TC]) captureNode(stateIdx int, step *queryStep, node N
 		return
 	}
 	list := c.pool.lists[listID]
+	if captureListWouldOverflow(uint64(len(list)), maxCaptures) {
+		c.didExceedMatchLimit = true
+		c.pool.release(listID)
+		state.captureListID = captureListNone
+		c.states[stateIdx].dead = true
+		return
+	}
 	for j := 0; j < maxStepCaptureCount; j++ {
 		capID := step.captureIDs[j]
 		if capID == NoStep {
@@ -981,11 +1006,15 @@ func (c *GenericCursor[N, TC]) copyState(stateIdx int) bool {
 	copied.captureListID = captureListNone
 
 	if state.captureListID != captureListNone {
+		oldCaps := c.pool.get(state.captureListID)
+		if uint64(len(oldCaps)) > uint64(math.MaxUint32) {
+			c.didExceedMatchLimit = true
+			return false
+		}
 		newListID, ok := c.prepareToCapture(&copied, uint32(stateIdx))
 		if !ok {
 			return false
 		}
-		oldCaps := c.pool.get(state.captureListID)
 		c.pool.lists[newListID] = append(c.pool.lists[newListID], oldCaps...)
 	}
 
@@ -1599,7 +1628,7 @@ func (c *GenericCursor[N, TC]) NextCapture() (GenericMatch[N], uint32, bool) {
 		for len(c.finishedStates) > 0 {
 			state := &c.finishedStates[0]
 			captures := c.pool.get(state.captureListID)
-			if int(state.consumedCaptureCount) >= len(captures) {
+			if uint64(state.consumedCaptureCount) >= uint64(len(captures)) {
 				c.pool.release(state.captureListID)
 				c.finishedStatePop()
 				c.finishedStatesHeapSize = uint32(len(c.finishedStates))
@@ -1639,7 +1668,7 @@ func (c *GenericCursor[N, TC]) NextCapture() (GenericMatch[N], uint32, bool) {
 				state.id = c.nextStateID
 				c.nextStateID++
 			}
-			capIdx := uint32(state.consumedCaptureCount)
+			capIdx := state.consumedCaptureCount
 			match := GenericMatch[N]{
 				ID:           state.id,
 				PatternIndex: state.patternIndex,

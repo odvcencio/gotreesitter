@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -598,4 +599,312 @@ func TestCompareScoreboardRejectsDuplicateLanguageRow(t *testing.T) {
 	if !strings.Contains(got, want) {
 		t.Fatalf("findings %q missing %q", got, want)
 	}
+}
+
+func TestHardGateRequiresRequestedEvidence(t *testing.T) {
+	hardOpts := func(langs []string) compareOptions {
+		return compareOptions{Languages: langs, StrictConfig: true, HardGateOnly: true}
+	}
+	mustFail := func(t *testing.T, findings []evalFinding, want string) {
+		t.Helper()
+		if len(findings) == 0 {
+			t.Fatalf("expected findings containing %q, got none", want)
+		}
+		if want != "" && !strings.Contains(renderFindingKeys(findings), want) {
+			t.Fatalf("findings %q missing %q (%#v)", renderFindingKeys(findings), want, findings)
+		}
+	}
+	validGoBoard := func() (*budgetFile, *scoreboardFile) {
+		b := testBudget()
+		s := testScoreboard(1.5, 0, 0)
+		makeV2FullBoard(s)
+		return b, s
+	}
+
+	t.Run("absent requested python on go board", func(t *testing.T) {
+		b, s := validGoBoard()
+		findings := compareScoreboard(b, s, hardOpts([]string{"python"}))
+		mustFail(t, findings, "python::scoreboard")
+	})
+
+	t.Run("go plus missing python", func(t *testing.T) {
+		b, s := validGoBoard()
+		findings := compareScoreboard(b, s, hardOpts([]string{"go", "python"}))
+		mustFail(t, findings, "python::scoreboard")
+	})
+
+	t.Run("require all budget langs", func(t *testing.T) {
+		b, s := validGoBoard()
+		b.Languages["python"] = b.Languages["go"]
+		opts := hardOpts(nil)
+		opts.RequireAllBudgetLangs = true
+		findings := compareScoreboard(b, s, opts)
+		mustFail(t, findings, "python::scoreboard")
+	})
+
+	t.Run("empty rows", func(t *testing.T) {
+		b, s := validGoBoard()
+		s.Languages = nil
+		findings := compareScoreboard(b, s, hardOpts([]string{"go"}))
+		mustFail(t, findings, "go::scoreboard")
+	})
+
+	t.Run("empty rows without filter", func(t *testing.T) {
+		b, s := validGoBoard()
+		s.Languages = nil
+		findings := compareScoreboard(b, s, hardOpts(nil))
+		mustFail(t, findings, ":full:hard_gate.full_files_evaluated")
+	})
+
+	t.Run("zero files", func(t *testing.T) {
+		b, s := validGoBoard()
+		s.Languages[0].FilesSelected = 0
+		s.Languages[0].FilesMeasured = 0
+		s.Languages[0].Files = nil
+		s.Gate.FilesExpected = 0
+		s.Gate.FilesMeasured = 0
+		s.Gate.FullFilesEvaluated = 0
+		findings := compareScoreboard(b, s, hardOpts([]string{"go"}))
+		mustFail(t, findings, "go::hard_coverage")
+	})
+
+	t.Run("duplicates", func(t *testing.T) {
+		b, s := validGoBoard()
+		s.Languages = append(s.Languages, s.Languages[0])
+		findings := compareScoreboard(b, s, hardOpts([]string{"go"}))
+		mustFail(t, findings, "go::scoreboard.duplicate_language")
+	})
+
+	t.Run("inconsistent totals", func(t *testing.T) {
+		b, s := validGoBoard()
+		s.Gate.FilesExpected = 99
+		findings := compareScoreboard(b, s, hardOpts([]string{"go"}))
+		mustFail(t, findings, ":full:hard_gate.files_expected")
+	})
+
+	t.Run("inconsistent measured and evaluated totals", func(t *testing.T) {
+		b, s := validGoBoard()
+		s.Gate.FilesMeasured = 99
+		s.Gate.FullFilesEvaluated = 99
+		findings := compareScoreboard(b, s, hardOpts([]string{"go"}))
+		mustFail(t, findings, ":full:hard_gate.files_measured")
+		mustFail(t, findings, ":full:hard_gate.full_files_evaluated")
+	})
+
+	t.Run("hidden failing evidence in gate report", func(t *testing.T) {
+		b, s := validGoBoard()
+		s.Gate.Failures = []scoreboardGateFinding{{
+			Kind:     "ratio",
+			Language: "go",
+			Path:     "ok.go",
+			Axis:     axisFull,
+			Status:   statusOK,
+			Detail:   "full-parse Go/C ratio 20.0000x exceeds 10.0x",
+		}}
+		findings := compareScoreboard(b, s, hardOpts([]string{"go"}))
+		mustFail(t, findings, "::hard_gate_report")
+	})
+
+	t.Run("hidden failing evidence outside requested scope", func(t *testing.T) {
+		b, s := validGoBoard()
+		s.Languages = append(s.Languages, scoreboardLang{
+			Language:      "python",
+			Status:        statusOK,
+			FilesSelected: 1,
+			FilesMeasured: 1,
+			Files: []scoreboardFileRow{{Path: "slow.py", Axes: map[string]scoreboardFileAxis{
+				axisFull: {Status: statusOK, GoMedianNs: 20_000, CMedianNs: 1_000, Ratio: 20},
+			}}},
+		})
+		s.Gate.FilesExpected = 2
+		s.Gate.FilesMeasured = 2
+		s.Gate.FullFilesEvaluated = 2
+		findings := compareScoreboard(b, s, hardOpts([]string{"go"}))
+		mustFail(t, findings, "python:full:hard_full_ratio")
+	})
+
+	t.Run("complete valid go board", func(t *testing.T) {
+		b, s := validGoBoard()
+		findings := compareScoreboard(b, s, hardOpts([]string{"go"}))
+		if len(findings) != 0 {
+			t.Fatalf("valid go board findings: %#v", findings)
+		}
+	})
+
+	t.Run("exactly 10x passes", func(t *testing.T) {
+		b, s := validGoBoard()
+		full := s.Languages[0].Files[0].Axes[axisFull]
+		full.GoMedianNs = 10_000
+		full.CMedianNs = 1_000
+		full.Ratio = 10
+		s.Languages[0].Files[0].Axes[axisFull] = full
+		findings := compareScoreboard(b, s, hardOpts([]string{"go"}))
+		if len(findings) != 0 {
+			t.Fatalf("exactly 10x findings: %#v", findings)
+		}
+	})
+}
+
+func TestHardGateRequiresScoreboard(t *testing.T) {
+	cases := []struct {
+		name         string
+		path         string
+		hardGateOnly bool
+		requireAll   bool
+		wantNonEmpty bool
+		wantSubstr   string
+	}{
+		{name: "hard only without path", path: "", hardGateOnly: true, wantNonEmpty: true, wantSubstr: "-hard-gate-only requires -scoreboard"},
+		{name: "hard only whitespace path", path: "  \t ", hardGateOnly: true, wantNonEmpty: true, wantSubstr: "-hard-gate-only requires -scoreboard"},
+		{name: "require all without path", path: "", requireAll: true, wantNonEmpty: true, wantSubstr: "-require-all-budget-langs requires -scoreboard"},
+		{name: "ordinary budget validation", path: "", wantNonEmpty: false},
+		{name: "hard only with path", path: "scoreboard.json", hardGateOnly: true, wantNonEmpty: false},
+	}
+	for _, tc := range cases {
+		got := missingScoreboardFlagError(tc.path, tc.hardGateOnly, tc.requireAll)
+		if tc.wantNonEmpty && got == "" {
+			t.Errorf("%s: expected missing scoreboard error", tc.name)
+		}
+		if !tc.wantNonEmpty && got != "" {
+			t.Errorf("%s: unexpected missing scoreboard error %q", tc.name, got)
+		}
+		if tc.wantSubstr != "" && !strings.Contains(got, tc.wantSubstr) {
+			t.Errorf("%s: error %q missing %q", tc.name, got, tc.wantSubstr)
+		}
+	}
+
+	// Hard-only with a complete v2 scoreboard path is allowed by flag
+	// validation and passes the hard-gate comparison.
+	{
+		b := testBudget()
+		s := testScoreboard(1.5, 0, 0)
+		makeV2FullBoard(s)
+		if msg := missingScoreboardFlagError("scoreboard.json", true, false); msg != "" {
+			t.Fatalf("hard-only with complete v2 scoreboard path: unexpected error %q", msg)
+		}
+		if findings := compareScoreboard(b, s, compareOptions{StrictConfig: true, HardGateOnly: true}); len(findings) != 0 {
+			t.Fatalf("hard-only with complete v2 scoreboard: findings %#v", findings)
+		}
+	}
+
+	for _, tc := range []struct{ name, mode, want string }{
+		{name: "subprocess hard only without path", mode: "hard-only-without-scoreboard", want: "-hard-gate-only requires -scoreboard"},
+		{name: "subprocess hard only whitespace path", mode: "hard-only-whitespace-scoreboard", want: "-hard-gate-only requires -scoreboard"},
+	} {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestHardGateRequiresScoreboardHelper$", "-test.count=1", "-test.v")
+		cmd.Env = append(os.Environ(), "GTS_PERF_SCAN_BUDGET_HELPER="+tc.mode)
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			t.Errorf("%s: expected nonzero exit, output:\n%s", tc.name, out)
+		}
+		if !strings.Contains(string(out), tc.want) {
+			t.Errorf("%s: output %q missing %q", tc.name, out, tc.want)
+		}
+		if strings.Contains(string(out), "outcome: `PASS`") {
+			t.Errorf("%s: output contains passing verdict:\n%s", tc.name, out)
+		}
+	}
+}
+
+func TestHardGateRequiresScoreboardHelper(t *testing.T) {
+	switch os.Getenv("GTS_PERF_SCAN_BUDGET_HELPER") {
+	case "":
+		t.Skip("helper only runs as a subprocess")
+	case "hard-only-without-scoreboard":
+		requireScoreboardPath("", true, false)
+	case "hard-only-whitespace-scoreboard":
+		requireScoreboardPath("  \t ", true, false)
+	default:
+		t.Fatalf("unknown helper mode %q", os.Getenv("GTS_PERF_SCAN_BUDGET_HELPER"))
+	}
+}
+
+func TestHardGateRequireAllWithLanguageFilter(t *testing.T) {
+	t.Run("require all still applies with langs filter", func(t *testing.T) {
+		b := testBudget()
+		b.Languages["python"] = b.Languages["go"]
+		s := testScoreboard(1.5, 0, 0)
+		makeV2FullBoard(s)
+		findings := compareScoreboard(b, s, compareOptions{
+			Languages:             []string{"go"},
+			RequireAllBudgetLangs: true,
+			StrictConfig:          true,
+			HardGateOnly:          true,
+		})
+		if got := renderFindingKeys(findings); !strings.Contains(got, "python::scoreboard") {
+			t.Fatalf("findings %q missing missing-python failure (%#v)", got, findings)
+		}
+	})
+
+	t.Run("require all passes when every budgeted language present", func(t *testing.T) {
+		b := testBudget()
+		b.Languages["python"] = b.Languages["go"]
+		s := testScoreboard(1.5, 0, 0)
+		makeV2FullBoard(s)
+		s.Languages = append(s.Languages, scoreboardLang{
+			Language:      "python",
+			Status:        statusOK,
+			FilesSelected: 1,
+			FilesMeasured: 1,
+			Files: []scoreboardFileRow{{Path: "x.py", Axes: map[string]scoreboardFileAxis{
+				axisFull: {Status: statusOK, GoMedianNs: 1000, CMedianNs: 1000, Ratio: 1},
+			}}},
+		})
+		s.Gate.FilesExpected = 2
+		s.Gate.FilesMeasured = 2
+		s.Gate.FullFilesEvaluated = 2
+		findings := compareScoreboard(b, s, compareOptions{
+			Languages:             []string{"go"},
+			RequireAllBudgetLangs: true,
+			StrictConfig:          true,
+			HardGateOnly:          true,
+		})
+		if len(findings) != 0 {
+			t.Fatalf("complete board must pass, findings: %#v", findings)
+		}
+	})
+}
+
+func TestHardGateDuplicateUnrequestedRowsCannotSatisfyFleetCoverage(t *testing.T) {
+	validRow := func(lang, path string) scoreboardLang {
+		return scoreboardLang{
+			Language:      lang,
+			Status:        statusOK,
+			FilesSelected: 1,
+			FilesMeasured: 1,
+			Files: []scoreboardFileRow{{Path: path, Axes: map[string]scoreboardFileAxis{
+				axisFull: {Status: statusOK, GoMedianNs: 1000, CMedianNs: 1000, Ratio: 1},
+			}}},
+		}
+	}
+	fleetBoard := func(rows []scoreboardLang) *scoreboardFile {
+		s := testScoreboard(1.5, 0, 0)
+		makeV2FullBoard(s)
+		s.Config.RequireFleet = true
+		s.Corpus.LockLanguages = 3
+		s.Corpus.SelectedLanguages = 3
+		s.Languages = append([]scoreboardLang{s.Languages[0]}, rows...)
+		s.Gate.FilesExpected = len(s.Languages)
+		s.Gate.FilesMeasured = len(s.Languages)
+		s.Gate.FullFilesEvaluated = len(s.Languages)
+		return s
+	}
+	opts := compareOptions{Languages: []string{"go"}, StrictConfig: true, HardGateOnly: true}
+
+	t.Run("duplicate unrequested rows fail", func(t *testing.T) {
+		python := validRow("python", "x.py")
+		s := fleetBoard([]scoreboardLang{python, python})
+		findings := compareScoreboard(testBudget(), s, opts)
+		if got := renderFindingKeys(findings); !strings.Contains(got, "python::scoreboard.duplicate_language") {
+			t.Fatalf("findings %q missing duplicate-python failure (%#v)", got, findings)
+		}
+	})
+
+	t.Run("distinct fleet rows pass", func(t *testing.T) {
+		s := fleetBoard([]scoreboardLang{validRow("python", "x.py"), validRow("rust", "x.rs")})
+		findings := compareScoreboard(testBudget(), s, opts)
+		if len(findings) != 0 {
+			t.Fatalf("distinct fleet board must pass, findings: %#v", findings)
+		}
+	})
 }

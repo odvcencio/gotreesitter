@@ -102,19 +102,22 @@ func TestSQLGrammargenCGORegressionCases(t *testing.T) {
 				return
 			}
 
+			var genVsBlobErrs []string
+			compareGoTreesForLangs(genRoot, genLang, blobRoot, refLang, "root", &genVsBlobErrs)
+
 			var blobVsCErrs []string
 			compareNodes(blobRoot, refLang, cRoot, "root", &blobVsCErrs)
-			if len(blobVsCErrs) > 0 {
+			// A shared divergence is established only when the generated tree
+			// exactly matches the blob; blob-vs-C errors alone prove nothing
+			// about the generated tree.
+			if len(genVsBlobErrs) == 0 && len(blobVsCErrs) > 0 {
 				t.Logf(
-					"generated and blob both diverge from C; not treating as grammargen-specific regression\nGEN-vs-C:\n%s\n\nblob-vs-C:\n%s",
+					"generated matches blob and both diverge from C; shared divergence, not treating as grammargen-specific regression\nGEN-vs-C:\n%s\n\nblob-vs-C:\n%s",
 					joinTopErrors(genVsCErrs),
 					joinTopErrors(blobVsCErrs),
 				)
 				return
 			}
-
-			var genVsBlobErrs []string
-			compareGoTreesForLangs(genRoot, genLang, blobRoot, refLang, "root", &genVsBlobErrs)
 
 			t.Fatalf(
 				"generated-vs-C divergences:\n%s\n\ngenerated-vs-blob:\n%s\n\nblob-vs-C:\n%s\n\ngenerated:\n%s\n\nblob:\n%s\n\nc:\n%s",

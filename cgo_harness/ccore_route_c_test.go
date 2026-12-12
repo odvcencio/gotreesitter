@@ -39,17 +39,55 @@ func ccoreViewsEnabled() bool {
 	return on
 }
 
+func ccoreSupportedViewSelection(v string) (bool, error) {
+	switch v {
+	case "", "1":
+		return true, nil
+	case "0":
+		return false, fmt.Errorf("unsupported CCORE_VIEWS=0: views are unified and cannot be disabled")
+	default:
+		return false, fmt.Errorf("invalid CCORE_VIEWS=%q: want default or 1", v)
+	}
+}
+
 func ccoreConfigureViews(t testing.TB) func() {
 	t.Helper()
-	switch v := os.Getenv("CCORE_VIEWS"); v {
-	case "":
+	enabled, err := ccoreSupportedViewSelection(os.Getenv("CCORE_VIEWS"))
+	if err != nil {
+		t.Fatalf("%v", err)
+	}
+	if os.Getenv("CCORE_VIEWS") == "" {
 		return func() {}
-	case "0", "1":
-		previous := bind.ViewsOn(v == "1")
-		return func() { bind.ViewsOn(previous) }
-	default:
-		t.Fatalf("invalid CCORE_VIEWS=%q: want 0 or 1", v)
-		return func() {}
+	}
+	previous := bind.ViewsOn(enabled)
+	return func() { bind.ViewsOn(previous) }
+}
+
+func TestCcoreHarnessViewSelection(t *testing.T) {
+	for _, tc := range []struct {
+		selection string
+		wantOn    bool
+		wantErr   string
+	}{
+		{"", true, ""},
+		{"1", true, ""},
+		{"0", false, "unsupported"},
+		{"2", false, "invalid"},
+	} {
+		on, err := ccoreSupportedViewSelection(tc.selection)
+		if tc.wantErr == "" {
+			if err != nil || on != tc.wantOn {
+				t.Errorf("selection %q: on=%t err=%v, want on=%t err=nil", tc.selection, on, err, tc.wantOn)
+			}
+		} else if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+			t.Errorf("selection %q: err=%v, want an error containing %q", tc.selection, err, tc.wantErr)
+		}
+	}
+	t.Setenv("CCORE_VIEWS", "1")
+	restore := ccoreConfigureViews(t)
+	defer restore()
+	if !ccoreViewsEnabled() {
+		t.Fatal("an explicit CCORE_VIEWS=1 selection must be observed as views enabled")
 	}
 }
 

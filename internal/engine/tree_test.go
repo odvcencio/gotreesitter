@@ -14,10 +14,10 @@ import (
 // testLanguage returns a minimal Language for use in tree tests.
 func testLanguage() *Language {
 	return NewLanguage(&LanguageFields{
-		LanguageName:        "test",
-		SymbolNames: []string{"", "identifier", "number", "expression", "program", "ERROR"},
-		FieldNames:  []string{"", "left", "right", "operator"},
-		FieldCount:  3,
+		LanguageName: "test",
+		SymbolNames:  []string{"", "identifier", "number", "expression", "program", "ERROR"},
+		FieldNames:   []string{"", "left", "right", "operator"},
+		FieldCount:   3,
 	})
 }
 
@@ -313,8 +313,8 @@ func TestLeafNodeTypeOutOfRange(t *testing.T) {
 
 func TestLeafNodeTypeUnescapesPunctuationSymbols(t *testing.T) {
 	lang := NewLanguage(&LanguageFields{
-		LanguageName:        "test",
-		SymbolNames: []string{"", "\\?", "\\?.", "\\?:", "identifier", "defined\\?", "\\u2200", "$\\?", "\\\\"},
+		LanguageName: "test",
+		SymbolNames:  []string{"", "\\?", "\\?.", "\\?:", "identifier", "defined\\?", "\\u2200", "$\\?", "\\\\"},
 	})
 
 	tests := []struct {
@@ -1707,4 +1707,92 @@ func loadBlobForDecode(t *testing.T, name string) *Language {
 	cp.blobInfo = lang.blobInfo
 	cp.lexerEndStates = lang.lexerEndStates
 	return cp
+}
+
+// TestDiffChangedRangesIndependentCleanTrees checks that DiffChangedRanges
+// compares descendants of independently built clean trees instead of
+// trusting two clear HasChanges flags on the roots.
+func TestDiffChangedRangesIndependentCleanTrees(t *testing.T) {
+	lang := testLanguage()
+	leaf := func(sym Symbol, start, end uint32) *Node {
+		return newTestLeafNode(sym, true, start, end, Point{Column: start}, Point{Column: end})
+	}
+
+	t.Run("same-width symbol change without dirty flags", func(t *testing.T) {
+		oldRoot := newTestParentNode(Symbol(4), true, []*Node{leaf(1, 0, 3)}, nil, 0)
+		newRoot := newTestParentNode(Symbol(4), true, []*Node{leaf(2, 0, 3)}, nil, 0)
+		oldTree := NewTree(oldRoot, []byte("abc"), lang)
+		newTree := NewTree(newRoot, []byte("123"), lang)
+		ranges := DiffChangedRanges(oldTree, newTree)
+		if len(ranges) != 1 || ranges[0].StartByte != 0 || ranges[0].EndByte != 3 {
+			t.Fatalf("symbol change: got %+v, want one range [0,3)", ranges)
+		}
+	})
+
+	t.Run("deeper descendant symbol change", func(t *testing.T) {
+		build := func(leafSym Symbol) *Node {
+			inner := newTestParentNode(Symbol(3), true, []*Node{leaf(leafSym, 0, 3)}, nil, 0)
+			return newTestParentNode(Symbol(4), true, []*Node{inner}, nil, 0)
+		}
+		oldTree := NewTree(build(1), []byte("abc"), lang)
+		newTree := NewTree(build(2), []byte("123"), lang)
+		ranges := DiffChangedRanges(oldTree, newTree)
+		if len(ranges) != 1 || ranges[0].StartByte != 0 || ranges[0].EndByte != 3 {
+			t.Fatalf("deep symbol change: got %+v, want one range [0,3)", ranges)
+		}
+	})
+
+	t.Run("independently identical trees have no ranges", func(t *testing.T) {
+		build := func() *Node {
+			inner := newTestParentNode(Symbol(3), true, []*Node{leaf(1, 0, 3)}, nil, 0)
+			tail := leaf(2, 4, 7)
+			return newTestParentNode(Symbol(4), true, []*Node{inner, tail}, nil, 0)
+		}
+		oldTree := NewTree(build(), []byte("abc def"), lang)
+		newTree := NewTree(build(), []byte("abc def"), lang)
+		if ranges := DiffChangedRanges(oldTree, newTree); len(ranges) != 0 {
+			t.Fatalf("identical independent trees: got %+v, want no ranges", ranges)
+		}
+		// A tree compared with itself also has no ranges.
+		if ranges := DiffChangedRanges(oldTree, oldTree); len(ranges) != 0 {
+			t.Fatalf("tree compared with itself: got %+v, want no ranges", ranges)
+		}
+	})
+
+	t.Run("differing child list keeps matching outer siblings narrow", func(t *testing.T) {
+		// Prefix and suffix subtrees are genuinely identical; only the
+		// inserted middle leaf at [3,4) differs.
+		buildPrefix := func() *Node {
+			return newTestParentNode(Symbol(3), true, []*Node{leaf(1, 0, 3)}, nil, 0)
+		}
+		oldRoot := newTestParentNode(Symbol(4), true, []*Node{buildPrefix(), leaf(2, 4, 7)}, nil, 0)
+		newRoot := newTestParentNode(Symbol(4), true, []*Node{buildPrefix(), leaf(2, 3, 4), leaf(2, 4, 7)}, nil, 0)
+		oldTree := NewTree(oldRoot, []byte("abc def"), lang)
+		newTree := NewTree(newRoot, []byte("abcXdef"), lang)
+		ranges := DiffChangedRanges(oldTree, newTree)
+		if len(ranges) != 1 || ranges[0].StartByte != 3 || ranges[0].EndByte != 4 {
+			t.Fatalf("inserted middle child: got %+v, want one range [3,4)", ranges)
+		}
+	})
+
+	t.Run("child list trimming cannot hide a nested difference", func(t *testing.T) {
+		// The first child subtrees match shallowly (same symbol, span and
+		// child count, both clean) but differ in the nested leaf symbol.
+		// Shallow prefix trimming would skip it and report only [4,10).
+		buildFirst := func(leafSym Symbol) *Node {
+			return newTestParentNode(Symbol(3), true, []*Node{leaf(leafSym, 0, 3)}, nil, 0)
+		}
+		oldRoot := newTestParentNode(Symbol(4), true, []*Node{buildFirst(1), leaf(2, 4, 7)}, nil, 0)
+		newRoot := newTestParentNode(Symbol(4), true, []*Node{buildFirst(2), leaf(2, 4, 7), leaf(1, 7, 10)}, nil, 0)
+		oldTree := NewTree(oldRoot, []byte("abc def"), lang)
+		newTree := NewTree(newRoot, []byte("123 defghi"), lang)
+		ranges := DiffChangedRanges(oldTree, newTree)
+		if len(ranges) == 0 || ranges[0].StartByte != 0 {
+			t.Fatalf("nested difference hidden by trimming: got %+v, want a range starting at 0", ranges)
+		}
+		last := ranges[len(ranges)-1]
+		if last.EndByte != 10 {
+			t.Fatalf("nested difference end = %d, want 10 (ranges %+v)", last.EndByte, ranges)
+		}
+	})
 }

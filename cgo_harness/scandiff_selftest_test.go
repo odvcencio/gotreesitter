@@ -32,6 +32,7 @@ package cgoharness
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/hex"
 	"fmt"
 	"math/rand"
 	"os"
@@ -39,6 +40,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 	"unsafe"
 
 	"github.com/odvcencio/gotreesitter/cgo_harness/internal/scandiff"
@@ -52,16 +54,19 @@ func newSdRand(n int64) *rand.Rand { return rand.New(rand.NewSource(n)) }
 // fakeC and fakeScan scan the same way: a token at every offset whose state byte counts the calls made on
 // the payload. A difference appears where fakeScan diverges.
 type fakeC struct {
-	count   int
-	resets  int
-	parses  int
-	calls   []int
-	outs    []byte
-	crashAt int // crash when the call number on this payload is crashAt (0: never)
-	dbg     byte
-	rgs     [][4]int // included ranges seen: start, end, source length, byte at start
-	rgNow   *[2]int
-	src     []byte
+	count        int
+	resets       int
+	parses       int
+	calls        []int
+	outs         []byte
+	crashAt      int // crash when the call number on this payload is crashAt (0: never)
+	dbg          byte
+	rgs          [][4]int // included ranges seen: start, end, source length, byte at start
+	rgNow        *[2]int
+	src          []byte
+	lastState    int
+	guardFail    bool   // return a record with GuardFailed set (the scanner did not run)
+	invalidInput string // when non-empty, return a record with InvalidInput set to it
 }
 
 func (f *fakeC) SetSource(src []byte) { f.src = src }
@@ -73,6 +78,7 @@ func (f *fakeC) SetRange(sb, sr, sc, eb, er, ec uint32) {
 func (f *fakeC) ClearRange() { f.rgNow = nil }
 func (f *fakeC) Call(off int, row, col uint32, mask []bool, state []byte) scandiff.Record {
 	f.count++
+	f.lastState = len(state)
 	f.calls = append(f.calls, off)
 	f.outs = append(f.outs, byte(f.count))
 	if f.rgNow != nil {
@@ -81,6 +87,12 @@ func (f *fakeC) Call(off int, row, col uint32, mask []bool, state []byte) scandi
 			b = int(f.src[f.rgNow[0]])
 		}
 		f.rgs = append(f.rgs, [4]int{f.rgNow[0], f.rgNow[1], len(f.src), b})
+	}
+	if f.guardFail {
+		return scandiff.Record{GuardFailed: true}
+	}
+	if f.invalidInput != "" {
+		return scandiff.Record{InvalidInput: f.invalidInput}
 	}
 	if f.crashAt != 0 && f.count == f.crashAt {
 		return scandiff.Record{Crash: 11, CrashPhase: 3}
@@ -270,6 +282,109 @@ func TestScandiffSelfReplayHistory(t *testing.T) {
 	}
 	if _, _, _, err := sdParseRepro([]byte(good), "javascript"); err == nil {
 		t.Fatal("a reproducer of another language must be rejected")
+	}
+}
+
+// ---- 3b. replay state lengths are admitted before anything runs ------------------------------------
+
+// TestScandiffReplayStateBounds: final and history states longer than the
+// serialization contract (scandiff.MaxStateLen, 1,024) are invalid input, not
+// divergences. They are rejected before any call reaches a scanner, identified
+// by history index or as the final call; boundary lengths (0 and 1,024,
+// including damaged states) replay unchanged.
+func TestScandiffReplayStateBounds(t *testing.T) {
+	mask := []bool{true, false, false}
+	replay := func(r *sdRunner, src []byte, state []byte, hist []sdHist) ([]sdRes, error) {
+		type out struct {
+			res []sdRes
+			err error
+		}
+		done := make(chan out, 1)
+		go func() {
+			res, err := r.replayAll(r.vp, src, 0, 0, mask, state, hist)
+			done <- out{res, err}
+		}()
+		select {
+		case o := <-done:
+			return o.res, o.err
+		case <-time.After(20 * time.Second):
+			t.Fatal("replayAll hung past the test timeout")
+			return nil, nil
+		}
+	}
+	vpFake := func(r *sdRunner) *fakeC { return r.vp.c.(*fakeC) }
+
+	for _, n := range []int{0, 1024} {
+		r, _, _ := newFakeRunner(t, "", false)
+		if _, err := replay(r, []byte("abcdef"), bytes.Repeat([]byte{7}, n), nil); err != nil {
+			t.Fatalf("final state length %d must be admitted: %v", n, err)
+		}
+		if fc := vpFake(r); len(fc.calls) != 1 || fc.lastState != n {
+			t.Fatalf("final state length %d: fake C saw calls=%v lastState=%d, want one call with the state unchanged", n, fc.calls, fc.lastState)
+		}
+	}
+	for _, n := range []int{1025, 2048, 2049} {
+		r, _, _ := newFakeRunner(t, "", false)
+		_, err := replay(r, []byte("abcdef"), bytes.Repeat([]byte{7}, n), nil)
+		if err == nil || !strings.Contains(err.Error(), "final") {
+			t.Fatalf("oversized final state length %d: err=%v, want an error identifying the final state", n, err)
+		}
+		if fc := vpFake(r); len(fc.calls) != 0 {
+			t.Fatalf("oversized final state length %d: fake scanner observed calls %v, want none", n, fc.calls)
+		}
+	}
+	for _, n := range []int{1025, 2048, 2049} {
+		r, _, _ := newFakeRunner(t, "", false)
+		hist := []sdHist{{Off: 0, Mask: "100", StateHex: hex.EncodeToString(bytes.Repeat([]byte{7}, n))}}
+		_, err := replay(r, []byte("abcdef"), nil, hist)
+		if err == nil || !strings.Contains(err.Error(), "history 0") {
+			t.Fatalf("oversized history state length %d: err=%v, want an error identifying history 0", n, err)
+		}
+		if fc := vpFake(r); len(fc.calls) != 0 {
+			t.Fatalf("oversized history state length %d: fake scanner observed calls %v, want none", n, fc.calls)
+		}
+	}
+	// A boundary entry followed by an invalid history state: nothing runs,
+	// not even the boundary's new parse.
+	r, _, _ := newFakeRunner(t, "", false)
+	hist := []sdHist{
+		{Boundary: true, SrcHex: hex.EncodeToString([]byte("abcdef"))},
+		{Off: 0, Mask: "100", StateHex: hex.EncodeToString(bytes.Repeat([]byte{7}, 1025))},
+	}
+	if _, err := replay(r, []byte("abcdef"), nil, hist); err == nil || !strings.Contains(err.Error(), "history 1") {
+		t.Fatalf("boundary then oversized history: err=%v, want an error identifying history 1", err)
+	}
+	if fc := vpFake(r); len(fc.calls) != 0 || fc.parses != 0 {
+		t.Fatalf("boundary then oversized history: fake C saw calls=%v parses=%d, want nothing executed", fc.calls, fc.parses)
+	}
+	// Empty source: an oversized final state is still rejected before any
+	// call, and a boundary-length state still replays.
+	r, _, _ = newFakeRunner(t, "", false)
+	if _, err := replay(r, nil, bytes.Repeat([]byte{7}, 2049), nil); err == nil || !strings.Contains(err.Error(), "final") {
+		t.Fatalf("empty source with oversized final state: err=%v, want an error identifying the final state", err)
+	}
+	if fc := vpFake(r); len(fc.calls) != 0 {
+		t.Fatalf("empty source with oversized final state: fake scanner observed calls %v, want none", fc.calls)
+	}
+	r, _, _ = newFakeRunner(t, "", false)
+	if _, err := replay(r, nil, bytes.Repeat([]byte{7}, 1024), nil); err != nil {
+		t.Fatalf("empty source with a boundary-length final state must replay: %v", err)
+	}
+	// Reproducer parsing rejects oversized state hex (final and history)
+	// before any replay, and admits the boundary length.
+	hexState := func(n int) string { return strings.Repeat("61", n) }
+	badFinal := fmt.Sprintf(`{"lang":"python","src_hex":"6162","off":1,"mask":"010","state_hex":%q}`, hexState(1025))
+	if _, _, _, err := sdParseRepro([]byte(badFinal), "python"); err == nil {
+		t.Fatal("a reproducer with an oversized final state_hex must be rejected")
+	}
+	goodFinal := fmt.Sprintf(`{"lang":"python","src_hex":"6162","off":1,"mask":"010","state_hex":%q}`, hexState(1024))
+	if _, _, _, err := sdParseRepro([]byte(goodFinal), "python"); err != nil {
+		t.Fatalf("a reproducer with a boundary-length final state_hex must be admitted: %v", err)
+	}
+	badHist := fmt.Sprintf(`{"lang":"python","src_hex":"6162","off":1,"mask":"010","state_hex":"","history":[{"off":0,"mask":"100","state_hex":%q}]}`,
+		hexState(2049))
+	if _, _, _, err := sdParseRepro([]byte(badHist), "python"); err == nil {
+		t.Fatal("a reproducer with an oversized history state_hex must be rejected")
 	}
 }
 
@@ -686,6 +801,86 @@ func TestScandiffSelfResetFails(t *testing.T) {
 	}
 	if r.more() || r.stop != "reset failure" {
 		t.Fatalf("a run with a failed reset must stop (stop=%q)", r.stop)
+	}
+}
+
+// ---- 2b. a rejected native call is a harness error, never a comparison ------
+
+// TestScandiffSelfNativeRejection: a C record with GuardFailed or InvalidInput set came from a call the
+// native scanner never ran. The Go scanner must not run for it, the call must not count as compared, and
+// the run and any replay must fail explicitly, report mode included. A call from a working fake still
+// compares and passes the gate.
+func TestScandiffSelfNativeRejection(t *testing.T) {
+	// Passing control: an ordinary call is compared and the gate is clean.
+	{
+		r, _, gs := newFakeRunner(t, "", false)
+		src := newSdSource(1, "s", []byte("abc"))
+		_, ok := r.doCall(&sdCase{src: src, off: 0, mask: r.rows[0]})
+		if !ok || r.compared != 1 || len(gs.calls) != 1 {
+			t.Fatalf("control call: ok=%v compared=%d goCalls=%v, want one comparison", ok, r.compared, gs.calls)
+		}
+		if errs := sdGate(r, false); len(errs) != 0 {
+			t.Fatalf("control call: gate errors %v, want none", errs)
+		}
+	}
+	for name, reject := range map[string]func(f *fakeC){
+		"guard failed": func(f *fakeC) { f.guardFail = true },
+		"invalid input": func(f *fakeC) {
+			f.invalidInput = "scanner state length 2049 exceeds the 1024-byte serialization contract"
+		},
+		"guard and input": func(f *fakeC) {
+			f.guardFail = true
+			f.invalidInput = "crash guard installation failed; the scanner did not run"
+		},
+	} {
+		r, fc, gs := newFakeRunner(t, "", false)
+		reject(fc)
+		src := newSdSource(1, "s", []byte("abc"))
+		_, ok := r.doCall(&sdCase{src: src, off: 0, mask: r.rows[0]})
+		if ok {
+			t.Fatalf("%s: doCall reported a comparison for a rejected native call", name)
+		}
+		if r.compared != 0 {
+			t.Fatalf("%s: rejected native call counted as compared=%d, want 0", name, r.compared)
+		}
+		if len(gs.calls) != 0 {
+			t.Fatalf("%s: Go scanner ran %v times for a rejected native call, want never", name, gs.calls)
+		}
+		for _, report := range []bool{false, true} {
+			found := false
+			for _, e := range sdGate(r, report) {
+				if strings.Contains(e, "rejected") {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("%s: gate(report=%v) has no rejection error: %v", name, report, sdGate(r, report))
+			}
+		}
+		if r.more() || r.stop == "" {
+			t.Fatalf("%s: a run with a rejected native call must stop (stop=%q)", name, r.stop)
+		}
+		// A replay aborts on the same record instead of returning it for comparison.
+		r2, _, _ := newFakeRunner(t, "", false)
+		reject(r2.vp.c.(*fakeC))
+		vpGo := r2.vp.g.sc.(*fakeScan)
+		_, err := r2.replayAll(r2.vp, []byte("abcdef"), 0, 0, []bool{true, false, false}, nil, []sdHist{{Off: 0, Mask: "100"}})
+		if err == nil || !strings.Contains(err.Error(), "rejected") {
+			t.Fatalf("%s: replay of a rejected native call: err=%v, want an explicit rejection error", name, err)
+		}
+		if len(vpGo.calls) != 0 {
+			t.Fatalf("%s: replay ran the Go scanner %v times for a rejected native call, want never", name, vpGo.calls)
+		}
+		// The replay verdict itself refuses a rejected record, report mode included.
+		fc2 := &fakeC{}
+		reject(fc2)
+		rej := fc2.Call(0, 0, 0, nil, nil)
+		if err := sdReplayVerdict(rej, scandiff.Record{}, "", true); err == nil {
+			t.Fatalf("%s: replay verdict excused a rejected native call in report mode", name)
+		}
+		if err := sdReplayVerdict(rej, scandiff.Record{}, "", false); err == nil {
+			t.Fatalf("%s: replay verdict accepted a rejected native call", name)
+		}
 	}
 }
 

@@ -704,15 +704,27 @@ func validateForestAuditResultFile(mode string, file ForestAuditFileResult, inde
 func validateForestAuditDisposition(file ForestAuditFileResult, index int) error {
 	switch file.Disposition {
 	case "accepted":
+		if strings.TrimSpace(file.Diff) != "" {
+			return fmt.Errorf("forest audit result file %d accepted with a diff", index)
+		}
+		if strings.TrimSpace(file.Decline) != "" {
+			return fmt.Errorf("forest audit result file %d accepted with a decline reason", index)
+		}
 		return nil
 	case "declined":
 		if strings.TrimSpace(file.Decline) == "" {
 			return fmt.Errorf("forest audit result file %d declined without reason", index)
 		}
+		if strings.TrimSpace(file.Diff) != "" {
+			return fmt.Errorf("forest audit result file %d declined with a diff", index)
+		}
 		return nil
 	case "diverged":
 		if strings.TrimSpace(file.Diff) == "" {
 			return fmt.Errorf("forest audit result file %d diverged without diff", index)
+		}
+		if strings.TrimSpace(file.Decline) != "" {
+			return fmt.Errorf("forest audit result file %d diverged with a decline reason", index)
 		}
 		return nil
 	default:
@@ -805,6 +817,14 @@ func validateForestAuditOutcomeCoherence(outcome ForestAuditOutcome, role string
 	}
 	if !outcome.Present && (outcome.RootHasError || outcome.StoppedEarly || outcome.LastTokenEOF || outcome.ForestFastPath) {
 		return fmt.Errorf("forest audit result file %d %s absent outcome carries parse state", index, role)
+	}
+	if outcome.Present {
+		if outcome.RootEndByte > outcome.SourceLen {
+			return fmt.Errorf("forest audit result file %d %s root end byte %d exceeds source length %d", index, role, outcome.RootEndByte, outcome.SourceLen)
+		}
+		if outcome.FullSpan && (outcome.RootEndByte != outcome.ExpectedEOF || outcome.ExpectedEOF != outcome.SourceLen) {
+			return fmt.Errorf("forest audit result file %d %s full-span outcome root end byte %d does not match expected EOF %d for source length %d", index, role, outcome.RootEndByte, outcome.ExpectedEOF, outcome.SourceLen)
+		}
 	}
 	return nil
 }
