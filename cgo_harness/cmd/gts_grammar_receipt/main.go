@@ -902,6 +902,13 @@ func freshDivergence(goRoot *gotreesitter.Node, lang *gotreesitter.Language, cRo
 	return &grammarreceipt.Failure{Category: "tree-digest", Path: path, GoValue: goDigest, CValue: cDigest}
 }
 
+// cIncrementalParse is incrementalGate's C incremental parse. Tests
+// replace it to inject a C incremental tree different from the fresh
+// one; production uses the locked C parser incrementally.
+var cIncrementalParse = func(cParser *sitter.Parser, source []byte, oldTree *sitter.Tree) *sitter.Tree {
+	return cParser.Parse(source, oldTree)
+}
+
 func incrementalGate(entry grammars.LangEntry, lang *gotreesitter.Language, files []selectedFile, parser *gotreesitter.Parser, cParser *sitter.Parser) (grammarreceipt.ParityResult, grammarreceipt.InvariantResult) {
 	result := grammarreceipt.ParityResult{Cases: editsession.InvariantSteps, Steps: make([]grammarreceipt.StepResult, 0, editsession.InvariantSteps)}
 	invariant := grammarreceipt.InvariantResult{
@@ -1019,7 +1026,7 @@ func incrementalGate(entry grammars.LangEntry, lang *gotreesitter.Language, file
 				NewEndPosition: cPoint(edit.NewEndPoint),
 			}
 			currentCTree.Edit(&cEdit)
-			cIncrementalTree := cParser.Parse(newSource, currentCTree)
+			cIncrementalTree := cIncrementalParse(cParser, newSource, currentCTree)
 			currentCTree.Close()
 			currentCTree = cIncrementalTree
 			if cFreshTree == nil || cFreshTree.RootNode() == nil {

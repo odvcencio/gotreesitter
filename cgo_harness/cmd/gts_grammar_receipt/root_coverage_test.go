@@ -393,3 +393,122 @@ func TestBuildD8StepInputsLandsFieldsInSlots(t *testing.T) {
 		t.Fatalf("verdict in invariant input = %+v, want DecideD8(d8in) = %+v", inv.verdict, want)
 	}
 }
+
+// TestIncrementalGateInjectedCIncrementalTreeDrivesD8Verdict runs
+// incrementalGate end to end on a tiny bicep session with the C
+// incremental parse injected to return a long clean tree (A) while
+// C fresh parses the step source "xa" (B, an error tree): the
+// ErrReuse verdict must fail the incremental comparisons against A,
+// and the invariant failure must name them. Swapping
+// cIncrementalTree for cFreshTree at the buildD8StepInputs call
+// site, or swapping the C digest slots there, changes the
+// failed-comparison list asserted below.
+func TestIncrementalGateInjectedCIncrementalTreeDrivesD8Verdict(t *testing.T) {
+	t.Chdir("../..")
+	entry := grammars.DetectLanguageByName("bicep")
+	if entry == nil || entry.Language() == nil {
+		t.Fatal("bicep grammar unavailable")
+	}
+	lang := entry.Language()
+	if !errReuseCertified(lang) {
+		t.Fatal("precondition: bicep is not ErrReuse-certified")
+	}
+	cLang, err := cgo_harness.COracleLanguage("bicep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cParser := sitter.NewParser()
+	defer cParser.Close()
+	if err := cParser.SetLanguage(cLang); err != nil {
+		t.Fatal(err)
+	}
+	parseC := func(src string) *sitter.Tree {
+		tree := cParser.Parse([]byte(src), nil)
+		if tree == nil || tree.RootNode() == nil {
+			t.Fatalf("locked C parse of %q returned no tree", src)
+		}
+		return tree
+	}
+	aSource := strings.Repeat("param x string\n", 20)
+	cTreeA := parseC(aSource)
+	defer cTreeA.Close()
+	digestA, err := cgo_harness.COracleDeepDigest(cTreeA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cTreeA.RootNode().HasError() {
+		t.Fatal("precondition: C tree A must be clean")
+	}
+	cTreeB := parseC("xa")
+	defer cTreeB.Close()
+	digestB, err := cgo_harness.COracleDeepDigest(cTreeB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cTreeB.RootNode().HasError() {
+		t.Fatal("precondition: C tree B (xa) must have an error")
+	}
+	if digestA == digestB {
+		t.Fatal("precondition: C digests A and B must differ")
+	}
+	goFreshB, err := gotreesitter.NewParser(lang).Parse([]byte("xa"))
+	if err != nil || goFreshB == nil {
+		t.Fatalf("Go fresh parse of xa: %v", err)
+	}
+	goDigestB, err := goDigest(goFreshB, lang)
+	goFreshB.Release()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if goDigestB != digestB {
+		t.Fatalf("precondition: Go fresh xa digest %q != C fresh %q", goDigestB, digestB)
+	}
+	origCIncrementalParse := cIncrementalParse
+	defer func() { cIncrementalParse = origCIncrementalParse }()
+	calls := 0
+	cIncrementalParse = func(cParser *sitter.Parser, source []byte, oldTree *sitter.Tree) *sitter.Tree {
+		calls++
+		return cParser.Parse([]byte(aSource), nil)
+	}
+	files := []selectedFile{{identity: cgo_harness.ForestCorpusManifestFile{Path: "bicep/main.bicep"}, source: []byte("a")}}
+	result, invariant := incrementalGate(*entry, lang, files, newGoParser(lang), cParser)
+	if calls == 0 {
+		t.Fatal("injected C incremental parse was not consulted by incrementalGate")
+	}
+	if len(result.Steps) == 0 {
+		t.Fatalf("incrementalGate produced no steps: %+v", result)
+	}
+	step := result.Steps[0]
+	if step.Step != 1 || step.D8Comparison != "err_reuse" || step.D8Pass {
+		t.Fatalf("step1 = %+v, want an err_reuse D8 failure", step)
+	}
+	if !step.GoIncrementalEqualsFresh || step.GoIncrementalSHA256 != digestB {
+		t.Fatalf("step1 Go incremental = %q equalsFresh=%v, want the fresh B digest %q (precondition for this witness)", step.GoIncrementalSHA256, step.GoIncrementalEqualsFresh, digestB)
+	}
+	if step.CIncrementalSHA256 != digestA || step.CFreshSHA256 != digestB || step.CIncrementalEqualsFresh {
+		t.Fatalf("step1 C digests inc=%q fresh=%q incEqualsFresh=%v, want injected A %q and fresh B %q unequal", step.CIncrementalSHA256, step.CFreshSHA256, step.CIncrementalEqualsFresh, digestA, digestB)
+	}
+	if step.LockedCIncrementalParity || !step.LockedCParity || !step.FreshLockedCParity {
+		t.Fatalf("step1 locked parities inc=%v fresh=%v freshC=%v, want false/true/true", step.LockedCIncrementalParity, step.LockedCParity, step.FreshLockedCParity)
+	}
+	if step.CIncrementalFailure == nil || step.CIncrementalFailure.GoValue != digestA || step.CIncrementalFailure.CValue != digestB {
+		t.Fatalf("step1 CIncrementalFailure = %+v, want Go/C = injected A/fresh B", step.CIncrementalFailure)
+	}
+	failureIdx := -1
+	for i := range invariant.Failures {
+		if invariant.Failures[i].Category == "d8-err-reuse-mismatch" && invariant.Failures[i].Path == step.Site {
+			failureIdx = i
+			break
+		}
+	}
+	if failureIdx < 0 {
+		t.Fatalf("invariant failures = %+v, want a d8-err-reuse-mismatch for %q", invariant.Failures, step.Site)
+	}
+	failure := invariant.Failures[failureIdx]
+	if failure.Error != "go_incremental_equals_c_incremental,go_incremental_error_agrees_c_incremental" {
+		t.Fatalf("step1 invariant failure Error = %q, want the injected-A incremental comparisons", failure.Error)
+	}
+	if failure.GoValue != digestB || failure.CValue != digestA {
+		t.Fatalf("step1 invariant failure Go/C = %q/%q, want Go fresh B %q / C incremental A %q", failure.GoValue, failure.CValue, digestB, digestA)
+	}
+}

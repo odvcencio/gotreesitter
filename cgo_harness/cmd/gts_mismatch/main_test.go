@@ -975,3 +975,133 @@ func TestTriageIncMinSelectsErrReusePredicate(t *testing.T) {
 		t.Fatal("injected ErrReuse parse stage was not consulted by the triage path")
 	}
 }
+
+// 2054b-2: when the final Go parse fails under err_reuse, the Go digests
+// are unavailable and digests.oldHasError is the zero value. DecideD8
+// must still apply the err_reuse comparison, so Missing names the
+// unavailable C incremental digest instead of dropping it by switching
+// to the clean comparison. A clean final report must not gain it.
+func TestIncMinFinalReportErrReuseKeepsCIncrementalMissingWhenGoDigestsUnavailable(t *testing.T) {
+	rep := incMinFinalReportFor(editsession.D8ComparisonErrReuse, false, "", "", "", "B", false, false, false, false)
+	for _, want := range []string{"go_incremental_digest", "go_fresh_digest", "c_incremental_digest"} {
+		found := false
+		for _, missing := range rep.Missing {
+			if missing == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("Missing = %v, want containing %q", rep.Missing, want)
+		}
+	}
+	cleanRep := incMinFinalReportFor(editsession.D8ComparisonClean, false, "", "", "", "B", false, false, false, false)
+	for _, missing := range cleanRep.Missing {
+		if missing == "c_incremental_digest" {
+			t.Fatalf("clean Missing = %v, must not name c_incremental_digest", cleanRep.Missing)
+		}
+	}
+}
+
+// 2054b-3: triage's session call site must shrink an err_reuse
+// invariant step through triageIncMin, not the clean
+// minimizeIncremental. Driving triage end to end with a canned
+// err_reuse replay step whose one-step probe reproduced: the
+// ErrReuse parse stage is consulted and the row carries a
+// reproduced IncMin. Replacing h.triageIncMin(...) at the call
+// site with h.minimizeIncremental(...) would use the clean
+// predicate, which does not reproduce here.
+func TestTriageSessionStepUsesTriageIncMin(t *testing.T) {
+	entry := grammars.DetectLanguageByName("bash")
+	if entry == nil || entry.Language() == nil {
+		t.Fatal("bash grammar unavailable")
+	}
+	h := &harness{name: "bash", lang: entry.Language(), cParser: sitter.NewParser()}
+	defer h.close()
+	calls := 0
+	h.errReuseParseStage = func(before, after []byte, route string) (editsession.D8Input, bool) {
+		calls++
+		return errReuseStageBAAA(), true
+	}
+	dir := t.TempDir()
+	corpusRoot := filepath.Join(dir, "corpus")
+	seed := []byte("a")
+	seedPath := filepath.Join(corpusRoot, "bash", "seed.bash")
+	if err := os.MkdirAll(filepath.Dir(seedPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(seedPath, seed, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dumpDir := filepath.Join(dir, "dump")
+	if err := os.MkdirAll(dumpDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dumped := filepath.Join(dumpDir, "bash-inv-step01")
+	if err := os.WriteFile(dumped+".before", []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dumped+".after", []byte("b"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oneStep := true
+	h.replaySessionStage = func(seed []byte, route, dumpDir string, maxDumps int) []StepReport {
+		return []StepReport{{
+			Step: 1, Dumped: dumped,
+			D8Comparison: string(editsession.D8ComparisonErrReuse), D8Pass: false,
+			OneStepReproduces: &oneStep, GoIncEqualsFresh: true,
+			GoIncEqualsCIncremental: false, GoIncHasError: true, CIncHasError: true,
+		}}
+	}
+	receiptJSON := `{"grammar":{"name":"bash"},"corpus":{"files":[{"path":"seed.bash","sha256":"` + sha256Hex(seed) + `","bytes":1}]},"fresh_parity":{"status":"pass","files":[]},"incremental_parity":{"status":"fail"},"invariant_gate":{"incremental_fresh_failures":0,"d8_err_reuse_failures":1}}`
+	receiptPath := filepath.Join(dir, "receipt.json")
+	if err := os.WriteFile(receiptPath, []byte(receiptJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config{receipt: receiptPath, corpus: corpusRoot, dumpDir: dumpDir, maxTests: 100, timeout: time.Minute, maxDumps: 2}
+	var buf bytes.Buffer
+	if err := h.triage(cfg, json.NewEncoder(&buf)); err != nil {
+		t.Fatalf("triage: %v", err)
+	}
+	var row TriageRow
+	if err := json.NewDecoder(&buf).Decode(&row); err != nil {
+		t.Fatalf("decode triage row %q: %v", buf.String(), err)
+	}
+	if row.Kind != "invariant" || row.Class != "invariant:one-step" {
+		t.Fatalf("row = %+v, want invariant:one-step", row)
+	}
+	if row.IncMin == nil || !row.IncMin.Reproduced {
+		t.Fatalf("row IncMin = %+v, want reproduced err_reuse shrink", row.IncMin)
+	}
+	if calls == 0 {
+		t.Fatal("ErrReuse parse stage was not consulted: triage did not shrink through triageIncMin")
+	}
+}
+
+// 2054b-3: replaySession's call site must consult
+// replayOneStepProbe for its one-step probe. Reverting that call
+// site to an inline clean probe would bypass the injected probe
+// stage and leave OneStepReproduces unset on a clean bash replay.
+func TestReplaySessionUsesReplayOneStepProbe(t *testing.T) {
+	t.Chdir("../..") // The locked C loader resolves paths from the harness root.
+	h, err := newHarness("bash", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.close()
+	probeCalls := 0
+	probed := true
+	h.replayProbeStage = func(verdict editsession.D8Verdict, goIncEqualsFresh bool, before, after []byte, route string) *bool {
+		probeCalls++
+		return &probed
+	}
+	reports := h.replaySession([]byte("a"), "default", t.TempDir(), 0)
+	if len(reports) == 0 {
+		t.Fatal("replaySession produced no reports")
+	}
+	if probeCalls == 0 {
+		t.Fatal("replaySession did not consult replayOneStepProbe")
+	}
+	if reports[0].OneStepReproduces == nil || !*reports[0].OneStepReproduces {
+		t.Fatalf("first report OneStepReproduces = %v, want true from the probe stage", reports[0].OneStepReproduces)
+	}
+}

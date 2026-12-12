@@ -291,6 +291,12 @@ type harness struct {
 	// errReuseParseStage, when set, replaces parseErrReuseD8Input. It is
 	// the seam that lets tests inject the four digests D8 acts on.
 	errReuseParseStage errReuseParseFunc
+	// replaySessionStage, when set, replaces replaySession. It lets
+	// tests drive triage's session call site with a canned session.
+	replaySessionStage func(seed []byte, route, dumpDir string, maxDumps int) []StepReport
+	// replayProbeStage, when set, replaces replayOneStepProbe. It lets
+	// tests prove replaySession consults the probe helper.
+	replayProbeStage func(verdict editsession.D8Verdict, goIncEqualsFresh bool, before, after []byte, route string) *bool
 }
 
 func newHarness(name string, parseLimit time.Duration) (*harness, error) {
@@ -1111,6 +1117,9 @@ type StepReport struct {
 }
 
 func (h *harness) replaySession(seed []byte, route, dumpDir string, maxDumps int) []StepReport {
+	if h.replaySessionStage != nil {
+		return h.replaySessionStage(seed, route, dumpDir, maxDumps)
+	}
 	var reports []StepReport
 	if len(seed) == 0 {
 		seed = []byte("\n")
@@ -1326,6 +1335,9 @@ func (h *harness) oneStepCompare(comparison editsession.D8Comparison) func(befor
 // verdict requires a probe it runs the predicate oneStepCompare
 // selects for the verdict's comparison; nil when no probe is required.
 func (h *harness) replayOneStepProbe(verdict editsession.D8Verdict, goIncEqualsFresh bool, before, after []byte, route string) *bool {
+	if h.replayProbeStage != nil {
+		return h.replayProbeStage(verdict, goIncEqualsFresh, before, after, route)
+	}
 	if !needsOneStepProbe(verdict, goIncEqualsFresh) {
 		return nil
 	}
@@ -2116,9 +2128,15 @@ type incMinFinalReport struct {
 // which DecideD8 records in Missing for the required sides.
 func incMinFinalReportFor(comparison editsession.D8Comparison, oldHasError bool, goInc, goFresh, cInc, cFresh string, goIncHasError, goFreshHasError, cIncHasError, cFreshHasError bool) incMinFinalReport {
 	errReuse := comparison == editsession.D8ComparisonErrReuse
+	goIncAvailable := goInc != "" && !strings.HasPrefix(goInc, "error:")
+	goFreshAvailable := goFresh != "" && !strings.HasPrefix(goFresh, "error:")
+	// A failed final Go parse leaves the Go digests unavailable and
+	// oldHasError at its zero value; keep the err_reuse comparison
+	// so Missing still names c_incremental_digest.
+	keepErrReuse := errReuse && (!goIncAvailable || !goFreshAvailable)
 	verdict := editsession.DecideD8(editsession.D8Input{
 		ErrReuse:               errReuse,
-		OldTreeHasError:        oldHasError,
+		OldTreeHasError:        oldHasError || keepErrReuse,
 		GoIncrementalHasError:  goIncHasError,
 		GoFreshHasError:        goFreshHasError,
 		CIncrementalHasError:   cIncHasError,
@@ -2127,8 +2145,8 @@ func incMinFinalReportFor(comparison editsession.D8Comparison, oldHasError bool,
 		GoFreshDigest:          goFresh,
 		CIncrementalDigest:     cInc,
 		CFreshDigest:           cFresh,
-		GoIncrementalAvailable: goInc != "" && !strings.HasPrefix(goInc, "error:"),
-		GoFreshAvailable:       goFresh != "" && !strings.HasPrefix(goFresh, "error:"),
+		GoIncrementalAvailable: goIncAvailable,
+		GoFreshAvailable:       goFreshAvailable,
 		CIncrementalAvailable:  cInc != "" && !strings.HasPrefix(cInc, "error:"),
 		CFreshAvailable:        cFresh != "" && !strings.HasPrefix(cFresh, "error:"),
 	})
