@@ -2,7 +2,6 @@ package grammargen
 
 import (
 	"fmt"
-	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -28,6 +27,9 @@ func GenerateC(g *Grammar) (string, error) {
 
 // EmitC emits a parser.c string from a compiled Language struct.
 func EmitC(name string, lang *gotreesitter.Language) (string, error) {
+	if err := validateCExportName(name); err != nil {
+		return "", err
+	}
 	if err := validateCSupertypeSurface(lang); err != nil {
 		return "", err
 	}
@@ -60,18 +62,68 @@ func EmitC(name string, lang *gotreesitter.Language) (string, error) {
 	emitPrimaryStateIDs(&b, lang)
 	emitReservedWords(&b, lang, cNames)
 	emitSupertypes(&b, lang, cNames)
-	emitLexFunction(&b, "ts_lex", lang.LexStates, cNames, mainLexStartStates(lang), lang.LexerStateAcceptsEndBeforeEOF)
+	mainLexOpts := lexEmitOptions{}
+	mainLexOpts.skipStartByEntry, mainLexOpts.afterWSByStart = cSkipStartMappings(lang)
+	emitLexFunctionEx(&b, "ts_lex", lang.LexStates, cNames, mainLexStartStates(lang), lang.LexerStateAcceptsEndBeforeEOF, mainLexOpts)
 	if len(lang.KeywordLexStates) > 0 {
 		// The keyword lexer is always invoked with state 0 (see
 		// ts_parser__call_keyword_lex_fn), and keywords never synthesize EOF.
-		emitLexFunction(&b, "ts_lex_keywords", lang.KeywordLexStates, cNames, nil, nil)
+		emitLexFunctionEx(&b, "ts_lex_keywords", lang.KeywordLexStates, cNames, nil, nil, lexEmitOptions{})
 	}
 	if len(lang.ExternalSymbols) > 0 {
-		emitExternalScanner(&b, lang, cNames)
+		emitExternalScanner(&b, name, lang, cNames)
 	}
 	emitLanguageExport(&b, name, lang)
 
 	return b.String(), nil
+}
+
+// validateCExportName requires the grammar export suffix to be a nonempty
+// portable ASCII identifier component. The suffix is used verbatim after the
+// tree_sitter_ prefix (including the five external-scanner functions), so
+// punctuation or non-ASCII bytes would emit invalid C; renaming silently
+// would change the external scanner linkage contract, so reject instead.
+// C/parser.h:134-142 (TSLexer / external scanner declarations in the
+// TSLanguage struct) is the ABI surface these names must match.
+func validateCExportName(name string) error {
+	if name == "" {
+		return fmt.Errorf("emit C: empty grammar export name")
+	}
+	for i, r := range name {
+		ok := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_'
+		if !ok {
+			return fmt.Errorf("emit C: grammar export name %q is not a portable ASCII identifier component (byte %d)", name, i)
+		}
+	}
+	return nil
+}
+
+// cSkipStartMappings builds, from LexModes, the entry-state -> effective
+// SKIP-restart mapping and the ordinary-start -> after-whitespace-start
+// mapping. An ordinary start with a distinct after-whitespace start maps to
+// the after-whitespace start (consuming trivia must not re-enable immediate
+// tokens, A7-21); an after-whitespace start maps to itself.
+func cSkipStartMappings(lang *gotreesitter.Language) (map[int]int, map[int]int) {
+	byEntry := make(map[int]int)
+	afterWS := make(map[int]int)
+	for _, mode := range lang.LexModes {
+		o := mode.LexStateIndex()
+		if o == ^uint32(0) {
+			continue
+		}
+		eff := int(o)
+		if a := mode.AfterWhitespaceLexStateIndex(); a != 0 && a != ^uint32(0) {
+			eff = int(a)
+			afterWS[int(o)] = eff
+		}
+		if _, ok := byEntry[int(o)]; !ok {
+			byEntry[int(o)] = eff
+		}
+		if a := mode.AfterWhitespaceLexStateIndex(); a != 0 && a != ^uint32(0) {
+			byEntry[int(a)] = int(a)
+		}
+	}
+	return byEntry, afterWS
 }
 
 // buildCSymbolNames returns a C identifier for every symbol id, disambiguating
@@ -90,11 +142,21 @@ func EmitC(name string, lang *gotreesitter.Language) (string, error) {
 // until the candidate is unclaimed, in the same index order the symbols are
 // walked (so output stays deterministic).
 func buildCSymbolNames(lang *gotreesitter.Language) []string {
-	names := make([]string, len(lang.SymbolNames))
-	counts := make(map[string]int, len(lang.SymbolNames))
-	used := make(map[string]bool, len(lang.SymbolNames))
+	bases := make([]string, len(lang.SymbolNames))
 	for i := range lang.SymbolNames {
-		base := symbolToCName(lang.SymbolNames[i], i, lang)
+		bases[i] = symbolToCName(lang.SymbolNames[i], i, lang)
+	}
+	return dedupeCIdentifiers(bases)
+}
+
+// dedupeCIdentifiers assigns distinct identifiers to sanitized bases:
+// first claim keeps the base, later collisions get numeric suffixes bumped
+// past every already-claimed name (see buildCSymbolNames).
+func dedupeCIdentifiers(bases []string) []string {
+	names := make([]string, len(bases))
+	counts := make(map[string]int, len(bases))
+	used := make(map[string]bool, len(bases))
+	for i, base := range bases {
 		counts[base]++
 		n := counts[base]
 		candidate := base
@@ -120,11 +182,11 @@ func buildCSymbolNames(lang *gotreesitter.Language) []string {
 func mainLexStartStates(lang *gotreesitter.Language) map[int]bool {
 	starts := make(map[int]bool, len(lang.LexModes))
 	for _, mode := range lang.LexModes {
-		if mode.LexState != math.MaxUint16 {
-			starts[int(mode.LexState)] = true
+		if idx := mode.LexStateIndex(); idx != ^uint32(0) {
+			starts[int(idx)] = true
 		}
-		if mode.AfterWhitespaceLexState != 0 && mode.AfterWhitespaceLexState != math.MaxUint16 {
-			starts[int(mode.AfterWhitespaceLexState)] = true
+		if idx := mode.AfterWhitespaceLexStateIndex(); idx != 0 && idx != ^uint32(0) {
+			starts[int(idx)] = true
 		}
 	}
 	// State 0 is always a valid lexer entry point.
@@ -164,7 +226,60 @@ func isUnusedParseActionSlot(i int, entry gotreesitter.ParseActionEntry) bool {
 	return i > 0 && len(entry.Actions) == 0 && !entry.Reusable
 }
 
+// cCanonicalParseActions returns the C-emission view of each action group:
+// stable reductions first, then repetition shifts (which the pinned C
+// runtime deliberately ignores, C/parser.c:1669), then the single distinct
+// terminating action (shift/accept/recover). The pinned loop shifts and
+// returns immediately (C/parser.c:1672-1687), so a shift-first group would
+// never try its reductions; emitting reductions first lets C explore them.
+// Groups with two distinct terminating actions or unknown action types
+// cannot execute faithfully in C and are rejected. The caller's language
+// is not mutated.
+func cCanonicalParseActions(lang *gotreesitter.Language) ([][]gotreesitter.ParseAction, error) {
+	out := make([][]gotreesitter.ParseAction, len(lang.ParseActions))
+	for gi, entry := range lang.ParseActions {
+		var reduces, reps []gotreesitter.ParseAction
+		var term *gotreesitter.ParseAction
+		for _, a := range entry.Actions {
+			switch a.Type {
+			case gotreesitter.ParseActionReduce:
+				reduces = append(reduces, a)
+			case gotreesitter.ParseActionShift:
+				if a.Repetition {
+					reps = append(reps, a)
+					continue
+				}
+				if term != nil && *term != a {
+					return nil, fmt.Errorf("emit C: parse action group %d has multiple distinct terminating shifts", gi)
+				}
+				cp := a
+				term = &cp
+			case gotreesitter.ParseActionAccept, gotreesitter.ParseActionRecover:
+				if term != nil && *term != a {
+					return nil, fmt.Errorf("emit C: parse action group %d has conflicting terminating actions", gi)
+				}
+				cp := a
+				term = &cp
+			default:
+				return nil, fmt.Errorf("emit C: parse action group %d has unknown action type %d", gi, int(a.Type))
+			}
+		}
+		group := make([]gotreesitter.ParseAction, 0, len(reduces)+len(reps)+1)
+		group = append(group, reduces...)
+		group = append(group, reps...)
+		if term != nil {
+			group = append(group, *term)
+		}
+		out[gi] = group
+	}
+	return out, nil
+}
+
 func cParseActionOffsets(lang *gotreesitter.Language) ([]uint16, error) {
+	canonical, err := cCanonicalParseActions(lang)
+	if err != nil {
+		return nil, err
+	}
 	offsets := make([]uint16, len(lang.ParseActions))
 	offset := 0
 	for i, entry := range lang.ParseActions {
@@ -175,7 +290,7 @@ func cParseActionOffsets(lang *gotreesitter.Language) ([]uint16, error) {
 			return nil, fmt.Errorf("emit C: flattened parse actions exceed uint16 at group %d", i)
 		}
 		offsets[i] = uint16(offset)
-		offset += 1 + len(entry.Actions)
+		offset += 1 + len(canonical[i])
 	}
 	return offsets, nil
 }
@@ -338,14 +453,27 @@ func cFieldIDs(lang *gotreesitter.Language) []int {
 	return ids
 }
 
-func emitFieldEnum(b *strings.Builder, lang *gotreesitter.Language) {
+// cFieldIdentifiers returns one valid, distinct C identifier per sorted C
+// field id (aligned with cFieldNames), sanitized and collision-deduped the
+// same way symbol names are. The original field string is preserved
+// separately in ts_field_names (C/language.c:325-338 looks fields up by it).
+func cFieldIdentifiers(lang *gotreesitter.Language) []string {
 	names := cFieldNames(lang)
-	if len(names) == 0 {
+	bases := make([]string, len(names))
+	for i, name := range names {
+		bases[i] = "field_" + sanitizeCIdent(name)
+	}
+	return dedupeCIdentifiers(bases)
+}
+
+func emitFieldEnum(b *strings.Builder, lang *gotreesitter.Language) {
+	idents := cFieldIdentifiers(lang)
+	if len(idents) == 0 {
 		return
 	}
 	fmt.Fprintf(b, "enum ts_field_identifiers {\n")
-	for i, name := range names {
-		fmt.Fprintf(b, "  field_%s = %d,\n", name, i+1)
+	for i, ident := range idents {
+		fmt.Fprintf(b, "  %s = %d,\n", ident, i+1)
 	}
 	fmt.Fprintf(b, "};\n\n")
 }
@@ -414,31 +542,26 @@ func emitFieldNames(b *strings.Builder, lang *gotreesitter.Language) {
 	if len(names) == 0 {
 		return
 	}
+	idents := cFieldIdentifiers(lang)
 	fmt.Fprintf(b, "static const char * const ts_field_names[] = {\n")
 	fmt.Fprintf(b, "  [0] = NULL,\n")
-	for _, name := range names {
-		fmt.Fprintf(b, "  [field_%s] = %q,\n", name, name)
+	for i, name := range names {
+		fmt.Fprintf(b, "  [%s] = %s,\n", idents[i], cStringLiteral(name))
 	}
 	fmt.Fprintf(b, "};\n\n")
 }
 
-func emitFieldMaps(b *strings.Builder, lang *gotreesitter.Language) {
-	if len(lang.FieldMapEntries) == 0 {
-		return
-	}
-
-	// Remap FieldIDs to C's alphabetically sorted order and re-sort each
-	// production's slice by (field_id, child_index, inherited) so tree-sitter's
-	// binary/linear scan in ts_language_field_map_for_production sees monotonic
-	// field IDs even when Go's first-appearance field IDs were unsorted.
+// buildCFieldMaps remaps field ids to C's sorted order, re-sorts each
+// production's run by (field_id, child_index, inherited), and interns
+// identical remapped runs so shared runs reuse one offset (C/parser.h:35-38
+// TSMapSlice index/length are uint16; C/language.h:255-257 dereferences
+// them). Invalid slices/field ids and a new run that would start past
+// 65535 are errors; a run starting at 65535 may extend beyond it.
+func buildCFieldMaps(lang *gotreesitter.Language) ([][2]uint16, []gotreesitter.FieldMapEntry, error) {
 	ids := cFieldIDs(lang)
-	type cFieldEntry struct {
-		fieldID    int
-		childIndex uint8
-		inherited  bool
-	}
 	outSlices := make([][2]uint16, len(lang.FieldMapSlices))
-	outEntries := make([]cFieldEntry, 0, len(lang.FieldMapEntries))
+	outEntries := make([]gotreesitter.FieldMapEntry, 0, len(lang.FieldMapEntries))
+	intern := make(map[string]int)
 	for prodID, slice := range lang.FieldMapSlices {
 		if slice[1] == 0 {
 			continue
@@ -446,33 +569,53 @@ func emitFieldMaps(b *strings.Builder, lang *gotreesitter.Language) {
 		start := int(slice[0])
 		end := start + int(slice[1])
 		if start < 0 || end > len(lang.FieldMapEntries) {
-			continue
+			return nil, nil, fmt.Errorf("emit C: field map slice for production %d (index=%d length=%d) extends beyond %d field map entries", prodID, slice[0], slice[1], len(lang.FieldMapEntries))
 		}
-		run := make([]cFieldEntry, 0, int(slice[1]))
+		run := make([]gotreesitter.FieldMapEntry, 0, int(slice[1]))
 		for _, entry := range lang.FieldMapEntries[start:end] {
-			fieldID := int(entry.FieldID)
-			if fieldID < len(ids) {
-				fieldID = ids[fieldID]
+			fid := int(entry.FieldID)
+			if fid >= len(ids) {
+				return nil, nil, fmt.Errorf("emit C: field map production %d names field id %d outside %d field names", prodID, fid, len(ids))
 			}
-			run = append(run, cFieldEntry{
-				fieldID:    fieldID,
-				childIndex: entry.ChildIndex,
-				inherited:  entry.Inherited,
-			})
+			run = append(run, gotreesitter.FieldMapEntry{FieldID: gotreesitter.FieldID(ids[fid]), ChildIndex: entry.ChildIndex, Inherited: entry.Inherited})
 		}
 		sort.Slice(run, func(i, j int) bool {
-			if run[i].fieldID != run[j].fieldID {
-				return run[i].fieldID < run[j].fieldID
+			if run[i].FieldID != run[j].FieldID {
+				return run[i].FieldID < run[j].FieldID
 			}
-			if run[i].childIndex != run[j].childIndex {
-				return run[i].childIndex < run[j].childIndex
+			if run[i].ChildIndex != run[j].ChildIndex {
+				return run[i].ChildIndex < run[j].ChildIndex
 			}
-			return !run[i].inherited && run[j].inherited
+			return !run[i].Inherited && run[j].Inherited
 		})
-		outSlices[prodID] = [2]uint16{uint16(len(outEntries)), uint16(len(run))}
-		outEntries = append(outEntries, run...)
+		var key strings.Builder
+		for _, e := range run {
+			fmt.Fprintf(&key, "%d:%d:%t;", e.FieldID, e.ChildIndex, e.Inherited)
+		}
+		offset, ok := intern[key.String()]
+		if !ok {
+			if len(outEntries) > int(^uint16(0)) {
+				return nil, nil, fmt.Errorf("emit C: field map entries exceed uint16 start offset at production %d", prodID)
+			}
+			offset = len(outEntries)
+			intern[key.String()] = offset
+			outEntries = append(outEntries, run...)
+		}
+		outSlices[prodID] = [2]uint16{uint16(offset), uint16(len(run))}
 	}
+	return outSlices, outEntries, nil
+}
 
+func emitFieldMaps(b *strings.Builder, lang *gotreesitter.Language) {
+	if len(lang.FieldMapEntries) == 0 {
+		return
+	}
+	outSlices, outEntries, err := buildCFieldMaps(lang)
+	if err != nil {
+		// EmitC validates via buildCFieldMaps before emitting; emit nothing
+		// (and no dangling slices reference target) if reached directly.
+		return
+	}
 	fmt.Fprintf(b, "static const TSMapSlice ts_field_map_slices[PRODUCTION_ID_COUNT] = {\n")
 	for i, slice := range outSlices {
 		if slice[0] != 0 || slice[1] != 0 {
@@ -480,11 +623,10 @@ func emitFieldMaps(b *strings.Builder, lang *gotreesitter.Language) {
 		}
 	}
 	fmt.Fprintf(b, "};\n\n")
-
 	fmt.Fprintf(b, "static const TSFieldMapEntry ts_field_map_entries[] = {\n")
 	for i, entry := range outEntries {
 		fmt.Fprintf(b, "  [%d] = {.field_id = %d, .child_index = %d, .inherited = %s},\n",
-			i, entry.fieldID, entry.childIndex, boolStr(entry.inherited))
+			i, entry.FieldID, entry.ChildIndex, boolStr(entry.Inherited))
 	}
 	fmt.Fprintf(b, "};\n\n")
 }
@@ -548,14 +690,77 @@ func emitAliasSequences(b *strings.Builder, lang *gotreesitter.Language, cNames 
 // ts_language_symbol_for_name (which every query compilation calls), and in
 // query analysis. A symbol maps to the first symbol with the same name and
 // namedness, which is the mapping gotreesitter's own query engine uses.
+//
+// Exception (A7-23): a hidden symbol whose every production occurrence is
+// aliased to one same target (and which has no dynamic alias-map row to
+// override this) maps to that target. Two hidden nonterminals sharing the
+// single alias "box" otherwise keep their hidden names in this fallback
+// (C/language.h:266-279: a matching dynamic row overrides the public range;
+// with no row, the range is wrong) and pinned C query analysis cannot find
+// the "box" parent (C/query.c:1922-1928). The Go representation is
+// unchanged: singleton alias rows stay omitted there.
 func emitSymbolMap(b *strings.Builder, lang *gotreesitter.Language, cNames []string) {
+	singleton := cSingletonAliasTargets(lang)
 	fmt.Fprintf(b, "static const TSSymbol ts_symbol_map[] = {\n")
 	for i := range lang.SymbolNames {
 		named := i < len(lang.SymbolMetadata) && lang.SymbolMetadata[i].Named
 		public := lang.PublicSymbolForNamedness(gotreesitter.Symbol(i), named)
+		if tgt, ok := singleton[i]; ok && (i >= len(lang.NonTerminalAliasMap) || len(lang.NonTerminalAliasMap[i]) == 0) {
+			public = gotreesitter.Symbol(tgt)
+		}
 		fmt.Fprintf(b, "  [%s] = %s,\n", cNames[i], cNames[public])
 	}
 	fmt.Fprintf(b, "};\n\n")
+}
+
+// cSingletonAliasTargets derives, from production signatures and their alias
+// sequences, the symbols that are always aliased to a single target: every
+// signature occurrence of the symbol must carry the same nonzero alias, and
+// the symbol must be hidden. Anything less certain (mixed targets, any
+// unaliased occurrence, no signatures) yields no mapping for that symbol.
+func cSingletonAliasTargets(lang *gotreesitter.Language) map[int]int {
+	if len(lang.ProductionSignatures) == 0 || len(lang.AliasSequences) == 0 {
+		return nil
+	}
+	targets := make(map[int]int)
+	bad := make(map[int]bool)
+	for _, sig := range lang.ProductionSignatures {
+		var seq []gotreesitter.Symbol
+		if int(sig.ProductionID) < len(lang.AliasSequences) {
+			seq = lang.AliasSequences[sig.ProductionID]
+		}
+		for child, sym := range sig.RHS {
+			if int(sym) >= len(lang.SymbolNames) {
+				continue
+			}
+			var tgt gotreesitter.Symbol
+			if child < len(seq) {
+				tgt = seq[child]
+			}
+			if tgt == 0 || int(tgt) >= len(lang.SymbolNames) {
+				bad[int(sym)] = true
+				continue
+			}
+			if prev, ok := targets[int(sym)]; ok && prev != int(tgt) {
+				bad[int(sym)] = true
+				continue
+			}
+			targets[int(sym)] = int(tgt)
+		}
+	}
+	out := make(map[int]int)
+	for sym, tgt := range targets {
+		if bad[sym] || tgt == sym {
+			continue
+		}
+		// Hidden symbols only: this repairs the public fallback for
+		// wrappers that never display under their own name.
+		if sym < len(lang.SymbolMetadata) && lang.SymbolMetadata[sym].Visible {
+			continue
+		}
+		out[sym] = tgt
+	}
+	return out
 }
 
 // emitNonTerminalAliasMap writes ts_non_terminal_alias_map. Each entry is a
@@ -594,8 +799,12 @@ func emitPrimaryStateIDs(b *strings.Builder, lang *gotreesitter.Language) {
 	fmt.Fprintf(b, "};\n\n")
 }
 
-// validateCRuntimeTables rejects caller-supplied alias-map and primary-state
-// tables that would index outside the emitted C arrays.
+// validateCRuntimeTables rejects caller-supplied tables that the pinned C
+// ABI cannot represent (C/parser.h:17 TSStateId is uint16, :69-97 lex_state /
+// external_lex_state are uint16, the parse-action entry count is uint8) or
+// that would index outside an emitted C array. C/query.c:1771 loops states
+// through a uint16_t cast of state_count, so 65536 states would become 0.
+// Legitimate "^0" sentinel lex indices are preserved, not rejected.
 func validateCRuntimeTables(lang *gotreesitter.Language) error {
 	if len(lang.NonTerminalAliasMap) > len(lang.SymbolNames) {
 		return fmt.Errorf("emit C: non-terminal alias map has %d rows for %d symbols", len(lang.NonTerminalAliasMap), len(lang.SymbolNames))
@@ -615,10 +824,287 @@ func validateCRuntimeTables(lang *gotreesitter.Language) error {
 			return fmt.Errorf("emit C: state %d has primary state %d outside %d states", state, primary, lang.StateCount)
 		}
 	}
+	// State widths.
+	if lang.StateCount == 0 {
+		return fmt.Errorf("emit C: state count is 0")
+	}
+	if lang.StateCount > 65535 {
+		return fmt.Errorf("emit C: state count %d exceeds uint16 TSStateId range", lang.StateCount)
+	}
+	if lang.LargeStateCount > lang.StateCount {
+		return fmt.Errorf("emit C: large state count %d exceeds state count %d", lang.LargeStateCount, lang.StateCount)
+	}
+	if len(lang.SymbolNames) > 65535 {
+		return fmt.Errorf("emit C: %d symbol names exceeds uint16 symbol range", len(lang.SymbolNames))
+	}
+	if len(lang.FieldNames) > 65535 {
+		return fmt.Errorf("emit C: %d field names exceeds uint16 field range", len(lang.FieldNames))
+	}
+	if int(lang.TokenCount) > len(lang.SymbolNames) {
+		return fmt.Errorf("emit C: token count %d exceeds %d symbol names", lang.TokenCount, len(lang.SymbolNames))
+	}
+	if len(lang.LargeStateGotos) > 0 {
+		return fmt.Errorf("emit C: %d large-state gotos have no C-representable lowering", len(lang.LargeStateGotos))
+	}
+	// Lex modes and their effective indices.
+	if len(lang.LexModes) > int(lang.StateCount) {
+		return fmt.Errorf("emit C: %d lex modes for %d states", len(lang.LexModes), lang.StateCount)
+	}
+	afterWSByOrdinary := make(map[int]int)
+	for i, mode := range lang.LexModes {
+		if idx := mode.LexStateIndex(); idx != ^uint32(0) {
+			if idx > 65535 {
+				return fmt.Errorf("emit C: lex mode %d lex state index %d exceeds uint16 range", i, idx)
+			}
+			if int(idx) >= len(lang.LexStates) {
+				return fmt.Errorf("emit C: lex mode %d lex state index %d outside %d lex states", i, idx, len(lang.LexStates))
+			}
+		}
+		if idx := mode.AfterWhitespaceLexStateIndex(); idx != 0 && idx != ^uint32(0) {
+			if idx > 65535 {
+				return fmt.Errorf("emit C: lex mode %d after-whitespace lex state index %d exceeds uint16 range", i, idx)
+			}
+			if int(idx) >= len(lang.LexStates) {
+				return fmt.Errorf("emit C: lex mode %d after-whitespace lex state index %d outside %d lex states", i, idx, len(lang.LexStates))
+			}
+			o := mode.LexStateIndex()
+			if o != ^uint32(0) {
+				if prev, ok := afterWSByOrdinary[int(o)]; ok && prev != int(idx) {
+					return fmt.Errorf("emit C: lex modes sharing ordinary start %d disagree on after-whitespace start (%d vs %d)", o, prev, idx)
+				}
+				afterWSByOrdinary[int(o)] = int(idx)
+			}
+		}
+		if mode.ExternalLexState > 0 && int(mode.ExternalLexState) >= len(lang.ExternalLexStates) {
+			return fmt.Errorf("emit C: lex mode %d external lex state %d outside %d external lex states", i, mode.ExternalLexState, len(lang.ExternalLexStates))
+		}
+	}
+	if err := validateCLexStates(lang.LexStates, "lex", len(lang.SymbolNames)); err != nil {
+		return err
+	}
+	if err := validateCLexStates(lang.KeywordLexStates, "keyword lex", len(lang.SymbolNames)); err != nil {
+		return err
+	}
+	if err := validateCLexSkipPrefixes(lang.LexStates, "lex"); err != nil {
+		return err
+	}
+	if err := validateCLexSkipPrefixes(lang.KeywordLexStates, "keyword lex"); err != nil {
+		return err
+	}
+	// Parse actions: canonical C view, group count in the uint8 count field,
+	// and every referenced state/symbol/production in range.
+	canonical, err := cCanonicalParseActions(lang)
+	if err != nil {
+		return err
+	}
+	for gi, group := range canonical {
+		if len(group) > 255 {
+			return fmt.Errorf("emit C: parse action group %d has %d actions, exceeding uint8 count field", gi, len(group))
+		}
+		for _, a := range group {
+			switch a.Type {
+			case gotreesitter.ParseActionShift:
+				if !a.Extra && uint32(a.State) >= lang.StateCount {
+					return fmt.Errorf("emit C: parse action group %d shift target state %d outside %d states", gi, a.State, lang.StateCount)
+				}
+			case gotreesitter.ParseActionReduce:
+				if int(a.Symbol) >= len(lang.SymbolNames) {
+					return fmt.Errorf("emit C: parse action group %d reduce symbol %d outside symbol table", gi, a.Symbol)
+				}
+				if !(lang.ProductionIDCount == 0 && a.ProductionID == 0) && uint32(a.ProductionID) >= lang.ProductionIDCount {
+					return fmt.Errorf("emit C: parse action group %d reduce production id %d outside %d production ids", gi, a.ProductionID, lang.ProductionIDCount)
+				}
+			}
+		}
+	}
+	if len(lang.KeywordLexStates) > 0 && int(lang.KeywordCaptureToken) >= len(lang.SymbolNames) {
+		return fmt.Errorf("emit C: keyword capture token %d outside symbol table", lang.KeywordCaptureToken)
+	}
+	for i, sym := range lang.ReservedWords {
+		if sym != 0 && int(sym) >= len(lang.SymbolNames) {
+			return fmt.Errorf("emit C: reserved word %d names symbol %d outside symbol table", i, sym)
+		}
+	}
+	// Parse tables.
+	if len(lang.ParseTable) > int(lang.LargeStateCount) {
+		return fmt.Errorf("emit C: %d parse table rows for %d large states", len(lang.ParseTable), lang.LargeStateCount)
+	}
+	for row, cells := range lang.ParseTable {
+		if len(cells) > len(lang.SymbolNames) {
+			return fmt.Errorf("emit C: parse table row %d has %d cells for %d symbols", row, len(cells), len(lang.SymbolNames))
+		}
+		for sym, val := range cells {
+			if val == 0 {
+				continue
+			}
+			if uint32(sym) < lang.TokenCount {
+				if int(val) >= len(lang.ParseActions) {
+					return fmt.Errorf("emit C: parse table cell (%d,%d) names action group %d outside %d groups", row, sym, val, len(lang.ParseActions))
+				}
+			} else if uint32(val) >= lang.StateCount {
+				return fmt.Errorf("emit C: parse table cell (%d,%d) goto state %d outside %d states", row, sym, val, lang.StateCount)
+			}
+		}
+	}
+	if err := validateCSmallParseTable(lang); err != nil {
+		return err
+	}
+	// External scanner surface.
+	if len(lang.ExternalSymbols) > 0 || lang.ExternalTokenCount > 0 {
+		if uint32(len(lang.ExternalSymbols)) != lang.ExternalTokenCount {
+			return fmt.Errorf("emit C: external token count %d does not match %d external symbols", lang.ExternalTokenCount, len(lang.ExternalSymbols))
+		}
+		for i, sym := range lang.ExternalSymbols {
+			if int(sym) >= len(lang.SymbolNames) {
+				return fmt.Errorf("emit C: external symbol %d names symbol %d outside symbol table", i, sym)
+			}
+		}
+		for i, row := range lang.ExternalLexStates {
+			if uint32(len(row)) > lang.ExternalTokenCount {
+				return fmt.Errorf("emit C: external lex state row %d has %d entries for %d external tokens", i, len(row), lang.ExternalTokenCount)
+			}
+		}
+	}
+	// Alias sequences (A7-35): every nonzero entry names a real symbol,
+	// every row fits ProductionIDCount, and the stride (derived from row
+	// lengths and reduce child counts) fits the uint16 C field.
+	if stride := maxAliasSequenceLength(lang); stride > 65535 {
+		return fmt.Errorf("emit C: max alias sequence length %d exceeds uint16 range", stride)
+	}
+	for prod, row := range lang.AliasSequences {
+		if uint32(prod) >= lang.ProductionIDCount && !(lang.ProductionIDCount == 0 && len(row) == 0) {
+			// A zero ProductionIDCount with a populated row is also invalid
+			// (prod 0 >= 0); empty rows are the emitAliasSequences fallback.
+			if lang.ProductionIDCount > 0 || len(row) > 0 {
+				return fmt.Errorf("emit C: alias sequence production %d outside %d production ids", prod, lang.ProductionIDCount)
+			}
+		}
+		for child, sym := range row {
+			if sym != 0 && int(sym) >= len(lang.SymbolNames) {
+				return fmt.Errorf("emit C: alias sequence production %d child %d names symbol %d outside symbol table", prod, child, sym)
+			}
+		}
+	}
+	// Field maps: intern/validate through the same builder the emitter uses.
+	if len(lang.FieldMapSlices) > 0 || len(lang.FieldMapEntries) > 0 {
+		if _, _, err := buildCFieldMaps(lang); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateCLexStates(states []gotreesitter.LexState, label string, symbolCount int) error {
+	if len(states) > 65536 {
+		return fmt.Errorf("emit C: %s has %d states, exceeding uint16 lex state range", label, len(states))
+	}
+	for i, st := range states {
+		if st.AcceptToken != 0 && int(st.AcceptToken) >= symbolCount {
+			return fmt.Errorf("emit C: %s state %d accepts token %d outside symbol table", label, i, st.AcceptToken)
+		}
+		if st.Default < -1 || st.Default >= len(states) {
+			return fmt.Errorf("emit C: %s state %d default transition %d outside %d states", label, i, st.Default, len(states))
+		}
+		if st.EOF < -1 || st.EOF >= len(states) {
+			return fmt.Errorf("emit C: %s state %d EOF transition %d outside %d states", label, i, st.EOF, len(states))
+		}
+		for _, tr := range st.Transitions {
+			if tr.NextState < 0 || tr.NextState >= len(states) {
+				return fmt.Errorf("emit C: %s state %d transition target %d outside %d states", label, i, tr.NextState, len(states))
+			}
+		}
+	}
+	return nil
+}
+
+// validateCLexSkipPrefixes rejects a skip-acceptance state that can continue
+// (via non-skip transitions or a default edge) to a real-token acceptance:
+// committing the trivia prefix with SKIP would lose the prefix of that
+// token, and whether it was trivia or a token start cannot be decided
+// without rewinding past consumed input, which the C lexer API
+// (C/parser.h:182-195,212-217) does not expose (A7-21 case 3). EOF edges
+// only accept the end token and are not real-token continuations.
+func validateCLexSkipPrefixes(states []gotreesitter.LexState, label string) error {
+	for src, st := range states {
+		if !st.Skip {
+			continue
+		}
+		visited := map[int]bool{src: true}
+		queue := []int{src}
+		for len(queue) > 0 {
+			cur := queue[0]
+			queue = queue[1:]
+			cst := states[cur]
+			var nexts []int
+			for _, tr := range cst.Transitions {
+				if !tr.Skip {
+					nexts = append(nexts, tr.NextState)
+				}
+			}
+			if cst.Default >= 0 {
+				nexts = append(nexts, cst.Default)
+			}
+			for _, nx := range nexts {
+				if nx < 0 || nx >= len(states) || visited[nx] {
+					continue
+				}
+				if states[nx].AcceptToken > 0 {
+					return fmt.Errorf("emit C: %s skip state %d has a viable real-token continuation to accepting state %d; ambiguous trivia prefix cannot be emitted in C", label, src, nx)
+				}
+				visited[nx] = true
+				queue = append(queue, nx)
+			}
+		}
+	}
+	return nil
+}
+
+func validateCSmallParseTable(lang *gotreesitter.Language) error {
+	for state, sourceOffset := range lang.SmallParseTableMap {
+		pos := int(sourceOffset)
+		if pos < 0 || pos >= len(lang.SmallParseTable) {
+			return fmt.Errorf("emit C: small parse table state %d offset %d outside %d entries", state, sourceOffset, len(lang.SmallParseTable))
+		}
+		groupCount := int(lang.SmallParseTable[pos])
+		pos++
+		for group := 0; group < groupCount; group++ {
+			if pos+1 >= len(lang.SmallParseTable) {
+				return fmt.Errorf("emit C: small parse table state %d group %d truncated", state, group)
+			}
+			value := lang.SmallParseTable[pos]
+			count := int(lang.SmallParseTable[pos+1])
+			pos += 2
+			for i := 0; i < count; i++ {
+				if pos >= len(lang.SmallParseTable) {
+					return fmt.Errorf("emit C: small parse table state %d group %d truncated", state, group)
+				}
+				symbol := lang.SmallParseTable[pos]
+				pos++
+				if int(symbol) >= len(lang.SymbolNames) {
+					return fmt.Errorf("emit C: small parse table state %d names symbol %d outside symbol table", state, symbol)
+				}
+				if uint32(symbol) < lang.TokenCount {
+					if int(value) >= len(lang.ParseActions) {
+						return fmt.Errorf("emit C: small parse table state %d group value %d outside %d action groups", state, value, len(lang.ParseActions))
+					}
+				} else if uint32(value) >= lang.StateCount {
+					return fmt.Errorf("emit C: small parse table state %d goto state %d outside %d states", state, value, lang.StateCount)
+				}
+			}
+		}
+	}
 	return nil
 }
 
 func emitParseActions(b *strings.Builder, lang *gotreesitter.Language, cNames []string) {
+	canonical, err := cCanonicalParseActions(lang)
+	if err != nil {
+		// EmitC validates first; fall back to the raw groups if called directly.
+		canonical = make([][]gotreesitter.ParseAction, len(lang.ParseActions))
+		for i, e := range lang.ParseActions {
+			canonical[i] = e.Actions
+		}
+	}
 	fmt.Fprintf(b, "static const TSParseActionEntry ts_parse_actions[] = {\n")
 	idx := 0
 	for i, entry := range lang.ParseActions {
@@ -626,9 +1112,9 @@ func emitParseActions(b *strings.Builder, lang *gotreesitter.Language, cNames []
 			continue
 		}
 		fmt.Fprintf(b, "  [%d] = {.entry = {.count = %d, .reusable = %s}},",
-			idx, len(entry.Actions), boolStr(entry.Reusable))
+			idx, len(canonical[i]), boolStr(entry.Reusable))
 		idx++
-		for _, action := range entry.Actions {
+		for _, action := range canonical[i] {
 			switch action.Type {
 			case gotreesitter.ParseActionShift:
 				if action.Extra {
@@ -764,7 +1250,12 @@ func emitLexModes(b *strings.Builder, lang *gotreesitter.Language) {
 	}
 	fmt.Fprintf(b, "static const %s ts_lex_modes[STATE_COUNT] = {\n", modeType)
 	for i, mode := range lang.LexModes {
-		parts := []string{fmt.Sprintf(".lex_state = %d", mode.LexState)}
+		lexState := mode.LexStateIndex()
+		lexVal := 65535
+		if lexState != ^uint32(0) {
+			lexVal = int(lexState)
+		}
+		parts := []string{fmt.Sprintf(".lex_state = %d", lexVal)}
 		if mode.ExternalLexState > 0 {
 			parts = append(parts, fmt.Sprintf(".external_lex_state = %d", mode.ExternalLexState))
 		}
@@ -836,21 +1327,65 @@ func emitSupertypes(b *strings.Builder, lang *gotreesitter.Language, cNames []st
 	fmt.Fprintf(b, "};\n\n")
 }
 
+// lexEmitOptions carries the after-whitespace SKIP routing for the main
+// lexer (A7-21). Empty for the keyword lexer and direct callers.
+type lexEmitOptions struct {
+	skipStartByEntry map[int]int
+	afterWSByStart   map[int]int
+}
+
 func emitLexFunction(b *strings.Builder, funcName string, states []gotreesitter.LexState, cNames []string, startStates map[int]bool, acceptsEnd func(int) bool) {
+	emitLexFunctionEx(b, funcName, states, cNames, startStates, acceptsEnd, lexEmitOptions{})
+}
+
+func emitLexFunctionEx(b *strings.Builder, funcName string, states []gotreesitter.LexState, cNames []string, startStates map[int]bool, acceptsEnd func(int) bool, opts lexEmitOptions) {
+	needTracking := false
+	for _, st := range states {
+		if st.AcceptToken > 0 {
+			needTracking = true
+			break
+		}
+	}
 	fmt.Fprintf(b, "static bool %s(TSLexer *lexer, TSStateId state) {\n", funcName)
+	if needTracking {
+		// Best-acceptance tracking (A7-20), mirroring
+		// internal/ccore/lexdfa.go's priority comparison: a later
+		// acceptance wins only with no earlier acceptance, a strictly
+		// better (lower) priority, a tie at a position at least as far,
+		// or when the earlier acceptance was an empty span and the
+		// current token has consumed input. ACCEPT_TOKEN itself
+		// (C/parser.h:219-224) does no comparison, and the lexer API
+		// has no rewind, so worse acceptances are declined here.
+		fmt.Fprintf(b, "  int32_t emitc_pos = -1;\n")
+		fmt.Fprintf(b, "  int32_t emitc_best_priority = 32767;\n")
+		fmt.Fprintf(b, "  int32_t emitc_best_pos = -1;\n")
+		fmt.Fprintf(b, "  int32_t emitc_best_start_pos = 0;\n")
+		fmt.Fprintf(b, "  int32_t emitc_token_start_pos = 0;\n")
+		fmt.Fprintf(b, "  bool emitc_have_accept = false;\n")
+	}
+	if len(opts.skipStartByEntry) > 0 {
+		// Runtime SKIP restart target derived from the TRUE entry state
+		// (A7-21), not from sorted numeric start boundaries, so shared /
+		// minimized DFA states route to their own mode's after-whitespace
+		// start. SKIP(emitc_skip_start) assigns it to `state` and jumps.
+		fmt.Fprintf(b, "  int emitc_skip_start = state;\n")
+		keys := make([]int, 0, len(opts.skipStartByEntry))
+		for k := range opts.skipStartByEntry {
+			keys = append(keys, k)
+		}
+		sort.Ints(keys)
+		for i, entry := range keys {
+			kw := "if"
+			if i > 0 {
+				kw = "else if"
+			}
+			fmt.Fprintf(b, "  %s (state == %d) emitc_skip_start = %d;\n", kw, entry, opts.skipStartByEntry[entry])
+		}
+	}
 	fmt.Fprintf(b, "  START_LEXER();\n")
 	fmt.Fprintf(b, "  eof = lexer->eof(lexer);\n")
 	fmt.Fprintf(b, "  switch (state) {\n")
 
-	// Lex modes occupy contiguous, increasing blocks of DFA state indices
-	// (buildLexDFA appends each mode's states after the previous mode's), and
-	// startStates is exactly the set of state indices any parser state can
-	// begin lexing from — i.e. every mode-start offset (see
-	// mainLexStartStates). Sorting that set therefore recovers the ordered
-	// mode-start boundary list without any extra plumbing: for any DFA state
-	// i, the mode that owns it is the one whose boundary is the greatest
-	// entry <= i. modeStartOf uses this to answer "which mode-start state
-	// should SKIP re-lex from" for a state reached mid-token (see below).
 	modeStarts := sortedIntKeys(startStates)
 
 	// When any state already carries an explicit EOF transition or explicit
@@ -865,9 +1400,29 @@ func emitLexFunction(b *strings.Builder, funcName string, states []gotreesitter.
 		}
 	}
 
+	remapAfterWS := func(target int) int {
+		if v, ok := opts.afterWSByStart[target]; ok {
+			return v
+		}
+		return target
+	}
+	terminalSkipExpr := func(i int) string {
+		if len(opts.skipStartByEntry) > 0 {
+			return "emitc_skip_start"
+		}
+		return strconv.Itoa(modeStartOf(modeStarts, i))
+	}
+	skipReset := func(indent string) {
+		fmt.Fprintf(b, "%semitc_token_start_pos = emitc_pos + 1;\n", indent)
+		fmt.Fprintf(b, "%sif (emitc_have_accept) emitc_best_start_pos = emitc_best_pos;\n", indent)
+	}
+
 	for i, st := range states {
 		acceptEnd := acceptsEnd != nil && acceptsEnd(i)
 		fmt.Fprintf(b, "    case %d:\n", i)
+		if needTracking {
+			fmt.Fprintf(b, "      emitc_pos++;\n")
+		}
 
 		// Accept the real token this state matches, if any. ACCEPT_TOKEN sets
 		// result_symbol and marks the token end at the current position, so it
@@ -875,18 +1430,37 @@ func emitLexFunction(b *strings.Builder, funcName string, states []gotreesitter.
 		// accepts and can continue reports the accepted token when lookahead
 		// stops matching).
 		if st.AcceptToken > 0 {
-			fmt.Fprintf(b, "      ACCEPT_TOKEN(%s);\n", cNames[st.AcceptToken])
+			if needTracking {
+				// C/parser.h:219-224 ACCEPT_TOKEN performs no priority
+				// comparison; the generated lexer must provide it (A7-20).
+				fmt.Fprintf(b, "      if (!emitc_have_accept || (emitc_best_pos == emitc_best_start_pos && emitc_pos > emitc_token_start_pos) || %d < emitc_best_priority || (%d == emitc_best_priority && emitc_pos >= emitc_best_pos)) {\n", st.AcceptPriority, st.AcceptPriority)
+				fmt.Fprintf(b, "        ACCEPT_TOKEN(%s);\n", cNames[st.AcceptToken])
+				fmt.Fprintf(b, "        emitc_have_accept = true;\n")
+				fmt.Fprintf(b, "        emitc_best_priority = %d;\n", st.AcceptPriority)
+				fmt.Fprintf(b, "        emitc_best_pos = emitc_pos;\n")
+				fmt.Fprintf(b, "        emitc_best_start_pos = emitc_token_start_pos;\n")
+				fmt.Fprintf(b, "      }\n")
+			} else {
+				fmt.Fprintf(b, "      ACCEPT_TOKEN(%s);\n", cNames[st.AcceptToken])
+			}
 		} else if acceptEnd {
 			fmt.Fprintln(b, "      ACCEPT_TOKEN(ts_builtin_sym_end);")
 		} else if st.AcceptEOF {
-			fmt.Fprintln(b, "      if (eof) ACCEPT_TOKEN(ts_builtin_sym_end);")
+			// Braced (A7-36): ACCEPT_TOKEN is a multi-statement macro
+			// (C/parser.h:219-224); unbraced, only the first statement
+			// would be conditional on eof.
+			fmt.Fprintln(b, "      if (eof) {")
+			fmt.Fprintln(b, "        ACCEPT_TOKEN(ts_builtin_sym_end);")
+			fmt.Fprintln(b, "      }")
 		}
 
 		// End-of-input handling.
 		if st.EOF >= 0 {
 			fmt.Fprintf(b, "      if (eof) ADVANCE(%d);\n", st.EOF)
 		} else if !explicitEOF && startStates[i] && st.AcceptToken == 0 && !st.Skip && !st.AcceptEOF && !acceptEnd {
-			fmt.Fprintf(b, "      if (eof) ACCEPT_TOKEN(ts_builtin_sym_end);\n")
+			fmt.Fprintln(b, "      if (eof) {")
+			fmt.Fprintln(b, "        ACCEPT_TOKEN(ts_builtin_sym_end);")
+			fmt.Fprintln(b, "      }")
 			fmt.Fprintf(b, "      if (eof) END_STATE();\n")
 		} else {
 			fmt.Fprintf(b, "      if (eof) END_STATE();\n")
@@ -900,35 +1474,54 @@ func emitLexFunction(b *strings.Builder, funcName string, states []gotreesitter.
 		//
 		//   - An explicit skip edge (tr.Skip): addWhitespaceSkip only ever
 		//     adds these on a mode's own start state and always targets that
-		//     same start state (tr.NextState), so SKIP(tr.NextState) is
-		//     already correct as written.
+		//     same start state (tr.NextState), so its destination semantics
+		//     are preserved, routed to the mode's after-whitespace start
+		//     where the mode has one (A7-21 case 1).
 		//   - An edge into a terminal skip-accept state: this fires on
 		//     whichever state currently owns the transition, which for a
 		//     multi-character extra (CRLF, backslash-newline continuations)
 		//     is an intermediate mid-token state, not the mode's start state.
-		//     SKIP's target must still be the mode-start state — re-lexing
-		//     from the intermediate state would resume from a DFA state that
-		//     only recognizes the extra's continuation, not a fresh token —
-		//     so this uses modeStartOf(modeStarts, i), the start state of the
-		//     mode that contains state i, rather than i itself.
+		//     SKIP's target must be a mode-start state selected from the
+		//     true entry state (emitc_skip_start), so re-lexing resumes
+		//     from a fresh token state (and the correct after-whitespace
+		//     mode). A skip-accept state with a viable real-token
+		//     continuation is rejected earlier (A7-21 case 3).
 		for _, tr := range st.Transitions {
 			cond := charCondition(tr.Lo, tr.Hi)
 			switch {
 			case tr.Skip:
-				fmt.Fprintf(b, "      if (%s) SKIP(%d);\n", cond, tr.NextState)
+				target := remapAfterWS(tr.NextState)
+				if needTracking {
+					fmt.Fprintf(b, "      if (%s) {\n", cond)
+					skipReset("        ")
+					fmt.Fprintf(b, "        SKIP(%d);\n", target)
+					fmt.Fprintf(b, "      }\n")
+				} else {
+					fmt.Fprintf(b, "      if (%s) SKIP(%d);\n", cond, target)
+				}
 			case tr.NextState >= 0 && tr.NextState < len(states) && states[tr.NextState].Skip:
-				fmt.Fprintf(b, "      if (%s) SKIP(%d);\n", cond, modeStartOf(modeStarts, i))
+				expr := terminalSkipExpr(i)
+				if needTracking {
+					fmt.Fprintf(b, "      if (%s) {\n", cond)
+					skipReset("        ")
+					fmt.Fprintf(b, "        SKIP(%s);\n", expr)
+					fmt.Fprintf(b, "      }\n")
+				} else {
+					fmt.Fprintf(b, "      if (%s) SKIP(%s);\n", cond, expr)
+				}
 			default:
 				fmt.Fprintf(b, "      if (%s) ADVANCE(%d);\n", cond, tr.NextState)
 			}
 		}
 
-		// Default transition. Same reasoning as the transition loop above:
-		// a default edge into a skip-accept state must re-lex from that
-		// state's owning mode-start, not from state i itself.
+		// Default transition. Same reasoning as the transition loop above.
 		if st.Default >= 0 {
 			if st.Default < len(states) && states[st.Default].Skip {
-				fmt.Fprintf(b, "      SKIP(%d);\n", modeStartOf(modeStarts, i))
+				expr := terminalSkipExpr(i)
+				if needTracking {
+					skipReset("      ")
+				}
+				fmt.Fprintf(b, "      SKIP(%s);\n", expr)
 			} else {
 				fmt.Fprintf(b, "      ADVANCE(%d);\n", st.Default)
 			}
@@ -943,7 +1536,19 @@ func emitLexFunction(b *strings.Builder, funcName string, states []gotreesitter.
 	fmt.Fprintf(b, "}\n\n")
 }
 
-func emitExternalScanner(b *strings.Builder, lang *gotreesitter.Language, cNames []string) {
+// emitExternalScanner emits the external-scanner declarations and tables.
+// All five callbacks are declared and bound when the grammar has external
+// symbols: the pinned runtime calls deserialize/scan and create/destroy
+// through these pointers (C/parser.h:134-142, C/parser.c:435,462,536-545)
+// with no native null check on scan/deserialize, so omitting them
+// dispatches through null pointers (A7-01).
+func emitExternalScanner(b *strings.Builder, name string, lang *gotreesitter.Language, cNames []string) {
+	prefix := "tree_sitter_" + name + "_external_scanner_"
+	fmt.Fprintf(b, "void *%screate(void);\n", prefix)
+	fmt.Fprintf(b, "void %sdestroy(void *);\n", prefix)
+	fmt.Fprintf(b, "bool %sscan(void *, TSLexer *, const bool *);\n", prefix)
+	fmt.Fprintf(b, "unsigned %sserialize(void *, char *);\n", prefix)
+	fmt.Fprintf(b, "void %sdeserialize(void *, const char *, unsigned);\n\n", prefix)
 	// External scanner symbol map.
 	fmt.Fprintf(b, "static const uint16_t ts_external_scanner_symbol_map[EXTERNAL_TOKEN_COUNT] = {\n")
 	for i, sym := range lang.ExternalSymbols {
@@ -1024,11 +1629,17 @@ func emitLanguageExport(b *strings.Builder, name string, lang *gotreesitter.Lang
 	}
 
 	if len(lang.ExternalSymbols) > 0 {
+		prefix := "tree_sitter_" + name + "_external_scanner_"
 		fmt.Fprintf(b, "    .external_scanner = {\n")
 		if len(lang.ExternalLexStates) > 0 {
-			fmt.Fprintf(b, "      .states = ts_external_scanner_states,\n")
+			fmt.Fprintf(b, "      .states = &ts_external_scanner_states[0][0],\n")
 		}
 		fmt.Fprintf(b, "      .symbol_map = ts_external_scanner_symbol_map,\n")
+		fmt.Fprintf(b, "      .create = %screate,\n", prefix)
+		fmt.Fprintf(b, "      .destroy = %sdestroy,\n", prefix)
+		fmt.Fprintf(b, "      .scan = %sscan,\n", prefix)
+		fmt.Fprintf(b, "      .serialize = %sserialize,\n", prefix)
+		fmt.Fprintf(b, "      .deserialize = %sdeserialize,\n", prefix)
 		fmt.Fprintf(b, "    },\n")
 	}
 

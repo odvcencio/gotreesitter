@@ -353,3 +353,253 @@ func TestEmitCRejectsAliasMapSymbolsOutsideTable(t *testing.T) {
 		t.Errorf("EmitC accepted an alias map symbol outside the table: %v", err)
 	}
 }
+
+// A7-22: widths that the pinned C ABI cannot represent must be rejected
+// before any source is produced.
+func TestEmitCRejectsWideRuntimeTables(t *testing.T) {
+	names := []string{"", "a_tok", "root"}
+	base := func() *gotreesitter.Language {
+		return emitcMinimalLang(names, 2, []gotreesitter.LexState{
+			{Default: -1, EOF: -1, Transitions: []gotreesitter.LexTransition{{Lo: 'a', Hi: 'a', NextState: 1}}},
+			{AcceptToken: 1, Default: -1, EOF: -1},
+		})
+	}
+	if _, err := EmitC("wide_test", base()); err != nil {
+		t.Fatalf("base lang must emit: %v", err)
+	}
+	cases := []struct {
+		name   string
+		mutate func(*gotreesitter.Language)
+	}{
+		{"lex index 65536", func(l *gotreesitter.Language) { l.LexModes[0].SetLexStateIndex(65536) }},
+		{"after-whitespace 65536", func(l *gotreesitter.Language) { l.LexModes[0].SetAfterWhitespaceLexStateIndex(65536) }},
+		{"256 actions", func(l *gotreesitter.Language) {
+			acts := make([]gotreesitter.ParseAction, 256)
+			for i := range acts {
+				acts[i] = gotreesitter.ParseAction{Type: gotreesitter.ParseActionReduce, Symbol: 1, ChildCount: 1}
+			}
+			l.ParseActions = []gotreesitter.ParseActionEntry{{Actions: acts}}
+			l.ProductionIDCount = 1
+		}},
+		{"widened goto storage", func(l *gotreesitter.Language) {
+			l.LargeStateGotos = map[uint64]gotreesitter.StateID{1: 1}
+		}},
+		{"shift out of range", func(l *gotreesitter.Language) {
+			l.ParseActions = []gotreesitter.ParseActionEntry{{Actions: []gotreesitter.ParseAction{
+				{Type: gotreesitter.ParseActionShift, State: 999},
+			}}}
+		}},
+		{"state count 65536", func(l *gotreesitter.Language) { l.StateCount = 65536 }},
+		{"invalid external mode", func(l *gotreesitter.Language) {
+			l.ExternalSymbols = []gotreesitter.Symbol{1}
+			l.ExternalTokenCount = 1
+			l.ExternalLexStates = [][]bool{{true}}
+			l.LexModes[0].ExternalLexState = 5
+		}},
+		{"transition out of range", func(l *gotreesitter.Language) {
+			l.LexStates[0].Transitions[0].NextState = 99
+		}},
+		{"accept token out of range", func(l *gotreesitter.Language) {
+			l.LexStates[1].AcceptToken = 99
+		}},
+		{"oversized alias count", func(l *gotreesitter.Language) {
+			l.SymbolCount = 1
+			for len(l.SymbolNames) <= 65535 {
+				l.SymbolNames = append(l.SymbolNames, "x")
+			}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			lang := base()
+			tc.mutate(lang)
+			code, err := EmitC("wide_test", lang)
+			if err == nil {
+				t.Fatalf("EmitC accepted %s", tc.name)
+			}
+			if code != "" {
+				t.Errorf("EmitC returned %d bytes of source on rejection", len(code))
+			}
+		})
+	}
+	// Valid boundaries through the validator directly (emitting 65535
+	// primary-state lines is not required to prove the boundary).
+	lang := base()
+	lang.StateCount = 65535
+	if err := validateCRuntimeTables(lang); err != nil {
+		t.Errorf("StateCount 65535 rejected: %v", err)
+	}
+	lang = base()
+	acts := make([]gotreesitter.ParseAction, 255)
+	for i := range acts {
+		acts[i] = gotreesitter.ParseAction{Type: gotreesitter.ParseActionReduce, Symbol: 1, ChildCount: 1}
+	}
+	lang.ParseActions = []gotreesitter.ParseActionEntry{{Actions: acts}}
+	lang.ProductionIDCount = 1
+	if _, err := EmitC("wide_test", lang); err != nil {
+		t.Errorf("255-action group rejected: %v", err)
+	}
+}
+
+// A7-35: alias-sequence symbols are validated before indexing cNames.
+func TestEmitCRejectsInvalidAliasSequence(t *testing.T) {
+	names := []string{"", "tok"}
+	mk := func(rows [][]gotreesitter.Symbol, prodCount uint32) *gotreesitter.Language {
+		lang := emitcMinimalLang(names, 2, []gotreesitter.LexState{{Default: -1, EOF: -1}})
+		lang.AliasSequences = rows
+		lang.ProductionIDCount = prodCount
+		return lang
+	}
+	for _, tc := range []struct {
+		name string
+		lang *gotreesitter.Language
+	}{
+		{"id 2 of 2", mk([][]gotreesitter.Symbol{{2}}, 1)},
+		{"id 65535", mk([][]gotreesitter.Symbol{{65535}}, 1)},
+		{"invalid production row", mk([][]gotreesitter.Symbol{{0}, {1}}, 1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code, err := EmitC("alias_test", tc.lang) // must not panic
+			if err == nil {
+				t.Fatalf("EmitC accepted invalid alias sequence, emitted %d bytes", len(code))
+			}
+			t.Logf("rejected: %v", err)
+		})
+	}
+	// Stride overflow: a 65536-long row.
+	long := make([]gotreesitter.Symbol, 65536)
+	long[65535] = 1
+	if _, err := EmitC("alias_test", mk([][]gotreesitter.Symbol{long}, 1)); err == nil {
+		t.Error("EmitC accepted alias stride 65536")
+	}
+	// Valid: zero aliases and the final valid symbol id 1.
+	if _, err := EmitC("alias_test", mk([][]gotreesitter.Symbol{{0, 1}}, 1)); err != nil {
+		t.Errorf("EmitC rejected valid alias sequence: %v", err)
+	}
+}
+
+// A7-19: reductions are emitted before the terminating shift, input is not
+// mutated, and two distinct terminating shifts are rejected.
+func TestEmitCOrdersConflictActions(t *testing.T) {
+	names := []string{"", "a_tok", "b_tok", "root"}
+	lang := emitcMinimalLang(names, 3, []gotreesitter.LexState{{Default: -1, EOF: -1}})
+	acts := []gotreesitter.ParseAction{
+		{Type: gotreesitter.ParseActionShift, State: 1},
+		{Type: gotreesitter.ParseActionReduce, Symbol: 2, ChildCount: 1, DynamicPrecedence: 3, ProductionID: 0},
+		{Type: gotreesitter.ParseActionReduce, Symbol: 1, ChildCount: 2, DynamicPrecedence: 5, ProductionID: 0},
+	}
+	lang.ParseActions = []gotreesitter.ParseActionEntry{{Actions: acts}}
+	lang.ProductionIDCount = 1
+	code, err := EmitC("conflict_test", lang)
+	if err != nil {
+		t.Fatalf("EmitC: %v", err)
+	}
+	if lang.ParseActions[0].Actions[0].Type != gotreesitter.ParseActionShift {
+		t.Fatal("EmitC mutated caller's ParseActions")
+	}
+	iRedB := strings.Index(code, "REDUCE(sym_b_tok, 1, 3, 0)")
+	iRedA := strings.Index(code, "REDUCE(sym_a_tok, 2, 5, 0)")
+	iShift := strings.Index(code, "SHIFT(1)")
+	if iRedB < 0 || iRedA < 0 || iShift < 0 {
+		t.Fatalf("missing emitted actions redB=%d redA=%d shift=%d", iRedB, iRedA, iShift)
+	}
+	if !(iRedB < iRedA && iRedA < iShift) {
+		t.Errorf("order redB=%d redA=%d shift=%d, want reductions (stable) before shift", iRedB, iRedA, iShift)
+	}
+	lang.ParseActions = []gotreesitter.ParseActionEntry{{Actions: []gotreesitter.ParseAction{
+		{Type: gotreesitter.ParseActionShift, State: 1},
+		{Type: gotreesitter.ParseActionShift, State: 0},
+	}}}
+	if _, err := EmitC("conflict_test", lang); err == nil {
+		t.Error("EmitC accepted two distinct terminating shifts")
+	}
+}
+
+// A7-34: shared field-map runs are interned; genuine overflow is an error.
+func TestEmitCFieldMapOffsetOverflow(t *testing.T) {
+	names := []string{"", "a_tok", "root"}
+	lang := emitcMinimalLang(names, 2, []gotreesitter.LexState{{Default: -1, EOF: -1}})
+	lang.FieldNames = []string{"", "b_field", "a_field"}
+	lang.FieldMapEntries = []gotreesitter.FieldMapEntry{
+		{FieldID: 1, ChildIndex: 0},
+		{FieldID: 2, ChildIndex: 1},
+		{FieldID: 1, ChildIndex: 0},
+	}
+	shared := [2]uint16{0, 2}
+	lang.FieldMapSlices = make([][2]uint16, 32768)
+	for i := range lang.FieldMapSlices {
+		lang.FieldMapSlices[i] = shared
+	}
+	lang.FieldMapSlices = append(lang.FieldMapSlices, [2]uint16{2, 1})
+	lang.ProductionIDCount = uint32(len(lang.FieldMapSlices))
+	code, err := EmitC("field_test", lang)
+	if err != nil {
+		t.Fatalf("EmitC shared runs: %v", err)
+	}
+	if got := strings.Count(code, "{.field_id ="); got != 3 {
+		t.Errorf("field entries emitted = %d, want 3 interned entries", got)
+	}
+	last := len(lang.FieldMapSlices) - 1
+	wantSlice := fmt.Sprintf("  [%d] = {.index = 2, .length = 1},", last)
+	if !strings.Contains(code, wantSlice) {
+		t.Errorf("final distinct slice missing %q", wantSlice)
+	}
+	bad := emitcMinimalLang(names, 2, []gotreesitter.LexState{{Default: -1, EOF: -1}})
+	bad.FieldNames = []string{"", "f"}
+	bad.FieldMapEntries = []gotreesitter.FieldMapEntry{{FieldID: 1}}
+	bad.FieldMapSlices = [][2]uint16{{0, 5}}
+	if _, err := EmitC("field_test", bad); err == nil {
+		t.Error("EmitC accepted out-of-bounds field slice")
+	}
+	bad2 := emitcMinimalLang(names, 2, []gotreesitter.LexState{{Default: -1, EOF: -1}})
+	bad2.FieldNames = []string{"", "f"}
+	bad2.FieldMapEntries = []gotreesitter.FieldMapEntry{{FieldID: 9}}
+	bad2.FieldMapSlices = [][2]uint16{{0, 1}}
+	if _, err := EmitC("field_test", bad2); err == nil {
+		t.Error("EmitC accepted invalid field id")
+	}
+	big := emitcMinimalLang(names, 2, []gotreesitter.LexState{{Default: -1, EOF: -1}})
+	big.FieldNames = []string{"", "f"}
+	big.FieldMapEntries = make([]gotreesitter.FieldMapEntry, 65536)
+	for i := range big.FieldMapEntries {
+		big.FieldMapEntries[i] = gotreesitter.FieldMapEntry{FieldID: 1, ChildIndex: uint8(i % 251)}
+	}
+	big.FieldMapSlices = [][2]uint16{{65535, 1}}
+	if _, _, err := buildCFieldMaps(big); err != nil {
+		t.Errorf("slice starting at 65535 rejected: %v", err)
+	}
+	big.FieldMapSlices = [][2]uint16{{65535, 2}}
+	if _, _, err := buildCFieldMaps(big); err == nil {
+		t.Error("slice [65535,2] over 65536 entries accepted by helper")
+	}
+}
+
+// A7-23: two hidden nonterminals sharing one named alias target, with no
+// dynamic alias-map rows, must still map to the alias target in the emitted
+// C public symbol map so pinned query analysis can find the parent.
+func TestEmitCSingletonAliasPublicMapping(t *testing.T) {
+	g := NewGrammar("singleton_alias_test")
+	g.Define("root", Choice(
+		Alias(Sym("_a"), "box", true),
+		Alias(Sym("_b"), "box", true),
+	))
+	g.Define("_a", Seq(Str("("), Sym("id"), Str(")")))
+	g.Define("_b", Seq(Str("["), Sym("id"), Str("]")))
+	g.Define("id", Pat(`[a-z]+`))
+	lang, err := GenerateLanguageForC(g)
+	if err != nil {
+		t.Fatalf("GenerateLanguageForC: %v", err)
+	}
+	t.Logf("symbols=%v metadata=%+v", lang.SymbolNames, lang.SymbolMetadata)
+	t.Logf("aliasSeq=%v nontermAlias=%v sigs=%+v", lang.AliasSequences, lang.NonTerminalAliasMap, lang.ProductionSignatures)
+	code, err := EmitC("singleton_alias_test", lang)
+	if err != nil {
+		t.Fatalf("EmitC: %v", err)
+	}
+	for _, hidden := range []string{"sym__a", "sym__b"} {
+		want := "  [" + hidden + "] = sym_box,"
+		if !strings.Contains(code, want) {
+			t.Errorf("public symbol map lacks %q", want)
+		}
+	}
+}
