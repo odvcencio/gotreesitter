@@ -243,9 +243,7 @@ func (r NodeReader) iterate(n Node) childIter {
 	}
 	prod := r.S.ProductionID(n.H)
 	it := childIter{r: r, list: list, count: count, prod: prod, pos: n.Start}
-	if prod != 0 && int(prod) < len(r.T.Base.Alias) { // C ts_language_alias_sequence: NULL for production 0
-		it.seq = r.T.Base.Alias[prod]
-	}
+	it.seq = r.seqOf(prod)
 	return it
 }
 
@@ -585,10 +583,7 @@ func (r NodeReader) ChildrenHidden(n Node, dst []Node) ([]Node, bool) {
 	}
 	prod := s.ProductionID(n.H)
 	t := r.T
-	var seq []Symbol
-	if prod != 0 && int(prod) < len(t.Base.Alias) {
-		seq = t.Base.Alias[prod]
-	}
+	seq := r.seqOf(prod)
 	var fields []FieldEntry
 	if int(prod) < len(t.FieldSlices) {
 		sl := t.FieldSlices[prod]
@@ -742,10 +737,7 @@ func (r NodeReader) walkVisibleChildren(h Handle, start Length, depth int, visit
 		return
 	}
 	prod := s.ProductionID(h)
-	var seq []Symbol
-	if prod != 0 && int(prod) < len(r.T.Base.Alias) {
-		seq = r.T.Base.Alias[prod]
-	}
+	seq := r.seqOf(prod)
 	pos := start
 	structural := uint32(0)
 	large := LargeSlot(list)
@@ -812,10 +804,7 @@ func (r NodeReader) ChildByFieldID(n Node, f uint16) (Node, bool) {
 	first := entries[firstIdx]
 	if !first.Inherited {
 		list, count := s.ChildSlots(n.H)
-		var seq []Symbol
-		if prod != 0 && int(prod) < len(t.Base.Alias) {
-			seq = t.Base.Alias[prod]
-		}
+		seq := r.seqOf(prod)
 		pos := n.Start
 		sidx := 0
 		vis := uint32(0)
@@ -895,8 +884,10 @@ type fieldFrame struct {
 	restore  int   // length of the path when the call was made
 }
 
+// seqOf is C ts_language_alias_sequence (C/language.h:224), used by the
+// inherited field descent of C/node.c:626: production 0 has no alias sequence.
 func (r NodeReader) seqOf(prod uint16) []Symbol {
-	if int(prod) < len(r.T.Base.Alias) {
+	if prod != 0 && int(prod) < len(r.T.Base.Alias) {
 		return r.T.Base.Alias[prod]
 	}
 	return nil

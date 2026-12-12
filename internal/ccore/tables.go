@@ -664,7 +664,7 @@ func (t *Tables) ActionIndex(state uint32, sym Symbol) uint16 {
 	if state < t.flatStates && uint32(sym) < t.flatCols {
 		return t.flatTable[state*t.flatCols+uint32(sym)]
 	}
-	if int(state) < len(t.rowTable) {
+	if uint(state) < uint(len(t.rowTable)) {
 		if row := t.rowTable[state]; int(sym) < len(row) {
 			return row[sym]
 		}
@@ -673,12 +673,15 @@ func (t *Tables) ActionIndex(state uint32, sym Symbol) uint16 {
 }
 
 func (t *Tables) actionIndexSlow(state uint32, sym Symbol) uint16 {
-	if int(state) < t.DenseLimit {
-		if int(state) < len(t.Dense) {
+	if t.DenseLimit > 0 && uint(state) < uint(t.DenseLimit) {
+		if uint(state) < uint(len(t.Dense)) {
 			if row := t.Dense[state]; int(sym) < len(row) {
 				return row[sym]
 			}
 		}
+		return 0
+	}
+	if int(state) < 0 {
 		return 0
 	}
 	smallIdx := int(state) - t.SmallBase
@@ -740,12 +743,12 @@ func (t *Tables) Goto(state uint32, sym Symbol) uint32 {
 			if state < t.flatStates && uint32(sym) < t.flatCols {
 				return uint32(t.flatTable[state*t.flatCols+uint32(sym)])
 			}
-			if int(state) < len(t.rowTable) {
+			if uint(state) < uint(len(t.rowTable)) {
 				if row := t.rowTable[state]; int(sym) < len(row) {
 					return uint32(row[sym])
 				}
 			}
-			if t.rowTableComplete && int(state) >= t.DenseLimit {
+			if t.rowTableComplete && int(state) >= 0 && int(state) >= t.DenseLimit {
 				if smallIdx := int(state) - t.SmallBase; uint(smallIdx) < uint(len(t.smallGotoSpan)) {
 					if sp := t.smallGotoSpan[smallIdx]; sp[1] > 0 {
 						return uint32(lookupSmallPairs(t.smallPairFlat[sp[0]:sp[0]+sp[1]], uint16(sym)))

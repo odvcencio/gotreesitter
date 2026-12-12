@@ -273,4 +273,57 @@ func TestFieldLookupPathIgnoresProductionZeroAlias(t *testing.T) {
 	if !ok || found {
 		t.Fatalf("path=%v found=%t ok=%t; want a complete miss", path, found, ok)
 	}
+
+	t.Run("inherited through production zero", func(t *testing.T) {
+		for _, tc := range []struct {
+			name      string
+			zeroAlias []Symbol
+		}{
+			{"populated zero alias row", []Symbol{7}},
+			{"nil zero alias row", nil},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				meta := make([]SymbolMeta, 8)
+				for _, i := range []int{1, 2, 5, 7} {
+					meta[i] = SymbolMeta{Visible: true, Named: true}
+				}
+				p := nodeTestParser(t, meta, [][]Symbol{tc.zeroAlias})
+				hidden := p.newNode(6, []Handle{nodeLeaf(p, 6), nodeLeaf(p, 1), nodeLeaf(p, 2)}, 0)
+				root := p.newNode(5, []Handle{hidden}, 1)
+				r := NewNodeReader(&p.Store, &NodeTables{
+					Base:        p.t,
+					FieldSlices: [][2]uint16{{0, 1}, {1, 1}},
+					FieldEntries: []FieldEntry{
+						{FieldID: 9, ChildIndex: 1},
+						{FieldID: 9, ChildIndex: 0, Inherited: true},
+					},
+				})
+				n := r.RootNode(root)
+				if got := r.ChildCount(n); got != 2 {
+					t.Fatalf("visible children = %d, want 2 (V, W)", got)
+				}
+				v, ok := r.Child(n, 0)
+				if !ok || r.Symbol(v) != 1 {
+					t.Fatalf("visible child 0 symbol = %d ok=%v, want V=1", r.Symbol(v), ok)
+				}
+				w, ok := r.Child(n, 1)
+				if !ok || r.Symbol(w) != 2 {
+					t.Fatalf("visible child 1 symbol = %d ok=%v, want W=2", r.Symbol(w), ok)
+				}
+				path, found := r.FieldPath(n, 9)
+				if !found || len(path) != 1 || path[0] != 0 {
+					t.Fatalf("FieldPath = %v found=%v, want [0]", path, found)
+				}
+				child, ok := r.ChildByFieldID(n, 9)
+				if !ok || r.Symbol(child) != 1 {
+					t.Fatalf("ChildByFieldID symbol = %d ok=%v, want V=1", r.Symbol(child), ok)
+				}
+				var dst [8]uint32
+				bpath, found, ok := r.FieldLookupPath(n, 9, 100, dst[:0])
+				if !ok || !found || len(bpath) != 1 || bpath[0] != 0 {
+					t.Fatalf("FieldLookupPath = %v found=%v ok=%v, want [0]", bpath, found, ok)
+				}
+			})
+		}
+	})
 }
