@@ -169,7 +169,9 @@ func verifyReceipt(verifier receiptVerifier, authorizedSigners []string, expecta
 	authenticated, err := verifier.Verify(expectation.ID)
 	if err != nil {
 		if errors.Is(err, errReceiptVerificationUnavailable) {
-			return receiptVerificationResult{}, err
+			// Drop the adapter's error text: it may carry service
+			// responses or credentials that must not reach logs.
+			return receiptVerificationResult{}, fmt.Errorf("%w: receipt verification service unavailable", errReceiptVerificationUnavailable)
 		}
 		reason := receiptReasonVerificationFailed
 		switch {

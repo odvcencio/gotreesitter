@@ -168,6 +168,12 @@ func TestRenderBoundedUTF8Caret(t *testing.T) {
 			want: "X1 error: 1:999 bad\n  ab\n    ^\n",
 		},
 		{
+			name: "largeColumnProbe",
+			src:  "x",
+			col:  1 << 16,
+			want: "X1 error: 1:65536 bad\n  x\n   ^\n",
+		},
+		{
 			name: "billionColumn",
 			src:  "x",
 			col:  1000000000,
@@ -177,11 +183,18 @@ func TestRenderBoundedUTF8Caret(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			out := diag.Render([]byte(c.src), diag.Diagnostic{Code: "X1", Line: 1, Col: c.col, Message: "bad"})
+			// Check the bound before printing or comparing the whole
+			// output: an unbounded Render must fail here with a
+			// short message, never a full-output dump.
+			if len(out) > 200 {
+				snippet := out
+				if len(snippet) > 64 {
+					snippet = snippet[:64]
+				}
+				t.Fatalf("Render(src=%q, col=%d) length = %d, want bounded by source length (<=200); output prefix %q", c.src, c.col, len(out), snippet)
+			}
 			if out != c.want {
 				t.Errorf("Render(src=%q, col=%d) =\n%q\nwant:\n%q", c.src, c.col, out, c.want)
-			}
-			if len(out) > 200 {
-				t.Errorf("Render(src=%q, col=%d) length = %d, want bounded by source length (<=200)", c.src, c.col, len(out))
 			}
 		})
 	}

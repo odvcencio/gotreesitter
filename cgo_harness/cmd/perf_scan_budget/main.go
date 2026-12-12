@@ -335,6 +335,10 @@ func compareScoreboard(b *budgetFile, s *scoreboardFile, opts compareOptions) []
 	}
 	rowCounts := map[string]int{}
 	for _, row := range s.Languages {
+		if strings.TrimSpace(row.Language) == "" {
+			out = append(out, evalFinding{Metric: "scoreboard.language", Got: "empty", Want: "named language"})
+			continue
+		}
 		rowCounts[row.Language]++
 	}
 	// Reject duplicate rows across the whole hard-gate scoreboard before
@@ -356,6 +360,9 @@ func compareScoreboard(b *budgetFile, s *scoreboardFile, opts compareOptions) []
 	}
 	scoreboardLangs := map[string]scoreboardLang{}
 	for _, row := range s.Languages {
+		if strings.TrimSpace(row.Language) == "" {
+			continue
+		}
 		if len(filter) > 0 && !filter[row.Language] {
 			continue
 		}
@@ -418,6 +425,7 @@ func compareScoreboard(b *budgetFile, s *scoreboardFile, opts compareOptions) []
 		return out
 	}
 
+	comparedLanguages := 0
 	for _, lang := range sortedBudgetLanguages(b) {
 		if len(filter) > 0 && !filter[lang] {
 			if opts.RequireAllBudgetLangs && rowCounts[lang] == 0 {
@@ -432,12 +440,36 @@ func compareScoreboard(b *budgetFile, s *scoreboardFile, opts compareOptions) []
 			}
 			continue
 		}
+		comparedLanguages++
 		if row.Status != statusOK {
 			out = append(out, evalFinding{Language: lang, Metric: "language_status", Got: row.Status, Want: statusOK})
 		}
 		entry := b.Languages[lang]
 		out = append(out, compareAxis(lang, axisFull, entry.FullAxis, row)...)
 		out = append(out, compareAxis(lang, axisNoEdit, entry.NoEditAxis, row)...)
+	}
+	if len(filter) > 0 {
+		requested := make([]string, 0, len(filter))
+		for lang := range filter {
+			requested = append(requested, lang)
+		}
+		sort.Strings(requested)
+		for _, lang := range requested {
+			if rowCounts[lang] != 0 {
+				continue
+			}
+			if _, budgeted := b.Languages[lang]; budgeted {
+				continue
+			}
+			// Budgeted missing languages were already reported
+			// above; an unbudgeted filter entry that is also
+			// absent from the board is never visited by the
+			// budget loop, so report it here.
+			out = append(out, evalFinding{Language: lang, Metric: "scoreboard", Got: "missing", Want: "measured language"})
+		}
+		if comparedLanguages == 0 {
+			out = append(out, evalFinding{Metric: "compared_languages", Got: "0", Want: ">0 compared language(s)"})
+		}
 	}
 	return out
 }

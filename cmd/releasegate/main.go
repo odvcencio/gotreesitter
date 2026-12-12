@@ -400,6 +400,25 @@ func containsLine(text, expected string) bool {
 	return false
 }
 
+// summaryField renders dispatch-controlled text safe for the Markdown
+// job summary: CR/LF and other control runes become spaces so the
+// value cannot inject new summary lines, and backticks are stripped so
+// it cannot break out of its code span.
+func summaryField(value string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(value) {
+		switch {
+		case r == '`':
+			// Strip backticks.
+		case r == '\r' || r == '\n' || r < 0x20 || r == 0x7f:
+			b.WriteByte(' ')
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
 func buildSummary(
 	input validationInput,
 	localNow time.Time,
@@ -417,9 +436,9 @@ func buildSummary(
 	fmt.Fprintf(&summary, "- Release route: `%s`\n", input.ReleaseKind)
 	fmt.Fprintf(&summary, "- Prerelease: `%t`\n", facts.Release.Prerelease)
 	fmt.Fprintf(&summary, "- Version increment: `%s`\n", facts.Release.VersionIncrement)
-	fmt.Fprintf(&summary, "- Release receipt: `%s`\n", input.ReceiptURI)
+	fmt.Fprintf(&summary, "- Release receipt: `%s`\n", summaryField(input.ReceiptURI))
 	if facts.Evidence.ReceiptValid {
-		fmt.Fprintf(&summary, "- Verified release receipt: `%s`\n", strings.TrimSpace(input.ReceiptURI))
+		fmt.Fprintf(&summary, "- Verified release receipt: `%s`\n", summaryField(input.ReceiptURI))
 		fmt.Fprintf(&summary, "- Verified receipt project: `%s`\n", releaseReceiptProject)
 		fmt.Fprintf(&summary, "- Verified receipt version: `%s`\n", input.Version)
 		fmt.Fprintf(&summary, "- Verified receipt candidate: `%s`\n", input.CandidateSHA)
@@ -442,8 +461,8 @@ func buildSummary(
 	fmt.Fprintf(&summary, "- Soak duration: `%s`\n", actualSoak.Round(time.Second))
 	fmt.Fprintln(&summary, "- Policy facts: `policy-facts.json`")
 	if input.ReleaseKind == "urgent-patch" {
-		fmt.Fprintf(&summary, "- Incident: %s\n", strings.TrimSpace(input.Incident))
-		fmt.Fprintf(&summary, "- Delay rationale: %s\n", strings.TrimSpace(input.WhyWaitingIsWorse))
+		fmt.Fprintf(&summary, "- Incident: %s\n", summaryField(input.Incident))
+		fmt.Fprintf(&summary, "- Delay rationale: %s\n", summaryField(input.WhyWaitingIsWorse))
 	}
 	return summary.String()
 }
