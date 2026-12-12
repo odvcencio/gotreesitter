@@ -29,6 +29,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/rand"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -530,29 +531,106 @@ func gradCovered(tree *g.Tree, src []byte) bool {
 	return r != "" && r != g.ParseStopAccepted
 }
 
-// gradSites builds 16 sites per edit class (insert, delete, replace), spread over the sample.
-func gradSites(src []byte) []gradStep {
-	var out []gradStep
-	if len(src) < 64 {
-		return out
+// gradSiteBase returns the base the sites are built on. Empty input has no
+// applicable positions and is returned unchanged (coverage then reports
+// incomplete). A nonempty short sample is extended deterministically by
+// repeating it until at least 18 bytes are available, so 16 distinct
+// interior offsets exist; sites on an extended base are identified with an
+// "extend/" id prefix. The second result reports the extension.
+func gradSiteBase(src []byte) ([]byte, bool) {
+	if len(src) == 0 || len(src) >= 18 {
+		return src, false
 	}
+	out := append([]byte(nil), src...)
+	for len(out) < 18 {
+		out = append(out, src...)
+	}
+	return out, true
+}
+
+// gradSiteClassOf returns the edit class of a site id, tolerating the
+// "extend/" prefix used for sites on an extended base.
+func gradSiteClassOf(id string) string {
+	id = strings.TrimPrefix(id, "extend/")
+	if class, _, ok := strings.Cut(id, "@"); ok {
+		return class
+	}
+	return id
+}
+
+// gradSiteClassCounts counts distinct offsets per edit class. Duplicate
+// sites (same class and offset) count once.
+func gradSiteClassCounts(sites []gradStep) map[string]int {
+	seen := map[string]bool{}
+	counts := map[string]int{}
+	for _, st := range sites {
+		class := gradSiteClassOf(st.id)
+		if st.edit == nil {
+			continue
+		}
+		key := class + "@" + strconv.Itoa(int(st.edit.StartByte))
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		counts[class]++
+	}
+	return counts
+}
+
+// gradSiteCoverageIncomplete reports whether any edit class has fewer than
+// 16 independent sites.
+func gradSiteCoverageIncomplete(counts map[string]int) bool {
+	for _, class := range []string{"insert", "delete", "replace"} {
+		if counts[class] < 16 {
+			return true
+		}
+	}
+	return false
+}
+
+// gradSites builds 16 sites per edit class (insert, delete, replace), spread
+// over the sample. Short nonempty samples use an extended base (see
+// gradSiteBase); callers that run the sites must use gradSitesWithBase so the
+// base step matches the sites.
+func gradSites(src []byte) []gradStep {
+	_, sites := gradSitesWithBase(src)
+	return sites
+}
+
+func gradSitesWithBase(src []byte) ([]byte, []gradStep) {
+	base, extended := gradSiteBase(src)
+	if len(base) < 18 {
+		return base, nil
+	}
+	prefix := ""
+	if extended {
+		prefix = "extend/"
+	}
+	var out []gradStep
+	seen := map[string]bool{}
 	for _, class := range []string{"insert", "delete", "replace"} {
 		for k := 0; k < 16; k++ {
-			at := (len(src)-2)*k/15 + 1
-			if at >= len(src) {
-				at = len(src) - 1
+			at := (len(base)-2)*k/15 + 1
+			if at >= len(base) {
+				at = len(base) - 1
 			}
+			key := class + "@" + strconv.Itoa(at)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
 			var next []byte
-			e := g.InputEdit{StartByte: uint32(at), StartPoint: gradPoint(src, at)}
+			e := g.InputEdit{StartByte: uint32(at), StartPoint: gradPoint(base, at)}
 			switch class {
 			case "insert":
-				next = append(append(append([]byte(nil), src[:at]...), 'x'), src[at:]...)
+				next = append(append(append([]byte(nil), base[:at]...), 'x'), base[at:]...)
 				e.OldEndByte, e.NewEndByte = uint32(at), uint32(at+1)
 			case "delete":
-				next = append(append([]byte(nil), src[:at]...), src[at+1:]...)
+				next = append(append([]byte(nil), base[:at]...), base[at+1:]...)
 				e.OldEndByte, e.NewEndByte = uint32(at+1), uint32(at)
 			default:
-				next = append([]byte(nil), src...)
+				next = append([]byte(nil), base...)
 				if next[at] == 'x' {
 					next[at] = 'y'
 				} else {
@@ -560,11 +638,11 @@ func gradSites(src []byte) []gradStep {
 				}
 				e.OldEndByte, e.NewEndByte = uint32(at+1), uint32(at+1)
 			}
-			e.OldEndPoint, e.NewEndPoint = gradPoint(src, int(e.OldEndByte)), gradPoint(next, int(e.NewEndByte))
-			out = append(out, gradStep{id: fmt.Sprintf("%s@%d", class, at), src: next, edit: &e})
+			e.OldEndPoint, e.NewEndPoint = gradPoint(base, int(e.OldEndByte)), gradPoint(next, int(e.NewEndByte))
+			out = append(out, gradStep{id: prefix + fmt.Sprintf("%s@%d", class, at), src: next, edit: &e})
 		}
 	}
-	return out
+	return base, out
 }
 
 func gradPoint(src []byte, at int) g.Point {
@@ -579,6 +657,43 @@ func gradPoint(src []byte, at int) g.Point {
 	return p
 }
 
+// gradNoEditProbe runs op under AllocsPerRun, releasing every successful
+// returned handle exactly once (including a same-pointer retained handle).
+// A missing (nil) result is tracked separately from a non-nil error and is
+// preserved across all measured runs.
+func gradNoEditProbe(op func() (any, error), release func(any)) (float64, error) {
+	var fail error
+	allocs := testing.AllocsPerRun(3, func() {
+		h, e := op()
+		if h == nil {
+			if fail == nil {
+				if e != nil {
+					fail = e
+				} else {
+					fail = fmt.Errorf("no-edit probe returned a missing result")
+				}
+			}
+			return
+		}
+		release(h)
+		if e != nil && fail == nil {
+			fail = e
+		}
+	})
+	return allocs, fail
+}
+
+// gradNoEditAllocs is the allocation probe for a public no-edit reparse. The
+// public API may return the same tree with an extra retained handle; that
+// handle is released unconditionally so the caller's ownership is preserved.
+func gradNoEditAllocs(p *g.Parser, src []byte, next *g.Tree) (float64, error) {
+	return gradNoEditProbe(func() (any, error) {
+		return p.ParseIncremental(src, next)
+	}, func(h any) {
+		h.(*g.Tree).Release()
+	})
+}
+
 // Item 2: the invariant gate through the route: the 72-step session and 16
 // sites per edit class. Four lines per step.
 func TestGraduationInvariants(t *testing.T) {
@@ -588,6 +703,7 @@ func TestGraduationInvariants(t *testing.T) {
 	sample, _ := gradSample(t, c.name)
 	p, fp := gradRoute(c.lang), gradRoute(c.lang)
 	steps, okEq, okErr, okCov, okAlloc := 0, 0, 0, 0, 0
+	siteDone := map[string]int{}
 	var service gradService
 	first := ""
 	// With the ErrReuse mode, a step on an error tree follows the split rule: the
@@ -620,6 +736,9 @@ func TestGraduationInvariants(t *testing.T) {
 		}
 		if !gradNeg(2) && eq {
 			okEq++
+			if strings.HasPrefix(id, "site/") {
+				siteDone[gradSiteClassOf(strings.TrimPrefix(id, "site/"))]++
+			}
 		} else {
 			note(id, "incremental tree differs from fresh parse")
 		}
@@ -635,17 +754,7 @@ func TestGraduationInvariants(t *testing.T) {
 		} else {
 			note(id, fmt.Sprintf("root ends at %d of %d bytes, stop reason %q", root.EndByte(), len(src), next.ParseRuntime().StopReason))
 		}
-		var perr error
-		allocs := testing.AllocsPerRun(3, func() {
-			again, e := p.ParseIncremental(src, next)
-			if e != nil || again == nil {
-				perr = e
-				return
-			}
-			if again != next {
-				again.Release()
-			}
-		})
+		allocs, perr := gradNoEditAllocs(p, src, next)
 		if perr == nil && allocs == 0 {
 			okAlloc++
 		} else {
@@ -698,12 +807,16 @@ func TestGraduationInvariants(t *testing.T) {
 			cTree = nil
 		}
 	}
-	chain, sites := gradChain(sample), gradSites(sample)
+	chain := gradChain(sample)
+	siteBase, sites := gradSitesWithBase(sample)
+	_, siteExtended := gradSiteBase(sample)
 	run("session", chain)
-	// Sites: each starts from the unedited sample.
+	// Sites: each starts from the site base (extended for short samples).
 	for _, st := range sites {
-		run("site", []gradStep{{id: "base", src: sample}, st})
+		run("site", []gradStep{{id: "base", src: siteBase}, st})
 	}
+	siteCounts := gradSiteClassCounts(sites)
+	siteIncomplete := gradSiteCoverageIncomplete(siteCounts) || siteDone["insert"] < 16 || siteDone["delete"] < 16 || siteDone["replace"] < 16
 	oldSteps, oldEq, oldErr, oldCov, oldAlloc := steps, okEq, okErr, okCov, okAlloc
 	oldService := service
 	service = gradService{}
@@ -720,12 +833,14 @@ func TestGraduationInvariants(t *testing.T) {
 		status, first = "fail", service.first
 	case okEq != steps || okErr != steps || okCov != steps || okAlloc != steps:
 		status = "fail"
+	case siteIncomplete:
+		status, first = "na", fmt.Sprintf("incomplete site coverage insert=%d delete=%d replace=%d done_insert=%d done_delete=%d done_replace=%d", siteCounts["insert"], siteCounts["delete"], siteCounts["replace"], siteDone["insert"], siteDone["delete"], siteDone["replace"])
 	case len(chain) != 73:
 		status, first = "na", fmt.Sprintf("session_steps=%d", len(chain)-1)
 	case service.incremental < 24:
 		status, first = "na", gradCleanShortReason(cleanSource, len(cleanChain), service.incremental)
 	}
-	gradResult(2, status, fmt.Sprintf("steps=%d incr_equals_fresh=%d error_root_has_error=%d root_covers_input=%d no_edit_zero_alloc=%d %s clean_source=%q clean_steps=%d clean_incremental=%d", oldSteps, oldEq, oldErr, oldCov, oldAlloc, oldService.numbers(), cleanName, len(cleanChain), service.incremental), first)
+	gradResult(2, status, fmt.Sprintf("steps=%d incr_equals_fresh=%d error_root_has_error=%d root_covers_input=%d no_edit_zero_alloc=%d %s site_insert=%d site_delete=%d site_replace=%d site_done_insert=%d site_done_delete=%d site_done_replace=%d site_extended=%t clean_source=%q clean_steps=%d clean_incremental=%d", oldSteps, oldEq, oldErr, oldCov, oldAlloc, oldService.numbers(), siteCounts["insert"], siteCounts["delete"], siteCounts["replace"], siteDone["insert"], siteDone["delete"], siteDone["replace"], siteExtended, cleanName, len(cleanChain), service.incremental), first)
 	gradPrintDecl(2, base, f0, i0)
 }
 
@@ -740,6 +855,21 @@ func TestGraduationInvariants(t *testing.T) {
 // tree, not record by record.
 type gradIncrementalCounts struct {
 	steps, edits, recordSteps, equalTrees, equalRecords, invalidService, cDifferences, unapproved int
+	coreEdits, coreRecordSteps, coreEqualRecords                                                  int
+}
+
+// gradCoreRecordTally tracks the independent core chain: every edit must be
+// compared exactly once against the uninterrupted C chain.
+type gradCoreRecordTally struct {
+	edits, compared, equal int
+}
+
+func (t *gradCoreRecordTally) record(ok bool) {
+	t.edits++
+	t.compared++
+	if ok {
+		t.equal++
+	}
 }
 
 func gradIncrementalVerdict(c gradIncrementalCounts) (string, string) {
@@ -750,8 +880,10 @@ func gradIncrementalVerdict(c gradIncrementalCounts) (string, string) {
 		return "fail", "C incremental tree differs from fresh without approval"
 	case c.equalTrees != c.steps || c.equalRecords != c.recordSteps:
 		return "fail", "tree or record differs from C"
-	case c.steps == 0 || c.edits == 0 || c.recordSteps == 0:
-		return "na", fmt.Sprintf("steps=%d edits=%d record_steps=%d", c.steps, c.edits, c.recordSteps)
+	case c.coreRecordSteps != c.coreEdits || c.coreEqualRecords != c.coreRecordSteps:
+		return "fail", "independent core record comparison missing or duplicated"
+	case c.steps == 0 || c.edits == 0 || c.recordSteps == 0 || c.coreEdits == 0:
+		return "na", fmt.Sprintf("steps=%d edits=%d record_steps=%d core_edits=%d", c.steps, c.edits, c.recordSteps, c.coreEdits)
 	default:
 		return "pass", ""
 	}
@@ -788,23 +920,26 @@ func TestGraduationServiceRule(t *testing.T) {
 
 func TestGraduationIncrementalVerdict(t *testing.T) {
 	gradRun(t)
-	good := gradIncrementalCounts{steps: 2, edits: 1, recordSteps: 1, equalTrees: 2, equalRecords: 1}
+	good := gradIncrementalCounts{steps: 2, edits: 1, recordSteps: 1, equalTrees: 2, equalRecords: 1, coreEdits: 1, coreRecordSteps: 1, coreEqualRecords: 1}
 	for _, tc := range []struct {
 		name         string
 		counts       gradIncrementalCounts
 		want, reason string
 	}{
 		{"pass", good, "pass", ""},
-		{"unapproved C difference", gradIncrementalCounts{steps: 2, edits: 1, recordSteps: 1, equalTrees: 2, equalRecords: 1, cDifferences: 1, unapproved: 1}, "fail", "C incremental tree differs from fresh without approval"},
-		{"approved C differences", gradIncrementalCounts{steps: 2, edits: 1, recordSteps: 1, equalTrees: 2, equalRecords: 1, cDifferences: 2}, "pass", ""},
+		{"unapproved C difference", gradIncrementalCounts{steps: 2, edits: 1, recordSteps: 1, equalTrees: 2, equalRecords: 1, cDifferences: 1, unapproved: 1, coreEdits: 1, coreRecordSteps: 1, coreEqualRecords: 1}, "fail", "C incremental tree differs from fresh without approval"},
+		{"approved C differences", gradIncrementalCounts{steps: 2, edits: 1, recordSteps: 1, equalTrees: 2, equalRecords: 1, cDifferences: 2, coreEdits: 1, coreRecordSteps: 1, coreEqualRecords: 1}, "pass", ""},
 		{"unapproved with no records", gradIncrementalCounts{steps: 1, edits: 1, equalTrees: 1, cDifferences: 1, unapproved: 1}, "fail", "C incremental tree differs from fresh without approval"},
-		{"no steps", gradIncrementalCounts{}, "na", "steps=0 edits=0 record_steps=0"},
-		{"no edits", gradIncrementalCounts{steps: 1, equalTrees: 1}, "na", "steps=1 edits=0 record_steps=0"},
-		{"no records", gradIncrementalCounts{steps: 1, edits: 1, equalTrees: 1}, "na", "steps=1 edits=1 record_steps=0"},
+		{"no steps", gradIncrementalCounts{}, "na", "steps=0 edits=0 record_steps=0 core_edits=0"},
+		{"no edits", gradIncrementalCounts{steps: 1, equalTrees: 1}, "na", "steps=1 edits=0 record_steps=0 core_edits=0"},
+		{"no records", gradIncrementalCounts{steps: 1, edits: 1, equalTrees: 1}, "na", "steps=1 edits=1 record_steps=0 core_edits=0"},
 		{"tree mismatch with no records", gradIncrementalCounts{steps: 1, edits: 1}, "fail", "tree or record differs from C"},
 		{"invalid service", gradIncrementalCounts{invalidService: 1}, "fail", "invalid route service"},
-		{"tree mismatch", gradIncrementalCounts{steps: 2, edits: 1, recordSteps: 1, equalTrees: 1, equalRecords: 1}, "fail", "tree or record differs from C"},
-		{"record mismatch", gradIncrementalCounts{steps: 2, edits: 1, recordSteps: 1, equalTrees: 2}, "fail", "tree or record differs from C"},
+		{"tree mismatch", gradIncrementalCounts{steps: 2, edits: 1, recordSteps: 1, equalTrees: 1, equalRecords: 1, coreEdits: 1, coreRecordSteps: 1, coreEqualRecords: 1}, "fail", "tree or record differs from C"},
+		{"record mismatch", gradIncrementalCounts{steps: 2, edits: 1, recordSteps: 1, equalTrees: 2, coreEdits: 1, coreRecordSteps: 1, coreEqualRecords: 1}, "fail", "tree or record differs from C"},
+		{"missing independent core comparison", gradIncrementalCounts{steps: 2, edits: 1, recordSteps: 1, equalTrees: 2, equalRecords: 1, coreEdits: 1}, "fail", "independent core record comparison missing or duplicated"},
+		{"duplicate independent core comparison", gradIncrementalCounts{steps: 2, edits: 1, recordSteps: 1, equalTrees: 2, equalRecords: 1, coreEdits: 1, coreRecordSteps: 2, coreEqualRecords: 2}, "fail", "independent core record comparison missing or duplicated"},
+		{"independent core record differs", gradIncrementalCounts{steps: 2, edits: 1, recordSteps: 1, equalTrees: 2, equalRecords: 1, coreEdits: 1, coreRecordSteps: 1}, "fail", "independent core record comparison missing or duplicated"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			status, reason := gradIncrementalVerdict(tc.counts)
@@ -854,7 +989,7 @@ func newGradRecordMatcherMode(tmpDir string, allowStateBijection bool) *gradReco
 func (m *gradRecordMatcher) compareTree(goTree *g.Tree, cTree *sitter.Tree) (bool, string) {
 	ch, ccount, rc := corecords.Hash(cTree, "")
 	gh, gn := bind.CompactRecords(goTree, nil)
-	if rc == 0 && ccount > 0 && gn > 0 && ch == gh && ccount == gn {
+	if !m.allowStateBijection && rc == 0 && ccount > 0 && gn > 0 && ch == gh && ccount == gn {
 		return true, ""
 	}
 	if !m.allowStateBijection || rc != 0 || ccount == 0 || gn == 0 || ccount != gn {
@@ -879,7 +1014,7 @@ func (m *gradRecordMatcher) compareTree(goTree *g.Tree, cTree *sitter.Tree) (boo
 func (m *gradRecordMatcher) compareCore(core *bindtest.Parser, cTree *sitter.Tree) (bool, string) {
 	ch, ccount, rc := corecords.Hash(cTree, "")
 	gh, gn := core.RecordsHash("")
-	if rc == 0 && ccount > 0 && gn > 0 && ch == gh && ccount == gn {
+	if !m.allowStateBijection && rc == 0 && ccount > 0 && gn > 0 && ch == gh && ccount == gn {
 		return true, ""
 	}
 	if !m.allowStateBijection || rc != 0 || ccount == 0 || gn == 0 || ccount != gn {
@@ -903,17 +1038,46 @@ func (m *gradRecordMatcher) compareCore(core *bindtest.Parser, cTree *sitter.Tre
 }
 
 func (m *gradRecordMatcher) mapState(gs, cs uint32) bool {
-	if prev, ok := m.goToC[gs]; ok {
-		if prev != cs {
-			return false
-		}
-	} else if prevG, ok := m.cToGo[cs]; ok && prevG != gs {
-		return false
-	} else {
-		m.goToC[gs] = cs
-		m.cToGo[cs] = gs
+	if m.goToC == nil {
+		m.goToC = map[uint32]uint32{}
 	}
+	if m.cToGo == nil {
+		m.cToGo = map[uint32]uint32{}
+	}
+	return gradMapStateIn(m.goToC, m.cToGo, gs, cs)
+}
+
+func gradMapStateIn(goToC, cToGo map[uint32]uint32, gs, cs uint32) bool {
+	if prev, ok := goToC[gs]; ok {
+		return prev == cs
+	}
+	if prevG, ok := cToGo[cs]; ok && prevG != gs {
+		return false
+	}
+	goToC[gs] = cs
+	cToGo[cs] = gs
 	return true
+}
+
+// reset clears the session bijection, restoring only the fixed sentinels.
+func (m *gradRecordMatcher) reset() {
+	m.goToC = nil
+	m.cToGo = nil
+	if m.allowStateBijection {
+		m.goToC = map[uint32]uint32{0: 0, 65535: 65535}
+		m.cToGo = map[uint32]uint32{0: 0, 65535: 65535}
+	}
+}
+
+func gradCloneStateMap(m map[uint32]uint32) map[uint32]uint32 {
+	if m == nil {
+		return nil
+	}
+	out := make(map[uint32]uint32, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
 }
 
 func (m *gradRecordMatcher) compareDumps(goDump, cDump string) string {
@@ -922,41 +1086,56 @@ func (m *gradRecordMatcher) compareDumps(goDump, cDump string) string {
 	if len(glines) != len(clines) || len(glines) == 0 || (len(glines) == 1 && glines[0] == "") {
 		return fmt.Sprintf("line count go=%d c=%d", len(glines), len(clines))
 	}
-	for i := range glines {
-		if glines[i] == clines[i] {
-			continue
+	// Provisional maps: registrations commit only after a successful
+	// comparison, so a rejected comparison cannot contaminate later evidence.
+	goToC := gradCloneStateMap(m.goToC)
+	cToGo := gradCloneStateMap(m.cToGo)
+	if m.allowStateBijection {
+		if goToC == nil {
+			goToC = map[uint32]uint32{0: 0, 65535: 65535}
 		}
+		if cToGo == nil {
+			cToGo = map[uint32]uint32{0: 0, 65535: 65535}
+		}
+	}
+	for i := range glines {
 		gf := strings.Fields(glines[i])
 		cf := strings.Fields(clines[i])
 		if len(gf) != len(cf) {
 			return fmt.Sprintf("line %d field count go=%d c=%d", i, len(gf), len(cf))
 		}
 		for j := range gf {
-			if gf[j] == cf[j] {
-				continue
-			}
 			var prefix string
 			switch {
 			case strings.HasPrefix(gf[j], "st=") && strings.HasPrefix(cf[j], "st="):
 				prefix = "st="
 			case strings.HasPrefix(gf[j], "flst=") && strings.HasPrefix(cf[j], "flst="):
 				prefix = "flst="
-			default:
-				return fmt.Sprintf("line %d field %q != %q", i, gf[j], cf[j])
+			}
+			if prefix == "" {
+				if gf[j] != cf[j] {
+					return fmt.Sprintf("line %d field %q != %q", i, gf[j], cf[j])
+				}
+				continue
 			}
 			if !m.allowStateBijection {
-				return fmt.Sprintf("line %d state %q != %q", i, gf[j], cf[j])
+				if gf[j] != cf[j] {
+					return fmt.Sprintf("line %d state %q != %q", i, gf[j], cf[j])
+				}
+				continue
 			}
 			gv, err1 := strconv.ParseUint(gf[j][len(prefix):], 10, 32)
 			cv, err2 := strconv.ParseUint(cf[j][len(prefix):], 10, 32)
 			if err1 != nil || err2 != nil {
 				return fmt.Sprintf("line %d bad state %q vs %q", i, gf[j], cf[j])
 			}
-			if !m.mapState(uint32(gv), uint32(cv)) {
+			if !gradMapStateIn(goToC, cToGo, uint32(gv), uint32(cv)) {
 				return fmt.Sprintf("line %d state bijection violated: %s%d vs %s%d", i, prefix, gv, prefix, cv)
 			}
 		}
 	}
+	m.goToC = goToC
+	m.cToGo = cToGo
 	return ""
 }
 
@@ -1009,6 +1188,81 @@ func TestGradRecordMatcher(t *testing.T) {
 	if detail := strict.compareDumps(g1, g1); detail != "" {
 		t.Fatalf("identical dump rejected in strict mode: %s", detail)
 	}
+
+	// A9-09: equal records must still register in bijection mode. After
+	// 68->77, an equal 68->68 record conflicts and must be rejected, in
+	// either order.
+	mEq := newGradRecordMatcherMode(t.TempDir(), true)
+	if detail := mEq.compareDumps(g2, c2); detail != "" {
+		t.Fatalf("68->77 rejected: %s", detail)
+	}
+	if detail := mEq.compareDumps(g2, g2); detail == "" {
+		t.Fatal("68->77 then equal 68->68 was accepted")
+	}
+	mRev := newGradRecordMatcherMode(t.TempDir(), true)
+	if detail := mRev.compareDumps(g2, g2); detail != "" {
+		t.Fatalf("identity 68->68 rejected: %s", detail)
+	}
+	if detail := mRev.compareDumps(g2, c2); detail == "" {
+		t.Fatal("identity 68->68 then 68->77 was accepted")
+	}
+	// Inverse collision: 69 cannot also map to 77.
+	mInv := newGradRecordMatcherMode(t.TempDir(), true)
+	if detail := mInv.compareDumps(g2, c2); detail != "" {
+		t.Fatalf("first inverse-collision mapping rejected: %s", detail)
+	}
+	g69 := strings.Replace(g2, "st=68", "st=69", 1)
+	if detail := mInv.compareDumps(g69, c2); detail == "" {
+		t.Fatal("inverse collision 69->77 after 68->77 was accepted")
+	}
+	// flst conflicts register too, including equal flst values.
+	mFl := newGradRecordMatcherMode(t.TempDir(), true)
+	gFl := strings.Replace(g2, "size=3,0,3", "size=3,0,3 fls=1 flst=68", 1)
+	cFl := strings.Replace(c2, "size=3,0,3", "size=3,0,3 fls=1 flst=77", 1)
+	if detail := mFl.compareDumps(gFl, cFl); detail != "" {
+		t.Fatalf("flst 68->77 rejected: %s", detail)
+	}
+	cFlEq := strings.Replace(cFl, "flst=77", "flst=68", 1)
+	if detail := mFl.compareDumps(gFl, cFlEq); detail == "" {
+		t.Fatal("equal flst 68 after flst 68->77 was accepted")
+	}
+	// Identities and legal permutations pass, including repetition. A
+	// rejected comparison must not contaminate later evidence.
+	mID := newGradRecordMatcherMode(t.TempDir(), true)
+	if detail := mID.compareDumps(g1, g1); detail != "" {
+		t.Fatalf("identity dump rejected: %s", detail)
+	}
+	if detail := mID.compareDumps(g1, g1); detail != "" {
+		t.Fatalf("repeated identity dump rejected: %s", detail)
+	}
+	if detail := mID.compareDumps(g1, c1); detail == "" {
+		t.Fatal("identity then permuted st accepted after identity registration")
+	}
+	mClean := newGradRecordMatcherMode(t.TempDir(), true)
+	if detail := mClean.compareDumps(g2, c2); detail != "" {
+		t.Fatalf("clean mapping rejected: %s", detail)
+	}
+	badG := strings.Replace(g2, "sym=1", "sym=9", 1)
+	badC := strings.Replace(c2, "sym=1", "sym=8", 1)
+	if detail := mClean.compareDumps(badG, badC); detail == "" {
+		t.Fatal("non-state mismatch accepted")
+	}
+	if detail := mClean.compareDumps(g2, c2); detail != "" {
+		t.Fatalf("committed mapping contaminated by rejected compare: %s", detail)
+	}
+	// Provisional registration: a compare that registers a new mapping and
+	// then fails on a later field must not commit the new mapping.
+	mProv := newGradRecordMatcherMode(t.TempDir(), true)
+	gNew := "st=90 sym=1\n"
+	cNewBad := "st=91 sym=8\n"
+	if detail := mProv.compareDumps(gNew, cNewBad); detail == "" {
+		t.Fatal("provisional bad compare accepted")
+	}
+	// The rejected compare registered 90->91 provisionally before failing on
+	// sym; committing it would make 90->92 fail here.
+	if detail := mProv.compareDumps(gNew, "st=92 sym=1\n"); detail != "" {
+		t.Fatalf("rejected compare contaminated the mapping (90->91 committed): %s", detail)
+	}
 }
 
 func TestGraduationIncremental(t *testing.T) {
@@ -1040,6 +1294,7 @@ func TestGraduationIncremental(t *testing.T) {
 	recordSteps, recordEqual := 0, 0
 	recMatcher := newGradRecordMatcher(t, c)
 	coreMatcher := newGradRecordMatcher(t, c)
+	var coreTally gradCoreRecordTally
 	core := ccoreNew(c.lang)
 	var coreTree bindtest.Tree
 	first := ""
@@ -1049,6 +1304,8 @@ func TestGraduationIncremental(t *testing.T) {
 		}
 	}
 	run := func(chain []gradStep) {
+		recMatcher.reset()
+		coreMatcher.reset()
 		for _, st := range chain {
 			var next *g.Tree
 			var err error
@@ -1083,6 +1340,12 @@ func TestGraduationIncremental(t *testing.T) {
 					t.Fatalf("item 3 input=%s core stop=%q", st.id, stop)
 				}
 				coreTree = newCore
+				if ok, detail := coreMatcher.compareCore(core, cTree); ok {
+					coreTally.record(true)
+				} else {
+					coreTally.record(false)
+					note(st.id, "independent core: "+detail)
+				}
 				oldError := tree.RootNode().HasError()
 				tree.Edit(*st.edit)
 				before, f0, i0 := service.begin()
@@ -1095,10 +1358,12 @@ func TestGraduationIncremental(t *testing.T) {
 				if incr {
 					recordSteps++
 					sameLenEdit := st.edit.OldEndByte == st.edit.NewEndByte && st.edit.OldEndPoint == st.edit.NewEndPoint
-					singleLineLenEdit := st.edit.StartPoint.Row == st.edit.OldEndPoint.Row && st.edit.StartPoint.Row == st.edit.NewEndPoint.Row && st.edit.OldEndByte != st.edit.NewEndByte
 					switch {
-					case shortcutDelta == 0:
+					case shortcutDelta == 0 || (shortcutDelta == 1 && !sameLenEdit):
 						// Advance the matched-history C tree on the same edit.
+						// A length-changing shortcut takes this ordinary path:
+						// only a same-length old-tree shortcut may keep the
+						// pre-edit C mirror.
 						cRecordTree.Edit(gradSitterEdit(*st.edit))
 						nextC := recordParser.Parse(st.src, cRecordTree)
 						if nextC == nil {
@@ -1114,36 +1379,12 @@ func TestGraduationIncremental(t *testing.T) {
 					case shortcutDelta == 1 && sameLenEdit:
 						// A same-length shortcut kept the pre-edit root. Keep
 						// cRecordTree on that pre-edit root (matching item 5's
-						// mirrorTree) and also verify the shortcut-off core
-						// matches the uninterrupted C chain.
-						okRoute, detailRoute := recMatcher.compareTree(next, cRecordTree)
-						okCore, detailCore := coreMatcher.compareCore(core, cTree)
-						if okRoute && okCore {
+						// mirrorTree); the independent core was already checked
+						// unconditionally above.
+						if ok, detail := recMatcher.compareTree(next, cRecordTree); ok {
 							recordEqual++
-						} else if !okRoute {
-							note(st.id, detailRoute)
 						} else {
-							note(st.id, detailCore)
-						}
-					case shortcutDelta == 1 && singleLineLenEdit:
-						// A single-line length-changing leaf shortcut preserves
-						// balanced tree shape with updated spans on the edited
-						// path. Match it against a fresh C parse and also verify
-						// the shortcut-off core matches the uninterrupted C chain.
-						nextC := recordParser.Parse(st.src, nil)
-						if nextC == nil {
-							t.Fatalf("item 3 input=%s C returned no matched-history tree", st.id)
-						}
-						cRecordTree.Close()
-						cRecordTree = nextC
-						okRoute, detailRoute := recMatcher.compareTree(next, cRecordTree)
-						okCore, detailCore := coreMatcher.compareCore(core, cTree)
-						if okRoute && okCore {
-							recordEqual++
-						} else if !okRoute {
-							note(st.id, detailRoute)
-						} else {
-							note(st.id, detailCore)
+							note(st.id, detail)
 						}
 					default:
 						note(st.id, fmt.Sprintf("invalid shortcut delta=%d edit=%+v", shortcutDelta, *st.edit))
@@ -1218,6 +1459,7 @@ func TestGraduationIncremental(t *testing.T) {
 	}
 	run(chain)
 	oldSteps, oldEq, oldRecords, oldRecordEqual, oldCDiff, oldCUnapproved := steps, eqC, recordSteps, recordEqual, cDiff, cUnapproved
+	oldCoreTally := coreTally
 	oldService := service
 	oldService.reasons = gradCopyMap(service.reasons)
 	cleanSource, cleanName := gradCleanSource(t, c, 4<<10)
@@ -1227,7 +1469,7 @@ func TestGraduationIncremental(t *testing.T) {
 		run(append([]gradStep{{id: "clean-base", src: cleanSource}}, cleanChain...))
 	}
 	cleanIncremental := service.incremental - oldService.incremental
-	status, reason := gradIncrementalVerdict(gradIncrementalCounts{steps, edits, recordSteps, eqC, recordEqual, service.invalid, cDiff, cUnapproved})
+	status, reason := gradIncrementalVerdict(gradIncrementalCounts{steps: steps, edits: edits, recordSteps: recordSteps, equalTrees: eqC, equalRecords: recordEqual, invalidService: service.invalid, cDifferences: cDiff, unapproved: cUnapproved, coreEdits: coreTally.edits, coreRecordSteps: coreTally.compared, coreEqualRecords: coreTally.equal})
 	if service.invalid != 0 {
 		first = service.first
 	} else if status == "na" {
@@ -1244,7 +1486,7 @@ func TestGraduationIncremental(t *testing.T) {
 			first += "; " + detail
 		}
 	}
-	gradResult(3, status, fmt.Sprintf("steps=%d tree_equals_c=%d record_steps=%d records_equal_c=%d c_incremental_differs_from_fresh=%d c_incremental_differs_unapproved=%d %s clean_source=%q clean_steps=%d clean_incremental=%d", oldSteps, oldEq, oldRecords, oldRecordEqual, oldCDiff, oldCUnapproved, oldService.numbers(), cleanName, len(cleanChain), cleanIncremental), first)
+	gradResult(3, status, fmt.Sprintf("steps=%d tree_equals_c=%d record_steps=%d records_equal_c=%d core_edits=%d core_record_steps=%d core_records_equal_c=%d c_incremental_differs_from_fresh=%d c_incremental_differs_unapproved=%d %s clean_source=%q clean_steps=%d clean_incremental=%d", oldSteps, oldEq, oldRecords, oldRecordEqual, oldCoreTally.edits, oldCoreTally.compared, oldCoreTally.equal, oldCDiff, oldCUnapproved, oldService.numbers(), cleanName, len(cleanChain), cleanIncremental), first)
 	gradPrintDecl(3, base, f0, i0)
 }
 
@@ -1256,9 +1498,12 @@ func TestGraduationIncremental(t *testing.T) {
 // Clean steps must reuse at least one subtree and match C's count; error steps
 // (when ErrReuse is enabled) must match C's reuse count, which may legitimately
 // be zero when C itself cannot reuse any subtree on the edited error tree.
-func gradReuseStepRule(shortcut, validShortcut, cleanStep bool, route, c uint64) string {
+// gradReuseStepRule validates one reuse step. The shortcut exemption applies
+// only to a validated same-length old-tree shortcut (validSameLenShortcut
+// from the caller); length-changing operations take the ordinary comparison.
+func gradReuseStepRule(shortcut, validSameLenShortcut, cleanStep bool, route, c uint64) string {
 	if shortcut {
-		if !validShortcut {
+		if !validSameLenShortcut {
 			return "invalid shortcut"
 		}
 		return ""
@@ -1286,8 +1531,10 @@ func TestGraduationReuseStepRule(t *testing.T) {
 		{"error equal zero", false, false, false, 0, 0, ""},
 		{"error zero vs C positive", false, false, false, 0, 1, "route reused 0 subtrees, C 1"},
 		{"error unequal", false, false, false, 2, 1, "route reused 2 subtrees, C 1"},
-		{"valid shortcut", true, true, true, 0, 0, ""},
+		{"valid same-length shortcut", true, true, true, 0, 0, ""},
 		{"invalid shortcut", true, false, true, 0, 0, "invalid shortcut"},
+		{"length-changing shortcut must meet ordinary reuse", true, false, true, 1, 2, "invalid shortcut"},
+		{"length-changing shortcut with matching reuse is ordinary-validated separately", false, false, true, 2, 2, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := gradReuseStepRule(tc.shortcut, tc.valid, tc.clean, tc.route, tc.c); got != tc.want {
@@ -1357,7 +1604,9 @@ func TestGraduationReuse(t *testing.T) {
 			steps++
 			var cReused int
 			switch {
-			case incr && shortcutDelta == 0:
+			case incr && (shortcutDelta == 0 || st.edit.OldEndByte != st.edit.NewEndByte):
+				// Ordinary history, including a length-changing shortcut: apply
+				// the same edit to the C mirror and collect its reuse events.
 				mirrorLog = mirrorLog[:0]
 				mirrorTree.Edit(edit)
 				next := mirror.Parse(st.src, mirrorTree)
@@ -1367,13 +1616,6 @@ func TestGraduationReuse(t *testing.T) {
 			case !incr:
 				// The route reparsed from scratch. Match its input history
 				// for subsequent edits while leaving the C chain above intact.
-				mirrorLog = mirrorLog[:0]
-				mirrorTree.Close()
-				mirrorTree = mirror.Parse(st.src, nil)
-			case st.edit.OldEndByte != st.edit.NewEndByte:
-				// A single-line length-changing leaf shortcut preserved the
-				// balanced tree shape with updated spans on the edited path;
-				// match its history with a fresh C parse of the new source.
 				mirrorLog = mirrorLog[:0]
 				mirrorTree.Close()
 				mirrorTree = mirror.Parse(st.src, nil)
@@ -1387,29 +1629,30 @@ func TestGraduationReuse(t *testing.T) {
 				rSum += rprof.ReusedBytes
 				lSum += lprof.ReusedBytes
 				problem := ""
-				if shortcutDelta != 0 {
+				sameLenEdit := st.edit.OldEndByte == st.edit.NewEndByte && st.edit.OldEndPoint == st.edit.NewEndPoint
+				if shortcutDelta != 0 && sameLenEdit {
 					shortcutSteps++
 					shortcutNodes += rprof.ReusedSubtrees
-					sameLenEdit := st.edit.OldEndByte == st.edit.NewEndByte && st.edit.OldEndPoint == st.edit.NewEndPoint
-					singleLineLenEdit := st.edit.StartPoint.Row == st.edit.OldEndPoint.Row && st.edit.StartPoint.Row == st.edit.NewEndPoint.Row && st.edit.OldEndByte != st.edit.NewEndByte
 					wantBytes := uint64(len(st.src))
 					if gradNeg(5) {
 						wantBytes++
 					}
-					validShortcut := shortcutDelta == 1 && incr && ccoreViewsEnabled() && (sameLenEdit || singleLineLenEdit)
+					validShortcut := shortcutDelta == 1 && incr && ccoreViewsEnabled()
 					switch {
 					case gradReuseStepRule(true, validShortcut, true, rprof.ReusedSubtrees, uint64(cReused)) != "":
 						problem = fmt.Sprintf("invalid shortcut: delta=%d incremental=%t views=%t edit=%+v", shortcutDelta, incr, ccoreViewsEnabled(), *st.edit)
-					case sameLenEdit && (rprof.ReusedSubtrees != 1 || rprof.ReusedBytes != wantBytes):
+					case rprof.ReusedSubtrees != 1 || rprof.ReusedBytes != wantBytes:
 						problem = fmt.Sprintf("shortcut reused %d subtrees and %d bytes, want 1 subtree and %d bytes", rprof.ReusedSubtrees, rprof.ReusedBytes, wantBytes)
-					case singleLineLenEdit && (rprof.ReusedSubtrees == 0 || rprof.ReusedBytes == 0 || rprof.ReusedBytes > uint64(len(st.src)) || gradNeg(5)):
-						problem = fmt.Sprintf("length shortcut reused %d subtrees and %d bytes, want >=1 subtree and 1..%d bytes", rprof.ReusedSubtrees, rprof.ReusedBytes, len(st.src))
 					default:
 						if divs := compactT3StructuralDivergences(rn.RootNode(), c.lang, cTree.RootNode()); len(divs) != 0 {
 							problem = "shortcut tree differs from C: " + compactT3FormatDivergence(divs[0])
 						}
 					}
 				} else {
+					if shortcutDelta != 0 {
+						shortcutSteps++
+						shortcutNodes += rprof.ReusedSubtrees
+					}
 					rNodes += rprof.ReusedSubtrees
 					cNodes += uint64(cReused)
 					cleanStep := !oldError && (rn == nil || !rn.RootNode().HasError())
@@ -1421,6 +1664,9 @@ func TestGraduationReuse(t *testing.T) {
 						wantSubtrees = rprof.ReusedSubtrees + 1
 					}
 					problem = gradReuseStepRule(false, false, cleanStep, rprof.ReusedSubtrees, wantSubtrees)
+					if problem == "" && shortcutDelta > 1 {
+						problem = fmt.Sprintf("invalid shortcut: delta=%d edit=%+v", shortcutDelta, *st.edit)
+					}
 				}
 				if problem != "" {
 					differ++
@@ -1508,14 +1754,17 @@ type gradCounterRow struct {
 	name           string
 	shortcut       bool
 	lengthShortcut bool
-	cLex           int    // C lexed_lookahead events
-	cWidth         int    // C largest version_count at a process version event
-	cCreated       uint64 // C subtree creations (leaves + nodes - scratch + clones)
-	cCountersOn    bool   // the oracle was built with gts_subtree_counters
-	coreTokens     uint64
-	coreRecords    uint64 // leaves + nodes + copies
-	coreWidth      uint64
-	coreSelected   uint64 // selectChildren comparisons (printed only)
+	// validSameLenShortcut marks a validated same-length old-tree shortcut
+	// with complete byte reuse; only it may use the reduced-token rule.
+	validSameLenShortcut bool
+	cLex                 int    // C lexed_lookahead events
+	cWidth               int    // C largest version_count at a process version event
+	cCreated             uint64 // C subtree creations (leaves + nodes - scratch + clones)
+	cCountersOn          bool   // the oracle was built with gts_subtree_counters
+	coreTokens           uint64
+	coreRecords          uint64 // leaves + nodes + copies
+	coreWidth            uint64
+	coreSelected         uint64 // selectChildren comparisons (printed only)
 }
 
 // gradCountersVerdict applies the rule to one row.
@@ -1523,15 +1772,14 @@ func gradCountersVerdict(r gradCounterRow) (status, first string) {
 	if r.cLex <= 0 {
 		return "na", fmt.Sprintf("input=%s no C lexed_lookahead events", r.name)
 	}
-	if r.shortcut {
+	if r.shortcut && r.validSameLenShortcut && !r.lengthShortcut {
 		if r.coreTokens == 0 || r.coreTokens > uint64(r.cLex) {
 			return "fail", fmt.Sprintf("input=%s shortcut tokens core=%d C=%d", r.name, r.coreTokens, r.cLex)
 		}
-		if r.lengthShortcut && r.cCountersOn && r.cCreated > 0 && r.coreRecords > r.cCreated {
-			return "fail", fmt.Sprintf("input=%s length shortcut records core=%d C creations=%d", r.name, r.coreRecords, r.cCreated)
-		}
 		return "pass", ""
 	}
+	// Every other row, including a length-changing shortcut and a same-length
+	// shortcut without complete byte reuse, takes the ordinary exact checks.
 	if !r.cCountersOn {
 		return "na", fmt.Sprintf("input=%s the oracle was built without gts_subtree_counters", r.name)
 	}
@@ -1609,15 +1857,29 @@ func TestGraduationCountersRule(t *testing.T) {
 		{"no C width is n/a", func(r *gradCounterRow) { r.cWidth = 0 }, "na", "no C width"},
 		{"core width 0 is n/a", func(r *gradCounterRow) { r.coreWidth = 0 }, "na", "missing core counters"},
 		{"no C tokens is n/a", func(r *gradCounterRow) { r.cLex = 0 }, "na", "no C lexed_lookahead"},
-		{"shortcut inside C's tokens", func(r *gradCounterRow) { r.shortcut, r.coreTokens, r.coreWidth, r.coreRecords = true, 3, 0, 0 }, "pass", ""},
-		{"shortcut with no token", func(r *gradCounterRow) { r.shortcut, r.coreTokens = true, 0 }, "fail", "shortcut tokens"},
-		{"shortcut over C's tokens", func(r *gradCounterRow) { r.shortcut, r.coreTokens = true, 51 }, "fail", "shortcut tokens"},
-		{"length shortcut inside C's creations", func(r *gradCounterRow) {
-			r.shortcut, r.lengthShortcut, r.coreTokens, r.coreWidth, r.coreRecords = true, true, 1, 0, 12
+		{"same-length shortcut inside C's tokens with complete reuse", func(r *gradCounterRow) {
+			r.shortcut, r.validSameLenShortcut, r.coreTokens, r.coreWidth, r.coreRecords = true, true, 3, 0, 0
 		}, "pass", ""},
-		{"length shortcut over C's creations", func(r *gradCounterRow) {
-			r.shortcut, r.lengthShortcut, r.coreTokens, r.coreWidth, r.coreRecords = true, true, 1, 0, 101
-		}, "fail", "length shortcut records"},
+		{"same-length shortcut with incomplete byte reuse", func(r *gradCounterRow) {
+			r.shortcut, r.validSameLenShortcut, r.coreTokens, r.coreWidth, r.coreRecords = true, false, 3, 0, 0
+		}, "na", "missing core counters"},
+		{"shortcut with no token", func(r *gradCounterRow) { r.shortcut, r.validSameLenShortcut, r.coreTokens = true, true, 0 }, "fail", "shortcut tokens"},
+		{"shortcut over C's tokens", func(r *gradCounterRow) { r.shortcut, r.validSameLenShortcut, r.coreTokens = true, true, 51 }, "fail", "shortcut tokens"},
+		{"length shortcut width zero is not exempt", func(r *gradCounterRow) {
+			r.shortcut, r.lengthShortcut, r.coreTokens, r.coreWidth, r.coreRecords = true, true, 1, 0, 12
+		}, "na", "missing core counters"},
+		{"length shortcut token mismatch", func(r *gradCounterRow) {
+			r.shortcut, r.lengthShortcut, r.coreTokens, r.coreWidth, r.coreRecords = true, true, 1, 2, 12
+		}, "fail", "tokens core"},
+		{"length shortcut creation overflow", func(r *gradCounterRow) {
+			r.shortcut, r.lengthShortcut, r.coreTokens, r.coreWidth, r.coreRecords = true, true, 50, 2, 127
+		}, "fail", "new records"},
+		{"length shortcut fully matching ordinary row", func(r *gradCounterRow) {
+			r.shortcut, r.lengthShortcut, r.coreTokens, r.coreWidth, r.coreRecords = true, true, 50, 2, 12
+		}, "pass", ""},
+		{"length shortcut missing counters build", func(r *gradCounterRow) {
+			r.shortcut, r.lengthShortcut, r.cCountersOn = true, true, false
+		}, "na", "without gts_subtree_counters"},
 	}
 	for _, c := range cases {
 		r := base
@@ -1642,136 +1904,34 @@ func TestGraduationCountersRule(t *testing.T) {
 
 func TestGraduationCounters(t *testing.T) {
 	c := gradLoad(t)
-	src, kind := gradSample(t, c.name)
-	chain := gradChain(src)
-	if len(chain) < 2 || chain[1].edit == nil {
-		gradResult(6, "na", "inputs=0", "no pinned edit")
+	fixtures, problem := gradWorkInventory(t, c)
+	if problem != "" {
+		gradResult(6, "na", "fixtures=0 rows=0/0", problem)
 		return
 	}
-	st := chain[1]
 	countersOn := sitter.SubtreeCountersEnabled()
-	// Pinned C on the same history: parse, edit that tree, parse the edited
-	// text against it. The counters are reset right before each parse and read
-	// right after it, so the edit, tree inspection and teardown are outside.
-	var clog []string
-	cp := gradCParser(t, c, &clog)
-	defer cp.Close()
-	sitter.SubtreeCountersReset()
-	ct := cp.Parse(src, nil)
-	cFresh := sitter.SubtreeCountersRead()
-	fullLex, fullWidth := gradCount(clog, "lexed_lookahead"), gradCMaxWidth(clog)
-	clog = nil
-	ct.Edit(gradSitterEdit(*st.edit))
-	sitter.SubtreeCountersReset()
-	cn := cp.Parse(st.src, ct)
-	cEdit := sitter.SubtreeCountersRead()
-	editLex, editWidth := gradCount(clog, "lexed_lookahead"), gradCMaxWidth(clog)
-	ct.Close()
-	defer cn.Close()
-	rp := gradRoute(c.lang)
-	rt, err := rp.Parse(src)
-	if err != nil || rt == nil {
-		t.Fatalf("item 6 input=%s route parse error=%v", kind, err)
-	}
-	rt.Edit(*st.edit)
-	_, _, v0 := bind.ViewCounters()
-	_, _, route0 := bind.RouteCounters()
-	rn, err := rp.ParseIncremental(st.src, rt)
-	_, _, route1 := bind.RouteCounters()
-	_, _, v1 := bind.ViewCounters()
-	if err != nil || rn == nil {
-		t.Fatalf("item 6 input=%s route edit error=%v", st.id, err)
-	}
-	if rt != rn {
-		rt.Release()
-	}
-	defer rn.Release()
-	shortcutDelta := v1["shortcut_reparses"] - v0["shortcut_reparses"]
-	editShortcut := shortcutDelta == 1
-	runtime := rn.ParseRuntime()
-	lp := gradDefault(c.lang)
-	lt, err := lp.Parse(src)
-	if err != nil || lt == nil {
-		t.Fatalf("item 6 input=%s default parse error=%v", kind, err)
-	}
-	lr := lt.ParseRuntime()
-	lFull := [3]uint64{lr.TokensConsumed, uint64(lr.NodesAllocated), uint64(lr.MaxStacksSeen)}
-	lt.Edit(*st.edit)
-	ln, err := lp.ParseIncremental(st.src, lt)
-	if err != nil || ln == nil {
-		t.Fatalf("item 6 input=%s default edit error=%v", st.id, err)
-	}
-	lr = ln.ParseRuntime()
-	lEdit := [3]uint64{lr.TokensConsumed, uint64(lr.NodesAllocated), uint64(lr.MaxStacksSeen)}
-	if ln != lt {
-		lt.Release()
-	}
-	ln.Release()
-	isLengthEdit := st.edit.OldEndByte != st.edit.NewEndByte
-	sameLenEdit := st.edit.OldEndByte == st.edit.NewEndByte && st.edit.OldEndPoint == st.edit.NewEndPoint
-	singleLineLenEdit := isLengthEdit && st.edit.StartPoint.Row == st.edit.OldEndPoint.Row && st.edit.StartPoint.Row == st.edit.NewEndPoint.Row
-	core := ccoreNew(c.lang)
-	core.SetShortcut(editShortcut)
-	core.SetLengthShortcut(editShortcut && singleLineLenEdit)
-	if stop := core.Parse(src, nil); stop != "" {
-		gradResult(6, "na", "input="+kind, "core stop="+stop)
-		return
-	}
-	type coreRead struct {
-		tokens, records, width, selected uint64
-		leaves, nodes, copies            int
-	}
-	read := func() coreRead {
-		_, tok, _, _, _ := core.Stats()
-		leaves, nodes, copies := core.RecordSources()
-		return coreRead{uint64(tok), uint64(leaves + nodes + copies), uint64(core.ProcessedWidth()), uint64(core.SelectCandidates()), leaves, nodes, copies}
-	}
-	full := read()
-	old := core.Tree()
-	e := st.edit
-	ce := bindtest.Edit{StartByte: e.StartByte, OldEndByte: e.OldEndByte, NewEndByte: e.NewEndByte, StartRow: e.StartPoint.Row, StartCol: e.StartPoint.Column, OldEndRow: e.OldEndPoint.Row, OldEndCol: e.OldEndPoint.Column, NewEndRow: e.NewEndPoint.Row, NewEndCol: e.NewEndPoint.Column}
-	edited := core.Edit(old, ce)
-	nt, stop := core.ParseIncremental(st.src, edited, nil)
-	core.Release(edited)
-	core.Release(old)
-	if stop != "" || !nt.Valid() {
-		gradResult(6, "na", "input="+st.id, "core stop="+stop)
-		return
-	}
-	inc := read()
-	coreShortcut := core.ShortcutTaken()
-	core.Release(nt)
-	rows := []gradCounterRow{
-		{name: kind, cLex: fullLex, cWidth: fullWidth, cCreated: cFresh.Total(), cCountersOn: countersOn, coreTokens: full.tokens, coreRecords: full.records, coreWidth: full.width, coreSelected: full.selected},
-		{name: st.id, shortcut: editShortcut, lengthShortcut: editShortcut && isLengthEdit, cLex: editLex, cWidth: editWidth, cCreated: cEdit.Total(), cCountersOn: countersOn, coreTokens: inc.tokens, coreRecords: inc.records, coreWidth: inc.width, coreSelected: inc.selected},
-	}
-	if gradNeg(6) {
-		gradCounterNegative(&rows[0])
-	}
-	status, first := "pass", ""
-	for _, row := range rows {
-		s, f := gradCountersVerdict(row)
-		if s == "fail" || (s == "na" && status == "pass") {
-			status, first = s, f
-			if s == "fail" {
-				break
+	var rows []gradWorkRow
+	var reports []string
+	for _, fx := range fixtures {
+		frows, report, status := gradMeasureWorkFixture(t, c, fx)
+		if status != "" {
+			kind, reason := "na", status
+			if strings.HasPrefix(status, "fail:") {
+				kind, reason = "fail", strings.TrimPrefix(status, "fail:")
+			} else {
+				reason = strings.TrimPrefix(status, "na:")
 			}
+			gradResult(6, kind, fmt.Sprintf("fixtures=%d rows=%d/%d counters=%t", len(fixtures), len(rows), 2*len(fixtures), countersOn), reason)
+			return
 		}
+		rows = append(rows, frows...)
+		reports = append(reports, report)
 	}
-	if status == "pass" && (shortcutDelta < 0 || shortcutDelta > 1 || coreShortcut != editShortcut || (editShortcut && (route1-route0 != 1 || !ccoreViewsEnabled() || !(sameLenEdit || singleLineLenEdit) || runtime.TokensConsumed != inc.tokens || uint64(runtime.MaxStacksSeen) != inc.width))) {
-		status, first = "fail", fmt.Sprintf("input=%s invalid shortcut delta=%d core_shortcut=%t route_incremental=%d route_tokens=%d route_versions=%d core_tokens=%d core_width=%d", st.id, shortcutDelta, coreShortcut, route1-route0, runtime.TokensConsumed, runtime.MaxStacksSeen, inc.tokens, inc.width)
+	if gradNeg(6) && len(rows) > 0 {
+		gradCounterNegative(&rows[0].Row)
 	}
-	if status == "pass" && editShortcut {
-		if divs := compactT3StructuralDivergences(rn.RootNode(), c.lang, cn.RootNode()); len(divs) != 0 {
-			status, first = "fail", fmt.Sprintf("input=%s shortcut tree differs from C: %s", st.id, compactT3FormatDivergence(divs[0]))
-		}
-	}
-	line := func(label string, core coreRead, cl, cw int, cc sitter.SubtreeCreations, def [3]uint64) string {
-		return fmt.Sprintf("%s_core=[tokens=%d records=%d width=%d] %s_core_records=[leaves=%d nodes=%d copies=%d select_candidates=%d] %s_c=[tokens=%d creations=%d width=%d] %s_c_creations=[leaves=%d nodes=%d clones=%d scratch=%d] %s_default=[tokens=%d nodes=%d versions=%d]",
-			label, core.tokens, core.records, core.width, label, core.leaves, core.nodes, core.copies, core.selected,
-			label, cl, cc.Total(), cw, label, cc.Leaves, cc.Nodes, cc.Clones, cc.Scratch, label, def[0], def[1], def[2])
-	}
-	gradResult(6, status, fmt.Sprintf("inputs=2 %s %s edit_shortcut=%t counters=%t", line("fresh", full, fullLex, fullWidth, cFresh, lFull), line("edit", inc, editLex, editWidth, cEdit, lEdit), editShortcut, countersOn), first)
+	status, first, completed := gradWorkRowsVerdict(fixtures, rows)
+	gradResult(6, status, fmt.Sprintf("fixtures=%d rows=%d/%d %s counters=%t", len(fixtures), completed, 2*len(fixtures), strings.Join(reports, " "), countersOn), first)
 }
 
 // gradCaps is the sorted capture list (name, start, end) of a query on a Go tree.
@@ -1912,7 +2072,7 @@ func TestGraduationQueries(t *testing.T) {
 	}
 	queries["missing-error-supertype"] = extra
 	inputs := gradInputs(t, c.name)
-	checked, diffs, viaLegacy, viaC := 0, 0, 0, 0
+	checked, diffs, viaPublicDefault, viaC := 0, 0, 0, 0
 	matchChecked, matchDiffs, defaultMatchDiffs := 0, 0, 0
 	matchFirst := ""
 	first := ""
@@ -1951,7 +2111,7 @@ func TestGraduationQueries(t *testing.T) {
 		}
 		lt, err := gradDefault(c.lang).Parse(in.Src)
 		if err != nil || lt == nil {
-			t.Fatalf("%s: legacy: %v", in.ID, err)
+			t.Fatalf("%s: default parser: %v", in.ID, err)
 		}
 		for _, qn := range names {
 			if !loaded[qn] {
@@ -1980,7 +2140,7 @@ func TestGraduationQueries(t *testing.T) {
 			}
 			viaC++
 			if !gradEqual(gradCaps(t, c.lang, lt, q), want) {
-				viaLegacy++
+				viaPublicDefault++
 			}
 			checked++
 			if gradNeg(7) {
@@ -2018,7 +2178,7 @@ func TestGraduationQueries(t *testing.T) {
 	if matchFirst != "" {
 		fmt.Printf("GRADNOTE item=7 %s\n", matchFirst)
 	}
-	gradResult(7, status, fmt.Sprintf("omitted=%s queries=%s load_errors=%d inputs=%d comparisons=%d differences=%d default_engine_differs_from_c=%d expected_from_c=%d match_comparisons=%d match_differences=%d default_engine_match_differences=%d", strings.Join(omitted, "+"), strings.Join(names, "+"), loadErrors, len(inputs), checked, diffs, viaLegacy, viaC, matchChecked, matchDiffs, defaultMatchDiffs), first)
+	gradResult(7, status, fmt.Sprintf("omitted=%s queries=%s load_errors=%d inputs=%d comparisons=%d differences=%d default_engine_differs_from_c=%d expected_from_c=%d match_comparisons=%d match_differences=%d default_engine_match_differences=%d", strings.Join(omitted, "+"), strings.Join(names, "+"), loadErrors, len(inputs), checked, diffs, viaPublicDefault, viaC, matchChecked, matchDiffs, defaultMatchDiffs), first)
 }
 
 // gradSized builds a source of about target bytes. JSON uses an array and
@@ -2044,16 +2204,11 @@ func gradSized(t *testing.T, name string, target int) []byte {
 	}
 	sample, _ := gradSample(t, name)
 	if name == "json" {
-		var b strings.Builder
-		b.WriteString("[\n")
-		for b.Len() < target {
-			if b.Len() > 2 {
-				b.WriteString(",\n")
-			}
-			b.WriteString(strings.TrimSpace(string(sample)))
+		out, err := ccoreJSONArray(sample, target)
+		if err != nil {
+			t.Fatalf("gradSized json seed for %s: %v", name, err)
 		}
-		b.WriteString("\n]\n")
-		return []byte(b.String())
+		return out
 	}
 	var out []byte
 	for len(out) < target {
@@ -2314,7 +2469,8 @@ func TestGraduationRSSChild(t *testing.T) {
 	fmt.Printf("GRADRSS arm=%s work=%s status=pass source=%q maxrss_kb=%d setup_rss_kb=%d bytes=%d core_fresh_served=%d core_incremental_served=%d\n", arm, work, sourceName, peakRSS, setupRSS, sourceBytes, servedDelta, incrDelta)
 }
 
-// Item 10: 20 rounds per size; the route side is timed here and the legacy
+// Item 10: 20 seeded rounds per size, each in its own candidate/baseline
+// process pair with alternating role order; the route side is timed here and the legacy
 // side by the pinned baseline binary (gotreesitter v0.59.0,
 // cgo_harness/legacybaseline, path in GRAD_LEGACY_BASELINE_BIN) on the same
 // source and sites, in its own process. A cell passes when the route's
@@ -2348,9 +2504,115 @@ func gradTimeCell(routeMedian, baselineMedian float64, negative bool) (effective
 }
 
 type gradBaselineTiming struct {
+	seed      int64
 	ms        float64
 	editMS    float64
 	reparseMS float64
+}
+
+// gradSeedOrder is the deterministic workload permutation for one seed. Both
+// builds receive this identical order from the gate.
+func gradSeedOrder(labels []string, seed int64) []string {
+	out := append([]string(nil), labels...)
+	rand.New(rand.NewSource(seed)).Shuffle(len(out), func(i, j int) { out[i], out[j] = out[j], out[i] })
+	return out
+}
+
+type gradSeedSchedule struct {
+	Seed           int64
+	Labels         []string
+	BaselineLabels []string
+	CandidateFirst bool
+}
+
+func gradSeedSchedules(seeds []int64, labels []string) []gradSeedSchedule {
+	out := make([]gradSeedSchedule, 0, len(seeds))
+	for i, seed := range seeds {
+		order := gradSeedOrder(labels, seed)
+		out = append(out, gradSeedSchedule{Seed: seed, Labels: order, BaselineLabels: append([]string(nil), order...), CandidateFirst: i%2 == 0})
+	}
+	return out
+}
+
+// gradValidateSeedSchedules rejects missing or duplicate seeds, non-permutation
+// workload orders, candidate/baseline order mismatches and non-alternating roles.
+func gradValidateSeedSchedules(schedules []gradSeedSchedule, labels []string, seeds []int64) string {
+	if len(schedules) != len(seeds) {
+		return fmt.Sprintf("seed schedules=%d, want %d seeds", len(schedules), len(seeds))
+	}
+	wantSeed := map[int64]bool{}
+	for _, seed := range seeds {
+		if seed == 0 {
+			return "seed 0 is not a seeded repetition"
+		}
+		if wantSeed[seed] {
+			return fmt.Sprintf("duplicate seed %d in required seeds", seed)
+		}
+		wantSeed[seed] = true
+	}
+	gotSeed := map[int64]bool{}
+	wantLabels := map[string]bool{}
+	for _, l := range labels {
+		wantLabels[l] = true
+	}
+	for i, sch := range schedules {
+		if !wantSeed[sch.Seed] {
+			return fmt.Sprintf("schedule %d has unexpected seed %d", i, sch.Seed)
+		}
+		if gotSeed[sch.Seed] {
+			return fmt.Sprintf("duplicate seed %d", sch.Seed)
+		}
+		gotSeed[sch.Seed] = true
+		if len(sch.Labels) != len(labels) || len(sch.BaselineLabels) != len(labels) {
+			return fmt.Sprintf("seed %d workload order has %d labels, want %d", sch.Seed, len(sch.Labels), len(labels))
+		}
+		seen := map[string]bool{}
+		for _, l := range sch.Labels {
+			if !wantLabels[l] || seen[l] {
+				return fmt.Sprintf("seed %d workload order visits %q more than once or not at all", sch.Seed, l)
+			}
+			seen[l] = true
+		}
+		if strings.Join(sch.Labels, ",") != strings.Join(sch.BaselineLabels, ",") {
+			return fmt.Sprintf("seed %d candidate and baseline workload orders differ", sch.Seed)
+		}
+		if wantFirst := i%2 == 0; sch.CandidateFirst != wantFirst {
+			return fmt.Sprintf("seed %d candidate-first=%t, want alternating %t", sch.Seed, sch.CandidateFirst, wantFirst)
+		}
+	}
+	for seed := range wantSeed {
+		if !gotSeed[seed] {
+			return fmt.Sprintf("missing seed %d", seed)
+		}
+	}
+	return ""
+}
+
+// gradBaselineTimingSetComplete requires exactly one observation per label
+// and seed, with no unseeded or duplicate observations.
+func gradBaselineTimingSetComplete(times map[string][]gradBaselineTiming, labels []string, seeds []int64) string {
+	wantSeed := map[int64]bool{}
+	for _, seed := range seeds {
+		wantSeed[seed] = true
+	}
+	for _, label := range labels {
+		seen := map[int64]bool{}
+		for _, timing := range times[label] {
+			if timing.seed == 0 || !wantSeed[timing.seed] {
+				return fmt.Sprintf("label %s has an unseeded or unexpected observation seed=%d", label, timing.seed)
+			}
+			if seen[timing.seed] {
+				return fmt.Sprintf("label %s has duplicate observations for seed %d", label, timing.seed)
+			}
+			seen[timing.seed] = true
+		}
+		for _, seed := range seeds {
+			if !seen[seed] {
+				return fmt.Sprintf("label %s is missing seed %d", label, seed)
+			}
+		}
+	}
+	return ""
 }
 
 // gradParseBaselineTimes parses GRADTIME lines printed by the legacy
@@ -2373,6 +2635,9 @@ func gradParseBaselineTimes(out string) map[string][]gradBaselineTiming {
 			continue
 		}
 		timing := gradBaselineTiming{ms: ms}
+		if v, err := strconv.ParseInt(fields["seed"], 10, 64); err == nil {
+			timing.seed = v
+		}
 		if v, err := strconv.ParseFloat(fields["edit_ms"], 64); err == nil {
 			timing.editMS = v
 		}
@@ -2392,7 +2657,7 @@ type gradBaselineSite struct {
 
 // gradLegacyBaselineTimes writes src and sites to a temporary folder and
 // runs the baseline binary's time mode on them for one size.
-func gradLegacyBaselineTimes(bin string, lang string, size int, src []byte, sites []gradTypedSite, rounds int) (map[string][]gradBaselineTiming, error) {
+func gradLegacyBaselineTimes(bin string, lang string, size int, src []byte, sites []gradTypedSite, seed int64, order []string) (map[string][]gradBaselineTiming, error) {
 	dir, err := os.MkdirTemp("", "grad-baseline-time-*")
 	if err != nil {
 		return nil, err
@@ -2414,7 +2679,7 @@ func gradLegacyBaselineTimes(bin string, lang string, size int, src []byte, site
 	if err := os.WriteFile(sitesPath, siteBytes, 0o644); err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(bin, "time", "-lang", lang, "-source", srcPath, "-sites", sitesPath, "-rounds", strconv.Itoa(rounds), "-size-kib", strconv.Itoa(size>>10))
+	cmd := exec.Command(bin, "time", "-lang", lang, "-source", srcPath, "-sites", sitesPath, "-seed", strconv.FormatInt(seed, 10), "-order", strings.Join(order, ","), "-size-kib", strconv.Itoa(size>>10))
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = io.MultiWriter(os.Stdout, &stdout)
 	cmd.Stderr = &stderr
@@ -2430,10 +2695,8 @@ func gradLegacyBaselineTimes(bin string, lang string, size int, src []byte, site
 	for _, st := range sites {
 		labels = append(labels, st.label)
 	}
-	for _, label := range labels {
-		if len(times[label]) != rounds {
-			return nil, fmt.Errorf("legacy baseline printed %d %s timings, want %d", len(times[label]), label, rounds)
-		}
+	if problem := gradBaselineTimingSetComplete(times, labels, []int64{seed}); problem != "" {
+		return nil, fmt.Errorf("legacy baseline seed %d timings incomplete: %s", seed, problem)
 	}
 	return times, nil
 }
@@ -2451,6 +2714,7 @@ func TestGraduationTime(t *testing.T) {
 	}
 	status, first := "pass", ""
 	var parts, unavailable []string
+	seedReceipt := ""
 	for _, size := range []int{32 << 10, 137 << 10, 1 << 20} {
 		src, sourceName := gradCleanSource(t, c, size)
 		if src == nil {
@@ -2499,23 +2763,59 @@ func TestGraduationTime(t *testing.T) {
 			}
 			next.Release()
 		}
-		fresh := []float64{}
-		totals, edits, reparses := map[string][]float64{}, map[string][]float64{}, map[string][]float64{}
+		labels := []string{"fresh"}
+		siteByLabel := map[string]gradTypedSite{}
 		for _, st := range sites {
-			totals[st.label], edits[st.label], reparses[st.label] = []float64{}, []float64{}, []float64{}
+			labels = append(labels, st.label)
+			siteByLabel[st.label] = st
 		}
-		for seed := 1; seed <= rounds; seed++ {
-			_, beforeFresh, beforeIncr := bind.RouteCounters()
-			runtime.GC()
-			t0 := time.Now()
-			tree, err := rp.Parse(src)
-			duration := time.Since(t0)
-			if err != nil || tree == nil {
-				t.Fatalf("fresh parse: %v", err)
+		seeds := make([]int64, rounds)
+		for i := range seeds {
+			seeds[i] = int64(i + 1)
+		}
+		schedules := gradSeedSchedules(seeds, labels)
+		if problem := gradValidateSeedSchedules(schedules, labels, seeds); problem != "" {
+			status = "fail"
+			if first == "" {
+				first = problem
 			}
-			fresh = append(fresh, float64(duration.Nanoseconds())/1e6)
-			tree.Release()
-			for _, st := range sites {
+			break
+		}
+		var schedParts []string
+		for _, sch := range schedules {
+			role := "baseline-first"
+			if sch.CandidateFirst {
+				role = "candidate-first"
+			}
+			schedParts = append(schedParts, fmt.Sprintf("%d:%s:%s", sch.Seed, strings.Join(sch.Labels, ">"), role))
+		}
+		seedReceipt = strings.Join(schedParts, ";")
+		routeVals := map[string][]float64{}
+		routeEdits := map[string][]float64{}
+		routeReparses := map[string][]float64{}
+		baseVals := map[string][]float64{}
+		baseEdits := map[string][]float64{}
+		baseReparses := map[string][]float64{}
+		for _, label := range labels {
+			routeVals[label], routeEdits[label], routeReparses[label] = []float64{}, []float64{}, []float64{}
+			baseVals[label], baseEdits[label], baseReparses[label] = []float64{}, []float64{}, []float64{}
+		}
+		measureRoute := func(sch gradSeedSchedule) {
+			_, beforeFresh, beforeIncr := bind.RouteCounters()
+			for _, label := range sch.Labels {
+				if label == "fresh" {
+					runtime.GC()
+					t0 := time.Now()
+					tree, err := rp.Parse(src)
+					duration := time.Since(t0)
+					if err != nil || tree == nil {
+						t.Fatalf("fresh parse: %v", err)
+					}
+					routeVals["fresh"] = append(routeVals["fresh"], float64(duration.Nanoseconds())/1e6)
+					tree.Release()
+					continue
+				}
+				st := siteByLabel[label]
 				base, err := rp.Parse(src)
 				if err != nil || base == nil {
 					t.Fatalf("edit base: %v", err)
@@ -2531,9 +2831,9 @@ func TestGraduationTime(t *testing.T) {
 				if err != nil || next == nil {
 					t.Fatalf("edit reparse: %v", err)
 				}
-				totals[st.label] = append(totals[st.label], float64(totalDuration.Nanoseconds())/1e6)
-				edits[st.label] = append(edits[st.label], float64(editDuration.Nanoseconds())/1e6)
-				reparses[st.label] = append(reparses[st.label], float64(reparseDuration.Nanoseconds())/1e6)
+				routeVals[st.label] = append(routeVals[st.label], float64(totalDuration.Nanoseconds())/1e6)
+				routeEdits[st.label] = append(routeEdits[st.label], float64(editDuration.Nanoseconds())/1e6)
+				routeReparses[st.label] = append(routeReparses[st.label], float64(reparseDuration.Nanoseconds())/1e6)
 				if base != next {
 					base.Release()
 				}
@@ -2541,35 +2841,56 @@ func TestGraduationTime(t *testing.T) {
 			}
 			_, afterFresh, afterIncr := bind.RouteCounters()
 			if afterFresh-beforeFresh != int64(1+len(sites)) || afterIncr-beforeIncr != int64(len(sites)) {
-				t.Fatalf("item 10 input=%s size=%d round=%d fresh=%d want=%d incremental=%d want=%d", "route", size, seed, afterFresh-beforeFresh, 1+len(sites), afterIncr-beforeIncr, len(sites))
+				t.Fatalf("item 10 input=%s size=%d seed=%d fresh=%d want=%d incremental=%d want=%d", "route", size, sch.Seed, afterFresh-beforeFresh, 1+len(sites), afterIncr-beforeIncr, len(sites))
 			}
 		}
-		baseTimes, err := gradLegacyBaselineTimes(bin, c.name, size, src, sites, rounds)
-		if err != nil {
-			status = "fail"
-			if first == "" {
-				first = err.Error()
+		measureBaseline := func(sch gradSeedSchedule) error {
+			times, err := gradLegacyBaselineTimes(bin, c.name, size, src, sites, sch.Seed, sch.Labels)
+			if err != nil {
+				return err
 			}
+			for _, label := range labels {
+				timing := times[label][0]
+				baseVals[label] = append(baseVals[label], timing.ms)
+				baseEdits[label] = append(baseEdits[label], timing.editMS)
+				baseReparses[label] = append(baseReparses[label], timing.reparseMS)
+			}
+			return nil
+		}
+		failed := false
+		for _, sch := range schedules {
+			var berr error
+			if sch.CandidateFirst {
+				measureRoute(sch)
+				berr = measureBaseline(sch)
+			} else {
+				berr = measureBaseline(sch)
+				measureRoute(sch)
+			}
+			if berr != nil {
+				status = "fail"
+				if first == "" {
+					first = berr.Error()
+				}
+				failed = true
+				break
+			}
+		}
+		if failed {
 			break
 		}
 		compare := func(label string, routeValues []float64) {
 			mr := gradMedian(routeValues)
-			timings := baseTimes[label]
-			baseValues := make([]float64, 0, len(timings))
-			baseEdits := make([]float64, 0, len(timings))
-			baseReparses := make([]float64, 0, len(timings))
-			for _, timing := range timings {
-				baseValues = append(baseValues, timing.ms)
-				baseEdits = append(baseEdits, timing.editMS)
-				baseReparses = append(baseReparses, timing.reparseMS)
-			}
+			baseValues := baseVals[label]
+			baseEdits := baseEdits[label]
+			baseReparses := baseReparses[label]
 			ml := gradMedian(baseValues)
 			effectiveBaseline, pass := gradTimeCell(mr, ml, gradNeg(10))
 			lo0, hi0 := gradRange(routeValues)
 			lo1, hi1 := gradRange(baseValues)
 			part := fmt.Sprintf("%s@%dKiB source=%q bytes=%d route=%.2fms[%.2f-%.2f] baseline=%.2fms[%.2f-%.2f]", label, size>>10, sourceName, len(src), mr, lo0, hi0, effectiveBaseline, lo1, hi1)
 			if label != "fresh" {
-				part += fmt.Sprintf(" route_edit=%.2fms route_reparse=%.2fms baseline_edit=%.2fms baseline_reparse=%.2fms", gradMedian(edits[label]), gradMedian(reparses[label]), gradMedian(baseEdits), gradMedian(baseReparses))
+				part += fmt.Sprintf(" route_edit=%.2fms route_reparse=%.2fms baseline_edit=%.2fms baseline_reparse=%.2fms", gradMedian(routeEdits[label]), gradMedian(routeReparses[label]), gradMedian(baseEdits), gradMedian(baseReparses))
 			}
 			parts = append(parts, part)
 			if !pass {
@@ -2579,15 +2900,15 @@ func TestGraduationTime(t *testing.T) {
 				}
 			}
 		}
-		compare("fresh", fresh)
+		compare("fresh", routeVals["fresh"])
 		for _, st := range sites {
-			compare(st.label, totals[st.label])
+			compare(st.label, routeVals[st.label])
 		}
 	}
 	if status == "pass" && len(unavailable) > 0 {
 		status, first = "na", strings.Join(unavailable, "; ")
 	}
-	gradResult(10, status, fmt.Sprintf("rounds=%d baseline=v0.59.0 cells: %s", rounds, strings.Join(parts, " ")), first)
+	gradResult(10, status, fmt.Sprintf("rounds=%d seeds=%d baseline=v0.59.0 seed_schedules=%s cells: %s", rounds, rounds, seedReceipt, strings.Join(parts, " ")), first)
 }
 
 // gradSymDiff names the first capture that only one side has.

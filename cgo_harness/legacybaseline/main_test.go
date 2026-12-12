@@ -83,3 +83,16 @@ func TestReadTimeSites_Scenario(t *testing.T) {
 		t.Fatalf("sites = %+v", sites)
 	}
 }
+
+func TestValidateTimeOrder_Scenario(t *testing.T) {
+	sites := []timeSite{{Label: "edit"}, {Label: "typed"}}
+	order, err := validateTimeOrder("typed,fresh,edit", sites)
+	if err != nil || len(order) != 3 || order[0] != "typed" {
+		t.Fatalf("validateTimeOrder good = %v, err %v", order, err)
+	}
+	for _, bad := range []string{"fresh,edit", "fresh,edit,edit", "fresh,edit,unknown", "fresh,fresh,edit"} {
+		if _, err := validateTimeOrder(bad, sites); err == nil {
+			t.Fatalf("validateTimeOrder(%q) accepted, want rejection", bad)
+		}
+	}
+}

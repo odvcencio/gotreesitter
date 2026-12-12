@@ -56,4 +56,31 @@ func TestGradParseBaselineTimes_Scenario(t *testing.T) {
 	if got := gradMedian(vals); got != 10.5 {
 		t.Fatalf("fresh median = %v, want 10.5", got)
 	}
+	// A9-19: incomplete observation sets are rejected before medians.
+	labels := []string{"fresh", "edit"}
+	seeds := []int64{1, 2}
+	if problem := gradBaselineTimingSetComplete(times, labels, seeds); problem != "" {
+		t.Fatalf("complete timing set rejected: %s", problem)
+	}
+	missing := map[string][]gradBaselineTiming{
+		"fresh": {times["fresh"][0], times["fresh"][1]},
+		"edit":  {times["edit"][0]},
+	}
+	if problem := gradBaselineTimingSetComplete(missing, labels, seeds); problem == "" {
+		t.Fatal("missing seed observation accepted")
+	}
+	dup := map[string][]gradBaselineTiming{
+		"fresh": {times["fresh"][0], times["fresh"][0]},
+		"edit":  {times["edit"][0], times["edit"][1]},
+	}
+	if problem := gradBaselineTimingSetComplete(dup, labels, seeds); problem == "" {
+		t.Fatal("duplicate seed observation accepted")
+	}
+	unseeded := map[string][]gradBaselineTiming{
+		"fresh": {{ms: 1}, {ms: 2}},
+		"edit":  {{ms: 1}, {ms: 2}},
+	}
+	if problem := gradBaselineTimingSetComplete(unseeded, labels, seeds); problem == "" {
+		t.Fatal("unseeded observations accepted")
+	}
 }

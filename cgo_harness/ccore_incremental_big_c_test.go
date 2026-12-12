@@ -224,13 +224,13 @@ func TestCcoreBigChain(t *testing.T) {
 }
 
 // BenchmarkCcoreBigEdit times edit and reparse of the three edits
-// for the core, legacy and C (C through the binding, input callbacks included).
+// for the direct core, the public parser and C (C through the binding, input callbacks included).
 func BenchmarkCcoreBigEdit(b *testing.B) {
 	gl, cl := ccoreLanguages(b, "go")
 	src, names, srcs, edits := ccoreBigEdits(b)
 	var cases []benchorder.Case
 	for i := range edits {
-		for _, arm := range []string{"core", "legacy", "c"} {
+		for _, arm := range []string{"core", "public", "c"} {
 			i, arm := i, arm
 			cases = append(cases, benchorder.Case{Label: names[i] + "_" + arm, Run: func(b *testing.B) {
 				var editNs, parseNs, relNs int64
@@ -254,7 +254,7 @@ func BenchmarkCcoreBigEdit(b *testing.B) {
 						relNs += time.Since(r0).Nanoseconds()
 						b.StartTimer()
 					}
-				case "legacy":
+				case "public":
 					p := g.NewParser(gl)
 					e := g.InputEdit{StartByte: edits[i].StartByte, OldEndByte: edits[i].OldEndByte, NewEndByte: edits[i].NewEndByte,
 						StartPoint:  g.Point{Row: edits[i].StartRow, Column: edits[i].StartCol},

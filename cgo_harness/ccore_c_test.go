@@ -3,7 +3,7 @@
 package cgoharness
 
 // internal/ccore against pinned C: trace equality with C's logger,
-// visible-tree digests, determinism, and timing arms (core, legacy, C).
+// visible-tree digests, determinism, and timing arms (direct core, public, C).
 
 import (
 	"crypto/sha256"
@@ -89,17 +89,27 @@ func ccoreManifestSampleOther(t testing.TB, lang string) []byte {
 	return nil
 }
 
-func ccoreJSON1M(sample []byte) []byte {
+// ccoreJSONArray grows sample into a JSON array of about target bytes. A
+// seed with no non-whitespace bytes cannot grow the array and is an error.
+func ccoreJSONArray(sample []byte, target int) ([]byte, error) {
+	trimmed := strings.TrimSpace(string(sample))
+	if trimmed == "" {
+		return nil, fmt.Errorf("JSON growth seed is empty after trimming whitespace")
+	}
 	var b strings.Builder
 	b.WriteString("[\n")
-	for b.Len() < 1<<20 {
+	for b.Len() < target {
 		if b.Len() > 2 {
 			b.WriteString(",\n")
 		}
-		b.Write([]byte(strings.TrimSpace(string(sample))))
+		b.WriteString(trimmed)
 	}
 	b.WriteString("\n]\n")
-	return []byte(b.String())
+	return []byte(b.String()), nil
+}
+
+func ccoreJSON1M(sample []byte) ([]byte, error) {
+	return ccoreJSONArray(sample, 1<<20)
 }
 
 func ccoreInputs(t testing.TB, lang string, small bool) []ccoreInput {
@@ -112,7 +122,11 @@ func ccoreInputs(t testing.TB, lang string, small bool) []ccoreInput {
 		s := ccoreManifestSample(t, "json")
 		out = append(out, ccoreInput{"json/sample", s})
 		if !small {
-			out = append(out, ccoreInput{"json/1M", ccoreJSON1M(s)})
+			big, err := ccoreJSON1M(s)
+			if err != nil {
+				t.Fatalf("json/1M growth seed: %v", err)
+			}
+			out = append(out, ccoreInput{"json/1M", big})
 		}
 	case "go-rec-a":
 		// Line E of the recovery prototype: 5 certified fixtures, 5 + 5 with an
@@ -411,16 +425,16 @@ func TestCcoreDigest(t *testing.T) {
 		t.Fatal(err)
 	}
 	spike := ccoreNew(gl)
-	legacy := g.NewParser(gl)
+	publicParser := g.NewParser(gl)
 	doubleTrees, zeroNodes, balanceChecks, balanceRefusals, allocRecs, reachRecs := 0, 0, 0, 0, 0, 0
 	checked := 0
 	for _, in := range ccoreInputs(t, name, false) {
 		checked++
-		legacyEq := false
-		if os.Getenv("CCORE_LEGACY") != "" {
-			if lt, err := legacy.Parse(in.Src); err == nil {
+		publicEq := false
+		if os.Getenv("CCORE_PUBLIC_EQ_C") != "" {
+			if lt, err := publicParser.Parse(in.Src); err == nil {
 				ct := cp.Parse(in.Src, nil)
-				legacyEq = ccoreLegacyDigest(lt, gl) == ccoreCDigest(ct)
+				publicEq = ccoreLegacyDigest(lt, gl) == ccoreCDigest(ct)
 				ct.Close()
 				lt.Release()
 			}
@@ -449,8 +463,8 @@ func TestCcoreDigest(t *testing.T) {
 		det := stop2 == stop && spike.Digest() == sd && spike.ArenaDigest() == ad
 		spikeEnd := spike.RootEnd() // read before the release: the package reads only live trees
 		spike.ReleaseLast()
-		fmt.Printf("CCDIGEST input=%s bytes=%d stop=%q equal=%t deterministic=%t c_error=%t c_end=%d spike_end=%d steps=%d tokens=%d max_versions=%d multi_tokens=%d arena_bytes=%d legacy_eq_c=%t\n",
-			in.ID, len(in.Src), stop, sd == cd && stop == "", det, cerr, cend, spikeEnd, steps, tokens, maxv, multi, arena, legacyEq)
+		fmt.Printf("CCDIGEST input=%s bytes=%d stop=%q equal=%t deterministic=%t c_error=%t c_end=%d spike_end=%d steps=%d tokens=%d max_versions=%d multi_tokens=%d arena_bytes=%d public_eq_c=%t\n",
+			in.ID, len(in.Src), stop, sd == cd && stop == "", det, cerr, cend, spikeEnd, steps, tokens, maxv, multi, arena, publicEq)
 		ccoreExpect(t, sd == cd && stop == "", "%s: the digest differs from C (stop %q)", in.ID, stop)
 		ccoreExpect(t, det, "%s: two parses give different results", in.ID)
 	}
@@ -471,6 +485,33 @@ func TestCcoreDigest(t *testing.T) {
 }
 
 // BenchmarkCcore runs the arms of design section 7.
+// ccoreBenchmarkArm identifies one benchmark arm by the configuration it
+// executes and the operation it times. Two labels with the same pair are the
+// same arm under two names and must not both be kept.
+type ccoreBenchmarkArm struct {
+	Label         string
+	Configuration string
+	Operation     string
+}
+
+func ccoreBenchmarkArmDefinitions() []ccoreBenchmarkArm {
+	return []ccoreBenchmarkArm{
+		{Label: "spike", Configuration: "direct-core", Operation: "fresh"},
+		{Label: "spikewalk", Configuration: "direct-core", Operation: "fresh+walk"},
+		{Label: "paired", Configuration: "direct-core", Operation: "fresh-paired-c"},
+		{Label: "public", Configuration: "public", Operation: "fresh"},
+		{Label: "c", Configuration: "c", Operation: "fresh"},
+		{Label: "spike-set", Configuration: "direct-core", Operation: "fresh-set"},
+		{Label: "public-set", Configuration: "public", Operation: "fresh-set"},
+		{Label: "c-set", Configuration: "c", Operation: "fresh-set"},
+		{Label: "core", Configuration: "direct-core", Operation: "incremental"},
+		{Label: "public-incr", Configuration: "public", Operation: "incremental"},
+		{Label: "c-incr", Configuration: "c", Operation: "incremental"},
+		{Label: "public-tree", Configuration: "public", Operation: "incremental-traversal"},
+		{Label: "c-tree", Configuration: "c", Operation: "incremental-traversal"},
+	}
+}
+
 func BenchmarkCcore(b *testing.B) {
 	name := os.Getenv("CCORE_LANG")
 	if name == "" {
@@ -523,18 +564,7 @@ func BenchmarkCcore(b *testing.B) {
 						b.Fatal(err)
 					}
 					ccorePairedFresh(b, sp, cp, in.Src)
-				case "legacy":
-					p := g.NewParser(gl)
-					b.ReportAllocs()
-					b.ResetTimer()
-					for i := 0; i < b.N; i++ {
-						tree, err := p.Parse(in.Src)
-						if err != nil {
-							b.Fatal(err)
-						}
-						tree.Release()
-					}
-				case "compact":
+				case "public":
 					p := g.NewParser(gl)
 					if tree, err := p.Parse(in.Src); err == nil {
 						tree.Release()
@@ -560,6 +590,8 @@ func BenchmarkCcore(b *testing.B) {
 						tree := cp.Parse(in.Src, nil)
 						tree.Close()
 					}
+				default:
+					b.Fatalf("unknown benchmark arm %q (genuine legacy evidence uses the pinned legacybaseline build)", arm)
 				}
 			}})
 		}
@@ -568,7 +600,7 @@ func BenchmarkCcore(b *testing.B) {
 }
 
 // BenchmarkCcoreSet times one parse of every input of a set per
-// operation, for the spike, legacy and C, plus the clean sample of the same
+// operation, for the direct core, the public parser and C, plus the clean sample of the same
 // language (the broken-against-clean comparison).
 func BenchmarkCcoreSet(b *testing.B) {
 	name := os.Getenv("CCORE_LANG")
@@ -582,7 +614,7 @@ func BenchmarkCcoreSet(b *testing.B) {
 		cleanLang = "json"
 	}
 	clean := []ccoreInput{{"clean", ccoreManifestSample(b, cleanLang)}}
-	for _, arm := range []string{"spike", "legacy", "c"} {
+	for _, arm := range []string{"spike", "public", "c"} {
 		for _, set := range []struct {
 			id  string
 			ins []ccoreInput
@@ -590,7 +622,7 @@ func BenchmarkCcoreSet(b *testing.B) {
 			arm, set := arm, set
 			b.Run(set.id+"/"+arm, func(b *testing.B) {
 				sp := ccoreNew(gl)
-				lp := g.NewParser(gl)
+				pp := g.NewParser(gl)
 				cp := sitter.NewParser()
 				defer cp.Close()
 				if err := cp.SetLanguage(cl); err != nil {
@@ -604,8 +636,8 @@ func BenchmarkCcoreSet(b *testing.B) {
 						case "spike":
 							sp.Parse(in.Src, nil)
 							sp.ReleaseLast()
-						case "legacy":
-							if tree, err := lp.Parse(in.Src); err == nil {
+						case "public":
+							if tree, err := pp.Parse(in.Src); err == nil {
 								tree.Release()
 							}
 						case "c":

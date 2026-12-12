@@ -30,7 +30,7 @@
 #   GRAD <language> item=<n> <pass|fail|n/a> <numbers> [first failing input]
 # A check that did not run prints n/a with the reason; n/a does not pass in
 # gate mode.
-# --report --census may set CCORE_VIEWS=0|1.
+# --report --census may set CCORE_VIEWS=1 (0 is unsupported: views are unified).
 # All other runs reject CCORE_VIEWS and use the build default.
 # GTS_ADMISSION_CANDIDATE is unset so it cannot change the default route.
 #
@@ -341,6 +341,9 @@ if [ "${1:-}" = "--self-test" ]; then
   out=$(env -u CCORE_VIEWS -u GRAD_CENSUS -u GRAD_NEGATIVE CCORE_VIEWS=0 bash "$0" --report json 2>&1); rc=$?
   ok "CCORE_VIEWS without --census is refused" "$rc" "2"
   ok "CCORE_VIEWS refusal message" "$out" "graduation_gate.sh: CCORE_VIEWS is for --report --census; the gate measures the default views switch"
+  out=$(env -u CCORE_VIEWS -u GRAD_CENSUS -u GRAD_NEGATIVE CCORE_VIEWS=0 bash "$0" --report --census json 2>&1); rc=$?
+  ok "CCORE_VIEWS=0 in census is refused" "$rc" "2"
+  ok "CCORE_VIEWS=0 census refusal message" "$out" "graduation_gate.sh: unsupported CCORE_VIEWS=0: views are unified; use CCORE_VIEWS=1 or unset CCORE_VIEWS"
   out=$(env -u CCORE_VIEWS -u GRAD_CENSUS -u GRAD_NEGATIVE bash "$0" --report --items 0 --self-test-gate 2>&1); rc=$?
   ok "--report --items 0 is accepted" "$rc" "0"
   ok "--report --items 0 reports item 0" "$(grep -c 'item=0' <<<"$out")" "1"
@@ -383,6 +386,8 @@ stop_if_needed() { if [ "$report" = 0 ] && [ "$LAST_STATUS" != pass ]; then echo
 if [ "$census" = 1 ] && [ "$report" = 0 ]; then echo "graduation_gate.sh: --census needs --report" >&2; exit 2; fi
 if [ "$items_set" = 1 ] && [ "$report" = 0 ]; then echo "graduation_gate.sh: --items needs --report (a gate run runs every item)" >&2; exit 2; fi
 if [ "$census" = 0 ] && [ "${CCORE_VIEWS+x}" = x ]; then echo "graduation_gate.sh: CCORE_VIEWS is for --report --census; the gate measures the default views switch" >&2; exit 2; fi
+if [ "$census" = 1 ] && [ "${CCORE_VIEWS:-}" = "0" ]; then echo "graduation_gate.sh: unsupported CCORE_VIEWS=0: views are unified; use CCORE_VIEWS=1 or unset CCORE_VIEWS" >&2; exit 2; fi
+if [ "$census" = 1 ] && [ -n "${CCORE_VIEWS:-}" ] && [ "${CCORE_VIEWS:-}" != "1" ]; then echo "graduation_gate.sh: invalid CCORE_VIEWS=${CCORE_VIEWS}: want 1 or unset" >&2; exit 2; fi
 if [ "$errreuse" = 1 ] && [ "$census" = 0 ]; then echo "graduation_gate.sh: --err-reuse needs --report --census" >&2; exit 2; fi
 if [ "$census" = 1 ]; then export GRAD_CENSUS=1; fi
 if [ "$errreuse" = 1 ]; then export GRAD_ERR_REUSE=1; fi

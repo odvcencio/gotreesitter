@@ -232,6 +232,23 @@ func CcoreTestViewsEnabled() bool {
 	return engine.CcoreTestViewsEnabled()
 }
 
+func CcoreTestSupportedViewSelection(selection string) (bool, error) {
+	return engine.CcoreTestSupportedViewSelection(selection)
+}
+
+func CcoreTestShortcutOffForTest() bool {
+	return engine.CcoreTestShortcutOffForTest()
+}
+
+func CcoreTestNodeCoreHandle(n *gts.Node) (uint64, bool, bool) {
+	return engine.CcoreTestNodeCoreHandle((*engine.Node)(unsafe.Pointer(n)))
+}
+
+func ParseWithExpiredDeadlineForTests(p *gts.Parser, source []byte) (*gts.Tree, error) {
+	et, err := engine.ParseWithExpiredDeadlineForTests(engParser(p), source)
+	return pubTree(et), err
+}
+
 func CcoreTestViewHeaders(t *gts.Tree) (int64, bool) {
 	return engine.CcoreTestViewHeaders(engTree(t))
 }
