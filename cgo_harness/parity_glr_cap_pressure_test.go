@@ -178,7 +178,7 @@ func TestParityGLRCapPressureTopLanguages(t *testing.T) {
 		cc := cc
 		t.Run(fmt.Sprintf("%s/%s", cc.lang, cc.name), func(t *testing.T) {
 			tc := parityCase{name: cc.lang, source: string(cc.source)}
-			runParityCase(t, tc, "glr-cap-pressure-"+cc.name, cc.source)
+			runParityCaseRequired(t, tc, "glr-cap-pressure-"+cc.name, cc.source)
 			assertGLRCapPressureRuntime(t, tc, cc.source, cGLRWidth(t, tc, cc.source))
 		})
 	}

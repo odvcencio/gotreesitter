@@ -215,7 +215,7 @@ func TestParityCorpusFreshParse(t *testing.T) {
 			if reason, unstable := unstableParityCorpusLangs[doc.lang]; unstable && !includeUnstableParityCorpusLangs() {
 				t.Skipf("unstable corpus parity disabled by default: %s", reason)
 			}
-			runParityCase(t, parityCase{name: doc.lang}, doc.label, doc.source)
+			runParityCaseRequired(t, parityCase{name: doc.lang}, doc.label, doc.source)
 		})
 	}
 }

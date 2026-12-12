@@ -76,7 +76,7 @@ func TestParityIssue3Repros(t *testing.T) {
 			if reason := paritySkipReason(tc.name); reason != "" {
 				t.Skipf("known mismatch: %s", reason)
 			}
-			runParityCase(t, tc, "issue3", normalizedSource(tc.name, tc.source))
+			runParityCaseRequired(t, tc, "issue3", normalizedSource(tc.name, tc.source))
 		})
 	}
 }

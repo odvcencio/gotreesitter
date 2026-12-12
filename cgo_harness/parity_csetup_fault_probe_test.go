@@ -15,6 +15,21 @@ import (
 	sitter "github.com/tree-sitter/go-tree-sitter"
 )
 
+// parityCSetupProbeMarker is the unique marker carried by every fault the
+// probe child injects, next to the "undefined symbol" wording the
+// diagnostic classification recognises. The parent requires this exact
+// marker for the runner and stage it requested (FU-093): an organic
+// undefined-symbol load failure reaches --- FAIL/--- SKIP with the same
+// wording but without the marker, and a fault fired at an earlier stage
+// carries only that stage's marker.
+func parityCSetupProbeMarker(runner, stage string) string {
+	return fmt.Sprintf("injected-probe-fault runner=%s stage=%s", runner, stage)
+}
+
+func parityCSetupProbeOutputHasMarker(out, runner, stage string) bool {
+	return strings.Contains(out, parityCSetupProbeMarker(runner, stage))
+}
+
 // TestParitySetupVerdict pins the pure skip-or-fail decision shared by the
 // C-setup call sites: required mode fails on a classified undefined-symbol
 // error and on a *sitter.QueryError of kind Structure; diagnostic mode
@@ -70,15 +85,24 @@ func TestParityCSetupFaultProbeChild(t *testing.T) {
 	}
 	runner := os.Getenv("GTS_PARITY_SETUP_PROBE_RUNNER")
 	required := os.Getenv("GTS_PARITY_SETUP_PROBE_MODE") == "required"
+	// GTS_PARITY_SETUP_PROBE_FIRE_STAGE overrides the stage at which the
+	// hook actually fires (default: the requested stage). The FU-093
+	// wrong-stage control uses it to inject an undefined-symbol fault at
+	// load while the parent expects setlanguage.
+	fireStage := os.Getenv("GTS_PARITY_SETUP_PROBE_FIRE_STAGE")
+	if fireStage == "" {
+		fireStage = stage
+	}
 
 	parityCSetupFault = func(lang, s string) error {
-		if lang != "go" || s != stage {
+		if lang != "go" || s != fireStage {
 			return nil
 		}
+		marker := parityCSetupProbeMarker(runner, s)
 		if s == "query" {
-			return &sitter.QueryError{Kind: sitter.QueryErrorStructure, Message: "undefined symbol: injected query fault"}
+			return &sitter.QueryError{Kind: sitter.QueryErrorStructure, Message: marker + ": undefined symbol: injected query fault"}
 		}
-		return errors.New("injected fault: undefined symbol: tree_sitter_go_external_scanner_create")
+		return errors.New(marker + ": undefined symbol: tree_sitter_go_external_scanner_create")
 	}
 	defer func() { parityCSetupFault = nil }()
 
@@ -98,7 +122,7 @@ func TestParityCSetupFaultProbeChild(t *testing.T) {
 	default:
 		t.Fatalf("unknown probe runner %q", runner)
 	}
-	t.Fatalf("probe runner returned without acting on injected %s fault (runner=%s required=%v)", stage, runner, required)
+	t.Fatalf("probe runner returned without acting on injected %s fault (runner=%s required=%v)", fireStage, runner, required)
 }
 
 // TestParityCSetupFaultProbe re-executes the test binary once per C-setup
@@ -130,8 +154,8 @@ func TestParityCSetupFaultProbe(t *testing.T) {
 			if !strings.Contains(out, "--- FAIL") || strings.Contains(out, "--- SKIP") {
 				t.Fatalf("required %s/%s: probe child output must contain --- FAIL and no --- SKIP, err=%v\n%s", tc.runner, tc.stage, err, out)
 			}
-			if !strings.Contains(out, "undefined symbol") {
-				t.Fatalf("required %s/%s: probe child output must mention the injected fault, err=%v\n%s", tc.runner, tc.stage, err, out)
+			if !parityCSetupProbeOutputHasMarker(out, tc.runner, tc.stage) {
+				t.Fatalf("required %s/%s: probe child output must mention the injected marker %q, err=%v\n%s", tc.runner, tc.stage, parityCSetupProbeMarker(tc.runner, tc.stage), err, out)
 			}
 
 			out, err = runParityCSetupProbeChild(t, tc.runner, tc.stage, "diagnostic")
@@ -141,8 +165,8 @@ func TestParityCSetupFaultProbe(t *testing.T) {
 			if !strings.Contains(out, "--- SKIP") || strings.Contains(out, "--- FAIL") {
 				t.Fatalf("diagnostic %s/%s: probe child output must contain --- SKIP and no --- FAIL, err=%v\n%s", tc.runner, tc.stage, err, out)
 			}
-			if !strings.Contains(out, "undefined symbol") {
-				t.Fatalf("diagnostic %s/%s: probe child output must mention the injected fault, err=%v\n%s", tc.runner, tc.stage, err, out)
+			if !parityCSetupProbeOutputHasMarker(out, tc.runner, tc.stage) {
+				t.Fatalf("diagnostic %s/%s: probe child output must mention the injected marker %q, err=%v\n%s", tc.runner, tc.stage, parityCSetupProbeMarker(tc.runner, tc.stage), err, out)
 			}
 		})
 	}
@@ -150,12 +174,21 @@ func TestParityCSetupFaultProbe(t *testing.T) {
 
 func runParityCSetupProbeChild(t *testing.T, runner, stage, mode string) (string, error) {
 	t.Helper()
+	return runParityCSetupProbeChildWithFireStage(t, runner, stage, stage, mode)
+}
+
+// runParityCSetupProbeChildWithFireStage runs the probe child requesting
+// stage but with its hook firing at fireStage. Equal values are the real
+// probe legs; differing values are the FU-093 wrong-stage control.
+func runParityCSetupProbeChildWithFireStage(t *testing.T, runner, stage, fireStage, mode string) (string, error) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestParityCSetupFaultProbeChild$", "-test.v", "-test.count=1")
 	cmd.Env = append(os.Environ(),
 		"GTS_PARITY_SETUP_PROBE_RUNNER="+runner,
 		"GTS_PARITY_SETUP_PROBE_STAGE="+stage,
+		"GTS_PARITY_SETUP_PROBE_FIRE_STAGE="+fireStage,
 		"GTS_PARITY_SETUP_PROBE_MODE="+mode,
 	)
 	out, err := cmd.CombinedOutput()
@@ -163,4 +196,52 @@ func runParityCSetupProbeChild(t *testing.T, runner, stage, mode string) (string
 		return string(out), fmt.Errorf("probe child timed out: %w", ctx.Err())
 	}
 	return string(out), err
+}
+
+// TestParityCSetupFaultProbeMarkerRejectsOrganicUndefinedSymbol pins
+// FU-093: the parent checks must require the unique injected marker for
+// the exact runner and stage, not merely the substring "undefined
+// symbol". An organic load failure (or a fault fired at the load stage
+// while the parent expects setlanguage) contains "undefined symbol" but
+// not the expected marker, and must be rejected.
+func TestParityCSetupFaultProbeMarkerRejectsOrganicUndefinedSymbol(t *testing.T) {
+	organic := "load C parser: undefined symbol: tree_sitter_go_external_scanner_create"
+	if parityCSetupProbeOutputHasMarker(organic, "paritycase", "setlanguage") {
+		t.Fatalf("organic undefined-symbol output must not satisfy the marker check for paritycase/setlanguage")
+	}
+	good := "boom " + parityCSetupProbeMarker("paritycase", "setlanguage") + ": undefined symbol: x"
+	if !parityCSetupProbeOutputHasMarker(good, "paritycase", "setlanguage") {
+		t.Fatalf("output containing the exact marker %q must satisfy the marker check", parityCSetupProbeMarker("paritycase", "setlanguage"))
+	}
+	if parityCSetupProbeOutputHasMarker(good, "paritycase", "load") {
+		t.Fatalf("setlanguage marker must not satisfy a load-stage marker check")
+	}
+	if parityCSetupProbeOutputHasMarker(good, "highlight", "setlanguage") {
+		t.Fatalf("paritycase marker must not satisfy a highlight runner marker check")
+	}
+}
+
+// TestParityCSetupFaultProbeWrongStageRejected is the integration half of
+// FU-093: a child whose hook fires at the load stage (returning an
+// undefined-symbol error there) while the parent expects setlanguage must
+// be rejected by the exact marker check, even though the child output
+// contains "undefined symbol" and --- FAIL. On the pre-FU-093 parent
+// check (substring "undefined symbol") this child was accepted.
+func TestParityCSetupFaultProbeWrongStageRejected(t *testing.T) {
+	if os.Getenv("GTS_PARITY_SETUP_PROBE_STAGE") != "" {
+		t.Skip("probe child process: parent logic runs only in the outer test binary")
+	}
+	out, err := runParityCSetupProbeChildWithFireStage(t, "paritycase", "setlanguage", "load", "required")
+	if err == nil {
+		t.Fatalf("wrong-stage child succeeded, want --- FAIL at the load stage\n%s", out)
+	}
+	if !strings.Contains(out, "--- FAIL") || !strings.Contains(out, "undefined symbol") {
+		t.Fatalf("wrong-stage child output must contain --- FAIL and 'undefined symbol' (the organic-looking fault), err=%v\n%s", err, out)
+	}
+	if !parityCSetupProbeOutputHasMarker(out, "paritycase", "load") {
+		t.Fatalf("wrong-stage child output must carry the load-stage marker it actually fired at, err=%v\n%s", err, out)
+	}
+	if parityCSetupProbeOutputHasMarker(out, "paritycase", "setlanguage") {
+		t.Fatalf("wrong-stage child must be rejected for the expected setlanguage stage: its output carries only the load marker\n%s", out)
+	}
 }
