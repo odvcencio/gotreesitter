@@ -19,6 +19,15 @@
 //	result, err := grep.Replace(lang, `$E.unwrap()`, `$E.expect("failed")`, source)
 //	output := grep.ApplyEdits(source, result.Edits)
 //
+// Result lifetime: Match, MatchSexp, CompiledPattern.Match and the
+// query pipeline return results whose capture nodes are backed by a
+// shared parsed tree. The nodes remain valid until the result set is
+// released with ReleaseResults (or QueryResult.Release for query runs);
+// release is idempotent across copied or filtered result slices. After
+// release capture nodes must not be used. Capture.Text is a copy and
+// stays valid regardless. Internal rewrite operations that do not
+// return live nodes release their trees immediately.
+//
 // Full query syntax:
 //
 //	find <lang>::<pattern> [where { <constraints> }] [replace { <template> }]
