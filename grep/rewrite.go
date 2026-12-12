@@ -42,17 +42,24 @@ func Replace(lang *gotreesitter.Language, pattern string, replacement string, so
 		return nil, fmt.Errorf("replace: %w", err)
 	}
 
-	// Count ERROR nodes in the original source for validation after rewriting.
-	origErrors, err := countSourceErrors(lang, source)
+	// Parse the source once: count its ERROR nodes for validation after
+	// rewriting, then execute the match against the same tree.
+	tree, err := parseSnippet(lang, source)
 	if err != nil {
 		return nil, fmt.Errorf("replace: parse source: %w", err)
 	}
+	bt := gotreesitter.Bind(tree)
+	origErrors := 0
+	if root := bt.RootNode(); root != nil {
+		origErrors = countErrorNodes(root)
+	}
 
 	// Convert matches through the same conversion logic as query results
-	// (executeMatch/convertMatch) so each result carries its validated
+	// (executeMatchBound/convertMatch) so each result carries its validated
 	// exact target bounds. The compiler's private boundary captures are
 	// consumed during conversion and never widen an edit here.
-	results, err := executeMatch(cp, source)
+	// executeMatchBound takes ownership of bt.
+	results, err := executeMatchBound(cp, source, bt)
 	if err != nil {
 		return nil, fmt.Errorf("replace: %w", err)
 	}

@@ -42,6 +42,16 @@ type CompiledPattern struct {
 	// S-expression patterns and manually built CompiledPatterns.
 	targetRootCapture string
 	targetLastCapture string
+
+	// endsAtLastComponent records whether the snippet root ends at its
+	// last named component, with no trailing structural punctuation
+	// (such as a closing delimiter) after it. Only then may match
+	// conversion shorten the target to that component when the matched
+	// construct continues past it (a prefix pattern, e.g. a Go signature
+	// before its body). For a complete delimited pattern (e.g. JSON
+	// `[1]`, where `]` follows the last component), extra named
+	// siblings after the last component reject the target instead.
+	endsAtLastComponent bool
 }
 
 // CompilePattern compiles a code pattern string into a tree-sitter query for
@@ -124,8 +134,13 @@ func CompilePattern(lang *gotreesitter.Language, pattern string) (*CompiledPatte
 	// the rewrite target at that component instead of the whole matched
 	// node. A pattern with a complete trailing component (e.g. a body)
 	// captures that component last, so its target still ends at the root.
+	// When the root ends past its last named component (trailing closing
+	// punctuation), the snippet is complete rather than a prefix, and
+	// endsAtLastComponent stays false so conversion never shortens it.
 	lastCapture := ""
+	endsAtLastComponent := false
 	if last := lastNamedComponent(interesting); last != nil {
+		endsAtLastComponent = last.EndByte() == interesting.EndByte()
 		tc.lastTarget = &targetNodeRef{
 			nodeType:  last.Type(lang),
 			startByte: last.StartByte(),
@@ -154,12 +169,13 @@ func CompilePattern(lang *gotreesitter.Language, pattern string) (*CompiledPatte
 	}
 
 	return &CompiledPattern{
-		Query:             query,
-		MetaVars:          mvars,
-		Lang:              lang,
-		SExpr:             sexpr,
-		targetRootCapture: grepTargetRootCapture,
-		targetLastCapture: lastCapture,
+		Query:               query,
+		MetaVars:            mvars,
+		Lang:                lang,
+		SExpr:               sexpr,
+		targetRootCapture:   grepTargetRootCapture,
+		targetLastCapture:   lastCapture,
+		endsAtLastComponent: endsAtLastComponent,
 	}, nil
 }
 

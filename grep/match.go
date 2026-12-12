@@ -182,6 +182,22 @@ func executeMatch(cp *CompiledPattern, source []byte) ([]Result, error) {
 		return nil, fmt.Errorf("execute: parse source: %w", err)
 	}
 	bt := gotreesitter.Bind(tree)
+	return executeMatchBound(cp, source, bt)
+}
+
+// executeMatchBound is executeMatch against an already-parsed tree. It
+// takes ownership of bt: the tree is retained by the results' shared
+// owner when there are matches and released otherwise, mirroring
+// executeMatch. Callers that already parsed the source (Replace, for
+// its error count) use this to avoid parsing the source twice.
+func executeMatchBound(cp *CompiledPattern, source []byte, bt *gotreesitter.BoundTree) ([]Result, error) {
+	if cp == nil || cp.Query == nil || cp.Lang == nil {
+		if bt != nil {
+			bt.Release()
+		}
+		return nil, fmt.Errorf("execute: nil compiled pattern or query")
+	}
+
 	root := bt.RootNode()
 	if root == nil {
 		bt.Release()
@@ -243,10 +259,14 @@ func buildCaptureMap(mvars map[string]*MetaVar) map[string]string {
 // The compiler's private boundary captures, when cp records them, are
 // converted into validated target bounds before they are dropped from the
 // public captures: the target starts at the pattern root and ends at the
-// root's end, unless the matched root has named components after the
-// snippet's last component (the snippet is a prefix of a larger construct,
-// e.g. a Go signature followed by a body), in which case it ends at that
-// last component. Ambiguous or missing boundaries leave hasTarget false.
+// root's end, unless the snippet ends at its last component and the
+// matched root has named components after it (the snippet is a prefix of
+// a larger construct, e.g. a Go signature followed by a body), in which
+// case it ends at that last component. A complete delimited snippet
+// (trailing closing punctuation, per the compiler's record) whose match
+// has extra components after its last component gets no target at all,
+// rather than a shortened span missing its closing delimiter.
+// Ambiguous or missing boundaries leave hasTarget false.
 func convertMatch(qm gotreesitter.QueryMatch, source []byte, capToMeta map[string]string, cp *CompiledPattern) Result {
 	r := Result{
 		StartByte: ^uint32(0), // max value, will be narrowed
@@ -337,8 +357,10 @@ func convertMatch(qm gotreesitter.QueryMatch, source []byte, capToMeta map[strin
 				valid = false
 			} else if extra, found := hasNamedSiblingAfter(rootNode, lastNode, lang); !found {
 				valid = false
-			} else if extra {
+			} else if extra && cp != nil && cp.endsAtLastComponent {
 				end = lastNode.EndByte()
+			} else if extra {
+				valid = false
 			}
 		}
 		if valid {

@@ -807,6 +807,31 @@ func TestCompileExactTargetSpan(t *testing.T) {
 		checkTarget(t, results, source, "-x")
 	})
 
+	t.Run("json complete pattern exact target", func(t *testing.T) {
+		lang := testLang(t, "json")
+		source := []byte("[1]")
+		results, err := Match(lang, "[1]", source)
+		if err != nil {
+			t.Fatalf("Match error: %v", err)
+		}
+		checkTarget(t, results, source, "[1]")
+	})
+
+	t.Run("json complete pattern with extra element has no target", func(t *testing.T) {
+		lang := testLang(t, "json")
+		source := []byte("[1,true]")
+		results, err := Match(lang, "[1]", source)
+		if err != nil {
+			t.Fatalf("Match error: %v", err)
+		}
+		defer ReleaseResults(results)
+		for _, r := range results {
+			if _, _, ok := r.targetBounds(); ok {
+				t.Errorf("complete pattern against %q unexpectedly has target bounds", source)
+			}
+		}
+	})
+
 	goEntry := grammars.DetectLanguageByName("go")
 	if goEntry == nil {
 		t.Skip("go grammar not available")

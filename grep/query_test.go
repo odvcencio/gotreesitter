@@ -488,6 +488,46 @@ func TestRunQueryReplace_ExactTargetPreservesFunctionBody(t *testing.T) {
 	}
 }
 
+// TestRunQueryReplace_CompleteDelimitedPatternRejectsExtraElements is a
+// regression test for RF-2024b-1 through the query replacement route: the
+// complete JSON pattern `[1]` must not be shortened to `[1` against
+// `[1,true]`, while the exact match `[1]` is replaced.
+func TestRunQueryReplace_CompleteDelimitedPatternRejectsExtraElements(t *testing.T) {
+	run := func(t *testing.T, source string) ([]byte, int) {
+		t.Helper()
+		qr, err := RunQuery(`find json::[1] replace { [2] }`, []byte(source), defaultResolver)
+		if err != nil {
+			t.Fatalf("RunQuery error: %v", err)
+		}
+		defer qr.Release()
+		if qr.ReplaceResult == nil {
+			t.Fatal("expected non-nil ReplaceResult")
+		}
+		out := ApplyEdits([]byte(source), qr.ReplaceResult.Edits)
+		return out, len(qr.ReplaceResult.Edits)
+	}
+
+	t.Run("extra element rejects match", func(t *testing.T) {
+		got, edits := run(t, `[1,true]`)
+		if edits != 0 {
+			t.Fatalf("expected no edits, got %d", edits)
+		}
+		if string(got) != `[1,true]` {
+			t.Errorf("rewritten source = %q, want unchanged %q", got, `[1,true]`)
+		}
+	})
+
+	t.Run("exact match replaced", func(t *testing.T) {
+		got, edits := run(t, `[1]`)
+		if edits != 1 {
+			t.Fatalf("expected 1 edit, got %d", edits)
+		}
+		if string(got) != `[2]` {
+			t.Errorf("rewritten source = %q, want %q", got, `[2]`)
+		}
+	})
+}
+
 // TestFinishQueryReleasesOwnerOnDiscard is a regression test for
 // RF-2024-2: when finishQuery discards matches (filter compile error,
 // filtering to empty, or replacement error) it must release the shared
