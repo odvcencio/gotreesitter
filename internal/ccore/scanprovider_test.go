@@ -133,19 +133,13 @@ func (f *failFirst) Scan(state uint32, pos int, row, col uint32, out *ccore.Toke
 }
 
 func TestScanProviderAnswerIsUsed(t *testing.T) {
-	for _, g := range loadGoldens(t) {
-		if g.Name != "json-object" && !strings.Contains(g.Name, "object") {
-			continue
-		}
-		_, nilDigest, _, _, _ := replayWith(t, g.Tables, g.Src, nil)
-		f := &failFirst{inner: ccore.NewTableScan(g.Tables, g.Src)}
-		_, digest, _, _, _ := replayWith(t, g.Tables, g.Src, f)
-		if f.n == 0 || digest == nilDigest {
-			t.Errorf("%s: a provider that refuses the first two scans left the tree unchanged (calls %d)", g.Name, f.n)
-		}
-		return
+	g := goldenNamed(t, "json-object")
+	_, nilDigest, _, _, _ := replayWith(t, g.Tables, g.Src, nil)
+	f := &failFirst{inner: ccore.NewTableScan(g.Tables, g.Src)}
+	_, digest, _, _, _ := replayWith(t, g.Tables, g.Src, f)
+	if f.n == 0 || digest == nilDigest {
+		t.Errorf("%s: a provider that refuses the first two scans left the tree unchanged (calls %d)", g.Name, f.n)
 	}
-	t.Skip("no object golden")
 }
 
 // A provider bound for one parse is not bound for the next.

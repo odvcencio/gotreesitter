@@ -2,6 +2,8 @@ package ccore
 
 import (
 	"bytes"
+	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -149,10 +151,15 @@ func TestZeroKeywordCaptureAcceptEnd(t *testing.T) {
 // at included-range EOF (advancing a temporary cursor from line start across a
 // split multi-byte UTF-8 rune) and emits a zero-width EOF marker token once.
 type utf8BoundaryEOFScanner struct {
-	eofSym Symbol
+	eofSym      Symbol
+	suppressEOF bool // variant: decline every scan, emitting no external EOF token
 }
 
 func (s *utf8BoundaryEOFScanner) Scan(src []byte, pos int, row, col uint32, prev []byte, valid []bool, buf []byte, out *ExtScan) bool {
+	if s.suppressEOF {
+		out.LookaheadEnd = uint32(pos) + 1
+		return false
+	}
 	if len(valid) == 0 || !valid[0] || pos < len(src) {
 		out.LookaheadEnd = uint32(pos) + 1
 		return false
@@ -188,6 +195,9 @@ func (s *utf8BoundaryEOFScanner) ScanIncluded(src []byte, cursor ScannerCursor, 
 	afterCol := walk.Position()
 	out.DidGetColumn = true
 	out.LookaheadEnd = afterCol.Bytes() + 1
+	if s.suppressEOF {
+		return false
+	}
 
 	if len(valid) == 0 || !valid[0] || !cursor.EOF() {
 		return false
@@ -271,6 +281,181 @@ func utf8BoundaryTables() *Tables {
 	return t
 }
 
+// utf8BoundaryRecord is one parsed subtree-record line (see records.go for
+// the format): its fields are looked up by name, never by substring, so a
+// field value cannot be confused with another field's.
+type utf8BoundaryRecord struct {
+	line   string
+	fields map[string]string
+}
+
+func (r utf8BoundaryRecord) intField(key string) (int, error) {
+	v, ok := r.fields[key]
+	if !ok {
+		return 0, fmt.Errorf("missing field %s", key)
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return 0, fmt.Errorf("field %s=%q: %w", key, v, err)
+	}
+	return n, nil
+}
+
+func (r utf8BoundaryRecord) tripleField(key string) ([3]int, error) {
+	var out [3]int
+	v, ok := r.fields[key]
+	if !ok {
+		return out, fmt.Errorf("missing field %s", key)
+	}
+	parts := strings.Split(v, ",")
+	if len(parts) != 3 {
+		return out, fmt.Errorf("field %s=%q, want three comma-separated integers", key, v)
+	}
+	for i, part := range parts {
+		n, err := strconv.Atoi(part)
+		if err != nil {
+			return out, fmt.Errorf("field %s=%q: %w", key, v, err)
+		}
+		out[i] = n
+	}
+	return out, nil
+}
+
+func parseUTF8BoundaryRecords(dump string) ([]utf8BoundaryRecord, error) {
+	var out []utf8BoundaryRecord
+	for _, line := range strings.Split(dump, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		rec := utf8BoundaryRecord{line: line, fields: map[string]string{}}
+		for _, tok := range strings.Fields(line) {
+			key, val, found := strings.Cut(tok, "=")
+			if !found || key == "" {
+				return nil, fmt.Errorf("malformed record field %q in %q", tok, line)
+			}
+			if _, dup := rec.fields[key]; dup {
+				return nil, fmt.Errorf("duplicate field %s in %q", key, line)
+			}
+			rec.fields[key] = val
+		}
+		out = append(out, rec)
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("empty record dump")
+	}
+	return out, nil
+}
+
+// checkUTF8BoundaryEOFRecords requires the post-split-UTF-8 EOF records to
+// be actually present (C/lexer.c:424-428,459: the reset keeps the position
+// past the split rune, so the EOF lookahead end is one past it, la=1). In
+// recovery mode (clean=false, the original space fixture) it requires at
+// least one matching record of each kind. In clean mode it additionally
+// requires exactly one of each, a zero-error-cost root, and the post-rune
+// extent at byte 5 reconstructed from the root and word record extents.
+func checkUTF8BoundaryEOFRecords(dump string, clean bool) error {
+	recs, err := parseUTF8BoundaryRecords(dump)
+	if err != nil {
+		return err
+	}
+	mode := "recovery"
+	if clean {
+		mode = "clean"
+	}
+	var extTotal, extOK, builtinTotal, builtinOK int
+	rootCount, rootCost, rootPadBytes, rootSizeBytes := 0, 0, 0, 0
+	wordTotal, wordOK := 0, 0
+	for _, rec := range recs {
+		sym, err := rec.intField("sym")
+		if err != nil {
+			return fmt.Errorf("record %q: %w", rec.line, err)
+		}
+		size, err := rec.tripleField("size")
+		if err != nil {
+			return fmt.Errorf("record %q: %w", rec.line, err)
+		}
+		pad, err := rec.tripleField("pad")
+		if err != nil {
+			return fmt.Errorf("record %q: %w", rec.line, err)
+		}
+		la, err := rec.intField("la")
+		if err != nil {
+			return fmt.Errorf("record %q: %w", rec.line, err)
+		}
+		n, err := rec.intField("n")
+		if err != nil {
+			return fmt.Errorf("record %q: %w", rec.line, err)
+		}
+		if d, err := rec.intField("d"); err != nil {
+			return fmt.Errorf("record %q: %w", rec.line, err)
+		} else if d == 0 {
+			rootCount++
+			rootCost, err = rec.intField("cost")
+			if err != nil {
+				return fmt.Errorf("record %q: %w", rec.line, err)
+			}
+			rootPadBytes, rootSizeBytes = pad[0], size[0]
+		}
+		switch sym {
+		case 2:
+			extTotal++
+			ext, err := rec.intField("ext")
+			if err != nil {
+				return fmt.Errorf("record %q: %w", rec.line, err)
+			}
+			miss, err := rec.intField("miss")
+			if err != nil {
+				return fmt.Errorf("record %q: %w", rec.line, err)
+			}
+			if ext == 1 && miss == 0 && size == [3]int{} && la == 1 && n == 0 {
+				extOK++
+			}
+		case 0:
+			builtinTotal++
+			extra, err := rec.intField("extra")
+			if err != nil {
+				return fmt.Errorf("record %q: %w", rec.line, err)
+			}
+			if extra == 1 && size == [3]int{} && la == 1 && n == 0 {
+				builtinOK++
+			}
+		case 1:
+			wordTotal++
+			if pad[0] == 0 && size[0] == 5 && n == 0 {
+				wordOK++
+			}
+		}
+	}
+	if clean {
+		if extTotal != 1 || extOK != 1 {
+			return fmt.Errorf("%s dump: %d external EOF (sym=2) records, %d matching leaf sym=2 ext=1 miss=0 size=0 la=1, want exactly 1", mode, extTotal, extOK)
+		}
+		if builtinTotal != 1 || builtinOK != 1 {
+			return fmt.Errorf("%s dump: %d built-in EOF (sym=0) records, %d matching leaf sym=0 extra=1 size=0 la=1, want exactly 1", mode, builtinTotal, builtinOK)
+		}
+		if rootCount != 1 {
+			return fmt.Errorf("%s dump: %d root records, want 1", mode, rootCount)
+		}
+		if rootCost != 0 {
+			return fmt.Errorf("%s dump: root error cost %d, want 0", mode, rootCost)
+		}
+		if rootPadBytes != 0 || rootSizeBytes != 5 {
+			return fmt.Errorf("%s dump: root extent pad=%d size=%d bytes, want pad 0 size 5 (post-rune position at byte 5)", mode, rootPadBytes, rootSizeBytes)
+		}
+		if wordTotal != 1 || wordOK != 1 {
+			return fmt.Errorf("%s dump: %d word (sym=1) records, %d a leaf at offset 0 with a 5-byte extent, want exactly 1", mode, wordTotal, wordOK)
+		}
+		return nil
+	}
+	if extOK < 1 {
+		return fmt.Errorf("%s dump: no matching external EOF record (leaf sym=2 ext=1 miss=0 size=0 la=1) among %d sym=2 records", mode, extTotal)
+	}
+	if builtinOK < 1 {
+		return fmt.Errorf("%s dump: no matching built-in EOF record (leaf sym=0 extra=1 size=0 la=1) among %d sym=0 records", mode, builtinTotal)
+	}
+	return nil
+}
+
 func TestIncludedRangeUTF8BoundaryLookaheadReset(t *testing.T) {
 	// C/lexer.c:424-428 ts_lexer_reset keeps current_position when the parser is
 	// already at position.bytes, including when a multi-byte UTF-8 rune crossed
@@ -294,12 +479,82 @@ func TestIncludedRangeUTF8BoundaryLookaheadReset(t *testing.T) {
 		p.Records(tree, &buf)
 		tree.Release()
 		dump := buf.String()
-		for _, line := range strings.Split(strings.TrimSuffix(dump, "\n"), "\n") {
-			if strings.Contains(line, "sym=2 ") || strings.Contains(line, "sym=0 ") {
-				if !strings.Contains(line, "la=1 ") {
-					t.Fatalf("expected la=1 on post-split-UTF8 EOF token, got:\n%s\nfull dump:\n%s", line, dump)
+		// The original fixture exercises recovery (the space lets the DFA
+		// lex a second word), so require positive observation of the
+		// post-split EOF records without assuming a clean tree.
+		if err := checkUTF8BoundaryEOFRecords(dump, false); err != nil {
+			t.Fatalf("split-utf8 recovery dump: %v\nfull dump:\n%s", err, dump)
+		}
+
+		// Clean companion: "a" + rocket (bytes 1..5), no space, with
+		// [0, 2) splitting the rocket after its lead byte. The word DFA
+		// stays in its accepting state across the rocket, so one word
+		// consumes the whole rune and both EOF records must be present
+		// with la=1 at byte 5.
+		cleanSrc := []byte("a\xf0\x9f\x9a\x80")
+		cleanRanges := []Range{{StartByte: 0, StartRow: 0, StartCol: 0, EndByte: 2, EndRow: 0, EndCol: 2}}
+		tree, stop = p.ParseIncluded(cleanSrc, cleanRanges)
+		if tree == nil || stop != "" {
+			t.Fatalf("ParseIncluded(clean-split-utf8): tree=%v stop=%q", tree, stop)
+		}
+		buf.Reset()
+		p.Records(tree, &buf)
+		tree.Release()
+		cleanDump := buf.String()
+		if err := checkUTF8BoundaryEOFRecords(cleanDump, true); err != nil {
+			t.Fatalf("clean split-utf8 dump: %v\nfull dump:\n%s", err, cleanDump)
+		}
+
+		// Negative controls: the coverage helper must reject dumps with a
+		// required EOF record removed, an altered lookahead, or no records
+		// at all. (The old conditional substring loop accepted all of these
+		// whenever the matching line happened to be absent.)
+		dropLine := func(dump, marker string) string {
+			var kept []string
+			for _, line := range strings.Split(strings.TrimSuffix(dump, "\n"), "\n") {
+				if !strings.Contains(line, marker) {
+					kept = append(kept, line)
 				}
 			}
+			return strings.Join(kept, "\n") + "\n"
+		}
+		alteredLookahead := func(dump string) string {
+			lines := strings.Split(strings.TrimSuffix(dump, "\n"), "\n")
+			for i, line := range lines {
+				if strings.Contains(line, "sym=2 ") {
+					lines[i] = strings.Replace(line, "la=1 ", "la=2 ", 1)
+					break
+				}
+			}
+			return strings.Join(lines, "\n") + "\n"
+		}
+		for _, tc := range []struct{ name, dump string }{
+			{"missing_external_eof", dropLine(cleanDump, "sym=2 ")},
+			{"missing_builtin_eof", dropLine(cleanDump, "sym=0 ")},
+			{"empty", ""},
+			{"altered_lookahead", alteredLookahead(cleanDump)},
+		} {
+			if err := checkUTF8BoundaryEOFRecords(tc.dump, true); err == nil {
+				t.Fatalf("negative control %s accepted by the EOF coverage helper, want rejection\ndump:\n%s", tc.name, tc.dump)
+			}
+		}
+
+		// A scanner variant that returns no external EOF token must also be
+		// rejected, whatever recovery makes of the clean input.
+		pNoEOF, err := NewParser(Config{Tables: tbl, Scanner: &utf8BoundaryEOFScanner{eofSym: 2, suppressEOF: true}})
+		if err != nil {
+			t.Fatalf("NewParser(no-eof-scanner): %v", err)
+		}
+		noEOFTree, _ := pNoEOF.ParseIncluded(cleanSrc, cleanRanges)
+		noEOFDump := ""
+		if noEOFTree != nil {
+			var nb bytes.Buffer
+			pNoEOF.Records(noEOFTree, &nb)
+			noEOFDump = nb.String()
+			noEOFTree.Release()
+		}
+		if err := checkUTF8BoundaryEOFRecords(noEOFDump, true); err == nil {
+			t.Fatalf("no-external-EOF scanner dump accepted by the EOF coverage helper, want rejection\ndump:\n%s", noEOFDump)
 		}
 
 		// Empty input must terminate cleanly.
