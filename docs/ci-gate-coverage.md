@@ -844,15 +844,19 @@ architecture), and `docker build` labels the image
 `org.gotreesitter.harness-recipe=<digest>`. When the script builds, it
 skips the build only if that label matches the digest exactly, and
 rebuilds whenever it does not: no image at all, an empty or different
-label, or a `COPY`/`ADD` instruction the digest cannot cover. A failed
+label, or a `COPY`/`ADD` instruction without `--from=`, or a
+`RUN --mount` bind mount (with `type=bind`, or with no `type=`
+at all) without `from=`, that the digest cannot cover. A failed
 load of a restored archive likewise never fails a job; the script then
 builds the image as before. `cgo_harness/docker/run_parity_in_docker_label_test.sh`
-covers the matching, missing, empty, different, uncovered-`COPY` and
-digest-printing cases with a mock `docker` binary.
+covers the matching, missing, empty, different, uncovered-`COPY`,
+uncovered bind mount, covered cache mount and digest-printing cases
+with a mock `docker` binary.
 
-The apt and npm installs in the Dockerfile (lines 20, 57 and 77) are
-therefore frozen for up to a day, until the next scheduled build on
-`main`. A pull request never saves the image, so a recipe change
+The scheduled build normally refreshes the image's apt and npm
+dependencies daily. If it fails, CI keeps using the newest image with
+the same recipe digest until a later build succeeds or GitHub evicts
+the entry. A pull request never saves the image, so a recipe change
 reaches pull requests only after it lands on `main`; a
 `workflow_dispatch` run on a branch saves into that branch's cache
 scope, which only that branch's own runs can read. If a scheduled

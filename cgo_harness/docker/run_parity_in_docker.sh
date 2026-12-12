@@ -145,19 +145,36 @@ recipe_digest() {
   fi
 }
 
-# recipe_uncovered_instruction prints the first COPY or ADD instruction in
-# the Dockerfile that has no --from=, and returns 0. It returns 1 when
-# every COPY/ADD copies from another build stage, so the digest above
-# covers all build inputs. Instructions are parsed case-insensitively at
-# the start of a line, allowing leading spaces.
+# recipe_uncovered_instruction prints the first instruction in the
+# Dockerfile that the recipe digest cannot cover, and returns 0: a COPY
+# or ADD without --from=, or a --mount= whose options have no from= and
+# either type=bind or no type= at all (bind is the default mount type,
+# so it reads the build context). It returns 1 when every such
+# instruction is covered, so the digest above covers all build inputs.
+# Instructions are parsed case-insensitively at the start of a line,
+# allowing leading spaces; the --mount= check applies to any
+# instruction line containing it, including continuation lines.
 recipe_uncovered_instruction() {
-  local line lower
+  local line lower rest mount_opts mount_options
   while IFS= read -r line || [[ -n "$line" ]]; do
     lower="${line,,}"
     lower="${lower#"${lower%%[![:space:]]*}"}"
     if [[ "$lower" =~ ^(copy|add)([[:space:]]|$) ]] && [[ "$lower" != *"--from="* ]]; then
       printf '%s\n' "$line"
       return 0
+    fi
+    if [[ "$lower" == *"--mount="* ]]; then
+      rest="$lower"
+      while [[ "$rest" == *"--mount="* ]]; do
+        rest="${rest#*--mount=}"
+        mount_opts="${rest%%[[:space:]]*}"
+        mount_opts="${mount_opts%\\}"
+        mount_options=",$mount_opts,"
+        if [[ "$mount_options" != *",from="* ]] && { [[ "$mount_options" != *",type="* ]] || [[ "$mount_options" == *",type=bind,"* ]]; }; then
+          printf '%s\n' "$line"
+          return 0
+        fi
+      done
     fi
   done < "$SCRIPT_DIR/Dockerfile"
   return 1

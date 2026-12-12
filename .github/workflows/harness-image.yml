@@ -30,6 +30,9 @@ jobs:
   image:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -65,6 +68,24 @@ jobs:
         with:
           path: ${{ runner.temp }}/cgo-harness-image.tar.zst
           key: cgo-harness-image-${{ steps.recipe.outputs.digest }}-${{ steps.recipe.outputs.stamp }}-${{ github.run_id }}
+
+      - name: Delete stale harness image caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          saved_key="cgo-harness-image-${{ steps.recipe.outputs.digest }}-${{ steps.recipe.outputs.stamp }}-${{ github.run_id }}"
+          entries=$(gh cache list --key cgo-harness-image- --limit 100 --json id,key) || {
+            echo "::warning::failed to list harness image caches; stale entries were not deleted"
+            exit 0
+          }
+          printf '%s\n' "$entries" | jq -r '.[] | "\(.id) \(.key)"' | while read -r id key; do
+            [[ -n "${id:-}" ]] || continue
+            [[ "$key" == "$saved_key" ]] && continue
+            if ! gh cache delete "$id"; then
+              echo "::warning::failed to delete stale harness image cache $key ($id)"
+            fi
+          done || echo "::warning::failed to process harness image cache list; some stale entries may not have been deleted"
 
   failure_issue:
     needs: image

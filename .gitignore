@@ -15,6 +15,7 @@
 /tsquery
 /parity_report
 /benchgate
+/citestplan
 cgo_harness/real_corpus_bench_report
 
 # Local benchmark run data

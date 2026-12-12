@@ -164,5 +164,64 @@ f_digest=$(PATH="$mock_bin:$PATH" bash "$e_runner" --print-recipe-digest 2>"$tes
 [[ ! -f "$calls_file" ]] || fail "case (f) touched Docker: $(cat "$calls_file")"
 pass 'case (f) --print-recipe-digest is hex, Docker-free, and byte-sensitive'
 
-[[ "$cases_run" -eq 6 ]] || fail "ran $cases_run cases, want 6"
-pass 'all 6 recipe label cases ran'
+# (g) A RUN --mount=type=bind without from= is not covered by the digest:
+# build even when the label matches, and warn naming the instruction.
+cases_run=$((cases_run + 1))
+case_g_root="$test_root/case-g"
+mkdir -p -- "$case_g_root/cgo_harness/docker" "$case_g_root/scripts"
+cp -- "$runner" "$case_g_root/cgo_harness/docker/run_parity_in_docker.sh"
+cp -- "$script_dir/Dockerfile" "$case_g_root/cgo_harness/docker/Dockerfile"
+cp -- "$script_dir/ownership_fixup.sh" "$case_g_root/cgo_harness/docker/ownership_fixup.sh"
+printf 'RUN --mount=type=bind,source=foo,target=/foo true\n' >>"$case_g_root/cgo_harness/docker/Dockerfile"
+cat >"$case_g_root/scripts/validate_worktree_path.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$1"
+EOF
+chmod +x "$case_g_root/scripts/validate_worktree_path.sh"
+g_runner="$case_g_root/cgo_harness/docker/run_parity_in_docker.sh"
+if ! g_digest=$(bash "$g_runner" --print-recipe-digest 2>"$test_root/g-print.stderr"); then
+	fail "case (g) --print-recipe-digest on the copy failed: $(cat "$test_root/g-print.stderr")"
+fi
+reset_calls
+g_status=0
+STUB_INSPECT_EXIT=0 STUB_INSPECT_LABEL="$g_digest" PATH="$mock_bin:$PATH" bash "$g_runner" \
+	--repo-root "$case_g_root" --out-root "$test_root/out-g" --build-only \
+	>"$test_root/g.stdout" 2>"$test_root/g.stderr" || g_status=$?
+[[ "$g_status" -eq 0 ]] || fail "case (g) returned $g_status, want 0: $(cat "$test_root/g.stderr")"
+[[ "$(build_call_count)" -eq 1 ]] || fail "case (g) ran $(build_call_count) builds, want 1 despite a matching label"
+assert_combined_contains 'RUN --mount=type=bind,source=foo,target=/foo true' g
+assert_combined_contains 'warning' g
+pass 'case (g) an uncovered bind mount builds despite a matching label and warns'
+
+# (h) A RUN --mount=type=cache is covered by the digest: a matching label
+# skips the build.
+cases_run=$((cases_run + 1))
+case_h_root="$test_root/case-h"
+mkdir -p -- "$case_h_root/cgo_harness/docker" "$case_h_root/scripts"
+cp -- "$runner" "$case_h_root/cgo_harness/docker/run_parity_in_docker.sh"
+cp -- "$script_dir/Dockerfile" "$case_h_root/cgo_harness/docker/Dockerfile"
+cp -- "$script_dir/ownership_fixup.sh" "$case_h_root/cgo_harness/docker/ownership_fixup.sh"
+printf 'RUN --mount=type=cache,target=/root/.cache true\n' >>"$case_h_root/cgo_harness/docker/Dockerfile"
+cat >"$case_h_root/scripts/validate_worktree_path.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$1"
+EOF
+chmod +x "$case_h_root/scripts/validate_worktree_path.sh"
+h_runner="$case_h_root/cgo_harness/docker/run_parity_in_docker.sh"
+if ! h_digest=$(bash "$h_runner" --print-recipe-digest 2>"$test_root/h-print.stderr"); then
+	fail "case (h) --print-recipe-digest on the copy failed: $(cat "$test_root/h-print.stderr")"
+fi
+reset_calls
+h_status=0
+STUB_INSPECT_EXIT=0 STUB_INSPECT_LABEL="$h_digest" PATH="$mock_bin:$PATH" bash "$h_runner" \
+	--repo-root "$case_h_root" --out-root "$test_root/out-h" --build-only \
+	>"$test_root/h.stdout" 2>"$test_root/h.stderr" || h_status=$?
+[[ "$h_status" -eq 0 ]] || fail "case (h) returned $h_status, want 0: $(cat "$test_root/h.stderr")"
+[[ "$(build_call_count)" -eq 0 ]] || fail "case (h) ran $(build_call_count) builds, want 0 for a cache mount"
+assert_combined_contains 'harness image up to date' h
+pass 'case (h) a cache mount does not force a build'
+
+[[ "$cases_run" -eq 8 ]] || fail "ran $cases_run cases, want 8"
+pass 'all 8 recipe label cases ran'
