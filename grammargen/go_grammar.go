@@ -6,6 +6,7 @@ package grammargen
 func GoGrammar() *Grammar {
 	g := goUpstreamGrammar(false)
 	applyGoMethodTypeParameters(g)
+	applyGoConstGroupTerminators(g, goTerminator(false))
 	return g
 }
 
@@ -2726,12 +2727,25 @@ func goUpstreamCoreGrammar() *Grammar {
 }
 
 // GoCoreGrammar builds Go's canonical owned grammar: the pinned upstream grammar
-// text plus the method_declaration type_parameters overlay, with no external
+// text plus method type parameter and const group overlays, with no external
 // token and internal/tablebuild enabled.
 func GoCoreGrammar() *Grammar {
 	g := goUpstreamCoreGrammar()
 	applyGoMethodTypeParameters(g)
+	applyGoConstGroupTerminators(g, goTerminator(true))
 	return g
+}
+
+func applyGoConstGroupTerminators(g *Grammar, terminator *Rule) {
+	specs := Optional(Seq(
+		Sym("const_spec"),
+		Repeat(Seq(terminator, Sym("const_spec"))),
+		Optional(terminator),
+	))
+	g.Define("const_declaration", Seq(
+		Str("const"),
+		Choice(Sym("const_spec"), Seq(Str("("), specs, Str(")"))),
+	))
 }
 
 // applyGoMethodTypeParameters adds optional type_parameters to

@@ -13,35 +13,73 @@ import (
 	sitter "github.com/tree-sitter/go-tree-sitter"
 )
 
-func TestGoGroupedBindingSeparatorsLockedC(t *testing.T) {
-	// The pinned C grammar requires a final separator in grouped declarations.
-	// Keep the omitted-separator witness and its clean control independent.
+const (
+	groupedConstInner = 64
+	groupedConstFinal = 100
+)
+
+type groupedBindingWitness struct {
+	name                 string
+	source               []byte
+	sha, digest          string
+	size                 int
+	varError, constError bool
+}
+
+func groupedBindingWitnesses(t *testing.T) (original, explicit, omitted, missing groupedBindingWitness) {
+	t.Helper()
 	const source = `package p
 var ( a = 1; b, c int; _, d = 2, 3 )
 const ( A = iota; B; left, right = 1, 2; _, C = 3, 4 )
 var x = 1; var y, z int
 const solo = 9; const other = 10
 `
+	clean := strings.ReplaceAll(source, " )", "; )")
+	if clean[groupedConstInner] != ';' || clean[groupedConstFinal] != ';' {
+		t.Fatal("grouped const separator positions changed")
+	}
+	original = groupedBindingWitness{
+		name: "original", source: []byte(source), size: 159, varError: true,
+		sha:    "76320bca05dd9fbb88d7b6a9e876afb67ebf9e7fa81eee62e1736022d8d9b351",
+		digest: "ec9a0d862ca197d02dd1104b4148a5d2793a97e17d526b6bd7baa7e1190d6dbe",
+	}
+	explicit = groupedBindingWitness{
+		name: "explicit_separators", source: []byte(clean), size: 161,
+		sha:    "8bcda758c990f30d5cff4c1401a9369aa7e81eed6f22e98754fdcd04d64b3a67",
+		digest: "7f91b26958d63ad8ae555ca637c8cbc71677f26ff3db34bb5bbe97e9b74dfbae",
+	}
+	omitted = groupedBindingWitness{
+		name: "omitted_const_final", size: 160,
+		source: []byte(clean[:groupedConstFinal] + clean[groupedConstFinal+1:]),
+		sha:    "cc0ecfd316388946bfd86af2841e22af8bbc6058e97216394ee51458e1074b42",
+		digest: "cbe75e3e57f53f782e7b3f687aaaed3f4ce2d265dc6e1899afda247beb2754e3",
+	}
+	missing = groupedBindingWitness{
+		name: "missing_inner_separator", size: 160, constError: true,
+		source: []byte(clean[:groupedConstInner] + clean[groupedConstInner+1:]),
+		sha:    "4e6b7cbe7461fa20980dab301d71e6d6077d9c9c2f1d4870fee8369dc3e188ce",
+		digest: "6d7633a7e251fa17324b8bab58f15c29e1c6ce2ed520c6ed26a4708e027c825d",
+	}
+	for _, w := range []groupedBindingWitness{original, explicit, omitted, missing} {
+		if len(w.source) != w.size || fmt.Sprintf("%x", sha256.Sum256(w.source)) != w.sha {
+			t.Fatalf("%s grouped fixture identity changed", w.name)
+		}
+	}
+	return
+}
+
+func TestGoGroupedBindingSeparatorsLockedC(t *testing.T) {
 	lang := grammars.GoLanguage()
 	cl := loadCanonicalGoCLanguage(t)
-	for _, tc := range []struct {
-		name, source, sha, digest string
-		size                      int
-		hasError                  bool
-	}{
-		{"original", source, "76320bca05dd9fbb88d7b6a9e876afb67ebf9e7fa81eee62e1736022d8d9b351", "722ef52b67924bac9609b7a2fd1e0995565f93f6399d5c6dd783950cb68055f4", 159, true},
-		{"explicit_separators", strings.ReplaceAll(source, " )", "; )"), "8bcda758c990f30d5cff4c1401a9369aa7e81eed6f22e98754fdcd04d64b3a67", "7f91b26958d63ad8ae555ca637c8cbc71677f26ff3db34bb5bbe97e9b74dfbae", 161, false},
-	} {
+	original, explicit, omitted, missing := groupedBindingWitnesses(t)
+	for _, tc := range []groupedBindingWitness{original, explicit, omitted, missing} {
 		t.Run(tc.name, func(t *testing.T) {
-			if len(tc.source) != tc.size || fmt.Sprintf("%x", sha256.Sum256([]byte(tc.source))) != tc.sha {
-				t.Fatal("grouped fixture identity changed")
-			}
 			cp := sitter.NewParser()
 			defer cp.Close()
 			if err := cp.SetLanguage(cl); err != nil {
 				t.Fatal(err)
 			}
-			ct := cp.Parse([]byte(tc.source), nil)
+			ct := cp.Parse(tc.source, nil)
 			if ct == nil {
 				t.Fatal("no C tree")
 			}
@@ -50,14 +88,14 @@ const solo = 9; const other = 10
 			if err != nil {
 				t.Fatal(err)
 			}
-			if d != tc.digest || ct.RootNode().HasError() != tc.hasError {
+			if d != tc.digest || ct.RootNode().HasError() != (tc.varError || tc.constError) {
 				t.Fatalf("locked C changed: digest=%s error=%t", d, ct.RootNode().HasError())
 			}
-			t.Logf("source_bytes=%d sha256=%x C_HasError=%t C_digest=%s", len(tc.source), sha256.Sum256([]byte(tc.source)), ct.RootNode().HasError(), d)
+			t.Logf("source_bytes=%d sha256=%x C_HasError=%t C_digest=%s", len(tc.source), sha256.Sum256(tc.source), ct.RootNode().HasError(), d)
 			for _, route := range []bool{false, true} {
 				t.Run(fmt.Sprintf("candidate=%t", route), func(t *testing.T) {
 					p := gts.NewParser(lang)
-					gt, err := p.Parse([]byte(tc.source))
+					gt, err := p.Parse(tc.source)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -65,6 +103,20 @@ const solo = 9; const other = 10
 						t.Fatal("no Go tree")
 					}
 					defer gt.Release()
+					requireGoHiddenMissingAccepted(t, tc.name, gt, tc.source, tc.varError || tc.constError)
+					for i, decl := range []struct {
+						kind string
+						want bool
+					}{{"var_declaration", tc.varError}, {"const_declaration", tc.constError}} {
+						goDecl := gt.RootNode().NamedChild(i + 1)
+						cDecl := ct.RootNode().NamedChild(uint(i + 1))
+						if goDecl == nil || cDecl == nil || goDecl.Type(lang) != decl.kind || cDecl.Kind() != decl.kind {
+							t.Fatalf("expected %s in both trees", decl.kind)
+						}
+						if goDecl.HasError() != decl.want || cDecl.HasError() != decl.want {
+							t.Fatalf("%s HasError: Go=%t C=%t, want %t", decl.kind, goDecl.HasError(), cDecl.HasError(), decl.want)
+						}
+					}
 					t.Logf("Go_HasError=%t tree=%s", gt.RootNode().HasError(), gt.RootNode().SExpr(lang))
 					assertLockedCTreeExactWithErrors(t, "grouped bindings", gt, lang, ct)
 				})
@@ -73,25 +125,17 @@ const solo = 9; const other = 10
 	}
 }
 
-// Only the const group's final separator changes. The var group stays clean,
-// so a root error cannot substitute for the const declaration's own error bit.
 func TestGoGroupedConstSeparatorEditsMatchLockedC(t *testing.T) {
-	const original = `package p
-var ( a = 1; b, c int; _, d = 2, 3 )
-const ( A = iota; B; left, right = 1, 2; _, C = 3, 4 )
-var x = 1; var y, z int
-const solo = 9; const other = 10
-`
-	clean := []byte(strings.ReplaceAll(original, " )", "; )"))
-	site := strings.Index(string(clean), "_, C = 3, 4; )") + len("_, C = 3, 4")
-	if site != 100 || clean[site] != ';' {
-		t.Fatalf("const separator byte=%d, want 100", site)
-	}
-	malformed := append([]byte(nil), clean[:site]...)
-	malformed = append(malformed, clean[site+1:]...)
-	if len(clean) != 161 || fmt.Sprintf("%x", sha256.Sum256(clean)) != "8bcda758c990f30d5cff4c1401a9369aa7e81eed6f22e98754fdcd04d64b3a67" ||
-		len(malformed) != 160 || fmt.Sprintf("%x", sha256.Sum256(malformed)) != "cc0ecfd316388946bfd86af2841e22af8bbc6058e97216394ee51458e1074b42" {
-		t.Fatal("grouped const delete/restore witnesses changed")
+	_, explicit, omitted, missing := groupedBindingWitnesses(t)
+	steps := []struct {
+		name string
+		site int
+		next groupedBindingWitness
+	}{
+		{"delete-final", groupedConstFinal, omitted},
+		{"restore-final", groupedConstFinal, explicit},
+		{"delete-inner", groupedConstInner, missing},
+		{"restore-inner", groupedConstInner, explicit},
 	}
 	const constStart = 48
 	language := grammars.GoLanguage()
@@ -123,7 +167,7 @@ const solo = 9; const other = 10
 					if err := cp.SetLanguage(cLanguage); err != nil {
 						t.Fatal(err)
 					}
-					source := clean
+					source := explicit.source
 					current, err := gp.Parse(source)
 					if err != nil || current == nil {
 						t.Fatalf("initial Go parse: %v", err)
@@ -143,8 +187,9 @@ const solo = 9; const other = 10
 						}
 					}()
 					logGoHiddenMissingRoute(t, "initial", current, 0, 0)
-					check := func(label string, wantError bool) {
+					check := func(label string, want groupedBindingWitness) {
 						t.Helper()
+						wantError := want.constError
 						requireGoHiddenMissingAccepted(t, label+" incremental Go", current, source, wantError)
 						freshParser := gts.NewParser(language)
 						fresh, err := freshParser.Parse(source)
@@ -185,8 +230,8 @@ const solo = 9; const other = 10
 						if err != nil || incrementalDigest != freshDigest {
 							t.Fatalf("%s C fresh/incremental digest=%s/%s err=%v", label, freshDigest, incrementalDigest, err)
 						}
-						if !wantError && freshDigest != "7f91b26958d63ad8ae555ca637c8cbc71677f26ff3db34bb5bbe97e9b74dfbae" {
-							t.Fatalf("%s clean locked-C digest changed: %s", label, freshDigest)
+						if freshDigest != want.digest {
+							t.Fatalf("%s locked-C digest=%s, want %s", label, freshDigest, want.digest)
 						}
 						assertLockedCTreeExactWithErrors(t, label+" fresh Go/fresh C", fresh, language, freshC)
 						assertLockedCTreeExactWithErrors(t, label+" fresh Go/incremental C", fresh, language, currentC)
@@ -217,16 +262,14 @@ const solo = 9; const other = 10
 						assertLockedCTreeExactWithErrors(t, label+" after no-edit/C", current, language, freshC)
 						t.Logf("state=%s bytes=%d source_sha256=%x C_digest=%s const_error=%t no_edit_allocs=%g", label, len(source), sha256.Sum256(source), freshDigest, wantError, allocations)
 					}
-					check("initial-clean", false)
-					for cycle := 0; cycle < 2; cycle++ {
-						for _, deleted := range []bool{true, false} {
-							after := clean
+					check("initial-clean", explicit)
+					for cycle := range 2 {
+						for _, step := range steps {
+							site, after := step.site, step.next.source
+							label := fmt.Sprintf("cycle-%d/%s", cycle+1, step.name)
 							oldEnd, newEnd := site, site+1
-							label := fmt.Sprintf("cycle-%d/restore-const-separator", cycle+1)
-							if deleted {
-								after = malformed
+							if len(after) < len(source) {
 								oldEnd, newEnd = site+1, site
-								label = fmt.Sprintf("cycle-%d/delete-const-separator", cycle+1)
 							}
 							edit := gts.InputEdit{
 								StartByte: uint32(site), OldEndByte: uint32(oldEnd), NewEndByte: uint32(newEnd),
@@ -249,7 +292,7 @@ const solo = 9; const other = 10
 								t.Fatalf("%s incremental C returned no tree", label)
 							}
 							source = after
-							check(label, deleted)
+							check(label, step.next)
 						}
 					}
 				})

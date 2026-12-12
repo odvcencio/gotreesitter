@@ -1,0 +1,14 @@
+diff --git a/grammar.js b/grammar.js
+index 3648f02..6b2b253 100644
+--- a/grammar.js
++++ b/grammar.js
+@@ -178,7 +178,8 @@ module.exports = grammar({
+         $.const_spec,
+         seq(
+           '(',
+-          repeat(seq($.const_spec, terminator)),
++          // The last spec may be followed directly by ')': 'const ( F = 1 )'.
++          optionalTrailingSep($.const_spec, terminator),
+           ')',
+         ),
+       ),
