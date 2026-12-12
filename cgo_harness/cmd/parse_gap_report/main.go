@@ -2050,15 +2050,23 @@ func validateCleanIncrementalEqualsFresh(incRoot, freshRoot *gotreesitter.Node, 
 
 // validateD8ErrorHalf is the error half of D8 for ErrReuse grammars: Go's
 // incremental tree must equal C's incremental tree and Go's fresh tree must
-// equal C's fresh tree; C's two results can differ. It fails closed when
-// the incremental root does not cover the edited input or is an ERROR root
-// without HasError(), as in incrGateAllowD8ErrorSplit.
+// equal C's fresh tree; C's two results can differ. It fails closed when the
+// incremental root does not span the edited input the way pinned C's
+// incremental root does, or is an ERROR root without HasError().
+//
+// Pinned C starts the root after its leading padding: ts_tree_root_node
+// passes ts_subtree_padding(self->root) as the start (C/tree.c:55-56).
+// Leading whitespace is padding, and so is a UTF-8 byte order mark at byte 0
+// (C/lexer.c:438-441, ts_lexer_start). The root's start is therefore compared
+// with C's root start, not with byte 0. The root's end must be the end of the
+// edited input, because C's root includes the end-of-input token
+// (C/parser.c:1063-1086, ts_parser__accept).
 func validateD8ErrorHalf(incRoot, freshRoot *gotreesitter.Node, lang *gotreesitter.Language, cIncRoot, cFreshRoot *sitter.Node, editedLen int) error {
 	if incRoot == nil || freshRoot == nil || cIncRoot == nil || cFreshRoot == nil {
 		return fmt.Errorf("go_edit validation (D8 error): nil root")
 	}
-	if incRoot.StartByte() != 0 || int(incRoot.EndByte()) != editedLen {
-		return fmt.Errorf("go_edit validation (D8 error): incremental root [%d:%d] does not cover edited input of %d bytes", incRoot.StartByte(), incRoot.EndByte(), editedLen)
+	if incRoot.StartByte() != uint32(cIncRoot.StartByte()) || int(incRoot.EndByte()) != editedLen {
+		return fmt.Errorf("go_edit validation (D8 error): incremental root [%d:%d] does not cover edited input of %d bytes (pinned C root [%d:%d])", incRoot.StartByte(), incRoot.EndByte(), editedLen, cIncRoot.StartByte(), cIncRoot.EndByte())
 	}
 	if (incRoot.IsError() || incRoot.Type(lang) == "ERROR") && !incRoot.HasError() {
 		return fmt.Errorf("go_edit validation (D8 error): incremental ERROR root without HasError()")

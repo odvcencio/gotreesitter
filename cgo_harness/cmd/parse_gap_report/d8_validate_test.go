@@ -213,3 +213,173 @@ func TestValidateCleanRejectsRangeOnlyDifference(t *testing.T) {
 		t.Fatalf("validateCleanIncrementalEqualsFresh range-only difference err = %v, want D8 clean error", err)
 	}
 }
+
+// d8ErrorBody is the edited text of the committed JavaScript split witness.
+// Its fresh parse has an error, and TestValidateResolvedEditD8ErrorSplit
+// already requires Go's fresh tree of it to equal pinned C's.
+const d8ErrorBody = "f(nction f() { while(true) { do x++; while(false); } return 1; }\n"
+
+// TestValidateD8ErrorHalfRootStartsAfterLeadingPadding pins the coverage rule
+// of the error half against pinned C: the root starts after its leading
+// padding (C/tree.c:55-56), and leading whitespace and a UTF-8 byte order
+// mark at byte 0 are padding (C/lexer.c:438-441). A Go root that equals C's
+// root must pass; a root whose start or end differs from C's must fail.
+func TestValidateD8ErrorHalfRootStartsAfterLeadingPadding(t *testing.T) {
+	t.Chdir("../..")
+	r, err := runnerForLanguage("javascript", registryEntries(), map[string]*runner{}, 0)
+	if err != nil {
+		t.Fatalf("runnerForLanguage(javascript): %v", err)
+	}
+	defer r.close()
+
+	parse := func(t *testing.T, src []byte) (*gotreesitter.Node, *sitter.Node) {
+		t.Helper()
+		goTree, err := parseGo(r, src)
+		if err != nil || goTree == nil || goTree.RootNode() == nil {
+			t.Fatalf("precondition: Go fresh parse of %q failed: %v", src, err)
+		}
+		t.Cleanup(func() { goTree.Release() })
+		cTree := r.c.Parse(src, nil)
+		if cTree == nil || cTree.RootNode() == nil {
+			t.Fatalf("precondition: C fresh parse of %q returned nil", src)
+		}
+		t.Cleanup(func() { cTree.Close() })
+		return goTree.RootNode(), cTree.RootNode()
+	}
+
+	cases := []struct {
+		name      string
+		prefix    string
+		wantStart uint32
+	}{
+		{"leading newline", "\n", 1},
+		{"byte order mark", "\xef\xbb\xbf", 3},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			padded := []byte(tc.prefix + d8ErrorBody)
+			bare := []byte(d8ErrorBody)
+			goRoot, cRoot := parse(t, padded)
+			goBare, cBare := parse(t, bare)
+
+			// Preconditions: the case must exercise leading padding on an error tree.
+			if uint32(cRoot.StartByte()) != tc.wantStart {
+				t.Fatalf("precondition: C root starts at byte %d, want %d", cRoot.StartByte(), tc.wantStart)
+			}
+			if goRoot.StartByte() != tc.wantStart {
+				t.Fatalf("precondition: Go root starts at byte %d, want %d", goRoot.StartByte(), tc.wantStart)
+			}
+			if int(goRoot.EndByte()) != len(padded) {
+				t.Fatalf("precondition: Go root ends at byte %d, want %d", goRoot.EndByte(), len(padded))
+			}
+			if !goRoot.HasError() || !cRoot.HasError() {
+				t.Fatalf("precondition: want an error tree, go=%v c=%v", goRoot.HasError(), cRoot.HasError())
+			}
+			if diff := cgoharness.FirstDivergenceDumpV1(goRoot, r.goLang, cRoot); diff != nil {
+				t.Fatalf("precondition: Go fresh != C fresh: %+v", diff)
+			}
+			if goBare.StartByte() != 0 || cBare.StartByte() != 0 {
+				t.Fatalf("precondition: unpadded roots start at go=%d c=%d, want 0", goBare.StartByte(), cBare.StartByte())
+			}
+
+			// Passing case: the Go root equals C's root, which starts after the padding.
+			if err := validateD8ErrorHalf(goRoot, goRoot, r.goLang, cRoot, cRoot, len(padded)); err != nil {
+				t.Fatalf("validateD8ErrorHalf on a root that equals C's: %v, want nil", err)
+			}
+
+			// Failing case: C's root starts at byte 0, the Go root does not.
+			if err := validateD8ErrorHalf(goRoot, goRoot, r.goLang, cBare, cRoot, len(padded)); err == nil || !strings.Contains(err.Error(), "(D8 error)") || !strings.Contains(err.Error(), "does not cover") {
+				t.Fatalf("root start differs from C's: err = %v, want a D8 error that says the root does not cover", err)
+			}
+			// Failing case: the root ends before the stated input length.
+			if err := validateD8ErrorHalf(goRoot, goRoot, r.goLang, cRoot, cRoot, len(padded)+1); err == nil || !strings.Contains(err.Error(), "(D8 error)") || !strings.Contains(err.Error(), "does not cover") {
+				t.Fatalf("root end differs from the input length: err = %v, want a D8 error that says the root does not cover", err)
+			}
+			// Failing case: the Go root starts at byte 0, C's root starts after the padding.
+			if err := validateD8ErrorHalf(goBare, goBare, r.goLang, cRoot, cRoot, len(bare)); err == nil || !strings.Contains(err.Error(), "(D8 error)") {
+				t.Fatalf("Go root at byte 0 against a padded C root: err = %v, want a D8 error", err)
+			}
+		})
+	}
+}
+
+// TestValidateResolvedEditD8ErrorStepLeadingNewline runs the D8 error half
+// end to end on an error step whose source starts with a newline. Pinned C
+// starts the root after leading padding (C/tree.c:55-56), so both roots start
+// at byte 1 and the step must validate.
+func TestValidateResolvedEditD8ErrorStepLeadingNewline(t *testing.T) {
+	t.Chdir("../..")
+	r, err := runnerForLanguage("javascript", registryEntries(), map[string]*runner{}, 0)
+	if err != nil {
+		t.Fatalf("runnerForLanguage(javascript): %v", err)
+	}
+	defer r.close()
+	if !errReuseCertifiedForTest(r) {
+		t.Fatalf("precondition: javascript grammar certificate does not carry ErrReuse")
+	}
+
+	source := []byte("\nfunction f() { while(true) { do x++; while(false); } return 1; }\n")
+	edited := []byte("\nf(nction f() { while(true) { do x++; while(false); } return 1; }\n")
+	cand := editCandidate{start: 2, oldEnd: 3, replacement: []byte{'('}}
+	resolved := resolvedEdit{EditedSource: edited, Candidate: cand}
+	if got := applyEdit(source, cand); string(got) != string(edited) {
+		t.Fatalf("precondition: applyEdit = %q, want %q", got, edited)
+	}
+
+	cOld := r.c.Parse(source, nil)
+	if cOld == nil {
+		t.Fatal("precondition: C old parse returned nil")
+	}
+	se := d8TestSitterEdit(source, edited, 2, 3, []byte{'('})
+	cOld.Edit(&se)
+	cIncTree := r.c.Parse(edited, cOld)
+	cOld.Close()
+	if cIncTree == nil || cIncTree.RootNode() == nil {
+		t.Fatal("precondition: C incremental parse returned nil")
+	}
+	defer cIncTree.Close()
+	cFreshTree := r.c.Parse(edited, nil)
+	if cFreshTree == nil || cFreshTree.RootNode() == nil {
+		t.Fatal("precondition: C fresh parse returned nil")
+	}
+	defer cFreshTree.Close()
+
+	goOld, err := parseGo(r, source)
+	if err != nil || goOld == nil || goOld.RootNode() == nil {
+		t.Fatalf("precondition: Go old parse: %v", err)
+	}
+	goOld.Edit(cand.inputEdit(source, edited))
+	incTree, _, _, err := parseGoIncremental(r, edited, goOld)
+	goOld.Release()
+	if err != nil || incTree == nil || incTree.RootNode() == nil {
+		t.Fatalf("precondition: Go incremental parse: %v", err)
+	}
+	defer incTree.Release()
+	freshTree, err := parseGo(r, edited)
+	if err != nil || freshTree == nil || freshTree.RootNode() == nil {
+		t.Fatalf("precondition: Go fresh parse: %v", err)
+	}
+	defer freshTree.Release()
+
+	// Preconditions, computed independently of validateResolvedEdit.
+	if got := cIncTree.RootNode().StartByte(); got != 1 {
+		t.Fatalf("precondition: C incremental root starts at byte %d, want 1", got)
+	}
+	if got := incTree.RootNode().StartByte(); got != 1 {
+		t.Fatalf("precondition: Go incremental root starts at byte %d, want 1", got)
+	}
+	if !incTree.RootNode().HasError() {
+		t.Fatal("precondition: Go incremental tree has no error, want an error step")
+	}
+	if diff := cgoharness.FirstDivergenceDumpV1(incTree.RootNode(), r.goLang, cIncTree.RootNode()); diff != nil {
+		t.Fatalf("precondition: Go incremental != C incremental: %+v", diff)
+	}
+	if diff := cgoharness.FirstDivergenceDumpV1(freshTree.RootNode(), r.goLang, cFreshTree.RootNode()); diff != nil {
+		t.Fatalf("precondition: Go fresh != C fresh: %+v", diff)
+	}
+	t.Logf("C incremental equals C fresh: %v", reflect.DeepEqual(cgoharness.DumpV1FromC(cIncTree.RootNode()).Nodes, cgoharness.DumpV1FromC(cFreshTree.RootNode()).Nodes))
+
+	if err := validateResolvedEdit(r, source, resolved); err != nil {
+		t.Fatalf("validateResolvedEdit on a leading-newline error step: %v, want nil", err)
+	}
+}
