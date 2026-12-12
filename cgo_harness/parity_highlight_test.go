@@ -522,6 +522,21 @@ func runHighlightParityRequired(t *testing.T, tc parityCase) (goOnlyCount, cMiss
 	return runHighlightParityForSourceRequired(t, tc, normalizedSource(tc.name, tc.source))
 }
 
+// curatedHighlightCompletionFailure reports why a curated highlight run
+// must fail its completion gate, or "" when every selected case completed.
+// Zero selected cases (for example an unmatched -run subtest filter) must
+// fail too: completed == selected == 0 would otherwise pass without
+// comparing any inputs.
+func curatedHighlightCompletionFailure(selected, completed int) string {
+	if selected == 0 {
+		return fmt.Sprintf("curated highlight completion: completed %d of %d selected cases: no cases selected", completed, selected)
+	}
+	if completed != selected {
+		return fmt.Sprintf("curated highlight completion: completed %d of %d selected cases", completed, selected)
+	}
+	return ""
+}
+
 // TestParityHighlight is the merge-blocking highlight parity test for
 // curated languages. Failures here block CI. Every selected case must run
 // to completion against a fully constructed C oracle (A10-11); the
@@ -562,8 +577,8 @@ func TestParityHighlight(t *testing.T) {
 			completed++
 		})
 	}
-	if completed != selected {
-		t.Fatalf("curated highlight completion: completed %d of %d selected cases", completed, selected)
+	if failure := curatedHighlightCompletionFailure(selected, completed); failure != "" {
+		t.Fatalf("%s", failure)
 	}
 }
 
