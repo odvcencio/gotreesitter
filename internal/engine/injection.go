@@ -688,12 +688,13 @@ func (ip *InjectionParser) detectInjections(source []byte, parentLang string,
 // the old and new iterator end positions; a same-symbol, same-sized leaf
 // replacement (for example editing "+" to "1" inside a TEXT token) can
 // therefore produce no changed range while the child bytes differ.
-// Byte identity of every covered range, plus complete-document and
-// encoding agreement for pointer reuse, is required in addition. Where
-// the complete document differs, this returns nil and the caller reparses
-// (the conservative safe route) rather than rebinding a tree that still
-// belongs to the previous result. The same checks apply recursively to
-// nested injections, which route through this function.
+// Byte identity of every covered range, plus encoding agreement, is
+// required in addition. Bytes outside the covered ranges may differ: a
+// child whose ranges lie outside the edit has the same input as before,
+// so its tree is reused unchanged (never rebound to the new document,
+// which would corrupt the previous result still referencing it). The
+// same checks apply recursively to nested injections, which route
+// through this function.
 func (ip *InjectionParser) findOldInjection(oldResult *InjectionResult, langName string, ranges []Range, newSource []byte, lang *Language, wantEncoding InputEncoding) *Tree {
 	if oldResult == nil || lang == nil {
 		return nil
@@ -719,10 +720,10 @@ func (ip *InjectionParser) findOldInjection(oldResult *InjectionResult, langName
 // injectionTreeReusable reports whether tree may be reused as the child for
 // ranges in newSource. It rejects a different language, a released or
 // rootless tree, pending edits, an early-stopped or truncated parse,
-// incomplete coverage of ranges, a source-length mismatch, ranges outside
-// either document or with different bytes, and any complete-document or
-// source-encoding difference (so a reused pointer never has to be rebound
-// to a new document or have UTF-16 metadata overwritten).
+// incomplete coverage of ranges, an internally inconsistent source
+// length, ranges outside either document or with different bytes, and
+// any source-encoding difference. Bytes outside ranges may differ; the
+// reused tree is returned unchanged, never rebound to newSource.
 func injectionTreeReusable(tree *Tree, ranges []Range, newSource []byte, lang *Language, wantEncoding InputEncoding) bool {
 	if tree == nil || tree.released || tree.root == nil || tree.language != lang {
 		return false
@@ -759,7 +760,7 @@ func injectionTreeReusable(tree *Tree, ranges []Range, newSource []byte, lang *L
 	if len(tree.includedRanges) > 0 && !includedRangesMatchTree(tree, ranges) {
 		return false
 	}
-	return bytes.Equal(oldSource, newSource)
+	return true
 }
 
 func (ip *InjectionParser) utf16InjectionResult(result *InjectionResult) (*UTF16InjectionResult, error) {
@@ -797,9 +798,9 @@ func attachUTF16SourceToInjectionResult(result *InjectionResult, source []uint16
 		return
 	}
 	// A tree reused from the previous result already carries that result's
-	// UTF-16 metadata (complete-document equality was required for reuse);
-	// overwriting it would corrupt the previous result still referencing
-	// the same tree. Only freshly parsed trees (no map yet) are attached.
+	// UTF-16 metadata; overwriting it would corrupt the previous result
+	// still referencing the same tree. Only freshly parsed trees (no
+	// map yet) are attached.
 	attach := func(tree *Tree) {
 		if tree != nil && tree.utf16Map == nil {
 			attachUTF16Source(tree, source, sourceMap)

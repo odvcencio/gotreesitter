@@ -1075,6 +1075,18 @@ func TestInjectionIncrementalRequiresIdenticalChildInput(t *testing.T) {
 	})
 }
 
+func TestInjectionTreeReusableIgnoresChangesOutsideRanges(t *testing.T) {
+	parentLang := buildContainerLanguage()
+	childLang := buildArithmeticLanguage()
+	inj := a2FreshChild(t, parentLang, childLang, []byte("[1+2]"))
+	if !injectionTreeReusable(inj.Tree, inj.Ranges, []byte("{1+2}"), childLang, inj.Tree.SourceEncoding()) {
+		t.Fatal("child was not reusable for a change outside its ranges")
+	}
+	if injectionTreeReusable(inj.Tree, inj.Ranges, []byte("[112]"), childLang, inj.Tree.SourceEncoding()) {
+		t.Fatal("child was reusable for changed bytes inside its ranges")
+	}
+}
+
 func TestInjectionUnchangedParentHandleBalance(t *testing.T) {
 	parentLang := buildContainerLanguage()
 	childLang := buildArithmeticLanguage()
