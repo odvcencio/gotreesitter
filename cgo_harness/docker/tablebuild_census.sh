@@ -190,6 +190,12 @@ strict_check() {
         bad_rows+="row for '${census_row_name}': equal with no or mismatched records (${census_row_port}, ${census_row_ref})"$'\n'
       fi
     fi
+    if [[ "$census_row_result" == "both-reject" ]]; then
+      if [[ $((10#$census_row_port)) -ne 0 || $((10#$census_row_ref)) -ne 0 ]]; then
+        bad=1
+        bad_rows+="row for '${census_row_name}': both-reject with record counts (${census_row_port}, ${census_row_ref}), want 0 0"$'\n'
+      fi
+    fi
   done <"$tsv"
   if [[ -n "$bad_rows" ]]; then
     echo "strict census: rows that are neither equal nor both-reject:" >&2
@@ -234,14 +240,15 @@ census_mode_for_ref() {
   fi
 }
 
-# row_file_is_valid <name> <row file> <go test exit status>: succeed only
-# when the test exited zero and the row file holds exactly one
-# well-formed five-column row that names the requested grammar and
-# carries a valid census result in column two. An equal row must
-# carry a non-zero record count matching on both sides; a
-# both-reject row legitimately carries 0 0.
+# row_file_is_valid <name> <row file> <go test exit status> [mode]:
+# succeed only when the test exited zero and the row file holds
+# exactly one well-formed five-column row that names the requested
+# grammar and carries a valid census result in column two. An equal
+# row must carry a non-zero record count matching on both sides; a
+# both-reject row legitimately carries 0 0 and is accepted only in
+# portonly mode (the only mode that runs TestCensusPortOnly).
 row_file_is_valid() {
-  local name="$1" file="$2" status="$3"
+  local name="$1" file="$2" status="$3" mode="${4:-normal}"
   [[ "$status" -eq 0 ]] || return 1
   [[ -f "$file" ]] || return 1
   local lines line=""
@@ -258,15 +265,20 @@ row_file_is_valid() {
     [[ $((10#$census_row_port)) -ne 0 ]] || return 1
     [[ $((10#$census_row_port)) -eq $((10#$census_row_ref)) ]] || return 1
   fi
+  if [[ "$census_row_result" == "both-reject" ]]; then
+    [[ "$mode" == "portonly" ]] || return 1
+    [[ $((10#$census_row_port)) -eq 0 ]] || return 1
+    [[ $((10#$census_row_ref)) -eq 0 ]] || return 1
+  fi
 }
 
-# census_row_for_test_run <name> <row file> <go test exit status>: echo
+# census_row_for_test_run <name> <row file> <go test exit status> [mode]: echo
 # the one row the driver publishes for a grammar: the validated row-file
 # content, or a single census-crashed fallback when the producing command
 # or its row cannot be trusted. Return non-zero on the fallback path.
 census_row_for_test_run() {
-  local name="$1" file="$2" status="$3"
-  if row_file_is_valid "$name" "$file" "$status"; then
+  local name="$1" file="$2" status="$3" mode="${4:-normal}"
+  if row_file_is_valid "$name" "$file" "$status" "$mode"; then
     printf '%s\n' "$(cat "$file")"
     return 0
   fi
@@ -311,9 +323,9 @@ run_self_test() {
       fails=1
     fi
   }
-  expect_row() { # description, expected result, grammar, row file, test status
-    local desc="$1" want="$2" name="$3" file="$4" status="$5" row got_name got_result
-    row="$(census_row_for_test_run "$name" "$file" "$status" || true)"
+  expect_row() { # description, expected result, grammar, row file, test status[, mode]
+    local desc="$1" want="$2" name="$3" file="$4" status="$5" mode="${6:-normal}" row got_name got_result
+    row="$(census_row_for_test_run "$name" "$file" "$status" "$mode" || true)"
     got_name="$(printf '%s' "$row" | awk -F '\t' '{ print $1 }')"
     got_result="$(printf '%s' "$row" | awk -F '\t' '{ print $2 }')"
     if [[ "$got_name" == "$name" && "$got_result" == "$want" ]]; then
@@ -342,6 +354,9 @@ run_self_test() {
   : >"$d/empty.tsv"
   printf 'json\tequal\t3\t3\t\n' >"$d/equal.row"
   printf 'json\tboth-reject\t0\t0\tport | generator\n' >"$d/bothreject.row"
+  printf 'json\tequal\t3\t3\t\n' >"$d/both-reject-counts.tsv"
+  printf 'wat\tboth-reject\t3\t3\t\n' >>"$d/both-reject-counts.tsv"
+  printf 'json\tboth-reject\t3\t3\tport | generator\n' >"$d/bothreject-counts.row"
   printf 'go\tequal\t3\t3\t\n' >"$d/wrongname.row"
   printf 'json\tequal\t3\t3\t\n' >"$d/duplicate.row"
   printf 'json\tequal\t3\t3\t\n' >>"$d/duplicate.row"
@@ -371,6 +386,7 @@ run_self_test() {
   expect "a wrong row name fails" 1 "$d/wrongname.tsv" json go
   expect "an extra row fails" 1 "$d/extra.tsv" json go
   expect "both-reject passes" 0 "$d/both-reject.tsv" json wat
+  expect "a both-reject row with counts fails" 1 "$d/both-reject-counts.tsv" json wat
   expect "empty file fails" 1 "$d/empty.tsv" json
   expect "an empty result column fails" 1 "$d/empty-result.tsv" json
   expect "a truncated row fails" 1 "$d/truncated.tsv" json
@@ -385,7 +401,9 @@ run_self_test() {
   expect_mode "genuine rejection is portonly" portonly 0 yes
   expect_mode "equality path is normal" normal 0 no
   expect_row "equality row is published" equal json "$d/equal.row" 0
-  expect_row "genuine rejection row is published" both-reject json "$d/bothreject.row" 0
+  expect_row "genuine rejection row is published" both-reject json "$d/bothreject.row" 0 portonly
+  expect_row "both-reject with counts is not published" census-crashed json "$d/bothreject-counts.row" 0 portonly
+  expect_row "both-reject in normal mode is not published" census-crashed json "$d/bothreject.row" 0 normal
   expect_row "wrong row name is not published" census-crashed json "$d/wrongname.row" 0
   expect_row "duplicate row is not published" census-crashed json "$d/duplicate.row" 0
   expect_row "missing row is census-crashed" census-crashed json "$d/missing.row" 0
@@ -498,7 +516,7 @@ if [[ ${#GRAMMARS[@]} -gt 0 ]]; then
     fi
     status=0
     (cd "$REPO_ROOT" && timeout "$TIMEOUT" env TABLEBUILD_REF="$run_ref_root" TABLEBUILD_CENSUS_GRAMMARS="$name" TABLEBUILD_CENSUS_OUT="$row_file" go test ./internal/tablebuild -run "$test_pattern" -count=1 -timeout "${TIMEOUT}s") >"$test_log" 2>&1 || status=$?
-    census_row_for_test_run "$name" "$row_file" "$status" >>"$CENSUS_TSV" || true
+    census_row_for_test_run "$name" "$row_file" "$status" "$mode" >>"$CENSUS_TSV" || true
     cleanup_run_ref "$run_ref_root"
   done
 fi

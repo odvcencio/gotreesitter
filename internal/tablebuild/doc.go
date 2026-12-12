@@ -132,12 +132,19 @@
 // (production, dot) pairs reach 70,728 on scala, the steps of the closure
 // precomputation reach 1,310,050 on verilog and its retained additions
 // 76,270 on verilog, so each limit is more than 50 times the largest
-// measured peak. The production-width limit is not measured: it is the
-// uint16 child count of a reduce action. The first two equal
-// lexbuild's limit on the production steps that flattening keeps. On the
-// pinned grammar of the largest reference grammar (116 rules, 7 inlined) the
-// values reached are 705, 12, 2,319 and 173 (TestL1 prints them), and the
-// search reaches 7,906 states, 160,191 entries, 363,376 closure insertions
+// measured peak. The production-width limit is the uint16 child count
+// of a reduce action. The limits for production steps built by
+// inlining and for production steps held while inlining one step of
+// one production equal lexbuild's limit on the production steps
+// retained while flattening rules. On the pinned grammar of the
+// largest reference grammar (116 rules, 7 inlined) the values reached
+// are: production steps built by inlining 705,
+// production steps held while inlining one step of one production 12,
+// steps in one production built by inlining 6,
+// steps of the inline work list 2,319, and
+// steps compared while removing redundant default aliases 173
+// (TestL1 prints them), and the search reaches 7,906 states, 160,191
+// entries, 363,376 closure insertions
 // and 309 lookahead sets (TestL2 prints them); each limit of the search is
 // more than 50 times that grammar's value. Its merge counts 414,621 (TestL4
 // prints it), about 1/2,590 of the limit; each count costs at most one

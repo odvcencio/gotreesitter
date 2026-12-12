@@ -21,6 +21,9 @@ func StageWritableCopy(srcDir, dstDir string) error {
 	if err != nil {
 		return fmt.Errorf("resolve stage dir %s: %w", dstDir, err)
 	}
+	if !filepath.IsAbs(srcResolved) {
+		return fmt.Errorf("resolve source dir %s: resolved path %q is not absolute", srcDir, srcResolved)
+	}
 	if isPathWithin(dstResolved, srcResolved) || isPathWithin(srcResolved, dstResolved) {
 		return fmt.Errorf("stage dir %s overlaps source dir %s", dstDir, srcDir)
 	}
@@ -41,7 +44,12 @@ func StageWritableCopy(srcDir, dstDir string) error {
 	if err := os.MkdirAll(dstDir, 0o755); err != nil {
 		return fmt.Errorf("create stage dir %s: %w", dstDir, err)
 	}
-	return filepath.WalkDir(srcDir, func(path string, d fs.DirEntry, walkErr error) error {
+	// Symlinks are created after the walk so that, on Windows, a link
+	// to a directory the walk has not copied yet is still created as a
+	// directory symlink: Go sets the directory flag only when the
+	// target exists at creation time (FU-028).
+	var pendingLinks []struct{ link, target string }
+	walkErr := filepath.WalkDir(srcDir, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -75,7 +83,8 @@ func StageWritableCopy(srcDir, dstDir string) error {
 			if err != nil {
 				return err
 			}
-			return os.Symlink(link, target)
+			pendingLinks = append(pendingLinks, struct{ link, target string }{link: link, target: target})
+			return nil
 		case mode.IsDir():
 			return os.MkdirAll(target, (mode.Perm()|0o700)&0o777)
 		case mode.IsRegular():
@@ -84,6 +93,15 @@ func StageWritableCopy(srcDir, dstDir string) error {
 			return nil
 		}
 	})
+	if walkErr != nil {
+		return walkErr
+	}
+	for _, pending := range pendingLinks {
+		if err := os.Symlink(pending.link, pending.target); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // checkStageDestination rejects destination forms whose removal would act
@@ -94,6 +112,9 @@ func StageWritableCopy(srcDir, dstDir string) error {
 // established). Symlinked ancestors that resolve to a real directory are
 // fine; the overlap check already compared the resolved path.
 func checkStageDestination(dstDir, dstResolved string) error {
+	if !filepath.IsAbs(dstResolved) {
+		return fmt.Errorf("stage dir %s: resolved path %q is not absolute", dstDir, dstResolved)
+	}
 	// Trim every platform separator: on Windows both '/' and '\' are
 	// separators, and Lstat follows a final symlink whose name ends in
 	// either, which would bypass the final-component check below.
@@ -153,6 +174,12 @@ func checkStageDestination(dstDir, dstResolved string) error {
 // the source only through an intermediary in the prior stage (since
 // removed), so the copy walk would fail after destroying that stage.
 func validateSourceLinks(srcResolved, dstResolved string) error {
+	var dstInfo os.FileInfo
+	if info, err := os.Stat(dstResolved); err == nil {
+		dstInfo = info
+	} else if !os.IsNotExist(err) {
+		return err
+	}
 	return filepath.WalkDir(srcResolved, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -167,7 +194,7 @@ func validateSourceLinks(srcResolved, dstResolved string) error {
 		if _, err := resolveSourceLink(srcResolved, path); err != nil {
 			return err
 		}
-		traverses, err := resolutionTraversesDir(path, dstResolved)
+		traverses, err := resolutionTraversesDir(path, dstResolved, dstInfo)
 		if err != nil {
 			return fmt.Errorf("resolve source symlink %s: %w", path, err)
 		}
@@ -183,7 +210,10 @@ func validateSourceLinks(srcResolved, dstResolved string) error {
 // expanded as they are met and ".." pops the already-resolved prefix, so
 // an intermediary link that points into dir (even one that later resolves
 // back into the source) is detected, unlike a final-target-only check.
-func resolutionTraversesDir(path, dir string) (bool, error) {
+// dirInfo, when non-nil, identifies dir by identity (os.SameFile) in
+// addition to spelling, so a case-variant or short-name alias of dir is
+// still detected; the spelling check covers a dir that does not exist yet.
+func resolutionTraversesDir(path, dir string, dirInfo os.FileInfo) (bool, error) {
 	// Start from the volume root, as in checkStageDestination, so a
 	// Windows path's volume is not joined under the bare separator.
 	pathVol := filepath.VolumeName(path)
@@ -212,6 +242,9 @@ func resolutionTraversesDir(path, dir string) (bool, error) {
 			return false, err
 		}
 		if info.Mode()&os.ModeSymlink == 0 {
+			if dirInfo != nil && os.SameFile(info, dirInfo) {
+				return true, nil
+			}
 			resolved = candidate
 			continue
 		}
@@ -300,8 +333,8 @@ func resolveStagePath(p string) (string, error) {
 	parts := strings.Split(raw, string(filepath.Separator))
 	for i := len(parts) - 1; i > 0; i-- {
 		prefix := strings.Join(parts[:i], string(filepath.Separator))
-		if prefix == "" {
-			prefix = string(filepath.Separator)
+		if prefix == "" || prefix == filepath.VolumeName(raw) {
+			prefix = filepath.VolumeName(raw) + string(filepath.Separator)
 		}
 		resolved, err := filepath.EvalSymlinks(prefix)
 		if err != nil {

@@ -270,13 +270,22 @@ func censusGeneratorError(root, name string) string {
 // generator's; port-accepts carries only the generator's. Only an
 // ordinary port error rows both-reject: a recovered panic rows
 // census-crashed and an infrastructure failure rows build-error, because
-// neither is evidence that the port rejected the grammar.
+// neither is evidence that the port rejected the grammar. A
+// generator-panic marker (the "generator-panic: " prefix
+// tablebuild_reference.sh writes when the generator panics, exit 101)
+// rows both-reject only when the port error is a *GeneratorPanicError;
+// any other port error rows census-crashed, so it fails strict.
 func censusPortOnlyResult(generatorError string, portErr error) (string, string) {
 	generatorError = strings.TrimSpace(generatorError)
+	generatorPanicked := strings.HasPrefix(generatorError, "generator-panic:")
 	if portErr != nil {
 		detail := strings.TrimSpace(censusFirstLine(portErr.Error()))
 		if generatorError != "" {
 			detail += " | " + generatorError
+		}
+		var genPanicErr *GeneratorPanicError
+		if generatorPanicked && errors.As(portErr, &genPanicErr) {
+			return "both-reject", detail
 		}
 		var panicErr *censusPanicError
 		if errors.As(portErr, &panicErr) || strings.HasPrefix(detail, "panic:") {
@@ -284,6 +293,9 @@ func censusPortOnlyResult(generatorError string, portErr error) (string, string)
 		}
 		if censusIsInfrastructureError(portErr) {
 			return "build-error", detail
+		}
+		if generatorPanicked {
+			return "census-crashed", detail
 		}
 		return "both-reject", detail
 	}
@@ -542,6 +554,9 @@ func censusPortOnlyOne(root, name string) (result, detail string) {
 		return result, detail
 	}
 	_, portErr := censusPortBuildFn(name, grammarJSON, abi)
+	// censusGeneratorError returns the generator-error.txt content,
+	// including its "generator-panic: " prefix when the generator
+	// panicked; censusPortOnlyResult reads that prefix.
 	return censusPortOnlyResult(censusGeneratorError(root, name), portErr)
 }
 
@@ -704,6 +719,63 @@ func TestCensusPortOnlyResultRejectsInfrastructure(t *testing.T) {
 		if result != "build-error" {
 			t.Errorf("error %v: got %q, want build-error (infrastructure is not a grammar rejection)", err, result)
 		}
+	}
+}
+
+// FU-029: a generator-panic marker rows both-reject only when the port
+// error is a *GeneratorPanicError; an ordinary port error must not row
+// both-reject (it must fail strict).
+func TestCensusPortOnlyResultGeneratorPanicMarker(t *testing.T) {
+	const panicMarker = "generator-panic: thread 'main' panicked at crates/generate/src/lib.rs:1:1: index out of range"
+	result, _ := censusPortOnlyResult(panicMarker, errors.New("prepare: bad grammar"))
+	if result == "both-reject" {
+		t.Errorf("ordinary error with generator-panic marker: got both-reject, want a strict-failing result")
+	}
+	if result != "census-crashed" {
+		t.Errorf("ordinary error with generator-panic marker: got %q, want census-crashed", result)
+	}
+	result, _ = censusPortOnlyResult(panicMarker, fmt.Errorf("build: %w", &GeneratorPanicError{What: "index out of range"}))
+	if result != "both-reject" {
+		t.Errorf("GeneratorPanicError with generator-panic marker: got %q, want both-reject", result)
+	}
+	result, _ = censusPortOnlyResult(panicMarker, nil)
+	if result != "port-accepts" {
+		t.Errorf("no port error with generator-panic marker: got %q, want port-accepts", result)
+	}
+}
+
+// FU-030: doc.go must name each measured inline-budget value instead of
+// listing them only by position, and its budget table must follow
+// allBudgets order.
+func TestDocBudgetTableNamesMeasuredValues(t *testing.T) {
+	b, err := os.ReadFile("doc.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(b)
+	for _, want := range []string{
+		"production steps built by inlining 705",
+		"production steps held while inlining one step of one production 12",
+		"steps of the inline work list 2,319",
+		"steps compared while removing redundant default aliases 173",
+	} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("doc.go does not name measured value %q", want)
+		}
+	}
+	for _, unwanted := range []string{"The first two equal", "values reached are 705, 12"} {
+		if strings.Contains(doc, unwanted) {
+			t.Errorf("doc.go still contains positional measured-values prose %q", unwanted)
+		}
+	}
+	last := 0
+	for _, budget := range allBudgets {
+		i := strings.Index(doc[last:], budget.what)
+		if i < 0 {
+			t.Errorf("doc.go budget table missing %q in allBudgets order", budget.what)
+			break
+		}
+		last += i + len(budget.what)
 	}
 }
 
