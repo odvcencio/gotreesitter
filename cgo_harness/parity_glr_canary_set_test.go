@@ -70,7 +70,7 @@ func TestParityGLRCanarySet(t *testing.T) {
 		t.Run(cc.lang+"/"+cc.name, func(t *testing.T) {
 			src := normalizedSource(cc.lang, cc.source)
 			tc := parityCase{name: cc.lang, source: string(src)}
-			runParityCase(t, tc, "glr-canary-"+cc.name, src)
+			runParityCaseRequired(t, tc, "glr-canary-"+cc.name, src)
 			assertGLRCanaryRuntime(t, tc, src, cc.minStacks)
 		})
 	}

@@ -21,6 +21,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	sitter "github.com/tree-sitter/go-tree-sitter"
@@ -559,6 +560,44 @@ func scheduleParityMemoryScavenge(t *testing.T) {
 	})
 }
 
+// parityCSetupFault is a test-only fault-injection hook. When non-nil, the
+// C-setup stages in runParityCaseMode and runHighlightParityForSourceMode
+// consult it with the stage name ("load", "setlanguage", "parse", or
+// "query"); a non-nil return replaces that stage's successful result so
+// the subprocess probe can prove the required/diagnostic decision at the
+// real call sites. It is nil in every non-probe run.
+var parityCSetupFault func(lang, stage string) error
+
+func parityCSetupFaultErr(lang, stage string) error {
+	if parityCSetupFault == nil {
+		return nil
+	}
+	return parityCSetupFault(lang, stage)
+}
+
+// paritySetupVerdict is the single skip-or-fail decision for a C-setup
+// error. Required mode fails on every error. Diagnostic mode skips only
+// errors parityReferenceSkipReason classifies (ABI mismatch, incompatible
+// version, undefined symbol), plus any highlight query compilation error
+// at the "query" stage, whose historical diagnostic behaviour is to skip.
+// It returns fail=true for errors the caller must report with t.Fatalf
+// (or, in required highlight mode, through failRequired).
+func paritySetupVerdict(required bool, stage string, err error) (skipReason string, fail bool) {
+	if err == nil {
+		return "", false
+	}
+	if required {
+		return "", true
+	}
+	if stage == "query" {
+		return err.Error(), false
+	}
+	if reason := parityReferenceSkipReason(err); reason != "" {
+		return reason, false
+	}
+	return "", true
+}
+
 // runParityCase is the diagnostic entry point shared by exploratory
 // witnesses. Required fresh/incremental comparisons use
 // runParityCaseRequired, which fails on every C reference setup error
@@ -577,13 +616,17 @@ func runParityCaseMode(t *testing.T, tc parityCase, label string, src []byte, re
 	t.Helper()
 
 	cLang, err := ParityCLanguage(tc.name)
+	if err == nil {
+		err = parityCSetupFaultErr(tc.name, "load")
+	}
 	if err != nil {
-		if !required {
-			if skipReason := parityReferenceSkipReason(err); skipReason != "" {
-				t.Skipf("[%s/%s] skip C reference parser: %s", tc.name, label, skipReason)
-			}
+		skipReason, fail := paritySetupVerdict(required, "load", err)
+		if skipReason != "" {
+			t.Skipf("[%s/%s] skip C reference parser: %s", tc.name, label, skipReason)
 		}
-		t.Fatalf("[%s/%s] load C parser from languages.lock: %v", tc.name, label, err)
+		if fail {
+			t.Fatalf("[%s/%s] load C parser from languages.lock: %v", tc.name, label, err)
+		}
 	}
 	goTree, goLang, err := parseWithGo(tc, src, nil)
 	if err != nil {
@@ -593,13 +636,18 @@ func runParityCaseMode(t *testing.T, tc parityCase, label string, src []byte, re
 
 	cParser := sitter.NewParser()
 	defer cParser.Close()
-	if err := cParser.SetLanguage(cLang); err != nil {
-		if !required {
-			if skipReason := parityReferenceSkipReason(err); skipReason != "" {
-				t.Skipf("[%s/%s] skip C reference parser SetLanguage: %s", tc.name, label, skipReason)
-			}
+	err = cParser.SetLanguage(cLang)
+	if err == nil {
+		err = parityCSetupFaultErr(tc.name, "setlanguage")
+	}
+	if err != nil {
+		skipReason, fail := paritySetupVerdict(required, "setlanguage", err)
+		if skipReason != "" {
+			t.Skipf("[%s/%s] skip C reference parser SetLanguage: %s", tc.name, label, skipReason)
 		}
-		t.Fatalf("[%s/%s] C parser SetLanguage error: %v", tc.name, label, err)
+		if fail {
+			t.Fatalf("[%s/%s] C parser SetLanguage error: %v", tc.name, label, err)
+		}
 	}
 	cTree := cParser.Parse(src, nil)
 	if cTree == nil || cTree.RootNode() == nil {
@@ -856,9 +904,35 @@ func incrementalEditCandidates(src []byte) []incrementalEditCandidate {
 	return candidates
 }
 
+// parityCompletionFailure reports why a gate run must fail its completion
+// check, or "" when every selected case completed. Zero selected (for
+// example an unmatched -run subtest filter) fails too: completed ==
+// selected == 0 would otherwise pass without comparing any inputs.
+func parityCompletionFailure(gate string, selected, completed int) string {
+	if selected == 0 {
+		return fmt.Sprintf("%s completion: completed %d of %d selected cases: no cases selected", gate, completed, selected)
+	}
+	if completed != selected {
+		return fmt.Sprintf("%s completion: completed %d of %d selected cases", gate, completed, selected)
+	}
+	return ""
+}
+
 // TestParityFreshParse verifies that fresh parse trees match the CGo binding
 // on the currently CI-gated language set.
 func TestParityFreshParse(t *testing.T) {
+	var selected, completed int64
+	// Check in Cleanup: with GTS_PARITY_PARALLEL=1 parallel subtests run
+	// after this function returns, so a check here would see zero.
+	// A known-mismatch skip (paritySkipReason) exits via t.Skipf before
+	// completed increments, so Cleanup counts it as incomplete; that is
+	// harmless while maxParitySkips/maxKnownDegradedStructural are 0 and
+	// stricter if a skip is ever reintroduced.
+	t.Cleanup(func() {
+		if failure := parityCompletionFailure("TestParityFreshParse", int(atomic.LoadInt64(&selected)), int(atomic.LoadInt64(&completed))); failure != "" {
+			t.Errorf("%s", failure)
+		}
+	})
 	for _, tc := range parityCases {
 		if parityLanguageExcluded(tc.name) {
 			continue
@@ -868,12 +942,16 @@ func TestParityFreshParse(t *testing.T) {
 		}
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
+			// Count selected inside the subtest (before Parallel) so a
+			// -run filter matching no subtest leaves selected == 0.
+			atomic.AddInt64(&selected, 1)
 			parityMaybeParallel(t)
 			scheduleParityMemoryScavenge(t)
 			if reason := paritySkipReason(tc.name); reason != "" {
 				t.Skipf("known mismatch: %s", reason)
 			}
 			runParityCaseRequired(t, tc, "fresh", normalizedSource(tc.name, tc.source))
+			atomic.AddInt64(&completed, 1)
 		})
 	}
 }
@@ -1243,6 +1321,18 @@ func TestParityD8ErrorHistory(t *testing.T) {
 // case, and every candidate for exhaustive HTML. Outcomes never change
 // site membership, and each required site is executed exactly once.
 func TestParityIncrementalParse(t *testing.T) {
+	var selected, completed int64
+	// Check in Cleanup: with GTS_PARITY_PARALLEL=1 parallel subtests run
+	// after this function returns, so a check here would see zero.
+	// A known-mismatch skip (paritySkipReason) exits via t.Skipf before
+	// completed increments, so Cleanup counts it as incomplete; that is
+	// harmless while maxParitySkips/maxKnownDegradedStructural are 0 and
+	// stricter if a skip is ever reintroduced.
+	t.Cleanup(func() {
+		if failure := parityCompletionFailure("TestParityIncrementalParse", int(atomic.LoadInt64(&selected)), int(atomic.LoadInt64(&completed))); failure != "" {
+			t.Errorf("%s", failure)
+		}
+	})
 	for _, tc := range parityCases {
 		if parityLanguageExcluded(tc.name) {
 			continue
@@ -1252,6 +1342,9 @@ func TestParityIncrementalParse(t *testing.T) {
 		}
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
+			// Count selected inside the subtest (before Parallel) so a
+			// -run filter matching no subtest leaves selected == 0.
+			atomic.AddInt64(&selected, 1)
 			parityMaybeParallel(t)
 			scheduleParityMemoryScavenge(t)
 			if reason := paritySkipReason(tc.name); reason != "" {
@@ -1374,6 +1467,7 @@ func TestParityIncrementalParse(t *testing.T) {
 				}
 				t.Fatalf("[%s/incremental] %d required divergence(s):\n  %s", tc.name, len(failures), msg)
 			}
+			atomic.AddInt64(&completed, 1)
 		})
 	}
 }

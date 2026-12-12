@@ -322,6 +322,7 @@ type curatedOracleSetup struct {
 	HasQuery         bool
 	CLanguageErr     error
 	SetLanguageErr   error
+	CParseErr        error
 	HasValidCTree    bool
 	CQueryErr        error
 }
@@ -339,6 +340,9 @@ func (s curatedOracleSetup) failures() []string {
 	}
 	if s.SetLanguageErr != nil {
 		failures = append(failures, fmt.Sprintf("C SetLanguage failed: %s", formatCQueryError(s.SetLanguageErr)))
+	}
+	if s.CParseErr != nil {
+		failures = append(failures, fmt.Sprintf("C parse failed: %s", formatCQueryError(s.CParseErr)))
 	}
 	if !s.HasValidCTree {
 		failures = append(failures, "missing or invalid C tree")
@@ -435,35 +439,67 @@ func runHighlightParityForSourceMode(t *testing.T, tc parityCase, src []byte, re
 
 	// --- C side ---
 	cLang, err := ParityCLanguage(tc.name)
+	if err == nil {
+		err = parityCSetupFaultErr(tc.name, "load")
+	}
 	if err != nil {
 		setup.CLanguageErr = err
-		if required {
-			failRequired()
-		}
-		if skipReason := parityReferenceSkipReason(err); skipReason != "" {
+		skipReason, fail := paritySetupVerdict(required, "load", err)
+		if skipReason != "" {
 			t.Skipf("skip C reference: %s", skipReason)
 		}
-		t.Fatalf("load C parser: %v", err)
+		if fail {
+			if required {
+				failRequired()
+			}
+			t.Fatalf("load C parser: %v", err)
+		}
 	}
 
 	cParser := sitter.NewParser()
 	defer cParser.Close()
-	if err := cParser.SetLanguage(cLang); err != nil {
+	err = cParser.SetLanguage(cLang)
+	if err == nil {
+		err = parityCSetupFaultErr(tc.name, "setlanguage")
+	}
+	if err != nil {
 		setup.SetLanguageErr = err
-		if required {
-			failRequired()
-		}
-		if skipReason := parityReferenceSkipReason(err); skipReason != "" {
+		skipReason, fail := paritySetupVerdict(required, "setlanguage", err)
+		if skipReason != "" {
 			t.Skipf("skip C SetLanguage: %s", skipReason)
 		}
-		t.Fatalf("C SetLanguage: %v", err)
+		if fail {
+			if required {
+				failRequired()
+			}
+			t.Fatalf("C SetLanguage: %v", err)
+		}
 	}
 	cTree := cParser.Parse(src, nil)
 	setup.HasValidCTree = cTree != nil && cTree.RootNode() != nil
+	if faultErr := parityCSetupFaultErr(tc.name, "parse"); faultErr != nil {
+		setup.CParseErr = faultErr
+		setup.HasValidCTree = false
+		if cTree != nil {
+			cTree.Close()
+			cTree = nil
+		}
+		skipReason, fail := paritySetupVerdict(required, "parse", faultErr)
+		if skipReason != "" {
+			t.Skipf("skip C parse: %s", skipReason)
+		}
+		if fail {
+			if required {
+				failRequired()
+			}
+			t.Fatalf("C parse: %v", faultErr)
+		}
+	}
 	if !setup.HasValidCTree {
 		if cTree != nil {
 			cTree.Close()
 		}
+		setup.CParseErr = errors.New("C parser returned nil tree")
 		if required {
 			failRequired()
 		}
@@ -472,20 +508,35 @@ func runHighlightParityForSourceMode(t *testing.T, tc parityCase, src []byte, re
 	defer cTree.Close()
 
 	cQuery, cQueryErr := sitter.NewQuery(cLang, queryStr)
+	var queryErr error
 	if cQueryErr != nil {
-		setup.CQueryErr = cQueryErr
-		if required {
-			failRequired()
+		queryErr = cQueryErr
+	} else if faultErr := parityCSetupFaultErr(tc.name, "query"); faultErr != nil {
+		queryErr = faultErr
+	}
+	if queryErr != nil {
+		setup.CQueryErr = queryErr
+		if cQuery != nil {
+			cQuery.Close()
+			cQuery = nil
 		}
-		t.Skipf("C query compilation error (kind=%s): %s", curatedQueryErrorKindName(cQueryErr.Kind), formatCQueryError(cQueryErr))
+		skipReason, fail := paritySetupVerdict(required, "query", queryErr)
+		if skipReason != "" {
+			var qe *sitter.QueryError
+			if errors.As(queryErr, &qe) && qe != nil {
+				t.Skipf("C query compilation error (kind=%s): %s", curatedQueryErrorKindName(qe.Kind), formatCQueryError(queryErr))
+			}
+			t.Skipf("C query compilation error: %s", skipReason)
+		}
+		if fail {
+			if required {
+				failRequired()
+			}
+			t.Fatalf("C query compilation error: %s", formatCQueryError(queryErr))
+		}
 	}
 	if cQuery != nil {
 		cQuery.Close()
-	}
-	if required {
-		if failures := setup.failures(); len(failures) != 0 {
-			failRequired()
-		}
 	}
 
 	cCaps := collectCHighlightCaptures(t, cLang, cTree, queryStr, src)
@@ -528,13 +579,7 @@ func runHighlightParityRequired(t *testing.T, tc parityCase) (goOnlyCount, cMiss
 // fail too: completed == selected == 0 would otherwise pass without
 // comparing any inputs.
 func curatedHighlightCompletionFailure(selected, completed int) string {
-	if selected == 0 {
-		return fmt.Sprintf("curated highlight completion: completed %d of %d selected cases: no cases selected", completed, selected)
-	}
-	if completed != selected {
-		return fmt.Sprintf("curated highlight completion: completed %d of %d selected cases", completed, selected)
-	}
-	return ""
+	return parityCompletionFailure("curated highlight", selected, completed)
 }
 
 // TestParityHighlight is the merge-blocking highlight parity test for

@@ -67,3 +67,34 @@ func TestCuratedHighlightCompletionRejectsZeroSelected(t *testing.T) {
 		})
 	}
 }
+
+// TestParityCompletionFailureSharedHelper pins the shared completion gate
+// used by TestParityFreshParse and TestParityIncrementalParse: (0,0) and
+// (3,2) fail, (1,1) passes, and the gate name appears in the message.
+func TestParityCompletionFailureSharedHelper(t *testing.T) {
+	cases := []struct {
+		name      string
+		gate      string
+		selected  int
+		completed int
+		wantSub   string
+	}{
+		{name: "zero selected fresh", gate: "TestParityFreshParse", selected: 0, completed: 0, wantSub: "TestParityFreshParse completion: completed 0 of 0 selected cases: no cases selected"},
+		{name: "incomplete incremental", gate: "TestParityIncrementalParse", selected: 3, completed: 2, wantSub: "TestParityIncrementalParse completion: completed 2 of 3 selected cases"},
+		{name: "focused selection passes", gate: "TestParityFreshParse", selected: 1, completed: 1, wantSub: ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := parityCompletionFailure(tc.gate, tc.selected, tc.completed)
+			if tc.wantSub == "" {
+				if got != "" {
+					t.Fatalf("parityCompletionFailure(%q, %d, %d) = %q, want no failure", tc.gate, tc.selected, tc.completed, got)
+				}
+				return
+			}
+			if !strings.Contains(got, tc.wantSub) {
+				t.Fatalf("parityCompletionFailure(%q, %d, %d) = %q, want mention of %q", tc.gate, tc.selected, tc.completed, got, tc.wantSub)
+			}
+		})
+	}
+}
