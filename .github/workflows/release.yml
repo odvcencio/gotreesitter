@@ -296,6 +296,7 @@ jobs:
             > "$output/policy-decision.json"
           jq -r '"- Arbiter decision: `\(.selected)`\n- Arbiter reason: \(.params.reason)"' \
             "$output/policy-decision.json" >> "$output/summary.md"
+          cat "$output/summary.md" >> "$GITHUB_STEP_SUMMARY"
           jq -e '.selected == "Allow" and .params.action == "allow"' \
             "$output/policy-decision.json" >/dev/null
 
@@ -551,6 +552,7 @@ jobs:
             > "$output/policy-decision.json"
           jq -r '"- Arbiter decision: `\(.selected)`\n- Arbiter reason: \(.params.reason)"' \
             "$output/policy-decision.json" >> "$output/summary.md"
+          cat "$output/summary.md" >> "$GITHUB_STEP_SUMMARY"
           jq -e '.selected == "Allow" and .params.action == "allow"' \
             "$output/policy-decision.json" >/dev/null
 

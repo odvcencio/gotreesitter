@@ -321,7 +321,7 @@ func TestMalformedEvidenceStopsFactCollection(t *testing.T) {
 	t.Run("invalid version", func(t *testing.T) {
 		input := plannedInput(t, time.Date(2026, 7, 31, 2, 0, 0, 0, time.UTC))
 		input.Version = "0.48.0"
-		if _, err := collectReleaseEvidenceWithVerifier(input, acceptingReceiptVerifier{}); err == nil {
+		if _, err := collectReleaseEvidenceWithVerifier(input, acceptingVerifierFor(input), testAuthorizedSigners()); err == nil {
 			t.Fatal("fact collection succeeded with an invalid version")
 		}
 	})
@@ -533,7 +533,7 @@ func TestInvalidRCVersionsAndJumps(t *testing.T) {
 				input.Version = tc.version
 				input.LatestTag = tc.latestTag
 				input.LatestRCTag = tc.latestRCTag
-				if _, err := collectReleaseEvidenceWithVerifier(input, acceptingReceiptVerifier{}); err == nil {
+				if _, err := collectReleaseEvidenceWithVerifier(input, acceptingVerifierFor(input), testAuthorizedSigners()); err == nil {
 					t.Fatalf("expected error for %+v", tc)
 				}
 			})
@@ -657,7 +657,7 @@ func TestReadmeMatchesDistinguishesStableAndPrerelease(t *testing.T) {
 
 func collect(t *testing.T, input validationInput) validationResult {
 	t.Helper()
-	result, err := collectReleaseEvidenceWithVerifier(input, acceptingReceiptVerifier{})
+	result, err := collectReleaseEvidenceWithVerifier(input, acceptingVerifierFor(input), testAuthorizedSigners())
 	if err != nil {
 		t.Fatalf("collect release evidence: %v", err)
 	}

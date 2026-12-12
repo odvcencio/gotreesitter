@@ -111,23 +111,32 @@ signed Hyphae receipt ID, not a `hypha://` URI. Use
 
 The receipt ID's shape and calendar date are input validation only. A
 well-formed but absent or unrelated ID does not make `receipt_valid` true.
-Before `cmd/releasegate` sets `evidence.receipt_valid`, its receipt verifier
-must authenticate the resolved receipt's cryptographically authenticated
-fields and bind them to this release: the immutable receipt ID, an authorized
-signer, the `hypha://m31labs/gotreesitter` project, the exact release version,
-and the full candidate SHA. An adjacent unsigned metadata file does not count,
-and there is no dispatch-controlled receipt-valid flag or unchecked JSON
-boolean shortcut.
+Before `cmd/releasegate` sets `evidence.receipt_valid`, a receipt verifier
+adapter resolves the receipt by ID only and returns its cryptographically
+authenticated fields; `cmd/releasegate` itself then binds those fields to
+this release: the immutable receipt ID, a signer authorized by the list
+checked into `cmd/releasegate` code (never a dispatch input or workflow
+environment variable), the `hypha://m31labs/gotreesitter` project, the exact
+release version, and the full candidate SHA. An adjacent unsigned metadata
+file does not count, and there is no dispatch-controlled receipt-valid flag
+or unchecked JSON boolean shortcut.
 
-An invalid signature, an unauthorized signer, a missing receipt, or a
-project, version, or candidate mismatch sets `receipt_valid` to `false`, so
-the release policy denies the release. An unavailable verification service,
-unreadable evidence, or a missing verifier configuration stops fact collection
-with an error instead. Both the verify and publish stages run the collector
-on the current dispatch inputs, so a receipt that changes between those
-stages is denied at publication. A verified receipt's ID, project, version,
-candidate SHA, and validity are recorded in the evidence artifact's
-`receipt.json` and summary; they carry no secret material.
+An invalid signature, an unauthorized signer, a missing receipt, a malformed
+receipt ID, or an ID, project, version, or candidate mismatch sets
+`receipt_valid` to `false`, so the release policy denies the release. The
+rejection is recorded as a releasegate-defined reason code (`malformed-id`,
+`not-found`, `invalid-signature`, `unauthorized-signer`, `id-mismatch`,
+`project-mismatch`, `version-mismatch`, `candidate-mismatch`, or
+`verification-failed`) in `receipt.json` and the summary, and
+`releasegate` prints it to stderr; adapter error text is never recorded.
+An unavailable verification service, unreadable evidence, a missing verifier
+configuration, or an empty authorized-signer list stops fact collection with
+an error instead (for a well-formed ID). Both the verify and publish stages
+run the collector on the current dispatch inputs, so a receipt that changes
+between those stages is denied at publication. `receipt.json` records the
+expected ID, project, version, and candidate SHA that were required, the
+signer only when the receipt verified, its validity, and any reason code;
+it carries no secret material.
 
 No supported Hyphae receipt-export or verification mechanism and no trusted
 signer configuration are established in this repository or its workflows yet.

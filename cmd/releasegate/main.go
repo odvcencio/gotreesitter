@@ -150,13 +150,16 @@ func main() {
 		fmt.Fprintf(os.Stderr, "release evidence failed: %v\n", err)
 		os.Exit(1)
 	}
+	if !result.Receipt.Valid && result.Receipt.Reason != "" {
+		fmt.Fprintf(os.Stderr, "release receipt rejected: %s\n", result.Receipt.Reason)
+	}
 }
 
 func collectReleaseEvidence(input validationInput) (validationResult, error) {
-	return collectReleaseEvidenceWithVerifier(input, productionReceiptVerifier())
+	return collectReleaseEvidenceWithVerifier(input, productionReceiptVerifier(), productionAuthorizedReceiptSigners())
 }
 
-func collectReleaseEvidenceWithVerifier(input validationInput, verifier receiptVerifier) (validationResult, error) {
+func collectReleaseEvidenceWithVerifier(input validationInput, verifier receiptVerifier, authorizedSigners []string) (validationResult, error) {
 	version, err := parseReleaseVersion(input.Version)
 	if err != nil {
 		return validationResult{}, err
@@ -233,9 +236,20 @@ func collectReleaseEvidenceWithVerifier(input validationInput, verifier receiptV
 		Version:      input.Version,
 		CandidateSHA: input.CandidateSHA,
 	}
-	receiptValid, err := verifyReceipt(verifier, expectation)
+	verification, err := verifyReceipt(verifier, authorizedSigners, expectation)
 	if err != nil {
 		return validationResult{}, fmt.Errorf("verify release receipt: %w", err)
+	}
+	receipt := receiptEvidence{
+		ExpectedID:           receiptID,
+		ExpectedProject:      releaseReceiptProject,
+		ExpectedVersion:      input.Version,
+		ExpectedCandidateSHA: input.CandidateSHA,
+		Valid:                verification.Valid,
+		Reason:               verification.Reason,
+	}
+	if verification.Valid {
+		receipt.Signer = verification.Authenticated.Signer
 	}
 	facts := policyFacts{
 		Release: releasePolicyFacts{
@@ -257,7 +271,7 @@ func collectReleaseEvidenceWithVerifier(input validationInput, verifier receiptV
 			TagAbsent:               input.TagAbsent,
 			TagMatchesCandidate:     input.TagMatchesCandidate && !input.TagAbsent,
 			ReleaseAbsent:           input.ReleaseAbsent,
-			ReceiptValid:            receiptValid,
+			ReceiptValid:            verification.Valid,
 			ChangelogSectionPresent: sectionPresent,
 			ChangelogNotesPresent:   notesPresent,
 			ChangelogDateMatches:    sectionPresent && date == localNow.Format("2006-01-02"),
@@ -270,7 +284,7 @@ func collectReleaseEvidenceWithVerifier(input validationInput, verifier receiptV
 	return validationResult{
 		Title:       "gotreesitter " + input.Version,
 		Notes:       notes,
-		Summary:     buildSummary(input, localNow, completedAt, completionErr == nil, actualSoak, facts),
+		Summary:     buildSummary(input, localNow, completedAt, completionErr == nil, actualSoak, facts, receipt),
 		PolicyFacts: facts,
 		CIRun: ciRunEvidence{
 			RunID:       input.CIRunID,
@@ -282,13 +296,7 @@ func collectReleaseEvidenceWithVerifier(input validationInput, verifier receiptV
 			Conclusion:  input.CIConclusion,
 			CompletedAt: input.CICompletedAt,
 		},
-		Receipt: receiptEvidence{
-			ID:           receiptID,
-			Project:      releaseReceiptProject,
-			Version:      input.Version,
-			CandidateSHA: input.CandidateSHA,
-			Valid:        receiptValid,
-		},
+		Receipt: receipt,
 	}, nil
 }
 
@@ -399,6 +407,7 @@ func buildSummary(
 	completionValid bool,
 	actualSoak time.Duration,
 	facts policyFacts,
+	receipt receiptEvidence,
 ) string {
 	var summary strings.Builder
 	fmt.Fprintln(&summary, "# Release evidence summary")
@@ -414,6 +423,8 @@ func buildSummary(
 		fmt.Fprintf(&summary, "- Verified receipt project: `%s`\n", releaseReceiptProject)
 		fmt.Fprintf(&summary, "- Verified receipt version: `%s`\n", input.Version)
 		fmt.Fprintf(&summary, "- Verified receipt candidate: `%s`\n", input.CandidateSHA)
+	} else if receipt.Reason != "" {
+		fmt.Fprintf(&summary, "- Release receipt rejection reason: `%s`\n", receipt.Reason)
 	}
 	fmt.Fprintf(&summary, "- Release time: `%s`\n", localNow.Format(time.RFC3339))
 	fmt.Fprintf(&summary, "- Hosted CI run ID: `%s`\n", input.CIRunID)

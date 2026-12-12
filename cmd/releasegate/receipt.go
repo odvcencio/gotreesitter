@@ -12,6 +12,22 @@ import (
 // must be bound to before it can authorize a candidate.
 const releaseReceiptProject = "hypha://m31labs/gotreesitter"
 
+// Receipt rejection reason codes recorded in receipt evidence and the
+// summary. These are defined by releasegate, never copied from an
+// adapter's error text, which may carry URLs, tokens or service responses
+// that must not reach the public release artifacts.
+const (
+	receiptReasonMalformedID        = "malformed-id"
+	receiptReasonNotFound           = "not-found"
+	receiptReasonInvalidSignature   = "invalid-signature"
+	receiptReasonUnauthorizedSigner = "unauthorized-signer"
+	receiptReasonIDMismatch         = "id-mismatch"
+	receiptReasonProjectMismatch    = "project-mismatch"
+	receiptReasonVersionMismatch    = "version-mismatch"
+	receiptReasonCandidateMismatch  = "candidate-mismatch"
+	receiptReasonVerificationFailed = "verification-failed"
+)
+
 var receiptIDPattern = regexp.MustCompile(`^hypha-receipt:([0-9]{4}-[0-9]{2}-[0-9]{2}):([a-z0-9][a-z0-9-]*)$`)
 
 // receiptExpectation is the release a receipt must be bound to: the
@@ -24,17 +40,31 @@ type receiptExpectation struct {
 	CandidateSHA string
 }
 
-// receiptVerifier authenticates a resolved release receipt against an
-// expectation. A correct implementation must verify cryptographically
-// authenticated fields (immutable identifier, authorized signer, project,
-// exact version, and full candidate SHA) from the supported Hyphae
-// receipt mechanism; it must not trust an adjacent unsigned metadata
-// file. Returning an error that wraps
-// errReceiptVerificationUnavailable stops fact collection; any other
-// error (invalid signature, unauthorized signer, missing receipt, or a
-// project/version/candidate mismatch) is a denied release fact.
+// authenticatedReceipt holds the cryptographically authenticated fields of
+// a resolved release receipt: its immutable identifier, its signer, the
+// project, the exact release version, and the full candidate SHA. A
+// receiptVerifier returns these fields; binding them to the expected
+// release is releasegate's own check in verifyReceipt.
+type authenticatedReceipt struct {
+	ID           string
+	Signer       string
+	Project      string
+	Version      string
+	CandidateSHA string
+}
+
+// receiptVerifier resolves and authenticates a release receipt by ID. It
+// receives only the receipt ID, never the expectation, so it cannot hand
+// the expected values back as if they were the receipt's. An adapter must
+// verify the receipt against the supported Hyphae receipt mechanism and
+// return its authenticated fields; it must not trust an adjacent unsigned
+// metadata file. Returning an error that wraps
+// errReceiptVerificationUnavailable stops fact collection. Returning an
+// error wrapping errReceiptNotFound or errReceiptInvalidSignature records
+// that reason code; any other error records verification-failed. Returned
+// fields are ignored whenever the error is not nil.
 type receiptVerifier interface {
-	Verify(receiptExpectation) error
+	Verify(id string) (authenticatedReceipt, error)
 }
 
 // errReceiptVerificationUnavailable marks receipt-verification failures
@@ -43,18 +73,36 @@ type receiptVerifier interface {
 // producing policy facts.
 var errReceiptVerificationUnavailable = errors.New("receipt verification unavailable")
 
+// errReceiptNotFound marks a receipt ID that resolves to no receipt.
+var errReceiptNotFound = errors.New("receipt not found")
+
+// errReceiptInvalidSignature marks a receipt whose signature does not
+// verify.
+var errReceiptInvalidSignature = errors.New("receipt invalid signature")
+
 // unavailableReceiptVerifier fails closed when no trusted receipt
 // verifier is configured.
 type unavailableReceiptVerifier struct {
 	reason string
 }
 
-func (v unavailableReceiptVerifier) Verify(receiptExpectation) error {
+func (v unavailableReceiptVerifier) Verify(string) (authenticatedReceipt, error) {
 	reason := strings.TrimSpace(v.reason)
 	if reason == "" {
 		reason = "trusted receipt verifier is not configured"
 	}
-	return fmt.Errorf("%w: %s", errReceiptVerificationUnavailable, reason)
+	return authenticatedReceipt{}, fmt.Errorf("%w: %s", errReceiptVerificationUnavailable, reason)
+}
+
+// productionAuthorizedReceiptSigners returns the trusted receipt signers
+// configured in releasegate code. The list lives here, in reviewed
+// checked-in code, never in a dispatch input or a workflow environment
+// variable. No supported Hyphae receipt-export mechanism or trusted
+// signer configuration is established in this repository yet, so the list
+// is empty; verifyReceipt treats an empty list as unavailable and stops
+// collection.
+func productionAuthorizedReceiptSigners() []string {
+	return nil
 }
 
 // productionReceiptVerifier returns the verifier used by the production
@@ -88,32 +136,90 @@ func validReceiptIDFormat(value string) bool {
 	return err == nil
 }
 
-// verifyReceipt checks format first (the verifier is not called for a
-// malformed ID), then requires successful authentication and binding by
-// verifier. An invalid or mismatched receipt yields valid=false with no
-// error; an unavailable or unconfigured verifier yields an error.
-func verifyReceipt(verifier receiptVerifier, expectation receiptExpectation) (bool, error) {
-	if !validReceiptIDFormat(expectation.ID) {
-		return false, nil
-	}
-	if verifier == nil {
-		return false, fmt.Errorf("%w: no receipt verifier configured", errReceiptVerificationUnavailable)
-	}
-	if err := verifier.Verify(expectation); err != nil {
-		if errors.Is(err, errReceiptVerificationUnavailable) {
-			return false, err
-		}
-		return false, nil
-	}
-	return true, nil
+// receiptVerificationResult is the outcome of verifyReceipt. Reason is a
+// releasegate-defined code (see the receiptReason* constants) and is set
+// exactly when Valid is false for a receipt that reached a decision;
+// Authenticated is populated only when Valid is true.
+type receiptVerificationResult struct {
+	Valid         bool
+	Reason        string
+	Authenticated authenticatedReceipt
 }
 
-// receiptEvidence records the verified receipt identity and its binding
-// in the release evidence artifact. It carries no secret material.
+// verifyReceipt checks format first (the verifier is not called for a
+// malformed ID), then requires successful authentication by the verifier
+// and binds the authenticated fields to the expectation here in
+// releasegate: the receipt ID, an authorized signer from
+// authorizedSigners, the project, the exact version, and the full
+// candidate SHA. An empty authorizedSigners list is a missing
+// configuration and stops collection with
+// errReceiptVerificationUnavailable; it never accepts every signer. A
+// rejected receipt yields Valid=false with a reason code and no error; an
+// unavailable or unconfigured verifier yields an error.
+func verifyReceipt(verifier receiptVerifier, authorizedSigners []string, expectation receiptExpectation) (receiptVerificationResult, error) {
+	if !validReceiptIDFormat(expectation.ID) {
+		return receiptVerificationResult{Valid: false, Reason: receiptReasonMalformedID}, nil
+	}
+	if verifier == nil {
+		return receiptVerificationResult{}, fmt.Errorf("%w: no receipt verifier configured", errReceiptVerificationUnavailable)
+	}
+	if len(authorizedSigners) == 0 {
+		return receiptVerificationResult{}, fmt.Errorf("%w: no authorized receipt signer configured", errReceiptVerificationUnavailable)
+	}
+	authenticated, err := verifier.Verify(expectation.ID)
+	if err != nil {
+		if errors.Is(err, errReceiptVerificationUnavailable) {
+			return receiptVerificationResult{}, err
+		}
+		reason := receiptReasonVerificationFailed
+		switch {
+		case errors.Is(err, errReceiptNotFound):
+			reason = receiptReasonNotFound
+		case errors.Is(err, errReceiptInvalidSignature):
+			reason = receiptReasonInvalidSignature
+		}
+		return receiptVerificationResult{Valid: false, Reason: reason}, nil
+	}
+	if authenticated.ID != expectation.ID {
+		return receiptVerificationResult{Valid: false, Reason: receiptReasonIDMismatch}, nil
+	}
+	if authenticated.Signer == "" || !containsString(authorizedSigners, authenticated.Signer) {
+		return receiptVerificationResult{Valid: false, Reason: receiptReasonUnauthorizedSigner}, nil
+	}
+	if authenticated.Project != expectation.Project {
+		return receiptVerificationResult{Valid: false, Reason: receiptReasonProjectMismatch}, nil
+	}
+	if authenticated.Version != expectation.Version {
+		return receiptVerificationResult{Valid: false, Reason: receiptReasonVersionMismatch}, nil
+	}
+	if authenticated.CandidateSHA != expectation.CandidateSHA {
+		return receiptVerificationResult{Valid: false, Reason: receiptReasonCandidateMismatch}, nil
+	}
+	return receiptVerificationResult{Valid: true, Authenticated: authenticated}, nil
+}
+
+func containsString(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
+}
+
+// receiptEvidence records the expected (dispatched) receipt binding, the
+// verified signer when the receipt verified, its validity, and the
+// releasegate-defined rejection reason code when it did not. The
+// expected_* fields name the dispatch values that were required, not the
+// receipt's own fields; only Signer comes from the authenticated receipt
+// and is recorded only on a verified receipt. It carries no secret
+// material and no adapter error text.
 type receiptEvidence struct {
-	ID           string `json:"id"`
-	Project      string `json:"project"`
-	Version      string `json:"version"`
-	CandidateSHA string `json:"candidate_sha"`
-	Valid        bool   `json:"valid"`
+	ExpectedID           string `json:"expected_id"`
+	ExpectedProject      string `json:"expected_project"`
+	ExpectedVersion      string `json:"expected_version"`
+	ExpectedCandidateSHA string `json:"expected_candidate_sha"`
+	Signer               string `json:"signer,omitempty"`
+	Valid                bool   `json:"valid"`
+	Reason               string `json:"reason,omitempty"`
 }
