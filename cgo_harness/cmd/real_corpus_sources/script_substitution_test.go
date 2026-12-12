@@ -103,3 +103,44 @@ func TestGeneratedScriptRejectsSymlinkSubstitution(t *testing.T) {
 		}
 	})
 }
+
+func TestScriptStopsOnGuard(t *testing.T) {
+	root := t.TempDir()
+	upstream := filepath.Join(root, "upstream")
+	initTestRepo(t, upstream)
+	writeTestFile(t, filepath.Join(upstream, "file"), "new")
+	head := commitTestRepo(t, upstream, "new")
+	var statuses []sourceStatus
+	for _, lang := range []string{"go", "python"} {
+		dir := filepath.Join(root, lang)
+		initTestRepo(t, dir)
+		gitRun(t, dir, "remote", "add", "origin", upstream)
+		s := sourceStatus{Path: dir, Commit: head, RepoURL: upstream, NeedsFetch: true}
+		s.Command = commandFor(s, false)
+		statuses = append(statuses, s)
+	}
+	script := filepath.Join(root, "apply.sh")
+	if err := writeScript(script, statuses); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(root, "outside")
+	if err := os.Rename(statuses[0].Path, outside); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(outside, "file"), "outside")
+	old := commitTestRepo(t, outside, "old")
+	if err := os.Symlink(outside, statuses[0].Path); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := exec.Command("bash", script).CombinedOutput(); err == nil {
+		t.Errorf("script succeeded: %s", data)
+	}
+	if gitRun(t, outside, "rev-parse", "HEAD") != old {
+		t.Fatal("outside changed")
+	}
+	for _, dir := range []string{outside, statuses[1].Path} {
+		if _, err := os.Stat(filepath.Join(dir, ".git", "FETCH_HEAD")); !os.IsNotExist(err) {
+			t.Fatalf("unexpected fetch in %s: %v", dir, err)
+		}
+	}
+}

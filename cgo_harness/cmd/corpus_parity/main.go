@@ -7,8 +7,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -77,7 +79,12 @@ type score struct {
 	pass  int
 }
 
-func main() {
+func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
+
+func run(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("corpus_parity", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fail := func(format string, args ...any) int { fmt.Fprintf(stderr, format+"\n", args...); return 1 }
 	var (
 		langFlag                string
 		corpusFlag              string
@@ -93,41 +100,46 @@ func main() {
 		workers                 int
 	)
 
-	flag.StringVar(&langFlag, "lang", "top10", "language name, comma list, or top10")
-	flag.StringVar(&corpusFlag, "corpus", "", "corpus root directory")
-	flag.StringVar(&outFlag, "out", "parity_out/results.jsonl", "JSONL output path")
-	flag.StringVar(&artifactFlag, "artifact-dir", "parity_out/dump_v1", "directory for dump.v1 artifacts; empty disables dump emission")
-	flag.StringVar(&artifactMode, "artifact-mode", "all", "artifact emission mode: all|failures")
-	flag.StringVar(&scoreboardMD, "scoreboard", "PARITY.md", "scoreboard markdown output path; empty disables scoreboard emission")
-	flag.StringVar(&oracleFlag, "oracle", "c", "oracle runtime (only 'c' is supported)")
-	flag.IntVar(&oracleTimeoutMS, "oracle-timeout-ms", 0, "if >0, set a timeout for pinned C oracle parses and emit oracle_timeout rows when they abort")
-	flag.BoolVar(&gcAfterFile, "gc-after-file", false, "when true, force GC and return free heap pages to the OS after each file; intended for bounded corpus sweeps")
-	flag.BoolVar(&skipGoOnOracleRootError, "skip-go-on-oracle-error", false, "when true, emit a result row and skip gotreesitter parsing if the C oracle root already has parse errors")
-	flag.BoolVar(&failOnMismatch, "fail-on-mismatch", false, "when true, exit non-zero after writing outputs if any result row has pass=false")
-	flag.IntVar(&workers, "workers", 1, "parallel parity workers per language; each worker owns separate Go and C parsers")
-	flag.Parse()
+	fs.StringVar(&langFlag, "lang", "top10", "language name, comma list, or top10")
+	fs.StringVar(&corpusFlag, "corpus", "", "corpus root directory")
+	fs.StringVar(&outFlag, "out", "parity_out/results.jsonl", "JSONL output path")
+	fs.StringVar(&artifactFlag, "artifact-dir", "parity_out/dump_v1", "directory for dump.v1 artifacts; empty disables dump emission")
+	fs.StringVar(&artifactMode, "artifact-mode", "all", "artifact emission mode: all|failures")
+	fs.StringVar(&scoreboardMD, "scoreboard", "PARITY.md", "scoreboard markdown output path; empty disables scoreboard emission")
+	fs.StringVar(&oracleFlag, "oracle", "c", "oracle runtime (only 'c' is supported)")
+	fs.IntVar(&oracleTimeoutMS, "oracle-timeout-ms", 0, "if >0, set a timeout for pinned C oracle parses and emit oracle_timeout rows when they abort")
+	fs.BoolVar(&gcAfterFile, "gc-after-file", false, "when true, force GC and return free heap pages to the OS after each file; intended for bounded corpus sweeps")
+	fs.BoolVar(&skipGoOnOracleRootError, "skip-go-on-oracle-error", false, "when true, emit a result row and skip gotreesitter parsing if the C oracle root already has parse errors")
+	fs.BoolVar(&failOnMismatch, "fail-on-mismatch", false, "when true, exit non-zero after writing outputs if any result row has pass=false")
+	fs.IntVar(&workers, "workers", 1, "parallel parity workers per language; each worker owns separate Go and C parsers")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
 
 	if corpusFlag == "" {
-		fatalf("--corpus is required")
+		return fail("--corpus is required")
 	}
 	if oracleFlag != "c" {
-		fatalf("--oracle=%s is not supported; use --oracle c", oracleFlag)
+		return fail("--oracle=%s is not supported; use --oracle c", oracleFlag)
 	}
 	if oracleTimeoutMS < 0 {
-		fatalf("--oracle-timeout-ms must be >= 0")
+		return fail("--oracle-timeout-ms must be >= 0")
 	}
 	if workers < 1 {
-		fatalf("--workers must be >= 1")
+		return fail("--workers must be >= 1")
 	}
 	var err error
 	artifactMode, err = normalizeArtifactMode(artifactMode)
 	if err != nil {
-		fatalf("%v", err)
+		return fail("%v", err)
 	}
 
 	langs := parseLangs(langFlag)
 	if len(langs) == 0 {
-		fatalf("no languages selected")
+		return fail("no languages selected")
 	}
 
 	entriesByName := make(map[string]grammars.LangEntry)
@@ -142,17 +154,17 @@ func main() {
 	}
 
 	if err := os.MkdirAll(filepath.Dir(outFlag), 0o755); err != nil {
-		fatalf("create out dir: %v", err)
+		return fail("create out dir: %v", err)
 	}
 	if strings.TrimSpace(artifactFlag) != "" {
 		if err := os.MkdirAll(artifactFlag, 0o755); err != nil {
-			fatalf("create artifact dir: %v", err)
+			return fail("create artifact dir: %v", err)
 		}
 	}
 
 	outFile, err := os.Create(outFlag)
 	if err != nil {
-		fatalf("create %s: %v", outFlag, err)
+		return fail("create %s: %v", outFlag, err)
 	}
 	defer outFile.Close()
 	writer := bufio.NewWriter(outFile)
@@ -172,10 +184,10 @@ func main() {
 	for _, lang := range langs {
 		files, root, err := collectFilesForLanguage(corpusFlag, lang, len(langs) == 1)
 		if err != nil {
-			fatalf("%s corpus: %v", lang, err)
+			return fail("%s corpus: %v", lang, err)
 		}
 		if len(files) == 0 {
-			fmt.Fprintf(os.Stderr, "[%s] no files under %s\n", lang, root)
+			fmt.Fprintf(stderr, "[%s] no files under %s\n", lang, root)
 			continue
 		}
 
@@ -183,7 +195,7 @@ func main() {
 		if strings.TrimSpace(artifactFlag) != "" {
 			langArtifacts = filepath.Join(artifactFlag, lang)
 			if err := os.MkdirAll(langArtifacts, 0o755); err != nil {
-				fatalf("create artifact lang dir %s: %v", langArtifacts, err)
+				return fail("create artifact lang dir %s: %v", langArtifacts, err)
 			}
 		}
 
@@ -201,11 +213,11 @@ func main() {
 			gcAfterFile,
 		)
 		if err != nil {
-			fatalf("%s parity: %v", lang, err)
+			return fail("%s parity: %v", lang, err)
 		}
 		for _, result := range results {
 			if err := enc.Encode(result); err != nil {
-				fatalf("write jsonl for %s: %v", result.FilePath, err)
+				return fail("write jsonl for %s: %v", result.FilePath, err)
 			}
 			updateScore(scores, lang, result.Pass)
 			compared[lang]++
@@ -217,28 +229,29 @@ func main() {
 	}
 
 	if err := writer.Flush(); err != nil {
-		fatalf("flush %s: %v", outFlag, err)
+		return fail("flush %s: %v", outFlag, err)
 	}
 	if strings.TrimSpace(scoreboardMD) != "" {
 		if err := writeScoreboard(scoreboardMD, scores); err != nil {
-			fatalf("write scoreboard: %v", err)
+			return fail("write scoreboard: %v", err)
 		}
 	}
 
-	fmt.Printf("wrote %d results to %s\n", seenFiles, outFlag)
+	fmt.Fprintf(stdout, "wrote %d results to %s\n", seenFiles, outFlag)
 	if strings.TrimSpace(scoreboardMD) != "" {
-		fmt.Printf("updated scoreboard: %s\n", scoreboardMD)
+		fmt.Fprintf(stdout, "updated scoreboard: %s\n", scoreboardMD)
 	}
 	missing := missingCoverageLanguages(langs, compared)
 	if code := mismatchGateExitCode(failOnMismatch, failedFiles, missing); code != 0 {
 		if failedFiles > 0 {
-			fmt.Fprintf(os.Stderr, "parity mismatches: %d/%d result rows failed\n", failedFiles, seenFiles)
+			fmt.Fprintf(stderr, "parity mismatches: %d/%d result rows failed\n", failedFiles, seenFiles)
 		}
 		if len(missing) > 0 {
-			fmt.Fprintf(os.Stderr, "missing corpus coverage for languages: %s\n", strings.Join(missing, ","))
+			fmt.Fprintf(stderr, "missing corpus coverage for languages: %s\n", strings.Join(missing, ","))
 		}
-		os.Exit(code)
+		return code
 	}
+	return 0
 }
 
 func mismatchGateExitCode(enabled bool, failedRows int, missing []string) int {
@@ -785,9 +798,4 @@ func writeScoreboard(path string, scores map[string]score) error {
 	b.WriteString("- Query parity scoreboard: pending integration in this command\n")
 
 	return os.WriteFile(path, []byte(b.String()), 0o644)
-}
-
-func fatalf(format string, args ...any) {
-	fmt.Fprintf(os.Stderr, format+"\n", args...)
-	os.Exit(1)
 }

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -510,5 +511,29 @@ func TestMismatchGateEmptyCorpus(t *testing.T) {
 	}
 	if got := mismatchGateExitCode(true, 0, missingCoverageLanguages(single, singleCompared)); got != 2 {
 		t.Fatalf("enabled gate with single empty corpus = %d, want 2", got)
+	}
+}
+
+func TestRunCoverage(t *testing.T) {
+	dir := t.TempDir()
+	// The C oracle loader finds grammars/languages.lock relative to cgo_harness.
+	t.Chdir("../..")
+	for _, lang := range []string{"json", "python"} {
+		if err := os.Mkdir(filepath.Join(dir, lang), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "json", "a.json"), []byte(`{"a":1}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		langs string
+		code  int
+	}{{"json,python", 2}, {"json", 0}} {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"-lang", tc.langs, "-corpus", dir, "-out", filepath.Join(dir, "results.jsonl"), "-fail-on-mismatch", "-scoreboard", "", "-artifact-dir", "", "-oracle-timeout-ms", "5000"}, &stdout, &stderr)
+		if code != tc.code || tc.code == 2 && !strings.Contains(stderr.String(), "missing corpus coverage for languages: python") {
+			t.Errorf("%s exit %d: %s", tc.langs, code, stderr.String())
+		}
 	}
 }

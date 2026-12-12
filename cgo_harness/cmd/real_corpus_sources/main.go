@@ -600,7 +600,7 @@ func writeScript(path string, statuses []sourceStatus) error {
 		if status.Command == "" {
 			continue
 		}
-		fmt.Fprintf(&b, "%s\n", status.Command)
+		fmt.Fprintf(&b, "%s || exit 1\n", status.Command)
 	}
 	data := []byte(b.String())
 	if path == "-" {

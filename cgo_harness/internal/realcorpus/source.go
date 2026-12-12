@@ -12,6 +12,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -78,7 +80,7 @@ func CanonicalRemote(raw string) string {
 	return s
 }
 
-func gitOutput(root string, args ...string) (string, error) {
+var gitOutput = func(root string, args ...string) (string, error) {
 	cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
 	out, err := cmd.Output()
 	if err != nil {
@@ -306,6 +308,11 @@ func ReadCommittedFile(root, commit, relSlash string, maxBytes int64) ([]byte, e
 	if target == nil {
 		return nil, fmt.Errorf("%q is not a committed regular file at %s", cleanRel, commit)
 	}
+	return readCommittedBlob(root, *target, maxBytes)
+}
+
+func readCommittedBlob(root string, target CommittedFile, maxBytes int64) ([]byte, error) {
+	cleanRel := target.Path
 	if target.Size >= 0 && target.Size > maxBytes {
 		return nil, fmt.Errorf("committed file %q exceeds %d byte limit", cleanRel, maxBytes)
 	}
@@ -608,6 +615,62 @@ type ExtractedManifest struct {
 	Snippets       []ExtractedSnippet `json:"snippets"`
 }
 
+// Decode the snippets one at a time so a manifest cannot allocate an
+// arbitrarily long slice for a directory with only a few output files.
+func decodeWitnessManifest(r io.Reader, limit int) (ExtractedManifest, bool) {
+	var m ExtractedManifest
+	dec := json.NewDecoder(r)
+	take := func(want json.Delim) bool { tok, err := dec.Token(); return err == nil && tok == want }
+	if !take('{') {
+		return m, false
+	}
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return m, false
+		}
+		var dst any
+		switch key {
+		case "language":
+			dst = &m.Language
+		case "recipe":
+			dst = &m.Recipe
+		case "commit":
+			dst = &m.Commit
+		case "extracted_files":
+			dst = &m.ExtractedFiles
+		case "extracted_bytes":
+			dst = &m.ExtractedBytes
+		case "snippets":
+			if m.Snippets != nil || !take('[') {
+				return m, false
+			}
+			m.Snippets = []ExtractedSnippet{}
+			for dec.More() {
+				var snippet ExtractedSnippet
+				if len(m.Snippets) >= limit || dec.Decode(&snippet) != nil {
+					return m, false
+				}
+				m.Snippets = append(m.Snippets, snippet)
+			}
+			if !take(']') {
+				return m, false
+			}
+			continue
+		default:
+			dst = new(json.RawMessage)
+		}
+		if dec.Decode(dst) != nil {
+			return m, false
+		}
+	}
+	if !take('}') {
+		return m, false
+	}
+	_, err := dec.Token()
+	return m, err == io.EOF
+}
+
 // ValidateExtractedWitnesses validates .gts-extracted/<language>/manifest.json
 // below root: source commit, recipe, output paths, sizes and hashes. Only
 // snippets passing every check count; an arbitrary file with the right
@@ -616,7 +679,7 @@ type ExtractedManifest struct {
 func ValidateExtractedWitnesses(root, language, expectedCommit, actualCommit string, matches func(relSlash string) bool) (count int, totalBytes int64, invalid bool) {
 	dirRel := ".gts-extracted/" + language
 	manifestRel := dirRel + "/manifest.json"
-	data, err := ReadRegularSourceBounded(root, manifestRel, 16<<20)
+	f, err := OpenRegularSource(root, manifestRel)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return 0, 0, false
@@ -628,8 +691,19 @@ func ValidateExtractedWitnesses(root, language, expectedCommit, actualCommit str
 		}
 		return 0, 0, true
 	}
-	var manifest ExtractedManifest
-	if err := json.Unmarshal(data, &manifest); err != nil {
+	defer f.Close()
+	entries, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(dirRel)))
+	if err != nil {
+		return 0, 0, true
+	}
+	limit := 0
+	for _, entry := range entries {
+		if entry.Name() != "manifest.json" && entry.Type().IsRegular() {
+			limit++
+		}
+	}
+	manifest, ok := decodeWitnessManifest(f, limit)
+	if !ok {
 		return 0, 0, true
 	}
 	invalid = false
@@ -657,51 +731,51 @@ func ValidateExtractedWitnesses(root, language, expectedCommit, actualCommit str
 	// be a committed regular file whose worktree bytes still match the
 	// blob; the gitcommit recipe requires SourcePath "git-log:<hash>"
 	// naming a commit that is an ancestor of the manifest commit.
-	var committedByPath map[string]CommittedFile
-	var committedErr error
-	committedLoaded := false
-	ancestorCache := map[string]bool{}
-	// fileProvenance caches the worktree check per clean source path for
-	// this call, so a source with many snippets is verified once.
-	fileProvenance := map[string]bool{}
-	sourceProvenanceOK := func(sourcePath string) bool {
-		if manifest.Recipe == "gitcommit" {
-			hash, ok := strings.CutPrefix(sourcePath, "git-log:")
-			if !ok || !isHexCommit(hash) {
-				return false
-			}
-			if cached, seen := ancestorCache[hash]; seen {
-				return cached
-			}
-			_, err := gitOutput(root, "merge-base", "--is-ancestor", hash, manifest.Commit)
-			ancestorCache[hash] = err == nil
-			return err == nil
+	if !isHexCommit(manifest.Commit) {
+		return 0, 0, true
+	}
+	outputs := map[string]map[[32]byte]bool{}
+	remember := func(snip Snippet) {
+		if outputs[snip.SourcePath] == nil {
+			outputs[snip.SourcePath] = map[[32]byte]bool{}
 		}
-		clean, ok := cleanRelativeFilePath(sourcePath)
-		if !ok {
+		outputs[snip.SourcePath][sha256.Sum256(NormalizeSnippetBytes(snip.Content))] = true
+	}
+	committed := map[string]CommittedFile{}
+	if language == "gitcommit" {
+		history, err := GitCommitSnippets(root, manifest.Commit)
+		if err != nil {
+			return 0, 0, true
+		}
+		for _, snip := range history {
+			remember(snip)
+		}
+	} else {
+		files, err := CommittedRegularFiles(root, manifest.Commit)
+		if err != nil {
+			return 0, 0, true
+		}
+		for _, cf := range files {
+			committed[cf.Path] = cf
+		}
+	}
+	sourceProvenanceOK := func(path string, sum [32]byte) bool {
+		if known, ok := outputs[path]; ok {
+			return known[sum]
+		}
+		outputs[path] = nil
+		cf, ok := committed[path]
+		if !ok || cf.Size < 0 || verifyCommittedWorktreeFile(root, cf) != nil {
 			return false
 		}
-		if cached, seen := fileProvenance[clean]; seen {
-			return cached
-		}
-		if !committedLoaded {
-			committedLoaded = true
-			files, err := CommittedRegularFiles(root, manifest.Commit)
-			committedErr = err
-			if err == nil {
-				committedByPath = make(map[string]CommittedFile, len(files))
-				for _, cf := range files {
-					committedByPath[cf.Path] = cf
-				}
-			}
-		}
-		if committedErr != nil {
+		data, err := readCommittedBlob(root, cf, cf.Size)
+		if err != nil {
 			return false
 		}
-		cf, ok := committedByPath[clean]
-		verified := ok && verifyCommittedWorktreeFile(root, cf) == nil
-		fileProvenance[clean] = verified
-		return verified
+		for _, snip := range FileSnippets(language, path, data) {
+			remember(snip)
+		}
+		return outputs[path][sum]
 	}
 	seen := map[string]struct{}{}
 	for _, snip := range manifest.Snippets {
@@ -732,7 +806,7 @@ func ValidateExtractedWitnesses(root, language, expectedCommit, actualCommit str
 			invalid = true
 			continue
 		}
-		if !sourceProvenanceOK(snip.SourcePath) {
+		if !sourceProvenanceOK(snip.SourcePath, sum) {
 			invalid = true
 			continue
 		}
@@ -740,4 +814,372 @@ func ValidateExtractedWitnesses(root, language, expectedCommit, actualCommit str
 		totalBytes += int64(snip.Bytes)
 	}
 	return count, totalBytes, invalid
+}
+
+// Snippet is one recipe result before newline normalization.
+type Snippet struct {
+	SourcePath, SourceID string
+	Content              []byte
+}
+
+// GitCommitSnippets lists reachable commits and their messages in one traversal.
+// NUL separators keep ordinary message punctuation distinct from record boundaries.
+func GitCommitSnippets(repo, commit string) ([]Snippet, error) {
+	if !isHexCommit(commit) {
+		return nil, fmt.Errorf("invalid commit %q", commit)
+	}
+	log, err := gitOutput(repo, "log", "-z", "--format=%H%x00%B", commit, "--")
+	if err != nil {
+		return nil, err
+	}
+	var out []Snippet
+	for log != "" {
+		hash, rest, ok := strings.Cut(log, "\x00")
+		if !ok || !isHexCommit(hash) {
+			return nil, fmt.Errorf("invalid git log record")
+		}
+		body, next, _ := strings.Cut(rest, "\x00")
+		log = next
+		content := bytes.TrimSpace([]byte(body))
+		if len(content) >= 3 {
+			out = append(out, Snippet{SourcePath: "git-log:" + hash, SourceID: hash, Content: content})
+		}
+	}
+	return out, nil
+}
+
+func RecipeExtensions(lang string) []string {
+	switch lang {
+	case "comment":
+		return []string{".c", ".cc", ".cpp", ".h", ".hpp", ".js", ".jsx", ".ts", ".tsx", ".rs", ".go"}
+	case "jsdoc":
+		return []string{".js", ".jsx", ".ts", ".tsx"}
+	case "doxygen":
+		return []string{".c", ".cc", ".cpp", ".h", ".hh", ".hpp"}
+	case "markdown_inline":
+		return []string{".md", ".markdown"}
+	case "git_rebase":
+		return []string{".sh"}
+	}
+	return nil
+}
+
+func FileSnippets(lang, rel string, data []byte) []Snippet {
+	if !slices.Contains(RecipeExtensions(lang), strings.ToLower(filepath.Ext(rel))) {
+		return nil
+	}
+	for _, dir := range strings.Split(strings.ToLower(filepath.Dir(rel)), "/") {
+		if excludedWalkDir(dir) || dir == ".gts-extracted" || dir == "vendor" || dir == "dist" {
+			return nil
+		}
+	}
+	var out []Snippet
+	switch lang {
+	case "git_rebase":
+		if GitRebaseCorpusSourceFile(rel) {
+			return ExtractGitRebaseHeredocs(rel, data)
+		}
+	case "markdown_inline":
+		for i, para := range MarkdownInlineParagraphs(string(data)) {
+			out = append(out, Snippet{rel, fmt.Sprintf("%05d", i), []byte(para)})
+		}
+	default:
+		for _, c := range ScanCStyleComments(data) {
+			body := c.Text
+			if lang == "comment" {
+				body = CleanPlainComment(body, c.Kind)
+				if len(bytes.TrimSpace(body)) < 8 {
+					continue
+				}
+			} else {
+				trimmed := bytes.TrimSpace(body)
+				if c.Kind != "block" || len(trimmed) < 12 || !(bytes.HasPrefix(trimmed, []byte("/**")) || lang == "doxygen" && bytes.HasPrefix(trimmed, []byte("/*!"))) {
+					continue
+				}
+			}
+			out = append(out, Snippet{rel, fmt.Sprintf("%08d", c.Start), body})
+		}
+	}
+	return out
+}
+
+func NormalizeSnippetBytes(src []byte) []byte {
+	src = bytes.ReplaceAll(src, []byte("\r\n"), []byte("\n"))
+	src = bytes.TrimSpace(src)
+	if len(src) == 0 || src[len(src)-1] != '\n' {
+		src = append(src, '\n')
+	}
+	return src
+}
+
+type CommentBlock struct {
+	Start int
+	Kind  string
+	Text  []byte
+}
+
+func ScanCStyleComments(src []byte) []CommentBlock {
+	var out []CommentBlock
+	for i := 0; i < len(src); {
+		switch src[i] {
+		case '\'', '"':
+			i = skipQuoted(src, i, src[i])
+		case '`':
+			i = skipTemplate(src, i)
+		case '/':
+			if i+1 >= len(src) {
+				i++
+				continue
+			}
+			switch src[i+1] {
+			case '/':
+				start := i
+				i += 2
+				for i < len(src) && src[i] != '\n' {
+					i++
+				}
+				out = append(out, CommentBlock{Start: start, Kind: "line", Text: append([]byte(nil), src[start:i]...)})
+			case '*':
+				start := i
+				i += 2
+				for i+1 < len(src) && !(src[i] == '*' && src[i+1] == '/') {
+					i++
+				}
+				if i+1 < len(src) {
+					i += 2
+					out = append(out, CommentBlock{Start: start, Kind: "block", Text: append([]byte(nil), src[start:i]...)})
+				}
+			default:
+				i++
+			}
+		default:
+			i++
+		}
+	}
+	return out
+}
+
+func skipQuoted(src []byte, i int, quote byte) int {
+	i++
+	for i < len(src) {
+		if src[i] == '\\' {
+			i += 2
+			continue
+		}
+		if src[i] == quote {
+			return i + 1
+		}
+		if src[i] == '\n' && quote != '`' {
+			return i + 1
+		}
+		i++
+	}
+	return i
+}
+
+func skipTemplate(src []byte, i int) int {
+	i++
+	for i < len(src) {
+		if src[i] == '\\' {
+			i += 2
+			continue
+		}
+		if src[i] == '`' {
+			return i + 1
+		}
+		i++
+	}
+	return i
+}
+
+func CleanPlainComment(raw []byte, kind string) []byte {
+	text := string(raw)
+	if kind == "line" {
+		text = strings.TrimPrefix(text, "//")
+		return []byte(strings.TrimSpace(text))
+	}
+	text = strings.TrimPrefix(text, "/*")
+	text = strings.TrimSuffix(text, "*/")
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		line = strings.TrimSpace(line)
+		line = strings.TrimPrefix(line, "*")
+		lines[i] = strings.TrimSpace(line)
+	}
+	return []byte(strings.TrimSpace(strings.Join(lines, "\n")))
+}
+
+var (
+	unorderedListRE = regexp.MustCompile(`^[-+*]\s+`)
+	orderedListRE   = regexp.MustCompile(`^\d+[.)]\s+`)
+	taskMarkerRE    = regexp.MustCompile(`^\[[ xX]\]\s+`)
+	tableRuleRE     = regexp.MustCompile(`^[\s|:-]+$`)
+)
+
+func MarkdownInlineParagraphs(src string) []string {
+	lines := strings.Split(strings.ReplaceAll(src, "\r\n", "\n"), "\n")
+	var out []string
+	var current []string
+	inFence := false
+	flush := func() {
+		if len(current) == 0 {
+			return
+		}
+		para := strings.Join(current, " ")
+		para = strings.Join(strings.Fields(para), " ")
+		if len(para) >= 3 {
+			out = append(out, para)
+		}
+		current = current[:0]
+	}
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+			flush()
+			inFence = !inFence
+			continue
+		}
+		if inFence || trimmed == "" || tableRuleRE.MatchString(trimmed) {
+			flush()
+			continue
+		}
+		if strings.HasPrefix(trimmed, "<!--") {
+			flush()
+			continue
+		}
+		trimmed = stripMarkdownBlockPrefix(trimmed)
+		if trimmed == "" {
+			flush()
+			continue
+		}
+		current = append(current, trimmed)
+	}
+	flush()
+	return out
+}
+
+func stripMarkdownBlockPrefix(line string) string {
+	for strings.HasPrefix(line, ">") {
+		line = strings.TrimSpace(strings.TrimPrefix(line, ">"))
+	}
+	for strings.HasPrefix(line, "#") {
+		line = strings.TrimSpace(strings.TrimPrefix(line, "#"))
+	}
+	line = unorderedListRE.ReplaceAllString(line, "")
+	line = orderedListRE.ReplaceAllString(line, "")
+	line = taskMarkerRE.ReplaceAllString(line, "")
+	return strings.TrimSpace(line)
+}
+
+func GitRebaseCorpusSourceFile(path string) bool {
+	base := strings.ToLower(filepath.Base(filepath.FromSlash(path)))
+	return strings.Contains(base, "rebase")
+}
+
+func ExtractGitRebaseHeredocs(sourcePath string, src []byte) []Snippet {
+	lines := strings.Split(strings.ReplaceAll(string(src), "\r\n", "\n"), "\n")
+	var out []Snippet
+	for i := 0; i < len(lines); i++ {
+		marker, stripTabs, ok := shellHeredocMarker(lines[i])
+		if !ok {
+			continue
+		}
+		start := i + 1
+		var body []string
+		for i++; i < len(lines); i++ {
+			line := lines[i]
+			cmp := line
+			if stripTabs {
+				cmp = strings.TrimLeft(cmp, "\t")
+				line = strings.TrimLeft(line, "\t")
+			}
+			if strings.TrimSpace(cmp) == marker {
+				break
+			}
+			body = append(body, line)
+		}
+		content := []byte(strings.Join(body, "\n"))
+		if !LooksLikeGitRebaseTodo(content) {
+			continue
+		}
+		out = append(out, Snippet{
+			SourcePath: sourcePath,
+			SourceID:   fmt.Sprintf("%08d", start+1),
+			Content:    content,
+		})
+	}
+	return out
+}
+
+func shellHeredocMarker(line string) (string, bool, bool) {
+	idx := strings.Index(line, "<<")
+	if idx < 0 {
+		return "", false, false
+	}
+	rest := strings.TrimSpace(line[idx+2:])
+	stripTabs := false
+	if strings.HasPrefix(rest, "-") {
+		stripTabs = true
+		rest = strings.TrimSpace(strings.TrimPrefix(rest, "-"))
+	}
+	if rest == "" {
+		return "", false, false
+	}
+	if rest[0] == '\\' {
+		rest = rest[1:]
+	}
+	if rest == "" {
+		return "", false, false
+	}
+	if rest[0] == '\'' || rest[0] == '"' {
+		quote := rest[0]
+		rest = rest[1:]
+		end := strings.IndexByte(rest, quote)
+		if end < 0 {
+			return "", false, false
+		}
+		rest = rest[:end]
+	} else {
+		rest = strings.Fields(rest)[0]
+	}
+	rest = strings.TrimSpace(rest)
+	if rest == "" {
+		return "", false, false
+	}
+	return rest, stripTabs, true
+}
+
+func LooksLikeGitRebaseTodo(src []byte) bool {
+	lines := strings.Split(strings.ReplaceAll(string(src), "\r\n", "\n"), "\n")
+	commands := map[string]struct{}{
+		"b": {}, "break": {},
+		"d": {}, "drop": {},
+		"e": {}, "edit": {},
+		"exec": {},
+		"f":    {}, "fixup": {},
+		"l": {}, "label": {},
+		"m": {}, "merge": {},
+		"p": {}, "pick": {},
+		"r": {}, "reword": {},
+		"reset": {},
+		"s":     {}, "squash": {},
+		"t": {}, "u": {},
+		"update-ref": {},
+		"x":          {},
+	}
+	commandLines := 0
+	invalidLines := 0
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		field := strings.Fields(line)[0]
+		if _, ok := commands[field]; ok {
+			commandLines++
+			continue
+		}
+		invalidLines++
+	}
+	return commandLines > 0 && invalidLines == 0
 }
