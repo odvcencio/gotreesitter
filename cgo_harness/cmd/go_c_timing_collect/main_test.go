@@ -131,6 +131,18 @@ func TestCollectorPacketHelperProcess(t *testing.T) {
 	case "packet-then-empty":
 		writePacket([]byte("sample-packet"))
 		_, _ = syscall.Write(3, nil)
+	case "packet-empty-late-extra":
+		writePacket([]byte("sample-packet"))
+		_, _ = syscall.Write(3, nil)
+		grandchild := exec.Command(os.Args[0], "-test.run=^TestCollectorPacketHelperProcess$")
+		grandchild.Env = append(os.Environ(), "GTS_COLLECT_TEST_BEHAVIOR=late-extra-writer")
+		grandchild.ExtraFiles = []*os.File{os.NewFile(3, "sample-child")}
+		if err := grandchild.Start(); err != nil {
+			os.Exit(1)
+		}
+	case "late-extra-writer":
+		time.Sleep(200 * time.Millisecond)
+		writePacket([]byte("extra-packet"))
 	case "flood":
 		for range 100000 {
 			if _, err := syscall.Write(3, []byte("x")); err != nil {
@@ -165,6 +177,7 @@ func TestCollectorPacketProtocol(t *testing.T) {
 		// A trailing empty packet followed by EOF carries no queued data
 		// after the reap, so it is accepted like EOF (see packet-then-empty).
 		{name: "packet then empty packet", behavior: "packet-then-empty", timeout: 2 * time.Second},
+		{name: "packet, empty packet, then late extra packet from descendant", behavior: "packet-empty-late-extra", timeout: 2 * time.Second, wantErr: true},
 		{name: "repeated packets exceeding socket capacity", behavior: "flood", timeout: 2 * time.Second, wantErr: true},
 		{name: "oversized packet", behavior: "oversized", timeout: 2 * time.Second, wantErr: true},
 		{name: "nonzero process exit", behavior: "nonzero", timeout: 2 * time.Second, wantErr: true},
@@ -223,6 +236,32 @@ func TestCollectorPacketProtocol(t *testing.T) {
 			if collected.packet.StartedMonotonicNS == 0 || collected.packet.FinishedMonotonicNS < collected.packet.StartedMonotonicNS {
 				t.Fatalf("execution interval = %d/%d, want ordered nonzero start",
 					collected.packet.StartedMonotonicNS, collected.packet.FinishedMonotonicNS)
+			}
+		})
+	}
+}
+
+func TestValidateScheduledPositionInvocationIDWhitespace(t *testing.T) {
+	tests := []struct {
+		name         string
+		invocationID string
+		wantErr      bool
+	}{
+		{name: "leading non-breaking space", invocationID: "\u00a0inv-1", wantErr: true},
+		{name: "trailing vertical tab", invocationID: "inv-1\v", wantErr: true},
+		{name: "trailing next line", invocationID: "inv-1\u0085", wantErr: true},
+		{name: "plain invocation", invocationID: "inv-1"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			position := testScheduledPosition()
+			position.InvocationID = test.invocationID
+			err := validateScheduledPosition(position)
+			if test.wantErr && err == nil {
+				t.Fatalf("validateScheduledPosition accepted invocation ID %q", test.invocationID)
+			}
+			if !test.wantErr && err != nil {
+				t.Fatalf("validateScheduledPosition rejected invocation ID %q: %v", test.invocationID, err)
 			}
 		})
 	}

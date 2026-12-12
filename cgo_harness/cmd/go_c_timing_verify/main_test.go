@@ -726,6 +726,56 @@ func (board *syntheticBoard) insertRetryRejection(t *testing.T, window int) {
 	board.setWindowAttempt(t, window, 2)
 }
 
+// exhaustScheduledWindows replaces the accepted scheduled record for each
+// window with three signed retryable rejections (attempts 1-3, each 1s at
+// firstStarts[window]+0s/2s/4s) and returns the original position evidence.
+// Windows must be in increasing order so rejection ordinals computed from
+// the insertion index remain fixed when later windows are inserted after them.
+func (board *syntheticBoard) exhaustScheduledWindows(t *testing.T, windows []int, firstStarts map[int]uint64) map[int][]positionEvidence {
+	t.Helper()
+	originals := make(map[int][]positionEvidence, len(windows))
+	for _, window := range windows {
+		acceptedIndex := -1
+		for index := range board.records {
+			if board.records[index].Window == window && board.records[index].ExitClass == "accepted" {
+				acceptedIndex = index
+				break
+			}
+		}
+		if acceptedIndex < 0 {
+			t.Fatalf("no accepted synthetic record for window %d", window)
+		}
+		accepted := board.records[acceptedIndex]
+		originals[window] = append([]positionEvidence(nil), accepted.Positions...)
+		firstStart := firstStarts[window]
+		if firstStart == 0 {
+			t.Fatalf("no rejection start for window %d", window)
+		}
+		rejections := make([]ledgerRecord, 0, 3)
+		for attempt := 1; attempt <= 3; attempt++ {
+			binding := board.writeSignedPayload(t, fmt.Sprintf("rejection-w%02d-a%d.json", window, attempt), rejectionPayload{
+				Schema: "gts-timing-blind-environment-rejection/v3", BoardID: board.manifest.BoardID,
+				AuthorityID: board.manifest.Authority.AuthorityID, BootID: board.manifest.Authority.BootID,
+				CollectorSHA256: board.manifest.Collector.SHA256, Ordinal: uint64(acceptedIndex + attempt),
+				Window: window, Attempt: attempt, Reason: "cpu_offline", TimingObserved: false,
+			})
+			start := firstStart + uint64(attempt-1)*2_000_000_000
+			rejections = append(rejections, ledgerRecord{
+				Window: window, Lane: accepted.Lane, Fixture: accepted.Fixture, Cycle: accepted.Cycle,
+				Attempt: attempt, Phase: "scheduled",
+				StartMonotonicNS: start, EndMonotonicNS: start + 1_000_000_000,
+				ExitCode: 75, ExitClass: "retryable_environment", RejectionReceipt: &binding,
+			})
+		}
+		records := make([]ledgerRecord, 0, len(board.records)+2)
+		records = append(records, board.records[:acceptedIndex]...)
+		records = append(records, rejections...)
+		records = append(records, board.records[acceptedIndex+1:]...)
+		board.records = records
+	}
+	return originals
+}
+
 func (board *syntheticBoard) ledgerBytes(t *testing.T) []byte {
 	t.Helper()
 	previous := zeroHash
@@ -865,6 +915,71 @@ func TestVerifyLedgerRejectsBrokenIntervalAndBinding(t *testing.T) {
 			want: "position execution interval is not contained in its window",
 			mutate: func(t *testing.T, board *syntheticBoard) {
 				board.setPositionInterval(t, 1, 2, base+3_000_000_000, base+2_000_000_000)
+			},
+		},
+		{
+			name: "execution start before window start",
+			want: "position execution interval is not contained in its window",
+			mutate: func(t *testing.T, board *syntheticBoard) {
+				board.setPositionInterval(t, 1, 1, base-3_000_000_000, base-2_000_000_000)
+			},
+		},
+		{
+			name: "consecutive windows overlap in time",
+			want: "out of order",
+			mutate: func(t *testing.T, board *syntheticBoard) {
+				board.records[1].StartMonotonicNS = base
+				board.records[1].EndMonotonicNS = base + 9_000_000_000
+				board.setPositionInterval(t, 2, 1, base+500_000_000, base+1_500_000_000)
+				board.setPositionInterval(t, 2, 2, base+2_500_000_000, base+3_500_000_000)
+				board.setPositionInterval(t, 2, 3, base+4_500_000_000, base+5_500_000_000)
+				board.setPositionInterval(t, 2, 4, base+6_500_000_000, base+7_500_000_000)
+			},
+		},
+		{
+			name: "reversed consecutive windows",
+			want: "out of order",
+			mutate: func(t *testing.T, board *syntheticBoard) {
+				board.records[1].StartMonotonicNS = 1_000_000_000
+				board.records[1].EndMonotonicNS = 9_000_000_000
+				board.setPositionInterval(t, 2, 1, 1_000_000_000, 2_000_000_000)
+				board.setPositionInterval(t, 2, 2, 3_000_000_000, 4_000_000_000)
+				board.setPositionInterval(t, 2, 3, 5_000_000_000, 6_000_000_000)
+				board.setPositionInterval(t, 2, 4, 7_000_000_000, 8_000_000_000)
+			},
+		},
+		{
+			name: "deferred window overlaps previous record",
+			want: "out of order",
+			mutate: func(t *testing.T, board *syntheticBoard) {
+				originals := board.exhaustScheduledWindows(t, []int{59, 60}, map[int]uint64{
+					59: 1_170_000_000_000,
+					60: 1_190_000_000_000,
+				})
+				// Window 59 attempts end at 1175s and window 60 attempts at 1195s;
+				// deferred window 59 below starts at 1194.5s, before that end.
+				_, lane59, fixture59, cycle59, _ := windowIdentity(59)
+				_, lane60, fixture60, cycle60, _ := windowIdentity(60)
+				board.records = append(board.records, ledgerRecord{
+					Window: 59, Lane: lane59, Fixture: fixture59, Cycle: cycle59, Attempt: 4, Phase: "deferred",
+					StartMonotonicNS: 1_194_500_000_000, EndMonotonicNS: 1_203_500_000_000,
+					ExitCode: 0, ExitClass: "accepted", Positions: originals[59],
+				})
+				board.setWindowAttempt(t, 59, 4)
+				board.setPositionInterval(t, 59, 1, 1_195_000_000_000, 1_196_000_000_000)
+				board.setPositionInterval(t, 59, 2, 1_197_000_000_000, 1_198_000_000_000)
+				board.setPositionInterval(t, 59, 3, 1_199_000_000_000, 1_200_000_000_000)
+				board.setPositionInterval(t, 59, 4, 1_201_000_000_000, 1_202_000_000_000)
+				board.records = append(board.records, ledgerRecord{
+					Window: 60, Lane: lane60, Fixture: fixture60, Cycle: cycle60, Attempt: 4, Phase: "deferred",
+					StartMonotonicNS: 1_204_000_000_000, EndMonotonicNS: 1_213_000_000_000,
+					ExitCode: 0, ExitClass: "accepted", Positions: originals[60],
+				})
+				board.setWindowAttempt(t, 60, 4)
+				board.setPositionInterval(t, 60, 1, 1_204_000_000_000, 1_205_000_000_000)
+				board.setPositionInterval(t, 60, 2, 1_206_000_000_000, 1_207_000_000_000)
+				board.setPositionInterval(t, 60, 3, 1_208_000_000_000, 1_209_000_000_000)
+				board.setPositionInterval(t, 60, 4, 1_210_000_000_000, 1_211_000_000_000)
 			},
 		},
 		{

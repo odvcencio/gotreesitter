@@ -123,8 +123,8 @@ func validateScheduledPosition(position scheduledPosition) error {
 		position.Position < 1 || position.Position > 4 {
 		return errors.New("scheduled position window/cycle/attempt/position is out of range")
 	}
-	if strings.TrimSpace(position.InvocationID) == "" || len(position.InvocationID) > 256 ||
-		strings.ContainsAny(position.InvocationID, " \t\r\n") {
+	if strings.TrimSpace(position.InvocationID) != position.InvocationID || position.InvocationID == "" ||
+		len(position.InvocationID) > 256 || strings.ContainsAny(position.InvocationID, " \t\r\n") {
 		return errors.New("scheduler invocation id is empty or malformed")
 	}
 	return nil
@@ -333,6 +333,32 @@ type packetCollection struct {
 	FinishedMonotonicNS uint64
 }
 
+const pollHUP = 0x10 // POLLHUP on Linux.
+
+type pollFD struct {
+	Fd      int32
+	Events  int16
+	Revents int16
+}
+
+// socketPeerClosed reports whether a zero-timeout ppoll on fd sees
+// POLLHUP, i.e. every peer descriptor for the socket has been closed.
+func socketPeerClosed(fd int) (bool, error) {
+	fds := pollFD{Fd: int32(fd), Events: pollHUP}
+	timeout := syscall.Timespec{}
+	for {
+		fds.Revents = 0
+		_, _, errno := syscall.Syscall6(syscall.SYS_PPOLL, uintptr(unsafe.Pointer(&fds)), 1, uintptr(unsafe.Pointer(&timeout)), 0, 0, 0)
+		if errno == syscall.EINTR {
+			continue
+		}
+		if errno != 0 {
+			return false, errno
+		}
+		return fds.Revents&pollHUP != 0, nil
+	}
+}
+
 // collectChildPacket launches command, drains its packet socket
 // concurrently with waiting for the child, and accepts exactly one
 // nonempty packet smaller than maxSamplePacketBytes followed by EOF.
@@ -454,6 +480,17 @@ func collectChildPacket(command *exec.Cmd, parentPacket, childPacket *os.File, t
 		case <-timer.C:
 			return fail(fmt.Errorf("collector execution timed out after %s", timeout))
 		}
+	}
+	// An empty packet returns zero above just like EOF, and a descendant
+	// of the reaped child may still hold the packet socket open and send
+	// another packet after this check. Require POLLHUP first so that no
+	// peer descriptor remains, then reject queued bytes below.
+	peerClosed, err := socketPeerClosed(int(parentPacket.Fd()))
+	if err != nil {
+		return fail(fmt.Errorf("poll sample stdout after child exited: %w", err))
+	}
+	if !peerClosed {
+		return fail(errors.New("sample stdout still open after the child exited"))
 	}
 	// A zero-length packet and EOF both return zero above, so after the
 	// reap reject any bytes still queued on the packet socket: they were
