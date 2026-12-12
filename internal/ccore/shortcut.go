@@ -29,7 +29,7 @@ func (m *shortcutMemo) retainedBytes() int64 {
 	if m == nil {
 		return 0
 	}
-	return int64(len(m.src)) + m.patchBytes + int64(len(m.patches))*sizeOf[shortcutPatch]() + sizeOf[shortcutMemo]()
+	return int64(len(m.src)) + m.patchBytes + int64(cap(m.patches))*sizeOf[shortcutPatch]() + sizeOf[shortcutMemo]()
 }
 
 // SetShortcut enables token-invariant same-length reparses for trees this parser builds.
@@ -659,6 +659,17 @@ func shortcutOverlayEqualRange(base []byte, patches []shortcutPatch, src []byte,
 	return true
 }
 
+// copyShortcutFragment copies a surviving patch fragment into a new exactly
+// sized backing array so it does not retain the old patch's whole array.
+func copyShortcutFragment(led *Ledger, fragment []byte) ([]byte, bool) {
+	out, ok := Make[byte](led, len(fragment))
+	if !ok {
+		return nil, false
+	}
+	copy(out, fragment)
+	return out, true
+}
+
 func shortcutMergePatches(led *Ledger, prev []shortcutPatch, start uint32, repl []byte) ([]shortcutPatch, int64, bool) {
 	if len(prev) == 0 {
 		out, ok := Make[shortcutPatch](led, 1)
@@ -709,7 +720,11 @@ func shortcutMergePatches(led *Ledger, prev []shortcutPatch, start uint32, repl 
 			continue
 		}
 		if pStart < start {
-			left := shortcutPatch{start: pStart, data: p.data[:start-pStart]}
+			leftData, ok := copyShortcutFragment(led, p.data[:start-pStart])
+			if !ok {
+				return nil, 0, false
+			}
+			left := shortcutPatch{start: pStart, data: leftData}
 			out = push(led, out, left)
 			total += int64(len(left.data))
 		}
@@ -719,7 +734,11 @@ func shortcutMergePatches(led *Ledger, prev []shortcutPatch, start uint32, repl 
 			inserted = true
 		}
 		if pEnd > end {
-			right := shortcutPatch{start: end, data: p.data[end-pStart:]}
+			rightData, ok := copyShortcutFragment(led, p.data[end-pStart:])
+			if !ok {
+				return nil, 0, false
+			}
+			right := shortcutPatch{start: end, data: rightData}
 			out = push(led, out, right)
 			total += int64(len(right.data))
 		}
@@ -731,22 +750,63 @@ func shortcutMergePatches(led *Ledger, prev []shortcutPatch, start uint32, repl 
 	return out, total, true
 }
 
+// shortcutMergedPatchCount counts the descriptors shortcutMergePatches would
+// produce for a replacement of [start,end), without allocating. It mirrors
+// the merger's ordering so buildNextShortcutMemo can compact before reserving
+// overlay storage when the result would exceed shortcutMaxPatches.
+func shortcutMergedPatchCount(prev []shortcutPatch, start, end uint32) int {
+	count := 0
+	inserted := false
+	for _, p := range prev {
+		pStart := p.start
+		pEnd := pStart + uint32(len(p.data))
+		if pEnd <= start {
+			count++
+			continue
+		}
+		if pStart >= end {
+			if !inserted {
+				count++
+				inserted = true
+			}
+			count++
+			continue
+		}
+		if pStart < start {
+			count++
+		}
+		if !inserted {
+			count++
+			inserted = true
+		}
+		if pEnd > end {
+			count++
+		}
+	}
+	if !inserted {
+		count++
+	}
+	return count
+}
+
 func (p *Parser) buildNextShortcutMemo(src []byte) (*shortcutMemo, bool) {
 	if p.led.Active() && !p.led.Reserve(sizeOf[shortcutMemo]()) {
 		return nil, false
 	}
-	if p.shortcutTaken && len(p.shortcutMemo.src) == len(src) && len(p.shortcutMemo.patches) < shortcutMaxPatches {
+	if p.shortcutTaken && len(p.shortcutMemo.src) == len(src) {
 		start, newEnd := p.shortcutMemo.edit.start.bytes, p.shortcutMemo.edit.newEnd.bytes
-		repl, ok := Make[byte](&p.led, int(newEnd-start))
-		if !ok {
-			return nil, false
+		if shortcutMergedPatchCount(p.shortcutMemo.patches, start, newEnd) <= shortcutMaxPatches {
+			repl, ok := Make[byte](&p.led, int(newEnd-start))
+			if !ok {
+				return nil, false
+			}
+			copy(repl, src[start:newEnd])
+			patches, patchBytes, ok := shortcutMergePatches(&p.led, p.shortcutMemo.patches, start, repl)
+			if !ok {
+				return nil, false
+			}
+			return &shortcutMemo{src: p.shortcutMemo.src, patches: patches, patchBytes: patchBytes}, true
 		}
-		copy(repl, src[start:newEnd])
-		patches, patchBytes, ok := shortcutMergePatches(&p.led, p.shortcutMemo.patches, start, repl)
-		if !ok {
-			return nil, false
-		}
-		return &shortcutMemo{src: p.shortcutMemo.src, patches: patches, patchBytes: patchBytes}, true
 	}
 	copied, ok := Make[byte](&p.led, len(src))
 	if !ok {
