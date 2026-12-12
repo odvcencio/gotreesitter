@@ -123,12 +123,8 @@ type overlayNodeState struct {
 	kids         []*overlayNodeState
 	// handle and store identify the pinned core record this state was
 	// built from, for deriving its lookahead bytes (see lookaheadBytes).
-	// lookCache is shared with every state of the same overlay.
-	handle        ccore.Handle
-	store         *ccore.Store
-	lookCache     map[ccore.Handle]uint32
-	coreLookahead uint32
-	lookKnown     bool
+	handle ccore.Handle
+	store  *ccore.Store
 }
 
 func (s *overlayNodeState) recordStep(kind overlayEditKind) {
@@ -141,108 +137,18 @@ func (s *overlayNodeState) recordStep(kind overlayEditKind) {
 // at edit.StartByte: C/subtree.c:788 visits a child whose
 // childRight+lookahead_bytes reaches the edit start, gives it a no-op
 // edit (C/subtree.c:826-827), and drops that edit only when the start is
-// exactly the node's end plus its lookahead (C/subtree.c:716). A pure
-// insertion is not a no-op edit here; it resizes the boundary node.
+// exactly the node's end plus its lookahead (C/subtree.c:716). The
+// caller handles insertions that resize the touching child separately.
 func (s *overlayNodeState) noopEditMarks(edit InputEdit) bool {
-	if edit.OldEndByte == edit.StartByte {
-		return false
-	}
 	return uint64(edit.StartByte) < uint64(s.endByte)+uint64(s.lookaheadBytes())
 }
 
-// lookaheadBytes derives the pinned core record's lookahead bytes, the
-// value C's Subtree carries (C/subtree.h). internal/ccore exposes no
-// accessor for it, so inline leaves decode their handle bits exactly as
-// Store.lookaheadBytes does internally, internal records combine their
-// raw children's values as ts_subtree_summarize_children does, and a
-// heap leaf falls back to 1: DFA lexing sets the frontier one byte past
-// the failing cursor, which is at or after the token end
-// (C/lexer.c:459-470), so a heap leaf's lookahead is at least 1. The
-// result is computed once per state and shared per overlay by handle.
+// lookaheadBytes reads the pinned subtree's lookahead (C/subtree.h:246).
 func (s *overlayNodeState) lookaheadBytes() uint32 {
-	if s.lookKnown {
-		return s.coreLookahead
-	}
-	v := s.computeLookaheadBytes()
-	s.coreLookahead = v
-	s.lookKnown = true
-	return v
-}
-
-func (s *overlayNodeState) computeLookaheadBytes() uint32 {
-	h := s.handle
-	store := s.store
-	if h == 0 || store == nil {
+	if s.store == nil || s.handle == 0 {
 		return 0
 	}
-	if h&1 != 0 {
-		return uint32(uint64(h)>>44) & 0xf
-	}
-	cache := s.lookCache
-	if cache == nil {
-		cache = make(map[ccore.Handle]uint32)
-	}
-	if v, ok := cache[h]; ok {
-		return v
-	}
-	type frame struct {
-		h      ccore.Handle
-		kids   []ccore.Handle
-		idx    int
-		cum    uint32
-		cumEnd uint32
-		total  uint32
-		best   uint32
-		init   bool
-	}
-	stack := []frame{{h: h}}
-	var result uint32
-	finish := func(v uint32) {
-		cumEnd := stack[len(stack)-1].cumEnd
-		stack = stack[:len(stack)-1]
-		result = v
-		if len(stack) > 0 {
-			parent := &stack[len(stack)-1]
-			if uint64(v)+uint64(cumEnd) > uint64(parent.total) {
-				if term := v + cumEnd - parent.total; term > parent.best {
-					parent.best = term
-				}
-			}
-		}
-	}
-	for len(stack) > 0 {
-		fr := &stack[len(stack)-1]
-		if !fr.init {
-			fr.init = true
-			if fr.h&1 != 0 {
-				finish(uint32(uint64(fr.h)>>44) & 0xf)
-				continue
-			}
-			if v, ok := cache[fr.h]; ok {
-				finish(v)
-				continue
-			}
-			kids := store.Children(fr.h)
-			if len(kids) == 0 {
-				cache[fr.h] = 1
-				finish(1)
-				continue
-			}
-			fr.kids = kids
-			fr.total = store.Padding(fr.h).Bytes() + store.Size(fr.h).Bytes()
-		}
-		if fr.idx < len(fr.kids) {
-			child := fr.kids[fr.idx]
-			fr.idx++
-			fr.cum += store.Padding(child).Bytes() + store.Size(child).Bytes()
-			cum := fr.cum
-			stack = append(stack, frame{h: child, cumEnd: cum})
-			continue
-		}
-		cache[fr.h] = fr.best
-		finish(fr.best)
-	}
-	return result
+	return s.store.LookaheadBytes(s.handle)
 }
 
 func (s *overlayNodeState) editHitsPadding(edit InputEdit) bool {
@@ -287,7 +193,6 @@ type treeEditOverlay struct {
 	root                *overlayNodeState
 	extendAtEndBoundary bool
 	hasOffset           bool
-	lookCache           map[ccore.Handle]uint32
 }
 
 // syntheticNode backs hand-built test nodes created outside the core parser.
@@ -528,13 +433,6 @@ func (o *treeOwner) baseOverlayNodeState(c ccore.Node, isRoot bool) *overlayNode
 	if rng.StartByte >= padBytes {
 		padStart = rng.StartByte - padBytes
 	}
-	var lookCache map[ccore.Handle]uint32
-	if o.overlay != nil {
-		if o.overlay.lookCache == nil {
-			o.overlay.lookCache = make(map[ccore.Handle]uint32)
-		}
-		lookCache = o.overlay.lookCache
-	}
 	return &overlayNodeState{
 		padStartByte: padStart,
 		startByte:    rng.StartByte,
@@ -547,7 +445,6 @@ func (o *treeOwner) baseOverlayNodeState(c ccore.Node, isRoot bool) *overlayNode
 		isMissing:    o.rd.Missing(c),
 		handle:       c.H,
 		store:        o.rd.S,
-		lookCache:    lookCache,
 	}
 }
 
@@ -561,10 +458,6 @@ func (o *treeOwner) ensureOverlay() *treeEditOverlay {
 	ov := &treeEditOverlay{
 		root:                o.baseOverlayNodeState(o.root.value, true),
 		extendAtEndBoundary: true,
-		lookCache:           make(map[ccore.Handle]uint32),
-	}
-	if ov.root != nil {
-		ov.root.lookCache = ov.lookCache
 	}
 	o.overlay = ov
 	return ov
@@ -628,10 +521,8 @@ func applyOverlayEditOverlap(st *overlayNodeState, edit InputEdit, byteDelta, ro
 	// a node ending exactly at the edit start.
 	isPureInsertion := edit.OldEndByte == edit.StartByte
 	if st.endByte <= edit.StartByte && !(hasTailShift && extendAtEndBoundary && isPureInsertion && st.endByte == edit.StartByte) {
-		// C/subtree.c:716,788,826-827: a node ending at or before a
-		// non-insertion edit start still gets a no-op edit (marked
-		// changed, span unchanged) when its lookahead reaches the
-		// start; otherwise it is skipped entirely.
+		// C/subtree.c:716,788,826-827: a node before the edit can
+		// still be marked through lookahead without changing its span.
 		if st.noopEditMarks(edit) {
 			st.dirty = true
 			st.recordStep(overlayEditNoopMark)
@@ -3175,10 +3066,16 @@ func (t *Tree) EditUTF16(edit UTF16Edit, newSource []uint16) bool {
 	if !ok {
 		return false
 	}
-	// Layer the new current-document map on the previous one instead of
-	// re-encoding the whole document: only the inserted segment is
-	// encoded, and later offsets translate through the recorded edit.
-	nextMap, err := layeredUTF16SourceMap(t.utf16EditSourceMap(), edit, inputEdit, newSource[edit.StartCodeUnit:edit.NewEndCodeUnit])
+	// Bound recursion through earlier edits. A flat map retains its
+	// source, so give it an owned snapshot of the caller's buffer.
+	base := t.utf16EditSourceMap()
+	var nextMap *utf16SourceMap
+	var err error
+	if base.depth >= maxUTF16MapDepth {
+		_, nextMap, err = encodeUTF16ToUTF8WithMapChecked(append([]uint16(nil), newSource...))
+	} else {
+		nextMap, err = layeredUTF16SourceMap(base, edit, inputEdit, newSource[edit.StartCodeUnit:edit.NewEndCodeUnit])
+	}
 	if err != nil {
 		return false
 	}
@@ -3688,12 +3585,16 @@ func coreDiffRoot(t *Tree) (coreDiffNode, bool) {
 
 func (n coreDiffNode) range_() Range { return n.owner.valueRange(n.val) }
 
-func (n coreDiffNode) child(i uint32) (coreDiffNode, bool) {
-	v, ok := n.owner.rd.Child(n.val, i)
-	if !ok {
-		return coreDiffNode{}, false
-	}
-	return coreDiffNode{owner: n.owner, val: v}, true
+// coreDiffChildren reuses the two visible child lists across parent pairs.
+// Stack entries copy node values, so later reads can overwrite the buffers.
+type coreDiffChildren struct {
+	left, right []ccore.Node
+}
+
+func (c *coreDiffChildren) read(a, b coreDiffNode) bool {
+	c.left = a.owner.rd.Children(a.val, c.left[:0])
+	c.right = b.owner.rd.Children(b.val, c.right[:0])
+	return uint32(len(c.left)) == a.childCount() && uint32(len(c.right)) == b.childCount()
 }
 
 func (n coreDiffNode) childCount() uint32 { return n.owner.rd.ChildCount(n.val) }
@@ -3744,6 +3645,7 @@ func addChangedRangeCore(oldNode, newNode coreDiffNode, ranges *[]Range) {
 func diffCoreNodes(oldNode, newNode coreDiffNode, ranges *[]Range) {
 	type nodePair struct{ oldNode, newNode coreDiffNode }
 	stack := []nodePair{{oldNode, newNode}}
+	var children coreDiffChildren
 	for len(stack) > 0 {
 		pair := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
@@ -3769,32 +3671,32 @@ func diffCoreNodes(oldNode, newNode coreDiffNode, ranges *[]Range) {
 			}
 			continue
 		}
-		for i := oldCount - 1; ; i-- {
-			oldChild, okOld := oldNode.child(i)
-			newChild, okNew := newNode.child(i)
-			if !okOld || !okNew {
-				addChangedRangeCore(oldNode, newNode, ranges)
-				break
-			}
-			stack = append(stack, nodePair{oldChild, newChild})
-			if i == 0 {
-				break
-			}
+		if !children.read(oldNode, newNode) {
+			addChangedRangeCore(oldNode, newNode, ranges)
+			continue
+		}
+		for i := len(children.left) - 1; i >= 0; i-- {
+			stack = append(stack, nodePair{
+				coreDiffNode{oldNode.owner, children.left[i]},
+				coreDiffNode{newNode.owner, children.right[i]},
+			})
 		}
 	}
 }
 
 func diffCoreChildLists(oldNode, newNode coreDiffNode, ranges *[]Range) {
-	oldCount := int(oldNode.childCount())
-	newCount := int(newNode.childCount())
+	var children coreDiffChildren
+	if !children.read(oldNode, newNode) {
+		addChangedRangeCore(oldNode, newNode, ranges)
+		return
+	}
+	oldCount, newCount := len(children.left), len(children.right)
 	limit := min(oldCount, newCount)
 	structurallyEqualAt := func(oldIdx, newIdx int) bool {
-		oldChild, okOld := oldNode.child(uint32(oldIdx))
-		newChild, okNew := newNode.child(uint32(newIdx))
-		if !okOld || !okNew {
-			return false
-		}
-		return nodesCoreStructurallyEqual(oldChild, newChild)
+		return nodesCoreStructurallyEqual(
+			coreDiffNode{oldNode.owner, children.left[oldIdx]},
+			coreDiffNode{newNode.owner, children.right[newIdx]},
+		)
 	}
 	prefix := 0
 	for prefix < limit && structurallyEqualAt(prefix, prefix) {
@@ -3822,15 +3724,11 @@ func diffCoreChildLists(oldNode, newNode coreDiffNode, ranges *[]Range) {
 			span.EndByte, span.EndPoint = r.EndByte, r.EndPoint
 		}
 	}
-	for i := prefix; i < oldCount-suffix; i++ {
-		if child, ok := oldNode.child(uint32(i)); ok {
-			widen(child)
-		}
+	for _, child := range children.left[prefix : oldCount-suffix] {
+		widen(coreDiffNode{oldNode.owner, child})
 	}
-	for i := prefix; i < newCount-suffix; i++ {
-		if child, ok := newNode.child(uint32(i)); ok {
-			widen(child)
-		}
+	for _, child := range children.right[prefix : newCount-suffix] {
+		widen(coreDiffNode{newNode.owner, child})
 	}
 	if span != nil {
 		*ranges = append(*ranges, *span)
@@ -3850,6 +3748,7 @@ func nodesCoreShallowlyEqual(a, b coreDiffNode) bool {
 func nodesCoreStructurallyEqual(a, b coreDiffNode) bool {
 	type nodePair struct{ a, b coreDiffNode }
 	stack := []nodePair{{a, b}}
+	var children coreDiffChildren
 	for len(stack) > 0 {
 		pair := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
@@ -3866,16 +3765,14 @@ func nodesCoreStructurallyEqual(a, b coreDiffNode) bool {
 			}
 			continue
 		}
-		for i := count - 1; ; i-- {
-			ac, okA := pair.a.child(i)
-			bc, okB := pair.b.child(i)
-			if !okA || !okB {
-				return false
-			}
-			stack = append(stack, nodePair{ac, bc})
-			if i == 0 {
-				break
-			}
+		if !children.read(pair.a, pair.b) {
+			return false
+		}
+		for i := len(children.left) - 1; i >= 0; i-- {
+			stack = append(stack, nodePair{
+				coreDiffNode{pair.a.owner, children.left[i]},
+				coreDiffNode{pair.b.owner, children.right[i]},
+			})
 		}
 	}
 	return true

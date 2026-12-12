@@ -37,6 +37,8 @@ type FieldEntry struct {
 // NodeTables is the language data the node readers need beyond Tables.
 // The root adapter builds one per language next to the Tables it shares.
 type NodeTables struct {
+	// ChildVisitsForTest counts raw children on a private copy of these tables.
+	ChildVisitsForTest *uint64
 	// SymbolCount is the grammar's declared symbol count. A zero value means
 	// unavailable; NextParseState declines rather than infer it from metadata.
 	SymbolCount  uint32
@@ -253,6 +255,9 @@ func (r NodeReader) iterate(n Node) childIter {
 func (it *childIter) next(out *Node) bool {
 	if it.idx >= it.count {
 		return false
+	}
+	if visits := it.r.T.ChildVisitsForTest; visits != nil {
+		*visits++
 	}
 	s := it.r.S
 	child := s.ChildHandle(it.list, it.count, it.idx)
@@ -601,6 +606,9 @@ func (r NodeReader) ChildrenHidden(n Node, dst []Node) ([]Node, bool) {
 	vis := uint32(0)
 	hidden := false
 	large := LargeSlot(list)
+	if visits := t.ChildVisitsForTest; visits != nil {
+		*visits += uint64(count)
+	}
 	for i := uint32(0); i < count; i++ {
 		child := s.ChildHandle(list, count, i)
 		extra := s.extra(child)

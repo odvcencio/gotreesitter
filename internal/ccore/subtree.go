@@ -473,6 +473,9 @@ func (p *Store) size(h Handle) Length { // C ts_subtree_size
 
 func (p *Store) totalSize(h Handle) Length { return lenAdd(p.padding(h), p.size(h)) }
 
+// LookaheadBytes returns the stored lookahead of a subtree (C/subtree.h:246).
+func (p *Store) LookaheadBytes(h Handle) uint32 { return p.lookaheadBytes(h) }
+
 func (p *Store) lookaheadBytes(h Handle) uint32 {
 	if h&1 != 0 {
 		return uint32(h>>44) & 0xf
