@@ -94,3 +94,19 @@ func TestPairedModeRatios(t *testing.T) {
 		t.Fatalf("UniqueFailureCount = %d, want 1", n)
 	}
 }
+
+func TestRejectedSampleIdentitiesCountFailuresAndMissing(t *testing.T) {
+	rows := []Row{
+		{Key: key("r1", "a.go", "sha-a"), Mode: "cgo_full", MedianNS: 100, Clean: true},
+		{Key: key("r1", "a.go", "sha-a"), Mode: "go_full", MedianNS: 100, Clean: true},
+		{Key: key("r1", "b.go", "sha-b1"), Mode: "go_full", MedianNS: 10, ParityError: "boom"},
+		{Key: key("r1", "b.go", "sha-b2"), Mode: "cgo_full", MedianNS: 10},
+	}
+	if n := UniqueFailureCount(rows, func(r Row) bool { return r.ParityError != "" }); n != 1 {
+		t.Fatalf("UniqueFailureCount = %d, want 1 (rejected rows must count)", n)
+	}
+	got := PairedRatio(rows, "go_full", "cgo_full")
+	if !got.OK || got.Ratio != 1 || got.Matched != 1 || got.Missing < 1 {
+		t.Fatalf("PairedRatio = %+v, want ratio 1 matched 1 missing >=1", got)
+	}
+}
