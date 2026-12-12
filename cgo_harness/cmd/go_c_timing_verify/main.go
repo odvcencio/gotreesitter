@@ -1489,6 +1489,8 @@ func verifyLedger(manifest *boardManifest, base string, data []byte) ([]accepted
 	}
 	seenInvocations := make(map[string]struct{})
 	seenCollectorReceipts := make(map[string]struct{})
+	var previousRecordEnd uint64
+	var previousExecutionEnd uint64
 
 	for line, record := range records {
 		window, lane, fixture, cycle, ok := windowIdentity(record.Window)
@@ -1496,6 +1498,10 @@ func verifyLedger(manifest *boardManifest, base string, data []byte) ([]accepted
 			record.Fixture != fixture || record.Cycle != cycle {
 			return nil, "", fmt.Errorf("ledger line %d window identity mismatch", line+1)
 		}
+		if previousRecordEnd != 0 && record.StartMonotonicNS < previousRecordEnd {
+			return nil, "", fmt.Errorf("ledger line %d: record intervals are out of order", line+1)
+		}
+		previousRecordEnd = record.EndMonotonicNS
 		state := &states[record.Window-1]
 		if state.accepted {
 			return nil, "", fmt.Errorf("ledger line %d retries accepted window %d", line+1, record.Window)
@@ -1562,7 +1568,6 @@ func verifyLedger(manifest *boardManifest, base string, data []byte) ([]accepted
 				return nil, "", fmt.Errorf("ledger line %d accepted window has %d positions", line+1, len(record.Positions))
 			}
 			windowResult := &acceptedWindow{Record: record}
-			var previousExecutionEnd uint64
 			for position := 0; position < 4; position++ {
 				evidence := record.Positions[position]
 				rule := rules[position]
