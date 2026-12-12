@@ -138,8 +138,8 @@ func (sc KdlExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer
 		}
 		lexer.Advance(false)
 
-		for {
-			if lexer.Lookahead() == 0 {
+		for { // C/src/scanner.c:25-72: eof(), not a NUL lookahead, ends the raw string
+			if lexer.EOF() {
 				return false
 			}
 			ch := lexer.Lookahead()

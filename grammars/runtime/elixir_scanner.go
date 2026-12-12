@@ -483,6 +483,8 @@ func scanElixirNewline(lexer *gotreesitter.ExternalLexer, validSymbols []bool, s
 	return false
 }
 
+// scanElixirBinaryOperatorAfterNewline ports the newline-before-binary-
+// operator branches in C/src/scanner.c:334-378,526.
 func scanElixirBinaryOperatorAfterNewline(lexer *gotreesitter.ExternalLexer) bool {
 	switch lexer.Lookahead() {
 	case '&':
@@ -557,6 +559,7 @@ func scanElixirBinaryOperatorAfterNewline(lexer *gotreesitter.ExternalLexer) boo
 				lexer.Advance(false)
 				return checkElixirOperatorEnd(lexer)
 			}
+			return false
 		}
 		if lexer.Lookahead() == '<' {
 			lexer.Advance(false)
@@ -579,6 +582,7 @@ func scanElixirBinaryOperatorAfterNewline(lexer *gotreesitter.ExternalLexer) boo
 				lexer.Advance(false)
 				return checkElixirOperatorEnd(lexer)
 			}
+			return false
 		}
 		return checkElixirOperatorEnd(lexer)
 	case '^':
