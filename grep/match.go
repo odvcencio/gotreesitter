@@ -274,13 +274,15 @@ func buildCaptureMap(mvars map[string]*MetaVar) map[string]string {
 //     recursively (cp.rootShape). This rejects a skipped nested child,
 //     e.g. an extra argument or statement.
 //
-// The target ends at the root's end, unless named children follow the
-// last component: a snippet that ends at its last component is then a
-// prefix of a larger construct (e.g. a Go signature followed by a body)
-// and its target ends at that component, while a complete delimited
-// snippet (trailing closing punctuation, per the compiler's record) gets
-// no target at all, rather than a shortened span missing its closing
-// delimiter. Ambiguous or missing boundaries leave hasTarget false.
+// The target ends at the root's end, unless the snippet ends at its
+// last component: then it is a prefix of a larger construct (e.g. a Go
+// signature followed by a body) or lacks trailing anonymous tokens
+// such as a statement terminator, and its target ends at that
+// component, preserving anything after it. A complete delimited
+// snippet (trailing closing punctuation, per the compiler's record)
+// with named children after the last component gets no target at all,
+// rather than a shortened span missing its closing delimiter.
+// Ambiguous or missing boundaries leave hasTarget false.
 // Anonymous tokens are not counted: a keyword or punctuation token that
 // the snippet lacks and that carries no field does not withhold the
 // target.
@@ -381,7 +383,7 @@ func convertMatch(qm gotreesitter.QueryMatch, source []byte, capToMeta map[strin
 			} else if cp != nil && cp.rootShape != nil && !namedChildrenMatchShape(rootNode, cp.rootShape, lang) {
 				// A named child below the root was skipped: no target.
 				valid = false
-			} else if extra && cp != nil && cp.endsAtLastComponent {
+			} else if cp != nil && cp.endsAtLastComponent {
 				end = lastNode.EndByte()
 			} else if extra {
 				valid = false
