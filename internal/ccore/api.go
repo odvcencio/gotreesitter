@@ -405,14 +405,18 @@ func rangeTouchingBoundariesChanged(oldR, newR []Range, src []byte) (changed, in
 		if nok && boundaryInsideRune(src, nb) {
 			insideRune = true
 		}
-		if ook != nok {
-			return true, insideRune
+		// Keep examining both sequences after the first mismatch: an
+		// interior-rune boundary may only appear later in one of them.
+		// Stop early only once both a mismatch and an interior-rune
+		// boundary have been established, or both sequences end.
+		if ook != nok || ook && ob != nb {
+			changed = true
 		}
-		if !ook {
-			return false, insideRune
+		if changed && insideRune {
+			return true, true
 		}
-		if ob != nb {
-			return true, insideRune
+		if !ook && !nok {
+			return changed, insideRune
 		}
 	}
 }

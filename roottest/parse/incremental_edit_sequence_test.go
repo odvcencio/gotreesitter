@@ -522,3 +522,139 @@ func TestParseIncrementalContiguousBoundaryChangesExternalToken(t *testing.T) {
 		requireMatch("control", incr, fresh)
 	}
 }
+
+// interiorRuneBoundaryPublicLanguage is the public-route counterpart of
+// the core built-in-lexer grammar in internal/ccore: symbol 1 (tok) is a
+// maximal run of the valid characters in "aé", symbol 2 (inv_tok) is a
+// single ill-formed byte, and the root accepts tok alone or followed by
+// inv_tok. There is no external scanner.
+func interiorRuneBoundaryPublicLanguage() *gts.Language {
+	valid := []gts.LexTransition{
+		{Lo: 'a', Hi: 'a', NextState: 1},
+		{Lo: 'é', Hi: 'é', NextState: 1},
+	}
+	return &gts.Language{
+		Name:               "interior_rune_boundary_builtin_test",
+		SymbolCount:        4,
+		TokenCount:         3,
+		ExternalTokenCount: 0,
+		StateCount:         5,
+		LargeStateCount:    5,
+		InitialState:       1,
+		ProductionIDCount:  1,
+		SymbolNames:        []string{"EOF", "tok", "inv_tok", "root"},
+		SymbolMetadata: []gts.SymbolMetadata{
+			{Name: "EOF", Visible: false, Named: false},
+			{Name: "tok", Visible: true, Named: true},
+			{Name: "inv_tok", Visible: true, Named: true},
+			{Name: "root", Visible: true, Named: true},
+		},
+		FieldNames: []string{""},
+		ParseTable: [][]uint16{
+			{4, 4, 4, 0},
+			{0, 1, 0, 3},
+			{2, 0, 5, 0},
+			{3, 0, 0, 0},
+			{6, 0, 0, 0},
+		},
+		ParseActions: []gts.ParseActionEntry{
+			{},
+			{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 2}}},
+			{Actions: []gts.ParseAction{{Type: gts.ParseActionReduce, Symbol: 3, ChildCount: 1, ProductionID: 0}}},
+			{Actions: []gts.ParseAction{{Type: gts.ParseActionAccept}}},
+			{Actions: []gts.ParseAction{{Type: gts.ParseActionRecover}}},
+			{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 4}}},
+			{Actions: []gts.ParseAction{{Type: gts.ParseActionReduce, Symbol: 3, ChildCount: 2, ProductionID: 0}}},
+		},
+		LexModes: []gts.LexMode{
+			{LexState: 0, ExternalLexState: 0},
+			{LexState: 0, ExternalLexState: 0},
+			{LexState: 0, ExternalLexState: 0},
+			{LexState: 0, ExternalLexState: 0},
+			{LexState: 0, ExternalLexState: 0},
+		},
+		LexStates: []gts.LexState{
+			{AcceptEOF: true, Default: -1, EOF: -1, Transitions: append(
+				append([]gts.LexTransition(nil), valid...),
+				// The ill-formed-byte step (lookahead -1) is the
+				// broad target, as in the core test.
+				gts.LexTransition{Lo: 1, Hi: 0x10FFFF, NextState: 2})},
+			{AcceptToken: 1, Default: -1, EOF: -1, Transitions: valid},
+			{AcceptToken: 2, Default: -1, EOF: -1},
+		},
+	}
+}
+
+// RF-2021-1 (public route): the touching-boundary sequences [1,2] and []
+// differ already at the first boundary, but the interior-rune boundary
+// (2, inside é) is the second one. With the built-in lexer an incremental
+// reparse must not reuse the old token across the interior split.
+func TestParseIncrementalInteriorRuneBoundaryAfterEarlierMismatchBuiltinLexer(t *testing.T) {
+	defer certifiedtest.Install(certified.Fresh|certified.Recover|certified.Scan|certified.Incr|certified.Ranges,
+		[]string{"ImmediateTokens", "ZeroWidthTokens", "LayoutFallbackLexState", "AfterWhitespaceLexState"}, nil)()
+	lang := interiorRuneBoundaryPublicLanguage()
+
+	rng := func(s, e uint32) gts.Range {
+		return gts.Range{StartByte: s, EndByte: e, StartPoint: gts.Point{Row: 0, Column: s}, EndPoint: gts.Point{Row: 0, Column: e}}
+	}
+	tokenSig := func(tree *gts.Tree) string {
+		root := tree.RootNode()
+		if root == nil {
+			return ""
+		}
+		sig := ""
+		for i := 0; i < root.ChildCount(); i++ {
+			ch := root.Child(i)
+			sig += fmt.Sprintf("%s[%d,%d)", ch.Type(lang), ch.StartByte(), ch.EndByte())
+		}
+		return sig
+	}
+
+	src := []byte("a\xc3\xa9")                            // "aé": bytes 61 c3 a9
+	whole := []gts.Range{rng(0, 3)}                       // boundaries []
+	split := []gts.Range{rng(0, 1), rng(1, 2), rng(2, 3)} // boundaries [1, 2]; 2 is inside é
+	for _, tc := range []struct {
+		name                   string
+		oldRanges, newRanges   []gts.Range
+		wantOldSig, wantNewSig string
+	}{
+		{"interior boundary added", whole, split, "tok[0,3)", "tok[0,2)inv_tok[2,3)"},
+		{"interior boundary removed", split, whole, "tok[0,2)inv_tok[2,3)", "tok[0,3)"},
+	} {
+		parser := gts.NewParser(lang)
+		parser.SetIncludedRanges(tc.oldRanges)
+		old, err := parser.Parse(src)
+		if err != nil {
+			t.Fatalf("%s: original parse: %v", tc.name, err)
+		}
+		if got := tokenSig(old); got != tc.wantOldSig || old.RootNode().HasError() {
+			t.Fatalf("%s: original tokens=%q hasError=%v, want %q clean", tc.name, got, old.RootNode().HasError(), tc.wantOldSig)
+		}
+		parser.SetIncludedRanges(tc.newRanges)
+		incr, err := parser.ParseIncremental(src, old)
+		if err != nil {
+			t.Fatalf("%s: incremental parse: %v", tc.name, err)
+		}
+		freshParser := gts.NewParser(lang)
+		freshParser.SetIncludedRanges(tc.newRanges)
+		fresh, err := freshParser.Parse(src)
+		if err != nil {
+			t.Fatalf("%s: fresh parse: %v", tc.name, err)
+		}
+		if got := tokenSig(fresh); got != tc.wantNewSig || fresh.RootNode().HasError() {
+			t.Fatalf("%s: fresh tokens=%q hasError=%v, want %q clean", tc.name, got, fresh.RootNode().HasError(), tc.wantNewSig)
+		}
+		if got := tokenSig(incr); got != tc.wantNewSig {
+			t.Fatalf("%s: incremental tokens=%q, want %q (fresh %q)", tc.name, got, tc.wantNewSig, tokenSig(fresh))
+		}
+		if incr.RootNode().HasError() {
+			t.Fatalf("%s: incremental tree has error (fresh %s)", tc.name, fresh.RootNode().SExpr(lang))
+		}
+		if d := incrGateFirstDivergence(lang, fresh.RootNode(), incr.RootNode(), nil); d != nil {
+			t.Fatalf("%s: incremental differs from fresh: %s at %s (%s)\nfresh: %s\nincr:  %s", tc.name, d.kind, d.path, d.detail, fresh.RootNode().SExpr(lang), incr.RootNode().SExpr(lang))
+		}
+		incr.Release()
+		fresh.Release()
+		old.Release()
+	}
+}

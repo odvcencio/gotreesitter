@@ -204,3 +204,134 @@ func TestIncrementalContiguousBoundaryChangesExternalToken(t *testing.T) {
 		old.Release()
 	})
 }
+
+// interiorRuneBoundaryTables is a built-in-lexer grammar (no external
+// scanner): symbol 1 is a maximal run of the valid characters in "aé",
+// symbol 2 is a single ill-formed byte. A range split inside é truncates
+// symbol 1 at the split and lexes the continuation byte as symbol 2; a
+// rune-aligned (or absent) split lexes "aé" as one symbol 1. The root
+// accepts symbol 1 alone or followed by symbol 2.
+func interiorRuneBoundaryTables() *Tables {
+	valid := []LexTrans{
+		{Lo: 'a', Hi: 'a', Next: 1},
+		{Lo: 'é', Hi: 'é', Next: 1},
+	}
+	tbl := &Tables{
+		TokenCount:   3,
+		StateCount:   5,
+		InitialState: 1,
+		DenseLimit:   5,
+		Meta: []SymbolMeta{
+			{},
+			{Visible: true, Named: true},
+			{Visible: true, Named: true},
+			{Visible: true, Named: true},
+		},
+		Names: []string{"end", "tok", "inv_tok", "root"},
+		Actions: []ActionEntry{
+			{},
+			{Actions: []Action{{Type: ActionShift, State: 2}}},
+			{Actions: []Action{{Type: ActionReduce, Symbol: 3, ChildCount: 1}}},
+			{Actions: []Action{{Type: ActionAccept}}},
+			{Actions: []Action{{Type: ActionRecover}}},
+			{Actions: []Action{{Type: ActionShift, State: 4}}},
+			{Actions: []Action{{Type: ActionReduce, Symbol: 3, ChildCount: 2}}},
+		},
+		Dense: [][]uint16{
+			{4, 4, 4, 0}, // state 0 (error)
+			{0, 1, 0, 3}, // state 1: tok -> shift 2, root -> goto 3
+			{2, 0, 5, 0}, // state 2: EOF -> reduce root (1), inv_tok -> shift 4
+			{3, 0, 0, 0}, // state 3: EOF -> accept
+			{6, 0, 0, 0}, // state 4: EOF -> reduce root (2)
+		},
+		LexModes: []LexMode{{Index: 0}, {Index: 0}, {Index: 0}, {Index: 0}, {Index: 0}},
+		LexStates: []LexDFAState{
+			{AcceptEOF: true, Default: -1, EOF: -1, Trans: append(
+				append([]LexTrans(nil), valid...),
+				// The ill-formed-byte step (lookahead -1) that
+				// ccInvalidNext selects is the broad target.
+				LexTrans{Lo: 1, Hi: 0x10FFFF, Next: 2})},
+			{AcceptToken: 1, Default: -1, EOF: -1, Trans: valid},
+			{AcceptToken: 2, Default: -1, EOF: -1},
+		},
+	}
+	tbl.Prepare()
+	return tbl
+}
+
+// RF-2021-1: the touching-boundary sequences [1,2] and [] (or the reverse)
+// differ already at the first boundary (1 against no boundary), but the
+// interior-rune boundary is the second one (2, inside é). The comparison
+// must keep examining both sequences after the first mismatch, or the
+// built-in lexer (no ranged scanner or scan provider) reuses the old
+// token although a fresh parse lexes the continuation byte separately.
+func TestIncrementalInteriorRuneBoundaryAfterEarlierMismatchBuiltinLexer(t *testing.T) {
+	runTestWithTimeout(t, 5*time.Second, func() {
+		src := []byte("a\xc3\xa9")                     // "aé": bytes 61 c3 a9
+		whole := []Range{rg(0, 3)}                     // boundaries []
+		split := []Range{rg(0, 1), rg(1, 2), rg(2, 3)} // boundaries [1, 2]; 2 is inside é
+		cases := []struct {
+			name                 string
+			oldRanges, newRanges []Range
+			oldInvTok, newInvTok bool
+		}{
+			{"interior boundary added", whole, split, false, true},
+			{"interior boundary removed", split, whole, true, false},
+		}
+		for _, tc := range cases {
+			tbl := interiorRuneBoundaryTables()
+			p, err := NewParser(Config{Tables: tbl}) // built-in lexer only
+			if err != nil {
+				t.Fatalf("%s: NewParser: %v", tc.name, err)
+			}
+			old, stop := p.ParseIncluded(src, tc.oldRanges)
+			if stop != "" || old == nil {
+				t.Fatalf("%s: original parse stop=%q tree=%v", tc.name, stop, old)
+			}
+			if got := old.Reader().errorCost(old.Root()); got != 0 {
+				t.Fatalf("%s: original errorCost=%d, want 0", tc.name, got)
+			}
+			if got := rangeBoundaryToken(old, tbl, 2); got != tc.oldInvTok {
+				t.Fatalf("%s: original inv_tok presence=%t, want %t", tc.name, got, tc.oldInvTok)
+			}
+			incr, stop := p.ParseWithIncluded(src, old, tc.newRanges)
+			if stop != "" || incr == nil {
+				t.Fatalf("%s: incremental parse stop=%q tree=%v", tc.name, stop, incr)
+			}
+			fp, err := NewParser(Config{Tables: tbl})
+			if err != nil {
+				t.Fatalf("%s: NewParser(fresh): %v", tc.name, err)
+			}
+			fresh, stop := fp.ParseIncluded(src, tc.newRanges)
+			if stop != "" || fresh == nil {
+				t.Fatalf("%s: fresh parse stop=%q tree=%v", tc.name, stop, fresh)
+			}
+			if got := fresh.Reader().errorCost(fresh.Root()); got != 0 {
+				t.Fatalf("%s: fresh errorCost=%d, want 0", tc.name, got)
+			}
+			if got := rangeBoundaryToken(fresh, tbl, 2); got != tc.newInvTok {
+				t.Fatalf("%s: fresh inv_tok presence=%t, want %t", tc.name, got, tc.newInvTok)
+			}
+			if got := incr.Reader().errorCost(incr.Root()); got != 0 {
+				t.Fatalf("%s: incremental errorCost=%d, want 0", tc.name, got)
+			}
+			if got := rangeBoundaryToken(incr, tbl, 2); got != tc.newInvTok {
+				t.Fatalf("%s: incremental inv_tok presence=%t, want %t (stale token reused; digest %s vs fresh %s)", tc.name, got, tc.newInvTok, p.Digest(incr), fp.Digest(fresh))
+			}
+			if d1, d2 := p.Digest(incr), fp.Digest(fresh); d1 != d2 {
+				t.Fatalf("%s: incremental digest %s != fresh %s", tc.name, d1, d2)
+			}
+			h1, n1 := p.Records(incr, nil)
+			h2, n2 := fp.Records(fresh, nil)
+			if n1 == 0 || h1 == 0 || h1 != h2 || n1 != n2 {
+				t.Fatalf("%s: incremental Records=(%x,%d) fresh=(%x,%d)", tc.name, h1, n1, h2, n2)
+			}
+			if changed, inside := rangeTouchingBoundariesChanged(tc.oldRanges, tc.newRanges, src); !changed || !inside {
+				t.Fatalf("%s: rangeTouchingBoundariesChanged=(%t,%t), want (true,true)", tc.name, changed, inside)
+			}
+			incr.Release()
+			fresh.Release()
+			old.Release()
+		}
+	})
+}
