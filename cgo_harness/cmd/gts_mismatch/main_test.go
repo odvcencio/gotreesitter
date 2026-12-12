@@ -14,6 +14,7 @@ import (
 
 	cgoharness "github.com/odvcencio/gotreesitter/cgo_harness"
 	"github.com/odvcencio/gotreesitter/cgo_harness/internal/editsession"
+	sitter "github.com/tree-sitter/go-tree-sitter"
 )
 
 func TestAdjustEditOffsetsForRemoval(t *testing.T) {
@@ -446,6 +447,18 @@ func TestReceiptModesRequireOriginalSource(t *testing.T) {
 	if src, err := readReceiptCorpusFile(corpus, "bash", "src/good.sh", goodSHA, int64(len(good))); err != nil || !bytes.Equal(src, good) {
 		t.Fatalf("correct source: %q, %v", src, err)
 	}
+	// FU-099: an explicit zero (or negative) byte count for a non-empty
+	// file must fail, while a genuinely empty file with 0 passes.
+	if _, err := readReceiptCorpusFile(corpus, "bash", "src/good.sh", goodSHA, 0); err == nil {
+		t.Fatal("non-empty source with wantBytes 0 accepted")
+	}
+	if _, err := readReceiptCorpusFile(corpus, "bash", "src/good.sh", goodSHA, -1); err == nil {
+		t.Fatal("non-empty source with wantBytes -1 accepted")
+	}
+	writeCorpus("empty.sh", nil)
+	if src, err := readReceiptCorpusFile(corpus, "bash", "src/empty.sh", sha256Hex(nil), 0); err != nil || len(src) != 0 {
+		t.Fatalf("empty source with wantBytes 0: %q, %v", src, err)
+	}
 	for _, tc := range []struct {
 		name     string
 		rel      string
@@ -649,5 +662,189 @@ func TestErrReuseIncrementalInteresting(t *testing.T) {
 	}
 	if errReuseIncrementalInteresting(verdict) {
 		t.Fatalf("clean comparison must not be interesting to the ErrReuse shrink: %+v", verdict)
+	}
+}
+
+// FU-072/FU-098: nonpositive -max-tests or -timeout for a shrinking mode
+// must be rejected in run() before any harness is built, instead of
+// silently removing the shrink bound.
+func TestRunRejectsNonpositiveShrinkLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cfg  config
+		want string
+	}{
+		{name: "min zero max-tests", cfg: config{mode: "min", grammar: "bash", maxTests: 0, timeout: time.Minute}, want: "-max-tests"},
+		{name: "incmin zero timeout", cfg: config{mode: "incmin", maxTests: 10, timeout: 0}, want: "-timeout"},
+		{name: "chainmin negative max-tests", cfg: config{mode: "chainmin", grammar: "bash", maxTests: -1, timeout: time.Minute}, want: "-max-tests"},
+		{name: "triage negative timeout", cfg: config{mode: "triage", grammar: "bash", maxTests: 10, timeout: -time.Second}, want: "-timeout"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			done := make(chan error, 1)
+			go func() { done <- run(tc.cfg, &out) }()
+			select {
+			case err := <-done:
+				if err == nil {
+					t.Fatalf("run(%s) accepted nonpositive shrink limit", tc.cfg.mode)
+				}
+				if !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("error = %q, want naming %q", err, tc.want)
+				}
+				if out.Len() != 0 {
+					t.Fatalf("output produced for rejected shrink limit: %q", out.String())
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("run did not reject nonpositive shrink limit")
+			}
+		})
+	}
+}
+
+// FU-100: a C oracle error still reports the retired compact route as
+// explicitly unavailable.
+func TestCheckCErrorReportsCompactUnavailable(t *testing.T) {
+	// A parser with no language set makes the C parse fail, without
+	// needing the locked C grammar loader.
+	h := &harness{name: "bash", cParser: sitter.NewParser()}
+	defer h.close()
+	res := h.check([]byte("echo hi\n"))
+	if res.Class != "c-oracle-error" {
+		t.Fatalf("Class = %q, want c-oracle-error: %+v", res.Class, res)
+	}
+	if res.Compact.Route != "compact" || res.Compact.CompactRoute != "unavailable" {
+		t.Fatalf("Compact = %+v, want compact/unavailable on the C error path", res.Compact)
+	}
+}
+
+// FU-069(a): oneStepCompare selects the D8-aware ErrReuse predicate for
+// err_reuse and the plain incremental predicate for clean.
+func TestOneStepCompareSelectsPredicate(t *testing.T) {
+	h := &harness{}
+	errFn := h.oneStepCompare(editsession.D8ComparisonErrReuse)
+	cleanFn := h.oneStepCompare(editsession.D8ComparisonClean)
+	if reflect.ValueOf(errFn).Pointer() != reflect.ValueOf(h.errReuseIncrementalCompare).Pointer() {
+		t.Fatal("oneStepCompare(err_reuse) does not select errReuseIncrementalCompare")
+	}
+	if reflect.ValueOf(cleanFn).Pointer() != reflect.ValueOf(h.incrementalCompare).Pointer() {
+		t.Fatal("oneStepCompare(clean) does not select incrementalCompare")
+	}
+	if reflect.ValueOf(errFn).Pointer() == reflect.ValueOf(cleanFn).Pointer() {
+		t.Fatal("oneStepCompare selects the same predicate for err_reuse and clean")
+	}
+}
+
+// FU-069(b): with an injected parse stage, the ErrReuse decision follows
+// the four digests from that stage.
+func TestErrReuseCompareWithInjectedParseStage(t *testing.T) {
+	build := func(goInc, goFresh, cInc, cFresh string) editsession.D8Input {
+		return editsession.D8Input{
+			ErrReuse: true, OldTreeHasError: true,
+			GoIncrementalHasError: true, GoFreshHasError: true,
+			CIncrementalHasError: true, CFreshHasError: true,
+			GoIncrementalDigest: goInc, GoFreshDigest: goFresh,
+			CIncrementalDigest: cInc, CFreshDigest: cFresh,
+			GoIncrementalAvailable: true, GoFreshAvailable: true,
+			CIncrementalAvailable: true, CFreshAvailable: true,
+		}
+	}
+	current := build("A", "B", "A", "B")
+	h := &harness{errReuseParseStage: func(before, after []byte, route string) (editsession.D8Input, bool) {
+		return current, true
+	}}
+	compare := h.oneStepCompare(editsession.D8ComparisonErrReuse)
+
+	interesting, ok := compare([]byte("a"), []byte("b"), "default")
+	if ok != true || interesting != false {
+		t.Fatalf("Go inc=C inc=A, Go fresh=C fresh=B: got (%v, %v), want (false, true)", interesting, ok)
+	}
+
+	current = build("X", "B", "A", "B")
+	interesting, ok = compare([]byte("a"), []byte("b"), "default")
+	if ok != true || interesting != true {
+		t.Fatalf("perturbed Go incremental digest: got (%v, %v), want (true, true)", interesting, ok)
+	}
+
+	current = build("A", "B", "B", "A") // C digests swapped relative to Go.
+	interesting, ok = compare([]byte("a"), []byte("b"), "default")
+	if ok != true || interesting != true {
+		t.Fatalf("swapped C digests must change the result: got (%v, %v), want (true, true)", interesting, ok)
+	}
+}
+
+// FU-097: an ErrReuse incremental-side failure probes even when Go
+// incremental equals Go fresh; a permitted split does not.
+func TestNeedsOneStepProbe(t *testing.T) {
+	decide := func(in editsession.D8Input) editsession.D8Verdict { return editsession.DecideD8(in) }
+	base := editsession.D8Input{
+		ErrReuse: true, OldTreeHasError: true,
+		GoIncrementalHasError: true, GoFreshHasError: true,
+		CIncrementalHasError: true, CFreshHasError: true,
+		GoIncrementalAvailable: true, GoFreshAvailable: true,
+		CIncrementalAvailable: true, CFreshAvailable: true,
+	}
+	incFailEqualGo := base
+	incFailEqualGo.GoIncrementalDigest, incFailEqualGo.GoFreshDigest = "B", "B"
+	incFailEqualGo.CIncrementalDigest, incFailEqualGo.CFreshDigest = "A", "B"
+	verdict := decide(incFailEqualGo)
+	if verdict.Comparison != editsession.D8ComparisonErrReuse || verdict.Pass {
+		t.Fatalf("verdict = %+v, want failing err_reuse", verdict)
+	}
+	if !needsOneStepProbe(verdict, true) {
+		t.Fatal("err_reuse incremental failure with GoIncEqualsFresh must probe")
+	}
+
+	permitted := base
+	permitted.GoIncrementalDigest, permitted.GoFreshDigest = "A", "B"
+	permitted.CIncrementalDigest, permitted.CFreshDigest = "A", "B"
+	verdict = decide(permitted)
+	if !verdict.Pass {
+		t.Fatalf("permitted split verdict = %+v, want pass", verdict)
+	}
+	if needsOneStepProbe(verdict, false) {
+		t.Fatal("permitted ErrReuse split must not probe")
+	}
+
+	clean := editsession.D8Input{
+		GoIncrementalDigest: "B", GoFreshDigest: "A",
+		CIncrementalDigest: "A", CFreshDigest: "A",
+		GoIncrementalAvailable: true, GoFreshAvailable: true,
+		CIncrementalAvailable: true, CFreshAvailable: true,
+	}
+	verdict = decide(clean)
+	if verdict.Comparison != editsession.D8ComparisonClean || verdict.Pass {
+		t.Fatalf("clean verdict = %+v, want failing clean", verdict)
+	}
+	if !needsOneStepProbe(verdict, false) {
+		t.Fatal("clean divergence must probe when GoInc != GoFresh")
+	}
+	if needsOneStepProbe(verdict, true) {
+		t.Fatal("clean comparison must keep the GoIncEqualsFresh gate")
+	}
+}
+
+// FU-070: the ErrReuse final report compares Go incremental with C
+// incremental, not with fresh C.
+func TestIncMinFinalReportErrReuseUsesCIncremental(t *testing.T) {
+	rep := incMinFinalReportFor(editsession.D8ComparisonErrReuse, "B", "B", "A", "B", true, true, true, true)
+	if rep.GoIncAfterMatchesCIncremental {
+		t.Fatal("goInc=goFresh=cFresh=B with cInc=A must not match C incremental")
+	}
+	found := false
+	for _, failed := range rep.FailedComparisons {
+		if failed == "go_incremental_equals_c_incremental" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("FailedComparisons = %v, want go_incremental_equals_c_incremental", rep.FailedComparisons)
+	}
+	if !rep.GoFreshMatch {
+		t.Fatal("goFresh=B and cFresh=B must match on the fresh side")
+	}
+
+	cleanRep := incMinFinalReportFor(editsession.D8ComparisonClean, "A", "A", "", "A", false, false, false, false)
+	if !cleanRep.GoIncMatch || !cleanRep.GoFreshMatch || len(cleanRep.FailedComparisons) != 0 || len(cleanRep.Missing) != 0 {
+		t.Fatalf("clean report must keep the existing fields: %+v", cleanRep)
 	}
 }
