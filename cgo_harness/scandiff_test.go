@@ -133,7 +133,7 @@ var sdCatNames = []string{"ordinary", "mask", "midchar", "damaged", "range"}
 // The separate ranged campaign checks the range observations using both scanner cursors.
 func sdDiagnostic(cat int) bool { return cat == catDamaged || cat == catRange }
 
-const sdMaxState = 1024 // TREE_SITTER_SERIALIZATION_BUFFER_SIZE; the C parser asserts it (parser.c:409)
+const sdMaxState = scandiff.MaxStateLen // derived from TREE_SITTER_SERIALIZATION_BUFFER_SIZE (C/parser.h:14); the C parser asserts it (C/parser.c:409)
 
 // sdSource is one input text with its line table.
 type sdSource struct {
@@ -1175,14 +1175,23 @@ func (r *sdRunner) replayAll(p *side, src []byte, off, rangeEnd int, mask []bool
 			calls = append(calls, call{boundary: true, src: b})
 			continue
 		}
+		if len(h.StateHex) > 2*scandiff.MaxStateLen {
+			return nil, fmt.Errorf("history %d: state_hex of %d characters exceeds the %d decoded bytes the serialization contract admits", i, len(h.StateHex), scandiff.MaxStateLen)
+		}
 		st, e := hex.DecodeString(h.StateHex)
 		if e != nil {
 			return nil, fmt.Errorf("history %d: state: %v", i, e)
+		}
+		if e := scandiff.ValidateStateLen(len(st)); e != nil {
+			return nil, fmt.Errorf("history %d: %v", i, e)
 		}
 		if e := r.sdCheckCall(len(cur), h.Off, h.RangeEnd, h.Mask); e != nil {
 			return nil, fmt.Errorf("history %d: %v", i, e)
 		}
 		calls = append(calls, call{src: cur, off: h.Off, rangeEnd: h.RangeEnd, mask: sdParseMask(h.Mask), state: st})
+	}
+	if e := scandiff.ValidateStateLen(len(state)); e != nil {
+		return nil, fmt.Errorf("final call: %v", e)
 	}
 	if e := r.sdCheckCall(len(src), off, rangeEnd, sdMaskBits(mask)); e != nil {
 		return nil, fmt.Errorf("final call: %v", e)
@@ -1994,8 +2003,22 @@ func sdParseRepro(b []byte, lang string) (rp sdRepro, src, state []byte, err err
 	if src, err = hex.DecodeString(rp.SrcHex); err != nil {
 		return rp, nil, nil, fmt.Errorf("src_hex: %v", err)
 	}
+	if len(rp.StateHex) > 2*scandiff.MaxStateLen {
+		return rp, nil, nil, fmt.Errorf("state_hex of %d characters exceeds the %d decoded bytes the serialization contract admits", len(rp.StateHex), scandiff.MaxStateLen)
+	}
 	if state, err = hex.DecodeString(rp.StateHex); err != nil {
 		return rp, nil, nil, fmt.Errorf("state_hex: %v", err)
+	}
+	if e := scandiff.ValidateStateLen(len(state)); e != nil {
+		return rp, nil, nil, fmt.Errorf("state_hex: %v", e)
+	}
+	for i, h := range rp.History {
+		if h.Boundary {
+			continue
+		}
+		if len(h.StateHex) > 2*scandiff.MaxStateLen {
+			return rp, nil, nil, fmt.Errorf("history %d: state_hex of %d characters exceeds the %d decoded bytes the serialization contract admits", i, len(h.StateHex), scandiff.MaxStateLen)
+		}
 	}
 	if rp.Off < 0 || rp.Off > len(src) {
 		return rp, nil, nil, fmt.Errorf("offset %d outside the %d input bytes", rp.Off, len(src))
