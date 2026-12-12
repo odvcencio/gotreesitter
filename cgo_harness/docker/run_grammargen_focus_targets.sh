@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 REAL_RUNNER="$SCRIPT_DIR/run_single_grammar_parity.sh"
-CGO_RUNNER="${CGO_RUNNER:-$SCRIPT_DIR/run_grammargen_c_parity.sh}"
+CGO_RUNNER="$SCRIPT_DIR/run_grammargen_c_parity.sh"
 
 DEFAULT_MEMORY_LIMIT="8g"
 DEFAULT_CPUS_LIMIT="1"
@@ -643,8 +643,9 @@ run_focus_self_test() {
     echo "self-test FAIL: run_cgo_lang css returned $css_rc, want 125" >&2
     failed=1
   fi
-  # FU-090: --mode cgo with explicit --langs css,cobol and a stub CGO
-  # runner (cobol passes) must exit non-zero naming css, before the phase.
+  # FU-090: --mode cgo with explicit --langs css,cobol must exit
+  # non-zero naming css, before the phase, even with a stub CGO_RUNNER
+  # in the environment.
   local stub_dir stub_runner fixture_out fixture_rc=0
   stub_dir="$(mktemp -d "${TMPDIR:-/tmp}/gts-focus-selftest.XXXXXX")"
   stub_runner="$stub_dir/stub_cgo_runner.sh"
@@ -662,6 +663,50 @@ run_focus_self_test() {
     echo "self-test FAIL: explicit --mode cgo --langs css,cobol exit $fixture_rc does not name css: $fixture_out" >&2
     failed=1
   fi
+  # RF-2057a: CGO_RUNNER and GTS_FOCUS_SELFTEST_CGO_RUNNER set in the
+  # environment must not replace the real C parity runner in a real
+  # (non-self-test) run. A stub docker first in PATH makes the real
+  # runner fail fast at its image build, proving it was invoked
+  # without running Docker.
+  local env_stub_dir env_stub_runner env_stub_marker env_docker_bin env_docker_stub
+  local cparity_out_root out_before out_after out_entry
+  env_stub_dir="$(mktemp -d "${TMPDIR:-/tmp}/gts-focus-selftest-env.XXXXXX")"
+  env_stub_runner="$env_stub_dir/stub_cgo_runner.sh"
+  env_stub_marker="$env_stub_dir/cgo_stub_invoked"
+  printf '#!/usr/bin/env bash\n: >"%s"\nexit 0\n' "$env_stub_marker" > "$env_stub_runner"
+  chmod +x "$env_stub_runner"
+  env_docker_bin="$env_stub_dir/bin"
+  mkdir -p "$env_docker_bin"
+  env_docker_stub="$env_docker_bin/docker"
+  printf '#!/usr/bin/env bash\necho stub-docker-invoked >&2\nexit 42\n' > "$env_docker_stub"
+  chmod +x "$env_docker_stub"
+  cparity_out_root="$REPO_ROOT/harness_out/grammargen_cparity"
+  out_before="$env_stub_dir/harness_before.txt"
+  out_after="$env_stub_dir/harness_after.txt"
+  { find "$cparity_out_root" -mindepth 1 -maxdepth 1 -printf '%f\n' 2>/dev/null | LC_ALL=C sort > "$out_before"; } || true
+  set +e
+  fixture_out="$(CGO_RUNNER="$env_stub_runner" GTS_FOCUS_SELFTEST_CGO_RUNNER="$env_stub_runner" PATH="$env_docker_bin:$PATH" bash "$SCRIPT_DIR/run_grammargen_focus_targets.sh" --mode cgo --langs cobol 2>&1)"
+  fixture_rc=$?
+  set -e
+  { find "$cparity_out_root" -mindepth 1 -maxdepth 1 -printf '%f\n' 2>/dev/null | LC_ALL=C sort > "$out_after"; } || true
+  while IFS= read -r out_entry; do
+    if [[ -n "$out_entry" ]]; then
+      rm -rf "${cparity_out_root:?}/$out_entry"
+    fi
+  done < <(LC_ALL=C comm -13 "$out_before" "$out_after")
+  if [[ -e "$env_stub_marker" ]]; then
+    echo "self-test FAIL: stub CGO runner was invoked by a real run" >&2
+    failed=1
+  fi
+  if [[ "$fixture_rc" == "0" ]]; then
+    echo "self-test FAIL: real run with stub CGO_RUNNER exited 0 without invoking the real runner: $fixture_out" >&2
+    failed=1
+  fi
+  if [[ "$fixture_out" != *"grammargen C parity test"* ]]; then
+    echo "self-test FAIL: real C parity runner was not invoked by a real run with stub CGO_RUNNER: $fixture_out" >&2
+    failed=1
+  fi
+  rm -rf "$env_stub_dir"
   if [[ "$failed" == "0" ]]; then
     echo "focus-targets self-test: PASS"
   fi
@@ -882,6 +927,9 @@ run_cgo_phase() {
 }
 
 if [[ "$SELF_TEST" == "1" ]]; then
+  if [[ -n "${GTS_FOCUS_SELFTEST_CGO_RUNNER:-}" ]]; then
+    CGO_RUNNER="$GTS_FOCUS_SELFTEST_CGO_RUNNER"
+  fi
   run_focus_self_test
   exit $?
 fi
