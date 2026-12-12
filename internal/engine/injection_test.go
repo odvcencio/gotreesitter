@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 	"time"
 
@@ -35,7 +36,7 @@ import (
 //	State 5 (saw document): EOF -> accept
 func buildContainerLanguage() *Language {
 	return NewLanguage(&LanguageFields{
-		LanguageName:               "container",
+		LanguageName:       "container",
 		SymbolCount:        6,
 		TokenCount:         4,
 		ExternalTokenCount: 0,
@@ -566,10 +567,10 @@ type slowByteScanner struct {
 	delay time.Duration
 }
 
-func (slowByteScanner) Create() any                     { return nil }
-func (slowByteScanner) Destroy(any)                     {}
-func (slowByteScanner) Serialize(any, []byte) int       { return 0 }
-func (slowByteScanner) Deserialize(any, []byte)         {}
+func (slowByteScanner) Create() any               { return nil }
+func (slowByteScanner) Destroy(any)               {}
+func (slowByteScanner) Serialize(any, []byte) int { return 0 }
+func (slowByteScanner) Deserialize(any, []byte)   {}
 func (s slowByteScanner) Scan(_ any, lexer *extscanner.Lexer, valid []bool) bool {
 	if len(valid) == 0 || !valid[0] || lexer.Lookahead() == 0 {
 		return false
@@ -849,5 +850,560 @@ func TestIncludedRangesMatchTreeEmptyStored(t *testing.T) {
 	}
 	if !includedRangesMatchTree(&Tree{}, nil) {
 		t.Fatal("no ranges on either side must match")
+	}
+}
+
+func a2InjectionParser(t *testing.T, parentLang, childLang *Language) *InjectionParser {
+	t.Helper()
+	ip := NewInjectionParser()
+	ip.RegisterLanguage("container", parentLang)
+	ip.RegisterLanguage("arithmetic", childLang)
+	if err := ip.RegisterInjectionQuery("container", `(content) @injection.content (#set! injection.language "arithmetic")`); err != nil {
+		t.Fatal(err)
+	}
+	return ip
+}
+
+func a2FreshChild(t *testing.T, parentLang, childLang *Language, source []byte) Injection {
+	t.Helper()
+	ip := a2InjectionParser(t, parentLang, childLang)
+	res, err := ip.Parse(source, "container")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Injections) != 1 {
+		t.Fatalf("fresh parse injections = %d, want 1", len(res.Injections))
+	}
+	return res.Injections[0]
+}
+
+func a2AssertChildMatchesFresh(t *testing.T, parentLang, childLang *Language, source []byte, inj Injection) {
+	t.Helper()
+	fresh := a2FreshChild(t, parentLang, childLang, source)
+	if inj.Tree == nil {
+		t.Fatal("injection tree is nil")
+	}
+	if fresh.Tree == nil {
+		t.Fatal("fresh injection tree is nil")
+	}
+	gotRoot, wantRoot := inj.Tree.RootNode(), fresh.Tree.RootNode()
+	if got, want := gotRoot.SExpr(childLang), wantRoot.SExpr(childLang); got != want {
+		t.Fatalf("child SExpr = %s, want %s", got, want)
+	}
+	if gotRoot.StartByte() != wantRoot.StartByte() || gotRoot.EndByte() != wantRoot.EndByte() {
+		t.Fatalf("child root bytes = [%d,%d), want [%d,%d)", gotRoot.StartByte(), gotRoot.EndByte(), wantRoot.StartByte(), wantRoot.EndByte())
+	}
+	if gotRoot.StartPoint() != wantRoot.StartPoint() || gotRoot.EndPoint() != wantRoot.EndPoint() {
+		t.Fatalf("child root points = [%v,%v), want [%v,%v)", gotRoot.StartPoint(), gotRoot.EndPoint(), wantRoot.StartPoint(), wantRoot.EndPoint())
+	}
+	if !bytes.Equal(inj.Tree.Source(), fresh.Tree.Source()) {
+		t.Fatalf("child source = %q, want %q", inj.Tree.Source(), fresh.Tree.Source())
+	}
+	if len(inj.Ranges) != len(fresh.Ranges) {
+		t.Fatalf("child ranges = %v, want %v", inj.Ranges, fresh.Ranges)
+	}
+	for i := range inj.Ranges {
+		if inj.Ranges[i] != fresh.Ranges[i] {
+			t.Fatalf("child range %d = %+v, want %+v", i, inj.Ranges[i], fresh.Ranges[i])
+		}
+	}
+}
+
+func TestInjectionIncrementalRequiresIdenticalChildInput(t *testing.T) {
+	t.Run("same symbol leaf replacement inside child", func(t *testing.T) {
+		parentLang := buildContainerLanguage()
+		childLang := buildArithmeticLanguage()
+		ip := a2InjectionParser(t, parentLang, childLang)
+		oldSource := []byte("[1+2]")
+		oldResult, err := ip.Parse(oldSource, "container")
+		if err != nil {
+			t.Fatal(err)
+		}
+		oldChild := oldResult.Injections[0].Tree
+		oldSExpr := oldChild.RootNode().SExpr(childLang)
+		oldResult.Tree.Edit(InputEdit{StartByte: 2, OldEndByte: 3, NewEndByte: 3, StartPoint: Point{0, 2}, OldEndPoint: Point{0, 3}, NewEndPoint: Point{0, 3}})
+		newSource := []byte("[112]")
+		newResult, err := ip.ParseIncremental(newSource, "container", oldResult)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(newResult.Injections) != 1 {
+			t.Fatalf("injections = %d, want 1", len(newResult.Injections))
+		}
+		inj := newResult.Injections[0]
+		if inj.Tree == oldChild {
+			t.Fatalf("stale child tree reused for changed child input; SExpr = %s (old %s)", inj.Tree.RootNode().SExpr(childLang), oldSExpr)
+		}
+		a2AssertChildMatchesFresh(t, parentLang, childLang, newSource, inj)
+		if got := inj.Tree.RootNode().Text(newSource); got != "112" {
+			t.Fatalf("child text = %q, want %q", got, "112")
+		}
+	})
+	t.Run("unchanged input reuses child", func(t *testing.T) {
+		parentLang := buildContainerLanguage()
+		childLang := buildArithmeticLanguage()
+		ip := a2InjectionParser(t, parentLang, childLang)
+		source := []byte("[1+2]")
+		oldResult, err := ip.Parse(source, "container")
+		if err != nil {
+			t.Fatal(err)
+		}
+		oldChild := oldResult.Injections[0].Tree
+		newResult, err := ip.ParseIncremental(source, "container", oldResult)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if newResult.Injections[0].Tree != oldChild {
+			t.Fatal("unchanged child was not reused")
+		}
+		a2AssertChildMatchesFresh(t, parentLang, childLang, source, newResult.Injections[0])
+	})
+	t.Run("change outside child", func(t *testing.T) {
+		parentLang := buildContainerLanguage()
+		childLang := buildArithmeticLanguage()
+		ip := a2InjectionParser(t, parentLang, childLang)
+		oldResult, err := ip.Parse([]byte("[1+2]"), "container")
+		if err != nil {
+			t.Fatal(err)
+		}
+		oldResult.Tree.Edit(InputEdit{StartByte: 0, OldEndByte: 0, NewEndByte: 1, StartPoint: Point{0, 0}, OldEndPoint: Point{0, 0}, NewEndPoint: Point{1, 0}})
+		newSource := []byte("\n[1+2]")
+		newResult, err := ip.ParseIncremental(newSource, "container", oldResult)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a2AssertChildMatchesFresh(t, parentLang, childLang, newSource, newResult.Injections[0])
+	})
+	t.Run("stopped child is reconsidered", func(t *testing.T) {
+		parentLang := buildContainerLanguage()
+		childLang := buildArithmeticLanguage()
+		ip := a2InjectionParser(t, parentLang, childLang)
+		source := []byte("[1+2]")
+		oldResult, err := ip.Parse(source, "container")
+		if err != nil {
+			t.Fatal(err)
+		}
+		oldChild := oldResult.Injections[0].Tree
+		oldChild.setParseStopReason(ParseStopTimeout)
+		if !oldChild.ParseStoppedEarly() {
+			t.Fatal("setup: stopped child does not report early stop")
+		}
+		newResult, err := ip.ParseIncremental(source, "container", oldResult)
+		if err != nil {
+			t.Fatal(err)
+		}
+		inj := newResult.Injections[0]
+		if inj.Tree == oldChild {
+			t.Fatal("previously stopped child was reused")
+		}
+		if inj.Tree.ParseStoppedEarly() {
+			t.Fatalf("reparsed child stop reason = %v, want not stopped early", inj.Tree.ParseStopReason())
+		}
+		a2AssertChildMatchesFresh(t, parentLang, childLang, source, inj)
+	})
+	t.Run("child with pending edits is not reused", func(t *testing.T) {
+		parentLang := buildContainerLanguage()
+		childLang := buildArithmeticLanguage()
+		ip := a2InjectionParser(t, parentLang, childLang)
+		source := []byte("[1+2]")
+		oldResult, err := ip.Parse(source, "container")
+		if err != nil {
+			t.Fatal(err)
+		}
+		oldChild := oldResult.Injections[0].Tree
+		oldChild.Edit(InputEdit{StartByte: 1, OldEndByte: 1, NewEndByte: 1, StartPoint: Point{0, 1}, OldEndPoint: Point{0, 1}, NewEndPoint: Point{0, 1}})
+		newResult, err := ip.ParseIncremental(source, "container", oldResult)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if newResult.Injections[0].Tree == oldChild {
+			t.Fatal("child with pending edits was reused")
+		}
+		a2AssertChildMatchesFresh(t, parentLang, childLang, source, newResult.Injections[0])
+	})
+	t.Run("utf16 edit inside child", func(t *testing.T) {
+		parentLang := buildContainerLanguage()
+		childLang := buildArithmeticLanguage()
+		ip := a2InjectionParser(t, parentLang, childLang)
+		oldResult, err := ip.ParseUTF16(utf16Units("[1+2]"), "container")
+		if err != nil {
+			t.Fatal(err)
+		}
+		oldChild := oldResult.Injections[0].Tree
+		newUnits := utf16Units("[112]")
+		if !oldResult.Tree.EditUTF16(UTF16Edit{StartCodeUnit: 2, OldEndCodeUnit: 3, NewEndCodeUnit: 3}, newUnits) {
+			t.Fatal("EditUTF16 returned false")
+		}
+		newResult, err := ip.ParseIncrementalUTF16(newUnits, "container", oldResult)
+		if err != nil {
+			t.Fatal(err)
+		}
+		inj := newResult.Injections[0]
+		if inj.Tree == oldChild {
+			t.Fatal("utf16: stale child reused for changed child input")
+		}
+		if inj.Tree.SourceEncoding() != InputEncodingUTF16 {
+			t.Fatalf("utf16 child encoding = %v, want UTF16", inj.Tree.SourceEncoding())
+		}
+		if got := inj.Tree.RootNode().Text(inj.Tree.Source()); got != "112" {
+			t.Fatalf("utf16 child text = %q, want %q", got, "112")
+		}
+		if got, want := inj.Ranges[0].StartCodeUnit, uint32(1); got != want {
+			t.Fatalf("utf16 range start = %d, want %d", got, want)
+		}
+		if got, want := inj.Ranges[0].EndCodeUnit, uint32(4); got != want {
+			t.Fatalf("utf16 range end = %d, want %d", got, want)
+		}
+	})
+	t.Run("utf16 unchanged reuses child", func(t *testing.T) {
+		parentLang := buildContainerLanguage()
+		childLang := buildArithmeticLanguage()
+		ip := a2InjectionParser(t, parentLang, childLang)
+		units := utf16Units("[1+2]")
+		oldResult, err := ip.ParseUTF16(units, "container")
+		if err != nil {
+			t.Fatal(err)
+		}
+		oldChild := oldResult.Injections[0].Tree
+		newResult, err := ip.ParseIncrementalUTF16(units, "container", oldResult)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if newResult.Injections[0].Tree != oldChild {
+			t.Fatal("utf16 unchanged child was not reused")
+		}
+	})
+}
+
+func TestInjectionUnchangedParentHandleBalance(t *testing.T) {
+	parentLang := buildContainerLanguage()
+	childLang := buildArithmeticLanguage()
+	ip := a2InjectionParser(t, parentLang, childLang)
+	source := []byte("[1+2]")
+	result, err := ip.Parse(source, "container")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := result.Tree
+	child := result.Injections[0].Tree
+	if parent.extraHandles != 0 {
+		t.Fatalf("initial parent extraHandles = %d, want 0", parent.extraHandles)
+	}
+	for i := 0; i < 100; i++ {
+		result, err = ip.ParseIncremental(source, "container", result)
+		if err != nil {
+			t.Fatalf("iteration %d: %v", i, err)
+		}
+		if result.Tree.extraHandles != 0 {
+			t.Fatalf("iteration %d: parent extraHandles = %d, want 0", i, result.Tree.extraHandles)
+		}
+		inj := result.Injections[0]
+		if inj.Tree == nil || inj.Tree.RootNode() == nil {
+			t.Fatalf("iteration %d: nil child tree", i)
+		}
+		if inj.Tree.extraHandles != 0 {
+			t.Fatalf("iteration %d: child extraHandles = %d, want 0", i, inj.Tree.extraHandles)
+		}
+		if got := inj.Tree.RootNode().Text(source); got != "1+2" {
+			t.Fatalf("iteration %d: child text = %q, want %q", i, got, "1+2")
+		}
+	}
+	if _, err := ip.Parse([]byte("[3+4]"), "container"); err != nil {
+		t.Fatal(err)
+	}
+	if !parent.released {
+		t.Fatalf("displaced parent still live after fresh parse: extraHandles = %d, want released", parent.extraHandles)
+	}
+	if !child.released {
+		t.Fatalf("displaced child still live after fresh parse: extraHandles = %d, want released", child.extraHandles)
+	}
+
+	// Repeat through UTF-16.
+	ip16 := a2InjectionParser(t, parentLang, childLang)
+	units := utf16Units("[1+2]")
+	result16, err := ip16.ParseUTF16(units, "container")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent16 := result16.Tree
+	child16 := result16.Injections[0].Tree
+	for i := 0; i < 100; i++ {
+		result16, err = ip16.ParseIncrementalUTF16(units, "container", result16)
+		if err != nil {
+			t.Fatalf("utf16 iteration %d: %v", i, err)
+		}
+		if result16.Tree.extraHandles != 0 {
+			t.Fatalf("utf16 iteration %d: parent extraHandles = %d, want 0", i, result16.Tree.extraHandles)
+		}
+		inj := result16.Injections[0]
+		if inj.Tree == nil || inj.Tree.RootNode().Text(inj.Tree.Source()) != "1+2" {
+			t.Fatalf("utf16 iteration %d: invalid child tree", i)
+		}
+		if inj.Tree.SourceEncoding() != InputEncodingUTF16 {
+			t.Fatalf("utf16 iteration %d: child encoding = %v, want UTF16", i, inj.Tree.SourceEncoding())
+		}
+	}
+	if _, err := ip16.ParseUTF16(utf16Units("[3+4]"), "container"); err != nil {
+		t.Fatal(err)
+	}
+	if !parent16.released {
+		t.Fatalf("utf16 displaced parent still live: extraHandles = %d, want released", parent16.extraHandles)
+	}
+	if !child16.released {
+		t.Fatalf("utf16 displaced child still live: extraHandles = %d, want released", child16.extraHandles)
+	}
+}
+
+func TestInjectionLanguageReplacementInvalidatesCaches(t *testing.T) {
+	cont1 := buildContainerLanguage()
+	arith1 := buildArithmeticLanguage()
+	ip := a2InjectionParser(t, cont1, arith1)
+
+	result1, err := ip.Parse([]byte("[1+2]"), "container")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result1.Injections[0].Tree.Language() != arith1 {
+		t.Fatalf("initial child language = %p, want %p", result1.Injections[0].Tree.Language(), arith1)
+	}
+
+	// Re-registering identical pointers preserves caches and the query.
+	ip.RegisterLanguage("container", cont1)
+	ip.RegisterLanguage("arithmetic", arith1)
+	resultSame, err := ip.Parse([]byte("[1+2]"), "container")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resultSame.Injections) != 1 || resultSame.Injections[0].Tree == nil {
+		t.Fatal("identical re-registration lost the injection query")
+	}
+	oldChild := resultSame.Injections[0].Tree
+
+	// Replace the child language: the cached arithmetic parser and any
+	// reusable child must not survive.
+	childReplacement := buildContainerLanguage()
+	resultSame.Tree.Edit(InputEdit{StartByte: 2, OldEndByte: 3, NewEndByte: 3, StartPoint: Point{0, 2}, OldEndPoint: Point{0, 3}, NewEndPoint: Point{0, 3}})
+	ip.RegisterLanguage("arithmetic", childReplacement)
+	if resultSame.Tree.RootNode() == nil {
+		t.Fatal("registration released the previous result tree")
+	}
+	resultIncr, err := ip.ParseIncremental([]byte("[112]"), "container", resultSame)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resultIncr.Injections[0].Tree == oldChild {
+		t.Fatal("child from obsolete registration was reused")
+	}
+	if got := resultIncr.Injections[0].Tree.Language(); got != childReplacement {
+		t.Fatalf("incremental child language = %p, want replacement %p", got, childReplacement)
+	}
+	resultFresh, err := ip.Parse([]byte("[1+2]"), "container")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := resultFresh.Injections[0].Tree.Language(); got != childReplacement {
+		t.Fatalf("fresh child language = %p, want replacement %p", got, childReplacement)
+	}
+	// The replacement (container) grammar cannot parse bare "1+2" as a
+	// document, unlike the arithmetic grammar it replaced.
+	if got := resultFresh.Injections[0].Tree.RootNode().Type(childReplacement); got != "ERROR" {
+		t.Fatalf("fresh child root type = %q, want %q", got, "ERROR")
+	}
+
+	// Replace the parent language: its parser cache and compiled query
+	// (bound to the old language) must be invalidated until the query is
+	// explicitly registered again.
+	cont2 := buildContainerLanguage()
+	ip.RegisterLanguage("container", cont2)
+	if resultFresh.Tree.RootNode() == nil {
+		t.Fatal("parent registration released the previous result tree")
+	}
+	resultParent, err := ip.Parse([]byte("[1+2]"), "container")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := resultParent.Tree.Language(); got != cont2 {
+		t.Fatalf("parent language = %p, want replacement %p", got, cont2)
+	}
+	if len(resultParent.Injections) != 0 {
+		t.Fatalf("obsolete parent query still active after replacement: %d injections, want 0", len(resultParent.Injections))
+	}
+	if err := ip.RegisterInjectionQuery("container", `(content) @injection.content (#set! injection.language "arithmetic")`); err != nil {
+		t.Fatal(err)
+	}
+	resultParent2, err := ip.Parse([]byte("[1+2]"), "container")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resultParent2.Injections) != 1 || resultParent2.Injections[0].Tree.Language() != childReplacement {
+		t.Fatalf("re-registered query injections = %+v, want one child with replacement language", resultParent2.Injections)
+	}
+}
+
+func a2BadChildNoDFA() *Language {
+	lang := buildArithmeticLanguage()
+	lang.StandaloneFields().LexStates = nil
+	return lang
+}
+
+func a2BadChildVersion() *Language {
+	lang := buildArithmeticLanguage()
+	lang.StandaloneFields().LanguageVersion = MinCompatibleLanguageVersion - 1
+	return lang
+}
+
+func TestInjectionRegisteredChildErrorsPropagate(t *testing.T) {
+	t.Run("fresh registered child errors", func(t *testing.T) {
+		cases := []struct {
+			name string
+			lang *Language
+			want string
+		}{
+			{"no DFA", a2BadChildNoDFA(), "no DFA"},
+			{"incompatible version", a2BadChildVersion(), "incompatible"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				parentLang := buildContainerLanguage()
+				ip := NewInjectionParser()
+				ip.RegisterLanguage("container", parentLang)
+				ip.RegisterLanguage("badlang", tc.lang)
+				if err := ip.RegisterInjectionQuery("container", `(content) @injection.content (#set! injection.language "badlang")`); err != nil {
+					t.Fatal(err)
+				}
+				result, err := ip.Parse([]byte("[1+2]"), "container")
+				if err == nil {
+					t.Fatalf("Parse succeeded with result %+v, want registered-child error", result)
+				}
+				if result != nil {
+					t.Fatalf("Parse result = %+v, want nil on error", result)
+				}
+				if !strings.Contains(err.Error(), "badlang") {
+					t.Fatalf("error %q does not identify language %q", err, "badlang")
+				}
+				if !strings.Contains(err.Error(), "1-4") {
+					t.Fatalf("error %q does not identify range 1-4", err)
+				}
+				if !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("error %q does not contain %q", err, tc.want)
+				}
+				if ip.prevResult != nil {
+					t.Fatal("prevResult retained after failed parse")
+				}
+				// The same parser recovers once a valid language is registered.
+				ip.RegisterLanguage("badlang", buildArithmeticLanguage())
+				recovered, err := ip.Parse([]byte("[1+2]"), "container")
+				if err != nil {
+					t.Fatalf("recovery parse: %v", err)
+				}
+				if len(recovered.Injections) != 1 || recovered.Injections[0].Tree == nil {
+					t.Fatalf("recovery injections = %+v, want one parsed child", recovered.Injections)
+				}
+			})
+		}
+	})
+	t.Run("incremental registered child error", func(t *testing.T) {
+		parentLang := buildContainerLanguage()
+		good := buildArithmeticLanguage()
+		ip := a2InjectionParser(t, parentLang, good)
+		oldResult, err := ip.Parse([]byte("[1+2]"), "container")
+		if err != nil {
+			t.Fatal(err)
+		}
+		oldResult.Tree.Edit(InputEdit{StartByte: 2, OldEndByte: 3, NewEndByte: 3, StartPoint: Point{0, 2}, OldEndPoint: Point{0, 3}, NewEndPoint: Point{0, 3}})
+		ip.RegisterLanguage("arithmetic", a2BadChildNoDFA())
+		result, err := ip.ParseIncremental([]byte("[1+3]"), "container", oldResult)
+		if err == nil {
+			t.Fatalf("ParseIncremental succeeded with %+v, want registered-child error", result)
+		}
+		if !strings.Contains(err.Error(), "arithmetic") || !strings.Contains(err.Error(), "no DFA") {
+			t.Fatalf("error %q does not identify language and cause", err)
+		}
+		if ip.prevResult != nil {
+			t.Fatal("prevResult retained after failed incremental parse")
+		}
+	})
+	t.Run("nested registered child error", func(t *testing.T) {
+		outer := buildContainerLanguage()
+		arith := buildArithmeticLanguage()
+		bad := a2BadChildNoDFA()
+		ip := NewInjectionParser()
+		ip.RegisterLanguage("container", outer)
+		ip.RegisterLanguage("arithmetic", arith)
+		ip.RegisterLanguage("badlang", bad)
+		if err := ip.RegisterInjectionQuery("container", `(content) @injection.content (#set! injection.language "arithmetic")`); err != nil {
+			t.Fatal(err)
+		}
+		if err := ip.RegisterInjectionQuery("arithmetic", `(NUMBER) @injection.content (#set! injection.language "badlang")`); err != nil {
+			t.Fatal(err)
+		}
+		result, err := ip.Parse([]byte("[1+2]"), "container")
+		if err == nil {
+			t.Fatalf("Parse succeeded with %+v, want nested registered-child error", result)
+		}
+		if !strings.Contains(err.Error(), "badlang") || !strings.Contains(err.Error(), "no DFA") {
+			t.Fatalf("error %q does not identify nested language and cause", err)
+		}
+		if ip.prevResult != nil {
+			t.Fatal("prevResult retained after failed nested parse")
+		}
+	})
+	t.Run("unregistered child remains nil-tree detection", func(t *testing.T) {
+		parentLang := buildContainerLanguage()
+		ip := NewInjectionParser()
+		ip.RegisterLanguage("container", parentLang)
+		if err := ip.RegisterInjectionQuery("container", `(content) @injection.content (#set! injection.language "unknown_lang")`); err != nil {
+			t.Fatal(err)
+		}
+		result, err := ip.Parse([]byte("[hello]"), "container")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(result.Injections) != 1 || result.Injections[0].Tree != nil {
+			t.Fatalf("injections = %+v, want one nil-tree detection", result.Injections)
+		}
+	})
+}
+
+func TestInjectionUsesEffectiveCaptureRanges(t *testing.T) {
+	parentLang := buildContainerLanguage()
+	childLang := buildArithmeticLanguage()
+	ip := NewInjectionParser()
+	ip.RegisterLanguage("container", parentLang)
+	ip.RegisterLanguage("arithmetic", childLang)
+	query := `((content) @injection.content @injection.language (#strip! @injection.language "^[^:]+:|:.+$") (#offset! @injection.content 0 14 0 0))`
+	if err := ip.RegisterInjectionQuery("container", query); err != nil {
+		t.Fatal(err)
+	}
+	source := []byte("[zz:arithmetic:1+2]")
+	result, err := ip.Parse(source, "container")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Injections) != 1 {
+		t.Fatalf("injections = %d, want 1", len(result.Injections))
+	}
+	inj := result.Injections[0]
+	if inj.Language != "arithmetic" {
+		t.Fatalf("effective language hint = %q, want %q", inj.Language, "arithmetic")
+	}
+	if inj.Tree == nil {
+		t.Fatal("injection tree is nil for effective hint")
+	}
+	if len(inj.Ranges) != 1 {
+		t.Fatalf("ranges = %v, want 1 range", inj.Ranges)
+	}
+	wantRange := Range{StartByte: 15, EndByte: 18, StartPoint: Point{0, 15}, EndPoint: Point{0, 18}}
+	if inj.Ranges[0] != wantRange {
+		t.Fatalf("effective range = %+v, want %+v", inj.Ranges[0], wantRange)
+	}
+	if got := inj.Tree.RootNode().Text(source); got != "1+2" {
+		t.Fatalf("child text = %q, want %q", got, "1+2")
+	}
+	if got := inj.Tree.RootNode().StartByte(); got != 15 {
+		t.Fatalf("child root start = %d, want 15", got)
+	}
+	if inj.Node == nil || inj.Node.StartByte() != 1 || inj.Node.EndByte() != 18 {
+		t.Fatalf("original content node range changed: %+v", inj.Node)
 	}
 }
