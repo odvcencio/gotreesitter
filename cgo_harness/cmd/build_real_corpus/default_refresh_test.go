@@ -1,0 +1,109 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func buildCorpusBinary(t *testing.T) string {
+	t.Helper()
+	out := filepath.Join(t.TempDir(), "build_real_corpus")
+	cmd := exec.Command("go", "build", "-buildvcs=false", "-o", out, ".")
+	data, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("go build: %v\n%s", err, data)
+	}
+	return out
+}
+
+func seedFailedDefaultRefresh(t *testing.T) (outDir, lockPath, tmpDir, oldContent, oldHash string) {
+	t.Helper()
+	dir := t.TempDir()
+	outDir = filepath.Join(dir, "out")
+	oldContent = "old go content\n"
+	mustWriteText(t, filepath.Join(outDir, "go", "old.go"), oldContent)
+	sum := sha256.Sum256([]byte(oldContent))
+	oldHash = hex.EncodeToString(sum[:])
+	manifest := corpusManifest{
+		Languages: []string{"go"},
+		Entries: []corpusManifestEntry{{
+			Language: "go", Bucket: "small", Bytes: int64(len(oldContent)), SHA256: oldHash,
+			SourcePath: "old.go", OutputPath: filepath.Join(outDir, "go", "old.go"),
+		}},
+	}
+	data, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustWriteText(t, filepath.Join(outDir, "manifest.json"), string(data))
+	lockPath = filepath.Join(dir, "languages.lock")
+	mustWriteText(t, lockPath, "go "+filepath.Join(dir, "no-such-repo")+" "+strings.Repeat("0", 40)+"\n")
+	tmpDir = filepath.Join(dir, "tmp")
+	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return outDir, lockPath, tmpDir, oldContent, oldHash
+}
+
+func runCorpusBinaryDefaultRefresh(t *testing.T, bin, outDir, lockPath, tmpDir string) int {
+	t.Helper()
+	cmd := exec.Command(bin, "-lock", lockPath, "-langs", "go", "-out", outDir)
+	cmd.Env = append(os.Environ(), "TMPDIR="+tmpDir)
+	out, err := cmd.CombinedOutput()
+	t.Logf("binary output:\n%s", out)
+	if err == nil {
+		return 0
+	}
+	exitErr, ok := err.(*exec.ExitError)
+	if !ok {
+		t.Fatalf("run binary: %v", err)
+	}
+	return exitErr.ExitCode()
+}
+
+// Default-mode refresh (no -merge-existing) that fails must preserve the
+// previous manifest entries for the failed language.
+func TestDefaultRefreshFailurePreservesExistingManifest(t *testing.T) {
+	bin := buildCorpusBinary(t)
+	outDir, lockPath, tmpDir, oldContent, oldHash := seedFailedDefaultRefresh(t)
+	if code := runCorpusBinaryDefaultRefresh(t, bin, outDir, lockPath, tmpDir); code == 0 {
+		t.Fatal("default refresh with bogus checkout succeeded")
+	}
+	data, err := os.ReadFile(filepath.Join(outDir, "go", "old.go"))
+	if err != nil || string(data) != oldContent {
+		t.Fatalf("previous generation changed: %q %v", data, err)
+	}
+	manifestData, err := os.ReadFile(filepath.Join(outDir, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest corpusManifest
+	if err := json.Unmarshal(manifestData, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if len(manifest.Entries) != 1 || manifest.Entries[0].Language != "go" || manifest.Entries[0].SHA256 != oldHash {
+		t.Fatalf("failed default refresh discarded previous manifest entries: %#v", manifest.Entries)
+	}
+}
+
+// A failed refresh must clean up its automatic temporary work directory.
+func TestFailedRefreshCleansTemporaryWorkDir(t *testing.T) {
+	bin := buildCorpusBinary(t)
+	outDir, lockPath, tmpDir, _, _ := seedFailedDefaultRefresh(t)
+	if code := runCorpusBinaryDefaultRefresh(t, bin, outDir, lockPath, tmpDir); code == 0 {
+		t.Fatal("default refresh with bogus checkout succeeded")
+	}
+	leftovers, err := filepath.Glob(filepath.Join(tmpDir, "gotreesitter-real-corpus-*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(leftovers) != 0 {
+		t.Fatalf("failed refresh leaked temporary work dirs: %v", leftovers)
+	}
+}

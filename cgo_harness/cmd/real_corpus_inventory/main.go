@@ -5,7 +5,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -138,21 +137,25 @@ type corpusStatus struct {
 }
 
 type sourceStatus struct {
-	ExpectedPath    string   `json:"expected_path,omitempty"`
-	Subdir          string   `json:"subdir,omitempty"`
-	ScanPath        string   `json:"scan_path,omitempty"`
-	CheckedOut      bool     `json:"checked_out"`
-	RepoURL         string   `json:"repo_url,omitempty"`
-	ExpectedCommit  string   `json:"expected_commit,omitempty"`
-	RemoteURL       string   `json:"remote_url,omitempty"`
-	RemoteMatches   bool     `json:"remote_matches,omitempty"`
-	ActualCommit    string   `json:"actual_commit,omitempty"`
-	Pinned          bool     `json:"pinned"`
-	MatchExtensions []string `json:"match_extensions,omitempty"`
-	MatchBasenames  []string `json:"match_basenames,omitempty"`
-	MatchPaths      []string `json:"match_paths,omitempty"`
-	MatchingFiles   int      `json:"matching_files,omitempty"`
-	MatchingBytes   int64    `json:"matching_bytes,omitempty"`
+	ExpectedPath      string   `json:"expected_path,omitempty"`
+	Subdir            string   `json:"subdir,omitempty"`
+	ScanPath          string   `json:"scan_path,omitempty"`
+	CheckedOut        bool     `json:"checked_out"`
+	RepoURL           string   `json:"repo_url,omitempty"`
+	ExpectedCommit    string   `json:"expected_commit,omitempty"`
+	RemoteURL         string   `json:"remote_url,omitempty"`
+	RemoteMatches     bool     `json:"remote_matches,omitempty"`
+	ActualCommit      string   `json:"actual_commit,omitempty"`
+	Pinned            bool     `json:"pinned"`
+	MatchExtensions   []string `json:"match_extensions,omitempty"`
+	MatchBasenames    []string `json:"match_basenames,omitempty"`
+	MatchPaths        []string `json:"match_paths,omitempty"`
+	MatchingFiles     int      `json:"matching_files,omitempty"`
+	MatchingBytes     int64    `json:"matching_bytes,omitempty"`
+	ExtractedFiles    int      `json:"extracted_files,omitempty"`
+	Verified          bool     `json:"verified,omitempty"`
+	InvalidContent    bool     `json:"invalid_content,omitempty"`
+	VerificationError string   `json:"verification_error,omitempty"`
 }
 
 type benchmarkStatus struct {
@@ -281,13 +284,30 @@ func validateRequiredCorpusSources(inv inventory) error {
 	}
 
 	empty := make([]string, 0, inv.Summary.MissingCorpusSourceFiles)
+	invalid := make([]string, 0)
+	unverified := make([]string, 0)
 	for _, status := range inv.Languages {
+		if status.Corpus.Source.Pinned && !status.Corpus.Source.Verified {
+			unverified = append(unverified, status.Language)
+		}
+		if status.Corpus.Source.Pinned && status.Corpus.Source.InvalidContent {
+			invalid = append(invalid, status.Language)
+		}
 		if status.Corpus.Source.Pinned && status.Corpus.Source.MatchingFiles == 0 {
 			empty = append(empty, status.Language)
 		}
 	}
+	if len(invalid) > 0 {
+		return fmt.Errorf("pinned corpus source checkouts with invalid content for %d/%d languages: %s", len(invalid), inv.Summary.TotalLanguages, strings.Join(invalid, ", "))
+	}
 	if len(empty) > 0 {
 		return fmt.Errorf("pinned corpus source checkouts with no matching files for %d/%d languages: %s", len(empty), inv.Summary.TotalLanguages, strings.Join(empty, ", "))
+	}
+	// Pinned is only a remote/revision observation; admission also
+	// requires successful checkout verification (clean tracked tree at
+	// the exact commit from the exact remote).
+	if len(unverified) > 0 {
+		return fmt.Errorf("pinned corpus source checkouts not verified for %d/%d languages: %s", len(unverified), inv.Summary.TotalLanguages, strings.Join(unverified, ", "))
 	}
 	return nil
 }
@@ -551,28 +571,103 @@ func resolveSourceStatus(root, language string, lock lockStatus) (sourceStatus, 
 		return status, fmt.Errorf("corpus source checkout is not a directory: %s", expectedPath)
 	}
 	status.CheckedOut = true
-	status.ActualCommit = gitHead(expectedPath)
-	status.RemoteURL = gitRemoteURL(expectedPath)
-	status.RemoteMatches = sameGitRemote(status.RemoteURL, lock.RepoURL)
-	status.Pinned = lock.Commit != "" && status.ActualCommit == lock.Commit && status.RemoteMatches
+	// Pinned stays a revision/remote observation; verification (top-level,
+	// exact commit, canonical remote, clean tracked tree) is reported
+	// separately in Verified/VerificationError.
+	identity, verifyErr := realcorpus.VerifyCheckout(expectedPath, lock.RepoURL, lock.Commit)
+	status.ActualCommit = identity.ActualCommit
+	status.RemoteURL = identity.ActualRemote
+	status.RemoteMatches = identity.RemoteMatches
+	status.Pinned = identity.Pinned
+	status.Verified = identity.Verified
+	if verifyErr != nil {
+		status.VerificationError = verifyErr.Error()
+	}
 	status.MatchExtensions, status.MatchBasenames, status.MatchPaths = sourceMatchersForLanguage(language, lock.Exts)
 	scanPath := expectedPath
 	if subdir != "" {
 		status.Subdir = filepath.ToSlash(subdir)
 		scanPath = filepath.Join(expectedPath, subdir)
 		status.ScanPath = scanPath
+		if st, err := os.Stat(scanPath); err != nil {
+			return status, fmt.Errorf("scan %s: %w", scanPath, err)
+		} else if !st.IsDir() {
+			return status, fmt.Errorf("scan %s: not a directory", scanPath)
+		}
 	}
-	status.MatchingFiles, status.MatchingBytes, err = countMatchingSourceFiles(scanPath, status.MatchExtensions, status.MatchBasenames, status.MatchPaths)
-	if err != nil {
-		return status, fmt.Errorf("scan %s: %w", scanPath, err)
+	matcher := realcorpus.NewFileMatcherFromParts(status.MatchExtensions, status.MatchBasenames, status.MatchPaths)
+	// Positive evidence comes from the validated tracked set at the
+	// observed commit: committed regular blobs under the scan subdir whose
+	// worktree bytes still match the blob. Untracked files never count.
+	trackedCount, trackedBytes, invalidContent := countTrackedMatchingFiles(identity, subdir, matcher)
+	status.InvalidContent = invalidContent
+	// Extracted witnesses (.gts-extracted) count only through their
+	// extraction manifest validation.
+	extractedCount, extractedBytes, extractedInvalid := realcorpus.ValidateExtractedWitnesses(
+		expectedPath, language, lock.Commit, identity.ActualCommit,
+		func(repoRelSlash string) bool {
+			relToScan, ok := relativeToScanPath(repoRelSlash, subdir)
+			return ok && matcher.Matches(relToScan)
+		})
+	status.ExtractedFiles = extractedCount
+	if extractedInvalid {
+		status.InvalidContent = true
 	}
+	status.MatchingFiles = trackedCount + extractedCount
+	status.MatchingBytes = trackedBytes + extractedBytes
 	return status, nil
 }
 
-func sameGitRemote(actual, expected string) bool {
-	actual = strings.TrimSuffix(strings.TrimSpace(actual), ".git")
-	expected = strings.TrimSuffix(strings.TrimSpace(expected), ".git")
-	return actual != "" && actual == expected
+func relativeToScanPath(repoRelSlash, subdir string) (string, bool) {
+	if subdir == "" {
+		return repoRelSlash, true
+	}
+	prefix := filepath.ToSlash(subdir) + "/"
+	if !strings.HasPrefix(repoRelSlash, prefix) {
+		return "", false
+	}
+	return strings.TrimPrefix(repoRelSlash, prefix), true
+}
+
+// countTrackedMatchingFiles counts committed regular blobs under subdir that
+// match matcher and whose worktree bytes still match the committed blob.
+// Matching blobs with altered/missing worktree content are reported invalid.
+func countTrackedMatchingFiles(identity realcorpus.CheckoutIdentity, subdir string, matcher realcorpus.FileMatcher) (int, int64, bool) {
+	prefix := ""
+	if subdir != "" {
+		prefix = filepath.ToSlash(subdir) + "/"
+	}
+	var count int
+	var totalBytes int64
+	invalid := false
+	for _, cf := range identity.CommittedFiles {
+		if prefix != "" && !strings.HasPrefix(cf.Path, prefix) {
+			continue
+		}
+		relToScan := strings.TrimPrefix(cf.Path, prefix)
+		if !matcher.Matches(relToScan) {
+			continue
+		}
+		if !realcorpus.WalkEligibleRelPath(relToScan) {
+			continue
+		}
+		if err := identity.VerifyWorktreeFile(cf); err != nil {
+			invalid = true
+			continue
+		}
+		size := cf.Size
+		if size < 0 {
+			info, err := os.Stat(filepath.Join(identity.Root, filepath.FromSlash(cf.Path)))
+			if err != nil {
+				invalid = true
+				continue
+			}
+			size = info.Size()
+		}
+		count++
+		totalBytes += size
+	}
+	return count, totalBytes, invalid
 }
 
 func sourceMatchersForLanguage(language string, exts []string) ([]string, []string, []string) {
@@ -591,41 +686,6 @@ func registryExtensionsForLanguage(language string) []string {
 		return append([]string(nil), entry.Extensions...)
 	}
 	return nil
-}
-
-func countMatchingSourceFiles(root string, exts []string, basenames []string, paths []string) (int, int64, error) {
-	matcher := realcorpus.NewFileMatcherFromParts(exts, basenames, paths)
-	var count int
-	var bytes int64
-	err := realcorpus.WalkMatchingFiles(root, func(relPath string) bool {
-		return matcher.Matches(relPath)
-	}, func(file realcorpus.File) error {
-		count++
-		bytes += file.Size
-		return nil
-	})
-	if err != nil {
-		return 0, 0, err
-	}
-	return count, bytes, nil
-}
-
-func gitHead(path string) string {
-	cmd := exec.Command("git", "-C", path, "rev-parse", "HEAD")
-	out, err := cmd.Output()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
-}
-
-func gitRemoteURL(path string) string {
-	cmd := exec.Command("git", "-C", path, "remote", "get-url", "origin")
-	out, err := cmd.Output()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
 }
 
 func corpusEntryKey(entry corpusManifestEntry) string {

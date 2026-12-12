@@ -90,8 +90,9 @@ func main() {
 		fatalf("select languages: %v", err)
 	}
 	plan := buildPlan(resolvedLock, resolvedRoot, entries, names, apply, recursive)
+	var applyErr error
 	if apply {
-		applyPlan(&plan)
+		applyErr = applyPlan(&plan)
 	}
 	if outScript != "" {
 		if err := writeScript(outScript, plan.Languages); err != nil {
@@ -112,6 +113,10 @@ func main() {
 		if err := writeJSON("-", plan); err != nil {
 			fatalf("write json: %v", err)
 		}
+	}
+	if applyErr != nil {
+		fmt.Fprintf(os.Stderr, "real_corpus_sources: %v\n", applyErr)
+		os.Exit(1)
 	}
 }
 
@@ -254,7 +259,7 @@ func buildPlan(lockPath, root string, entries map[string]lockEntry, names []stri
 	for _, name := range names {
 		entry := entries[name]
 		path := filepath.Clean(filepath.Join(root, name))
-		status := inspectSource(name, entry, path)
+		status := inspectSourceUnderRoot(root, name, entry, path)
 		status.Command = commandFor(status, recursive)
 		plan.Languages = append(plan.Languages, status)
 	}
@@ -262,33 +267,123 @@ func buildPlan(lockPath, root string, entries map[string]lockEntry, names []stri
 }
 
 func inspectSource(name string, entry lockEntry, path string) sourceStatus {
+	return inspectSourceUnderRoot(filepath.Dir(path), name, entry, path)
+}
+
+func inspectSourceUnderRoot(root string, name string, entry lockEntry, path string) sourceStatus {
 	status := sourceStatus{
 		Language: name,
 		RepoURL:  entry.RepoURL,
 		Commit:   entry.Commit,
 		Path:     path,
 	}
-	if st, err := os.Stat(path); err == nil {
-		status.Exists = true
-		status.GitDir = st.IsDir() && isGitWorktree(path)
-		status.Head = gitOutput(path, "rev-parse", "HEAD")
-		status.RemoteURL = gitOutput(path, "remote", "get-url", "origin")
+	if err := validateLanguageName(name); err != nil {
+		status.Error = err.Error()
+		return status
 	}
-	status.NeedsClone = !status.Exists || !status.GitDir
-	status.NeedsRemoteUpdate = status.GitDir && strings.TrimSpace(entry.RepoURL) != "" && !sameGitRemote(status.RemoteURL, entry.RepoURL)
-	status.NeedsFetch = status.GitDir && (status.NeedsRemoteUpdate || status.Head != entry.Commit)
+	if root == "" {
+		root = filepath.Dir(path)
+	}
+	st, statErr := os.Lstat(path)
+	if statErr != nil && !os.IsNotExist(statErr) {
+		status.Error = fmt.Sprintf("stat %s: %v", path, statErr)
+		return status
+	}
+	if statErr == nil && st.Mode()&os.ModeSymlink != 0 {
+		status.Exists = true
+		status.Error = fmt.Sprintf("destination %s is a symlink; refusing to use it", path)
+		return status
+	}
+	canonicalRoot, err := canonicalPath(root)
+	if err != nil {
+		status.Error = fmt.Sprintf("resolve corpus root %s: %v", root, err)
+		return status
+	}
+	canonicalDest, err := canonicalPath(path)
+	if err != nil {
+		status.Error = fmt.Sprintf("resolve destination %s: %v", path, err)
+		return status
+	}
+	if filepath.Dir(canonicalDest) != canonicalRoot || filepath.Base(canonicalDest) != name {
+		status.Error = fmt.Sprintf("destination %s escapes corpus root %s", path, root)
+		return status
+	}
+	if statErr != nil {
+		status.NeedsClone = true
+		return status
+	}
+	status.Exists = true
+	if !st.IsDir() {
+		status.Error = fmt.Sprintf("path exists but is not a git checkout: %s", path)
+		return status
+	}
+	// Read HEAD and the remote only after verifying the exact checkout root;
+	// HEAD/origin of an enclosing repository must never be borrowed.
+	if !isExactGitCheckoutRoot(path) {
+		status.Error = fmt.Sprintf("path %s exists but is not the intended git checkout root", path)
+		return status
+	}
+	status.GitDir = true
+	status.Head = gitOutput(path, "rev-parse", "HEAD")
+	status.RemoteURL = gitOutput(path, "remote", "get-url", "origin")
+	status.NeedsRemoteUpdate = strings.TrimSpace(entry.RepoURL) != "" && !sameGitRemote(status.RemoteURL, entry.RepoURL)
+	status.NeedsFetch = status.NeedsRemoteUpdate || status.Head != entry.Commit
 	status.NeedsCheckout = status.Head != "" && status.Head != entry.Commit
 	return status
+}
+
+func validateLanguageName(name string) error {
+	if name == "" || name == "." || name == ".." || strings.Contains(name, "/") || strings.Contains(name, "\\") || filepath.Base(name) != name {
+		return fmt.Errorf("invalid language name %q: must be a single path component", name)
+	}
+	return nil
+}
+
+func canonicalPath(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	abs = filepath.Clean(abs)
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		return resolved, nil
+	}
+	remainder := []string{}
+	cur := abs
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		remainder = append([]string{filepath.Base(cur)}, remainder...)
+		cur = parent
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			return filepath.Join(append([]string{resolved}, remainder...)...), nil
+		}
+	}
+	return abs, nil
+}
+
+func isExactGitCheckoutRoot(path string) bool {
+	toplevel := gitOutput(path, "rev-parse", "--show-toplevel")
+	if toplevel == "" {
+		return false
+	}
+	canonicalDest, err := canonicalPath(path)
+	if err != nil {
+		return false
+	}
+	canonicalTop, err := canonicalPath(toplevel)
+	if err != nil {
+		return false
+	}
+	return canonicalDest == canonicalTop
 }
 
 func sameGitRemote(actual, expected string) bool {
 	actual = strings.TrimSuffix(strings.TrimSpace(actual), ".git")
 	expected = strings.TrimSuffix(strings.TrimSpace(expected), ".git")
 	return actual != "" && actual == expected
-}
-
-func isGitWorktree(path string) bool {
-	return gitOutput(path, "rev-parse", "--is-inside-work-tree") == "true"
 }
 
 func gitOutput(path string, args ...string) string {
@@ -302,6 +397,9 @@ func gitOutput(path string, args ...string) string {
 }
 
 func commandFor(status sourceStatus, recursive bool) string {
+	if status.Error != "" {
+		return rejectedCommand(status)
+	}
 	quotedPath := shellQuote(status.Path)
 	quotedRepo := shellQuote(status.RepoURL)
 	quotedCommit := shellQuote(status.Commit)
@@ -309,64 +407,164 @@ func commandFor(status sourceStatus, recursive bool) string {
 	if recursive {
 		recursiveStep = fmt.Sprintf(" && git -C %s submodule update --init --recursive", quotedPath)
 	}
+	if status.NeedsClone {
+		if status.Exists && !status.GitDir {
+			return rejectedCommand(status)
+		}
+		return fmt.Sprintf("mkdir -p %s && %s && git clone --filter=blob:none --no-checkout %s %s && git -C %s fetch --depth=1 origin %s && git -C %s checkout --detach FETCH_HEAD%s",
+			shellQuote(filepath.Dir(status.Path)), checkoutCloneGuard(status.Path), quotedRepo, quotedPath, quotedPath, quotedCommit, quotedPath, recursiveStep)
+	}
+	guard := checkoutRootGuard(status.Path)
 	remoteStep := ""
 	if status.NeedsRemoteUpdate {
 		remoteStep = fmt.Sprintf("git -C %s remote set-url origin %s && ", quotedPath, quotedRepo)
 	}
-	if status.NeedsClone {
-		return fmt.Sprintf("mkdir -p %s && git clone --filter=blob:none --no-checkout %s %s && git -C %s fetch --depth=1 origin %s && git -C %s checkout --detach FETCH_HEAD%s",
-			shellQuote(filepath.Dir(status.Path)), quotedRepo, quotedPath, quotedPath, quotedCommit, quotedPath, recursiveStep)
-	}
 	if status.NeedsFetch {
-		return fmt.Sprintf("%sgit -C %s fetch --depth=1 origin %s && git -C %s checkout --detach FETCH_HEAD%s",
-			remoteStep, quotedPath, quotedCommit, quotedPath, recursiveStep)
+		return fmt.Sprintf("%s && %sgit -C %s fetch --depth=1 origin %s && git -C %s checkout --detach FETCH_HEAD%s",
+			guard, remoteStep, quotedPath, quotedCommit, quotedPath, recursiveStep)
+	}
+	if recursive && status.GitDir {
+		return fmt.Sprintf("%s && git -C %s submodule update --init --recursive", guard, quotedPath)
 	}
 	return ""
 }
 
-func applyPlan(plan *sourcePlan) {
-	if err := os.MkdirAll(plan.Root, 0o755); err != nil {
-		fatalf("mkdir %s: %v", plan.Root, err)
+// checkoutRootGuard rejects a destination replaced by a symlink after
+// script generation: the destination itself must not be a symlink and
+// its physical location must remain the planned checkout (the intended
+// child of the planned corpus root), for both the path and its git
+// top-level. Comparing pwd -P of the path against pwd -P of the git
+// top-level is not enough, since a symlink to another repository makes
+// both sides resolve to that repository.
+func checkoutRootGuard(path string) string {
+	quotedPath := shellQuote(path)
+	canonicalDest := canonicalPathOrClean(path)
+	quotedDest := shellQuote(canonicalDest)
+	return fmt.Sprintf("test ! -L %s && test \"$(cd %s && pwd -P)\" = %s && test \"$(cd \"$(git -C %s rev-parse --show-toplevel)\" && pwd -P)\" = %s", quotedPath, quotedPath, quotedDest, quotedPath, quotedDest)
+}
+
+// checkoutCloneGuard runs after the clone parent is created and before
+// git clone mutates anything: the destination must not be a symlink and
+// the physical parent must remain the planned corpus root.
+func checkoutCloneGuard(path string) string {
+	quotedPath := shellQuote(path)
+	parent := filepath.Dir(path)
+	canonicalParent := canonicalPathOrClean(parent)
+	return fmt.Sprintf("test ! -L %s && test \"$(cd %s && pwd -P)\" = %s", quotedPath, shellQuote(parent), shellQuote(canonicalParent))
+}
+
+func canonicalPathOrClean(path string) string {
+	if resolved, err := canonicalPath(path); err == nil {
+		return resolved
 	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return filepath.Clean(path)
+	}
+	return filepath.Clean(abs)
+}
+
+// destinationStillIntended rechecks a destination immediately before
+// applyPlan mutations: it must not be a symlink and its physical parent
+// must be the planned corpus root with the language as its base name.
+func destinationStillIntended(root, language, path string) error {
+	st, err := os.Lstat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("stat %s: %w", path, err)
+	}
+	if st.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("destination %s is a symlink; refusing to use it", path)
+	}
+	canonicalRoot := canonicalPathOrClean(root)
+	canonicalDest := canonicalPathOrClean(path)
+	if filepath.Dir(canonicalDest) != canonicalRoot || filepath.Base(canonicalDest) != language {
+		return fmt.Errorf("destination %s escapes corpus root %s", path, root)
+	}
+	return nil
+}
+
+func rejectedCommand(status sourceStatus) string {
+	msg := status.Error
+	if msg == "" {
+		msg = fmt.Sprintf("path exists but is not a git checkout: %s", status.Path)
+	}
+	return fmt.Sprintf("printf '%%s\\n' %s >&2; false", shellQuote("real_corpus_sources: "+msg))
+}
+
+func applyPlan(plan *sourcePlan) error {
+	if err := os.MkdirAll(plan.Root, 0o755); err != nil {
+		return fmt.Errorf("mkdir %s: %w", plan.Root, err)
+	}
+	var failures []string
 	for i := range plan.Languages {
 		status := &plan.Languages[i]
-		if status.Command == "" {
-			continue
+		if err := applyOne(plan, status); err != nil {
+			failures = append(failures, fmt.Sprintf("%s: %s", status.Language, status.Error))
 		}
-		if status.NeedsClone {
-			if status.Exists && !status.GitDir {
-				status.Error = fmt.Sprintf("path exists but is not a git checkout: %s", status.Path)
-				continue
-			}
-			if err := runGit("clone", "--filter=blob:none", "--no-checkout", status.RepoURL, status.Path); err != nil {
-				status.Error = err.Error()
-				continue
-			}
+	}
+	if len(failures) > 0 {
+		return fmt.Errorf("apply failed for %d language(s): %s", len(failures), strings.Join(failures, "; "))
+	}
+	return nil
+}
+
+func applyOne(plan *sourcePlan, status *sourceStatus) error {
+	entry := lockEntry{RepoURL: status.RepoURL, Commit: status.Commit}
+	// Revalidate immediately before any mutation so a destination changed
+	// since planning cannot redirect git commands at the enclosing repo.
+	fresh := inspectSourceUnderRoot(plan.Root, status.Language, entry, status.Path)
+	if fresh.Error != "" {
+		*status = fresh
+		status.Command = commandFor(fresh, plan.Recursive)
+		return fmt.Errorf("%s", fresh.Error)
+	}
+	*status = fresh
+	status.Command = commandFor(fresh, plan.Recursive)
+	if err := destinationStillIntended(plan.Root, status.Language, status.Path); err != nil {
+		status.Error = err.Error()
+		return err
+	}
+	needsFetchOrClone := fresh.NeedsClone || fresh.NeedsFetch
+	if fresh.NeedsClone {
+		if err := runGit("clone", "--filter=blob:none", "--no-checkout", status.RepoURL, status.Path); err != nil {
+			status.Error = err.Error()
+			return err
 		}
-		if status.NeedsRemoteUpdate {
-			if err := runGit("-C", status.Path, "remote", "set-url", "origin", status.RepoURL); err != nil {
-				status.Error = err.Error()
-				continue
-			}
+	} else if fresh.NeedsRemoteUpdate {
+		if err := runGit("-C", status.Path, "remote", "set-url", "origin", status.RepoURL); err != nil {
+			status.Error = err.Error()
+			return err
 		}
+	}
+	if needsFetchOrClone {
 		if err := runGit("-C", status.Path, "fetch", "--depth=1", "origin", status.Commit); err != nil {
 			status.Error = err.Error()
-			continue
+			return err
 		}
 		if err := runGit("-C", status.Path, "checkout", "--detach", "FETCH_HEAD"); err != nil {
 			status.Error = err.Error()
-			continue
+			return err
 		}
-		if plan.Recursive {
-			if err := runGit("-C", status.Path, "submodule", "update", "--init", "--recursive"); err != nil {
-				status.Error = err.Error()
-				continue
-			}
-		}
-		updated := inspectSource(status.Language, lockEntry{RepoURL: status.RepoURL, Commit: status.Commit}, status.Path)
-		updated.Command = commandFor(updated, plan.Recursive)
-		*status = updated
 	}
+	if plan.Recursive {
+		if err := runGit("-C", status.Path, "submodule", "update", "--init", "--recursive"); err != nil {
+			status.Error = err.Error()
+			return err
+		}
+	}
+	updated := inspectSourceUnderRoot(plan.Root, status.Language, entry, status.Path)
+	if updated.Error != "" {
+		*status = updated
+		status.Error = updated.Error
+		status.Command = commandFor(updated, plan.Recursive)
+		return fmt.Errorf("%s", updated.Error)
+	}
+	updated.Command = ""
+	*status = updated
+	return nil
 }
 
 func runGit(args ...string) error {
