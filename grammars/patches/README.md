@@ -77,6 +77,13 @@ overlay, and the C oracle regenerates `src/parser.c` with `tree-sitter 0.27.1`
 so both sides match `TableBuilderTreeSitter`. Keep the C oracle patch until the
 pinned upstream Go commit includes `type_parameters` on `method_declaration`.
 
+`tree-sitter-go-const-group.patch` applies after the Go method patch. It
+allows the last `const_spec` to end directly before `)` while still requiring
+a separator between specs, as in `tree-sitter/tree-sitter-go#206`. The Go DSL
+uses `applyGoConstGroupTerminators` for the same rule. Remove this patch when
+the pinned Go grammar accepts `const ( F = 1 )` and `const ( G = 1; H = 2 )`
+without accepting `const ( G = 1 H = 2 )`.
+
 `tree-sitter-make-function-variables.patch` accepts bare variable references
 whose names also name builtin functions, such as `$(file)`, `${dir}` and
 `$(foreach file,files,$(file))`. It aliases the existing function-name tokens

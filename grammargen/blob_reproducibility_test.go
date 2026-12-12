@@ -44,10 +44,8 @@ var blobReproducibilityCases = []blobReproducibilityCase{
 		name:     "go",
 		blobPath: "../grammars/grammar_blobs/go.bin",
 		lrSplit:  false,
-		// The recipe is GoCoreGrammar: upstream's grammar text, built by
-		// internal/tablebuild (Grammar.TableBuilder), which has no LR split
-		// option. TestGoCoreBlobEqualsPinnedTables compares the same build
-		// with the pinned parser.c.
+		// GoCoreGrammar includes the local overlays. TestGoCoreBlobEqualsPinnedTables
+		// checks the unmodified upstream grammar against the pinned parser.c.
 	},
 	{
 		name:     "javascript",
