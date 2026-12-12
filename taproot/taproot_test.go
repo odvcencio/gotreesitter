@@ -349,3 +349,42 @@ func TestLanguageConcurrentGenerationOnce(t *testing.T) {
 		t.Errorf("builder invoked %d times after cached error; want 0", got)
 	}
 }
+
+// TestLanguageBuilderPanicCachesError checks that a panic in the builder (or
+// in generation) propagates to the first caller and does not leave a false
+// (nil, nil) success cached for later callers: sync.Once considers itself
+// done even when its function panics, so the preset error must survive.
+func TestLanguageBuilderPanicCachesError(t *testing.T) {
+	name := "builder-panic-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	panicked := false
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				panicked = true
+			}
+		}()
+		_, _ = taproot.Language(name, func() *grammargen.Grammar {
+			panic("builder boom")
+		})
+	}()
+	if !panicked {
+		t.Fatal("Language with panicking builder: got no panic, want panic propagation")
+	}
+	var calls atomic.Int32
+	lang, err := taproot.Language(name, func() *grammargen.Grammar {
+		calls.Add(1)
+		return tinyGrammar()
+	})
+	if lang == nil && err == nil {
+		t.Fatal("second Language after builder panic returned (nil, nil); want cached non-nil error")
+	}
+	if err == nil {
+		t.Fatal("second Language after builder panic: got nil error, want cached failure")
+	}
+	if lang != nil {
+		t.Errorf("second Language after builder panic: got lang %v, want nil", lang)
+	}
+	if got := calls.Load(); got != 0 {
+		t.Errorf("builder invoked %d times after cached panic error; want 0", got)
+	}
+}

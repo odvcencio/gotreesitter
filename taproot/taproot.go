@@ -77,6 +77,11 @@ func language(name string, blob []byte, build func() *grammargen.Grammar) (*gts.
 	genMu.Unlock()
 
 	e.once.Do(func() {
+		// Preset a failure before invoking the builder: sync.Once marks
+		// itself done even when f panics, so without this a panicking
+		// build/generate would cache a false (nil, nil) success. The
+		// completed result below overwrites this preset.
+		e.err = fmt.Errorf("failed to generate language %q", name)
 		if build == nil {
 			e.err = fmt.Errorf("no grammar blob or build function for %q", name)
 		} else {
