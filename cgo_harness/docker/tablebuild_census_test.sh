@@ -88,6 +88,10 @@ case "${1:-}" in
     case "$mode" in
       equal) ;;
       both-reject) result="both-reject" ;;
+      both-reject-bad-counts)
+        printf '%s\tboth-reject\t3\t3\tport | generator\n' "$name" >>"$out"
+        exit 0
+        ;;
       wrong-name) name="wat" ;;
       invalid-result) result="bogus" ;;
       duplicate)
@@ -129,7 +133,11 @@ case "${1:-}" in
         ;;
       *) echo "stub go: unknown mode $mode" >&2; exit 2 ;;
     esac
-    printf '%s\t%s\t3\t3\t\n' "$name" "$result" >>"$out"
+    if [[ "$result" == "both-reject" ]]; then
+      printf '%s\t%s\t0\t0\t\n' "$name" "$result" >>"$out"
+    else
+      printf '%s\t%s\t3\t3\t\n' "$name" "$result" >>"$out"
+    fi
     exit 0
     ;;
   *) echo "stub go: unexpected args: $*" >&2; exit 2 ;;
@@ -299,6 +307,14 @@ case "${STUB_CLI_MODE:-ok}" in
     echo "stub CLI exploded in an unknown way" >&2
     exit 1
     ;;
+  panic)
+    printf "thread 'main' panicked at crates/generate/src/lib.rs:1:1:\nindex out of range\n" >&2
+    exit 101
+    ;;
+  panic-no-text)
+    echo "stub CLI exited 101" >&2
+    exit 101
+    ;;
   signal)
     kill -SEGV $$
     exit 139
@@ -446,6 +462,8 @@ check_row_case "missing row" ok missing census-crashed
 check_row_case "nonzero test status after row output" ok nonzero-after-row census-crashed
 check_row_case "invalid result word" ok invalid-result census-crashed
 check_row_case "genuine rejection" reject both-reject both-reject
+check_row_case "both-reject in normal mode" ok both-reject census-crashed
+check_row_case "both-reject with counts in portonly mode" reject both-reject-bad-counts census-crashed
 check_row_case "empty result column" ok empty-result census-crashed
 check_row_case "truncated row" ok truncated-row census-crashed
 check_row_case "extra column row" ok extra-column census-crashed
@@ -506,6 +524,9 @@ check_reference "generator ok" ok ok "$CLI_ROOT" zero none
 expect_file "generator ok: parser.c written" "$TMP/ref$CASE_N/ref/json/parser.c"
 check_reference "verified grammar rejection" reject ok "$CLI_ROOT" zero marker
 expect_contains "verified rejection: marker carries the diagnostic" "Error when generating parser" "$TMP/ref$CASE_N/ref/json/generator-error.txt"
+check_reference "generator panic" panic ok "$CLI_ROOT" zero marker
+expect_contains "generator panic: marker carries prefix" "generator-panic:" "$TMP/ref$CASE_N/ref/json/generator-error.txt"
+check_reference "exit 101 without panicked-at text" panic-no-text ok "$CLI_ROOT" nonzero none
 check_reference "verified rejection after long warnings" reject-long ok "$CLI_ROOT" zero marker
 check_reference "unknown CLI failure" unknown-fail ok "$CLI_ROOT" nonzero none
 check_reference "CLI signal termination" signal ok "$CLI_ROOT" nonzero none
@@ -558,6 +579,27 @@ if [[ "$REF_STATUS" -eq 0 ]]; then ok "successful refresh: exit 0"; else fail "s
 expect_eq "successful refresh: parser.c replaced" "stub parser" "$(cat "$refout/json/parser.c" 2>/dev/null)"
 expect_contains "successful refresh: MANIFEST replaced" "grammar json" "$refout/json/MANIFEST"
 expect_no_file "successful refresh: no generator-error.txt" "$refout/json/generator-error.txt"
+STUB_CLI_MODE="ok"
+STUB_GIT_MODE="ok"
+REF_CLI_ROOT="$CLI_ROOT"
+
+# FU-079: a symlinked destination must be refused before the stale
+# marker cleanup can follow it into the link target.
+for git_mode in fail ok; do
+  CASE_N=$((CASE_N + 1))
+  base="$TMP/destlink$CASE_N-$git_mode"
+  refout="$base/ref"
+  targetdir="$base/target"
+  mkdir -p "$refout" "$targetdir"
+  printf 'sentinel marker\n' >"$targetdir/generator-error.txt"
+  ln -s "$targetdir" "$refout/json"
+  STUB_CLI_MODE="ok"
+  STUB_GIT_MODE="$git_mode"
+  REF_CLI_ROOT="$CLI_ROOT"
+  invoke_reference json --out "$refout" --min-abi 14
+  if [[ "$REF_STATUS" -ne 0 ]]; then ok "symlinked destination ($git_mode fetch): exit $REF_STATUS"; else fail "symlinked destination ($git_mode fetch): exit 0, want failure"; fi
+  expect_eq "symlinked destination ($git_mode fetch): sentinel survives" "sentinel marker" "$(cat "$targetdir/generator-error.txt" 2>/dev/null)"
+done
 STUB_CLI_MODE="ok"
 STUB_GIT_MODE="ok"
 REF_CLI_ROOT="$CLI_ROOT"

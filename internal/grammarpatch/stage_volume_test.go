@@ -3,6 +3,8 @@ package grammarpatch
 import (
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -32,7 +34,7 @@ func TestResolutionTraversesDirInternalLink(t *testing.T) {
 			t.Skipf("symlink unsupported: %v", err)
 		}
 		resolvedLink := filepath.Join(resolvedRoot, "src", "link")
-		traverses, err := resolutionTraversesDir(resolvedLink, filepath.Join(resolvedRoot, "staged"))
+		traverses, err := resolutionTraversesDir(resolvedLink, filepath.Join(resolvedRoot, "staged"), nil)
 		if err != nil {
 			t.Fatalf("resolutionTraversesDir(%s) error: %v", resolvedLink, err)
 		}
@@ -49,7 +51,7 @@ func TestResolutionTraversesDirInternalLink(t *testing.T) {
 			t.Skipf("symlink unsupported: %v", err)
 		}
 		resolvedLink := filepath.Join(resolvedRoot, "src", "link")
-		traverses, err := resolutionTraversesDir(resolvedLink, filepath.Join(resolvedRoot, "staged"))
+		traverses, err := resolutionTraversesDir(resolvedLink, filepath.Join(resolvedRoot, "staged"), nil)
 		if err != nil {
 			t.Fatalf("resolutionTraversesDir(%s) error: %v", resolvedLink, err)
 		}
@@ -73,7 +75,7 @@ func TestResolutionTraversesDirInternalLink(t *testing.T) {
 			t.Skipf("symlink unsupported: %v", err)
 		}
 		resolvedLink := filepath.Join(resolvedRoot, "src", "link")
-		traverses, err := resolutionTraversesDir(resolvedLink, filepath.Join(resolvedRoot, "staged"))
+		traverses, err := resolutionTraversesDir(resolvedLink, filepath.Join(resolvedRoot, "staged"), nil)
 		if err != nil {
 			t.Fatalf("resolutionTraversesDir(%s) error: %v", resolvedLink, err)
 		}
@@ -140,4 +142,32 @@ func TestCheckStageDestinationVolumeWalk(t *testing.T) {
 			t.Fatalf("checkStageDestination(%s) = nil, want final-symlink error", dst)
 		}
 	})
+}
+
+// FU-025: a non-absolute resolved destination names a different folder
+// than the one RemoveAll deletes, so checkStageDestination must reject it.
+func TestCheckStageDestinationRejectsNonAbsoluteResolved(t *testing.T) {
+	dst := filepath.Join(t.TempDir(), "stage")
+	if err := checkStageDestination(dst, "stage"); err == nil {
+		t.Fatalf("checkStageDestination(%s, %q) = nil, want error for non-absolute resolved path", dst, "stage")
+	}
+}
+
+// FU-025: on Windows a bare volume prefix must resolve to an absolute path.
+func TestResolveStagePathBareVolumeIsAbsolute(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("bare-volume resolution is Windows-specific")
+	}
+	vol := filepath.VolumeName(filepath.Join(os.TempDir(), "x"))
+	if vol == "" {
+		t.Skip("no volume name on this platform")
+	}
+	raw := vol + "\\gts-missing-" + strconv.Itoa(os.Getpid()) + "\\stage"
+	resolved, err := resolveStagePath(raw)
+	if err != nil {
+		t.Fatalf("resolveStagePath(%s): %v", raw, err)
+	}
+	if !filepath.IsAbs(resolved) {
+		t.Fatalf("resolveStagePath(%s) = %q, want an absolute path", raw, resolved)
+	}
 }

@@ -164,7 +164,7 @@ func TestStageWritableCopyRejectsEscapingSourceLinks(t *testing.T) {
 			},
 		},
 		{
-			name: "escape through intermediary symlink",
+			name: "link to a directory outside src",
 			makeLink: func(t *testing.T, root, src, _ string) {
 				t.Helper()
 				outsideDir := filepath.Join(root, "outside-dir")
@@ -178,6 +178,18 @@ func TestStageWritableCopyRejectsEscapingSourceLinks(t *testing.T) {
 					t.Skipf("symlink unsupported: %v", err)
 				}
 				if err := os.Symlink(filepath.Join("mid", "secret.txt"), filepath.Join(src, "link.txt")); err != nil {
+					t.Skipf("symlink unsupported: %v", err)
+				}
+			},
+		},
+		{
+			name: "escape through in-source intermediary symlink",
+			makeLink: func(t *testing.T, _, src, _ string) {
+				t.Helper()
+				if err := os.Symlink(".", filepath.Join(src, "mid")); err != nil {
+					t.Skipf("symlink unsupported: %v", err)
+				}
+				if err := os.Symlink("mid"+string(filepath.Separator)+".."+string(filepath.Separator)+"outside.txt", filepath.Join(src, "link.txt")); err != nil {
 					t.Skipf("symlink unsupported: %v", err)
 				}
 			},
@@ -319,6 +331,48 @@ func TestStageWritableCopyRejectsLinkThroughPriorStage(t *testing.T) {
 		}
 	})
 
+	for _, tc := range []struct {
+		name   string
+		target func(root string) string
+	}{
+		{"case-variant link through prior stage is rejected and prior stage preserved", func(root string) string {
+			return filepath.Join("..", "STAGED", "mid", "file.txt")
+		}},
+		{"absolute unresolved link through prior stage is rejected and prior stage preserved", func(root string) string {
+			return filepath.Join(root, "staged", "mid", "file.txt")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			src, srcFile := makeSrc(t, root, tc.target(root))
+			dst, dstKeep := makePriorStage(t, root, src)
+			if err := StageWritableCopy(src, dst); err == nil {
+				t.Fatalf("StageWritableCopy(src, %s) returned nil error for link through prior stage", dst)
+			}
+			gotKeep, err := os.ReadFile(dstKeep)
+			if err != nil {
+				t.Fatalf("prior stage destroyed by rejected staging: %v", err)
+			}
+			if string(gotKeep) != "staged keep\n" {
+				t.Fatalf("prior stage keep = %q, want %q", gotKeep, "staged keep\n")
+			}
+			midTarget, err := os.Readlink(filepath.Join(dst, "mid"))
+			if err != nil {
+				t.Fatalf("prior stage intermediary missing after rejected staging: %v", err)
+			}
+			if wantMid := filepath.Join("..", "src", "realdir"); midTarget != wantMid {
+				t.Fatalf("prior stage intermediary target = %q, want %q", midTarget, wantMid)
+			}
+			gotSrc, err := os.ReadFile(srcFile)
+			if err != nil {
+				t.Fatalf("source file missing after rejected staging: %v", err)
+			}
+			if string(gotSrc) != "original\n" {
+				t.Fatalf("source file = %q, want %q", gotSrc, "original\n")
+			}
+		})
+	}
+
 	t.Run("internal link with prior stage present still stages", func(t *testing.T) {
 		root := t.TempDir()
 		src, srcFile := makeSrc(t, root, filepath.Join("realdir", "file.txt"))
@@ -349,4 +403,77 @@ func TestStageWritableCopyRejectsLinkThroughPriorStage(t *testing.T) {
 			t.Fatalf("source target = %q, want %q", gotSrc, "original\n")
 		}
 	})
+}
+
+// FU-027 passing control: an in-source intermediary link that stays
+// inside src stages successfully and is rebased to the real directory.
+func TestStageWritableCopyInternalIntermediarySymlink(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "src")
+	realDir := filepath.Join(src, "realdir")
+	if err := os.MkdirAll(realDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(realDir, "file.txt"), []byte("original\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("realdir", filepath.Join(src, "mid")); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	if err := os.Symlink(filepath.Join("mid", "file.txt"), filepath.Join(src, "link.txt")); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	dst := filepath.Join(root, "staged")
+	if err := StageWritableCopy(src, dst); err != nil {
+		t.Fatalf("StageWritableCopy: %v", err)
+	}
+	linkTarget, err := os.Readlink(filepath.Join(dst, "link.txt"))
+	if err != nil {
+		t.Fatalf("readlink staged symlink: %v", err)
+	}
+	if want := filepath.Join("realdir", "file.txt"); linkTarget != want {
+		t.Fatalf("staged symlink target = %q, want %q", linkTarget, want)
+	}
+	got, err := os.ReadFile(filepath.Join(dst, "link.txt"))
+	if err != nil {
+		t.Fatalf("read through staged intermediary symlink: %v", err)
+	}
+	if string(got) != "original\n" {
+		t.Fatalf("staged target = %q, want %q", got, "original\n")
+	}
+}
+
+// FU-028: a link to a directory that sorts after the link must still
+// be created as a directory symlink (its target exists by then).
+func TestStageWritableCopySymlinkToDirNotYetCopied(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "src")
+	zDir := filepath.Join(src, "z_dir")
+	if err := os.MkdirAll(zDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(zDir, "f.txt"), []byte("content\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(zDir, filepath.Join(src, "a_link")); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	dst := filepath.Join(root, "staged")
+	if err := StageWritableCopy(src, dst); err != nil {
+		t.Fatalf("StageWritableCopy: %v", err)
+	}
+	linkTarget, err := os.Readlink(filepath.Join(dst, "a_link"))
+	if err != nil {
+		t.Fatalf("readlink staged symlink: %v", err)
+	}
+	if linkTarget != "z_dir" {
+		t.Fatalf("staged symlink target = %q, want %q", linkTarget, "z_dir")
+	}
+	got, err := os.ReadFile(filepath.Join(dst, "a_link", "f.txt"))
+	if err != nil {
+		t.Fatalf("read through staged directory symlink: %v", err)
+	}
+	if string(got) != "content\n" {
+		t.Fatalf("staged target = %q, want %q", got, "content\n")
+	}
 }

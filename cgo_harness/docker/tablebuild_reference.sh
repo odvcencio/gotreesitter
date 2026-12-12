@@ -30,7 +30,10 @@ set -euo pipefail
 # (CLI exit 1 carrying the canonical "Error when generating parser"
 # diagnostic) is preserved as generator-error.txt plus the pinned
 # grammar.json, for the census driver's port-only comparison
-# (TestCensusPortOnly). Every other failure exits 1 as a reference error.
+# (TestCensusPortOnly); a generator panic (CLI exit 101 whose log
+# contains "panicked at") is preserved the same way, with the marker
+# prefixed "generator-panic: " (generate returns 3 for it). Every
+# other failure exits 1 as a reference error.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
@@ -100,6 +103,10 @@ fi
 # and published over it (publish_reference below); a failed fetch or
 # a failed build must not destroy a usable reference set.
 DEST="$OUT_ROOT/$NAME"
+if [[ -L "$DEST" ]]; then
+  echo "reference destination $DEST is a symlink; refusing to follow it during cleanup" >&2
+  exit 1
+fi
 if [[ -d "$DEST" ]]; then
   rm -f -- "$DEST/generator-error.txt"
 fi
@@ -199,7 +206,8 @@ done
 # generate <version> <output file> [flags...]: one unmodified generator run.
 # Returns 0 on success, 2 on a verified grammar rejection (the CLI ran,
 # exited 1, and its diagnostic carries the canonical "Error when
-# generating parser" message), and 1 on any other failure (missing CLI,
+# generating parser" message), 3 on a verified generator panic (the CLI
+# exited 101 and its log contains "panicked at"), and 1 on any other failure (missing CLI,
 # signal, timeout-shaped or unknown exit, failed copy), which callers
 # must treat as infrastructure failure. Callers test this function's
 # status, so shell errexit is suppressed inside it: every step that can
@@ -227,6 +235,12 @@ generate() {
       fi
       return 2
     fi
+    if [[ "$status" -eq 101 ]] && grep -q "panicked at" "$WORK/gen.log"; then
+      if ! cp "$WORK/last-generate-error.txt" "$WORK/last-generate-panic.txt"; then
+        return 1
+      fi
+      return 3
+    fi
     return 1
   fi
   if ! cp "$out/parser.c" "$BUILD_DEST/$outfile"; then
@@ -242,7 +256,7 @@ generate() {
   return 0
 }
 
-# A verified main generator rejection is not a reference failure for the
+# A verified main generator rejection or panic is not a reference failure for the
 # census: the pinned grammar.json stays in $BUILD_DEST/src and the generator's
 # message in $BUILD_DEST/generator-error.txt, so the census driver can ask the
 # port alone whether it also rejects the grammar (TestCensusPortOnly).
@@ -259,6 +273,16 @@ if [[ "$main_status" -eq 2 ]]; then
   fi
   if ! cp "$WORK/last-generate-rejection.txt" "$BUILD_DEST/generator-error.txt"; then
     echo "copying the generator diagnostic for $NAME failed" >&2
+    exit 1
+  fi
+elif [[ "$main_status" -eq 3 ]]; then
+  GENERATOR_FAILED=1
+  if [[ ! -f "$WORK/last-generate-panic.txt" ]]; then
+    echo "verified generator panic without a diagnostic for $NAME" >&2
+    exit 1
+  fi
+  if ! { printf 'generator-panic: '; cat "$WORK/last-generate-panic.txt"; } >"$BUILD_DEST/generator-error.txt"; then
+    echo "copying the generator panic for $NAME failed" >&2
     exit 1
   fi
 elif [[ "$main_status" -ne 0 ]]; then
@@ -346,8 +370,8 @@ elif ! grep -Fq './parser.c' "$BUILD_DEST/MANIFEST"; then
 fi
 
 if [[ "$GENERATOR_FAILED" == 1 ]]; then
-  # Exit 0 only for a verified grammar rejection (generate returned 2
-  # above): the census driver evaluates this status before reading
+  # Exit 0 only for a verified grammar rejection or panic (generate
+  # returned 2 or 3 above): the census driver evaluates this status before reading
   # generator-error.txt, and every other failure exits 1 as
   # reference-error.
   publish_reference
