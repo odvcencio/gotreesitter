@@ -1,8 +1,13 @@
 package main
 
 import (
+	"errors"
+	"reflect"
 	"testing"
 	"unicode/utf16"
+
+	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/grammars"
 )
 
 func units(value string) []uint16 {
@@ -30,5 +35,84 @@ func TestUTF16EditBetween(t *testing.T) {
 				t.Fatalf("edit = %+v, changed = %v", edit, changed)
 			}
 		})
+	}
+}
+
+// TestDocumentStopDoesNotAdvanceRevision proves a parser safety stop during
+// a document update is reported with its exact stop reason, does not
+// advance the revision, does not publish the edited tree under the previous
+// source, and does not bypass the configured budget with a fresh unlimited
+// parse. The document either keeps a valid tree for the previous source or
+// is explicitly closed.
+func TestDocumentStopDoesNotAdvanceRevision(t *testing.T) {
+	entry := grammars.DetectLanguageByName("go")
+	if entry == nil {
+		t.Skip("Go is not included in this grammar subset")
+	}
+	lang := entry.Language()
+	loaded := newRuntimeLanguage("go", lang)
+	oldSource := units("package p\nvar x = 1\n")
+
+	newDocument := func() *runtimeDocument {
+		document := &runtimeDocument{
+			runtime:  loaded,
+			source:   oldSource,
+			parser:   gotreesitter.NewParser(lang),
+			revision: 1,
+		}
+		tree, err := loaded.parseUTF16Units(document.parser, document.source, nil)
+		if err != nil {
+			t.Fatalf("open document: %v", err)
+		}
+		document.tree = tree
+		t.Cleanup(document.release)
+		return document
+	}
+
+	// A stopped update: inject the iteration limit on the document parser.
+	document := newDocument()
+	document.parser.SetParseWorkLimits(gotreesitter.ParseWorkLimits{IterationLimit: 1})
+	_, changed, closed, err := document.updateSource(units("package p\nvar y = 2\n"))
+	if !changed {
+		t.Fatal("stopped update reported no source change")
+	}
+	var stoppedErr *gotreesitter.ParseStoppedEarlyError
+	if !errors.As(err, &stoppedErr) {
+		t.Fatalf("stopped update error = %v, want iteration_limit stop", err)
+	}
+	if stoppedErr.Reason != gotreesitter.ParseStopIterationLimit {
+		t.Fatalf("stopped update reason = %q, want %q", stoppedErr.Reason, gotreesitter.ParseStopIterationLimit)
+	}
+	if document.revision != 1 {
+		t.Fatalf("stopped update advanced revision to %d, want 1", document.revision)
+	}
+	if !reflect.DeepEqual(document.source, oldSource) {
+		t.Fatal("stopped update replaced the retained source")
+	}
+	if closed {
+		if document.tree != nil {
+			t.Fatal("closed document retains a tree")
+		}
+	} else {
+		if document.tree == nil || document.tree.ParseStoppedEarly() {
+			t.Fatal("preserved document has no completed tree for the previous source")
+		}
+		root := document.tree.RootNode()
+		if root == nil || root.HasError() {
+			t.Fatalf("preserved document tree = %v, want a clean previous-source tree", root)
+		}
+	}
+
+	// A normal update still advances the revision exactly once.
+	okDocument := newDocument()
+	_, changed, closed, err = okDocument.updateSource(units("package p\nvar y = 2\n"))
+	if err != nil || closed || !changed {
+		t.Fatalf("valid update: changed=%v closed=%v err=%v", changed, closed, err)
+	}
+	if okDocument.revision != 2 {
+		t.Fatalf("valid update revision = %d, want 2", okDocument.revision)
+	}
+	if okDocument.tree == nil || okDocument.tree.RootNode() == nil || okDocument.tree.RootNode().HasError() {
+		t.Fatalf("valid update tree = %v, want a clean tree", okDocument.tree)
 	}
 }

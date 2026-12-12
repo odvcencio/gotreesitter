@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"syscall/js"
 
 	"github.com/odvcencio/gotreesitter"
@@ -89,22 +90,9 @@ func parse(this js.Value, args []js.Value) interface{} {
 		return errorResult("language not generated: " + name)
 	}
 
-	parser := gotreesitter.NewParser(lang)
-	tree, err := parser.Parse(source)
+	sexp, hasError, err := generatedParseResult(lang, source, nil)
 	if err != nil {
 		return errorResult(err.Error())
-	}
-	if tree == nil {
-		return errorResult("parse returned no tree")
-	}
-	defer tree.Release()
-
-	root := tree.RootNode()
-	sexp := ""
-	hasError := false
-	if root != nil {
-		sexp = root.SExpr(lang)
-		hasError = root.HasError()
 	}
 	return map[string]interface{}{
 		"ok":       true,
@@ -112,6 +100,37 @@ func parse(this js.Value, args []js.Value) interface{} {
 		"hasError": hasError,
 	}
 }
+
+// generatedParseResult parses source strictly with parser (a fresh parser
+// when nil), releases the parse tree exactly once (including a partial
+// tree accompanying a safety-stop error), and reports the root S-expression.
+// It is the boundary the generated-parser tests inject a work-limited
+// parser into.
+func generatedParseResult(lang *gotreesitter.Language, source []byte, parser *gotreesitter.Parser) (string, bool, error) {
+	if parser == nil {
+		parser = gotreesitter.NewParser(lang)
+	}
+	tree, err := parser.ParseStrict(source)
+	if tree != nil {
+		defer tree.Release()
+	}
+	if err != nil {
+		return "", false, err
+	}
+	if tree == nil {
+		return "", false, errNoTree
+	}
+	root := tree.RootNode()
+	sexp := ""
+	hasError := false
+	if root != nil {
+		sexp = root.SExpr(lang)
+		hasError = root.HasError()
+	}
+	return sexp, hasError, nil
+}
+
+var errNoTree = errors.New("parse returned no tree")
 
 // highlight(grammarName, source, highlightQuery?) -> {ok: bool, error: string, ranges: [...]}
 func highlight(this js.Value, args []js.Value) interface{} {
@@ -143,7 +162,13 @@ func highlight(this js.Value, args []js.Value) interface{} {
 		return errorResult("highlighter init: " + err.Error())
 	}
 
-	ranges := hl.Highlight(source)
+	ranges, tree, hlErr := hl.HighlightIncrementalStrict(source, nil)
+	if tree != nil {
+		defer tree.Release()
+	}
+	if hlErr != nil {
+		return errorResult(hlErr.Error())
+	}
 
 	// Convert to JS-friendly format
 	jsRanges := make([]interface{}, len(ranges))

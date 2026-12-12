@@ -40,6 +40,38 @@ try {
   assert.equal(updated.matches[0].captures[0].text, 'world');
   ts.close('doc1');
 
+  // Raw loadBlob boundary: invalid blob values must be rejected with
+  // {ok: false} without terminating the runtime or corrupting the
+  // previously loaded 'go' language.
+  const invalidBlobs = [
+    null,
+    [1, 2, 3],
+    { length: 5 },
+    new Uint8Array(0),
+    new Uint16Array([1, 2]),
+  ];
+  for (const bad of invalidBlobs) {
+    const res = ts.raw.loadBlob('go', bad, '');
+    assert.equal(res.ok, false, `raw loadBlob accepted an invalid blob: ${String(bad)}`);
+    assert.equal(typeof res.error, 'string');
+    assert.ok(res.error.length > 0);
+  }
+
+  // The previously loaded language still parses after the rejections.
+  const afterInvalid = ts.parse('go', src);
+  assert.equal(afterInvalid.hasError, false);
+  assert.equal(afterInvalid.tree.type, 'source_file');
+
+  // Valid raw forms still load: a clamped array and a Node Buffer (a
+  // Uint8Array subclass), then parse a function declaration.
+  const clamped = ts.raw.loadBlob('go', new Uint8ClampedArray(goBlob), '(function_declaration name: (identifier) @function)');
+  assert.equal(clamped.ok, true);
+  const buffered = ts.raw.loadBlob('go', Buffer.from(goBlob), '(function_declaration name: (identifier) @function)');
+  assert.equal(buffered.ok, true);
+  const funcParsed = ts.query('go', 'package main\nfunc added() {}\n', '(function_declaration name: (identifier) @name)');
+  assert.equal(funcParsed.matches.length, 1);
+  assert.equal(funcParsed.matches[0].captures[0].text, 'added');
+
   console.log('wasm/npm smoke: PASS');
 } finally {
   rmSync(work, { recursive: true, force: true });
