@@ -215,7 +215,7 @@ func TestYAMLIncompleteMappingIncrementalMatchesFresh(t *testing.T) {
 		unchanged.Release()
 	})
 	if allocs != 0 {
-		t.Fatalf("no-edit parse allocated %d times across 10 runs, want 0", allocs)
+		t.Fatalf("no-edit parse allocated %d times in every 10-call window (minimum window), want 0", allocs)
 	}
 
 }
@@ -394,7 +394,7 @@ func TestYAMLResultCompatibilityErrorEditsMatchFresh(t *testing.T) {
 		}
 		unchanged.Release()
 	}); allocs != 0 {
-		t.Fatalf("no-edit parse allocated %d times across 10 runs, want 0", allocs)
+		t.Fatalf("no-edit parse allocated %d times in every 10-call window (minimum window), want 0", allocs)
 	}
 }
 

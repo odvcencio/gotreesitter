@@ -205,9 +205,11 @@ func assertBasicTreeInvariants(t *testing.T, lp admissionRouteEqualityLanguage, 
 		}
 		return
 	}
-	if root.StartByte() != 0 {
-		t.Fatalf("lang=%s bytes=%d root starts at byte %d, want 0 (input=%s)", lp.name, len(src), root.StartByte(), previewRouteEqualityInput(src))
-	}
+	// No StartByte()==0 check: C's root starts at its padding
+	// (C/tree.c:55, ts_tree_root_node), so leading skipped bytes
+	// legitimately shift the root start. Incremental/fresh start
+	// equality is enforced by routeEqualityFirstDivergence's span
+	// comparison on edited steps.
 	if root.IsError() && !root.HasError() {
 		t.Fatalf("lang=%s bytes=%d ERROR root without HasError (input=%s)", lp.name, len(src), previewRouteEqualityInput(src))
 	}
@@ -225,13 +227,14 @@ type admissionEditedFacts struct {
 	freshNilRoot                  bool
 	incrErrorRootWithoutHasError  bool
 	freshErrorRootWithoutHasError bool
-	incrStartByte                 uint32
-	freshStartByte                uint32
 	incrCoversOrStopExplains      bool
 	freshCoversOrStopExplains     bool
 	incrHasError                  bool
 	freshHasError                 bool
 	divergence                    string
+	errReuse                      bool
+	incrHasErrorNode              bool
+	incrFullSpan                  bool
 }
 
 // admissionEditedTreeVerdict applies D8 (docs/v1-design.md) to one edited
@@ -239,9 +242,13 @@ type admissionEditedFacts struct {
 // never empty and a nil root on either side is invalid, never a success.
 // Clean histories (no error in the old tree or either result) require
 // exact incremental/fresh equality. Error histories are reported as
-// invariant-only coverage: both trees must still be independently valid,
-// but equality is for the pinned-C replay to judge, so a divergence here
-// is neither a pure-Go failure nor verified equality.
+// invariant-only coverage only when incrGateAllowD8ErrorSplit allows the
+// split (ErrReuse certified, no hidden incremental error node, full
+// incremental span): both trees must still be independently valid, but
+// equality is then for the pinned-C replay to judge. Any other divergence
+// is a problem. Root starts are not required to be 0: C's root starts at
+// its padding (C/tree.c:55), so a shared nonzero start is accepted and a
+// differing start surfaces as a divergence from the span comparison.
 //
 // It returns invariantOnly=true only for an accepted error-history step,
 // and problem="" exactly when the step is accepted.
@@ -252,16 +259,13 @@ func admissionEditedTreeVerdict(oldErr bool, f admissionEditedFacts) (invariantO
 	if f.incrErrorRootWithoutHasError || f.freshErrorRootWithoutHasError {
 		return false, fmt.Sprintf("ERROR root without HasError (incremental=%t fresh=%t)", f.incrErrorRootWithoutHasError, f.freshErrorRootWithoutHasError)
 	}
-	if f.incrStartByte != 0 || f.freshStartByte != 0 {
-		return false, fmt.Sprintf("edited root starts at byte %d/%d, want 0", f.incrStartByte, f.freshStartByte)
-	}
 	if !f.incrCoversOrStopExplains || !f.freshCoversOrStopExplains {
 		return false, fmt.Sprintf("edited root does not cover the input and its stop reason does not explain the gap (incremental ok=%t fresh ok=%t)", f.incrCoversOrStopExplains, f.freshCoversOrStopExplains)
 	}
 	if f.divergence == "" {
 		return false, ""
 	}
-	if oldErr || f.incrHasError || f.freshHasError {
+	if incrGateAllowD8ErrorSplit(f.errReuse, oldErr, f.freshHasError, f.incrHasErrorNode, f.incrHasError, f.incrFullSpan, f.incrErrorRootWithoutHasError) {
 		return true, ""
 	}
 	return false, f.divergence
@@ -270,12 +274,14 @@ func admissionEditedTreeVerdict(oldErr bool, f admissionEditedFacts) (invariantO
 // TestAdmissionEditedTreeVerdict pins the D8 distinction for edited trees:
 // a deterministic one-byte insertion always yields a non-empty edited
 // source, so absent or partial edited roots are invalid; clean histories
-// require exact incremental/fresh equality; error histories are only
-// invariant-only coverage in this pure-Go lane (the pinned-C replay is the
-// oracle for them) and must never be reported as verified equality.
+// require exact incremental/fresh equality; error histories are
+// invariant-only coverage only when the D8 split helper allows them (the
+// pinned-C replay is the oracle for those) and must never be reported as
+// verified equality. A shared root start after leading padding is
+// accepted (C/tree.c:55); differing starts diverge.
 func TestAdmissionEditedTreeVerdict(t *testing.T) {
 	valid := admissionEditedFacts{
-		incrStartByte: 0, freshStartByte: 0,
+		errReuse: true, incrFullSpan: true,
 		incrCoversOrStopExplains: true, freshCoversOrStopExplains: true,
 	}
 	mut := func(f func(*admissionEditedFacts)) admissionEditedFacts { c := valid; f(&c); return c }
@@ -295,10 +301,19 @@ func TestAdmissionEditedTreeVerdict(t *testing.T) {
 		{name: "missing error flag fresh", facts: mut(func(f *admissionEditedFacts) { f.freshErrorRootWithoutHasError = true }), wantProblem: true, wantProblemSub: "HasError"},
 		{name: "partial accepted root fresh", facts: mut(func(f *admissionEditedFacts) { f.freshCoversOrStopExplains = false }), wantProblem: true},
 		{name: "partial accepted root incremental", facts: mut(func(f *admissionEditedFacts) { f.incrCoversOrStopExplains = false }), wantProblem: true},
-		{name: "nonzero root start", facts: mut(func(f *admissionEditedFacts) { f.freshStartByte = 3 }), wantProblem: true},
+		{name: "shared nonzero root start from leading padding is accepted", facts: valid},
+		{name: "differing root starts diverge", facts: mut(func(f *admissionEditedFacts) { f.divergence = "root [0:4]!=[3:4]" }), wantProblem: true, wantProblemSub: "root"},
 		{name: "clean structural difference", facts: mut(func(f *admissionEditedFacts) { f.divergence = "root type differs" }), wantProblem: true, wantProblemSub: "root type differs"},
 		{name: "old error history difference is invariant only", oldErr: true, facts: mut(func(f *admissionEditedFacts) { f.divergence = "root type differs" }), wantInvariant: true},
 		{name: "result error history difference is invariant only", facts: mut(func(f *admissionEditedFacts) { f.freshHasError = true; f.divergence = "root type differs" }), wantInvariant: true},
+		{name: "hidden incremental error node is a problem", facts: mut(func(f *admissionEditedFacts) {
+			f.freshHasError = true
+			f.incrHasErrorNode = true
+			f.incrHasError = false
+			f.divergence = "root type differs"
+		}), wantProblem: true},
+		{name: "errreuse off error history difference is a problem", oldErr: true, facts: mut(func(f *admissionEditedFacts) { f.errReuse = false; f.divergence = "root type differs" }), wantProblem: true},
+		{name: "error step without full incremental span is a problem", oldErr: true, facts: mut(func(f *admissionEditedFacts) { f.incrFullSpan = false; f.divergence = "root type differs" }), wantProblem: true},
 		{name: "paired nil roots on error history still invalid", oldErr: true, facts: mut(func(f *admissionEditedFacts) { f.incrNilRoot, f.freshNilRoot = true, true }), wantProblem: true, wantProblemSub: "nil"},
 	}
 	for _, tc := range cases {
@@ -348,7 +363,11 @@ func assertCoreServedInvariants(t *testing.T, lp admissionRouteEqualityLanguage,
 	// Snapshot the old error state before Edit mutates the old tree: it
 	// selects which half of D8 applies to this step.
 	oldRoot := tree.RootNode()
-	oldErr := oldRoot != nil && oldRoot.HasError()
+	oldErr := false
+	if oldRoot != nil {
+		oe, om := incrGateTreeStats(oldRoot)
+		oldErr = oldRoot.HasError() || oe > 0 || om > 0
+	}
 
 	edited, edit := routeEqualityDeterministicEdit(src)
 	tree.Edit(edit)
@@ -376,14 +395,21 @@ func assertCoreServedInvariants(t *testing.T, lp admissionRouteEqualityLanguage,
 		freshHasError: fr != nil && fr.HasError(),
 		divergence:    routeEqualityFirstDivergence(ir, fr, lp.lang, "root"),
 	}
+	facts.errReuse = incrGateErrReuseActive(lp.lang, incremental)
 	if ir != nil {
 		facts.incrErrorRootWithoutHasError = ir.IsError() && !ir.HasError()
-		facts.incrStartByte = ir.StartByte()
+		ie, im := incrGateTreeStats(ir)
+		facts.incrHasErrorNode = ie > 0 || im > 0
 		facts.incrCoversOrStopExplains = int(ir.EndByte()) == len(edited) || coreStopExplainsGap(incremental)
+		// Full span is judged against the edited length and the fresh
+		// root's start (its padding), never StartByte()==0: C's root
+		// starts at its padding (C/tree.c:55).
+		if fr != nil {
+			facts.incrFullSpan = int(ir.EndByte()) == len(edited) && ir.StartByte() == fr.StartByte()
+		}
 	}
 	if fr != nil {
 		facts.freshErrorRootWithoutHasError = fr.IsError() && !fr.HasError()
-		facts.freshStartByte = fr.StartByte()
 		facts.freshCoversOrStopExplains = int(fr.EndByte()) == len(edited) || coreStopExplainsGap(fresh)
 	}
 	invariantOnly, problem := admissionEditedTreeVerdict(oldErr, facts)
@@ -504,6 +530,8 @@ func seedAdmissionRouteEqualityCorpus(f *testing.F, languages []admissionRouteEq
 	f.Add([]byte("e \\ cho hi"), langIndex["bash"])
 	f.Add([]byte(" 0%0>>"), langIndex["swift"])
 	f.Add([]byte("0>>"), langIndex["swift"])
+	f.Add([]byte("\na"), langIndex["javascript"])
+	f.Add([]byte(" x; "), langIndex["javascript"])
 	f.Add([]byte("000\"0A!A \"A\"=0:A0!)A\"0%0000"), langIndex["erlang"])
 	f.Add([]byte("000\"0A!A \"A\"=0:A0!)A\"0%0000\n"), langIndex["erlang"])
 	f.Add([]byte("0A"), langIndex["python"])

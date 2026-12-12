@@ -59,24 +59,55 @@ func issue454TreeHasError(tree *gts.Tree) bool {
 }
 
 // issue454ValidateEditedTree applies the basic invariants to one edited
-// tree on its own: a present root starting at byte 0, an ERROR root
-// implying HasError(), and either full coverage or a stop reason that
-// explains the gap.
+// tree on its own: a present root, an ERROR root implying HasError(), and
+// either full end coverage or a stop reason that explains the gap. There
+// is no StartByte()==0 check: C's root starts at its padding
+// (C/tree.c:55, ts_tree_root_node), so leading skipped bytes shift it.
 func issue454ValidateEditedTree(t *testing.T, label string, tree *gts.Tree, after []byte) {
 	t.Helper()
 	if tree == nil || tree.RootNode() == nil {
 		t.Fatalf("%s edited tree has no root for %d edited bytes", label, len(after))
 	}
 	root := tree.RootNode()
-	if root.StartByte() != 0 {
-		t.Errorf("%s edited root starts at byte %d, want 0", label, root.StartByte())
-	}
 	if root.IsError() && !root.HasError() {
 		t.Errorf("%s edited ERROR root reports HasError false", label)
 	}
 	if int(root.EndByte()) != len(after) && (tree.ParseStopReason() == gts.ParseStopAccepted || tree.ParseStopReason() == gts.ParseStopNone) {
 		t.Errorf("%s edited root covers %d..%d of %d bytes with stop reason %s", label, root.StartByte(), root.EndByte(), len(after), tree.ParseStopReason())
 	}
+}
+
+// issue454StepFacts captures the independently checked validity facts
+// about one edited step plus its structural divergence, so the step
+// classification can be exercised synthetically.
+type issue454StepFacts struct {
+	oldErr                       bool
+	freshErr                     bool
+	incrHasErrorNode             bool
+	incrHasError                 bool
+	incrFullSpan                 bool
+	incrErrorRootWithoutHasError bool
+	errReuse                     bool
+	cSplitWitness                bool
+	divergence                   string
+}
+
+// issue454StepVerdict classifies one edited step for the committed
+// issue-454 regression inputs. These inputs keep main's exact
+// incremental-equals-fresh requirement on every step: a divergence is a
+// failure unless a pinned-C replay records that C's incremental and fresh
+// results differ for this input (cSplitWitness) and
+// incrGateAllowD8ErrorSplit allows the split. No committed input here has
+// such a witness, so callers pass cSplitWitness=false and every divergence
+// fails, including error steps whose trees both carry errors.
+func issue454StepVerdict(f issue454StepFacts) (invariantOnly bool, problem string) {
+	if f.divergence == "" {
+		return false, ""
+	}
+	if f.cSplitWitness && incrGateAllowD8ErrorSplit(f.errReuse, f.oldErr, f.freshErr, f.incrHasErrorNode, f.incrHasError, f.incrFullSpan, f.incrErrorRootWithoutHasError) {
+		return true, ""
+	}
+	return false, f.divergence
 }
 
 func issue454Step(t *testing.T, p *gts.Parser, lang *gts.Language, old *gts.Tree, before, after []byte) *gts.Tree {
@@ -98,16 +129,32 @@ func issue454Step(t *testing.T, p *gts.Parser, lang *gts.Language, old *gts.Tree
 	issue454ValidateEditedTree(t, "incremental", inc, after)
 	issue454ValidateEditedTree(t, "fresh", fresh, after)
 	if d := issue454FirstDivergence(lang, fresh.RootNode(), inc.RootNode()); d != nil {
-		if !oldErr && !issue454TreeHasError(inc) && !issue454TreeHasError(fresh) {
-			// Clean history: D8 requires exact incremental/fresh equality.
-			t.Errorf("edit at %d: divergence=%v freshError=%v incError=%v reused=%d bytes=%d", edit.StartByte, d, fresh.RootNode().HasError(), inc.RootNode().HasError(), profile.ReusedSubtrees, profile.ReusedBytes)
+		incRoot, freshRoot := inc.RootNode(), fresh.RootNode()
+		ie, im := incrGateTreeStats(incRoot)
+		// Full span is judged against the edited length and the fresh
+		// root's start (its padding), never StartByte()==0: C's root
+		// starts at its padding (C/tree.c:55).
+		fullSpan := incRoot != nil && freshRoot != nil && int(incRoot.EndByte()) == len(after) && incRoot.StartByte() == freshRoot.StartByte()
+		facts := issue454StepFacts{
+			oldErr:                       oldErr,
+			freshErr:                     issue454TreeHasError(fresh),
+			incrHasErrorNode:             ie > 0 || im > 0,
+			incrHasError:                 incRoot != nil && incRoot.HasError(),
+			incrFullSpan:                 fullSpan,
+			incrErrorRootWithoutHasError: incRoot != nil && (incRoot.IsError() || incRoot.Type(lang) == "ERROR") && !incRoot.HasError(),
+			errReuse:                     incrGateErrReuseActive(lang, inc),
+			// No pinned-C replay records an incremental/fresh split for
+			// these committed inputs, so exact equality is required on
+			// every step, error steps included.
+			cSplitWitness: false,
+			divergence:    fmt.Sprintf("%v", d),
+		}
+		invariantOnly, problem := issue454StepVerdict(facts)
+		if problem != "" {
+			t.Errorf("edit at %d: divergence=%s freshError=%v incError=%v reused=%d bytes=%d", edit.StartByte, problem, freshRoot.HasError(), incRoot.HasError(), profile.ReusedSubtrees, profile.ReusedBytes)
 			t.Logf("profile: stop=%s reason=%s tokens=%d reused=%d", profile.StopReason, profile.ReuseUnsupportedReason, profile.TokensConsumed, profile.ReusedSubtrees)
-		} else {
-			// Error history: pure-Go equality is not the D8 oracle. Both
-			// trees passed the independent invariants above; equality is
-			// for the pinned-C differential replay to judge. Record
-			// invariant-only coverage, never verified equality.
-			t.Logf("edit at %d: error-history divergence is invariant-only coverage (pinned-C replay required): %v freshError=%v incError=%v reused=%d bytes=%d", edit.StartByte, d, fresh.RootNode().HasError(), inc.RootNode().HasError(), profile.ReusedSubtrees, profile.ReusedBytes)
+		} else if invariantOnly {
+			t.Logf("edit at %d: divergence is invariant-only coverage (pinned-C replay recorded a split): %v freshError=%v incError=%v reused=%d bytes=%d", edit.StartByte, d, freshRoot.HasError(), incRoot.HasError(), profile.ReusedSubtrees, profile.ReusedBytes)
 		}
 	}
 	return inc
