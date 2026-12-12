@@ -17,6 +17,8 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+
+	"github.com/odvcencio/gotreesitter/cgo_harness/internal/realcorpus"
 )
 
 const defaultCorpusSourceRoot = "../gotreesitter-corpora/corpus_sources"
@@ -188,6 +190,9 @@ func extractLanguage(root, lang string) (extractionSummary, error) {
 	if err != nil {
 		return extractionSummary{}, err
 	}
+	if err := verifyExtractedSnippetProvenance(repo, lang, commit, snippets); err != nil {
+		return extractionSummary{}, err
+	}
 	summary := extractionSummary{
 		Language:    lang,
 		Recipe:      recipe,
@@ -227,6 +232,55 @@ func extractLanguage(root, lang string) (extractionSummary, error) {
 	}
 	succeeded = true
 	return summary, nil
+}
+
+// verifyExtractedSnippetProvenance binds extraction to committed
+// inputs at HEAD: file recipes require each snippet source to be a
+// committed regular file with matching worktree bytes; the gitcommit
+// recipe requires each "git-log:<hash>" source to name an ancestor
+// of HEAD. Untracked or modified worktree sources are rejected
+// before anything is published.
+func verifyExtractedSnippetProvenance(repo, lang, commit string, snippets []snippet) error {
+	seen := map[string]bool{}
+	if lang == "gitcommit" {
+		for _, snip := range snippets {
+			if seen[snip.sourcePath] {
+				continue
+			}
+			seen[snip.sourcePath] = true
+			hash, ok := strings.CutPrefix(snip.sourcePath, "git-log:")
+			if !ok || hash == "" {
+				return fmt.Errorf("gitcommit snippet source %q is not a git-log provenance", snip.sourcePath)
+			}
+			if _, err := gitOutput(repo, "merge-base", "--is-ancestor", hash, commit); err != nil {
+				return fmt.Errorf("gitcommit snippet source %q is not an ancestor of %s: %w", snip.sourcePath, commit, err)
+			}
+		}
+		return nil
+	}
+	committed, err := realcorpus.CommittedRegularFiles(repo, commit)
+	if err != nil {
+		return fmt.Errorf("enumerate committed files at %s: %w", commit, err)
+	}
+	byPath := make(map[string]realcorpus.CommittedFile, len(committed))
+	for _, cf := range committed {
+		byPath[cf.Path] = cf
+	}
+	identity := realcorpus.CheckoutIdentity{Root: repo}
+	for _, snip := range snippets {
+		if seen[snip.sourcePath] {
+			continue
+		}
+		seen[snip.sourcePath] = true
+		cf, ok := byPath[snip.sourcePath]
+		if !ok {
+			return fmt.Errorf("extracted source %q is not committed at %s", snip.sourcePath, commit)
+		}
+		if err := identity.VerifyWorktreeFile(cf); err != nil {
+			return fmt.Errorf("extracted source %q is not committed at %s: %w", snip.sourcePath, commit, err)
+		}
+	}
+	return nil
 }
 
 // renameDir is replaced in tests to simulate a failed publish.

@@ -61,3 +61,22 @@ func TestReadRegularSourceBounded(t *testing.T) {
 		t.Fatal("absolute path must be rejected")
 	}
 }
+
+func TestWalkEligibleRelPath(t *testing.T) {
+	cases := map[string]bool{
+		"main.go":                   true,
+		"src/main.go":               true,
+		"build/main.go":             false,
+		"src/build/main.go":         false,
+		"target/debug/main.go":      false,
+		"node_modules/pkg/index.js": false,
+		".git/config":               false,
+		"build":                     true, // a file named build is not a directory component
+		"rebuild/main.go":           true,
+	}
+	for rel, want := range cases {
+		if got := WalkEligibleRelPath(rel); got != want {
+			t.Fatalf("WalkEligibleRelPath(%q) = %v, want %v", rel, got, want)
+		}
+	}
+}

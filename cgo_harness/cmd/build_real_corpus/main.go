@@ -58,6 +58,12 @@ type corpusFile struct {
 	// small minimum only through an explicit exception (exact-path
 	// selection or the CMake highlight witness), never ordinary files.
 	UndersizedWitness bool
+	// PinnedCommit/PinnedRepoURL carry a profile source's expected
+	// commit through selection and materialization. Candidates with a
+	// pinned commit must be committed regular files at that commit;
+	// empty means unpinned (primary lock entry or local cache handling).
+	PinnedCommit  string
+	PinnedRepoURL string
 }
 
 type corpusManifest struct {
@@ -89,6 +95,15 @@ type corpusManifestEntry struct {
 }
 
 func main() {
+	if err := run(); err != nil {
+		fmt.Fprintf(os.Stderr, "build_real_corpus: %v\n", err)
+		os.Exit(2)
+	}
+}
+
+// run owns the automatic work-directory cleanup defer, so returning
+// an error (instead of exiting in place) cannot leak it.
+func run() error {
 	var (
 		lockPath          string
 		profilePath       string
@@ -129,38 +144,38 @@ func main() {
 	flag.Parse()
 
 	if maxFilesPerBucket <= 0 {
-		fatalf("-max-files-per-bucket must be > 0")
+		return fmt.Errorf("-max-files-per-bucket must be > 0")
 	}
 	if !(minSmallBytes > 0 && minSmallBytes < minMediumBytes && minMediumBytes < minLargeBytes && minLargeBytes < maxBytes) {
-		fatalf("invalid size thresholds: require 0 < small < medium < large < max")
+		return fmt.Errorf("invalid size thresholds: require 0 < small < medium < large < max")
 	}
 
 	resolvedLockPath, err := resolveLockPath(lockPath)
 	if err != nil {
-		fatalf("resolve lock path: %v", err)
+		return fmt.Errorf("resolve lock path: %v", err)
 	}
 	lockEntries, err := parseLockFile(resolvedLockPath)
 	if err != nil {
-		fatalf("parse lock: %v", err)
+		return fmt.Errorf("parse lock: %v", err)
 	}
 
 	resolvedProfilePath, profile, languages, err := resolveLanguageList(profilePath, langsRaw, langsFile, lockEntries)
 	if err != nil {
-		fatalf("resolve languages: %v", err)
+		return fmt.Errorf("resolve languages: %v", err)
 	}
 	if len(languages) == 0 {
-		fatalf("no languages selected")
+		return fmt.Errorf("no languages selected")
 	}
 	if printLangs {
 		for _, lang := range languages {
 			fmt.Println(lang)
 		}
-		return
+		return nil
 	}
 	profileSources := groupProfileSources(profile.Sources)
 
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
-		fatalf("create out dir: %v", err)
+		return fmt.Errorf("create out dir: %v", err)
 	}
 	manifestPath := filepath.Join(outDir, "manifest.json")
 
@@ -168,12 +183,12 @@ func main() {
 	if strings.TrimSpace(workDir) == "" {
 		workDir, err = os.MkdirTemp("", "gotreesitter-real-corpus-*")
 		if err != nil {
-			fatalf("create work dir: %v", err)
+			return fmt.Errorf("create work dir: %v", err)
 		}
 		createdWorkDir = true
 	}
 	if err := os.MkdirAll(workDir, 0o755); err != nil {
-		fatalf("create work dir: %v", err)
+		return fmt.Errorf("create work dir: %v", err)
 	}
 	if createdWorkDir && !keepWorkDir {
 		defer os.RemoveAll(workDir)
@@ -195,21 +210,22 @@ func main() {
 	}
 	var existingManifest corpusManifest
 	var hasExistingManifest bool
-	if mergeExisting {
-		existing, ok, err := loadExistingCorpusManifest(manifestPath)
-		if err != nil {
-			fatalf("load existing manifest: %v", err)
-		}
-		existingManifest, hasExistingManifest = existing, ok
+	// Loaded unconditionally so a failed default-mode refresh can
+	// preserve the previous entries for failed languages.
+	existing, existingOK, err := loadExistingCorpusManifest(manifestPath)
+	if err != nil {
+		return fmt.Errorf("load existing manifest: %v", err)
 	}
+	existingManifest, hasExistingManifest = existing, existingOK
 
 	repoRoot := filepath.Join(workDir, "repos")
 	if err := os.MkdirAll(repoRoot, 0o755); err != nil {
-		fatalf("create repo root: %v", err)
+		return fmt.Errorf("create repo root: %v", err)
 	}
 	repoMetaCache := map[string]repoMetadata{}
 
 	successfulLanguages := make([]string, 0, len(languages))
+	published := make([]publishedCorpusLanguage, 0, len(languages))
 	failedLanguages := make([]string, 0)
 	markFailed := func(lang string) {
 		manifest.Missing = append(manifest.Missing, lang)
@@ -279,19 +295,28 @@ func main() {
 			fmt.Fprintf(os.Stderr, "[warn] materialize %q failed (prior generation preserved): %v\n", lang, err)
 			continue
 		}
-		if err := publishCorpusLanguageOutput(stageDir, outDir, lang); err != nil {
+		publishedLang, err := publishCorpusLanguageOutputWithBackup(stageDir, outDir, lang)
+		if err != nil {
 			_ = os.RemoveAll(stageDir)
 			markFailed(lang)
 			fmt.Fprintf(os.Stderr, "[warn] publish %q failed (prior generation preserved): %v\n", lang, err)
 			continue
 		}
+		published = append(published, publishedLang)
 		manifest.Entries = append(manifest.Entries, entries...)
 		successfulLanguages = append(successfulLanguages, lang)
 		fmt.Printf("[ok] %s: selected=%d candidates=%d\n", lang, len(selected), len(candidates))
 	}
 
-	if mergeExisting && hasExistingManifest {
-		manifest = corpusManifestAfterRefresh(existingManifest, manifest, successfulLanguages)
+	if hasExistingManifest {
+		if mergeExisting {
+			manifest = corpusManifestAfterRefresh(existingManifest, manifest, successfulLanguages)
+		} else if len(failedLanguages) > 0 {
+			// Default mode: a failed refresh must not discard the
+			// previous manifest entries for the languages that failed
+			// (their published directories were never touched).
+			manifest = preserveFailedCorpusManifestEntries(existingManifest, manifest, failedLanguages)
+		}
 	}
 
 	sort.Slice(manifest.Entries, func(i, j int) bool {
@@ -306,8 +331,8 @@ func main() {
 	})
 	sort.Strings(manifest.Missing)
 
-	if err := writeCorpusManifestAtomic(manifestPath, manifest); err != nil {
-		fatalf("write manifest: %v", err)
+	if err := finalizeCorpusManifest(manifestPath, manifest, published); err != nil {
+		return err
 	}
 
 	fmt.Printf("\nWrote real corpus: %s\n", outDir)
@@ -318,8 +343,9 @@ func main() {
 		fmt.Printf("Missing/failed: %d (%s)\n", len(manifest.Missing), strings.Join(manifest.Missing, ", "))
 	}
 	if len(failedLanguages) > 0 {
-		fatalf("corpus refresh failed for %d language(s): %s (prior published generations preserved)", len(failedLanguages), strings.Join(failedLanguages, ", "))
+		return fmt.Errorf("corpus refresh failed for %d language(s): %s (prior published generations preserved)", len(failedLanguages), strings.Join(failedLanguages, ", "))
 	}
+	return nil
 }
 
 func resetCorpusLanguageOutput(outDir, lang string) (string, error) {
@@ -406,6 +432,29 @@ func corpusManifestAfterRefresh(existing, current corpusManifest, successfulLang
 	return mergeExistingCorpusManifest(existing, current, successfulLanguages)
 }
 
+// preserveFailedCorpusManifestEntries keeps the previous manifest
+// entries for languages whose refresh failed, independently of
+// -merge-existing. Successful languages keep only their fresh entries;
+// entries for languages not requested in this run are dropped, matching
+// default (non-merge) semantics.
+func preserveFailedCorpusManifestEntries(existing, current corpusManifest, failedLanguages []string) corpusManifest {
+	failed := make(map[string]struct{}, len(failedLanguages))
+	for _, lang := range failedLanguages {
+		if lang != "" {
+			failed[lang] = struct{}{}
+		}
+	}
+	merged := current
+	preserved := make([]corpusManifestEntry, 0, len(existing.Entries))
+	for _, entry := range existing.Entries {
+		if _, ok := failed[entry.Language]; ok {
+			preserved = append(preserved, entry)
+		}
+	}
+	merged.Entries = append(preserved, current.Entries...)
+	return merged
+}
+
 func writeCorpusManifestAtomic(path string, manifest corpusManifest) error {
 	data, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
@@ -466,45 +515,115 @@ func createCorpusLanguageStage(outDir, lang string) (string, error) {
 // renameCorpusDir is replaced in tests to simulate a failed publish.
 var renameCorpusDir = os.Rename
 
-// publishCorpusLanguageOutput moves a staged language directory into place.
-// An existing destination is first moved to a sibling backup and restored if
-// the final rename fails, so a failed publish never loses the prior
-// generation. Directory rename and manifest rename are separate operations;
-// the manifest is written (atomically) only after all publishes.
+// publishedCorpusLanguage records one published language directory and the
+// sibling backup of its previous generation, retained until the manifest
+// referencing the new generation has been published successfully.
+type publishedCorpusLanguage struct {
+	language   string
+	finalPath  string
+	backupPath string
+}
+
+// corpusManifestWriter writes the corpus manifest; replaced in tests to
+// simulate a manifest publication failure.
+var corpusManifestWriter = writeCorpusManifestAtomic
+
+// publishCorpusLanguageOutput moves a staged language directory into place
+// and discards the previous generation's backup. Callers that still have
+// to publish a manifest use publishCorpusLanguageOutputWithBackup instead,
+// so a manifest failure can roll the directory back.
 func publishCorpusLanguageOutput(stagedDir, outDir, lang string) error {
-	finalPath, err := corpusLanguageOutputPath(outDir, lang)
+	published, err := publishCorpusLanguageOutputWithBackup(stagedDir, outDir, lang)
 	if err != nil {
 		return err
 	}
+	removePublishedCorpusBackups([]publishedCorpusLanguage{published})
+	return nil
+}
+
+// publishCorpusLanguageOutputWithBackup moves a staged language directory
+// into place. An existing destination is first moved to a sibling backup
+// which is retained (not deleted) until the caller reports manifest
+// success via finalizeCorpusManifest; the backup is restored if this
+// publish itself fails, so a failed publish never loses the prior
+// generation.
+func publishCorpusLanguageOutputWithBackup(stagedDir, outDir, lang string) (publishedCorpusLanguage, error) {
+	finalPath, err := corpusLanguageOutputPath(outDir, lang)
+	if err != nil {
+		return publishedCorpusLanguage{}, err
+	}
 	if filepath.Clean(stagedDir) == filepath.Clean(finalPath) {
-		return fmt.Errorf("staging directory %q is the publish destination", stagedDir)
+		return publishedCorpusLanguage{}, fmt.Errorf("staging directory %q is the publish destination", stagedDir)
 	}
 	backup := ""
 	if _, err := os.Lstat(finalPath); err == nil {
 		var suffix [4]byte
 		if _, err := rand.Read(suffix[:]); err != nil {
-			return err
+			return publishedCorpusLanguage{}, err
 		}
 		backup = finalPath + ".prev-" + hex.EncodeToString(suffix[:])
 		if err := renameCorpusDir(finalPath, backup); err != nil {
-			return err
+			return publishedCorpusLanguage{}, err
 		}
 	} else if !os.IsNotExist(err) {
-		return err
+		return publishedCorpusLanguage{}, err
 	}
 	if err := renameCorpusDir(stagedDir, finalPath); err != nil {
 		if backup != "" {
 			if rerr := renameCorpusDir(backup, finalPath); rerr != nil {
-				return fmt.Errorf("publish %s: %w (restore from %s failed: %v)", finalPath, err, backup, rerr)
+				return publishedCorpusLanguage{}, fmt.Errorf("publish %s: %w (restore from %s failed: %v)", finalPath, err, backup, rerr)
 			}
 		}
-		return err
+		return publishedCorpusLanguage{}, err
 	}
-	if backup != "" {
-		if err := os.RemoveAll(backup); err != nil {
-			fmt.Fprintf(os.Stderr, "[warn] published %s but could not remove backup %s: %v\n", finalPath, backup, err)
+	return publishedCorpusLanguage{language: lang, finalPath: finalPath, backupPath: backup}, nil
+}
+
+func removePublishedCorpusBackups(published []publishedCorpusLanguage) {
+	for _, pub := range published {
+		if pub.backupPath != "" {
+			if err := os.RemoveAll(pub.backupPath); err != nil {
+				fmt.Fprintf(os.Stderr, "[warn] published %s but could not remove backup %s: %v\n", pub.finalPath, pub.backupPath, err)
+			}
 		}
 	}
+}
+
+// rollbackPublishedCorpusLanguages restores each published language's
+// previous generation from its retained backup (or removes the new
+// generation when there was no previous one), in reverse publish order.
+func rollbackPublishedCorpusLanguages(published []publishedCorpusLanguage) error {
+	var failures []string
+	for i := len(published) - 1; i >= 0; i-- {
+		pub := published[i]
+		if err := os.RemoveAll(pub.finalPath); err != nil {
+			failures = append(failures, fmt.Sprintf("remove %s: %v", pub.finalPath, err))
+			continue
+		}
+		if pub.backupPath != "" {
+			if err := renameCorpusDir(pub.backupPath, pub.finalPath); err != nil {
+				failures = append(failures, fmt.Sprintf("restore %s from %s: %v", pub.finalPath, pub.backupPath, err))
+			}
+		}
+	}
+	if len(failures) > 0 {
+		return errors.New(strings.Join(failures, "; "))
+	}
+	return nil
+}
+
+// finalizeCorpusManifest publishes the manifest referencing every language
+// directory in published. Backups are discarded only after the manifest
+// rename succeeds; on failure the published directories are rolled back
+// so the surviving previous manifest still matches the files on disk.
+func finalizeCorpusManifest(manifestPath string, manifest corpusManifest, published []publishedCorpusLanguage) error {
+	if err := corpusManifestWriter(manifestPath, manifest); err != nil {
+		if rerr := rollbackPublishedCorpusLanguages(published); rerr != nil {
+			return fmt.Errorf("write manifest: %w (rollback failed: %v)", err, rerr)
+		}
+		return fmt.Errorf("write manifest: %w", err)
+	}
+	removePublishedCorpusBackups(published)
 	return nil
 }
 
@@ -518,6 +637,12 @@ func readSelectedCorpusContent(cf corpusFile, primaryRoot string, entry lockEntr
 		return nil, fmt.Errorf("candidate %q has no source root", cf.RelPath)
 	}
 	relSlash := filepath.ToSlash(cf.RelPath)
+	if strings.TrimSpace(cf.PinnedCommit) != "" {
+		if err := realcorpus.VerifyRegularFileMatchesCommitted(root, cf.PinnedCommit, relSlash); err != nil {
+			return nil, err
+		}
+		return realcorpus.ReadCommittedFile(root, cf.PinnedCommit, relSlash, int64(maxBytes))
+	}
 	if primaryRoot != "" && sameDir(root, primaryRoot) && strings.TrimSpace(entry.Commit) != "" {
 		if err := realcorpus.VerifyRegularFileMatchesCommitted(root, entry.Commit, relSlash); err != nil {
 			return nil, err
@@ -621,6 +746,9 @@ func primarySourceMetadata(cf corpusFile, primaryRoot string, entry lockEntry, c
 }
 
 func sourceRepoURL(cf corpusFile, primaryRoot string, entry lockEntry, cache map[string]repoMetadata) string {
+	if strings.TrimSpace(cf.PinnedCommit) != "" && strings.TrimSpace(cf.PinnedRepoURL) != "" {
+		return cf.PinnedRepoURL
+	}
 	if cf.SourceRoot == "" {
 		return entry.RepoURL
 	}
@@ -631,6 +759,9 @@ func sourceRepoURL(cf corpusFile, primaryRoot string, entry lockEntry, cache map
 }
 
 func sourceRepoCommit(cf corpusFile, primaryRoot string, entry lockEntry, cache map[string]repoMetadata) string {
+	if strings.TrimSpace(cf.PinnedCommit) != "" {
+		return cf.PinnedCommit
+	}
 	if cf.SourceRoot == "" {
 		return entry.Commit
 	}
@@ -1295,7 +1426,25 @@ func collectCandidatesFromProfileSources(sources []profileSource, checkoutRoot s
 			failures = append(failures, fmt.Sprintf("%s@%s: %v", src.RepoURL, shortCommit(src.Commit), err))
 			continue
 		}
-		out = appendUniqueCorpusFiles(out, candidates)
+		committed, err := realcorpus.CommittedRegularFiles(repoDir, src.Commit)
+		if err != nil {
+			failures = append(failures, fmt.Sprintf("%s@%s: enumerate committed files: %v", src.RepoURL, shortCommit(src.Commit), err))
+			continue
+		}
+		committedSet := make(map[string]struct{}, len(committed))
+		for _, cf := range committed {
+			committedSet[cf.Path] = struct{}{}
+		}
+		pinned := make([]corpusFile, 0, len(candidates))
+		for _, c := range candidates {
+			if _, ok := committedSet[filepath.ToSlash(c.RelPath)]; !ok {
+				continue
+			}
+			c.PinnedCommit = strings.TrimSpace(src.Commit)
+			c.PinnedRepoURL = strings.TrimSpace(src.RepoURL)
+			pinned = append(pinned, c)
+		}
+		out = appendUniqueCorpusFiles(out, pinned)
 	}
 	if len(out) == 0 && len(failures) > 0 {
 		return nil, errors.New(strings.Join(failures, "; "))
@@ -1916,9 +2065,4 @@ func classifyBucket(cf corpusFile, minSmall, minMedium, minLarge int) string {
 	default:
 		return ""
 	}
-}
-
-func fatalf(format string, args ...any) {
-	fmt.Fprintf(os.Stderr, "build_real_corpus: "+format+"\n", args...)
-	os.Exit(2)
 }

@@ -388,8 +388,8 @@ func TestValidateRequiredCorpusSources(t *testing.T) {
 			inv: inventory{
 				Summary: inventorySummary{TotalLanguages: 2, WithPinnedCorpusSource: 2, WithCorpusSourceFiles: 2},
 				Languages: []languageStatus{
-					{Language: "git_rebase", Corpus: corpusStatus{Source: sourceStatus{Pinned: true, MatchingFiles: 1}}},
-					{Language: "go", Corpus: corpusStatus{Source: sourceStatus{Pinned: true, MatchingFiles: 2}}},
+					{Language: "git_rebase", Corpus: corpusStatus{Source: sourceStatus{Pinned: true, Verified: true, MatchingFiles: 1}}},
+					{Language: "go", Corpus: corpusStatus{Source: sourceStatus{Pinned: true, Verified: true, MatchingFiles: 2}}},
 				},
 			},
 		},
@@ -399,7 +399,7 @@ func TestValidateRequiredCorpusSources(t *testing.T) {
 				Summary: inventorySummary{TotalLanguages: 2, WithPinnedCorpusSource: 1, WithCorpusSourceFiles: 1, MissingCorpusSource: 1},
 				Languages: []languageStatus{
 					{Language: "git_rebase"},
-					{Language: "go", Corpus: corpusStatus{Source: sourceStatus{Pinned: true, MatchingFiles: 2}}},
+					{Language: "go", Corpus: corpusStatus{Source: sourceStatus{Pinned: true, Verified: true, MatchingFiles: 2}}},
 				},
 			},
 			wantErr: "missing pinned corpus source checkouts for 1/2 languages",
@@ -409,8 +409,8 @@ func TestValidateRequiredCorpusSources(t *testing.T) {
 			inv: inventory{
 				Summary: inventorySummary{TotalLanguages: 2, WithPinnedCorpusSource: 2, WithCorpusSourceFiles: 1, MissingCorpusSourceFiles: 1},
 				Languages: []languageStatus{
-					{Language: "git_rebase", Corpus: corpusStatus{Source: sourceStatus{CheckedOut: true, Pinned: true}}},
-					{Language: "go", Corpus: corpusStatus{Source: sourceStatus{CheckedOut: true, Pinned: true, MatchingFiles: 2}}},
+					{Language: "git_rebase", Corpus: corpusStatus{Source: sourceStatus{CheckedOut: true, Pinned: true, Verified: true}}},
+					{Language: "go", Corpus: corpusStatus{Source: sourceStatus{CheckedOut: true, Pinned: true, Verified: true, MatchingFiles: 2}}},
 				},
 			},
 			wantErr: "pinned corpus source checkouts with no matching files for 1/2 languages: git_rebase",
@@ -420,11 +420,22 @@ func TestValidateRequiredCorpusSources(t *testing.T) {
 			inv: inventory{
 				Summary: inventorySummary{TotalLanguages: 2, WithPinnedCorpusSource: 2, WithCorpusSourceFiles: 1, MissingCorpusSourceFiles: 1},
 				Languages: []languageStatus{
-					{Language: "git_rebase", Corpus: corpusStatus{Source: sourceStatus{CheckedOut: true, Pinned: true, InvalidContent: true}}},
-					{Language: "go", Corpus: corpusStatus{Source: sourceStatus{CheckedOut: true, Pinned: true, MatchingFiles: 2}}},
+					{Language: "git_rebase", Corpus: corpusStatus{Source: sourceStatus{CheckedOut: true, Pinned: true, Verified: true, InvalidContent: true}}},
+					{Language: "go", Corpus: corpusStatus{Source: sourceStatus{CheckedOut: true, Pinned: true, Verified: true, MatchingFiles: 2}}},
 				},
 			},
 			wantErr: "pinned corpus source checkouts with invalid content for 1/2 languages: git_rebase",
+		},
+		{
+			name: "pinned checkout not verified",
+			inv: inventory{
+				Summary: inventorySummary{TotalLanguages: 2, WithPinnedCorpusSource: 2, WithCorpusSourceFiles: 2},
+				Languages: []languageStatus{
+					{Language: "git_rebase", Corpus: corpusStatus{Source: sourceStatus{Pinned: true, Verified: true, MatchingFiles: 1}}},
+					{Language: "go", Corpus: corpusStatus{Source: sourceStatus{Pinned: true, MatchingFiles: 2}}},
+				},
+			},
+			wantErr: "pinned corpus source checkouts not verified for 1/2 languages: go",
 		},
 	}
 	for _, tt := range tests {
@@ -955,6 +966,10 @@ func TestBuildInventorySourceExtractedWitnessRequiresManifest(t *testing.T) {
 		checkout := filepath.Join(root, "comment")
 		commit := initGitRepo(t, checkout, "https://example.invalid/comment-corpus")
 		content := "extracted comment text\n"
+		mustWrite(t, filepath.Join(checkout, "a.c"), "/* extracted comment text */\n")
+		runGitTest(t, checkout, "add", "a.c")
+		runGitTest(t, checkout, "-c", "user.name=gotreesitter-test", "-c", "user.email=test@example.invalid", "commit", "-m", "add a.c")
+		commit = strings.TrimSpace(runGitTest(t, checkout, "rev-parse", "HEAD"))
 		extDir := filepath.Join(checkout, ".gts-extracted", "comment")
 		mustMkdir(t, extDir)
 		mustWrite(t, filepath.Join(extDir, "00001-x.comment"), content)

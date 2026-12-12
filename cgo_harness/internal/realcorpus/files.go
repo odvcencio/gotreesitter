@@ -173,6 +173,31 @@ func LooksTextRegularSource(root, rel string) bool {
 	return true
 }
 
+// excludedWalkDirs are directory names the benchmark walker never
+// descends into (see WalkMatchingFiles). Inventory counting of
+// committed files must apply the same policy relative to the scan
+// root, otherwise a checkout whose only matches live under build/
+// would report files the benchmark cannot use.
+var excludedWalkDirs = map[string]bool{
+	".git": true, ".gradle": true, "bazel-bin": true, "bazel-out": true,
+	"bazel-testlogs": true, "build": true, "node_modules": true, "target": true,
+}
+
+func excludedWalkDir(name string) bool { return excludedWalkDirs[name] }
+
+// WalkEligibleRelPath reports whether a slash-separated repo-relative
+// file path is eligible under the walk directory policy: no directory
+// component of the path may be an excluded walk directory.
+func WalkEligibleRelPath(relSlash string) bool {
+	parts := strings.Split(relSlash, "/")
+	for _, part := range parts[:len(parts)-1] {
+		if excludedWalkDir(part) {
+			return false
+		}
+	}
+	return true
+}
+
 // WalkMatchingFiles walks root using the benchmark's directory and file policy.
 // vendor and dist are intentionally eligible because generated and vendored
 // sources are valid performance witnesses.
@@ -185,12 +210,10 @@ func WalkMatchingFiles(root string, matches func(relativePath string) bool, visi
 			return nil
 		}
 		if d.IsDir() {
-			switch d.Name() {
-			case ".git", ".gradle", "bazel-bin", "bazel-out", "bazel-testlogs", "build", "node_modules", "target":
+			if excludedWalkDir(d.Name()) {
 				return filepath.SkipDir
-			default:
-				return nil
 			}
+			return nil
 		}
 		info, err := d.Info()
 		if err != nil {

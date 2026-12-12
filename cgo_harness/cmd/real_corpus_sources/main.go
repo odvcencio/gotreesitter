@@ -411,8 +411,8 @@ func commandFor(status sourceStatus, recursive bool) string {
 		if status.Exists && !status.GitDir {
 			return rejectedCommand(status)
 		}
-		return fmt.Sprintf("mkdir -p %s && git clone --filter=blob:none --no-checkout %s %s && git -C %s fetch --depth=1 origin %s && git -C %s checkout --detach FETCH_HEAD%s",
-			shellQuote(filepath.Dir(status.Path)), quotedRepo, quotedPath, quotedPath, quotedCommit, quotedPath, recursiveStep)
+		return fmt.Sprintf("mkdir -p %s && %s && git clone --filter=blob:none --no-checkout %s %s && git -C %s fetch --depth=1 origin %s && git -C %s checkout --detach FETCH_HEAD%s",
+			shellQuote(filepath.Dir(status.Path)), checkoutCloneGuard(status.Path), quotedRepo, quotedPath, quotedPath, quotedCommit, quotedPath, recursiveStep)
 	}
 	guard := checkoutRootGuard(status.Path)
 	remoteStep := ""
@@ -429,9 +429,61 @@ func commandFor(status sourceStatus, recursive bool) string {
 	return ""
 }
 
+// checkoutRootGuard rejects a destination replaced by a symlink after
+// script generation: the destination itself must not be a symlink and
+// its physical location must remain the planned checkout (the intended
+// child of the planned corpus root), for both the path and its git
+// top-level. Comparing pwd -P of the path against pwd -P of the git
+// top-level is not enough, since a symlink to another repository makes
+// both sides resolve to that repository.
 func checkoutRootGuard(path string) string {
 	quotedPath := shellQuote(path)
-	return fmt.Sprintf("test \"$(cd %s && pwd -P)\" = \"$(cd \"$(git -C %s rev-parse --show-toplevel)\" && pwd -P)\"", quotedPath, quotedPath)
+	canonicalDest := canonicalPathOrClean(path)
+	quotedDest := shellQuote(canonicalDest)
+	return fmt.Sprintf("test ! -L %s && test \"$(cd %s && pwd -P)\" = %s && test \"$(cd \"$(git -C %s rev-parse --show-toplevel)\" && pwd -P)\" = %s", quotedPath, quotedPath, quotedDest, quotedPath, quotedDest)
+}
+
+// checkoutCloneGuard runs after the clone parent is created and before
+// git clone mutates anything: the destination must not be a symlink and
+// the physical parent must remain the planned corpus root.
+func checkoutCloneGuard(path string) string {
+	quotedPath := shellQuote(path)
+	parent := filepath.Dir(path)
+	canonicalParent := canonicalPathOrClean(parent)
+	return fmt.Sprintf("test ! -L %s && test \"$(cd %s && pwd -P)\" = %s", quotedPath, shellQuote(parent), shellQuote(canonicalParent))
+}
+
+func canonicalPathOrClean(path string) string {
+	if resolved, err := canonicalPath(path); err == nil {
+		return resolved
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return filepath.Clean(path)
+	}
+	return filepath.Clean(abs)
+}
+
+// destinationStillIntended rechecks a destination immediately before
+// applyPlan mutations: it must not be a symlink and its physical parent
+// must be the planned corpus root with the language as its base name.
+func destinationStillIntended(root, language, path string) error {
+	st, err := os.Lstat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("stat %s: %w", path, err)
+	}
+	if st.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("destination %s is a symlink; refusing to use it", path)
+	}
+	canonicalRoot := canonicalPathOrClean(root)
+	canonicalDest := canonicalPathOrClean(path)
+	if filepath.Dir(canonicalDest) != canonicalRoot || filepath.Base(canonicalDest) != language {
+		return fmt.Errorf("destination %s escapes corpus root %s", path, root)
+	}
+	return nil
 }
 
 func rejectedCommand(status sourceStatus) string {
@@ -471,6 +523,10 @@ func applyOne(plan *sourcePlan, status *sourceStatus) error {
 	}
 	*status = fresh
 	status.Command = commandFor(fresh, plan.Recursive)
+	if err := destinationStillIntended(plan.Root, status.Language, status.Path); err != nil {
+		status.Error = err.Error()
+		return err
+	}
 	needsFetchOrClone := fresh.NeedsClone || fresh.NeedsFetch
 	if fresh.NeedsClone {
 		if err := runGit("clone", "--filter=blob:none", "--no-checkout", status.RepoURL, status.Path); err != nil {

@@ -285,7 +285,11 @@ func validateRequiredCorpusSources(inv inventory) error {
 
 	empty := make([]string, 0, inv.Summary.MissingCorpusSourceFiles)
 	invalid := make([]string, 0)
+	unverified := make([]string, 0)
 	for _, status := range inv.Languages {
+		if status.Corpus.Source.Pinned && !status.Corpus.Source.Verified {
+			unverified = append(unverified, status.Language)
+		}
 		if status.Corpus.Source.Pinned && status.Corpus.Source.InvalidContent {
 			invalid = append(invalid, status.Language)
 		}
@@ -298,6 +302,12 @@ func validateRequiredCorpusSources(inv inventory) error {
 	}
 	if len(empty) > 0 {
 		return fmt.Errorf("pinned corpus source checkouts with no matching files for %d/%d languages: %s", len(empty), inv.Summary.TotalLanguages, strings.Join(empty, ", "))
+	}
+	// Pinned is only a remote/revision observation; admission also
+	// requires successful checkout verification (clean tracked tree at
+	// the exact commit from the exact remote).
+	if len(unverified) > 0 {
+		return fmt.Errorf("pinned corpus source checkouts not verified for %d/%d languages: %s", len(unverified), inv.Summary.TotalLanguages, strings.Join(unverified, ", "))
 	}
 	return nil
 }
@@ -636,6 +646,9 @@ func countTrackedMatchingFiles(identity realcorpus.CheckoutIdentity, subdir stri
 		}
 		relToScan := strings.TrimPrefix(cf.Path, prefix)
 		if !matcher.Matches(relToScan) {
+			continue
+		}
+		if !realcorpus.WalkEligibleRelPath(relToScan) {
 			continue
 		}
 		if err := identity.VerifyWorktreeFile(cf); err != nil {

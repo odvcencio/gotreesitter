@@ -302,6 +302,9 @@ func ReadCommittedFile(root, commit, relSlash string, maxBytes int64) ([]byte, e
 	if target == nil {
 		return nil, fmt.Errorf("%q is not a committed regular file at %s", cleanRel, commit)
 	}
+	if target.Size >= 0 && target.Size > maxBytes {
+		return nil, fmt.Errorf("committed file %q exceeds %d byte limit", cleanRel, maxBytes)
+	}
 	cmd := exec.Command("git", "-C", root, "cat-file", "blob", target.SHA)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -311,10 +314,21 @@ func ReadCommittedFile(root, commit, relSlash string, maxBytes int64) ([]byte, e
 		return nil, err
 	}
 	data, readErr := io.ReadAll(io.LimitReader(stdout, maxBytes+1))
-	waitErr := cmd.Wait()
-	if readErr != nil {
+	if readErr != nil || int64(len(data)) > maxBytes {
+		// Git may be blocked writing the rest of an oversized blob to a
+		// full pipe; terminate it (and close the pipe) before waiting,
+		// otherwise Wait would hang on a producer that can never finish.
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+		_ = stdout.Close()
+		_ = cmd.Wait()
+		if int64(len(data)) > maxBytes {
+			return nil, fmt.Errorf("committed file %q exceeds %d byte limit", cleanRel, maxBytes)
+		}
 		return nil, readErr
 	}
+	waitErr := cmd.Wait()
 	if waitErr != nil {
 		return nil, fmt.Errorf("git cat-file blob %s: %w", target.SHA, waitErr)
 	}
@@ -445,6 +459,52 @@ func ValidateExtractedWitnesses(root, language, expectedCommit, actualCommit str
 		// no snippet in this manifest is trusted evidence.
 		return 0, 0, true
 	}
+	// Provenance: every counted snippet must be backed by a committed
+	// input at the manifest commit. File recipes require SourcePath to
+	// be a committed regular file whose worktree bytes still match the
+	// blob; the gitcommit recipe requires SourcePath "git-log:<hash>"
+	// naming a commit that is an ancestor of the manifest commit.
+	var committedByPath map[string]CommittedFile
+	var committedErr error
+	committedLoaded := false
+	ancestorCache := map[string]bool{}
+	sourceProvenanceOK := func(sourcePath string) bool {
+		if manifest.Recipe == "gitcommit" {
+			hash, ok := strings.CutPrefix(sourcePath, "git-log:")
+			if !ok || !isHexCommit(hash) {
+				return false
+			}
+			if cached, seen := ancestorCache[hash]; seen {
+				return cached
+			}
+			_, err := gitOutput(root, "merge-base", "--is-ancestor", hash, manifest.Commit)
+			ancestorCache[hash] = err == nil
+			return err == nil
+		}
+		clean, ok := cleanRelativeFilePath(sourcePath)
+		if !ok {
+			return false
+		}
+		if !committedLoaded {
+			committedLoaded = true
+			files, err := CommittedRegularFiles(root, manifest.Commit)
+			committedErr = err
+			if err == nil {
+				committedByPath = make(map[string]CommittedFile, len(files))
+				for _, cf := range files {
+					committedByPath[cf.Path] = cf
+				}
+			}
+		}
+		if committedErr != nil {
+			return false
+		}
+		cf, ok := committedByPath[clean]
+		if !ok {
+			return false
+		}
+		return verifyCommittedWorktreeFile(root, cf) == nil
+	}
 	seen := map[string]struct{}{}
 	for _, snip := range manifest.Snippets {
 		outRel, ok := cleanRelativeFilePath(snip.OutputPath)
@@ -471,6 +531,10 @@ func ValidateExtractedWitnesses(root, language, expectedCommit, actualCommit str
 		}
 		sum := sha256.Sum256(content)
 		if !strings.EqualFold(hex.EncodeToString(sum[:]), snip.SHA256) {
+			invalid = true
+			continue
+		}
+		if !sourceProvenanceOK(snip.SourcePath) {
 			invalid = true
 			continue
 		}

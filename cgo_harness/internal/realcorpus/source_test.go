@@ -158,13 +158,17 @@ func TestVerifiedSourceIdentity(t *testing.T) {
 }
 
 func TestExtractedSourceIdentity(t *testing.T) {
-	commit := strings.Repeat("a", 40)
 	content := "hello extracted comment\n"
 	sum := sha256.Sum256([]byte(content))
 
-	setup := func(t *testing.T, manifestCommit string, fileContent string) string {
+	setup := func(t *testing.T, manifestCommit string, fileContent string) (string, string) {
 		t.Helper()
-		root := t.TempDir()
+		root, _, _ := makeSourceRepo(t)
+		sourceWrite(t, filepath.Join(root, "src.c"), "/* hello extracted comment */\n")
+		commit := sourceCommitAll(t, root, "add src")
+		if manifestCommit == "" {
+			manifestCommit = commit
+		}
 		dir := filepath.Join(root, ".gts-extracted", "comment")
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
@@ -186,12 +190,12 @@ func TestExtractedSourceIdentity(t *testing.T) {
 			t.Fatal(err)
 		}
 		sourceWrite(t, filepath.Join(dir, "manifest.json"), string(data))
-		return root
+		return root, commit
 	}
 	matches := func(rel string) bool { return strings.HasSuffix(rel, ".comment") }
 
 	t.Run("valid witness", func(t *testing.T) {
-		root := setup(t, commit, content)
+		root, commit := setup(t, "", content)
 		count, bytes, invalid := ValidateExtractedWitnesses(root, "comment", commit, commit, matches)
 		if count != 1 || bytes != int64(len(content)) || invalid {
 			t.Fatalf("count=%d bytes=%d invalid=%v", count, bytes, invalid)
@@ -205,14 +209,14 @@ func TestExtractedSourceIdentity(t *testing.T) {
 			t.Fatal(err)
 		}
 		sourceWrite(t, filepath.Join(dir, "arbitrary.comment"), content)
-		count, _, invalid := ValidateExtractedWitnesses(root, "comment", commit, commit, matches)
+		count, _, invalid := ValidateExtractedWitnesses(root, "comment", strings.Repeat("a", 40), strings.Repeat("a", 40), matches)
 		if count != 0 || invalid {
 			t.Fatalf("count=%d invalid=%v, want 0/false", count, invalid)
 		}
 	})
 
 	t.Run("tampered witness bytes rejected", func(t *testing.T) {
-		root := setup(t, commit, "tampered content here\n")
+		root, commit := setup(t, "", "tampered content here\n")
 		count, _, invalid := ValidateExtractedWitnesses(root, "comment", commit, commit, matches)
 		if count != 0 || !invalid {
 			t.Fatalf("count=%d invalid=%v, want 0/true", count, invalid)
@@ -220,7 +224,7 @@ func TestExtractedSourceIdentity(t *testing.T) {
 	})
 
 	t.Run("wrong source commit rejected", func(t *testing.T) {
-		root := setup(t, strings.Repeat("b", 40), content)
+		root, commit := setup(t, strings.Repeat("b", 40), content)
 		count, _, invalid := ValidateExtractedWitnesses(root, "comment", commit, commit, matches)
 		if count != 0 || !invalid {
 			t.Fatalf("count=%d invalid=%v, want 0/true", count, invalid)
