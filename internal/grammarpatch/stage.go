@@ -24,6 +24,14 @@ func StageWritableCopy(srcDir, dstDir string) error {
 	if isPathWithin(dstResolved, srcResolved) || isPathWithin(srcResolved, dstResolved) {
 		return fmt.Errorf("stage dir %s overlaps source dir %s", dstDir, srcDir)
 	}
+	if err := checkStageDestination(dstDir, dstResolved); err != nil {
+		return err
+	}
+	// Validate source links before destroying any existing stage, so a
+	// rejected source leaves the prior stage intact.
+	if err := validateSourceLinks(srcResolved); err != nil {
+		return fmt.Errorf("validate source dir %s: %w", srcDir, err)
+	}
 	// Operate on the resolved paths so the filesystem operations act on the
 	// same directories the overlap guard checked.
 	srcDir, dstDir = srcResolved, dstResolved
@@ -49,7 +57,21 @@ func StageWritableCopy(srcDir, dstDir string) error {
 		mode := info.Mode()
 		switch {
 		case mode&os.ModeSymlink != 0:
-			link, err := os.Readlink(path)
+			stagedTarget, err := resolveSourceLink(srcDir, path)
+			if err != nil {
+				return err
+			}
+			relTarget, err := filepath.Rel(srcDir, stagedTarget)
+			if err != nil {
+				return err
+			}
+			// Rebase every source link to a relative path from the
+			// staged link's directory to the corresponding staged
+			// target, so writes through the staged link stay in
+			// the stage. A link in the same directory keeps its
+			// plain target name (e.g. "scanner.c").
+			stagedLinkTarget := filepath.Join(dstDir, relTarget)
+			link, err := filepath.Rel(filepath.Dir(target), stagedLinkTarget)
 			if err != nil {
 				return err
 			}
@@ -62,6 +84,93 @@ func StageWritableCopy(srcDir, dstDir string) error {
 			return nil
 		}
 	})
+}
+
+// checkStageDestination rejects destination forms whose removal would act
+// on a directory other than the leaf the caller named: a final-component
+// symlink (whose resolved target RemoveAll would delete), a "." or ".."
+// final component (which names a parent directory), and any dangling
+// symlink among the resolved components (whose target cannot be
+// established). Symlinked ancestors that resolve to a real directory are
+// fine; the overlap check already compared the resolved path.
+func checkStageDestination(dstDir, dstResolved string) error {
+	trimmed := strings.TrimRight(dstDir, string(filepath.Separator))
+	if trimmed == "" {
+		return fmt.Errorf("stage dir %s is unsafe to remove", dstDir)
+	}
+	leaf := filepath.Base(trimmed)
+	if leaf == "." || leaf == ".." || leaf == string(filepath.Separator) {
+		return fmt.Errorf("stage dir %s: final component %q does not name a plain leaf directory", dstDir, leaf)
+	}
+	info, err := os.Lstat(trimmed)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return fmt.Errorf("stat stage dir %s: %w", dstDir, err)
+		}
+		// A genuine nonexistent leaf is absent; the resolved-path
+		// scan below still catches dangling symlink ancestors.
+	} else if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("stage dir %s is a symlink; refusing to remove its target", dstDir)
+	}
+	if dstResolved == string(filepath.Separator) {
+		return fmt.Errorf("stage dir %s is unsafe to remove", dstDir)
+	}
+	// dstResolved has every existing ancestor evaluated, so any symlink
+	// still present names a dangling target. Components after the first
+	// nonexistent one cannot exist, so stop there.
+	cur := string(filepath.Separator)
+	for _, part := range strings.Split(dstResolved, string(filepath.Separator)) {
+		if part == "" {
+			continue
+		}
+		cur = filepath.Join(cur, part)
+		info, err := os.Lstat(cur)
+		if err != nil {
+			if os.IsNotExist(err) {
+				break
+			}
+			return fmt.Errorf("stat stage dir %s: %w", dstDir, err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("stage dir %s resolves through dangling symlink %s; refusing to remove its target", dstDir, cur)
+		}
+	}
+	return nil
+}
+
+// validateSourceLinks resolves every symlink in the source tree, rejecting
+// links that escape the tree, dangle, or cycle, before anything is copied
+// or any existing stage is destroyed.
+func validateSourceLinks(srcResolved string) error {
+	return filepath.WalkDir(srcResolved, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		if info.Mode()&fs.ModeSymlink == 0 {
+			return nil
+		}
+		_, err = resolveSourceLink(srcResolved, path)
+		return err
+	})
+}
+
+// resolveSourceLink returns the fully resolved target of the source symlink
+// at path (following intermediary symlinks), requiring it to lie inside
+// srcResolved. Dangling targets and cycles fail EvalSymlinks and are
+// rejected, since their isolation cannot be proved.
+func resolveSourceLink(srcResolved, path string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", fmt.Errorf("resolve source symlink %s: %w", path, err)
+	}
+	if !isPathWithin(resolved, srcResolved) {
+		return "", fmt.Errorf("source symlink %s escapes source dir %s (resolves to %s)", path, srcResolved, resolved)
+	}
+	return resolved, nil
 }
 
 func copyWritableFile(src, dst string, mode fs.FileMode) error {
