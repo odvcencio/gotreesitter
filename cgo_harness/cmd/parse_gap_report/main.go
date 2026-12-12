@@ -1443,12 +1443,13 @@ func parseGoIncremental(r *runner, source []byte, oldTree *gotreesitter.Tree) (*
 
 type editModeTracker struct {
 	requested     map[string]bool
+	reached       map[string]bool
 	applicable    map[string]int
 	notApplicable int
 }
 
 func newEditModeTracker(langs, modes []string) *editModeTracker {
-	tracker := &editModeTracker{requested: map[string]bool{}, applicable: map[string]int{}}
+	tracker := &editModeTracker{requested: map[string]bool{}, reached: map[string]bool{}, applicable: map[string]int{}}
 	for _, mode := range modes {
 		if mode != "go_edit" {
 			continue
@@ -1460,13 +1461,27 @@ func newEditModeTracker(langs, modes []string) *editModeTracker {
 	return tracker
 }
 
+// noteReachedModeLoop records that a sample for lang reached the go_edit
+// mode loop. Only reached languages are subject to validate below:
+// samples that fail setup or parity never reach the loop, and those
+// causes are reported by the coverage/parity rules, not here.
+func (t *editModeTracker) noteReachedModeLoop(lang string) {
+	if t == nil {
+		return
+	}
+	if t.reached == nil {
+		t.reached = map[string]bool{}
+	}
+	t.reached[lang] = true
+}
+
 func (t *editModeTracker) validate() error {
 	if t == nil {
 		return nil
 	}
 	var missing []string
 	for lang := range t.requested {
-		if t.applicable[lang] == 0 {
+		if t.reached[lang] && t.applicable[lang] == 0 {
 			missing = append(missing, lang)
 		}
 	}
@@ -1486,6 +1501,9 @@ type modeLoopResult struct {
 func runModesForSample(common commonFields, r *runner, s sample, parity paritySummary, modes []string, count int, queries []querySpec, edits []editSpec, tracker *editModeTracker) modeLoopResult {
 	var result modeLoopResult
 	for _, mode := range modes {
+		if mode == "go_edit" && tracker != nil {
+			tracker.noteReachedModeLoop(s.Language)
+		}
 		measurement := measureMode(r, mode, s.Source, count, queries, edits)
 		row := buildRow(common, s, mode, count, parity, measurement)
 		if mode == "go_edit" && errors.Is(measurement.err, errEditTargetAbsent) {
@@ -1923,6 +1941,9 @@ func executeEditIteration(r *runner, prep preparedEditIteration, source []byte, 
 		if resolved == nil {
 			return runtimeStats{}, fmt.Errorf("go_edit: resolved edit fixture is unavailable")
 		}
+		if err := rejectZeroInputEdit(resolved.InputEdit); err != nil {
+			return runtimeStats{}, err
+		}
 		edited = resolved.EditedSource
 		editStart := time.Now()
 		prep.oldTree.Edit(resolved.InputEdit)
@@ -2182,6 +2203,29 @@ func validateD8ErrorHalf(incRoot, freshRoot *gotreesitter.Node, lang *gotreesitt
 	return nil
 }
 
+// rejectZeroInputEdit rejects a zero stored edit in one place, for both
+// validation and execution.
+func rejectZeroInputEdit(edit gotreesitter.InputEdit) error {
+	if edit == (gotreesitter.InputEdit{}) {
+		return fmt.Errorf("go_edit: resolved edit has zero InputEdit")
+	}
+	return nil
+}
+
+// checkedStoredInputEdit requires the stored edit to be non-zero and
+// equal to the edit recomputed from the candidate, so validation and
+// execution use the same edit.
+func checkedStoredInputEdit(source []byte, resolved resolvedEdit) (gotreesitter.InputEdit, error) {
+	if err := rejectZeroInputEdit(resolved.InputEdit); err != nil {
+		return gotreesitter.InputEdit{}, err
+	}
+	want := resolved.Candidate.inputEdit(source, resolved.EditedSource)
+	if resolved.InputEdit != want {
+		return gotreesitter.InputEdit{}, fmt.Errorf("go_edit validation: stored InputEdit %+v differs from recomputed %+v", resolved.InputEdit, want)
+	}
+	return resolved.InputEdit, nil
+}
+
 func validateResolvedEdit(r *runner, source []byte, resolved resolvedEdit) error {
 	notifyEditStage("validate")
 	oldTree, err := parseGo(r, source)
@@ -2193,9 +2237,9 @@ func validateResolvedEdit(r *runner, source []byte, resolved resolvedEdit) error
 		return fmt.Errorf("go_edit validation: nil old root")
 	}
 	oldErr := oldTree.RootNode().HasError()
-	edit := resolved.InputEdit
-	if edit == (gotreesitter.InputEdit{}) {
-		edit = resolved.Candidate.inputEdit(source, resolved.EditedSource)
+	edit, err := checkedStoredInputEdit(source, resolved)
+	if err != nil {
+		return err
 	}
 	oldTree.Edit(edit)
 	incTree, _, ok, err := parseGoIncremental(r, resolved.EditedSource, oldTree)

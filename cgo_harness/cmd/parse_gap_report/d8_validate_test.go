@@ -44,9 +44,11 @@ func TestValidateResolvedEditD8ErrorSplit(t *testing.T) {
 
 	source := []byte("function f() { while(true) { do x++; while(false); } return 1; }\n")
 	edited := []byte("f(nction f() { while(true) { do x++; while(false); } return 1; }\n")
+	cand := editCandidate{start: 1, oldEnd: 2, replacement: []byte{'('}}
 	resolved := resolvedEdit{
 		EditedSource: edited,
-		Candidate:    editCandidate{start: 1, oldEnd: 2, replacement: []byte{'('}},
+		Candidate:    cand,
+		InputEdit:    cand.inputEdit(source, edited),
 	}
 
 	// Preconditions, computed independently of validateResolvedEdit, so the
@@ -321,7 +323,7 @@ func TestValidateResolvedEditD8ErrorStepLeadingNewline(t *testing.T) {
 	source := []byte("\nfunction f() { while(true) { do x++; while(false); } return 1; }\n")
 	edited := []byte("\nf(nction f() { while(true) { do x++; while(false); } return 1; }\n")
 	cand := editCandidate{start: 2, oldEnd: 3, replacement: []byte{'('}}
-	resolved := resolvedEdit{EditedSource: edited, Candidate: cand}
+	resolved := resolvedEdit{EditedSource: edited, Candidate: cand, InputEdit: cand.inputEdit(source, edited)}
 	if got := applyEdit(source, cand); string(got) != string(edited) {
 		t.Fatalf("precondition: applyEdit = %q, want %q", got, edited)
 	}

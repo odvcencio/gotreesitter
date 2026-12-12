@@ -2307,7 +2307,21 @@ func perfScanClassifyGoFull(tree *gotreesitter.Tree, att perfScanAttempt, source
 		return classification
 	}
 	if !classification.FullSpan {
-		classification.Reason = fmt.Sprintf("Go root spans bytes [%d,%d), want [0,%d)", root.StartByte(), root.EndByte(), len(source))
+		// The rule is a root starting at the first non-padding byte
+		// (after an optional UTF-8 BOM) and ending at len(source); see
+		// the FullSpan definition above and isLeadingPadding.
+		wantStart := 0
+		if bytes.HasPrefix(source, []byte{0xef, 0xbb, 0xbf}) {
+			wantStart = 3
+		}
+		for wantStart < len(source) {
+			b := source[wantStart]
+			if b != ' ' && b != '\t' && b != '\n' && b != '\r' && b != '\v' && b != '\f' {
+				break
+			}
+			wantStart++
+		}
+		classification.Reason = fmt.Sprintf("Go root spans bytes [%d,%d), want [%d,%d)", root.StartByte(), root.EndByte(), wantStart, len(source))
 		return classification
 	}
 	if classification.RootHasError {
@@ -4113,6 +4127,29 @@ func TestPerfScanFullParseClassificationUnit(t *testing.T) {
 	}, src)
 	if stopped.Class != perfScanClassStopped || !stopped.StoppedEarly || stopped.StopReason != string(gotreesitter.ParseStopMemoryBudget) || stopped.GoStatus != "go_budget_stop" {
 		t.Fatalf("stopped classification = %+v", stopped)
+	}
+}
+
+// The full-span rule starts the root at the first non-padding byte, not
+// at byte 0, so the not-full-span reason must state that rule.
+func TestPerfScanFullSpanReasonStatesLeadingPaddingRule(t *testing.T) {
+	lang := grammars.JsonLanguage()
+	parser := gotreesitter.NewParser(lang)
+	src := []byte(` {"a":1}`)
+	cleanTree, err := parser.Parse(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanTree.Release()
+	prefixNode := cleanTree.RootNode().Child(0).NamedChild(0)
+	prefixTree := gotreesitter.NewTree(prefixNode, src, lang)
+	defer prefixTree.Release()
+	prefix := perfScanClassifyGoFull(prefixTree, perfScanAttempt{}, src)
+	if prefix.FullSpan {
+		t.Fatalf("prefix-only classification is full span: %+v", prefix)
+	}
+	if !strings.Contains(prefix.Reason, "want [1,8)") {
+		t.Fatalf("prefix-only classification = %+v, want reason stating want [1,8)", prefix)
 	}
 }
 
