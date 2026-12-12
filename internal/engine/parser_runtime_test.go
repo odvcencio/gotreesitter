@@ -47,7 +47,6 @@ func TestParseWorkLimitsStopDeterministically(t *testing.T) {
 	}
 }
 
-
 func TestParseWorkLimitsReportEachConfiguredStop(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -75,7 +74,6 @@ func TestParseWorkLimitsReportEachConfiguredStop(t *testing.T) {
 		})
 	}
 }
-
 
 func TestAcceptedPrefixWithRealTailDoesNotReturnCleanParse(t *testing.T) {
 	lang := buildPrefixAcceptLanguage()
@@ -134,7 +132,7 @@ func TestAcceptedPrefixOnlyBeforeRealTailDemotesToError(t *testing.T) {
 
 func TestAcceptedPrefixIncrementalServesAndReusesUnchanged(t *testing.T) {
 	lang := buildPrefixAcceptLanguage()
-	defer CcoreTestCertify(ccoreModeFresh|ccoreModeRecover|ccoreModeIncr|ccoreModeErrReuse)()
+	defer CcoreTestCertify(ccoreModeFresh | ccoreModeRecover | ccoreModeIncr | ccoreModeErrReuse)()
 
 	parser := NewParser(lang)
 	oldTree := mustParse(t, parser, []byte("ab"))
@@ -280,7 +278,6 @@ func (s *slowArithmeticTokenSource) Next() Token {
 	s.idx++
 	return tok
 }
-
 
 func TestParseRuntimeReportsTokenSourceEOFEarly(t *testing.T) {
 	lang := buildArithmeticLanguage()
@@ -447,3 +444,55 @@ func TestParserLoggerReceivesEvents(t *testing.T) {
 	}
 }
 
+// A1-06: a node limit one below the unrestricted record count must stop the
+// parse whose accept root crosses the threshold, instead of publishing it.
+func TestParseWorkLimitsIncludeAcceptRoot(t *testing.T) {
+	parser := NewParser(buildArithmeticLanguage())
+	src := []byte("1")
+
+	base, err := parser.Parse(src)
+	if err != nil {
+		t.Fatalf("unrestricted Parse: %v", err)
+	}
+	if base == nil {
+		t.Fatal("unrestricted Parse returned nil tree")
+	}
+	// The published tree's NodesAllocated is a placeholder (1); the core
+	// parse of "1" creates two heap records (the reduction and the accept
+	// root, as TestNodeLimitIncludesAcceptRoot pins in internal/ccore).
+	if got := base.ParseStopReason(); got != ParseStopAccepted {
+		t.Fatalf("unrestricted ParseStopReason = %q, want %q", got, ParseStopAccepted)
+	}
+	base.Release()
+
+	parser.SetParseWorkLimits(ParseWorkLimits{NodeLimit: 1})
+	tree, err := parser.Parse(src)
+	if err != nil {
+		t.Fatalf("limited Parse: %v", err)
+	}
+	if tree == nil {
+		t.Fatal("limited Parse returned nil tree, want a stopped error tree")
+	}
+	defer tree.Release()
+	if got := tree.ParseStopReason(); got != ParseStopNodeLimit {
+		t.Fatalf("ParseStopReason = %q, want %q (%s)", got, ParseStopNodeLimit, tree.ParseRuntime().Summary())
+	}
+	if root := tree.RootNode(); root == nil || !root.HasError() {
+		t.Fatalf("limited tree root = %v, want a stopped error tree", root)
+	}
+
+	strictTree, err := parser.ParseStrict(src)
+	if strictTree != nil {
+		defer strictTree.Release()
+	}
+	if !errors.Is(err, ErrParseStoppedEarly) {
+		t.Fatalf("ParseStrict error = %v, want ErrParseStoppedEarly", err)
+	}
+	var stopped *ParseStoppedEarlyError
+	if !errors.As(err, &stopped) {
+		t.Fatalf("ParseStrict error type = %T, want *ParseStoppedEarlyError", err)
+	}
+	if stopped.Reason != ParseStopNodeLimit {
+		t.Fatalf("ParseStrict stopped reason = %q, want %q", stopped.Reason, ParseStopNodeLimit)
+	}
+}

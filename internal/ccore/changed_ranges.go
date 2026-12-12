@@ -112,7 +112,14 @@ func rangeArrayChanged(oldR, newR []Range, diffs *rangeArray) {
 			nextNew = lengthMax
 		}
 
-		if nextOld.bytes < nextNew.bytes {
+		// C/get_changed_ranges.c:57-102 gives an exhausted list lengthMax,
+		// which collides with a real endpoint at the maximum coordinate, so
+		// byte equality alone cannot indicate a tie. An exhausted side never
+		// takes part in a tie (a Go bounds-safety guard; C would dereference
+		// the exhausted list there).
+		oldDone := oldIndex == len(oldR)
+		newDone := newIndex == len(newR)
+		if newDone || (!oldDone && nextOld.bytes < nextNew.bytes) {
 			if inOld != inNew {
 				diffs.add(current, nextOld)
 			}
@@ -121,7 +128,7 @@ func rangeArrayChanged(oldR, newR []Range, diffs *rangeArray) {
 			}
 			current = nextOld
 			inOld = !inOld
-		} else if nextNew.bytes < nextOld.bytes {
+		} else if oldDone || nextNew.bytes < nextOld.bytes {
 			if inOld != inNew {
 				diffs.add(current, nextNew)
 			}

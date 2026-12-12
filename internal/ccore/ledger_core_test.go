@@ -316,3 +316,94 @@ func TestIncludedRangeEditRefusalPreservesSnapshot(t *testing.T) {
 		t.Fatal("refused range snapshot changed the included ranges")
 	}
 }
+
+// A1-V4: an old tree built with a shortcut snapshot keeps that memo retained
+// for the whole request, so its bytes are charged even when the new request
+// uses explicit ranges (which make the memo ineligible for borrowing).
+func TestIncludedReparseChargesRetainedShortcutMemo(t *testing.T) {
+	g := loadGoldens(t)[0]
+	src := []byte(`"` + strings.Repeat("a", 300000) + `"`)
+	if int64(len(src)) <= ccore.LedgerGranularity {
+		t.Fatalf("source %d bytes does not exceed the ledger granularity %d", len(src), ccore.LedgerGranularity)
+	}
+	ranges := []ccore.Range{{StartByte: 0, EndByte: uint32(len(src)), EndCol: uint32(len(src))}}
+
+	p0, err := ccore.NewParser(ccore.Config{Tables: g.Tables})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p0.SetShortcut(true)
+	old, stop := p0.Parse(src)
+	if stop != "" || old == nil {
+		t.Fatalf("original parse: stop=%q tree=%v", stop, old)
+	}
+	defer old.Release()
+	wantDigest := p0.Digest(old)
+
+	// Permissive ranged reparse on an equivalent fresh parser: the retained
+	// memo (at least len(src) bytes) must appear as a single reservation.
+	q1, _ := ccore.NewParser(ccore.Config{Tables: g.Tables})
+	q1.SetShortcut(true)
+	calls := tracePoll(q1, nil)
+	ranged, stop := q1.ParseWithIncluded(src, old, ranges)
+	if stop != "" || ranged == nil {
+		t.Fatalf("permissive ranged reparse: stop=%q tree=%v", stop, ranged)
+	}
+	base := q1.Ledger().Base
+	foundRetained := false
+	for _, c := range *calls {
+		if c.n >= int64(len(src)) {
+			foundRetained = true
+			break
+		}
+	}
+	if !foundRetained {
+		t.Fatalf("ranged reparse made no reservation of the retained shortcut memo (>= %d bytes); calls=%v", len(src), *calls)
+	}
+	if d := q1.Digest(ranged); d != wantDigest {
+		t.Fatalf("ranged reparse digest %q, want %q", d, wantDigest)
+	}
+	ranged.Release()
+
+	// A budget below base+len(src) (the retained memo is at least that large)
+	// must stop the ranged reparse at the memo reservation: no tree, a free
+	// lease and an unchanged old tree.
+	budget := base + int64(len(src))/2
+	q2, _ := ccore.NewParser(ccore.Config{Tables: g.Tables})
+	q2.SetShortcut(true)
+	tracePoll(q2, func(c pollCall, _ int) bool { return c.total <= budget })
+	tree2, stop := q2.ParseWithIncluded(src, old, ranges)
+	if stop != "stopped" || tree2 != nil {
+		t.Fatalf("budget ranged reparse: stop=%q tree=%v, want \"stopped\" and nil", stop, tree2)
+	}
+	if !q2.LeaseFree() {
+		t.Fatal("lease not free after the budget ranged reparse stopped")
+	}
+	if d := p0.Digest(old); d != wantDigest {
+		t.Fatalf("old tree changed by the stopped reparse: digest %q, want %q", d, wantDigest)
+	}
+
+	// The corresponding no-ranges request is the accounting control: it is
+	// charged the same retained memo and stops under the same budget.
+	q3, _ := ccore.NewParser(ccore.Config{Tables: g.Tables})
+	q3.SetShortcut(true)
+	tracePoll(q3, func(c pollCall, _ int) bool { return c.total <= budget })
+	tree3, stop := q3.ParseWith(src, old)
+	if stop != "stopped" || tree3 != nil {
+		t.Fatalf("budget no-ranges reparse: stop=%q tree=%v, want \"stopped\" and nil", stop, tree3)
+	}
+	if !q3.LeaseFree() {
+		t.Fatal("lease not free after the budget no-ranges reparse stopped")
+	}
+
+	// Unrestricted control: a fresh ranged parse has the same digest.
+	q4, _ := ccore.NewParser(ccore.Config{Tables: g.Tables})
+	fresh, stop := q4.ParseIncluded(src, ranges)
+	if stop != "" || fresh == nil {
+		t.Fatalf("fresh ranged parse: stop=%q tree=%v", stop, fresh)
+	}
+	defer fresh.Release()
+	if d := q4.Digest(fresh); d != wantDigest {
+		t.Fatalf("fresh ranged digest %q, want %q", d, wantDigest)
+	}
+}
