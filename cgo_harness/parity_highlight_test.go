@@ -3,6 +3,7 @@
 package cgoharness
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -138,6 +139,80 @@ func collectCHighlightCaptures(t *testing.T, cLang *sitter.Language, cTree *sitt
 	return deduplicateCaptures(caps)
 }
 
+// TestCuratedParityRequiresOracle pins A10-11: a selected curated highlight
+// case must complete its C-oracle setup or fail with the real error. A C
+// query structure/language error, an undefined symbol while loading the C
+// language, an absent query, or a missing/invalid C tree may not be turned
+// into a skip. Diagnostic-only callers keep using parityReferenceSkipReason.
+func TestCuratedParityRequiresOracle(t *testing.T) {
+	valid := curatedOracleSetup{HasRegistryEntry: true, HasQuery: true, HasValidCTree: true}
+	if failures := valid.failures(); len(failures) != 0 {
+		t.Fatalf("complete curated oracle failures = %v, want none", failures)
+	}
+
+	structureErr := &sitter.QueryError{Kind: sitter.QueryErrorStructure, Offset: 7, Row: 2, Column: 3, Message: "(a (b))"}
+	if got := formatCQueryError(structureErr); !strings.Contains(got, "Structure") || !strings.Contains(got, "offset=7") || !strings.Contains(got, "row=2") || !strings.Contains(got, "column=3") {
+		t.Fatalf("formatCQueryError(structure) = %q, want kind/offset/row/column diagnostics", got)
+	}
+	undefinedSymbol := errors.New("load C language: undefined symbol: ts_parser_set_language")
+	if reason := parityReferenceSkipReason(undefinedSymbol); reason == "" {
+		t.Fatal("diagnostic parityReferenceSkipReason lost undefined-symbol classification for exploratory callers")
+	}
+
+	cases := []struct {
+		name    string
+		setup   curatedOracleSetup
+		wantSub string
+	}{
+		{
+			name:    "query structure error",
+			setup:   curatedOracleSetup{HasRegistryEntry: true, HasQuery: true, HasValidCTree: true, CQueryErr: structureErr},
+			wantSub: "Structure",
+		},
+		{
+			name:    "query language error",
+			setup:   curatedOracleSetup{HasRegistryEntry: true, HasQuery: true, HasValidCTree: true, CQueryErr: &sitter.QueryError{Kind: sitter.QueryErrorLanguage, Message: "language unavailable"}},
+			wantSub: "Language",
+		},
+		{
+			name:    "undefined symbol loading C language",
+			setup:   curatedOracleSetup{HasRegistryEntry: true, HasQuery: true, CLanguageErr: undefinedSymbol, HasValidCTree: true},
+			wantSub: "undefined symbol",
+		},
+		{
+			name:    "absent query",
+			setup:   curatedOracleSetup{HasRegistryEntry: true, HasValidCTree: true},
+			wantSub: "query",
+		},
+		{
+			name:    "nil tree",
+			setup:   curatedOracleSetup{HasRegistryEntry: true, HasQuery: true},
+			wantSub: "tree",
+		},
+		{
+			name:    "missing registry entry",
+			setup:   curatedOracleSetup{HasQuery: true, HasValidCTree: true},
+			wantSub: "registry",
+		},
+		{
+			name:    "SetLanguage error",
+			setup:   curatedOracleSetup{HasRegistryEntry: true, HasQuery: true, HasValidCTree: true, SetLanguageErr: errors.New("C SetLanguage rejected language")},
+			wantSub: "SetLanguage",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			failures := tc.setup.failures()
+			if len(failures) == 0 {
+				t.Fatalf("failures = %v, want a failure mentioning %q", failures, tc.wantSub)
+			}
+			if !strings.Contains(strings.Join(failures, ";"), tc.wantSub) {
+				t.Fatalf("failures = %v, want mention of %q", failures, tc.wantSub)
+			}
+		})
+	}
+}
+
 func TestHighlightLuaMatchPredicateUsesSharedCompiler(t *testing.T) {
 	source := []byte("struct Upper { 1: string lower }\n")
 	query := `((identifier) @type (#lua-match? @type "^%u"))`
@@ -238,17 +313,118 @@ func deduplicateCaptures(caps []highlightCapture) []highlightCapture {
 	return out
 }
 
-// runHighlightParity runs highlight capture comparison for a single language.
-// Returns (goOnlyCount, cMissingCount).
+// curatedOracleSetup records every piece of C-oracle setup a selected
+// curated highlight case requires (A10-11). failures is the single decision
+// used by the required path: any missing piece fails the case with its real
+// error instead of skipping as an assumed ABI mismatch.
+type curatedOracleSetup struct {
+	HasRegistryEntry bool
+	HasQuery         bool
+	CLanguageErr     error
+	SetLanguageErr   error
+	CParseErr        error
+	HasValidCTree    bool
+	CQueryErr        error
+}
+
+func (s curatedOracleSetup) failures() []string {
+	var failures []string
+	if !s.HasRegistryEntry {
+		failures = append(failures, "missing registry entry")
+	}
+	if !s.HasQuery {
+		failures = append(failures, "missing highlight query")
+	}
+	if s.CLanguageErr != nil {
+		failures = append(failures, fmt.Sprintf("C language load failed: %s", formatCQueryError(s.CLanguageErr)))
+	}
+	if s.SetLanguageErr != nil {
+		failures = append(failures, fmt.Sprintf("C SetLanguage failed: %s", formatCQueryError(s.SetLanguageErr)))
+	}
+	if s.CParseErr != nil {
+		failures = append(failures, fmt.Sprintf("C parse failed: %s", formatCQueryError(s.CParseErr)))
+	}
+	if !s.HasValidCTree {
+		failures = append(failures, "missing or invalid C tree")
+	}
+	if s.CQueryErr != nil {
+		failures = append(failures, fmt.Sprintf("C query compilation failed: %s", formatCQueryError(s.CQueryErr)))
+	}
+	return failures
+}
+
+func curatedQueryErrorKindName(kind sitter.QueryErrorKind) string {
+	switch kind {
+	case sitter.QueryErrorSyntax:
+		return "Syntax"
+	case sitter.QueryErrorNodeType:
+		return "NodeType"
+	case sitter.QueryErrorField:
+		return "Field"
+	case sitter.QueryErrorCapture:
+		return "Capture"
+	case sitter.QueryErrorPredicate:
+		return "Predicate"
+	case sitter.QueryErrorStructure:
+		return "Structure"
+	case sitter.QueryErrorLanguage:
+		return "Language"
+	default:
+		return fmt.Sprintf("Kind(%d)", int(kind))
+	}
+}
+
+// formatCQueryError renders a C query error with its structured kind and
+// position. internal/coracle/include/tree_sitter/api.h TSQueryError*
+// distinguishes syntax, node-type, field, capture, structure, and language
+// errors; internal/coracle/query.go maps them onto QueryErrorKind.
+func formatCQueryError(err error) string {
+	if err == nil {
+		return ""
+	}
+	var qe *sitter.QueryError
+	if errors.As(err, &qe) && qe != nil {
+		return fmt.Sprintf("%s (kind=%s offset=%d row=%d column=%d)", err.Error(), curatedQueryErrorKindName(qe.Kind), qe.Offset, qe.Row, qe.Column)
+	}
+	return err.Error()
+}
+
+// runHighlightParityForSource is the diagnostic/exploratory entry point: C
+// reference setup problems that parityReferenceSkipReason classifies (such
+// as an undefined symbol) skip the case. Curated required cases use
+// runHighlightParityForSourceRequired instead (A10-11).
 func runHighlightParityForSource(t *testing.T, tc parityCase, src []byte) (goOnlyCount, cMissingCount int) {
 	t.Helper()
+	return runHighlightParityForSourceMode(t, tc, src, false)
+}
+
+func runHighlightParityForSourceRequired(t *testing.T, tc parityCase, src []byte) (goOnlyCount, cMissingCount int) {
+	t.Helper()
+	return runHighlightParityForSourceMode(t, tc, src, true)
+}
+
+func runHighlightParityForSourceMode(t *testing.T, tc parityCase, src []byte, required bool) (goOnlyCount, cMissingCount int) {
+	t.Helper()
+
+	setup := curatedOracleSetup{}
+	failRequired := func() {
+		t.Fatalf("curated highlight oracle incomplete for %q: %s", tc.name, strings.Join(setup.failures(), "; "))
+	}
 
 	entry, ok := parityEntriesByName[tc.name]
+	setup.HasRegistryEntry = ok
 	if !ok {
+		if required {
+			failRequired()
+		}
 		t.Skipf("no registry entry for %q", tc.name)
 	}
 	queryStr := entry.HighlightQuery
-	if queryStr == "" {
+	setup.HasQuery = queryStr != ""
+	if !setup.HasQuery {
+		if required {
+			failRequired()
+		}
 		t.Skipf("no highlight query for %q", tc.name)
 	}
 
@@ -263,30 +439,104 @@ func runHighlightParityForSource(t *testing.T, tc parityCase, src []byte) (goOnl
 
 	// --- C side ---
 	cLang, err := ParityCLanguage(tc.name)
+	if err == nil {
+		err = parityCSetupFaultErr(tc.name, "load")
+	}
 	if err != nil {
-		if skipReason := parityReferenceSkipReason(err); skipReason != "" {
+		setup.CLanguageErr = err
+		skipReason, fail := paritySetupVerdict(required, "load", err)
+		if skipReason != "" {
 			t.Skipf("skip C reference: %s", skipReason)
 		}
-		t.Fatalf("load C parser: %v", err)
+		if fail {
+			if required {
+				failRequired()
+			}
+			t.Fatalf("load C parser: %v", err)
+		}
 	}
 
 	cParser := sitter.NewParser()
 	defer cParser.Close()
-	if err := cParser.SetLanguage(cLang); err != nil {
-		if skipReason := parityReferenceSkipReason(err); skipReason != "" {
+	err = cParser.SetLanguage(cLang)
+	if err == nil {
+		err = parityCSetupFaultErr(tc.name, "setlanguage")
+	}
+	if err != nil {
+		setup.SetLanguageErr = err
+		skipReason, fail := paritySetupVerdict(required, "setlanguage", err)
+		if skipReason != "" {
 			t.Skipf("skip C SetLanguage: %s", skipReason)
 		}
-		t.Fatalf("C SetLanguage: %v", err)
+		if fail {
+			if required {
+				failRequired()
+			}
+			t.Fatalf("C SetLanguage: %v", err)
+		}
 	}
 	cTree := cParser.Parse(src, nil)
-	if cTree == nil {
+	setup.HasValidCTree = cTree != nil && cTree.RootNode() != nil
+	if faultErr := parityCSetupFaultErr(tc.name, "parse"); faultErr != nil {
+		setup.CParseErr = faultErr
+		setup.HasValidCTree = false
+		if cTree != nil {
+			cTree.Close()
+			cTree = nil
+		}
+		skipReason, fail := paritySetupVerdict(required, "parse", faultErr)
+		if skipReason != "" {
+			t.Skipf("skip C parse: %s", skipReason)
+		}
+		if fail {
+			if required {
+				failRequired()
+			}
+			t.Fatalf("C parse: %v", faultErr)
+		}
+	}
+	if !setup.HasValidCTree {
+		if cTree != nil {
+			cTree.Close()
+		}
+		setup.CParseErr = errors.New("C parser returned nil tree")
+		if required {
+			failRequired()
+		}
 		t.Fatal("C parser returned nil tree")
 	}
 	defer cTree.Close()
 
-	_, cQueryErr := sitter.NewQuery(cLang, queryStr)
+	cQuery, cQueryErr := sitter.NewQuery(cLang, queryStr)
+	var queryErr error
 	if cQueryErr != nil {
-		t.Skipf("C query compilation error (ABI mismatch): %v", cQueryErr)
+		queryErr = cQueryErr
+	} else if faultErr := parityCSetupFaultErr(tc.name, "query"); faultErr != nil {
+		queryErr = faultErr
+	}
+	if queryErr != nil {
+		setup.CQueryErr = queryErr
+		if cQuery != nil {
+			cQuery.Close()
+			cQuery = nil
+		}
+		skipReason, fail := paritySetupVerdict(required, "query", queryErr)
+		if skipReason != "" {
+			var qe *sitter.QueryError
+			if errors.As(queryErr, &qe) && qe != nil {
+				t.Skipf("C query compilation error (kind=%s): %s", curatedQueryErrorKindName(qe.Kind), formatCQueryError(queryErr))
+			}
+			t.Skipf("C query compilation error: %s", skipReason)
+		}
+		if fail {
+			if required {
+				failRequired()
+			}
+			t.Fatalf("C query compilation error: %s", formatCQueryError(queryErr))
+		}
+	}
+	if cQuery != nil {
+		cQuery.Close()
 	}
 
 	cCaps := collectCHighlightCaptures(t, cLang, cTree, queryStr, src)
@@ -312,15 +562,33 @@ func runHighlightParityForSource(t *testing.T, tc parityCase, src []byte) (goOnl
 }
 
 // runHighlightParity runs highlight capture comparison for a single language's
-// canonical smoke sample source.
+// canonical smoke sample source (diagnostic entry point).
 func runHighlightParity(t *testing.T, tc parityCase) (goOnlyCount, cMissingCount int) {
 	t.Helper()
 	return runHighlightParityForSource(t, tc, normalizedSource(tc.name, tc.source))
 }
 
+func runHighlightParityRequired(t *testing.T, tc parityCase) (goOnlyCount, cMissingCount int) {
+	t.Helper()
+	return runHighlightParityForSourceRequired(t, tc, normalizedSource(tc.name, tc.source))
+}
+
+// curatedHighlightCompletionFailure reports why a curated highlight run
+// must fail its completion gate, or "" when every selected case completed.
+// Zero selected cases (for example an unmatched -run subtest filter) must
+// fail too: completed == selected == 0 would otherwise pass without
+// comparing any inputs.
+func curatedHighlightCompletionFailure(selected, completed int) string {
+	return parityCompletionFailure("curated highlight", selected, completed)
+}
+
 // TestParityHighlight is the merge-blocking highlight parity test for
-// curated languages. Failures here block CI.
+// curated languages. Failures here block CI. Every selected case must run
+// to completion against a fully constructed C oracle (A10-11); the
+// completion counter makes a silently skipped or aborted case visible.
 func TestParityHighlight(t *testing.T) {
+	selected := 0
+	completed := 0
 	for _, tc := range parityCases {
 		if parityLanguageExcluded(tc.name) {
 			continue
@@ -330,7 +598,10 @@ func TestParityHighlight(t *testing.T) {
 		}
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
-			goOnlyCount, cMissingCount := runHighlightParity(t, tc)
+			// Count only subtests the test runner actually executes, so a
+			// focused -run subtest filter does not look like missing cases.
+			selected++
+			goOnlyCount, cMissingCount := runHighlightParityRequired(t, tc)
 			goThresh, cThresh := highlightThresholdsForLanguage(tc.name)
 
 			// Check Go-only (false positives) against curated threshold.
@@ -348,7 +619,11 @@ func TestParityHighlight(t *testing.T) {
 			} else if cMissingCount == 0 && cThresh > 0 {
 				t.Logf("IMPROVED: C-missing was %d, now 0 — lower threshold for %q", cThresh, tc.name)
 			}
+			completed++
 		})
+	}
+	if failure := curatedHighlightCompletionFailure(selected, completed); failure != "" {
+		t.Fatalf("%s", failure)
 	}
 }
 
