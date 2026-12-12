@@ -2,6 +2,7 @@ package tablebuild
 
 import (
 	"sort"
+	"sync/atomic"
 
 	"github.com/odvcencio/gotreesitter/internal/lexbuild"
 )
@@ -17,9 +18,17 @@ type transitiveClosureAddition struct {
 	info additionInfo
 }
 
+// closureComparisonCalls counts calls to transitiveClosureAddition.eq and
+// closureAdditionKeyOf, the comparison primitives a membership scan of the
+// closure additions must use. A test reads it to assert the precomputation
+// does O(1) comparisons per probe: a counter kept only in findOrPushAddition
+// would not be incremented by a reinstated linear scan, which calls eq.
+var closureComparisonCalls atomic.Int64
+
 // eq is the derived PartialEq of TransitiveClosureAddition (the item by
 // ParseItem's equality, the info field by field).
 func (a *transitiveClosureAddition) eq(o *transitiveClosureAddition) bool {
+	closureComparisonCalls.Add(1)
 	return a.item.eq(&o.item) && a.info == o.info
 }
 
@@ -90,6 +99,7 @@ type closureAdditionKey struct {
 }
 
 func closureAdditionKeyOf(value *transitiveClosureAddition) closureAdditionKey {
+	closureComparisonCalls.Add(1)
 	k := value.item.dotKeys()
 	effective := k.cmp
 	if value.item.HasPrecedingInheritedFields {

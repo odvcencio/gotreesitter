@@ -214,10 +214,13 @@ func censusPortBuild(name string, grammarJSON []byte, abi int) (b *l5Build, err 
 	return &l5Build{tables: tables, layout: layout, lang: lang, search: search, passes: passes, allocated: after.TotalAlloc - before.TotalAlloc}, nil
 }
 
+// censusPortBuildFn is censusPortBuild. Tests replace it to force a panic
+// on the censusOneGrammar path.
+var censusPortBuildFn = censusPortBuild
+
 // censusLayerReference is layerReference with its steps returning errors
 // instead of calling t.Fatal, for the same reason as censusPortBuild.
-func censusLayerReference(t *testing.T, root, name string, grammarJSON []byte, file, tables string) ([]string, error) {
-	t.Helper()
+func censusLayerReference(root, name string, grammarJSON []byte, file, tables string) ([]string, error) {
 	dir := filepath.Join(root, name)
 	refJSON, err := os.ReadFile(filepath.Join(dir, "src", "grammar.json"))
 	if err != nil {
@@ -226,7 +229,12 @@ func censusLayerReference(t *testing.T, root, name string, grammarJSON []byte, f
 	if string(refJSON) != string(grammarJSON) {
 		return nil, fmt.Errorf("grammar.json differs from %s", filepath.Join(dir, "src", "grammar.json"))
 	}
-	out := filepath.Join(t.TempDir(), "records.txt")
+	tmpDir, err := os.MkdirTemp("", "census-layer-reference-*")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(tmpDir)
+	out := filepath.Join(tmpDir, "records.txt")
 	args := []string{"-input", filepath.Join(dir, file), "-name", name, "-tablebuild-records", out, "-tablebuild-tables", tables}
 	var cmd *exec.Cmd
 	if bin := os.Getenv(l2TS2GoEnv); bin != "" {
@@ -317,8 +325,8 @@ func censusIsInfrastructureError(err error) bool {
 // failing the test, so the census driver publishes lex-differs rather
 // than discarding the row and publishing census-crashed for a nonzero
 // exit. A reference that cannot be read or parsed is an infrastructure
-// error (err non-nil, detail empty), which the caller fatals on. The
-// first difference found is returned.
+// error (err non-nil, detail empty), which the caller rows as
+// build-error. The first difference found is returned.
 func censusCheckLexAgainstC(layout *Layout, dir string) (string, error) {
 	pc, err := os.ReadFile(filepath.Join(dir, "parser.c"))
 	if err != nil {
@@ -377,6 +385,102 @@ func censusCheckLexAgainstC(layout *Layout, dir string) (string, error) {
 	return "", nil
 }
 
+// censusCompareRecords classifies the port and reference L4/L5 record
+// lists. An empty list on either side is a build-error, not equal: a
+// change that empties both lists (for example the prefixes isL4OrL5
+// filters on) must not row equal after comparing no records.
+func censusCompareRecords(port, refLines []string) (string, string) {
+	if len(port) == 0 || len(refLines) == 0 {
+		return "build-error", "no L4/L5 records compared"
+	}
+	d := ref.Compare(port, refLines)
+	if d != nil {
+		return "differs", fmt.Sprintf("differing records %d | %s | %d | %d | %s | %s", censusDifferingRecords(port, refLines), d.Section, d.Index, d.Field, d.PortField, d.RefField)
+	}
+	return "equal", ""
+}
+
+// censusOneGrammar runs the per-grammar census of TestCensus and returns
+// its row fields. It never calls t.Fatal: an ordinary censusPortBuild
+// error (a size-limit error, a Language-fit error, a prepare error) is
+// build-error with the first error line as detail, and so is an
+// infrastructure failure (a missing grammar.json, MANIFEST or abi line, a
+// ts2go exec failure, an unreadable parser.c or parser.h, a lexexact
+// error). A censusPanicError from censusPortBuild, and any panic
+// recovered here, is census-crashed with the panic text. The caller
+// writes the row and returns without failing the test, so the driver
+// publishes the row instead of discarding it for a nonzero go test exit.
+func censusOneGrammar(root, name string) (result, detail string, portCount, refCount int) {
+	result = "build-error"
+	defer func() {
+		if r := recover(); r != nil {
+			result = "census-crashed"
+			detail = censusFirstLine(fmt.Sprintf("panic: %v", r))
+		}
+	}()
+	grammarJSON, err := os.ReadFile(filepath.Join(root, name, "src", "grammar.json"))
+	if err != nil {
+		detail = censusFirstLine(err.Error())
+		return result, detail, portCount, refCount
+	}
+	manifest, err := os.ReadFile(filepath.Join(root, name, "MANIFEST"))
+	if err != nil {
+		detail = censusFirstLine(err.Error())
+		return result, detail, portCount, refCount
+	}
+	abi, err := censusABI(manifest)
+	if err != nil {
+		detail = censusFirstLine(err.Error())
+		return result, detail, portCount, refCount
+	}
+	b, err := censusPortBuildFn(name, grammarJSON, abi)
+	if err != nil {
+		detail = censusFirstLine(err.Error())
+		var panicErr *censusPanicError
+		if errors.As(err, &panicErr) {
+			result = "census-crashed"
+		}
+		return result, detail, portCount, refCount
+	}
+	symbolMap := make([]int, len(b.layout.SymbolMap))
+	for i, s := range b.layout.SymbolMap {
+		symbolMap[i] = int(s)
+	}
+	// The port's Language writes C's end-of-input step (since #2008),
+	// which is what cmd/ts2go reads from parser.c, so the census
+	// compares b.lang directly.
+	lines, err := ref.LanguageRecords(b.lang, ref.Extra{SymbolMap: symbolMap, MaxAliasSequenceLength: -1}, "L4")
+	if err != nil {
+		detail = censusFirstLine(err.Error())
+		return result, detail, portCount, refCount
+	}
+	port := ref.Without(lines, func(s string) bool { return !isL4OrL5(s) })
+	portCount = len(port)
+
+	allRefLines, err := censusLayerReference(root, name, grammarJSON, "parser.c", "L4")
+	if err != nil {
+		detail = censusFirstLine(err.Error())
+		return result, detail, portCount, refCount
+	}
+	refLines := ref.Without(allRefLines, func(s string) bool { return !isL4OrL5(s) })
+	refCount = len(refLines)
+
+	result, detail = censusCompareRecords(port, refLines)
+	if result != "equal" {
+		return result, detail, portCount, refCount
+	}
+
+	lexDetail, lexErr := censusCheckLexAgainstC(b.layout, filepath.Join(root, name))
+	if lexErr != nil {
+		detail = censusFirstLine(lexErr.Error())
+		return "build-error", detail, portCount, refCount
+	}
+	if lexDetail != "" {
+		return "lex-differs", lexDetail, portCount, refCount
+	}
+	return "equal", "", portCount, refCount
+}
+
 func TestCensus(t *testing.T) {
 	root := os.Getenv(l2RefEnv)
 	if root == "" {
@@ -392,91 +496,53 @@ func TestCensus(t *testing.T) {
 	out := os.Getenv(censusOutEnv)
 	for _, name := range names {
 		t.Run(name, func(t *testing.T) {
-			result := "build-error"
-			detail := ""
-			portCount, refCount := 0, 0
-			// One row per grammar, also when a helper stops the subtest
-			// with t.Fatal (the deferred function still runs) or panics.
+			result, detail, portCount, refCount := "", "", 0, 0
+			// One row per grammar, also when a helper panics.
 			defer func() {
 				if r := recover(); r != nil {
 					t.Logf("census %s: panic: %v", name, r)
-					detail = censusFirstLine(fmt.Sprint(r))
-					if result == "" {
-						result = "build-error"
-					}
+					result = "census-crashed"
+					detail = censusFirstLine(fmt.Sprintf("panic: %v", r))
 				}
 				if result == "" {
 					result = "build-error"
 				}
 				censusWriteRow(t, out, censusRow(name, result, portCount, refCount, detail))
 			}()
-
-			grammarJSON, err := os.ReadFile(filepath.Join(root, name, "src", "grammar.json"))
-			if err != nil {
-				detail = censusFirstLine(err.Error())
-				t.Fatal(err)
-			}
-			manifest, err := os.ReadFile(filepath.Join(root, name, "MANIFEST"))
-			if err != nil {
-				detail = censusFirstLine(err.Error())
-				t.Fatal(err)
-			}
-			abi, err := censusABI(manifest)
-			if err != nil {
-				detail = censusFirstLine(err.Error())
-				t.Fatal(err)
-			}
-
-			b, err := censusPortBuild(name, grammarJSON, abi)
-			if err != nil {
-				detail = censusFirstLine(err.Error())
-				t.Fatalf("%v", err)
-			}
-			symbolMap := make([]int, len(b.layout.SymbolMap))
-			for i, s := range b.layout.SymbolMap {
-				symbolMap[i] = int(s)
-			}
-			// The port's Language writes C's end-of-input step (since #2008),
-			// which is what cmd/ts2go reads from parser.c, so the census
-			// compares b.lang directly.
-			lines, err := ref.LanguageRecords(b.lang, ref.Extra{SymbolMap: symbolMap, MaxAliasSequenceLength: -1}, "L4")
-			if err != nil {
-				detail = censusFirstLine(err.Error())
-				t.Fatalf("records: %v", err)
-			}
-			port := ref.Without(lines, func(s string) bool { return !isL4OrL5(s) })
-			portCount = len(port)
-
-			allRefLines, err := censusLayerReference(t, root, name, grammarJSON, "parser.c", "L4")
-			if err != nil {
-				detail = censusFirstLine(err.Error())
-				t.Fatalf("%v", err)
-			}
-			refLines := ref.Without(allRefLines, func(s string) bool { return !isL4OrL5(s) })
-			refCount = len(refLines)
-
-			d := ref.Compare(port, refLines)
-			if d != nil {
-				result = "differs"
-				detail = fmt.Sprintf("differing records %d | %s | %d | %d | %s | %s", censusDifferingRecords(port, refLines), d.Section, d.Index, d.Field, d.PortField, d.RefField)
-				return
-			}
-
-			lexDetail, lexErr := censusCheckLexAgainstC(b.layout, filepath.Join(root, name))
-			if lexErr != nil {
-				result = "build-error"
-				detail = censusFirstLine(lexErr.Error())
-				t.Fatalf("%v", lexErr)
-			}
-			if lexDetail != "" {
-				result = "lex-differs"
-				detail = lexDetail
-				return
-			}
-			result = "equal"
-			detail = ""
+			result, detail, portCount, refCount = censusOneGrammar(root, name)
 		})
 	}
+}
+
+// censusPortOnlyOne runs the per-grammar body of TestCensusPortOnly and
+// returns its row result and detail. It never calls t.Fatal: a missing
+// grammar.json, MANIFEST or abi line stays a build-error row, as in
+// censusOneGrammar, and a panic recovered here is census-crashed.
+func censusPortOnlyOne(root, name string) (result, detail string) {
+	result = "build-error"
+	defer func() {
+		if r := recover(); r != nil {
+			result = "census-crashed"
+			detail = censusFirstLine(fmt.Sprintf("panic: %v", r))
+		}
+	}()
+	grammarJSON, err := os.ReadFile(filepath.Join(root, name, "src", "grammar.json"))
+	if err != nil {
+		detail = censusFirstLine(err.Error())
+		return result, detail
+	}
+	manifest, err := os.ReadFile(filepath.Join(root, name, "MANIFEST"))
+	if err != nil {
+		detail = censusFirstLine(err.Error())
+		return result, detail
+	}
+	abi, err := censusABI(manifest)
+	if err != nil {
+		detail = censusFirstLine(err.Error())
+		return result, detail
+	}
+	_, portErr := censusPortBuildFn(name, grammarJSON, abi)
+	return censusPortOnlyResult(censusGeneratorError(root, name), portErr)
 }
 
 // TestCensusPortOnly runs only the port build (the censusPortBuild path,
@@ -501,40 +567,19 @@ func TestCensusPortOnly(t *testing.T) {
 	out := os.Getenv(censusOutEnv)
 	for _, name := range names {
 		t.Run(name, func(t *testing.T) {
-			result := "build-error"
-			detail := ""
+			result, detail := "", ""
 			defer func() {
 				if r := recover(); r != nil {
 					t.Logf("census %s: panic: %v", name, r)
-					detail = censusFirstLine(fmt.Sprint(r))
-					if result == "" {
-						result = "build-error"
-					}
+					result = "census-crashed"
+					detail = censusFirstLine(fmt.Sprintf("panic: %v", r))
 				}
 				if result == "" {
 					result = "build-error"
 				}
 				censusWriteRow(t, out, censusRow(name, result, 0, 0, detail))
 			}()
-
-			grammarJSON, err := os.ReadFile(filepath.Join(root, name, "src", "grammar.json"))
-			if err != nil {
-				detail = censusFirstLine(err.Error())
-				t.Fatal(err)
-			}
-			manifest, err := os.ReadFile(filepath.Join(root, name, "MANIFEST"))
-			if err != nil {
-				detail = censusFirstLine(err.Error())
-				t.Fatal(err)
-			}
-			abi, err := censusABI(manifest)
-			if err != nil {
-				detail = censusFirstLine(err.Error())
-				t.Fatal(err)
-			}
-
-			_, portErr := censusPortBuild(name, grammarJSON, abi)
-			result, detail = censusPortOnlyResult(censusGeneratorError(root, name), portErr)
+			result, detail = censusPortOnlyOne(root, name)
 		})
 	}
 }
@@ -687,7 +732,7 @@ func TestCensusLayerReference_MissingParserReturnsError(t *testing.T) {
 	}
 	// A nonexistent ts2go fails at exec instead of doing any real work.
 	t.Setenv(l2TS2GoEnv, filepath.Join(t.TempDir(), "no-ts2go"))
-	lines, err := censusLayerReference(t, root, "badgrammar", grammarJSON, "parser.c", "L4")
+	lines, err := censusLayerReference(root, "badgrammar", grammarJSON, "parser.c", "L4")
 	if err == nil {
 		t.Fatalf("censusLayerReference without parser.c: got %d lines, want an error", len(lines))
 	}
@@ -803,5 +848,115 @@ func TestCensusCheckLexAgainstC_EqualAndRangeMismatch(t *testing.T) {
 	}
 	if !strings.Contains(detail, "ranges differ") {
 		t.Errorf("range mismatch: got detail %q, want a ranges-differ detail", detail)
+	}
+}
+
+func writeCensusGrammarRef(t *testing.T, root, name, grammarJSON string) {
+	t.Helper()
+	dir := filepath.Join(root, name, "src")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "grammar.json"), []byte(grammarJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, name, "MANIFEST"), []byte("abi 14\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCensusOneGrammar_BuildErrorKeepsPortDetail(t *testing.T) {
+	root := t.TempDir()
+	writeCensusGrammarRef(t, root, "json", "{")
+	result, detail, portCount, refCount := censusOneGrammar(root, "json")
+	if result != "build-error" {
+		t.Fatalf("result: got %q, want build-error", result)
+	}
+	if !strings.HasPrefix(detail, "prepare:") {
+		t.Errorf("detail: got %q, want the port's prepare: message", detail)
+	}
+	if portCount != 0 || refCount != 0 {
+		t.Errorf("counts: got %d/%d, want 0/0", portCount, refCount)
+	}
+}
+
+func TestCensusOneGrammar_PanicIsCensusCrashed(t *testing.T) {
+	cases := []struct {
+		name string
+		fn   func(name string, grammarJSON []byte, abi int) (*l5Build, error)
+		want string
+	}{
+		{
+			name: "panic propagates out of the build",
+			fn: func(name string, grammarJSON []byte, abi int) (*l5Build, error) {
+				panic("forced census panic")
+			},
+			want: "forced census panic",
+		},
+		{
+			name: "panic returned as censusPanicError",
+			fn: func(name string, grammarJSON []byte, abi int) (*l5Build, error) {
+				return nil, &censusPanicError{value: "forced port panic"}
+			},
+			want: "forced port panic",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeCensusGrammarRef(t, root, "json", "{}")
+			saved := censusPortBuildFn
+			censusPortBuildFn = tc.fn
+			defer func() { censusPortBuildFn = saved }()
+			result, detail, _, _ := censusOneGrammar(root, "json")
+			if result != "census-crashed" {
+				t.Fatalf("result: got %q, want census-crashed", result)
+			}
+			if !strings.Contains(detail, tc.want) {
+				t.Errorf("detail: got %q, want it to contain %q", detail, tc.want)
+			}
+		})
+	}
+}
+
+func TestCensusPortOnlyOne_MissingGrammarIsBuildError(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "json"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "json", "MANIFEST"), []byte("abi 14\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	result, detail := censusPortOnlyOne(root, "json")
+	if result != "build-error" {
+		t.Fatalf("result: got %q, want build-error", result)
+	}
+	if detail == "" {
+		t.Error("detail: got empty, want the missing-file message")
+	}
+}
+
+func TestCensusCompareRecords_NoRecordsIsBuildError(t *testing.T) {
+	cases := []struct {
+		name           string
+		port, refLines []string
+		want           string
+	}{
+		{"both empty", nil, nil, "build-error"},
+		{"port empty", nil, []string{"L4\tcounts\t3"}, "build-error"},
+		{"reference empty", []string{"L4\tcounts\t3"}, nil, "build-error"},
+		{"equal records", []string{"L4\tcounts\t3"}, []string{"L4\tcounts\t3"}, "equal"},
+		{"differing records", []string{"L4\tcounts\t3"}, []string{"L4\tcounts\t4"}, "differs"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			result, detail := censusCompareRecords(tc.port, tc.refLines)
+			if result != tc.want {
+				t.Fatalf("result: got %q, want %q (detail %q)", result, tc.want, detail)
+			}
+			if tc.want == "build-error" && detail != "no L4/L5 records compared" {
+				t.Errorf("detail: got %q, want %q", detail, "no L4/L5 records compared")
+			}
+		})
 	}
 }

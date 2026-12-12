@@ -3,6 +3,7 @@ package tablebuild
 import (
 	"encoding/binary"
 	"errors"
+	"runtime"
 	"testing"
 
 	"github.com/odvcencio/gotreesitter/internal/lexbuild"
@@ -349,4 +350,67 @@ func TestClosureMembershipWork(t *testing.T) {
 			t.Fatalf("EOF and normal additions share info %+v", adds[0].info)
 		}
 	})
+}
+
+// TestItemKeyMapWideProductionAllocationLinear: building the key map of one
+// wide production must do linear allocation work. The refinement by prefix
+// copies used to allocate one complete prefix per dot (about 5*n*n/2 bytes
+// for n identical steps); the measured TotalAlloc growth must stay under a
+// linear bound that a per-dot copy cannot meet.
+func TestItemKeyMapWideProductionAllocationLinear(t *testing.T) {
+	const n = 4000
+	steps := make([]lexbuild.ProductionStep, n)
+	for i := range steps {
+		steps[i] = plainStep(term(0))
+	}
+	sg := &lexbuild.SyntaxGrammar{}
+	addVariable(sg, "v", prod(steps...))
+	// Warm up lazy runtime and map internals before measuring.
+	_ = NewItemKeyMap(sg)
+	runtime.GC()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	m := NewItemKeyMap(sg)
+	runtime.ReadMemStats(&after)
+	if m.prefixExtensions != n+1 {
+		t.Fatalf("prefix extensions = %d, want %d", m.prefixExtensions, n+1)
+	}
+	got := after.TotalAlloc - before.TotalAlloc
+	bound := uint64(256*n + (1 << 20))
+	if got > bound {
+		t.Fatalf("wide production allocation = %d bytes, want <= %d (linear bound)", got, bound)
+	}
+}
+
+// TestClosureMembershipComparisonsLinear: the closure precomputation must
+// do O(1) comparison work per membership probe. It counts the calls to the
+// comparison primitives (transitiveClosureAddition.eq and
+// closureAdditionKeyOf) that any membership scan has to use, so a reinstated
+// linear scan over the additions of a root with K >= 1,000 distinct
+// additions (about K*K/2 eq calls) fails, while the map lookup (one key
+// computation per probe) passes.
+func TestClosureMembershipComparisonsLinear(t *testing.T) {
+	const k = 1000
+	sg := &lexbuild.SyntaxGrammar{}
+	root := make([]prodSpec, 0, k)
+	for i := 1; i <= k; i++ {
+		root = append(root, prod(plainStep(nonTerm(i)), plainStep(term(0))))
+	}
+	addVariable(sg, "r0", root...)
+	for i := 1; i <= k; i++ {
+		addVariable(sg, "r", prod(plainStep(term(0))))
+	}
+	lg := &lexbuild.LexicalGrammar{Variables: []lexbuild.LexicalVariable{
+		{Ident: "x", Kind: lexbuild.VarNamed},
+	}}
+	keyMap := NewItemKeyMap(sg)
+	before := closureComparisonCalls.Load()
+	b := buildClosureBuilder(t, sg, lg, nil, keyMap)
+	calls := closureComparisonCalls.Load() - before
+	if got := len(b.transitiveClosureAdditions[0]); got < k {
+		t.Fatalf("root additions = %d, want at least %d distinct additions", got, k)
+	}
+	if calls > b.membershipProbes+16 {
+		t.Fatalf("comparison calls = %d, want <= probes+16 = %d", calls, b.membershipProbes+16)
+	}
 }
