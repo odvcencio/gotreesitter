@@ -52,8 +52,11 @@ has two tiers. The scope job `exhaustive_parity_scope` decides the tier once
   nightly and on manual runs (10.6 minutes on a ready pull request on 24
   November 2026). `grammar-receipts.yml` stays on pull requests: it is limited
   to the changed grammars (at most 8) or a 3-grammar smoke set (1.9 job-minutes
-  on the same pull request). `repository-hygiene.yml` runs on every pull
-  request. `cross-platform-smoke.yml` and `perf-scan-gate.yml` never ran on pull
+  on the same pull request). `harness-image.yml` builds the cgo harness image
+  fresh on `main` and caches it for the Docker jobs in `ci.yml`; it runs daily
+  and when the Dockerfile or the runner script changes, and never on a pull
+  request. `repository-hygiene.yml` runs on every pull request.
+  `cross-platform-smoke.yml` and `perf-scan-gate.yml` never ran on pull
   requests.
 
 In the table, PR means any pull request, push means a push to `main` or
@@ -68,14 +71,13 @@ when `build` does not bind a job's result.
 |---|---|---|---|---|
 | `exhaustive_parity_scope` | both | every run | yes |  |
 | `build` | both | every run | is the gate |  |
-| `compile` | light | PR, push, manual run, nightly | yes |  |
-| `admission_route_equality_fuzz` | light | PR, push, manual run, nightly | yes |  |
-| `draft_focused_tests` | light | PR, push, manual run, nightly | yes |  |
+| `compile` | light | PR, push, manual run, nightly | yes | parts `build`, `guards`, `vet` (no test-compile part: `vet` type-checks every test file); on hosted runners the compile-only steps use `-p=$(nproc)` and staticcheck uses `GOMAXPROCS=$(nproc)`, while self-hosted runners keep the workflow `GOMAXPROCS=2` / `-p=1` limits |
+| `admission_route_equality_fuzz` | light | PR, push, manual run, nightly | yes | advisory only since the seed-corpus step was removed: its one remaining step (bounded live fuzzing) cannot fail the job; the fuzz target's seed corpus runs in `draft-correctness` |
 | `parity_report` | light | PR, push, manual run, nightly | yes |  |
 | `perf_scan_budget` | light | PR, push, manual run, nightly | yes |  |
 | `glr_gss_demotion_scaling_gate` | light | PR, push, manual run, nightly | yes |  |
 | `counter_ledger` | light | PR, push, manual run, nightly | yes | the light tier gates on the one-sided 2% check and prints a `::notice::` when the committed file differs from a fresh measurement; a heavy run fails on any difference (`--stale fail`) |
-| `draft-correctness` | light | PR, push, manual run, nightly | yes |  |
+| `draft-correctness` | light | PR, push, manual run, nightly | yes | runs its suite with `-json` to a `$RUNNER_TEMP` file, then a pass-event step requires a top-level pass for each moved test (see below) |
 | `freshness` | light | PR, push, manual run, nightly | yes |  |
 | `apidiff` | light | PR, push, manual run, nightly | yes |  |
 | `pr_commit_buildability` | light | PR | yes |  |
@@ -100,6 +102,55 @@ when `build` does not bind a job's result.
 | `perf-regression` | heavy | PR with `ci:full` | no |  |
 | `nightly_failure_issue` | reporting | nightly, after `build` | no | never changes the verdict |
 | `census` (`tablebuild-census.yml`) | scheduled | weekly (Monday 06:00 UTC), manual dispatch | no | runs `cgo_harness/docker/tablebuild_census.sh --strict` in the parity container |
+
+### Moved tests and the pass-event check
+
+The duplicate runs that repeated tests already run in full by
+`draft-correctness` are gone: the `focused_tests` job, the compile
+`Test Compile` part, the `Test route reachability table` build step, the
+guards incremental-invariant sessions step, and the route-equality
+seed-corpus step. Every moved test now runs in `draft-correctness`, which
+runs `. ./internal/engine ./grammars ./grammars/runtime
+./roottest/admission ./roottest/bench ./roottest/parse` with no `-run`
+filter (so `go test` also runs the fuzz target's seed corpus):
+
+| Moved test | Now runs in |
+|---|---|
+| `TestIssue454ReconstructedSessionMatrix` (`roottest/parse`) | `draft-correctness` |
+| `TestIncrementalInvariantProbeLedger` (`roottest/parse`) | `draft-correctness` |
+| `TestIncrementalNoEditAllocations` (`roottest/parse`) | `draft-correctness` |
+| `TestRouteReachabilityTable` (`roottest/admission`) | `draft-correctness` |
+| `FuzzAdmissionRouteEquality` seeds (`roottest/admission`) | `draft-correctness` |
+| `TestLookupActionIndexSmallUsesDenseTokenRows` (`internal/engine`) | `draft-correctness` |
+| `TestLookupActionIndexSmallUsesFullTokenRowsForOtherLanguages` (`internal/engine`) | `draft-correctness` |
+| `TestLookupActionIndexSmallUsesFullSymbolRowsForGo` (`internal/engine`) | `draft-correctness` |
+
+`draft-correctness` runs that suite with `-json` (after `-count=1`), teeing
+the events to `$RUNNER_TEMP/draft-correctness-go-test.json` and printing
+each event's `Output` field live, under `shell: bash` with
+`set -euo pipefail`. The next step, `if: ${{ !cancelled() }}`, runs
+`.github/scripts/require_test_passes.py --json "$json"` with the eight
+`package:Test` names above. The check succeeds only when every name has a
+`pass` event with that exact package and that exact top-level test; a skip,
+a fail, a missing test, a pass in another package, or a subtest-only pass
+fails the step. The script's own contract tests
+(`.github/scripts/require_test_passes_test.py`) run as a guards step of the
+`compile` job.
+
+The `parity-cgo` step "Lexer and grammar locked-C regressions" has the
+per-name version of the same check: each case arm is a space-separated list
+of full test names, the `-run` value is built as `^(name1|name2|...)$` from
+that list, each grammar's output is teed to
+`$RUNNER_TEMP/lexer-regressions-<grammar>.log`, and
+`require_test_passes.py --text "$log" $tests` then requires a top-level
+`--- PASS:` line for every listed name. Four names that no longer exist
+were removed from that loop (`TestAWKDispatchBlockerRoutes`,
+`TestAWKDispatchBlockerReceiptDocument`,
+`TestYAMLOneBytePrintableEOFAdmissionMatchesLockedC`, and
+`TestOCamlCommentEOFLockedCParity`, along with the `awk` grammar). The
+`cmd/citestplan -stale-run-names` check now also reads those case arms, so
+a rename there is caught before the run as well as by the PASS check
+during it.
 
 The sections below are dated records. Where one says that a job blocks every
 pull request, the table above now decides.
@@ -766,16 +817,49 @@ CLI cannot emit ABI 15. `tree-sitter-cli` 0.24.7 works inside that
 fallback range today. A CLI version bump needs its own parity validation
 pass. That work is out of scope for this network-flake fix.
 
-### Build once per job
+### Build once, then cache the harness image
 
 Jobs that call `cgo_harness/docker/run_parity_in_docker.sh` more than once
-used to rebuild the image on every call. `run_parity_in_docker.sh` now
-takes a `--build-only` flag that builds the image and exits without
-starting a container. Each multi-call job (`compact-t3-oracle-cgo`,
-`parity-cgo`, `parity-cgo-exhaustive`) runs one "Build cgo harness image"
-step with `--build-only`, then passes `--no-build` on every later call in
-that job. Single-call jobs (`merge-event-census-cgo`,
-`perf-scan-gate.yml`'s `fleet` job) are unchanged.
+used to rebuild the image on every call. `run_parity_in_docker.sh` takes a
+`--build-only` flag that makes sure an up-to-date image exists and exits
+without starting a container. Each multi-call job (`parity-cgo`,
+`parity-cgo-exhaustive`) runs one "Build cgo harness image" step with
+`--build-only`, then passes `--no-build` on every later call in that job.
+
+The image is also built fresh on `main` by `harness-image.yml`: daily at
+02:45 UTC, and when `cgo_harness/docker/Dockerfile`,
+`cgo_harness/docker/run_parity_in_docker.sh` or the workflow itself
+changes on a push to `main`. That workflow saves the image under
+`cgo-harness-image-<recipe digest>-<date>-<run id>`; the run id keeps
+each cache key unique, because a cache key can never be overwritten.
+Every Docker job in `ci.yml` that builds the image (`editor_latency`,
+`ts2go_blob_freshness`, `grammar-lock-stamp-receipts-cgo`,
+`ccore-equality-cgo`, `parity-cgo` and `parity-cgo-exhaustive`) restores
+the newest entry for the current recipe digest and loads it before its
+first `run_parity_in_docker.sh` call.
+
+`run_parity_in_docker.sh --print-recipe-digest` prints the recipe
+digest (the Dockerfile bytes, the fixed build arguments and the host
+architecture), and `docker build` labels the image
+`org.gotreesitter.harness-recipe=<digest>`. When the script builds, it
+skips the build only if that label matches the digest exactly, and
+rebuilds whenever it does not: no image at all, an empty or different
+label, or a `COPY`/`ADD` instruction the digest cannot cover. A failed
+load of a restored archive likewise never fails a job; the script then
+builds the image as before. `cgo_harness/docker/run_parity_in_docker_label_test.sh`
+covers the matching, missing, empty, different, uncovered-`COPY` and
+digest-printing cases with a mock `docker` binary.
+
+The apt and npm installs in the Dockerfile (lines 20, 57 and 77) are
+therefore frozen for up to a day, until the next scheduled build on
+`main`. A pull request never saves the image, so a recipe change
+reaches pull requests only after it lands on `main`; a
+`workflow_dispatch` run on a branch saves into that branch's cache
+scope, which only that branch's own runs can read. If a scheduled
+build fails, `harness-image.yml` files or updates an issue titled
+`Nightly harness image build failed` with the run link. Without it, a
+broken image build would go unnoticed while pull requests quietly fell
+back to building.
 
 ### Retry policy for transient pulls
 

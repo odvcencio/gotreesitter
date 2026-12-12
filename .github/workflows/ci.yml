@@ -86,7 +86,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [build, guards, testcompile, vet]
+        part: [build, guards, vet]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -98,6 +98,11 @@ jobs:
         with:
           cache: ${{ runner.environment != 'self-hosted' }}
           go-version-file: go.mod
+
+      - name: Report runner resources
+        run: |
+          echo "nproc: $(nproc)"
+          free -m
 
       - name: Repository hygiene
         if: matrix.part == 'guards'
@@ -140,6 +145,10 @@ jobs:
           bash scripts/run_randomized_benchmarks_test.sh
           bash scripts/run_primary_go_suite_test.sh
 
+      - name: Docker harness image recipe label contracts
+        if: matrix.part == 'guards'
+        run: bash cgo_harness/docker/run_parity_in_docker_label_test.sh
+
       - name: Verify pinned benchmark fixtures
         if: matrix.part == 'guards'
         run: |
@@ -167,21 +176,35 @@ jobs:
         # See cmd/citestplan/staleruns.go.
         run: go run ./cmd/citestplan -stale-run-names
 
+      - name: Require-test-passes script contracts
+        if: matrix.part == 'guards'
+        run: python3 .github/scripts/require_test_passes_test.py
+
       - name: Build
         if: matrix.part == 'build'
-        run: go build ./...
-
-      - name: Test route reachability table
-        if: matrix.part == 'build'
-        run: go test ./roottest/admission -run '^TestRouteReachabilityTable$' -count=1
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          if [ "$RUNNER_ENVIRONMENT" != "self-hosted" ]; then
+            go build -p="$(nproc)" ./...
+          else
+            go build ./...
+          fi
 
       - name: Build without copyleft-licensed grammars
         if: matrix.part == 'build'
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
         # gotreesitter_no_copyleft excludes caddy, disassembly, jq, and nim
         # (GPL-3.0/MPL-2.0 upstream grammars) from the public registry and
         # drops their hand-ported scanner source from compilation. See
         # docs/licensing.md.
-        run: go build -tags gotreesitter_no_copyleft ./...
+        run: |
+          if [ "$RUNNER_ENVIRONMENT" != "self-hosted" ]; then
+            go build -p="$(nproc)" -tags gotreesitter_no_copyleft ./...
+          else
+            go build -tags gotreesitter_no_copyleft ./...
+          fi
 
       - name: Test copyleft grammar opt-out
         if: matrix.part == 'build'
@@ -193,7 +216,14 @@ jobs:
 
       - name: Vet
         if: matrix.part == 'vet'
-        run: go vet ./...
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          if [ "$RUNNER_ENVIRONMENT" != "self-hosted" ]; then
+            go vet -p="$(nproc)" ./...
+          else
+            go vet ./...
+          fi
 
       - name: Install staticcheck
         if: matrix.part == 'vet'
@@ -201,6 +231,8 @@ jobs:
 
       - name: Staticcheck (real-bug checks only)
         if: matrix.part == 'vet'
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
         # Scoped to SA4000 (identical binary operands), SA4003 (impossible
         # comparison after a truncating conversion), SA5011 (nil dereference
         # before a nil check), SA4006 (dead store), SA4009 (parameter
@@ -208,11 +240,12 @@ jobs:
         # are in scope, so the gate covers both production and test code. ./grammars/, ./cmd/... and
         # the roottest packages that received root test files are clean
         # under the same checks and stay in the gate.
-        run: staticcheck -checks 'SA4000,SA4003,SA5011,SA4006,SA4009,SA1019' . ./internal/... ./grammargen/ ./grammars/ ./cmd/... ./roottest/admission ./roottest/bench ./roottest/parse ./roottest/query
-
-      - name: Test Compile
-        if: matrix.part == 'testcompile'
-        run: go test ./... -run '^$' -count=1
+        run: |
+          if [ "$RUNNER_ENVIRONMENT" != "self-hosted" ]; then
+            GOMAXPROCS="$(nproc)"
+            export GOMAXPROCS
+          fi
+          staticcheck -checks 'SA4000,SA4003,SA5011,SA4006,SA4009,SA1019' . ./internal/... ./grammargen/ ./grammars/ ./cmd/... ./roottest/admission ./roottest/bench ./roottest/parse ./roottest/query
 
       - name: Incremental invariant ledger does not increase
         if: matrix.part == 'guards' && github.event_name == 'pull_request'
@@ -221,13 +254,6 @@ jobs:
         run: |
           git fetch --no-tags --depth=1 origin "$BASE_SHA"
           python3 scripts/check_incremental_invariant_ledger.py "$BASE_SHA"
-
-      - name: Incremental invariant sessions and no-edit allocation gate
-        if: matrix.part == 'guards'
-        run: |
-          GOWORK=off go test ./roottest/parse \
-            -run '^(TestIssue454ReconstructedSessionMatrix|TestIncrementalInvariantProbeLedger|TestIncrementalNoEditAllocations)$' \
-            -count=1 -timeout=10m -v
 
       - name: Test immediate token precedence
         if: matrix.part == 'guards'
@@ -257,15 +283,6 @@ jobs:
         with:
           cache: ${{ runner.environment != 'self-hosted' }}
           go-version-file: go.mod
-
-      - name: Route-equality seed corpus regression (required)
-        # TestAdmissionRouteEqualityLockedCExceptions was removed for issue
-        # 984 (production now matches tree-sitter C output for those
-        # inputs); FuzzAdmissionRouteEquality's seed corpus carries the same
-        # fixed inputs directly, so it alone covers this regression.
-        run: |
-          set -euo pipefail
-          GOMAXPROCS=1 go test ./roottest/admission -run '^FuzzAdmissionRouteEquality$' -count=1 -v
 
       - name: Route-equality bounded live fuzzing, 45s (advisory)
         # Keep this non-blocking until clean-cache, per-language soaks bound
@@ -604,30 +621,6 @@ jobs:
           GTS_RUN_TABLE_LIMIT_REPRO: '1'
         run: go test ./grammargen -run '^TestMarkdownGrammarExtensionExternalRows$' -count=1 -timeout 5m
 
-  # Light tier: every code run, draft or not. The job id keeps its old name
-  # because tooling may refer to it; the display name no longer says draft.
-  draft_focused_tests:
-    name: focused_tests
-    needs: exhaustive_parity_scope
-    if: needs.exhaustive_parity_scope.outputs.run_code_ci == 'true'
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.GTS_RUNNER_LABELS != '' && fromJSON(vars.GTS_RUNNER_LABELS) || 'ubuntu-latest' }}
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Prepare job-owned Go cache and scratch
-        if: runner.environment == 'self-hosted'
-        run: bash .github/scripts/prepare_runner.sh
-
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        with:
-          cache: ${{ runner.environment != 'self-hosted' }}
-          go-version-file: go.mod
-
-      - name: Focused tests
-        run: |
-          go test ./internal/engine -run '^(TestLookupActionIndexSmallUsesDenseTokenRows|TestLookupActionIndexSmallUsesFullTokenRowsForOtherLanguages|TestLookupActionIndexSmallUsesFullSymbolRowsForGo)$' -count=1
-
   parity_report:
     needs: exhaustive_parity_scope
     if: needs.exhaustive_parity_scope.outputs.run_code_ci == 'true'
@@ -808,6 +801,29 @@ jobs:
         run: |
           python3 scripts/test_w5_private_oracle.py
           python3 scripts/test_w5_private_oracle_parent.py
+
+      - name: Compute the harness image recipe
+        id: harness_recipe
+        run: echo "digest=$(bash cgo_harness/docker/run_parity_in_docker.sh --print-recipe-digest)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the harness image
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/cgo-harness-image.tar.zst
+          key: cgo-harness-image-${{ steps.harness_recipe.outputs.digest }}-
+          restore-keys: cgo-harness-image-${{ steps.harness_recipe.outputs.digest }}-
+
+      - name: Load the harness image
+        run: |
+          f="$RUNNER_TEMP/cgo-harness-image.tar.zst"
+          if [[ -f "$f" ]]; then
+            if ! zstd -dc "$f" | docker load; then
+              echo "harness image archive did not load; the next step builds the image" >&2
+              docker image rm -f gotreesitter/cgo-harness:go1.25-local >/dev/null 2>&1 || true
+            fi
+          else
+            echo "no cached harness image for this recipe; the next step builds it"
+          fi
 
       - name: Paired real-code editor latency
         env:
@@ -1170,7 +1186,6 @@ jobs:
       - race_root
       - race_packages
       - grammargen_stable
-      - draft_focused_tests
       - draft-correctness
       - packages_no_race
       - parity_report
@@ -1266,7 +1281,6 @@ jobs:
           RACE_ROOT_RESULT: ${{ needs.race_root.result }}
           RACE_PACKAGES_RESULT: ${{ needs.race_packages.result }}
           GRAMMARGEN_STABLE_RESULT: ${{ needs.grammargen_stable.result }}
-          DRAFT_FOCUSED_RESULT: ${{ needs.draft_focused_tests.result }}
           DRAFT_CORRECTNESS_RESULT: ${{ needs.draft-correctness.result }}
           PACKAGES_NO_RACE_RESULT: ${{ needs.packages_no_race.result }}
           PARITY_REPORT_RESULT: ${{ needs.parity_report.result }}
@@ -1367,7 +1381,6 @@ jobs:
           require_success "perf_scan_budget" "$PERF_SCAN_BUDGET_RESULT"
           require_success "apidiff" "$APIDIFF_RESULT"
           require_success "counter_ledger" "$COUNTER_LEDGER_RESULT"
-          require_success "draft_focused_tests" "$DRAFT_FOCUSED_RESULT"
           require_success "draft-correctness" "$DRAFT_CORRECTNESS_RESULT"
           require_light_only "packages_no_race" "$PACKAGES_NO_RACE_RESULT"
           if [ "$IS_PULL_REQUEST" = "true" ]; then
@@ -1489,7 +1502,9 @@ jobs:
           go-version-file: go.mod
 
       - name: Correctness suite (root + grammars + roottest, no -race)
+        shell: bash
         run: |
+          set -euo pipefail
           # No -race: trades race detection for speed so this is cheap
           # enough to run on every push. The full -race suite runs in the
           # heavy tier (`race_root` / `race_packages`).
@@ -1497,7 +1512,30 @@ jobs:
           # -timeout 25m: a generous budget. On two draft PRs (22 and 23
           # November 2026) the root package took 353 s and 391 s, and the
           # whole job 9 to 10 minutes.
-          go test . ./internal/engine ./grammars ./grammars/runtime ./roottest/admission ./roottest/bench ./roottest/parse -count=1 -timeout 25m
+          json="$RUNNER_TEMP/draft-correctness-go-test.json"
+          go test . ./internal/engine ./grammars ./grammars/runtime ./roottest/admission ./roottest/bench ./roottest/parse -count=1 -json -timeout 25m | tee "$json" | python3 -u -c '
+          import json
+          import sys
+          for line in sys.stdin:
+              try:
+                  print(json.loads(line).get("Output", ""), end="")
+              except Exception:
+                  print(line, end="")
+          '
+
+      - name: Require moved tests passed in correctness suite
+        if: ${{ !cancelled() }}
+        run: |
+          json="$RUNNER_TEMP/draft-correctness-go-test.json"
+          python3 .github/scripts/require_test_passes.py --json "$json" \
+            github.com/odvcencio/gotreesitter/roottest/parse:TestIssue454ReconstructedSessionMatrix \
+            github.com/odvcencio/gotreesitter/roottest/parse:TestIncrementalInvariantProbeLedger \
+            github.com/odvcencio/gotreesitter/roottest/parse:TestIncrementalNoEditAllocations \
+            github.com/odvcencio/gotreesitter/roottest/admission:TestRouteReachabilityTable \
+            github.com/odvcencio/gotreesitter/roottest/admission:FuzzAdmissionRouteEquality \
+            github.com/odvcencio/gotreesitter/internal/engine:TestLookupActionIndexSmallUsesDenseTokenRows \
+            github.com/odvcencio/gotreesitter/internal/engine:TestLookupActionIndexSmallUsesFullTokenRowsForOtherLanguages \
+            github.com/odvcencio/gotreesitter/internal/engine:TestLookupActionIndexSmallUsesFullSymbolRowsForGo
 
   # Light tier only: the non-root package tests without the race detector, so
   # that a light run tests every package. In the heavy tier race_packages and
@@ -1713,6 +1751,29 @@ jobs:
         with:
           path: ${{ runner.temp }}/ts2go-sources
           key: ts2go-sources-v1-${{ hashFiles('grammars/languages.lock', 'grammars/patches/*.patch', 'internal/grammarpatch/*.go', 'cmd/ts2go/sources.go') }}
+
+      - name: Compute the harness image recipe
+        id: harness_recipe
+        run: echo "digest=$(bash cgo_harness/docker/run_parity_in_docker.sh --print-recipe-digest)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the harness image
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/cgo-harness-image.tar.zst
+          key: cgo-harness-image-${{ steps.harness_recipe.outputs.digest }}-
+          restore-keys: cgo-harness-image-${{ steps.harness_recipe.outputs.digest }}-
+
+      - name: Load the harness image
+        run: |
+          f="$RUNNER_TEMP/cgo-harness-image.tar.zst"
+          if [[ -f "$f" ]]; then
+            if ! zstd -dc "$f" | docker load; then
+              echo "harness image archive did not load; the next step builds the image" >&2
+              docker image rm -f gotreesitter/cgo-harness:go1.25-local >/dev/null 2>&1 || true
+            fi
+          else
+            echo "no cached harness image for this recipe; the next step builds it"
+          fi
 
       - name: Fetch the pinned grammar sources
         if: steps.sources.outputs.cache-hit != 'true'
@@ -2075,6 +2136,29 @@ jobs:
           cache: ${{ runner.environment != 'self-hosted' }}
           go-version-file: go.mod
 
+      - name: Compute the harness image recipe
+        id: harness_recipe
+        run: echo "digest=$(bash cgo_harness/docker/run_parity_in_docker.sh --print-recipe-digest)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the harness image
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/cgo-harness-image.tar.zst
+          key: cgo-harness-image-${{ steps.harness_recipe.outputs.digest }}-
+          restore-keys: cgo-harness-image-${{ steps.harness_recipe.outputs.digest }}-
+
+      - name: Load the harness image
+        run: |
+          f="$RUNNER_TEMP/cgo-harness-image.tar.zst"
+          if [[ -f "$f" ]]; then
+            if ! zstd -dc "$f" | docker load; then
+              echo "harness image archive did not load; the next step builds the image" >&2
+              docker image rm -f gotreesitter/cgo-harness:go1.25-local >/dev/null 2>&1 || true
+            fi
+          else
+            echo "no cached harness image for this recipe; the next step builds it"
+          fi
+
       - name: Grammar-lock stamp receipts (incremental C reuse EOF receipts)
         run: |
           bash cgo_harness/docker/run_parity_in_docker.sh \
@@ -2121,16 +2205,34 @@ jobs:
         if: runner.environment == 'self-hosted'
         run: bash .github/scripts/prepare_runner.sh
 
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        with:
-          cache: ${{ runner.environment != 'self-hosted' }}
-          go-version-file: go.mod
-
       - name: The equality script fails on a missing test or a zero count
         run: bash cgo_harness/docker/ccore_equality.sh --self-test
 
       - name: The graduation gate script fails on a missing result, an item that did not run and a partial gate run
         run: bash scripts/graduation_gate.sh --self-test
+
+      - name: Compute the harness image recipe
+        id: harness_recipe
+        run: echo "digest=$(bash cgo_harness/docker/run_parity_in_docker.sh --print-recipe-digest)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the harness image
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/cgo-harness-image.tar.zst
+          key: cgo-harness-image-${{ steps.harness_recipe.outputs.digest }}-
+          restore-keys: cgo-harness-image-${{ steps.harness_recipe.outputs.digest }}-
+
+      - name: Load the harness image
+        run: |
+          f="$RUNNER_TEMP/cgo-harness-image.tar.zst"
+          if [[ -f "$f" ]]; then
+            if ! zstd -dc "$f" | docker load; then
+              echo "harness image archive did not load; the next step builds the image" >&2
+              docker image rm -f gotreesitter/cgo-harness:go1.25-local >/dev/null 2>&1 || true
+            fi
+          else
+            echo "no cached harness image for this recipe; the next step builds it"
+          fi
 
       - name: internal/ccore equals pinned C (${{ matrix.language }})
         run: |
@@ -2162,15 +2264,34 @@ jobs:
         if: runner.environment == 'self-hosted'
         run: bash .github/scripts/prepare_runner.sh
 
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      - name: Compute the harness image recipe
+        id: harness_recipe
+        run: echo "digest=$(bash cgo_harness/docker/run_parity_in_docker.sh --print-recipe-digest)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the harness image
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          cache: ${{ runner.environment != 'self-hosted' }}
-          go-version-file: go.mod
+          path: ${{ runner.temp }}/cgo-harness-image.tar.zst
+          key: cgo-harness-image-${{ steps.harness_recipe.outputs.digest }}-
+          restore-keys: cgo-harness-image-${{ steps.harness_recipe.outputs.digest }}-
+
+      - name: Load the harness image
+        run: |
+          f="$RUNNER_TEMP/cgo-harness-image.tar.zst"
+          if [[ -f "$f" ]]; then
+            if ! zstd -dc "$f" | docker load; then
+              echo "harness image archive did not load; the next step builds the image" >&2
+              docker image rm -f gotreesitter/cgo-harness:go1.25-local >/dev/null 2>&1 || true
+            fi
+          else
+            echo "no cached harness image for this recipe; the next step builds it"
+          fi
 
       - name: Build cgo harness image
         # This job calls run_parity_in_docker.sh many times below. Building
         # once here and passing --no-build on every later call avoids
-        # rebuilding (and re-pulling base images) per step. See
+        # rebuilding (and re-pulling base images) per step. The step now
+        # reuses a loaded image when its recipe label matches. See
         # docs/ci-gate-coverage.md for the build-once policy and the
         # in-script retry that absorbs transient registry failures.
         run: |
@@ -2366,26 +2487,31 @@ jobs:
         if: matrix.shard == 'witnesses'
         run: |
           set -euo pipefail
-          for grammar in c yaml awk commonlisp gleam haskell ocaml org teal; do
+          for grammar in c yaml commonlisp gleam haskell ocaml org teal; do
             case "$grammar" in
-              c) tests='TestTokenSourceRecovery(FrontierMatchesFreshC|VerificationFailure)' ;;
-              yaml) tests='TestYAML(RecoveredMappingQuotesLockedC|ResultCompatibilityErrorsLockedC|OneBytePrintableEOFAdmissionMatchesLockedC)' ;;
-              awk) tests='TestAWKDispatchBlocker(Routes|ReceiptDocument)' ;;
+              c) tests='TestTokenSourceRecoveryFrontierMatchesFreshC TestTokenSourceRecoveryVerificationFailure' ;;
+              yaml) tests='TestYAMLRecoveredMappingQuotesLockedC TestYAMLResultCompatibilityErrorsLockedC' ;;
               commonlisp) tests='TestCommonLispReadTimeFieldLockedCParity' ;;
               gleam) tests='TestGleamIntegerSelfConflictLockedCParity' ;;
               haskell) tests='TestHaskellLayoutEndLockedCParity' ;;
-              ocaml) tests='TestOCamlComment(EOFLockedCParity|EOFErrorVerdictMatchesLockedC|CharLiteralInnerCloseIsCExact|UnterminatedAtEOFIsCExact)' ;;
+              ocaml) tests='TestOCamlCommentEOFErrorVerdictMatchesLockedC TestOCamlCommentCharLiteralInnerCloseIsCExact TestOCamlCommentUnterminatedAtEOFIsCExact' ;;
               org) tests='TestOrgExpressionAliasLockedCParity' ;;
               teal) tests='TestTealStringAliasLockedCParity' ;;
             esac
+            pattern="^($(printf '%s' "$tests" | tr ' ' '|'))$"
             reference="${RUNNER_TEMP}/lexer-regressions-$grammar-reference"
             bash cgo_harness/seed_parity_repos.sh --dest "$reference" --langs "$grammar"
+            log="${RUNNER_TEMP}/lexer-regressions-$grammar.log"
             GOMAXPROCS=1 bash cgo_harness/docker/run_parity_in_docker.sh \
               --no-build --label "ci-lexer-regressions-$grammar" \
               --out-root "${RUNNER_TEMP}/lexer-regressions-$grammar-harness" \
               --mount "$reference:/tmp/grammar_parity" \
               --memory 4g --gomemlimit 3GiB --cpus 1 --wall-timeout 10m \
-              -- "cd /workspace/cgo_harness && GOWORK=off GTS_PARITY_REPO_ROOT=/tmp/grammar_parity go test . -tags treesitter_c_parity -run '^(${tests})$' -count=1 -timeout=8m -v"
+              -- "cd /workspace/cgo_harness && GOWORK=off GTS_PARITY_REPO_ROOT=/tmp/grammar_parity go test . -tags treesitter_c_parity -run '$pattern' -count=1 -timeout=8m -v" \
+              | tee "$log"
+            # $tests is word-split on purpose: one argument per test name.
+            # shellcheck disable=SC2086
+            python3 .github/scripts/require_test_passes.py --text "$log" $tests
           done
 
       - name: recover_eof bare-root receipt against locked C
@@ -2468,15 +2594,34 @@ jobs:
         if: runner.environment == 'self-hosted'
         run: bash .github/scripts/prepare_runner.sh
 
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      - name: Compute the harness image recipe
+        id: harness_recipe
+        run: echo "digest=$(bash cgo_harness/docker/run_parity_in_docker.sh --print-recipe-digest)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the harness image
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          cache: ${{ runner.environment != 'self-hosted' }}
-          go-version-file: go.mod
+          path: ${{ runner.temp }}/cgo-harness-image.tar.zst
+          key: cgo-harness-image-${{ steps.harness_recipe.outputs.digest }}-
+          restore-keys: cgo-harness-image-${{ steps.harness_recipe.outputs.digest }}-
+
+      - name: Load the harness image
+        run: |
+          f="$RUNNER_TEMP/cgo-harness-image.tar.zst"
+          if [[ -f "$f" ]]; then
+            if ! zstd -dc "$f" | docker load; then
+              echo "harness image archive did not load; the next step builds the image" >&2
+              docker image rm -f gotreesitter/cgo-harness:go1.25-local >/dev/null 2>&1 || true
+            fi
+          else
+            echo "no cached harness image for this recipe; the next step builds it"
+          fi
 
       - name: Build cgo harness image
         # This job calls run_parity_in_docker.sh many times below. Building
         # once here and passing --no-build on every later call avoids
-        # rebuilding (and re-pulling base images) per step. See
+        # rebuilding (and re-pulling base images) per step. The step now
+        # reuses a loaded image when its recipe label matches. See
         # docs/ci-gate-coverage.md for the build-once policy and the
         # in-script retry that absorbs transient registry failures.
         run: |

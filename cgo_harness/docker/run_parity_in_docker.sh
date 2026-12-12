@@ -33,6 +33,9 @@ BUILD_ONLY=0
 PARITY_RUN='^TestParityFreshParse$|^TestParityIncrementalParse$|^TestParityHasNoErrors$|^TestParityIssue3Repros$|^TestParityGLRCanaryGo$|^TestParityGLRCanarySet$|^TestParityGLRCapPressureTopLanguages$|^TestParityHighlight$'
 STRICT_SCALA=0
 BUILD_IMAGE=1
+PRINT_RECIPE_DIGEST=0
+RECIPE_DIGEST=""
+IMAGE_REUSED=0
 EXTRA_MOUNTS=()
 SKIP_CHOWN="${GTS_DOCKER_SKIP_CHOWN:-0}"
 HOST_UID="$(id -u)"
@@ -80,6 +83,10 @@ Options:
                          no container. Use this once per CI job that calls
                          this script more than once, then pass --no-build
                          on the later invocations in that job.
+  --print-recipe-digest  Print the sha256 recipe digest of the harness
+                         image (the Dockerfile, the fixed build arguments
+                         and the host architecture) and exit, without
+                         touching Docker.
   --mount <src:dst[:ro]> Add an extra bind mount. Use this for external
                          corpus workspaces needed by custom commands.
   --no-chown             Skip the full-tree ownership pass over the workspace
@@ -119,6 +126,41 @@ Artifacts are written to <out-root>/<timestamp>[-<label>]/:
   - inspect.json
   - metadata.txt
 EOF
+}
+
+# recipe_digest prints the sha256 of the harness image recipe: the bytes of
+# $SCRIPT_DIR/Dockerfile, the exact docker build arguments apart from -t
+# and --label (today only the context directory, named by the fixed string
+# below), and uname -m, each followed by a newline. The digest is stored
+# on the built image as the org.gotreesitter.harness-recipe label, so a
+# later run or a restored cached image can be reused only when it matches.
+recipe_digest() {
+  local build_args="build-args:context=cgo_harness/docker"
+  local arch
+  arch="$(uname -m)"
+  if command -v sha256sum >/dev/null 2>&1; then
+    { cat "$SCRIPT_DIR/Dockerfile"; printf '\n%s\n%s\n' "$build_args" "$arch"; } | sha256sum | awk '{print $1}'
+  else
+    { cat "$SCRIPT_DIR/Dockerfile"; printf '\n%s\n%s\n' "$build_args" "$arch"; } | shasum -a 256 | awk '{print $1}'
+  fi
+}
+
+# recipe_uncovered_instruction prints the first COPY or ADD instruction in
+# the Dockerfile that has no --from=, and returns 0. It returns 1 when
+# every COPY/ADD copies from another build stage, so the digest above
+# covers all build inputs. Instructions are parsed case-insensitively at
+# the start of a line, allowing leading spaces.
+recipe_uncovered_instruction() {
+  local line lower
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    lower="${line,,}"
+    lower="${lower#"${lower%%[![:space:]]*}"}"
+    if [[ "$lower" =~ ^(copy|add)([[:space:]]|$) ]] && [[ "$lower" != *"--from="* ]]; then
+      printf '%s\n' "$line"
+      return 0
+    fi
+  done < "$SCRIPT_DIR/Dockerfile"
+  return 1
 }
 
 CUSTOM_CMD=()
@@ -213,6 +255,10 @@ while [[ $# -gt 0 ]]; do
       BUILD_ONLY=1
       shift
       ;;
+    --print-recipe-digest)
+      PRINT_RECIPE_DIGEST=1
+      shift
+      ;;
     --mount)
       EXTRA_MOUNTS+=("$2")
       shift 2
@@ -233,6 +279,11 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+if [[ "$PRINT_RECIPE_DIGEST" == "1" ]]; then
+  recipe_digest
+  exit 0
+fi
 
 if [[ ! -x "$WORKTREE_PATH_GUARD" ]]; then
   echo "worktree path guard is not executable: $WORKTREE_PATH_GUARD" >&2
@@ -296,7 +347,7 @@ build_image_with_retry() {
   log="$(mktemp "${TMPDIR:-/tmp}/gotreesitter-docker-build.XXXXXX")"
   while true; do
     set +e
-    docker build -t "$IMAGE_TAG" "$SCRIPT_DIR" >"$log" 2>&1
+    docker build --label "org.gotreesitter.harness-recipe=$RECIPE_DIGEST" -t "$IMAGE_TAG" "$SCRIPT_DIR" >"$log" 2>&1
     local status=$?
     set -e
     cat "$log"
@@ -322,11 +373,33 @@ build_image_with_retry() {
 }
 
 if [[ "$BUILD_IMAGE" == "1" ]]; then
-  build_image_with_retry
+  RECIPE_DIGEST="$(recipe_digest)"
+  uncovered_instruction="$(recipe_uncovered_instruction || true)"
+  existing_label=""
+  if [[ -z "$uncovered_instruction" ]]; then
+    if inspected_label="$(docker image inspect --format '{{ index .Config.Labels "org.gotreesitter.harness-recipe" }}' "$IMAGE_TAG" 2>/dev/null)"; then
+      existing_label="$inspected_label"
+    fi
+  fi
+  if [[ -n "$uncovered_instruction" ]]; then
+    echo "warning: Dockerfile instruction '$uncovered_instruction' copies files the recipe digest cannot cover; building harness image" >&2
+    echo "building harness image (recipe ${RECIPE_DIGEST:0:12})"
+    build_image_with_retry
+  elif [[ "$existing_label" == "$RECIPE_DIGEST" ]]; then
+    IMAGE_REUSED=1
+    echo "harness image up to date (recipe ${RECIPE_DIGEST:0:12}); not rebuilding"
+  else
+    echo "building harness image (recipe ${RECIPE_DIGEST:0:12})"
+    build_image_with_retry
+  fi
 fi
 
 if [[ "$BUILD_ONLY" == "1" ]]; then
-  echo "image built: $IMAGE_TAG"
+  if [[ "$IMAGE_REUSED" == "1" ]]; then
+    echo "image ready: $IMAGE_TAG"
+  else
+    echo "image built: $IMAGE_TAG"
+  fi
   exit 0
 fi
 
