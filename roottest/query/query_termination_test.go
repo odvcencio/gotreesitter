@@ -109,3 +109,44 @@ func runPublicNullableSiblingRepeatWitness(t *testing.T) {
 		}
 	}
 }
+
+// TestPublicNullableAlternationArmRepeatRejected covers RF-2022b-1 on the
+// public query path: a multi-step optional alternation arm repeated with
+// '+' or '*' must be rejected with a source-located error, matching the
+// internal compiler. The same alternation without '?' must still compile.
+func TestPublicNullableAlternationArmRepeatRejected(t *testing.T) {
+	lang := grammars.JsonLanguage()
+
+	for _, suffix := range []string{"+", "*"} {
+		source := `[((number) (string))? (pair)]` + suffix
+		quantPos := strings.Index(source, suffix)
+		q, err := gotreesitter.NewQuery(source, lang)
+		if err == nil {
+			_ = q
+			t.Fatalf("NewQuery(%q) unexpectedly succeeded, want nullable repetition rejection", source)
+		}
+		wantPosition := fmt.Sprintf("position %d", quantPos)
+		if !strings.Contains(err.Error(), wantPosition) {
+			t.Fatalf("NewQuery(%q) error = %q, want it to contain %q", source, err.Error(), wantPosition)
+		}
+	}
+
+	control := `[((number) (string)) (pair)]+`
+	cq, err := gotreesitter.NewQuery(control, lang)
+	if err != nil {
+		t.Fatalf("NewQuery(%q) error = %v, want success", control, err)
+	}
+	for _, input := range []string{"", "1", `[1,"a"]`} {
+		tree, perr := gotreesitter.NewParser(lang).Parse([]byte(input))
+		if perr != nil {
+			t.Fatalf("parse %q for %q: %v", input, control, perr)
+		}
+		cur := cq.Exec(tree.RootNode(), lang, []byte(input))
+		for {
+			if _, ok := cur.NextMatch(); !ok {
+				break
+			}
+		}
+		tree.Release()
+	}
+}

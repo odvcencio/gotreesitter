@@ -223,6 +223,86 @@ func TestCompileRejectsZeroStepAndNullableCycles(t *testing.T) {
 	}
 }
 
+// TestNullableAlternationArmRepeatRejected covers RF-2022b-1: a multi-step
+// optional alternation arm repeated with '+' or '*' is nullable even though
+// alternation linking overwrites the arm's original skip destination, so
+// the zero-consumption check must see through the replaced links. The same
+// alternation without '?' consumes a node and must still compile and match.
+func TestNullableAlternationArmRepeatRejected(t *testing.T) {
+	lang := minimalTestLanguage()
+
+	for _, tc := range []struct {
+		name   string
+		suffix string
+	}{
+		{name: "plus", suffix: "+"},
+		{name: "star", suffix: "*"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := `[((number) (string))? (pair)]` + tc.suffix
+			wantOffset := uint32(strings.Index(source, tc.suffix))
+			res := compileWithTerminationTimeout(lang, source)
+			if res.panicVal != nil {
+				t.Fatalf("Compile(%q) panicked or timed out: %v", source, res.panicVal)
+			}
+			if res.err == nil {
+				t.Fatalf("Compile(%q) unexpectedly succeeded with %d steps, want nullable repetition rejection", source, len(res.q.steps))
+			}
+			if res.err.Kind != ErrorStructure {
+				t.Fatalf("Compile(%q) error kind = %s, want %s (offset %d)", source, res.err.Kind, ErrorStructure, res.err.Offset)
+			}
+			if res.err.Offset != wantOffset {
+				t.Fatalf("Compile(%q) error offset = %d, want %d (kind %s)", source, res.err.Offset, wantOffset, res.err.Kind)
+			}
+		})
+	}
+
+	t.Run("enclosing_sequence_plus", func(t *testing.T) {
+		source := `([((number) (string))? (pair)] (document)?)+`
+		wantOffset := uint32(strings.LastIndex(source, "+"))
+		res := compileWithTerminationTimeout(lang, source)
+		if res.panicVal != nil {
+			t.Fatalf("Compile(%q) panicked or timed out: %v", source, res.panicVal)
+		}
+		if res.err == nil {
+			t.Fatalf("Compile(%q) unexpectedly succeeded with %d steps, want nullable repetition rejection", source, len(res.q.steps))
+		}
+		if res.err.Offset != wantOffset {
+			t.Fatalf("Compile(%q) error offset = %d, want %d (kind %s)", source, res.err.Offset, wantOffset, res.err.Kind)
+		}
+	})
+
+	t.Run("control_consuming_alternation_repeat_matches", func(t *testing.T) {
+		source := `[((number) (string)) (pair)]+`
+		res := compileWithTerminationTimeout(lang, source)
+		if res.panicVal != nil {
+			t.Fatalf("Compile(%q) panicked or timed out: %v", source, res.panicVal)
+		}
+		if res.err != nil {
+			t.Fatalf("Compile(%q) error = %v, want success", source, res.err)
+		}
+		if res.q == nil {
+			t.Fatalf("Compile(%q) returned nil query", source)
+		}
+		number := &synthNode{id: 1, sym: 1, named: true, startByte: 0, endByte: 1}
+		str := &synthNode{id: 2, sym: 2, named: true, startByte: 1, endByte: 2}
+		pair := &synthNode{id: 3, sym: 8, named: true, startByte: 2, endByte: 3}
+		root := &synthNode{id: 0, sym: 6, named: true, startByte: 0, endByte: 3, children: []*synthNode{number, str, pair}}
+		cur := NewGenericCursor[*synthNode, *synthCursor]()
+		cur.Exec(res.q, newSynthCursor(lang, root), false)
+		matches := 0
+		for {
+			if _, ok := cur.NextMatch(); !ok {
+				break
+			}
+			matches++
+		}
+		if matches == 0 {
+			t.Fatalf("Compile(%q) produced no match on a number/string/pair tree, steps=%+v", source, res.q.steps)
+		}
+	})
+}
+
 // TestPropagateFallibilityFollowsForwardAlternative covers RF-2022-1: the
 // fallibility walk in C/query.c:2066-2074 follows alternativeIndex links to
 // later steps, so a fallible first arm whose forward alternative is

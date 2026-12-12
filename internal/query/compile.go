@@ -186,6 +186,11 @@ type Query struct {
 	language                          *Language
 	wildcardRootPatternCount          uint16
 	hasSkippedWildcardRoot            bool
+	// nullableArmEnds is compile-time scratch recording, for each
+	// alternation arm start step that can match empty, its arm-end
+	// step index. It is cleared before analysis; it is not part of
+	// the compiled plan and keeps queryStep at C's 32-byte width.
+	nullableArmEnds map[int]int
 
 	// Compiled standard text predicates per pattern (lazily built on first use).
 	textPredicates [][]textPredicate
@@ -700,8 +705,9 @@ func (q *Query) parsePredicate(st *stream, strBuf *[]byte) parseErr {
 // traversed from start to end without consuming a node. It follows only
 // forward alternative links (skip links and alternation choices, stored
 // as alternative_index by C/query.c:2980-3015), the sequential exit from a
-// pass-through repeat step, and the sequential bypass of a step whose
-// alternative is a skip link. A concrete matching step consumes its node
+// pass-through repeat step, the sequential bypass of a step whose
+// alternative is a skip link, and recorded nullable alternation arm
+// exits (nullableArmEnds). A concrete matching step consumes its node
 // and blocks the path. This Go guard rejects nullable repetition that
 // would form an executable epsilon cycle; the pinned C code contains the
 // analogous links with no such guard, so it claims no C rejection.
@@ -724,6 +730,12 @@ func (q *Query) stepRangeHasZeroConsumptionPath(start, end int) bool {
 		step := &q.steps[cur]
 		if step.alternativeIndex != NoStep {
 			alt := int(step.alternativeIndex)
+			if alt > cur && alt <= end && !visited[alt-start] {
+				visited[alt-start] = true
+				stack = append(stack, alt)
+			}
+		}
+		if alt, ok := q.nullableArmEnds[cur]; ok {
 			if alt > cur && alt <= end && !visited[alt-start] {
 				visited[alt-start] = true
 				stack = append(stack, alt)
@@ -804,6 +816,41 @@ func (q *Query) parsePattern(
 			branchCQ = branchCQ[:0]
 		}
 		q.steps = q.steps[:len(q.steps)-1]
+
+		// Record each arm's nullability before the linking below
+		// replaces its alternative_index: a multi-step optional arm
+		// (for example ((number) (string))?) otherwise loses its
+		// skip destination, and the zero-consumption check for an
+		// enclosing '+'/'*' would miss the empty match (C/query.c:
+		// 2424-2481 contains the analogous linking with no guard).
+		// The recorded exit is the arm-end placeholder step, whose
+		// own alternative link leads past the alternation, so the
+		// check carries the arm through enclosing sequences and
+		// repetitions.
+		for i, armStart := range branchStepIndices {
+			armEnd := len(q.steps)
+			if i+1 < len(branchStepIndices) {
+				armEnd = branchStepIndices[i+1] - 1
+			}
+			armCanMatchEmpty := false
+			for si := armStart; si < armEnd; si++ {
+				astep := &q.steps[si]
+				if astep.alternativeIsSkip || astep.isPassThrough || astep.armPredID != 0 {
+					armCanMatchEmpty = true
+					break
+				}
+				if _, ok := q.nullableArmEnds[si]; ok {
+					armCanMatchEmpty = true
+					break
+				}
+			}
+			if armCanMatchEmpty && q.stepRangeHasZeroConsumptionPath(armStart, armEnd) {
+				if q.nullableArmEnds == nil {
+					q.nullableArmEnds = make(map[int]int)
+				}
+				q.nullableArmEnds[armStart] = armEnd
+			}
+		}
 
 		for i := 0; i < len(branchStepIndices)-1; i++ {
 			stepIdx := branchStepIndices[i]
@@ -1375,6 +1422,8 @@ func CompileWithOptions(lang *Language, source string, opts CompileOptions) (*Qu
 			q.steps[i].alternativeIndex = uint16(copyIdx)
 		}
 	}
+
+	q.nullableArmEnds = nil
 
 	if errOffset, ok := q.analyzePatterns(opts.AllowImpossiblePatterns); !ok {
 		return nil, &CompileError{Kind: ErrorStructure, Offset: errOffset}
