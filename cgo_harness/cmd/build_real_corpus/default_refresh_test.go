@@ -107,3 +107,69 @@ func TestFailedRefreshCleansTemporaryWorkDir(t *testing.T) {
 		t.Fatalf("failed refresh leaked temporary work dirs: %v", leftovers)
 	}
 }
+
+func refreshSource(t *testing.T, lock string) (string, string) {
+	src := t.TempDir()
+	gitRun(t, src, "init")
+	mustWriteSizedText(t, filepath.Join(src, "examples", "new.go"), 900)
+	head := commitTestRepo(t, src, "new")
+	mustWriteText(t, lock, "go "+src+" "+head+"\n")
+	return src, head
+}
+
+func readRefreshManifest(t *testing.T, out string) corpusManifest {
+	data, err := os.ReadFile(filepath.Join(out, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m corpusManifest
+	if err = json.Unmarshal(data, &m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func TestCorruptRefresh(t *testing.T) {
+	bin := buildCorpusBinary(t)
+	out, lock, tmp, _, _ := seedFailedDefaultRefresh(t)
+	refreshSource(t, lock)
+	mustWriteText(t, filepath.Join(out, "manifest.json"), "{")
+	t.Setenv("GTS_PARITY_REPO_CACHE", "")
+	cmd := exec.Command(bin, "-lock", lock, "-langs", "go", "-out", out, "-merge-existing")
+	if data, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(data), "load existing manifest") {
+		t.Fatalf("merge %s %v", data, err)
+	}
+	if code := runCorpusBinaryDefaultRefresh(t, bin, out, lock, tmp); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	if m := readRefreshManifest(t, out); len(m.Entries) != 1 || m.Entries[0].SourcePath != "examples/new.go" {
+		t.Fatalf("entries %+v", m.Entries)
+	}
+}
+
+func TestMaterializationRefresh(t *testing.T) {
+	bin := buildCorpusBinary(t)
+	out, lock, work, old, hash := seedFailedDefaultRefresh(t)
+	src, head := refreshSource(t, lock)
+	repo := filepath.Join(work, "repos", safeName("go-"+shortCommit(head)))
+	if err := checkoutRepoAtCommit(src, head, repo); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, repo, "update-index", "--skip-worktree", "examples/new.go")
+	mustWriteText(t, filepath.Join(repo, "examples", "new.go"), strings.Repeat("changed\n", 100))
+	if status := gitOutputTest(t, repo, "status", "--porcelain"); status != "" {
+		t.Fatal(status)
+	}
+	cmd := exec.Command(bin, "-lock", lock, "-langs", "go", "-out", out, "-work-dir", work, "-repo-cache", "")
+	data, err := cmd.CombinedOutput()
+	exit, ok := err.(*exec.ExitError)
+	if !ok || exit.ExitCode() != 2 || !strings.Contains(string(data), `materialize "go" failed`) || !strings.Contains(string(data), "examples/new.go") {
+		t.Fatalf("%v %s", err, data)
+	}
+	if got, err := os.ReadFile(filepath.Join(out, "go", "old.go")); err != nil || string(got) != old {
+		t.Fatalf("old generation %q %v", got, err)
+	}
+	if m := readRefreshManifest(t, out); len(m.Entries) != 1 || m.Entries[0].SHA256 != hash || m.Entries[0].SourcePath != "old.go" {
+		t.Fatalf("entries %+v", m.Entries)
+	}
+}

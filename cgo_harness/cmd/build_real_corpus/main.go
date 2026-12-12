@@ -58,7 +58,7 @@ type corpusFile struct {
 	// small minimum only through an explicit exception (exact-path
 	// selection or the CMake highlight witness), never ordinary files.
 	UndersizedWitness bool
-	// PinnedCommit/PinnedRepoURL carry a profile source's expected
+	// PinnedCommit/PinnedRepoURL carry a profile or cache source's expected
 	// commit through selection and materialization. Candidates with a
 	// pinned commit must be committed regular files at that commit;
 	// empty means unpinned (primary lock entry or local cache handling).
@@ -214,7 +214,12 @@ func run() error {
 	// preserve the previous entries for failed languages.
 	existing, existingOK, err := loadExistingCorpusManifest(manifestPath)
 	if err != nil {
-		return fmt.Errorf("load existing manifest: %v", err)
+		var syntax *json.SyntaxError
+		var mismatch *json.UnmarshalTypeError
+		if mergeExisting || (!errors.As(err, &syntax) && !errors.As(err, &mismatch)) {
+			return fmt.Errorf("load existing manifest: %v", err)
+		}
+		fmt.Fprintf(os.Stderr, "[warn] ignoring invalid existing manifest: %v\n", err)
 	}
 	existingManifest, hasExistingManifest = existing, existingOK
 
@@ -346,36 +351,6 @@ func run() error {
 		return fmt.Errorf("corpus refresh failed for %d language(s): %s (prior published generations preserved)", len(failedLanguages), strings.Join(failedLanguages, ", "))
 	}
 	return nil
-}
-
-func resetCorpusLanguageOutput(outDir, lang string) (string, error) {
-	cleanName := safeName(lang)
-	if cleanName != lang || cleanName == "file" {
-		return "", fmt.Errorf("unsafe language name %q", lang)
-	}
-	targetPath := filepath.Join(outDir, cleanName)
-	absOut, err := filepath.Abs(outDir)
-	if err != nil {
-		return "", err
-	}
-	absTarget, err := filepath.Abs(targetPath)
-	if err != nil {
-		return "", err
-	}
-	rel, err := filepath.Rel(absOut, absTarget)
-	if err != nil {
-		return "", err
-	}
-	if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("language output %q escapes %q", absTarget, absOut)
-	}
-	if err := os.RemoveAll(absTarget); err != nil {
-		return "", err
-	}
-	if err := os.MkdirAll(absTarget, 0o755); err != nil {
-		return "", err
-	}
-	return targetPath, nil
 }
 
 func loadExistingCorpusManifest(path string) (corpusManifest, bool, error) {
@@ -755,7 +730,7 @@ func sourceRepoURL(cf corpusFile, primaryRoot string, entry lockEntry, cache map
 	if sameDir(cf.SourceRoot, primaryRoot) {
 		return primarySourceMetadata(cf, primaryRoot, entry, cache).URL
 	}
-	return repoMetadataForRoot(cf.SourceRoot, cache).URL
+	return "local:" + filepath.Base(cf.SourceRoot)
 }
 
 func sourceRepoCommit(cf corpusFile, primaryRoot string, entry lockEntry, cache map[string]repoMetadata) string {
@@ -768,7 +743,7 @@ func sourceRepoCommit(cf corpusFile, primaryRoot string, entry lockEntry, cache 
 	if sameDir(cf.SourceRoot, primaryRoot) {
 		return primarySourceMetadata(cf, primaryRoot, entry, cache).Commit
 	}
-	return repoMetadataForRoot(cf.SourceRoot, cache).Commit
+	return ""
 }
 
 func repoMetadataForRoot(root string, cache map[string]repoMetadata) repoMetadata {
@@ -777,15 +752,12 @@ func repoMetadataForRoot(root string, cache map[string]repoMetadata) repoMetadat
 		return meta
 	}
 	base := filepath.Base(root)
-	meta := repoMetadata{
-		URL:    strings.TrimSpace(gitOutput(root, "config", "--get", "remote.origin.url")),
-		Commit: strings.TrimSpace(gitOutput(root, "rev-parse", "HEAD")),
-	}
-	if meta.URL == "" {
-		meta.URL = "local:" + base
-	}
-	if meta.Commit == "" {
-		meta.Commit = inferredLocalCacheCommit(base)
+	meta := repoMetadata{URL: "local:" + base}
+	if isGitRepo(root) {
+		if remote := strings.TrimSpace(gitOutput(root, "config", "--get", "remote.origin.url")); remote != "" {
+			meta.URL = remote
+		}
+		meta.Commit = strings.TrimSpace(gitOutput(root, "rev-parse", "--verify", "HEAD"))
 	}
 	cache[root] = meta
 	return meta
@@ -1164,6 +1136,22 @@ const (
 )
 
 func collectCandidatesWithMatchersFromRoot(sourceRoot, walkRoot string, exts, names, paths []string, maxBytes int, minSmallBytes int, includeFixtures bool) ([]corpusFile, error) {
+	return collectTreeCandidates(sourceRoot, walkRoot, "", exts, names, paths, maxBytes, minSmallBytes, includeFixtures)
+}
+
+func collectTreeCandidates(sourceRoot, walkRoot, commit string, exts, names, paths []string, maxBytes, minSmallBytes int, includeFixtures bool) ([]corpusFile, error) {
+	var committed map[string]int64
+	if commit != "" {
+		files, err := realcorpus.CommittedRegularFiles(sourceRoot, commit)
+		if err != nil {
+			return nil, err
+		}
+		committed = make(map[string]int64, len(files))
+		for _, f := range files {
+			committed[f.Path] = f.Size
+		}
+	}
+
 	if minSmallBytes <= 0 {
 		minSmallBytes = defaultSmallMin
 	}
@@ -1255,6 +1243,14 @@ func collectCandidatesWithMatchersFromRoot(sourceRoot, walkRoot string, exts, na
 			return
 		}
 		size := info.Size()
+		// Eligibility follows the bytes published, even after checkout conversion.
+		if committed != nil {
+			blobSize, ok := committed[relSlash]
+			if !ok || blobSize < 0 {
+				return
+			}
+			size = blobSize
+		}
 		if size > int64(maxBytes) {
 			return
 		}
@@ -1374,7 +1370,7 @@ func collectLanguageCorpusCandidates(
 	var candidates []corpusFile
 	var err error
 	if !externalOnly {
-		candidates, err = collectCandidatesWithMatchersFromRoot(repoDir, repoDir, candidateExts, candidateNames, candidatePaths, maxBytes, minSmallBytes, includeFixtures)
+		candidates, err = collectTreeCandidates(repoDir, repoDir, entry.Commit, candidateExts, candidateNames, candidatePaths, maxBytes, minSmallBytes, includeFixtures)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1421,28 +1417,10 @@ func collectCandidatesFromProfileSources(sources []profileSource, checkoutRoot s
 			}
 			walkRoot = resolved
 		}
-		candidates, err := collectCandidatesWithMatchersFromRoot(repoDir, walkRoot, exts, names, paths, maxBytes, minSmallBytes, includeFixtures)
+		pinned, err := collectPinnedCandidates(repoDir, walkRoot, src.Commit, src.RepoURL, exts, names, paths, maxBytes, minSmallBytes, includeFixtures)
 		if err != nil {
 			failures = append(failures, fmt.Sprintf("%s@%s: %v", src.RepoURL, shortCommit(src.Commit), err))
 			continue
-		}
-		committed, err := realcorpus.CommittedRegularFiles(repoDir, src.Commit)
-		if err != nil {
-			failures = append(failures, fmt.Sprintf("%s@%s: enumerate committed files: %v", src.RepoURL, shortCommit(src.Commit), err))
-			continue
-		}
-		committedSet := make(map[string]struct{}, len(committed))
-		for _, cf := range committed {
-			committedSet[cf.Path] = struct{}{}
-		}
-		pinned := make([]corpusFile, 0, len(candidates))
-		for _, c := range candidates {
-			if _, ok := committedSet[filepath.ToSlash(c.RelPath)]; !ok {
-				continue
-			}
-			c.PinnedCommit = strings.TrimSpace(src.Commit)
-			c.PinnedRepoURL = strings.TrimSpace(src.RepoURL)
-			pinned = append(pinned, c)
 		}
 		out = appendUniqueCorpusFiles(out, pinned)
 	}
@@ -1450,6 +1428,21 @@ func collectCandidatesFromProfileSources(sources []profileSource, checkoutRoot s
 		return nil, errors.New(strings.Join(failures, "; "))
 	}
 	return out, nil
+}
+
+func collectPinnedCandidates(root, walkRoot, commit, url string, exts, names, paths []string, maxBytes, minSmallBytes int, includeFixtures bool) ([]corpusFile, error) {
+	if strings.TrimSpace(commit) == "" {
+		return nil, errors.New("missing pinned commit")
+	}
+	candidates, err := collectTreeCandidates(root, walkRoot, commit, exts, names, paths, maxBytes, minSmallBytes, includeFixtures)
+	if err != nil {
+		return nil, err
+	}
+	for i := range candidates {
+		candidates[i].PinnedCommit = strings.TrimSpace(commit)
+		candidates[i].PinnedRepoURL = strings.TrimSpace(url)
+	}
+	return candidates, nil
 }
 
 func collectCandidatesFromRepoCache(repoCachePath, primaryRepoDir string, exts []string, names []string, paths []string, maxBytes int, minSmallBytes int, includeFixtures bool) ([]corpusFile, error) {
@@ -1466,7 +1459,13 @@ func collectCandidatesFromRepoCache(repoCachePath, primaryRepoDir string, exts [
 		if sameDir(root, primaryRepoDir) || filepath.Base(filepath.Clean(root)) == primaryBase {
 			continue
 		}
-		candidates, err := collectCandidatesWithMatchersFromRoot(root, root, exts, names, paths, maxBytes, minSmallBytes, includeFixtures)
+		var candidates []corpusFile
+		if isGitRepo(root) {
+			meta := repoMetadataForRoot(root, map[string]repoMetadata{})
+			candidates, err = collectPinnedCandidates(root, root, meta.Commit, meta.URL, exts, names, paths, maxBytes, minSmallBytes, includeFixtures)
+		} else {
+			candidates, err = collectCandidatesWithMatchersFromRoot(root, root, exts, names, paths, maxBytes, minSmallBytes, includeFixtures)
+		}
 		if err != nil {
 			continue
 		}
@@ -1479,6 +1478,11 @@ func discoverRepoRoots(root string) ([]string, error) {
 	root = filepath.Clean(root)
 	if strings.TrimSpace(root) == "" {
 		return nil, nil
+	}
+	if st, err := os.Lstat(root); err != nil {
+		return nil, err
+	} else if !st.IsDir() {
+		return nil, fmt.Errorf("invalid cache root %q", root)
 	}
 	if isGitRepo(root) {
 		return []string{root}, nil
@@ -1500,7 +1504,13 @@ func discoverRepoRoots(root string) ([]string, error) {
 }
 
 func isGitRepo(path string) bool {
-	return strings.TrimSpace(gitOutput(path, "rev-parse", "--show-toplevel")) != ""
+	st, err := os.Lstat(path)
+	if err != nil || !st.IsDir() {
+		return false
+	}
+	top := strings.TrimSpace(gitOutput(path, "rev-parse", "--show-toplevel"))
+	info, err := os.Stat(top)
+	return err == nil && os.SameFile(st, info)
 }
 
 func needsRepoCacheFallback(candidates []corpusFile, minMedium, minLarge int) bool {
@@ -1882,6 +1892,9 @@ func looksGenericSourcePath(relPath string, includeFixtures bool) bool {
 func selectFilesByBucket(candidates []corpusFile, maxPerBucket, minSmall, minMedium, minLarge int) []selectedCorpusFile {
 	small, medium, large := make([]corpusFile, 0), make([]corpusFile, 0), make([]corpusFile, 0)
 	for _, cf := range candidates {
+		if cf.UndersizedWitness {
+			continue
+		}
 		switch classifyBucket(cf, minSmall, minMedium, minLarge) {
 		case "small":
 			small = append(small, cf)

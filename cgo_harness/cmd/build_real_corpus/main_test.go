@@ -499,7 +499,7 @@ func TestCollectCandidatesFromPlainRepoCacheDirectoryAddsCandidates(t *testing.T
 	if got, want := meta.URL, "local:sample-repo-deadbeef"; got != want {
 		t.Fatalf("URL = %q, want %q", got, want)
 	}
-	if got, want := meta.Commit, "deadbeef"; got != want {
+	if got, want := meta.Commit, ""; got != want {
 		t.Fatalf("Commit = %q, want %q", got, want)
 	}
 }
@@ -726,11 +726,15 @@ func TestResetCorpusLanguageOutputRemovesOnlySelectedLanguage(t *testing.T) {
 	mustWriteText(t, filepath.Join(selected, "stale.go"), "stale")
 	mustWriteText(t, filepath.Join(sibling, "keep.py"), "keep")
 
-	got, err := resetCorpusLanguageOutput(root, "go")
+	stage, err := createCorpusLanguageStage(root, "go")
 	if err != nil {
-		t.Fatalf("resetCorpusLanguageOutput: %v", err)
+		t.Fatal(err)
 	}
-	if got != selected {
+	if err := publishCorpusLanguageOutput(stage, root, "go"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := corpusLanguageOutputPath(root, "go")
+	if err != nil || got != selected {
 		t.Fatalf("output = %q, want %q", got, selected)
 	}
 	if entries, err := os.ReadDir(selected); err != nil || len(entries) != 0 {
@@ -740,7 +744,7 @@ func TestResetCorpusLanguageOutputRemovesOnlySelectedLanguage(t *testing.T) {
 		t.Fatalf("sibling file changed: %v", err)
 	}
 
-	if _, err := resetCorpusLanguageOutput(root, "../outside"); err == nil {
+	if _, err := createCorpusLanguageStage(root, "../outside"); err == nil {
 		t.Fatal("expected unsafe language name rejection")
 	}
 }
@@ -1378,5 +1382,92 @@ func TestRefreshPreservesPublishedGeneration(t *testing.T) {
 	}
 	if data, err := os.ReadFile(filepath.Join(outDir, "python", "old.py")); err != nil || string(data) != oldPy {
 		t.Fatalf("unrelated python generation changed: %q %v", data, err)
+	}
+}
+
+func TestWitnessFallbackOnly(t *testing.T) {
+	w := corpusFile{RelPath: "test/highlight/block.cmake", Size: 147, UndersizedWitness: true}
+	files := []corpusFile{{RelPath: "CMakeLists.txt", Size: 900}, {RelPath: "examples/a.cmake", Size: 5000}, {RelPath: "examples/b.cmake", Size: 20000}, w}
+	got := selectFilesByBucket(files, 1, 256, 2048, 16384)
+	if len(got) != 3 || got[0].RelPath != "CMakeLists.txt" || got[0].Bucket != "small" {
+		t.Fatalf("picks %+v", got)
+	}
+	for _, f := range got {
+		if f.UndersizedWitness {
+			t.Fatal("witness displaced eligible file")
+		}
+	}
+	if only := selectFilesByBucket([]corpusFile{w}, 1, 256, 2048, 16384); len(only) != 1 || only[0].RelPath != w.RelPath {
+		t.Fatalf("fallback %+v", only)
+	}
+}
+
+func TestCacheProvenance(t *testing.T) {
+	outer := t.TempDir()
+	initGitRepo(t, outer, "https://example.invalid/outer")
+	mustWriteText(t, filepath.Join(outer, "README"), "outer")
+	commitTestRepo(t, outer, "outer")
+	cache := filepath.Join(outer, "cache")
+	repo := filepath.Join(cache, "repo")
+	mustWriteSizedText(t, filepath.Join(repo, "a.go"), 600)
+	initGitRepo(t, repo, "https://example.invalid/inner")
+	head := commitTestRepo(t, repo, "a")
+	mustWriteSizedText(t, filepath.Join(repo, "b.go"), 600)
+	mustWriteSizedText(t, filepath.Join(cache, "plain", "c.go"), 600)
+	files, err := collectCandidatesFromRepoCache(cache, t.TempDir(), []string{".go"}, nil, nil, defaultMaxBytes, 256, false)
+	if err != nil || len(files) != 2 {
+		t.Fatalf("files %+v %v", files, err)
+	}
+	for _, f := range files {
+		switch f.RelPath {
+		case "a.go":
+			if f.PinnedCommit != head || f.PinnedRepoURL != "https://example.invalid/inner" {
+				t.Fatalf("pin %+v", f)
+			}
+			mustWriteText(t, f.AbsPath, "changed")
+			if _, err := readSelectedCorpusContent(f, "", lockEntry{}, defaultMaxBytes); err == nil {
+				t.Fatal("accepted modified cache source")
+			}
+		case "c.go":
+			meta := map[string]repoMetadata{}
+			if sourceRepoCommit(f, "", lockEntry{}, meta) != "" || sourceRepoURL(f, "", lockEntry{}, meta) != "local:plain" {
+				t.Fatalf("plain provenance %+v", meta)
+			}
+		default:
+			t.Fatalf("unexpected %+v", f)
+		}
+	}
+}
+
+func TestCommittedMinimum(t *testing.T) {
+	repo := t.TempDir()
+	initGitRepo(t, repo, "https://example.invalid/converted")
+	gitRun(t, repo, "config", "core.safecrlf", "false")
+	mustWriteText(t, filepath.Join(repo, ".gitattributes"), "*.txt text eol=crlf\n")
+	path := filepath.Join(repo, "a.txt")
+	mustWriteText(t, path, "one\ntwo\n")
+	head := commitTestRepo(t, repo, "converted")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, repo, "checkout", "--", "a.txt")
+	if b, err := os.ReadFile(path); err != nil || len(b) != 10 {
+		t.Fatalf("checkout %q %v", b, err)
+	}
+	entry := lockEntry{Commit: head, Exts: []string{".txt"}}
+	for _, min := range []int{9, 8} {
+		files, _, err := collectLanguageCorpusCandidates("text", entry, repo, nil, t.TempDir(), "", defaultMaxBytes, min, 2048, 16384, false, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pinned, err := collectCandidatesFromProfileSources([]profileSource{{RepoURL: repo, Commit: head, Language: "text"}}, t.TempDir(), entry.Exts, nil, nil, defaultMaxBytes, min, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, got := range [][]corpusFile{files, pinned} {
+			if min == 9 && len(got) != 0 || min == 8 && (len(got) != 1 || got[0].Size != 8 || got[0].UndersizedWitness) {
+				t.Errorf("min %d got %+v", min, got)
+			}
+		}
 	}
 }
