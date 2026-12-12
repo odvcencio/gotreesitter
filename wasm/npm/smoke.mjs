@@ -43,16 +43,24 @@ try {
   // Raw loadBlob boundary: invalid blob values must be rejected with
   // {ok: false} without terminating the runtime or corrupting the
   // previously loaded 'go' language.
+  const revoked = Proxy.revocable(new Uint8Array(goBlob), {});
+  revoked.revoke();
+  const spoofedDataView = new DataView(new ArrayBuffer(4));
+  Object.setPrototypeOf(spoofedDataView, Uint8Array.prototype);
   const invalidBlobs = [
     null,
     [1, 2, 3],
     { length: 5 },
     new Uint8Array(0),
     new Uint16Array([1, 2]),
+    new Proxy(new Uint8Array(goBlob), {}),
+    Object.create(Uint8Array.prototype),
+    revoked.proxy,
+    spoofedDataView,
   ];
-  for (const bad of invalidBlobs) {
+  for (const [index, bad] of invalidBlobs.entries()) {
     const res = ts.raw.loadBlob('go', bad, '');
-    assert.equal(res.ok, false, `raw loadBlob accepted an invalid blob: ${String(bad)}`);
+    assert.equal(res.ok, false, `raw loadBlob accepted invalid blob at index ${index}`);
     assert.equal(typeof res.error, 'string');
     assert.ok(res.error.length > 0);
   }
@@ -71,6 +79,25 @@ try {
   const funcParsed = ts.query('go', 'package main\nfunc added() {}\n', '(function_declaration name: (identifier) @name)');
   assert.equal(funcParsed.matches.length, 1);
   assert.equal(funcParsed.matches[0].captures[0].text, 'added');
+
+  // A real Uint8Array whose own byteLength or subarray accessor throws
+  // must still load through the built-in getters and a fresh copy.
+  const throwingByteLength = new Uint8Array(goBlob);
+  Object.defineProperty(throwingByteLength, 'byteLength', {
+    get() { throw new Error('throwing byteLength'); },
+  });
+  const byteLengthResult = ts.raw.loadBlob('go', throwingByteLength, '(function_declaration name: (identifier) @function)');
+  assert.equal(byteLengthResult.ok, true, `throwing byteLength blob rejected: ${byteLengthResult.error ?? ''}`);
+  const throwingSubarray = new Uint8Array(goBlob);
+  Object.defineProperty(throwingSubarray, 'subarray', {
+    value() { throw new Error('throwing subarray'); },
+  });
+  const subarrayResult = ts.raw.loadBlob('go', throwingSubarray, '(function_declaration name: (identifier) @function)');
+  assert.equal(subarrayResult.ok, true, `throwing subarray blob rejected: ${subarrayResult.error ?? ''}`);
+
+  const finalParsed = ts.parse('go', src);
+  assert.equal(finalParsed.hasError, false);
+  assert.equal(finalParsed.tree.type, 'source_file');
 
   console.log('wasm/npm smoke: PASS');
 } finally {

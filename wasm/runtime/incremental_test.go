@@ -116,3 +116,38 @@ func TestDocumentStopDoesNotAdvanceRevision(t *testing.T) {
 		t.Fatalf("valid update tree = %v, want a clean tree", okDocument.tree)
 	}
 }
+
+// TestDocumentUpdateAcceptsYAMLAcceptedPrefix proves updating a document
+// to ordinary incomplete YAML (an accepted_prefix completed parse) advances
+// the revision and publishes the C-parity error tree instead of failing
+// and restoring the previous source.
+func TestDocumentUpdateAcceptsYAMLAcceptedPrefix(t *testing.T) {
+	entry := grammars.DetectLanguageByName("yaml")
+	if entry == nil {
+		t.Skip("YAML is not included in this grammar subset")
+	}
+	loaded := newRuntimeLanguage("yaml", entry.Language())
+	document := &runtimeDocument{
+		runtime:  loaded,
+		source:   units("x: 1\n"),
+		parser:   gotreesitter.NewParser(entry.Language()),
+		revision: 1,
+	}
+	tree, err := loaded.parseUTF16Units(document.parser, document.source, nil)
+	if err != nil {
+		t.Fatalf("open document: %v", err)
+	}
+	document.tree = tree
+	t.Cleanup(document.release)
+
+	_, changed, closed, err := document.updateSource(units("name: [\n"))
+	if err != nil || closed || !changed {
+		t.Fatalf("accepted_prefix update: changed=%v closed=%v err=%v, want revision 2 published", changed, closed, err)
+	}
+	if document.revision != 2 {
+		t.Fatalf("accepted_prefix update revision = %d, want 2", document.revision)
+	}
+	if document.tree == nil || document.tree.RootNode() == nil || !document.tree.RootNode().HasError() {
+		t.Fatalf("accepted_prefix update tree = %v, want a completed error tree", document.tree)
+	}
+}

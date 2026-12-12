@@ -253,6 +253,11 @@ func TestRuntimeLanguageUsesRegisteredTokenSourceFactory(t *testing.T) {
 // existing engine; its incremental result equals a fresh parse by
 // certification, and it reparses fresh any incremental result that has an
 // error. Without the grant the existing engine serves both parses.
+// However, every tree from a UTF-16 entry point is marked
+// InputEncodingUTF16, and the core declines incremental service for such
+// old trees (old_encoding fallback), so the edited parse below is served
+// fresh today. The test pins that exact route; a follow-up core change
+// serving UTF-16 old trees incrementally must flip it to incremental.
 //
 // On the existing engine (the core route switched off), a span-changing edit
 // needs a fresh-result check, and that check must build its source with the
@@ -299,6 +304,7 @@ func TestRuntimeLanguageIncrementalUTF16UsesRegisteredTokenSourceFactory(t *test
 		t.Fatalf("apply UTF-16 edit: changed=%v edit=%+v", changed, edit)
 	}
 	counts1 := snapshotBridgeCoreCounts()
+	fallbacksBefore := bind.IncrFallbacks()
 	newTree, err := loaded.parseUTF16Units(parser, newSource, oldTree)
 	if err != nil {
 		t.Fatalf("incremental parse: %v", err)
@@ -308,6 +314,7 @@ func TestRuntimeLanguageIncrementalUTF16UsesRegisteredTokenSourceFactory(t *test
 	}
 	defer newTree.Release()
 	counts2 := snapshotBridgeCoreCounts()
+	fallbacksAfter := bind.IncrFallbacks()
 	if newTree.RootNode() == nil || newTree.RootNode().HasError() {
 		t.Fatalf("incremental parse returned invalid tree: %v", newTree.RootNode())
 	}
@@ -315,14 +322,36 @@ func TestRuntimeLanguageIncrementalUTF16UsesRegisteredTokenSourceFactory(t *test
 	if !reflect.DeepEqual(factorySources, wantSources) {
 		t.Fatalf("factory sources = %q, want %q", factorySources, wantSources)
 	}
-	// The initial parse must increase the fresh total alone and the edited
-	// parse the incremental total alone: an entirely fresh second parse
-	// must not be able to masquerade as incremental service.
+	// The initial parse must increase the fresh total alone. The edited
+	// parse is served fresh alone today: the core declines UTF-16 old
+	// trees with the old_encoding fallback (see the test comment), so pin
+	// fresh alone with exactly one old_encoding fallback and no other
+	// movement. The engine follow-up serving UTF-16 old trees
+	// incrementally flips this to incremental alone.
 	if verdict := bridgeCounterVerdict(counts0, counts1); verdict != "fresh" {
 		t.Fatalf("core verdict for initial parse = %q (%+v -> %+v), want fresh alone", verdict, counts0, counts1)
 	}
-	if verdict := bridgeCounterVerdict(counts1, counts2); verdict != "incremental" {
-		t.Fatalf("core verdict for edited parse = %q (%+v -> %+v), want incremental alone; core incr fallbacks=%v", verdict, counts1, counts2, bind.IncrFallbacks())
+	if verdict := bridgeCounterVerdict(counts1, counts2); verdict != "fresh" {
+		t.Fatalf("core verdict for edited parse = %q (%+v -> %+v), want fresh alone (engine follow-up: serve UTF-16 old trees incrementally); core incr fallbacks=%v -> %v", verdict, counts1, counts2, fallbacksBefore, fallbacksAfter)
+	}
+	if delta := counts2.Fresh - counts1.Fresh; delta != 1 {
+		t.Fatalf("edited parse fresh delta = %d, want exactly 1 (engine follow-up: serve UTF-16 old trees incrementally); core incr fallbacks=%v -> %v", delta, fallbacksBefore, fallbacksAfter)
+	}
+	if got := fallbacksAfter["old_encoding"] - fallbacksBefore["old_encoding"]; got != 1 {
+		t.Fatalf("edited parse old_encoding fallback delta = %d, want exactly 1 (engine follow-up: serve UTF-16 old trees incrementally); core incr fallbacks=%v -> %v", got, fallbacksBefore, fallbacksAfter)
+	}
+	for reason, after := range fallbacksAfter {
+		if reason == "old_encoding" {
+			continue
+		}
+		if after != fallbacksBefore[reason] {
+			t.Fatalf("edited parse fallback %q delta = %d, want 0 (engine follow-up: serve UTF-16 old trees incrementally); core incr fallbacks=%v -> %v", reason, after-fallbacksBefore[reason], fallbacksBefore, fallbacksAfter)
+		}
+	}
+	for reason, before := range fallbacksBefore {
+		if _, ok := fallbacksAfter[reason]; !ok && before != 0 {
+			t.Fatalf("edited parse fallback %q disappeared (%d -> 0), want no change other than old_encoding (engine follow-up: serve UTF-16 old trees incrementally); core incr fallbacks=%v -> %v", reason, before, fallbacksBefore, fallbacksAfter)
+		}
 	}
 	fresh, err := loaded.parseUTF16Units(newParser(), newSource, nil)
 	if err != nil {
@@ -496,5 +525,57 @@ func TestRuntimeLanguageKeepsGoOnDFA(t *testing.T) {
 	}
 	if loaded := newRuntimeLanguage("go", entry.Language()); loaded.tokenSourceFactory != nil {
 		t.Fatal("Go runtime language revived the intentionally disabled token-source factory")
+	}
+}
+
+// TestBridgeAcceptsYAMLAcceptedPrefix proves a completed C-parity parse
+// whose root ends before EOF (accepted_prefix, e.g. ordinary incomplete
+// YAML) is published as a completed error tree, not rejected as a safety
+// stop. Real stops (iteration limit) stay rejected in
+// TestBridgeRejectsStoppedTree.
+func TestBridgeAcceptsYAMLAcceptedPrefix(t *testing.T) {
+	entry := grammars.DetectLanguageByName("yaml")
+	if entry == nil {
+		t.Skip("YAML is not included in this grammar subset")
+	}
+	loaded := newRuntimeLanguage("yaml", entry.Language())
+	tree, err := loaded.parseUTF16Units(nil, units("name: [\n"), nil)
+	if err != nil {
+		t.Fatalf("accepted_prefix parse: err=%v, want a completed tree", err)
+	}
+	if tree == nil {
+		t.Fatal("accepted_prefix parse returned no tree")
+	}
+	defer tree.Release()
+	if tree.RootNode() == nil || !tree.RootNode().HasError() {
+		t.Fatalf("accepted_prefix tree root = %v, want a completed error tree", tree.RootNode())
+	}
+	if got := tree.ParseStopReason(); got != gotreesitter.ParseStopAcceptedPrefix {
+		t.Fatalf("accepted_prefix parse stop reason = %q, want %q", got, gotreesitter.ParseStopAcceptedPrefix)
+	}
+}
+
+// TestHighlightStrictAcceptedPrefixFallback proves the stateless highlight
+// path returns ranges for a completed accepted_prefix parse instead of
+// failing with its stop reason.
+func TestHighlightStrictAcceptedPrefixFallback(t *testing.T) {
+	entry := grammars.DetectLanguageByName("yaml")
+	if entry == nil {
+		t.Skip("YAML is not included in this grammar subset")
+	}
+	loaded := newRuntimeLanguage("yaml", entry.Language())
+	hl, err := loaded.newHighlighter(`(string_scalar) @string`)
+	if err != nil {
+		t.Fatalf("create YAML highlighter: %v", err)
+	}
+	ranges, tree, err := highlightStrictWithAcceptedPrefixFallback(hl, []byte("name: [\n"))
+	if tree != nil {
+		defer tree.Release()
+	}
+	if err != nil {
+		t.Fatalf("accepted_prefix highlight: err=%v, want ranges", err)
+	}
+	if len(ranges) == 0 {
+		t.Fatal("accepted_prefix highlight returned no ranges")
 	}
 }

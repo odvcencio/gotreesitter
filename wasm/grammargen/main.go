@@ -101,16 +101,18 @@ func parse(this js.Value, args []js.Value) interface{} {
 	}
 }
 
-// generatedParseResult parses source strictly with parser (a fresh parser
-// when nil), releases the parse tree exactly once (including a partial
-// tree accompanying a safety-stop error), and reports the root S-expression.
+// generatedParseResult parses source with parser (a fresh parser when
+// nil), releases the parse tree exactly once (including a partial tree
+// accompanying a safety-stop error), and reports the root S-expression.
+// A safety abort is reported as an error; accepted_prefix is a completed
+// C-parity parse and passes through with its tree.
 // It is the boundary the generated-parser tests inject a work-limited
 // parser into.
 func generatedParseResult(lang *gotreesitter.Language, source []byte, parser *gotreesitter.Parser) (string, bool, error) {
 	if parser == nil {
 		parser = gotreesitter.NewParser(lang)
 	}
-	tree, err := parser.ParseStrict(source)
+	tree, err := parser.Parse(source)
 	if tree != nil {
 		defer tree.Release()
 	}
@@ -119,6 +121,12 @@ func generatedParseResult(lang *gotreesitter.Language, source []byte, parser *go
 	}
 	if tree == nil {
 		return "", false, errNoTree
+	}
+	if treeAbortedEarly(tree) {
+		return "", false, &gotreesitter.ParseStoppedEarlyError{
+			Reason:  tree.ParseStopReason(),
+			Runtime: tree.ParseRuntime(),
+		}
 	}
 	root := tree.RootNode()
 	sexp := ""
@@ -131,6 +139,37 @@ func generatedParseResult(lang *gotreesitter.Language, source []byte, parser *go
 }
 
 var errNoTree = errors.New("parse returned no tree")
+
+// treeAbortedEarly reports whether tree stopped early for a reason other
+// than accepted_prefix. A completed C-parity parse whose root ends before
+// EOF carries accepted_prefix and is not an abort, matching the engine's
+// ccoreTreeAbortedEarly exemption.
+func treeAbortedEarly(tree *gotreesitter.Tree) bool {
+	return tree != nil && tree.ParseStoppedEarly() && tree.ParseStopReason() != gotreesitter.ParseStopAcceptedPrefix
+}
+
+// isAcceptedPrefixStop reports whether err is a ParseStoppedEarlyError
+// with reason accepted_prefix.
+func isAcceptedPrefixStop(err error) bool {
+	var stopped *gotreesitter.ParseStoppedEarlyError
+	return errors.As(err, &stopped) && stopped.Reason == gotreesitter.ParseStopAcceptedPrefix
+}
+
+// highlightStrictWithAcceptedPrefixFallback is a WASM-only stopgap until
+// the engine offers a strict mode exempting accepted_prefix for host and
+// injected parses: when the strict call stops only with accepted_prefix,
+// fall back to the non-strict Highlight. The fallback therefore misses an
+// injected abort that coincides with a host accepted_prefix.
+func highlightStrictWithAcceptedPrefixFallback(hl *gotreesitter.Highlighter, source []byte) ([]gotreesitter.HighlightRange, *gotreesitter.Tree, error) {
+	ranges, tree, err := hl.HighlightIncrementalStrict(source, nil)
+	if err == nil || !isAcceptedPrefixStop(err) {
+		return ranges, tree, err
+	}
+	if tree != nil {
+		tree.Release()
+	}
+	return hl.Highlight(source), nil, nil
+}
 
 // highlight(grammarName, source, highlightQuery?) -> {ok: bool, error: string, ranges: [...]}
 func highlight(this js.Value, args []js.Value) interface{} {
@@ -162,7 +201,7 @@ func highlight(this js.Value, args []js.Value) interface{} {
 		return errorResult("highlighter init: " + err.Error())
 	}
 
-	ranges, tree, hlErr := hl.HighlightIncrementalStrict(source, nil)
+	ranges, tree, hlErr := highlightStrictWithAcceptedPrefixFallback(hl, source)
 	if tree != nil {
 		defer tree.Release()
 	}

@@ -53,3 +53,20 @@ func TestGeneratedParseRejectsStoppedTree(t *testing.T) {
 		t.Fatalf("syntax-error generated parse = %q hasError=%v, want a completed tree reporting an error", sexp, hasError)
 	}
 }
+
+// TestGeneratedParseAcceptsYAMLAcceptedPrefix proves a completed C-parity
+// parse whose root ends before EOF (accepted_prefix) is returned as a
+// completed error tree, not rejected as a safety stop.
+func TestGeneratedParseAcceptsYAMLAcceptedPrefix(t *testing.T) {
+	entry := grammars.DetectLanguageByName("yaml")
+	if entry == nil {
+		t.Skip("YAML is not included in this grammar subset")
+	}
+	sexp, hasError, err := generatedParseResult(entry.Language(), []byte("name: [\n"), nil)
+	if err != nil {
+		t.Fatalf("accepted_prefix generated parse: %v", err)
+	}
+	if !hasError || sexp == "" {
+		t.Fatalf("accepted_prefix generated parse = %q hasError=%v, want a completed error tree", sexp, hasError)
+	}
+}

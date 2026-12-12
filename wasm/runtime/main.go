@@ -45,41 +45,108 @@ const maxEncodedBlobSize = 16 << 20
 var errBlobNotUint8 = errors.New("blob must be a Uint8Array or Uint8ClampedArray")
 
 // rawBlobBytes validates a raw JavaScript blob value and copies its bytes.
-// The value must be an object that is a Uint8Array or Uint8ClampedArray
-// (a Node Buffer qualifies as a Uint8Array subclass); plain arrays, other
-// typed arrays, fake length objects, null, and empty values are rejected
-// before any length is read, so js.CopyBytesToGo can never panic on them.
-// The byteLength must be finite, integral, and positive, within
+// The value must be a genuine Uint8Array or Uint8ClampedArray (a Node
+// Buffer qualifies, as its internal typed-array name is Uint8Array);
+// plain arrays, other typed arrays, fake length objects, null, empty
+// values, Proxies wrapping a typed array, prototype-spoofed objects, and
+// revoked Proxies are rejected. Validation never reads a property the
+// caller controls: ArrayBuffer.isView checks only internal slots (and
+// runs no traps), the type name comes from the built-in %TypedArray%
+// Symbol.toStringTag getter, and buffer/byteOffset/byteLength come from
+// the built-in %TypedArray% getters. Every later call goes through
+// js.Value.Call/Invoke (whose JS side catches exceptions, which Go
+// surfaces as recoverable panics) or a fresh Uint8Array built from those
+// intrinsic reads, and the deferred recover below turns any such panic
+// into an error instead of letting it escape the Go callback. The
+// byteLength must be finite, integral, and positive, within
 // maxEncodedBlobSize and this target's int capacity, and the copied byte
 // count must equal it.
-func rawBlobBytes(value js.Value) ([]byte, error) {
+func rawBlobBytes(value js.Value) (blob []byte, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			blob = nil
+			err = fmt.Errorf("%w: %v", errBlobNotUint8, recovered)
+		}
+	}()
 	if value.Type() != js.TypeObject || value.IsNull() {
 		return nil, errBlobNotUint8
 	}
 	global := js.Global()
+	arrayBuffer := global.Get("ArrayBuffer")
 	uint8Array := global.Get("Uint8Array")
 	clampedArray := global.Get("Uint8ClampedArray")
-	if uint8Array.Type() != js.TypeFunction || clampedArray.Type() != js.TypeFunction {
+	if arrayBuffer.Type() != js.TypeFunction || uint8Array.Type() != js.TypeFunction || clampedArray.Type() != js.TypeFunction {
 		return nil, errBlobNotUint8
 	}
-	if !value.InstanceOf(uint8Array) && !value.InstanceOf(clampedArray) {
+	isView := arrayBuffer.Get("isView")
+	if isView.Type() != js.TypeFunction || !isView.Invoke(value).Bool() {
 		return nil, errBlobNotUint8
 	}
-	length, err := validatedBlobLength(value.Get("byteLength"))
-	if err != nil {
-		return nil, err
+	objectCtor := global.Get("Object")
+	reflectCtor := global.Get("Reflect")
+	if objectCtor.Type() != js.TypeFunction || reflectCtor.Type() != js.TypeObject {
+		return nil, errBlobNotUint8
 	}
-	if lengthValue := value.Get("length"); lengthValue.Type() == js.TypeNumber {
-		elements, err := validatedBlobLength(lengthValue)
-		if err != nil {
-			return nil, err
-		}
-		if elements != length {
-			return nil, fmt.Errorf("blob length %d does not match byteLength %d", elements, length)
-		}
+	getPrototypeOf := objectCtor.Get("getPrototypeOf")
+	getOwnPropertyDescriptor := objectCtor.Get("getOwnPropertyDescriptor")
+	reflectApply := reflectCtor.Get("apply")
+	reflectConstruct := reflectCtor.Get("construct")
+	if getPrototypeOf.Type() != js.TypeFunction || getOwnPropertyDescriptor.Type() != js.TypeFunction || reflectApply.Type() != js.TypeFunction || reflectConstruct.Type() != js.TypeFunction {
+		return nil, errBlobNotUint8
 	}
-	blob := make([]byte, length)
-	if copied := js.CopyBytesToGo(blob, value); copied != length {
+	typedArray := getPrototypeOf.Invoke(uint8Array)
+	typedArrayPrototype := typedArray.Get("prototype")
+	if typedArrayPrototype.Type() != js.TypeObject {
+		return nil, errBlobNotUint8
+	}
+	emptyArgs := js.ValueOf([]interface{}{})
+	intrinsicGetter := func(property js.Value) js.Value {
+		descriptor := getOwnPropertyDescriptor.Invoke(typedArrayPrototype, property)
+		if descriptor.Type() != js.TypeObject {
+			return js.Undefined()
+		}
+		return descriptor.Get("get")
+	}
+	applyGetter := func(getter js.Value, receiver js.Value) js.Value {
+		return reflectApply.Invoke(getter, receiver, emptyArgs)
+	}
+	symbolCtor := global.Get("Symbol")
+	if symbolCtor.Type() != js.TypeFunction {
+		return nil, errBlobNotUint8
+	}
+	tagGetter := intrinsicGetter(symbolCtor.Get("toStringTag"))
+	if tagGetter.Type() != js.TypeFunction {
+		return nil, errBlobNotUint8
+	}
+	tag := applyGetter(tagGetter, value)
+	if tag.Type() != js.TypeString || (tag.String() != "Uint8Array" && tag.String() != "Uint8ClampedArray") {
+		return nil, errBlobNotUint8
+	}
+	bufferGetter := intrinsicGetter(js.ValueOf("buffer"))
+	byteOffsetGetter := intrinsicGetter(js.ValueOf("byteOffset"))
+	byteLengthGetter := intrinsicGetter(js.ValueOf("byteLength"))
+	if bufferGetter.Type() != js.TypeFunction || byteOffsetGetter.Type() != js.TypeFunction || byteLengthGetter.Type() != js.TypeFunction {
+		return nil, errBlobNotUint8
+	}
+	buffer := applyGetter(bufferGetter, value)
+	byteOffset := applyGetter(byteOffsetGetter, value)
+	length, lengthErr := validatedBlobLength(applyGetter(byteLengthGetter, value))
+	if lengthErr != nil {
+		return nil, lengthErr
+	}
+	if byteOffset.Type() != js.TypeNumber {
+		return nil, errors.New("blob byteOffset must be a number")
+	}
+	offset := byteOffset.Float()
+	if math.IsNaN(offset) || math.IsInf(offset, 0) || offset != math.Trunc(offset) || offset < 0 {
+		return nil, errors.New("blob byteOffset must be a non-negative integer")
+	}
+	// Copy from a fresh Uint8Array over the intrinsic buffer slice so
+	// js.CopyBytesToGo never reads a property the caller controls.
+	freshArgs := js.ValueOf([]interface{}{buffer, byteOffset, length})
+	fresh := reflectConstruct.Invoke(uint8Array, freshArgs)
+	blob = make([]byte, length)
+	if copied := js.CopyBytesToGo(blob, fresh); copied != length {
 		return nil, fmt.Errorf("blob copy copied %d of %d bytes", copied, length)
 	}
 	return blob, nil
@@ -244,7 +311,7 @@ func highlight(this js.Value, args []js.Value) interface{} {
 	if !has {
 		return err("no highlighter for: " + args[0].String())
 	}
-	ranges, tree, hlErr := hl.HighlightIncrementalStrict([]byte(args[1].String()), nil)
+	ranges, tree, hlErr := highlightStrictWithAcceptedPrefixFallback(hl, []byte(args[1].String()))
 	if tree != nil {
 		defer tree.Release()
 	}
