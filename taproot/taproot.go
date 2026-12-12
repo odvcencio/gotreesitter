@@ -33,14 +33,18 @@ func NewWalker(lang *gts.Language, src []byte) *walk.Walker {
 
 // ── grammargen DSL fallback cache ─────────────────────────────────────────────
 
+// langEntry is the per-name generation state. Its Once runs outside genMu,
+// so a builder may generate a different (acyclic) grammar nested inside an
+// outer generation. A builder requesting its own name deadlocks on that Once.
 type langEntry struct {
+	once sync.Once
 	lang *gts.Language
 	err  error
 }
 
 var (
 	genMu    sync.Mutex
-	genCache = map[string]langEntry{}
+	genCache = map[string]*langEntry{}
 )
 
 // Language generates and caches (once per name) the tree-sitter Language for a
@@ -65,21 +69,24 @@ func language(name string, blob []byte, build func() *grammargen.Grammar) (*gts.
 	}
 
 	genMu.Lock()
-	defer genMu.Unlock()
-
-	if e, ok := genCache[name]; ok {
-		return e.lang, e.err
+	e, ok := genCache[name]
+	if !ok {
+		e = &langEntry{}
+		genCache[name] = e
 	}
+	genMu.Unlock()
 
-	var lang *gts.Language
-	var err error
-	if build == nil {
-		err = fmt.Errorf("no grammar blob or build function for %q", name)
-	} else {
-		lang, _, err = grammargen.GenerateLanguageAndBlob(build())
-	}
-	genCache[name] = langEntry{lang: lang, err: err}
-	return lang, err
+	e.once.Do(func() {
+		if build == nil {
+			e.err = fmt.Errorf("no grammar blob or build function for %q", name)
+		} else {
+			e.lang, _, e.err = grammargen.GenerateLanguageAndBlob(build())
+		}
+		if e.lang == nil && e.err == nil {
+			e.err = fmt.Errorf("failed to generate language %q", name)
+		}
+	})
+	return e.lang, e.err
 }
 
 // ── Parse ─────────────────────────────────────────────────────────────────────

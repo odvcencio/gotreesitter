@@ -165,11 +165,35 @@ func (w *Walker) SyntaxError(root *gts.Node) error {
 // ParseWithLanguage parses src with lang, returning the root node, a Walker, and
 // a syntax error if the tree has error/missing nodes.
 func ParseWithLanguage(lang *gts.Language, src []byte) (*gts.Node, *Walker, error) {
-	tree, err := gts.NewParser(lang).Parse(src)
+	return parseWithParser(gts.NewParser(lang), lang, src)
+}
+
+// parseWithParser parses src with parser (the internal boundary that lets
+// tests inject work limits) and returns the root, a Walker, and a syntax
+// error if the tree has error/missing nodes. A stopped-early parse is
+// rejected (its tree released) with its exact stop reason instead of being
+// published as ordinary output.
+func parseWithParser(parser *gts.Parser, lang *gts.Language, src []byte) (*gts.Node, *Walker, error) {
+	tree, err := parser.ParseStrict(src)
 	if err != nil {
+		if tree != nil {
+			tree.Release()
+		}
 		return nil, nil, fmt.Errorf("parse: %w", err)
 	}
+	if tree == nil {
+		return nil, nil, fmt.Errorf("parse: nil tree")
+	}
+	if tree.ParseStoppedEarly() {
+		stopped := &gts.ParseStoppedEarlyError{Reason: tree.ParseStopReason(), Runtime: tree.ParseRuntime()}
+		tree.Release()
+		return nil, nil, fmt.Errorf("parse: %w", stopped)
+	}
 	root := tree.RootNode()
+	if root == nil {
+		tree.Release()
+		return nil, nil, fmt.Errorf("parse: nil root")
+	}
 	w := NewWalker(lang, src)
 	if root.HasError() {
 		return root, w, w.SyntaxError(root)

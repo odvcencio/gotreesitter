@@ -1,9 +1,14 @@
 package taproot_test
 
 import (
+	"fmt"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	gts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammargen"
 	"github.com/odvcencio/gotreesitter/taproot"
 )
@@ -210,5 +215,137 @@ func TestWalkerChildByType(t *testing.T) {
 	}
 	if missing := w.ChildByType(root, "does_not_exist"); missing != nil {
 		t.Errorf("ChildByType(root, does_not_exist) = %v; want nil", missing)
+	}
+}
+
+// TestLanguageNestedGeneration checks that a builder for one grammar may
+// generate a different grammar: generation must not run under the global
+// cache lock, whether the inner grammar is already cached or not.
+func TestLanguageNestedGeneration(t *testing.T) {
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	run := func(t *testing.T, label string, preCacheB bool) {
+		t.Helper()
+		aName := "nested-a-" + label + "-" + suffix
+		bName := "nested-b-" + label + "-" + suffix
+		var bBuilds atomic.Int32
+		buildB := func() *grammargen.Grammar {
+			bBuilds.Add(1)
+			return tinyGrammar()
+		}
+		if preCacheB {
+			if _, err := taproot.Language(bName, buildB); err != nil {
+				t.Fatalf("pre-cache Language(%q): %v", bName, err)
+			}
+		}
+		var innerLang *gts.Language
+		var innerErr error
+		buildA := func() *grammargen.Grammar {
+			innerLang, innerErr = taproot.Language(bName, buildB)
+			return tinyGrammar()
+		}
+		type result struct {
+			lang *gts.Language
+			err  error
+		}
+		ch := make(chan result, 1)
+		go func() {
+			lang, err := taproot.Language(aName, buildA)
+			ch <- result{lang, err}
+		}()
+		select {
+		case r := <-ch:
+			if r.err != nil {
+				t.Fatalf("outer Language(%q) failed: %v (inner err: %v)", aName, r.err, innerErr)
+			}
+			if r.lang == nil {
+				t.Fatal("outer Language returned nil language")
+			}
+			if innerErr != nil {
+				t.Fatalf("nested Language(%q) failed: %v", bName, innerErr)
+			}
+			if innerLang == nil {
+				t.Fatal("nested Language returned nil language")
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("outer Language(%q) did not finish within 5s (preCacheB=%v): builder appears to run under the global cache lock", aName, preCacheB)
+		}
+		if got := bBuilds.Load(); got != 1 {
+			t.Errorf("buildB invoked %d times; want 1", got)
+		}
+	}
+	t.Run("cachedB", func(t *testing.T) { run(t, "cached", true) })
+	t.Run("uncachedB", func(t *testing.T) { run(t, "uncached", false) })
+}
+
+// TestLanguageConcurrentGenerationOnce checks that concurrent callers for one
+// name run the builder exactly once, all receive the same language pointer,
+// and a failed generation caches its error (never a false (nil, nil)).
+func TestLanguageConcurrentGenerationOnce(t *testing.T) {
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	name := "concurrent-once-" + suffix
+	var calls atomic.Int32
+	build := func() *grammargen.Grammar {
+		calls.Add(1)
+		return tinyGrammar()
+	}
+	const n = 16
+	langs := make([]*gts.Language, n)
+	errs := make([]error, n)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			langs[i], errs[i] = taproot.Language(name, build)
+		}(i)
+	}
+	close(start)
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("concurrent Language calls did not finish within 10s")
+	}
+	for i := 0; i < n; i++ {
+		if errs[i] != nil {
+			t.Fatalf("caller %d: unexpected error: %v", i, errs[i])
+		}
+		if langs[i] == nil {
+			t.Fatalf("caller %d: nil language", i)
+		}
+		if langs[i] != langs[0] {
+			t.Errorf("caller %d: got %p, want shared pointer %p", i, langs[i], langs[0])
+		}
+	}
+	if got := calls.Load(); got != 1 {
+		t.Errorf("builder invoked %d times; want 1", got)
+	}
+	// Cached-error check: a missing builder caches its error; a later call
+	// with a working builder must still see that error, not (nil, nil), and
+	// must not invoke the new builder.
+	errName := "concurrent-err-" + suffix
+	lang, err := taproot.Language(errName, nil)
+	if err == nil {
+		t.Fatal("Language with nil builder: got nil error, want cached failure")
+	}
+	if lang != nil {
+		t.Errorf("Language with nil builder: got lang %v, want nil", lang)
+	}
+	var errCalls atomic.Int32
+	lang2, err2 := taproot.Language(errName, func() *grammargen.Grammar {
+		errCalls.Add(1)
+		return tinyGrammar()
+	})
+	if err2 == nil {
+		t.Fatal("second Language after cached error: got nil error, want cached failure")
+	}
+	if lang2 != nil {
+		t.Errorf("second Language after cached error: got lang %v, want nil", lang2)
+	}
+	if got := errCalls.Load(); got != 0 {
+		t.Errorf("builder invoked %d times after cached error; want 0", got)
 	}
 }
