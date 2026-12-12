@@ -264,7 +264,8 @@ func buildCaptureMap(mvars map[string]*MetaVar) map[string]string {
 // a larger construct, e.g. a Go signature followed by a body), in which
 // case it ends at that last component. A complete delimited snippet
 // (trailing closing punctuation, per the compiler's record) whose match
-// has extra components after its last component gets no target at all,
+// has named children beyond the snippet's root sequence (leading,
+// intervening, or after its last component) gets no target at all,
 // rather than a shortened span missing its closing delimiter.
 // Ambiguous or missing boundaries leave hasTarget false.
 func convertMatch(qm gotreesitter.QueryMatch, source []byte, capToMeta map[string]string, cp *CompiledPattern) Result {
@@ -354,6 +355,8 @@ func convertMatch(qm gotreesitter.QueryMatch, source []byte, capToMeta map[strin
 			if lastNode == nil {
 				valid = false
 			} else if lastNode.StartByte() < start || lastNode.EndByte() > end {
+				valid = false
+			} else if cp != nil && !cp.endsAtLastComponent && cp.hasRootNamedChildCount && rootNode.NamedChildCount() != cp.rootNamedChildCount {
 				valid = false
 			} else if extra, found := hasNamedSiblingAfter(rootNode, lastNode, lang); !found {
 				valid = false

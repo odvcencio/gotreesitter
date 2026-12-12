@@ -52,6 +52,14 @@ type CompiledPattern struct {
 	// `[1]`, where `]` follows the last component), extra named
 	// siblings after the last component reject the target instead.
 	endsAtLastComponent bool
+
+	// rootNamedChildCount is the number of direct named children of the
+	// snippet root. For a complete delimited pattern, match conversion
+	// requires the matched root to have exactly that many named children,
+	// so unmatched leading or intervening children cannot be deleted by
+	// a replacement of the whole matched root.
+	rootNamedChildCount    int
+	hasRootNamedChildCount bool
 }
 
 // CompilePattern compiles a code pattern string into a tree-sitter query for
@@ -169,13 +177,15 @@ func CompilePattern(lang *gotreesitter.Language, pattern string) (*CompiledPatte
 	}
 
 	return &CompiledPattern{
-		Query:               query,
-		MetaVars:            mvars,
-		Lang:                lang,
-		SExpr:               sexpr,
-		targetRootCapture:   grepTargetRootCapture,
-		targetLastCapture:   lastCapture,
-		endsAtLastComponent: endsAtLastComponent,
+		Query:                  query,
+		MetaVars:               mvars,
+		Lang:                   lang,
+		SExpr:                  sexpr,
+		targetRootCapture:      grepTargetRootCapture,
+		targetLastCapture:      lastCapture,
+		endsAtLastComponent:    endsAtLastComponent,
+		rootNamedChildCount:    interesting.NamedChildCount(),
+		hasRootNamedChildCount: true,
 	}, nil
 }
 
