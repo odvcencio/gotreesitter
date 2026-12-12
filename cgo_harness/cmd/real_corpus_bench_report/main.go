@@ -1247,15 +1247,17 @@ func summarizeSamplesByKey(samples []sample) map[key]benchmarkSummary {
 }
 
 type benchRunAnalysis struct {
-	hasIdentifiedRuns   bool
-	hasAnonymousSamples bool
-	qualifyingRuns      []string
-	abortReasons        []string
-	pairingReasons      []string
-	firstAbortRun       string
-	firstPairingRun     string
-	anonymousExpected   int
-	anonymousMinCount   int
+	hasIdentifiedRuns        bool
+	hasAnonymousSamples      bool
+	qualifyingRuns           []string
+	abortReasons             []string
+	pairingReasons           []string
+	firstAbortRun            string
+	firstPairingRun          string
+	anonymousExpected        int
+	anonymousMinCount        int
+	explicitAbortReasons     []string
+	firstExplicitAbortSource string
 }
 
 func analyzeBenchRuns(language string, samples []sample, resourcesByDir map[string]runResource, languageResources []runResource) benchRunAnalysis {
@@ -1319,17 +1321,63 @@ func analyzeBenchRuns(language string, samples []sample, resourcesByDir map[stri
 	return analysis
 }
 
-func abortedFailureSuppressedByQualifyingRun(failure failureSummary, analysis benchRunAnalysis) bool {
-	if failure.Kind != readinessBenchmarkRunAborted || len(analysis.qualifyingRuns) == 0 {
-		return false
-	}
-	failureRun := failureRunDir(failure)
-	for _, runDir := range analysis.qualifyingRuns {
-		if failureRun == runDir {
-			return false
+// explicitAbortsForLanguage lists the runs of one language that carry an
+// explicit abort signal: a state error, a timeout, an OOM kill, or a non-zero
+// exit. A run belongs to the language when it printed samples for it, when
+// its run folder is filed under it, or when its metadata failure names it.
+// A run that only lacks completion evidence is not listed: it cannot
+// qualify, but it does not block a run that does. Runs are not ordered, so
+// a completed run never supersedes an aborted one.
+func explicitAbortsForLanguage(language string, samples []sample, resourcesByDir map[string]runResource, languageResources []runResource, failures []failureSummary) (reasons []string, firstSource string) {
+	seen := map[string]bool{}
+	add := func(runDir, reason, source string) {
+		if runDir != "" {
+			if seen[runDir] {
+				return
+			}
+			seen[runDir] = true
+			reason = fmt.Sprintf("run %s: %s", runDir, reason)
 		}
+		if len(reasons) == 0 {
+			firstSource = source
+		}
+		reasons = append(reasons, reason)
 	}
-	return true
+	var sampleRuns []string
+	seenSampleRun := map[string]bool{}
+	for _, s := range samples {
+		if s.Language != language {
+			continue
+		}
+		runDir := sampleRunDir(s)
+		if runDir == "" || seenSampleRun[runDir] {
+			continue
+		}
+		seenSampleRun[runDir] = true
+		sampleRuns = append(sampleRuns, runDir)
+	}
+	sort.Strings(sampleRuns)
+	for _, runDir := range sampleRuns {
+		resource, ok := resourcesByDir[runDir]
+		if !ok || !hasExplicitAbortSignal(&resource) {
+			continue
+		}
+		add(runDir, runResourceAbortReason(&resource), runDir)
+	}
+	for i := range languageResources {
+		resource := &languageResources[i]
+		if !hasExplicitAbortSignal(resource) {
+			continue
+		}
+		add(resource.SourceDir, runResourceAbortReason(resource), resource.SourceDir)
+	}
+	for _, failure := range failures {
+		if failure.Language != language || failure.Kind != readinessBenchmarkRunAborted {
+			continue
+		}
+		add(failureRunDir(failure), failure.Detail, failure.Source)
+	}
+	return reasons, firstSource
 }
 
 const historicalLogDiagnosticNote = "Reports reconstructed from historical logs lacking completion metadata are diagnostic-only and cannot contribute a passing readiness count."
@@ -1376,40 +1424,15 @@ func applyBenchRunIncompletePairing(lr languageReport, detail, source string) la
 	return lr
 }
 
-func explicitAbortedLanguageResource(resources []runResource) (string, string, bool) {
-	hasCompleted := false
-	found := false
-	detail := ""
-	source := ""
-	for i := range resources {
-		resource := &resources[i]
-		reason := runResourceAbortReason(resource)
-		if reason == "" {
-			hasCompleted = true
-			continue
-		}
-		if !hasExplicitAbortSignal(resource) {
-			continue
-		}
-		if !found {
-			found = true
-			source = resource.SourceDir
-			if source != "" {
-				detail = fmt.Sprintf("run %s: %s", source, reason)
-			} else {
-				detail = reason
-			}
-		}
-	}
-	if found && !hasCompleted {
-		return detail, source, true
-	}
-	return "", "", false
-}
-
 func applyBenchRunReadinessOverrides(lr languageReport, analysis benchRunAnalysis, resources []runResource) languageReport {
 	if lr.Readiness == readinessParityBlocked || lr.Readiness == readinessCorpusUnavailable || lr.Readiness == readinessBenchmarkRunAborted {
 		return lr
+	}
+	// Worst-run rule for aborted runs: an explicitly aborted run blocks the
+	// verdict even when another run of the language completed. The ratios
+	// of the completed run stay in the row as diagnostics.
+	if len(analysis.explicitAbortReasons) > 0 {
+		return applyBenchRunAborted(lr, strings.Join(analysis.explicitAbortReasons, "; "), analysis.firstExplicitAbortSource)
 	}
 	if analysis.hasIdentifiedRuns {
 		if len(analysis.qualifyingRuns) > 0 {
@@ -1424,9 +1447,6 @@ func applyBenchRunReadinessOverrides(lr languageReport, analysis benchRunAnalysi
 		return lr
 	}
 	if analysis.hasAnonymousSamples {
-		if detail, source, ok := explicitAbortedLanguageResource(resources); ok {
-			return applyBenchRunAborted(lr, detail, source)
-		}
 		if analysis.anonymousExpected > 1 && analysis.anonymousMinCount >= 1 && analysis.anonymousMinCount < analysis.anonymousExpected && lr.Readiness != readinessIncompleteMeasurement {
 			detail := fmt.Sprintf("incomplete backend repetitions: got %d samples in the smallest suite/backend lane, want at least %d from a single run", analysis.anonymousMinCount, analysis.anonymousExpected)
 			source := ""
@@ -1498,6 +1518,7 @@ func buildLanguageReports(summaries []benchmarkSummary, allSamples []sample, res
 			}
 		}
 		analysis := analyzeBenchRuns(name, samplesForLanguage, resourcesByDir, resourcesByLanguage[name])
+		analysis.explicitAbortReasons, analysis.firstExplicitAbortSource = explicitAbortsForLanguage(name, samplesForLanguage, resourcesByDir, resourcesByLanguage[name], failures)
 		effectiveByKey := byKey
 		if analysis.hasIdentifiedRuns && len(analysis.qualifyingRuns) > 0 {
 			qualifyingRuns := make(map[string]bool, len(analysis.qualifyingRuns))
@@ -1526,6 +1547,7 @@ func buildLanguageReports(summaries []benchmarkSummary, allSamples []sample, res
 		// medians for diagnostics, but take each lane from the worst
 		// qualifying run (or the pooled value when it is larger), so
 		// each reported ratio still equals its Go/C ns/op values.
+		// An explicitly aborted run also blocks the verdict; applyBenchRunReadinessOverrides applies that.
 		if analysis.hasIdentifiedRuns && len(analysis.qualifyingRuns) > 0 {
 			for _, runDir := range analysis.qualifyingRuns {
 				var runSamples []sample
@@ -1611,7 +1633,7 @@ func buildLanguageReports(summaries []benchmarkSummary, allSamples []sample, res
 				// Any other recorded failure replaces the report below.
 			}
 		}
-		if failure, ok := firstFailureByLanguage[name]; ok && failureShouldOverrideLanguageReport(failure, lr) && !abortedFailureSuppressedByQualifyingRun(failure, analysis) {
+		if failure, ok := firstFailureByLanguage[name]; ok && failureShouldOverrideLanguageReport(failure, lr) {
 			var failureExpectation string
 			lr.Readiness, failureExpectation = classifyFailure(failure)
 			failureSummary := formatFailureSummary(failure)
@@ -1629,6 +1651,9 @@ func buildLanguageReports(summaries []benchmarkSummary, allSamples []sample, res
 			lr.FailureSource = failure.Source
 		}
 		lr = applyBenchRunReadinessOverrides(lr, analysis, resourcesByLanguage[name])
+		if lr.Readiness == readinessBenchmarkRunAborted && len(analysis.explicitAbortReasons) > 0 && len(analysis.qualifyingRuns) > 0 {
+			lr.QualityNotes = appendUnique(lr.QualityNotes, fmt.Sprintf("%d aborted run(s) block the verdict; ratios come from the completed run(s) and are diagnostic only", len(analysis.explicitAbortReasons)))
+		}
 		for _, suite := range []string{"Full", "IncrementalSingleByteEdit", "IncrementalNoEdit"} {
 			if metrics := medianMetrics(effectiveByKey, suite, name, "gotreesitter"); len(metrics) > 0 {
 				lr.GoSuiteMetrics[suite] = metrics

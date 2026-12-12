@@ -216,6 +216,10 @@ func TestBuildReportIncludesCorpusUnavailableLanguage(t *testing.T) {
 	}
 }
 
+// This input has no run metadata. A real run that hit this failure exits 1
+// (tb.Fatalf at benchmark_real_corpus_parity_test.go:401 and :421), so its
+// run folder is an explicit abort and blocks the language; see
+// TestAbortedRunBlocksCompletedSibling/"stale corpus-unavailable run exits 1".
 func TestBuildReportCompleteMeasurementsOverrideStaleCorpusUnavailableFailure(t *testing.T) {
 	samples := []sample{
 		{Suite: "Full", Language: "gomod", Backend: "gotreesitter", Metrics: map[string]float64{"ns/op": 300}},
@@ -1233,7 +1237,7 @@ func TestIncompleteRunPairing(t *testing.T) {
 		}
 	})
 
-	t.Run("completed run qualifies despite aborted sibling", func(t *testing.T) {
+	t.Run("aborted sibling blocks completed run", func(t *testing.T) {
 		runA := "/runs/a-real-corpus-bench-go"
 		runB := "/runs/b-real-corpus-bench-go"
 		samples := completeSamplesForBenchRun("go", runA)
@@ -1250,11 +1254,14 @@ func TestIncompleteRunPairing(t *testing.T) {
 		}}
 		r := buildReport(nil, samples, resources, failures, nil)
 		lang := benchLanguageForRunTest(t, r, "go")
-		if lang.Readiness != readinessMeetsTargets {
-			t.Fatalf("readiness=%q, want completed run to qualify as %q (lang=%#v)", lang.Readiness, readinessMeetsTargets, lang)
+		if lang.Readiness != readinessBenchmarkRunAborted {
+			t.Fatalf("readiness=%q, want %q (lang=%#v)", lang.Readiness, readinessBenchmarkRunAborted, lang)
 		}
 		if lang.FullRatio != 0.5 {
 			t.Fatalf("full ratio=%v, want qualifying-run ratio 0.5", lang.FullRatio)
+		}
+		if !strings.Contains(lang.Failure, "137") {
+			t.Fatalf("failure=%q, want it to mention exit 137", lang.Failure)
 		}
 	})
 
