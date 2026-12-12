@@ -47,8 +47,43 @@ func issue454InputEdit(before, after []byte) gts.InputEdit {
 	return gts.InputEdit{StartByte: uint32(start), OldEndByte: uint32(endOld), NewEndByte: uint32(endNew), StartPoint: pointForOffset(before, start), OldEndPoint: pointForOffset(before, endOld), NewEndPoint: pointForOffset(after, endNew)}
 }
 
+// issue454TreeHasError reports whether a tree carries an error anywhere,
+// mirroring the ledger's old-error snapshot (root flag or error/missing
+// nodes counted by incrGateTreeStats).
+func issue454TreeHasError(tree *gts.Tree) bool {
+	if tree == nil || tree.RootNode() == nil {
+		return false
+	}
+	e, m := incrGateTreeStats(tree.RootNode())
+	return tree.RootNode().HasError() || e > 0 || m > 0
+}
+
+// issue454ValidateEditedTree applies the basic invariants to one edited
+// tree on its own: a present root starting at byte 0, an ERROR root
+// implying HasError(), and either full coverage or a stop reason that
+// explains the gap.
+func issue454ValidateEditedTree(t *testing.T, label string, tree *gts.Tree, after []byte) {
+	t.Helper()
+	if tree == nil || tree.RootNode() == nil {
+		t.Fatalf("%s edited tree has no root for %d edited bytes", label, len(after))
+	}
+	root := tree.RootNode()
+	if root.StartByte() != 0 {
+		t.Errorf("%s edited root starts at byte %d, want 0", label, root.StartByte())
+	}
+	if root.IsError() && !root.HasError() {
+		t.Errorf("%s edited ERROR root reports HasError false", label)
+	}
+	if int(root.EndByte()) != len(after) && (tree.ParseStopReason() == gts.ParseStopAccepted || tree.ParseStopReason() == gts.ParseStopNone) {
+		t.Errorf("%s edited root covers %d..%d of %d bytes with stop reason %s", label, root.StartByte(), root.EndByte(), len(after), tree.ParseStopReason())
+	}
+}
+
 func issue454Step(t *testing.T, p *gts.Parser, lang *gts.Language, old *gts.Tree, before, after []byte) *gts.Tree {
 	t.Helper()
+	// Snapshot the old error state before Edit mutates the old tree: it
+	// selects which half of D8 applies to this step.
+	oldErr := issue454TreeHasError(old)
 	edit := issue454InputEdit(before, after)
 	old.Edit(edit)
 	inc, profile, err := p.ParseIncrementalProfiled(after, old)
@@ -60,9 +95,20 @@ func issue454Step(t *testing.T, p *gts.Parser, lang *gts.Language, old *gts.Tree
 		t.Fatal(err)
 	}
 	defer fresh.Release()
+	issue454ValidateEditedTree(t, "incremental", inc, after)
+	issue454ValidateEditedTree(t, "fresh", fresh, after)
 	if d := issue454FirstDivergence(lang, fresh.RootNode(), inc.RootNode()); d != nil {
-		t.Errorf("edit at %d: divergence=%v freshError=%v incError=%v reused=%d bytes=%d", edit.StartByte, d, fresh.RootNode().HasError(), inc.RootNode().HasError(), profile.ReusedSubtrees, profile.ReusedBytes)
-		t.Logf("profile: stop=%s reason=%s tokens=%d reused=%d", profile.StopReason, profile.ReuseUnsupportedReason, profile.TokensConsumed, profile.ReusedSubtrees)
+		if !oldErr && !issue454TreeHasError(inc) && !issue454TreeHasError(fresh) {
+			// Clean history: D8 requires exact incremental/fresh equality.
+			t.Errorf("edit at %d: divergence=%v freshError=%v incError=%v reused=%d bytes=%d", edit.StartByte, d, fresh.RootNode().HasError(), inc.RootNode().HasError(), profile.ReusedSubtrees, profile.ReusedBytes)
+			t.Logf("profile: stop=%s reason=%s tokens=%d reused=%d", profile.StopReason, profile.ReuseUnsupportedReason, profile.TokensConsumed, profile.ReusedSubtrees)
+		} else {
+			// Error history: pure-Go equality is not the D8 oracle. Both
+			// trees passed the independent invariants above; equality is
+			// for the pinned-C differential replay to judge. Record
+			// invariant-only coverage, never verified equality.
+			t.Logf("edit at %d: error-history divergence is invariant-only coverage (pinned-C replay required): %v freshError=%v incError=%v reused=%d bytes=%d", edit.StartByte, d, fresh.RootNode().HasError(), inc.RootNode().HasError(), profile.ReusedSubtrees, profile.ReusedBytes)
+		}
 	}
 	return inc
 }

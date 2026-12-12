@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	gts "github.com/odvcencio/gotreesitter"
@@ -41,21 +43,27 @@ func readInvariantLedger(t *testing.T) invariantLedger {
 	return ledger
 }
 
-func checkInvariantLedger(t *testing.T, section map[string]invariantLedgerEntry, name string, compact bool, steps, mismatches int) {
+// checkInvariantLedger enforces both historical ledger limits (production
+// and compact) against the one measured route: the sessions and probes run
+// a single parser per fixture now, so both ratchets are checked against
+// the same mismatch count until an authorized ledger migration replaces
+// them. No ratchet is silently discarded.
+func checkInvariantLedger(t *testing.T, section map[string]invariantLedgerEntry, name string, steps, mismatches int) {
 	t.Helper()
 	entry, ok := section[name]
 	if !ok || entry.Steps != steps {
 		t.Fatalf("ledger entry %q: found=%t steps=%d, want %d", name, ok, entry.Steps, steps)
 	}
-	limit := entry.Production
-	if compact {
-		limit = entry.Compact
-	}
-	if limit < 0 || mismatches > limit {
-		t.Fatalf("invariant mismatches = %d, ledger limit = %d", mismatches, limit)
-	}
-	if mismatches < limit {
-		t.Logf("lower the invariant ledger for %s: %d -> %d", name, limit, mismatches)
+	for _, limit := range []struct {
+		label string
+		value int
+	}{{"production", entry.Production}, {"compact", entry.Compact}} {
+		if limit.value < 0 || mismatches > limit.value {
+			t.Fatalf("invariant mismatches = %d, %s ledger limit = %d", mismatches, limit.label, limit.value)
+		}
+		if mismatches < limit.value {
+			t.Logf("lower the %s invariant ledger for %s: %d -> %d", limit.label, name, limit.value, mismatches)
+		}
 	}
 	t.Logf("invariant mismatches: %d/%d", mismatches, steps)
 }
@@ -130,40 +138,36 @@ func TestIncrementalInvariantProbeLedger(t *testing.T) {
 	}
 	for _, fixture := range fixtures {
 		t.Run(fixture.name, func(t *testing.T) {
-			for _, compact := range []bool{false, true} {
-				t.Run(fmt.Sprintf("compact=%t", compact), func(t *testing.T) {
-					parser := gts.NewParser(fixture.lang)
-					old, err := parser.Parse(fixture.source)
-					if err != nil {
-						t.Fatal(err)
-					}
-					defer func() { old.Release() }()
-					source := fixture.source
-					seed := uint32(1)
-					mismatches := 0
-					for step := 0; step < fixture.steps; step++ {
-						seed = seed*1664525 + 1013904223
-						at := int(seed % uint32(len(source)))
-						nextSource := append([]byte{}, source...)
-						switch step % 3 {
-						case 0:
-							nextSource = append(nextSource[:at], append([]byte{'"'}, nextSource[at:]...)...)
-						case 1:
-							nextSource = append(nextSource[:at], nextSource[at+1:]...)
-						case 2:
-							nextSource[at] = '/'
-						}
-						next, mismatch := invariantLedgerStep(t, parser, fixture.lang, old, source, nextSource)
-						if mismatch {
-							t.Logf("step=%d oldError=%t", step, old.RootNode().HasError())
-							mismatches++
-						}
-						old.Release()
-						old, source = next, nextSource
-					}
-					checkInvariantLedger(t, ledger.Probes, fixture.name, compact, fixture.steps, mismatches)
-				})
+			parser := gts.NewParser(fixture.lang)
+			old, err := parser.Parse(fixture.source)
+			if err != nil {
+				t.Fatal(err)
 			}
+			defer func() { old.Release() }()
+			source := fixture.source
+			seed := uint32(1)
+			mismatches := 0
+			for step := 0; step < fixture.steps; step++ {
+				seed = seed*1664525 + 1013904223
+				at := int(seed % uint32(len(source)))
+				nextSource := append([]byte{}, source...)
+				switch step % 3 {
+				case 0:
+					nextSource = append(nextSource[:at], append([]byte{'"'}, nextSource[at:]...)...)
+				case 1:
+					nextSource = append(nextSource[:at], nextSource[at+1:]...)
+				case 2:
+					nextSource[at] = '/'
+				}
+				next, mismatch := invariantLedgerStep(t, parser, fixture.lang, old, source, nextSource)
+				if mismatch {
+					t.Logf("step=%d oldError=%t", step, old.RootNode().HasError())
+					mismatches++
+				}
+				old.Release()
+				old, source = next, nextSource
+			}
+			checkInvariantLedger(t, ledger.Probes, fixture.name, fixture.steps, mismatches)
 		})
 	}
 }
@@ -188,31 +192,75 @@ func invariantProbeSource(name string) []byte {
 	return []byte(out.String())
 }
 
+// noEditAllocMu serializes the process-wide MemStats measurements below so
+// concurrent tests in this package cannot pollute each other's counts.
+var noEditAllocMu sync.Mutex
+
+// noEditAllocSink is a package-level sink so an escaping allocation in a
+// measured closure cannot be optimized away.
+var noEditAllocSink []byte
+
+var noEditAllocCalls int
+
+// totalNoEditMallocs warms f once, then returns the total number of
+// mallocs across runs further calls to f. Unlike testing.AllocsPerRun,
+// whose per-run average rounds a few allocations across many runs away to
+// zero, this counts every malloc, so any allocation in the measured
+// window fails a no-edit gate asserted against zero.
+func totalNoEditMallocs(runs int, f func()) uint64 {
+	noEditAllocMu.Lock()
+	defer noEditAllocMu.Unlock()
+	f()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	for i := 0; i < runs; i++ {
+		f()
+	}
+	runtime.ReadMemStats(&after)
+	return after.Mallocs - before.Mallocs
+}
+
+// TestNoEditAllocationAccounting pins the total-allocation helper used by
+// the no-edit gates: testing.AllocsPerRun averages, so one allocation in
+// 100 runs reads as zero. The helper must count every malloc across a
+// fixed number of warmed calls.
+func TestNoEditAllocationAccounting(t *testing.T) {
+	noEditAllocCalls = 0
+	if n := totalNoEditMallocs(20, func() { noEditAllocCalls++ }); n != 0 {
+		t.Fatalf("allocation-free closure measured %d mallocs, want 0", n)
+	}
+	calls := 0
+	if n := totalNoEditMallocs(20, func() {
+		calls++
+		if calls%20 == 0 {
+			noEditAllocSink = make([]byte, 64)
+		}
+	}); n == 0 {
+		t.Fatalf("totalNoEditMallocs reported 0 for a closure allocating every twentieth invocation")
+	}
+}
+
 func TestIncrementalNoEditAllocations(t *testing.T) {
 	fixtures := append(issue454SessionFixtures(), issue454SessionFixture{
 		name: "python", lang: grammars.PythonLanguage(), source: invariantProbeSource("python"),
 	})
 	for _, fixture := range fixtures {
 		t.Run(fixture.name, func(t *testing.T) {
-			for _, compact := range []bool{false, true} {
-				t.Run(fmt.Sprintf("compact=%t", compact), func(t *testing.T) {
-					parser := gts.NewParser(fixture.lang)
-					old, err := parser.Parse(fixture.source)
-					if err != nil {
-						t.Fatal(err)
-					}
-					defer old.Release()
-					allocations := testing.AllocsPerRun(100, func() {
-						next, err := parser.ParseIncremental(fixture.source, old)
-						if err != nil {
-							panic(err)
-						}
-						next.Release()
-					})
-					if allocations != 0 {
-						t.Fatalf("no-edit reparse allocated %.2f times per run", allocations)
-					}
-				})
+			parser := gts.NewParser(fixture.lang)
+			old, err := parser.Parse(fixture.source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer old.Release()
+			allocations := totalNoEditMallocs(100, func() {
+				next, err := parser.ParseIncremental(fixture.source, old)
+				if err != nil {
+					panic(err)
+				}
+				next.Release()
+			})
+			if allocations != 0 {
+				t.Fatalf("no-edit reparse allocated %d times across 100 runs, want 0", allocations)
 			}
 		})
 	}

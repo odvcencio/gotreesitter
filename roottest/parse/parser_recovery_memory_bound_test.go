@@ -84,7 +84,7 @@ func mustReadRecoveryWitnessFile(name string) []byte {
 
 // recoveryMemoryBoundMaxHeapGrowthBytes generously bounds per-parse heap
 // growth for the witnesses above. Measured behavior after the fix: 12-40MB
-// peak heap across both witnesses and both admission routes. This ceiling
+// peak heap across the witnesses. This ceiling
 // sits an order of magnitude above that (and two orders of magnitude below
 // the pre-fix 2.4-2.6 GB) so ordinary run-to-run allocator variance can never
 // make this test flaky, while a genuine regression back toward unbounded
@@ -106,25 +106,20 @@ const recoveryMemoryBoundMaxHeapGrowthBytes = 200 << 20 // 200 MiB
 // even if the fix regresses.
 const recoveryMemoryBoundTimeoutMicros = 5_000_000
 
-func TestRecoveryMissingTokenSearchStaysMemoryBoundedProductionRoute(t *testing.T) {
+// One run per witness on the single default route: the former
+// production/compact pair built identical parsers, so the stricter bound
+// (asserted in the helper) is enforced once per witness here instead of
+// twice on the same route.
+func TestRecoveryMissingTokenSearchStaysMemoryBounded(t *testing.T) {
 	for _, w := range recoveryMemoryBoundWitnesses {
 		w := w
 		t.Run(w.name, func(t *testing.T) {
-			assertRecoveryMemoryBoundedParse(t, w.name, w.lang(), w.src, false)
+			assertRecoveryMemoryBoundedParse(t, w.name, w.lang(), w.src)
 		})
 	}
 }
 
-func TestRecoveryMissingTokenSearchStaysMemoryBoundedCompactRoute(t *testing.T) {
-	for _, w := range recoveryMemoryBoundWitnesses {
-		w := w
-		t.Run(w.name, func(t *testing.T) {
-			assertRecoveryMemoryBoundedParse(t, w.name, w.lang(), w.src, true)
-		})
-	}
-}
-
-func assertRecoveryMemoryBoundedParse(t *testing.T, name string, lang *gotreesitter.Language, src []byte, candidateRoute bool) {
+func assertRecoveryMemoryBoundedParse(t *testing.T, name string, lang *gotreesitter.Language, src []byte) {
 	t.Helper()
 	if raceEnabled {
 		// Same rationale as TestCSharpDesignerStyleBlockStaysBounded
@@ -149,29 +144,29 @@ func assertRecoveryMemoryBoundedParse(t *testing.T, name string, lang *gotreesit
 	runtime.ReadMemStats(&after)
 
 	if err != nil {
-		t.Fatalf("[%s candidateRoute=%t] Parse() error = %v", name, candidateRoute, err)
+		t.Fatalf("[%s] Parse() error = %v", name, err)
 	}
 	if tree == nil {
-		t.Fatalf("[%s candidateRoute=%t] Parse() returned a nil tree with no error", name, candidateRoute)
+		t.Fatalf("[%s] Parse() returned a nil tree with no error", name)
 	}
 	defer tree.Release()
 
 	rt := tree.ParseRuntime()
 	if got, want := rt.StopReason, gotreesitter.ParseStopAccepted; got != want {
-		t.Fatalf("[%s candidateRoute=%t] StopReason = %s, want %s -- did not resolve within the timeout backstop (%s)",
-			name, candidateRoute, got, want, rt.Summary())
+		t.Fatalf("[%s] StopReason = %s, want %s -- did not resolve within the timeout backstop (%s)",
+			name, got, want, rt.Summary())
 	}
 	if tree.ParseStoppedEarly() {
-		t.Fatalf("[%s candidateRoute=%t] ParseStoppedEarly = true (%s)", name, candidateRoute, rt.Summary())
+		t.Fatalf("[%s] ParseStoppedEarly = true (%s)", name, rt.Summary())
 	}
 
 	heapGrowth := int64(after.HeapAlloc) - int64(before.HeapAlloc)
 	if heapGrowth > recoveryMemoryBoundMaxHeapGrowthBytes {
-		t.Fatalf("[%s candidateRoute=%t] heap growth = %d bytes, want <= %d bytes -- memory-exhaustion regression (spore.2026-08-02.walnut-e.memory-exhaustion) (%s)",
-			name, candidateRoute, heapGrowth, recoveryMemoryBoundMaxHeapGrowthBytes, rt.Summary())
+		t.Fatalf("[%s] heap growth = %d bytes, want <= %d bytes -- memory-exhaustion regression (spore.2026-08-02.walnut-e.memory-exhaustion) (%s)",
+			name, heapGrowth, recoveryMemoryBoundMaxHeapGrowthBytes, rt.Summary())
 	}
-	t.Logf("[%s candidateRoute=%t] heap growth = %d bytes (%s)",
-		name, candidateRoute, heapGrowth, rt.Summary())
+	t.Logf("[%s] heap growth = %d bytes (%s)",
+		name, heapGrowth, rt.Summary())
 }
 
 // recoveryFuzzLanguages backs FuzzRecoveryMissingTokenSearchStaysBounded. It

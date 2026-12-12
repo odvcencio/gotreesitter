@@ -98,6 +98,10 @@ func TestParserMemoryBudgetStopsParse(t *testing.T) {
 // several GiB regardless of this change) and is being raised separately
 // rather than folded into this fix; a truncated input here would crash
 // unpredictably for a reason unrelated to what this change addresses.
+//
+// This single test replaces the former production/shipped-route pair, which
+// built identical parsers and enforced overshoot factors 6 and 10 on the
+// same route; the stricter factor 6 is retained here.
 func TestGoParseGiantTableLiteralStopsWithinMemoryBudget(t *testing.T) {
 	// budgetMB must be strictly above the tight-poll-mask threshold (64MiB,
 	// parseRuntimeMemoryTightBudget) so this witness exercises the loose (255)
@@ -127,18 +131,8 @@ func TestGoParseGiantTableLiteralStopsWithinMemoryBudget(t *testing.T) {
 	runtime.ReadMemStats(&before)
 
 	parser := gotreesitter.NewParser(grammars.GoLanguage())
-	// Pin to production: this witness's ~12.7MB source sat above the compact
-	// admission switch's former 64 KiB size floor, so before tranche B9 "bare
-	// Parse" already meant production-only here, matching the doc comment
-	// above ("bare Parse with the DFA lexer"). B9 removed that floor, so an
-	// unpinned Parse here would also attempt the compact route first: its own
-	// bounded, independent decline still contains its own heap growth, but
-	// this test measures RAW PROCESS heap growth with GC disabled, which sums
-	// across both engines' retained arena/backing-array capacity rather than
-	// isolating either one -- a different, dual-engine measurement this
-	// witness was never designed to make. The explicit pin restores the
-	// single-engine, production-only scope the RCA this test guards against
-	// actually targets.
+	// Bare Parse on the single default route: this witness measures raw
+	// process heap growth with GC disabled, which is the RCA's quantity.
 	tree, err := parser.Parse(src.Bytes())
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
@@ -164,80 +158,5 @@ func TestGoParseGiantTableLiteralStopsWithinMemoryBudget(t *testing.T) {
 			heapGrowth, float64(heapGrowth)/float64(budgetBytes), maxOvershootFactor, budgetBytes, tree.ParseRuntime().Summary(),
 		)
 	}
-	t.Logf("heap growth = %d bytes (%.2fx budget %d bytes), stop=%s", heapGrowth, float64(heapGrowth)/float64(budgetBytes), budgetBytes, tree.ParseRuntime().Summary())
-}
-
-// TestGoParseGiantTableLiteralShippedRouteStaysWithinAchievedBound is the
-// unpinned counterpart of TestGoParseGiantTableLiteralStopsWithinMemoryBudget
-// above: the same witness, the same GC-disabled cumulative-allocation
-// measurement, with the candidate route left on its shipped default instead
-// of pinned to production. This is the end-to-end coverage the production
-// pin above deliberately removes (that test isolates production's own
-// contract; this one measures what a caller who never pins actually gets).
-//
-// Production serves this witness under the configured memory budget without
-// needing an explicit pin.
-//
-// The bound this asserts is measured, not the production-only 6x contract:
-// this GC-disabled methodology counts cumulative allocation, not retained
-// footprint, so it also counts every ephemeral value the compact scheduler's
-// hot dispatch/election path allocates and discards per token -- a live GC
-// reclaims that continuously in normal operation, but nothing a
-// retained-footprint poll tracks can bound it, because it is never part of
-// any tracked structure. Measured on this witness: 9.14-9.56x across six
-// runs (a real, verified improvement over the pre-honest-accounting
-// length-only gauge's 11.51x on the same witness), not inside the
-// production-only 6x contract. maxOvershootFactor sits just above the high
-// end of that measured range and well below the pre-fix figure, so this
-// test still catches a regression back to length-only accounting while
-// tolerating ordinary run-to-run variance. Closing the remaining gap to 6x
-// is an open trade-off against routing coverage (see
-// stopControlFootprintChurnRatio's doc comment, parsercore_phase0_stop_control.go)
-// that this test intentionally does not force by tightening this number
-// further.
-func TestGoParseGiantTableLiteralShippedRouteStaysWithinAchievedBound(t *testing.T) {
-	const budgetMB = 96
-	t.Setenv("GOT_PARSE_MEMORY_BUDGET_MB", strconv.Itoa(budgetMB))
-
-	var src bytes.Buffer
-	src.WriteString("package p\n\ntype kv struct {\n\tName    string\n\tVisible bool\n\tNamed   bool\n}\n\nvar t = []kv{\n")
-	const entries = 300000
-	for i := 0; i < entries; i++ {
-		fmt.Fprintf(&src, "\t{Name: %q, Visible: true, Named: true}, // %d\n", fmt.Sprintf("identifier%d", i), i)
-	}
-	src.WriteString("}\n")
-
-	debug.SetGCPercent(-1)
-	defer debug.SetGCPercent(100)
-	var before runtime.MemStats
-	runtime.ReadMemStats(&before)
-
-	parser := gotreesitter.NewParser(grammars.GoLanguage())
-	tree, err := parser.Parse(src.Bytes())
-	if err != nil {
-		t.Fatalf("Parse() error = %v", err)
-	}
-	defer tree.Release()
-
-	var after runtime.MemStats
-	runtime.ReadMemStats(&after)
-	heapGrowth := int64(after.HeapAlloc) - int64(before.HeapAlloc)
-
-	if got, want := tree.ParseStopReason(), gotreesitter.ParseStopMemoryBudget; got != want {
-		t.Fatalf("ParseStopReason() = %q, want %q (runtime=%s)", got, want, tree.ParseRuntime().Summary())
-	}
-	if !tree.ParseStoppedEarly() {
-		t.Fatal("ParseStoppedEarly() = false, want true")
-	}
-
-	budgetBytes := int64(budgetMB) * 1024 * 1024
-	const maxOvershootFactor = 10
-	if heapGrowth > budgetBytes*maxOvershootFactor {
-		t.Fatalf(
-			"process heap growth = %d bytes (%.2fx budget), want < %dx budget %d bytes -- regression past the tranche B9 achieved bound (runtime=%s)",
-			heapGrowth, float64(heapGrowth)/float64(budgetBytes), maxOvershootFactor, budgetBytes, tree.ParseRuntime().Summary(),
-		)
-	}
-	t.Logf("shipped-route heap growth = %d bytes (%.2fx budget %d bytes)", heapGrowth, float64(heapGrowth)/float64(budgetBytes), budgetBytes)
 	t.Logf("heap growth = %d bytes (%.2fx budget %d bytes), stop=%s", heapGrowth, float64(heapGrowth)/float64(budgetBytes), budgetBytes, tree.ParseRuntime().Summary())
 }

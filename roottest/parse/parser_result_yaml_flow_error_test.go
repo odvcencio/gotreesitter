@@ -207,14 +207,15 @@ func TestYAMLIncompleteMappingIncrementalMatchesFresh(t *testing.T) {
 		source = edited
 	}
 	unchangedSource := []byte(source)
-	allocs := testing.AllocsPerRun(10, func() {
+	allocs := totalNoEditMallocs(10, func() {
 		unchanged, err := parser.ParseIncremental(unchangedSource, tree)
 		if err != nil || unchanged != tree {
 			t.Fatalf("no-edit parse changed the tree: err=%v", err)
 		}
+		unchanged.Release()
 	})
 	if allocs != 0 {
-		t.Fatalf("no-edit parse allocated %g times", allocs)
+		t.Fatalf("no-edit parse allocated %d times across 10 runs, want 0", allocs)
 	}
 
 }
@@ -386,13 +387,14 @@ func TestYAMLResultCompatibilityErrorEditsMatchFresh(t *testing.T) {
 		}
 		source = step.Source
 	}
-	if allocs := testing.AllocsPerRun(10, func() {
+	if allocs := totalNoEditMallocs(10, func() {
 		unchanged, err := parser.ParseIncremental(source, tree)
 		if err != nil || unchanged != tree {
 			t.Fatalf("no-edit parse changed the tree: %v", err)
 		}
+		unchanged.Release()
 	}); allocs != 0 {
-		t.Fatalf("no-edit parse allocated %g times", allocs)
+		t.Fatalf("no-edit parse allocated %d times across 10 runs, want 0", allocs)
 	}
 }
 
