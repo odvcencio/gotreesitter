@@ -3,6 +3,7 @@ package grammargen
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -2565,28 +2566,34 @@ func TestResolveShiftReduceKeepsExpressionStructInitializerAmbiguity(t *testing.
 	}
 }
 
-func TestResolveShiftReducePrefersCompletedClosureParameters(t *testing.T) {
-	ng := &NormalizedGrammar{
-		Symbols: []SymbolInfo{
-			{Name: "identifier", Kind: SymbolNamedToken},
-			{Name: "closure_parameters", Kind: SymbolNonterminal},
-			{Name: "generic_type", Kind: SymbolNonterminal},
-		},
-		Productions: []Production{
-			{LHS: 1, RHS: []int{0}, Prec: 0},
-			{LHS: 2, RHS: []int{0}, Prec: 1},
-		},
-	}
+func TestResolveShiftReduceClosureParametersNameDoesNotOverridePrecedence(t *testing.T) {
+	// The completed closure_parameters reduction carries no precedence,
+	// while the competing generic_type shift has explicit precedence 1.
+	// The shift must win on precedence alone, and renaming the reduce LHS
+	// must not change the outcome: the rule name confers no preference.
+	for _, reduceName := range []string{"closure_parameters", "lambda_params"} {
+		ng := &NormalizedGrammar{
+			Symbols: []SymbolInfo{
+				{Name: "identifier", Kind: SymbolNamedToken},
+				{Name: reduceName, Kind: SymbolNonterminal},
+				{Name: "generic_type", Kind: SymbolNonterminal},
+			},
+			Productions: []Production{
+				{LHS: 1, RHS: []int{0}, Prec: 0},
+				{LHS: 2, RHS: []int{0}, Prec: 1},
+			},
+		}
 
-	got, err := resolveActionConflict(0, []lrAction{
-		{kind: lrReduce, prodIdx: 0, lhsSym: 1},
-		{kind: lrShift, state: 10, lhsSym: 2, prec: 1, hasPrec: true},
-	}, ng)
-	if err != nil {
-		t.Fatalf("resolveActionConflict: %v", err)
-	}
-	if len(got) != 1 || got[0].kind != lrReduce || got[0].lhsSym != 1 {
-		t.Fatalf("resolved actions = %+v, want closure_parameters reduce", got)
+		got, err := resolveActionConflict(0, []lrAction{
+			{kind: lrReduce, prodIdx: 0, lhsSym: 1},
+			{kind: lrShift, state: 10, lhsSym: 2, prec: 1, hasPrec: true},
+		}, ng)
+		if err != nil {
+			t.Fatalf("%s: resolveActionConflict: %v", reduceName, err)
+		}
+		if len(got) != 1 || got[0].kind != lrShift || got[0].lhsSym != 2 {
+			t.Fatalf("%s: resolved actions = %+v, want the higher-precedence generic_type shift", reduceName, got)
+		}
 	}
 }
 
@@ -3228,7 +3235,7 @@ func TestResolveAuxToParentsUsesCachedReverseParents(t *testing.T) {
 		Symbols: []SymbolInfo{
 			{Name: "expression", Kind: SymbolNonterminal},
 			{Name: "value_repeat1", Kind: SymbolNonterminal, GeneratedRepeatAux: true},
-			{Name: "value_token1", Kind: SymbolNamedToken},
+			{Name: "value_token1", Kind: SymbolNamedToken, GeneratedAux: true},
 		},
 		Productions: []Production{
 			{LHS: 1, RHS: []int{2}},
@@ -5822,6 +5829,120 @@ func TestZeekLocalDeclarationKeepsInitializerNode(t *testing.T) {
 			}
 			if got := root.SExpr(lang); got != tc.want {
 				t.Fatalf("Parse(%q) = %s, want %s", tc.src, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestUserTokenNamesPreserveDeclaredConflict(t *testing.T) {
+	for _, names := range [][2]string{{"a_token", "b_token"}, {"a_rule", "b_rule"}} {
+		aName, bName := names[0], names[1]
+		t.Run(aName, func(t *testing.T) {
+			// Unit level: a reduce/reduce conflict between the two
+			// authored rules, declared in a conflict group, keeps both
+			// reductions regardless of the "_token" substring in the names.
+			ng := &NormalizedGrammar{
+				Symbols: []SymbolInfo{
+					{Name: "end", Kind: SymbolTerminal},
+					{Name: "c", Kind: SymbolTerminal},
+					{Name: "!x", Kind: SymbolTerminal},
+					{Name: "!y", Kind: SymbolTerminal},
+					{Name: "start", Kind: SymbolNonterminal},
+					{Name: aName, Kind: SymbolNonterminal},
+					{Name: bName, Kind: SymbolNonterminal},
+				},
+				Productions: []Production{
+					{LHS: 5, RHS: []int{1}},
+					{LHS: 6, RHS: []int{1}},
+					{LHS: 4, RHS: []int{5, 2}},
+					{LHS: 4, RHS: []int{6, 3}},
+				},
+				Conflicts: [][]int{{5, 6}},
+			}
+			got, err := resolveActionConflict(2, []lrAction{
+				{kind: lrReduce, prodIdx: 0, lhsSym: 5},
+				{kind: lrReduce, prodIdx: 1, lhsSym: 6},
+			}, ng)
+			if err != nil {
+				t.Fatalf("resolveActionConflict: %v", err)
+			}
+			if len(got) != 2 {
+				t.Fatalf("declared-conflict reduce/reduce for %s/%s resolved to %d actions (%+v), want both reductions kept", aName, bName, len(got), got)
+			}
+
+			// End to end: the classic merged-state grammar over the
+			// "c!x" / "c!y" alternatives. With LALR merging the state
+			// after "c" carries both reductions on each suffix lookahead;
+			// the declared conflict must keep both so every combination
+			// parses.
+			build := func() *Grammar {
+				g := NewGrammar("user_token_conflict")
+				g.Define("start", Choice(
+					Seq(Str("a"), Sym(aName), Str("!x")),
+					Seq(Str("b"), Sym(aName), Str("!y")),
+					Seq(Str("a"), Sym(bName), Str("!y")),
+					Seq(Str("b"), Sym(bName), Str("!x")),
+					Sym("filler_rule"),
+				))
+				g.Define(aName, Seq(Str("c")))
+				g.Define(bName, Seq(Str("c")))
+				filler := make([]*Rule, 401)
+				for i := range filler {
+					filler[i] = Str(fmt.Sprintf("z%03d", i))
+				}
+				g.Define("filler_rule", Choice(filler...))
+				g.SetConflicts([]string{aName, bName})
+				return g
+			}
+			lang, err := GenerateLanguage(build())
+			if err != nil {
+				t.Fatalf("GenerateLanguage(%s/%s): %v", aName, bName, err)
+			}
+			for _, input := range []string{"ac!x", "ac!y", "bc!x", "bc!y"} {
+				tree, err := gotreesitter.NewParser(lang).Parse([]byte(input))
+				if err != nil {
+					t.Fatalf("Parse(%q): %v", input, err)
+				}
+				root := tree.RootNode()
+				if root == nil || root.HasErrorOrMissing() || strings.Contains(root.SExpr(lang), "ERROR") {
+					t.Fatalf("Parse(%q) with %s/%s = %s, want clean parse", input, aName, bName, root.SExpr(lang))
+				}
+			}
+		})
+	}
+}
+
+func TestClosureParametersNameDoesNotOverridePrecedence(t *testing.T) {
+	for _, reduceName := range []string{"closure_parameters", "lambda_params"} {
+		t.Run(reduceName, func(t *testing.T) {
+			ng := &NormalizedGrammar{
+				Symbols: []SymbolInfo{
+					{Name: "{", Kind: SymbolTerminal},
+					{Name: "lambda_literal", Kind: SymbolNonterminal},
+					{Name: "call_expression", Kind: SymbolNonterminal},
+					{Name: reduceName, Kind: SymbolNonterminal},
+				},
+				Productions: []Production{
+					{LHS: 3},
+				},
+			}
+			shift := lrAction{
+				kind:    lrShift,
+				state:   10,
+				prec:    0,
+				hasPrec: true,
+				lhsSym:  1,
+			}
+			// Advanced item with explicit precedence above the reduce.
+			shift.addConflictContributor(2, 5, true, AssocNone)
+			reduce := lrAction{kind: lrReduce, prodIdx: 0, lhsSym: 3}
+
+			got, err := resolveActionConflict(0, []lrAction{shift, reduce}, ng)
+			if err != nil {
+				t.Fatalf("resolveActionConflict: %v", err)
+			}
+			if len(got) != 1 || got[0].kind != lrShift {
+				t.Fatalf("reduce LHS %q: resolved actions = %+v, want the higher-precedence shift", reduceName, got)
 			}
 		})
 	}

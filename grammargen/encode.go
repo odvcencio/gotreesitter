@@ -14,8 +14,13 @@ import (
 
 // Generate compiles a Grammar definition into a binary blob that
 // gotreesitter can load via DecodeLanguageBlob / loadEmbeddedLanguage.
-// LR(1) state splitting is always attempted; a rollback guard reverts to the
-// plain LALR table if splitting does not reduce GLR conflicts.
+//
+// LR(1) state splitting is opt-in: it is attempted only when the grammar
+// sets EnableLRSplitting and the split oracle nominates a merged-state
+// candidate. A rebuilt split is kept only when at least one candidate was
+// successfully rebuilt and the comparable post-resolution GLR count drops,
+// or when a successfully rebuilt candidate carries the hidden-external-token
+// reason. Otherwise the plain LALR tables are restored (rollback).
 func Generate(g *Grammar) ([]byte, error) {
 	report, err := generateWithReport(g, reportBuildOptions{includeLanguage: true, includeBlob: true})
 	if err != nil {
@@ -25,8 +30,8 @@ func Generate(g *Grammar) ([]byte, error) {
 }
 
 // GenerateLanguage compiles a Grammar into a Language struct without encoding.
-// LR(1) state splitting is always attempted; a rollback guard reverts to the
-// plain LALR table if splitting does not reduce GLR conflicts.
+// LR(1) state splitting follows the same opt-in EnableLRSplitting rule and
+// rollback conditions as Generate.
 func GenerateLanguage(g *Grammar) (*gotreesitter.Language, error) {
 	return GenerateLanguageWithContext(context.Background(), g)
 }
