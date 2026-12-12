@@ -159,6 +159,10 @@ func joinTopErrors(errs []string) string {
 }
 
 func compareGoTreesForLangs(left *gotreesitter.Node, leftLang *gotreesitter.Language, right *gotreesitter.Node, rightLang *gotreesitter.Language, path string, errs *[]string) {
+	compareGoTreesForLangsFields(left, leftLang, right, rightLang, path, "", "", errs)
+}
+
+func compareGoTreesForLangsFields(left *gotreesitter.Node, leftLang *gotreesitter.Language, right *gotreesitter.Node, rightLang *gotreesitter.Language, path, leftField, rightField string, errs *[]string) {
 	if len(*errs) > 0 {
 		return
 	}
@@ -168,16 +172,19 @@ func compareGoTreesForLangs(left *gotreesitter.Node, leftLang *gotreesitter.Lang
 		}
 		return
 	}
-	if got, want := left.Type(leftLang), right.Type(rightLang); got != want {
-		*errs = append(*errs, path+`: Type left="`+got+`" right="`+want+`"`)
+	leftSnap := grammargenGoSnapshot(left, leftLang, leftField)
+	rightSnap := grammargenGoSnapshot(right, rightLang, rightField)
+	for _, d := range grammargenSnapshotDifferences(leftSnap, rightSnap, path) {
+		*errs = append(*errs, d.String())
+	}
+	if len(*errs) > 0 {
 		return
 	}
-	if got, want := left.ChildCount(), right.ChildCount(); got != want {
-		*errs = append(*errs, fmt.Sprintf("%s: ChildCount left=%d right=%d", path, got, want))
+	if leftSnap.Type != rightSnap.Type || leftSnap.ChildCount != rightSnap.ChildCount {
 		return
 	}
 	for i := 0; i < left.ChildCount(); i++ {
-		compareGoTreesForLangs(left.Child(i), leftLang, right.Child(i), rightLang, fmt.Sprintf("%s[%d]", path, i), errs)
+		compareGoTreesForLangsFields(left.Child(i), leftLang, right.Child(i), rightLang, fmt.Sprintf("%s[%d]", path, i), left.FieldNameForChild(i, leftLang), right.FieldNameForChild(i, rightLang), errs)
 		if len(*errs) > 0 {
 			return
 		}

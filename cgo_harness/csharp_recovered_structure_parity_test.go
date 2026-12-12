@@ -189,7 +189,11 @@ type csharpReceiptCorpusSample struct {
 func collectCSharpReceiptCorpus(t *testing.T, repoRoot string) []csharpReceiptCorpusSample {
 	t.Helper()
 	var samples []csharpReceiptCorpusSample
-	for _, dir := range existingSubdirs(repoRoot, []string{"test/corpus", "tests/corpus", "corpus"}) {
+	corpusDirs, err := existingSubdirs(repoRoot, []string{"test/corpus", "tests/corpus", "corpus"})
+	if err != nil {
+		t.Fatalf("collect C# corpus dirs under %s: %v", repoRoot, err)
+	}
+	for _, dir := range corpusDirs {
 		err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err
