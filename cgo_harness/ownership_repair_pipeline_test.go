@@ -4,48 +4,44 @@ package cgoharness
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-func TestOwnershipRepairPipelineReportsFindFailure(t *testing.T) {
-	dir := t.TempDir()
-	for name, content := range map[string]string{
-		"find":  "#!/bin/sh\nprintf '%s\\0' '/root-owned path'\nif [ \"$MOCK_FIND_FAIL\" = 1 ]; then exit 71; fi\n",
-		"chown": "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$MOCK_CHOWN_LOG\"\n",
-	} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0755); err != nil {
-			t.Fatal(err)
+// TestDockerParityNoRepositoryWideOwnershipRepair guards the removal of the
+// old find/chown repair pipeline: the primary container runs as the host
+// identity and its only writable mounts are the checkout itself and the
+// exclusively scoped cache home, so no recursive ownership pass over the
+// repository is needed or generated.
+func TestDockerParityNoRepositoryWideOwnershipRepair(t *testing.T) {
+	opts := containerOpts{
+		RepoRoot:  "/repo",
+		RunRegex:  "^TestParityFreshParse$",
+		CacheHome: "/host-cache",
+	}
+	args := buildDockerRunArgs("parity-test-1", "img", opts, 1000, 1001, nil)
+	joined := strings.Join(args, " ")
+	for _, notWant := range []string{"chown", "find /workspace", "GTS_HOST_UID", "GTS_HOST_GID", "/root/.cache"} {
+		if strings.Contains(joined, notWant) {
+			t.Errorf("docker run args contain %q: %s", notWant, joined)
 		}
 	}
-	args := ownershipRepairArgs("/repo", "img", 1000, 1001)
-	var i int
-	for i = 0; i < len(args) && args[i] != "bash"; i++ {
+	if got := strings.Count(joined, ":/workspace"); got != 1 {
+		t.Errorf("docker run args mount repo %d times, want 1: %s", got, joined)
 	}
-	if i == len(args) {
-		t.Fatal("missing bash command")
+
+	cacheHome, err := prepareDockerCacheHome(os.Getuid())
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, tc := range []struct {
-		name, fail  string
-		wantSuccess bool
-	}{{"valid", "0", true}, {"producer failure after output", "1", false}} {
-		t.Run(tc.name, func(t *testing.T) {
-			log := filepath.Join(dir, strings.ReplaceAll(tc.name, " ", "_"))
-			cmd := exec.Command(args[i], args[i+1:]...)
-			cmd.Env = []string{"PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH"), "MOCK_FIND_FAIL=" + tc.fail, "MOCK_CHOWN_LOG=" + log, "GTS_HOST_UID=1000", "GTS_HOST_GID=1001"}
-			out, err := cmd.CombinedOutput()
-			if (err == nil) != tc.wantSuccess {
-				t.Fatalf("command err=%v output=%s", err, out)
-			}
-			got, e := os.ReadFile(log)
-			if e != nil {
-				t.Fatalf("consumer did not run: %v", e)
-			}
-			if string(got) != "-h\n1000:1001\n/root-owned path\n" {
-				t.Fatalf("consumer args=%q", got)
-			}
-		})
+	if !strings.HasPrefix(cacheHome, os.TempDir()) {
+		t.Errorf("cache home %q is not under host temp dir %q", cacheHome, os.TempDir())
+	}
+	for _, sub := range []string{".cache/go-build", "go/pkg/mod", "tmp"} {
+		info, err := os.Stat(filepath.Join(cacheHome, sub))
+		if err != nil || !info.IsDir() {
+			t.Errorf("cache subdir %q: info=%v err=%v", sub, info, err)
+		}
 	}
 }

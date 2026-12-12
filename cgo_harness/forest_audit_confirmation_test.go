@@ -559,6 +559,78 @@ func TestForestAuditCorrectnessRelationLeavesOracleCorrectionForReview(t *testin
 	}
 }
 
+func TestForestPromotionRejectsContradictoryAcceptedRow(t *testing.T) {
+	screen := forestAuditConfirmationTestResult(1_200_000_000, 1_000_000_000)
+	if blockers := forestPromotionBlockers(&screen, &ForestAuditResult{Status: "pass"}); len(blockers) != 0 {
+		t.Fatalf("screen fixture is not otherwise promotion-eligible: %v", blockers)
+	}
+	contradictory := screen
+	contradictory.Files = append([]ForestAuditFileResult(nil), screen.Files...)
+	contradictory.Files[0].Diff = "peer mismatch"
+	if _, err := NewForestAuditConfirmationTrial(
+		forestAuditConfirmationPairA, strings.Repeat("d", 64), "",
+		ForestAuditRunPlan{ExecutionOrder: ForestAuditOrderProductionFirst, RepeatCount: 1}, contradictory,
+	); err == nil {
+		t.Fatal("confirmation trial accepted a contradictory accepted row")
+	}
+
+	dir := t.TempDir()
+	manifest := ForestCorpusManifest{
+		Schema: ForestCorpusManifestSchema, GotreesitterRevision: strings.Repeat("a", 40),
+		CorpusLock: ForestCorpusManifestLock{Path: "corpus.lock", SHA256: strings.Repeat("b", 64)},
+		Selection:  ForestCorpusSelection{Order: "largest", MaxFiles: 8},
+		Files: []ForestCorpusManifestFile{{
+			Language: "go", Repository: "repo", Revision: strings.Repeat("c", 40),
+			Path: "a.go", Bytes: 1, SHA256: strings.Repeat("d", 64),
+		}},
+	}
+	manifestPath := filepath.Join(dir, "manifest.json")
+	if err := WriteForestCorpusManifest(manifestPath, manifest); err != nil {
+		t.Fatal(err)
+	}
+	production, err := NewForestAuditResult("production", manifest.GotreesitterRevision, manifestPath, manifest.CorpusLock.SHA256, "go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	production.Files = contradictory.Files
+	production.FilesTotal, production.FilesAccepted = 1, 1
+	production.FilesRoutedForest = 1
+	production.PeerNanos, production.RoutedNanos, production.RoutedImproved = 1_200_000_000, 1_000_000_000, true
+	productionPath := filepath.Join(dir, "results", "production", "go.json")
+	// Bypass WriteForestAuditResult validation to simulate persisted evidence.
+	if err := writeForestAuditJSON(productionPath, production); err != nil {
+		t.Fatal(err)
+	}
+	cOracle, err := NewForestAuditResult("c_oracle", manifest.GotreesitterRevision, manifestPath, manifest.CorpusLock.SHA256, "go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cOracle.Files = []ForestAuditFileResult{{
+		Path: "a.go", Bytes: 1, SHA256: strings.Repeat("d", 64), Disposition: "accepted",
+		Forest: forestAuditTestAcceptedOutcome(1, true), Peer: forestAuditTestAcceptedOutcome(1, false),
+		Routed: forestAuditTestNotRunOutcome(1), RoutedProvenance: forestAuditRouteNotRun,
+	}}
+	cOracle.FilesTotal, cOracle.FilesAccepted = 1, 1
+	if err := writeForestAuditJSON(filepath.Join(dir, "results", "c_oracle", "go.json"), cOracle); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReduceForestAuditResults(manifestPath, filepath.Join(dir, "results")); err == nil || !strings.Contains(err.Error(), "accepted") {
+		t.Fatalf("reduction error = %v, want contradictory accepted row rejected", err)
+	}
+
+	production.Files[0].Diff = ""
+	if err := writeForestAuditJSON(productionPath, production); err != nil {
+		t.Fatal(err)
+	}
+	report, err := ReduceForestAuditResults(manifestPath, filepath.Join(dir, "results"))
+	if err != nil {
+		t.Fatalf("valid production evidence should reduce: %v", err)
+	}
+	if len(report.Languages) != 1 || !report.Languages[0].ScreeningEligible {
+		t.Fatalf("valid report = %#v, want one screening-eligible language", report)
+	}
+}
+
 func forestAuditConfirmationTestTrial(t *testing.T, id, digest string, repeats int, peerNanos, routedNanos int64) ForestAuditConfirmationTrial {
 	t.Helper()
 	order := ForestAuditOrderProductionFirst
