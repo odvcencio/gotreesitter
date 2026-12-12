@@ -218,6 +218,24 @@ func executeMatchBound(cp *CompiledPattern, source []byte, bt *gotreesitter.Boun
 		results = append(results, r)
 	}
 
+	// Drop results that are identical in span and user captures to an
+	// earlier result; they differ only in a hidden (private or wildcard)
+	// capture the user cannot see, so keeping both reports one match twice.
+	kept := make([]Result, 0, len(results))
+	for _, r := range results {
+		dup := false
+		for _, k := range kept {
+			if sameResultSpanAndCaptures(k, r) {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			kept = append(kept, r)
+		}
+	}
+	results = kept
+
 	if len(results) == 0 {
 		// No usable results: clean up immediately instead of handing
 		// the tree to a nonexistent owner.
@@ -233,6 +251,21 @@ func executeMatchBound(cp *CompiledPattern, source []byte, bt *gotreesitter.Boun
 	}
 
 	return results, nil
+}
+
+// sameResultSpanAndCaptures reports whether two results have the same
+// start/end offsets and the same user-capture byte ranges.
+func sameResultSpanAndCaptures(a, b Result) bool {
+	if a.StartByte != b.StartByte || a.EndByte != b.EndByte || len(a.Captures) != len(b.Captures) {
+		return false
+	}
+	for name, ac := range a.Captures {
+		bc, ok := b.Captures[name]
+		if !ok || ac.StartByte != bc.StartByte || ac.EndByte != bc.EndByte {
+			return false
+		}
+	}
+	return true
 }
 
 // buildCaptureMap builds a mapping from S-expression capture names to

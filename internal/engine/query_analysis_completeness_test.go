@@ -102,6 +102,18 @@ func TestQueryChildAnalysisRequiresCompleteProof(t *testing.T) {
 		}
 	})
 
+	t.Run("back-edge to open symbol at depth limit is complete", func(t *testing.T) {
+		a, parent, leaf := manualChainAnalysis(8)
+		a.predecessors[8] = append(a.predecessors[8], childEdge{from: 0, sym: Symbol(4 + 7)})
+		children, ok := callLegalNamedChildren(t, a, parent)
+		if !ok {
+			t.Fatal("back-edge at depth limit: legalNamedChildren returned ok=false, want a complete proof")
+		}
+		if !children[leaf] {
+			t.Fatalf("back-edge at depth limit: children = %v, want leaf %d present", children, leaf)
+		}
+	})
+
 	t.Run("chain of nine hidden wrappers is incomplete", func(t *testing.T) {
 		a, parent, _ := manualChainAnalysis(9)
 		if _, ok := callLegalNamedChildren(t, a, parent); ok {
@@ -841,35 +853,16 @@ func TestQueryChildAnalysisReusesClosedSelfLoopBelowDeepChain(t *testing.T) {
 
 	t.Run("chain first", func(t *testing.T) {
 		// The chain reaches x first, at depth 8, so x's self-edge is at
-		// depth 9. The depth check runs before the open check, so this
-		// walk has no confident answer and must publish nothing.
+		// depth 9. That edge is a back-edge to an open symbol: it expands
+		// nothing, so the proof stays exact and must publish {leaf}.
 		a := deepLoopAnalysis(false)
 		children, ok := callLegalNamedChildren(t, a, deepLoopParent)
-		if ok {
-			t.Fatal("parent: ok=true from a walk that passed the depth bound")
-		}
-		if len(children) != 0 {
-			t.Fatalf("parent: partial children published: %v", children)
-		}
-		for sym, cached := range a.cache {
-			if cached.ok {
-				t.Fatalf("symbol %d cached as complete by a depth-bounded walk: %v", sym, cached.children)
-			}
-		}
+		wantExactlyLeaf(t, "parent", children, ok)
 		if a.expansions != symbols {
-			t.Fatalf("first call: expansions = %d, want %d", a.expansions, symbols)
+			t.Fatalf("expansions = %d, want %d (each symbol expanded once)", a.expansions, symbols)
 		}
-		// The bound belongs to that walk's path, not to the symbols: a
-		// top-level lookup of x resolves it, and parent then resolves
-		// through the cached x.
 		children, ok = callLegalNamedChildren(t, a, deepLoopX)
 		wantExactlyLeaf(t, "x", children, ok)
-		children, ok = callLegalNamedChildren(t, a, deepLoopParent)
-		wantExactlyLeaf(t, "parent after x", children, ok)
-		// 9 for the failed walk, 1 for x, 8 for parent and c1..c7.
-		if a.expansions != 2*symbols {
-			t.Fatalf("expansions = %d, want %d", a.expansions, 2*symbols)
-		}
 	})
 }
 
@@ -945,7 +938,7 @@ func TestQueryChildAnalysisDeepLoopThroughQueryValidation(t *testing.T) {
 		wantFlagged bool
 	}{
 		{name: "self-loop symbol first proves the child set", xFirst: true, wantFlagged: true},
-		{name: "chain first stays unproven", xFirst: false, wantFlagged: false},
+		{name: "chain first proves the child set", xFirst: false, wantFlagged: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			lang := syntheticDeepLoopLanguage(tc.xFirst)
@@ -999,5 +992,101 @@ func TestQueryChildAnalysisDeepLoopThroughQueryValidation(t *testing.T) {
 				t.Fatal("strict NewQuery accepted an impossible child")
 			}
 		})
+	}
+}
+
+// FU-115: parent's hidden expansion must not depend on map iteration order.
+// Parent has two children in one production; the second hop's frontier
+// holds two states, one reaching x directly and one reaching the chain
+// c1..c7 -> x. x expands to a hidden non-cyclic child y -> leaf, so y is
+// past the depth bound only when the chain is expanded before x. The
+// result must be identical for every fresh Language instance.
+func TestQueryChildAnalysisHiddenExpansionOrderDeterministic(t *testing.T) {
+	const (
+		leaf       = Symbol(1)
+		parent     = Symbol(3)
+		x          = Symbol(4)
+		chainStart = Symbol(5) // c1; c(i) is chainStart+i-1, i=1..7
+		y          = Symbol(12)
+	)
+	build := func() *languageChildAnalysis {
+		names := []string{"end", "leaf", "other", "parent", "x"}
+		metas := []SymbolMetadata{
+			{SymbolName: "end", Visible: true},
+			{SymbolName: "leaf", Visible: true, Named: true},
+			{SymbolName: "other", Visible: true, Named: true},
+			{SymbolName: "parent", Visible: true, Named: true},
+			{SymbolName: "x", Named: true},
+		}
+		for i := 1; i <= 7; i++ {
+			name := fmt.Sprintf("c%d", i)
+			names = append(names, name)
+			metas = append(metas, SymbolMetadata{SymbolName: name, Named: true})
+		}
+		names = append(names, "y")
+		metas = append(metas, SymbolMetadata{SymbolName: "y", Named: true})
+		lang := NewLanguage(&LanguageFields{
+			SymbolCount:    uint32(len(names)),
+			TokenCount:     1,
+			SymbolNames:    names,
+			SymbolMetadata: metas,
+			AliasSequences: [][]Symbol{{}},
+		})
+		const (
+			parentState = 1
+			stateA      = 2 // second-hop frontier state reaching x
+			stateB      = 3 // second-hop frontier state reaching c1
+			xState      = 4
+			yState      = 5
+			chainState0 = 6 // c1's reduce state; c(i) reduces in chainState0+i-1
+		)
+		predecessors := make([][]childEdge, chainState0+7)
+		reduces := make([][]stateReduce, chainState0+7)
+		reduces[parentState] = []stateReduce{{target: parent, childCount: 2}}
+		predecessors[parentState] = []childEdge{{from: stateA, sym: leaf}, {from: stateB, sym: leaf}}
+		predecessors[stateA] = []childEdge{{from: 0, sym: x}}
+		predecessors[stateB] = []childEdge{{from: 0, sym: chainStart}}
+		reduces[xState] = []stateReduce{{target: x, childCount: 1}}
+		predecessors[xState] = []childEdge{{from: 0, sym: y}}
+		reduces[yState] = []stateReduce{{target: y, childCount: 1}}
+		predecessors[yState] = []childEdge{{from: 0, sym: leaf}}
+		for i := 0; i < 7; i++ {
+			state := chainState0 + i
+			next := x
+			if i+1 < 7 {
+				next = chainStart + Symbol(i+1)
+			}
+			reduces[state] = []stateReduce{{target: chainStart + Symbol(i), childCount: 1}}
+			predecessors[state] = []childEdge{{from: 0, sym: next}}
+		}
+		return &languageChildAnalysis{
+			lang:           lang,
+			predecessors:   predecessors,
+			reducesByState: reduces,
+			ok:             true,
+			cache:          make(map[Symbol]childSetResult),
+		}
+	}
+
+	var firstChildren map[Symbol]bool
+	var firstOK bool
+	for iter := 0; iter < 64; iter++ {
+		a := build()
+		children, ok := callLegalNamedChildren(t, a, parent)
+		if iter == 0 {
+			firstChildren, firstOK = children, ok
+			continue
+		}
+		if ok != firstOK || len(children) != len(firstChildren) {
+			t.Fatalf("iteration %d: result differs from first: ok=%v children=%v, want ok=%v children=%v", iter, ok, children, firstOK, firstChildren)
+		}
+		for sym := range children {
+			if !firstChildren[sym] {
+				t.Fatalf("iteration %d: result differs from first: ok=%v children=%v, want ok=%v children=%v", iter, ok, children, firstOK, firstChildren)
+			}
+		}
+	}
+	if !firstOK || !firstChildren[leaf] {
+		t.Fatalf("deterministic result = ok=%v children=%v, want a complete proof with leaf %d", firstOK, firstChildren, leaf)
 	}
 }

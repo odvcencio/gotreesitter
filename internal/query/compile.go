@@ -408,18 +408,14 @@ func (cq *captureQuantifiers) replace(other captureQuantifiers) {
 
 func (cq *captureQuantifiers) addForID(id uint16, q rawQuantifier) {
 	if len(*cq) <= int(id) {
-		grown := make([]rawQuantifier, int(id)+1)
-		copy(grown, *cq)
-		*cq = grown
+		*cq = append(*cq, make([]rawQuantifier, int(id)+1-len(*cq))...)
 	}
 	(*cq)[id] = quantifierAdd((*cq)[id], q)
 }
 
 func (cq *captureQuantifiers) addAll(other captureQuantifiers) {
 	if len(*cq) < len(other) {
-		grown := make([]rawQuantifier, len(other))
-		copy(grown, *cq)
-		*cq = grown
+		*cq = append(*cq, make([]rawQuantifier, len(other)-len(*cq))...)
 	}
 	for id, q := range other {
 		(*cq)[id] = quantifierAdd((*cq)[id], q)
@@ -434,9 +430,7 @@ func (cq *captureQuantifiers) mul(q rawQuantifier) {
 
 func (cq *captureQuantifiers) joinAll(other captureQuantifiers) {
 	if len(*cq) < len(other) {
-		grown := make([]rawQuantifier, len(other))
-		copy(grown, *cq)
-		*cq = grown
+		*cq = append(*cq, make([]rawQuantifier, len(other)-len(*cq))...)
 	}
 	for id, q := range other {
 		(*cq)[id] = quantifierJoin((*cq)[id], q)
@@ -1137,6 +1131,7 @@ func (q *Query) parsePattern(
 			// Child patterns (C/query.c:2700-2810)
 			childIsImmediate := false
 			var lastChildStepIndex uint16
+			hasLastChild := false
 			var negatedFieldIDs [maxNegatedFieldCount]uint16
 			negatedFieldCount := 0
 			var childCQ captureQuantifiers
@@ -1174,13 +1169,14 @@ func (q *Query) parsePattern(
 
 				stepIndex := len(q.steps)
 				e := q.parsePattern(st, depth+1, childIsImmediate, isInsideAlternation, &childCQ, strBuf)
+				emittedChild := len(q.steps) > stepIndex
 				if stepIndex == len(q.steps) {
 					stepIndex--
 				}
 				if e == parseErrParentDone {
 					if st.next == ')' {
 						if childIsImmediate {
-							if lastChildStepIndex == 0 {
+							if !hasLastChild || lastChildStepIndex == 0 {
 								return parseErrSyntax
 							}
 							if int(lastChildStepIndex) >= len(q.steps) {
@@ -1218,7 +1214,10 @@ func (q *Query) parsePattern(
 				}
 
 				cq.addAll(childCQ)
-				lastChildStepIndex = uint16(stepIndex)
+				if emittedChild {
+					lastChildStepIndex = uint16(stepIndex)
+					hasLastChild = true
+				}
 				childIsImmediate = false
 				childCQ = childCQ[:0]
 			}
@@ -1296,11 +1295,16 @@ func (q *Query) parsePattern(
 	if len(q.steps) == startingStepIndex {
 		// This invocation emitted no matching step (for example a group
 		// containing only predicates). Predicate syntax itself returns
-		// early above and remains valid inside a real pattern; here the
-		// group is used as a matching expression, so reject it before
-		// the capture and quantifier suffixes index a missing step.
-		st.reset(int(patternStartOffset))
-		return parseErrSyntax
+		// early above and remains valid inside a real pattern. A bare
+		// zero-step expression is accepted as in C (it becomes the
+		// pattern's DONE step), but a capture or quantifier suffix
+		// would index the missing step, so reject it there.
+		switch st.next {
+		case '+', '*', '?', '@':
+			st.reset(int(patternStartOffset))
+			return parseErrSyntax
+		}
+		return parseErrNone
 	}
 
 	// Suffix modifiers: +, *, ?, @capture (C/query.c:2911-2977)
@@ -1493,11 +1497,6 @@ func compileSource(lang *Language, source string, opts CompileOptions, structure
 
 		if e != parseErrNone {
 			return nil, &CompileError{Kind: e.errorKind(), Offset: st.offset()}, q.repeatLoop
-		}
-		if pat.stepsLength == 1 {
-			// Only the DONE step was appended: a predicate-only top-level
-			// pattern emitted no matching step.
-			return nil, &CompileError{Kind: ErrorSyntax, Offset: pat.startByte}, false
 		}
 
 		q.captureQuantifiers = append(q.captureQuantifiers, cq)

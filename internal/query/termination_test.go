@@ -2,6 +2,7 @@ package query
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"runtime"
@@ -170,9 +171,11 @@ func TestNullableSiblingRepeatTerminates(t *testing.T) {
 }
 
 // TestCompileRejectsZeroStepAndNullableCycles covers A3-04 (and the direct
-// Compile side of A3-01): predicate-only matching expressions and cyclic
+// Compile side of A3-01): zero-step matching expressions used where a step
+// would be indexed (capture/quantifier suffix or field prefix) and cyclic
 // repetition must be rejected with a bounded, source-located error instead
 // of indexing a missing step, hanging, or growing the pattern map forever.
+// A bare predicate-only pattern is accepted (FU-017), as in C.
 func TestCompileRejectsZeroStepAndNullableCycles(t *testing.T) {
 	lang := minimalTestLanguage()
 
@@ -184,9 +187,8 @@ func TestCompileRejectsZeroStepAndNullableCycles(t *testing.T) {
 		{name: "predicate_only_capture", source: `((#x?)) @c`, wantOffset: 0},
 		{name: "predicate_only_plus", source: `((#x?))+`, wantOffset: 0},
 		{name: "predicate_only_question", source: `((#x?))?`, wantOffset: 0},
-		{name: "predicate_only_field", source: `key: ((#x?))`, wantOffset: uint32(strings.Index(`key: ((#x?))`, "(("))},
+		{name: "predicate_only_field", source: `key: ((#x?))`, wantOffset: 0},
 		{name: "predicate_only_field_direct", source: `key: (#x?)`, wantOffset: 0},
-		{name: "predicate_only_top_level", source: `(#x?)`, wantOffset: 0},
 		{name: "nullable_single_plus", source: `((number)?)+`, wantOffset: uint32(strings.Index(`((number)?)+`, "+"))},
 		{name: "nullable_siblings_plus", source: `((number)? (string)?)+`, wantOffset: uint32(strings.Index(`((number)? (string)?)+`, "+"))},
 		{name: "predicate_only_alternation_arm_first", source: `[(#x?) (number)]`, wantOffset: 1},
@@ -212,6 +214,9 @@ func TestCompileRejectsZeroStepAndNullableCycles(t *testing.T) {
 	}
 
 	valid := []string{
+		"(number) @x\n(#eq? @x \"1\")",
+		`((#x?))`,
+		`(#x?)`,
 		`((number)? (string)?)*`,
 		`((number) @n (#eq? @n "1"))`,
 		`((number) (string)?)+`,
@@ -457,9 +462,9 @@ func TestLowerAlternationPlusKeepsBaseLowering(t *testing.T) {
 }
 
 // TestCompileManyRepeatsAllocationGrowth covers RF-2022-3:
-// stepRangeHasZeroConsumptionPath must allocate relative to the repeated
-// range, not from step 0, so compiling 4x as many independent consuming
-// '+' patterns must not allocate quadratically.
+// findEpsilonCycle must allocate relative to the repeated range, not
+// from step 0, so compiling 4x as many independent consuming '+' patterns
+// must not allocate quadratically.
 func TestCompileManyRepeatsAllocationGrowth(t *testing.T) {
 	lang := minimalTestLanguage()
 	measure := func(n int) uint64 {
@@ -484,6 +489,45 @@ func TestCompileManyRepeatsAllocationGrowth(t *testing.T) {
 	}
 	if alloc4N >= 8*allocN {
 		t.Fatalf("allocations grew quadratically: 500 patterns = %d bytes, 2000 patterns = %d bytes (ratio %.2f, want < 8)", allocN, alloc4N, float64(alloc4N)/float64(allocN))
+	}
+}
+
+// FU-126: capture quantifier tracking must grow amortized, not by an
+// exact-size slice per capture, so compiling 4x as many captures in one
+// pattern must not allocate quadratically.
+func TestCompileManyCapturesAllocationGrowth(t *testing.T) {
+	lang := minimalTestLanguage()
+	measure := func(n int) uint64 {
+		t.Helper()
+		var b strings.Builder
+		b.WriteString("((")
+		for i := 0; i < n; i++ {
+			if i > 0 {
+				b.WriteString(" ")
+			}
+			fmt.Fprintf(&b, "(number) @c%d", i)
+		}
+		b.WriteString("))")
+		source := b.String()
+		if _, err := Compile(lang, source); err != nil {
+			t.Fatalf("warmup Compile(%d captures) error = %v", n, err)
+		}
+		runtime.GC()
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		if _, err := Compile(lang, source); err != nil {
+			t.Fatalf("Compile(%d captures) error = %v", n, err)
+		}
+		runtime.ReadMemStats(&after)
+		return after.TotalAlloc - before.TotalAlloc
+	}
+	allocN := measure(500)
+	alloc4N := measure(2000)
+	if allocN == 0 {
+		t.Fatalf("allocations for 500 captures = 0, want positive")
+	}
+	if alloc4N >= 8*allocN {
+		t.Fatalf("allocations grew quadratically: 500 captures = %d bytes, 2000 captures = %d bytes (ratio %.2f, want < 8)", allocN, alloc4N, float64(alloc4N)/float64(allocN))
 	}
 }
 
@@ -550,8 +594,15 @@ func TestCompileNestedAlternationAllocationGrowth(t *testing.T) {
 	}
 	t.Run("nullable nested repeat rejected", func(t *testing.T) {
 		source := build(3, 4, true) + "+"
-		if _, err := Compile(lang, source); err == nil || err.Kind != ErrorStructure {
-			t.Fatalf("Compile(nullable nested +) error = %v, want structure error", err)
+		res := compileWithTerminationTimeout(lang, source)
+		if res.panicVal != nil {
+			t.Fatalf("Compile(nullable nested +) panicked or timed out: %v", res.panicVal)
+		}
+		if res.err == nil || res.err.Kind != ErrorStructure {
+			t.Fatalf("Compile(nullable nested +) error = %v, want structure error", res.err)
+		}
+		if want := uint32(strings.LastIndex(source, "+")); res.err.Offset != want {
+			t.Fatalf("Compile(nullable nested +) error offset = %d, want %d (kind %s)", res.err.Offset, want, res.err.Kind)
 		}
 	})
 	t.Run("consuming nested repeat accepted", func(t *testing.T) {

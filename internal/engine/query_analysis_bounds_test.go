@@ -15,9 +15,10 @@ func TestLanguageSymbolDomainBounds(t *testing.T) {
 		return names
 	}
 	cases := []struct {
-		name  string
-		lang  *Language
-		valid bool
+		name        string
+		lang        *Language
+		valid       bool
+		mustContain []string
 	}{
 		{
 			name:  "symbol count at max ordinary domain",
@@ -38,6 +39,12 @@ func TestLanguageSymbolDomainBounds(t *testing.T) {
 			name:  "token count beyond domain",
 			lang:  NewLanguage(&LanguageFields{SymbolCount: 2, TokenCount: 65535, SymbolNames: []string{"end", "a"}}),
 			valid: false,
+		},
+		{
+			name:        "token count beyond domain with zero symbol count",
+			lang:        NewLanguage(&LanguageFields{SymbolCount: 0, TokenCount: 65535}),
+			valid:       false,
+			mustContain: []string{"TokenCount", "65534"},
 		},
 		{
 			name:  "small symbol count with oversized name table",
@@ -71,7 +78,13 @@ func TestLanguageSymbolDomainBounds(t *testing.T) {
 				if err == nil {
 					t.Fatal("validateDecodedLanguage accepted an unrepresentable symbol domain")
 				}
-				if !strings.Contains(err.Error(), "65534") && !strings.Contains(err.Error(), "symbol") && !strings.Contains(err.Error(), "Symbol") && !strings.Contains(err.Error(), "Token") {
+				if tc.mustContain != nil {
+					for _, want := range tc.mustContain {
+						if !strings.Contains(err.Error(), want) {
+							t.Fatalf("validateDecodedLanguage error %q does not contain %q", err.Error(), want)
+						}
+					}
+				} else if !strings.Contains(err.Error(), "65534") && !strings.Contains(err.Error(), "symbol") && !strings.Contains(err.Error(), "Symbol") && !strings.Contains(err.Error(), "Token") {
 					t.Fatalf("validateDecodedLanguage error does not describe the symbol domain: %v", err)
 				}
 			}

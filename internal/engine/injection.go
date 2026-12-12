@@ -593,6 +593,10 @@ func (ip *InjectionParser) findAndReuseInjections(source []byte, parentLang stri
 				childTree = nil
 			} else {
 				attachUTF16Source(copied, nil, utf16Map)
+				copied.source = source
+				rt := copied.ParseRuntime()
+				rt.SourceLen = uint32(len(source))
+				copied.setParseRuntime(rt)
 				childTree = copied
 			}
 		}
