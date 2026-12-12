@@ -218,9 +218,12 @@ func (p *Parser) ParseWithScan(src []byte, old *Tree, prov ScanProvider) (rt *Tr
 		if ranges := old.c.includedRanges; ranges != nil {
 			oldIncluded = *ranges
 		}
-		if p.includedRanges == nil && old.c.shortcut != nil {
+		if old.c.shortcut != nil {
+			// The retained memo is charged whenever the old tree is held for
+			// this request, even when explicit ranges make it ineligible to
+			// borrow below (A1-V4).
 			oldShortcutBytes = old.c.shortcut.retainedBytes()
-			if p.shortcutOn || p.lengthShortcutOn {
+			if p.includedRanges == nil && (p.shortcutOn || p.lengthShortcutOn) {
 				p.shortcutMemo = *old.c.shortcut
 			}
 		}
@@ -262,10 +265,15 @@ func (p *Parser) ParseWithScan(src []byte, old *Tree, prov ScanProvider) (rt *Tr
 		snapshot := rangeArray(ranges)
 		included = &snapshot
 	}
+	reuseRoot := oldRoot
+	if oldRoot != 0 && p.reuseSuppressed(src, oldRoot, oldIncluded, prov) {
+		reuseRoot = 0
+		p.shortcutMemo = shortcutMemo{}
+	}
 	p.beginParse(old == nil)
 	p.ops = 0
 	p.zeroNodes, p.balanceChecks, p.balanceRefusals, p.multi = 0, 0, 0, nil
-	nextMemo, stop, done := p.parseAndPublish(src, oldRoot)
+	nextMemo, stop, done := p.parseAndPublish(src, reuseRoot)
 	if !done {
 		return nil, stop
 	}
@@ -282,6 +290,131 @@ func (p *Parser) ParseWithScan(src []byte, old *Tree, prov ScanProvider) (rt *Tr
 	published = true
 	runtime.KeepAlive(old)
 	return t, stop
+}
+
+// reuseSuppressed reports whether reuse of the edited old root must be
+// declined for this request, so the parse runs fresh in the old store (its
+// lease, lifetime accounting and publication still apply; p.fresh is not
+// set). Two clean-tree dependencies beyond the coverage differences force
+// this:
+//
+//   - A1-01: the lexer chooses its automaton from the preceding extra and
+//     the shifted stack (lexer.go followsWhitespace), so an edit that can
+//     change that context can change the following token even when its
+//     bytes are unchanged. C/subtree.c:793 and C/parser.c:488 keep the
+//     same edit walk and first-leaf reuse; the extra preceding-character
+//     dependency is the Go compatibility lexer's, so the guard is added
+//     here rather than in the C algorithm.
+//   - A1-02: a touching included-range boundary contributes no coverage
+//     difference (C/get_changed_ranges.c:79), but a ranged scanner can
+//     observe it (C/lexer.c:356, tested with the reused token at
+//     C/parser.c:798). The built-in lexer is likewise kept on the
+//     conservative fallback when a moved boundary falls inside a UTF-8
+//     rune, which its cursor decodes across.
+//
+// An old tree with an error keeps the existing error-tree route (the error
+// half of D8), so neither dependency suppresses reuse for it.
+func (p *Parser) reuseSuppressed(src []byte, oldRoot Handle, oldIncluded []Range, prov ScanProvider) bool {
+	if oldRoot == 0 || p.t == nil {
+		return false
+	}
+	if p.errorCost(oldRoot) != 0 {
+		return false
+	}
+	if p.hasChanges(oldRoot) && p.lexLayoutSensitive() {
+		return true
+	}
+	changed, insideRune := rangeTouchingBoundariesChanged(oldIncluded, p.includedRanges, src)
+	if !changed {
+		return false
+	}
+	if _, ok := p.scanner.(RangedExtScanner); ok {
+		return true
+	}
+	if _, ok := prov.(RangedScanProvider); ok {
+		return true
+	}
+	return insideRune
+}
+
+// lexLayoutSensitive reports whether lexing can depend on preceding
+// whitespace layout: an immediate token, or a lex mode with an
+// after-whitespace automaton (through LexMode.afterWhitespaceIndex, in
+// either of its representations).
+func (p *Parser) lexLayoutSensitive() bool {
+	if p.t == nil {
+		return false
+	}
+	for _, imm := range p.t.ImmediateTokens {
+		if imm {
+			return true
+		}
+	}
+	for _, m := range p.t.LexModes {
+		if m.afterWhitespaceIndex() != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// touchingBoundaryIter walks the touching boundaries of a sorted range
+// list allocation-free: the start byte of each nonempty range that begins
+// exactly where the previous nonempty range ended.
+type touchingBoundaryIter struct {
+	ranges  []Range
+	index   int
+	prevEnd uint32
+	hasPrev bool
+}
+
+func (it *touchingBoundaryIter) next() (uint32, bool) {
+	for it.index < len(it.ranges) {
+		r := it.ranges[it.index]
+		it.index++
+		if r.StartByte >= r.EndByte {
+			continue
+		}
+		boundary, isBoundary := r.StartByte, it.hasPrev && it.prevEnd == r.StartByte
+		it.prevEnd, it.hasPrev = r.EndByte, true
+		if isBoundary {
+			return boundary, true
+		}
+	}
+	return 0, false
+}
+
+func boundaryInsideRune(src []byte, b uint32) bool {
+	return b != 0 && uint64(b) < uint64(len(src)) && src[b]&0xC0 == 0x80
+}
+
+// rangeTouchingBoundariesChanged compares the touching-boundary sequences
+// of the old and new range lists in order. It also reports whether any
+// boundary on either side falls inside a UTF-8 rune of src, where the
+// range cursor's decoding can observe the partition. Nil lists have no
+// boundaries, as an explicit list with no touching ranges does.
+func rangeTouchingBoundariesChanged(oldR, newR []Range, src []byte) (changed, insideRune bool) {
+	oldIt := touchingBoundaryIter{ranges: oldR}
+	newIt := touchingBoundaryIter{ranges: newR}
+	for {
+		ob, ook := oldIt.next()
+		nb, nok := newIt.next()
+		if ook && boundaryInsideRune(src, ob) {
+			insideRune = true
+		}
+		if nok && boundaryInsideRune(src, nb) {
+			insideRune = true
+		}
+		if ook != nok {
+			return true, insideRune
+		}
+		if !ook {
+			return false, insideRune
+		}
+		if ob != nb {
+			return true, insideRune
+		}
+	}
 }
 
 // pageHint is the number of record pages and child pages to reserve in the
@@ -357,6 +490,13 @@ func (p *Parser) parseAndPublish(src []byte, oldRoot Handle) (nextMemo *shortcut
 	stop = p.parseWith(src, oldRoot)
 	if stop != "" || p.finished == 0 {
 		return nil, stop, false
+	}
+	// The accept splice (C/parser.c:1080) creates the final root record after
+	// the last per-step check, so a completed parse is checked against the
+	// configured work limits here, before publication (A1-06). This uses the
+	// predicate only, without counting an extra operation.
+	if p.hasWorkLimits && !p.checkWorkLimits() {
+		return nil, p.stop, false
 	}
 	if (p.shortcutOn || p.lengthShortcutOn) && p.includedRanges == nil {
 		var ok bool
