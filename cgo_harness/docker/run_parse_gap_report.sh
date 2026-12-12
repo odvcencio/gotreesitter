@@ -3,7 +3,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-RUNNER="$SCRIPT_DIR/run_parity_in_docker.sh"
+RUNNER="${RUN_PARSE_GAP_RUNNER:-$SCRIPT_DIR/run_parity_in_docker.sh}"
 
 IMAGE_TAG="gotreesitter/cgo-harness:go1.25-local"
 MEMORY_LIMIT="4g"
@@ -13,7 +13,7 @@ GOMAXPROCS_VALUE="1"
 GOMEMLIMIT_VALUE="3GiB"
 REPORT_TIMEOUT="15m"
 LANGS_CSV="go,python,rust,java,c"
-MODES_CSV="cgo_full,go_full,go_no_tree,go_parse_query,go_cursor_walk,go_edit,go_noop_incremental"
+MODES_CSV="cgo_full,go_full,go_parse_query,go_cursor_walk,go_edit,go_noop_incremental"
 CORPUS_PATH="cgo_harness/corpus_manifest.json"
 QUERIES_PATH="cgo_harness/query_manifest.json"
 EDITS_PATH="cgo_harness/edit_fixtures.json"
@@ -64,11 +64,11 @@ Options:
   --time-parity-failures    Also run timing modes for parity-blocked samples
   --gate-only               Run parse/highlight/query correctness gates only
   --parse-only-gate         Run only parse tree parity in correctness gates; skip highlight/query parity
-  --arena-breakdown         Enable detailed gotreesitter arena breakdown in report rows
+  --arena-breakdown         Unsupported (rejected): no effect in this harness
   --phase-timing            Enable parser phase/subphase timing in report rows
   --hot-shapes <n>          Include top-N GLR fork/reduce/merge hot-shape rows in runtime JSON
-  --equiv-counters          Enable lightweight GLR equivalence attribution counters
-  --runtime-audit           Enable heavyweight survivor/runtime audit counters
+  --equiv-counters          Unsupported (rejected): no effect in this harness
+  --runtime-audit           Unsupported (rejected): no effect in this harness
   --reduce-timing           Enable reduce subphase timing in report rows
   --action-timing           Enable action-dispatch subphase timing in report rows
   --no-build                Skip Docker image build in underlying runner
@@ -129,6 +129,16 @@ if [[ "$REPORT_TIMEOUT" != "0" && "$REPORT_TIMEOUT" != "none" && "$REPORT_TIMEOU
     echo "--report-timeout must be 0, none, or a GNU timeout duration such as 30s, 10m, or 1h" >&2
     exit 2
   fi
+fi
+
+if [[ ",$MODES_CSV," == *",go_no_tree,"* || ",$MODES_CSV," == *",go_no_compat,"* ]]; then
+  echo "mode go_no_tree/go_no_compat is unavailable: it has no distinct implementation; supported modes: cgo_full,go_full,go_parse_query,go_cursor_walk,go_sexpr,go_parent_sibling,go_edit,go_noop_incremental" >&2
+  exit 2
+fi
+
+if [[ "$ARENA_BREAKDOWN" == "1" || "$EQUIV_COUNTERS" == "1" || "$RUNTIME_AUDIT" == "1" ]]; then
+  echo "unsupported instrumentation: --arena-breakdown, --equiv-counters, and --runtime-audit have no effect in this harness; supported instrumentation: --hot-shapes, --phase-timing, --reduce-timing, --action-timing" >&2
+  exit 2
 fi
 
 REPO_ROOT="$(cd "$REPO_ROOT" && pwd)"
@@ -239,7 +249,7 @@ if [[ "$ARENA_BREAKDOWN" == "1" ]]; then
   arena_breakdown_arg_text="--arena-breakdown"
 fi
 phase_timing_arg_text=""
-phase_timing_env_text="GOT_PARSE_PHASE_TIMING='0'"
+phase_timing_env_text=""
 if [[ "$PHASE_TIMING" == "1" ]]; then
   phase_timing_arg_text="--phase-timing"
   phase_timing_env_text="GOT_PARSE_PHASE_TIMING='1'"
@@ -257,13 +267,13 @@ if [[ "$RUNTIME_AUDIT" == "1" ]]; then
   runtime_audit_arg_text="--runtime-audit"
 fi
 reduce_timing_arg_text=""
-reduce_timing_env_text="GOT_PARSE_REDUCE_TIMING='0'"
+reduce_timing_env_text=""
 if [[ "$REDUCE_TIMING" == "1" ]]; then
   reduce_timing_arg_text="--reduce-timing"
   reduce_timing_env_text="GOT_PARSE_REDUCE_TIMING='1'"
 fi
 action_timing_arg_text=""
-action_timing_env_text="GOT_PARSE_ACTION_TIMING='0'"
+action_timing_env_text=""
 if [[ "$ACTION_TIMING" == "1" ]]; then
   action_timing_arg_text="--action-timing"
   action_timing_env_text="GOT_PARSE_ACTION_TIMING='1'"
@@ -280,6 +290,7 @@ case "$REPORT_TIMEOUT" in
 esac
 
 inner_cmd=$(cat <<EOF
+set -euo pipefail
 cd /workspace/cgo_harness
 $timeout_check_text
 env \
@@ -295,7 +306,7 @@ env \
   GTS_PARSE_GAP_DOCKER_IMAGE='$IMAGE_TAG' \
   GTS_PARSE_GAP_CPUS='$CPUS_LIMIT' \
   GTS_PARSE_GAP_MEMORY='$MEMORY_LIMIT' \
-  $timeout_cmd_text go test ./cmd/parse_gap_report -tags 'treesitter_c_parity perf' -run '^$' -count=1
+  $timeout_cmd_text go test ./cmd/parse_gap_report -tags 'treesitter_c_parity perf' -run '^$' -count=1 || { preflight_status=\$?; echo "parse_gap_report compile preflight failed (exit \$preflight_status); report not run" >&2; exit \$preflight_status; }
 env \
   GOMAXPROCS='$GOMAXPROCS_VALUE' \
   GOMEMLIMIT='$GOMEMLIMIT_VALUE' \

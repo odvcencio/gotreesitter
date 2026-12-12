@@ -3,11 +3,15 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
@@ -214,8 +218,9 @@ func TestRunGoEditReportsIncrementalAttribution(t *testing.T) {
 		},
 	}
 
-	source := []byte(strings.Repeat("// comment abc\nfn main() {}\n", 32))
-	stats, err := runGoEdit(r, source, false)
+	source := []byte(strings.Repeat("// comment abc\nfn main() { let value = 12345; }\n", 32))
+	edits := []editSpec{{Language: "rust", Name: "function_body_single_byte", Selector: "first_function_body", Edit: map[string]string{"kind": "replace_middle_byte", "text": "x"}}}
+	stats, err := runGoEdit(r, source, edits, false)
 	if err != nil {
 		t.Fatalf("runGoEdit: %v", err)
 	}
@@ -227,5 +232,394 @@ func TestRunGoEditReportsIncrementalAttribution(t *testing.T) {
 	}
 	if stats.ParseWallNS != stats.IncrementalReuseNS+stats.IncrementalReparseNS {
 		t.Fatalf("ParseWallNS = %d, want reuse + reparse = %d", stats.ParseWallNS, stats.IncrementalReuseNS+stats.IncrementalReparseNS)
+	}
+	if stats.EditFixture != "function_body_single_byte" || stats.EditReplacement != "x" {
+		t.Fatalf("edit fixture = %q replacement=%q, want function_body_single_byte/x", stats.EditFixture, stats.EditReplacement)
+	}
+	if stats.EditedSHA256 == "" || stats.EditedSHA256 == stats.EditOriginalSHA256 {
+		t.Fatalf("edited sha = %q original = %q, want distinct non-empty", stats.EditedSHA256, stats.EditOriginalSHA256)
+	}
+}
+
+func TestRequiredParityCoverage(t *testing.T) {
+	root := t.TempDir()
+	missing := filepath.Join(root, "nope.go")
+	if _, err := filesForSet(root, corpusSetSpec{Name: "go_real", Language: "go", Files: []string{missing}}); err == nil || !strings.Contains(err.Error(), "nope.go") {
+		t.Fatalf("filesForSet missing declared file err = %v, want path-specific error naming nope.go", err)
+	}
+	missingRoot := filepath.Join(root, "missingroot")
+	if _, err := filesForSet(root, corpusSetSpec{Name: "go_real", Language: "go", Root: missingRoot}); err == nil || !strings.Contains(err.Error(), "missingroot") {
+		t.Fatalf("filesForSet missing root err = %v, want error naming missingroot", err)
+	}
+	manifest := corpusManifest{Sets: []corpusSetSpec{{Name: "go_real", Language: "go", Root: missingRoot}}}
+	if _, err := collectSamples(root, manifest, map[string]struct{}{"go": {}}, []string{"go"}); err == nil || !strings.Contains(err.Error(), "missingroot") {
+		t.Fatalf("collectSamples missing root err = %v, want error naming missingroot", err)
+	}
+	// Omitted required language.
+	if err := validateRequiredLangs([]string{"python"}, []string{"go"}); err == nil || !strings.Contains(err.Error(), "python") {
+		t.Fatalf("validateRequiredLangs omitted err = %v, want naming python", err)
+	}
+	goSample := sample{Language: "go", Set: "go_real", RelPath: "a.go"}
+	// Unavailable backend / C init error surfaces as setup failure with
+	// zero completed comparisons.
+	cov := newParityCoverage([]string{"go"}, []sample{goSample})
+	cov.recordSetupFailure("go", errors.New("load C oracle language: boom"))
+	if err := cov.requirementError(); err == nil || !strings.Contains(err.Error(), `"go"`) || !strings.Contains(err.Error(), "zero completed") {
+		t.Fatalf("setup-failure coverage err = %v, want go zero-completed failure", err)
+	}
+	// Entirely failed setup.
+	cov = newParityCoverage([]string{"go"}, []sample{goSample, goSample})
+	cov.recordSetupFailure("go", errors.New("backend unsupported"))
+	cov.recordSetupFailure("go", errors.New("backend unsupported"))
+	if err := cov.requirementError(); err == nil || cov.snapshot()["go"].Compared != 0 {
+		t.Fatalf("all-setup-failed coverage err = %v snapshot=%+v, want failure with compared=0", err, cov.snapshot()["go"])
+	}
+	// One valid language plus one empty required language.
+	cov = newParityCoverage([]string{"go", "python"}, []sample{goSample})
+	cov.recordParity("go", "")
+	if err := cov.requirementError(); err == nil || !strings.Contains(err.Error(), "python") || strings.Contains(err.Error(), `"go"`) {
+		t.Fatalf("valid+empty coverage err = %v, want only python named", err)
+	}
+	// Required parity failure is not suppressed (allow-parity-fail relaxes
+	// only ordinary failures; requirementError has no allow escape).
+	cov = newParityCoverage([]string{"go"}, []sample{goSample})
+	cov.recordParity("go", "deep mismatch")
+	if err := cov.requirementError(); err == nil || !strings.Contains(err.Error(), "deep mismatch") {
+		t.Fatalf("required parity failure coverage err = %v, want naming go with cause", err)
+	}
+	// Complete passing coverage.
+	cov = newParityCoverage([]string{"go"}, []sample{goSample})
+	cov.recordParity("go", "")
+	if err := cov.requirementError(); err != nil {
+		t.Fatalf("passing coverage err = %v, want nil", err)
+	}
+	// Gate operation with zero comparisons and no required langs.
+	cov = newParityCoverage(nil, []sample{goSample})
+	if err := cov.validate(true); err == nil {
+		t.Fatal("gate-only zero comparisons err = nil, want failure")
+	}
+	// Gate operation with a completed comparison passes.
+	cov.recordParity("go", "")
+	if err := cov.validate(true); err != nil {
+		t.Fatalf("gate-only with comparison err = %v, want nil", err)
+	}
+}
+
+func TestReportRowsCountCompletedIterations(t *testing.T) {
+	common := commonFields{}
+	s := sample{Language: "go", Set: "go_real", RelPath: "x.go", Bytes: 3}
+	row := buildRow(common, s, "go_full", 10, paritySummary{}, runMeasurement{err: errors.New("boom")})
+	if row.Iterations != 0 {
+		t.Fatalf("first failure Iterations = %d, want 0", row.Iterations)
+	}
+	row = buildRow(common, s, "go_full", 10, paritySummary{}, runMeasurement{durations: []int64{5, 7}, err: errors.New("boom")})
+	if row.Iterations != 2 {
+		t.Fatalf("failure after two successes Iterations = %d, want 2", row.Iterations)
+	}
+	row = gateRow(common, s, 10, paritySummary{})
+	if row.Iterations != 0 {
+		t.Fatalf("gate-only Iterations = %d, want 0", row.Iterations)
+	}
+	durations := make([]int64, 10)
+	for i := range durations {
+		durations[i] = int64(i + 1)
+	}
+	row = buildRow(common, s, "go_full", 10, paritySummary{}, runMeasurement{durations: durations})
+	if row.Iterations != 10 {
+		t.Fatalf("full success Iterations = %d, want 10", row.Iterations)
+	}
+	row = errorRow(common, s, "setup", 10, errors.New("setup boom"))
+	if row.Iterations != 0 {
+		t.Fatalf("setup error Iterations = %d, want 0", row.Iterations)
+	}
+	if row.RequestedIterations != 10 {
+		t.Fatalf("setup error RequestedIterations = %d, want 10", row.RequestedIterations)
+	}
+	row = gateRow(common, s, 7, paritySummary{})
+	if row.Iterations != 0 || row.RequestedIterations != 7 {
+		t.Fatalf("gate row iterations=%d requested=%d, want 0/7", row.Iterations, row.RequestedIterations)
+	}
+}
+
+func TestQueryPhaseTimingBoolean(t *testing.T) {
+	lang := grammars.GoLanguage()
+	parser := gotreesitter.NewParser(lang)
+	source := []byte("package p\nfunc f() int { return 1 }\n")
+	tree, err := parser.Parse(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tree.Release()
+	r := &runner{goLang: lang}
+	for _, tc := range []struct {
+		env      string
+		disabled bool
+	}{
+		{env: "", disabled: true},
+		{env: "0", disabled: true},
+		{env: "false", disabled: true},
+		{env: "1", disabled: false},
+		{env: "true", disabled: false},
+	} {
+		t.Run("env="+tc.env, func(t *testing.T) {
+			t.Setenv("GOT_PARSE_PHASE_TIMING", tc.env)
+			enabled, err := resolveTimingBool(false, "GOT_PARSE_PHASE_TIMING")
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.phaseTiming = enabled
+			calls := 0
+			origNow := queryPhaseNow
+			queryPhaseNow = func() time.Time {
+				calls++
+				return time.Now()
+			}
+			t.Cleanup(func() { queryPhaseNow = origNow })
+			_, timing, err := runGoQuery(r, tree, source, "(function_declaration) @fn")
+			if err != nil {
+				t.Fatal(err)
+			}
+			total := timing.compileNS + timing.execNS + timing.rootNS + timing.cursorNS
+			if tc.disabled && (total != 0 || calls != 0) {
+				t.Fatalf("disabled env %q timing total = %d clock calls=%d, want 0/0 (%+v)", tc.env, total, calls, timing)
+			}
+			if !tc.disabled && (total == 0 || calls == 0) {
+				t.Fatalf("enabled env %q timing total = %d clock calls=%d, want >0/>0", tc.env, total, calls)
+			}
+		})
+	}
+	t.Run("unsupported", func(t *testing.T) {
+		t.Setenv("GOT_PARSE_PHASE_TIMING", "yes")
+		if _, err := resolveTimingBool(false, "GOT_PARSE_PHASE_TIMING"); err == nil {
+			t.Fatal("resolveTimingBool(yes) err = nil, want unsupported-value error")
+		}
+	})
+	t.Run("unset", func(t *testing.T) {
+		if old, ok := os.LookupEnv("GOT_PARSE_PHASE_TIMING"); ok {
+			t.Cleanup(func() { _ = os.Setenv("GOT_PARSE_PHASE_TIMING", old) })
+		} else {
+			t.Cleanup(func() { _ = os.Unsetenv("GOT_PARSE_PHASE_TIMING") })
+		}
+		_ = os.Unsetenv("GOT_PARSE_PHASE_TIMING")
+		enabled, err := resolveTimingBool(false, "GOT_PARSE_PHASE_TIMING")
+		if err != nil || enabled {
+			t.Fatalf("resolveTimingBool(unset) = %v, %v, want false/nil", enabled, err)
+		}
+	})
+}
+
+func TestParseGapRejectsUnavailableModes(t *testing.T) {
+	lang := grammars.GoLanguage()
+	r := &runner{
+		name:     "go",
+		goLang:   lang,
+		goParser: gotreesitter.NewParser(lang),
+		support:  grammars.ParseSupport{Name: "go", Backend: grammars.ParseBackendDFA},
+	}
+	source := []byte("package p\nfunc f() int { return 1 }\n")
+	for _, mode := range []string{"go_no_tree", "go_no_compat"} {
+		_, err := runModeOnce(r, mode, source, nil, nil)
+		if err == nil || !strings.Contains(err.Error(), "unavailable") {
+			t.Fatalf("mode %q err = %v, want unavailable-mode error", mode, err)
+		}
+		if err := validateModes([]string{mode}); err == nil || !strings.Contains(err.Error(), "unavailable") {
+			t.Fatalf("validateModes(%q) = %v, want unavailable error", mode, err)
+		}
+	}
+	for _, mode := range splitCSV(defaultModesFlag) {
+		if retiredModes[mode] {
+			t.Fatalf("default modes contain retired mode %q", mode)
+		}
+	}
+	if err := validateModes(splitCSV(defaultModesFlag)); err != nil {
+		t.Fatalf("default modes rejected: %v", err)
+	}
+	if err := validateModes([]string{"go_full", "cgo_full"}); err != nil {
+		t.Fatalf("supported modes rejected: %v", err)
+	}
+}
+
+func TestParseGapInstrumentationAdmission(t *testing.T) {
+	cases := []struct {
+		name                           string
+		arena, equiv, runtime, wantErr bool
+		errWant                        string
+	}{
+		{name: "arena", arena: true, errWant: "--arena-breakdown"},
+		{name: "equiv", equiv: true, errWant: "--equiv-counters"},
+		{name: "runtime", runtime: true, errWant: "--runtime-audit"},
+		{name: "none"},
+	}
+	for _, tc := range cases {
+		err := validateInstrumentationAdmission(tc.arena, tc.equiv, tc.runtime)
+		if tc.errWant != "" {
+			if err == nil || !strings.Contains(err.Error(), "unsupported") || !strings.Contains(err.Error(), tc.errWant) {
+				t.Fatalf("case %s err = %v, want unsupported naming %s", tc.name, err, tc.errWant)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("case %s err = %v, want nil for working/no instrumentation", tc.name, err)
+		}
+	}
+}
+
+func TestEditModeUsesDeclaredFixture(t *testing.T) {
+	lang := grammars.GoLanguage()
+	r := &runner{
+		name:     "go",
+		goLang:   lang,
+		goParser: gotreesitter.NewParser(lang),
+		support:  grammars.ParseSupport{Name: "go", Backend: grammars.ParseBackendDFA},
+	}
+	source := []byte("package p\nfunc add(a int, b int) int { return a + b }\n")
+	if _, err := runModeOnce(r, "go_edit", source, nil, nil); err == nil {
+		t.Fatal("go_edit with no fixture err = nil, want unavailable fixture error")
+	}
+	edits := []editSpec{{Language: "go", Name: "bad", Selector: "first_class_body", Edit: map[string]string{"kind": "replace_middle_byte", "text": "x"}}}
+	if _, err := runModeOnce(r, "go_edit", source, nil, edits); err == nil {
+		t.Fatal("go_edit with unknown selector err = nil, want unsupported selector error")
+	}
+	valid := []editSpec{{Language: "go", Name: "function_body_single_byte", Selector: "first_function_body", Edit: map[string]string{"kind": "replace_middle_byte", "text": "x"}}}
+	resolved, err := resolveEdit(r, source, valid)
+	if err != nil {
+		t.Fatalf("resolveEdit valid: %v", err)
+	}
+	if !strings.HasPrefix(string(resolved.EditedSource), "package p\n") {
+		t.Fatalf("edited source lost package prefix: %q", resolved.EditedSource)
+	}
+	if resolved.Start < resolved.BodyStart || resolved.Start >= resolved.BodyEnd {
+		t.Fatalf("edit start %d outside body [%d,%d)", resolved.Start, resolved.BodyStart, resolved.BodyEnd)
+	}
+	if resolved.EditedSource[resolved.Start] != 'x' || source[resolved.Start] == 'x' {
+		t.Fatalf("edited byte = %q original = %q, want x replacing a different byte", resolved.EditedSource[resolved.Start], source[resolved.Start])
+	}
+	if string(resolved.EditedSource[:resolved.Start]) != string(source[:resolved.Start]) {
+		t.Fatal("edited source prefix before edit differs from original")
+	}
+	origSum := sha256.Sum256(source)
+	editSum := sha256.Sum256(resolved.EditedSource)
+	if resolved.OriginalSHA != hex.EncodeToString(origSum[:]) || resolved.EditedSHA != hex.EncodeToString(editSum[:]) {
+		t.Fatalf("hashes original=%s edited=%s, want %s/%s", resolved.OriginalSHA, resolved.EditedSHA, hex.EncodeToString(origSum[:]), hex.EncodeToString(editSum[:]))
+	}
+	// Changing the declared replacement text changes the edited hash.
+	validY := []editSpec{{Language: "go", Name: "function_body_single_byte", Selector: "first_function_body", Edit: map[string]string{"kind": "replace_middle_byte", "text": "y"}}}
+	resolvedY, err := resolveEdit(r, source, validY)
+	if err != nil {
+		t.Fatalf("resolveEdit y: %v", err)
+	}
+	if resolvedY.EditedSource[resolvedY.Start] != 'y' || resolvedY.EditedSHA == resolved.EditedSHA {
+		t.Fatalf("y edit byte=%q sha=%s, want y with different sha than x edit %s", resolvedY.EditedSource[resolvedY.Start], resolvedY.EditedSHA, resolved.EditedSHA)
+	}
+	// Unsupported kind and ambiguous entries fail.
+	badKind := []editSpec{{Language: "go", Name: "badkind", Selector: "first_function_body", Edit: map[string]string{"kind": "delete", "text": "x"}}}
+	if _, err := resolveEdit(r, source, badKind); err == nil {
+		t.Fatal("resolveEdit bad kind err = nil, want unsupported kind error")
+	}
+	if _, err := resolveEdit(r, source, append(valid, valid...)); err == nil {
+		t.Fatal("resolveEdit ambiguous err = nil, want ambiguous error")
+	}
+	stats, err := runModeOnce(r, "go_edit", source, nil, valid)
+	if err != nil {
+		t.Fatalf("runModeOnce go_edit valid: %v", err)
+	}
+	if stats.EditFixture != "function_body_single_byte" || stats.EditReplacement != "x" || stats.EditStartByte != resolved.Start || stats.EditedSHA256 != resolved.EditedSHA {
+		t.Fatalf("stats edit = %+v, want fixture/replacement/start/sha matching resolved", stats)
+	}
+	// Measurement stages: validation once, then prepare before execute
+	// for every iteration (setup is outside the timed execute section).
+	var stages []string
+	editMeasureStageHook = func(stage string) { stages = append(stages, stage) }
+	defer func() { editMeasureStageHook = nil }()
+	m := measureMode(r, "go_edit", source, 2, nil, valid)
+	if m.err != nil {
+		t.Fatalf("measureMode go_edit: %v", m.err)
+	}
+	if len(m.durations) != 2 {
+		t.Fatalf("measureMode durations = %d, want 2", len(m.durations))
+	}
+	wantStages := []string{"validate", "prepare", "execute", "prepare", "execute"}
+	if strings.Join(stages, ",") != strings.Join(wantStages, ",") {
+		t.Fatalf("measure stages = %v, want %v", stages, wantStages)
+	}
+	if m.runtime.SetupParseNS <= 0 || m.runtime.TreeEditNS <= 0 {
+		t.Fatalf("measure runtime setup=%d treeEdit=%d, want both > 0", m.runtime.SetupParseNS, m.runtime.TreeEditNS)
+	}
+}
+
+func TestAllDeclaredQueriesAreCompared(t *testing.T) {
+	t.Chdir("../..")
+	r, err := runnerForLanguage("go", registryEntries(), map[string]*runner{}, 0)
+	if err != nil {
+		t.Fatalf("runnerForLanguage: %v", err)
+	}
+	defer r.close()
+	source := []byte("package p\nfunc add(a int, b int) int { return a + b }\n")
+	valid1 := querySpec{Language: "go", Name: "funcs", Query: "(function_declaration) @fn"}
+	valid2 := querySpec{Language: "go", Name: "idents", Query: "(identifier) @id"}
+	invalid := querySpec{Language: "go", Name: "bad-second", Query: "(nonexistent_node_xyz) @x"}
+	for _, queries := range [][]querySpec{{valid1, invalid}, {invalid, valid1}} {
+		summary := computeParity(r, source, queries, false)
+		if !strings.Contains(summary.Error, "bad-second") {
+			t.Fatalf("computeParity order %v/%v error = %q, want named bad-second failure", queries[0].Name, queries[1].Name, summary.Error)
+		}
+	}
+	summary := computeParity(r, source, []querySpec{valid1, valid2}, false)
+	if summary.Error != "" || summary.Query == nil || !*summary.Query {
+		t.Fatalf("computeParity valid queries = %+v, want query ok", summary)
+	}
+	tree, err := parseGo(r, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c1, _, err := runGoQuery(r, tree, source, valid1.Query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c2, _, err := runGoQuery(r, tree, source, valid2.Query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree.Release()
+	stats, err := runModeOnce(r, "go_parse_query", source, []querySpec{valid1, valid2}, nil)
+	if err != nil {
+		t.Fatalf("runModeOnce go_parse_query: %v", err)
+	}
+	if stats.QueryCaptures != c1+c2 {
+		t.Fatalf("QueryCaptures = %d, want sum %d+%d=%d", stats.QueryCaptures, c1, c2, c1+c2)
+	}
+	if stats.QueryCount != 2 || len(stats.QueryNames) != 2 || stats.QueryNames[0] != "funcs" || stats.QueryNames[1] != "idents" {
+		t.Fatalf("QueryCount/Names = %d/%v, want 2/[funcs idents]", stats.QueryCount, stats.QueryNames)
+	}
+	// Timed mode with an invalid second query fails naming it.
+	if _, err := runModeOnce(r, "go_parse_query", source, []querySpec{valid1, invalid}, nil); err == nil || !strings.Contains(err.Error(), "bad-second") {
+		t.Fatalf("go_parse_query invalid second err = %v, want naming bad-second", err)
+	}
+	// Duplicate query names are rejected in both gate and timed modes.
+	dup := []querySpec{valid1, {Language: "go", Name: "funcs", Query: valid2.Query}}
+	if summary := computeParity(r, source, dup, false); !strings.Contains(summary.Error, "duplicate") || !strings.Contains(summary.Error, "funcs") {
+		t.Fatalf("computeParity duplicate error = %q, want duplicate funcs", summary.Error)
+	}
+	if _, err := runModeOnce(r, "go_parse_query", source, dup, nil); err == nil || !strings.Contains(err.Error(), "duplicate") {
+		t.Fatalf("go_parse_query duplicate err = %v, want duplicate error", err)
+	}
+}
+
+func TestRenderSummaryUsesPairedSamples(t *testing.T) {
+	rows := []reportRow{
+		{Language: "go", Sample: "a.go", Mode: "cgo_full", MedianNS: 10, Parity: paritySummary{Clean: true}},
+		{Language: "go", Sample: "a.go", Mode: "go_full", MedianNS: 100, Parity: paritySummary{Clean: true}},
+		{Language: "go", Sample: "b.go", Mode: "cgo_full", MedianNS: 990, Parity: paritySummary{Clean: true}},
+		{Language: "go", Sample: "b.go", Mode: "go_full", MedianNS: 0, Error: "boom", Parity: paritySummary{Clean: true}},
+	}
+	summary := renderSummary(rows, []string{"go"})
+	if !strings.Contains(summary, "10.00x") {
+		t.Fatalf("summary missing paired ratio 10.00x:\n%s", summary)
+	}
+	if strings.Contains(summary, "0.20x") {
+		t.Fatalf("summary contains unpaired ratio 0.20x:\n%s", summary)
+	}
+	if !strings.Contains(summary, "matched=1") {
+		t.Fatalf("summary missing matched=1 paired count:\n%s", summary)
 	}
 }

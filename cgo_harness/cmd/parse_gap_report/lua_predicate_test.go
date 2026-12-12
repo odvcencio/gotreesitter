@@ -56,6 +56,42 @@ func TestLuaHighlightPredicatesMatchProduction(t *testing.T) {
 			if onlyGo, onlyC := diffHighlightCaptures(goCaptures, cCaptures); len(onlyGo)+len(onlyC) != 0 {
 				t.Fatal(formatHighlightCaptureMismatch(onlyGo, onlyC))
 			}
+			goMatches, err := collectGoQueryMatches(r, goTree, source, query)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cMatches, err := collectCQueryMatches(r, cTree, source, query)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(goMatches) != tc.want || len(cMatches) != tc.want {
+				t.Fatalf("ordinary matches Go=%d C=%d, want %d each", len(goMatches), len(cMatches), tc.want)
+			}
+			goCapsTotal, cCapsTotal := 0, 0
+			for _, m := range goMatches {
+				goCapsTotal += len(m.Captures)
+			}
+			for _, m := range cMatches {
+				cCapsTotal += len(m.Captures)
+			}
+			if goCapsTotal != tc.want || cCapsTotal != tc.want {
+				t.Fatalf("ordinary captures Go=%d C=%d, want %d each", goCapsTotal, cCapsTotal, tc.want)
+			}
+			ok, err := queryParity(r, goTree, cTree, source, query)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !ok {
+				t.Fatalf("queryParity = false for pattern %s, want true (go=%v c=%v)", tc.pattern, goMatches, cMatches)
+			}
 		})
+	}
+	for _, bad := range []string{
+		`((identifier) @name (#lua-match? @name "["))`,
+		`((identifier) @name (#lua-match? @name))`,
+	} {
+		if _, err := collectCQueryMatches(r, cTree, source, bad); err == nil {
+			t.Fatalf("malformed lua query %q: collectCQueryMatches err = nil, want error", bad)
+		}
 	}
 }
