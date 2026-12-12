@@ -29,6 +29,7 @@
 #   --seed-dir DIR     Optional host seed dir copied into /grammar_parity
 #   --offline          Do not clone missing grammar repos inside the container
 #   --no-build         Skip docker image build
+#   --self-test        Run completion-checker self-test (no Docker) and exit
 #
 set -euo pipefail
 
@@ -59,6 +60,142 @@ OFFLINE=0
 BUILD_IMAGE=1
 GOMAXPROCS_VALUE=""
 GOFLAGS_VALUE=""
+SELF_TEST=0
+
+
+# check_grammargen_cgo_completion succeeds only when the top-level test ran
+# and passed, no mandatory test or requested subtest skipped or failed, a
+# GRAMMARGEN-CGO COMPLETED line is present without duplicates, and (for an
+# explicit --langs list) every requested language completed.
+check_grammargen_cgo_completion() {
+    local log_file="$1"
+    local langs_csv="$2"
+    if [[ ! -f "$log_file" ]]; then
+        echo "completion check: log file missing: $log_file" >&2
+        return 1
+    fi
+    if ! grep -Eq '^=== RUN[[:space:]]+TestGrammargenCGOParity[[:space:]]*$' "$log_file"; then
+        echo "completion check: top-level TestGrammargenCGOParity did not run (unmatched pattern?)" >&2
+        return 1
+    fi
+    if grep -Eq '^--- (SKIP|FAIL): TestGrammargenCGOParity([[:space:](]|$)' "$log_file"; then
+        echo "completion check: mandatory test was skipped or failed" >&2
+        return 1
+    fi
+    if ! grep -Eq '^--- PASS: TestGrammargenCGOParity[[:space:]]*\(' "$log_file"; then
+        echo "completion check: top-level TestGrammargenCGOParity did not pass" >&2
+        return 1
+    fi
+    local completed_line
+    completed_line="$(grep -F 'GRAMMARGEN-CGO COMPLETED:' "$log_file" | tail -1 || true)"
+    if [[ -z "$completed_line" ]]; then
+        echo "completion check: no GRAMMARGEN-CGO COMPLETED line (zero completed comparisons?)" >&2
+        return 1
+    fi
+    local completed_csv="${completed_line##*GRAMMARGEN-CGO COMPLETED:}"
+    completed_csv="$(printf '%s' "$completed_csv" | tr -d '[:space:]')"
+    if [[ -z "$completed_csv" ]]; then
+        echo "completion check: GRAMMARGEN-CGO COMPLETED line names no languages" >&2
+        return 1
+    fi
+    local -a completed_arr=()
+    IFS=',' read -r -a completed_arr <<< "$completed_csv"
+    local -A seen_completed=()
+    local lang
+    for lang in "${completed_arr[@]}"; do
+        if [[ -z "$lang" ]]; then
+            echo "completion check: malformed GRAMMARGEN-CGO COMPLETED line: $completed_csv" >&2
+            return 1
+        fi
+        if [[ -n "${seen_completed[$lang]:-}" ]]; then
+            echo "completion check: duplicate completed target: $lang" >&2
+            return 1
+        fi
+        seen_completed["$lang"]=1
+    done
+    if [[ -n "$langs_csv" ]]; then
+        local cleaned_csv="${langs_csv//[[:space:]]/}"
+        local -a requested_arr=()
+        IFS=',' read -r -a requested_arr <<< "$cleaned_csv"
+        if [[ "${#completed_arr[@]}" -ne "${#requested_arr[@]}" ]]; then
+            echo "completion check: completed (${completed_csv}) does not match requested (${langs_csv})" >&2
+            return 1
+        fi
+        for lang in "${requested_arr[@]}"; do
+            if [[ -z "${seen_completed[$lang]:-}" ]]; then
+                echo "completion check: requested target $lang did not complete" >&2
+                return 1
+            fi
+            if ! grep -Fq -- "--- PASS: TestGrammargenCGOParity/$lang" "$log_file"; then
+                echo "completion check: no PASS line for requested target $lang" >&2
+                return 1
+            fi
+            if grep -Eq -- "^--- (SKIP|FAIL): TestGrammargenCGOParity/$lang([[:space:](]|$)" "$log_file"; then
+                echo "completion check: requested target $lang was skipped or failed" >&2
+                return 1
+            fi
+        done
+    else
+        if ! grep -Eq -- '^--- PASS: TestGrammargenCGOParity/' "$log_file"; then
+            echo "completion check: no subtest completed a comparison" >&2
+            return 1
+        fi
+    fi
+    return 0
+}
+
+grammargen_cgo_self_test() {
+    local tmp_dir failed=0
+    tmp_dir="$(mktemp -d)"
+    cat > "$tmp_dir/completed.log" <<'LOG'
+=== RUN   TestGrammargenCGOParity
+=== RUN   TestGrammargenCGOParity/c
+    parity_grammargen_cgo_test.go:1: GRAMMARGEN-CGO COMPLETED: c
+--- PASS: TestGrammargenCGOParity/c (0.01s)
+--- PASS: TestGrammargenCGOParity (0.02s)
+LOG
+    cat > "$tmp_dir/skipped.log" <<'LOG'
+=== RUN   TestGrammargenCGOParity
+=== RUN   TestGrammargenCGOParity/c
+--- SKIP: TestGrammargenCGOParity/c (0.00s)
+--- PASS: TestGrammargenCGOParity (0.02s)
+LOG
+    cat > "$tmp_dir/unmatched.log" <<'LOG'
+testing: warning: no tests to run
+PASS
+ok  \tgithub.com/odvcencio/gotreesitter/cgo_harness\t0.001s
+LOG
+    cat > "$tmp_dir/zero.log" <<'LOG'
+=== RUN   TestGrammargenCGOParity
+--- PASS: TestGrammargenCGOParity (0.00s)
+PASS
+LOG
+    if ! check_grammargen_cgo_completion "$tmp_dir/completed.log" "c"; then
+        echo "self-test FAIL: completed fixture rejected" >&2
+        failed=1
+    fi
+    if check_grammargen_cgo_completion "$tmp_dir/skipped.log" "c"; then
+        echo "self-test FAIL: skipped fixture accepted" >&2
+        failed=1
+    fi
+    if check_grammargen_cgo_completion "$tmp_dir/unmatched.log" "c"; then
+        echo "self-test FAIL: unmatched fixture accepted" >&2
+        failed=1
+    fi
+    if check_grammargen_cgo_completion "$tmp_dir/zero.log" "c"; then
+        echo "self-test FAIL: zero-comparison fixture accepted" >&2
+        failed=1
+    fi
+    if check_grammargen_cgo_completion "$tmp_dir/completed.log" "c,cobol"; then
+        echo "self-test FAIL: one-of-two completed fixture accepted" >&2
+        failed=1
+    fi
+    rm -rf "$tmp_dir"
+    if [[ "$failed" == "0" ]]; then
+        echo "grammargen-c-parity self-test: PASS"
+    fi
+    return "$failed"
+}
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -78,9 +215,15 @@ while [[ $# -gt 0 ]]; do
         --seed-dir)    SEED_DIR="$2"; shift 2 ;;
         --offline)     OFFLINE=1; shift ;;
         --no-build)    BUILD_IMAGE=0; shift ;;
+        --self-test)   SELF_TEST=1; shift ;;
         *) echo "Unknown option: $1" >&2; exit 1 ;;
     esac
 done
+
+if [[ "$SELF_TEST" == "1" ]]; then
+    grammargen_cgo_self_test
+    exit $?
+fi
 
 IMAGE_TAG="gotreesitter-grammargen-cparity:latest"
 TIMESTAMP="$(date +%Y%m%d_%H%M%S)"
@@ -372,6 +515,15 @@ if [[ "$(id -u)" != "0" ]]; then
     else
         OWNERSHIP_FIXUP="failed"
         echo "ownership fixup failed; see $OUT_DIR/ownership_fixup.log" >&2
+    fi
+fi
+
+# A zero container exit is not enough: an explicit target that skipped
+# inside the test must not report success.
+if [[ "$CONTAINER_EXIT" == "0" ]]; then
+    if ! check_grammargen_cgo_completion "$OUT_DIR/container.log" "$LANGS"; then
+        echo "error: grammargen C parity did not complete every requested target; treating the zero exit as failure" >&2
+        CONTAINER_EXIT=1
     fi
 fi
 

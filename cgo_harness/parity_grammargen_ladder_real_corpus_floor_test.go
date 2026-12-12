@@ -125,7 +125,10 @@ func TestGrammargenLadderRealCorpusParity(t *testing.T) {
 
 				cTree := cParser.Parse(src, nil)
 				if cTree == nil || cTree.RootNode() == nil {
-					continue
+					if cTree != nil {
+						cTree.Close()
+					}
+					t.Fatalf("C parser returned nil tree for %s sample %s", g.name, path)
 				}
 				cRoot := cTree.RootNode()
 				if cRoot.HasError() {
@@ -173,11 +176,14 @@ func TestGrammargenLadderRealCorpusParity(t *testing.T) {
 				return
 			}
 
-			if foundFloors {
-				if floor, ok := floors.Metrics[g.name]; ok {
-					enforceGrammargenCGORatchet(t, g.name, floor, metrics)
-				}
+			// Gate mode requires a valid floor entry; a corpus-present
+			// ladder run without one is unverified, not passing. (The
+			// no-corpus skip above preserves bare-checkout behavior.)
+			floor, err := requireGrammargenCGOFloor(floors, foundFloors, g.name)
+			if err != nil {
+				t.Fatalf("unverified grammargen ladder target %s: %v", g.name, err)
 			}
+			enforceGrammargenCGORatchet(t, g.name, floor, metrics)
 
 			t.Logf("grammargen-ladder real-corpus vs C: eligible=%d no_error=%d tree_parity=%d divergences=%d",
 				metrics.Eligible, metrics.NoError, metrics.TreeParity, metrics.Divergences)
