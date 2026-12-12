@@ -54,6 +54,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path"
@@ -75,35 +76,40 @@ import (
 const (
 	perfScanSchema = "gts-perf-scan/v2"
 
-	perfScanEnvGate         = "GTS_PERF_SCAN"
-	perfScanEnvLang         = "GTS_PERF_SCAN_LANG"
-	perfScanEnvLangs        = "GTS_PERF_SCAN_LANGS"
-	perfScanEnvOut          = "GTS_PERF_SCAN_OUT"
-	perfScanEnvCorpusRoot   = "GTS_PERF_SCAN_CORPUS_ROOT"
-	perfScanEnvReps         = "GTS_PERF_SCAN_REPS"
-	perfScanEnvWarmup       = "GTS_PERF_SCAN_WARMUP"
-	perfScanEnvFileBudget   = "GTS_PERF_SCAN_FILE_BUDGET_MS"
-	perfScanEnvLangTimeout  = "GTS_PERF_SCAN_LANG_TIMEOUT_MS"
-	perfScanEnvMaxFiles     = "GTS_PERF_SCAN_MAX_FILES"
-	perfScanEnvMinBytes     = "GTS_PERF_SCAN_MIN_FILE_BYTES"
-	perfScanEnvMaxBytes     = "GTS_PERF_SCAN_MAX_FILE_BYTES"
-	perfScanEnvExclude      = "GTS_PERF_SCAN_EXCLUDE_PATHS"
-	perfScanEnvOrder        = "GTS_PERF_SCAN_ORDER"
-	perfScanEnvAxes         = "GTS_PERF_SCAN_AXES"
-	perfScanEnvContended    = "GTS_PERF_SCAN_CONTENDED"
-	perfScanEnvInProcess    = "GTS_PERF_SCAN_INPROCESS"
-	perfScanEnvEditCands    = "GTS_PERF_SCAN_EDIT_CANDIDATES"
-	perfScanEnvChildRSSMB   = "GTS_PERF_SCAN_CHILD_RSS_LIMIT_MB"
-	perfScanEnvCgoRSSMB     = "GTS_PERF_SCAN_CGO_ADMISSION_RSS_LIMIT_MB"
-	perfScanEnvCgoResult    = "GTS_PERF_SCAN_CGO_ADMISSION_RESULT"
-	perfScanEnvCgoGrammarSO = "GTS_PERF_SCAN_CGO_ADMISSION_GRAMMAR_SO"
-	perfScanEnvCgoGrammarID = "GTS_PERF_SCAN_CGO_ADMISSION_GRAMMAR_SHA256"
-	perfScanEnvRSSFixture   = "GTS_PERF_SCAN_RSS_FIXTURE"
-	perfScanEnvHardGate     = "GTS_PERF_SCAN_HARD_GATE"
-	perfScanEnvRequireFleet = "GTS_PERF_SCAN_REQUIRE_FLEET"
-	perfScanEnvCorpusLock   = "GTS_REAL_CORPUS_BENCH_LOCK"
-	perfScanEnvRevision     = "GTS_PERF_SCAN_GIT_REVISION"
-	perfScanEnvGitClean     = "GTS_PERF_SCAN_GIT_CLEAN"
+	perfScanEnvGate           = "GTS_PERF_SCAN"
+	perfScanEnvLang           = "GTS_PERF_SCAN_LANG"
+	perfScanEnvLangs          = "GTS_PERF_SCAN_LANGS"
+	perfScanEnvOut            = "GTS_PERF_SCAN_OUT"
+	perfScanEnvCorpusRoot     = "GTS_PERF_SCAN_CORPUS_ROOT"
+	perfScanEnvReps           = "GTS_PERF_SCAN_REPS"
+	perfScanEnvWarmup         = "GTS_PERF_SCAN_WARMUP"
+	perfScanEnvFileBudget     = "GTS_PERF_SCAN_FILE_BUDGET_MS"
+	perfScanEnvLangTimeout    = "GTS_PERF_SCAN_LANG_TIMEOUT_MS"
+	perfScanEnvMaxFiles       = "GTS_PERF_SCAN_MAX_FILES"
+	perfScanEnvMinBytes       = "GTS_PERF_SCAN_MIN_FILE_BYTES"
+	perfScanEnvMaxBytes       = "GTS_PERF_SCAN_MAX_FILE_BYTES"
+	perfScanEnvExclude        = "GTS_PERF_SCAN_EXCLUDE_PATHS"
+	perfScanEnvOrder          = "GTS_PERF_SCAN_ORDER"
+	perfScanEnvAxes           = "GTS_PERF_SCAN_AXES"
+	perfScanEnvContended      = "GTS_PERF_SCAN_CONTENDED"
+	perfScanEnvInProcess      = "GTS_PERF_SCAN_INPROCESS"
+	perfScanEnvChildRunID     = "GTS_PERF_SCAN_CHILD_RUN_ID"
+	perfScanEnvChildCfgDigest = "GTS_PERF_SCAN_CHILD_CONFIG_DIGEST"
+	perfScanEnvEditCands      = "GTS_PERF_SCAN_EDIT_CANDIDATES"
+	perfScanEnvChildRSSMB     = "GTS_PERF_SCAN_CHILD_RSS_LIMIT_MB"
+	perfScanEnvCgoRSSMB       = "GTS_PERF_SCAN_CGO_ADMISSION_RSS_LIMIT_MB"
+	perfScanEnvCgoResult      = "GTS_PERF_SCAN_CGO_ADMISSION_RESULT"
+	perfScanEnvCgoGrammarSO   = "GTS_PERF_SCAN_CGO_ADMISSION_GRAMMAR_SO"
+	perfScanEnvCgoGrammarID   = "GTS_PERF_SCAN_CGO_ADMISSION_GRAMMAR_SHA256"
+	perfScanEnvRSSFixture     = "GTS_PERF_SCAN_RSS_FIXTURE"
+	perfScanEnvHardGate       = "GTS_PERF_SCAN_HARD_GATE"
+	perfScanEnvRequireFleet   = "GTS_PERF_SCAN_REQUIRE_FLEET"
+	perfScanEnvCorpusLock     = "GTS_REAL_CORPUS_BENCH_LOCK"
+	perfScanEnvRevision       = "GTS_PERF_SCAN_GIT_REVISION"
+	perfScanEnvGitClean       = "GTS_PERF_SCAN_GIT_CLEAN"
+
+	perfScanExecutionSubprocess = "subprocess"
+	perfScanExecutionInProcess  = "in_process"
 
 	perfScanAxisFull   = "full"
 	perfScanAxisNoEdit = "noedit"
@@ -164,6 +170,8 @@ type perfScanConfig struct {
 	ContendedNote       string   `json:"contended_note,omitempty"`
 	ChildRSSMB          int      `json:"child_rss_limit_mb,omitempty"`
 	CgoAdmissionRSSMB   int      `json:"cgo_admission_rss_limit_mb,omitempty"`
+	StaticCTimingMode   string   `json:"static_c_timing_mode,omitempty"`
+	ExecutionMode       string   `json:"execution_mode,omitempty"`
 	HardGate            bool     `json:"hard_gate"`
 	RequireFleet        bool     `json:"require_fleet"`
 	CorpusLock          string   `json:"corpus_lock,omitempty"`
@@ -277,6 +285,8 @@ type perfScanLangAxis struct {
 
 type perfScanLanguage struct {
 	Language      string                  `json:"language"`
+	ChildRunID    string                  `json:"child_run_id,omitempty"`
+	ConfigDigest  string                  `json:"config_digest,omitempty"`
 	Status        string                  `json:"status"`
 	Detail        string                  `json:"detail,omitempty"`
 	Backend       string                  `json:"backend,omitempty"`
@@ -374,6 +384,44 @@ func perfScanEnvIntDefault(name string, def int) int {
 	return n
 }
 
+// perfScanConfigDigest is a stable digest of the measurement configuration
+// a child actually ran under. Transient contention state is excluded so a
+// loadavg flip between parent and child cannot spuriously invalidate a
+// fragment; child run identifiers are row fields, never config fields, so
+// they stay outside shard configuration equality.
+func perfScanConfigDigest(cfg perfScanConfig) string {
+	cfg.Contended = false
+	cfg.ContendedNote = ""
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+func perfScanNewChildRunID(lang string) string {
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s|%d|%d", lang, time.Now().UnixNano(), os.Getpid())))
+	return fmt.Sprintf("%d-%x", time.Now().UnixNano(), sum[:8])
+}
+
+func perfScanResolveExecutionMode(inProcess bool) string {
+	if inProcess {
+		return perfScanExecutionInProcess
+	}
+	return perfScanExecutionSubprocess
+}
+
+// perfScanValidateExecutionMode rejects non-isolated execution for hard-gate
+// runs before any corpus preparation. In-process execution remains available
+// for clearly identified diagnostic (non-hard-gate) runs.
+func perfScanValidateExecutionMode(cfg perfScanConfig) error {
+	if cfg.HardGate && cfg.ExecutionMode != perfScanExecutionSubprocess {
+		return fmt.Errorf("hard-gate perf scan requires isolated subprocess execution, got execution_mode=%q (%s=1 selects in-process diagnostic mode)", cfg.ExecutionMode, perfScanEnvInProcess)
+	}
+	return nil
+}
+
 func perfScanLoadConfig() perfScanConfig {
 	requireFleetDefault := strings.TrimSpace(os.Getenv(perfScanEnvLangs)) == ""
 	cfg := perfScanConfig{
@@ -404,6 +452,8 @@ func perfScanLoadConfig() perfScanConfig {
 	if cfg.Order == "" {
 		cfg.Order = "largest"
 	}
+	cfg.StaticCTimingMode = staticCTimingModeForBudget(time.Duration(cfg.FileBudgetMS) * time.Millisecond)
+	cfg.ExecutionMode = perfScanResolveExecutionMode(parityEnvBool(perfScanEnvInProcess, false))
 	cfg.Contended, cfg.ContendedNote = perfScanContended()
 	return cfg
 }
@@ -935,6 +985,13 @@ func perfScanEvaluateHardGateForMode(board *perfScanScoreboard, mode string) per
 		if err := perfScanValidateOracleEvidenceForMode(board, mode); err != nil {
 			addFailure(perfScanGateFinding{Kind: "oracle", Status: "inadmissible", Detail: err.Error()})
 		}
+		if board.Config.ExecutionMode != perfScanExecutionSubprocess {
+			addFailure(perfScanGateFinding{
+				Kind:   "execution_mode",
+				Status: board.Config.ExecutionMode,
+				Detail: fmt.Sprintf("authoritative perf scan requires isolated subprocess execution, got execution_mode=%q", board.Config.ExecutionMode),
+			})
+		}
 	}
 	for _, lang := range board.Corpus.MissingFromLock {
 		addFailure(perfScanGateFinding{Kind: "coverage", Language: lang, Detail: "language missing from authenticated corpus lock"})
@@ -1056,12 +1113,14 @@ func TestPerfScanLanguage(t *testing.T) {
 	if _, _, err := perfScanPrepareCorpusLock(&cfg); err != nil {
 		t.Fatalf("prepare authenticated corpus lock: %v", err)
 	}
+	childRunID := strings.TrimSpace(os.Getenv(perfScanEnvChildRunID))
+	configDigest := perfScanConfigDigest(cfg)
 	row := perfScanMeasureLanguage(t, lang, cfg, func(partial *perfScanLanguage) {
-		if err := perfScanWriteLangFragment(outDir, partial); err != nil {
+		if err := perfScanWriteLangFragmentWithIdentity(outDir, partial, childRunID, configDigest); err != nil {
 			t.Logf("write partial fragment: %v", err)
 		}
 	})
-	if err := perfScanWriteLangFragment(outDir, row); err != nil {
+	if err := perfScanWriteLangFragmentWithIdentity(outDir, row, childRunID, configDigest); err != nil {
 		t.Fatalf("write language fragment: %v", err)
 	}
 	t.Logf("perf scan %s: status=%s verdict=%s files=%d/%d elapsed=%dms",
@@ -1207,7 +1266,31 @@ func perfScanReadCgoAdmissionResult(path string) (*perfScanCgoAdmissionResult, e
 	return &result, nil
 }
 
+func perfScanLangFragmentPath(outDir, lang, runID string) string {
+	if runID == "" {
+		return filepath.Join(outDir, "langs", paritySafeName(lang)+".json")
+	}
+	return filepath.Join(outDir, "langs", paritySafeName(lang)+"."+runID+".json")
+}
+
 func perfScanWriteLangFragment(outDir string, row *perfScanLanguage) error {
+	return perfScanWriteLangFragmentWithIdentity(
+		outDir, row,
+		strings.TrimSpace(os.Getenv(perfScanEnvChildRunID)),
+		strings.TrimSpace(os.Getenv(perfScanEnvChildCfgDigest)),
+	)
+}
+
+// perfScanWriteLangFragmentWithIdentity stamps the child run identity onto
+// the row (checkpoint and final writes share it) and writes to the unique
+// per-invocation fragment filename when a run identifier is present.
+func perfScanWriteLangFragmentWithIdentity(outDir string, row *perfScanLanguage, runID, configDigest string) error {
+	if row.ChildRunID == "" {
+		row.ChildRunID = runID
+	}
+	if row.ConfigDigest == "" {
+		row.ConfigDigest = configDigest
+	}
 	dir := filepath.Join(outDir, "langs")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -1216,7 +1299,7 @@ func perfScanWriteLangFragment(outDir string, row *perfScanLanguage) error {
 	if err != nil {
 		return err
 	}
-	final := filepath.Join(dir, paritySafeName(row.Language)+".json")
+	final := perfScanLangFragmentPath(outDir, row.Language, row.ChildRunID)
 	tmp := fmt.Sprintf("%s.tmp.%d", final, os.Getpid())
 	if err := os.WriteFile(tmp, append(data, '\n'), 0o644); err != nil {
 		return err
@@ -1608,12 +1691,21 @@ type perfScanCorpusFile struct {
 	size int64
 }
 
+type perfScanWalkDirFunc func(root string, fn fs.WalkDirFunc) error
+
 func perfScanSelectFiles(t *testing.T, lang string, cfg perfScanConfig, langRoot string) ([]perfScanCorpusFile, error) {
+	return perfScanSelectFilesWithWalker(t, lang, cfg, langRoot, filepath.WalkDir)
+}
+
+func perfScanSelectFilesWithWalker(t *testing.T, lang string, cfg perfScanConfig, langRoot string, walk perfScanWalkDirFunc) ([]perfScanCorpusFile, error) {
+	if walk == nil {
+		walk = filepath.WalkDir
+	}
 	filters := realCorpusBenchmarkFileFiltersFor(t, lang, cfg.CorpusRoot)
 	var all []perfScanCorpusFile
-	err := filepath.WalkDir(langRoot, func(path string, d os.DirEntry, err error) error {
+	err := walk(langRoot, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
-			return nil
+			return fmt.Errorf("walk %s: %w", path, err)
 		}
 		if d.IsDir() {
 			switch d.Name() {
@@ -1623,12 +1715,15 @@ func perfScanSelectFiles(t *testing.T, lang string, cfg perfScanConfig, langRoot
 			return nil
 		}
 		info, err := d.Info()
-		if err != nil || !info.Mode().IsRegular() {
+		if err != nil {
+			return fmt.Errorf("stat %s: %w", path, err)
+		}
+		if !info.Mode().IsRegular() {
 			return nil
 		}
-		rel := path
-		if r, err := filepath.Rel(langRoot, path); err == nil {
-			rel = r
+		rel, err := filepath.Rel(langRoot, path)
+		if err != nil {
+			return fmt.Errorf("path %s relative to %s: %w", path, langRoot, err)
 		}
 		rel = filepath.ToSlash(rel)
 		if !realCorpusBenchmarkFileAllowed(rel, filters) {
@@ -2096,6 +2191,24 @@ func perfScanGoParserStop(reason gotreesitter.ParseStopReason, budget time.Durat
 	}
 }
 
+// perfScanRecordStop applies causal-stop precedence for one axis: a Go stop
+// already recorded is never overwritten by a later non-Go stop, so the hard
+// gate retains the causal Go failure. The secondary failure detail is kept
+// in the axis detail for diagnosis.
+func perfScanRecordStop(out *perfScanFileAxis, stop *perfScanStop) {
+	if out == nil || stop == nil {
+		return
+	}
+	if out.Stop != nil && out.Stop.Implementation == "go" && stop.Implementation != "go" {
+		if stop.Detail != "" && !strings.Contains(out.Detail, stop.Detail) {
+			out.Detail = strings.TrimSpace(out.Detail + " " + stop.Detail)
+		}
+		return
+	}
+	recorded := *stop
+	out.Stop = &recorded
+}
+
 func perfScanRecordAttemptStop(out *perfScanFileAxis, att perfScanAttempt, phase string, attempt int) {
 	if out == nil || att.stop == nil {
 		return
@@ -2103,13 +2216,7 @@ func perfScanRecordAttemptStop(out *perfScanFileAxis, att perfScanAttempt, phase
 	stop := *att.stop
 	stop.Phase = phase
 	stop.Attempt = attempt
-	// Preserve a Go stop if the C side also stops later in the same axis. The
-	// hard gate must retain the causal Go failure instead of letting a
-	// subsequent C timeout overwrite it.
-	if out.Stop != nil && out.Stop.Implementation == "go" && stop.Implementation != "go" {
-		return
-	}
-	out.Stop = &stop
+	perfScanRecordStop(out, &stop)
 }
 
 func perfScanRecover(fn func()) (panicked string) {
@@ -2210,10 +2317,9 @@ func (m *perfScanLangMeasurer) measureFull(src []byte) (*perfScanFileAxis, *perf
 		out.Status = m.staticAdmissionStatus
 		out.Detail = m.staticAdmissionDetail
 		if m.staticAdmissionStop != nil {
-			stop := *m.staticAdmissionStop
-			out.Stop = &stop
+			perfScanRecordStop(out, m.staticAdmissionStop)
 		} else if staticCTimeoutStatus(m.staticAdmissionStatus) {
-			out.Stop = &perfScanStop{Class: perfScanStopCTimeout, Implementation: "c", Phase: "oracle_admission", Attempt: 1, Detail: m.staticAdmissionDetail}
+			perfScanRecordStop(out, &perfScanStop{Class: perfScanStopCTimeout, Implementation: "c", Phase: "oracle_admission", Attempt: 1, Detail: m.staticAdmissionDetail})
 		}
 	}
 	measureStatic := func() {
@@ -2229,7 +2335,7 @@ func (m *perfScanLangMeasurer) measureFull(src []byte) (*perfScanFileAxis, *perf
 			}
 			out.Detail = strings.TrimSpace(out.Detail + " " + measurement.Detail)
 			if staticCTimeoutStatus(measurement.Status) {
-				out.Stop = &perfScanStop{Class: perfScanStopCTimeout, Implementation: "c", Phase: "static_sidecar", Attempt: 1, Detail: measurement.Detail}
+				perfScanRecordStop(out, &perfScanStop{Class: perfScanStopCTimeout, Implementation: "c", Phase: "static_sidecar", Attempt: 1, Detail: measurement.Detail})
 			}
 			return
 		}
@@ -2324,6 +2430,17 @@ func (m *perfScanLangMeasurer) measureFull(src []byte) (*perfScanFileAxis, *perf
 	return out, classification
 }
 
+// perfScanReplaceOwnedHandle releases the superseded handle exactly once and
+// returns the newly acquired replacement. The replacement may alias the
+// current handle (an unchanged incremental reparse retains the same tree
+// with an extra owned reference), so ownership moves regardless of pointer
+// equality. Callers invoke it only after a successful acquisition; a failed
+// acquisition keeps the current handle for its final release.
+func perfScanReplaceOwnedHandle[T any](current, next *T, release func(*T)) *T {
+	release(current)
+	return next
+}
+
 func (m *perfScanLangMeasurer) measureNoEdit(src []byte) *perfScanFileAxis {
 	out := &perfScanFileAxis{Status: perfScanStatusOK}
 
@@ -2348,10 +2465,7 @@ func (m *perfScanLangMeasurer) measureNoEdit(src []byte) *perfScanFileAxis {
 				break
 			}
 			goSamples = append(goSamples, att.ns)
-			if newTree != goTree {
-				releaseGoTree(goTree)
-			}
-			goTree = newTree
+			goTree = perfScanReplaceOwnedHandle(goTree, newTree, releaseGoTree)
 		}
 	}
 	releaseGoTree(goTree)
@@ -2431,10 +2545,7 @@ func (m *perfScanLangMeasurer) measureEdit(src []byte) *perfScanFileAxis {
 				break
 			}
 			goSamples = append(goSamples, att.ns)
-			if newTree != goTree {
-				releaseGoTree(goTree)
-			}
-			goTree = newTree
+			goTree = perfScanReplaceOwnedHandle(goTree, newTree, releaseGoTree)
 		}
 	}
 	releaseGoTree(goTree)
@@ -2571,7 +2682,7 @@ func perfScanAggregateLanguage(row *perfScanLanguage, cfg perfScanConfig) {
 		var ratios []float64
 		for _, file := range row.Files {
 			fa, ok := file.Axes[axis]
-			if !ok {
+			if !ok || fa == nil {
 				continue
 			}
 			if fa.Status == "go_timeout" {
@@ -2674,6 +2785,9 @@ func TestPerfScanSweep(t *testing.T) {
 		t.Skipf("%s is set; refusing to sweep inside a child invocation", perfScanEnvLang)
 	}
 	cfg := perfScanLoadConfig()
+	if err := perfScanValidateExecutionMode(cfg); err != nil {
+		t.Fatalf("perf scan execution mode: %v", err)
+	}
 	if cfg.HardGate && cfg.CgoAdmissionRSSMB <= 0 {
 		t.Fatalf("hard-gate scans require %s > 0", perfScanEnvCgoRSSMB)
 	}
@@ -2732,7 +2846,7 @@ func TestPerfScanSweep(t *testing.T) {
 			"CONTENDED RUN — smoke-only numbers; box had concurrent load ("+cfg.ContendedNote+"). Re-run on a quiet box for authoritative ratios.")
 	}
 
-	inProcess := parityEnvBool(perfScanEnvInProcess, false)
+	inProcess := cfg.ExecutionMode == perfScanExecutionInProcess
 	for _, lang := range langs {
 		var row *perfScanLanguage
 		if inProcess {
@@ -2842,78 +2956,106 @@ func perfScanRunLanguageSubprocess(t *testing.T, lang string, cfg perfScanConfig
 	cmd.Dir = cwd
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
+	runID := perfScanNewChildRunID(lang)
 	cmd.Env = perfScanMergeEnv(os.Environ(), map[string]string{
-		perfScanEnvGate: "1",
-		perfScanEnvLang: lang,
-		perfScanEnvOut:  absOut,
+		perfScanEnvGate:       "1",
+		perfScanEnvLang:       lang,
+		perfScanEnvOut:        absOut,
+		perfScanEnvChildRunID: runID,
 	})
 
 	start := time.Now()
 	runErr, childStop, peakRSSBytes := perfScanRunChild(ctx, cmd, cfg.ChildRSSMB)
 	elapsed := time.Since(start)
 
-	fragment, fragErr := perfScanReadLangFragment(absOut, lang)
-	if fragment != nil {
-		fragment.PeakRSSBytes = peakRSSBytes
-	}
-	if childStop != nil && fragment != nil {
-		childStop = perfScanStopWithActiveAttempt(childStop, fragment)
-		fragment.Stop = childStop
-	}
+	fragment, fragErr := perfScanReadLangFragmentForRun(absOut, lang, runID)
+	return perfScanResolveChildFragment(lang, cfg, runID, fragment, fragErr, runErr, childStop, peakRSSBytes, elapsed.Milliseconds(), langTimeout, perfScanLogTail(logPath, 3))
+}
+
+// perfScanResolveChildFragment adjudicates one child invocation's fragment.
+// A fragment is successful evidence only when it is bound to this invocation
+// (run identifier, language, and configuration digest), the child exited
+// successfully with no structured stop, and the fragment reports completion.
+// Partial results from the current child are preserved with an unsuccessful
+// status; a fragment from any other invocation is rejected outright.
+func perfScanResolveChildFragment(lang string, cfg perfScanConfig, runID string, fragment *perfScanLanguage, fragErr error, runErr error, childStop *perfScanStop, peakRSSBytes int64, elapsedMS int64, langTimeout time.Duration, logTail string) *perfScanLanguage {
+	expectedDigest := perfScanConfigDigest(cfg)
+	identityOK := fragment != nil && runID != "" &&
+		fragment.ChildRunID == runID && fragment.Language == lang && fragment.ConfigDigest == expectedDigest
 	timedOut := childStop != nil && childStop.Class == perfScanStopWallTimeout
 
-	switch {
-	case fragment != nil && fragment.Status == perfScanStatusOK && runErr == nil:
-		return fragment
-	case fragment != nil && timedOut:
-		fragment.Status = "lang_timeout"
-		fragment.Detail = strings.TrimSpace(fmt.Sprintf(
-			"killed after %s (per-language hard timeout); partial results for %d file(s). %s",
-			langTimeout, fragment.FilesMeasured, fragment.Detail))
-		fragment.ElapsedMS = elapsed.Milliseconds()
-		perfScanAggregateLanguage(fragment, cfg)
-		if fragment.Verdict == perfScanBucketNoData {
-			fragment.Verdict = perfScanBucketCliff
-		}
-		return fragment
-	case fragment != nil:
-		stopDetail := fmt.Sprintf("%v", runErr)
+	if identityOK {
+		fragment.PeakRSSBytes = peakRSSBytes
 		if childStop != nil {
-			stopDetail = childStop.Detail
+			childStop = perfScanStopWithActiveAttempt(childStop, fragment)
+			fragment.Stop = childStop
 		}
-		if runErr != nil && fragment.Status == perfScanStatusOK {
-			fragment.Notes = append(fragment.Notes, "child exited with error after fragment write: "+stopDetail)
+		if runErr == nil && childStop == nil && fragment.Status == perfScanStatusOK {
+			return fragment
+		}
+		if timedOut {
+			fragment.Status = "lang_timeout"
+			fragment.Detail = strings.TrimSpace(fmt.Sprintf(
+				"killed after %s (per-language hard timeout); partial results for %d file(s). %s",
+				langTimeout, fragment.FilesMeasured, fragment.Detail))
+			fragment.ElapsedMS = elapsedMS
+			perfScanAggregateLanguage(fragment, cfg)
+			if fragment.Verdict == perfScanBucketNoData {
+				fragment.Verdict = perfScanBucketCliff
+			}
+			return fragment
+		}
+		if runErr != nil || childStop != nil {
+			stopDetail := fmt.Sprintf("%v", runErr)
+			if childStop != nil {
+				stopDetail = childStop.Detail
+			}
+			if fragment.Status == perfScanStatusOK || fragment.Status == perfScanStatusRunning {
+				fragment.Status = perfScanLanguageStopStatus(childStop)
+				fragment.Detail = strings.TrimSpace(fmt.Sprintf("child failed (%s); partial results preserved. %s", stopDetail, fragment.Detail))
+				perfScanAggregateLanguage(fragment, cfg)
+			} else {
+				fragment.Notes = append(fragment.Notes, "child exited with error: "+stopDetail)
+			}
+			return fragment
 		}
 		if fragment.Status == perfScanStatusRunning {
 			fragment.Status = perfScanLanguageStopStatus(childStop)
-			fragment.Detail = strings.TrimSpace(fmt.Sprintf("child exited early (%s); partial results. %s", stopDetail, fragment.Detail))
+			fragment.Detail = strings.TrimSpace(fmt.Sprintf("child fragment incomplete (status=%s); partial results preserved. %s", perfScanStatusRunning, fragment.Detail))
 			perfScanAggregateLanguage(fragment, cfg)
 		}
 		return fragment
-	default:
-		status := "error"
-		detail := fmt.Sprintf("child produced no fragment (%v)", runErr)
-		if timedOut {
-			status = "lang_timeout"
-			detail = fmt.Sprintf("killed after %s before any file completed", langTimeout)
-		} else if childStop != nil {
-			status = perfScanLanguageStopStatus(childStop)
-			detail = childStop.Detail + " before any file completed"
-		} else if fragErr != nil && runErr == nil {
-			detail = fmt.Sprintf("fragment read failed: %v", fragErr)
-		}
-		if tail := perfScanLogTail(logPath, 3); tail != "" {
-			detail += " | log: " + tail
-		}
-		return &perfScanLanguage{
-			Language:     lang,
-			Status:       status,
-			Detail:       detail,
-			Verdict:      perfScanBucketNoData,
-			ElapsedMS:    elapsed.Milliseconds(),
-			PeakRSSBytes: peakRSSBytes,
-			Stop:         childStop,
-		}
+	}
+
+	status := "error"
+	detail := fmt.Sprintf("child produced no fragment (%v)", runErr)
+	if timedOut {
+		status = "lang_timeout"
+		detail = fmt.Sprintf("killed after %s before any file completed", langTimeout)
+	} else if childStop != nil {
+		status = perfScanLanguageStopStatus(childStop)
+		detail = childStop.Detail + " before any file completed"
+	} else if fragErr != nil && runErr == nil {
+		detail = fmt.Sprintf("fragment read failed: %v", fragErr)
+	}
+	if fragment != nil {
+		detail = fmt.Sprintf(
+			"child fragment identity mismatch (run=%q language=%q config_digest=%q, want run=%q language=%q config_digest=%q); rejecting fragment: %s",
+			fragment.ChildRunID, fragment.Language, fragment.ConfigDigest, runID, lang, expectedDigest, detail)
+	}
+	if logTail != "" {
+		detail += " | log: " + logTail
+	}
+	return &perfScanLanguage{
+		Language:     lang,
+		ChildRunID:   runID,
+		ConfigDigest: expectedDigest,
+		Status:       status,
+		Detail:       detail,
+		Verdict:      perfScanBucketNoData,
+		ElapsedMS:    elapsedMS,
+		PeakRSSBytes: peakRSSBytes,
+		Stop:         childStop,
 	}
 }
 
@@ -3230,7 +3372,11 @@ func TestPerfScanRunDirectChildStopsAtRSSLimit(t *testing.T) {
 }
 
 func perfScanReadLangFragment(outDir, lang string) (*perfScanLanguage, error) {
-	path := filepath.Join(outDir, "langs", paritySafeName(lang)+".json")
+	return perfScanReadLangFragmentForRun(outDir, lang, "")
+}
+
+func perfScanReadLangFragmentForRun(outDir, lang, runID string) (*perfScanLanguage, error) {
+	path := perfScanLangFragmentPath(outDir, lang, runID)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -3341,14 +3487,16 @@ func perfScanWriteScoreboardWithRename(outDir string, board *perfScanScoreboard,
 		if err := rename(markdownPath, markdownBackup); err != nil {
 			return err
 		}
-		defer os.Remove(markdownBackup)
 	} else if !os.IsNotExist(statErr) {
 		return statErr
 	}
 	restoreMarkdown := func() error {
 		_ = os.Remove(markdownPath)
 		if markdownBackup != "" {
-			return rename(markdownBackup, markdownPath)
+			if err := rename(markdownBackup, markdownPath); err != nil {
+				return err
+			}
+			markdownBackup = ""
 		}
 		return nil
 	}
@@ -3357,13 +3505,13 @@ func perfScanWriteScoreboardWithRename(outDir string, board *perfScanScoreboard,
 	// marker; if that final rename fails, roll Markdown back before returning.
 	if err := rename(markdownTemp, markdownPath); err != nil {
 		if restoreErr := restoreMarkdown(); restoreErr != nil {
-			return fmt.Errorf("publish markdown: %v (restore: %v)", err, restoreErr)
+			return fmt.Errorf("publish markdown: %v (restore markdown: %v; recoverable backup: %s)", err, restoreErr, markdownBackup)
 		}
 		return err
 	}
 	if err := rename(jsonTemp, jsonPath); err != nil {
 		if restoreErr := restoreMarkdown(); restoreErr != nil {
-			return fmt.Errorf("publish JSON: %v (restore markdown: %v)", err, restoreErr)
+			return fmt.Errorf("publish JSON: %v (restore markdown: %v; recoverable backup: %s)", err, restoreErr, markdownBackup)
 		}
 		return err
 	}
@@ -3627,7 +3775,7 @@ func perfScanRenderMarkdown(board *perfScanScoreboard) string {
 		for _, file := range row.Files {
 			for _, axis := range []string{perfScanAxisFull, perfScanAxisNoEdit, perfScanAxisEdit} {
 				fa, ok := file.Axes[axis]
-				if !ok {
+				if !ok || fa == nil {
 					continue
 				}
 				isCliff := fa.Verdict == perfScanBucketCliff || perfScanIsGoStop(fa.Stop)
@@ -4208,6 +4356,380 @@ func TestPerfScanStaticAdmissionFailureRetainsGoEvidenceUnit(t *testing.T) {
 	if classification == nil || classification.GoStatus != perfScanStatusOK || !classification.FullSpan || classification.StoppedEarly {
 		t.Fatalf("bounded Go classification was not retained: %+v", classification)
 	}
+}
+
+func TestPerfScanRejectsStaleSuccessfulFragment(t *testing.T) {
+	cfg := perfScanConfig{
+		CorpusRoot: "/corpus", Reps: 5, Warmup: 1,
+		FileBudgetMS: 5_000, LangTimeoutMS: 600_000, MaxFiles: 16,
+		MaxFileBytes: 4 << 20, Order: "largest", Axes: []string{perfScanAxisFull},
+		ExecutionMode: perfScanExecutionSubprocess, StaticCTimingMode: staticCTimingModeParseWithOptions,
+		HardGate: true,
+	}
+	const runID = "run-current"
+	digest := perfScanConfigDigest(cfg)
+
+	validFragment := func() *perfScanLanguage {
+		return &perfScanLanguage{
+			Language: "go", ChildRunID: runID, ConfigDigest: digest,
+			Status: perfScanStatusOK, FilesSelected: 1, FilesMeasured: 1,
+			Axes: map[string]*perfScanLangAxis{},
+			Files: []*perfScanFile{{
+				Path: "fixture.go", Bytes: 64,
+				Classification: &perfScanFileClassification{Class: perfScanClassClean, Reason: "accepted", GoStatus: perfScanStatusOK, FullSpan: true},
+				Axes: map[string]*perfScanFileAxis{perfScanAxisFull: {
+					Status: perfScanStatusOK, GoMedianNs: 1000, GoMinNs: 900, GoMaxNs: 1100,
+					CMedianNs: 1000, CMinNs: 900, CMaxNs: 1100, Ratio: 1, Verdict: perfScanBucketLe12,
+				}},
+			}},
+		}
+	}
+	resolve := func(fragment *perfScanLanguage, fragErr, runErr error, stop *perfScanStop) *perfScanLanguage {
+		return perfScanResolveChildFragment("go", cfg, runID, fragment, fragErr, runErr, stop, 0, 1, time.Minute, "")
+	}
+	gatePasses := func(row *perfScanLanguage) bool {
+		board := &perfScanScoreboard{Config: cfg, Languages: []*perfScanLanguage{row}}
+		return perfScanEvaluateHardGate(board).Status == perfScanGatePass
+	}
+
+	t.Run("previous_success_current_failure_before_writing", func(t *testing.T) {
+		dir := t.TempDir()
+		stale := validFragment()
+		stale.ChildRunID = ""
+		stale.ConfigDigest = ""
+		if err := perfScanWriteLangFragment(dir, stale); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := perfScanReadLangFragmentForRun(dir, "go", runID); err == nil {
+			t.Fatal("stale legacy fragment was readable as the current run fragment")
+		}
+		row := resolve(nil, os.ErrNotExist, errors.New("exit status 1"), nil)
+		if row.Status == perfScanStatusOK || gatePasses(row) {
+			t.Fatalf("stale successful fragment supplied current evidence: %+v", row)
+		}
+	})
+	t.Run("current_success_then_process_failure", func(t *testing.T) {
+		row := resolve(validFragment(), nil, errors.New("exit status 1"), nil)
+		if row.Status == perfScanStatusOK || len(row.Files) != 1 || gatePasses(row) {
+			t.Fatalf("successful fragment survived ordinary child exit 1: status=%q files=%d", row.Status, len(row.Files))
+		}
+	})
+	t.Run("structured_stop_after_success_write", func(t *testing.T) {
+		stop := &perfScanStop{Class: perfScanStopRSSLimit, Implementation: "c", Detail: "rss limit"}
+		row := resolve(validFragment(), nil, errors.New("signal miss"), stop)
+		if row.Status == perfScanStatusOK || gatePasses(row) {
+			t.Fatalf("fragment with structured child stop was accepted: %q", row.Status)
+		}
+	})
+	t.Run("another_run_identifier", func(t *testing.T) {
+		fragment := validFragment()
+		fragment.ChildRunID = "run-previous"
+		row := resolve(fragment, nil, nil, nil)
+		if row.Status == perfScanStatusOK || len(row.Files) != 0 || gatePasses(row) {
+			t.Fatalf("fragment from another run was accepted: %+v", row)
+		}
+	})
+	t.Run("another_language", func(t *testing.T) {
+		fragment := validFragment()
+		fragment.Language = "python"
+		row := resolve(fragment, nil, nil, nil)
+		if row.Status == perfScanStatusOK || gatePasses(row) {
+			t.Fatalf("fragment for another language was accepted: %+v", row)
+		}
+	})
+	t.Run("another_configuration", func(t *testing.T) {
+		fragment := validFragment()
+		fragment.ConfigDigest = strings.Repeat("0", 64)
+		row := resolve(fragment, nil, nil, nil)
+		if row.Status == perfScanStatusOK || gatePasses(row) {
+			t.Fatalf("fragment for another configuration was accepted: %+v", row)
+		}
+	})
+	t.Run("current_partial_timeout", func(t *testing.T) {
+		fragment := validFragment()
+		fragment.Status = perfScanStatusRunning
+		stop := &perfScanStop{Class: perfScanStopWallTimeout, Detail: "killed after timeout"}
+		row := resolve(fragment, nil, errors.New("signal killed"), stop)
+		if row.Status != "lang_timeout" || gatePasses(row) {
+			t.Fatalf("partial timeout fragment status=%q gatePass=%t, want lang_timeout failing gate", row.Status, gatePasses(row))
+		}
+	})
+	t.Run("valid_current_success", func(t *testing.T) {
+		row := resolve(validFragment(), nil, nil, nil)
+		if row.Status != perfScanStatusOK || !gatePasses(row) {
+			t.Fatalf("valid current success rejected: status=%q gatePass=%t row=%+v", row.Status, gatePasses(row), row)
+		}
+	})
+}
+
+type perfScanSelectionFakeInfo struct {
+	name string
+	size int64
+	mode fs.FileMode
+}
+
+func (i perfScanSelectionFakeInfo) Name() string       { return i.name }
+func (i perfScanSelectionFakeInfo) Size() int64        { return i.size }
+func (i perfScanSelectionFakeInfo) Mode() fs.FileMode  { return i.mode }
+func (i perfScanSelectionFakeInfo) ModTime() time.Time { return time.Time{} }
+func (i perfScanSelectionFakeInfo) IsDir() bool        { return i.mode.IsDir() }
+func (i perfScanSelectionFakeInfo) Sys() any           { return nil }
+
+type perfScanSelectionFakeEntry struct {
+	name    string
+	dir     bool
+	size    int64
+	mode    fs.FileMode
+	infoErr error
+}
+
+func (e perfScanSelectionFakeEntry) Name() string { return e.name }
+func (e perfScanSelectionFakeEntry) IsDir() bool  { return e.dir }
+func (e perfScanSelectionFakeEntry) Type() fs.FileMode {
+	if e.dir {
+		return fs.ModeDir
+	}
+	return e.mode.Type()
+}
+func (e perfScanSelectionFakeEntry) Info() (fs.FileInfo, error) {
+	if e.infoErr != nil {
+		return nil, e.infoErr
+	}
+	mode := e.mode
+	if e.dir {
+		mode = fs.ModeDir | 0o755
+	} else if mode == 0 {
+		mode = 0o644
+	}
+	return perfScanSelectionFakeInfo{name: e.name, size: e.size, mode: mode}, nil
+}
+
+func TestPerfScanSelectionRejectsPartialWalk(t *testing.T) {
+	langRoot := t.TempDir()
+	cfg := perfScanConfig{CorpusRoot: langRoot, Order: "largest", MaxFiles: 2, Axes: []string{perfScanAxisFull}}
+	dirEntry := func() perfScanSelectionFakeEntry {
+		return perfScanSelectionFakeEntry{name: filepath.Base(langRoot), dir: true}
+	}
+	fileEntry := func(name string, size int64) perfScanSelectionFakeEntry {
+		return perfScanSelectionFakeEntry{name: filepath.Base(name), size: size}
+	}
+	join := func(name string) string { return filepath.Join(langRoot, name) }
+
+	t.Run("directory_enumeration_error", func(t *testing.T) {
+		walk := func(root string, fn fs.WalkDirFunc) error {
+			if err := fn(root, dirEntry(), nil); err != nil {
+				return err
+			}
+			if err := fn(join("a.go"), fileEntry("a.go", 10), nil); err != nil {
+				return err
+			}
+			return fn(join("blocked"), perfScanSelectionFakeEntry{name: "blocked", dir: true}, errors.New("permission denied"))
+		}
+		files, err := perfScanSelectFilesWithWalker(t, "go", cfg, langRoot, walk)
+		if err == nil || !strings.Contains(err.Error(), "blocked") {
+			t.Fatalf("enumeration error err=%v files=%v, want descriptive failure", err, files)
+		}
+		if files != nil {
+			t.Fatalf("partial walk yielded a successful file list: %v", files)
+		}
+	})
+	t.Run("direntry_info_error", func(t *testing.T) {
+		walk := func(root string, fn fs.WalkDirFunc) error {
+			if err := fn(root, dirEntry(), nil); err != nil {
+				return err
+			}
+			if err := fn(join("a.go"), fileEntry("a.go", 10), nil); err != nil {
+				return err
+			}
+			bad := fileEntry("b.go", 20)
+			bad.infoErr = errors.New("stale dir entry")
+			return fn(join("b.go"), bad, nil)
+		}
+		files, err := perfScanSelectFilesWithWalker(t, "go", cfg, langRoot, walk)
+		if err == nil || !strings.Contains(err.Error(), "b.go") {
+			t.Fatalf("info error err=%v files=%v, want descriptive failure", err, files)
+		}
+		if files != nil {
+			t.Fatalf("partial walk yielded a successful file list: %v", files)
+		}
+	})
+	t.Run("relative_path_error", func(t *testing.T) {
+		walk := func(root string, fn fs.WalkDirFunc) error {
+			if err := fn(root, dirEntry(), nil); err != nil {
+				return err
+			}
+			return fn("relative.go", fileEntry("relative.go", 10), nil)
+		}
+		files, err := perfScanSelectFilesWithWalker(t, "go", cfg, langRoot, walk)
+		if err == nil || !strings.Contains(err.Error(), "relative.go") {
+			t.Fatalf("relative path error err=%v files=%v, want descriptive failure", err, files)
+		}
+		if files != nil {
+			t.Fatalf("partial walk yielded a successful file list: %v", files)
+		}
+	})
+	t.Run("readable_tree_control", func(t *testing.T) {
+		walk := func(root string, fn fs.WalkDirFunc) error {
+			entries := []perfScanSelectionFakeEntry{
+				dirEntry(),
+				fileEntry("b.go", 10),
+				fileEntry("a.go", 10),
+				fileEntry("c.go", 20),
+				{name: "link.go", size: 999, mode: fs.ModeSymlink | 0o777},
+			}
+			for _, entry := range entries {
+				path := root
+				if entry.name != filepath.Base(root) {
+					path = join(entry.name)
+				}
+				if err := fn(path, entry, nil); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		files, err := perfScanSelectFilesWithWalker(t, "go", cfg, langRoot, walk)
+		if err != nil {
+			t.Fatalf("readable tree control: %v", err)
+		}
+		if len(files) != 2 || files[0].rel != "a.go" || files[1].rel != "c.go" {
+			t.Fatalf("largest selection with tie ordering = %+v, want [a.go c.go]", files)
+		}
+	})
+}
+
+func TestPerfScanIncrementalHandleReplacement(t *testing.T) {
+	t.Run("counting_same_pointer_distinct_and_failed", func(t *testing.T) {
+		releases := map[*int]int{}
+		release := func(handle *int) { releases[handle]++ }
+		same := new(int)
+		distinct := new(int)
+		current := same
+		for i := 0; i < 5; i++ {
+			current = perfScanReplaceOwnedHandle(current, same, release)
+		}
+		if releases[same] != 5 {
+			t.Fatalf("five same-pointer acquisitions released %d superseded handles, want 5", releases[same])
+		}
+		current = perfScanReplaceOwnedHandle(current, distinct, release)
+		if releases[same] != 6 {
+			t.Fatalf("distinct replacement released same handle %d times total, want 6", releases[same])
+		}
+		// A failed acquisition never reaches replacement: the caller keeps
+		// the current handle and releases it exactly once at the end.
+		var failed *int
+		acquired := false
+		if acquired {
+			current = perfScanReplaceOwnedHandle(current, failed, release)
+		}
+		release(current)
+		if releases[distinct] != 1 || releases[nil] != 0 {
+			t.Fatalf("final releases distinct=%d nil=%d, want 1 and 0", releases[distinct], releases[nil])
+		}
+	})
+
+	t.Run("real_unchanged_reparse", func(t *testing.T) {
+		parser := gotreesitter.NewParser(grammars.JsonLanguage())
+		src := []byte(`{"answer":42}`)
+		current, err := parser.Parse(src)
+		if err != nil || current == nil {
+			t.Fatalf("parse: %v", err)
+		}
+		for i := 0; i < 5; i++ {
+			next, err := parser.ParseIncremental(src, current)
+			if err != nil || next == nil {
+				t.Fatalf("unchanged reparse %d: %v", i+1, err)
+			}
+			current = perfScanReplaceOwnedHandle(current, next, releaseGoTree)
+			if current.RootNode() == nil || current.RootNode().EndByte() != uint32(len(src)) {
+				t.Fatalf("tree unusable after same-pointer replacement %d", i+1)
+			}
+		}
+		releaseGoTree(current)
+	})
+}
+
+func TestPerfScanStaticTimeoutPreservesGoStop(t *testing.T) {
+	writeStaticScript := func(t *testing.T, body string) *staticCPerfOracle {
+		t.Helper()
+		artifact := filepath.Join(t.TempDir(), "fake-static-oracle")
+		if err := os.WriteFile(artifact, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return &staticCPerfOracle{artifact: artifact}
+	}
+	timeoutScript := "printf 'schema=" + staticCPerfSchema + "\\naxis=full\\nstatus=c_timeout\\n'"
+	okScript := "printf 'schema=" + staticCPerfSchema + "\\naxis=full\\nsample_ns=100\\nstatus=ok\\n'"
+
+	newMeasurer := func(t *testing.T, staticFirst bool, script string, goFails bool) *perfScanLangMeasurer {
+		t.Helper()
+		return &perfScanLangMeasurer{
+			cfg:          perfScanConfig{Warmup: 1, Reps: 1, Axes: []string{perfScanAxisFull}},
+			budget:       time.Second,
+			staticC:      writeStaticScript(t, script),
+			staticCFirst: staticFirst,
+			goFullAttempt: func(_ []byte, _ bool) (*gotreesitter.Tree, perfScanAttempt) {
+				if goFails {
+					return nil, perfScanSyntheticTimeoutAttempt()
+				}
+				return nil, perfScanAttempt{ns: 100}
+			},
+		}
+	}
+	assertGoStopRetained := func(t *testing.T, axis *perfScanFileAxis, wantGoTimeouts int) {
+		t.Helper()
+		if axis.Stop == nil || axis.Stop.Implementation != "go" || axis.Stop.Class != perfScanStopParserTimeout || axis.Stop.Phase != "warmup" {
+			t.Fatalf("first causal Go stop was not retained: %+v", axis.Stop)
+		}
+		if !strings.Contains(axis.Detail, "c_timeout") {
+			t.Fatalf("secondary C timeout detail was lost: %q", axis.Detail)
+		}
+		row := &perfScanLanguage{
+			Language: "synthetic", Status: perfScanStatusOK,
+			FilesSelected: 1, FilesMeasured: 1,
+			Axes:  map[string]*perfScanLangAxis{},
+			Files: []*perfScanFile{{Path: "fixture", Axes: map[string]*perfScanFileAxis{perfScanAxisFull: axis}}},
+		}
+		perfScanAggregateLanguage(row, perfScanConfig{Axes: []string{perfScanAxisFull}})
+		agg := row.Axes[perfScanAxisFull]
+		if agg == nil || agg.GoStops != 1 || agg.GoTimeouts != wantGoTimeouts {
+			t.Fatalf("aggregate Go stop counts = %+v, want one Go stop and %d Go timeout status rows", agg, wantGoTimeouts)
+		}
+		board := &perfScanScoreboard{Languages: []*perfScanLanguage{row}}
+		report := perfScanEvaluateHardGate(board)
+		found := false
+		for _, finding := range report.Failures {
+			if finding.Kind == "go_stop" && finding.Stop != nil && finding.Stop.Implementation == "go" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("hard gate has no go_stop finding for retained Go stop: %+v", report.Failures)
+		}
+	}
+
+	t.Run("go_first", func(t *testing.T) {
+		axis, _ := newMeasurer(t, false, timeoutScript, true).measureFull([]byte("{}"))
+		assertGoStopRetained(t, axis, 1)
+	})
+	t.Run("c_first", func(t *testing.T) {
+		axis, _ := newMeasurer(t, true, timeoutScript, true).measureFull([]byte("{}"))
+		// C-first keeps the existing first-status string (the C measurement
+		// status) while the retained stop attribution is the Go stop.
+		assertGoStopRetained(t, axis, 0)
+	})
+	t.Run("c_only_timeout", func(t *testing.T) {
+		axis, _ := newMeasurer(t, false, timeoutScript, false).measureFull([]byte("{}"))
+		if axis.Stop == nil || axis.Stop.Implementation != "c" || axis.Stop.Class != perfScanStopCTimeout || axis.Stop.Phase != "static_sidecar" {
+			t.Fatalf("C-only timeout stop = %+v, want static_sidecar C timeout", axis.Stop)
+		}
+	})
+	t.Run("successful_measurements", func(t *testing.T) {
+		axis, _ := newMeasurer(t, false, okScript, false).measureFull([]byte("{}"))
+		if axis.Status != perfScanStatusOK || axis.Stop != nil || axis.GoMedianNs != 100 || axis.CMedianNs != 100 {
+			t.Fatalf("successful mixed measurement axis = %+v", axis)
+		}
+	})
 }
 
 func TestPerfScanCgoResourceAdmissionRetainsGoEvidenceUnit(t *testing.T) {

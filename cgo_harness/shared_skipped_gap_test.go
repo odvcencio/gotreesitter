@@ -196,9 +196,7 @@ func testSharedSkippedGapEditSession(t *testing.T, profiled bool) {
 						if a.SHA256 != b.SHA256 {
 							t.Fatalf("compact=%t step=%d incremental=%s fresh=%s", compact, i+1, a.SHA256, b.SHA256)
 						}
-						if old != next {
-							old.Release()
-						}
+						old.Release()
 						fresh.Release()
 						old = next
 					}

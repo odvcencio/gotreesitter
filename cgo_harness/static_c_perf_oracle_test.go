@@ -42,7 +42,7 @@ const (
 	staticCPerfDriverCFlags        = "-O2 -DNDEBUG -std=c11 -D_POSIX_C_SOURCE=200112L"
 	staticCPerfLinkFlags           = "-static -O2"
 	staticCPerfSourceFlagProtocol  = "default_ndebug_with_exact_source_exceptions/v1"
-	staticCPerfTimingRegion        = "ts_parser_parse_string_only;process,source,parser_setup,tree_delete_excluded"
+	staticCPerfTimingRegion        = "parse_with_timeout_wrapper/v2:positive_timeout_us=ts_parser_parse_with_options_including_tsinput_payload_progress_callback_construction;zero_timeout_us=ts_parser_parse_string;timer_surrounds_parse_with_timeout;process,source,parser_setup,tree_delete_excluded"
 	staticCPerfOrderProtocol       = "whole_file_blocks_alternate_by_language_sha256_low_bit_xor_selected_file_ordinal"
 	staticCPerfFailureVocabulary   = "c_oracle_status/v3:admission_error,parser_error,parser_timeout,transport_error,transport_timeout,digest_error,digest_timeout,resource_limit,measurement_error,protocol_error,incomplete,mismatch"
 	staticCPerfCacheEnv            = "GTS_C_ORACLE_CACHE"
@@ -63,6 +63,33 @@ const (
 	staticCStatusIncomplete        = "c_oracle_incomplete"
 	staticCStatusMismatch          = "c_oracle_mismatch"
 )
+
+const (
+	staticCTimingModeParseWithOptions = "ts_parser_parse_with_options"
+	staticCTimingModeParseString      = "ts_parser_parse_string"
+)
+
+// staticCTimingModeForTimeoutUS reports which driver branch a timeout value
+// selects in pure_c/perf_oracle.c parse_with_timeout: a zero timeout calls
+// ts_parser_parse_string (pure_c/perf_oracle.c:46), while a positive timeout
+// constructs the TSInput, timeout payload, and progress callback inside the
+// timed wrapper and calls ts_parser_parse_with_options
+// (pure_c/perf_oracle.c:51-53); the driver timer surrounds the whole
+// parse_with_timeout call (pure_c/perf_oracle.c:202-204). Upstream
+// ts_parser_parse_with_options installs those options, parses, and resets
+// them (C/parser.c:2258).
+func staticCTimingModeForTimeoutUS(timeoutUS int64) string {
+	if timeoutUS > 0 {
+		return staticCTimingModeParseWithOptions
+	}
+	return staticCTimingModeParseString
+}
+
+// staticCTimingModeForBudget derives the selected mode from the actual
+// microsecond timeout passed to the driver.
+func staticCTimingModeForBudget(budget time.Duration) string {
+	return staticCTimingModeForTimeoutUS(budget.Microseconds())
+}
 
 type perfScanOracleCommonIdentity struct {
 	Contract             string `json:"contract"`
@@ -722,6 +749,265 @@ func TestStaticCPerfOracleClosedFailureVocabulary(t *testing.T) {
 	}
 }
 
+func TestPerfScanSuccessfulEvidenceConsistency(t *testing.T) {
+	const (
+		lockPath = "/corpus.lock"
+		revision = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	)
+	lockSHA := strings.Repeat("a", 64)
+
+	validShard := func() *perfScanScoreboard {
+		board := perfScanTestShard("go", lockPath, lockSHA, 1, revision)
+		file := board.Languages[0].Files[0]
+		file.OracleAdmission.CgoGrammarSHA256 = strings.Repeat("c", 64)
+		full := file.Axes[perfScanAxisFull]
+		full.GoMinNs = 900
+		full.GoMaxNs = 1100
+		full.CMinNs = 900
+		full.CMaxNs = 1100
+		return board
+	}
+	mutateIdentities := func(board *perfScanScoreboard, fn func(common *perfScanOracleCommonIdentity, lang *perfScanOracleLanguageIdentity)) {
+		fn(&board.Oracle.Common, &board.Oracle.Languages[0])
+		row := board.Languages[0]
+		fn(&row.Oracle.Common, &row.Oracle.Language)
+		board.Oracle.Languages[0].BuildKeySHA256 = staticCBuildKey(board.Oracle.Common, board.Oracle.Languages[0])
+		row.Oracle.Language.BuildKeySHA256 = staticCBuildKey(row.Oracle.Common, row.Oracle.Language)
+	}
+	expectInvalid := func(t *testing.T, board *perfScanScoreboard, why string) {
+		t.Helper()
+		if err := perfScanValidateOracleEvidence(board); err == nil {
+			t.Fatalf("%s: invalid authoritative evidence was accepted", why)
+		}
+	}
+	expectValid := func(t *testing.T, board *perfScanScoreboard, why string) {
+		t.Helper()
+		if err := perfScanValidateOracleEvidence(board); err != nil {
+			t.Fatalf("%s: valid evidence rejected: %v", why, err)
+		}
+	}
+
+	t.Run("valid_control", func(t *testing.T) {
+		expectValid(t, validShard(), "valid control")
+	})
+	t.Run("missing_cgo_grammar_identity", func(t *testing.T) {
+		board := validShard()
+		board.Languages[0].Files[0].OracleAdmission.CgoGrammarSHA256 = ""
+		err := perfScanValidateOracleEvidence(board)
+		if err == nil || !strings.Contains(err.Error(), "cgo grammar") {
+			t.Fatalf("missing cgo grammar identity err=%v, want descriptive rejection", err)
+		}
+	})
+	t.Run("short_sha256_fields", func(t *testing.T) {
+		cases := []struct {
+			name   string
+			mutate func(common *perfScanOracleCommonIdentity, lang *perfScanOracleLanguageIdentity)
+		}{
+			{"artifact", func(_ *perfScanOracleCommonIdentity, lang *perfScanOracleLanguageIdentity) {
+				lang.ArtifactSHA256 = strings.Repeat("7", 40)
+			}},
+			{"parser", func(_ *perfScanOracleCommonIdentity, lang *perfScanOracleLanguageIdentity) {
+				lang.Parser.SHA256 = strings.Repeat("7", 40)
+			}},
+			{"scanner", func(_ *perfScanOracleCommonIdentity, lang *perfScanOracleLanguageIdentity) {
+				lang.Scanners = []perfScanOracleSourceIdentity{{Path: "scanner.c", SHA256: strings.Repeat("8", 40), CompileFlags: staticCPerfGrammarCFlags}}
+			}},
+			{"driver", func(common *perfScanOracleCommonIdentity, _ *perfScanOracleLanguageIdentity) {
+				common.DriverSHA256 = strings.Repeat("5", 40)
+			}},
+			{"compiler", func(common *perfScanOracleCommonIdentity, _ *perfScanOracleLanguageIdentity) {
+				common.CompilerSHA256 = strings.Repeat("a", 40)
+			}},
+			{"runtime_source", func(common *perfScanOracleCommonIdentity, _ *perfScanOracleLanguageIdentity) {
+				common.RuntimeSourceSHA256 = strings.Repeat("4", 40)
+			}},
+			{"linker", func(_ *perfScanOracleCommonIdentity, lang *perfScanOracleLanguageIdentity) {
+				lang.LinkerSHA256 = strings.Repeat("a", 40)
+			}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				board := validShard()
+				mutateIdentities(board, tc.mutate)
+				expectInvalid(t, board, "shortened "+tc.name+" SHA-256")
+			})
+		}
+	})
+	t.Run("short_build_key", func(t *testing.T) {
+		board := validShard()
+		short := strings.Repeat("9", 40)
+		board.Oracle.Languages[0].BuildKeySHA256 = short
+		board.Languages[0].Oracle.Language.BuildKeySHA256 = short
+		expectInvalid(t, board, "shortened build key")
+	})
+	t.Run("timing_ordering", func(t *testing.T) {
+		cases := []struct {
+			name   string
+			mutate func(full *perfScanFileAxis)
+		}{
+			{"go_min_above_median", func(full *perfScanFileAxis) { full.GoMinNs = 1001 }},
+			{"go_median_above_max", func(full *perfScanFileAxis) { full.GoMaxNs = 999 }},
+			{"c_min_above_median", func(full *perfScanFileAxis) { full.CMinNs = 1001 }},
+			{"c_median_above_max", func(full *perfScanFileAxis) { full.CMaxNs = 999 }},
+			{"go_zero_min", func(full *perfScanFileAxis) { full.GoMinNs = 0 }},
+			{"c_zero_max", func(full *perfScanFileAxis) { full.CMaxNs = 0 }},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				board := validShard()
+				tc.mutate(board.Languages[0].Files[0].Axes[perfScanAxisFull])
+				expectInvalid(t, board, tc.name)
+			})
+		}
+	})
+	t.Run("failure_stop_on_success", func(t *testing.T) {
+		board := validShard()
+		board.Languages[0].Files[0].Axes[perfScanAxisFull].Stop = &perfScanStop{
+			Class: perfScanStopParserTimeout, Implementation: "go", Phase: "rep", Attempt: 1, Detail: "Go timed out",
+		}
+		expectInvalid(t, board, "failure stop attached to success")
+	})
+	t.Run("lower_bound_on_success", func(t *testing.T) {
+		board := validShard()
+		board.Languages[0].Files[0].Axes[perfScanAxisFull].RatioIsLowerBound = true
+		expectInvalid(t, board, "timeout lower-bound flag attached to success")
+	})
+	t.Run("valid_40char_git_tree_oids", func(t *testing.T) {
+		board := validShard()
+		mutateIdentities(board, func(common *perfScanOracleCommonIdentity, lang *perfScanOracleLanguageIdentity) {
+			common.RuntimeSourceTreeOID = strings.Repeat("e", 40)
+			lang.GrammarSourceTree = strings.Repeat("f", 40)
+		})
+		expectValid(t, board, "40-character Git tree OIDs")
+	})
+	t.Run("structured_c_failure_preserved", func(t *testing.T) {
+		board := validShard()
+		full := board.Languages[0].Files[0].Axes[perfScanAxisFull]
+		full.Status = staticCStatusParserTimeout
+		full.Detail = "static C timed out"
+		full.CMedianNs = 0
+		full.CMinNs = 0
+		full.CMaxNs = 0
+		full.Ratio = 0
+		full.RatioIsLowerBound = false
+		full.Verdict = perfScanBucketNoData
+		full.Stop = &perfScanStop{Class: perfScanStopCTimeout, Implementation: "c", Phase: "static_sidecar", Attempt: 1, Detail: "static C timed out"}
+		expectValid(t, board, "structured admitted C measurement failure")
+	})
+	t.Run("failed_admission_without_grammar_identity_preserved", func(t *testing.T) {
+		detail := "cgo parity admission child exceeded 16 MiB"
+		file := &perfScanFile{
+			OracleAdmission: &perfScanOracleAdmission{
+				DigestFormat: "gts-deep-tree-v1", SourceSHA256: strings.Repeat("a", 64),
+				CgoPeakRSSBytes: 17 << 20,
+				Stop:            &perfScanStop{Class: perfScanStopRSSLimit, Implementation: "c", Phase: "oracle_admission", Attempt: 1, Detail: detail},
+				Status:          staticCStatusResourceLimit, Detail: detail,
+			},
+			Classification: &perfScanFileClassification{Class: perfScanClassClean, Reason: "accepted full-span Go tree without ERROR nodes", GoStatus: perfScanStatusOK, FullSpan: true},
+			Axes: map[string]*perfScanFileAxis{perfScanAxisFull: {
+				Status: staticCStatusResourceLimit, Detail: detail, GoMedianNs: 100, GoMinNs: 80, GoMaxNs: 120,
+				Verdict: perfScanBucketNoData,
+				Stop:    &perfScanStop{Class: perfScanStopRSSLimit, Implementation: "c", Phase: "oracle_admission", Attempt: 1, Detail: detail},
+			}},
+		}
+		if err := perfScanValidateFileOracleEvidence(file, "gts-deep-tree-v1"); err != nil {
+			t.Fatalf("legitimate earlier failure without grammar identity rejected: %v", err)
+		}
+	})
+	t.Run("reducer_rejects_inconsistent_success", func(t *testing.T) {
+		board := validShard()
+		board.Languages[0].Files[0].Axes[perfScanAxisFull].GoMinNs = 1001
+		dir := t.TempDir()
+		path := perfScanWriteTestScoreboard(t, dir, "go.json", board)
+		if _, err := perfScanReduceScoreboards([]string{path}, lockPath, lockSHA, []string{"go"}, time.Unix(1_752_400_000, 0)); err == nil {
+			t.Fatal("reducer accepted a successful row whose minimum exceeds its median")
+		}
+	})
+}
+
+func TestStaticCTimingRegionMatchesDriverMode(t *testing.T) {
+	const oldRegion = "ts_parser_parse_string_only;process,source,parser_setup,tree_delete_excluded"
+	if staticCPerfTimingRegion == oldRegion {
+		t.Fatalf("timing region still claims parse_string only: %q", staticCPerfTimingRegion)
+	}
+	for _, want := range []string{"ts_parser_parse_with_options", "ts_parser_parse_string"} {
+		if !strings.Contains(staticCPerfTimingRegion, want) {
+			t.Fatalf("timing region %q does not describe the %s driver branch", staticCPerfTimingRegion, want)
+		}
+	}
+
+	const (
+		lockPath = "/corpus.lock"
+		revision = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	)
+	lockSHA := strings.Repeat("a", 64)
+	validShard := func() *perfScanScoreboard {
+		board := perfScanTestShard("go", lockPath, lockSHA, 1, revision)
+		file := board.Languages[0].Files[0]
+		file.OracleAdmission.CgoGrammarSHA256 = strings.Repeat("c", 64)
+		full := file.Axes[perfScanAxisFull]
+		full.GoMinNs, full.GoMaxNs, full.CMinNs, full.CMaxNs = 900, 1100, 900, 1100
+		return board
+	}
+	if err := perfScanValidateOracleEvidence(validShard()); err != nil {
+		t.Fatalf("current timing protocol rejected: %v", err)
+	}
+
+	// The legacy parse_string-only region is a different protocol version and
+	// must be rejected even when its build key is recomputed to match it.
+	board := validShard()
+	for _, common := range []*perfScanOracleCommonIdentity{&board.Oracle.Common, &board.Languages[0].Oracle.Common} {
+		common.TimingRegion = oldRegion
+	}
+	board.Oracle.Languages[0].BuildKeySHA256 = staticCBuildKey(board.Oracle.Common, board.Oracle.Languages[0])
+	board.Languages[0].Oracle.Language.BuildKeySHA256 = staticCBuildKey(board.Languages[0].Oracle.Common, board.Languages[0].Oracle.Language)
+	if err := perfScanValidateOracleEvidence(board); err == nil {
+		t.Fatal("legacy timing region was accepted as the current protocol")
+	}
+
+	// The selected mode is derived from the actual timeout passed to the
+	// driver, including microsecond truncation.
+	if got := staticCTimingModeForTimeoutUS(0); got != staticCTimingModeParseString {
+		t.Fatalf("zero timeout mode=%q, want %q", got, staticCTimingModeParseString)
+	}
+	if got := staticCTimingModeForTimeoutUS(1); got != staticCTimingModeParseWithOptions {
+		t.Fatalf("positive timeout mode=%q, want %q", got, staticCTimingModeParseWithOptions)
+	}
+	if got := staticCTimingModeForBudget(999 * time.Nanosecond); got != staticCTimingModeParseString {
+		t.Fatalf("sub-microsecond budget mode=%q, want %q (microsecond conversion truncates to zero)", got, staticCTimingModeParseString)
+	}
+	if got := staticCTimingModeForBudget(1500 * time.Microsecond); got != staticCTimingModeParseWithOptions {
+		t.Fatalf("positive budget mode=%q, want %q", got, staticCTimingModeParseWithOptions)
+	}
+
+	mismatch := validShard()
+	mismatch.Config.StaticCTimingMode = staticCTimingModeParseString
+	if err := perfScanValidateOracleEvidence(mismatch); err == nil || !strings.Contains(err.Error(), "timing mode") {
+		t.Fatalf("config timing mode mismatch err=%v, want descriptive rejection", err)
+	}
+	zeroBudget := validShard()
+	zeroBudget.Config.FileBudgetMS = 0
+	zeroBudget.Config.StaticCTimingMode = staticCTimingModeParseString
+	if err := perfScanValidateOracleEvidence(zeroBudget); err != nil {
+		t.Fatalf("zero-budget parse_string mode rejected: %v", err)
+	}
+
+	// Individually consistent shards with conflicting timing protocols are
+	// rejected during reduction.
+	goShard := perfScanTestShard("go", lockPath, lockSHA, 2, revision)
+	pythonShard := perfScanTestShard("python", lockPath, lockSHA, 2, revision)
+	pythonShard.Config.FileBudgetMS = 0
+	pythonShard.Config.StaticCTimingMode = staticCTimingModeParseString
+	dir := t.TempDir()
+	paths := []string{
+		perfScanWriteTestScoreboard(t, dir, "go.json", goShard),
+		perfScanWriteTestScoreboard(t, dir, "python.json", pythonShard),
+	}
+	if _, err := perfScanReduceScoreboards(paths, lockPath, lockSHA, []string{"go", "python"}, time.Unix(1_752_400_000, 0)); err == nil {
+		t.Fatal("reducer accepted shards with conflicting static C timing protocols")
+	}
+}
+
 func TestPerfScanValidateCgoResourceAdmissionEvidence(t *testing.T) {
 	detail := "cgo parity admission child exceeded 16 MiB"
 	file := &perfScanFile{
@@ -851,16 +1137,20 @@ func perfScanValidateOracleEvidenceForMode(board *perfScanScoreboard, mode strin
 		common.DeepDigestFormat != "gts-deep-tree-v1" {
 		return fmt.Errorf("oracle compile/link/timing/digest contract differs from the locked static full-parse protocol")
 	}
+	// Git object identifiers may legitimately be 40 or 64 hex characters;
+	// every SHA-256 field below must be a full 64-character digest.
+	if !staticCHashIdentity(common.RuntimeSourceTreeOID) {
+		return fmt.Errorf("oracle runtime source tree identity %q is not a full hash", common.RuntimeSourceTreeOID)
+	}
 	for label, value := range map[string]string{
-		"runtime source tree": common.RuntimeSourceTreeOID,
-		"runtime source":      common.RuntimeSourceSHA256,
-		"driver":              common.DriverSHA256,
+		"runtime source": common.RuntimeSourceSHA256,
+		"driver":         common.DriverSHA256,
 	} {
-		if !staticCHashIdentity(value) {
-			return fmt.Errorf("oracle %s identity %q is not a full hash", label, value)
+		if !staticCSHA256Identity(value) {
+			return fmt.Errorf("oracle %s SHA-256 identity %q is not a full SHA-256", label, value)
 		}
 	}
-	if !filepath.IsAbs(common.CompilerPath) || strings.TrimSpace(common.CompilerVersion) == "" || !staticCHashIdentity(common.CompilerSHA256) {
+	if !filepath.IsAbs(common.CompilerPath) || strings.TrimSpace(common.CompilerVersion) == "" || !staticCSHA256Identity(common.CompilerSHA256) {
 		return fmt.Errorf("oracle compiler identity is incomplete")
 	}
 	if common.TargetOS != board.Host.GOOS || common.TargetArch != board.Host.GOARCH {
@@ -868,6 +1158,9 @@ func perfScanValidateOracleEvidenceForMode(board *perfScanScoreboard, mode strin
 	}
 	if !reflect.DeepEqual(board.Config.Axes, []string{perfScanAxisFull}) {
 		return fmt.Errorf("authoritative static C scoreboard axes=%v, want [%s]", board.Config.Axes, perfScanAxisFull)
+	}
+	if wantMode := staticCTimingModeForBudget(time.Duration(board.Config.FileBudgetMS) * time.Millisecond); board.Config.StaticCTimingMode != wantMode {
+		return fmt.Errorf("static C timing mode=%q, want %q for file_budget_ms=%d", board.Config.StaticCTimingMode, wantMode, board.Config.FileBudgetMS)
 	}
 
 	lockPath, err := findParityLockPath()
@@ -920,7 +1213,7 @@ func perfScanValidateOracleEvidenceForMode(board *perfScanScoreboard, mode strin
 		if !ok || identity.GrammarRepo != locked.RepoURL || identity.GrammarCommit != locked.Commit {
 			return fmt.Errorf("language %q grammar identity is not the languages.lock entry", row.Language)
 		}
-		if !identity.ArtifactStatic || identity.ArtifactLinkage != staticCPerfLinkageProof || identity.LanguageSymbol == "" || !filepath.IsAbs(identity.LinkerPath) || identity.LinkerVersion == "" || !staticCHashIdentity(identity.LinkerSHA256) {
+		if !identity.ArtifactStatic || identity.ArtifactLinkage != staticCPerfLinkageProof || identity.LanguageSymbol == "" || !filepath.IsAbs(identity.LinkerPath) || identity.LinkerVersion == "" || !staticCSHA256Identity(identity.LinkerSHA256) {
 			return fmt.Errorf("language %q artifact/linker/symbol identity is incomplete", row.Language)
 		}
 		if identity.GrammarSourceMode != staticCSourceLocked && identity.GrammarSourceMode != staticCSourceGenerated {
@@ -936,19 +1229,21 @@ func perfScanValidateOracleEvidenceForMode(board *perfScanScoreboard, mode strin
 		if want := staticCBuildKey(common, identity); identity.BuildKeySHA256 != want {
 			return fmt.Errorf("language %q static C build key does not match its serialized inputs", row.Language)
 		}
+		if !staticCHashIdentity(identity.GrammarSourceTree) {
+			return fmt.Errorf("language %q grammar source tree identity %q is not a full hash", row.Language, identity.GrammarSourceTree)
+		}
 		for label, value := range map[string]string{
-			"grammar source tree": identity.GrammarSourceTree,
-			"parser":              identity.Parser.SHA256,
-			"build key":           identity.BuildKeySHA256,
-			"artifact":            identity.ArtifactSHA256,
+			"parser":    identity.Parser.SHA256,
+			"build key": identity.BuildKeySHA256,
+			"artifact":  identity.ArtifactSHA256,
 		} {
-			if !staticCHashIdentity(value) {
-				return fmt.Errorf("language %q %s identity %q is not a full hash", row.Language, label, value)
+			if !staticCSHA256Identity(value) {
+				return fmt.Errorf("language %q %s SHA-256 identity %q is not a full SHA-256", row.Language, label, value)
 			}
 		}
 		seenSources := map[string]bool{identity.Parser.Path: true}
 		for _, scanner := range identity.Scanners {
-			if scanner.Path == "" || !staticCHashIdentity(scanner.SHA256) {
+			if scanner.Path == "" || !staticCSHA256Identity(scanner.SHA256) {
 				return fmt.Errorf("language %q scanner identity is incomplete", row.Language)
 			}
 			if seenSources[scanner.Path] {
@@ -989,6 +1284,14 @@ func perfScanValidateFileOracleEvidence(file *perfScanFile, digestFormat string)
 	}
 	if admission.CgoGrammarSHA256 != "" && !staticCSHA256Identity(admission.CgoGrammarSHA256) {
 		return fmt.Errorf("invalid cgo grammar identity")
+	}
+	if admission.Admitted && !staticCSHA256Identity(admission.CgoGrammarSHA256) {
+		return fmt.Errorf("admitted oracle evidence is missing its cgo grammar SHA-256 identity")
+	}
+	for axis, result := range file.Axes {
+		if result == nil {
+			return fmt.Errorf("per-file axis %q is null", axis)
+		}
 	}
 	if admission.Admitted {
 		if admission.Status != "" || admission.Detail != "" || admission.Stop != nil ||
@@ -1075,6 +1378,18 @@ func perfScanValidateAdmittedFullMeasurement(file *perfScanFile) error {
 		return fmt.Errorf("admitted oracle file has no full-parse measurement")
 	}
 	if full.Status == perfScanStatusOK {
+		if full.Stop != nil {
+			return fmt.Errorf("successful full-parse measurement carries a failure stop (%s/%s)", full.Stop.Class, full.Stop.Implementation)
+		}
+		if full.RatioIsLowerBound {
+			return fmt.Errorf("successful full-parse measurement carries a timeout lower-bound marker")
+		}
+		if full.GoMinNs <= 0 || full.GoMinNs > full.GoMedianNs || full.GoMedianNs > full.GoMaxNs {
+			return fmt.Errorf("successful Go timing is inconsistent: min=%d median=%d max=%d, want 0 < min <= median <= max", full.GoMinNs, full.GoMedianNs, full.GoMaxNs)
+		}
+		if full.CMinNs <= 0 || full.CMinNs > full.CMedianNs || full.CMedianNs > full.CMaxNs {
+			return fmt.Errorf("successful C timing is inconsistent: min=%d median=%d max=%d, want 0 < min <= median <= max", full.CMinNs, full.CMedianNs, full.CMaxNs)
+		}
 		return nil
 	}
 	if !staticCMeasurementFailureStatus(full.Status) {
@@ -1113,6 +1428,129 @@ func staticCFirstFor(language string, fileIndex int) bool {
 }
 
 var staticLanguageSymbolPattern = regexp.MustCompile(`(?m)const\s+TSLanguage\s*\*\s*(tree_sitter_[A-Za-z0-9_]+)\s*\(\s*(?:void\s*)?\)\s*\{`)
+
+func TestStaticCPinnedGenerationUsesPreparedCopy(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses shell scripts as the controlled pinned generator")
+	}
+	root := t.TempDir()
+	pinnedDir := filepath.Join(root, "pinned-http")
+	initPinnedTestRepo(t, pinnedDir)
+	writeFixtureFile := func(rel, contents string) {
+		t.Helper()
+		path := filepath.Join(pinnedDir, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	originalParser := "#define LANGUAGE_VERSION 14\n/* original ABI-14 parser */\n"
+	writeFixtureFile("src/parser.c", originalParser)
+	writeFixtureFile("src/grammar.json", "{}\n")
+	writeFixtureFile("tree_sitter/parser.h", "/* original header */\n")
+	writeFixtureFile("grammar.js", "// fixture grammar\n")
+	runPinnedTestGit(t, pinnedDir, "add", "-A")
+	runPinnedTestGit(t, pinnedDir, "commit", "-m", "pinned http fixture")
+	head := strings.TrimSpace(runPinnedTestGit(t, pinnedDir, "rev-parse", "HEAD"))
+	entry := parityLockEntry{Name: "http", RepoURL: "https://example.invalid/tree-sitter-http", Commit: head, Subdir: "src"}
+	cacheRoot := filepath.Join(root, "cache")
+
+	writeFakeCLI := func(t *testing.T, failAfterWrite bool) string {
+		t.Helper()
+		cliRoot := t.TempDir()
+		binDir := filepath.Join(cliRoot, "0.27.1", "bin")
+		if err := os.MkdirAll(binDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		exitCode := "0"
+		if failAfterWrite {
+			exitCode = "3"
+		}
+		script := `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "tree-sitter 0.27.1"; exit 0; fi
+out=""
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "-o" ]; then out="$a"; fi
+  prev="$a"
+done
+case "$out" in
+  *"-sources-"*) ;;
+  *) echo "refusing to generate into $out" >&2; exit 9 ;;
+esac
+mkdir -p "$out/tree_sitter"
+printf '#define LANGUAGE_VERSION 15\n/* generated parser */\n' > "$out/parser.c"
+printf '/* generated header */\n' > "$out/tree_sitter/parser.h"
+exit ` + exitCode + `
+`
+		if err := os.WriteFile(filepath.Join(binDir, "tree-sitter"), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return cliRoot
+	}
+	assertOriginalUntouched := func(t *testing.T) {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(pinnedDir, "src", "parser.c"))
+		if err != nil || string(data) != originalParser {
+			t.Fatalf("original pinned parser changed: err=%v contents=%q", err, data)
+		}
+		if status := runPinnedTestGit(t, pinnedDir, "status", "--porcelain=v1"); strings.TrimSpace(status) != "" {
+			t.Fatalf("original pinned checkout is dirty after resolution:\n%s", status)
+		}
+	}
+
+	t.Run("generated_output_selected_from_copy", func(t *testing.T) {
+		t.Setenv("PARITY_TREE_SITTER_ROOT", writeFakeCLI(t, false))
+		for attempt := 1; attempt <= 2; attempt++ {
+			grammarDir, _, parserPath, sourceMode, cleanup, err := staticCResolveGrammarSources(entry, pinnedDir, cacheRoot)
+			if err != nil {
+				t.Fatalf("attempt %d resolve pinned http: %v", attempt, err)
+			}
+			if grammarDir == pinnedDir {
+				t.Fatalf("attempt %d resolved in the original pinned checkout", attempt)
+			}
+			if sourceMode != staticCSourceGenerated {
+				t.Fatalf("attempt %d sourceMode=%q, want generated", attempt, sourceMode)
+			}
+			generated, err := os.ReadFile(parserPath)
+			if err != nil || !strings.Contains(string(generated), "generated parser") {
+				t.Fatalf("attempt %d selected parser = %q err=%v, want generated output", attempt, generated, err)
+			}
+			cleanup()
+			if _, err := os.Stat(grammarDir); !os.IsNotExist(err) {
+				t.Fatalf("attempt %d prepared copy survived cleanup: %v", attempt, err)
+			}
+			assertOriginalUntouched(t)
+		}
+	})
+
+	t.Run("generator_failure_leaves_original_untouched", func(t *testing.T) {
+		t.Setenv("PARITY_TREE_SITTER_ROOT", writeFakeCLI(t, true))
+		_, _, _, _, _, err := staticCResolveGrammarSources(entry, pinnedDir, cacheRoot)
+		if err == nil {
+			t.Fatal("failing generator unexpectedly resolved successfully")
+		}
+		assertOriginalUntouched(t)
+	})
+
+	t.Run("compatible_parser_without_forced_generation_stays_in_place", func(t *testing.T) {
+		goEntry := parityLockEntry{Name: "go", RepoURL: "https://example.invalid/tree-sitter-go", Commit: head, Subdir: "src"}
+		grammarDir, _, parserPath, sourceMode, cleanup, err := staticCResolveGrammarSources(goEntry, pinnedDir, cacheRoot)
+		if err != nil {
+			t.Fatalf("resolve compatible parser: %v", err)
+		}
+		defer cleanup()
+		if grammarDir != pinnedDir || parserPath != filepath.Join(pinnedDir, "src", "parser.c") {
+			t.Fatalf("compatible parser resolved to %q %q, want in-place pinned files", grammarDir, parserPath)
+		}
+		if sourceMode != staticCSourceLocked {
+			t.Fatalf("compatible parser sourceMode=%q, want locked", sourceMode)
+		}
+		assertOriginalUntouched(t)
+	})
+}
 
 func buildStaticCPerfOracle(language string) (*staticCPerfOracle, error) {
 	return buildStaticCPerfOracleWithDriver(language, "")
@@ -1307,7 +1745,13 @@ func staticCPerfDriverPath() (string, error) {
 func staticCResolveGrammarSources(entry parityLockEntry, pinnedDir, cacheRoot string) (grammarDir, srcDir, parserPath, sourceMode string, cleanup func(), err error) {
 	cleanup = func() {}
 	expectedParser := filepath.Join(pinnedDir, entry.Subdir, "parser.c")
-	needsPreparedCopy := false
+	// Every source-resolution path that can write must run in a private
+	// copy: pinned generation is forced even for a compatible committed
+	// parser (resolveParserSourceWithCapture regenerates http/hurl/liquid
+	// and swift from grammar.json), and missing or incompatible parsers
+	// are regenerated as well.
+	_, pinnedGenerator := parityPinnedGenerators[entry.Name]
+	needsPreparedCopy := pinnedGenerator
 	if _, statErr := os.Stat(expectedParser); statErr != nil {
 		needsPreparedCopy = true
 	} else if version, ok := readParserLanguageVersion(expectedParser); ok && (version < parityMinLanguageVersion || version > parityMaxLanguageVersion) {
@@ -1329,17 +1773,23 @@ func staticCResolveGrammarSources(entry parityLockEntry, pinnedDir, cacheRoot st
 			return "", "", "", "", func() {}, err
 		}
 	}
-	srcDir, parserPath, err = resolveParserSource(entry, grammarDir)
+	srcDir, parserPath, regenerated, err := resolveParserSourceWithCapture(entry, grammarDir)
 	if err != nil {
 		cleanup()
 		return "", "", "", "", func() {}, err
 	}
-	sourceMode = staticCSourceLocked
-	if verifyErr := verifyPinnedRepo(grammarDir, entry.Commit); verifyErr != nil {
+	if regenerated {
 		if !needsPreparedCopy {
-			return "", "", "", "", cleanup, fmt.Errorf("locked grammar checkout was modified while resolving sources: %w", verifyErr)
+			cleanup()
+			return "", "", "", "", func() {}, fmt.Errorf("parser source for %s was regenerated in the original pinned checkout", entry.Name)
 		}
 		sourceMode = staticCSourceGenerated
+	} else {
+		sourceMode = staticCSourceLocked
+		if verifyErr := verifyPinnedRepo(grammarDir, entry.Commit); verifyErr != nil {
+			cleanup()
+			return "", "", "", "", func() {}, fmt.Errorf("locked grammar checkout was modified while resolving sources: %w", verifyErr)
+		}
 	}
 	return grammarDir, srcDir, parserPath, sourceMode, cleanup, nil
 }
@@ -1898,7 +2348,7 @@ func staticCArtifactManifestPath(buildDir string) string {
 }
 
 func staticCWriteArtifactManifest(buildDir, artifact, buildKey string) error {
-	if len(buildKey) != sha256.Size*2 || !staticCHashIdentity(buildKey) {
+	if !staticCSHA256Identity(buildKey) {
 		return fmt.Errorf("invalid static C artifact build key %q", buildKey)
 	}
 	artifactSHA, err := fileSHA256(artifact)
@@ -1936,7 +2386,7 @@ func staticCValidateCachedArtifact(buildDir, artifact, buildKey, symbol string) 
 	if manifest.BuildKeySHA256 != buildKey {
 		return "", "", fmt.Errorf("static C artifact manifest build key=%q, want %q", manifest.BuildKeySHA256, buildKey)
 	}
-	if len(manifest.ArtifactSHA256) != sha256.Size*2 || !staticCHashIdentity(manifest.ArtifactSHA256) {
+	if !staticCSHA256Identity(manifest.ArtifactSHA256) {
 		return "", "", fmt.Errorf("static C artifact manifest has invalid artifact SHA %q", manifest.ArtifactSHA256)
 	}
 	artifactSHA, err := fileSHA256(artifact)
