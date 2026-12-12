@@ -32,11 +32,10 @@ benchmark worktree.
 
 Options:
   --out <dir>                 New private receipt directory.
-  --go-backend <backend>      Go backend: production (default), candidate, or
-                              selected-store (diagnostic only). Candidate
-                              materializes public nodes; selected-store
-                              consumes the authenticated compact snapshot
-                              directly. Neither falls back.
+  --go-backend <backend>      Go backend: production (default, the only
+                              supported backend). candidate and
+                              selected-store are retired and are rejected
+                              explicitly before any expensive work starts.
   --core <cpu>                Pin all calibration and samples to this CPU.
                               Default: least-busy allowed CPU from a 1s probe.
   --quiet-max-attempts <n>    Bounded quiet checks (default: 12).
@@ -64,6 +63,103 @@ require_uint() {
   [[ "$value" =~ ^[0-9]+$ ]] || die "$label must be a non-negative integer, got $value"
 }
 
+# Canonical production benchmarks and preflight live in this package.
+GO_PACKAGE="./roottest/bench"
+
+validate_go_backend() {
+  case "${GO_BACKEND:-production}" in
+    production) ;;
+    candidate|selected-store)
+      die "go backend $GO_BACKEND is retired and unsupported by the canonical driver; only production is supported"
+      ;;
+    *) die "go backend must be production, got $GO_BACKEND" ;;
+  esac
+}
+
+require_test_binary_entry() {
+  local bin="$1" name="$2" list_file="$3"
+  "$bin" -test.list "^${name}$" >"$list_file" \
+    || die "go test binary $bin -test.list failed for $name"
+  grep -qx "$name" "$list_file" \
+    || die "prebuilt Go test binary does not contain $name (package $GO_PACKAGE)"
+}
+
+run_go_preflight() {
+  local bin="$1" name="$2" out_file="$3"
+  "$bin" -test.run "^${name}$" -test.count=1 -test.v >"$out_file" 2>&1 \
+    || die "Go workload-identity preflight failed: $name"
+}
+
+extract_go_metrics() {
+  local fixture="$1" raw="$2"
+  awk -v name="${GO_BENCHMARK}/${fixture}" '
+    $1 == name || index($1, name "-") == 1 {
+      for (i = 2; i < NF; i++) metric[$(i + 1)] = $i
+      names[1] = "ns/op"; names[2] = "B/op"; names[3] = "allocs/op"; names[4] = "MB/s"
+      names[5] = "max_stacks"; names[6] = "peak_depth"; names[7] = "tokens/op"
+      names[8] = "multi_iters/op"; names[9] = "multi_tokens/op"; names[10] = "nodes/op"
+      names[11] = "arena_B/op"; names[12] = "normalization_runs/op"
+      names[13] = "forest_fast_path"; names[14] = "constructed/final"
+      for (n = 1; n <= 14; n++) {
+        value = metric[names[n]]
+        if (value == "") value = "NA"
+        printf "%s%s", value, (n == 14 ? ORS : OFS)
+      }
+      found = 1
+      exit
+    }
+    END { if (!found) exit 2 }
+  ' OFS='\t' "$raw"
+}
+
+require_multi_iters_metric() {
+  local fixture="$1" raw="$2" min_multi_iters="$3"
+  local metrics multi_iters
+  metrics="$(extract_go_metrics "$fixture" "$raw")" \
+    || die "publication blocked: benchmark ${GO_BENCHMARK}/${fixture} row missing in $raw; mandatory multi_iters/op admission cannot be verified (missing instrumentation)"
+  multi_iters="$(printf '%s' "$metrics" | awk -F'\t' '{ print $8 }')"
+  if [[ -z "$multi_iters" || "$multi_iters" == "NA" ]]; then
+    die "publication blocked: benchmark ${GO_BENCHMARK}/${fixture} does not emit multi_iters/op; ParseRuntime exposes MultiStackTokens but no multi-stack iteration counter (missing instrumentation); token counts are not a substitute"
+  fi
+  if ! awk -v v="$multi_iters" -v min="$min_multi_iters" 'BEGIN { exit !(v + 0 >= min) }'; then
+    die "publication blocked: benchmark ${GO_BENCHMARK}/${fixture} multi_iters/op=$multi_iters want >=$min_multi_iters"
+  fi
+}
+
+verify_go_workload_floor() {
+  local fixture="$1"
+  local min_max_stacks="${FIXTURE_MIN_MAX_STACKS[$fixture]}"
+  local min_multi_iters="${FIXTURE_MIN_MULTI_ITERS[$fixture]}"
+  local min_multi_tokens="${FIXTURE_MIN_MULTI_TOKENS[$fixture]}"
+  awk -F'\t' \
+    -v fixture="$fixture" \
+    -v min_max_stacks="$min_max_stacks" \
+    -v min_multi_iters="$min_multi_iters" \
+    -v min_multi_tokens="$min_multi_tokens" '
+      $2 == fixture && $5 == "go" {
+        seen++
+        if ($11 == "NA" || $11 + 0 < min_max_stacks ||
+            $14 == "NA" || $14 + 0 < min_multi_iters ||
+            $15 == "NA" || $15 + 0 < min_multi_tokens) {
+          printf "fixture %s sample %s workload identity max_stacks=%s multi_iters=%s multi_tokens=%s want >=%s/>=%s/>=%s\n", fixture, $6, $11, $14, $15, min_max_stacks, min_multi_iters, min_multi_tokens > "/dev/stderr"
+          failed = 1
+        }
+      }
+      END { exit !(seen > 0 && !failed) }
+    ' "$OUT_DIR/samples.tsv"
+}
+
+on_exit() {
+  local code=$?
+  if [[ -n "${ORACLE_TEMP_ROOT:-}" ]]; then
+    rm -rf -- "$ORACLE_TEMP_ROOT"
+  fi
+  if [[ "${RUN_COMPLETE:-0}" == "0" && -n "${OUT_DIR:-}" ]]; then
+    printf 'receipt_status=FAILED\nexit_code=%d\n' "$code" > "$OUT_DIR/run.status"
+  fi
+}
+
+main() {
 while (($# > 0)); do
   case "$1" in
     --out)
@@ -131,10 +227,7 @@ while (($# > 0)); do
   esac
 done
 
-case "$GO_BACKEND" in
-  production|candidate|selected-store) ;;
-  *) die "go backend must be production, candidate, or selected-store, got $GO_BACKEND" ;;
-esac
+validate_go_backend
 
 require_uint "cycles" "$CYCLES"
 require_uint "quiet max attempts" "$QUIET_MAX_ATTEMPTS"
@@ -166,9 +259,6 @@ if [[ "$MODE" == "publication" ]]; then
   ((ALLOW_GOT_ENV == 0)) || die "publication mode cannot allow GOT_* overrides"
 fi
 
-if [[ "$MODE" == "publication" && "$GO_BACKEND" == "selected-store" ]]; then
-  die "selected-store publication requires a selected-store cgo preflight; use diagnostic mode"
-fi
 
 for command_name in awk git go gzip lscpu realpath sha256sum stat taskset sort tar /usr/bin/time; do
   command -v "$command_name" >/dev/null 2>&1 || die "required command not found: $command_name"
@@ -212,21 +302,10 @@ printf '%s\n' "$GO_OVERRIDE_ENV" > "$OUT_DIR/preflight/inherited_go_overrides.tx
 
 RUN_COMPLETE=0
 ORACLE_TEMP_ROOT=""
-on_exit() {
-  local code=$?
-  if [[ -n "$ORACLE_TEMP_ROOT" ]]; then
-    rm -rf -- "$ORACLE_TEMP_ROOT"
-  fi
-  if ((RUN_COMPLETE == 0)); then
-    printf 'receipt_status=FAILED\nexit_code=%d\n' "$code" > "$OUT_DIR/run.status"
-  fi
-}
 trap on_exit EXIT
 
 if [[ "$MODE" == "diagnostic" ]]; then
   RECEIPT_CLASS="NONPUBLICATION_DIAGNOSTIC"
-elif [[ "$GO_BACKEND" != "production" ]]; then
-  RECEIPT_CLASS="AUTHENTICATED_CANDIDATE"
 else
   RECEIPT_CLASS="PUBLICATION"
 fi
@@ -242,13 +321,6 @@ readonly FIXTURE_SPECS=(
   "language|language.go.gz|41387|009aa9fd5352c712f3839670c7df8a9b00ae878ee20dc88131a438b2d5edfd9a|a064d45748fd555209971728d9740510c2ca7449870b54acb861909afea2c8c9|583df223904fe414c33bba3b474c6557ecdb20e7f47e304b9a09bfcc2da44539|8|500|400"
   "grammargen_lr|grammargen_lr.go.gz|235626|a7e4a1a64b25a60aea36183b9d6d53dcd9240942cdb10e67a3cf9e6ce30f95b2|7d64368d4dbffca1b3cc472ff3397871c23e082efb1a2bdba5f9670564cc7b22|1472cfd9a014d4034dbc1456afd12c282630ef787c3543cf0cecb73619883ad2|8|500|400"
 )
-readonly CANDIDATE_WORK_SPECS=(
-  # Keep this lock equal to parsercore_phase0_canonical_admission_internal_test.go.
-  "query_compile|6685|7509|7509|8108|14730|14789|5546|7542"
-  "rewrite|1348|1504|1504|1646|2993|3006|1109|1515"
-  "language|6512|7564|7564|8377|15816|15124|5375|7674"
-  "grammargen_lr|66115|76310|76310|83658|151917|149768|53896|77168"
-)
 
 declare -a FIXTURE_IDS=()
 declare -A FIXTURE_SOURCE_SHA=()
@@ -256,14 +328,6 @@ declare -A FIXTURE_DEEP_SHA=()
 declare -A FIXTURE_MIN_MAX_STACKS=()
 declare -A FIXTURE_MIN_MULTI_ITERS=()
 declare -A FIXTURE_MIN_MULTI_TOKENS=()
-declare -A CANDIDATE_EXPECTED_SHIFTS=()
-declare -A CANDIDATE_EXPECTED_REDUCTIONS=()
-declare -A CANDIDATE_EXPECTED_POP_REQUESTS=()
-declare -A CANDIDATE_EXPECTED_POP_PATHS=()
-declare -A CANDIDATE_EXPECTED_POP_PAYLOADS=()
-declare -A CANDIDATE_EXPECTED_LINK_ADDITIONS=()
-declare -A CANDIDATE_EXPECTED_LEAF_CONSTRUCTIONS=()
-declare -A CANDIDATE_EXPECTED_PARENT_CONSTRUCTIONS=()
 printf 'fixture\tsource_path\tbytes\tsource_sha256\tcompressed_sha256\tdeep_sha256\tmin_max_stacks\tmin_multi_iters\tmin_multi_tokens\trequired_node_kinds\tsuite_required_node_kinds\tsuite_required_any_node_kinds\n' > "$OUT_DIR/fixture_manifest.tsv"
 for spec in "${FIXTURE_SPECS[@]}"; do
   IFS='|' read -r fixture asset_name expected_bytes source_sha compressed_sha deep_sha min_max_stacks min_multi_iters min_multi_tokens <<< "$spec"
@@ -294,67 +358,42 @@ for spec in "${FIXTURE_SPECS[@]}"; do
     "$min_max_stacks" "$min_multi_iters" "$min_multi_tokens" "$FIXTURE_REQUIRED_NODE_KINDS" \
     "$SUITE_REQUIRED_NODE_KINDS" "$SUITE_REQUIRED_ANY_NODE_KINDS" >> "$OUT_DIR/fixture_manifest.tsv"
 done
-for spec in "${CANDIDATE_WORK_SPECS[@]}"; do
-  IFS='|' read -r fixture shifts reductions pop_requests pop_paths pop_payloads link_additions leaf_constructions parent_constructions <<< "$spec"
-  CANDIDATE_EXPECTED_SHIFTS["$fixture"]="$shifts"
-  CANDIDATE_EXPECTED_REDUCTIONS["$fixture"]="$reductions"
-  CANDIDATE_EXPECTED_POP_REQUESTS["$fixture"]="$pop_requests"
-  CANDIDATE_EXPECTED_POP_PATHS["$fixture"]="$pop_paths"
-  CANDIDATE_EXPECTED_POP_PAYLOADS["$fixture"]="$pop_payloads"
-  CANDIDATE_EXPECTED_LINK_ADDITIONS["$fixture"]="$link_additions"
-  CANDIDATE_EXPECTED_LEAF_CONSTRUCTIONS["$fixture"]="$leaf_constructions"
-  CANDIDATE_EXPECTED_PARENT_CONSTRUCTIONS["$fixture"]="$parent_constructions"
-done
 
-if [[ "$GO_BACKEND" == "candidate" ]]; then
-	GO_BUILD_TAGS="gts_parsercorephase0"
-	GO_BENCHMARK="BenchmarkParserCoreFreshFullCanonical"
-	GO_PREFLIGHT="TestParserCoreFreshFullRunnerRepeatedCanonicalLifecycle"
-	GO_LIFECYCLE="parserCoreFreshFullRunner.parse+shallow_completeness+Tree.Release"
-	GO_FALLBACK="none_fail_closed"
-elif [[ "$GO_BACKEND" == "selected-store" ]]; then
-	GO_BUILD_TAGS="gts_parsercorephase0"
-	GO_BENCHMARK="BenchmarkParserCoreFreshFullSelectedStoreCanonical"
-	GO_PREFLIGHT="TestDiagnosticParserCoreSelectedStoreCanonicalAdmissions"
-	GO_LIFECYCLE="parserCoreFreshFullRunner.parseSelectedStore+SelectedCursor traversal+SelectedStore.Release"
-	GO_FALLBACK="none_fail_closed"
-else
-  GO_BUILD_TAGS=""
-  GO_BENCHMARK="BenchmarkGoParseWarmRealDFA"
-  GO_PREFLIGHT="TestGoFullParseBenchmarkFixturesParseClean"
-  GO_LIFECYCLE="Parser.Parse+shallow_completeness+Tree.Release"
-  GO_FALLBACK="compact_route_retired"
-fi
+GO_BUILD_TAGS=""
+GO_BENCHMARK="BenchmarkGoParseWarmRealDFA"
+GO_PREFLIGHT="TestGoFullParseBenchmarkFixturesParseClean"
+GO_LIFECYCLE="Parser.Parse+shallow_completeness+Tree.Release"
+GO_FALLBACK="compact_route_retired"
 
 GO_BIN="$OUT_DIR/bin/gotreesitter.test"
 (
   cd "$REPO_ROOT"
-  if [[ -n "$GO_BUILD_TAGS" ]]; then
-    env GOMAXPROCS=1 go test -tags "$GO_BUILD_TAGS" -c -o "$GO_BIN" .
-  else
-    env GOMAXPROCS=1 go test -c -o "$GO_BIN" .
-  fi
+  env GOMAXPROCS=1 go test -c -o "$GO_BIN" "$GO_PACKAGE"
 ) > "$OUT_DIR/preflight/go_build.txt" 2>&1
-"$GO_BIN" -test.list "^${GO_BENCHMARK}$" > "$OUT_DIR/preflight/go_benchmark_list.txt"
-grep -qx "$GO_BENCHMARK" "$OUT_DIR/preflight/go_benchmark_list.txt" || die "prebuilt Go test binary does not contain $GO_BENCHMARK"
-"$GO_BIN" -test.run "^${GO_PREFLIGHT}$" -test.count=1 -test.v \
-  > "$OUT_DIR/preflight/go_workload_identity.txt" 2>&1 || die "Go workload-identity preflight failed"
+require_test_binary_entry "$GO_BIN" "$GO_BENCHMARK" "$OUT_DIR/preflight/go_benchmark_list.txt"
+require_test_binary_entry "$GO_BIN" "$GO_PREFLIGHT" "$OUT_DIR/preflight/go_preflight_list.txt"
+run_go_preflight "$GO_BIN" "$GO_PREFLIGHT" "$OUT_DIR/preflight/go_workload_identity.txt"
+# Fail fast before C-oracle, calibration, and sampling work if the frozen
+# workload identity cannot be checked: the production benchmark must emit
+# a genuine multi_iters/op measurement (never substitute multi_tokens/op).
+env GOMAXPROCS=1 "$GO_BIN" \
+  -test.run '^$' \
+  -test.bench "^${GO_BENCHMARK}/rewrite$" \
+  -test.benchmem -test.count=1 -test.benchtime=1x \
+  > "$OUT_DIR/preflight/go_multi_iters_probe.txt" 2>&1 \
+  || die "publication blocked: mandatory multi_iters/op probe run failed for ${GO_BENCHMARK}/rewrite; see preflight/go_multi_iters_probe.txt"
+require_multi_iters_metric "rewrite" "$OUT_DIR/preflight/go_multi_iters_probe.txt" "${FIXTURE_MIN_MULTI_ITERS[rewrite]}"
 GO_BIN_SHA="$(sha256sum "$GO_BIN" | awk '{print $1}')"
 go version -m "$GO_BIN" > "$OUT_DIR/preflight/go_binary_modules.txt"
 
 if ((SKIP_CGO_ADMISSION == 0)); then
-  if [[ "$GO_BACKEND" == "selected-store" ]]; then
-    CGO_ADMISSION="NOT_APPLICABLE_SELECTED_STORE"
-    printf '%s\n' "$CGO_ADMISSION" > "$OUT_DIR/preflight/cgo_static_deep_admission.txt"
-  else
-    CGO_BUILD_TAGS="treesitter_c_parity,$GO_BUILD_TAGS"
-    (
-      cd "$REPO_ROOT"
-      bash cgo_harness/docker/run_parity_in_docker.sh -- \
-        "cd /workspace && go test -tags '$GO_BUILD_TAGS' . -run '^${GO_PREFLIGHT}$' -count=1 -v && cd /workspace/cgo_harness && GOT_PARSE_PHASE_TIMING=1 go test . -tags '$CGO_BUILD_TAGS' -run '^(TestCanonicalGoBackendBuildTag|TestCanonicalGoBenchmarkPreflight|TestCOracleStaticDeepParity)$' -count=1 -v"
-    ) > "$OUT_DIR/preflight/cgo_static_deep_admission.txt" 2>&1
-    CGO_ADMISSION="PASS"
-  fi
+  CGO_BUILD_TAGS="treesitter_c_parity"
+  (
+    cd "$REPO_ROOT"
+    bash cgo_harness/docker/run_parity_in_docker.sh -- \
+      "cd /workspace && go test $GO_PACKAGE -run '^${GO_PREFLIGHT}$' -count=1 -v && cd /workspace/cgo_harness && GOT_PARSE_PHASE_TIMING=1 go test . -tags '$CGO_BUILD_TAGS' -run '^(TestCanonicalGoBackendBuildTag|TestCanonicalGoBenchmarkPreflight|TestCOracleStaticDeepParity)$' -count=1 -v"
+  ) > "$OUT_DIR/preflight/cgo_static_deep_admission.txt" 2>&1
+  CGO_ADMISSION="PASS"
 else
   CGO_ADMISSION="SKIPPED_NONPUBLICATION_DIAGNOSTIC"
   printf '%s\n' "$CGO_ADMISSION" > "$OUT_DIR/preflight/cgo_static_deep_admission.txt"
@@ -601,58 +640,9 @@ extract_rss_kb() {
   awk -F: '/Maximum resident set size/ { gsub(/^[[:space:]]+/, "", $2); print $2; exit }' "$1"
 }
 
-extract_go_metrics() {
-  local fixture="$1" raw="$2"
-  if [[ "$GO_BACKEND" != "production" ]]; then
-    awk -v name="${GO_BENCHMARK}/${fixture}" '
-      $1 == name || index($1, name "-") == 1 {
-        for (i = 2; i < NF; i++) metric[$(i + 1)] = $i
-        names[1] = "ns/op"; names[2] = "B/op"; names[3] = "allocs/op"; names[4] = "MB/s"
-        names[5] = "compact_shifts/op"; names[6] = "compact_reductions/op"
-        names[7] = "compact_pop_requests/op"; names[8] = "compact_pop_paths/op"
-        names[9] = "compact_pop_payloads/op"; names[10] = "compact_link_additions/op"
-        names[11] = "compact_leaf_constructions/op"; names[12] = "compact_parent_constructions/op"
-        names[13] = "candidate_fallback/op"
-        names[14] = "selected_retained_B/op"
-        for (n = 1; n <= 14; n++) {
-          value = metric[names[n]]
-          if (value == "") value = "NA"
-          printf "%s%s", value, (n == 14 ? ORS : OFS)
-        }
-        found = 1
-        exit
-      }
-      END { if (!found) exit 2 }
-    ' OFS='\t' "$raw"
-    return
-  fi
-  awk -v name="${GO_BENCHMARK}/${fixture}" '
-    $1 == name || index($1, name "-") == 1 {
-      for (i = 2; i < NF; i++) metric[$(i + 1)] = $i
-      names[1] = "ns/op"; names[2] = "B/op"; names[3] = "allocs/op"; names[4] = "MB/s"
-      names[5] = "max_stacks"; names[6] = "peak_depth"; names[7] = "tokens/op"
-      names[8] = "multi_iters/op"; names[9] = "multi_tokens/op"; names[10] = "nodes/op"
-      names[11] = "arena_B/op"; names[12] = "normalization_runs/op"
-      names[13] = "forest_fast_path"; names[14] = "constructed/final"
-      for (n = 1; n <= 14; n++) {
-        value = metric[names[n]]
-        if (value == "") value = "NA"
-        printf "%s%s", value, (n == 14 ? ORS : OFS)
-      }
-      found = 1
-      exit
-    }
-    END { if (!found) exit 2 }
-  ' OFS='\t' "$raw"
-}
 
-if [[ "$GO_BACKEND" != "production" ]]; then
-  printf 'sequence\tfixture\tcycle\tposition\tbackend\tsample\tns_op\tB_op\tallocs_op\tMB_s\tcompact_shifts_op\tcompact_reductions_op\tcompact_pop_requests_op\tcompact_pop_paths_op\tcompact_pop_payloads_op\tcompact_link_additions_op\tcompact_leaf_constructions_op\tcompact_parent_constructions_op\tcandidate_fallback_op\tselected_retained_B_op\tmax_rss_kb\n' > "$OUT_DIR/samples.tsv"
-  GO_METRIC_NA_COLUMNS=13
-else
-  printf 'sequence\tfixture\tcycle\tposition\tbackend\tsample\tns_op\tB_op\tallocs_op\tMB_s\tmax_stacks\tpeak_depth\ttokens_op\tmulti_iters_op\tmulti_tokens_op\tnodes_op\tarena_B_op\tnormalization_runs_op\tforest_fast_path\tconstructed_final\tmax_rss_kb\n' > "$OUT_DIR/samples.tsv"
-  GO_METRIC_NA_COLUMNS=13
-fi
+printf 'sequence\tfixture\tcycle\tposition\tbackend\tsample\tns_op\tB_op\tallocs_op\tMB_s\tmax_stacks\tpeak_depth\ttokens_op\tmulti_iters_op\tmulti_tokens_op\tnodes_op\tarena_B_op\tnormalization_runs_op\tforest_fast_path\tconstructed_final\tmax_rss_kb\n' > "$OUT_DIR/samples.tsv"
+GO_METRIC_NA_COLUMNS=13
 while IFS=$'\t' read -r seq fixture cycle position backend sample raw time_file; do
   [[ "$seq" == "sequence" ]] && continue
   rss_kb="$(extract_rss_kb "$time_file")"
@@ -672,66 +662,10 @@ expected_samples=$((4 * CYCLES * 4))
 actual_samples=$(($(wc -l < "$OUT_DIR/samples.tsv") - 1))
 [[ "$actual_samples" == "$expected_samples" ]] || die "sample rows=$actual_samples want=$expected_samples"
 
-verify_go_workload_floor() {
-  local fixture="$1"
-  local min_max_stacks="${FIXTURE_MIN_MAX_STACKS[$fixture]}"
-  local min_multi_iters="${FIXTURE_MIN_MULTI_ITERS[$fixture]}"
-  local min_multi_tokens="${FIXTURE_MIN_MULTI_TOKENS[$fixture]}"
-  awk -F'\t' \
-    -v fixture="$fixture" \
-    -v min_max_stacks="$min_max_stacks" \
-    -v min_multi_iters="$min_multi_iters" \
-    -v min_multi_tokens="$min_multi_tokens" '
-      $2 == fixture && $5 == "go" {
-        seen++
-        if ($11 == "NA" || $11 + 0 < min_max_stacks ||
-            $14 == "NA" || $14 + 0 < min_multi_iters ||
-            $15 == "NA" || $15 + 0 < min_multi_tokens) {
-          printf "fixture %s sample %s workload identity max_stacks=%s multi_iters=%s multi_tokens=%s want >=%s/>=%s/>=%s\n", fixture, $6, $11, $14, $15, min_max_stacks, min_multi_iters, min_multi_tokens > "/dev/stderr"
-          failed = 1
-        }
-      }
-      END { exit !(seen > 0 && !failed) }
-    ' "$OUT_DIR/samples.tsv"
-}
 
-verify_candidate_work() {
-  local fixture="$1"
-  awk -F'\t' \
-    -v fixture="$fixture" \
-    -v shifts="${CANDIDATE_EXPECTED_SHIFTS[$fixture]}" \
-    -v reductions="${CANDIDATE_EXPECTED_REDUCTIONS[$fixture]}" \
-    -v pop_requests="${CANDIDATE_EXPECTED_POP_REQUESTS[$fixture]}" \
-    -v pop_paths="${CANDIDATE_EXPECTED_POP_PATHS[$fixture]}" \
-    -v pop_payloads="${CANDIDATE_EXPECTED_POP_PAYLOADS[$fixture]}" \
-    -v link_additions="${CANDIDATE_EXPECTED_LINK_ADDITIONS[$fixture]}" \
-    -v leaf_constructions="${CANDIDATE_EXPECTED_LEAF_CONSTRUCTIONS[$fixture]}" \
-    -v parent_constructions="${CANDIDATE_EXPECTED_PARENT_CONSTRUCTIONS[$fixture]}" '
-      $2 == fixture && $5 == "go" {
-        seen++
-        if ($11 == "NA" || $11 + 0 != shifts ||
-            $12 == "NA" || $12 + 0 != reductions ||
-            $13 == "NA" || $13 + 0 != pop_requests ||
-            $14 == "NA" || $14 + 0 != pop_paths ||
-            $15 == "NA" || $15 + 0 != pop_payloads ||
-            $16 == "NA" || $16 + 0 != link_additions ||
-            $17 == "NA" || $17 + 0 != leaf_constructions ||
-            $18 == "NA" || $18 + 0 != parent_constructions ||
-            $19 == "NA" || $19 + 0 != 0) {
-          printf "fixture %s sample %s compact work=%s/%s/%s/%s/%s/%s/%s/%s fallback=%s want=%s/%s/%s/%s/%s/%s/%s/%s fallback=0\n", fixture, $6, $11, $12, $13, $14, $15, $16, $17, $18, $19, shifts, reductions, pop_requests, pop_paths, pop_payloads, link_additions, leaf_constructions, parent_constructions > "/dev/stderr"
-          failed = 1
-        }
-      }
-      END { exit !(seen > 0 && !failed) }
-    ' "$OUT_DIR/samples.tsv"
-}
 
 for fixture in "${FIXTURE_IDS[@]}"; do
-  if [[ "$GO_BACKEND" != "production" ]]; then
-    verify_candidate_work "$fixture" || die "$fixture sampled compact work identity failed"
-  else
-    verify_go_workload_floor "$fixture" || die "$fixture sampled workload identity failed"
-  fi
+  verify_go_workload_floor "$fixture" || die "$fixture sampled workload identity failed"
 done
 
 median_column() {
@@ -749,17 +683,11 @@ max_column() {
     "$OUT_DIR/samples.tsv"
 }
 
-if [[ "$GO_BACKEND" != "production" ]]; then
-  printf 'fixture\tgo_median_ns_op\tc_median_ns_op\tgo_c_ratio\tgo_median_B_op\tgo_median_allocs_op\tgo_median_MB_s\tgo_median_compact_shifts_op\tgo_median_compact_reductions_op\tgo_median_compact_pop_requests_op\tgo_median_compact_pop_paths_op\tgo_median_compact_pop_payloads_op\tgo_median_compact_link_additions_op\tgo_median_compact_leaf_constructions_op\tgo_median_compact_parent_constructions_op\tgo_median_candidate_fallback_op\tgo_median_selected_retained_B_op\tc_fixed_iters\tgo_max_rss_kb\tc_max_rss_kb\n' > "$OUT_DIR/report.tsv"
-else
-  printf 'fixture\tgo_median_ns_op\tc_median_ns_op\tgo_c_ratio\tgo_median_B_op\tgo_median_allocs_op\tgo_median_MB_s\tgo_median_max_stacks\tgo_median_peak_depth\tgo_median_tokens_op\tgo_median_multi_iters_op\tgo_median_multi_tokens_op\tgo_median_nodes_op\tgo_median_arena_B_op\tgo_median_normalization_runs_op\tgo_median_forest_fast_path\tgo_median_constructed_final\tc_fixed_iters\tgo_max_rss_kb\tc_max_rss_kb\n' > "$OUT_DIR/report.tsv"
-fi
+printf 'fixture\tgo_median_ns_op\tc_median_ns_op\tgo_c_ratio\tgo_median_B_op\tgo_median_allocs_op\tgo_median_MB_s\tgo_median_max_stacks\tgo_median_peak_depth\tgo_median_tokens_op\tgo_median_multi_iters_op\tgo_median_multi_tokens_op\tgo_median_nodes_op\tgo_median_arena_B_op\tgo_median_normalization_runs_op\tgo_median_forest_fast_path\tgo_median_constructed_final\tc_fixed_iters\tgo_max_rss_kb\tc_max_rss_kb\n' > "$OUT_DIR/report.tsv"
 ratio_file="$OUT_DIR/calibration/fixture_ratios.txt"
 : > "$ratio_file"
 go_sum=0
 c_sum=0
-MAX_FIXTURE_GO_C_RATIO=""
-MAX_RATIO_FIXTURE=""
 for fixture in "${FIXTURE_IDS[@]}"; do
   go_ns="$(median_column "$fixture" go 7)"
   c_ns="$(median_column "$fixture" c 7)"
@@ -768,42 +696,22 @@ for fixture in "${FIXTURE_IDS[@]}"; do
   go_sum="$(awk -v sum="$go_sum" -v value="$go_ns" 'BEGIN { printf "%.6f\n", sum + value }')"
   c_sum="$(awk -v sum="$c_sum" -v value="$c_ns" 'BEGIN { printf "%.6f\n", sum + value }')"
   printf '%s\t%s\t%s\t%s' "$fixture" "$go_ns" "$c_ns" "$ratio" >> "$OUT_DIR/report.tsv"
-  if [[ "$GO_BACKEND" != "production" ]]; then
-    for column in 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-      printf '\t%s' "$(median_column "$fixture" go "$column")" >> "$OUT_DIR/report.tsv"
-    done
-    printf '\t%s\t%s\t%s\n' "${C_ITERS[$fixture]}" "$(max_column "$fixture" go 21)" "$(max_column "$fixture" c 21)" >> "$OUT_DIR/report.tsv"
-    if [[ -z "$MAX_FIXTURE_GO_C_RATIO" ]] || awk -v candidate="$ratio" -v current="$MAX_FIXTURE_GO_C_RATIO" 'BEGIN { exit !(candidate > current) }'; then
-      MAX_FIXTURE_GO_C_RATIO="$ratio"
-      MAX_RATIO_FIXTURE="$fixture"
-    fi
-  else
-    for column in 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-      printf '\t%s' "$(median_column "$fixture" go "$column")" >> "$OUT_DIR/report.tsv"
-    done
-    printf '\t%s\t%s\t%s\n' "${C_ITERS[$fixture]}" "$(max_column "$fixture" go 21)" "$(max_column "$fixture" c 21)" >> "$OUT_DIR/report.tsv"
-  fi
+  for column in 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    printf '\t%s' "$(median_column "$fixture" go "$column")" >> "$OUT_DIR/report.tsv"
+  done
+  printf '\t%s\t%s\t%s\n' "${C_ITERS[$fixture]}" "$(max_column "$fixture" go 21)" "$(max_column "$fixture" c 21)" >> "$OUT_DIR/report.tsv"
 done
 EQUAL_FIXTURE_GEOMEAN_RATIO="$(awk '{ sum += log($1); n++ } END { if (!n) exit 2; printf "%.6f\n", exp(sum / n) }' "$ratio_file")"
 SUITE_SUM_RATIO="$(awk -v go="$go_sum" -v c="$c_sum" 'BEGIN { printf "%.6f\n", go / c }')"
 LARGEST_FIXTURE="grammargen_lr"
-if [[ "$GO_BACKEND" != "production" ]]; then
-  LARGEST_GO_MAX_RSS_KB="$(max_column "$LARGEST_FIXTURE" go 21)"
-  LARGEST_C_MAX_RSS_KB="$(max_column "$LARGEST_FIXTURE" c 21)"
-else
-  LARGEST_GO_MAX_RSS_KB="$(max_column "$LARGEST_FIXTURE" go 21)"
-  LARGEST_C_MAX_RSS_KB="$(max_column "$LARGEST_FIXTURE" c 21)"
-fi
+LARGEST_GO_MAX_RSS_KB="$(max_column "$LARGEST_FIXTURE" go 21)"
+LARGEST_C_MAX_RSS_KB="$(max_column "$LARGEST_FIXTURE" c 21)"
 
 printf 'metric\tvalue\n' > "$OUT_DIR/summary.tsv"
 printf 'equal_fixture_geomean_go_c_ratio\t%s\n' "$EQUAL_FIXTURE_GEOMEAN_RATIO" >> "$OUT_DIR/summary.tsv"
 printf 'fixed_suite_go_sum_of_medians_ns\t%s\n' "$go_sum" >> "$OUT_DIR/summary.tsv"
 printf 'fixed_suite_c_sum_of_medians_ns\t%s\n' "$c_sum" >> "$OUT_DIR/summary.tsv"
 printf 'fixed_suite_sum_of_medians_go_c_ratio\t%s\n' "$SUITE_SUM_RATIO" >> "$OUT_DIR/summary.tsv"
-if [[ "$GO_BACKEND" != "production" ]]; then
-  printf 'max_fixture_go_c_ratio\t%s\n' "$MAX_FIXTURE_GO_C_RATIO" >> "$OUT_DIR/summary.tsv"
-  printf 'max_ratio_fixture\t%s\n' "$MAX_RATIO_FIXTURE" >> "$OUT_DIR/summary.tsv"
-fi
 printf 'largest_fixture\t%s\n' "$LARGEST_FIXTURE" >> "$OUT_DIR/summary.tsv"
 printf 'largest_fixture_go_max_rss_kb\t%s\n' "$LARGEST_GO_MAX_RSS_KB" >> "$OUT_DIR/summary.tsv"
 printf 'largest_fixture_c_max_rss_kb\t%s\n' "$LARGEST_C_MAX_RSS_KB" >> "$OUT_DIR/summary.tsv"
@@ -819,16 +727,8 @@ REPORT_SHA="$(sha256sum "$OUT_DIR/report.tsv" | awk '{print $1}')"
 SUMMARY_SHA="$(sha256sum "$OUT_DIR/summary.tsv" | awk '{print $1}')"
 FIXTURE_MANIFEST_SHA="$(sha256sum "$OUT_DIR/fixture_manifest.tsv" | awk '{print $1}')"
 SAMPLES_SHA="$(sha256sum "$OUT_DIR/samples.tsv" | awk '{print $1}')"
-if [[ "$GO_BACKEND" != "production" ]]; then
-  RUNNER_SOURCE_SHA="$(sha256sum "$REPO_ROOT/parsercore_phase0_fresh_full_runner.go" | awk '{print $1}')"
-  BENCHMARK_SOURCE_SHA="$(sha256sum "$REPO_ROOT/parsercore_phase0_fresh_full_runner_internal_test.go" | awk '{print $1}')"
-fi
 {
-  if [[ "$GO_BACKEND" != "production" ]]; then
-    printf 'receipt_version=canonical-go-full-parse-v2\n'
-  else
-    printf 'receipt_version=canonical-go-full-parse-v1\n'
-  fi
+  printf 'receipt_version=canonical-go-full-parse-v1\n'
   printf 'receipt_class=%s\n' "$RECEIPT_CLASS"
   printf 'go_backend=%s\n' "$GO_BACKEND"
   printf 'go_build_tags=%s\n' "$GO_BUILD_TAGS"
@@ -836,12 +736,6 @@ fi
   printf 'go_preflight=%s\n' "$GO_PREFLIGHT"
   printf 'go_measured_lifecycle=%s\n' "$GO_LIFECYCLE"
   printf 'go_fallback_policy=%s\n' "$GO_FALLBACK"
-  if [[ "$GO_BACKEND" != "production" ]]; then
-    printf 'candidate_runner_source_sha256=%s\n' "$RUNNER_SOURCE_SHA"
-    printf 'candidate_benchmark_source_sha256=%s\n' "$BENCHMARK_SOURCE_SHA"
-    printf 'max_fixture_go_c_ratio=%s\n' "$MAX_FIXTURE_GO_C_RATIO"
-    printf 'max_ratio_fixture=%s\n' "$MAX_RATIO_FIXTURE"
-  fi
   printf 'timestamp_utc=%s\n' "$(date -u +%FT%TZ)"
   printf 'git_head=%s\n' "$GIT_HEAD"
   printf 'git_initial_clean=%s\n' "$([[ -z "$GIT_STATUS" ]] && echo true || echo false)"
@@ -861,16 +755,8 @@ fi
   printf 'benchtime=%s\n' "$BENCHTIME"
   printf 'c_calibration_min_ns=%s\n' "$BENCHTIME_NS"
   printf 'cgo_static_deep_admission=%s\n' "$CGO_ADMISSION"
-  if [[ "$GO_BACKEND" == "selected-store" ]]; then
-    printf 'cgo_admission_contract=not_applicable_selected_store_no_cgo_route\n'
-  else
-    printf 'cgo_admission_contract=root_and_cgo_same_backend_tag+treesitter_c_parity_canonical_static_deep\n'
-  fi
-  if [[ "$GO_BACKEND" != "production" ]]; then
-    printf 'workload_identity=compact_deep_tree_and_exact_work_admission_v1\n'
-  else
-    printf 'workload_identity=runtime_and_node_kind_admission_v1\n'
-  fi
+  printf 'cgo_admission_contract=root_and_cgo_same_backend_tag+treesitter_c_parity_canonical_static_deep\n'
+  printf 'workload_identity=runtime_and_node_kind_admission_v1\n'
   printf 'fixture_required_node_kinds=%s\n' "$FIXTURE_REQUIRED_NODE_KINDS"
   printf 'suite_required_node_kinds=%s\n' "$SUITE_REQUIRED_NODE_KINDS"
   printf 'suite_required_any_node_kinds=%s\n' "$SUITE_REQUIRED_ANY_NODE_KINDS"
@@ -930,3 +816,8 @@ echo "manifest_sha256=$MANIFEST_SHA"
 echo "report_sha256=$REPORT_SHA"
 echo "bundle_sha256=$BUNDLE_SHA"
 echo "output_dir=$OUT_DIR"
+}
+
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+  main "$@"
+fi
