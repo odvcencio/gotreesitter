@@ -46,6 +46,8 @@ package cgoharness
 // TestGrammargenCGOParity.
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -94,6 +96,13 @@ func TestGrammargenLadderRealCorpusParity(t *testing.T) {
 				return
 			}
 
+			// FINDING-003: a corpus-present target requires a valid floor
+			// before an unavailable oracle or zero eligible samples can mask it.
+			floor, _, err := grammargenLadderRequireFloorForCorpus(files, floors, foundFloors, g.name)
+			if err != nil {
+				t.Fatalf("unverified grammargen ladder target %s: %v", g.name, err)
+			}
+
 			genLang, err := grammargen.GenerateLanguage(g.gram())
 			if err != nil {
 				t.Fatalf("GenerateLanguage(%s): %v", g.name, err)
@@ -103,11 +112,9 @@ func TestGrammargenLadderRealCorpusParity(t *testing.T) {
 
 			cLang, err := ParityCLanguage(g.name)
 			if err != nil {
-				if skipReason := parityReferenceSkipReason(err); skipReason != "" {
-					t.Skipf("skip C reference: %s", skipReason)
-					return
-				}
-				t.Fatalf("load C parser: %v", err)
+				// FINDING-003: corpus is present (floor already required above),
+				// so an unavailable C oracle fails instead of skipping.
+				t.Fatalf("%v", grammargenLadderCReferenceError(err))
 			}
 			cParser := sitter.NewParser()
 			defer cParser.Close()
@@ -171,17 +178,10 @@ func TestGrammargenLadderRealCorpusParity(t *testing.T) {
 				genTree.Release()
 			}
 
-			if metrics.Eligible == 0 {
-				t.Skip("no clean C-reference samples in corpus")
-				return
-			}
-
-			// Gate mode requires a valid floor entry; a corpus-present
-			// ladder run without one is unverified, not passing. (The
-			// no-corpus skip above preserves bare-checkout behavior.)
-			floor, err := requireGrammargenCGOFloor(floors, foundFloors, g.name)
-			if err != nil {
-				t.Fatalf("unverified grammargen ladder target %s: %v", g.name, err)
+			// FINDING-003: the floor was required right after corpus
+			// discovery; zero eligible samples in a populated corpus fails.
+			if err := grammargenLadderEligibleError(metrics.Eligible); err != nil {
+				t.Fatalf("%v", err)
 			}
 			enforceGrammargenCGORatchet(t, g.name, floor, metrics)
 
@@ -189,6 +189,40 @@ func TestGrammargenLadderRealCorpusParity(t *testing.T) {
 				metrics.Eligible, metrics.NoError, metrics.TreeParity, metrics.Divergences)
 		})
 	}
+}
+
+// grammargenLadderRequireFloorForCorpus enforces the mandatory floor
+// immediately after corpus discovery (FINDING-003): no files preserves
+// the bare-checkout skip (present=false, no error); any file present
+// requires a valid floor entry before oracle or eligibility checks.
+func grammargenLadderRequireFloorForCorpus(files []string, floors grammargenCGOFloorFile, found bool, name string) (grammargenCGOFloorEntry, bool, error) {
+	if len(files) == 0 {
+		return grammargenCGOFloorEntry{}, false, nil
+	}
+	floor, err := requireGrammargenCGOFloor(floors, found, name)
+	if err != nil {
+		return grammargenCGOFloorEntry{}, true, err
+	}
+	return floor, true, nil
+}
+
+// grammargenLadderCReferenceError turns a C-oracle load failure into a
+// failure for a corpus-present ladder target (FINDING-003), including
+// errors parityReferenceSkipReason classes as skippable elsewhere.
+func grammargenLadderCReferenceError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("C reference unavailable for corpus-present ladder target: %w", err)
+}
+
+// grammargenLadderEligibleError fails a corpus-present ladder target
+// with no clean C-reference samples (FINDING-003).
+func grammargenLadderEligibleError(eligible int) error {
+	if eligible > 0 {
+		return nil
+	}
+	return errors.New("no clean C-reference samples in corpus for corpus-present ladder target")
 }
 
 func grammargenLadderCorpusRoot() string {
@@ -250,4 +284,48 @@ func grammargenLadderHasExt(name string, exts []string) bool {
 
 func defaultGrammargenLadderFloorsPath() string {
 	return filepath.Join("testdata", "grammargen_ladder_real_corpus_floors.json")
+}
+
+func TestGrammargenLadderCorpusPresentGate(t *testing.T) {
+	valid := grammargenCGOFloorEntry{Eligible: 5, NoError: 5, TreeParity: 5}
+	floorsWith := grammargenCGOFloorFile{Metrics: map[string]grammargenCGOFloorEntry{"javascript": valid}}
+	emptyFloors := grammargenCGOFloorFile{Metrics: map[string]grammargenCGOFloorEntry{}}
+
+	// Bare checkout: no files -> no floor required (skip preserved), no error.
+	if _, present, err := grammargenLadderRequireFloorForCorpus(nil, emptyFloors, false, "javascript"); present || err != nil {
+		t.Fatalf("no corpus: present=%v err=%v, want false/nil", present, err)
+	}
+	// Corpus-present with missing floor file/entry must fail immediately.
+	if _, present, err := grammargenLadderRequireFloorForCorpus([]string{"a.js"}, emptyFloors, false, "javascript"); !present || err == nil {
+		t.Fatalf("corpus present, missing floor file: present=%v err=%v, want true/error", present, err)
+	}
+	if _, present, err := grammargenLadderRequireFloorForCorpus([]string{"a.js"}, emptyFloors, true, "javascript"); !present || err == nil {
+		t.Fatalf("corpus present, missing entry: present=%v err=%v, want true/error", present, err)
+	}
+	if floor, present, err := grammargenLadderRequireFloorForCorpus([]string{"a.js"}, floorsWith, true, "javascript"); !present || err != nil || floor != valid {
+		t.Fatalf("corpus present, valid floor: present=%v err=%v floor=%+v, want true/nil/%+v", present, err, floor, valid)
+	}
+
+	// Oracle unavailable for a corpus-present target is a failure, even
+	// for errors parityReferenceSkipReason would otherwise classify as
+	// skippable in exploratory tests.
+	for _, msg := range []string{"undefined symbol: ts_language_javascript", "Incompatible language version 15", "boom"} {
+		if err := grammargenLadderCReferenceError(errors.New(msg)); err == nil {
+			t.Errorf("C reference error %q accepted, want failure for corpus-present target", msg)
+		}
+		if reason := parityReferenceSkipReason(errors.New(msg)); reason == "" && msg != "boom" {
+			t.Fatalf("fixture %q not skip-classified; test premise broken", msg)
+		}
+	}
+	if err := grammargenLadderCReferenceError(nil); err != nil {
+		t.Errorf("nil C reference error = %v, want nil", err)
+	}
+
+	// Zero eligible samples (all C-error inputs) fails; positive passes.
+	if err := grammargenLadderEligibleError(0); err == nil {
+		t.Error("zero eligible samples accepted, want failure for corpus-present target")
+	}
+	if err := grammargenLadderEligibleError(3); err != nil {
+		t.Errorf("positive eligible = %v, want nil", err)
+	}
 }

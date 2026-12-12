@@ -126,17 +126,17 @@ check_grammargen_cgo_completion() {
                 echo "completion check: requested target $lang did not complete" >&2
                 return 1
             fi
-            if ! grep -Fq -- "--- PASS: TestGrammargenCGOParity/$lang" "$log_file"; then
+            if ! grep -Eq -- "^[[:space:]]*--- PASS: TestGrammargenCGOParity/$lang([[:space:](]|$)" "$log_file"; then
                 echo "completion check: no PASS line for requested target $lang" >&2
                 return 1
             fi
-            if grep -Eq -- "^--- (SKIP|FAIL): TestGrammargenCGOParity/$lang([[:space:](]|$)" "$log_file"; then
+            if grep -Eq -- "^[[:space:]]*--- (SKIP|FAIL): TestGrammargenCGOParity/$lang([[:space:](]|$)" "$log_file"; then
                 echo "completion check: requested target $lang was skipped or failed" >&2
                 return 1
             fi
         done
     else
-        if ! grep -Eq -- '^--- PASS: TestGrammargenCGOParity/' "$log_file"; then
+        if ! grep -Eq -- '^[[:space:]]*--- PASS: TestGrammargenCGOParity/' "$log_file"; then
             echo "completion check: no subtest completed a comparison" >&2
             return 1
         fi
@@ -151,13 +151,27 @@ grammargen_cgo_self_test() {
 === RUN   TestGrammargenCGOParity
 === RUN   TestGrammargenCGOParity/c
     parity_grammargen_cgo_test.go:1: GRAMMARGEN-CGO COMPLETED: c
---- PASS: TestGrammargenCGOParity/c (0.01s)
+    --- PASS: TestGrammargenCGOParity/c (0.01s)
+--- PASS: TestGrammargenCGOParity (0.02s)
+LOG
+    cat > "$tmp_dir/default.log" <<'LOG'
+=== RUN   TestGrammargenCGOParity
+=== RUN   TestGrammargenCGOParity/cobol
+    parity_grammargen_cgo_test.go:1: GRAMMARGEN-CGO COMPLETED: cobol
+    --- PASS: TestGrammargenCGOParity/cobol (0.01s)
+--- PASS: TestGrammargenCGOParity (0.02s)
+LOG
+    cat > "$tmp_dir/prefix.log" <<'LOG'
+=== RUN   TestGrammargenCGOParity
+=== RUN   TestGrammargenCGOParity/cobol
+    parity_grammargen_cgo_test.go:1: GRAMMARGEN-CGO COMPLETED: c
+    --- PASS: TestGrammargenCGOParity/cobol (0.01s)
 --- PASS: TestGrammargenCGOParity (0.02s)
 LOG
     cat > "$tmp_dir/skipped.log" <<'LOG'
 === RUN   TestGrammargenCGOParity
 === RUN   TestGrammargenCGOParity/c
---- SKIP: TestGrammargenCGOParity/c (0.00s)
+    --- SKIP: TestGrammargenCGOParity/c (0.00s)
 --- PASS: TestGrammargenCGOParity (0.02s)
 LOG
     cat > "$tmp_dir/unmatched.log" <<'LOG'
@@ -172,6 +186,14 @@ PASS
 LOG
     if ! check_grammargen_cgo_completion "$tmp_dir/completed.log" "c"; then
         echo "self-test FAIL: completed fixture rejected" >&2
+        failed=1
+    fi
+    if ! check_grammargen_cgo_completion "$tmp_dir/default.log" ""; then
+        echo "self-test FAIL: default-selection fixture rejected" >&2
+        failed=1
+    fi
+    if check_grammargen_cgo_completion "$tmp_dir/prefix.log" "c"; then
+        echo "self-test FAIL: prefix-only PASS fixture accepted" >&2
         failed=1
     fi
     if check_grammargen_cgo_completion "$tmp_dir/skipped.log" "c"; then

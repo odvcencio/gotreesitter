@@ -655,3 +655,63 @@ func TestGrammargenCorpusDiscoveryRejectsPartialInput(t *testing.T) {
 		t.Fatalf("walkFiles cap ignored: got %d files %v", len(files), files)
 	}
 }
+
+func TestGrammargenFloorUpdateRejectsUndersampledObservation(t *testing.T) {
+	baseline := grammargenCGOFloorFile{
+		Version: 1,
+		Metrics: map[string]grammargenCGOFloorEntry{
+			"cobol": {Eligible: 40, NoError: 40, TreeParity: 40, Divergences: 0, MaxCases: 40},
+		},
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "floors.json")
+	orig, err := json.MarshalIndent(baseline, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig = append(orig, '\n')
+	if err := os.WriteFile(path, orig, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	req := grammargenCGOFloorUpdateRequest{
+		Path:      path,
+		Existing:  baseline,
+		Requested: []string{"cobol"},
+		Completed: []string{"cobol"},
+		Root:      "/tmp/grammar_parity",
+		MaxCases:  40,
+		MaxBytes:  262144,
+	}
+	// FINDING-002: 20 eligible samples under a configured cap of 40 must
+	// not publish, even though the merged entry would restore 40.
+	req.Observed = map[string]grammargenCGOFloorEntry{
+		"cobol": {Eligible: 20, NoError: 20, TreeParity: 20, Divergences: 0, MaxCases: 40},
+	}
+	if err := publishGrammargenCGOFloorUpdate(req); err == nil {
+		t.Fatal("undersampled cobol observation (20 eligible, cap 40) published, want error")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != string(orig) {
+		t.Fatalf("floor file changed after undersampled update:\n%s", data)
+	}
+	req.Observed = map[string]grammargenCGOFloorEntry{
+		"cobol": {Eligible: 40, NoError: 40, TreeParity: 40, Divergences: 0, MaxCases: 40},
+	}
+	if err := publishGrammargenCGOFloorUpdate(req); err != nil {
+		t.Fatalf("full-depth cobol observation: %v", err)
+	}
+	data, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var updated grammargenCGOFloorFile
+	if err := json.Unmarshal(data, &updated); err != nil {
+		t.Fatal(err)
+	}
+	if updated.Metrics["cobol"].Eligible != 40 {
+		t.Fatalf("cobol eligible after full-depth update = %d, want 40", updated.Metrics["cobol"].Eligible)
+	}
+}

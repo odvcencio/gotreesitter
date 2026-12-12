@@ -398,11 +398,9 @@ func TestGrammargenCGOParity(t *testing.T) {
 						blobRoot := blobTree.RootNode()
 						if blobRoot != nil && !blobRoot.HasError() {
 							var genVsBlobErrs []string
-							var blobVsCErrs []string
 							compareGoTreesForLangs(genRoot, genLang, blobRoot, refLang, "root", &genVsBlobErrs)
-							compareNodes(blobRoot, refLang, cRoot, "root", &blobVsCErrs)
 							genVsBlob = genVsBlobErrs
-							blobVsC = blobVsCErrs
+							blobVsC = grammargenCGOBlobVsCStrings(blobRoot, refLang, cRoot)
 						} else {
 							genVsBlob = []string{"blob root unavailable or has error"}
 							blobVsC = []string{"blob root unavailable or has error"}
@@ -647,6 +645,16 @@ func grammargenCGOClassifyThreeWay(genVsC, genVsBlob, blobVsC []string) (parity 
 		return 0, len(genVsC), grammargenCGOAttributionSharedBlobDivergence
 	}
 	return 0, len(genVsC), grammargenCGOAttributionGeneratedDivergence
+}
+
+// grammargenCGOBlobVsCStrings is the production blob-vs-C comparison: the
+// same snapshot-based Go-versus-C comparator used for generated-vs-C, so
+// point/IsExtra/IsError-only differences shared by generated and blob are
+// attributed as shared rather than generated-specific (FINDING-004).
+func grammargenCGOBlobVsCStrings(blobRoot *gotreesitter.Node, blobLang *gotreesitter.Language, cRoot *sitter.Node) []string {
+	var errs []grammargenCGODivergence
+	compareGrammargenVsC(blobRoot, blobLang, cRoot, "root", &errs)
+	return grammargenDivergenceStrings(errs)
 }
 
 // compareGrammargenVsC walks a grammargen Go tree and a C sitter tree in
@@ -1667,6 +1675,11 @@ func publishGrammargenCGOFloorUpdate(req grammargenCGOFloorUpdateRequest) error 
 		}
 		if err := validateGrammargenCGOFloorEntry(name, entry); err != nil {
 			return err
+		}
+		// FINDING-002: an observation below the existing floor's eligible
+		// count is undersampled; merge must not restore the floor counts.
+		if prev, ok := req.Existing.Metrics[name]; ok && entry.Eligible < prev.Eligible {
+			return fmt.Errorf("undersampled observation for %q: eligible %d is below existing floor eligible %d (observed max_cases %d)", name, entry.Eligible, prev.Eligible, entry.MaxCases)
 		}
 	}
 	for _, name := range req.Completed {
