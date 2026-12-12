@@ -248,3 +248,105 @@ func TestStageWritableCopyRejectsEscapingSourceLinks(t *testing.T) {
 		})
 	}
 }
+
+func TestStageWritableCopyRejectsLinkThroughPriorStage(t *testing.T) {
+	makeSrc := func(t *testing.T, root, linkTarget string) (src string, srcFile string) {
+		t.Helper()
+		src = filepath.Join(root, "src")
+		realDir := filepath.Join(src, "realdir")
+		if err := os.MkdirAll(realDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		srcFile = filepath.Join(realDir, "file.txt")
+		if err := os.WriteFile(srcFile, []byte("original\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(linkTarget, filepath.Join(src, "link.txt")); err != nil {
+			t.Skipf("symlink unsupported: %v", err)
+		}
+		return src, srcFile
+	}
+	makePriorStage := func(t *testing.T, root, src string) (dst string, dstKeep string) {
+		t.Helper()
+		dst = filepath.Join(root, "staged")
+		if err := os.MkdirAll(dst, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		dstKeep = filepath.Join(dst, "keep.txt")
+		if err := os.WriteFile(dstKeep, []byte("staged keep\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		// Intermediary link in the prior stage: staged/mid resolves
+		// back into the source tree.
+		if err := os.Symlink(filepath.Join("..", "src", "realdir"), filepath.Join(dst, "mid")); err != nil {
+			t.Skipf("symlink unsupported: %v", err)
+		}
+		return dst, dstKeep
+	}
+
+	t.Run("link through prior stage intermediary is rejected and prior stage preserved", func(t *testing.T) {
+		root := t.TempDir()
+		// src/link.txt reaches its target only through the prior
+		// stage: ../staged/mid -> ../src/realdir. Its final target
+		// lies inside src, so final-target validation passes, but
+		// staging must reject it before the prior stage is removed.
+		src, srcFile := makeSrc(t, root, filepath.Join("..", "staged", "mid", "file.txt"))
+		dst, dstKeep := makePriorStage(t, root, src)
+
+		if err := StageWritableCopy(src, dst); err == nil {
+			t.Fatalf("StageWritableCopy(src, %s) returned nil error for link through prior stage", dst)
+		}
+		gotKeep, err := os.ReadFile(dstKeep)
+		if err != nil {
+			t.Fatalf("prior stage destroyed by rejected staging: %v", err)
+		}
+		if string(gotKeep) != "staged keep\n" {
+			t.Fatalf("prior stage keep = %q, want %q", gotKeep, "staged keep\n")
+		}
+		midTarget, err := os.Readlink(filepath.Join(dst, "mid"))
+		if err != nil {
+			t.Fatalf("prior stage intermediary missing after rejected staging: %v", err)
+		}
+		if wantMid := filepath.Join("..", "src", "realdir"); midTarget != wantMid {
+			t.Fatalf("prior stage intermediary target = %q, want %q", midTarget, wantMid)
+		}
+		gotSrc, err := os.ReadFile(srcFile)
+		if err != nil {
+			t.Fatalf("source file missing after rejected staging: %v", err)
+		}
+		if string(gotSrc) != "original\n" {
+			t.Fatalf("source file = %q, want %q", gotSrc, "original\n")
+		}
+	})
+
+	t.Run("internal link with prior stage present still stages", func(t *testing.T) {
+		root := t.TempDir()
+		src, srcFile := makeSrc(t, root, filepath.Join("realdir", "file.txt"))
+		dst, _ := makePriorStage(t, root, src)
+
+		if err := StageWritableCopy(src, dst); err != nil {
+			t.Fatalf("StageWritableCopy: %v", err)
+		}
+		linkTarget, err := os.Readlink(filepath.Join(dst, "link.txt"))
+		if err != nil {
+			t.Fatalf("readlink staged symlink: %v", err)
+		}
+		if want := filepath.Join("realdir", "file.txt"); linkTarget != want {
+			t.Fatalf("staged symlink target = %q, want %q", linkTarget, want)
+		}
+		gotStaged, err := os.ReadFile(filepath.Join(dst, "realdir", "file.txt"))
+		if err != nil {
+			t.Fatalf("read staged target: %v", err)
+		}
+		if string(gotStaged) != "original\n" {
+			t.Fatalf("staged target = %q, want %q", gotStaged, "original\n")
+		}
+		gotSrc, err := os.ReadFile(srcFile)
+		if err != nil {
+			t.Fatalf("read source target: %v", err)
+		}
+		if string(gotSrc) != "original\n" {
+			t.Fatalf("source target = %q, want %q", gotSrc, "original\n")
+		}
+	})
+}

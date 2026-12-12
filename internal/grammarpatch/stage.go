@@ -29,7 +29,7 @@ func StageWritableCopy(srcDir, dstDir string) error {
 	}
 	// Validate source links before destroying any existing stage, so a
 	// rejected source leaves the prior stage intact.
-	if err := validateSourceLinks(srcResolved); err != nil {
+	if err := validateSourceLinks(srcResolved, dstResolved); err != nil {
 		return fmt.Errorf("validate source dir %s: %w", srcDir, err)
 	}
 	// Operate on the resolved paths so the filesystem operations act on the
@@ -140,8 +140,11 @@ func checkStageDestination(dstDir, dstResolved string) error {
 
 // validateSourceLinks resolves every symlink in the source tree, rejecting
 // links that escape the tree, dangle, or cycle, before anything is copied
-// or any existing stage is destroyed.
-func validateSourceLinks(srcResolved string) error {
+// or any existing stage is destroyed. It also rejects links whose
+// resolution traverses the stage dir: their final target can lie inside
+// the source only through an intermediary in the prior stage (since
+// removed), so the copy walk would fail after destroying that stage.
+func validateSourceLinks(srcResolved, dstResolved string) error {
 	return filepath.WalkDir(srcResolved, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -153,9 +156,72 @@ func validateSourceLinks(srcResolved string) error {
 		if info.Mode()&fs.ModeSymlink == 0 {
 			return nil
 		}
-		_, err = resolveSourceLink(srcResolved, path)
-		return err
+		if _, err := resolveSourceLink(srcResolved, path); err != nil {
+			return err
+		}
+		traverses, err := resolutionTraversesDir(path, dstResolved)
+		if err != nil {
+			return fmt.Errorf("resolve source symlink %s: %w", path, err)
+		}
+		if traverses {
+			return fmt.Errorf("source symlink %s resolves through stage dir %s", path, dstResolved)
+		}
+		return nil
 	})
+}
+
+// resolutionTraversesDir reports whether resolving path enters dir at any
+// point. Components are resolved in filesystem order: symlinks are
+// expanded as they are met and ".." pops the already-resolved prefix, so
+// an intermediary link that points into dir (even one that later resolves
+// back into the source) is detected, unlike a final-target-only check.
+func resolutionTraversesDir(path, dir string) (bool, error) {
+	resolved := string(filepath.Separator)
+	queue := strings.Split(path, string(filepath.Separator))
+	expansions := 0
+	for len(queue) > 0 {
+		comp := queue[0]
+		queue = queue[1:]
+		switch comp {
+		case "", ".":
+			continue
+		case "..":
+			resolved = filepath.Dir(resolved)
+			if isPathWithin(resolved, dir) {
+				return true, nil
+			}
+			continue
+		}
+		candidate := filepath.Join(resolved, comp)
+		if isPathWithin(candidate, dir) {
+			return true, nil
+		}
+		info, err := os.Lstat(candidate)
+		if err != nil {
+			return false, err
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			resolved = candidate
+			continue
+		}
+		expansions++
+		if expansions > 255 {
+			return false, fmt.Errorf("too many levels of symbolic links resolving %s", path)
+		}
+		target, err := os.Readlink(candidate)
+		if err != nil {
+			return false, err
+		}
+		if filepath.IsAbs(target) {
+			resolved = string(filepath.Separator)
+		}
+		// A relative target is read from the directory containing the
+		// link; resolved is that directory with its own symlinks
+		// already expanded, so only the target components (spliced
+		// ahead of the remaining queue) still need processing.
+		queue = append(strings.Split(target, string(filepath.Separator)), queue...)
+	}
+	return false, nil
 }
 
 // resolveSourceLink returns the fully resolved target of the source symlink
