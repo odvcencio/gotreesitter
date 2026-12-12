@@ -463,12 +463,24 @@ Notes:
 ## Shrink a Go-versus-C Mismatch
 
 `gts_mismatch` turns a disagreeing input into a small reproducer. It parses
-with the default Go route, the compact Go route, and the locked C oracle, then
-shrinks the input with delta debugging while Go still differs from C with the
-same first-divergence signature and the same C error state.
+once with Go's public route and once with the locked C oracle, then shrinks
+the input with delta debugging while Go still differs from C with the same
+first-divergence signature and the same C error state.
+
+The compact route and `-mode minroute` are retired: `-route compact`,
+`-mode minroute`, and `-no-conflict-policies` now fail explicitly instead of
+being silently ignored. `-route auto` resolves to the public (`default`)
+route. For machine-reader compatibility `check` still emits a `compact`
+field, now always `{"route":"compact","compact_route":"unavailable",...}`
+with `match=false`; the public result is in `default`, whose `routes` summary
+is `default-match`/`default-mismatch`. Likewise `receipt-check` reports
+`compact_route:"unavailable"` and `compact_match:false`. Session steps carry
+the shared D8 verdict (`d8_comparison`, `d8_pass`): on an ErrReuse error step
+Go incremental is compared with incremental C and Go fresh with fresh C, so
+a permitted C split produces no triage finding.
 
 ```sh
-# Compare both Go routes with C on one file.
+# Compare the public Go route with C on one file.
 go run -tags treesitter_c_parity ./cmd/gts_mismatch -mode check -grammar bash -in case.sh
 
 # Shrink it; the result goes to case.min.sh.
@@ -482,8 +494,8 @@ Other modes:
 
 - `-mode session -in FILE` replays the grammar receipt edit session (72
   single-character edits) and prints one JSON line per step. With `-dump DIR`
-  it writes the texts of steps where the Go incremental tree differs from a
-  fresh Go parse.
+  it writes the texts of steps that fail their D8 incremental/fresh
+  counterpart comparison.
 - `-mode incmin -before A -after B -out PREFIX` shrinks one edit while the Go
   incremental tree still differs from a fresh Go parse, and writes
   `PREFIX.before` and `PREFIX.after`. `-mode incshow` prints the trees.
@@ -500,16 +512,15 @@ Other modes:
 - `-mode receipt-check -receipt RECEIPT.json -corpus ROOT` re-checks every
   sampled fresh-parity file of a receipt, passing or failing, and prints one
   JSON line per file. Run it before and after a change to count files that
-  start or stop matching C.
-- `-mode minroute -in FILE -reason TEXT` shrinks a file while the compact route
-  still declines with a reason that contains TEXT (default "did not accept
-  EOF"). It needs no C parse.
+  start or stop matching C. Each source is authenticated against the receipt
+  (grammar, confined corpus path, SHA-256, byte count); a changed or
+  unavailable source emits a failed row and the command then fails.
 - `-mode recovery-equiv -receipt RECEIPT.json -corpus ROOT [-in GLOB]` scores
   texts on which C reports an error against recovery-equivalence criteria:
   root HasError agreement, overlapping ERROR/MISSING spans, and identical
-  named nodes outside error regions.
-- `-no-conflict-policies` clears the grammar's conflict policies before
-  parsing, for experiments that compare against C's plain GLR choice.
+  named nodes outside error regions. Unreadable, malformed-glob, and failed
+  evaluations are counted and summarized on stderr, and the first failure is
+  returned after the remaining rows.
 
 The opt-in Lean 4 grammar is not supported.
 

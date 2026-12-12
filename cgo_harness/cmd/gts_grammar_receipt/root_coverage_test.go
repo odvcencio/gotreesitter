@@ -75,3 +75,66 @@ func TestRootCoversLikeCLeadingPadding(t *testing.T) {
 		})
 	}
 }
+
+// TestD8RootCoverage checks that an ErrReuse error step compares each Go
+// root with its own C counterpart: the incremental root with incremental C
+// and the fresh root with fresh C, even when those C roots span different
+// bytes.
+func TestD8RootCoverage(t *testing.T) {
+	t.Chdir("../..") // The locked C loader resolves paths from the harness root.
+	entry := grammars.DetectLanguageByName("bicep")
+	if entry == nil || entry.Language() == nil {
+		t.Fatal("bicep grammar unavailable")
+	}
+	lang := entry.Language()
+	cLang, err := cgo_harness.COracleLanguage("bicep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cParser := sitter.NewParser()
+	defer cParser.Close()
+	if err := cParser.SetLanguage(cLang); err != nil {
+		t.Fatal(err)
+	}
+	parseC := func(src string) *sitter.Tree {
+		tree := cParser.Parse([]byte(src), nil)
+		if tree == nil || tree.RootNode() == nil {
+			t.Fatalf("locked C parse of %q returned no tree", src)
+		}
+		return tree
+	}
+	goTreeFor := func(src string) *gotreesitter.Tree {
+		tree, err := gotreesitter.NewParser(lang).Parse([]byte(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tree
+	}
+
+	// Fresh C for "\na" starts at byte 1; incremental C for "a" starts at 0.
+	cFresh := parseC("\na")
+	defer cFresh.Close()
+	cInc := parseC("a")
+	defer cInc.Close()
+	if cFresh.RootNode().StartByte() == cInc.RootNode().StartByte() {
+		t.Fatal("C roots have the same start, so this case does not exercise different spans")
+	}
+
+	incCounterpart := d8CounterpartRoot(true, cInc.RootNode(), cFresh.RootNode())
+	if incCounterpart == nil || incCounterpart.StartByte() != cInc.RootNode().StartByte() || incCounterpart.EndByte() != cInc.RootNode().EndByte() {
+		t.Fatal("ErrReuse step did not select the incremental C root")
+	}
+	cleanCounterpart := d8CounterpartRoot(false, cInc.RootNode(), cFresh.RootNode())
+	if cleanCounterpart == nil || cleanCounterpart.StartByte() != cFresh.RootNode().StartByte() || cleanCounterpart.EndByte() != cFresh.RootNode().EndByte() {
+		t.Fatal("clean step did not select the fresh C root")
+	}
+
+	goInc := goTreeFor("\na")
+	defer goInc.Release()
+	if !rootCoversLikeC(goInc.RootNode(), len("\na"), cFresh.RootNode()) {
+		t.Fatal("Go root matching fresh C span was rejected against fresh C")
+	}
+	if rootCoversLikeC(goInc.RootNode(), len("\na"), cInc.RootNode()) {
+		t.Fatal("Go root matching fresh C span was accepted against incremental C with a different span")
+	}
+}

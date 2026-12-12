@@ -13,13 +13,15 @@ import (
 const SchemaV1 = "gts-grammar-receipt/v1"
 
 // RouteStatus says which parse route a grammar took in the compact-route probe:
-// accepted, declined, or forest_route.
+// accepted (observed route service on an accepted completion), declined
+// (observed route decline), forest_route, or unavailable (no route evidence).
 type RouteStatus string
 
 const (
-	RouteAccepted RouteStatus = "accepted"
-	RouteDeclined RouteStatus = "declined"
-	RouteForest   RouteStatus = "forest_route"
+	RouteAccepted    RouteStatus = "accepted"
+	RouteDeclined    RouteStatus = "declined"
+	RouteForest      RouteStatus = "forest_route"
+	RouteUnavailable RouteStatus = "unavailable"
 )
 
 // ResultStatus is the outcome of one check: pass, fail, unavailable, not_run,
@@ -96,17 +98,18 @@ type CGrammarArtifact struct {
 // CompactRoute reports the route probe over sampled files: how many files the
 // compact route accepted, declined, or sent to the forest route. Probe names
 // the probe and ProbeSHA256 is the SHA-256 of its source. A declined route
-// needs a decline reason.
+// needs a decline reason, and so does an unavailable route.
 type CompactRoute struct {
-	Status         RouteStatus `json:"status"`
-	DeclineReason  string      `json:"decline_reason,omitempty"`
-	DeclineReasons []string    `json:"decline_reasons,omitempty"`
-	SampledFiles   int         `json:"sampled_files"`
-	AcceptedFiles  int         `json:"accepted_files"`
-	DeclinedFiles  int         `json:"declined_files"`
-	ForestFiles    int         `json:"forest_files"`
-	Probe          string      `json:"probe"`
-	ProbeSHA256    string      `json:"probe_source_sha256"`
+	Status           RouteStatus `json:"status"`
+	DeclineReason    string      `json:"decline_reason,omitempty"`
+	DeclineReasons   []string    `json:"decline_reasons,omitempty"`
+	SampledFiles     int         `json:"sampled_files"`
+	AcceptedFiles    int         `json:"accepted_files"`
+	DeclinedFiles    int         `json:"declined_files"`
+	ForestFiles      int         `json:"forest_files"`
+	UnavailableFiles int         `json:"unavailable_files,omitempty"`
+	Probe            string      `json:"probe"`
+	ProbeSHA256      string      `json:"probe_source_sha256"`
 }
 
 // CorpusIdentity pins the corpus a receipt was measured on: the lock file and
@@ -187,6 +190,9 @@ type StepResult struct {
 	CIncrementalEqualsFresh  bool     `json:"c_incremental_equals_fresh"`
 	LockedCParity            bool     `json:"locked_c_parity"`
 	LockedCIncrementalParity bool     `json:"locked_c_incremental_parity"`
+	FreshLockedCParity       bool     `json:"fresh_locked_c_parity"`
+	D8Comparison             string   `json:"d8_comparison,omitempty"`
+	D8Pass                   bool     `json:"d8_pass"`
 	InvariantPass            bool     `json:"invariant_pass"`
 	Pass                     bool     `json:"pass"`
 	Failure                  *Failure `json:"first_failure,omitempty"`
@@ -266,10 +272,10 @@ func (r Receipt) Validate() error {
 	if !validCohort(r.Cohort) {
 		return fmt.Errorf("unknown cohort %q", r.Cohort)
 	}
-	if r.Route.Status != RouteAccepted && r.Route.Status != RouteDeclined && r.Route.Status != RouteForest {
+	if r.Route.Status != RouteAccepted && r.Route.Status != RouteDeclined && r.Route.Status != RouteForest && r.Route.Status != RouteUnavailable {
 		return fmt.Errorf("unknown compact route %q", r.Route.Status)
 	}
-	if r.Route.Status == RouteDeclined && strings.TrimSpace(r.Route.DeclineReason) == "" {
+	if (r.Route.Status == RouteDeclined || r.Route.Status == RouteUnavailable) && strings.TrimSpace(r.Route.DeclineReason) == "" {
 		return fmt.Errorf("compact decline requires a decline_reason")
 	}
 	if strings.TrimSpace(r.Route.Probe) == "" {

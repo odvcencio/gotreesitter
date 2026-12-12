@@ -35,6 +35,8 @@ import (
 	"github.com/odvcencio/gotreesitter/grammars"
 	leanpkg "github.com/odvcencio/gotreesitter/grammars/lean"
 	"github.com/odvcencio/gotreesitter/internal/benchfixtures"
+	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
+	"github.com/odvcencio/gotreesitter/internal/ccore/certified"
 	"github.com/odvcencio/gotreesitter/internal/grammarreceipt"
 	sitter "github.com/tree-sitter/go-tree-sitter"
 )
@@ -234,7 +236,7 @@ func run(name, outputPath, repoRoot, corpusRoot, corpusLock, expectedLockSHA, le
 	if cohort == "" {
 		return fmt.Errorf("could not classify graduation cohort for %q", name)
 	}
-	goParser := newGoParser(lang, route.Status)
+	goParser := newGoParser(lang)
 
 	corpus := grammarreceipt.CorpusIdentity{
 		LockPath: filepath.Base(corpusLock), LockSHA256: manifest.CorpusLock.SHA256,
@@ -536,22 +538,104 @@ func routeProbe(entry grammars.LangEntry, lang *gotreesitter.Language) (grammarr
 		route.DeclinedFiles = 1
 		return route, nil
 	}
+	before := snapshotRouteCounters()
 	parser := gotreesitter.NewParser(lang)
 	tree, parseErr := parser.Parse(probe)
+	evidence := routeEvidenceSince(before)
+	completed := parseErr == nil && tree != nil && tree.RootNode() != nil && tree.ParseStopReason() == gotreesitter.ParseStopAccepted
 	if tree != nil {
 		tree.Release()
 	}
-	if parseErr == nil {
-		route.Status = grammarreceipt.RouteAccepted
-		route.AcceptedFiles = 1
-		route.SampledFiles = 1
-		return route, nil
-	}
-	route.Status = grammarreceipt.RouteDeclined
-	route.DeclineReason = parseErr.Error()
+	route.Status, route.DeclineReason = observedRoute(route, completed, evidence)
 	route.SampledFiles = 1
-	route.DeclinedFiles = 1
+	switch route.Status {
+	case grammarreceipt.RouteAccepted:
+		route.AcceptedFiles = 1
+	case grammarreceipt.RouteUnavailable:
+		route.UnavailableFiles = 1
+	default:
+		route.DeclinedFiles = 1
+	}
 	return route, nil
+}
+
+// routeEvidence is the route-service evidence observed local to one parse:
+// how many parses the route served (fresh or incremental) and the decline
+// counts by reason, each as a delta from counters taken before the parse.
+type routeEvidence struct {
+	servedFresh int64
+	servedIncr  int64
+	declines    map[string]int64
+}
+
+func (e routeEvidence) served() int64 { return e.servedFresh + e.servedIncr }
+
+func (e routeEvidence) declineReason() string {
+	reasons := make([]string, 0, len(e.declines))
+	for reason, count := range e.declines {
+		if count > 0 {
+			reasons = append(reasons, reason)
+		}
+	}
+	if len(reasons) == 0 {
+		return ""
+	}
+	sort.Strings(reasons)
+	return reasons[0]
+}
+
+type routeCountersSnapshot struct {
+	declines    map[string]int64
+	servedFresh int64
+	servedIncr  int64
+}
+
+func snapshotRouteCounters() routeCountersSnapshot {
+	declines, servedFresh, servedIncr := bind.RouteCounters()
+	copied := make(map[string]int64, len(declines))
+	for reason, count := range declines {
+		copied[reason] = count
+	}
+	return routeCountersSnapshot{declines: copied, servedFresh: servedFresh, servedIncr: servedIncr}
+}
+
+func routeEvidenceSince(before routeCountersSnapshot) routeEvidence {
+	after := snapshotRouteCounters()
+	ev := routeEvidence{
+		servedFresh: after.servedFresh - before.servedFresh,
+		servedIncr:  after.servedIncr - before.servedIncr,
+		declines:    make(map[string]int64),
+	}
+	for reason, count := range after.declines {
+		if delta := count - before.declines[reason]; delta > 0 {
+			ev.declines[reason] = delta
+		}
+	}
+	return ev
+}
+
+// observedRoute classifies one parse from its observed evidence. A positive
+// (accepted) claim requires route service observed local to the parse and an
+// accepted completion; a partial tree, a parse error, an unsupported backend,
+// or no route evidence at all never becomes acceptance. A forest probe status
+// is preserved.
+func observedRoute(probe grammarreceipt.CompactRoute, completed bool, ev routeEvidence) (grammarreceipt.RouteStatus, string) {
+	if probe.Status == grammarreceipt.RouteForest {
+		return grammarreceipt.RouteForest, ""
+	}
+	if completed && ev.served() > 0 {
+		return grammarreceipt.RouteAccepted, ""
+	}
+	if reason := ev.declineReason(); reason != "" {
+		return grammarreceipt.RouteDeclined, "route declined: " + reason
+	}
+	if probe.Status == grammarreceipt.RouteDeclined && probe.DeclineReason != "" {
+		return grammarreceipt.RouteDeclined, probe.DeclineReason
+	}
+	if !completed {
+		return grammarreceipt.RouteUnavailable, "parse did not complete with an accepted stop and no route service evidence was observed"
+	}
+	return grammarreceipt.RouteUnavailable, "parse completed without route service evidence"
 }
 
 func graduationCohort(name string, lang *gotreesitter.Language, route grammarreceipt.RouteStatus, top50Ranks map[string]int) string {
@@ -585,29 +669,96 @@ func graduationCohort(name string, lang *gotreesitter.Language, route grammarrec
 	return "4-D"
 }
 
+// designTop50Replacements are the six replacements docs/v1-design.md makes
+// to the updater's top-50 list. grammars/update_tier1_top50.txt keeps the
+// replaced names and does not define top-50 membership for graduation.
+var designTop50Replacements = [][2]string{
+	{"json5", "dockerfile"},
+	{"gomod", "proto"},
+	{"ini", "groovy"},
+	{"d", "vue"},
+	{"awk", "solidity"},
+	{"elm", "matlab"},
+}
+
 func loadTop50Ranks(root string) (map[string]int, error) {
 	data, err := os.ReadFile(filepath.Join(root, "grammars", "update_tier1_top50.txt"))
 	if err != nil {
 		return nil, fmt.Errorf("read top-50 cohort roster: %w", err)
 	}
-	ranks := make(map[string]int, 50)
+	var names []string
+	seen := make(map[string]bool)
 	for _, line := range strings.Split(string(data), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		if _, exists := ranks[line]; exists {
+		if seen[line] {
 			return nil, fmt.Errorf("top-50 cohort roster repeats %q", line)
 		}
-		ranks[line] = len(ranks)
+		seen[line] = true
+		names = append(names, line)
+	}
+	if len(names) != 50 {
+		return nil, fmt.Errorf("top-50 cohort roster has %d grammars, want 50", len(names))
+	}
+
+	// Apply the design replacements at their updater positions. A roster
+	// that has already been migrated in full is accepted as-is; a partial
+	// migration (some pairs replaced, some not, or both names present) is
+	// rejected rather than silently ranked.
+	migrated, unmigrated := 0, 0
+	for _, pair := range designTop50Replacements {
+		oldPresent := seen[pair[0]]
+		newPresent := seen[pair[1]]
+		switch {
+		case oldPresent && !newPresent:
+			unmigrated++
+		case newPresent && !oldPresent:
+			migrated++
+		default:
+			return nil, fmt.Errorf("top-50 roster is inconsistently migrated for %q -> %q", pair[0], pair[1])
+		}
+	}
+	if migrated != 0 && unmigrated != 0 {
+		return nil, fmt.Errorf("top-50 roster is partially migrated: %d of %d design replacements applied", migrated, len(designTop50Replacements))
+	}
+	// The replacement targets must be canonical grammar names.
+	canonical := make(map[string]bool)
+	for _, entry := range grammars.AllLanguages() {
+		canonical[entry.Name] = true
+	}
+	for _, pair := range designTop50Replacements {
+		if !canonical[pair[1]] {
+			return nil, fmt.Errorf("design top-50 replacement %q is not a canonical grammar name", pair[1])
+		}
+	}
+	replacement := make(map[string]string, len(designTop50Replacements))
+	if unmigrated != 0 {
+		for _, pair := range designTop50Replacements {
+			replacement[pair[0]] = pair[1]
+		}
+	}
+	ranks := make(map[string]int, 50)
+	for i, name := range names {
+		if target, ok := replacement[name]; ok {
+			name = target
+		}
+		if _, exists := ranks[name]; exists {
+			return nil, fmt.Errorf("top-50 cohort roster repeats %q after design replacements", name)
+		}
+		ranks[name] = i
 	}
 	if len(ranks) != 50 {
-		return nil, fmt.Errorf("top-50 cohort roster has %d grammars, want 50", len(ranks))
+		return nil, fmt.Errorf("top-50 cohort roster has %d grammars after design replacements, want 50", len(ranks))
 	}
 	return ranks, nil
 }
 
-func newGoParser(lang *gotreesitter.Language, _ grammarreceipt.RouteStatus) *gotreesitter.Parser {
+// newGoParser builds the public parser. It is the only supported route;
+// the probe status recorded in the receipt is observed evidence about that
+// route, not a selector between routes.
+func newGoParser(lang *gotreesitter.Language) *gotreesitter.Parser {
 	return gotreesitter.NewParser(lang)
 }
 
@@ -622,8 +773,11 @@ func freshParity(entry grammars.LangEntry, lang *gotreesitter.Language, route gr
 		fileResult := grammarreceipt.FileResult{
 			Path: file.identity.Path, SourceSHA256: file.identity.SHA256, Bytes: len(file.source),
 		}
+		beforeRoute := snapshotRouteCounters()
 		goTree, goErr := parseFresh(entry, lang, parser, file.source)
-		fileResult.Route, fileResult.DeclineReason = observedRoute(lang, route, goTree)
+		ev := routeEvidenceSince(beforeRoute)
+		completed := goErr == nil && goTree != nil && goTree.RootNode() != nil && goTree.ParseStopReason() == gotreesitter.ParseStopAccepted
+		fileResult.Route, fileResult.DeclineReason = observedRoute(route, completed, ev)
 		if goTree == nil || goTree.RootNode() == nil || goErr != nil {
 			fileResult.GoParseError = "Go parse failed"
 			if goErr != nil {
@@ -694,25 +848,12 @@ func markFreshFailure(result *grammarreceipt.ParityResult, failure grammarreceip
 	}
 }
 
-func observedRoute(_ *gotreesitter.Language, probe grammarreceipt.CompactRoute, tree *gotreesitter.Tree) (grammarreceipt.RouteStatus, string) {
-	if tree != nil {
-		return grammarreceipt.RouteAccepted, ""
-	}
-	if probe.Status == grammarreceipt.RouteDeclined && probe.DeclineReason != "" {
-		return grammarreceipt.RouteDeclined, probe.DeclineReason
-	}
-	if tree == nil {
-		return grammarreceipt.RouteDeclined, "parse did not produce a tree and route counters were not published"
-	}
-	return grammarreceipt.RouteDeclined, "compact candidate route was not eligible for this corpus file"
-}
-
 func addCorpusRouteSamples(route *grammarreceipt.CompactRoute, files []grammarreceipt.FileResult) {
 	if route == nil {
 		return
 	}
 	route.SampledFiles = 1 + len(files)
-	route.AcceptedFiles, route.DeclinedFiles, route.ForestFiles = 0, 0, 0
+	route.AcceptedFiles, route.DeclinedFiles, route.ForestFiles, route.UnavailableFiles = 0, 0, 0, 0
 	reasons := make(map[string]bool)
 	if route.Status == grammarreceipt.RouteAccepted {
 		route.AcceptedFiles++
@@ -723,6 +864,11 @@ func addCorpusRouteSamples(route *grammarreceipt.CompactRoute, files []grammarre
 		}
 	} else if route.Status == grammarreceipt.RouteForest {
 		route.ForestFiles++
+	} else if route.Status == grammarreceipt.RouteUnavailable {
+		route.UnavailableFiles++
+		if route.DeclineReason != "" {
+			reasons[route.DeclineReason] = true
+		}
 	}
 	for _, file := range files {
 		switch file.Route {
@@ -735,6 +881,11 @@ func addCorpusRouteSamples(route *grammarreceipt.CompactRoute, files []grammarre
 			}
 		case grammarreceipt.RouteForest:
 			route.ForestFiles++
+		case grammarreceipt.RouteUnavailable:
+			route.UnavailableFiles++
+			if file.DeclineReason != "" {
+				reasons[file.DeclineReason] = true
+			}
 		}
 	}
 	route.DeclineReasons = route.DeclineReasons[:0]
@@ -794,6 +945,7 @@ func incrementalGate(entry grammars.LangEntry, lang *gotreesitter.Language, file
 		return result, invariant
 	}
 
+	errReuse := errReuseCertified(lang)
 	stepIndex := 0
 	siteSets := map[string]map[int]struct{}{
 		"insert": {}, "delete": {}, "replace": {},
@@ -807,6 +959,7 @@ func incrementalGate(entry grammars.LangEntry, lang *gotreesitter.Language, file
 				StartPoint: editsession.PointAt(currentSource, start), OldEndPoint: editsession.PointAt(currentSource, oldEnd),
 				NewEndPoint: editsession.PointAt(newSource, start+len(replacement)),
 			}
+			oldHasError := currentTree.RootNode().HasError()
 			currentTree.Edit(edit)
 			incrementalTree, incErr := parseIncremental(entry, lang, parser, newSource, currentTree)
 			if incrementalTree != currentTree {
@@ -857,20 +1010,97 @@ func incrementalGate(entry grammars.LangEntry, lang *gotreesitter.Language, file
 			incDigest, incDigestErr := goDigest(incrementalTree, lang)
 			freshDigest, freshDigestErr := goDigest(freshTree, lang)
 			step.GoIncrementalSHA256, step.GoFreshSHA256 = incDigest, freshDigest
+			// Literal Go-versus-Go observation. Whether it is a required
+			// invariant is decided by D8 after both C results exist.
 			step.GoIncrementalEqualsFresh = incDigestErr == nil && freshDigestErr == nil && incDigest == freshDigest
-			if !step.GoIncrementalEqualsFresh {
-				invariant.IncrementalFreshFailures++
-				failure := grammarreceipt.Failure{Category: "incremental-fresh-mismatch", Path: step.Site, GoValue: incDigest, CValue: freshDigest, Error: joinErrors(incDigestErr, freshDigestErr)}
-				step.Failure = &failure
-				appendInvariantFailure(&invariant, failure)
-			}
 			incrementalRoot, freshRoot := incrementalTree.RootNode(), freshTree.RootNode()
 			cFreshTree := cParser.Parse(newSource, nil)
 			var cFreshRoot *sitter.Node
 			if cFreshTree != nil {
 				cFreshRoot = cFreshTree.RootNode()
 			}
-			if !rootCoversLikeC(incrementalRoot, len(newSource), cFreshRoot) && incrementalTree.ParseStopReason() == gotreesitter.ParseStopAccepted {
+			cEdit := sitter.InputEdit{
+				StartByte: uint(start), OldEndByte: uint(oldEnd), NewEndByte: uint(start + len(replacement)),
+				StartPosition: cPoint(edit.StartPoint), OldEndPosition: cPoint(edit.OldEndPoint),
+				NewEndPosition: cPoint(edit.NewEndPoint),
+			}
+			currentCTree.Edit(&cEdit)
+			cIncrementalTree := cParser.Parse(newSource, currentCTree)
+			currentCTree.Close()
+			currentCTree = cIncrementalTree
+			if cFreshTree == nil || cFreshTree.RootNode() == nil {
+				failure := grammarreceipt.Failure{Category: "locked-c-parse-error", Path: step.Site, Error: "locked C fresh parse returned no tree"}
+				step.Failure = &failure
+				if cFreshTree != nil {
+					cFreshTree.Close()
+				}
+				if currentCTree != nil {
+					currentCTree.Close()
+					currentCTree = nil
+				}
+				appendIncrementalFailure(&result, step)
+				freshTree.Release()
+				incrementalTree.Release()
+				currentTree, currentSource = nil, newSource
+				break
+			}
+			var cIncrementalDigest string
+			var cIncrementalErr error
+			var cIncrementalRoot *sitter.Node
+			if currentCTree != nil {
+				cIncrementalRoot = currentCTree.RootNode()
+			}
+			if currentCTree == nil || currentCTree.RootNode() == nil {
+				cIncrementalErr = errors.New("locked C incremental parse returned no tree")
+				if currentCTree != nil {
+					currentCTree.Close()
+				}
+				// Continue the diagnostic C session from the canonical fresh
+				// result. A failed C incremental parse is separate evidence.
+				currentCTree = cFreshTree.Clone()
+			} else {
+				cIncrementalDigest, cIncrementalErr = cgo_harness.COracleDeepDigest(currentCTree)
+			}
+			cFreshDigest, cFreshErr := cgo_harness.COracleDeepDigest(cFreshTree)
+			step.CIncrementalSHA256, step.CFreshSHA256 = cIncrementalDigest, cFreshDigest
+			step.CIncrementalEqualsFresh = cIncrementalErr == nil && cFreshErr == nil && cIncrementalDigest == cFreshDigest
+			step.LockedCParity = incDigestErr == nil && cFreshErr == nil && incDigest == cFreshDigest
+			step.LockedCIncrementalParity = incDigestErr == nil && cIncrementalErr == nil && incDigest == cIncrementalDigest
+			step.FreshLockedCParity = freshDigestErr == nil && cFreshErr == nil && freshDigest == cFreshDigest
+			if cIncrementalErr != nil {
+				step.CIncrementalFailure = &grammarreceipt.Failure{Category: "locked-c-incremental-error", Path: step.Site, Error: cIncrementalErr.Error()}
+			}
+			verdict := editsession.DecideD8(editsession.D8Input{
+				ErrReuse:               errReuse,
+				OldTreeHasError:        oldHasError,
+				GoIncrementalHasError:  incrementalRoot.HasError(),
+				GoFreshHasError:        freshRoot.HasError(),
+				CIncrementalHasError:   cIncrementalRoot != nil && cIncrementalRoot.HasError(),
+				CFreshHasError:         cFreshRoot.HasError(),
+				GoIncrementalDigest:    incDigest,
+				GoFreshDigest:          freshDigest,
+				CIncrementalDigest:     cIncrementalDigest,
+				CFreshDigest:           cFreshDigest,
+				GoIncrementalAvailable: incDigestErr == nil,
+				GoFreshAvailable:       freshDigestErr == nil,
+				CIncrementalAvailable:  cIncrementalErr == nil,
+				CFreshAvailable:        cFreshErr == nil,
+			})
+			errReuseStep := verdict.Comparison == editsession.D8ComparisonErrReuse
+			incCoverageRoot := d8CounterpartRoot(errReuseStep, cIncrementalRoot, cFreshRoot)
+			// Invariant predicates are counted only where they apply to
+			// this step's D8 comparison: the Go incremental/fresh equality
+			// is required on a clean comparison, and each Go root's
+			// coverage is compared with its own C counterpart.
+			if verdict.Comparison == editsession.D8ComparisonClean && !step.GoIncrementalEqualsFresh {
+				invariant.IncrementalFreshFailures++
+				failure := grammarreceipt.Failure{Category: "incremental-fresh-mismatch", Path: step.Site, GoValue: incDigest, CValue: freshDigest, Error: joinErrors(incDigestErr, freshDigestErr)}
+				appendInvariantFailure(&invariant, failure)
+				if step.Failure == nil {
+					step.Failure = &failure
+				}
+			}
+			if !rootCoversLikeC(incrementalRoot, len(newSource), incCoverageRoot) && incrementalTree.ParseStopReason() == gotreesitter.ParseStopAccepted {
 				invariant.RootCoverageFailures++
 				failure := grammarreceipt.Failure{Category: "root-does-not-cover-input", Path: step.Site, GoValue: fmt.Sprintf("%d:%d", incrementalRoot.StartByte(), incrementalRoot.EndByte()), Error: fmt.Sprint(incrementalTree.ParseStopReason())}
 				appendInvariantFailure(&invariant, failure)
@@ -902,69 +1132,23 @@ func incrementalGate(entry grammars.LangEntry, lang *gotreesitter.Language, file
 					step.Failure = &failure
 				}
 			}
-			step.InvariantPass = step.GoIncrementalEqualsFresh &&
-				rootCoverageExplained(incrementalRoot, incrementalTree, len(newSource), cFreshRoot) && (!incrementalRoot.IsError() || incrementalRoot.HasError()) &&
+			step.InvariantPass = (verdict.Comparison == editsession.D8ComparisonErrReuse || step.GoIncrementalEqualsFresh) &&
+				rootCoverageExplained(incrementalRoot, incrementalTree, len(newSource), incCoverageRoot) && (!incrementalRoot.IsError() || incrementalRoot.HasError()) &&
 				rootCoverageExplained(freshRoot, freshTree, len(newSource), cFreshRoot) && (!freshRoot.IsError() || freshRoot.HasError())
 			if step.InvariantPass {
 				invariant.StepsPassed++
 			}
-			cEdit := sitter.InputEdit{
-				StartByte: uint(start), OldEndByte: uint(oldEnd), NewEndByte: uint(start + len(replacement)),
-				StartPosition: cPoint(edit.StartPoint), OldEndPosition: cPoint(edit.OldEndPoint),
-				NewEndPosition: cPoint(edit.NewEndPoint),
-			}
-			currentCTree.Edit(&cEdit)
-			cIncrementalTree := cParser.Parse(newSource, currentCTree)
-			currentCTree.Close()
-			currentCTree = cIncrementalTree
-			if cFreshTree == nil || cFreshTree.RootNode() == nil {
-				failure := grammarreceipt.Failure{Category: "locked-c-parse-error", Path: step.Site, Error: "locked C fresh parse returned no tree"}
-				step.Failure = &failure
-				if cFreshTree != nil {
-					cFreshTree.Close()
-				}
-				if currentCTree != nil {
-					currentCTree.Close()
-					currentCTree = nil
-				}
-				appendIncrementalFailure(&result, step)
-				freshTree.Release()
-				incrementalTree.Release()
-				currentTree, currentSource = nil, newSource
-				break
-			}
-			var cIncrementalDigest string
-			var cIncrementalErr error
-			if currentCTree == nil || currentCTree.RootNode() == nil {
-				cIncrementalErr = errors.New("locked C incremental parse returned no tree")
-				if currentCTree != nil {
-					currentCTree.Close()
-				}
-				// Continue the diagnostic C session from the canonical fresh
-				// result. A failed C incremental parse is separate evidence.
-				currentCTree = cFreshTree.Clone()
-			} else {
-				cIncrementalDigest, cIncrementalErr = cgo_harness.COracleDeepDigest(currentCTree)
-			}
-			cFreshDigest, cFreshErr := cgo_harness.COracleDeepDigest(cFreshTree)
-			step.CIncrementalSHA256, step.CFreshSHA256 = cIncrementalDigest, cFreshDigest
-			step.CIncrementalEqualsFresh = cIncrementalErr == nil && cFreshErr == nil && cIncrementalDigest == cFreshDigest
-			step.LockedCParity = incDigestErr == nil && cFreshErr == nil && incDigest == cFreshDigest
-			step.LockedCIncrementalParity = incDigestErr == nil && cIncrementalErr == nil && incDigest == cIncrementalDigest
-			if cIncrementalErr != nil {
-				step.CIncrementalFailure = &grammarreceipt.Failure{Category: "locked-c-incremental-error", Path: step.Site, Error: cIncrementalErr.Error()}
-			}
 			if cFreshErr != nil {
 				step.Failure = &grammarreceipt.Failure{Category: "locked-c-digest-error", Path: step.Site, Error: cFreshErr.Error()}
-			} else if !step.LockedCParity && step.Failure == nil {
-				divergence := cgo_harness.FirstDivergenceDumpV1(incrementalRoot, lang, cFreshTree.RootNode())
-				if divergence != nil {
-					step.Failure = &grammarreceipt.Failure{Category: divergence.Category, Path: step.Site + ":" + divergence.Path, GoValue: divergence.GoValue, CValue: divergence.CValue}
-				} else {
-					step.Failure = &grammarreceipt.Failure{Category: "locked-c-tree-digest-mismatch", Path: step.Site, GoValue: incDigest, CValue: cFreshDigest}
-				}
+			} else if step.Failure == nil && len(verdict.Missing) > 0 {
+				// A missing required digest (including a failed required
+				// incremental C parse) fails the step; the fresh clone used
+				// to continue the C session cannot satisfy it.
+				step.Failure = &grammarreceipt.Failure{Category: "d8-missing-required-digest", Path: step.Site, Error: strings.Join(verdict.Missing, ","), GoValue: incDigest, CValue: cIncrementalDigest}
+			} else if step.Failure == nil && !verdict.Pass {
+				step.Failure = d8DivergenceFailure(step.Site, verdict, incrementalRoot, freshRoot, cIncrementalRoot, cFreshRoot, lang, incDigest, freshDigest, cIncrementalDigest, cFreshDigest)
 			}
-			finishIncrementalStep(&step)
+			finishIncrementalStep(&step, verdict)
 			cFreshTree.Close()
 			if step.Pass {
 				result.Matched++
@@ -1019,13 +1203,62 @@ func incrementalGate(entry grammars.LangEntry, lang *gotreesitter.Language, file
 	return result, invariant
 }
 
-// Fresh locked C is canonical. C's own incremental differences remain in
-// the receipt, but do not override Go's fresh-C parity or D8 result.
-func finishIncrementalStep(step *grammarreceipt.StepResult) {
-	if !step.CIncrementalEqualsFresh && step.CIncrementalFailure == nil {
+// errReuseCertified reports whether the language's certificate carries the
+// ErrReuse mode, looked up by grammar blob SHA as in the Bicep D8 witness.
+func errReuseCertified(lang *gotreesitter.Language) bool {
+	if lang == nil {
+		return false
+	}
+	sha, ok := lang.GrammarBlobSHA256()
+	return ok && certified.Blobs[sha].Modes&certified.ErrReuse != 0
+}
+
+// d8CounterpartRoot returns the C root a Go incremental root is compared
+// with: incremental C on an ErrReuse error step, fresh C otherwise.
+func d8CounterpartRoot(errReuseStep bool, cIncrementalRoot, cFreshRoot *sitter.Node) *sitter.Node {
+	if errReuseStep {
+		return cIncrementalRoot
+	}
+	return cFreshRoot
+}
+
+// d8DivergenceFailure records the first divergence against the C counterpart
+// the failed D8 comparison names.
+func d8DivergenceFailure(site string, verdict editsession.D8Verdict, goIncRoot, goFreshRoot *gotreesitter.Node, cIncRoot, cFreshRoot *sitter.Node, lang *gotreesitter.Language, goIncDigest, goFreshDigest, cIncDigest, cFreshDigest string) *grammarreceipt.Failure {
+	failed := ""
+	if len(verdict.FailedComparisons) > 0 {
+		failed = verdict.FailedComparisons[0]
+	}
+	switch failed {
+	case "go_incremental_equals_c_incremental", "go_incremental_error_agrees_c_incremental":
+		if divergence := cgo_harness.FirstDivergenceDumpV1(goIncRoot, lang, cIncRoot); divergence != nil {
+			return &grammarreceipt.Failure{Category: divergence.Category, Path: site + ":" + divergence.Path, GoValue: divergence.GoValue, CValue: divergence.CValue}
+		}
+		return &grammarreceipt.Failure{Category: "locked-c-incremental-tree-digest-mismatch", Path: site, GoValue: goIncDigest, CValue: cIncDigest}
+	case "go_fresh_equals_c_fresh", "go_fresh_error_agrees_c_fresh":
+		if divergence := cgo_harness.FirstDivergenceDumpV1(goFreshRoot, lang, cFreshRoot); divergence != nil {
+			return &grammarreceipt.Failure{Category: divergence.Category, Path: site + ":" + divergence.Path, GoValue: divergence.GoValue, CValue: divergence.CValue}
+		}
+		return &grammarreceipt.Failure{Category: "locked-c-tree-digest-mismatch", Path: site, GoValue: goFreshDigest, CValue: cFreshDigest}
+	default:
+		if divergence := cgo_harness.FirstDivergenceDumpV1(goIncRoot, lang, cFreshRoot); divergence != nil {
+			return &grammarreceipt.Failure{Category: divergence.Category, Path: site + ":" + divergence.Path, GoValue: divergence.GoValue, CValue: divergence.CValue}
+		}
+		return &grammarreceipt.Failure{Category: "locked-c-tree-digest-mismatch", Path: site, GoValue: goIncDigest, CValue: cFreshDigest}
+	}
+}
+
+// finishIncrementalStep applies the D8 verdict for a step. A C incremental
+// split is preserved as diagnostic evidence (CIncrementalFailure), never as
+// the verdict itself: on an ErrReuse error step it is permitted when Go
+// matches each C counterpart, and on a clean step it is diagnostic only.
+func finishIncrementalStep(step *grammarreceipt.StepResult, verdict editsession.D8Verdict) {
+	step.D8Comparison = string(verdict.Comparison)
+	step.D8Pass = verdict.Pass
+	if step.CIncrementalFailure == nil && verdict.CIncrementalAvailable && verdict.CFreshAvailable && !verdict.CIncrementalEqualsFresh {
 		step.CIncrementalFailure = &grammarreceipt.Failure{Category: "c-incremental-fresh-mismatch", Path: step.Site, GoValue: step.CIncrementalSHA256, CValue: step.CFreshSHA256}
 	}
-	step.Pass = step.GoIncrementalEqualsFresh && step.LockedCParity && step.InvariantPass && step.Failure == nil
+	step.Pass = verdict.Pass && step.InvariantPass && step.Failure == nil
 }
 
 func appendIncrementalFailure(result *grammarreceipt.ParityResult, step grammarreceipt.StepResult) {
