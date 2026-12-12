@@ -696,6 +696,50 @@ func (q *Query) parsePredicate(st *stream, strBuf *[]byte) parseErr {
 	return parseErrNone
 }
 
+// stepRangeHasZeroConsumptionPath reports whether steps[start:end] can be
+// traversed from start to end without consuming a node. It follows only
+// forward alternative links (skip links and alternation choices, stored
+// as alternative_index by C/query.c:2980-3015), the sequential exit from a
+// pass-through repeat step, and the sequential bypass of a step whose
+// alternative is a skip link. A concrete matching step consumes its node
+// and blocks the path. This Go guard rejects nullable repetition that
+// would form an executable epsilon cycle; the pinned C code contains the
+// analogous links with no such guard, so it claims no C rejection.
+func (q *Query) stepRangeHasZeroConsumptionPath(start, end int) bool {
+	if start >= end {
+		return true
+	}
+	if start < 0 || end > len(q.steps) {
+		return false
+	}
+	visited := make([]bool, end+1)
+	stack := []int{start}
+	visited[start] = true
+	for len(stack) > 0 {
+		cur := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if cur == end {
+			return true
+		}
+		step := &q.steps[cur]
+		if step.alternativeIndex != NoStep {
+			alt := int(step.alternativeIndex)
+			if alt > cur && alt <= end && !visited[alt] {
+				visited[alt] = true
+				stack = append(stack, alt)
+			}
+		}
+		if step.alternativeIsSkip || step.isPassThrough || step.armPredID != 0 {
+			next := cur + 1
+			if next <= end && !visited[next] {
+				visited[next] = true
+				stack = append(stack, next)
+			}
+		}
+	}
+	return visited[end]
+}
+
 // parsePattern is C ts_query__parse_pattern (C/query.c:2399-3021).
 func (q *Query) parsePattern(
 	st *stream,
@@ -713,6 +757,7 @@ func (q *Query) parsePattern(
 	}
 
 	startingStepIndex := len(q.steps)
+	patternStartOffset := st.offset()
 
 	if len(q.stepOffsets) == 0 || int(q.stepOffsets[len(q.stepOffsets)-1].stepIndex) != startingStepIndex {
 		q.stepOffsets = append(q.stepOffsets, stepOffset{
@@ -731,6 +776,7 @@ func (q *Query) parsePattern(
 		var branchCQ captureQuantifiers
 		for {
 			startIndex := len(q.steps)
+			armStartOffset := st.offset()
 			e := q.parsePattern(st, depth, isImmediate, true, &branchCQ, strBuf)
 			if e == parseErrParentDone {
 				if st.next == ']' && len(branchStepIndices) > 0 {
@@ -741,6 +787,12 @@ func (q *Query) parsePattern(
 			}
 			if e != parseErrNone {
 				return e
+			}
+			if len(q.steps) == startIndex {
+				// An alternation arm that emitted no matching step (for
+				// example a predicate-only arm) has no step to link below.
+				st.reset(int(armStartOffset))
+				return parseErrSyntax
 			}
 			if startIndex == startingStepIndex {
 				cq.replace(branchCQ)
@@ -955,15 +1007,17 @@ func (q *Query) parsePattern(
 							if lastChildStepIndex == 0 {
 								return parseErrSyntax
 							}
-							lastChildStep := &q.steps[lastChildStepIndex]
-							lastChildStep.isLastChild = true
-							if lastChildStep.alternativeIndex != NoStep && int(lastChildStep.alternativeIndex) < len(q.steps) {
-								alt := &q.steps[lastChildStep.alternativeIndex]
-								alt.isLastChild = true
-								for alt.alternativeIndex != NoStep && int(alt.alternativeIndex) < len(q.steps) {
-									alt = &q.steps[alt.alternativeIndex]
-									alt.isLastChild = true
+							if int(lastChildStepIndex) >= len(q.steps) {
+								return parseErrSyntax
+							}
+							anchorIdx := int(lastChildStepIndex)
+							for {
+								q.steps[anchorIdx].isLastChild = true
+								nextAlt := q.steps[anchorIdx].alternativeIndex
+								if nextAlt == NoStep || int(nextAlt) <= anchorIdx || int(nextAlt) >= len(q.steps) {
+									break
 								}
+								anchorIdx = int(nextAlt)
 							}
 						}
 						if negatedFieldCount > 0 {
@@ -1030,6 +1084,10 @@ func (q *Query) parsePattern(
 			st.pos = fieldStart
 			return parseErrField
 		}
+		if len(q.steps) == startingStepIndex {
+			st.reset(fieldStart)
+			return parseErrSyntax
+		}
 
 		stepIdx := startingStepIndex
 		for {
@@ -1050,15 +1108,35 @@ func (q *Query) parsePattern(
 
 	st.skipWhitespace()
 
+	if len(q.steps) == startingStepIndex {
+		// This invocation emitted no matching step (for example a group
+		// containing only predicates). Predicate syntax itself returns
+		// early above and remains valid inside a real pattern; here the
+		// group is used as a matching expression, so reject it before
+		// the capture and quantifier suffixes index a missing step.
+		st.reset(int(patternStartOffset))
+		return parseErrSyntax
+	}
+
 	// Suffix modifiers: +, *, ?, @capture (C/query.c:2911-2977)
 	quantifier := rawQuantifierOne
+	repeatOffset := st.offset()
+	repeatSeen := false
 	for {
 		switch st.next {
 		case '+':
+			if !repeatSeen {
+				repeatOffset = st.offset()
+				repeatSeen = true
+			}
 			quantifier = quantifierJoin(rawQuantifierOneOrMore, quantifier)
 			st.advance()
 			st.skipWhitespace()
 		case '*':
+			if !repeatSeen {
+				repeatOffset = st.offset()
+				repeatSeen = true
+			}
 			quantifier = quantifierJoin(rawQuantifierZeroOrMore, quantifier)
 			st.advance()
 			st.skipWhitespace()
@@ -1095,6 +1173,16 @@ func (q *Query) parsePattern(
 	}
 doneSuffixes:
 
+	// Reject '+'/'*' around a nullable body before creating the repeat
+	// pass-through step: its back edge to startingStepIndex would form a
+	// zero-consumption cycle. Construction positions stay in wide int
+	// locals; stored alternative_index keeps C's uint16 width.
+	if (quantifier == rawQuantifierOneOrMore || quantifier == rawQuantifierZeroOrMore) &&
+		q.stepRangeHasZeroConsumptionPath(startingStepIndex, len(q.steps)) {
+		st.reset(int(repeatOffset))
+		return parseErrStructure
+	}
+
 	// Emit quantifier pass-through / skip links (C/query.c:2979-3018)
 	switch quantifier {
 	case rawQuantifierOneOrMore:
@@ -1110,19 +1198,27 @@ doneSuffixes:
 		repeatStep.isPassThrough = true
 		q.steps = append(q.steps, repeatStep)
 
-		step := &q.steps[startingStepIndex]
-		for step.alternativeIndex != NoStep && int(step.alternativeIndex) < len(q.steps)-1 {
-			step = &q.steps[step.alternativeIndex]
+		tailIdx := startingStepIndex
+		for {
+			nextAlt := q.steps[tailIdx].alternativeIndex
+			if nextAlt == NoStep || int(nextAlt) <= tailIdx || int(nextAlt) >= len(q.steps)-1 {
+				break
+			}
+			tailIdx = int(nextAlt)
 		}
-		step.alternativeIndex = uint16(len(q.steps))
-		step.alternativeIsSkip = true
+		q.steps[tailIdx].alternativeIndex = uint16(len(q.steps))
+		q.steps[tailIdx].alternativeIsSkip = true
 	case rawQuantifierZeroOrOne:
-		step := &q.steps[startingStepIndex]
-		for step.alternativeIndex != NoStep && int(step.alternativeIndex) < len(q.steps) {
-			step = &q.steps[step.alternativeIndex]
+		tailIdx := startingStepIndex
+		for {
+			nextAlt := q.steps[tailIdx].alternativeIndex
+			if nextAlt == NoStep || int(nextAlt) <= tailIdx || int(nextAlt) >= len(q.steps) {
+				break
+			}
+			tailIdx = int(nextAlt)
 		}
-		step.alternativeIndex = uint16(len(q.steps))
-		step.alternativeIsSkip = true
+		q.steps[tailIdx].alternativeIndex = uint16(len(q.steps))
+		q.steps[tailIdx].alternativeIsSkip = true
 	}
 
 	cq.mul(quantifier)
@@ -1174,15 +1270,29 @@ func CompileWithOptions(lang *Language, source string, opts CompileOptions) (*Qu
 		if e != parseErrNone {
 			return nil, &CompileError{Kind: e.errorKind(), Offset: st.offset()}
 		}
+		if pat.stepsLength == 1 {
+			// Only the DONE step was appended: a predicate-only top-level
+			// pattern emitted no matching step.
+			return nil, &CompileError{Kind: ErrorSyntax, Offset: pat.startByte}
+		}
 
 		q.captureQuantifiers = append(q.captureQuantifiers, cq)
 
-		// Pattern map population + wildcard-root skip (C/query.c:3094-3145)
+		// Pattern map population + wildcard-root skip (C/query.c:3094-3145).
+		// C/query.c:3137-3143 follows the root alternative unconditionally;
+		// this Go guard bounds the walk by the pattern's wide step count
+		// and requires forward progress (other than the uint16 wrap above
+		// 65535 steps, where stored indexes already wrap as in C).
 		wildcardRootAlt := NoStep
 		curStart := startStepIndex
+		patternMapIterations := 0
 		for {
+			patternMapIterations++
+			if patternMapIterations > int(pat.stepsLength)+2 || int(curStart) >= len(q.steps) {
+				return nil, &CompileError{Kind: ErrorStructure, Offset: pat.startByte}
+			}
 			step := &q.steps[curStart]
-			if step.symbol == wildcardSymbol && step.depth == 0 && step.field == 0 {
+			if step.symbol == wildcardSymbol && step.depth == 0 && step.field == 0 && int(curStart+1) < len(q.steps) {
 				secondStep := &q.steps[curStart+1]
 				if secondStep.symbol != wildcardSymbol && secondStep.depth == 1 && !secondStep.isImmediate {
 					wildcardRootAlt = step.alternativeIndex
@@ -1214,9 +1324,23 @@ func CompileWithOptions(lang *Language, source string, opts CompileOptions) (*Qu
 			}
 
 			if step.alternativeIndex != NoStep {
-				curStart = uint32(step.alternativeIndex)
+				nextStart := uint32(step.alternativeIndex)
+				if nextStart <= curStart {
+					if curStart >= 65536 {
+						break
+					}
+					return nil, &CompileError{Kind: ErrorStructure, Offset: pat.startByte}
+				}
+				curStart = nextStart
 			} else if wildcardRootAlt != NoStep {
-				curStart = uint32(wildcardRootAlt)
+				nextStart := uint32(wildcardRootAlt)
+				if nextStart <= curStart {
+					if curStart >= 65536 {
+						break
+					}
+					return nil, &CompileError{Kind: ErrorStructure, Offset: pat.startByte}
+				}
+				curStart = nextStart
 				wildcardRootAlt = NoStep
 			} else {
 				break

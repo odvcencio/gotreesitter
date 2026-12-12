@@ -107,9 +107,14 @@ func BuildFromAST(lang *Language, captures []string, patterns []LowerPattern) *Q
 		// Pattern map population + wildcard-root skip (C/query.c:3094-3145).
 		wildcardRootAlt := NoStep
 		curStart := startStepIndex
+		patternMapIterations := 0
 		for {
+			patternMapIterations++
+			if patternMapIterations > int(qp.stepsLength)+2 || int(curStart) >= len(q.steps) {
+				break
+			}
 			step := &q.steps[curStart]
-			if step.symbol == wildcardSymbol && step.depth == 0 && step.field == 0 && !step.isMissing && step.armPredID == 0 {
+			if step.symbol == wildcardSymbol && step.depth == 0 && step.field == 0 && !step.isMissing && step.armPredID == 0 && int(curStart+1) < len(q.steps) {
 				secondStep := &q.steps[curStart+1]
 				if secondStep.symbol != wildcardSymbol && secondStep.depth == 1 && !secondStep.isImmediate && secondStep.armPredID == 0 {
 					wildcardRootAlt = step.alternativeIndex
@@ -146,7 +151,7 @@ func BuildFromAST(lang *Language, captures []string, patterns []LowerPattern) *Q
 
 			if step.alternativeIndex != NoStep && uint32(step.alternativeIndex) > curStart {
 				curStart = uint32(step.alternativeIndex)
-			} else if wildcardRootAlt != NoStep {
+			} else if wildcardRootAlt != NoStep && uint32(wildcardRootAlt) > curStart {
 				curStart = uint32(wildcardRootAlt)
 				wildcardRootAlt = NoStep
 			} else {
@@ -282,7 +287,83 @@ func (q *Query) setLastChildOnChain(startIdx, limit int) {
 	}
 }
 
-func (q *Query) applyLowerQuantifier(startIdx int, depth uint16, quant LowerQuantifier, isInsideAlt bool) {
+// lowerAlternativeNullable reports whether an alternation arm can match
+// without consuming a node: a steps arm is nullable when every element in
+// its sequence is nullable, and a scalar arm consumes its node.
+func lowerAlternativeNullable(alt *LowerAlternative) bool {
+	if len(alt.Steps) == 0 {
+		return false
+	}
+	return lowerStepsSequenceNullable(alt.Steps, 0, len(alt.Steps))
+}
+
+// lowerStepsSequenceNullable reports whether the sibling sequence in
+// steps[start:end] (preorder LowerSteps) can match without consuming a
+// node. A synthetic sequence is nullable when every direct sibling is
+// nullable; an alternation is nullable when an arm is nullable; a
+// concrete step consumes its node. '?' and '*' permit zero consumption.
+func lowerStepsSequenceNullable(steps []LowerStep, start, end int) bool {
+	for i := start; i < end; {
+		nullable, next := lowerStepSubtreeNullable(steps, i)
+		if !nullable {
+			return false
+		}
+		if next <= i {
+			return false
+		}
+		i = next
+	}
+	return true
+}
+
+func lowerStepSubtreeNullable(steps []LowerStep, idx int) (bool, int) {
+	if idx < 0 || idx >= len(steps) {
+		return true, idx
+	}
+	root := &steps[idx]
+	endIdx := idx + 1
+	for endIdx < len(steps) && steps[endIdx].Depth > root.Depth {
+		endIdx++
+	}
+	if root.Quantifier == LowerQuantifierZeroOrOne || root.Quantifier == LowerQuantifierZeroOrMore {
+		return true, endIdx
+	}
+	bodyNullable := false
+	switch {
+	case root.Synthetic:
+		bodyNullable = lowerStepsSequenceNullable(steps, idx+1, endIdx)
+	case len(root.Alternatives) > 0:
+		for i := range root.Alternatives {
+			if lowerAlternativeNullable(&root.Alternatives[i]) {
+				bodyNullable = true
+				break
+			}
+		}
+	default:
+		bodyNullable = false
+	}
+	return bodyNullable, endIdx
+}
+
+func (q *Query) applyLowerQuantifier(startIdx int, depth uint16, quant LowerQuantifier, isInsideAlt bool, bodyNullable bool) {
+	if startIdx < 0 || startIdx >= len(q.steps) {
+		return
+	}
+	// A repetition around a nullable body would create a pass-through
+	// back edge forming an executable epsilon cycle (C/query.c:2980-3015
+	// contains the analogous links with no guard). Normalize it away
+	// for direct BuildFromAST callers, which have no error return:
+	// '+' becomes exactly one iteration (whose own '?'/'*' skip links
+	// still permit zero) and '*' becomes '?'. Consuming repetition is
+	// unchanged. This Go guard claims no C rejection.
+	if bodyNullable {
+		switch quant {
+		case LowerQuantifierOneOrMore:
+			return
+		case LowerQuantifierZeroOrMore:
+			quant = LowerQuantifierZeroOrOne
+		}
+	}
 	switch quant {
 	case LowerQuantifierOneOrMore:
 		repeatStep := newQueryStep(wildcardSymbol, depth, false)
@@ -419,7 +500,7 @@ func (q *Query) lowerStepTree(steps []LowerStep, idx int, depth uint16, isImmedi
 		if len(root.GroupCaptureIDs) > 0 {
 			q.addCapturesToChain(startIdx, limit, root.GroupCaptureIDs)
 		}
-		q.applyLowerQuantifier(startIdx, depth, root.Quantifier, isInsideAlt)
+		q.applyLowerQuantifier(startIdx, depth, root.Quantifier, isInsideAlt, lowerStepsSequenceNullable(steps, idx+1, endIdx))
 
 	case len(root.Alternatives) > 0:
 		var branchStarts []int
@@ -498,10 +579,17 @@ func (q *Query) lowerStepTree(steps []LowerStep, idx int, depth uint16, isImmedi
 		if root.AnchorAfter {
 			q.setLastChildOnChain(startIdx, limit)
 		}
+		alternationNullable := false
+		for i := range root.Alternatives {
+			if lowerAlternativeNullable(&root.Alternatives[i]) {
+				alternationNullable = true
+				break
+			}
+		}
 		if hasHoistedSkip && root.Quantifier == LowerQuantifierOne {
-			q.applyLowerQuantifier(startIdx, depth, LowerQuantifierZeroOrOne, isInsideAlt)
+			q.applyLowerQuantifier(startIdx, depth, LowerQuantifierZeroOrOne, isInsideAlt, alternationNullable)
 		} else {
-			q.applyLowerQuantifier(startIdx, depth, root.Quantifier, isInsideAlt)
+			q.applyLowerQuantifier(startIdx, depth, root.Quantifier, isInsideAlt, alternationNullable)
 		}
 
 	default:
@@ -548,7 +636,8 @@ func (q *Query) lowerStepTree(steps []LowerStep, idx int, depth uint16, isImmedi
 		for c := idx + 1; c < endIdx; {
 			c = q.lowerStepTree(steps, c, depth+1, false, isInsideAlt)
 		}
-		q.applyLowerQuantifier(startIdx, depth, root.Quantifier, isInsideAlt)
+		// A concrete scalar consumes its node, so its body is not nullable.
+		q.applyLowerQuantifier(startIdx, depth, root.Quantifier, isInsideAlt, false)
 	}
 
 	return endIdx

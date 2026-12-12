@@ -139,6 +139,10 @@ func (p *queryParser) parsePattern(depth int, parentSymbolHint Symbol) (*Pattern
 	if err := p.parsePatternBody(pat, depth, parentSymbolHint, rootIdx); err != nil {
 		return nil, err
 	}
+	bodyNullable, _ := engineQueryStepSubtreeNullable(pat.steps, rootIdx)
+	if err := p.rejectNullableRepeat(bodyNullable); err != nil {
+		return nil, err
+	}
 	if err := p.parseStepSuffix(pat, rootIdx); err != nil {
 		return nil, err
 	}
@@ -526,6 +530,90 @@ func (b *patternBodyParser) parseFieldChild(fieldName string) error {
 	return nil
 }
 
+// engineQueryStepSubtreeNullable reports whether the preorder step subtree
+// at idx can match without consuming a node, including its own quantifier.
+// A synthetic sequence is nullable when every direct sibling is nullable,
+// an alternation is nullable when an arm is nullable, a concrete step
+// consumes its node, and '?' or '*' permit zero consumption.
+func engineQueryStepSubtreeNullable(steps []QueryStep, idx int) (bool, int) {
+	if idx < 0 || idx >= len(steps) {
+		return true, idx
+	}
+	root := &steps[idx]
+	endIdx := idx + 1
+	for endIdx < len(steps) && steps[endIdx].depth > root.depth {
+		endIdx++
+	}
+	if root.quantifier == queryQuantifierZeroOrOne || root.quantifier == queryQuantifierZeroOrMore {
+		return true, endIdx
+	}
+	bodyNullable := false
+	switch {
+	case root.synthetic:
+		bodyNullable = engineQueryStepsSequenceNullable(steps, idx+1, endIdx)
+	case len(root.alternatives) > 0:
+		for i := range root.alternatives {
+			if engineAlternativeNullable(&root.alternatives[i]) {
+				bodyNullable = true
+				break
+			}
+		}
+	default:
+		bodyNullable = false
+	}
+	return bodyNullable, endIdx
+}
+
+func engineQueryStepsSequenceNullable(steps []QueryStep, start, end int) bool {
+	for i := start; i < end; {
+		nullable, next := engineQueryStepSubtreeNullable(steps, i)
+		if !nullable {
+			return false
+		}
+		if next <= i {
+			return false
+		}
+		i = next
+	}
+	return true
+}
+
+func engineAlternativeNullable(alt *alternativeSymbol) bool {
+	if len(alt.steps) == 0 {
+		return false
+	}
+	return engineQueryStepsSequenceNullable(alt.steps, 0, len(alt.steps))
+}
+
+// rejectNullableRepeat rejects a '+' or '*' suffix whose body can match
+// without consuming a node. Such a repetition would lower to a
+// pass-through back edge forming a zero-consumption cycle
+// (C/query.c:2980-3015 contains the analogous links with no guard; this
+// Go rejection claims no C rejection). Consuming repetition is unchanged.
+func (p *queryParser) rejectNullableRepeat(bodyNullable bool) error {
+	if !bodyNullable {
+		return nil
+	}
+	savedPos := p.pos
+	p.skipWhitespaceAndComments()
+	quantPos := p.pos
+	var quantifier queryQuantifier
+	ok := false
+	if p.pos < len(p.input) {
+		switch p.input[p.pos] {
+		case '+':
+			quantifier, ok = queryQuantifierOneOrMore, true
+		case '*':
+			quantifier, ok = queryQuantifierZeroOrMore, true
+		}
+	}
+	p.pos = savedPos
+	if !ok || (quantifier != queryQuantifierOneOrMore && quantifier != queryQuantifierZeroOrMore) {
+		return nil
+	}
+	return fmt.Errorf("query: repetition of nullable pattern at position %d", quantPos)
+}
+
 func (p *queryParser) parseStepSuffix(pat *Pattern, rootIdx int) error {
 	return p.parseStepSuffixInto(patternRootStep(pat, rootIdx))
 }
@@ -582,6 +670,16 @@ func (p *queryParser) parseAlternationPattern(depth int, parentSymbolHint Symbol
 	step := QueryStep{
 		depth:        depth,
 		alternatives: alts,
+	}
+	alternationNullable := false
+	for i := range step.alternatives {
+		if engineAlternativeNullable(&step.alternatives[i]) {
+			alternationNullable = true
+			break
+		}
+	}
+	if err := p.rejectNullableRepeat(alternationNullable); err != nil {
+		return nil, err
 	}
 	if err := p.parseStepSuffixInto(&step); err != nil {
 		return nil, err

@@ -933,7 +933,8 @@ func (q *Query) performAnalysis(
 
 						if doesMatch &&
 							nextStep.alternativeIndex != NoStep &&
-							nextStep.alternativeIndex > nextState.stepIndex {
+							nextStep.alternativeIndex > nextState.stepIndex &&
+							int(nextStep.alternativeIndex) < len(q.steps) {
 							nextState.stepIndex = nextStep.alternativeIndex
 							nextStep = &q.steps[nextState.stepIndex]
 						} else {
@@ -1245,15 +1246,21 @@ func (q *Query) propagateFallibility() {
 
 			guaranteed := false
 			cur := step
+			curIdx := i
 			for {
 				if cur.rootPatternGuaranteed {
 					guaranteed = true
 					break
 				}
-				if cur.alternativeIndex == NoStep || int(cur.alternativeIndex) < i {
+				// C/query.c:2066-2074 follows alternatives while
+				// alternative_index >= i, which does not terminate on a
+				// nullable repetition cycle. This Go guard follows only
+				// forward alternatives and stops on a backward, self,
+				// or out-of-range link; it claims no C rejection.
+				if cur.alternativeIndex == NoStep || int(cur.alternativeIndex) <= curIdx || int(cur.alternativeIndex) >= len(q.steps) {
 					break
 				}
-				cur = &q.steps[cur.alternativeIndex]
+				curIdx = int(cur.alternativeIndex)
 			}
 
 			if !guaranteed {
@@ -1269,10 +1276,16 @@ func (q *Query) propagateFallibility() {
 
 // stepIsFallible is C ts_query__step_is_fallible (C/query.c:3371-3389).
 func (q *Query) stepIsFallible(stepIndex uint16) bool {
+	if int(stepIndex) >= len(q.steps) {
+		return true
+	}
 	step := &q.steps[stepIndex]
 	i := uint32(stepIndex) + 1
 	var nextStep *queryStep
 	for {
+		if int(i) >= len(q.steps) {
+			return true
+		}
 		nextStep = &q.steps[i]
 		i++
 		if !nextStep.isPassThrough {
