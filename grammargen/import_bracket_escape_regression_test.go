@@ -1,8 +1,13 @@
 package grammargen
 
 import (
+	"encoding/json"
 	"fmt"
+	"reflect"
+	"strings"
 	"testing"
+
+	"github.com/odvcencio/gotreesitter"
 )
 
 func TestImportGrammarJSON_CaseInsensitiveMixedRangeBeforeHyphen(t *testing.T) {
@@ -132,4 +137,235 @@ func TestParseGrammarFile_UnmatchedInnerBracketInList(t *testing.T) {
 	if len(g.Extras) != 1 || g.Extras[0].Kind != RulePattern {
 		t.Fatalf("Extras = %#v, want one pattern", g.Extras)
 	}
+}
+
+// --- A7-26: mixed character ranges keep their original endpoints ---
+
+func TestCaseInsensitiveRangeWithNonLetterEndpoint(t *testing.T) {
+	cases := []struct {
+		pattern string
+		ranges  [][2]rune
+		singles []rune
+		negate  bool
+	}{
+		{pattern: `[a-~]`, ranges: [][2]rune{{'a', '~'}}},
+		{pattern: `[^a-~]`, ranges: [][2]rune{{'a', '~'}}, negate: true},
+		{pattern: `[0-Z]`, ranges: [][2]rune{{'0', 'Z'}}},
+		{pattern: `[^0-Z]`, ranges: [][2]rune{{'0', 'Z'}}, negate: true},
+		{pattern: `[A-z]`, ranges: [][2]rune{{'A', 'z'}}},
+		{pattern: `[^A-z]`, ranges: [][2]rune{{'A', 'z'}}, negate: true},
+		{pattern: `[Z-a-0]`, ranges: [][2]rune{{'Z', 'a'}}, singles: []rune{'-', '0'}},
+		{pattern: `[^Z-a-0]`, ranges: [][2]rune{{'Z', 'a'}}, singles: []rune{'-', '0'}, negate: true},
+		{pattern: `[\x61-\x7e]`, ranges: [][2]rune{{'a', '~'}}},
+		{pattern: `[\--Z]`, ranges: [][2]rune{{'-', 'Z'}}},
+		{pattern: `[^\--Z]`, ranges: [][2]rune{{'-', 'Z'}}, negate: true},
+		{pattern: `[\]-\x7e]`, ranges: [][2]rune{{']', '~'}}},
+		{pattern: `[a\-z]`, singles: []rune{'a', '-', 'z'}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.pattern, func(t *testing.T) {
+			inOriginal := func(r rune) bool {
+				for _, rg := range tc.ranges {
+					if r >= rg[0] && r <= rg[1] {
+						return true
+					}
+				}
+				for _, s := range tc.singles {
+					if r == s {
+						return true
+					}
+				}
+				return false
+			}
+			// Import keeps the original pattern and its i flag untouched.
+			src := fmt.Sprintf(`{"name":"ci_range_test","rules":{"source_file":{"type":"PATTERN","value":%q,"flags":"i"}}}`, tc.pattern)
+			g, err := ImportGrammarJSON([]byte(src))
+			if err != nil {
+				t.Fatalf("ImportGrammarJSON: %v", err)
+			}
+			rule := g.Rules["source_file"]
+			if rule == nil || rule.Value != tc.pattern || rule.Flags != "i" {
+				t.Fatalf("source_file = %#v, want PatFlags(%q, \"i\")", rule, tc.pattern)
+			}
+			if _, err := GenerateLanguage(g); err != nil {
+				t.Fatalf("GenerateLanguage with pattern %q: %v", tc.pattern, err)
+			}
+
+			folded := makeCaseInsensitivePattern(tc.pattern)
+			node, err := parseRegex(folded)
+			if err != nil {
+				t.Fatalf("parseRegex(folded %q from %q): %v", folded, tc.pattern, err)
+			}
+			for r := rune(0); r < 128; r++ {
+				want := inOriginal(r)
+				if r >= 'A' && r <= 'Z' {
+					want = want || inOriginal(r+32)
+				} else if r >= 'a' && r <= 'z' {
+					want = want || inOriginal(r-32)
+				}
+				if tc.negate {
+					want = !want
+				}
+				if got := classContainsRune(t, node, r); got != want {
+					t.Errorf("pattern %q folded to %q: membership of %q (%U) = %v, want %v", tc.pattern, folded, string(r), r, got, want)
+				}
+			}
+		})
+	}
+}
+
+// --- A7-27: JavaScript string decoding and regex flags ---
+
+func importJSSingleRule(t *testing.T, expr string) (*Grammar, error) {
+	t.Helper()
+	source := "module.exports = grammar({\n  name: 'literal_semantics_test',\n  rules: {\n    source_file: $ => " + expr + ",\n  },\n});\n"
+	return ImportGrammarJS([]byte(source))
+}
+
+func TestImportGrammarJSLiteralSemantics(t *testing.T) {
+	stringCases := []struct {
+		expr string
+		want string
+	}{
+		{`'a\nb'`, "a\nb"},
+		{`'a\tb'`, "a\tb"},
+		{`'a\bb'`, "a\bb"},
+		{`'a\fb'`, "a\fb"},
+		{`'a\vb'`, "a\vb"},
+		{`'a\rb'`, "a\rb"},
+		{`'a\0b'`, "a\x00b"},
+		{`'\''`, "'"},
+		{`'\"'`, "\""},
+		{`'\\'`, "\\"},
+		{`'\x41\x42'`, "AB"},
+		{`'\uD83D\uDE00'`, "\U0001F600"},
+		{"'a\\\nb'", "ab"},
+		{`"a\nb"`, "a\nb"},
+		{"`a\\tb`", "a\tb"},
+	}
+	for _, tc := range stringCases {
+		t.Run("string/"+tc.expr, func(t *testing.T) {
+			g, err := importJSSingleRule(t, tc.expr)
+			if err != nil {
+				t.Fatalf("ImportGrammarJS(%s): %v", tc.expr, err)
+			}
+			rule := g.Rules["source_file"]
+			if rule == nil || rule.Kind != RuleString || rule.Value != tc.want {
+				t.Fatalf("source_file = %#v, want Str(%q)", rule, tc.want)
+			}
+			// Equivalent resolved JSON must import to the identical rule.
+			valJSON, err := json.Marshal(tc.want)
+			if err != nil {
+				t.Fatalf("marshal want: %v", err)
+			}
+			jsonSrc := fmt.Sprintf(`{"name":"literal_semantics_test","rules":{"source_file":{"type":"STRING","value":%s}}}`, valJSON)
+			jg, err := ImportGrammarJSON([]byte(jsonSrc))
+			if err != nil {
+				t.Fatalf("ImportGrammarJSON: %v", err)
+			}
+			if !reflect.DeepEqual(rule, jg.Rules["source_file"]) {
+				t.Fatalf("JS rule %#v != JSON rule %#v for %s", rule, jg.Rules["source_file"], tc.expr)
+			}
+		})
+	}
+
+	t.Run("unicode escapes", func(t *testing.T) {
+		for _, tc := range []struct{ expr, want string }{
+			{"'\\u0041\\u0042'", "AB"},
+			{"'\\u{41}\\u{42}'", "AB"},
+		} {
+			g, err := importJSSingleRule(t, tc.expr)
+			if err != nil {
+				t.Fatalf("ImportGrammarJS(%s): %v", tc.expr, err)
+			}
+			if rule := g.Rules["source_file"]; rule == nil || rule.Value != tc.want {
+				t.Fatalf("%s: source_file = %#v, want Str(%q)", tc.expr, rule, tc.want)
+			}
+		}
+	})
+
+	t.Run("regex i flag retained", func(t *testing.T) {
+		g, err := importJSSingleRule(t, `/abc/i`)
+		if err != nil {
+			t.Fatalf("ImportGrammarJS: %v", err)
+		}
+		rule := g.Rules["source_file"]
+		if !reflect.DeepEqual(rule, PatFlags("abc", "i")) {
+			t.Fatalf("source_file = %#v, want PatFlags(%q, \"i\")", rule, "abc")
+		}
+		jg, err := ImportGrammarJSON([]byte(`{"name":"literal_semantics_test","rules":{"source_file":{"type":"PATTERN","value":"abc","flags":"i"}}}`))
+		if err != nil {
+			t.Fatalf("ImportGrammarJSON: %v", err)
+		}
+		if !reflect.DeepEqual(rule, jg.Rules["source_file"]) {
+			t.Fatalf("JS rule %#v != JSON rule %#v", rule, jg.Rules["source_file"])
+		}
+		g.TableBuilder = TableBuilderTreeSitter
+		lang, err := GenerateLanguage(g)
+		if err != nil {
+			t.Fatalf("GenerateLanguage: %v", err)
+		}
+		for _, input := range []string{"ABC", "abc", "AbC"} {
+			tree, err := gotreesitter.NewParser(lang).Parse([]byte(input))
+			if err != nil {
+				t.Fatalf("Parse(%q): %v", input, err)
+			}
+			root := tree.RootNode()
+			if root == nil || root.HasError() {
+				sexp := ""
+				if root != nil {
+					sexp = root.SExpr(lang)
+				}
+				tree.Release()
+				t.Fatalf("Parse(%q) has an error node: %s", input, sexp)
+			}
+			tree.Release()
+		}
+	})
+
+	t.Run("regex escaped slashes", func(t *testing.T) {
+		g, err := importJSSingleRule(t, `/a\/b/i`)
+		if err != nil {
+			t.Fatalf("ImportGrammarJS: %v", err)
+		}
+		if rule := g.Rules["source_file"]; !reflect.DeepEqual(rule, PatFlags(`a\/b`, "i")) {
+			t.Fatalf("source_file = %#v, want PatFlags(%q, \"i\")", rule, `a\/b`)
+		}
+		g, err = importJSSingleRule(t, `/[a\/]x/`)
+		if err != nil {
+			t.Fatalf("ImportGrammarJS: %v", err)
+		}
+		if rule := g.Rules["source_file"]; !reflect.DeepEqual(rule, Pat(`[a\/]x`)) {
+			t.Fatalf("source_file = %#v, want Pat(%q)", rule, `[a\/]x`)
+		}
+	})
+
+	t.Run("malformed strings rejected", func(t *testing.T) {
+		for _, tc := range []struct {
+			expr string
+			want string
+		}{
+			{`'a\xZZb'`, "hex"},
+			{`'a\u12'`, "unicode escape"},
+			{`'a\u{110000}'`, "unicode escape"},
+			{`'a\uD83Db'`, "surrogate"},
+			{`'a\01b'`, "octal"},
+		} {
+			if _, err := importJSSingleRule(t, tc.expr); err == nil {
+				t.Errorf("%s: ImportGrammarJS = nil error, want a malformed-escape error", tc.expr)
+			} else if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("%s: error = %q, want it to mention %q", tc.expr, err.Error(), tc.want)
+			}
+		}
+	})
+
+	t.Run("unsupported regex flags rejected", func(t *testing.T) {
+		for _, expr := range []string{`/abc/m`, `/abc/s`} {
+			if _, err := importJSSingleRule(t, expr); err == nil {
+				t.Errorf("%s: ImportGrammarJS = nil error, want an unsupported-flag error", expr)
+			} else if !strings.Contains(err.Error(), "unsupported regex flag") {
+				t.Errorf("%s: error = %q, want it to mention the unsupported regex flag", expr, err.Error())
+			}
+		}
+	})
 }
