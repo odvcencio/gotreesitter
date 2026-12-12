@@ -94,3 +94,56 @@ func TestPublishDir_FailedRenameKeepsPreviousOutput(t *testing.T) {
 		t.Fatalf("backup directories left behind: %v", backups)
 	}
 }
+
+func TestExtractWalkRejectsLinks(t *testing.T) {
+	root := t.TempDir()
+	write := func(base, rel, content string) {
+		t.Helper()
+		path := filepath.Join(base, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(root, "real.c", "int real;\n")
+	write(root, "sub/real2.c", "int real2;\n")
+	outside := t.TempDir()
+	write(outside, "secret.c", "int secret;\n")
+	links := map[string]string{
+		"link.c":     filepath.Join(root, "real.c"),
+		"external.c": filepath.Join(outside, "secret.c"),
+		"dangling.c": filepath.Join(root, "gone.c"),
+	}
+	for rel, target := range links {
+		if err := os.Symlink(target, filepath.Join(root, rel)); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "linkdir")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	files, err := walkFiles(root, []string{".c"})
+	if err != nil {
+		t.Fatalf("walkFiles: %v", err)
+	}
+	var rels []string
+	for _, f := range files {
+		rel, err := filepath.Rel(root, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rels = append(rels, filepath.ToSlash(rel))
+	}
+	want := []string{"real.c", "sub/real2.c"}
+	if len(rels) != len(want) {
+		t.Fatalf("walkFiles = %v, want %v", rels, want)
+	}
+	for i := range want {
+		if rels[i] != want[i] {
+			t.Fatalf("walkFiles = %v, want %v", rels, want)
+		}
+	}
+}

@@ -2,13 +2,13 @@ package main
 
 import (
 	"bufio"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -54,6 +54,10 @@ type corpusFile struct {
 	RelPath    string
 	Size       int64
 	SourceRoot string
+	// UndersizedWitness marks a candidate admitted below the configured
+	// small minimum only through an explicit exception (exact-path
+	// selection or the CMake highlight witness), never ordinary files.
+	UndersizedWitness bool
 }
 
 type corpusManifest struct {
@@ -81,6 +85,7 @@ type corpusManifestEntry struct {
 	SourceCommit string `json:"source_commit"`
 	SourcePath   string `json:"source_path"`
 	OutputPath   string `json:"output_path"`
+	Undersized   bool   `json:"undersized,omitempty"`
 }
 
 func main() {
@@ -188,14 +193,14 @@ func main() {
 		MaxFilesPerBucket: maxFilesPerBucket,
 		Entries:           make([]corpusManifestEntry, 0, len(languages)*3*maxFilesPerBucket),
 	}
+	var existingManifest corpusManifest
+	var hasExistingManifest bool
 	if mergeExisting {
 		existing, ok, err := loadExistingCorpusManifest(manifestPath)
 		if err != nil {
 			fatalf("load existing manifest: %v", err)
 		}
-		if ok {
-			manifest = mergeExistingCorpusManifest(existing, manifest, languages)
-		}
+		existingManifest, hasExistingManifest = existing, ok
 	}
 
 	repoRoot := filepath.Join(workDir, "repos")
@@ -204,17 +209,24 @@ func main() {
 	}
 	repoMetaCache := map[string]repoMetadata{}
 
+	successfulLanguages := make([]string, 0, len(languages))
+	failedLanguages := make([]string, 0)
+	markFailed := func(lang string) {
+		manifest.Missing = append(manifest.Missing, lang)
+		failedLanguages = append(failedLanguages, lang)
+	}
+
 	for _, lang := range languages {
 		entry, ok := lockEntries[lang]
 		if !ok {
-			manifest.Missing = append(manifest.Missing, lang)
+			markFailed(lang)
 			fmt.Fprintf(os.Stderr, "[warn] language %q missing from lock; skipping\n", lang)
 			continue
 		}
 
 		repoDir := filepath.Join(repoRoot, safeName(lang+"-"+shortCommit(entry.Commit)))
 		if err := checkoutRepoAtCommit(entry.RepoURL, entry.Commit, repoDir); err != nil {
-			manifest.Missing = append(manifest.Missing, lang)
+			markFailed(lang)
 			fmt.Fprintf(os.Stderr, "[warn] checkout failed for %q: %v\n", lang, err)
 			continue
 		}
@@ -227,13 +239,14 @@ func main() {
 			repoRoot,
 			repoCachePath,
 			maxBytes,
+			minSmallBytes,
 			minMediumBytes,
 			minLargeBytes,
 			includeFixtures,
 			externalOnly,
 		)
 		if err != nil {
-			manifest.Missing = append(manifest.Missing, lang)
+			markFailed(lang)
 			fmt.Fprintf(os.Stderr, "[warn] collect candidates failed for %q: %v\n", lang, err)
 			continue
 		}
@@ -241,50 +254,44 @@ func main() {
 			fmt.Fprintf(os.Stderr, "[warn] %s\n", warning)
 		}
 		if len(candidates) == 0 {
-			manifest.Missing = append(manifest.Missing, lang)
+			markFailed(lang)
 			fmt.Fprintf(os.Stderr, "[warn] no corpus candidates for %q\n", lang)
 			continue
 		}
 
 		selected := selectFilesByBucket(candidates, maxFilesPerBucket, minSmallBytes, minMediumBytes, minLargeBytes)
 		if len(selected) == 0 {
-			manifest.Missing = append(manifest.Missing, lang)
+			markFailed(lang)
 			fmt.Fprintf(os.Stderr, "[warn] no selected corpus files for %q\n", lang)
 			continue
 		}
 
-		langOutDir, err := resetCorpusLanguageOutput(outDir, lang)
+		stageDir, err := createCorpusLanguageStage(outDir, lang)
 		if err != nil {
-			fatalf("reset output directory for %q: %v", lang, err)
+			markFailed(lang)
+			fmt.Fprintf(os.Stderr, "[warn] stage output for %q failed: %v\n", lang, err)
+			continue
 		}
-		usedNames := make(map[string]bool)
-		for _, sf := range selected {
-			content, err := os.ReadFile(sf.AbsPath)
-			if err != nil {
-				fatalf("read selected file %q: %v", sf.AbsPath, err)
-			}
-			outputs := materializeCorpusOutputs(sf, content)
-			for _, out := range outputs {
-				sum := sha256.Sum256(out.Content)
-				name := disambiguateOutputName(usedNames, sf.RelPath, out.Name)
-				usedNames[name] = true
-				outputPath := filepath.Join(langOutDir, name)
-				if err := os.WriteFile(outputPath, out.Content, 0o644); err != nil {
-					fatalf("write %s: %v", outputPath, err)
-				}
-				manifest.Entries = append(manifest.Entries, corpusManifestEntry{
-					Language:     lang,
-					Bucket:       sf.Bucket,
-					Bytes:        int64(len(out.Content)),
-					SHA256:       hex.EncodeToString(sum[:]),
-					SourceRepo:   sourceRepoURL(sf.corpusFile, repoDir, entry, repoMetaCache),
-					SourceCommit: sourceRepoCommit(sf.corpusFile, repoDir, entry, repoMetaCache),
-					SourcePath:   sf.RelPath,
-					OutputPath:   outputPath,
-				})
-			}
+		entries, err := writeSelectedCorpusFilesToStage(stageDir, lang, selected, repoDir, entry, repoMetaCache, maxBytes)
+		if err != nil {
+			_ = os.RemoveAll(stageDir)
+			markFailed(lang)
+			fmt.Fprintf(os.Stderr, "[warn] materialize %q failed (prior generation preserved): %v\n", lang, err)
+			continue
 		}
+		if err := publishCorpusLanguageOutput(stageDir, outDir, lang); err != nil {
+			_ = os.RemoveAll(stageDir)
+			markFailed(lang)
+			fmt.Fprintf(os.Stderr, "[warn] publish %q failed (prior generation preserved): %v\n", lang, err)
+			continue
+		}
+		manifest.Entries = append(manifest.Entries, entries...)
+		successfulLanguages = append(successfulLanguages, lang)
 		fmt.Printf("[ok] %s: selected=%d candidates=%d\n", lang, len(selected), len(candidates))
+	}
+
+	if mergeExisting && hasExistingManifest {
+		manifest = corpusManifestAfterRefresh(existingManifest, manifest, successfulLanguages)
 	}
 
 	sort.Slice(manifest.Entries, func(i, j int) bool {
@@ -299,11 +306,7 @@ func main() {
 	})
 	sort.Strings(manifest.Missing)
 
-	data, err := json.MarshalIndent(manifest, "", "  ")
-	if err != nil {
-		fatalf("marshal manifest: %v", err)
-	}
-	if err := os.WriteFile(manifestPath, data, 0o644); err != nil {
+	if err := writeCorpusManifestAtomic(manifestPath, manifest); err != nil {
 		fatalf("write manifest: %v", err)
 	}
 
@@ -313,6 +316,9 @@ func main() {
 	fmt.Printf("Entries selected: %d\n", len(manifest.Entries))
 	if len(manifest.Missing) > 0 {
 		fmt.Printf("Missing/failed: %d (%s)\n", len(manifest.Missing), strings.Join(manifest.Missing, ", "))
+	}
+	if len(failedLanguages) > 0 {
+		fatalf("corpus refresh failed for %d language(s): %s (prior published generations preserved)", len(failedLanguages), strings.Join(failedLanguages, ", "))
 	}
 }
 
@@ -392,6 +398,177 @@ func mergeExistingCorpusManifest(existing, current corpusManifest, replaceLangua
 	return merged
 }
 
+// corpusManifestAfterRefresh merges a refresh result into the existing
+// manifest, replacing only languages that published successfully. Failed
+// languages keep their prior entries (and are reported in Missing by the
+// caller); their prior directories are never touched on failure.
+func corpusManifestAfterRefresh(existing, current corpusManifest, successfulLanguages []string) corpusManifest {
+	return mergeExistingCorpusManifest(existing, current, successfulLanguages)
+}
+
+func writeCorpusManifestAtomic(path string, manifest corpusManifest) error {
+	data, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".manifest-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, path)
+}
+
+func corpusLanguageOutputPath(outDir, lang string) (string, error) {
+	cleanName := safeName(lang)
+	if cleanName != lang || cleanName == "file" {
+		return "", fmt.Errorf("unsafe language name %q", lang)
+	}
+	absOut, err := filepath.Abs(outDir)
+	if err != nil {
+		return "", err
+	}
+	absTarget, err := filepath.Abs(filepath.Join(outDir, cleanName))
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(absOut, absTarget)
+	if err != nil {
+		return "", err
+	}
+	if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("language output %q escapes %q", absTarget, absOut)
+	}
+	return absTarget, nil
+}
+
+// createCorpusLanguageStage creates a fresh staging directory beside the
+// language destination (same filesystem, for atomic rename publication).
+func createCorpusLanguageStage(outDir, lang string) (string, error) {
+	if _, err := corpusLanguageOutputPath(outDir, lang); err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		return "", err
+	}
+	return os.MkdirTemp(outDir, ".stage-"+safeName(lang)+"-*")
+}
+
+// renameCorpusDir is replaced in tests to simulate a failed publish.
+var renameCorpusDir = os.Rename
+
+// publishCorpusLanguageOutput moves a staged language directory into place.
+// An existing destination is first moved to a sibling backup and restored if
+// the final rename fails, so a failed publish never loses the prior
+// generation. Directory rename and manifest rename are separate operations;
+// the manifest is written (atomically) only after all publishes.
+func publishCorpusLanguageOutput(stagedDir, outDir, lang string) error {
+	finalPath, err := corpusLanguageOutputPath(outDir, lang)
+	if err != nil {
+		return err
+	}
+	if filepath.Clean(stagedDir) == filepath.Clean(finalPath) {
+		return fmt.Errorf("staging directory %q is the publish destination", stagedDir)
+	}
+	backup := ""
+	if _, err := os.Lstat(finalPath); err == nil {
+		var suffix [4]byte
+		if _, err := rand.Read(suffix[:]); err != nil {
+			return err
+		}
+		backup = finalPath + ".prev-" + hex.EncodeToString(suffix[:])
+		if err := renameCorpusDir(finalPath, backup); err != nil {
+			return err
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if err := renameCorpusDir(stagedDir, finalPath); err != nil {
+		if backup != "" {
+			if rerr := renameCorpusDir(backup, finalPath); rerr != nil {
+				return fmt.Errorf("publish %s: %w (restore from %s failed: %v)", finalPath, err, backup, rerr)
+			}
+		}
+		return err
+	}
+	if backup != "" {
+		if err := os.RemoveAll(backup); err != nil {
+			fmt.Fprintf(os.Stderr, "[warn] published %s but could not remove backup %s: %v\n", finalPath, backup, err)
+		}
+	}
+	return nil
+}
+
+// readSelectedCorpusContent reads a selected candidate through the trusted
+// path: primary-repo files must match their pinned blob byte for byte and are
+// read from the pinned commit; other files are read as contained regular
+// files bounded by maxBytes.
+func readSelectedCorpusContent(cf corpusFile, primaryRoot string, entry lockEntry, maxBytes int) ([]byte, error) {
+	root := cf.SourceRoot
+	if root == "" {
+		return nil, fmt.Errorf("candidate %q has no source root", cf.RelPath)
+	}
+	relSlash := filepath.ToSlash(cf.RelPath)
+	if primaryRoot != "" && sameDir(root, primaryRoot) && strings.TrimSpace(entry.Commit) != "" {
+		if err := realcorpus.VerifyRegularFileMatchesCommitted(root, entry.Commit, relSlash); err != nil {
+			return nil, err
+		}
+		return realcorpus.ReadCommittedFile(root, entry.Commit, relSlash, int64(maxBytes))
+	}
+	return realcorpus.ReadRegularSourceBounded(root, relSlash, int64(maxBytes))
+}
+
+// writeSelectedCorpusFilesToStage materializes selected files into stageDir
+// (a direct child of the corpus output directory) and returns manifest
+// entries addressed at their final published paths. On any error nothing is
+// published and the caller discards the staging directory.
+func writeSelectedCorpusFilesToStage(stageDir, lang string, selected []selectedCorpusFile, primaryRoot string, entry lockEntry, repoMetaCache map[string]repoMetadata, maxBytes int) ([]corpusManifestEntry, error) {
+	if repoMetaCache == nil {
+		repoMetaCache = map[string]repoMetadata{}
+	}
+	outDir := filepath.Dir(filepath.Clean(stageDir))
+	finalDir := filepath.Join(outDir, lang)
+	entries := make([]corpusManifestEntry, 0, len(selected))
+	usedNames := make(map[string]bool)
+	for _, sf := range selected {
+		content, err := readSelectedCorpusContent(sf.corpusFile, primaryRoot, entry, maxBytes)
+		if err != nil {
+			return nil, fmt.Errorf("read selected file %q: %w", sf.RelPath, err)
+		}
+		outputs := materializeCorpusOutputs(sf, content)
+		for _, out := range outputs {
+			sum := sha256.Sum256(out.Content)
+			name := disambiguateOutputName(usedNames, sf.RelPath, out.Name)
+			usedNames[name] = true
+			outputPath := filepath.Join(finalDir, name)
+			if err := os.WriteFile(filepath.Join(stageDir, name), out.Content, 0o644); err != nil {
+				return nil, fmt.Errorf("write %s: %w", outputPath, err)
+			}
+			entries = append(entries, corpusManifestEntry{
+				Language:     lang,
+				Bucket:       sf.Bucket,
+				Bytes:        int64(len(out.Content)),
+				SHA256:       hex.EncodeToString(sum[:]),
+				SourceRepo:   sourceRepoURL(sf.corpusFile, primaryRoot, entry, repoMetaCache),
+				SourceCommit: sourceRepoCommit(sf.corpusFile, primaryRoot, entry, repoMetaCache),
+				SourcePath:   sf.RelPath,
+				OutputPath:   outputPath,
+				Undersized:   sf.UndersizedWitness,
+			})
+		}
+	}
+	return entries, nil
+}
+
 func sortedUnion(left, right []string) []string {
 	return sortedUnique(append(append([]string(nil), left...), right...))
 }
@@ -419,16 +596,46 @@ type repoMetadata struct {
 	Commit string
 }
 
+// primarySourceMetadata returns the lock identity for a primary-repo file
+// only when the checkout verifies against that lock; otherwise it returns
+// the observed remote/HEAD, never the lock values unverified.
+func primarySourceMetadata(cf corpusFile, primaryRoot string, entry lockEntry, cache map[string]repoMetadata) repoMetadata {
+	root := filepath.Clean(cf.SourceRoot)
+	key := "primary:" + root
+	if meta, ok := cache[key]; ok {
+		return meta
+	}
+	meta := repoMetadata{URL: entry.RepoURL, Commit: entry.Commit}
+	if id, err := realcorpus.VerifyCheckout(root, entry.RepoURL, entry.Commit); err != nil {
+		meta.URL = id.ActualRemote
+		if meta.URL == "" {
+			meta.URL = "local:" + filepath.Base(root)
+		}
+		meta.Commit = id.ActualCommit
+		if meta.Commit == "" {
+			meta.Commit = inferredLocalCacheCommit(filepath.Base(root))
+		}
+	}
+	cache[key] = meta
+	return meta
+}
+
 func sourceRepoURL(cf corpusFile, primaryRoot string, entry lockEntry, cache map[string]repoMetadata) string {
-	if cf.SourceRoot == "" || sameDir(cf.SourceRoot, primaryRoot) {
+	if cf.SourceRoot == "" {
 		return entry.RepoURL
+	}
+	if sameDir(cf.SourceRoot, primaryRoot) {
+		return primarySourceMetadata(cf, primaryRoot, entry, cache).URL
 	}
 	return repoMetadataForRoot(cf.SourceRoot, cache).URL
 }
 
 func sourceRepoCommit(cf corpusFile, primaryRoot string, entry lockEntry, cache map[string]repoMetadata) string {
-	if cf.SourceRoot == "" || sameDir(cf.SourceRoot, primaryRoot) {
+	if cf.SourceRoot == "" {
 		return entry.Commit
+	}
+	if sameDir(cf.SourceRoot, primaryRoot) {
+		return primarySourceMetadata(cf, primaryRoot, entry, cache).Commit
 	}
 	return repoMetadataForRoot(cf.SourceRoot, cache).Commit
 }
@@ -722,11 +929,33 @@ func checkoutRepoAtCommit(repoURL, commit, dstDir string) error {
 		return errors.New("empty repo URL or commit")
 	}
 	if _, err := os.Stat(dstDir); err == nil {
+		// Reused destinations must verify against the lock identity
+		// (top-level directory, canonical origin, exact HEAD, no tracked
+		// modifications); an arbitrary existing directory never passes.
+		if _, err := realcorpus.VerifyCheckout(dstDir, repoURL, commit); err != nil {
+			return fmt.Errorf("existing checkout %s does not verify: %w", dstDir, err)
+		}
 		return nil
-	}
-	if err := os.MkdirAll(dstDir, 0o755); err != nil {
+	} else if !os.IsNotExist(err) {
 		return err
 	}
+	parent := filepath.Dir(filepath.Clean(dstDir))
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return err
+	}
+	// Initialize beside the destination and publish by rename only after
+	// the staged checkout verifies, so a failed init leaves no partial
+	// destination behind.
+	stageDir, err := os.MkdirTemp(parent, ".checkout-*")
+	if err != nil {
+		return err
+	}
+	published := false
+	defer func() {
+		if !published {
+			_ = os.RemoveAll(stageDir)
+		}
+	}()
 	run := func(args ...string) error {
 		cmd := exec.Command("git", args...)
 		out, err := cmd.CombinedOutput()
@@ -761,18 +990,25 @@ func checkoutRepoAtCommit(repoURL, commit, dstDir string) error {
 		}
 		return lastErr
 	}
-	if err := run("-C", dstDir, "init"); err != nil {
+	if err := run("-C", stageDir, "init"); err != nil {
 		return fmt.Errorf("git init: %w", err)
 	}
-	if err := run("-C", dstDir, "remote", "add", "origin", repoURL); err != nil {
+	if err := run("-C", stageDir, "remote", "add", "origin", repoURL); err != nil {
 		return fmt.Errorf("git remote add: %w", err)
 	}
-	if err := runRetry(5, "-C", dstDir, "fetch", "--depth=1", "origin", commit); err != nil {
+	if err := runRetry(5, "-C", stageDir, "fetch", "--depth=1", "origin", commit); err != nil {
 		return fmt.Errorf("git fetch %s: %w", shortCommit(commit), err)
 	}
-	if err := run("-C", dstDir, "checkout", "--detach", "FETCH_HEAD"); err != nil {
+	if err := run("-C", stageDir, "checkout", "--detach", "FETCH_HEAD"); err != nil {
 		return fmt.Errorf("git checkout: %w", err)
 	}
+	if _, err := realcorpus.VerifyCheckout(stageDir, repoURL, commit); err != nil {
+		return fmt.Errorf("staged checkout does not verify: %w", err)
+	}
+	if err := os.Rename(stageDir, dstDir); err != nil {
+		return err
+	}
+	published = true
 	return nil
 }
 
@@ -785,12 +1021,26 @@ func collectCandidatesWithNames(repoDir string, exts, names []string, maxBytes i
 }
 
 func collectCandidatesWithMatchers(repoDir string, exts, names, paths []string, maxBytes int, includeFixtures bool) ([]corpusFile, error) {
-	return collectCandidatesWithMatchersFromRoot(repoDir, repoDir, exts, names, paths, maxBytes, includeFixtures)
+	return collectCandidatesWithMatchersFromRoot(repoDir, repoDir, exts, names, paths, maxBytes, defaultSmallMin, includeFixtures)
 }
 
-func collectCandidatesWithMatchersFromRoot(sourceRoot, walkRoot string, exts, names, paths []string, maxBytes int, includeFixtures bool) ([]corpusFile, error) {
+type candidateWalkKind int
+
+const (
+	walkOrdinary candidateWalkKind = iota
+	walkPriority
+	walkFixture
+)
+
+func collectCandidatesWithMatchersFromRoot(sourceRoot, walkRoot string, exts, names, paths []string, maxBytes int, minSmallBytes int, includeFixtures bool) ([]corpusFile, error) {
+	if minSmallBytes <= 0 {
+		minSmallBytes = defaultSmallMin
+	}
 	seen := map[string]struct{}{}
 	out := make([]corpusFile, 0, 256)
+	// The canonical matcher is authoritative for every ordinary source
+	// path, in priority directories and the general walk alike.
+	matcher := realcorpus.NewFileMatcherFromParts(exts, names, paths)
 	extSet := map[string]struct{}{}
 	for _, ext := range exts {
 		extSet[strings.ToLower(strings.TrimSpace(ext))] = struct{}{}
@@ -824,31 +1074,43 @@ func collectCandidatesWithMatchersFromRoot(sourceRoot, walkRoot string, exts, na
 		}
 	}
 
-	addFile := func(absPath string, d fs.DirEntry, requireKnownExt bool) {
+	addFile := func(absPath string, d fs.DirEntry, kind candidateWalkKind) {
 		if d.IsDir() {
 			return
 		}
-		rel, err := filepath.Rel(sourceRoot, absPath)
-		if err != nil {
+		if d.Type()&fs.ModeSymlink != 0 {
 			return
 		}
-		relSlash := normalizeRelativeMatcherPath(rel)
-		_, pathMatched := pathSet[relSlash]
-		base := strings.ToLower(filepath.Base(absPath))
-		if !pathMatched && requireKnownExt && len(extSet) > 0 {
-			if !pathHasAllowedExtension(absPath, extSet) {
-				if _, ok := nameSet[base]; !ok {
-					return
-				}
-			}
+		rel, err := filepath.Rel(sourceRoot, absPath)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return
 		}
-		if !pathMatched && requireKnownExt && len(extSet) == 0 && len(nameSet) > 0 {
-			if _, ok := nameSet[base]; !ok {
+		relSlash := filepath.ToSlash(rel)
+		_, pathMatched := pathSet[normalizeRelativeMatcherPath(rel)]
+		switch kind {
+		case walkFixture:
+			// Explicit fixture discovery for tree-sitter corpus text; this
+			// is the only path that may admit files the ordinary matcher
+			// would reject, and only under includeFixtures roots.
+			if !isFixtureDiscoveryPath(relSlash) || !looksCorpusCandidatePath(relSlash, includeFixtures, nameSet) {
 				return
 			}
-		}
-		if !pathMatched && !looksCorpusCandidatePath(relSlash, includeFixtures, nameSet) {
-			return
+		case walkPriority:
+			if !matcher.Empty() {
+				if !matcher.Matches(relSlash) || !looksCorpusCandidatePath(relSlash, includeFixtures, nameSet) {
+					return
+				}
+			} else if !looksCorpusCandidatePath(relSlash, includeFixtures, nameSet) {
+				return
+			}
+		default:
+			if !matcher.Empty() {
+				if !matcher.Matches(relSlash) || !looksCorpusCandidatePath(relSlash, includeFixtures, nameSet) {
+					return
+				}
+			} else if !looksGenericSourcePath(relSlash, includeFixtures) {
+				return
+			}
 		}
 		if _, ok := seen[rel]; ok {
 			return
@@ -858,48 +1120,55 @@ func collectCandidatesWithMatchersFromRoot(sourceRoot, walkRoot string, exts, na
 			noteSkip(absPath, err)
 			return
 		}
+		if !info.Mode().IsRegular() {
+			return
+		}
 		size := info.Size()
 		if size > int64(maxBytes) {
 			return
 		}
-		if size < defaultSmallMin && !pathMatched && !allowUndersizedSourceCandidate(rel, extSet, nameSet) {
+		// The configured minimum governs the source container file; corpus
+		// snippets split from it at materialization may be smaller.
+		undersized := size < int64(minSmallBytes)
+		if undersized && !pathMatched && !allowUndersizedSourceCandidate(relSlash, extSet, nameSet) {
 			return
 		}
-		if !looksText(absPath) {
+		if !realcorpus.LooksTextRegularSource(sourceRoot, relSlash) {
 			return
 		}
 		seen[rel] = struct{}{}
 		out = append(out, corpusFile{
-			AbsPath:    absPath,
-			RelPath:    rel,
-			Size:       size,
-			SourceRoot: sourceRoot,
+			AbsPath:           absPath,
+			RelPath:           rel,
+			Size:              size,
+			SourceRoot:        sourceRoot,
+			UndersizedWitness: undersized,
 		})
 	}
 
 	type priorityDir struct {
-		path            string
-		requireKnownExt bool
+		path string
+		kind candidateWalkKind
 	}
 	priorityDirs := []priorityDir{
-		{path: "examples", requireKnownExt: true},
-		{path: "example", requireKnownExt: true},
-		{path: "samples", requireKnownExt: true},
-		{path: "spec", requireKnownExt: false},
+		{path: "examples", kind: walkPriority},
+		{path: "example", kind: walkPriority},
+		{path: "samples", kind: walkPriority},
+		{path: "spec", kind: walkPriority},
 	}
 	if includeFixtures {
 		priorityDirs = append([]priorityDir{
-			{path: "test/corpus", requireKnownExt: false},
-			{path: "tests/corpus", requireKnownExt: false},
-			{path: "corpus", requireKnownExt: false},
-			{path: "test/fixtures", requireKnownExt: false},
-			{path: "tests/fixtures", requireKnownExt: false},
-			{path: "fixtures", requireKnownExt: false},
+			{path: "test/corpus", kind: walkFixture},
+			{path: "tests/corpus", kind: walkFixture},
+			{path: "corpus", kind: walkFixture},
+			{path: "test/fixtures", kind: walkFixture},
+			{path: "tests/fixtures", kind: walkFixture},
+			{path: "fixtures", kind: walkFixture},
 		}, priorityDirs...)
 	}
 	for _, dir := range priorityDirs {
 		root := filepath.Join(walkRoot, filepath.FromSlash(dir.path))
-		if st, err := os.Stat(root); err != nil || !st.IsDir() {
+		if st, err := os.Lstat(root); err != nil || st.Mode()&fs.ModeSymlink != 0 || !st.IsDir() {
 			continue
 		}
 		_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -910,7 +1179,7 @@ func collectCandidatesWithMatchersFromRoot(sourceRoot, walkRoot string, exts, na
 			if d.IsDir() {
 				return nil
 			}
-			addFile(path, d, dir.requireKnownExt)
+			addFile(path, d, dir.kind)
 			return nil
 		})
 	}
@@ -924,6 +1193,9 @@ func collectCandidatesWithMatchersFromRoot(sourceRoot, walkRoot string, exts, na
 			noteSkip(path, err)
 			return nil
 		}
+		if path != walkRoot && d.Type()&fs.ModeSymlink != 0 {
+			return nil
+		}
 		if d.IsDir() {
 			base := strings.ToLower(d.Name())
 			switch base {
@@ -933,29 +1205,7 @@ func collectCandidatesWithMatchersFromRoot(sourceRoot, walkRoot string, exts, na
 				return nil
 			}
 		}
-		rel, err := filepath.Rel(sourceRoot, path)
-		if err != nil {
-			return nil
-		}
-		_, pathMatched := pathSet[normalizeRelativeMatcherPath(rel)]
-		if len(extSet) > 0 {
-			if !pathHasAllowedExtension(path, extSet) {
-				base := strings.ToLower(filepath.Base(path))
-				if _, ok := nameSet[base]; !ok && !pathMatched {
-					return nil
-				}
-			}
-		} else if len(nameSet) > 0 || len(pathSet) > 0 {
-			base := strings.ToLower(filepath.Base(path))
-			if _, ok := nameSet[base]; !ok && !pathMatched {
-				return nil
-			}
-		} else {
-			if !looksGenericSourcePath(rel, includeFixtures) {
-				return nil
-			}
-		}
-		addFile(path, d, false)
+		addFile(path, d, walkOrdinary)
 		return nil
 	})
 	if rootErr != nil {
@@ -983,6 +1233,7 @@ func collectLanguageCorpusCandidates(
 	repoRoot string,
 	repoCachePath string,
 	maxBytes int,
+	minSmallBytes int,
 	minMediumBytes int,
 	minLargeBytes int,
 	includeFixtures bool,
@@ -992,7 +1243,7 @@ func collectLanguageCorpusCandidates(
 	var candidates []corpusFile
 	var err error
 	if !externalOnly {
-		candidates, err = collectCandidatesWithMatchers(repoDir, candidateExts, candidateNames, candidatePaths, maxBytes, includeFixtures)
+		candidates, err = collectCandidatesWithMatchersFromRoot(repoDir, repoDir, candidateExts, candidateNames, candidatePaths, maxBytes, minSmallBytes, includeFixtures)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1000,7 +1251,7 @@ func collectLanguageCorpusCandidates(
 
 	var warnings []string
 	if externalOnly || needsRepoCacheFallback(candidates, minMediumBytes, minLargeBytes) {
-		extra, err := collectCandidatesFromProfileSources(profileSources[lang], repoRoot, candidateExts, candidateNames, candidatePaths, maxBytes, includeFixtures)
+		extra, err := collectCandidatesFromProfileSources(profileSources[lang], repoRoot, candidateExts, candidateNames, candidatePaths, maxBytes, minSmallBytes, includeFixtures)
 		if err != nil {
 			warnings = append(warnings, fmt.Sprintf("profile-source fallback failed for %q: %v", lang, err))
 		} else if len(extra) > 0 {
@@ -1008,7 +1259,7 @@ func collectLanguageCorpusCandidates(
 		}
 	}
 	if externalOnly || needsRepoCacheFallback(candidates, minMediumBytes, minLargeBytes) {
-		extra, err := collectCandidatesFromRepoCache(repoCachePath, repoDir, candidateExts, candidateNames, candidatePaths, maxBytes, includeFixtures)
+		extra, err := collectCandidatesFromRepoCache(repoCachePath, repoDir, candidateExts, candidateNames, candidatePaths, maxBytes, minSmallBytes, includeFixtures)
 		if err != nil {
 			warnings = append(warnings, fmt.Sprintf("repo-cache fallback failed for %q: %v", lang, err))
 		} else if len(extra) > 0 {
@@ -1018,7 +1269,7 @@ func collectLanguageCorpusCandidates(
 	return candidates, warnings, nil
 }
 
-func collectCandidatesFromProfileSources(sources []profileSource, checkoutRoot string, exts []string, names []string, paths []string, maxBytes int, includeFixtures bool) ([]corpusFile, error) {
+func collectCandidatesFromProfileSources(sources []profileSource, checkoutRoot string, exts []string, names []string, paths []string, maxBytes int, minSmallBytes int, includeFixtures bool) ([]corpusFile, error) {
 	if len(sources) == 0 {
 		return nil, nil
 	}
@@ -1032,13 +1283,14 @@ func collectCandidatesFromProfileSources(sources []profileSource, checkoutRoot s
 		}
 		walkRoot := repoDir
 		if strings.TrimSpace(src.Subdir) != "" {
-			walkRoot = filepath.Join(repoDir, filepath.FromSlash(src.Subdir))
-			if st, err := os.Stat(walkRoot); err != nil || !st.IsDir() {
-				failures = append(failures, fmt.Sprintf("%s@%s: missing subdir %q", src.RepoURL, shortCommit(src.Commit), src.Subdir))
+			resolved, err := realcorpus.ResolveContainedDir(repoDir, src.Subdir)
+			if err != nil {
+				failures = append(failures, fmt.Sprintf("%s@%s: invalid subdir %q: %v", src.RepoURL, shortCommit(src.Commit), src.Subdir, err))
 				continue
 			}
+			walkRoot = resolved
 		}
-		candidates, err := collectCandidatesWithMatchersFromRoot(repoDir, walkRoot, exts, names, paths, maxBytes, includeFixtures)
+		candidates, err := collectCandidatesWithMatchersFromRoot(repoDir, walkRoot, exts, names, paths, maxBytes, minSmallBytes, includeFixtures)
 		if err != nil {
 			failures = append(failures, fmt.Sprintf("%s@%s: %v", src.RepoURL, shortCommit(src.Commit), err))
 			continue
@@ -1051,7 +1303,7 @@ func collectCandidatesFromProfileSources(sources []profileSource, checkoutRoot s
 	return out, nil
 }
 
-func collectCandidatesFromRepoCache(repoCachePath, primaryRepoDir string, exts []string, names []string, paths []string, maxBytes int, includeFixtures bool) ([]corpusFile, error) {
+func collectCandidatesFromRepoCache(repoCachePath, primaryRepoDir string, exts []string, names []string, paths []string, maxBytes int, minSmallBytes int, includeFixtures bool) ([]corpusFile, error) {
 	if strings.TrimSpace(repoCachePath) == "" {
 		return nil, nil
 	}
@@ -1065,7 +1317,7 @@ func collectCandidatesFromRepoCache(repoCachePath, primaryRepoDir string, exts [
 		if sameDir(root, primaryRepoDir) || filepath.Base(filepath.Clean(root)) == primaryBase {
 			continue
 		}
-		candidates, err := collectCandidatesWithMatchers(root, exts, names, paths, maxBytes, includeFixtures)
+		candidates, err := collectCandidatesWithMatchersFromRoot(root, root, exts, names, paths, maxBytes, minSmallBytes, includeFixtures)
 		if err != nil {
 			continue
 		}
@@ -1225,19 +1477,6 @@ func registryExtensionsForLanguage(lang string) []string {
 	return nil
 }
 
-func pathHasAllowedExtension(path string, extSet map[string]struct{}) bool {
-	path = strings.ToLower(filepath.ToSlash(path))
-	for ext := range extSet {
-		if ext == "" {
-			continue
-		}
-		if strings.HasSuffix(path, strings.ToLower(ext)) {
-			return true
-		}
-	}
-	return false
-}
-
 func allowUndersizedSourceCandidate(rel string, extSet, nameSet map[string]struct{}) bool {
 	rel = strings.ToLower(filepath.ToSlash(rel))
 	if !isAllowedSourceTestPath(rel) {
@@ -1369,11 +1608,28 @@ func isRepeatedLine(line string, want rune) bool {
 	return true
 }
 
+// isFixtureDiscoveryPath reports whether a path lives under a tree-sitter
+// corpus or fixture directory. It is only consulted for explicit fixture
+// walks (includeFixtures); ordinary sources never use it.
+func isFixtureDiscoveryPath(relPath string) bool {
+	rel := strings.ToLower(filepath.ToSlash(relPath))
+	for _, part := range strings.Split(rel, "/") {
+		if part == "corpus" || part == "fixtures" || part == "fixture" {
+			return true
+		}
+	}
+	return false
+}
+
 func looksCorpusCandidatePath(relPath string, includeFixtures bool, specialNames map[string]struct{}) bool {
 	rel := strings.ToLower(filepath.ToSlash(relPath))
 	base := strings.ToLower(filepath.Base(rel))
 	if strings.HasPrefix(base, ".") {
-		return false
+		// Dot-prefixed basenames are admitted only when the canonical
+		// matcher explicitly names them (e.g. ".tmux.conf").
+		if _, ok := specialNames[base]; !ok {
+			return false
+		}
 	}
 	switch base {
 	case "readme", "readme.md", "readme.txt",
@@ -1477,12 +1733,12 @@ func looksGenericSourcePath(relPath string, includeFixtures bool) bool {
 func selectFilesByBucket(candidates []corpusFile, maxPerBucket, minSmall, minMedium, minLarge int) []selectedCorpusFile {
 	small, medium, large := make([]corpusFile, 0), make([]corpusFile, 0), make([]corpusFile, 0)
 	for _, cf := range candidates {
-		switch {
-		case cf.Size >= int64(minSmall) && cf.Size < int64(minMedium):
+		switch classifyBucket(cf, minSmall, minMedium, minLarge) {
+		case "small":
 			small = append(small, cf)
-		case cf.Size >= int64(minMedium) && cf.Size < int64(minLarge):
+		case "medium":
 			medium = append(medium, cf)
-		case cf.Size >= int64(minLarge):
+		case "large":
 			large = append(large, cf)
 		}
 	}
@@ -1527,7 +1783,15 @@ func selectFilesByBucket(candidates []corpusFile, maxPerBucket, minSmall, minMed
 		return result
 	}
 
-	all := append([]corpusFile(nil), candidates...)
+	// Fallback pool: eligible candidates only. Ordinary files below the
+	// configured minimum never re-enter here; explicit undersized witnesses
+	// (UndersizedWitness) classify as small and remain eligible.
+	all := make([]corpusFile, 0, len(candidates))
+	for _, cf := range candidates {
+		if classifyBucket(cf, minSmall, minMedium, minLarge) != "" {
+			all = append(all, cf)
+		}
+	}
 	out := make([]selectedCorpusFile, 0, maxPerBucket*3)
 	used := map[string]struct{}{}
 	for _, bucketPick := range [][]selectedCorpusFile{
@@ -1562,7 +1826,7 @@ func selectFilesByBucket(candidates []corpusFile, maxPerBucket, minSmall, minMed
 			used[corpusFileKey(cf)] = struct{}{}
 			out = append(out, selectedCorpusFile{
 				corpusFile: cf,
-				Bucket:     classifyBucket(cf.Size, minSmall, minMedium, minLarge),
+				Bucket:     classifyBucket(cf, minSmall, minMedium, minLarge),
 			})
 		}
 	}
@@ -1572,29 +1836,6 @@ func selectFilesByBucket(candidates []corpusFile, maxPerBucket, minSmall, minMed
 type selectedCorpusFile struct {
 	corpusFile
 	Bucket string
-}
-
-func looksText(path string) bool {
-	f, err := os.Open(path)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-
-	buf := make([]byte, 4096)
-	n, err := f.Read(buf)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return false
-	}
-	if n == 0 {
-		return false
-	}
-	for i := 0; i < n; i++ {
-		if buf[i] == 0 {
-			return false
-		}
-	}
-	return true
 }
 
 func dedupe(items []string) []string {
@@ -1659,16 +1900,21 @@ func retryableGitCheckoutError(err error) bool {
 		strings.Contains(msg, "connection reset by peer")
 }
 
-func classifyBucket(size int64, minSmall, minMedium, minLarge int) string {
+// classifyBucket returns the bucket for a candidate, or "" when the file is
+// below the configured small minimum without an explicit undersized-witness
+// exception.
+func classifyBucket(cf corpusFile, minSmall, minMedium, minLarge int) string {
 	switch {
-	case size >= int64(minLarge):
+	case cf.Size >= int64(minLarge):
 		return "large"
-	case size >= int64(minMedium):
+	case cf.Size >= int64(minMedium):
 		return "medium"
-	case size >= int64(minSmall):
+	case cf.Size >= int64(minSmall):
+		return "small"
+	case cf.UndersizedWitness:
 		return "small"
 	default:
-		return "small"
+		return ""
 	}
 }
 

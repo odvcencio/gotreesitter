@@ -746,13 +746,28 @@ func walkFiles(root string, exts []string) ([]string, error) {
 		if err != nil {
 			return err
 		}
+		// Only regular, contained files are witnesses: symlinks (to files
+		// or directories, dangling or not) are never followed or admitted.
+		if path != root && d.Type()&fs.ModeSymlink != 0 {
+			return nil
+		}
 		if d.IsDir() {
 			switch strings.ToLower(d.Name()) {
 			case ".git", ".gts-extracted", ".gradle", "bazel-bin", "bazel-out", "bazel-testlogs", "build", "dist", "node_modules", "target", "vendor":
+				if path == root {
+					return nil
+				}
 				return filepath.SkipDir
 			default:
 				return nil
 			}
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return nil
 		}
 		if _, ok := extSet[strings.ToLower(filepath.Ext(path))]; ok {
 			out = append(out, path)

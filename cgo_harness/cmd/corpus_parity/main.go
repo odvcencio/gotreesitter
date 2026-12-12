@@ -66,6 +66,10 @@ type languageRunner struct {
 	goParser            *gotreesitter.Parser
 	cParser             *sitter.Parser
 	oracleTimeoutMicros uint64
+	// Test seams; nil means production parsers above.
+	cParseFunc  func(src []byte, opts *sitter.ParseOptions) *sitter.Tree
+	cResetFunc  func()
+	goParseFunc func(src []byte) (*gotreesitter.Tree, *gotreesitter.Language, error)
 }
 
 type score struct {
@@ -158,6 +162,10 @@ func main() {
 	enc.SetEscapeHTML(false)
 
 	scores := make(map[string]score, len(langs))
+	compared := initLanguageCoverage(langs)
+	for _, lang := range langs {
+		scores[lang] = score{}
+	}
 	seenFiles := 0
 	failedFiles := 0
 
@@ -200,6 +208,7 @@ func main() {
 				fatalf("write jsonl for %s: %v", result.FilePath, err)
 			}
 			updateScore(scores, lang, result.Pass)
+			compared[lang]++
 			seenFiles++
 			if !result.Pass {
 				failedFiles++
@@ -220,17 +229,41 @@ func main() {
 	if strings.TrimSpace(scoreboardMD) != "" {
 		fmt.Printf("updated scoreboard: %s\n", scoreboardMD)
 	}
-	if code := mismatchGateExitCode(failOnMismatch, failedFiles); code != 0 {
-		fmt.Fprintf(os.Stderr, "parity mismatches: %d/%d result rows failed\n", failedFiles, seenFiles)
+	missing := missingCoverageLanguages(langs, compared)
+	if code := mismatchGateExitCode(failOnMismatch, failedFiles, missing); code != 0 {
+		if failedFiles > 0 {
+			fmt.Fprintf(os.Stderr, "parity mismatches: %d/%d result rows failed\n", failedFiles, seenFiles)
+		}
+		if len(missing) > 0 {
+			fmt.Fprintf(os.Stderr, "missing corpus coverage for languages: %s\n", strings.Join(missing, ","))
+		}
 		os.Exit(code)
 	}
 }
 
-func mismatchGateExitCode(enabled bool, failedRows int) int {
-	if enabled && failedRows > 0 {
+func mismatchGateExitCode(enabled bool, failedRows int, missing []string) int {
+	if enabled && (failedRows > 0 || len(missing) > 0) {
 		return 2
 	}
 	return 0
+}
+
+func initLanguageCoverage(selected []string) map[string]int {
+	compared := make(map[string]int, len(selected))
+	for _, lang := range selected {
+		compared[lang] = 0
+	}
+	return compared
+}
+
+func missingCoverageLanguages(selected []string, compared map[string]int) []string {
+	var missing []string
+	for _, lang := range selected {
+		if compared[lang] <= 0 {
+			missing = append(missing, lang)
+		}
+	}
+	return missing
 }
 
 type fileParityTask struct {
@@ -442,6 +475,38 @@ func (r *languageRunner) Close() {
 	r.cParser.Close()
 }
 
+func (r *languageRunner) parseC(src []byte, opts *sitter.ParseOptions) *sitter.Tree {
+	if r.cParseFunc != nil {
+		return r.cParseFunc(src, opts)
+	}
+	if opts != nil && opts.ProgressCallback != nil {
+		return r.cParser.ParseWithOptions(func(i int, _ sitter.Point) []byte {
+			if i < len(src) {
+				return src[i:]
+			}
+			return []byte{}
+		}, nil, opts)
+	}
+	return r.cParser.Parse(src, nil)
+}
+
+func (r *languageRunner) resetCParser() {
+	if r.cResetFunc != nil {
+		r.cResetFunc()
+		return
+	}
+	if r.cParser != nil {
+		r.cParser.Reset()
+	}
+}
+
+func (r *languageRunner) parseGo(src []byte) (*gotreesitter.Tree, *gotreesitter.Language, error) {
+	if r.goParseFunc != nil {
+		return r.goParseFunc(src)
+	}
+	return parseWithGoRunner(r, src)
+}
+
 func collectFilesForLanguage(corpusRoot, lang string, allowRawRoot bool) ([]string, string, error) {
 	root := filepath.Join(corpusRoot, lang)
 	if info, err := os.Stat(root); err == nil && info.IsDir() {
@@ -508,8 +573,14 @@ func runFileParity(runner *languageRunner, artifactDir, artifactMode string, ski
 		DumpVersion:  cgoharness.DumpV1Version,
 	}
 
-	cTree := runner.cParser.Parse(src, nil)
+	cTree := runner.parseC(src, nil)
 	if cTree == nil || cTree.RootNode() == nil {
+		if cTree != nil {
+			cTree.Close()
+		}
+		// An interrupted C parse leaves outstanding state that would resume
+		// on the next document; reset before reusing this parser. C/parser.c:2197-2199,2253-2255
+		runner.resetCParser()
 		res.Pass = false
 		res.Category, res.Error = oracleParseFailure(runner.oracleTimeoutMicros)
 		return res
@@ -525,7 +596,7 @@ func runFileParity(runner *languageRunner, artifactDir, artifactMode string, ski
 		return res
 	}
 
-	goTree, goLang, err := parseWithGoRunner(runner, src)
+	goTree, goLang, err := runner.parseGo(src)
 	if err != nil {
 		res.Pass = false
 		res.Category = "go_parse"
@@ -626,22 +697,56 @@ func parseWithGoRunner(runner *languageRunner, src []byte) (*gotreesitter.Tree, 
 }
 
 func writeJSON(path string, v any) error {
-	f, err := os.Create(path)
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*.json")
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	enc := json.NewEncoder(f)
+	tmpPath := tmp.Name()
+	enc := json.NewEncoder(tmp)
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
-	return enc.Encode(v)
+	if err := enc.Encode(v); err != nil {
+		tmp.Close()
+		os.Remove(tmpPath)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmpPath)
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		os.Remove(tmpPath)
+		return err
+	}
+	return nil
 }
 
 func safeArtifactID(fileID string) string {
-	s := strings.ReplaceAll(fileID, string(os.PathSeparator), "__")
-	s = strings.ReplaceAll(s, " ", "_")
-	s = strings.ReplaceAll(s, ":", "_")
-	return s
+	normalized := filepath.ToSlash(fileID)
+	sum := sha256.Sum256([]byte(normalized))
+	digest := hex.EncodeToString(sum[:])
+	base := normalized
+	if idx := strings.LastIndex(normalized, "/"); idx >= 0 {
+		base = normalized[idx+1:]
+	}
+	var b strings.Builder
+	for _, r := range base {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '-', r == '_':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('_')
+		}
+	}
+	readable := b.String()
+	if len(readable) > 48 {
+		readable = readable[:48]
+	}
+	readable = strings.TrimRight(readable, "._-")
+	if readable == "" {
+		readable = "file"
+	}
+	return readable + "-" + digest
 }
 
 func updateScore(scores map[string]score, lang string, pass bool) {
