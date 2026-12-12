@@ -70,6 +70,23 @@
     "error": false
   },
   {
+    "name": "empty_else",
+    "source": "X := $(if $(OPT),--opt $(OPT),)\nfmt:\n\t@echo ok\n",
+    "variables": 2,
+    "functions": 1
+  },
+  {
+    "name": "recipe_command_substitution",
+    "source": "fmt:\n\t@echo \"$$($$tool $(FLAGS) 2>&1 | head -1)\"\n",
+    "variables": 1,
+    "escapes": 2
+  },
+  {
+    "name": "shell_assignment",
+    "source": "X != echo $$(date | head -1)\nfmt:\n\t@echo ok\n",
+    "escapes": 1
+  },
+  {
     "name": "missing_delimiter",
     "source": "X := $(file\nfmt:\n\t@echo ok\n",
     "variables": 0,

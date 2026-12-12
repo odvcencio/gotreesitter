@@ -168,7 +168,7 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `llvm` | top-100 (#99) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `d26eebe0d1ea` |
 | `lua` | top-50 (#21) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `90be6f30d571` |
 | `luau` | top-100 (#79) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/0/6 | fresh | `98e202c73620` |
-| `make` | top-50 (#46) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 17/0/6 | fresh | `cb1eb9d1c866` |
+| `make` | top-50 (#46) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 17/0/6 | fresh | `cef13cae540f` |
 | `markdown` | top-50 (#25) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 21/0/2 | fresh | `6ebafce7be7a` |
 | `markdown_inline` | top-100 (#57) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 21/0/2 | fresh | `d879e7edc1ec` |
 | `matlab` | top-50 (#50) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/0/6 | fresh | `974b21783221` |
