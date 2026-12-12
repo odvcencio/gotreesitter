@@ -187,12 +187,13 @@ func authenticateForestCorpusManifestFiles(manifest ForestCorpusManifest, root s
 		return nil, err
 	}
 	verifiedCheckouts := make(map[string]bool)
+	pinnedInventories := make(map[string]map[string]forestPinnedFile)
 	filesByLanguage := make(map[string][]string)
 	for i, file := range manifest.Files {
 		if requested != nil && !requested[file.Language] {
 			continue
 		}
-		filePath, err := authenticateForestCorpusManifestFile(root, file, entries, verifiedCheckouts)
+		filePath, err := authenticateForestCorpusManifestFile(root, file, entries, verifiedCheckouts, pinnedInventories)
 		if err != nil {
 			return nil, fmt.Errorf("forest corpus manifest file %d: %w", i, err)
 		}
@@ -233,7 +234,7 @@ func forestManifestRequestedLanguages(languages []string, entries map[string]for
 	return requested, nil
 }
 
-func authenticateForestCorpusManifestFile(root string, file ForestCorpusManifestFile, entries map[string]forestCorpusLockEntry, verifiedCheckouts map[string]bool) (string, error) {
+func authenticateForestCorpusManifestFile(root string, file ForestCorpusManifestFile, entries map[string]forestCorpusLockEntry, verifiedCheckouts map[string]bool, pinnedInventories map[string]map[string]forestPinnedFile) (string, error) {
 	entry, ok := entries[file.Language]
 	if !ok {
 		return "", fmt.Errorf("language %q absent from corpus lock", file.Language)
@@ -247,8 +248,19 @@ func authenticateForestCorpusManifestFile(root string, file ForestCorpusManifest
 		}
 		verifiedCheckouts[file.Language] = true
 	}
-	languageRoot := filepath.Join(root, file.Language)
-	filePath, err := forestManifestPath(languageRoot, "corpus file", file.Path)
+	checkoutRoot := filepath.Join(root, file.Language)
+	inventory, ok := pinnedInventories[file.Language]
+	if !ok {
+		var err error
+		inventory, err = forestPinnedTreeInventory(checkoutRoot, entry)
+		if err != nil {
+			return "", err
+		}
+		if pinnedInventories != nil {
+			pinnedInventories[file.Language] = inventory
+		}
+	}
+	filePath, err := forestManifestPath(checkoutRoot, "corpus file", file.Path)
 	if err != nil {
 		return "", err
 	}
@@ -258,6 +270,15 @@ func authenticateForestCorpusManifestFile(root string, file ForestCorpusManifest
 	}
 	if err := forestVerifyManifestFile(filePath, file.Bytes, digest, file.Language+"/"+file.Path); err != nil {
 		return "", err
+	}
+	if !forestCorpusGeneratedPathAllowed(entry, file.Path) {
+		pinned, ok := inventory[file.Path]
+		if !ok {
+			return "", fmt.Errorf("corpus file %s %s is not a tracked regular file in pinned tree %s", file.Language, file.Path, entry.Revision)
+		}
+		if err := verifyForestCorpusPinnedFile(checkoutRoot, entry, file.Path, pinned, filePath, file.Bytes, digest); err != nil {
+			return "", err
+		}
 	}
 	return filePath, nil
 }

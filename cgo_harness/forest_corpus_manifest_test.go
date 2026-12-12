@@ -715,6 +715,23 @@ func TestValidateForestAuditResultRejectsIncoherentOutcomes(t *testing.T) {
 		"routed_aggregate_mismatch": func(result *ForestAuditResult) {
 			result.FilesRoutedFallback = 0
 		},
+		"accepted_with_diff":    func(result *ForestAuditResult) { result.Files[0].Diff = "peer mismatch" },
+		"accepted_with_decline": func(result *ForestAuditResult) { result.Files[0].Decline = "timeout" },
+		"accepted_with_zero_forest_root_end": func(result *ForestAuditResult) {
+			result.Files[0].Forest.RootEndByte = 0
+		},
+		"peer_and_routed_zero_root_end": func(result *ForestAuditResult) {
+			result.Files[0].Peer.RootEndByte = 0
+			result.Files[0].Routed.RootEndByte = 0
+		},
+		"declined_with_diff": func(result *ForestAuditResult) {
+			result.Status = "fail"
+			result.FilesAccepted, result.FilesDeclined = 0, 1
+			result.Files[0].Disposition = "declined"
+			result.Files[0].Decline = "timeout"
+			result.Files[0].Diff = "peer mismatch"
+			result.Files[0].Forest = forestAuditTestNotRunOutcome(1)
+		},
 		"routed_not_run": func(result *ForestAuditResult) {
 			result.Status = "fail"
 			result.FilesRoutedFallback = 0
@@ -749,6 +766,13 @@ func TestValidateForestAuditResultRejectsIncoherentOutcomes(t *testing.T) {
 	diverged.Files[0].RoutedDiff = "production tree missing"
 	if err := validateForestAuditResult(diverged); err != nil {
 		t.Fatalf("diverged result may encode coherent peer failure: %v", err)
+	}
+
+	divergedWithDecline := diverged
+	divergedWithDecline.Files = append([]ForestAuditFileResult(nil), diverged.Files...)
+	divergedWithDecline.Files[0].Decline = "timeout"
+	if err := validateForestAuditResult(divergedWithDecline); err == nil {
+		t.Fatal("accepted diverged row with a decline reason")
 	}
 
 	routedForest := clone()
@@ -788,6 +812,126 @@ func TestValidateForestAuditResultRejectsIncoherentOutcomes(t *testing.T) {
 	blockers = forestPromotionBlockers(&routedSlower, &ForestAuditResult{Status: "pass"})
 	if len(blockers) != 1 || blockers[0] != "routed_not_faster" {
 		t.Fatalf("slower routed blockers = %v", blockers)
+	}
+}
+
+func TestForestCorpusIgnoresUntrackedIgnoredSources(t *testing.T) {
+	root := t.TempDir()
+	revision := strings.Repeat("a", 40)
+	corpusRevision := initForestManifestTestRepo(t, root, "go", map[string]string{
+		"small.go":   "package p\n",
+		".gitignore": "ignored.go\n",
+	})
+	lockPath := filepath.Join(root, "corpus_sources.lock")
+	lock := fmt.Sprintf("go https://example.invalid/go %s . .go\n", corpusRevision)
+	if err := os.WriteFile(lockPath, []byte(lock), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	options := ForestCorpusMaterializeOptions{
+		GotreesitterRevision: revision, CorpusLockPath: lockPath, CorpusRoot: root,
+		Languages: []string{"go"}, Selection: ForestCorpusSelection{Order: "largest", MaxFiles: 1},
+	}
+	withoutIgnored, err := MaterializeForestCorpusManifest(options)
+	if err != nil {
+		t.Fatalf("materialize without ignored source: %v", err)
+	}
+	if len(withoutIgnored.Files) != 1 || withoutIgnored.Files[0].Path != "small.go" {
+		t.Fatalf("files without ignored source = %#v", withoutIgnored.Files)
+	}
+
+	ignoredContent := "package p\n// " + strings.Repeat("ignored and larger", 20) + "\n"
+	writeForestManifestTestFile(t, filepath.Join(root, "go"), "ignored.go", ignoredContent)
+	withIgnored, err := MaterializeForestCorpusManifest(options)
+	if err != nil {
+		t.Fatalf("materialize with ignored source: %v", err)
+	}
+	if !reflect.DeepEqual(withIgnored, withoutIgnored) {
+		t.Fatalf("manifest changed when an ignored source was added:\nwithout = %#v\nwith    = %#v", withoutIgnored, withIgnored)
+	}
+
+	manual := withoutIgnored
+	manual.Files = []ForestCorpusManifestFile{{
+		Language: "go", Repository: "https://example.invalid/go", Revision: corpusRevision,
+		Path: "ignored.go", Bytes: int64(len(ignoredContent)),
+		SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(ignoredContent))),
+	}}
+	manifestPath := filepath.Join(root, "manual.json")
+	if err := WriteForestCorpusManifest(manifestPath, manual); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := LoadForestCorpusManifest(manifestPath, root, lockPath, revision, manual.CorpusLock.SHA256); err == nil || !strings.Contains(err.Error(), "pinned") {
+		t.Fatalf("load of ignored source error = %v, want pinned-tree rejection", err)
+	}
+}
+
+func TestForestCorpusDirectoryExclusions(t *testing.T) {
+	normalized := normalizeForestExcludePaths([]string{"/vendor/", "vendor/", ` vendor\ `, "//vendor//", "vendor"})
+	if !reflect.DeepEqual(normalized, []string{"vendor", "vendor/"}) {
+		t.Fatalf("normalized exclusions = %#v, want [vendor vendor/]", normalized)
+	}
+	if got := normalizeForestExcludePaths([]string{" /skip.go "}); !reflect.DeepEqual(got, []string{"skip.go"}) {
+		t.Fatalf("normalized exact exclusion = %#v, want [skip.go]", got)
+	}
+
+	tests := []struct {
+		name     string
+		language string
+		rel      string
+		patterns []string
+		want     bool
+	}{
+		{name: "directory", language: "go", rel: "vendor/pkg/source.go", patterns: []string{"vendor/"}, want: true},
+		{name: "directory sibling prefix", language: "go", rel: "vendor2/source.go", patterns: []string{"vendor/"}, want: false},
+		{name: "directory does not match file", language: "go", rel: "vendor", patterns: []string{"vendor/"}, want: false},
+		{name: "language qualified directory", language: "go", rel: "vendor/pkg/source.go", patterns: []string{"go/vendor/"}, want: true},
+		{name: "language qualified directory other language", language: "rust", rel: "vendor/pkg/source.go", patterns: []string{"go/vendor/"}, want: false},
+		{name: "windows directory", language: "go", rel: "vendor/pkg/source.go", patterns: []string{`\vendor\`}, want: true},
+		{name: "windows nested directory", language: "go", rel: "vendor/pkg/source.go", patterns: []string{`vendor\pkg\`}, want: true},
+		{name: "exact filename", language: "go", rel: "skip.go", patterns: []string{"skip.go"}, want: true},
+		{name: "exact filename nested", language: "go", rel: "sub/skip.go", patterns: []string{"skip.go"}, want: false},
+		{name: "wildcard filename", language: "go", rel: "a.go", patterns: []string{"*.go"}, want: true},
+		{name: "wildcard filename nested", language: "go", rel: "sub/a.go", patterns: []string{"*.go"}, want: false},
+		{name: "wildcard path", language: "go", rel: "vendor/a.go", patterns: []string{"vendor/*.go"}, want: true},
+		{name: "wildcard path nested", language: "go", rel: "vendor/sub/a.go", patterns: []string{"vendor/*.go"}, want: false},
+		{name: "wildcard directory", language: "go", rel: "vendor/a.go", patterns: []string{"ven*/"}, want: true},
+		{name: "repeated separators", language: "go", rel: "vendor/pkg/source.go", patterns: []string{"//vendor//pkg//"}, want: true},
+		{name: "repeated separators sibling", language: "go", rel: "vendor/pkg2/source.go", patterns: []string{"//vendor//pkg//"}, want: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := forestCorpusPathExcluded(tc.language, tc.rel, normalizeForestExcludePaths(tc.patterns)); got != tc.want {
+				t.Fatalf("excluded(%q, %q, %q) = %t, want %t", tc.language, tc.rel, tc.patterns, got, tc.want)
+			}
+		})
+	}
+
+	root := t.TempDir()
+	revision := strings.Repeat("a", 40)
+	keep := "package p\n// " + strings.Repeat("k", 100) + "\n"
+	large := "package p\n// " + strings.Repeat("v", 500) + "\n"
+	corpusRevision := initForestManifestTestRepo(t, root, "go", map[string]string{
+		"small.go":        "package p\n",
+		"vendor2/keep.go": keep,
+		"vendor/large.go": large,
+	})
+	lockPath := filepath.Join(root, "corpus_sources.lock")
+	lock := fmt.Sprintf("go https://example.invalid/go %s . .go\n", corpusRevision)
+	if err := os.WriteFile(lockPath, []byte(lock), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := MaterializeForestCorpusManifest(ForestCorpusMaterializeOptions{
+		GotreesitterRevision: revision, CorpusLockPath: lockPath, CorpusRoot: root,
+		Languages: []string{"go"},
+		Selection: ForestCorpusSelection{Order: "largest", MaxFiles: 1, ExcludePaths: []string{"vendor/"}},
+	})
+	if err != nil {
+		t.Fatalf("materialize with directory exclusion: %v", err)
+	}
+	if len(manifest.Files) != 1 || manifest.Files[0].Path != "vendor2/keep.go" {
+		t.Fatalf("files = %#v, want only vendor2/keep.go", manifest.Files)
+	}
+	if !reflect.DeepEqual(manifest.Selection.ExcludePaths, []string{"vendor/"}) {
+		t.Fatalf("selection exclusions = %#v, want [vendor/]", manifest.Selection.ExcludePaths)
 	}
 }
 
