@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -459,12 +460,12 @@ func TestScopeStepTierAndPushCcoreScope(t *testing.T) {
 	write("internal/ccore/a.go", "package ccore // 2\n")
 	git("commit", "-qam", "core")
 
-	run := func(event, tier, before string) (map[string]string, []byte, error) {
+	run := func(event, tier, before, prBase string) (map[string]string, []byte, error) {
 		output := filepath.Join(dir, "output")
 		_ = os.Remove(output)
 		cmd := exec.Command("bash", "-c", scope.Run)
 		cmd.Dir = repo
-		cmd.Env = append(env, "EVENT_NAME="+event, "PR_BASE_SHA=", "PUSH_BEFORE="+before, "TIER="+tier,
+		cmd.Env = append(env, "EVENT_NAME="+event, "PR_BASE_SHA="+prBase, "PUSH_BEFORE="+before, "TIER="+tier,
 			"RUNNER_TEMP="+dir, "GITHUB_OUTPUT="+output, "GITHUB_STEP_SUMMARY="+filepath.Join(dir, "summary"))
 		out, err := cmd.CombinedOutput()
 		got := map[string]string{}
@@ -489,7 +490,7 @@ func TestScopeStepTierAndPushCcoreScope(t *testing.T) {
 		{"light manual run", "workflow_dispatch", "light", "", "true", "true"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, out, err := run(tc.event, tc.tier, tc.before)
+			got, out, err := run(tc.event, tc.tier, tc.before, "")
 			if err != nil {
 				t.Fatalf("scope step: %v\n%s", err, out)
 			}
@@ -498,14 +499,173 @@ func TestScopeStepTierAndPushCcoreScope(t *testing.T) {
 			}
 		})
 	}
+	// Pull requests: each case is one isolated commit on top of base, run
+	// against that commit's parent, in both tiers.
+	for i, tc := range []struct {
+		name, path, codeCI, exhaustive, eqLight, eqHeavy string
+	}{
+		{"recovery requirements test", "roottest/parse/parser_recover_c_requirements_test.go", "true", "true", "false", "true"},
+		{"recovery cycle sweep test", "roottest/parse/parser_recover_cycle_sweep_test.go", "true", "true", "false", "true"},
+		{"result root start test", "roottest/parse/parser_result_root_start_test.go", "true", "true", "false", "true"},
+		{"recovery implementation", "internal/ccore/recover.go", "true", "true", "true", "true"},
+		{"recovery included-range test", "internal/ccore/recover_included_range_test.go", "true", "true", "true", "true"},
+		{"certificate records", "testdata/ccore_certificates.json", "true", "true", "true", "true"},
+		{"vendored oracle source", "cgo_harness/internal/coracle/src/parser.c", "true", "true", "true", "true"},
+		{"unrelated command", "cmd/benchgate/main.go", "true", "false", "false", "true"},
+		{"docs only", "docs/build-tags.md", "false", "false", "true", "true"},
+		{"unrelated roottest file", "roottest/parse/other_test.go", "true", "false", "false", "true"},
+	} {
+		git("checkout", "-q", "-b", fmt.Sprintf("pr%d", i), base)
+		write(tc.path, "change\n")
+		git("add", "-A")
+		git("commit", "-q", "-m", "pr change")
+		for _, tier := range []string{"light", "heavy"} {
+			wantEq := tc.eqLight
+			if tier == "heavy" {
+				wantEq = tc.eqHeavy
+			}
+			t.Run(tc.name+"/"+tier, func(t *testing.T) {
+				got, out, err := run("pull_request", tier, "", base)
+				if err != nil {
+					t.Fatalf("scope step: %v\n%s", err, out)
+				}
+				if got["run_code_ci"] != tc.codeCI || got["run_exhaustive"] != tc.exhaustive || got["run_ccore_equality"] != wantEq || got["tier"] != tier {
+					t.Fatalf("outputs = %v, want run_code_ci=%s run_exhaustive=%s run_ccore_equality=%s tier=%s", got, tc.codeCI, tc.exhaustive, wantEq, tier)
+				}
+			})
+		}
+		git("checkout", "-q", "main")
+	}
 	// A push whose range leaves the core alone skips the comparison.
 	git("checkout", "-q", "-b", "side", engine)
-	if got, out, err := run("push", "light", base); err != nil || got["run_ccore_equality"] != "false" {
+	if got, out, err := run("push", "light", base, ""); err != nil || got["run_ccore_equality"] != "false" {
 		t.Fatalf("push base..engine: outputs=%v err=%v\n%s", got, err, out)
 	}
 	for _, tier := range []string{"", "medium"} {
-		if _, out, err := run("push", tier, base); err == nil || !strings.Contains(string(out), "invalid tier="+tier) {
+		if _, out, err := run("push", tier, base, ""); err == nil || !strings.Contains(string(out), "invalid tier="+tier) {
 			t.Errorf("tier %q must fail the scope step: err=%v\n%s", tier, err, out)
 		}
+	}
+}
+
+// TestBlobFreshnessPRBaseRatchet pins the freshness job's historical check:
+// the candidate allowlist may only shrink relative to the actual PR base
+// commit, which the job binds and extracts itself.
+func TestBlobFreshnessPRBaseRatchet(t *testing.T) {
+	job, ok := readGateWorkflow(t).Jobs["freshness"]
+	if !ok {
+		t.Fatal("job freshness is missing")
+	}
+	// The freshness job runs in both tiers: its tier is light (both tiers)
+	// and its condition does not restrict the tier.
+	if ciJobTiers["freshness"] != "light" {
+		t.Fatalf("freshness tier = %q, want light (both tiers)", ciJobTiers["freshness"])
+	}
+	if strings.Contains(job.If, "tier") {
+		t.Fatalf("freshness job must not restrict the tier, if=%q", job.If)
+	}
+	fetchDepth := ""
+	var step gateWorkflowStep
+	for _, s := range job.Steps {
+		if strings.HasPrefix(s.Uses, "actions/checkout@") {
+			fetchDepth = s.With["fetch-depth"]
+		}
+		if strings.Contains(s.Run, "GTS_TS2GO_BASE_ALLOWLIST") && strings.Contains(s.Run, "TestBlobFreshnessAllowlistAgainstBase") {
+			step = s
+		}
+	}
+	if fetchDepth != "0" {
+		t.Fatalf("freshness checkout fetch-depth = %q, want 0 (full history so the PR base commit is present)", fetchDepth)
+	}
+	if step.Run == "" {
+		t.Fatal("freshness job has no step running TestBlobFreshnessAllowlistAgainstBase against a base allowlist")
+	}
+	if got := step.Env["PR_BASE_SHA"]; got != "${{ github.event.pull_request.base.sha }}" {
+		t.Fatalf("base ratchet step PR_BASE_SHA = %q, want the PR base sha binding", got)
+	}
+	for _, want := range []string{
+		`git cat-file -e "${PR_BASE_SHA}^{commit}"`,
+		`git show "${PR_BASE_SHA}:cmd/ts2go/testdata/blob_freshness_allowlist.txt"`,
+		"GTS_TS2GO_BASE_ALLOWLIST",
+		"--- PASS: TestBlobFreshnessAllowlistAgainstBase",
+		"--- SKIP: TestBlobFreshnessAllowlistAgainstBase",
+	} {
+		if !strings.Contains(step.Run, want) {
+			t.Errorf("base ratchet step must contain %q", want)
+		}
+	}
+	if step.If != "" && !strings.Contains(step.If, "pull_request") {
+		t.Errorf("base ratchet step if=%q must be scoped to pull requests", step.If)
+	}
+
+	// Execute the step's own base-file extraction lines against a temporary
+	// Git history with a known base allowlist.
+	dir := t.TempDir()
+	repo := filepath.Join(dir, "repo")
+	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1"}
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"}, args...)...)
+		cmd.Dir, cmd.Env = repo, env
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	write := func(rel, content string) {
+		t.Helper()
+		path := filepath.Join(repo, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const allowlistRel = "cmd/ts2go/testdata/blob_freshness_allowlist.txt"
+	const baseAllowlist = "# base allowlist\n"
+	write("README", "x\n")
+	git("init", "-q")
+	git("add", "-A")
+	git("commit", "-q", "-m", "root")
+	root := git("rev-parse", "HEAD")
+	git("checkout", "-q", "-b", "withbase")
+	write(allowlistRel, baseAllowlist)
+	git("add", "-A")
+	git("commit", "-q", "-m", "base allowlist")
+	base := git("rev-parse", "HEAD")
+
+	var extractLines []string
+	for _, line := range strings.Split(step.Run, "\n") {
+		if strings.Contains(line, "git cat-file -e") || strings.Contains(line, "git show") {
+			extractLines = append(extractLines, line)
+		}
+	}
+	if len(extractLines) == 0 {
+		t.Fatal("base ratchet step has no git extraction lines to execute")
+	}
+	extract := func(sha string) (string, []byte, error) {
+		outDir := filepath.Join(dir, "extract")
+		if err := os.MkdirAll(outDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Remove(filepath.Join(outDir, "ts2go-base-allowlist.txt"))
+		script := "set -euo pipefail\n" + strings.Join(extractLines, "\n") + "\n"
+		cmd := exec.Command("bash", "-c", script)
+		cmd.Dir = repo
+		cmd.Env = append(env, "PR_BASE_SHA="+sha, "RUNNER_TEMP="+outDir)
+		out, err := cmd.CombinedOutput()
+		data, _ := os.ReadFile(filepath.Join(outDir, "ts2go-base-allowlist.txt"))
+		return string(data), out, err
+	}
+	if got, out, err := extract(base); err != nil || got != baseAllowlist {
+		t.Fatalf("extracting the base allowlist: err=%v got=%q\n%s", err, got, out)
+	}
+	if _, out, err := extract(root); err == nil {
+		t.Fatalf("a base commit without the allowlist file must fail extraction\n%s", out)
+	}
+	if _, out, err := extract("1111111111111111111111111111111111111111"); err == nil {
+		t.Fatalf("a missing base commit must fail extraction\n%s", out)
 	}
 }

@@ -105,21 +105,29 @@ func TestMultiGrammarImportRealCorpusParity(t *testing.T) {
 	if root == "" {
 		root = "/tmp/grammar_parity"
 	}
-	if _, err := os.Stat(root); err != nil {
-		t.Skipf("real corpus root unavailable: %s (%v)", root, err)
+	// Enabled runs must positively execute (A8-10): no skip on a bad root.
+	if err := validateRealCorpusRoot(root); err != nil {
+		t.Fatalf("%v", err)
 	}
 
 	profile := parseRealCorpusProfile(os.Getenv(realCorpusProfileEnv))
-	maxCases := getenvInt(realCorpusMaxCasesEnv, defaultMaxCasesForProfile(profile))
-	maxSampleBytes := getenvInt(realCorpusMaxSampleBytesEnv, defaultMaxSampleBytesForProfile(profile))
-	candidateMult := getenvInt(realCorpusCandidateMultEnv, defaultCandidateMultiplierForProfile(profile))
-	maxSecsPerGrammar := getenvInt(realCorpusMaxSecsPerGramEnv, defaultMaxSecondsPerGrammar(profile))
+	strictInt := func(key string, def int, allowZero bool) int {
+		n, err := getenvIntStrict(key, def, allowZero)
+		if err != nil {
+			t.Fatalf("%v", err)
+		}
+		return n
+	}
+	maxCases := strictInt(realCorpusMaxCasesEnv, defaultMaxCasesForProfile(profile), false)
+	maxSampleBytes := strictInt(realCorpusMaxSampleBytesEnv, defaultMaxSampleBytesForProfile(profile), false)
+	candidateMult := strictInt(realCorpusCandidateMultEnv, defaultCandidateMultiplierForProfile(profile), false)
+	maxSecsPerGrammar := strictInt(realCorpusMaxSecsPerGramEnv, defaultMaxSecondsPerGrammar(profile), false)
 	parseTimeout, err := realCorpusParseTimeout(profile)
 	if err != nil {
 		t.Fatalf("parse real-corpus timeout: %v", err)
 	}
 	parseTimeoutMicros := realCorpusTimeoutMicros(parseTimeout)
-	maxGrammars := getenvInt(realCorpusMaxGrammarsEnv, 0)
+	maxGrammars := strictInt(realCorpusMaxGrammarsEnv, 0, true)
 	requireParity := getenvBool(realCorpusRequireParityEnv)
 	updateRatchet := getenvBool(realCorpusRatchetUpdateEnv)
 	rebaseRatchet := getenvBool(realCorpusRatchetRebaseEnv)
@@ -156,24 +164,35 @@ func TestMultiGrammarImportRealCorpusParity(t *testing.T) {
 		}
 	}
 
-	skipSet := map[string]bool{}
-	if raw := strings.TrimSpace(os.Getenv(realCorpusSkipEnv)); raw != "" {
-		for _, s := range strings.Split(raw, ",") {
-			if s = strings.TrimSpace(s); s != "" {
-				skipSet[s] = true
-			}
-		}
+	onlySet, skipSet, selErr := parseRealCorpusSelection(os.Getenv(realCorpusOnlyEnv), os.Getenv(realCorpusSkipEnv), knownParityGrammarNames())
+	if selErr != nil {
+		t.Fatalf("invalid real-corpus selection: %v", selErr)
 	}
-	onlySet := map[string]bool{}
-	if raw := strings.TrimSpace(os.Getenv(realCorpusOnlyEnv)); raw != "" {
-		for _, s := range strings.Split(raw, ",") {
-			if s = strings.TrimSpace(s); s != "" {
-				onlySet[s] = true
+	onlyNames := make([]string, 0, len(onlySet))
+	for name := range onlySet {
+		onlyNames = append(onlyNames, name)
+	}
+	sort.Strings(onlyNames)
+	skipNames := make([]string, 0, len(skipSet))
+	for name := range skipSet {
+		skipNames = append(skipNames, name)
+	}
+	sort.Strings(skipNames)
+	explicitOnly := len(onlySet) > 0
+	var selectedNames []string
+	if explicitOnly {
+		selectedNames = onlyNames
+	} else {
+		for _, g := range importParityGrammars {
+			if !skipSet[g.name] {
+				selectedNames = append(selectedNames, g.name)
 			}
 		}
 	}
 
 	testedGrammars := 0
+	var discoveredNames, attemptedNames, completedNames []string
+	failedRequired := false
 	totalEligible := 0
 	totalNoError := 0
 	totalSExprParity := 0
@@ -195,6 +214,7 @@ func TestMultiGrammarImportRealCorpusParity(t *testing.T) {
 		if repoRoot == "" {
 			continue
 		}
+		discoveredNames = append(discoveredNames, g.name)
 		// Split-grammar repos (tree-sitter-markdown, tree-sitter-xml, ...)
 		// nest each grammar's corpus beside its grammar.json rather than at
 		// the repo top; probe the grammar's own directory first and fall
@@ -219,8 +239,9 @@ func TestMultiGrammarImportRealCorpusParity(t *testing.T) {
 			repoRoot, len(candidates), profile, maxCases, maxSampleBytes)
 
 		testedGrammars++
+		attemptedNames = append(attemptedNames, g.name)
 		g := g
-		t.Run(g.name, func(t *testing.T) {
+		if !t.Run(g.name, func(t *testing.T) {
 			timeout := g.genTimeout
 			if timeout == 0 {
 				timeout = 30 * time.Second
@@ -318,176 +339,64 @@ func TestMultiGrammarImportRealCorpusParity(t *testing.T) {
 						defer refTree.Release()
 					}
 
-					refStop := realCorpusParseStopReason(refErr)
-					if realCorpusParseStopActive(refStop) {
+					// Reference eligibility is structural (A8-09), not substring based.
+					if !cleanParityParse(refTree, refErr) {
 						if mismatchLogs < 25 {
 							mismatchLogs++
-							t.Logf("real-corpus: skipping sample %d (%s:%s) because reference parse stopped early: %s",
-								i, cand.Source, cand.Path, refStop)
-						}
-						return
-					}
-					if refErr != nil {
-						if mismatchLogs < 25 {
-							mismatchLogs++
-							t.Logf("real-corpus: skipping sample %d (%s:%s) because reference parse failed: %v",
-								i, cand.Source, cand.Path, refErr)
-						}
-						return
-					}
-					if refTree == nil || refTree.RootNode() == nil {
-						if mismatchLogs < 25 {
-							mismatchLogs++
-							t.Logf("real-corpus: skipping sample %d (%s:%s) because reference parse returned nil tree",
-								i, cand.Source, cand.Path)
+							refStop := realCorpusParseStopReason(refErr)
+							t.Logf("real-corpus: skipping sample %d (%s:%s) reference not clean (stop=%s err=%v)", i, cand.Source, cand.Path, refStop, refErr)
 						}
 						return
 					}
 					refRoot := refTree.RootNode()
-
-					// Safety: skip samples with pathologically deep parse trees
-					// (e.g. HCL's 189K-deep recursive tree) to prevent goroutine
-					// stack overflow during SExpr serialization. Use safeSExpr
-					// which limits recursion depth; an empty return signals truncation.
 					const maxSafeDepth = 2000
 					refSexp := safeSExpr(refRoot, refLang, maxSafeDepth)
 					if refSexp == "" {
-						t.Logf("real-corpus: skipping sample %d (%s:%s) — reference tree too large or deep to serialize",
-							i, cand.Source, cand.Path)
-						return
-					}
-
-					refHasError := strings.Contains(refSexp, "ERROR") ||
-						strings.Contains(refSexp, "MISSING") ||
-						refRoot.HasError()
-					if refHasError {
+						t.Logf("real-corpus: skipping sample %d (%s:%s) — reference tree too large or deep to serialize", i, cand.Source, cand.Path)
 						return
 					}
 					metrics.Eligible++
-					// The eligible-sample cap applies even when the generated
-					// parse stops, errors, or diverges below. Record that this is
-					// the final admitted sample before any of those early returns.
 					if metrics.Eligible >= maxCases {
 						stop = true
 					}
-
-					genStop := realCorpusParseStopReason(genErr)
-					if realCorpusParseStopActive(genStop) {
+					// Strict verdict scoring (A8-07/A8-14): exact S-expression
+					// credit and strict deep credit are separate; a deep pass
+					// no longer upgrades S-expression parity.
+					score := scoreParityPair(genTree, genErr, genLang, refTree, refErr, refLang)
+					var genRoot *gotreesitter.Node
+					if genTree != nil {
+						genRoot = genTree.RootNode()
+					}
+					if !score.GenClean {
 						if mismatchLogs < 25 {
 							mismatchLogs++
-							t.Logf("sample %d (%s:%s) generated parse stopped early on clean ref: %s",
-								i, cand.Source, cand.Path, genStop)
+							genStop := realCorpusParseStopReason(genErr)
+							t.Logf("sample %d (%s:%s) generated not clean on clean ref (side=%s stop=%s err=%v incomplete=%v)", i, cand.Source, cand.Path, score.FailSide, genStop, genErr, score.Incomplete)
 							if genTree != nil && getenvBool(realCorpusDiagEnv) {
 								t.Logf("  gen-runtime: %s", genTree.ParseRuntime().Summary())
 							}
-						}
-						return
-					}
-					if genErr != nil {
-						if mismatchLogs < 25 {
-							mismatchLogs++
-							t.Logf("sample %d (%s:%s) generated parse failed on clean ref: %v",
-								i, cand.Source, cand.Path, genErr)
-						}
-						return
-					}
-					if genTree == nil || genTree.RootNode() == nil {
-						if mismatchLogs < 25 {
-							mismatchLogs++
-							t.Logf("sample %d (%s:%s) generated parse returned nil tree on clean ref",
-								i, cand.Source, cand.Path)
-						}
-						return
-					}
-					genRoot := genTree.RootNode()
-
-					genSexp := safeSExpr(genRoot, genLang, maxSafeDepth)
-					if genSexp == "" {
-						if requireParity {
-							t.Fatalf("sample %d (%s:%s) generated tree too large or deep to serialize on clean ref",
-								i, cand.Source, cand.Path)
-						}
-						if mismatchLogs < 25 {
-							mismatchLogs++
-							t.Logf("sample %d (%s:%s) generated tree too large or deep to serialize on clean ref",
-								i, cand.Source, cand.Path)
-						}
-						return
-					}
-
-					genHasError := strings.Contains(genSexp, "ERROR") || strings.Contains(genSexp, "MISSING")
-					if genHasError {
-						if mismatchLogs < 25 {
-							mismatchLogs++
-							genSexpLimit := 200
-							if getenvBool(realCorpusDiagEnv) {
-								genSexpLimit = 2000
+							if genRoot != nil {
+								genSexp := safeSExpr(genRoot, genLang, maxSafeDepth)
+								srcDump := cand.Text
+								if len(srcDump) > 500 {
+									srcDump = srcDump[:500] + "..."
+								}
+								t.Logf("  gen-error-src[%d bytes]: %q", len(cand.Text), srcDump)
+								t.Logf("  gen-sexpr: %s ref-sexpr: %s", genSexp[:min(len(genSexp), 200)], refSexp[:min(len(refSexp), 400)])
 							}
-							t.Logf("sample %d (%s:%s) gen ERROR on clean ref: %s",
-								i, cand.Source, cand.Path,
-								genSexp[:min(len(genSexp), genSexpLimit)])
-							if getenvBool(realCorpusDiagEnv) {
-								t.Logf("  gen-runtime: %s", genTree.ParseRuntime().Summary())
-							}
-							// Dump source text for ERROR diagnosis (truncated).
-							srcDump := cand.Text
-							if len(srcDump) > 500 {
-								srcDump = srcDump[:500] + "..."
-							}
-							t.Logf("  error-src[%d bytes]: %q", len(cand.Text), srcDump)
-							t.Logf("  ref-sexpr: %s", refSexp[:min(len(refSexp), 400)])
 						}
 						return
 					}
 					metrics.NoError++
-
-					sexprMatch := genSexp == refSexp
-					// Normalize unicode escapes: ts2go blobs may have \uXXXX
-					// in symbol names from C source, grammargen uses UTF-8.
-					if !sexprMatch && strings.Contains(refSexp, `\u`) {
-						sexprMatch = unescapeUnicodeInType(genSexp) == unescapeUnicodeInType(refSexp)
-					}
-					if !sexprMatch {
-						refRootType := refRoot.Type(refLang)
-						genRootType := genRoot.Type(genLang)
-						// When the reference root type is empty or the ref root
-						// is error (ts2go extraction issue), the SExprs may differ
-						// only in the root node name. Normalize by stripping the
-						// root wrapper from both and comparing inner content.
-						if (refRootType == "" || refRoot.IsError()) && genRootType != "" {
-							genInner := stripSExprRoot(genSexp)
-							refInner := stripSExprRoot(refSexp)
-							if genInner != "" && genInner == refInner {
-								sexprMatch = true
-							}
-						}
-						// When ref root is unnamed (ts2go metadata issue),
-						// SExpr returns "" for it. Reconstruct the ref
-						// SExpr from its children using the gen root type,
-						// matching deep comparison's leniency at root level.
-						if !sexprMatch && genRoot.IsNamed() && !refRoot.IsNamed() && genRootType != "" {
-							reconstructed := rebuildRootSExpr(refRoot, refLang, genRootType)
-							if genSexp == reconstructed {
-								sexprMatch = true
-							}
-						}
-					}
-					divs := compareTreesDeep(genRoot, genLang, refRoot, refLang, "root", 10)
-					if len(divs) == 0 {
-						metrics.DeepParity++
-						// Deep parity is stricter than SExpr parity (checks
-						// types, ranges, childCounts, named at every node).
-						// If deep passes, count SExpr as matching even if
-						// the SExpr strings differ due to Language metadata
-						// differences (visibility, named) between gen/ref.
-						sexprMatch = true
-					} else {
-						// Always record div categories regardless of sexpr status,
-						// so the summary captures deep-only failures too.
-						divCategoryCounts[divs[0].Category]++
-					}
-					if sexprMatch {
+					if score.SExprParity {
 						metrics.SExprParity++
+					}
+					if score.DeepParity {
+						metrics.DeepParity++
+					}
+					divs := score.Divs
+					if len(divs) > 0 {
+						divCategoryCounts[divs[0].Category]++
 					}
 					if len(divs) > 0 {
 						if mismatchLogs < 25 {
@@ -535,7 +444,8 @@ func TestMultiGrammarImportRealCorpusParity(t *testing.T) {
 			}
 
 			if metrics.Eligible == 0 {
-				t.Skip("no clean reference samples in extracted corpus set")
+				t.Errorf("no clean reference samples in extracted corpus set for %s", g.name)
+				return
 			}
 
 			if !updateRatchet && len(floorFile.Metrics) > 0 {
@@ -548,6 +458,7 @@ func TestMultiGrammarImportRealCorpusParity(t *testing.T) {
 			}
 
 			observed[g.name] = metrics
+			completedNames = append(completedNames, g.name)
 			totalEligible += metrics.Eligible
 			totalNoError += metrics.NoError
 			totalSExprParity += metrics.SExprParity
@@ -593,15 +504,21 @@ func TestMultiGrammarImportRealCorpusParity(t *testing.T) {
 					metrics.DeepParity, metrics.Eligible,
 					divSummary)
 			}
-		})
+		}) {
+			failedRequired = true
+		}
 		// Force GC between grammars to release large LR/DFA tables.
 		runtime.GC()
 	}
 
+	_ = discoveredNames
+	_ = attemptedNames
+	coverageErr := validateRealCorpusCoverage(selectedNames, completedNames, explicitOnly)
 	if testedGrammars == 0 {
-		t.Skipf("no grammar repos with corpus samples found under %s", root)
+		if coverageErr == nil {
+			coverageErr = fmt.Errorf("no grammar repos with corpus samples found under %s", root)
+		}
 	}
-
 	if !updateRatchet && len(floorFile.Metrics) > 0 && !allowPartial {
 		for grammarName := range floorFile.Metrics {
 			if _, ok := observed[grammarName]; !ok {
@@ -609,64 +526,31 @@ func TestMultiGrammarImportRealCorpusParity(t *testing.T) {
 			}
 		}
 	}
-
-	if updateRatchet {
-		if rebaseRatchet {
-			hasStaleFloors := false
-			for grammarName := range floorFile.Metrics {
-				if _, ok := observed[grammarName]; !ok {
-					hasStaleFloors = true
-					break
-				}
-			}
-			if len(floorFile.Metrics) > 0 &&
-				!hasStaleFloors &&
-				profileStrength(profile) <= profileStrength(floorProfileOrSmoke(floorFile.Profile)) &&
-				maxCases <= floorFile.MaxCases &&
-				(maxSampleBytes <= floorFile.MaxSampleB || floorFile.MaxSampleB == 0) {
-				t.Fatalf("ratchet rebase requested but run is not stronger than existing floor config and has no stale floor entries to prune; increase profile/maxCases/maxSampleBytes")
-			}
-			rebased := make(map[string]realCorpusMetrics, len(observed))
-			for grammarName, cur := range observed {
-				rebased[grammarName] = cur
-			}
-			floorFile.Metrics = rebased
+	var ratchetErr error
+	if updateRatchet && coverageErr == nil {
+		cfg := realCorpusRatchetConfig{
+			Profile: string(profile), MaxCases: maxCases, MaxSampleBytes: maxSampleBytes,
+			Rebase: rebaseRatchet, Only: onlyNames, Skip: skipNames, MaxGrammars: maxGrammars,
+			FailedRequired: failedRequired,
+		}
+		next, err := computeRealCorpusRatchetUpdate(floorFile, cfg, selectedNames, completedNames, observed, root, time.Now().UTC().Format(time.RFC3339), gitHeadShortSHA(12))
+		if err != nil {
+			ratchetErr = err
+		} else if err := writeRealCorpusFloorFile(floorsPath, next); err != nil {
+			ratchetErr = fmt.Errorf("write floor file %s: %w", floorsPath, err)
 		} else {
-			for grammarName, cur := range observed {
-				if prev, ok := floorFile.Metrics[grammarName]; ok {
-					if cur.Eligible < prev.Eligible {
-						t.Fatalf("ratchet update would decrease eligible floor for %s: prev=%+v new=%+v", grammarName, prev, cur)
-					}
-					if cur.NoError*prev.Eligible < prev.NoError*cur.Eligible ||
-						cur.SExprParity*prev.Eligible < prev.SExprParity*cur.Eligible ||
-						cur.DeepParity*prev.Eligible < prev.DeepParity*cur.Eligible {
-						t.Fatalf("ratchet update would regress ratios for %s: prev=%+v new=%+v", grammarName, prev, cur)
-					}
-				}
-				floorFile.Metrics[grammarName] = cur
-			}
+			t.Logf("updated ratchet floor file: %s", floorsPath)
 		}
-		floorFile.Version = realCorpusFloorsFileVersion
-		floorFile.GeneratedAt = time.Now().UTC().Format(time.RFC3339)
-		floorFile.CommitSHA = gitHeadShortSHA(12)
-		floorFile.CorpusRoot = root
-		floorFile.Profile = string(profile)
-		floorFile.MaxCases = maxCases
-		floorFile.MaxSampleB = maxSampleBytes
-		floorFile.GrammarCount = testedGrammars
-		floorFile.TotalEligible = totalEligible
-		floorFile.TotalNoError = totalNoError
-		floorFile.TotalSExpr = totalSExprParity
-		floorFile.TotalDeep = totalDeepParity
-		if err := writeRealCorpusFloorFile(floorsPath, floorFile); err != nil {
-			t.Fatalf("write floor file %s: %v", floorsPath, err)
-		}
-		t.Logf("updated ratchet floor file: %s", floorsPath)
 	}
-
-	t.Logf("REAL CORPUS SUMMARY: profile=%s grammars=%d eligible=%d no-error=%d sexpr_parity=%d deep_parity=%d requireParity=%v ratchetUpdate=%v ratchetRebase=%v maxCases=%d maxSampleBytes=%d parseTimeout=%s",
+	t.Logf("REAL CORPUS SUMMARY: profile=%s grammars=%d eligible=%d no-error=%d sexpr_parity=%d deep_parity=%d requireParity=%v ratchetUpdate=%v ratchetRebase=%v maxCases=%d maxSampleBytes=%d parseTimeout=%s selected=%d discovered=%d attempted=%d completed=%d",
 		profile, testedGrammars, totalEligible, totalNoError, totalSExprParity, totalDeepParity,
-		requireParity, updateRatchet, rebaseRatchet, maxCases, maxSampleBytes, parseTimeout)
+		requireParity, updateRatchet, rebaseRatchet, maxCases, maxSampleBytes, parseTimeout, len(selectedNames), len(discoveredNames), len(attemptedNames), len(completedNames))
+	if coverageErr != nil {
+		t.Fatalf("%v (selected=%v completed=%v)", coverageErr, selectedNames, completedNames)
+	}
+	if ratchetErr != nil {
+		t.Fatalf("ratchet update refused: %v", ratchetErr)
+	}
 }
 
 func enforceRealCorpusRatchet(t *testing.T, floor, cur realCorpusMetrics) {
@@ -901,8 +785,15 @@ func validateRealCorpusFloorFile(f realCorpusFloorFile) error {
 	return nil
 }
 
+// writeRealCorpusFloorFile installs a floor file atomically (A8-11):
+// validate, write a same-directory temp file, reload-validate it through
+// the loader, then rename. The destination is untouched on any failure.
 func writeRealCorpusFloorFile(path string, f realCorpusFloorFile) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := validateRealCorpusFloorFile(f); err != nil {
+		return err
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	data, err := json.MarshalIndent(f, "", "  ")
@@ -910,7 +801,23 @@ func writeRealCorpusFloorFile(path string, f realCorpusFloorFile) error {
 		return err
 	}
 	data = append(data, '\n')
-	return os.WriteFile(path, data, 0o644)
+	tmp, err := os.CreateTemp(dir, ".real-corpus-floors-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	defer os.Remove(tmpPath) // no-op after a successful rename
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if _, _, err := loadRealCorpusFloorFile(tmpPath); err != nil {
+		return fmt.Errorf("validate temp floor file: %w", err)
+	}
+	return os.Rename(tmpPath, path)
 }
 
 func gitHeadShortSHA(n int) string {
@@ -1376,66 +1283,49 @@ func stripSExprRoot(s string) string {
 	return strings.TrimSpace(inner[idx:])
 }
 
-// logChildCountDiag logs diagnostic info for a childCount divergence,
-// walking the tree path to the divergent node and listing its children.
+// childCountDiagStrings resolves a divergence to its two nodes (by
+// structural indices when available, else by path) and lists their children.
+func childCountDiagStrings(div parityDivergence, genRoot, refRoot *gotreesitter.Node, genLang, refLang *gotreesitter.Language) (string, []string, []string, bool) {
+	var genNode, refNode *gotreesitter.Node
+	if len(div.Indices) > 0 {
+		genNode = findNodeByIndices(genRoot, div.Indices)
+		refNode = findNodeByIndices(refRoot, div.Indices)
+	}
+	if genNode == nil || refNode == nil {
+		genNode = findNodeByPath(genRoot, genLang, div.Path)
+		refNode = findNodeByPath(refRoot, refLang, div.Path)
+	}
+	if genNode == nil || refNode == nil {
+		return div.Path, nil, nil, false
+	}
+	childrenOf := func(n *gotreesitter.Node, lang *gotreesitter.Language) []string {
+		out := make([]string, 0, n.ChildCount())
+		for i := 0; i < n.ChildCount(); i++ {
+			if c := n.Child(i); c != nil {
+				out = append(out, fmt.Sprintf("%s[%d:%d]", c.Type(lang), c.StartByte(), c.EndByte()))
+			}
+		}
+		return out
+	}
+	return div.Path, childrenOf(genNode, genLang), childrenOf(refNode, refLang), true
+}
+
+// logChildCountDiag logs diagnostic info for a childCount divergence.
 func logChildCountDiag(t *testing.T, div parityDivergence, genRoot, refRoot *gotreesitter.Node, genLang, refLang *gotreesitter.Language) {
 	t.Helper()
-	// Walk down to the divergent node using the path.
-	genNode := walkToPath(genRoot, genLang, div.Path)
-	refNode := walkToPath(refRoot, refLang, div.Path)
-	if genNode == nil || refNode == nil {
+	path, genChildren, refChildren, ok := childCountDiagStrings(div, genRoot, refRoot, genLang, refLang)
+	if !ok {
 		return
 	}
-	genChildren := make([]string, 0, genNode.ChildCount())
-	for i := 0; i < genNode.ChildCount(); i++ {
-		c := genNode.Child(i)
-		if c != nil {
-			genChildren = append(genChildren, fmt.Sprintf("%s[%d:%d]", c.Type(genLang), c.StartByte(), c.EndByte()))
-		}
-	}
-	refChildren := make([]string, 0, refNode.ChildCount())
-	for i := 0; i < refNode.ChildCount(); i++ {
-		c := refNode.Child(i)
-		if c != nil {
-			refChildren = append(refChildren, fmt.Sprintf("%s[%d:%d]", c.Type(refLang), c.StartByte(), c.EndByte()))
-		}
-	}
-	t.Logf("  cc-diag: path=%s genCC=%d refCC=%d", div.Path, genNode.ChildCount(), refNode.ChildCount())
+	t.Logf("  cc-diag: path=%s genChildren=%d refChildren=%d", path, len(genChildren), len(refChildren))
 	t.Logf("    gen-children: %v", genChildren)
 	t.Logf("    ref-children: %v", refChildren)
 }
 
-// walkToPath walks a parse tree following a breadcrumb path like "root/object[0]/pair[1]".
+// walkToPath resolves a diagnostic path; it delegates to findNodeByPath so
+// there is a single occurrence-aware implementation (A8-41).
 func walkToPath(root *gotreesitter.Node, lang *gotreesitter.Language, path string) *gotreesitter.Node {
-	if path == "root" {
-		return root
-	}
-	// Best-effort: walk named children by type.
-	parts := strings.Split(path, "/")
-	node := root
-	for _, part := range parts[1:] { // skip "root"
-		// Strip index suffix like "[0]", "#1"
-		name := part
-		if idx := strings.IndexByte(name, '#'); idx >= 0 {
-			name = name[:idx]
-		}
-		if idx := strings.IndexByte(name, '['); idx >= 0 {
-			name = name[:idx]
-		}
-		found := false
-		for i := 0; i < node.ChildCount(); i++ {
-			c := node.Child(i)
-			if c != nil && c.Type(lang) == name {
-				node = c
-				found = true
-				break
-			}
-		}
-		if !found {
-			return nil
-		}
-	}
-	return node
+	return findNodeByPath(root, lang, path)
 }
 
 // logReduceActionDiff compares reduce actions between gen and ref languages,
@@ -1576,50 +1466,111 @@ func getenvBool(key string) bool {
 	}
 }
 
-// findNodeByPath walks a parse tree following a breadcrumb path like
-// "root/expression_statement/call_expression/arguments[2]".
+// findNodeByPath resolves a breadcrumb path such as
+// "root/expression_statement[1]" or "root/object/[3]".
+//
+// Segment forms: "type" selects the first named child of that type,
+// "type[N]"/"type#N" selects the Nth named occurrence (0-based), and "[N]"
+// selects absolute child N (anonymous children included). Malformed,
+// negative, or out-of-range segments return nil explicitly (A8-41); a path
+// never silently falls back to a different sibling.
 func findNodeByPath(root *gotreesitter.Node, lang *gotreesitter.Language, path string) *gotreesitter.Node {
-	parts := strings.Split(path, "/")
-	if len(parts) == 0 {
+	if root == nil || path == "" {
 		return nil
 	}
-	cur := root
-	// Skip "root" prefix
-	start := 0
-	if parts[0] == "root" {
-		start = 1
-	}
-	for _, part := range parts[start:] {
-		if cur == nil {
-			return nil
+	parseIndex := func(digits string) (int, bool) {
+		if digits == "" {
+			return 0, false
 		}
-		// Parse "type[N]" or just "type"
-		name := part
-		idx := 0
-		if bi := strings.LastIndex(part, "["); bi >= 0 && strings.HasSuffix(part, "]") {
-			name = part[:bi]
-			n, err := strconv.Atoi(part[bi+1 : len(part)-1])
-			if err == nil {
-				idx = n
+		for _, r := range digits {
+			if r < '0' || r > '9' {
+				return 0, false
 			}
 		}
-		// Find the idx-th named child with matching type
+		n, err := strconv.Atoi(digits)
+		return n, err == nil
+	}
+	absoluteChild := func(node *gotreesitter.Node, idx int) *gotreesitter.Node {
+		if node == nil || idx < 0 || idx >= node.ChildCount() {
+			return nil
+		}
+		return node.Child(idx)
+	}
+	parts := strings.Split(path, "/")
+	cur := root
+	for pi, part := range parts {
+		if part == "" {
+			return nil
+		}
+		if pi == 0 && part == "root" {
+			continue
+		}
+		// Legacy tolerant form "root[N]": absolute child of the root.
+		if pi == 0 && strings.HasPrefix(part, "root[") {
+			if !strings.HasSuffix(part, "]") {
+				return nil
+			}
+			idx, ok := parseIndex(part[len("root[") : len(part)-1])
+			if !ok {
+				return nil
+			}
+			cur = absoluteChild(cur, idx)
+			if cur == nil {
+				return nil
+			}
+			continue
+		}
+		// Absolute anonymous/named child index "[N]".
+		if strings.HasPrefix(part, "[") {
+			if !strings.HasSuffix(part, "]") {
+				return nil
+			}
+			idx, ok := parseIndex(part[1 : len(part)-1])
+			if !ok {
+				return nil
+			}
+			cur = absoluteChild(cur, idx)
+			if cur == nil {
+				return nil
+			}
+			continue
+		}
+		// Named occurrence "type", "type[N]", or "type#N".
+		name := part
+		occurrence := 0
+		if bi := strings.LastIndexAny(part, "[#"); bi >= 0 {
+			var digits string
+			if part[bi] == '[' {
+				if !strings.HasSuffix(part, "]") {
+					return nil
+				}
+				digits = part[bi+1 : len(part)-1]
+			} else {
+				digits = part[bi+1:]
+			}
+			n, ok := parseIndex(digits)
+			if !ok {
+				return nil
+			}
+			name = part[:bi]
+			occurrence = n
+		}
+		if name == "" || cur == nil {
+			return nil
+		}
 		found := false
 		seen := 0
 		for ci := 0; ci < cur.ChildCount(); ci++ {
 			ch := cur.Child(ci)
-			if ch == nil {
+			if ch == nil || !ch.IsNamed() || ch.Type(lang) != name {
 				continue
 			}
-			chType := ch.Type(lang)
-			if chType == name && ch.IsNamed() {
-				if seen == idx {
-					cur = ch
-					found = true
-					break
-				}
-				seen++
+			if seen == occurrence {
+				cur = ch
+				found = true
+				break
 			}
+			seen++
 		}
 		if !found {
 			return nil

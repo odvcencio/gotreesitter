@@ -67,29 +67,13 @@ for route in 0; do
     fi
   done < "$evidence/languages.txt"
 done
-python3 - "$evidence" <<'PYCODE'
-from pathlib import Path
-import hashlib, json, re, sys
-out = Path(sys.argv[1])
-before = json.loads((out / 'source-before.json').read_text())
-after = {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(Path('.').rglob('*.go')) if p.is_file()}
-languages = (out / 'languages.txt').read_text().splitlines()
-expected = {('0', language) for language in languages}
-seen, passed, rejected = set(), [], []
-for row in (out / 'status.tsv').read_text().splitlines():
-    route, language, code = row.split('\t')
-    key = (route, language)
-    assert key in expected and key not in seen, key
-    seen.add(key)
-    text = (out / ('invariant-%s-%s.log' % key)).read_text()
-    receipt = re.search(r'language=' + re.escape(language) + r' fixture=\S+ sample_bytes=\d+ session_steps=(\d+) no_edit_allocs=(\S+)', text)
-    valid = code == '0' and re.search(r'^PASS$', text, re.M) and '--- FAIL:' not in text and '--- SKIP:' not in text and receipt is not None and receipt[1] == '72' and receipt[2] == '0'
-    (passed if valid else rejected).append({'route': int(route), 'language': language, 'exit_code': int(code)})
-complete = seen == expected and not rejected and before['go_files'] == after
-summary = {'passed': complete, 'source_sha': before['source_sha'], 'languages': len(languages), 'required_sessions': len(expected), 'passed_sessions': len(passed), 'completed_edit_steps': 72 * len(passed), 'no_edit_allocations_in_passed_sessions': 0, 'source_unchanged': before['go_files'] == after, 'rejected': rejected, 'missing': [list(x) for x in sorted(expected - seen)], 'binary_sha256': hashlib.sha256((out / 'root.test').read_bytes()).hexdigest(), 'counter_sha256': hashlib.sha256((out / 'counters.json').read_bytes()).hexdigest(), 'timing_claim': False}
-(out / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
-print(json.dumps({k: v for k, v in summary.items() if k not in ['rejected', 'missing']}, sort_keys=True))
-if not complete:
-    raise SystemExit('v1 edit-session gate incomplete or failed; inspect summary.json and per-language logs')
-PYCODE
+# The joined receipt validation lives in check_v1_invariant_sessions.py;
+# this stage validates the public receipts, and the workflow's oracle stage
+# then requires the same validator in its joined (oracle) mode.
+if ! python3 "$repo_root/scripts/check_v1_invariant_sessions.py" "$evidence" --public-only; then
+  if [[ "$failed" != 0 ]]; then
+    exit "$failed"
+  fi
+  exit 1
+fi
 exit "$failed"

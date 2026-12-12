@@ -704,6 +704,12 @@ func TestV1InvariantGateR4EditSession(t *testing.T) {
 		}
 	}
 
+	sourceSum := sha256.Sum256(source)
+	sourceSHA256 := hex.EncodeToString(sourceSum[:])
+	certSHA, certOK := lang.GrammarBlobSHA256()
+	cert, hasCert := certified.Blobs[certSHA]
+	errReuseCert := certOK && hasCert && cert.Modes&certified.ErrReuse != 0
+
 	parser := gts.NewParser(lang)
 	tree, err := parser.Parse(source)
 	if err != nil {
@@ -739,8 +745,14 @@ func TestV1InvariantGateR4EditSession(t *testing.T) {
 		t.Fatalf("no-edit reparse allocations=%g, want 0", allocs)
 	}
 
+	steps := benchfixtures.EditingSession(source)
+	if len(steps) != benchfixtures.EditSessionSteps {
+		t.Fatalf("session has %d steps, want %d", len(steps), benchfixtures.EditSessionSteps)
+	}
 	d8ErrorSplits := 0
-	for stepIndex, step := range benchfixtures.EditingSession(source) {
+	completedSteps := 0
+	var goErrSteps []int
+	for stepIndex, step := range steps {
 		previous := tree
 		prevErr, prevMiss := incrGateTreeStats(previous.RootNode())
 		oldErr := previous.RootNode().HasError() || prevErr > 0 || prevMiss > 0
@@ -770,6 +782,13 @@ func TestV1InvariantGateR4EditSession(t *testing.T) {
 		if err != nil {
 			t.Fatalf("step %d fresh tree digest: %v", stepIndex+1, err)
 		}
+		incrErrN, incrMissN := incrGateTreeStats(incremental.RootNode())
+		freshErrN, freshMissN := incrGateTreeStats(fresh.RootNode())
+		incrErr := incremental.RootNode().HasError() || incrErrN > 0 || incrMissN > 0
+		freshErr := fresh.RootNode().HasError() || freshErrN > 0 || freshMissN > 0
+		if oldErr || incrErr || freshErr {
+			goErrSteps = append(goErrSteps, stepIndex+1)
+		}
 		if incrementalDigest.SHA256 != freshDigest.SHA256 {
 			if v1InvariantAllowD8ErrorSplit(lang, oldErr, incremental, fresh, len(step.Source)) {
 				d8ErrorSplits++
@@ -784,8 +803,25 @@ func TestV1InvariantGateR4EditSession(t *testing.T) {
 		}
 		fresh.Release()
 		tree = incremental
+		completedSteps++
 	}
-	t.Logf("language=%s fixture=%s sample_bytes=%d session_steps=%d no_edit_allocs=%g d8_error_splits=%d", languageName, fixture, len(source), benchfixtures.EditSessionSteps, allocs, d8ErrorSplits)
+	if completedSteps != benchfixtures.EditSessionSteps {
+		t.Fatalf("completed %d steps, want %d", completedSteps, benchfixtures.EditSessionSteps)
+	}
+	t.Logf("language=%s route=public fixture=%s sample_bytes=%d source_sha256=%s session_sha256=%s session_steps=%d completed_steps=%d no_edit_allocs=%g err_reuse_cert=%t go_error_step_count=%d go_error_steps=%s d8_error_splits=%d", languageName, fixture, len(source), sourceSHA256, benchfixtures.EditingSessionSHA256(source), len(steps), completedSteps, allocs, errReuseCert, len(goErrSteps), v1InvariantStepList(goErrSteps), d8ErrorSplits)
+}
+
+// v1InvariantStepList renders a step-number list for a receipt field: the
+// comma-separated steps, or "-" when there are none.
+func v1InvariantStepList(steps []int) string {
+	if len(steps) == 0 {
+		return "-"
+	}
+	parts := make([]string, len(steps))
+	for i, step := range steps {
+		parts[i] = fmt.Sprintf("%d", step)
+	}
+	return strings.Join(parts, ",")
 }
 
 func v1InvariantAllowD8ErrorSplit(lang *gts.Language, oldErr bool, incremental, fresh *gts.Tree, sourceLen int) bool {

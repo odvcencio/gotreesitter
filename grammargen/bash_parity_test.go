@@ -34,7 +34,6 @@ package grammargen
 
 import (
 	"os"
-	"strings"
 	"testing"
 	"time"
 
@@ -99,18 +98,11 @@ func TestBashRealCorpusParityFloor(t *testing.T) {
 				defer refTree.Release()
 			}
 
-			refStop := realCorpusParseStopReason(refErr)
-			if realCorpusParseStopActive(refStop) {
+			// Structural health and strict scoring (A8-07/A8-09/A8-14).
+			if !cleanParityParse(refTree, refErr) {
 				if mismatchLogs < 10 {
 					mismatchLogs++
-					t.Logf("skipping sample %d (%s:%s): reference parse stopped early: %s", i, cand.Source, cand.Path, refStop)
-				}
-				return
-			}
-			if refErr != nil {
-				if mismatchLogs < 10 {
-					mismatchLogs++
-					t.Logf("skipping sample %d (%s:%s): reference parse failed: %v", i, cand.Source, cand.Path, refErr)
+					t.Logf("skipping sample %d (%s:%s): reference not clean (stop=%s err=%v)", i, cand.Source, cand.Path, realCorpusParseStopReason(refErr), refErr)
 				}
 				return
 			}
@@ -118,90 +110,30 @@ func TestBashRealCorpusParityFloor(t *testing.T) {
 				return
 			}
 			refRoot := refTree.RootNode()
-
 			refSexp := safeSExpr(refRoot, refLang, maxSafeDepth)
 			if refSexp == "" {
 				return
 			}
-			refHasError := strings.Contains(refSexp, "ERROR") ||
-				strings.Contains(refSexp, "MISSING") ||
-				refRoot.HasError()
-			if refHasError {
-				return
-			}
 			metrics.Eligible++
-
-			genStop := realCorpusParseStopReason(genErr)
-			if realCorpusParseStopActive(genStop) {
+			score := scoreParityPair(genTree, genErr, genLang, refTree, refErr, refLang)
+			if !score.GenClean {
 				if mismatchLogs < 10 {
 					mismatchLogs++
-					t.Logf("sample %d (%s:%s) generated parse stopped early on clean ref: %s", i, cand.Source, cand.Path, genStop)
-				}
-				return
-			}
-			if genErr != nil {
-				if mismatchLogs < 10 {
-					mismatchLogs++
-					t.Logf("sample %d (%s:%s) generated parse failed on clean ref: %v", i, cand.Source, cand.Path, genErr)
-				}
-				return
-			}
-			if genTree == nil || genTree.RootNode() == nil {
-				return
-			}
-			genRoot := genTree.RootNode()
-
-			genSexp := safeSExpr(genRoot, genLang, maxSafeDepth)
-			if genSexp == "" {
-				if mismatchLogs < 10 {
-					mismatchLogs++
-					t.Logf("sample %d (%s:%s) generated tree too large/deep to serialize on clean ref", i, cand.Source, cand.Path)
-				}
-				return
-			}
-
-			genHasError := strings.Contains(genSexp, "ERROR") || strings.Contains(genSexp, "MISSING")
-			if genHasError {
-				if mismatchLogs < 10 {
-					mismatchLogs++
-					t.Logf("sample %d (%s:%s) gen ERROR on clean ref: %s", i, cand.Source, cand.Path, genSexp[:min(len(genSexp), 200)])
+					t.Logf("sample %d (%s:%s) generated not clean on clean ref (side=%s stop=%s err=%v incomplete=%v)", i, cand.Source, cand.Path, score.FailSide, realCorpusParseStopReason(genErr), genErr, score.Incomplete)
 				}
 				return
 			}
 			metrics.NoError++
-
-			sexprMatch := genSexp == refSexp
-			if !sexprMatch && strings.Contains(refSexp, `\u`) {
-				sexprMatch = unescapeUnicodeInType(genSexp) == unescapeUnicodeInType(refSexp)
+			if score.SExprParity {
+				metrics.SExprParity++
 			}
-			if !sexprMatch {
-				refRootType := refRoot.Type(refLang)
-				genRootType := genRoot.Type(genLang)
-				if (refRootType == "" || refRoot.IsError()) && genRootType != "" {
-					genInner := stripSExprRoot(genSexp)
-					refInner := stripSExprRoot(refSexp)
-					if genInner != "" && genInner == refInner {
-						sexprMatch = true
-					}
-				}
-				if !sexprMatch && genRoot.IsNamed() && !refRoot.IsNamed() && genRootType != "" {
-					reconstructed := rebuildRootSExpr(refRoot, refLang, genRootType)
-					if genSexp == reconstructed {
-						sexprMatch = true
-					}
-				}
-			}
-
-			divs := compareTreesDeep(genRoot, genLang, refRoot, refLang, "root", 10)
-			if len(divs) == 0 {
+			if score.DeepParity {
 				metrics.DeepParity++
-				sexprMatch = true
-			} else if mismatchLogs < 10 {
+			}
+			divs := score.Divs
+			if len(divs) > 0 && mismatchLogs < 10 {
 				mismatchLogs++
 				t.Logf("sample %d (%s:%s) deep mismatch: %s", i, cand.Source, cand.Path, divs[0].String())
-			}
-			if sexprMatch {
-				metrics.SExprParity++
 			}
 		}()
 	}

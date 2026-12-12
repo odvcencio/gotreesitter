@@ -42,6 +42,7 @@ type parityDivergence struct {
 	Category string // "type", "range", "childCount", "field", "error", "named", "missing"
 	GenValue string // value from generated grammar
 	RefValue string // value from reference grammar
+	Indices  []int  // absolute child indices from the root, when known (strict comparator)
 }
 
 func (d parityDivergence) String() string {
@@ -58,6 +59,30 @@ func compareTreesDeep(
 	var divs []parityDivergence
 	compareTreesDeepRec(genNode, genLang, refNode, refLang, path, maxDivergences, 0, false, &divs)
 	return divs
+}
+
+// namedSiblingPaths returns the diagnostic path for each child in a single
+// linear pass, using a per-parent occurrence map (A8-30). The first named
+// occurrence of a type has no suffix; later occurrences use [1], [2], ...
+// Anonymous children use the parent path with their absolute index appended.
+func namedSiblingPaths(parentPath string, children []*gotreesitter.Node, lang *gotreesitter.Language) []string {
+	paths := make([]string, len(children))
+	seen := make(map[string]int)
+	for i, child := range children {
+		if child != nil && child.IsNamed() {
+			childType := child.Type(lang)
+			occ := seen[childType]
+			seen[childType]++
+			if occ == 0 {
+				paths[i] = parentPath + "/" + childType
+			} else {
+				paths[i] = fmt.Sprintf("%s/%s[%d]", parentPath, childType, occ)
+			}
+		} else {
+			paths[i] = fmt.Sprintf("%s[%d]", parentPath, i)
+		}
+	}
+	return paths
 }
 
 // maxCompareDepth caps recursion to prevent stack overflow on pathologically deep trees.
@@ -298,20 +323,10 @@ func compareTreesDeepRec(
 			if len(genNamed) == 0 {
 				return
 			}
+			genPaths := namedSiblingPaths(path, genNamed, genLang)
 			for i, gn := range genNamed {
 				rn := refNamed[i]
-				childType := gn.Type(genLang)
-				childPath := fmt.Sprintf("%s/%s", path, childType)
-				sameTypeBefore := 0
-				for j := 0; j < i; j++ {
-					if genNamed[j].Type(genLang) == childType {
-						sameTypeBefore++
-					}
-				}
-				if sameTypeBefore > 0 {
-					childPath = fmt.Sprintf("%s/%s[%d]", path, childType, sameTypeBefore)
-				}
-				compareTreesDeepRec(gn, genLang, rn, refLang, childPath, maxDivergences, depth+1, extrasRangeTolerance, divs)
+				compareTreesDeepRec(gn, genLang, rn, refLang, genPaths[i], maxDivergences, depth+1, extrasRangeTolerance, divs)
 			}
 			return
 		}
@@ -325,20 +340,10 @@ func compareTreesDeepRec(
 			genStructural := filterExtrasNodes(genNamed, genLang)
 			refStructural := filterExtrasNodes(refNamed, refLang)
 			if len(genStructural) > 0 && len(genStructural) == len(refStructural) && namedTypesMatch(genStructural, genLang, refStructural, refLang) {
+				genPaths := namedSiblingPaths(path, genStructural, genLang)
 				for i, gn := range genStructural {
 					rn := refStructural[i]
-					childType := gn.Type(genLang)
-					childPath := fmt.Sprintf("%s/%s", path, childType)
-					sameTypeBefore := 0
-					for j := 0; j < i; j++ {
-						if genStructural[j].Type(genLang) == childType {
-							sameTypeBefore++
-						}
-					}
-					if sameTypeBefore > 0 {
-						childPath = fmt.Sprintf("%s/%s[%d]", path, childType, sameTypeBefore)
-					}
-					compareTreesDeepRec(gn, genLang, rn, refLang, childPath, maxDivergences, depth+1, true, divs)
+					compareTreesDeepRec(gn, genLang, rn, refLang, genPaths[i], maxDivergences, depth+1, true, divs)
 				}
 				return
 			}
@@ -376,21 +381,11 @@ func compareTreesDeepRec(
 				minLen = len(refNamed)
 			}
 			if namedTypesMatch(genNamed[:minLen], genLang, refNamed[:minLen], refLang) {
+				genPaths := namedSiblingPaths(path, genNamed, genLang)
 				for i := 0; i < minLen; i++ {
 					gn := genNamed[i]
 					rn := refNamed[i]
-					childType := gn.Type(genLang)
-					childPath := fmt.Sprintf("%s/%s", path, childType)
-					sameTypeBefore := 0
-					for j := 0; j < i; j++ {
-						if genNamed[j].Type(genLang) == childType {
-							sameTypeBefore++
-						}
-					}
-					if sameTypeBefore > 0 {
-						childPath = fmt.Sprintf("%s/%s[%d]", path, childType, sameTypeBefore)
-					}
-					compareTreesDeepRec(gn, genLang, rn, refLang, childPath, maxDivergences, depth+1, extrasRangeTolerance, divs)
+					compareTreesDeepRec(gn, genLang, rn, refLang, genPaths[i], maxDivergences, depth+1, extrasRangeTolerance, divs)
 				}
 				return
 			}
@@ -404,20 +399,10 @@ func compareTreesDeepRec(
 		genFlat := flattenNamedChildren(genNode, genLang)
 		refFlat := flattenNamedChildren(refNode, refLang)
 		if len(genFlat) == len(refFlat) && len(genFlat) > 0 && namedTypesMatch(genFlat, genLang, refFlat, refLang) {
+			genPaths := namedSiblingPaths(path, genFlat, genLang)
 			for i, gn := range genFlat {
 				rn := refFlat[i]
-				childType := gn.Type(genLang)
-				childPath := fmt.Sprintf("%s/%s", path, childType)
-				sameTypeBefore := 0
-				for j := 0; j < i; j++ {
-					if genFlat[j].Type(genLang) == childType {
-						sameTypeBefore++
-					}
-				}
-				if sameTypeBefore > 0 {
-					childPath = fmt.Sprintf("%s/%s[%d]", path, childType, sameTypeBefore)
-				}
-				compareTreesDeepRec(gn, genLang, rn, refLang, childPath, maxDivergences, depth+1, extrasRangeTolerance, divs)
+				compareTreesDeepRec(gn, genLang, rn, refLang, genPaths[i], maxDivergences, depth+1, extrasRangeTolerance, divs)
 			}
 			return
 		}
@@ -429,20 +414,10 @@ func compareTreesDeepRec(
 			genFlatStruct := filterExtrasNodes(genFlat, genLang)
 			refFlatStruct := filterExtrasNodes(refFlat, refLang)
 			if len(genFlatStruct) > 0 && len(genFlatStruct) == len(refFlatStruct) && namedTypesMatch(genFlatStruct, genLang, refFlatStruct, refLang) {
+				genPaths := namedSiblingPaths(path, genFlatStruct, genLang)
 				for i, gn := range genFlatStruct {
 					rn := refFlatStruct[i]
-					childType := gn.Type(genLang)
-					childPath := fmt.Sprintf("%s/%s", path, childType)
-					sameTypeBefore := 0
-					for j := 0; j < i; j++ {
-						if genFlatStruct[j].Type(genLang) == childType {
-							sameTypeBefore++
-						}
-					}
-					if sameTypeBefore > 0 {
-						childPath = fmt.Sprintf("%s/%s[%d]", path, childType, sameTypeBefore)
-					}
-					compareTreesDeepRec(gn, genLang, rn, refLang, childPath, maxDivergences, depth+1, true, divs)
+					compareTreesDeepRec(gn, genLang, rn, refLang, genPaths[i], maxDivergences, depth+1, true, divs)
 				}
 				return
 			}
@@ -504,18 +479,19 @@ func compareTreesDeepRec(
 			}
 			// If at least 75% of the shorter list matched, recurse.
 			if len(matchedPairs) >= (len(shorter)*3+3)/4 {
+				genPaths := namedSiblingPaths(path, genFlat, genLang)
 				for _, pair := range matchedPairs {
 					var gn, rn *gotreesitter.Node
+					genIdx := pair[1]
 					if genIsShorter {
 						gn = shorter[pair[0]]
 						rn = longer[pair[1]]
+						genIdx = pair[0]
 					} else {
 						gn = longer[pair[1]]
 						rn = shorter[pair[0]]
 					}
-					childType := gn.Type(genLang)
-					childPath := fmt.Sprintf("%s/%s", path, childType)
-					compareTreesDeepRec(gn, genLang, rn, refLang, childPath, maxDivergences, depth+1, extrasRangeTolerance, divs)
+					compareTreesDeepRec(gn, genLang, rn, refLang, genPaths[genIdx], maxDivergences, depth+1, extrasRangeTolerance, divs)
 				}
 				return
 			}
@@ -528,29 +504,14 @@ func compareTreesDeepRec(
 		return // shape mismatch — don't recurse
 	}
 
-	// Recurse into children.
+	// Recurse into children with one linear occurrence pass (A8-30).
+	allChildren := make([]*gotreesitter.Node, genCC)
 	for i := 0; i < genCC; i++ {
-		childPath := fmt.Sprintf("%s[%d]", path, i)
-		genChild := genNode.Child(i)
-		refChild := refNode.Child(i)
-		if genChild != nil {
-			childType := genChild.Type(genLang)
-			if genChild.IsNamed() {
-				childPath = fmt.Sprintf("%s/%s", path, childType)
-				// Disambiguate siblings with same type.
-				sameTypeBefore := 0
-				for j := 0; j < i; j++ {
-					sib := genNode.Child(j)
-					if sib != nil && sib.Type(genLang) == childType && sib.IsNamed() {
-						sameTypeBefore++
-					}
-				}
-				if sameTypeBefore > 0 {
-					childPath = fmt.Sprintf("%s/%s[%d]", path, childType, sameTypeBefore)
-				}
-			}
-		}
-		compareTreesDeepRec(genChild, genLang, refChild, refLang, childPath, maxDivergences, depth+1, extrasRangeTolerance, divs)
+		allChildren[i] = genNode.Child(i)
+	}
+	childPaths := namedSiblingPaths(path, allChildren, genLang)
+	for i := 0; i < genCC; i++ {
+		compareTreesDeepRec(allChildren[i], genLang, refNode.Child(i), refLang, childPaths[i], maxDivergences, depth+1, extrasRangeTolerance, divs)
 	}
 }
 
@@ -1150,12 +1111,8 @@ func TestParityJSONNoErrors(t *testing.T) {
 			if err != nil {
 				t.Fatalf("parse failed: %v", err)
 			}
-			sexp := tree.RootNode().SExpr(genLang)
-			if strings.Contains(sexp, "ERROR") {
-				t.Errorf("generated parser produced ERROR: %s", sexp)
-			}
-			if strings.Contains(sexp, "MISSING") {
-				t.Errorf("generated parser produced MISSING: %s", sexp)
+			if !cleanParityParse(tree, nil) {
+				t.Errorf("generated parser produced ERROR/MISSING: %s", tree.RootNode().SExpr(genLang))
 			}
 		})
 	}
@@ -1211,13 +1168,28 @@ func TestParityJSONFields(t *testing.T) {
 		t.Run(input, func(t *testing.T) {
 			src := []byte(input)
 
-			// Parse with both.
-			refTree, _ := gotreesitter.NewParser(refLang).Parse(src)
-			genTree, _ := gotreesitter.NewParser(genLang).Parse(src)
+			// Parse with both; failed parses earn no field comparison (A8-14).
+			refTree, refErr := gotreesitter.NewParser(refLang).ParseStrict(src)
+			if refTree != nil {
+				defer refTree.Release()
+			}
+			if !cleanParityParse(refTree, refErr) {
+				t.Fatalf("reference parse not clean: %v", refErr)
+			}
+			genTree, genErr := gotreesitter.NewParser(genLang).ParseStrict(src)
+			if genTree != nil {
+				defer genTree.Release()
+			}
+			if !cleanParityParse(genTree, genErr) {
+				t.Fatalf("generated parse not clean: %v", genErr)
+			}
 
 			// Walk both trees and collect field annotations.
 			refFields := collectFields(refTree.RootNode(), refLang, "root")
 			genFields := collectFields(genTree.RootNode(), genLang, "root")
+			if len(refFields) == 0 || len(genFields) == 0 {
+				t.Fatalf("expected fields in fixture %q: ref=%v gen=%v", input, refFields, genFields)
+			}
 
 			// Compare field sets.
 			for path, refField := range refFields {
@@ -1251,20 +1223,19 @@ func collectFieldsRec(node *gotreesitter.Node, lang *gotreesitter.Language, path
 	if node == nil {
 		return
 	}
-	for i := 0; i < node.ChildCount(); i++ {
-		child := node.Child(i)
+	children := make([]*gotreesitter.Node, node.ChildCount())
+	for i := range children {
+		children[i] = node.Child(i)
+	}
+	childPaths := namedSiblingPaths(path, children, lang)
+	for i, child := range children {
 		if child == nil {
 			continue
 		}
-		childType := child.Type(lang)
-		childPath := fmt.Sprintf("%s/%s", path, childType)
-
-		// Check if this child has a field name.
-		fieldName := node.FieldNameForChild(i, lang)
-		if fieldName != "" {
+		childPath := childPaths[i]
+		if fieldName := node.FieldNameForChild(i, lang); fieldName != "" {
 			out[childPath] = fieldName
 		}
-
 		collectFieldsRec(child, lang, childPath, out)
 	}
 }
@@ -1392,9 +1363,8 @@ func TestParityBuiltinNoErrors(t *testing.T) {
 					if err != nil {
 						t.Fatalf("parse failed: %v", err)
 					}
-					sexp := tree.RootNode().SExpr(lang)
-					if strings.Contains(sexp, "ERROR") {
-						t.Errorf("ERROR in tree: %s", sexp)
+					if !cleanParityParse(tree, nil) {
+						t.Errorf("ERROR in tree: %s", tree.RootNode().SExpr(lang))
 					}
 				})
 			}
@@ -1447,8 +1417,16 @@ func TestParityGenerationDeterministic(t *testing.T) {
 			for _, input := range g.inputs {
 				t.Run(input, func(t *testing.T) {
 					src := []byte(input)
-					tree1, _ := gotreesitter.NewParser(lang1).Parse(src)
-					tree2, _ := gotreesitter.NewParser(lang2).Parse(src)
+					tree1, err1 := gotreesitter.NewParser(lang1).Parse(src)
+					if err1 != nil || tree1 == nil || tree1.RootNode() == nil {
+						t.Fatalf("first parse failed: %v", err1)
+					}
+					defer tree1.Release()
+					tree2, err2 := gotreesitter.NewParser(lang2).Parse(src)
+					if err2 != nil || tree2 == nil || tree2.RootNode() == nil {
+						t.Fatalf("second parse failed: %v", err2)
+					}
+					defer tree2.Release()
 
 					sexp1 := tree1.RootNode().SExpr(lang1)
 					sexp2 := tree2.RootNode().SExpr(lang2)
@@ -1499,8 +1477,20 @@ func TestParityJSONRegressionGate(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			src := []byte(tc.input)
 
-			refTree, _ := gotreesitter.NewParser(refLang).Parse(src)
-			genTree, _ := gotreesitter.NewParser(genLang).Parse(src)
+			refTree, refErr := gotreesitter.NewParser(refLang).Parse(src)
+			if refTree != nil {
+				defer refTree.Release()
+			}
+			if refErr != nil || refTree == nil || refTree.RootNode() == nil {
+				t.Fatalf("reference parse failed: %v", refErr)
+			}
+			genTree, genErr := gotreesitter.NewParser(genLang).Parse(src)
+			if genTree != nil {
+				defer genTree.Release()
+			}
+			if genErr != nil || genTree == nil || genTree.RootNode() == nil {
+				t.Fatalf("generated parse failed: %v", genErr)
+			}
 
 			divs := compareTreesDeep(genTree.RootNode(), genLang, refTree.RootNode(), refLang, "root", 50)
 
@@ -2646,32 +2636,45 @@ func TestMultiGrammarImportPipeline(t *testing.T) {
 
 			for _, sample := range g.samples {
 				totalSamples++
-				genTree, _ := genParser.Parse([]byte(sample))
-				refTree, _ := refParser.Parse([]byte(sample))
-
-				genSexp := genTree.RootNode().SExpr(genLang)
-				refSexp := refTree.RootNode().SExpr(refLang)
-
-				genHasError := strings.Contains(genSexp, "ERROR") || strings.Contains(genSexp, "MISSING")
-				if genHasError || genSexp != refSexp {
-					genRoot := genTree.RootNode()
-					refRoot := refTree.RootNode()
-					t.Logf("sample %q generatedError=%t referenceError=%t\n  gen: %s\n  ref: %s",
-						sample,
-						genRoot.HasError(),
-						refRoot.HasError(),
+				genTree, genErr := genParser.ParseStrict([]byte(sample))
+				refTree, refErr := refParser.ParseStrict([]byte(sample))
+				// Failed parses earn no clean or parity credit (A8-14):
+				// two nil trees must not match as both empty.
+				score := scoreParityPair(genTree, genErr, genLang, refTree, refErr, refLang)
+				if !score.GenClean || !score.SExprParity {
+					var genRoot, refRoot *gotreesitter.Node
+					var genHasError, refHasError bool
+					if genTree != nil {
+						genRoot = genTree.RootNode()
+					}
+					if refTree != nil {
+						refRoot = refTree.RootNode()
+					}
+					if genRoot != nil {
+						genHasError = genRoot.HasError()
+					}
+					if refRoot != nil {
+						refHasError = refRoot.HasError()
+					}
+					t.Logf("sample %q failSide=%s generatedError=%t referenceError=%t\n  gen: %s\n  ref: %s",
+						sample, score.FailSide,
+						genHasError, refHasError,
 						safeSExpr(genRoot, genLang, 96),
 						safeSExpr(refRoot, refLang, 96))
 				}
-
-				if !genHasError {
+				if score.GenClean {
 					noErrCount++
 					noErrorSamples++
 				}
-
-				if genSexp == refSexp {
+				if score.SExprParity {
 					parityCount++
 					paritySamples++
+				}
+				if genTree != nil {
+					genTree.Release()
+				}
+				if refTree != nil {
+					refTree.Release()
 				}
 			}
 
@@ -2761,10 +2764,8 @@ func TestAdaptScannerForLanguageEndToEnd(t *testing.T) {
 			t.Errorf("parse returned nil for %q", sample)
 			continue
 		}
-		root := tree.RootNode()
-		sexpr := root.SExpr(genLang)
-		if strings.Contains(sexpr, "ERROR") {
-			t.Errorf("parse has ERROR for %q: %s", sample, sexpr)
+		if !cleanParityParse(tree, nil) {
+			t.Errorf("parse has ERROR for %q: %s", sample, tree.RootNode().SExpr(genLang))
 		}
 	}
 }

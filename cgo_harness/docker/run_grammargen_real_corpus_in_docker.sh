@@ -31,6 +31,77 @@ SEED_DIR=""
 CONTAINER_SEED_DIR=""
 OFFLINE=0
 BUILD_IMAGE=1
+SELF_TEST=0
+
+# check_positive_coverage_log requires a successful, positively-executing
+# run: exit 0, the parent test executed and passed (not skipped), at least
+# one per-grammar summary with a positive eligible count, and a positive
+# final eligible total. Used by --self-test and by the real run below.
+check_positive_coverage_log() {
+  local log_file="$1"
+  local run_status="$2"
+  if [[ "$run_status" != "0" ]]; then
+    return 1
+  fi
+  if [[ ! -s "$log_file" ]]; then
+    return 1
+  fi
+  # Parent test must have executed and passed (a skip is not success).
+  if ! grep -Eq -- '--- PASS: TestMultiGrammarImportRealCorpusParity( |$)' "$log_file"; then
+    return 1
+  fi
+  if grep -Eq -- '--- SKIP: TestMultiGrammarImportRealCorpusParity( |$)' "$log_file"; then
+    return 1
+  fi
+  # At least one per-grammar summary with a positive eligible denominator.
+  if ! grep -Eq 'real-corpus\[[^]]+\]: no-error [0-9]+/[1-9][0-9]*, sexpr parity [0-9]+/[1-9][0-9]*, deep parity [0-9]+/[1-9][0-9]*' "$log_file"; then
+    return 1
+  fi
+  # Positive final eligible total.
+  if ! grep -Eq 'REAL CORPUS SUMMARY:.*eligible=[1-9][0-9]*' "$log_file"; then
+    return 1
+  fi
+  return 0
+}
+
+run_self_test() {
+  local dir
+  dir="$(mktemp -d "${TMPDIR:-/tmp}/real-corpus-selftest.XXXXXX")"
+  trap 'rm -rf "$dir"' RETURN
+  local valid="$dir/valid.log" skipped="$dir/skipped.log" zero="$dir/zero.log" noparent="$dir/noparent.log"
+  cat >"$valid" <<'LOG'
+=== RUN   TestMultiGrammarImportRealCorpusParity
+    parity_real_corpus_test.go:1: real-corpus[aggressive]: no-error 3/3, sexpr parity 3/3, deep parity 3/3 (requireParity=false, seen=3/3)
+    parity_real_corpus_test.go:1: REAL CORPUS SUMMARY: profile=aggressive grammars=1 eligible=3 no-error=3 sexpr_parity=3 deep_parity=3
+--- PASS: TestMultiGrammarImportRealCorpusParity (1.00s)
+LOG
+  cat >"$skipped" <<'LOG'
+=== RUN   TestMultiGrammarImportRealCorpusParity
+--- SKIP: TestMultiGrammarImportRealCorpusParity (0.00s)
+LOG
+  cat >"$zero" <<'LOG'
+=== RUN   TestMultiGrammarImportRealCorpusParity
+    parity_real_corpus_test.go:1: real-corpus[aggressive]: no-error 0/0, sexpr parity 0/0, deep parity 0/0 (requireParity=false, seen=0/3)
+    parity_real_corpus_test.go:1: REAL CORPUS SUMMARY: profile=aggressive grammars=1 eligible=0 no-error=0 sexpr_parity=0 deep_parity=0
+--- PASS: TestMultiGrammarImportRealCorpusParity (1.00s)
+LOG
+  cat >"$noparent" <<'LOG'
+=== RUN   TestMultiGrammarImportRealCorpusParity
+    parity_real_corpus_test.go:1: real-corpus[aggressive]: no-error 3/3, sexpr parity 3/3, deep parity 3/3 (requireParity=false, seen=3/3)
+    parity_real_corpus_test.go:1: REAL CORPUS SUMMARY: profile=aggressive grammars=1 eligible=3 no-error=3 sexpr_parity=3 deep_parity=3
+LOG
+  local failures=0
+  check_positive_coverage_log "$valid" 0 || { echo "self-test: valid log rejected" >&2; failures=1; }
+  check_positive_coverage_log "$valid" 1 && { echo "self-test: nonzero exit accepted" >&2; failures=1; }
+  check_positive_coverage_log "$skipped" 0 && { echo "self-test: skipped parent accepted" >&2; failures=1; }
+  check_positive_coverage_log "$zero" 0 && { echo "self-test: zero eligible accepted" >&2; failures=1; }
+  check_positive_coverage_log "$noparent" 0 && { echo "self-test: missing parent PASS accepted" >&2; failures=1; }
+  if [[ "$failures" != "0" ]]; then
+    return 1
+  fi
+  echo "self-test: ok"
+  return 0
+}
 
 usage() {
   cat <<'USAGE'
@@ -53,6 +124,7 @@ Options:
   --seed-dir <path>       Host seed directory under repo root with grammar repos to copy into /tmp/grammar_parity
   --offline               Do not attempt network cloning; require --seed-dir
   --no-build              Skip docker image build
+  --self-test             Validate positive-coverage log checking against constructed logs and exit
   -h, --help              Show this help
 
 Notes:
@@ -122,6 +194,10 @@ while [[ $# -gt 0 ]]; do
       BUILD_IMAGE=0
       shift
       ;;
+    --self-test)
+      SELF_TEST=1
+      shift
+      ;;
     -h|--help)
       usage
       exit 0
@@ -133,6 +209,11 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+if [[ "$SELF_TEST" == "1" ]]; then
+  run_self_test
+  exit $?
+fi
 
 if [[ ! -x "$RUNNER" ]]; then
   echo "runner script is missing or not executable: $RUNNER" >&2
@@ -337,4 +418,13 @@ if [[ -n "$OUT_ROOT" ]]; then
 fi
 CMD+=(-- "$CUSTOM_CMD")
 
-"${CMD[@]}"
+RUN_LOG="$(mktemp "${TMPDIR:-/tmp}/real-corpus-run.XXXXXX")"
+trap 'rm -f "$RUN_LOG"' EXIT
+set +e
+"${CMD[@]}" 2>&1 | tee "$RUN_LOG"
+RUN_STATUS=${PIPESTATUS[0]}
+set -e
+if ! check_positive_coverage_log "$RUN_LOG" "$RUN_STATUS"; then
+  echo "real-corpus run did not positively execute (exit=$RUN_STATUS); see log above" >&2
+  exit 1
+fi

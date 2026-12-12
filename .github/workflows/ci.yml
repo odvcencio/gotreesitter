@@ -921,7 +921,7 @@ jobs:
     needs: exhaustive_parity_scope
     if: needs.exhaustive_parity_scope.outputs.run_code_ci == 'true' && needs.exhaustive_parity_scope.outputs.tier == 'heavy' && github.event_name == 'workflow_dispatch'
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.GTS_ISOLATED_RUNNER_LABELS != '' && fromJSON(vars.GTS_ISOLATED_RUNNER_LABELS) || 'ubuntu-latest' }}
-    timeout-minutes: 45
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -978,6 +978,36 @@ jobs:
           state = json.load(open(sys.argv[1]))[0]['State']
           assert state['Status'] == 'exited' and state['ExitCode'] == 0 and not state['OOMKilled'], state
           PYCODE
+      - name: Build cgo harness image for the D8 oracle
+        run: bash cgo_harness/docker/run_parity_in_docker.sh --build-only
+
+      - name: Seed pinned grammar sources for the D8 oracle
+        run: |
+          set -euo pipefail
+          evidence="${RUNNER_TEMP}/v1-edit-sessions"
+          langs="$(paste -sd, "$evidence/languages.txt")"
+          bash cgo_harness/seed_parity_repos.sh --dest "${RUNNER_TEMP}/grammar_parity" --langs "$langs"
+
+      - name: Run D8 oracle edit sessions against pinned C
+        run: |
+          set -euo pipefail
+          evidence="${RUNNER_TEMP}/v1-edit-sessions"
+          bash cgo_harness/docker/run_parity_in_docker.sh \
+            --no-build \
+            --label ci-v1-invariant-d8-oracle \
+            --memory 5g \
+            --gomemlimit 4GiB \
+            --cpus 2 \
+            --wall-timeout 240m \
+            --mount "${RUNNER_TEMP}/grammar_parity:/tmp/grammar_parity:ro" \
+            --mount "$evidence:/evidence" \
+            -- "cd /workspace/cgo_harness && set -u && : > /evidence/oracle-status.tsv && if ! GOWORK=off go test -c -tags treesitter_c_parity -o /evidence/oracle.test . > /evidence/oracle-build.log 2>&1; then cat /evidence/oracle-build.log; exit 1; fi && while IFS= read -r lang; do if GOTREESITTER_V1_INVARIANT_LANGUAGE=\"\$lang\" GTS_PARITY_REPO_ROOT=/tmp/grammar_parity GOWORK=off /evidence/oracle.test -test.run '^TestV1InvariantD8Oracle$' -test.count=1 -test.v -test.timeout=10m > \"/evidence/oracle-\$lang.log\" 2>&1; then status=0; else status=\$?; fi; printf '%s\\t%s\\n' \"\$lang\" \"\$status\" >> /evidence/oracle-status.tsv; if [[ \"\$status\" != 0 ]]; then cat \"/evidence/oracle-\$lang.log\"; exit \"\$status\"; fi; done < /evidence/languages.txt"
+
+      - name: Join v1 invariant public and oracle receipts
+        run: |
+          set -euo pipefail
+          python3 scripts/check_v1_invariant_sessions.py "${RUNNER_TEMP}/v1-edit-sessions"
+
 
   exhaustive_parity_scope:
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.GTS_RUNNER_LABELS != '' && fromJSON(vars.GTS_RUNNER_LABELS) || 'ubuntu-latest' }}
@@ -1134,7 +1164,7 @@ jobs:
             # runs the sweep too. A certificate moves a grammar to the core, so
             # a change to the certificate file, its generated map
             # (internal/ccore/certified/), or the cap-pressure test starts it.
-            exhaustive_pattern='^(parser_result_.*\.go|parser_recover_c.*\.go|parser_result_test/.*\.go|cgo_harness/(parity_cgo_test|parity_gate_ratchet_test|parity_glr_cap_pressure_test)\.go|cgo_harness/go\.mod|cgo_harness/internal/coracle/.*|testdata/ccore_certificates\.json|internal/ccore/certified/.*)$'
+            exhaustive_pattern='^(roottest/parse/parser_result_[^/]*\.go|roottest/parse/parser_recover_c[^/]*\.go|internal/ccore/recover\.go|internal/ccore/recover_[^/]*\.go|cgo_harness/(parity_cgo_test|parity_gate_ratchet_test|parity_glr_cap_pressure_test)\.go|cgo_harness/go\.mod|cgo_harness/internal/coracle/.*|testdata/ccore_certificates\.json|internal/ccore/certified/.*)$'
             if grep -Eq "$exhaustive_pattern" "$changed_files"; then
               run_exhaustive=true
               {
@@ -1579,6 +1609,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
 
       - name: Prepare job-owned Go cache and scratch
         if: runner.environment == 'self-hosted'
@@ -1588,6 +1620,22 @@ jobs:
         with:
           cache: ${{ runner.environment != 'self-hosted' }}
           go-version-file: go.mod
+
+      - name: Check blob freshness allowlist only shrinks against the PR base
+        if: github.event_name == 'pull_request'
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PR_BASE_SHA:-}" ]; then echo "::error::pull request base SHA is not bound"; exit 1; fi
+          git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null || { echo "::error::PR base commit ${PR_BASE_SHA} is not available in this checkout"; exit 1; }
+          git show "${PR_BASE_SHA}:cmd/ts2go/testdata/blob_freshness_allowlist.txt" > "${RUNNER_TEMP}/ts2go-base-allowlist.txt" || { echo "::error::cannot extract the base blob freshness allowlist from ${PR_BASE_SHA}"; exit 1; }
+          log="${RUNNER_TEMP}/ts2go-base-allowlist-test.log"
+          if ! GTS_TS2GO_BASE_ALLOWLIST="${RUNNER_TEMP}/ts2go-base-allowlist.txt" go test ./cmd/ts2go -run '^TestBlobFreshnessAllowlistAgainstBase$' -count=1 -v >"$log" 2>&1; then cat "$log"; echo "::error::blob freshness allowlist grew relative to the PR base"; exit 1; fi
+          cat "$log"
+          if grep -Eq '^--- SKIP: TestBlobFreshnessAllowlistAgainstBase' "$log"; then echo "::error::TestBlobFreshnessAllowlistAgainstBase skipped; a skipped test cannot authorize the allowlist"; exit 1; fi
+          if ! grep -Eq '^--- PASS: TestBlobFreshnessAllowlistAgainstBase' "$log"; then echo "::error::TestBlobFreshnessAllowlistAgainstBase did not pass"; exit 1; fi
+          if ! grep -Eq 'blob_freshness_allowlist base_entries=[0-9]+ candidate_entries=[0-9]+' "$log"; then echo "::error::TestBlobFreshnessAllowlistAgainstBase did not confirm both allowlists were read"; exit 1; fi
 
       - name: Check linguist_gen.go freshness
         run: |
