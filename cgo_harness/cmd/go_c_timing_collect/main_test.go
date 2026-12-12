@@ -124,6 +124,13 @@ func TestCollectorPacketHelperProcess(t *testing.T) {
 	case "two":
 		writePacket([]byte("sample-packet"))
 		writePacket([]byte("extra-packet"))
+	case "packet-empty-packet":
+		writePacket([]byte("sample-packet"))
+		_, _ = syscall.Write(3, nil)
+		writePacket([]byte("extra-packet"))
+	case "packet-then-empty":
+		writePacket([]byte("sample-packet"))
+		_, _ = syscall.Write(3, nil)
 	case "flood":
 		for range 100000 {
 			if _, err := syscall.Write(3, []byte("x")); err != nil {
@@ -154,6 +161,10 @@ func TestCollectorPacketProtocol(t *testing.T) {
 		{name: "one packet", behavior: "one", timeout: 2 * time.Second},
 		{name: "no output", behavior: "none", timeout: 2 * time.Second, wantErr: true},
 		{name: "two packets", behavior: "two", timeout: 2 * time.Second, wantErr: true},
+		{name: "packet, empty packet, then extra packet", behavior: "packet-empty-packet", timeout: 2 * time.Second, wantErr: true},
+		// A trailing empty packet followed by EOF carries no queued data
+		// after the reap, so it is accepted like EOF (see packet-then-empty).
+		{name: "packet then empty packet", behavior: "packet-then-empty", timeout: 2 * time.Second},
 		{name: "repeated packets exceeding socket capacity", behavior: "flood", timeout: 2 * time.Second, wantErr: true},
 		{name: "oversized packet", behavior: "oversized", timeout: 2 * time.Second, wantErr: true},
 		{name: "nonzero process exit", behavior: "nonzero", timeout: 2 * time.Second, wantErr: true},

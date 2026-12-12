@@ -624,6 +624,20 @@ func (board *syntheticBoard) rewriteCollectorReceipt(t *testing.T, window, posit
 	evidence.CollectorReceipt.SHA256 = hashBytes(encoded)
 }
 
+func (board *syntheticBoard) setPositionInterval(t *testing.T, window, position int, start, end uint64) {
+	t.Helper()
+	evidence := board.evidence(window, position)
+	if evidence == nil {
+		t.Fatalf("no synthetic evidence for window %d position %d", window, position)
+	}
+	evidence.ExecutionStartMonotonicNS = start
+	evidence.ExecutionEndMonotonicNS = end
+	board.rewriteCollectorReceipt(t, window, position, func(receipt *collectorPositionReceipt) {
+		receipt.ExecutionStartMonotonicNS = start
+		receipt.ExecutionEndMonotonicNS = end
+	})
+}
+
 func (board *syntheticBoard) reuseInvocation(t *testing.T, sourceWindow, sourcePosition, targetWindow, targetPosition int) {
 	t.Helper()
 	source := board.evidence(sourceWindow, sourcePosition)
@@ -771,18 +785,33 @@ func TestVerifyLedgerRejectsReusedExecution(t *testing.T) {
 			mutate: func(t *testing.T, board *syntheticBoard) { board.reuseInvocation(t, 1, 1, 1, 2) },
 		},
 		{
-			name: "collector receipt reference reused", mode: modeProduction, want: "collector receipt",
+			name: "collector receipt reference reused", mode: modeProduction, want: "collector receipt reused for another scheduled execution",
 			mutate: func(t *testing.T, board *syntheticBoard) {
 				board.evidence(1, 4).CollectorReceipt = board.evidence(1, 1).CollectorReceipt
 			},
 		},
 		{
-			name: "historical v3 receipt", mode: modeProduction,
+			name: "historical v3 receipt", mode: modeProduction, want: `collector receipt schema "gts-collector-position/v3", want gts-collector-position/v4`,
 			mutate: func(t *testing.T, board *syntheticBoard) {
-				board.evidence(1, 1).InvocationID = ""
 				board.rewriteCollectorReceipt(t, 1, 1, func(receipt *collectorPositionReceipt) {
 					receipt.Schema = "gts-collector-position/v3"
+				})
+			},
+		},
+		{
+			name: "genuine historical v3 receipt", mode: modeProduction, want: `collector receipt schema "gts-collector-position/v3", want gts-collector-position/v4`,
+			mutate: func(t *testing.T, board *syntheticBoard) {
+				board.rewriteCollectorReceipt(t, 1, 1, func(receipt *collectorPositionReceipt) {
+					receipt.Schema = "gts-collector-position/v3"
+					receipt.BoardID = ""
+					receipt.Mode = ""
+					receipt.Window = 0
+					receipt.Cycle = 0
+					receipt.Attempt = 0
+					receipt.Position = 0
 					receipt.InvocationID = ""
+					receipt.ExecutionStartMonotonicNS = 0
+					receipt.ExecutionEndMonotonicNS = 0
 				})
 			},
 		},
@@ -796,6 +825,170 @@ func TestVerifyLedgerRejectsReusedExecution(t *testing.T) {
 				t.Fatal("verifyLedger accepted reused execution evidence")
 			}
 			if test.want != "" && !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("verifyLedger error = %v, want mention of %q", err, test.want)
+			}
+		})
+	}
+}
+
+func TestVerifyLedgerRejectsBrokenIntervalAndBinding(t *testing.T) {
+	const base = uint64(10_000_000_000)
+	tests := []struct {
+		name   string
+		want   string
+		mutate func(*testing.T, *syntheticBoard)
+	}{
+		{
+			name: "execution intervals out of order",
+			want: "execution intervals are out of order",
+			mutate: func(t *testing.T, board *syntheticBoard) {
+				board.setPositionInterval(t, 1, 2, base+4_000_000_000, base+5_000_000_000)
+				board.setPositionInterval(t, 1, 3, base+2_000_000_000, base+3_000_000_000)
+			},
+		},
+		{
+			name: "execution end past window end",
+			want: "position execution interval is not contained in its window",
+			mutate: func(t *testing.T, board *syntheticBoard) {
+				board.setPositionInterval(t, 1, 4, base+6_000_000_000, base+10_000_000_000)
+			},
+		},
+		{
+			name: "execution interval shorter than sample elapsed",
+			want: "collector execution interval does not contain the recorded sample elapsed",
+			mutate: func(t *testing.T, board *syntheticBoard) {
+				board.setPositionInterval(t, 1, 2, base+2_000_000_000, base+2_000_000_000+500_000_000)
+			},
+		},
+		{
+			name: "inverted execution interval inside window",
+			want: "position execution interval is not contained in its window",
+			mutate: func(t *testing.T, board *syntheticBoard) {
+				board.setPositionInterval(t, 1, 2, base+3_000_000_000, base+2_000_000_000)
+			},
+		},
+		{
+			name: "evidence board not bound",
+			want: "position evidence is not bound to board/mode/window/cycle/attempt",
+			mutate: func(t *testing.T, board *syntheticBoard) {
+				board.evidence(1, 1).BoardID = "other-board"
+			},
+		},
+		{
+			name: "evidence mode not bound",
+			want: "position evidence is not bound to board/mode/window/cycle/attempt",
+			mutate: func(t *testing.T, board *syntheticBoard) {
+				board.evidence(1, 1).Mode = "other-mode"
+			},
+		},
+		{
+			name: "evidence window not bound",
+			want: "position evidence is not bound to board/mode/window/cycle/attempt",
+			mutate: func(t *testing.T, board *syntheticBoard) {
+				board.evidence(1, 1).Window = 99
+			},
+		},
+		{
+			name: "evidence cycle not bound",
+			want: "position evidence is not bound to board/mode/window/cycle/attempt",
+			mutate: func(t *testing.T, board *syntheticBoard) {
+				board.evidence(1, 1).Cycle = 99
+			},
+		},
+		{
+			name: "evidence attempt not bound",
+			want: "position evidence is not bound to board/mode/window/cycle/attempt",
+			mutate: func(t *testing.T, board *syntheticBoard) {
+				board.evidence(1, 1).Attempt = 99
+			},
+		},
+		{
+			name: "receipt board differs",
+			want: "collector receipt and sealed position evidence differ",
+			mutate: func(t *testing.T, board *syntheticBoard) {
+				board.rewriteCollectorReceipt(t, 1, 1, func(receipt *collectorPositionReceipt) { receipt.BoardID = "other-board" })
+			},
+		},
+		{
+			name: "receipt mode differs",
+			want: "collector receipt and sealed position evidence differ",
+			mutate: func(t *testing.T, board *syntheticBoard) {
+				board.rewriteCollectorReceipt(t, 1, 1, func(receipt *collectorPositionReceipt) { receipt.Mode = "other-mode" })
+			},
+		},
+		{
+			name: "receipt window differs",
+			want: "collector receipt and sealed position evidence differ",
+			mutate: func(t *testing.T, board *syntheticBoard) {
+				board.rewriteCollectorReceipt(t, 1, 1, func(receipt *collectorPositionReceipt) { receipt.Window = 99 })
+			},
+		},
+		{
+			name: "receipt cycle differs",
+			want: "collector receipt and sealed position evidence differ",
+			mutate: func(t *testing.T, board *syntheticBoard) {
+				board.rewriteCollectorReceipt(t, 1, 1, func(receipt *collectorPositionReceipt) { receipt.Cycle = 99 })
+			},
+		},
+		{
+			name: "receipt attempt differs",
+			want: "collector receipt and sealed position evidence differ",
+			mutate: func(t *testing.T, board *syntheticBoard) {
+				board.rewriteCollectorReceipt(t, 1, 1, func(receipt *collectorPositionReceipt) { receipt.Attempt = 99 })
+			},
+		},
+		{
+			name: "receipt position differs",
+			want: "collector receipt and sealed position evidence differ",
+			mutate: func(t *testing.T, board *syntheticBoard) {
+				board.rewriteCollectorReceipt(t, 1, 1, func(receipt *collectorPositionReceipt) { receipt.Position = 99 })
+			},
+		},
+		{
+			name: "receipt label differs",
+			want: "collector receipt and sealed position evidence differ",
+			mutate: func(t *testing.T, board *syntheticBoard) {
+				board.rewriteCollectorReceipt(t, 1, 1, func(receipt *collectorPositionReceipt) { receipt.Label = "other" })
+			},
+		},
+		{
+			name: "receipt implementation differs",
+			want: "collector receipt and sealed position evidence differ",
+			mutate: func(t *testing.T, board *syntheticBoard) {
+				board.rewriteCollectorReceipt(t, 1, 1, func(receipt *collectorPositionReceipt) { receipt.Implementation = "c" })
+			},
+		},
+		{
+			name: "receipt invocation differs",
+			want: "collector receipt and sealed position evidence differ",
+			mutate: func(t *testing.T, board *syntheticBoard) {
+				board.rewriteCollectorReceipt(t, 1, 1, func(receipt *collectorPositionReceipt) { receipt.InvocationID = "inv-other" })
+			},
+		},
+		{
+			name: "receipt start differs",
+			want: "collector receipt and sealed position evidence differ",
+			mutate: func(t *testing.T, board *syntheticBoard) {
+				board.rewriteCollectorReceipt(t, 1, 1, func(receipt *collectorPositionReceipt) { receipt.ExecutionStartMonotonicNS++ })
+			},
+		},
+		{
+			name: "receipt end differs",
+			want: "collector receipt and sealed position evidence differ",
+			mutate: func(t *testing.T, board *syntheticBoard) {
+				board.rewriteCollectorReceipt(t, 1, 1, func(receipt *collectorPositionReceipt) { receipt.ExecutionEndMonotonicNS++ })
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			board := buildSyntheticBoard(t, modeProduction)
+			test.mutate(t, board)
+			_, _, err := verifyLedger(&board.manifest, board.dir, board.ledgerBytes(t))
+			if err == nil {
+				t.Fatal("verifyLedger accepted broken interval or binding evidence")
+			}
+			if !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("verifyLedger error = %v, want mention of %q", err, test.want)
 			}
 		})

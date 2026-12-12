@@ -363,7 +363,8 @@ func collectChildPacket(command *exec.Cmd, parentPacket, childPacket *os.File, t
 		closeChild()
 	}()
 	// Bound each receive so the deadline and child completion are noticed
-	// while waiting; a count of zero still means EOF.
+	// while waiting; a count of zero ends the receive loop (EOF or an
+	// empty packet, which SEQPACKET returns the same way).
 	if err := syscall.SetsockoptTimeval(int(parentPacket.Fd()), syscall.SOL_SOCKET, syscall.SO_RCVTIMEO, &syscall.Timeval{Sec: 0, Usec: 50_000}); err != nil {
 		return packetCollection{}, fmt.Errorf("set sample packet receive timeout: %w", err)
 	}
@@ -453,6 +454,18 @@ func collectChildPacket(command *exec.Cmd, parentPacket, childPacket *os.File, t
 		case <-timer.C:
 			return fail(fmt.Errorf("collector execution timed out after %s", timeout))
 		}
+	}
+	// A zero-length packet and EOF both return zero above, so after the
+	// reap reject any bytes still queued on the packet socket: they were
+	// written after an empty packet and were never checked. TIOCINQ is
+	// the request number Go defines for SIOCINQ/FIONREAD on Linux.
+	var queued int32
+	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, parentPacket.Fd(), syscall.TIOCINQ, uintptr(unsafe.Pointer(&queued)))
+	if errno != 0 {
+		return fail(fmt.Errorf("query sample stdout queued bytes after empty packet: %w", errno))
+	}
+	if queued > 0 {
+		return fail(errors.New("sample stdout carried data after an empty packet"))
 	}
 	finishedNS, err := monotonicNowNS()
 	if err != nil {

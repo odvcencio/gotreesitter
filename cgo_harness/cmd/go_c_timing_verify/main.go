@@ -1715,7 +1715,10 @@ func verifyPosition(manifest *boardManifest, base string, record ledgerRecord, e
 	if err := decodeStrict(collectorRaw, &collector); err != nil {
 		return sample{}, fmt.Errorf("collector receipt: %w", err)
 	}
-	if collector.Schema != collectorReceiptSchema || collector.ExitCode != 0 ||
+	if collector.Schema != collectorReceiptSchema {
+		return sample{}, fmt.Errorf("collector receipt schema %q, want %s", collector.Schema, collectorReceiptSchema)
+	}
+	if collector.ExitCode != 0 ||
 		collector.BoardID != manifest.BoardID || collector.Mode != manifest.Mode ||
 		collector.Window != record.Window || collector.Cycle != record.Cycle || collector.Attempt != record.Attempt ||
 		collector.Position != evidence.Position || collector.Label != evidence.Label ||
