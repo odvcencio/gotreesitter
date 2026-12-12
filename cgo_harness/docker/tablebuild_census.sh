@@ -112,9 +112,33 @@ valid_census_result() {
   esac
 }
 
+# parse_census_row <line>: split one census TSV line on single tabs,
+# preserving empty fields. (Bash read with IFS tab collapses adjacent,
+# leading and trailing IFS whitespace, so it would read the malformed
+# row json<tab><tab>equal<tab>3<tab>3 as name=json result=equal.) Sets
+# census_row_name, census_row_result, census_row_port, census_row_ref,
+# census_row_detail and census_row_nf. A line with no tab is one field;
+# a trailing tab yields a final empty field.
+parse_census_row() {
+  local rest="$1"
+  local -a fields=()
+  while [[ "$rest" == *$'\t'* ]]; do
+    fields+=("${rest%%$'\t'*}")
+    rest="${rest#*$'\t'}"
+  done
+  fields+=("$rest")
+  census_row_nf=${#fields[@]}
+  census_row_name="${fields[0]}"
+  census_row_result="${fields[1]:-}"
+  census_row_port="${fields[2]:-}"
+  census_row_ref="${fields[3]:-}"
+  census_row_detail="${fields[4]:-}"
+}
+
 # strict_check <census.tsv> <grammar...>: succeed only when the census
-# holds exactly one row per named grammar (no missing, duplicate or
-# unexpected names) and every row is equal or both-reject. Offending
+# holds exactly one well-formed five-column row per named grammar (no
+# missing, duplicate or unexpected names, no empty fields collapsed by
+# the reader) and every row is equal or both-reject. Offending
 # rows are printed.
 strict_check() {
   local tsv="$1"
@@ -134,17 +158,30 @@ strict_check() {
     expected_counts["$name"]=$(( ${expected_counts[$name]:-0} + 1 ))
   done
   local total=0 bad=0
-  local row_name row_result _rest bad_rows=""
-  while IFS=$'\t' read -r row_name row_result _rest || [[ -n "${row_name:-}" ]]; do
+  local bad_rows=""
+  local line=""
+  while IFS= read -r line || [[ -n "$line" ]]; do
     total=$((total + 1))
-    if [[ -z "${row_name:-}" ]]; then
+    parse_census_row "$line"
+    if [[ -z "$census_row_name" ]]; then
       bad=1
+      bad_rows+="row $total: <no name>"$'\n'
       continue
     fi
-    seen_counts["$row_name"]=$(( ${seen_counts[$row_name]:-0} + 1 ))
-    if [[ "$row_result" != "equal" && "$row_result" != "both-reject" ]]; then
+    seen_counts["$census_row_name"]=$(( ${seen_counts[$census_row_name]:-0} + 1 ))
+    if [[ "$census_row_nf" -ne 5 ]]; then
       bad=1
-      bad_rows+="row for '${row_name}': ${row_result:-<no result>}"$'\n'
+      bad_rows+="row for '${census_row_name}': malformed row (${census_row_nf} column(s), want 5)"$'\n'
+      continue
+    fi
+    if [[ ! "$census_row_port" =~ ^[0-9]+$ ]] || [[ ! "$census_row_ref" =~ ^[0-9]+$ ]]; then
+      bad=1
+      bad_rows+="row for '${census_row_name}': non-numeric record counts (${census_row_port:-<none>}, ${census_row_ref:-<none>})"$'\n'
+      continue
+    fi
+    if [[ "$census_row_result" != "equal" && "$census_row_result" != "both-reject" ]]; then
+      bad=1
+      bad_rows+="row for '${census_row_name}': ${census_row_result:-<no result>}"$'\n'
     fi
   done <"$tsv"
   if [[ -n "$bad_rows" ]]; then
@@ -191,18 +228,23 @@ census_mode_for_ref() {
 }
 
 # row_file_is_valid <name> <row file> <go test exit status>: succeed only
-# when the test exited zero and the row file holds exactly one row that
-# names the requested grammar and carries a valid census result.
+# when the test exited zero and the row file holds exactly one
+# well-formed five-column row that names the requested grammar and
+# carries a valid census result in column two.
 row_file_is_valid() {
   local name="$1" file="$2" status="$3"
   [[ "$status" -eq 0 ]] || return 1
   [[ -f "$file" ]] || return 1
-  local lines row_name row_result _rest
+  local lines line=""
   lines="$(awk 'END { print NR+0 }' "$file")"
   [[ "$lines" -eq 1 ]] || return 1
-  IFS=$'\t' read -r row_name row_result _rest <"$file"
-  [[ "$row_name" == "$name" ]] || return 1
-  valid_census_result "$row_result"
+  IFS= read -r line <"$file" || [[ -n "$line" ]] || return 1
+  parse_census_row "$line"
+  [[ "$census_row_nf" -eq 5 ]] || return 1
+  [[ "$census_row_name" == "$name" ]] || return 1
+  [[ "$census_row_port" =~ ^[0-9]+$ ]] || return 1
+  [[ "$census_row_ref" =~ ^[0-9]+$ ]] || return 1
+  valid_census_result "$census_row_result"
 }
 
 # census_row_for_test_run <name> <row file> <go test exit status>: echo
@@ -292,6 +334,17 @@ run_self_test() {
   printf 'json\tequal\t3\t3\t\n' >>"$d/duplicate.row"
   : >"$d/missing.row"
   printf 'json\tbogus-result\t3\t3\t\n' >"$d/bogus.row"
+  printf 'json\t\tequal\t3\t3\n' >"$d/empty-result.row"
+  printf 'json\t\tequal\t3\t3\n' >"$d/empty-result.tsv"
+  printf 'json\tequal\t3\t3\n' >"$d/truncated.row"
+  printf 'json\tequal\t3\t3\n' >"$d/truncated.tsv"
+  printf 'json\tequal\t3\t3\t\textra\n' >"$d/extra-column.row"
+  printf 'json\tequal\t3\t3\t\textra\n' >"$d/extra-column.tsv"
+  printf 'json\tlex-differs\t3\t3\tlex detail\n' >"$d/lexdiffers.row"
+  printf '\n' >"$d/blankline.tsv"
+  printf '\n' >"$d/blank.row"
+  printf 'json\tequal\tx\t3\t\n' >"$d/nonnumeric.tsv"
+  printf 'json\tequal\tx\t3\t\n' >"$d/nonnumeric.row"
   expect "all equal passes" 0 "$d/all-equal.tsv" json go
   expect "one differs fails" 1 "$d/differs.tsv" json go
   expect "one census-crashed fails" 1 "$d/crashed.tsv" json go
@@ -301,6 +354,11 @@ run_self_test() {
   expect "an extra row fails" 1 "$d/extra.tsv" json go
   expect "both-reject passes" 0 "$d/both-reject.tsv" json wat
   expect "empty file fails" 1 "$d/empty.tsv" json
+  expect "an empty result column fails" 1 "$d/empty-result.tsv" json
+  expect "a truncated row fails" 1 "$d/truncated.tsv" json
+  expect "an extra-column row fails" 1 "$d/extra-column.tsv" json
+  expect "a blank line fails" 1 "$d/blankline.tsv" json
+  expect "a non-numeric record count fails" 1 "$d/nonnumeric.tsv" json
   expect_mode "stale marker with fetch failure is reference-error" reference-error 1 yes
   expect_mode "signal termination is reference-error" reference-error 139 yes
   expect_mode "timeout is reference-error" reference-error 124 no
@@ -314,6 +372,13 @@ run_self_test() {
   expect_row "nonzero test status after row output is not published" census-crashed json "$d/equal.row" 1
   expect_row "unknown result word is not published" census-crashed json "$d/bogus.row" 0
   expect_row "signal test status is census-crashed" census-crashed json "$d/equal.row" 139
+  expect_row "empty result column is not published" census-crashed json "$d/empty-result.row" 0
+  expect_row "truncated row is not published" census-crashed json "$d/truncated.row" 0
+  expect_row "extra-column row is not published" census-crashed json "$d/extra-column.row" 0
+  expect_row "genuine lexer mismatch row is published" lex-differs json "$d/lexdiffers.row" 0
+  expect_row "lexer mismatch with nonzero status is not published" census-crashed json "$d/lexdiffers.row" 1
+  expect_row "blank row is not published" census-crashed json "$d/blank.row" 0
+  expect_row "non-numeric record count is not published" census-crashed json "$d/nonnumeric.row" 0
   rm -rf "$d"
   [[ "$fails" -eq 0 ]]
 }

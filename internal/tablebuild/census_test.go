@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/odvcencio/gotreesitter/internal/lexexact"
 	"github.com/odvcencio/gotreesitter/internal/tablebuild/ref"
 )
 
@@ -30,9 +31,10 @@ import (
 //	<name>\t<result>\t<port records>\t<reference records>\t<detail>
 //
 // The result is equal, differs (the first differing record is in the
-// detail), lex-differs (the tables match but checkLexAgainstC fails),
-// build-error (the build or a helper failed before a result was reached) or,
-// from the driver script, reference-error or census-crashed. A grammar that
+// detail), lex-differs (the tables match but censusCheckLexAgainstC
+// returns a difference, which does not fail this test), build-error (the
+// build or a helper failed before a result was reached) or, from the
+// driver script, reference-error or census-crashed. A grammar that
 // differs or fails to build is a census result, not a failure of this test
 // beyond the failure the helper that stopped it already reported; the test
 // itself fails only on an empty grammar list or a missing reference file.
@@ -308,6 +310,73 @@ func censusIsInfrastructureError(err error) bool {
 	return errors.As(err, &exitErr)
 }
 
+// censusCheckLexAgainstC compares the port's lex functions with those of
+// <dir>/parser.c, as checkLexAgainstC (l5_test.go) does for the L5 test,
+// but returns a genuine difference as detail instead of reporting it
+// through t.Errorf. TestCensus rows that detail as lex-differs without
+// failing the test, so the census driver publishes lex-differs rather
+// than discarding the row and publishing census-crashed for a nonzero
+// exit. A reference that cannot be read or parsed is an infrastructure
+// error (err non-nil, detail empty), which the caller fatals on. The
+// first difference found is returned.
+func censusCheckLexAgainstC(layout *Layout, dir string) (string, error) {
+	pc, err := os.ReadFile(filepath.Join(dir, "parser.c"))
+	if err != nil {
+		return "", err
+	}
+	ph, err := os.ReadFile(filepath.Join(dir, "tree_sitter", "parser.h"))
+	if err != nil {
+		return "", err
+	}
+	src, err := lexexact.Parse(rePragma.ReplaceAllString(string(pc), ""), string(ph))
+	if err != nil {
+		return "", fmt.Errorf("lexexact.Parse: %w", err)
+	}
+	want, err := lexexact.BuildUnchecked(src, string(pc))
+	if err != nil {
+		return "", fmt.Errorf("lexexact.BuildUnchecked: %w", err)
+	}
+	got := layout.LexExact()
+	if got == nil {
+		return "the port has no lex functions", nil
+	}
+	for _, fn := range []struct {
+		name      string
+		port      []LexState
+		got, want *lexexact.Func
+		c         *lexexact.Lexer
+	}{
+		{"ts_lex", layout.MainLex, &got.Main, &want.Main, src.Main},
+		{"ts_lex_keywords", layout.KeywordLex, &got.Keyword, &want.Keyword, src.Keyword},
+	} {
+		if len(fn.got.Accept) != len(fn.want.Accept) {
+			return fmt.Sprintf("%s: %d states, C %d", fn.name, len(fn.got.Accept), len(fn.want.Accept)), nil
+		}
+		for i := range fn.got.Accept {
+			if fn.got.Accept[i] != fn.want.Accept[i] || fn.got.OnEOF[i] != fn.want.OnEOF[i] || fn.got.OnInvalid[i] != fn.want.OnInvalid[i] {
+				return fmt.Sprintf("%s state %d: accept, end-of-input step, invalid-input step: port %d %d %d, C %d %d %d", fn.name, i,
+					fn.got.Accept[i], fn.got.OnEOF[i], fn.got.OnInvalid[i], fn.want.Accept[i], fn.want.OnEOF[i], fn.want.OnInvalid[i]), nil
+			}
+		}
+		if fn.c == nil {
+			if len(fn.port) > 0 {
+				return fmt.Sprintf("%s: the port has %d states, parser.c has no such function", fn.name, len(fn.port)), nil
+			}
+			continue
+		}
+		blob := make([][]lexexact.Transition, len(fn.port))
+		for i, st := range fn.port {
+			for _, r := range st.Ranges {
+				blob[i] = append(blob[i], lexexact.Transition{Lo: rune(r.Lo), Hi: rune(r.Hi), Next: int(r.Target), Skip: r.Skip})
+			}
+		}
+		if err := fn.c.CheckTransitions(blob); err != nil {
+			return fmt.Sprintf("%s: the port's ranges differ from parser.c: %v", fn.name, err), nil
+		}
+	}
+	return "", nil
+}
+
 func TestCensus(t *testing.T) {
 	root := os.Getenv(l2RefEnv)
 	if root == "" {
@@ -393,10 +462,15 @@ func TestCensus(t *testing.T) {
 				return
 			}
 
-			result = "lex-differs"
-			detail = "checkLexAgainstC failed"
-			checkLexAgainstC(t, b.layout, filepath.Join(root, name))
-			if t.Failed() {
+			lexDetail, lexErr := censusCheckLexAgainstC(b.layout, filepath.Join(root, name))
+			if lexErr != nil {
+				result = "build-error"
+				detail = censusFirstLine(lexErr.Error())
+				t.Fatalf("%v", lexErr)
+			}
+			if lexDetail != "" {
+				result = "lex-differs"
+				detail = lexDetail
 				return
 			}
 			result = "equal"
@@ -634,5 +708,100 @@ func TestCensusABI_AbiPinnedLine(t *testing.T) {
 	}
 	if _, err := censusABI([]byte("abi-pinned 13\n")); err == nil {
 		t.Errorf("abi-pinned alone: got no error, want a missing abi line")
+	}
+}
+
+// censusLexParserC is a minimal parser.c with a two-state ts_lex: state 0
+// advances to state 1 on 'a', state 1 accepts sym_a.
+const censusLexParserC = `#include "tree_sitter/parser.h"
+enum ts_symbol_identifiers {
+  sym_end = 0,
+  sym_a = 1,
+};
+static bool ts_lex(TSLexer *lexer, TSStateId state) {
+  START_LEXER();
+  eof = lexer->eof(lexer);
+  switch (state) {
+    case 0:
+      if (lookahead == 'a') ADVANCE(1);
+      END_STATE();
+    case 1:
+      ACCEPT_TOKEN(sym_a);
+      END_STATE();
+    default:
+      return false;
+  }
+}
+`
+
+func writeCensusLexRef(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(dir, "tree_sitter"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "parser.c"), []byte(censusLexParserC), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tree_sitter", "parser.h"), []byte(lexexact.StandardHeader), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCensusCheckLexAgainstC_GenuineMismatchReturnsDetail(t *testing.T) {
+	dir := t.TempDir()
+	writeCensusLexRef(t, dir)
+	// One port state against the reference's two: a genuine lexer
+	// difference, returned as detail without failing the census test.
+	layout := &Layout{MainLex: []LexState{{}}}
+	detail, err := censusCheckLexAgainstC(layout, dir)
+	if err != nil {
+		t.Fatalf("genuine mismatch: got infrastructure error %v, want a returned detail", err)
+	}
+	if detail == "" {
+		t.Fatalf("genuine mismatch: got no detail, want the first difference")
+	}
+	if !strings.Contains(detail, "ts_lex") {
+		t.Errorf("detail: got %q, want it to name ts_lex", detail)
+	}
+}
+
+func TestCensusCheckLexAgainstC_MissingReferenceIsInfrastructureError(t *testing.T) {
+	layout := &Layout{MainLex: []LexState{{}}}
+	detail, err := censusCheckLexAgainstC(layout, t.TempDir())
+	if err == nil {
+		t.Fatalf("missing parser.c: got detail %q and no error, want an infrastructure error", detail)
+	}
+	if detail != "" {
+		t.Errorf("missing parser.c: got detail %q, want none alongside the error", detail)
+	}
+}
+
+func TestCensusCheckLexAgainstC_EqualAndRangeMismatch(t *testing.T) {
+	dir := t.TempDir()
+	writeCensusLexRef(t, dir)
+	src, err := lexexact.Parse(censusLexParserC, lexexact.StandardHeader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := lexexact.BuildUnchecked(src, censusLexParserC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	states := make([]LexState, len(want.Main.Accept))
+	for i := range states {
+		states[i] = LexState{Accept: want.Main.Accept[i], OnEOF: want.Main.OnEOF[i], OnInvalid: want.Main.OnInvalid[i]}
+	}
+	states[0].Ranges = []lexexact.Range{{Lo: 'a', Hi: 'a', Target: 1}}
+	detail, err := censusCheckLexAgainstC(&Layout{MainLex: states}, dir)
+	if err != nil || detail != "" {
+		t.Fatalf("equal lex functions: got detail %q, err %v, want no difference", detail, err)
+	}
+	states[0].Ranges = nil
+	detail, err = censusCheckLexAgainstC(&Layout{MainLex: states}, dir)
+	if err != nil {
+		t.Fatalf("range mismatch: got infrastructure error %v, want a returned detail", err)
+	}
+	if !strings.Contains(detail, "ranges differ") {
+		t.Errorf("range mismatch: got detail %q, want a ranges-differ detail", detail)
 	}
 }

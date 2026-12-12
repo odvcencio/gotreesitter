@@ -100,6 +100,25 @@ case "${1:-}" in
         printf '%s\tequal\t3\t3\t\n' "$name" >>"$out"
         exit 1
         ;;
+      empty-result)
+        printf '%s\t\tequal\t3\t3\n' "$name" >>"$out"
+        exit 0
+        ;;
+      truncated-row)
+        printf '%s\tequal\t3\t3\n' "$name" >>"$out"
+        exit 0
+        ;;
+      extra-column)
+        printf '%s\tequal\t3\t3\t\textra\n' "$name" >>"$out"
+        exit 0
+        ;;
+      lex-differs)
+        result="lex-differs"
+        ;;
+      lex-differs-nonzero)
+        printf '%s\tlex-differs\t3\t3\tstale detail\n' "$name" >>"$out"
+        exit 1
+        ;;
       *) echo "stub go: unknown mode $mode" >&2; exit 2 ;;
     esac
     printf '%s\t%s\t3\t3\t\n' "$name" "$result" >>"$out"
@@ -419,6 +438,26 @@ check_row_case "missing row" ok missing census-crashed
 check_row_case "nonzero test status after row output" ok nonzero-after-row census-crashed
 check_row_case "invalid result word" ok invalid-result census-crashed
 check_row_case "genuine rejection" reject both-reject both-reject
+check_row_case "empty result column" ok empty-result census-crashed
+check_row_case "truncated row" ok truncated-row census-crashed
+check_row_case "extra column row" ok extra-column census-crashed
+check_row_case "genuine lexer mismatch" ok lex-differs lex-differs
+check_row_case "lexer mismatch with nonzero test status" ok lex-differs-nonzero census-crashed
+
+# Strict gate on the malformed empty-result row: must fail (published as
+# census-crashed), not pass as an equal JSON row.
+CASE_N=$((CASE_N + 1))
+base="$TMP/strict-empty$CASE_N"
+out="$base/out"
+mkdir -p "$base"
+: >"$STUB_LOG"
+STUB_REF_MODE="ok"
+STUB_GO_TEST_MODE="empty-result"
+invoke_census --strict --out "$out" json
+if [[ "$CENSUS_STATUS" -ne 0 ]]; then ok "strict empty-result run fails (exit $CENSUS_STATUS)"; else fail "strict empty-result run accepted (exit 0)"; fi
+expect_eq "strict empty-result: exactly one row" "1" "$(row_count "$out/census.tsv")"
+expect_eq "strict empty-result: row name" "json" "$(row_field "$out/census.tsv" 1)"
+expect_eq "strict empty-result: row result" "census-crashed" "$(row_field "$out/census.tsv" 2)"
 
 STUB_REF_MODE="ok"
 STUB_GO_TEST_MODE="equal"
@@ -463,6 +502,54 @@ check_reference "failed copy of generated parser.c" copy-fail ok "$CLI_ROOT" non
 check_reference "fetch failure" ok fail "$CLI_ROOT" nonzero none
 check_reference "missing CLI executable" ok ok "$TMP/no-cli" nonzero none
 check_reference "CLI --version failure (invalid manifest)" version-fail ok "$CLI_ROOT" nonzero none
+
+# ---- failed refresh preserves the previous reference set -------------------
+# Only the stale generator-error.txt marker may be cleared before a
+# successful replacement is validated and published.
+check_preserved() { # desc cli-mode git-mode
+  CASE_N=$((CASE_N + 1))
+  local base4="$TMP/preserve$CASE_N"
+  local refout4="$base4/ref"
+  mkdir -p "$refout4/json/src"
+  printf 'old parser\n' >"$refout4/json/parser.c"
+  printf 'old manifest\n' >"$refout4/json/MANIFEST"
+  printf 'old grammar\n' >"$refout4/json/src/grammar.json"
+  printf 'stale marker\n' >"$refout4/json/generator-error.txt"
+  STUB_CLI_MODE="$2"
+  STUB_GIT_MODE="$3"
+  REF_CLI_ROOT="$CLI_ROOT"
+  invoke_reference json --out "$refout4" --min-abi 14
+  if [[ "$REF_STATUS" -ne 0 ]]; then ok "$1: exit $REF_STATUS"; else fail "$1: exit 0, want failure"; fi
+  expect_eq "$1: parser.c preserved" "old parser" "$(cat "$refout4/json/parser.c" 2>/dev/null)"
+  expect_eq "$1: MANIFEST preserved" "old manifest" "$(cat "$refout4/json/MANIFEST" 2>/dev/null)"
+  expect_eq "$1: grammar.json preserved" "old grammar" "$(cat "$refout4/json/src/grammar.json" 2>/dev/null)"
+  expect_no_file "$1: stale marker cleared" "$refout4/json/generator-error.txt"
+  STUB_CLI_MODE="ok"
+  STUB_GIT_MODE="ok"
+  REF_CLI_ROOT="$CLI_ROOT"
+}
+check_preserved "fetch failure preserves previous reference" ok fail
+check_preserved "generator failure preserves previous reference" unknown-fail ok
+
+# A successful refresh replaces the previous reference set.
+CASE_N=$((CASE_N + 1))
+base="$TMP/replace$CASE_N"
+refout="$base/ref"
+mkdir -p "$refout/json/src"
+printf 'old parser\n' >"$refout/json/parser.c"
+printf 'old manifest\n' >"$refout/json/MANIFEST"
+printf 'stale marker\n' >"$refout/json/generator-error.txt"
+STUB_CLI_MODE="ok"
+STUB_GIT_MODE="ok"
+REF_CLI_ROOT="$CLI_ROOT"
+invoke_reference json --out "$refout" --min-abi 14
+if [[ "$REF_STATUS" -eq 0 ]]; then ok "successful refresh: exit 0"; else fail "successful refresh: exit $REF_STATUS, want 0 (stderr: $(tail -n 3 "$TMP/last.stderr"))"; fi
+expect_eq "successful refresh: parser.c replaced" "stub parser" "$(cat "$refout/json/parser.c" 2>/dev/null)"
+expect_contains "successful refresh: MANIFEST replaced" "grammar json" "$refout/json/MANIFEST"
+expect_no_file "successful refresh: no generator-error.txt" "$refout/json/generator-error.txt"
+STUB_CLI_MODE="ok"
+STUB_GIT_MODE="ok"
+REF_CLI_ROOT="$CLI_ROOT"
 
 # ---- verdict ----------------------------------------------------------------
 

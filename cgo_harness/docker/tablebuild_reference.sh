@@ -93,13 +93,30 @@ if [[ -z "${URL:-}" || -z "${COMMIT:-}" ]]; then
   echo "no pinned entry for $NAME in $LOCK_FILE" >&2
   exit 1
 fi
-# Clear any stale destination before fetching, so a failed fetch cannot
-# leave a previous run's generator-error.txt marker behind.
+# Clear only the stale rejection marker before fetching, so a failed
+# fetch cannot leave a previous run's generator-error.txt marker
+# behind. The previous reference set itself is preserved until a
+# fully validated replacement is built in a fresh staging directory
+# and published over it (publish_reference below); a failed fetch or
+# a failed build must not destroy a usable reference set.
 DEST="$OUT_ROOT/$NAME"
-rm -rf -- "$DEST"
+if [[ -d "$DEST" ]]; then
+  rm -f -- "$DEST/generator-error.txt"
+fi
 
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
+mkdir -p "$OUT_ROOT"
+STAGE_PARENT="$(mktemp -d "$OUT_ROOT/.replacement.XXXXXXXX")"
+BUILD_DEST="$STAGE_PARENT/$NAME"
+trap 'rm -rf -- "$WORK" "$STAGE_PARENT"' EXIT
+
+# publish_reference: replace the destination with the validated staging
+# build. Only called after the staging MANIFEST passes validation.
+publish_reference() {
+  rm -rf -- "$DEST"
+  mv -- "$BUILD_DEST" "$DEST"
+}
+
 REPO="$WORK/repo"
 git init -q "$REPO"
 git -C "$REPO" remote add origin "$URL"
@@ -163,18 +180,18 @@ if [[ -z "$ABI" ]]; then
   exit 1
 fi
 
-mkdir -p "$DEST/src" "$DEST/tree_sitter"
-cp "$SRC/grammar.json" "$DEST/src/"
+mkdir -p "$BUILD_DEST/src" "$BUILD_DEST/tree_sitter"
+cp "$SRC/grammar.json" "$BUILD_DEST/src/"
 if [[ "$NODE_TYPES_GENERATED" != 1 ]]; then
-  cp "$SRC/node-types.json" "$DEST/src/"
+  cp "$SRC/node-types.json" "$BUILD_DEST/src/"
 fi
 if [[ "$PINNED_PARSER" == committed ]]; then
-  cp "$SRC/parser.c" "$DEST/parser-pinned.c"
+  cp "$SRC/parser.c" "$BUILD_DEST/parser-pinned.c"
 fi
 # The licence of the grammar, for a fixture that copies its grammar.json.
 for f in LICENSE LICENSE.md LICENSE.txt; do
   if [[ -f "$REPO/$f" ]]; then
-    cp "$REPO/$f" "$DEST/LICENSE"
+    cp "$REPO/$f" "$BUILD_DEST/LICENSE"
     break
   fi
 done
@@ -212,12 +229,12 @@ generate() {
     fi
     return 1
   fi
-  if ! cp "$out/parser.c" "$DEST/$outfile"; then
+  if ! cp "$out/parser.c" "$BUILD_DEST/$outfile"; then
     echo "GENERATE-INFRASTRUCTURE $NAME $version: copying $outfile failed" >&2
     return 1
   fi
   if [[ "$outfile" == parser.c ]]; then
-    if ! cp "$out/tree_sitter/parser.h" "$DEST/tree_sitter/parser.h"; then
+    if ! cp "$out/tree_sitter/parser.h" "$BUILD_DEST/tree_sitter/parser.h"; then
       echo "GENERATE-INFRASTRUCTURE $NAME $version: copying tree_sitter/parser.h failed" >&2
       return 1
     fi
@@ -226,8 +243,8 @@ generate() {
 }
 
 # A verified main generator rejection is not a reference failure for the
-# census: the pinned grammar.json stays in $DEST/src and the generator's
-# message in $DEST/generator-error.txt, so the census driver can ask the
+# census: the pinned grammar.json stays in $BUILD_DEST/src and the generator's
+# message in $BUILD_DEST/generator-error.txt, so the census driver can ask the
 # port alone whether it also rejects the grammar (TestCensusPortOnly).
 # Any other main-generator failure is an infrastructure failure: exit 1
 # here so the census rows reference-error.
@@ -240,7 +257,7 @@ if [[ "$main_status" -eq 2 ]]; then
     echo "verified generator rejection without a diagnostic for $NAME" >&2
     exit 1
   fi
-  if ! cp "$WORK/last-generate-rejection.txt" "$DEST/generator-error.txt"; then
+  if ! cp "$WORK/last-generate-rejection.txt" "$BUILD_DEST/generator-error.txt"; then
     echo "copying the generator diagnostic for $NAME failed" >&2
     exit 1
   fi
@@ -249,13 +266,13 @@ elif [[ "$main_status" -ne 0 ]]; then
   exit 1
 fi
 if [[ "$GENERATOR_FAILED" != 1 && "$PINNED_PARSER" == generated ]]; then
-  cp "$DEST/parser.c" "$DEST/parser-pinned.c" || { echo "copying parser.c to parser-pinned.c failed for $NAME" >&2; exit 1; }
+  cp "$BUILD_DEST/parser.c" "$BUILD_DEST/parser-pinned.c" || { echo "copying parser.c to parser-pinned.c failed for $NAME" >&2; exit 1; }
   # The node types file in the repository came from an older generator and
   # lists tokens that the newest one leaves out; the oracle is the newest.
-  cp "$WORK/gen-$MAIN_CLI-parser/node-types.json" "$DEST/src/node-types.json" || { echo "copying generated node-types.json failed for $NAME" >&2; exit 1; }
+  cp "$WORK/gen-$MAIN_CLI-parser/node-types.json" "$BUILD_DEST/src/node-types.json" || { echo "copying generated node-types.json failed for $NAME" >&2; exit 1; }
 fi
 if [[ "$GENERATOR_FAILED" != 1 && "$NODE_TYPES_GENERATED" == 1 && "$PINNED_PARSER" != generated ]]; then
-  cp "$WORK/gen-$MAIN_CLI-parser/node-types.json" "$DEST/src/node-types.json" || { echo "copying generated node-types.json failed for $NAME" >&2; exit 1; }
+  cp "$WORK/gen-$MAIN_CLI-parser/node-types.json" "$BUILD_DEST/src/node-types.json" || { echo "copying generated node-types.json failed for $NAME" >&2; exit 1; }
 fi
 if [[ "$GENERATOR_FAILED" != 1 ]]; then
   # Auxiliary artifacts only: the main parser.c above is the census
@@ -298,32 +315,32 @@ done
   if [[ "$NODE_TYPES_GENERATED" == 1 ]]; then
     echo "node-types generated"
   fi
-  if [[ -f "$DEST/generator-error.txt" ]]; then
-    echo "generator-error $(cat "$DEST/generator-error.txt")"
+  if [[ -f "$BUILD_DEST/generator-error.txt" ]]; then
+    echo "generator-error $(cat "$BUILD_DEST/generator-error.txt")"
   fi
   printf '%s\n' "${CLI_MANIFEST_LINES[@]}"
-  (cd "$DEST" && find . -type f ! -name MANIFEST | LC_ALL=C sort | xargs sha256sum)
-} >"$DEST/MANIFEST"
+  (cd "$BUILD_DEST" && find . -type f ! -name MANIFEST | LC_ALL=C sort | xargs sha256sum)
+} >"$BUILD_DEST/MANIFEST"
 
 # An invalid manifest is an infrastructure failure, never a reference set.
-if [[ ! -s "$DEST/MANIFEST" ]] ||
-  ! grep -Fxq "grammar $NAME" "$DEST/MANIFEST" ||
-  ! grep -Fxq "abi $ABI" "$DEST/MANIFEST"; then
+if [[ ! -s "$BUILD_DEST/MANIFEST" ]] ||
+  ! grep -Fxq "grammar $NAME" "$BUILD_DEST/MANIFEST" ||
+  ! grep -Fxq "abi $ABI" "$BUILD_DEST/MANIFEST"; then
   echo "invalid MANIFEST written for $NAME" >&2
   exit 1
 fi
 for manifest_line in "${CLI_MANIFEST_LINES[@]}"; do
-  if ! grep -Fxq "$manifest_line" "$DEST/MANIFEST"; then
+  if ! grep -Fxq "$manifest_line" "$BUILD_DEST/MANIFEST"; then
     echo "invalid MANIFEST written for $NAME: missing '$manifest_line'" >&2
     exit 1
   fi
 done
 if [[ "$GENERATOR_FAILED" == 1 ]]; then
-  if ! grep -q '^generator-error ' "$DEST/MANIFEST"; then
+  if ! grep -q '^generator-error ' "$BUILD_DEST/MANIFEST"; then
     echo "invalid MANIFEST written for $NAME: missing generator-error line" >&2
     exit 1
   fi
-elif ! grep -Fq './parser.c' "$DEST/MANIFEST"; then
+elif ! grep -Fq './parser.c' "$BUILD_DEST/MANIFEST"; then
   echo "invalid MANIFEST written for $NAME: no parser.c entry" >&2
   exit 1
 fi
@@ -333,9 +350,12 @@ if [[ "$GENERATOR_FAILED" == 1 ]]; then
   # above): the census driver evaluates this status before reading
   # generator-error.txt, and every other failure exits 1 as
   # reference-error.
+  publish_reference
   echo "reference set: $DEST (generator rejected the grammar)"
   exit 0
 fi
+
+publish_reference
 
 # Quick verdict; cgo_harness/tablebuild_ref_c_test.go names the first table
 # that differs. The first line is the version comment when there is one.
