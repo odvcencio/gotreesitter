@@ -196,6 +196,12 @@ func testSharedSkippedGapEditSession(t *testing.T, profiled bool) {
 						if a.SHA256 != b.SHA256 {
 							t.Fatalf("compact=%t step=%d incremental=%s fresh=%s", compact, i+1, a.SHA256, b.SHA256)
 						}
+						// Release unconditionally, even if next aliased old:
+						// after Tree.Edit an incremental reparse returns a
+						// new tree today, so this is defensive, but an
+						// unconditional release keeps handle accounting
+						// correct if a retained same-pointer result ever
+						// appears.
 						old.Release()
 						fresh.Release()
 						old = next

@@ -157,6 +157,16 @@ sidecar independently builds the same locked runtime and grammar from
 `grammars/languages.lock`, cached under `harness_out/c_oracle/fleet_static/` by
 default.
 
+The unit tests in the same tagged file (for example
+`TestPerfScanIncrementalHandleReplacement` and
+`TestPerfScanMeasureNoEditReleasesRetainedTree`) also build only under
+`treesitter_c_parity treesitter_c_perfscan`. No CI lane runs them: the only
+workflow that sets the perfscan tag is manual (`workflow_dispatch`) and runs
+only `^TestPerfScanSweep$`. Run the unit tests explicitly, for example with
+`go test -tags "treesitter_c_parity treesitter_c_perfscan" -run '^TestPerfScanMeasureNoEditReleasesRetainedTree$' -count=1 -v .`
+from `cgo_harness/` in the parity container (or with
+`GTS_PARITY_ALLOW_HOST=1` on the host).
+
 Exploratory smoke (explicit languages, default corpus `corpus_real/`). This
 opts out of the hard gate because it does not use the authenticated fleet lock:
 

@@ -1801,6 +1801,14 @@ type perfScanLangMeasurer struct {
 	// deterministically separate timed failures from classification probes.
 	goFullAttempt func(src []byte, keepTree bool) (*gotreesitter.Tree, perfScanAttempt)
 	cFullAttempt  func(src []byte, oldTree *sitter.Tree, keepTree bool) (*sitter.Tree, perfScanAttempt)
+	// Incremental-axis hooks are nil in production. goIncrementalAttempt
+	// replaces goAttemptIncremental (used by the noedit/edit axes and by
+	// findEditCase); releaseGo, when set, replaces releaseGoTree for the
+	// owned-handle releases in measureNoEdit/measureEdit so a test can
+	// count releases per pointer without calling the real Release on a
+	// tree that is still in use.
+	goIncrementalAttempt func(src []byte, old *gotreesitter.Tree, keepTree bool) (*gotreesitter.Tree, perfScanAttempt)
+	releaseGo            func(*gotreesitter.Tree)
 }
 
 type perfScanAttempt struct {
@@ -1877,6 +1885,9 @@ func (m *perfScanLangMeasurer) goAttemptFullWithRetention(src []byte, keepTree, 
 }
 
 func (m *perfScanLangMeasurer) goAttemptIncremental(src []byte, oldTree *gotreesitter.Tree, keepTree bool) (*gotreesitter.Tree, perfScanAttempt) {
+	if m.goIncrementalAttempt != nil {
+		return m.goIncrementalAttempt(src, oldTree, keepTree)
+	}
 	var tree *gotreesitter.Tree
 	var err error
 	att := perfScanAttempt{}
@@ -2444,6 +2455,11 @@ func perfScanReplaceOwnedHandle[T any](current, next *T, release func(*T)) *T {
 func (m *perfScanLangMeasurer) measureNoEdit(src []byte) *perfScanFileAxis {
 	out := &perfScanFileAxis{Status: perfScanStatusOK}
 
+	goRelease := m.releaseGo
+	if goRelease == nil {
+		goRelease = releaseGoTree
+	}
+
 	// Go side: base full parse (untimed sample), then timed no-edit reparses.
 	m.checkpoint(perfScanAxisNoEdit, "go", "base", 1)
 	goTree, baseAtt := m.goAttemptFull(src, true)
@@ -2465,10 +2481,10 @@ func (m *perfScanLangMeasurer) measureNoEdit(src []byte) *perfScanFileAxis {
 				break
 			}
 			goSamples = append(goSamples, att.ns)
-			goTree = perfScanReplaceOwnedHandle(goTree, newTree, releaseGoTree)
+			goTree = perfScanReplaceOwnedHandle(goTree, newTree, goRelease)
 		}
 	}
-	releaseGoTree(goTree)
+	goRelease(goTree)
 
 	// C side: base full parse, then timed no-edit reparses with the old tree.
 	m.checkpoint(perfScanAxisNoEdit, "c", "base", 1)
@@ -2513,6 +2529,16 @@ func (m *perfScanLangMeasurer) measureEdit(src []byte) *perfScanFileAxis {
 	out := &perfScanFileAxis{Status: perfScanStatusOK}
 	tc := m.benchCase(src)
 
+	// Defensive, like measureNoEdit: with the real engine an edited
+	// reparse always returns a new tree, so an unconditional release
+	// changes nothing today. It keeps handle accounting correct if a
+	// retained same-pointer result ever appears here (the fake-pointer
+	// test below covers that case).
+	goRelease := m.releaseGo
+	if goRelease == nil {
+		goRelease = releaseGoTree
+	}
+
 	editCase, ok := m.findEditCase(tc)
 	if !ok {
 		out.Status = "no_edit_site"
@@ -2545,10 +2571,10 @@ func (m *perfScanLangMeasurer) measureEdit(src []byte) *perfScanFileAxis {
 				break
 			}
 			goSamples = append(goSamples, att.ns)
-			goTree = perfScanReplaceOwnedHandle(goTree, newTree, releaseGoTree)
+			goTree = perfScanReplaceOwnedHandle(goTree, newTree, goRelease)
 		}
 	}
-	releaseGoTree(goTree)
+	goRelease(goTree)
 
 	// C side.
 	cSrc := append([]byte(nil), src...)
@@ -4599,7 +4625,7 @@ func TestPerfScanSelectionRejectsPartialWalk(t *testing.T) {
 }
 
 func TestPerfScanIncrementalHandleReplacement(t *testing.T) {
-	t.Run("counting_same_pointer_distinct_and_failed", func(t *testing.T) {
+	t.Run("counting_same_pointer_and_distinct", func(t *testing.T) {
 		releases := map[*int]int{}
 		release := func(handle *int) { releases[handle]++ }
 		same := new(int)
@@ -4615,13 +4641,9 @@ func TestPerfScanIncrementalHandleReplacement(t *testing.T) {
 		if releases[same] != 6 {
 			t.Fatalf("distinct replacement released same handle %d times total, want 6", releases[same])
 		}
-		// A failed acquisition never reaches replacement: the caller keeps
-		// the current handle and releases it exactly once at the end.
-		var failed *int
-		acquired := false
-		if acquired {
-			current = perfScanReplaceOwnedHandle(current, failed, release)
-		}
+		// A failed acquisition never reaches replacement (see
+		// TestPerfScanMeasureNoEditFailedIncrementalKeepsBaseTree): the
+		// caller keeps the current handle and releases it once at the end.
 		release(current)
 		if releases[distinct] != 1 || releases[nil] != 0 {
 			t.Fatalf("final releases distinct=%d nil=%d, want 1 and 0", releases[distinct], releases[nil])
@@ -4640,13 +4662,194 @@ func TestPerfScanIncrementalHandleReplacement(t *testing.T) {
 			if err != nil || next == nil {
 				t.Fatalf("unchanged reparse %d: %v", i+1, err)
 			}
+			if next != current {
+				t.Fatalf("unchanged reparse %d returned a distinct tree; the same-pointer case is no longer exercised", i+1)
+			}
 			current = perfScanReplaceOwnedHandle(current, next, releaseGoTree)
 			if current.RootNode() == nil || current.RootNode().EndByte() != uint32(len(src)) {
 				t.Fatalf("tree unusable after same-pointer replacement %d", i+1)
 			}
 		}
 		releaseGoTree(current)
+		if current.RootNode() != nil {
+			t.Fatalf("tree still live after final release: extra handles leaked by same-pointer replacements")
+		}
 	})
+}
+
+// perfScanJSONHandleMeasurer builds a measurer with real Go and C JSON
+// parsers for the owned-handle tests below. measureNoEdit/measureEdit call
+// cAttempt directly (no C hook), so the C side needs a real parser.
+func perfScanJSONHandleMeasurer(t *testing.T, reps int) *perfScanLangMeasurer {
+	t.Helper()
+	budget := 5 * time.Second
+	goLang := grammars.JsonLanguage()
+	goPsr := gotreesitter.NewParser(goLang)
+	goPsr.SetTimeoutMicros(uint64(budget.Microseconds()))
+	cLang, err := ParityCLanguage("json")
+	if err != nil {
+		t.Fatalf("load C JSON parser: %v", err)
+	}
+	cPsr := sitter.NewParser()
+	t.Cleanup(func() { cPsr.Close() })
+	if err := cPsr.SetLanguage(cLang); err != nil {
+		t.Fatalf("C SetLanguage: %v", err)
+	}
+	cPsr.SetTimeoutMicros(uint64(budget.Microseconds()))
+	return &perfScanLangMeasurer{
+		cfg:     perfScanConfig{Warmup: 1, Reps: reps},
+		lang:    "json",
+		goLang:  goLang,
+		cLang:   cLang,
+		goPsr:   goPsr,
+		cPsr:    cPsr,
+		budget:  budget,
+		editMax: 16,
+	}
+}
+
+// An unchanged no-edit reparse returns the same tree pointer with one extra
+// owned handle per rep. measureNoEdit must release the superseded handle on
+// every rep (perfScanReplaceOwnedHandle), not only when the pointer changes,
+// or the final release leaves extraHandles > 0 and the tree stays live.
+func TestPerfScanMeasureNoEditReleasesRetainedTree(t *testing.T) {
+	src := []byte(`{"a":1}`)
+	m := perfScanJSONHandleMeasurer(t, 5)
+	var base *gotreesitter.Tree
+	calls := 0
+	distinct := false
+	m.goIncrementalAttempt = func(incrSrc []byte, old *gotreesitter.Tree, keepTree bool) (*gotreesitter.Tree, perfScanAttempt) {
+		calls++
+		if base == nil {
+			base = old
+		}
+		start := time.Now()
+		tree, err := m.goPsr.ParseIncremental(incrSrc, old)
+		att := perfScanAttempt{ns: time.Since(start).Nanoseconds()}
+		if tree != nil && tree != old {
+			distinct = true
+		}
+		return m.classifyGoAttempt(tree, err, "", incrSrc, keepTree, att)
+	}
+
+	axis := m.measureNoEdit(src)
+	if axis.Status != perfScanStatusOK {
+		t.Fatalf("measureNoEdit status=%q detail=%q, want ok", axis.Status, axis.Detail)
+	}
+	if calls != 5 {
+		t.Fatalf("incremental attempts=%d, want Reps=5", calls)
+	}
+	if distinct {
+		t.Fatalf("unchanged reparse returned a distinct tree; the same-pointer case is no longer exercised")
+	}
+	if base == nil {
+		t.Fatal("incremental hook never saw the base tree")
+	}
+	if base.RootNode() != nil {
+		t.Fatalf("retained base tree still live after measureNoEdit: extra handles leaked")
+	}
+}
+
+// A failed incremental acquisition never reaches replacement: measureNoEdit
+// keeps the current handle and releases it exactly once at the end (the
+// counting releaseGo hook observes the releases; it never calls the real
+// Release, so the test frees the one real base handle itself afterwards).
+func TestPerfScanMeasureNoEditFailedIncrementalKeepsBaseTree(t *testing.T) {
+	src := []byte(`{"a":1}`)
+	m := perfScanJSONHandleMeasurer(t, 5)
+	var base *gotreesitter.Tree
+	calls := 0
+	releases := map[*gotreesitter.Tree]int{}
+	m.releaseGo = func(tree *gotreesitter.Tree) { releases[tree]++ }
+	m.goIncrementalAttempt = func(_ []byte, old *gotreesitter.Tree, _ bool) (*gotreesitter.Tree, perfScanAttempt) {
+		calls++
+		if base == nil {
+			base = old
+		}
+		return nil, perfScanAttempt{ns: 100, status: "go_error", detail: "injected incremental failure"}
+	}
+
+	axis := m.measureNoEdit(src)
+	if axis.Status != "go_error" {
+		t.Fatalf("measureNoEdit status=%q detail=%q, want injected go_error", axis.Status, axis.Detail)
+	}
+	if calls != 1 {
+		t.Fatalf("incremental attempts=%d, want 1 (loop breaks on failure)", calls)
+	}
+	if base == nil {
+		t.Fatal("incremental hook never saw the base tree")
+	}
+	if releases[base] != 1 || releases[nil] != 0 {
+		t.Fatalf("releases base=%d nil=%d, want exactly the final release of the kept handle", releases[base], releases[nil])
+	}
+	releaseGoTree(base)
+	if base.RootNode() != nil {
+		t.Fatalf("cleanup release did not free the base tree")
+	}
+}
+
+// With the real engine an edited reparse always returns a new tree
+// (Tree.Edit invalidates unchanged-tree reuse), so measureEdit's
+// unconditional release is defensive today and no real-engine test can
+// fail on a conditional-release revert there. This fake covers it: the
+// incremental hook returns the old pointer as a retained acquisition, the
+// counting releaseGo hook records releases without calling the real
+// Release, and releases must equal acquisitions (1 base + Reps). A
+// conditional release would count only the final release.
+func TestPerfScanMeasureEditReleasesSamePointerFake(t *testing.T) {
+	src := []byte(`{"a":1}`)
+	const reps = 5
+	m := perfScanJSONHandleMeasurer(t, reps)
+	var base *gotreesitter.Tree
+	inLoop := false
+	probeCalls := 0
+	fakeAcquisitions := 0
+	releases := map[*gotreesitter.Tree]int{}
+	m.releaseGo = func(tree *gotreesitter.Tree) { releases[tree]++ }
+	m.progress = func(axis, impl, phase string, _ int) {
+		if axis == perfScanAxisEdit && impl == "go" && phase == "rep" {
+			inLoop = true
+		}
+	}
+	m.goIncrementalAttempt = func(incrSrc []byte, old *gotreesitter.Tree, keepTree bool) (*gotreesitter.Tree, perfScanAttempt) {
+		if !inLoop {
+			// findEditCase probe: real parse so candidate selection
+			// stays real on both parsers.
+			probeCalls++
+			start := time.Now()
+			tree, err := m.goPsr.ParseIncremental(incrSrc, old)
+			att := perfScanAttempt{ns: time.Since(start).Nanoseconds()}
+			return m.classifyGoAttempt(tree, err, "", incrSrc, keepTree, att)
+		}
+		if base == nil {
+			base = old
+		}
+		fakeAcquisitions++
+		return old, perfScanAttempt{ns: 100}
+	}
+
+	axis := m.measureEdit(src)
+	if axis.Status != perfScanStatusOK {
+		t.Fatalf("measureEdit status=%q detail=%q, want ok", axis.Status, axis.Detail)
+	}
+	if probeCalls == 0 {
+		t.Fatal("findEditCase never probed the incremental hook")
+	}
+	if fakeAcquisitions != reps {
+		t.Fatalf("fake acquisitions=%d, want Reps=%d", fakeAcquisitions, reps)
+	}
+	if base == nil {
+		t.Fatal("incremental hook never saw the measure base tree")
+	}
+	if want := reps + 1; releases[base] != want || releases[nil] != 0 {
+		t.Fatalf("releases base=%d nil=%d, want %d (1 base + %d reps) and 0", releases[base], releases[nil], want, reps)
+	}
+	// The counting hook never called the real Release; free the one real
+	// handle held by the base parse.
+	releaseGoTree(base)
+	if base.RootNode() != nil {
+		t.Fatalf("cleanup release did not free the base tree")
+	}
 }
 
 func TestPerfScanStaticTimeoutPreservesGoStop(t *testing.T) {
