@@ -381,7 +381,12 @@ func (a *languageChildAnalysis) legalNamedChildrenLocked(parent Symbol, depth in
 		}
 		seenSeed[key] = true
 		if !walkBackwardBounded(a, seedStates[i], int(r.childCount), r.productionID, children, &hiddenChildren, seenHidden) {
-			status = childSetIncomplete
+			// An incomplete walk means this parent has no confident
+			// child set. Stop immediately instead of expanding the
+			// remaining seeds: continuing cannot make the result
+			// trustworthy, and shared hidden subgraphs reached via
+			// later seeds would be re-expanded without being cached.
+			return nil, childSetIncomplete
 		}
 	}
 
@@ -404,8 +409,11 @@ func (a *languageChildAnalysis) legalNamedChildrenLocked(parent Symbol, depth in
 			// call-stack-dependent outcome. Independent paths
 			// that did resolve may already have cached their
 			// own complete results.
-			status = childSetIncomplete
-			continue
+			// Stop immediately rather than expanding the remaining
+			// hidden children: shared subgraphs below this point are
+			// not cached while incomplete, so continuing could
+			// re-expand them exponentially often along every path.
+			return nil, childSetIncomplete
 		}
 		for c := range grandChildren {
 			children[c] = true

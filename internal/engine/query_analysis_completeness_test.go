@@ -6,7 +6,8 @@ import (
 	"time"
 )
 
-func callLegalNamedChildren(a *languageChildAnalysis, parent Symbol) (map[Symbol]bool, bool) {
+func callLegalNamedChildren(t *testing.T, a *languageChildAnalysis, parent Symbol) (map[Symbol]bool, bool) {
+	t.Helper()
 	type result struct {
 		children map[Symbol]bool
 		ok       bool
@@ -20,6 +21,7 @@ func callLegalNamedChildren(a *languageChildAnalysis, parent Symbol) (map[Symbol
 	case r := <-done:
 		return r.children, r.ok
 	case <-time.After(5 * time.Second):
+		t.Fatal("legalNamedChildren timed out after 5s")
 		return nil, false
 	}
 }
@@ -91,7 +93,7 @@ func manualChainAnalysis(chain int) (*languageChildAnalysis, Symbol, Symbol) {
 func TestQueryChildAnalysisRequiresCompleteProof(t *testing.T) {
 	t.Run("chain of eight hidden wrappers is complete", func(t *testing.T) {
 		a, parent, leaf := manualChainAnalysis(8)
-		children, ok := callLegalNamedChildren(a, parent)
+		children, ok := callLegalNamedChildren(t, a, parent)
 		if !ok {
 			t.Fatal("chain 8: legalNamedChildren returned ok=false, want a complete proof")
 		}
@@ -102,11 +104,11 @@ func TestQueryChildAnalysisRequiresCompleteProof(t *testing.T) {
 
 	t.Run("chain of nine hidden wrappers is incomplete", func(t *testing.T) {
 		a, parent, _ := manualChainAnalysis(9)
-		if _, ok := callLegalNamedChildren(a, parent); ok {
+		if _, ok := callLegalNamedChildren(t, a, parent); ok {
 			t.Fatal("chain 9: legalNamedChildren returned ok=true from a depth-bounded expansion")
 		}
 		// The call-stack-dependent failure must not be cached as complete.
-		if _, ok := callLegalNamedChildren(a, parent); ok {
+		if _, ok := callLegalNamedChildren(t, a, parent); ok {
 			t.Fatal("chain 9: second call returned ok=true after a depth-bounded expansion")
 		}
 	})
@@ -146,11 +148,11 @@ func TestQueryChildAnalysisRequiresCompleteProof(t *testing.T) {
 		// visible exit, so a top-level lookup resolves it exactly: the
 		// visible exit is a legal flattened child and must not be
 		// flagged impossible, and the analysis must terminate.
-		children, ok := callLegalNamedChildren(a, parent)
+		children, ok := callLegalNamedChildren(t, a, parent)
 		if !ok || !children[leaf] {
 			t.Fatalf("recursive wrapper: parent children=%v ok=%v, want leaf present with ok=true", children, ok)
 		}
-		children, ok = callLegalNamedChildren(a, rec)
+		children, ok = callLegalNamedChildren(t, a, rec)
 		if !ok || !children[leaf] {
 			t.Fatalf("recursive wrapper: rec children=%v ok=%v, want leaf present with ok=true", children, ok)
 		}
@@ -188,7 +190,7 @@ func TestQueryChildAnalysisRequiresCompleteProof(t *testing.T) {
 			ok:    true,
 			cache: make(map[Symbol]childSetResult),
 		}
-		children, ok := callLegalNamedChildren(a, parent)
+		children, ok := callLegalNamedChildren(t, a, parent)
 		if !ok {
 			t.Fatal("alias productions: ok=false, want complete")
 		}
@@ -229,7 +231,7 @@ func TestQueryChildAnalysisRequiresCompleteProof(t *testing.T) {
 			ok:    true,
 			cache: make(map[Symbol]childSetResult),
 		}
-		if _, ok := callLegalNamedChildren(a, parent); ok {
+		if _, ok := callLegalNamedChildren(t, a, parent); ok {
 			t.Fatal("missing metadata: ok=true despite an unclassifiable child edge")
 		}
 	})
@@ -269,6 +271,122 @@ func TestQueryChildAnalysisRequiresCompleteProof(t *testing.T) {
 			t.Fatal("strict NewQuery accepted a completely analyzed impossible child")
 		}
 	})
+}
+
+// branchingDepthNineAnalysis builds a shared layered hidden graph:
+// parent's hidden children are the width symbols of layer 0, every symbol
+// in layer i has all width symbols of layer i+1 as hidden children, and
+// the last layer points at leaf. Expanding it past the depth bound must
+// not enumerate every root-to-leaf path through the shared layers. The
+// dummyStates reducers for an unrelated symbol inflate the per-expansion
+// seed scan over reducesByState, so path enumeration is expensive while a
+// bounded (early-exit) expansion stays cheap. When incompleteEdgeFirst is
+// set, parent has an earlier seed whose only predecessor edge carries a
+// symbol with no metadata, making its backward walk incomplete before the
+// branching seed is reached.
+func branchingDepthNineAnalysis(width, layers, dummyStates int, incompleteEdgeFirst bool) (*languageChildAnalysis, Symbol) {
+	const (
+		leaf        = Symbol(1)
+		parent      = Symbol(2)
+		dummyTarget = Symbol(3)
+		hiddenStart = Symbol(4)
+	)
+	totalSymbols := int(hiddenStart) + layers*width
+	names := make([]string, totalSymbols)
+	metas := make([]SymbolMetadata, totalSymbols)
+	names[0], metas[0] = "end", SymbolMetadata{SymbolName: "end", Visible: true}
+	names[leaf], metas[leaf] = "leaf", SymbolMetadata{SymbolName: "leaf", Visible: true, Named: true}
+	names[parent], metas[parent] = "parent", SymbolMetadata{SymbolName: "parent", Visible: true, Named: true}
+	names[dummyTarget], metas[dummyTarget] = "dummy", SymbolMetadata{SymbolName: "dummy", Visible: true, Named: true}
+	for s := hiddenStart; s < Symbol(totalSymbols); s++ {
+		names[s] = fmt.Sprintf("h%d", int(s))
+		metas[s] = SymbolMetadata{SymbolName: names[s], Named: true}
+	}
+	lang := NewLanguage(&LanguageFields{
+		SymbolCount:    uint32(totalSymbols),
+		TokenCount:     1,
+		SymbolNames:    names,
+		SymbolMetadata: metas,
+		AliasSequences: [][]Symbol{{}},
+	})
+	var predecessors [][]childEdge
+	var reduces [][]stateReduce
+	addState := func(target Symbol, childSyms []Symbol) {
+		reduces = append(reduces, []stateReduce{{target: target, childCount: 1}})
+		var preds []childEdge
+		for _, c := range childSyms {
+			preds = append(preds, childEdge{from: 0, sym: c})
+		}
+		predecessors = append(predecessors, preds)
+	}
+	hiddenSymbol := func(layer, j int) Symbol {
+		return hiddenStart + Symbol(layer*width+j)
+	}
+	layerSymbols := func(layer int) []Symbol {
+		syms := make([]Symbol, width)
+		for j := range syms {
+			syms[j] = hiddenSymbol(layer, j)
+		}
+		return syms
+	}
+	if incompleteEdgeFirst {
+		// Symbol(totalSymbols) has no metadata entry.
+		addState(parent, []Symbol{Symbol(totalSymbols)})
+	}
+	addState(parent, layerSymbols(0))
+	for layer := 0; layer < layers; layer++ {
+		for j := 0; j < width; j++ {
+			next := []Symbol{leaf}
+			if layer+1 < layers {
+				next = layerSymbols(layer + 1)
+			}
+			addState(hiddenSymbol(layer, j), next)
+		}
+	}
+	for i := 0; i < dummyStates; i++ {
+		reduces = append(reduces, []stateReduce{{target: dummyTarget, childCount: 1}})
+		predecessors = append(predecessors, nil)
+	}
+	a := &languageChildAnalysis{
+		lang:           lang,
+		predecessors:   predecessors,
+		reducesByState: reduces,
+		ok:             true,
+		cache:          make(map[Symbol]childSetResult),
+	}
+	return a, parent
+}
+
+func TestQueryChildAnalysisSharedBranchingDepthNineBoundedWork(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		incompleteEdgeFirst bool
+	}{
+		{name: "hidden expansion incomplete"},
+		{name: "edge walk incomplete", incompleteEdgeFirst: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, parent := branchingDepthNineAnalysis(4, 9, 100_000, tc.incompleteEdgeFirst)
+			start := time.Now()
+			children, ok := callLegalNamedChildren(t, a, parent)
+			t.Logf("legalNamedChildren returned ok=%v after %s", ok, time.Since(start))
+			if ok {
+				t.Fatal("branching depth nine: ok=true, want incomplete")
+			}
+			if len(children) != 0 {
+				t.Fatalf("branching depth nine: partial children published: %v", children)
+			}
+			if cached, found := a.cache[parent]; found && cached.ok {
+				t.Fatal("branching depth nine: partial result cached as complete")
+			}
+			if _, ok := callLegalNamedChildren(t, a, parent); ok {
+				t.Fatal("branching depth nine: second call returned ok=true")
+			}
+			if cached, found := a.cache[parent]; found && cached.ok {
+				t.Fatal("branching depth nine: partial result cached as complete after second call")
+			}
+		})
+	}
 }
 
 // syntheticChainLanguage builds parse tables (rather than a hand-built
