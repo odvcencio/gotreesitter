@@ -13,19 +13,41 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/odvcencio/gotreesitter/grammars"
 )
 
+// dockerExecFunc runs a docker CLI invocation and returns its captured
+// stdout and stderr. Tests may inject a recorder through
+// dockerParityRunner.execDocker; nil means run the real docker CLI.
+type dockerExecFunc func(args ...string) (stdout string, stderr string, err error)
+
 // dockerParityRunner wraps Docker CLI calls via os/exec for running parity
 // tests inside the cgo-harness container. No testcontainers dependency — only
 // stdlib os/exec.
 type dockerParityRunner struct {
-	imageOnce sync.Once
-	imageTag  string
-	imageErr  error
+	imageOnce  sync.Once
+	imageTag   string
+	imageErr   error
+	execDocker dockerExecFunc
+}
+
+// runDockerCmd routes every runner docker invocation (build, run, inspect,
+// rm) through execDocker when set, so tests can record each argv runTest
+// would execute without a docker daemon.
+func (r *dockerParityRunner) runDockerCmd(args ...string) (string, string, error) {
+	if r.execDocker != nil {
+		return r.execDocker(args...)
+	}
+	cmd := exec.Command("docker", args...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	return stdout.String(), stderr.String(), err
 }
 
 var defaultRunner = &dockerParityRunner{}
@@ -35,6 +57,12 @@ const defaultImageTag = "gotreesitter/cgo-harness:go1.25-local"
 // dockerContainerHome is the in-container HOME mounted from a host-owned
 // cache directory so the host-uid container can write Go caches and temp files.
 const dockerContainerHome = "/tmp/gotreesitter-home"
+
+// dockerContainerTmpDir is a container-local temp dir for TMPDIR/GOTMPDIR.
+// It is deliberately not under dockerContainerHome: that path is backed by
+// a host bind mount, and a noexec host /tmp must not break `go test` inside
+// the container.
+const dockerContainerTmpDir = "/tmp"
 
 // buildImage runs `docker build` once per test binary invocation and returns
 // the image tag. Subsequent calls return the cached result.
@@ -49,18 +77,17 @@ func (r *dockerParityRunner) buildImage(t *testing.T) string {
 			return
 		}
 
-		cmd := exec.Command("docker", "build",
+		t.Logf("building Docker image %s ...", defaultImageTag)
+		stdout, stderr, err := r.runDockerCmd("build",
 			"-t", defaultImageTag,
 			"-f", dockerfilePath,
 			repoRoot,
 		)
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		cmd.Stdout = os.Stderr // stream build output for visibility
-
-		t.Logf("building Docker image %s ...", defaultImageTag)
-		if err := cmd.Run(); err != nil {
-			r.imageErr = fmt.Errorf("docker build failed: %w\nstderr: %s", err, stderr.String())
+		if stdout != "" {
+			fmt.Fprint(os.Stderr, stdout) // stream build output for visibility
+		}
+		if err != nil {
+			r.imageErr = fmt.Errorf("docker build failed: %w\nstderr: %s", err, stderr)
 			return
 		}
 		r.imageTag = defaultImageTag
@@ -109,12 +136,13 @@ type parityResult struct {
 
 // test2jsonEvent matches the JSON objects emitted by `go test -json`.
 type test2jsonEvent struct {
-	Time    string  `json:"Time"`
-	Action  string  `json:"Action"`
-	Package string  `json:"Package"`
-	Test    string  `json:"Test"`
-	Output  string  `json:"Output"`
-	Elapsed float64 `json:"Elapsed"`
+	Time       string  `json:"Time"`
+	Action     string  `json:"Action"`
+	Package    string  `json:"Package"`
+	ImportPath string  `json:"ImportPath"`
+	Test       string  `json:"Test"`
+	Output     string  `json:"Output"`
+	Elapsed    float64 `json:"Elapsed"`
 }
 
 // parseTest2JSON parses newline-delimited go test -json output into events.
@@ -131,8 +159,15 @@ func parseTest2JSON(output []byte) []test2jsonEvent {
 // A line that looks like a test2json event (starts with '{') must decode
 // as an event with an Action and a Package; anything else is malformed
 // expected test output and is reported instead of silently dropped.
+// Go 1.24+ build events are the exception: they are classified by Action
+// first and carry ImportPath instead of Package. build-output text is
+// collected for messages, and build-fail is reported as a failed run
+// quoting that collected text.
 func parseTest2JSONStrict(output []byte) ([]test2jsonEvent, error) {
 	var events []test2jsonEvent
+	var buildOutput strings.Builder
+	buildFailed := false
+	var failedImportPath string
 	for _, raw := range bytes.Split(output, []byte("\n")) {
 		line := bytes.TrimSpace(raw)
 		if len(line) == 0 {
@@ -145,10 +180,33 @@ func parseTest2JSONStrict(output []byte) ([]test2jsonEvent, error) {
 		if err := json.Unmarshal(line, &ev); err != nil {
 			return events, fmt.Errorf("malformed test2json event %q: %w", line, err)
 		}
+		switch ev.Action {
+		case "build-output":
+			buildOutput.WriteString(ev.Output)
+			events = append(events, ev)
+			continue
+		case "build-fail":
+			buildFailed = true
+			if ev.ImportPath != "" {
+				failedImportPath = ev.ImportPath
+			}
+			buildOutput.WriteString(ev.Output)
+			events = append(events, ev)
+			continue
+		}
 		if ev.Action == "" || ev.Package == "" {
 			return events, fmt.Errorf("malformed test2json event %q: missing Action or Package", line)
 		}
 		events = append(events, ev)
+	}
+	if buildFailed {
+		if msg := strings.TrimSpace(buildOutput.String()); msg != "" {
+			return events, fmt.Errorf("build failed: %s", msg)
+		}
+		if failedImportPath != "" {
+			return events, fmt.Errorf("build failed: %s", failedImportPath)
+		}
+		return events, fmt.Errorf("build failed")
 	}
 	return events, nil
 }
@@ -163,7 +221,22 @@ func validateRequiredLeafEvidence(required []string, events []test2jsonEvent) er
 		return fmt.Errorf("no required parity leaves specified")
 	}
 	terminal := make(map[string]string)
+	var buildOutput strings.Builder
+	buildFailed := false
+	var failedImportPath string
 	for _, ev := range events {
+		switch ev.Action {
+		case "build-output":
+			buildOutput.WriteString(ev.Output)
+			continue
+		case "build-fail":
+			buildFailed = true
+			if ev.ImportPath != "" {
+				failedImportPath = ev.ImportPath
+			}
+			buildOutput.WriteString(ev.Output)
+			continue
+		}
 		if ev.Test == "" {
 			continue
 		}
@@ -174,6 +247,15 @@ func validateRequiredLeafEvidence(required []string, events []test2jsonEvent) er
 			}
 			terminal[ev.Test] = ev.Action
 		}
+	}
+	if buildFailed {
+		if msg := strings.TrimSpace(buildOutput.String()); msg != "" {
+			return fmt.Errorf("build failed: %s", msg)
+		}
+		if failedImportPath != "" {
+			return fmt.Errorf("build failed: %s", failedImportPath)
+		}
+		return fmt.Errorf("build failed")
 	}
 	seen := make(map[string]bool, len(required))
 	var missing []string
@@ -445,20 +527,12 @@ func (r *dockerParityRunner) runTest(t *testing.T, opts containerOpts) *parityRe
 
 	// Register cleanup to forcibly remove the container.
 	t.Cleanup(func() {
-		rm := exec.Command("docker", "rm", "-f", containerName)
-		rm.Stdout = nil
-		rm.Stderr = nil
-		_ = rm.Run()
+		_, _, _ = r.runDockerCmd("rm", "-f", containerName)
 	})
 
 	start := time.Now()
 
-	cmd := exec.Command("docker", args...)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	runErr := cmd.Run()
+	stdout, stderr, runErr := r.runDockerCmd(args...)
 	elapsed := time.Since(start)
 
 	exitCode := 0
@@ -466,21 +540,20 @@ func (r *dockerParityRunner) runTest(t *testing.T, opts containerOpts) *parityRe
 		if exitErr, ok := runErr.(*exec.ExitError); ok {
 			exitCode = exitErr.ExitCode()
 		} else {
-			t.Fatalf("docker run exec error: %v\nstderr: %s", runErr, stderr.String())
+			t.Fatalf("docker run exec error: %v\nstderr: %s", runErr, stderr)
 		}
 	}
 
 	// Check for OOM kill.
 	oomKilled := false
-	inspect := exec.Command("docker", "inspect", "--format", "{{.State.OOMKilled}}", containerName)
-	if inspectOut, err := inspect.Output(); err == nil {
-		oomKilled = strings.TrimSpace(string(inspectOut)) == "true"
+	if inspectOut, _, err := r.runDockerCmd("inspect", "--format", "{{.State.OOMKilled}}", containerName); err == nil {
+		oomKilled = strings.TrimSpace(inspectOut) == "true"
 	}
 
-	events, parseErr := parseTest2JSONStrict(stdout.Bytes())
+	events, parseErr := parseTest2JSONStrict([]byte(stdout))
 
-	if stderr.Len() > 0 {
-		t.Logf("container stderr (last 2000 chars):\n%s", truncateTail(stderr.String(), 2000))
+	if len(stderr) > 0 {
+		t.Logf("container stderr (last 2000 chars):\n%s", truncateTail(stderr, 2000))
 	}
 
 	return &parityResult{
@@ -499,12 +572,66 @@ func (r *dockerParityRunner) runTest(t *testing.T, opts containerOpts) *parityRe
 // temp files of this harness; the repository checkout is never scanned.
 func prepareDockerCacheHome(uid int) (string, error) {
 	root := filepath.Join(os.TempDir(), fmt.Sprintf("gotreesitter-docker-home-%d", uid))
-	for _, sub := range []string{".cache/go-build", "go/pkg/mod", "tmp"} {
+	subs := []string{".cache/go-build", "go/pkg/mod", "tmp"}
+	paths := []string{root}
+	seenPath := map[string]bool{root: true}
+	for _, sub := range subs {
+		cur := root
+		for _, part := range strings.Split(sub, "/") {
+			cur = filepath.Join(cur, part)
+			if !seenPath[cur] {
+				seenPath[cur] = true
+				paths = append(paths, cur)
+			}
+		}
+	}
+	for _, path := range paths {
+		if err := checkDockerCacheDir(path, uid, false); err != nil {
+			return "", err
+		}
+	}
+	for _, sub := range subs {
 		if err := os.MkdirAll(filepath.Join(root, sub), 0755); err != nil {
 			return "", fmt.Errorf("create docker cache home %s: %w", filepath.Join(root, sub), err)
 		}
 	}
+	for _, path := range paths {
+		if err := checkDockerCacheDir(path, uid, true); err != nil {
+			return "", err
+		}
+	}
 	return root, nil
+}
+
+// checkDockerCacheDir verifies a cache-home directory (or, when
+// requireExisting is false, an absent one) is a real directory, not a
+// symlink, owned by uid, and has no group/world write bit. A predictable
+// temp-dir path must never be reused blindly.
+func checkDockerCacheDir(path string, uid int, requireExisting bool) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		if !requireExisting && os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("docker cache home %s: %w", path, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("docker cache home %s is a symlink, refusing to use it", path)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("docker cache home %s is not a directory", path)
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return fmt.Errorf("docker cache home %s: cannot determine owner", path)
+	}
+	if int(st.Uid) != uid {
+		return fmt.Errorf("docker cache home %s is owned by uid %d, want %d", path, st.Uid, uid)
+	}
+	if info.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("docker cache home %s has group/world-writable mode %v, refusing to use it", path, info.Mode().Perm())
+	}
+	return nil
 }
 
 // buildDockerRunArgs constructs the docker run arguments for a parity
@@ -537,8 +664,8 @@ func buildDockerRunArgs(containerName, image string, opts containerOpts, uid, gi
 		"GOCACHE":    dockerContainerHome + "/.cache/go-build",
 		"GOMODCACHE": dockerContainerHome + "/go/pkg/mod",
 		"GOPATH":     dockerContainerHome + "/go",
-		"TMPDIR":     dockerContainerHome + "/tmp",
-		"GOTMPDIR":   dockerContainerHome + "/tmp",
+		"TMPDIR":     dockerContainerTmpDir,
+		"GOTMPDIR":   dockerContainerTmpDir,
 	}
 	keys := make([]string, 0, len(effectiveEnv))
 	for k := range effectiveEnv {
@@ -595,8 +722,8 @@ func TestDockerParityUsesHostIdentity(t *testing.T) {
 		"HOME=/tmp/gotreesitter-home",
 		"GOCACHE=/tmp/gotreesitter-home/.cache/go-build",
 		"GOMODCACHE=/tmp/gotreesitter-home/go/pkg/mod",
-		"TMPDIR=/tmp/gotreesitter-home/tmp",
-		"GOTMPDIR=/tmp/gotreesitter-home/tmp",
+		"TMPDIR=/tmp ",
+		"GOTMPDIR=/tmp ",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("docker run args lack %q: %s", want, joined)
@@ -771,6 +898,41 @@ func TestDockerParityRequiredLeafEvidence(t *testing.T) {
 	}
 	if err := validateRequiredLeafEvidence(required, goodEvents); err != nil {
 		t.Fatalf("validateRequiredLeafEvidence(strict-parsed stream) = %v, want nil", err)
+	}
+
+	// Go 1.24+ go test -json writes build output as
+	// {ImportPath, Action: build-output|build-fail} with no Package.
+	buildOutputStream := strings.Join([]string{
+		`{"ImportPath":"github.com/odvcencio/gotreesitter/cgo_harness","Action":"build-output","Output":"compiler note\n"}`,
+		`{"Action":"build-output","Output":"more compiler text\n"}`,
+		`{"Time":"2026-01-01T00:00:00Z","Action":"pass","Package":"github.com/odvcencio/gotreesitter/cgo_harness","Test":"TestParityFreshParse/go"}`,
+		`{"Time":"2026-01-01T00:00:00Z","Action":"pass","Package":"github.com/odvcencio/gotreesitter/cgo_harness","Test":"TestParityFreshParse/rust"}`,
+	}, "\n")
+	buildOutputEvents, err := parseTest2JSONStrict([]byte(buildOutputStream))
+	if err != nil {
+		t.Fatalf("parseTest2JSONStrict(build-output stream) = %v, want nil", err)
+	}
+	if err := validateRequiredLeafEvidence(required, buildOutputEvents); err != nil {
+		t.Fatalf("validateRequiredLeafEvidence(build-output stream) = %v, want nil", err)
+	}
+	const compilerText = "undefined: frobnicate"
+	buildFailStream := strings.Join([]string{
+		`{"ImportPath":"github.com/odvcencio/gotreesitter/cgo_harness","Action":"build-output","Output":"` + compilerText + `\n"}`,
+		`{"ImportPath":"github.com/odvcencio/gotreesitter/cgo_harness","Action":"build-fail"}`,
+	}, "\n")
+	buildFailEvents, parseErr := parseTest2JSONStrict([]byte(buildFailStream))
+	verdictErr := parseErr
+	if verdictErr == nil {
+		verdictErr = validateRequiredLeafEvidence(required, buildFailEvents)
+	}
+	if verdictErr == nil {
+		t.Fatalf("build-fail stream produced no failing verdict, want error quoting %q", compilerText)
+	}
+	if !strings.Contains(verdictErr.Error(), compilerText) {
+		t.Fatalf("build-fail verdict %q does not quote compiler text %q", verdictErr.Error(), compilerText)
+	}
+	if err := validateRequiredLeafEvidence(required, parseTest2JSON([]byte(buildFailStream))); err == nil || !strings.Contains(err.Error(), compilerText) {
+		t.Fatalf("validateRequiredLeafEvidence(build-fail events) = %v, want error quoting %q", err, compilerText)
 	}
 
 	for _, tc := range []struct{ name, stream string }{
