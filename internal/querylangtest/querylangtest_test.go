@@ -39,7 +39,11 @@ func TestForLanguage_SupertypeSymbolsMarkedSupertype(t *testing.T) {
 		}
 	}
 	if checked == 0 {
-		t.Fatal("no bundled grammar with a non-empty SupertypeSymbols list was checked")
+		if fullGrammarRegistry {
+			t.Fatal("no bundled grammar with a non-empty SupertypeSymbols list was checked")
+		}
+		t.Log("no bundled grammar with a non-empty SupertypeSymbols list was checked in this grammar-subset build; nothing checked")
+		return
 	}
 	t.Logf("checked %d bundled grammars with non-empty SupertypeSymbols", checked)
 }

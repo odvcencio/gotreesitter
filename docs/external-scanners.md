@@ -306,6 +306,7 @@ Some built-in scanners define optional capability methods:
 
 - `SupportsIncrementalReuse() bool`
 - `UsesExternalScannerCheckpoints() bool`
+- `ExternalScannerIsStateless() bool`
 - `PreservesStateOnScanFailure() bool`
 - `SupportsIncrementalReuseFromErrorTree() bool`
 - `AllowsIncrementalReuseWithoutCheckpoint() bool`
@@ -321,15 +322,35 @@ does not read any of these methods on an external scanner, so defining or
 not defining one neither enables nor disables incremental reuse,
 checkpointing, or failure-state handling at parse time.
 
-`cmd/scannercert` is the consumer that checks them. Its certification code
-(`cmd/scannercert/internal/scannercert/certify.go`) reads three of the
-declarations — `SupportsIncrementalReuse`, `UsesExternalScannerCheckpoints`,
-and `PreservesStateOnScanFailure` — and compares each scanner's declarations
-with its observed behaviour; its analysis code (`analyze.go`) also reads
-`PreservesStateOnScanFailure` and `RetainsStateOnScanFailure` when it
-classifies a scanner's failure contract. `SupportsIncrementalReuseFromErrorTree`
+`cmd/scannercert` reads five of these declarations. Its certification code
+(`cmd/scannercert/internal/scannercert/certify.go`, in `declared`) records
+each one in the report's `declared` object as `"true"`, `"false"`, or
+`"absent"` when the scanner does not implement it:
+`SupportsIncrementalReuse` (`incremental_reuse`),
+`UsesExternalScannerCheckpoints` (`checkpointed`),
+`ExternalScannerIsStateless` (`stateless`),
+`PreservesStateOnScanFailure` (`preserves_state_on_failure`), and
+`RetainsStateOnScanFailure` (`retains_state_on_failure`). It also records
+`failure_contract`, derived by `analyze.go`'s `failureContractOf` from the
+two failure-state methods: `retained` if `RetainsStateOnScanFailure` is
+true (retention wins if both are true), else `preserved` if
+`PreservesStateOnScanFailure` is true, else the default `restored`.
+
+That failure contract is what `cmd/scannercert` uses to
+classify replay behaviour: in `analyze.go` it decides whether a rejected
+`Scan` that changed the serialized state is a finding (`preserved`:
+`failed-scan-state`, which fails checks and so affects the verdict) or an
+informational difference the verdict ignores (`retained` or `restored`:
+`failed-scan-state-allowed`), and, for eligible calls, which snapshot a
+restore after a rejected scan is expected to return (the state after the
+rejection for `preserved`, the recorded pre-scan state otherwise). By
+contrast, no `cmd/scannercert` verdict checks `SupportsIncrementalReuse`,
+`UsesExternalScannerCheckpoints`, or `ExternalScannerIsStateless` against
+observed behaviour: those three are recorded in `declared` only and do not
+affect the checks or the verdict. `SupportsIncrementalReuseFromErrorTree`
 and `AllowsIncrementalReuseWithoutCheckpoint` are read by nothing outside
-method definitions and tests, and neither is `RequiresIncrementalPrefixFrontierProof`.
+method definitions and tests, and neither is
+`RequiresIncrementalPrefixFrontierProof`.
 
 The method definitions that remain are still true as declarations. For
 example, Python defines `SupportsIncrementalReuse`, `UsesExternalScannerCheckpoints`,

@@ -2286,6 +2286,16 @@ jobs:
             --memory 4g --gomemlimit 3GiB --cpus 1 --wall-timeout 10m \
             -- "cd /workspace/cgo_harness && GTS_PARITY_REPO_ROOT=/tmp/grammar_parity go test . -tags treesitter_c_parity -run '^TestGeneratedCSSImmediateTokenLockedCParity$' -count=1 -timeout=8m"
 
+      - name: Grammargen alias maps against pinned grammar sources
+        if: matrix.shard == 'misc'
+        run: |
+          bash cgo_harness/seed_parity_repos.sh --dest "${RUNNER_TEMP}/alias-map-reference" --langs lua,go,swift,caddy,agda,cue,dhall,gitcommit,r,tsx,typescript
+          bash cgo_harness/docker/run_parity_in_docker.sh \
+            --no-build --label ci-alias-map-parity \
+            --mount "${RUNNER_TEMP}/alias-map-reference:/tmp/grammar_parity:ro" \
+            --memory 4g --gomemlimit 3GiB --cpus 1 --wall-timeout 15m \
+            -- "cd /workspace && go test ./grammargen -run '^(TestLuaNonTerminalAliasMapParity|TestGoNonTerminalAliasMapParity|TestSwiftNonTerminalAliasMapParity|TestCaddyNonTerminalAliasMapParity|TestAgdaNonTerminalAliasMapParity|TestCueNonTerminalAliasMapParity|TestDhallNonTerminalAliasMapParity|TestGitcommitNonTerminalAliasMapParity|TestRNonTerminalAliasMapParity|TestTSXNonTerminalAliasMapParity|TestTypeScriptNonTerminalAliasMapParity)$' -count=1 -v -timeout 12m 2>&1 | tee /tmp/alias-map.out; test \${PIPESTATUS[0]} -eq 0 && grep -q -- '^--- PASS: TestLuaNonTerminalAliasMapParity ' /tmp/alias-map.out && grep -q -- '^--- PASS: TestGoNonTerminalAliasMapParity ' /tmp/alias-map.out && grep -q -- '^--- PASS: TestSwiftNonTerminalAliasMapParity ' /tmp/alias-map.out && grep -q -- '^--- PASS: TestCaddyNonTerminalAliasMapParity ' /tmp/alias-map.out && grep -q -- '^--- PASS: TestAgdaNonTerminalAliasMapParity ' /tmp/alias-map.out && grep -q -- '^--- PASS: TestCueNonTerminalAliasMapParity ' /tmp/alias-map.out && grep -q -- '^--- PASS: TestDhallNonTerminalAliasMapParity ' /tmp/alias-map.out && grep -q -- '^--- PASS: TestGitcommitNonTerminalAliasMapParity ' /tmp/alias-map.out && grep -q -- '^--- PASS: TestRNonTerminalAliasMapParity ' /tmp/alias-map.out && grep -q -- '^--- PASS: TestTSXNonTerminalAliasMapParity ' /tmp/alias-map.out && grep -q -- '^--- PASS: TestTypeScriptNonTerminalAliasMapParity ' /tmp/alias-map.out"
+
       - name: Generated HCL splats against locked C
         if: matrix.shard == 'misc'
         run: |
