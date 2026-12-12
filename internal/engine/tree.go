@@ -3585,6 +3585,9 @@ func coreDiffRoot(t *Tree) (coreDiffNode, bool) {
 
 func (n coreDiffNode) range_() Range { return n.owner.valueRange(n.val) }
 
+// coreDiffChildVisits counts visible children read by the core diff, for tests.
+var coreDiffChildVisits atomic.Uint64
+
 // coreDiffChildren reuses the two visible child lists across parent pairs.
 // Stack entries copy node values, so later reads can overwrite the buffers.
 type coreDiffChildren struct {
@@ -3594,7 +3597,33 @@ type coreDiffChildren struct {
 func (c *coreDiffChildren) read(a, b coreDiffNode) bool {
 	c.left = a.owner.rd.Children(a.val, c.left[:0])
 	c.right = b.owner.rd.Children(b.val, c.right[:0])
+	coreDiffChildVisits.Add(uint64(len(c.left) + len(c.right)))
 	return uint32(len(c.left)) == a.childCount() && uint32(len(c.right)) == b.childCount()
+}
+
+// coreDiffNodePair is one old/new node pair on a structurally-equal work stack.
+type coreDiffNodePair struct{ a, b coreDiffNode }
+
+// coreDiffLevel holds the reusable buffers for one call depth: the child
+// lists being scanned and the work stack consuming them.
+type coreDiffLevel struct {
+	children coreDiffChildren
+	stack    []coreDiffNodePair
+}
+
+// coreDiffScratch carries reusable buffers down one coreDiffChangedRanges
+// call, indexed by call depth, so a nested comparison never overwrites the
+// child lists its caller is still scanning and compared siblings allocate
+// no fresh buffers.
+type coreDiffScratch struct {
+	levels []coreDiffLevel
+}
+
+func (s *coreDiffScratch) levelAt(depth int) *coreDiffLevel {
+	for len(s.levels) <= depth {
+		s.levels = append(s.levels, coreDiffLevel{})
+	}
+	return &s.levels[depth]
 }
 
 func (n coreDiffNode) childCount() uint32 { return n.owner.rd.ChildCount(n.val) }
@@ -3617,7 +3646,8 @@ func coreDiffChangedRanges(oldTree, newTree *Tree) ([]Range, bool) {
 		return nil, false
 	}
 	var ranges []Range
-	diffCoreNodes(oldRoot, newRoot, &ranges)
+	var scratch coreDiffScratch
+	diffCoreNodes(oldRoot, newRoot, &ranges, &scratch, 0)
 	return coalesceRanges(ranges), true
 }
 
@@ -3642,10 +3672,9 @@ func addChangedRangeCore(oldNode, newNode coreDiffNode, ranges *[]Range) {
 	})
 }
 
-func diffCoreNodes(oldNode, newNode coreDiffNode, ranges *[]Range) {
+func diffCoreNodes(oldNode, newNode coreDiffNode, ranges *[]Range, scratch *coreDiffScratch, depth int) {
 	type nodePair struct{ oldNode, newNode coreDiffNode }
 	stack := []nodePair{{oldNode, newNode}}
-	var children coreDiffChildren
 	for len(stack) > 0 {
 		pair := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
@@ -3659,7 +3688,7 @@ func diffCoreNodes(oldNode, newNode coreDiffNode, ranges *[]Range) {
 		}
 		oldCount := oldNode.childCount()
 		if oldCount != newNode.childCount() {
-			diffCoreChildLists(oldNode, newNode, ranges)
+			diffCoreChildLists(oldNode, newNode, ranges, scratch, depth+1)
 			continue
 		}
 		if oldCount == 0 {
@@ -3671,6 +3700,7 @@ func diffCoreNodes(oldNode, newNode coreDiffNode, ranges *[]Range) {
 			}
 			continue
 		}
+		children := &scratch.levelAt(depth).children
 		if !children.read(oldNode, newNode) {
 			addChangedRangeCore(oldNode, newNode, ranges)
 			continue
@@ -3684,18 +3714,22 @@ func diffCoreNodes(oldNode, newNode coreDiffNode, ranges *[]Range) {
 	}
 }
 
-func diffCoreChildLists(oldNode, newNode coreDiffNode, ranges *[]Range) {
-	var children coreDiffChildren
+func diffCoreChildLists(oldNode, newNode coreDiffNode, ranges *[]Range, scratch *coreDiffScratch, depth int) {
+	children := &scratch.levelAt(depth).children
 	if !children.read(oldNode, newNode) {
 		addChangedRangeCore(oldNode, newNode, ranges)
 		return
 	}
-	oldCount, newCount := len(children.left), len(children.right)
+	// The child lists are copied into locals: the nested equalities may
+	// grow the scratch levels, and they must not disturb this scan.
+	left, right := children.left, children.right
+	oldCount, newCount := len(left), len(right)
 	limit := min(oldCount, newCount)
 	structurallyEqualAt := func(oldIdx, newIdx int) bool {
 		return nodesCoreStructurallyEqual(
-			coreDiffNode{oldNode.owner, children.left[oldIdx]},
-			coreDiffNode{newNode.owner, children.right[newIdx]},
+			coreDiffNode{oldNode.owner, left[oldIdx]},
+			coreDiffNode{newNode.owner, right[newIdx]},
+			scratch, depth+1,
 		)
 	}
 	prefix := 0
@@ -3724,10 +3758,10 @@ func diffCoreChildLists(oldNode, newNode coreDiffNode, ranges *[]Range) {
 			span.EndByte, span.EndPoint = r.EndByte, r.EndPoint
 		}
 	}
-	for _, child := range children.left[prefix : oldCount-suffix] {
+	for _, child := range left[prefix : oldCount-suffix] {
 		widen(coreDiffNode{oldNode.owner, child})
 	}
-	for _, child := range children.right[prefix : newCount-suffix] {
+	for _, child := range right[prefix : newCount-suffix] {
 		widen(coreDiffNode{newNode.owner, child})
 	}
 	if span != nil {
@@ -3745,10 +3779,10 @@ func nodesCoreShallowlyEqual(a, b coreDiffNode) bool {
 		a.childCount() == b.childCount()
 }
 
-func nodesCoreStructurallyEqual(a, b coreDiffNode) bool {
-	type nodePair struct{ a, b coreDiffNode }
-	stack := []nodePair{{a, b}}
-	var children coreDiffChildren
+func nodesCoreStructurallyEqual(a, b coreDiffNode, scratch *coreDiffScratch, depth int) bool {
+	level := scratch.levelAt(depth)
+	children := &level.children
+	stack := append(level.stack[:0], coreDiffNodePair{a, b})
 	for len(stack) > 0 {
 		pair := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
@@ -3756,25 +3790,29 @@ func nodesCoreStructurallyEqual(a, b coreDiffNode) bool {
 			continue
 		}
 		if !nodesCoreShallowlyEqual(pair.a, pair.b) {
+			level.stack = stack[:0]
 			return false
 		}
 		count := pair.a.childCount()
 		if count == 0 {
 			if pair.a.owner.rd.HasChanges(pair.a.val) || pair.b.owner.rd.HasChanges(pair.b.val) {
+				level.stack = stack[:0]
 				return false
 			}
 			continue
 		}
 		if !children.read(pair.a, pair.b) {
+			level.stack = stack[:0]
 			return false
 		}
 		for i := len(children.left) - 1; i >= 0; i-- {
-			stack = append(stack, nodePair{
+			stack = append(stack, coreDiffNodePair{
 				coreDiffNode{pair.a.owner, children.left[i]},
 				coreDiffNode{pair.b.owner, children.right[i]},
 			})
 		}
 	}
+	level.stack = stack[:0]
 	return true
 }
 

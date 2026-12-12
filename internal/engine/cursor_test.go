@@ -1358,6 +1358,9 @@ func TestOverlayEditAtChildBoundary(t *testing.T) {
 			}
 			at := Point{Column: 1}
 			tree.Edit(InputEdit{StartByte: 1, OldEndByte: 1, NewEndByte: 1, StartPoint: at, OldEndPoint: at, NewEndPoint: at})
+			if (root.owner.overlay != nil) != borrow {
+				t.Fatalf("unexpected edit route, wanted overlay=%t", borrow)
+			}
 			return root.Child(0).HasChanges()
 		}
 		if want, got := changed(false), changed(true); !want || got != want {
