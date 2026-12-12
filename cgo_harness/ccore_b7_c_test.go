@@ -3,7 +3,8 @@
 package cgoharness
 
 // B7: edits served by the core incrementally, through the public API, against
-// the present engine and pinned C.
+// pinned C. The Go arm is the public parser with traversal; genuine legacy
+// evidence comes from the pinned legacybaseline build, not a second public parser.
 //
 //	CCORE_B7_LANG=<lang> go test -run '^TestCcoreB7Counters$'   work and reuse counters of the clean edit classes at 3 sizes
 //	CCORE_B7_LANG=<lang> go test -run '^TestCcoreB7Timing$'     timing of the five edit classes, three arms alternating
@@ -313,22 +314,6 @@ func b7CountCell(t *testing.T, lang, size, class string, gl *g.Language, cl *sit
 	}
 	servedIncr := i1 - i0u
 	tokOurs := next.ParseRuntime().TokensConsumed
-	// the present engine on the same edit (route off): the counters the base has; reported, not asserted
-	po := g.NewParser(gl)
-	offTree, err := po.Parse(from)
-	if err != nil {
-		t.Fatal(err)
-	}
-	offTree.Edit(b7GoEdit(e))
-	offNext, offProf, err := po.ParseIncrementalProfiled(to, offTree)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tokOff, reusedOff, bytesOff := offNext.ParseRuntime().TokensConsumed, offProf.ReusedSubtrees, offProf.ReusedBytes
-	offNext.Release()
-	if offTree != offNext {
-		offTree.Release()
-	}
 	// C
 	cp := sitter.NewParser()
 	defer cp.Close()
@@ -363,8 +348,8 @@ func b7CountCell(t *testing.T, lang, size, class string, gl *g.Language, cl *sit
 			break
 		}
 	}
-	fmt.Printf("CCB7CNT lang=%s size=%s class=%s shortcut=%t served_incr=%d fresh_served_delta=%d tokens_ours=%d tokens_c=%d tokens_core=%d records_ours=%d records_c=%d records_core=%d bytes_ours=%d bytes_core=%d bytes_c=trace_equal:%t trace_first_diff=%d stop=%q tokens_off=%d records_off=%d bytes_off=%d\n",
-		lang, size, class, shortcut, servedIncr, f1-f0, tokOurs, cTok, ccoreCountLines(slog, "lexed_lookahead"), prof.ReusedSubtrees, cReuse, cn2, prof.ReusedBytes, cb, first < 0, first, stop, tokOff, reusedOff, bytesOff)
+	fmt.Printf("CCB7CNT lang=%s size=%s class=%s shortcut=%t served_incr=%d fresh_served_delta=%d tokens_ours=%d tokens_c=%d tokens_core=%d records_ours=%d records_c=%d records_core=%d bytes_ours=%d bytes_core=%d bytes_c=trace_equal:%t trace_first_diff=%d stop=%q\n",
+		lang, size, class, shortcut, servedIncr, f1-f0, tokOurs, cTok, ccoreCountLines(slog, "lexed_lookahead"), prof.ReusedSubtrees, cReuse, cn2, prof.ReusedBytes, cb, first < 0, first, stop)
 	if os.Getenv("CCORE_MUTATE_COUNTERS") != "" { // mutation check: one counter of ours is changed; the test must fail
 		tokOurs++
 	}
@@ -463,9 +448,8 @@ func TestCcoreB7Timing(t *testing.T) {
 }
 
 func b7Cell(t *testing.T, lang, size string, gl *g.Language, cp *sitter.Parser, pr b7Pair, rounds int, budget time.Duration) {
-	present := g.NewParser(gl)
-	ours := g.NewParser(gl)
-	arms := []string{"present", "tree", "c"}
+	publicParser := g.NewParser(gl)
+	arms := []string{"public", "c"}
 	recs := map[string]*b7Rec{}
 	key := func(class, arm, part string) *b7Rec {
 		k := class + "|" + arm + "|" + part
@@ -481,10 +465,8 @@ func b7Cell(t *testing.T, lang, size string, gl *g.Language, cp *sitter.Parser, 
 			var tree *g.Tree
 			var ctree *sitter.Tree
 			switch arm {
-			case "present":
-				p = present
-			case "tree":
-				p = ours
+			case "public":
+				p = publicParser
 			}
 			if arm == "c" {
 				ctree = cp.Parse(pr.base, nil)
@@ -567,8 +549,8 @@ func b7Cell(t *testing.T, lang, size string, gl *g.Language, cp *sitter.Parser, 
 			} else {
 				tree.Release()
 			}
-			if round == -1 && arm == "present" {
-				// choose the steps per round from the slowest-looking arm (the present engine) so all arms run the same count
+			if round == -1 && arm == "public" {
+				// choose the steps per round from the public arm so all arms run the same count
 				per := elapsed / time.Duration(n)
 				if per <= 0 {
 					per = time.Microsecond
@@ -595,7 +577,7 @@ func b7Cell(t *testing.T, lang, size string, gl *g.Language, cp *sitter.Parser, 
 				add("total", s.edit+s.parse)
 				add("total_walkA", s.edit+s.parse+s.walkA)
 				add("total_walkB", s.edit+s.parse+s.walkB)
-				if arm == "tree" {
+				if arm == "public" {
 					add("core_parsewith", s.core)
 					add("convert", s.conv)
 				}
