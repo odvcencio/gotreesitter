@@ -16,10 +16,12 @@ import (
 // their capture nodes. Those nodes stay valid until ReleaseResults (or
 // QueryResult.Release) is called on the result set; see ReleaseResults.
 type Result struct {
-	// StartByte is the byte offset where the overall match begins. For
-	// code patterns this is the exact structural rewrite target: it may
-	// end at the pattern's last component when the snippet is a prefix
-	// of a larger matched construct (e.g. a Go signature before its body).
+	// StartByte is the byte offset where the overall match begins. For a
+	// code pattern with a validated rewrite target this is the target's
+	// start; the target may end at the pattern's last component when the
+	// snippet is a prefix of a larger matched construct (e.g. a Go
+	// signature before its body). A code-pattern result with no validated
+	// target spans the whole matched root node instead.
 	StartByte uint32
 
 	// EndByte is the byte offset where the overall match ends (exclusive).
@@ -258,16 +260,30 @@ func buildCaptureMap(mvars map[string]*MetaVar) map[string]string {
 //
 // The compiler's private boundary captures, when cp records them, are
 // converted into validated target bounds before they are dropped from the
-// public captures: the target starts at the pattern root and ends at the
-// root's end, unless the snippet ends at its last component and the
-// matched root has named components after it (the snippet is a prefix of
-// a larger construct, e.g. a Go signature followed by a body), in which
-// case it ends at that last component. A complete delimited snippet
-// (trailing closing punctuation, per the compiler's record) whose match
-// has named children beyond the snippet's root sequence (leading,
-// intervening, or after its last component) gets no target at all,
-// rather than a shortened span missing its closing delimiter.
-// Ambiguous or missing boundaries leave hasTarget false.
+// public captures. The target starts at the pattern root. The compiled
+// query is unanchored and may skip siblings, so two checks keep the
+// target from spanning a named node the snippet did not match:
+//
+//   - The matched root's named children up to and including the one
+//     matched by the snippet's last component must be exactly the snippet
+//     root's named children (same count; the query matches them in
+//     order). This rejects a skipped leading or intervening child, e.g.
+//     Go type parameters between a name and its parameter list.
+//   - Every node the query matched as a typed branch below the root must
+//     have exactly as many named children as its snippet node,
+//     recursively (cp.rootShape). This rejects a skipped nested child,
+//     e.g. an extra argument or statement.
+//
+// The target ends at the root's end, unless named children follow the
+// last component: a snippet that ends at its last component is then a
+// prefix of a larger construct (e.g. a Go signature followed by a body)
+// and its target ends at that component, while a complete delimited
+// snippet (trailing closing punctuation, per the compiler's record) gets
+// no target at all, rather than a shortened span missing its closing
+// delimiter. Ambiguous or missing boundaries leave hasTarget false.
+// Anonymous tokens are not counted: a keyword or punctuation token that
+// the snippet lacks and that carries no field does not withhold the
+// target.
 func convertMatch(qm gotreesitter.QueryMatch, source []byte, capToMeta map[string]string, cp *CompiledPattern) Result {
 	r := Result{
 		StartByte: ^uint32(0), // max value, will be narrowed
@@ -356,9 +372,14 @@ func convertMatch(qm gotreesitter.QueryMatch, source []byte, capToMeta map[strin
 				valid = false
 			} else if lastNode.StartByte() < start || lastNode.EndByte() > end {
 				valid = false
-			} else if cp != nil && !cp.endsAtLastComponent && cp.hasRootNamedChildCount && rootNode.NamedChildCount() != cp.rootNamedChildCount {
+			} else if namedThrough, extra, found := lastComponentPosition(rootNode, lastNode, lang); !found {
 				valid = false
-			} else if extra, found := hasNamedSiblingAfter(rootNode, lastNode, lang); !found {
+			} else if cp != nil && cp.hasRootNamedChildCount && namedThrough != cp.rootNamedChildCount {
+				// A leading or intervening named child of the matched
+				// root was skipped by the unanchored query: no target.
+				valid = false
+			} else if cp != nil && cp.rootShape != nil && !namedChildrenMatchShape(rootNode, cp.rootShape, lang) {
+				// A named child below the root was skipped: no target.
 				valid = false
 			} else if extra && cp != nil && cp.endsAtLastComponent {
 				end = lastNode.EndByte()
@@ -392,19 +413,23 @@ func convertMatch(qm gotreesitter.QueryMatch, source []byte, capToMeta map[strin
 	return r
 }
 
-// hasNamedSiblingAfter reports whether parent has any named child after
-// the child matching last (by type and byte range). That is how a matched
-// construct larger than the snippet is detected structurally: components
-// the snippet did not contain (e.g. a function body after a signature
-// pattern) follow the snippet's last component. found is false when last
-// is not a direct child of parent.
-func hasNamedSiblingAfter(parent, last *gotreesitter.Node, lang *gotreesitter.Language) (extra, found bool) {
+// lastComponentPosition locates last among parent's direct children (by
+// type and byte range). namedThrough is the number of parent's named
+// children up to and including that child. extra reports whether any
+// named child follows it: components the snippet did not contain (e.g. a
+// function body after a signature pattern). found is false when last is
+// not a direct child of parent.
+func lastComponentPosition(parent, last *gotreesitter.Node, lang *gotreesitter.Language) (namedThrough int, extra, found bool) {
 	lastType := ""
 	if lang != nil {
 		lastType = last.Type(lang)
 	}
+	named := 0
 	for i := 0; i < parent.ChildCount(); i++ {
 		c := parent.Child(i)
+		if c.IsNamed() {
+			named++
+		}
 		if c.StartByte() != last.StartByte() || c.EndByte() != last.EndByte() {
 			continue
 		}
@@ -413,10 +438,42 @@ func hasNamedSiblingAfter(parent, last *gotreesitter.Node, lang *gotreesitter.La
 		}
 		for j := i + 1; j < parent.ChildCount(); j++ {
 			if parent.Child(j).IsNamed() {
-				return true, true
+				return named, true, true
 			}
 		}
-		return false, true
+		return named, false, true
 	}
-	return false, false
+	return 0, false, false
+}
+
+// namedChildrenMatchShape reports whether node's first len(shape.children)
+// named children have the named-child shapes the compiler recorded for
+// the corresponding snippet children. A nil entry is a child the query
+// matched whole (a metavariable or a literal leaf) and is not inspected.
+// A non-nil entry is a child the query matched as a typed branch with
+// unanchored child steps: the matched child must have that type and
+// exactly as many named children as the snippet child, recursively.
+// Then every child step bound a distinct named child in order, and no
+// named descendant inside the replaced span was skipped.
+func namedChildrenMatchShape(node *gotreesitter.Node, shape *patternShape, lang *gotreesitter.Language) bool {
+	next := 0
+	for i := 0; i < node.ChildCount() && next < len(shape.children); i++ {
+		c := node.Child(i)
+		if !c.IsNamed() {
+			continue
+		}
+		if s := shape.children[next]; s != nil {
+			if c.NamedChildCount() != len(s.children) {
+				return false
+			}
+			if lang != nil && c.Type(lang) != s.nodeType {
+				return false
+			}
+			if !namedChildrenMatchShape(c, s, lang) {
+				return false
+			}
+		}
+		next++
+	}
+	return next == len(shape.children)
 }
