@@ -9,6 +9,9 @@ func RepairNoLookaheadLexModes(lang *Language) {
 	if lang == nil || len(lang.lexModes()) == 0 || len(lang.parseActions()) == 0 {
 		return
 	}
+	if lang.tokenCount() > maxOrdinarySymbolCount || lang.symbolCount() > maxOrdinarySymbolCount {
+		return
+	}
 
 	externalSet := make(map[Symbol]struct{}, len(lang.externalSymbols()))
 	for _, sym := range lang.externalSymbols() {
@@ -41,7 +44,8 @@ func RepairNoLookaheadLexModes(lang *Language) {
 		}
 
 		needsRealLookahead := false
-		for sym := Symbol(1); uint32(sym) < lang.tokenCount(); sym++ {
+		for sym32 := uint32(1); sym32 < lang.tokenCount(); sym32++ {
+			sym := Symbol(sym32)
 			if _, ok := externalSet[sym]; ok {
 				continue
 			}

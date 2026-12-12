@@ -1,12 +1,16 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/odvcencio/gotreesitter/cgo_harness/internal/realcorpus"
 )
 
 func TestSelectFilesByBucketFillsToTarget(t *testing.T) {
@@ -411,6 +415,8 @@ func TestCollectCandidatesWithPathMatchersSelectsExactRelativePaths(t *testing.T
 	tmp := t.TempDir()
 	mustWriteSizedText(t, filepath.Join(tmp, "Lib", "tomllib", "mypy.ini"), 80)
 	mustWriteSizedText(t, filepath.Join(tmp, "Lib", "_pyrepl", "mypy.ini"), 900)
+	mustWriteSizedText(t, filepath.Join(tmp, "examples", "unrelated.ini"), 900)
+	mustWriteSizedText(t, filepath.Join(tmp, "spec", "unrelated.ini"), 900)
 
 	candidates, err := collectCandidatesWithMatchers(tmp, nil, nil, []string{"Lib/tomllib/mypy.ini"}, defaultMaxBytes, false)
 	if err != nil {
@@ -458,7 +464,7 @@ func TestCollectCandidatesFromRepoCacheAddsMissingMediumBucket(t *testing.T) {
 	gitRun(t, repo, "-c", "user.email=test@example.com", "-c", "user.name=test", "add", ".")
 	gitRun(t, repo, "-c", "user.email=test@example.com", "-c", "user.name=test", "commit", "-m", "init")
 
-	candidates, err := collectCandidatesFromRepoCache(cacheRoot, primary, []string{".ts"}, nil, nil, defaultMaxBytes, false)
+	candidates, err := collectCandidatesFromRepoCache(cacheRoot, primary, []string{".ts"}, nil, nil, defaultMaxBytes, defaultSmallMin, false)
 	if err != nil {
 		t.Fatalf("collectCandidatesFromRepoCache: %v", err)
 	}
@@ -482,7 +488,7 @@ func TestCollectCandidatesFromPlainRepoCacheDirectoryAddsCandidates(t *testing.T
 	}
 	mustWriteSizedText(t, filepath.Join(repo, "src", "example.ts"), 4096)
 
-	candidates, err := collectCandidatesFromRepoCache(cacheRoot, primary, []string{".ts"}, nil, nil, defaultMaxBytes, false)
+	candidates, err := collectCandidatesFromRepoCache(cacheRoot, primary, []string{".ts"}, nil, nil, defaultMaxBytes, defaultSmallMin, false)
 	if err != nil {
 		t.Fatalf("collectCandidatesFromRepoCache: %v", err)
 	}
@@ -511,7 +517,7 @@ func TestCollectCandidatesFromRepoCacheSkipsPrimaryBasenameDuplicate(t *testing.
 	mustWriteSizedText(t, filepath.Join(dup, "src", "skip.R"), 4096)
 	mustWriteSizedText(t, filepath.Join(other, "src", "keep.R"), 4096)
 
-	candidates, err := collectCandidatesFromRepoCache(cacheRoot, primary, []string{".R", ".r"}, nil, nil, defaultMaxBytes, false)
+	candidates, err := collectCandidatesFromRepoCache(cacheRoot, primary, []string{".R", ".r"}, nil, nil, defaultMaxBytes, defaultSmallMin, false)
 	if err != nil {
 		t.Fatalf("collectCandidatesFromRepoCache: %v", err)
 	}
@@ -545,6 +551,7 @@ func TestCollectLanguageCorpusCandidatesExternalOnlySkipsPrimaryRepo(t *testing.
 		filepath.Join(t.TempDir(), "work"),
 		cacheRoot,
 		defaultMaxBytes,
+		defaultSmallMin,
 		defaultMediumMin,
 		defaultLargeMin,
 		false,
@@ -814,7 +821,7 @@ func TestCollectCandidatesFromProfileSourcesUsesPinnedRepoAndSubdir(t *testing.T
 		RepoURL:  sourceRepo,
 		Commit:   commit,
 		Subdir:   "pkg",
-	}}, cacheRoot, []string{".clj"}, nil, nil, defaultMaxBytes, false)
+	}}, cacheRoot, []string{".clj"}, nil, nil, defaultMaxBytes, defaultSmallMin, false)
 	if err != nil {
 		t.Fatalf("collectCandidatesFromProfileSources: %v", err)
 	}
@@ -1012,5 +1019,364 @@ func TestDisambiguateOutputName(t *testing.T) {
 	plain := disambiguateOutputName(used2, "api/resource/doc.go", "doc.go")
 	if plain != "doc.go__resource" {
 		t.Fatalf("bucketless name should append qualifier, got %q", plain)
+	}
+}
+
+func commitTestRepo(t *testing.T, dir, msg string) string {
+	t.Helper()
+	gitRun(t, dir, "-c", "user.email=test@example.com", "-c", "user.name=test", "add", "-A")
+	gitRun(t, dir, "-c", "user.email=test@example.com", "-c", "user.name=test", "commit", "-m", msg)
+	return strings.TrimSpace(gitOutputTest(t, dir, "rev-parse", "HEAD"))
+}
+
+func makeCheckoutSource(t *testing.T) (string, string, string) {
+	t.Helper()
+	src := filepath.Join(t.TempDir(), "src")
+	if err := os.MkdirAll(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	initGitRepo(t, src, "https://example.invalid/repo")
+	mustWriteSizedText(t, filepath.Join(src, "file.txt"), 600)
+	c1 := commitTestRepo(t, src, "one")
+	mustWriteSizedText(t, filepath.Join(src, "file.txt"), 700)
+	c2 := commitTestRepo(t, src, "two")
+	return src, c1, c2
+}
+
+func TestCheckoutRepoAtCommitVerifiesExistingSource(t *testing.T) {
+	src, c1, c2 := makeCheckoutSource(t)
+	parent := t.TempDir()
+	dst := filepath.Join(parent, "dst")
+	if err := checkoutRepoAtCommit(src, c1, dst); err != nil {
+		t.Fatalf("initial checkout: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dst, "file.txt")); err != nil {
+		t.Fatalf("checked out file missing: %v", err)
+	}
+	if err := checkoutRepoAtCommit(src, c1, dst); err != nil {
+		t.Fatalf("clean reuse should verify: %v", err)
+	}
+	if err := checkoutRepoAtCommit(src, c2, dst); err == nil {
+		t.Fatal("wrong HEAD existing checkout must be rejected")
+	}
+	if err := checkoutRepoAtCommit("https://example.invalid/other", c1, dst); err == nil {
+		t.Fatal("wrong origin existing checkout must be rejected")
+	}
+	orig, err := os.ReadFile(filepath.Join(dst, "file.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dst, "file.txt"), append(orig, []byte("modified\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkoutRepoAtCommit(src, c1, dst); err == nil {
+		t.Fatal("modified tracked checkout must be rejected")
+	}
+	if err := os.WriteFile(filepath.Join(dst, "file.txt"), orig, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	plain := t.TempDir()
+	mustWriteText(t, filepath.Join(plain, "file.txt"), "plain\n")
+	if err := checkoutRepoAtCommit(src, c1, plain); err == nil {
+		t.Fatal("plain existing directory must be rejected")
+	}
+
+	incomplete := t.TempDir()
+	gitRun(t, incomplete, "init")
+	if err := checkoutRepoAtCommit(src, c1, incomplete); err == nil {
+		t.Fatal("incomplete checkout must be rejected")
+	}
+
+	sub := filepath.Join(dst, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkoutRepoAtCommit(src, c1, sub); err == nil {
+		t.Fatal("subdirectory destination must be rejected")
+	}
+
+	badDst := filepath.Join(parent, "bad")
+	if err := checkoutRepoAtCommit(src, strings.Repeat("0", 40), badDst); err == nil {
+		t.Fatal("bogus commit fetch must fail")
+	}
+	if _, err := os.Stat(badDst); !os.IsNotExist(err) {
+		t.Fatalf("failed checkout left destination behind: stat err=%v", err)
+	}
+	if leftovers, _ := filepath.Glob(filepath.Join(parent, ".checkout-*")); len(leftovers) != 0 {
+		t.Fatalf("failed checkout left staging dirs: %v", leftovers)
+	}
+}
+
+func TestMaterializedCorpusMatchesPinnedBlob(t *testing.T) {
+	src, c1, _ := makeCheckoutSource(t)
+	dst := filepath.Join(t.TempDir(), "dst")
+	if err := checkoutRepoAtCommit(src, c1, dst); err != nil {
+		t.Fatalf("checkout: %v", err)
+	}
+	committed, err := os.ReadFile(filepath.Join(dst, "file.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cf := corpusFile{AbsPath: filepath.Join(dst, "file.txt"), RelPath: "file.txt", Size: int64(len(committed)), SourceRoot: dst}
+	entry := lockEntry{RepoURL: src, Commit: c1}
+	got, err := readSelectedCorpusContent(cf, dst, entry, defaultMaxBytes)
+	if err != nil {
+		t.Fatalf("readSelectedCorpusContent clean: %v", err)
+	}
+	sum := sha256.Sum256(committed)
+	gotSum := sha256.Sum256(got)
+	if hex.EncodeToString(gotSum[:]) != hex.EncodeToString(sum[:]) {
+		t.Fatal("materialized bytes do not match pinned blob hash")
+	}
+	if err := os.WriteFile(filepath.Join(dst, "file.txt"), []byte("modified worktree bytes that differ\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readSelectedCorpusContent(cf, dst, entry, defaultMaxBytes); err == nil {
+		t.Fatal("modified worktree file must not materialize as pinned content")
+	}
+}
+
+func TestCandidateMatcherAgreesWithSharedPolicy(t *testing.T) {
+	cases := []struct {
+		lang  string
+		files []string
+	}{
+		{lang: "kconfig", files: []string{"Kconfig", "Kconfig.board", "Kconfig.md", "Kconfig.txt", "other.txt"}},
+		{lang: "tmux", files: []string{".tmux.conf", "tmux.conf", "other.conf"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.lang, func(t *testing.T) {
+			tmp := t.TempDir()
+			for _, f := range tc.files {
+				mustWriteSizedText(t, filepath.Join(tmp, filepath.FromSlash(f)), 900)
+			}
+			exts, names, paths := candidateMatchersForLanguage(tc.lang, nil)
+			candidates, err := collectCandidatesWithMatchers(tmp, exts, names, paths, defaultMaxBytes, false)
+			if err != nil {
+				t.Fatalf("collect: %v", err)
+			}
+			seen := map[string]bool{}
+			for _, c := range candidates {
+				seen[filepath.ToSlash(c.RelPath)] = true
+			}
+			matcher := realcorpus.NewFileMatcherFromParts(exts, names, paths)
+			for _, f := range tc.files {
+				want := matcher.Matches(f)
+				if seen[f] != want {
+					t.Fatalf("%s: seen=%v want matcher=%v (candidates=%#v)", f, seen[f], want, candidates)
+				}
+			}
+		})
+	}
+	// Compound extension control.
+	tmp := t.TempDir()
+	mustWriteSizedText(t, filepath.Join(tmp, "welcome.blade.php"), 900)
+	mustWriteSizedText(t, filepath.Join(tmp, "plain.php"), 900)
+	candidates, err := collectCandidates(tmp, []string{".blade.php"}, defaultMaxBytes, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, c := range candidates {
+		seen[filepath.ToSlash(c.RelPath)] = true
+	}
+	if !seen["welcome.blade.php"] || seen["plain.php"] {
+		t.Fatalf("compound extension selection wrong: %#v", candidates)
+	}
+	// Generic fixture control: no matchers, includeFixtures admits corpus text.
+	tmp = t.TempDir()
+	mustWriteSizedText(t, filepath.Join(tmp, "corpus", "declarations.txt"), 900)
+	mustWriteSizedText(t, filepath.Join(tmp, "src", "program.txt"), 900)
+	candidates, err = collectCandidates(tmp, nil, defaultMaxBytes, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen = map[string]bool{}
+	for _, c := range candidates {
+		seen[filepath.ToSlash(c.RelPath)] = true
+	}
+	if !seen["corpus/declarations.txt"] || seen["src/program.txt"] {
+		t.Fatalf("generic fixture control wrong: %#v", candidates)
+	}
+}
+
+func TestConfiguredSmallMinimumControlsFallback(t *testing.T) {
+	tmp := t.TempDir()
+	mustWriteSizedText(t, filepath.Join(tmp, "a1023.txt"), 1023)
+	mustWriteSizedText(t, filepath.Join(tmp, "a1024.txt"), 1024)
+	mustWriteSizedText(t, filepath.Join(tmp, "a1025.txt"), 1025)
+	candidates, err := collectCandidatesWithMatchersFromRoot(tmp, tmp, []string{".txt"}, nil, nil, defaultMaxBytes, 1024, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, c := range candidates {
+		seen[filepath.Base(c.RelPath)] = true
+		if c.UndersizedWitness {
+			t.Fatalf("ordinary candidate marked undersized: %#v", c)
+		}
+	}
+	if seen["a1023.txt"] || !seen["a1024.txt"] || !seen["a1025.txt"] {
+		t.Fatalf("configured minimum not applied at collection: %#v", candidates)
+	}
+
+	// Undersized-only pool must not re-enter through fallback.
+	selected := selectFilesByBucket([]corpusFile{
+		{RelPath: "tiny.txt", Size: 512},
+		{RelPath: "edge.txt", Size: 1023},
+		{RelPath: "ok.txt", Size: 1024},
+	}, 1, 1024, 2000, 16000)
+	if len(selected) != 1 || selected[0].RelPath != "ok.txt" {
+		t.Fatalf("fallback reintroduced below-minimum files: %#v", selected)
+	}
+	if got := classifyBucket(corpusFile{Size: 100}, 1024, 2000, 16000); got != "" {
+		t.Fatalf("classifyBucket below minimum = %q, want ineligible", got)
+	}
+	if got := classifyBucket(corpusFile{Size: 100, UndersizedWitness: true}, 1024, 2000, 16000); got != "small" {
+		t.Fatalf("classifyBucket undersized witness = %q, want small", got)
+	}
+
+	// Minimum below the old hardcoded 256 admits a 200-byte ordinary file.
+	tmp2 := t.TempDir()
+	mustWriteSizedText(t, filepath.Join(tmp2, "small200.txt"), 200)
+	candidates, err = collectCandidatesWithMatchersFromRoot(tmp2, tmp2, []string{".txt"}, nil, nil, defaultMaxBytes, 128, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(candidates) != 1 {
+		t.Fatalf("min below 256 should admit 200-byte file: %#v", candidates)
+	}
+
+	// Exact-path exception remains, marked undersized.
+	tmp3 := t.TempDir()
+	mustWriteSizedText(t, filepath.Join(tmp3, "exact", "tiny.ini"), 80)
+	candidates, err = collectCandidatesWithMatchersFromRoot(tmp3, tmp3, nil, nil, []string{"exact/tiny.ini"}, defaultMaxBytes, 1024, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(candidates) != 1 || !candidates[0].UndersizedWitness {
+		t.Fatalf("exact-path undersized witness = %#v", candidates)
+	}
+	selected = selectFilesByBucket(candidates, 1, 1024, 2000, 16000)
+	if len(selected) != 1 || selected[0].Bucket != "small" {
+		t.Fatalf("exact-path witness should select as small: %#v", selected)
+	}
+
+	// CMake highlight witness remains, marked undersized.
+	tmp4 := t.TempDir()
+	mustWriteSizedText(t, filepath.Join(tmp4, "CMakeLists.txt"), 1200)
+	mustWriteSizedText(t, filepath.Join(tmp4, "test", "highlight", "block.cmake"), 147)
+	candidates, err = collectCandidatesWithMatchersFromRoot(tmp4, tmp4, []string{".cmake"}, []string{"cmakelists.txt"}, nil, defaultMaxBytes, 1024, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, c := range candidates {
+		if filepath.ToSlash(c.RelPath) == "test/highlight/block.cmake" {
+			found = true
+			if !c.UndersizedWitness {
+				t.Fatalf("cmake witness not marked undersized: %#v", c)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("cmake highlight witness missing: %#v", candidates)
+	}
+}
+
+func TestRefreshPreservesPublishedGeneration(t *testing.T) {
+	outDir := t.TempDir()
+	oldPy := "old python content\n"
+	oldGo := "old go content\n"
+	mustWriteText(t, filepath.Join(outDir, "python", "old.py"), oldPy)
+	mustWriteText(t, filepath.Join(outDir, "go", "old.go"), oldGo)
+	sumOf := func(s string) string { sum := sha256.Sum256([]byte(s)); return hex.EncodeToString(sum[:]) }
+	existing := corpusManifest{
+		Languages: []string{"go", "python"},
+		Entries: []corpusManifestEntry{
+			{Language: "python", Bucket: "small", Bytes: int64(len(oldPy)), SHA256: sumOf(oldPy), SourcePath: "old.py", OutputPath: filepath.Join(outDir, "python", "old.py")},
+			{Language: "go", Bucket: "small", Bytes: int64(len(oldGo)), SHA256: sumOf(oldGo), SourcePath: "old.go", OutputPath: filepath.Join(outDir, "go", "old.go")},
+		},
+	}
+
+	// Materialization failure: staged write fails, old generation untouched.
+	stageDir, err := createCorpusLanguageStage(outDir, "python")
+	if err != nil {
+		t.Fatal(err)
+	}
+	badRoot := t.TempDir()
+	bad := selectedCorpusFile{corpusFile: corpusFile{AbsPath: filepath.Join(badRoot, "gone.py"), RelPath: "gone.py", Size: 600, SourceRoot: badRoot}, Bucket: "small"}
+	if _, err := writeSelectedCorpusFilesToStage(stageDir, "python", []selectedCorpusFile{bad}, filepath.Join(t.TempDir(), "primary"), lockEntry{}, map[string]repoMetadata{}, defaultMaxBytes); err == nil {
+		t.Fatal("materialization of missing file must fail")
+	}
+	_ = os.RemoveAll(stageDir)
+	if data, err := os.ReadFile(filepath.Join(outDir, "python", "old.py")); err != nil || string(data) != oldPy {
+		t.Fatalf("old python generation changed after failed refresh: %q %v", data, err)
+	}
+
+	// Checkout failure likewise leaves the destination alone (target is the
+	// work checkout, never the published corpus directory).
+	if err := checkoutRepoAtCommit(filepath.Join(t.TempDir(), "no-such-repo"), strings.Repeat("0", 40), filepath.Join(t.TempDir(), "pyrepo")); err == nil {
+		t.Fatal("bogus checkout must fail")
+	}
+
+	// Manifest: only successful language (go) is replaced; failed python keeps
+	// its prior entries and is reported missing. This also covers the
+	// empty-collection / empty-selection failures, which never reach staging.
+	newGo := "new go content\n"
+	goEntry := corpusManifestEntry{Language: "go", Bucket: "small", Bytes: int64(len(newGo)), SHA256: sumOf(newGo), SourcePath: "new.go", OutputPath: filepath.Join(outDir, "go", "small__new.go")}
+	current := corpusManifest{Languages: []string{"go", "python"}, Entries: []corpusManifestEntry{goEntry}, Missing: []string{"python"}}
+	merged := corpusManifestAfterRefresh(existing, current, []string{"go"})
+	byLang := map[string][]corpusManifestEntry{}
+	for _, e := range merged.Entries {
+		byLang[e.Language] = append(byLang[e.Language], e)
+	}
+	if len(byLang["python"]) != 1 || byLang["python"][0].SHA256 != sumOf(oldPy) {
+		t.Fatalf("failed python entries not preserved: %#v", merged.Entries)
+	}
+	if len(byLang["go"]) != 1 || byLang["go"][0].SHA256 != sumOf(newGo) {
+		t.Fatalf("successful go entries not replaced: %#v", merged.Entries)
+	}
+	foundMissing := false
+	for _, m := range merged.Missing {
+		if m == "python" {
+			foundMissing = true
+		}
+	}
+	if !foundMissing {
+		t.Fatalf("failed python not reported missing: %#v", merged.Missing)
+	}
+
+	// Successful replacement publishes staged content over the old directory.
+	srcRoot := t.TempDir()
+	mustWriteSizedText(t, filepath.Join(srcRoot, "new.go"), 600)
+	stageDir, err = createCorpusLanguageStage(outDir, "go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sel := selectedCorpusFile{corpusFile: corpusFile{AbsPath: filepath.Join(srcRoot, "new.go"), RelPath: "new.go", Size: 600, SourceRoot: srcRoot}, Bucket: "small"}
+	entries, err := writeSelectedCorpusFilesToStage(stageDir, "go", []selectedCorpusFile{sel}, filepath.Join(t.TempDir(), "primary"), lockEntry{}, map[string]repoMetadata{}, defaultMaxBytes)
+	if err != nil {
+		t.Fatalf("write stage: %v", err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("entries = %#v", entries)
+	}
+	if err := publishCorpusLanguageOutput(stageDir, outDir, "go"); err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	data, err := os.ReadFile(entries[0].OutputPath)
+	if err != nil {
+		t.Fatalf("published entry does not resolve: %v", err)
+	}
+	if sumOf(string(data)) != entries[0].SHA256 {
+		t.Fatal("published file hash does not match manifest entry")
+	}
+	if _, err := os.Stat(filepath.Join(outDir, "go", "old.go")); !os.IsNotExist(err) {
+		t.Fatalf("stale go file survived successful replacement: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(outDir, "python", "old.py")); err != nil || string(data) != oldPy {
+		t.Fatalf("unrelated python generation changed: %q %v", data, err)
 	}
 }

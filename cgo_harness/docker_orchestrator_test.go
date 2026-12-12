@@ -9,10 +9,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/odvcencio/gotreesitter/grammars"
 )
 
 // dockerParityRunner wraps Docker CLI calls via os/exec for running parity
@@ -27,6 +31,10 @@ type dockerParityRunner struct {
 var defaultRunner = &dockerParityRunner{}
 
 const defaultImageTag = "gotreesitter/cgo-harness:go1.25-local"
+
+// dockerContainerHome is the in-container HOME mounted from a host-owned
+// cache directory so the host-uid container can write Go caches and temp files.
+const dockerContainerHome = "/tmp/gotreesitter-home"
 
 // buildImage runs `docker build` once per test binary invocation and returns
 // the image tag. Subsequent calls return the cached result.
@@ -65,12 +73,13 @@ func (r *dockerParityRunner) buildImage(t *testing.T) string {
 
 // containerOpts configures a single container run.
 type containerOpts struct {
-	RepoRoot string            // default: auto-detect via filepath.Abs("..")
-	RunRegex string            // -run pattern passed to go test
-	EnvVars  map[string]string // extra env vars to pass into the container
-	Memory   string            // default "8g"
-	CPUs     string            // default "4"
-	Timeout  time.Duration     // default 600s
+	RepoRoot  string            // default: auto-detect via filepath.Abs("..")
+	RunRegex  string            // -run pattern passed to go test
+	EnvVars   map[string]string // extra env vars to pass into the container
+	Memory    string            // default "8g"
+	CPUs      string            // default "4"
+	Timeout   time.Duration     // default 600s
+	CacheHome string            // host dir mounted at dockerContainerHome; empty = container tmpfs
 }
 
 func (o *containerOpts) applyDefaults(t *testing.T) {
@@ -93,6 +102,7 @@ func (o *containerOpts) applyDefaults(t *testing.T) {
 type parityResult struct {
 	ExitCode  int
 	Events    []test2jsonEvent
+	ParseErr  error
 	OOMKilled bool
 	Duration  time.Duration
 }
@@ -108,21 +118,280 @@ type test2jsonEvent struct {
 }
 
 // parseTest2JSON parses newline-delimited go test -json output into events.
+// It is kept for callers that do not need error reporting; new verdict
+// paths use parseTest2JSONStrict.
 func parseTest2JSON(output []byte) []test2jsonEvent {
+	events, _ := parseTest2JSONStrict(output)
+	return events
+}
+
+// parseTest2JSONStrict parses newline-delimited go test -json output into
+// events. Lines that are not JSON objects are legitimate build output
+// (for example compiler or download chatter on stdout) and are skipped.
+// A line that looks like a test2json event (starts with '{') must decode
+// as an event with an Action and a Package; anything else is malformed
+// expected test output and is reported instead of silently dropped.
+func parseTest2JSONStrict(output []byte) ([]test2jsonEvent, error) {
 	var events []test2jsonEvent
-	for _, line := range bytes.Split(output, []byte("\n")) {
-		line = bytes.TrimSpace(line)
+	for _, raw := range bytes.Split(output, []byte("\n")) {
+		line := bytes.TrimSpace(raw)
 		if len(line) == 0 {
+			continue
+		}
+		if line[0] != '{' {
 			continue
 		}
 		var ev test2jsonEvent
 		if err := json.Unmarshal(line, &ev); err != nil {
-			// Non-JSON lines (e.g. build output) are silently skipped.
-			continue
+			return events, fmt.Errorf("malformed test2json event %q: %w", line, err)
+		}
+		if ev.Action == "" || ev.Package == "" {
+			return events, fmt.Errorf("malformed test2json event %q: missing Action or Package", line)
 		}
 		events = append(events, ev)
 	}
-	return events
+	return events, nil
+}
+
+// validateRequiredLeafEvidence requires a terminal pass event for every
+// required leaf test id (for example "TestParityFreshParse/go"). A parent
+// pass, an unrelated leaf pass, a missing terminal event, or a terminal
+// skip/fail does not satisfy a required leaf. An empty required set is
+// an error: a run with no required leaves proves nothing.
+func validateRequiredLeafEvidence(required []string, events []test2jsonEvent) error {
+	if len(required) == 0 {
+		return fmt.Errorf("no required parity leaves specified")
+	}
+	terminal := make(map[string]string)
+	for _, ev := range events {
+		if ev.Test == "" {
+			continue
+		}
+		switch ev.Action {
+		case "pass", "fail", "skip":
+			if prev, ok := terminal[ev.Test]; ok && prev != "pass" {
+				continue
+			}
+			terminal[ev.Test] = ev.Action
+		}
+	}
+	seen := make(map[string]bool, len(required))
+	var missing []string
+	var nonPass []string
+	for _, leaf := range required {
+		if seen[leaf] {
+			continue
+		}
+		seen[leaf] = true
+		outcome, ok := terminal[leaf]
+		if !ok {
+			missing = append(missing, leaf)
+			continue
+		}
+		if outcome != "pass" {
+			nonPass = append(nonPass, fmt.Sprintf("%s (%s)", leaf, outcome))
+		}
+	}
+	var problems []string
+	if len(missing) > 0 {
+		problems = append(problems, fmt.Sprintf("missing terminal pass evidence for required parity leaves: %s", strings.Join(missing, ", ")))
+	}
+	if len(nonPass) > 0 {
+		problems = append(problems, fmt.Sprintf("required parity leaves did not pass: %s", strings.Join(nonPass, ", ")))
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("%s", strings.Join(problems, "; "))
+	}
+	return nil
+}
+
+// parityRunRegex returns an anchored selector matching only the named
+// parent test. The parent name is quoted so regex metacharacters in it
+// cannot widen the selection.
+func parityRunRegex(parent string) string {
+	return "^" + regexp.QuoteMeta(parent) + "$"
+}
+
+// parityRunRegexForChild returns a selector anchored at both the parent
+// and the child segment. Each segment is quoted and anchored separately,
+// so a language name containing regex metacharacters is matched literally.
+// Both anchors are needed because go test splits -run at "/" and matches
+// each component against its test-name segment: in "^Parent/child$" the
+// child component "child$" would also match "objc" for child "c".
+func parityRunRegexForChild(parent, child string) string {
+	return "^" + regexp.QuoteMeta(parent) + "$/^" + regexp.QuoteMeta(child) + "$"
+}
+
+// normalizeParityMode mirrors parityMode in parity_cgo_test.go for the
+// mode that will be effective inside the container.
+func normalizeParityMode(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "smoke":
+		return "smoke"
+	case "top50", "tier1":
+		return "top50"
+	case "all", "full", "exhaustive":
+		return "exhaustive"
+	default:
+		return "smoke"
+	}
+}
+
+// parseParityExcluded mirrors parityExcludedLanguages in
+// parity_cgo_test.go: a comma-separated list of language names.
+func parseParityExcluded(raw string) map[string]bool {
+	out := make(map[string]bool)
+	for _, part := range strings.Split(raw, ",") {
+		name := strings.TrimSpace(part)
+		if name != "" {
+			out[name] = true
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// dockerSmokeParityLanguages mirrors smokeParityLanguages in
+// parity_cgo_test.go. Keep the two lists in step: the inner
+// TestParityFreshParse only creates leaves for languages this mode
+// selects, and the outer Docker verdict requires exactly those leaves.
+var dockerSmokeParityLanguages = []string{
+	"bash",
+	"c",
+	"c_sharp",
+	"go",
+	"html",
+	"java",
+	"javascript",
+	"python",
+	"rust",
+	"tsx",
+	"typescript",
+	"yaml",
+}
+
+// dockerTop50ParityLanguages mirrors top50ParityLanguages in
+// parity_top50_test.go. Keep the two lists in step for the reason
+// given on dockerSmokeParityLanguages.
+var dockerTop50ParityLanguages = []string{
+	"typescript",
+	"tsx",
+	"javascript",
+	"python",
+	"java",
+	"c_sharp",
+	"php",
+	"bash",
+	"cpp",
+	"go",
+	"html",
+	"css",
+	"sql",
+	"c",
+	"rust",
+	"json",
+	"ruby",
+	"swift",
+	"kotlin",
+	"dart",
+	"lua",
+	"yaml",
+	"xml",
+	"toml",
+	"markdown",
+	"svelte",
+	"scss",
+	"powershell",
+	"r",
+	"scala",
+	"hcl",
+	"graphql",
+	"perl",
+	"elixir",
+	"haskell",
+	"julia",
+	"clojure",
+	"erlang",
+	"ocaml",
+	"nix",
+	"objc",
+	"gomod",
+	"json5",
+	"ini",
+	"zig",
+	"make",
+	"cmake",
+	"d",
+	"awk",
+	"elm",
+}
+
+// curatedParityInventory returns languages the inner structural parity
+// test can create leaves for, mirroring curatedStructuralLanguages in
+// parity_cgo_test.go: registered languages with a dedicated smoke sample.
+func curatedParityInventory() map[string]bool {
+	registered := make(map[string]bool)
+	for _, entry := range grammars.AllLanguages() {
+		registered[entry.Name] = true
+	}
+	curated := make(map[string]bool)
+	for name := range grammars.ParseSmokeSamples {
+		if registered[name] {
+			curated[name] = true
+		}
+	}
+	return curated
+}
+
+// selectableParityInventory returns the languages TestParityFreshParse
+// will create leaves for in the given mode, minus excluded languages.
+func selectableParityInventory(mode string, excluded map[string]bool) map[string]bool {
+	curated := curatedParityInventory()
+	var candidates []string
+	switch normalizeParityMode(mode) {
+	case "top50":
+		candidates = dockerTop50ParityLanguages
+	case "exhaustive":
+		for name := range curated {
+			candidates = append(candidates, name)
+		}
+	default:
+		candidates = dockerSmokeParityLanguages
+	}
+	out := make(map[string]bool, len(candidates))
+	for _, name := range candidates {
+		if !curated[name] || excluded[name] {
+			continue
+		}
+		out[name] = true
+	}
+	return out
+}
+
+// validateParityLanguage reports whether lang is in inventory. Membership
+// is exact: a name with regex metacharacters matches only itself.
+func validateParityLanguage(lang string, inventory map[string]bool) error {
+	if strings.TrimSpace(lang) == "" {
+		return fmt.Errorf("empty parity language name")
+	}
+	if !inventory[lang] {
+		return fmt.Errorf("parity language %q is not in the selectable inventory for this mode", lang)
+	}
+	return nil
+}
+
+// mandatoryStructuralLeaves returns the sorted leaf ids the structural
+// Docker run must see pass, for the given mode and exclusions.
+func mandatoryStructuralLeaves(mode string, excluded map[string]bool) []string {
+	inventory := selectableParityInventory(mode, excluded)
+	leaves := make([]string, 0, len(inventory))
+	for name := range inventory {
+		leaves = append(leaves, "TestParityFreshParse/"+name)
+	}
+	sort.Strings(leaves)
+	return leaves
 }
 
 // runTest creates a container, runs the parity test suite inside it, captures
@@ -138,20 +407,12 @@ func (r *dockerParityRunner) runTest(t *testing.T, opts containerOpts) *parityRe
 	sanitized := strings.NewReplacer("/", "-", " ", "_").Replace(t.Name())
 	containerName := fmt.Sprintf("parity-%s-%d", sanitized, time.Now().UnixNano())
 
-	// Build docker run args.
-	args := []string{
-		"run",
-		"--name", containerName,
-		"--init",
-		"--memory", opts.Memory,
-		"--cpus", opts.CPUs,
-		"--pids-limit", "4096",
-		// Bind mount repo root.
-		"-v", opts.RepoRoot + ":/workspace",
-		// Volume mounts for Go caches.
-		"-v", "gotreesitter-go-mod-cache:/go/pkg/mod",
-		"-v", "gotreesitter-go-build-cache:/root/.cache/go-build",
-		"-w", "/workspace/cgo_harness",
+	if opts.CacheHome == "" {
+		cacheHome, err := prepareDockerCacheHome(os.Getuid())
+		if err != nil {
+			t.Fatalf("prepare docker cache home: %v", err)
+		}
+		opts.CacheHome = cacheHome
 	}
 
 	// Pass through recognized env vars from host, then overlay opts.EnvVars.
@@ -178,23 +439,7 @@ func (r *dockerParityRunner) runTest(t *testing.T, opts containerOpts) *parityRe
 	for k, v := range opts.EnvVars {
 		effective[k] = v
 	}
-	for k, v := range effective {
-		args = append(args, "-e", k+"="+v)
-	}
-
-	args = append(args, image)
-
-	// The command executed inside the container.
-	goTestArgs := []string{
-		"go", "test", "-json", ".",
-		"-tags", "cgo,treesitter_c_parity",
-		"-count=1", "-v",
-		"-timeout", fmt.Sprintf("%ds", int(opts.Timeout.Seconds())),
-	}
-	if opts.RunRegex != "" {
-		goTestArgs = append(goTestArgs, "-run", opts.RunRegex)
-	}
-	args = append(args, goTestArgs...)
+	args := buildDockerRunArgs(containerName, image, opts, os.Getuid(), os.Getgid(), effective)
 
 	t.Logf("docker run: container=%s run=%q timeout=%s", containerName, opts.RunRegex, opts.Timeout)
 
@@ -216,10 +461,6 @@ func (r *dockerParityRunner) runTest(t *testing.T, opts containerOpts) *parityRe
 	runErr := cmd.Run()
 	elapsed := time.Since(start)
 
-	// The container runs as root, so it leaves root-owned files in the
-	// bind-mounted repository. Hand them back to the host user.
-	repairHostOwnership(t, opts.RepoRoot, image)
-
 	exitCode := 0
 	if runErr != nil {
 		if exitErr, ok := runErr.(*exec.ExitError); ok {
@@ -236,7 +477,7 @@ func (r *dockerParityRunner) runTest(t *testing.T, opts containerOpts) *parityRe
 		oomKilled = strings.TrimSpace(string(inspectOut)) == "true"
 	}
 
-	events := parseTest2JSON(stdout.Bytes())
+	events, parseErr := parseTest2JSONStrict(stdout.Bytes())
 
 	if stderr.Len() > 0 {
 		t.Logf("container stderr (last 2000 chars):\n%s", truncateTail(stderr.String(), 2000))
@@ -245,46 +486,463 @@ func (r *dockerParityRunner) runTest(t *testing.T, opts containerOpts) *parityRe
 	return &parityResult{
 		ExitCode:  exitCode,
 		Events:    events,
+		ParseErr:  parseErr,
 		OOMKilled: oomKilled,
 		Duration:  elapsed,
 	}
 }
 
-// ownershipRepairArgs returns the docker arguments of the container that
-// returns root-owned entries under repoRoot to the given host user. It skips
-// .git/objects, which the test container never writes.
-func ownershipRepairArgs(repoRoot, image string, uid, gid int) []string {
-	return []string{
-		"run", "--rm",
-		"-v", repoRoot + ":/workspace",
-		"-e", fmt.Sprintf("GTS_HOST_UID=%d", uid),
-		"-e", fmt.Sprintf("GTS_HOST_GID=%d", gid),
-		image,
-		"bash", "-o", "pipefail", "-c",
-		`find /workspace -xdev -path "*/.git/objects" -prune -o -user 0 -print0 | xargs -0r chown -h "$GTS_HOST_UID:$GTS_HOST_GID"`,
+// prepareDockerCacheHome creates (or reuses) the host-owned directory mounted
+// at dockerContainerHome inside the parity container. Because the container
+// runs as the host uid/gid, files it writes there are host-owned and need no
+// ownership repair. The directory is exclusively scoped to the Go caches and
+// temp files of this harness; the repository checkout is never scanned.
+func prepareDockerCacheHome(uid int) (string, error) {
+	root := filepath.Join(os.TempDir(), fmt.Sprintf("gotreesitter-docker-home-%d", uid))
+	for _, sub := range []string{".cache/go-build", "go/pkg/mod", "tmp"} {
+		if err := os.MkdirAll(filepath.Join(root, sub), 0755); err != nil {
+			return "", fmt.Errorf("create docker cache home %s: %w", filepath.Join(root, sub), err)
+		}
+	}
+	return root, nil
+}
+
+// buildDockerRunArgs constructs the docker run arguments for a parity
+// container. The container runs as uid:gid (the host identity) so outputs in
+// the bind-mounted checkout are host-owned from the start. HOME and the Go
+// caches/temp dirs point at dockerContainerHome, which is either the
+// exclusively scoped host cache mount (opts.CacheHome) or a container tmpfs;
+// never a root-only path.
+func buildDockerRunArgs(containerName, image string, opts containerOpts, uid, gid int, effectiveEnv map[string]string) []string {
+	args := []string{
+		"run",
+		"--name", containerName,
+		"--init",
+		"--memory", opts.Memory,
+		"--cpus", opts.CPUs,
+		"--pids-limit", "4096",
+		"--user", fmt.Sprintf("%d:%d", uid, gid),
+		"-v", opts.RepoRoot + ":/workspace",
+	}
+	if opts.CacheHome != "" {
+		args = append(args, "-v", opts.CacheHome+":"+dockerContainerHome)
+	} else {
+		args = append(args, "--tmpfs", dockerContainerHome)
+	}
+	args = append(args, "-w", "/workspace/cgo_harness")
+
+	// Identity-owned directories win over any passthrough/overlay value.
+	identityEnv := map[string]string{
+		"HOME":       dockerContainerHome,
+		"GOCACHE":    dockerContainerHome + "/.cache/go-build",
+		"GOMODCACHE": dockerContainerHome + "/go/pkg/mod",
+		"GOPATH":     dockerContainerHome + "/go",
+		"TMPDIR":     dockerContainerHome + "/tmp",
+		"GOTMPDIR":   dockerContainerHome + "/tmp",
+	}
+	keys := make([]string, 0, len(effectiveEnv))
+	for k := range effectiveEnv {
+		if _, isIdentity := identityEnv[k]; isIdentity {
+			continue
+		}
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		args = append(args, "-e", k+"="+effectiveEnv[k])
+	}
+	identityKeys := make([]string, 0, len(identityEnv))
+	for k := range identityEnv {
+		identityKeys = append(identityKeys, k)
+	}
+	sort.Strings(identityKeys)
+	for _, k := range identityKeys {
+		args = append(args, "-e", k+"="+identityEnv[k])
+	}
+
+	args = append(args, image)
+
+	goTestArgs := []string{
+		"go", "test", "-json", ".",
+		"-tags", "cgo,treesitter_c_parity",
+		"-count=1", "-v",
+		"-timeout", fmt.Sprintf("%ds", int(opts.Timeout.Seconds())),
+	}
+	if opts.RunRegex != "" {
+		goTestArgs = append(goTestArgs, "-run", opts.RunRegex)
+	}
+	args = append(args, goTestArgs...)
+	return args
+}
+
+// TestDockerParityUsesHostIdentity verifies the primary parity container runs
+// as the host uid/gid with writable, host-scoped cache and temp directories,
+// instead of running as root and repairing ownership afterwards.
+func TestDockerParityUsesHostIdentity(t *testing.T) {
+	opts := containerOpts{
+		RepoRoot:  "/repo",
+		RunRegex:  "^TestParityFreshParse$",
+		CacheHome: "/host-cache",
+	}
+	args := buildDockerRunArgs("parity-test-1", "img", opts, 1000, 1001, map[string]string{
+		"GTS_PARITY_MODE": "smoke",
+	})
+	joined := strings.Join(args, " ")
+	for _, want := range []string{
+		"--user 1000:1001",
+		"-v /repo:/workspace",
+		"/host-cache:/tmp/gotreesitter-home",
+		"HOME=/tmp/gotreesitter-home",
+		"GOCACHE=/tmp/gotreesitter-home/.cache/go-build",
+		"GOMODCACHE=/tmp/gotreesitter-home/go/pkg/mod",
+		"TMPDIR=/tmp/gotreesitter-home/tmp",
+		"GOTMPDIR=/tmp/gotreesitter-home/tmp",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("docker run args lack %q: %s", want, joined)
+		}
+	}
+	for _, notWant := range []string{"/root/.cache/go-build", "chown", "-user 0", "GTS_HOST_UID", "GTS_HOST_GID"} {
+		if strings.Contains(joined, notWant) {
+			t.Errorf("docker run args contain %q: %s", notWant, joined)
+		}
 	}
 }
 
-// repairHostOwnership runs the ownership repair container. A host that runs
-// as root has nothing to repair. A failed repair is logged, not fatal.
-func repairHostOwnership(t *testing.T, repoRoot, image string) {
-	t.Helper()
-	if os.Getuid() == 0 {
-		return
+// TestDockerParityPreservesExistingOwnership runs a container that writes one
+// output file inside an isolated temporary fixture. The pre-existing unrelated
+// file must remain unchanged and the new output must be writable by the host
+// user (i.e. host-owned), without mounting or mutating the real checkout.
+func TestDockerParityPreservesExistingOwnership(t *testing.T) {
+	// The argument-building half does not need Docker; the integration
+	// half below skips when no daemon is reachable.
+	opts := containerOpts{RepoRoot: "/repo", CacheHome: "/host-cache"}
+	args := buildDockerRunArgs("parity-test-1", "img", opts, os.Getuid(), os.Getgid(), nil)
+	if joined := strings.Join(args, " "); !strings.Contains(joined, fmt.Sprintf("--user %d:%d", os.Getuid(), os.Getgid())) {
+		t.Fatalf("docker run args lack host identity: %s", joined)
 	}
-	out, err := exec.Command("docker", ownershipRepairArgs(repoRoot, image, os.Getuid(), os.Getgid())...).CombinedOutput()
+
+	assertDockerAvailable(t)
+
+	dir := t.TempDir()
+	unrelated := filepath.Join(dir, "keep.txt")
+	if err := os.WriteFile(unrelated, []byte("keep\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	beforeInfo, err := os.Stat(unrelated)
 	if err != nil {
-		t.Logf("ownership repair failed: %v\n%s", err, out)
+		t.Fatal(err)
+	}
+	beforeContent, err := os.ReadFile(unrelated)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	image := defaultRunner.buildImage(t)
+	cmd := exec.Command("docker", "run", "--rm",
+		"--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
+		"-v", dir+":/fixture",
+		image, "sh", "-c", "printf ready > /fixture/output.txt")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("fixture container failed: %v\n%s", err, out)
+	}
+
+	afterInfo, err := os.Stat(unrelated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterContent, err := os.ReadFile(unrelated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(afterContent) != string(beforeContent) {
+		t.Errorf("unrelated file content changed: %q -> %q", beforeContent, afterContent)
+	}
+	if afterInfo.Mode() != beforeInfo.Mode() {
+		t.Errorf("unrelated file mode changed: %v -> %v", beforeInfo.Mode(), afterInfo.Mode())
+	}
+	if !afterInfo.ModTime().Equal(beforeInfo.ModTime()) {
+		t.Errorf("unrelated file mtime changed: %v -> %v", beforeInfo.ModTime(), afterInfo.ModTime())
+	}
+
+	output := filepath.Join(dir, "output.txt")
+	f, err := os.OpenFile(output, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatalf("container output is not writable by host user (not host-owned?): %v", err)
+	}
+	_ = f.Close()
+	got, err := os.ReadFile(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "ready" {
+		t.Errorf("container output = %q, want %q", got, "ready")
 	}
 }
 
-// TestOwnershipRepairArgs checks that the repair container mounts the
-// repository read-write and chowns to the host user.
-func TestOwnershipRepairArgs(t *testing.T) {
-	args := strings.Join(ownershipRepairArgs("/repo", "img", 1000, 1001), " ")
-	for _, want := range []string{"-v /repo:/workspace", "GTS_HOST_UID=1000", "GTS_HOST_GID=1001", "-user 0", "chown -h"} {
-		if !strings.Contains(args, want) {
-			t.Errorf("repair args lack %q: %s", want, args)
+// TestDockerParityRequiredLeafEvidence verifies that a Docker parity run
+// cannot pass on a parent-only pass, a skipped or missing leaf, or an
+// unrelated successful leaf. It also checks the strict test2json parser,
+// the anchored/quoted selector construction, and language inventory
+// validation.
+func TestDockerParityRequiredLeafEvidence(t *testing.T) {
+	ev := func(action, test string) test2jsonEvent {
+		return test2jsonEvent{Action: action, Package: "github.com/odvcencio/gotreesitter/cgo_harness", Test: test}
+	}
+	required := []string{"TestParityFreshParse/go", "TestParityFreshParse/rust"}
+	complete := []test2jsonEvent{
+		ev("run", "TestParityFreshParse"),
+		ev("run", "TestParityFreshParse/go"),
+		ev("pass", "TestParityFreshParse/go"),
+		ev("run", "TestParityFreshParse/rust"),
+		ev("pass", "TestParityFreshParse/rust"),
+		ev("pass", "TestParityFreshParse"),
+		ev("pass", ""),
+	}
+
+	for _, tc := range []struct {
+		name     string
+		required []string
+		events   []test2jsonEvent
+		wantErr  bool
+	}{
+		{"complete successful stream", required, complete, false},
+		{"parent-only pass", required, []test2jsonEvent{
+			ev("run", "TestParityFreshParse"),
+			ev("pass", "TestParityFreshParse"),
+			ev("pass", ""),
+		}, true},
+		{"misspelled leaf name", required, []test2jsonEvent{
+			ev("pass", "TestParityFreshParse/goo"),
+			ev("pass", "TestParityFreshParse/rust"),
+			ev("pass", "TestParityFreshParse"),
+		}, true},
+		{"skipped leaf", required, []test2jsonEvent{
+			ev("pass", "TestParityFreshParse/go"),
+			ev("skip", "TestParityFreshParse/rust"),
+			ev("pass", "TestParityFreshParse"),
+		}, true},
+		{"failed leaf", required, []test2jsonEvent{
+			ev("pass", "TestParityFreshParse/go"),
+			ev("fail", "TestParityFreshParse/rust"),
+		}, true},
+		{"missing terminal event", required, []test2jsonEvent{
+			ev("run", "TestParityFreshParse/go"),
+			ev("output", "TestParityFreshParse/go"),
+			ev("pass", "TestParityFreshParse/rust"),
+		}, true},
+		{"unrelated successful leaves", required, []test2jsonEvent{
+			ev("pass", "TestParityFreshParse/python"),
+			ev("pass", "TestParityFreshParse/java"),
+			ev("pass", "TestParityFreshParse"),
+		}, true},
+		{"no events", required, nil, true},
+		{"empty required set", nil, complete, true},
+		{"pass followed by fail for same leaf", required, []test2jsonEvent{
+			ev("pass", "TestParityFreshParse/go"),
+			ev("fail", "TestParityFreshParse/go"),
+			ev("pass", "TestParityFreshParse/rust"),
+		}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateRequiredLeafEvidence(tc.required, tc.events)
+			if tc.wantErr && err == nil {
+				t.Fatalf("validateRequiredLeafEvidence(%v) = nil, want error", tc.required)
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("validateRequiredLeafEvidence(%v) = %v, want nil", tc.required, err)
+			}
+		})
+	}
+
+	// Non-JSON build output is legitimate and must not be treated as a
+	// malformed test event; JSON-looking lines that are not valid
+	// test2json events are malformed.
+	goodStream := strings.Join([]string{
+		"# github.com/odvcencio/gotreesitter/cgo_harness",
+		"go: downloading example.com/mod v1.0.0",
+		`{"Time":"2026-01-01T00:00:00Z","Action":"run","Package":"github.com/odvcencio/gotreesitter/cgo_harness","Test":"TestParityFreshParse/go"}`,
+		`{"Time":"2026-01-01T00:00:00Z","Action":"pass","Package":"github.com/odvcencio/gotreesitter/cgo_harness","Test":"TestParityFreshParse/go"}`,
+		`{"Time":"2026-01-01T00:00:00Z","Action":"pass","Package":"github.com/odvcencio/gotreesitter/cgo_harness","Test":"TestParityFreshParse/rust"}`,
+	}, "\n")
+	goodEvents, err := parseTest2JSONStrict([]byte(goodStream))
+	if err != nil {
+		t.Fatalf("parseTest2JSONStrict(build output + valid events) = %v, want nil", err)
+	}
+	if err := validateRequiredLeafEvidence(required, goodEvents); err != nil {
+		t.Fatalf("validateRequiredLeafEvidence(strict-parsed stream) = %v, want nil", err)
+	}
+
+	for _, tc := range []struct{ name, stream string }{
+		{"truncated JSON", `{"Action":"pass","Test":"TestParityFreshParse/go"`},
+		{"JSON missing action and package", `{"Test":"TestParityFreshParse/go"}`},
+		{"JSON missing package", `{"Action":"pass","Test":"TestParityFreshParse/go"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := parseTest2JSONStrict([]byte(tc.stream)); err == nil {
+				t.Fatalf("parseTest2JSONStrict(%q) = nil, want malformed error", tc.stream)
+			}
+		})
+	}
+
+	// Selector construction quotes each segment and anchors parent and
+	// child separately, so regex metacharacters in a language name are
+	// matched literally and cannot widen the selection. Components are
+	// evaluated independently, as go test splits -run at "/".
+	if got, want := parityRunRegex("TestParityFreshParse"), "^TestParityFreshParse$"; got != want {
+		t.Fatalf("parityRunRegex = %q, want %q", got, want)
+	}
+	if got, want := parityRunRegexForChild("TestParityFreshParse", "go"), "^TestParityFreshParse$/^go$"; got != want {
+		t.Fatalf("parityRunRegexForChild(go) = %q, want %q", got, want)
+	}
+	meta := "a.b(c)"
+	selector := parityRunRegexForChild("TestParityFreshParse", meta)
+	if want := "^TestParityFreshParse$/^" + regexp.QuoteMeta(meta) + "$"; selector != want {
+		t.Fatalf("parityRunRegexForChild(%q) = %q, want %q", meta, selector, want)
+	}
+	selectorMatches := func(sel, parent, child string) bool {
+		parts := strings.Split(sel, "/")
+		if len(parts) != 2 {
+			return false
+		}
+		return regexp.MustCompile(parts[0]).MatchString(parent) && regexp.MustCompile(parts[1]).MatchString(child)
+	}
+	if !selectorMatches(selector, "TestParityFreshParse", "a.b(c)") {
+		t.Errorf("selector %q does not match literal metacharacter child", selector)
+	}
+	for _, notMatch := range []struct{ parent, child string }{
+		{"TestParityFreshParse", "aXb(c)"},
+		{"TestParityFreshParse", "a.b(c)/extra"},
+		{"xTestParityFreshParse", "a.b(c)"},
+		{"TestParityFreshParse", "a.b(c)x"},
+	} {
+		if selectorMatches(selector, notMatch.parent, notMatch.child) {
+			t.Errorf("selector %q unexpectedly matches %q/%q", selector, notMatch.parent, notMatch.child)
+		}
+	}
+	// Selecting "c" must not also select "objc": go test matches the child
+	// component alone, so an unanchored start would match both.
+	if selC := parityRunRegexForChild("TestParityFreshParse", "c"); !selectorMatches(selC, "TestParityFreshParse", "c") || selectorMatches(selC, "TestParityFreshParse", "objc") {
+		t.Errorf("selector %q should match c but not objc", selC)
+	}
+
+	// Language names are validated against the selectable inventory for
+	// the parity mode that will run inside the container. A misspelled
+	// or mode-excluded name must fail here instead of producing a
+	// parent-only pass with zero leaves.
+	smoke := selectableParityInventory("smoke", nil)
+	for _, lang := range []string{"go", "rust", "python"} {
+		if err := validateParityLanguage(lang, smoke); err != nil {
+			t.Errorf("validateParityLanguage(%q, smoke) = %v, want nil", lang, err)
+		}
+	}
+	for _, lang := range []string{"", "goo", "not-a-language", "TestParityFreshParse/go"} {
+		if err := validateParityLanguage(lang, smoke); err == nil {
+			t.Errorf("validateParityLanguage(%q, smoke) = nil, want error", lang)
+		}
+	}
+	if normalizeParityMode("") != "smoke" || normalizeParityMode("TOP50") != "top50" || normalizeParityMode("all") != "exhaustive" {
+		t.Errorf("normalizeParityMode mismatch: %q %q %q", normalizeParityMode(""), normalizeParityMode("TOP50"), normalizeParityMode("all"))
+	}
+	excludedSmoke := selectableParityInventory("smoke", parseParityExcluded("go, rust"))
+	if excludedSmoke["go"] || excludedSmoke["rust"] || !excludedSmoke["python"] {
+		t.Errorf("excluded smoke inventory = %v, want go/rust excluded and python present", excludedSmoke)
+	}
+	top50 := selectableParityInventory("top50", nil)
+	if err := validateParityLanguage("php", top50); err != nil {
+		t.Errorf("validateParityLanguage(php, top50) = %v, want nil", err)
+	}
+	exhaustive := selectableParityInventory("exhaustive", nil)
+	if len(exhaustive) <= len(top50) {
+		t.Errorf("exhaustive inventory size %d, want greater than top50 size %d", len(exhaustive), len(top50))
+	}
+	if err := validateParityLanguage("php", smoke); err == nil {
+		t.Errorf("validateParityLanguage(php, smoke) = nil, want error (php is not in smoke mode)")
+	}
+
+	leaves := mandatoryStructuralLeaves("smoke", nil)
+	if len(leaves) == 0 {
+		t.Fatalf("mandatoryStructuralLeaves(smoke) is empty, want positive set")
+	}
+	if len(leaves) != len(smoke) {
+		t.Errorf("mandatoryStructuralLeaves(smoke) has %d leaves, smoke inventory has %d languages", len(leaves), len(smoke))
+	}
+	seenLeaves := make(map[string]bool, len(leaves))
+	for _, leaf := range leaves {
+		if !strings.HasPrefix(leaf, "TestParityFreshParse/") {
+			t.Errorf("mandatory leaf %q lacks parent prefix", leaf)
+		}
+		if seenLeaves[leaf] {
+			t.Errorf("mandatory leaf %q duplicated", leaf)
+		}
+		seenLeaves[leaf] = true
+	}
+	if !seenLeaves["TestParityFreshParse/go"] {
+		t.Errorf("mandatory leaves %v lack TestParityFreshParse/go", leaves)
+	}
+	if !sort.IsSorted(sort.StringSlice(leaves)) {
+		t.Errorf("mandatory leaves %v are not sorted", leaves)
+	}
+
+	// Metacharacter names validate only by exact inventory membership.
+	metaInventory := map[string]bool{meta: true}
+	if err := validateParityLanguage(meta, metaInventory); err != nil {
+		t.Errorf("validateParityLanguage(%q, exact inventory) = %v, want nil", meta, err)
+	}
+	if err := validateParityLanguage("aXb(c)", metaInventory); err == nil {
+		t.Errorf("validateParityLanguage(aXb(c), meta inventory) = nil, want error")
+	}
+}
+
+// TestParityRunRegexForChildAnchorsEachComponent pins the per-language
+// selector: Go splits -run at "/" and matches each component separately,
+// so both components must be anchored independently. "^TestParityFreshParse/c$"
+// would leave child "c$" matching "objc" as well as "c".
+func TestParityRunRegexForChildAnchorsEachComponent(t *testing.T) {
+	matches := func(selector, parent, child string) bool {
+		parts := strings.Split(selector, "/")
+		if len(parts) != 2 {
+			t.Fatalf("selector %q splits into %d components, want 2", selector, len(parts))
+		}
+		return regexp.MustCompile(parts[0]).MatchString(parent) && regexp.MustCompile(parts[1]).MatchString(child)
+	}
+	if got, want := parityRunRegexForChild("TestParityFreshParse", "c"), "^TestParityFreshParse$/^c$"; got != want {
+		t.Errorf("parityRunRegexForChild(c) = %q, want %q", got, want)
+	}
+	selC := parityRunRegexForChild("TestParityFreshParse", "c")
+	if !matches(selC, "TestParityFreshParse", "c") {
+		t.Errorf("selector %q does not match c", selC)
+	}
+	for _, notChild := range []string{"objc", "xc", "cc", "c_sharp", ""} {
+		if matches(selC, "TestParityFreshParse", notChild) {
+			t.Errorf("selector %q unexpectedly matches child %q", selC, notChild)
+		}
+	}
+	for _, notParent := range []string{"xTestParityFreshParse", "TestParityFreshParseX", ""} {
+		if matches(selC, notParent, "c") {
+			t.Errorf("selector %q unexpectedly matches parent %q", selC, notParent)
+		}
+	}
+	selGo := parityRunRegexForChild("TestParityFreshParse", "go")
+	if !matches(selGo, "TestParityFreshParse", "go") {
+		t.Errorf("selector %q does not match go", selGo)
+	}
+	for _, notChild := range []string{"goo", "xgo", "g", ""} {
+		if matches(selGo, "TestParityFreshParse", notChild) {
+			t.Errorf("selector %q unexpectedly matches child %q", selGo, notChild)
+		}
+	}
+	meta := "a.b(c)"
+	selMeta := parityRunRegexForChild("TestParityFreshParse", meta)
+	if want := "^TestParityFreshParse$/^" + regexp.QuoteMeta(meta) + "$"; selMeta != want {
+		t.Errorf("parityRunRegexForChild(%q) = %q, want %q", meta, selMeta, want)
+	}
+	if !matches(selMeta, "TestParityFreshParse", meta) {
+		t.Errorf("selector %q does not match literal metacharacter child", selMeta)
+	}
+	for _, notChild := range []string{"aXb(c)", "a.b(c)x", "xa.b(c)"} {
+		if matches(selMeta, "TestParityFreshParse", notChild) {
+			t.Errorf("selector %q unexpectedly matches child %q", selMeta, notChild)
 		}
 	}
 }
@@ -372,7 +1030,7 @@ func TestDockerParityStructural(t *testing.T) {
 	assertDockerAvailable(t)
 
 	result := defaultRunner.runTest(t, containerOpts{
-		RunRegex: "^TestParityFreshParse$",
+		RunRegex: parityRunRegex("TestParityFreshParse"),
 		Timeout:  600 * time.Second,
 	})
 
@@ -380,6 +1038,13 @@ func TestDockerParityStructural(t *testing.T) {
 
 	if result.OOMKilled {
 		t.Fatal("container was OOM-killed")
+	}
+	if result.ParseErr != nil {
+		t.Fatalf("structural parity: malformed test output: %v", result.ParseErr)
+	}
+	requiredLeaves := mandatoryStructuralLeaves(os.Getenv("GTS_PARITY_MODE"), parseParityExcluded(os.Getenv("GTS_PARITY_SKIP_LANGS")))
+	if err := validateRequiredLeafEvidence(requiredLeaves, result.Events); err != nil {
+		t.Fatalf("structural parity: %v (mode=%q requiredLeaves=%d)", err, normalizeParityMode(os.Getenv("GTS_PARITY_MODE")), len(requiredLeaves))
 	}
 
 	passed, failed, skipped := testOutcome(result.Events)
@@ -406,7 +1071,7 @@ func TestDockerParityBacklog(t *testing.T) {
 	assertDockerAvailable(t)
 
 	result := defaultRunner.runTest(t, containerOpts{
-		RunRegex: "^TestParitySkippedBacklogFreshParse$",
+		RunRegex: parityRunRegex("TestParitySkippedBacklogFreshParse"),
 		EnvVars: map[string]string{
 			"GTS_PARITY_RUN_SKIPPED_BACKLOG": "1",
 			"GTS_PARITY_IGNORE_KNOWN_SKIPS":  "1",
@@ -418,6 +1083,9 @@ func TestDockerParityBacklog(t *testing.T) {
 
 	if result.OOMKilled {
 		t.Fatal("container was OOM-killed during backlog run")
+	}
+	if result.ParseErr != nil {
+		t.Logf("backlog parity: malformed test output (diagnostic only): %v", result.ParseErr)
 	}
 
 	passed, failed, skipped := testOutcome(result.Events)
@@ -454,6 +1122,13 @@ func TestDockerParityPerLanguage(t *testing.T) {
 		t.Skip("DOCKER_PARITY_LANGS is empty after parsing")
 	}
 
+	inventory := selectableParityInventory(os.Getenv("GTS_PARITY_MODE"), parseParityExcluded(os.Getenv("GTS_PARITY_SKIP_LANGS")))
+	for _, lang := range langs {
+		if err := validateParityLanguage(lang, inventory); err != nil {
+			t.Fatalf("invalid DOCKER_PARITY_LANGS entry: %v", err)
+		}
+	}
+
 	// Pre-build the image once before spawning parallel subtests.
 	defaultRunner.buildImage(t)
 
@@ -463,7 +1138,7 @@ func TestDockerParityPerLanguage(t *testing.T) {
 			t.Parallel()
 
 			result := defaultRunner.runTest(t, containerOpts{
-				RunRegex: fmt.Sprintf("^TestParityFreshParse/%s$", lang),
+				RunRegex: parityRunRegexForChild("TestParityFreshParse", lang),
 				Timeout:  300 * time.Second,
 			})
 
@@ -471,6 +1146,12 @@ func TestDockerParityPerLanguage(t *testing.T) {
 
 			if result.OOMKilled {
 				t.Fatalf("[%s] container was OOM-killed", lang)
+			}
+			if result.ParseErr != nil {
+				t.Fatalf("[%s] malformed test output: %v", lang, result.ParseErr)
+			}
+			if err := validateRequiredLeafEvidence([]string{"TestParityFreshParse/" + lang}, result.Events); err != nil {
+				t.Fatalf("[%s] %v", lang, err)
 			}
 
 			passed, failed, skipped := testOutcome(result.Events)

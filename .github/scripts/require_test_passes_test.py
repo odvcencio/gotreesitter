@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""Contract tests for require_test_passes.py.
+
+Run with: python3 .github/scripts/require_test_passes_test.py
+"""
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().with_name("require_test_passes.py")
+PKG = "example.com/pkg"
+
+
+def json_event(action, test, package=PKG):
+    return json.dumps(
+        {"Action": action, "Package": package, "Test": test, "Elapsed": 0.01}
+    )
+
+
+def json_passes(*names, package=PKG):
+    return "\n".join(json_event("pass", name, package) for name in names) + "\n"
+
+
+def text_passes(*names):
+    lines = []
+    for name in names:
+        lines.append(f"=== RUN   {name}")
+        lines.append(f"--- PASS: {name} (0.01s)")
+    return "\n".join(lines) + "\n"
+
+
+class RequireTestPassesTest(unittest.TestCase):
+    def run_script(self, mode, content, args):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "input.txt"
+            if content is not None:
+                path.write_text(content, encoding="utf-8")
+            return subprocess.run(
+                [sys.executable, str(SCRIPT), mode, str(path), *args],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+    def assert_passes(self, mode, content, args):
+        result = self.run_script(mode, content, args)
+        self.assertEqual(
+            result.returncode, 0, result.stdout + result.stderr
+        )
+
+    def assert_missing(self, mode, content, args, *names):
+        result = self.run_script(mode, content, args)
+        self.assertNotEqual(
+            result.returncode, 0, result.stdout + result.stderr
+        )
+        output = result.stdout + result.stderr
+        for name in names:
+            self.assertIn(name, output)
+            self.assertIn("::error::", output)
+
+    # JSON mode.
+
+    def test_json_all_pass(self):
+        content = json_passes("TestFoo", "TestBar")
+        self.assert_passes(
+            "--json", content, [f"{PKG}:TestFoo", f"{PKG}:TestBar"]
+        )
+
+    def test_json_one_missing(self):
+        content = json_passes("TestFoo")
+        self.assert_missing(
+            "--json", content, [f"{PKG}:TestFoo", f"{PKG}:TestBar"], "TestBar"
+        )
+
+    def test_json_skipped_is_not_a_pass(self):
+        content = json_passes("TestFoo") + json_event("skip", "TestBar") + "\n"
+        self.assert_missing(
+            "--json", content, [f"{PKG}:TestFoo", f"{PKG}:TestBar"], "TestBar"
+        )
+
+    def test_json_failed_is_not_a_pass(self):
+        content = json_passes("TestFoo") + json_event("fail", "TestBar") + "\n"
+        self.assert_missing(
+            "--json", content, [f"{PKG}:TestFoo", f"{PKG}:TestBar"], "TestBar"
+        )
+
+    def test_json_pass_in_another_package_does_not_count(self):
+        content = json_passes("TestFoo", "TestBar", package="example.com/other")
+        self.assert_missing(
+            "--json", content, [f"{PKG}:TestFoo", f"{PKG}:TestBar"], "TestBar"
+        )
+
+    def test_json_only_subtest_passed(self):
+        content = (
+            json_passes("TestFoo")
+            + json_event("pass", "TestBar/sub")
+            + "\n"
+        )
+        self.assert_missing(
+            "--json", content, [f"{PKG}:TestFoo", f"{PKG}:TestBar"], "TestBar"
+        )
+
+    def test_json_unreadable_file(self):
+        self.assert_missing(
+            "--json", None, [f"{PKG}:TestFoo"], "TestFoo"
+        )
+
+    def test_json_no_names(self):
+        result = self.run_script("--json", json_passes("TestFoo"), [])
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    # Text mode.
+
+    def test_text_all_pass(self):
+        content = text_passes("TestFoo", "TestBar")
+        self.assert_passes("--text", content, ["TestFoo", "TestBar"])
+
+    def test_text_one_missing(self):
+        content = text_passes("TestFoo")
+        self.assert_missing("--text", content, ["TestFoo", "TestBar"], "TestBar")
+
+    def test_text_skipped_is_not_a_pass(self):
+        content = text_passes("TestFoo") + "--- SKIP: TestBar (0.00s)\n"
+        self.assert_missing("--text", content, ["TestFoo", "TestBar"], "TestBar")
+
+    def test_text_failed_is_not_a_pass(self):
+        content = text_passes("TestFoo") + "--- FAIL: TestBar (0.01s)\n"
+        self.assert_missing("--text", content, ["TestFoo", "TestBar"], "TestBar")
+
+    def test_text_only_subtest_passed(self):
+        content = (
+            text_passes("TestFoo")
+            + "    --- PASS: TestBar/sub (0.00s)\n"
+            + "    --- PASS: TestBar (0.00s)\n"
+        )
+        self.assert_missing("--text", content, ["TestFoo", "TestBar"], "TestBar")
+
+    def test_text_unreadable_file(self):
+        self.assert_missing("--text", None, ["TestFoo"], "TestFoo")
+
+    def test_text_no_names(self):
+        result = self.run_script("--text", text_passes("TestFoo"), [])
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

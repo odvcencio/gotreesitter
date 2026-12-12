@@ -404,6 +404,34 @@ func CcoreTestEditBudget(t *Tree, budget int64) (pageBytes int) {
 	return st.ct.PageBytes()
 }
 
+// CcoreTestSupportedViewSelection resolves a CCORE_VIEWS selection against the
+// unified view implementation: the default and "1" are supported (views on),
+// "0" is explicitly unsupported, and any other value is invalid.
+func CcoreTestSupportedViewSelection(selection string) (bool, error) {
+	switch selection {
+	case "", "1":
+		return true, nil
+	case "0":
+		return false, fmt.Errorf("unsupported CCORE_VIEWS=0: views are unified and cannot be disabled")
+	default:
+		return false, fmt.Errorf("invalid view selection %q: want default or 1", selection)
+	}
+}
+
+// CcoreTestShortcutOffForTest reports the test-only shortcut disable switch,
+// which CcoreTestViewsOn's variadic argument controls independently of views.
+func CcoreTestShortcutOffForTest() bool { return ccoreTestShortcutOff.Load() }
+
+// CcoreTestNodeCoreHandle returns the core handle behind a public node and
+// whether it names a heap record (an even handle) rather than an inline leaf.
+func CcoreTestNodeCoreHandle(n *Node) (handle uint64, heap bool, ok bool) {
+	if n == nil || n.owner == nil || n.owner.synthetic != nil {
+		return 0, false, false
+	}
+	h := uint64(n.value.H)
+	return h, h&1 == 0 && h != 0, h != 0
+}
+
 func CcoreTestViewsOn(_ bool, shortcutOff ...bool) func() {
 	if len(shortcutOff) == 0 {
 		return func() {}

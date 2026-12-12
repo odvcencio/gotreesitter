@@ -723,10 +723,18 @@ func (p *Parser) ParseIncremental(source []byte, oldTree *Tree) (*Tree, error) {
 }
 
 func (p *Parser) parseIncremental(source []byte, oldTree *Tree) (*Tree, error) {
+	return p.parseIncrementalAllowUnchanged(source, oldTree, true)
+}
+
+// parseIncrementalAllowUnchanged is parseIncremental with the unchanged
+// fast path gated on allowUnchanged. UTF-16 entry points pass false
+// unless the old tree already is a UTF-16 tree for exactly these units,
+// so a retained shared old tree is never written by attachUTF16Source.
+func (p *Parser) parseIncrementalAllowUnchanged(source []byte, oldTree *Tree, allowUnchanged bool) (*Tree, error) {
 	if err := p.checkLanguageCompatible(); err != nil {
 		return nil, err
 	}
-	if canReuseUnchangedTree(source, oldTree, p.language, p.included) {
+	if allowUnchanged && canReuseUnchangedTree(source, oldTree, p.language, p.included) {
 		allowed, err := p.ccoreUnchangedTreeAllowed(oldTree, true)
 		if err != nil {
 			return nil, err
@@ -766,16 +774,50 @@ func (p *Parser) ParseIncrementalUTF16(source []uint16, oldTree *Tree) (*Tree, e
 	return p.parseIncrementalUTF16(source, oldTree)
 }
 
+// canReuseUnchangedUTF16Tree reports whether the unchanged fast path may
+// return oldTree itself for a UTF-16 reparse: the old tree must already
+// be a UTF-16 tree whose map describes exactly these units (no pending
+// EditUTF16 layer, which would make the map's source the original rather
+// than the current document), and the byte-level unchanged conditions
+// must hold. A UTF-8 old tree, a missing map, or different units with
+// the same UTF-8 (for example a lone surrogate against U+FFFD) decline,
+// so the shared old tree is never the one attachUTF16Source writes.
+func canReuseUnchangedUTF16Tree(source []byte, oldTree *Tree, lang *Language, included []Range, units []uint16) bool {
+	if oldTree == nil || oldTree.sourceEncoding != InputEncodingUTF16 || oldTree.utf16Map == nil ||
+		oldTree.utf16Map.currentStale || oldTree.utf16Map.current != nil {
+		return false
+	}
+	if !equalUTF16Units(oldTree.utf16Map.source, units) {
+		return false
+	}
+	return canReuseUnchangedTree(source, oldTree, lang, included)
+}
+
+func equalUTF16Units(a, b []uint16) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
 func (p *Parser) parseIncrementalUTF16(source []uint16, oldTree *Tree) (*Tree, error) {
 	utf8Source, sourceMap, err := encodeUTF16ToUTF8WithMapChecked(source)
 	if err != nil {
 		return nil, err
 	}
-	tree, err := p.parseIncremental(utf8Source, oldTree)
+	allowUnchanged := canReuseUnchangedUTF16Tree(utf8Source, oldTree, p.language, p.included, source)
+	tree, err := p.parseIncrementalAllowUnchanged(utf8Source, oldTree, allowUnchanged)
 	if err != nil {
 		return nil, err
 	}
-	attachUTF16Source(tree, source, sourceMap)
+	if tree != oldTree {
+		attachUTF16Source(tree, source, sourceMap)
+	}
 	return tree, nil
 }
 
@@ -804,11 +846,14 @@ func (p *Parser) parseIncrementalUTF16WithTokenSourceFactory(source []uint16, ol
 	if err != nil {
 		return nil, err
 	}
-	tree, err := p.parseIncrementalWithTokenSourceFactory(utf8Source, oldTree, factory)
+	allowUnchanged := canReuseUnchangedUTF16Tree(utf8Source, oldTree, p.language, p.included, source)
+	tree, err := p.parseIncrementalWithTokenSourceFactoryAllowUnchanged(utf8Source, oldTree, factory, allowUnchanged)
 	if err != nil {
 		return nil, err
 	}
-	attachUTF16Source(tree, source, sourceMap)
+	if tree != oldTree {
+		attachUTF16Source(tree, source, sourceMap)
+	}
 	return tree, nil
 }
 
@@ -833,6 +878,10 @@ func (p *Parser) ParseIncrementalWithTokenSource(source []byte, oldTree *Tree, t
 }
 
 func (p *Parser) parseIncrementalWithTokenSource(source []byte, oldTree *Tree, ts TokenSource) (*Tree, error) {
+	return p.parseIncrementalWithTokenSourceAllowUnchanged(source, oldTree, ts, true)
+}
+
+func (p *Parser) parseIncrementalWithTokenSourceAllowUnchanged(source []byte, oldTree *Tree, ts TokenSource, allowUnchanged bool) (*Tree, error) {
 	if err := p.checkLanguageCompatible(); err != nil {
 		return nil, err
 	}
@@ -846,7 +895,7 @@ func (p *Parser) parseIncrementalWithTokenSource(source []byte, oldTree *Tree, t
 	}
 	operationBudget := p.beginParseOperationBudget()
 	defer p.endParseOperationBudget(operationBudget)
-	if qualified && canReuseUnchangedTree(source, oldTree, p.language, p.included) {
+	if allowUnchanged && qualified && canReuseUnchangedTree(source, oldTree, p.language, p.included) {
 		allowed, err := p.ccoreUnchangedTreeAllowedFor(oldTree, ccoreSourceProvider)
 		if err != nil {
 			return nil, err
@@ -884,6 +933,10 @@ func (p *Parser) ParseIncrementalWithTokenSourceFactory(source []byte, oldTree *
 }
 
 func (p *Parser) parseIncrementalWithTokenSourceFactory(source []byte, oldTree *Tree, factory TokenSourceFactory) (*Tree, error) {
+	return p.parseIncrementalWithTokenSourceFactoryAllowUnchanged(source, oldTree, factory, true)
+}
+
+func (p *Parser) parseIncrementalWithTokenSourceFactoryAllowUnchanged(source []byte, oldTree *Tree, factory TokenSourceFactory, allowUnchanged bool) (*Tree, error) {
 	if factory == nil {
 		return nil, ErrNoTokenSourceFactory
 	}
@@ -896,7 +949,7 @@ func (p *Parser) parseIncrementalWithTokenSourceFactory(source []byte, oldTree *
 	if err != nil {
 		return nil, err
 	}
-	return p.parseIncrementalWithTokenSource(source, oldTree, ts)
+	return p.parseIncrementalWithTokenSourceAllowUnchanged(source, oldTree, ts, allowUnchanged)
 }
 
 // ParseIncrementalWithTokenSourceFactoryStrict is like

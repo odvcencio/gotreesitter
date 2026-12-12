@@ -1060,11 +1060,10 @@ func (c *TreeCursor) CurrentNodeText() string {
 			}
 			sb, eb = o.valueByteRange(val)
 		}
-		start, end := int(sb), int(eb)
-		if end < start || start > len(source) || end > len(source) {
+		if eb < sb || uint64(eb) > uint64(len(source)) {
 			return ""
 		}
-		return string(source[start:end])
+		return string(source[int(sb):int(eb)])
 	}
 	node := c.CurrentNode()
 	if node == nil {

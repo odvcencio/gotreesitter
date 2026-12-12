@@ -34,7 +34,6 @@ const exhaustiveJobIf = "needs.exhaustive_parity_scope.outputs.run_code_ci == 't
 var ciJobTiers = map[string]string{
 	"compile":                       "light",
 	"admission_route_equality_fuzz": "light",
-	"draft_focused_tests":           "light",
 	"draft-correctness":             "light",
 	"parity_report":                 "light",
 	"perf_scan_budget":              "light",

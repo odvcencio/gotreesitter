@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os/exec"
 	"path"
 	"path/filepath"
@@ -106,7 +107,11 @@ func normalizeForestCorpusSelection(selection ForestCorpusSelection) (ForestCorp
 
 func selectForestCorpusFiles(root string, entry forestCorpusLockEntry, matcher realcorpus.FileMatcher, selection ForestCorpusSelection) ([]ForestCorpusManifestFile, error) {
 	checkoutRoot, walkRoot := forestCorpusRoots(root, entry)
-	candidates, err := walkForestCorpusCandidates(checkoutRoot, walkRoot, entry, matcher, selection)
+	inventory, err := forestPinnedTreeInventory(checkoutRoot, entry)
+	if err != nil {
+		return nil, err
+	}
+	candidates, err := walkForestCorpusCandidates(checkoutRoot, walkRoot, entry, matcher, selection, inventory)
 	if err != nil {
 		return nil, fmt.Errorf("walk %s corpus: %w", entry.Language, err)
 	}
@@ -118,7 +123,7 @@ func selectForestCorpusFiles(root string, entry forestCorpusLockEntry, matcher r
 		candidates = candidates[:selection.MaxFiles]
 	}
 	sort.Slice(candidates, func(i, j int) bool { return candidates[i].path < candidates[j].path })
-	return materializeForestCorpusFiles(checkoutRoot, entry, candidates)
+	return materializeForestCorpusFiles(checkoutRoot, entry, candidates, inventory)
 }
 
 func forestCorpusRoots(root string, entry forestCorpusLockEntry) (string, string) {
@@ -130,12 +135,12 @@ func forestCorpusRoots(root string, entry forestCorpusLockEntry) (string, string
 	return checkoutRoot, walkRoot
 }
 
-func walkForestCorpusCandidates(checkoutRoot, walkRoot string, entry forestCorpusLockEntry, matcher realcorpus.FileMatcher, selection ForestCorpusSelection) ([]forestCorpusCandidate, error) {
+func walkForestCorpusCandidates(checkoutRoot, walkRoot string, entry forestCorpusLockEntry, matcher realcorpus.FileMatcher, selection ForestCorpusSelection, inventory map[string]forestPinnedFile) ([]forestCorpusCandidate, error) {
 	var candidates []forestCorpusCandidate
 	err := realcorpus.WalkMatchingFiles(walkRoot, func(relativePath string) bool {
 		return matcher.Matches(relativePath) && !forestCorpusPathExcluded(entry.Language, relativePath, selection.ExcludePaths)
 	}, func(file realcorpus.File) error {
-		candidate, eligible, err := forestCorpusCandidateForFile(checkoutRoot, file, selection)
+		candidate, eligible, err := forestCorpusCandidateForFile(checkoutRoot, entry, file, selection, inventory)
 		if err != nil {
 			return err
 		}
@@ -147,7 +152,7 @@ func walkForestCorpusCandidates(checkoutRoot, walkRoot string, entry forestCorpu
 	return candidates, err
 }
 
-func forestCorpusCandidateForFile(checkoutRoot string, file realcorpus.File, selection ForestCorpusSelection) (forestCorpusCandidate, bool, error) {
+func forestCorpusCandidateForFile(checkoutRoot string, entry forestCorpusLockEntry, file realcorpus.File, selection ForestCorpusSelection, inventory map[string]forestPinnedFile) (forestCorpusCandidate, bool, error) {
 	if !forestCorpusSizeEligible(file.Size, selection) {
 		return forestCorpusCandidate{}, false, nil
 	}
@@ -155,7 +160,11 @@ func forestCorpusCandidateForFile(checkoutRoot string, file realcorpus.File, sel
 	if err != nil {
 		return forestCorpusCandidate{}, false, err
 	}
-	return forestCorpusCandidate{path: filepath.ToSlash(relCheckout), size: file.Size}, true, nil
+	relPath := filepath.ToSlash(relCheckout)
+	if _, ok := inventory[relPath]; !ok && !forestCorpusGeneratedPathAllowed(entry, relPath) {
+		return forestCorpusCandidate{}, false, nil
+	}
+	return forestCorpusCandidate{path: relPath, size: file.Size}, true, nil
 }
 
 func forestCorpusSizeEligible(size int64, selection ForestCorpusSelection) bool {
@@ -180,7 +189,7 @@ func sortForestCorpusCandidates(candidates []forestCorpusCandidate, order string
 	})
 }
 
-func materializeForestCorpusFiles(checkoutRoot string, entry forestCorpusLockEntry, candidates []forestCorpusCandidate) ([]ForestCorpusManifestFile, error) {
+func materializeForestCorpusFiles(checkoutRoot string, entry forestCorpusLockEntry, candidates []forestCorpusCandidate, inventory map[string]forestPinnedFile) ([]ForestCorpusManifestFile, error) {
 	files := make([]ForestCorpusManifestFile, 0, len(candidates))
 	for _, candidate := range candidates {
 		filePath := filepath.Join(checkoutRoot, filepath.FromSlash(candidate.path))
@@ -188,12 +197,116 @@ func materializeForestCorpusFiles(checkoutRoot string, entry forestCorpusLockEnt
 		if err != nil {
 			return nil, err
 		}
+		if !forestCorpusGeneratedPathAllowed(entry, candidate.path) {
+			pinned, ok := inventory[candidate.path]
+			if !ok {
+				return nil, fmt.Errorf("selected corpus file %s %s is not a tracked regular file in pinned tree %s", entry.Language, candidate.path, entry.Revision)
+			}
+			if err := verifyForestCorpusPinnedFile(checkoutRoot, entry, candidate.path, pinned, filePath, candidate.size, digest); err != nil {
+				return nil, err
+			}
+		}
 		files = append(files, ForestCorpusManifestFile{
 			Language: entry.Language, Repository: entry.Repository, Revision: entry.Revision,
 			Path: candidate.path, Bytes: candidate.size, SHA256: digest,
 		})
 	}
 	return files, nil
+}
+
+type forestPinnedFile struct {
+	oid  string
+	mode string
+}
+
+func forestGitInCheckout(checkout string, args ...string) ([]byte, error) {
+	prefix := []string{"-c", "safe.directory=" + checkout, "-C", checkout}
+	return exec.Command("git", append(prefix, args...)...).Output()
+}
+
+// forestPinnedTreeInventory lists the tracked regular files at the pinned
+// revision. The NUL-delimited tree listing keeps paths with spaces or other
+// unusual bytes intact instead of relying on quoted output.
+func forestPinnedTreeInventory(checkout string, entry forestCorpusLockEntry) (map[string]forestPinnedFile, error) {
+	out, err := forestGitInCheckout(checkout, "ls-tree", "-r", "-z", "--full-tree", entry.Revision)
+	if err != nil {
+		return nil, fmt.Errorf("list pinned %s tree at %s: %w", entry.Language, entry.Revision, err)
+	}
+	inventory := make(map[string]forestPinnedFile)
+	for len(out) > 0 {
+		end := bytes.IndexByte(out, 0)
+		if end < 0 {
+			return nil, fmt.Errorf("pinned %s tree listing is malformed", entry.Language)
+		}
+		record := out[:end]
+		out = out[end+1:]
+		if len(record) == 0 {
+			continue
+		}
+		meta, rel, found := bytes.Cut(record, []byte{'\t'})
+		if !found {
+			return nil, fmt.Errorf("pinned %s tree listing is malformed", entry.Language)
+		}
+		fields := strings.Fields(string(meta))
+		if len(fields) != 3 {
+			return nil, fmt.Errorf("pinned %s tree listing is malformed", entry.Language)
+		}
+		mode, kind, oid := fields[0], fields[1], fields[2]
+		if kind != "blob" || (mode != "100644" && mode != "100755") {
+			continue
+		}
+		relPath := string(rel)
+		if _, exists := inventory[relPath]; exists {
+			return nil, fmt.Errorf("pinned %s tree lists %s twice", entry.Language, relPath)
+		}
+		inventory[relPath] = forestPinnedFile{oid: oid, mode: mode}
+	}
+	return inventory, nil
+}
+
+func forestGitBlobSHA256(checkout, oid string) (string, error) {
+	prefix := []string{"-c", "safe.directory=" + checkout, "-C", checkout, "cat-file", "blob", oid}
+	command := exec.Command("git", prefix...)
+	stdout, err := command.StdoutPipe()
+	if err != nil {
+		return "", err
+	}
+	if err := command.Start(); err != nil {
+		return "", err
+	}
+	hash := sha256.New()
+	if _, err := io.Copy(hash, stdout); err != nil {
+		_ = command.Wait()
+		return "", err
+	}
+	if err := command.Wait(); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", hash.Sum(nil)), nil
+}
+
+// verifyForestCorpusPinnedFile checks the materialized bytes recorded by
+// wantBytes and wantDigest against the pinned blob. A smudged Git LFS object
+// is checked through its pointer instead of against the pointer bytes.
+func verifyForestCorpusPinnedFile(checkout string, entry forestCorpusLockEntry, rel string, pinned forestPinnedFile, filePath string, wantBytes int64, wantDigest string) error {
+	blobSizeOut, err := forestGitInCheckout(checkout, "cat-file", "-s", pinned.oid)
+	if err != nil {
+		return fmt.Errorf("read pinned blob for %s %s: %w", entry.Language, rel, err)
+	}
+	blobSize, err := strconv.ParseInt(strings.TrimSpace(string(blobSizeOut)), 10, 64)
+	if err != nil {
+		return fmt.Errorf("pinned blob size for %s %s is malformed: %w", entry.Language, rel, err)
+	}
+	if blobSize == wantBytes {
+		if digest, err := forestGitBlobSHA256(checkout, pinned.oid); err == nil && digest == wantDigest {
+			return nil
+		}
+	}
+	git := func(args ...string) ([]byte, error) { return forestGitInCheckout(checkout, args...) }
+	if forestGitLFSObjectCurrent(checkout, rel, git) {
+		return nil
+	}
+	return fmt.Errorf("corpus file %s %s does not match pinned blob %s at %s", entry.Language, rel, pinned.oid, entry.Revision)
 }
 
 func verifyForestCorpusCheckout(root string, entry forestCorpusLockEntry) error {
@@ -356,7 +469,7 @@ func normalizeForestExcludePaths(raw []string) []string {
 	seen := map[string]bool{}
 	var out []string
 	for _, item := range raw {
-		item = strings.Trim(strings.ReplaceAll(strings.TrimSpace(item), "\\", "/"), "/")
+		item = normalizeForestExcludePath(item)
 		if item != "" && !seen[item] {
 			seen[item] = true
 			out = append(out, item)
@@ -366,12 +479,59 @@ func normalizeForestExcludePaths(raw []string) []string {
 	return out
 }
 
+func normalizeForestExcludePath(item string) string {
+	item = strings.ReplaceAll(strings.TrimSpace(item), "\\", "/")
+	if item == "" {
+		return ""
+	}
+	directory := strings.HasSuffix(item, "/")
+	var segments []string
+	for _, segment := range strings.Split(item, "/") {
+		if segment == "" || segment == "." {
+			continue
+		}
+		segments = append(segments, segment)
+	}
+	if len(segments) == 0 {
+		return ""
+	}
+	normalized := strings.Join(segments, "/")
+	if directory {
+		normalized += "/"
+	}
+	return normalized
+}
+
 func forestCorpusPathExcluded(language, rel string, patterns []string) bool {
-	rel = strings.Trim(filepath.ToSlash(rel), "/")
-	for _, pattern := range patterns {
-		for _, candidate := range []string{rel, language + "/" + rel} {
-			if pattern == candidate || strings.HasSuffix(pattern, "/") && strings.HasPrefix(candidate, pattern) {
+	if len(patterns) == 0 {
+		return false
+	}
+	rel = normalizeForestExcludePath(rel)
+	for _, pattern := range normalizeForestExcludePaths(patterns) {
+		candidates := []string{rel}
+		if language != "" {
+			candidates = append(candidates, language+"/"+rel)
+		}
+		for _, candidate := range candidates {
+			if pattern == candidate {
 				return true
+			}
+			if strings.HasSuffix(pattern, "/") {
+				if strings.HasPrefix(candidate, pattern) {
+					return true
+				}
+				if strings.ContainsAny(pattern, "*?[") {
+					directoryPattern := strings.TrimSuffix(pattern, "/")
+					for i := 0; i < len(candidate); i++ {
+						if candidate[i] != '/' {
+							continue
+						}
+						if ok, err := path.Match(directoryPattern, candidate[:i]); err == nil && ok {
+							return true
+						}
+					}
+				}
+				continue
 			}
 			if strings.ContainsAny(pattern, "*?[") {
 				if ok, err := path.Match(pattern, candidate); err == nil && ok {

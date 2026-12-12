@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"unicode/utf16"
 
 	"github.com/odvcencio/gotreesitter"
@@ -38,19 +39,92 @@ func (l runtimeLanguage) parseUTF16Units(parser *gotreesitter.Parser, source []u
 	if parser == nil {
 		parser = gotreesitter.NewParser(l.language)
 	}
+	var tree *gotreesitter.Tree
+	var err error
 	if l.tokenSourceFactory == nil {
 		if oldTree != nil {
-			return parser.ParseIncrementalUTF16(source, oldTree)
+			tree, err = parser.ParseIncrementalUTF16(source, oldTree)
+		} else {
+			tree, err = parser.ParseUTF16(source)
 		}
-		return parser.ParseUTF16(source)
+	} else {
+		factory := func(source []byte) (gotreesitter.TokenSource, error) {
+			return l.tokenSourceFactory(source), nil
+		}
+		if oldTree != nil {
+			tree, err = parser.ParseIncrementalUTF16WithTokenSourceFactory(source, oldTree, factory)
+		} else {
+			tree, err = parser.ParseUTF16WithTokenSourceFactory(source, factory)
+		}
 	}
-	factory := func(source []byte) (gotreesitter.TokenSource, error) {
-		return l.tokenSourceFactory(source), nil
+	return checkParseResult(tree, err, oldTree)
+}
+
+// checkParseResult is the central postparse gate for every route above.
+// Ordinary parse errors are preserved and a nil tree with no error is
+// rejected. A tree that stopped early (a parser safety limit, cancellation,
+// or a like stop) is rejected with its exact stop reason instead of being
+// published as a completed parse; an ordinary syntax error is not a stop
+// and passes through with its tree.
+// accepted_prefix is exempt: it is a completed C-parity parse whose root
+// ends before EOF (see treeAbortedEarly), not a safety abort.
+//
+// The helper consumes a rejected tree: it releases the tree exactly once
+// and returns a nil tree. The one exception is a rejected tree that is
+// oldTree itself (an unchanged-source shortcut aliasing the caller's tree):
+// ownership stays with the caller, who must release or restore it.
+func checkParseResult(tree *gotreesitter.Tree, err error, oldTree *gotreesitter.Tree) (*gotreesitter.Tree, error) {
+	if err != nil {
+		if tree != nil && tree != oldTree {
+			tree.Release()
+		}
+		return nil, err
 	}
-	if oldTree != nil {
-		return parser.ParseIncrementalUTF16WithTokenSourceFactory(source, oldTree, factory)
+	if tree == nil {
+		return nil, errors.New("parse returned no tree")
 	}
-	return parser.ParseUTF16WithTokenSourceFactory(source, factory)
+	if treeAbortedEarly(tree) {
+		stopped := &gotreesitter.ParseStoppedEarlyError{
+			Reason:  tree.ParseStopReason(),
+			Runtime: tree.ParseRuntime(),
+		}
+		if tree != oldTree {
+			tree.Release()
+		}
+		return nil, stopped
+	}
+	return tree, nil
+}
+
+// treeAbortedEarly reports whether tree stopped early for a reason other
+// than accepted_prefix. A completed C-parity parse whose root ends before
+// EOF carries accepted_prefix and is not an abort, matching the engine's
+// ccoreTreeAbortedEarly exemption.
+func treeAbortedEarly(tree *gotreesitter.Tree) bool {
+	return tree != nil && tree.ParseStoppedEarly() && tree.ParseStopReason() != gotreesitter.ParseStopAcceptedPrefix
+}
+
+// isAcceptedPrefixStop reports whether err is a ParseStoppedEarlyError
+// with reason accepted_prefix.
+func isAcceptedPrefixStop(err error) bool {
+	var stopped *gotreesitter.ParseStoppedEarlyError
+	return errors.As(err, &stopped) && stopped.Reason == gotreesitter.ParseStopAcceptedPrefix
+}
+
+// highlightStrictWithAcceptedPrefixFallback is a WASM-only stopgap until
+// the engine offers a strict mode exempting accepted_prefix for host and
+// injected parses: when the strict call stops only with accepted_prefix,
+// fall back to the non-strict Highlight. The fallback therefore misses an
+// injected abort that coincides with a host accepted_prefix.
+func highlightStrictWithAcceptedPrefixFallback(hl *gotreesitter.Highlighter, source []byte) ([]gotreesitter.HighlightRange, *gotreesitter.Tree, error) {
+	ranges, tree, err := hl.HighlightIncrementalStrict(source, nil)
+	if err == nil || !isAcceptedPrefixStop(err) {
+		return ranges, tree, err
+	}
+	if tree != nil {
+		tree.Release()
+	}
+	return hl.Highlight(source), nil, nil
 }
 
 func (l runtimeLanguage) newHighlighter(query string) (*gotreesitter.Highlighter, error) {

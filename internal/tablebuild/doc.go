@@ -87,7 +87,13 @@
 // with the number of inlined steps in one production, and the canonical
 // LR(1) search, whose state count can grow exponentially with the grammar.
 // The inline expansion counts the production steps it builds and the steps
-// of its work list. The removal of redundant default aliases compares each
+// of its work list, and refuses a production built by inlining that is
+// wider than the uint16 child count of a reduce action before allocating
+// it. The item keys count their (production, dot) pairs before allocating
+// them. The closure precomputation counts its follow frames, production
+// inspections, inline alternatives and membership probes, and checks its
+// retained additions before appending each one. The removal of redundant
+// default aliases compares each
 // aliased step with every other production of its rule, so it is quadratic
 // in the productions of one rule; it counts its comparisons. The search
 // counts the states it creates, the table entries it writes, the items its
@@ -102,8 +108,12 @@
 //
 //	production steps built by inlining: 1,048,576
 //	production steps held while inlining one step of one production: 1,048,576
+//	steps in one production built by inlining: 65,535
 //	steps of the inline work list: 67,108,864
 //	steps compared while removing redundant default aliases: 1,073,741,824
+//	(production, dot) item keys: 8,388,608
+//	steps of the closure precomputation: 67,108,864
+//	closure additions retained by the closure precomputation: 8,388,608
 //	parse states before merging: 524,288
 //	entries of the parse table before merging: 33,554,432
 //	item insertions by the closures of the parse states: 268,435,456
@@ -117,7 +127,13 @@
 // and the entries of the parse table reach 14,799,182 on nim, so each of
 // those two limits is the next power of two at least twice the largest
 // measured peak. No other measured grammar passes any other limit of this
-// package or of internal/lexbuild. The first two equal
+// package or of internal/lexbuild. The item-key and closure-precomputation
+// limits were set from the same probe: over those seven grammars the
+// (production, dot) pairs reach 70,728 on scala, the steps of the closure
+// precomputation reach 1,310,050 on verilog and its retained additions
+// 76,270 on verilog, so each limit is more than 50 times the largest
+// measured peak. The production-width limit is not measured: it is the
+// uint16 child count of a reduce action. The first two equal
 // lexbuild's limit on the production steps that flattening keeps. On the
 // pinned grammar of the largest reference grammar (116 rules, 7 inlined) the
 // values reached are 705, 12, 2,319 and 173 (TestL1 prints them), and the

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+
+	"github.com/odvcencio/gotreesitter/grammars"
 )
 
 // --------------------------------------------------------------------------
@@ -264,6 +266,69 @@ func bar() {}
 	if !strings.Contains(resultStr, "func bar(ctx context.Context)") {
 		t.Error("expected func bar(ctx context.Context) in result")
 	}
+}
+
+// TestReplace_ExactTargetPreservesFunctionBody is a regression test for
+// RF-2024-1: replacing a signature pattern must use the validated exact
+// target span, not the whole matched declaration, so the body survives.
+func TestReplace_ExactTargetPreservesFunctionBody(t *testing.T) {
+	entry := grammars.DetectLanguageByName("go")
+	if entry == nil {
+		t.Skip("go grammar not available")
+	}
+	lang := entry.Language()
+
+	source := []byte("package p\n\nfunc TestAdd() { verifyAddition() }\n")
+	want := "package p\n\nfunc TestAdd(t *testing.T) { verifyAddition() }\n"
+
+	rr, err := Replace(lang, `func $NAME()`, `func $NAME(t *testing.T)`, source)
+	if err != nil {
+		t.Fatalf("Replace error: %v", err)
+	}
+	if len(rr.Edits) != 1 {
+		t.Fatalf("expected 1 edit, got %d", len(rr.Edits))
+	}
+
+	if got := string(ApplyEdits(source, rr.Edits)); got != want {
+		t.Errorf("rewritten source = %q, want %q", got, want)
+	}
+}
+
+// TestReplace_CompleteDelimitedPatternRejectsExtraElements is a regression
+// test for RF-2024b-1: the JSON pattern `[1]` is complete (its closing `]`
+// follows the last named component), so matching `[1,true]` must not
+// shorten the target to `[1` and produce a malformed replacement. The
+// exact match `[1]` is still replaced.
+func TestReplace_CompleteDelimitedPatternRejectsExtraElements(t *testing.T) {
+	lang := testLang(t, "json")
+
+	t.Run("extra element rejects match", func(t *testing.T) {
+		source := []byte(`[1,true]`)
+		rr, err := Replace(lang, `[1]`, `[2]`, source)
+		if err != nil {
+			t.Fatalf("Replace error: %v", err)
+		}
+		if len(rr.Edits) != 0 {
+			t.Fatalf("expected no edits, got %v", rr.Edits)
+		}
+		if got := string(ApplyEdits(source, rr.Edits)); got != string(source) {
+			t.Errorf("rewritten source = %q, want unchanged %q", got, source)
+		}
+	})
+
+	t.Run("exact match replaced", func(t *testing.T) {
+		source := []byte(`[1]`)
+		rr, err := Replace(lang, `[1]`, `[2]`, source)
+		if err != nil {
+			t.Fatalf("Replace error: %v", err)
+		}
+		if len(rr.Edits) != 1 {
+			t.Fatalf("expected 1 edit, got %d", len(rr.Edits))
+		}
+		if got := string(ApplyEdits(source, rr.Edits)); got != "[2]" {
+			t.Errorf("rewritten source = %q, want %q", got, "[2]")
+		}
+	})
 }
 
 // --------------------------------------------------------------------------

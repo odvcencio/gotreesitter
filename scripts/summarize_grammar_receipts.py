@@ -56,6 +56,24 @@ def main():
         for step in receipt["incremental_parity"].get("steps", [])
         if step.get("c_incremental_failure")
     ]
+    d8_clean_steps = 0
+    d8_err_reuse_steps = 0
+    d8_unlabeled_steps = 0
+    d8_permissible_c_splits = 0
+    d8_required_failures = 0
+    for receipt in receipts:
+        for step in receipt["incremental_parity"].get("steps", []) or []:
+            comparison = step.get("d8_comparison", "")
+            if comparison == "clean":
+                d8_clean_steps += 1
+            elif comparison == "err_reuse":
+                d8_err_reuse_steps += 1
+                if step.get("pass") and step.get("c_incremental_failure"):
+                    d8_permissible_c_splits += 1
+                if not step.get("d8_pass", True):
+                    d8_required_failures += 1
+            else:
+                d8_unlabeled_steps += 1
     error_lines = (report_dir / "generator-errors.txt").read_text(errors="replace").splitlines() if (report_dir / "generator-errors.txt").exists() else []
     receipt_names = {receipt.get("grammar", {}).get("name") for receipt in receipts}
     error_count = len({
@@ -71,9 +89,9 @@ def main():
         f"Fresh locked-C parity: {fresh_pass}/{len(receipts)} pass; incremental locked-C parity: {incremental_pass}/{len(receipts)} pass; both: {both_parity_pass}/{len(receipts)} pass.",
         f"Invariant gate: {invariant_pass}/{len(receipts)} pass.",
         f"Recorded timeouts: {timeout_count}; generator errors: {error_count}.",
-        f"Separate C incremental diagnostics: {len(c_incremental_diagnostics)} steps. Fresh locked C remains the parity reference.",
+        f"Separate C incremental diagnostics: {len(c_incremental_diagnostics)} steps. D8 evaluated {d8_clean_steps} clean-comparison steps and {d8_err_reuse_steps} ErrReuse-comparison steps ({d8_unlabeled_steps} steps without a recorded D8 comparison): {d8_permissible_c_splits} permissible C incremental/fresh splits on passing ErrReuse steps are diagnostic evidence, while {d8_required_failures} ErrReuse steps failed a required comparison.",
         "",
-        "Compact route counts: " + ", ".join(f"{name}={route_counts[name]}" for name in ("accepted", "declined", "forest_route")),
+        "Compact route counts: " + ", ".join(f"{name}={route_counts[name]}" for name in ("accepted", "declined", "forest_route", "unavailable")),
         "Cohort counts: " + ", ".join(f"{name}={cohort_counts[name]}" for name in ("1a", "1b", "2", "3", "4-A", "4-B", "4-C", "4-D", "4-E", "4-F", "Lean 4")),
         "",
         "| Grammar | Cohort | Route today | Decline reason | Parity pass/fail | Invariant pass/fail |",
@@ -142,7 +160,7 @@ def main():
                     values = f" (Go `{failure.get('go_value', '')}`, C `{failure.get('c_value', '')}`)"
                 finding_lines.append(f"- `{grammar}` {section}: {details}{values}")
     (report_dir / "parity-failures.md").write_text("\n".join(finding_lines) + "\n")
-    diagnostic_lines = ["# C incremental diagnostics", "", "These differences are separate from Go parity against canonical fresh C.", ""]
+    diagnostic_lines = ["# C incremental diagnostics", "", "These differences are diagnostic evidence separate from the D8 verdict: on an ErrReuse step a C incremental/fresh split is permissible when Go matches each C counterpart, and on a clean step it does not override Go incremental = Go fresh = fresh C.", ""]
     for grammar, site, failure in c_incremental_diagnostics:
         diagnostic_lines.append(f"- `{grammar}` {site}: {failure['category']} (C incremental `{failure.get('go_value', '')}`, C fresh `{failure.get('c_value', '')}`) {failure.get('error', '')}")
     if not c_incremental_diagnostics:
@@ -196,6 +214,11 @@ def main():
         "timeout_count": timeout_count,
         "generator_error_count": error_count,
         "c_incremental_diagnostic_steps": len(c_incremental_diagnostics),
+        "d8_clean_steps": d8_clean_steps,
+        "d8_err_reuse_steps": d8_err_reuse_steps,
+        "d8_unlabeled_steps": d8_unlabeled_steps,
+        "d8_permissible_c_splits": d8_permissible_c_splits,
+        "d8_required_failures": d8_required_failures,
     }
     if coverage:
         metrics["coverage"] = coverage

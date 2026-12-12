@@ -165,6 +165,33 @@ func TestExtractScriptVarsMultiLineBlock(t *testing.T) {
 	}
 }
 
+func TestExtractScriptVarsCaseArmList(t *testing.T) {
+	script := "set -euo pipefail\n" +
+		"for grammar in c yaml; do\n" +
+		"  case \"$grammar\" in\n" +
+		"    c) tests='TestAlpha TestBeta' ;;\n" +
+		"    yaml) tests='TestGamma' ;;\n" +
+		"  esac\n" +
+		"pattern=\"^($(printf '%s' \"$tests\" | tr ' ' '|'))$\"\n" +
+		"go test . -run \"$pattern\" -count=1\n" +
+		"done\n"
+	sv := extractScriptVars(script)
+	if len(sv.blocks) != 1 {
+		t.Fatalf("blocks = %v, want one combined case-arm block", sv.blocks)
+	}
+	want := "^(TestAlpha|TestBeta|TestGamma)$"
+	if sv.blocks[0] != want {
+		t.Fatalf("blocks[0] = %q, want %q", sv.blocks[0], want)
+	}
+	pattern, skip, reason := resolveContent("$pattern", sv)
+	if skip {
+		t.Fatalf("unexpected skip: %s", reason)
+	}
+	if pattern != want {
+		t.Fatalf("pattern = %q, want %q", pattern, want)
+	}
+}
+
 func TestResolveContentBareVariableFallsBackToSoleBlock(t *testing.T) {
 	sv := scriptVars{
 		byName: map[string]string{"pattern": "$(printf '%s' "},

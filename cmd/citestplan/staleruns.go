@@ -203,7 +203,11 @@ var bareVarRe = regexp.MustCompile(`^\$([A-Za-z_][A-Za-z0-9_]*)$`)
 //     script later joins into "^(TestA|TestB)$" with tr/paste. Since that
 //     join happens inside a command substitution this scanner cannot
 //     evaluate literally, any later "-run \"$var\"" reference to an
-//     unresolved variable falls back to the script's sole list variable.
+//     unresolved variable falls back to the script's sole list variable;
+//   - case-arm assignments holding a space-separated list of full test
+//     names per arm, e.g. c) tests='TestA TestB' ;;. The union of every
+//     arm's names becomes one combined block, so the same sole-block
+//     fallback checks every listed name even though each arm runs alone.
 type scriptVars struct {
 	byName map[string]string
 	blocks []string
@@ -216,7 +220,10 @@ var (
 	assignSingleQuoteRe = regexp.MustCompile(`(?m)^[ \t]*([A-Za-z_][A-Za-z0-9_]*)='([^'\n]*)'[ \t]*$`)
 	assignDoubleQuoteRe = regexp.MustCompile(`(?m)^[ \t]*([A-Za-z_][A-Za-z0-9_]*)="([^"\n]*)"[ \t]*$`)
 	assignBlockRe       = regexp.MustCompile(`(?s)([A-Za-z_][A-Za-z0-9_]*)='\n(.*?)\n[ \t]*'`)
+	assignCaseArmRe     = regexp.MustCompile(`(?m)^[ \t]*\S+\)[ \t]*([A-Za-z_][A-Za-z0-9_]*)='([^'\n]*)'[ \t]*;;`)
 )
+
+var testNameTokenRe = regexp.MustCompile(`^(Test|Benchmark|Fuzz|Example)[A-Za-z0-9_]*$`)
 
 func extractScriptVars(script string) scriptVars {
 	sv := scriptVars{byName: map[string]string{}}
@@ -242,6 +249,30 @@ func extractScriptVars(script string) scriptVars {
 		resolved := "^(" + strings.Join(tokens, "|") + ")$"
 		sv.byName[name] = resolved
 		sv.blocks = append(sv.blocks, resolved)
+	}
+	var armTokens []string
+	seenArm := map[string]bool{}
+	for _, m := range assignCaseArmRe.FindAllStringSubmatch(script, -1) {
+		tokens := strings.Fields(m[2])
+		valid := len(tokens) > 0
+		for _, token := range tokens {
+			if !testNameTokenRe.MatchString(token) {
+				valid = false
+				break
+			}
+		}
+		if !valid {
+			continue
+		}
+		for _, token := range tokens {
+			if !seenArm[token] {
+				seenArm[token] = true
+				armTokens = append(armTokens, token)
+			}
+		}
+	}
+	if len(armTokens) > 0 {
+		sv.blocks = append(sv.blocks, "^("+strings.Join(armTokens, "|")+")$")
 	}
 	return sv
 }

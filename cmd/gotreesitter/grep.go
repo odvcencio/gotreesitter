@@ -183,6 +183,7 @@ func (c *cli) grep(args []string) int {
 					fmt.Fprintf(c.stdout, "%s:%d:%d: %s\n", file, startLine, startCol, snippet(string(text[r.StartByte:r.EndByte])))
 				}
 			}
+			grep.ReleaseResults(results)
 			continue
 		}
 		res, err := grep.Replace(tl, pattern, *repl, text)

@@ -110,50 +110,30 @@ func TestIssue1866TrailingUnicodeWhitespaceLegacyMatchesCore(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			src := []byte(tc.src)
 
-			// Measure certified core (default route) as the C-faithful reference.
-			coreParser := gts.NewParser(tc.lang)
-			coreTree, err := coreParser.Parse(src)
+			// One default parse per case, checked against the independent
+			// expectations in the table (pinned-C error states and
+			// S-expressions), not against a second identically built parser.
+			parser := gts.NewParser(tc.lang)
+			tree, err := parser.Parse(src)
 			if err != nil {
-				t.Fatalf("core parse error: %v", err)
+				t.Fatalf("parse error: %v", err)
 			}
-			defer coreTree.Release()
-			coreRoot := coreTree.RootNode()
-			t.Logf("core   src=%q stop=%s hasError=%v span=[%d..%d] endPt=%+v sexpr=%s",
-				tc.src, coreTree.ParseStopReason(), coreRoot.HasError(),
-				coreRoot.StartByte(), coreRoot.EndByte(), coreRoot.EndPoint(), coreRoot.SExpr(tc.lang))
-			if coreRoot.HasError() != tc.wantHasError {
-				t.Fatalf("core HasError()=%v, want %v (sexpr=%s)", coreRoot.HasError(), tc.wantHasError, coreRoot.SExpr(tc.lang))
-			}
-
-			// Measure legacy route (SetAdmissionCandidateRoute(false)).
-			legacyParser := gts.NewParser(tc.lang)
-			legacyTree, err := legacyParser.Parse(src)
-			if err != nil {
-				t.Fatalf("legacy parse error: %v", err)
-			}
-			defer legacyTree.Release()
-			legacyRoot := legacyTree.RootNode()
-			t.Logf("legacy src=%q stop=%s hasError=%v span=[%d..%d] endPt=%+v sexpr=%s",
-				tc.src, legacyTree.ParseStopReason(), legacyRoot.HasError(),
-				legacyRoot.StartByte(), legacyRoot.EndByte(), legacyRoot.EndPoint(), legacyRoot.SExpr(tc.lang))
-
-			if legacyRoot.HasError() != tc.wantHasError {
-				t.Fatalf("legacy HasError()=%v, want %v (stop=%s span=[%d..%d] sexpr=%s)",
-					legacyRoot.HasError(), tc.wantHasError, legacyTree.ParseStopReason(),
-					legacyRoot.StartByte(), legacyRoot.EndByte(), legacyRoot.SExpr(tc.lang))
+			defer tree.Release()
+			root := tree.RootNode()
+			t.Logf("src=%q stop=%s hasError=%v span=[%d..%d] endPt=%+v sexpr=%s",
+				tc.src, tree.ParseStopReason(), root.HasError(),
+				root.StartByte(), root.EndByte(), root.EndPoint(), root.SExpr(tc.lang))
+			if root.HasError() != tc.wantHasError {
+				t.Fatalf("HasError()=%v, want %v (stop=%s span=[%d..%d] sexpr=%s)",
+					root.HasError(), tc.wantHasError, tree.ParseStopReason(),
+					root.StartByte(), root.EndByte(), root.SExpr(tc.lang))
 			}
 			if !tc.wantHasError {
-				if legacyTree.ParseStopReason() != gts.ParseStopAccepted {
-					t.Fatalf("legacy stop=%s, want %s", legacyTree.ParseStopReason(), gts.ParseStopAccepted)
+				if tree.ParseStopReason() != gts.ParseStopAccepted {
+					t.Fatalf("stop=%s, want %s", tree.ParseStopReason(), gts.ParseStopAccepted)
 				}
-				if tc.wantSExpr != "" && legacyRoot.SExpr(tc.lang) != tc.wantSExpr {
-					t.Fatalf("legacy sexpr=%s, want %s", legacyRoot.SExpr(tc.lang), tc.wantSExpr)
-				}
-				if legacyRoot.StartByte() != coreRoot.StartByte() || legacyRoot.EndByte() != coreRoot.EndByte() ||
-					legacyRoot.StartPoint() != coreRoot.StartPoint() || legacyRoot.EndPoint() != coreRoot.EndPoint() {
-					t.Fatalf("legacy root span [%d..%d] %+v..%+v != core [%d..%d] %+v..%+v",
-						legacyRoot.StartByte(), legacyRoot.EndByte(), legacyRoot.StartPoint(), legacyRoot.EndPoint(),
-						coreRoot.StartByte(), coreRoot.EndByte(), coreRoot.StartPoint(), coreRoot.EndPoint())
+				if tc.wantSExpr != "" && root.SExpr(tc.lang) != tc.wantSExpr {
+					t.Fatalf("sexpr=%s, want %s", root.SExpr(tc.lang), tc.wantSExpr)
 				}
 			}
 		})
@@ -273,7 +253,7 @@ func TestIssue1866GrammargenTrailingUnicodeWhitespaceExtras(t *testing.T) {
 		}
 	})
 
-	t.Run("legacy_forest_route_handles_unicode_ws", func(t *testing.T) {
+	t.Run("default_route_handles_unicode_ws", func(t *testing.T) {
 		jsLang := grammars.JavascriptLanguage()
 		for _, tc := range []struct {
 			src       string
@@ -291,7 +271,7 @@ func TestIssue1866GrammargenTrailingUnicodeWhitespaceExtras(t *testing.T) {
 			p := gts.NewParser(jsLang)
 			tree, err := p.Parse([]byte(tc.src))
 			if err != nil || tree == nil {
-				t.Fatalf("legacy parse failed %q: %v", tc.src, err)
+				t.Fatalf("parse failed %q: %v", tc.src, err)
 			}
 			defer tree.Release()
 			root := tree.RootNode()

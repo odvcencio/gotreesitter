@@ -8,11 +8,12 @@
 //
 //	incshow  Print Go's incremental and fresh trees and C's tree for the edit
 //	         given by -before and -after.
-//	show     Print the Go tree (-route, default "default") and the C tree of
-//	         -in as S-expressions.
-//	check    Parse -in with Go (default route and compact route) and with C.
-//	         Print one JSON object with digests, the first divergence, the
-//	         first differing leaf, and a triage class.
+//	show     Print the Go tree (the public route) and the C tree of -in as
+//	         S-expressions.
+//	check    Parse -in once with Go's public route and with C. Print one
+//	         JSON object with digests, the first divergence, the first
+//	         differing leaf, and a triage class. The retired compact field
+//	         reports an explicit unavailable status and never a match.
 //	min      Shrink -in while Go on -route still differs from C with the same
 //	         first-divergence signature and the same C error state. Write the
 //	         smallest input to -out.
@@ -46,6 +47,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -55,6 +57,8 @@ import (
 	"github.com/odvcencio/gotreesitter/cgo_harness/internal/editsession"
 	"github.com/odvcencio/gotreesitter/grammars"
 	"github.com/odvcencio/gotreesitter/internal/benchfixtures"
+	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
+	"github.com/odvcencio/gotreesitter/internal/ccore/certified"
 	sitter "github.com/tree-sitter/go-tree-sitter"
 )
 
@@ -76,18 +80,17 @@ type config struct {
 	step       int
 	noPolicies bool
 	profiled   bool
-	reason     string
 }
 
 func main() {
 	var cfg config
-	flag.StringVar(&cfg.mode, "mode", "check", "check|show|incshow|min|session|incmin|chainmin|triage|receipt-check|minroute")
+	flag.StringVar(&cfg.mode, "mode", "check", "check|show|incshow|min|session|incmin|chainmin|triage|receipt-check|recovery-equiv")
 	flag.StringVar(&cfg.grammar, "grammar", "", "grammar name, for example bash")
 	flag.StringVar(&cfg.in, "in", "", "input file")
 	flag.StringVar(&cfg.out, "out", "", "output file for min and incmin, or PREFIX for chainmin artifacts")
 	flag.StringVar(&cfg.before, "before", "", "incmin: text before the edit")
 	flag.StringVar(&cfg.after, "after", "", "incmin: text after the edit")
-	flag.StringVar(&cfg.route, "route", "auto", "Go route for min, session, incmin, and chainmin: default|compact|auto (auto picks default when it mismatches, else compact)")
+	flag.StringVar(&cfg.route, "route", "auto", "Go route for min, session, incmin, and chainmin: default|auto (the public route; compact is retired)")
 	flag.StringVar(&cfg.receipt, "receipt", "", "triage: grammar receipt JSON")
 	flag.StringVar(&cfg.corpus, "corpus", "", "triage: pinned corpus root (the directory that holds <grammar>/...)")
 	flag.StringVar(&cfg.dumpDir, "dump", "", "session and triage: directory for step texts and shrunk inputs")
@@ -96,8 +99,7 @@ func main() {
 	flag.DurationVar(&cfg.timeout, "timeout", 3*time.Minute, "min, incmin, and chainmin: wall-clock budget per shrink")
 	flag.DurationVar(&cfg.parseLimit, "parse-timeout", 5*time.Second, "Go parse timeout; a timed-out candidate is not interesting")
 	flag.IntVar(&cfg.maxDumps, "max-dumps", 2, "session: invariant-failing steps to write")
-	flag.StringVar(&cfg.reason, "reason", "did not accept EOF", "minroute: substring of the compact-route decline reason to keep")
-	flag.BoolVar(&cfg.noPolicies, "no-conflict-policies", false, "clear the grammar's conflict policies before parsing (experiment: compare with C's plain GLR choice)")
+	flag.BoolVar(&cfg.noPolicies, "no-conflict-policies", false, "retired/unsupported: formerly cleared the grammar's conflict policies before parsing")
 	flag.BoolVar(&cfg.profiled, "profiled", false, "use the profiled incremental entry when replaying or shrinking edits")
 	flag.Parse()
 
@@ -107,7 +109,37 @@ func main() {
 	}
 }
 
+// compactRouteRetiredReason explains the explicit unavailable status
+// reported for the former compact result.
+const compactRouteRetiredReason = "compact route retired; the public route result is reported in default"
+
+// resolveRoute maps a route flag value to the one supported public route.
+// The compact route and per-grammar conflict-policy clearing were retired
+// experiments: they are rejected here, before any harness is constructed,
+// instead of being silently ignored.
+func resolveRoute(route string) (string, error) {
+	switch route {
+	case "", "auto", "default":
+		return "default", nil
+	case "compact":
+		return "", errors.New("-route compact is retired/unsupported: use -route default (or auto) for the public route")
+	default:
+		return "", fmt.Errorf("unknown -route %q: want default or auto", route)
+	}
+}
+
 func run(cfg config, stdout io.Writer) error {
+	if cfg.noPolicies {
+		return errors.New("-no-conflict-policies is retired/unsupported: conflict policies are part of the public parse and are not cleared")
+	}
+	if cfg.mode == "minroute" {
+		return errors.New("-mode minroute is retired/unsupported: " + compactRouteRetiredReason)
+	}
+	resolvedRoute, err := resolveRoute(cfg.route)
+	if err != nil {
+		return err
+	}
+	cfg.route = resolvedRoute
 	if (cfg.mode == "triage" || cfg.mode == "receipt-check") && cfg.grammar == "" && cfg.receipt != "" {
 		name, err := receiptGrammarName(cfg.receipt)
 		if err != nil {
@@ -124,7 +156,6 @@ func run(cfg config, stdout io.Writer) error {
 	}
 	defer h.close()
 	h.profiled = cfg.profiled
-	_ = cfg.noPolicies
 	enc := json.NewEncoder(stdout)
 	enc.SetEscapeHTML(false)
 
@@ -171,11 +202,7 @@ func run(cfg config, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
-		route := cfg.route
-		if route == "auto" {
-			route = h.receiptRoute()
-		}
-		steps := h.replaySession(src, route, cfg.dumpDir, cfg.maxDumps)
+		steps := h.replaySession(src, cfg.route, cfg.dumpDir, cfg.maxDumps)
 		for _, step := range steps {
 			if err := enc.Encode(step); err != nil {
 				return err
@@ -191,11 +218,7 @@ func run(cfg config, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
-		route := cfg.route
-		if route == "auto" {
-			route = h.receiptRoute()
-		}
-		res := h.minimizeIncremental(before, after, route, cfg.maxTests, cfg.timeout)
+		res := h.minimizeIncremental(before, after, cfg.route, cfg.maxTests, cfg.timeout)
 		if cfg.out != "" && res.Reproduced {
 			if err := os.WriteFile(cfg.out+".before", res.Before, 0o644); err != nil {
 				return err
@@ -213,11 +236,7 @@ func run(cfg config, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
-		route := cfg.route
-		if route == "auto" {
-			route = h.receiptRoute()
-		}
-		res, err := h.minimizeChain(src, cfg.step, route, cfg.maxTests, cfg.timeout)
+		res, err := h.minimizeChain(src, cfg.step, cfg.route, cfg.maxTests, cfg.timeout)
 		if err != nil {
 			return err
 		}
@@ -236,18 +255,6 @@ func run(cfg config, stdout io.Writer) error {
 		return enc.Encode(res)
 	case "triage":
 		return h.triage(cfg, enc)
-	case "minroute":
-		src, err := os.ReadFile(cfg.in)
-		if err != nil {
-			return err
-		}
-		res := h.minimizeRouteDecline(src, cfg.reason, cfg.maxTests, cfg.timeout)
-		if cfg.out != "" && res.Reproduced {
-			if err := os.WriteFile(cfg.out, res.Input, 0o644); err != nil {
-				return err
-			}
-		}
-		return enc.Encode(res)
 	case "recovery-equiv":
 		return h.recoveryEquivMode(cfg, enc)
 	case "receipt-check":
@@ -259,14 +266,14 @@ func run(cfg config, stdout io.Writer) error {
 
 // harness holds one Go language, one C parser, and route-specific Go parsers.
 type harness struct {
-	name       string
-	entry      grammars.LangEntry
-	lang       *gotreesitter.Language
-	cParser    *sitter.Parser
-	parseLimit time.Duration
-	external   map[string]bool
-	forest     bool
-	profiled   bool
+	name           string
+	entry          grammars.LangEntry
+	lang           *gotreesitter.Language
+	cParser        *sitter.Parser
+	parseLimit     time.Duration
+	external       map[string]bool
+	parsersCreated int
+	profiled       bool
 }
 
 func newHarness(name string, parseLimit time.Duration) (*harness, error) {
@@ -312,21 +319,98 @@ func (h *harness) close() {
 	}
 }
 
-// receiptRoute is the route the grammar receipt used: compact unless the
-// grammar is on the forest route.
-func (h *harness) receiptRoute() string {
-	if h.forest {
-		return "default"
+// newParser builds a parser for the resolved public route. It rejects a
+// retired route instead of ignoring the route parameter.
+func (h *harness) newParser(route string) (*gotreesitter.Parser, error) {
+	if _, err := resolveRoute(route); err != nil {
+		return nil, err
 	}
-	return "compact"
-}
-
-func (h *harness) newParser(_ string) *gotreesitter.Parser {
 	parser := gotreesitter.NewParser(h.lang)
 	if h.parseLimit > 0 {
 		parser.SetTimeoutMicros(uint64(h.parseLimit / time.Microsecond))
 	}
-	return parser
+	h.parsersCreated++
+	return parser, nil
+}
+
+// errReuseCertified reports whether this grammar's certificate carries the
+// ErrReuse mode, looked up by grammar blob SHA.
+func (h *harness) errReuseCertified() bool {
+	if h.lang == nil {
+		return false
+	}
+	sha, ok := h.lang.GrammarBlobSHA256()
+	return ok && certified.Blobs[sha].Modes&certified.ErrReuse != 0
+}
+
+// routeEvidence is the route-service evidence observed local to one parse,
+// as deltas from counters taken before the parse.
+type routeEvidence struct {
+	servedFresh int64
+	servedIncr  int64
+	declines    map[string]int64
+}
+
+func (e routeEvidence) served() int64 { return e.servedFresh + e.servedIncr }
+
+func (e routeEvidence) declineReason() string {
+	reasons := make([]string, 0, len(e.declines))
+	for reason, count := range e.declines {
+		if count > 0 {
+			reasons = append(reasons, reason)
+		}
+	}
+	if len(reasons) == 0 {
+		return ""
+	}
+	sort.Strings(reasons)
+	return reasons[0]
+}
+
+type routeCountersSnapshot struct {
+	declines    map[string]int64
+	servedFresh int64
+	servedIncr  int64
+}
+
+func snapshotRouteCounters() routeCountersSnapshot {
+	declines, servedFresh, servedIncr := bind.RouteCounters()
+	copied := make(map[string]int64, len(declines))
+	for reason, count := range declines {
+		copied[reason] = count
+	}
+	return routeCountersSnapshot{declines: copied, servedFresh: servedFresh, servedIncr: servedIncr}
+}
+
+func routeEvidenceSince(before routeCountersSnapshot) routeEvidence {
+	after := snapshotRouteCounters()
+	ev := routeEvidence{
+		servedFresh: after.servedFresh - before.servedFresh,
+		servedIncr:  after.servedIncr - before.servedIncr,
+		declines:    make(map[string]int64),
+	}
+	for reason, count := range after.declines {
+		if delta := count - before.declines[reason]; delta > 0 {
+			ev.declines[reason] = delta
+		}
+	}
+	return ev
+}
+
+// classifyRouteService names the route evidence for one public parse. Only
+// observed service on an accepted completion is acceptance; a partial tree,
+// a parse error, or no evidence is never acceptance.
+func classifyRouteService(completed bool, ev routeEvidence) (string, string) {
+	if completed && ev.served() > 0 {
+		return "accepted", ""
+	}
+	if reason := ev.declineReason(); reason != "" {
+		return "declined", "route declined: " + reason
+	}
+	if !completed {
+		return "unavailable", "parse did not complete with an accepted stop and no route service evidence was observed"
+	}
+	return "unavailable", "parse completed without route service evidence"
 }
 
 func (h *harness) parseGo(parser *gotreesitter.Parser, src []byte, old *gotreesitter.Tree) (*gotreesitter.Tree, error) {
@@ -359,10 +443,15 @@ func (h *harness) parseGo(parser *gotreesitter.Parser, src []byte, old *gotreesi
 }
 
 func (h *harness) show(w io.Writer, src []byte, route string) error {
-	if route == "auto" {
-		route = "default"
+	var err error
+	route, err = resolveRoute(route)
+	if err != nil {
+		return err
 	}
-	parser := h.newParser(route)
+	parser, err := h.newParser(route)
+	if err != nil {
+		return err
+	}
 	tree, err := h.parseGo(parser, src, nil)
 	if err != nil || tree == nil {
 		return fmt.Errorf("Go parse: %v", err)
@@ -380,11 +469,16 @@ func (h *harness) show(w io.Writer, src []byte, route string) error {
 }
 
 func (h *harness) incShow(w io.Writer, before, after []byte, route string) error {
-	if route == "auto" {
-		route = h.receiptRoute()
+	var err error
+	route, err = resolveRoute(route)
+	if err != nil {
+		return err
 	}
 	start, oldEnd, newEnd := diffEdit(before, after)
-	parser := h.newParser(route)
+	parser, err := h.newParser(route)
+	if err != nil {
+		return err
+	}
 	oldTree, err := h.parseGo(parser, before, nil)
 	if err != nil || oldTree == nil {
 		return fmt.Errorf("Go parse of before: %v", err)
@@ -486,6 +580,7 @@ type RouteOutcome struct {
 	HasError      bool                         `json:"has_error"`
 	StopReason    string                       `json:"stop_reason,omitempty"`
 	CompactRoute  string                       `json:"compact_route,omitempty"`
+	RouteService  string                       `json:"route_service,omitempty"`
 	DeclineReason string                       `json:"decline_reason,omitempty"`
 	Divergence    *cgoharness.DumpV1Divergence `json:"divergence,omitempty"`
 	Signature     string                       `json:"signature,omitempty"`
@@ -521,34 +616,50 @@ func (h *harness) check(src []byte) CheckResult {
 	}
 	defer c.tree.Close()
 	res.CDigest, res.CHasError = c.digest, c.hasError
+	// Exactly one public parse. The former compact result is reported as
+	// an explicit unavailable status and is never a match.
 	res.Default = h.compareRoute(src, "default", c)
-	res.Compact = h.compareRoute(src, "compact", c)
+	res.Compact = RouteOutcome{Route: "compact", CompactRoute: "unavailable", DeclineReason: compactRouteRetiredReason}
 	res.Routes = routeSummary(res.Default, res.Compact)
-	primary := res.Default
-	if primary.Match {
-		primary = res.Compact
-	}
-	res.Class = classify(res.CHasError, primary)
+	res.Class = classify(res.CHasError, res.Default)
 	return res
 }
 
 func routeSummary(def, compact RouteOutcome) string {
+	if compact.CompactRoute == "unavailable" {
+		if def.Match {
+			return "default-match"
+		}
+		return "default-mismatch"
+	}
 	switch {
 	case def.Match && compact.Match:
 		return "both-match"
 	case !def.Match && !compact.Match:
 		return "both-mismatch"
 	case def.Match:
-		return "compact-only"
-	default:
 		return "default-only"
+	default:
+		return "compact-only"
 	}
 }
 
 func (h *harness) compareRoute(src []byte, route string, c *cResult) RouteOutcome {
-	out := RouteOutcome{Route: route}
-	parser := h.newParser(route)
+	resolved, err := resolveRoute(route)
+	if err != nil {
+		return RouteOutcome{Route: route, Error: err.Error()}
+	}
+	out := RouteOutcome{Route: resolved}
+	parser, err := h.newParser(resolved)
+	if err != nil {
+		out.Error = err.Error()
+		return out
+	}
+	before := snapshotRouteCounters()
 	tree, err := h.parseGo(parser, src, nil)
+	ev := routeEvidenceSince(before)
+	completed := err == nil && tree != nil && tree.RootNode() != nil && tree.ParseStopReason() == gotreesitter.ParseStopAccepted
+	out.RouteService, out.DeclineReason = classifyRouteService(completed, ev)
 	if err != nil || tree == nil || tree.RootNode() == nil {
 		out.Error = "Go parse failed"
 		if err != nil {
@@ -561,9 +672,6 @@ func (h *harness) compareRoute(src []byte, route string, c *cResult) RouteOutcom
 	}
 	defer tree.Release()
 	out.StopReason = fmt.Sprint(tree.ParseStopReason())
-	if route == "compact" {
-		out.CompactRoute = "accepted"
-	}
 	root := tree.RootNode()
 	out.HasError = root.HasError()
 	inspection, err := benchfixtures.InspectGoTree(root, h.lang)
@@ -720,17 +828,13 @@ type MinResult struct {
 
 func (h *harness) minimizeFresh(src []byte, route string, maxTests int, timeout time.Duration) (MinResult, error) {
 	start := time.Now()
+	resolved, err := resolveRoute(route)
+	if err != nil {
+		return MinResult{}, err
+	}
+	route = resolved
 	orig := h.check(src)
-	if route == "auto" {
-		route = "default"
-		if orig.Default.Match {
-			route = "compact"
-		}
-	}
 	outcome := orig.Default
-	if route == "compact" {
-		outcome = orig.Compact
-	}
 	res := MinResult{Grammar: h.name, Route: route, OrigBytes: len(src), CHasError: orig.CHasError}
 	if orig.CError != "" || outcome.Match || outcome.Error != "" {
 		res.Check = orig
@@ -744,14 +848,8 @@ func (h *harness) minimizeFresh(src []byte, route string, maxTests int, timeout 
 	res.Signature = outcome.Signature
 	wantCError := orig.CHasError
 	wantSig := outcome.Signature
-	deadline := start.Add(timeout)
-	tests := 0
+	budget := newShrinkBudget(maxTests, timeout)
 	interesting := func(candidate []byte) bool {
-		if tests >= maxTests || time.Now().After(deadline) {
-			res.BudgetExceed = true
-			return false
-		}
-		tests++
 		c, err := h.parseC(candidate)
 		if err != nil {
 			return false
@@ -769,22 +867,99 @@ func (h *harness) minimizeFresh(src []byte, route string, maxTests int, timeout 
 		}
 		return got.Signature == wantSig
 	}
-	current := shrinkBytes(src, interesting)
-	res.Tests = tests
+	current := shrinkBytes(src, interesting, budget)
+	res.BudgetExceed = budget.exhausted()
 	res.Input = current
 	res.InputText = string(current)
 	res.MinBytes = len(current)
+	// The final check is an expensive comparison after shrinking; account
+	// for it in the predicate count explicitly, even past the budget.
+	budget.account()
+	res.Tests = budget.tests
 	res.Check = h.check(current)
 	res.Elapsed = time.Since(start).String()
 	return res, nil
 }
 
-// shrinkBytes runs ddmin over lines, then over UTF-8 characters.
-func shrinkBytes(src []byte, interesting func([]byte) bool) []byte {
+// shrinkBudget is the shared stop state for one shrink: a deterministic
+// evaluation counter, an optional deadline on an injectable clock, and a
+// count of candidates constructed. Once exhausted, no further candidate is
+// constructed or evaluated; callers keep their last verified reproducer.
+type shrinkBudget struct {
+	maxTests    int
+	deadline    time.Time
+	now         func() time.Time
+	tests       int
+	constructed int
+	exceeded    bool
+}
+
+func newShrinkBudget(maxTests int, timeout time.Duration) *shrinkBudget {
+	return newShrinkBudgetWithClock(maxTests, timeout, time.Now)
+}
+
+func newShrinkBudgetWithClock(maxTests int, timeout time.Duration, now func() time.Time) *shrinkBudget {
+	if now == nil {
+		now = time.Now
+	}
+	b := &shrinkBudget{maxTests: maxTests, now: now}
+	if timeout > 0 {
+		b.deadline = now().Add(timeout)
+	}
+	return b
+}
+
+func (b *shrinkBudget) exhausted() bool {
+	if b == nil {
+		return false
+	}
+	if b.exceeded {
+		return true
+	}
+	if b.maxTests > 0 && b.tests >= b.maxTests {
+		b.exceeded = true
+		return true
+	}
+	if !b.deadline.IsZero() && b.now().After(b.deadline) {
+		b.exceeded = true
+		return true
+	}
+	return false
+}
+
+// enter records one evaluation. It reports false when the budget is already
+// exhausted, in which case the caller must not evaluate (or first build)
+// another candidate.
+func (b *shrinkBudget) enter() bool {
+	if b == nil {
+		return true
+	}
+	if b.exhausted() {
+		return false
+	}
+	b.tests++
+	return true
+}
+
+// account records one evaluation performed outside the shrink loop (for
+// example a final verification check) so the reported count stays honest.
+func (b *shrinkBudget) account() {
+	if b != nil {
+		b.tests++
+	}
+}
+
+// shrinkBytes runs ddmin over lines, then over UTF-8 characters. An
+// exhausted budget stops between stages: the last verified lines are the
+// result and the character stage never starts.
+func shrinkBytes(src []byte, interesting func([]byte) bool, budget *shrinkBudget) []byte {
 	lines := splitLines(src)
-	lines = ddmin(lines, func(units [][]byte) bool { return interesting(bytes.Join(units, nil)) })
+	lines = ddmin(lines, func(units [][]byte) bool { return interesting(bytes.Join(units, nil)) }, budget)
+	if budget.exhausted() {
+		return bytes.Join(lines, nil)
+	}
 	chars := splitChars(bytes.Join(lines, nil))
-	chars = ddmin(chars, func(units [][]byte) bool { return interesting(bytes.Join(units, nil)) })
+	chars = ddmin(chars, func(units [][]byte) bool { return interesting(bytes.Join(units, nil)) }, budget)
 	return bytes.Join(chars, nil)
 }
 
@@ -817,20 +992,35 @@ func splitChars(src []byte) [][]byte {
 
 // ddmin is the complement-first delta-debugging loop. It returns a subset of
 // units for which test is still true and from which no single chunk at the
-// final granularity can be removed.
-func ddmin[T any](units []T, test func([]T) bool) []T {
+// final granularity can be removed. The budget is checked before a
+// candidate is allocated or copied, before it is evaluated (joining happens
+// inside test), after each evaluation, and between granularity stages; on
+// exhaustion it returns the last positively verified units immediately.
+func ddmin[T any](units []T, test func([]T) bool, budget *shrinkBudget) []T {
 	n := 2
 	for len(units) >= 2 {
+		if budget.exhausted() {
+			return units
+		}
 		chunk := (len(units) + n - 1) / n
 		reduced := false
 		for start := 0; start < len(units); start += chunk {
+			if budget.exhausted() {
+				return units
+			}
 			end := start + chunk
 			if end > len(units) {
 				end = len(units)
 			}
 			candidate := make([]T, 0, len(units)-(end-start))
+			if budget != nil {
+				budget.constructed++
+			}
 			candidate = append(candidate, units[:start]...)
 			candidate = append(candidate, units[end:]...)
+			if !budget.enter() {
+				return units
+			}
 			if test(candidate) {
 				units = candidate
 				if n > 2 {
@@ -839,9 +1029,15 @@ func ddmin[T any](units []T, test func([]T) bool) []T {
 				reduced = true
 				break
 			}
+			if budget.exhausted() {
+				return units
+			}
 		}
 		if reduced {
 			continue
+		}
+		if budget.exhausted() {
+			return units
 		}
 		if n >= len(units) {
 			break
@@ -851,8 +1047,11 @@ func ddmin[T any](units []T, test func([]T) bool) []T {
 			n = len(units)
 		}
 	}
-	if len(units) == 1 {
-		if test(units[:0]) {
+	if len(units) == 1 && !budget.exhausted() {
+		if budget != nil {
+			budget.constructed++
+		}
+		if budget.enter() && test(units[:0]) {
 			return units[:0]
 		}
 	}
@@ -864,23 +1063,33 @@ func ddmin[T any](units []T, test func([]T) bool) []T {
 
 // StepReport is one replayed session step.
 type StepReport struct {
-	Step              int    `json:"step"`
-	EditClass         string `json:"edit_class"`
-	Site              int    `json:"site"`
-	Start             int    `json:"start"`
-	OldEnd            int    `json:"old_end"`
-	Replacement       string `json:"replacement"`
-	SourceSHA256      string `json:"source_sha256"`
-	GoIncEqualsFresh  bool   `json:"go_inc_equals_fresh"`
-	GoFreshEqualsC    bool   `json:"go_fresh_equals_c"`
-	GoIncEqualsC      bool   `json:"go_inc_equals_c"`
-	CIncEqualsFresh   bool   `json:"c_inc_equals_fresh"`
-	CHasError         bool   `json:"c_has_error"`
-	CDigestError      string `json:"c_digest_error,omitempty"`
-	GoFreshHasError   bool   `json:"go_fresh_has_error"`
-	OneStepReproduces *bool  `json:"one_step_reproduces,omitempty"`
-	Dumped            string `json:"dumped,omitempty"`
-	Error             string `json:"error,omitempty"`
+	Step             int    `json:"step"`
+	EditClass        string `json:"edit_class"`
+	Site             int    `json:"site"`
+	Start            int    `json:"start"`
+	OldEnd           int    `json:"old_end"`
+	Replacement      string `json:"replacement"`
+	SourceSHA256     string `json:"source_sha256"`
+	GoIncEqualsFresh bool   `json:"go_inc_equals_fresh"`
+	GoFreshEqualsC   bool   `json:"go_fresh_equals_c"`
+	// GoIncEqualsC is the D8 incremental counterpart comparison: Go
+	// incremental against incremental C on an ErrReuse error step, and
+	// against fresh C on a clean step. The literal pairwise fields are
+	// GoIncEqualsCFresh and GoIncEqualsCIncremental.
+	GoIncEqualsC            bool   `json:"go_inc_equals_c"`
+	GoIncEqualsCFresh       bool   `json:"go_inc_equals_c_fresh"`
+	GoIncEqualsCIncremental bool   `json:"go_inc_equals_c_incremental"`
+	CIncEqualsFresh         bool   `json:"c_inc_equals_fresh"`
+	D8Comparison            string `json:"d8_comparison,omitempty"`
+	D8Pass                  bool   `json:"d8_pass"`
+	CHasError               bool   `json:"c_has_error"`
+	CIncHasError            bool   `json:"c_inc_has_error"`
+	CDigestError            string `json:"c_digest_error,omitempty"`
+	GoIncHasError           bool   `json:"go_inc_has_error"`
+	GoFreshHasError         bool   `json:"go_fresh_has_error"`
+	OneStepReproduces       *bool  `json:"one_step_reproduces,omitempty"`
+	Dumped                  string `json:"dumped,omitempty"`
+	Error                   string `json:"error,omitempty"`
 }
 
 func (h *harness) replaySession(seed []byte, route, dumpDir string, maxDumps int) []StepReport {
@@ -888,7 +1097,11 @@ func (h *harness) replaySession(seed []byte, route, dumpDir string, maxDumps int
 	if len(seed) == 0 {
 		seed = []byte("\n")
 	}
-	parser := h.newParser(route)
+	parser, err := h.newParser(route)
+	if err != nil {
+		return []StepReport{{Error: err.Error()}}
+	}
+	errReuse := h.errReuseCertified()
 	current := append([]byte(nil), seed...)
 	tree, err := h.parseGo(parser, current, nil)
 	if err != nil || tree == nil {
@@ -917,6 +1130,7 @@ func (h *harness) replaySession(seed []byte, route, dumpDir string, maxDumps int
 				Step: step, EditClass: editClass, Site: site, Start: start, OldEnd: oldEnd,
 				Replacement: string(replacement), SourceSHA256: sha256Hex(next),
 			}
+			oldHasError := tree.RootNode().HasError()
 			tree.Edit(edit)
 			incTree, incErr := h.parseGo(parser, next, tree)
 			if incTree != tree {
@@ -968,22 +1182,59 @@ func (h *harness) replaySession(seed []byte, route, dumpDir string, maxDumps int
 			if cDigestErr != nil {
 				report.CDigestError = cDigestErr.Error()
 			}
-			report.CIncEqualsFresh = cIncDigest == cFresh.digest
+			report.CIncEqualsFresh = cDigestErr == nil && cIncDigest == cFresh.digest
 			report.GoFreshEqualsC = freshDigest == cFresh.digest
-			report.GoIncEqualsC = incDigest == cFresh.digest
+			report.GoIncEqualsCFresh = incDigest == cFresh.digest
+			report.GoIncEqualsCIncremental = cDigestErr == nil && incDigest == cIncDigest
 			report.CHasError = cFresh.hasError
+			report.GoIncHasError = incTree.RootNode().HasError()
+			report.CIncHasError = cTree.RootNode() != nil && cTree.RootNode().HasError()
+			goDigestAvailable := incDigest != "" && !strings.HasPrefix(incDigest, "error:")
+			goFreshDigestAvailable := freshDigest != "" && !strings.HasPrefix(freshDigest, "error:")
+			verdict := editsession.DecideD8(editsession.D8Input{
+				ErrReuse:               errReuse,
+				OldTreeHasError:        oldHasError,
+				GoIncrementalHasError:  report.GoIncHasError,
+				GoFreshHasError:        report.GoFreshHasError,
+				CIncrementalHasError:   report.CIncHasError,
+				CFreshHasError:         cFresh.hasError,
+				GoIncrementalDigest:    incDigest,
+				GoFreshDigest:          freshDigest,
+				CIncrementalDigest:     cIncDigest,
+				CFreshDigest:           cFresh.digest,
+				GoIncrementalAvailable: goDigestAvailable,
+				GoFreshAvailable:       goFreshDigestAvailable,
+				CIncrementalAvailable:  cDigestErr == nil,
+				CFreshAvailable:        true,
+			})
+			report.D8Comparison = string(verdict.Comparison)
+			report.D8Pass = verdict.Pass
+			if verdict.Comparison == editsession.D8ComparisonErrReuse {
+				report.GoIncEqualsC = report.GoIncEqualsCIncremental
+			} else {
+				report.GoIncEqualsC = report.GoIncEqualsCFresh
+			}
 			cFresh.tree.Close()
 
 			if !report.GoIncEqualsFresh {
-				oneStep := h.incrementalDiffers(current, next, route)
+				var oneStep bool
+				if verdict.Comparison == editsession.D8ComparisonErrReuse {
+					oneStep, _ = h.errReuseIncrementalCompare(current, next, route)
+				} else {
+					oneStep = h.incrementalDiffers(current, next, route)
+				}
 				report.OneStepReproduces = &oneStep
 			}
-			if dumpDir != "" && !report.GoIncEqualsFresh && dumps < maxDumps {
-				dumps++
-				report.Dumped = h.dumpStep(dumpDir, "inv", step, current, next)
-			} else if dumpDir != "" && report.GoIncEqualsFresh && !report.GoFreshEqualsC && !dumpedParity {
-				dumpedParity = true
-				report.Dumped = h.dumpStep(dumpDir, "parity", step, current, next)
+			incFails, freshFails := d8FailureSides(verdict)
+			if dumpDir != "" {
+				switch dumpKind(incFails, freshFails, dumps, maxDumps, dumpedParity) {
+				case "inv":
+					dumps++
+					report.Dumped = h.dumpStep(dumpDir, "inv", step, current, next)
+				case "parity":
+					dumpedParity = true
+					report.Dumped = h.dumpStep(dumpDir, "parity", step, current, next)
+				}
 			}
 			reports = append(reports, report)
 			freshTree.Release()
@@ -994,6 +1245,79 @@ func (h *harness) replaySession(seed []byte, route, dumpDir string, maxDumps int
 	tree.Release()
 	cTree.Close()
 	return reports
+}
+
+// dumpKind chooses the dump for one step: "inv" for an incremental-side
+// failure while invariant dumps remain, "parity" for a fresh-only failure
+// while the parity slot remains, and "" otherwise. A step failing on both
+// sides never takes the parity slot, so -max-dumps 0 suppresses invariant
+// triage and the first fresh-only failure still gets the parity dump. The
+// caller updates dumps after "inv" and dumpedParity after "parity".
+func dumpKind(incFails, freshFails bool, dumps, maxDumps int, dumpedParity bool) string {
+	if incFails && dumps < maxDumps {
+		return "inv"
+	}
+	if freshFails && !incFails && !dumpedParity {
+		return "parity"
+	}
+	return ""
+}
+
+// d8FailureSides reports which counterpart side of a D8 verdict failed:
+// the incremental side, the fresh side, or both.
+func d8FailureSides(verdict editsession.D8Verdict) (incFails, freshFails bool) {
+	for _, failed := range verdict.FailedComparisons {
+		switch failed {
+		case "go_incremental_equals_go_fresh", "go_incremental_equals_c_incremental", "go_incremental_error_agrees_c_incremental":
+			incFails = true
+		case "go_fresh_equals_c_fresh", "go_fresh_error_agrees_c_fresh":
+			freshFails = true
+		}
+	}
+	if len(verdict.Missing) > 0 && !verdict.Pass {
+		// A missing required digest fails its whole side; dump selection
+		// treats a missing incremental digest as an incremental failure
+		// and any other missing digest as a fresh failure.
+		for _, missing := range verdict.Missing {
+			if missing == "c_incremental_digest" || missing == "go_incremental_digest" {
+				incFails = true
+			} else {
+				freshFails = true
+			}
+		}
+	}
+	return incFails, freshFails
+}
+
+// sessionTriageClass maps a replayed step to its triage finding using the
+// shared D8 verdict: "" for no finding (including a permitted ErrReuse C
+// split), "invariant" when the incremental counterpart comparison failed,
+// and "edited-parity" when only the fresh counterpart failed. Reports
+// without a recorded D8 comparison fall back to the literal Go-versus-Go
+// observation, which remains available as an explicit diagnostic.
+func sessionTriageClass(step StepReport) string {
+	if step.D8Comparison == "" {
+		if !step.GoIncEqualsFresh {
+			return "invariant"
+		}
+		if !step.GoFreshEqualsC {
+			return "edited-parity"
+		}
+		return ""
+	}
+	if step.D8Pass {
+		return ""
+	}
+	if step.D8Comparison == string(editsession.D8ComparisonErrReuse) {
+		if step.GoIncEqualsCIncremental && step.GoIncHasError == step.CIncHasError {
+			return "edited-parity"
+		}
+		return "invariant"
+	}
+	if !step.GoIncEqualsFresh {
+		return "invariant"
+	}
+	return "edited-parity"
 }
 
 func (h *harness) dumpStep(dir, kind string, step int, before, after []byte) string {
@@ -1023,13 +1347,136 @@ func (h *harness) incrementalCompare(before, after []byte, route string) (differ
 	return ok && inc != fresh, ok
 }
 
+// errReuseIncrementalInteresting reports whether a verdict is an
+// incremental-side failure under the ErrReuse comparison. A permitted
+// split (Go incremental != Go fresh, matching C's own split) passes D8
+// and is not interesting, even though the Go-only predicate accepts it.
+func errReuseIncrementalInteresting(verdict editsession.D8Verdict) bool {
+	if verdict.Comparison != editsession.D8ComparisonErrReuse {
+		return false
+	}
+	incFails, _ := d8FailureSides(verdict)
+	return incFails
+}
+
+// errReuseIncrementalCompare parses before and after with Go and with
+// pinned C (fresh and incremental for each), applies DecideD8 with this
+// grammar's ErrReuse certificate, and reports whether the incremental
+// side fails under ErrReuse. ok is false when any parse or digest fails.
+func (h *harness) errReuseIncrementalCompare(before, after []byte, route string) (interesting, ok bool) {
+	start, oldEnd, newEnd := diffEdit(before, after)
+	parser, err := h.newParser(route)
+	if err != nil {
+		return false, false
+	}
+	oldTree, err := h.parseGo(parser, before, nil)
+	if err != nil || oldTree == nil {
+		return false, false
+	}
+	if reason := oldTree.ParseStopReason(); reason != gotreesitter.ParseStopAccepted {
+		oldTree.Release()
+		return false, false
+	}
+	oldHasError := oldTree.RootNode().HasError()
+	oldTree.Edit(gotreesitter.InputEdit{
+		StartByte: uint32(start), OldEndByte: uint32(oldEnd), NewEndByte: uint32(newEnd),
+		StartPoint: editsession.PointAt(before, start), OldEndPoint: editsession.PointAt(before, oldEnd),
+		NewEndPoint: editsession.PointAt(after, newEnd),
+	})
+	incTree, err := h.parseGo(parser, after, oldTree)
+	if incTree != oldTree {
+		oldTree.Release()
+	}
+	if err != nil || incTree == nil {
+		if incTree != nil {
+			incTree.Release()
+		}
+		return false, false
+	}
+	incDigest := goDigest(incTree, h.lang)
+	incHasError := incTree.RootNode().HasError()
+	incStop := incTree.ParseStopReason()
+	freshTree, err := h.parseGo(parser, after, nil)
+	if err != nil || freshTree == nil {
+		if freshTree != nil {
+			freshTree.Release()
+		}
+		incTree.Release()
+		return false, false
+	}
+	freshDigest := goDigest(freshTree, h.lang)
+	freshHasError := freshTree.RootNode().HasError()
+	freshStop := freshTree.ParseStopReason()
+	freshTree.Release()
+	incTree.Release()
+	if incStop != gotreesitter.ParseStopAccepted || freshStop != gotreesitter.ParseStopAccepted {
+		return false, false
+	}
+	if incDigest == "" || strings.HasPrefix(incDigest, "error:") || freshDigest == "" || strings.HasPrefix(freshDigest, "error:") {
+		return false, false
+	}
+	cOld := h.cParser.Parse(before, nil)
+	if cOld == nil || cOld.RootNode() == nil {
+		if cOld != nil {
+			cOld.Close()
+		}
+		return false, false
+	}
+	cEdit := sitter.InputEdit{
+		StartByte: uint(start), OldEndByte: uint(oldEnd), NewEndByte: uint(newEnd),
+		StartPosition: cPoint(editsession.PointAt(before, start)), OldEndPosition: cPoint(editsession.PointAt(before, oldEnd)),
+		NewEndPosition: cPoint(editsession.PointAt(after, newEnd)),
+	}
+	cOld.Edit(&cEdit)
+	cIncTree := h.cParser.Parse(after, cOld)
+	cOld.Close()
+	if cIncTree == nil || cIncTree.RootNode() == nil {
+		if cIncTree != nil {
+			cIncTree.Close()
+		}
+		return false, false
+	}
+	cIncDigest, cErr := cgoharness.COracleDeepDigest(cIncTree)
+	cIncHasError := cIncTree.RootNode().HasError()
+	cIncTree.Close()
+	if cErr != nil {
+		return false, false
+	}
+	cFresh, err := h.parseC(after)
+	if err != nil || cFresh == nil {
+		return false, false
+	}
+	cFreshDigest, cFreshHasError := cFresh.digest, cFresh.hasError
+	cFresh.tree.Close()
+	verdict := editsession.DecideD8(editsession.D8Input{
+		ErrReuse:               h.errReuseCertified(),
+		OldTreeHasError:        oldHasError,
+		GoIncrementalHasError:  incHasError,
+		GoFreshHasError:        freshHasError,
+		CIncrementalHasError:   cIncHasError,
+		CFreshHasError:         cFreshHasError,
+		GoIncrementalDigest:    incDigest,
+		GoFreshDigest:          freshDigest,
+		CIncrementalDigest:     cIncDigest,
+		CFreshDigest:           cFreshDigest,
+		GoIncrementalAvailable: true,
+		GoFreshAvailable:       true,
+		CIncrementalAvailable:  true,
+		CFreshAvailable:        true,
+	})
+	return errReuseIncrementalInteresting(verdict), true
+}
+
 // incrementalDigests parses before fresh, applies the single edit that turns
 // before into after, reparses incrementally, and returns the digests of the
 // incremental tree and of a fresh parse of after. ok is false when a parse
 // fails or does not stop at an accepted state.
 func (h *harness) incrementalDigests(before, after []byte, route string) (incDigest, freshDigest string, ok bool) {
 	start, oldEnd, newEnd := diffEdit(before, after)
-	parser := h.newParser(route)
+	parser, err := h.newParser(route)
+	if err != nil {
+		return "", "", false
+	}
 	oldTree, err := h.parseGo(parser, before, nil)
 	if err != nil || oldTree == nil {
 		return "", "", false
@@ -1121,36 +1568,33 @@ func (h *harness) minimizeChain(seed []byte, step int, route string, maxTests in
 	}
 	recorded := recordSessionEdits(seed, step)
 	result := ChainMinResult{}
-	started := time.Now()
-	deadline := started.Add(timeout)
-	tests := 0
+	budget := newShrinkBudget(maxTests, timeout)
 	tryChain := func(start []byte, edits []ChainEdit) bool {
-		if tests >= maxTests || time.Now().After(deadline) {
+		if !budget.enter() {
 			result.BudgetExceeded = true
 			return false
 		}
-		tests++
 		differs, ok := h.chainDiffers(start, edits, route)
 		return ok && differs
 	}
 
-	// Work from the full prefix back toward the last edit. The first match is
-	// the smallest suffix length that still needs incremental history.
-	for k := step; k >= 1; k-- {
-		first := recorded[step-k]
-		edits := recordedChainEdits(recorded[step-k:])
-		if tryChain(first.Before, edits) {
-			result.K = k
-			result.Start = append([]byte(nil), first.Before...)
-			result.Edits = edits
-			break
-		}
-		if result.BudgetExceeded {
-			break
-		}
-	}
-	result.Tests = tests
-	if result.K == 0 {
+	// Ascending linear search: the first reproducing suffix is the
+	// shortest one. Reproduction need not be monotonic, so every smaller
+	// suffix is tested first. K keeps this original suffix length even
+	// after later shrinking drops edits from the chain.
+	k, found, completed := shortestSuffix(step, recorded, budget.exhausted, func(first recordedChainEdit, edits []ChainEdit) bool {
+		return tryChain(first.Before, edits)
+	})
+	result.BudgetExceeded = budget.exhausted()
+	result.Tests = budget.tests
+	if found {
+		result.K = k
+		result.Start = append([]byte(nil), recorded[step-k].Before...)
+		result.Edits = recordedChainEdits(recorded[step-k:])
+	} else if !completed {
+		result.Error = "shrink budget exhausted before the shortest failing suffix was verified; no shortest-suffix claim is made"
+		return result, nil
+	} else {
 		result.Error = "no failing edit chain found at the requested session step"
 		return result, nil
 	}
@@ -1165,11 +1609,6 @@ func (h *harness) minimizeChain(seed []byte, step int, route string, maxTests in
 			offset += len(part)
 		}
 		interesting := func(candidate []chainChar) bool {
-			if tests >= maxTests || time.Now().After(deadline) {
-				result.BudgetExceeded = true
-				return false
-			}
-			tests++
 			candidateText, candidateEdits, ok := chainTextAfterRemovals(src, edits, candidate)
 			if !ok {
 				return false
@@ -1177,7 +1616,7 @@ func (h *harness) minimizeChain(seed []byte, step int, route string, maxTests in
 			differs, valid := h.chainDiffers(candidateText, candidateEdits, route)
 			return valid && differs
 		}
-		units = ddmin(units, interesting)
+		units = ddmin(units, interesting, budget)
 		candidateText, candidateEdits, ok := chainTextAfterRemovals(src, edits, units)
 		if !ok {
 			return src, edits
@@ -1190,7 +1629,7 @@ func (h *harness) minimizeChain(seed []byte, step int, route string, maxTests in
 	for {
 		beforeText, beforeCount := len(startText), len(chain)
 		startText, chain = shrinkStart(startText, chain)
-		if len(chain) <= 1 || result.BudgetExceeded {
+		if len(chain) <= 1 || budget.exhausted() {
 			break
 		}
 		indexes := make([]int, len(chain)-1)
@@ -1198,11 +1637,6 @@ func (h *harness) minimizeChain(seed []byte, step int, route string, maxTests in
 			indexes[i] = i
 		}
 		interestingEdits := func(kept []int) bool {
-			if tests >= maxTests || time.Now().After(deadline) {
-				result.BudgetExceeded = true
-				return false
-			}
-			tests++
 			candidate := dropChainEdits(chain, kept)
 			if candidate == nil {
 				return false
@@ -1210,11 +1644,11 @@ func (h *harness) minimizeChain(seed []byte, step int, route string, maxTests in
 			differs, ok := h.chainDiffers(startText, candidate, route)
 			return ok && differs
 		}
-		kept := ddmin(indexes, interestingEdits)
+		kept := ddmin(indexes, interestingEdits, budget)
 		if candidate := dropChainEdits(chain, kept); candidate != nil {
 			chain = candidate
 		}
-		if result.BudgetExceeded || (len(startText) == beforeText && len(chain) == beforeCount) {
+		if budget.exhausted() || (len(startText) == beforeText && len(chain) == beforeCount) {
 			break
 		}
 	}
@@ -1223,8 +1657,27 @@ func (h *harness) minimizeChain(seed []byte, step int, route string, maxTests in
 	result.Edits = chain
 	result.BeforeBytes = len(startText)
 	result.AfterBytes = len(applyChain(startText, chain))
-	result.Tests = tests
+	result.BudgetExceeded = budget.exhausted()
+	result.Tests = budget.tests
 	return result, nil
+}
+
+// shortestSuffix tests suffixes of the recorded chain in ascending length
+// order and stops at the first that try reproduces. completed is false when
+// stopped reported exhaustion before a match: no shortest-suffix claim may
+// be made then, as distinct from exhausting every suffix.
+func shortestSuffix(step int, recorded []recordedChainEdit, stopped func() bool, try func(first recordedChainEdit, edits []ChainEdit) bool) (k int, found bool, completed bool) {
+	for k := 1; k <= step; k++ {
+		if stopped != nil && stopped() {
+			return 0, false, false
+		}
+		first := recorded[step-k]
+		edits := recordedChainEdits(recorded[step-k:])
+		if try(first, edits) {
+			return k, true, true
+		}
+	}
+	return 0, false, true
 }
 
 type chainChar struct {
@@ -1261,7 +1714,10 @@ func recordedChainEdits(recorded []recordedChainEdit) []ChainEdit {
 }
 
 func (h *harness) chainDiffers(start []byte, edits []ChainEdit, route string) (differs, ok bool) {
-	parser := h.newParser(route)
+	parser, err := h.newParser(route)
+	if err != nil {
+		return false, false
+	}
 	tree, err := h.parseGo(parser, start, nil)
 	if err != nil || tree == nil {
 		if tree != nil {
@@ -1415,26 +1871,65 @@ func dropChainEdits(edits []ChainEdit, kept []int) []ChainEdit {
 	return out
 }
 
+// removeChainEdit drops edits[index] and translates every following edit
+// into the candidate text without it. The affected interval is the removed
+// edit's replacement bytes, tracked in the original evolving text: an
+// intervening edit wholly before it moves the interval, so a later edit is
+// always tested against where the omitted bytes now sit, never against
+// their stale coordinates. Boundary behavior is defined as follows: an
+// insertion at the interval start stays before it, and an insertion at its
+// end moves after the restored old bytes. For a zero-length interval (the
+// removed edit was a deletion) an insertion at the point, or an edit
+// spanning it, is ambiguous and rejected conservatively.
 func removeChainEdit(edits []ChainEdit, index int) ([]ChainEdit, bool) {
 	if index < 0 || index >= len(edits)-1 {
 		return nil, false
 	}
 	removed := edits[index]
-	postStart := removed.Start
-	postEnd := postStart + len(removed.Replacement)
+	if removed.Start < 0 || removed.OldEnd < removed.Start {
+		return nil, false
+	}
+	// Residual offset between the original text (removed edit applied)
+	// and the candidate text (removed edit omitted) after the interval.
 	delta := (removed.OldEnd - removed.Start) - len(removed.Replacement)
+	aStart := removed.Start
+	aEnd := aStart + len(removed.Replacement)
 	out := append([]ChainEdit(nil), edits...)
 	for i := index + 1; i < len(out); i++ {
 		next := &out[i]
-		if next.Start < postEnd && next.OldEnd > postStart {
+		start, oldEnd := next.Start, next.OldEnd
+		if start < 0 || oldEnd < start {
 			return nil, false
 		}
-		if next.Start == next.OldEnd && next.Start > postStart && next.Start < postEnd {
+		if aStart == aEnd {
+			if start == oldEnd && start == aStart {
+				return nil, false
+			}
+			if start < aStart && oldEnd > aStart {
+				return nil, false
+			}
+		} else if start < aEnd && oldEnd > aStart {
+			// Overlap with the affected interval, including an insertion
+			// strictly inside it.
 			return nil, false
 		}
-		if next.Start >= postEnd {
+		editDelta := len(next.Replacement) - (oldEnd - start)
+		switch {
+		case oldEnd <= aStart:
+			// Wholly before the interval: candidate offsets are unchanged,
+			// and the interval advances in the original evolving text.
+			aStart += editDelta
+			aEnd += editDelta
+		case start >= aEnd:
+			// Wholly after the interval: translate by the original
+			// removal delta; the interval does not move.
 			next.Start += delta
 			next.OldEnd += delta
+		default:
+			return nil, false
+		}
+		if next.Start < 0 || next.OldEnd < next.Start {
+			return nil, false
 		}
 	}
 	out = append(out[:index], out[index+1:]...)
@@ -1469,9 +1964,24 @@ type editUnit struct {
 }
 
 func (h *harness) minimizeIncremental(before, after []byte, route string, maxTests int, timeout time.Duration) IncMinResult {
+	return h.minimizeIncrementalWith(before, after, route, maxTests, timeout, h.incrementalCompare)
+}
+
+// minimizeIncrementalErrReuse shrinks an ErrReuse incremental failure with
+// the D8-aware predicate, so a candidate where Go reproduces C's own
+// incremental/fresh split (which D8 permits) is not kept as a witness.
+func (h *harness) minimizeIncrementalErrReuse(before, after []byte, route string, maxTests int, timeout time.Duration) IncMinResult {
+	return h.minimizeIncrementalWith(before, after, route, maxTests, timeout, h.errReuseIncrementalCompare)
+}
+
+func (h *harness) minimizeIncrementalWith(before, after []byte, route string, maxTests int, timeout time.Duration, compare func(before, after []byte, route string) (bool, bool)) IncMinResult {
 	start := time.Now()
+	resolved, err := resolveRoute(route)
+	if err == nil {
+		route = resolved
+	}
 	res := IncMinResult{Grammar: h.name, Route: route, OrigBytes: len(before)}
-	differs, ok := h.incrementalCompare(before, after, route)
+	differs, ok := compare(before, after, route)
 	if !ok || !differs {
 		res.Before, res.After = before, after
 		res.BeforeText, res.AfterText = string(before), string(after)
@@ -1503,38 +2013,35 @@ func (h *harness) minimizeIncremental(before, after []byte, route string, maxTes
 		a := append(append(append([]byte(nil), pre...), inserted...), suf...)
 		return b, a
 	}
-	deadline := start.Add(timeout)
-	tests := 0
+	budget := newShrinkBudget(maxTests, timeout)
 	interesting := func(us []editUnit) bool {
-		if tests >= maxTests || time.Now().After(deadline) {
-			res.BudgetExceed = true
-			return false
-		}
-		tests++
 		b, a := build(us)
-		d, ok := h.incrementalCompare(b, a, route)
+		d, ok := compare(b, a, route)
 		return ok && d
 	}
 	// Coarse pass over lines first: group units into line-sized chunks.
-	units = shrinkEditUnits(units, interesting)
+	units = shrinkEditUnits(units, interesting, budget)
 	b, a := build(units)
 	res.Before, res.After = b, a
 	res.BeforeText, res.AfterText = string(b), string(a)
 	res.MinBytes = len(b)
-	res.Tests = tests
+	res.BudgetExceed = budget.exhausted()
 	if c, err := h.parseC(a); err == nil {
+		budget.account()
 		res.CHasError = c.hasError
 		if incDigest, freshDigest, ok := h.incrementalDigests(b, a, route); ok {
+			budget.account()
 			res.GoIncMatch = incDigest == c.digest
 			res.GoFreshMatch = freshDigest == c.digest
 		}
 		c.tree.Close()
 	}
+	res.Tests = budget.tests
 	res.Elapsed = time.Since(start).String()
 	return res
 }
 
-func shrinkEditUnits(units []editUnit, interesting func([]editUnit) bool) []editUnit {
+func shrinkEditUnits(units []editUnit, interesting func([]editUnit) bool, budget *shrinkBudget) []editUnit {
 	// Group into lines for the first pass.
 	var lines [][]editUnit
 	var line []editUnit
@@ -1555,8 +2062,11 @@ func shrinkEditUnits(units []editUnit, interesting func([]editUnit) bool) []edit
 		}
 		return out
 	}
-	lines = ddmin(lines, func(ls [][]editUnit) bool { return interesting(flatten(ls)) })
-	return ddmin(flatten(lines), interesting)
+	lines = ddmin(lines, func(ls [][]editUnit) bool { return interesting(flatten(ls)) }, budget)
+	if budget.exhausted() {
+		return flatten(lines)
+	}
+	return ddmin(flatten(lines), interesting, budget)
 }
 
 // ---------------------------------------------------------------------------
@@ -1565,6 +2075,7 @@ func shrinkEditUnits(units []editUnit, interesting func([]editUnit) bool) []edit
 type receiptFile struct {
 	Path         string `json:"path"`
 	SourceSHA256 string `json:"source_sha256"`
+	Bytes        int64  `json:"bytes"`
 	Pass         bool   `json:"pass"`
 }
 
@@ -1576,6 +2087,7 @@ type receiptDoc struct {
 		Files []struct {
 			Path   string `json:"path"`
 			SHA256 string `json:"sha256"`
+			Bytes  int64  `json:"bytes"`
 		} `json:"files"`
 	} `json:"corpus"`
 	FreshParity struct {
@@ -1587,6 +2099,7 @@ type receiptDoc struct {
 	} `json:"incremental_parity"`
 	InvariantGate struct {
 		IncrementalFreshFailures int `json:"incremental_fresh_failures"`
+		D8ErrReuseFailures       int `json:"d8_err_reuse_failures"`
 	} `json:"invariant_gate"`
 }
 
@@ -1600,6 +2113,63 @@ func receiptGrammarName(path string) (string, error) {
 		return "", fmt.Errorf("decode receipt %s: %w", path, err)
 	}
 	return doc.Grammar.Name, nil
+}
+
+// loadReceipt reads a receipt and verifies it names this harness's grammar.
+// Every receipt-backed mode goes through here so a receipt for another
+// grammar cannot be checked against this grammar's corpus.
+func (h *harness) loadReceipt(path string) (receiptDoc, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return receiptDoc{}, err
+	}
+	var doc receiptDoc
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return receiptDoc{}, fmt.Errorf("decode receipt %s: %w", path, err)
+	}
+	if doc.Grammar.Name == "" {
+		return receiptDoc{}, fmt.Errorf("decode receipt %s: grammar name missing (unavailable evidence)", path)
+	}
+	if doc.Grammar.Name != h.name {
+		return receiptDoc{}, fmt.Errorf("receipt grammar %q does not match harness grammar %q", doc.Grammar.Name, h.name)
+	}
+	return doc, nil
+}
+
+// readReceiptCorpusFile reads one corpus file named by a receipt and
+// verifies it against the receipt's expected identity: the path must stay
+// confined under corpus/<grammar> (including through symlinks), an expected
+// SHA-256 must be present (a missing hash is explicit unavailable evidence,
+// never a silent pass), the bytes must match it, and the byte count must
+// match when the receipt records one.
+func readReceiptCorpusFile(corpusRoot, grammar, rel, wantSHA string, wantBytes int64) ([]byte, error) {
+	path, err := corpusFilePath(corpusRoot, grammar, rel)
+	if err != nil {
+		return nil, err
+	}
+	base := filepath.Join(corpusRoot, grammar)
+	if resolvedBase, err := filepath.EvalSymlinks(base); err == nil {
+		if resolvedPath, err := filepath.EvalSymlinks(path); err == nil {
+			inside, err := filepath.Rel(resolvedBase, resolvedPath)
+			if err != nil || inside == ".." || strings.HasPrefix(inside, ".."+string(filepath.Separator)) {
+				return nil, fmt.Errorf("receipt path %q leaves the corpus directory", rel)
+			}
+		}
+	}
+	if strings.TrimSpace(wantSHA) == "" {
+		return nil, fmt.Errorf("corpus file %s: expected sha256 unavailable (receipt records no source sha256)", rel)
+	}
+	src, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if got := sha256Hex(src); !strings.EqualFold(got, wantSHA) {
+		return nil, fmt.Errorf("corpus file %s sha256 %s, receipt says %s", rel, got, wantSHA)
+	}
+	if wantBytes > 0 && int64(len(src)) != wantBytes {
+		return nil, fmt.Errorf("corpus file %s is %d bytes, receipt says %d bytes", rel, len(src), wantBytes)
+	}
+	return src, nil
 }
 
 // TriageRow is one triage finding.
@@ -1625,27 +2195,12 @@ type TriageRow struct {
 }
 
 func (h *harness) triage(cfg config, enc *json.Encoder) error {
-	data, err := os.ReadFile(cfg.receipt)
+	doc, err := h.loadReceipt(cfg.receipt)
 	if err != nil {
 		return err
 	}
-	var doc receiptDoc
-	if err := json.Unmarshal(data, &doc); err != nil {
-		return fmt.Errorf("decode receipt: %w", err)
-	}
-	readCorpus := func(rel, want string) ([]byte, error) {
-		path, err := corpusFilePath(cfg.corpus, h.name, rel)
-		if err != nil {
-			return nil, err
-		}
-		src, err := os.ReadFile(path)
-		if err != nil {
-			return nil, err
-		}
-		if want != "" && sha256Hex(src) != want {
-			return nil, fmt.Errorf("corpus file %s sha256 %s, receipt says %s", rel, sha256Hex(src), want)
-		}
-		return src, nil
+	readCorpus := func(rel, want string, wantBytes int64) ([]byte, error) {
+		return readReceiptCorpusFile(cfg.corpus, h.name, rel, want, wantBytes)
 	}
 	dump := cfg.dumpDir
 	if dump == "" {
@@ -1656,7 +2211,7 @@ func (h *harness) triage(cfg config, enc *json.Encoder) error {
 		if file.Pass {
 			continue
 		}
-		src, err := readCorpus(file.Path, file.SourceSHA256)
+		src, err := readCorpus(file.Path, file.SourceSHA256, file.Bytes)
 		if err != nil {
 			if encErr := enc.Encode(TriageRow{Grammar: h.name, Kind: "fresh", File: file.Path, Class: "corpus-error", Note: err.Error()}); encErr != nil {
 				return encErr
@@ -1670,18 +2225,18 @@ func (h *harness) triage(cfg config, enc *json.Encoder) error {
 		}
 	}
 	// Session: only when the incremental gate failed.
-	if doc.IncrementalParity.Status != "fail" && doc.InvariantGate.IncrementalFreshFailures == 0 {
+	if doc.IncrementalParity.Status != "fail" && doc.InvariantGate.IncrementalFreshFailures == 0 && doc.InvariantGate.D8ErrReuseFailures == 0 {
 		return nil
 	}
 	if len(doc.Corpus.Files) == 0 {
 		return nil
 	}
 	seedPath := doc.Corpus.Files[0].Path
-	seed, err := readCorpus(seedPath, doc.Corpus.Files[0].SHA256)
+	seed, err := readCorpus(seedPath, doc.Corpus.Files[0].SHA256, doc.Corpus.Files[0].Bytes)
 	if err != nil {
 		return enc.Encode(TriageRow{Grammar: h.name, Kind: "session", File: seedPath, Class: "corpus-error", Note: err.Error()})
 	}
-	route := h.receiptRoute()
+	route := "default"
 	steps := h.replaySession(seed, route, dump, cfg.maxDumps)
 	for _, step := range steps {
 		if step.Error != "" {
@@ -1707,10 +2262,18 @@ func (h *harness) triage(cfg config, enc *json.Encoder) error {
 			}
 			continue
 		}
-		if !step.GoIncEqualsFresh {
+		if sessionTriageClass(step) == "" {
+			continue
+		}
+		if sessionTriageClass(step) == "invariant" {
 			row := TriageRow{Grammar: h.name, Kind: "invariant", File: seedPath, Step: step.Step, OneStep: step.OneStepReproduces, CHasError: step.CHasError, OrigBytes: len(before)}
 			if step.OneStepReproduces != nil && *step.OneStepReproduces {
-				inc := h.minimizeIncremental(before, after, route, cfg.maxTests, cfg.timeout)
+				var inc IncMinResult
+				if step.D8Comparison == string(editsession.D8ComparisonErrReuse) {
+					inc = h.minimizeIncrementalErrReuse(before, after, route, cfg.maxTests, cfg.timeout)
+				} else {
+					inc = h.minimizeIncremental(before, after, route, cfg.maxTests, cfg.timeout)
+				}
 				row.IncMin = &inc
 				row.MinBytes = inc.MinBytes
 				row.Class = "invariant:one-step"
@@ -1722,6 +2285,8 @@ func (h *harness) triage(cfg config, enc *json.Encoder) error {
 				} else {
 					row.Note = fmt.Sprintf("write shrunk step: %v %v", errBefore, errAfter)
 				}
+			} else if step.D8Comparison == string(editsession.D8ComparisonErrReuse) {
+				row.Class = "invariant:incremental-c-mismatch"
 			} else {
 				row.Class = "invariant:needs-history"
 			}
@@ -1850,7 +2415,11 @@ func (h *harness) recoveryEquiv(src []byte, label string) RecoveryEquiv {
 	}
 	defer c.tree.Close()
 	res.CHasError = c.hasError
-	parser := h.newParser("default")
+	parser, err := h.newParser("default")
+	if err != nil {
+		res.Error = err.Error()
+		return res
+	}
 	tree, err := h.parseGo(parser, src, nil)
 	if err != nil || tree == nil {
 		res.Error = fmt.Sprintf("Go parse: %v", err)
@@ -1879,104 +2448,93 @@ func (h *harness) recoveryEquiv(src []byte, label string) RecoveryEquiv {
 	return res
 }
 
+// recoveryRowDecision decides what recoveryEquivMode does with one scored
+// text. A failed evaluation (r.Error, including a C parse failure whose
+// CHasError is still false) is unavailable evidence and is handled before
+// any filtering; a successfully parsed clean C tree remains intentionally
+// excluded from recovery scoring; only error trees are emitted.
+func recoveryRowDecision(r RecoveryEquiv) (emit bool, unavailable bool) {
+	if r.Error != "" {
+		return false, true
+	}
+	if !r.CHasError {
+		return false, false
+	}
+	return true, false
+}
+
 // recoveryEquivMode scores every sampled fresh-parity file of a receipt on
-// which C reports an error, plus every file given by -in (a glob).
+// which C reports an error, plus every file given by -in (a glob). Receipt
+// files are authenticated against the receipt before scoring. Read, glob,
+// and evaluation failures are counted as unavailable inputs, summarized on
+// stderr (preserving the JSONL shape on stdout), and the first such failure
+// is returned after the remaining rows are emitted.
 func (h *harness) recoveryEquivMode(cfg config, enc *json.Encoder) error {
+	var expected, read, compared, errorTrees, unavailable int
+	var firstErr error
+	defer func() {
+		fmt.Fprintf(os.Stderr, "recovery-equiv: expected=%d read=%d compared=%d error_trees=%d unavailable=%d\n", expected, read, compared, errorTrees, unavailable)
+	}()
+	score := func(src []byte, label string) error {
+		r := h.recoveryEquiv(src, label)
+		emit, isUnavailable := recoveryRowDecision(r)
+		if isUnavailable {
+			unavailable++
+			if firstErr == nil {
+				firstErr = fmt.Errorf("recovery evaluation for %s failed: %s", label, r.Error)
+			}
+			return nil
+		}
+		compared++
+		if !emit {
+			return nil
+		}
+		errorTrees++
+		return enc.Encode(r)
+	}
 	if cfg.receipt != "" {
-		data, err := os.ReadFile(cfg.receipt)
+		doc, err := h.loadReceipt(cfg.receipt)
 		if err != nil {
 			return err
 		}
-		var doc receiptDoc
-		if err := json.Unmarshal(data, &doc); err != nil {
-			return err
-		}
 		for _, file := range doc.FreshParity.Files {
-			path, err := corpusFilePath(cfg.corpus, h.name, file.Path)
+			expected++
+			src, err := readReceiptCorpusFile(cfg.corpus, h.name, file.Path, file.SourceSHA256, file.Bytes)
 			if err != nil {
+				unavailable++
+				if firstErr == nil {
+					firstErr = err
+				}
 				continue
 			}
-			src, err := os.ReadFile(path)
-			if err != nil {
-				continue
-			}
-			r := h.recoveryEquiv(src, file.Path)
-			if !r.CHasError {
-				continue
-			}
-			if err := enc.Encode(r); err != nil {
+			read++
+			if err := score(src, file.Path); err != nil {
 				return err
 			}
 		}
 	}
 	if cfg.in != "" {
-		matches, _ := filepath.Glob(cfg.in)
+		matches, err := filepath.Glob(cfg.in)
+		if err != nil {
+			return fmt.Errorf("glob %q: %w", cfg.in, err)
+		}
 		for _, m := range matches {
+			expected++
 			src, err := os.ReadFile(m)
 			if err != nil {
+				unavailable++
+				if firstErr == nil {
+					firstErr = err
+				}
 				continue
 			}
-			r := h.recoveryEquiv(src, filepath.Base(m))
-			if !r.CHasError {
-				continue
-			}
-			if err := enc.Encode(r); err != nil {
+			read++
+			if err := score(src, filepath.Base(m)); err != nil {
 				return err
 			}
 		}
 	}
-	return nil
-}
-
-// RouteMinResult reports one shrink that keeps a compact-route decline.
-type RouteMinResult struct {
-	Grammar    string `json:"grammar"`
-	Reason     string `json:"reason"`
-	Reproduced bool   `json:"reproduced"`
-	OrigBytes  int    `json:"orig_bytes"`
-	MinBytes   int    `json:"min_bytes"`
-	Tests      int    `json:"tests"`
-	Input      []byte `json:"-"`
-	InputText  string `json:"input"`
-	Decline    string `json:"decline_reason,omitempty"`
-}
-
-// compactDecline parses src on the compact route and returns the decline
-// reason, or "" when the route accepted.
-func (h *harness) compactDecline(src []byte) string {
-	parser := h.newParser("compact")
-	tree, err := h.parseGo(parser, src, nil)
-	if tree != nil {
-		defer tree.Release()
-	}
-	if err != nil || tree == nil {
-		return ""
-	}
-	return ""
-}
-
-// minimizeRouteDecline shrinks src while the compact route still declines
-// with a reason containing want. No C parse is needed.
-func (h *harness) minimizeRouteDecline(src []byte, want string, maxTests int, timeout time.Duration) RouteMinResult {
-	res := RouteMinResult{Grammar: h.name, Reason: want, OrigBytes: len(src)}
-	first := h.compactDecline(src)
-	if !strings.Contains(first, want) {
-		res.Input, res.InputText, res.MinBytes, res.Decline = src, string(src), len(src), first
-		return res
-	}
-	res.Reproduced = true
-	deadline := time.Now().Add(timeout)
-	tests := 0
-	min := shrinkBytes(src, func(candidate []byte) bool {
-		if tests >= maxTests || time.Now().After(deadline) {
-			return false
-		}
-		tests++
-		return strings.Contains(h.compactDecline(candidate), want)
-	})
-	res.Input, res.InputText, res.MinBytes, res.Tests = min, string(min), len(min), tests
-	res.Decline = h.compactDecline(min)
-	return res
+	return firstErr
 }
 
 // corpusFilePath joins a receipt's relative path under root/grammar and
@@ -1999,39 +2557,44 @@ type ReceiptFileCheck struct {
 	CHasError    bool   `json:"c_has_error"`
 	DefaultMatch bool   `json:"default_match"`
 	CompactMatch bool   `json:"compact_match"`
+	CompactRoute string `json:"compact_route,omitempty"`
 	Error        string `json:"error,omitempty"`
 }
 
 // receiptCheck re-checks every sampled fresh-parity file of one receipt,
 // passing or failing, so an experiment can count both fixes and regressions.
+// Each source is authenticated against the receipt (grammar, confined path,
+// SHA-256, byte count) before it is parsed. An unreadable or mismatching
+// source emits a failed row, the remaining rows are still emitted, and the
+// aggregate failure is returned afterwards.
 func (h *harness) receiptCheck(cfg config, enc *json.Encoder) error {
-	data, err := os.ReadFile(cfg.receipt)
+	doc, err := h.loadReceipt(cfg.receipt)
 	if err != nil {
 		return err
 	}
-	var doc receiptDoc
-	if err := json.Unmarshal(data, &doc); err != nil {
-		return fmt.Errorf("decode receipt: %w", err)
-	}
+	failures := 0
 	for _, file := range doc.FreshParity.Files {
-		row := ReceiptFileCheck{Grammar: h.name, File: file.Path, ReceiptPass: file.Pass}
-		path, err := corpusFilePath(cfg.corpus, h.name, file.Path)
-		var src []byte
-		if err == nil {
-			src, err = os.ReadFile(path)
-		}
+		row := ReceiptFileCheck{Grammar: h.name, File: file.Path, ReceiptPass: file.Pass, CompactRoute: "unavailable"}
+		src, err := readReceiptCorpusFile(cfg.corpus, h.name, file.Path, file.SourceSHA256, file.Bytes)
 		if err != nil {
 			row.Error = err.Error()
+			failures++
 		} else {
 			check := h.check(src)
 			row.CHasError = check.CHasError
 			row.DefaultMatch = check.Default.Match
-			row.CompactMatch = check.Compact.Match
+			row.CompactMatch = false
 			row.Error = check.CError
+			if check.CError != "" {
+				failures++
+			}
 		}
 		if err := enc.Encode(row); err != nil {
 			return err
 		}
+	}
+	if failures > 0 {
+		return fmt.Errorf("receipt-check: %d of %d files unavailable or mismatched", failures, len(doc.FreshParity.Files))
 	}
 	return nil
 }
@@ -2041,7 +2604,7 @@ func (h *harness) triageFresh(src []byte, cfg config, minPath string) TriageRow 
 	check := h.check(src)
 	row.Routes = check.Routes
 	row.CHasError = check.CHasError
-	if check.Routes == "both-match" {
+	if check.Default.Match {
 		row.Class = "no-longer-reproduces"
 		row.MinBytes = len(src)
 		return row
@@ -2059,9 +2622,6 @@ func (h *harness) triageFresh(src []byte, cfg config, minPath string) TriageRow 
 	row.Check = &minCheck
 	row.MinRoutes = res.Check.Routes
 	outcome := res.Check.Default
-	if res.Route == "compact" {
-		outcome = res.Check.Compact
-	}
 	row.Class = classify(res.Check.CHasError, outcome)
 	row.Leaf = outcome.Leaf
 	if res.BudgetExceed {

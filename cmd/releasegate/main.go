@@ -16,9 +16,8 @@ import (
 const losAngelesZone = "America/Los_Angeles"
 
 var (
-	releaseVersionPattern       = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-rc\.([1-9][0-9]*))?$`)
-	shaPattern                  = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	signedSporeReceiptIDPattern = regexp.MustCompile(`^hypha-receipt:([0-9]{4}-[0-9]{2}-[0-9]{2}):([a-z0-9][a-z0-9-]*)$`)
+	releaseVersionPattern = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-rc\.([1-9][0-9]*))?$`)
+	shaPattern            = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	// ci.yml names each run "ci [tier: light|heavy] ...". A release needs the
 	// heavy tier: the light tier, which pull requests run, skips the race,
 	// cgo, timing and wasm gates.
@@ -107,6 +106,7 @@ type validationResult struct {
 	Summary     string
 	PolicyFacts policyFacts
 	CIRun       ciRunEvidence
+	Receipt     receiptEvidence
 }
 
 func main() {
@@ -150,9 +150,16 @@ func main() {
 		fmt.Fprintf(os.Stderr, "release evidence failed: %v\n", err)
 		os.Exit(1)
 	}
+	if !result.Receipt.Valid && result.Receipt.Reason != "" {
+		fmt.Fprintf(os.Stderr, "release receipt rejected: %s\n", result.Receipt.Reason)
+	}
 }
 
 func collectReleaseEvidence(input validationInput) (validationResult, error) {
+	return collectReleaseEvidenceWithVerifier(input, productionReceiptVerifier(), productionAuthorizedReceiptSigners())
+}
+
+func collectReleaseEvidenceWithVerifier(input validationInput, verifier receiptVerifier, authorizedSigners []string) (validationResult, error) {
 	version, err := parseReleaseVersion(input.Version)
 	if err != nil {
 		return validationResult{}, err
@@ -223,6 +230,27 @@ func collectReleaseEvidence(input validationInput) (validationResult, error) {
 	}
 	receiptID := strings.TrimSpace(input.ReceiptURI)
 
+	expectation := receiptExpectation{
+		ID:           receiptID,
+		Project:      releaseReceiptProject,
+		Version:      input.Version,
+		CandidateSHA: input.CandidateSHA,
+	}
+	verification, err := verifyReceipt(verifier, authorizedSigners, expectation)
+	if err != nil {
+		return validationResult{}, fmt.Errorf("verify release receipt: %w", err)
+	}
+	receipt := receiptEvidence{
+		ExpectedID:           receiptID,
+		ExpectedProject:      releaseReceiptProject,
+		ExpectedVersion:      input.Version,
+		ExpectedCandidateSHA: input.CandidateSHA,
+		Valid:                verification.Valid,
+		Reason:               verification.Reason,
+	}
+	if verification.Valid {
+		receipt.Signer = verification.Authenticated.Signer
+	}
 	facts := policyFacts{
 		Release: releasePolicyFacts{
 			Kind:                  input.ReleaseKind,
@@ -243,7 +271,7 @@ func collectReleaseEvidence(input validationInput) (validationResult, error) {
 			TagAbsent:               input.TagAbsent,
 			TagMatchesCandidate:     input.TagMatchesCandidate && !input.TagAbsent,
 			ReleaseAbsent:           input.ReleaseAbsent,
-			ReceiptValid:            validSignedSporeReceiptID(receiptID),
+			ReceiptValid:            verification.Valid,
 			ChangelogSectionPresent: sectionPresent,
 			ChangelogNotesPresent:   notesPresent,
 			ChangelogDateMatches:    sectionPresent && date == localNow.Format("2006-01-02"),
@@ -256,7 +284,7 @@ func collectReleaseEvidence(input validationInput) (validationResult, error) {
 	return validationResult{
 		Title:       "gotreesitter " + input.Version,
 		Notes:       notes,
-		Summary:     buildSummary(input, localNow, completedAt, completionErr == nil, actualSoak, facts),
+		Summary:     buildSummary(input, localNow, completedAt, completionErr == nil, actualSoak, facts, receipt),
 		PolicyFacts: facts,
 		CIRun: ciRunEvidence{
 			RunID:       input.CIRunID,
@@ -268,6 +296,7 @@ func collectReleaseEvidence(input validationInput) (validationResult, error) {
 			Conclusion:  input.CIConclusion,
 			CompletedAt: input.CICompletedAt,
 		},
+		Receipt: receipt,
 	}, nil
 }
 
@@ -342,15 +371,6 @@ func parseReleaseVersion(value string) (releaseVersion, error) {
 	}, nil
 }
 
-func validSignedSporeReceiptID(value string) bool {
-	match := signedSporeReceiptIDPattern.FindStringSubmatch(value)
-	if match == nil {
-		return false
-	}
-	_, err := time.Parse("2006-01-02", match[1])
-	return err == nil
-}
-
 func extractVersionNotes(changelog, version string) (notes, date string, sectionPresent, notesPresent bool) {
 	number := strings.TrimPrefix(version, "v")
 	header := regexp.MustCompile(`(?m)^## \[` + regexp.QuoteMeta(number) + `\] - ([0-9]{4}-[0-9]{2}-[0-9]{2})[ \t]*$`)
@@ -387,6 +407,7 @@ func buildSummary(
 	completionValid bool,
 	actualSoak time.Duration,
 	facts policyFacts,
+	receipt receiptEvidence,
 ) string {
 	var summary strings.Builder
 	fmt.Fprintln(&summary, "# Release evidence summary")
@@ -397,6 +418,14 @@ func buildSummary(
 	fmt.Fprintf(&summary, "- Prerelease: `%t`\n", facts.Release.Prerelease)
 	fmt.Fprintf(&summary, "- Version increment: `%s`\n", facts.Release.VersionIncrement)
 	fmt.Fprintf(&summary, "- Release receipt: `%s`\n", input.ReceiptURI)
+	if facts.Evidence.ReceiptValid {
+		fmt.Fprintf(&summary, "- Verified release receipt: `%s`\n", strings.TrimSpace(input.ReceiptURI))
+		fmt.Fprintf(&summary, "- Verified receipt project: `%s`\n", releaseReceiptProject)
+		fmt.Fprintf(&summary, "- Verified receipt version: `%s`\n", input.Version)
+		fmt.Fprintf(&summary, "- Verified receipt candidate: `%s`\n", input.CandidateSHA)
+	} else if receipt.Reason != "" {
+		fmt.Fprintf(&summary, "- Release receipt rejection reason: `%s`\n", receipt.Reason)
+	}
 	fmt.Fprintf(&summary, "- Release time: `%s`\n", localNow.Format(time.RFC3339))
 	fmt.Fprintf(&summary, "- Hosted CI run ID: `%s`\n", input.CIRunID)
 	fmt.Fprintf(&summary, "- Hosted CI run URL: `%s`\n", input.CIRunURL)
@@ -431,6 +460,10 @@ func writeResult(directory string, result validationResult) error {
 	if err != nil {
 		return fmt.Errorf("encode CI run evidence: %w", err)
 	}
+	receiptJSON, err := json.MarshalIndent(result.Receipt, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode receipt evidence: %w", err)
+	}
 	files := []struct {
 		name    string
 		content []byte
@@ -440,6 +473,7 @@ func writeResult(directory string, result validationResult) error {
 		{name: "summary.md", content: []byte(result.Summary)},
 		{name: "policy-facts.json", content: append(policyJSON, '\n')},
 		{name: "ci-run.json", content: append(ciRunJSON, '\n')},
+		{name: "receipt.json", content: append(receiptJSON, '\n')},
 	}
 	for _, file := range files {
 		if err := os.WriteFile(filepath.Join(directory, file.name), file.content, 0o644); err != nil {

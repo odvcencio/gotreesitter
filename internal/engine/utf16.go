@@ -152,6 +152,95 @@ type utf16SourceMap struct {
 
 	// lineStartBytes stores the UTF-8 byte offset at each line start.
 	lineStartBytes []uint32
+
+	// current maps the document produced by the latest EditUTF16 on the
+	// tree holding this map (nil before any such edit, meaning this map
+	// itself applies). It is only meaningful on the original-document
+	// map stored in Tree.utf16Map; maps it points to are plain read-only
+	// coordinate maps. currentStale rejects UTF-16 conversion after a
+	// raw byte edit.
+	current      *utf16SourceMap
+	currentStale bool
+	// currentPrivate reports that this holder is owned by a single Tree,
+	// so current/currentStale may be updated in place. Shared holders
+	// (for example one map attached to several injection trees) are
+	// cloned before mutation; see Tree.privatizeUTF16Map.
+	currentPrivate bool
+
+	// Layered current-document maps: a map with base != nil describes the
+	// document produced by one EditUTF16 from base's document. It keeps
+	// only the inserted segment's small map instead of re-encoding the
+	// whole document, and translates offsets through the edit (start and
+	// old-end in base coordinates, new-end in this map's coordinates).
+	base     *utf16SourceMap
+	inserted *utf16SourceMap
+
+	editStartUnit   uint32
+	editOldEndUnit  uint32
+	editNewEndUnit  uint32
+	editStartByte   uint32
+	editOldEndByte  uint32
+	editNewEndByte  uint32
+	editStartPoint  Point // UTF-8 byte point at editStartByte
+	editOldEndPoint Point // UTF-8 byte point at editOldEndByte
+	editNewEndPoint Point // UTF-8 byte point at editNewEndByte
+	// The same three points in UTF-16 code-unit columns.
+	editStartUnitPoint  Point
+	editOldEndUnitPoint Point
+	editNewEndUnitPoint Point
+}
+
+// layeredUTF16SourceMap builds the current-document map for one
+// EditUTF16 without re-encoding the whole document: it encodes only the
+// inserted segment (copied so the layer does not pin the caller's whole
+// newSource slice) and records the edit against base, the previous
+// current-document map. Offsets translate through base, the segment
+// map, or base shifted by the edit's byte/unit deltas.
+func layeredUTF16SourceMap(base *utf16SourceMap, edit UTF16Edit, input InputEdit, segment []uint16) (*utf16SourceMap, error) {
+	if base == nil {
+		return nil, ErrInvalidUTF16Range
+	}
+	segCopy := append([]uint16(nil), segment...)
+	_, inserted, err := encodeUTF16ToUTF8WithMapChecked(segCopy)
+	if err != nil {
+		return nil, err
+	}
+	startUnitPoint, ok := base.pointForUnit(edit.StartCodeUnit)
+	if !ok {
+		return nil, ErrInvalidUTF16Range
+	}
+	oldEndUnitPoint, ok := base.pointForUnit(edit.OldEndCodeUnit)
+	if !ok {
+		return nil, ErrInvalidUTF16Range
+	}
+	segEndPoint, ok := inserted.pointForUnit(uint32(len(segCopy)))
+	if !ok {
+		return nil, ErrInvalidUTF16Range
+	}
+	newEndUnitPoint, ok := addPointDeltaChecked(startUnitPoint, segEndPoint)
+	if !ok {
+		return nil, ErrInvalidUTF16Range
+	}
+	return &utf16SourceMap{
+		base:                base,
+		inserted:            inserted,
+		editStartUnit:       edit.StartCodeUnit,
+		editOldEndUnit:      edit.OldEndCodeUnit,
+		editNewEndUnit:      edit.NewEndCodeUnit,
+		editStartByte:       input.StartByte,
+		editOldEndByte:      input.OldEndByte,
+		editNewEndByte:      input.NewEndByte,
+		editStartPoint:      input.StartPoint,
+		editOldEndPoint:     input.OldEndPoint,
+		editNewEndPoint:     input.NewEndPoint,
+		editStartUnitPoint:  startUnitPoint,
+		editOldEndUnitPoint: oldEndUnitPoint,
+		editNewEndUnitPoint: newEndUnitPoint,
+	}, nil
+}
+
+func (m *utf16SourceMap) isLayered() bool {
+	return m != nil && m.base != nil
 }
 
 func encodeUTF16ToUTF8WithMap(source []uint16) ([]byte, *utf16SourceMap) {
@@ -237,6 +326,27 @@ func decodeUTF16Rune(source []uint16, pos int) (rune, int) {
 const unicodeReplacementRune = '\uFFFD'
 
 func (m *utf16SourceMap) byteToUTF16Unit(offset uint32) (uint32, bool) {
+	if m.isLayered() {
+		if offset < m.editStartByte {
+			return m.base.byteToUTF16Unit(offset)
+		}
+		if offset < m.editNewEndByte {
+			unit, ok := m.inserted.byteToUTF16Unit(offset - m.editStartByte)
+			if !ok {
+				return 0, false
+			}
+			return m.editStartUnit + unit, true
+		}
+		prev := int64(offset) - (int64(m.editNewEndByte) - int64(m.editOldEndByte))
+		if prev < 0 || prev > math.MaxUint32 {
+			return 0, false
+		}
+		unit, ok := m.base.byteToUTF16Unit(uint32(prev))
+		if !ok {
+			return 0, false
+		}
+		return uint32(int64(unit) + (int64(m.editNewEndUnit) - int64(m.editOldEndUnit))), true
+	}
 	if m == nil || offset > uint32(len(m.byteToUnit)-1) {
 		return 0, false
 	}
@@ -247,6 +357,31 @@ func (m *utf16SourceMap) byteToUTF16Unit(offset uint32) (uint32, bool) {
 }
 
 func (m *utf16SourceMap) utf16UnitToByte(offset uint32) (uint32, bool) {
+	if m.isLayered() {
+		if offset < m.editStartUnit {
+			return m.base.utf16UnitToByte(offset)
+		}
+		if offset < m.editNewEndUnit {
+			b, ok := m.inserted.utf16UnitToByte(offset - m.editStartUnit)
+			if !ok {
+				return 0, false
+			}
+			return m.editStartByte + b, true
+		}
+		prev := int64(offset) - (int64(m.editNewEndUnit) - int64(m.editOldEndUnit))
+		if prev < 0 || prev > math.MaxUint32 {
+			return 0, false
+		}
+		b, ok := m.base.utf16UnitToByte(uint32(prev))
+		if !ok {
+			return 0, false
+		}
+		out := uint64(b) + uint64(int64(m.editNewEndByte)-int64(m.editOldEndByte))
+		if out > math.MaxUint32 {
+			return 0, false
+		}
+		return uint32(out), true
+	}
 	if m == nil || offset > uint32(len(m.unitToByte)-1) {
 		return 0, false
 	}
@@ -257,6 +392,29 @@ func (m *utf16SourceMap) utf16UnitToByte(offset uint32) (uint32, bool) {
 }
 
 func (m *utf16SourceMap) pointForUnit(offset uint32) (Point, bool) {
+	if m.isLayered() {
+		if offset < m.editStartUnit {
+			return m.base.pointForUnit(offset)
+		}
+		if offset < m.editNewEndUnit {
+			segPoint, ok := m.inserted.pointForUnit(offset - m.editStartUnit)
+			if !ok {
+				return Point{}, false
+			}
+			return addPointDeltaChecked(m.editStartUnitPoint, segPoint)
+		}
+		prev := int64(offset) - (int64(m.editNewEndUnit) - int64(m.editOldEndUnit))
+		if prev < 0 || prev > math.MaxUint32 {
+			return Point{}, false
+		}
+		prevPoint, ok := m.base.pointForUnit(uint32(prev))
+		if !ok {
+			return Point{}, false
+		}
+		rowDelta := int64(m.editNewEndUnitPoint.Row) - int64(m.editOldEndUnitPoint.Row)
+		shifted := shiftPointAfterEdit(prevPoint, InputEdit{OldEndPoint: m.editOldEndUnitPoint, NewEndPoint: m.editNewEndUnitPoint}, rowDelta)
+		return shifted, true
+	}
 	if m == nil || offset > uint32(len(m.source)) {
 		return Point{}, false
 	}
@@ -279,6 +437,29 @@ func (m *utf16SourceMap) pointForByte(offset uint32) (Point, bool) {
 }
 
 func (m *utf16SourceMap) pointForUTF8Byte(offset uint32) (Point, bool) {
+	if m.isLayered() {
+		if offset < m.editStartByte {
+			return m.base.pointForUTF8Byte(offset)
+		}
+		if offset < m.editNewEndByte {
+			segPoint, ok := m.inserted.pointForUTF8Byte(offset - m.editStartByte)
+			if !ok {
+				return Point{}, false
+			}
+			return addPointDeltaChecked(m.editStartPoint, segPoint)
+		}
+		prev := int64(offset) - (int64(m.editNewEndByte) - int64(m.editOldEndByte))
+		if prev < 0 || prev > math.MaxUint32 {
+			return Point{}, false
+		}
+		prevPoint, ok := m.base.pointForUTF8Byte(uint32(prev))
+		if !ok {
+			return Point{}, false
+		}
+		rowDelta := int64(m.editNewEndPoint.Row) - int64(m.editOldEndPoint.Row)
+		shifted := shiftPointAfterEdit(prevPoint, InputEdit{OldEndPoint: m.editOldEndPoint, NewEndPoint: m.editNewEndPoint}, rowDelta)
+		return shifted, true
+	}
 	if m == nil || offset > uint32(len(m.utf8)) {
 		return Point{}, false
 	}
@@ -362,7 +543,11 @@ func (m *utf16SourceMap) includedRangesForUTF16(ranges []UTF16Range) ([]Range, b
 			EndPoint:   endPoint,
 		})
 	}
-	return normalizeIncludedRanges(out), true
+	// Keep contiguous ranges separate so the boundary stays
+	// scanner-visible: C/lexer.c:491-492 accepts a range starting
+	// exactly at the previous range's end, and C/lexer.c:360 reports
+	// being at a range start.
+	return normalizeCcoreIncludedRanges(out), true
 }
 
 func utf16Boundary(source []uint16, offset uint32) bool {
@@ -377,14 +562,32 @@ func utf16Boundary(source []uint16, offset uint32) bool {
 	return !isUTF16LeadSurrogate(prev) || !isUTF16TrailSurrogate(next)
 }
 
-func measureUTF16AsUTF8(source []uint16) (uint32, Point) {
-	var byteLen uint32
+// addUTF16MeasuredWidth adds one rune's UTF-8 width to a running
+// total kept in uint64, reporting false when the total no longer
+// fits in a uint32 parser offset.
+func addUTF16MeasuredWidth(total uint64, delta uint32) (uint64, bool) {
+	total += uint64(delta)
+	if total > math.MaxUint32 {
+		return total, false
+	}
+	return total, true
+}
+
+// measureUTF16AsUTF8 returns the UTF-8 byte length and end point of a
+// UTF-16 segment. The bool is false when the measured width exceeds
+// math.MaxUint32, so callers reject the edit instead of wrapping.
+func measureUTF16AsUTF8(source []uint16) (uint32, Point, bool) {
+	var total uint64
 	point := Point{}
 	for unitPos := 0; unitPos < len(source); {
 		r, unitSize := decodeUTF16Rune(source, unitPos)
 		unitPos += unitSize
 		byteSize := uint32(utf8.RuneLen(r))
-		byteLen += byteSize
+		var ok bool
+		total, ok = addUTF16MeasuredWidth(total, byteSize)
+		if !ok {
+			return 0, Point{}, false
+		}
 		if r == '\n' {
 			point.Row++
 			point.Column = 0
@@ -392,7 +595,24 @@ func measureUTF16AsUTF8(source []uint16) (uint32, Point) {
 		}
 		point.Column += byteSize
 	}
-	return byteLen, point
+	return uint32(total), point, true
+}
+
+// addPointDeltaChecked is addPointDelta with uint32 overflow
+// reporting for the resulting row and column.
+func addPointDeltaChecked(start, delta Point) (Point, bool) {
+	if delta.Row == 0 {
+		column := uint64(start.Column) + uint64(delta.Column)
+		if column > math.MaxUint32 {
+			return Point{}, false
+		}
+		return Point{Row: start.Row, Column: uint32(column)}, true
+	}
+	row := uint64(start.Row) + uint64(delta.Row)
+	if row > math.MaxUint32 {
+		return Point{}, false
+	}
+	return Point{Row: uint32(row), Column: delta.Column}, true
 }
 
 func addPointDelta(start, delta Point) Point {

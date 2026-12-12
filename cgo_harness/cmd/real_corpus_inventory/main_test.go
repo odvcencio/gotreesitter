@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -386,8 +388,8 @@ func TestValidateRequiredCorpusSources(t *testing.T) {
 			inv: inventory{
 				Summary: inventorySummary{TotalLanguages: 2, WithPinnedCorpusSource: 2, WithCorpusSourceFiles: 2},
 				Languages: []languageStatus{
-					{Language: "git_rebase", Corpus: corpusStatus{Source: sourceStatus{Pinned: true, MatchingFiles: 1}}},
-					{Language: "go", Corpus: corpusStatus{Source: sourceStatus{Pinned: true, MatchingFiles: 2}}},
+					{Language: "git_rebase", Corpus: corpusStatus{Source: sourceStatus{Pinned: true, Verified: true, MatchingFiles: 1}}},
+					{Language: "go", Corpus: corpusStatus{Source: sourceStatus{Pinned: true, Verified: true, MatchingFiles: 2}}},
 				},
 			},
 		},
@@ -397,7 +399,7 @@ func TestValidateRequiredCorpusSources(t *testing.T) {
 				Summary: inventorySummary{TotalLanguages: 2, WithPinnedCorpusSource: 1, WithCorpusSourceFiles: 1, MissingCorpusSource: 1},
 				Languages: []languageStatus{
 					{Language: "git_rebase"},
-					{Language: "go", Corpus: corpusStatus{Source: sourceStatus{Pinned: true, MatchingFiles: 2}}},
+					{Language: "go", Corpus: corpusStatus{Source: sourceStatus{Pinned: true, Verified: true, MatchingFiles: 2}}},
 				},
 			},
 			wantErr: "missing pinned corpus source checkouts for 1/2 languages",
@@ -407,11 +409,33 @@ func TestValidateRequiredCorpusSources(t *testing.T) {
 			inv: inventory{
 				Summary: inventorySummary{TotalLanguages: 2, WithPinnedCorpusSource: 2, WithCorpusSourceFiles: 1, MissingCorpusSourceFiles: 1},
 				Languages: []languageStatus{
-					{Language: "git_rebase", Corpus: corpusStatus{Source: sourceStatus{CheckedOut: true, Pinned: true}}},
-					{Language: "go", Corpus: corpusStatus{Source: sourceStatus{CheckedOut: true, Pinned: true, MatchingFiles: 2}}},
+					{Language: "git_rebase", Corpus: corpusStatus{Source: sourceStatus{CheckedOut: true, Pinned: true, Verified: true}}},
+					{Language: "go", Corpus: corpusStatus{Source: sourceStatus{CheckedOut: true, Pinned: true, Verified: true, MatchingFiles: 2}}},
 				},
 			},
 			wantErr: "pinned corpus source checkouts with no matching files for 1/2 languages: git_rebase",
+		},
+		{
+			name: "pinned checkout has invalid content",
+			inv: inventory{
+				Summary: inventorySummary{TotalLanguages: 2, WithPinnedCorpusSource: 2, WithCorpusSourceFiles: 1, MissingCorpusSourceFiles: 1},
+				Languages: []languageStatus{
+					{Language: "git_rebase", Corpus: corpusStatus{Source: sourceStatus{CheckedOut: true, Pinned: true, Verified: true, InvalidContent: true}}},
+					{Language: "go", Corpus: corpusStatus{Source: sourceStatus{CheckedOut: true, Pinned: true, Verified: true, MatchingFiles: 2}}},
+				},
+			},
+			wantErr: "pinned corpus source checkouts with invalid content for 1/2 languages: git_rebase",
+		},
+		{
+			name: "pinned checkout not verified",
+			inv: inventory{
+				Summary: inventorySummary{TotalLanguages: 2, WithPinnedCorpusSource: 2, WithCorpusSourceFiles: 2},
+				Languages: []languageStatus{
+					{Language: "git_rebase", Corpus: corpusStatus{Source: sourceStatus{Pinned: true, Verified: true, MatchingFiles: 1}}},
+					{Language: "go", Corpus: corpusStatus{Source: sourceStatus{Pinned: true, MatchingFiles: 2}}},
+				},
+			},
+			wantErr: "pinned corpus source checkouts not verified for 1/2 languages: go",
 		},
 	}
 	for _, tt := range tests {
@@ -439,6 +463,8 @@ func TestValidateRequiredCorpusSourcesRejectsPinnedCheckoutWithoutMatchingFiles(
 	root := filepath.Join(dir, "corpus_sources")
 	checkout := filepath.Join(root, "git_rebase")
 	commit := initGitRepo(t, checkout, "https://example.invalid/git-rebase-corpus")
+	// Untracked matching file: must not count as tracked source evidence.
+	mustWrite(t, filepath.Join(checkout, "todo.git-rebase-todo"), "pick abc123\n")
 	lockPath := filepath.Join(dir, "languages.lock")
 	mustWrite(t, lockPath, "git_rebase https://example.invalid/git-rebase-corpus "+commit+" . .git-rebase-todo\n")
 
@@ -857,4 +883,135 @@ func runGitTest(t *testing.T, dir string, args ...string) string {
 		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, string(out))
 	}
 	return string(out)
+}
+
+func inventoryGoSource(t *testing.T, setup func(checkout string)) (inventory, string) {
+	t.Helper()
+	dir := t.TempDir()
+	grammarDir := filepath.Join(dir, "grammar_blobs")
+	mustMkdir(t, grammarDir)
+	mustWrite(t, filepath.Join(grammarDir, "go.bin"), "go")
+	root := filepath.Join(dir, "corpus_sources")
+	checkout := filepath.Join(root, "go")
+	initGitRepo(t, checkout, "https://example.invalid/go-corpus")
+	setup(checkout)
+	// setup may commit; if HEAD is still the seed commit, lock uses it.
+	commit := strings.TrimSpace(runGitTest(t, checkout, "rev-parse", "HEAD"))
+	lockPath := filepath.Join(dir, "languages.lock")
+	mustWrite(t, lockPath, "go https://example.invalid/go-corpus "+commit+" . .go\n")
+	inv, err := buildInventoryWithOptions(grammarDir, lockPath, nil, "", inventoryOptions{CorpusSourceRoot: root})
+	if err != nil {
+		t.Fatalf("buildInventoryWithOptions: %v", err)
+	}
+	return inv, commit
+}
+
+func commitGoFile(t *testing.T, checkout, content string) {
+	t.Helper()
+	mustWrite(t, filepath.Join(checkout, "main.go"), content)
+	runGitTest(t, checkout, "add", "main.go")
+	runGitTest(t, checkout, "-c", "user.name=gotreesitter-test", "-c", "user.email=test@example.invalid", "commit", "-m", "add go source")
+}
+
+func TestInventoryRequiresTrackedSourceEvidence(t *testing.T) {
+	t.Run("clean tracked file counts", func(t *testing.T) {
+		inv, _ := inventoryGoSource(t, func(checkout string) {
+			commitGoFile(t, checkout, "package main\nfunc main() {}\n")
+		})
+		source := languageStatusesByName(inv.Languages)["go"].Corpus.Source
+		if !source.Pinned || !source.Verified || source.MatchingFiles != 1 || source.InvalidContent {
+			t.Fatalf("clean tracked source should count and verify: %+v", source)
+		}
+		if err := validateRequiredCorpusSources(inv); err != nil {
+			t.Fatalf("validate clean tracked: %v", err)
+		}
+	})
+
+	t.Run("untracked only does not count", func(t *testing.T) {
+		inv, _ := inventoryGoSource(t, func(checkout string) {
+			mustWrite(t, filepath.Join(checkout, "main.go"), "package main\n")
+		})
+		source := languageStatusesByName(inv.Languages)["go"].Corpus.Source
+		if !source.Pinned || source.MatchingFiles != 0 {
+			t.Fatalf("untracked-only source: pinned=%v matching=%d (%+v)", source.Pinned, source.MatchingFiles, source)
+		}
+		if err := validateRequiredCorpusSources(inv); err == nil || !strings.Contains(err.Error(), "go") {
+			t.Fatalf("validate untracked-only error = %v, want go failure", err)
+		}
+	})
+
+	t.Run("modified tracked file is invalid content", func(t *testing.T) {
+		inv, _ := inventoryGoSource(t, func(checkout string) {
+			commitGoFile(t, checkout, "package main\n")
+			mustWrite(t, filepath.Join(checkout, "main.go"), "package tampered with different length\n")
+		})
+		source := languageStatusesByName(inv.Languages)["go"].Corpus.Source
+		if source.MatchingFiles != 0 || !source.InvalidContent {
+			t.Fatalf("modified tracked source: %+v", source)
+		}
+		if err := validateRequiredCorpusSources(inv); err == nil || !strings.Contains(err.Error(), "invalid content") || !strings.Contains(err.Error(), "go") {
+			t.Fatalf("validate modified error = %v, want invalid-content go failure", err)
+		}
+	})
+}
+
+func TestBuildInventorySourceExtractedWitnessRequiresManifest(t *testing.T) {
+	build := func(t *testing.T, withManifest bool) inventory {
+		t.Helper()
+		dir := t.TempDir()
+		grammarDir := filepath.Join(dir, "grammar_blobs")
+		mustMkdir(t, grammarDir)
+		mustWrite(t, filepath.Join(grammarDir, "comment.bin"), "comment")
+		root := filepath.Join(dir, "corpus_sources")
+		checkout := filepath.Join(root, "comment")
+		commit := initGitRepo(t, checkout, "https://example.invalid/comment-corpus")
+		content := "extracted comment text\n"
+		mustWrite(t, filepath.Join(checkout, "a.c"), "/* extracted comment text */\n")
+		runGitTest(t, checkout, "add", "a.c")
+		runGitTest(t, checkout, "-c", "user.name=gotreesitter-test", "-c", "user.email=test@example.invalid", "commit", "-m", "add a.c")
+		commit = strings.TrimSpace(runGitTest(t, checkout, "rev-parse", "HEAD"))
+		extDir := filepath.Join(checkout, ".gts-extracted", "comment")
+		mustMkdir(t, extDir)
+		mustWrite(t, filepath.Join(extDir, "00001-x.comment"), content)
+		if withManifest {
+			sum := sha256.Sum256([]byte(content))
+			manifest := map[string]any{
+				"language": "comment", "recipe": "comment", "commit": commit,
+				"extracted_files": 1, "extracted_bytes": len(content),
+				"snippets": []map[string]any{{
+					"source_path": "a.c",
+					"output_path": ".gts-extracted/comment/00001-x.comment",
+					"sha256":      hex.EncodeToString(sum[:]),
+					"bytes":       len(content),
+				}},
+			}
+			data, err := json.Marshal(manifest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mustWrite(t, filepath.Join(extDir, "manifest.json"), string(data))
+		}
+		lockPath := filepath.Join(dir, "languages.lock")
+		mustWrite(t, lockPath, "comment https://example.invalid/comment-corpus "+commit+" . .comment\n")
+		inv, err := buildInventoryWithOptions(grammarDir, lockPath, nil, "", inventoryOptions{CorpusSourceRoot: root})
+		if err != nil {
+			t.Fatalf("buildInventoryWithOptions: %v", err)
+		}
+		return inv
+	}
+
+	inv := build(t, true)
+	source := languageStatusesByName(inv.Languages)["comment"].Corpus.Source
+	if source.MatchingFiles != 1 || source.ExtractedFiles != 1 {
+		t.Fatalf("validated extracted witness should count: %+v", source)
+	}
+
+	inv = build(t, false)
+	source = languageStatusesByName(inv.Languages)["comment"].Corpus.Source
+	if source.MatchingFiles != 0 || source.ExtractedFiles != 0 {
+		t.Fatalf("arbitrary extracted-extension file must not count: %+v", source)
+	}
+	if err := validateRequiredCorpusSources(inv); err == nil {
+		t.Fatal("expected required-source validation to reject arbitrary extracted file")
+	}
 }

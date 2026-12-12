@@ -61,3 +61,40 @@ func TestTokenSymbolsByNameDoesNotTreatUnderscoreAsWildcard(t *testing.T) {
 		t.Fatalf("underscore token symbol = %d, want 1", syms[0])
 	}
 }
+
+func TestQuerySymbolByNameBuiltinError(t *testing.T) {
+	lang := NewLanguage(&LanguageFields{
+		TokenCount:  4,
+		SymbolNames: []string{"end", "identifier", "+", "ERROR"},
+		SymbolMetadata: []SymbolMetadata{
+			{SymbolName: "end", Visible: true},
+			{SymbolName: "identifier", Visible: true, Named: true},
+			{SymbolName: "+", Visible: true},
+			{SymbolName: "ERROR", Visible: true, Named: true},
+		},
+	})
+	// The built-in takes precedence even over a genuine symbol named ERROR.
+	if sym, ok := lang.QuerySymbolByName("ERROR"); !ok || sym != errorSymbol {
+		t.Fatalf("QuerySymbolByName(ERROR) = (%d, %v), want (%d, true)", sym, ok, errorSymbol)
+	}
+	if sym, ok := lang.QuerySymbolByName("identifier"); !ok || sym != 1 {
+		t.Fatalf("QuerySymbolByName(identifier) = (%d, %v), want (1, true)", sym, ok)
+	}
+	if _, ok := lang.QuerySymbolByName("+"); ok {
+		t.Fatal("QuerySymbolByName(+) resolved an anonymous token as a named node type")
+	}
+	for _, name := range []string{"ERR", "ERRORS", "error", "missing"} {
+		if _, ok := lang.QuerySymbolByName(name); ok {
+			t.Fatalf("QuerySymbolByName(%q) resolved, want not found", name)
+		}
+	}
+	var nilLang *Language
+	if sym, ok := nilLang.QuerySymbolByName("ERROR"); ok || sym != 0 {
+		t.Fatalf("nil language QuerySymbolByName(ERROR) = (%d, %v), want (0, false)", sym, ok)
+	}
+	// Generic SymbolByName semantics are unchanged: it finds the genuine
+	// ERROR-named symbol by ordinary map lookup.
+	if sym, ok := lang.SymbolByName("ERROR"); !ok || sym != 3 {
+		t.Fatalf("SymbolByName(ERROR) = (%d, %v), want genuine symbol (3, true)", sym, ok)
+	}
+}

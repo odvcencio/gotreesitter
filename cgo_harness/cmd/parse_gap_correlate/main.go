@@ -9,20 +9,25 @@ import (
 	"os"
 	"sort"
 	"strings"
+
+	"github.com/odvcencio/gotreesitter/cgo_harness/internal/parsegap"
 )
 
 type reportRow struct {
-	Language string        `json:"language"`
-	Sample   string        `json:"sample"`
-	Mode     string        `json:"mode"`
-	Bytes    int           `json:"bytes"`
-	MedianNS int64         `json:"median_ns"`
-	BOp      int64         `json:"b_op"`
-	AllocsOp float64       `json:"allocs_op"`
-	Parity   paritySummary `json:"parity"`
-	Runtime  runtimeStats  `json:"runtime"`
-	Error    string        `json:"error"`
-	Blocker  string        `json:"blocker"`
+	Language     string        `json:"language"`
+	Corpus       string        `json:"corpus"`
+	RunID        string        `json:"run_id"`
+	SourceSHA256 string        `json:"source_sha256"`
+	Sample       string        `json:"sample"`
+	Mode         string        `json:"mode"`
+	Bytes        int           `json:"bytes"`
+	MedianNS     int64         `json:"median_ns"`
+	BOp          int64         `json:"b_op"`
+	AllocsOp     float64       `json:"allocs_op"`
+	Parity       paritySummary `json:"parity"`
+	Runtime      runtimeStats  `json:"runtime"`
+	Error        string        `json:"error"`
+	Blocker      string        `json:"blocker"`
 }
 
 type paritySummary struct {
@@ -279,19 +284,29 @@ type langScore struct {
 	// alongside fullRatio (the existing combined ratio) rather than
 	// replacing it. cleanFileCount/errorFileCount/errorFileShare report the
 	// underlying per-language file split driving that distinction.
-	cleanRatio          float64
-	errorRatio          float64
-	cleanFileCount      int
-	errorFileCount      int
-	errorFileShare      float64
-	attrs               map[string]float64
-	hotAmbiguities      []hotGLRState
-	hotReduceChains     []hotGLRState
-	hotReduceChainRuns  []hotGLRState
-	hintReduceChainRuns []hotGLRState
-	hotMergeStates      []hotGLRState
-	hotEquivStates      []hotGLRState
-	bucket              string
+	cleanRatio                float64
+	errorRatio                float64
+	fullMatchedPairs          int
+	fullMissingPairs          int
+	cleanMatchedPairs         int
+	cleanMissingPairs         int
+	errorMatchedPairs         int
+	errorMissingPairs         int
+	queryMatchedPairs         int
+	queryMissingPairs         int
+	queryOverFullMatchedPairs int
+	queryOverFullMissingPairs int
+	cleanFileCount            int
+	errorFileCount            int
+	errorFileShare            float64
+	attrs                     map[string]float64
+	hotAmbiguities            []hotGLRState
+	hotReduceChains           []hotGLRState
+	hotReduceChainRuns        []hotGLRState
+	hintReduceChainRuns       []hotGLRState
+	hotMergeStates            []hotGLRState
+	hotEquivStates            []hotGLRState
+	bucket                    string
 }
 
 func main() {
@@ -342,6 +357,26 @@ func readRows(path string) ([]reportRow, error) {
 	return rows, nil
 }
 
+func pairedCorrelateRows(rows []reportRow, lang string) []parsegap.Row {
+	var out []parsegap.Row
+	for _, row := range rows {
+		if row.Language != lang {
+			continue
+		}
+		out = append(out, parsegap.Row{
+			Key:             parsegap.SampleKey{RunID: row.RunID, Language: row.Language, Corpus: row.Corpus, Sample: row.Sample, SourceSHA256: row.SourceSHA256},
+			Mode:            row.Mode,
+			MedianNS:        row.MedianNS,
+			Error:           row.Error,
+			Clean:           row.Parity.Clean,
+			ParityError:     row.Parity.Error,
+			QueryFailed:     row.Parity.Query != nil && !*row.Parity.Query,
+			HighlightFailed: row.Parity.Highlight != nil && !*row.Parity.Highlight,
+		})
+	}
+	return out
+}
+
 func scoreRows(rows []reportRow) []langScore {
 	langs := map[string]*langAgg{}
 	for _, row := range rows {
@@ -363,15 +398,8 @@ func scoreRows(rows []reportRow) []langScore {
 		if row.Bytes > agg.bytesBySample[row.Sample] {
 			agg.bytesBySample[row.Sample] = row.Bytes
 		}
-		if row.Parity.Error != "" {
-			agg.parityFailures++
-		}
-		if row.Parity.Query != nil && !*row.Parity.Query {
-			agg.queryFailures++
-		}
-		if row.Parity.Highlight != nil && !*row.Parity.Highlight {
-			agg.highFailures++
-		}
+		// Parity/query/highlight failures are counted once per sample
+		// identity below via parsegap.UniqueFailureCount, not per mode row.
 		splitModes := agg.errorModes
 		if row.Parity.Clean {
 			agg.cleanSamples[row.Sample] = struct{}{}
@@ -436,19 +464,50 @@ func scoreRows(rows []reportRow) []langScore {
 			goNoop:            modeNS(agg, "go_noop_incremental"),
 			attrs:             map[string]float64{},
 		}
-		s.fullRatio = ratio(s.goFull, s.cgoFull)
-		s.noTreeRatio = ratio(s.goNoTree, s.cgoFull)
-		s.queryRatio = ratio(s.goQuery, s.cgoFull)
-		s.cleanRatio = ratio(modeNSFromMap(agg.cleanModes, "go_full"), modeNSFromMap(agg.cleanModes, "cgo_full"))
-		s.errorRatio = ratio(modeNSFromMap(agg.errorModes, "go_full"), modeNSFromMap(agg.errorModes, "cgo_full"))
+		prows := pairedCorrelateRows(rows, agg.language)
+		s.parityFailures = parsegap.UniqueFailureCount(prows, func(r parsegap.Row) bool { return r.ParityError != "" })
+		s.queryFailures = parsegap.UniqueFailureCount(prows, func(r parsegap.Row) bool { return r.QueryFailed })
+		s.highlightFailures = parsegap.UniqueFailureCount(prows, func(r parsegap.Row) bool { return r.HighlightFailed })
+		fullRes := parsegap.PairedRatio(prows, "go_full", "cgo_full")
+		s.fullMatchedPairs = fullRes.Matched
+		s.fullMissingPairs = fullRes.Missing
+		if fullRes.OK {
+			s.fullRatio = fullRes.Ratio
+		} else {
+			s.fullRatio = 0
+		}
+		// go_no_tree is retired: historical rows are unverified duplicates
+		// of go_full and must not drive ratios or classification.
+		s.goNoTree = 0
+		s.noTreeRatio = 0
+		s.fullOverNoTree = 0
+		queryRes := parsegap.PairedRatio(prows, "go_parse_query", "cgo_full")
+		s.queryMatchedPairs = queryRes.Matched
+		s.queryMissingPairs = queryRes.Missing
+		if queryRes.OK {
+			s.queryRatio = queryRes.Ratio
+		}
+		queryOverFullRes := parsegap.PairedRatio(prows, "go_parse_query", "go_full")
+		s.queryOverFullMatchedPairs = queryOverFullRes.Matched
+		s.queryOverFullMissingPairs = queryOverFullRes.Missing
+		if queryOverFullRes.OK {
+			s.queryOverFull = queryOverFullRes.Ratio
+		}
+		cleanRes := parsegap.PairedRatio(parsegap.FilterClean(prows, true), "go_full", "cgo_full")
+		s.cleanMatchedPairs = cleanRes.Matched
+		s.cleanMissingPairs = cleanRes.Missing
+		if cleanRes.OK {
+			s.cleanRatio = cleanRes.Ratio
+		}
+		errorRes := parsegap.PairedRatio(parsegap.FilterClean(prows, false), "go_full", "cgo_full")
+		s.errorMatchedPairs = errorRes.Matched
+		s.errorMissingPairs = errorRes.Missing
+		if errorRes.OK {
+			s.errorRatio = errorRes.Ratio
+		}
 		s.cleanFileCount = len(agg.cleanSamples)
 		s.errorFileCount = len(agg.errorSamples)
 		s.errorFileShare = safeRatioInt(s.errorFileCount, s.cleanFileCount+s.errorFileCount)
-		s.queryOverFull = ratio(s.goQuery, s.goFull)
-		s.fullOverNoTree = ratio(s.goFull, s.goNoTree)
-		if nt := agg.modes["go_no_tree"]; nt != nil {
-			s.goNoTreeRuntime = nt.runtime
-		}
 		if gf := agg.modes["go_full"]; gf != nil {
 			s.goFullRuntime = gf.runtime
 		}
@@ -460,8 +519,6 @@ func scoreRows(rows []reportRow) []langScore {
 			tokens := float64(max64(r.Tokens, 1))
 			bytesDen := float64(maxInt64(gf.bytes, 1))
 			wall := float64(maxInt64(r.ParseWallNS, gf.ns))
-			s.attrs["no_tree_ratio"] = s.noTreeRatio
-			s.attrs["full_over_no_tree"] = s.fullOverNoTree
 			s.attrs["query_over_full"] = s.queryOverFull
 			s.attrs["bytes"] = float64(bytes)
 			s.attrs["tokens_per_kb"] = tokens / (bytesDen / 1024.0)
@@ -565,8 +622,6 @@ func scoreRows(rows []reportRow) []langScore {
 		}
 		if gf := agg.modes["go_full"]; gf != nil && runtimeHasHotShapes(gf.runtime) {
 			assignHotShapes(&s, gf.runtime)
-		} else if nt := agg.modes["go_no_tree"]; nt != nil && runtimeHasHotShapes(nt.runtime) {
-			assignHotShapes(&s, nt.runtime)
 		}
 		s.bucket = classify(s)
 		scores = append(scores, s)
@@ -638,17 +693,12 @@ func classify(s langScore) string {
 	if s.parityFailures > 0 {
 		return "parity_blocked"
 	}
-	coreGap := s.noTreeRatio > 2.0
-	resultGap := s.fullOverNoTree > 2.0
+	// go_no_tree evidence is unavailable (the mode is retired), so no
+	// parser-core or materialization gap can be inferred here; only the
+	// paired full ratio and paired query ratio are used.
 	switch {
 	case s.fullRatio == 0:
 		return "missing_full_timing"
-	case coreGap && resultGap:
-		return "parser_core_plus_result_gap"
-	case coreGap:
-		return "parser_core_gap"
-	case resultGap:
-		return "result_or_materialization_gap"
 	case s.queryOverFull > 1.5:
 		return "query_payback_gap"
 	case s.fullRatio <= 1.15:
@@ -685,6 +735,22 @@ func render(scores []langScore) {
 			fileShareText(s.errorFileCount, s.cleanFileCount+s.errorFileCount),
 			s.bytes,
 			s.bucket,
+		)
+	}
+
+	fmt.Println()
+	fmt.Println("## Paired-sample counts")
+	fmt.Println()
+	fmt.Println("| lang | full/cgo | clean/cgo | error/cgo | query/full | query/cgo |")
+	fmt.Println("| --- | --- | --- | --- | --- | --- |")
+	for _, s := range scores {
+		fmt.Printf("| %s | matched=%d missing=%d | matched=%d missing=%d | matched=%d missing=%d | matched=%d missing=%d | matched=%d missing=%d |\n",
+			s.lang,
+			s.fullMatchedPairs, s.fullMissingPairs,
+			s.cleanMatchedPairs, s.cleanMissingPairs,
+			s.errorMatchedPairs, s.errorMissingPairs,
+			s.queryOverFullMatchedPairs, s.queryOverFullMissingPairs,
+			s.queryMatchedPairs, s.queryMissingPairs,
 		)
 	}
 
@@ -950,35 +1016,10 @@ func printEquivAttribution(scores []langScore) {
 }
 
 func printNoTreeAttribution(scores []langScore) {
-	if !hasAnyNoTreeRuntime(scores) {
-		return
-	}
 	fmt.Println()
 	fmt.Println("## Go No-Tree Attribution")
 	fmt.Println()
-	fmt.Println("| lang | go_no_tree | parser_loop | token_next | action_lookup | glr_merge | dispatch | single_reduce | conflict_fork | merge/token | reduce_steps/token | class_hits/token | stop_shift/token | equiv_lookup/token |")
-	fmt.Println("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
-	for _, s := range scores {
-		r := s.goNoTreeRuntime
-		wall := float64(maxInt64(r.ParseWallNS, s.goNoTree))
-		tokens := float64(max64(r.Tokens, 1))
-		fmt.Printf("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %.3f | %.3f | %.3f | %.3f | %.3f |\n",
-			s.lang,
-			nsText(s.goNoTree),
-			pctText(float64(r.ParserLoopNS)/wall),
-			pctText(float64(r.TokenNextNS)/wall),
-			pctText(float64(r.ActionLookupNS)/wall),
-			pctText(float64(r.GLRMergeNS)/wall),
-			pctText(float64(r.ActionDispatchNS)/wall),
-			pctText(float64(r.ActionSingleReduceNS)/wall),
-			pctText(float64(r.ActionConflictForkNS)/wall),
-			float64(r.MergeCalls)/tokens,
-			float64(r.ReduceChainSteps)/tokens,
-			float64(r.ReduceChainClassHits)/tokens,
-			float64(r.ReduceChainStopShift)/tokens,
-			float64(r.EquivCacheLookups)/tokens,
-		)
-	}
+	fmt.Println("n/a: go_no_tree mode is unavailable (retired with no distinct implementation); parser-core and materialization attribution from no-tree evidence is unavailable. Valid go_full/cgo_full comparisons above are unaffected.")
 }
 
 func hasAnyNoTreeRuntime(scores []langScore) bool {
@@ -1119,6 +1160,41 @@ func hasHotShapes(scores []langScore) bool {
 	return false
 }
 
+// hotMetricScoreAndText returns the numeric score used for ordering and
+// its rendered text with the correct unit. Timing metrics fall back to
+// work counts only when no positive timing was measured, and those counts
+// are rendered as counts ("5000 stack inputs" / "5000 reduce steps"),
+// never through the duration formatter.
+func hotMetricScoreAndText(h hotGLRState, metric string) (uint64, string) {
+	switch metric {
+	case "action_ns":
+		if h.ActionNS > 0 {
+			return uint64(h.ActionNS), nsText(h.ActionNS)
+		}
+		if h.StackInTotal > 0 {
+			return h.StackInTotal, fmt.Sprintf("%d stack inputs", h.StackInTotal)
+		}
+		return 0, "n/a"
+	case "reduce_chain_ns":
+		if h.ReduceChainNS > 0 {
+			return uint64(h.ReduceChainNS), nsText(h.ReduceChainNS)
+		}
+		if h.ReduceChainSteps > 0 {
+			return h.ReduceChainSteps, fmt.Sprintf("%d reduce steps", h.ReduceChainSteps)
+		}
+		return 0, "n/a"
+	case "reduce_steps":
+		if h.ReduceChainSteps > 0 {
+			return h.ReduceChainSteps, fmt.Sprintf("%d reduce steps", h.ReduceChainSteps)
+		}
+		return 0, "n/a"
+	case "merge_in":
+		return h.MergeStacksIn, fmt.Sprintf("%d", h.MergeStacksIn)
+	default:
+		return h.StackInTotal, fmt.Sprintf("%d", h.StackInTotal)
+	}
+}
+
 func printHotTable(label string, rows []hotGLRState, metric string) {
 	if len(rows) == 0 {
 		return
@@ -1127,31 +1203,7 @@ func printHotTable(label string, rows []hotGLRState, metric string) {
 	fmt.Println("| state | lookahead | lookahead_name | prod | reduce_symbol | actions | shifts | reduces | action_ns | single_reduce | conflict_fork | reduce_chain_ns | forks | multi_stack | stack_in | reduce_steps | merge_in | merge_out | metric |")
 	fmt.Println("| ---: | ---: | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
 	for _, h := range rows {
-		var score uint64
-		switch metric {
-		case "action_ns":
-			if h.ActionNS > 0 {
-				score = uint64(h.ActionNS)
-			} else {
-				score = h.StackInTotal
-			}
-		case "reduce_chain_ns":
-			if h.ReduceChainNS > 0 {
-				score = uint64(h.ReduceChainNS)
-			} else {
-				score = h.ReduceChainSteps
-			}
-		case "reduce_steps":
-			score = h.ReduceChainSteps
-		case "merge_in":
-			score = h.MergeStacksIn
-		default:
-			score = h.StackInTotal
-		}
-		scoreText := fmt.Sprintf("%d", score)
-		if metric == "action_ns" || metric == "reduce_chain_ns" {
-			scoreText = nsText(int64(score))
-		}
+		_, scoreText := hotMetricScoreAndText(h, metric)
 		fmt.Printf("| %d | %d | `%s` | %d | `%s` | %d | %d | %d | %s | %s | %s | %s | %d | %d | %d | %d | %d | %d | %s |\n",
 			h.State,
 			h.Lookahead,
@@ -1282,7 +1334,6 @@ func collectActiveReduceChainHints(scores []langScore) []activeReduceChainHint {
 			r    runtimeStats
 		}{
 			{name: "go_full", r: s.goFullRuntime},
-			{name: "go_no_tree", r: s.goNoTreeRuntime},
 			{name: "go_parse_query", r: s.goQueryRuntime},
 		} {
 			if mode.r.ReduceChainHintTaken == 0 {

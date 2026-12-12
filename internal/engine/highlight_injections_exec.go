@@ -33,9 +33,11 @@ func (h *Highlighter) appendInjectedRanges(tree *Tree, source []byte, tiers *hig
 }
 
 type injectionMatchCaptures struct {
-	contentNode *Node
-	startNode   *Node
-	langHint    string
+	contentNode    *Node
+	contentCapture QueryCapture
+	startCapture   QueryCapture
+	hasStart       bool
+	langHint       string
 }
 
 type injectedHighlightContext struct {
@@ -62,7 +64,7 @@ func (h *Highlighter) injectedHighlightContext(match QueryMatch, source []byte) 
 		return injectedHighlightContext{}, false
 	}
 
-	start, end, ok := injectedContentByteRange(captures.contentNode, captures.startNode, len(source))
+	start, end, ok := injectedContentByteRange(captures.contentCapture, captures.startCapture, captures.hasStart, len(source))
 	if !ok {
 		return injectedHighlightContext{}, false
 	}
@@ -86,24 +88,34 @@ func (h *Highlighter) collectInjectionCaptures(match QueryMatch, source []byte) 
 		switch c.CaptureName {
 		case "injection.content":
 			captures.contentNode = c.Node
+			captures.contentCapture = c
 		case "injection.start":
-			captures.startNode = c.Node
+			captures.startCapture = c
+			captures.hasStart = true
 		case "injection.language":
-			if captures.langHint == "" && c.Node != nil {
-				captures.langHint = c.Node.Text(source)
+			// Effective capture text honors #strip!/#offset!; a static
+			// #set! value collected above keeps precedence.
+			if captures.langHint == "" {
+				captures.langHint = c.Text(source)
 			}
 		}
 	}
 	return captures
 }
 
-func injectedContentByteRange(contentNode, startNode *Node, sourceLen int) (uint32, uint32, bool) {
-	start := contentNode.StartByte()
-	if startNode != nil && startNode.StartByte() < start {
-		start = startNode.StartByte()
+// injectedContentByteRange returns the effective (directive-adjusted)
+// content byte range. The optional injection.start capture retains its
+// existing semantics: when its effective start precedes the content start,
+// the range is extended back to it. The effective range is validated with
+// unsigned comparisons before any slicing of source.
+func injectedContentByteRange(content, start QueryCapture, hasStart bool, sourceLen int) (uint32, uint32, bool) {
+	startByte, endByte := content.ByteRange()
+	if hasStart && start.Node != nil {
+		if s, _ := start.ByteRange(); s < startByte {
+			startByte = s
+		}
 	}
-	end := contentNode.EndByte()
-	return start, end, end > start && int(end) <= sourceLen
+	return startByte, endByte, endByte > startByte && uint64(endByte) <= uint64(sourceLen)
 }
 
 func injectedHighlightCacheKey(lang *Language, fallback string) string {

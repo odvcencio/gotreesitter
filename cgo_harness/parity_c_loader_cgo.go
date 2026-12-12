@@ -403,10 +403,23 @@ func cOraclePatchIdentity(entry parityLockEntry) (string, error) {
 	if !ok {
 		return "none", nil
 	}
+	return parityPreparationIdentityForSpec(spec)
+}
+
+// parityPreparationIdentityForSpec is the fallible grammar preparation
+// identity for one patch specification: the serialized Spec (including
+// RegenerateParser, GeneratorVersion, GenerateFromJSON,
+// InstallDependencies and ExtraFile) bound to the ordered patch digests. A
+// patch-read error is returned, never a placeholder identity.
+func parityPreparationIdentityForSpec(spec grammarpatch.Spec) (string, error) {
 	patches, err := parityGrammarPatches(spec, spec.File)
 	if err != nil {
 		return "", err
 	}
+	return parityPatchIdentityForSpec(spec, patches)
+}
+
+func parityPatchIdentityForSpec(spec grammarpatch.Spec, patches []parityGrammarPatch) (string, error) {
 	config, err := json.Marshal(spec)
 	if err != nil {
 		return "", err
@@ -566,16 +579,18 @@ func buildParityCRef(rootDir, cacheDir string, entry parityLockEntry) (*parityCR
 	if os.Getenv("GTS_W5_PRIVATE_ORACLE_PREPARE") != "" {
 		candidate = freshParserCandidate(repoDir, entry)
 	}
-	if localRepo && parityLocalRepoNeedsWritableStage(entry, repoDir) {
-		stagedDir := filepath.Join(rootDir, "repos", paritySafeName(entry.Name))
-		if err := grammarpatch.StageWritableCopy(repoDir, stagedDir); err != nil {
-			return nil, fmt.Errorf("%s: stage writable copy from %s: %w", entry.Name, repoDir, err)
-		}
-		repoDir = stagedDir
+	stageDir := ""
+	if localRepo {
+		// A local checkout is immutable input: prepared sources go to a
+		// private staged copy. A fresh clone under rootDir is already
+		// private, so it is patched in place (stageDir empty).
+		stageDir = filepath.Join(rootDir, "repos", paritySafeName(entry.Name))
 	}
-	if err := applyParityGrammarPatch(entry, repoDir); err != nil {
-		return nil, fmt.Errorf("%s: apply grammar patch: %w", entry.Name, err)
+	preparedDir, err := prepareParityGrammarSource(entry, repoDir, stageDir)
+	if err != nil {
+		return nil, fmt.Errorf("%s: prepare grammar source: %w", entry.Name, err)
 	}
+	repoDir = preparedDir
 
 	buildDir := filepath.Join(rootDir, "build", paritySafeName(entry.Name))
 	if err := os.MkdirAll(buildDir, 0o755); err != nil {
@@ -730,17 +745,44 @@ func parityDefaultCBuildCacheDir(lockPath string) string {
 	return filepath.Join(repoRoot, "harness_out", "parity_c_ref_cache", runtime.GOOS+"_"+runtime.GOARCH)
 }
 
+// parityArtifactCacheVersion invalidates artifact-cache entries built
+// before the complete preparation recipe (and the ignored-input policy)
+// were part of cache identity. Bump it whenever the recipe embedded in a
+// cached artifact changes meaning.
+const parityArtifactCacheVersion = "parity-artifact-cache-v2"
+
 func parityCachedSOPath(cacheDir string, entry parityLockEntry) string {
+	path, _ := parityCachedSOPathWithError(cacheDir, entry)
+	return path
+}
+
+// parityCachedSOPathWithError fails closed on a preparation-identity
+// error: an unreadable patch must prevent cache reuse instead of falling
+// back to a placeholder identity. An empty cacheDir keeps cache-disabled
+// behaviour and returns ("", nil).
+func parityCachedSOPathWithError(cacheDir string, entry parityLockEntry) (string, error) {
 	if strings.TrimSpace(cacheDir) == "" {
-		return ""
+		return "", nil
 	}
+	patchIdentity, err := cOraclePatchIdentity(entry)
+	if err != nil {
+		return "", fmt.Errorf("compute grammar preparation identity for %s: %w", entry.Name, err)
+	}
+	return parityCacheSOPathForIdentity(cacheDir, entry, patchIdentity), nil
+}
+
+// parityCacheSOPathForIdentity derives the artifact-cache path from the
+// fallible preparation identity used for COracleIdentity, so the reported
+// recipe and the recipe identifying the cached artifact cannot disagree.
+func parityCacheSOPathForIdentity(cacheDir string, entry parityLockEntry, patchIdentity string) string {
 	compilerPath, compilerVersion := cOracleCompilerIdentity()
 	keyInput := strings.Join([]string{
+		parityArtifactCacheVersion,
 		entry.Name,
 		entry.RepoURL,
 		entry.Commit,
 		entry.Subdir,
-		parityGrammarPatchIdentity(entry),
+		patchIdentity,
 		parityPinnedGenerators[entry.Name],
 		COracleGrammarCFlags,
 		compilerPath,
@@ -795,21 +837,28 @@ func parityPatchDigests(patches []parityGrammarPatch) string {
 	return strings.Join(hashes, "\x00")
 }
 
-func parityGrammarPatchIdentity(entry parityLockEntry) string {
-	spec, ok := grammarpatch.Lookup(entry.Name)
-	if !ok {
-		return "none"
+// prepareParityGrammarSource returns the directory holding the effective
+// grammar sources for a verified pinned checkout: a private staged copy
+// with the repository-approved grammar patch applied when the checkout
+// must stay immutable, otherwise the checkout itself. stageDir is the
+// writable-copy destination used when staging is needed; pass "" when
+// repoDir is already a private copy (a fresh clone) so nothing is copied.
+// This is the shared preparation step for the ordinary parity loader and
+// for scanner-coverage builds, so both compile the same effective scanner
+// source. Approved generated files created later in the private stage are
+// not subject to the pinned-checkout ignored-file policy.
+func prepareParityGrammarSource(entry parityLockEntry, repoDir, stageDir string) (string, error) {
+	effectiveDir := repoDir
+	if parityLocalRepoNeedsWritableStage(entry, repoDir) && stageDir != "" {
+		if err := grammarpatch.StageWritableCopy(repoDir, stageDir); err != nil {
+			return "", fmt.Errorf("stage writable copy from %s: %w", repoDir, err)
+		}
+		effectiveDir = stageDir
 	}
-	patches, err := parityGrammarPatches(spec, spec.File)
-	if err != nil {
-		return "unavailable-" + spec.File
+	if err := applyParityGrammarPatch(entry, effectiveDir); err != nil {
+		return "", fmt.Errorf("apply grammar patch: %w", err)
 	}
-	hashes := parityPatchDigests(patches)
-	if len(patches) == 1 {
-		return hashes
-	}
-	sum := sha256.Sum256([]byte(hashes))
-	return hex.EncodeToString(sum[:])
+	return effectiveDir, nil
 }
 
 func parityLocalRepoNeedsWritableStage(entry parityLockEntry, repoDir string) bool {
@@ -933,7 +982,10 @@ func regenerateParityGrammar(repoDir, subdir string, spec any) error {
 }
 
 func loadCachedParityCRef(cacheDir string, entry parityLockEntry) (*parityCRef, bool) {
-	soPath := parityCachedSOPath(cacheDir, entry)
+	soPath, err := parityCachedSOPathWithError(cacheDir, entry)
+	if err != nil {
+		return nil, false
+	}
 	if soPath == "" {
 		return nil, false
 	}
@@ -949,7 +1001,10 @@ func loadCachedParityCRef(cacheDir string, entry parityLockEntry) (*parityCRef, 
 }
 
 func storeCachedParityCRef(cacheDir string, entry parityLockEntry, soPath string) {
-	cacheSO := parityCachedSOPath(cacheDir, entry)
+	cacheSO, err := parityCachedSOPathWithError(cacheDir, entry)
+	if err != nil {
+		return
+	}
 	if cacheSO == "" {
 		return
 	}
@@ -1148,6 +1203,27 @@ func verifyPinnedRepo(repoDir, commit string) error {
 	want = strings.TrimSpace(want)
 	if head != want {
 		return fmt.Errorf("HEAD mismatch: got %s, want pinned commit %s", head, want)
+	}
+
+	// Ignored untracked files are invisible to `git status` but can still
+	// enter the build: compileParserShared selects scanner files by
+	// filesystem existence. Reject them on the immutable pinned checkout
+	// before any staging, patching, generation or compilation; approved
+	// generated files in a later private stage are not checked here.
+	ignored, err := parityGitStdout(repoDir, "ls-files", "--others", "--ignored", "--exclude-standard", "-z")
+	if err != nil {
+		return fmt.Errorf("inspect ignored files: %w", err)
+	}
+	if ignored != "" {
+		paths := make([]string, 0, 8)
+		for _, rel := range strings.Split(ignored, "\x00") {
+			if rel != "" {
+				paths = append(paths, rel)
+			}
+		}
+		if len(paths) > 0 {
+			return fmt.Errorf("working tree contains %d ignored file(s) that must match the pinned commit (first ignored path %s): ignored untracked files can enter the pinned C build; remove them or use an exact pinned checkout", len(paths), paths[0])
+		}
 	}
 
 	status, err := parityGitOutput(repoDir, "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none")
@@ -1486,6 +1562,15 @@ var parityPinnedGenerators = map[string]string{
 	"swift":  "0.27.2",
 }
 
+// pinnedGeneratorVersionMatches reports whether generator --version
+// output names exactly version as its second field, so "tree-sitter
+// 0.27.10" does not satisfy a request for 0.27.1. A trailing build
+// description after the version is allowed.
+func pinnedGeneratorVersionMatches(out []byte, version string) bool {
+	fields := strings.Fields(string(out))
+	return len(fields) >= 2 && fields[0] == "tree-sitter" && fields[1] == version
+}
+
 // generateParserWithPinnedCLI writes parser.c and tree_sitter/parser.h into
 // srcDir from srcDir/grammar.json with the generator release `version`, at
 // the newest ABI the harness reads.
@@ -1502,7 +1587,7 @@ func generateParserWithPinnedCLI(repoDir, srcDir, version string) error {
 	if err != nil {
 		grammarRoot = filepath.Dir(srcDir)
 	}
-	if out, err := exec.Command(bin, "--version").CombinedOutput(); err != nil || !strings.Contains(string(out), "tree-sitter "+version) {
+	if out, err := exec.Command(bin, "--version").CombinedOutput(); err != nil || !pinnedGeneratorVersionMatches(out, version) {
 		return fmt.Errorf("%s --version = %q (%v), want tree-sitter %s", bin, strings.TrimSpace(string(out)), err, version)
 	}
 	return runCommand(grammarRoot, bin, "generate", "--abi", strconv.Itoa(parityGenerateABI), "-o", srcDir, filepath.Join(srcDir, "grammar.json"))

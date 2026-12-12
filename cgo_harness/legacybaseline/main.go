@@ -25,10 +25,11 @@
 //	    lines during edits1000.
 //
 //	legacybaseline time -lang <name> -source <file> -sites <file>
-//	    [-rounds 20] [-size-kib <n>]
-//	    Runs the item 10 timing loop of v0.59.0 for the legacy arm: a
-//	    warm-up, then per seed one timed fresh parse and, per site, a timed
-//	    edit+reparse. The sites file is JSON,
+//	    [-seed <n> -order <comma labels>] [-rounds 20] [-size-kib <n>]
+//	    Runs one seeded item 10 process: a warm-up, then one timed fresh
+//	    parse and, per site, a timed edit+reparse in the gate-supplied
+//	    -order permutation for -seed. Without -seed/-order it keeps the
+//	    fixed rounds loop for compatibility. The sites file is JSON,
 //	    {"sites":[{"label":"edit","text":"<base64>","edit":{...}}, ...]},
 //	    where text is the edited source and edit an InputEdit in the JSON
 //	    field names the gate writes. Per-seed timings are printed as
@@ -340,7 +341,9 @@ func runTime(args []string) error {
 	langName := fs.String("lang", os.Getenv("GRAD_LANG"), "grammar name in gotreesitter "+baselineVersion)
 	sourcePath := fs.String("source", "", "file holding the source to parse")
 	sitesPath := fs.String("sites", "", "JSON file of edited sites for this source")
-	rounds := fs.Int("rounds", 20, "timed rounds (seeds)")
+	rounds := fs.Int("rounds", 20, "timed rounds (seeds); ignored in single-seed mode")
+	seed := fs.Int64("seed", 0, "single seed to measure in this process (requires -order)")
+	orderStr := fs.String("order", "", "comma-separated workload labels for this seed: fresh plus each site label, each exactly once")
 	sizeKiB := fs.Int("size-kib", 0, "target size in KiB for the printed cells (default: source size)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -351,7 +354,13 @@ func runTime(args []string) error {
 	if *sitesPath == "" {
 		return fmt.Errorf("item 10 missing -sites file")
 	}
-	if *rounds <= 0 {
+	if *orderStr != "" && *seed == 0 {
+		return fmt.Errorf("item 10 -order requires a nonzero -seed")
+	}
+	if *seed != 0 && *orderStr == "" {
+		return fmt.Errorf("item 10 -seed requires an explicit -order permutation")
+	}
+	if *orderStr == "" && *rounds <= 0 {
 		return fmt.Errorf("item 10 rounds=%d invalid, want positive", *rounds)
 	}
 	src, err := os.ReadFile(*sourcePath)
@@ -390,46 +399,99 @@ func runTime(args []string) error {
 	if err := checkNotServed("the warm-up parses", fresh0, incr0); err != nil {
 		return err
 	}
-	for seed := 1; seed <= *rounds; seed++ {
-		runtime.GC()
-		t0 := time.Now()
-		tree, err := p.Parse(src)
-		duration := time.Since(t0)
-		if err != nil || tree == nil {
-			return fmt.Errorf("item 10 fresh parse: %v", err)
+	// Single-seed mode: the gate supplies the identical permutation it
+	// measures with, so candidate and baseline orders match by construction.
+	if *orderStr != "" {
+		order, err := validateTimeOrder(*orderStr, sites)
+		if err != nil {
+			return err
 		}
-		tree.Release()
-		fmt.Printf("GRADTIME label=fresh size_kib=%d seed=%d ms=%.6f\n", kib, seed, float64(duration.Nanoseconds())/1e6)
+		if err := measureTimeOrder(p, src, sites, order, kib, *seed); err != nil {
+			return err
+		}
+		return checkNotServed("the seeded round", fresh0, incr0)
+	}
+	for seed := 1; seed <= *rounds; seed++ {
+		labels := []string{"fresh"}
 		for _, st := range sites {
-			base, err := p.Parse(src)
-			if err != nil || base == nil {
-				return fmt.Errorf("item 10 edit base: %v", err)
-			}
-			runtime.GC()
-			start := time.Now()
-			base.Edit(st.Edit)
-			editDuration := time.Since(start)
-			reparseStart := time.Now()
-			next, err := p.ParseIncremental(st.Text, base)
-			reparseDuration := time.Since(reparseStart)
-			totalDuration := time.Since(start)
-			if err != nil || next == nil {
-				base.Release()
-				return fmt.Errorf("item 10 edit reparse: %v", err)
-			}
-			if base != next {
-				base.Release()
-			}
-			next.Release()
-			fmt.Printf("GRADTIME label=%s size_kib=%d seed=%d ms=%.6f edit_ms=%.6f reparse_ms=%.6f\n",
-				st.Label, kib, seed,
-				float64(totalDuration.Nanoseconds())/1e6,
-				float64(editDuration.Nanoseconds())/1e6,
-				float64(reparseDuration.Nanoseconds())/1e6)
+			labels = append(labels, st.Label)
+		}
+		if err := measureTimeOrder(p, src, sites, labels, kib, int64(seed)); err != nil {
+			return err
 		}
 		if err := checkNotServed("a timed round", fresh0, incr0); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// validateTimeOrder parses the gate-supplied comma order for one seed and
+// requires each workload (fresh plus each site) exactly once.
+func validateTimeOrder(orderStr string, sites []timeSite) ([]string, error) {
+	labels := strings.Split(orderStr, ",")
+	want := map[string]bool{"fresh": true}
+	for _, st := range sites {
+		want[st.Label] = true
+	}
+	if len(labels) != len(want) {
+		return nil, fmt.Errorf("item 10 -order has %d labels, want %d (fresh plus %d sites)", len(labels), len(want), len(sites))
+	}
+	seen := map[string]bool{}
+	for _, l := range labels {
+		if !want[l] || seen[l] {
+			return nil, fmt.Errorf("item 10 -order label %q is unknown or duplicated", l)
+		}
+		seen[l] = true
+	}
+	return labels, nil
+}
+
+// measureTimeOrder times one seeded round in the given workload order.
+func measureTimeOrder(p *g.Parser, src []byte, sites []timeSite, order []string, kib int, seed int64) error {
+	byLabel := map[string]timeSite{}
+	for _, st := range sites {
+		byLabel[st.Label] = st
+	}
+	for _, label := range order {
+		if label == "fresh" {
+			runtime.GC()
+			t0 := time.Now()
+			tree, err := p.Parse(src)
+			duration := time.Since(t0)
+			if err != nil || tree == nil {
+				return fmt.Errorf("item 10 fresh parse: %v", err)
+			}
+			tree.Release()
+			fmt.Printf("GRADTIME label=fresh size_kib=%d seed=%d ms=%.6f\n", kib, seed, float64(duration.Nanoseconds())/1e6)
+			continue
+		}
+		st := byLabel[label]
+		base, err := p.Parse(src)
+		if err != nil || base == nil {
+			return fmt.Errorf("item 10 edit base: %v", err)
+		}
+		runtime.GC()
+		start := time.Now()
+		base.Edit(st.Edit)
+		editDuration := time.Since(start)
+		reparseStart := time.Now()
+		next, err := p.ParseIncremental(st.Text, base)
+		reparseDuration := time.Since(reparseStart)
+		totalDuration := time.Since(start)
+		if err != nil || next == nil {
+			base.Release()
+			return fmt.Errorf("item 10 edit reparse: %v", err)
+		}
+		if base != next {
+			base.Release()
+		}
+		next.Release()
+		fmt.Printf("GRADTIME label=%s size_kib=%d seed=%d ms=%.6f edit_ms=%.6f reparse_ms=%.6f\n",
+			st.Label, kib, seed,
+			float64(totalDuration.Nanoseconds())/1e6,
+			float64(editDuration.Nanoseconds())/1e6,
+			float64(reparseDuration.Nanoseconds())/1e6)
 	}
 	return nil
 }

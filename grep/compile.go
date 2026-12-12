@@ -8,6 +8,16 @@ import (
 	"github.com/odvcencio/gotreesitter/grammars"
 )
 
+// Private target-boundary capture names emitted by CompilePattern (A13-02).
+// Preprocess rejects patterns containing the "__GREP_" prefix, so no
+// user metavariable can collide with these names in a code pattern. Raw
+// S-expression patterns (MatchSexp) record no target metadata, so a raw
+// capture using either name stays a user capture there.
+const (
+	grepTargetRootCapture = "__GREP_MATCH_ROOT__"
+	grepTargetLastCapture = "__GREP_MATCH_LAST__"
+)
+
 // CompiledPattern holds a compiled tree-sitter query along with metavariable
 // metadata from the original code pattern.
 type CompiledPattern struct {
@@ -24,6 +34,43 @@ type CompiledPattern struct {
 
 	// SExpr is the generated S-expression query string (useful for debugging).
 	SExpr string
+
+	// targetRootCapture is the private capture appended to the pattern
+	// root; targetLastCapture (when non-empty) is the private capture on
+	// the snippet's last named component. Match conversion turns them
+	// into the validated bounds stored on each Result. Empty for raw
+	// S-expression patterns and manually built CompiledPatterns.
+	targetRootCapture string
+	targetLastCapture string
+
+	// endsAtLastComponent records whether the snippet root ends at its
+	// last named component, with no trailing structural punctuation
+	// (such as a closing delimiter) after it. Only then may match
+	// conversion shorten the target to that component when the matched
+	// construct continues past it (a prefix pattern, e.g. a Go signature
+	// before its body). For a complete delimited pattern (e.g. JSON
+	// `[1]`, where `]` follows the last component), extra named
+	// siblings after the last component reject the target instead.
+	endsAtLastComponent bool
+
+	// rootNamedChildCount is the number of direct named children of the
+	// snippet root. Match conversion requires the matched root to have
+	// exactly that many named children up to and including the one
+	// matched by the snippet's last component, for prefix and complete
+	// patterns alike, so a rewrite target never spans a leading or
+	// intervening named child of the root that the snippet did not match.
+	rootNamedChildCount    int
+	hasRootNamedChildCount bool
+
+	// rootShape is the named-child shape of the snippet root when the
+	// compiler emitted it as a typed branch. It is nil for a root that is
+	// a metavariable or a literal leaf, for raw S-expression patterns and
+	// for manually built CompiledPatterns. Match conversion requires every
+	// typed branch below the matched root to have exactly its snippet
+	// node's number of named children, so a rewrite target never spans a
+	// nested named child the snippet did not match. When non-nil,
+	// len(rootShape.children) == rootNamedChildCount.
+	rootShape *patternShape
 }
 
 // CompilePattern compiles a code pattern string into a tree-sitter query for
@@ -100,10 +147,35 @@ func CompilePattern(lang *gotreesitter.Language, pattern string) (*CompiledPatte
 		literals: make(map[string]string),
 	}
 
+	// The snippet may be a prefix of a larger construct in the matched
+	// source (e.g. a Go signature with no body). Capture its last named
+	// component as well as the pattern root so match conversion can stop
+	// the rewrite target at that component instead of the whole matched
+	// node. A pattern with a complete trailing component (e.g. a body)
+	// captures that component last, so its target still ends at the root.
+	// When the root ends past its last named component (trailing closing
+	// punctuation), the snippet is complete rather than a prefix, and
+	// endsAtLastComponent stays false so conversion never shortens it.
+	lastCapture := ""
+	endsAtLastComponent := false
+	if last := lastNamedComponent(interesting); last != nil {
+		endsAtLastComponent = last.EndByte() == interesting.EndByte()
+		tc.lastTarget = &targetNodeRef{
+			nodeType:  last.Type(lang),
+			startByte: last.StartByte(),
+			endByte:   last.EndByte(),
+		}
+		tc.lastCaptureName = grepTargetLastCapture
+		lastCapture = grepTargetLastCapture
+	}
+
+	tc.branchShape = nil
 	sexpr := tc.compile(interesting)
+	rootShape := tc.branchShape
 	if sexpr == "" {
 		return nil, fmt.Errorf("compile: failed to generate query from parse tree")
 	}
+	sexpr += " @" + grepTargetRootCapture
 
 	// Append #eq? predicates for literal text matches.
 	predicates := tc.predicateString()
@@ -118,10 +190,16 @@ func CompilePattern(lang *gotreesitter.Language, pattern string) (*CompiledPatte
 	}
 
 	return &CompiledPattern{
-		Query:    query,
-		MetaVars: mvars,
-		Lang:     lang,
-		SExpr:    sexpr,
+		Query:                  query,
+		MetaVars:               mvars,
+		Lang:                   lang,
+		SExpr:                  sexpr,
+		targetRootCapture:      grepTargetRootCapture,
+		targetLastCapture:      lastCapture,
+		endsAtLastComponent:    endsAtLastComponent,
+		rootNamedChildCount:    interesting.NamedChildCount(),
+		hasRootNamedChildCount: true,
+		rootShape:              rootShape,
 	}, nil
 }
 
@@ -209,6 +287,43 @@ func isTrivialWrapper(n *gotreesitter.Node, lang *gotreesitter.Language) bool {
 	return trivialWrapperTypes[n.Type(lang)]
 }
 
+// targetNodeRef identifies a snippet node by type and byte range within
+// the snippet source (tc.source). Node pointers are not stable identity
+// for generated occurrences, but a type+range pair is unique among the
+// siblings the compiler emits captures for.
+type targetNodeRef struct {
+	nodeType  string
+	startByte uint32
+	endByte   uint32
+}
+
+// patternShape records the named-child shape of a snippet node that the
+// compiler emitted as a typed branch `(type child ...)`. children has one
+// entry per named child of the snippet node, in order. A non-nil entry is
+// a child that was itself emitted as a typed branch. A nil entry is a
+// child the query matches whole: a metavariable, a metavariable bubbled
+// up through its wrappers, or a literal leaf checked by #eq?.
+type patternShape struct {
+	nodeType string
+	children []*patternShape
+}
+
+// lastNamedComponent returns n's last named child, or nil if it has none.
+// That child is the last structural component present in the snippet: for
+// a Go signature pattern it is the parameter list, or the result type
+// when the pattern has one.
+func lastNamedComponent(n *gotreesitter.Node) *gotreesitter.Node {
+	if n == nil {
+		return nil
+	}
+	for i := n.ChildCount() - 1; i >= 0; i-- {
+		if c := n.Child(i); c.IsNamed() {
+			return c
+		}
+	}
+	return nil
+}
+
 // treeCompiler walks a parse tree and generates an S-expression query string.
 type treeCompiler struct {
 	lang   *gotreesitter.Language
@@ -220,10 +335,41 @@ type treeCompiler struct {
 	literals map[string]string
 
 	litSeq int // counter for generating unique literal capture names
+
+	// lastTarget/lastCaptureName mark the snippet's last named component
+	// so it receives the private end-boundary capture (A13-02).
+	lastTarget      *targetNodeRef
+	lastCaptureName string
+
+	// branchShape is the shape of the node most recently emitted by
+	// branchExpr. branchExpr sets it on return. A caller clears it before
+	// compiling a node and reads it afterwards, so it is nil when that
+	// node was not emitted as a typed branch.
+	branchShape *patternShape
 }
 
-// compile generates the S-expression for a node and its subtree.
+// matchesLastTarget reports whether n is the snippet node recorded as
+// the last structural component.
+func (tc *treeCompiler) matchesLastTarget(n *gotreesitter.Node) bool {
+	if tc.lastTarget == nil || n == nil || tc.lastCaptureName == "" {
+		return false
+	}
+	return n.Type(tc.lang) == tc.lastTarget.nodeType &&
+		n.StartByte() == tc.lastTarget.startByte &&
+		n.EndByte() == tc.lastTarget.endByte
+}
+
+// compile generates the S-expression for a node and its subtree, adding
+// the private last-component capture when n is that component.
 func (tc *treeCompiler) compile(n *gotreesitter.Node) string {
+	expr := tc.compileUncaptured(n)
+	if expr != "" && tc.matchesLastTarget(n) {
+		expr += " @" + tc.lastCaptureName
+	}
+	return expr
+}
+
+func (tc *treeCompiler) compileUncaptured(n *gotreesitter.Node) string {
 	if n == nil {
 		return ""
 	}
@@ -348,6 +494,7 @@ func (tc *treeCompiler) literalLeafExpr(n *gotreesitter.Node, nodeType, text str
 // into its children with field annotations.
 func (tc *treeCompiler) branchExpr(n *gotreesitter.Node, nodeType string) string {
 	var parts []string
+	shape := &patternShape{nodeType: nodeType}
 
 	for i := 0; i < n.ChildCount(); i++ {
 		child := n.Child(i)
@@ -370,11 +517,19 @@ func (tc *treeCompiler) branchExpr(n *gotreesitter.Node, nodeType string) string
 		// a parameter_list — we bubble the placeholder up to this child
 		// position rather than generating intermediate structure.
 		var childExpr string
+		var childShape *patternShape
 		if _, mv := tc.findSolePlaceholder(child); mv != nil {
 			childExpr = tc.bubbledPlaceholderExpr(child, mv)
+			if childExpr != "" && tc.matchesLastTarget(child) {
+				childExpr += " @" + tc.lastCaptureName
+			}
 		} else {
+			tc.branchShape = nil
 			childExpr = tc.compile(child)
+			childShape = tc.branchShape
 		}
+		// One entry per named child, in order, whether or not it is a branch.
+		shape.children = append(shape.children, childShape)
 		if childExpr == "" {
 			continue
 		}
@@ -386,6 +541,7 @@ func (tc *treeCompiler) branchExpr(n *gotreesitter.Node, nodeType string) string
 		}
 	}
 
+	tc.branchShape = shape
 	if len(parts) == 0 {
 		return fmt.Sprintf("(%s)", nodeType)
 	}

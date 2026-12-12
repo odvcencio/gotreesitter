@@ -664,6 +664,7 @@ func (s *serveSession) handle(req serveRequest) (any, *serveError, bool) {
 			if err != nil {
 				return nil, classifyParseError(err), false
 			}
+			defer grep.ReleaseResults(results)
 			matches := make([]grepJSONMatch, 0, len(results))
 			for _, r := range results {
 				slLine, slCol := lineCol(raw, r.StartByte)
