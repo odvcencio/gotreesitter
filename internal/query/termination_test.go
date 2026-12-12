@@ -1,6 +1,7 @@
 package query
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -219,5 +220,137 @@ func TestCompileRejectsZeroStepAndNullableCycles(t *testing.T) {
 				t.Fatalf("Compile(%q) returned nil query", source)
 			}
 		})
+	}
+}
+
+// TestPropagateFallibilityFollowsForwardAlternative covers RF-2022-1: the
+// fallibility walk in C/query.c:2066-2074 follows alternativeIndex links to
+// later steps, so a fallible first arm whose forward alternative is
+// guaranteed must not clear its predecessor. A self-referencing alternative
+// must still terminate (treated as not guaranteed) via the length guard.
+func TestPropagateFallibilityFollowsForwardAlternative(t *testing.T) {
+	run := func(t *testing.T, q *Query) {
+		t.Helper()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			q.propagateFallibility()
+		}()
+		select {
+		case <-done:
+		case <-time.After(terminationTestTimeout):
+			t.Fatal("propagateFallibility did not terminate")
+		}
+	}
+
+	t.Run("forward alternative guaranteed", func(t *testing.T) {
+		predecessor := newQueryStep(1, 0, false)
+		predecessor.rootPatternGuaranteed = true
+		fallible := newQueryStep(1, 0, false)
+		fallible.alternativeIndex = 3
+		other := newQueryStep(2, 0, false)
+		other.rootPatternGuaranteed = true
+		guaranteedAlt := newQueryStep(2, 0, false)
+		guaranteedAlt.rootPatternGuaranteed = true
+		q := &Query{steps: []queryStep{predecessor, fallible, other, guaranteedAlt}}
+		run(t, q)
+		if !q.steps[0].rootPatternGuaranteed {
+			t.Fatalf("step 0 rootPatternGuaranteed = false, want true: forward alternative step 3 is guaranteed")
+		}
+	})
+
+	t.Run("self alternative terminates as not guaranteed", func(t *testing.T) {
+		predecessor := newQueryStep(1, 0, false)
+		predecessor.rootPatternGuaranteed = true
+		cyclic := newQueryStep(1, 0, false)
+		cyclic.alternativeIndex = 1
+		other := newQueryStep(2, 0, false)
+		other.rootPatternGuaranteed = true
+		q := &Query{steps: []queryStep{predecessor, cyclic, other}}
+		run(t, q)
+		if q.steps[0].rootPatternGuaranteed {
+			t.Fatalf("step 0 rootPatternGuaranteed = true, want false: cyclic alternative is not guaranteed")
+		}
+	})
+}
+
+// TestNullableAlternationPlusKeepsEmptyMatch covers RF-2022-2: a nullable
+// alternation under '+' normalized to one iteration must keep the hoisted
+// skip so the alternation can match empty and a following required sibling
+// still matches through BuildFromAST.
+func TestNullableAlternationPlusKeepsEmptyMatch(t *testing.T) {
+	lang := minimalTestLanguage()
+	patterns := []LowerPattern{{
+		Steps: []LowerStep{
+			{Symbol: 7, IsNamed: true, Depth: 0}, // array
+			{
+				Depth:      1,
+				Quantifier: LowerQuantifierOneOrMore,
+				Alternatives: []LowerAlternative{
+					{Steps: []LowerStep{{Symbol: 1, IsNamed: true, Depth: 1, Quantifier: LowerQuantifierZeroOrOne}}},
+					{Symbol: 2, IsNamed: true},
+				},
+			},
+			{Symbol: 8, IsNamed: true, Depth: 1, CaptureIDs: []uint16{0}}, // pair @sibling
+		},
+	}}
+	q, exp := buildFromASTWithTerminationTimeout(lang, []string{"sibling"}, patterns)
+	if exp != nil {
+		t.Fatalf("BuildFromAST(nullable alternation +) did not terminate cleanly: %v", exp)
+	}
+	if q == nil {
+		t.Fatal("BuildFromAST(nullable alternation +) returned nil query")
+	}
+
+	pair := &synthNode{id: 1, sym: 8, named: true, startByte: 0, endByte: 1}
+	root := &synthNode{id: 0, sym: 7, named: true, startByte: 0, endByte: 1, children: []*synthNode{pair}}
+
+	cur := NewGenericCursor[*synthNode, *synthCursor]()
+	cur.Exec(q, newSynthCursor(lang, root), false)
+	var matchedIDs []int
+	for {
+		m, ok := cur.NextMatch()
+		if !ok {
+			break
+		}
+		for _, capItem := range m.Captures {
+			if q.CaptureNameForID(uint32(capItem.Index)) == "sibling" {
+				matchedIDs = append(matchedIDs, capItem.Node.id)
+			}
+		}
+	}
+	if len(matchedIDs) == 0 || matchedIDs[0] != 1 {
+		t.Fatalf("sibling matches = %v, want [1] (nullable alternation must match empty before the required sibling)", matchedIDs)
+	}
+}
+
+// TestCompileManyRepeatsAllocationGrowth covers RF-2022-3:
+// stepRangeHasZeroConsumptionPath must allocate relative to the repeated
+// range, not from step 0, so compiling 4x as many independent consuming
+// '+' patterns must not allocate quadratically.
+func TestCompileManyRepeatsAllocationGrowth(t *testing.T) {
+	lang := minimalTestLanguage()
+	measure := func(n int) uint64 {
+		t.Helper()
+		source := strings.Repeat("(number)+\n", n)
+		if _, err := Compile(lang, source); err != nil {
+			t.Fatalf("warmup Compile(%d patterns) error = %v", n, err)
+		}
+		runtime.GC()
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		if _, err := Compile(lang, source); err != nil {
+			t.Fatalf("Compile(%d patterns) error = %v", n, err)
+		}
+		runtime.ReadMemStats(&after)
+		return after.TotalAlloc - before.TotalAlloc
+	}
+	allocN := measure(500)
+	alloc4N := measure(2000)
+	if allocN == 0 {
+		t.Fatalf("allocations for 500 patterns = 0, want positive")
+	}
+	if alloc4N >= 8*allocN {
+		t.Fatalf("allocations grew quadratically: 500 patterns = %d bytes, 2000 patterns = %d bytes (ratio %.2f, want < 8)", allocN, alloc4N, float64(alloc4N)/float64(allocN))
 	}
 }

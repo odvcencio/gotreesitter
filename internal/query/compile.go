@@ -712,9 +712,9 @@ func (q *Query) stepRangeHasZeroConsumptionPath(start, end int) bool {
 	if start < 0 || end > len(q.steps) {
 		return false
 	}
-	visited := make([]bool, end+1)
+	visited := make([]bool, end-start+1)
 	stack := []int{start}
-	visited[start] = true
+	visited[0] = true
 	for len(stack) > 0 {
 		cur := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
@@ -724,20 +724,20 @@ func (q *Query) stepRangeHasZeroConsumptionPath(start, end int) bool {
 		step := &q.steps[cur]
 		if step.alternativeIndex != NoStep {
 			alt := int(step.alternativeIndex)
-			if alt > cur && alt <= end && !visited[alt] {
-				visited[alt] = true
+			if alt > cur && alt <= end && !visited[alt-start] {
+				visited[alt-start] = true
 				stack = append(stack, alt)
 			}
 		}
 		if step.alternativeIsSkip || step.isPassThrough || step.armPredID != 0 {
 			next := cur + 1
-			if next <= end && !visited[next] {
-				visited[next] = true
+			if next <= end && !visited[next-start] {
+				visited[next-start] = true
 				stack = append(stack, next)
 			}
 		}
 	}
-	return visited[end]
+	return visited[end-start]
 }
 
 // parsePattern is C ts_query__parse_pattern (C/query.c:2399-3021).

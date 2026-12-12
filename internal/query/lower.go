@@ -586,11 +586,24 @@ func (q *Query) lowerStepTree(steps []LowerStep, idx int, depth uint16, isImmedi
 				break
 			}
 		}
-		if hasHoistedSkip && root.Quantifier == LowerQuantifierOne {
-			q.applyLowerQuantifier(startIdx, depth, LowerQuantifierZeroOrOne, isInsideAlt, alternationNullable)
-		} else {
-			q.applyLowerQuantifier(startIdx, depth, root.Quantifier, isInsideAlt, alternationNullable)
+		// Normalize a nullable repetition before deciding whether to
+		// restore the hoisted skip: '+' over a nullable alternation
+		// becomes exactly one iteration (applyLowerQuantifier), and
+		// that one iteration must keep the skip so it can match
+		// empty; '*' over a nullable alternation becomes '?'.
+		effectiveQuantifier := root.Quantifier
+		if alternationNullable {
+			switch effectiveQuantifier {
+			case LowerQuantifierOneOrMore:
+				effectiveQuantifier = LowerQuantifierOne
+			case LowerQuantifierZeroOrMore:
+				effectiveQuantifier = LowerQuantifierZeroOrOne
+			}
 		}
+		if hasHoistedSkip && effectiveQuantifier == LowerQuantifierOne {
+			effectiveQuantifier = LowerQuantifierZeroOrOne
+		}
+		q.applyLowerQuantifier(startIdx, depth, effectiveQuantifier, isInsideAlt, alternationNullable)
 
 	default:
 		sym, superSym, named, missing := q.resolveLowerScalar(root.Symbol, root.Supertype, root.IsNamed, root.IsMissing, root.TextMatch)

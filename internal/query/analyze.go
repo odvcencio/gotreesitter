@@ -1246,21 +1246,23 @@ func (q *Query) propagateFallibility() {
 
 			guaranteed := false
 			cur := step
-			curIdx := i
-			for {
+			// C/query.c:2066-2074 follows alternatives while
+			// alternative_index >= i (compared with the original i).
+			// This Go guard counts visited steps and stops after
+			// len(q.steps) iterations, treating a cycle as not
+			// guaranteed; it cannot change the result of any walk
+			// that terminates in C, and should never fire on a
+			// compiled query because nullable repetitions are
+			// rejected at compile time. Keep it as a safety net.
+			for visited := 0; visited < len(q.steps); visited++ {
 				if cur.rootPatternGuaranteed {
 					guaranteed = true
 					break
 				}
-				// C/query.c:2066-2074 follows alternatives while
-				// alternative_index >= i, which does not terminate on a
-				// nullable repetition cycle. This Go guard follows only
-				// forward alternatives and stops on a backward, self,
-				// or out-of-range link; it claims no C rejection.
-				if cur.alternativeIndex == NoStep || int(cur.alternativeIndex) <= curIdx || int(cur.alternativeIndex) >= len(q.steps) {
+				if cur.alternativeIndex == NoStep || int(cur.alternativeIndex) < i || int(cur.alternativeIndex) >= len(q.steps) {
 					break
 				}
-				curIdx = int(cur.alternativeIndex)
+				cur = &q.steps[cur.alternativeIndex]
 			}
 
 			if !guaranteed {
