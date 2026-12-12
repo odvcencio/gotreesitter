@@ -1,6 +1,10 @@
 package tablebuild
 
-import "github.com/odvcencio/gotreesitter/internal/lexbuild"
+import (
+	"sort"
+
+	"github.com/odvcencio/gotreesitter/internal/lexbuild"
+)
 
 // This file ports build_tables/item_set_builder.rs: the FIRST and LAST sets,
 // the precomputed closure additions of each non-terminal, and the closure of
@@ -60,15 +64,69 @@ type ParseItemSetBuilder struct {
 	firstSetIDs                map[Symbol]lookaheadSetID
 	transitiveClosureAdditions [][]transitiveClosureAddition
 	work                       int64 // entries inserted by closures (bClosureWork)
+	// precomputeWork counts the steps of the closure precomputation of
+	// newParseItemSetBuilder (bClosurePrecomputeWork): follow frames,
+	// production inspections, inline alternatives and membership probes.
+	precomputeWork int64
+	// membershipProbes counts the membership probes of the precomputation.
+	membershipProbes int64
+	// retainedAdditions counts the additions the precomputation retains
+	// (bClosureAdditions), checked before each append.
+	retainedAdditions int64
 }
 
-// findOrPush is item_set_builder.rs: fn find_or_push.
-func findOrPush(vector []transitiveClosureAddition, value transitiveClosureAddition) []transitiveClosureAddition {
-	for i := range vector {
-		if vector[i].eq(&value) {
-			return vector
-		}
+// closureAdditionKey is the exact membership key of a transitive closure
+// addition: the item's variable, step index and inherited-fields flag, its
+// effective item key (cmp, or eqWithSyms when inherited fields are present,
+// matching ParseItem.eq), and every field of its additionInfo. ProdID alone
+// is not part of the key, because distinct productions can represent equal
+// items.
+type closureAdditionKey struct {
+	variable  uint32
+	step      uint32
+	inherited bool
+	effective uint32
+	info      additionInfo
+}
+
+func closureAdditionKeyOf(value *transitiveClosureAddition) closureAdditionKey {
+	k := value.item.dotKeys()
+	effective := k.cmp
+	if value.item.HasPrecedingInheritedFields {
+		effective = k.eqWithSyms
 	}
+	return closureAdditionKey{
+		variable:  value.item.VariableIndex,
+		step:      value.item.StepIndex,
+		inherited: value.item.HasPrecedingInheritedFields,
+		effective: effective,
+		info:      value.info,
+	}
+}
+
+// countPrecomputeWork records one step of the closure precomputation
+// against bClosurePrecomputeWork.
+func (b *ParseItemSetBuilder) countPrecomputeWork() {
+	b.precomputeWork++
+	bClosurePrecomputeWork.checkWork(b.precomputeWork)
+}
+
+// findOrPushAddition is item_set_builder.rs: fn find_or_push, with the
+// linear search replaced by a membership map (seen) holding the exact
+// closureAdditionKey of every element of vector. The vector keeps its
+// first-insertion order; the map is used only for membership. One call is
+// one membership probe, counted in membershipProbes and in the
+// precomputation work.
+func (b *ParseItemSetBuilder) findOrPushAddition(vector []transitiveClosureAddition, seen map[closureAdditionKey]struct{}, value transitiveClosureAddition) []transitiveClosureAddition {
+	b.membershipProbes++
+	b.countPrecomputeWork()
+	key := closureAdditionKeyOf(&value)
+	if _, ok := seen[key]; ok {
+		return vector
+	}
+	b.retainedAdditions++
+	bClosureAdditions.checkWork(b.retainedAdditions)
+	seen[key] = struct{}{}
 	return append(vector, value)
 }
 
@@ -145,6 +203,7 @@ func newParseItemSetBuilder(sg *lexbuild.SyntaxGrammar, lg *lexbuild.LexicalGram
 		}
 		touched = touched[:0]
 		for len(stack) > 0 {
+			result.countPrecomputeWork()
 			fr := stack[len(stack)-1]
 			stack = stack[:len(stack)-1]
 			didAdd := false
@@ -171,6 +230,7 @@ func newParseItemSetBuilder(sg *lexbuild.SyntaxGrammar, lg *lexbuild.LexicalGram
 
 			vp := sg.VarProds[fr.symIx]
 			for prodID := vp[0]; prodID < vp[1]; prodID++ {
+				result.countPrecomputeWork()
 				p := production(sg, uint32(prodID))
 				symbol, ok := p.firstSymbol()
 				if !ok || !symbol.IsNonTerminal() {
@@ -188,20 +248,17 @@ func newParseItemSetBuilder(sg *lexbuild.SyntaxGrammar, lg *lexbuild.LexicalGram
 			}
 		}
 
-		present := make([]int, 0, len(touched))
+		// Iterate the touched variables in a deterministic order instead of
+		// scanning the whole grammar for this root: touched already holds
+		// exactly the variables with a follow entry, each once.
+		present := touched
+		sort.Ints(present)
 		if order == descendingVariables {
-			for v := len(sg.Variables) - 1; v >= 0; v-- {
-				if follow[v] != nil {
-					present = append(present, v)
-				}
-			}
-		} else {
-			for v := range sg.Variables {
-				if follow[v] != nil {
-					present = append(present, v)
-				}
+			for lo, hi := 0, len(present)-1; lo < hi; lo, hi = lo+1, hi-1 {
+				present[lo], present[hi] = present[hi], present[lo]
 			}
 		}
+		seen := make(map[closureAdditionKey]struct{})
 		for _, variableIndex := range present {
 			fsi := follow[variableIndex]
 			nonTerminal := lexbuild.NonTerminalSym(variableIndex)
@@ -220,21 +277,23 @@ func newParseItemSetBuilder(sg *lexbuild.SyntaxGrammar, lg *lexbuild.LexicalGram
 			additions := result.transitiveClosureAdditions[i]
 			vp := sg.VarProds[variableIndex]
 			for prodID := uint32(vp[0]); prodID < uint32(vp[1]); prodID++ {
+				result.countPrecomputeWork()
 				item := ParseItem{VariableIndex: uint32(variableIndex), ProdID: prodID, keys: keyMap.keysFor(prodID)}
 				if ids, ok := inlines.InlinedProdIDs(item.ProdID, item.StepIndex); ok {
 					for _, id := range ids {
+						result.countPrecomputeWork()
 						itemInfo := info
 						if sg.Productions[id].RequiresEOF {
 							itemInfo = eofInfo()
 						}
-						additions = findOrPush(additions, transitiveClosureAddition{item.substituteProduction(id, keyMap.keysFor(id)), itemInfo})
+						additions = result.findOrPushAddition(additions, seen, transitiveClosureAddition{item.substituteProduction(id, keyMap.keysFor(id)), itemInfo})
 					}
 				} else {
 					itemInfo := info
 					if sg.Productions[prodID].RequiresEOF {
 						itemInfo = eofInfo()
 					}
-					additions = findOrPush(additions, transitiveClosureAddition{item, itemInfo})
+					additions = result.findOrPushAddition(additions, seen, transitiveClosureAddition{item, itemInfo})
 				}
 			}
 			result.transitiveClosureAdditions[i] = additions

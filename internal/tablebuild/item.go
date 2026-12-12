@@ -2,6 +2,7 @@ package tablebuild
 
 import (
 	"encoding/binary"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -63,6 +64,23 @@ type dotKeys struct {
 type ItemKeyMap struct {
 	keys  [][]dotKeys
 	start []dotKeys
+	// prefixExtensions is the number of prefix interning steps taken by
+	// NewItemKeyMap: one per production step, start production included.
+	prefixExtensions int
+}
+
+// prefixKey is one step of exact prefix interning: the id of the prefix
+// before a step (zero for the empty prefix) and the complete symbol of
+// that step. Two prefixes have equal ids exactly when their symbol
+// sequences are equal.
+type prefixKey struct {
+	prev uint32
+	sym  Symbol
+}
+
+// refinedKey refines a cmp rank by a prefix id.
+type refinedKey struct {
+	cmp, prefix uint32
 }
 
 // NewItemKeyMap is item.rs: fn ItemKeyMap::new.
@@ -78,6 +96,13 @@ type ItemKeyMap struct {
 // the successors of the items of one state over one symbol, and items at
 // step 0 have no symbols before the dot), so two such items have equal
 // eqWithSyms and are the same item. The port sorts stably.
+//
+// The port refines each cmp class by interning the symbol prefix before
+// the dot: prefix ids are built once per production in production order,
+// one extension per step, and eqWithSyms is the rank of the (cmp, prefix)
+// pair in the stable sorted order above. Pair (cmp, prefix) equality is
+// therefore exactly cmp equality plus equal preceding symbols, with
+// linear prefix work instead of one complete prefix copy per dot.
 func NewItemKeyMap(sg *lexbuild.SyntaxGrammar) *ItemKeyMap {
 	prod := func(slot int) prodRef {
 		if slot == 0 {
@@ -87,8 +112,42 @@ func NewItemKeyMap(sg *lexbuild.SyntaxGrammar) *ItemKeyMap {
 	}
 	slotCount := len(sg.Productions) + 1
 
+	// Count the (production, dot) pairs, augmented production included,
+	// with checked arithmetic before allocating the pair and key arrays.
+	var pairs int64
+	for pi := 0; pi < slotCount; pi++ {
+		n := int64(len(prod(pi).steps)) + 1
+		if pairs > math.MaxInt64-n {
+			panic(tooLarge{&lexbuild.SizeError{What: bItemKeys.what, Limit: bItemKeys.limit}})
+		}
+		pairs += n
+		bItemKeys.checkWork(pairs)
+	}
+
+	// Prefix ids, computed once in production order. Zero is reserved for
+	// the empty prefix, so the first distinct prefix gets id 1.
+	prefixIDs := make([][]uint32, slotCount)
+	prefixes := make(map[prefixKey]uint32)
+	extensions := 0
+	for pi := 0; pi < slotCount; pi++ {
+		steps := prod(pi).steps
+		ids := make([]uint32, len(steps)+1)
+		prefixIDs[pi] = ids
+		for dot := 1; dot <= len(steps); dot++ {
+			extensions++
+			key := prefixKey{prev: ids[dot-1], sym: steps[dot-1].Symbol}
+			if id, ok := prefixes[key]; ok {
+				ids[dot] = id
+			} else {
+				id := uint32(len(prefixes) + 1)
+				prefixes[key] = id
+				ids[dot] = id
+			}
+		}
+	}
+
 	type pair struct{ pi, dot uint32 }
-	var contents []pair
+	contents := make([]pair, 0, pairs)
 	for pi := 0; pi < slotCount; pi++ {
 		for dot := 0; dot <= len(prod(pi).steps); dot++ {
 			contents = append(contents, pair{uint32(pi), uint32(dot)})
@@ -111,27 +170,22 @@ func NewItemKeyMap(sg *lexbuild.SyntaxGrammar) *ItemKeyMap {
 		slotKeys[p.pi][p.dot].cmp = cmpID
 	}
 
-	// Refine each cmp class by the symbols before the dot: read only under
-	// has_preceding_inherited_fields.
-	symClasses := map[string]uint32{}
-	var key []byte
+	// Refine each cmp class by the symbols before the dot, through the
+	// interned prefix ids: read only under has_preceding_inherited_fields.
+	symClasses := map[refinedKey]uint32{}
 	for _, p := range contents {
 		keys := &slotKeys[p.pi][p.dot]
-		key = binary.LittleEndian.AppendUint32(key[:0], keys.cmp)
-		for _, s := range prod(int(p.pi)).steps[:p.dot] {
-			key = append(key, byte(s.Symbol.Kind))
-			key = binary.LittleEndian.AppendUint32(key, s.Symbol.Index)
-		}
-		next := uint32(len(symClasses))
-		if id, ok := symClasses[string(key)]; ok {
+		rk := refinedKey{cmp: keys.cmp, prefix: prefixIDs[p.pi][p.dot]}
+		if id, ok := symClasses[rk]; ok {
 			keys.eqWithSyms = id
 		} else {
-			symClasses[string(key)] = next
-			keys.eqWithSyms = next
+			id := uint32(len(symClasses))
+			symClasses[rk] = id
+			keys.eqWithSyms = id
 		}
 	}
 
-	return &ItemKeyMap{keys: slotKeys[1:], start: slotKeys[0]}
+	return &ItemKeyMap{keys: slotKeys[1:], start: slotKeys[0], prefixExtensions: extensions}
 }
 
 // keysFor is item.rs: fn ItemKeyMap::keys_for.

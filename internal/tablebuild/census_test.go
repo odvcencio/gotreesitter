@@ -1,6 +1,7 @@
 package tablebuild
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -141,31 +142,54 @@ func censusWriteRow(t testing.TB, out, row string) {
 	f.Close()
 }
 
+// censusPanicError is a panic recovered by censusPortBuild. It is a crash
+// of the port, not evidence that the port rejected the grammar the way the
+// generator did, so censusPortOnlyResult never rows it both-reject.
+type censusPanicError struct{ value any }
+
+func (e *censusPanicError) Error() string { return fmt.Sprintf("panic: %v", e.value) }
+
+// censusInfrastructureError marks a failure of the census machinery around
+// the port build (a missing file, a failed helper, a timeout), as opposed
+// to an ordinary error from building the grammar's tables. Like a panic it
+// must never be rowed both-reject.
+type censusInfrastructureError struct{ err error }
+
+func (e *censusInfrastructureError) Error() string {
+	if e.err == nil {
+		return "infrastructure: unknown failure"
+	}
+	return "infrastructure: " + e.err.Error()
+}
+
+func (e *censusInfrastructureError) Unwrap() error { return e.err }
+
 // censusPortBuild is newL5Build with its steps returning errors instead of
 // calling t.Fatalf, so a census row can carry the failure text (for example
 // a size-limit error from buildRawTables or finishTables) instead of an
-// empty detail. A panic from a build step is likewise turned into an error.
+// empty detail. A panic from a build step is likewise turned into a
+// censusPanicError, so it can be told apart from a grammar rejection.
 // The port's Language writes C's end-of-input step (since #2008), which is
 // what cmd/ts2go reads from parser.c.
 func censusPortBuild(name string, grammarJSON []byte, abi int) (b *l5Build, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			b = nil
-			err = fmt.Errorf("panic: %v", r)
+			err = &censusPanicError{value: r}
 		}
 	}()
 	start := time.Now()
 	g, err := Prepare(grammarJSON)
 	if err != nil {
-		return nil, fmt.Errorf("prepare: %v", err)
+		return nil, fmt.Errorf("prepare: %w", err)
 	}
 	info, err := GetVariableInfo(g.Syntax, g.Lex, g.DefaultAliases)
 	if err != nil {
-		return nil, fmt.Errorf("variable info: %v", err)
+		return nil, fmt.Errorf("variable info: %w", err)
 	}
 	raw, err := buildRawTables(g, info, ascendingVariables)
 	if err != nil {
-		return nil, fmt.Errorf("build: %v", err)
+		return nil, fmt.Errorf("build: %w", err)
 	}
 	search := time.Since(start)
 	var before, after runtime.MemStats
@@ -173,15 +197,15 @@ func censusPortBuild(name string, grammarJSON []byte, abi int) (b *l5Build, err 
 	passStart := time.Now()
 	tables, err := finishTables(g, raw, OptMergeStates)
 	if err != nil {
-		return nil, fmt.Errorf("tables: %v", err)
+		return nil, fmt.Errorf("tables: %w", err)
 	}
 	layout, err := RenderTables(tables, g, GetSupertypeSymbolMap(g.Syntax, g.DefaultAliases, info), abi)
 	if err != nil {
-		return nil, fmt.Errorf("render: %v", err)
+		return nil, fmt.Errorf("render: %w", err)
 	}
 	lang, err := layout.Language(name)
 	if err != nil {
-		return nil, fmt.Errorf("language: %v", err)
+		return nil, fmt.Errorf("language: %w", err)
 	}
 	passes := time.Since(passStart)
 	runtime.ReadMemStats(&after)
@@ -233,7 +257,10 @@ func censusGeneratorError(root, name string) string {
 
 // censusPortOnlyResult classifies a port-only run against a generator
 // rejection: both-reject carries the port's message first, then the
-// generator's; port-accepts carries only the generator's.
+// generator's; port-accepts carries only the generator's. Only an
+// ordinary port error rows both-reject: a recovered panic rows
+// census-crashed and an infrastructure failure rows build-error, because
+// neither is evidence that the port rejected the grammar.
 func censusPortOnlyResult(generatorError string, portErr error) (string, string) {
 	generatorError = strings.TrimSpace(generatorError)
 	if portErr != nil {
@@ -241,9 +268,44 @@ func censusPortOnlyResult(generatorError string, portErr error) (string, string)
 		if generatorError != "" {
 			detail += " | " + generatorError
 		}
+		var panicErr *censusPanicError
+		if errors.As(portErr, &panicErr) || strings.HasPrefix(detail, "panic:") {
+			return "census-crashed", detail
+		}
+		if censusIsInfrastructureError(portErr) {
+			return "build-error", detail
+		}
 		return "both-reject", detail
 	}
 	return "port-accepts", generatorError
+}
+
+// censusIsInfrastructureError reports whether err is a failure of the
+// census machinery (a missing or unreadable file, a helper process that
+// failed or timed out) rather than the port rejecting a grammar.
+func censusIsInfrastructureError(err error) bool {
+	var infraErr *censusInfrastructureError
+	if errors.As(err, &infraErr) {
+		return true
+	}
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) ||
+		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return true
+	}
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) {
+		return true
+	}
+	var linkErr *os.LinkError
+	if errors.As(err, &linkErr) {
+		return true
+	}
+	var syscallErr *os.SyscallError
+	if errors.As(err, &syscallErr) {
+		return true
+	}
+	var exitErr *exec.ExitError
+	return errors.As(err, &exitErr)
 }
 
 func TestCensus(t *testing.T) {
@@ -489,6 +551,40 @@ func TestCensusPortOnlyResult_PortAcceptsUsesGeneratorMessage(t *testing.T) {
 	}
 	if detail == "" || !strings.HasPrefix(detail, "generator boom") {
 		t.Errorf("detail: got %q, want the generator message", detail)
+	}
+}
+
+func TestCensusPortOnlyResultRejectsPanic(t *testing.T) {
+	result, detail := censusPortOnlyResult("generator boom", errors.New("panic: index out of range"))
+	if result != "census-crashed" {
+		t.Errorf("result: got %q, want census-crashed (a panic is not a grammar rejection)", result)
+	}
+	if want := "panic: index out of range | generator boom"; detail != want {
+		t.Errorf("detail: got %q, want %q", detail, want)
+	}
+	for _, err := range []error{
+		&censusPanicError{value: "index out of range"},
+		fmt.Errorf("build: %w", &censusPanicError{value: "boom"}),
+	} {
+		result, _ := censusPortOnlyResult("generator boom", err)
+		if result != "census-crashed" {
+			t.Errorf("error %v: got %q, want census-crashed", err, result)
+		}
+	}
+}
+
+func TestCensusPortOnlyResultRejectsInfrastructure(t *testing.T) {
+	cases := []error{
+		fmt.Errorf("read grammar.json: %w", os.ErrNotExist),
+		&os.PathError{Op: "open", Path: "grammar.json", Err: os.ErrNotExist},
+		&censusInfrastructureError{err: errors.New("exec ts2go: no such file")},
+		fmt.Errorf("render: %w", context.DeadlineExceeded),
+	}
+	for _, err := range cases {
+		result, _ := censusPortOnlyResult("generator boom", err)
+		if result != "build-error" {
+			t.Errorf("error %v: got %q, want build-error (infrastructure is not a grammar rejection)", err, result)
+		}
 	}
 }
 

@@ -15,13 +15,18 @@ set -euo pipefail
 # two when the pinned generator rejects the grammar and TestCensusPortOnly
 # runs the port alone on the pinned grammar.json). References are built
 # with --min-abi 14, so an ABI 13 (or lower) pinned parser.c is regenerated
-# at ABI 14 on both sides. The reference set of a grammar is
-# deleted after its row, unless CENSUS_KEEP=1. census.tsv is rewritten by
-# each run. Run it inside the parity container:
+# at ABI 14 on both sides. Each reference set is built in a fresh private
+# run directory created with mktemp -d beneath OUT/ref and deleted after
+# its row, unless CENSUS_KEEP=1; directories that were already there are
+# never used or removed. Requested names are validated against
+# grammars/languages.lock (exact membership, one safe filename component,
+# no duplicates) before any output is created or any build runs.
+# census.tsv is rewritten by each run. Run it inside the parity container:
 #
 #   bash cgo_harness/docker/run_parity_in_docker.sh --wall-timeout 12h -- "cd /workspace && bash cgo_harness/docker/tablebuild_census.sh"
-# With --strict the run fails unless every row is equal or both-reject and a
-# row was written for every grammar; --self-test checks that logic offline.
+# With --strict the run fails unless every row is equal or both-reject and
+# exactly one row was written for every requested grammar, by name;
+# --self-test checks that logic offline.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
@@ -31,6 +36,8 @@ TIMEOUT=1800
 STRICT=0
 SELF_TEST=0
 GRAMMARS=()
+declare -A LOCKED_GRAMMARS=()
+LOCK_LIST=()
 
 usage() {
   cat <<'EOF'
@@ -46,41 +53,218 @@ Usage: tablebuild_census.sh [--out DIR] [--timeout SECONDS] [--strict] [--self-t
 EOF
 }
 
-# strict_check <census.tsv> <expected rows>: succeed only when the census
-# holds at least that many rows and every row is equal or both-reject.
-# Offending rows are printed.
+# load_locked_grammars: read the lock's first-column names into the
+# LOCKED_GRAMMARS set (and LOCK_LIST, in file order) before any output
+# file is created.
+load_locked_grammars() {
+  if [[ ! -f "$LOCK_FILE" ]]; then
+    echo "no lock file at $LOCK_FILE" >&2
+    return 1
+  fi
+  local name
+  while IFS= read -r name; do
+    [[ -n "$name" ]] || continue
+    LOCKED_GRAMMARS["$name"]=1
+    LOCK_LIST+=("$name")
+  done < <(awk 'NF && $1 !~ /^#/ { print $1 }' "$LOCK_FILE")
+  if [[ ${#LOCK_LIST[@]} -eq 0 ]]; then
+    echo "no grammars named in $LOCK_FILE" >&2
+    return 1
+  fi
+}
+
+# safe_grammar_name: succeed only for a single safe filename component:
+# not empty, "." or "..", and no path separators or other unsafe bytes.
+safe_grammar_name() {
+  case "$1" in
+    ""|.|..) return 1 ;;
+  esac
+  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]
+}
+
+# validate_grammars: every requested grammar (the GRAMMARS array, however
+# it was supplied, including after --) must be a safe name present in the
+# lock, with no duplicates.
+validate_grammars() {
+  local -A seen=()
+  local name
+  for name in "${GRAMMARS[@]}"; do
+    if ! safe_grammar_name "$name"; then
+      echo "invalid grammar name: '$name'" >&2
+      return 1
+    fi
+    if [[ -z "${LOCKED_GRAMMARS[$name]:-}" ]]; then
+      echo "unknown grammar '$name': not in $LOCK_FILE" >&2
+      return 1
+    fi
+    if [[ -n "${seen[$name]:-}" ]]; then
+      echo "duplicate grammar: '$name'" >&2
+      return 1
+    fi
+    seen["$name"]=1
+  done
+}
+
+valid_census_result() {
+  case "$1" in
+    equal|differs|lex-differs|build-error|reference-error|census-crashed|both-reject|port-accepts) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# strict_check <census.tsv> <grammar...>: succeed only when the census
+# holds exactly one row per named grammar (no missing, duplicate or
+# unexpected names) and every row is equal or both-reject. Offending
+# rows are printed.
 strict_check() {
-  local tsv="$1" expected="$2"
+  local tsv="$1"
+  shift
+  local expected=("$@")
   if [[ ! -f "$tsv" ]]; then
     echo "strict census: no census file at $tsv" >&2
     return 1
   fi
-  local total bad
-  total="$(awk 'END { print NR+0 }' "$tsv")"
-  bad="$(awk -F '\t' '$2 != "equal" && $2 != "both-reject"' "$tsv")"
-  if [[ -n "$bad" ]]; then
+  if [[ ${#expected[@]} -eq 0 ]]; then
+    echo "strict census: no grammars requested" >&2
+    return 1
+  fi
+  local -A expected_counts=() seen_counts=()
+  local name
+  for name in "${expected[@]}"; do
+    expected_counts["$name"]=$(( ${expected_counts[$name]:-0} + 1 ))
+  done
+  local total=0 bad=0
+  local row_name row_result _rest bad_rows=""
+  while IFS=$'\t' read -r row_name row_result _rest || [[ -n "${row_name:-}" ]]; do
+    total=$((total + 1))
+    if [[ -z "${row_name:-}" ]]; then
+      bad=1
+      continue
+    fi
+    seen_counts["$row_name"]=$(( ${seen_counts[$row_name]:-0} + 1 ))
+    if [[ "$row_result" != "equal" && "$row_result" != "both-reject" ]]; then
+      bad=1
+      bad_rows+="row for '${row_name}': ${row_result:-<no result>}"$'\n'
+    fi
+  done <"$tsv"
+  if [[ -n "$bad_rows" ]]; then
     echo "strict census: rows that are neither equal nor both-reject:" >&2
-    printf '%s\n' "$bad"
+    printf '%s' "$bad_rows" >&2
   fi
-  if [[ "$total" -lt "$expected" ]]; then
-    echo "strict census: $total row(s) written for $expected grammar(s)" >&2
+  if [[ "$total" -ne "${#expected[@]}" ]]; then
+    echo "strict census: $total row(s) written for ${#expected[@]} grammar(s)" >&2
+    bad=1
   fi
-  [[ -z "$bad" && "$total" -ge "$expected" && "$total" -gt 0 ]]
+  for name in "${expected[@]}"; do
+    if [[ "${seen_counts[$name]:-0}" -ne 1 ]]; then
+      echo "strict census: grammar '$name' has ${seen_counts[$name]:-0} row(s), want exactly 1" >&2
+      bad=1
+    fi
+    if [[ "${expected_counts[$name]:-0}" -ne 1 ]]; then
+      echo "strict census: grammar '$name' requested ${expected_counts[$name]:-0} times, want exactly 1" >&2
+      bad=1
+    fi
+  done
+  for name in "${!seen_counts[@]}"; do
+    if [[ -z "${expected_counts[$name]:-}" ]]; then
+      echo "strict census: unexpected row for '$name'" >&2
+      bad=1
+    fi
+  done
+  [[ "$bad" -eq 0 && "$total" -gt 0 ]]
 }
 
-# run_self_test: exercise strict_check on synthetic census files in a temp
-# folder (no Docker, no network). Print one ok/FAIL line per case and return
+# census_mode_for_ref <reference exit status> <generator-error.txt path>:
+# echo reference-error when the reference builder failed, whatever marker
+# it left behind; portonly when it succeeded and left the verified
+# generator-rejection marker; normal otherwise. The exit status is
+# evaluated before the marker is read, so a stale marker from a failed
+# run can never masquerade as a grammar rejection.
+census_mode_for_ref() {
+  if [[ "$1" -ne 0 ]]; then
+    echo "reference-error"
+  elif [[ -f "$2" ]]; then
+    echo "portonly"
+  else
+    echo "normal"
+  fi
+}
+
+# row_file_is_valid <name> <row file> <go test exit status>: succeed only
+# when the test exited zero and the row file holds exactly one row that
+# names the requested grammar and carries a valid census result.
+row_file_is_valid() {
+  local name="$1" file="$2" status="$3"
+  [[ "$status" -eq 0 ]] || return 1
+  [[ -f "$file" ]] || return 1
+  local lines row_name row_result _rest
+  lines="$(awk 'END { print NR+0 }' "$file")"
+  [[ "$lines" -eq 1 ]] || return 1
+  IFS=$'\t' read -r row_name row_result _rest <"$file"
+  [[ "$row_name" == "$name" ]] || return 1
+  valid_census_result "$row_result"
+}
+
+# census_row_for_test_run <name> <row file> <go test exit status>: echo
+# the one row the driver publishes for a grammar: the validated row-file
+# content, or a single census-crashed fallback when the producing command
+# or its row cannot be trusted. Return non-zero on the fallback path.
+census_row_for_test_run() {
+  local name="$1" file="$2" status="$3"
+  if row_file_is_valid "$name" "$file" "$status"; then
+    printf '%s\n' "$(cat "$file")"
+    return 0
+  fi
+  local detail="exit=$status"
+  if [[ "$status" -eq 0 ]]; then
+    detail="exit=$status invalid-row"
+  fi
+  printf '%s\t%s\t%s\t%s\t%s\n' "$name" "census-crashed" 0 0 "$detail"
+  return 1
+}
+
+# run_self_test: exercise strict_check, census_mode_for_ref and
+# census_row_for_test_run on synthetic inputs in a temp folder (no
+# Docker, no network). Print one ok/FAIL line per case and return
 # non-zero if any case has the wrong outcome.
 run_self_test() {
   local d fails=0
   d="$(mktemp -d)"
-  expect() { # description, expected exit, census.tsv, expected rows
-    local desc="$1" want="$2" tsv="$3" expected="$4" got
-    if strict_check "$tsv" "$expected" >/dev/null 2>&1; then got=0; else got=1; fi
+  expect() { # description, expected exit, census.tsv, expected grammars...
+    local desc="$1" want="$2" tsv="$3" got
+    shift 3
+    if strict_check "$tsv" "$@" >/dev/null 2>&1; then got=0; else got=1; fi
     if [[ "$got" -eq "$want" ]]; then
       echo "ok   self-test: $desc"
     else
       echo "FAIL self-test: $desc (exit $got, want $want)"
+      fails=1
+    fi
+  }
+  expect_mode() { # description, expected mode, reference status, marker=yes|no
+    local desc="$1" want="$2" status="$3" marker="$4" got
+    if [[ "$marker" == "yes" ]]; then
+      : >"$d/marker.txt"
+    else
+      rm -f "$d/marker.txt"
+    fi
+    got="$(census_mode_for_ref "$status" "$d/marker.txt")"
+    if [[ "$got" == "$want" ]]; then
+      echo "ok   self-test: $desc"
+    else
+      echo "FAIL self-test: $desc (got $got, want $want)"
+      fails=1
+    fi
+  }
+  expect_row() { # description, expected result, grammar, row file, test status
+    local desc="$1" want="$2" name="$3" file="$4" status="$5" row got_name got_result
+    row="$(census_row_for_test_run "$name" "$file" "$status" || true)"
+    got_name="$(printf '%s' "$row" | awk -F '\t' '{ print $1 }')"
+    got_result="$(printf '%s' "$row" | awk -F '\t' '{ print $2 }')"
+    if [[ "$got_name" == "$name" && "$got_result" == "$want" ]]; then
+      echo "ok   self-test: $desc"
+    else
+      echo "FAIL self-test: $desc (got $got_name/$got_result, want $name/$want)"
       fails=1
     fi
   }
@@ -91,15 +275,45 @@ run_self_test() {
   printf 'json\tequal\t3\t3\t\n' >"$d/crashed.tsv"
   printf 'go\tcensus-crashed\t0\t0\texit=1\n' >>"$d/crashed.tsv"
   printf 'json\tequal\t3\t3\t\n' >"$d/missing.tsv"
+  printf 'json\tequal\t3\t3\t\n' >"$d/duplicate.tsv"
+  printf 'json\tequal\t3\t3\t\n' >>"$d/duplicate.tsv"
+  printf 'json\tequal\t3\t3\t\n' >"$d/wrongname.tsv"
+  printf 'wat\tequal\t3\t3\t\n' >>"$d/wrongname.tsv"
+  printf 'json\tequal\t3\t3\t\n' >"$d/extra.tsv"
+  printf 'go\tequal\t3\t3\t\n' >>"$d/extra.tsv"
+  printf 'wat\tequal\t3\t3\t\n' >>"$d/extra.tsv"
   printf 'json\tequal\t3\t3\t\n' >"$d/both-reject.tsv"
   printf 'wat\tboth-reject\t0\t0\t\n' >>"$d/both-reject.tsv"
   : >"$d/empty.tsv"
-  expect "all equal passes" 0 "$d/all-equal.tsv" 2
-  expect "one differs fails" 1 "$d/differs.tsv" 2
-  expect "one census-crashed fails" 1 "$d/crashed.tsv" 2
-  expect "a missing row fails" 1 "$d/missing.tsv" 2
-  expect "both-reject passes" 0 "$d/both-reject.tsv" 2
-  expect "empty file fails" 1 "$d/empty.tsv" 1
+  printf 'json\tequal\t3\t3\t\n' >"$d/equal.row"
+  printf 'json\tboth-reject\t0\t0\tport | generator\n' >"$d/bothreject.row"
+  printf 'go\tequal\t3\t3\t\n' >"$d/wrongname.row"
+  printf 'json\tequal\t3\t3\t\n' >"$d/duplicate.row"
+  printf 'json\tequal\t3\t3\t\n' >>"$d/duplicate.row"
+  : >"$d/missing.row"
+  printf 'json\tbogus-result\t3\t3\t\n' >"$d/bogus.row"
+  expect "all equal passes" 0 "$d/all-equal.tsv" json go
+  expect "one differs fails" 1 "$d/differs.tsv" json go
+  expect "one census-crashed fails" 1 "$d/crashed.tsv" json go
+  expect "a missing row fails" 1 "$d/missing.tsv" json go
+  expect "a duplicate row concealing a missing grammar fails" 1 "$d/duplicate.tsv" json go
+  expect "a wrong row name fails" 1 "$d/wrongname.tsv" json go
+  expect "an extra row fails" 1 "$d/extra.tsv" json go
+  expect "both-reject passes" 0 "$d/both-reject.tsv" json wat
+  expect "empty file fails" 1 "$d/empty.tsv" json
+  expect_mode "stale marker with fetch failure is reference-error" reference-error 1 yes
+  expect_mode "signal termination is reference-error" reference-error 139 yes
+  expect_mode "timeout is reference-error" reference-error 124 no
+  expect_mode "genuine rejection is portonly" portonly 0 yes
+  expect_mode "equality path is normal" normal 0 no
+  expect_row "equality row is published" equal json "$d/equal.row" 0
+  expect_row "genuine rejection row is published" both-reject json "$d/bothreject.row" 0
+  expect_row "wrong row name is not published" census-crashed json "$d/wrongname.row" 0
+  expect_row "duplicate row is not published" census-crashed json "$d/duplicate.row" 0
+  expect_row "missing row is census-crashed" census-crashed json "$d/missing.row" 0
+  expect_row "nonzero test status after row output is not published" census-crashed json "$d/equal.row" 1
+  expect_row "unknown result word is not published" census-crashed json "$d/bogus.row" 0
+  expect_row "signal test status is census-crashed" census-crashed json "$d/equal.row" 139
   rm -rf "$d"
   [[ "$fails" -eq 0 ]]
 }
@@ -132,14 +346,15 @@ if [[ "$SELF_TEST" -eq 1 ]]; then
   exit 1
 fi
 
+if ! load_locked_grammars; then
+  exit 1
+fi
 if [[ ${#GRAMMARS[@]} -eq 0 ]]; then
-  if [[ ! -f "$LOCK_FILE" ]]; then
-    echo "no lock file at $LOCK_FILE" >&2
-    exit 1
-  fi
-  while IFS= read -r name; do
-    [[ -n "$name" ]] && GRAMMARS+=("$name")
-  done < <(awk 'NF && $1 !~ /^#/ { print $1 }' "$LOCK_FILE")
+  GRAMMARS=("${LOCK_LIST[@]}")
+fi
+if ! validate_grammars; then
+  echo "refusing to census an invalid grammar selection" >&2
+  exit 2
 fi
 
 mkdir -p "$OUT/bin" "$OUT/logs" "$OUT/ref"
@@ -154,45 +369,49 @@ append_row() {
   printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5" >>"$CENSUS_TSV"
 }
 
-count_rows() {
-  awk -F '\t' -v n="$1" '$1 == n { c++ } END { print c+0 }' "$CENSUS_TSV"
-}
-
-cleanup_ref() {
+# cleanup_run_ref <dir>: remove a private run directory created by this
+# invocation with mktemp -d (never a pre-existing path), unless
+# CENSUS_KEEP=1.
+cleanup_run_ref() {
+  local d="$1"
   if [[ "${CENSUS_KEEP:-}" != "1" ]]; then
-    rm -rf "$OUT/ref/$1"
+    case "$d" in
+      "$OUT/ref/run."*) ;;
+      *)
+        echo "refusing to remove a directory this run did not create: $d" >&2
+        return 1
+        ;;
+    esac
+    rm -rf -- "$d"
   fi
 }
 
 if [[ ${#GRAMMARS[@]} -gt 0 ]]; then
   for name in "${GRAMMARS[@]}"; do
     ref_log="$OUT/logs/$name.reference.log"
+    run_ref_root="$(mktemp -d "$OUT/ref/run.XXXXXXXX")"
     ref_status=0
-    timeout "$TIMEOUT" bash "$REPO_ROOT/cgo_harness/docker/tablebuild_reference.sh" "$name" --out "$OUT/ref" --min-abi 14 >"$ref_log" 2>&1 || ref_status=$?
-    if [[ -f "$OUT/ref/$name/generator-error.txt" ]]; then
-      before="$(count_rows "$name")"
-      status=0
-      (cd "$REPO_ROOT" && timeout "$TIMEOUT" env TABLEBUILD_REF="$OUT/ref" TABLEBUILD_CENSUS_GRAMMARS="$name" TABLEBUILD_CENSUS_OUT="$CENSUS_TSV" go test ./internal/tablebuild -run '^TestCensusPortOnly$' -count=1 -timeout "${TIMEOUT}s") >"$OUT/logs/$name.portonly.log" 2>&1 || status=$?
-      if [[ "$(count_rows "$name")" -le "$before" ]]; then
-        append_row "$name" census-crashed 0 0 "exit=$status"
-      fi
-      cleanup_ref "$name"
-      continue
-    fi
-    if [[ "$ref_status" -ne 0 ]]; then
+    timeout "$TIMEOUT" bash "$REPO_ROOT/cgo_harness/docker/tablebuild_reference.sh" "$name" --out "$run_ref_root" --min-abi 14 >"$ref_log" 2>&1 || ref_status=$?
+    mode="$(census_mode_for_ref "$ref_status" "$run_ref_root/$name/generator-error.txt")"
+    if [[ "$mode" == "reference-error" ]]; then
       last="$(tail -n 1 "$ref_log" 2>/dev/null | tr '\t\r' '  ' || true)"
       append_row "$name" reference-error 0 0 "$last"
-      cleanup_ref "$name"
+      cleanup_run_ref "$run_ref_root"
       continue
     fi
-
-    before="$(count_rows "$name")"
-    status=0
-    (cd "$REPO_ROOT" && timeout "$TIMEOUT" env TABLEBUILD_REF="$OUT/ref" TABLEBUILD_CENSUS_GRAMMARS="$name" TABLEBUILD_CENSUS_OUT="$CENSUS_TSV" go test ./internal/tablebuild -run '^TestCensus$' -count=1 -timeout "${TIMEOUT}s") >"$OUT/logs/$name.log" 2>&1 || status=$?
-    if [[ "$(count_rows "$name")" -le "$before" ]]; then
-      append_row "$name" census-crashed 0 0 "exit=$status"
+    row_file="$OUT/logs/$name.row"
+    : >"$row_file"
+    if [[ "$mode" == "portonly" ]]; then
+      test_pattern='^TestCensusPortOnly$'
+      test_log="$OUT/logs/$name.portonly.log"
+    else
+      test_pattern='^TestCensus$'
+      test_log="$OUT/logs/$name.log"
     fi
-    cleanup_ref "$name"
+    status=0
+    (cd "$REPO_ROOT" && timeout "$TIMEOUT" env TABLEBUILD_REF="$run_ref_root" TABLEBUILD_CENSUS_GRAMMARS="$name" TABLEBUILD_CENSUS_OUT="$row_file" go test ./internal/tablebuild -run "$test_pattern" -count=1 -timeout "${TIMEOUT}s") >"$test_log" 2>&1 || status=$?
+    census_row_for_test_run "$name" "$row_file" "$status" >>"$CENSUS_TSV" || true
+    cleanup_run_ref "$run_ref_root"
   done
 fi
 
@@ -204,7 +423,7 @@ done
 echo "census.tsv: $CENSUS_TSV"
 
 if [[ "$STRICT" -eq 1 ]]; then
-  if ! strict_check "$CENSUS_TSV" "${#GRAMMARS[@]}"; then
+  if ! strict_check "$CENSUS_TSV" "${GRAMMARS[@]}"; then
     exit 1
   fi
 elif [[ "$total" -eq 0 ]]; then
