@@ -3493,13 +3493,24 @@ func shiftPointAfterEdit(p Point, edit InputEdit, rowDelta int64) Point {
 }
 
 // DiffChangedRanges compares two syntax trees and returns the minimal
-// ranges where syntactic structure differs.
+// ranges where syntactic structure differs. When the old tree carries
+// recorded edits, the core route is used: it ports
+// ts_tree_get_changed_ranges (C/tree.c:114), whose iterator_compare
+// (C/get_changed_ranges.c:348) may skip equal-size, unmarked subtrees.
+// That skip is only sound under the C contract for that function --
+// the old tree was edited with every edit the new source contains and
+// the new tree parsed from it (or from that source). Two independently
+// parsed trees share no such edit history: with no edits recorded on
+// the old tree, clear HasChanges flags prove nothing about the new
+// tree's descendants, so the structural comparison below walks them.
 func DiffChangedRanges(oldTree, newTree *Tree) []Range {
 	if oldTree == nil || newTree == nil {
 		return nil
 	}
-	if ranges, ok := ccoreDiffChangedRanges(oldTree, newTree); ok {
-		return ranges
+	if len(oldTree.edits) != 0 {
+		if ranges, ok := ccoreDiffChangedRanges(oldTree, newTree); ok {
+			return ranges
+		}
 	}
 	oldRoot := oldTree.RootNode()
 	newRoot := newTree.RootNode()
