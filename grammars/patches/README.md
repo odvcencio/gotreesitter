@@ -85,14 +85,17 @@ and their argument boundaries intact. It also accepts `export` as a literal
 target when a rule separator touches it, so `export:` has a `targets (word)`
 node. GNU Make reads a whitespace-delimited `export` as a directive, so
 `export : dep` and `export NAME := value` remain export directives.
-The pinned C grammar has the same gaps;
-this is a grammar overlay, not a Go runtime recovery exception.
+A final comma in a function call can stand for an empty argument, as in
+`$(if $(OPT),--opt $(OPT),)`. In recipes and `!=` shell assignments, `$$`
+takes precedence as an escape. This leaves `$$(cmd 2>&1 | head -1)` to the
+shell while keeping single-dollar Make references visible inside it.
+Both the Go parser and the C oracle use this overlay.
 
 The Make repository has no npm lockfile. Regeneration requires
 `tree-sitter 0.24.7`, the version pinned by `cgo_harness/docker/Dockerfile`,
 and rejects a different version. Both blob extraction and C-oracle loading apply the same
 patch and generator. Remove the overlay after the pinned Make grammar includes
-both corrections, then refresh the blob and run the Make
+these corrections, then refresh the blob and run the Make
 regression, corpus and Go/C parity tests.
 
 `tree-sitter-fish-no-word-token.patch` drops `word: ($) => $.word` from the
