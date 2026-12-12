@@ -334,6 +334,9 @@ func perfScanReduceScoreboardsForMode(paths []string, lockPath, lockSHA string, 
 			}
 		}
 
+		if err := perfScanValidateSubprocessRowIdentity(shardPath, shard, row); err != nil {
+			return nil, err
+		}
 		comparable := perfScanComparableShardConfig(shard.Config)
 		if baseConfig == nil {
 			copyConfig := comparable
@@ -479,6 +482,28 @@ func perfScanValidateReportClosureRow(row *perfScanLanguage) error {
 		if row.FilesSelected != 0 {
 			return fmt.Errorf("%s closure selected %d corpus files", row.Status, row.FilesSelected)
 		}
+	}
+	return nil
+}
+
+// perfScanValidateSubprocessRowIdentity authenticates one subprocess shard
+// row against its own shard config before configs are normalized or merged
+// across shards. Cross-shard equality alone cannot bind a row to the config
+// it measured under: a lone shard with altered repetitions and the original
+// digest would otherwise agree with itself.
+func perfScanValidateSubprocessRowIdentity(shardPath string, shard *perfScanScoreboard, row *perfScanLanguage) error {
+	if shard == nil || row == nil {
+		return fmt.Errorf("shard %s has no subprocess language row to authenticate", shardPath)
+	}
+	if shard.Config.ExecutionMode != perfScanExecutionSubprocess {
+		return nil // the reducer's execution_mode gate above rejects such shards
+	}
+	if strings.TrimSpace(row.ChildRunID) == "" {
+		return fmt.Errorf("shard %s language %q is missing child_run_id; authoritative subprocess reduction requires child invocation identity", shardPath, row.Language)
+	}
+	want := perfScanConfigDigest(shard.Config)
+	if got := strings.TrimSpace(row.ConfigDigest); got != want {
+		return fmt.Errorf("shard %s language %q config_digest %q does not match shard config digest %q", shardPath, row.Language, got, want)
 	}
 	return nil
 }
@@ -1227,6 +1252,7 @@ func TestPerfScanReduceScoreboards(t *testing.T) {
 			name: "config mismatch",
 			mutate: func(_, pythonShard *perfScanScoreboard) {
 				pythonShard.Config.Reps++
+				pythonShard.Languages[0].ConfigDigest = perfScanConfigDigest(pythonShard.Config)
 			},
 			want: "measurement config differs",
 		},
@@ -2068,6 +2094,8 @@ func perfScanTestShard(lang, lockPath, lockSHA string, lockLanguages int, revisi
 		CorpusLockLanguages: lockLanguages,
 		Languages:           []string{lang},
 	}
+	row.ChildRunID = "test-child-" + lang
+	row.ConfigDigest = perfScanConfigDigest(cfg)
 	perfScanAggregateLanguage(row, cfg)
 	board := &perfScanScoreboard{
 		Schema:      perfScanSchema,

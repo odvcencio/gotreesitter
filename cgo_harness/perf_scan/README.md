@@ -354,6 +354,9 @@ per-language children, `in_process` for diagnostic runs) and
 `static_c_timing_mode`. Authoritative reduction requires
 `execution_mode=subprocess`; shards without that evidence — including shards
 produced before the field existed — are rejected rather than assumed isolated.
+Authoritative reduction also requires each subprocess row to carry a
+nonempty `child_run_id` and a `config_digest` matching that shard's own
+serialized config, checked before shard configs are normalized or merged.
 
 `scoreboard.json` carries the repository revision, host metadata (loadavg at
 start/end), the full config, authenticated corpus coverage, a `contended` flag,

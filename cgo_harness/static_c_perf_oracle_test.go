@@ -998,6 +998,7 @@ func TestStaticCTimingRegionMatchesDriverMode(t *testing.T) {
 	pythonShard := perfScanTestShard("python", lockPath, lockSHA, 2, revision)
 	pythonShard.Config.FileBudgetMS = 0
 	pythonShard.Config.StaticCTimingMode = staticCTimingModeParseString
+	pythonShard.Languages[0].ConfigDigest = perfScanConfigDigest(pythonShard.Config)
 	dir := t.TempDir()
 	paths := []string{
 		perfScanWriteTestScoreboard(t, dir, "go.json", goShard),
@@ -1778,11 +1779,22 @@ func staticCResolveGrammarSources(entry parityLockEntry, pinnedDir, cacheRoot st
 		cleanup()
 		return "", "", "", "", func() {}, err
 	}
-	if regenerated {
-		if !needsPreparedCopy {
+	if regenerated && !needsPreparedCopy {
+		cleanup()
+		return "", "", "", "", func() {}, fmt.Errorf("parser source for %s was regenerated in the original pinned checkout", entry.Name)
+	}
+	if regenerated && !staticCSameParserPath(parserPath, filepath.Join(grammarDir, entry.Subdir, "parser.c")) {
+		// resolveParserSourceWithCapture also reports regenerated when a
+		// generation attempt failed and a committed parser elsewhere was
+		// selected as fallback. Such a parser is locked provenance only
+		// when the prepared copy still verifies unchanged; otherwise the
+		// resolution is ambiguous and must not be labelled generated.
+		if verifyErr := verifyPinnedRepo(grammarDir, entry.Commit); verifyErr != nil {
 			cleanup()
-			return "", "", "", "", func() {}, fmt.Errorf("parser source for %s was regenerated in the original pinned checkout", entry.Name)
+			return "", "", "", "", func() {}, fmt.Errorf("parser source for %s resolved to fallback %q after attempted regeneration, but the prepared copy is not verified unchanged: %w", entry.Name, parserPath, verifyErr)
 		}
+		sourceMode = staticCSourceLocked
+	} else if regenerated {
 		sourceMode = staticCSourceGenerated
 	} else {
 		sourceMode = staticCSourceLocked
@@ -1792,6 +1804,15 @@ func staticCResolveGrammarSources(entry parityLockEntry, pinnedDir, cacheRoot st
 		}
 	}
 	return grammarDir, srcDir, parserPath, sourceMode, cleanup, nil
+}
+
+func staticCSameParserPath(a, b string) bool {
+	aAbs, errA := filepath.Abs(a)
+	bAbs, errB := filepath.Abs(b)
+	if errA != nil || errB != nil {
+		return filepath.Clean(a) == filepath.Clean(b)
+	}
+	return aAbs == bAbs
 }
 
 func staticCLanguageSymbol(entry parityLockEntry, parserPath string) (string, error) {
