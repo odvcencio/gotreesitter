@@ -17,6 +17,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -27,17 +28,18 @@ import (
 )
 
 const (
-	boardSchema      = "gts-go-c-full-parse-board/v3"
-	sampleSchema     = "gts-go-c-full-parse-sample/v2"
-	receiptSchema    = "gts-go-c-full-parse-verification/v3"
-	modeAA           = "identical_go_aa"
-	modeProduction   = "production_go_c"
-	zeroHash         = "0000000000000000000000000000000000000000000000000000000000000000"
-	minElapsedNS     = uint64(750_000_000)
-	maxIterations    = uint64(1_000_000_000)
-	openFlagsLiteral = "O_RDONLY|O_CLOEXEC|O_NOFOLLOW"
-	executionMethod  = "fexecve"
-	sourceTransport  = "inherited_verified_fd"
+	boardSchema            = "gts-go-c-full-parse-board/v3"
+	sampleSchema           = "gts-go-c-full-parse-sample/v2"
+	receiptSchema          = "gts-go-c-full-parse-verification/v3"
+	modeAA                 = "identical_go_aa"
+	modeProduction         = "production_go_c"
+	zeroHash               = "0000000000000000000000000000000000000000000000000000000000000000"
+	minElapsedNS           = uint64(750_000_000)
+	maxIterations          = uint64(1_000_000_000)
+	openFlagsLiteral       = "O_RDONLY|O_CLOEXEC|O_NOFOLLOW"
+	collectorReceiptSchema = "gts-collector-position/v4"
+	executionMethod        = "fexecve"
+	sourceTransport        = "inherited_verified_fd"
 )
 
 var (
@@ -189,25 +191,33 @@ type ledgerRecord struct {
 }
 
 type positionEvidence struct {
-	Position             int                 `json:"position"`
-	Label                string              `json:"label"`
-	Implementation       string              `json:"implementation"`
-	Sample               fileBinding         `json:"sample"`
-	CollectorReceipt     fileBinding         `json:"collector_receipt"`
-	MaxRSSBytes          uint64              `json:"max_rss_bytes"`
-	ArtifactOpened       descriptorEvidence  `json:"artifact_opened"`
-	ArtifactRetainedPost descriptorEvidence  `json:"artifact_retained_post"`
-	ArtifactReopenedPost descriptorEvidence  `json:"artifact_reopened_post"`
-	FixtureOpened        descriptorEvidence  `json:"fixture_opened"`
-	FixtureRetainedPost  descriptorEvidence  `json:"fixture_retained_post"`
-	FixtureReopenedPost  descriptorEvidence  `json:"fixture_reopened_post"`
-	ExecutionMethod      string              `json:"execution_method"`
-	SourceTransport      string              `json:"source_transport"`
-	InheritedSourceFD    int                 `json:"inherited_source_fd"`
-	StdoutFrame          stdoutFrameEvidence `json:"stdout_frame"`
-	Argv                 []string            `json:"argv"`
-	Tags                 []string            `json:"tags"`
-	EnvironmentSHA256    string              `json:"environment_sha256"`
+	Position                  int                 `json:"position"`
+	Label                     string              `json:"label"`
+	Implementation            string              `json:"implementation"`
+	BoardID                   string              `json:"board_id"`
+	Mode                      string              `json:"mode"`
+	Window                    int                 `json:"window"`
+	Cycle                     int                 `json:"cycle"`
+	Attempt                   int                 `json:"attempt"`
+	InvocationID              string              `json:"invocation_id"`
+	ExecutionStartMonotonicNS uint64              `json:"execution_start_monotonic_ns"`
+	ExecutionEndMonotonicNS   uint64              `json:"execution_end_monotonic_ns"`
+	Sample                    fileBinding         `json:"sample"`
+	CollectorReceipt          fileBinding         `json:"collector_receipt"`
+	MaxRSSBytes               uint64              `json:"max_rss_bytes"`
+	ArtifactOpened            descriptorEvidence  `json:"artifact_opened"`
+	ArtifactRetainedPost      descriptorEvidence  `json:"artifact_retained_post"`
+	ArtifactReopenedPost      descriptorEvidence  `json:"artifact_reopened_post"`
+	FixtureOpened             descriptorEvidence  `json:"fixture_opened"`
+	FixtureRetainedPost       descriptorEvidence  `json:"fixture_retained_post"`
+	FixtureReopenedPost       descriptorEvidence  `json:"fixture_reopened_post"`
+	ExecutionMethod           string              `json:"execution_method"`
+	SourceTransport           string              `json:"source_transport"`
+	InheritedSourceFD         int                 `json:"inherited_source_fd"`
+	StdoutFrame               stdoutFrameEvidence `json:"stdout_frame"`
+	Argv                      []string            `json:"argv"`
+	Tags                      []string            `json:"tags"`
+	EnvironmentSHA256         string              `json:"environment_sha256"`
 }
 
 type descriptorEvidence struct {
@@ -224,23 +234,34 @@ type stdoutFrameEvidence struct {
 }
 
 type collectorPositionReceipt struct {
-	Schema               string             `json:"schema"`
-	ExecutionMethod      string             `json:"execution_method"`
-	SourceTransport      string             `json:"source_transport"`
-	InheritedSourceFD    int                `json:"inherited_source_fd"`
-	Argv                 []string           `json:"argv"`
-	ArtifactOpened       descriptorEvidence `json:"artifact_opened"`
-	ArtifactRetainedPost descriptorEvidence `json:"artifact_retained_post"`
-	ArtifactReopenedPost descriptorEvidence `json:"artifact_reopened_post"`
-	FixtureOpened        descriptorEvidence `json:"fixture_opened"`
-	FixtureRetainedPost  descriptorEvidence `json:"fixture_retained_post"`
-	FixtureReopenedPost  descriptorEvidence `json:"fixture_reopened_post"`
-	StdoutCompleteEOF    bool               `json:"stdout_complete_eof"`
-	StdoutAtomicPacket   bool               `json:"stdout_atomic_packet"`
-	StdoutBytes          uint64             `json:"stdout_bytes"`
-	StdoutSHA256         string             `json:"stdout_sha256"`
-	ExitCode             int                `json:"exit_code"`
-	EnvironmentSHA256    string             `json:"environment_sha256"`
+	Schema                    string             `json:"schema"`
+	BoardID                   string             `json:"board_id"`
+	Mode                      string             `json:"mode"`
+	Window                    int                `json:"window"`
+	Cycle                     int                `json:"cycle"`
+	Attempt                   int                `json:"attempt"`
+	Position                  int                `json:"position"`
+	Label                     string             `json:"label"`
+	Implementation            string             `json:"implementation"`
+	InvocationID              string             `json:"invocation_id"`
+	ExecutionStartMonotonicNS uint64             `json:"execution_start_monotonic_ns"`
+	ExecutionEndMonotonicNS   uint64             `json:"execution_end_monotonic_ns"`
+	ExecutionMethod           string             `json:"execution_method"`
+	SourceTransport           string             `json:"source_transport"`
+	InheritedSourceFD         int                `json:"inherited_source_fd"`
+	Argv                      []string           `json:"argv"`
+	ArtifactOpened            descriptorEvidence `json:"artifact_opened"`
+	ArtifactRetainedPost      descriptorEvidence `json:"artifact_retained_post"`
+	ArtifactReopenedPost      descriptorEvidence `json:"artifact_reopened_post"`
+	FixtureOpened             descriptorEvidence `json:"fixture_opened"`
+	FixtureRetainedPost       descriptorEvidence `json:"fixture_retained_post"`
+	FixtureReopenedPost       descriptorEvidence `json:"fixture_reopened_post"`
+	StdoutCompleteEOF         bool               `json:"stdout_complete_eof"`
+	StdoutAtomicPacket        bool               `json:"stdout_atomic_packet"`
+	StdoutBytes               uint64             `json:"stdout_bytes"`
+	StdoutSHA256              string             `json:"stdout_sha256"`
+	ExitCode                  int                `json:"exit_code"`
+	EnvironmentSHA256         string             `json:"environment_sha256"`
 }
 
 type identityEvidence struct {
@@ -1466,6 +1487,8 @@ func verifyLedger(manifest *boardManifest, base string, data []byte) ([]accepted
 	if manifest.Mode == modeProduction {
 		rules = positionsProduction
 	}
+	seenInvocations := make(map[string]struct{})
+	seenCollectorReceipts := make(map[string]struct{})
 
 	for line, record := range records {
 		window, lane, fixture, cycle, ok := windowIdentity(record.Window)
@@ -1539,6 +1562,7 @@ func verifyLedger(manifest *boardManifest, base string, data []byte) ([]accepted
 				return nil, "", fmt.Errorf("ledger line %d accepted window has %d positions", line+1, len(record.Positions))
 			}
 			windowResult := &acceptedWindow{Record: record}
+			var previousExecutionEnd uint64
 			for position := 0; position < 4; position++ {
 				evidence := record.Positions[position]
 				rule := rules[position]
@@ -1546,6 +1570,21 @@ func verifyLedger(manifest *boardManifest, base string, data []byte) ([]accepted
 					evidence.Implementation != rule.Implementation {
 					return nil, "", fmt.Errorf("ledger line %d position %d mode mapping mismatch", line+1, position+1)
 				}
+				if err := validatePositionEvidenceBinding(manifest, record, evidence); err != nil {
+					return nil, "", fmt.Errorf("ledger line %d position %d: %w", line+1, position+1, err)
+				}
+				if _, duplicate := seenInvocations[evidence.InvocationID]; duplicate {
+					return nil, "", fmt.Errorf("ledger line %d position %d: invocation id %q reused", line+1, position+1, evidence.InvocationID)
+				}
+				seenInvocations[evidence.InvocationID] = struct{}{}
+				if _, duplicate := seenCollectorReceipts[evidence.CollectorReceipt.SHA256]; duplicate {
+					return nil, "", fmt.Errorf("ledger line %d position %d: collector receipt reused for another scheduled execution", line+1, position+1)
+				}
+				seenCollectorReceipts[evidence.CollectorReceipt.SHA256] = struct{}{}
+				if previousExecutionEnd != 0 && evidence.ExecutionStartMonotonicNS < previousExecutionEnd {
+					return nil, "", fmt.Errorf("ledger line %d position %d: execution intervals are out of order", line+1, position+1)
+				}
+				previousExecutionEnd = evidence.ExecutionEndMonotonicNS
 				parsed, err := verifyPosition(manifest, base, record, evidence)
 				if err != nil {
 					return nil, "", fmt.Errorf("ledger line %d position %d: %w", line+1, position+1, err)
@@ -1613,6 +1652,28 @@ func windowIdentity(window int) (int, string, string, int, bool) {
 	return window, lane, fixture, cycle, true
 }
 
+func validInvocationID(value string) bool {
+	return strings.TrimSpace(value) == value && value != "" && len(value) <= 256 &&
+		!strings.ContainsAny(value, " \t\r\n")
+}
+
+func validatePositionEvidenceBinding(manifest *boardManifest, record ledgerRecord, evidence positionEvidence) error {
+	if evidence.BoardID != manifest.BoardID || evidence.Mode != manifest.Mode ||
+		evidence.Window != record.Window || evidence.Cycle != record.Cycle || evidence.Attempt != record.Attempt {
+		return errors.New("position evidence is not bound to board/mode/window/cycle/attempt")
+	}
+	if !validInvocationID(evidence.InvocationID) {
+		return errors.New("position evidence invocation id is missing or malformed")
+	}
+	if evidence.ExecutionStartMonotonicNS == 0 ||
+		evidence.ExecutionEndMonotonicNS < evidence.ExecutionStartMonotonicNS ||
+		evidence.ExecutionStartMonotonicNS < record.StartMonotonicNS ||
+		evidence.ExecutionEndMonotonicNS > record.EndMonotonicNS {
+		return errors.New("position execution interval is not contained in its window")
+	}
+	return nil
+}
+
 func verifyPosition(manifest *boardManifest, base string, record ledgerRecord, evidence positionEvidence) (sample, error) {
 	artifact, ok := manifest.Artifacts[evidence.Implementation]
 	if !ok {
@@ -1654,7 +1715,14 @@ func verifyPosition(manifest *boardManifest, base string, record ledgerRecord, e
 	if err := decodeStrict(collectorRaw, &collector); err != nil {
 		return sample{}, fmt.Errorf("collector receipt: %w", err)
 	}
-	if collector.Schema != "gts-collector-position/v3" || collector.ExitCode != 0 ||
+	if collector.Schema != collectorReceiptSchema || collector.ExitCode != 0 ||
+		collector.BoardID != manifest.BoardID || collector.Mode != manifest.Mode ||
+		collector.Window != record.Window || collector.Cycle != record.Cycle || collector.Attempt != record.Attempt ||
+		collector.Position != evidence.Position || collector.Label != evidence.Label ||
+		collector.Implementation != evidence.Implementation ||
+		collector.InvocationID != evidence.InvocationID || !validInvocationID(collector.InvocationID) ||
+		collector.ExecutionStartMonotonicNS != evidence.ExecutionStartMonotonicNS ||
+		collector.ExecutionEndMonotonicNS != evidence.ExecutionEndMonotonicNS ||
 		collector.ExecutionMethod != evidence.ExecutionMethod || collector.SourceTransport != evidence.SourceTransport ||
 		collector.InheritedSourceFD != evidence.InheritedSourceFD || !equalStrings(collector.Argv, evidence.Argv) ||
 		collector.ArtifactOpened != evidence.ArtifactOpened || collector.ArtifactRetainedPost != evidence.ArtifactRetainedPost ||
@@ -1681,6 +1749,9 @@ func verifyPosition(manifest *boardManifest, base string, record ledgerRecord, e
 		parsed.Fixture != record.Fixture || parsed.SourceSHA256 != fixture.SHA256 ||
 		parsed.SourceBytes != fixture.Bytes || parsed.ElapsedNS < minElapsedNS {
 		return sample{}, errors.New("sample metadata, fixture identity, or duration mismatch")
+	}
+	if collector.ExecutionEndMonotonicNS-collector.ExecutionStartMonotonicNS < parsed.ElapsedNS {
+		return sample{}, errors.New("collector execution interval does not contain the recorded sample elapsed")
 	}
 	wantClock := "go-time-monotonic"
 	if parsed.Implementation == "c" {
@@ -1903,43 +1974,29 @@ func ratJSON(value *big.Rat) rationalJSON {
 
 func displayRoot(value *big.Rat, degree int) string {
 	// Display only. Gates never use this approximation.
-	ratio := new(big.Float).SetPrec(256).Quo(
-		new(big.Float).SetPrec(256).SetInt(value.Num()),
-		new(big.Float).SetPrec(256).SetInt(value.Denom()),
-	)
-	number, _ := ratio.Float64()
-	root := new(big.Float).SetPrec(128)
-	if number > 0 {
-		root.SetFloat64(powApprox(number, degree))
+	if value == nil || degree <= 0 || value.Sign() <= 0 {
+		return "0"
 	}
-	return root.Text('g', 17)
-}
-
-func powApprox(value float64, degree int) float64 {
-	if value <= 0 || degree <= 0 {
-		return 0
+	// Normalize x = mantissa * 2^exponent with mantissa in [1/2, 1) so the
+	// unnormalized product is never converted to float64: large exact
+	// products can overflow float64 even when their root is representable.
+	// Splitting exponent = quotient*degree + remainder (0 <= remainder <
+	// degree) bounds the remaining factor to mantissa*2^remainder.
+	floatValue := new(big.Float).SetPrec(256).SetRat(value)
+	mantissa := new(big.Float).SetPrec(256)
+	exponent := floatValue.MantExp(mantissa)
+	mantissaFloat, _ := mantissa.Float64()
+	quotient, remainder := exponent/degree, exponent%degree
+	if remainder < 0 {
+		remainder += degree
+		quotient--
 	}
-	// Newton iteration avoids importing a floating transcendental package into
-	// the exact gate path. This value is receipt display only.
-	x := 1.0
-	if value > 1 {
-		x = value
+	bounded := mantissaFloat * math.Ldexp(1, remainder)
+	root := math.Ldexp(math.Pow(bounded, 1/float64(degree)), quotient)
+	if root <= 0 || math.IsNaN(root) || math.IsInf(root, 0) {
+		return "0"
 	}
-	for i := 0; i < 100; i++ {
-		power := 1.0
-		for j := 1; j < degree; j++ {
-			power *= x
-		}
-		if power == 0 {
-			break
-		}
-		next := (float64(degree-1)*x + value/power) / float64(degree)
-		if next == x {
-			break
-		}
-		x = next
-	}
-	return x
+	return new(big.Float).SetPrec(128).SetFloat64(root).Text('g', 17)
 }
 
 func ratioWithinPower(value *big.Rat, lowNum, lowDen, highNum, highDen int64, degree int, inclusive bool) bool {

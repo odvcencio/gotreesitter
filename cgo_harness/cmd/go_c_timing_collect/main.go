@@ -44,11 +44,30 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
 const openFlags = "O_RDONLY|O_CLOEXEC|O_NOFOLLOW"
+
+const collectorReceiptSchema = "gts-collector-position/v4"
+
+// scheduledPosition is the scheduler-issued identity of one position
+// execution. The collector only carries it into its receipt; the sealed
+// ledger is verified against it by go_c_timing_verify.
+type scheduledPosition struct {
+	BoardID        string
+	Mode           string
+	Window         int
+	Cycle          int
+	Attempt        int
+	Position       int
+	Label          string
+	Implementation string
+	InvocationID   string
+}
 
 type identity struct {
 	CanonicalPath string `json:"canonical_path"`
@@ -65,23 +84,116 @@ type descriptorReceipt struct {
 }
 
 type executionReceipt struct {
-	Schema               string            `json:"schema"`
-	ExecutionMethod      string            `json:"execution_method"`
-	SourceTransport      string            `json:"source_transport"`
-	InheritedSourceFD    int               `json:"inherited_source_fd"`
-	Argv                 []string          `json:"argv"`
-	ArtifactOpened       descriptorReceipt `json:"artifact_opened"`
-	ArtifactRetainedPost descriptorReceipt `json:"artifact_retained_post"`
-	ArtifactReopenedPost descriptorReceipt `json:"artifact_reopened_post"`
-	FixtureOpened        descriptorReceipt `json:"fixture_opened"`
-	FixtureRetainedPost  descriptorReceipt `json:"fixture_retained_post"`
-	FixtureReopenedPost  descriptorReceipt `json:"fixture_reopened_post"`
-	StdoutCompleteEOF    bool              `json:"stdout_complete_eof"`
-	StdoutAtomicPacket   bool              `json:"stdout_atomic_packet"`
-	StdoutBytes          uint64            `json:"stdout_bytes"`
-	StdoutSHA256         string            `json:"stdout_sha256"`
-	ExitCode             int               `json:"exit_code"`
-	EnvironmentSHA256    string            `json:"environment_sha256"`
+	Schema                    string            `json:"schema"`
+	BoardID                   string            `json:"board_id"`
+	Mode                      string            `json:"mode"`
+	Window                    int               `json:"window"`
+	Cycle                     int               `json:"cycle"`
+	Attempt                   int               `json:"attempt"`
+	Position                  int               `json:"position"`
+	Label                     string            `json:"label"`
+	Implementation            string            `json:"implementation"`
+	InvocationID              string            `json:"invocation_id"`
+	ExecutionStartMonotonicNS uint64            `json:"execution_start_monotonic_ns"`
+	ExecutionEndMonotonicNS   uint64            `json:"execution_end_monotonic_ns"`
+	ExecutionMethod           string            `json:"execution_method"`
+	SourceTransport           string            `json:"source_transport"`
+	InheritedSourceFD         int               `json:"inherited_source_fd"`
+	Argv                      []string          `json:"argv"`
+	ArtifactOpened            descriptorReceipt `json:"artifact_opened"`
+	ArtifactRetainedPost      descriptorReceipt `json:"artifact_retained_post"`
+	ArtifactReopenedPost      descriptorReceipt `json:"artifact_reopened_post"`
+	FixtureOpened             descriptorReceipt `json:"fixture_opened"`
+	FixtureRetainedPost       descriptorReceipt `json:"fixture_retained_post"`
+	FixtureReopenedPost       descriptorReceipt `json:"fixture_reopened_post"`
+	StdoutCompleteEOF         bool              `json:"stdout_complete_eof"`
+	StdoutAtomicPacket        bool              `json:"stdout_atomic_packet"`
+	StdoutBytes               uint64            `json:"stdout_bytes"`
+	StdoutSHA256              string            `json:"stdout_sha256"`
+	ExitCode                  int               `json:"exit_code"`
+	EnvironmentSHA256         string            `json:"environment_sha256"`
+}
+
+func validateScheduledPosition(position scheduledPosition) error {
+	if strings.TrimSpace(position.BoardID) == "" || strings.TrimSpace(position.Mode) == "" ||
+		strings.TrimSpace(position.Label) == "" || strings.TrimSpace(position.Implementation) == "" {
+		return errors.New("scheduled position board/mode/label/implementation is empty")
+	}
+	if position.Window < 1 || position.Cycle < 1 || position.Attempt < 1 ||
+		position.Position < 1 || position.Position > 4 {
+		return errors.New("scheduled position window/cycle/attempt/position is out of range")
+	}
+	if strings.TrimSpace(position.InvocationID) == "" || len(position.InvocationID) > 256 ||
+		strings.ContainsAny(position.InvocationID, " \t\r\n") {
+		return errors.New("scheduler invocation id is empty or malformed")
+	}
+	return nil
+}
+
+type executionReceiptParams struct {
+	Position             scheduledPosition
+	Argv                 []string
+	ArtifactOpened       descriptorReceipt
+	ArtifactRetainedPost descriptorReceipt
+	ArtifactReopenedPost descriptorReceipt
+	FixtureOpened        descriptorReceipt
+	FixtureRetainedPost  descriptorReceipt
+	FixtureReopenedPost  descriptorReceipt
+	StdoutCompleteEOF    bool
+	StdoutAtomicPacket   bool
+	Frame                []byte
+	ExitCode             int
+	EnvironmentSHA256    string
+	ExecutionStartNS     uint64
+	ExecutionFinishNS    uint64
+}
+
+func buildExecutionReceipt(params executionReceiptParams) (executionReceipt, error) {
+	if err := validateScheduledPosition(params.Position); err != nil {
+		return executionReceipt{}, err
+	}
+	if params.ExecutionStartNS == 0 || params.ExecutionFinishNS < params.ExecutionStartNS {
+		return executionReceipt{}, errors.New("execution interval is empty or reversed")
+	}
+	position := params.Position
+	return executionReceipt{
+		Schema:  collectorReceiptSchema,
+		BoardID: position.BoardID, Mode: position.Mode,
+		Window: position.Window, Cycle: position.Cycle, Attempt: position.Attempt,
+		Position: position.Position, Label: position.Label, Implementation: position.Implementation,
+		InvocationID:              position.InvocationID,
+		ExecutionStartMonotonicNS: params.ExecutionStartNS,
+		ExecutionEndMonotonicNS:   params.ExecutionFinishNS,
+		ExecutionMethod:           "fexecve",
+		SourceTransport:           "inherited_verified_fd",
+		InheritedSourceFD:         6,
+		Argv:                      params.Argv,
+		ArtifactOpened:            params.ArtifactOpened,
+		ArtifactRetainedPost:      params.ArtifactRetainedPost,
+		ArtifactReopenedPost:      params.ArtifactReopenedPost,
+		FixtureOpened:             params.FixtureOpened,
+		FixtureRetainedPost:       params.FixtureRetainedPost,
+		FixtureReopenedPost:       params.FixtureReopenedPost,
+		StdoutCompleteEOF:         params.StdoutCompleteEOF,
+		StdoutAtomicPacket:        params.StdoutAtomicPacket,
+		StdoutBytes:               uint64(len(params.Frame)),
+		StdoutSHA256:              hash(params.Frame),
+		ExitCode:                  params.ExitCode,
+		EnvironmentSHA256:         params.EnvironmentSHA256,
+	}, nil
+}
+
+func monotonicNowNS() (uint64, error) {
+	const clockMonotonic = 1 // CLOCK_MONOTONIC on Linux; stdlib syscall has no ClockGettime.
+	var ts syscall.Timespec
+	ret, _, errno := syscall.Syscall(syscall.SYS_CLOCK_GETTIME, uintptr(clockMonotonic), uintptr(unsafe.Pointer(&ts)), 0)
+	if ret != 0 {
+		return 0, errno
+	}
+	if ts.Sec < 0 || ts.Nsec < 0 || ts.Nsec >= 1_000_000_000 {
+		return 0, errors.New("invalid CLOCK_MONOTONIC reading")
+	}
+	return uint64(ts.Sec)*1_000_000_000 + uint64(ts.Nsec), nil
 }
 
 func main() {
@@ -90,6 +202,9 @@ func main() {
 		return
 	}
 	var artifactPath, artifactHash, fixturePath, fixtureHash, logicalName, lane, fixtureName, receiptPath, samplePath, environmentSHA256 string
+	var boardID, mode, expectedLabel, expectedImplementation, invocationID string
+	var window, cycle, attempt, position int
+	var executionTimeout time.Duration
 	var artifactDevice, artifactInode, artifactSize, fixtureDevice, fixtureInode, fixtureSize uint64
 	flag.StringVar(&artifactPath, "artifact", "", "sealed executable path")
 	flag.StringVar(&artifactHash, "artifact-sha256", "", "sealed executable SHA-256")
@@ -107,9 +222,30 @@ func main() {
 	flag.StringVar(&receiptPath, "receipt", "", "new execution receipt")
 	flag.StringVar(&samplePath, "sample", "", "new raw sample frame")
 	flag.StringVar(&environmentSHA256, "environment-sha256", "", "SHA-256 of sorted NUL-terminated environment records")
+	flag.StringVar(&boardID, "board-id", "", "sealed board id")
+	flag.StringVar(&mode, "mode", "", "campaign mode")
+	flag.IntVar(&window, "window", 0, "scheduled window")
+	flag.IntVar(&cycle, "cycle", 0, "scheduled cycle")
+	flag.IntVar(&attempt, "attempt", 0, "scheduled attempt")
+	flag.IntVar(&position, "position", 0, "scheduled position")
+	flag.StringVar(&expectedLabel, "label", "", "expected position label")
+	flag.StringVar(&expectedImplementation, "implementation", "", "expected position implementation")
+	flag.StringVar(&invocationID, "invocation-id", "", "scheduler-issued unique invocation id")
+	flag.DurationVar(&executionTimeout, "execution-timeout", 2*time.Minute, "bound on one child execution and packet collection, separate from the measured sample interval")
 	flag.Parse()
 	if flag.NArg() != 0 || artifactPath == "" || fixturePath == "" || logicalName == "" || lane == "" || fixtureName == "" || receiptPath == "" || samplePath == "" {
 		fatal(errors.New("incomplete collector invocation"))
+	}
+	scheduled := scheduledPosition{
+		BoardID: boardID, Mode: mode, Window: window, Cycle: cycle, Attempt: attempt,
+		Position: position, Label: expectedLabel, Implementation: expectedImplementation,
+		InvocationID: invocationID,
+	}
+	if err := validateScheduledPosition(scheduled); err != nil {
+		fatal(err)
+	}
+	if executionTimeout <= 0 {
+		fatal(errors.New("collector execution timeout must be positive"))
 	}
 	if environmentHash(os.Environ()) != environmentSHA256 {
 		fatal(errors.New("collector environment hash mismatch"))
@@ -129,35 +265,21 @@ func main() {
 		fatal(err)
 	}
 	parentPacket, childPacket := os.NewFile(uintptr(packet[0]), "sample-parent"), os.NewFile(uintptr(packet[1]), "sample-child")
-	defer parentPacket.Close()
 	command := exec.Command("/proc/self/exe", "--fexecve-child", logicalName, lane, fixtureName, "3", "4")
 	command.ExtraFiles = []*os.File{artifact, fixture, childPacket}
 	command.Stdout = os.Stderr
 	command.Stderr = os.Stderr
-	if err := command.Start(); err != nil {
+	// collectChildPacket takes ownership of both packet descriptors and
+	// guarantees the child is reaped before it returns, so fatal below
+	// cannot leave a running child behind.
+	packetResult, err := collectChildPacket(command, parentPacket, childPacket, executionTimeout)
+	if err != nil {
 		fatal(err)
 	}
-	_ = childPacket.Close()
-	frame := make([]byte, 4096)
-	count, _, err := syscall.Recvfrom(int(parentPacket.Fd()), frame, 0)
-	if err != nil || count == 0 || count == len(frame) {
-		fatal(errors.New("sample packet missing or oversized"))
-	}
-	frame = frame[:count]
-	waitErr := command.Wait()
-	second := make([]byte, 1)
-	secondCount, _, secondErr := syscall.Recvfrom(int(parentPacket.Fd()), second, 0)
-	if secondErr != nil || secondCount != 0 {
-		fatal(errors.New("sample stdout contained more than one packet"))
-	}
-	exitCode := 0
-	if waitErr != nil {
-		var exitErr *exec.ExitError
-		if !errors.As(waitErr, &exitErr) {
-			fatal(waitErr)
-		}
-		exitCode = exitErr.ExitCode()
-	}
+	frame := packetResult.Frame
+	exitCode := packetResult.ExitCode
+	executionStartNS := packetResult.StartedMonotonicNS
+	executionFinishNS := packetResult.FinishedMonotonicNS
 	artifactRetained, err := hashOpenDescriptor(artifact, artifactOpened.CanonicalPath)
 	if err != nil || artifactRetained != artifactOpened {
 		fatal(errors.New("retained artifact descriptor changed"))
@@ -181,13 +303,17 @@ func main() {
 	if err := writeNew(samplePath, frame); err != nil {
 		fatal(err)
 	}
-	receipt := executionReceipt{
-		Schema: "gts-collector-position/v3", ExecutionMethod: "fexecve", SourceTransport: "inherited_verified_fd", InheritedSourceFD: 6,
+	receipt, err := buildExecutionReceipt(executionReceiptParams{
+		Position:       scheduled,
 		Argv:           []string{logicalName, "--bench", "--lane", lane, "--fixture", fixtureName, "--source-fd", "6"},
 		ArtifactOpened: descriptor(artifact, artifactOpened), ArtifactRetainedPost: descriptor(artifact, artifactRetained), ArtifactReopenedPost: descriptorFD(artifactReopenedFD, artifactReopened),
 		FixtureOpened: descriptor(fixture, fixtureOpened), FixtureRetainedPost: descriptor(fixture, fixtureRetained), FixtureReopenedPost: descriptorFD(fixtureReopenedFD, fixtureReopened),
-		StdoutCompleteEOF: true, StdoutAtomicPacket: true, StdoutBytes: uint64(len(frame)), StdoutSHA256: hash(frame), ExitCode: exitCode,
+		StdoutCompleteEOF: true, StdoutAtomicPacket: true, Frame: frame, ExitCode: exitCode,
 		EnvironmentSHA256: environmentSHA256,
+		ExecutionStartNS:  executionStartNS, ExecutionFinishNS: executionFinishNS,
+	})
+	if err != nil {
+		fatal(err)
 	}
 	encoded, err := json.Marshal(receipt)
 	if err != nil {
@@ -196,6 +322,160 @@ func main() {
 	if err := writeNew(receiptPath, append(encoded, '\n')); err != nil {
 		fatal(err)
 	}
+}
+
+const maxSamplePacketBytes = 4096
+
+type packetCollection struct {
+	Frame               []byte
+	ExitCode            int
+	StartedMonotonicNS  uint64
+	FinishedMonotonicNS uint64
+}
+
+// collectChildPacket launches command, drains its packet socket
+// concurrently with waiting for the child, and accepts exactly one
+// nonempty packet smaller than maxSamplePacketBytes followed by EOF.
+// The only caller of command.Wait is the goroutine started here, and
+// every return after a successful Start has reaped the child exactly
+// once. On timeout or protocol error the child is killed and reaped
+// before the error is returned, so no frame is published for an
+// invalid execution. It takes ownership of both packet descriptors.
+func collectChildPacket(command *exec.Cmd, parentPacket, childPacket *os.File, timeout time.Duration) (packetCollection, error) {
+	if timeout <= 0 {
+		return packetCollection{}, errors.New("collector execution timeout must be positive")
+	}
+	if command == nil || parentPacket == nil || childPacket == nil {
+		return packetCollection{}, errors.New("collector execution inputs are incomplete")
+	}
+	if command.Process != nil {
+		return packetCollection{}, errors.New("collector command already started")
+	}
+	childClosed := false
+	closeChild := func() {
+		if !childClosed {
+			_ = childPacket.Close()
+			childClosed = true
+		}
+	}
+	defer func() {
+		_ = parentPacket.Close()
+		closeChild()
+	}()
+	// Bound each receive so the deadline and child completion are noticed
+	// while waiting; a count of zero still means EOF.
+	if err := syscall.SetsockoptTimeval(int(parentPacket.Fd()), syscall.SOL_SOCKET, syscall.SO_RCVTIMEO, &syscall.Timeval{Sec: 0, Usec: 50_000}); err != nil {
+		return packetCollection{}, fmt.Errorf("set sample packet receive timeout: %w", err)
+	}
+	startedNS, err := monotonicNowNS()
+	if err != nil {
+		return packetCollection{}, fmt.Errorf("start monotonic clock: %w", err)
+	}
+	deadline := time.Now().Add(timeout)
+	if err := command.Start(); err != nil {
+		return packetCollection{}, fmt.Errorf("start sample child: %w", err)
+	}
+	closeChild()
+	waitCh := make(chan error, 1)
+	go func() { waitCh <- command.Wait() }()
+	reaped := false
+	var waitErr error
+	reapKilled := func() {
+		if reaped {
+			return
+		}
+		_ = command.Process.Kill()
+		waitErr = <-waitCh
+		reaped = true
+	}
+	defer func() {
+		if !reaped {
+			reapKilled()
+		}
+	}()
+	pollWait := func() {
+		select {
+		case waitErr = <-waitCh:
+			reaped = true
+		default:
+		}
+	}
+	fail := func(err error) (packetCollection, error) {
+		reapKilled()
+		return packetCollection{}, err
+	}
+
+	var frame []byte
+	packets := 0
+	buffer := make([]byte, maxSamplePacketBytes)
+	sawEOF := false
+	for !sawEOF {
+		if !time.Now().Before(deadline) {
+			return fail(fmt.Errorf("collector execution timed out after %s", timeout))
+		}
+		count, _, recvErr := syscall.Recvfrom(int(parentPacket.Fd()), buffer, 0)
+		if recvErr != nil {
+			if errors.Is(recvErr, syscall.EINTR) {
+				continue
+			}
+			if errors.Is(recvErr, syscall.EAGAIN) || errors.Is(recvErr, syscall.EWOULDBLOCK) {
+				pollWait()
+				continue
+			}
+			return fail(fmt.Errorf("receive sample packet: %w", recvErr))
+		}
+		if count == 0 {
+			sawEOF = true
+			break
+		}
+		packets++
+		if packets > 1 {
+			return fail(errors.New("sample stdout contained more than one packet"))
+		}
+		if count == len(buffer) {
+			return fail(errors.New("sample packet is oversized"))
+		}
+		frame = append([]byte(nil), buffer[:count]...)
+	}
+	if packets == 0 {
+		return fail(errors.New("sample packet missing"))
+	}
+	if !reaped {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return fail(fmt.Errorf("collector execution timed out after %s", timeout))
+		}
+		timer := time.NewTimer(remaining)
+		select {
+		case waitErr = <-waitCh:
+			reaped = true
+			timer.Stop()
+		case <-timer.C:
+			return fail(fmt.Errorf("collector execution timed out after %s", timeout))
+		}
+	}
+	finishedNS, err := monotonicNowNS()
+	if err != nil {
+		return fail(fmt.Errorf("finish monotonic clock: %w", err))
+	}
+	exitCode := 0
+	if waitErr != nil {
+		var exitErr *exec.ExitError
+		if !errors.As(waitErr, &exitErr) {
+			return packetCollection{}, fmt.Errorf("wait for sample child: %w", waitErr)
+		}
+		exitCode = exitErr.ExitCode()
+		if exitCode != 0 {
+			return packetCollection{}, fmt.Errorf("sample child exited with code %d", exitCode)
+		}
+	}
+	if finishedNS < startedNS {
+		return packetCollection{}, errors.New("execution interval is reversed")
+	}
+	return packetCollection{
+		Frame: frame, ExitCode: exitCode,
+		StartedMonotonicNS: startedNS, FinishedMonotonicNS: finishedNS,
+	}, nil
 }
 
 func childExec() {
