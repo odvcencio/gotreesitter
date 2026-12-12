@@ -75,6 +75,43 @@ func TestVerifyPinnedRepoRejectsUntrackedFile(t *testing.T) {
 	}
 }
 
+// A10-05: an ignored untracked scanner or header must not be accepted as part
+// of the pinned checkout, because compileParserShared selects scanner files
+// by filesystem existence and ignored bytes could enter the artifact.
+func TestVerifyPinnedRepoRejectsIgnoredCompilerInputs(t *testing.T) {
+	repoDir, head := newPinnedTestRepo(t)
+	if err := os.MkdirAll(filepath.Join(repoDir, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writePinnedTestFile(t, filepath.Join(repoDir, ".git", "info", "exclude"), "src/scanner.c\nsrc/local.h\n")
+	writePinnedTestFile(t, filepath.Join(repoDir, "src", "scanner.c"), "int ignored_scanner;\n")
+	writePinnedTestFile(t, filepath.Join(repoDir, "src", "local.h"), "#define IGNORED_LOCAL 1\n")
+
+	err := verifyPinnedRepo(repoDir, head)
+	if err == nil {
+		t.Fatalf("verify repository with ignored scanner/header: got nil, want rejection")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "ignored") || !strings.Contains(msg, "2") ||
+		(!strings.Contains(msg, "src/local.h") && !strings.Contains(msg, "src/scanner.c")) {
+		t.Fatalf("verify ignored inputs error=%q, want ignored count 2 and first offending path", msg)
+	}
+
+	// Control: the same files committed in the pinned tree are accepted.
+	repoDir2, _ := newPinnedTestRepo(t)
+	if err := os.MkdirAll(filepath.Join(repoDir2, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writePinnedTestFile(t, filepath.Join(repoDir2, "src", "scanner.c"), "int tracked_scanner;\n")
+	writePinnedTestFile(t, filepath.Join(repoDir2, "src", "local.h"), "#define TRACKED_LOCAL 1\n")
+	runPinnedTestGit(t, repoDir2, "add", "src/scanner.c", "src/local.h")
+	runPinnedTestGit(t, repoDir2, "commit", "-m", "tracked scanner inputs")
+	head2 := strings.TrimSpace(runPinnedTestGit(t, repoDir2, "rev-parse", "HEAD"))
+	if err := verifyPinnedRepo(repoDir2, head2); err != nil {
+		t.Fatalf("verify exact pinned checkout with tracked scanner inputs: %v", err)
+	}
+}
+
 func TestClonePinnedRepoFromLocalCacheRejectsDirtySource(t *testing.T) {
 	cacheDir, head := newPinnedTestRepo(t)
 	writePinnedTestFile(t, filepath.Join(cacheDir, "untracked.txt"), "untracked\n")

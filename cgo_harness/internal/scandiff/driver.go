@@ -63,13 +63,15 @@ typedef struct {
   // The scanner gets copies of the mask and the saved state in zero-filled buffers, so a read past their end
   // sees zeros: the same on every run, not whatever follows a Go slice in memory.
   bool mbuf[512];
-  char stbuf[2 * TREE_SITTER_SERIALIZATION_BUFFER_SIZE];
+  char stbuf[TREE_SITTER_SERIALIZATION_BUFFER_SIZE];
   char dbg[TREE_SITTER_SERIALIZATION_BUFFER_SIZE]; // the lexer's serialization buffer, kept across calls as in a parse
 } sd_driver;
 
 typedef struct {
   int crash;         // 0 none; else the signal number
   int phase;         // 1 create, 2 deserialize, 3 scan, 4 serialize (where the crash happened)
+  int invalid;       // 1: rejected before the scanner ran (state over the serialization contract, or a missing state pointer with a nonzero length)
+  int guard_failed;  // 1: the crash guard could not be installed; the scanner did not run
   int found;
   uint32_t sym_index;  // result_symbol: index of the external token
   uint32_t symbol;     // symbol_map[result_symbol]
@@ -84,26 +86,76 @@ typedef struct {
 static __thread sigjmp_buf *sd_jmp;
 static __thread volatile int sd_phase;
 
-static void sd_handler(int sig) {
-  if (sd_jmp) siglongjmp(*sd_jmp, sig);
-  signal(sig, SIG_DFL);
-  raise(sig);
-}
-
 static const int sd_signals[] = {SIGSEGV, SIGBUS, SIGABRT, SIGFPE, SIGILL, SIGTRAP};
 #define SD_NSIG ((int)(sizeof sd_signals / sizeof sd_signals[0]))
 
-static void sd_guard_on(struct sigaction *old) {
+// Guarded calls are serialized across all drivers by the package-wide Go lock
+// in Call, so at most one guard exists at a time and this process-wide copy of
+// the dispositions it replaced can serve both as what sd_guard_off_count
+// restores and as what sd_handler forwards to (see below). sd_active_installed
+// lives in static storage so its value survives a siglongjmp back to sd_call.
+static struct sigaction sd_saved[SD_NSIG];
+static volatile int sd_guard_active;
+static volatile int sd_active_installed;
+
+static int sd_sig_index(int sig) {
+  for (int i = 0; i < SD_NSIG; i++) if (sd_signals[i] == sig) return i;
+  return -1;
+}
+
+static void sd_handler(int sig) {
+  if (sd_jmp) siglongjmp(*sd_jmp, sig);
+  // The signal arrived on a thread that is not inside a guarded call. Do not
+  // swallow it, and do not leave the disposition permanently reset to the
+  // default: restore the disposition in effect before the guard and deliver
+  // the signal to it. A Go mutex cannot make process-wide signal delivery
+  // thread-correct in general; isolating guarded calls in a subprocess would
+  // be the follow-up if unrelated-thread delivery ever mattered here.
+  int i = sd_sig_index(sig);
+  struct sigaction act;
+  memset(&act, 0, sizeof act);
+  if (i >= 0 && sd_guard_active) {
+    act = sd_saved[i];
+  } else {
+    act.sa_handler = SIG_DFL;
+    sigemptyset(&act.sa_mask);
+  }
+  sigaction(sig, &act, NULL);
+  sigset_t set;
+  sigemptyset(&set);
+  sigaddset(&set, sig);
+  sigprocmask(SIG_UNBLOCK, &set, NULL);
+  raise(sig);
+}
+
+static void sd_guard_off_count(int n) {
+  for (int i = 0; i < n; i++) sigaction(sd_signals[i], &sd_saved[i], NULL);
+  sd_guard_active = 0;
+}
+
+// sd_guard_on snapshots every guarded disposition into sd_saved, then installs
+// sd_handler. *installed is raised to i+1 before installing signal i, so a
+// siglongjmp landing mid-install unwinds exactly the partial guard. Returns 0
+// on success; on failure the partial install is unwound and -1 returned.
+static int sd_guard_on(volatile int *installed) {
   struct sigaction sa;
   memset(&sa, 0, sizeof sa);
   sa.sa_handler = sd_handler;
   sigemptyset(&sa.sa_mask);
   sa.sa_flags = SA_ONSTACK | SA_NODEFER;
-  for (int i = 0; i < SD_NSIG; i++) sigaction(sd_signals[i], &sa, &old[i]);
-}
-
-static void sd_guard_off(struct sigaction *old) {
-  for (int i = 0; i < SD_NSIG; i++) sigaction(sd_signals[i], &old[i], NULL);
+  *installed = 0;
+  for (int i = 0; i < SD_NSIG; i++) {
+    if (sigaction(sd_signals[i], NULL, &sd_saved[i]) != 0) return -1;
+  }
+  sd_guard_active = 1;
+  for (int i = 0; i < SD_NSIG; i++) {
+    *installed = i + 1;
+    if (sigaction(sd_signals[i], &sa, NULL) != 0) {
+      sd_guard_off_count(i);
+      return -1;
+    }
+  }
+  return 0;
 }
 
 static const char *sd_read(void *payload, uint32_t byte, TSPoint pos, uint32_t *bytes_read) {
@@ -193,6 +245,16 @@ static void sd_close_payload(sd_driver *d) {
 static void sd_call(sd_driver *d, uint32_t off, uint32_t row, uint32_t col,
                     const bool *mask, const char *state, uint32_t state_len, sd_out *out) {
   memset(out, 0, sizeof *out);
+  // Admission at the native boundary, independent of the Go caller
+  // (C/parser.h:14 defines TREE_SITTER_SERIALIZATION_BUFFER_SIZE; C/parser.c:409
+  // asserts lengths against it and the deserialize branch at C/parser.c:433-438
+  // passes the stored data and length straight through): never copy, never
+  // invoke the scanner, and never truncate and continue when the advertised
+  // state length is outside the contract or the pointer is missing.
+  if (state_len > TREE_SITTER_SERIALIZATION_BUFFER_SIZE || (state_len > 0 && state == NULL)) {
+    out->invalid = 1;
+    return;
+  }
   if (d->lexer_live) {
     memcpy(d->dbg, d->lexer.debug_buffer, sizeof d->dbg);
     ts_lexer_delete(&d->lexer);
@@ -209,18 +271,23 @@ static void sd_call(sd_driver *d, uint32_t off, uint32_t row, uint32_t col,
   memset(d->mbuf, 0, sizeof d->mbuf);
   memcpy(d->mbuf, mask, d->lang->external_token_count < sizeof d->mbuf ? d->lang->external_token_count : sizeof d->mbuf);
   memset(d->stbuf, 0, sizeof d->stbuf);
-  if (state_len > 0) memcpy(d->stbuf, state, state_len < sizeof d->stbuf ? state_len : sizeof d->stbuf);
+  if (state_len > 0) memcpy(d->stbuf, state, state_len);
+  // The jump target is made valid (sigsetjmp) before the handler is exposed,
+  // so a signal can never longjmp into an uninitialized buffer.
   sigjmp_buf env;
-  struct sigaction old[SD_NSIG];
   sd_jmp = &env;
-  sd_guard_on(old);
   int sig = sigsetjmp(env, 1);
   if (sig != 0) {
-    sd_guard_off(old);
+    sd_guard_off_count(sd_active_installed);
     sd_jmp = NULL;
     out->crash = sig;
     out->phase = sd_phase;
     sd_drop_payload(d);
+    return;
+  }
+  if (sd_guard_on(&sd_active_installed) != 0) {
+    sd_jmp = NULL;
+    out->guard_failed = 1;
     return;
   }
   sd_phase = 1;
@@ -254,7 +321,7 @@ static void sd_call(sd_driver *d, uint32_t off, uint32_t row, uint32_t col,
     out->state_len = n;
     memcpy(out->state, d->lexer.debug_buffer, n > TREE_SITTER_SERIALIZATION_BUFFER_SIZE ? TREE_SITTER_SERIALIZATION_BUFFER_SIZE : n);
   }
-  sd_guard_off(old);
+  sd_guard_off_count(SD_NSIG);
   sd_jmp = NULL;
 }
 
@@ -294,31 +361,71 @@ import "C"
 import (
 	"errors"
 	"fmt"
+	"sync"
 	"unsafe"
 )
+
+// MaxStateLen is the single exported bound on a saved scanner state, derived
+// from the C contract rather than restated: C/parser.h:14 defines
+// TREE_SITTER_SERIALIZATION_BUFFER_SIZE.
+const MaxStateLen = C.TREE_SITTER_SERIALIZATION_BUFFER_SIZE
+
+// ValidateStateLen reports whether a saved scanner state of length n may be
+// admitted to a call. C/parser.h:14 defines
+// TREE_SITTER_SERIALIZATION_BUFFER_SIZE (1,024), C/parser.c:409 asserts that a
+// serialized length does not exceed it, and the native deserialize branch at
+// C/parser.c:433-438 passes the stored data and length straight to the
+// scanner, so admitting a longer state would advertise more bytes than the
+// serialization buffer holds. Intentionally damaged states up to the bound
+// are admitted unchanged.
+func ValidateStateLen(n int) error {
+	if n < 0 {
+		return fmt.Errorf("scanner state length %d is negative", n)
+	}
+	if n > MaxStateLen {
+		return fmt.Errorf("scanner state length %d exceeds the %d-byte serialization contract (C/parser.h:14)", n, MaxStateLen)
+	}
+	return nil
+}
 
 // Record is what one scan call returns, from either side.
 type Record struct {
 	Crash      int // fatal signal inside the scanner (C side only), 0 when none
 	CrashPhase int
-	Found      bool
-	SymIndex   uint32 // external token index the scanner set (C side only)
-	Symbol     uint32 // symbol of the language (symbol_map applied on the C side)
-	Start, End uint32 // token bytes
-	StartRow   uint32
-	StartCol   uint32
-	EndRow     uint32
-	EndCol     uint32
-	LookEnd    uint32 // farthest byte the lexer reached plus one (ts_lexer_finish)
-	DidGetCol  bool
-	State      []byte // serialized state, valid when Found
-	StateLen   int64  // the length the scanner reported, signed and unconverted; below 0 or above 1,024 is an overflow
+	// InvalidInput is non-empty when the call was rejected before the scanner
+	// ran (an over-contract state length, or a failed crash-guard install).
+	// Crash stays 0: invalid input is not a scanner crash.
+	InvalidInput string
+	GuardFailed  bool // the crash guard could not be installed; the scanner did not run
+	Found        bool
+	SymIndex     uint32 // external token index the scanner set (C side only)
+	Symbol       uint32 // symbol of the language (symbol_map applied on the C side)
+	Start, End   uint32 // token bytes
+	StartRow     uint32
+	StartCol     uint32
+	EndRow       uint32
+	EndCol       uint32
+	LookEnd      uint32 // farthest byte the lexer reached plus one (ts_lexer_finish)
+	DidGetCol    bool
+	State        []byte // serialized state, valid when Found
+	StateLen     int64  // the length the scanner reported, signed and unconverted; below 0 or above 1,024 is an overflow
 }
 
 // Driver drives the C scanner of one language.
 type Driver struct {
 	d *C.sd_driver
 }
+
+// sdCallMu serializes the guarded C call across every Driver instance: the
+// crash guard's sigaction state is process-wide while its jump target is
+// thread-local, so two drivers entering at once would save and restore each
+// other's handlers (the first to finish could leave the second unprotected,
+// and the second's restore could leave the guard handler installed). Call
+// holds this lock from before sd_call installs the guard until sd_call
+// returns, on the normal and the recovered-crash paths alike. This serializes
+// drivers against each other; it does not by itself make signal delivery to
+// unrelated threads safe (see sd_handler in the C preamble).
+var sdCallMu sync.Mutex
 
 // CrashPhaseName names a crash phase.
 func CrashPhaseName(p int) string {
@@ -416,8 +523,14 @@ func (x *Driver) SetSource(src []byte) {
 }
 
 // Call runs the external lex step at byte offset off (row and column of that
-// offset), with the valid-symbol mask and the saved state.
+// offset), with the valid-symbol mask and the saved state. An over-contract
+// state length is rejected here, before any conversion to C.uint32_t and
+// before the scanner is invoked, and comes back as Record.InvalidInput with
+// Crash 0; sd_call enforces the same bound again at the native boundary.
 func (x *Driver) Call(off int, row, col uint32, mask []bool, state []byte) Record {
+	if err := ValidateStateLen(len(state)); err != nil {
+		return Record{InvalidInput: err.Error()}
+	}
 	var out C.sd_out
 	var mp *C.bool
 	if len(mask) > 0 {
@@ -427,27 +540,36 @@ func (x *Driver) Call(off int, row, col uint32, mask []bool, state []byte) Recor
 	if len(state) > 0 {
 		sp = (*C.char)(unsafe.Pointer(&state[0]))
 	}
+	sdCallMu.Lock()
 	C.sd_call(x.d, C.uint32_t(off), C.uint32_t(row), C.uint32_t(col), mp, sp, C.uint32_t(len(state)), &out)
+	sdCallMu.Unlock()
 	r := Record{
-		Crash:      int(out.crash),
-		CrashPhase: int(out.phase),
-		Found:      out.found != 0,
-		SymIndex:   uint32(out.sym_index),
-		Symbol:     uint32(out.symbol),
-		Start:      uint32(out.start),
-		End:        uint32(out.end),
-		StartRow:   uint32(out.srow),
-		StartCol:   uint32(out.scol),
-		EndRow:     uint32(out.erow),
-		EndCol:     uint32(out.ecol),
-		LookEnd:    uint32(out.look_end),
-		DidGetCol:  out.did_get_column != 0,
-		StateLen:   int64(out.state_len),
+		Crash:       int(out.crash),
+		CrashPhase:  int(out.phase),
+		GuardFailed: out.guard_failed != 0,
+		Found:       out.found != 0,
+		SymIndex:    uint32(out.sym_index),
+		Symbol:      uint32(out.symbol),
+		Start:       uint32(out.start),
+		End:         uint32(out.end),
+		StartRow:    uint32(out.srow),
+		StartCol:    uint32(out.scol),
+		EndRow:      uint32(out.erow),
+		EndCol:      uint32(out.ecol),
+		LookEnd:     uint32(out.look_end),
+		DidGetCol:   out.did_get_column != 0,
+		StateLen:    int64(out.state_len),
+	}
+	if out.invalid != 0 {
+		r.InvalidInput = fmt.Sprintf("scanner state length %d exceeds the %d-byte serialization contract (C/parser.h:14)", len(state), MaxStateLen)
+	}
+	if r.GuardFailed {
+		r.InvalidInput = "crash guard installation failed; the scanner did not run"
 	}
 	if r.Found {
 		n := uint32(out.state_len)
-		if n > 1024 {
-			n = 1024
+		if n > uint32(MaxStateLen) {
+			n = uint32(MaxStateLen)
 		}
 		r.State = C.GoBytes(unsafe.Pointer(&out.state[0]), C.int(n))
 	}

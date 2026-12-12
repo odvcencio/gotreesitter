@@ -19,23 +19,27 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+	"unsafe"
 
 	"github.com/odvcencio/gotreesitter/cgo_harness/internal/scandiff"
 )
 
 type sdCover struct {
-	t        *testing.T
-	lang     string
-	out      string
-	srcDir   string
-	repoRoot string
-	scanner  string
-	objDir   string
-	so       string
-	symName  string
-	literals [][]byte
-	best     int
-	files    map[string]*sdGcovFile // last measurement
+	t    *testing.T
+	lang string
+	out  string
+	// scannerHash is the SHA-256 of the effective scanner source compiled
+	// for coverage (after ordinary parity preparation).
+	scannerHash string
+	srcDir      string
+	repoRoot    string
+	scanner     string
+	objDir      string
+	so          string
+	symName     string
+	literals    [][]byte
+	best        int
+	files       map[string]*sdGcovFile // last measurement
 }
 
 type sdGcovFile struct {
@@ -64,6 +68,12 @@ func sdRepoOf(lang string) (repoDir string, entry parityLockEntry, ok bool) {
 			return dir, entry, true
 		}
 	}
+	// The ordinary parity loader also accepts a local parity root checkout
+	// (GTS_PARITY_REPO_ROOT); coverage must find the same checkout rather
+	// than requiring a separate repo-cache layout.
+	if dir, ok := parityLocalRepoDir(entry); ok {
+		return dir, entry, true
+	}
 	return "", entry, false
 }
 
@@ -86,6 +96,25 @@ func sdPickScanner(dir string) (string, bool) {
 	return "", false
 }
 
+// sdCoverObjDir creates the coverage build directory for lang. The directory
+// belongs to t: it stays available for the whole test (coverage drivers loaded
+// from it close by deferred calls) and is removed when t completes.
+func sdCoverObjDir(t *testing.T, lang string) (string, error) {
+	dir, err := os.MkdirTemp("", "sdcov-"+lang+"-")
+	if err != nil {
+		return "", err
+	}
+	if abs, absErr := filepath.Abs(dir); absErr == nil {
+		dir = abs
+	}
+	// Registered immediately after creation, before any staging or compile
+	// step that can fail: those error paths return without a cover, and the
+	// directory (with the staged grammar tree under it) must not outlive t.
+	// Cleanups run after the test body's deferred driver Close calls.
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir, nil
+}
+
 func newSdCover(t *testing.T, lang, out string) (*sdCover, error) {
 	repo, entry, ok := sdRepoOf(lang)
 	if !ok {
@@ -96,9 +125,35 @@ func newSdCover(t *testing.T, lang, out string) (*sdCover, error) {
 	if err := verifyPinnedRepo(repo, entry.Commit); err != nil {
 		return nil, fmt.Errorf("the checkout of %s is not the pinned commit: %w", lang, err)
 	}
-	p, ok := sdPickScanner(filepath.Join(repo, entry.Subdir))
+	var err error
+	c := &sdCover{t: t, lang: lang, out: out, repoRoot: repo}
+	c.objDir, err = sdCoverObjDir(t, lang)
+	if err != nil {
+		return nil, err
+	}
+	// Compile the same effective scanner source the ordinary parity loader
+	// uses: private staging plus repository-approved patches (and any
+	// regeneration they imply), never the raw pinned checkout directly
+	// when preparation would change it. Coverage keeps the staged tree
+	// under objDir so gcov source attribution follows the compiled source.
+	effectiveDir, err := prepareParityGrammarSource(entry, repo, filepath.Join(c.objDir, "stage"))
+	if err != nil {
+		return nil, fmt.Errorf("prepare %s scanner source for coverage: %w", lang, err)
+	}
+	if abs, absErr := filepath.Abs(effectiveDir); absErr == nil {
+		effectiveDir = abs
+	}
+	c.repoRoot = effectiveDir
+	p, ok := sdPickScanner(filepath.Join(effectiveDir, entry.Subdir))
 	if !ok {
-		return nil, fmt.Errorf("no scanner source in %s", filepath.Join(repo, entry.Subdir))
+		return nil, fmt.Errorf("no scanner source in prepared %s source %s", lang, filepath.Join(effectiveDir, entry.Subdir))
+	}
+	if abs, absErr := filepath.Abs(p); absErr == nil {
+		p = abs
+	}
+	c.scannerHash, err = fileSHA256(p)
+	if err != nil {
+		return nil, err
 	}
 	src, err := os.ReadFile(p)
 	if err != nil {
@@ -108,16 +163,39 @@ func newSdCover(t *testing.T, lang, out string) (*sdCover, error) {
 	if m == nil {
 		return nil, fmt.Errorf("%s: no tree_sitter_*_external_scanner_create in the source", p)
 	}
-	c := &sdCover{t: t, lang: lang, out: out, srcDir: filepath.Dir(p), repoRoot: repo, scanner: p, symName: string(m[1]), literals: sdLiterals(p)}
-	c.objDir, err = os.MkdirTemp(os.Getenv("TMPDIR"), "sdcov-"+lang+"-")
-	if err != nil {
-		return nil, err
-	}
-	cc, std, link := "cc", "-std=c11", "cc"
-	if ext := filepath.Ext(p); ext != ".c" {
-		cc, std, link = "c++", "-std=c++17", "c++"
-	}
+	c.srcDir, c.scanner, c.symName, c.literals = filepath.Dir(p), p, string(m[1]), sdLiterals(p)
+	// Same semantic compile flags as the ordinary scanner build
+	// (parityGrammar{,CXX}CompileArgs: language standard, -fsigned-char,
+	// -fno-strict-aliasing, include path), with only coverage
+	// instrumentation, -O0 and debug info changed. The source is named by
+	// its absolute prepared path (and -I points at its directory, the
+	// directory ordinary builds reach with Dir=srcDir and -I .) so gcov
+	// attributes counters to the prepared source file below.
+	cc, link := "cc", "cc"
 	obj := filepath.Join(c.objDir, "scanner.o")
+	var compileArgs []string
+	if filepath.Ext(p) == ".c" {
+		compileArgs = parityGrammarCCompileArgs(p, obj)
+	} else {
+		cc, link = "c++", "c++"
+		compileArgs = parityGrammarCXXCompileArgs(p, obj)
+	}
+	for i, a := range compileArgs {
+		if a == "-I" && i+1 < len(compileArgs) && compileArgs[i+1] == "." {
+			compileArgs[i+1] = c.srcDir
+		}
+	}
+	for i, a := range compileArgs {
+		if a == "-O2" {
+			compileArgs[i] = "-O0"
+		}
+	}
+	for i, a := range compileArgs {
+		if a == "-O0" {
+			compileArgs = append(compileArgs[:i+1], append([]string{"-g", "--coverage"}, compileArgs[i+1:]...)...)
+			break
+		}
+	}
 	run := func(name string, args ...string) error {
 		cmd := exec.Command(name, args...)
 		cmd.Dir = c.objDir
@@ -126,7 +204,7 @@ func newSdCover(t *testing.T, lang, out string) (*sdCover, error) {
 		}
 		return nil
 	}
-	if err := run(cc, std, "-fPIC", "-O0", "-g", "--coverage", "-I", c.srcDir, "-c", p, "-o", obj); err != nil {
+	if err := run(cc, compileArgs...); err != nil {
 		return nil, err
 	}
 	// libgcov's dump and reset are hidden in the shared object: export one hook that calls both.
@@ -143,6 +221,231 @@ func newSdCover(t *testing.T, lang, out string) (*sdCover, error) {
 		return nil, err
 	}
 	return c, nil
+}
+
+// TestScandiffCoverObjDirCleaned: the private coverage directory, with the
+// staged checkout and coverage objects under it, is removed when the owning
+// test ends, including the error paths of newSdCover that return after the
+// directory is created.
+func TestScandiffCoverObjDirCleaned(t *testing.T) {
+	var dir string
+	// Safety net for this test itself, registered on the parent so a failure
+	// here does not leave the directory behind either; the assertion below
+	// runs before it.
+	defer func() {
+		if dir != "" {
+			os.RemoveAll(dir)
+		}
+	}()
+	t.Run("alloc", func(t *testing.T) {
+		d, err := sdCoverObjDir(t, "yaml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir = d
+		stage := filepath.Join(dir, "stage")
+		if err := os.MkdirAll(stage, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(stage, "scanner.c"), []byte("int x;"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(stage, "scanner.c")); err != nil {
+			t.Fatalf("staged file must exist while the test runs: %v", err)
+		}
+	})
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("coverage objDir %s still exists after the owning test completed (stat err=%v), want it removed", dir, err)
+	}
+}
+
+// A10-14: coverage must compile the same effective (patched) scanner source
+// as the ordinary parity replay, not the raw upstream checkout scanner.
+func TestScannerOracleEffectiveSourceIdentity(t *testing.T) {
+	// Preparation failure control: a checkout whose scanner does not match
+	// the patch context must fail preparation instead of silently
+	// compiling an unpatched scanner.
+	yamlEntry := parityLockEntry{Name: "yaml", RepoURL: "https://github.com/tree-sitter-grammars/tree-sitter-yaml", Commit: "a1c4812a73ec5e089de8e441fdea3a921e8d5079", Subdir: "src"}
+	badDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(badDir, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(badDir, "src", "scanner.c"), []byte("int not_the_yaml_scanner;\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := prepareParityGrammarSource(yamlEntry, badDir, filepath.Join(t.TempDir(), "bad-stage")); err == nil {
+		t.Fatal("preparation of mismatched scanner succeeded, want patch application failure")
+	}
+
+	cl, err := COracleLanguage("yaml")
+	if err != nil {
+		t.Skipf("yaml C oracle unavailable (seed the pinned repo): %v", err)
+	}
+	repo, entry, ok := sdRepoOf("yaml")
+	if !ok {
+		parityCRefState.mu.Lock()
+		lockEntry := parityCRefState.lock["yaml"]
+		parityCRefState.mu.Unlock()
+		localDir, lok := parityLocalRepoDir(lockEntry)
+		if !lok {
+			t.Skip("no pinned yaml checkout in parity repo cache or local parity root")
+		}
+		short := lockEntry.Commit
+		if len(short) > 12 {
+			short = short[:12]
+		}
+		cacheDir := t.TempDir()
+		if err := os.Symlink(localDir, filepath.Join(cacheDir, "yaml-"+short)); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("GTS_PARITY_REPO_CACHE", cacheDir)
+		repo, entry, ok = sdRepoOf("yaml")
+		if !ok {
+			t.Skip("pinned yaml checkout not found in arranged parity repo cache")
+		}
+	}
+	cover, err := newSdCover(t, "yaml", "")
+	if err != nil {
+		t.Fatalf("coverage build: %v", err)
+	}
+	covBytes, err := os.ReadFile(cover.scanner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(covBytes), "BR_DQT_STR_END] && (is_br || has_nwl)") {
+		t.Fatalf("coverage scanner %s lacks the patched BR_DQT_STR_END condition the ordinary parity replay uses", cover.scanner)
+	}
+	origPath, ok := sdPickScanner(filepath.Join(repo, entry.Subdir))
+	if !ok {
+		t.Fatalf("no scanner in pinned yaml checkout %s", filepath.Join(repo, entry.Subdir))
+	}
+	origHash, err := fileSHA256(origPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	covHash, err := fileSHA256(cover.scanner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if origHash == covHash {
+		t.Fatalf("coverage scanner hash equals the unpatched pinned scanner hash %s; coverage patch/staging did not run", covHash)
+	}
+	if cover.scannerHash != covHash {
+		t.Fatalf("coverage recorded scanner hash %s, want effective source hash %s", cover.scannerHash, covHash)
+	}
+
+	// Ordinary parity preparation (the shared helper the loader uses) must
+	// yield the same effective scanner source as coverage.
+	ordDir, err := prepareParityGrammarSource(entry, repo, filepath.Join(t.TempDir(), "ordinary-stage"))
+	if err != nil {
+		t.Fatalf("ordinary preparation: %v", err)
+	}
+	ordScanner, ok := sdPickScanner(filepath.Join(ordDir, entry.Subdir))
+	if !ok {
+		t.Fatalf("no scanner in ordinarily prepared source %s", filepath.Join(ordDir, entry.Subdir))
+	}
+	ordHash, err := fileSHA256(ordScanner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ordHash != covHash {
+		t.Fatalf("effective scanner hash mismatch: ordinary %s (%s) != coverage %s (%s)", ordHash, ordScanner, covHash, cover.scanner)
+	}
+
+	// Coverage and replay calls must agree on the dedented closing quote
+	// of the YAML witness, sequentially and at the closing-quote offset.
+	coverDrv, err := scandiff.New(unsafe.Pointer(cl.Inner), cover.so, cover.symName)
+	if err != nil {
+		t.Fatalf("coverage driver: %v", err)
+	}
+	defer coverDrv.Close()
+	replayDrv, err := scandiff.New(unsafe.Pointer(cl.Inner), "", "")
+	if err != nil {
+		t.Fatalf("replay driver: %v", err)
+	}
+	defer replayDrv.Close()
+	src := []byte("root:\n  key: \"line1\n\"\n")
+	closeQuote := strings.Index(string(src), "\n\"\n") + 1
+	if closeQuote <= 0 || closeQuote >= len(src) {
+		t.Fatalf("witness %q has no dedented closing quote", src)
+	}
+	pointOf := func(off int) (uint32, uint32) {
+		var row, col uint32
+		for i := 0; i < off && i < len(src); i++ {
+			if src[i] == '\n' {
+				row++
+				col = 0
+			} else {
+				col++
+			}
+		}
+		return row, col
+	}
+	sameRecord := func(a, b scandiff.Record) bool {
+		return a.Crash == b.Crash && a.Found == b.Found && a.Symbol == b.Symbol &&
+			a.Start == b.Start && a.End == b.End && a.StartRow == b.StartRow &&
+			a.StartCol == b.StartCol && a.EndRow == b.EndRow && a.EndCol == b.EndCol &&
+			bytes.Equal(a.State, b.State)
+	}
+	drive := func(d *scandiff.Driver) []scandiff.Record {
+		d.SetSource(src)
+		d.Reset()
+		mask := make([]bool, d.ExternalCount())
+		for i := range mask {
+			mask[i] = true
+		}
+		var out []scandiff.Record
+		var state []byte
+		for off := 0; off < len(src) && len(out) < 64; {
+			row, col := pointOf(off)
+			rec := d.Call(off, row, col, mask, state)
+			out = append(out, rec)
+			if rec.Crash != 0 {
+				break
+			}
+			if !rec.Found {
+				off++
+				state = nil
+				continue
+			}
+			state = rec.State
+			if int(rec.End) <= off {
+				off++
+			} else {
+				off = int(rec.End)
+			}
+		}
+		return out
+	}
+	covRecs, repRecs := drive(coverDrv), drive(replayDrv)
+	if len(covRecs) != len(repRecs) {
+		t.Fatalf("sequential scanner calls differ in length: coverage %d records %v, replay %d records %v", len(covRecs), covRecs, len(repRecs), repRecs)
+	}
+	for i := range covRecs {
+		if !sameRecord(covRecs[i], repRecs[i]) {
+			t.Fatalf("sequential scanner call %d differs: coverage %+v, replay %+v", i, covRecs[i], repRecs[i])
+		}
+	}
+	// gcov attribution must still resolve to the prepared scanner source.
+	if _, _, lines, ltot, err := cover.measure(coverDrv); err != nil {
+		t.Fatalf("coverage measure on prepared scanner: %v", err)
+	} else if ltot == 0 || lines == 0 {
+		t.Fatalf("coverage measure on prepared scanner reported lines=%d total=%d, want executed lines attributed to %s", lines, ltot, cover.scanner)
+	}
+	for _, d := range []*scandiff.Driver{coverDrv, replayDrv} {
+		d.SetSource(src)
+		d.Reset()
+	}
+	mask := make([]bool, coverDrv.ExternalCount())
+	for i := range mask {
+		mask[i] = true
+	}
+	row, col := pointOf(closeQuote)
+	covAtQuote := coverDrv.Call(closeQuote, row, col, mask, nil)
+	repAtQuote := replayDrv.Call(closeQuote, row, col, mask, nil)
+	if !sameRecord(covAtQuote, repAtQuote) {
+		t.Fatalf("closing-quote call at byte %d differs: coverage %+v, replay %+v", closeQuote, covAtQuote, repAtQuote)
+	}
 }
 
 // sdParseGcov reads one .gcov file made by `gcov -b -c`. A branch is taken when its integer count is above

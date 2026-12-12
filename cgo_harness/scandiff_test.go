@@ -133,7 +133,7 @@ var sdCatNames = []string{"ordinary", "mask", "midchar", "damaged", "range"}
 // The separate ranged campaign checks the range observations using both scanner cursors.
 func sdDiagnostic(cat int) bool { return cat == catDamaged || cat == catRange }
 
-const sdMaxState = 1024 // TREE_SITTER_SERIALIZATION_BUFFER_SIZE; the C parser asserts it (parser.c:409)
+const sdMaxState = scandiff.MaxStateLen // derived from TREE_SITTER_SERIALIZATION_BUFFER_SIZE (C/parser.h:14); the C parser asserts it (C/parser.c:409)
 
 // sdSource is one input text with its line table.
 type sdSource struct {
@@ -302,6 +302,24 @@ func (s *goSide) call(src *sdSource, off0 int, row, col uint32, mask []bool, sta
 	return
 }
 
+// sdNativeRejection returns a harness error when a native (C) record was
+// rejected before the C scanner ran: GuardFailed (the crash guard could not
+// be installed) or InvalidInput (an over-contract state length). Such a record
+// carries no scanner result, so it must never reach the Go scanner, a
+// comparison count, or a replay verdict.
+func sdNativeRejection(cr scandiff.Record) error {
+	if cr.GuardFailed {
+		if cr.InvalidInput != "" {
+			return fmt.Errorf("native scanner call rejected: %s", cr.InvalidInput)
+		}
+		return fmt.Errorf("native scanner call rejected: crash guard installation failed; the C scanner did not run")
+	}
+	if cr.InvalidInput != "" {
+		return fmt.Errorf("native scanner call rejected: %s", cr.InvalidInput)
+	}
+	return nil
+}
+
 // sdCompare returns the kinds in which two records differ.
 func sdCompare(c, o scandiff.Record) []int {
 	var k []int
@@ -400,6 +418,14 @@ func (p *side) call(src *sdSource, off int, mask []bool, state []byte, rg *sdRan
 	if rg != nil {
 		p.c.ClearRange()
 	}
+	// A rejected native call ran no scanner on either side: do not run the
+	// Go scanner, and drop the history entry appended above so both payload
+	// histories stay as they were. Callers turn the record into a harness
+	// error (doCall, replayAll, sdReplayVerdict).
+	if sdNativeRejection(cr) != nil {
+		p.hist = p.hist[:len(p.hist)-1]
+		return cr, scandiff.Record{}, ""
+	}
 	gr, pan = p.g.call(src, off, row, col, mask, state, rg)
 	if cr.Crash != 0 || pan != "" {
 		p.crashBefore = append([]sdHist(nil), p.hist[:len(p.hist)-1]...)
@@ -477,7 +503,8 @@ type sdRunner struct {
 	rangeCalls                                 int
 	unmatched                                  []string
 
-	legacyMinMain bool // harness self-test only: minimize through the measured payloads, as an earlier version did
+	legacyMinMain bool  // harness self-test only: minimize through the measured payloads, as an earlier version did
+	rejectErr     error // first native rejection (sdNativeRejection): the run fails on it, report mode included
 }
 
 var sdCallStart atomic.Int64
@@ -487,6 +514,9 @@ var sdCurN atomic.Int64
 func (r *sdRunner) more() bool {
 	if r.resetFailure() != nil && r.stop == "" {
 		r.stop = "reset failure"
+	}
+	if r.rejectErr != nil && r.stop == "" {
+		r.stop = "native rejection"
 	}
 	return r.stop == "" && r.n < r.budget
 }
@@ -499,6 +529,16 @@ func (r *sdRunner) resetFailure() error {
 		}
 	}
 	return nil
+}
+
+// noteRejection records the first native rejection of the run and returns its
+// error, or nil when cr came from a scanner call that actually ran.
+func (r *sdRunner) noteRejection(cr scandiff.Record) error {
+	err := sdNativeRejection(cr)
+	if err != nil && r.rejectErr == nil {
+		r.rejectErr = err
+	}
+	return err
 }
 
 // sdBufferCarryCalls is how many calls the ordinary pair keeps its serialization buffers across sources
@@ -572,7 +612,7 @@ func sdSignature(kind, cat string, src []byte, off, rangeEnd int, mask []bool, s
 	return fmt.Sprintf("%s %s %s %d %s %s %s %s %s", kind, cat, sdSha(src), off, sdMaskBits(mask), sdSha(state), sdRecKey(cr, ""), sdRecKey(gr, pan), hh)
 }
 
-// doCall runs one case and records the result. ok is false when the call was skipped or the C scanner crashed.
+// doCall runs one case and records the result. ok is false when the call was skipped, the C scanner crashed, or the native call was rejected before scanning.
 func (r *sdRunner) doCall(c *sdCase) (cr scandiff.Record, ok bool) {
 	r.n++
 	if r.skip[r.n] {
@@ -598,6 +638,9 @@ func (r *sdRunner) doCall(c *sdCase) (cr scandiff.Record, ok bool) {
 	sdCallStart.Store(time.Now().UnixNano())
 	cr, gr, pan := pair.call(c.src, c.off, c.mask, c.state, c.rg)
 	sdCallStart.Store(0)
+	if err := r.noteRejection(cr); err != nil {
+		return cr, false // rejected before scanning: not a comparison, and the run fails on it (sdGate)
+	}
 	if pair == r.main {
 		r.sinceFull++
 		if cr.Crash != 0 || pan != "" {
@@ -1175,14 +1218,23 @@ func (r *sdRunner) replayAll(p *side, src []byte, off, rangeEnd int, mask []bool
 			calls = append(calls, call{boundary: true, src: b})
 			continue
 		}
+		if len(h.StateHex) > 2*scandiff.MaxStateLen {
+			return nil, fmt.Errorf("history %d: state_hex of %d characters exceeds the %d decoded bytes the serialization contract admits", i, len(h.StateHex), scandiff.MaxStateLen)
+		}
 		st, e := hex.DecodeString(h.StateHex)
 		if e != nil {
 			return nil, fmt.Errorf("history %d: state: %v", i, e)
+		}
+		if e := scandiff.ValidateStateLen(len(st)); e != nil {
+			return nil, fmt.Errorf("history %d: %v", i, e)
 		}
 		if e := r.sdCheckCall(len(cur), h.Off, h.RangeEnd, h.Mask); e != nil {
 			return nil, fmt.Errorf("history %d: %v", i, e)
 		}
 		calls = append(calls, call{src: cur, off: h.Off, rangeEnd: h.RangeEnd, mask: sdParseMask(h.Mask), state: st})
+	}
+	if e := scandiff.ValidateStateLen(len(state)); e != nil {
+		return nil, fmt.Errorf("final call: %v", e)
 	}
 	if e := r.sdCheckCall(len(src), off, rangeEnd, sdMaskBits(mask)); e != nil {
 		return nil, fmt.Errorf("final call: %v", e)
@@ -1208,6 +1260,9 @@ func (r *sdRunner) replayAll(p *side, src []byte, off, rangeEnd int, mask []bool
 			rg = &sdRange{End: c.rangeEnd}
 		}
 		cr, gr, pan := p.call(s, c.off, c.mask, c.state, rg)
+		if err := r.noteRejection(cr); err != nil {
+			return res, fmt.Errorf("replay: %v", err) // abort: a rejected call has no result to replay or compare
+		}
 		res = append(res, sdRes{cr, gr, pan})
 	}
 	if err := p.resetErr; err != nil {
@@ -1554,6 +1609,9 @@ func sdGate(r *sdRunner, report bool) []string {
 	}
 	if err := r.resetFailure(); err != nil {
 		errs = append(errs, "a payload reset failed (report mode does not excuse it): "+err.Error())
+	}
+	if r.rejectErr != nil {
+		errs = append(errs, "a native scanner call was rejected (report mode does not excuse it): "+r.rejectErr.Error())
 	}
 	for _, e := range r.reproErr {
 		errs = append(errs, "reproducer not written: "+e)
@@ -1994,8 +2052,22 @@ func sdParseRepro(b []byte, lang string) (rp sdRepro, src, state []byte, err err
 	if src, err = hex.DecodeString(rp.SrcHex); err != nil {
 		return rp, nil, nil, fmt.Errorf("src_hex: %v", err)
 	}
+	if len(rp.StateHex) > 2*scandiff.MaxStateLen {
+		return rp, nil, nil, fmt.Errorf("state_hex of %d characters exceeds the %d decoded bytes the serialization contract admits", len(rp.StateHex), scandiff.MaxStateLen)
+	}
 	if state, err = hex.DecodeString(rp.StateHex); err != nil {
 		return rp, nil, nil, fmt.Errorf("state_hex: %v", err)
+	}
+	if e := scandiff.ValidateStateLen(len(state)); e != nil {
+		return rp, nil, nil, fmt.Errorf("state_hex: %v", e)
+	}
+	for i, h := range rp.History {
+		if h.Boundary {
+			continue
+		}
+		if len(h.StateHex) > 2*scandiff.MaxStateLen {
+			return rp, nil, nil, fmt.Errorf("history %d: state_hex of %d characters exceeds the %d decoded bytes the serialization contract admits", i, len(h.StateHex), scandiff.MaxStateLen)
+		}
 	}
 	if rp.Off < 0 || rp.Off > len(src) {
 		return rp, nil, nil, fmt.Errorf("offset %d outside the %d input bytes", rp.Off, len(src))
@@ -2007,8 +2079,12 @@ func sdParseRepro(b []byte, lang string) (rp sdRepro, src, state []byte, err err
 }
 
 // sdReplayVerdict is the gate of a replay: a difference, a recovered Go panic or a recorded C crash fails it
-// unless report mode is on.
+// unless report mode is on. A native rejection fails it in either mode: no scanner ran, so there is
+// no result to excuse.
 func sdReplayVerdict(cr, gr scandiff.Record, pan string, report bool) error {
+	if err := sdNativeRejection(cr); err != nil {
+		return err
+	}
 	if report {
 		return nil
 	}
