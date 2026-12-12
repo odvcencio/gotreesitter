@@ -1,6 +1,7 @@
 package grep
 
 import (
+	"sync/atomic"
 	"testing"
 )
 
@@ -512,4 +513,182 @@ func another() {}
 			t.Errorf("expected no captures for wildcard pattern, got %d", len(r.Captures))
 		}
 	}
+}
+
+// --------------------------------------------------------------------------
+// Capture node lifetime (A13-04)
+// --------------------------------------------------------------------------
+
+func ownerReleaseCount(results []Result) int32 {
+	if len(results) == 0 || results[0].treeOwner == nil {
+		return -1
+	}
+	return atomic.LoadInt32(&results[0].treeOwner.releases)
+}
+
+func TestCaptureNodeLifetime(t *testing.T) {
+	t.Run("sexp json document", func(t *testing.T) {
+		lang := testLang(t, "json")
+		source := []byte("[1]")
+		results, err := MatchSexp(lang, "(document) @doc", source)
+		if err != nil {
+			t.Fatalf("MatchSexp error: %v", err)
+		}
+		if len(results) != 1 {
+			t.Fatalf("expected 1 result, got %d", len(results))
+		}
+		doc, ok := results[0].Captures["doc"]
+		if !ok || doc.Node == nil {
+			t.Fatalf("missing doc capture node: %v", results[0].Captures)
+		}
+		n := doc.Node
+		if got := n.Type(lang); got != "document" {
+			t.Errorf("doc type = %q, want document", got)
+		}
+		if n.StartByte() != 0 || n.EndByte() != 3 {
+			t.Errorf("doc span = [%d:%d], want [0:3]", n.StartByte(), n.EndByte())
+		}
+		if n.NamedChildCount() != 1 {
+			t.Fatalf("doc NamedChildCount = %d, want 1", n.NamedChildCount())
+		}
+		arr := n.NamedChild(0)
+		if arr == nil || arr.Type(lang) != "array" {
+			t.Fatalf("doc child = %v, want array node", arr)
+		}
+		if arr.StartByte() != 0 || arr.EndByte() != 3 || arr.Text(source) != "[1]" {
+			t.Errorf("array = [%d:%d] %q, want [0:3] \"[1]\"", arr.StartByte(), arr.EndByte(), arr.Text(source))
+		}
+		if arr.NamedChildCount() != 1 {
+			t.Fatalf("array NamedChildCount = %d, want 1", arr.NamedChildCount())
+		}
+		elem := arr.NamedChild(0)
+		if elem == nil || elem.Type(lang) != "number" {
+			t.Fatalf("array element = %v, want number node", elem)
+		}
+		if elem.StartByte() != 1 || elem.EndByte() != 2 || elem.Text(source) != "1" {
+			t.Errorf("element = [%d:%d] %q, want [1:2] \"1\"", elem.StartByte(), elem.EndByte(), elem.Text(source))
+		}
+		if string(doc.Text) != "[1]" {
+			t.Errorf("doc text = %q, want [1]", doc.Text)
+		}
+		if results[0].treeOwner == nil {
+			t.Fatal("result has no shared tree owner")
+		}
+		copied := append([]Result(nil), results...)
+		ReleaseResults(results)
+		ReleaseResults(results)
+		ReleaseResults(copied)
+		if got := ownerReleaseCount(results); got != 1 {
+			t.Errorf("owner releases = %d, want exactly 1", got)
+		}
+		if string(doc.Text) != "[1]" {
+			t.Errorf("doc text after release = %q, want [1]", doc.Text)
+		}
+	})
+
+	t.Run("code pattern non-leaf", func(t *testing.T) {
+		lang := testLang(t, "javascript")
+		source := []byte(`console.log("hi")`)
+		checkArgs := func(t *testing.T, results []Result) {
+			t.Helper()
+			if len(results) != 1 {
+				t.Fatalf("expected 1 result, got %d", len(results))
+			}
+			x, ok := results[0].Captures["X"]
+			if !ok || x.Node == nil {
+				t.Fatalf("missing X capture node: %v", results[0].Captures)
+			}
+			if got := x.Node.Type(lang); got != "arguments" {
+				t.Errorf("X type = %q, want arguments", got)
+			}
+			if x.Node.NamedChildCount() != 1 {
+				t.Errorf("X NamedChildCount = %d, want 1", x.Node.NamedChildCount())
+			}
+			if x.Node.Text(source) != `("hi")` {
+				t.Errorf("X text = %q, want %q", x.Node.Text(source), `("hi")`)
+			}
+			if x.StartByte != 11 || x.EndByte != 17 {
+				t.Errorf("X span = [%d:%d], want [11:17]", x.StartByte, x.EndByte)
+			}
+		}
+		results, err := Match(lang, `console.log($X)`, source)
+		if err != nil {
+			t.Fatalf("Match error: %v", err)
+		}
+		checkArgs(t, results)
+		ReleaseResults(results)
+		ReleaseResults(results)
+		if got := ownerReleaseCount(results); got != 1 {
+			t.Errorf("Match owner releases = %d, want 1", got)
+		}
+		cp, err := CompilePattern(lang, `console.log($X)`)
+		if err != nil {
+			t.Fatalf("CompilePattern error: %v", err)
+		}
+		results, err = cp.Match(source)
+		if err != nil {
+			t.Fatalf("CompiledPattern.Match error: %v", err)
+		}
+		checkArgs(t, results)
+		ReleaseResults(results)
+		qr, err := RunQueryWithLang(`console.log($X)`, source, lang)
+		if err != nil {
+			t.Fatalf("RunQueryWithLang error: %v", err)
+		}
+		if qr == nil {
+			t.Fatal("nil QueryResult")
+		}
+		checkArgs(t, qr.Matches)
+		qr.Release()
+		qr.Release()
+		if got := ownerReleaseCount(qr.Matches); got != 1 {
+			t.Errorf("RunQueryWithLang owner releases = %d, want 1", got)
+		}
+	})
+
+	t.Run("field access on live capture", func(t *testing.T) {
+		lang := testLang(t, "javascript")
+		source := []byte(`console.log("hi")`)
+		results, err := MatchSexp(lang, "(call_expression) @call", source)
+		if err != nil {
+			t.Fatalf("MatchSexp error: %v", err)
+		}
+		if len(results) != 1 {
+			t.Fatalf("expected 1 result, got %d", len(results))
+		}
+		call := results[0].Captures["call"].Node
+		if call == nil {
+			t.Fatal("missing call node")
+		}
+		args := call.ChildByFieldName("arguments", lang)
+		if args == nil || args.Type(lang) != "arguments" || args.Text(source) != `("hi")` {
+			t.Errorf("arguments field = %v, want arguments node", args)
+		}
+		ReleaseResults(results)
+	})
+
+	t.Run("no results and filtered away", func(t *testing.T) {
+		lang := testLang(t, "json")
+		results, err := MatchSexp(lang, "(object) @obj", []byte("[1]"))
+		if err != nil {
+			t.Fatalf("MatchSexp error: %v", err)
+		}
+		if len(results) != 0 {
+			t.Fatalf("expected 0 results, got %d", len(results))
+		}
+		ReleaseResults(results)
+		ReleaseResults(nil)
+		js := testLang(t, "javascript")
+		qr, err := RunQueryWithLang(
+			`find javascript::console.log($X) where { matches($X, "^nomatch$") }`,
+			[]byte(`console.log("hi")`), js)
+		if err != nil {
+			t.Fatalf("RunQueryWithLang error: %v", err)
+		}
+		if qr == nil || len(qr.Matches) != 0 {
+			t.Fatalf("expected filtered-away empty result, got %+v", qr)
+		}
+		qr.Release()
+		qr.Release()
+	})
 }
