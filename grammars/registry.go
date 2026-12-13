@@ -62,8 +62,12 @@ type LangEntry struct {
 	// and outline_owner.go key validity on gen instead of retaining a
 	// *Language, so a cached value cannot keep a grammar alive after the
 	// loader evicts it, and a stale copy taken before a re-registration
-	// carries the old gen and can neither be served the new result nor
-	// store over it.
+	// carries the old gen, so it is never served the new result: a hit
+	// requires the cached gen to equal the entry's. A store checks that
+	// the gen is current when it stores, but a registration between that
+	// check and the store can leave an older generation's value in the
+	// cache; such a value is never returned for the current registration,
+	// and the next lookup through the current registration replaces it.
 	gen uint64
 }
 
@@ -578,8 +582,22 @@ func AllLanguages() []LangEntry {
 
 // ResolveTagsQuery returns the tags query for a LangEntry, computing an
 // inferred query from grammar symbols on first call if the entry lacks an
-// explicit TagsQuery. The inferred result is cached by language name.
-// This may trigger grammar loading for languages without an explicit TagsQuery.
+// explicit TagsQuery. The inferred result is cached by language name
+// together with the entry's registration generation (LangEntry.gen). A
+// store checks that the generation is current when it stores
+// (generationIsCurrent): a hit requires a non-zero gen matching the
+// cached gen, so it makes no loader call. An entry that never went
+// through Register (gen 0) is therefore neither served from nor
+// stored in the cache and is recomputed on each call, and a stale
+// copy taken before a re-registration is not served the new
+// result: it hits only a value for its own generation, or
+// recomputes against its own loader. A registration that happens
+// between that check and the store can leave a value from the older generation
+// in the cache; such a value is never returned for the current registration
+// (a hit needs the cached generation to equal the caller's), and
+// the next lookup through the current registration replaces it.
+// A missing language is not cached either. This may trigger grammar loading
+// for languages without an explicit TagsQuery.
 func ResolveTagsQuery(entry LangEntry) string {
 	if q := strings.TrimSpace(entry.TagsQuery); q != "" {
 		return entry.TagsQuery
@@ -613,10 +631,15 @@ func currentRegisteredGen(name string) uint64 {
 
 // generationIsCurrent reports whether gen is the generation currently
 // registered for name. It is the store-side validity check for the
-// gen-keyed tags-query and outline-owner caches: a stale copy of a
-// re-registered entry carries the old gen, so its result must not be
-// stored over the current registration's cache entry, and an entry that
-// was never registered (gen 0) is computed but never cached.
+// gen-keyed tags-query and outline-owner caches: a store checks that
+// the generation is current when it stores. A stale copy of a
+// re-registered entry carries the old gen, so the check fails for it,
+// and an entry that was never registered (gen 0) is computed but
+// never cached. A registration between that check and the store can
+// still leave an older generation's value in the cache, but a hit
+// requires the cached generation to equal the entry's, so such a
+// value is never returned for the current registration, and
+// the next lookup through the current registration replaces it.
 func generationIsCurrent(gen uint64, name string) bool {
 	return gen != 0 && gen == currentRegisteredGen(name)
 }

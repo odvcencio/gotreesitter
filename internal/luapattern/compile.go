@@ -3,10 +3,15 @@
 // Lua matches bytes, whereas this package matches Unicode code
 // points: a non-ASCII character in a pattern or in a character
 // class matches that whole character here, while Lua 5.1 would
-// match its individual bytes, and a pattern that is not valid
-// UTF-8 is rejected. A NUL byte in a character class is accepted
-// here, while Lua 5.1, which reads the pattern as a C string,
-// reports a missing ']'.
+// match its individual bytes. Patterns should be valid UTF-8 and
+// behaviour on invalid UTF-8 is unspecified: some such patterns
+// are rejected by the regexp compiler and some compile and then
+// match differently from Lua (for example, '%' before byte 0xFF
+// compiles and matches the replacement character). A quantifier
+// after a non-ASCII character repeats the whole character here,
+// where Lua repeats its last byte. A NUL byte in a character
+// class is accepted here, while Lua 5.1, which reads the pattern
+// as a C string, reports a missing ']'.
 package luapattern
 
 import (
@@ -149,6 +154,10 @@ func writeClassByte(out *strings.Builder, c byte) {
 // Unsupported features (%b, %f, back-references outside a character
 // class) return an error because Go regular expressions cannot express
 // them. Inside a character class, %b, %f and %0-%9 are literal characters.
+// A class containing an escaped non-ASCII character followed by '-' and
+// another class character, or a range ending in a non-ASCII character
+// followed by '-' and another class character, also returns an error,
+// because Lua reads those byte by byte (C/lstrlib.c matchbracketclass).
 func Compile(pattern string) (*regexp.Regexp, error) {
 	var out strings.Builder
 	// Lua's '.' matches every character, including newline.
@@ -219,6 +228,33 @@ func Compile(pattern string) (*regexp.Regexp, error) {
 					continue
 				}
 				if p+2 < ec && pattern[p+1] == '-' {
+					// Lua 5.1 matchbracketclass in
+					// C/lstrlib.c takes the range upper
+					// end as one raw byte. If that byte
+					// starts a multi-byte UTF-8 character
+					// and the character is followed by
+					// '-' and at least one more character
+					// before the closing ']', Lua reads a
+					// second byte range starting at a
+					// continuation byte, which a Go
+					// character class over whole code
+					// points cannot express (it would join
+					// the upper end with its continuation
+					// bytes and read the following '-' as
+					// a literal minus), so reject that
+					// shape. A '-' that is last before ']'
+					// is a literal in both, and a range
+					// ending at a multi-byte character with
+					// nothing after it is unchanged, so
+					// neither is rejected here.
+					if terminated {
+						if _, size := utf8.DecodeRuneInString(pattern[p+2 : ec]); size > 1 {
+							after := p + 2 + size
+							if after+1 < ec && pattern[after] == '-' {
+								return nil, fmt.Errorf("luapattern: range ending in a non-ASCII character followed by another range is not supported in pattern %q", pattern)
+							}
+						}
+					}
 					lo, hi := pattern[p], pattern[p+2]
 					if lo <= hi {
 						writeClassByte(&body, lo)

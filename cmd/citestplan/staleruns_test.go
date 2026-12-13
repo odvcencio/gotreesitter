@@ -1383,6 +1383,1128 @@ func TestAuditWorkflowExportAssignmentResolvesVariable(t *testing.T) {
 	}
 }
 
+// NIT R5: a case-arm assignment with an `export` prefix is collected
+// exactly like the same assignment without one. Following the existing
+// case-arm handling, the arm's test names form one combined block and a
+// later reference to the variable resolves through that sole block.
+func TestExtractScriptVarsCaseArmExportPrefix(t *testing.T) {
+	cases := []struct {
+		name   string
+		script string
+	}{
+		{
+			name:   "case arm without export",
+			script: "case \"$x\" in\n" + "a) P='TestGhost' ;;\n" + "esac\n",
+		},
+		{
+			name:   "case arm with export",
+			script: "case \"$x\" in\n" + "a) export P='TestGhost' ;;\n" + "esac\n",
+		},
+		{
+			name:   "case arm with export and tab",
+			script: "case \"$x\" in\n" + "a) export\tP='TestGhost' ;;\n" + "esac\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sv := extractScriptVars(tc.script)
+			if len(sv.blocks) != 1 {
+				t.Fatalf("blocks = %v, want one combined case-arm block", sv.blocks)
+			}
+			want := "^(TestGhost)$"
+			if sv.blocks[0] != want {
+				t.Fatalf("blocks[0] = %q, want %q", sv.blocks[0], want)
+			}
+			pattern, skip, reason := resolveContent("$P", sv)
+			if skip {
+				t.Fatalf("unexpected skip: %s", reason)
+			}
+			if pattern != want {
+				t.Fatalf("pattern = %q, want %q", pattern, want)
+			}
+		})
+	}
+}
+
+// The multi-line block pattern is unanchored, so an `export` prefix on a
+// block assignment resolves through the match starting at the variable
+// name itself.
+func TestExtractScriptVarsExportMultiLineBlock(t *testing.T) {
+	script := "export tests='\n" +
+		"TestGhost\n" +
+		"'\n"
+	sv := extractScriptVars(script)
+	want := "^(TestGhost)$"
+	if sv.byName["tests"] != want {
+		t.Fatalf("byName[tests] = %q, want %q", sv.byName["tests"], want)
+	}
+	if len(sv.blocks) != 1 || sv.blocks[0] != want {
+		t.Fatalf("blocks = %v, want [%q]", sv.blocks, want)
+	}
+}
+
+// R7-1(a): extractScriptVars records which names were assigned with
+// `export`, including a bare `export NAME` line after a plain assignment
+// of NAME (recorded with no value of its own), so a quoted heredoc body
+// can fall back to an exported outer value.
+func TestExtractScriptVarsExportedNames(t *testing.T) {
+	cases := []struct {
+		name        string
+		script      string
+		exported    []string
+		notExported []string
+	}{
+		{
+			name:     "export single-quoted assignment",
+			script:   "export P='^TestGhost$'\n",
+			exported: []string{"P"},
+		},
+		{
+			name:     "export double-quoted assignment",
+			script:   "export P=\"^TestGhost$\"\n",
+			exported: []string{"P"},
+		},
+		{
+			name:     "bare export after plain assignment",
+			script:   "P='^TestGhost$'\nexport P\n",
+			exported: []string{"P"},
+		},
+		{
+			name:     "bare export of several names after plain assignments",
+			script:   "P='^TestGhost$'\nQ='^TestReal$'\nexport P Q\n",
+			exported: []string{"P", "Q"},
+		},
+		{
+			name:        "plain assignment is not exported",
+			script:      "P='^TestGhost$'\n",
+			notExported: []string{"P"},
+		},
+		{
+			name:     "export multi-line block assignment",
+			script:   "export tests='\nTestGhost\n'\n",
+			exported: []string{"tests"},
+		},
+		{
+			name:     "export case-arm assignment",
+			script:   "a) export P='TestGhost' ;;\n",
+			exported: []string{"P"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sv := extractScriptVars(tc.script)
+			for _, name := range tc.exported {
+				if !sv.exported[name] {
+					t.Fatalf("exported[%s] = false, want true (exported = %v, byName = %v)", name, sv.exported, sv.byName)
+				}
+			}
+			for _, name := range tc.notExported {
+				if sv.exported[name] {
+					t.Fatalf("exported[%s] = true, want false (exported = %v)", name, sv.exported)
+				}
+			}
+		})
+	}
+}
+
+// NIT R5: an exported case-arm assignment resolves a later -run exactly
+// like the same assignment without `export`: the arm's names form the
+// sole block that the variable resolves through, so TestGhost is
+// reported and TestReal is checked clean.
+func TestAuditWorkflowCaseArmExportAssignmentResolvesVariable(t *testing.T) {
+	cases := []struct {
+		name        string
+		script      string
+		wantNames   []string
+		wantChecked int
+	}{
+		{
+			name:        "case arm without export ghost is reported",
+			script:      "case \"$x\" in\n          a) P='TestGhost' ;;\n          esac\n          go test . -run \"$P\" -count=1",
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name:        "case arm with export ghost is reported",
+			script:      "case \"$x\" in\n          a) export P='TestGhost' ;;\n          esac\n          go test . -run \"$P\" -count=1",
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name:        "case arm with export real name is checked clean",
+			script:      "case \"$x\" in\n          a) export P='TestReal' ;;\n          esac\n          go test . -run \"$P\" -count=1",
+			wantNames:   nil,
+			wantChecked: 1,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			data := []byte("jobs:\n  example_job:\n    steps:\n      - name: run tests\n        run: |\n          " + tc.script + "\n")
+			defined := map[string]bool{"TestReal": true}
+			sortedNames := []string{"TestReal"}
+			findings, checked, err := auditWorkflowFile("fake.yml", data, defined, sortedNames)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if checked != tc.wantChecked {
+				t.Fatalf("checked = %d, want %d (findings = %+v)", checked, tc.wantChecked, findings)
+			}
+			var gotNames []string
+			for _, f := range findings {
+				gotNames = append(gotNames, f.Name)
+			}
+			if len(gotNames) != len(tc.wantNames) {
+				t.Fatalf("findings = %+v, want names %q", findings, tc.wantNames)
+			}
+			for i := range tc.wantNames {
+				if gotNames[i] != tc.wantNames[i] {
+					t.Fatalf("findings = %+v, want names %q", findings, tc.wantNames)
+				}
+			}
+		})
+	}
+}
+
+// NIT R6: assignment-shaped lines inside a heredoc body are data for
+// the command on the opening line, not assignments of the outer shell,
+// so variable collection skips the body up to and including the exact
+// delimiter line (with leading tabs stripped for the <<- form). A <<
+// inside quotes, in an arithmetic shift, or in a here-string does not
+// open a heredoc.
+func TestExtractScriptVarsHeredocBodySkipped(t *testing.T) {
+	cases := []struct {
+		name   string
+		script string
+		want   map[string]string
+		absent []string
+	}{
+		{
+			name:   "export assignment inside quoted heredoc",
+			script: "cat > x.sh <<'EOF'\n" + "export P='^TestGhost$'\n" + "EOF\n",
+			absent: []string{"P"},
+		},
+		{
+			name:   "plain assignment inside bare heredoc",
+			script: "cat <<EOF\n" + "P='^TestGhost$'\n" + "EOF\n",
+			absent: []string{"P"},
+		},
+		{
+			name:   "double-quoted heredoc opener, assignment after end",
+			script: "cat <<\"EOF\"\n" + "P='^TestGhost$'\n" + "EOF\n" + "Q='^TestAfter$'\n",
+			want:   map[string]string{"Q": "^TestAfter$"},
+			absent: []string{"P"},
+		},
+		{
+			name:   "blank between operator and word",
+			script: "cat << EOF\n" + "P='^TestGhost$'\n" + "EOF\n" + "Q='^TestAfter$'\n",
+			want:   map[string]string{"Q": "^TestAfter$"},
+			absent: []string{"P"},
+		},
+		{
+			name:   "assignment before heredoc is not overwritten by body",
+			script: "P='^TestBefore$'\n" + "cat <<EOF\n" + "P='^TestGhost$'\n" + "EOF\n",
+			want:   map[string]string{"P": "^TestBefore$"},
+		},
+		{
+			name:   "assignment after heredoc end line is used",
+			script: "cat <<'EOF'\n" + "P='^TestGhost$'\n" + "EOF\n" + "P='^TestAfter$'\n",
+			want:   map[string]string{"P": "^TestAfter$"},
+		},
+		{
+			name:   "dash form with tab-indented end line",
+			script: "cat <<-EOF\n" + "P='^TestGhost$'\n" + "\tEOF\n" + "P='^TestAfter$'\n",
+			want:   map[string]string{"P": "^TestAfter$"},
+		},
+		{
+			name:   "dash form with quoted word and tab-indented end line",
+			script: "cat <<-'EOF'\n" + "P='^TestGhost$'\n" + "\tEOF\n" + "Q='^TestAfter$'\n",
+			want:   map[string]string{"Q": "^TestAfter$"},
+			absent: []string{"P"},
+		},
+		{
+			name:   "quoted operator does not start a heredoc",
+			script: "echo '<<EOF'\n" + "P='^TestReal$'\n" + "echo \"<<EOF\"\n" + "Q='^TestOther$'\n",
+			want:   map[string]string{"P": "^TestReal$", "Q": "^TestOther$"},
+		},
+		{
+			name:   "arithmetic shift does not start a heredoc",
+			script: "echo $((1<<2))\n" + "P='^TestReal$'\n" + "x=$((1<<2))\n" + "Q='^TestOther$'\n" + "((y = 1 << 2))\n" + "R='^TestThird$'\n",
+			want:   map[string]string{"P": "^TestReal$", "Q": "^TestOther$", "R": "^TestThird$"},
+		},
+		{
+			name:   "here-string does not start a heredoc",
+			script: "cat <<<\"$x\"\n" + "P='^TestReal$'\n",
+			want:   map[string]string{"P": "^TestReal$"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sv := extractScriptVars(tc.script)
+			for name, want := range tc.want {
+				if sv.byName[name] != want {
+					t.Fatalf("byName[%s] = %q, want %q (all = %v)", name, sv.byName[name], want, sv.byName)
+				}
+			}
+			for _, name := range tc.absent {
+				if v, ok := sv.byName[name]; ok {
+					t.Fatalf("byName[%s] = %q, want absent (heredoc body must be skipped)", name, v)
+				}
+			}
+		})
+	}
+}
+
+// NIT R6: an assignment-shaped line inside a heredoc body must not
+// resolve a later outer -run: the outer shell never sets that variable
+// from the body, so the pattern stays unresolved (0 checked, no
+// finding). Assignments before the heredoc and after its end line are
+// still used, and a << inside quotes or an arithmetic shift does not
+// start a heredoc.
+func TestAuditWorkflowHeredocAssignmentNotResolved(t *testing.T) {
+	cases := []struct {
+		name        string
+		script      string
+		wantNames   []string
+		wantChecked int
+	}{
+		{
+			name:        "export assignment inside quoted heredoc is not used",
+			script:      "cat > x.sh <<'EOF'\n          export P='^TestGhost$'\n          EOF\n          go test . -run \"$P\" -count=1",
+			wantNames:   nil,
+			wantChecked: 0,
+		},
+		{
+			name:        "plain assignment inside quoted heredoc is not used",
+			script:      "cat > x.sh <<'EOF'\n          P='^TestGhost$'\n          EOF\n          go test . -run \"$P\" -count=1",
+			wantNames:   nil,
+			wantChecked: 0,
+		},
+		{
+			name:        "assignment before heredoc is still used",
+			script:      "P='^TestGhost$'\n          cat <<EOF\n          P='^TestReal$'\n          EOF\n          go test . -run \"$P\" -count=1",
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name:        "assignment after heredoc end line is still used",
+			script:      "cat <<'EOF'\n          P='^TestReal$'\n          EOF\n          P='^TestGhost$'\n          go test . -run \"$P\" -count=1",
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name:        "dash heredoc with tab-indented end line, assignment after is used",
+			script:      "cat <<-EOF\n          P='^TestReal$'\n          \tEOF\n          P='^TestGhost$'\n          go test . -run \"$P\" -count=1",
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name:        "quoted operator does not start a heredoc",
+			script:      "echo '<<EOF'\n          P='^TestGhost$'\n          go test . -run \"$P\" -count=1",
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name:        "arithmetic shift does not start a heredoc",
+			script:      "echo $((1<<2))\n          P='^TestGhost$'\n          go test . -run \"$P\" -count=1",
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			data := []byte("jobs:\n  example_job:\n    steps:\n      - name: run tests\n        run: |\n          " + tc.script + "\n")
+			defined := map[string]bool{"TestReal": true}
+			sortedNames := []string{"TestReal"}
+			findings, checked, err := auditWorkflowFile("fake.yml", data, defined, sortedNames)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if checked != tc.wantChecked {
+				t.Fatalf("checked = %d, want %d (findings = %+v)", checked, tc.wantChecked, findings)
+			}
+			var gotNames []string
+			for _, f := range findings {
+				gotNames = append(gotNames, f.Name)
+			}
+			if len(gotNames) != len(tc.wantNames) {
+				t.Fatalf("findings = %+v, want names %q", findings, tc.wantNames)
+			}
+			for i := range tc.wantNames {
+				if gotNames[i] != tc.wantNames[i] {
+					t.Fatalf("findings = %+v, want names %q", findings, tc.wantNames)
+				}
+			}
+		})
+	}
+}
+
+// NIT 3: one case per heredoc-scanner rule -- a << in a comment, an
+// escaped quote inside double quotes before a <<, <<\EOF, two openers
+// on one line (both bodies skipped, in order), an end line that must
+// equal the word exactly, a backslash outside quotes, ';' as a word
+// break, and carriage returns on the opener and end lines. Each case
+// fails if its rule is dropped. The <<< and $(( rules were removed as
+// redundant (see heredocOpeners); the existing here-string and
+// arithmetic cases in TestExtractScriptVarsHeredocBodySkipped cover
+// those shapes.
+func TestExtractScriptVarsHeredocScannerRules(t *testing.T) {
+	cases := []struct {
+		name   string
+		script string
+		want   map[string]string
+		absent []string
+	}{
+		{
+			name: "opener in a comment does not open",
+			script: `# cat <<EOF
+P='^TestGhost$'
+EOF
+Q='^TestReal$'
+`,
+			want: map[string]string{"P": "^TestGhost$", "Q": "^TestReal$"},
+		},
+		{
+			name: "opener after code in a comment does not open",
+			script: `echo hi # cat <<EOF
+P='^TestGhost$'
+EOF
+Q='^TestReal$'
+`,
+			want: map[string]string{"P": "^TestGhost$", "Q": "^TestReal$"},
+		},
+		{
+			name: "escaped quote inside double quotes before opener",
+			script: `echo "a\"<<EOF"
+P='^TestGhost$'
+EOF
+Q='^TestReal$'
+`,
+			want: map[string]string{"P": "^TestGhost$", "Q": "^TestReal$"},
+		},
+		{
+			name: "backslash-escaped delimiter word",
+			script: `cat <<\EOF
+P='^TestGhost$'
+EOF
+Q='^TestReal$'
+`,
+			want:   map[string]string{"Q": "^TestReal$"},
+			absent: []string{"P"},
+		},
+		{
+			name: "quoted parts in bare delimiter word",
+			script: `cat <<E"O"F
+P='^TestGhost$'
+EOF
+Q='^TestReal$'
+`,
+			want:   map[string]string{"Q": "^TestReal$"},
+			absent: []string{"P"},
+		},
+		{
+			name: "two openers on one line both bodies skipped in order",
+			script: `cat <<A; cat <<B
+P='^TestGhost$'
+A
+Q='^TestSecond$'
+B
+R='^TestReal$'
+`,
+			want:   map[string]string{"R": "^TestReal$"},
+			absent: []string{"P", "Q"},
+		},
+		{
+			name: "same delimiter twice on one line",
+			script: `cat <<EOF; cat <<EOF
+P='^TestGhost$'
+EOF
+Q='^TestSecond$'
+EOF
+R='^TestReal$'
+`,
+			want:   map[string]string{"R": "^TestReal$"},
+			absent: []string{"P", "Q"},
+		},
+		{
+			name: "end line with trailing space does not end body",
+			script: `cat <<EOF
+P='^TestGhost$'
+EOF 
+Q='^TestSecond$'
+EOF
+R='^TestReal$'
+`,
+			want:   map[string]string{"R": "^TestReal$"},
+			absent: []string{"P", "Q"},
+		},
+		{
+			name: "line merely containing the word does not end body",
+			script: `cat <<EOF
+echo EOF
+EOF2
+ EOF
+P='^TestGhost$'
+EOF
+Q='^TestReal$'
+`,
+			want:   map[string]string{"Q": "^TestReal$"},
+			absent: []string{"P"},
+		},
+		{
+			name: "backslash outside quotes escapes the opener",
+			script: `echo \<<EOF
+P='^TestGhost$'
+EOF
+Q='^TestReal$'
+`,
+			want: map[string]string{"P": "^TestGhost$", "Q": "^TestReal$"},
+		},
+		{
+			name: "semicolon is a word break after the delimiter",
+			script: `cat <<EOF;
+P='^TestGhost$'
+EOF
+Q='^TestReal$'
+`,
+			want:   map[string]string{"Q": "^TestReal$"},
+			absent: []string{"P"},
+		},
+		{
+			name:   "carriage returns on opener and end lines bare word",
+			script: "cat <<EOF\r\nP='^TestGhost$'\nEOF\r\nQ='^TestReal$'\n",
+			want:   map[string]string{"Q": "^TestReal$"},
+			absent: []string{"P"},
+		},
+		{
+			name:   "carriage returns on opener and end lines quoted word",
+			script: "cat <<'EOF'\r\nP='^TestGhost$'\nEOF\r\nQ='^TestReal$'\n",
+			want:   map[string]string{"Q": "^TestReal$"},
+			absent: []string{"P"},
+		},
+		{
+			name:   "carriage returns on every line",
+			script: "cat <<EOF\r\nP='^TestGhost$'\r\nEOF\r\nQ='^TestReal$'\r\n",
+			want:   map[string]string{"Q": "^TestReal$"},
+			absent: []string{"P"},
+		},
+		{
+			name: "plain here-string does not open a heredoc",
+			script: `cat <<<EOF
+P='^TestGhost$'
+`,
+			want: map[string]string{"P": "^TestGhost$"},
+		},
+		{
+			name: "never-closed opener restores later assignments",
+			script: `cat <<EOF
+P='^TestGhost$'
+Q='^TestReal$'
+`,
+			want: map[string]string{"P": "^TestGhost$", "Q": "^TestReal$"},
+		},
+		{
+			name: "shift inside multi-line single-quoted argument restores",
+			script: `python3 -c '
+print(1 << 2)
+'
+P='^TestGhost$'
+`,
+			want: map[string]string{"P": "^TestGhost$"},
+		},
+		{
+			name: "old-style arithmetic expansion restores",
+			script: `echo $[1<<2]
+P='^TestGhost$'
+`,
+			want: map[string]string{"P": "^TestGhost$"},
+		},
+		{
+			name: "closed heredoc before unclosed opener stays stripped",
+			script: `cat <<A
+P='^TestGhost$'
+A
+cat <<B
+Q='^TestSecond$'
+R='^TestReal$'
+`,
+			want:   map[string]string{"Q": "^TestSecond$", "R": "^TestReal$"},
+			absent: []string{"P"},
+		},
+		{
+			name: "misdetected opener before genuine heredoc still strips genuine body",
+			script: `python3 -c '
+print(1 << 2)
+'
+cat <<'EOF'
+P='^TestGhost$'
+EOF
+Q='^TestReal$'
+`,
+			want:   map[string]string{"Q": "^TestReal$"},
+			absent: []string{"P"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sv := extractScriptVars(tc.script)
+			for name, want := range tc.want {
+				if sv.byName[name] != want {
+					t.Fatalf("byName[%s] = %q, want %q (all = %v)", name, sv.byName[name], want, sv.byName)
+				}
+			}
+			for _, name := range tc.absent {
+				if v, ok := sv.byName[name]; ok {
+					t.Fatalf("byName[%s] = %q, want absent (heredoc body must be skipped or restored as noted)", name, v)
+				}
+			}
+		})
+	}
+}
+
+// MINOR 1: a -run reference inside a quoted heredoc body resolves
+// variables only from assignments inside that same body, in order,
+// never from the outer script and never through the sole-block
+// fallback. A reference inside an unquoted body resolves from the
+// outer script's assignments made before the heredoc, because the
+// outer shell expands it when writing the body. MINOR 3: a heredoc
+// opener that never closes (including the misdetected python3 -c '...'
+// shift and $[1<<2]) is restored, so a later stale name is found.
+func TestAuditWorkflowHeredocRunResolution(t *testing.T) {
+	cases := []struct {
+		name        string
+		script      string
+		wantNames   []string
+		wantChecked int
+	}{
+		{
+			name: "quoted body real assignment overrides outer ghost",
+			script: `P='^TestGhost$'
+cat > x.sh <<'EOF'
+P='^TestReal$'
+go test . -run "$P" -count=1
+EOF
+bash x.sh
+`,
+			wantNames:   nil,
+			wantChecked: 1,
+		},
+		{
+			name: "quoted body export real assignment overrides outer export ghost",
+			script: `export P='^TestGhost$'
+cat > x.sh <<'EOF'
+export P='^TestReal$'
+go test . -run "$P" -count=1
+EOF
+bash x.sh
+`,
+			wantNames:   nil,
+			wantChecked: 1,
+		},
+		{
+			name: "quoted body ghost assignment is found",
+			script: `cat > x.sh <<'EOF'
+P='^TestGhost$'
+go test . -run "$P" -count=1
+EOF
+bash x.sh
+`,
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name: "quoted body real assignment is checked clean",
+			script: `cat > x.sh <<'EOF'
+P='^TestReal$'
+go test . -run "$P" -count=1
+EOF
+bash x.sh
+`,
+			wantNames:   nil,
+			wantChecked: 1,
+		},
+		{
+			name: "quoted body ghost overrides outer real",
+			script: `P='^TestReal$'
+cat > x.sh <<'EOF'
+P='^TestGhost$'
+go test . -run "$P" -count=1
+EOF
+bash x.sh
+`,
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name: "quoted body without assignment does not use outer ghost",
+			script: `P='^TestGhost$'
+cat > x.sh <<'EOF'
+go test . -run "$P" -count=1
+EOF
+bash x.sh
+`,
+			wantNames:   nil,
+			wantChecked: 0,
+		},
+		{
+			name: "quoted body assignment after the reference does not resolve it",
+			script: `cat > x.sh <<'EOF'
+go test . -run "$P" -count=1
+P='^TestGhost$'
+EOF
+bash x.sh
+`,
+			wantNames:   nil,
+			wantChecked: 0,
+		},
+		{
+			name: "quoted body later assignment before reference wins real",
+			script: `cat > x.sh <<'EOF'
+P='^TestGhost$'
+P='^TestReal$'
+go test . -run "$P" -count=1
+EOF
+bash x.sh
+`,
+			wantNames:   nil,
+			wantChecked: 1,
+		},
+		{
+			name: "quoted body later assignment before reference wins ghost",
+			script: `cat > x.sh <<'EOF'
+P='^TestReal$'
+P='^TestGhost$'
+go test . -run "$P" -count=1
+EOF
+bash x.sh
+`,
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name: "double-quoted delimiter body ghost is found",
+			script: `cat > x.sh <<"EOF"
+P='^TestGhost$'
+go test . -run "$P" -count=1
+EOF
+bash x.sh
+`,
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name: "backslash delimiter body ghost is found",
+			script: `cat > x.sh <<\EOF
+P='^TestGhost$'
+go test . -run "$P" -count=1
+EOF
+bash x.sh
+`,
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name: "dash single-quoted delimiter body ghost is found",
+			script: `cat > x.sh <<-'EOF'
+P='^TestGhost$'
+go test . -run "$P" -count=1
+EOF
+bash x.sh
+`,
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name: "quoted-parts delimiter body ghost is found",
+			script: `cat > x.sh <<E"O"F
+P='^TestGhost$'
+go test . -run "$P" -count=1
+EOF
+bash x.sh
+`,
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name: "literal pattern inside quoted body is checked",
+			script: `cat > x.sh <<'EOF'
+go test . -run '^TestGhost$' -count=1
+EOF
+bash x.sh
+`,
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name: "unquoted body resolves outer ghost assigned before heredoc",
+			script: `P='^TestGhost$'
+bash <<EOF
+go test . -run "$P" -count=1
+EOF
+`,
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name: "unquoted body resolves outer real assigned before heredoc",
+			script: `P='^TestReal$'
+bash <<EOF
+go test . -run "$P" -count=1
+EOF
+`,
+			wantNames:   nil,
+			wantChecked: 1,
+		},
+		{
+			name: "unquoted body assignment is not used",
+			script: `bash <<EOF
+P='^TestGhost$'
+go test . -run "$P" -count=1
+EOF
+`,
+			wantNames:   nil,
+			wantChecked: 0,
+		},
+		{
+			name: "unquoted body does not use assignment after heredoc",
+			script: `bash <<EOF
+go test . -run "$P" -count=1
+EOF
+P='^TestGhost$'
+`,
+			wantNames:   nil,
+			wantChecked: 0,
+		},
+		{
+			name: "shift inside multi-line single-quoted argument restores stale name",
+			script: `python3 -c '
+print(1 << 2)
+'
+P='^TestGhost$'
+go test . -run "$P" -count=1
+`,
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name: "old-style arithmetic expansion restores stale name",
+			script: `echo $[1<<2]
+P='^TestGhost$'
+go test . -run "$P" -count=1
+`,
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name: "never-closed opener restores stale name after it",
+			script: `cat <<EOF
+P='^TestGhost$'
+go test . -run "$P" -count=1
+`,
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name: "let shift never closes restores stale name after it",
+			script: `let x=1<<2
+P='^TestGhost$'
+go test . -run "$P" -count=1
+`,
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name: "quoted-parts delimiter ends body and later ghost is found",
+			script: `cat <<E"O"F
+P='^TestReal$'
+EOF
+Q='^TestGhost$'
+go test . -run "$Q" -count=1
+`,
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name: "two quoted heredocs on one line resolve each body separately",
+			script: `cat > a.sh <<'A'; cat > b.sh <<'B'
+P='^TestGhost$'
+go test . -run "$P" -count=1
+A
+Q='^TestReal$'
+go test . -run "$Q" -count=1
+B
+`,
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 2,
+		},
+		{
+			name: "unquoted body after earlier closed heredoc uses assignment between them",
+			script: `cat > a.sh <<'A'
+X='^TestReal$'
+A
+Q='^TestGhost$'
+bash <<EOF
+go test . -run "$Q" -count=1
+EOF
+`,
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name: "X01 exported outer ghost resolves in quoted body fed to child bash",
+			script: `export P='^TestGhost$'
+bash <<'EOF'
+go test . -run "$P" -count=1
+EOF
+`,
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name: "X01b exported outer real resolves in quoted body fed to child bash",
+			script: `export P='^TestReal$'
+bash <<'EOF'
+go test . -run "$P" -count=1
+EOF
+`,
+			wantNames:   nil,
+			wantChecked: 1,
+		},
+		{
+			name: "X01c non-exported outer ghost does not resolve in quoted body",
+			script: `P='^TestGhost$'
+bash <<'EOF'
+go test . -run "$P" -count=1
+EOF
+`,
+			wantNames:   nil,
+			wantChecked: 0,
+		},
+		{
+			name: "quoted body uses outer value exported by bare export after plain assignment",
+			script: `P='^TestGhost$'
+export P
+bash <<'EOF'
+go test . -run "$P" -count=1
+EOF
+`,
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name: "quoted body does not use outer value exported after the heredoc",
+			script: `bash <<'EOF'
+go test . -run "$P" -count=1
+EOF
+export P='^TestGhost$'
+`,
+			wantNames:   nil,
+			wantChecked: 0,
+		},
+		{
+			name: "X06 quoted body own block reports ghost",
+			script: `cat > x.sh <<'EOF'
+tests='
+TestGhost
+TestReal
+'
+pattern="^($(echo $tests | tr ' ' '|'))$"
+go test . -run "$pattern" -count=1
+EOF
+bash x.sh
+`,
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name: "X13 misdetected opener before real heredoc on same line reports nothing",
+			script: `echo $[1<<2]; cat > x.sh <<'EOF'
+export P='^TestGhost$'
+EOF
+go test . -run "$P" -count=1
+`,
+			wantNames:   nil,
+			wantChecked: 0,
+		},
+		// Q1 pins single-quote tracking: a << inside single quotes opens no heredoc.
+		{
+			name: "Q1 single-quoted << before real heredoc on same line reports nothing",
+			script: `echo 'a <<X b'; cat > x.sh <<'EOF'
+P='^TestGhost$'
+EOF
+go test . -run "$P" -count=1
+`,
+			wantNames:   nil,
+			wantChecked: 0,
+		},
+		// Q2 pins double-quote tracking: a << inside double quotes opens no heredoc.
+		{
+			name: "Q2 double-quoted << before real heredoc on same line reports nothing",
+			script: `echo "a <<X b"; cat > x.sh <<'EOF'
+P='^TestGhost$'
+EOF
+go test . -run "$P" -count=1
+`,
+			wantNames:   nil,
+			wantChecked: 0,
+		},
+		// Q3 pins backslash escape inside double quotes: \" does not end the quoted region before <<X.
+		{
+			name: "Q3 escaped quote in double quotes before real heredoc on same line reports nothing",
+			script: `echo "q\" <<X"; cat > x.sh <<'EOF'
+P='^TestGhost$'
+EOF
+go test . -run "$P" -count=1
+`,
+			wantNames:   nil,
+			wantChecked: 0,
+		},
+		// Q4 pins the (( arithmetic skip: $((1<<2)) opens no heredoc.
+		{
+			name: "Q4 arithmetic shift before real heredoc on same line reports nothing",
+			script: `echo $((1<<2)); cat > x.sh <<'EOF'
+P='^TestGhost$'
+EOF
+go test . -run "$P" -count=1
+`,
+			wantNames:   nil,
+			wantChecked: 0,
+		},
+		// Q5 pins escapes in a double-quoted delimiter: <<"E\"F" ends at the line E"F.
+		{
+			name: "Q5 double-quoted delimiter with escaped quote reports nothing",
+			script: `cat > x.sh <<"E\"F"
+P='^TestGhost$'
+E"F
+go test . -run "$P" -count=1
+`,
+			wantNames:   nil,
+			wantChecked: 0,
+		},
+		// Extra pins where the second body on a line starts: after the first body closes, not on the next line.
+		{
+			name: "second heredoc body on one line does not use first body's variable",
+			script: `cat <<'A' > a.txt; cat <<'B' > b.sh
+P='^TestGhost$'
+A
+go test . -run "$P" -count=1
+B
+`,
+			wantNames:   nil,
+			wantChecked: 0,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			script := strings.TrimSuffix(tc.script, "\n")
+			indented := strings.ReplaceAll(script, "\n", "\n          ")
+			data := []byte("jobs:\n  example_job:\n    steps:\n      - name: run tests\n        run: |\n          " + indented + "\n")
+			defined := map[string]bool{"TestReal": true}
+			sortedNames := []string{"TestReal"}
+			findings, checked, err := auditWorkflowFile("fake.yml", data, defined, sortedNames)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if checked != tc.wantChecked {
+				t.Fatalf("checked = %d, want %d (findings = %+v)", checked, tc.wantChecked, findings)
+			}
+			var gotNames []string
+			for _, f := range findings {
+				gotNames = append(gotNames, f.Name)
+			}
+			if len(gotNames) != len(tc.wantNames) {
+				t.Fatalf("findings = %+v, want names %q", findings, tc.wantNames)
+			}
+			for i := range tc.wantNames {
+				if gotNames[i] != tc.wantNames[i] {
+					t.Fatalf("findings = %+v, want names %q", findings, tc.wantNames)
+				}
+			}
+		})
+	}
+}
+
+// MINOR 1 through the sole-block fallback: a reference inside a quoted
+// heredoc body never falls back to the step's sole multi-line block, so
+// it resolves only from the body's own assignment (H10d); a quoted-body
+// reference whose variable the body never assigns is skipped, not
+// checked against the sole block in the heredoc command's package.
+func TestAuditWorkflowHeredocSoleBlockFallback(t *testing.T) {
+	byPackage := map[string]map[string]bool{
+		".":   {"TestReal": true, "TestReal2": true},
+		"pkg": {"TestOther": true},
+	}
+	defined := map[string]bool{"TestReal": true, "TestReal2": true, "TestOther": true}
+	sorted := []string{"TestOther", "TestReal", "TestReal2"}
+	cases := []struct {
+		name        string
+		script      string
+		wantNames   []string
+		wantChecked int
+	}{
+		{
+			name: "quoted body assignment resolves instead of sole-block fallback",
+			script: `tests='
+TestReal
+TestReal2
+'
+pattern="^($(echo $tests | tr ' ' '|'))$"
+go test . -run "$pattern" -count=1
+cat > x.sh <<'EOF'
+P='^TestOther$'
+go test ./pkg -run "$P" -count=1
+EOF
+bash x.sh
+`,
+			wantNames:   nil,
+			wantChecked: 2,
+		},
+		{
+			name: "quoted body without assignment skips instead of sole-block fallback",
+			script: `tests='
+TestReal
+TestReal2
+'
+cat > x.sh <<'EOF'
+go test ./pkg -run "$P" -count=1
+EOF
+bash x.sh
+`,
+			wantNames:   nil,
+			wantChecked: 0,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			script := strings.TrimSuffix(tc.script, "\n")
+			indented := strings.ReplaceAll(script, "\n", "\n          ")
+			data := []byte("jobs:\n  example_job:\n    steps:\n      - name: run tests\n        run: |\n          " + indented + "\n")
+			findings, checked, err := auditWorkflowFileByPackage("fake.yml", data, defined, sorted, byPackage)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if checked != tc.wantChecked {
+				t.Fatalf("checked = %d, want %d (findings = %+v)", checked, tc.wantChecked, findings)
+			}
+			var gotNames []string
+			for _, f := range findings {
+				got := f.Name
+				if f.Package != "" {
+					got += "@" + f.Package
+				}
+				gotNames = append(gotNames, got)
+			}
+			if len(gotNames) != len(tc.wantNames) {
+				t.Fatalf("findings = %+v, want names %q", findings, tc.wantNames)
+			}
+			for i := range tc.wantNames {
+				if gotNames[i] != tc.wantNames[i] {
+					t.Fatalf("findings = %+v, want names %q", findings, tc.wantNames)
+				}
+			}
+		})
+	}
+}
+
 func staleAuditRepoRoot(t *testing.T) string {
 	t.Helper()
 	dir, err := os.Getwd()
@@ -1432,6 +2554,7 @@ func TestAuditWorkflowRealWorkflowsHaveNoStaleRunNames(t *testing.T) {
 	if err != nil {
 		t.Fatalf("output = %q: checked count is not a number: %v", out.String(), err)
 	}
+	t.Logf("checked %d -run/--run pattern(s) across the real workflows", checked)
 	if checked < minCheckedPatterns {
 		t.Fatalf("checked %d -run/--run pattern(s) across the real workflows, want at least %d (see the floor comment above)", checked, minCheckedPatterns)
 	}

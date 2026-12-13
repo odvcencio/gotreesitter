@@ -411,3 +411,363 @@ func TestOverrideTagsQueryAvoidsLoader(t *testing.T) {
 		t.Errorf("ResolveTagsQuery(%s) called the loader %d times, want 0 for an override row", name, n)
 	}
 }
+
+// TestInferredTagsQueryHitChecksGeneration pins the hit-side generation
+// check for the tags-query cache: after the current registration's query
+// is cached, a stale copy taken before a re-registration must not be
+// served that cached query. It must miss, call its own loader again, and
+// recompute against its own (previous) grammar. Register drops the cache
+// entry for a re-registered name, so the current entry is resolved again
+// after re-registering to refill the cache before asking with the stale
+// copy; without the refill there would be no cached value for a hit-side
+// generation check to reject.
+func TestInferredTagsQueryHitChecksGeneration(t *testing.T) {
+	preserveRegistryState(t)
+	const name = "zz_gen_tags_hit_gen"
+	t.Cleanup(func() { inferredTagsQueryCache.Delete(name) })
+
+	jsonEntry := DetectLanguageByName("json")
+	goEntry := DetectLanguageByName("go")
+	if jsonEntry == nil || goEntry == nil {
+		t.Fatal("go or json not registered")
+	}
+
+	var staleCalls, curCalls atomic.Int32
+	staleLoader := jsonEntry.Language
+	Register(LangEntry{
+		Name:       name,
+		Extensions: []string{".zz-gen-tags-hit-gen"},
+		Language: func() *gotreesitter.Language {
+			staleCalls.Add(1)
+			return staleLoader()
+		},
+	})
+	registered := DetectLanguageByName(name)
+	if registered == nil {
+		t.Fatalf("entry %q not found after Register", name)
+	}
+	stale := *registered
+	if stale.gen == 0 {
+		t.Fatal("registered entry copy carries gen 0, want its registration generation")
+	}
+	_ = ResolveTagsQuery(stale) // fill the cache for the first registration
+	if got := staleCalls.Load(); got != 1 {
+		t.Fatalf("first ResolveTagsQuery(stale) called its loader %d times, want 1", got)
+	}
+
+	curLoader := goEntry.Language
+	Register(LangEntry{
+		Name:       name,
+		Extensions: []string{".zz-gen-tags-hit-gen"},
+		Language: func() *gotreesitter.Language {
+			curCalls.Add(1)
+			return curLoader()
+		},
+	})
+	registered = DetectLanguageByName(name)
+	if registered == nil {
+		t.Fatalf("entry %q not found after re-registering it", name)
+	}
+	cur := *registered
+	if cur.gen == stale.gen {
+		t.Fatalf("re-registration did not change the generation (%d), test premise broken", cur.gen)
+	}
+	curQuery := ResolveTagsQuery(cur) // refill the cache for the current registration
+	if curQuery == "" {
+		t.Fatal("ResolveTagsQuery for the re-registered go entry recomputed to empty")
+	}
+	if got := curCalls.Load(); got != 1 {
+		t.Fatalf("ResolveTagsQuery(current) called its loader %d times, want 1", got)
+	}
+
+	staleQuery := ResolveTagsQuery(stale)
+	if got := staleCalls.Load(); got != 2 {
+		t.Errorf("ResolveTagsQuery(stale) called its loader %d times in total, want 2 (a cache hit must be rejected on generation mismatch and recomputed)", got)
+	}
+	if staleQuery == curQuery {
+		t.Errorf("ResolveTagsQuery(stale) returned the current registration's cached query (len %d), want its own recomputed query", len(curQuery))
+	}
+	if again := ResolveTagsQuery(cur); again != curQuery {
+		t.Errorf("ResolveTagsQuery(current) after the stale lookup = %q (len %d), want the cached current query", again, len(curQuery))
+	}
+	if got := curCalls.Load(); got != 1 {
+		t.Errorf("lookups after caching the current entry called its loader %d times in total, want 1 (the stale lookup must not overwrite the current cache entry)", got)
+	}
+}
+
+// TestInferredTagsQueryUnregisteredEntryNotCached pins the fill-side
+// condition for the tags-query cache: an entry whose registration
+// generation is not current at fill time is never stored. That covers a
+// hand-built entry that never went through Register (gen 0) and a stale
+// copy taken before a re-registration. Each is looked up twice and must
+// call its loader twice, with nothing cached for the name afterwards.
+func TestInferredTagsQueryUnregisteredEntryNotCached(t *testing.T) {
+	preserveRegistryState(t)
+	const name = "zz_gen_tags_unregistered"
+	t.Cleanup(func() { inferredTagsQueryCache.Delete(name) })
+
+	goEntry := DetectLanguageByName("go")
+	jsonEntry := DetectLanguageByName("json")
+	if goEntry == nil || jsonEntry == nil {
+		t.Fatal("go or json not registered")
+	}
+
+	// A hand-built, never-registered entry (gen 0).
+	inferredTagsQueryCache.Delete(name)
+	var calls atomic.Int32
+	loader := goEntry.Language
+	handBuilt := LangEntry{
+		Name: name,
+		Language: func() *gotreesitter.Language {
+			calls.Add(1)
+			return loader()
+		},
+	}
+	if handBuilt.gen != 0 {
+		t.Fatalf("hand-built entry carries gen %d, want 0 (test premise)", handBuilt.gen)
+	}
+	first := ResolveTagsQuery(handBuilt)
+	if first == "" {
+		t.Fatal("first ResolveTagsQuery(hand-built go) recomputed to empty")
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("first ResolveTagsQuery(hand-built) called the loader %d times, want 1", got)
+	}
+	if _, ok := inferredTagsQueryCache.Load(name); ok {
+		t.Fatal("ResolveTagsQuery cached a result for a never-registered (gen 0) entry")
+	}
+	second := ResolveTagsQuery(handBuilt)
+	if second != first {
+		t.Errorf("second ResolveTagsQuery(hand-built) = %q (len %d), want the recomputed first result (len %d)", second, len(second), len(first))
+	}
+	if got := calls.Load(); got != 2 {
+		t.Errorf("second ResolveTagsQuery(hand-built) called the loader %d times in total, want 2 (a gen 0 entry must be recomputed on each call)", got)
+	}
+	if _, ok := inferredTagsQueryCache.Load(name); ok {
+		t.Error("ResolveTagsQuery cached a result for a never-registered (gen 0) entry after the second lookup")
+	}
+
+	// A stale copy whose generation is no longer current at fill time.
+	var staleCalls atomic.Int32
+	staleLoader := jsonEntry.Language
+	Register(LangEntry{
+		Name:       name,
+		Extensions: []string{".zz-gen-tags-unregistered"},
+		Language: func() *gotreesitter.Language {
+			staleCalls.Add(1)
+			return staleLoader()
+		},
+	})
+	registered := DetectLanguageByName(name)
+	if registered == nil {
+		t.Fatalf("entry %q not found after Register", name)
+	}
+	stale := *registered
+	if stale.gen == 0 {
+		t.Fatal("registered entry copy carries gen 0, want its registration generation")
+	}
+	Register(LangEntry{
+		Name:       name,
+		Extensions: []string{".zz-gen-tags-unregistered"},
+		Language:   goEntry.Language,
+	})
+	if generationIsCurrent(stale.gen, name) {
+		t.Fatal("test premise broken: the stale copy's generation is still current after re-registering")
+	}
+	staleFirst := ResolveTagsQuery(stale)
+	if got := staleCalls.Load(); got != 1 {
+		t.Fatalf("first ResolveTagsQuery(stale) called its loader %d times, want 1", got)
+	}
+	if _, ok := inferredTagsQueryCache.Load(name); ok {
+		t.Fatal("ResolveTagsQuery cached a result for a stale entry whose generation is not current")
+	}
+	staleSecond := ResolveTagsQuery(stale)
+	if staleSecond != staleFirst {
+		t.Errorf("second ResolveTagsQuery(stale) = %q (len %d), want the recomputed first result (len %d)", staleSecond, len(staleSecond), len(staleFirst))
+	}
+	if got := staleCalls.Load(); got != 2 {
+		t.Errorf("second ResolveTagsQuery(stale) called its loader %d times in total, want 2 (a stale entry must be recomputed on each call)", got)
+	}
+	if _, ok := inferredTagsQueryCache.Load(name); ok {
+		t.Error("ResolveTagsQuery cached a result for a stale entry after the second lookup")
+	}
+}
+
+// TestOutlineOwnerRulesHitChecksGeneration pins the hit-side generation
+// check for the outline-owner cache, the outline half of
+// TestInferredTagsQueryHitChecksGeneration: after the current
+// registration's rules are cached, a stale copy must not be served them.
+// It must miss, call its own loader again, and recompute (0 rules against
+// the previous grammar, which has no method_declaration). Register
+// drops the cache entry for a re-registered name, so the current entry
+// is resolved again after re-registering to refill the cache before
+// asking with the stale copy.
+func TestOutlineOwnerRulesHitChecksGeneration(t *testing.T) {
+	preserveRegistryState(t)
+	t.Cleanup(func() { outlineOwnerRuleCache.Delete("go") })
+
+	orig := DetectLanguageByName("go")
+	jsonEntry := DetectLanguageByName("json")
+	if orig == nil || jsonEntry == nil {
+		t.Fatal("go or json not registered")
+	}
+	// DetectLanguageByName returns a pointer into the registry slice, which
+	// Register replaces in place below; copy the value out first so that
+	// origEntry.Language keeps naming the original Go loader.
+	origEntry := *orig
+
+	var staleCalls, curCalls atomic.Int32
+	staleLoader := jsonEntry.Language
+	replStale := origEntry
+	replStale.Language = func() *gotreesitter.Language {
+		staleCalls.Add(1)
+		return staleLoader()
+	}
+	Register(replStale)
+	registered := DetectLanguageByName("go")
+	if registered == nil {
+		t.Fatal("go entry not found after registering it with json's loader")
+	}
+	stale := *registered
+	if stale.gen == 0 {
+		t.Fatal("registered entry copy carries gen 0, want its registration generation")
+	}
+	_ = OutlineOwnerRules(stale) // fill the cache for the first registration
+	if got := staleCalls.Load(); got != 1 {
+		t.Fatalf("first OutlineOwnerRules(stale) called its loader %d times, want 1", got)
+	}
+
+	curLoader := origEntry.Language
+	replCur := origEntry
+	replCur.Language = func() *gotreesitter.Language {
+		curCalls.Add(1)
+		return curLoader()
+	}
+	Register(replCur)
+	registered = DetectLanguageByName("go")
+	if registered == nil {
+		t.Fatal("go entry not found after re-registering it")
+	}
+	cur := *registered
+	if cur.gen == stale.gen {
+		t.Fatalf("re-registration did not change the generation (%d), test premise broken", cur.gen)
+	}
+	curRules := OutlineOwnerRules(cur) // refill the cache for the current registration
+	if len(curRules) != 1 {
+		t.Fatalf("OutlineOwnerRules(current go) = %d rules, want 1", len(curRules))
+	}
+	if got := curCalls.Load(); got != 1 {
+		t.Fatalf("OutlineOwnerRules(current) called its loader %d times, want 1", got)
+	}
+
+	staleRules := OutlineOwnerRules(stale)
+	if got := staleCalls.Load(); got != 2 {
+		t.Errorf("OutlineOwnerRules(stale) called its loader %d times in total, want 2 (a cache hit must be rejected on generation mismatch and recomputed)", got)
+	}
+	if len(staleRules) != 0 {
+		t.Errorf("OutlineOwnerRules(stale) = %d rules from the current registration's cache entry, want 0 recomputed against its own grammar", len(staleRules))
+	}
+	if again := OutlineOwnerRules(cur); len(again) != len(curRules) {
+		t.Errorf("OutlineOwnerRules(current) after the stale lookup = %d rules, want the cached %d", len(again), len(curRules))
+	}
+	if got := curCalls.Load(); got != 1 {
+		t.Errorf("lookups after caching the current entry called its loader %d times in total, want 1 (the stale lookup must not overwrite the current cache entry)", got)
+	}
+}
+
+// TestOutlineOwnerRulesUnregisteredEntryNotCached pins the fill-side
+// condition for the outline-owner cache, the outline half of
+// TestInferredTagsQueryUnregisteredEntryNotCached: an entry whose
+// registration generation is not current at fill time is never stored.
+// That covers a hand-built entry that never went through Register
+// (gen 0, under "go", the only name with candidate owner rules) and a
+// stale copy taken before a re-registration. Each is looked up twice and
+// must call its loader twice, with nothing cached for "go" afterwards.
+func TestOutlineOwnerRulesUnregisteredEntryNotCached(t *testing.T) {
+	preserveRegistryState(t)
+	t.Cleanup(func() { outlineOwnerRuleCache.Delete("go") })
+
+	orig := DetectLanguageByName("go")
+	jsonEntry := DetectLanguageByName("json")
+	if orig == nil || jsonEntry == nil {
+		t.Fatal("go or json not registered")
+	}
+	// As in TestOutlineOwnerRulesHitChecksGeneration, copy the registry
+	// entry out before Register replaces it in place.
+	origEntry := *orig
+
+	// A hand-built, never-registered entry (gen 0).
+	outlineOwnerRuleCache.Delete("go")
+	var calls atomic.Int32
+	loader := origEntry.Language
+	handBuilt := LangEntry{
+		Name: "go",
+		Language: func() *gotreesitter.Language {
+			calls.Add(1)
+			return loader()
+		},
+	}
+	if handBuilt.gen != 0 {
+		t.Fatalf("hand-built entry carries gen %d, want 0 (test premise)", handBuilt.gen)
+	}
+	if first := OutlineOwnerRules(handBuilt); len(first) != 1 {
+		t.Fatalf("first OutlineOwnerRules(hand-built go) = %d rules, want 1", len(first))
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("first OutlineOwnerRules(hand-built) called the loader %d times, want 1", got)
+	}
+	if _, ok := outlineOwnerRuleCache.Load("go"); ok {
+		t.Fatal("OutlineOwnerRules cached a result for a never-registered (gen 0) entry")
+	}
+	if second := OutlineOwnerRules(handBuilt); len(second) != 1 {
+		t.Errorf("second OutlineOwnerRules(hand-built go) = %d rules, want the recomputed 1", len(second))
+	}
+	if got := calls.Load(); got != 2 {
+		t.Errorf("second OutlineOwnerRules(hand-built) called the loader %d times in total, want 2 (a gen 0 entry must be recomputed on each call)", got)
+	}
+	if _, ok := outlineOwnerRuleCache.Load("go"); ok {
+		t.Error("OutlineOwnerRules cached a result for a never-registered (gen 0) entry after the second lookup")
+	}
+
+	// A stale copy whose generation is no longer current at fill time.
+	var staleCalls atomic.Int32
+	staleLoader := jsonEntry.Language
+	replStale := origEntry
+	replStale.Language = func() *gotreesitter.Language {
+		staleCalls.Add(1)
+		return staleLoader()
+	}
+	Register(replStale)
+	registered := DetectLanguageByName("go")
+	if registered == nil {
+		t.Fatal("go entry not found after registering it with json's loader")
+	}
+	stale := *registered
+	if stale.gen == 0 {
+		t.Fatal("registered entry copy carries gen 0, want its registration generation")
+	}
+	replCur := origEntry
+	replCur.Language = origEntry.Language
+	Register(replCur)
+	if generationIsCurrent(stale.gen, "go") {
+		t.Fatal("test premise broken: the stale copy's generation is still current after re-registering")
+	}
+	if first := OutlineOwnerRules(stale); len(first) != 0 {
+		t.Fatalf("first OutlineOwnerRules(stale) = %d rules, want 0", len(first))
+	}
+	if got := staleCalls.Load(); got != 1 {
+		t.Fatalf("first OutlineOwnerRules(stale) called its loader %d times, want 1", got)
+	}
+	if _, ok := outlineOwnerRuleCache.Load("go"); ok {
+		t.Fatal("OutlineOwnerRules cached a result for a stale entry whose generation is not current")
+	}
+	if second := OutlineOwnerRules(stale); len(second) != 0 {
+		t.Errorf("second OutlineOwnerRules(stale) = %d rules, want the recomputed 0", len(second))
+	}
+	if got := staleCalls.Load(); got != 2 {
+		t.Errorf("second OutlineOwnerRules(stale) called its loader %d times in total, want 2 (a stale entry must be recomputed on each call)", got)
+	}
+	if _, ok := outlineOwnerRuleCache.Load("go"); ok {
+		t.Error("OutlineOwnerRules cached a result for a stale entry after the second lookup")
+	}
+}
