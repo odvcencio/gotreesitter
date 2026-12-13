@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,10 +18,12 @@ import (
 // Tree.Edit routes on the smoke sample of every grammar: the core route
 // (a tree parsed by the core engine, edited in place) and the overlay route
 // (the same root wrapped with NewTree, so Edit falls back to the overlay in
-// internal/engine/tree.go). Four kinds of edit are applied at visible node
+// internal/engine/tree.go). Five kinds of edit are applied at visible node
 // boundaries through both routes and every visible node's byte range and
 // HasChanges flag must agree. Panics in either route fail the test, naming
-// the language and the edit; they are never swallowed.
+// the language and the edit; they are never swallowed. A core-side edit
+// that falls back to the overlay also fails (see ocRouteCheckCoreEdit):
+// otherwise the comparison would compare the overlay route with itself.
 
 type ocRouteRec struct {
 	path    string
@@ -79,23 +82,46 @@ func ocRouteSpecs(src []byte, b int) []ocRouteEditSpec {
 		out = append(out, ocRouteEditSpec{"del1", b - 1, b, ""})
 	}
 	out = append(out, ocRouteEditSpec{"ins", b, b, " "})
+	if b < len(src) {
+		out = append(out, ocRouteEditSpec{"insnl", b, b, "\n"})
+	}
 	if b >= 2 && src[b-1] != '\n' && src[b-2] != '\n' {
 		out = append(out, ocRouteEditSpec{"grow", b - 2, b, "xyz"})
 	}
 	return out
 }
 
+// ocRouteCoreEditCount returns the number of Tree.Edit calls served by
+// the core route so far (root-only edits plus sparse edits), from the
+// view counters. A core-side edit that Tree.Edit refuses falls back to
+// the overlay and increments neither counter.
+func ocRouteCoreEditCount() int64 {
+	_, _, counters := CcoreTestViewCounters()
+	return counters["root_only_edits"] + counters["sparse_edits"]
+}
+
+// ocRouteCheckCoreEdit reports a core fallback for the edit taken since
+// before: failMsg is non-empty when the core-route counter did not move
+// by exactly one for that edit.
+func ocRouteCheckCoreEdit(before int64) string {
+	if got := ocRouteCoreEditCount() - before; got != 1 {
+		return fmt.Sprintf("core route fell back to the overlay (root_only_edits+sparse_edits delta=%d, want 1)", got)
+	}
+	return ""
+}
+
 // ocRouteRun applies edit through one route and walks the result. ok is
-// false when the parse itself failed. A panic in the route is returned in
-// panicMsg (naming the route) instead of being hidden.
-func ocRouteRun(lang *gts.Language, src []byte, edit gts.InputEdit, overlay bool) (recs []ocRouteRec, ok bool, panicMsg string) {
+// false when the parse itself failed. A panic in the route, or a
+// core-side edit that fell back to the overlay, is returned in failMsg
+// (naming the route) instead of being hidden.
+func ocRouteRun(lang *gts.Language, src []byte, edit gts.InputEdit, overlay bool) (recs []ocRouteRec, ok bool, failMsg string) {
 	defer func() {
 		if r := recover(); r != nil {
 			route := "core"
 			if overlay {
 				route = "overlay"
 			}
-			recs, ok, panicMsg = nil, false, fmt.Sprintf("%s route panicked: %v", route, r)
+			recs, ok, failMsg = nil, false, fmt.Sprintf("%s route panicked: %v", route, r)
 		}
 	}()
 	p := gts.NewParser(lang)
@@ -111,7 +137,11 @@ func ocRouteRun(lang *gts.Language, src []byte, edit gts.InputEdit, overlay bool
 		ocRouteWalk(w.RootNode(), lang, "r", &recs)
 	} else {
 		_ = tr.RootNode()
+		before := ocRouteCoreEditCount()
 		tr.Edit(edit)
+		if msg := ocRouteCheckCoreEdit(before); msg != "" {
+			return nil, false, msg
+		}
 		ocRouteWalk(tr.RootNode(), lang, "r", &recs)
 	}
 	return recs, true, ""
@@ -132,10 +162,21 @@ type ocRouteSummary struct {
 	failure       string
 }
 
-func ocRouteCompareAll() ocRouteSummary {
+// ocRouteStopped reports whether stop (when non-nil) requests the
+// comparison worker to abandon its remaining work. The worker checks
+// it between languages and between edits, so a stopped worker returns
+// after at most the edit already in flight.
+func ocRouteStopped(stop *atomic.Bool) bool {
+	return stop != nil && stop.Load()
+}
+
+func ocRouteCompareAll(stop *atomic.Bool) ocRouteSummary {
 	var sum ocRouteSummary
 	const maxB = 60
 	for _, entry := range grammars.AllLanguages() {
+		if ocRouteStopped(stop) {
+			return sum
+		}
 		sample := grammars.ParseSmokeSample(entry.Name)
 		if sample == "" || len(sample) > 4000 {
 			continue
@@ -156,8 +197,8 @@ func ocRouteCompareAll() ocRouteSummary {
 			continue
 		}
 		src := []byte(sample)
-		if _, ok, panicMsg := ocRouteRun(lang, src, gts.InputEdit{}, false); panicMsg != "" {
-			sum.failure = fmt.Sprintf("language %s edit ins [0,0): %s", entry.Name, panicMsg)
+		if _, ok, failMsg := ocRouteRun(lang, src, gts.InputEdit{}, false); failMsg != "" {
+			sum.failure = fmt.Sprintf("language %s edit ins [0,0): %s", entry.Name, failMsg)
 			return sum
 		} else if !ok {
 			continue
@@ -206,16 +247,20 @@ func ocRouteCompareAll() ocRouteSummary {
 		res := ocRouteLangResult{name: entry.Name}
 		for _, b := range bs {
 			for _, sp := range ocRouteSpecs(src, b) {
-				edit := ocRouteEdit(src, sp.start, sp.oldEnd, sp.repl)
-				a, okA, panicA := ocRouteRun(lang, src, edit, false)
-				if panicA != "" {
-					sum.failure = fmt.Sprintf("language %s edit %s [%d,%d)->%q: %s", entry.Name, sp.kind, sp.start, sp.oldEnd, sp.repl, panicA)
+				if ocRouteStopped(stop) {
 					sum.results = append(sum.results, res)
 					return sum
 				}
-				o, okO, panicO := ocRouteRun(lang, src, edit, true)
-				if panicO != "" {
-					sum.failure = fmt.Sprintf("language %s edit %s [%d,%d)->%q: %s", entry.Name, sp.kind, sp.start, sp.oldEnd, sp.repl, panicO)
+				edit := ocRouteEdit(src, sp.start, sp.oldEnd, sp.repl)
+				a, okA, failA := ocRouteRun(lang, src, edit, false)
+				if failA != "" {
+					sum.failure = fmt.Sprintf("language %s edit %s [%d,%d)->%q: %s", entry.Name, sp.kind, sp.start, sp.oldEnd, sp.repl, failA)
+					sum.results = append(sum.results, res)
+					return sum
+				}
+				o, okO, failO := ocRouteRun(lang, src, edit, true)
+				if failO != "" {
+					sum.failure = fmt.Sprintf("language %s edit %s [%d,%d)->%q: %s", entry.Name, sp.kind, sp.start, sp.oldEnd, sp.repl, failO)
 					sum.results = append(sum.results, res)
 					return sum
 				}
@@ -253,9 +298,22 @@ func ocRouteCompareAll() ocRouteSummary {
 }
 
 func TestTreeEditOverlayRouteMatchesCoreRouteAcrossGrammars(t *testing.T) {
+	stop := &atomic.Bool{}
+	workerDone := make(chan struct{})
 	done := make(chan ocRouteSummary, 1)
+	// On every exit path (including the deadline's t.Fatalf below,
+	// which runs defers), stop the worker and wait for it to return.
+	// Otherwise a worker orphaned by the deadline would keep editing
+	// trees and moving the global core-route counters into later
+	// tests. done is buffered, so the stopped worker's final send
+	// cannot block this wait.
+	defer func() {
+		stop.Store(true)
+		<-workerDone
+	}()
 	go func() {
-		done <- ocRouteCompareAll()
+		defer close(workerDone)
+		done <- ocRouteCompareAll(stop)
 	}()
 	var sum ocRouteSummary
 	select {
@@ -269,8 +327,8 @@ func TestTreeEditOverlayRouteMatchesCoreRouteAcrossGrammars(t *testing.T) {
 	if sum.langsCompared < 150 {
 		t.Fatalf("compared only %d languages, want at least 150 (edits compared: %d)", sum.langsCompared, sum.editsCompared)
 	}
-	if sum.editsCompared < 6000 {
-		t.Fatalf("compared only %d edits across %d languages, want at least 6000", sum.editsCompared, sum.langsCompared)
+	if sum.editsCompared < 10000 {
+		t.Fatalf("compared only %d edits across %d languages, want at least 10000", sum.editsCompared, sum.langsCompared)
 	}
 	if sum.diffEdits > 0 {
 		var sb strings.Builder
@@ -292,7 +350,8 @@ func TestTreeEditOverlayRouteMatchesCoreRouteAcrossGrammars(t *testing.T) {
 // --- Two-edit sequences -------------------------------------------------
 //
 // The single-edit comparison above exercises the overlay's raw replay
-// (overlayRawChainReaches) in its exact step-0 form. editHitsPadding in
+// (the first-edit memo (`overlayAssignFirstEditKids`)) in its exact
+// step-0 form. editHitsPadding in
 // internal/engine/tree.go documents that the replay is exact for the
 // first edit on a tree (syncedEdits == 0) and that later edits fall
 // back to the visible rule on padStartByte, visibleFirstChild and zero
@@ -423,16 +482,17 @@ func ocRoutePickSecondSpecs(cands []ocRouteEditSpec, sp1 ocRouteEditSpec) []ocRo
 
 // ocRouteRunTwo applies edit1 and then edit2 through one route and walks
 // the result; edit2 is in coordinates of the text after edit1. ok is
-// false when the parse itself failed. A panic is returned in panicMsg
-// (naming the route) instead of being hidden.
-func ocRouteRunTwo(lang *gts.Language, src []byte, edit1, edit2 gts.InputEdit, overlay bool) (recs []ocRouteRec, ok bool, panicMsg string) {
+// false when the parse itself failed. A panic, or a core-side edit that
+// fell back to the overlay, is returned in failMsg (naming the route)
+// instead of being hidden; each core-side edit is checked separately.
+func ocRouteRunTwo(lang *gts.Language, src []byte, edit1, edit2 gts.InputEdit, overlay bool) (recs []ocRouteRec, ok bool, failMsg string) {
 	defer func() {
 		if r := recover(); r != nil {
 			route := "core"
 			if overlay {
 				route = "overlay"
 			}
-			recs, ok, panicMsg = nil, false, fmt.Sprintf("%s route panicked: %v", route, r)
+			recs, ok, failMsg = nil, false, fmt.Sprintf("%s route panicked: %v", route, r)
 		}
 	}()
 	p := gts.NewParser(lang)
@@ -449,17 +509,28 @@ func ocRouteRunTwo(lang *gts.Language, src []byte, edit1, edit2 gts.InputEdit, o
 		ocRouteWalk(w.RootNode(), lang, "r", &recs)
 	} else {
 		_ = tr.RootNode()
+		before := ocRouteCoreEditCount()
 		tr.Edit(edit1)
+		if msg := ocRouteCheckCoreEdit(before); msg != "" {
+			return nil, false, msg + " on edit1"
+		}
+		before = ocRouteCoreEditCount()
 		tr.Edit(edit2)
+		if msg := ocRouteCheckCoreEdit(before); msg != "" {
+			return nil, false, msg + " on edit2"
+		}
 		ocRouteWalk(tr.RootNode(), lang, "r", &recs)
 	}
 	return recs, true, ""
 }
 
-func ocRouteCompareAllTwoEdits() ocRouteTwoSummary {
+func ocRouteCompareAllTwoEdits(stop *atomic.Bool) ocRouteTwoSummary {
 	var sum ocRouteTwoSummary
 	const maxB = 60
 	for _, entry := range grammars.AllLanguages() {
+		if ocRouteStopped(stop) {
+			return sum
+		}
 		sample := grammars.ParseSmokeSample(entry.Name)
 		if sample == "" || len(sample) > 4000 {
 			continue
@@ -480,8 +551,8 @@ func ocRouteCompareAllTwoEdits() ocRouteTwoSummary {
 			continue
 		}
 		src := []byte(sample)
-		if _, ok, panicMsg := ocRouteRun(lang, src, gts.InputEdit{}, false); panicMsg != "" {
-			sum.failure = fmt.Sprintf("language %s edit ins [0,0): %s", entry.Name, panicMsg)
+		if _, ok, failMsg := ocRouteRun(lang, src, gts.InputEdit{}, false); failMsg != "" {
+			sum.failure = fmt.Sprintf("language %s edit ins [0,0): %s", entry.Name, failMsg)
 			return sum
 		} else if !ok {
 			continue
@@ -534,15 +605,18 @@ func ocRouteCompareAllTwoEdits() ocRouteTwoSummary {
 				edit1 := ocRouteEdit(src, sp1.start, sp1.oldEnd, sp1.repl)
 				seconds := ocRoutePickSecondSpecs(ocRouteSecondSpecs(src1, bs, sp1), sp1)
 				for _, sp2 := range seconds {
-					edit2 := ocRouteEdit(src1, sp2.start, sp2.oldEnd, sp2.repl)
-					a, okA, panicA := ocRouteRunTwo(lang, src, edit1, edit2, false)
-					if panicA != "" {
-						sum.failure = fmt.Sprintf("language %s edits %s [%d,%d)->%q then %s [%d,%d)->%q: %s", entry.Name, sp1.kind, sp1.start, sp1.oldEnd, sp1.repl, sp2.kind, sp2.start, sp2.oldEnd, sp2.repl, panicA)
+					if ocRouteStopped(stop) {
 						return sum
 					}
-					o, okO, panicO := ocRouteRunTwo(lang, src, edit1, edit2, true)
-					if panicO != "" {
-						sum.failure = fmt.Sprintf("language %s edits %s [%d,%d)->%q then %s [%d,%d)->%q: %s", entry.Name, sp1.kind, sp1.start, sp1.oldEnd, sp1.repl, sp2.kind, sp2.start, sp2.oldEnd, sp2.repl, panicO)
+					edit2 := ocRouteEdit(src1, sp2.start, sp2.oldEnd, sp2.repl)
+					a, okA, failA := ocRouteRunTwo(lang, src, edit1, edit2, false)
+					if failA != "" {
+						sum.failure = fmt.Sprintf("language %s edits %s [%d,%d)->%q then %s [%d,%d)->%q: %s", entry.Name, sp1.kind, sp1.start, sp1.oldEnd, sp1.repl, sp2.kind, sp2.start, sp2.oldEnd, sp2.repl, failA)
+						return sum
+					}
+					o, okO, failO := ocRouteRunTwo(lang, src, edit1, edit2, true)
+					if failO != "" {
+						sum.failure = fmt.Sprintf("language %s edits %s [%d,%d)->%q then %s [%d,%d)->%q: %s", entry.Name, sp1.kind, sp1.start, sp1.oldEnd, sp1.repl, sp2.kind, sp2.start, sp2.oldEnd, sp2.repl, failO)
 						return sum
 					}
 					if !okA || !okO {
@@ -582,8 +656,6 @@ func ocRouteCompareAllTwoEdits() ocRouteTwoSummary {
 								seqOver++
 							case a[i].changes && !o[i].changes:
 								seqUnder++
-							default:
-								seqRange++
 							}
 						}
 					}
@@ -619,9 +691,22 @@ func ocRouteCompareAllTwoEdits() ocRouteTwoSummary {
 // limit and do not fail; under-marks and range differences do. Edit2
 // offsets in the examples are in intermediate-text coordinates.
 func TestTreeEditOverlayRouteMatchesCoreRouteTwoEdits(t *testing.T) {
+	stop := &atomic.Bool{}
+	workerDone := make(chan struct{})
 	done := make(chan ocRouteTwoSummary, 1)
+	// On every exit path (including the deadline's t.Fatalf below,
+	// which runs defers), stop the worker and wait for it to return.
+	// Otherwise a worker orphaned by the deadline would keep editing
+	// trees and moving the global core-route counters into later
+	// tests. done is buffered, so the stopped worker's final send
+	// cannot block this wait.
+	defer func() {
+		stop.Store(true)
+		<-workerDone
+	}()
 	go func() {
-		done <- ocRouteCompareAllTwoEdits()
+		defer close(workerDone)
+		done <- ocRouteCompareAllTwoEdits(stop)
 	}()
 	var sum ocRouteTwoSummary
 	select {
@@ -639,8 +724,8 @@ func TestTreeEditOverlayRouteMatchesCoreRouteTwoEdits(t *testing.T) {
 	if sum.langsCompared < 150 {
 		t.Fatalf("compared only %d languages, want at least 150 (sequences compared: %d)", sum.langsCompared, sum.sequences)
 	}
-	if sum.sequences < 6000 {
-		t.Fatalf("compared only %d two-edit sequences across %d languages, want at least 6000", sum.sequences, sum.langsCompared)
+	if sum.sequences < 35000 {
+		t.Fatalf("compared only %d two-edit sequences across %d languages, want at least 35000", sum.sequences, sum.langsCompared)
 	}
 	if sum.underMarks > 0 || sum.rangeDiffs > 0 {
 		var sb strings.Builder

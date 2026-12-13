@@ -189,9 +189,11 @@ const (
 
 func TestTreeEditOverlayPaddingDeepMemory(t *testing.T) {
 	type result struct {
-		alloc uint64
-		nodes int
-		err   string
+		alloc        uint64
+		retained1000 int64
+		retained2000 int64
+		nodes        int
+		err          string
 	}
 	done := make(chan result, 1)
 	go func() {
@@ -200,45 +202,78 @@ func TestTreeEditOverlayPaddingDeepMemory(t *testing.T) {
 			done <- result{err: "JsonLanguage() returned nil"}
 			return
 		}
-		src := []byte(strings.Repeat("[", 1000) + "1" + strings.Repeat("]", 1000))
-		tr, err := gts.NewParser(lang).Parse(src)
-		if err != nil || tr == nil {
-			done <- result{err: "parse deep JSON: " + errString(err)}
+		// measure builds the nested input at the given depth, edits and
+		// walks it, and reports the transient allocation of the edit+walk
+		// plus the heap retained after the walk. Retained is HeapAlloc
+		// after two GCs with the tree still alive, minus the same reading
+		// taken (after two GCs) before the tree was built. Linear growth
+		// doubles retained heap from depth 1000 to 2000; a per-ancestor
+		// path would quadruple it (the depths of the visited nodes sum
+		// to about 1.5M levels at depth 1000 and about 6M at depth 2000),
+		// so the caller bounds the ratio at 3.
+		measure := func(depth int) (alloc uint64, retained int64, nodes int, errMsg string) {
+			// Drain the core's global page pool before the baseline
+			// reading. The pool's idle-page trim timer can drop pooled
+			// pages between the before-build and after-walk HeapAlloc
+			// readings, which would lower (even negate) the retained
+			// heap; an empty pool has nothing to trim. This also makes
+			// the reading independent of pages pooled by earlier tests.
+			CcoreTestDrainPool(lang)
+			src := []byte(strings.Repeat("[", depth) + "1" + strings.Repeat("]", depth))
+			runtime.GC()
+			runtime.GC()
+			var beforeBuild runtime.MemStats
+			runtime.ReadMemStats(&beforeBuild)
+			tr, err := gts.NewParser(lang).Parse(src)
+			if err != nil || tr == nil {
+				return 0, 0, 0, "parse deep JSON: " + errString(err)
+			}
+			defer tr.Release()
+			root := tr.RootNode()
+			if root == nil || root.HasError() {
+				return 0, 0, 0, "parse deep JSON: nil/error root"
+			}
+			w := gts.NewTree(root, src, lang)
+			defer w.Release()
+			runtime.GC()
+			var m0 runtime.MemStats
+			runtime.ReadMemStats(&m0)
+			edit := gts.InputEdit{StartByte: 1, OldEndByte: 1, NewEndByte: 2,
+				StartPoint: gts.Point{Column: 1}, OldEndPoint: gts.Point{Column: 1}, NewEndPoint: gts.Point{Column: 2}}
+			w.Edit(edit)
+			stack := []*gts.Node{w.RootNode()}
+			for len(stack) > 0 {
+				n := stack[len(stack)-1]
+				stack = stack[:len(stack)-1]
+				if n == nil {
+					continue
+				}
+				nodes++
+				_ = n.HasChanges()
+				for i := n.ChildCount() - 1; i >= 0; i-- {
+					stack = append(stack, n.Child(i))
+				}
+			}
+			runtime.GC()
+			runtime.GC()
+			var m1 runtime.MemStats
+			runtime.ReadMemStats(&m1)
+			retained = int64(m1.HeapAlloc) - int64(beforeBuild.HeapAlloc)
+			runtime.KeepAlive(w)
+			runtime.KeepAlive(tr)
+			return m1.TotalAlloc - m0.TotalAlloc, retained, nodes, ""
+		}
+		alloc, retained1000, nodes, errMsg := measure(1000)
+		if errMsg != "" {
+			done <- result{err: errMsg}
 			return
 		}
-		defer tr.Release()
-		root := tr.RootNode()
-		if root == nil || root.HasError() {
-			done <- result{err: "parse deep JSON: nil/error root"}
+		_, retained2000, _, errMsg := measure(2000)
+		if errMsg != "" {
+			done <- result{err: errMsg}
 			return
 		}
-		w := gts.NewTree(root, src, lang)
-		defer w.Release()
-		runtime.GC()
-		var m0 runtime.MemStats
-		runtime.ReadMemStats(&m0)
-		edit := gts.InputEdit{StartByte: 1, OldEndByte: 1, NewEndByte: 2,
-			StartPoint: gts.Point{Column: 1}, OldEndPoint: gts.Point{Column: 1}, NewEndPoint: gts.Point{Column: 2}}
-		w.Edit(edit)
-		nodes := 0
-		stack := []*gts.Node{w.RootNode()}
-		for len(stack) > 0 {
-			n := stack[len(stack)-1]
-			stack = stack[:len(stack)-1]
-			if n == nil {
-				continue
-			}
-			nodes++
-			_ = n.HasChanges()
-			for i := n.ChildCount() - 1; i >= 0; i-- {
-				stack = append(stack, n.Child(i))
-			}
-		}
-		runtime.GC()
-		var m1 runtime.MemStats
-		runtime.ReadMemStats(&m1)
-		runtime.KeepAlive(w)
-		done <- result{alloc: m1.TotalAlloc - m0.TotalAlloc, nodes: nodes}
+		done <- result{alloc: alloc, retained1000: retained1000, retained2000: retained2000, nodes: nodes}
 	}()
 	select {
 	case r := <-done:
@@ -248,6 +283,10 @@ func TestTreeEditOverlayPaddingDeepMemory(t *testing.T) {
 		t.Logf("deep padding walk: nodes=%d allocated=%d bytes (bound %d = 3x post-fix measured %d)", r.nodes, r.alloc, paddingMemoDeepAllocBound, paddingMemoDeepMeasuredAlloc)
 		if r.alloc > paddingMemoDeepAllocBound {
 			t.Fatalf("deep padding edit+walk allocated %d bytes, bound %d (nodes=%d); raw paths must not be retained per node", r.alloc, paddingMemoDeepAllocBound, r.nodes)
+		}
+		t.Logf("deep padding retained heap: depth1000=%d bytes depth2000=%d bytes (bound: depth2000 <= 3*depth1000)", r.retained1000, r.retained2000)
+		if r.retained1000 <= 0 || r.retained2000 > 3*r.retained1000 {
+			t.Fatalf("deep padding retained heap grew too fast: depth1000=%d bytes depth2000=%d bytes, want depth2000 <= 3*depth1000; raw paths must not be retained per node", r.retained1000, r.retained2000)
 		}
 	case <-time.After(60 * time.Second):
 		t.Fatal("deep padding memory test exceeded its 60s deadline")

@@ -231,9 +231,12 @@ func (s *overlayNodeState) lookaheadBytes() uint32 {
 // every visited node at C/subtree.c:777, the ends-before-the-edit skip
 // at C/subtree.c:788, the break at C/subtree.c:793-805 including its
 // two column clauses, the child-coordinate transform at
-// C/subtree.c:807-818, the new_end rewrite after the first child that
+// C/subtree.c:807-812, the new_end rewrite after the first child that
 // touches the edit at C/subtree.c:820-821, and the no-op child edit
-// for a child before the edit at C/subtree.c:824-827).
+// for a child before the edit at C/subtree.c:824-827). The
+// C/subtree.c:716 check on a kid and the C/subtree.c:824-827 no-op
+// child edit cannot be observed through any current call site; both
+// are kept to mirror C.
 //
 // That descent is not replayed per node. treeOwner.overlayAssignFirstEditKids
 // runs C's loop once per reached parent for the first edit and stores
@@ -256,7 +259,11 @@ func (s *overlayNodeState) editHitsPadding(edit InputEdit) bool {
 	if edit.OldEndByte > s.startByte {
 		return false
 	}
-	if s.hasFirstEdit && !s.isRoot && s.syncedEdits == 0 {
+	// hasFirstEdit is set only on kid states (overlayAssignFirstEditKids),
+	// never on the root state, so this branch needs no root check.
+	// Behaviour is the same as with the former !s.isRoot condition,
+	// which could never be false here.
+	if s.hasFirstEdit && s.syncedEdits == 0 {
 		return s.firstReached
 	}
 	if s.padStartByte < edit.OldEndByte {
@@ -494,7 +501,7 @@ func (o *treeOwner) overlayAssignFirstEditKids(ov *treeEditOverlay, pVal ccore.N
 			continue
 		}
 		top.idx++
-		// C/subtree.c:807-818: transform into the child's space.
+		// C/subtree.c:807-812: transform into the child's space.
 		ce := overlayRawEdit{
 			start:  overlayRawLenSatSub(top.cur.start, info.left),
 			oldEnd: overlayRawLenSatSub(top.cur.oldEnd, info.left),
