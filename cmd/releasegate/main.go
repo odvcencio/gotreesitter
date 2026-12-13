@@ -403,7 +403,9 @@ func containsLine(text, expected string) bool {
 // summaryField renders dispatch-controlled text safe for the Markdown
 // job summary: CR/LF and other control runes become spaces so the
 // value cannot inject new summary lines, and backticks are stripped so
-// it cannot break out of its code span.
+// it cannot break out of its code span. Callers render the result
+// inside a code span, so Markdown links, images and HTML in the
+// text stay inert.
 func summaryField(value string) string {
 	var b strings.Builder
 	for _, r := range strings.TrimSpace(value) {
@@ -461,8 +463,8 @@ func buildSummary(
 	fmt.Fprintf(&summary, "- Soak duration: `%s`\n", actualSoak.Round(time.Second))
 	fmt.Fprintln(&summary, "- Policy facts: `policy-facts.json`")
 	if input.ReleaseKind == "urgent-patch" {
-		fmt.Fprintf(&summary, "- Incident: %s\n", summaryField(input.Incident))
-		fmt.Fprintf(&summary, "- Delay rationale: %s\n", summaryField(input.WhyWaitingIsWorse))
+		fmt.Fprintf(&summary, "- Incident: `%s`\n", summaryField(input.Incident))
+		fmt.Fprintf(&summary, "- Delay rationale: `%s`\n", summaryField(input.WhyWaitingIsWorse))
 	}
 	return summary.String()
 }
