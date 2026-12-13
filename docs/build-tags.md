@@ -6,7 +6,7 @@
 
 ```sh
 go build -tags grammar_blobs_external
-GOTREESITTER_GRAMMAR_BLOB_DIR=/path/to/blobs  # required
+GOTREESITTER_GRAMMAR_BLOB_DIR=/path/to/blobs  # default: ./grammars/grammar_blobs (relative to the working directory)
 GOTREESITTER_GRAMMAR_BLOB_MMAP=false           # disable mmap (Unix only)
 ```
 
@@ -53,11 +53,11 @@ it keeps the blobs embedded. Pairing `grammar_subset` with
 `grammar_blobs_external` instead loads the selected blobs from
 `GOTREESITTER_GRAMMAR_BLOB_DIR` at runtime (no embedded blobs at all).
 
-> The four embedding modes are mutually exclusive at the build-tag level:
-> default (all embedded) · `grammar_set_core` (Core100 embedded) ·
-> `grammar_subset` + `grammar_subset_<lang>` (selected embedded) ·
-> `grammar_blobs_external` (none embedded). Regenerate the per-language embed
-> files after adding a grammar with `go run ./cmd/gen_subset_blob_embeds`.
+> Each build compiles exactly one blob source, in this order of precedence:
+> `grammar_blobs_external` (none embedded) · `grammar_set_core` (Core100
+> embedded) · `grammar_subset` + `grammar_subset_<lang>` (selected embedded) ·
+> default (all embedded). Regenerate the per-language embed files after adding
+> a grammar with `go run ./cmd/gen_subset_blob_embeds`.
 
 ## Excluding copyleft-licensed grammars
 
@@ -65,7 +65,12 @@ it keeps the blobs embedded. Pairing `grammar_subset` with
 go build -tags gotreesitter_no_copyleft
 ```
 
-Excludes copyleft-licensed grammars from the default registry and embedded blobs so a binary links only permissively licensed grammars. See [docs/licensing.md](licensing.md) for the exact grammar list and license details.
+Removes the four copyleft-licensed grammars (`caddy`, `disassembly`, `jq`,
+`nim`) from the registry and leaves their hand-ported external scanners out
+of the build (jq has none). In the default embedding mode their blob bytes
+stay embedded in the binary, and importing a standalone `grammars/<name>`
+package still loads one. See
+[docs/licensing.md](licensing.md) for the details.
 
 ## Grammar cache tuning (long-lived processes)
 
@@ -108,30 +113,79 @@ GOT_PARSE_MEMORY_HARD_CEILING_MB=2048  # process-heap hard ceiling, in MiB
   ceiling. `0` turns the ceiling off. A value that is not a non-negative
   integer is ignored.
 
-A stop on either limit returns a partial tree with `ParseStopMemoryBudget`.
+A stop on either limit returns an empty stopped tree (an `ERROR` root that
+covers zero bytes) whose stop reason is `ParseStopMemoryBudget`.
 See [api-guide.md](api-guide.md) for the Go API.
+
+## Repository walking
+
+```sh
+GTS_LARGE_FILE_THRESHOLD=262144  # bytes; files at or above it count as large (default 256 KiB)
+GTS_MAX_CONCURRENT=8             # parse workers (default GOMAXPROCS)
+```
+
+`grammars.DefaultPolicy` reads both on each call. A value that is not a
+positive integer is ignored and the default applies.
 
 ## GLR stack cap in tests and scripts
 
-`GOT_GLR_MAX_STACKS` is not a library setting. No non-test Go code in the
-library reads it. Only test and tooling code uses it: several `cgo_harness`
-tests, and the `cgo_harness/docker` scripts that pass it into their
-containers. Setting it does not change what `Parser.Parse` does.
+`GOT_GLR_MAX_STACKS` has no effect. No Go code reads it; some `cgo_harness`
+tests and `cgo_harness/docker` scripts still set or forward it. Setting it
+does not change what `Parser.Parse` does.
 
-## Legacy benchmark compatibility only
+## grammargen diagnostics and budgets
 
-```sh
-GOT_PARSE_NODE_LIMIT_SCALE=3
-```
+`grammargen` reads these during generation. They do not affect parsing with a
+built blob.
 
-`GOT_PARSE_NODE_LIMIT_SCALE` is needed only for comparisons against older
-truncation-prone benchmark baselines. Keep it unset on current branches.
+- `GTS_GRAMMARGEN_DISABLE_LEX_MINIMIZE=1` skips lexer DFA minimization.
+  Default: minimization on.
+- `GTS_GRAMMARGEN_TRACE_PHASES=1` prints phase timings to stderr. Default: off.
+- `GOT_DEBUG_SPLIT=1` and `GOT_DEBUG_LALR=1` print traces to stderr.
+  Default: off.
+- `GOT_DEBUG_LALR_LOOKAHEADS=1` tracks LALR lookahead contributors when
+  provenance tracking is on. Default: off.
+- `GOT_LALR_LR0_STATE_BUDGET` and `GOT_LALR_LR0_CORE_BUDGET` set the LALR
+  LR(0) state budget and core budget. Default: 0, which turns that budget
+  off. A value that is not a non-negative integer is ignored.
+- `GOT_LR_EXTRA_CHAIN_STATE_BUDGET` overrides the synthetic-state budget for
+  nonterminal extras. Default: the larger of 24 times the main state count
+  and 50000. Only a positive integer applies.
+- `GOT_LR_PRECISE_EXTERNAL_STATE_BUDGET` sets the precise external state
+  budget. Default: 20000 when the grammar has external symbols. A value that
+  is not a non-negative integer is ignored.
+
+## Diagnostic environment variables
+
+- `GOT_DEBUG_EXTERNAL_BINDING=1` prints external-symbol binding drift from
+  `grammars/runtime` to stderr. Default: off (any value other than `1`).
+- `GOT_CORPUS_SOURCES_ROOT` names the real-corpus root for the outline census
+  in `grammars` (default `~/work/gotreesitter-corpora/corpus_sources`).
 
 ## Diagnostic build tags
 
-- `gts_workcount` enables test files that count parser work. Only
-  `cgo_harness` tests and `roottest/parse/reference_atlas_trace_external_test.go`
-  use it. No library code uses it, and it is not part of the default build.
+- `gts_workcount` is retired. Two test files still carry it
+  (`roottest/parse/reference_atlas_trace_external_test.go`,
+  `cgo_harness/incremental_c_reuse_workcount_test.go`), but they call the
+  removed `BeginDiagnosticWorkCount` and do not compile with the tag.
+- `tinygo` (set by the TinyGo compiler) keeps the runtime goroutine-free for
+  `-scheduler=none`: store drains and pool trims run inline, and no
+  idle-sweep goroutine runs, so `GOTREESITTER_GRAMMAR_IDLE_SWEEP` is ignored
+  and idle grammars are evicted on the next cache access.
+- `gts_ccore_test_certify` adds `CertifyForTests` and
+  `CertifyForTestsProviders` to `internal/ccore/bind` so a test program can
+  certify languages for a run. Only the equality script, the graduation gate,
+  and `roottest`/`cgo_harness` suites use it. No build without the tag can
+  add a certificate.
+- `cgo` + `treesitter_c_parity`: the pinned-C parity harness in `cgo_harness`,
+  plus one probe in `internal/ccore`.
+- `treesitter_c_bench` and `treesitter_c_perfscan`: Go-versus-C benchmarks and
+  the perf scan in `cgo_harness`.
+- `docker_parity`, `scandiff_mutants`, and `gts_oracle_diff`:
+  Docker-orchestration, scanner-mutation, and oracle-diff tests in
+  `cgo_harness`.
+- `gts_subtree_counters`: builds the C oracle with subtree counters for
+  graduation gate item 6.
 
 See [.github/workflows/ci.yml](../.github/workflows/ci.yml) for the exact
 tag combinations CI builds and tests on every PR.

@@ -166,8 +166,10 @@ bash cgo_harness/docker/run_single_grammar_parity.sh go_lang --no-build
 `TestGrammargenOwnedBlobsAreReproducible` requires the regenerated blob to
 decode to the same `*gotreesitter.Language` as the shipped blob. The Docker
 suite requires matching tree shape, spans, fields, and node names against pinned
-C. Any blob change must also regenerate `testdata/ccore_certificates.json` and
-`internal/ccore/certified/gen.go` (`go run ./cmd/ccorecert`).
+C. Any blob change must also update that blob's record in
+`testdata/ccore_certificates.json` through the
+[graduation gate](v1-design.md#graduation-gate-one-language), then render
+`internal/ccore/certified/gen.go` with `go run ./cmd/ccorecert`.
 
 ## JavaScript, TypeScript, and TSX ownership
 
@@ -326,9 +328,11 @@ verified by `TestGrammargenOwnedBlobsAreReproducible` in
 (and [blob_reproducibility_disassembly_test.go](../grammargen/blob_reproducibility_disassembly_test.go)
 when not building with `-tags gotreesitter_no_copyleft`).
 
-Except for `yaml` (`yaml-core` DSL recipe) and `regex` (pinned
-`grammar.json` via `ImportGrammarJSON`), all owned grammars build tables with
-`internal/tablebuild` (`TableBuilderTreeSitter`); `earthfile` additionally sets
+Except for `yaml` (`yaml-core` DSL recipe, legacy table passes), all owned
+grammars build tables with `internal/tablebuild`
+(`TableBuilderTreeSitter`); `regex` reaches it by importing its pinned
+`grammar.json` with `ImportGrammarJSON` and `-table-builder tree-sitter`;
+`earthfile` additionally sets
 `TableBuilderExactEOF` (now a no-op: the table builder always writes C's end-of-input step, including `ADVANCE_MAP(0, ...)` transitions). None of these recipes take `-lr-split`.
 
 | Grammar | Tier | License | Pinned upstream commit | Table builder / recipe | Regenerate command |
@@ -367,6 +371,9 @@ Verify reproducibility and provenance for any owned grammar with:
 go test ./grammargen -run '^TestGrammargenOwnedBlobsAreReproducible$/^<lang>$' -count=1
 go test ./grammars -run '^(TestGrammarOwnershipConsistency|TestGrammargenBlobProvenance)$' -count=1
 ```
+
+`TestGrammargenBlobProvenance` covers every owned grammar except `yaml`;
+YAML's evidence is listed under [YAML ownership](#yaml-ownership).
 
 ## Change and release gate
 

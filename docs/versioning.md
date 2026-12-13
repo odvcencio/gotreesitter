@@ -20,6 +20,8 @@ method signatures, and documented behavioral contracts of:
 - `github.com/odvcencio/gotreesitter` (the root runtime package)
 - `github.com/odvcencio/gotreesitter/grammars` and standalone
   `github.com/odvcencio/gotreesitter/grammars/<name>` packages
+- `github.com/odvcencio/gotreesitter/grammars/runtime` (the support package
+  that standalone grammar packages use)
 - `github.com/odvcencio/gotreesitter/grammargen` and `grammargen/grammarjs`
 - `github.com/odvcencio/gotreesitter/taproot`, `taproot/walk`, and `taproot/diag`
 - `github.com/odvcencio/gotreesitter/grep`
@@ -27,7 +29,8 @@ method signatures, and documented behavioral contracts of:
 `wasm/runtime` (`//go:build js && wasm`) is a `package main` WebAssembly
 command rather than an importable Go library package; its public surface is the
 JavaScript/WASM runtime API exposed on `globalThis.gotreesitter` (`parse`,
-`query`, `highlight`, `loadBlob`, `open`, `update`, `close`, `queryDocument`).
+`query`, `highlight`, `loadBlob`, `open`, `update`, `close`, `queryDocument`). `wasm/grammargen` is also a `package main` WebAssembly
+command, not a library package.
 
 The following paths are **not** part of the Go library API compatibility
 contract:
@@ -37,9 +40,11 @@ contract:
 - Maintainer automation commands under `cmd/` (such as `cmd/v1guard`,
   `cmd/v1layout`, `cmd/citestplan`, `cmd/ccorecert`, `cmd/facadegen`,
   `cmd/grammardashboard`, `cmd/releasegate`, `cmd/benchgate`, and
-  `cmd/parity_report`). User-facing CLI flags on `cmd/grammargen`, `cmd/ts2go`,
-  and `cmd/tsquery` are kept backward-compatible within `v1.x` unless an
-  explicit deprecation note says otherwise.
+  `cmd/parity_report`). User-facing CLI flags on `cmd/gotreesitter`,
+  `cmd/grammargen`, `cmd/ts2go`, and `cmd/tsquery`, and `gotreesitter serve`
+  protocol v1 ([serve-protocol.md](../cmd/gotreesitter/serve-protocol.md)), are
+  kept backward-compatible within `v1.x` unless an explicit deprecation note
+  says otherwise.
 
 ### Version increments
 
@@ -69,7 +74,9 @@ removed in a future major version (`v2.0.0`).
 - **Zero third-party runtime dependencies**: The root runtime package
   (`gotreesitter`), `grammars`, `grammargen`, and all runtime `internal/*`
   packages import only the Go standard library. (Third-party entries in
-  `go.mod` are used exclusively by maintainer CLI tools under `cmd/`.)
+  `go.mod` are used only by commands under `cmd/`: `golang.org/x/sync` by
+  `cmd/ts2go`, and `gopkg.in/yaml.v3` by `cmd/citestplan`, `cmd/gen_linguist`,
+  and `cmd/releasegate` tests.)
 - **Go version**: `go.mod` currently specifies `go 1.22.0`. Bumping the minimum
   supported Go version occurs only in a minor (`v1.x.0`) release when required
   by toolchain or standard-library features, and is recorded in `CHANGELOG.md`.

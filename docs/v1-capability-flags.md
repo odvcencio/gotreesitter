@@ -9,9 +9,13 @@ compact scheduler did or did not serve. That scheduler (`internal/sched` and
 Public parse methods no longer build a `sched.Request`.
 
 Every grammar now parses on `internal/ccore`. Admission is decided in
-`internal/engine/ccore_bind.go`: a request goes to the core, or it is declined
-with a counted reason (for example `not_certified`, `observer`, `work_limits` or
-`included_ranges`). A language's certificate records which modes the core may
+`internal/engine/ccore_bind.go` (`ccoreAdmitQuietForErr`). A language without
+a matching certificate is admitted with `Fresh`, `Recover`, `Scan` and
+`Ranges`, and its incremental edits reparse fresh. A declined request
+returns a nil tree and an error. The counted reasons the code raises
+include `included_ranges`, `scanner_refused`, `scanner_changed`,
+`config_changed`, `provider_not_granted`, `panic`, `core_stop` and
+`scanner_checkpoint_incomplete`. A language's certificate records which modes the core may
 serve for it: `Fresh`, `Recover`, `Scan`, `Incr`, `Ranges`, `Forest` and
 `ErrReuse` (`internal/ccore/certified/certified.go`).
 See [v1-migration.md](v1-migration.md) for the current routing, and
