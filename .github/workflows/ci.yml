@@ -1699,6 +1699,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
 
       - name: Prepare job-owned Go cache and scratch
         if: runner.environment == 'self-hosted'
@@ -1708,6 +1710,22 @@ jobs:
         with:
           cache: ${{ runner.environment != 'self-hosted' }}
           go-version-file: go.mod
+
+      - name: Check blob freshness allowlist only shrinks against the PR base
+        if: github.event_name == 'pull_request'
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PR_BASE_SHA:-}" ]; then echo "::error::pull request base SHA is not bound"; exit 1; fi
+          git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null || { echo "::error::PR base commit ${PR_BASE_SHA} is not available in this checkout"; exit 1; }
+          git show "${PR_BASE_SHA}:cmd/ts2go/testdata/blob_freshness_allowlist.txt" > "${RUNNER_TEMP}/ts2go-base-allowlist.txt" || { echo "::error::cannot extract the base blob freshness allowlist from ${PR_BASE_SHA}"; exit 1; }
+          log="${RUNNER_TEMP}/ts2go-base-allowlist-test.log"
+          if ! GTS_TS2GO_BASE_ALLOWLIST="${RUNNER_TEMP}/ts2go-base-allowlist.txt" go test ./cmd/ts2go -run '^TestBlobFreshnessAllowlistAgainstBase$' -count=1 -v >"$log" 2>&1; then cat "$log"; echo "::error::blob freshness allowlist grew relative to the PR base"; exit 1; fi
+          cat "$log"
+          if grep -Eq '^--- SKIP: TestBlobFreshnessAllowlistAgainstBase' "$log"; then echo "::error::TestBlobFreshnessAllowlistAgainstBase skipped; a skipped test cannot authorize the allowlist"; exit 1; fi
+          if ! grep -Eq '^--- PASS: TestBlobFreshnessAllowlistAgainstBase' "$log"; then echo "::error::TestBlobFreshnessAllowlistAgainstBase did not pass"; exit 1; fi
+          if ! grep -Eq 'blob_freshness_allowlist base_entries=[0-9]+ candidate_entries=[0-9]+' "$log"; then echo "::error::TestBlobFreshnessAllowlistAgainstBase did not confirm both allowlists were read"; exit 1; fi
 
       - name: Check linguist_gen.go freshness
         run: |

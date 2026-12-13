@@ -36,10 +36,11 @@ import (
 )
 
 const (
-	freshnessSourcesEnv = "GTS_TS2GO_SOURCES"
-	freshnessWriteEnv   = "GTS_TS2GO_FRESHNESS_WRITE"
-	freshnessReportEnv  = "GTS_TS2GO_FRESHNESS_REPORT"
-	freshnessJobsEnv    = "GTS_TS2GO_FRESHNESS_JOBS"
+	freshnessSourcesEnv       = "GTS_TS2GO_SOURCES"
+	freshnessWriteEnv         = "GTS_TS2GO_FRESHNESS_WRITE"
+	freshnessReportEnv        = "GTS_TS2GO_FRESHNESS_REPORT"
+	freshnessJobsEnv          = "GTS_TS2GO_FRESHNESS_JOBS"
+	freshnessBaseAllowlistEnv = "GTS_TS2GO_BASE_ALLOWLIST"
 
 	freshnessAllowlistPath = "testdata/blob_freshness_allowlist.txt"
 	freshnessLockPath      = "../../grammars/languages.lock"
@@ -404,7 +405,10 @@ func readFreshnessAllowlist(path string) (map[string][]string, error) {
 		if !sort.StringsAreSorted(classes) {
 			return nil, fmt.Errorf("%s:%d: classes of %s are not sorted", path, i+1, fields[0])
 		}
-		for _, class := range classes {
+		for j, class := range classes {
+			if j > 0 && class == classes[j-1] {
+				return nil, fmt.Errorf("%s:%d: class %q of %s is repeated", path, i+1, class, fields[0])
+			}
 			if !freshnessClasses[class] {
 				return nil, fmt.Errorf("%s:%d: unknown class %q", path, i+1, class)
 			}
@@ -456,6 +460,25 @@ func freshnessAllowlistProblems(results []freshnessResult, allowed map[string][]
 	for name := range allowed {
 		if !checked[name] {
 			problems = append(problems, fmt.Sprintf("%s: listed in %s but not a checked grammar", name, freshnessAllowlistPath))
+		}
+	}
+	sort.Strings(problems)
+	return problems
+}
+
+// freshnessAllowlistChanges compares a candidate allowlist with the base
+// allowlist of the PR it rides on. The list may only shrink: an entry may be
+// removed, and an entry that stays must keep its exact class list. Adding a
+// grammar, or changing the classes of a listed grammar, is a problem.
+func freshnessAllowlistChanges(base, head map[string][]string) []string {
+	var problems []string
+	for name, headClasses := range head {
+		baseClasses, ok := base[name]
+		switch {
+		case !ok:
+			problems = append(problems, fmt.Sprintf("%s: added to %s; the stale-blob allowlist may only shrink relative to the PR base", name, freshnessAllowlistPath))
+		case strings.Join(baseClasses, ",") != strings.Join(headClasses, ","):
+			problems = append(problems, fmt.Sprintf("%s: classes changed from %s (base) to %s; the stale-blob allowlist may only shrink relative to the PR base", name, strings.Join(baseClasses, ","), strings.Join(headClasses, ",")))
 		}
 	}
 	sort.Strings(problems)
@@ -703,6 +726,76 @@ func TestFreshnessSourceCacheRejectsAMismatch(t *testing.T) {
 	}
 }
 
+// TestBlobFreshnessAllowlistAgainstBase checks the candidate allowlist
+// against the PR base allowlist named by GTS_TS2GO_BASE_ALLOWLIST. Without
+// that variable (an ordinary package test run) it skips; the freshness CI
+// job sets the variable and rejects a skip.
+func TestBlobFreshnessAllowlistAgainstBase(t *testing.T) {
+	basePath := strings.TrimSpace(os.Getenv(freshnessBaseAllowlistEnv))
+	if basePath == "" {
+		t.Skipf("set %s to the PR base allowlist to check that the candidate allowlist only shrinks", freshnessBaseAllowlistEnv)
+	}
+	base, err := readFreshnessAllowlist(basePath)
+	if err != nil {
+		t.Fatalf("base allowlist %s: %v", basePath, err)
+	}
+	head, err := readFreshnessAllowlist(freshnessAllowlistPath)
+	if err != nil {
+		t.Fatalf("candidate allowlist %s: %v", freshnessAllowlistPath, err)
+	}
+	t.Logf("blob_freshness_allowlist base_entries=%d candidate_entries=%d", len(base), len(head))
+	if problems := freshnessAllowlistChanges(base, head); len(problems) != 0 {
+		t.Fatalf("the candidate allowlist grew relative to the PR base:\n%s", strings.Join(problems, "\n"))
+	}
+}
+
+func TestBlobFreshnessAllowlistChanges(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		base, head map[string][]string
+		wantFail   bool
+	}{
+		{"both empty", map[string][]string{}, map[string][]string{}, false},
+		{"unchanged", map[string][]string{"a": {"EOFACC"}}, map[string][]string{"a": {"EOFACC"}}, false},
+		{"removal", map[string][]string{"a": {"EOFACC"}}, map[string][]string{}, false},
+		{"added grammar", map[string][]string{}, map[string][]string{"a": {"EOFACC"}}, true},
+		{"renamed grammar", map[string][]string{"a": {"EOFACC"}}, map[string][]string{"b": {"EOFACC"}}, true},
+		{"classes grew", map[string][]string{"a": {"EOFACC"}}, map[string][]string{"a": {"ABI", "EOFACC"}}, true},
+		{"classes shrank", map[string][]string{"a": {"ABI", "EOFACC"}}, map[string][]string{"a": {"EOFACC"}}, true},
+	} {
+		problems := freshnessAllowlistChanges(tc.base, tc.head)
+		if tc.wantFail == (len(problems) == 0) {
+			t.Errorf("%s: problems = %v, wantFail=%t", tc.name, problems, tc.wantFail)
+		}
+	}
+	// A candidate whose freshness measurement agrees with its own edited
+	// allowlist still fails against an empty base: matching the candidate
+	// list is not the same as only shrinking from the base.
+	results := []freshnessResult{{Name: "a", Classes: []string{"EOFACC"}}}
+	allowed := map[string][]string{"a": {"EOFACC"}}
+	if problems := freshnessAllowlistProblems(results, allowed); len(problems) != 0 {
+		t.Fatalf("measurement agrees with the candidate allowlist: %v", problems)
+	}
+	if problems := freshnessAllowlistChanges(map[string][]string{}, allowed); len(problems) != 1 || !strings.Contains(problems[0], "a:") {
+		t.Fatalf("a new allowance against an empty base must fail: %v", problems)
+	}
+	// The reader rejects duplicate grammar entries, repeated class tokens and
+	// unreadable files before any comparison.
+	dir := t.TempDir()
+	path := filepath.Join(dir, "allow.txt")
+	for _, bad := range []string{"a EOFACC\na EOFACC\n", "a EOFACC,EOFACC\n"} {
+		if err := os.WriteFile(path, []byte(bad), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := readFreshnessAllowlist(path); err == nil {
+			t.Errorf("allowlist %q must be rejected", bad)
+		}
+	}
+	if _, err := readFreshnessAllowlist(filepath.Join(dir, "missing.txt")); err == nil {
+		t.Error("an unreadable base allowlist must be rejected")
+	}
+}
+
 func TestBlobFreshnessAllowlistOnlyShrinks(t *testing.T) {
 	results := []freshnessResult{
 		{Name: "a", Classes: []string{}},
@@ -862,5 +955,25 @@ func TestBlobFreshnessClassifiesTableDifferences(t *testing.T) {
 	shipped.SupertypeMapEntries, fresh.SupertypeMapEntries = nil, []gotreesitter.Symbol{}
 	if diffs := compareDecodedTables(shipped, fresh); len(diffs) != 0 {
 		t.Fatalf("nil and empty slices differ: %+v", diffs)
+	}
+}
+
+// TestReadFreshnessAllowlistReportsLineNumbers checks that class errors name
+// the allowlist line, not the position of the class within its line.
+func TestReadFreshnessAllowlistReportsLineNumbers(t *testing.T) {
+	for _, tc := range []struct{ name, data, want string }{
+		{"unknown class", "# header\n\nalpha ABI,BOGUS\n", ":3: unknown class \"BOGUS\""},
+		{"repeated class", "# header\n\nbeta RW,RW\n", ":3: class \"RW\" of beta is repeated"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "allowlist.txt")
+			if err := os.WriteFile(path, []byte(tc.data), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			_, err := readFreshnessAllowlist(path)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("readFreshnessAllowlist error = %v, want it to contain %q", err, tc.want)
+			}
+		})
 	}
 }
