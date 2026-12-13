@@ -578,7 +578,16 @@ func AllLanguages() []LangEntry {
 
 // ResolveTagsQuery returns the tags query for a LangEntry, computing an
 // inferred query from grammar symbols on first call if the entry lacks an
-// explicit TagsQuery. The inferred result is cached by language name.
+// explicit TagsQuery. The inferred result is cached by language name
+// together with the entry's registration generation (LangEntry.gen), and
+// only stored when that generation is still the generation currently
+// registered for the name (generationIsCurrent): a hit requires a
+// non-zero gen matching the cached gen, so it makes no loader call. An
+// entry that never went through Register (gen 0) is therefore neither
+// served from nor stored in the cache and is recomputed on each call,
+// and a stale copy taken before a re-registration is likewise a miss —
+// it recomputes against its own loader and cannot store over the current
+// registration's cache entry. A missing language is not cached either.
 // This may trigger grammar loading for languages without an explicit TagsQuery.
 func ResolveTagsQuery(entry LangEntry) string {
 	if q := strings.TrimSpace(entry.TagsQuery); q != "" {
