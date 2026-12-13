@@ -1,8 +1,11 @@
 package luapattern
 
 import (
+	"fmt"
+	"math/rand"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCompileUppercaseClassesAndNonGreedy(t *testing.T) {
@@ -222,21 +225,266 @@ func TestCompileDashAfterEscapeInClassIsLiteral(t *testing.T) {
 	}
 }
 
-func TestCompileRangeEndingInEscapeInClassIsError(t *testing.T) {
-	// A '-' inside a character class that is followed by '%' would
-	// end a range in an escape. Compiling it silently would change
-	// the set (for example [0-%9] would become the range 0-9), so
-	// it is rejected instead. A '-' that directly follows an escape
-	// is still a literal; see TestCompileDashAfterEscapeInClassIsLiteral.
-	for _, pattern := range []string{`[0-%9]`, `[9-%b]`, `[A-%f]`, `[%b%z--%0]`} {
-		rx, err := Compile(pattern)
-		if err == nil {
-			t.Errorf("Compile(%q) = %s, want error", pattern, rx)
+func TestCompileBracketClassExactSets(t *testing.T) {
+	// Each class must match exactly the stated set over ASCII
+	// (bytes 0-127). The sets follow Lua 5.1 lstrlib.c
+	// matchbracketclass: a range ends at the raw byte after '-'
+	// (which may be '%' itself, leaving the next character as a
+	// new item), a '-' at the start or end of the class or right
+	// after a finished range or an escape is a literal minus, and
+	// a range whose lower end is above its upper end is empty.
+	isDigit := func(c byte) bool { return c >= '0' && c <= '9' }
+	isAlpha := func(c byte) bool {
+		return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+	}
+	tests := []struct {
+		pattern string
+		want    func(byte) bool
+	}{
+		{`[-%d]`, func(c byte) bool { return c == '-' || isDigit(c) }},
+		{`[^-%d]`, func(c byte) bool { return c != '-' && !isDigit(c) }},
+		{`[a-z-%d]`, func(c byte) bool {
+			return (c >= 'a' && c <= 'z') || c == '-' || isDigit(c)
+		}},
+		{`[a-zA-Z0-9-%.]`, func(c byte) bool {
+			return isAlpha(c) || isDigit(c) || c == '-' || c == '.'
+		}},
+		// Ranges ending at '%': the range is empty and the
+		// character after '%' is a new literal item.
+		{`[0-%9]`, func(c byte) bool { return c == '9' }},
+		{`[9-%b]`, func(c byte) bool { return c == 'b' }},
+		{`[A-%f]`, func(c byte) bool { return c == 'f' }},
+		{`[%b%z--%0]`, func(c byte) bool { return c == 'b' || c == 0 || c == '0' }},
+		{`[%0-9]`, func(c byte) bool { return c == '0' || c == '-' || c == '9' }},
+		{`[%b-d]`, func(c byte) bool { return c == 'b' || c == '-' || c == 'd' }},
+		{`[a%-z]`, func(c byte) bool { return c == 'a' || c == '-' || c == 'z' }},
+		{`[%a-]`, func(c byte) bool { return isAlpha(c) || c == '-' }},
+		{`[%--%-]`, func(c byte) bool { return c == '-' }},
+		{`[^%0-9]`, func(c byte) bool { return c != '0' && c != '-' && c != '9' }},
+		{`[]]`, func(c byte) bool { return c == ']' }},
+		{`[]a]`, func(c byte) bool { return c == ']' || c == 'a' }},
+		{`[^]]`, func(c byte) bool { return c != ']' }},
+		{`[a-]`, func(c byte) bool { return c == 'a' || c == '-' }},
+		{`[-a]`, func(c byte) bool { return c == '-' || c == 'a' }},
+		{`[z-a]`, func(byte) bool { return false }},
+	}
+	for _, tt := range tests {
+		rx, err := Compile("^" + tt.pattern + "$")
+		if err != nil {
+			t.Errorf("Compile(%q): %v", "^"+tt.pattern+"$", err)
 			continue
 		}
-		if !strings.Contains(err.Error(), "range cannot end in an escape") {
-			t.Errorf("Compile(%q) error = %q, want it to say a range cannot end in an escape", pattern, err)
+		var diffs []int
+		for c := 0; c < 128; c++ {
+			if got := rx.MatchString(string([]byte{byte(c)})); got != tt.want(byte(c)) {
+				diffs = append(diffs, c)
+			}
 		}
+		if len(diffs) > 0 {
+			t.Errorf("Compile(%q) (%s) differs from the wanted set on %d ASCII bytes, first: %v",
+				"^"+tt.pattern+"$", rx, len(diffs), diffs[:min(len(diffs), 16)])
+		}
+	}
+
+	// The pattern from the review: it must compile (so a query
+	// using it compiles) and match strings of minus and digits.
+	rx, err := Compile(`^[-%d]+$`)
+	if err != nil {
+		t.Fatalf("Compile(%q): %v", `^[-%d]+$`, err)
+	}
+	for _, input := range []string{"-12", "3-4", "-", "42"} {
+		if !rx.MatchString(input) {
+			t.Errorf("Compile(%q).MatchString(%q) = false, want true", `^[-%d]+$`, input)
+		}
+	}
+	for _, input := range []string{"", "a", "1a", "-a"} {
+		if rx.MatchString(input) {
+			t.Errorf("Compile(%q).MatchString(%q) = true, want false", `^[-%d]+$`, input)
+		}
+	}
+}
+
+// lua51MatchClass ports match_class in C/lstrlib.c (Lua 5.1): it
+// reports whether byte c (0-127 here) matches the class selected by
+// cl, where cl is the byte after a '%' in a bracket class.
+func lua51MatchClass(c, cl int) bool {
+	lower := cl
+	if cl >= 'A' && cl <= 'Z' {
+		lower = cl + 32
+	}
+	isAlpha := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+	isDigit := c >= '0' && c <= '9'
+	var res bool
+	switch lower {
+	case 'a':
+		res = isAlpha
+	case 'c':
+		res = c < 32 || c == 127
+	case 'd':
+		res = isDigit
+	case 'l':
+		res = c >= 'a' && c <= 'z'
+	case 'p':
+		res = c > 32 && c < 127 && !isAlpha && !isDigit
+	case 's':
+		res = c == ' ' || (c >= '\t' && c <= '\r')
+	case 'u':
+		res = c >= 'A' && c <= 'Z'
+	case 'w':
+		res = isAlpha || isDigit
+	case 'x':
+		res = isDigit || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+	case 'z':
+		res = c == 0
+	default:
+		return cl == c
+	}
+	if cl >= 'a' && cl <= 'z' {
+		return res
+	}
+	return !res
+}
+
+// lua51ClassEnd ports classEnd in C/lstrlib.c (Lua 5.1) for a class
+// starting at s[0] == '[': it returns the index of the closing ']',
+// or -1 when the class is unterminated.
+func lua51ClassEnd(s string) int {
+	p := 1
+	if p < len(s) && s[p] == '^' {
+		p++
+	}
+	for {
+		if p >= len(s) {
+			return -1
+		}
+		c := s[p]
+		p++
+		if c == '%' {
+			if p >= len(s) {
+				return -1
+			}
+			p++
+		}
+		if p >= len(s) {
+			return -1
+		}
+		if s[p] == ']' {
+			return p
+		}
+	}
+}
+
+// lua51MatchBracketClass ports matchbracketclass in C/lstrlib.c
+// (Lua 5.1): it reports whether byte c matches the bracket class in
+// s, whose closing ']' is at index ec.
+func lua51MatchBracketClass(c int, s string, ec int) bool {
+	sig := true
+	p := 0
+	if s[p+1] == '^' {
+		sig = false
+		p++
+	}
+	for p++; p < ec; p++ {
+		if s[p] == '%' {
+			p++
+			if lua51MatchClass(c, int(s[p])) {
+				return sig
+			}
+		} else if s[p+1] == '-' && p+2 < ec {
+			p += 2
+			if int(s[p-2]) <= c && c <= int(s[p]) {
+				return sig
+			}
+		} else if int(s[p]) == c {
+			return sig
+		}
+	}
+	return !sig
+}
+
+func TestCompileBracketClassesAgainstLua51Oracle(t *testing.T) {
+	// Deadline: the whole generation/comparison must finish well
+	// inside it, or the test fails rather than hanging.
+	deadline := time.Now().Add(60 * time.Second)
+
+	inputs := make([]string, 128)
+	for c := 0; c < 128; c++ {
+		inputs[c] = string([]byte{byte(c)})
+	}
+
+	// Alphabet of '%', '-', '^', ']', letters, digits, class
+	// letters and punctuation. '%' and '-' are repeated so that
+	// escapes and ranges are common; ']' and '^' are repeated
+	// less often because they usually end or negate the class.
+	const alphabet = "%%%%%------]]^^^" +
+		"abcdefghijklmnopqrstuvwxyz" +
+		"ABCDEFGHIJKLMNOPQRSTUVWXYZ" +
+		"0123456789" +
+		"._+*?(){}|$/!#@~=:;,<>\\[]\"'"
+
+	rng := rand.New(rand.NewSource(20261213))
+	const wantCompared = 20000
+	const maxGenerated = 200000
+	compared := 0
+	generated := 0
+	differed := 0
+	var examples []string
+	for compared < wantCompared && generated < maxGenerated {
+		generated++
+		var class strings.Builder
+		class.WriteByte('[')
+		if rng.Intn(4) == 0 {
+			class.WriteByte('^')
+		}
+		for n := 1 + rng.Intn(7); n > 0; n-- {
+			class.WriteByte(alphabet[rng.Intn(len(alphabet))])
+		}
+		class.WriteByte(']')
+		s := class.String()
+
+		// Only classes the oracle can read as one whole class
+		// (its closing ']' is the last character) are compared.
+		ec := lua51ClassEnd(s)
+		if ec != len(s)-1 {
+			continue
+		}
+		compared++
+		rx, err := Compile("^" + s + "$")
+		if err != nil {
+			differed++
+			if len(examples) < 10 {
+				examples = append(examples, fmt.Sprintf("%q: Compile error %v", s, err))
+			}
+			continue
+		}
+		classDiffs := 0
+		for c := 0; c < 128; c++ {
+			want := lua51MatchBracketClass(c, s, ec)
+			if got := rx.MatchString(inputs[c]); got != want {
+				classDiffs++
+				if len(examples) < 10 {
+					examples = append(examples,
+						fmt.Sprintf("%q (%s): byte %d got %v want %v", s, rx, c, got, want))
+				}
+			}
+		}
+		if classDiffs > 0 {
+			differed++
+		}
+		if compared%512 == 0 && time.Now().After(deadline) {
+			t.Fatalf("deadline exceeded after %d generated classes (%d compared, %d differed)",
+				generated, compared, differed)
+		}
+	}
+	t.Logf("compared %d classes (%d generated), %d differed", compared, generated, differed)
+	if compared < wantCompared {
+		t.Fatalf("only %d classes compared, want at least %d (generated %d)", compared, wantCompared, generated)
+	}
+	if differed > 0 {
+		for _, ex := range examples {
+			t.Error(ex)
+		}
+		t.Fatalf("%d of %d compared classes differed from the Lua 5.1 oracle", differed, compared)
 	}
 }
 

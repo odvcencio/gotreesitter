@@ -88,6 +88,54 @@ func writeEscape(out *strings.Builder, pattern string, i int, inClass bool) (int
 	return size, nil
 }
 
+// luaClassEnd returns the index of the closing ']' of the character
+// class starting at pattern[start] (which must be '['), or -1 if the
+// class is unterminated. It mirrors classEnd in C/lstrlib.c (Lua 5.1
+// matchbracketclass): after an optional '^', the body is read item by
+// item until the closing ']', the first body character always being an
+// item even if it is ']', and a '%' escapes the following character.
+func luaClassEnd(pattern string, start int) int {
+	p := start + 1
+	if p < len(pattern) && pattern[p] == '^' {
+		p++
+	}
+	for {
+		if p >= len(pattern) {
+			return -1
+		}
+		c := pattern[p]
+		p++
+		if c == '%' {
+			if p >= len(pattern) {
+				return -1
+			}
+			p++
+		}
+		if p >= len(pattern) {
+			return -1
+		}
+		if pattern[p] == ']' {
+			return p
+		}
+	}
+}
+
+// writeClassByte writes one raw byte as a literal character in a Go
+// character class, escaping the bytes that are special there.
+func writeClassByte(out *strings.Builder, c byte) {
+	switch c {
+	case '\\', ']', '^', '-', '[':
+		out.WriteByte('\\')
+		out.WriteByte(c)
+	default:
+		if c < 0x20 || c == 0x7f {
+			fmt.Fprintf(out, `\x%02x`, c)
+		} else {
+			out.WriteByte(c)
+		}
+	}
+}
+
 // Compile translates a Lua pattern into a Go regular expression.
 //
 // Unsupported features (%b, %f, back-references outside a character
@@ -106,60 +154,86 @@ func Compile(pattern string) (*regexp.Regexp, error) {
 		ch := pattern[i]
 		switch ch {
 		case '[':
-			out.WriteByte('[')
-			i++
-			if i < len(pattern) && pattern[i] == '^' {
-				out.WriteByte('^')
-				i++
+			// Lua 5.1 lstrlib.c matchbracketclass reads the class
+			// body item by item (see luaClassEnd for the closing
+			// ']'): "%x" is one item (the class x if x is a class
+			// letter, otherwise the literal character x); otherwise,
+			// if the next character is '-' and at least one more
+			// character follows it before the closing ']', the
+			// item is a range from the current character to that
+			// character taken as a raw byte (so a range may end at
+			// '%' itself, and a range whose lower end is above its
+			// upper end matches nothing); otherwise the item is
+			// the one literal character. Hence a '-' at the start
+			// or end of the class, or right after a finished range
+			// or an escape, is a literal minus: [%0-9] is {0, -, 9}
+			// and [0-%9] is {9}.
+			negated := false
+			bodyStart := i + 1
+			if bodyStart < len(pattern) && pattern[bodyStart] == '^' {
+				negated = true
+				bodyStart++
 			}
-			// Lua treats a ']' that opens the class as a literal.
-			if i < len(pattern) && pattern[i] == ']' {
-				out.WriteString(`\]`)
-				i++
+			ec := luaClassEnd(pattern, i)
+			terminated := ec >= 0
+			if !terminated {
+				ec = len(pattern)
 			}
-			// In Lua a '-' that directly follows a '%' escape in a
-			// class is a literal, not a range operator: [%0-9] is
-			// the set {0, -, 9} and [%b-d] is {b, -, d} (Lua 5.1
-			// lstrlib.c, matchbracketclass). afterEscape tracks
-			// that position so the '-' is emitted as \-.
-			afterEscape := false
-			for ; i < len(pattern) && pattern[i] != ']'; i++ {
-				c := pattern[i]
-				switch c {
-				case '%':
-					n, err := writeEscape(&out, pattern, i+1, true)
+			var body strings.Builder
+			for p := bodyStart; p < ec; {
+				if pattern[p] == '%' {
+					n, err := writeEscape(&body, pattern, p+1, true)
 					if err != nil {
 						return nil, err
 					}
-					i += n
-					afterEscape = true
-				case '\\', '[':
-					out.WriteByte('\\')
-					out.WriteByte(c)
-					afterEscape = false
-				case '-':
-					if afterEscape {
-						out.WriteString(`\-`)
-					} else if i+1 < len(pattern) && pattern[i+1] == '%' {
-						// A '-' that is not after an escape is a range
-						// operator. A range cannot end in an escape:
-						// emitting it would silently change the class
-						// (for example [0-%9] would become the range
-						// 0-9 instead of being rejected), so fail
-						// closed with the usual pattern error.
-						return nil, fmt.Errorf("luapattern: range cannot end in an escape in pattern %q", pattern)
-					} else {
-						out.WriteByte(c)
-					}
-					afterEscape = false
-				default:
-					out.WriteByte(c)
-					afterEscape = false
+					p += 1 + n
+					continue
 				}
+				if p+2 < ec && pattern[p+1] == '-' {
+					lo, hi := pattern[p], pattern[p+2]
+					if lo <= hi {
+						writeClassByte(&body, lo)
+						body.WriteByte('-')
+						writeClassByte(&body, hi)
+					}
+					// A range whose lower end is above its
+					// upper end matches nothing, so it
+					// emits nothing.
+					p += 3
+					continue
+				}
+				writeClassByte(&body, pattern[p])
+				p++
 			}
-			// An unterminated class is left for regexp.Compile to reject.
-			if i < len(pattern) {
+			switch {
+			case !terminated:
+				// An unterminated class is left for
+				// regexp.Compile to reject.
+				out.WriteByte('[')
+				if negated {
+					out.WriteByte('^')
+				}
+				out.WriteString(body.String())
+				i = len(pattern)
+			case body.Len() == 0:
+				// Every item was an empty range, so the
+				// class is empty (or, negated, universal).
+				// Spell that out because "[]" and "[^]"
+				// do not parse as empty classes in Go.
+				if negated {
+					out.WriteString(`[\x00-\x{10FFFF}]`)
+				} else {
+					out.WriteString(`[^\x00-\x{10FFFF}]`)
+				}
+				i = ec
+			default:
+				out.WriteByte('[')
+				if negated {
+					out.WriteByte('^')
+				}
+				out.WriteString(body.String())
 				out.WriteByte(']')
+				i = ec
 			}
 			canQuantify = true
 		case '%':
