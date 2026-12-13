@@ -257,7 +257,10 @@ fi
 
 IMAGE_TAG="gotreesitter-grammargen-cparity:latest"
 TIMESTAMP="$(date +%Y%m%d_%H%M%S)"
-OUT_DIR="$REPO_ROOT/harness_out/grammargen_cparity/${TIMESTAMP}"
+# GTS_CPARITY_OUT_ROOT lets callers (e.g. the focus-targets self-test)
+# redirect output to a private root instead of the shared harness_out.
+CPARITY_OUT_ROOT="${GTS_CPARITY_OUT_ROOT:-$REPO_ROOT/harness_out/grammargen_cparity}"
+OUT_DIR="$CPARITY_OUT_ROOT/${TIMESTAMP}"
 if [[ -n "$LABEL" ]]; then
     OUT_DIR="${OUT_DIR}-${LABEL}"
 fi
