@@ -129,7 +129,7 @@ fields, and node names.
 
 Go is Tier 1 and Own. Its canonical grammar source is
 [go_grammar.go](../grammargen/go_grammar.go), `GoCoreGrammar()`: the text of
-tree-sitter-go's `grammar.json`, with no external token, plus two overlays
+tree-sitter-go's `grammar.json`, with no external token, plus local overlays
 mirrored in the C oracle:
 
 - [Method type parameters](../grammars/patches/tree-sitter-go-method-type-parameters.patch)
@@ -137,6 +137,9 @@ mirrored in the C oracle:
 - [Const groups](../grammars/patches/tree-sitter-go-upstream-grammar-fixes.patch) allow
   the last spec to end without a semicolon or newline before `)`
   (`tree-sitter/tree-sitter-go#206`).
+- [Empty initializers](../grammars/patches/tree-sitter-go-upstream-grammar-fixes.patch)
+  permit `if ; x {}` and `switch ; v.(type) {}` without creating an
+  `initializer` field (`tree-sitter/tree-sitter-go#205`).
 
 The shipped blob is built from that text by `internal/tablebuild`, the port of
 the tree-sitter generator's table builder (release v0.27.1), through the recipe

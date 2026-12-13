@@ -7,6 +7,7 @@ func GoGrammar() *Grammar {
 	g := goUpstreamGrammar(false)
 	applyGoMethodTypeParameters(g)
 	applyGoConstGroupTerminators(g, goTerminator(false))
+	applyGoEmptyInitializers(g)
 	return g
 }
 
@@ -2727,13 +2728,32 @@ func goUpstreamCoreGrammar() *Grammar {
 }
 
 // GoCoreGrammar builds Go's canonical owned grammar: the pinned upstream grammar
-// text plus method type parameter and const group overlays, with no external
+// text plus the local grammar overlays, with no external
 // token and internal/tablebuild enabled.
 func GoCoreGrammar() *Grammar {
 	g := goUpstreamCoreGrammar()
 	applyGoMethodTypeParameters(g)
 	applyGoConstGroupTerminators(g, goTerminator(true))
+	applyGoEmptyInitializers(g)
 	return g
+}
+
+func applyGoEmptyInitializers(g *Grammar) {
+	for _, header := range []struct {
+		name string
+		init int
+	}{
+		{"if_statement", 1},
+		{"expression_switch_statement", 1},
+		{"_type_switch_header", 0},
+	} {
+		prefix := g.Rules[header.name].Children[header.init]
+		field := prefix.Children[0].Children[0]
+		if field.Kind != RuleField || field.Value != "initializer" || field.Children[0].Value != "_simple_statement" {
+			panic("go: unexpected initializer in " + header.name)
+		}
+		field.Children[0] = Optional(field.Children[0])
+	}
 }
 
 func applyGoConstGroupTerminators(g *Grammar, terminator *Rule) {
