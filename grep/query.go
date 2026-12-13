@@ -232,7 +232,7 @@ func computeEdits(results []Result, replacement string, source []byte, lang *got
 		}
 
 		// Apply template substitution.
-		replaced := substituteTemplate(replacement, capTexts, true)
+		replaced := substituteTemplate(replacement, capTexts, codePattern)
 
 		candidates = append(candidates, candidate{
 			startByte: matchStart,

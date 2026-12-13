@@ -1,4 +1,12 @@
 // Package luapattern translates the Lua pattern subset used by tree-sitter queries.
+//
+// Lua matches bytes, whereas this package matches Unicode code
+// points: a non-ASCII character in a pattern or in a character
+// class matches that whole character here, while Lua 5.1 would
+// match its individual bytes, and a pattern that is not valid
+// UTF-8 is rejected. A NUL byte in a character class is accepted
+// here, while Lua 5.1, which reads the pattern as a C string,
+// reports a missing ']'.
 package luapattern
 
 import (
@@ -64,10 +72,14 @@ func writeEscape(out *strings.Builder, pattern string, i int, inClass bool) (int
 		return 0, fmt.Errorf("luapattern: malformed pattern %q (ends with '%%')", pattern)
 	}
 	ch := pattern[i]
+	// Outside a character class, %b, %f and %0-%9 are constructs Go
+	// regular expressions cannot express (balanced match, frontier,
+	// back-reference), so they are errors. Inside a character class Lua
+	// treats them as the literal characters, so "[%0]" matches "0".
 	switch {
-	case ch == 'b' || ch == 'f':
+	case !inClass && (ch == 'b' || ch == 'f'):
 		return 0, fmt.Errorf("luapattern: %%%c is not supported in pattern %q", ch, pattern)
-	case ch >= '1' && ch <= '9':
+	case !inClass && ch >= '0' && ch <= '9':
 		return 0, fmt.Errorf("luapattern: back-reference %%%c is not supported in pattern %q", ch, pattern)
 	}
 	if writeClassEscape(out, ch, inClass) {
@@ -84,77 +96,227 @@ func writeEscape(out *strings.Builder, pattern string, i int, inClass bool) (int
 	return size, nil
 }
 
+// luaClassEnd returns the index of the closing ']' of the character
+// class starting at pattern[start] (which must be '['), or -1 if the
+// class is unterminated. It mirrors classEnd in C/lstrlib.c (Lua 5.1
+// matchbracketclass): after an optional '^', the body is read item by
+// item until the closing ']', the first body character always being an
+// item even if it is ']', and a '%' escapes the following character.
+func luaClassEnd(pattern string, start int) int {
+	p := start + 1
+	if p < len(pattern) && pattern[p] == '^' {
+		p++
+	}
+	for {
+		if p >= len(pattern) {
+			return -1
+		}
+		c := pattern[p]
+		p++
+		if c == '%' {
+			if p >= len(pattern) {
+				return -1
+			}
+			p++
+		}
+		if p >= len(pattern) {
+			return -1
+		}
+		if pattern[p] == ']' {
+			return p
+		}
+	}
+}
+
+// writeClassByte writes one raw byte as a literal character in a Go
+// character class, escaping the bytes that are special there.
+func writeClassByte(out *strings.Builder, c byte) {
+	switch c {
+	case '\\', ']', '^', '-', '[':
+		out.WriteByte('\\')
+		out.WriteByte(c)
+	default:
+		if c < 0x20 || c == 0x7f {
+			fmt.Fprintf(out, `\x%02x`, c)
+		} else {
+			out.WriteByte(c)
+		}
+	}
+}
+
 // Compile translates a Lua pattern into a Go regular expression.
 //
-// Unsupported features (%b, %f, back-references) return an error because Go
-// regular expressions cannot express them.
+// Unsupported features (%b, %f, back-references outside a character
+// class) return an error because Go regular expressions cannot express
+// them. Inside a character class, %b, %f and %0-%9 are literal characters.
 func Compile(pattern string) (*regexp.Regexp, error) {
 	var out strings.Builder
 	// Lua's '.' matches every character, including newline.
 	out.WriteString("(?s)")
+	// canQuantify reports whether the previous token was a single-character
+	// class with no quantifier yet. In Lua, '*', '+', '-' and '?' are
+	// quantifiers only in that position; elsewhere they are literals.
+	canQuantify := false
 
 	for i := 0; i < len(pattern); i++ {
 		ch := pattern[i]
 		switch ch {
 		case '[':
-			out.WriteByte('[')
-			i++
-			if i < len(pattern) && pattern[i] == '^' {
-				out.WriteByte('^')
-				i++
+			// Lua 5.1 lstrlib.c matchbracketclass reads the class
+			// body item by item (see luaClassEnd for the closing
+			// ']'): "%x" is one item (the class x if x is a class
+			// letter, otherwise the literal character x); otherwise,
+			// if the next character is '-' and at least one more
+			// character follows it before the closing ']', the
+			// item is a range from the current character to that
+			// character taken as a raw byte (so a range may end at
+			// '%' itself, and a range whose lower end is above its
+			// upper end matches nothing); otherwise the item is
+			// the one literal character. Hence a '-' at the start
+			// or end of the class, or right after a finished range
+			// or an escape, is a literal minus: [%0-9] is {0, -, 9}
+			// and [0-%9] is {9}.
+			negated := false
+			bodyStart := i + 1
+			if bodyStart < len(pattern) && pattern[bodyStart] == '^' {
+				negated = true
+				bodyStart++
 			}
-			// Lua treats a ']' that opens the class as a literal.
-			if i < len(pattern) && pattern[i] == ']' {
-				out.WriteString(`\]`)
-				i++
+			ec := luaClassEnd(pattern, i)
+			terminated := ec >= 0
+			if !terminated {
+				ec = len(pattern)
 			}
-			for ; i < len(pattern) && pattern[i] != ']'; i++ {
-				c := pattern[i]
-				switch c {
-				case '%':
-					n, err := writeEscape(&out, pattern, i+1, true)
+			var body strings.Builder
+			for p := bodyStart; p < ec; {
+				if pattern[p] == '%' {
+					// Lua 5.1 matchbracketclass in C/lstrlib.c
+					// escapes exactly one byte after '%'. If
+					// that byte starts a multi-byte UTF-8
+					// character and the character is followed
+					// by '-' and at least one more character
+					// before the closing ']', Lua reads a
+					// byte range starting at a continuation
+					// byte, which a Go character class over
+					// whole code points cannot express, so
+					// reject that shape. A '-' that is last
+					// before ']' is a literal in both, and an
+					// escaped ASCII character is one byte in
+					// both, so neither is rejected here.
+					if terminated && p+1 < ec {
+						if _, size := utf8.DecodeRuneInString(pattern[p+1 : ec]); size > 1 {
+							after := p + 1 + size
+							if after+1 < ec && pattern[after] == '-' {
+								return nil, fmt.Errorf("luapattern: range after an escaped non-ASCII character is not supported in pattern %q", pattern)
+							}
+						}
+					}
+					n, err := writeEscape(&body, pattern, p+1, true)
 					if err != nil {
 						return nil, err
 					}
-					i += n
-				case '\\', '[':
-					out.WriteByte('\\')
-					out.WriteByte(c)
-				default:
-					out.WriteByte(c)
+					p += 1 + n
+					continue
 				}
+				if p+2 < ec && pattern[p+1] == '-' {
+					lo, hi := pattern[p], pattern[p+2]
+					if lo <= hi {
+						writeClassByte(&body, lo)
+						body.WriteByte('-')
+						writeClassByte(&body, hi)
+					}
+					// A range whose lower end is above its
+					// upper end matches nothing, so it
+					// emits nothing.
+					p += 3
+					continue
+				}
+				writeClassByte(&body, pattern[p])
+				p++
 			}
-			// An unterminated class is left for regexp.Compile to reject.
-			if i < len(pattern) {
+			switch {
+			case !terminated:
+				// An unterminated class is left for
+				// regexp.Compile to reject.
+				out.WriteByte('[')
+				if negated {
+					out.WriteByte('^')
+				}
+				out.WriteString(body.String())
+				i = len(pattern)
+			case body.Len() == 0:
+				// Every item was an empty range, so the
+				// class is empty (or, negated, universal).
+				// Spell that out because "[]" and "[^]"
+				// do not parse as empty classes in Go.
+				if negated {
+					out.WriteString(`[\x00-\x{10FFFF}]`)
+				} else {
+					out.WriteString(`[^\x00-\x{10FFFF}]`)
+				}
+				i = ec
+			default:
+				out.WriteByte('[')
+				if negated {
+					out.WriteByte('^')
+				}
+				out.WriteString(body.String())
 				out.WriteByte(']')
+				i = ec
 			}
+			canQuantify = true
 		case '%':
 			n, err := writeEscape(&out, pattern, i+1, false)
 			if err != nil {
 				return nil, err
 			}
 			i += n
-		case '-':
-			out.WriteString("*?")
+			// writeEscape rejects %b, %f and %1-%9 outside a class, so a successful escape
+			// here is always a single-character class or literal and may
+			// be quantified. In Lua a quantifier after %b, %f or a
+			// back-reference would be a literal (those items are not
+			// single-character classes), but they never reach this
+			// assignment: Compile returns the error above first.
+			// writeEscape's (count, error) results cannot distinguish
+			// escape kinds, so no per-kind flag is set for them.
+			canQuantify = true
+		case '-', '*', '+', '?':
+			if !canQuantify {
+				out.WriteByte('\\')
+				out.WriteByte(ch)
+				canQuantify = true
+			} else if ch == '-' {
+				out.WriteString("*?")
+				canQuantify = false
+			} else {
+				out.WriteByte(ch)
+				canQuantify = false
+			}
 		case '^':
 			// Only an anchor at the start of the pattern.
 			if i == 0 {
 				out.WriteByte('^')
+				canQuantify = false
 			} else {
 				out.WriteString(`\^`)
+				canQuantify = true
 			}
 		case '$':
 			// Only an anchor at the end of the pattern.
 			if i == len(pattern)-1 {
 				out.WriteByte('$')
+				canQuantify = false
 			} else {
 				out.WriteString(`\$`)
+				canQuantify = true
 			}
 		case '|', '{', '}', '\\':
 			out.WriteByte('\\')
 			out.WriteByte(ch)
+			canQuantify = true
 		default:
 			out.WriteByte(ch)
+			canQuantify = ch != '(' && ch != ')'
 		}
 	}
 
