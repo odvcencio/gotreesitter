@@ -75,6 +75,8 @@ func applyImportGrammarShapeHints(g *Grammar) {
 		// compaction can deterministically choose the primary-expression path.
 		g.BinaryRepeatMode = true
 		g.ExactPrefixStates = 999999
+	case "go":
+		g.CCompatibleParseActions = true
 	case "gomod":
 		// Go module's bracketed retract intervals need the `retract_spec`
 		// reduce lookahead kept distinct through the closing `)` of grouped
