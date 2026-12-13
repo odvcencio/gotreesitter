@@ -25,7 +25,8 @@ FORTRAN_SAFE_LR0_CORE_BUDGET="160000000"
 FORTRAN_SAFE_GENERATE_TIMEOUT="15m"
 
 MODE="all"
-LANGS_CSV="javascript,typescript,tsx,c,c_sharp,cobol,fortran"
+LANGS_SET=0
+LANGS_CSV="css,javascript,typescript,tsx,c,c_sharp,cobol,fortran"
 MEMORY_LIMIT="$DEFAULT_MEMORY_LIMIT"
 CPUS_LIMIT="$DEFAULT_CPUS_LIMIT"
 PIDS_LIMIT="$DEFAULT_PIDS_LIMIT"
@@ -62,9 +63,10 @@ usage() {
 Usage: run_grammargen_focus_targets.sh [options]
 
 Run the high-value grammargen targets only, with safe isolation by default:
-  javascript, typescript, tsx, c, c_sharp, cobol, fortran
-  (css, cpp and cuda stay real-corpus-only via --langs until they have
-  approved grammargen_cgo_parity_floors.json entries; see 2032-1.)
+  css, javascript, typescript, tsx, c, c_sharp, cobol, fortran
+  (css, cpp and cuda stay real-corpus-only until they have approved
+  grammargen_cgo_parity_floors.json entries; css is in the default lane
+  for its real-corpus run, cpp and cuda via --langs; see 2032-1, FU-043.)
 
 Modes:
   all          Run real-corpus parity and direct grammargen-vs-C parity
@@ -160,10 +162,28 @@ supports_cgo_parity() {
   esac
 }
 
+# FU-090: in cgo-only mode with explicit --langs, every requested language
+# must be supported by direct C parity; otherwise the run would silently
+# skip it (125) and could still exit 0 via another language. Mode all and
+# default runs keep the skip (e.g. fortran/css real-corpus-only).
+validate_explicit_cgo_langs() {
+  if [[ "$MODE" != "cgo" || "$LANGS_SET" != "1" ]]; then
+    return 0
+  fi
+  local lang
+  for lang in "${TARGET_LANGS[@]}"; do
+    if ! supports_cgo_parity "$lang"; then
+      echo "error: --mode cgo --langs $lang: $lang is not supported by direct grammargen-vs-C parity" >&2
+      return 2
+    fi
+  done
+  return 0
+}
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --mode) MODE="$2"; shift 2 ;;
-    --langs) LANGS_CSV="$2"; shift 2 ;;
+    --langs) LANGS_CSV="$2"; LANGS_SET=1; shift 2 ;;
     --memory) MEMORY_LIMIT="$2"; MEMORY_SET=1; shift 2 ;;
     --cpus) CPUS_LIMIT="$2"; CPUS_SET=1; shift 2 ;;
     --pids) PIDS_LIMIT="$2"; PIDS_SET=1; shift 2 ;;
@@ -613,6 +633,96 @@ run_focus_self_test() {
     failed=1
   fi
   CGO_MAX_CASES="$saved"
+  # FU-043: css is real-corpus-only; run_cgo_lang must skip it with 125.
+  local css_rc=0
+  set +e
+  run_cgo_lang css >/dev/null 2>&1
+  css_rc=$?
+  set -e
+  if [[ "$css_rc" != "125" ]]; then
+    echo "self-test FAIL: run_cgo_lang css returned $css_rc, want 125" >&2
+    failed=1
+  fi
+  # FU-090: --mode cgo with explicit --langs css,cobol must exit
+  # non-zero naming css, before the phase, even with a stub CGO_RUNNER
+  # in the environment.
+  local stub_dir stub_runner stub_docker_bin fixture_out fixture_rc=0
+  stub_dir="$(mktemp -d "${TMPDIR:-/tmp}/gts-focus-selftest.XXXXXX")"
+  stub_runner="$stub_dir/stub_cgo_runner.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$stub_runner"
+  chmod +x "$stub_runner"
+  # CGO_RUNNER is ignored outside self-test mode, so also put a stub
+  # docker on PATH to keep a validation regression from launching Docker.
+  stub_docker_bin="$stub_dir/bin"
+  mkdir -p "$stub_docker_bin"
+  printf '#!/usr/bin/env bash\necho stub-docker-invoked >&2\nexit 42\n' > "$stub_docker_bin/docker"
+  chmod +x "$stub_docker_bin/docker"
+  set +e
+  fixture_out="$(CGO_RUNNER="$stub_runner" PATH="$stub_docker_bin:$PATH" bash "$SCRIPT_DIR/run_grammargen_focus_targets.sh" --mode cgo --langs css,cobol 2>&1)"
+  fixture_rc=$?
+  set -e
+  rm -rf "$stub_dir"
+  if [[ "$fixture_rc" == "0" ]]; then
+    echo "self-test FAIL: explicit --mode cgo --langs css,cobol exited 0 (css silently skipped): $fixture_out" >&2
+    failed=1
+  elif [[ "$fixture_out" != *"css"* ]]; then
+    echo "self-test FAIL: explicit --mode cgo --langs css,cobol exit $fixture_rc does not name css: $fixture_out" >&2
+    failed=1
+  fi
+  if [[ "$fixture_out" == *"stub-docker-invoked"* ]]; then
+    echo "self-test FAIL: explicit --mode cgo --langs css,cobol invoked stub docker (validation did not stop before the phase): $fixture_out" >&2
+    failed=1
+  fi
+  # RF-2057a: CGO_RUNNER and GTS_FOCUS_SELFTEST_CGO_RUNNER set in the
+  # environment must not replace the real C parity runner in a real
+  # (non-self-test) run. A stub docker first in PATH makes the real
+  # runner fail fast at its image build, proving it was invoked
+  # without running Docker.
+  # The nested run uses a private GTS_CPARITY_OUT_ROOT inside
+  # env_stub_dir, so cleanup deletes only that temp directory. The stub
+  # docker also creates a sentinel in the shared harness_out root,
+  # simulating a concurrent run, which must survive cleanup.
+  local env_stub_dir env_stub_runner env_stub_marker env_docker_bin env_docker_stub env_sentinel_dir
+  local env_cparity_out_root
+  env_sentinel_dir="$REPO_ROOT/harness_out/grammargen_cparity/selftest-concurrent-sentinel.$$"
+  env_stub_dir="$(mktemp -d "${TMPDIR:-/tmp}/gts-focus-selftest-env.XXXXXX")"
+  env_cparity_out_root="$env_stub_dir/cparity_out"
+  rm -rf "$env_sentinel_dir"
+  env_stub_runner="$env_stub_dir/stub_cgo_runner.sh"
+  env_stub_marker="$env_stub_dir/cgo_stub_invoked"
+  printf '#!/usr/bin/env bash\n: >"%s"\nexit 0\n' "$env_stub_marker" > "$env_stub_runner"
+  chmod +x "$env_stub_runner"
+  env_docker_bin="$env_stub_dir/bin"
+  mkdir -p "$env_docker_bin"
+  env_docker_stub="$env_docker_bin/docker"
+  printf '#!/usr/bin/env bash\nmkdir -p "%s"\necho stub-docker-invoked >&2\nexit 42\n' "$env_sentinel_dir" > "$env_docker_stub"
+  chmod +x "$env_docker_stub"
+  set +e
+  fixture_out="$(CGO_RUNNER="$env_stub_runner" GTS_FOCUS_SELFTEST_CGO_RUNNER="$env_stub_runner" GTS_CPARITY_OUT_ROOT="$env_cparity_out_root" PATH="$env_docker_bin:$PATH" bash "$SCRIPT_DIR/run_grammargen_focus_targets.sh" --mode cgo --langs cobol 2>&1)"
+  fixture_rc=$?
+  set -e
+  if [[ -e "$env_stub_marker" ]]; then
+    echo "self-test FAIL: stub CGO runner was invoked by a real run" >&2
+    failed=1
+  fi
+  if [[ "$fixture_rc" == "0" ]]; then
+    echo "self-test FAIL: real run with stub CGO_RUNNER exited 0 without invoking the real runner: $fixture_out" >&2
+    failed=1
+  fi
+  if [[ "$fixture_out" != *"grammargen C parity test"* ]]; then
+    echo "self-test FAIL: real C parity runner was not invoked by a real run with stub CGO_RUNNER: $fixture_out" >&2
+    failed=1
+  fi
+  if [[ "$fixture_out" != *"$env_cparity_out_root"* ]]; then
+    echo "self-test FAIL: nested run did not use private GTS_CPARITY_OUT_ROOT $env_cparity_out_root: $fixture_out" >&2
+    failed=1
+  fi
+  rm -rf "$env_stub_dir"
+  if [[ ! -d "$env_sentinel_dir" ]]; then
+    echo "self-test FAIL: concurrent sentinel $env_sentinel_dir was deleted by cleanup" >&2
+    failed=1
+  fi
+  rm -rf "$env_sentinel_dir"
   if [[ "$failed" == "0" ]]; then
     echo "focus-targets self-test: PASS"
   fi
@@ -833,8 +943,15 @@ run_cgo_phase() {
 }
 
 if [[ "$SELF_TEST" == "1" ]]; then
+  if [[ -n "${GTS_FOCUS_SELFTEST_CGO_RUNNER:-}" ]]; then
+    CGO_RUNNER="$GTS_FOCUS_SELFTEST_CGO_RUNNER"
+  fi
   run_focus_self_test
   exit $?
+fi
+
+if ! validate_explicit_cgo_langs; then
+  exit 2
 fi
 
 if [[ "$JOBS" -gt 1 && "$BUILD_IMAGE" == "1" ]]; then

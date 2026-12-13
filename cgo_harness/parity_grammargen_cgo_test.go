@@ -440,11 +440,9 @@ func TestGrammargenCGOParity(t *testing.T) {
 
 			// Ratchet enforcement. In gate mode a floor is mandatory: a
 			// missing file or entry is unverified, never a pass.
-			if !updateRatchet {
-				floor, err := requireGrammargenCGOFloor(floors, foundFloors, g.name)
-				if err != nil {
-					t.Fatalf("unverified grammargen target %s: %v", g.name, err)
-				}
+			if floor, enforce, err := grammargenCGOGateFloor(updateRatchet, floors, foundFloors, g.name); err != nil {
+				t.Fatalf("unverified grammargen target %s: %v", g.name, err)
+			} else if enforce {
 				enforceGrammargenCGORatchet(t, g.name, floor, metrics)
 			}
 
@@ -1034,32 +1032,13 @@ func importGrammargenSourceFile(path string) (*grammargen.Grammar, error) {
 	}
 }
 
-// isConcreteGrammargenPath reports whether raw names a concrete file path
-// handed to importGrammargenSource by a caller that already resolved it
-// (absolute, or starting with . or ..), as opposed to a root-relative table
-// entry such as "css/src/grammar.json".
-func isConcreteGrammargenPath(raw string) bool {
-	if filepath.IsAbs(raw) {
-		return true
-	}
-	clean := filepath.Clean(raw)
-	first := clean
-	if idx := strings.IndexRune(clean, filepath.Separator); idx >= 0 {
-		first = clean[:idx]
-	}
-	return first == "." || first == ".."
-}
-
+// importGrammargenSource imports a root-relative table entry under the
+// configured root. Callers holding an already-resolved concrete path
+// (for example a locked-C test that verified its repo dir, possibly under
+// a relative GTS_PARITY_REPO_ROOT) must call importGrammargenSourceFile
+// directly instead, so the configured root is not joined a second time
+// (FU-040).
 func importGrammargenSource(g grammargenCGOGrammar) (*grammargen.Grammar, error) {
-	if g.grammar == nil {
-		raw := g.jsonPath
-		if raw == "" {
-			raw = g.jsPath
-		}
-		if raw != "" && isConcreteGrammargenPath(raw) {
-			return importGrammargenSourceFile(raw)
-		}
-	}
 	return importGrammargenSourceAtRoot(g, grammargenCGOConfiguredRoot())
 }
 
@@ -1497,8 +1476,9 @@ func selectGrammargenCGOTargets(filter map[string]bool) ([]grammargenCGOGrammar,
 // will run. Explicit selections are kept whole (a missing floor then fails
 // in gate mode). A default gate run plans only grammars with a valid floor
 // entry and reports the rest as skippedNoFloor: they are never completed or
-// passing (2032-1). A ratchet update without an explicit list is an error
-// before any generation.
+// passing (2032-1). A present but invalid floor entry is an error naming
+// the entry, not a skip (FU-041). A ratchet update without an explicit
+// list is an error before any generation.
 func planGrammargenCGOTargets(filter map[string]bool, floors grammargenCGOFloorFile, foundFloors bool, updateRatchet bool) ([]grammargenCGOGrammar, []string, bool, []string, error) {
 	selected, requested, explicit, err := selectGrammargenCGOTargets(filter)
 	if err != nil {
@@ -1514,9 +1494,13 @@ func planGrammargenCGOTargets(filter map[string]bool, floors grammargenCGOFloorF
 	var plannedNames []string
 	var skipped []string
 	for _, g := range selected {
-		if _, err := requireGrammargenCGOFloor(floors, foundFloors, g.name); err != nil {
+		entry, ok := floors.Metrics[g.name]
+		if !ok {
 			skipped = append(skipped, g.name)
 			continue
+		}
+		if err := validateGrammargenCGOFloorEntry(g.name, entry); err != nil {
+			return nil, nil, false, nil, err
 		}
 		planned = append(planned, g)
 		plannedNames = append(plannedNames, g.name)
@@ -1665,6 +1649,21 @@ func requireGrammargenCGOFloor(floors grammargenCGOFloorFile, found bool, name s
 		return grammargenCGOFloorEntry{}, err
 	}
 	return entry, nil
+}
+
+// grammargenCGOGateFloor resolves the direct gate's mandatory floor
+// (FU-042): in gate mode a missing file, missing entry, or invalid entry
+// is an error with enforce=false; a valid entry returns enforce=true. In
+// ratchet-update mode it never enforces and never errors.
+func grammargenCGOGateFloor(updateRatchet bool, floors grammargenCGOFloorFile, found bool, name string) (floor grammargenCGOFloorEntry, enforce bool, err error) {
+	if updateRatchet {
+		return grammargenCGOFloorEntry{}, false, nil
+	}
+	floor, err = requireGrammargenCGOFloor(floors, found, name)
+	if err != nil {
+		return grammargenCGOFloorEntry{}, false, err
+	}
+	return floor, true, nil
 }
 
 func parseLangFilter(raw string) map[string]bool {

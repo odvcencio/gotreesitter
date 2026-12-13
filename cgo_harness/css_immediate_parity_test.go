@@ -32,7 +32,7 @@ func TestGeneratedCSSImmediateTokenLockedCParity(t *testing.T) {
 	if err := verifyPinnedRepo(repoDir, entry.Commit); err != nil {
 		t.Fatal(err)
 	}
-	grammar, err := importGrammargenSource(grammargenCGOGrammar{jsonPath: filepath.Join(repoDir, "src", "grammar.json")})
+	grammar, err := importGrammargenSourceFile(filepath.Join(repoDir, "src", "grammar.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
