@@ -233,7 +233,7 @@ func TestCompileEscapedNonASCIIClassRange(t *testing.T) {
 	// character before ']', Lua reads a byte range starting at a
 	// continuation byte, which a Go character class over whole
 	// code points cannot express, so Compile rejects it.
-	for _, pattern := range []string{`[%é-z]`, `[%à-%ÿ]`, `^[%é-z]$`, `[^%é-a]`} {
+	for _, pattern := range []string{`[%é-z]`, `[%à-%ÿ]`, `^[%é-z]$`, `[^%é-a]`, `[%😀-z]`} {
 		rx, err := Compile(pattern)
 		if err == nil {
 			t.Errorf("Compile(%q) = %s, want error for range after escaped non-ASCII character", pattern, rx)
@@ -262,11 +262,18 @@ func TestCompileEscapedNonASCIIClassRange(t *testing.T) {
 		{`[a-zà-ÿ]`, "abcdefghijklmnopqrstuvwxyz", "é"},
 		{`[é-ú]`, "", "é"},
 		// 3- and 4-byte characters must compile as whole code
-		// points: `[a-€]` matches every ASCII byte from 'a' to
-		// DEL, and `[%a€]` matches the ASCII letters plus '€'.
+		// points: `[a-€]` and `[a-😀]` match every ASCII byte
+		// from 'a' to DEL (C/lstrlib.c matchbracketclass reads
+		// a range byte by byte, to the first byte of '€'/'😀',
+		// both above DEL), `[%a€]` matches the ASCII letters
+		// plus '€', and `[%😀]` matches no ASCII byte (it
+		// escapes only the first byte of '😀', and the other
+		// bytes are all above DEL).
 		{`[日]`, "", "日"},
 		{`[a-€]`, "abcdefghijklmnopqrstuvwxyz{|}~\x7f", "€"},
+		{`[a-😀]`, "abcdefghijklmnopqrstuvwxyz{|}~\x7f", "😀"},
 		{`[%a€]`, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", "€"},
+		{`[%😀]`, "", "😀"},
 		{`[😀]`, "", "😀"},
 		{`[a😀]`, "a", "😀"},
 		{`[日本]`, "", "日"},
@@ -297,7 +304,7 @@ func TestCompileEscapedNonASCIIClassRange(t *testing.T) {
 	// 5.1 (C/lstrlib.c matchbracketclass) starts a second range
 	// at the continuation byte, where Go would join the upper
 	// end into that character and read '-' as a literal minus.
-	for _, pattern := range []string{`[a-ã-à]`, `[à-é-€]`, `[ã-ÿ-ã]`, `[]-€-ÿ]`} {
+	for _, pattern := range []string{`[a-ã-à]`, `[à-é-€]`, `[ã-ÿ-ã]`, `[]-€-ÿ]`, `[a-😀-z]`} {
 		rx, err := Compile(pattern)
 		if err == nil {
 			t.Errorf("Compile(%q) = %s, want error for range ending in a non-ASCII character followed by another range", pattern, rx)
