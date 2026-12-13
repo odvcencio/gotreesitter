@@ -1,4 +1,12 @@
 // Package luapattern translates the Lua pattern subset used by tree-sitter queries.
+//
+// Lua matches bytes, whereas this package matches Unicode code
+// points: a non-ASCII character in a pattern or in a character
+// class matches that whole character here, while Lua 5.1 would
+// match its individual bytes, and a pattern that is not valid
+// UTF-8 is rejected. A NUL byte in a character class is accepted
+// here, while Lua 5.1, which reads the pattern as a C string,
+// reports a missing ']'.
 package luapattern
 
 import (
@@ -182,6 +190,27 @@ func Compile(pattern string) (*regexp.Regexp, error) {
 			var body strings.Builder
 			for p := bodyStart; p < ec; {
 				if pattern[p] == '%' {
+					// Lua 5.1 matchbracketclass in C/lstrlib.c
+					// escapes exactly one byte after '%'. If
+					// that byte starts a multi-byte UTF-8
+					// character and the character is followed
+					// by '-' and at least one more character
+					// before the closing ']', Lua reads a
+					// byte range starting at a continuation
+					// byte, which a Go character class over
+					// whole code points cannot express, so
+					// reject that shape. A '-' that is last
+					// before ']' is a literal in both, and an
+					// escaped ASCII character is one byte in
+					// both, so neither is rejected here.
+					if terminated && p+1 < ec {
+						if _, size := utf8.DecodeRuneInString(pattern[p+1 : ec]); size > 1 {
+							after := p + 1 + size
+							if after+1 < ec && pattern[after] == '-' {
+								return nil, fmt.Errorf("luapattern: range after an escaped non-ASCII character is not supported in pattern %q", pattern)
+							}
+						}
+					}
 					n, err := writeEscape(&body, pattern, p+1, true)
 					if err != nil {
 						return nil, err

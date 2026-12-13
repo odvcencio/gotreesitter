@@ -225,6 +225,71 @@ func TestCompileDashAfterEscapeInClassIsLiteral(t *testing.T) {
 	}
 }
 
+func TestCompileEscapedNonASCIIClassRange(t *testing.T) {
+	// Lua 5.1 matchbracketclass (C/lstrlib.c) escapes exactly one
+	// byte after '%'. When that byte starts a multi-byte UTF-8
+	// character and the character is followed by '-' and another
+	// character before ']', Lua reads a byte range starting at a
+	// continuation byte, which a Go character class over whole
+	// code points cannot express, so Compile rejects it.
+	for _, pattern := range []string{`[%é-z]`, `[%à-%ÿ]`, `^[%é-z]$`, `[^%é-a]`} {
+		rx, err := Compile(pattern)
+		if err == nil {
+			t.Errorf("Compile(%q) = %s, want error for range after escaped non-ASCII character", pattern, rx)
+			continue
+		}
+		if !strings.Contains(err.Error(), "range after an escaped non-ASCII character is not supported") {
+			t.Errorf("Compile(%q) error = %q, want range-after-escaped-non-ASCII error", pattern, err)
+		}
+		if !strings.Contains(err.Error(), pattern) {
+			t.Errorf("Compile(%q) error = %q, want it to name the pattern", pattern, err)
+		}
+	}
+
+	// Without that shape the class keeps its previous behaviour:
+	// the escaped character is a whole Unicode code point here.
+	// ascii is the exact set of ASCII bytes (0-127) matched by
+	// the anchored class.
+	allowed := []struct {
+		pattern string
+		ascii   string
+	}{
+		{`[%é]`, ""},
+		{`[%é-]`, "-"},
+		{`[a%é]`, "a"},
+	}
+	for _, tc := range allowed {
+		rx, err := Compile(`^` + tc.pattern + `$`)
+		if err != nil {
+			t.Errorf("Compile(%q): %v", tc.pattern, err)
+			continue
+		}
+		var got []byte
+		for c := 0; c < 128; c++ {
+			if rx.MatchString(string([]byte{byte(c)})) {
+				got = append(got, byte(c))
+			}
+		}
+		if string(got) != tc.ascii {
+			t.Errorf("Compile(%q) matches ASCII %q, want %q (regexp %s)", tc.pattern, got, tc.ascii, rx)
+		}
+		if !rx.MatchString("é") {
+			t.Errorf("Compile(%q) does not match %q (regexp %s)", tc.pattern, "é", rx)
+		}
+	}
+
+	// [é-z] without '%' is not the shape above and keeps its
+	// previous behaviour exactly: Compile already rejected it
+	// before this change (the bytewise range from 0xA9 down to
+	// 'z' is empty, leaving a lone 0xC3 byte that regexp rejects
+	// as invalid UTF-8), so it must not gain the new error above.
+	if rx, err := Compile(`[é-z]`); err == nil {
+		t.Errorf("Compile(%q) = %s, want previous invalid-UTF-8 error", `[é-z]`, rx)
+	} else if strings.Contains(err.Error(), "range after an escaped non-ASCII character") {
+		t.Errorf("Compile(%q) error = %q, want previous error, not the escaped-non-ASCII range error", `[é-z]`, err)
+	}
+}
+
 func TestCompileBracketClassExactSets(t *testing.T) {
 	// Each class must match exactly the stated set over ASCII
 	// (bytes 0-127). The sets follow Lua 5.1 lstrlib.c
@@ -479,6 +544,112 @@ func TestCompileBracketClassesAgainstLua51Oracle(t *testing.T) {
 	t.Logf("compared %d classes (%d generated), %d differed", compared, generated, differed)
 	if compared < wantCompared {
 		t.Fatalf("only %d classes compared, want at least %d (generated %d)", compared, wantCompared, generated)
+	}
+	if differed > 0 {
+		for _, ex := range examples {
+			t.Error(ex)
+		}
+		t.Fatalf("%d of %d compared classes differed from the Lua 5.1 oracle", differed, compared)
+	}
+}
+
+func TestCompileBracketClassesNonASCIIAgainstLua51Oracle(t *testing.T) {
+	// Deadline: the whole generation/comparison must finish well
+	// inside it, or the test fails rather than hanging.
+	deadline := time.Now().Add(60 * time.Second)
+
+	inputs := make([]string, 128)
+	for c := 0; c < 128; c++ {
+		inputs[c] = string([]byte{byte(c)})
+	}
+
+	// Same ASCII alphabet as
+	// TestCompileBracketClassesAgainstLua51Oracle, plus the
+	// non-ASCII pieces é, à, ÿ and 日 (as UTF-8 bytes) among the
+	// class items, plain and after '%' and repeated so that
+	// escapes of a multi-byte character followed by '-' are
+	// common. The oracle below works on the class bytes, as Lua
+	// 5.1 does.
+	const alphabet = "%%%%%------]]^^^" +
+		"abcdefghijklmnopqrstuvwxyz" +
+		"ABCDEFGHIJKLMNOPQRSTUVWXYZ" +
+		"0123456789" +
+		"._+*?(){}|$/!#@~=:;,<>\\[]\"'"
+	pieces := make([]string, 0, len(alphabet)+24)
+	for i := 0; i < len(alphabet); i++ {
+		pieces = append(pieces, alphabet[i:i+1])
+	}
+	for _, piece := range []string{"é", "à", "ÿ", "日"} {
+		for r := 0; r < 3; r++ {
+			pieces = append(pieces, piece, "%"+piece)
+		}
+	}
+
+	rng := rand.New(rand.NewSource(20261213))
+	const wantCompared = 10000
+	const maxGenerated = 400000
+	compared := 0
+	generated := 0
+	rejected := 0
+	differed := 0
+	nonASCIICompared := 0
+	var examples []string
+	for compared < wantCompared && generated < maxGenerated {
+		generated++
+		if generated%512 == 0 && time.Now().After(deadline) {
+			t.Fatalf("deadline exceeded after %d generated classes (%d compared, %d rejected by Compile, %d differed)",
+				generated, compared, rejected, differed)
+		}
+		var class strings.Builder
+		class.WriteByte('[')
+		if rng.Intn(4) == 0 {
+			class.WriteByte('^')
+		}
+		for n := 1 + rng.Intn(7); n > 0; n-- {
+			class.WriteString(pieces[rng.Intn(len(pieces))])
+		}
+		class.WriteByte(']')
+		s := class.String()
+
+		// Only classes the oracle can read as one whole class
+		// (its closing ']' is the last character) are considered.
+		ec := lua51ClassEnd(s)
+		if ec != len(s)-1 {
+			continue
+		}
+		rx, err := Compile("^" + s + "$")
+		if err != nil {
+			rejected++
+			continue
+		}
+		compared++
+		for i := 0; i < len(s); i++ {
+			if s[i] >= 0x80 {
+				nonASCIICompared++
+				break
+			}
+		}
+		classDiffs := 0
+		for c := 0; c < 128; c++ {
+			want := lua51MatchBracketClass(c, s, ec)
+			if got := rx.MatchString(inputs[c]); got != want {
+				classDiffs++
+				if len(examples) < 10 {
+					examples = append(examples,
+						fmt.Sprintf("%q (%s): byte %d got %v want %v", s, rx, c, got, want))
+				}
+			}
+		}
+		if classDiffs > 0 {
+			differed++
+		}
+	}
+	t.Logf("compared %d classes (%d generated), %d rejected by Compile, %d differed, %d compared classes contain a non-ASCII piece", compared, generated, rejected, differed, nonASCIICompared)
+	if compared < wantCompared {
+		t.Fatalf("only %d classes compared, want at least %d (generated %d, rejected by Compile %d)", compared, wantCompared, generated, rejected)
+	}
+	if nonASCIICompared < 500 {
+		t.Fatalf("only %d compared classes contain a non-ASCII piece, want at least 500 (compared %d, generated %d)", nonASCIICompared, compared, generated)
 	}
 	if differed > 0 {
 		for _, ex := range examples {
