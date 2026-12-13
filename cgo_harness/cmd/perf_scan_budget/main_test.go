@@ -807,16 +807,23 @@ func TestHardGateRequiresScoreboard(t *testing.T) {
 }
 
 func TestHardGateRequiresScoreboardHelper(t *testing.T) {
-	switch os.Getenv("GTS_PERF_SCAN_BUDGET_HELPER") {
+	// Exercise the real main() wiring, not just requireScoreboardPath:
+	// deleting the requireScoreboardPath call in main must make the
+	// subprocess print a PASS verdict and exit 0, failing the parent.
+	mode := os.Getenv("GTS_PERF_SCAN_BUDGET_HELPER")
+	switch mode {
 	case "":
 		t.Skip("helper only runs as a subprocess")
-	case "hard-only-without-scoreboard":
-		requireScoreboardPath("", true, false)
-	case "hard-only-whitespace-scoreboard":
-		requireScoreboardPath("  \t ", true, false)
+	case "hard-only-without-scoreboard", "hard-only-whitespace-scoreboard":
 	default:
-		t.Fatalf("unknown helper mode %q", os.Getenv("GTS_PERF_SCAN_BUDGET_HELPER"))
+		t.Fatalf("unknown helper mode %q", mode)
 	}
+	budgetPath := filepath.Join("..", "..", "perf_scan", "perf_ratio_budgets.json")
+	os.Args = []string{os.Args[0], "-budget", budgetPath, "-hard-gate-only"}
+	if mode == "hard-only-whitespace-scoreboard" {
+		os.Args = append(os.Args, "-scoreboard", "  \t ")
+	}
+	main()
 }
 
 func TestHardGateRequireAllWithLanguageFilter(t *testing.T) {
@@ -907,4 +914,48 @@ func TestHardGateDuplicateUnrequestedRowsCannotSatisfyFleetCoverage(t *testing.T
 			t.Fatalf("distinct fleet board must pass, findings: %#v", findings)
 		}
 	})
+
+	t.Run("unnamed row cannot satisfy fleet coverage", func(t *testing.T) {
+		for _, lang := range []string{"", "  "} {
+			s := fleetBoard([]scoreboardLang{validRow("python", "x.py"), validRow(lang, "x.rs")})
+			findings := compareScoreboard(testBudget(), s, opts)
+			if got := renderFindingKeys(findings); !strings.Contains(got, "::scoreboard.language") {
+				t.Fatalf("language %q: findings %q missing unnamed-row failure (%#v)", lang, got, findings)
+			}
+		}
+	})
+}
+
+// FU-062: the non-hard require-all path must still flag a budgeted
+// language omitted from a filtered comparison.
+func TestNonHardRequireAllBudgetLangsWithFilter(t *testing.T) {
+	b := testBudget()
+	b.Languages["python"] = b.Languages["go"]
+	s := testScoreboard(2.5, 0, 0)
+	findings := compareScoreboard(b, s, compareOptions{
+		Languages:             []string{"go"},
+		RequireAllBudgetLangs: true,
+		StrictConfig:          true,
+	})
+	if got := renderFindingKeys(findings); !strings.Contains(got, "python::scoreboard") {
+		t.Fatalf("findings %q missing missing-python failure (%#v)", got, findings)
+	}
+}
+
+// FU-063: a -langs filter naming a language that is neither budgeted
+// nor on the board must not compare nothing and still pass.
+func TestNonHardFilterUnbudgetedMissingLanguage(t *testing.T) {
+	b := testBudget()
+	s := testScoreboard(2.5, 0, 0)
+	findings := compareScoreboard(b, s, compareOptions{
+		Languages:    []string{"pyhton"},
+		StrictConfig: true,
+	})
+	got := renderFindingKeys(findings)
+	if !strings.Contains(got, "pyhton::scoreboard") {
+		t.Fatalf("findings %q missing missing-pyhton failure (%#v)", got, findings)
+	}
+	if !strings.Contains(got, "::compared_languages") {
+		t.Fatalf("findings %q missing compared-languages failure (%#v)", got, findings)
+	}
 }

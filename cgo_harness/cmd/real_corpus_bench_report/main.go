@@ -18,7 +18,7 @@ import (
 var (
 	benchmarkSuffixRE          = regexp.MustCompile(`-\d+$`)
 	benchmarkRunRE             = regexp.MustCompile(`^BenchmarkParityRealCorpusParse(Full|IncrementalSingleByteEdit|IncrementalNoEdit)/([^/\s]+)(?:/|\s|$)`)
-	benchmarkFailureRE         = regexp.MustCompile(`^--- FAIL: BenchmarkParityRealCorpusParse(?:Full|IncrementalSingleByteEdit|IncrementalNoEdit)/([^\s]+)`)
+	benchmarkFailureRE         = regexp.MustCompile(`^--- FAIL: BenchmarkParityRealCorpusParse(?:Full|IncrementalSingleByteEdit|IncrementalNoEdit)/([^/\s]+)`)
 	structuralParityMismatchRE = regexp.MustCompile(`structural parity mismatch before benchmark for ([^/\s:]+)/([^:\s]+):\s*(.*)$`)
 	knownMismatchRE            = regexp.MustCompile(`known mismatch:\s*(.*)$`)
 	gotreesitterTruncatedRE    = regexp.MustCompile(`gotreesitter full ([^/\s:]+)/([^:\s]+) truncated:\s*(.*)$`)
@@ -601,12 +601,73 @@ func parseBenchmarkFile(path string) ([]sample, error) {
 func parseFailureFiles(files []string) ([]failureSummary, error) {
 	seen := map[string]bool{}
 	var failures []failureSummary
+	runLanguagesByDir := map[string]map[string]bool{}
+	runSourceByDir := map[string]string{}
 	for _, path := range files {
-		fileFailures, err := parseFailureFile(path)
+		fileFailures, fileLanguages, err := parseFailureFileAndRunLanguages(path)
 		if err != nil {
 			return nil, err
 		}
+		dir := filepath.Dir(path)
+		if runLanguagesByDir[dir] == nil {
+			runLanguagesByDir[dir] = map[string]bool{}
+		}
+		for _, language := range fileLanguages {
+			runLanguagesByDir[dir][language] = true
+		}
+		if _, ok := runSourceByDir[dir]; !ok || filepath.Base(path) == "container.log" {
+			runSourceByDir[dir] = path
+		}
 		for _, failure := range fileFailures {
+			key := strings.Join([]string{failure.Language, failure.Kind, failure.File, failure.Detail}, "\x00")
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			failures = append(failures, failure)
+		}
+	}
+	// Exit 1 with no FAIL line naming a language anywhere in a
+	// run (a panic or a test timeout) aborts every language in
+	// the run. Apply this once per run over all of the run's
+	// files, not once per file: a sibling log such as
+	// ownership_fixup.log has no FAIL lines but shares the run's
+	// exit_code=1, and must not abort languages that completed
+	// in container.log. explicitAbortReasonForLanguage applies
+	// the same run-level rule at report time.
+	runDirs := make([]string, 0, len(runLanguagesByDir))
+	for dir := range runLanguagesByDir {
+		runDirs = append(runDirs, dir)
+	}
+	sort.Strings(runDirs)
+	for _, dir := range runDirs {
+		sourcePath := runSourceByDir[dir]
+		if siblingMetadataExitCode(sourcePath) != 1 {
+			continue
+		}
+		hasAnyBenchmarkFailure := false
+		for _, failure := range failures {
+			if failure.Kind == readinessBenchmarkRunAborted && failureRunDir(failure) == dir {
+				hasAnyBenchmarkFailure = true
+				break
+			}
+		}
+		if hasAnyBenchmarkFailure {
+			continue
+		}
+		languages := make([]string, 0, len(runLanguagesByDir[dir]))
+		for language := range runLanguagesByDir[dir] {
+			languages = append(languages, language)
+		}
+		sort.Strings(languages)
+		for _, language := range languages {
+			failure := failureSummary{
+				Language: language,
+				Kind:     readinessBenchmarkRunAborted,
+				Detail:   "exit code 1: no benchmark FAIL line named a language",
+				Source:   sourcePath,
+				RunDir:   dir,
+			}
 			key := strings.Join([]string{failure.Language, failure.Kind, failure.File, failure.Detail}, "\x00")
 			if seen[key] {
 				continue
@@ -628,13 +689,22 @@ func parseFailureFiles(files []string) ([]failureSummary, error) {
 }
 
 func parseFailureFile(path string) ([]failureSummary, error) {
+	failures, _, err := parseFailureFileAndRunLanguages(path)
+	return failures, err
+}
+
+func parseFailureFileAndRunLanguages(path string) ([]failureSummary, []string, error) {
 	if strings.EqualFold(filepath.Base(path), "metadata.txt") {
-		return parseMetadataFailureFile(path)
+		failures, err := parseMetadataFailureFile(path)
+		if err != nil {
+			return nil, nil, err
+		}
+		return failures, siblingMetadataLanguages(path), nil
 	}
 
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer f.Close()
 
@@ -643,17 +713,33 @@ func parseFailureFile(path string) ([]failureSummary, error) {
 	lineNo := 0
 	currentSuite := ""
 	currentLanguage := ""
+	siblingExitCode := siblingMetadataExitCode(path)
+	runLanguages := map[string]bool{}
+	for _, language := range siblingMetadataLanguages(path) {
+		runLanguages[language] = true
+	}
 	for scanner.Scan() {
 		lineNo++
 		line := strings.TrimSpace(scanner.Text())
 		if m := benchmarkRunRE.FindStringSubmatch(line); m != nil {
 			currentSuite = m[1]
 			currentLanguage = m[2]
+			runLanguages[m[2]] = true
 			continue
 		}
 		if m := benchmarkFailureRE.FindStringSubmatch(line); m != nil {
 			currentSuite = ""
 			currentLanguage = m[1]
+			runLanguages[m[1]] = true
+			if siblingExitCode == 1 {
+				failures = append(failures, failureSummary{
+					Language: m[1],
+					Kind:     readinessBenchmarkRunAborted,
+					Detail:   "exit code 1: " + line,
+					Source:   fmt.Sprintf("%s:%d", path, lineNo),
+					RunDir:   filepath.Dir(path),
+				})
+			}
 			continue
 		}
 		m := structuralParityMismatchRE.FindStringSubmatch(line)
@@ -770,9 +856,54 @@ func parseFailureFile(path string) ([]failureSummary, error) {
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return nil, nil, fmt.Errorf("%s: %w", path, err)
 	}
-	return failures, nil
+	languages := make([]string, 0, len(runLanguages))
+	for language := range runLanguages {
+		languages = append(languages, language)
+	}
+	sort.Strings(languages)
+	return failures, languages, nil
+}
+
+// siblingMetadataExitCode returns the exit_code recorded in the
+// metadata.txt next to a log file, or 0 when there is none. It lets
+// parseFailureFile attribute a benchmark FAIL line to its run only
+// when the run actually exited 1.
+func siblingMetadataExitCode(path string) int {
+	values, err := parseMetadataFile(filepath.Join(filepath.Dir(path), "metadata.txt"))
+	if err != nil {
+		return 0
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(values["exit_code"]))
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+// siblingMetadataLanguages returns the non-aggregate languages the
+// metadata.txt next to a log file selected for its run.
+func siblingMetadataLanguages(path string) []string {
+	values, err := parseMetadataFile(filepath.Join(filepath.Dir(path), "metadata.txt"))
+	if err != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var languages []string
+	add := func(language string) {
+		language = strings.TrimSpace(language)
+		if language == "" || seen[language] || isAggregateLanguageSelector(language) {
+			return
+		}
+		seen[language] = true
+		languages = append(languages, language)
+	}
+	for _, language := range parseAttemptedLanguagesFromLine(values["command"]) {
+		add(language)
+	}
+	add(metadataLanguage(values))
+	return languages
 }
 
 func firstNoParityCleanFailureFile(language, skipped string) string {
@@ -829,6 +960,14 @@ func parseMetadataFailureFile(path string) ([]failureSummary, error) {
 		if stateError == "" && !wallTimedOut && !oomKilledTrue {
 			return nil, nil
 		}
+	}
+	if exitCode == "1" && stateError == "" && !wallTimedOut && !oomKilledTrue {
+		// One language's test failure exits the whole container 1
+		// while siblings complete. The per-language FAIL lines in
+		// container.log (recorded by parseFailureFile) carry the
+		// abort for the failing language; naming only the first
+		// attempted language here would abort a sibling instead.
+		return nil, nil
 	}
 	language := metadataLanguage(values)
 	if language == "" {
@@ -1165,23 +1304,87 @@ func runResourceAbortReason(r *runResource) string {
 	if r.ExitCode == nil {
 		return "missing completion evidence: no exit_code recorded for the run"
 	}
+	if *r.ExitCode == 1 {
+		// Exit 1 usually means one language's benchmark called
+		// t.Fatalf while sibling languages completed. It is not a
+		// run-wide abort; explicitAbortsForLanguage decides per
+		// language from the run's FAIL lines (or single-language
+		// coverage) instead.
+		return ""
+	}
 	if *r.ExitCode != 0 {
 		return fmt.Sprintf("exit code %d", *r.ExitCode)
 	}
 	return ""
 }
 
-func hasExplicitAbortSignal(r *runResource) bool {
+// explicitAbortReasonForLanguage returns the abort reason a run
+// contributes for one language, or "" when the run does not abort that
+// language. State errors, timeouts, OOM kills and exits other than 1
+// abort every language in the run. Exit 1 aborts
+// only a language the run has a benchmark FAIL line for (or a language
+// the run covers alone), unless no FAIL line in the run names any
+// language, in which case it aborts every language in the run.
+func explicitAbortReasonForLanguage(language string, r *runResource, failures []failureSummary) string {
 	if r == nil {
-		return false
+		return ""
 	}
-	if r.StateError != "" || r.timedOut() {
-		return true
+	if r.StateError != "" || r.timedOut() || (r.OOMKilled != nil && *r.OOMKilled) {
+		return runResourceAbortReason(r)
 	}
-	if r.OOMKilled != nil && *r.OOMKilled {
-		return true
+	if r.ExitCode == nil {
+		// Missing completion evidence cannot qualify a run (see
+		// analyzeBenchRuns), but it is not an explicit abort and
+		// does not block a sibling run that completes.
+		return ""
 	}
-	return r.ExitCode != nil && *r.ExitCode != 0
+	if *r.ExitCode == 1 {
+		if runHasBenchmarkFailureForLanguage(language, r, failures) || runCoversLanguageAlone(language, r) || !runHasAnyBenchmarkFailure(r, failures) {
+			return "exit code 1"
+		}
+		return ""
+	}
+	if *r.ExitCode != 0 {
+		return runResourceAbortReason(r)
+	}
+	return ""
+}
+
+func runHasBenchmarkFailureForLanguage(language string, r *runResource, failures []failureSummary) bool {
+	for _, failure := range failures {
+		if failure.Language != language || failure.Kind != readinessBenchmarkRunAborted {
+			continue
+		}
+		if failureRunDir(failure) == r.SourceDir {
+			return true
+		}
+	}
+	return false
+}
+
+func runHasAnyBenchmarkFailure(r *runResource, failures []failureSummary) bool {
+	for _, failure := range failures {
+		if failure.Kind != readinessBenchmarkRunAborted {
+			continue
+		}
+		if failureRunDir(failure) == r.SourceDir {
+			return true
+		}
+	}
+	return false
+}
+
+func runCoversLanguageAlone(language string, r *runResource) bool {
+	languages := map[string]bool{}
+	for _, lang := range parseAttemptedLanguagesFromLine(r.Command) {
+		if !isAggregateLanguageSelector(lang) {
+			languages[lang] = true
+		}
+	}
+	if len(languages) > 0 {
+		return len(languages) == 1 && languages[language]
+	}
+	return r.Language == language
 }
 
 func benchRunPairingCounts(samples []sample) map[key]int {
@@ -1201,11 +1404,16 @@ func runPairingComplete(language string, samples []sample, expected int) (bool, 
 	}
 	counts := benchRunPairingCounts(samples)
 	for _, suite := range []string{"Full", "IncrementalSingleByteEdit", "IncrementalNoEdit"} {
+		goCount := counts[key{suite: suite, language: language, backend: "gotreesitter"}]
+		cCount := counts[key{suite: suite, language: language, backend: "tree-sitter-c"}]
 		for _, backend := range []string{"gotreesitter", "tree-sitter-c"} {
 			got := counts[key{suite: suite, language: language, backend: backend}]
 			if got < expected {
 				return false, fmt.Sprintf("missing or incomplete %s/%s samples: got %d, want at least %d from a single run", suite, backend, got, expected)
 			}
+		}
+		if goCount != cCount {
+			return false, fmt.Sprintf("unpaired %s samples: got %d gotreesitter and %d tree-sitter-c samples, want equal counts from a single run", suite, goCount, cCount)
 		}
 	}
 	return true, ""
@@ -1359,17 +1567,18 @@ func explicitAbortsForLanguage(language string, samples []sample, resourcesByDir
 	sort.Strings(sampleRuns)
 	for _, runDir := range sampleRuns {
 		resource, ok := resourcesByDir[runDir]
-		if !ok || !hasExplicitAbortSignal(&resource) {
+		if !ok {
 			continue
 		}
-		add(runDir, runResourceAbortReason(&resource), runDir)
+		if reason := explicitAbortReasonForLanguage(language, &resource, failures); reason != "" {
+			add(runDir, reason, runDir)
+		}
 	}
 	for i := range languageResources {
 		resource := &languageResources[i]
-		if !hasExplicitAbortSignal(resource) {
-			continue
+		if reason := explicitAbortReasonForLanguage(language, resource, failures); reason != "" {
+			add(resource.SourceDir, reason, resource.SourceDir)
 		}
-		add(resource.SourceDir, runResourceAbortReason(resource), resource.SourceDir)
 	}
 	for _, failure := range failures {
 		if failure.Language != language || failure.Kind != readinessBenchmarkRunAborted {
@@ -1543,12 +1752,15 @@ func buildLanguageReports(summaries []benchmarkSummary, allSamples []sample, res
 		lr.EditRatio = ratio(lr.EditGoNanos, lr.EditCNanos)
 		lr.NoEditRatio = ratio(lr.NoEditGoNanos, lr.NoEditCNanos)
 		// Readiness must hold in every qualifying run on its own: pooled
-		// medians across runs can mask a failing run. Keep the pooled
-		// medians for diagnostics, but take each lane from the worst
-		// qualifying run (or the pooled value when it is larger), so
-		// each reported ratio still equals its Go/C ns/op values.
+		// medians across runs can mask a failing run (and can even
+		// exceed every run's own ratio). Keep the pooled medians for
+		// diagnostics, but seed each lane from the first qualifying
+		// run and take later lanes only when a later qualifying run
+		// is worse, so each reported ratio still equals its Go/C
+		// ns/op values.
 		// An explicitly aborted run also blocks the verdict; applyBenchRunReadinessOverrides applies that.
 		if analysis.hasIdentifiedRuns && len(analysis.qualifyingRuns) > 0 {
+			fullSeeded, editSeeded, noEditSeeded := false, false, false
 			for _, runDir := range analysis.qualifyingRuns {
 				var runSamples []sample
 				for _, s := range samplesForLanguage {
@@ -1559,24 +1771,27 @@ func buildLanguageReports(summaries []benchmarkSummary, allSamples []sample, res
 				runByKey := summarizeSamplesByKey(runSamples)
 				fullGo := medianMetric(runByKey, "Full", name, "gotreesitter", "ns/op")
 				fullC := medianMetric(runByKey, "Full", name, "tree-sitter-c", "ns/op")
-				if r := ratio(fullGo, fullC); r > lr.FullRatio {
+				if r := ratio(fullGo, fullC); !fullSeeded || r > lr.FullRatio {
 					lr.FullRatio = r
 					lr.FullGoNanos = fullGo
 					lr.FullCNanos = fullC
+					fullSeeded = true
 				}
 				editGo := medianMetric(runByKey, "IncrementalSingleByteEdit", name, "gotreesitter", "ns/op")
 				editC := medianMetric(runByKey, "IncrementalSingleByteEdit", name, "tree-sitter-c", "ns/op")
-				if r := ratio(editGo, editC); r > lr.EditRatio {
+				if r := ratio(editGo, editC); !editSeeded || r > lr.EditRatio {
 					lr.EditRatio = r
 					lr.EditGoNanos = editGo
 					lr.EditCNanos = editC
+					editSeeded = true
 				}
 				noEditGo := medianMetric(runByKey, "IncrementalNoEdit", name, "gotreesitter", "ns/op")
 				noEditC := medianMetric(runByKey, "IncrementalNoEdit", name, "tree-sitter-c", "ns/op")
-				if r := ratio(noEditGo, noEditC); r > lr.NoEditRatio {
+				if r := ratio(noEditGo, noEditC); !noEditSeeded || r > lr.NoEditRatio {
 					lr.NoEditRatio = r
 					lr.NoEditGoNanos = noEditGo
 					lr.NoEditCNanos = noEditC
+					noEditSeeded = true
 				}
 			}
 		}
