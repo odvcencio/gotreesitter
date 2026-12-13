@@ -512,6 +512,250 @@ Same-length edits with unchanged points avoid that shift.
 
 When no edit has occurred, `ParseIncremental` detects the nil-edit on a pointer check and returns without allocating (`TestIncrementalNoEditAllocations` in `roottest/parse` checks this). It returns the old tree itself and adds a handle to it, so releasing the old tree does not invalidate the result.
 
+## Many views of the same files (package overlay)
+
+```go
+package main
+
+import (
+	"fmt"
+
+	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/odvcencio/gotreesitter/overlay"
+)
+
+func main() {
+	lang := grammars.GoLanguage()
+	baseSrc := []byte("package main\n\nfunc greet() string {\n\treturn \"hi\"\n}\n")
+	workerSrcs := [][]byte{
+		[]byte("// worker one\npackage main\n\nfunc greet() string {\n\treturn \"hi\"\n}\n"),
+		[]byte("package main\n\nfunc greetLonger() string {\n\treturn \"hi\" // worker two\n}\n"),
+	}
+
+	base := overlay.New()
+	_ = base.Put("main.go", overlay.Document{Language: lang, Source: baseSrc})
+
+	for _, src := range workerSrcs {
+		view, err := base.Fork() // seals base; one layer per worker
+		if err != nil {
+			panic(err)
+		}
+		_ = view.Put("main.go", overlay.Document{Language: lang, Source: src})
+		tree, err := view.Tree("main.go")
+		if err != nil {
+			panic(err)
+		}
+		ranges, err := view.ChangedRanges("main.go")
+		if err != nil {
+			panic(err)
+		}
+		fmt.Println(tree.RootNode().ChildCount(), ranges)
+		view.Close()
+	}
+	base.Close()
+}
+```
+
+The rules are:
+
+- Trees returned by `Tree` are shared and read-only. Do not `Edit` or
+  `Release` them; call `Tree.Copy` to keep a tree of your own or to
+  change one.
+- `Fork` seals the parent. After forking, the parent's `Put` and
+  `Delete` return `ErrSealed`, and sibling layers are independent of
+  one another.
+- Close each layer when its work is done, and only when no later call
+  will name it as the receiver. A layer keeps its parent alive: a
+  parent's trees are released only when the parent is closed and all
+  of its children are closed, so a child keeps working after its
+  parent is closed. A closed layer keeps its documents and trees
+  while it has open descendants, so a child can still name it as an
+  ancestor.
+- Parsing is lazy. `Put` only stores the source; the first `Tree` call
+  for a document parses it, or derives it from the nearest ancestor
+  version.
+- Deriving a tree collects no leaves for `ChangedRanges`. The
+  per-hunk leaf comparison behind `ChangedRanges` is computed
+  lazily on its first call for a derived view and cached on the
+  entry, so later calls return the cached result. That computation
+  takes a copy of each tree under the entry locks, releases the
+  locks, and walks the copies; if the base entry
+  is no longer usable at that moment, `ChangedRanges` returns one
+  range covering the whole document instead. While a view is open
+  its base tree normally stays usable, because a parent's trees are
+  released only when the parent and all of its children are closed.
+- One parser pool per language is shared by the whole stack: the root
+  layer, every layer forked from it, and a layer returned by `Flatten`
+  from it use the same pooled parsers and share the same `Stats`
+  counters.
+
+The first read of a file parses it once in the layer that set it, and
+every view of an unchanged file shares that tree and parses nothing.
+By default, a changed file is re-parsed incrementally from the base
+tree, reusing the parts the edit did not touch. On the first read of a
+changed file whose base version was never parsed, the base version is
+parsed in full first and the changed version is then parsed
+incrementally from it. A derived tree is what tree-sitter's
+incremental parse produces from the base tree and the edit: for rare
+inputs it differs from a fresh parse of the same bytes while both are
+valid parses, exactly as in the pinned C runtime (differential test
+`TestCcoreIncrementalFreshWitnessMatchesC` in
+`cgo_harness/ccore_incremental_fresh_witness_c_test.go` specifies this
+behaviour for the Make and JavaScript witnesses). Set
+`Options.FreshParse` when a tree must depend on the file's bytes and
+language alone; a fork inherits the option. Reading a changed file
+through `Tree` then costs one full parse of that file.
+`ChangedRanges` and `ChangedRangesSince` also need the other tree,
+so they parse it if nothing has read it yet:
+
+```go
+base := overlay.NewWithOptions(overlay.Options{FreshParse: true})
+_ = base.Put("main.go", overlay.Document{Language: lang, Source: baseSrc})
+view, err := base.Fork() // inherits FreshParse; seals base
+if err != nil {
+	panic(err)
+}
+_ = view.Put("main.go", overlay.Document{Language: lang, Source: editedSrc})
+tree, err := view.Tree("main.go") // a fresh parse of editedSrc
+```
+
+Two fallbacks apply in the default mode: a changed file is not
+derived from a base tree whose root has a syntax error, and if an
+incremental derivation produces a tree with syntax errors, the file
+is parsed in full instead, so a view of a file with syntax errors
+costs a full parse. Hunk detection caps its line window at 2000
+lines and its line edit distance at 256, beyond which the window
+falls back to a single hunk; two edits more than 2000 lines apart in
+one file are derived as one region.
+
+### Promoting a worker's changes
+
+A coordinator keeps one base layer, forks it for each worker, and
+promotes a finished worker's edits onto a fork of the newest base.
+`Document(name)` returns the document visible under name (its
+bytes, language and token source) without parsing, and false when
+the name is not visible or the layer is closed; promotion uses it so
+each file keeps its own language. `ChangedSince` compares
+documents, not trees: a name is reported when visibility, bytes or
+language differ, or when either document has a token source and the
+two are not the same stored entry, and it parses nothing.
+`ChangedSince` and `ChangedRangesSince` return
+`overlay.ErrNotAncestor` when the ancestor is neither the receiver
+nor on its parent chain (see `Parent`), and `overlay.ErrClosed`
+when the receiver is closed. A closed ancestor is accepted as long
+as the receiver is open: a closed layer keeps its documents and
+trees while it has open descendants, so a closed base can still be
+named as the ancestor by its open descendants. Close a layer only
+when no later call will name it as the receiver:
+
+```go
+lang := grammars.GoLanguage()
+baseSrc := []byte("package main\n")
+workerOneSrc := []byte("package main\n\n// worker one\n")
+workerTwoSrc := []byte("package main\n\n// worker two\n")
+
+base := overlay.New()
+_ = base.Put("main.go", overlay.Document{Language: lang, Source: baseSrc})
+
+workerOne, err := base.Fork() // seals base
+if err != nil {
+	panic(err)
+}
+_ = workerOne.Put("main.go", overlay.Document{Language: lang, Source: workerOneSrc})
+
+workerTwo, err := base.Fork()
+if err != nil {
+	panic(err)
+}
+_ = workerTwo.Put("other.go", overlay.Document{Language: lang, Source: workerTwoSrc})
+
+changedOne, err := workerOne.ChangedSince(base)
+if err != nil {
+	panic(err)
+}
+changedTwo, err := workerTwo.ChangedSince(base)
+if err != nil {
+	panic(err)
+}
+
+// Conflict check: no name may appear in both workers' change sets.
+twoChanged := make(map[string]bool, len(changedTwo))
+for _, name := range changedTwo {
+	twoChanged[name] = true
+}
+for _, name := range changedOne {
+	if twoChanged[name] {
+		panic("both workers changed " + name)
+	}
+}
+
+// Apply worker one's documents to a fork of the newest base.
+merged, err := base.Fork()
+if err != nil {
+	panic(err)
+}
+for _, name := range changedOne {
+	doc, ok := workerOne.Document(name)
+	if !ok {
+		_ = merged.Delete(name) // not visible in worker one: it deleted it
+		continue
+	}
+	err = merged.Put(name, doc)
+	if err != nil {
+		panic(err)
+	}
+}
+
+// Report what changed, relative to the base.
+for _, name := range changedOne {
+	if _, ok := merged.Document(name); !ok {
+		continue // a promoted deletion has no document to range over
+	}
+	ranges, err := merged.ChangedRangesSince(base, name)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(name, ranges)
+}
+
+// Promote the newest view to a root layer, then close the old chain
+// (no later call below names any of them as the receiver).
+promoted, err := merged.Flatten()
+if err != nil {
+	panic(err)
+}
+workerOne.Close()
+workerTwo.Close()
+merged.Close()
+base.Close()
+fmt.Println(promoted.Names()) // promoted is independent of the closed chain
+// The caller must Close promoted when its work is done.
+```
+
+`Flatten` walks every name visible through the chain, copies trees
+already built and parses nothing (an unbuilt tree stays lazy), and
+returns a new root layer sharing the parser pools and the `Stats`
+counters of the layers it came from, so `promoted.Parent()` returns
+nil. It leaves `merged` unchanged and does not seal it.
+
+| Method | Cost |
+| --- | --- |
+| `Parent` | Constant. |
+| `ChangedSince(ancestor)` | Compares the bytes of every name put or deleted in the layers between the two; it compares documents, not trees, and parses nothing. |
+| `ChangedRangesSince(ancestor, name)` | Builds both trees if needed. When the receiver's tree was derived incrementally from the ancestor's entry, it takes the incremental route; this can also happen across a chain of two or more layers (when the ancestor is the receiver's parent, it also equals `ChangedRanges(name)`). Otherwise (`Options.FreshParse`, a view parsed in full, or a tree not derived incrementally from that ancestor entry) the node-by-node comparison runs on copies of the two trees, holds no lock while it walks, keeps no memory after it returns, and takes time linear in the size of the two trees, slower than the incremental route (measured about 15 ms per call on a 54 KB Go file). An inserted or removed sibling is reported as that sibling only, not as everything after it. Changed ranges are widened to whole tokens around each changed byte span: a one-value edit in 1.2 MB of minified JSON or JavaScript gives one small range (8 bytes in the measured case). A wide result comes from an edit that changes how the text after it is parsed, such as a deleted quote or comment opener. |
+| `Flatten` | Walks every name visible through the chain, copies trees that are already built, and parses nothing. The result shares the parser pools and `Stats` counters with the layers it came from. |
+
+Equal bytes are not the whole story without `Options.FreshParse`:
+an incremental parse and a fresh parse can differ for rare inputs,
+exactly as in the pinned C runtime
+(`TestCcoreIncrementalFreshWitnessMatchesC`), so two documents with
+equal bytes can still have different trees. Then `ChangedSince`
+does not report the name (it compares documents, not trees), but
+`ChangedRangesSince` still returns ranges. With `FreshParse`, a tree
+depends only on the bytes and the language, so equal bytes give nil
+when the language also matches and neither document has a token
+source.
+
 ## UTF-16 input and editor coordinates
 
 UTF-16 callers can parse Go-native code units or endian-specific byte buffers

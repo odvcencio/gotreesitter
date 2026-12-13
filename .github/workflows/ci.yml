@@ -524,7 +524,7 @@ jobs:
             package_filter: '/grammargen/'
             test_filter: ''
           - name: support
-            package_filter: '/grep$|/taproot($|/)|/internal/(luapattern|benchfixtures|benchorder|grammarpatch|declarationfacts|syntaxfacts|lexrun|lexexact|lexexact/recordscheck|diag|highlightquery)$|/corpuscheck$|/roottest/bench$'
+            package_filter: '/grep$|/taproot($|/)|/internal/(luapattern|benchfixtures|benchorder|grammarpatch|declarationfacts|syntaxfacts|lexrun|lexexact|lexexact/recordscheck|diag|highlightquery)$|/corpuscheck$|/roottest/bench$|/overlay$'
             test_filter: ''
           - name: lexbuild
             package_filter: '/internal/lexbuild$'
@@ -2540,6 +2540,7 @@ jobs:
             "eof|TestSupersededEOFNewlineWitnessesMatchPinnedC|cgo treesitter_c_parity"
             "real-samples|TestSupersededRealSampleMatchesPinnedC|cgo treesitter_c_parity"
             "cpp-certified-core|TestCcoreCppConstevalAndSkippedBytesMatchPinnedC|cgo treesitter_c_parity gts_ccore_test_certify"
+            "overlay-incremental-fresh-witness|TestCcoreIncrementalFreshWitnessMatchesC|cgo treesitter_c_parity gts_ccore_test_certify"
             "overlay-padding-edits|TestCcoreRouteOverlayPaddingEditsMatchC|cgo treesitter_c_parity gts_ccore_test_certify"
             "progress-has-error|TestCcoreProgressHasErrorMatchesC|cgo treesitter_c_parity gts_ccore_test_certify"
           )
