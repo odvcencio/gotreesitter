@@ -407,21 +407,38 @@ func quantifierAdd(left, right rawQuantifier) rawQuantifier {
 
 type captureQuantifiers []rawQuantifier
 
+// growTo extends cq to n entries, each new entry rawQuantifierZero, as C's
+// array_grow_by does in capture_quantifiers_add_for_id (C/query.c:855-857). It
+// avoids append(s, make(...)...): the compiler lowers that form without a
+// temporary only when it does not instrument the build, so under -race it
+// allocated id+1 entries per capture and made compilation allocate
+// quadratically in the number of captures.
+func (cq *captureQuantifiers) growTo(n int) {
+	old := len(*cq)
+	if old >= n {
+		return
+	}
+	if cap(*cq) < n {
+		grown := make(captureQuantifiers, n, max(n, 2*cap(*cq)))
+		copy(grown, *cq)
+		*cq = grown
+		return
+	}
+	*cq = (*cq)[:n]
+	clear((*cq)[old:n])
+}
+
 func (cq *captureQuantifiers) replace(other captureQuantifiers) {
 	*cq = append((*cq)[:0], other...)
 }
 
 func (cq *captureQuantifiers) addForID(id uint16, q rawQuantifier) {
-	if len(*cq) <= int(id) {
-		*cq = append(*cq, make([]rawQuantifier, int(id)+1-len(*cq))...)
-	}
+	cq.growTo(int(id) + 1)
 	(*cq)[id] = quantifierAdd((*cq)[id], q)
 }
 
 func (cq *captureQuantifiers) addAll(other captureQuantifiers) {
-	if len(*cq) < len(other) {
-		*cq = append(*cq, make([]rawQuantifier, len(other)-len(*cq))...)
-	}
+	cq.growTo(len(other))
 	for id, q := range other {
 		(*cq)[id] = quantifierAdd((*cq)[id], q)
 	}
@@ -434,9 +451,7 @@ func (cq *captureQuantifiers) mul(q rawQuantifier) {
 }
 
 func (cq *captureQuantifiers) joinAll(other captureQuantifiers) {
-	if len(*cq) < len(other) {
-		*cq = append(*cq, make([]rawQuantifier, len(other)-len(*cq))...)
-	}
+	cq.growTo(len(other))
 	for id, q := range other {
 		(*cq)[id] = quantifierJoin((*cq)[id], q)
 	}
