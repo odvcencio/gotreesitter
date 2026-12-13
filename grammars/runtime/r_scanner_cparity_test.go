@@ -36,8 +36,10 @@ func TestRScannerCParityRawStringOpenNarrowed(t *testing.T) {
 		{"bracket-low-byte", "r\"" + string(rune(0x0128)), true, '"', ')', 4},
 		{"plain", "r\"(", true, '"', ')', 3},
 		{"rejected", "r\"x", false, 0, 0, 0},
-		// Empty input: the C prefix is EOF (0), neither 'r' nor 'R', so
-		// scan_raw_string_open returns false (C/src/scanner.c:529-532).
+		// Empty input: at EOF C never calls scan_raw_string_open; the
+		// RAW_STRING_OPEN branch needs lookahead 'r' or 'R'
+		// (C/src/scanner.c:837) and the false result comes from the
+		// fallthrough return (C/src/scanner.c:853).
 		{"empty", "", false, 0, 0, 0},
 		// Ends at EOF without a final newline: '[' is the last byte, and
 		// C picks ']' for it and marks the end (C/src/scanner.c:555-562,

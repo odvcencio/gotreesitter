@@ -53,22 +53,30 @@ type LangEntry struct {
 	resolvedHighlightQuery string
 	highlightRawCaptured   bool
 
-	// languageLoaderAbsent records that Register normalized a nil Language
-	// loader to a callable stub returning nil. Once normalized,
-	// entry.Language != nil can no longer distinguish an entry registered
-	// without a loader from one whose loader is present (and may itself
-	// return nil), so callers that must report the absent-loader case
-	// (entry Parse/NewHighlighter, parse-support auditing, outline-owner
-	// caching) test this field instead of only the nil check. An entry
-	// retrieved from the registry and re-registered keeps the flag: its
-	// loader is still the stub.
-	languageLoaderAbsent bool
+	// gen is the registration generation stamped by Register from the
+	// package counter registryGeneration (under registryMu): every
+	// Register call gets a fresh non-zero value, and every copy of an
+	// entry the registry hands out (AllLanguages, DetectLanguage,
+	// DetectLanguageByName, ...) carries it. An entry that was never
+	// registered has gen 0. The name-keyed caches in tags_query_infer.go
+	// and outline_owner.go key validity on gen instead of retaining a
+	// *Language, so a cached value cannot keep a grammar alive after the
+	// loader evicts it, and a stale copy taken before a re-registration
+	// carries the old gen and can neither be served the new result nor
+	// store over it.
+	gen uint64
 }
 
 var registry []LangEntry
 var highlightInheritanceResolved bool
 
-// registryMu guards registry, highlightInheritanceResolved, extIndex, and
+// registryGeneration stamps LangEntry.gen on each Register call. Guarded
+// by registryMu; only ever incremented (wrapping past 0 is skipped in
+// Register so a stamped gen is never 0).
+var registryGeneration uint64
+
+// registryMu guards registry, registryGeneration,
+// highlightInheritanceResolved, extIndex, and
 // extensionAliases. Writers hold Lock(); readers hold RLock(). Never acquire
 // registryMu while calling ensureBuiltinLanguagesRegistered — Register itself
 // acquires the write lock, which would cause a deadlock.
@@ -171,19 +179,28 @@ func Register(entry LangEntry) {
 		// Registered entries must always carry a callable loader so callers
 		// (AuditParseSupport, ParseFilePooled, fence resolution) never panic
 		// on a nil func. A loader returning nil marks the language
-		// unavailable, mirroring a GenerateLanguage failure.
-		entry.languageLoaderAbsent = true
+		// unavailable, mirroring a GenerateLanguage failure. Callers that
+		// must report the absent-loader case test the loader's result for
+		// nil instead of a sticky flag: an entry retrieved from the
+		// registry, given a real loader, and re-registered must work.
 		entry.Language = func() *gotreesitter.Language { return nil }
 	}
 
 	registryMu.Lock()
 	defer registryMu.Unlock()
+	registryGeneration++
+	if registryGeneration == 0 {
+		registryGeneration++
+	}
+	entry.gen = registryGeneration
 	// A replacement entry takes effect immediately (see Register's
-	// contract), so drop any cached outline-owner rules for this name:
-	// they were gated against the previous registration's grammar, if any.
-	// Register previously invalidated only extIndex and highlight
-	// inheritance, leaving outlineOwnerRuleCache untouched.
+	// contract), so drop any cached outline-owner rules and any cached
+	// inferred tags query for this name: they were gated against the
+	// previous registration's grammar, if any. Register previously
+	// invalidated only extIndex and highlight inheritance, leaving
+	// outlineOwnerRuleCache and inferredTagsQueryCache untouched.
 	outlineOwnerRuleCache.Delete(strings.TrimSpace(entry.Name))
+	inferredTagsQueryCache.Delete(strings.TrimSpace(entry.Name))
 	for i := range registry {
 		if registry[i].Name == entry.Name {
 			// Copies returned by AllLanguages and DetectLanguageByName retain the
@@ -579,6 +596,29 @@ func lookupByName(name string) *LangEntry {
 		}
 	}
 	return nil
+}
+
+// currentRegisteredGen returns the generation currently registered for
+// name, or 0 if no entry with that name is registered.
+func currentRegisteredGen(name string) uint64 {
+	registryMu.RLock()
+	defer registryMu.RUnlock()
+	for i := range registry {
+		if strings.TrimSpace(registry[i].Name) == name {
+			return registry[i].gen
+		}
+	}
+	return 0
+}
+
+// generationIsCurrent reports whether gen is the generation currently
+// registered for name. It is the store-side validity check for the
+// gen-keyed tags-query and outline-owner caches: a stale copy of a
+// re-registered entry carries the old gen, so its result must not be
+// stored over the current registration's cache entry, and an entry that
+// was never registered (gen 0) is computed but never cached.
+func generationIsCurrent(gen uint64, name string) bool {
+	return gen != 0 && gen == currentRegisteredGen(name)
 }
 
 // normalizeLinguistKey lowercases and trims input, preserving special

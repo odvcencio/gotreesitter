@@ -67,6 +67,10 @@ func TestRubyScannerCParityHeredocQuotedInvalidByte(t *testing.T) {
 		word []byte
 	}{
 		{"quoted-invalid-byte", string([]byte{'<', '<', '"', 0xff, '"'}), true, []byte{0xff}},
+		// Truncated multi-byte sequence E2 82: on a decode error C sets
+		// lookahead_size = 1 (C/lexer.c:140-142), so each invalid byte is
+		// stored as its own 0xFF byte, exactly as the port does.
+		{"quoted-truncated-utf8", string([]byte{'<', '<', '"', 0xe2, 0x82, '"'}), true, []byte{0xff, 0xff}},
 		// Empty input: the lookahead is not '<' (C/src/scanner.c:1048)
 		// and no open delimiter matches EOF, so no token is found.
 		{"empty", "", false, nil},

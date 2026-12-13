@@ -95,7 +95,7 @@ func EvaluateParseSupport(entry LangEntry, lang *gotreesitter.Language) ParseSup
 // name or the language loader returns nil.
 func ParseSupportFor(name string) (ParseSupport, bool) {
 	for _, entry := range AllLanguages() {
-		if entry.Name != name || entry.Language == nil || entry.languageLoaderAbsent {
+		if entry.Name != name || entry.Language == nil {
 			continue
 		}
 		lang := entry.Language()
@@ -112,11 +112,10 @@ func AuditParseSupport() []ParseSupport {
 	entries := AllLanguages()
 	reports := make([]ParseSupport, 0, len(entries))
 	for _, entry := range entries {
-		if entry.Language == nil || entry.languageLoaderAbsent {
-			reports = append(reports, EvaluateParseSupport(entry, nil))
-			continue
+		var lang *gotreesitter.Language
+		if entry.Language != nil {
+			lang = entry.Language()
 		}
-		lang := entry.Language()
 		reports = append(reports, EvaluateParseSupport(entry, lang))
 	}
 	sort.Slice(reports, func(i, j int) bool {
