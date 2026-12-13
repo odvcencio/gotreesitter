@@ -121,8 +121,8 @@ func OutlineOwnerRules(entry LangEntry) []gotreesitter.OutlineOwnerRule {
 	// to equal the entry's), and a never-registered entry (gen 0) is
 	// computed but not cached. A registration between that check and
 	// the store can leave a value from the older generation in the
-	// cache; such a value is never returned, and the next lookup
-	// replaces it.
+	// cache; such a value is never returned for the current registration,
+	// and the next lookup through the current registration replaces it.
 	if generationIsCurrent(entry.gen, name) {
 		outlineOwnerRuleCache.Store(name, outlineOwnerRuleCacheEntry{gen: entry.gen, rules: gated})
 	}

@@ -66,8 +66,8 @@ type LangEntry struct {
 	// requires the cached gen to equal the entry's. A store checks that
 	// the gen is current when it stores, but a registration between that
 	// check and the store can leave an older generation's value in the
-	// cache; such a value is never returned and the next lookup replaces
-	// it.
+	// cache; such a value is never returned for the current registration,
+	// and the next lookup through the current registration replaces it.
 	gen uint64
 }
 
@@ -589,14 +589,15 @@ func AllLanguages() []LangEntry {
 // cached gen, so it makes no loader call. An entry that never went
 // through Register (gen 0) is therefore neither served from nor
 // stored in the cache and is recomputed on each call, and a stale
-// copy taken before a re-registration is likewise a miss — it
+// copy taken before a re-registration is not served the new
+// result: it hits only a value for its own generation, or
 // recomputes against its own loader. A registration that happens
-// between that check and the store can leave a value from the older
-// generation in the cache; such a value is never returned, because
-// a hit requires the cached generation to equal the entry's, and
-// the next lookup replaces it. A missing language is not cached
-// either. This may trigger grammar loading for languages without
-// an explicit TagsQuery.
+// between that check and the store can leave a value from the older generation
+// in the cache; such a value is never returned for the current registration
+// (a hit needs the cached generation to equal the caller's), and
+// the next lookup through the current registration replaces it.
+// A missing language is not cached either. This may trigger grammar loading
+// for languages without an explicit TagsQuery.
 func ResolveTagsQuery(entry LangEntry) string {
 	if q := strings.TrimSpace(entry.TagsQuery); q != "" {
 		return entry.TagsQuery
@@ -637,7 +638,8 @@ func currentRegisteredGen(name string) uint64 {
 // never cached. A registration between that check and the store can
 // still leave an older generation's value in the cache, but a hit
 // requires the cached generation to equal the entry's, so such a
-// value is never returned and the next lookup replaces it.
+// value is never returned for the current registration, and
+// the next lookup through the current registration replaces it.
 func generationIsCurrent(gen uint64, name string) bool {
 	return gen != 0 && gen == currentRegisteredGen(name)
 }
