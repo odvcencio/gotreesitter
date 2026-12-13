@@ -94,8 +94,8 @@ go run ./cmd/facadegen -check
 | `cgo_harness/` | Separate Go module with C oracle parity, graduation, race, corpus, work-count, and timing harnesses |
 | `cmd/` | User CLIs (`ts2go`, `tsquery`, `grammargen`) and maintainer guard/generation tools (`facadegen`, `v1layout`, `v1guard`, `citestplan`, `ccorecert`, `grammardashboard`, `releasegate`, `benchgate`, `parity_report`) |
 | `taproot/`, `grep/` | Higher-level consumers and DSL front-end harness |
-| `overlay/` | Cheap per-worker views of a set of parsed files (shared base trees, incremental derivation) |
 | `roottest/` | Root-package black-box test packages (`admission`, `bench`, `highlight`, `parse`, `query`) so CI lanes can target them independently; fuzz seed corpora move alongside moved fuzz tests (`cmd/v1layout` checks this) |
+| `overlay/` | Cheap per-worker views of a set of parsed files (shared base trees, incremental derivation) |
 | `cmd/parity_report/parity_report.pgo` | Current profile-guided optimization (PGO) input; CI builds with `-pgo=cmd/parity_report/parity_report.pgo` |
 | `.github/policy/` | Release policy (`release.arb`, `release.test.arb`) evaluated by `.github/workflows/release.yml` |
 | `wasm/` | Browser runtime and `grammargen` WebAssembly targets |
