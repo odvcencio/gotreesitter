@@ -139,7 +139,7 @@ func TestHaskellScannerStateLayoutMatchesC(t *testing.T) {
 }
 
 // Empty input and input without a final newline end each scan quickly, with a
-// timeout (AGENTS.md section 9, item 2).
+// timeout (AGENTS.md section 11, item 2).
 func TestHaskellScannerEmptyAndUnterminatedInput(t *testing.T) {
 	sc := HaskellExternalScanner{}
 	all := make([]bool, hsTokenCount)

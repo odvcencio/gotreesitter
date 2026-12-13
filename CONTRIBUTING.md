@@ -2,7 +2,8 @@
 
 gotreesitter is a pure-Go tree-sitter runtime (module
 `github.com/odvcencio/gotreesitter`). It needs Go 1.22 or newer (see `go.mod`)
-and no C toolchain.
+and no C toolchain. Running the `grammargen` tests or anything in `cgo_harness`
+needs Go 1.25 (see `cgo_harness/go.mod`).
 
 ## Build
 
@@ -30,8 +31,8 @@ host. CI runs the broad suites.
 
 ### Parity runs (Docker)
 
-Correctness and parity checks against the C runtime run in Docker, one
-language per container:
+Grammargen real-corpus parity (a grammargen-built language against the shipped
+blob) runs in Docker, one grammar per container:
 
 ```sh
 bash cgo_harness/docker/run_single_grammar_parity.sh typescript
@@ -71,7 +72,9 @@ bash cgo_harness/docker/run_parity_in_docker.sh --label ci-ccore-json \
 1. Fork the repository and branch from `main`.
 2. Make one focused change. Keep commits small.
 3. Run `gofmt -l .` and `git diff --check`, then the focused tests above.
-4. Push your branch and open a pull request. Fill in
+4. Sign every commit (`git commit -S`); unsigned commits cannot merge. A pull
+   request needs one approving review and resolved review conversations.
+5. Push your branch and open a pull request. Fill in
    [the template](.github/PULL_REQUEST_TEMPLATE.md): what changed, why, which
    tests ran, and what you did not verify.
 
@@ -84,10 +87,17 @@ Every pull request, draft or ready, runs the light tier of
 the root test suite and the tests of every other package without the race
 detector, runs the focused tests, checks the counter ledger, and compares a
 smoke set with pinned C (`parity-cgo`). A change to the certified core or its
-inputs (for example `internal/ccore/`, `ccore_bind.go`, `cgo_harness/`, or
-`grammars/grammar_blobs/`) also runs `ccore-equality-cgo`, and a change to the
-parser-result or C-recovery files also runs the exhaustive comparison with
-pinned C. The required check `build` passes when every job of the tier passes.
+inputs (for example `internal/ccore/`, `internal/engine/`, `cgo_harness/`,
+`testdata/ccore_certificates.json`, or `grammars/grammar_blobs/`) also runs
+`ccore-equality-cgo`, and a change to a C-oracle parity test
+(`cgo_harness/parity_cgo_test.go`, `parity_gate_ratchet_test.go`,
+`parity_glr_cap_pressure_test.go`), the C-oracle pin or vendored oracle
+(`cgo_harness/go.mod`, `cgo_harness/internal/coracle/`), or the certificates
+(`testdata/ccore_certificates.json`, `internal/ccore/certified/`) also runs
+the exhaustive comparison with pinned C. The required check `build` passes
+when every job of the tier passes. A docs-only pull request (root Markdown,
+`docs/`, `LICENSE`, `.github/*.md`) skips the code jobs; `build` passes after
+the whitespace check.
 
 The heavy tier adds the race detector, the other comparisons with pinned C, the
 editor-latency timing gate, and the WebAssembly builds. To run it on a pull
@@ -100,8 +110,9 @@ gh workflow run ci.yml --ref <branch> -f tier=heavy
 
 The nightly run on `main` runs the heavy tier. A release requires a successful
 heavy-tier manual run on the release commit, which also runs the manual-only
-edit-session and editor-latency gates. A heavy-tier failure on `main` opens the
-issue `ci-nightly: heavy tier failed on main`.
+edit-session and editor-latency gates. A failed nightly run opens or updates
+the issue `ci-nightly: heavy tier failed on main`; the next passing nightly
+run closes it.
 [docs/ci-gate-coverage.md](docs/ci-gate-coverage.md) lists every job with its
 tier.
 
@@ -114,9 +125,10 @@ report `ns/op`, `B/op`, and `allocs/op`. Do not commit evidence files, receipts,
 reports, specs, or plans to the repository. Put the numbers in the pull request
 body or attach the files to the pull request.
 
-## Maintainer workflow
+## Rules for every change
 
-The maintainer workflow (lanes, counter ledger, gate presets) is in [AGENTS.md](AGENTS.md).
+[AGENTS.md](AGENTS.md) holds the rules every contributor follows: lanes, the
+counter ledger, and the gate presets.
 
 ## More
 
