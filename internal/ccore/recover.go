@@ -375,6 +375,7 @@ func (p *Parser) recover(version int, lookahead Handle, lastPosition uint32, reu
 			var entry *ActionEntry
 			if p.cachedToken(other.state, other.position.bytes, p.heads[1].lastExternal, &entry) == lookahead && ordinaryRecoveryShift(entry) {
 				p.heads[0].status = headDominated
+				p.recomputeHasError()
 				return
 			}
 		} else if reused && p.parseState(lookahead) == 0 && p.cacheAt < other.position.bytes &&
@@ -384,6 +385,7 @@ func (p *Parser) recover(version int, lookahead Handle, lastPosition uint32, reu
 			// inline and the existing head still owns its unmodified predecessor.
 			p.heads[0].status = headAwaitingSkip
 			p.heads[0].lookaheadWhenPaused = lookahead
+			p.recomputeHasError()
 			return
 		}
 	}
@@ -417,7 +419,12 @@ func (p *Parser) pushSkippedToken(version int, lookahead Handle, join bool) {
 	if p.streamProv != nil && p.symbol(lookahead) != 0 {
 		p.heads[version].streamCursor++
 	}
-	// C/parser.c:1473-1481: the parse has an error when no version is out of error.
+	p.recomputeHasError()
+}
+
+// recomputeHasError is C/parser.c:1473-1481: the parse has an error when
+// no version is out of error.
+func (p *Parser) recomputeHasError() {
 	hasError := true
 	for i := range p.heads {
 		if !p.versionStatus(i).inError {
@@ -485,6 +492,10 @@ func (p *Parser) resolveDeferredSkip(selected Handle, entry *ActionEntry) {
 	if selected&^parseStateBits == h.lookaheadWhenPaused&^parseStateBits &&
 		p.parseState(selected) == p.nodes[p.heads[1].node].state && ordinaryRecoveryShift(entry) {
 		h.status, h.lookaheadWhenPaused = headDominated, 0
+		// Neither head changes between deferral and resolution, so this
+		// recompute repeats the value set at deferral; keep it so every
+		// path that marks a head dominated recomputes in the same way.
+		p.recomputeHasError()
 		return
 	}
 	p.materializeDeferredSkip()
