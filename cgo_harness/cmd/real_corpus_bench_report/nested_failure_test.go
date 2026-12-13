@@ -49,6 +49,7 @@ func TestExitCodeOnePanicAbortsEveryLanguage(t *testing.T) {
 		"command=env GTS_REAL_CORPUS_BENCH_LANGS=c,cpp go test . -count=1\n"
 	r, _ := buildParsedBenchFixtureReport(t, []benchFixtureFileForTest{
 		{rel: run + "/container.log", content: container},
+		{rel: run + "/ownership_fixup.log", content: "chown: changing ownership of '/workspace': Operation not permitted\n"},
 		{rel: run + "/metadata.txt", content: metadata},
 	})
 	for _, language := range []string{"c", "cpp"} {

@@ -619,7 +619,7 @@ func parseFailureFiles(files []string) ([]failureSummary, error) {
 			runSourceByDir[dir] = path
 		}
 		for _, failure := range fileFailures {
-			key := strings.Join([]string{failure.Language, failure.Kind, failure.File, failure.Detail}, "\x00")
+			key := strings.Join([]string{failure.RunDir, failure.Language, failure.Kind, failure.File, failure.Detail}, "\x00")
 			if seen[key] {
 				continue
 			}
@@ -668,7 +668,7 @@ func parseFailureFiles(files []string) ([]failureSummary, error) {
 				Source:   sourcePath,
 				RunDir:   dir,
 			}
-			key := strings.Join([]string{failure.Language, failure.Kind, failure.File, failure.Detail}, "\x00")
+			key := strings.Join([]string{failure.RunDir, failure.Language, failure.Kind, failure.File, failure.Detail}, "\x00")
 			if seen[key] {
 				continue
 			}
@@ -686,11 +686,6 @@ func parseFailureFiles(files []string) ([]failureSummary, error) {
 		return failures[i].Source < failures[j].Source
 	})
 	return failures, nil
-}
-
-func parseFailureFile(path string) ([]failureSummary, error) {
-	failures, _, err := parseFailureFileAndRunLanguages(path)
-	return failures, err
 }
 
 func parseFailureFileAndRunLanguages(path string) ([]failureSummary, []string, error) {
@@ -868,7 +863,7 @@ func parseFailureFileAndRunLanguages(path string) ([]failureSummary, []string, e
 
 // siblingMetadataExitCode returns the exit_code recorded in the
 // metadata.txt next to a log file, or 0 when there is none. It lets
-// parseFailureFile attribute a benchmark FAIL line to its run only
+// parseFailureFileAndRunLanguages attribute a benchmark FAIL line to its run only
 // when the run actually exited 1.
 func siblingMetadataExitCode(path string) int {
 	values, err := parseMetadataFile(filepath.Join(filepath.Dir(path), "metadata.txt"))
@@ -964,7 +959,7 @@ func parseMetadataFailureFile(path string) ([]failureSummary, error) {
 	if exitCode == "1" && stateError == "" && !wallTimedOut && !oomKilledTrue {
 		// One language's test failure exits the whole container 1
 		// while siblings complete. The per-language FAIL lines in
-		// container.log (recorded by parseFailureFile) carry the
+		// container.log (recorded by parseFailureFileAndRunLanguages) carry the
 		// abort for the failing language; naming only the first
 		// attempted language here would abort a sibling instead.
 		return nil, nil
