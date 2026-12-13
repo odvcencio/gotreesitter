@@ -306,10 +306,17 @@ func TestTreeEditOverlayRouteMatchesCoreRouteAcrossGrammars(t *testing.T) {
 	// Otherwise a worker orphaned by the deadline would keep editing
 	// trees and moving the global core-route counters into later
 	// tests. done is buffered, so the stopped worker's final send
-	// cannot block this wait.
+	// cannot block this wait. The wait itself is bounded: a worker
+	// stuck inside one edit never observes stop between edits, so an
+	// unbounded join would hang until go test's -timeout with no
+	// useful message.
 	defer func() {
 		stop.Store(true)
-		<-workerDone
+		select {
+		case <-workerDone:
+		case <-time.After(30 * time.Second):
+			t.Errorf("TestTreeEditOverlayRouteMatchesCoreRouteAcrossGrammars: route worker did not stop within 30s after the stop flag was set; it is stuck inside an edit and is still editing trees and moving the core-route counters")
+		}
 	}()
 	go func() {
 		defer close(workerDone)
@@ -699,10 +706,17 @@ func TestTreeEditOverlayRouteMatchesCoreRouteTwoEdits(t *testing.T) {
 	// Otherwise a worker orphaned by the deadline would keep editing
 	// trees and moving the global core-route counters into later
 	// tests. done is buffered, so the stopped worker's final send
-	// cannot block this wait.
+	// cannot block this wait. The wait itself is bounded: a worker
+	// stuck inside one edit never observes stop between edits, so an
+	// unbounded join would hang until go test's -timeout with no
+	// useful message.
 	defer func() {
 		stop.Store(true)
-		<-workerDone
+		select {
+		case <-workerDone:
+		case <-time.After(30 * time.Second):
+			t.Errorf("TestTreeEditOverlayRouteMatchesCoreRouteTwoEdits: route worker did not stop within 30s after the stop flag was set; it is stuck inside an edit and is still editing trees and moving the core-route counters")
+		}
 	}()
 	go func() {
 		defer close(workerDone)
