@@ -1,11 +1,11 @@
 # W5 real-code edit gate
 
-Every code PR that changes engine source runs `editor_latency` in the required
-CI `build` aggregate, as one job per language. While `.github/ccore-unrouted`
-exists, a PR that changes only `internal/ccore`, its harness tests or
-documentation skips the job (`.github/scripts/editor_latency_scope.sh`); the
-`build` gate then requires the job to be skipped, and otherwise requires a
-successful job for every language in `fixtures.json`.
+In the heavy CI tier (a pull request labelled `ci:full`, or a manual run),
+`editor_latency` runs as one job per language, and the `build` aggregate
+requires a successful job for every language in `fixtures.json`. The scope
+rule `.github/scripts/editor_latency_scope.sh` can skip the job only while
+the marker `.github/ccore-unrouted` exists; the repository has no such
+marker, so the rule skips nothing.
 Trusted repository heads use the configured `GTS_RUNNER_LABELS` pool when
 available. Fork heads use disposable GitHub-hosted Linux runners. The job
 requires complete paired evidence on the selected runner. Configure a runner
@@ -118,5 +118,4 @@ its cause remains reviewable. A correctness or resource failure leaves its logs
 on the runner and blocks the job before timing.
 
 The generated-fixture `TestW5EditorLatencyGate` and manual slow-tier job remain
-independent gates. This timing gate does not change their ceilings, the engine
-allowlists, the global default, or the existing fleet performance gates.
+independent gates. This timing gate does not change their ceilings or the fleet performance gates.
