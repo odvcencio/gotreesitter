@@ -181,7 +181,11 @@ func runParityGateBinary(t *testing.T, pattern string) (string, error) {
 //   - CIncremental built from cFreshTree instead of cIncrTree;
 //   - either completion Cleanup (Fresh or Incremental) deleted;
 //   - the hook call in executeSite removed;
-//   - "in.OldHasError ||" removed from parityD8UsesErrorBranch.
+//   - "in.OldHasError ||" removed from parityD8UsesErrorBranch;
+//   - executeSite's detail pass no longer routed through
+//     parityD8DetailDifferences, or any of that helper's compare calls
+//     reverted to the default-gate compareNodes / compareGoNodes form or
+//     passing parityCompareHasError instead of a literal true (FU-035).
 func TestParityIncrementalD8WiringSource(t *testing.T) {
 	srcBytes, err := os.ReadFile("parity_cgo_test.go")
 	if err != nil {
@@ -198,6 +202,11 @@ func TestParityIncrementalD8WiringSource(t *testing.T) {
 		{name: "fresh completion Cleanup wired", want: "parityCompletionFailure(\"TestParityFreshParse\"", count: 1},
 		{name: "incremental completion Cleanup wired", want: "parityCompletionFailure(\"TestParityIncrementalParse\"", count: 1},
 		{name: "OldHasError selects the error branch", want: "in.OldHasError ||", count: 1},
+		{name: "executeSite detail pass routed through parityD8DetailDifferences", want: "parityD8DetailDifferences(inputs, goIncrTree, goIncrLang, goFreshTree, goFreshLang, cIncrTree, cFreshTree)", count: 1},
+		{name: "error-branch incremental detail compares HasError", want: "compareNodesWithHasError(goIncrTree.RootNode(), goIncrLang, cIncrTree.RootNode(), \"root/incremental\", true, &details)", count: 1},
+		{name: "error-branch fresh detail compares HasError", want: "compareNodesWithHasError(goFreshTree.RootNode(), goFreshLang, cFreshTree.RootNode(), \"root/fresh\", true, &details)", count: 1},
+		{name: "clean-branch incremental detail compares HasError", want: "compareGoNodesWithHasError(goIncrTree.RootNode(), goIncrLang, goFreshTree.RootNode(), \"root\", true, &details)", count: 1},
+		{name: "clean-branch fresh detail compares HasError", want: "compareNodesWithHasError(goFreshTree.RootNode(), goFreshLang, cFreshTree.RootNode(), \"root\", true, &details)", count: 1},
 	}
 	for _, tc := range checks {
 		if got := strings.Count(src, tc.want); got != tc.count {

@@ -30,6 +30,93 @@ func parityCSetupProbeOutputHasMarker(out, runner, stage string) bool {
 	return strings.Contains(out, parityCSetupProbeMarker(runner, stage))
 }
 
+// probeLegVerdict is the parent-side verdict for one probe leg: the
+// child must carry the exact injected marker for runner+stage (FU-093),
+// in a --- FAIL (required) or --- SKIP (diagnostic) report. An organic
+// undefined-symbol failure carries the wording but not the marker and is
+// rejected, as is a fault fired at a different stage or by another runner.
+func probeLegVerdict(out string, err error, runner, stage, mode string) error {
+	switch mode {
+	case "required":
+		if err == nil {
+			return fmt.Errorf("required %s/%s: probe child succeeded, want --- FAIL\n%s", runner, stage, out)
+		}
+		if !strings.Contains(out, "--- FAIL") || strings.Contains(out, "--- SKIP") {
+			return fmt.Errorf("required %s/%s: probe child output must contain --- FAIL and no --- SKIP, err=%v\n%s", runner, stage, err, out)
+		}
+		if !parityCSetupProbeOutputHasMarker(out, runner, stage) {
+			return fmt.Errorf("required %s/%s: probe child output must mention the injected marker %q, err=%v\n%s", runner, stage, parityCSetupProbeMarker(runner, stage), err, out)
+		}
+		return nil
+	case "diagnostic":
+		if err != nil {
+			return fmt.Errorf("diagnostic %s/%s: probe child failed (%v), want --- SKIP\n%s", runner, stage, err, out)
+		}
+		if !strings.Contains(out, "--- SKIP") || strings.Contains(out, "--- FAIL") {
+			return fmt.Errorf("diagnostic %s/%s: probe child output must contain --- SKIP and no --- FAIL, err=%v\n%s", runner, stage, err, out)
+		}
+		if !parityCSetupProbeOutputHasMarker(out, runner, stage) {
+			return fmt.Errorf("diagnostic %s/%s: probe child output must mention the injected marker %q, err=%v\n%s", runner, stage, parityCSetupProbeMarker(runner, stage), err, out)
+		}
+		return nil
+	default:
+		return fmt.Errorf("unknown probe mode %q (runner=%s stage=%s)", mode, runner, stage)
+	}
+}
+
+// TestParityCSetupProbeLegVerdict pins FU-093: the parent's per-leg
+// verdict lives in probeLegVerdict, so reverting its marker check to a
+// plain "undefined symbol" substring test fails here -- an organic load
+// failure and a fault fired at the wrong stage both carry that wording
+// without the exact runner/stage marker and must be rejected.
+func TestParityCSetupProbeLegVerdict(t *testing.T) {
+	childErr := errors.New("exit status 1")
+	failOut := func(runner, stage string) string {
+		return "--- FAIL: TestParityCSetupFaultProbeChild\n" +
+			parityCSetupProbeMarker(runner, stage) + ": undefined symbol: tree_sitter_go_external_scanner_create\n"
+	}
+	skipOut := func(runner, stage string) string {
+		return "--- SKIP: TestParityCSetupFaultProbeChild\n" +
+			parityCSetupProbeMarker(runner, stage) + ": undefined symbol: tree_sitter_go_external_scanner_create\n"
+	}
+	organicFail := "--- FAIL: TestX\nload C parser: undefined symbol: tree_sitter_go_external_scanner_create\n"
+	organicSkip := "--- SKIP: TestX\nload C parser: undefined symbol: tree_sitter_go_external_scanner_create\n"
+	cases := []struct {
+		name    string
+		out     string
+		err     error
+		runner  string
+		stage   string
+		mode    string
+		wantErr bool
+	}{
+		{name: "required exact marker passes", out: failOut("paritycase", "load"), err: childErr, runner: "paritycase", stage: "load", mode: "required"},
+		{name: "required exact marker other runner passes", out: failOut("highlight", "setlanguage"), err: childErr, runner: "highlight", stage: "setlanguage", mode: "required"},
+		{name: "required organic undefined symbol rejected", out: organicFail, err: childErr, runner: "paritycase", stage: "load", mode: "required", wantErr: true},
+		{name: "required wrong stage rejected", out: failOut("paritycase", "load"), err: childErr, runner: "paritycase", stage: "setlanguage", mode: "required", wantErr: true},
+		{name: "required wrong runner rejected", out: failOut("highlight", "load"), err: childErr, runner: "paritycase", stage: "load", mode: "required", wantErr: true},
+		{name: "required child success rejected", out: "--- PASS: TestParityCSetupFaultProbeChild\n", err: nil, runner: "paritycase", stage: "load", mode: "required", wantErr: true},
+		{name: "required skip verdict rejected", out: skipOut("paritycase", "load"), err: childErr, runner: "paritycase", stage: "load", mode: "required", wantErr: true},
+		{name: "diagnostic exact marker passes", out: skipOut("paritycase", "load"), err: nil, runner: "paritycase", stage: "load", mode: "diagnostic"},
+		{name: "diagnostic organic undefined symbol rejected", out: organicSkip, err: nil, runner: "paritycase", stage: "load", mode: "diagnostic", wantErr: true},
+		{name: "diagnostic wrong stage rejected", out: skipOut("paritycase", "load"), err: nil, runner: "paritycase", stage: "setlanguage", mode: "diagnostic", wantErr: true},
+		{name: "diagnostic fail verdict rejected", out: failOut("paritycase", "load"), err: childErr, runner: "paritycase", stage: "load", mode: "diagnostic", wantErr: true},
+		{name: "diagnostic child error rejected", out: skipOut("paritycase", "load"), err: childErr, runner: "paritycase", stage: "load", mode: "diagnostic", wantErr: true},
+		{name: "unknown mode rejected", out: failOut("paritycase", "load"), err: childErr, runner: "paritycase", stage: "load", mode: "bogus", wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := probeLegVerdict(tc.out, tc.err, tc.runner, tc.stage, tc.mode)
+			if tc.wantErr && err == nil {
+				t.Fatalf("probeLegVerdict(mode=%q runner=%q stage=%q) = nil, want an error\n%s", tc.mode, tc.runner, tc.stage, tc.out)
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("probeLegVerdict(mode=%q runner=%q stage=%q) = %v, want nil", tc.mode, tc.runner, tc.stage, err)
+			}
+		})
+	}
+}
+
 // TestParitySetupVerdict pins the pure skip-or-fail decision shared by the
 // C-setup call sites: required mode fails on a classified undefined-symbol
 // error and on a *sitter.QueryError of kind Structure; diagnostic mode
@@ -148,25 +235,13 @@ func TestParityCSetupFaultProbe(t *testing.T) {
 		tc := tc
 		t.Run(tc.runner+"/"+tc.stage, func(t *testing.T) {
 			out, err := runParityCSetupProbeChild(t, tc.runner, tc.stage, "required")
-			if err == nil {
-				t.Fatalf("required %s/%s: probe child succeeded, want --- FAIL\n%s", tc.runner, tc.stage, out)
-			}
-			if !strings.Contains(out, "--- FAIL") || strings.Contains(out, "--- SKIP") {
-				t.Fatalf("required %s/%s: probe child output must contain --- FAIL and no --- SKIP, err=%v\n%s", tc.runner, tc.stage, err, out)
-			}
-			if !parityCSetupProbeOutputHasMarker(out, tc.runner, tc.stage) {
-				t.Fatalf("required %s/%s: probe child output must mention the injected marker %q, err=%v\n%s", tc.runner, tc.stage, parityCSetupProbeMarker(tc.runner, tc.stage), err, out)
+			if verdictErr := probeLegVerdict(out, err, tc.runner, tc.stage, "required"); verdictErr != nil {
+				t.Fatalf("%v", verdictErr)
 			}
 
 			out, err = runParityCSetupProbeChild(t, tc.runner, tc.stage, "diagnostic")
-			if err != nil {
-				t.Fatalf("diagnostic %s/%s: probe child failed (%v), want --- SKIP\n%s", tc.runner, tc.stage, err, out)
-			}
-			if !strings.Contains(out, "--- SKIP") || strings.Contains(out, "--- FAIL") {
-				t.Fatalf("diagnostic %s/%s: probe child output must contain --- SKIP and no --- FAIL, err=%v\n%s", tc.runner, tc.stage, err, out)
-			}
-			if !parityCSetupProbeOutputHasMarker(out, tc.runner, tc.stage) {
-				t.Fatalf("diagnostic %s/%s: probe child output must mention the injected marker %q, err=%v\n%s", tc.runner, tc.stage, parityCSetupProbeMarker(tc.runner, tc.stage), err, out)
+			if verdictErr := probeLegVerdict(out, err, tc.runner, tc.stage, "diagnostic"); verdictErr != nil {
+				t.Fatalf("%v", verdictErr)
 			}
 		})
 	}
@@ -243,5 +318,11 @@ func TestParityCSetupFaultProbeWrongStageRejected(t *testing.T) {
 	}
 	if parityCSetupProbeOutputHasMarker(out, "paritycase", "setlanguage") {
 		t.Fatalf("wrong-stage child must be rejected for the expected setlanguage stage: its output carries only the load marker\n%s", out)
+	}
+	if verdictErr := probeLegVerdict(out, err, "paritycase", "setlanguage", "required"); verdictErr == nil {
+		t.Fatalf("probeLegVerdict must reject the wrong-stage child for the expected setlanguage stage\n%s", out)
+	}
+	if verdictErr := probeLegVerdict(out, err, "paritycase", "load", "required"); verdictErr != nil {
+		t.Fatalf("probeLegVerdict must accept the child at the load stage it actually fired at: %v\n%s", verdictErr, out)
 	}
 }
