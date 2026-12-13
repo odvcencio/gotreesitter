@@ -24,7 +24,7 @@ For the binary grammar blob contract, see [grammar-format-v1.md](grammar-format-
 - **Included ranges across all 206 grammars**: Shipped certificates now grant
   **206/206** fresh parse, error recovery, clean incremental reuse, and
   included-range parsing (`Fresh`, `Recover`, `Incr`, `Ranges`), **118/118**
-  bound external scanners (`Scan`), **206/206** error-tree incremental reuse
+  bound external scanners (`Scanner`), **206/206** error-tree incremental reuse
   (`ErrReuse`), and **11/206** native ambiguity forest parsing (`Forest`).
   `authzed`, `c`, `cpp`, and `java` carry the `table-v1` scan provider on
   registry helpers (`LangEntry.Parse`, `grammars.ParseFile`, `NewHighlighter`).

@@ -20,8 +20,6 @@ method signatures, and documented behavioral contracts of:
 - `github.com/odvcencio/gotreesitter` (the root runtime package)
 - `github.com/odvcencio/gotreesitter/grammars` and standalone
   `github.com/odvcencio/gotreesitter/grammars/<name>` packages
-- `github.com/odvcencio/gotreesitter/grammars/runtime` (the support package
-  that standalone grammar packages use)
 - `github.com/odvcencio/gotreesitter/grammargen` and `grammargen/grammarjs`
 - `github.com/odvcencio/gotreesitter/taproot`, `taproot/walk`, and `taproot/diag`
 - `github.com/odvcencio/gotreesitter/grep`
@@ -40,11 +38,9 @@ contract:
 - Maintainer automation commands under `cmd/` (such as `cmd/v1guard`,
   `cmd/v1layout`, `cmd/citestplan`, `cmd/ccorecert`, `cmd/facadegen`,
   `cmd/grammardashboard`, `cmd/releasegate`, `cmd/benchgate`, and
-  `cmd/parity_report`). User-facing CLI flags on `cmd/gotreesitter`,
-  `cmd/grammargen`, `cmd/ts2go`, and `cmd/tsquery`, and `gotreesitter serve`
-  protocol v1 ([serve-protocol.md](../cmd/gotreesitter/serve-protocol.md)), are
-  kept backward-compatible within `v1.x` unless an explicit deprecation note
-  says otherwise.
+  `cmd/parity_report`). User-facing CLI flags on `cmd/grammargen`, `cmd/ts2go`,
+  and `cmd/tsquery` are kept backward-compatible within `v1.x` unless an
+  explicit deprecation note says otherwise.
 
 ### Version increments
 

@@ -166,8 +166,7 @@ critical path:
   the file. The allow-list is currently empty. The enumeration is captured
   with `files=$(git ls-files '*_test.sh')` under `set -euo pipefail`, so a
   failed enumeration fails the step and an empty one is an explicit error;
-  the step prints the number of tracked shell tests it checked (12 at the
-  time of writing).
+  the step prints the number of tracked shell tests it checked.
 - **Runner self-tests** (`compile` guards): the Docker-free shell contracts
   step and `run_grammargen_c_parity.sh --self-test` /
   `run_grammargen_focus_targets.sh --self-test`.
@@ -223,6 +222,30 @@ critical path:
   `TestParityIncrementalD8ProbeChild` and
   `TestParityCSetupFaultProbeChild` are deliberately not selected; their
   parents invoke them in child test binaries.
+- **EmitC lexer parity** (`grammargen_stable`, heavy tier, step
+  "EmitC lexer parity ran (no skips)"): runs
+  `go test ./grammargen -run '^TestEmitC' -count=1 -v` without `-race` and
+  requires a top-level PASS line for each of 17 named tests through
+  `require_test_passes.py`, so a failed, skipped, or missing test fails
+  the step.
+- **`parity_report -strict`** (`parity_report`, light tier, step
+  "Run Parity Report (External Blob Mode)"): runs in external-blob mode
+  (`-tags grammar_blobs_external`) with `-strict`, and exits 1 if any
+  grammar is unsupported, fails its smoke parse, or is degraded, or if
+  the report has no grammars.
+- **Contextual-lookahead and length-neutral PASS checks** (`parity-cgo`,
+  light tier): the smoke-shard step "JavaScript and TypeScript contextual
+  lookahead against locked C" exits 1 when a named test has no
+  `--- PASS:` line in its log; the witnesses-shard step
+  "Length-neutral scanner locked-C regressions" fails when
+  `require_test_passes.py` finds no top-level PASS line for a named
+  length-neutral test.
+- **Overlay padding edits witness** (`parity-cgo`, light tier,
+  witnesses shard, step "Witnesses of superseded issues against locked
+  C"): runs `TestCcoreRouteOverlayPaddingEditsMatchC` (entry label
+  `overlay-padding-edits`, tags `cgo treesitter_c_parity
+  gts_ccore_test_certify`) and fails when the test exits non-zero or
+  prints no `--- PASS: TestCcoreRouteOverlayPaddingEditsMatchC` line.
 
 ## Harness image: build once, cache, retry
 

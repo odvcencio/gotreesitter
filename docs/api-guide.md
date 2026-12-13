@@ -495,7 +495,7 @@ safely by reference. Do not mutate or release the old tree concurrently while
 All 206 built-in grammars are certified for clean incremental subtree reuse and
 included-range parsing on `internal/ccore` (`206/206` `Incr` and `Ranges`), all
 118 built-in external scanners are certified for incremental reuse (`118/118`
-`Scan`), and all 206 also carry `ErrReuse`, so an old tree that contains
+`Scanner`), and all 206 also carry `ErrReuse`, so an old tree that contains
 syntax errors is still reused. When incremental reuse is unproven — for example
 on an uncertified custom or modified grammar, an unregistered external scanner,
 a caller `TokenSource` stream, or explicit `ParseWorkLimits` —
@@ -510,7 +510,7 @@ Parse reuse does not guarantee absolute `O(edit)` work. Length or point changes
 also require `Tree.Edit` to update coordinates in affected trailing subtrees.
 Same-length edits with unchanged points avoid that shift.
 
-When no edit has occurred, `ParseIncremental` detects the nil-edit on a pointer check and returns in single-digit nanoseconds with zero allocations. It returns the old tree itself and adds a handle to it, so releasing the old tree does not invalidate the result.
+When no edit has occurred, `ParseIncremental` detects the nil-edit on a pointer check and returns without allocating (`TestIncrementalNoEditAllocations` in `roottest/parse` checks this). It returns the old tree itself and adds a handle to it, so releasing the old tree does not invalidate the result.
 
 ## UTF-16 input and editor coordinates
 

@@ -111,8 +111,10 @@ declarations stable nodes and preserves extension-specific lines as
    [graduation gate](v1-design.md#graduation-gate-one-language) and run
    `go run ./cmd/ccorecert`.
 10. Run `go run ./cmd/grammardashboard -write-md docs/grammar-dashboard.md`.
-11. Verify with `go run ./cmd/parity_report` and
-    `bash cgo_harness/docker/run_single_grammar_parity.sh <grammar>`.
+11. Verify with `go run ./cmd/parity_report`. The graduation gate in step 9
+    compares the grammar with pinned C. (`run_single_grammar_parity.sh` covers
+    only the grammargen import-parity set that its `--list` prints, so it
+    rejects a new grammar.)
 
 ## Grammar lock updates
 

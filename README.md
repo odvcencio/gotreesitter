@@ -33,7 +33,7 @@ runtime.
 Shipped certificates grant **206/206** fresh parse, error recovery, clean
 incremental reuse, included-range parsing, and error-tree incremental reuse
 (`Fresh`, `Recover`, `Incr`, `Ranges`, `ErrReuse`), **118/118** bound external
-scanners (`Scan`), and **11/206** native ambiguity forest parsing
+scanners (`Scanner`), and **11/206** native ambiguity forest parsing
 (`Forest`). All 206 shipped grammar blobs are fresh (`179` fresh `ts2go`, `27`
 `grammargen`-owned, `0` stale). Uncertified custom languages and modified
 configurations parse on `internal/ccore` and use fresh reparses for incremental
