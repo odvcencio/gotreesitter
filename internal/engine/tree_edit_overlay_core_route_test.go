@@ -170,6 +170,22 @@ func ocRouteStopped(stop *atomic.Bool) bool {
 	return stop != nil && stop.Load()
 }
 
+// routeComparisonDeadline returns the deadline for the overlay/core
+// Tree.Edit route comparison tests. Without the race detector they
+// take 2.6 s and 1.7 s; in CI run 49113830316 (heavy tier, 13 December
+// 2026) the first test passed under the race detector in 102.13 s and
+// the second failed only on a fixed 120 s deadline, and under the race
+// detector on a faster host they take 49.3 s and 60.7 s. The race
+// detector slows these tests by about 20 to 60 times, and the deadline
+// exists to report a hang, not to bound the comparison's cost; the
+// package-level go test timeout in CI is 15 minutes.
+func routeComparisonDeadline() time.Duration {
+	if raceEnabled {
+		return 10 * time.Minute
+	}
+	return 120 * time.Second
+}
+
 func ocRouteCompareAll(stop *atomic.Bool) ocRouteSummary {
 	var sum ocRouteSummary
 	const maxB = 60
@@ -323,10 +339,11 @@ func TestTreeEditOverlayRouteMatchesCoreRouteAcrossGrammars(t *testing.T) {
 		done <- ocRouteCompareAll(stop)
 	}()
 	var sum ocRouteSummary
+	deadline := routeComparisonDeadline()
 	select {
 	case sum = <-done:
-	case <-time.After(120 * time.Second):
-		t.Fatalf("deadline exceeded after 120s comparing the overlay and core Tree.Edit routes")
+	case <-time.After(deadline):
+		t.Fatalf("deadline exceeded after %s comparing the overlay and core Tree.Edit routes", deadline)
 	}
 	if sum.failure != "" {
 		t.Fatalf("%s (after %d languages, %d edits compared)", sum.failure, sum.langsCompared, sum.editsCompared)
@@ -723,10 +740,11 @@ func TestTreeEditOverlayRouteMatchesCoreRouteTwoEdits(t *testing.T) {
 		done <- ocRouteCompareAllTwoEdits(stop)
 	}()
 	var sum ocRouteTwoSummary
+	deadline := routeComparisonDeadline()
 	select {
 	case sum = <-done:
-	case <-time.After(120 * time.Second):
-		t.Fatalf("deadline exceeded after 120s comparing the overlay and core Tree.Edit routes over two edits")
+	case <-time.After(deadline):
+		t.Fatalf("deadline exceeded after %s comparing the overlay and core Tree.Edit routes over two edits", deadline)
 	}
 	t.Logf("two-edit sequences: %d differing of %d across %d languages (over-marks %d, under-marks %d, range differences %d)", sum.differingSequences, sum.sequences, sum.langsCompared, sum.overMarks, sum.underMarks, sum.rangeDiffs)
 	for _, ex := range sum.examples {
