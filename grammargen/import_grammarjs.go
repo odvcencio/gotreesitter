@@ -1329,14 +1329,75 @@ func (imp *jsImporter) collectLocalConsts(block *gotreesitter.Node) {
 	}
 }
 
+// jsSkipLineContinuationsAt returns the first index at or after pos
+// that does not start a line continuation, skipping any number of them.
+// A line continuation is a backslash followed by LF, CR, CRLF, U+2028
+// or U+2029; it produces nothing.
+func jsSkipLineContinuationsAt(s string, pos int) int {
+	for pos+1 < len(s) && s[pos] == '\\' {
+		switch s[pos+1] {
+		case '\n':
+			pos += 2
+		case '\r':
+			pos += 2
+			if pos < len(s) && s[pos] == '\n' {
+				pos++
+			}
+		default:
+			if strings.HasPrefix(s[pos+1:], "\u2028") || strings.HasPrefix(s[pos+1:], "\u2029") {
+				pos += 4
+			} else {
+				return pos
+			}
+		}
+	}
+	return pos
+}
+
+// jsLowSurrogateEscapeAt reports whether s[pos:] begins with a
+// low-surrogate escape (after skipping any line continuations), either
+// \uDC00-\uDFFF or the braced form
+// \u{DC00}... (any number of hex digits, leading zeros allowed). It
+// returns the surrogate value and the length in bytes from pos to the
+// end of the escape, including any skipped line continuations (they
+// produce nothing, so the code units end up adjacent, as in Node).
+func jsLowSurrogateEscapeAt(s string, pos int) (uint64, int, bool) {
+	start := pos
+	pos = jsSkipLineContinuationsAt(s, pos)
+	if pos+1 >= len(s) || s[pos] != '\\' || s[pos+1] != 'u' {
+		return 0, 0, false
+	}
+	if pos+2 < len(s) && s[pos+2] == '{' {
+		end := strings.IndexByte(s[pos+3:], '}')
+		if end < 1 {
+			return 0, 0, false
+		}
+		v, err := strconv.ParseUint(s[pos+3:pos+3+end], 16, 32)
+		if err != nil || v < 0xDC00 || v > 0xDFFF {
+			return 0, 0, false
+		}
+		return v, pos - start + end + 4, true
+	}
+	if pos+5 >= len(s) {
+		return 0, 0, false
+	}
+	v, err := strconv.ParseUint(s[pos+2:pos+6], 16, 16)
+	if err != nil || v < 0xDC00 || v > 0xDFFF {
+		return 0, 0, false
+	}
+	return v, pos - start + 6, true
+}
+
 // decodeJSStringEscapes decodes the JavaScript escape sequences in the body
 // of a string or template literal, following the ECMAScript "String
 // Literals" rules: the single-character escapes \b, \t, \n, \v, \f, \r,
 // \", \', \\ (and \`, \$ in template literals), \0 when not followed by a
-// decimal digit, \xHH, \uHHHH and \u{H...} (1 to 6 hex digits, value at
-// most U+10FFFF); a high surrogate \uD800-\uDBFF directly followed by a low
-// surrogate escape \uDC00-\uDFFF combines into one code point, and a lone
-// surrogate becomes U+FFFD; a backslash before LF, CR, CRLF, U+2028 or
+// decimal digit, \xHH, \uHHHH and \u{H...} (any number of hex digits, value at
+// most U+10FFFF; leading zeros are allowed); a high surrogate \uD800-\uDBFF
+// directly followed (after any line continuations, which produce
+// nothing) by a low surrogate escape in either form combines
+// into one code point, and a lone surrogate becomes U+FFFD; a backslash
+// before LF, CR, CRLF, U+2028 or
 // U+2029 is a line continuation and produces nothing. Any other escaped
 // character stands for itself (NonEscapeCharacter). This function cannot
 // tell a quoted string from a template literal, so legacy octal escapes
@@ -1419,11 +1480,25 @@ func decodeJSStringEscapes(s string) string {
 			b.WriteByte(c)
 		case 'u':
 			if i+1 < len(s) && s[i+1] == '{' {
-				if end := strings.IndexByte(s[i+2:], '}'); end >= 1 && end <= 6 {
+				// Any number of hex digits is allowed, leading
+				// zeros included (\u{0000041} is "A"); only the
+				// value is bounded.
+				if end := strings.IndexByte(s[i+2:], '}'); end >= 1 {
 					if v, err := strconv.ParseUint(s[i+2:i+2+end], 16, 32); err == nil && v <= 0x10FFFF {
-						if v >= 0xD800 && v <= 0xDFFF {
+						switch {
+						case v >= 0xD800 && v <= 0xDBFF:
+							// High surrogate written with braces:
+							// pair with a following low-surrogate
+							// escape in either form.
+							if lo, adv, ok := jsLowSurrogateEscapeAt(s, i+3+end); ok {
+								b.WriteRune(rune(0x10000 + ((v - 0xD800) << 10) + (lo - 0xDC00)))
+								i += 2 + end + adv
+								continue
+							}
 							b.WriteRune('\uFFFD')
-						} else {
+						case v >= 0xDC00 && v <= 0xDFFF:
+							b.WriteRune('\uFFFD')
+						default:
 							b.WriteRune(rune(v))
 						}
 						i += 2 + end
@@ -1435,14 +1510,13 @@ func decodeJSStringEscapes(s string) string {
 					switch {
 					case v >= 0xD800 && v <= 0xDBFF:
 						// High surrogate: combine with a directly
-						// following low-surrogate \u escape, if any;
-						// otherwise it is lone and becomes U+FFFD.
-						if i+10 < len(s) && s[i+5] == '\\' && s[i+6] == 'u' {
-							if lo, err := strconv.ParseUint(s[i+7:i+11], 16, 16); err == nil && lo >= 0xDC00 && lo <= 0xDFFF {
-								b.WriteRune(rune(0x10000 + ((v - 0xD800) << 10) + (lo - 0xDC00)))
-								i += 10
-								continue
-							}
+						// following low-surrogate \u escape in
+						// either form, if any; otherwise it is
+						// lone and becomes U+FFFD.
+						if lo, adv, ok := jsLowSurrogateEscapeAt(s, i+5); ok {
+							b.WriteRune(rune(0x10000 + ((v - 0xD800) << 10) + (lo - 0xDC00)))
+							i += 4 + adv
+							continue
 						}
 						b.WriteRune('\uFFFD')
 					case v >= 0xDC00 && v <= 0xDFFF:

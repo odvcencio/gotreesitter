@@ -68,11 +68,19 @@ func TestDecodeJSStringEscapes(t *testing.T) {
 		{`\u0041`, "A"},
 		{`\u00e9`, "\u00e9"},
 		{`\u{41}`, "A"},
+		{`\u{0000041}`, "A"},
+		{`\u{00000000000041}`, "A"},
 		{`\u{0}`, "\x00"},
 		{`\u{1F600}`, "\U0001F600"},
 		{`\uD83D\uDE00`, "\U0001F600"},
+		{`\uD83D\u{DE00}`, "\U0001F600"},
+		{`\u{D83D}\uDE00`, "\U0001F600"},
+		{`\u{D83D}\u{DE00}`, "\U0001F600"},
+		{`\u{D83D}\u0041`, "\uFFFDA"},
+		{`\uD83D\u{0041}`, "\uFFFDA"},
 		{`\uD83D`, "\uFFFD"},
 		{`\uDE00`, "\uFFFD"},
+		{`\u{DE00}`, "\uFFFD"},
 		{`\uD83D\u0041`, "\uFFFDA"},
 		{`\uD83Dx`, "\uFFFDx"},
 		{`\uD83Dx\uDE00`, "\uFFFDx\uFFFD"},
@@ -84,6 +92,18 @@ func TestDecodeJSStringEscapes(t *testing.T) {
 		{"a\\\r\nb", "ab"},
 		{"a\\\u2028b", "ab"},
 		{"a\\\u2029b", "ab"},
+
+		// A surrogate pair split by a line continuation still combines:
+		// the continuation produces nothing, so the two code units are
+		// adjacent. A continuation followed by a non-low-surrogate leaves
+		// the high surrogate lone.
+		{"\\uD83D\\\n\\uDE00", "\U0001F600"},
+		{"\\uD83D\\\r\\uDE00", "\U0001F600"},
+		{"\\uD83D\\\r\n\\uDE00", "\U0001F600"},
+		{"\\u{D83D}\\\n\\u{DE00}", "\U0001F600"},
+		{"\\uD83D\\\u2028\\uDE00", "\U0001F600"},
+		{"\\uD83D\\\n\\\n\\uDE00", "\U0001F600"},
+		{"\\uD83D\\\nx", "\uFFFDx"},
 
 		// Legacy octal escapes (sloppy-mode quoted strings) and \8, \9.
 		{`\00`, "\x00"},
@@ -127,7 +147,7 @@ func TestDecodeJSStringEscapes(t *testing.T) {
 		{`\u{}`, "u{}"},
 		{`\u{ZZ}`, "u{ZZ}"},
 		{`\u{110000}`, "u{110000}"},
-		{`\u{0000041}`, "u{0000041}"},
+		{`\u{000110000}`, "u{000110000}"},
 	}
 	for _, tc := range cases {
 		if got := decodeJSStringEscapes(tc.in); got != tc.want {

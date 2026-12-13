@@ -164,6 +164,39 @@ func localLR1Rebuild(
 			continue
 		}
 
+		// Reverse order of the case above: a successor of this
+		// candidate was split earlier in this pass, so this
+		// candidate's own row was rewritten to shift or goto into
+		// a created state. Splitting this candidate would rebuild
+		// its row from ctx.transitions, which still names the
+		// original successor, dropping that rewrite and stranding
+		// the created successor on a partition without this
+		// candidate's lookaheads. Skip it, leaving its rewritten
+		// row intact.
+		hasCreatedSuccessor := false
+		for _, acts := range tables.ActionTable[stateIdx] {
+			for _, act := range acts {
+				if act.kind == lrShift && act.state >= passStartStateCount {
+					hasCreatedSuccessor = true
+					break
+				}
+			}
+			if hasCreatedSuccessor {
+				break
+			}
+		}
+		if !hasCreatedSuccessor {
+			for _, target := range tables.GotoTable[stateIdx] {
+				if target >= passStartStateCount {
+					hasCreatedSuccessor = true
+					break
+				}
+			}
+		}
+		if hasCreatedSuccessor {
+			continue
+		}
+
 		// Find all predecessor states with transitions into this state.
 		trans := ctx.transitions
 		type predInfo struct {
@@ -191,6 +224,23 @@ func localLR1Rebuild(
 		})
 
 		if len(preds) < 2 {
+			continue
+		}
+
+		// Skip a candidate that is its own predecessor (a self-loop).
+		// Its row is overwritten with the first partition before the
+		// predecessor rewrites run, and every partition copies the
+		// self-loop shift back into this index, so states reached by
+		// repeating the loop symbol land on the first partition and
+		// lose the other predecessors' lookaheads.
+		selfLoop := false
+		for _, p := range preds {
+			if p.predState == stateIdx {
+				selfLoop = true
+				break
+			}
+		}
+		if selfLoop {
 			continue
 		}
 

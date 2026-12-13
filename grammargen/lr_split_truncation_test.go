@@ -440,3 +440,238 @@ func TestLocalLR1RebuildSkipsSuccessorOfStateCreatedInSamePass(t *testing.T) {
 		}
 	}
 }
+
+// TestLocalLR1RebuildSkipsPredecessorOfStateSplitInSamePass covers the
+// reverse order of TestLocalLR1RebuildSkipsSuccessorOfStateCreatedInSamePass:
+// the successor S is split first, so its predecessor P's row is rewritten
+// to shift into the created S'. P is the second candidate. Splitting P
+// would rebuild its row from ctx.transitions, which still names S, so P
+// and the new P' would both shift into S again. S kept only its first
+// partition and has no reduce of Y on y, while S' becomes unreachable.
+// P must therefore be skipped. Grammar: Y->p a, V->p, W->p c; states
+// B(0) {Y->.p a [y], V->.p [u]}, C(1) {Y->.p a [y], V->.p [w]},
+// D(2) {Y->.p a [x], W->.p c [x]}, A(3) {Y->p.a [x], W->p.c [x]} (from D),
+// P(4) {Y->p.a [y], V->p. [u,w]} (LALR merge of B and C),
+// S(5) {Y->p a. [x,y]} (LALR merge of A and P), E(6) {W->p c. [x]}.
+func TestLocalLR1RebuildSkipsPredecessorOfStateSplitInSamePass(t *testing.T) {
+	const (
+		tokP, tokA, tokC, tokU, tokW, tokX, tokY = 1, 2, 3, 4, 5, 6, 7
+		tokenCount                               = 8
+		ntY, ntV, ntW                            = 8, 9, 10
+		prodY, prodV, prodW                      = 0, 1, 2
+		sB, sC, sD, sA, sP, sS, sE               = 0, 1, 2, 3, 4, 5, 6
+		stateCount                               = 7
+	)
+	symbols := make([]SymbolInfo, ntW+1)
+	for i := 0; i < tokenCount; i++ {
+		symbols[i] = SymbolInfo{Name: fmt.Sprintf("tok%d", i), Kind: SymbolTerminal}
+	}
+	symbols[ntY] = SymbolInfo{Name: "Y", Kind: SymbolNonterminal}
+	symbols[ntV] = SymbolInfo{Name: "V", Kind: SymbolNonterminal}
+	symbols[ntW] = SymbolInfo{Name: "W", Kind: SymbolNonterminal}
+	ng := &NormalizedGrammar{}
+	ng.Symbols = symbols
+	ng.Productions = []Production{
+		{LHS: ntY, RHS: []int{tokP, tokA}},
+		{LHS: ntV, RHS: []int{tokP}},
+		{LHS: ntW, RHS: []int{tokP, tokC}},
+	}
+	ng.AugmentProdID = 3
+	ctx := &lrContext{}
+	ctx.ng = ng
+	ctx.tokenCount = tokenCount
+	ctx.lookaheadWordCount = 1
+	ctx.prodsByLHS = map[int][]int{ntY: {prodY}, ntV: {prodV}, ntW: {prodW}}
+	ctx.betaCache = make(map[uint32]*betaResult)
+	ctx.dot0Index = []int{-1, -1, -1}
+	ctx.itemSets = make([]lrItemSet, stateCount)
+	ctx.transitions = make([]lrTransitionRow, stateCount)
+	item := func(prodIdx, dot int, las ...int) coreEntry {
+		l := newBitset(tokenCount)
+		for _, la := range las {
+			l.add(la)
+		}
+		return coreEntry{prodIdx: uint32(prodIdx), dot: uint32(dot), lookaheads: l}
+	}
+	ctx.itemSets[sB] = lrItemSet{cores: []coreEntry{item(prodY, 0, tokY), item(prodV, 0, tokU)}}
+	ctx.itemSets[sC] = lrItemSet{cores: []coreEntry{item(prodY, 0, tokY), item(prodV, 0, tokW)}}
+	ctx.itemSets[sD] = lrItemSet{cores: []coreEntry{item(prodY, 0, tokX), item(prodW, 0, tokX)}}
+	ctx.itemSets[sA] = lrItemSet{cores: []coreEntry{item(prodY, 1, tokX), item(prodW, 1, tokX)}}
+	ctx.itemSets[sP] = lrItemSet{cores: []coreEntry{item(prodY, 1, tokY), item(prodV, 1, tokU, tokW)}}
+	ctx.itemSets[sS] = lrItemSet{cores: []coreEntry{item(prodY, 2, tokX, tokY)}}
+	ctx.itemSets[sE] = lrItemSet{cores: []coreEntry{item(prodW, 2, tokX)}}
+	ctx.transitions[sB] = lrTransitionRow{{sym: tokP, target: sP}}
+	ctx.transitions[sC] = lrTransitionRow{{sym: tokP, target: sP}}
+	ctx.transitions[sD] = lrTransitionRow{{sym: tokP, target: sA}}
+	ctx.transitions[sA] = lrTransitionRow{{sym: tokA, target: sS}, {sym: tokC, target: sE}}
+	ctx.transitions[sP] = lrTransitionRow{{sym: tokA, target: sS}}
+
+	tables := &LRTables{
+		ActionTable: map[int]map[int][]lrAction{
+			sB: {tokP: {{kind: lrShift, state: sP}}},
+			sC: {tokP: {{kind: lrShift, state: sP}}},
+			sD: {tokP: {{kind: lrShift, state: sA}}},
+			sA: {tokA: {{kind: lrShift, state: sS}}, tokC: {{kind: lrShift, state: sE}}},
+			sP: {
+				tokA: {{kind: lrShift, state: sS}},
+				tokU: {{kind: lrReduce, prodIdx: prodV, lhsSym: ntV}},
+				tokW: {{kind: lrReduce, prodIdx: prodV, lhsSym: ntV}},
+			},
+			sS: {
+				tokX: {{kind: lrReduce, prodIdx: prodY, lhsSym: ntY}},
+				tokY: {{kind: lrReduce, prodIdx: prodY, lhsSym: ntY}},
+			},
+			sE: {tokX: {{kind: lrReduce, prodIdx: prodW, lhsSym: ntW}}},
+		},
+		GotoTable:  map[int]map[int]int{},
+		StateCount: stateCount,
+	}
+	for s := 0; s < stateCount; s++ {
+		tables.GotoTable[s] = map[int]int{}
+	}
+
+	// check requires every path that reduced before the pass to still
+	// reduce on the same lookahead after it: from B and from C, shifting
+	// 'p' then 'a' must reach a state that reduces Y on y.
+	check := func(label string) {
+		for _, start := range []int{sB, sC} {
+			p := tables.ActionTable[start][tokP]
+			if len(p) != 1 {
+				t.Fatalf("%s: state %d shift p = %+v", label, start, p)
+			}
+			mid := p[0].state
+			a := tables.ActionTable[mid][tokA]
+			if len(a) != 1 {
+				t.Fatalf("%s: state %d shift a = %+v", label, mid, a)
+			}
+			end := a[0].state
+			ok := false
+			for _, act := range tables.ActionTable[end][tokY] {
+				if act.kind == lrReduce && act.prodIdx == prodY {
+					ok = true
+				}
+			}
+			if !ok {
+				t.Errorf("%s: input 'p a' then lookahead y from state %d: %d -p-> %d -a-> %d, and state %d has no reduce Y on y (row on y = %q)",
+					label, start, start, mid, end, end, splitActionSignature(tables.ActionTable[end][tokY]))
+			}
+		}
+	}
+	check("before split")
+
+	if _, err := localLR1Rebuild(tables, ng, ctx, []splitCandidate{
+		{stateIdx: sS, lookaheadSym: tokX},
+		{stateIdx: sP, lookaheadSym: tokU},
+	}, 100); err != nil {
+		t.Fatal(err)
+	}
+	check("after split")
+}
+
+// TestLocalLR1RebuildSkipsSelfLoopCandidate: candidate T shifts x into
+// itself (right recursion L -> x L | <empty>). Its predecessors from
+// ctx.transitions are X0 (lookahead c), X1 (lookahead d) and T itself
+// (merged c,d). T is not the first predecessor, so T's row becomes X0's
+// partition (reduce on c only) and the T-from-T partition goes to a new
+// state. Every created state, and X1's partition, still shift x into the
+// original index T, which now reduces only on c. From X1, "x x" then d
+// used to reduce and now has no action. Neither of the pass-order skips
+// applies: no state was created before this candidate, and T's row
+// shifts only into original states.
+func TestLocalLR1RebuildSkipsSelfLoopCandidate(t *testing.T) {
+	const (
+		tokX, tokC, tokD = 1, 2, 3
+		tokenCount       = 4
+		ntL              = 4
+		prodRec, prodEps = 0, 1
+		sX0, sX1, sT, sU = 0, 1, 2, 3
+		stateCount       = 4
+	)
+	symbols := make([]SymbolInfo, ntL+1)
+	for i := 0; i < tokenCount; i++ {
+		symbols[i] = SymbolInfo{Name: fmt.Sprintf("tok%d", i), Kind: SymbolTerminal}
+	}
+	symbols[ntL] = SymbolInfo{Name: "L", Kind: SymbolNonterminal}
+	ng := &NormalizedGrammar{}
+	ng.Symbols = symbols
+	ng.Productions = []Production{
+		{LHS: ntL, RHS: []int{tokX, ntL}},
+		{LHS: ntL, RHS: nil},
+	}
+	ng.AugmentProdID = 2
+	ctx := &lrContext{}
+	ctx.ng = ng
+	ctx.tokenCount = tokenCount
+	ctx.lookaheadWordCount = 1
+	ctx.prodsByLHS = map[int][]int{ntL: {prodRec, prodEps}}
+	ctx.betaCache = make(map[uint32]*betaResult)
+	ctx.dot0Index = []int{-1, -1}
+	ctx.nullables = make([]bool, ntL+1)
+	ctx.nullables[ntL] = true
+	ctx.itemSets = make([]lrItemSet, stateCount)
+	ctx.transitions = make([]lrTransitionRow, stateCount)
+	item := func(prodIdx, dot int, las ...int) coreEntry {
+		l := newBitset(tokenCount)
+		for _, la := range las {
+			l.add(la)
+		}
+		return coreEntry{prodIdx: uint32(prodIdx), dot: uint32(dot), lookaheads: l}
+	}
+	ctx.itemSets[sX0] = lrItemSet{cores: []coreEntry{item(prodRec, 0, tokC), item(prodEps, 0, tokC)}}
+	ctx.itemSets[sX1] = lrItemSet{cores: []coreEntry{item(prodRec, 0, tokD), item(prodEps, 0, tokD)}}
+	ctx.itemSets[sT] = lrItemSet{cores: []coreEntry{item(prodRec, 1, tokC, tokD), item(prodRec, 0, tokC, tokD), item(prodEps, 0, tokC, tokD)}}
+	ctx.itemSets[sU] = lrItemSet{cores: []coreEntry{item(prodRec, 2, tokC, tokD)}}
+	ctx.transitions[sX0] = lrTransitionRow{{sym: tokX, target: sT}}
+	ctx.transitions[sX1] = lrTransitionRow{{sym: tokX, target: sT}}
+	ctx.transitions[sT] = lrTransitionRow{{sym: tokX, target: sT}, {sym: ntL, target: sU}}
+
+	red := func(p int) lrAction { return lrAction{kind: lrReduce, prodIdx: p, lhsSym: ntL} }
+	tables := &LRTables{
+		ActionTable: map[int]map[int][]lrAction{
+			sX0: {tokX: {{kind: lrShift, state: sT}}, tokC: {red(prodEps)}},
+			sX1: {tokX: {{kind: lrShift, state: sT}}, tokD: {red(prodEps)}},
+			sT:  {tokX: {{kind: lrShift, state: sT}}, tokC: {red(prodEps)}, tokD: {red(prodEps)}},
+			sU:  {tokC: {red(prodRec)}, tokD: {red(prodRec)}},
+		},
+		GotoTable:  map[int]map[int]int{sX0: {}, sX1: {}, sT: {ntL: sU}, sU: {}},
+		StateCount: stateCount,
+	}
+
+	// walk follows n shifts of x from start and reports whether the state
+	// reached reduces L -> <empty> on la.
+	walk := func(start, n, la int) (path []int, ok bool) {
+		s := start
+		path = append(path, s)
+		for i := 0; i < n; i++ {
+			acts := tables.ActionTable[s][tokX]
+			if len(acts) != 1 || acts[0].kind != lrShift {
+				return path, false
+			}
+			s = acts[0].state
+			path = append(path, s)
+		}
+		for _, a := range tables.ActionTable[s][la] {
+			if a.kind == lrReduce && a.prodIdx == prodEps {
+				return path, true
+			}
+		}
+		return path, false
+	}
+	check := func(label string) {
+		for _, c := range []struct{ start, la int }{{sX0, tokC}, {sX1, tokD}} {
+			for n := 1; n <= 4; n++ {
+				if path, ok := walk(c.start, n, c.la); !ok {
+					t.Errorf("%s: from state %d, %d x then lookahead %d: path %v, last state has no reduce (row %v)",
+						label, c.start, n, c.la, path, tables.ActionTable[path[len(path)-1]])
+				}
+			}
+		}
+	}
+	check("before")
+	n, err := localLR1Rebuild(tables, ng, ctx, []splitCandidate{{stateIdx: sT, lookaheadSym: tokC}}, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("split=%d states=%d rows: T=%v new4=%v new5=%v X1=%v", n, tables.StateCount, tables.ActionTable[sT], tables.ActionTable[4], tables.ActionTable[5], tables.ActionTable[sX1])
+	check("after")
+}
