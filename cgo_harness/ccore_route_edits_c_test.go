@@ -546,7 +546,8 @@ func TestCcoreKnownDifferenceDiffChangedRangesMissesBytesThatCReports(t *testing
 // padded-start boundary C breaks on.
 //
 // Route for every case below (a-g on both inputs, plus h/i on the
-// leading-padding input): a fresh core tree is
+// leading-padding input, j on the no-leading-padding JSON input, and
+// the custom v/m/k shapes): a fresh core tree is
 // parsed, its root is wrapped with NewTree, and the edit is applied with
 // Tree.Edit on the wrapper. Tree.Edit then takes its borrowed-root
 // branch -- the same fallback as a refused core edit -- sets the owner
@@ -569,7 +570,17 @@ func TestCcoreKnownDifferenceDiffChangedRangesMissesBytesThatCReports(t *testing
 // input starting with padding ("  [1, 2]") probes the same boundary for
 // a first child: h inserts purely at byte 0 and i replaces [0,1), so the
 // root's first child (whose padded start is 0) is reached even though
-// the old end equals its padded start. Each case compares every node's
+// the old end equals its padded start. A fourth JSON input with no
+// leading padding (`{"a": 1}`) probes the same boundary without padding:
+// j inserts purely at byte 0 and C marks the document, the object and
+// the first brace. The remaining custom inputs are first-visible-child
+// cases where a hidden or invisible raw sibling makes C stop before the
+// visible node (C/subtree.c:793-805 at a raw level): v replaces [2,3)
+// and inserts at byte 3 in vhdl "-- comment\n" (comment_content sits
+// behind the hidden _line_comment_start), m replaces [5,6) in
+// markdown_inline "hello **world**\n" (strong_emphasis behind hidden
+// _inline wrappers), and k inserts at byte 0 in haskell (header behind
+// two zero-size hidden _token1 children). Each case compares every node's
 // HasChanges flag and byte range with C after the edit, before any
 // reparse, and fails per differing node.
 func TestCcoreRouteOverlayPaddingEditsMatchC(t *testing.T) {
@@ -588,7 +599,10 @@ func TestCcoreRouteOverlayPaddingEditsMatchC(t *testing.T) {
 		padStart int
 		tokStart int
 		leading  bool
-		shapes   []padShape
+		// custom inputs carry explicit shapes and no padding geometry:
+		// padStart/tokStart are unused for them.
+		custom bool
+		shapes []padShape
 	}
 	shapesFor := func(p, s int) []padShape {
 		return []padShape{
@@ -609,23 +623,38 @@ func TestCcoreRouteOverlayPaddingEditsMatchC(t *testing.T) {
 			{name: "h_pure_insertion_at_byte_0", start: 0, oldEnd: 0, repl: " "},
 			{name: "i_edit_first_byte", start: 0, oldEnd: 1, repl: " "},
 		}},
+		{name: "json_no_leading_padding", langName: "json", src: []byte(`{"a": 1}`), custom: true, shapes: []padShape{
+			{name: "j_pure_insertion_at_byte_0", start: 0, oldEnd: 0, repl: " "},
+		}},
+		{name: "vhdl", langName: "vhdl", src: []byte("-- comment\n"), custom: true, shapes: []padShape{
+			{name: "v_repl_2_3", start: 2, oldEnd: 3, repl: " "},
+			{name: "v_ins_3_3", start: 3, oldEnd: 3, repl: " "},
+		}},
+		{name: "markdown_inline", langName: "markdown_inline", src: []byte("hello **world**\n"), custom: true, shapes: []padShape{
+			{name: "m_repl_5_6", start: 5, oldEnd: 6, repl: " "},
+		}},
+		{name: "haskell", langName: "haskell", src: []byte("module Main where\nimport Data.List\nmain :: IO ()\nmain = putStrLn \"hello\""), custom: true, shapes: []padShape{
+			{name: "k_ins_0_0", start: 0, oldEnd: 0, repl: " "},
+		}},
 	}
 	for _, in := range inputs {
 		t.Run(in.name, func(t *testing.T) {
 			src := in.src
-			if (!in.leading && in.padStart <= 0) || in.tokStart <= in.padStart || in.tokStart >= len(src) {
-				t.Fatalf("%s: bad padding setup padStart=%d tokStart=%d src=%q", in.name, in.padStart, in.tokStart, src)
-			}
-			if in.leading {
-				if src[in.tokStart] != '[' {
-					t.Fatalf("%s: setup tokStart=%d does not point at '[': padStart=%d tokStart=%d src=%q", in.name, in.tokStart, in.padStart, in.tokStart, src)
+			if !in.custom {
+				if (!in.leading && in.padStart <= 0) || in.tokStart <= in.padStart || in.tokStart >= len(src) {
+					t.Fatalf("%s: bad padding setup padStart=%d tokStart=%d src=%q", in.name, in.padStart, in.tokStart, src)
 				}
-			} else if src[in.padStart-1] != ',' || src[in.tokStart] != '2' {
-				t.Fatalf("%s: setup indices do not bracket the padding before '2': padStart=%d tokStart=%d src=%q", in.name, in.padStart, in.tokStart, src)
-			}
-			for i := in.padStart; i < in.tokStart; i++ {
-				if src[i] != ' ' && src[i] != '\t' && src[i] != '\n' {
-					t.Fatalf("%s: byte %d of supposed padding is %q, want whitespace (src=%q)", in.name, i, src[i], src)
+				if in.leading {
+					if src[in.tokStart] != '[' {
+						t.Fatalf("%s: setup tokStart=%d does not point at '[': padStart=%d tokStart=%d src=%q", in.name, in.tokStart, in.padStart, in.tokStart, src)
+					}
+				} else if src[in.padStart-1] != ',' || src[in.tokStart] != '2' {
+					t.Fatalf("%s: setup indices do not bracket the padding before '2': padStart=%d tokStart=%d src=%q", in.name, in.padStart, in.tokStart, src)
+				}
+				for i := in.padStart; i < in.tokStart; i++ {
+					if src[i] != ' ' && src[i] != '\t' && src[i] != '\n' {
+						t.Fatalf("%s: byte %d of supposed padding is %q, want whitespace (src=%q)", in.name, i, src[i], src)
+					}
 				}
 			}
 			langName := in.langName
@@ -654,7 +683,7 @@ func TestCcoreRouteOverlayPaddingEditsMatchC(t *testing.T) {
 			}
 			for _, sh := range shapes {
 				t.Run(sh.name, func(t *testing.T) {
-					if sh.start < 0 || sh.oldEnd < sh.start || sh.oldEnd > in.tokStart || sh.oldEnd > len(src) {
+					if sh.start < 0 || sh.oldEnd < sh.start || (!in.custom && sh.oldEnd > in.tokStart) || sh.oldEnd > len(src) {
 						t.Fatalf("%s/%s: bad edit [%d,%d) repl=%q (padStart=%d tokStart=%d src=%q)", in.name, sh.name, sh.start, sh.oldEnd, sh.repl, in.padStart, in.tokStart, src)
 					}
 					switch {
@@ -685,6 +714,22 @@ func TestCcoreRouteOverlayPaddingEditsMatchC(t *testing.T) {
 					case strings.HasPrefix(sh.name, "i_"):
 						if !(sh.start == 0 && sh.oldEnd == 1 && in.leading && in.padStart == 0) {
 							t.Fatalf("%s/%s: i shape must edit [0,1) of a leading-padding input, got [%d,%d) padStart=%d leading=%t", in.name, sh.name, sh.start, sh.oldEnd, in.padStart, in.leading)
+						}
+					case strings.HasPrefix(sh.name, "j_"):
+						if !(sh.start == 0 && sh.oldEnd == 0 && in.custom && src[0] == '{') {
+							t.Fatalf("%s/%s: j shape must be a pure insertion at byte 0 of the no-leading-padding JSON input, got [%d,%d) src=%q", in.name, sh.name, sh.start, sh.oldEnd, src)
+						}
+					case strings.HasPrefix(sh.name, "v_"):
+						if !((sh.start == 2 && sh.oldEnd == 3) || (sh.start == 3 && sh.oldEnd == 3)) {
+							t.Fatalf("%s/%s: v shape must edit [2,3) or insert at byte 3 of the vhdl input, got [%d,%d)", in.name, sh.name, sh.start, sh.oldEnd)
+						}
+					case strings.HasPrefix(sh.name, "m_"):
+						if !(sh.start == 5 && sh.oldEnd == 6) {
+							t.Fatalf("%s/%s: m shape must edit [5,6) of the markdown_inline input, got [%d,%d)", in.name, sh.name, sh.start, sh.oldEnd)
+						}
+					case strings.HasPrefix(sh.name, "k_"):
+						if !(sh.start == 0 && sh.oldEnd == 0) {
+							t.Fatalf("%s/%s: k shape must be a pure insertion at byte 0 of the haskell input, got [%d,%d)", in.name, sh.name, sh.start, sh.oldEnd)
 						}
 					}
 					newSrc := make([]byte, 0, len(src)-(sh.oldEnd-sh.start)+len(sh.repl))

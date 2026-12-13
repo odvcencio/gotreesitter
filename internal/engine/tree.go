@@ -113,22 +113,106 @@ type overlayNodeState struct {
 	startPoint   Point
 	endPoint     Point
 	dirty        bool
-	// isFirstChild records whether this node is its parent's first
-	// child; the root (which has no parent) is treated as reached, so
-	// it also carries this flag. See editHitsPadding.
-	isFirstChild bool
-	dependsOnCol bool
-	hasError     bool
-	isMissing    bool
-	kidsBuilt    bool
-	syncedEdits  int
-	actions      []overlayEditKind
-	postStartRow []uint32
-	kids         []*overlayNodeState
+	// visibleFirstChild records whether this node is its visible
+	// parent's first child (the root counts as reached); it is only
+	// used by the fallback in editHitsPadding when no raw path can be
+	// replayed for this edit step.
+	visibleFirstChild bool
+	dependsOnCol      bool
+	hasError          bool
+	isMissing         bool
+	kidsBuilt         bool
+	syncedEdits       int
+	actions           []overlayEditKind
+	postStartRow      []uint32
+	kids              []*overlayNodeState
 	// handle and store identify the pinned core record this state was
 	// built from, for deriving its lookahead bytes (see lookaheadBytes).
 	handle ccore.Handle
 	store  *ccore.Store
+	// rawChain is the raw (hidden and invisible nodes included) subtree
+	// path from the tree root to this node, one step per raw level. It
+	// is empty for the root. See editHitsPadding.
+	rawChain []overlayRawStep
+}
+
+// overlayRawLen is a C Length (bytes plus row/column extent) kept as plain
+// numbers so the overlay can replay C's length_add/length_sub/
+// length_saturating_sub (C/length.h) on raw child offsets.
+type overlayRawLen struct {
+	bytes uint32
+	row   uint32
+	col   uint32
+}
+
+func overlayRawLenAdd(a, b overlayRawLen) overlayRawLen {
+	r := overlayRawLen{bytes: a.bytes + b.bytes}
+	if b.row > 0 {
+		r.row, r.col = a.row+b.row, b.col
+	} else {
+		r.row, r.col = a.row, a.col+b.col
+	}
+	return r
+}
+
+func overlayRawLenSub(a, b overlayRawLen) overlayRawLen {
+	var r overlayRawLen
+	if a.bytes >= b.bytes {
+		r.bytes = a.bytes - b.bytes
+	}
+	if a.row > b.row {
+		r.row, r.col = a.row-b.row, a.col
+	} else if a.col >= b.col {
+		r.col = a.col - b.col
+	}
+	return r
+}
+
+func overlayRawLenSatSub(a, b overlayRawLen) overlayRawLen {
+	if a.bytes > b.bytes {
+		return overlayRawLenSub(a, b)
+	}
+	return overlayRawLen{}
+}
+
+func overlayRawLenOf(l ccore.Length) overlayRawLen {
+	return overlayRawLen{bytes: l.Bytes(), row: l.Row(), col: l.Col()}
+}
+
+// overlayRawSibling describes one raw child that precedes the child on the
+// path to a visible node, in the parent's padded-start coordinates.
+type overlayRawSibling struct {
+	left            overlayRawLen
+	rightBytes      uint32
+	totalBytes      uint32
+	lookaheadBytes  uint32
+	dependsOnColumn bool
+}
+
+// overlayRawStep is one raw parent-to-child level on the path from the tree
+// root to a visible node: C's ts_subtree_edit loop over a node's raw
+// children (C/subtree.c:781-830) applied to the child on that path.
+type overlayRawStep struct {
+	parentPadding         overlayRawLen
+	parentTotalBytes      uint32
+	parentLookaheadBytes  uint32
+	parentDependsOnColumn bool
+	childHandle           ccore.Handle
+	childIndex            uint32
+	childLeft             overlayRawLen
+	childRightBytes       uint32
+	childTotalBytes       uint32
+	childLookaheadBytes   uint32
+	childDependsOnColumn  bool
+	preceding             []overlayRawSibling
+}
+
+// overlayRawEdit is an edit in one raw node's padded-start coordinates:
+// C's Edit struct (C/subtree.c:16-20).
+type overlayRawEdit struct {
+	start  overlayRawLen
+	oldEnd overlayRawLen
+	newEnd overlayRawLen
 }
 
 func (s *overlayNodeState) recordStep(kind overlayEditKind) {
@@ -155,26 +239,143 @@ func (s *overlayNodeState) lookaheadBytes() uint32 {
 	return s.store.LookaheadBytes(s.handle)
 }
 
-// editHitsPadding reports whether an edit with OldEndByte <= s.startByte
-// still reaches s through its padding. C/subtree.c:793-796 stops before a
-// child whose padded start (child_left) is after the edit's old end, or
-// equals the old end while the child's total size (padding plus size) is
-// non-zero and it is not the first child (i > 0). So s is reached when its
-// padded start is before the old end, or equals the old end and s is the
-// first child or has zero total size. C does not look at edit.StartByte
-// here, so an edit starting in the previous token and ending inside the
-// padding reaches s. The column rules in the same C condition are handled
-// separately (editColumnRule); the root is always processed by C, and its
-// isFirstChild flag is set at creation to record that.
+// editHitsPadding reports whether C's ts_subtree_edit descent reaches s
+// for an edit with OldEndByte <= s.startByte (the call sites keep kid
+// states synced to the previous step, so edit is in that step's
+// coordinates). The visible index of s must not decide this: the raw
+// path from the root to s (s.rawChain) may pass through hidden nodes and
+// past invisible siblings, and C applies its conditions at every raw
+// level. The simulation below replays C/subtree.c:703-830 along that
+// path: the no-op early skip at C/subtree.c:716, the padding rewrite at
+// C/subtree.c:720-729, has_changes being set on every visited node at
+// C/subtree.c:777, the ends-before-the-edit skip at C/subtree.c:788, the
+// break at C/subtree.c:793-805 (including its two column clauses), the
+// child-coordinate transform at C/subtree.c:807-818, the new_end rewrite
+// after the first child that touches the edit at C/subtree.c:820-821,
+// and the no-op child edit for a child before the edit at
+// C/subtree.c:824-827. The root has no raw path; C always queues it, so
+// it is reached exactly when the edit ends at or after its padded start
+// (its own early skip is handled by the root call sites). The replay is
+// in the pinned tree's original coordinates, so it is used only while s
+// is synced to step 0; later steps (whose edits have already resized raw
+// siblings the overlay does not track) fall back to the visible rule on
+// padStartByte, visibleFirstChild and zero total size.
 func (s *overlayNodeState) editHitsPadding(edit InputEdit) bool {
 	if edit.OldEndByte > s.startByte {
 		return false
+	}
+	if len(s.rawChain) == 0 {
+		return s.padStartByte <= edit.OldEndByte
+	}
+	if s.syncedEdits == 0 {
+		return overlayRawChainReaches(s.rawChain, edit)
 	}
 	if s.padStartByte < edit.OldEndByte {
 		return true
 	}
 	return s.padStartByte == edit.OldEndByte &&
-		(s.isFirstChild || s.endByte == s.padStartByte)
+		(s.visibleFirstChild || s.endByte == s.padStartByte)
+}
+
+// overlayRawChainReaches replays C ts_subtree_edit (C/subtree.c:703-830)
+// along the raw path from the root to one visible node and reports
+// whether the descent queues that node without an early skip, in which
+// case C/subtree.c:777 marks it.
+func overlayRawChainReaches(chain []overlayRawStep, edit InputEdit) bool {
+	cur := overlayRawEdit{
+		start:  overlayRawLen{bytes: edit.StartByte, row: edit.StartPoint.Row, col: edit.StartPoint.Column},
+		oldEnd: overlayRawLen{bytes: edit.OldEndByte, row: edit.OldEndPoint.Row, col: edit.OldEndPoint.Column},
+		newEnd: overlayRawLen{bytes: edit.NewEndByte, row: edit.NewEndPoint.Row, col: edit.NewEndPoint.Column},
+	}
+	for _, step := range chain {
+		// C/subtree.c:706-716: drop a no-op edit at exactly the node's
+		// end (total size plus lookahead), or any edit starting past it.
+		endByte := step.parentTotalBytes + step.parentLookaheadBytes
+		if cur.start.bytes > endByte {
+			return false
+		}
+		if cur.oldEnd.bytes == cur.start.bytes && cur.newEnd.bytes == cur.start.bytes && cur.start.bytes == endByte {
+			return false
+		}
+		isPureInsertion := cur.oldEnd.bytes == cur.start.bytes
+		columnShifted := cur.newEnd.col != cur.oldEnd.col
+		// C/subtree.c:720-729: rewrite the node's padding for the two
+		// edits that fall in or before the padding; the rewritten
+		// padding row feeds the break condition below.
+		padding := step.parentPadding
+		if cur.oldEnd.bytes <= padding.bytes {
+			padding = overlayRawLenAdd(cur.newEnd, overlayRawLenSub(padding, cur.oldEnd))
+		} else if cur.start.bytes < padding.bytes {
+			padding = cur.newEnd
+		}
+		var childEdit overlayRawEdit
+		reached := false
+		// C/subtree.c:781-830: walk the raw children in order, through
+		// the child on the path; a continue (788) or break (793-805) at
+		// any earlier sibling stops the descent.
+		for iter := 0; iter <= len(step.preceding); iter++ {
+			isPath := iter == len(step.preceding)
+			var (
+				left       overlayRawLen
+				rightBytes uint32
+				totalBytes uint32
+				lookahead  uint32
+				depends    bool
+				index      uint32
+			)
+			if isPath {
+				left, rightBytes, totalBytes, lookahead, depends, index = step.childLeft, step.childRightBytes, step.childTotalBytes, step.childLookaheadBytes, step.childDependsOnColumn, step.childIndex
+			} else {
+				sib := step.preceding[iter]
+				left, rightBytes, totalBytes, lookahead, depends, index = sib.left, sib.rightBytes, sib.totalBytes, sib.lookaheadBytes, sib.dependsOnColumn, uint32(iter)
+			}
+			if rightBytes+lookahead < cur.start.bytes {
+				// C/subtree.c:788.
+				if isPath {
+					return false
+				}
+				continue
+			}
+			if (left.bytes > cur.oldEnd.bytes || (left.bytes == cur.oldEnd.bytes && totalBytes > 0 && index > 0)) &&
+				(!step.parentDependsOnColumn || left.row > padding.row) &&
+				(!depends || !columnShifted || left.row > cur.oldEnd.row) {
+				// C/subtree.c:793-805.
+				return false
+			}
+			// C/subtree.c:807-818: transform into the child's space.
+			ce := overlayRawEdit{
+				start:  overlayRawLenSatSub(cur.start, left),
+				oldEnd: overlayRawLenSatSub(cur.oldEnd, left),
+				newEnd: overlayRawLenSatSub(cur.newEnd, left),
+			}
+			if rightBytes > cur.start.bytes || (rightBytes == cur.start.bytes && isPureInsertion) {
+				// C/subtree.c:820-821: later siblings get no inserted text.
+				cur.newEnd = cur.start
+			} else {
+				// C/subtree.c:824-827: a child before the edit gets a no-op edit.
+				ce.oldEnd = ce.start
+				ce.newEnd = ce.start
+			}
+			if isPath {
+				childEdit, reached = ce, true
+			}
+		}
+		if !reached {
+			return false
+		}
+		cur = childEdit
+	}
+	// C/subtree.c:716 applied to the visible node itself, with its
+	// incoming child edit; passing it means C/subtree.c:777 marks the node.
+	last := chain[len(chain)-1]
+	endByte := last.childTotalBytes + last.childLookaheadBytes
+	if cur.start.bytes > endByte {
+		return false
+	}
+	if cur.oldEnd.bytes == cur.start.bytes && cur.newEnd.bytes == cur.start.bytes && cur.start.bytes == endByte {
+		return false
+	}
+	return true
 }
 
 func (s *overlayNodeState) shift(edit InputEdit, byteDelta, rowDelta int64) {
@@ -456,18 +657,18 @@ func (o *treeOwner) baseOverlayNodeState(c ccore.Node, isRoot bool) *overlayNode
 		padStart = rng.StartByte - padBytes
 	}
 	return &overlayNodeState{
-		padStartByte: padStart,
-		startByte:    rng.StartByte,
-		endByte:      rng.EndByte,
-		startPoint:   rng.StartPoint,
-		endPoint:     rng.EndPoint,
-		dirty:        o.rd.HasChanges(c),
-		isFirstChild: isRoot,
-		dependsOnCol: o.rd.S.DependsOnColumn(c.H),
-		hasError:     hasErr,
-		isMissing:    o.rd.Missing(c),
-		handle:       c.H,
-		store:        o.rd.S,
+		padStartByte:      padStart,
+		startByte:         rng.StartByte,
+		endByte:           rng.EndByte,
+		startPoint:        rng.StartPoint,
+		endPoint:          rng.EndPoint,
+		dirty:             o.rd.HasChanges(c),
+		visibleFirstChild: isRoot,
+		dependsOnCol:      o.rd.S.DependsOnColumn(c.H),
+		hasError:          hasErr,
+		isMissing:         o.rd.Missing(c),
+		handle:            c.H,
+		store:             o.rd.S,
 	}
 }
 
@@ -688,6 +889,17 @@ func applyOverlayOpToChildren(pState *overlayNodeState, kids []*overlayNodeState
 						c.recordStep(overlayEditRecurse)
 						continue
 					}
+					if op.includePadding && len(c.rawChain) > 0 && c.syncedEdits == 0 {
+						// The raw replay (including the column clauses at
+						// C/subtree.c:793-805) says C breaks or skips before
+						// this kid at some raw level, so the visible column
+						// rule must not mark it through a hidden sibling.
+						// The break is inside that raw level's own loop
+						// (C/subtree.c:781), so later visible siblings are
+						// judged on their own raw paths, not stopped here.
+						c.recordStep(overlayEditNone)
+						continue
+					}
 					if !rule.active() || rule.breaksAt(c.dependsOnCol, childLeftRow) {
 						broke = true
 						c.recordStep(overlayEditNone)
@@ -739,6 +951,19 @@ func applyOverlayOpToChildren(pState *overlayNodeState, kids []*overlayNodeState
 					}
 					c.dirty = true
 					c.recordStep(overlayEditRecurse)
+					continue
+				}
+				if op.includePadding && len(c.rawChain) > 0 && c.syncedEdits == 0 {
+					// Raw replay says C does not reach this kid (see the
+					// single-byte branch above); shift its range without
+					// marking it, and judge later siblings on their own
+					// raw paths.
+					if hasTailShift {
+						c.shift(edit, byteDelta, rowDelta)
+						c.recordStep(overlayEditShift)
+					} else {
+						c.recordStep(overlayEditNone)
+					}
 					continue
 				}
 				invalidate := rule.active() && !rule.breaksAt(c.dependsOnCol, childLeftRow)
@@ -851,14 +1076,126 @@ func (o *treeOwner) overlayStateLocked(ov *treeEditOverlay, n *Node) *overlayNod
 	return pState
 }
 
+// overlayRawKidPath is one visible kid of a visible parent found by
+// walking raw children, with the raw steps from that parent down to it.
+type overlayRawKidPath struct {
+	handle ccore.Handle
+	steps  []overlayRawStep
+}
+
+// overlayRawKidChains walks the raw child lists below pVal (hidden nodes
+// descended into, invisible leaves counted as raw siblings) exactly as
+// the visible-children flattening does, and records for each visible kid
+// the raw path from pVal to it. Raw child offsets accumulate total sizes
+// (padding plus size, C/subtree.c:784-786) in the parent's padded-start
+// coordinates, the space C's loop at C/subtree.c:781-830 works in.
+func (o *treeOwner) overlayRawKidChains(pVal ccore.Node) []overlayRawKidPath {
+	s := o.rd.S
+	if s == nil || pVal.H == 0 {
+		return nil
+	}
+	var out []overlayRawKidPath
+	type childInfo struct {
+		handle    ccore.Handle
+		left      overlayRawLen
+		total     overlayRawLen
+		lookahead uint32
+		depends   bool
+		relevant  bool
+	}
+	var walk func(parent ccore.Handle, path []overlayRawStep)
+	walk = func(parent ccore.Handle, path []overlayRawStep) {
+		list, count := s.ChildSlots(parent)
+		if count == 0 {
+			return
+		}
+		var seq []ccore.Symbol
+		if o.rd.T != nil && o.rd.T.Base != nil {
+			if prod := s.ProductionID(parent); prod != 0 && int(prod) < len(o.rd.T.Base.Alias) {
+				seq = o.rd.T.Base.Alias[prod]
+			}
+		}
+		infos := make([]childInfo, 0, count)
+		left := overlayRawLen{}
+		structural := uint32(0)
+		for i := uint32(0); i < count; i++ {
+			child := s.ChildHandle(list, count, i)
+			var alias ccore.Symbol
+			if !s.Extra(child) {
+				if int(structural) < len(seq) {
+					alias = seq[structural]
+				}
+				structural++
+			}
+			total := overlayRawLenAdd(overlayRawLenOf(s.Padding(child)), overlayRawLenOf(s.Size(child)))
+			infos = append(infos, childInfo{
+				handle:    child,
+				left:      left,
+				total:     total,
+				lookahead: s.LookaheadBytes(child),
+				depends:   s.DependsOnColumn(child),
+				relevant:  s.Visible(child) || alias != 0,
+			})
+			left = overlayRawLenAdd(left, total)
+		}
+		parentTotal := overlayRawLenAdd(overlayRawLenOf(s.Padding(parent)), overlayRawLenOf(s.Size(parent)))
+		for i, info := range infos {
+			var preceding []overlayRawSibling
+			if i > 0 {
+				preceding = make([]overlayRawSibling, i)
+				for j := 0; j < i; j++ {
+					preceding[j] = overlayRawSibling{
+						left:            infos[j].left,
+						rightBytes:      infos[j].left.bytes + infos[j].total.bytes,
+						totalBytes:      infos[j].total.bytes,
+						lookaheadBytes:  infos[j].lookahead,
+						dependsOnColumn: infos[j].depends,
+					}
+				}
+			}
+			step := overlayRawStep{
+				parentPadding:         overlayRawLenOf(s.Padding(parent)),
+				parentTotalBytes:      parentTotal.bytes,
+				parentLookaheadBytes:  s.LookaheadBytes(parent),
+				parentDependsOnColumn: s.DependsOnColumn(parent),
+				childHandle:           info.handle,
+				childIndex:            uint32(i),
+				childLeft:             info.left,
+				childRightBytes:       info.left.bytes + info.total.bytes,
+				childTotalBytes:       info.total.bytes,
+				childLookaheadBytes:   info.lookahead,
+				childDependsOnColumn:  info.depends,
+				preceding:             preceding,
+			}
+			childPath := make([]overlayRawStep, len(path)+1)
+			copy(childPath, path)
+			childPath[len(path)] = step
+			if info.relevant {
+				out = append(out, overlayRawKidPath{handle: info.handle, steps: childPath})
+			} else if s.VisibleChildCount(info.handle) > 0 {
+				walk(info.handle, childPath)
+			}
+		}
+	}
+	walk(pVal.H, nil)
+	return out
+}
+
 func (o *treeOwner) overlayChildrenAtLocked(ov *treeEditOverlay, pVal ccore.Node, pState *overlayNodeState, scratch []ccore.Node) []*overlayNodeState {
 	totalOps := len(ov.ops)
 	if !pState.kidsBuilt {
 		rawKids := o.rd.Children(pVal, scratch[:0])
+		kidPaths := o.overlayRawKidChains(pVal)
 		kids := make([]*overlayNodeState, len(rawKids))
 		for i := range rawKids {
 			kids[i] = o.baseOverlayNodeState(rawKids[i], false)
-			kids[i].isFirstChild = i == 0
+			kids[i].visibleFirstChild = i == 0
+			if i < len(kidPaths) && kidPaths[i].handle == rawKids[i].H && len(kidPaths[i].steps) > 0 {
+				chain := make([]overlayRawStep, 0, len(pState.rawChain)+len(kidPaths[i].steps))
+				chain = append(chain, pState.rawChain...)
+				chain = append(chain, kidPaths[i].steps...)
+				kids[i].rawChain = chain
+			}
 		}
 		pState.kids = kids
 		pState.kidsBuilt = true

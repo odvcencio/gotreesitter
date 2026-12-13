@@ -9,11 +9,10 @@ import (
 	"github.com/odvcencio/gotreesitter/grammars"
 )
 
-// The overlay (treeEditOverlay) padding rule pins C/subtree.c:793-796:
-// a child whose padded start equals the edit's old end is only reached
-// when it is the parent's first child (or its total size including
-// padding is zero), while a padded start before the old end is always
-// reached regardless of where the edit starts. These tests exercise that
+// The overlay (treeEditOverlay) padding rule pins C/subtree.c:703-830:
+// whether C's descent reaches a node through its padding is decided at
+// every raw level (hidden and invisible siblings included), not from
+// the node's index among visible siblings. These tests exercise that
 // rule through the borrowed-NewTree Tree.Edit route, which calls
 // applyOverlayEdit with includePadding=true; Node.Edit (includePadding=
 // false) would never consult the predicate.
@@ -62,6 +61,42 @@ func overlayPaddingSetup(t *testing.T, lang *gts.Language, src []byte) (*gts.Tre
 		t.Fatalf("setup: parse of %q has a nil/error root", src)
 	}
 	return tree, gts.NewTree(root, src, lang), root
+}
+
+func overlayPaddingLangByName(t *testing.T, name string) *gts.Language {
+	t.Helper()
+	entry := grammars.DetectLanguageByName(name)
+	if entry == nil {
+		t.Fatalf("setup: no language named %q", name)
+	}
+	lang := entry.Language()
+	if lang == nil {
+		t.Fatalf("setup: language %q could not be loaded", name)
+	}
+	return lang
+}
+
+func overlayPaddingFindByType(t *testing.T, root *gts.Node, lang *gts.Language, typ string, src []byte) *gts.Node {
+	t.Helper()
+	var found *gts.Node
+	var walk func(n *gts.Node)
+	walk = func(n *gts.Node) {
+		if n == nil || found != nil {
+			return
+		}
+		if n.Type(lang) == typ {
+			found = n
+			return
+		}
+		for i := 0; i < n.ChildCount(); i++ {
+			walk(n.Child(i))
+		}
+	}
+	walk(root)
+	if found == nil {
+		t.Fatalf("setup: no %q node in %q", typ, src)
+	}
+	return found
 }
 
 func overlayPaddingFindTwo(t *testing.T, root *gts.Node, lang *gts.Language, src []byte) *gts.Node {
@@ -167,5 +202,93 @@ func TestTreeEditOverlayPaddingFirstChildHasChanges(t *testing.T) {
 	}
 	if !firstFirst.HasChanges() {
 		t.Errorf("pure insertion at byte 0 newSrc=%q: first child's first child HasChanges=false, want true", newSrc)
+	}
+}
+
+// Without leading padding the document's raw first child starts exactly
+// at the edit's old end (0), which C/subtree.c:793-796 still reaches
+// (raw index 0): a pure insertion at byte 0 marks the document, the
+// object and the first brace. The pre-fix visible rule required the
+// padded start to be before the old end and missed this case; the
+// leading-padding test above passes on that old rule, this one does not.
+func TestTreeEditOverlayPaddingNoLeadingPaddingHasChanges(t *testing.T) {
+	lang := grammars.JsonLanguage()
+	if lang == nil {
+		t.Fatal("JsonLanguage() returned nil")
+	}
+	src := []byte(`{"a": 1}`)
+	if src[0] != '{' {
+		t.Fatalf("setup: %q does not start with '{' (no leading padding)", src)
+	}
+	edit, newSrc := overlayPaddingEdit(src, 0, 0, " ")
+	gt, overlayTree, root := overlayPaddingSetup(t, lang, src)
+	defer gt.Release()
+	defer overlayTree.Release()
+	rootFirst := root.Child(0)
+	if rootFirst == nil || rootFirst.Type(lang) != "object" {
+		t.Fatalf("setup: root's first child is %v, want the object node in %q", rootFirst, src)
+	}
+	firstFirst := rootFirst.Child(0)
+	if firstFirst == nil || firstFirst.Text(src) != "{" {
+		t.Fatalf("setup: object's first child is %v, want \"{\" in %q", firstFirst, src)
+	}
+	if root.HasChanges() || rootFirst.HasChanges() || firstFirst.HasChanges() {
+		t.Fatalf("setup: document/object/brace already HasChanges before the edit")
+	}
+	overlayTree.Edit(edit)
+	if !root.HasChanges() {
+		t.Errorf("pure insertion at byte 0 newSrc=%q: document HasChanges=false, want true", newSrc)
+	}
+	if !rootFirst.HasChanges() {
+		t.Errorf("pure insertion at byte 0 newSrc=%q: object HasChanges=false, want true", newSrc)
+	}
+	if !firstFirst.HasChanges() {
+		t.Errorf("pure insertion at byte 0 newSrc=%q: first brace HasChanges=false, want true", newSrc)
+	}
+}
+
+// A visible node that is the first *visible* child can still sit at a
+// raw index > 0 behind hidden or invisible siblings (or inside a hidden
+// wrapper), where C/subtree.c:793-805 breaks before it. These cases pin
+// that: C leaves the named nodes unmarked even though their padded start
+// reaches the edit's old end.
+func TestTreeEditOverlayPaddingHiddenSiblingNotReached(t *testing.T) {
+	cases := []struct {
+		name    string
+		lang    string
+		src     string
+		start   int
+		oldEnd  int
+		repl    string
+		targets []string
+	}{
+		{name: "vhdl_repl_at_hidden_start_end", lang: "vhdl", src: "-- comment\n", start: 2, oldEnd: 3, repl: " ", targets: []string{"comment_content"}},
+		{name: "vhdl_ins_at_content_start", lang: "vhdl", src: "-- comment\n", start: 3, oldEnd: 3, repl: " ", targets: []string{"comment_content"}},
+		{name: "markdown_inline_repl_before_strong", lang: "markdown_inline", src: "hello **world**\n", start: 5, oldEnd: 6, repl: " ", targets: []string{"strong_emphasis", "emphasis_delimiter"}},
+		{name: "haskell_ins_at_byte_0", lang: "haskell", src: "module Main where\nimport Data.List\nmain :: IO ()\nmain = putStrLn \"hello\"", start: 0, oldEnd: 0, repl: " ", targets: []string{"header", "module"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			lang := overlayPaddingLangByName(t, tc.lang)
+			src := []byte(tc.src)
+			edit, newSrc := overlayPaddingEdit(src, tc.start, tc.oldEnd, tc.repl)
+			gt, overlayTree, root := overlayPaddingSetup(t, lang, src)
+			defer gt.Release()
+			defer overlayTree.Release()
+			var nodes []*gts.Node
+			for _, typ := range tc.targets {
+				n := overlayPaddingFindByType(t, root, lang, typ, src)
+				if n.HasChanges() {
+					t.Fatalf("setup: %q node already HasChanges before the edit", typ)
+				}
+				nodes = append(nodes, n)
+			}
+			overlayTree.Edit(edit)
+			for i, typ := range tc.targets {
+				if nodes[i].HasChanges() {
+					t.Errorf("edit [%d,%d)->%q newSrc=%q: %q node HasChanges=true, want false (C stops at a hidden/invisible raw sibling before it)", tc.start, tc.oldEnd, tc.repl, newSrc, typ)
+				}
+			}
+		})
 	}
 }

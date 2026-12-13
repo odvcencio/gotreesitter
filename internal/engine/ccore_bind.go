@@ -871,9 +871,15 @@ func ccoreBindConfigHash(lang any) ([32]byte, error) {
 }
 
 // ccoreRootOnlyFields names the root-only Language fields that this
-// language sets. The core reads the lexing ones when lexing:
-// internal/ccore/lexer.go picks the lex automaton from
-// afterWhitespaceIndex() and reads ImmediateTokens. A language that sets
+// language sets. The core reads two of them when lexing:
+// internal/ccore/lexer.go picks the after-whitespace lex automaton from
+// afterWhitespaceIndex() (LexMode.AfterWhitespaceLexState /
+// AfterWhitespaceLexStateID) and reads Tables.ImmediateTokens. It does
+// not read ZeroWidthTokens or LayoutFallbackLexState: internal/ccore
+// defines no such Tables fields, and those names occur there only in
+// certificate bookkeeping (the Checked field documented in
+// internal/ccore/certgen and the records in internal/ccore/certified),
+// not in any lexing code. A language that sets
 // any of these fields is certified only when its certificate explicitly
 // lists the field in Checked as checked against pinned C (internal/ccore/
 // certgen, export_test.go); a field that is set but not listed is declined.
@@ -5757,12 +5763,13 @@ func coreNodeText(rd ccore.NodeReader, n ccore.Node, source []byte) string {
 	if n.Null() {
 		return ""
 	}
-	start := int(rd.StartByte(n))
-	end := int(rd.EndByte(n))
-	if end < start || start > len(source) || end > len(source) {
+	startByte, endByte := rd.StartByte(n), rd.EndByte(n)
+	// Compare in uint64 before converting to int: on a 32-bit platform
+	// int(x) of a large uint32 is negative and would pass a <= len check.
+	if endByte < startByte || uint64(startByte) > uint64(len(source)) || uint64(endByte) > uint64(len(source)) {
 		return ""
 	}
-	return string(source[start:end])
+	return string(source[int(startByte):int(endByte)])
 }
 
 // coreNodeType mirrors Node.Type(lang) directly over rd.

@@ -191,7 +191,7 @@ func queryValueCaptureText(c queryValueCapture[ccore.Node], rd ccore.NodeReader,
 		return c.TextOverride
 	}
 	if c.HasRangeOverride {
-		if source == nil || c.EndByteOverride < c.StartByteOverride || int(c.EndByteOverride) > len(source) {
+		if source == nil || c.EndByteOverride < c.StartByteOverride || uint64(c.EndByteOverride) > uint64(len(source)) {
 			return ""
 		}
 		return string(source[c.StartByteOverride:c.EndByteOverride])

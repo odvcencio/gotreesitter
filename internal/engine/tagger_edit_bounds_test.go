@@ -75,8 +75,14 @@ func TestTaggerTagTreeAfterInsertionEditOutOfBounds(t *testing.T) {
 // TestTaggerTagTreeParsedAfterInsertionEditOutOfBounds is the parsed-tree
 // counterpart: parse "1+2" with the arithmetic language, insert one byte at
 // offset 0 so the tail ranges pass the old source, and tag that old source.
-// Neither a definition-only capture nor an @name capture may panic, and the
-// out-of-bounds tail tag keeps an empty SymbolName.
+// Unlike TestTaggerTagTreeAfterInsertionEditOutOfBounds (the synthetic-tree
+// test above, which is the one that fails without the extractTag guard),
+// this test passes with the base commit's tagger.go: the parsed-tree path
+// goes through the already-guarded core path, and coreNodeText checks
+// bounds, so neither a definition-only capture nor an @name capture panicked
+// there even before the fix. It pins that already-held behaviour (no panic,
+// and the out-of-bounds tail tag keeps an empty SymbolName) rather than
+// testing the fix itself.
 func TestTaggerTagTreeParsedAfterInsertionEditOutOfBounds(t *testing.T) {
 	lang := buildArithmeticLanguage()
 	cases := []struct {

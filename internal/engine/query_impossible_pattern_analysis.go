@@ -255,11 +255,25 @@ func recordTerminalActions(lang *Language, predecessors [][]childEdge, reducesBy
 		switch act.Type {
 		case ParseActionShift:
 			if act.Extra {
-				// C/query.c:1431,1806 skip extra shifts: they do not
-				// advance the child index and, encoded with State=0,
-				// must not be filed as ordinary predecessor edges.
-				// Record named extras instead so they can be treated
-				// as legal children of any parent.
+				// C/query.c:1424-1436 does not skip an extra shift while
+				// analysing patterns: successor starts as {parse_state,
+				// child_index}, and only a non-extra shift (1431) replaces
+				// successor.state with action->shift.state and increments
+				// child_index. For an extra shift successor therefore keeps
+				// the same state and child index, is looked up among the
+				// subgraph nodes at that (state, child_index), and its
+				// visible symbol is tested against the current step
+				// (does_match, C/query.c:1483-1505); a match may advance
+				// past the step, while a non-match with
+				// successor.state == parse_state continues
+				// (C/query.c:1565). By contrast, when building
+				// predecessor_map, C/query.c:1806 adds an edge only for a
+				// shift with !extra, so extra shifts get no predecessor
+				// edge there. This backward walk is likewise
+				// predecessor-based, so extra shifts are not filed as
+				// predecessor edges here either. Record named extras
+				// instead so they can be treated as legal children of
+				// any parent.
 				if meta, known := symbolMetaFor(lang, sym); known && meta.Named {
 					namedExtras[lang.PublicSymbolForNamedness(sym, true)] = true
 				}
