@@ -1383,6 +1383,297 @@ func TestAuditWorkflowExportAssignmentResolvesVariable(t *testing.T) {
 	}
 }
 
+// NIT R5: a case-arm assignment with an `export` prefix is collected
+// exactly like the same assignment without one. Following the existing
+// case-arm handling, the arm's test names form one combined block and a
+// later reference to the variable resolves through that sole block.
+func TestExtractScriptVarsCaseArmExportPrefix(t *testing.T) {
+	cases := []struct {
+		name   string
+		script string
+	}{
+		{
+			name:   "case arm without export",
+			script: "case \"$x\" in\n" + "a) P='TestGhost' ;;\n" + "esac\n",
+		},
+		{
+			name:   "case arm with export",
+			script: "case \"$x\" in\n" + "a) export P='TestGhost' ;;\n" + "esac\n",
+		},
+		{
+			name:   "case arm with export and tab",
+			script: "case \"$x\" in\n" + "a) export\tP='TestGhost' ;;\n" + "esac\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sv := extractScriptVars(tc.script)
+			if len(sv.blocks) != 1 {
+				t.Fatalf("blocks = %v, want one combined case-arm block", sv.blocks)
+			}
+			want := "^(TestGhost)$"
+			if sv.blocks[0] != want {
+				t.Fatalf("blocks[0] = %q, want %q", sv.blocks[0], want)
+			}
+			pattern, skip, reason := resolveContent("$P", sv)
+			if skip {
+				t.Fatalf("unexpected skip: %s", reason)
+			}
+			if pattern != want {
+				t.Fatalf("pattern = %q, want %q", pattern, want)
+			}
+		})
+	}
+}
+
+// The multi-line block pattern is unanchored, so an `export` prefix on a
+// block assignment resolves through the match starting at the variable
+// name itself.
+func TestExtractScriptVarsExportMultiLineBlock(t *testing.T) {
+	script := "export tests='\n" +
+		"TestGhost\n" +
+		"'\n"
+	sv := extractScriptVars(script)
+	want := "^(TestGhost)$"
+	if sv.byName["tests"] != want {
+		t.Fatalf("byName[tests] = %q, want %q", sv.byName["tests"], want)
+	}
+	if len(sv.blocks) != 1 || sv.blocks[0] != want {
+		t.Fatalf("blocks = %v, want [%q]", sv.blocks, want)
+	}
+}
+
+// NIT R5: an exported case-arm assignment resolves a later -run exactly
+// like the same assignment without `export`: the arm's names form the
+// sole block that the variable resolves through, so TestGhost is
+// reported and TestReal is checked clean.
+func TestAuditWorkflowCaseArmExportAssignmentResolvesVariable(t *testing.T) {
+	cases := []struct {
+		name        string
+		script      string
+		wantNames   []string
+		wantChecked int
+	}{
+		{
+			name:        "case arm without export ghost is reported",
+			script:      "case \"$x\" in\n          a) P='TestGhost' ;;\n          esac\n          go test . -run \"$P\" -count=1",
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name:        "case arm with export ghost is reported",
+			script:      "case \"$x\" in\n          a) export P='TestGhost' ;;\n          esac\n          go test . -run \"$P\" -count=1",
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name:        "case arm with export real name is checked clean",
+			script:      "case \"$x\" in\n          a) export P='TestReal' ;;\n          esac\n          go test . -run \"$P\" -count=1",
+			wantNames:   nil,
+			wantChecked: 1,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			data := []byte("jobs:\n  example_job:\n    steps:\n      - name: run tests\n        run: |\n          " + tc.script + "\n")
+			defined := map[string]bool{"TestReal": true}
+			sortedNames := []string{"TestReal"}
+			findings, checked, err := auditWorkflowFile("fake.yml", data, defined, sortedNames)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if checked != tc.wantChecked {
+				t.Fatalf("checked = %d, want %d (findings = %+v)", checked, tc.wantChecked, findings)
+			}
+			var gotNames []string
+			for _, f := range findings {
+				gotNames = append(gotNames, f.Name)
+			}
+			if len(gotNames) != len(tc.wantNames) {
+				t.Fatalf("findings = %+v, want names %q", findings, tc.wantNames)
+			}
+			for i := range tc.wantNames {
+				if gotNames[i] != tc.wantNames[i] {
+					t.Fatalf("findings = %+v, want names %q", findings, tc.wantNames)
+				}
+			}
+		})
+	}
+}
+
+// NIT R6: assignment-shaped lines inside a heredoc body are data for
+// the command on the opening line, not assignments of the outer shell,
+// so variable collection skips the body up to and including the exact
+// delimiter line (with leading tabs stripped for the <<- form). A <<
+// inside quotes, in an arithmetic shift, or in a here-string does not
+// open a heredoc.
+func TestExtractScriptVarsHeredocBodySkipped(t *testing.T) {
+	cases := []struct {
+		name   string
+		script string
+		want   map[string]string
+		absent []string
+	}{
+		{
+			name:   "export assignment inside quoted heredoc",
+			script: "cat > x.sh <<'EOF'\n" + "export P='^TestGhost$'\n" + "EOF\n",
+			absent: []string{"P"},
+		},
+		{
+			name:   "plain assignment inside bare heredoc",
+			script: "cat <<EOF\n" + "P='^TestGhost$'\n" + "EOF\n",
+			absent: []string{"P"},
+		},
+		{
+			name:   "double-quoted heredoc opener, assignment after end",
+			script: "cat <<\"EOF\"\n" + "P='^TestGhost$'\n" + "EOF\n" + "Q='^TestAfter$'\n",
+			want:   map[string]string{"Q": "^TestAfter$"},
+			absent: []string{"P"},
+		},
+		{
+			name:   "blank between operator and word",
+			script: "cat << EOF\n" + "P='^TestGhost$'\n" + "EOF\n" + "Q='^TestAfter$'\n",
+			want:   map[string]string{"Q": "^TestAfter$"},
+			absent: []string{"P"},
+		},
+		{
+			name:   "assignment before heredoc is not overwritten by body",
+			script: "P='^TestBefore$'\n" + "cat <<EOF\n" + "P='^TestGhost$'\n" + "EOF\n",
+			want:   map[string]string{"P": "^TestBefore$"},
+		},
+		{
+			name:   "assignment after heredoc end line is used",
+			script: "cat <<'EOF'\n" + "P='^TestGhost$'\n" + "EOF\n" + "P='^TestAfter$'\n",
+			want:   map[string]string{"P": "^TestAfter$"},
+		},
+		{
+			name:   "dash form with tab-indented end line",
+			script: "cat <<-EOF\n" + "P='^TestGhost$'\n" + "\tEOF\n" + "P='^TestAfter$'\n",
+			want:   map[string]string{"P": "^TestAfter$"},
+		},
+		{
+			name:   "dash form with quoted word and tab-indented end line",
+			script: "cat <<-'EOF'\n" + "P='^TestGhost$'\n" + "\tEOF\n" + "Q='^TestAfter$'\n",
+			want:   map[string]string{"Q": "^TestAfter$"},
+			absent: []string{"P"},
+		},
+		{
+			name:   "quoted operator does not start a heredoc",
+			script: "echo '<<EOF'\n" + "P='^TestReal$'\n" + "echo \"<<EOF\"\n" + "Q='^TestOther$'\n",
+			want:   map[string]string{"P": "^TestReal$", "Q": "^TestOther$"},
+		},
+		{
+			name:   "arithmetic shift does not start a heredoc",
+			script: "echo $((1<<2))\n" + "P='^TestReal$'\n" + "x=$((1<<2))\n" + "Q='^TestOther$'\n" + "((y = 1 << 2))\n" + "R='^TestThird$'\n",
+			want:   map[string]string{"P": "^TestReal$", "Q": "^TestOther$", "R": "^TestThird$"},
+		},
+		{
+			name:   "here-string does not start a heredoc",
+			script: "cat <<<\"$x\"\n" + "P='^TestReal$'\n",
+			want:   map[string]string{"P": "^TestReal$"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sv := extractScriptVars(tc.script)
+			for name, want := range tc.want {
+				if sv.byName[name] != want {
+					t.Fatalf("byName[%s] = %q, want %q (all = %v)", name, sv.byName[name], want, sv.byName)
+				}
+			}
+			for _, name := range tc.absent {
+				if v, ok := sv.byName[name]; ok {
+					t.Fatalf("byName[%s] = %q, want absent (heredoc body must be skipped)", name, v)
+				}
+			}
+		})
+	}
+}
+
+// NIT R6: an assignment-shaped line inside a heredoc body must not
+// resolve a later outer -run: the outer shell never sets that variable
+// from the body, so the pattern stays unresolved (0 checked, no
+// finding). Assignments before the heredoc and after its end line are
+// still used, and a << inside quotes or an arithmetic shift does not
+// start a heredoc.
+func TestAuditWorkflowHeredocAssignmentNotResolved(t *testing.T) {
+	cases := []struct {
+		name        string
+		script      string
+		wantNames   []string
+		wantChecked int
+	}{
+		{
+			name:        "export assignment inside quoted heredoc is not used",
+			script:      "cat > x.sh <<'EOF'\n          export P='^TestGhost$'\n          EOF\n          go test . -run \"$P\" -count=1",
+			wantNames:   nil,
+			wantChecked: 0,
+		},
+		{
+			name:        "plain assignment inside quoted heredoc is not used",
+			script:      "cat > x.sh <<'EOF'\n          P='^TestGhost$'\n          EOF\n          go test . -run \"$P\" -count=1",
+			wantNames:   nil,
+			wantChecked: 0,
+		},
+		{
+			name:        "assignment before heredoc is still used",
+			script:      "P='^TestGhost$'\n          cat <<EOF\n          P='^TestReal$'\n          EOF\n          go test . -run \"$P\" -count=1",
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name:        "assignment after heredoc end line is still used",
+			script:      "cat <<'EOF'\n          P='^TestReal$'\n          EOF\n          P='^TestGhost$'\n          go test . -run \"$P\" -count=1",
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name:        "dash heredoc with tab-indented end line, assignment after is used",
+			script:      "cat <<-EOF\n          P='^TestReal$'\n          \tEOF\n          P='^TestGhost$'\n          go test . -run \"$P\" -count=1",
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name:        "quoted operator does not start a heredoc",
+			script:      "echo '<<EOF'\n          P='^TestGhost$'\n          go test . -run \"$P\" -count=1",
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name:        "arithmetic shift does not start a heredoc",
+			script:      "echo $((1<<2))\n          P='^TestGhost$'\n          go test . -run \"$P\" -count=1",
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			data := []byte("jobs:\n  example_job:\n    steps:\n      - name: run tests\n        run: |\n          " + tc.script + "\n")
+			defined := map[string]bool{"TestReal": true}
+			sortedNames := []string{"TestReal"}
+			findings, checked, err := auditWorkflowFile("fake.yml", data, defined, sortedNames)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if checked != tc.wantChecked {
+				t.Fatalf("checked = %d, want %d (findings = %+v)", checked, tc.wantChecked, findings)
+			}
+			var gotNames []string
+			for _, f := range findings {
+				gotNames = append(gotNames, f.Name)
+			}
+			if len(gotNames) != len(tc.wantNames) {
+				t.Fatalf("findings = %+v, want names %q", findings, tc.wantNames)
+			}
+			for i := range tc.wantNames {
+				if gotNames[i] != tc.wantNames[i] {
+					t.Fatalf("findings = %+v, want names %q", findings, tc.wantNames)
+				}
+			}
+		})
+	}
+}
+
 func staleAuditRepoRoot(t *testing.T) string {
 	t.Helper()
 	dir, err := os.Getwd()
@@ -1432,6 +1723,7 @@ func TestAuditWorkflowRealWorkflowsHaveNoStaleRunNames(t *testing.T) {
 	if err != nil {
 		t.Fatalf("output = %q: checked count is not a number: %v", out.String(), err)
 	}
+	t.Logf("checked %d -run/--run pattern(s) across the real workflows", checked)
 	if checked < minCheckedPatterns {
 		t.Fatalf("checked %d -run/--run pattern(s) across the real workflows, want at least %d (see the floor comment above)", checked, minCheckedPatterns)
 	}

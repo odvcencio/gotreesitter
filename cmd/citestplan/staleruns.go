@@ -560,22 +560,200 @@ type scriptVars struct {
 
 // Go's regexp package (RE2) has no backreferences, so the single- and
 // double-quoted single-line assignment forms need separate patterns instead
-// of one pattern with a \1-style same-quote-close backreference. Each form
-// accepts an optional `export` prefix (one or more spaces or tabs after
-// `export`) exactly where a plain NAME=value assignment is accepted, e.g.
+// of one pattern with a \1-style same-quote-close backreference. The anchored single-line, double-quoted and case-arm
+// forms accept an optional `export` prefix (one or more spaces or tabs
+// after `export`) exactly where a plain NAME=value assignment is
+// accepted, e.g.
 // `export NAME='value'`; `export NAME` without a value records nothing
 // because every pattern still requires `=`. `env NAME=value cmd` is
-// deliberately not handled here.
+// deliberately not handled here. The multi-line block pattern is
+// unanchored, so it already matches starting at NAME after an `export`
+// prefix; an optional prefix there changed no match and was removed.
 var (
 	assignSingleQuoteRe = regexp.MustCompile(`(?m)^[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)='([^'\n]*)'[ \t]*$`)
 	assignDoubleQuoteRe = regexp.MustCompile(`(?m)^[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)="([^"\n]*)"[ \t]*$`)
-	assignBlockRe       = regexp.MustCompile(`(?s)(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)='\n(.*?)\n[ \t]*'`)
+	assignBlockRe       = regexp.MustCompile(`(?s)([A-Za-z_][A-Za-z0-9_]*)='\n(.*?)\n[ \t]*'`)
 	assignCaseArmRe     = regexp.MustCompile(`(?m)^[ \t]*\S+\)[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)='([^'\n]*)'[ \t]*;;`)
 )
 
 var testNameTokenRe = regexp.MustCompile(`^(Test|Benchmark|Fuzz|Example)[A-Za-z0-9_]*$`)
 
+// heredocDelimiter is one pending shell heredoc opener found on a line:
+// the exact line that ends its body, and whether leading tabs are
+// stripped before comparing (the <<- form).
+type heredocDelimiter struct {
+	word      string
+	stripTabs bool
+}
+
+// stripHeredocBodies blanks the body lines (and delimiter lines) of every
+// heredoc in script, preserving line positions. Lines inside a heredoc
+// body are data fed to the command on the opening line, not commands the
+// outer shell runs, so an assignment-shaped line there (for example a
+// generated script containing an export assignment) must not be
+// collected as a variable of the outer script. The opening line itself
+// is kept, so assignments on it still count. Only variable collection
+// uses this; -run pattern discovery is unchanged.
+func stripHeredocBodies(script string) string {
+	lines := strings.Split(script, "\n")
+	var pending []heredocDelimiter
+	for i, line := range lines {
+		if len(pending) > 0 {
+			candidate := strings.TrimSuffix(line, "\r")
+			if pending[0].stripTabs {
+				candidate = strings.TrimLeft(candidate, "\t")
+			}
+			lines[i] = ""
+			if candidate == pending[0].word {
+				pending = pending[1:]
+			}
+			continue
+		}
+		pending = append(pending, heredocOpeners(line)...)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// heredocOpeners returns the heredocs opened on one shell line, in order.
+// It recognises <<WORD, <<'WORD', <<"WORD" and the <<- forms (with
+// optional blanks between the operator and the word). A << inside single
+// or double quotes, inside an arithmetic expansion or command such as
+// $((1<<2)), in a comment, or as part of a <<< here-string does not open
+// a heredoc.
+func heredocOpeners(line string) []heredocDelimiter {
+	var openers []heredocDelimiter
+	inSingle := false
+	inDouble := false
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if inSingle {
+			if c == '\'' {
+				inSingle = false
+			}
+			continue
+		}
+		if inDouble {
+			if c == '\\' {
+				i++
+				continue
+			}
+			if c == '"' {
+				inDouble = false
+			}
+			continue
+		}
+		switch {
+		case c == '\\':
+			i++
+		case c == '\'':
+			inSingle = true
+		case c == '"':
+			inDouble = true
+		case c == '#' && (i == 0 || strings.IndexByte(" \t;&|(", line[i-1]) >= 0):
+			return openers
+		case c == '$' && i+2 < len(line) && line[i+1] == '(' && line[i+2] == '(':
+			i = skipArithmetic(line, i+1)
+		case c == '(' && i+1 < len(line) && line[i+1] == '(':
+			i = skipArithmetic(line, i)
+		case c == '<' && i+1 < len(line) && line[i+1] == '<':
+			if i+2 < len(line) && line[i+2] == '<' {
+				i += 2
+				continue
+			}
+			opener, end, ok := parseHeredocDelimiter(line, i+2)
+			if !ok {
+				i++
+				continue
+			}
+			openers = append(openers, opener)
+			i = end - 1
+		}
+	}
+	return openers
+}
+
+// skipArithmetic returns the index of the closing parenthesis matching
+// the opening parenthesis at line[start], or the last index of line if
+// the parentheses never balance.
+func skipArithmetic(line string, start int) int {
+	depth := 0
+	for i := start; i < len(line); i++ {
+		switch line[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return len(line) - 1
+}
+
+// parseHeredocDelimiter parses the delimiter word after << starting at
+// pos: an optional - (the <<- form), optional blanks, then a bare,
+// single-quoted or double-quoted word. It returns the opener and the
+// index just past the delimiter.
+func parseHeredocDelimiter(line string, pos int) (heredocDelimiter, int, bool) {
+	stripTabs := false
+	if pos < len(line) && line[pos] == '-' {
+		stripTabs = true
+		pos++
+	}
+	for pos < len(line) && (line[pos] == ' ' || line[pos] == '\t') {
+		pos++
+	}
+	if pos >= len(line) {
+		return heredocDelimiter{}, pos, false
+	}
+	if line[pos] == '\'' || line[pos] == '"' {
+		quote := line[pos]
+		pos++
+		start := pos
+		for pos < len(line) && line[pos] != quote {
+			pos++
+		}
+		if pos >= len(line) {
+			return heredocDelimiter{}, pos, false
+		}
+		word := line[start:pos]
+		pos++
+		if word == "" {
+			return heredocDelimiter{}, pos, false
+		}
+		return heredocDelimiter{word: word, stripTabs: stripTabs}, pos, true
+	}
+	var word strings.Builder
+	for pos < len(line) {
+		ch := line[pos]
+		if ch == '\\' && pos+1 < len(line) {
+			word.WriteByte(line[pos+1])
+			pos += 2
+			continue
+		}
+		if isHeredocWordBreak(ch) {
+			break
+		}
+		word.WriteByte(ch)
+		pos++
+	}
+	if word.Len() == 0 {
+		return heredocDelimiter{}, pos, false
+	}
+	return heredocDelimiter{word: word.String(), stripTabs: stripTabs}, pos, true
+}
+
+func isHeredocWordBreak(ch byte) bool {
+	switch ch {
+	case ' ', '\t', ';', '&', '|', '<', '>', '(', ')':
+		return true
+	}
+	return false
+}
+
 func extractScriptVars(script string) scriptVars {
+	script = stripHeredocBodies(script)
 	sv := scriptVars{byName: map[string]string{}}
 	for _, m := range assignSingleQuoteRe.FindAllStringSubmatch(script, -1) {
 		sv.byName[m[1]] = m[2]
