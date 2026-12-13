@@ -90,7 +90,7 @@ Use `cmd/harnessgate` to run correctness and perf in one reproducible command.
 Examples:
 
 ```sh
-# Full local harness (root tests + cgo parity + perf trio)
+# Full harness (cgo parity + perf trio; root tests are off by default and must be opted into with -root-tests only inside a container)
 go run ./cmd/harnessgate -mode all
 
 # Correctness only
