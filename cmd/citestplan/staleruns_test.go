@@ -724,6 +724,61 @@ func TestRunStaleRunNamesCheckFailsWhenNothingChecked(t *testing.T) {
 	}
 }
 
+// NIT 4: the zero-checked failure must not claim every pattern was
+// skipped when the workflows contain no -run/--run pattern at all.
+// Both cases fail; only the wording differs.
+func TestRunStaleRunNamesCheckZeroCheckedMessages(t *testing.T) {
+	cases := []struct {
+		name     string
+		workflow string
+		want     string
+		notWant  string
+	}{
+		{
+			name:     "no -run pattern at all gets the found-no-pattern text",
+			workflow: "jobs:\n  example_job:\n    steps:\n      - name: run tests\n        run: |\n          go test ./... -count=1\n",
+			want:     "found no -run/--run pattern in 1 workflow file(s), so the audit compared nothing and cannot pass",
+			notWant:  "every pattern was skipped",
+		},
+		{
+			name:     "only a dynamic pattern gets the every-pattern-skipped text",
+			workflow: "jobs:\n  example_job:\n    steps:\n      - name: run tests\n        run: |\n          go test . -run \"$pattern\" -count=1\n",
+			want:     "checked 0 -run/--run pattern(s) across 1 workflow file(s): every pattern was skipped as dynamic or unresolved, so the audit compared nothing and cannot pass",
+			notWant:  "found no -run/--run pattern",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			workflowsDir := filepath.Join(dir, ".github", "workflows")
+			if err := os.MkdirAll(workflowsDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			src := "package pkg\n\nimport \"testing\"\n\nfunc TestReal(t *testing.T) {}\n"
+			if err := os.WriteFile(filepath.Join(dir, "real_test.go"), []byte(src), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(workflowsDir, "ci.yml"), []byte(tc.workflow), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			err := runStaleRunNamesCheck(filepath.Join(workflowsDir, "*.yml"), dir, &out)
+			if err == nil {
+				t.Fatalf("expected an error when zero patterns were checked, output = %q", out.String())
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want it to contain %q", err, tc.want)
+			}
+			if tc.notWant != "" && strings.Contains(err.Error(), tc.notWant) {
+				t.Fatalf("error = %v, must not contain %q", err, tc.notWant)
+			}
+			if strings.Contains(out.String(), "no stale references found") {
+				t.Fatalf("output = %q, must not claim success when nothing was checked", out.String())
+			}
+		})
+	}
+}
+
 func TestHasPrefixMatch(t *testing.T) {
 	names := []string{"TestAlpha", "TestBeta", "TestBetaExtra", "TestGamma"}
 	sort.Strings(names)
@@ -1178,7 +1233,7 @@ func TestAuditWorkflowDoubleQuotedVarInsideSingleQuotedCommand(t *testing.T) {
 			name:        "bash -c single-quoted command expands double-quoted variable",
 			script:      "export P='^TestReal$'\n          bash -c 'go test . -run \"$P\" -count=1'",
 			wantNames:   nil,
-			wantChecked: 0,
+			wantChecked: 1,
 		},
 		{
 			name:        "sh -c single-quoted command expands double-quoted variable",
@@ -1197,6 +1252,107 @@ func TestAuditWorkflowDoubleQuotedVarInsideSingleQuotedCommand(t *testing.T) {
 			script:      "bash -c 'go test . -run \"^TestGhost$\" -count=1'",
 			wantNames:   []string{"TestGhost"},
 			wantChecked: 1,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			data := []byte("jobs:\n  example_job:\n    steps:\n      - name: run tests\n        run: |\n          " + tc.script + "\n")
+			defined := map[string]bool{"TestReal": true}
+			sortedNames := []string{"TestReal"}
+			findings, checked, err := auditWorkflowFile("fake.yml", data, defined, sortedNames)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if checked != tc.wantChecked {
+				t.Fatalf("checked = %d, want %d (findings = %+v)", checked, tc.wantChecked, findings)
+			}
+			var gotNames []string
+			for _, f := range findings {
+				gotNames = append(gotNames, f.Name)
+			}
+			if len(gotNames) != len(tc.wantNames) {
+				t.Fatalf("findings = %+v, want names %q", findings, tc.wantNames)
+			}
+			for i := range tc.wantNames {
+				if gotNames[i] != tc.wantNames[i] {
+					t.Fatalf("findings = %+v, want names %q", findings, tc.wantNames)
+				}
+			}
+		})
+	}
+}
+
+// NIT 5: an `export NAME=value` assignment records NAME just like a
+// plain assignment, so a later `-run "$NAME"` (including inside
+// `bash -c '...'`, which is how the variable reaches the inner shell)
+// is checked rather than skipped as unresolved. `export NAME` without
+// a value records nothing.
+func TestExtractScriptVarsExportPrefix(t *testing.T) {
+	script := "export P='^TestGhost$'\n" +
+		"export\tQ=\"^TestReal$\"\n" +
+		"export  R='^TestOther$'\n" +
+		"export S\n" +
+		"plain='^TestPlain$'\n"
+	sv := extractScriptVars(script)
+	if sv.byName["P"] != "^TestGhost$" {
+		t.Fatalf("byName[P] = %q, want %q", sv.byName["P"], "^TestGhost$")
+	}
+	if sv.byName["Q"] != "^TestReal$" {
+		t.Fatalf("byName[Q] = %q, want %q", sv.byName["Q"], "^TestReal$")
+	}
+	if sv.byName["R"] != "^TestOther$" {
+		t.Fatalf("byName[R] = %q, want %q", sv.byName["R"], "^TestOther$")
+	}
+	if sv.byName["plain"] != "^TestPlain$" {
+		t.Fatalf("byName[plain] = %q, want %q", sv.byName["plain"], "^TestPlain$")
+	}
+	if v, ok := sv.byName["S"]; ok {
+		t.Fatalf("byName[S] = %q, want absent for `export S` without a value", v)
+	}
+}
+
+func TestAuditWorkflowExportAssignmentResolvesVariable(t *testing.T) {
+	cases := []struct {
+		name        string
+		script      string
+		wantNames   []string
+		wantChecked int
+	}{
+		{
+			name:        "export single-quoted ghost inside bash -c is reported",
+			script:      "export P='^TestGhost$'\n          bash -c 'go test . -run \"$P\"'",
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name:        "export single-quoted real name inside bash -c is checked clean",
+			script:      "export P='^TestReal$'\n          bash -c 'go test . -run \"$P\"'",
+			wantNames:   nil,
+			wantChecked: 1,
+		},
+		{
+			name:        "export double-quoted ghost with extra spaces is reported",
+			script:      "export   P=\"^TestGhost$\"\n          go test . -run \"$P\" -count=1",
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name:        "export tab-separated ghost is reported",
+			script:      "export\tP='^TestGhost$'\n          go test . -run \"$P\" -count=1",
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name:        "export without a value stays unresolved and is skipped",
+			script:      "export P\n          go test . -run \"$P\"",
+			wantNames:   nil,
+			wantChecked: 0,
+		},
+		{
+			name:        "export without a value inside bash -c stays unresolved and is skipped",
+			script:      "export P\n          bash -c 'go test . -run \"$P\"'",
+			wantNames:   nil,
+			wantChecked: 0,
 		},
 	}
 	for _, tc := range cases {

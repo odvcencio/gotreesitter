@@ -560,12 +560,17 @@ type scriptVars struct {
 
 // Go's regexp package (RE2) has no backreferences, so the single- and
 // double-quoted single-line assignment forms need separate patterns instead
-// of one pattern with a \1-style same-quote-close backreference.
+// of one pattern with a \1-style same-quote-close backreference. Each form
+// accepts an optional `export` prefix (one or more spaces or tabs after
+// `export`) exactly where a plain NAME=value assignment is accepted, e.g.
+// `export NAME='value'`; `export NAME` without a value records nothing
+// because every pattern still requires `=`. `env NAME=value cmd` is
+// deliberately not handled here.
 var (
-	assignSingleQuoteRe = regexp.MustCompile(`(?m)^[ \t]*([A-Za-z_][A-Za-z0-9_]*)='([^'\n]*)'[ \t]*$`)
-	assignDoubleQuoteRe = regexp.MustCompile(`(?m)^[ \t]*([A-Za-z_][A-Za-z0-9_]*)="([^"\n]*)"[ \t]*$`)
-	assignBlockRe       = regexp.MustCompile(`(?s)([A-Za-z_][A-Za-z0-9_]*)='\n(.*?)\n[ \t]*'`)
-	assignCaseArmRe     = regexp.MustCompile(`(?m)^[ \t]*\S+\)[ \t]*([A-Za-z_][A-Za-z0-9_]*)='([^'\n]*)'[ \t]*;;`)
+	assignSingleQuoteRe = regexp.MustCompile(`(?m)^[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)='([^'\n]*)'[ \t]*$`)
+	assignDoubleQuoteRe = regexp.MustCompile(`(?m)^[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)="([^"\n]*)"[ \t]*$`)
+	assignBlockRe       = regexp.MustCompile(`(?s)(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)='\n(.*?)\n[ \t]*'`)
+	assignCaseArmRe     = regexp.MustCompile(`(?m)^[ \t]*\S+\)[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)='([^'\n]*)'[ \t]*;;`)
 )
 
 var testNameTokenRe = regexp.MustCompile(`^(Test|Benchmark|Fuzz|Example)[A-Za-z0-9_]*$`)
@@ -1311,6 +1316,11 @@ func scopedNamesForPackages(byPackage map[string]map[string]bool, pkgs []string)
 }
 
 func auditWorkflowFileByPackage(path string, data []byte, defined map[string]bool, sortedNames []string, byPackage map[string]map[string]bool) ([]finding, int, error) {
+	findings, checked, _, err := auditWorkflowFileByPackageWithRefs(path, data, defined, sortedNames, byPackage)
+	return findings, checked, err
+}
+
+func auditWorkflowFileByPackageWithRefs(path string, data []byte, defined map[string]bool, sortedNames []string, byPackage map[string]map[string]bool) ([]finding, int, int, error) {
 	type runDefaults struct {
 		Run struct {
 			WorkingDirectory string `yaml:"working-directory"`
@@ -1329,10 +1339,10 @@ func auditWorkflowFileByPackage(path string, data []byte, defined map[string]boo
 		Jobs     map[string]runJob `yaml:"jobs"`
 	}
 	if err := yaml.Unmarshal(data, &wf); err != nil {
-		return nil, 0, fmt.Errorf("%s: %w", path, err)
+		return nil, 0, 0, fmt.Errorf("%s: %w", path, err)
 	}
 	if wf.Jobs == nil {
-		return nil, 0, fmt.Errorf("%s: %w", path, errNoJobs)
+		return nil, 0, 0, fmt.Errorf("%s: %w", path, errNoJobs)
 	}
 
 	jobNames := make([]string, 0, len(wf.Jobs))
@@ -1343,6 +1353,7 @@ func auditWorkflowFileByPackage(path string, data []byte, defined map[string]boo
 
 	var findings []finding
 	checked := 0
+	refsFound := 0
 	for _, jobName := range jobNames {
 		j := wf.Jobs[jobName]
 		jobDir := wf.Defaults.Run.WorkingDirectory
@@ -1360,6 +1371,7 @@ func auditWorkflowFileByPackage(path string, data []byte, defined map[string]boo
 			script := stripDocLines(step.Run)
 			sv := extractScriptVars(script)
 			for _, ref := range findRunPatternRefsWithWorkDir(script, stepDir) {
+				refsFound++
 				raw := ref.raw
 				names := defined
 				sorted := sortedNames
@@ -1426,7 +1438,7 @@ func auditWorkflowFileByPackage(path string, data []byte, defined map[string]boo
 			}
 		}
 	}
-	return findings, checked, nil
+	return findings, checked, refsFound, nil
 }
 
 var funcDeclRe = regexp.MustCompile(`^func\s+((?:Test|Benchmark|Fuzz|Example)[A-Za-z0-9_]*)\s*\(`)
@@ -1535,17 +1547,19 @@ func runStaleRunNamesCheck(workflowGlob, repoRoot string, out io.Writer) error {
 
 	var allFindings []finding
 	checked := 0
+	refsFound := 0
 	for _, p := range paths {
 		data, err := os.ReadFile(p)
 		if err != nil {
 			return err
 		}
-		findings, n, err := auditWorkflowFileByPackage(p, data, defined, sortedNames, byPackage)
+		findings, n, refs, err := auditWorkflowFileByPackageWithRefs(p, data, defined, sortedNames, byPackage)
 		if err != nil {
 			return err
 		}
 		allFindings = append(allFindings, findings...)
 		checked += n
+		refsFound += refs
 	}
 
 	if len(allFindings) > 0 {
@@ -1557,10 +1571,15 @@ func runStaleRunNamesCheck(workflowGlob, repoRoot string, out io.Writer) error {
 
 	// A gate that compares nothing must fail: if every pattern was
 	// skipped as dynamic or unresolved, reporting success would let a
-	// change that blinds this audit pass silently.
+	// change that blinds this audit pass silently. When the workflows
+	// contain no -run/--run pattern at all there was nothing to skip,
+	// so that case gets its own text.
 	if checked == 0 {
 		fmt.Fprintf(out, "Checked 0 -run/--run pattern(s) across %d workflow file(s) against %d defined Test/Benchmark/Fuzz/Example function(s); no pattern could be checked.\n",
 			len(paths), len(defined))
+		if refsFound == 0 {
+			return fmt.Errorf("found no -run/--run pattern in %d workflow file(s), so the audit compared nothing and cannot pass", len(paths))
+		}
 		return fmt.Errorf("checked 0 -run/--run pattern(s) across %d workflow file(s): every pattern was skipped as dynamic or unresolved, so the audit compared nothing and cannot pass", len(paths))
 	}
 
