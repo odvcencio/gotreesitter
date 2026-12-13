@@ -1,3 +1,5 @@
+//lint:file-ignore SA1019 the test needs the deprecated gotreesitter.NewTree wrapper to reach the overlay route of Tree.Edit
+
 package engine_test
 
 import (
