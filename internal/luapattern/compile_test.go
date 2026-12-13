@@ -252,14 +252,24 @@ func TestCompileEscapedNonASCIIClassRange(t *testing.T) {
 	// ascii is the exact set of ASCII bytes (0-127) matched by
 	// the anchored class.
 	allowed := []struct {
-		pattern string
-		ascii   string
+		pattern  string
+		ascii    string
+		nonASCII string
 	}{
-		{`[%é]`, ""},
-		{`[%é-]`, "-"},
-		{`[a%é]`, "a"},
-		{`[a-zà-ÿ]`, "abcdefghijklmnopqrstuvwxyz"},
-		{`[é-ú]`, ""},
+		{`[%é]`, "", "é"},
+		{`[%é-]`, "-", "é"},
+		{`[a%é]`, "a", "é"},
+		{`[a-zà-ÿ]`, "abcdefghijklmnopqrstuvwxyz", "é"},
+		{`[é-ú]`, "", "é"},
+		// 3- and 4-byte characters must compile as whole code
+		// points: `[a-€]` matches every ASCII byte from 'a' to
+		// DEL, and `[%a€]` matches the ASCII letters plus '€'.
+		{`[日]`, "", "日"},
+		{`[a-€]`, "abcdefghijklmnopqrstuvwxyz{|}~\x7f", "€"},
+		{`[%a€]`, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", "€"},
+		{`[😀]`, "", "😀"},
+		{`[a😀]`, "a", "😀"},
+		{`[日本]`, "", "日"},
 	}
 	for _, tc := range allowed {
 		rx, err := Compile(`^` + tc.pattern + `$`)
@@ -276,8 +286,8 @@ func TestCompileEscapedNonASCIIClassRange(t *testing.T) {
 		if string(got) != tc.ascii {
 			t.Errorf("Compile(%q) matches ASCII %q, want %q (regexp %s)", tc.pattern, got, tc.ascii, rx)
 		}
-		if !rx.MatchString("é") {
-			t.Errorf("Compile(%q) does not match %q (regexp %s)", tc.pattern, "é", rx)
+		if !rx.MatchString(tc.nonASCII) {
+			t.Errorf("Compile(%q) does not match %q (regexp %s)", tc.pattern, tc.nonASCII, rx)
 		}
 	}
 
@@ -320,6 +330,16 @@ func TestCompileEscapedNonASCIIClassRange(t *testing.T) {
 	}
 	if !anchored.MatchString("été") {
 		t.Errorf("Compile(%q).MatchString(%q) = false, want true (regexp %s)", `^[a-zà-ÿ]+$`, "été", anchored)
+	}
+
+	// A 3-byte character in a quantified class must compile and
+	// repeat as a whole character.
+	anchoredJP, err := Compile(`^[a-z日]+$`)
+	if err != nil {
+		t.Fatalf("Compile(%q): %v", `^[a-z日]+$`, err)
+	}
+	if !anchoredJP.MatchString("ab日") {
+		t.Errorf("Compile(%q).MatchString(%q) = false, want true (regexp %s)", `^[a-z日]+$`, "ab日", anchoredJP)
 	}
 
 	// [é-z] without '%' is not the shape above and keeps its
@@ -598,10 +618,14 @@ func TestCompileBracketClassesAgainstLua51Oracle(t *testing.T) {
 }
 
 // lua51ClassNonASCIIRangeCause re-derives, from the class bytes
-// alone and independently of compile.go, whether Lua 5.1's
-// byte-by-byte reading of the class in s (whose closing ']' is at
-// ec, per C/lstrlib.c matchbracketclass) hits either non-ASCII
-// range shape that Compile must reject. It returns "escaped" for
+// alone, whether Lua 5.1's byte-by-byte reading of the class in
+// s (whose closing ']' is at ec, per C/lstrlib.c
+// matchbracketclass) hits either non-ASCII range shape that
+// Compile must reject. It mirrors the class walk in compile.go,
+// so it is not independent of compile.go: a change made to both
+// in step would not be caught here, and the pinned counts in
+// TestCompileBracketClassesNonASCIIAgainstLua51Oracle are what
+// catch over-rejection. It returns "escaped" for
 // a '%' followed by a multi-byte character followed by '-' and at
 // least one more class byte before ']', "range-end" for a range
 // whose upper end is a multi-byte character followed by '-' and
@@ -650,6 +674,32 @@ func lua51ClassNonASCIIRangeCause(s string, ec int) string {
 }
 
 func TestCompileBracketClassesNonASCIIAgainstLua51Oracle(t *testing.T) {
+	// Pinned counts for this seed. A change in them means
+	// either the generator or Compile's set of accepted
+	// classes changed, and both must be explained in the same
+	// commit. In particular, over-rejecting valid classes
+	// inflates generated and a rejection count, which these
+	// pins catch.
+	pinnedCounts := struct {
+		compared             int
+		generated            int
+		rejected             int
+		rejectedEscaped      int
+		rejectedRangeEnd     int
+		rejectedInvalidUTF8  int
+		rejectedInvalidRange int
+		rejectedUnclassified int
+	}{
+		compared:             10000,
+		generated:            11329,
+		rejected:             176,
+		rejectedEscaped:      95,
+		rejectedRangeEnd:     2,
+		rejectedInvalidUTF8:  73,
+		rejectedInvalidRange: 6,
+		rejectedUnclassified: 0,
+	}
+
 	// Deadline: the whole generation/comparison must finish well
 	// inside it, or the test fails rather than hanging.
 	deadline := time.Now().Add(60 * time.Second)
@@ -786,6 +836,14 @@ func TestCompileBracketClassesNonASCIIAgainstLua51Oracle(t *testing.T) {
 	}
 	rejected := rejectedEscaped + rejectedRangeEnd + rejectedInvalidUTF8 + rejectedInvalidRange + rejectedUnclassified
 	t.Logf("compared %d classes (%d generated), %d rejected by Compile (escaped non-ASCII range: %d, range ending in a non-ASCII character: %d, invalid UTF-8: %d, invalid character class range: %d, unclassified: %d), %d differed, %d compared classes contain a non-ASCII piece", compared, generated, rejected, rejectedEscaped, rejectedRangeEnd, rejectedInvalidUTF8, rejectedInvalidRange, rejectedUnclassified, differed, nonASCIICompared)
+	if compared != pinnedCounts.compared || generated != pinnedCounts.generated ||
+		rejected != pinnedCounts.rejected || rejectedEscaped != pinnedCounts.rejectedEscaped ||
+		rejectedRangeEnd != pinnedCounts.rejectedRangeEnd || rejectedInvalidUTF8 != pinnedCounts.rejectedInvalidUTF8 ||
+		rejectedInvalidRange != pinnedCounts.rejectedInvalidRange || rejectedUnclassified != pinnedCounts.rejectedUnclassified {
+		t.Fatalf("pinned counts changed: got compared %d, generated %d, rejected %d (escaped non-ASCII range: %d, range ending in a non-ASCII character: %d, invalid UTF-8: %d, invalid character class range: %d, unclassified: %d), want compared %d, generated %d, rejected %d (escaped non-ASCII range: %d, range ending in a non-ASCII character: %d, invalid UTF-8: %d, invalid character class range: %d, unclassified: %d): a change means either the generator or Compile's set of accepted classes changed, and both must be explained in the same commit",
+			compared, generated, rejected, rejectedEscaped, rejectedRangeEnd, rejectedInvalidUTF8, rejectedInvalidRange, rejectedUnclassified,
+			pinnedCounts.compared, pinnedCounts.generated, pinnedCounts.rejected, pinnedCounts.rejectedEscaped, pinnedCounts.rejectedRangeEnd, pinnedCounts.rejectedInvalidUTF8, pinnedCounts.rejectedInvalidRange, pinnedCounts.rejectedUnclassified)
+	}
 	if compared < wantCompared {
 		t.Fatalf("only %d classes compared, want at least %d (generated %d, rejected by Compile %d)", compared, wantCompared, generated, rejected)
 	}

@@ -154,6 +154,10 @@ func writeClassByte(out *strings.Builder, c byte) {
 // Unsupported features (%b, %f, back-references outside a character
 // class) return an error because Go regular expressions cannot express
 // them. Inside a character class, %b, %f and %0-%9 are literal characters.
+// A class containing an escaped non-ASCII character followed by '-' and
+// another class character, or a range ending in a non-ASCII character
+// followed by '-' and another class character, also returns an error,
+// because Lua reads those byte by byte (C/lstrlib.c matchbracketclass).
 func Compile(pattern string) (*regexp.Regexp, error) {
 	var out strings.Builder
 	// Lua's '.' matches every character, including newline.
