@@ -6385,7 +6385,12 @@ func TestCcoreProgressCallback(t *testing.T) {
 		// false when at least one version is not in error. The early returns in
 		// ts_parser__recover (C/parser.c:1380, C/parser.c:1391, C/parser.c:1400
 		// and C/parser.c:1411) leave self->has_error unchanged, so it holds the
-		// value from the end of the last recovery that pushed a skipped token.
+		// value from the end of the last recovery that pushed a skipped token,
+		// or false when no recovery in this parse has pushed a skipped token,
+		// because C resets it in ts_parser_reset (C/parser.c:2122, called at
+		// the exit of ts_parser_parse at C/parser.c:2254), so it is false at
+		// the start of each parse, and the Go core does the same
+		// (internal/ccore/parser.go:1022).
 		// C/parser.c:1588 passes that flag to the progress callback
 		// (parse_state.has_error).
 		// C polls about every 100 operations, so after one stray closer the
@@ -6412,7 +6417,7 @@ func TestCcoreProgressCallback(t *testing.T) {
 		// (i) No callback after the first 200 bytes reports HasError.
 		for _, s := range calls {
 			if s.CurrentByteOffset > 200 && s.HasError {
-				t.Fatalf("single stray closer: callback at offset %d reported HasError after 200 bytes; want false once a healthy version exists (C/parser.c:1473-1481, :1588); calls=%v", s.CurrentByteOffset, calls)
+				t.Fatalf("single stray closer: callback at offset %d reported HasError after 200 bytes; want false, because the recovery that skipped the damaged token left a version that is not in error (C/parser.c:1473-1481, :1588); calls=%v", s.CurrentByteOffset, calls)
 			}
 		}
 		// (ii) 300 stray closers: a callback inside the run reports HasError

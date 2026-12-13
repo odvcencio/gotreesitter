@@ -446,6 +446,7 @@ func TestCcoreProgressHasErrorMatchesC(t *testing.T) {
 		ner, nec := pointRC(newSrc, 3)
 
 		var reparseFreshDelta, reparseIncrDelta int64
+		var reparseReusedSubtrees uint64
 		runCIncr := func() progressResult {
 			cp := sitter.NewParser()
 			defer cp.Close()
@@ -495,7 +496,8 @@ func TestCcoreProgressHasErrorMatchesC(t *testing.T) {
 			})
 			_, freshBeforeReparse, incrBeforeReparse := bind.RouteCounters()
 			goParses++
-			gNew, err := p.ParseIncremental(newSrc, gOld)
+			gNew, prof, err := p.ParseIncrementalProfiled(newSrc, gOld)
+			reparseReusedSubtrees = prof.ReusedSubtrees
 			_, freshAfterReparse, incrAfterReparse := bind.RouteCounters()
 			reparseFreshDelta = freshAfterReparse - freshBeforeReparse
 			reparseIncrDelta = incrAfterReparse - incrBeforeReparse
@@ -531,6 +533,12 @@ func TestCcoreProgressHasErrorMatchesC(t *testing.T) {
 		// incremental reuse, not as a fresh fallback.
 		if reparseIncrDelta != 1 {
 			t.Errorf("incremental_err_reuse_reparse: reparse was not served by the core with reuse (servedIncr delta=%d, servedFresh delta=%d, want servedIncr delta=1)", reparseIncrDelta, reparseFreshDelta)
+		}
+		// The route counter above only proves the core served
+		// the reparse incrementally; it does not prove the error tree
+		// was reused, which is the only way the deferred-skip path runs.
+		if reparseReusedSubtrees == 0 {
+			t.Errorf("incremental_err_reuse_reparse: reparse reused nothing (ReusedSubtrees=%d), so the family did not exercise the deferred-skip path", reparseReusedSubtrees)
 		}
 
 		// In newSrc the retained damage is the stray '}' at byte 4, so
@@ -584,7 +592,7 @@ func TestCcoreProgressHasErrorMatchesC(t *testing.T) {
 			}
 		}
 
-		fmt.Printf("CCOREPROGRESS family=incremental_err_reuse_reparse c_samples=%d go_samples=%d decided=%d decided_false=%d mismatches=%d reparse_fresh_delta=%d reparse_incr_delta=%d\n", len(cCalls), len(goCalls), decided, decidedFalse, mismatches, reparseFreshDelta, reparseIncrDelta)
+		fmt.Printf("CCOREPROGRESS family=incremental_err_reuse_reparse c_samples=%d go_samples=%d decided=%d decided_false=%d mismatches=%d reparse_fresh_delta=%d reparse_incr_delta=%d reused_subtrees=%d\n", len(cCalls), len(goCalls), decided, decidedFalse, mismatches, reparseFreshDelta, reparseIncrDelta, reparseReusedSubtrees)
 
 		if mismatches > 0 {
 			t.Errorf("incremental_err_reuse_reparse: has_error differs at %d decided sample(s) (first %d): %s", mismatches, len(mismatchLines), strings.Join(mismatchLines, "; "))

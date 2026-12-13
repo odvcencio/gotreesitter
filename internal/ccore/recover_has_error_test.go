@@ -127,19 +127,28 @@ func TestRecoverDeferredSkipRecomputesHasErrorForProgress(t *testing.T) {
 
 	// The deferred head is observable at the sibling's "process version"
 	// log line, before the sibling lexes and resolves the deferral: the
-	// same logger hook the dominated-path test above uses.
+	// same logger hook the dominated-path test above uses. That hook also
+	// records p.hasError at each "skip_token" log line: recover logs the
+	// skip before taking a fast path, so the last such value before a
+	// deferral is the flag the deferred recompute must clear.
 	sawDeferredSkip := false
 	var hasErrorAtDeferredSkip []bool
+	var hasErrorAtLastSkipTokenBeforeDeferredSkip []bool
+	lastSkipTokenHasError := false
 	type progressCall struct {
 		offset   uint32
 		hasError bool
 	}
 	var progressValues []progressCall
-	p.SetLogger(func(string) {
+	p.SetLogger(func(msg string) {
+		if strings.HasPrefix(msg, "skip_token") {
+			lastSkipTokenHasError = p.hasError
+		}
 		for i := range p.heads {
 			if p.heads[i].status == headAwaitingSkip {
 				sawDeferredSkip = true
 				hasErrorAtDeferredSkip = append(hasErrorAtDeferredSkip, p.hasError)
+				hasErrorAtLastSkipTokenBeforeDeferredSkip = append(hasErrorAtLastSkipTokenBeforeDeferredSkip, lastSkipTokenHasError)
 				break
 			}
 		}
@@ -177,6 +186,11 @@ func TestRecoverDeferredSkipRecomputesHasErrorForProgress(t *testing.T) {
 	if len(progressValues) == 0 {
 		t.Fatalf("progress callback never ran during incremental reparse")
 	}
+	for _, hasError := range hasErrorAtLastSkipTokenBeforeDeferredSkip {
+		if !hasError {
+			t.Fatalf("hasError=false at the last skip_token log line before the deferred skip, want true: the input no longer puts the parser in error before the deferral, so the test no longer exercises the deferred recompute (values=%v, at deferral=%v, progress=%v)", hasErrorAtLastSkipTokenBeforeDeferredSkip, hasErrorAtDeferredSkip, progressValues)
+		}
+	}
 	for _, hasError := range hasErrorAtDeferredSkip {
 		if hasError {
 			t.Fatalf("hasError=true while a head was headAwaitingSkip, want false at deferral (values=%v, progress=%v)", hasErrorAtDeferredSkip, progressValues)
@@ -191,9 +205,9 @@ func TestRecoverDeferredSkipRecomputesHasErrorForProgress(t *testing.T) {
 
 // TestRecoverHasErrorCleanAndEmptyInputs covers the inputs the fast-skip
 // test above does not: empty input (recovery never runs and both C and Go
-// make zero progress callbacks, so only completion within the deadline is
-// asserted) and clean input without a final newline (every recorded
-// hasError must be false).
+// make zero progress callbacks, so no callback is required, but the parse
+// must still return a tree with an empty stop reason) and clean input
+// without a final newline (every recorded hasError must be false).
 func TestRecoverHasErrorCleanAndEmptyInputs(t *testing.T) {
 	tables := loadJSONTestTables(t)
 	cases := []struct {
@@ -236,10 +250,10 @@ func TestRecoverHasErrorCleanAndEmptyInputs(t *testing.T) {
 			if tree != nil {
 				defer tree.Release()
 			}
+			if stop != "" || tree == nil {
+				t.Fatalf("parse failed: stop=%q tree=%v", stop, tree)
+			}
 			if tc.requireCallback {
-				if stop != "" || tree == nil {
-					t.Fatalf("parse failed: stop=%q tree=%v", stop, tree)
-				}
 				if len(progressValues) == 0 {
 					t.Fatalf("progress callback never ran for clean input")
 				}
