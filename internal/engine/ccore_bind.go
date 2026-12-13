@@ -489,11 +489,13 @@ func buildCcoreTables(lang *Language) *ccore.Tables {
 		t.Actions[i] = ccore.ActionEntry{Reusable: e.Reusable, Actions: flat[start:len(flat):len(flat)]}
 	}
 	// The after-whitespace lex states are root-only fields: C's TSLexerMode
-	// (runtime 0.27.1) has none, and the core never reads them. They are copied
-	// so that the tables file the golden test writes (internal/ccore/testdata/
-	// tables) stays the same bytes. They make the core's mode equality
-	// (canReuseFirstLeaf compares whole modes) stricter than C's only for two
-	// modes that differ in these fields alone.
+	// (runtime 0.27.1) has none, but the core does read them when lexing
+	// (internal/ccore/lexer.go picks the lex automaton from
+	// afterWhitespaceIndex()). They are copied so that the tables file the
+	// golden test writes (internal/ccore/testdata/tables) stays the same
+	// bytes, and a language that sets them is certified only when its
+	// certificate lists AfterWhitespaceLexState in Checked as checked
+	// against pinned C.
 	t.LexModes = make([]ccore.LexMode, len(lang.lexModes()))
 	for i, m := range lang.lexModes() {
 		t.LexModes[i] = ccore.LexMode{
@@ -868,12 +870,19 @@ func ccoreBindConfigHash(lang any) ([32]byte, error) {
 	return ccoreConfigHash(l)
 }
 
-// ccoreRootOnlyFields names the Language fields the core does not model and
-// that this language sets. The core ignores them (the root's lexer reads
-// ImmediateTokens, ZeroWidthTokens and the layout fallback state; no engine
-// the core replaces reads the after-whitespace lex states through the core's
-// tables). A language that sets one is certified only when the certification
-// explicitly lists it as checked against pinned C (export_test.go).
+// ccoreRootOnlyFields names the root-only Language fields that this
+// language sets. The core reads two of them when lexing:
+// internal/ccore/lexer.go picks the after-whitespace lex automaton from
+// afterWhitespaceIndex() (LexMode.AfterWhitespaceLexState /
+// AfterWhitespaceLexStateID) and reads Tables.ImmediateTokens. It does
+// not read ZeroWidthTokens or LayoutFallbackLexState: internal/ccore
+// defines no such Tables fields, and those names occur there only in
+// certificate bookkeeping (the Checked field documented in
+// internal/ccore/certgen and the records in internal/ccore/certified),
+// not in any lexing code. A language that sets
+// any of these fields is certified only when its certificate explicitly
+// lists the field in Checked as checked against pinned C (internal/ccore/
+// certgen, export_test.go); a field that is set but not listed is declined.
 func ccoreRootOnlyFields(l *Language) []string {
 	var out []string
 	anyTrue := func(v []bool) bool {
@@ -5754,12 +5763,13 @@ func coreNodeText(rd ccore.NodeReader, n ccore.Node, source []byte) string {
 	if n.Null() {
 		return ""
 	}
-	start := int(rd.StartByte(n))
-	end := int(rd.EndByte(n))
-	if end < start || start > len(source) || end > len(source) {
+	startByte, endByte := rd.StartByte(n), rd.EndByte(n)
+	// Compare in uint64 before converting to int: on a 32-bit platform
+	// int(x) of a large uint32 is negative and would pass a <= len check.
+	if endByte < startByte || uint64(startByte) > uint64(len(source)) || uint64(endByte) > uint64(len(source)) {
 		return ""
 	}
-	return string(source[start:end])
+	return string(source[int(startByte):int(endByte)])
 }
 
 // coreNodeType mirrors Node.Type(lang) directly over rd.
