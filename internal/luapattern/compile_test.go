@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestCompileUppercaseClassesAndNonGreedy(t *testing.T) {
@@ -257,6 +258,8 @@ func TestCompileEscapedNonASCIIClassRange(t *testing.T) {
 		{`[%é]`, ""},
 		{`[%é-]`, "-"},
 		{`[a%é]`, "a"},
+		{`[a-zà-ÿ]`, "abcdefghijklmnopqrstuvwxyz"},
+		{`[é-ú]`, ""},
 	}
 	for _, tc := range allowed {
 		rx, err := Compile(`^` + tc.pattern + `$`)
@@ -276,6 +279,47 @@ func TestCompileEscapedNonASCIIClassRange(t *testing.T) {
 		if !rx.MatchString("é") {
 			t.Errorf("Compile(%q) does not match %q (regexp %s)", tc.pattern, "é", rx)
 		}
+	}
+
+	// The same byte-by-byte reading without '%': a range whose
+	// upper end is a multi-byte character followed by '-' and
+	// another character before ']' is rejected, because Lua
+	// 5.1 (C/lstrlib.c matchbracketclass) starts a second range
+	// at the continuation byte, where Go would join the upper
+	// end into that character and read '-' as a literal minus.
+	for _, pattern := range []string{`[a-ã-à]`, `[à-é-€]`, `[ã-ÿ-ã]`, `[]-€-ÿ]`} {
+		rx, err := Compile(pattern)
+		if err == nil {
+			t.Errorf("Compile(%q) = %s, want error for range ending in a non-ASCII character followed by another range", pattern, rx)
+			continue
+		}
+		if !strings.Contains(err.Error(), "range ending in a non-ASCII character followed by another range is not supported") {
+			t.Errorf("Compile(%q) error = %q, want range-ending-in-non-ASCII error", pattern, err)
+		}
+		if !strings.Contains(err.Error(), pattern) {
+			t.Errorf("Compile(%q) error = %q, want it to name the pattern", pattern, err)
+		}
+	}
+
+	// A range ending in a multi-byte character with nothing
+	// after it, or only a trailing '-' after it, is not that
+	// shape and must compile as before.
+	for _, pattern := range []string{`[a-ã]`, `[a-ã-]`, `[a-zà-ÿ]`, `[é-ú]`} {
+		if rx, err := Compile(pattern); err != nil {
+			t.Errorf("Compile(%q): %v, want it to compile", pattern, err)
+		} else if pattern == `[a-ã-]` && !rx.MatchString("-") {
+			t.Errorf("Compile(%q) does not match %q (regexp %s)", pattern, "-", rx)
+		}
+	}
+
+	// The anchored form of an allowed class must compile and
+	// match a string of its characters.
+	anchored, err := Compile(`^[a-zà-ÿ]+$`)
+	if err != nil {
+		t.Fatalf("Compile(%q): %v", `^[a-zà-ÿ]+$`, err)
+	}
+	if !anchored.MatchString("été") {
+		t.Errorf("Compile(%q).MatchString(%q) = false, want true (regexp %s)", `^[a-zà-ÿ]+$`, "été", anchored)
 	}
 
 	// [é-z] without '%' is not the shape above and keeps its
@@ -553,6 +597,58 @@ func TestCompileBracketClassesAgainstLua51Oracle(t *testing.T) {
 	}
 }
 
+// lua51ClassNonASCIIRangeCause re-derives, from the class bytes
+// alone and independently of compile.go, whether Lua 5.1's
+// byte-by-byte reading of the class in s (whose closing ']' is at
+// ec, per C/lstrlib.c matchbracketclass) hits either non-ASCII
+// range shape that Compile must reject. It returns "escaped" for
+// a '%' followed by a multi-byte character followed by '-' and at
+// least one more class byte before ']', "range-end" for a range
+// whose upper end is a multi-byte character followed by '-' and
+// at least one more class byte before ']', and "" for neither.
+// The scan consumes items the way the byte loop does: an escape
+// consumes the whole character after '%', a range consumes its
+// lower byte, '-' and its upper byte, and anything else consumes
+// one byte. The first shape met in that order is returned, which
+// is the one Compile meets first.
+func lua51ClassNonASCIIRangeCause(s string, ec int) string {
+	p := 1
+	if p < len(s) && s[p] == '^' {
+		p++
+	}
+	for p < ec {
+		if s[p] == '%' {
+			if p+1 >= ec {
+				break
+			}
+			_, size := utf8.DecodeRuneInString(s[p+1 : ec])
+			if size > 1 {
+				after := p + 1 + size
+				if after+1 < ec && s[after] == '-' {
+					return "escaped"
+				}
+			}
+			if size < 1 {
+				size = 1
+			}
+			p += 1 + size
+			continue
+		}
+		if p+2 < ec && s[p+1] == '-' {
+			if _, size := utf8.DecodeRuneInString(s[p+2 : ec]); size > 1 {
+				after := p + 2 + size
+				if after+1 < ec && s[after] == '-' {
+					return "range-end"
+				}
+			}
+			p += 3
+			continue
+		}
+		p++
+	}
+	return ""
+}
+
 func TestCompileBracketClassesNonASCIIAgainstLua51Oracle(t *testing.T) {
 	// Deadline: the whole generation/comparison must finish well
 	// inside it, or the test fails rather than hanging.
@@ -590,15 +686,20 @@ func TestCompileBracketClassesNonASCIIAgainstLua51Oracle(t *testing.T) {
 	const maxGenerated = 400000
 	compared := 0
 	generated := 0
-	rejected := 0
+	rejectedEscaped := 0
+	rejectedRangeEnd := 0
+	rejectedInvalidUTF8 := 0
+	rejectedInvalidRange := 0
+	rejectedUnclassified := 0
 	differed := 0
 	nonASCIICompared := 0
 	var examples []string
+	var unclassifiedExamples []string
 	for compared < wantCompared && generated < maxGenerated {
 		generated++
 		if generated%512 == 0 && time.Now().After(deadline) {
-			t.Fatalf("deadline exceeded after %d generated classes (%d compared, %d rejected by Compile, %d differed)",
-				generated, compared, rejected, differed)
+			t.Fatalf("deadline exceeded after %d generated classes (%d compared, %d escaped-range rejected, %d range-end rejected, %d invalid-UTF-8 rejected, %d invalid-range rejected, %d unclassified rejected, %d differed)",
+				generated, compared, rejectedEscaped, rejectedRangeEnd, rejectedInvalidUTF8, rejectedInvalidRange, rejectedUnclassified, differed)
 		}
 		var class strings.Builder
 		class.WriteByte('[')
@@ -619,7 +720,46 @@ func TestCompileBracketClassesNonASCIIAgainstLua51Oracle(t *testing.T) {
 		}
 		rx, err := Compile("^" + s + "$")
 		if err != nil {
-			rejected++
+			// Classify every rejection by its own cause,
+			// re-derived here from the class bytes (see
+			// lua51ClassNonASCIIRangeCause), not just counted:
+			// a change that starts rejecting valid classes
+			// must fail this test. The escaped and range-end
+			// causes also require Compile's wording for that
+			// shape. Cause (c) is the regexp compiler's errors
+			// for a class whose byte ranges split a multi-byte
+			// character: "invalid UTF-8" when it leaves a lone
+			// lead or continuation byte, and "invalid character
+			// class range" when the joined bytes form a reversed
+			// range in Go (for example [é-à]). Deciding (c) from
+			// the bytes alone would mean re-deriving which
+			// dropped empty ranges leave a lone byte and which
+			// joined ranges Go reads backwards, so it is matched
+			// by its error text (and requires a non-ASCII byte
+			// in the class and neither shape above) and counted
+			// separately. Anything else is unclassified.
+			hasNonASCII := false
+			for i := 0; i < len(s); i++ {
+				if s[i] >= 0x80 {
+					hasNonASCII = true
+					break
+				}
+			}
+			switch cause := lua51ClassNonASCIIRangeCause(s, ec); {
+			case cause == "escaped" && strings.Contains(err.Error(), "range after an escaped non-ASCII character is not supported"):
+				rejectedEscaped++
+			case cause == "range-end" && strings.Contains(err.Error(), "range ending in a non-ASCII character followed by another range is not supported"):
+				rejectedRangeEnd++
+			case cause == "" && hasNonASCII && strings.Contains(err.Error(), "invalid UTF-8"):
+				rejectedInvalidUTF8++
+			case cause == "" && hasNonASCII && strings.Contains(err.Error(), "invalid character class range"):
+				rejectedInvalidRange++
+			default:
+				rejectedUnclassified++
+				if len(unclassifiedExamples) < 10 {
+					unclassifiedExamples = append(unclassifiedExamples, fmt.Sprintf("%q: unclassified Compile rejection %v (byte-derived cause %q)", s, err, cause))
+				}
+			}
 			continue
 		}
 		compared++
@@ -644,12 +784,19 @@ func TestCompileBracketClassesNonASCIIAgainstLua51Oracle(t *testing.T) {
 			differed++
 		}
 	}
-	t.Logf("compared %d classes (%d generated), %d rejected by Compile, %d differed, %d compared classes contain a non-ASCII piece", compared, generated, rejected, differed, nonASCIICompared)
+	rejected := rejectedEscaped + rejectedRangeEnd + rejectedInvalidUTF8 + rejectedInvalidRange + rejectedUnclassified
+	t.Logf("compared %d classes (%d generated), %d rejected by Compile (escaped non-ASCII range: %d, range ending in a non-ASCII character: %d, invalid UTF-8: %d, invalid character class range: %d, unclassified: %d), %d differed, %d compared classes contain a non-ASCII piece", compared, generated, rejected, rejectedEscaped, rejectedRangeEnd, rejectedInvalidUTF8, rejectedInvalidRange, rejectedUnclassified, differed, nonASCIICompared)
 	if compared < wantCompared {
 		t.Fatalf("only %d classes compared, want at least %d (generated %d, rejected by Compile %d)", compared, wantCompared, generated, rejected)
 	}
 	if nonASCIICompared < 500 {
 		t.Fatalf("only %d compared classes contain a non-ASCII piece, want at least 500 (compared %d, generated %d)", nonASCIICompared, compared, generated)
+	}
+	if rejectedUnclassified > 0 {
+		for _, ex := range unclassifiedExamples {
+			t.Error(ex)
+		}
+		t.Fatalf("%d rejected classes were not an accepted cause (escaped non-ASCII range, range ending in a non-ASCII character, or invalid UTF-8 / invalid character class range from the regexp compiler)", rejectedUnclassified)
 	}
 	if differed > 0 {
 		for _, ex := range examples {
