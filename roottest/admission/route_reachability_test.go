@@ -225,7 +225,7 @@ func orDash(s []string) string {
 }
 
 // TestRouteClassifier pins the passing and the failing cases of the reading
-// itself (AGENTS.md section 9, rule 5).
+// itself (AGENTS.md section 11, rule 5).
 func TestRouteClassifier(t *testing.T) {
 	cases := []struct {
 		name      string

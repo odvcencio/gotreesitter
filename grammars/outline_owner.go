@@ -115,10 +115,14 @@ func OutlineOwnerRules(entry LangEntry) []gotreesitter.OutlineOwnerRule {
 	}
 
 	gated := gateOutlineOwnerRules(lang, candidates)
-	// Store only when this entry is still the current registration for
-	// the name: a stale copy computes its own answer but must neither
-	// replace the current entry nor be served the new one, and a
-	// never-registered entry (gen 0) is never cached.
+	// Store only if this entry is still the current registration for
+	// the name at check time: a stale copy computes its own answer
+	// and is never served the new one (a hit requires the cached gen
+	// to equal the entry's), and a never-registered entry (gen 0) is
+	// computed but not cached. A registration between that check and
+	// the store can leave a value from the older generation in the
+	// cache; such a value is never returned for the current registration,
+	// and the next lookup through the current registration replaces it.
 	if generationIsCurrent(entry.gen, name) {
 		outlineOwnerRuleCache.Store(name, outlineOwnerRuleCacheEntry{gen: entry.gen, rules: gated})
 	}

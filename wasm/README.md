@@ -9,7 +9,9 @@ gotreesitter has two JavaScript/WebAssembly entry points. Choose one target per
 | `./wasm/grammargen` | Tree-sitter `grammar.json` | Interactive grammar development and generation in the browser |
 
 Both targets publish a synchronous `globalThis.gotreesitter` object after the
-module starts. [`loader.js`](loader.js) initializes either build.
+module starts. [`loader.js`](loader.js) initializes either build on a browser
+page (it reads `window`); in workers, Node, or edge runtimes use
+`@m31labs/gotreesitter-wasm` or read `globalThis.gotreesitter` yourself.
 
 ## Build
 
@@ -24,12 +26,13 @@ cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" dist/wasm_exec.js
 cp wasm/loader.js dist/loader.js
 ```
 
-For a deployable single-language bundle, use the asset command instead. It:
-
-- selects only the requested language's tables, registry, and scanner
-  support;
-- emits the browser-loaded grammar blob as a separate asset; and
-- writes a digest manifest alongside the compiler's matching bootstrap.
+For a deployable single-language bundle, use the asset command instead. It
+builds `gotreesitter.wasm` with only the requested language (whose blob is
+also embedded), and writes `wasm_exec.js` from the same compiler,
+`<language>.bin`, `<language>-highlights.scm`, `<language>-tags.scm` when the
+language has a tags query, and a `manifest.json` of SHA-256 digests. The
+language must have a highlight query. Copy `wasm/loader.js` next to these
+files if you use the loader.
 
 ```sh
 go run ./cmd/wasmassets -language go -output dist/go -compiler go
@@ -38,9 +41,9 @@ go run ./cmd/wasmassets -language go -output dist/go-tiny -compiler tinygo
 ```
 
 Serve these files over HTTP. `WebAssembly.instantiateStreaming` normally
-requires the server to send `.wasm` as `application/wasm`; the shared loader
-falls back to fetching an `ArrayBuffer` when streaming instantiation is not
-available.
+requires the server to send `.wasm` as `application/wasm`. The shared loader
+uses an `ArrayBuffer` only when `instantiateStreaming` does not exist; with a
+wrong MIME type it fails, so configure the server.
 
 `wasm_exec.js` must come from the same Go toolchain used to build the selected
 `.wasm` file. Mixing versions is unsupported and can fail during startup. Go
@@ -85,7 +88,8 @@ highlighting. Unknown out-of-tree names fall back to the blob's DFA tables.
   `start16`, `end16`, `startPoint`, `endPoint`, `capture`, and `patternIndex`.
 - `update(documentID, source)` computes a surrogate-safe minimal edit,
   incrementally reparses the document, and returns its new revision,
-  highlights, tags, and edit span.
+  highlights, tags, and edit span. If the reparse fails, `update` returns
+  `{ok: false}`. When the error says the document was closed, call `open` again.
 - `queryDocument(documentID, queryText)` runs a bounded query over the retained
   tree without reparsing source.
 - `close(documentID)` releases the retained tree. Reopening an existing ID

@@ -9,11 +9,13 @@
 ## Correctness
 
 - [ ] Focused package or unit tests ran for the touched behavior
+- [ ] Regression fix: the new test fails on the base commit and passes with the fix (both results in the body)
 - [ ] Affected parity validation ran in Docker, one language or grammar at a time
 - [ ] If grammargen or parity logic changed, ran the smallest relevant focus target in Docker
 - [ ] Documented anything intentionally left unvalidated in this PR
 - [ ] Engine PR: before-and-after deterministic counters are in the PR body (work counters did not rise, reuse counters did not fall)
-- [ ] Invariant gate ran for each language the PR can affect (incremental equals fresh, ERROR root implies HasError, root covers input, no-edit reparse allocates nothing)
+- [ ] Core change (`internal/ccore`, `internal/engine`, `internal/scanner`, `cmd/facadegen`): core preset from AGENTS.md section 7 ran
+- [ ] Invariant gate ran for each language the PR can affect (each edit step meets the D8 comparison for clean or error trees, ERROR root implies HasError, root covers input, no-edit reparse allocates nothing)
 - [ ] No language-name comparison in engine files (D6); one v1 lane only
 
 <!-- Keep correctness gating separate from performance gating. -->

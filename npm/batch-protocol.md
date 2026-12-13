@@ -1,8 +1,11 @@
 # Batch query protocol v1
 
-Start `gotreesitter query -batch -batch-version 1 -l <language> -q <query>`.
+Start `gotreesitter query -batch -batch-version 1 -l <language> -q <query>`,
+or pass `-blob <file.bin>` instead of `-l` to use a compiled grammar blob.
 Use `-f <query-file>` to read the query from a file. The language and query
 apply to every document in the process. `-batch` defaults to version 1.
+Batch mode is not in any release yet (first planned: v1.0.0-rc.3). Build
+the CLI from `main`.
 
 ## Requests
 

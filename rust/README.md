@@ -2,12 +2,17 @@
 
 Rust client for the pure-Go `gotreesitter` executable, supporting both:
 
-- **Persistent worker sessions (`Client::serve`)** using [serve protocol v1](../cmd/gotreesitter/serve-protocol.md) — keeps one warm process caching decoded grammars, parsers, and compiled queries across `parse`, `query`, `query_batch`, `highlight`, `tags`, `outline`, `grep`, `load_blob`, and incremental `open`/`edit`/`query_document`/`close`.
+- **Persistent worker sessions (`Client::serve`)** using [serve protocol v1](../cmd/gotreesitter/serve-protocol.md) — keeps one warm process caching decoded grammars, parsers, and compiled queries across `parse`, `query`, `query_batch`, `highlight`, `tags`, `outline`, `grep`, `load_blob_path`, and incremental `open`/`edit`/`query_document`/`close_document`.
 - **Single-shot batch queries (`Client::query_batch`)** using [batch query protocol v1](../npm/batch-protocol.md).
 
-Because `gotreesitter` ships 202 permissive grammars inside one static binary, Rust projects can parse and query 200+ languages with zero C build time or `cc` cross-compilation setup.
+Because a `gotreesitter_no_copyleft` binary registers 202 permissive grammars (Caddy, disassembly, jq, and Nim are not registered and their scanners are dropped; their compiled tables are still embedded), Rust projects can parse and query 200+ languages with zero C build time or `cc` cross-compilation setup.
 
 ## Usage
+
+Requires a `gotreesitter` executable built from `main`
+(`go install github.com/odvcencio/gotreesitter/cmd/gotreesitter@main`);
+released CLIs up to v1.0.0-rc.2 have no `serve` or `query -batch`. The crate
+is not published to crates.io yet; use the path dependency below.
 
 ```toml
 [dependencies]

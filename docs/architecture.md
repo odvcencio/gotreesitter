@@ -8,12 +8,13 @@ build time or run time, and zero third-party runtime dependencies.
 The runtime follows a strict acyclic package graph:
 
 ```text
-internal/scanner (pure-stdlib leaf) ──┐
-internal/ccore   (pure-stdlib core) ──┼──▶ internal/query ──▶ internal/engine ──▶ gotreesitter (16-file root facade)
-                                                                                        │
-                                                                                        ├──▶ grammars / grammars/<name>
-                                                                                        ├──▶ grammargen
-                                                                                        └──▶ taproot / grep / wasm
+internal/ccore   (pure-stdlib core) ──▶ internal/query ─────────────┐
+internal/ccore + internal/scanner   ──▶ internal/ccore/bind ────────┤
+internal/scanner (pure-stdlib leaf) ────────────────────────────────┼──▶ internal/engine ──▶ gotreesitter (16-file root facade)
+                                                                                                  │
+                                                                                                  ├──▶ grammars / grammars/<name>
+                                                                                                  ├──▶ internal/tablebuild ──▶ grammargen
+                                                                                                  └──▶ taproot / grep / wasm
 ```
 
 - **Root facade (`gotreesitter`)** — 16 root Go files: 9 deterministic facade
@@ -26,7 +27,7 @@ internal/ccore   (pure-stdlib core) ──┼──▶ internal/query ──▶ 
   `Highlighter`, `Tagger`, `Outliner`, `InjectionParser`, `Rewriter`, UTF-16
   mapping, and `internal/ccore` table/scanner bindings.
 - **Scanner leaf (`internal/scanner`)** — Pure-stdlib `Lexer` and `Symbol`
-  primitives shared by the root facade, `internal/engine`, `internal/ccore`, and
+  primitives shared by the root facade, `internal/engine`, `internal/ccore/bind`, and
   external scanners without `go:linkname` hooks.
 - **Parser core (`internal/ccore`)** — Pure-stdlib GLR parser core: table-driven
   LR(1)/GLR stack, subtree store, DFA lexer walk, error recovery, external
@@ -85,9 +86,12 @@ lazily per tree. Hot read-only consumers (`FactProgram`, code understanding,
 core trees directly through `ccore.NodeReader` without allocating public `*Node`
 headers.
 
-**Query engine (`internal/query`)** — Unified S-expression pattern compiler and
-flat-bytecode cursor operating directly on `ccore.NodeReader` (and `*Node` views
-when needed). Cursor construction allocates small state slices; traversal over
+**Query engine (`internal/engine` and `internal/query`)** — `internal/engine`
+parses S-expression queries, checks predicates, and lowers each pattern to
+`internal/query` (`query.BuildFromAST`), whose flat-bytecode cursor runs
+directly on `ccore.NodeReader` (and on `*Node` views when needed).
+`internal/query` also holds a function-by-function port of C's query compiler
+that the parity tests compare with pinned C. Cursor construction allocates small state slices; traversal over
 core trees avoids per-node `*Node` header interning. Supports structural
 quantifiers, alternations, fields, negated fields, supertypes, anchors, and
 standard predicates/directives (`#eq?`, `#match?`, `#any-of?`,
@@ -103,7 +107,8 @@ pass, and emits `InputEdit` records ready for `ParseIncremental`.
 
 **Grammar loading (`internal/tablebuild`, `grammargen`, and `ts2go`)** — `ts2go`
 extracts parse/lex tables from upstream `parser.c` files, while `grammargen`
-compiles Go-DSL owned grammars (`GrammarMaintenanceOwn`, 27 grammars) via
+compiles the 27 owned grammars (`GrammarMaintenanceOwn`: 26 Go-DSL
+definitions plus `regex`, imported from its pinned `grammar.json`) via
 `internal/tablebuild`. Tables are serialized into versioned compressed binary
 blobs under `grammars/grammar_blobs/` (specified in
 [grammar-format-v1.md](grammar-format-v1.md)) and lazy-loaded with an LRU cache.

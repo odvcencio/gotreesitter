@@ -7,8 +7,9 @@ current invariant result. A passing receipt records evidence; it does not
 graduate a grammar.
 
 The route probe is `grammars.ParseSmokeSample(grammar)`. It gives a stable,
-small fixture for classifying the compact route as `accepted`, `declined` with
-a reason, or `forest_route`. The receipt also records each selected corpus
+small fixture for checking that the parse is served by internal/ccore
+(`accepted`, `declined` with a reason, or `unavailable`). The schema field
+keeps its old name `compact_route`. The receipt also records each selected corpus
 file and the route class used for that parse. Corpus selection takes the four
 largest matching files no larger than 1 KiB from the authenticated source
 checkout. The per-file byte cap is recorded in the receipt. The corpus lock
@@ -76,14 +77,13 @@ invariant results; it never records a pass. The timeout receipt records the
 same grammar, C oracle, route, cohort, and corpus identities without rerunning
 parity.
 
-`.github/workflows/grammar-receipts.yml` runs one grammar per matrix job on
-GitHub-hosted runners and uploads each JSON receipt as a workflow artifact,
+`.github/workflows/grammar-receipts.yml` runs one grammar per matrix job, on
+the isolated runner pool (`GTS_ISOLATED_RUNNER_LABELS`) for trusted heads when
+configured and on GitHub-hosted runners otherwise, and uploads each JSON receipt as a workflow artifact,
 plus a summary artifact and a run summary table. It never writes receipt files
 into the repository and needs no secrets. Each job loads the cgo harness image
 and fetches only its own grammar's corpus checkout at the commit pinned in
-the corpus lock. The lock is not committed: blocker receipts under
-`cgo_harness/` assert that the repository has no `corpus_sources.lock`, so a
-committed copy could stand in for authenticated evidence. The digest in
+the corpus lock. The lock is not committed, so a committed copy cannot stand in for authenticated evidence. The digest in
 `cgo_harness/perf_scan/corpus_sources.lock.sha256` is the authentication. Each
 run reads the lock from the `corpus_lock_url` dispatch input or the
 `GTS_CORPUS_LOCK_URL` repository variable and checks it against that digest

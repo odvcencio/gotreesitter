@@ -12,11 +12,13 @@ the source tree.
 
 ## Strict parsing and partial trees
 
-The default parse methods preserve tree-sitter's partial-tree behavior. If a
-timeout, cancellation flag, token-source EOF, or parser safety limit stops
-the parse early, the returned tree records the stop reason and the error
-stays nil. This is useful for editors and diagnostics, where a partial tree
-still has value.
+If a timeout, cancellation flag, progress callback, memory budget or work
+limit stops the parse early, the error stays nil and the returned tree
+records the stop reason (`ParseStopReason`, `ParseStoppedEarly`). Its root
+is an empty `ERROR` node that covers zero bytes: there is no partial
+syntax to read. A token-source EOF (`ParseStopTokenSourceEOF`) or an accepted
+prefix (`ParseStopAcceptedPrefix`) also counts as an early stop, and those
+trees keep the syntax parsed before the stop.
 
 Use strict methods when partial output should fail a request:
 
@@ -57,7 +59,7 @@ pool := gotreesitter.NewParserPool(lang,
     gotreesitter.WithParserPoolMemoryBudgetBytes(256<<20))
 ```
 
-A budget stop returns a partial tree with `ParseStopMemoryBudget`. A negative
+A budget stop returns an empty stopped `ERROR` tree with `ParseStopMemoryBudget`. A negative
 budget turns the per-parse budget off. The process-heap ceiling still stops a
 runaway parse. It is the larger of 2 GiB and twice the budget.
 
@@ -65,7 +67,7 @@ The environment variables `GOT_PARSE_MEMORY_BUDGET_MB` and
 `GOT_PARSE_MEMORY_HARD_CEILING_MB` set a fixed budget and a fixed ceiling in MiB;
 see [build-tags.md](build-tags.md#parse-memory-limits).
 
-A work-limit stop returns a partial tree with one of these reasons:
+A work-limit stop returns an empty stopped `ERROR` tree with one of these reasons:
 
 - `ParseStopIterationLimit`
 - `ParseStopNodeLimit`
@@ -84,7 +86,7 @@ failures and early stops.
 High-level analysis can use `WithHighlighterTimeoutMicros` or
 `WithTaggerTimeoutMicros` to bound parser work. The
 `HighlightIncrementalStrict` and `TagIncrementalStrict` methods return the
-partial tree together with `ErrParseStoppedEarly` and skip running queries
+stopped tree together with `ErrParseStoppedEarly` and skip running queries
 after an early stop.
 
 ## Registered token sources
@@ -103,7 +105,7 @@ hl, err := entry.NewHighlighter()         // same choice for highlighting
 `context.Background()` when cancellation is not needed, and
 `context.WithTimeout` or `context.WithDeadline` to bound a request. Both methods
 return a context error when cancellation stops parsing. `ParseStrict` also
-preserves `ErrParseStoppedEarly` for partial trees and reports non-context early
+preserves `ErrParseStoppedEarly` for stopped trees and reports non-context early
 stops. Syntax errors still live in the returned tree. Release every non-nil tree,
 even when an error accompanies it. A parse that completed before cancellation
 keeps its result. Cancellation is cooperative and cannot interrupt a blocking
@@ -125,8 +127,9 @@ lang, err := grammarruntime.LoadLanguage("python", blob)
 
 For `sql`, the scanner also reads `sql` through the embedded blob registry during
 scanning, so a caller that imports neither `grammars` nor `grammars/sql` must
-also register the blob with `grammarruntime.RegisterBlob("sql", blob)` before
-parsing.
+also register the blob with
+`grammarruntime.RegisterBlob("sql", func() []byte { return blob })` before
+parsing. The provider must return the same bytes on every call.
 
 ## Tree lookup helpers
 
@@ -205,8 +208,9 @@ only for pointer receivers. Type constraints are preserved as written.
 `Index`, a normalized `Kind`, the real `NodeType`, and the argument's range.
 `CallStartByte` and `CallEndByte` equal the corresponding `CallRef` range even
 when `FactCalls` is off. Ordinary call arguments join exactly one call. JavaScript,
-TypeScript and TSX constructor arguments are standalone: their call range covers
-the `new_expression`, and they join no `CallRef`. A zero-argument call or
+TypeScript and TSX constructor arguments use the `new_expression` range as
+their call range. They join a `CallRef` only when `FactConstructorCalls` is
+selected. A zero-argument call or
 constructor has no argument entries. Nested calls have their own ranges and
 argument lists.
 For `args...`, `Spread` is true, the range includes the ellipsis and `NodeType`
@@ -344,8 +348,10 @@ The compiled program extracts definitions, calls, heritage edges, and imports
 during one tree traversal. The individual `ExtractDefinitionSpans`,
 `ExtractCalls`, `ExtractHeritage`, and `ExtractImports` APIs remain available.
 
-These APIs cover common Go, JavaScript, TypeScript/TSX, Python, Starlark, and
-Java facts. They skip unsupported languages or ambiguous shapes.
+Definitions and calls cover Go, Java, Python, Starlark, JavaScript,
+TypeScript and TSX. Heritage covers Java, Python, JavaScript, TypeScript and
+TSX. `ExtractImports` covers Go, Java, Python and Starlark only. Unsupported
+languages return no facts.
 
 ## Taproot DSL harness
 
@@ -382,21 +388,23 @@ for {
 }
 ```
 
-The query engine supports the full S-expression pattern language: structural quantifiers (`?`, `*`, `+`), alternation (`[...]`), field constraints, negated fields, anchor (`!`), and all standard predicates. See the [query API table](languages.md#query-api).
+The query engine supports the full S-expression pattern language: structural quantifiers (`?`, `*`, `+`), alternation (`[...]`), field constraints, negated fields (`!field`), the anchor operator (`.`), and all standard predicates. See the [query API table](languages.md#query-api).
 
 ## Typed query codegen
 
-Generate type-safe Go wrappers from `.scm` query files:
+Generate type-safe Go wrappers from `.scm` query files. From your own module,
+run `go run github.com/odvcencio/gotreesitter/cmd/tsquery@<version>` with the
+flags below (inside a gotreesitter checkout, `go run ./cmd/tsquery` also works):
 
 ```sh
 # Validate against a built-in grammar from the registry:
-go run ./cmd/tsquery -input queries/go_functions.scm -lang go -output go_functions_query.go -package queries
+go run github.com/odvcencio/gotreesitter/cmd/tsquery@<version> -input queries/go_functions.scm -lang go -output go_functions_query.go -package queries
 
 # Validate against a custom compiled .bin grammar blob:
-go run ./cmd/tsquery -input queries/config.scm -blob config.bin -output config_query.go -package queries
+go run github.com/odvcencio/gotreesitter/cmd/tsquery@<version> -input queries/config.scm -blob config.bin -output config_query.go -package queries
 
 # Skip grammar validation when no .bin blob is on disk:
-go run ./cmd/tsquery -input queries/config.scm -no-validate -output config_query.go -package queries
+go run github.com/odvcencio/gotreesitter/cmd/tsquery@<version> -input queries/config.scm -no-validate -output config_query.go -package queries
 ```
 
 Pass exactly one of `-lang`, `-blob`, or `-no-validate`. With `-lang` or `-blob`, `tsquery` compiles the query before emitting code so unknown node types, fields, or invalid patterns fail at generation time.
@@ -491,8 +499,10 @@ included-range parsing on `internal/ccore` (`206/206` `Incr` and `Ranges`), all
 syntax errors is still reused. When incremental reuse is unproven — for example
 on an uncertified custom or modified grammar, an unregistered external scanner,
 a caller `TokenSource` stream, or explicit `ParseWorkLimits` —
-`ParseIncremental` fails closed to a fresh parse on `internal/ccore` and records the reason in
-`IncrementalParseProfile.ReuseUnsupportedReason`. See
+`ParseIncremental` fails closed to a fresh parse on `internal/ccore` and sets
+`IncrementalParseProfile.ReuseUnsupported`. `ReuseUnsupportedReason` is
+`configured_work_limits` for explicit work limits and the generic `ccore_fresh`
+for the other cases listed here. See
 [external-scanners.md#incremental-reuse](external-scanners.md#incremental-reuse)
 and the [grammar status dashboard](grammar-dashboard.md).
 
@@ -500,7 +510,7 @@ Parse reuse does not guarantee absolute `O(edit)` work. Length or point changes
 also require `Tree.Edit` to update coordinates in affected trailing subtrees.
 Same-length edits with unchanged points avoid that shift.
 
-When no edit has occurred, `ParseIncremental` detects the nil-edit on a pointer check and returns in single-digit nanoseconds with zero allocations. It returns the old tree itself and adds a handle to it, so releasing the old tree does not invalidate the result.
+When no edit has occurred, `ParseIncremental` detects the nil-edit on a pointer check and returns without allocating (`TestIncrementalNoEditAllocations` in `roottest/parse` checks this). It returns the old tree itself and adds a handle to it, so releasing the old tree does not invalidate the result.
 
 ## Many views of the same files (package overlay)
 
@@ -755,26 +765,34 @@ and maps nodes, edits, included ranges, query filters, highlights, tags, and
 injections back to UTF-16 code-unit coordinates.
 
 ```go
-src := utf16.Encode([]rune("1+2"))
+lang := grammars.JsonLanguage()
+src := utf16.Encode([]rune(`["é", 2]`))
 
 parser := gotreesitter.NewParser(lang)
-tree, _ := parser.ParseUTF16(src)
+tree, err := parser.ParseUTF16(src)
+if err != nil {
+    return err
+}
+defer tree.Release()
 
 rng, _ := tree.UTF16RangeForNode(tree.RootNode())
 fmt.Println(rng.StartCodeUnit, rng.EndCodeUnit)
 
-node := tree.DescendantForUTF16Range(0, uint32(len(src)))
+node := tree.DescendantForUTF16Range(6, 7) // the number 2
 _ = node
 
 // Incremental edits can be described in UTF-16 code units.
-next := utf16.Encode([]rune("1+3"))
+next := utf16.Encode([]rune(`["é", 3]`))
 tree.EditUTF16(gotreesitter.UTF16Edit{
-    StartCodeUnit:  2,
-    OldEndCodeUnit: 3,
-    NewEndCodeUnit: 3,
+    StartCodeUnit:  6,
+    OldEndCodeUnit: 7,
+    NewEndCodeUnit: 7,
 }, next)
-tree2, _ := parser.ParseIncrementalUTF16(next, tree)
-_ = tree2
+tree2, err := parser.ParseIncrementalUTF16(next, tree)
+if err != nil {
+    return err
+}
+defer tree2.Release()
 ```
 
 UTF-16 byte input states its byte order explicitly:
@@ -786,15 +804,24 @@ tree, _ := parser.ParseUTF16Bytes(buf, gotreesitter.UTF16LittleEndian)
 Editor-facing APIs have UTF-16 variants:
 
 ```go
-q, _ := gotreesitter.NewQuery(`(NUMBER) @number`, lang)
-cursor := q.Exec(tree.RootNode(), lang, tree.Source())
-cursor.SetUTF16Range(tree, 2, 3)
+q, err := gotreesitter.NewQuery(`(number) @number`, lang)
+if err != nil {
+    return err
+}
+cursor := q.Exec(tree2.RootNode(), lang, tree2.Source())
+cursor.SetUTF16Range(tree2, 6, 7)
 
-hl, _ := gotreesitter.NewHighlighter(lang, `(NUMBER) @number`)
-highlightRanges := hl.HighlightUTF16(src)
+hl, err := gotreesitter.NewHighlighter(lang, `(number) @number`)
+if err != nil {
+    return err
+}
+highlightRanges := hl.HighlightUTF16(next)
 
-tagger, _ := gotreesitter.NewTagger(lang, `(NUMBER) @name @definition.number`)
-tags := tagger.TagUTF16(src)
+tagger, err := gotreesitter.NewTagger(lang, `(number) @name @definition.number`)
+if err != nil {
+    return err
+}
+tags := tagger.TagUTF16(next)
 ```
 
 Node byte APIs such as `DescendantForByteRange` still use the tree's
@@ -803,7 +830,7 @@ canonical UTF-8 byte offsets. Use `DescendantForUTF16Range`, or convert with
 
 ## Tree cursor
 
-`TreeCursor` maintains an explicit `(node, childIndex)` frame stack. Parent, child, and sibling movement run in O(1) with zero allocations — sibling traversal indexes directly into the parent's `children[]` slice.
+`TreeCursor` maintains an explicit `(node, childIndex)` frame stack. Parent, child, and sibling movement run in amortized O(1). The cursor builds each parent's child list once and allocates no public `*Node` until `CurrentNode` is called. Reuse one cursor with `Reset` or `ResetTree` to keep a traversal free of allocations.
 
 ```go
 c := gotreesitter.NewTreeCursorFromTree(tree)
@@ -865,7 +892,10 @@ At equal priority, the later pattern wins on a span that two captures share. Whe
 entry := grammars.DetectLanguage("main.go")
 lang := entry.Language()
 
-tagger, _ := gotreesitter.NewTagger(lang, entry.TagsQuery)
+tagger, err := gotreesitter.NewTagger(lang, grammars.ResolveTagsQuery(*entry))
+if err != nil {
+    return err
+}
 tags := tagger.Tag(src)
 
 for _, tag := range tags {

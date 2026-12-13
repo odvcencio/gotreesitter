@@ -313,8 +313,8 @@ The dedicated workflow additionally verifies all 206 corpus checkout `HEAD`s,
 locked subpaths, and tracked worktree/index cleanliness before mounting the
 corpus read-only. It cannot require a completely empty untracked set because
 the corpus builder deliberately supplies nested dependency checkouts and
-`.gts-extracted` fixture trees that some lock rows select; see
-`CI_PROPOSAL.md` for that provisioning boundary.
+`.gts-extracted` fixture trees that some lock rows select; see the
+Dedicated workflow section below for that provisioning boundary.
 
 ## Knobs (all env)
 
@@ -393,6 +393,77 @@ fields are omitted on completed language rows. They exist so OOM and hard-kill
 rows still identify the exact file and measurement phase even when no per-file
 result could be checkpointed.
 
+## Dedicated workflow
+
+The workflow runs only on manual dispatch, on a `[self-hosted, perf]` runner.
+It is a hard gate with no `continue-on-error`. Any of the following makes the
+run red:
+
+- a single full-parse ratio above `10.0x`;
+- a Go parser or resource stop;
+- an incomplete locked-corpus row; or
+- unauthenticated corpus selection.
+
+The job does not fall back to a shared hosted runner.
+
+### Runner contract
+
+The runner must provide:
+
+- labels `self-hosted` and `perf`;
+- Docker and enough disk for C-reference builds;
+- at least 8 GiB available to the isolated parity container;
+- an uncontended CPU allocation;
+- `/srv/gotreesitter-perf/corpus_sources` and
+  `/srv/gotreesitter-perf/corpus_sources.lock`.
+
+The lock file is authenticated before the container starts. Its SHA-256 must
+match both `cgo_harness/perf_scan/corpus_sources.lock.sha256` and the
+structured budget metadata. Before timing, the workflow walks all 206 lock
+rows. For each row, it requires:
+
+- a corresponding Git checkout;
+- the exact locked `HEAD`;
+- a resolvable commit object;
+- the locked origin URL;
+- no external Git object alternate;
+- no tracked worktree or index changes; and
+- the locked corpus subpath.
+
+The harness then selects every locked language and checks that all locked
+languages exist in the grammar registry. Corpus or lock drift is a gate
+failure, not an implicit baseline update.
+
+The checkout check does not reject every untracked path. The corpus builder
+uses untracked nested dependency checkouts for several languages and
+deterministic `.gts-extracted/<language>` trees for languages whose fixtures
+are embedded inside another syntax, and some lock rows select those extracted
+directories. The job mounts the whole corpus read-only and requires the
+parent tracked tree and index to be clean.
+
+### Gate semantics
+
+For every selected file:
+
+- the full axis must produce positive Go and C median timings;
+- `Go median / C median <= 10.0` passes; exactly `10.0` passes;
+- a value above `10.0` fails;
+- every Go parser timeout, parser-budget stop, language wall timeout, RSS
+  stop, or OOM/kill fails on every axis;
+- files at or below `0.10x` are listed separately as 10x-or-better wins.
+
+The sweep is a timing and resource gate. Structural shape and error-tree
+parity stay in the independent correctness suites, so a timing pass never
+substitutes for the correctness gate.
+
+### Artifacts and failure handling
+
+The harness writes `scoreboard.json`, `scoreboard.md`, per-language fragments,
+and child logs. Artifact upload runs under `if: always()`, so a red gate
+retains the exact file, axis, implementation, phase, stop class, and partial
+progress. The workflow also renders the checked-in status reporter against
+the new scoreboard when one exists.
+
 ## Ratio budget ratchet
 
 Wave 3 seeds a checked-in ratio budget at
@@ -408,6 +479,8 @@ cd cgo_harness
 GOWORK=off go run ./cmd/perf_scan_budget \
   -budget perf_scan/perf_ratio_budgets.json
 ```
+
+CI's `perf_scan_budget` job runs this validation and the two commands' unit tests on every code pull request.
 
 Summarize Wave 3 fleet status from the checked-in budget and the language catalog.
 Write the generated files under the ignored `perf_scan/out` directory:
