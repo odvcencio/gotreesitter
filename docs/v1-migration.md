@@ -194,6 +194,27 @@ The root package no longer defines the `gts_merge_census`, `gts_workcount`, or
 `perf` build tags. Remove those flags from any build or test commands. Only the
 standard `race` build constraint remains on the root package.
 
+### 7. Taproot stopped parses return no tree
+
+`taproot.Parse`, `taproot.ParseFromBlob`, `taproot/walk.ParseWithLanguage`,
+and `taproot/walk.ParseFromBlob` reject stopped-early parses instead of
+publishing their partial tree. A stopped parse returns a nil root, a nil
+Walker, and an error matching `gotreesitter.ErrParseStoppedEarly`.
+Completed parses are unchanged: they return a root and Walker, with a
+syntax error when the tree has error/missing nodes.
+
+**Migration**: check for a stopped parse before using the root:
+
+```go
+root, walker, err := walk.ParseWithLanguage(lang, src)
+if errors.Is(err, gotreesitter.ErrParseStoppedEarly) {
+    return err // root and walker are nil; do not use them
+}
+if err != nil {
+    // Syntax error on a completed parse: root and walker are non-nil.
+}
+```
+
 ## Before and after examples
 
 ### Removing route switches and forest opt-ins

@@ -115,6 +115,11 @@ func sdCoverObjDir(t *testing.T, lang string) (string, error) {
 	return dir, nil
 }
 
+// sdCoverMkdir allocates newSdCover's coverage build directory. It is a
+// seam so tests can record the directory newSdCover allocated and check
+// that it is removed when the owning test ends.
+var sdCoverMkdir = sdCoverObjDir
+
 func newSdCover(t *testing.T, lang, out string) (*sdCover, error) {
 	repo, entry, ok := sdRepoOf(lang)
 	if !ok {
@@ -127,7 +132,7 @@ func newSdCover(t *testing.T, lang, out string) (*sdCover, error) {
 	}
 	var err error
 	c := &sdCover{t: t, lang: lang, out: out, repoRoot: repo}
-	c.objDir, err = sdCoverObjDir(t, lang)
+	c.objDir, err = sdCoverMkdir(t, lang)
 	if err != nil {
 		return nil, err
 	}
@@ -144,9 +149,24 @@ func newSdCover(t *testing.T, lang, out string) (*sdCover, error) {
 		effectiveDir = abs
 	}
 	c.repoRoot = effectiveDir
-	p, ok := sdPickScanner(filepath.Join(effectiveDir, entry.Subdir))
+	// Run the ordinary loader's source-resolution step too
+	// (resolveParserSourceWithCapture, as compileParserShared does): it
+	// regenerates pinned-generator parsers (writing tree_sitter/parser.h),
+	// regenerates incompatible parsers, and can move srcDir to a fallback
+	// parser.c directory. Preparation has already staged a writable copy
+	// for every case that can write here (pinned generators, missing or
+	// incompatible parser.c), so resolution writes only inside the stage.
+	// Pick the scanner from the resolved srcDir, as the ordinary build does.
+	srcDir, _, _, err := resolveParserSourceWithCapture(entry, effectiveDir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve %s parser source for coverage: %w", lang, err)
+	}
+	if abs, absErr := filepath.Abs(srcDir); absErr == nil {
+		srcDir = abs
+	}
+	p, ok := sdPickScanner(srcDir)
 	if !ok {
-		return nil, fmt.Errorf("no scanner source in prepared %s source %s", lang, filepath.Join(effectiveDir, entry.Subdir))
+		return nil, fmt.Errorf("no scanner source in prepared %s source %s", lang, srcDir)
 	}
 	if abs, absErr := filepath.Abs(p); absErr == nil {
 		p = abs
@@ -256,6 +276,133 @@ func TestScandiffCoverObjDirCleaned(t *testing.T) {
 	})
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatalf("coverage objDir %s still exists after the owning test completed (stat err=%v), want it removed", dir, err)
+	}
+}
+
+// TestScandiffCoverObjDirCleanedViaNewSdCover: newSdCover's own objDir (the
+// directory holding the staged checkout), not just sdCoverObjDir in
+// isolation, is removed when the owning test ends. The seam records the
+// directory newSdCover allocates; reverting newSdCover to a bare
+// os.MkdirTemp leaves it behind (and records nothing) and fails here.
+func TestScandiffCoverObjDirCleanedViaNewSdCover(t *testing.T) {
+	if _, _, ok := sdRepoOf("yaml"); !ok {
+		// sdRepoOf reads the parity lock COracleLanguage loads; trigger that
+		// load only when a seeded yaml checkout is actually present, so an
+		// unseeded run skips without attempting a clone.
+		seeded := false
+		for _, root := range []string{os.Getenv("GTS_PARITY_REPO_ROOT"), "/tmp/grammar_parity"} {
+			if root != "" {
+				if _, err := os.Stat(filepath.Join(root, "yaml")); err == nil {
+					seeded = true
+				}
+			}
+		}
+		if !seeded {
+			t.Skip("no pinned yaml checkout exists")
+		}
+		if _, err := COracleLanguage("yaml"); err != nil {
+			t.Skipf("yaml C oracle unavailable (seed the pinned repo): %v", err)
+		}
+		if _, _, ok := sdRepoOf("yaml"); !ok {
+			t.Skip("no pinned yaml checkout exists")
+		}
+	}
+	var recorded string
+	orig := sdCoverMkdir
+	sdCoverMkdir = func(st *testing.T, lang string) (string, error) {
+		dir, err := orig(st, lang)
+		if err == nil {
+			recorded = dir
+		}
+		return dir, err
+	}
+	defer func() { sdCoverMkdir = orig }()
+	compared := false
+	var coverObj string
+	t.Run("newSdCover", func(t *testing.T) {
+		cover, err := newSdCover(t, "yaml", "")
+		if cover != nil && cover.objDir != "" {
+			recorded = cover.objDir
+		}
+		if recorded == "" {
+			t.Fatalf("newSdCover allocated no objDir (err=%v)", err)
+		}
+		if _, err := os.Stat(recorded); err != nil {
+			t.Fatalf("objDir %s must exist while the owning subtest runs: %v", recorded, err)
+		}
+		coverObj = recorded
+		compared = true
+	})
+	if !compared {
+		t.Fatal("subtest compared nothing: newSdCover objDir cleanup was not checked")
+	}
+	if _, err := os.Stat(coverObj); !os.IsNotExist(err) {
+		t.Fatalf("coverage objDir %s still exists after the owning subtest completed (stat err=%v), want it removed", coverObj, err)
+	}
+}
+
+// TestScandiffCoverResolvesParserSource: coverage must run the ordinary
+// loader's source-resolution step (resolveParserSourceWithCapture), not
+// just prepareParityGrammarSource. Swift is a pinned-generator grammar
+// with a scanner and no committed tree_sitter/parser.h (http and hurl,
+// the other pinned-generator examples, have no scanner for newSdCover to
+// build): on the preparation-only path the header is never generated and
+// the coverage compile cannot find it.
+func TestScandiffCoverResolvesParserSource(t *testing.T) {
+	seededDir := func(lang string) bool {
+		for _, root := range []string{os.Getenv("GTS_PARITY_REPO_ROOT"), "/tmp/grammar_parity"} {
+			if root != "" {
+				if _, err := os.Stat(filepath.Join(root, lang)); err == nil {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	if _, _, ok := sdRepoOf("swift"); !ok {
+		// sdRepoOf reads the parity lock COracleLanguage loads; trigger that
+		// load with any seeded grammar (yaml preferred, it is small).
+		if !seededDir("swift") {
+			t.Skip("no pinned swift checkout exists")
+		}
+		loaded := false
+		for _, lang := range []string{"yaml", "swift"} {
+			if seededDir(lang) {
+				if _, err := COracleLanguage(lang); err == nil {
+					loaded = true
+					break
+				}
+			}
+		}
+		if !loaded {
+			t.Skip("no seeded grammar oracle available to load the parity lock")
+		}
+		if _, _, ok := sdRepoOf("swift"); !ok {
+			t.Skip("no pinned swift checkout exists")
+		}
+	}
+	_, entry, _ := sdRepoOf("swift")
+	cover, err := newSdCover(t, "swift", "")
+	if err != nil {
+		t.Fatalf("coverage build: %v", err)
+	}
+	// Checked before any ordinary-path call below, which would generate
+	// the header itself and mask a missing resolution step in newSdCover.
+	header := filepath.Join(cover.srcDir, "tree_sitter", "parser.h")
+	if _, err := os.Stat(header); err != nil {
+		t.Fatalf("parser.h %s was not generated by newSdCover: %v", header, err)
+	}
+	buildDir := t.TempDir()
+	var capture paritySourceCapture
+	if err := compileParserShared(entry, cover.repoRoot, filepath.Join(buildDir, "parser.so"), buildDir, &capture); err != nil {
+		t.Fatalf("ordinary compileParserShared: %v", err)
+	}
+	ordScanner, ok := sdPickScanner(capture.srcDir)
+	if !ok {
+		t.Fatalf("no scanner in ordinary capture srcDir %s", capture.srcDir)
+	}
+	if cover.scanner != ordScanner {
+		t.Fatalf("coverage scanner %s != ordinary capture scanner %s", cover.scanner, ordScanner)
 	}
 }
 

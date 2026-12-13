@@ -267,8 +267,8 @@ go run ./cmd/real_corpus_bench_report \
 These tools have no section above. Each one prints its flags with `-h`.
 
 - `docker/run_parse_gap_report.sh` runs `cmd/parse_gap_report` in the
-  parity Docker image. It times C and several Go modes (full parse, no tree,
-  query, cursor walk, edit, no-op incremental) over `corpus_manifest.json`,
+  parity Docker image. It times C and several Go modes (full parse, query,
+  cursor walk, edit, no-op incremental) over `corpus_manifest.json`,
   `query_manifest.json`, and `edit_fixtures.json`, and writes `results.jsonl`
   and `summary.md` under `harness_out/parse_gap/`. Pass `--langs` and
   `--modes` to narrow a run.

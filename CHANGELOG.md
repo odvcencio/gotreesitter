@@ -16,6 +16,14 @@ versioning.
 - Documentation: correct ErrReuse and ownership counts, replace dead code
   references, and record the recent fixes
   ([#1995](https://github.com/odvcencio/gotreesitter/pull/1995)).
+- **Breaking (taproot):** `taproot.Parse`, `taproot.ParseFromBlob`,
+  `taproot/walk.ParseWithLanguage`, and `taproot/walk.ParseFromBlob` no
+  longer return a root/Walker for a stopped-early parse. Such a parse
+  returns a nil root, a nil Walker, and an error matching
+  `gotreesitter.ErrParseStoppedEarly`; check it with `errors.Is` before
+  using the root. Completed parses are unchanged, including returning
+  root and Walker with a syntax error for error/missing nodes. See
+  `docs/v1-migration.md`.
 
 ### Fixed
 

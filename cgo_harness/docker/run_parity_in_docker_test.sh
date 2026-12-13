@@ -4,6 +4,9 @@ set -euo pipefail
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 repo_root=$(cd -- "$script_dir/../.." && pwd -P)
 runner="$script_dir/run_parity_in_docker.sh"
+# Zero the build-retry backoffs so the retry cases below do not really sleep
+# (the script defaults stay 10s/30s); the retry path itself still runs.
+export GTS_DOCKER_BUILD_RETRY_BACKOFFS='0 0'
 test_root=$(mktemp -d "${TMPDIR:-/tmp}/gotreesitter-parity-docker-test.XXXXXX")
 mock_bin="$test_root/bin"
 mkdir -p -- "$mock_bin"
@@ -101,7 +104,7 @@ PATH="$mock_bin:$PATH" bash "$runner" --repo-root "$repo_root" --build-only \
 	>"$test_root/flake.stdout" 2>"$test_root/flake.stderr" || flake_status=$?
 [[ "$flake_status" -eq 0 ]] || fail "retry-then-success build returned $flake_status, want 0"
 [[ "$(call_count)" -eq 2 ]] || fail "expected 2 docker build attempts, got $(call_count)"
-assert_contains 'retrying in 10s' "$test_root/flake.stderr"
+assert_contains 'retrying in 0s' "$test_root/flake.stderr"
 assert_contains 'image built:' "$test_root/flake.stdout"
 pass 'a transient network failure retries once and then succeeds'
 
@@ -122,14 +125,52 @@ reset_call_count
 printf '1|i/o timeout\n1|i/o timeout\n1|i/o timeout\n' >"$test_root/exhausted-answers.txt"
 fake_docker "$test_root/exhausted-answers.txt"
 exhausted_status=0
-PATH="$mock_bin:$PATH" bash "$runner" --repo-root "$repo_root" --build-only \
+GTS_DOCKER_BUILD_RETRY_BACKOFFS='0 1' PATH="$mock_bin:$PATH" bash "$runner" --repo-root "$repo_root" --build-only \
 	>"$test_root/exhausted.stdout" 2>"$test_root/exhausted.stderr" || exhausted_status=$?
 [[ "$exhausted_status" -eq 1 ]] || fail "exhausted retries returned $exhausted_status, want 1"
 [[ "$(call_count)" -eq 3 ]] || fail "expected 3 docker build attempts, got $(call_count)"
-assert_contains 'retrying in 10s' "$test_root/exhausted.stderr"
-assert_contains 'retrying in 30s' "$test_root/exhausted.stderr"
+assert_contains 'retrying in 0s' "$test_root/exhausted.stderr"
+assert_contains 'retrying in 1s' "$test_root/exhausted.stderr"
 assert_contains 'giving up' "$test_root/exhausted.stderr"
 pass 'persistent network failures exhaust three attempts and fail'
+
+# A malformed backoff override (here a single integer, which used to leave
+# the second retry reading an unbound array element) warns and falls back
+# to the defaults 10 30 instead of dying before the third attempt. The
+# sleep stub on the mock PATH records the chosen waits without sleeping.
+cat >"$mock_bin/sleep" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$@" >>"$test_root/sleep-calls"
+EOF
+chmod +x "$mock_bin/sleep"
+rm -f -- "$test_root/sleep-calls"
+reset_call_count
+fake_docker "$test_root/exhausted-answers.txt"
+malformed_status=0
+GTS_DOCKER_BUILD_RETRY_BACKOFFS='5' PATH="$mock_bin:$PATH" bash "$runner" --repo-root "$repo_root" --build-only \
+	>"$test_root/malformed.stdout" 2>"$test_root/malformed.stderr" || malformed_status=$?
+[[ "$malformed_status" -eq 1 ]] || fail "malformed backoff override returned $malformed_status, want 1"
+[[ "$(call_count)" -eq 3 ]] || fail "expected 3 docker build attempts, got $(call_count)"
+assert_contains "ignoring malformed GTS_DOCKER_BUILD_RETRY_BACKOFFS='5'" "$test_root/malformed.stderr"
+assert_contains 'retrying in 10s' "$test_root/malformed.stderr"
+assert_contains 'retrying in 30s' "$test_root/malformed.stderr"
+assert_contains 'giving up' "$test_root/malformed.stderr"
+[[ "$(cat "$test_root/sleep-calls")" == $'10\n30' ]] || fail "malformed override slept for '$(cat "$test_root/sleep-calls")', want defaults 10 and 30"
+pass 'a malformed single-value backoff override falls back to the defaults 10 and 30'
+
+# A non-integer override takes the same fallback path (and then succeeds).
+rm -f -- "$test_root/sleep-calls"
+reset_call_count
+fake_docker "$test_root/flake-answers.txt"
+malformed_x_status=0
+GTS_DOCKER_BUILD_RETRY_BACKOFFS='x' PATH="$mock_bin:$PATH" bash "$runner" --repo-root "$repo_root" --build-only \
+	>"$test_root/malformed-x.stdout" 2>"$test_root/malformed-x.stderr" || malformed_x_status=$?
+[[ "$malformed_x_status" -eq 0 ]] || fail "'x' backoff override returned $malformed_x_status, want 0"
+[[ "$(call_count)" -eq 2 ]] || fail "expected 2 docker build attempts, got $(call_count)"
+assert_contains "ignoring malformed GTS_DOCKER_BUILD_RETRY_BACKOFFS='x'" "$test_root/malformed-x.stderr"
+assert_contains 'retrying in 10s' "$test_root/malformed-x.stderr"
+[[ "$(cat "$test_root/sleep-calls")" == '10' ]] || fail "'x' override slept for '$(cat "$test_root/sleep-calls")', want default 10"
+pass "a malformed 'x' backoff override falls back to the default 10"
 
 # fake_run_docker writes a mock docker binary for a full run. It records the
 # arguments of every invocation, one line each, in $test_root/docker-calls.

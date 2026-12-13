@@ -3,6 +3,7 @@ package engine
 import (
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -331,6 +332,19 @@ func TestInjectionUTF16ChildReuseAfterOutsideEdit(t *testing.T) {
 		if inj.Tree.SourceEncoding() != InputEncodingUTF16 {
 			t.Fatalf("child encoding = %v, want UTF16", inj.Tree.SourceEncoding())
 		}
+		if got := string(inj.Tree.Source()); got != "ab[1+2]" {
+			t.Fatalf("copied child Source() = %q, want new document %q", got, "ab[1+2]")
+		}
+		wantUnits := utf16Units("ab[1+2]")
+		gotUnits := inj.Tree.SourceUTF16()
+		if len(gotUnits) != len(wantUnits) {
+			t.Fatalf("copied child SourceUTF16() = %v, want new units %v", gotUnits, wantUnits)
+		}
+		for i := range wantUnits {
+			if gotUnits[i] != wantUnits[i] {
+				t.Fatalf("copied child SourceUTF16() = %v, want new units %v", gotUnits, wantUnits)
+			}
+		}
 	})
 }
 
@@ -461,31 +475,78 @@ func TestInjectionErrorPathReleasesTrees(t *testing.T) {
 		// runtime: Tree.Release zeroes the runtime and returns it
 		// to parseRuntimePool, while an unreleased tree leaves the
 		// parse statistics in it. Lock the goroutine to this
-		// processor and drain the pool into a known set (the
-		// primed runtimes plus the previous result's, which the
-		// failed Parse releases back into the pool first), so the
-		// fresh tree's runtime must be one of them; afterwards
-		// every known runtime must be back to zero. Holding the
-		// pointers here keeps the check independent of pool
-		// victim-cache drops under collection.
+		// processor, record every runtime pool.New creates, and drain
+		// the pool with Get until the recording New fires, so this
+		// processor's pool and victim cache are empty and every
+		// runtime the failed Parse can acquire is known: a drained
+		// runtime, a previous-result runtime (released into the pool
+		// first), or one the recording New creates during the Parse.
+		// Acquisition itself is observed directly through
+		// injectionParseRuntimeHook below, not inferred from which
+		// known runtime was handed out: Parse releases the previous
+		// result into the pool before acquiring, and pool entries
+		// may be dropped or reused regardless of correct cleanup.
+		// Poison the drained runtimes before putting them back: an
+		// untouched pooled runtime keeps the sentinel, while a
+		// handed-out runtime is zeroed on acquire and again on
+		// release. Holding the pointers here keeps the check
+		// independent of pool victim-cache drops under collection.
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
 		known := make(map[*ParseRuntime]struct{})
-		var primed []*ParseRuntime
-		for i := 0; i < 256; i++ {
-			rt := acquireParseRuntime()
-			primed = append(primed, rt)
-			known[rt] = struct{}{}
+		var mu sync.Mutex
+		var created []*ParseRuntime
+		createdCount := func() int {
+			mu.Lock()
+			defer mu.Unlock()
+			return len(created)
 		}
+		oldNew := parseRuntimePool.New
+		parseRuntimePool.New = func() any {
+			rt := &ParseRuntime{StopReason: ParseStopNone}
+			mu.Lock()
+			created = append(created, rt)
+			known[rt] = struct{}{}
+			mu.Unlock()
+			return rt
+		}
+		defer func() { parseRuntimePool.New = oldNew }()
 		for _, rt := range []*ParseRuntime{oldParent.parseRuntime, oldChild.parseRuntime} {
 			if rt != nil && rt != &parseRuntimeNone {
 				known[rt] = struct{}{}
 			}
 		}
-		for _, rt := range primed {
-			releaseParseRuntime(rt)
+		var drained []*ParseRuntime
+		for i := 0; ; i++ {
+			if i >= 100000 {
+				t.Fatal("draining parseRuntimePool did not reach a recording New")
+			}
+			before := createdCount()
+			rt := acquireParseRuntime()
+			drained = append(drained, rt)
+			if createdCount() > before {
+				break
+			}
+		}
+		sentinel := ParseRuntime{StopReason: ParseStopNone, TokensConsumed: 987654321}
+		for _, rt := range drained {
+			// Every drained runtime can be handed to the failed
+			// Parse (the pool's private slot first), so the
+			// post-release check below must inspect them all.
+			known[rt] = struct{}{}
+			*rt = sentinel
+			parseRuntimePool.Put(rt)
 		}
 		ip.RegisterLanguage("arithmetic", a2BadChildNoDFA())
+		// Flush the pooled drained runtimes, as a GC under -race
+		// may: direct hook observation must still record the
+		// runtime(s) the failed Parse acquires.
+		runtime.GC()
+		var acquired []*ParseRuntime
+		injectionParseRuntimeHook = func(rt *ParseRuntime) {
+			acquired = append(acquired, rt)
+		}
+		defer func() { injectionParseRuntimeHook = nil }()
 		result, err := ip.Parse(source, "container")
 		if err == nil {
 			t.Fatalf("Parse succeeded with %+v, want registered-child error", result)
@@ -502,9 +563,23 @@ func TestInjectionErrorPathReleasesTrees(t *testing.T) {
 		if !oldChild.released {
 			t.Fatal("previous child tree was not released after failed parse")
 		}
-		for rt := range known {
+		if len(acquired) == 0 {
+			t.Fatal("failed Parse did not acquire any parse runtime")
+		}
+		for _, rt := range acquired {
 			if *rt != (ParseRuntime{}) {
-				t.Fatalf("fresh parent tree of failed Parse was not released: runtime still holds %+v", *rt)
+				t.Fatalf("a tree built by the failed Parse was not released: runtime still holds %+v", *rt)
+			}
+		}
+		mu.Lock()
+		knownRuntimes := make([]*ParseRuntime, 0, len(known))
+		for rt := range known {
+			knownRuntimes = append(knownRuntimes, rt)
+		}
+		mu.Unlock()
+		for _, rt := range knownRuntimes {
+			if v := *rt; v != (ParseRuntime{}) && v != sentinel {
+				t.Fatalf("fresh parent tree of failed Parse was not released: runtime still holds %+v", v)
 			}
 		}
 	})

@@ -331,6 +331,9 @@ func TestRuntimeLanguageIncrementalUTF16UsesRegisteredTokenSourceFactory(t *test
 	if verdict := bridgeCounterVerdict(counts0, counts1); verdict != "fresh" {
 		t.Fatalf("core verdict for initial parse = %q (%+v -> %+v), want fresh alone", verdict, counts0, counts1)
 	}
+	if problem := initialFreshDeltaProblem(counts0, counts1); problem != "" {
+		t.Fatalf("%s (%+v -> %+v)", problem, counts0, counts1)
+	}
 	if verdict := bridgeCounterVerdict(counts1, counts2); verdict != "fresh" {
 		t.Fatalf("core verdict for edited parse = %q (%+v -> %+v), want fresh alone (engine follow-up: serve UTF-16 old trees incrementally); core incr fallbacks=%v -> %v", verdict, counts1, counts2, fallbacksBefore, fallbacksAfter)
 	}
@@ -387,6 +390,17 @@ type bridgeCoreCountSnapshot struct {
 func snapshotBridgeCoreCounts() bridgeCoreCountSnapshot {
 	fresh, incremental, declined := bridgeCoreCounts()
 	return bridgeCoreCountSnapshot{Fresh: fresh, Incremental: incremental, Declined: declined}
+}
+
+// initialFreshDeltaProblem reports a problem unless exactly one fresh
+// parse was served between the snapshots. The verdict helper alone
+// accepts any positive fresh delta, so the initial parse needs this
+// exact-count check in addition to its verdict.
+func initialFreshDeltaProblem(before, after bridgeCoreCountSnapshot) string {
+	if d := after.Fresh - before.Fresh; d != 1 {
+		return fmt.Sprintf("initial parse fresh delta = %d, want exactly 1", d)
+	}
+	return ""
 }
 
 // bridgeCounterVerdict classifies how the core counters moved between two
@@ -577,5 +591,124 @@ func TestHighlightStrictAcceptedPrefixFallback(t *testing.T) {
 	}
 	if len(ranges) == 0 {
 		t.Fatal("accepted_prefix highlight returned no ranges")
+	}
+}
+
+// TestHighlightWithFallback pins the strict/fallback decision: only an
+// accepted_prefix stop falls back; a real safety stop is returned as-is
+// with no fallback call, and success passes through untouched.
+func TestHighlightWithFallback(t *testing.T) {
+	src := []byte("name: [\n")
+	fallbackRanges := []gotreesitter.HighlightRange{{StartByte: 0, EndByte: 4, Capture: "fallback"}}
+
+	t.Run("iteration limit stop does not fall back", func(t *testing.T) {
+		stopErr := &gotreesitter.ParseStoppedEarlyError{Reason: gotreesitter.ParseStopIterationLimit}
+		fallbackCalls := 0
+		var strictSrc []byte
+		strict := func(source []byte) ([]gotreesitter.HighlightRange, *gotreesitter.Tree, error) {
+			strictSrc = source
+			return nil, nil, stopErr
+		}
+		fallback := func(source []byte) []gotreesitter.HighlightRange {
+			fallbackCalls++
+			return fallbackRanges
+		}
+		ranges, tree, err := highlightWithFallback(strict, fallback, src)
+		if err != stopErr {
+			t.Fatalf("err = %v, want the strict stop error %v", err, stopErr)
+		}
+		if tree != nil {
+			t.Fatalf("tree = %v, want nil", tree)
+		}
+		if ranges != nil {
+			t.Fatalf("ranges = %v, want nil", ranges)
+		}
+		if fallbackCalls != 0 {
+			t.Fatalf("fallback calls = %d, want 0 for a real safety stop", fallbackCalls)
+		}
+		if string(strictSrc) != string(src) {
+			t.Fatalf("strict src = %q, want %q", strictSrc, src)
+		}
+	})
+
+	t.Run("accepted prefix falls back once", func(t *testing.T) {
+		strict := func(source []byte) ([]gotreesitter.HighlightRange, *gotreesitter.Tree, error) {
+			return nil, nil, &gotreesitter.ParseStoppedEarlyError{Reason: gotreesitter.ParseStopAcceptedPrefix}
+		}
+		fallbackCalls := 0
+		var fallbackSrc []byte
+		fallback := func(source []byte) []gotreesitter.HighlightRange {
+			fallbackCalls++
+			fallbackSrc = source
+			return fallbackRanges
+		}
+		ranges, tree, err := highlightWithFallback(strict, fallback, src)
+		if err != nil {
+			t.Fatalf("err = %v, want nil", err)
+		}
+		if tree != nil {
+			t.Fatalf("tree = %v, want nil", tree)
+		}
+		if !reflect.DeepEqual(ranges, fallbackRanges) {
+			t.Fatalf("ranges = %v, want fallback ranges %v", ranges, fallbackRanges)
+		}
+		if fallbackCalls != 1 {
+			t.Fatalf("fallback calls = %d, want exactly 1", fallbackCalls)
+		}
+		if string(fallbackSrc) != string(src) {
+			t.Fatalf("fallback src = %q, want %q", fallbackSrc, src)
+		}
+	})
+
+	t.Run("success passes through", func(t *testing.T) {
+		strictRanges := []gotreesitter.HighlightRange{{StartByte: 1, EndByte: 2, Capture: "strict"}}
+		strict := func(source []byte) ([]gotreesitter.HighlightRange, *gotreesitter.Tree, error) {
+			return strictRanges, nil, nil
+		}
+		fallback := func(source []byte) []gotreesitter.HighlightRange {
+			t.Fatal("fallback must not be called on success")
+			return nil
+		}
+		ranges, tree, err := highlightWithFallback(strict, fallback, src)
+		if err != nil {
+			t.Fatalf("err = %v, want nil", err)
+		}
+		if tree != nil {
+			t.Fatalf("tree = %v, want nil", tree)
+		}
+		if !reflect.DeepEqual(ranges, strictRanges) {
+			t.Fatalf("ranges = %v, want strict ranges %v", ranges, strictRanges)
+		}
+	})
+}
+
+// TestInitialFreshDeltaExactlyOne guards the exact-count assertion for
+// the initial parse: a fresh delta of 2 must be reported, not accepted
+// as the verdict-only "fresh" classification allows.
+func TestInitialFreshDeltaExactlyOne(t *testing.T) {
+	tests := []struct {
+		name   string
+		before bridgeCoreCountSnapshot
+		after  bridgeCoreCountSnapshot
+		want   string // substring of the problem; "" means no problem
+	}{
+		{name: "exactly one fresh", before: bridgeCoreCountSnapshot{Fresh: 0}, after: bridgeCoreCountSnapshot{Fresh: 1}, want: ""},
+		{name: "two fresh", before: bridgeCoreCountSnapshot{Fresh: 0}, after: bridgeCoreCountSnapshot{Fresh: 2}, want: "initial parse fresh delta = 2, want exactly 1"},
+		{name: "no fresh", before: bridgeCoreCountSnapshot{Fresh: 3}, after: bridgeCoreCountSnapshot{Fresh: 3}, want: "initial parse fresh delta = 0, want exactly 1"},
+		{name: "fresh goes backwards", before: bridgeCoreCountSnapshot{Fresh: 5}, after: bridgeCoreCountSnapshot{Fresh: 4}, want: "initial parse fresh delta = -1, want exactly 1"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			problem := initialFreshDeltaProblem(tc.before, tc.after)
+			if tc.want == "" {
+				if problem != "" {
+					t.Fatalf("problem = %q, want none", problem)
+				}
+				return
+			}
+			if !strings.Contains(problem, tc.want) {
+				t.Fatalf("problem = %q, want one containing %q", problem, tc.want)
+			}
+		})
 	}
 }

@@ -162,8 +162,15 @@ func (w *Walker) SyntaxError(root *gts.Node) error {
 
 // ── Parse ─────────────────────────────────────────────────────────────────────
 
-// ParseWithLanguage parses src with lang, returning the root node, a Walker, and
-// a syntax error if the tree has error/missing nodes.
+// ParseWithLanguage parses src with lang.
+//
+// A completed parse returns the root node and a Walker; when the tree
+// has error/missing nodes the returned error is a syntax error and
+// root and Walker are still non-nil. A stopped-early parse (or other
+// parse failure) instead returns a nil root, a nil Walker, and an
+// error; for a stopped parse the error matches
+// gts.ErrParseStoppedEarly. Check
+// errors.Is(err, gts.ErrParseStoppedEarly) before using root.
 func ParseWithLanguage(lang *gts.Language, src []byte) (*gts.Node, *Walker, error) {
 	return parseWithParser(gts.NewParser(lang), lang, src)
 }
@@ -201,7 +208,13 @@ func parseWithParser(parser *gts.Parser, lang *gts.Language, src []byte) (*gts.N
 	return root, w, nil
 }
 
-// ParseFromBlob loads the language from a blob (grammar-free) then parses src.
+// ParseFromBlob loads the language from a blob (grammar-free) then
+// parses src. It has the same two outcomes as ParseWithLanguage: a
+// completed parse returns a root and Walker (with a syntax error when
+// the tree has error/missing nodes), while a stopped-early parse
+// returns a nil root, a nil Walker, and an error matching
+// gts.ErrParseStoppedEarly. A blob load failure also returns a nil
+// root, a nil Walker, and the load error.
 func ParseFromBlob(name string, blob []byte, src []byte) (*gts.Node, *Walker, error) {
 	lang, err := LanguageFromBlob(name, blob)
 	if err != nil {

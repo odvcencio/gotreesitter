@@ -333,6 +333,16 @@ func TestScandiffReplayStateBounds(t *testing.T) {
 			t.Fatalf("oversized final state length %d: fake scanner observed calls %v, want none", n, fc.calls)
 		}
 	}
+	for _, n := range []int{0, 1024} {
+		r, _, _ := newFakeRunner(t, "", false)
+		hist := []sdHist{{Off: 0, Mask: "100", StateHex: hex.EncodeToString(bytes.Repeat([]byte{7}, n))}}
+		if _, err := replay(r, []byte("abcdef"), nil, hist); err != nil {
+			t.Fatalf("history state length %d must be admitted: %v", n, err)
+		}
+		if fc := vpFake(r); len(fc.calls) != 2 {
+			t.Fatalf("history state length %d: fake C saw calls=%v, want the history call and the final call", n, fc.calls)
+		}
+	}
 	for _, n := range []int{1025, 2048, 2049} {
 		r, _, _ := newFakeRunner(t, "", false)
 		hist := []sdHist{{Off: 0, Mask: "100", StateHex: hex.EncodeToString(bytes.Repeat([]byte{7}, n))}}
@@ -385,6 +395,10 @@ func TestScandiffReplayStateBounds(t *testing.T) {
 		hexState(2049))
 	if _, _, _, err := sdParseRepro([]byte(badHist), "python"); err == nil {
 		t.Fatal("a reproducer with an oversized history state_hex must be rejected")
+	}
+	goodHist := fmt.Sprintf(`{"lang":"python","src_hex":"6162","off":1,"mask":"010","state_hex":"","history":[{"off":0,"mask":"100","state_hex":%q}]}`, hexState(1024))
+	if _, _, _, err := sdParseRepro([]byte(goodHist), "python"); err != nil {
+		t.Fatalf("a reproducer with a boundary-length history state_hex (2,048 characters) must be admitted: %v", err)
 	}
 }
 

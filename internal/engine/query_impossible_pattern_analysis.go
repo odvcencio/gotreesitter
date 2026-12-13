@@ -1,6 +1,9 @@
 package engine
 
-import "sync"
+import (
+	"sort"
+	"sync"
+)
 
 // This file builds, per Language and on demand, an approximation of "which
 // named node types can ever be an immediate child of which other named node
@@ -342,15 +345,15 @@ func (a *languageChildAnalysis) legalNamedChildrenLocked(parent Symbol, depth in
 		}
 		return nil, childSetClosed, false
 	}
-	if depth > maxHiddenChildRecursionDepth {
-		return nil, childSetClosed, false
-	}
 	if order, isOpen := walk.order[parent]; isOpen {
 		// parent was already expanded, or is being expanded, in this
 		// walk. Its direct children reach the component's
 		// first-discovered symbol along the path that expanded it, so
 		// there is nothing to merge here and nothing to expand again.
 		return nil, order, true
+	}
+	if depth > maxHiddenChildRecursionDepth {
+		return nil, childSetClosed, false
 	}
 
 	a.expansions++
@@ -431,6 +434,7 @@ func (a *languageChildAnalysis) legalNamedChildrenLocked(parent Symbol, depth in
 	// Hidden wrapper symbols are invisible in the real tree -- their own
 	// children are spliced directly into the parent -- so a pattern
 	// targeting the flattened descendant must still resolve as legal.
+	sort.Slice(hiddenChildren, func(i, j int) bool { return hiddenChildren[i] < hiddenChildren[j] })
 	for _, h := range hiddenChildren {
 		if uint32(h) < a.lang.tokenCount() {
 			// A hidden terminal token (an extra/trivia leaf) has
@@ -520,7 +524,12 @@ func walkBackwardBounded(a *languageChildAnalysis, seedState, maxHops int, produ
 			aliasSym = aliasRow[childIndex]
 		}
 		next := make(map[int]bool)
+		frontierStates := make([]int, 0, len(frontier))
 		for s := range frontier {
+			frontierStates = append(frontierStates, s)
+		}
+		sort.Ints(frontierStates)
+		for _, s := range frontierStates {
 			if s < 0 || s >= len(a.predecessors) {
 				continue
 			}

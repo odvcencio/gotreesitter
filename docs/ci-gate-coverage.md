@@ -95,7 +95,7 @@ when `build` does not bind a job's result.
 | `oedit_latency_gate_full` | heavy | manual run | no |  |
 | `editor_latency` | heavy | PR with `ci:full`, manual run | yes | the scope sets `run_editor_latency` |
 | `v1_edit_sessions` | heavy | manual run | yes |  |
-| `wasm_cross_build` | heavy | PR with `ci:full`, manual run, nightly | yes |  |
+| `wasm_cross_build` | heavy | PR with `ci:full`, manual run, nightly | yes | the js leg also runs the js/wasm tests under Node (inner `go test -timeout=6m`) and the npm bundle smoke test |
 | `wasm_tinygo_build` | heavy | PR with `ci:full`, manual run, nightly | yes |  |
 | `grammar-lock-stamp-receipts-cgo` | heavy | PR with `ci:full`, manual run, nightly | yes |  |
 | `ts2go_blob_freshness` | heavy | PR with `ci:full`, manual run, nightly | yes | a source cache miss fetches about 200 pinned grammars |
@@ -151,6 +151,81 @@ were removed from that loop (`TestAWKDispatchBlockerRoutes`,
 `cmd/citestplan -stale-run-names` check now also reads those case arms, so
 a rename there is caught before the run as well as by the PASS check
 during it.
+
+### New wiring and smoke-shard placement
+
+The CI wiring additions after the tiers were introduced run as follows.
+The two steps that used to sit on `parity-cgo`'s `misc` shard — the longest
+light-tier job — now run on the `smoke` shard, which has spare time and
+already loads the harness image, so they no longer extend the light tier's
+critical path:
+
+- **32-bit unsigned bounds** (`compile` guards): `GOARCH=386 CGO_ENABLED=0`
+  runs `TestTreeUnsignedBounds` (`internal/engine`) and
+  `TestCaptureListNoneOn32Bit` (`internal/query`), each with a PASS witness.
+- **Shell-test wiring guard** (`compile` guards): every tracked `*_test.sh`
+  must appear as a `bash <path>` run line in `ci.yml` (the single-line
+  `run: bash <path>` form counts too), not merely be mentioned anywhere in
+  the file. The allow-list is currently empty. The enumeration is captured
+  with `files=$(git ls-files '*_test.sh')` under `set -euo pipefail`, so a
+  failed enumeration fails the step and an empty one is an explicit error;
+  the step prints the number of tracked shell tests it checked (12 at the
+  time of writing).
+- **Runner self-tests** (`compile` guards): the Docker-free shell contracts
+  step and `run_grammargen_c_parity.sh --self-test` /
+  `run_grammargen_focus_targets.sh --self-test`.
+- **`docker_parity` contracts**: the `parity-cgo` smoke shard, inside the
+  harness container (`-tags docker_parity`, PASS witness per test), instead
+  of the guards leg.
+- **#2032 grammargen tests**: the `parity-cgo` smoke shard, in the harness
+  container against the seeded `javascript` reference.
+- **Real-corpus tool tests**: the `parity-cgo` smoke shard. All five
+  packages (`cmd/build_real_corpus`, `cmd/real_corpus_extract`,
+  `cmd/real_corpus_sources`, `internal/realcorpus`, and the cgo-tagged
+  `cmd/corpus_parity`) run inside the harness container in a single
+  `run_parity_in_docker.sh --no-build` call: `parity-cgo` never installs Go
+  on the runner (no `setup-go` step in that job), so the untagged four no
+  longer run on the runner either. One container runs two `go test` calls
+  (the four untagged packages together, then `cmd/corpus_parity` with
+  `-tags 'cgo treesitter_c_parity'`), both with `-v` tee'd to a log, and a
+  `require_test_passes.py` witness names one real test per package
+  (`TestSelectFilesByBucketFillsToTarget`, `TestScanCStyleCommentsSkipsStrings`,
+  `TestSelectLanguagesFromLock`,
+  `TestFileMatcherAddsCanonicalNamesToRegistryFallback`,
+  `TestNormalizeArtifactMode`), so the step cannot pass as "no test files".
+- **FU-108 widening** (full `cmd/parse_gap_report` + `internal/parsegap`
+  race run) stays on the `misc` shard ("Verify report Lua predicates").
+- **`wasm_cross_build`** (js leg): runs `./wasm/grammargen/...` and
+  `./wasm/runtime/...` under Node with an inner 6m timeout (inside the job's
+  10-minute budget) and the npm bundle smoke test. That js leg is the real
+  coverage for `wasm/grammargen`; the native race lane's `wasm` filter stays
+  `/wasm/runtime$` because the grammargen files are `js && wasm` tagged and
+  skipped on native builds.
+- The exhaustive selector step "CGo Structural Parity Exhaustive
+  (Incremental + GLR)" now PASS-witnesses
+  `TestParityGateRequiredModeRatchet`.
+- **#2060 parity harness tests** (`parity-cgo` smoke shard, "CGo Parity
+  Smoke Gate", label `ci-parity-cgo-smoke`): the following tests, added by
+  #2060 (merged at `36d24ca30`), are now selected by that step's anchored
+  `--run` selector and PASS-witnessed by its
+  `require_test_passes.py --text "$RUNNER_TEMP/parity-cgo-smoke.log"` call:
+  `TestParityIncrementalD8FaultProbe`,
+  `TestParityIncrementalD8WiringSource`, `TestParityCSetupFaultProbe`,
+  `TestParityCSetupFaultProbeMarkerRejectsOrganicUndefinedSymbol`,
+  `TestParityCSetupFaultProbeWrongStageRejected`,
+  `TestParityD8InnerHasErrorDetailNamesPath`,
+  `TestParityHighlightCompletionGateWiring`, `TestParityD8ErrorHistory`,
+  `TestParitySetupVerdict`, `TestParityCSetupProbeLegVerdict`,
+  `TestCompareNodesNilFails`,
+  `TestCompareNodesStreamingStopsAtFirstChildMismatch`,
+  `TestCompareNodesStreamingMatchesSnapshotMessages`,
+  `TestCompareGoNodesStreamingMatchesSnapshotMessages`,
+  `TestParityD8DigestsMatchSnapshotDigests`,
+  `TestParityGateRequiredModeRatchetTransitiveSelfTest`, and
+  `TestParityGateRequiredModeRatchet`. The subprocess helpers
+  `TestParityIncrementalD8ProbeChild` and
+  `TestParityCSetupFaultProbeChild` are deliberately not selected; their
+  parents invoke them in child test binaries.
 
 The sections below are dated records. Where one says that a job blocks every
 pull request, the table above now decides.
@@ -590,7 +665,8 @@ files):
 | `gts_workcount` (bare or combined) | 7 + 2 combined + 2 negated | **No** — `gts_workcount` appears nowhere under `.github/` |
 | `race` / `!race` | 4 + 4 | Yes, both sides (race lanes vs. non-race `compile`/`draft-correctness`) |
 | `gts_no_parsercorephase0` (emergency stub build) | 1 (+1 negated combo) | **No** — never built by any CI job |
-| `grammar_blobs_external`, `docker_parity`, `grammar_set_core` | 1 each | Situational — `grammar_blobs_external` is used by `parity_report`; the other two not found under `.github/` |
+| `grammar_blobs_external`, `grammar_set_core` | 1 each | Situational — `grammar_blobs_external` is used by `parity_report`; `grammar_set_core` not found under `.github/` |
+| `docker_parity` | 2 | Yes — the `parity-cgo` smoke shard runs the Docker-free parity runner contracts in `cgo_harness` inside the harness container with `-tags docker_parity` and requires each named test's PASS line (not the `compile` guards leg, which would download the go1.25 toolchain and compile cold) |
 
 Headline finding: the **`gts_parsercorephase0`-tagged surface is large and
 mostly unexecuted**. 57 root-package `_test.go` files carry that tag (alone
@@ -661,7 +737,7 @@ run locally against this branch):
 | Package | Test files | Reached by any CI lane? |
 |---|---|---|
 | `corpuscheck` | 5 (`census_test.go`, `census_gts_corpora_test.go`, `compare_test.go`, `format_test.go`, `sexpr_test.go`) | **No.** Compiled only (`go build ./...`, `go vet ./...`, `go test ./... -run '^$'` in `compile`); no lane's package filter matches `corpuscheck`. |
-| `wasm/runtime` | 3 (`blob_test.go`, `bridge_test.go` [260 lines], `incremental_test.go`) | **No.** Same as above — compile-checked only. |
+| `wasm/runtime` | 3 (`blob_test.go`, `bridge_test.go` [260 lines], `incremental_test.go`) | **No at audit time.** Now reached: `wasm_cross_build` (js) runs `./wasm/runtime/...` under Node. |
 | `internal/benchfixtures` | 2 (`deep_digest_test.go`, `go_fixtures_test.go`) | **No.** Notable: this package's `InspectGoTree` digest function is what dozens of *other* tests (including the ones fixed in Part 1) trust as their oracle; its own test suite is compile-checked only. |
 | `cmd/grammargen` | 2 (`commands_test.go`, `grammar_js_cli_test.go`) | **No — and this one is an accident.** `race_packages`'s `cmd` lane filter is `/cmd/`, which should match, but the same job's exclusion rule `$0 ~ /\/grammargen$/ { next }` — intended to keep the advisory top-level `grammargen` package out of the blocking suite — also matches `cmd/grammargen` on the same string suffix and drops it too. |
 | `parser_result_test` | — | Already fixed (prior PR): matched by the `parser-result` lane (`/parser_result_test$`). Confirmed present and passing below. |
@@ -876,7 +952,16 @@ other failure — a bad Dockerfile line, a failed
 `RUN` step, disk space — exits at once instead of retrying blindly.
 `cgo_harness/docker/run_parity_in_docker_test.sh` covers the retry-and-
 succeed, fail-fast, and retries-exhausted paths with a mock `docker`
-binary.
+binary. `GTS_DOCKER_BUILD_RETRY_BACKOFFS` overrides the two waits
+(space-separated seconds, defaults unchanged when unset), but only when it
+holds exactly two non-negative integers: a malformed override such as `5`
+or `x` warns and falls back to the defaults `10 30` instead of dying on
+`sleep` or on an unbound array element before the third attempt. The test
+sets it to `0 0` for the retry-then-succeed case, to distinct values
+`0 1` for the retries-exhausted case (so the second wait is proven to be
+used), and covers both malformed forms (`5` and `x`) with a `sleep` stub
+on the mock PATH, which records the default `10`/`30` waits without really
+sleeping.
 
 ### Action pins
 

@@ -95,8 +95,8 @@ func main() {
 	flag.StringVar(&cfg.corpus, "corpus", "", "triage: pinned corpus root (the directory that holds <grammar>/...)")
 	flag.StringVar(&cfg.dumpDir, "dump", "", "session and triage: directory for step texts and shrunk inputs")
 	flag.IntVar(&cfg.step, "step", 0, "chainmin: 1-based failing session step")
-	flag.IntVar(&cfg.maxTests, "max-tests", 3000, "min, incmin, and chainmin: maximum predicate evaluations")
-	flag.DurationVar(&cfg.timeout, "timeout", 3*time.Minute, "min, incmin, and chainmin: wall-clock budget per shrink")
+	flag.IntVar(&cfg.maxTests, "max-tests", 3000, "min, incmin, chainmin, and triage: maximum predicate evaluations (must be > 0)")
+	flag.DurationVar(&cfg.timeout, "timeout", 3*time.Minute, "min, incmin, chainmin, and triage: wall-clock budget per shrink (must be > 0)")
 	flag.DurationVar(&cfg.parseLimit, "parse-timeout", 5*time.Second, "Go parse timeout; a timed-out candidate is not interesting")
 	flag.IntVar(&cfg.maxDumps, "max-dumps", 2, "session: invariant-failing steps to write")
 	flag.BoolVar(&cfg.noPolicies, "no-conflict-policies", false, "retired/unsupported: formerly cleared the grammar's conflict policies before parsing")
@@ -140,6 +140,15 @@ func run(cfg config, stdout io.Writer) error {
 		return err
 	}
 	cfg.route = resolvedRoute
+	switch cfg.mode {
+	case "min", "incmin", "chainmin", "triage":
+		if cfg.maxTests <= 0 {
+			return fmt.Errorf("-max-tests must be > 0 for -mode %s (got %d)", cfg.mode, cfg.maxTests)
+		}
+		if cfg.timeout <= 0 {
+			return fmt.Errorf("-timeout must be > 0 for -mode %s (got %s)", cfg.mode, cfg.timeout)
+		}
+	}
 	if (cfg.mode == "triage" || cfg.mode == "receipt-check") && cfg.grammar == "" && cfg.receipt != "" {
 		name, err := receiptGrammarName(cfg.receipt)
 		if err != nil {
@@ -264,6 +273,11 @@ func run(cfg config, stdout io.Writer) error {
 	}
 }
 
+// errReuseParseFunc is the parse stage of errReuseIncrementalCompare: it
+// parses before and after with Go and with pinned C and returns the
+// resulting D8Input. ok is false when any parse or digest fails.
+type errReuseParseFunc func(before, after []byte, route string) (editsession.D8Input, bool)
+
 // harness holds one Go language, one C parser, and route-specific Go parsers.
 type harness struct {
 	name           string
@@ -274,6 +288,15 @@ type harness struct {
 	external       map[string]bool
 	parsersCreated int
 	profiled       bool
+	// errReuseParseStage, when set, replaces parseErrReuseD8Input. It is
+	// the seam that lets tests inject the four digests D8 acts on.
+	errReuseParseStage errReuseParseFunc
+	// replaySessionStage, when set, replaces replaySession. It lets
+	// tests drive triage's session call site with a canned session.
+	replaySessionStage func(seed []byte, route, dumpDir string, maxDumps int) []StepReport
+	// replayProbeStage, when set, replaces replayOneStepProbe. It lets
+	// tests prove replaySession consults the probe helper.
+	replayProbeStage func(verdict editsession.D8Verdict, goIncEqualsFresh bool, before, after []byte, route string) *bool
 }
 
 func newHarness(name string, parseLimit time.Duration) (*harness, error) {
@@ -607,6 +630,10 @@ func (h *harness) check(src []byte) CheckResult {
 	res := CheckResult{
 		Grammar: h.name, GrammarSource: fmt.Sprint(h.entry.GrammarSource),
 		Bytes: len(src), SourceSHA256: sha256Hex(src),
+		// Exactly one public parse. The former compact result is reported as
+		// an explicit unavailable status and is never a match, including on
+		// the C oracle error path below.
+		Compact: RouteOutcome{Route: "compact", CompactRoute: "unavailable", DeclineReason: compactRouteRetiredReason},
 	}
 	c, err := h.parseC(src)
 	if err != nil {
@@ -616,10 +643,7 @@ func (h *harness) check(src []byte) CheckResult {
 	}
 	defer c.tree.Close()
 	res.CDigest, res.CHasError = c.digest, c.hasError
-	// Exactly one public parse. The former compact result is reported as
-	// an explicit unavailable status and is never a match.
 	res.Default = h.compareRoute(src, "default", c)
-	res.Compact = RouteOutcome{Route: "compact", CompactRoute: "unavailable", DeclineReason: compactRouteRetiredReason}
 	res.Routes = routeSummary(res.Default, res.Compact)
 	res.Class = classify(res.CHasError, res.Default)
 	return res
@@ -1093,6 +1117,9 @@ type StepReport struct {
 }
 
 func (h *harness) replaySession(seed []byte, route, dumpDir string, maxDumps int) []StepReport {
+	if h.replaySessionStage != nil {
+		return h.replaySessionStage(seed, route, dumpDir, maxDumps)
+	}
 	var reports []StepReport
 	if len(seed) == 0 {
 		seed = []byte("\n")
@@ -1216,15 +1243,7 @@ func (h *harness) replaySession(seed []byte, route, dumpDir string, maxDumps int
 			}
 			cFresh.tree.Close()
 
-			if !report.GoIncEqualsFresh {
-				var oneStep bool
-				if verdict.Comparison == editsession.D8ComparisonErrReuse {
-					oneStep, _ = h.errReuseIncrementalCompare(current, next, route)
-				} else {
-					oneStep = h.incrementalDiffers(current, next, route)
-				}
-				report.OneStepReproduces = &oneStep
-			}
+			report.OneStepReproduces = h.replayOneStepProbe(verdict, report.GoIncEqualsFresh, current, next, route)
 			incFails, freshFails := d8FailureSides(verdict)
 			if dumpDir != "" {
 				switch dumpKind(incFails, freshFails, dumps, maxDumps, dumpedParity) {
@@ -1289,6 +1308,60 @@ func d8FailureSides(verdict editsession.D8Verdict) (incFails, freshFails bool) {
 	return incFails, freshFails
 }
 
+// needsOneStepProbe reports whether a replayed step should be probed as a
+// one-step reproducer. On an ErrReuse comparison the D8 verdict decides:
+// an incremental-side failure probes whatever GoIncEqualsFresh is (Go
+// incremental and fresh can agree with each other while both disagree
+// with incremental C). Clean comparisons keep the Go-versus-Go gate.
+func needsOneStepProbe(verdict editsession.D8Verdict, goIncEqualsFresh bool) bool {
+	if verdict.Comparison == editsession.D8ComparisonErrReuse {
+		incFails, _ := d8FailureSides(verdict)
+		return incFails
+	}
+	return !goIncEqualsFresh
+}
+
+// oneStepCompare selects the one-step predicate for a D8 comparison: the
+// D8-aware ErrReuse predicate under err_reuse, and the plain Go
+// incremental-versus-fresh predicate under clean.
+func (h *harness) oneStepCompare(comparison editsession.D8Comparison) func(before, after []byte, route string) (bool, bool) {
+	if comparison == editsession.D8ComparisonErrReuse {
+		return h.errReuseIncrementalCompare
+	}
+	return h.incrementalCompare
+}
+
+// replayOneStepProbe is replaySession's one-step probe: when the
+// verdict requires a probe it runs the predicate oneStepCompare
+// selects for the verdict's comparison; nil when no probe is required.
+func (h *harness) replayOneStepProbe(verdict editsession.D8Verdict, goIncEqualsFresh bool, before, after []byte, route string) *bool {
+	if h.replayProbeStage != nil {
+		return h.replayProbeStage(verdict, goIncEqualsFresh, before, after, route)
+	}
+	if !needsOneStepProbe(verdict, goIncEqualsFresh) {
+		return nil
+	}
+	oneStep, _ := h.oneStepCompare(verdict.Comparison)(before, after, route)
+	return &oneStep
+}
+
+// triageComparison returns the D8 comparison a triage step is shrunk
+// under: err_reuse when the step recorded it, clean otherwise.
+func triageComparison(step StepReport) editsession.D8Comparison {
+	if step.D8Comparison == string(editsession.D8ComparisonErrReuse) {
+		return editsession.D8ComparisonErrReuse
+	}
+	return editsession.D8ComparisonClean
+}
+
+// triageIncMin is triage's incremental shrink for a dumped invariant
+// step: it shrinks under the step's comparison with the predicate
+// oneStepCompare selects for that comparison.
+func (h *harness) triageIncMin(step StepReport, before, after []byte, route string, maxTests int, timeout time.Duration) IncMinResult {
+	comparison := triageComparison(step)
+	return h.minimizeIncrementalWith(before, after, route, maxTests, timeout, comparison, h.oneStepCompare(comparison))
+}
+
 // sessionTriageClass maps a replayed step to its triage finding using the
 // shared D8 verdict: "" for no finding (including a permitted ErrReuse C
 // split), "invariant" when the incremental counterpart comparison failed,
@@ -1334,14 +1407,6 @@ func (h *harness) dumpStep(dir, kind string, step int, before, after []byte) str
 	return base
 }
 
-// incrementalDiffers parses before fresh, applies the single edit that turns
-// before into after, reparses incrementally, and reports whether the result
-// differs from a fresh parse of after.
-func (h *harness) incrementalDiffers(before, after []byte, route string) bool {
-	differs, ok := h.incrementalCompare(before, after, route)
-	return ok && differs
-}
-
 func (h *harness) incrementalCompare(before, after []byte, route string) (differs, ok bool) {
 	inc, fresh, ok := h.incrementalDigests(before, after, route)
 	return ok && inc != fresh, ok
@@ -1359,23 +1424,24 @@ func errReuseIncrementalInteresting(verdict editsession.D8Verdict) bool {
 	return incFails
 }
 
-// errReuseIncrementalCompare parses before and after with Go and with
-// pinned C (fresh and incremental for each), applies DecideD8 with this
-// grammar's ErrReuse certificate, and reports whether the incremental
-// side fails under ErrReuse. ok is false when any parse or digest fails.
-func (h *harness) errReuseIncrementalCompare(before, after []byte, route string) (interesting, ok bool) {
+// parseErrReuseD8Input is the parse stage of errReuseIncrementalCompare:
+// it parses before and after with Go and with pinned C (fresh and
+// incremental for each) and returns the D8Input for DecideD8 with this
+// grammar's ErrReuse certificate. ok is false when any parse or digest
+// fails.
+func (h *harness) parseErrReuseD8Input(before, after []byte, route string) (editsession.D8Input, bool) {
 	start, oldEnd, newEnd := diffEdit(before, after)
 	parser, err := h.newParser(route)
 	if err != nil {
-		return false, false
+		return editsession.D8Input{}, false
 	}
 	oldTree, err := h.parseGo(parser, before, nil)
 	if err != nil || oldTree == nil {
-		return false, false
+		return editsession.D8Input{}, false
 	}
 	if reason := oldTree.ParseStopReason(); reason != gotreesitter.ParseStopAccepted {
 		oldTree.Release()
-		return false, false
+		return editsession.D8Input{}, false
 	}
 	oldHasError := oldTree.RootNode().HasError()
 	oldTree.Edit(gotreesitter.InputEdit{
@@ -1391,7 +1457,7 @@ func (h *harness) errReuseIncrementalCompare(before, after []byte, route string)
 		if incTree != nil {
 			incTree.Release()
 		}
-		return false, false
+		return editsession.D8Input{}, false
 	}
 	incDigest := goDigest(incTree, h.lang)
 	incHasError := incTree.RootNode().HasError()
@@ -1402,7 +1468,7 @@ func (h *harness) errReuseIncrementalCompare(before, after []byte, route string)
 			freshTree.Release()
 		}
 		incTree.Release()
-		return false, false
+		return editsession.D8Input{}, false
 	}
 	freshDigest := goDigest(freshTree, h.lang)
 	freshHasError := freshTree.RootNode().HasError()
@@ -1410,17 +1476,17 @@ func (h *harness) errReuseIncrementalCompare(before, after []byte, route string)
 	freshTree.Release()
 	incTree.Release()
 	if incStop != gotreesitter.ParseStopAccepted || freshStop != gotreesitter.ParseStopAccepted {
-		return false, false
+		return editsession.D8Input{}, false
 	}
 	if incDigest == "" || strings.HasPrefix(incDigest, "error:") || freshDigest == "" || strings.HasPrefix(freshDigest, "error:") {
-		return false, false
+		return editsession.D8Input{}, false
 	}
 	cOld := h.cParser.Parse(before, nil)
 	if cOld == nil || cOld.RootNode() == nil {
 		if cOld != nil {
 			cOld.Close()
 		}
-		return false, false
+		return editsession.D8Input{}, false
 	}
 	cEdit := sitter.InputEdit{
 		StartByte: uint(start), OldEndByte: uint(oldEnd), NewEndByte: uint(newEnd),
@@ -1434,21 +1500,21 @@ func (h *harness) errReuseIncrementalCompare(before, after []byte, route string)
 		if cIncTree != nil {
 			cIncTree.Close()
 		}
-		return false, false
+		return editsession.D8Input{}, false
 	}
 	cIncDigest, cErr := cgoharness.COracleDeepDigest(cIncTree)
 	cIncHasError := cIncTree.RootNode().HasError()
 	cIncTree.Close()
 	if cErr != nil {
-		return false, false
+		return editsession.D8Input{}, false
 	}
 	cFresh, err := h.parseC(after)
 	if err != nil || cFresh == nil {
-		return false, false
+		return editsession.D8Input{}, false
 	}
 	cFreshDigest, cFreshHasError := cFresh.digest, cFresh.hasError
 	cFresh.tree.Close()
-	verdict := editsession.DecideD8(editsession.D8Input{
+	return editsession.D8Input{
 		ErrReuse:               h.errReuseCertified(),
 		OldTreeHasError:        oldHasError,
 		GoIncrementalHasError:  incHasError,
@@ -1463,8 +1529,68 @@ func (h *harness) errReuseIncrementalCompare(before, after []byte, route string)
 		GoFreshAvailable:       true,
 		CIncrementalAvailable:  true,
 		CFreshAvailable:        true,
-	})
+	}, true
+}
+
+// errReuseIncrementalCompare applies DecideD8 to the D8Input from the
+// (possibly injected) parse stage and reports whether the incremental
+// side fails under ErrReuse.
+func (h *harness) errReuseIncrementalCompare(before, after []byte, route string) (interesting, ok bool) {
+	parse := h.errReuseParseStage
+	if parse == nil {
+		parse = h.parseErrReuseD8Input
+	}
+	in, ok := parse(before, after, route)
+	if !ok {
+		return false, false
+	}
+	verdict := editsession.DecideD8(in)
 	return errReuseIncrementalInteresting(verdict), true
+}
+
+// cIncrementalDigest computes the incremental C digest of after: a fresh
+// C parse of before, the single edit that turns before into after, and a
+// reparse of after. ok is false when any C parse or digest fails.
+func (h *harness) cIncrementalDigest(before, after []byte) (digest string, hasError bool, ok bool) {
+	start, oldEnd, newEnd := diffEdit(before, after)
+	cOld := h.cParser.Parse(before, nil)
+	if cOld == nil || cOld.RootNode() == nil {
+		if cOld != nil {
+			cOld.Close()
+		}
+		return "", false, false
+	}
+	cEdit := sitter.InputEdit{
+		StartByte: uint(start), OldEndByte: uint(oldEnd), NewEndByte: uint(newEnd),
+		StartPosition: cPoint(editsession.PointAt(before, start)), OldEndPosition: cPoint(editsession.PointAt(before, oldEnd)),
+		NewEndPosition: cPoint(editsession.PointAt(after, newEnd)),
+	}
+	cOld.Edit(&cEdit)
+	cIncTree := h.cParser.Parse(after, cOld)
+	cOld.Close()
+	if cIncTree == nil || cIncTree.RootNode() == nil {
+		if cIncTree != nil {
+			cIncTree.Close()
+		}
+		return "", false, false
+	}
+	digest, err := cgoharness.COracleDeepDigest(cIncTree)
+	hasError = cIncTree.RootNode().HasError()
+	cIncTree.Close()
+	if err != nil {
+		return "", false, false
+	}
+	return digest, hasError, true
+}
+
+// goIncrementalFreshDigests carries the Go incremental and fresh digests
+// of after together with their error states and the old tree's.
+type goIncrementalFreshDigests struct {
+	incDigest     string
+	freshDigest   string
+	incHasError   bool
+	freshHasError bool
+	oldHasError   bool
 }
 
 // incrementalDigests parses before fresh, applies the single edit that turns
@@ -1472,19 +1598,27 @@ func (h *harness) errReuseIncrementalCompare(before, after []byte, route string)
 // incremental tree and of a fresh parse of after. ok is false when a parse
 // fails or does not stop at an accepted state.
 func (h *harness) incrementalDigests(before, after []byte, route string) (incDigest, freshDigest string, ok bool) {
+	d, ok := h.incrementalDigestsAndErrors(before, after, route)
+	return d.incDigest, d.freshDigest, ok
+}
+
+// incrementalDigestsAndErrors is incrementalDigests plus the error states
+// the final shrink report feeds to DecideD8.
+func (h *harness) incrementalDigestsAndErrors(before, after []byte, route string) (goIncrementalFreshDigests, bool) {
 	start, oldEnd, newEnd := diffEdit(before, after)
 	parser, err := h.newParser(route)
 	if err != nil {
-		return "", "", false
+		return goIncrementalFreshDigests{}, false
 	}
 	oldTree, err := h.parseGo(parser, before, nil)
 	if err != nil || oldTree == nil {
-		return "", "", false
+		return goIncrementalFreshDigests{}, false
 	}
 	if reason := oldTree.ParseStopReason(); reason != gotreesitter.ParseStopAccepted {
 		oldTree.Release()
-		return "", "", false
+		return goIncrementalFreshDigests{}, false
 	}
+	oldHasError := oldTree.RootNode().HasError()
 	oldTree.Edit(gotreesitter.InputEdit{
 		StartByte: uint32(start), OldEndByte: uint32(oldEnd), NewEndByte: uint32(newEnd),
 		StartPoint: editsession.PointAt(before, start), OldEndPoint: editsession.PointAt(before, oldEnd),
@@ -1495,18 +1629,24 @@ func (h *harness) incrementalDigests(before, after []byte, route string) (incDig
 		oldTree.Release()
 	}
 	if err != nil || incTree == nil {
-		return "", "", false
+		return goIncrementalFreshDigests{}, false
 	}
 	defer incTree.Release()
 	freshTree, err := h.parseGo(parser, after, nil)
 	if err != nil || freshTree == nil {
-		return "", "", false
+		return goIncrementalFreshDigests{}, false
 	}
 	defer freshTree.Release()
 	if incTree.ParseStopReason() != gotreesitter.ParseStopAccepted || freshTree.ParseStopReason() != gotreesitter.ParseStopAccepted {
-		return "", "", false
+		return goIncrementalFreshDigests{}, false
 	}
-	return goDigest(incTree, h.lang), goDigest(freshTree, h.lang), true
+	return goIncrementalFreshDigests{
+		incDigest:     goDigest(incTree, h.lang),
+		freshDigest:   goDigest(freshTree, h.lang),
+		incHasError:   incTree.RootNode().HasError(),
+		freshHasError: freshTree.RootNode().HasError(),
+		oldHasError:   oldHasError,
+	}, true
 }
 
 // diffEdit returns the single contiguous edit that turns before into after.
@@ -1954,8 +2094,14 @@ type IncMinResult struct {
 	AfterText    string `json:"after"`
 	GoFreshMatch bool   `json:"go_fresh_after_matches_c"`
 	GoIncMatch   bool   `json:"go_inc_after_matches_c"`
-	CHasError    bool   `json:"c_after_has_error"`
-	BudgetExceed bool   `json:"budget_exceeded,omitempty"`
+	// GoIncAfterMatchesCIncremental is Go incremental against incremental
+	// C on an ErrReuse shrink (its D8 counterpart); on a clean shrink the
+	// counterpart is fresh C, so it equals GoIncMatch there.
+	GoIncAfterMatchesCIncremental bool     `json:"go_inc_after_matches_c_incremental"`
+	FailedComparisons             []string `json:"failed_comparisons,omitempty"`
+	Missing                       []string `json:"missing,omitempty"`
+	CHasError                     bool     `json:"c_after_has_error"`
+	BudgetExceed                  bool     `json:"budget_exceeded,omitempty"`
 }
 
 type editUnit struct {
@@ -1963,18 +2109,67 @@ type editUnit struct {
 	bytes []byte
 }
 
+// incMinFinalReport is the pure final-report decision for one minimized
+// pair: the counterpart match flags plus the D8 verdict's failed and
+// missing comparisons.
+type incMinFinalReport struct {
+	GoIncMatch                    bool
+	GoFreshMatch                  bool
+	GoIncAfterMatchesCIncremental bool
+	FailedComparisons             []string
+	Missing                       []string
+}
+
+// incMinFinalReportFor applies DecideD8 to the four digests and error
+// flags of a minimized pair under the given comparison, with the real
+// old tree's error state: an err_reuse report for a pair whose old tree
+// is clean (and whose results are all clean) is decided under clean.
+// An empty or "error:" digest counts as unavailable, matching replay,
+// which DecideD8 records in Missing for the required sides.
+func incMinFinalReportFor(comparison editsession.D8Comparison, oldHasError bool, goInc, goFresh, cInc, cFresh string, goIncHasError, goFreshHasError, cIncHasError, cFreshHasError bool) incMinFinalReport {
+	errReuse := comparison == editsession.D8ComparisonErrReuse
+	goIncAvailable := goInc != "" && !strings.HasPrefix(goInc, "error:")
+	goFreshAvailable := goFresh != "" && !strings.HasPrefix(goFresh, "error:")
+	// A failed final Go parse leaves the Go digests unavailable and
+	// oldHasError at its zero value; keep the err_reuse comparison
+	// so Missing still names c_incremental_digest.
+	keepErrReuse := errReuse && (!goIncAvailable || !goFreshAvailable)
+	verdict := editsession.DecideD8(editsession.D8Input{
+		ErrReuse:               errReuse,
+		OldTreeHasError:        oldHasError || keepErrReuse,
+		GoIncrementalHasError:  goIncHasError,
+		GoFreshHasError:        goFreshHasError,
+		CIncrementalHasError:   cIncHasError,
+		CFreshHasError:         cFreshHasError,
+		GoIncrementalDigest:    goInc,
+		GoFreshDigest:          goFresh,
+		CIncrementalDigest:     cInc,
+		CFreshDigest:           cFresh,
+		GoIncrementalAvailable: goIncAvailable,
+		GoFreshAvailable:       goFreshAvailable,
+		CIncrementalAvailable:  cInc != "" && !strings.HasPrefix(cInc, "error:"),
+		CFreshAvailable:        cFresh != "" && !strings.HasPrefix(cFresh, "error:"),
+	})
+	rep := incMinFinalReport{
+		GoFreshMatch:      verdict.GoFreshEqualsCFresh,
+		FailedComparisons: verdict.FailedComparisons,
+		Missing:           verdict.Missing,
+	}
+	if verdict.Comparison == editsession.D8ComparisonErrReuse {
+		rep.GoIncAfterMatchesCIncremental = verdict.GoIncrementalEqualsCIncremental
+		rep.GoIncMatch = rep.GoIncAfterMatchesCIncremental
+	} else {
+		rep.GoIncMatch = verdict.GoIncrementalEqualsCFresh
+		rep.GoIncAfterMatchesCIncremental = rep.GoIncMatch
+	}
+	return rep
+}
+
 func (h *harness) minimizeIncremental(before, after []byte, route string, maxTests int, timeout time.Duration) IncMinResult {
-	return h.minimizeIncrementalWith(before, after, route, maxTests, timeout, h.incrementalCompare)
+	return h.minimizeIncrementalWith(before, after, route, maxTests, timeout, editsession.D8ComparisonClean, h.oneStepCompare(editsession.D8ComparisonClean))
 }
 
-// minimizeIncrementalErrReuse shrinks an ErrReuse incremental failure with
-// the D8-aware predicate, so a candidate where Go reproduces C's own
-// incremental/fresh split (which D8 permits) is not kept as a witness.
-func (h *harness) minimizeIncrementalErrReuse(before, after []byte, route string, maxTests int, timeout time.Duration) IncMinResult {
-	return h.minimizeIncrementalWith(before, after, route, maxTests, timeout, h.errReuseIncrementalCompare)
-}
-
-func (h *harness) minimizeIncrementalWith(before, after []byte, route string, maxTests int, timeout time.Duration, compare func(before, after []byte, route string) (bool, bool)) IncMinResult {
+func (h *harness) minimizeIncrementalWith(before, after []byte, route string, maxTests int, timeout time.Duration, comparison editsession.D8Comparison, compare func(before, after []byte, route string) (bool, bool)) IncMinResult {
 	start := time.Now()
 	resolved, err := resolveRoute(route)
 	if err == nil {
@@ -2026,16 +2221,39 @@ func (h *harness) minimizeIncrementalWith(before, after []byte, route string, ma
 	res.BeforeText, res.AfterText = string(b), string(a)
 	res.MinBytes = len(b)
 	res.BudgetExceed = budget.exhausted()
-	if c, err := h.parseC(a); err == nil {
+	// The final report is built whenever the pair reproduced, with an
+	// empty digest for each side whose parse failed, so Missing names
+	// every unavailable side instead of silently dropping the report.
+	cDigest, cFreshHasError := "", false
+	if c, err := h.parseC(a); err == nil && c != nil {
 		budget.account()
+		cDigest, cFreshHasError = c.digest, c.hasError
 		res.CHasError = c.hasError
-		if incDigest, freshDigest, ok := h.incrementalDigests(b, a, route); ok {
-			budget.account()
-			res.GoIncMatch = incDigest == c.digest
-			res.GoFreshMatch = freshDigest == c.digest
+		if c.tree != nil {
+			c.tree.Close()
 		}
-		c.tree.Close()
 	}
+	digests, digestsOK := h.incrementalDigestsAndErrors(b, a, route)
+	goIncDigest, goFreshDigest := "", ""
+	goIncHasError, goFreshHasError := false, false
+	if digestsOK {
+		budget.account()
+		goIncDigest, goFreshDigest = digests.incDigest, digests.freshDigest
+		goIncHasError, goFreshHasError = digests.incHasError, digests.freshHasError
+	}
+	cIncDigest, cIncHasError := "", false
+	if comparison == editsession.D8ComparisonErrReuse {
+		if d, hasError, okInc := h.cIncrementalDigest(b, a); okInc {
+			budget.account()
+			cIncDigest, cIncHasError = d, hasError
+		}
+	}
+	rep := incMinFinalReportFor(comparison, digests.oldHasError, goIncDigest, goFreshDigest, cIncDigest, cDigest, goIncHasError, goFreshHasError, cIncHasError, cFreshHasError)
+	res.GoIncMatch = rep.GoIncMatch
+	res.GoFreshMatch = rep.GoFreshMatch
+	res.GoIncAfterMatchesCIncremental = rep.GoIncAfterMatchesCIncremental
+	res.FailedComparisons = rep.FailedComparisons
+	res.Missing = rep.Missing
 	res.Tests = budget.tests
 	res.Elapsed = time.Since(start).String()
 	return res
@@ -2141,7 +2359,7 @@ func (h *harness) loadReceipt(path string) (receiptDoc, error) {
 // confined under corpus/<grammar> (including through symlinks), an expected
 // SHA-256 must be present (a missing hash is explicit unavailable evidence,
 // never a silent pass), the bytes must match it, and the byte count must
-// match when the receipt records one.
+// match exactly (a recorded 0 only passes for a genuinely empty file).
 func readReceiptCorpusFile(corpusRoot, grammar, rel, wantSHA string, wantBytes int64) ([]byte, error) {
 	path, err := corpusFilePath(corpusRoot, grammar, rel)
 	if err != nil {
@@ -2166,7 +2384,7 @@ func readReceiptCorpusFile(corpusRoot, grammar, rel, wantSHA string, wantBytes i
 	if got := sha256Hex(src); !strings.EqualFold(got, wantSHA) {
 		return nil, fmt.Errorf("corpus file %s sha256 %s, receipt says %s", rel, got, wantSHA)
 	}
-	if wantBytes > 0 && int64(len(src)) != wantBytes {
+	if wantBytes < 0 || int64(len(src)) != wantBytes {
 		return nil, fmt.Errorf("corpus file %s is %d bytes, receipt says %d bytes", rel, len(src), wantBytes)
 	}
 	return src, nil
@@ -2268,12 +2486,7 @@ func (h *harness) triage(cfg config, enc *json.Encoder) error {
 		if sessionTriageClass(step) == "invariant" {
 			row := TriageRow{Grammar: h.name, Kind: "invariant", File: seedPath, Step: step.Step, OneStep: step.OneStepReproduces, CHasError: step.CHasError, OrigBytes: len(before)}
 			if step.OneStepReproduces != nil && *step.OneStepReproduces {
-				var inc IncMinResult
-				if step.D8Comparison == string(editsession.D8ComparisonErrReuse) {
-					inc = h.minimizeIncrementalErrReuse(before, after, route, cfg.maxTests, cfg.timeout)
-				} else {
-					inc = h.minimizeIncremental(before, after, route, cfg.maxTests, cfg.timeout)
-				}
+				inc := h.triageIncMin(step, before, after, route, cfg.maxTests, cfg.timeout)
 				row.IncMin = &inc
 				row.MinBytes = inc.MinBytes
 				row.Class = "invariant:one-step"

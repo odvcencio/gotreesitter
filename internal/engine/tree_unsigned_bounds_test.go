@@ -83,4 +83,13 @@ func TestTreeUnsignedBounds(t *testing.T) {
 	if got, ok := utf16Tree.UTF16SourceForNode(small); !ok || len(got) != 1 || got[0] != '1' {
 		t.Fatalf("consistent UTF16SourceForNode = %v, %t; want ['1'], true", got, ok)
 	}
+
+	// A valid coordinate map can outlive access to the UTF-16 source.
+	utf16Tree.sourceEncoding = InputEncodingUTF8
+	if rng, ok := utf16Tree.UTF16RangeForNode(small); !ok || rng.StartCodeUnit != 0 || rng.EndCodeUnit != 1 || utf16Tree.SourceUTF16() != nil {
+		t.Fatalf("expected valid range [0,1) with no UTF-16 source, got %+v, %t", rng, ok)
+	}
+	if got, ok := utf16Tree.UTF16SourceForNode(small); ok || got != nil {
+		t.Fatalf("missing UTF16SourceForNode = %v, %t; want nil, false", got, ok)
+	}
 }

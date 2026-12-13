@@ -919,3 +919,57 @@ func TestCompileExactTargetSpan(t *testing.T) {
 		}
 	})
 }
+
+// FU-001: a single metavariable under a wrapper root must still get a
+// validated target so Replace can rewrite each command.
+func TestReplaceBashSingleMetavarWrapperRoot(t *testing.T) {
+	lang := testLang(t, "bash")
+	cp, err := CompilePattern(lang, "$C:command")
+	if err != nil {
+		t.Fatalf("CompilePattern error: %v", err)
+	}
+	if cp.targetLastCapture != "" && !strings.Contains(cp.SExpr, "@__GREP_MATCH_LAST__") {
+		t.Fatalf("targetLastCapture = %q but SExpr %q does not emit @__GREP_MATCH_LAST__", cp.targetLastCapture, cp.SExpr)
+	}
+	source := []byte("ls\npwd\n")
+	res, err := Replace(lang, "$C:command", "time $C", source)
+	if err != nil {
+		t.Fatalf("Replace error: %v", err)
+	}
+	if len(res.Edits) != 2 {
+		t.Fatalf("Replace edits = %d, want 2 (edits=%+v diagnostics=%+v)", len(res.Edits), res.Edits, res.Diagnostics)
+	}
+	if got := string(ApplyEdits(source, res.Edits)); got != "time ls\ntime pwd\n" {
+		t.Fatalf("Replace output = %q, want %q", got, "time ls\ntime pwd\n")
+	}
+}
+
+// FU-003: equivalent results differing only in a hidden capture must not
+// both be returned.
+func TestMatchNoDuplicateEquivalentResults(t *testing.T) {
+	lang := testLang(t, "javascript")
+	results, err := Match(lang, "[$X, $_]", []byte("[a, b, c]"))
+	if err != nil {
+		t.Fatalf("Match error: %v", err)
+	}
+	defer ReleaseResults(results)
+	if len(results) == 0 {
+		t.Fatal("Match returned no results")
+	}
+	for i := range results {
+		for j := i + 1; j < len(results); j++ {
+			a, b := results[i], results[j]
+			if a.StartByte != b.StartByte || a.EndByte != b.EndByte {
+				continue
+			}
+			ac, aok := a.Captures["X"]
+			bc, bok := b.Captures["X"]
+			if aok && bok && ac.StartByte == bc.StartByte && ac.EndByte == bc.EndByte {
+				t.Fatalf("duplicate results %d and %d: span [%d,%d] X=[%d,%d]", i, j, a.StartByte, a.EndByte, ac.StartByte, ac.EndByte)
+			}
+			if !aok && !bok {
+				t.Fatalf("duplicate results %d and %d with no X capture: span [%d,%d]", i, j, a.StartByte, a.EndByte)
+			}
+		}
+	}
+}

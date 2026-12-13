@@ -356,6 +356,20 @@ fi
 # RUN step, disk space) exits at once so it is not masked by a retry loop.
 BUILD_RETRY_MAX_ATTEMPTS=3
 BUILD_RETRY_BACKOFFS=(10 30)
+# GTS_DOCKER_BUILD_RETRY_BACKOFFS overrides the wait (seconds) before the
+# 2nd and 3rd attempts, space-separated, e.g. "0 0" for the stubbed tests.
+# Accept only exactly two non-negative integers; a malformed override warns
+# and keeps the defaults, instead of dying on `sleep` or on an unbound
+# array element under `set -u` before the third attempt. Unset also keeps
+# the defaults above.
+if [[ -n "${GTS_DOCKER_BUILD_RETRY_BACKOFFS:-}" ]]; then
+  read -ra retry_backoff_override <<<"$GTS_DOCKER_BUILD_RETRY_BACKOFFS"
+  if [[ "${#retry_backoff_override[@]}" -eq 2 && "${retry_backoff_override[0]}" =~ ^[0-9]+$ && "${retry_backoff_override[1]}" =~ ^[0-9]+$ ]]; then
+    BUILD_RETRY_BACKOFFS=("${retry_backoff_override[@]}")
+  else
+    echo "warning: ignoring malformed GTS_DOCKER_BUILD_RETRY_BACKOFFS='$GTS_DOCKER_BUILD_RETRY_BACKOFFS' (want exactly two non-negative integers); using defaults 10 30" >&2
+  fi
+fi
 BUILD_NETWORK_FLAKE_PATTERN='connection reset|TLS handshake|failed to resolve source metadata|i/o timeout|\b503\b|\b429\b'
 
 build_image_with_retry() {

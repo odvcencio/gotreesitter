@@ -37,7 +37,7 @@ func assertGLRCanaryRuntime(t *testing.T, tc parityCase, src []byte, minStacks i
 	goLang := entry.Language()
 	parser := gotreesitter.NewParser(goLang)
 	// This assertion verifies the live production GLR engine's branching
-	// telemetry. Compact admission establishes structural parity in runParityCase
+	// telemetry. Compact admission establishes structural parity in runParityCaseRequired
 	// above but intentionally does not reconstruct live stack counters.
 	goTree, err := parser.Parse(src)
 	if err != nil {
@@ -78,6 +78,6 @@ func TestParityGLRCanaryGo(t *testing.T) {
 	src := normalizedSource("go", string(makeGoGLRCanarySource(callCount)))
 	tc := parityCase{name: "go", source: string(src)}
 
-	runParityCase(t, tc, "glr-canary", src)
+	runParityCaseRequired(t, tc, "glr-canary", src)
 	assertGLRCanaryRuntime(t, tc, src, 2)
 }

@@ -197,6 +197,11 @@ type Query struct {
 	// repeatLoop is set when a construction walk met a repeat step's own
 	// loop-back, on which pinned C does not return.
 	repeatLoop bool
+	// zeroStepEndOffset/zeroStepEndSet record the start of the most
+	// recent parsePattern invocation that emitted no step and reached
+	// the suffix check; compile-time scratch for error offsets.
+	zeroStepEndOffset uint32
+	zeroStepEndSet    bool
 	// structureOnly and isSupertypeName serve FindSourceRepeatLoop.
 	structureOnly   bool
 	isSupertypeName func(name string) bool
@@ -402,25 +407,38 @@ func quantifierAdd(left, right rawQuantifier) rawQuantifier {
 
 type captureQuantifiers []rawQuantifier
 
+// growTo extends cq to n entries, each new entry rawQuantifierZero, as C's
+// array_grow_by does in capture_quantifiers_add_for_id (C/query.c:855-857). It
+// avoids append(s, make(...)...): the compiler lowers that form without a
+// temporary only when it does not instrument the build, so under -race it
+// allocated id+1 entries per capture and made compilation allocate
+// quadratically in the number of captures.
+func (cq *captureQuantifiers) growTo(n int) {
+	old := len(*cq)
+	if old >= n {
+		return
+	}
+	if cap(*cq) < n {
+		grown := make(captureQuantifiers, n, max(n, 2*cap(*cq)))
+		copy(grown, *cq)
+		*cq = grown
+		return
+	}
+	*cq = (*cq)[:n]
+	clear((*cq)[old:n])
+}
+
 func (cq *captureQuantifiers) replace(other captureQuantifiers) {
 	*cq = append((*cq)[:0], other...)
 }
 
 func (cq *captureQuantifiers) addForID(id uint16, q rawQuantifier) {
-	if len(*cq) <= int(id) {
-		grown := make([]rawQuantifier, int(id)+1)
-		copy(grown, *cq)
-		*cq = grown
-	}
+	cq.growTo(int(id) + 1)
 	(*cq)[id] = quantifierAdd((*cq)[id], q)
 }
 
 func (cq *captureQuantifiers) addAll(other captureQuantifiers) {
-	if len(*cq) < len(other) {
-		grown := make([]rawQuantifier, len(other))
-		copy(grown, *cq)
-		*cq = grown
-	}
+	cq.growTo(len(other))
 	for id, q := range other {
 		(*cq)[id] = quantifierAdd((*cq)[id], q)
 	}
@@ -433,11 +451,7 @@ func (cq *captureQuantifiers) mul(q rawQuantifier) {
 }
 
 func (cq *captureQuantifiers) joinAll(other captureQuantifiers) {
-	if len(*cq) < len(other) {
-		grown := make([]rawQuantifier, len(other))
-		copy(grown, *cq)
-		*cq = grown
-	}
+	cq.growTo(len(other))
 	for id, q := range other {
 		(*cq)[id] = quantifierJoin((*cq)[id], q)
 	}
@@ -1218,6 +1232,8 @@ func (q *Query) parsePattern(
 				}
 
 				cq.addAll(childCQ)
+				// C/query.c:2757-2808 sets this unconditionally, including
+				// after stepIndex-- for a child that emitted no step.
 				lastChildStepIndex = uint16(stepIndex)
 				childIsImmediate = false
 				childCQ = childCQ[:0]
@@ -1257,6 +1273,7 @@ func (q *Query) parsePattern(
 		st.skipWhitespace()
 
 		var fieldCQ captureQuantifiers
+		q.zeroStepEndSet = false
 		if e := q.parsePattern(st, depth, isImmediate, isInsideAlternation, &fieldCQ, strBuf); e != parseErrNone {
 			if e == parseErrParentDone {
 				e = parseErrSyntax
@@ -1270,7 +1287,16 @@ func (q *Query) parsePattern(
 			return parseErrField
 		}
 		if len(q.steps) == startingStepIndex {
-			st.reset(fieldStart)
+			// C/query.c:2888-2900 indexes steps[startingStepIndex]
+			// unconditionally here; with no inner step that is out of
+			// bounds in C, so Go reports the inner pattern's start
+			// (or the field name for direct predicate syntax, which
+			// returns early and never reaches the suffix check).
+			if q.zeroStepEndSet {
+				st.reset(int(q.zeroStepEndOffset))
+			} else {
+				st.reset(fieldStart)
+			}
 			return parseErrSyntax
 		}
 
@@ -1294,13 +1320,20 @@ func (q *Query) parsePattern(
 	st.skipWhitespace()
 
 	if len(q.steps) == startingStepIndex {
+		q.zeroStepEndOffset = patternStartOffset
+		q.zeroStepEndSet = true
 		// This invocation emitted no matching step (for example a group
 		// containing only predicates). Predicate syntax itself returns
-		// early above and remains valid inside a real pattern; here the
-		// group is used as a matching expression, so reject it before
-		// the capture and quantifier suffixes index a missing step.
-		st.reset(int(patternStartOffset))
-		return parseErrSyntax
+		// early above and remains valid inside a real pattern. A bare
+		// zero-step expression is accepted as in C (it becomes the
+		// pattern's DONE step), but a capture or quantifier suffix
+		// would index the missing step, so reject it there.
+		switch st.next {
+		case '+', '*', '?', '@':
+			st.reset(int(patternStartOffset))
+			return parseErrSyntax
+		}
+		return parseErrNone
 	}
 
 	// Suffix modifiers: +, *, ?, @capture (C/query.c:2911-2977)
@@ -1494,11 +1527,6 @@ func compileSource(lang *Language, source string, opts CompileOptions, structure
 		if e != parseErrNone {
 			return nil, &CompileError{Kind: e.errorKind(), Offset: st.offset()}, q.repeatLoop
 		}
-		if pat.stepsLength == 1 {
-			// Only the DONE step was appended: a predicate-only top-level
-			// pattern emitted no matching step.
-			return nil, &CompileError{Kind: ErrorSyntax, Offset: pat.startByte}, false
-		}
 
 		q.captureQuantifiers = append(q.captureQuantifiers, cq)
 
@@ -1618,6 +1646,7 @@ func compileSource(lang *Language, source string, opts CompileOptions, structure
 	}
 
 	q.repeatSteps = nil
+	q.zeroStepEndSet = false
 	q.cycleColor = nil
 	q.cycleStack = nil
 	q.isSupertypeName = nil

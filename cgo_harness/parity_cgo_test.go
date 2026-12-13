@@ -405,12 +405,134 @@ func snapshotC(n *sitter.Node) nodeSnapshot {
 	}
 }
 
+// paritySnapshotNode is a nodeSnapshot together with the field name under
+// which its parent holds it and its snapshot children. The production
+// compare and digest walks are streaming (see compareNodesWithHasError
+// and parityD8GoDigest); snapshot trees remain for tests, which can feed
+// synthetic trees (for example one differing only in an inner node's
+// HasError) that no real parse produces.
+type paritySnapshotNode struct {
+	Snapshot nodeSnapshot
+	Field    string
+	Children []*paritySnapshotNode
+}
+
+func paritySnapshotTreeGo(n *gotreesitter.Node, lang *gotreesitter.Language) *paritySnapshotNode {
+	if n == nil {
+		return nil
+	}
+	out := &paritySnapshotNode{Snapshot: snapshotGo(n, lang)}
+	for i := 0; i < n.ChildCount(); i++ {
+		child := paritySnapshotTreeGo(n.Child(i), lang)
+		if child != nil && parityCompareFields {
+			child.Field = n.FieldNameForChild(i, lang)
+		}
+		out.Children = append(out.Children, child)
+	}
+	return out
+}
+
+func paritySnapshotTreeC(n *sitter.Node) *paritySnapshotNode {
+	if n == nil {
+		return nil
+	}
+	out := &paritySnapshotNode{Snapshot: snapshotC(n)}
+	for i := 0; uint(i) < n.ChildCount(); i++ {
+		child := paritySnapshotTreeC(n.Child(uint(i)))
+		if child != nil && parityCompareFields {
+			child.Field = n.FieldNameForChild(uint32(i))
+		}
+		out.Children = append(out.Children, child)
+	}
+	return out
+}
+
+// compareSnapshotTrees walks two snapshot trees in lockstep, appending any
+// divergence with a breadcrumb path. HasError is compared only when
+// compareHasError is set; the D8 detail pass sets it so a digest mismatch
+// caused by an inner node's HasError always names that node.
+func compareSnapshotTrees(left, right *paritySnapshotNode, path string, compareHasError bool, leftLabel, rightLabel string, errs *[]string) {
+	if left == nil || right == nil {
+		if left != right {
+			*errs = append(*errs, fmt.Sprintf("%s: nil mismatch %s=%v %s=%v", path, leftLabel, left == nil, rightLabel, right == nil))
+		}
+		return
+	}
+	ls := left.Snapshot
+	rs := right.Snapshot
+	if ls.Type != rs.Type {
+		*errs = append(*errs, fmt.Sprintf("%s: Type %s=%q %s=%q", path, leftLabel, ls.Type, rightLabel, rs.Type))
+	}
+	if ls.StartByte != rs.StartByte {
+		*errs = append(*errs, fmt.Sprintf("%s: StartByte %s=%d %s=%d", path, leftLabel, ls.StartByte, rightLabel, rs.StartByte))
+	}
+	if ls.EndByte != rs.EndByte {
+		*errs = append(*errs, fmt.Sprintf("%s: EndByte %s=%d %s=%d", path, leftLabel, ls.EndByte, rightLabel, rs.EndByte))
+	}
+	if ls.IsNamed != rs.IsNamed {
+		*errs = append(*errs, fmt.Sprintf("%s: IsNamed %s=%v %s=%v", path, leftLabel, ls.IsNamed, rightLabel, rs.IsNamed))
+	}
+	if ls.IsMissing != rs.IsMissing {
+		*errs = append(*errs, fmt.Sprintf("%s: IsMissing %s=%v %s=%v", path, leftLabel, ls.IsMissing, rightLabel, rs.IsMissing))
+	}
+	if compareHasError && ls.HasError != rs.HasError {
+		*errs = append(*errs, fmt.Sprintf("%s: HasError %s=%v %s=%v", path, leftLabel, ls.HasError, rightLabel, rs.HasError))
+	}
+	if ls.ChildCount != rs.ChildCount {
+		if leftLabel == "go" && rightLabel == "c" {
+			*errs = append(*errs, fmt.Sprintf("%s: ChildCount %s=%d %s=%d (%sType=%q %sType=%q %sBytes=[%d-%d] %sBytes=[%d-%d])", path, leftLabel, ls.ChildCount, rightLabel, rs.ChildCount, leftLabel, ls.Type, rightLabel, rs.Type, leftLabel, ls.StartByte, ls.EndByte, rightLabel, rs.StartByte, rs.EndByte))
+		} else {
+			*errs = append(*errs, fmt.Sprintf("%s: ChildCount %s=%d %s=%d", path, leftLabel, ls.ChildCount, rightLabel, rs.ChildCount))
+		}
+		return
+	}
+	for i := 0; i < len(left.Children) && i < len(right.Children); i++ {
+		childPath := fmt.Sprintf("%s[%d]", path, i)
+		if parityCompareFields && left.Children[i] != nil && right.Children[i] != nil && left.Children[i].Field != right.Children[i].Field {
+			*errs = append(*errs, fmt.Sprintf("%s: FieldName %s=%q %s=%q", childPath, leftLabel, left.Children[i].Field, rightLabel, right.Children[i].Field))
+		}
+		compareSnapshotTrees(left.Children[i], right.Children[i], childPath, compareHasError, leftLabel, rightLabel, errs)
+	}
+}
+
+// parityD8SnapshotDifferences is the D8 detail walk over snapshot trees: it
+// always compares HasError (compareHasError=true), independent of
+// GTS_PARITY_COMPARE_HAS_ERROR.
+func parityD8SnapshotDifferences(left, right *paritySnapshotNode, path string, errs *[]string) {
+	compareSnapshotTrees(left, right, path, true, "go", "c", errs)
+}
+
+// parityCompareVisitHook, when non-nil, is called once per node pair the
+// streaming compare walks reach. It is a test-only probe (nil otherwise)
+// that lets a test prove the walk stops at a ChildCount mismatch instead
+// of visiting the whole tree.
+var parityCompareVisitHook func()
+
 // compareNodes walks both trees recursively in lockstep. Any divergence is
 // appended to errs with a breadcrumb path for diagnosis.
 func compareNodes(goNode *gotreesitter.Node, goLang *gotreesitter.Language, cNode *sitter.Node, path string, errs *[]string) {
+	compareNodesWithHasError(goNode, goLang, cNode, path, parityCompareHasError, errs)
+}
+
+// compareNodesWithHasError is compareNodes with an explicit HasError gate
+// instead of the GTS_PARITY_COMPARE_HAS_ERROR default. The D8 detail pass
+// calls it with compareHasError=true. It walks both trees streaming, in
+// lockstep and depth-first, building no snapshot tree: it stops descending
+// at the first ChildCount mismatch, as the pre-snapshot walk did, and
+// produces the same messages as compareSnapshotTrees.
+func compareNodesWithHasError(goNode *gotreesitter.Node, goLang *gotreesitter.Language, cNode *sitter.Node, path string, compareHasError bool, errs *[]string) {
+	if parityCompareVisitHook != nil {
+		parityCompareVisitHook()
+	}
+	if goNode == nil || cNode == nil {
+		// The pre-snapshot walk panicked in snapshotGo on a nil node, so
+		// nil input always failed; keep failing, even for (nil, nil),
+		// instead of silently passing.
+		*errs = append(*errs, fmt.Sprintf("%s: nil mismatch go=%v c=%v", path, goNode == nil, cNode == nil))
+		return
+	}
 	gs := snapshotGo(goNode, goLang)
 	cs := snapshotC(cNode)
-
 	if gs.Type != cs.Type {
 		*errs = append(*errs, fmt.Sprintf("%s: Type go=%q c=%q", path, gs.Type, cs.Type))
 	}
@@ -426,14 +548,13 @@ func compareNodes(goNode *gotreesitter.Node, goLang *gotreesitter.Language, cNod
 	if gs.IsMissing != cs.IsMissing {
 		*errs = append(*errs, fmt.Sprintf("%s: IsMissing go=%v c=%v", path, gs.IsMissing, cs.IsMissing))
 	}
-	if parityCompareHasError && gs.HasError != cs.HasError {
+	if compareHasError && gs.HasError != cs.HasError {
 		*errs = append(*errs, fmt.Sprintf("%s: HasError go=%v c=%v", path, gs.HasError, cs.HasError))
 	}
 	if gs.ChildCount != cs.ChildCount {
 		*errs = append(*errs, fmt.Sprintf("%s: ChildCount go=%d c=%d (goType=%q cType=%q goBytes=[%d-%d] cBytes=[%d-%d])", path, gs.ChildCount, cs.ChildCount, gs.Type, cs.Type, gs.StartByte, gs.EndByte, cs.StartByte, cs.EndByte))
 		return
 	}
-
 	for i := 0; i < gs.ChildCount; i++ {
 		childPath := fmt.Sprintf("%s[%d]", path, i)
 		if parityCompareFields {
@@ -443,22 +564,30 @@ func compareNodes(goNode *gotreesitter.Node, goLang *gotreesitter.Language, cNod
 				*errs = append(*errs, fmt.Sprintf("%s: FieldName go=%q c=%q", childPath, goField, cField))
 			}
 		}
-		compareNodes(goNode.Child(i), goLang, cNode.Child(uint(i)), childPath, errs)
+		compareNodesWithHasError(goNode.Child(i), goLang, cNode.Child(uint(i)), childPath, compareHasError, errs)
 	}
 }
 
 // compareGoNodes walks two gotreesitter trees recursively in lockstep.
 func compareGoNodes(left *gotreesitter.Node, lang *gotreesitter.Language, right *gotreesitter.Node, path string, errs *[]string) {
+	compareGoNodesWithHasError(left, lang, right, path, false, errs)
+}
+
+// compareGoNodesWithHasError is compareGoNodes with an explicit HasError
+// gate. The historical compareGoNodes never compared HasError; the D8
+// detail pass calls this variant with compareHasError=true.
+func compareGoNodesWithHasError(left *gotreesitter.Node, lang *gotreesitter.Language, right *gotreesitter.Node, path string, compareHasError bool, errs *[]string) {
+	if parityCompareVisitHook != nil {
+		parityCompareVisitHook()
+	}
 	if left == nil || right == nil {
 		if left != right {
 			*errs = append(*errs, fmt.Sprintf("%s: nil mismatch left=%v right=%v", path, left == nil, right == nil))
 		}
 		return
 	}
-
 	ls := snapshotGo(left, lang)
 	rs := snapshotGo(right, lang)
-
 	if ls.Type != rs.Type {
 		*errs = append(*errs, fmt.Sprintf("%s: Type left=%q right=%q", path, ls.Type, rs.Type))
 	}
@@ -474,11 +603,13 @@ func compareGoNodes(left *gotreesitter.Node, lang *gotreesitter.Language, right 
 	if ls.IsMissing != rs.IsMissing {
 		*errs = append(*errs, fmt.Sprintf("%s: IsMissing left=%v right=%v", path, ls.IsMissing, rs.IsMissing))
 	}
+	if compareHasError && ls.HasError != rs.HasError {
+		*errs = append(*errs, fmt.Sprintf("%s: HasError left=%v right=%v", path, ls.HasError, rs.HasError))
+	}
 	if ls.ChildCount != rs.ChildCount {
 		*errs = append(*errs, fmt.Sprintf("%s: ChildCount left=%d right=%d", path, ls.ChildCount, rs.ChildCount))
 		return
 	}
-
 	for i := 0; i < ls.ChildCount; i++ {
 		childPath := fmt.Sprintf("%s[%d]", path, i)
 		if parityCompareFields {
@@ -488,7 +619,7 @@ func compareGoNodes(left *gotreesitter.Node, lang *gotreesitter.Language, right 
 				*errs = append(*errs, fmt.Sprintf("%s: FieldName left=%q right=%q", childPath, leftField, rightField))
 			}
 		}
-		compareGoNodes(left.Child(i), lang, right.Child(i), childPath, errs)
+		compareGoNodesWithHasError(left.Child(i), lang, right.Child(i), childPath, compareHasError, errs)
 	}
 }
 
@@ -1060,8 +1191,11 @@ func parityD8UsesErrorBranch(in parityD8Inputs) bool {
 // steps require Go incremental == Go fresh and Go fresh == C fresh. Error
 // steps require Go incremental == C incremental and Go fresh == C fresh
 // separately, because pinned C's own incremental and fresh recovery results
-// may differ. Root HasError disagreement between corresponding Go and C
-// results is always a failure, independent of GTS_PARITY_COMPARE_HAS_ERROR.
+// may differ. The digest hashes every node's HasError, not only the root's,
+// so an inner HasError difference fails the digest comparison even when
+// GTS_PARITY_COMPARE_HAS_ERROR is unset; root HasError disagreement between
+// corresponding Go and C results is likewise always a failure. The detail
+// pass in executeSite therefore compares HasError at every node.
 func parityD8Differences(in parityD8Inputs) []string {
 	witness := in.Witness
 	if witness == "" {
@@ -1109,7 +1243,36 @@ func parityD8Differences(in parityD8Inputs) []string {
 	return diffs
 }
 
+// parityD8SnapshotDigest hashes a snapshot tree in pre-order. It hashes
+// every node's HasError, not only the root's.
+func parityD8SnapshotDigest(root *paritySnapshotNode) string {
+	h := sha256.New()
+	var walk func(n *paritySnapshotNode)
+	walk = func(n *paritySnapshotNode) {
+		if n == nil {
+			return
+		}
+		s := n.Snapshot
+		digestField := ""
+		if parityCompareFields {
+			digestField = n.Field
+		}
+		fmt.Fprintf(h, "%q\x00%q\x00%d\x00%d\x00%t\x00%t\x00%t\x00%d\x00", s.Type, digestField, s.StartByte, s.EndByte, s.IsNamed, s.IsMissing, s.HasError, s.ChildCount)
+		for _, child := range n.Children {
+			walk(child)
+		}
+	}
+	walk(root)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// parityD8GoDigest hashes a Go tree in pre-order, streaming the walk the
+// same way parityD8SnapshotDigest hashes a snapshot tree (every node's
+// HasError included), without building the snapshot tree first.
 func parityD8GoDigest(tree *gotreesitter.Tree, lang *gotreesitter.Language) string {
+	if tree == nil || tree.RootNode() == nil {
+		return parityD8SnapshotDigest(nil)
+	}
 	h := sha256.New()
 	var walk func(n *gotreesitter.Node, field string)
 	walk = func(n *gotreesitter.Node, field string) {
@@ -1131,7 +1294,12 @@ func parityD8GoDigest(tree *gotreesitter.Tree, lang *gotreesitter.Language) stri
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+// parityD8CDigest hashes a C tree in pre-order, streaming the walk the
+// same way parityD8SnapshotDigest hashes a snapshot tree.
 func parityD8CDigest(tree *sitter.Tree) string {
+	if tree == nil || tree.RootNode() == nil {
+		return parityD8SnapshotDigest(nil)
+	}
 	h := sha256.New()
 	var walk func(n *sitter.Node, field string)
 	walk = func(n *sitter.Node, field string) {
@@ -1290,6 +1458,15 @@ func TestParityD8ErrorHistory(t *testing.T) {
 			wantErr: true,
 		},
 		{
+			name: "error history with all roots clean uses error branch",
+			in: parityD8Inputs{
+				Witness: "w/old-error-clean-roots", OldHasError: true,
+				GoIncremental: rec("incr", false), GoFresh: rec("fresh", false),
+				CIncremental: rec("incr", false), CFresh: rec("fresh", false),
+			},
+			wantError: true,
+		},
+		{
 			name: "clean matching results pass",
 			in: parityD8Inputs{
 				Witness: "w/clean", OldHasError: false,
@@ -1312,6 +1489,34 @@ func TestParityD8ErrorHistory(t *testing.T) {
 			}
 		})
 	}
+}
+
+// parityIncrementalD8Hook is a test-only hook consulted by the incremental
+// gate's executeSite after the four D8 records are built and before
+// parityD8Differences runs. It receives the authentic incremental and fresh
+// C trees so a fault probe can verify CIncremental provenance (on a clean
+// case the incremental and fresh records are indistinguishable) as well as
+// mutate the inputs. It is nil in every non-probe run.
+var parityIncrementalD8Hook func(lang, label string, in *parityD8Inputs, cIncrTree, cFreshTree *sitter.Tree)
+
+// parityD8DetailDifferences is the detail pass executeSite runs when the
+// D8 digests already differ: it names the node(s) responsible by comparing
+// HasError at every node (a literal true, independent of
+// GTS_PARITY_COMPARE_HAS_ERROR), pairing Go incremental with C incremental
+// and Go fresh with C fresh on the error branch, or Go incremental with Go
+// fresh plus Go fresh with C fresh on the clean branch. Routing it through
+// this named function lets TestParityIncrementalD8WiringSource pin the
+// exact calls executeSite depends on (FU-035).
+func parityD8DetailDifferences(inputs parityD8Inputs, goIncrTree *gotreesitter.Tree, goIncrLang *gotreesitter.Language, goFreshTree *gotreesitter.Tree, goFreshLang *gotreesitter.Language, cIncrTree, cFreshTree *sitter.Tree) []string {
+	var details []string
+	if parityD8UsesErrorBranch(inputs) {
+		compareNodesWithHasError(goIncrTree.RootNode(), goIncrLang, cIncrTree.RootNode(), "root/incremental", true, &details)
+		compareNodesWithHasError(goFreshTree.RootNode(), goFreshLang, cFreshTree.RootNode(), "root/fresh", true, &details)
+	} else {
+		compareGoNodesWithHasError(goIncrTree.RootNode(), goIncrLang, goFreshTree.RootNode(), "root", true, &details)
+		compareNodesWithHasError(goFreshTree.RootNode(), goFreshLang, cFreshTree.RootNode(), "root", true, &details)
+	}
+	return details
 }
 
 // TestParityIncrementalParse verifies that gotreesitter incremental parse
@@ -1423,17 +1628,12 @@ func TestParityIncrementalParse(t *testing.T) {
 					CIncremental:  parityD8RecordC(cIncrTree),
 					CFresh:        parityD8RecordC(cFreshTree),
 				}
+				if parityIncrementalD8Hook != nil {
+					parityIncrementalD8Hook(tc.name, candidate.label, &inputs, cIncrTree, cFreshTree)
+				}
 				failures := parityD8Differences(inputs)
 				if len(failures) > 0 && cIncrTree != nil && cIncrTree.RootNode() != nil && cFreshTree != nil && cFreshTree.RootNode() != nil {
-					var details []string
-					if parityD8UsesErrorBranch(inputs) {
-						compareNodes(goIncrTree.RootNode(), goIncrLang, cIncrTree.RootNode(), "root/incremental", &details)
-						compareNodes(goFreshTree.RootNode(), goFreshLang, cFreshTree.RootNode(), "root/fresh", &details)
-					} else {
-						compareGoNodes(goIncrTree.RootNode(), goIncrLang, goFreshTree.RootNode(), "root", &details)
-						compareNodes(goFreshTree.RootNode(), goFreshLang, cFreshTree.RootNode(), "root", &details)
-					}
-					failures = append(failures, details...)
+					failures = append(failures, parityD8DetailDifferences(inputs, goIncrTree, goIncrLang, goFreshTree, goFreshLang, cIncrTree, cFreshTree)...)
 				}
 
 				if cIncrTree != nil {

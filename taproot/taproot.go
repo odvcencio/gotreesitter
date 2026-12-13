@@ -97,7 +97,15 @@ func language(name string, blob []byte, build func() *grammargen.Grammar) (*gts.
 // ── Parse ─────────────────────────────────────────────────────────────────────
 
 // Parse runs the full common DSL parse flow: obtain (or generate+cache) the
-// Language for name, parse src, and return (root, walker, syntaxErr).
+// Language for name, then parse src.
+//
+// It has the same two outcomes as walk.ParseWithLanguage: a completed
+// parse returns a root and Walker (with a syntax error when the tree
+// has error/missing nodes), while a stopped-early parse returns a nil
+// root, a nil Walker, and an error matching
+// gts.ErrParseStoppedEarly. Check errors.Is(err,
+// gts.ErrParseStoppedEarly) before using root. A language generation
+// failure also returns a nil root, a nil Walker, and the error.
 func Parse(name string, build func() *grammargen.Grammar, src []byte) (*gts.Node, *walk.Walker, error) {
 	lang, err := Language(name, build)
 	if err != nil {
@@ -107,7 +115,14 @@ func Parse(name string, build func() *grammargen.Grammar, src []byte) (*gts.Node
 }
 
 // ParseFromBlob is the blob-aware variant of Parse. It obtains the language via
-// LanguageFromBlob, then follows the same parse/error flow as Parse.
+// LanguageFromBlob, then follows the same parse/error flow as Parse:
+// a completed parse returns a root and Walker (with a syntax error
+// when the tree has error/missing nodes), while a stopped-early parse
+// returns a nil root, a nil Walker, and an error matching
+// gts.ErrParseStoppedEarly. Check errors.Is(err,
+// gts.ErrParseStoppedEarly) before using root. A language load or
+// generation failure also returns a nil root, a nil Walker, and the
+// error.
 func ParseFromBlob(name string, blob []byte, build func() *grammargen.Grammar, src []byte) (*gts.Node, *walk.Walker, error) {
 	lang, err := LanguageFromBlob(name, blob, build)
 	if err != nil {

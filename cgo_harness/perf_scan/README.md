@@ -87,8 +87,10 @@ and bounded Go evidence are complete; missing or contradictory provenance
 remains inadmissible.
 
 The full axis also records an untimed corpus-policy classification for each
-file. `clean` requires a successful Go parse whose root spans `[0,len(source))`,
-did not stop early, and contains no `ERROR` nodes. Every other result is
+file. `clean` requires a successful Go parse whose root starts at the first
+non-padding byte and ends at `len(source)` (leading whitespace or a UTF-8 BOM
+before the root, as in pinned C, does not disqualify it), did not stop early,
+and contains no `ERROR` nodes. Every other result is
 non-clean: ordinary full-span error trees are `error`, while timeout, memory,
 node/iteration/stack, and other early-stop results are `stopped` with their
 parser reason retained. The first Go warmup supplies the classification when

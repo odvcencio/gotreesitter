@@ -1347,6 +1347,27 @@ func TestSnapshotAndClonePreserveFieldLookup(t *testing.T) {
 // core edit route. Pure insertions keep extending the first touched
 // child, per C/subtree.c:707,732-735,817-828.
 func TestOverlayEditAtChildBoundary(t *testing.T) {
+	t.Run("no-op", func(t *testing.T) {
+		changed := func(borrow bool) bool {
+			tree := arithmeticCoreView(t, "1+2")
+			defer tree.Release()
+			root := tree.RootNode()
+			if borrow {
+				tree = NewTree(root, []byte("1+2"), tree.Language())
+				defer tree.Release()
+			}
+			at := Point{Column: 1}
+			tree.Edit(InputEdit{StartByte: 1, OldEndByte: 1, NewEndByte: 1, StartPoint: at, OldEndPoint: at, NewEndPoint: at})
+			if (root.owner.overlay != nil) != borrow {
+				t.Fatalf("unexpected edit route, wanted overlay=%t", borrow)
+			}
+			return root.Child(0).HasChanges()
+		}
+		if want, got := changed(false), changed(true); !want || got != want {
+			t.Fatalf("first expression changed: ordinary=%t borrowed=%t, want both true", want, got)
+		}
+	})
+
 	cases := []struct {
 		name             string
 		edit             InputEdit
@@ -1474,5 +1495,58 @@ func TestOverlayEditAtChildBoundary(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+func TestOverlayHeapLeafLookahead(t *testing.T) {
+	lang := buildArithmeticLanguage()
+	ccoreTablesMu.Lock()
+	st := ccoreLanguageTablesForLocked(lang)
+	ccoreTablesMu.Unlock()
+	src := []byte("1+234")
+	changed := func(look, at uint32, overlay bool) bool {
+		t.Helper()
+		p, err := st.getForStream(lang)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ts := &nextOnlyTokenSource{tokens: []Token{
+			{Symbol: 1, EndByte: 1, ExternalScannerToken: true, lexerLookaheadEndByte: 1 + look},
+			{Symbol: 2, StartByte: 1, EndByte: 2},
+			{Symbol: 1, StartByte: 2, EndByte: 5},
+			{StartByte: 5, EndByte: 5},
+		}}
+		stream := newCcoreStreamAdapter(ts, src, nil)
+		ct, stop := p.ParseWithStream(src, ccore.TokenStreamFunc(stream.nextToken))
+		if stop != "" || ct == nil || ct.Root() == 0 {
+			t.Fatalf("stream parse failed: %s", stop)
+		}
+		var end ccoreConvEnd
+		tree := ccorePublishTree(ct, src, lang, st, &ccore.Ledger{}, &end)
+		defer tree.Release()
+		root := tree.RootNode()
+		leaf := root.Child(0).Child(0)
+		if root.HasError() || leaf == nil || leaf.EndByte() != 1 || leaf.value.H&1 != 0 {
+			t.Fatal("expected a heap leaf ending at byte 1")
+		}
+		edit := InputEdit{StartByte: at, OldEndByte: at + 1, NewEndByte: at + 1,
+			StartPoint: Point{Column: at}, OldEndPoint: Point{Column: at + 1}, NewEndPoint: Point{Column: at + 1}}
+		if overlay {
+			root.Edit(edit)
+		} else {
+			tree.Edit(edit)
+		}
+		if (root.owner.overlay != nil) != overlay {
+			t.Fatalf("unexpected edit route, wanted overlay=%t", overlay)
+		}
+		return root.Child(0).Child(0).HasChanges()
+	}
+	for _, look := range []uint32{0, 2} {
+		for _, at := range []uint32{look, look + 1} {
+			want, got := changed(look, at, false), changed(look, at, true)
+			if got != want || want != (at < 1+look) {
+				t.Errorf("lookahead=%d edit=%d: ordinary=%t overlay=%t", look, at, want, got)
+			}
+		}
 	}
 }

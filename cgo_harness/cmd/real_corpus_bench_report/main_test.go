@@ -1384,3 +1384,93 @@ func TestLogScannerRejectsOversizedRecord(t *testing.T) {
 		}
 	})
 }
+
+// FU-012: a multi-language run that exits 1 because one language's
+// benchmark failed must not mark the other languages aborted.
+func TestExitCodeOneRunDoesNotAbortOtherLanguages(t *testing.T) {
+	run := "20260601T000000Z-bench"
+	container := strings.Join(benchLinesForRunTest("c", 1, 1), "\n") + "\n" +
+		"--- FAIL: BenchmarkParityRealCorpusParseFull/cpp\n" +
+		"    benchmark_real_corpus_parity_test.go:167: structural parity mismatch before benchmark for cpp/x.cpp: shape go=children=0 c=children=1\n"
+	metadata := "exit_code=1\noom_killed=false\n" +
+		"command=env GTS_REAL_CORPUS_BENCH_LANGS=c,cpp go test . -count=1\n"
+	r, _ := buildParsedBenchFixtureReport(t, []benchFixtureFileForTest{
+		{rel: run + "/container.log", content: container},
+		{rel: run + "/metadata.txt", content: metadata},
+	})
+	if got := benchLanguageForRunTest(t, r, "c").Readiness; got != readinessMeetsTargets {
+		t.Fatalf("c readiness=%q, want %q (failures=%#v runs=%#v)", got, readinessMeetsTargets, r.Failures, r.Runs)
+	}
+	if got := benchLanguageForRunTest(t, r, "cpp").Readiness; got != readinessParityBlocked {
+		t.Fatalf("cpp readiness=%q, want %q (failures=%#v runs=%#v)", got, readinessParityBlocked, r.Failures, r.Runs)
+	}
+}
+
+// FU-113: pooled medians across runs must not replace the worst-run
+// verdict when the pooled ratio exceeds every run's own ratio.
+func TestPooledMedianDoesNotRejectIndividuallyPassingRuns(t *testing.T) {
+	suites := []string{"Full", "IncrementalSingleByteEdit", "IncrementalNoEdit"}
+	var samples []sample
+	addRun := func(runDir string, goVals, cVals []float64) {
+		for _, suite := range suites {
+			for _, v := range goVals {
+				samples = append(samples, sample{Suite: suite, Language: "go", Backend: "gotreesitter", Iterations: 1, Metrics: map[string]float64{"ns/op": v}, Source: runDir + "/container.log"})
+			}
+			for _, v := range cVals {
+				samples = append(samples, sample{Suite: suite, Language: "go", Backend: "tree-sitter-c", Iterations: 1, Metrics: map[string]float64{"ns/op": v}, Source: runDir + "/container.log"})
+			}
+		}
+	}
+	run1 := "/runs/20260601T000000Z-real-corpus-bench-go"
+	run2 := "/runs/20260608T000000Z-real-corpus-bench-go"
+	addRun(run1, []float64{100, 100, 100}, []float64{1, 100, 100})
+	addRun(run2, []float64{1, 1, 1}, []float64{1, 1, 1})
+	resources := []runResource{
+		{SourceDir: run1, Language: "go", ExitCode: intPtrForBenchRunTest(0), OOMKilled: boolPtrForBenchRunTest(false), ExpectedRepetitions: 3},
+		{SourceDir: run2, Language: "go", ExitCode: intPtrForBenchRunTest(0), OOMKilled: boolPtrForBenchRunTest(false), ExpectedRepetitions: 3},
+	}
+	r := buildReport(nil, samples, resources, nil, nil)
+	lang := benchLanguageForRunTest(t, r, "go")
+	if lang.FullRatio != 1.0 || lang.EditRatio != 1.0 || lang.NoEditRatio != 1.0 {
+		t.Fatalf("ratios full=%v edit=%v noedit=%v, want 1/1/1 (lang=%#v)", lang.FullRatio, lang.EditRatio, lang.NoEditRatio, lang)
+	}
+	if lang.Readiness != readinessMeetsTargets {
+		t.Fatalf("readiness=%q, want %q (lang=%#v)", lang.Readiness, readinessMeetsTargets, lang)
+	}
+}
+
+// FU-114: unequal backend repetitions in one run are not paired.
+func TestUnequalBackendRepetitionsAreNotPaired(t *testing.T) {
+	suites := []string{"Full", "IncrementalSingleByteEdit", "IncrementalNoEdit"}
+	runDir := "/runs/20260601T000000Z-real-corpus-bench-go"
+	makeSamples := func(goVals, cVals []float64) []sample {
+		var samples []sample
+		for _, suite := range suites {
+			for _, v := range goVals {
+				samples = append(samples, sample{Suite: suite, Language: "go", Backend: "gotreesitter", Iterations: 1, Metrics: map[string]float64{"ns/op": v}, Source: runDir + "/container.log"})
+			}
+			for _, v := range cVals {
+				samples = append(samples, sample{Suite: suite, Language: "go", Backend: "tree-sitter-c", Iterations: 1, Metrics: map[string]float64{"ns/op": v}, Source: runDir + "/container.log"})
+			}
+		}
+		return samples
+	}
+	build := func(goVals, cVals []float64, expected int) report {
+		resources := []runResource{{SourceDir: runDir, Language: "go", ExitCode: intPtrForBenchRunTest(0), OOMKilled: boolPtrForBenchRunTest(false), ExpectedRepetitions: expected}}
+		return buildReport(nil, makeSamples(goVals, cVals), resources, nil, nil)
+	}
+	if complete, reason := runPairingComplete("go", makeSamples([]float64{50, 120}, []float64{100}), 1); complete || !strings.Contains(reason, "2") || !strings.Contains(reason, "1") {
+		t.Fatalf("runPairingComplete unequal = %v, %q, want incomplete with both counts", complete, reason)
+	}
+	lang := benchLanguageForRunTest(t, build([]float64{50, 120}, []float64{100}, 1), "go")
+	if lang.Readiness == readinessMeetsTargets {
+		t.Fatalf("unequal repetitions qualified as paired: %#v", lang)
+	}
+	if lang.Readiness != readinessIncompleteMeasurement {
+		t.Fatalf("readiness=%q, want %q (lang=%#v)", lang.Readiness, readinessIncompleteMeasurement, lang)
+	}
+	lang = benchLanguageForRunTest(t, build([]float64{50, 120}, []float64{100, 100}, 2), "go")
+	if lang.Readiness != readinessMeetsTargets {
+		t.Fatalf("equal repetitions readiness=%q, want %q (lang=%#v)", lang.Readiness, readinessMeetsTargets, lang)
+	}
+}
