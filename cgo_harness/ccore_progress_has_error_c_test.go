@@ -48,11 +48,31 @@ import (
 
 	g "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
 	sitter "github.com/tree-sitter/go-tree-sitter"
 )
 
 func TestCcoreProgressHasErrorMatchesC(t *testing.T) {
+	// ccoreRouteCertify reads GRAD_ERR_REUSE when it certifies
+	// (ccore_route_c_test.go:97), so set it first, as the incremental
+	// probe did: with the ErrReuse mode the Go route reuses error
+	// trees on reparse, as C does (internal/engine/ccore_bind.go,
+	// the ErrReuse checks). t.Setenv restores the previous value
+	// when the test ends. The fresh parses below have no old tree,
+	// so the extra mode bit does not change them.
+	t.Setenv("GRAD_ERR_REUSE", "1")
 	defer ccoreRouteCertify(t)()
+
+	// Baseline for the route counters (NIT-2). At the end, the core
+	// must have served exactly one tree per Go parse this test makes
+	// (goParses, counted in runGo and in the incremental subtest),
+	// with no new declines.
+	declinesBefore, freshBefore, incrBefore := bind.RouteCounters()
+	declinesBeforeTotal := int64(0)
+	for _, count := range declinesBefore {
+		declinesBeforeTotal += count
+	}
+	goParses := 0
 
 	entry := grammars.DetectLanguageByName("json")
 	if entry == nil || entry.Language() == nil {
@@ -77,13 +97,16 @@ func TestCcoreProgressHasErrorMatchesC(t *testing.T) {
 	// family (or the single stray_closer_first parse). goSamples and
 	// excluded count Go samples; decided counts decided Go samples,
 	// including mismatches; decidedTrue counts decided samples whose
-	// bracketing C flag is true. cAny and goAny cover every sample,
+	// bracketing C flag is true; n0AfterDamage counts decided samples
+	// of the n=0 parse alone whose offset lies after the damaged
+	// region (offset > dmgEnd+w). cAny and goAny cover every sample,
 	// excluded or not.
 	type parseStats struct {
 		goSamples     int
 		excluded      int
 		decided       int
 		decidedTrue   int
+		n0AfterDamage int
 		mismatches    int
 		mismatchLines []string
 		cAny          bool
@@ -171,6 +194,9 @@ func TestCcoreProgressHasErrorMatchesC(t *testing.T) {
 			if cFlag {
 				stats.decidedTrue++
 			}
+			if n == 0 && hasDamage && x > dmgEnd+w {
+				stats.n0AfterDamage++
+			}
 			if gc.hasError != cFlag {
 				stats.mismatches++
 				if len(stats.mismatchLines) < 10 {
@@ -203,6 +229,7 @@ func TestCcoreProgressHasErrorMatchesC(t *testing.T) {
 	}
 
 	runGo := func(src []byte) progressResult {
+		goParses++
 		p := g.NewParser(lang)
 		var calls []progressCall
 		p.SetProgressCallback(func(s g.ParseState) bool {
@@ -331,8 +358,8 @@ func TestCcoreProgressHasErrorMatchesC(t *testing.T) {
 				compareParse(cCalls, goCalls, len(src), dmgStart, dmgEnd, n, !fam.clean, &stats)
 			}
 
-			fmt.Printf("CCOREPROGRESS family=%s parses=%d go_samples=%d excluded=%d decided=%d decided_true=%d mismatches=%d c_any=%t go_any=%t\n",
-				fam.name, parses, stats.goSamples, stats.excluded, stats.decided, stats.decidedTrue, stats.mismatches, stats.cAny, stats.goAny)
+			fmt.Printf("CCOREPROGRESS family=%s parses=%d go_samples=%d excluded=%d decided=%d decided_true=%d n0_after_damage=%d mismatches=%d c_any=%t go_any=%t\n",
+				fam.name, parses, stats.goSamples, stats.excluded, stats.decided, stats.decidedTrue, stats.n0AfterDamage, stats.mismatches, stats.cAny, stats.goAny)
 
 			if stats.mismatches > 0 {
 				t.Errorf("%s: has_error differs at %d decided sample(s) (first %d): %s",
@@ -340,6 +367,16 @@ func TestCcoreProgressHasErrorMatchesC(t *testing.T) {
 			}
 			if stats.decided < 100 {
 				t.Errorf("%s: the sweep decided too few samples (%d decided, want at least 100)", fam.name, stats.decided)
+			}
+			// MINOR-1: on the base code only the n=0 parse of the three
+			// stray families below mismatches (7 decided samples after
+			// the damage, each). Keep that power: the n=0 parse alone
+			// must still decide at least 5 samples after the damaged
+			// region, or a later change to the inputs or to polling
+			// could silently remove the samples that catch the defect
+			// while the sweep totals above still pass.
+			if (fam.name == "stray_closer_in_array" || fam.name == "unknown_char_in_array" || fam.name == "invalid_byte_in_array") && stats.n0AfterDamage < 5 {
+				t.Errorf("%s: n=0 parse decided too few samples after the damaged region (%d, want at least 5); those are the samples that catch the base-code defect, so the inputs or polling must keep them", fam.name, stats.n0AfterDamage)
 			}
 			if fam.name == "many_stray_closers_in_array" && stats.decidedTrue == 0 {
 				t.Errorf("%s: no decided sample has flag true", fam.name)
@@ -357,12 +394,220 @@ func TestCcoreProgressHasErrorMatchesC(t *testing.T) {
 		var stats parseStats
 		compareParse(cCalls, goCalls, len(src), 0, 1, 0, true, &stats)
 
-		fmt.Printf("CCOREPROGRESS family=stray_closer_first parses=1 go_samples=%d excluded=%d decided=%d decided_true=%d mismatches=%d c_any=%t go_any=%t\n",
-			stats.goSamples, stats.excluded, stats.decided, stats.decidedTrue, stats.mismatches, stats.cAny, stats.goAny)
+		fmt.Printf("CCOREPROGRESS family=stray_closer_first parses=1 go_samples=%d excluded=%d decided=%d decided_true=%d n0_after_damage=%d mismatches=%d c_any=%t go_any=%t\n",
+			stats.goSamples, stats.excluded, stats.decided, stats.decidedTrue, stats.n0AfterDamage, stats.mismatches, stats.cAny, stats.goAny)
 
 		if stats.mismatches > 0 {
 			t.Errorf("stray_closer_first: has_error differs at %d decided sample(s) (first %d): %s",
 				stats.mismatches, len(stats.mismatchLines), strings.Join(stats.mismatchLines, "; "))
 		}
+		// MINOR-1: this single parse decides only a handful of samples
+		// (7 on the current inputs); require at least 5, and at least 5
+		// of them after the damaged region (this parse is the n=0 parse,
+		// and on the base code its 7 after-damage samples all mismatch).
+		if stats.decided < 5 {
+			t.Errorf("stray_closer_first: decided too few samples (%d, want at least 5)", stats.decided)
+		}
+		if stats.n0AfterDamage < 5 {
+			t.Errorf("stray_closer_first: n=0 parse decided too few samples after the damaged region (%d, want at least 5); those are the samples that catch the base-code defect, so the input or polling must keep them", stats.n0AfterDamage)
+		}
 	})
+
+	t.Run("incremental_err_reuse_reparse", func(t *testing.T) {
+		// MAJOR-1 regression: an incremental reparse of an error tree
+		// reaches the deferred-skip path in recovery, which no fresh
+		// parse above can reach (the fresh families have no old tree).
+		// Pinned C recomputes has_error in the same call that pushes
+		// the skipped token (C/parser.c:1473-1481), so the next poll
+		// reads false; the Go core must do the same. Old source is
+		// "[1nul\n}\n" + ",2" repeated 150 times + "]"; the edit
+		// deletes bytes [3, 5) ("ul"), so the new source is
+		// "[1n\n}\n" + ",2" repeated 150 times + "]". The reviewer
+		// probe (GRAD_ERR_REUSE=1, set above before certifying, as the
+		// probe did) measured C at {100, 200, 300, 307} all false,
+		// head Go at {192, 307, 307, 307} all false, and base Go at
+		// the same offsets all true.
+		oldSrc := []byte("[1nul\n}\n" + strings.Repeat(",2", 150) + "]")
+		newSrc := append(append([]byte(nil), oldSrc[:3]...), oldSrc[5:]...)
+		pointRC := func(src []byte, off int) (uint32, uint32) {
+			var row, col uint32
+			for _, b := range src[:off] {
+				if b == '\n' {
+					row++
+					col = 0
+				} else {
+					col++
+				}
+			}
+			return row, col
+		}
+		sr, sc := pointRC(oldSrc, 3)
+		oer, oec := pointRC(oldSrc, 5)
+		ner, nec := pointRC(newSrc, 3)
+
+		var reparseFreshDelta, reparseIncrDelta int64
+		runCIncr := func() progressResult {
+			cp := sitter.NewParser()
+			defer cp.Close()
+			if err := cp.SetLanguage(cLang); err != nil {
+				return progressResult{err: err}
+			}
+			cOld := cp.Parse(oldSrc, nil)
+			if cOld == nil {
+				return progressResult{err: fmt.Errorf("C old parse returned no tree")}
+			}
+			cOld.Edit(&sitter.InputEdit{StartByte: 3, OldEndByte: 5, NewEndByte: 3, StartPosition: sitter.Point{Row: uint(sr), Column: uint(sc)}, OldEndPosition: sitter.Point{Row: uint(oer), Column: uint(oec)}, NewEndPosition: sitter.Point{Row: uint(ner), Column: uint(nec)}})
+			var calls []progressCall
+			cNew := cp.ParseWithOptions(func(i int, _ sitter.Point) []byte {
+				if i < len(newSrc) {
+					return newSrc[i:]
+				}
+				return nil
+			}, cOld, &sitter.ParseOptions{ProgressCallback: func(s sitter.ParseState) bool {
+				calls = append(calls, progressCall{offset: s.CurrentByteOffset, hasError: s.HasError})
+				return false
+			}})
+			cOld.Close()
+			if cNew != nil {
+				cNew.Close()
+			}
+			return progressResult{calls: calls}
+		}
+
+		runGoIncr := func() progressResult {
+			p := g.NewParser(lang)
+			goParses++
+			gOld, err := p.Parse(oldSrc)
+			if gOld != nil {
+				defer gOld.Release()
+			}
+			if err != nil {
+				return progressResult{err: err}
+			}
+			if gOld == nil {
+				return progressResult{err: fmt.Errorf("Go old parse returned no tree")}
+			}
+			gOld.Edit(g.InputEdit{StartByte: 3, OldEndByte: 5, NewEndByte: 3, StartPoint: g.Point{Row: sr, Column: sc}, OldEndPoint: g.Point{Row: oer, Column: oec}, NewEndPoint: g.Point{Row: ner, Column: nec}})
+			var calls []progressCall
+			p.SetProgressCallback(func(s g.ParseState) bool {
+				calls = append(calls, progressCall{offset: s.CurrentByteOffset, hasError: s.HasError})
+				return false
+			})
+			_, freshBeforeReparse, incrBeforeReparse := bind.RouteCounters()
+			goParses++
+			gNew, err := p.ParseIncremental(newSrc, gOld)
+			_, freshAfterReparse, incrAfterReparse := bind.RouteCounters()
+			reparseFreshDelta = freshAfterReparse - freshBeforeReparse
+			reparseIncrDelta = incrAfterReparse - incrBeforeReparse
+			if gNew != nil {
+				gNew.Release()
+			}
+			if err != nil {
+				return progressResult{calls: calls, err: err}
+			}
+			return progressResult{calls: calls}
+		}
+
+		deadline := time.After(60 * time.Second)
+		runIncr := func(side string, fn func() progressResult) progressResult {
+			done := make(chan progressResult, 1)
+			go func() { done <- fn() }()
+			select {
+			case r := <-done:
+				if r.err != nil {
+					t.Fatalf("incremental_err_reuse_reparse %s: %v", side, r.err)
+				}
+				return r
+			case <-deadline:
+				t.Fatalf("incremental_err_reuse_reparse %s: exceeded 60s deadline", side)
+				return progressResult{}
+			}
+		}
+		cRes := runIncr("C", runCIncr)
+		goRes := runIncr("Go", runGoIncr)
+		cCalls, goCalls := cRes.calls, goRes.calls
+
+		// The reparse must have been served by the core as an
+		// incremental reuse, not as a fresh fallback.
+		if reparseIncrDelta != 1 {
+			t.Errorf("incremental_err_reuse_reparse: reparse was not served by the core with reuse (servedIncr delta=%d, servedFresh delta=%d, want servedIncr delta=1)", reparseIncrDelta, reparseFreshDelta)
+		}
+
+		// In newSrc the retained damage is the stray '}' at byte 4, so
+		// dmgEnd is 5. A Go sample is decided as in the fresh families
+		// (bracketing C samples on the same side of the damage window
+		// that agree on the flag), but only samples after dmgEnd+w are
+		// considered: at or before that offset the two sides may poll
+		// different stack versions. There is deliberately no tail
+		// exclusion here, unlike the fresh families: the EOF polls at
+		// offset 307 are decided (their bracketing C sample at 307
+		// agrees with itself) and are part of what catches the defect.
+		const dmgEnd = 5
+		var cKept []progressCall
+		for _, c := range cCalls {
+			if int(c.offset) > dmgEnd+w {
+				cKept = append(cKept, c)
+			}
+		}
+		decided, decidedFalse, mismatches := 0, 0, 0
+		var mismatchLines []string
+		for _, gc := range goCalls {
+			x := int(gc.offset)
+			if x <= dmgEnd+w {
+				continue
+			}
+			c1, c2 := -1, -1
+			for i, c := range cKept {
+				if int(c.offset) <= x {
+					c1 = i
+				}
+				if c2 < 0 && int(c.offset) >= x {
+					c2 = i
+				}
+			}
+			if c1 < 0 || c2 < 0 {
+				continue
+			}
+			cFlag := cKept[c1].hasError
+			if cKept[c2].hasError != cFlag {
+				continue
+			}
+			decided++
+			if !cFlag && !gc.hasError {
+				decidedFalse++
+			}
+			if gc.hasError != cFlag {
+				mismatches++
+				if len(mismatchLines) < 10 {
+					mismatchLines = append(mismatchLines, fmt.Sprintf("offset=%d go=%t c=%t (c samples at %d and %d)", x, gc.hasError, cFlag, cKept[c1].offset, cKept[c2].offset))
+				}
+			}
+		}
+
+		fmt.Printf("CCOREPROGRESS family=incremental_err_reuse_reparse c_samples=%d go_samples=%d decided=%d decided_false=%d mismatches=%d reparse_fresh_delta=%d reparse_incr_delta=%d\n", len(cCalls), len(goCalls), decided, decidedFalse, mismatches, reparseFreshDelta, reparseIncrDelta)
+
+		if mismatches > 0 {
+			t.Errorf("incremental_err_reuse_reparse: has_error differs at %d decided sample(s) (first %d): %s", mismatches, len(mismatchLines), strings.Join(mismatchLines, "; "))
+		}
+		if decided < 4 {
+			t.Errorf("incremental_err_reuse_reparse: decided too few samples (%d, want at least 4)", decided)
+		}
+		if decidedFalse < 1 {
+			t.Errorf("incremental_err_reuse_reparse: no decided sample where both sides report false (%d, want at least 1)", decidedFalse)
+		}
+	})
+
+	// NIT-2: every Go parse this test made (the fresh sweeps, the
+	// stray_closer_first parse, and the old-tree parse plus the
+	// incremental reparse above) must have been served by the core,
+	// with no new declines.
+	declinesAfter, freshAfter, incrAfter := bind.RouteCounters()
+	declinesAfterTotal := int64(0)
+	for _, count := range declinesAfter {
+		declinesAfterTotal += count
+	}
+	served := (freshAfter - freshBefore) + (incrAfter - incrBefore)
+	if served != int64(goParses) || declinesAfterTotal != declinesBeforeTotal {
+		t.Errorf("core served %d of %d Go parses (servedFresh delta=%d servedIncr delta=%d declines delta=%d); every Go parse in this test must be core-served", served, goParses, freshAfter-freshBefore, incrAfter-incrBefore, declinesAfterTotal-declinesBeforeTotal)
+	}
 }

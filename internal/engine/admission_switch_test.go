@@ -6380,9 +6380,14 @@ func TestCcoreProgressCallback(t *testing.T) {
 
 	t.Run("HasError follows C", func(t *testing.T) {
 		// C/parser.c:1473-1481 recomputes self->has_error only at the end of
-		// ts_parser__recover: it is true only when EVERY stack version is in
-		// error, and false as soon as one healthy version exists. C/parser.c:1588
-		// passes that flag to the progress callback (parse_state.has_error).
+		// ts_parser__recover, after that recovery has pushed a skipped token:
+		// the flag is then true only when EVERY stack version is in error, and
+		// false when at least one version is not in error. The early returns in
+		// ts_parser__recover (C/parser.c:1380, C/parser.c:1391, C/parser.c:1400
+		// and C/parser.c:1411) leave self->has_error unchanged, so it holds the
+		// value from the end of the last recovery that pushed a skipped token.
+		// C/parser.c:1588 passes that flag to the progress callback
+		// (parse_state.has_error).
 		// C polls about every 100 operations, so after one stray closer the
 		// flag is back to false long before the first callback once the next
 		// token recovers; expecting a LATER callback to report HasError was
@@ -6410,9 +6415,9 @@ func TestCcoreProgressCallback(t *testing.T) {
 				t.Fatalf("single stray closer: callback at offset %d reported HasError after 200 bytes; want false once a healthy version exists (C/parser.c:1473-1481, :1588); calls=%v", s.CurrentByteOffset, calls)
 			}
 		}
-		// (ii) 300 stray closers: while every version is still in error inside
-		// the run, a callback does report HasError (observed in the Go core:
-		// offsets 99, 199 and 299 with HasError=true). Assert that witness.
+		// (ii) 300 stray closers: a callback inside the run reports HasError
+		// (observed in the Go core: offsets 99, 199 and 299 with
+		// HasError=true). Assert that witness.
 		many := append([]byte(strings.Repeat("}", 300)+"\n"), src...)
 		var calls2 []gts.ParseState
 		p2 := ccoreRouteParser(lang)

@@ -492,6 +492,9 @@ func (p *Parser) resolveDeferredSkip(selected Handle, entry *ActionEntry) {
 	if selected&^parseStateBits == h.lookaheadWhenPaused&^parseStateBits &&
 		p.parseState(selected) == p.nodes[p.heads[1].node].state && ordinaryRecoveryShift(entry) {
 		h.status, h.lookaheadWhenPaused = headDominated, 0
+		// Neither head changes between deferral and resolution, so this
+		// recompute repeats the value set at deferral; keep it so every
+		// path that marks a head dominated recomputes in the same way.
 		p.recomputeHasError()
 		return
 	}

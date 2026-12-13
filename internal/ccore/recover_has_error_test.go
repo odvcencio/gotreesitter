@@ -91,3 +91,164 @@ func TestRecoverFastSkipRecomputesHasErrorForProgress(t *testing.T) {
 		t.Fatalf("last progress callback hasError=true, want false (calls=%d, values=%v)", len(progressValues), progressValues)
 	}
 }
+
+// TestRecoverDeferredSkipRecomputesHasErrorForProgress pins the recompute
+// on the deferred fast path in recover (headAwaitingSkip), which only runs
+// when reusing an old tree. C/parser.c:1466-1481 pushes the skipped token
+// and recomputes has_error in the same call, so the flag must already be
+// false while the skip is deferred, before the sibling lexes and resolves
+// it. The old source is "[1nul\n}\n" + ",2"*150 + "]" and the edit
+// deletes bytes [3,5) ("ul"), giving "[1n\n}\n" + ",2"*150 + "]".
+// C reports hasError=false at all four progress callbacks for this input,
+// so every Go callback must too. No progress poll in this input falls
+// between a deferral and its resolution (which recomputes again at
+// resolveDeferredSkip), so the callbacks alone cannot pin the
+// deferral-time recompute; the logger hook below also records p.hasError
+// at the deferral moment, which is the value the sibling advance's poll
+// would read in that same advance.
+func TestRecoverDeferredSkipRecomputesHasErrorForProgress(t *testing.T) {
+	tables := loadJSONTestTables(t)
+	oldSrc := []byte("[1nul\n}\n" + strings.Repeat(",2", 150) + "]")
+	newSrc := append(append([]byte{}, oldSrc[:3]...), oldSrc[5:]...)
+
+	p, err := NewParser(Config{Tables: tables})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldTree, stop := p.Parse(oldSrc)
+	if stop != "" || oldTree == nil {
+		t.Fatalf("parse of old source failed: stop=%q tree=%v", stop, oldTree)
+	}
+	defer oldTree.Release()
+	oldTree.Edit(Edit{
+		StartByte: 3, OldEndByte: 5, NewEndByte: 3,
+		StartRow: 0, StartCol: 3, OldEndRow: 0, OldEndCol: 5, NewEndRow: 0, NewEndCol: 3,
+	})
+
+	// The deferred head is observable at the sibling's "process version"
+	// log line, before the sibling lexes and resolves the deferral: the
+	// same logger hook the dominated-path test above uses.
+	sawDeferredSkip := false
+	var hasErrorAtDeferredSkip []bool
+	type progressCall struct {
+		offset   uint32
+		hasError bool
+	}
+	var progressValues []progressCall
+	p.SetLogger(func(string) {
+		for i := range p.heads {
+			if p.heads[i].status == headAwaitingSkip {
+				sawDeferredSkip = true
+				hasErrorAtDeferredSkip = append(hasErrorAtDeferredSkip, p.hasError)
+				break
+			}
+		}
+	})
+	p.SetProgress(func(offset uint32, hasError bool) bool {
+		progressValues = append(progressValues, progressCall{offset: offset, hasError: hasError})
+		return false
+	})
+
+	type parseResult struct {
+		tree *Tree
+		stop string
+	}
+	done := make(chan parseResult, 1)
+	go func() {
+		tree, stop := p.ParseWith(newSrc, oldTree)
+		done <- parseResult{tree: tree, stop: stop}
+	}()
+	var tree *Tree
+	var stop2 string
+	select {
+	case result := <-done:
+		tree, stop2 = result.tree, result.stop
+	case <-time.After(20 * time.Second):
+		t.Fatalf("incremental reparse did not finish within 20 seconds (progress callbacks so far: %d)", len(progressValues))
+	}
+	if stop2 != "" || tree == nil {
+		t.Fatalf("incremental reparse failed: stop=%q tree=%v", stop2, tree)
+	}
+	defer tree.Release()
+
+	if !sawDeferredSkip {
+		t.Fatalf("deferred skip path did not run (no headAwaitingSkip head observed, progress callbacks=%d, values=%v)", len(progressValues), progressValues)
+	}
+	if len(progressValues) == 0 {
+		t.Fatalf("progress callback never ran during incremental reparse")
+	}
+	for _, hasError := range hasErrorAtDeferredSkip {
+		if hasError {
+			t.Fatalf("hasError=true while a head was headAwaitingSkip, want false at deferral (values=%v, progress=%v)", hasErrorAtDeferredSkip, progressValues)
+		}
+	}
+	for _, call := range progressValues {
+		if call.hasError {
+			t.Fatalf("progress callback hasError=true at offset %d, want all false (calls=%d, values=%v)", call.offset, len(progressValues), progressValues)
+		}
+	}
+}
+
+// TestRecoverHasErrorCleanAndEmptyInputs covers the inputs the fast-skip
+// test above does not: empty input (recovery never runs and both C and Go
+// make zero progress callbacks, so only completion within the deadline is
+// asserted) and clean input without a final newline (every recorded
+// hasError must be false).
+func TestRecoverHasErrorCleanAndEmptyInputs(t *testing.T) {
+	tables := loadJSONTestTables(t)
+	cases := []struct {
+		name            string
+		src             []byte
+		requireCallback bool
+	}{
+		{name: "empty", src: []byte{}, requireCallback: false},
+		{name: "clean_without_final_newline", src: []byte("[" + strings.Repeat("1,", 400) + "1]"), requireCallback: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := NewParser(Config{Tables: tables})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var progressValues []bool
+			p.SetProgress(func(_ uint32, hasError bool) bool {
+				progressValues = append(progressValues, hasError)
+				return false
+			})
+
+			type parseResult struct {
+				tree *Tree
+				stop string
+			}
+			done := make(chan parseResult, 1)
+			go func() {
+				tree, stop := p.Parse(tc.src)
+				done <- parseResult{tree: tree, stop: stop}
+			}()
+			var tree *Tree
+			var stop string
+			select {
+			case result := <-done:
+				tree, stop = result.tree, result.stop
+			case <-time.After(20 * time.Second):
+				t.Fatalf("parse of %s did not finish within 20 seconds (progress callbacks so far: %d)", tc.name, len(progressValues))
+			}
+			if tree != nil {
+				defer tree.Release()
+			}
+			if tc.requireCallback {
+				if stop != "" || tree == nil {
+					t.Fatalf("parse failed: stop=%q tree=%v", stop, tree)
+				}
+				if len(progressValues) == 0 {
+					t.Fatalf("progress callback never ran for clean input")
+				}
+			}
+			for _, hasError := range progressValues {
+				if hasError {
+					t.Fatalf("progress callback hasError=true for %s, want all false (calls=%d, values=%v)", tc.name, len(progressValues), progressValues)
+				}
+			}
+		})
+	}
+}
