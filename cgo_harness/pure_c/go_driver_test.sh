@@ -1,0 +1,189 @@
+#!/usr/bin/env bash
+# Regression tests for the synthetic Go benchmark drivers
+# (run_go_head_to_head.sh and run_claim_suite.sh).
+#
+# Both drivers are copied into a stub tree whose `go` and pure-C benchmark
+# are fakes, so no real benchmark (or network/C-oracle work) runs. The
+# stubs record argv, cwd, and GOT_BENCH_FUNC_COUNT and emit scripted
+# benchmark rows. Assertions cover:
+#   - pure-Go benchmarks run from ./roottest/bench (not the repo root)
+#   - the CGo arm stays in the harness module on `.`
+#   - FUNC_COUNT propagates to both arms (500 default, 2000 non-default)
+#   - empty output, a missing row, a zero measurement, and a failing
+#     command are all rejected before the next arm starts
+#   - the Go and pure-C synthetic generators share prelude/function format
+set -uo pipefail
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+repo_root="$(cd "$script_dir/../.." && pwd)"
+test_root="$(mktemp -d "${TMPDIR:-/tmp}/gts-go-driver-test.XXXXXX")"
+cleanup() { rm -rf -- "$test_root"; }
+trap cleanup EXIT
+
+fail() { printf 'not ok - %s\n' "$1" >&2; exit 1; }
+pass() { printf 'ok - %s\n' "$1"; }
+
+assert_contains() {
+  grep -F -- "$1" "$2" >/dev/null || fail "expected '$1' in $2 (content: $(head -c 400 "$2" 2>/dev/null))"
+}
+assert_missing_or_empty() {
+  [[ ! -s "$1" ]] || fail "expected $1 to be absent/empty, content: $(cat "$1")"
+}
+
+stub_repo="$test_root/repo"
+stub_pure_c="$stub_repo/cgo_harness/pure_c"
+mkdir -p "$stub_pure_c" "$test_root/bin"
+cp "$script_dir/run_claim_suite.sh" "$script_dir/run_go_head_to_head.sh" "$stub_pure_c/"
+chmod +x "$stub_pure_c/run_claim_suite.sh" "$stub_pure_c/run_go_head_to_head.sh"
+
+# Fake pure-C driver: records its arguments, emits parseable ns/op rows.
+cat >"$stub_pure_c/run_go_benchmark.sh" <<'EOF'
+#!/usr/bin/env bash
+printf 'args=%s\n' "$*" >>"${FAKE_C_LOG:-/dev/null}"
+printf 'pure_c_full_ns_op=100\n'
+printf 'pure_c_inc_edit_ns_op=200\n'
+printf 'pure_c_inc_edit_random_ns_op=300\n'
+printf 'pure_c_inc_noedit_ns_op=400\n'
+EOF
+chmod +x "$stub_pure_c/run_go_benchmark.sh"
+
+# Stub go: logs cwd/env/argv, handles `go version`, emits scripted rows.
+cat >"$test_root/bin/go" <<'EOF'
+#!/usr/bin/env bash
+printf 'cwd=%s func_count=%s args=%s\n' "$PWD" "${GOT_BENCH_FUNC_COUNT:-}" "$*" >>"${GO_STUB_LOG:-/dev/null}"
+if [[ "${1:-}" == "version" ]]; then
+  echo "go version stub"
+  exit 0
+fi
+scenario="${GO_STUB_SCENARIO:-complete}"
+case "$scenario" in
+  fail)
+    echo "stub go failure" >&2
+    exit 1
+    ;;
+  empty)
+    exit 0
+    ;;
+esac
+if [[ "$*" == *"treesitter_c_bench"* ]]; then
+  names=(
+    "BenchmarkCTreeSitterGoParseFull"
+    "BenchmarkCTreeSitterGoParseIncrementalSingleByteEdit"
+    "BenchmarkCTreeSitterGoParseIncrementalRandomSingleByteEdit"
+    "BenchmarkCTreeSitterGoParseIncrementalNoEdit"
+  )
+else
+  names=(
+    "BenchmarkGoParseFull"
+    "BenchmarkGoParseIncrementalSingleByteEdit"
+    "BenchmarkGoParseIncrementalRandomSingleByteEdit"
+    "BenchmarkGoParseIncrementalNoEdit"
+  )
+fi
+for i in "${!names[@]}"; do
+  # "missing" omits the no-edit row; "zero" emits a zero full-parse row.
+  if [[ "$scenario" == "missing" && $i -eq 3 ]]; then
+    continue
+  fi
+  ns=1000
+  if [[ "$scenario" == "zero" && $i -eq 0 ]]; then
+    ns=0
+  fi
+  printf '%s-8\t%s\tns/op\t10\tB/op\t1\tallocs/op\n' "${names[$i]}" "$ns"
+done
+EOF
+chmod +x "$test_root/bin/go"
+export PATH="$test_root/bin:$PATH"
+
+GO_STUB_LOG="$test_root/go.log"
+FAKE_C_LOG="$test_root/c.log"
+export GO_STUB_LOG FAKE_C_LOG
+reset_logs() {
+  rm -f "$GO_STUB_LOG" "$FAKE_C_LOG"
+  : >"$GO_STUB_LOG"
+  : >"$FAKE_C_LOG"
+}
+bench_invocations() {
+  grep -c 'args=test ' "$GO_STUB_LOG" || true
+}
+
+# --- run_go_head_to_head.sh --------------------------------------------------
+head_driver="$stub_pure_c/run_go_head_to_head.sh"
+
+reset_logs
+GO_STUB_SCENARIO=complete bash "$head_driver" 2000 >"$test_root/head2000.out" 2>"$test_root/head2000.err" \
+  || fail "head-to-head complete/2000 exited non-zero: $(cat "$test_root/head2000.err")"
+assert_contains "args=test ./roottest/bench" "$GO_STUB_LOG"
+assert_contains "func_count=2000" "$GO_STUB_LOG"
+assert_contains "args=2000 " "$FAKE_C_LOG"
+assert_contains "BenchmarkGoParseFull-8" "$test_root/head2000.out"
+assert_contains "BenchmarkGoParseIncrementalNoEdit-8" "$test_root/head2000.out"
+pass 'head-to-head runs ./roottest/bench and propagates 2000 functions to Go and C arms'
+
+reset_logs
+GO_STUB_SCENARIO=complete bash "$head_driver" >"$test_root/head500.out" 2>"$test_root/head500.err" \
+  || fail "head-to-head complete/default exited non-zero: $(cat "$test_root/head500.err")"
+assert_contains "func_count=500" "$GO_STUB_LOG"
+assert_contains "args=500 " "$FAKE_C_LOG"
+pass 'head-to-head propagates the 500-function default to both arms'
+
+for scenario in empty missing zero fail; do
+  reset_logs
+  if GO_STUB_SCENARIO="$scenario" bash "$head_driver" 500 >"$test_root/head-$scenario.out" 2>"$test_root/head-$scenario.err"; then
+    fail "head-to-head accepted scenario=$scenario"
+  fi
+  assert_missing_or_empty "$FAKE_C_LOG"
+  case "$scenario" in
+    empty|zero) assert_contains "BenchmarkGoParseFull" "$test_root/head-$scenario.err" ;;
+    missing) assert_contains "BenchmarkGoParseIncrementalNoEdit" "$test_root/head-$scenario.err" ;;
+    fail) assert_contains "failed" "$test_root/head-$scenario.err" ;;
+  esac
+  pass "head-to-head rejects $scenario Go output before the C arm"
+done
+
+# --- run_claim_suite.sh --------------------------------------------------------
+claim_driver="$stub_pure_c/run_claim_suite.sh"
+
+reset_logs
+claim_out="$test_root/claim2000"
+if ! RUNS=1 SIZES=2000 OUT_DIR="$claim_out" GO_STUB_SCENARIO=complete bash "$claim_driver" >"$test_root/claim2000.out" 2>"$test_root/claim2000.err"; then
+  fail "claim suite complete/2000 exited non-zero: $(cat "$test_root/claim2000.err")"
+fi
+assert_contains "args=test ./roottest/bench" "$GO_STUB_LOG"
+assert_contains "func_count=2000" "$GO_STUB_LOG"
+assert_contains "treesitter_c_bench" "$GO_STUB_LOG"
+assert_contains "cwd=$stub_repo/cgo_harness" "$GO_STUB_LOG"
+assert_contains "args=2000 " "$FAKE_C_LOG"
+data_tsv="$(find "$claim_out" -name data.tsv | head -n1)"
+[[ -n "$data_tsv" && -f "$data_tsv" ]] || fail "claim suite produced no data.tsv under $claim_out"
+assert_contains "gotreesitter" "$data_tsv"
+assert_contains "inc_noedit" "$data_tsv"
+pass 'claim suite runs ./roottest/bench, keeps the harness CGo arm, and propagates 2000'
+
+for scenario in empty missing zero fail; do
+  reset_logs
+  claim_out="$test_root/claim-$scenario"
+  if RUNS=1 SIZES=500 OUT_DIR="$claim_out" GO_STUB_SCENARIO="$scenario" bash "$claim_driver" >"$test_root/claim-$scenario.out" 2>"$test_root/claim-$scenario.err"; then
+    fail "claim suite accepted scenario=$scenario"
+  fi
+  assert_missing_or_empty "$FAKE_C_LOG"
+  [[ "$(bench_invocations)" == "1" ]] \
+    || fail "claim suite scenario=$scenario ran $(bench_invocations) go test invocations, want 1 (rejected before other arms): $(cat "$GO_STUB_LOG")"
+  pass "claim suite rejects $scenario Go output before the other arms"
+done
+
+# --- Synthetic generator identity ----------------------------------------------
+go_gen="$repo_root/roottest/bench/benchmark_test.go"
+c_gen="$script_dir/go_benchmark.c"
+for needle in 'package main' 'func f%d() int { v := %d; return v }'; do
+  assert_contains "$needle" "$go_gen"
+  assert_contains "$needle" "$c_gen"
+done
+# The exact prelude escapes must match across the two generators.
+assert_contains 'package main\n\n' "$go_gen"
+assert_contains 'package main\n\n' "$c_gen"
+assert_contains 'return v }\n' "$go_gen"
+assert_contains 'return v }\n' "$c_gen"
+pass 'Go and pure-C synthetic generators share package prelude and function format'
+
+echo "PASS: go_driver_test.sh"

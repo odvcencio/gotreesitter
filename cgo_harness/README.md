@@ -763,15 +763,22 @@ go test . -tags treesitter_c_bench \
   -run '^TestCOracleStaticDeepParity$' -count=1 -v
 ```
 
-The publication driver `pure_c/run_canonical_go_full_parse.sh` still builds
-the root package, which no longer holds `BenchmarkGoParseWarmRealDFA`; it
-does not run until it targets `./roottest/bench`.
+The publication driver `pure_c/run_canonical_go_full_parse.sh` builds
+`./roottest/bench` and runs `BenchmarkGoParseWarmRealDFA` on the locked
+fixtures, with `GOMAXPROCS=1`. It cannot yet produce a receipt:
+`BenchmarkGoParseWarmRealDFA` does not report `multi_iters/op`, so the
+driver stops early in preflight, before C-oracle, calibration, and
+sampling work, with a `publication blocked` message naming the missing
+metric.
 
 ## Run Go Head-to-Head Comparison
 
 `./pure_c/run_go_head_to_head.sh` runs a `gotreesitter` Go lane and a pure-C
-runtime lane (no cgo). Its Go lane targets the root package and produces no
-results until it uses `./roottest/bench`.
+runtime lane (no cgo). Its Go lane runs `BenchmarkGoParseFull`,
+`BenchmarkGoParseIncrementalSingleByteEdit`,
+`BenchmarkGoParseIncrementalRandomSingleByteEdit`, and
+`BenchmarkGoParseIncrementalNoEdit` from `./roottest/bench`, with
+`GOT_BENCH_FUNC_COUNT` set from its first argument (default 500).
 
 ## Run Multi-Language Head-to-Head Matrix
 
@@ -790,5 +797,9 @@ This runs:
 `./pure_c/run_claim_suite.sh` repeats benchmarks for `gotreesitter` (pure Go),
 the C runtime through cgo, and the C runtime compiled directly with GCC, and
 writes a median-based `report.md` (set `RUNS` and `SIZES` to change the
-repetitions and sizes). Its pure-Go lane targets the root package and produces
-no results until it uses `./roottest/bench`; the cgo and pure-C lanes run.
+repetitions and sizes, and `OUT_DIR` for the output root). Its pure-Go lane
+runs `BenchmarkGoParseFull`, `BenchmarkGoParseIncrementalSingleByteEdit`,
+`BenchmarkGoParseIncrementalRandomSingleByteEdit`, and
+`BenchmarkGoParseIncrementalNoEdit` from `./roottest/bench`, with
+`GOT_BENCH_FUNC_COUNT` set to each size; the cgo lane stays in `cgo_harness`
+(`go test .`).
