@@ -26,6 +26,7 @@ var parityGateDiagnosticExceptions = map[string]string{
 	"TestParityJavaScriptAutomaticSemicolonBeforeTrailingComment":         "reaches runParityCase via runWitnessSet in witness_table_test.go (outside FU-PARITY owned files); switch runWitnessSet to the required runner when that file is in lane scope",
 	"TestParityQueryMatchOrderGuard":                                      "reaches parityReferenceSkipReason via exactQueryMatchesGoAndC in parity_query_exact_test.go (outside FU-PARITY owned files); switch that helper to required-mode handling when that file is in lane scope",
 	"TestParityHighlightAllGrammars":                                      "exhaustive all-grammars tier is diagnostic by design for non-curated languages",
+	"TestCuratedParityRequiresOracle":                                     "unit test of parityReferenceSkipReason's classification: it asserts the helper's result and never skips on it",
 	"TestParityKnownDegradedStructuralStillDiverges":                      "skip-list audit: a classified C load failure for an already-degraded entry is skip-eligible",
 	"TestParityQuerySemantics":                                            "per-language breadth probe: classified C load/SetLanguage failures skip that language",
 	"TestParityRecoveryBoard":                                             "per-language breadth board: classified C load/SetLanguage failures skip that language",
