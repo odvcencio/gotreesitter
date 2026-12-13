@@ -113,6 +113,10 @@ type overlayNodeState struct {
 	startPoint   Point
 	endPoint     Point
 	dirty        bool
+	// isFirstChild records whether this node is its parent's first
+	// child; the root (which has no parent) is treated as reached, so
+	// it also carries this flag. See editHitsPadding.
+	isFirstChild bool
 	dependsOnCol bool
 	hasError     bool
 	isMissing    bool
@@ -151,8 +155,26 @@ func (s *overlayNodeState) lookaheadBytes() uint32 {
 	return s.store.LookaheadBytes(s.handle)
 }
 
+// editHitsPadding reports whether an edit with OldEndByte <= s.startByte
+// still reaches s through its padding. C/subtree.c:793-796 stops before a
+// child whose padded start (child_left) is after the edit's old end, or
+// equals the old end while the child's total size (padding plus size) is
+// non-zero and it is not the first child (i > 0). So s is reached when its
+// padded start is before the old end, or equals the old end and s is the
+// first child or has zero total size. C does not look at edit.StartByte
+// here, so an edit starting in the previous token and ending inside the
+// padding reaches s. The column rules in the same C condition are handled
+// separately (editColumnRule); the root is always processed by C, and its
+// isFirstChild flag is set at creation to record that.
 func (s *overlayNodeState) editHitsPadding(edit InputEdit) bool {
-	return s.padStartByte < s.startByte && edit.StartByte >= s.padStartByte && edit.OldEndByte <= s.startByte
+	if edit.OldEndByte > s.startByte {
+		return false
+	}
+	if s.padStartByte < edit.OldEndByte {
+		return true
+	}
+	return s.padStartByte == edit.OldEndByte &&
+		(s.isFirstChild || s.endByte == s.padStartByte)
 }
 
 func (s *overlayNodeState) shift(edit InputEdit, byteDelta, rowDelta int64) {
@@ -440,6 +462,7 @@ func (o *treeOwner) baseOverlayNodeState(c ccore.Node, isRoot bool) *overlayNode
 		startPoint:   rng.StartPoint,
 		endPoint:     rng.EndPoint,
 		dirty:        o.rd.HasChanges(c),
+		isFirstChild: isRoot,
 		dependsOnCol: o.rd.S.DependsOnColumn(c.H),
 		hasError:     hasErr,
 		isMissing:    o.rd.Missing(c),
@@ -835,6 +858,7 @@ func (o *treeOwner) overlayChildrenAtLocked(ov *treeEditOverlay, pVal ccore.Node
 		kids := make([]*overlayNodeState, len(rawKids))
 		for i := range rawKids {
 			kids[i] = o.baseOverlayNodeState(rawKids[i], false)
+			kids[i].isFirstChild = i == 0
 		}
 		pState.kids = kids
 		pState.kidsBuilt = true
@@ -2661,42 +2685,47 @@ func (t *Tree) SourceUTF16() []uint16 {
 
 // UTF16OffsetForByte converts a parser UTF-8 byte offset to a UTF-16 code-unit offset.
 func (t *Tree) UTF16OffsetForByte(offset uint32) (uint32, bool) {
-	if t == nil || t.utf16Map == nil {
+	sourceMap := t.utf16CurrentMap()
+	if sourceMap == nil {
 		return 0, false
 	}
-	return t.utf16Map.byteToUTF16Unit(offset)
+	return sourceMap.byteToUTF16Unit(offset)
 }
 
 // UTF8ByteForUTF16Offset converts a UTF-16 code-unit offset to a UTF-8 byte offset.
 func (t *Tree) UTF8ByteForUTF16Offset(offset uint32) (uint32, bool) {
-	if t == nil || t.utf16Map == nil {
+	sourceMap := t.utf16CurrentMap()
+	if sourceMap == nil {
 		return 0, false
 	}
-	return t.utf16Map.utf16UnitToByte(offset)
+	return sourceMap.utf16UnitToByte(offset)
 }
 
 // UTF16PointForByte converts a parser UTF-8 byte offset to a UTF-16 point.
 func (t *Tree) UTF16PointForByte(offset uint32) (Point, bool) {
-	if t == nil || t.utf16Map == nil {
+	sourceMap := t.utf16CurrentMap()
+	if sourceMap == nil {
 		return Point{}, false
 	}
-	return t.utf16Map.pointForByte(offset)
+	return sourceMap.pointForByte(offset)
 }
 
 // UTF16RangeForNode returns a node range in UTF-16 code-unit coordinates.
 func (t *Tree) UTF16RangeForNode(n *Node) (UTF16Range, bool) {
-	if t == nil || t.utf16Map == nil {
+	sourceMap := t.utf16CurrentMap()
+	if sourceMap == nil {
 		return UTF16Range{}, false
 	}
-	return t.utf16Map.rangeForNode(n)
+	return sourceMap.rangeForNode(n)
 }
 
 // UTF16RangeForByteRange converts a canonical UTF-8 byte range into UTF-16 code-unit coordinates.
 func (t *Tree) UTF16RangeForByteRange(startByte, endByte uint32) (UTF16Range, bool) {
-	if t == nil || t.utf16Map == nil {
+	sourceMap := t.utf16CurrentMap()
+	if sourceMap == nil {
 		return UTF16Range{}, false
 	}
-	return t.utf16Map.rangeForByteRange(startByte, endByte)
+	return sourceMap.rangeForByteRange(startByte, endByte)
 }
 
 // UTF16RangeForRange converts a canonical UTF-8 Range into UTF-16 code-unit coordinates.
@@ -2705,14 +2734,18 @@ func (t *Tree) UTF16RangeForRange(r Range) (UTF16Range, bool) {
 }
 
 func (t *Tree) descendantForUTF16Range(startCodeUnit, endCodeUnit uint32, namedOnly bool) *Node {
-	if t == nil || t.utf16Map == nil || t.root == nil || endCodeUnit < startCodeUnit {
+	if t == nil || t.root == nil || endCodeUnit < startCodeUnit {
 		return nil
 	}
-	startByte, ok := t.utf16Map.utf16UnitToByte(startCodeUnit)
+	sourceMap := t.utf16CurrentMap()
+	if sourceMap == nil {
+		return nil
+	}
+	startByte, ok := sourceMap.utf16UnitToByte(startCodeUnit)
 	if !ok {
 		return nil
 	}
-	endByte, ok := t.utf16Map.utf16UnitToByte(endCodeUnit)
+	endByte, ok := sourceMap.utf16UnitToByte(endCodeUnit)
 	if !ok {
 		return nil
 	}
@@ -2730,12 +2763,20 @@ func (t *Tree) NamedDescendantForUTF16Range(startCodeUnit, endCodeUnit uint32) *
 }
 
 // UTF16SourceForNode returns the original UTF-16 code units covered by n.
+// It slices only a flat source stored on the current-document map: a
+// layered map published by EditUTF16 retains no flat source (only its
+// base and inserted segment), so it fails closed instead of slicing
+// the pre-edit source with post-edit coordinates.
 func (t *Tree) UTF16SourceForNode(n *Node) ([]uint16, bool) {
-	rng, ok := t.UTF16RangeForNode(n)
+	sourceMap := t.utf16CurrentMap()
+	if sourceMap == nil || t.sourceEncoding != InputEncodingUTF16 || sourceMap.isLayered() {
+		return nil, false
+	}
+	rng, ok := sourceMap.rangeForNode(n)
 	if !ok || rng.EndCodeUnit < rng.StartCodeUnit {
 		return nil, false
 	}
-	source := t.SourceUTF16()
+	source := sourceMap.source
 	if uint64(rng.EndCodeUnit) > uint64(len(source)) {
 		return nil, false
 	}
@@ -2982,6 +3023,14 @@ type InputEdit struct {
 	StartPoint  Point
 	OldEndPoint Point
 	NewEndPoint Point
+}
+
+// utf16CurrentMap returns the map for the current document, or nil when the tree has none or it is stale.
+func (t *Tree) utf16CurrentMap() *utf16SourceMap {
+	if t == nil || t.utf16Map == nil || t.utf16Map.currentStale {
+		return nil
+	}
+	return t.utf16EditSourceMap()
 }
 
 // utf16EditSourceMap returns the map for the current (post-edit)

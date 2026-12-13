@@ -102,6 +102,15 @@ type languageChildAnalysis struct {
 	// canonicalized to its public named symbol.
 	reducesByState [][]stateReduce
 
+	// namedExtras holds the public named symbols that occur as extra
+	// terminal shifts (e.g. comment). Extras may appear as a child of any
+	// parent, so legalNamedChildrenLocked adds them to every child set.
+	// It is written only while the analysis is being built, before the
+	// analysis is published, and it is read only under mu, in
+	// legalNamedChildrenLocked (which legalNamedChildren calls with mu
+	// held; the recursion for hidden symbols stays under the same lock).
+	namedExtras map[Symbol]bool
+
 	ok bool // false if the tables could not be walked; always fail closed
 
 	mu    sync.Mutex
@@ -170,6 +179,7 @@ func buildLanguageChildAnalysis(lang *Language) *languageChildAnalysis {
 
 	predecessors := make([][]childEdge, totalStates)
 	reducesByState := make([][]stateReduce, totalStates)
+	namedExtras := make(map[Symbol]bool)
 
 	symbolCount := int(lang.symbolCount())
 	if symbolCount < len(lang.symbolNames()) {
@@ -202,7 +212,7 @@ func buildLanguageChildAnalysis(lang *Language) *languageChildAnalysis {
 			if idx == 0 {
 				continue
 			}
-			recordTerminalActions(lang, predecessors, reducesByState, state, sym, idx, totalStates)
+			recordTerminalActions(lang, predecessors, reducesByState, namedExtras, state, sym, idx, totalStates)
 		}
 		for sym32 := lang.tokenCount(); sym32 < uint32(symbolCount); sym32++ {
 			sym := Symbol(sym32)
@@ -232,17 +242,29 @@ func buildLanguageChildAnalysis(lang *Language) *languageChildAnalysis {
 
 	a.predecessors = predecessors
 	a.reducesByState = reducesByState
+	a.namedExtras = namedExtras
 	a.ok = true
 	return a
 }
 
-func recordTerminalActions(lang *Language, predecessors [][]childEdge, reducesByState [][]stateReduce, state StateID, sym Symbol, idx uint16, totalStates int) {
+func recordTerminalActions(lang *Language, predecessors [][]childEdge, reducesByState [][]stateReduce, namedExtras map[Symbol]bool, state StateID, sym Symbol, idx uint16, totalStates int) {
 	if int(idx) >= len(lang.parseActions()) {
 		return
 	}
 	for _, act := range lang.parseActions()[idx].Actions {
 		switch act.Type {
 		case ParseActionShift:
+			if act.Extra {
+				// C/query.c:1431,1806 skip extra shifts: they do not
+				// advance the child index and, encoded with State=0,
+				// must not be filed as ordinary predecessor edges.
+				// Record named extras instead so they can be treated
+				// as legal children of any parent.
+				if meta, known := symbolMetaFor(lang, sym); known && meta.Named {
+					namedExtras[lang.PublicSymbolForNamedness(sym, true)] = true
+				}
+				continue
+			}
 			if int(act.State) < totalStates {
 				predecessors[act.State] = append(predecessors[act.State], childEdge{from: state, sym: sym})
 			}
@@ -454,6 +476,11 @@ func (a *languageChildAnalysis) legalNamedChildrenLocked(parent Symbol, depth in
 		if hLow < low {
 			low = hLow
 		}
+	}
+
+	// Named extras (e.g. comment) may appear under any parent.
+	for sym := range a.namedExtras {
+		children[sym] = true
 	}
 
 	if low < order {

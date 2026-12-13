@@ -367,7 +367,7 @@ func (tg *Tagger) tagTreeCore(tree *Tree) ([]Tag, bool) {
 			for _, c := range nm.Captures {
 				caps = append(caps, queryValueCapture[ccore.Node]{
 					captureName: cq.CaptureNameForID(uint32(c.Index)),
-					Node: c.Node,
+					Node:        c.Node,
 				})
 			}
 			if len(caps) > maxCoreCaps {
@@ -391,7 +391,7 @@ func (tg *Tagger) tagTreeCore(tree *Tree) ([]Tag, bool) {
 				}
 			}
 			if tag.Kind != "" && tag.SymbolName == "" {
-				if tag.Range.EndByte >= tag.Range.StartByte && int(tag.Range.EndByte) <= len(source) {
+				if tag.Range.StartByte <= tag.Range.EndByte && uint64(tag.Range.EndByte) <= uint64(len(source)) {
 					tag.SymbolName = string(source[tag.Range.StartByte:tag.Range.EndByte])
 				}
 				tag.NameRange = tag.Range
@@ -449,7 +449,9 @@ func (tg *Tagger) extractTag(m QueryMatch, source []byte) Tag {
 		}
 	}
 	if tag.Kind != "" && tag.SymbolName == "" {
-		tag.SymbolName = string(source[tag.Range.StartByte:tag.Range.EndByte])
+		if tag.Range.StartByte <= tag.Range.EndByte && uint64(tag.Range.EndByte) <= uint64(len(source)) {
+			tag.SymbolName = string(source[tag.Range.StartByte:tag.Range.EndByte])
+		}
 		tag.NameRange = tag.Range
 	}
 	return tag

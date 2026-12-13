@@ -2513,6 +2513,7 @@ jobs:
             "eof|TestSupersededEOFNewlineWitnessesMatchPinnedC|cgo treesitter_c_parity"
             "real-samples|TestSupersededRealSampleMatchesPinnedC|cgo treesitter_c_parity"
             "cpp-certified-core|TestCcoreCppConstevalAndSkippedBytesMatchPinnedC|cgo treesitter_c_parity gts_ccore_test_certify"
+            "overlay-padding-edits|TestCcoreRouteOverlayPaddingEditsMatchC|cgo treesitter_c_parity gts_ccore_test_certify"
           )
           for entry in "${witnesses[@]}"; do
             IFS='|' read -r label test tags <<<"$entry"

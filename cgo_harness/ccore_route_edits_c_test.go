@@ -16,6 +16,7 @@ import (
 
 	g "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
 	"github.com/odvcencio/gotreesitter/internal/ccore/bind/bindtest"
 	sitter "github.com/tree-sitter/go-tree-sitter"
 )
@@ -530,4 +531,247 @@ func TestCcoreKnownDifferenceDiffChangedRangesMissesBytesThatCReports(t *testing
 		t.Errorf("the route's ranges [%s] differ from C's [%s]", ccoreShowRanges(r), ccoreShowRanges(c))
 	}
 	ccoreCount("TestCcoreKnownDifferenceDiffChangedRangesMissesBytesThatCReports", "python-known-range", 1)
+}
+
+// TestCcoreRouteOverlayPaddingEditsMatchC is a C-differential for the
+// overlay padding predicate (A2-3): when a core edit is refused (or the
+// tree otherwise falls back to treeEditOverlay), editHitsPadding in
+// internal/engine/tree.go decides whether an edit ending at or before a
+// node's first byte still marks that node through its padding. C's rule
+// is C/subtree.c:781-805: a child is processed unless its padded start
+// (child_left) is after the edit's old end, or equals the old end while
+// the child is non-empty and is not the first child (plus column rules).
+// The old Go predicate also required the edit to start at or after the
+// padding start, which C does not, and it included the oldEnd ==
+// padded-start boundary C breaks on.
+//
+// Route for every case below (a-g on both inputs, plus h/i on the
+// leading-padding input): a fresh core tree is
+// parsed, its root is wrapped with NewTree, and the edit is applied with
+// Tree.Edit on the wrapper. Tree.Edit then takes its borrowed-root
+// branch -- the same fallback as a refused core edit -- sets the owner
+// broken, and calls applyOverlayEdit (includePadding=true), the only
+// entry that consults editHitsPadding. Node.Edit is deliberately not
+// used: it calls applyOverlayNodeEdit (includePadding=false), so the
+// predicate would never run and inside-padding cases would differ for
+// an unrelated reason. Each case also asserts the parse was served by
+// the core route (bind.RouteCounters), so a language that falls back to
+// the legacy engine fails here instead of comparing the wrong route.
+//
+// Shapes are relative to P (the first padding byte before the target
+// token "2", i.e. right after the "," token) and S (the token's first
+// byte): a/b start in the "," token and end inside the padding (same
+// length, growing, shrinking -- the suspected A2-3 divergence); c starts
+// and ends inside the padding; d ends exactly at S; e inserts exactly
+// at P; f inserts exactly at S; g deletes the whole padding. c/d/f/g
+// are the controls where the predicate and C should agree; e probes the
+// oldEnd == padded-start boundary for a non-first child. A third JSON
+// input starting with padding ("  [1, 2]") probes the same boundary for
+// a first child: h inserts purely at byte 0 and i replaces [0,1), so the
+// root's first child (whose padded start is 0) is reached even though
+// the old end equals its padded start. Each case compares every node's
+// HasChanges flag and byte range with C after the edit, before any
+// reparse, and fails per differing node.
+func TestCcoreRouteOverlayPaddingEditsMatchC(t *testing.T) {
+	defer ccoreRouteCertify(t)()
+
+	type padShape struct {
+		name   string
+		start  int
+		oldEnd int
+		repl   string
+	}
+	type padInput struct {
+		name     string
+		langName string
+		src      []byte
+		padStart int
+		tokStart int
+		leading  bool
+		shapes   []padShape
+	}
+	shapesFor := func(p, s int) []padShape {
+		return []padShape{
+			{name: "a_starts_in_prev_token_ends_in_padding_same_length", start: p - 1, oldEnd: p + 1, repl: ",\t"},
+			{name: "b_starts_in_prev_token_ends_in_padding_growing", start: p - 1, oldEnd: p + 1, repl: ",\t\t"},
+			{name: "b_starts_in_prev_token_ends_in_padding_shrinking", start: p - 1, oldEnd: p + 1, repl: ","},
+			{name: "c_starts_and_ends_inside_padding", start: p, oldEnd: p + 2, repl: "\t "},
+			{name: "d_ends_at_next_token_start", start: p, oldEnd: s, repl: strings.Repeat("\t", s-p)},
+			{name: "e_pure_insertion_at_padding_start", start: p, oldEnd: p, repl: " "},
+			{name: "f_pure_insertion_at_next_token_start", start: s, oldEnd: s, repl: " "},
+			{name: "g_deletion_of_whole_padding", start: p, oldEnd: s, repl: ""},
+		}
+	}
+	inputs := []padInput{
+		{name: "json", langName: "json", src: []byte("[1,   2,  3]"), padStart: 3, tokStart: 6},
+		{name: "javascript", langName: "javascript", src: []byte("foo(1,\n    2,  3)\n"), padStart: 6, tokStart: 11},
+		{name: "json_leading_padding", langName: "json", src: []byte("  [1, 2]"), padStart: 0, tokStart: 2, leading: true, shapes: []padShape{
+			{name: "h_pure_insertion_at_byte_0", start: 0, oldEnd: 0, repl: " "},
+			{name: "i_edit_first_byte", start: 0, oldEnd: 1, repl: " "},
+		}},
+	}
+	for _, in := range inputs {
+		t.Run(in.name, func(t *testing.T) {
+			src := in.src
+			if (!in.leading && in.padStart <= 0) || in.tokStart <= in.padStart || in.tokStart >= len(src) {
+				t.Fatalf("%s: bad padding setup padStart=%d tokStart=%d src=%q", in.name, in.padStart, in.tokStart, src)
+			}
+			if in.leading {
+				if src[in.tokStart] != '[' {
+					t.Fatalf("%s: setup tokStart=%d does not point at '[': padStart=%d tokStart=%d src=%q", in.name, in.tokStart, in.padStart, in.tokStart, src)
+				}
+			} else if src[in.padStart-1] != ',' || src[in.tokStart] != '2' {
+				t.Fatalf("%s: setup indices do not bracket the padding before '2': padStart=%d tokStart=%d src=%q", in.name, in.padStart, in.tokStart, src)
+			}
+			for i := in.padStart; i < in.tokStart; i++ {
+				if src[i] != ' ' && src[i] != '\t' && src[i] != '\n' {
+					t.Fatalf("%s: byte %d of supposed padding is %q, want whitespace (src=%q)", in.name, i, src[i], src)
+				}
+			}
+			langName := in.langName
+			if langName == "" {
+				langName = in.name
+			}
+			entry := grammars.DetectLanguageByName(langName)
+			if entry == nil {
+				t.Fatalf("%s: no language by that name", langName)
+			}
+			lang := entry.Language()
+			cLang, err := ParityCLanguage(langName)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cp := sitter.NewParser()
+			defer cp.Close()
+			if err := cp.SetLanguage(cLang); err != nil {
+				t.Fatal(err)
+			}
+			gp := g.NewParser(lang)
+			checked := 0
+			shapes := in.shapes
+			if shapes == nil {
+				shapes = shapesFor(in.padStart, in.tokStart)
+			}
+			for _, sh := range shapes {
+				t.Run(sh.name, func(t *testing.T) {
+					if sh.start < 0 || sh.oldEnd < sh.start || sh.oldEnd > in.tokStart || sh.oldEnd > len(src) {
+						t.Fatalf("%s/%s: bad edit [%d,%d) repl=%q (padStart=%d tokStart=%d src=%q)", in.name, sh.name, sh.start, sh.oldEnd, sh.repl, in.padStart, in.tokStart, src)
+					}
+					switch {
+					case strings.HasPrefix(sh.name, "a_"), strings.HasPrefix(sh.name, "b_"):
+						if !(sh.start < in.padStart && sh.oldEnd > in.padStart && sh.oldEnd < in.tokStart) {
+							t.Fatalf("%s/%s: a/b shape must start in the previous token and end inside the padding, got [%d,%d) padStart=%d tokStart=%d", in.name, sh.name, sh.start, sh.oldEnd, in.padStart, in.tokStart)
+						}
+					case strings.HasPrefix(sh.name, "c_"):
+						if !(sh.start >= in.padStart && sh.oldEnd > sh.start && sh.oldEnd < in.tokStart) {
+							t.Fatalf("%s/%s: c shape must start and end inside the padding, got [%d,%d) padStart=%d tokStart=%d", in.name, sh.name, sh.start, sh.oldEnd, in.padStart, in.tokStart)
+						}
+					case strings.HasPrefix(sh.name, "d_"), strings.HasPrefix(sh.name, "g_"):
+						if !(sh.oldEnd == in.tokStart && sh.start >= in.padStart && sh.start < sh.oldEnd) {
+							t.Fatalf("%s/%s: d/g shape must end at the next token's first byte, got [%d,%d) padStart=%d tokStart=%d", in.name, sh.name, sh.start, sh.oldEnd, in.padStart, in.tokStart)
+						}
+					case strings.HasPrefix(sh.name, "e_"):
+						if !(sh.start == sh.oldEnd && sh.start == in.padStart) {
+							t.Fatalf("%s/%s: e shape must be a pure insertion at the padding start, got [%d,%d) padStart=%d", in.name, sh.name, sh.start, sh.oldEnd, in.padStart)
+						}
+					case strings.HasPrefix(sh.name, "f_"):
+						if !(sh.start == sh.oldEnd && sh.start == in.tokStart) {
+							t.Fatalf("%s/%s: f shape must be a pure insertion at the next token's first byte, got [%d,%d) tokStart=%d", in.name, sh.name, sh.start, sh.oldEnd, in.tokStart)
+						}
+					case strings.HasPrefix(sh.name, "h_"):
+						if !(sh.start == 0 && sh.oldEnd == 0 && in.leading && in.padStart == 0) {
+							t.Fatalf("%s/%s: h shape must be a pure insertion at byte 0 of a leading-padding input, got [%d,%d) padStart=%d leading=%t", in.name, sh.name, sh.start, sh.oldEnd, in.padStart, in.leading)
+						}
+					case strings.HasPrefix(sh.name, "i_"):
+						if !(sh.start == 0 && sh.oldEnd == 1 && in.leading && in.padStart == 0) {
+							t.Fatalf("%s/%s: i shape must edit [0,1) of a leading-padding input, got [%d,%d) padStart=%d leading=%t", in.name, sh.name, sh.start, sh.oldEnd, in.padStart, in.leading)
+						}
+					}
+					newSrc := make([]byte, 0, len(src)-(sh.oldEnd-sh.start)+len(sh.repl))
+					newSrc = append(newSrc, src[:sh.start]...)
+					newSrc = append(newSrc, sh.repl...)
+					newSrc = append(newSrc, src[sh.oldEnd:]...)
+					newEnd := sh.start + len(sh.repl)
+					sr, sc := ccorePointAt(src, sh.start)
+					er, ec := ccorePointAt(src, sh.oldEnd)
+					nr, nc := ccorePointAt(newSrc, newEnd)
+					e := &bindtest.Edit{
+						StartByte: uint32(sh.start), OldEndByte: uint32(sh.oldEnd), NewEndByte: uint32(newEnd),
+						StartRow: sr, StartCol: sc, OldEndRow: er, OldEndCol: ec, NewEndRow: nr, NewEndCol: nc,
+					}
+					gedit := g.InputEdit{
+						StartByte: e.StartByte, OldEndByte: e.OldEndByte, NewEndByte: e.NewEndByte,
+						StartPoint: g.Point{Row: sr, Column: sc}, OldEndPoint: g.Point{Row: er, Column: ec}, NewEndPoint: g.Point{Row: nr, Column: nc},
+					}
+					_, fresh0, incr0 := bind.RouteCounters()
+					gt, err := gp.Parse(src)
+					if err != nil || gt == nil {
+						t.Fatalf("%s/%s: Go parse: %v", in.name, sh.name, err)
+					}
+					defer gt.Release()
+					_, fresh1, incr1 := bind.RouteCounters()
+					if fresh1+incr1 <= fresh0+incr0 {
+						t.Fatalf("%s/%s: parse not served by the core route (fresh %d->%d incr %d->%d); overlay route not exercised", in.name, sh.name, fresh0, fresh1, incr0, incr1)
+					}
+					if gt.RootNode() == nil || gt.RootNode().HasError() {
+						t.Fatalf("%s/%s: setup: Go tree has an error root for %q", in.name, sh.name, src)
+					}
+					ct := cp.Parse(src, nil)
+					if ct == nil {
+						t.Fatalf("%s/%s: C parse returned nil", in.name, sh.name)
+					}
+					defer ct.Close()
+					if ct.RootNode() == nil || ct.RootNode().HasError() {
+						t.Fatalf("%s/%s: setup: C tree has an error root for %q", in.name, sh.name, src)
+					}
+					// Overlay route for this case (all shapes a-i alike):
+					// Tree.Edit on the NewTree-wrapped borrowed core root
+					// falls back to applyOverlayEdit (includePadding=true);
+					// see the route note on the test above.
+					overlayTree := g.NewTree(gt.RootNode(), src, lang)
+					defer overlayTree.Release()
+					ct.Edit(ccoreSitterEdit(e))
+					overlayTree.Edit(gedit)
+
+					nodes, flagDiffs, shapeDiffs := 0, 0, 0
+					var walk func(gn *g.Node, cn *sitter.Node, path string)
+					walk = func(gn *g.Node, cn *sitter.Node, path string) {
+						if gn == nil || cn == nil {
+							shapeDiffs++
+							t.Errorf("%s/%s %s: nil node go=%v c=%v (edit [%d,%d)->%d)", in.name, sh.name, path, gn, cn, e.StartByte, e.OldEndByte, e.NewEndByte)
+							return
+						}
+						nodes++
+						if gn.HasChanges() != cn.HasChanges() {
+							flagDiffs++
+							t.Errorf("%s/%s %s node go %q [%d,%d) c %q [%d,%d): HasChanges go=%t c=%t (edit [%d,%d)->%d newSrc=%q)", in.name, sh.name, path, gn.Type(lang), gn.StartByte(), gn.EndByte(), cn.Kind(), cn.StartByte(), cn.EndByte(), gn.HasChanges(), cn.HasChanges(), e.StartByte, e.OldEndByte, e.NewEndByte, newSrc)
+						}
+						if uint(gn.StartByte()) != cn.StartByte() || uint(gn.EndByte()) != cn.EndByte() {
+							t.Errorf("%s/%s %s node go %q [%d,%d) c %q [%d,%d): byte range differs, HasChanges go=%t c=%t (edit [%d,%d)->%d newSrc=%q)", in.name, sh.name, path, gn.Type(lang), gn.StartByte(), gn.EndByte(), cn.Kind(), cn.StartByte(), cn.EndByte(), gn.HasChanges(), cn.HasChanges(), e.StartByte, e.OldEndByte, e.NewEndByte, newSrc)
+						}
+						n := gn.ChildCount()
+						if n != int(cn.ChildCount()) {
+							shapeDiffs++
+							t.Errorf("%s/%s %s node go %q [%d,%d) c %q [%d,%d): child count go=%d c=%d HasChanges go=%t c=%t (edit [%d,%d)->%d newSrc=%q)", in.name, sh.name, path, gn.Type(lang), gn.StartByte(), gn.EndByte(), cn.Kind(), cn.StartByte(), cn.EndByte(), n, cn.ChildCount(), gn.HasChanges(), cn.HasChanges(), e.StartByte, e.OldEndByte, e.NewEndByte, newSrc)
+						} else {
+							for i := 0; i < n; i++ {
+								walk(gn.Child(i), cn.Child(uint(i)), fmt.Sprintf("%s/%d", path, i))
+							}
+						}
+					}
+					walk(overlayTree.RootNode(), ct.RootNode(), "root")
+					ccoreRequirePositive(t, in.name+"/"+sh.name+" compared nodes", nodes)
+					checked += nodes
+
+					facts := newCcoreFlagFacts()
+					ccoreFlagsGoC(facts, overlayTree.RootNode(), ct.RootNode(), e)
+					if facts.nodes != nodes || facts.aOnly+facts.bOnly != flagDiffs || facts.shapeMismatch != shapeDiffs {
+						t.Errorf("%s/%s: ccoreFlagsGoC counted nodes=%d flagDiffs=%d shapeMismatch=%d, walk counted nodes=%d flagDiffs=%d shapeDiffs=%d", in.name, sh.name, facts.nodes, facts.aOnly+facts.bOnly, facts.shapeMismatch, nodes, flagDiffs, shapeDiffs)
+					}
+					ccoreCount("TestCcoreRouteOverlayPaddingEditsMatchC", in.name+"-overlay-padding/"+sh.name, nodes)
+				})
+			}
+			ccoreRequirePositive(t, in.name+" overlay padding compared nodes", checked)
+		})
+	}
 }
