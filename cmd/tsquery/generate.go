@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // PatternInfo holds extracted metadata about a single query pattern.
@@ -29,6 +30,15 @@ func Generate(querySource, typeName, packageName, langName string) (string, erro
 
 	if len(patterns) == 0 {
 		return "", fmt.Errorf("no patterns found in query")
+	}
+
+	for _, p := range patterns {
+		for _, captureInfo := range p.Captures {
+			fieldName := captureToFieldName(captureInfo.Name)
+			if !validExportedGoIdentifier(fieldName) {
+				return "", fmt.Errorf("tsquery: capture %q cannot be converted to a valid exported Go field name %q", captureInfo.Name, fieldName)
+			}
+		}
 	}
 
 	var b strings.Builder
@@ -206,25 +216,37 @@ func parsePattern(source string, pos int) (PatternInfo, int, error) {
 	// Track if we're looking for the root node type.
 	foundRoot := false
 	inQuantifier := false
+	// afterOpenParen is true only immediately after '(' (ignoring
+	// whitespace and comments), the only context in which '#' starts a
+	// predicate (C/query.c:2538-2541).
+	afterOpenParen := false
 
 	for i < len(source) {
 		ch := source[i]
+		afterOpenParenBefore := afterOpenParen
+		if ch != ';' {
+			if r, size := utf8.DecodeRuneInString(source[i:]); size == 0 || !unicode.IsSpace(r) {
+				afterOpenParen = false
+			}
+		}
 
 		switch {
 		case ch == '(' || ch == '[':
 			depth++
 			i++
+			if ch == '(' {
+				afterOpenParen = true
+			}
 			// After the opening paren, the next identifier is a node type.
 			// Only capture the root (depth == 1) node type.
 			if depth == 1 && !foundRoot {
 				j := skipWS(source, i)
-				if j < len(source) && isIdentStart(source[j]) {
-					end := j
-					for end < len(source) && isIdentChar(source[end]) {
-						end++
+				if j < len(source) {
+					if r, size := utf8.DecodeRuneInString(source[j:]); size > 0 && isIdentStartRune(r) {
+						end := scanIdentifier(source, j)
+						p.RootNodeType = source[j:end]
+						foundRoot = true
 					}
-					p.RootNodeType = source[j:end]
-					foundRoot = true
 				}
 			}
 
@@ -245,12 +267,11 @@ func parsePattern(source string, pos int) (PatternInfo, int, error) {
 			}
 
 		case ch == '@':
-			// Capture — extract name.
+			// Capture: extract name by rune, as in the query compiler
+			// (C/query.c:423-436): Unicode letters and digits, '_', '-' and '.'.
 			i++
 			start := i
-			for i < len(source) && isIdentChar(source[i]) {
-				i++
-			}
+			i = scanIdentifier(source, i)
 			name := source[start:i]
 			if name != "_" && name != "" {
 				p.Captures = addCapture(p.Captures, name, inQuantifier)
@@ -265,6 +286,9 @@ func parsePattern(source string, pos int) (PatternInfo, int, error) {
 			i++
 
 		case ch == '#':
+			if !afterOpenParenBefore {
+				return p, i, fmt.Errorf("tsquery: unexpected character %q at offset %d", rune(ch), i)
+			}
 			// Predicate — skip to matching ')', respecting strings and nesting.
 			// The opening '(' was already processed above (depth++), so we
 			// track our own predicate depth and decrement the outer depth.
@@ -316,15 +340,21 @@ func parsePattern(source string, pos int) (PatternInfo, int, error) {
 			i++
 
 		default:
-			// Identifier or other token.
-			start := i
-			for i < len(source) && isIdentChar(source[i]) {
+			// '!' (negated fields, C/query.c:2708-2738) and '/' (supertype/
+			// subtype, C/query.c:2635-2696) are allowed here and deliberately
+			// ignored by the generator. Identifiers (node and field names)
+			// are read by rune with the query compiler's rule
+			// (C/query.c:423-436). Any other character is an error rather
+			// than being silently skipped, so a name can never be truncated.
+			r, size := utf8.DecodeRuneInString(source[i:])
+			if ch == '!' || ch == '/' {
 				i++
-			}
-			if i == start {
-				// Non-identifier byte (e.g. '!' in a negated
-				// field): advance so the loop always progresses.
-				i++
+			} else if size > 0 && unicode.IsSpace(r) {
+				i += size
+			} else if size > 0 && isIdentCharRune(r) {
+				i = scanIdentifier(source, i)
+			} else {
+				return p, i, fmt.Errorf("tsquery: unexpected character %q at offset %d", r, i)
 			}
 		}
 	}
@@ -359,9 +389,7 @@ func collectCaptures(source string, pos int) (int, []CaptureInfo) {
 		}
 		i++ // skip '@'
 		start := i
-		for i < len(source) && isIdentChar(source[i]) {
-			i++
-		}
+		i = scanIdentifier(source, i)
 		name := source[start:i]
 		if name != "_" && name != "" {
 			captures = addCapture(captures, name, false)
@@ -432,18 +460,59 @@ func skipString(source string, pos int) (string, int, error) {
 }
 
 func skipWS(source string, pos int) int {
-	for pos < len(source) && (source[pos] == ' ' || source[pos] == '\t' || source[pos] == '\n' || source[pos] == '\r') {
-		pos++
+	for pos < len(source) {
+		r, size := utf8.DecodeRuneInString(source[pos:])
+		if size == 0 || !unicode.IsSpace(r) {
+			break
+		}
+		pos += size
 	}
 	return pos
 }
 
-func isIdentStart(c byte) bool {
-	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+// isIdentStartRune is C stream_is_ident_start (C/query.c:423-425).
+func isIdentStartRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '-'
 }
 
-func isIdentChar(c byte) bool {
-	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-'
+// isIdentCharRune is the continuation rule of C stream_scan_identifier
+// (C/query.c:427-436): Unicode letters and digits, '_', '-' and '.'.
+func isIdentCharRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '-' || r == '.'
+}
+
+// scanIdentifier returns the byte offset just past the identifier starting
+// at pos, reading by rune with the query compiler's rule (C/query.c:427-436).
+// It returns pos unchanged when no identifier character is present at pos.
+func scanIdentifier(source string, pos int) int {
+	for pos < len(source) {
+		r, size := utf8.DecodeRuneInString(source[pos:])
+		if size == 0 || !isIdentCharRune(r) {
+			break
+		}
+		pos += size
+	}
+	return pos
+}
+
+// validExportedGoIdentifier reports whether name is a valid Go identifier
+// whose first rune is an uppercase letter (so it can be an exported field).
+func validExportedGoIdentifier(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i, r := range name {
+		if i == 0 {
+			if !unicode.IsLetter(r) || !unicode.IsUpper(r) {
+				return false
+			}
+			continue
+		}
+		if r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			return false
+		}
+	}
+	return true
 }
 
 // captureToFieldName converts a capture name to a Go PascalCase field name.

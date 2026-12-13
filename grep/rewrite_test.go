@@ -473,3 +473,30 @@ func TestSubstituteTemplate_AtNamesEqualLengthDeterministic(t *testing.T) {
 		}
 	}
 }
+
+func TestSubstituteTemplate_AtNameNeedsBoundary(t *testing.T) {
+	cases := []struct {
+		name     string
+		template string
+		caps     map[string]string
+		want     string
+	}{
+		{"prefix capture does not rewrite literal word", "@if_@i", map[string]string{"i": "x"}, "@if_x"},
+		{"absent capture leaves at-word unchanged", "@media", map[string]string{"m": "M"}, "@media"},
+		{"trailing dot kept after substitution", "@id.", map[string]string{"id": "X"}, "X."},
+		{"trailing hyphen kept after substitution", "@id-", map[string]string{"id": "X"}, "X-"},
+		{"repeated trailing dots stripped one at a time", "@id..", map[string]string{"id": "X"}, "X.."},
+		{"longest whole name wins", "@ab", map[string]string{"a": "A", "ab": "AB"}, "AB"},
+		{"run longer than any capture unchanged", "@abc", map[string]string{"a": "A", "ab": "AB"}, "@abc"},
+		{"double at substitutes second", "@@id", map[string]string{"id": "X"}, "@X"},
+		{"trailing at unchanged", "x@", map[string]string{"id": "X"}, "x@"},
+		{"lone at unchanged", "@", map[string]string{"id": "X"}, "@"},
+		{"dotted capture is whole run", "@a.b", map[string]string{"a": "A", "a.b": "AB"}, "AB"},
+		{"strip to dotted capture", "@a.b.", map[string]string{"a": "A", "a.b": "AB"}, "AB."},
+	}
+	for _, tc := range cases {
+		if got := substituteTemplate(tc.template, tc.caps, false); got != tc.want {
+			t.Errorf("%s: substituteTemplate(%q) = %q, want %q", tc.name, tc.template, got, tc.want)
+		}
+	}
+}

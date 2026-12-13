@@ -67,7 +67,7 @@ func writeEscape(out *strings.Builder, pattern string, i int, inClass bool) (int
 	switch {
 	case ch == 'b' || ch == 'f':
 		return 0, fmt.Errorf("luapattern: %%%c is not supported in pattern %q", ch, pattern)
-	case ch >= '1' && ch <= '9':
+	case ch >= '0' && ch <= '9':
 		return 0, fmt.Errorf("luapattern: back-reference %%%c is not supported in pattern %q", ch, pattern)
 	}
 	if writeClassEscape(out, ch, inClass) {

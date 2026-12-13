@@ -331,3 +331,72 @@ func TestGenerate_NegatedFieldDoesNotHang(t *testing.T) {
 		t.Fatal("Generate did not return within 5s on negated-field query")
 	}
 }
+
+func TestGenerate_NonASCIICaptureName(t *testing.T) {
+	query := `((identifier) @tête)`
+	type result struct {
+		code string
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		code, err := Generate(query, "Calls", "queries", "go")
+		done <- result{code: code, err: err}
+	}()
+	select {
+	case r := <-done:
+		if r.err != nil {
+			// Acceptable alternative: an error naming the capture,
+			// with no generated code. Never a truncated "t".
+			if r.code != "" {
+				t.Errorf("expected no generated code on error, got:\n%s", r.code)
+			}
+			if !strings.Contains(r.err.Error(), "tête") {
+				t.Errorf("expected error naming capture tête, got: %v", r.err)
+			}
+			return
+		}
+		if strings.Contains(r.code, `case "t":`) {
+			t.Errorf("capture name was truncated to \"t\", got:\n%s", r.code)
+		}
+		if !strings.Contains(r.code, `case "tête":`) {
+			t.Errorf("expected generated code to contain complete capture name tête, got:\n%s", r.code)
+		}
+		if !strings.Contains(r.code, "Tête *gotreesitter.Node") {
+			t.Errorf("expected generated code to contain valid field Tête, got:\n%s", r.code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Generate did not return within 5s on non-ASCII capture query")
+	}
+}
+
+func TestGenerate_UnexpectedCharacterIsError(t *testing.T) {
+	queries := []string{
+		`(function_declaration # @name)`,
+		`(function_declaration $ @name)`,
+	}
+	for _, query := range queries {
+		func(query string) {
+			type result struct {
+				code string
+				err  error
+			}
+			done := make(chan result, 1)
+			go func() {
+				code, err := Generate(query, "Funcs", "queries", "go")
+				done <- result{code: code, err: err}
+			}()
+			select {
+			case r := <-done:
+				if r.err == nil {
+					t.Fatalf("expected error for stray character in %q, got code:\n%s", query, r.code)
+				}
+				if !strings.Contains(r.err.Error(), "unexpected character") {
+					t.Errorf("expected unexpected-character error for %q, got: %v", query, r.err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatalf("Generate did not return within 5s on stray-character query %q", query)
+			}
+		}(query)
+	}
+}

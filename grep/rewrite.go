@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/odvcencio/gotreesitter"
 )
@@ -211,10 +213,18 @@ func ApplyEdits(source []byte, edits []Edit) []byte {
 //   - $NAME is replaced second (single captures)
 //
 // In S-expression mode (hasMeta=false):
-//   - @name references are replaced
+//   - @name references are replaced only when the whole capture-name run
+//     after "@" matches a capture. The run is the longest sequence of
+//     capture-name characters (letters, digits, '_', '-', '.'); no shorter
+//     prefix is tried, except that trailing '.'/'-' characters may be
+//     stripped one at a time to find a capture (so "@id." with capture "id"
+//     substitutes and keeps the "."). Literal text such as "@media" or
+//     "@property" is therefore left unchanged unless the whole following
+//     word is a capture name. See substituteAtNames.
 //
-// Capture names are sorted by length descending to avoid partial prefix
-// matches (e.g., $NAMES replacing before $NAME is fully checked).
+// In code-pattern mode, capture names are sorted by length descending to
+// avoid partial prefix matches (e.g., $NAMES replacing before $NAME is
+// fully checked).
 func substituteTemplate(template string, captures map[string]string, hasMeta bool) string {
 	if len(captures) == 0 {
 		return template
@@ -272,42 +282,82 @@ func substituteTemplate(template string, captures map[string]string, hasMeta boo
 	return b.String()
 }
 
-// substituteAtNames replaces @name references in a template with captured text.
-// It makes one left-to-right scan: at each '@', the longest capture name
-// wins (ties by name), and captured text is copied verbatim, never rescanned.
-func substituteAtNames(template string, captures map[string]string) string {
-	names := make([]string, 0, len(captures))
-	for name := range captures {
-		names = append(names, name)
-	}
-	sort.Slice(names, func(i, j int) bool {
-		if len(names[i]) != len(names[j]) {
-			return len(names[i]) > len(names[j])
-		}
-		return names[i] < names[j]
-	})
+// isAtCaptureNameChar reports whether r may appear in a capture name in
+// an "@name" template reference: letters, digits, '_', '-', '.'. This is
+// the continuation set of C stream_scan_identifier (C/query.c:427-436),
+// matching internal/query's stream.scanIdentifier and
+// stream_is_ident_start (C/query.c:423-425).
+func isAtCaptureNameChar(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '-' || r == '.'
+}
 
+// substituteAtNames replaces @name references in a template with captured
+// text. It makes one left-to-right scan; captured text is copied verbatim
+// and never rescanned.
+//
+// At each '@', the longest run of capture-name characters after it
+// (letters, digits, '_', '-', '.', as in isAtCaptureNameChar) is read. If
+// that whole run is a capture name, it is substituted. Otherwise no
+// shorter prefix is tried: the "@" and the run are copied unchanged, so
+// literal text such as a Python decorator (@property), a CSS at-rule
+// (@media), or an e-mail address is not rewritten merely because a
+// capture name is a prefix of the word (e.g. "@if_@i" with capture "i"
+// keeps "@if_" and substitutes only the second reference).
+//
+// One exception keeps templates such as "@name." usable at the end of a
+// sentence: if the whole run is not a capture name, trailing '.' and '-'
+// characters are stripped from the run one at a time and the first
+// stripped form that is a capture name is substituted (so "@id." with
+// capture "id" gives the captured text followed by "."). A lone "@" or
+// "@@" with no capture-name run after it is copied unchanged, so the
+// second '@' in "@@id" can still start a reference.
+func substituteAtNames(template string, captures map[string]string) string {
 	var b strings.Builder
+	b.Grow(len(template))
 	for i := 0; i < len(template); {
 		if template[i] != '@' {
 			b.WriteByte(template[i])
 			i++
 			continue
 		}
-		rest := template[i+1:]
+		j := i + 1
+		for j < len(template) {
+			r, size := utf8.DecodeRuneInString(template[j:])
+			if !isAtCaptureNameChar(r) {
+				break
+			}
+			j += size
+		}
+		if j == i+1 {
+			b.WriteByte('@')
+			i++
+			continue
+		}
+		run := template[i+1 : j]
+		if text, ok := captures[run]; ok {
+			b.WriteString(text)
+			i = j
+			continue
+		}
+		name := run
 		matched := false
-		for _, name := range names {
-			if strings.HasPrefix(rest, name) {
-				b.WriteString(captures[name])
-				i += 1 + len(name)
+		for len(name) > 0 && (name[len(name)-1] == '.' || name[len(name)-1] == '-') {
+			name = name[:len(name)-1]
+			if len(name) == 0 {
+				break
+			}
+			if text, ok := captures[name]; ok {
+				b.WriteString(text)
+				i = i + 1 + len(name)
 				matched = true
 				break
 			}
 		}
-		if !matched {
-			b.WriteByte('@')
-			i++
+		if matched {
+			continue
 		}
+		b.WriteString(template[i:j])
+		i = j
 	}
 	return b.String()
 }

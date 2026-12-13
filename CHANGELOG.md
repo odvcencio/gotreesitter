@@ -24,6 +24,10 @@ versioning.
   using the root. Completed parses are unchanged, including returning
   root and Walker with a syntax error for error/missing nodes. See
   `docs/v1-migration.md`.
+- `grep`: an S-expression pattern's replace template now substitutes
+  `@name` captures (as documented) and no longer substitutes `$name`; a
+  `@name` in any template is substituted only when the whole name matches
+  a capture.
 
 ### Fixed
 

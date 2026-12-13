@@ -142,7 +142,7 @@ func TestCompileLuaSemantics(t *testing.T) {
 }
 
 func TestCompileUnsupportedPatterns(t *testing.T) {
-	for _, pattern := range []string{`%bxy`, `%f[%w]`, `(a)%1`, `a%9`, `[%b]`, `abc%`, `[%f]`, `%bxy*`, `%f[%w]*`, `(a)%1*`} {
+	for _, pattern := range []string{`%bxy`, `%f[%w]`, `(a)%1`, `a%9`, `[%b]`, `abc%`, `[%f]`, `%bxy*`, `%f[%w]*`, `(a)%1*`, `%0`, `a%0`} {
 		if rx, err := Compile(pattern); err == nil {
 			t.Errorf("Compile(%q) = %s, want error", pattern, rx)
 		}
