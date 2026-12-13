@@ -134,7 +134,7 @@ mirrored in the C oracle:
 
 - [Method type parameters](../grammars/patches/tree-sitter-go-method-type-parameters.patch)
   add `type_parameters` to `method_declaration` (`tree-sitter/tree-sitter-go#198`).
-- [Const groups](../grammars/patches/tree-sitter-go-const-group.patch) allow
+- [Const groups](../grammars/patches/tree-sitter-go-upstream-grammar-fixes.patch) allow
   the last spec to end without a semicolon or newline before `)`
   (`tree-sitter/tree-sitter-go#206`).
 

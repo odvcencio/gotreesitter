@@ -77,7 +77,7 @@ overlay, and the C oracle regenerates `src/parser.c` with `tree-sitter 0.27.1`
 so both sides match `TableBuilderTreeSitter`. Keep the C oracle patch until the
 pinned upstream Go commit includes `type_parameters` on `method_declaration`.
 
-`tree-sitter-go-const-group.patch` applies after the Go method patch. It
+`tree-sitter-go-upstream-grammar-fixes.patch` applies after the Go method patch. It
 allows the last `const_spec` to end directly before `)` while still requiring
 a separator between specs, as in `tree-sitter/tree-sitter-go#206`. The Go DSL
 uses `applyGoConstGroupTerminators` for the same rule. Remove this patch when
