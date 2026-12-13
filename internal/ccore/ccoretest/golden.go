@@ -33,6 +33,36 @@ type Golden struct {
 	RecordCount uint64 // C's number of subtree records
 }
 
+// GoldenInput is one required standalone golden fixture: its name and the
+// exact source bytes the committed golden was recorded from.
+type GoldenInput struct {
+	Name string
+	Src  []byte
+}
+
+// GoldenInputs returns the canonical, complete list of JSON golden fixtures,
+// in the C harness's enumeration order. Each call returns an independent
+// slice with copied source bytes, so callers may reorder or mutate the
+// result without affecting later calls.
+func GoldenInputs() []GoldenInput {
+	inputs := []GoldenInput{
+		{"json-object", []byte("{\"a\": [1, 2.5, true, null], \"b\": {\"c\": \"d\"}}\n")},
+		{"json-empty-array", []byte("[]\n")},
+		{"json-broken", []byte("{\"a\": [1, 2,, }\n")},
+		{"json-open-string", []byte("{\"a")},
+		{"json-at-sign", []byte("[1, @]")},
+		{"json-invalid-byte", []byte("[\xff]\n")},
+		{"json-bom", []byte("\xef\xbb\xbf[]")},
+		{"json-bom-invalid-byte", []byte("\xef\xbb\xbf[\xff]\n")},
+		{"json-invalid-byte-end", []byte("[1, \xff")},
+	}
+	out := make([]GoldenInput, len(inputs))
+	for i, in := range inputs {
+		out[i] = GoldenInput{Name: in.Name, Src: append([]byte(nil), in.Src...)}
+	}
+	return out
+}
+
 // Replay parses g.Src with the golden's tables. It returns the trace, the
 // visible-tree digest, the stop reason, the parser and the tree (nil after a
 // parse that stopped; the caller owns it and releases it).
