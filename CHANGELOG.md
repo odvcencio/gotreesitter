@@ -40,6 +40,9 @@ versioning.
   are literal characters, and ranges and literal `-` follow Lua 5.1's rule;
   `%0` outside a class is rejected
   ([#2070](https://github.com/odvcencio/gotreesitter/pull/2070)).
+- Lua patterns in `#lua-match?`: a class range that Lua reads byte by byte through a non-ASCII character (for example `[%é-z]` or `[a-ã-à]`) returns an error
+  instead of matching a different set
+  ([#2074](https://github.com/odvcencio/gotreesitter/pull/2074)).
 
 ### Fixed
 
