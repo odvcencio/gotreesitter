@@ -2792,6 +2792,102 @@ func gradMeasureRoute(req gradCandidateTimeRequest, launch gradCandidateTimeLaun
 	return times, nil
 }
 
+// gradBaselineTimeLauncher runs one baseline timing job for one seed and
+// returns its per-label observations. It is injected so tests can count
+// dispatches without launching the legacy baseline binary.
+type gradBaselineTimeLauncher func(gradSeedSchedule) (map[string][]gradBaselineTiming, error)
+
+// gradSeedScheduleMeasurements holds the per-label candidate (route) and
+// baseline observations collected over a seed schedule.
+type gradSeedScheduleMeasurements struct {
+	routeVals     map[string][]float64
+	routeEdits    map[string][]float64
+	routeReparses map[string][]float64
+	baseVals      map[string][]float64
+	baseEdits     map[string][]float64
+	baseReparses  map[string][]float64
+}
+
+// gradMeasureSeedSchedules runs the per-seed schedule shared by
+// TestGraduationTime and its dispatch regression test: for each schedule
+// it measures the candidate (through candidate, one child process per
+// seed) and the baseline (through baseline), candidate-first or
+// baseline-first per sch.CandidateFirst, requiring exactly one
+// observation per label from each side. Both sides are measured even
+// when the first fails; a baseline error takes precedence over a
+// candidate error from the same seed. The first failing seed's merged
+// error is returned with the measurements collected so far.
+func gradMeasureSeedSchedules(schedules []gradSeedSchedule, labels []string, req gradCandidateTimeRequest, candidate gradCandidateTimeLauncher, baseline gradBaselineTimeLauncher) (gradSeedScheduleMeasurements, error) {
+	m := gradSeedScheduleMeasurements{
+		routeVals:     map[string][]float64{},
+		routeEdits:    map[string][]float64{},
+		routeReparses: map[string][]float64{},
+		baseVals:      map[string][]float64{},
+		baseEdits:     map[string][]float64{},
+		baseReparses:  map[string][]float64{},
+	}
+	for _, label := range labels {
+		m.routeVals[label], m.routeEdits[label], m.routeReparses[label] = []float64{}, []float64{}, []float64{}
+		m.baseVals[label], m.baseEdits[label], m.baseReparses[label] = []float64{}, []float64{}, []float64{}
+	}
+	measureCandidate := func(sch gradSeedSchedule) error {
+		r := req
+		r.Seed = sch.Seed
+		r.Order = sch.Labels
+		times, err := gradMeasureRoute(r, candidate)
+		if err != nil {
+			return err
+		}
+		for _, label := range labels {
+			if len(times[label]) != 1 {
+				return fmt.Errorf("candidate seed %d label %s: %d observations, want 1", sch.Seed, label, len(times[label]))
+			}
+			timing := times[label][0]
+			m.routeVals[label] = append(m.routeVals[label], timing.ms)
+			m.routeEdits[label] = append(m.routeEdits[label], timing.editMS)
+			m.routeReparses[label] = append(m.routeReparses[label], timing.reparseMS)
+		}
+		return nil
+	}
+	measureBaseline := func(sch gradSeedSchedule) error {
+		if baseline == nil {
+			return fmt.Errorf("baseline seed %d: no launcher", sch.Seed)
+		}
+		times, err := baseline(sch)
+		if err != nil {
+			return err
+		}
+		for _, label := range labels {
+			if len(times[label]) != 1 {
+				return fmt.Errorf("baseline seed %d label %s: %d observations, want 1", sch.Seed, label, len(times[label]))
+			}
+			timing := times[label][0]
+			m.baseVals[label] = append(m.baseVals[label], timing.ms)
+			m.baseEdits[label] = append(m.baseEdits[label], timing.editMS)
+			m.baseReparses[label] = append(m.baseReparses[label], timing.reparseMS)
+		}
+		return nil
+	}
+	for _, sch := range schedules {
+		var berr error
+		var rerr error
+		if sch.CandidateFirst {
+			rerr = measureCandidate(sch)
+			berr = measureBaseline(sch)
+		} else {
+			berr = measureBaseline(sch)
+			rerr = measureCandidate(sch)
+		}
+		if rerr != nil && berr == nil {
+			berr = rerr
+		}
+		if berr != nil {
+			return m, berr
+		}
+	}
+	return m, nil
+}
+
 // gradLaunchCandidateTimeChild writes the source and sites to a temporary
 // folder and re-executes this test binary for the dedicated child test,
 // one process per seed, mirroring gradLegacyBaselineTimes for the baseline.
@@ -2945,8 +3041,11 @@ func TestGraduationTimeCandidateChild(t *testing.T) {
 // TestGradMeasureRouteDispatchesOneChildPerSeed is the item 10 regression
 // for process sharing: the candidate must be timed in a fresh child
 // process per seed (as the baseline already is), not in this long-lived
-// test process across all seeds. The injected launcher counts dispatches;
-// a child whose GRADTIME lines omit a label must fail the round.
+// test process across all seeds. It drives gradMeasureSeedSchedules, the
+// same schedule loop TestGraduationTime runs, with counting candidate and
+// baseline launchers: each launcher must be dispatched exactly once per
+// seed, in the schedule's candidate-first/baseline-first order, and a
+// child whose GRADTIME lines omit a label must fail the round.
 func TestGradMeasureRouteDispatchesOneChildPerSeed(t *testing.T) {
 	gradRun(t)
 	sites := []gradTypedSite{
@@ -2959,11 +3058,14 @@ func TestGradMeasureRouteDispatchesOneChildPerSeed(t *testing.T) {
 		seeds[i] = int64(i + 1)
 	}
 	schedules := gradSeedSchedules(seeds, labels)
-	calls := 0
-	var gotSeeds []int64
+	calls, baseCalls := 0, 0
+	var gotSeeds, gotBaseSeeds []int64
+	var gotOrders, events []string
 	fake := gradCandidateTimeLauncher(func(req gradCandidateTimeRequest) (string, error) {
 		calls++
 		gotSeeds = append(gotSeeds, req.Seed)
+		gotOrders = append(gotOrders, strings.Join(req.Order, ">"))
+		events = append(events, fmt.Sprintf("candidate:%d", req.Seed))
 		var b strings.Builder
 		for _, label := range req.Order {
 			if label == "fresh" {
@@ -2974,32 +3076,72 @@ func TestGradMeasureRouteDispatchesOneChildPerSeed(t *testing.T) {
 		}
 		return b.String(), nil
 	})
-	for _, sch := range schedules {
-		req := gradCandidateTimeRequest{Lang: "go", Size: 32 << 10, Src: []byte("package p\n"), Sites: sites, Seed: sch.Seed, Order: sch.Labels}
-		times, err := gradMeasureRoute(req, fake)
-		if err != nil {
-			t.Fatalf("seed %d: %v", sch.Seed, err)
+	baseline := gradBaselineTimeLauncher(func(sch gradSeedSchedule) (map[string][]gradBaselineTiming, error) {
+		baseCalls++
+		gotBaseSeeds = append(gotBaseSeeds, sch.Seed)
+		events = append(events, fmt.Sprintf("baseline:%d", sch.Seed))
+		times := map[string][]gradBaselineTiming{}
+		for _, label := range sch.Labels {
+			times[label] = []gradBaselineTiming{{seed: sch.Seed, ms: 3, editMS: 0.25, reparseMS: 2.75}}
 		}
-		for _, label := range labels {
-			if len(times[label]) != 1 {
-				t.Fatalf("seed %d label %s: %d observations, want 1", sch.Seed, label, len(times[label]))
-			}
-		}
+		return times, nil
+	})
+	req := gradCandidateTimeRequest{Lang: "go", Size: 32 << 10, Src: []byte("package p\n"), Sites: sites}
+	measured, err := gradMeasureSeedSchedules(schedules, labels, req, fake, baseline)
+	if err != nil {
+		t.Fatalf("seed schedules: %v", err)
 	}
 	if calls != 20 {
 		t.Fatalf("candidate launcher called %d times for 20 seeds, want one child process per seed", calls)
 	}
+	if baseCalls != 20 {
+		t.Fatalf("baseline launcher called %d times for 20 seeds, want one dispatch per seed", baseCalls)
+	}
 	for i, seed := range seeds {
 		if gotSeeds[i] != seed {
-			t.Fatalf("dispatch %d seed=%d, want %d", i, gotSeeds[i], seed)
+			t.Fatalf("candidate dispatch %d seed=%d, want %d", i, gotSeeds[i], seed)
 		}
+		if gotBaseSeeds[i] != seed {
+			t.Fatalf("baseline dispatch %d seed=%d, want %d", i, gotBaseSeeds[i], seed)
+		}
+		if want := strings.Join(schedules[i].Labels, ">"); gotOrders[i] != want {
+			t.Fatalf("candidate dispatch %d order=%q, want %q", i, gotOrders[i], want)
+		}
+	}
+	var wantEvents []string
+	for _, sch := range schedules {
+		pair := []string{fmt.Sprintf("candidate:%d", sch.Seed), fmt.Sprintf("baseline:%d", sch.Seed)}
+		if !sch.CandidateFirst {
+			pair[0], pair[1] = pair[1], pair[0]
+		}
+		wantEvents = append(wantEvents, pair...)
+	}
+	if strings.Join(events, ",") != strings.Join(wantEvents, ",") {
+		t.Fatalf("dispatch events=%v, want %v", events, wantEvents)
+	}
+	for _, label := range labels {
+		if len(measured.routeVals[label]) != 20 || len(measured.baseVals[label]) != 20 {
+			t.Fatalf("label %s: route=%d baseline=%d observations, want 20 each", label, len(measured.routeVals[label]), len(measured.baseVals[label]))
+		}
+	}
+	if measured.routeVals["fresh"][0] != 1 || measured.routeVals["edit"][0] != 2 || measured.baseVals["fresh"][0] != 3 {
+		t.Fatalf("measurements route fresh=%v edit=%v baseline fresh=%v, want 1/2/3", measured.routeVals["fresh"], measured.routeVals["edit"], measured.baseVals["fresh"])
 	}
 	omit := gradCandidateTimeLauncher(func(req gradCandidateTimeRequest) (string, error) {
 		return fmt.Sprintf("GRADTIME label=fresh size_kib=%d seed=%d ms=1.000000\n", req.Size>>10, req.Seed), nil
 	})
-	req := gradCandidateTimeRequest{Lang: "go", Size: 32 << 10, Src: []byte("package p\n"), Sites: sites, Seed: 99, Order: labels}
-	if _, err := gradMeasureRoute(req, omit); err == nil {
+	if _, err := gradMeasureSeedSchedules(gradSeedSchedules([]int64{99}, labels), labels, req, omit, baseline); err == nil {
 		t.Fatal("a child omitting the edit/typed labels was accepted")
+	}
+	baselineOmit := gradBaselineTimeLauncher(func(sch gradSeedSchedule) (map[string][]gradBaselineTiming, error) {
+		times := map[string][]gradBaselineTiming{}
+		for _, label := range sch.Labels[:2] {
+			times[label] = []gradBaselineTiming{{seed: sch.Seed, ms: 3}}
+		}
+		return times, nil
+	})
+	if _, err := gradMeasureSeedSchedules(gradSeedSchedules([]int64{99}, labels), labels, req, fake, baselineOmit); err == nil {
+		t.Fatal("a baseline omitting a label was accepted")
 	}
 }
 
@@ -3093,68 +3235,23 @@ func TestGraduationTime(t *testing.T) {
 			schedParts = append(schedParts, fmt.Sprintf("%d:%s:%s", sch.Seed, strings.Join(sch.Labels, ">"), role))
 		}
 		seedReceipt = strings.Join(schedParts, ";")
-		routeVals := map[string][]float64{}
-		routeEdits := map[string][]float64{}
-		routeReparses := map[string][]float64{}
-		baseVals := map[string][]float64{}
-		baseEdits := map[string][]float64{}
-		baseReparses := map[string][]float64{}
-		for _, label := range labels {
-			routeVals[label], routeEdits[label], routeReparses[label] = []float64{}, []float64{}, []float64{}
-			baseVals[label], baseEdits[label], baseReparses[label] = []float64{}, []float64{}, []float64{}
-		}
-		measureCandidate := func(sch gradSeedSchedule) error {
-			times, err := gradMeasureRoute(gradCandidateTimeRequest{Lang: c.name, Size: size, Src: src, Sites: sites, Seed: sch.Seed, Order: sch.Labels}, gradLaunchCandidateTimeChild)
-			if err != nil {
-				return err
+		baseline := gradBaselineTimeLauncher(func(sch gradSeedSchedule) (map[string][]gradBaselineTiming, error) {
+			return gradLegacyBaselineTimes(bin, c.name, size, src, sites, sch.Seed, sch.Labels)
+		})
+		measurements, merr := gradMeasureSeedSchedules(schedules, labels, gradCandidateTimeRequest{Lang: c.name, Size: size, Src: src, Sites: sites}, gradLaunchCandidateTimeChild, baseline)
+		if merr != nil {
+			status = "fail"
+			if first == "" {
+				first = merr.Error()
 			}
-			for _, label := range labels {
-				timing := times[label][0]
-				routeVals[label] = append(routeVals[label], timing.ms)
-				routeEdits[label] = append(routeEdits[label], timing.editMS)
-				routeReparses[label] = append(routeReparses[label], timing.reparseMS)
-			}
-			return nil
-		}
-		measureBaseline := func(sch gradSeedSchedule) error {
-			times, err := gradLegacyBaselineTimes(bin, c.name, size, src, sites, sch.Seed, sch.Labels)
-			if err != nil {
-				return err
-			}
-			for _, label := range labels {
-				timing := times[label][0]
-				baseVals[label] = append(baseVals[label], timing.ms)
-				baseEdits[label] = append(baseEdits[label], timing.editMS)
-				baseReparses[label] = append(baseReparses[label], timing.reparseMS)
-			}
-			return nil
-		}
-		failed := false
-		for _, sch := range schedules {
-			var berr error
-			var rerr error
-			if sch.CandidateFirst {
-				rerr = measureCandidate(sch)
-				berr = measureBaseline(sch)
-			} else {
-				berr = measureBaseline(sch)
-				rerr = measureCandidate(sch)
-			}
-			if rerr != nil && berr == nil {
-				berr = rerr
-			}
-			if berr != nil {
-				status = "fail"
-				if first == "" {
-					first = berr.Error()
-				}
-				failed = true
-				break
-			}
-		}
-		if failed {
 			break
 		}
+		routeVals := measurements.routeVals
+		routeEdits := measurements.routeEdits
+		routeReparses := measurements.routeReparses
+		baseVals := measurements.baseVals
+		baseEdits := measurements.baseEdits
+		baseReparses := measurements.baseReparses
 		compare := func(label string, routeValues []float64) {
 			mr := gradMedian(routeValues)
 			baseValues := baseVals[label]
