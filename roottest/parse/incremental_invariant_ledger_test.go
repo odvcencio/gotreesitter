@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	gts "github.com/odvcencio/gotreesitter"
@@ -207,22 +208,27 @@ var noEditAllocSink []byte
 var noEditAllocCalls int
 
 // totalNoEditMallocs measures runs calls to f per window across three
-// windows and returns the minimum window's malloc count. A no-edit gate
-// asserted against zero therefore fails only when every window allocates:
-// a per-call allocation, or a periodic one whose period is at most the
-// window size, still fails every window. A few thousand warmup calls
-// absorb one-time runtime costs (for example Go building an interface
-// type-switch cache on a rare call-site miss in scanner unwrapping, which
-// mallocs exactly once on the measuring goroutine), and the minimum
-// across windows absorbs a single stray one-time allocation. GOMAXPROCS
-// is pinned to 1 as in testing.AllocsPerRun.
+// windows (3*runs calls in all) and returns the total malloc count
+// across the whole measurement. A few thousand warmup calls absorb
+// one-time runtime costs (for example Go building an interface
+// type-switch cache on a rare call-site miss in scanner unwrapping,
+// which mallocs exactly once on the measuring goroutine). At most one
+// stray allocation across the whole measurement is tolerated, and
+// only when a repeat of the full measurement reads zero; taking the
+// minimum window instead would hide a periodic allocation whose
+// period is longer than one window (for example every 150 calls in
+// 3 windows of 100). GOMAXPROCS is pinned to 1 as in
+// testing.AllocsPerRun. The invariant this backs is that a reparse
+// without edits allocates nothing (AGENTS.md; docs/v1-design.md).
 func totalNoEditMallocs(runs int, f func()) uint64 {
 	return totalNoEditMallocsWindows(3000, 3, runs, f)
 }
 
 // totalNoEditMallocsWindows is totalNoEditMallocs with explicit warmup,
 // window count and window size so tests can place a one-time allocation
-// deterministically inside the first measured window.
+// deterministically inside the measured calls. The windows parameter
+// only fixes the total number of measured calls (windows*runsPerWindow);
+// no window is singled out.
 func totalNoEditMallocsWindows(warmup, windows, runsPerWindow int, f func()) uint64 {
 	if windows <= 0 || runsPerWindow <= 0 {
 		return 0
@@ -234,23 +240,31 @@ func totalNoEditMallocsWindows(warmup, windows, runsPerWindow int, f func()) uin
 	for i := 0; i < warmup; i++ {
 		f()
 	}
-	runtime.GC()
-	best := ^uint64(0)
-	for w := 0; w < windows; w++ {
+	total := windows * runsPerWindow
+	measure := func() uint64 {
+		runtime.GC()
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
-		for i := 0; i < runsPerWindow; i++ {
+		for i := 0; i < total; i++ {
 			f()
 		}
 		runtime.ReadMemStats(&after)
-		if d := after.Mallocs - before.Mallocs; d < best {
-			best = d
-		}
-		if best == 0 {
-			break
-		}
+		return after.Mallocs - before.Mallocs
 	}
-	return best
+	first := measure()
+	if first == 0 {
+		return 0
+	}
+	if first > 1 {
+		return first
+	}
+	// Exactly one stray allocation: tolerate it only if a repeat of
+	// the full measurement is clean, which a recurring allocation
+	// (at any period that lands in the repeated total) is not.
+	if repeat := measure(); repeat != 0 {
+		return first + repeat
+	}
+	return 0
 }
 
 // TestNoEditAllocationAccounting pins the total-allocation helper used by
@@ -271,10 +285,10 @@ func TestNoEditAllocationAccounting(t *testing.T) {
 	}); n == 0 {
 		t.Fatalf("totalNoEditMallocs reported 0 for a closure allocating every twentieth invocation")
 	}
-	// A one-time allocation inside the first measured window (for example
-	// the runtime building an interface cache entry) must not decide the
-	// verdict: the helper reports the minimum across windows, so a later
-	// allocation-free window reads as zero.
+	// A one-time allocation inside the measured calls (for example
+	// the runtime building an interface cache entry) must not decide
+	// the verdict: it is the single stray allocation the helper
+	// tolerates when a repeat of the full measurement reads zero.
 	oneTimeCalls := 0
 	if n := totalNoEditMallocsWindows(5, 3, 20, func() {
 		oneTimeCalls++
@@ -282,16 +296,20 @@ func TestNoEditAllocationAccounting(t *testing.T) {
 			noEditAllocSink = make([]byte, 64)
 		}
 	}); n != 0 {
-		t.Fatalf("one-time allocation in first window measured %d mallocs, want 0", n)
+		t.Fatalf("one-time allocation in measured calls measured %d mallocs, want 0", n)
 	}
 	// The same holds for a one-time allocation on a helper goroutine
-	// signalled during the first window.
-	sig := make(chan struct{})
-	done := make(chan struct{})
+	// signalled during the measured calls. Signalling uses an atomic
+	// flag rather than a channel: a channel wakeup itself mallocs
+	// once, which would count as a second stray allocation unrelated
+	// to the allocation under test.
+	var goroutineFlag, goroutineDone atomic.Uint32
 	go func() {
-		<-sig
+		for goroutineFlag.Load() == 0 {
+			runtime.Gosched()
+		}
 		noEditAllocSink = make([]byte, 64)
-		close(done)
+		goroutineDone.Store(1)
 	}()
 	goroutineCalls := 0
 	sent := false
@@ -299,13 +317,43 @@ func TestNoEditAllocationAccounting(t *testing.T) {
 		goroutineCalls++
 		if goroutineCalls == 6 && !sent {
 			sent = true
-			sig <- struct{}{}
-			<-done
+			goroutineFlag.Store(1)
+			for spins := 0; goroutineDone.Load() == 0; spins++ {
+				if spins > 10_000_000 {
+					t.Fatal("timed out waiting for helper goroutine allocation")
+				}
+				runtime.Gosched()
+			}
 		}
 	}); n != 0 {
-		t.Fatalf("helper-goroutine allocation in first window measured %d mallocs, want 0", n)
+		t.Fatalf("helper-goroutine allocation in measured calls measured %d mallocs, want 0", n)
 	}
-	// An allocation in every window still fails: the minimum is nonzero.
+	// A period longer than one window (100) but shorter than the whole
+	// measurement (300) must not hide: with a 3,000-call warm-up the
+	// measured calls are 3,001-3,300, allocating at 3,150 and 3,300.
+	// The old minimum-window helper read this as 0 because the first
+	// window is clean.
+	periodic150Calls := 0
+	if n := totalNoEditMallocsWindows(3000, 3, 100, func() {
+		periodic150Calls++
+		if periodic150Calls%150 == 0 {
+			noEditAllocSink = make([]byte, 64)
+		}
+	}); n == 0 {
+		t.Fatalf("totalNoEditMallocsWindows reported 0 for a closure allocating every 150th invocation (period > window, < total measurement)")
+	}
+	// Every twentieth call must still report nonzero under the same
+	// window shape.
+	periodic20Calls := 0
+	if n := totalNoEditMallocsWindows(3000, 3, 100, func() {
+		periodic20Calls++
+		if periodic20Calls%20 == 0 {
+			noEditAllocSink = make([]byte, 64)
+		}
+	}); n == 0 {
+		t.Fatalf("totalNoEditMallocsWindows reported 0 for a closure allocating every 20th invocation")
+	}
+	// An allocation recurring in every window still fails.
 	periodicCalls := 0
 	if n := totalNoEditMallocsWindows(5, 3, 20, func() {
 		periodicCalls++
@@ -337,7 +385,7 @@ func TestIncrementalNoEditAllocations(t *testing.T) {
 				next.Release()
 			})
 			if allocations != 0 {
-				t.Fatalf("no-edit reparse allocated %d times in every 100-call window (minimum window), want 0", allocations)
+				t.Fatalf("no-edit reparse allocated %d times across 300 measured calls, want 0", allocations)
 			}
 		})
 	}

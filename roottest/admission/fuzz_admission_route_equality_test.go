@@ -241,6 +241,13 @@ func assertBasicTreeInvariants(t *testing.T, lp admissionRouteEqualityLanguage, 
 type admissionCSplitWitness struct {
 	language string // an entry of routeEqualityFuzzLanguages
 	source   string // the input before the deterministic edit
+	// fixtureID is the entry id in the committed replay fixture
+	// cgo_harness/testdata/admission_split_witnesses.json, which binds
+	// this language and source (and the deterministic edit of it) to
+	// cgoReplay. The replay test must read that fixture entry by this
+	// id; a declared test that merely exists in cgo_harness is not
+	// enough, so an unrelated test cannot satisfy this entry.
+	fixtureID string
 	// cgoReplay is the top-level cgo_harness test function that backs this
 	// entry and no other entry. The replay must parse through the default
 	// public route with the committed certificate (NewParser, Parse,
@@ -262,6 +269,10 @@ type admissionCSplitWitness struct {
 	// (cgo_harness/ccore_d8_error_split_c_test.go) is the nearest model, but
 	// it installs a test certificate and detects the split by record hash
 	// and root HasError, so a replay for this list differs on both points.
+	// The replay must read its admissionCSplitFixture entry (by
+	// fixtureID) from cgo_harness/testdata/admission_split_witnesses.json
+	// rather than hard-coding an unrelated input.
+	//
 	// CI must run the replay from the "label|test|tags" witness list in
 	// .github/workflows/ci.yml (step "Witnesses of superseded issues against
 	// locked C"), which fails unless the test prints its own PASS line. A
@@ -276,6 +287,71 @@ type admissionCSplitWitness struct {
 // a seed of the fuzz targets, and the seed fails when the entry stops
 // diverging.
 var admissionCSplitWitnesses = []admissionCSplitWitness{}
+
+// admissionCSplitFixturePath is the committed replay fixture path,
+// relative to the cgo_harness directory. Each split witness must be
+// bound to one entry by id, holding its language, source and the
+// source after routeEqualityDeterministicEdit, plus the replay test
+// that reads the entry.
+const admissionCSplitFixturePath = "testdata/admission_split_witnesses.json"
+
+type admissionCSplitFixture struct {
+	ID           string `json:"id"`
+	Language     string `json:"language"`
+	Source       string `json:"source"`
+	EditedSource string `json:"edited_source"`
+	ReplayTest   string `json:"replay_test"`
+}
+
+type admissionCSplitFixtureManifest struct {
+	Witnesses []admissionCSplitFixture `json:"witnesses"`
+}
+
+// admissionCSplitFixtureFor returns the fixture entry with id from
+// <cgoHarnessDir>/testdata/admission_split_witnesses.json.
+func admissionCSplitFixtureFor(cgoHarnessDir, id string) (admissionCSplitFixture, bool, error) {
+	path := filepath.Join(cgoHarnessDir, filepath.FromSlash(admissionCSplitFixturePath))
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return admissionCSplitFixture{}, false, err
+	}
+	var manifest admissionCSplitFixtureManifest
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		return admissionCSplitFixture{}, false, err
+	}
+	for _, fx := range manifest.Witnesses {
+		if fx.ID == id {
+			return fx, true, nil
+		}
+	}
+	return admissionCSplitFixture{}, false, nil
+}
+
+// admissionCgoHarnessReplayReadsFixture reports whether the _test.go
+// file declaring the top-level test name mentions the quoted fixture
+// id, i.e. the replay reads its fixture entry by id rather than
+// testing an unrelated input.
+func admissionCgoHarnessReplayReadsFixture(dir, name, fixtureID string) (bool, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false, err
+	}
+	needle := []byte("\nfunc " + name + "(t *testing.T)")
+	quoted := []byte("\"" + fixtureID + "\"")
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), "_test.go") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			return false, err
+		}
+		if bytes.Contains(raw, needle) && bytes.Contains(raw, quoted) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
 
 // admissionCSplitWitnessFor returns the entry of list for language and src.
 func admissionCSplitWitnessFor(list []admissionCSplitWitness, language string, src []byte) (admissionCSplitWitness, bool) {
@@ -312,17 +388,21 @@ func admissionCgoHarnessDeclaresTest(dir, name string) (bool, error) {
 }
 
 // admissionCIWitnessStepRuns reports whether the workflow file at path lists
-// name in a "label|test|tags" witness list. The CI step that reads such a
-// list runs each test alone and fails unless the output has the test's own
-// PASS line, so a replay that its tags do not compile, or that skips, fails
+// name in a "label|test|tags" witness list with tags exactly
+// "cgo treesitter_c_parity". The CI step that reads such a list runs
+// each test alone and fails unless the output has the test's own PASS
+// line, so a replay that its tags do not compile, or that skips, fails
 // CI. A name inside a -run alternation ("...|TestA|TestB|...") does not
-// match, because no tag list follows it.
+// match, because no tag list follows it. Requiring the closing quote
+// right after the exact tag list rejects entries carrying extra tags
+// such as gts_ccore_test_certify (which install a test certificate
+// instead of using the committed one).
 func admissionCIWitnessStepRuns(path, name string) (bool, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return false, err
 	}
-	return bytes.Contains(raw, []byte("|"+name+"|cgo treesitter_c_parity")), nil
+	return bytes.Contains(raw, []byte("|"+name+"|cgo treesitter_c_parity\"")), nil
 }
 
 // admissionCSplitWitnessListProblems returns one line for each defect in
@@ -333,6 +413,7 @@ func admissionCSplitWitnessListProblems(list []admissionCSplitWitness, cgoHarnes
 	var problems []string
 	seen := make(map[string]bool, len(list))
 	replayOwner := make(map[string]int, len(list))
+	fixtureOwner := make(map[string]int, len(list))
 	for i, w := range list {
 		id := fmt.Sprintf("entry %d (language=%q source=%q)", i, w.language, w.source)
 		curated := false
@@ -371,7 +452,39 @@ func admissionCSplitWitnessListProblems(list []admissionCSplitWitness, cgoHarnes
 		if err != nil {
 			problems = append(problems, fmt.Sprintf("%s: cannot read %s: %v", id, ciWorkflowPath, err))
 		} else if !inCI {
-			problems = append(problems, fmt.Sprintf("%s: %s does not list %s in a PASS-checked witness list (an entry of the form \"label|%s|cgo treesitter_c_parity\")", id, ciWorkflowPath, w.cgoReplay, w.cgoReplay))
+			problems = append(problems, fmt.Sprintf("%s: %s does not list %s in a PASS-checked witness list (an entry of the form \"label|%s|cgo treesitter_c_parity\" with exactly those tags)", id, ciWorkflowPath, w.cgoReplay, w.cgoReplay))
+		}
+		if w.fixtureID == "" {
+			problems = append(problems, id+": no replay fixture entry id is named (fixtureID)")
+			continue
+		}
+		if prev, used := fixtureOwner[w.fixtureID]; used {
+			problems = append(problems, fmt.Sprintf("%s: fixture entry %q is already used by entry %d; each entry needs its own fixture entry", id, w.fixtureID, prev))
+		} else {
+			fixtureOwner[w.fixtureID] = i
+		}
+		fixturePath := filepath.Join(cgoHarnessDir, filepath.FromSlash(admissionCSplitFixturePath))
+		fixture, found, err := admissionCSplitFixtureFor(cgoHarnessDir, w.fixtureID)
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("%s: cannot read fixture %s: %v", id, fixturePath, err))
+			continue
+		}
+		if !found {
+			problems = append(problems, fmt.Sprintf("%s: fixture %s has no entry with id %q", id, fixturePath, w.fixtureID))
+			continue
+		}
+		if fixture.Language != w.language || fixture.Source != w.source || fixture.ReplayTest != w.cgoReplay {
+			problems = append(problems, fmt.Sprintf("%s: fixture entry %q (language=%q source=%q replay_test=%q) does not match this witness (language=%q source=%q replay=%q)", id, w.fixtureID, fixture.Language, fixture.Source, fixture.ReplayTest, w.language, w.source, w.cgoReplay))
+		}
+		edited, _ := routeEqualityDeterministicEdit([]byte(w.source))
+		if fixture.EditedSource != string(edited) {
+			problems = append(problems, fmt.Sprintf("%s: fixture entry %q edited_source does not match the deterministic edit of the source", id, w.fixtureID))
+		}
+		reads, err := admissionCgoHarnessReplayReadsFixture(cgoHarnessDir, w.cgoReplay, w.fixtureID)
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("%s: cannot read %s: %v", id, cgoHarnessDir, err))
+		} else if !reads {
+			problems = append(problems, fmt.Sprintf("%s: replay test %s does not read fixture entry %q from %s (its file must mention the quoted fixture id)", id, w.cgoReplay, w.fixtureID, fixturePath))
 		}
 	}
 	return problems
@@ -555,7 +668,7 @@ func TestAdmissionCSplitWitnessList(t *testing.T) {
 	requireAdmissionCSplitWitnessList(t)
 
 	dir := t.TempDir()
-	replay := "package cgoharness\n\nimport \"testing\"\n\nfunc TestAdmissionSplitReplay(t *testing.T) {}\n\nfunc TestAdmissionSplitReplayRunListOnly(t *testing.T) {}\n"
+	replay := "package cgoharness\n\nimport \"testing\"\n\nconst admissionSplitFixtureID = \"admission-split-js-1\"\n\nfunc TestAdmissionSplitReplay(t *testing.T) { _ = admissionSplitFixtureID }\n\nfunc TestAdmissionSplitReplayRunListOnly(t *testing.T) {}\n"
 	if err := os.WriteFile(filepath.Join(dir, "admission_split_replay_test.go"), []byte(replay), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -568,7 +681,58 @@ func TestAdmissionCSplitWitnessList(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	good := admissionCSplitWitness{language: "javascript", source: "a; # ; b", cgoReplay: "TestAdmissionSplitReplay"}
+	// An unrelated certified-core C++ replay that installs a test
+	// certificate, declared and listed with the exact parity tags, must
+	// not satisfy a JavaScript witness: it is not bound to the witness
+	// by a replay fixture.
+	cppDir := filepath.Join(dir, "cpp-harness")
+	if err := os.MkdirAll(cppDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cppReplay := "package cgoharness\n\nimport \"testing\"\n\nfunc TestCcoreCppConstevalAndSkippedBytesMatchPinnedC(t *testing.T) {}\n"
+	if err := os.WriteFile(filepath.Join(cppDir, "cpp_replay_test.go"), []byte(cppReplay), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cppCIPath := filepath.Join(dir, "ci-cpp.yml")
+	cppCI := "          witnesses=(\n" +
+		"            \"cpp-certified-core|TestCcoreCppConstevalAndSkippedBytesMatchPinnedC|cgo treesitter_c_parity\"\n" +
+		"          )\n"
+	if err := os.WriteFile(cppCIPath, []byte(cppCI), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeFixture := func(harnessDir, replayTest string) {
+		edited, _ := routeEqualityDeterministicEdit([]byte("a; # ; b"))
+		raw, err := json.Marshal(admissionCSplitFixtureManifest{Witnesses: []admissionCSplitFixture{{
+			ID:           "admission-split-js-1",
+			Language:     "javascript",
+			Source:       "a; # ; b",
+			EditedSource: string(edited),
+			ReplayTest:   replayTest,
+		}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fixturePath := filepath.Join(harnessDir, filepath.FromSlash(admissionCSplitFixturePath))
+		if err := os.MkdirAll(filepath.Dir(fixturePath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(fixturePath, raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFixture(dir, "TestAdmissionSplitReplay")
+	writeFixture(cppDir, "TestCcoreCppConstevalAndSkippedBytesMatchPinnedC")
+	// The same good replay listed with an extra certify tag must not
+	// satisfy the exact-tags requirement.
+	certCIPath := filepath.Join(dir, "ci-certify.yml")
+	certCI := "          witnesses=(\n" +
+		"            \"admission-split|TestAdmissionSplitReplay|cgo treesitter_c_parity gts_ccore_test_certify\"\n" +
+		"          )\n"
+	if err := os.WriteFile(certCIPath, []byte(certCI), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	good := admissionCSplitWitness{language: "javascript", source: "a; # ; b", fixtureID: "admission-split-js-1", cgoReplay: "TestAdmissionSplitReplay"}
 	edit := func(f func(*admissionCSplitWitness)) admissionCSplitWitness { c := good; f(&c); return c }
 	cases := []struct {
 		name    string
@@ -589,6 +753,8 @@ func TestAdmissionCSplitWitnessList(t *testing.T) {
 		{name: "duplicate entry", list: []admissionCSplitWitness{good, good}, wantSub: "duplicate entry"},
 		{name: "two entries share one replay", list: []admissionCSplitWitness{good, edit(func(w *admissionCSplitWitness) { w.source = "b; # ; c" })}, wantSub: "is already used by entry 0"},
 		{name: "unreadable harness directory", list: []admissionCSplitWitness{good}, dir: filepath.Join(dir, "absent-harness"), wantSub: "absent-harness"},
+		{name: "unrelated cpp replay is not bound by a fixture", list: []admissionCSplitWitness{{language: "javascript", source: "a; # ; b", fixtureID: "admission-split-js-1", cgoReplay: "TestCcoreCppConstevalAndSkippedBytesMatchPinnedC"}}, dir: cppDir, ci: cppCIPath, wantSub: "fixture"},
+		{name: "replay listed with certify tag", list: []admissionCSplitWitness{good}, ci: certCIPath, wantSub: "PASS-checked witness list"},
 	}
 
 	for _, tc := range cases {
