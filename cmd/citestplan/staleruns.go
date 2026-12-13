@@ -579,39 +579,165 @@ var (
 var testNameTokenRe = regexp.MustCompile(`^(Test|Benchmark|Fuzz|Example)[A-Za-z0-9_]*$`)
 
 // heredocDelimiter is one pending shell heredoc opener found on a line:
-// the exact line that ends its body, and whether leading tabs are
-// stripped before comparing (the <<- form).
+// the exact line that ends its body, whether leading tabs are
+// stripped before comparing (the <<- form), and whether any part of
+// the delimiter word was quoted or backslash-escaped (<<'WORD',
+// <<"WORD", <<\WORD, <<E"O"F), which stops the outer shell expanding
+// $-references in the body.
 type heredocDelimiter struct {
 	word      string
 	stripTabs bool
+	quoted    bool
+}
+
+// heredocBody is one closed heredoc: the opener line, the body lines
+// (bodyStartLine up to but not including the delimiter line endLine),
+// and the byte offsets of the body in the script. Unclosed openers
+// produce no body (see scanHeredocBodies).
+type heredocBody struct {
+	openerLine    int
+	bodyStartLine int
+	endLine       int
+	quoted        bool
+	word          string
+	startOffset   int
+	endOffset     int
+	openerOffset  int
+}
+
+// scanHeredocBodies returns the closed heredoc bodies in script, in
+// closing order, together with script's lines. A heredoc whose
+// delimiter line never appears produces no body: the scanner restores
+// the lines it tentatively treated as a body (they are simply not
+// blanked and not recorded), treating the opener as not a heredoc.
+// Real bash would treat the rest of the script as heredoc data, but a
+// misdetected opener (a `<<` inside a multi-line quoted argument or an
+// arithmetic expansion, for example) that never closes would otherwise
+// silently blank every later assignment in the step.
+func scanHeredocBodies(script string) ([]heredocBody, []string) {
+	lines := strings.Split(script, "\n")
+	offsets := make([]int, len(lines))
+	off := 0
+	for i, line := range lines {
+		offsets[i] = off
+		off += len(line) + 1
+	}
+	type pendingHeredoc struct {
+		delim         heredocDelimiter
+		openerLine    int
+		bodyStartLine int // -1 until the previous same-line heredoc closes
+	}
+	var pending []pendingHeredoc
+	var bodies []heredocBody
+	for i := 0; i < len(lines); {
+		line := lines[i]
+		if len(pending) > 0 {
+			candidate := strings.TrimSuffix(line, "\r")
+			if pending[0].delim.stripTabs {
+				candidate = strings.TrimLeft(candidate, "\t")
+			}
+			if candidate == pending[0].delim.word {
+				p := pending[0]
+				bodies = append(bodies, heredocBody{
+					openerLine:    p.openerLine,
+					bodyStartLine: p.bodyStartLine,
+					endLine:       i,
+					quoted:        p.delim.quoted,
+					word:          p.delim.word,
+					startOffset:   offsets[p.bodyStartLine],
+					endOffset:     offsets[i],
+					openerOffset:  offsets[p.openerLine],
+				})
+				pending = pending[1:]
+				if len(pending) > 0 && pending[0].bodyStartLine < 0 {
+					pending[0].bodyStartLine = i + 1
+				}
+			}
+			i++
+			continue
+		}
+		for idx, opener := range heredocOpeners(line) {
+			bodyStart := i + 1
+			if idx > 0 {
+				bodyStart = -1
+			}
+			pending = append(pending, pendingHeredoc{delim: opener, openerLine: i, bodyStartLine: bodyStart})
+		}
+		i++
+	}
+	if len(pending) > 0 {
+		// The first unclosed opener is not a heredoc: restore its
+		// tentative body by rescanning from its first body line, so a
+		// later genuine heredoc in those lines is still recognised.
+		// Bodies closed before it stay recorded. Each rescan starts
+		// strictly later than the previous opener, so this terminates.
+		resume := pending[0].bodyStartLine
+		if resume < 0 {
+			resume = pending[0].openerLine + 1
+		}
+		if resume > 0 && resume < len(lines) {
+			// Rescan the restored lines as a fresh script (adjusting
+			// line numbers and offsets back); that scan applies the
+			// same restore-and-rescan step to any further unclosed
+			// opener it finds, and each rescan starts strictly later,
+			// so this terminates.
+			subBodies, _ := scanHeredocBodies(script[offsets[resume]:])
+			for _, sb := range subBodies {
+				sb.openerLine += resume
+				sb.bodyStartLine += resume
+				sb.endLine += resume
+				sb.startOffset += offsets[resume]
+				sb.endOffset += offsets[resume]
+				sb.openerOffset += offsets[resume]
+				bodies = append(bodies, sb)
+			}
+		}
+	}
+	// Any pending openers left here never closed; they (and the lines
+	// after them) are not heredoc bodies.
+	return bodies, lines
+}
+
+// blankHeredocBodies returns a copy of lines with every closed
+// heredoc's body lines and delimiter line blanked, preserving line
+// positions.
+func blankHeredocBodies(lines []string, bodies []heredocBody) []string {
+	out := make([]string, len(lines))
+	copy(out, lines)
+	for _, b := range bodies {
+		for l := b.bodyStartLine; l <= b.endLine && l < len(out); l++ {
+			out[l] = ""
+		}
+	}
+	return out
 }
 
 // stripHeredocBodies blanks the body lines (and delimiter lines) of every
-// heredoc in script, preserving line positions. Lines inside a heredoc
+// closed heredoc in script, preserving line positions. Lines inside a heredoc
 // body are data fed to the command on the opening line, not commands the
 // outer shell runs, so an assignment-shaped line there (for example a
 // generated script containing an export assignment) must not be
 // collected as a variable of the outer script. The opening line itself
-// is kept, so assignments on it still count. Only variable collection
+// is kept, so assignments on it still count. A heredoc that never
+// closes is restored (see scanHeredocBodies). Only variable collection
 // uses this; -run pattern discovery is unchanged.
 func stripHeredocBodies(script string) string {
-	lines := strings.Split(script, "\n")
-	var pending []heredocDelimiter
-	for i, line := range lines {
-		if len(pending) > 0 {
-			candidate := strings.TrimSuffix(line, "\r")
-			if pending[0].stripTabs {
-				candidate = strings.TrimLeft(candidate, "\t")
-			}
-			lines[i] = ""
-			if candidate == pending[0].word {
-				pending = pending[1:]
-			}
-			continue
-		}
-		pending = append(pending, heredocOpeners(line)...)
+	bodies, lines := scanHeredocBodies(script)
+	if len(bodies) == 0 {
+		return script
 	}
-	return strings.Join(lines, "\n")
+	return strings.Join(blankHeredocBodies(lines, bodies), "\n")
+}
+
+// heredocBodyForOffset returns the closed heredoc body containing byte
+// offset in script, or nil if offset is outside every heredoc body.
+func heredocBodyForOffset(bodies []heredocBody, offset int) *heredocBody {
+	for i := range bodies {
+		if offset >= bodies[i].startOffset && offset < bodies[i].endOffset {
+			return &bodies[i]
+		}
+	}
+	return nil
 }
 
 // heredocOpeners returns the heredocs opened on one shell line, in order.
@@ -619,7 +745,10 @@ func stripHeredocBodies(script string) string {
 // optional blanks between the operator and the word). A << inside single
 // or double quotes, inside an arithmetic expansion or command such as
 // $((1<<2)), in a comment, or as part of a <<< here-string does not open
-// a heredoc.
+// a heredoc. There is deliberately no separate $(( case (the (( case
+// below already skips it when the first '(' is reached) and no <<< case
+// (parsing a delimiter at the third '<' fails, as '<' is a word break,
+// and scanning resumes past it); both were verified redundant.
 func heredocOpeners(line string) []heredocDelimiter {
 	var openers []heredocDelimiter
 	inSingle := false
@@ -651,15 +780,9 @@ func heredocOpeners(line string) []heredocDelimiter {
 			inDouble = true
 		case c == '#' && (i == 0 || strings.IndexByte(" \t;&|(", line[i-1]) >= 0):
 			return openers
-		case c == '$' && i+2 < len(line) && line[i+1] == '(' && line[i+2] == '(':
-			i = skipArithmetic(line, i+1)
 		case c == '(' && i+1 < len(line) && line[i+1] == '(':
 			i = skipArithmetic(line, i)
 		case c == '<' && i+1 < len(line) && line[i+1] == '<':
-			if i+2 < len(line) && line[i+2] == '<' {
-				i += 2
-				continue
-			}
 			opener, end, ok := parseHeredocDelimiter(line, i+2)
 			if !ok {
 				i++
@@ -692,9 +815,13 @@ func skipArithmetic(line string, start int) int {
 }
 
 // parseHeredocDelimiter parses the delimiter word after << starting at
-// pos: an optional - (the <<- form), optional blanks, then a bare,
-// single-quoted or double-quoted word. It returns the opener and the
-// index just past the delimiter.
+// pos: an optional - (the <<- form), optional blanks, then a shell word
+// built from bare, single-quoted, double-quoted and backslash-escaped
+// parts concatenated together, so <<E"O"F and <<\EOF both give the end
+// word EOF (as bash's quote removal does) and any quoted or escaped
+// part marks the delimiter quoted. A trailing '\r' ends the word, just
+// as it is ignored on the delimiter line, so CRLF openers and end lines
+// agree. It returns the opener and the index just past the delimiter.
 func parseHeredocDelimiter(line string, pos int) (heredocDelimiter, int, bool) {
 	stripTabs := false
 	if pos < len(line) && line[pos] == '-' {
@@ -707,46 +834,77 @@ func parseHeredocDelimiter(line string, pos int) (heredocDelimiter, int, bool) {
 	if pos >= len(line) {
 		return heredocDelimiter{}, pos, false
 	}
-	if line[pos] == '\'' || line[pos] == '"' {
-		quote := line[pos]
-		pos++
-		start := pos
-		for pos < len(line) && line[pos] != quote {
-			pos++
-		}
-		if pos >= len(line) {
-			return heredocDelimiter{}, pos, false
-		}
-		word := line[start:pos]
-		pos++
-		if word == "" {
-			return heredocDelimiter{}, pos, false
-		}
-		return heredocDelimiter{word: word, stripTabs: stripTabs}, pos, true
-	}
 	var word strings.Builder
+	quoted := false
+parseWord:
 	for pos < len(line) {
 		ch := line[pos]
-		if ch == '\\' && pos+1 < len(line) {
-			word.WriteByte(line[pos+1])
-			pos += 2
-			continue
-		}
 		if isHeredocWordBreak(ch) {
 			break
 		}
-		word.WriteByte(ch)
-		pos++
+		switch ch {
+		case '\'':
+			quoted = true
+			pos++
+			start := pos
+			for pos < len(line) && line[pos] != '\'' {
+				pos++
+			}
+			if pos >= len(line) {
+				return heredocDelimiter{}, pos, false
+			}
+			word.WriteString(line[start:pos])
+			pos++
+		case '"':
+			quoted = true
+			pos++
+			closed := false
+			for pos < len(line) {
+				c := line[pos]
+				if c == '"' {
+					pos++
+					closed = true
+					break
+				}
+				if c == '\\' && pos+1 < len(line) {
+					if n := line[pos+1]; n == '$' || n == '`' || n == '"' || n == '\\' {
+						word.WriteByte(n)
+						pos += 2
+						continue
+					}
+				}
+				word.WriteByte(c)
+				pos++
+			}
+			if !closed {
+				return heredocDelimiter{}, pos, false
+			}
+		case '\\':
+			quoted = true
+			if pos+1 >= len(line) {
+				pos++
+				break parseWord
+			}
+			if line[pos+1] == '\r' {
+				pos++
+				break parseWord
+			}
+			word.WriteByte(line[pos+1])
+			pos += 2
+		default:
+			word.WriteByte(ch)
+			pos++
+		}
 	}
 	if word.Len() == 0 {
 		return heredocDelimiter{}, pos, false
 	}
-	return heredocDelimiter{word: word.String(), stripTabs: stripTabs}, pos, true
+	return heredocDelimiter{word: word.String(), stripTabs: stripTabs, quoted: quoted}, pos, true
 }
 
 func isHeredocWordBreak(ch byte) bool {
 	switch ch {
-	case ' ', '\t', ';', '&', '|', '<', '>', '(', ')':
+	case ' ', '\t', '\r', ';', '&', '|', '<', '>', '(', ')':
 		return true
 	}
 	return false
@@ -754,6 +912,10 @@ func isHeredocWordBreak(ch byte) bool {
 
 func extractScriptVars(script string) scriptVars {
 	script = stripHeredocBodies(script)
+	// A trailing carriage return per line (CRLF script) would keep the
+	// anchored assignment patterns from matching; heredoc stripping
+	// above already handled it for opener and delimiter lines.
+	script = strings.TrimSuffix(strings.ReplaceAll(script, "\r\n", "\n"), "\r")
 	sv := scriptVars{byName: map[string]string{}}
 	for _, m := range assignSingleQuoteRe.FindAllStringSubmatch(script, -1) {
 		sv.byName[m[1]] = m[2]
@@ -887,6 +1049,49 @@ type runPatternRef struct {
 	// by the outer shell and reports false here (see
 	// findRunPatternRefsWithWorkDir).
 	singleQuoted bool
+	// offset is the byte offset of the -run argument's content in the
+	// script, used to tell whether the reference lies inside a heredoc
+	// body (and, for a quoted heredoc, to scope resolution to that body).
+	offset int
+}
+
+// resolveRefContent resolves one -run reference in script, scoping
+// variables by whether the reference lies inside a heredoc body:
+//
+//   - Outside every heredoc body: the outer script's variables, as
+//     before (sv).
+//   - Inside a quoted heredoc body (<<'WORD', <<"WORD", <<\WORD, with
+//     or without '-'): the outer shell does not expand $-references in
+//     that body, so the body is a script of its own. Variables resolve
+//     only from assignments inside that same body, in order (only
+//     assignments before the reference), and the sole-block fallback
+//     never applies: a variable the body does not assign is unresolved
+//     and the reference is skipped as dynamic. A literal pattern in
+//     the body needs no variable and is still checked.
+//   - Inside an unquoted heredoc body (<<WORD): the outer shell expands
+//     $-references when it writes the body, so variables resolve from
+//     the outer script's assignments made before the heredoc (the
+//     stripped script up to the opener line, which excludes every
+//     heredoc body), keeping the sole-block fallback.
+func resolveRefContent(raw string, ref runPatternRef, script string, bodies []heredocBody, strippedLines []string, sv scriptVars) (pattern string, skip bool, reason string) {
+	body := heredocBodyForOffset(bodies, ref.offset)
+	if body == nil {
+		return resolveContentQuoted(raw, sv, ref.singleQuoted)
+	}
+	if body.quoted {
+		rel := ref.offset - body.startOffset
+		if rel < 0 {
+			rel = 0
+		}
+		if maxRel := body.endOffset - body.startOffset; rel > maxRel {
+			rel = maxRel
+		}
+		svBody := extractScriptVars(script[body.startOffset : body.startOffset+rel])
+		svBody.blocks = nil
+		return resolveContentQuoted(raw, svBody, ref.singleQuoted)
+	}
+	svOuter := extractScriptVars(strings.Join(strippedLines[:body.openerLine], "\n"))
+	return resolveContentQuoted(raw, svOuter, ref.singleQuoted)
 }
 
 // rootTestCommandRe matches "go test" aimed at the root package. Flags, flag
@@ -1423,6 +1628,7 @@ func findRunPatternRefsWithWorkDir(script, stepWorkDir string) []runPatternRef {
 				raw:          script[m[2]:m[3]],
 				pkgs:         pkgs,
 				singleQuoted: singleQuoted,
+				offset:       m[2],
 			})
 		}
 	}
@@ -1548,6 +1754,8 @@ func auditWorkflowFileByPackageWithRefs(path string, data []byte, defined map[st
 			}
 			script := stripDocLines(step.Run)
 			sv := extractScriptVars(script)
+			heredocBodies, scriptLines := scanHeredocBodies(script)
+			strippedLines := blankHeredocBodies(scriptLines, heredocBodies)
 			for _, ref := range findRunPatternRefsWithWorkDir(script, stepDir) {
 				refsFound++
 				raw := ref.raw
@@ -1558,7 +1766,7 @@ func auditWorkflowFileByPackageWithRefs(path string, data []byte, defined map[st
 					names, sorted = scopedNamesForPackages(byPackage, ref.pkgs)
 					pkgLabel = strings.Join(ref.pkgs, ", ")
 				}
-				pattern, skip, _ := resolveContentQuoted(raw, sv, ref.singleQuoted)
+				pattern, skip, _ := resolveRefContent(raw, ref, script, heredocBodies, strippedLines, sv)
 				if skip {
 					continue
 				}
