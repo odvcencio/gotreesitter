@@ -2,8 +2,9 @@
 
 gotreesitter's own source code uses the MIT license. See [LICENSE](../LICENSE).
 
-gotreesitter also embeds grammar tables, and in a few cases hand-ported Go
-scanners, from 206 upstream tree-sitter grammar repositories. This document
+gotreesitter also embeds grammar tables from 206 upstream tree-sitter
+grammar repositories, hand-ported Go external scanners for 118 of them,
+and 14 highlight query files copied from 8 upstream repositories. This document
 records each repository's confirmed license, explains the GPL-3.0 and
 MPL-2.0 cases, and describes the `gotreesitter_no_copyleft` build tag.
 
@@ -19,8 +20,10 @@ URL, the pinned commit, the confirmed SPDX license identifier, the copyright
 holder (where one is stated), the license file URL, and the confirmation
 method.
 
-[THIRD_PARTY_NOTICES](../THIRD_PARTY_NOTICES) is generated from that audit.
-Run this command after you edit `licenses/grammars.json`:
+[licenses/highlight_queries.json](../licenses/highlight_queries.json) is the matching audit for the highlight queries in `grammars/highlight_queries/` that were copied from upstream repositories.
+
+[THIRD_PARTY_NOTICES](../THIRD_PARTY_NOTICES) is generated from those audits.
+Run this command after you edit either audit file:
 
 ```
 go run ./cmd/gen_license_notices
@@ -49,9 +52,9 @@ Each entry names how gotreesitter confirmed its license:
 
 An entry's `note` field, where present, records exactly what a human found
 and why. An entry's `copyright_holders` field is empty when no copyright
-line could be found; in that case the entry also carries a
+line could be found; such an entry may carry a
 `repository_owner` field, labeled explicitly as unconfirmed, never as a
-copyright statement.
+copyright statement (18 of the 29 such entries do).
 
 ### Two corrections this audit made
 
@@ -170,7 +173,7 @@ registration only for a scanner type that a parse has already used.
 
 ### The `gotreesitter_no_copyleft` build tag
 
-Build with this tag to remove all four grammars from the default build:
+Build with this tag to remove all four grammars from the public registry:
 
 ```
 go build -tags gotreesitter_no_copyleft ./...
@@ -186,10 +189,16 @@ With the tag set:
   `grammars.DetectLanguageByName()` never return them.
 - The hand-ported scanner Go source for caddy, disassembly, and nim
   (`grammars/runtime/{caddy,disassembly,nim}_scanner.go`) does not compile
-  into the binary at all. A stub file
-  (`{caddy,disassembly,nim}_no_copyleft_stub.go`) keeps the small internal
-  registration function each scanner file's absence would otherwise leave
-  undefined, but that stub function does nothing.
+  into the binary at all. The tag also excludes
+  `support_{caddy,disassembly,nim}.go`; a stub file
+  (`{caddy,disassembly,nim}_no_copyleft_stub.go`) defines an empty
+  `Register<Name>Support`, so the aggregate and standalone packages still
+  compile and register nothing for these scanners.
+- In package `grammargen`, the Go DSL source of disassembly
+  (`disassembly_grammar.go`, `disassembly_tablebuild.go`) is excluded by
+  the tag. The jq DSL source (`grammargen/jq_grammar.go`) is not: it
+  compiles in every build and `cmd/grammargen` lists `jq` as a built-in
+  grammar.
 - Because the generated lex tables and external lex states of caddy,
   disassembly, and nim register only through those stubbed functions, the
   linker drops them as well.
@@ -200,18 +209,23 @@ With the tag set:
 The tag has two known limits, both a direct consequence of this task's
 "do not move or delete grammars" scope:
 
-1. **The embedded grammar blob bytes stay in the binary.** gotreesitter
-   embeds every grammar's compiled table (`grammars/grammar_blobs/*.bin`)
-   through one shared `//go:embed grammar_blobs/*.bin` directive per build
-   configuration. `go:embed` has no per-file exclude option, only
-   include-globs and explicit file lists, so removing caddy.bin,
-   disassembly.bin, jq.bin, and nim.bin from the compiled binary requires
-   moving those four files to a separately embedded directory (see "Moving
-   to opt-in modules" below for the effort that takes). Until then, the
-   four grammars' table bytes still ship in every binary built from the
-   aggregate `grammars` package, tagged or not; the tag controls whether
-   they are registered and reachable through the public API, not whether
-   they are present in the compiled artifact.
+1. **The embedded grammar blob bytes stay in the default-build binary.** In
+   the default build, gotreesitter embeds every grammar's compiled table
+   (`grammars/grammar_blobs/*.bin`) through one shared
+   `//go:embed grammar_blobs/*.bin` directive
+   (`grammars/blob_source_embedded.go`). `go:embed` has no per-file exclude
+   option, only include-globs and explicit file lists, so removing
+   caddy.bin, disassembly.bin, jq.bin, and nim.bin from the compiled binary
+   requires moving those four files to a separately embedded directory (see
+   "Moving to opt-in modules" below for the effort that takes). Until then,
+   the four grammars' table bytes ship in every default-build binary that
+   imports the aggregate `grammars` package, tagged or not; the tag
+   controls whether the registry returns them, not whether their bytes are
+   present in the compiled artifact. The other blob sources differ:
+   `grammar_subset` selects per-language blobs by `grammar_subset_<lang>`
+   tags, `grammar_set_core` uses an explicit blob list, and
+   `grammar_blobs_external` embeds none; exactly one blob source compiles
+   in a build.
 2. **A caller that bypasses the registry still reaches a degraded grammar.**
    `grammars.CaddyLanguage()` (and the equivalent function for the other
    three) still exists and still compiles under the tag, because it lives
@@ -239,15 +253,16 @@ user's decision:
 - **Blob relocation.** Every grammar's `.bin` file moves out of the single
   shared `grammars/grammar_blobs/` directory current `//go:embed` globs
   cover. This touches the ts2go pipeline that generates
-  `grammars/registry_builtin_gen.go`, `grammars/blob_source_embedded.go`,
-  and `grammars/embedded_grammars_gen.go` (roughly 4,000 generated lines
-  today, produced by `cmd/ts2go`, an ~8,900-line generator), plus the
+  `grammars/registry_builtin_gen.go` and
+  `grammars/embedded_grammars_gen.go` (about 2,800 lines with the
+  hand-written `grammars/blob_source_embedded.go`, produced by `cmd/ts2go`,
+  a 7,500-line generator), plus the
   `grammar_set_core` and `grammar_subset` build variants, which use their
   own embed strategies already.
 - **Module boundaries.** Each grammar (or each license class of grammars)
   needs its own `go.mod`, its own module path, and its own release
   versioning, replacing the current single-module, single-version release
-  gate (`make release-gate`, `release-governed.yml`).
+  gate (`cmd/releasegate`, `.github/workflows/release.yml`).
 - **The standalone per-grammar packages already exist as a partial
   answer.** `grammars/<name>` (for example `grammars/python`,
   `grammars/caddy`) is already a self-contained package: it embeds only

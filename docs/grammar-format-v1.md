@@ -205,6 +205,10 @@ parsing:
 - All table counts (`SymbolCount`, `TokenCount`, `ExternalTokenCount`,
   `StateCount`, `LargeStateCount`, `FieldCount`, `ProductionIDCount`) must be
   `<= 4,000,000` (`maxSaneLanguageTableCount`).
+- `SymbolCount`, `TokenCount`, the lengths of `SymbolNames` and
+  `SymbolMetadata`, and the symbol-plus-alias range must also be
+  `<= 65,534` (`maxOrdinarySymbolCount`; symbol 65535 is the error
+  symbol and 65534 is reserved for error repetition).
 - `TokenCount <= SymbolCount` and `LargeStateCount <= StateCount`.
 - `SymbolNames` and `SymbolMetadata` lengths, `ExternalSymbols`,
   `SupertypeSymbols`, `ReservedWords`, and `AliasSequences` indices stay in
@@ -228,10 +232,11 @@ field.
 - **`gotreesitter.LoadLanguage(data []byte)`**: Decodes and validates the blob
   with no registry dependency (running `InferGeneratedRepeatAuxMetadata`).
   Recommended for standalone custom DSL blobs.
-- **`grammars.LoadLanguage(name string, data []byte)`**: Calls
-  `gotreesitter.LoadLanguage(data)` and then `AttachLanguageSupport(name, lang)`
-  to adapt and attach the registered external scanner (and external lex states)
-  for `name`.
+- **`grammars.LoadLanguage(name string, data []byte)`**: Decodes through
+  `decodeLanguageBlobData` (the same compaction and repairs as the
+  built-in loaders below), then calls `AttachLanguageSupport(name, lang)`
+  to attach the registered external scanner and external lex states for
+  `name`.
 - **Built-in embedded language loaders** (`grammars.<Lang>Language()`,
   `grammars/<name>.Language()`): Decode embedded blobs through
   `decodeLanguageBlobData`, which additionally runs table compaction,

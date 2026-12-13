@@ -8,20 +8,21 @@
 
 ## Parse quality
 
-Each `LangEntry` carries a `Quality` field:
+`grammars.ParseSupportFor(name)` and `grammars.AuditParseSupport()`
+report each grammar's `Backend`: `dfa` (generated DFA lexer, plus the
+registered external scanner when the grammar needs one), `token_source`
+(a registered Go token source), `dfa-partial` (the grammar needs an
+external scanner and none is registered, so external tokens are never
+produced), or `unsupported` (incompatible ABI or no lexer tables).
+Today 202 grammars report `dfa` and 4 (`authzed`, `c`, `cpp`, `java`)
+report `token_source`. `LangEntry.Quality` still exists, but nothing
+sets it, so it is always empty.
 
-| Quality | Meaning |
-|---|---|
-| `full` | All scanner and lexer components present. Parser has full access to the grammar. |
-| `partial` | Missing external scanner. DFA lexer handles what it can; external tokens are skipped. |
-| `none` | Cannot parse. |
-
-`full` means the parser has every component the grammar requires. It does
-not guarantee error-free trees on all inputs — grammars with high GLR
-ambiguity may produce syntax errors on very large or deeply nested
-constructs, because of parser safety limits (iteration cap, stack depth cap,
-node count cap). These limits scale with input size. Check
-`tree.RootNode().HasError()` at runtime.
+Having every required component does not
+guarantee error-free trees on all inputs. Check
+`tree.RootNode().HasError()` at runtime, and `tree.ParseStoppedEarly()` when
+you set a timeout, a memory budget or work limits (see
+[api-guide.md](api-guide.md#strict-parsing-and-partial-trees)).
 
 <details>
 <summary>Full language list (206)</summary>
@@ -45,12 +46,15 @@ node count cap). These limits scale with input size. Check
 | `#lua-match?` | supported |
 | `#has-ancestor?` / `#not-has-ancestor?` | supported |
 | `#has-parent?` / `#not-has-parent?` | supported |
-| `#is?` / `#is-not?` | supported |
+| `#is?` / `#is-not?` | recorded as metadata (`PropertyPredicatesForPattern`); does not filter matches |
 | `#any-eq?` / `#any-not-eq?` | supported |
 | `#any-match?` / `#any-not-match?` | supported |
 | `#select-adjacent!` | supported |
 | `#strip!` | supported |
-| `#set!` / `#offset!` directives | parsed and accepted |
+| `#count?` (`>`, `<`, `>=`, `<=`, `==`, `!=`) | supported |
+| `#is-exported?` | supported |
+| `#set!` directive | supported (read with `SetValues`) |
+| `#offset!` directive | supported (adjusts `QueryCapture.ByteRange`, `PointRange`, `Range`, and `Text`) |
 | `SetValues` (read `#set!` metadata from matches) | supported |
 
 All shipped highlight and tags queries compile (`206/206` highlight, `84/84` tags; tags queries are inferred from grammar symbols).
@@ -90,11 +94,27 @@ declarations stable nodes and preserves extension-specific lines as
 > scanners in Go. The steps below are for grammars embedded in this repo.
 
 1. Add the grammar repo to `grammars/languages.manifest`
-2. Refresh pinned refs in `grammars/languages.lock`:
-   `go run ./cmd/grammar_updater -lock grammars/languages.lock -write -report grammars/grammar_updates.json`
-3. Generate tables: `go run ./cmd/ts2go -manifest grammars/languages.manifest -outdir ./grammars -package grammars -compact=true`
-4. Add smoke samples to `grammars/smoke_samples.go` and `grammars/parse_support_test.go`
-5. Verify: `go run ./cmd/parity_report && go test ./grammars/...`
+2. Add the new entry to `grammars/languages.lock` without moving other
+   pins: `go run ./cmd/grammar_updater -lock grammars/languages.lock -sync-manifest -sync-manifest-only -write -report grammars/grammar_updates.json`
+3. Generate tables from the pinned lock:
+   `go run ./cmd/ts2go -manifest grammars/languages.lock -outdir ./grammars -package grammars`.
+   Batch mode converts every lock entry except the 27 grammargen-owned
+   grammars, so commit only the new grammar's generated files.
+4. Add a smoke sample to `ParseSmokeSamples` in
+   `grammars/smoke_samples.go`.
+5. Add the grammar to `licenses/grammars.json` and run
+   `go run ./cmd/gen_license_notices`.
+6. Run `go run ./cmd/gen_linguist -manifest grammars/languages.manifest -languages-yml grammars/languages.yml`.
+7. Run `go run ./cmd/gen_grammar_packages`.
+8. Run `go run ./cmd/gen_subset_blob_embeds`.
+9. Add the certificate record through the
+   [graduation gate](v1-design.md#graduation-gate-one-language) and run
+   `go run ./cmd/ccorecert`.
+10. Run `go run ./cmd/grammardashboard -write-md docs/grammar-dashboard.md`.
+11. Verify with `go run ./cmd/parity_report`. The graduation gate in step 9
+    compares the grammar with pinned C. (`run_single_grammar_parity.sh` covers
+    only the grammargen import-parity set that its `--list` prints, so it
+    rejects a new grammar.)
 
 ## Grammar lock updates
 
@@ -111,8 +131,12 @@ declarations stable nodes and preserves extension-specific lines as
   with upstream source hashes and external-token names. When a grammar update
   changes `src/scanner.c` or the external-token list, treat it as scanner
   work: update the Go scanner binding/port before replacing generated blobs.
-  A grammar JSON-only change with unchanged externals can usually follow the
-  normal `grammar.json -> grammargen Go DSL -> blob -> parity` path.
+  A change to `grammar.json` only, with unchanged externals, follows the
+  grammar's ownership class: a Mirror grammar bumps its lock commit and
+  regenerates its blob with `cmd/ts2go` from the pinned `parser.c`; an
+  Own grammar updates its Go DSL and regenerates its blob with
+  `cmd/grammargen` (see [grammar-ownership.md](grammar-ownership.md)).
+  Both then run per-grammar parity.
 
 - Each shipped ts2go blob must equal a fresh conversion of its pinned,
   patched `parser.c` by the current `cmd/ts2go`, compared as decoded tables.

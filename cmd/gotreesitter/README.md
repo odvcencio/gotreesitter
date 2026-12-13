@@ -5,10 +5,10 @@ A command-line tool for the gotreesitter parser. It is pure Go, so it needs no C
 ## Install
 
 ```
-go install github.com/odvcencio/gotreesitter/cmd/gotreesitter@latest
+go install github.com/odvcencio/gotreesitter/cmd/gotreesitter@main
 ```
 
-This works from the first release that contains `cmd/gotreesitter`. The binary is about 34 MB because it embeds all grammars. Build with `-tags 'grammar_subset grammar_subset_go'` (or another grammar tag set) to embed fewer grammars and shrink it; `binsize_test.go` guards this.
+`@latest` installs v0.59.0, which lacks `serve`, `-blob`, `query -batch`, `grep -json` and directory arguments to `grep`. Use `@main` until a release contains them (first planned: v1.0.0-rc.3). The binary embeds all grammars. Build with `-tags 'grammar_subset grammar_subset_go'` (or another grammar tag set) to embed fewer grammars and shrink it; `binsize_test.go` guards this.
 
 ## Commands
 
@@ -27,7 +27,7 @@ gotreesitter test --root ~/gts-corpora/grammar_parity --langs json,go
 gotreesitter languages
 ```
 
-- The language comes from the file name or shebang. Pass `-l <name>` to choose a built-in language, or `-blob <file.bin>` on `parse`, `query`, and `grep` to load a custom compiled grammar blob. Use `-` as the file to read standard input (then `-l` or `-blob` is required).
+- The language comes from the file name or shebang. Pass `-l <name>` to choose a built-in language, or `-blob <file.bin>` on `parse`, `query`, and `grep` to load a custom compiled grammar blob. Use `-` as the file to read standard input. Then pass `-l` (or `-blob` on `parse`, `query` and `grep`), unless the first line is a shebang.
 - Put flags before the file name.
 - Positions are 1-based `line:column`.
 - `tags` and `outline` need a tags query. About 84 of the 206 languages have one. Other languages exit with code 2 and say so.
@@ -55,5 +55,5 @@ See the [batch query protocol](../../npm/batch-protocol.md) for the wire format.
 | Code | Meaning |
 |---|---|
 | 0 | Success |
-| 1 | Syntax errors found (`parse`) or corpus cases failed (`test`) |
+| 1 | Syntax errors found (`parse`), a parse stopped early (any parsing command), `grep -w` could not write a file, or corpus cases failed (`test`) |
 | 2 | Usage or input error (unknown command, unknown language, bad query, unreadable file) |
