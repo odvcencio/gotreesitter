@@ -53,3 +53,27 @@ func TestRubyScannerCParityNonASCIIHeredoc(t *testing.T) {
 		"non-ascii-heredoc", "é\n", 0, "000000000001000000000000000000", string(state), true, 139, 0, 3, 4,
 	})
 }
+
+// C src/scanner.c:600-615 pushes lexer->lookahead narrowed to a single byte;
+// for an invalid UTF-8 byte the C lookahead is -1, so the stored word byte is
+// 0xFF, not 0xFD (the low byte of U+FFFD, which the public lexer returns).
+func TestRubyScannerCParityHeredocQuotedInvalidByte(t *testing.T) {
+	sc := RubyExternalScanner{}
+	payload := sc.Create()
+	defer sc.Destroy(payload)
+	valid := make([]bool, rbyTokenCount)
+	valid[rbyTokStringStart] = true
+	src := string([]byte{'<', '<', '"', 0xff, '"'})
+	result := portScan(sc, payload, src, valid)
+	if !result.ok {
+		t.Fatalf("scan of a quoted heredoc opener with an invalid byte did not return a token: %+v", result)
+	}
+	state := payload.(*rbyScannerState)
+	if len(state.openHeredocs) != 1 {
+		t.Fatalf("openHeredocs = %d, want 1", len(state.openHeredocs))
+	}
+	word := state.openHeredocs[0].word
+	if len(word) != 1 || word[0] != 0xff {
+		t.Fatalf("heredoc word = %x, want [ff]", word)
+	}
+}

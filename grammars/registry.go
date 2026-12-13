@@ -156,6 +156,13 @@ func Register(entry LangEntry) {
 	if entry.TokenSourceFactory == nil {
 		entry.TokenSourceFactory = defaultTokenSourceFactory(entry.Name)
 	}
+	if entry.Language == nil {
+		// Registered entries must always carry a callable loader so callers
+		// (AuditParseSupport, ParseFilePooled, fence resolution) never panic
+		// on a nil func. A loader returning nil marks the language
+		// unavailable, mirroring a GenerateLanguage failure.
+		entry.Language = func() *gotreesitter.Language { return nil }
+	}
 
 	registryMu.Lock()
 	defer registryMu.Unlock()
@@ -228,6 +235,9 @@ func RegisterExtension(ext ExtensionEntry) {
 	)
 	loader := func() *gotreesitter.Language {
 		generateOnce.Do(func() {
+			if ext.GenerateLanguage == nil {
+				return
+			}
 			cached, cachedErr = ext.GenerateLanguage()
 		})
 		if cachedErr != nil {

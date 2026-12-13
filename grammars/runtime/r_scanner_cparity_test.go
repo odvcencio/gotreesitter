@@ -17,6 +17,48 @@ func TestRScannerCParityCharacterClasses(t *testing.T) {
 	}
 }
 
+// C src/scanner.c:536,555 narrows the lookahead to char before comparing, so a
+// code point whose low byte is a quote or an opening bracket is accepted for
+// that quote or bracket: U+0122 has low byte 0x22 ('"') and U+0128 has low
+// byte 0x28 ('(').
+func TestRScannerCParityRawStringOpenNarrowed(t *testing.T) {
+	sc := RExternalScanner{}
+	for _, tc := range []struct {
+		name           string
+		src            string
+		found          bool
+		closingQuote   byte
+		closingBracket byte
+		end            uint32
+	}{
+		{"quote-low-byte", "r" + string(rune(0x0122)) + "(", true, 0x22, ')', 4},
+		{"bracket-low-byte", "r\"" + string(rune(0x0128)), true, '"', ')', 4},
+		{"plain", "r\"(", true, '"', ')', 3},
+		{"rejected", "r\"x", false, 0, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			payload := sc.Create()
+			defer sc.Destroy(payload)
+			valid := make([]bool, rTokenCount)
+			valid[rTokRawStringOpen] = true
+			result := portScan(sc, payload, tc.src, valid)
+			if result.ok != tc.found {
+				t.Fatalf("found = %v, want %v (%+v)", result.ok, tc.found, result)
+			}
+			if !tc.found {
+				return
+			}
+			if !result.hasTok || result.sym != rDefaultSymTable[rTokRawStringOpen] || result.end != tc.end {
+				t.Fatalf("token = has=%v sym=%d end=%d, want raw_string_open ending at %d", result.hasTok, result.sym, result.end, tc.end)
+			}
+			state := payload.(*rScannerState)
+			if state.closingQuote != tc.closingQuote || state.closingBracket != tc.closingBracket {
+				t.Fatalf("state closingQuote=%q closingBracket=%q, want %q/%q", state.closingQuote, state.closingBracket, tc.closingQuote, tc.closingBracket)
+			}
+		})
+	}
+}
+
 // Pinned C scanner src/scanner.c:100-145, 241-287, 336-350.
 func TestRScannerCParityReproducers(t *testing.T) {
 	sc := RExternalScanner{}

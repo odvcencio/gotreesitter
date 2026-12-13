@@ -490,7 +490,10 @@ func rScanRawStringOpen(lexer *gotreesitter.ExternalLexer, s *rScannerState, sym
 	lexer.Advance(false)
 
 	// Check for quote character.
-	closingQuote := lexer.Lookahead()
+	// C src/scanner.c:536 narrows the lookahead to char, so only the low
+	// byte is compared (the prefix check above stays on the full rune, as
+	// the caller already checked it).
+	closingQuote := byte(scanmode.CLookahead(lexer))
 	if closingQuote != '"' && closingQuote != '\'' {
 		return false
 	}
@@ -507,8 +510,10 @@ func rScanRawStringOpen(lexer *gotreesitter.ExternalLexer, s *rScannerState, sym
 	}
 
 	// Check for opening bracket and determine the matching closing bracket.
-	openingBracket := lexer.Lookahead()
-	var closingBracket rune
+	// C src/scanner.c:555 narrows the lookahead to char, so only the low
+	// byte is compared and stored.
+	openingBracket := byte(scanmode.CLookahead(lexer))
+	var closingBracket byte
 	switch openingBracket {
 	case '(':
 		closingBracket = ')'
@@ -523,9 +528,9 @@ func rScanRawStringOpen(lexer *gotreesitter.ExternalLexer, s *rScannerState, sym
 
 	lexer.MarkEnd()
 	lexer.SetResultSymbol(syms[rTokRawStringOpen])
-	s.closingBracket = byte(closingBracket)
+	s.closingBracket = closingBracket
 	s.hyphenCount = uint8(hyphenCount)
-	s.closingQuote = byte(closingQuote)
+	s.closingQuote = closingQuote
 	return true
 }
 

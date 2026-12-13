@@ -153,9 +153,12 @@ func localLR1Rebuild(
 		// Cap predecessors per candidate to avoid state explosion.
 		// With N predecessors we create N-1 new states; for states with
 		// hundreds of predecessors this would bloat the table pointlessly.
+		// Skip such candidates entirely instead of truncating: the first
+		// partition overwrites this state below, so truncated predecessors
+		// would keep pointing at it and lose their lookaheads.
 		const maxPredsPerCandidate = 10
 		if len(preds) > maxPredsPerCandidate {
-			preds = preds[:maxPredsPerCandidate]
+			continue
 		}
 
 		// For each predecessor, extract the kernel items that would form
@@ -259,7 +262,11 @@ func localLR1Rebuild(
 			})
 		}
 
-		if len(partitions) < 2 {
+		// A predecessor that produced no partition (no kernel item) would
+		// likewise keep pointing at this state and lose its lookaheads
+		// when the first partition overwrites it, so skip the candidate
+		// before mutating any table unless every predecessor has one.
+		if len(partitions) != len(preds) {
 			continue
 		}
 

@@ -285,7 +285,7 @@ func (imp *jsImporter) extractStringValue(n *gotreesitter.Node) string {
 	if len(text) >= 2 {
 		if (text[0] == '"' && text[len(text)-1] == '"') ||
 			(text[0] == '\'' && text[len(text)-1] == '\'') {
-			return text[1 : len(text)-1]
+			return decodeJSStringEscapes(text[1 : len(text)-1])
 		}
 	}
 	return text

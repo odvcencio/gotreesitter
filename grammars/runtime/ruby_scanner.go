@@ -713,7 +713,10 @@ func rbyScanHeredocWord(lexer *gotreesitter.ExternalLexer, heredoc *rbyHeredoc) 
 		quote = lexer.Lookahead()
 		rbyAdvance(lexer)
 		for lexer.Lookahead() != quote && !rbyIsEOF(lexer) {
-			word = append(word, byte(lexer.Lookahead()))
+			// C src/scanner.c:610-611 pushes lexer->lookahead narrowed to a
+			// byte; for an invalid byte C's lookahead is -1 (0xFF), whereas
+			// the public lexer returns U+FFFD (whose low byte is 0xFD).
+			word = append(word, byte(scanmode.CLookahead(lexer)))
 			rbyAdvance(lexer)
 		}
 		rbyAdvance(lexer)

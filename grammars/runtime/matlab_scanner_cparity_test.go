@@ -74,3 +74,24 @@ func TestMatlabScannerCParityReproducers(t *testing.T) {
 		}
 	})
 }
+
+// C src/scanner.c:258,270-272: is_digit is computed from the lookahead before
+// advancing past '.', so it is false for '.' itself even when the following
+// byte (here '5') is a digit.
+func TestMatlabScannerCParityLineContinuationDotDigit(t *testing.T) {
+	sc := MatlabExternalScanner{}
+	payload := sc.Create()
+	defer sc.Destroy(payload)
+	result := portScan(sc, payload, "...\n.5", matAllValid())
+	if !result.ok {
+		t.Fatalf("scan did not return a token: %+v", result)
+	}
+	state := payload.(*matlabState)
+	if state.generateEntryDelimiter {
+		t.Fatalf("generateEntryDelimiter = true, want false after '.'")
+	}
+	buf := make([]byte, 5)
+	if n := sc.Serialize(payload, buf); n != 5 || buf[4] != 0 {
+		t.Fatalf("serialized state = %v (n=%d), want byte 4 = 0", buf, n)
+	}
+}

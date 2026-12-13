@@ -557,6 +557,9 @@ func scanElixirBinaryOperatorAfterNewline(lexer *gotreesitter.ExternalLexer) boo
 				lexer.Advance(false)
 				return checkElixirOperatorEnd(lexer)
 			}
+			// C/src/scanner.c:348-353: a "<|" not followed by ">" falls
+			// through to the final return false at C/src/scanner.c:526.
+			return false
 		}
 		if lexer.Lookahead() == '<' {
 			lexer.Advance(false)
@@ -579,6 +582,10 @@ func scanElixirBinaryOperatorAfterNewline(lexer *gotreesitter.ExternalLexer) boo
 				lexer.Advance(false)
 				return checkElixirOperatorEnd(lexer)
 			}
+			// C/src/scanner.c:364-376: a partial ">>" not followed by
+			// ">" falls through to the final return false at
+			// C/src/scanner.c:526.
+			return false
 		}
 		return checkElixirOperatorEnd(lexer)
 	case '^':
