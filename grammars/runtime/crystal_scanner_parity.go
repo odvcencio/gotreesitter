@@ -12,62 +12,62 @@ import (
 
 // Token indices matching enum Token in C/src/scanner.c:17-99.
 const (
-	cryExactLineBreak                     = 0
-	cryExactLineContinuation              = 1
-	cryExactStartOfBraceBlock             = 2
-	cryExactStartOfHashOrTuple            = 3
-	cryExactStartOfNamedTuple             = 4
-	cryExactStartOfTupleType              = 5
-	cryExactStartOfNamedTupleType         = 6
-	cryExactStartOfIndexOperator          = 7
-	cryExactEndOfWithExpression           = 8
-	cryExactUnaryPlus                     = 9
-	cryExactUnaryMinus                    = 10
-	cryExactBinaryPlus                    = 11
-	cryExactBinaryMinus                   = 12
-	cryExactUnaryWrappingPlus             = 13
-	cryExactUnaryWrappingMinus            = 14
-	cryExactBinaryWrappingPlus            = 15
-	cryExactBinaryWrappingMinus           = 16
-	cryExactUnaryStar                     = 17
-	cryExactBinaryStar                    = 18
-	cryExactUnaryDoubleStar               = 19
-	cryExactBinaryDoubleStar              = 20
-	cryExactBlockAmpersand                = 21
-	cryExactBinaryAmpersand               = 22
-	cryExactBeginlessRangeOperator        = 23
-	cryExactRegexStart                    = 24
-	cryExactBinarySlash                   = 25
-	cryExactBinaryDoubleSlash             = 26
-	cryExactRegularIfKeyword              = 27
-	cryExactModifierIfKeyword             = 28
-	cryExactRegularUnlessKeyword          = 29
-	cryExactModifierUnlessKeyword         = 30
-	cryExactRegularRescueKeyword          = 31
-	cryExactModifierRescueKeyword         = 32
-	cryExactRegularEnsureKeyword          = 33
-	cryExactModifierEnsureKeyword         = 34
-	cryExactModuloOperator                = 35
-	cryExactStringLiteralStart            = 36
-	cryExactDelimitedStringContents       = 37
-	cryExactStringLiteralEnd              = 38
-	cryExactStringPercentLiteralStart     = 39
-	cryExactCommandPercentLiteralStart    = 40
-	cryExactStringArrayPercentLitStart    = 41
-	cryExactSymbolArrayPercentLitStart    = 42
-	cryExactRegexPercentLiteralStart      = 43
-	cryExactPercentLiteralEnd             = 44
-	cryExactDelimitedArrayElementStart    = 45
-	cryExactDelimitedArrayElementEnd      = 46
-	cryExactHeredocStart                  = 47
-	cryExactHeredocBodyStart              = 48
-	cryExactHeredocContent                = 49
-	cryExactHeredocEnd                    = 50
-	cryExactRegexModifier                 = 51
-	cryExactStartOfParenlessArgs          = 52
-	cryExactEndOfRange                    = 53
-	cryExactErrorRecovery                 = 54
-	cryExactNone                          = 55
+	cryExactLineBreak                  = 0
+	cryExactLineContinuation           = 1
+	cryExactStartOfBraceBlock          = 2
+	cryExactStartOfHashOrTuple         = 3
+	cryExactStartOfNamedTuple          = 4
+	cryExactStartOfTupleType           = 5
+	cryExactStartOfNamedTupleType      = 6
+	cryExactStartOfIndexOperator       = 7
+	cryExactEndOfWithExpression        = 8
+	cryExactUnaryPlus                  = 9
+	cryExactUnaryMinus                 = 10
+	cryExactBinaryPlus                 = 11
+	cryExactBinaryMinus                = 12
+	cryExactUnaryWrappingPlus          = 13
+	cryExactUnaryWrappingMinus         = 14
+	cryExactBinaryWrappingPlus         = 15
+	cryExactBinaryWrappingMinus        = 16
+	cryExactUnaryStar                  = 17
+	cryExactBinaryStar                 = 18
+	cryExactUnaryDoubleStar            = 19
+	cryExactBinaryDoubleStar           = 20
+	cryExactBlockAmpersand             = 21
+	cryExactBinaryAmpersand            = 22
+	cryExactBeginlessRangeOperator     = 23
+	cryExactRegexStart                 = 24
+	cryExactBinarySlash                = 25
+	cryExactBinaryDoubleSlash          = 26
+	cryExactRegularIfKeyword           = 27
+	cryExactModifierIfKeyword          = 28
+	cryExactRegularUnlessKeyword       = 29
+	cryExactModifierUnlessKeyword      = 30
+	cryExactRegularRescueKeyword       = 31
+	cryExactModifierRescueKeyword      = 32
+	cryExactRegularEnsureKeyword       = 33
+	cryExactModifierEnsureKeyword      = 34
+	cryExactModuloOperator             = 35
+	cryExactStringLiteralStart         = 36
+	cryExactDelimitedStringContents    = 37
+	cryExactStringLiteralEnd           = 38
+	cryExactStringPercentLiteralStart  = 39
+	cryExactCommandPercentLiteralStart = 40
+	cryExactStringArrayPercentLitStart = 41
+	cryExactSymbolArrayPercentLitStart = 42
+	cryExactRegexPercentLiteralStart   = 43
+	cryExactPercentLiteralEnd          = 44
+	cryExactDelimitedArrayElementStart = 45
+	cryExactDelimitedArrayElementEnd   = 46
+	cryExactHeredocStart               = 47
+	cryExactHeredocBodyStart           = 48
+	cryExactHeredocContent             = 49
+	cryExactHeredocEnd                 = 50
+	cryExactRegexModifier              = 51
+	cryExactStartOfParenlessArgs       = 52
+	cryExactEndOfRange                 = 53
+	cryExactErrorRecovery              = 54
+	cryExactNone                       = 55
 )
 
 // cryExactCodepointToUTF8 ports codepoint_to_utf8 (C/src/unicode.c:33-69).
@@ -825,104 +825,116 @@ func (e *cryExactScan) lookaheadStartOfNamedTupleEntry(started bool) int {
 }
 
 // lookaheadStartOfType ports lookahead_start_of_type (C/src/scanner.c:912-1049).
+// The recursive splat branch in C (C/src/scanner.c:1032,912-1049) is iterated
+// instead: sawSplat records that a '*' frame was traversed, so finish
+// preserves cryLookaheadType and converts every other result (including
+// named-tuple results beneath a splat) to cryLookaheadUnknown, as the
+// enclosing C splat frame does (callers: C/src/scanner.c:1163-1193).
 func (e *cryExactScan) lookaheadStartOfType() int {
-	e.skipSpace()
-	if e.eof() {
-		return cryLookaheadUnknown
+	sawSplat := false
+	finish := func(result int) int {
+		if sawSplat && result != cryLookaheadType {
+			return cryLookaheadUnknown
+		}
+		return result
 	}
-	for e.la() == '{' || e.la() == '(' {
-		e.adv()
-		e.skipSpaceAndNewline()
-	}
-
-	if e.la() == 't' {
-		e.adv()
-		if e.la() == 'y' {
+	for {
+		e.skipSpace()
+		if e.eof() {
+			return finish(cryLookaheadUnknown)
+		}
+		for e.la() == '{' || e.la() == '(' {
 			e.adv()
-			if e.la() == 'p' {
+			e.skipSpaceAndNewline()
+		}
+
+		if e.la() == 't' {
+			e.adv()
+			if e.la() == 'y' {
 				e.adv()
-				if e.la() == 'e' {
+				if e.la() == 'p' {
 					e.adv()
-					if e.la() == 'o' {
+					if e.la() == 'e' {
 						e.adv()
-						if e.la() == 'f' {
+						if e.la() == 'o' {
 							e.adv()
-							if e.la() == ':' {
-								return cryLookaheadNamedTuple
+							if e.la() == 'f' {
+								e.adv()
+								if e.la() == ':' {
+									return finish(cryLookaheadNamedTuple)
+								}
+								if cryExactIsIdentPart(e.la()) || e.la() == '!' || e.la() == '?' {
+									return finish(e.lookaheadStartOfNamedTupleEntry(true))
+								}
+								return finish(cryLookaheadType)
 							}
-							if cryExactIsIdentPart(e.la()) || e.la() == '!' || e.la() == '?' {
-								return e.lookaheadStartOfNamedTupleEntry(true)
-							}
-							return cryLookaheadType
 						}
 					}
 				}
 			}
-		}
-	} else if e.la() == 's' {
-		e.adv()
-		if e.la() == 'e' {
+		} else if e.la() == 's' {
 			e.adv()
-			if e.la() == 'l' {
+			if e.la() == 'e' {
 				e.adv()
-				if e.la() == 'f' {
+				if e.la() == 'l' {
 					e.adv()
-					if e.la() == ':' {
-						return cryLookaheadNamedTuple
+					if e.la() == 'f' {
+						e.adv()
+						if e.la() == ':' {
+							return finish(cryLookaheadNamedTuple)
+						}
+						if cryExactIsIdentPart(e.la()) || e.la() == '!' {
+							return finish(e.lookaheadStartOfNamedTupleEntry(true))
+						}
+						e.skipSpace()
+						return finish(e.lookaheadDelimiterOrTypeSuffix())
 					}
-					if cryExactIsIdentPart(e.la()) || e.la() == '!' {
-						return e.lookaheadStartOfNamedTupleEntry(true)
-					}
-					e.skipSpace()
-					return e.lookaheadDelimiterOrTypeSuffix()
 				}
 			}
+		} else if ('a' <= e.la() && e.la() <= 'z') || (0x00a0 <= e.la() && e.la() <= 0x10ffffff) {
+			return finish(e.lookaheadStartOfNamedTupleEntry(false))
 		}
-	} else if ('a' <= e.la() && e.la() <= 'z') || (0x00a0 <= e.la() && e.la() <= 0x10ffffff) {
-		return e.lookaheadStartOfNamedTupleEntry(false)
-	}
 
-	for 'A' <= e.la() && e.la() <= 'Z' {
-		e.consumeConst()
-		if e.la() == ':' {
-			e.adv()
+		for 'A' <= e.la() && e.la() <= 'Z' {
+			e.consumeConst()
 			if e.la() == ':' {
 				e.adv()
-				e.skipSpaceAndNewline()
+				if e.la() == ':' {
+					e.adv()
+					e.skipSpaceAndNewline()
+				} else {
+					return finish(cryLookaheadNamedTuple)
+				}
 			} else {
-				return cryLookaheadNamedTuple
+				e.skipSpace()
+				return finish(e.lookaheadDelimiterOrTypeSuffix())
 			}
-		} else {
-			e.skipSpace()
-			return e.lookaheadDelimiterOrTypeSuffix()
 		}
-	}
 
-	switch e.la() {
-	case '_':
-		e.adv()
-		if !cIsAlnum(rune(e.la())) {
-			return cryLookaheadType
+		switch e.la() {
+		case '_':
+			e.adv()
+			if !cIsAlnum(rune(e.la())) {
+				return finish(cryLookaheadType)
+			}
+		case '-':
+			e.adv()
+			if e.la() == '>' {
+				return finish(cryLookaheadType)
+			}
+		case '*':
+			e.adv()
+			e.skipSpaceAndNewline()
+			if e.la() == '*' {
+				return finish(cryLookaheadUnknown)
+			}
+			sawSplat = true
+			continue
+		case '"', '%':
+			return finish(e.lookaheadStartOfNamedTupleEntry(false))
 		}
-	case '-':
-		e.adv()
-		if e.la() == '>' {
-			return cryLookaheadType
-		}
-	case '*':
-		e.adv()
-		e.skipSpaceAndNewline()
-		if e.la() == '*' {
-			return cryLookaheadUnknown
-		}
-		if e.lookaheadStartOfType() == cryLookaheadType {
-			return cryLookaheadType
-		}
-		return cryLookaheadUnknown
-	case '"', '%':
-		return e.lookaheadStartOfNamedTupleEntry(false)
+		return finish(cryLookaheadUnknown)
 	}
-	return cryLookaheadUnknown
 }
 
 // cryScanExact ports inner_scan (C/src/scanner.c:1051-2001).

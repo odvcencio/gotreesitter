@@ -214,18 +214,16 @@ func awkSkipWS(lexer *gotreesitter.ExternalLexer, skipNewlines bool) {
 	}
 }
 
-// awkSkipComment mirrors C/src/scanner.c:94-114 (tsawk_skip_comment).
+// awkSkipComment mirrors C/src/scanner.c:94-114 (tsawk_skip_comment), with
+// the recursive tail call on a following comment iterated instead
+// (C/src/scanner.c:94-132).
 func awkSkipComment(lexer *gotreesitter.ExternalLexer) {
-	if lexer.Lookahead() != '#' {
-		return
-	}
-	for lexer.Lookahead() != '\n' && !lexer.EOF() {
-		lexer.Advance(true)
-	}
-	lexer.Advance(false)
-	awkSkipWS(lexer, true)
-	if lexer.Lookahead() == '#' {
-		awkSkipComment(lexer)
+	for lexer.Lookahead() == '#' {
+		for lexer.Lookahead() != '\n' && !lexer.EOF() {
+			lexer.Advance(true)
+		}
+		lexer.Advance(false)
+		awkSkipWS(lexer, true)
 	}
 }
 

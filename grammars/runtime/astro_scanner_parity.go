@@ -273,14 +273,14 @@ type astroExactScan struct {
 	tags *[]astroExactTag
 }
 
-func (a *astroExactScan) la() int32        { return scanmode.CLookahead(a.lx) }
-func (a *astroExactScan) eof() bool        { return scanmode.AtEOF(a.lx) }
-func (a *astroExactScan) adv()             { a.lx.Advance(false) }
-func (a *astroExactScan) skip()            { a.lx.Advance(true) }
-func (a *astroExactScan) mark()            { a.lx.MarkEnd() }
-func (a *astroExactScan) res(tok int)      { a.lx.SetResultSymbol(a.syms[tok]) }
+func (a *astroExactScan) la() int32          { return scanmode.CLookahead(a.lx) }
+func (a *astroExactScan) eof() bool          { return scanmode.AtEOF(a.lx) }
+func (a *astroExactScan) adv()               { a.lx.Advance(false) }
+func (a *astroExactScan) skip()              { a.lx.Advance(true) }
+func (a *astroExactScan) mark()              { a.lx.MarkEnd() }
+func (a *astroExactScan) res(tok int)        { a.lx.SetResultSymbol(a.syms[tok]) }
 func (a *astroExactScan) valid(tok int) bool { return tok < len(a.vs) && a.vs[tok] }
-func (a *astroExactScan) pop()             { *a.tags = (*a.tags)[:len(*a.tags)-1] }
+func (a *astroExactScan) pop()               { *a.tags = (*a.tags)[:len(*a.tags)-1] }
 
 // scanTagName ports scan_tag_name (C/src/scanner.c:112-121).
 func (a *astroExactScan) scanTagName() []byte {
@@ -331,21 +331,7 @@ const (
 // scanJSBacktickString ports scan_js_backtick_string (C/src/scanner.c:165-187).
 func (a *astroExactScan) scanJSBacktickString() {
 	a.adv()
-	for a.la() != 0 {
-		if a.la() == '$' {
-			a.adv()
-			if a.la() == '{' {
-				a.adv()
-				a.scanJSExprWithDelimiter(astroRawEndCurly)
-			} else {
-				continue
-			}
-		} else if a.la() == '`' {
-			a.adv()
-			break
-		}
-		a.adv()
-	}
+	a.runJSFrames(astroJSFrame{kind: astroJSFrameBacktick})
 }
 
 // scanJSString ports scan_js_string (C/src/scanner.c:189-213).
@@ -354,6 +340,13 @@ func (a *astroExactScan) scanJSString() {
 		a.scanJSBacktickString()
 		return
 	}
+	a.scanJSQuotedString()
+}
+
+// scanJSQuotedString scans a single- or double-quoted JS string, including
+// backslash escapes (C/src/scanner.c:189-213). It is a flat loop: a quoted
+// string cannot contain a nested template, so it needs no frame.
+func (a *astroExactScan) scanJSQuotedString() {
 	endChar := int32(int8(a.la()))
 	a.adv()
 	for a.la() != 0 {
@@ -376,81 +369,155 @@ const (
 	astroMultiLine
 )
 
+// astroJSFrameKind identifies the explicit frames of runJSFrames.
+type astroJSFrameKind int
+
+const (
+	astroJSFrameExpr astroJSFrameKind = iota
+	astroJSFrameBacktick
+)
+
+// astroJSFrame is one explicit stack frame replacing one level of the
+// mutual recursion between scan_js_backtick_string and
+// scan_js_expr_with_delimiter in C/src/scanner.c:165-310. The frame slice
+// in runJSFrames grows with actual nesting instead of the Go call stack.
+type astroJSFrame struct {
+	kind astroJSFrameKind
+	// Expression-frame state (scan_js_expr_with_delimiter).
+	endType        int
+	delimiterIndex int
+	curlyCount     int
+	inComment      astroJSCommentState
+}
+
+// popJSFrame pops the top frame. When an expression frame returns to the
+// backtick frame that entered it via "${", the backtick scanner advances
+// once, consuming the "}" the expression stopped at (or nothing at EOF),
+// exactly as after the recursive call in C/src/scanner.c:165-187.
+func (a *astroExactScan) popJSFrame(stack []astroJSFrame) []astroJSFrame {
+	popped := stack[len(stack)-1]
+	stack = stack[:len(stack)-1]
+	if popped.kind == astroJSFrameExpr && len(stack) > 0 && stack[len(stack)-1].kind == astroJSFrameBacktick {
+		a.adv()
+	}
+	return stack
+}
+
 // scanJSExprWithDelimiter ports scan_js_expr_with_delimiter (C/src/scanner.c:216-310).
 func (a *astroExactScan) scanJSExprWithDelimiter(endType int) {
 	a.mark()
-	delimiterIndex := 1
-	curlyCount := 0
-	inComment := astroNotInComment
+	a.runJSFrames(astroJSFrame{kind: astroJSFrameExpr, endType: endType, delimiterIndex: 1})
+}
 
+// runJSFrames is the iterative driver behind scanJSBacktickString and
+// scanJSExprWithDelimiter (C/src/scanner.c:165-310; also entered from
+// scan_permissible_text at C/src/scanner.c:476-559 and from scan at
+// C/src/scanner.c:573). Each iteration performs one step of the top frame,
+// mirroring one iteration of the corresponding C loop, including where
+// that loop advances, breaks, or continues without advancing. "${" in a
+// backtick frame pushes a curly expression frame; a backtick in an
+// expression frame pushes a backtick frame. Every step advances the
+// lexer, changes mode, pushes, pops, or ends via the EOF pop below.
+func (a *astroExactScan) runJSFrames(initial astroJSFrame) {
 	const endFrontmatter = "\n---"
-
-	for a.la() != 0 {
-		if inComment == astroNotInComment {
-			if endType == astroRawEndFrontmatter {
-				if delimiterIndex == 0 {
-					a.mark()
-				}
-				if a.la() == int32(endFrontmatter[delimiterIndex]) {
-					delimiterIndex++
-					if delimiterIndex == len(endFrontmatter) {
-						break
-					}
-				} else {
-					a.mark()
-					if a.la() == '\n' {
-						delimiterIndex = 1
-					} else {
-						delimiterIndex = 0
-					}
-				}
-			} else if endType == astroRawEndCurly {
-				a.mark()
+	stack := []astroJSFrame{initial}
+	for len(stack) > 0 {
+		if a.la() == 0 {
+			stack = a.popJSFrame(stack)
+			continue
+		}
+		top := &stack[len(stack)-1]
+		switch top.kind {
+		case astroJSFrameBacktick:
+			if a.la() == '$' {
+				a.adv()
 				if a.la() == '{' {
-					curlyCount++
-				} else if a.la() == '}' {
-					if curlyCount == 0 {
+					a.adv()
+					a.mark()
+					stack = append(stack, astroJSFrame{kind: astroJSFrameExpr, endType: astroRawEndCurly, delimiterIndex: 1})
+				}
+				// "$" not followed by "{": the C loop continues without
+				// the trailing advance and re-reads the current char.
+			} else if a.la() == '`' {
+				a.adv()
+				stack = a.popJSFrame(stack)
+			} else {
+				a.adv()
+			}
+		case astroJSFrameExpr:
+			if top.inComment == astroNotInComment {
+				if top.endType == astroRawEndFrontmatter {
+					if top.delimiterIndex == 0 {
 						a.mark()
-						break
 					}
-					curlyCount--
+					if a.la() == int32(endFrontmatter[top.delimiterIndex]) {
+						top.delimiterIndex++
+						if top.delimiterIndex == len(endFrontmatter) {
+							stack = a.popJSFrame(stack)
+							continue
+						}
+					} else {
+						a.mark()
+						if a.la() == '\n' {
+							top.delimiterIndex = 1
+						} else {
+							top.delimiterIndex = 0
+						}
+					}
+				} else if top.endType == astroRawEndCurly {
+					a.mark()
+					if a.la() == '{' {
+						top.curlyCount++
+					} else if a.la() == '}' {
+						if top.curlyCount == 0 {
+							a.mark()
+							stack = a.popJSFrame(stack)
+							continue
+						}
+						top.curlyCount--
+					}
 				}
-			}
-			if a.la() == '"' || a.la() == '\'' || a.la() == '`' {
-				a.scanJSString()
-				continue
-			}
-			if a.la() == '/' {
-				a.adv()
-				if a.la() == '/' {
-					inComment = astroSingleLine
-				} else if a.la() == '*' {
-					inComment = astroMultiLine
-				}
-				continue
-			}
-		} else if inComment == astroSingleLine {
-			if a.la() == '\n' {
-				inComment = astroNotInComment
-				if endType == astroRawEndFrontmatter {
-					delimiterIndex = 1
-				} else {
-					delimiterIndex = 0
-				}
-				a.mark()
-			}
-		} else if inComment == astroMultiLine {
-			if a.la() == '*' {
-				a.adv()
-				if a.la() == '/' {
-					inComment = astroNotInComment
-					delimiterIndex = 0
-				} else {
+				if a.la() == '"' || a.la() == '\'' {
+					a.scanJSQuotedString()
 					continue
 				}
+				if a.la() == '`' {
+					a.adv()
+					stack = append(stack, astroJSFrame{kind: astroJSFrameBacktick})
+					continue
+				}
+				if a.la() == '/' {
+					a.adv()
+					if a.la() == '/' {
+						top.inComment = astroSingleLine
+					} else if a.la() == '*' {
+						top.inComment = astroMultiLine
+					}
+					continue
+				}
+			} else if top.inComment == astroSingleLine {
+				if a.la() == '\n' {
+					top.inComment = astroNotInComment
+					if top.endType == astroRawEndFrontmatter {
+						top.delimiterIndex = 1
+					} else {
+						top.delimiterIndex = 0
+					}
+					a.mark()
+				}
+			} else if top.inComment == astroMultiLine {
+				if a.la() == '*' {
+					a.adv()
+					if a.la() == '/' {
+						top.inComment = astroNotInComment
+						top.delimiterIndex = 0
+					} else {
+						continue
+					}
+				}
 			}
+			a.adv()
 		}
-		a.adv()
 	}
 }
 
