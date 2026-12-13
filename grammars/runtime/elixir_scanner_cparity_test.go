@@ -25,6 +25,17 @@ func TestElixirScannerCParityPartialBinaryOperator(t *testing.T) {
 		{"\n<|<< x", false},
 		{"\n>>> x", true},
 		{"\n<|> x", true},
+		// Empty input: EOF is not a newline, so scan_newline is never
+		// entered (C/src/scanner.c:549-553) and no token is found.
+		{"", false},
+		// Ends at EOF without a final newline: ">>>" is complete and
+		// check_operator_end returns true at EOF
+		// (C/src/scanner.c:69-88, 364-376), so the token is found.
+		{"\n>>>", true},
+		// Ends at EOF without a final newline: "<|" is partial, so it
+		// falls through to the final return false
+		// (C/src/scanner.c:348-356, 526).
+		{"\n<|", false},
 	}
 
 	done := make(chan []portScanResult, 1)

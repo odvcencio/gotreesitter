@@ -23,6 +23,13 @@ func TestKdlScannerCParityRawStringNUL(t *testing.T) {
 	}{
 		{"r#\"a\x00b\"#", true, 8},
 		{"r#\"ab", false, 0},
+		// Empty input: the raw-string branch requires lookahead 'r'
+		// (C/src/scanner.c:25), which EOF is not, so false.
+		{"", false, 0},
+		// Ends at EOF without a final newline: the closing '"#' is the
+		// last bytes, the matching-hashes path succeeds before the
+		// eof check in the loop (C/src/scanner.c:41-57), so true, end 7.
+		{"r#\"ab\"#", true, 7},
 	}
 
 	done := make(chan []portScanResult, 1)

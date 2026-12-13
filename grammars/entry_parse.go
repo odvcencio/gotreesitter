@@ -56,7 +56,7 @@ func (e *LangEntry) parse(ctx context.Context, src []byte, strict bool) (*gotree
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if e.Language == nil {
+	if e.Language == nil || e.languageLoaderAbsent {
 		return nil, errEntryWithoutLanguage
 	}
 	lang := e.Language()
@@ -120,7 +120,7 @@ func entryParseResult(tree *gotreesitter.Tree, err error, ctx context.Context) (
 // the entry from DetectLanguage, DetectLanguageByName or AllLanguages, so that
 // HighlightQuery holds the composed query.
 func (e *LangEntry) NewHighlighter(opts ...gotreesitter.HighlighterOption) (*gotreesitter.Highlighter, error) {
-	if e.Language == nil {
+	if e.Language == nil || e.languageLoaderAbsent {
 		return nil, errEntryWithoutLanguage
 	}
 	lang := e.Language()

@@ -5,6 +5,7 @@ package grammarruntime
 import (
 	"bytes"
 	"testing"
+	"time"
 )
 
 // C src/scanner.c:385-387,447-476 uses C-locale classes and C lookahead.
@@ -23,7 +24,7 @@ func TestRScannerCParityCharacterClasses(t *testing.T) {
 // byte 0x28 ('(').
 func TestRScannerCParityRawStringOpenNarrowed(t *testing.T) {
 	sc := RExternalScanner{}
-	for _, tc := range []struct {
+	cases := []struct {
 		name           string
 		src            string
 		found          bool
@@ -35,27 +36,57 @@ func TestRScannerCParityRawStringOpenNarrowed(t *testing.T) {
 		{"bracket-low-byte", "r\"" + string(rune(0x0128)), true, '"', ')', 4},
 		{"plain", "r\"(", true, '"', ')', 3},
 		{"rejected", "r\"x", false, 0, 0, 0},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+		// Empty input: the C prefix is EOF (0), neither 'r' nor 'R', so
+		// scan_raw_string_open returns false (C/src/scanner.c:529-532).
+		{"empty", "", false, 0, 0, 0},
+		// Ends at EOF without a final newline: '[' is the last byte, and
+		// C picks ']' for it and marks the end (C/src/scanner.c:555-562,
+		// 571-574), so the token is found with end 3.
+		{"eof-no-final-newline", "r\"[", true, '"', ']', 3},
+	}
+
+	type outcome struct {
+		result         portScanResult
+		closingQuote   byte
+		closingBracket byte
+	}
+	done := make(chan []outcome, 1)
+	go func() {
+		out := make([]outcome, 0, len(cases))
+		for _, tc := range cases {
 			payload := sc.Create()
-			defer sc.Destroy(payload)
 			valid := make([]bool, rTokenCount)
 			valid[rTokRawStringOpen] = true
 			result := portScan(sc, payload, tc.src, valid)
-			if result.ok != tc.found {
-				t.Fatalf("found = %v, want %v (%+v)", result.ok, tc.found, result)
-			}
-			if !tc.found {
-				return
-			}
-			if !result.hasTok || result.sym != rDefaultSymTable[rTokRawStringOpen] || result.end != tc.end {
-				t.Fatalf("token = has=%v sym=%d end=%d, want raw_string_open ending at %d", result.hasTok, result.sym, result.end, tc.end)
-			}
 			state := payload.(*rScannerState)
-			if state.closingQuote != tc.closingQuote || state.closingBracket != tc.closingBracket {
-				t.Fatalf("state closingQuote=%q closingBracket=%q, want %q/%q", state.closingQuote, state.closingBracket, tc.closingQuote, tc.closingBracket)
-			}
-		})
+			out = append(out, outcome{result: result, closingQuote: state.closingQuote, closingBracket: state.closingBracket})
+			sc.Destroy(payload)
+		}
+		done <- out
+	}()
+
+	var got []outcome
+	select {
+	case got = <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("r scanner timed out on raw string open inputs")
+	}
+
+	for i, tc := range cases {
+		result := got[i].result
+		if result.ok != tc.found {
+			t.Errorf("case %s: found = %v, want %v (%+v)", tc.name, result.ok, tc.found, result)
+			continue
+		}
+		if !tc.found {
+			continue
+		}
+		if !result.hasTok || result.sym != rDefaultSymTable[rTokRawStringOpen] || result.end != tc.end {
+			t.Errorf("case %s: token = has=%v sym=%d end=%d, want raw_string_open ending at %d", tc.name, result.hasTok, result.sym, result.end, tc.end)
+		}
+		if got[i].closingQuote != tc.closingQuote || got[i].closingBracket != tc.closingBracket {
+			t.Errorf("case %s: state closingQuote=%q closingBracket=%q, want %q/%q", tc.name, got[i].closingQuote, got[i].closingBracket, tc.closingQuote, tc.closingBracket)
+		}
 	}
 }
 

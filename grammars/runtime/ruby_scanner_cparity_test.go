@@ -5,6 +5,7 @@ package grammarruntime
 import (
 	"encoding/binary"
 	"testing"
+	"time"
 )
 
 // Pinned C scanner src/scanner.c:166-234.
@@ -59,21 +60,69 @@ func TestRubyScannerCParityNonASCIIHeredoc(t *testing.T) {
 // 0xFF, not 0xFD (the low byte of U+FFFD, which the public lexer returns).
 func TestRubyScannerCParityHeredocQuotedInvalidByte(t *testing.T) {
 	sc := RubyExternalScanner{}
-	payload := sc.Create()
-	defer sc.Destroy(payload)
-	valid := make([]bool, rbyTokenCount)
-	valid[rbyTokStringStart] = true
-	src := string([]byte{'<', '<', '"', 0xff, '"'})
-	result := portScan(sc, payload, src, valid)
-	if !result.ok {
-		t.Fatalf("scan of a quoted heredoc opener with an invalid byte did not return a token: %+v", result)
+	cases := []struct {
+		name string
+		src  string
+		want bool
+		word []byte
+	}{
+		{"quoted-invalid-byte", string([]byte{'<', '<', '"', 0xff, '"'}), true, []byte{0xff}},
+		// Empty input: the lookahead is not '<' (C/src/scanner.c:1048)
+		// and no open delimiter matches EOF, so no token is found.
+		{"empty", "", false, nil},
+		// Ends at EOF without a final newline and without the closing
+		// quote: C's heredoc-word loop stops at EOF
+		// (C/src/scanner.c:610-612), the word is the one
+		// invalid byte, and HEREDOC_START is still returned
+		// (C/src/scanner.c:1061-1067).
+		{"eof-no-final-newline", string([]byte{'<', '<', '"', 0xff}), true, []byte{0xff}},
 	}
-	state := payload.(*rbyScannerState)
-	if len(state.openHeredocs) != 1 {
-		t.Fatalf("openHeredocs = %d, want 1", len(state.openHeredocs))
+
+	type outcome struct {
+		result portScanResult
+		word   []byte
+		n      int
 	}
-	word := state.openHeredocs[0].word
-	if len(word) != 1 || word[0] != 0xff {
-		t.Fatalf("heredoc word = %x, want [ff]", word)
+	done := make(chan []outcome, 1)
+	go func() {
+		out := make([]outcome, 0, len(cases))
+		for _, tc := range cases {
+			payload := sc.Create()
+			valid := make([]bool, rbyTokenCount)
+			valid[rbyTokStringStart] = true
+			result := portScan(sc, payload, tc.src, valid)
+			state := payload.(*rbyScannerState)
+			o := outcome{result: result, n: len(state.openHeredocs)}
+			if o.n == 1 {
+				o.word = append([]byte(nil), state.openHeredocs[0].word...)
+			}
+			out = append(out, o)
+			sc.Destroy(payload)
+		}
+		done <- out
+	}()
+
+	var got []outcome
+	select {
+	case got = <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("ruby scanner timed out on quoted heredoc inputs")
+	}
+
+	for i, tc := range cases {
+		if got[i].result.ok != tc.want {
+			t.Errorf("case %s: scan ok = %v, want %v (%+v)", tc.name, got[i].result.ok, tc.want, got[i].result)
+			continue
+		}
+		if !tc.want {
+			continue
+		}
+		if got[i].n != 1 {
+			t.Errorf("case %s: openHeredocs = %d, want 1", tc.name, got[i].n)
+			continue
+		}
+		if len(got[i].word) != len(tc.word) || (len(tc.word) > 0 && got[i].word[0] != tc.word[0]) {
+			t.Errorf("case %s: heredoc word = %x, want %x", tc.name, got[i].word, tc.word)
+		}
 	}
 }

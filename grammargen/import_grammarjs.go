@@ -1330,9 +1330,22 @@ func (imp *jsImporter) collectLocalConsts(block *gotreesitter.Node) {
 }
 
 // decodeJSStringEscapes decodes the JavaScript escape sequences in the body
-// of a string or template literal: \n, \r, \t, \\, \`, \$, \', \", \0,
-// \xHH, \uHHHH and \u{H...}. Any other escape, or a malformed hex escape,
-// keeps the character after the backslash.
+// of a string or template literal, following the ECMAScript "String
+// Literals" rules: the single-character escapes \b, \t, \n, \v, \f, \r,
+// \", \', \\ (and \`, \$ in template literals), \0 when not followed by a
+// decimal digit, \xHH, \uHHHH and \u{H...} (1 to 6 hex digits, value at
+// most U+10FFFF); a high surrogate \uD800-\uDBFF directly followed by a low
+// surrogate escape \uDC00-\uDFFF combines into one code point, and a lone
+// surrogate becomes U+FFFD; a backslash before LF, CR, CRLF, U+2028 or
+// U+2029 is a line continuation and produces nothing. Any other escaped
+// character stands for itself (NonEscapeCharacter). This function cannot
+// tell a quoted string from a template literal, so legacy octal escapes
+// (\1-\7, \0 followed by a digit; errors in strict mode and in template
+// literals) are decoded to their values here too, as they are valid in the
+// sloppy-mode quoted strings of a grammar.js run by Node. The function
+// returns only a string and cannot report an error, so a malformed \x or
+// \u escape keeps the previous behaviour: the 'x'/'u' itself is written
+// and the following characters are then processed literally.
 func decodeJSStringEscapes(s string) string {
 	if !strings.Contains(s, `\`) {
 		return s
@@ -1344,16 +1357,57 @@ func decodeJSStringEscapes(s string) string {
 			b.WriteByte(s[i])
 			continue
 		}
+		// Line continuation: a backslash followed by a line terminator
+		// (LF, CR, CRLF, U+2028 or U+2029) produces nothing.
+		switch s[i+1] {
+		case '\n':
+			i++
+			continue
+		case '\r':
+			i++
+			if i+1 < len(s) && s[i+1] == '\n' {
+				i++
+			}
+			continue
+		}
+		if strings.HasPrefix(s[i+1:], "\u2028") || strings.HasPrefix(s[i+1:], "\u2029") {
+			i += 3
+			continue
+		}
 		i++
 		switch c := s[i]; c {
+		case 'b':
+			b.WriteByte('\b')
+		case 'f':
+			b.WriteByte('\f')
 		case 'n':
 			b.WriteByte('\n')
 		case 'r':
 			b.WriteByte('\r')
 		case 't':
 			b.WriteByte('\t')
-		case '0':
-			b.WriteByte(0)
+		case 'v':
+			b.WriteByte('\v')
+		case '0', '1', '2', '3', '4', '5', '6', '7':
+			// Legacy octal escape, valid in sloppy-mode quoted strings
+			// (grammar.js runs as a sloppy script). This function cannot
+			// tell a quoted string from a template literal, so it decodes
+			// it there too, where ECMAScript would reject it. Up to three
+			// octal digits are consumed when the first digit is at most
+			// '3', otherwise up to two; a '0' not followed by an octal
+			// digit (including before '8'/'9') is NUL.
+			maxDigits := 2
+			if c <= '3' {
+				maxDigits = 3
+			}
+			value := int(c - '0')
+			for digits := 1; digits < maxDigits && i+1 < len(s) && s[i+1] >= '0' && s[i+1] <= '7'; digits++ {
+				i++
+				value = value*8 + int(s[i]-'0')
+			}
+			b.WriteRune(rune(value))
+		case '8', '9':
+			b.WriteByte(c)
 		case 'x':
 			if i+2 < len(s) {
 				if v, err := strconv.ParseUint(s[i+1:i+3], 16, 8); err == nil {
@@ -1365,24 +1419,50 @@ func decodeJSStringEscapes(s string) string {
 			b.WriteByte(c)
 		case 'u':
 			if i+1 < len(s) && s[i+1] == '{' {
-				if end := strings.IndexByte(s[i+2:], '}'); end > 0 {
+				if end := strings.IndexByte(s[i+2:], '}'); end >= 1 && end <= 6 {
 					if v, err := strconv.ParseUint(s[i+2:i+2+end], 16, 32); err == nil && v <= 0x10FFFF {
-						b.WriteRune(rune(v))
+						if v >= 0xD800 && v <= 0xDFFF {
+							b.WriteRune('\uFFFD')
+						} else {
+							b.WriteRune(rune(v))
+						}
 						i += 2 + end
 						continue
 					}
 				}
 			} else if i+4 < len(s) {
 				if v, err := strconv.ParseUint(s[i+1:i+5], 16, 16); err == nil {
-					b.WriteRune(rune(v))
+					switch {
+					case v >= 0xD800 && v <= 0xDBFF:
+						// High surrogate: combine with a directly
+						// following low-surrogate \u escape, if any;
+						// otherwise it is lone and becomes U+FFFD.
+						if i+10 < len(s) && s[i+5] == '\\' && s[i+6] == 'u' {
+							if lo, err := strconv.ParseUint(s[i+7:i+11], 16, 16); err == nil && lo >= 0xDC00 && lo <= 0xDFFF {
+								b.WriteRune(rune(0x10000 + ((v - 0xD800) << 10) + (lo - 0xDC00)))
+								i += 10
+								continue
+							}
+						}
+						b.WriteRune('\uFFFD')
+					case v >= 0xDC00 && v <= 0xDFFF:
+						b.WriteRune('\uFFFD')
+					default:
+						b.WriteRune(rune(v))
+					}
 					i += 4
 					continue
 				}
 			}
 			b.WriteByte(c)
+		case '"', '\'', '\\', '`', '$':
+			// \", \', \\ and, in template literals, \` and \$ stand for
+			// the character itself.
+			b.WriteByte(c)
 		default:
-			// \\, \`, \$, \', \" and any unknown escape keep the
-			// character after the backslash.
+			// NonEscapeCharacter: any other escaped character is that
+			// character itself. A multi-byte character keeps its
+			// remaining bytes on the following iterations.
 			b.WriteByte(c)
 		}
 	}

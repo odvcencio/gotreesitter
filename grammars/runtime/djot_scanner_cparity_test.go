@@ -74,19 +74,47 @@ func TestDjotScannerCParityDefinitionColon(t *testing.T) {
 	valid := make([]bool, djotTokenCount)
 	valid[djotTokListMarkerDefinition] = true
 
-	done := make(chan portScanResult, 1)
+	cases := []struct {
+		name string
+		src  string
+		want bool
+		end  uint32
+	}{
+		{"definition-colon", ": term\n", true, 1},
+		// Empty input: parse_colon is only entered on ':'
+		// (C/src/scanner.c:2977) and EOF is not one, so false.
+		{"empty", "", false, 0},
+		// Ends at EOF without a final newline: after ':' the lookahead
+		// is ' ', so C marks the end at byte 1 without consuming the
+		// space (C/src/scanner.c:1736-1744), so true with end 1.
+		{"eof-no-final-newline", ": ", true, 1},
+	}
+
+	done := make(chan []portScanResult, 1)
 	go func() {
-		done <- portScan(sc, sc.Create(), ": term\n", valid)
+		out := make([]portScanResult, 0, len(cases))
+		for _, tc := range cases {
+			out = append(out, portScan(sc, sc.Create(), tc.src, valid))
+		}
+		done <- out
 	}()
 
-	var got portScanResult
+	var got []portScanResult
 	select {
 	case got = <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("djot scanner timed out on definition colon input")
 	}
 
-	portWantScan(t, "definition-colon", got, true, djotDefaultSymTable[djotTokListMarkerDefinition], 1)
+	for i, tc := range cases {
+		if got[i].ok != tc.want {
+			t.Errorf("case %s: got ok=%v, want %v", tc.name, got[i].ok, tc.want)
+			continue
+		}
+		if tc.want {
+			portWantScan(t, tc.name, got[i], true, djotDefaultSymTable[djotTokListMarkerDefinition], tc.end)
+		}
+	}
 }
 
 // TestDjotScannerCParityTableCellWrap pins parse_table_cell_end: C
@@ -98,27 +126,61 @@ func TestDjotScannerCParityTableCellWrap(t *testing.T) {
 	src := "| a | b |\n"
 
 	type outcome struct {
-		row     portScanResult
-		cell    portScanResult
-		state   []byte
-		stateOK bool
+		row            portScanResult
+		cell           portScanResult
+		state          []byte
+		stateOK        bool
+		emptyRowOK     bool
+		noNewlineRowOK bool
+		eofCell        portScanResult
+		eofState       []byte
+		eofStateOK     bool
 	}
 	done := make(chan outcome, 1)
 	go func() {
-		p := sc.Create()
 		validRow := make([]bool, djotTokenCount)
 		validRow[djotTokTableRowBegin] = true
-		row := portScan(sc, p, src, validRow)
-
 		validCell := make([]bool, djotTokenCount)
 		validCell[djotTokTableCellEnd] = true
+
+		p := sc.Create()
+		row := portScan(sc, p, src, validRow)
+
 		// Byte 4 is the '|' ending the first cell in "| a | b |\n".
 		cell := portScanAt(sc, p, src, 4, validCell)
 
 		var buf [64]byte
 		n := sc.Serialize(p, buf[:])
 		state := append([]byte(nil), buf[:n]...)
-		done <- outcome{row: row, cell: cell, state: state, stateOK: n > 0}
+
+		// Empty input: parse_table_begin requires '|' as the first
+		// byte (C/src/scanner.c:2037-2039); EOF is not '|', so false.
+		emptyRowOK := portScan(sc, sc.Create(), "", validRow).ok
+
+		// No final newline: scan_table_row requires a newline after
+		// the row's cells (C/src/scanner.c:2008-2011), so a row ending
+		// at EOF without '\n' is not a row begin: false. The wrap
+		// itself therefore cannot be reached from such a row begin.
+		noNewlineRowOK := portScan(sc, sc.Create(), "| a | b |", validRow).ok
+
+		// Cell end at EOF: begin a row as above, then scan the cell
+		// end at the last byte of "| a |" (the cell-ending '|' is the
+		// final byte, no following content or newline).
+		// parse_table_cell_end only needs that '|' and decrements the
+		// data byte unconditionally (C/src/scanner.c:2076-2092), so
+		// it returns true and the data wraps 0 -> 0xFF at EOF too.
+		p2 := sc.Create()
+		_ = portScan(sc, p2, src, validRow)
+		eofCell := portScanAt(sc, p2, "| a |", 4, validCell)
+		var buf2 [64]byte
+		n2 := sc.Serialize(p2, buf2[:])
+		eofState := append([]byte(nil), buf2[:n2]...)
+
+		done <- outcome{
+			row: row, cell: cell, state: state, stateOK: n > 0,
+			emptyRowOK: emptyRowOK, noNewlineRowOK: noNewlineRowOK,
+			eofCell: eofCell, eofState: eofState, eofStateOK: n2 > 0,
+		}
 	}()
 
 	var got outcome
@@ -128,30 +190,46 @@ func TestDjotScannerCParityTableCellWrap(t *testing.T) {
 		t.Fatal("djot scanner timed out on table cell input")
 	}
 
+	if got.emptyRowOK {
+		t.Fatalf("empty input: table row begin got ok=true, want false")
+	}
+	if got.noNewlineRowOK {
+		t.Fatalf("row without final newline ending at EOF: table row begin got ok=true, want false")
+	}
 	if !got.row.ok {
 		t.Fatalf("table row begin: got ok=%v, want true", got.row.ok)
 	}
 	if !got.cell.ok {
 		t.Fatalf("table cell end: got ok=%v, want true", got.cell.ok)
 	}
+	if !got.eofCell.ok {
+		t.Fatalf("table cell end at EOF: got ok=%v, want true", got.eofCell.ok)
+	}
 	if !got.stateOK || len(got.state) < 5 {
 		t.Fatalf("serialized state = %v, want a non-empty state", got.state)
 	}
+	if !got.eofStateOK || len(got.eofState) < 5 {
+		t.Fatalf("serialized state after cell end at EOF = %v, want a non-empty state", got.eofState)
+	}
 	// Serialize layout: 4 scalar bytes, open-block count, then
 	// (type, data) per block (djot_scanner.go Serialize).
-	count := int(got.state[4])
-	for i := 0; i < count; i++ {
-		typIdx := 5 + 2*i
-		if typIdx+1 >= len(got.state) {
-			t.Fatalf("serialized state %v too short for %d blocks", got.state, count)
+	checkWrap := func(label string, state []byte) {
+		count := int(state[4])
+		for i := 0; i < count; i++ {
+			typIdx := 5 + 2*i
+			if typIdx+1 >= len(state) {
+				t.Fatalf("%s: serialized state %v too short for %d blocks", label, state, count)
+			}
+			if state[typIdx] != byte(djotTableRow) {
+				continue
+			}
+			if data := state[typIdx+1]; data != 0xFF {
+				t.Fatalf("%s: serialized TABLE_ROW data = %#x, want 0xff", label, data)
+			}
+			return
 		}
-		if got.state[typIdx] != byte(djotTableRow) {
-			continue
-		}
-		if data := got.state[typIdx+1]; data != 0xFF {
-			t.Fatalf("serialized TABLE_ROW data = %#x, want 0xff", data)
-		}
-		return
+		t.Fatalf("%s: serialized state %v has no TABLE_ROW block", label, state)
 	}
-	t.Fatalf("serialized state %v has no TABLE_ROW block", got.state)
+	checkWrap("table cell end", got.state)
+	checkWrap("table cell end at EOF", got.eofState)
 }

@@ -21,6 +21,14 @@ func TestBeancountScannerCParityNonASCIISpace(t *testing.T) {
 	}{
 		{"*\u00a0H\n", false},
 		{"* H\n", true},
+		// Empty input: EOF handling produces no SECTION token when
+		// only SECTION is valid (C/src/scanner.c:312-331), and EOF is
+		// not a headline marker (C/src/scanner.c:344-346), so false.
+		{"", false},
+		// Ends at EOF without a final newline: '*' followed by an ASCII
+		// space satisfies the iswspace check (C/src/scanner.c:359-361)
+		// regardless of the missing newline, so true.
+		{"* H", true},
 	}
 
 	done := make(chan []portScanResult, 1)

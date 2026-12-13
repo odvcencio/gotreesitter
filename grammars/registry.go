@@ -52,6 +52,17 @@ type LangEntry struct {
 	rawHighlightQuery      string
 	resolvedHighlightQuery string
 	highlightRawCaptured   bool
+
+	// languageLoaderAbsent records that Register normalized a nil Language
+	// loader to a callable stub returning nil. Once normalized,
+	// entry.Language != nil can no longer distinguish an entry registered
+	// without a loader from one whose loader is present (and may itself
+	// return nil), so callers that must report the absent-loader case
+	// (entry Parse/NewHighlighter, parse-support auditing, outline-owner
+	// caching) test this field instead of only the nil check. An entry
+	// retrieved from the registry and re-registered keeps the flag: its
+	// loader is still the stub.
+	languageLoaderAbsent bool
 }
 
 var registry []LangEntry
@@ -161,11 +172,18 @@ func Register(entry LangEntry) {
 		// (AuditParseSupport, ParseFilePooled, fence resolution) never panic
 		// on a nil func. A loader returning nil marks the language
 		// unavailable, mirroring a GenerateLanguage failure.
+		entry.languageLoaderAbsent = true
 		entry.Language = func() *gotreesitter.Language { return nil }
 	}
 
 	registryMu.Lock()
 	defer registryMu.Unlock()
+	// A replacement entry takes effect immediately (see Register's
+	// contract), so drop any cached outline-owner rules for this name:
+	// they were gated against the previous registration's grammar, if any.
+	// Register previously invalidated only extIndex and highlight
+	// inheritance, leaving outlineOwnerRuleCache untouched.
+	outlineOwnerRuleCache.Delete(strings.TrimSpace(entry.Name))
 	for i := range registry {
 		if registry[i].Name == entry.Name {
 			// Copies returned by AllLanguages and DetectLanguageByName retain the

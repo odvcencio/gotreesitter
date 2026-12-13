@@ -215,7 +215,7 @@ func (RExternalScanner) Create() any {
 
 func (RExternalScanner) Destroy(payload any) {}
 
-// Serialize follows the raw string and scope layout at C src/scanner.c:100-114, 241-254.
+// Serialize follows the raw string and scope layout at C/src/scanner.c:100-114, 241-254.
 func (RExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*rScannerState)
 	needed := 3 + 4 + len(s.stack)
@@ -490,7 +490,7 @@ func rScanRawStringOpen(lexer *gotreesitter.ExternalLexer, s *rScannerState, sym
 	lexer.Advance(false)
 
 	// Check for quote character.
-	// C src/scanner.c:536 narrows the lookahead to char, so only the low
+	// C/src/scanner.c:536 narrows the lookahead to char, so only the low
 	// byte is compared (the prefix check above stays on the full rune, as
 	// the caller already checked it).
 	closingQuote := byte(scanmode.CLookahead(lexer))
@@ -510,7 +510,7 @@ func rScanRawStringOpen(lexer *gotreesitter.ExternalLexer, s *rScannerState, sym
 	}
 
 	// Check for opening bracket and determine the matching closing bracket.
-	// C src/scanner.c:555 narrows the lookahead to char, so only the low
+	// C/src/scanner.c:555 narrows the lookahead to char, so only the low
 	// byte is compared and stored.
 	openingBracket := byte(scanmode.CLookahead(lexer))
 	var closingBracket byte

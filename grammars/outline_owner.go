@@ -74,8 +74,15 @@ func OutlineOwnerRules(entry LangEntry) []gotreesitter.OutlineOwnerRule {
 		return cached.([]gotreesitter.OutlineOwnerRule)
 	}
 
-	gated := gateOutlineOwnerRules(entry, outlineOwnerRuleTable[name])
-	if entry.Language != nil {
+	gated, hasLanguage := gateOutlineOwnerRules(entry, outlineOwnerRuleTable[name])
+	// Cache only a result gated against an actual language. Register
+	// normalizes a missing loader to a stub returning nil, so the previous
+	// "entry.Language != nil" test cached the empty result for a
+	// loader-less entry under this name, and a later real registration
+	// kept returning no rules. Register also drops a name's cached entry
+	// on re-registration; not caching a missing language covers direct
+	// entries that never went through Register.
+	if hasLanguage {
 		outlineOwnerRuleCache.Store(name, gated)
 	}
 	return gated
@@ -84,16 +91,20 @@ func OutlineOwnerRules(entry LangEntry) []gotreesitter.OutlineOwnerRule {
 // gateOutlineOwnerRules drops every candidate row entry's own grammar cannot
 // resolve: a NodeType or OwnerField the grammar does not define, or an
 // Unwrap/NameTypes entry that names a node type the grammar does not define.
-func gateOutlineOwnerRules(entry LangEntry, candidates []gotreesitter.OutlineOwnerRule) []gotreesitter.OutlineOwnerRule {
+// The second result reports whether a non-nil language was loaded; callers
+// must not cache the result when it is false (no candidates, no loader, or
+// a loader that returned nil), because a later registration may supply a
+// language for the same name.
+func gateOutlineOwnerRules(entry LangEntry, candidates []gotreesitter.OutlineOwnerRule) ([]gotreesitter.OutlineOwnerRule, bool) {
 	if len(candidates) == 0 {
-		return nil
+		return nil, false
 	}
-	if entry.Language == nil {
-		return nil
+	if entry.Language == nil || entry.languageLoaderAbsent {
+		return nil, false
 	}
 	lang := entry.Language()
 	if lang == nil {
-		return nil
+		return nil, false
 	}
 
 	hasSymbol := func(symbol string) bool {
@@ -118,7 +129,7 @@ func gateOutlineOwnerRules(entry LangEntry, candidates []gotreesitter.OutlineOwn
 		}
 		gated = append(gated, rule)
 	}
-	return gated
+	return gated, true
 }
 
 // everyOutlineOwnerTypeExists reports whether hasSymbol accepts every entry

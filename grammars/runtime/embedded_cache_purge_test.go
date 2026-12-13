@@ -12,15 +12,21 @@ import (
 // accounting or makes enforceEmbeddedLanguageLimitLocked loop forever when
 // later loads run.
 func TestPurgeEmbeddedLanguageCacheStaleEntry(t *testing.T) {
-	// Start from a known-empty, unlimited cache and restore that state.
+	// Save the cache limit and idle TTL this test found (they may come
+	// from GOTREESITTER_GRAMMAR_CACHE_LIMIT) and restore them afterwards,
+	// instead of forcing the defaults on every later test in the process.
+	_, origLimit := EmbeddedLanguageCacheStats()
+	origTTL, _ := EmbeddedLanguageIdleConfig()
+	t.Cleanup(func() {
+		SetEmbeddedLanguageCacheLimit(origLimit)
+		SetEmbeddedLanguageIdleTTL(origTTL)
+		PurgeEmbeddedLanguageCache()
+	})
+
+	// Start from a known-empty, unlimited cache.
 	SetEmbeddedLanguageCacheLimit(-1)
 	SetEmbeddedLanguageIdleTTL(0)
 	PurgeEmbeddedLanguageCache()
-	t.Cleanup(func() {
-		SetEmbeddedLanguageCacheLimit(-1)
-		SetEmbeddedLanguageIdleTTL(0)
-		PurgeEmbeddedLanguageCache()
-	})
 
 	SetEmbeddedLanguageCacheLimit(2)
 	_ = GoLanguage()
