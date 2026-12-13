@@ -74,3 +74,70 @@ func TestMatlabScannerCParityReproducers(t *testing.T) {
 		}
 	})
 }
+
+// C src/scanner.c:258,270-272: is_digit is computed from the lookahead before
+// advancing past '.', so it is false for '.' itself even when the following
+// byte (here '5') is a digit.
+func TestMatlabScannerCParityLineContinuationDotDigit(t *testing.T) {
+	sc := MatlabExternalScanner{}
+	cases := []struct {
+		name string
+		src  string
+		want bool
+	}{
+		{"dot-digit", "...\n.5", true},
+		// Empty input: the main scan skips nothing, entry-delimiter
+		// scanning needs skipped != 0 or an identifier, and EOF is
+		// neither, so it returns false (C/src/scanner.c:1047-1055).
+		{"empty", "", false},
+		// Ends at EOF without a final newline, with '.' as the last
+		// byte: is_digit is computed from '.' itself, so it is false
+		// (C/src/scanner.c:258), and generate_entry_delimiter is set
+		// to that false value (C/src/scanner.c:270-272).
+		{"eof-dot-no-final-newline", "...\n.", true},
+	}
+
+	type outcome struct {
+		result   portScanResult
+		generate bool
+		byte4    byte
+		n        int
+	}
+	done := make(chan []outcome, 1)
+	go func() {
+		out := make([]outcome, 0, len(cases))
+		for _, tc := range cases {
+			payload := sc.Create()
+			result := portScan(sc, payload, tc.src, matAllValid())
+			state := payload.(*matlabState)
+			buf := make([]byte, 5)
+			n := sc.Serialize(payload, buf)
+			out = append(out, outcome{result: result, generate: state.generateEntryDelimiter, byte4: buf[4], n: n})
+			sc.Destroy(payload)
+		}
+		done <- out
+	}()
+
+	var got []outcome
+	select {
+	case got = <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("matlab scanner timed out on line continuation inputs")
+	}
+
+	for i, tc := range cases {
+		if got[i].result.ok != tc.want {
+			t.Errorf("case %s: scan ok = %v, want %v (%+v)", tc.name, got[i].result.ok, tc.want, got[i].result)
+			continue
+		}
+		if !tc.want {
+			continue
+		}
+		if got[i].generate {
+			t.Errorf("case %s: generateEntryDelimiter = true, want false after '.'", tc.name)
+		}
+		if got[i].n != 5 || got[i].byte4 != 0 {
+			t.Errorf("case %s: serialized state byte 4 = %d (n=%d), want 0 (n=5)", tc.name, got[i].byte4, got[i].n)
+		}
+	}
+}

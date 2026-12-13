@@ -229,7 +229,15 @@ func loadEmbeddedLanguage(blobName string) *gotreesitter.Language {
 // when loading blobs that came from BlobByName, grammar_subset, or a remote
 // WASM bundle and the caller knows the language name.
 func LoadLanguage(name string, data []byte) (*gotreesitter.Language, error) {
-	lang, err := gotreesitter.LoadLanguage(data)
+	// Decode through the same post-decode repairs as the embedded cache
+	// (decodeLanguageBlobData): table compaction, the no-lookahead
+	// lex-mode repair, reserved-word attachment, and the JS/TS, Dart and
+	// Dhall symbol repairs. The name-specific repairs are no-ops for a
+	// name they do not recognise (attachReservedWordsForBlob finds no
+	// registered table; the JS/TS, Dart and Dhall repairs return early),
+	// and the remaining repairs are name-independent, so an unknown name
+	// simply gets the generic repairs.
+	lang, err := decodeLanguageBlobData(canonicalLanguageName(name), data)
 	if err != nil {
 		return nil, err
 	}
@@ -311,6 +319,15 @@ func recordEmbeddedLanguageUse(entry *embeddedLanguageCacheEntry) {
 	embeddedLanguageCacheMu.Lock()
 	defer embeddedLanguageCacheMu.Unlock()
 
+	// A stale entry (e.g. obtained before PurgeEmbeddedLanguageCache, or
+	// already evicted) is no longer the cache's entry for its blob name.
+	// Recording use of it would relink a dead LRU element and/or resurrect
+	// it in the map, corrupting the LRU accounting, so bail out unless
+	// the map still points at this exact entry.
+	if entry == nil || embeddedLanguageCache[entry.blobName] != entry {
+		return
+	}
+
 	now := time.Now()
 	entry.lastAccess = now
 
@@ -319,9 +336,6 @@ func recordEmbeddedLanguageUse(entry *embeddedLanguageCacheEntry) {
 		return
 	}
 
-	if _, ok := embeddedLanguageCache[entry.blobName]; !ok {
-		embeddedLanguageCache[entry.blobName] = entry
-	}
 	if entry.lruNode != nil {
 		embeddedLanguageLRU.MoveToFront(entry.lruNode)
 	} else {
@@ -336,7 +350,11 @@ func removeEmbeddedLanguageEntryLocked(entry *embeddedLanguageCacheEntry) {
 	if entry == nil {
 		return
 	}
-	delete(embeddedLanguageCache, entry.blobName)
+	// Delete the map key only if it still maps to this entry: a stale
+	// entry must not evict a newer entry cached under the same blob name.
+	if current, ok := embeddedLanguageCache[entry.blobName]; ok && current == entry {
+		delete(embeddedLanguageCache, entry.blobName)
+	}
 	if entry.lruNode != nil {
 		embeddedLanguageLRU.Remove(entry.lruNode)
 		entry.lruNode = nil
@@ -425,6 +443,15 @@ func PurgeEmbeddedLanguageCache() int {
 	defer embeddedLanguageCacheMu.Unlock()
 
 	count := len(embeddedLanguageCache)
+	// Detach every old entry from the LRU before reinitialising it, so no
+	// entry keeps an lruNode pointing into the dead list. Callers holding
+	// a pre-purge entry can then never relink a dead element (MoveToFront
+	// on it would corrupt the new list; see recordEmbeddedLanguageUse).
+	for _, entry := range embeddedLanguageCache {
+		if entry != nil {
+			entry.lruNode = nil
+		}
+	}
 	embeddedLanguageCache = map[string]*embeddedLanguageCacheEntry{}
 	embeddedLanguageLRU.Init()
 	purgePreferredLanguageOverrideCache()

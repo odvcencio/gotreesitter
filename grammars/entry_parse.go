@@ -8,7 +8,7 @@ import (
 	"github.com/odvcencio/gotreesitter"
 )
 
-var errEntryWithoutLanguage = errors.New("grammars: language entry has no loader")
+var errEntryWithoutLanguage = errors.New("grammars: language entry has no language: no loader, or the loader returned nil")
 
 // entryAfterFunc is context.AfterFunc. Tests wrap it to learn when the
 // cancellation bridge has stored the parser's flag.
@@ -60,6 +60,9 @@ func (e *LangEntry) parse(ctx context.Context, src []byte, strict bool) (*gotree
 		return nil, errEntryWithoutLanguage
 	}
 	lang := e.Language()
+	if lang == nil {
+		return nil, errEntryWithoutLanguage
+	}
 	parser := gotreesitter.NewParser(lang)
 	var ts gotreesitter.TokenSource
 	if e.TokenSourceFactory != nil {
@@ -124,6 +127,9 @@ func (e *LangEntry) NewHighlighter(opts ...gotreesitter.HighlighterOption) (*got
 		return nil, errEntryWithoutLanguage
 	}
 	lang := e.Language()
+	if lang == nil {
+		return nil, errEntryWithoutLanguage
+	}
 	if factory := e.TokenSourceFactory; factory != nil {
 		opts = append([]gotreesitter.HighlighterOption{
 			gotreesitter.WithTokenSourceFactory(func(src []byte) gotreesitter.TokenSource {

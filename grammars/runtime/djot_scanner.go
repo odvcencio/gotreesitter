@@ -1837,7 +1837,8 @@ func djotParseColon(s *djotScannerState, lexer *gotreesitter.ExternalLexer, vs [
 
 	if lexer.Lookahead() == ' ' {
 		if djotValid(vs, djotTokListMarkerDefinition) {
-			djotAdvance(s, lexer) // consume ' '
+			// C/src/scanner.c:1738-1742: mark_end without consuming
+			// the following space, so the marker ends at byte 1.
 			djotEnsureListOpen(s, djotListDefinition, s.indent+1)
 			djotSetResult(s, lexer, djotTokListMarkerDefinition)
 			lexer.MarkEnd()
@@ -2138,9 +2139,8 @@ func djotParseTableCellEnd(s *djotScannerState, lexer *gotreesitter.ExternalLexe
 	if top == nil || top.blockType != djotTableRow {
 		return false
 	}
-	if top.data > 0 {
-		top.data--
-	}
+	// C/src/scanner.c:2090: --top->data on a uint8 wraps 0 to 255.
+	top.data--
 	djotAdvance(s, lexer)
 	djotSetResult(s, lexer, djotTokTableCellEnd)
 	lexer.MarkEnd()

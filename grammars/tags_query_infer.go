@@ -3,6 +3,8 @@ package grammars
 import (
 	"strings"
 	"sync"
+
+	"github.com/odvcencio/gotreesitter"
 )
 
 type tagsQueryPattern struct {
@@ -10,9 +12,21 @@ type tagsQueryPattern struct {
 	Symbols []string
 }
 
-var (
-	inferredTagsQueryCache sync.Map // map[string]string
-)
+// inferredTagsQueryCache caches inferredTagsQuery's result by language
+// name. Each value also records the registration generation
+// (LangEntry.gen) of the entry it was inferred for: Register drops a
+// re-registered name's entry, but a stale copy taken before the
+// re-registration carries the old generation, so a cached value whose
+// gen differs from the entry's gen is treated as a miss and recomputed.
+// Keying on gen instead of the loaded *Language means a cached value
+// never keeps a grammar alive after the loader evicts it (and a hit
+// needs no loader call at all, so an evicted grammar is not reloaded).
+var inferredTagsQueryCache sync.Map // map[string]inferredTagsQueryCacheEntry
+
+type inferredTagsQueryCacheEntry struct {
+	gen   uint64
+	query string
+}
 
 // inferredTagsQueryOverrides holds two kinds of entries, both per-language
 // data, exactly like the pre-existing Go row:
@@ -937,20 +951,39 @@ func inferredTagsQuery(entry LangEntry) string {
 		return ""
 	}
 
-	if cached, ok := inferredTagsQueryCache.Load(name); ok {
-		return cached.(string)
+	overrideQuery, hasOverride := inferredTagsQueryOverrides[name]
+	if strings.TrimSpace(overrideQuery) == "" {
+		hasOverride = false
+		overrideQuery = ""
 	}
 
-	if query := inferredTagsQueryOverrides[name]; strings.TrimSpace(query) != "" {
-		inferredTagsQueryCache.Store(name, query)
-		return query
+	// An override is a per-name constant: return it before loading the
+	// language (and without a cache entry), exactly as before the cache
+	// was keyed on the loaded *Language. No loader call happens on this
+	// path, and no grammar is kept alive by resolving an override.
+	if hasOverride {
+		return overrideQuery
 	}
 
-	// Do not cache a missing language: a later Register may supply one.
-	if entry.Language == nil {
-		return ""
+	// A cache hit is keyed on the registration generation alone, before
+	// any loader call: the cached value holds no *Language, so it cannot
+	// keep a grammar alive after the loader evicts it, and a hit does not
+	// reload an evicted grammar.
+	if entry.gen != 0 {
+		if cached, ok := inferredTagsQueryCache.Load(name); ok {
+			if hit, ok := cached.(inferredTagsQueryCacheEntry); ok && hit.gen == entry.gen {
+				return hit.query
+			}
+		}
 	}
-	lang := entry.Language()
+
+	// Load the language (once, when a loader is present) so the query can
+	// be inferred from its symbols.
+	// A missing language is not cached: a later Register may supply one.
+	var lang *gotreesitter.Language
+	if entry.Language != nil {
+		lang = entry.Language()
+	}
 	if lang == nil {
 		return ""
 	}
@@ -981,6 +1014,12 @@ func inferredTagsQuery(entry LangEntry) string {
 	}
 
 	query := strings.Join(lines, "\n")
-	inferredTagsQueryCache.Store(name, query)
+	// Store only when this entry is still the current registration for
+	// the name: a stale copy computes its own answer but must neither
+	// replace the current entry nor be served the new one, and a
+	// never-registered entry (gen 0) is computed but not cached.
+	if generationIsCurrent(entry.gen, name) {
+		inferredTagsQueryCache.Store(name, inferredTagsQueryCacheEntry{gen: entry.gen, query: query})
+	}
 	return query
 }

@@ -11,7 +11,19 @@ import (
 // name, exactly like inferredTagsQueryCache caches ResolveTagsQuery's
 // inference (tags_query_infer.go). Gating loads the language's compiled
 // grammar, so caching keeps repeated calls for the same language cheap.
-var outlineOwnerRuleCache sync.Map // map[string][]gotreesitter.OutlineOwnerRule
+// Each value also records the registration generation (LangEntry.gen) of
+// the entry it was computed for: Register drops a re-registered name's
+// entry, but a stale copy taken before the re-registration carries the
+// old generation, so a cached value whose gen differs from the entry's
+// gen is treated as a miss and recomputed. Keying on gen instead of the
+// loaded *Language means a cached value never keeps a grammar alive
+// after the loader evicts it.
+var outlineOwnerRuleCache sync.Map // map[string]outlineOwnerRuleCacheEntry
+
+type outlineOwnerRuleCacheEntry struct {
+	gen   uint64
+	rules []gotreesitter.OutlineOwnerRule
+}
 
 // outlineOwnerRuleTable is the per-language table of declarative outline
 // owner rules, keyed by language name. Each row is a candidate, not a
@@ -63,36 +75,64 @@ var outlineOwnerRuleTable = map[string][]gotreesitter.OutlineOwnerRule{
 //	outliner, err := gotreesitter.NewOutliner(lang, query,
 //	    gotreesitter.WithOutlineOwnerRules(grammars.OutlineOwnerRules(entry)))
 //
-// Gating loads entry's compiled grammar on first call for a given language
-// name; the result is cached, so repeated calls are cheap.
+// Gating loads entry's compiled grammar on first call for a given language;
+// the result is cached under the language name together with the entry's
+// registration generation, so repeated calls for the same registration are
+// cheap — the loader is not even called on a cache hit — and a stale entry
+// copy gated against a replaced grammar cannot serve rules for the
+// language now registered under that name.
 func OutlineOwnerRules(entry LangEntry) []gotreesitter.OutlineOwnerRule {
 	name := strings.TrimSpace(entry.Name)
 	if name == "" {
 		return nil
 	}
-	if cached, ok := outlineOwnerRuleCache.Load(name); ok {
-		return cached.([]gotreesitter.OutlineOwnerRule)
-	}
-
-	gated := gateOutlineOwnerRules(entry, outlineOwnerRuleTable[name])
-	if entry.Language != nil {
-		outlineOwnerRuleCache.Store(name, gated)
-	}
-	return gated
-}
-
-// gateOutlineOwnerRules drops every candidate row entry's own grammar cannot
-// resolve: a NodeType or OwnerField the grammar does not define, or an
-// Unwrap/NameTypes entry that names a node type the grammar does not define.
-func gateOutlineOwnerRules(entry LangEntry, candidates []gotreesitter.OutlineOwnerRule) []gotreesitter.OutlineOwnerRule {
+	candidates := outlineOwnerRuleTable[name]
 	if len(candidates) == 0 {
 		return nil
 	}
+	// A cache hit is keyed on the registration generation alone, before
+	// any loader call: the cached value holds no *Language, so it cannot
+	// keep a grammar alive after the loader evicts it.
+	if entry.gen != 0 {
+		if cached, ok := outlineOwnerRuleCache.Load(name); ok {
+			if hit, ok := cached.(outlineOwnerRuleCacheEntry); ok && hit.gen == entry.gen {
+				return hit.rules
+			}
+		}
+	}
+	// Decide "a language loaded" from the loader's result: Register
+	// normalizes a missing loader to a stub returning nil, so the previous
+	// "entry.Language != nil" test cached the empty result for a
+	// loader-less entry under this name, and a later real registration
+	// kept returning no rules. Not caching a missing language also covers
+	// direct entries that never went through Register.
 	if entry.Language == nil {
 		return nil
 	}
 	lang := entry.Language()
 	if lang == nil {
+		return nil
+	}
+
+	gated := gateOutlineOwnerRules(lang, candidates)
+	// Store only when this entry is still the current registration for
+	// the name: a stale copy computes its own answer but must neither
+	// replace the current entry nor be served the new one, and a
+	// never-registered entry (gen 0) is never cached.
+	if generationIsCurrent(entry.gen, name) {
+		outlineOwnerRuleCache.Store(name, outlineOwnerRuleCacheEntry{gen: entry.gen, rules: gated})
+	}
+	return gated
+}
+
+// gateOutlineOwnerRules drops every candidate row lang cannot resolve: a
+// NodeType or OwnerField the grammar does not define, or an
+// Unwrap/NameTypes entry that names a node type the grammar does not define.
+// Callers must not cache a result gated against no language (no loader, or
+// a loader that returned nil), because a later registration may supply a
+// language for the same name.
+func gateOutlineOwnerRules(lang *gotreesitter.Language, candidates []gotreesitter.OutlineOwnerRule) []gotreesitter.OutlineOwnerRule {
+	if len(candidates) == 0 || lang == nil {
 		return nil
 	}
 

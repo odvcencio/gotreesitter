@@ -269,6 +269,9 @@ func testIncrementalInvariantGateLanguage(t *testing.T, language string) {
 			stats := runIncrGateSweep(t, entry, index, matched, &matchedMu)
 			t.Logf("sites=%d fullSpan=%d freshClean=%d d8ErrorSplits=%d divergent(freshClean-scoped)=%d newUnlisted=%d",
 				stats.totalSites, stats.fullSpanSites, stats.cleanSites, stats.d8ErrorSplits, stats.divergentSites, len(stats.unlisted))
+			if problem := incrGateSweepProblem(stats.totalSites, stats.cleanSites); problem != "" {
+				t.Errorf("%s: %s (sites=%d freshClean=%d)", entry.path, problem, stats.totalSites, stats.cleanSites)
+			}
 			for _, u := range stats.unlisted {
 				t.Errorf("%s", u)
 			}
@@ -306,6 +309,45 @@ func testIncrementalInvariantGateLanguage(t *testing.T, language string) {
 				"The gate cannot distinguish these; a blind removal can silently retire a still-live bug. (recorded note: %q)",
 				e.Language, e.EditClass, e.Signature, e.Note)
 		}
+	}
+}
+
+// incrGateSweepProblem reports why a sweep's site counts prove nothing:
+// a sweep that compared no sites at all, or no fresh-clean sites (the
+// only sites this gate hard-asserts on), passes vacuously. It returns ""
+// only when at least one site was swept and at least one was fresh-clean.
+func incrGateSweepProblem(totalSites, cleanSites int) string {
+	if totalSites == 0 {
+		return "sweep compared no sites (totalSites == 0)"
+	}
+	if cleanSites == 0 {
+		return fmt.Sprintf("sweep compared no fresh-clean sites (cleanSites == 0, totalSites=%d); the invariant gate would pass while comparing nothing", totalSites)
+	}
+	return ""
+}
+
+func TestIncrGateSweepProblem(t *testing.T) {
+	cases := []struct {
+		name                   string
+		totalSites, cleanSites int
+		wantProblem            bool
+	}{
+		{name: "zero sites", totalSites: 0, cleanSites: 0, wantProblem: true},
+		{name: "zero sites with clean count", totalSites: 0, cleanSites: 1, wantProblem: true},
+		{name: "zero clean sites", totalSites: 10, cleanSites: 0, wantProblem: true},
+		{name: "positive clean sites", totalSites: 10, cleanSites: 1, wantProblem: false},
+		{name: "all sites clean", totalSites: 1, cleanSites: 1, wantProblem: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			problem := incrGateSweepProblem(tc.totalSites, tc.cleanSites)
+			if tc.wantProblem && problem == "" {
+				t.Errorf("incrGateSweepProblem(%d, %d) = %q, want a non-empty problem", tc.totalSites, tc.cleanSites, problem)
+			}
+			if !tc.wantProblem && problem != "" {
+				t.Errorf("incrGateSweepProblem(%d, %d) = %q, want %q", tc.totalSites, tc.cleanSites, problem, "")
+			}
+		})
 	}
 }
 

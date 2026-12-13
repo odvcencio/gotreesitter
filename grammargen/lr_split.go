@@ -109,6 +109,10 @@ func localLR1Rebuild(
 
 	tokenCount := ng.TokenCount()
 	totalSplit := 0
+	// States at or above this index are created by this pass. They are
+	// absent from ctx.transitions (which this pass never updates), so the
+	// predecessor list built from ctx.transitions below cannot see them.
+	passStartStateCount := tables.StateCount
 
 	for _, cand := range candidates {
 		if totalSplit >= maxNewStates {
@@ -116,7 +120,80 @@ func localLR1Rebuild(
 		}
 
 		stateIdx := cand.stateIdx
+		if stateIdx >= passStartStateCount {
+			// The candidate itself was created earlier in this pass; it
+			// has no ctx.transitions/itemSets entry to split from.
+			continue
+		}
 		if stateIdx >= len(ctx.itemSets) {
+			continue
+		}
+
+		// Skip a candidate that a state created earlier in this pass
+		// shifts or gotos into. Such a predecessor is not in
+		// ctx.transitions, so it would not be listed below: splitting
+		// this candidate would overwrite its row with the first
+		// partition and rewrite only the listed predecessors, stranding
+		// the created predecessor on the wrong partition and losing its
+		// lookaheads for this successor. (Created states copy their
+		// shift targets and gotos from the state they were split from.)
+		hasCreatedPredecessor := false
+		for created := passStartStateCount; created < tables.StateCount && !hasCreatedPredecessor; created++ {
+			for _, acts := range tables.ActionTable[created] {
+				for _, act := range acts {
+					if act.kind == lrShift && act.state == stateIdx {
+						hasCreatedPredecessor = true
+						break
+					}
+				}
+				if hasCreatedPredecessor {
+					break
+				}
+			}
+			if hasCreatedPredecessor {
+				break
+			}
+			for _, target := range tables.GotoTable[created] {
+				if target == stateIdx {
+					hasCreatedPredecessor = true
+					break
+				}
+			}
+		}
+		if hasCreatedPredecessor {
+			continue
+		}
+
+		// Reverse order of the case above: a successor of this
+		// candidate was split earlier in this pass, so this
+		// candidate's own row was rewritten to shift or goto into
+		// a created state. Splitting this candidate would rebuild
+		// its row from ctx.transitions, which still names the
+		// original successor, dropping that rewrite and stranding
+		// the created successor on a partition without this
+		// candidate's lookaheads. Skip it, leaving its rewritten
+		// row intact.
+		hasCreatedSuccessor := false
+		for _, acts := range tables.ActionTable[stateIdx] {
+			for _, act := range acts {
+				if act.kind == lrShift && act.state >= passStartStateCount {
+					hasCreatedSuccessor = true
+					break
+				}
+			}
+			if hasCreatedSuccessor {
+				break
+			}
+		}
+		if !hasCreatedSuccessor {
+			for _, target := range tables.GotoTable[stateIdx] {
+				if target >= passStartStateCount {
+					hasCreatedSuccessor = true
+					break
+				}
+			}
+		}
+		if hasCreatedSuccessor {
 			continue
 		}
 
@@ -150,12 +227,32 @@ func localLR1Rebuild(
 			continue
 		}
 
+		// Skip a candidate that is its own predecessor (a self-loop).
+		// Its row is overwritten with the first partition before the
+		// predecessor rewrites run, and every partition copies the
+		// self-loop shift back into this index, so states reached by
+		// repeating the loop symbol land on the first partition and
+		// lose the other predecessors' lookaheads.
+		selfLoop := false
+		for _, p := range preds {
+			if p.predState == stateIdx {
+				selfLoop = true
+				break
+			}
+		}
+		if selfLoop {
+			continue
+		}
+
 		// Cap predecessors per candidate to avoid state explosion.
 		// With N predecessors we create N-1 new states; for states with
 		// hundreds of predecessors this would bloat the table pointlessly.
+		// Skip such candidates entirely instead of truncating: the first
+		// partition overwrites this state below, so truncated predecessors
+		// would keep pointing at it and lose their lookaheads.
 		const maxPredsPerCandidate = 10
 		if len(preds) > maxPredsPerCandidate {
-			preds = preds[:maxPredsPerCandidate]
+			continue
 		}
 
 		// For each predecessor, extract the kernel items that would form
@@ -259,7 +356,11 @@ func localLR1Rebuild(
 			})
 		}
 
-		if len(partitions) < 2 {
+		// A predecessor that produced no partition (no kernel item) would
+		// likewise keep pointing at this state and lose its lookaheads
+		// when the first partition overwrites it, so skip the candidate
+		// before mutating any table unless every predecessor has one.
+		if len(partitions) != len(preds) {
 			continue
 		}
 

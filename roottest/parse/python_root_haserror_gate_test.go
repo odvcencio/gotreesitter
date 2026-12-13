@@ -68,6 +68,9 @@ func TestPythonRootHasErrorAgreementGate(t *testing.T) {
 		entry := entry
 		t.Run(entry.path, func(t *testing.T) {
 			witnesses, totalSites := sweepPythonRootHasErrorWitnesses(t, entry)
+			if problem := pythonRootHasErrorSweepProblem(totalSites); problem != "" {
+				t.Fatalf("%s: %s", entry.path, problem)
+			}
 			t.Logf("sites=%d witnesses=%d", totalSites, len(witnesses))
 			for _, w := range witnesses {
 				if pythonRootHasErrorAgreementExceptions[w.key()] {
@@ -80,6 +83,31 @@ func TestPythonRootHasErrorAgreementGate(t *testing.T) {
 					entry.path, w.pos, w.class, w.errN, w.missN, w.firstType)
 			}
 		})
+	}
+}
+
+// pythonRootHasErrorSweepProblem is the zero-input verdict for the sweep:
+// it returns "" when the sweep compared at least one site, and a problem
+// description when totalSites <= 0, so a gate that compares no inputs fails.
+func pythonRootHasErrorSweepProblem(totalSites int) string {
+	if totalSites <= 0 {
+		return fmt.Sprintf("sweep compared no sites (sites=%d): gate must fail when it compares no inputs", totalSites)
+	}
+	return ""
+}
+
+// TestPythonRootHasErrorSweepProblemRejectsZeroSites pins the zero-input
+// verdict: a sweep that compared no sites must fail (rule 9.4), and a
+// non-empty sweep must pass it.
+func TestPythonRootHasErrorSweepProblemRejectsZeroSites(t *testing.T) {
+	if problem := pythonRootHasErrorSweepProblem(0); problem == "" {
+		t.Fatal("zero-site sweep accepted: gate must fail when it compares no inputs")
+	}
+	if problem := pythonRootHasErrorSweepProblem(-1); problem == "" {
+		t.Fatal("negative-site sweep accepted: gate must fail when it compares no inputs")
+	}
+	if problem := pythonRootHasErrorSweepProblem(1); problem != "" {
+		t.Fatalf("non-empty sweep rejected: %s", problem)
 	}
 }
 
@@ -110,13 +138,11 @@ func sweepPythonRootHasErrorWitnesses(t *testing.T, entry incrGateCorpusEntry) (
 	}
 
 	p := gts.NewParser(lang)
-	parseFresh := func(s []byte) *gts.Tree {
+	parseFresh := func(s []byte) (*gts.Tree, error) {
 		if support.Backend == grammars.ParseBackendTokenSource {
-			tr, _ := p.ParseWithTokenSource(s, e.TokenSourceFactory(s, lang))
-			return tr
+			return p.ParseWithTokenSource(s, e.TokenSourceFactory(s, lang))
 		}
-		tr, _ := p.Parse(s)
-		return tr
+		return p.Parse(s)
 	}
 
 	stride := entry.stride
@@ -131,20 +157,35 @@ func sweepPythonRootHasErrorWitnesses(t *testing.T, entry incrGateCorpusEntry) (
 	for i := 1; i < len(src)-1; i += stride {
 		for _, cls := range editClasses {
 			edited, _ := incrGateBuildEdit(src, i, cls)
-			tree := parseFresh(edited)
-			if tree == nil || tree.RootNode() == nil {
-				continue
+			tree, err := parseFresh(edited)
+			if err != nil {
+				if tree != nil {
+					tree.Release()
+				}
+				t.Fatalf("parse edited %s site pos=%d class=%s: %v", entry.path, i, cls, err)
+			}
+			if tree == nil {
+				t.Fatalf("parse edited %s site pos=%d class=%s: nil tree", entry.path, i, cls)
+			}
+			root := tree.RootNode()
+			if root == nil {
+				tree.Release()
+				t.Fatalf("parse edited %s site pos=%d class=%s: nil root", entry.path, i, cls)
 			}
 			totalSites++
-			root := tree.RootNode()
 			errN, missN := incrGateTreeStats(root)
+			hasError := root.HasError()
+			var firstType string
+			if (errN != 0 || missN != 0) && !hasError {
+				firstType = firstErrorOrMissingNodeType(lang, root)
+			}
+			tree.Release()
 			if errN == 0 && missN == 0 {
 				continue // nothing to disagree about at this site
 			}
-			if root.HasError() {
+			if hasError {
 				continue // agrees with its own content -- not a witness
 			}
-			firstType := firstErrorOrMissingNodeType(lang, root)
 			witnesses = append(witnesses, pythonRootHasErrorWitness{
 				path: entry.path, pos: i, class: cls,
 				errN: errN, missN: missN, firstType: firstType,

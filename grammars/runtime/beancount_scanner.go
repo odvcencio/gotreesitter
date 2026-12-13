@@ -4,7 +4,6 @@ package grammarruntime
 
 import (
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
-	"unicode"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
 )
@@ -228,7 +227,7 @@ func (s BeancountExternalScanner) Scan(payload any, lexer *gotreesitter.External
 			stars++
 			lexer.Advance(true)
 		}
-		if !unicode.IsSpace(lexer.Lookahead()) {
+		if !isBeancountSpace(lexer.Lookahead()) { // C/src/scanner.c:359: iswspace is ASCII-only in the C locale.
 			return false
 		}
 
@@ -258,6 +257,13 @@ func (s BeancountExternalScanner) symbolTable() *[beancountTokenCount]gotreesitt
 
 func isBeancountHeadlineMarker(ch rune) bool {
 	return ch == '*' || ch == '#'
+}
+
+// isBeancountSpace is iswspace in the C locale: ASCII white space only
+// (space, \t, \n, \v, \f, \r), unlike unicode.IsSpace which also accepts
+// non-ASCII spaces such as U+00A0. C/src/scanner.c:359.
+func isBeancountSpace(ch rune) bool {
+	return ch == ' ' || (ch >= '\t' && ch <= '\r')
 }
 
 func beancountValid(vs []bool, i int) bool { return i < len(vs) && vs[i] }

@@ -41,6 +41,17 @@ type ParseSupport struct {
 // EvaluateParseSupport reports whether a language can parse using either the
 // built-in DFA lexer or a registered custom token source factory.
 func EvaluateParseSupport(entry LangEntry, lang *gotreesitter.Language) ParseSupport {
+	if lang == nil {
+		// A registry entry whose language failed to generate (see
+		// RegisterExtension in registry.go) has a loader that returns nil.
+		// Report it as unsupported instead of dereferencing the nil language.
+		return ParseSupport{
+			Name:                  entry.Name,
+			Backend:               ParseBackendUnsupported,
+			Reason:                "language is unavailable",
+			HasTokenSourceFactory: entry.TokenSourceFactory != nil,
+		}
+	}
 	report := ParseSupport{
 		Name:                    entry.Name,
 		LanguageVersion:         lang.Version(),
@@ -101,7 +112,10 @@ func AuditParseSupport() []ParseSupport {
 	entries := AllLanguages()
 	reports := make([]ParseSupport, 0, len(entries))
 	for _, entry := range entries {
-		lang := entry.Language()
+		var lang *gotreesitter.Language
+		if entry.Language != nil {
+			lang = entry.Language()
+		}
 		reports = append(reports, EvaluateParseSupport(entry, lang))
 	}
 	sort.Slice(reports, func(i, j int) bool {

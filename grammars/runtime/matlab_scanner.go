@@ -454,7 +454,10 @@ func matScanComment(
 			scanner.generateEntryDelimiter = lexer.Lookahead() != ' '
 		} else if la == '.' {
 			lexer.Advance(false)
-			scanner.generateEntryDelimiter = matIsDigit(lexer.Lookahead())
+			// C/src/scanner.c:258,270-272: is_digit was computed from the
+			// lookahead before this advance, so it is false for '.' itself;
+			// do not recompute it from the following character.
+			scanner.generateEntryDelimiter = isDigit
 		} else if isAlpha || isDigit || isQuote || isContainer || isMeta {
 			scanner.generateEntryDelimiter = true
 		}

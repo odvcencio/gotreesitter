@@ -3,11 +3,12 @@ package grammargen
 // C-runtime parity tests for grammargen's EmitC lexer emission.
 //
 // These compile the emitted parser.c against a real tree-sitter C runtime
-// (github.com/tree-sitter/go-tree-sitter v0.25.0 — the runtime gotreesitter's
-// own C-oracle parity work verifies against), parse an input with the C
-// runtime, and byte-compare its named-node S-expression against the pure-Go
-// parse of the SAME generated tables. The pure-Go parser is the oracle: any
-// divergence here is a bug in EmitC, not in the grammar or tables.
+// (the pinned 0.27.1 runtime under cgo_harness/internal/coracle, located
+// via lockedTreeSitterRuntimeDir — the runtime gotreesitter's own C-oracle
+// parity work verifies against), parse an input with the C runtime, and
+// byte-compare its named-node S-expression against the pure-Go parse of the
+// SAME generated tables. The pure-Go parser is the oracle: any divergence
+// here is a bug in EmitC, not in the grammar or tables.
 //
 // They target six EmitC defects the goala C-parity harness isolated:
 //
@@ -42,9 +43,11 @@ package grammargen
 //      reference without ever declaring the array it points at — "use of
 //      undeclared identifier ts_alias_sequences".
 //
-// The harness skips gracefully when a C compiler or the runtime module is
-// unavailable, so `go test ./grammargen/...` stays green in minimal
-// environments.
+// The harness skips gracefully only when a C compiler is unavailable, so
+// `go test ./grammargen/...` stays green in minimal environments. An
+// unavailable pinned runtime is a failure (t.Fatalf via
+// lockedTreeSitterRuntimeDir), because that runtime is part of this
+// repository under cgo_harness/internal/coracle.
 
 import (
 	"context"
@@ -98,65 +101,51 @@ int main(int argc, char **argv) {
 }
 `
 
-// cWalker compiles the language's EmitC output against the v0.25 runtime and
-// returns a function that parses an input string and yields the C runtime's
-// named-node S-expression. It skips the test when cc or the runtime module is
-// unavailable, and fails (rather than hangs) when the C parser loops.
+// cWalker compiles the language's EmitC output against the pinned
+// tree-sitter C runtime 0.27.1 (cgo_harness/internal/coracle) and returns a
+// function that parses an input string and yields the C runtime's
+// named-node S-expression. It skips the test only when cc is unavailable;
+// an unavailable pinned runtime fails via lockedTreeSitterRuntimeDir
+// (t.Fatalf), because that runtime is part of this repository. It fails
+// (rather than hangs) when the C parser loops.
 func cWalker(t *testing.T, name string, lang *gotreesitter.Language) func(t *testing.T, input string) string {
 	t.Helper()
 	cc, err := exec.LookPath("cc")
 	if err != nil {
 		t.Skip("no C compiler")
 	}
-	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}",
-		"github.com/tree-sitter/go-tree-sitter@v0.25.0").CombinedOutput()
-	runtimeDir := strings.TrimSpace(string(out))
-	if err != nil || runtimeDir == "" {
-		t.Skipf("tree-sitter C runtime unavailable: %v\n%s", err, out)
-	}
-
 	parserC, err := EmitC(name, lang)
 	if err != nil {
 		t.Fatalf("EmitC: %v", err)
 	}
 
-	tmp := t.TempDir()
-	incDir := filepath.Join(tmp, "include", "tree_sitter")
-	if err := os.MkdirAll(incDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	parserH, err := os.ReadFile(filepath.Join(runtimeDir, "src", "parser.h"))
-	if err != nil {
-		t.Fatalf("read runtime parser.h: %v", err)
-	}
-	mustWrite(t, filepath.Join(incDir, "parser.h"), parserH)
-	parserPath := filepath.Join(tmp, "parser.c")
-	mustWrite(t, parserPath, []byte(parserC))
+	// The pinned runtime is part of this repository, so a failure to locate
+	// it is a test failure, not a skip: lockedTreeSitterRuntimeDir calls
+	// t.Fatalf internally. It resolves (via cgo_harness's replace directive)
+	// to cgo_harness/internal/coracle, which has the same include/ and
+	// src/lib.c layout emitc_tablebuild_test.go compiles against.
+	runtimeDir := lockedTreeSitterRuntimeDir(t)
+	tmp, parserPath := writeLockedRuntimeProbeFiles(t, runtimeDir, parserC)
 	mainC := strings.ReplaceAll(emitcWalkerMainC, "LANG_FN", "tree_sitter_"+name)
 	mainPath := filepath.Join(tmp, "walker.c")
 	mustWrite(t, mainPath, []byte(mainC))
 
 	compile, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
-	objParser := filepath.Join(tmp, "parser.o")
-	objLib := filepath.Join(tmp, "lib.o")
-	objMain := filepath.Join(tmp, "walker.o")
 	walker := filepath.Join(tmp, "walker")
-	steps := [][]string{
-		{"-std=c11", "-O0", "-D_DEFAULT_SOURCE",
-			"-I" + filepath.Join(tmp, "include"), "-c", parserPath, "-o", objParser},
-		{"-std=c11", "-O0", "-D_DEFAULT_SOURCE",
-			"-I" + filepath.Join(runtimeDir, "include"), "-I" + filepath.Join(runtimeDir, "src"),
-			"-c", filepath.Join(runtimeDir, "src", "lib.c"), "-o", objLib},
-		{"-std=c11", "-O0", "-I" + filepath.Join(runtimeDir, "include"),
-			"-c", mainPath, "-o", objMain},
-		{objParser, objLib, objMain, "-pthread", "-o", walker},
+	// Same include/ and src/lib.c layout as emitc_tablebuild_test.go:
+	// -I tmp/include (staged parser.h), -I <runtime>/include, -I <runtime>/src,
+	// parser.c + <runtime>/src/lib.c + driver in one invocation.
+	args := []string{
+		"-std=c11", "-O0", "-D_DEFAULT_SOURCE",
+		"-I" + filepath.Join(tmp, "include"),
+		"-I" + filepath.Join(runtimeDir, "include"),
+		"-I" + filepath.Join(runtimeDir, "src"),
+		parserPath, filepath.Join(runtimeDir, "src", "lib.c"), mainPath,
+		"-pthread", "-o", walker,
 	}
-	for i, args := range steps {
-		cmdOut, err := exec.CommandContext(compile, cc, args...).CombinedOutput()
-		if err != nil {
-			t.Fatalf("compile step %d failed: %v\n%s", i, err, cmdOut)
-		}
+	if cmdOut, err := exec.CommandContext(compile, cc, args...).CombinedOutput(); err != nil {
+		t.Fatalf("compile C walker: %v\n%s", err, cmdOut)
 	}
 
 	return func(t *testing.T, input string) string {
