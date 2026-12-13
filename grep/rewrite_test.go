@@ -450,3 +450,26 @@ func TestSubstituteTemplate_SingleScan(t *testing.T) {
 		}
 	}
 }
+
+func TestSubstituteTemplate_AtNamesSingleScan(t *testing.T) {
+	captures := map[string]string{
+		"long": "u@x.c",
+		"x":    "B",
+	}
+	if got, want := substituteTemplate("f(@long, @x)", captures, false), "f(u@x.c, B)"; got != want {
+		t.Errorf("substituteTemplate = %q, want %q", got, want)
+	}
+}
+
+func TestSubstituteTemplate_AtNamesEqualLengthDeterministic(t *testing.T) {
+	captures := map[string]string{
+		"aa": "@ab",
+		"ab": "Z",
+	}
+	want := "@ab Z"
+	for i := 0; i < 50; i++ {
+		if got := substituteTemplate("@aa @ab", captures, false); got != want {
+			t.Fatalf("run %d: substituteTemplate = %q, want %q", i, got, want)
+		}
+	}
+}

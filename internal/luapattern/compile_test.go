@@ -142,9 +142,87 @@ func TestCompileLuaSemantics(t *testing.T) {
 }
 
 func TestCompileUnsupportedPatterns(t *testing.T) {
-	for _, pattern := range []string{`%bxy`, `%f[%w]`, `(a)%1`, `a%9`, `[%b]`, `abc%`, `[%f]`} {
+	for _, pattern := range []string{`%bxy`, `%f[%w]`, `(a)%1`, `a%9`, `[%b]`, `abc%`, `[%f]`, `%bxy*`, `%f[%w]*`, `(a)%1*`} {
 		if rx, err := Compile(pattern); err == nil {
 			t.Errorf("Compile(%q) = %s, want error", pattern, rx)
 		}
+	}
+}
+
+func TestCompileQuantifierAfterSingleCharClassOnly(t *testing.T) {
+	tests := []struct {
+		name     string
+		pattern  string
+		matches  []string
+		nonMatch []string
+	}{
+		{"leading dash literal", `^-foo`, []string{"-foo"}, []string{"foo"}},
+		{"dash after capture literal", `^(ab)-$`, []string{"ab-"}, []string{"abab", "ab"}},
+		{"dash after plus quantifier literal", `^a+-$`, []string{"a-", "aa-"}, []string{"aa", "b"}},
+		{"leading star literal", `^*foo`, []string{"*foo"}, []string{"foo"}},
+		{"leading plus literal", `^+foo`, []string{"+foo"}, []string{"foo"}},
+		{"leading question literal", `^?foo`, []string{"?foo"}, []string{"foo"}},
+		{"star after capture start literal", `^(*a)$`, []string{"*a"}, []string{"a", "aa"}},
+		{"lazy dash after letter", `^a-b$`, []string{"b", "ab", "aab", "aaab"}, []string{"a", "ba"}},
+		{"lazy dash after class", `^%d-$`, []string{"", "1", "123"}, []string{"a", "12a"}},
+		{"dash after capture close exact", `(ab)-`, []string{"ab-", "xab-y"}, []string{"abab", "ab"}},
+		{"dash after plus exact", `a+-`, []string{"aa-", "a-"}, []string{"aa", "b"}},
+		{"lazy dash after letter exact", `a-b`, []string{"ab", "aab"}, []string{"a", "aa", "ax"}},
+		{"lazy dash after percent class exact", `%d-x`, []string{"x", "12x"}, []string{"a", "12"}},
+		{"lazy dash after percent class anchored", `^%d-x$`, []string{"x", "1x", "123x"}, []string{"a", "12", "123a"}},
+		{"lazy dash after bracket set", `^[0-9]-x$`, []string{"x", "12x"}, []string{"a-x", "12", "-x"}},
+		{"lazy dash after dot anchored", `^.-$`, []string{"", "a", "abc"}, nil},
+		{"dash after capture open exact", `(-x)`, []string{"-x"}, []string{"x", "-y"}},
+		{"star after anchor exact", `^*a`, []string{"*a"}, []string{"a", "aa"}},
+		{"literal quantifier dash quantified", `^-*$`, []string{"", "-", "--"}, []string{"a"}},
+		{"literal quantifier star quantified", `^**$`, []string{"", "*", "**"}, []string{"a"}},
+		{"literal quantifier plus quantified", `^++$`, []string{"+", "++"}, []string{"", "a"}},
+		{"literal quantifier question quantified", `^??$`, []string{"", "?"}, []string{"a", "??"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rx, err := Compile(tt.pattern)
+			if err != nil {
+				t.Fatalf("Compile(%q): %v", tt.pattern, err)
+			}
+			for _, input := range tt.matches {
+				if !rx.MatchString(input) {
+					t.Errorf("Compile(%q).MatchString(%q) = false, want true (regexp %s)", tt.pattern, input, rx)
+				}
+			}
+			for _, input := range tt.nonMatch {
+				if rx.MatchString(input) {
+					t.Errorf("Compile(%q).MatchString(%q) = true, want false (regexp %s)", tt.pattern, input, rx)
+				}
+			}
+		})
+	}
+}
+
+// TestCompileLazyDashExtent pins '-' as the lazy form of '*' after a
+// single-character class: a greedy translation would give longer matches.
+func TestCompileLazyDashExtent(t *testing.T) {
+	rx, err := Compile(`a-a`)
+	if err != nil {
+		t.Fatalf("Compile(%q): %v", `a-a`, err)
+	}
+	if got := rx.FindString("aaa"); got != "a" {
+		t.Errorf("Compile(%q).FindString(%q) = %q, want %q (regexp %s)", `a-a`, "aaa", got, "a", rx)
+	}
+
+	rx, err = Compile(`.-b`)
+	if err != nil {
+		t.Fatalf("Compile(%q): %v", `.-b`, err)
+	}
+	if got := rx.FindString("aaabaaab"); got != "aaab" {
+		t.Errorf("Compile(%q).FindString(%q) = %q, want %q (regexp %s)", `.-b`, "aaabaaab", got, "aaab", rx)
+	}
+
+	rx, err = Compile(`a-b`)
+	if err != nil {
+		t.Fatalf("Compile(%q): %v", `a-b`, err)
+	}
+	if got := rx.FindString("aabaaab"); got != "aab" {
+		t.Errorf("Compile(%q).FindString(%q) = %q, want %q (regexp %s)", `a-b`, "aabaaab", got, "aab", rx)
 	}
 }

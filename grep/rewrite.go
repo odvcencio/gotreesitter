@@ -273,20 +273,43 @@ func substituteTemplate(template string, captures map[string]string, hasMeta boo
 }
 
 // substituteAtNames replaces @name references in a template with captured text.
+// It makes one left-to-right scan: at each '@', the longest capture name
+// wins (ties by name), and captured text is copied verbatim, never rescanned.
 func substituteAtNames(template string, captures map[string]string) string {
 	names := make([]string, 0, len(captures))
 	for name := range captures {
 		names = append(names, name)
 	}
 	sort.Slice(names, func(i, j int) bool {
-		return len(names[i]) > len(names[j])
+		if len(names[i]) != len(names[j]) {
+			return len(names[i]) > len(names[j])
+		}
+		return names[i] < names[j]
 	})
 
-	result := template
-	for _, name := range names {
-		result = strings.ReplaceAll(result, "@"+name, captures[name])
+	var b strings.Builder
+	for i := 0; i < len(template); {
+		if template[i] != '@' {
+			b.WriteByte(template[i])
+			i++
+			continue
+		}
+		rest := template[i+1:]
+		matched := false
+		for _, name := range names {
+			if strings.HasPrefix(rest, name) {
+				b.WriteString(captures[name])
+				i += 1 + len(name)
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			b.WriteByte('@')
+			i++
+		}
 	}
-	return result
+	return b.String()
 }
 
 // findMatchRoot walks the tree to find the smallest node that fully contains

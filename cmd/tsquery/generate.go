@@ -317,7 +317,13 @@ func parsePattern(source string, pos int) (PatternInfo, int, error) {
 
 		default:
 			// Identifier or other token.
+			start := i
 			for i < len(source) && isIdentChar(source[i]) {
+				i++
+			}
+			if i == start {
+				// Non-identifier byte (e.g. '!' in a negated
+				// field): advance so the loop always progresses.
 				i++
 			}
 		}

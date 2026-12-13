@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestGenerateSinglePattern(t *testing.T) {
@@ -304,5 +305,29 @@ func TestExtractPatternsAnonymousCapture(t *testing.T) {
 	// @_ should be skipped.
 	if len(patterns[0].Captures) != 0 {
 		t.Errorf("expected 0 captures (skip @_), got %d", len(patterns[0].Captures))
+	}
+}
+
+func TestGenerate_NegatedFieldDoesNotHang(t *testing.T) {
+	query := `(call_expression !type_arguments function: (identifier) @fn)`
+	type result struct {
+		code string
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		code, err := Generate(query, "Calls", "queries", "go")
+		done <- result{code: code, err: err}
+	}()
+	select {
+	case r := <-done:
+		if r.err != nil {
+			t.Fatalf("Generate error: %v", r.err)
+		}
+		if !strings.Contains(r.code, "Fn") {
+			t.Errorf("expected generated code to contain Fn, got:\n%s", r.code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Generate did not return within 5s on negated-field query")
 	}
 }

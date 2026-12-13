@@ -92,6 +92,10 @@ func Compile(pattern string) (*regexp.Regexp, error) {
 	var out strings.Builder
 	// Lua's '.' matches every character, including newline.
 	out.WriteString("(?s)")
+	// canQuantify reports whether the previous token was a single-character
+	// class with no quantifier yet. In Lua, '*', '+', '-' and '?' are
+	// quantifiers only in that position; elsewhere they are literals.
+	canQuantify := false
 
 	for i := 0; i < len(pattern); i++ {
 		ch := pattern[i]
@@ -128,33 +132,59 @@ func Compile(pattern string) (*regexp.Regexp, error) {
 			if i < len(pattern) {
 				out.WriteByte(']')
 			}
+			canQuantify = true
 		case '%':
 			n, err := writeEscape(&out, pattern, i+1, false)
 			if err != nil {
 				return nil, err
 			}
 			i += n
-		case '-':
-			out.WriteString("*?")
+			// writeEscape rejects %b, %f and %1-%9, so a successful escape
+			// here is always a single-character class or literal and may
+			// be quantified. In Lua a quantifier after %b, %f or a
+			// back-reference would be a literal (those items are not
+			// single-character classes), but they never reach this
+			// assignment: Compile returns the error above first.
+			// writeEscape's (count, error) results cannot distinguish
+			// escape kinds, so no per-kind flag is set for them.
+			canQuantify = true
+		case '-', '*', '+', '?':
+			if !canQuantify {
+				out.WriteByte('\\')
+				out.WriteByte(ch)
+				canQuantify = true
+			} else if ch == '-' {
+				out.WriteString("*?")
+				canQuantify = false
+			} else {
+				out.WriteByte(ch)
+				canQuantify = false
+			}
 		case '^':
 			// Only an anchor at the start of the pattern.
 			if i == 0 {
 				out.WriteByte('^')
+				canQuantify = false
 			} else {
 				out.WriteString(`\^`)
+				canQuantify = true
 			}
 		case '$':
 			// Only an anchor at the end of the pattern.
 			if i == len(pattern)-1 {
 				out.WriteByte('$')
+				canQuantify = false
 			} else {
 				out.WriteString(`\$`)
+				canQuantify = true
 			}
 		case '|', '{', '}', '\\':
 			out.WriteByte('\\')
 			out.WriteByte(ch)
+			canQuantify = true
 		default:
 			out.WriteByte(ch)
+			canQuantify = ch != '(' && ch != ')'
 		}
 	}
 
