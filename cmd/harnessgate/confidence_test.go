@@ -9,6 +9,10 @@ import (
 	"testing"
 )
 
+// This profile uses the grammar updater's list in
+// grammars/update_tier1_top50.txt. That updater list differs from the
+// top-50 list defined in docs/v1-design.md (which does not define this
+// profile), so do not sync this list from the design document.
 func TestTop50ConfidenceLanguagesMatchesUpdateTier1File(t *testing.T) {
 	const path = "../../grammars/update_tier1_top50.txt"
 	b, err := os.ReadFile(path)
@@ -17,15 +21,23 @@ func TestTop50ConfidenceLanguagesMatchesUpdateTier1File(t *testing.T) {
 	}
 
 	want := make(map[string]struct{})
+	var fileNames []string
 	for _, line := range strings.Split(string(b), "\n") {
 		name := strings.TrimSpace(line)
 		if name == "" || strings.HasPrefix(name, "#") {
 			continue
 		}
+		if _, dup := want[name]; dup {
+			t.Errorf("%s contains duplicate name %q", path, name)
+		}
 		want[name] = struct{}{}
+		fileNames = append(fileNames, name)
 	}
-	if len(want) < 40 {
-		t.Fatalf("%s has %d names, want at least 40: %v", path, len(want), want)
+	if len(fileNames) != 50 {
+		t.Fatalf("%s has %d names, want exactly 50: %v", path, len(fileNames), fileNames)
+	}
+	if len(top50ConfidenceLanguages) != 50 {
+		t.Errorf("top50ConfidenceLanguages has %d names, want exactly 50: %v", len(top50ConfidenceLanguages), top50ConfidenceLanguages)
 	}
 
 	got := make(map[string]struct{}, len(top50ConfidenceLanguages))

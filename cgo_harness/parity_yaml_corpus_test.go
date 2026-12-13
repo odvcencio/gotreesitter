@@ -1101,14 +1101,15 @@ func TestParityYAMLCorpusStructural(t *testing.T) {
 }
 
 // TestParityYAMLCorpusSummary prints aggregate statistics across the YAML
-// corpus. This is informational and always passes.
+// corpus. Unlike a purely informational log, it fails when no sample was
+// compared (see parityCompletionFailure below).
 func TestParityYAMLCorpusSummary(t *testing.T) {
 	parityRequireExhaustive(t, "TestParityYAMLCorpusSummary")
 	const langName = "yaml"
 
 	entry, ok := parityEntriesByName[langName]
 	if !ok {
-		t.Skipf("no registry entry for %q", langName)
+		t.Fatalf("no registry entry for %q", langName)
 	}
 	queryStr := entry.HighlightQuery
 	if queryStr == "" {
@@ -1184,6 +1185,13 @@ func TestParityYAMLCorpusSummary(t *testing.T) {
 		t.Logf("  Result: FULL PARITY across all %d samples", totalSamples)
 	} else {
 		t.Logf("  Result: %d sample(s) with divergence", totalSamples-perfectParity)
+	}
+	// CI names this test, so it must not pass vacuously: fail when no
+	// sample was compared, as in TestParityYAMLCorpus above (this test
+	// runs its loop sequentially without subtests, so the check is here
+	// rather than in a Cleanup).
+	if failure := parityCompletionFailure("TestParityYAMLCorpusSummary", len(yamlHighlightCorpus), totalSamples); failure != "" {
+		t.Errorf("%s", failure)
 	}
 }
 

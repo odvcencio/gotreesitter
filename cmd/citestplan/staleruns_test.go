@@ -343,6 +343,73 @@ jobs:
 	}
 }
 
+func TestExpandPatternOptionalSubtestPartDropsSlashAlternative(t *testing.T) {
+	alts, err := expandPattern(`^TestReal(/.*)?$`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(alts) != 1 || alts[0].kind != altExact || alts[0].text != "TestReal" {
+		t.Fatalf("alts = %+v, want only the exact top-level name TestReal (no TestReal/ prefix alternative)", alts)
+	}
+}
+
+func TestAuditWorkflowShellVariableExpansionAlternativeIsDynamic(t *testing.T) {
+	// In double quotes the shell expands $lang and $_suffix, so those
+	// alternatives are dynamic and must be skipped; the real name passes
+	// and the true stale name TestGhost is still reported.
+	data := []byte(`
+jobs:
+  example_job:
+    steps:
+      - name: run tests
+        run: |
+          go test . -run "^TestReal$|^TestReal_$lang$|^TestReal_$_suffix$|^TestGhost$" -count=1
+`)
+	defined := map[string]bool{"TestReal": true}
+	sortedNames := []string{"TestReal"}
+	findings, checked, err := auditWorkflowFile("fake.yml", data, defined, sortedNames)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if checked != 1 {
+		t.Fatalf("checked = %d, want 1 (findings = %+v)", checked, findings)
+	}
+	if len(findings) != 1 || findings[0].Name != "TestGhost" {
+		t.Fatalf("findings = %+v, want only TestGhost reported stale (no TestReal_lang/TestReal__suffix dynamic findings)", findings)
+	}
+}
+
+func TestAuditWorkflowOptionalSubtestPartChecksTopLevelName(t *testing.T) {
+	cases := []struct {
+		name   string
+		script string
+	}{
+		{
+			name:   "optional unbounded subtest part",
+			script: `go test . -run '^TestReal(/.*)?$|^TestGhost(/.*)?$' -count=1`,
+		},
+		{
+			name:   "optional literal subtest part",
+			script: `go test . -run '^TestReal(/sub)?$|^TestGhost(/sub)?$' -count=1`,
+		},
+	}
+	for _, tc := range cases {
+		data := []byte("jobs:\n  example_job:\n    steps:\n      - name: run tests\n        run: |\n          " + tc.script + "\n")
+		defined := map[string]bool{"TestReal": true}
+		sortedNames := []string{"TestReal"}
+		findings, checked, err := auditWorkflowFile("fake.yml", data, defined, sortedNames)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if checked != 1 {
+			t.Fatalf("%s: checked = %d, want 1 (findings = %+v)", tc.name, checked, findings)
+		}
+		if len(findings) != 1 || findings[0].Name != "TestGhost" {
+			t.Fatalf("%s: findings = %+v, want only TestGhost reported stale (TestReal must pass and no TestReal/ prefix finding)", tc.name, findings)
+		}
+	}
+}
+
 func TestAuditWorkflowTopLevelAlternativeReportsGhostAndDynamicSkips(t *testing.T) {
 	cases := []struct {
 		name        string
@@ -754,5 +821,338 @@ jobs:
 				t.Fatalf("finding = %+v, want Name=%q Package=%q", got[0], tc.wantSym, tc.wantPkg)
 			}
 		})
+	}
+}
+
+// MINOR 1: a "$name" inside single quotes is not expanded by the shell,
+// so it names a test that cannot exist and must be reported. The same
+// text inside double quotes is a shell expansion and stays skipped.
+func TestAuditWorkflowSingleQuotedDollarNameIsLiteral(t *testing.T) {
+	cases := []struct {
+		name        string
+		script      string
+		wantNames   []string
+		wantChecked int
+	}{
+		{
+			name:        "single-quoted dollar name is reported",
+			script:      "go test . -run '^TestParity_$lang$' -count=1",
+			wantNames:   []string{"TestParity_lang"},
+			wantChecked: 1,
+		},
+		{
+			name:        "single-quoted dollar name in one alternative is reported",
+			script:      "go test . -run '^TestReal$|^TestGhost_$x$' -count=1",
+			wantNames:   []string{"TestGhost_x"},
+			wantChecked: 1,
+		},
+		{
+			name:        "double-quoted dollar name is still skipped",
+			script:      `go test . -run "^TestParity_$lang$" -count=1`,
+			wantNames:   nil,
+			wantChecked: 0,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			data := []byte("jobs:\n  example_job:\n    steps:\n      - name: run tests\n        run: |\n          " + tc.script + "\n")
+			defined := map[string]bool{"TestReal": true}
+			sortedNames := []string{"TestReal"}
+			findings, checked, err := auditWorkflowFile("fake.yml", data, defined, sortedNames)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if checked != tc.wantChecked {
+				t.Fatalf("checked = %d, want %d (findings = %+v)", checked, tc.wantChecked, findings)
+			}
+			var gotNames []string
+			for _, f := range findings {
+				gotNames = append(gotNames, f.Name)
+			}
+			if len(gotNames) != len(tc.wantNames) {
+				t.Fatalf("findings = %+v, want names %q", findings, tc.wantNames)
+			}
+			for i := range tc.wantNames {
+				if gotNames[i] != tc.wantNames[i] {
+					t.Fatalf("findings = %+v, want names %q", findings, tc.wantNames)
+				}
+			}
+		})
+	}
+}
+
+func TestExpandPatternSlashAlternatives(t *testing.T) {
+	cases := []struct {
+		pattern string
+		want    []alt
+	}{
+		{
+			pattern: `^(TestGhost/sub|TestReal)$`,
+			want:    []alt{{text: "TestGhost", kind: altExact}, {text: "TestReal", kind: altExact}},
+		},
+		{
+			pattern: `^Test[/]Ghost$`,
+			want:    []alt{{text: "Test/Ghost", kind: altExact}},
+		},
+		{
+			pattern: `^TestReal(/sub)$`,
+			want:    []alt{{text: "TestReal/sub", kind: altNeverMatch}},
+		},
+		{
+			pattern: `^TestReal(/sub|/other)$`,
+			want:    []alt{{text: "TestReal/sub", kind: altNeverMatch}, {text: "TestReal/other", kind: altNeverMatch}},
+		},
+		{
+			pattern: `^(TestReal|(TestReal2/x|TestGhost2))$`,
+			want:    []alt{{text: "TestReal", kind: altExact}, {text: "TestReal2/x", kind: altNeverMatch}, {text: "TestGhost2", kind: altExact}},
+		},
+		{
+			pattern: `^(TestReal|/sub)$`,
+			want:    []alt{{text: "TestReal", kind: altExact}, {text: "/sub", kind: altNeverMatch}},
+		},
+		{
+			pattern: `^TestReal(/sub)?$`,
+			want:    []alt{{text: "TestReal", kind: altExact}},
+		},
+	}
+	for _, tc := range cases {
+		alts, err := expandPattern(tc.pattern)
+		if err != nil {
+			t.Fatalf("%q: %v", tc.pattern, err)
+		}
+		if len(alts) != len(tc.want) {
+			t.Fatalf("%q: alts = %+v, want %+v", tc.pattern, alts, tc.want)
+		}
+		for i := range tc.want {
+			if alts[i].text != tc.want[i].text || alts[i].kind != tc.want[i].kind {
+				t.Fatalf("%q: alts = %+v, want %+v", tc.pattern, alts, tc.want)
+			}
+		}
+	}
+}
+
+// MINOR 2: an alternative containing '/' must not simply be dropped.
+// Name/sub checks the top-level Name, a character-class '/' is reported
+// whole as before, and Name(/...)? checks Name (and passes when it exists).
+//
+// MINOR 5: a '/' inside a group can never match a top-level test unless
+// the slash part is optional. A mandatory suffix group
+// ('^TestReal(/sub)$'), a mandatory suffix alternation, a nested group
+// ('^(TestReal|(TestReal2/x|TestGhost2))$'), and an alternative starting
+// with '/' ('^(TestReal|/sub)$') therefore report the full alternative
+// as one that can never match, while '^TestReal(/sub)?$' still checks
+// TestReal and passes when it exists.
+func TestAuditWorkflowSlashAlternativesCheckTopLevelName(t *testing.T) {
+	cases := []struct {
+		name        string
+		script      string
+		wantNames   []string
+		wantChecked int
+		wantReason  string
+	}{
+		{
+			name:        "grouped subtest alternative reports the top-level name",
+			script:      "go test . -run '^(TestGhost/sub|TestReal)$' -count=1",
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name:        "character class slash is reported whole",
+			script:      "go test . -run '^Test[/]Ghost$' -count=1",
+			wantNames:   []string{"Test/Ghost"},
+			wantChecked: 1,
+		},
+		{
+			name:        "optional subtest part checks the top-level name and passes when it exists",
+			script:      "go test . -run '^TestReal(/.*)?$' -count=1",
+			wantNames:   nil,
+			wantChecked: 1,
+		},
+		{
+			name:        "mandatory suffix subtest group reports the full alternative",
+			script:      "go test . -run '^TestReal(/sub)$' -count=1",
+			wantNames:   []string{"TestReal/sub"},
+			wantChecked: 1,
+			wantReason:  "can never match a top-level test",
+		},
+		{
+			name:        "mandatory suffix subtest alternation reports each full alternative",
+			script:      "go test . -run '^TestReal(/sub|/other)$' -count=1",
+			wantNames:   []string{"TestReal/sub", "TestReal/other"},
+			wantChecked: 1,
+			wantReason:  "can never match a top-level test",
+		},
+		{
+			name:        "nested group slash reports the full alternative and the ghost sibling",
+			script:      "go test . -run '^(TestReal|(TestReal2/x|TestGhost2))$' -count=1",
+			wantNames:   []string{"TestReal2/x", "TestGhost2"},
+			wantChecked: 1,
+			wantReason:  "can never match a top-level test",
+		},
+		{
+			name:        "alternative starting with slash reports the slash alternative",
+			script:      "go test . -run '^(TestReal|/sub)$' -count=1",
+			wantNames:   []string{"/sub"},
+			wantChecked: 1,
+			wantReason:  "can never match a top-level test",
+		},
+		{
+			name:        "optional literal subtest part checks the top-level name and passes when it exists",
+			script:      "go test . -run '^TestReal(/sub)?$' -count=1",
+			wantNames:   nil,
+			wantChecked: 1,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			data := []byte("jobs:\n  example_job:\n    steps:\n      - name: run tests\n        run: |\n          " + tc.script + "\n")
+			defined := map[string]bool{"TestReal": true}
+			sortedNames := []string{"TestReal"}
+			findings, checked, err := auditWorkflowFile("fake.yml", data, defined, sortedNames)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if checked != tc.wantChecked {
+				t.Fatalf("checked = %d, want %d (findings = %+v)", checked, tc.wantChecked, findings)
+			}
+			var gotNames []string
+			for _, f := range findings {
+				gotNames = append(gotNames, f.Name)
+			}
+			if len(gotNames) != len(tc.wantNames) {
+				t.Fatalf("findings = %+v, want names %q", findings, tc.wantNames)
+			}
+			for i := range tc.wantNames {
+				if gotNames[i] != tc.wantNames[i] {
+					t.Fatalf("findings = %+v, want names %q", findings, tc.wantNames)
+				}
+			}
+			if tc.wantReason != "" {
+				var reasons string
+				for _, f := range findings {
+					reasons += f.Reason + "\n"
+				}
+				if !strings.Contains(reasons, tc.wantReason) {
+					t.Fatalf("findings = %+v, want a reason containing %q", findings, tc.wantReason)
+				}
+			}
+		})
+	}
+}
+
+// BLOCKER 1: single quotes inside an open double-quoted region are
+// literal characters there, so the outer shell expands "$name" in
+// `-run '$pattern'` (ci.yml parity-cgo). Only a top-level single-quoted
+// argument keeps the earlier MINOR 1 behaviour.
+func TestAuditWorkflowSingleQuotesInsideDoubleQuotesAreExpanded(t *testing.T) {
+	cases := []struct {
+		name        string
+		script      string
+		wantNames   []string
+		wantChecked int
+	}{
+		{
+			name: "exact ci.yml line inside double quotes is skipped as dynamic",
+			script: "pattern=\"^($(printf '%s' \"$tests\" | tr ' ' '|'))$\"\n" +
+				"          GOMAXPROCS=1 bash cgo_harness/docker/run_parity_in_docker.sh \\\n" +
+				"          --no-build --label \"ci-lexer-regressions-$grammar\" \\\n" +
+				"          -- \"cd /workspace/cgo_harness && GOWORK=off GTS_PARITY_REPO_ROOT=/tmp/grammar_parity go test . -tags treesitter_c_parity -run '$pattern' -count=1 -timeout=8m -v\" \\\n" +
+				"          | tee \"$log\"",
+			wantNames:   nil,
+			wantChecked: 0,
+		},
+		{
+			name:        "nested single-quoted variable resolves like double-quoted",
+			script:      "pattern='^TestGhost$'\n          bash x.sh -- \"cd /w && go test . -run '$pattern' -count=1 -v\"",
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name:        "nested single-quoted variable passes for a defined name",
+			script:      "pattern='^TestReal$'\n          bash x.sh -- \"cd /w && go test . -run '$pattern' -count=1 -v\"",
+			wantNames:   nil,
+			wantChecked: 1,
+		},
+		{
+			name:        "escaped double quotes do not close the enclosing double quotes",
+			script:      "pattern='^TestGhost$'\n          bash x.sh -- \"echo \\\"hi\\\" && go test . -run '$pattern' -count=1 -v\"",
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name:        "top-level single-quoted dollar name is still reported",
+			script:      "go test . -run '^TestParity_$lang$' -count=1",
+			wantNames:   []string{"TestParity_lang"},
+			wantChecked: 1,
+		},
+		{
+			name:        "single-quoted dollar name after a closed double-quoted region is still reported",
+			script:      "bash x.sh -- \"echo hi\" && go test . -run '^TestParity_$lang$' -count=1",
+			wantNames:   []string{"TestParity_lang"},
+			wantChecked: 1,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			data := []byte("jobs:\n  example_job:\n    steps:\n      - name: run tests\n        run: |\n          " + tc.script + "\n")
+			defined := map[string]bool{"TestReal": true}
+			sortedNames := []string{"TestReal"}
+			findings, checked, err := auditWorkflowFile("fake.yml", data, defined, sortedNames)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if checked != tc.wantChecked {
+				t.Fatalf("checked = %d, want %d (findings = %+v)", checked, tc.wantChecked, findings)
+			}
+			var gotNames []string
+			for _, f := range findings {
+				gotNames = append(gotNames, f.Name)
+			}
+			if len(gotNames) != len(tc.wantNames) {
+				t.Fatalf("findings = %+v, want names %q", findings, tc.wantNames)
+			}
+			for i := range tc.wantNames {
+				if gotNames[i] != tc.wantNames[i] {
+					t.Fatalf("findings = %+v, want names %q", findings, tc.wantNames)
+				}
+			}
+		})
+	}
+}
+
+func staleAuditRepoRoot(t *testing.T) string {
+	t.Helper()
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := dir
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			t.Fatalf("no go.mod found walking up from %s", start)
+		}
+		dir = parent
+	}
+}
+
+// The audit over this repository's real workflow files must stay clean,
+// so the checker cannot break its own CI gate again.
+func TestAuditWorkflowRealWorkflowsHaveNoStaleRunNames(t *testing.T) {
+	repoRoot := staleAuditRepoRoot(t)
+	workflowGlob := filepath.Join(repoRoot, ".github", "workflows", "*.yml")
+	paths, err := filepath.Glob(workflowGlob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(paths) == 0 {
+		t.Fatalf("no workflow files matched %q", workflowGlob)
+	}
+	var out bytes.Buffer
+	if err := runStaleRunNamesCheck(workflowGlob, repoRoot, &out); err != nil {
+		t.Fatalf("stale-run audit over the real workflows failed: %v\n%s", err, out.String())
 	}
 }

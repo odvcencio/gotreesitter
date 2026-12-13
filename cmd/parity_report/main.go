@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strings"
@@ -46,6 +47,31 @@ func strictFailures(statuses []runStatus) []string {
 		}
 	}
 	return failures
+}
+
+// strictFailureMessage formats the -strict failure line for statuses.
+// An empty report is not "1 grammar(s) not ok": it prints the single
+// message "strict: the report has no grammars". It returns "" when
+// there are no failures.
+func strictFailureMessage(statuses []runStatus) string {
+	if len(statuses) == 0 {
+		return "strict: the report has no grammars"
+	}
+	failures := strictFailures(statuses)
+	if len(failures) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("parity_report -strict: %d grammar(s) not ok: %s", len(failures), strings.Join(failures, ", "))
+}
+
+// writeStrictFailure prints a -strict failure line to both stdout and
+// stderr. CI redirects stdout to a log file, so a line printed only to
+// stdout (including the empty-report line from strictFailureMessage)
+// never reaches the job console; the stderr copy stays visible there
+// while the stdout copy lands in the captured report log.
+func writeStrictFailure(stdout, stderr io.Writer, msg string) {
+	fmt.Fprintln(stdout, msg)
+	fmt.Fprintln(stderr, msg)
 }
 
 func main() {
@@ -135,8 +161,10 @@ func main() {
 	}
 
 	if *strict {
-		if failures := strictFailures(statuses); len(failures) > 0 {
-			fmt.Fprintf(os.Stderr, "parity_report -strict: %d grammar(s) not ok: %s\n", len(failures), strings.Join(failures, ", "))
+		if msg := strictFailureMessage(statuses); msg != "" {
+			// Both streams: stdout lands in the captured report log,
+			// stderr reaches the job console when stdout is redirected.
+			writeStrictFailure(os.Stdout, os.Stderr, msg)
 			os.Exit(1)
 		}
 	}
