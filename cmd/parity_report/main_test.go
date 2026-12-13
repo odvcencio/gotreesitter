@@ -55,7 +55,12 @@ func TestStrictFailures(t *testing.T) {
 		{
 			name:     "empty",
 			statuses: nil,
-			want:     nil,
+			want:     []string{"strict: the report has no grammars"},
+		},
+		{
+			name:     "empty slice",
+			statuses: []runStatus{},
+			want:     []string{"strict: the report has no grammars"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

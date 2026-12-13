@@ -318,7 +318,7 @@ var top50ConfidenceLanguages = []string{
 	"html", "css", "sql", "c", "rust", "json", "ruby", "swift", "kotlin", "dart",
 	"lua", "yaml", "xml", "toml", "markdown", "svelte", "scss", "powershell", "r", "scala",
 	"hcl", "graphql", "perl", "elixir", "haskell", "julia", "clojure", "erlang", "ocaml", "nix",
-	"objc", "dockerfile", "proto", "groovy", "zig", "make", "cmake", "vue", "solidity", "matlab",
+	"objc", "gomod", "json5", "ini", "zig", "make", "cmake", "d", "awk", "elm",
 }
 
 // core90ExtraConfidenceLanguages extends top50 with conflict-heavy and scanner-
@@ -326,6 +326,6 @@ var top50ConfidenceLanguages = []string{
 var core90ExtraConfidenceLanguages = []string{
 	"ada", "agda", "apex", "arduino", "astro", "authzed", "bitbake", "blade", "brightscript", "cairo",
 	"chatito", "cobol", "commonlisp", "cuda", "doxygen", "earthfile", "editorconfig", "enforce", "fennel", "fsharp",
-	"gdscript", "git_config", "git_rebase", "glsl", "godot_resource", "haxe", "hlsl", "http", "hyprlang",
+	"gdscript", "git_config", "git_rebase", "glsl", "godot_resource", "groovy", "haxe", "hlsl", "http", "hyprlang",
 	"kconfig", "less", "linkerscript", "nim", "norg", "nushell", "odin", "purescript", "rescript", "verilog",
 }

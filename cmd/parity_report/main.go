@@ -32,7 +32,13 @@ type runStatus struct {
 // strictFailures returns the names of grammars that are unsupported,
 // failed, or degraded. A degraded grammar (parsed with recoverable
 // syntax errors) is a strict failure, unlike in the summary counts.
+// An empty report compares nothing, so it returns a single synthetic
+// failure rather than vacuously passing: a gate must fail when it
+// compares no inputs.
 func strictFailures(statuses []runStatus) []string {
+	if len(statuses) == 0 {
+		return []string{"strict: the report has no grammars"}
+	}
 	var failures []string
 	for _, st := range statuses {
 		if st.backend == grammars.ParseBackendUnsupported || st.degraded || !st.parseOK {

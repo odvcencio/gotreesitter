@@ -926,11 +926,11 @@ func TestParityYAMLCorpus(t *testing.T) {
 	// Verify C query compiles (ABI compatibility check).
 	cQueryProbe, cQueryErr := sitter.NewQuery(cLang, queryStr)
 	if cQueryErr != nil {
-		t.Skipf("C query compilation error (ABI mismatch): %v", cQueryErr)
+		t.Fatalf("C query compilation error (ABI mismatch): %v", cQueryErr)
 	}
 	cQueryProbe.Close()
 
-	var selected, completed int64
+	var selected, completed, withCCaptures int64
 	// Check in Cleanup, as in TestParityFreshParse. Register it only
 	// after the preliminary parent-level skips above so those intentional
 	// skips stay skips, while a -run filter matching no subtest (or an
@@ -940,9 +940,15 @@ func TestParityYAMLCorpus(t *testing.T) {
 	t.Cleanup(func() {
 		sel := int(atomic.LoadInt64(&selected))
 		comp := int(atomic.LoadInt64(&completed))
-		t.Logf("TestParityYAMLCorpus: compared %d of %d selected samples", comp, sel)
+		withCaps := int(atomic.LoadInt64(&withCCaptures))
+		t.Logf("TestParityYAMLCorpus: compared %d of %d selected samples, %d with C captures", comp, sel, withCaps)
 		if failure := parityCompletionFailure("TestParityYAMLCorpus", sel, comp); failure != "" {
 			t.Errorf("%s", failure)
+		}
+		// Both sides returning zero captures would compare equal vacuously;
+		// require at least one compared sample to have had a C capture.
+		if comp > 0 && withCaps == 0 {
+			t.Errorf("TestParityYAMLCorpus completion: compared %d samples, none had captures", comp)
 		}
 	})
 
@@ -984,6 +990,9 @@ func TestParityYAMLCorpus(t *testing.T) {
 			// --- Compare ---
 			onlyGo, onlyC := diffCaptures(goCaps, cCaps)
 			atomic.AddInt64(&completed, 1)
+			if len(cCaps) > 0 {
+				atomic.AddInt64(&withCCaptures, 1)
+			}
 
 			if len(onlyGo) > 0 {
 				for _, c := range onlyGo {
@@ -1115,7 +1124,7 @@ func TestParityYAMLCorpusSummary(t *testing.T) {
 	}
 	cQueryProbe, cQueryErr := sitter.NewQuery(cLang, queryStr)
 	if cQueryErr != nil {
-		t.Skipf("C query compilation error (ABI mismatch): %v", cQueryErr)
+		t.Fatalf("C query compilation error (ABI mismatch): %v", cQueryErr)
 	}
 	cQueryProbe.Close()
 

@@ -125,6 +125,44 @@ func TestFirstSegmentSplitsOnSubtestSlash(t *testing.T) {
 	}
 }
 
+func TestSplitTopLevelAlternativesAndFirstLevels(t *testing.T) {
+	cases := []struct {
+		pattern         string
+		wantAlts        []string
+		wantFirstLevels []string
+	}{
+		{"A/B", []string{"A/B"}, []string{"A"}},
+		{"A|B/C", []string{"A", "B/C"}, []string{"A", "B"}},
+		{"(A/B|C)", []string{"(A/B|C)"}, []string{"(A/B|C)"}},
+		{"[/]x/y", []string{"[/]x/y"}, []string{"[/]x"}},
+		{`a\/b/c`, []string{`a\/b/c`}, []string{`a\/b`}},
+	}
+	equal := func(got, want []string) bool {
+		if len(got) != len(want) {
+			return false
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				return false
+			}
+		}
+		return true
+	}
+	for _, tc := range cases {
+		if got := topLevelAlternatives(tc.pattern); !equal(got, tc.wantAlts) {
+			t.Errorf("topLevelAlternatives(%q) = %q, want %q", tc.pattern, got, tc.wantAlts)
+		}
+		if got := firstLevelAlternatives(tc.pattern); !equal(got, tc.wantFirstLevels) {
+			t.Errorf("firstLevelAlternatives(%q) = %q, want %q", tc.pattern, got, tc.wantFirstLevels)
+		}
+		if len(tc.wantAlts) == 1 {
+			if got := firstSegment(tc.pattern); got != tc.wantFirstLevels[0] {
+				t.Errorf("firstSegment(%q) = %q, want %q", tc.pattern, got, tc.wantFirstLevels[0])
+			}
+		}
+	}
+}
+
 func TestExtractScriptVarsSingleLine(t *testing.T) {
 	script := `
 set -euo pipefail
@@ -302,6 +340,74 @@ jobs:
 	}
 	if len(findings) != 1 || findings[0].Name != "TestGhost" {
 		t.Fatalf("findings = %+v, want TestGhost reported stale", findings)
+	}
+}
+
+func TestAuditWorkflowTopLevelAlternativeReportsGhostAndDynamicSkips(t *testing.T) {
+	cases := []struct {
+		name        string
+		script      string
+		wantNames   []string
+		wantChecked int
+	}{
+		{
+			name:        "ghost after top-level pipe with a subtest level",
+			script:      "go test . -run '^TestReal/x$|^TestGhost$' -count=1",
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name:        "dynamic subtest segment in one alternative does not hide ghost in another",
+			script:      "go test . -run '^TestReal/${lang}$|^TestGhost$' -count=1",
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name:        "dynamic subtest segment in one alternative via a shell variable does not hide ghost in another",
+			script:      "pattern=\"^TestReal/${lang}$|^TestGhost$\"\ngo test . --run \"$pattern\" -count=1",
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name:        "slash inside parentheses is not a level separator and the dynamic pattern is skipped, not invalid",
+			script:      "go test . -run '^(TestReal/${lang}|TestReal)$' -count=1",
+			wantNames:   nil,
+			wantChecked: 0,
+		},
+		{
+			name:        "slash inside parentheses via a shell variable is skipped as dynamic, not invalid",
+			script:      "pattern=\"^(TestReal/${lang}|TestReal)$\"\ngo test . --run \"$pattern\" -count=1",
+			wantNames:   nil,
+			wantChecked: 0,
+		},
+	}
+	for _, tc := range cases {
+		script := "          " + strings.ReplaceAll(tc.script, "\n", "\n          ") + "\n"
+		data := []byte("jobs:\n  example_job:\n    steps:\n      - name: run tests\n        run: |\n" + script)
+		defined := map[string]bool{"TestReal": true}
+		sortedNames := []string{"TestReal"}
+		findings, checked, err := auditWorkflowFile("fake.yml", data, defined, sortedNames)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if checked != tc.wantChecked {
+			t.Fatalf("%s: checked = %d, want %d (findings = %+v)", tc.name, checked, tc.wantChecked, findings)
+		}
+		var gotNames []string
+		for _, f := range findings {
+			if strings.Contains(f.String(), "invalid regexp") {
+				t.Fatalf("%s: unexpected invalid-regexp finding: %s", tc.name, f.String())
+			}
+			gotNames = append(gotNames, f.Name)
+		}
+		if len(gotNames) != len(tc.wantNames) {
+			t.Fatalf("%s: findings = %+v, want names %q", tc.name, findings, tc.wantNames)
+		}
+		for i := range tc.wantNames {
+			if gotNames[i] != tc.wantNames[i] {
+				t.Fatalf("%s: findings = %+v, want names %q", tc.name, findings, tc.wantNames)
+			}
+		}
 	}
 }
 

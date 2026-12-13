@@ -39,8 +39,9 @@ on:
         default: heavy
   # One nightly, off-peak UTC heavy-tier run. It includes the full 206-language
   # exhaustive CGo parity sweep (parity-cgo-exhaustive), which otherwise only
-  # runs on workflow_dispatch or a PR (either tier) that touches a narrow
-  # parser-result, C-recovery, or C-oracle path filter.
+  # runs on workflow_dispatch or a PR (either tier) that touches a C-oracle
+  # parity test, the C-oracle pin or vendored C oracle, or a ccore
+  # certificate file or its generated certified map.
   # exhaustive_parity_scope below turns run_exhaustive on for this event.
   # nightly_failure_issue reports a failed nightly run in one issue.
   schedule:
@@ -730,6 +731,7 @@ jobs:
           go run -pgo=cmd/parity_report/parity_report.pgo -tags grammar_blobs_external ./cmd/parity_report -strict > parity.log
 
       - name: Upload Parity Log
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: parity-log
@@ -1132,7 +1134,7 @@ jobs:
           # under internal/ccore/ or a direct import of ccore_bind.go or
           # ccore_scanner.go is not matched.
           run_ccore_equality=true
-          ccore_pattern='^(ccore_[^/]*\.go|tree\.go|cursor\.go|external\.go|language\.go|lexer\.go|parser_api\.go|query\.go|query_reader\.go|internal/(ccore|coresource|diag|engine|query|scanmode|scanner)/.*|testdata/ccore_certificates\.json|grammars/grammar_blobs/.*|grammars/runtime/(python|typescript|tsx)_scanner[^/]*\.go|grammars/internal/pythonruntime/.*|cgo_harness/.*|scripts/graduation_gate\.sh|\.github/workflows/ci\.yml)$'
+          ccore_pattern='^(tree\.go|external\.go|language\.go|lexer\.go|parser_api\.go|query\.go|internal/(ccore|coresource|diag|engine|query|scanmode|scanner)/.*|testdata/ccore_certificates\.json|grammars/grammar_blobs/.*|grammars/runtime/(python|typescript|tsx)_scanner[^/]*\.go|grammars/internal/pythonruntime/.*|cgo_harness/.*|scripts/graduation_gate\.sh|\.github/workflows/ci\.yml)$'
           # The job's own folder: runner services can share /tmp.
           changed_files="$RUNNER_TEMP/changed-files.txt"
           reason_file="$RUNNER_TEMP/editor-latency-reason.txt"
@@ -1236,7 +1238,7 @@ jobs:
               {
                 echo "### Exhaustive parity trigger"
                 echo
-                echo "Running exhaustive CGo parity because this PR touches parser-result, C-recovery, C-oracle, certificate, or parity-degradation gate files:"
+                echo "Running exhaustive CGo parity because this PR touches a C-oracle parity test (cgo_harness/parity_cgo_test.go, cgo_harness/parity_gate_ratchet_test.go, or cgo_harness/parity_glr_cap_pressure_test.go), the C-oracle pin (cgo_harness/go.mod), the vendored C oracle (cgo_harness/internal/coracle/), the ccore certificate file (testdata/ccore_certificates.json), or the generated certified map (internal/ccore/certified/):"
                 echo
                 grep -E "$exhaustive_pattern" "$changed_files" | sed 's/^/- `/' | sed 's/$/`/'
               } >> "$GITHUB_STEP_SUMMARY"
@@ -1244,7 +1246,7 @@ jobs:
               {
                 echo "### Exhaustive parity trigger"
                 echo
-                echo "No parser-result, C-recovery, C-oracle, certificate, or parity-degradation gate files changed; exhaustive CGo parity is skipped."
+                echo "No C-oracle parity test, C-oracle pin, vendored C oracle, ccore certificate file, or generated certified map changed; exhaustive CGo parity is skipped."
               } >> "$GITHUB_STEP_SUMMARY"
             fi
             ccore_scope
@@ -2767,8 +2769,12 @@ jobs:
             -- "cd /workspace/cgo_harness && GTS_PARITY_REPO_ROOT=/tmp/grammar_parity go test . -tags 'cgo treesitter_c_parity' -run '^(TestCsvEOFAcceptLockedC|TestIssue1106BashEmptyAssignmentsCParity|TestRootNodeWithOffsetPointsMatchC|TestPerlZeroWidthMarkersSelectLockedCBranches|TestPurescriptLayoutTransitionsLockedC|TestGoHiddenMissingSemicolonEditsMatchLockedC|TestGoMalformedDeclarationPrefixLockedC|TestGoAssignmentTargetEdits16SitesLockedC|TestGoConstGroupLockedCParity|TestGoGroupedBindingSeparatorsLockedC|TestGoGroupedConstSeparatorEditsMatchLockedC|TestGoGenericMethodLockedCParity|TestCHiddenMissingCorpus(Fresh|FirstEdit)LockedC|TestEDSHiddenMissingCorpus(Fresh|FirstEdit)LockedC|TestNightlyFuzzRouteWitnessesLockedC|TestCpp(MalformedClassFunctionDefinitionRecovery|TemplateTypeParameter|CollapsedKeywordCompatibility)Parity|TestQueryStepLimitLockedC|TestQueryStepCaptureLimitLockedC|TestJavaNumberUnderscoreLockedC|TestQueryAliasChainLockedC|TestGoHTTPEOFStepLockedC|TestParityRemoveCRefRoot_PathCheck)$' -count=1 -parallel=1 -timeout=8m -v"
 
   # Both tiers, when the scope sets run_exhaustive: every nightly and manual
-  # run, and a PR (light or heavy) that touches parser-result, C-recovery or
-  # C-oracle files. build requires it whenever run_exhaustive is true.
+  # run, and a PR (light or heavy) that touches a C-oracle parity test, the
+  # C-oracle pin (cgo_harness/go.mod) or vendored C oracle
+  # (cgo_harness/internal/coracle/), the ccore certificate file
+  # (testdata/ccore_certificates.json), or the generated certified map
+  # (internal/ccore/certified/). build requires it whenever
+  # run_exhaustive is true.
   parity-cgo-exhaustive:
     needs: exhaustive_parity_scope
     if: needs.exhaustive_parity_scope.outputs.run_code_ci == 'true' && needs.exhaustive_parity_scope.outputs.run_exhaustive == 'true'

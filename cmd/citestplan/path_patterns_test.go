@@ -11,10 +11,11 @@ import (
 
 // Every top-level alternative of exhaustive_pattern and ccore_pattern in
 // ci.yml must match at least one tracked file, so a path filter cannot
-// silently lose a trigger by naming files that no longer exist. Matching
-// uses regexp.MatchString (unanchored), so an alternative such as
-// `cursor\.go` matches internal/engine/cursor.go; an alternative that names
-// no tracked path at all, such as the removed parser_result_.*.go, fails.
+// silently lose a trigger by naming files that no longer exist. CI applies
+// each pattern to a whole path, anchored (grep -Eq "^(...)$"), so each
+// alternative is compiled anchored as "^(?:alt)$": an alternative such as
+// `parser_result_.*\.go` does not match internal/engine/parser_result_x.go,
+// even though an unanchored match would find it there.
 func TestPathPatternAlternativesMatchTrackedFiles(t *testing.T) {
 	data, err := os.ReadFile("../../.github/workflows/ci.yml")
 	if err != nil {
@@ -32,21 +33,47 @@ func TestPathPatternAlternativesMatchTrackedFiles(t *testing.T) {
 			t.Fatalf("%s splits into no alternatives: %q", name, m[1])
 		}
 		for _, alt := range alts {
-			altRe, err := regexp.Compile(alt)
+			live, err := patternAlternativeLive(alt, files)
 			if err != nil {
 				t.Fatalf("%s alternative %q: %v", name, alt, err)
 			}
-			found := false
-			for _, file := range files {
-				if altRe.MatchString(file) {
-					found = true
-					break
-				}
-			}
-			if !found {
+			if !live {
 				t.Errorf("%s alternative %q matches no tracked file", name, alt)
 			}
 		}
+	}
+}
+
+// patternAlternativeLive reports whether alt, compiled anchored as
+// "^(?:alt)$" exactly as CI's grep -Eq "^(...)$" applies a pattern to a
+// whole path, matches at least one file in files.
+func patternAlternativeLive(alt string, files []string) (bool, error) {
+	re, err := regexp.Compile("^(?:" + alt + ")$")
+	if err != nil {
+		return false, err
+	}
+	for _, file := range files {
+		if re.MatchString(file) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func TestPatternAlternativeLiveAnchored(t *testing.T) {
+	live, err := patternAlternativeLive(`parser_result_.*\.go`, []string{"internal/engine/parser_result_x.go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if live {
+		t.Errorf("parser_result_.*\\.go is live for internal/engine/parser_result_x.go under anchored matching; want dead")
+	}
+	live, err = patternAlternativeLive(`parser_result_.*\.go`, []string{"parser_result_x.go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !live {
+		t.Errorf("parser_result_.*\\.go is dead for parser_result_x.go; want live")
 	}
 }
 

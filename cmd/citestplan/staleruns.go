@@ -171,15 +171,75 @@ func expandRegexp(re *syntax.Regexp) []alt {
 	}
 }
 
-// firstSegment returns the portion of a -run pattern before the first "/".
-// go test's -run flag treats "/" as a subtest separator and matches each
-// segment against the corresponding path element independently; only the
-// first segment names a top-level Test/Benchmark/Fuzz/Example function.
-func firstSegment(pattern string) string {
-	if idx := strings.IndexByte(pattern, '/'); idx >= 0 {
-		return pattern[:idx]
+// splitTopLevel splits s on sep bytes that are outside [] and () and are
+// not backslash-escaped, mirroring how go test's testing.splitRegexp splits
+// a -run pattern into per-level patterns: backslash escapes the following
+// byte, and separators inside a character class or a parenthesised group
+// do not split. A '|' at the top level is handled by callers splitting on
+// it first: each top-level alternative then has its own levels.
+func splitTopLevel(s string, sep byte) []string {
+	var parts []string
+	bracketDepth := 0
+	parenDepth := 0
+	last := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '\\':
+			if i+1 < len(s) {
+				i++
+			}
+		case '[':
+			bracketDepth++
+		case ']':
+			if bracketDepth > 0 {
+				bracketDepth--
+			}
+		case '(':
+			if bracketDepth == 0 {
+				parenDepth++
+			}
+		case ')':
+			if bracketDepth == 0 && parenDepth > 0 {
+				parenDepth--
+			}
+		default:
+			if s[i] == sep && bracketDepth == 0 && parenDepth == 0 {
+				parts = append(parts, s[last:i])
+				last = i + 1
+			}
+		}
 	}
-	return pattern
+	return append(parts, s[last:])
+}
+
+// firstSegment returns the portion of a -run pattern before the first
+// top-level "/" (outside [] and (), and not escaped). go test's -run flag
+// treats "/" as a subtest separator and matches each segment against the
+// corresponding path element independently; only the first segment names a
+// top-level Test/Benchmark/Fuzz/Example function. A top-level '|' is not a
+// '/' separator for this helper; callers that need per-alternative first
+// levels use firstLevelAlternatives.
+func firstSegment(pattern string) string {
+	return splitTopLevel(pattern, '/')[0]
+}
+
+// topLevelAlternatives splits a -run pattern on top-level '|' separators
+// (outside [] and (), and not escaped). Each alternative is a whole
+// pattern with its own '/'-separated levels.
+func topLevelAlternatives(pattern string) []string {
+	return splitTopLevel(pattern, '|')
+}
+
+// firstLevelAlternatives returns the first level of each top-level
+// alternative in pattern: alternatives are split on top-level '|' first,
+// then each alternative is split on its first top-level '/'.
+func firstLevelAlternatives(pattern string) []string {
+	alts := topLevelAlternatives(pattern)
+	out := make([]string, 0, len(alts))
+	for _, alt := range alts {
+		out = append(out, firstSegment(alt))
+	}
+	return out
 }
 
 // looksDynamic reports whether s contains GitHub Actions template syntax
@@ -188,6 +248,21 @@ func firstSegment(pattern string) string {
 // statically, so content containing them is skipped rather than checked.
 func looksDynamic(s string) bool {
 	return strings.Contains(s, "${") || strings.Contains(s, "$(")
+}
+
+// hasNonDynamicFirstLevel reports whether at least one top-level
+// alternative's first level is not dynamic. A dynamic first level in one
+// alternative must not hide a checkable (or stale) name in another, so
+// callers skip a pattern as dynamic only when no alternative is checkable
+// on that basis; the audit loop then skips dynamic alternatives
+// individually.
+func hasNonDynamicFirstLevel(pattern string) bool {
+	for _, top := range firstLevelAlternatives(pattern) {
+		if !looksDynamic(top) {
+			return true
+		}
+	}
+	return false
 }
 
 var bareVarRe = regexp.MustCompile(`^\$([A-Za-z_][A-Za-z0-9_]*)$`)
@@ -278,7 +353,7 @@ func extractScriptVars(script string) scriptVars {
 }
 
 func resolvePatternVar(name string, sv scriptVars) (string, bool) {
-	if v, ok := sv.byName[name]; ok && !looksDynamic(firstSegment(v)) {
+	if v, ok := sv.byName[name]; ok && hasNonDynamicFirstLevel(v) {
 		return v, true
 	}
 	if len(sv.blocks) == 1 {
@@ -294,7 +369,7 @@ func resolveContent(raw string, sv scriptVars) (pattern string, skip bool, reaso
 	if raw == "" || raw == "^$" {
 		return "", true, "intentional no-op pattern"
 	}
-	if looksDynamic(firstSegment(raw)) {
+	if !hasNonDynamicFirstLevel(raw) {
 		return "", true, "dynamic value (GitHub Actions expression or shell substitution): " + raw
 	}
 	if m := bareVarRe.FindStringSubmatch(raw); m != nil {
@@ -904,37 +979,51 @@ func auditWorkflowFileByPackage(path string, data []byte, defined map[string]boo
 				if skip {
 					continue
 				}
-				top := firstSegment(pattern)
-				if top == "" || top == "^$" || looksDynamic(top) {
-					continue
-				}
-				alts, err := expandPattern(top)
-				if err != nil {
-					findings = append(findings, finding{
-						File: path, Job: jobName, Step: stepIdx, Pattern: raw, Package: pkgLabel,
-						Reason: "invalid regexp: " + err.Error(),
-					})
-					continue
-				}
-				checked++
-				for _, a := range alts {
-					switch a.kind {
-					case altUnknown:
+				// Split on top-level '|' first, then take the first level of
+				// each alternative: a top-level alternative (for example the
+				// TestGhost in "^TestReal/x$|^TestGhost$") has its own levels
+				// and must be checked separately, and a dynamic alternative
+				// must not hide a stale name in another. A '/' inside [] or
+				// () is not a level separator, so a pattern such as
+				// "^(TestReal/${lang}|TestReal)$" has the whole pattern as its
+				// only first level and is skipped as dynamic below (or in
+				// resolveContent), never parsed as a truncated regexp.
+				checkedAny := false
+				for _, top := range firstLevelAlternatives(pattern) {
+					if top == "" || top == "^$" || looksDynamic(top) {
 						continue
-					case altExact:
-						if a.text != "" && !names[a.text] {
-							findings = append(findings, finding{
-								File: path, Job: jobName, Step: stepIdx, Pattern: raw, Name: a.text, Package: pkgLabel,
-							})
-						}
-					case altPrefix:
-						if !hasPrefixMatch(sorted, a.text) {
-							findings = append(findings, finding{
-								File: path, Job: jobName, Step: stepIdx, Pattern: raw, Name: a.text, Package: pkgLabel,
-								Reason: fmt.Sprintf("prefix %q matches no defined test/benchmark/fuzz/example", a.text),
-							})
+					}
+					alts, err := expandPattern(top)
+					if err != nil {
+						findings = append(findings, finding{
+							File: path, Job: jobName, Step: stepIdx, Pattern: raw, Package: pkgLabel,
+							Reason: "invalid regexp: " + err.Error(),
+						})
+						continue
+					}
+					checkedAny = true
+					for _, a := range alts {
+						switch a.kind {
+						case altUnknown:
+							continue
+						case altExact:
+							if a.text != "" && !names[a.text] {
+								findings = append(findings, finding{
+									File: path, Job: jobName, Step: stepIdx, Pattern: raw, Name: a.text, Package: pkgLabel,
+								})
+							}
+						case altPrefix:
+							if !hasPrefixMatch(sorted, a.text) {
+								findings = append(findings, finding{
+									File: path, Job: jobName, Step: stepIdx, Pattern: raw, Name: a.text, Package: pkgLabel,
+									Reason: fmt.Sprintf("prefix %q matches no defined test/benchmark/fuzz/example", a.text),
+								})
+							}
 						}
 					}
+				}
+				if checkedAny {
+					checked++
 				}
 			}
 		}

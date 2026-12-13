@@ -3,32 +3,54 @@ package main
 import (
 	"flag"
 	"io"
+	"os"
+	"sort"
 	"strings"
 	"testing"
 )
 
-func TestTop50ConfidenceLanguages(t *testing.T) {
-	if len(top50ConfidenceLanguages) != 50 {
-		t.Fatalf("top50ConfidenceLanguages has %d names, want exactly 50: %v", len(top50ConfidenceLanguages), top50ConfidenceLanguages)
+func TestTop50ConfidenceLanguagesMatchesUpdateTier1File(t *testing.T) {
+	const path = "../../grammars/update_tier1_top50.txt"
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
 	}
 
-	seen := make(map[string]struct{}, len(top50ConfidenceLanguages))
+	want := make(map[string]struct{})
+	for _, line := range strings.Split(string(b), "\n") {
+		name := strings.TrimSpace(line)
+		if name == "" || strings.HasPrefix(name, "#") {
+			continue
+		}
+		want[name] = struct{}{}
+	}
+	if len(want) < 40 {
+		t.Fatalf("%s has %d names, want at least 40: %v", path, len(want), want)
+	}
+
+	got := make(map[string]struct{}, len(top50ConfidenceLanguages))
 	for _, name := range top50ConfidenceLanguages {
-		if _, dup := seen[name]; dup {
-			t.Fatalf("top50ConfidenceLanguages contains duplicate name %q: %v", name, top50ConfidenceLanguages)
+		if _, dup := got[name]; dup {
+			t.Errorf("top50ConfidenceLanguages contains duplicate name %q: %v", name, top50ConfidenceLanguages)
 		}
-		seen[name] = struct{}{}
+		got[name] = struct{}{}
 	}
 
-	for _, want := range []string{"dockerfile", "proto", "groovy", "vue", "solidity", "matlab"} {
-		if _, ok := seen[want]; !ok {
-			t.Errorf("top50ConfidenceLanguages missing %q: %v", want, top50ConfidenceLanguages)
+	var missingFromConfidence, missingFromFile []string
+	for name := range want {
+		if _, ok := got[name]; !ok {
+			missingFromConfidence = append(missingFromConfidence, name)
 		}
 	}
-	for _, unwanted := range []string{"json5", "gomod", "ini", "d", "awk", "elm"} {
-		if _, ok := seen[unwanted]; ok {
-			t.Errorf("top50ConfidenceLanguages must not contain %q: %v", unwanted, top50ConfidenceLanguages)
+	for name := range got {
+		if _, ok := want[name]; !ok {
+			missingFromFile = append(missingFromFile, name)
 		}
+	}
+	sort.Strings(missingFromConfidence)
+	sort.Strings(missingFromFile)
+	if len(missingFromConfidence) > 0 || len(missingFromFile) > 0 {
+		t.Errorf("top50ConfidenceLanguages set differs from %s: in %s but missing from top50ConfidenceLanguages: %v; in top50ConfidenceLanguages but missing from %s: %v", path, path, missingFromConfidence, path, missingFromFile)
 	}
 }
 
@@ -42,6 +64,21 @@ func TestCore90ExtraConfidenceLanguagesDisjointFromTop50(t *testing.T) {
 			t.Errorf("language %q is in both top50ConfidenceLanguages and core90ExtraConfidenceLanguages", name)
 		}
 	}
+}
+
+func TestCore90ConfidenceLanguagesNoDuplicates(t *testing.T) {
+	combined := make([]string, 0, len(top50ConfidenceLanguages)+len(core90ExtraConfidenceLanguages))
+	combined = append(combined, top50ConfidenceLanguages...)
+	combined = append(combined, core90ExtraConfidenceLanguages...)
+
+	seen := make(map[string]struct{}, len(combined))
+	for _, name := range combined {
+		if _, dup := seen[name]; dup {
+			t.Errorf("core90 confidence languages contain duplicate name %q (combined length %d, top50 length %d, core90Extra length %d): %v", name, len(combined), len(top50ConfidenceLanguages), len(core90ExtraConfidenceLanguages), combined)
+		}
+		seen[name] = struct{}{}
+	}
+	t.Logf("core90 confidence list length: %d (top50ConfidenceLanguages=%d, core90ExtraConfidenceLanguages=%d)", len(combined), len(top50ConfidenceLanguages), len(core90ExtraConfidenceLanguages))
 }
 
 func TestRootTestsFlagDefaultsToFalse(t *testing.T) {
