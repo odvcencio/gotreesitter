@@ -222,8 +222,8 @@ jobs:
           CGO_ENABLED: "0"
         run: |
           set -euo pipefail
-          go test ./internal/engine -run '^TestTreeUnsignedBounds$' -count=1 -v 2>&1 | tee "$RUNNER_TEMP/386-engine.log"
-          python3 .github/scripts/require_test_passes.py --text "$RUNNER_TEMP/386-engine.log" TestTreeUnsignedBounds
+          go test ./internal/engine -run '^(TestTreeUnsignedBounds|TestSourceSliceBoundsUse64BitComparison)$' -count=1 -v 2>&1 | tee "$RUNNER_TEMP/386-engine.log"
+          python3 .github/scripts/require_test_passes.py --text "$RUNNER_TEMP/386-engine.log" TestTreeUnsignedBounds TestSourceSliceBoundsUse64BitComparison
           go test ./internal/query -run '^TestCaptureListNoneOn32Bit$' -count=1 -v 2>&1 | tee "$RUNNER_TEMP/386-query.log"
           python3 .github/scripts/require_test_passes.py --text "$RUNNER_TEMP/386-query.log" TestCaptureListNoneOn32Bit
 
