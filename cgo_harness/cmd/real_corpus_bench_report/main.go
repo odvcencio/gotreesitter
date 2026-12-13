@@ -601,12 +601,73 @@ func parseBenchmarkFile(path string) ([]sample, error) {
 func parseFailureFiles(files []string) ([]failureSummary, error) {
 	seen := map[string]bool{}
 	var failures []failureSummary
+	runLanguagesByDir := map[string]map[string]bool{}
+	runSourceByDir := map[string]string{}
 	for _, path := range files {
-		fileFailures, err := parseFailureFile(path)
+		fileFailures, fileLanguages, err := parseFailureFileAndRunLanguages(path)
 		if err != nil {
 			return nil, err
 		}
+		dir := filepath.Dir(path)
+		if runLanguagesByDir[dir] == nil {
+			runLanguagesByDir[dir] = map[string]bool{}
+		}
+		for _, language := range fileLanguages {
+			runLanguagesByDir[dir][language] = true
+		}
+		if _, ok := runSourceByDir[dir]; !ok || filepath.Base(path) == "container.log" {
+			runSourceByDir[dir] = path
+		}
 		for _, failure := range fileFailures {
+			key := strings.Join([]string{failure.Language, failure.Kind, failure.File, failure.Detail}, "\x00")
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			failures = append(failures, failure)
+		}
+	}
+	// Exit 1 with no FAIL line naming a language anywhere in a
+	// run (a panic or a test timeout) aborts every language in
+	// the run. Apply this once per run over all of the run's
+	// files, not once per file: a sibling log such as
+	// ownership_fixup.log has no FAIL lines but shares the run's
+	// exit_code=1, and must not abort languages that completed
+	// in container.log. explicitAbortReasonForLanguage applies
+	// the same run-level rule at report time.
+	runDirs := make([]string, 0, len(runLanguagesByDir))
+	for dir := range runLanguagesByDir {
+		runDirs = append(runDirs, dir)
+	}
+	sort.Strings(runDirs)
+	for _, dir := range runDirs {
+		sourcePath := runSourceByDir[dir]
+		if siblingMetadataExitCode(sourcePath) != 1 {
+			continue
+		}
+		hasAnyBenchmarkFailure := false
+		for _, failure := range failures {
+			if failure.Kind == readinessBenchmarkRunAborted && failureRunDir(failure) == dir {
+				hasAnyBenchmarkFailure = true
+				break
+			}
+		}
+		if hasAnyBenchmarkFailure {
+			continue
+		}
+		languages := make([]string, 0, len(runLanguagesByDir[dir]))
+		for language := range runLanguagesByDir[dir] {
+			languages = append(languages, language)
+		}
+		sort.Strings(languages)
+		for _, language := range languages {
+			failure := failureSummary{
+				Language: language,
+				Kind:     readinessBenchmarkRunAborted,
+				Detail:   "exit code 1: no benchmark FAIL line named a language",
+				Source:   sourcePath,
+				RunDir:   dir,
+			}
 			key := strings.Join([]string{failure.Language, failure.Kind, failure.File, failure.Detail}, "\x00")
 			if seen[key] {
 				continue
@@ -628,13 +689,22 @@ func parseFailureFiles(files []string) ([]failureSummary, error) {
 }
 
 func parseFailureFile(path string) ([]failureSummary, error) {
+	failures, _, err := parseFailureFileAndRunLanguages(path)
+	return failures, err
+}
+
+func parseFailureFileAndRunLanguages(path string) ([]failureSummary, []string, error) {
 	if strings.EqualFold(filepath.Base(path), "metadata.txt") {
-		return parseMetadataFailureFile(path)
+		failures, err := parseMetadataFailureFile(path)
+		if err != nil {
+			return nil, nil, err
+		}
+		return failures, siblingMetadataLanguages(path), nil
 	}
 
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer f.Close()
 
@@ -648,7 +718,6 @@ func parseFailureFile(path string) ([]failureSummary, error) {
 	for _, language := range siblingMetadataLanguages(path) {
 		runLanguages[language] = true
 	}
-	sawBenchmarkFailure := false
 	for scanner.Scan() {
 		lineNo++
 		line := strings.TrimSpace(scanner.Text())
@@ -659,7 +728,6 @@ func parseFailureFile(path string) ([]failureSummary, error) {
 			continue
 		}
 		if m := benchmarkFailureRE.FindStringSubmatch(line); m != nil {
-			sawBenchmarkFailure = true
 			currentSuite = ""
 			currentLanguage = m[1]
 			runLanguages[m[1]] = true
@@ -787,28 +855,15 @@ func parseFailureFile(path string) ([]failureSummary, error) {
 			})
 		}
 	}
-	// Exit 1 with no FAIL line naming a language (a panic or a
-	// test timeout) aborts every language in the run.
-	if siblingExitCode == 1 && !sawBenchmarkFailure {
-		languages := make([]string, 0, len(runLanguages))
-		for language := range runLanguages {
-			languages = append(languages, language)
-		}
-		sort.Strings(languages)
-		for _, language := range languages {
-			failures = append(failures, failureSummary{
-				Language: language,
-				Kind:     readinessBenchmarkRunAborted,
-				Detail:   "exit code 1: no benchmark FAIL line named a language",
-				Source:   fmt.Sprintf("%s:%d", path, lineNo),
-				RunDir:   filepath.Dir(path),
-			})
-		}
-	}
 	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return nil, nil, fmt.Errorf("%s: %w", path, err)
 	}
-	return failures, nil
+	languages := make([]string, 0, len(runLanguages))
+	for language := range runLanguages {
+		languages = append(languages, language)
+	}
+	sort.Strings(languages)
+	return failures, languages, nil
 }
 
 // siblingMetadataExitCode returns the exit_code recorded in the
